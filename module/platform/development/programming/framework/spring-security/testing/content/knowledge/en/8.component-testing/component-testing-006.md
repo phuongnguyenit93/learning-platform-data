@@ -1,65 +1,65 @@
-# Bộ chuyển đổi Authentication hoặc authorities từ dữ liệu đầu vào
+# Authentication or Authorities Converters from Input Data
 
-## 1. Vì sao cần kiểm thử bộ chuyển đổi?
+## 1. Why Test Converters?
 
-Một ứng dụng Spring Security có thể nhận dữ liệu xác thực từ nhiều nguồn: header HTTP, form đăng nhập, bearer token JWT hoặc thông tin người dùng do nhà cung cấp OAuth2/OIDC trả về. Trước khi hệ thống kiểm tra danh tính hoặc quyền, dữ liệu đầu vào thường phải được **chuyển đổi sang kiểu mà Spring Security hiểu**.
+A Spring Security application can receive authentication data from many sources: HTTP headers, login forms, JWT bearer tokens, or user attributes returned by an OAuth2/OIDC provider. Before the system verifies identity or permissions, that raw input usually needs to be **converted into types Spring Security understands**.
 
-Ví dụ:
+For example:
 
-- Header `X-API-Key` có thể được chuyển thành một token `Authentication` chưa xác thực để `AuthenticationManager` xử lý.
-- Một JWT đã được giải mã và xác minh có thể được chuyển thành `JwtAuthenticationToken`.
-- Claim `scope` hoặc `permissions` có thể được chuyển thành danh sách `GrantedAuthority`.
-- Authorities từ người dùng OAuth2/OIDC có thể được chuẩn hóa qua `GrantedAuthoritiesMapper`.
+- An `X-API-Key` header can be converted into an unauthenticated `Authentication` token for `AuthenticationManager` to handle.
+- A decoded and verified JWT can be converted into a `JwtAuthenticationToken`.
+- A `scope` or `permissions` claim can be converted into a list of `GrantedAuthority`.
+- Authorities from an OAuth2/OIDC user can be normalized via `GrantedAuthoritiesMapper`.
 
-Lỗi chuyển đổi thường khó nhận ra nếu chỉ kiểm thử controller: một claim hợp lệ có thể bị bỏ sót, tên quyền có thể bị thêm sai prefix, hoặc dữ liệu đầu vào không đáng tin cậy có thể bị gán thành quyền cao. Kiểm thử component giúp xác định chính xác dữ liệu nào tạo ra `Authentication` nào và quyền nào.
+Conversion bugs are often hard to spot if you only test controllers: a valid claim can be dropped silently, a permission name can receive the wrong prefix, or untrusted input can be turned into elevated privileges. Component tests let you pinpoint exactly which input produces which `Authentication` and which authorities.
 
-Bài thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mục tiêu chung của mô-đun là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào các bộ chuyển đổi, đồng thời chỉ ra ranh giới giữa chuyển đổi, xác thực và phân quyền.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The overall goal of the module is to verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC. This lesson focuses on converters while clarifying the boundaries between conversion, authentication, and authorization.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `AuthenticationConverter`, `JwtAuthenticationConverter`, `JwtGrantedAuthoritiesConverter` và `GrantedAuthoritiesMapper`.
-- Kiểm thử việc chuyển request HTTP thành `Authentication` chưa xác thực.
-- Kiểm tra claim JWT được chuyển thành authorities và principal đúng cách.
-- Viết converter tùy chỉnh, kiểm tra dữ liệu thiếu/sai định dạng và tránh cấp quyền từ đầu vào không đáng tin cậy.
-- Kiểm thử tương ứng trên Servlet và Reactive, hiểu giới hạn của `jwt()`/`@WithMockUser`.
+- Distinguish `AuthenticationConverter`, `JwtAuthenticationConverter`, `JwtGrantedAuthoritiesConverter`, and `GrantedAuthoritiesMapper`.
+- Test converting an HTTP request into an unauthenticated `Authentication`.
+- Verify that JWT claims are mapped properly into authorities and principal names.
+- Write custom converters, test missing/malformed inputs, and avoid granting privileges from untrusted inputs.
+- Write corresponding tests on Servlet and Reactive stacks, and understand the limits of `jwt()`/`@WithMockUser`.
 
-## 2. Ba ranh giới cần phân biệt
+## 2. Three Boundaries to Keep Distinct
 
-Từ dữ liệu đầu vào đến quyết định cho phép truy cập thường có ba bước:
+From raw input to an access decision, there are typically three stages:
 
-1. **Chuyển đổi:** diễn giải request, token hoặc claims thành đối tượng `Authentication` và/hoặc `GrantedAuthority`.
-2. **Xác thực:** kiểm tra bằng chứng như mật khẩu, API key hoặc chữ ký/claim của token. Kết quả thành công tạo ra `Authentication` đã xác thực.
-3. **Phân quyền:** dùng danh tính và authorities đã được tin cậy để quyết định người gọi có được truy cập tài nguyên hay không.
+1. **Conversion:** interpret requests, tokens, or claims into `Authentication` and/or `GrantedAuthority` objects.
+2. **Authentication:** verify proof such as passwords, API keys, or token signatures/claims. Success produces an authenticated `Authentication`.
+3. **Authorization:** use the trusted identity and authorities to decide whether the caller may access a resource.
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu đầu vào: HTTP header / JWT / OAuth2 attributes"] --> B["Converter"]
-    B --> C["Authentication chưa xác thực hoặc authorities đã ánh xạ"]
+    A["Input data: HTTP header / JWT / OAuth2 attributes"] --> B["Converter"]
+    B --> C["Unauthenticated Authentication or mapped authorities"]
     C --> D["AuthenticationManager / Provider / Resource Server"]
-    D --> E{"Bằng chứng hợp lệ?"}
-    E -- "Không" --> F["Authentication failure"]
-    E -- "Có" --> G["Authentication đã xác thực"]
+    D --> E{"Valid proof?"}
+    E -- "No" --> F["Authentication failure"]
+    E -- "Yes" --> G["Authenticated Authentication"]
     G --> H["AuthorizationManager / access rule"]
-    H --> I{"Được phép?"}
-    I -- "Có" --> J["Thực thi endpoint"]
-    I -- "Không" --> K["Access denied"]
+    H --> I{"Permitted?"}
+    I -- "Yes" --> J["Execute endpoint"]
+    I -- "No" --> K["Access denied"]
 ~~~
 
-Không phải mọi converter đều đứng trước `AuthenticationManager` theo cùng một cách. `JwtAuthenticationConverter` thường chạy **sau khi** resource server đã giải mã/xác minh JWT để tạo principal và authorities. Trong khi đó, `AuthenticationConverter` gắn với một filter có thể tạo token chưa xác thực từ request rồi chuyển token cho manager. Cần xác định đúng loại converter trước khi viết test.
+Not every converter sits in front of `AuthenticationManager` in the same way. `JwtAuthenticationConverter` typically runs **after** the resource server has decoded/verified the JWT to build the principal and authorities. Meanwhile, an `AuthenticationConverter` attached to a filter can create an unauthenticated token from a request and pass it to the manager. Identify the exact converter role before writing tests.
 
-| Thành phần | Dữ liệu đầu vào | Kết quả | Có xác thực bằng chứng không? |
+| Component | Input | Output | Verifies Proof? |
 | --- | --- | --- | --- |
-| `AuthenticationConverter` (Servlet) | `HttpServletRequest` | `Authentication` hoặc `null` | Thông thường không; chỉ trích xuất/diễn giải dữ liệu |
-| `ServerAuthenticationConverter` (Reactive) | `ServerWebExchange` | `Mono<Authentication>` | Thông thường không; chỉ trích xuất/diễn giải dữ liệu |
-| `JwtGrantedAuthoritiesConverter` | `Jwt` đã được tạo bởi resource server/test | Collection `GrantedAuthority` | Không; ánh xạ claim thành quyền |
-| `JwtAuthenticationConverter` | `Jwt` | `AbstractAuthenticationToken` (thường là `JwtAuthenticationToken`) | Không xác minh chữ ký; chuyển claims thành principal/authorities |
-| `GrantedAuthoritiesMapper` | Collection `GrantedAuthority` | Collection `GrantedAuthority` đã chuẩn hóa | Không; biến đổi danh sách quyền |
+| `AuthenticationConverter` (Servlet) | `HttpServletRequest` | `Authentication` or `null` | Usually no; extracts/interprets input only |
+| `ServerAuthenticationConverter` (Reactive) | `ServerWebExchange` | `Mono<Authentication>` | Usually no; extracts/interprets input only |
+| `JwtGrantedAuthoritiesConverter` | `Jwt` already built by resource server/test | `Collection<GrantedAuthority>` | No; maps claims into authorities |
+| `JwtAuthenticationConverter` | `Jwt` | `AbstractAuthenticationToken` (usually `JwtAuthenticationToken`) | Does not verify signature; turns claims into principal/authorities |
+| `GrantedAuthoritiesMapper` | `Collection<GrantedAuthority>` | Normalized `Collection<GrantedAuthority>` | No; transforms authority collections |
 
-**Nguyên tắc:** converter không nên tự đánh dấu một thông tin xác thực do client gửi đến là đã được tin cậy. Việc xác minh phải do `AuthenticationManager`, provider hoặc resource server đảm nhiệm.
+**Core rule:** a converter must never mark client-supplied credentials as trusted on its own. Verification must be performed by `AuthenticationManager`, a provider, or the resource server.
 
-## 3. AuthenticationConverter: chuyển request thành token chưa xác thực
+## 3. AuthenticationConverter: Converting a Request into an Unauthenticated Token
 
-Trong Servlet, `org.springframework.security.web.authentication.AuthenticationConverter` có hợp đồng đơn giản:
+In Servlet apps, `org.springframework.security.web.authentication.AuthenticationConverter` has a simple contract:
 
 ~~~java
 public interface AuthenticationConverter {
@@ -67,9 +67,9 @@ public interface AuthenticationConverter {
 }
 ~~~
 
-Một converter có thể đọc header `X-API-Key` rồi tạo token dành cho API key. Nếu request không mang dữ liệu thuộc cơ chế này, converter trả `null` để filter không bắt đầu xác thực theo cách đó.
+A converter can read the `X-API-Key` header and create an API-key token. If the request carries no data for this mechanism, the converter returns `null` so the filter does not initiate authentication via this path.
 
-Ví dụ token API key tối giản:
+Minimal API key token example:
 
 ~~~java
 import java.util.List;
@@ -97,9 +97,9 @@ final class ApiKeyAuthenticationToken extends AbstractAuthenticationToken {
 }
 ~~~
 
-Token này giữ API key ở vị trí credentials và chưa được xác thực. Sau đó một `AuthenticationProvider` chuyên biệt phải kiểm tra key với nguồn dữ liệu tin cậy, rồi trả token thành công có principal và authorities thích hợp. Converter không được gán `ROLE_ADMIN` chỉ vì request gửi kèm một header tự khai báo role.
+This token holds the API key in credentials and starts unauthenticated. A dedicated `AuthenticationProvider` must then verify the key against a trusted store and return a successful token with the proper principal and authorities. The converter must never assign `ROLE_ADMIN` merely because a request included a self-asserted role header.
 
-Converter cho Servlet:
+Servlet converter:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -119,11 +119,11 @@ final class ApiKeyAuthenticationConverter implements AuthenticationConverter {
 }
 ~~~
 
-Đây là ví dụ trích xuất đầu vào. Ứng dụng thực cần quyết định chính sách đối với header lặp, khoảng trắng, kích thước key, encoding và nguồn gửi; không ghi API key vào log.
+This is an input-extraction example. Production code must define policies for duplicate headers, whitespace, key length, encoding, and caller origin; never log API keys.
 
-### Kiểm thử converter trực tiếp
+### Testing the Converter Directly
 
-`MockHttpServletRequest` cho phép kiểm tra converter mà không cần khởi động server:
+`MockHttpServletRequest` lets you test the converter without starting a server:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -166,11 +166,11 @@ class ApiKeyAuthenticationConverterTest {
 }
 ~~~
 
-Ba ca trên kiểm tra ba điều: dữ liệu hợp lệ được chuyển thành đúng kiểu token; token vẫn chưa xác thực; và request không có dữ liệu phù hợp không tạo token. Chúng chưa kiểm tra API key có hợp lệ hay không. Phần đó cần test provider hoặc test HTTP đi qua filter.
+These three cases verify three facts: valid input turns into the right token type; the token remains unauthenticated; and requests without matching data do not produce a token. They do not verify whether the API key itself is valid—that requires a provider test or an HTTP test passing through the filter.
 
-### Kết hợp converter với AuthenticationFilter
+### Wiring the Converter into AuthenticationFilter
 
-Trong ứng dụng Servlet, `AuthenticationFilter` có thể dùng một `AuthenticationConverter` cùng `AuthenticationManager`. Cấu hình minh họa:
+In Servlet apps, `AuthenticationFilter` can pair an `AuthenticationConverter` with an `AuthenticationManager`. Illustrative configuration:
 
 ~~~java
 AuthenticationFilter apiKeyFilter =
@@ -179,16 +179,16 @@ AuthenticationFilter apiKeyFilter =
 http.addFilterBefore(apiKeyFilter, UsernamePasswordAuthenticationFilter.class);
 ~~~
 
-Đoạn trên giả định `authenticationManager` và `apiKeyConverter` đã được tạo và filter được cấu hình success/failure handler, security context repository, matcher phù hợp. Một ứng dụng có nhiều filter xác thực phải xác định rõ filter nào xử lý request nào. Khi kiểm thử tích hợp, cần kiểm tra cả request không có API key để chắc rằng các cơ chế đăng nhập khác vẫn hoạt động như thiết kế.
+This assumes `authenticationManager` and `apiKeyConverter` are already created and the filter has appropriate success/failure handlers, security context repository, and matchers configured. Applications with multiple authentication filters must clearly define which filter handles which requests. In integration tests, also test requests without an API key to confirm other login mechanisms still work as designed.
 
-## 4. JWT và việc chuyển claims thành authorities
+## 4. JWT and Converting Claims into Authorities
 
-Trong OAuth2 Resource Server, JWT được decoder xử lý trước khi converter ánh xạ principal và authorities. Hai lớp thường gặp:
+In an OAuth2 Resource Server, a decoder processes the JWT before a converter maps the principal and authorities. Two common classes:
 
-- `JwtGrantedAuthoritiesConverter`: chuyển claim scope/scp thành `GrantedAuthority`. Mặc định, các scope được chuyển thành quyền có prefix `SCOPE_`.
-- `JwtAuthenticationConverter`: tạo `JwtAuthenticationToken`, sử dụng converter authorities và chọn claim làm tên principal. Mặc định tên principal thường lấy từ claim `sub`.
+- `JwtGrantedAuthoritiesConverter`: converts `scope`/`scp` claims into `GrantedAuthority`. By default, scopes become authorities prefixed with `SCOPE_`.
+- `JwtAuthenticationConverter`: creates a `JwtAuthenticationToken`, delegates to the authorities converter, and picks a claim as the principal name. By default, the principal name usually comes from the `sub` claim.
 
-Ví dụ token đã được tạo trong test:
+Example token constructed in a test:
 
 ~~~java
 import java.time.Instant;
@@ -203,9 +203,9 @@ Jwt jwt = Jwt.withTokenValue("fake-token-for-test")
         .build();
 ~~~
 
-`Jwt` trong test là một đối tượng Java đã có claims; tạo nó bằng builder **không xác minh chữ ký JWT**. Nó phù hợp để kiểm tra logic chuyển đổi. Việc xác minh token thật cần kiểm thử `JwtDecoder`/validator hoặc resource server được cấu hình với cơ chế xác minh thật.
+`Jwt` in tests is a Java object already holding claims; building it via the builder **does not verify a JWT signature**. It is suitable for testing conversion logic. Real token verification requires testing `JwtDecoder`/validators or a resource server configured with real verification.
 
-### Kiểm thử JwtGrantedAuthoritiesConverter mặc định
+### Testing the Default JwtGrantedAuthoritiesConverter
 
 ~~~java
 import java.util.Collection;
@@ -268,11 +268,11 @@ class JwtGrantedAuthoritiesConverterTest {
 }
 ~~~
 
-`JwtGrantedAuthoritiesConverter` nhận các dạng claim scope phổ biến: `scope` dạng chuỗi phân tách bằng khoảng trắng hoặc `scp` dạng collection. Nếu ứng dụng dùng tên claim khác, prefix khác hoặc định dạng khác, phải cấu hình converter và viết test theo hợp đồng dữ liệu thực tế.
+`JwtGrantedAuthoritiesConverter` accepts standard scope claim formats: a space-delimited `scope` string or a `scp` collection. If an application uses another claim name, prefix, or format, configure the converter and write tests matching the actual data contract.
 
-### Ánh xạ claim tùy chỉnh
+### Custom Claim Mapping
 
-Nhiều hệ thống phát hành claim riêng như:
+Many systems issue custom claims such as:
 
 ~~~json
 {
@@ -281,7 +281,7 @@ Nhiều hệ thống phát hành claim riêng như:
 }
 ~~~
 
-Không nên giả định `permissions` tự động được Spring Security hiểu giống `scope`. Có thể tạo converter riêng:
+Never assume `permissions` is automatically understood by Spring Security like `scope`. You can create a custom converter:
 
 ~~~java
 import java.util.ArrayList;
@@ -316,9 +316,9 @@ final class PermissionsClaimConverter
 }
 ~~~
 
-Converter này chỉ chấp nhận collection chuỗi và bỏ qua phần tử sai kiểu hoặc rỗng. Quy tắc prefix `PERM_` là lựa chọn minh họa của ứng dụng; nếu `AuthorizationManager` yêu cầu `REPORT_READ` thì converter phải ánh xạ đúng tên đó, không tự thêm prefix không tương thích.
+This converter accepts only a collection of strings and ignores wrong types or blank entries. The `PERM_` prefix is an illustrative application choice; if `AuthorizationManager` requires `REPORT_READ`, the converter must map to that exact name instead of adding an incompatible prefix.
 
-Kiểm thử:
+Test:
 
 ~~~java
 import java.util.Collection;
@@ -387,11 +387,11 @@ class PermissionsClaimConverterTest {
 }
 ~~~
 
-Test trên thể hiện chính sách rõ ràng: claim không đúng kiểu không được tự diễn giải thành quyền. Nếu dữ liệu sai định dạng phải làm xác thực thất bại thay vì trả collection rỗng, hãy thay đổi converter để ném ngoại lệ phù hợp và bổ sung test cho hành vi đó.
+These tests express a clear policy: a mistyped claim must not be coerced into permissions. If malformed data should fail authentication rather than return an empty collection, change the converter to throw an appropriate exception and add a test for that behavior.
 
-### Ghép converter authorities vào JwtAuthenticationConverter
+### Plugging the Authorities Converter into JwtAuthenticationConverter
 
-Để converter JWT tạo principal và token hoàn chỉnh:
+To have the JWT converter build a full authentication token and principal:
 
 ~~~java
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -407,7 +407,7 @@ authenticationConverter.setPrincipalClaimName("sub");
 Authentication authentication = authenticationConverter.convert(jwt);
 ~~~
 
-Test cần xác minh cả tên principal và authorities:
+Tests should assert both the principal name and authorities:
 
 ~~~java
 import java.util.List;
@@ -446,13 +446,13 @@ class JwtAuthenticationConverterComponentTest {
 }
 ~~~
 
-`JwtAuthenticationConverter` chỉ chuyển một `Jwt` có sẵn thành token xác thực ở tầng resource server. Không dùng test này để kết luận JWT được ký bởi issuer tin cậy hoặc chưa hết hạn; các kiểm tra đó diễn ra ở decoder/validator trước bước chuyển đổi.
+`JwtAuthenticationConverter` only converts an existing `Jwt` into a resource-server authentication token. Never use this test to conclude that a JWT was signed by a trusted issuer or has not expired; those checks happen in the decoder/validator prior to conversion.
 
-## 5. GrantedAuthoritiesMapper cho OAuth2/OIDC
+## 5. GrantedAuthoritiesMapper for OAuth2/OIDC
 
-Khi đăng nhập qua OAuth2/OIDC, Spring Security có thể nhận authorities từ các đối tượng `OAuth2User` hoặc `OidcUser`. `GrantedAuthoritiesMapper` cho phép chuẩn hóa collection authorities, chẳng hạn thêm role nội bộ hoặc loại bỏ authority không phù hợp với chính sách ứng dụng.
+When logging in via OAuth2/OIDC, Spring Security can obtain authorities from `OAuth2User` or `OidcUser` objects. `GrantedAuthoritiesMapper` lets you normalize that authority collection—for instance, adding internal roles or filtering out authorities that do not fit application policy.
 
-Hợp đồng:
+Contract:
 
 ~~~java
 public interface GrantedAuthoritiesMapper {
@@ -461,7 +461,7 @@ public interface GrantedAuthoritiesMapper {
 }
 ~~~
 
-Ví dụ mapper chỉ giữ các quyền nội bộ đã được cho phép:
+Example mapper keeping only whitelisted internal permissions:
 
 ~~~java
 import java.util.Collection;
@@ -489,7 +489,7 @@ final class ExternalAuthoritiesMapper implements GrantedAuthoritiesMapper {
 }
 ~~~
 
-Ở đây mapper chỉ chấp nhận hai quyền đã cho phép. Trong thực tế, không nên tin tất cả authority do provider bên ngoài gửi đến: cần xác định rõ claim/attribute nào được tin cậy, quyền nào được ánh xạ và quyền nào bị loại bỏ.
+Here the mapper accepts only two allowed permissions. In practice, never blindly trust every authority sent by an external provider: explicitly specify which claims/attributes are trusted, which permissions map through, and which are dropped.
 
 Test:
 
@@ -531,11 +531,11 @@ class ExternalAuthoritiesMapperTest {
 }
 ~~~
 
-Mapper có thể được đăng ký với cấu hình OAuth2 Login/OIDC qua thuộc tính `userAuthoritiesMapper(...)` của cấu hình đăng nhập tương ứng. Kiểm thử mapper trực tiếp chứng minh quy tắc biến đổi; test tích hợp OAuth2/OIDC vẫn cần xác nhận đúng mapper được cấu hình và đúng authorities đến được `SecurityContext`.
+The mapper can be registered in OAuth2 Login/OIDC configuration via the `userAuthoritiesMapper(...)` option on the login configuration. Testing the mapper directly proves the transformation rules; an OAuth2/OIDC integration test is still needed to confirm the right mapper is wired and the right authorities reach `SecurityContext`.
 
-## 6. Kiểm thử chuyển đổi trong ứng dụng Reactive
+## 6. Testing Conversion in Reactive Applications
 
-Trong WebFlux, converter nhận `ServerWebExchange` và trả `Mono<Authentication>` thông qua `ServerAuthenticationConverter`. Ví dụ API key tương tự Servlet:
+In WebFlux, a converter receives a `ServerWebExchange` and returns `Mono<Authentication>` via `ServerAuthenticationConverter`. API key example analogous to Servlet:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -560,7 +560,7 @@ final class ReactiveApiKeyAuthenticationConverter
 }
 ~~~
 
-Converter Reactive dùng lại token chưa xác thực ở mục 3. Có thể kiểm tra nó bằng `MockServerWebExchange` và `StepVerifier`:
+The Reactive converter reuses the unauthenticated token from Section 3. You can test it with `MockServerWebExchange` and `StepVerifier`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -604,15 +604,15 @@ class ReactiveApiKeyAuthenticationConverterTest {
 }
 ~~~
 
-`MockServerWebExchange`, `MockServerHttpRequest` và `StepVerifier` đến từ các dependency test của Spring WebFlux/Reactor. Bài test này kiểm tra việc trích xuất header và tạo token. Để kiểm tra xác thực thật, phải nối converter vào `AuthenticationWebFilter`/`ReactiveAuthenticationManager` và dùng `WebTestClient` gắn với chuỗi filter của ứng dụng.
+`MockServerWebExchange`, `MockServerHttpRequest`, and `StepVerifier` come from Spring WebFlux/Reactor test dependencies. This test verifies header extraction and token creation. To test real authentication, wire the converter into `AuthenticationWebFilter`/`ReactiveAuthenticationManager` and use `WebTestClient` bound to the application's filter chain.
 
-Với JWT Reactive, việc chuyển `Jwt` thành authorities có thể dùng converter đồng bộ được bọc sang dạng Reactive hoặc một converter Reactive phù hợp với phiên bản Spring Security. Hợp đồng cần giữ nguyên: mapping claim phải cho kết quả giống chính sách ứng dụng; không bỏ qua xác minh chữ ký/issuer/audience của resource server.
+For Reactive JWTs, converting `Jwt` into authorities can use a synchronous converter wrapped for Reactive use or a Reactive converter suited to your Spring Security version. Keep the same contract: claim mapping must match application policy, and never skip resource-server signature/issuer/audience verification.
 
-## 7. Kiểm thử HTTP và giới hạn của các tiện ích giả lập
+## 7. HTTP Testing and the Limits of Mock Helpers
 
-### Servlet với MockMvc
+### Servlet with MockMvc
 
-Khi cấu hình converter vào `AuthenticationFilter` hoặc resource server, `MockMvc` có thể kiểm chứng request đi qua toàn bộ filter chain. Ví dụ nếu API key filter đã được đăng ký và API key hợp lệ được provider xác minh, một request có header có thể nhận `200`; key sai hoặc thiếu có thể bị từ chối theo entry point/handler của ứng dụng.
+Once a converter is wired into `AuthenticationFilter` or a resource server, `MockMvc` can verify requests running through the entire filter chain. For example, if the API key filter is registered and a valid API key is verified by the provider, a request carrying the header can receive `200`, while a missing or invalid key is rejected per the application's entry point/handler:
 
 ~~~java
 mockMvc.perform(get("/api/private/report")
@@ -624,51 +624,51 @@ mockMvc.perform(get("/api/private/report")
         .andExpect(status().isUnauthorized());
 ~~~
 
-Đây là phần thân minh họa của test cần có `MockMvc`, endpoint, filter, manager và provider tương ứng. Nếu converter trả `null` khi thiếu header, request có thể tiếp tục qua cơ chế xác thực khác hoặc bị từ chối; kết quả phụ thuộc `SecurityFilterChain`.
+This is an illustrative test body requiring matching `MockMvc`, endpoint, filter, manager, and provider setup. If the converter returns `null` when the header is missing, the request may fall through to another authentication mechanism or be rejected; the result depends on `SecurityFilterChain`.
 
-### JWT giả lập không kiểm tra converter mặc định
+### Simulated JWT Does Not Test Default Converters
 
-`spring-security-test` có `jwt()` cho MockMvc và tiện ích tương ứng cho WebTestClient. Các tiện ích này tạo sẵn `JwtAuthenticationToken`/ngữ cảnh đã xác thực để kiểm tra rule phân quyền. Nếu cần chứng minh `JwtGrantedAuthoritiesConverter` tùy chỉnh đang được gọi, hãy:
+`spring-security-test` offers `jwt()` for MockMvc and a corresponding helper for WebTestClient. These helpers pre-build a `JwtAuthenticationToken`/authenticated context to test authorization rules. If you need to prove a custom `JwtGrantedAuthoritiesConverter` is invoked, you should:
 
-- Kiểm thử converter trực tiếp như mục 4; và/hoặc
-- Cấu hình resource server dùng converter tùy chỉnh, gửi request qua filter chain và kiểm tra quyền được ánh xạ.
+- Test the converter directly as in Section 4; and/or
+- Configure the resource server with the custom converter, send a request through the filter chain, and verify the mapped authorities.
 
-Không kết luận converter hoạt động chỉ vì test `jwt().authorities(...)` được phép: test có thể đã cung cấp authorities trực tiếp mà không chạy bước chuyển claim.
+Do not conclude a converter works just because a `jwt().authorities(...)` test passes: that test may supply authorities directly without running claim conversion.
 
-### OAuth2/OIDC giả lập
+### Simulated OAuth2/OIDC
 
-`oauth2Login()` và `oidcLogin()` hỗ trợ tạo principal/authorities cho kiểm thử ứng dụng sau đăng nhập. Nếu ứng dụng có `GrantedAuthoritiesMapper`, cần có test mapper trực tiếp và một test tích hợp xác nhận mapper được áp dụng. Các tiện ích giả lập không xác minh redirect, callback, chữ ký ID token hoặc giao tiếp với Identity Provider thực.
+`oauth2Login()` and `oidcLogin()` help construct a principal/authorities for testing post-login application behavior. If the application uses a `GrantedAuthoritiesMapper`, test the mapper directly and include an integration test confirming the mapper is applied. Simulated helpers do not verify redirects, callbacks, ID token signatures, or communication with a real Identity Provider.
 
-## 8. Các lỗi thường gặp khi viết converter
+## 8. Common Converter Mistakes
 
-**Đánh dấu token là authenticated trong converter.** Dữ liệu đến từ request vẫn chưa được tin cậy. Converter chỉ trích xuất thông tin và tạo token chưa xác thực; provider hoặc manager mới kiểm tra credentials rồi tạo kết quả thành công.
+**Marking the token as authenticated inside the converter.** Input arriving from a request is still untrusted. A converter only extracts data and creates an unauthenticated token; a provider or manager verifies credentials and returns the authenticated result.
 
-**Gán authorities từ header client tự khai báo.** Một header như `X-Role: ADMIN` không phải bằng chứng quyền. Authorities cần đến từ dữ liệu đã xác minh, chẳng hạn bản ghi tài khoản tin cậy hoặc claims của JWT đã được decoder xác minh.
+**Granting authorities from self-asserted client headers.** A header like `X-Role: ADMIN` is not proof of authority. Authorities must come from verified data, such as a trusted account record or claims of a JWT already verified by a decoder.
 
-**Nhầm JwtAuthenticationConverter với JwtDecoder.** Converter ánh xạ một `Jwt` đã có; decoder xác minh và tạo JWT từ token. Test builder tạo `Jwt` không chứng minh chữ ký, issuer, audience hoặc thời hạn được xác minh.
+**Confusing JwtAuthenticationConverter with JwtDecoder.** The converter maps an existing `Jwt`; the decoder verifies and creates the `Jwt` from a raw token. Building a `Jwt` with the test builder does not prove signatures, issuer, audience, or expiration were verified.
 
-**Dùng sai claim hoặc prefix.** `scope: "reports.read"` thường thành `SCOPE_reports.read`. Nếu access rule dùng `hasAuthority("reports.read")`, nó không khớp. Hãy kiểm tra giá trị authority cuối cùng bằng assertion cụ thể.
+**Using the wrong claim or prefix.** `scope: "reports.read"` typically becomes `SCOPE_reports.read`. If an access rule checks `hasAuthority("reports.read")`, it will not match. Assert exact final authority values explicitly.
 
-**Giả định mọi claim đều là chuỗi.** Claim có thể thiếu, sai kiểu hoặc chứa phần tử không hợp lệ. Converter cần định nghĩa chính sách rõ: bỏ qua, trả danh sách rỗng hay báo lỗi; test phải bao phủ từng nhánh.
+**Assuming every claim is a string.** Claims can be missing, mistyped, or contain invalid items. Converters need a clear policy—skip, return an empty list, or fail—and tests must cover every branch.
 
-**Bỏ qua dữ liệu trùng lặp.** Một claim có thể chứa cùng permission nhiều lần. Nếu kết quả dùng collection, hãy quyết định có khử trùng lặp không và viết test theo hợp đồng đó.
+**Overlooking duplicate entries.** A claim might list the same permission multiple times. If returning a collection, decide whether to deduplicate and test that contract.
 
-**Làm rơi principal name.** Một converter có thể ánh xạ đúng quyền nhưng chọn sai claim làm `Authentication.getName()`. Điều này ảnh hưởng audit, kiểm tra chủ sở hữu và log nghiệp vụ. Test cả principal và authorities.
+**Dropping or mis-mapping the principal name.** A converter might map authorities properly yet pull `Authentication.getName()` from the wrong claim. This breaks auditing, ownership checks, and business logs. Test both principal and authorities.
 
-**Dùng tiện ích mock để kết luận converter chạy.** `@WithMockUser`, `jwt()` hoặc `oauth2Login()` có thể tạo sẵn danh tính/quyền. Chúng phù hợp để kiểm tra authorization; muốn kiểm tra conversion phải gọi converter hoặc chạy đúng luồng filter.
+**Using mock helpers to claim the converter ran.** `@WithMockUser`, `jwt()`, or `oauth2Login()` can pre-populate identity and permissions. They are suited for authorization tests; to test conversion, call the converter or run the real filter flow.
 
-**Không phân biệt Servlet và Reactive.** `AuthenticationConverter` trả `Authentication`; `ServerAuthenticationConverter` trả `Mono<Authentication>`. Test Reactive phải kiểm tra cả giá trị phát ra và completion/error của publisher.
+**Conflating Servlet and Reactive.** `AuthenticationConverter` returns `Authentication`; `ServerAuthenticationConverter` returns `Mono<Authentication>`. Reactive tests must verify both emitted items and publisher completion/error signals.
 
-**Để credentials lộ trong kết quả hoặc log.** Token đầu vào chỉ nên tồn tại ở nơi cần thiết để xác thực. Không in API key/bearer token, không đưa chúng vào assertion message hoặc log chẩn đoán.
+**Exposing credentials in outputs or logs.** Input tokens should live only where needed for authentication. Never print API keys or bearer tokens, and never include them in assertion messages or diagnostic logs.
 
-## 9. Bài thực hành
+## 9. Practice Exercises
 
-1. Viết một `AuthenticationConverter` đọc header `X-Client-Token`, trả `null` nếu thiếu và tạo token chưa xác thực nếu có. Kiểm tra token không có authority trước khi provider xác minh.
-2. Viết provider kiểm tra API key giả lập từ một map tin cậy. Test key hợp lệ trả principal và authority; key sai bị từ chối. Ghép converter với provider để kiểm tra toàn luồng.
-3. Thay claim `scope` bằng claim `permissions` dạng collection. Dùng `PermissionsClaimConverter` để tạo authority và kiểm tra claim thiếu, sai kiểu, chuỗi rỗng, quyền trùng.
-4. Cấu hình `JwtAuthenticationConverter` dùng claim `preferred_username` làm principal. Test rằng `Authentication.getName()` là username mong đợi và authorities khớp.
-5. Thêm `GrantedAuthoritiesMapper` cho OAuth2/OIDC, chỉ giữ các quyền nội bộ được phép. Kiểm tra authority ngoài danh sách không thể tự biến thành role quản trị.
-6. Chạy một test `jwt()` để xác minh endpoint phân quyền và so sánh với test resource server thật có converter tùy chỉnh. Giải thích vì sao hai test cung cấp bằng chứng khác nhau.
-7. Viết test `ServerAuthenticationConverter` cho WebFlux với header có/không có, sau đó dùng `WebTestClient` xác nhận request qua filter chain.
+1. Write an `AuthenticationConverter` that reads the `X-Client-Token` header, returns `null` if missing, and builds an unauthenticated token if present. Verify that the token holds no authorities before provider verification.
+2. Write a provider that checks simulated API keys against a trusted map. Test that a valid key returns a principal and authority while an invalid key is rejected. Combine the converter with the provider to test the full flow.
+3. Replace the `scope` claim with a collection claim `permissions`. Use `PermissionsClaimConverter` to build authorities and test missing claims, wrong types, blank strings, and duplicate permissions.
+4. Configure `JwtAuthenticationConverter` to use the `preferred_username` claim as the principal. Test that `Authentication.getName()` matches the expected username and authorities match.
+5. Add a `GrantedAuthoritiesMapper` for OAuth2/OIDC that retains only whitelisted internal permissions. Verify that an unlisted authority cannot turn into an admin role.
+6. Run a `jwt()` test to verify endpoint authorization and compare it with a real resource-server test using a custom converter. Explain why the two tests provide different kinds of evidence.
+7. Write a `ServerAuthenticationConverter` test for WebFlux with and without the header, then use `WebTestClient` to verify requests passing through the filter chain.
 
-Một bộ kiểm thử converter tốt xác minh **đầu vào nào được chấp nhận, đối tượng Authentication/authorities nào được tạo ra và dữ liệu nào vẫn chưa được tin cậy**. Khi kết hợp test component với test filter/HTTP, bạn có thể phát hiện cả lỗi ánh xạ quyền lẫn lỗi tích hợp trước khi chúng làm sai quyết định truy cập.
+A strong converter test suite verifies **which inputs are accepted, which Authentication/authorities objects are created, and which data remains untrusted**. Combining component tests with filter/HTTP tests catches both authority-mapping errors and integration mistakes before they corrupt access decisions.

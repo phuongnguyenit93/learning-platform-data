@@ -1,21 +1,21 @@
-# Bucket, scope và collection trong tổ chức dữ liệu Couchbase
+# Bucket, Scope, and Collection in Couchbase Data Organization
 
-> **Chương:** Nền tảng Couchbase  
-> **Ngữ cảnh:** Spring Data Couchbase — xây dựng tầng truy cập dữ liệu bằng document mapping, repository, CouchbaseTemplate và SQL++; chuẩn bị nền tảng cho thiết kế chỉ mục, TTL, CAS, giao dịch, hiệu năng và API reactive.
+> **Chapter:** Couchbase Foundations  
+> **Context:** Spring Data Couchbase — building the data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; laying the foundation for index design, TTL, CAS, transactions, performance, and reactive APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **bucket**, **scope**, **collection** và **document** về phạm vi, trách nhiệm, cấu hình và quyền truy cập.
-- Chọn cấu trúc dữ liệu phù hợp cho hệ thống nhiều miền nghiệp vụ, nhiều tenant hoặc nhiều vòng đời dữ liệu.
-- Tạo và truy cập collection bằng Couchbase Java SDK, SQL++ và Spring Data Couchbase.
-- Biết những thiết lập nào thường nằm ở bucket, scope hoặc collection; hiểu quan hệ giữa collection và chỉ mục, TTL, CAS, transaction.
-- Nhận ra các lỗi thường gặp khi đổi đường dẫn dữ liệu, thiết kế nhiều collection và triển khai ứng dụng.
+- Distinguish **bucket**, **scope**, **collection**, and **document** in terms of scope, responsibilities, configuration, and access permissions.
+- Choose an appropriate data structure for systems with multiple business domains, multiple tenants, or multiple data lifecycles.
+- Create and access collections using the Couchbase Java SDK, SQL++, and Spring Data Couchbase.
+- Know which settings typically belong at the bucket, scope, or collection level; understand the relationship between collections and indexes, TTL, CAS, and transactions.
+- Recognize common pitfalls when changing data paths, designing multiple collections, and deploying applications.
 
-## 2. Mô hình phân cấp
+## 2. The Hierarchical Model
 
-Couchbase lưu dữ liệu dưới dạng **document**, thường là JSON. Trên một cluster, document được tổ chức theo thứ tự:
+Couchbase stores data as **documents**, typically JSON. On a cluster, documents are organized in the following hierarchy:
 
 ~~~text
 Cluster
@@ -30,25 +30,25 @@ Cluster
         └── Collection: categories
 ~~~
 
-Ba tầng tổ chức có vai trò khác nhau:
+The organizational tiers have distinct roles:
 
-| Tầng | Trả lời câu hỏi | Ví dụ | Trách nhiệm điển hình |
+| Tier | Answers the Question | Example | Typical Responsibilities |
 |---|---|---|---|
-| **Bucket** | Dữ liệu thuộc vùng lưu trữ/tài nguyên nào? | `commerce` | Cấu hình lưu trữ, dung lượng, bản sao dữ liệu và chính sách ở cấp bucket |
-| **Scope** | Các tập dữ liệu thuộc miền logic nào? | `sales` | Nhóm collection cùng miền nghiệp vụ, ranh giới thuận tiện cho quyền và truy vấn |
-| **Collection** | Đây là loại dữ liệu nào được quản lý cùng nhau? | `orders` | Chứa document, là đích KV, SQL++ và chỉ mục |
-| **Document** | Bản ghi cụ thể nào? | `order::1001` | JSON hoặc giá trị hỗ trợ khác, document ID, CAS, expiry và metadata |
+| **Bucket** | Which storage/resource pool does the data belong to? | `commerce` | Storage configuration, capacity, data replicas, and bucket-level policies |
+| **Scope** | Which logical domain do these datasets belong to? | `sales` | Groups collections in the same business domain; convenient boundary for permissions and queries |
+| **Collection** | Which type of data is managed together here? | `orders` | Holds documents; target for KV, SQL++, and indexes |
+| **Document** | Which specific record? | `order::1001` | JSON or other supported value, document ID, CAS, expiry, and metadata |
 
-Đường dẫn đầy đủ đến một collection là:
+The full path to a collection is:
 
 ~~~text
 bucket.scope.collection
 commerce.sales.orders
 ~~~
 
-Đường dẫn này gọi là **keyspace** của collection khi sử dụng SQL++. Một document được định vị bằng **bucket + scope + collection + document ID**. Do đó, hai collection khác nhau có thể cùng chứa document ID `1001` mà không đụng khóa; ngược lại, trong *một* collection, document ID phải duy nhất.
+This path is called the collection's **keyspace** when using SQL++. A document is located by **bucket + scope + collection + document ID**. Consequently, two different collections can both contain document ID `1001` without key collision; conversely, within *one* collection, document IDs must be unique.
 
-**Không nhầm tầng tổ chức với topology:** bucket không phải một server, và collection không bị cố định ở một node. Data Service phân phối dữ liệu của bucket lên các Data node của cluster.
+**Do not confuse data organization tiers with topology:** a bucket is not a single server, and a collection is not pinned to a single node. The Data Service distributes a bucket's data across the cluster's Data nodes.
 
 ~~~mermaid
 flowchart TD
@@ -69,50 +69,50 @@ flowchart TD
     S2 --> CA
 ~~~
 
-## 3. Bucket: vùng chứa dữ liệu và tài nguyên
+## 3. Bucket: Data and Resource Container
 
-**Bucket** là ranh giới lưu trữ cấp cao để tổ chức document trong cluster. Khi thiết kế bucket, cần quan tâm đến:
+A **Bucket** is the top-level storage boundary for organizing documents in a cluster. When designing a bucket, consider:
 
-- **Loại bucket và cơ chế lưu trữ:** tùy phiên bản, tính năng triển khai và yêu cầu sử dụng. Chẳng hạn bucket kiểu Couchbase dùng để lưu trữ bền vững; một số triển khai còn cung cấp lựa chọn kiểu Ephemeral cho dữ liệu được giữ trong bộ nhớ. Không giả định mọi loại bucket có cùng khả năng persistence, recovery hay transaction.
-- **Giới hạn tài nguyên:** bucket có các thiết lập dung lượng bộ nhớ và mức sử dụng lưu trữ; đặt quá nhiều bucket làm tăng chi phí quản trị và chia nhỏ tài nguyên.
-- **Replica dữ liệu:** phân phối bản sao phân vùng trên Data node nhằm tăng khả năng khôi phục khi node hỏng; replica không thay thế backup.
-- **Durability và chính sách dữ liệu:** ứng dụng có thể chọn yêu cầu độ bền khi ghi; thiết lập hiệu lực chi tiết phụ thuộc phiên bản, loại bucket và cơ chế ghi.
-- **Expiry/TTL:** một số thiết lập thời gian sống áp dụng ở mức bucket và có thể liên quan đến cấu hình collection hoặc từng document.
-- **Quản lý và bảo mật:** bucket là đơn vị quan trọng khi cấp quyền, giám sát và vận hành.
+- **Bucket type and storage engine:** depends on version, deployment features, and usage requirements. For example, a Couchbase-type bucket provides persistent storage; some deployments also offer Ephemeral buckets for in-memory data. Do not assume all bucket types have the same persistence, recovery, or transaction capabilities.
+- **Resource limits:** buckets have memory quota and storage usage settings; creating too many buckets increases administrative overhead and fragments resources.
+- **Data replicas:** distributes partition replicas across Data nodes to improve recovery when a node fails; replicas do not replace backups.
+- **Durability and data policies:** applications can request durability requirements on writes; exact effective behavior depends on version, bucket type, and write mechanism.
+- **Expiry/TTL:** some lifetime settings apply at the bucket level and can interact with collection or per-document settings.
+- **Management and security:** the bucket is a primary unit for access control, monitoring, and operations.
 
-Các document trong một bucket được phân phối qua **vBucket** (phân vùng logic) trên các Data node. Replica vBucket được dùng cho tính sẵn sàng của dữ liệu. Cách phân vùng không làm thay đổi đường dẫn logic `commerce.sales.orders` của ứng dụng.
+Documents within a bucket are distributed via **vBuckets** (logical partitions) across Data nodes. vBucket replicas provide data availability. This partitioning does not change the application's logical path `commerce.sales.orders`.
 
-### Khi nào tạo bucket riêng?
+### When to Create a Separate Bucket?
 
-Cân nhắc tách bucket khi cần **chính sách tài nguyên, lưu trữ hoặc vận hành độc lập**. Ví dụ, hệ thống có dữ liệu nghiệp vụ quan trọng và một tập dữ liệu tạm có cách lưu trữ/khôi phục hoàn toàn khác nhau. Quyết định dựa trên nhu cầu cách ly thực tế.
+Consider separating buckets when you need **independent resource, storage, or operational policies**. For example, a system might have critical business data alongside a temporary dataset with completely different storage/recovery rules. Base the decision on real isolation requirements.
 
-**Không cần tạo một bucket cho mỗi loại document.** Với phần lớn miền nghiệp vụ chung tài nguyên, có thể dùng các scope và collection bên trong một bucket để tránh phân mảnh cấu hình.
+**You do not need a separate bucket for every document type.** For most business domains sharing resources, you can use scopes and collections within a single bucket to avoid configuration fragmentation.
 
-### Bucket khác cơ sở dữ liệu quan hệ thế nào?
+### How Does a Bucket Differ from a Relational Database?
 
-Bucket đôi khi được so sánh với một database, scope với schema, collection với table. Phép so sánh này giúp hình dung **đường dẫn**, nhưng không đồng nhất ý nghĩa:
+A bucket is sometimes compared to a database, a scope to a schema, and a collection to a table. This analogy helps visualize the **path**, but their semantics are not identical:
 
-- Collection chứa các document JSON có thể khác cấu trúc; nó không tự ép mọi record theo một schema cột cố định.
-- Quan hệ giữa document không mặc nhiên có foreign key, cascade hoặc các ràng buộc như hệ quản trị quan hệ.
-- Truy vấn SQL++ có thể kết hợp collection và cấu trúc JSON linh hoạt, nhưng việc thiết kế chỉ mục và tính nhất quán cần hiểu riêng.
+- A collection holds JSON documents that can vary in structure; it does not enforce a fixed-column schema on every record.
+- Relationships between documents do not automatically have foreign keys, cascades, or relational RDBMS constraints.
+- SQL++ queries can join collections and flexible JSON structures, but index design and consistency require separate understanding.
 
-## 4. Scope: nhóm collection theo miền logic
+## 4. Scope: Grouping Collections by Logical Domain
 
-**Scope** là đơn vị nhóm collection bên trong một bucket. Tổ chức theo scope giúp giữ một miền chức năng rõ ràng, chẳng hạn:
+A **Scope** is a unit for grouping collections within a bucket. Organizing by scope keeps functional domains clear, for example:
 
 - `sales`: `orders`, `payments`, `refunds`.
 - `catalog`: `products`, `categories`.
 - `identity`: `users`, `sessions`.
 
-Scope tạo điểm đặt tên và phân quyền tiện lợi. Tùy mô hình RBAC của Couchbase, quyền truy cập có thể được giới hạn tới bucket, scope hoặc collection. Ví dụ service chỉ đọc catalog không cần quyền ghi vào collection orders.
+Scopes provide a convenient naming and authorization boundary. Depending on Couchbase's RBAC model, access permissions can be scoped to a bucket, scope, or collection. For instance, a catalog read-only service does not need write access to the orders collection.
 
-Scope cũng hữu ích khi truy vấn: có thể đặt **query context** là một scope để viết tên collection ngắn gọn hơn. Tuy nhiên, trong tài liệu kỹ thuật và SQL++ chia sẻ giữa nhiều môi trường, ghi đầy đủ `bucket.scope.collection` thường dễ đọc và ít gây nhầm lẫn.
+Scopes are also handy when querying: you can set a **query context** to a scope to write shorter collection names. However, in technical documentation and SQL++ shared across environments, writing the full `bucket.scope.collection` path is usually clearer and less error-prone.
 
-**Scope không phải** bucket con có quota bộ nhớ/replica tách biệt hoàn toàn. Những chính sách ở cấp bucket vẫn ảnh hưởng các scope bên trong. Nếu cần cách ly tài nguyên vật lý hoặc chính sách lưu trữ riêng, phải đánh giá bucket/cluster và cấu hình triển khai phù hợp.
+**A scope is not** a sub-bucket with completely isolated memory quotas or replica settings. Bucket-level policies still affect the scopes inside it. If you need physical resource isolation or separate storage policies, evaluate separate buckets/clusters and appropriate deployment configurations.
 
-## 5. Collection: tập document theo loại dữ liệu
+## 5. Collection: A Set of Documents by Data Type
 
-**Collection** là đơn vị mà API KV và nhiều truy vấn SQL++ nhắm tới trực tiếp. Thay vì trộn mọi thứ vào một collection rồi dùng trường `type` để phân biệt, có thể tổ chức:
+A **Collection** is the unit directly targeted by the KV API and many SQL++ queries. Instead of mixing everything into one collection and relying on a `type` field to distinguish records, you can organize:
 
 ~~~text
 commerce.sales.orders
@@ -120,7 +120,7 @@ commerce.sales.payments
 commerce.catalog.products
 ~~~
 
-Một document trong `orders`:
+A document in `orders`:
 
 ~~~json
 {
@@ -137,24 +137,24 @@ Một document trong `orders`:
 }
 ~~~
 
-Đường dẫn của document là `commerce.sales.orders` + ID `order::1001`. ID là metadata của document, **không tự xuất hiện** thành trường `id` trong JSON. Truy vấn SQL++ lấy ID qua `META(o).id`.
+The document's location is `commerce.sales.orders` + ID `order::1001`. The ID is document metadata and **does not automatically appear** as an `id` field inside the JSON. SQL++ queries retrieve the ID via `META(o).id`.
 
-**Collection không tự đảm bảo schema đồng nhất.** Cùng một collection vẫn có thể chứa nhiều dạng document, nên ứng dụng phải có chiến lược kiểm tra dữ liệu, phiên bản schema và migration. Trường `type` trong JSON ở ví dụ là lựa chọn nghiệp vụ, không phải điều kiện bắt buộc của Couchbase.
+**A collection does not automatically enforce a uniform schema.** The same collection can still contain documents of different shapes, so the application must have a strategy for data validation, schema versioning, and migration. The `type` field in the JSON example above is a business choice, not a Couchbase requirement.
 
-### Vì sao chọn collection riêng?
+### Why Choose Separate Collections?
 
-- Cô lập tập dữ liệu ở mức tên, quyền truy cập và chỉ mục.
-- Thiết kế GSI theo truy vấn của từng loại document; query service biết chính xác keyspace cần đọc.
-- Quản lý vòng đời dữ liệu và một số chính sách expiry ở cấp collection khi môi trường hỗ trợ.
-- Hạn chế việc mọi truy vấn phải thêm `WHERE type = ...` trên một collection quá rộng.
+- Isolates datasets at the naming, access control, and index levels.
+- Enables designing GSIs tailored to each document type's queries; the Query Service knows the exact keyspace to read.
+- Manages data lifecycles and certain expiry policies at the collection level where supported by the environment.
+- Reduces the need for every query to add `WHERE type = ...` over an overly broad collection.
 
-Chi phí đi kèm là số collection/index lớn hơn, chính sách quản lý nhiều hơn và công việc migration phức tạp hơn. Không nên tạo collection vô hạn theo từng người dùng, đơn hàng hoặc thực thể nhỏ.
+The trade-off is more collections/indexes, more policies to manage, and more complex migrations. Do not create unbounded collections per user, order, or small entity.
 
-## 6. Thiết kế mô hình tổ chức dữ liệu theo bài toán
+## 6. Designing the Data Organization Model by Problem
 
-Giả sử xây dựng một hệ thống thương mại điện tử dùng Spring Data Couchbase.
+Suppose we are building an e-commerce system with Spring Data Couchbase.
 
-### Phương án nền tảng
+### Baseline Layout
 
 ~~~text
 Bucket: commerce
@@ -168,25 +168,25 @@ Bucket: commerce
     └── Collection: profiles
 ~~~
 
-Cách thiết kế này chia **miền nghiệp vụ** ở scope và **loại document** ở collection. Nó phù hợp khi các miền dùng chung bucket và chính sách tài nguyên.
+This design separates **business domains** at the scope level and **document types** at the collection level. It fits when domains share a bucket and resource policies.
 
-| Phương án | Khi phù hợp | Cân nhắc |
+| Option | When It Fits | Considerations |
 |---|---|---|
-| Một bucket, nhiều scope theo miền | Nhiều nhóm chức năng dùng chung tài nguyên | Dễ nhìn cấu trúc, quyền theo miền |
-| Một scope, nhiều collection theo loại | Ứng dụng nhỏ, ít miền nghiệp vụ | Đơn giản nhưng dễ phải tổ chức lại khi tăng quy mô |
-| Bucket riêng cho miền đặc biệt | Cần quota, lưu trữ, replica hoặc vận hành độc lập | Tốn quản trị và tài nguyên hơn |
-| Scope/collection cho mỗi tenant | Số tenant ít, có nhu cầu cách ly logic/quyền rõ ràng | Số lượng keyspace, index và tác vụ vận hành tăng theo tenant |
-| Tenant chung collection, phân biệt bằng `tenantId` | Nhiều tenant, cách ly ở tầng ứng dụng | Bắt buộc chặn truy cập chéo tenant bằng thiết kế API/quyền và điều kiện truy vấn chặt chẽ |
+| One bucket, multiple scopes by domain | Multiple functional groups sharing resources | Clear structure, domain-level permissions |
+| One scope, multiple collections by type | Small application, few business domains | Simple, but may need reorganization as scale grows |
+| Separate bucket for special domain | Needs independent quota, storage, replicas, or operations | Higher administrative and resource overhead |
+| Scope/collection per tenant | Few tenants with clear logical/permission isolation needs | Number of keyspaces, indexes, and operational tasks scales with tenants |
+| Shared collection across tenants, distinguished by `tenantId` | Many tenants with application-layer isolation | Must prevent cross-tenant access via strict API/permission design and query predicates |
 
-### Multi-tenant không có một đáp án duy nhất
+### Multi-Tenancy Has No Single Answer
 
-Với hàng nghìn tenant nhỏ, mô hình một collection cho mỗi tenant có thể tạo số lượng collection/index khó vận hành và chạm giới hạn theo phiên bản. Một collection chung với `tenantId` trong khóa/index thường phù hợp hơn về quản trị, nhưng yêu cầu mọi đường đọc/ghi phải ràng buộc tenant chặt chẽ.
+With thousands of small tenants, a one-collection-per-tenant model can create an unmanageable number of collections/indexes and hit version limits. A shared collection with `tenantId` in keys/indexes is usually better operationally, but requires every read/write path to enforce tenant boundaries strictly.
 
-Ngược lại, tenant cần chính sách độc lập, quyền riêng hoặc quản trị vòng đời riêng có thể đáng để cân nhắc scope, collection hoặc bucket riêng. **Tách tên collection không mặc nhiên bảo đảm cách ly bảo mật** nếu tài khoản ứng dụng vẫn có quyền trên toàn bucket.
+Conversely, tenants requiring independent policies, dedicated permissions, or separate lifecycle management may justify separate scopes, collections, or buckets. **Separating collection names does not automatically guarantee security isolation** if the application account still has permissions across the whole bucket.
 
-### Chọn document ID
+### Choosing Document IDs
 
-Trong một collection, nên tạo ID ổn định và có quy ước dễ quản lý:
+Within a collection, generate stable, manageable IDs by convention:
 
 ~~~text
 orders / order::1001
@@ -194,32 +194,32 @@ products / sku::A1
 profiles / customer::87
 ~~~
 
-Nếu nhiều tenant chung collection, cần xem xét đưa tenant vào quy ước khóa:
+If multiple tenants share a collection, consider incorporating the tenant into the key convention:
 
 ~~~text
 tenant::42::order::1001
 tenant::99::order::1001
 ~~~
 
-Khi đọc theo ID, ứng dụng vẫn phải xác thực tenant của người gọi; tên khóa không thay thế kiểm soát quyền. Với trường hợp cần định tuyến theo tenant hoặc truy vấn phạm vi tenant, hãy cân nhắc đặc tính phân phối của khóa, chỉ mục và mẫu truy cập thực tế.
+When reading by ID, the application must still verify the caller's tenant; key naming does not replace authorization checks. When tenant-scoped routing or range queries are needed, consider key distribution characteristics, indexes, and actual access patterns.
 
-## 7. Tạo bucket, scope, collection và phân quyền
+## 7. Creating Buckets, Scopes, Collections, and Permissions
 
-Có thể tạo bucket, scope và collection từ giao diện Couchbase, công cụ dòng lệnh hoặc API quản trị phù hợp với môi trường. Luồng vận hành thông thường:
+Buckets, scopes, and collections can be created via the Couchbase UI, CLI tools, or management APIs suited to your environment. Typical workflow:
 
-1. Tạo bucket `commerce` với loại lưu trữ, dung lượng, replica và chính sách cần thiết.
-2. Trong bucket, tạo scope `sales` và `catalog`.
-3. Trong `sales`, tạo collection `orders` và `payments`; trong `catalog`, tạo `products`.
-4. Cấp quyền tối thiểu cho từng ứng dụng; tài khoản ứng dụng không cần quyền tạo/xóa bucket hay index nếu chỉ đọc/ghi document.
-5. Cấu hình chỉ mục cho truy vấn theo field và thử đọc/ghi từ SDK.
+1. Create bucket `commerce` with the required storage type, quota, replicas, and policies.
+2. Inside the bucket, create scopes `sales` and `catalog`.
+3. Inside `sales`, create collections `orders` and `payments`; inside `catalog`, create `products`.
+4. Grant least-privilege permissions per application; application accounts should not have bucket or index creation/deletion permissions if they only read/write documents.
+5. Configure indexes for field-based queries and test reads/writes from the SDK.
 
-**Mặc định tồn tại `_default` scope và `_default` collection** trong bucket được tạo theo mô hình collection. Một ứng dụng cũ có thể vẫn đang sử dụng `_default._default` mà không khai báo rõ, nên cần kiểm tra trước khi đổi cấu hình.
+**By default, `_default` scope and `_default` collection exist** in buckets created under the collection model. Older applications may still be using `_default._default` without explicitly declaring it, so verify before changing configurations.
 
-Không nên thao tác xóa collection/bucket tùy tiện: xóa container sẽ làm dữ liệu bên trong không còn truy cập được theo đường cũ và có thể gây mất dữ liệu. Việc phục hồi phụ thuộc backup/snapshot và khả năng của môi trường.
+Never delete collections or buckets casually: deleting a container makes its contained data inaccessible via the previous path and can cause data loss. Recovery depends on backups/snapshots and environment capabilities.
 
-## 8. Truy cập collection bằng Couchbase Java SDK
+## 8. Accessing a Collection with the Couchbase Java SDK
 
-Java SDK thể hiện rõ ba cấp đường dẫn. Ví dụ ngắn sau tập trung vào các handle và thao tác KV:
+The Java SDK explicitly reflects the three-level path. The following brief example focuses on handles and KV operations:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -231,7 +231,7 @@ import java.time.Duration;
 
 public class OrderKvExample {
     public static void main(String[] args) {
-        // Dùng cấu hình an toàn của môi trường thực tế thay cho giá trị minh họa.
+        // Use secure environment-specific configuration instead of sample values.
         Cluster cluster = Cluster.connect(
                 "couchbase://localhost", "app-user", "example-password");
 
@@ -258,13 +258,13 @@ public class OrderKvExample {
 }
 ~~~
 
-Trong môi trường thực tế, dùng kết nối TLS/Capella đúng endpoint, đưa thông tin xác thực vào secret manager hoặc biến cấu hình bảo vệ, và tái sử dụng đối tượng cluster/SDK hợp lý thay vì tạo kết nối mới cho mỗi HTTP request.
+In production, use proper TLS/Capella endpoints, store credentials in a secrets manager or protected configuration variables, and reuse cluster/SDK objects appropriately instead of creating a new connection per HTTP request.
 
-**Điểm quan trọng:** `orders.get("order::1001")` chỉ tìm trong `commerce.sales.orders`. Nó không tự tìm trong `commerce.sales.payments` ngay cả khi collection này có document ID giống hệt. Thao tác KV định tuyến đến Data Service theo keyspace và ID, không cần GSI.
+**Key point:** `orders.get("order::1001")` searches only in `commerce.sales.orders`. It does not search in `commerce.sales.payments` even if that collection has an identical document ID. KV operations route to the Data Service by keyspace and ID without needing a GSI.
 
-## 9. Truy vấn SQL++ và chỉ mục theo từng collection
+## 9. SQL++ Queries and Per-Collection Indexes
 
-SQL++ dùng đường dẫn collection để xác định nguồn dữ liệu:
+SQL++ uses the collection path to identify the data source:
 
 ~~~sql
 SELECT
@@ -279,7 +279,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Truy vấn trên cần chỉ mục phù hợp nếu muốn phục vụ hiệu quả ở quy mô lớn. Ví dụ:
+This query needs an appropriate index to perform well at scale. For example:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -288,7 +288,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ~~~
 
-Để xem Couchbase có dùng chỉ mục này hay không:
+To check whether Couchbase uses this index:
 
 ~~~sql
 EXPLAIN
@@ -300,19 +300,19 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Trong kết quả, xem IndexScan, Fetch, Order và index đã chọn. Truy vấn ở trên vẫn có thể cần Fetch để lấy `total` và các trường không nằm trong chỉ mục. **Covering index** là lựa chọn tối ưu khi tránh Fetch đáng giá chi phí lưu trữ và cập nhật index; cần đo thực tế trước khi thêm trường.
+In the output, inspect `IndexScan`, `Fetch`, `Order`, and the selected index. The query above may still need a `Fetch` to retrieve `total` and any fields not in the index. A **covering index** is an optimization when avoiding `Fetch` justifies the index storage and update cost; measure in practice before adding extra fields.
 
-Phân biệt ba tình huống:
+Distinguish three cases:
 
-- `GET` theo document ID: KV, **không cần** primary/secondary index.
-- SQL++ lọc theo field: thường dùng **secondary index** phù hợp của collection được truy vấn.
-- SQL++ không có index thích hợp: có thể lỗi “không có index” hoặc có kế hoạch kém hiệu quả, tùy index hiện hữu và biểu thức truy vấn.
+- `GET` by document ID: KV, **no** primary/secondary index needed.
+- SQL++ filtering by fields: typically uses an appropriate **secondary index** on the queried collection.
+- SQL++ without a suitable index: may fail with a "no index" error or pick an inefficient plan, depending on existing indexes and query predicates.
 
-**Chỉ mục của `commerce.sales.orders` không tự áp dụng cho `commerce.sales.payments`** dù cùng tên field. Collection xác định ranh giới chỉ mục; Query Service xử lý và Index Service duy trì GSI cho từng keyspace.
+**An index on `commerce.sales.orders` does not apply to `commerce.sales.payments`** even if they share the same field names. Collections define index boundaries; the Query Service processes queries and the Index Service maintains GSIs per keyspace.
 
-### Truy vấn nhiều collection
+### Querying Across Multiple Collections
 
-SQL++ hỗ trợ kết hợp dữ liệu từ nhiều collection khi truy vấn và quyền cho phép. Ví dụ:
+SQL++ supports combining data from multiple collections when queries and permissions allow. For example:
 
 ~~~sql
 SELECT
@@ -325,21 +325,21 @@ JOIN `commerce`.`sales`.`payments` AS p
 WHERE o.tenantId = "tenant-42";
 ~~~
 
-Đây là ví dụ logic: khóa liên hệ `orderId` do ứng dụng quản lý. Hiệu năng và dạng JOIN thực tế phụ thuộc phiên bản Couchbase, cú pháp được hỗ trợ, GSI và kế hoạch truy vấn; cần đánh giá `EXPLAIN` trên cả hai phía. Không có ràng buộc khóa ngoại tự động được tạo chỉ vì hai document có cùng ID liên quan.
+This is a logical example: the `orderId` join key is application-managed. Actual JOIN performance and syntax support depend on Couchbase version, supported syntax, GSIs, and the query plan; evaluate `EXPLAIN` on both sides. No automatic foreign key constraint is created just because two documents share a related ID.
 
-## 10. Mapping bucket/scope/collection trong Spring Data Couchbase
+## 10. Mapping Bucket/Scope/Collection in Spring Data Couchbase
 
-Spring Data Couchbase giúp chuyển Java object sang document, dùng repository cho CRUD, CouchbaseTemplate cho thao tác có kiểm soát hơn, và SQL++ khi truy vấn theo field. Cần hiểu ba lớp cấu hình:
+Spring Data Couchbase maps Java objects to documents, providing repositories for CRUD, `CouchbaseTemplate` for finer-grained control, and SQL++ for field-based queries. Understand the three configuration layers:
 
-| Khía cạnh | Ví dụ | Ý nghĩa |
+| Aspect | Example | Meaning |
 |---|---|---|
-| Bucket cho ứng dụng | `commerce` | Bucket mà Spring Data/SDK kết nối |
-| Scope của entity | `@Scope("sales")` | Phạm vi collection của entity |
-| Collection của entity | `@Collection("orders")` | Nơi entity được lưu |
-| ID của entity | `@Id` | Khóa document dùng trong KV |
-| Trường document | `@Field` hoặc mapping tương đương | Tên trường JSON trong document |
+| Application bucket | `commerce` | The bucket Spring Data/SDK connects to |
+| Entity scope | `@Scope("sales")` | The entity's collection scope |
+| Entity collection | `@Collection("orders")` | Where the entity is stored |
+| Entity ID | `@Id` | Document key used in KV |
+| Document field | `@Field` or equivalent mapping | JSON field name in the document |
 
-### Ví dụ entity
+### Entity Example
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -395,70 +395,70 @@ public interface OrderRepository
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 OrderDocument order = new OrderDocument(
         "order::1001", "tenant-42", "PAID", 1490000L);
 
-// Thao tác theo ID thường sử dụng đường KV đến collection được mapping.
+// ID-based operations typically use the KV path to the mapped collection.
 orderRepository.save(order);
 OrderDocument loaded = orderRepository.findById("order::1001")
         .orElseThrow();
 
-// Derived query theo trường thường cần SQL++ và GSI thích hợp.
+// Derived field queries typically require SQL++ and an appropriate GSI.
 List<OrderDocument> paidOrders =
         orderRepository.findByTenantIdAndStatus("tenant-42", "PAID");
 ~~~
 
-**Chú ý tính tương thích phiên bản:** annotation, cú pháp cấu hình và mức hỗ trợ scope/collection cần phù hợp phiên bản Spring Boot + Spring Data Couchbase đang dùng. Ví dụ trên minh họa dòng Spring Data Couchbase có hỗ trợ `@Scope` và `@Collection`.
+**Note on version compatibility:** annotations, configuration syntax, and scope/collection support levels must match your Spring Boot + Spring Data Couchbase version. The example above illustrates a Spring Data Couchbase version that supports `@Scope` and `@Collection`.
 
-### Repository tự sinh truy vấn cần kiểm tra gì?
+### What to Check for Auto-Generated Repository Queries?
 
-Spring Data Couchbase có thể dùng thông tin phân biệt loại entity, thường là field `_class`, khi sinh SQL++ từ repository. Vì thế truy vấn Java:
+Spring Data Couchbase may include an entity type discriminator, commonly the `_class` field, when generating SQL++ from repository methods. Thus, the Java query:
 
 ~~~java
 findByTenantIdAndStatus("tenant-42", "PAID")
 ~~~
 
-không nhất thiết tương đương hoàn toàn với câu lệnh SQL++ thủ công chỉ có `tenantId` và `status`. Cần:
+is not necessarily identical to a handwritten SQL++ statement filtering only on `tenantId` and `status`. You should:
 
-1. Xác nhận query thực tế nhắm đúng `commerce.sales.orders`.
-2. Xác nhận các điều kiện mapping tự thêm, chẳng hạn field phân biệt entity.
-3. Thiết kế index phù hợp với query được thực thi và kiểm tra `EXPLAIN`.
-4. Đảm bảo tài khoản ứng dụng có quyền tương ứng trên collection/index cần dùng.
+1. Verify that the generated query targets `commerce.sales.orders`.
+2. Check any auto-added mapping predicates, such as the entity type discriminator field.
+3. Design an index matching the executed query and verify with `EXPLAIN`.
+4. Ensure the application account has permissions on the required collections/indexes.
 
-Nếu entity bị cấu hình sai scope/collection, lỗi có thể là collection không tìm thấy hoặc thao tác trả về không có document dù ID tồn tại **ở collection khác**.
+If an entity has the wrong scope/collection configuration, you may get a collection-not-found error or empty results even though the ID exists **in another collection**.
 
-### CouchbaseTemplate và collection
+### CouchbaseTemplate and Collections
 
-`CouchbaseTemplate` cung cấp thao tác dựa trên entity và các API truy cập mức thấp hơn tùy phiên bản. Khi ứng dụng cần truy cập nhiều collection, hãy tổ chức entity mapping hoặc lựa chọn scope/collection trong API được phiên bản đó hỗ trợ. Không giả định một template mặc định có thể tự tìm đúng collection chỉ từ ID.
+`CouchbaseTemplate` provides entity-based operations and lower-level APIs depending on the version. When an application accesses multiple collections, organize entity mappings or specify scope/collection using the APIs supported by your version. Do not assume a default template can automatically infer the right collection from an ID alone.
 
-Cần phân biệt rõ: **tên repository** là lớp Java; **tên collection** là tên keyspace trên Couchbase. Hai tên không bắt buộc trùng nhau.
+Distinguish clearly: **repository name** is a Java interface name; **collection name** is a Couchbase keyspace name. The two names do not have to match.
 
-## 11. TTL, CAS, transaction và ranh giới collection
+## 11. TTL, CAS, Transactions, and Collection Boundaries
 
-### 11.1. TTL/expiry
+### 11.1. TTL/Expiry
 
-TTL quy định document sẽ hết hạn sau khoảng thời gian hoặc tại mốc thời gian nhất định. Couchbase hỗ trợ expiry trên từng document, và tùy phiên bản/cấu hình có thể có thiết lập ở bucket hoặc collection.
+TTL specifies that a document expires after a duration or at a specific timestamp. Couchbase supports per-document expiry, and depending on version/configuration, bucket-level or collection-level settings may also be available.
 
-Các trường hợp ứng dụng:
+Application use cases:
 
-- `sessions`: document phiên đăng nhập có thời hạn.
-- `carts`: giỏ hàng không hoạt động được làm sạch sau một khoảng thời gian.
-- `orders`: đơn hàng thường được giữ lâu hơn, có thể không nên đặt TTL ngắn.
+- `sessions`: login session documents with a limited lifetime.
+- `carts`: inactive shopping carts cleaned up after some period.
+- `orders`: orders are usually retained much longer and should not have a short TTL.
 
-**Đừng dùng một chính sách TTL giống nhau cho tất cả collection.** Thiết kế `sessions` và `orders` trong các collection riêng giúp nêu rõ kỳ vọng vòng đời dữ liệu. TTL trên một collection cũng **không tự động thay đổi** TTL của collection khác.
+**Do not apply the same TTL policy to every collection.** Separating `sessions` and `orders` into distinct collections makes data lifecycle expectations explicit. A TTL on one collection **does not automatically alter** the TTL of another collection.
 
-Cần kiểm chứng quy tắc ưu tiên giữa expiry của thao tác ghi, cấu hình cấp bucket/collection, cập nhật document và các tính năng như preserve-expiry theo đúng phiên bản SDK/server. Không coi TTL là công cụ tuân thủ lưu trữ thay cho chính sách backup, lưu trữ và xóa dữ liệu đã được kiểm chứng.
+Verify precedence rules among write-level expiry, bucket/collection settings, document updates, and features like preserve-expiry for your exact SDK/server version. Do not treat TTL as a compliance retention tool in place of verified backup, archiving, and deletion policies.
 
 ### 11.2. CAS (Compare-And-Swap)
 
-CAS là token phiên bản của **mỗi document**. Sau khi đọc một document, ứng dụng có thể dùng CAS cho phép ghi có điều kiện: nếu document đã bị người khác thay đổi, thao tác bị từ chối thay vì âm thầm ghi đè.
+CAS is a **per-document** version token. After reading a document, an application can use CAS for conditional writes: if another writer modified the document in the meantime, the operation is rejected instead of silently overwriting.
 
-CAS thuộc metadata của document; nó không phải thuộc tính của toàn bucket/scope/collection và không biến nhiều document thành một giao dịch.
+CAS belongs to document metadata; it is not a bucket/scope/collection-wide property and does not group multiple documents into a transaction.
 
-Ví dụ SDK minh họa cập nhật có điều kiện:
+SDK example illustrating conditional update:
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -475,95 +475,95 @@ orders.replace(
 );
 ~~~
 
-Nếu CAS không còn khớp, cần xử lý xung đột theo nghiệp vụ (đọc lại, hợp nhất hoặc báo lỗi), không retry vô hạn với dữ liệu cũ.
+If CAS no longer matches, handle the conflict according to business logic (re-read, merge, or return an error); do not retry infinitely with stale data.
 
-### 11.3. Transaction
+### 11.3. Transactions
 
-Khi một nghiệp vụ phải cập nhật nhiều document, chẳng hạn tạo đơn và ghi trạng thái thanh toán, cần xem xét cơ chế transaction nếu yêu cầu tính nguyên tử. Việc document nằm khác collection **không tự ngăn cản** mọi transaction: phạm vi hỗ trợ phụ thuộc API transaction, loại bucket, cấu hình dịch vụ và phiên bản Couchbase.
+When a business workflow must update multiple documents—such as creating an order and recording payment status—consider transactions if atomicity is required. Having documents in different collections **does not inherently prevent** transactions: support depends on the transaction API, bucket type, service setup, and Couchbase version.
 
-Transaction có chi phí thực thi và điều kiện sử dụng. Nó không tự thay thế thiết kế ID, tính bất biến nghiệp vụ hoặc các biện pháp idempotency khi ứng dụng gọi lại thao tác.
+Transactions carry execution overhead and usage constraints. They do not replace proper ID design, business invariants, or idempotency safeguards when operations are retried.
 
-### 11.4. Nhất quán khi truy vấn theo collection
+### 11.4. Query Consistency Across Collections
 
-Sau khi ghi một document qua KV, SQL++ dùng GSI có thể chưa thấy thay đổi ngay vì quá trình cập nhật chỉ mục bất đồng bộ. Đây là vấn đề **scan consistency**, không phải do document ở sai collection nếu mapping đã đúng.
+After writing a document via KV, a SQL++ query using a GSI may not see the change immediately because index updates are asynchronous. This is a **scan consistency** issue, not a wrong-collection issue if mapping is already correct.
 
-Với luồng cần đọc ngay sau ghi, có thể cân nhắc đọc KV theo ID, hoặc cấu hình consistency tương ứng trong Query/SDK như `request_plus` hay cơ chế dựa trên mutation state khi hỗ trợ. Chỉ bật mức chờ mạnh hơn ở đường truy vấn thực sự cần vì có thể làm tăng độ trễ.
+For workflows requiring read-your-own-writes, consider KV reads by ID or configuring appropriate Query/SDK consistency such as `request_plus` or mutation-state-based consistency where supported. Enable stronger wait levels only on query paths that genuinely need them, as they can increase latency.
 
-## 12. Bảo mật và phân quyền theo đường dữ liệu
+## 12. Security and Data-Path Authorization
 
-Tổ chức tốt giúp cấp quyền tối thiểu:
+Good organization enables least-privilege access control:
 
-| Thành phần | Nhu cầu | Định hướng quyền |
+| Component | Requirement | Permission Guideline |
 |---|---|---|
-| API quản lý sản phẩm | Đọc/ghi `commerce.catalog.products` | Chỉ cấp quyền cần thiết cho collection catalog |
-| API đơn hàng | Đọc/ghi `commerce.sales.orders` | Không tự động được quyền sửa `catalog.products` |
-| Dịch vụ báo cáo | Truy vấn nhiều collection | Cấp quyền đọc/truy vấn tương ứng, hạn chế ghi |
-| Công cụ migration/index | Thay đổi keyspace/index | Dùng tài khoản vận hành riêng, tránh chia quyền quản trị cho ứng dụng |
+| Product management API | Read/write `commerce.catalog.products` | Grant only required permissions on the catalog collection |
+| Order API | Read/write `commerce.sales.orders` | Should not automatically have write access to `catalog.products` |
+| Reporting service | Query multiple collections | Grant read/query permissions as needed; restrict writes |
+| Migration/index tooling | Modify keyspaces/indexes | Use a separate operational account; avoid giving admin rights to apps |
 
-RBAC phải phù hợp với cả thao tác KV, SQL++ và quản lý index. Nếu một truy vấn JOIN collection khác nhưng tài khoản thiếu quyền đọc ở collection đó, truy vấn có thể không thành công dù collection chính truy cập bình thường.
+RBAC must align with KV operations, SQL++ queries, and index management. If a query JOINs another collection without read permission on that collection, the query can fail even if the primary collection is accessible.
 
-Phân quyền ở Couchbase là **một lớp kiểm soát**. Với hệ thống dùng chung tài khoản ứng dụng cho nhiều tenant, mã nguồn vẫn phải bảo vệ điều kiện `tenantId`, xử lý ID được cung cấp bởi người dùng và ngăn rò rỉ dữ liệu chéo tenant.
+Couchbase authorization is **one control layer**. When multiple tenants share one application account, application code must still enforce `tenantId` predicates, validate user-supplied IDs, and prevent cross-tenant data leaks.
 
-## 13. Di chuyển và thay đổi cấu trúc keyspace
+## 13. Migrating and Changing Keyspace Structure
 
-Khi đổi từ `_default._default` sang `sales.orders`, đừng chỉ đổi annotation trong Java rồi cho rằng dữ liệu sẽ tự chuyển. Đây là thay đổi **đường dẫn lưu trữ**.
+When moving from `_default._default` to `sales.orders`, do not simply change Java annotations and assume data will move automatically. This is a **storage path** change.
 
-Một kế hoạch migration thận trọng có thể gồm:
+A careful migration plan may include:
 
-1. Xác định collection nguồn, collection đích, toàn bộ endpoint/repository/query sử dụng keyspace cũ.
-2. Tạo scope/collection đích và quyền phù hợp; tạo các index cần thiết trước khi chuyển ứng dụng sang truy vấn mới.
-3. Sao chép hoặc chuyển document sang collection đích qua công cụ/batch phù hợp; bảo toàn ID, dữ liệu, expiry và các metadata cần thiết theo yêu cầu nghiệp vụ.
-4. Kiểm tra số lượng, dữ liệu mẫu, document ID, quyền truy cập và query plan; có phương án xử lý dữ liệu được ghi trong lúc migration.
-5. Chuyển ứng dụng theo kế hoạch có thể kiểm soát; theo dõi lỗi collection không tồn tại, document không tìm thấy và truy vấn thiếu index.
-6. Chỉ dọn collection cũ khi đã xác minh đầy đủ, có bản sao lưu và thống nhất thời điểm dừng đường cũ.
+1. Identifying the source collection, target collection, and every endpoint/repository/query using the old keyspace.
+2. Creating the target scope/collection and permissions; creating necessary indexes before switching the application to the new queries.
+3. Copying or moving documents to the target collection via appropriate tooling/batch jobs; preserving IDs, payloads, expiry, and required metadata per business needs.
+4. Validating counts, sample records, document IDs, permissions, and query plans; planning how to handle writes arriving during migration.
+5. Cutting over the application in a controlled manner; monitoring for collection-not-found, document-not-found, and missing-index errors.
+6. Cleaning up the old collection only after full verification, backups, and agreement on decommissioning the old path.
 
-**Không có quy tắc “đổi tên collection = di chuyển document”** áp dụng chung cho mọi phiên bản. Thao tác rename/move nếu được cung cấp cần kiểm tra khả năng, phạm vi và hệ quả cụ thể.
+**There is no universal "rename collection = move documents" rule** across all versions. If a rename/move operation is offered, verify its exact capabilities, scope, and side effects.
 
-## 14. Những lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| `DocumentNotFound` dù nhìn thấy ID trong console | ID nằm ở bucket/scope/collection khác | In/log keyspace đang dùng, đối chiếu nơi dữ liệu thực tồn tại |
-| `CollectionNotFound` | Collection chưa tạo, cấu hình sai hoặc metadata SDK chưa cập nhật | Kiểm tra tên chính xác, triển khai schema và kết nối |
-| SQL++ không có kết quả nhưng KV đọc thấy | Truy vấn sai keyspace, khác điều kiện lọc hoặc GSI chưa bắt kịp | Kiểm tra FROM, mapping entity, scan consistency |
-| Query thiếu chỉ mục | Chưa tạo GSI ở collection đang truy vấn | Tạo index theo truy vấn, đọc `EXPLAIN` |
-| Ứng dụng có thể truy cập sai tenant | Quyền ứng dụng quá rộng hoặc thiếu điều kiện tenant | Siết RBAC và xác thực quyền trên mọi đường truy cập |
-| Số index/collection tăng nhanh | Chia collection quá nhỏ, nhất là per-user/per-tenant | Cân nhắc mô hình chung với `tenantId` và index phù hợp |
-| Ghi chậm sau khi tạo nhiều collection/index | Index maintenance và tài nguyên bị phân tán | Xác định index thực dùng, bỏ index dư theo quy trình quản trị |
-| Document biến mất theo thời gian | TTL/expiry được bật ở document, collection hoặc bucket | Kiểm tra cấu hình expiry và thao tác ghi/update |
+| `DocumentNotFound` even though ID is visible in console | ID is in a different bucket/scope/collection | Log the active keyspace and compare with where the data actually lives |
+| `CollectionNotFound` | Collection not created yet, misconfigured, or stale SDK metadata | Verify exact names, schema deployment, and connectivity |
+| SQL++ returns empty but KV finds the document | Querying wrong keyspace, mismatched filter predicates, or GSI lag | Check `FROM`, entity mapping, and scan consistency |
+| Query missing index | No GSI created on the queried collection | Create a query-driven index and inspect `EXPLAIN` |
+| App can access wrong tenant | Overly broad app permissions or missing tenant filter | Tighten RBAC and enforce authorization on every access path |
+| Rapidly growing number of indexes/collections | Over-granular collection splitting, especially per-user/per-tenant | Consider a shared model with `tenantId` and appropriate indexes |
+| Slower writes after creating many collections/indexes | Index maintenance overhead and fragmented resources | Identify actively used indexes and drop redundant ones via change management |
+| Documents disappearing over time | TTL/expiry enabled on document, collection, or bucket | Check expiry settings and write/update operations |
 
-**Thứ tự chẩn đoán thực dụng:** xác nhận bucket → scope → collection → document ID → quyền truy cập → phương thức KV hay SQL++ → chỉ mục → consistency/TTL → tài nguyên cluster. Cách này tránh sửa Query/Index Service khi lỗi thực tế chỉ là sai đường dẫn dữ liệu.
+**Pragmatic diagnostic order:** verify bucket → scope → collection → document ID → permissions → KV vs. SQL++ method → indexes → consistency/TTL → cluster resources. This avoids debugging the Query/Index Service when the real mistake is simply a wrong data path.
 
-## 15. Bài tập ứng dụng
+## 15. Practice Exercises
 
-### Bài tập 1: Thiết kế hệ thống đặt hàng
+### Exercise 1: Designing an Ordering System
 
-Bạn cần lưu `products`, `orders`, `payments`, `sessions` trong cùng ứng dụng. Hãy đề xuất bucket/scope/collection, giải thích vì sao `sessions` có thể cần vòng đời ngắn hơn `orders`, và cho biết có cần tách bucket riêng không.
+You need to store `products`, `orders`, `payments`, and `sessions` in the same application. Propose a bucket/scope/collection layout, explain why `sessions` may need a shorter lifecycle than `orders`, and state whether a separate bucket is needed.
 
-**Gợi ý:** dùng một bucket `commerce` nếu tài nguyên/chính sách giống nhau; tách scope theo miền nghiệp vụ và các collection riêng; cân nhắc expiry tại collection chứa session. Tách bucket khi có nhu cầu cách ly tài nguyên hoặc chính sách vận hành thực sự.
+**Hint:** use one `commerce` bucket if resource/policy needs align; separate scopes by business domain and collections by type; consider expiry on the session collection. Split buckets only when true resource or operational policy isolation is needed.
 
-### Bài tập 2: Hai document cùng ID
+### Exercise 2: Two Documents with the Same ID
 
-`commerce.sales.orders` chứa `1001`; `commerce.sales.payments` cũng chứa `1001`. Điều này có hợp lệ không? Lệnh `orders.get("1001")` đọc document nào?
+`commerce.sales.orders` contains `1001`; `commerce.sales.payments` also contains `1001`. Is this valid? Which document does `orders.get("1001")` read?
 
-**Đáp án:** hợp lệ, vì document ID chỉ cần duy nhất trong một collection; lệnh đọc document `1001` của `orders`, không tìm sang `payments`.
+**Answer:** valid, because document IDs only need to be unique within a collection; the call reads document `1001` from `orders` and does not search `payments`.
 
-### Bài tập 3: Repository chuyển collection
+### Exercise 3: Repository Moving Collections
 
-Bạn chuyển entity `OrderDocument` từ `_default._default` sang `sales.orders` và API `findById` bắt đầu báo thiếu document. Hãy liệt kê các bước kiểm tra.
+You move the `OrderDocument` entity from `_default._default` to `sales.orders`, and the `findById` API starts reporting missing documents. List the verification steps.
 
-**Gợi ý:** xác minh annotation/cấu hình bucket, collection đích đã có, ID đúng, dữ liệu đã migration, quyền tài khoản và query/index có liên quan; không vội quy lỗi cho Spring Data.
+**Hint:** verify bucket annotation/config, confirm the target collection exists, check the ID, verify data migration, check account permissions, and review related queries/indexes; do not immediately blame Spring Data.
 
-### Bài tập 4: Tối ưu truy vấn
+### Exercise 4: Optimizing a Query
 
-Ứng dụng cần tìm đơn của một tenant theo trạng thái và thời gian mới nhất. Viết truy vấn SQL++ trên `commerce.sales.orders`, tạo secondary index khởi đầu cho `tenantId`, `status`, `createdAt`, và dùng `EXPLAIN` đánh giá việc scan/fetch/sort.
+An application needs to find a tenant's orders by status, sorted by newest first. Write a SQL++ query on `commerce.sales.orders`, create an initial secondary index on `tenantId`, `status`, and `createdAt`, and use `EXPLAIN` to inspect scan/fetch/sort behavior.
 
-### Bài tập 5: Phân tách tenant
+### Exercise 5: Tenant Isolation
 
-Hệ thống có 20 tenant lớn và dự kiến tăng lên hàng chục nghìn tenant nhỏ. Bạn sẽ áp dụng chiến lược collection theo tenant hay collection chung có `tenantId`? Nêu các yếu tố về giới hạn keyspace, index, quyền truy cập, chi phí vận hành và mục tiêu cách ly trước khi quyết định.
+A system starts with 20 large tenants and expects to grow to tens of thousands of small tenants. Would you choose a collection-per-tenant strategy or a shared collection with `tenantId`? List the factors regarding keyspace limits, indexes, permissions, operational cost, and isolation goals before deciding.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Bucket** xác định vùng lưu trữ và chính sách tài nguyên; **scope** nhóm collection theo miền logic; **collection** là ranh giới quản lý document, đường KV, truy vấn SQL++ và chỉ mục. Đối với Spring Data Couchbase, tổ chức keyspace đúng ngay từ đầu giúp document mapping và repository hoạt động nhất quán, CouchbaseTemplate truy cập đúng dữ liệu, chỉ mục có phạm vi rõ ràng và cơ chế TTL/CAS/giao dịch được áp dụng đúng yêu cầu nghiệp vụ.
+**Bucket** defines the storage area and resource policies; **scope** groups collections by logical domain; **collection** is the boundary for managing documents, KV paths, SQL++ queries, and indexes. For Spring Data Couchbase, getting the keyspace layout right from the start ensures consistent document mapping and repositories, accurate `CouchbaseTemplate` access, well-scoped indexes, and proper application of TTL, CAS, and transactions.
 
-Khi thiết kế, hãy bắt đầu từ câu hỏi **“Dữ liệu thuộc miền nào, được đọc/ghi theo cách nào và cần chính sách nào?”** rồi mới quyết định tách bucket, scope hoặc collection.
+When designing, start with the question **"Which domain does this data belong to, how is it read/written, and what policies does it require?"** before deciding to split buckets, scopes, or collections.

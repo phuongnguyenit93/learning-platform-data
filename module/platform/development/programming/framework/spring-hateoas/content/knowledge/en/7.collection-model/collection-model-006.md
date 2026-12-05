@@ -1,16 +1,16 @@
-# CollectionModel rỗng
+# Empty CollectionModel
 
-Trong API REST, một truy vấn hợp lệ có thể không tìm thấy phần tử nào. Ví dụ, client lọc đơn hàng theo trạng thái đã hủy nhưng hiện tại không có đơn hàng phù hợp. Endpoint vẫn có thể trả về một tài nguyên tập hợp hợp lệ, với nội dung rỗng và các liên kết điều hướng cần thiết. Spring HATEOAS cung cấp CollectionModel để biểu diễn tập hợp đó.
+In a REST API, a valid query may find no elements. For example, a client filters orders by the cancelled status, yet there are currently no matching orders. The endpoint can still return a valid collection resource with empty content and the necessary navigation links. Spring HATEOAS provides CollectionModel to represent that collection.
 
-CollectionModel rỗng không đồng nghĩa với endpoint không tồn tại hoặc request thất bại. Nó biểu diễn một tập hợp hiện có nhưng hiện không chứa phần tử. Khi dùng CollectionModel.empty(), cần hiểu thêm một vấn đề của Java: do type erasure, runtime không thể suy ra kiểu phần tử từ một collection không có phần tử. Spring HATEOAS cho phép khai báo fallback type để hạ tầng có thể nhận biết kiểu payload ngay cả khi collection rỗng.
+An empty CollectionModel does not mean the endpoint does not exist or the request failed. It represents an existing collection that currently contains no elements. When using CollectionModel.empty(), you must also understand a Java issue: due to type erasure, the runtime cannot infer the element type from a collection that has no elements. Spring HATEOAS allows declaring a fallback type so the infrastructure can identify the payload type even when the collection is empty.
 
-Bài học này tập trung vào cách tạo CollectionModel rỗng, thêm link ở cấp tập hợp, khai báo kiểu phần tử dự phòng, xử lý kết quả truy vấn rỗng trong controller, ảnh hưởng đến RepresentationModelProcessor và cách kiểm thử response HAL.
+This lesson focuses on how to create an empty CollectionModel, add collection-level links, declare a fallback element type, handle empty query results in controllers, understand the impact on RepresentationModelProcessor, and test HAL responses.
 
-## 1. CollectionModel biểu diễn một tập hợp tài nguyên
+## 1. CollectionModel Represents a Resource Collection
 
-CollectionModel<T> là lớp wrapper của Spring HATEOAS dành cho một tập hợp phần tử. Nó kế thừa RepresentationModel nên ngoài nội dung collection còn có thể chứa các Link ở cấp tập hợp.
+CollectionModel<T> is Spring HATEOAS's wrapper class for a collection of elements. It extends RepresentationModel, so in addition to the collection content, it can hold collection-level Links.
 
-Ví dụ tập hợp đơn hàng:
+Order collection example:
 
 ~~~java
 List<OrderRepresentation> orders = List.of(
@@ -21,83 +21,83 @@ CollectionModel<OrderRepresentation> model =
     CollectionModel.of(orders);
 ~~~
 
-Tập hợp có thể được tạo cùng link:
+A collection can be created with links:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
     CollectionModel.of(orders, selfLink, searchLink);
 ~~~
 
-Khi truy vấn không có kết quả, ứng dụng vẫn có thể trả một CollectionModel với nội dung rỗng:
+When a query produces no results, the application can still return a CollectionModel with empty content:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
     CollectionModel.empty();
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-- Nội dung được truy cập bằng getContent(). CollectionModel bảo đảm nội dung không null; khi không có phần tử, đây là một collection rỗng.
-- Các link được quản lý qua API kế thừa từ RepresentationModel, chẳng hạn add(), getLinks() và hasLink(...).
-- Kiểu phần tử được thể hiện qua tham số generic T ở compile time. Với collection rỗng, cần khai báo fallback type nếu runtime cần biết kiểu đó.
+- Content is accessed via getContent(). CollectionModel guarantees the content is non-null; when there are no elements, it is an empty collection.
+- Links are managed via the API inherited from RepresentationModel, such as add(), getLinks(), and hasLink(...).
+- The element type is expressed through the generic parameter T at compile time. For an empty collection, declare a fallback type if the runtime needs to know that type.
 
-CollectionModel.empty() tạo một wrapper không có phần tử. Nó không tự thêm link self, link tìm kiếm hoặc link phân trang. Những liên kết đó phải được tạo và thêm theo hợp đồng API.
+CollectionModel.empty() creates a wrapper with no elements. It does not automatically add a self link, search link, or pagination links. Those links must be created and added according to the API contract.
 
-## 2. Khi nào nên trả CollectionModel rỗng?
+## 2. When Should You Return an Empty CollectionModel?
 
-Một collection rỗng phù hợp khi endpoint biểu diễn một tập hợp tài nguyên hợp lệ nhưng truy vấn hiện tại không có phần tử.
+An empty collection is appropriate when the endpoint represents a valid resource collection, but the current query has no elements.
 
-Ví dụ:
+Examples:
 
-- Danh sách đơn hàng của khách hàng chưa có đơn nào.
-- Kết quả tìm kiếm không có tài nguyên phù hợp.
-- Một bộ lọc hợp lệ trả về tập hợp rỗng.
-- Một trang truy vấn hợp lệ không chứa phần tử do tập dữ liệu đã thay đổi hoặc trang nằm ngoài phạm vi hiện có.
+- The list of orders for a customer who has no orders yet.
+- A search result with no matching resources.
+- A valid filter returning an empty set.
+- A valid query page containing no elements because the dataset changed or the page is beyond the current range.
 
-Hãy phân biệt các trường hợp:
+Distinguish the following cases:
 
-| Tình huống | Ý nghĩa | Phản hồi thường dùng |
+| Scenario | Meaning | Common Response |
 |---|---|---|
-| Truy vấn hợp lệ, không có phần tử | Tập hợp tồn tại nhưng rỗng | 200 với CollectionModel rỗng |
-| Không tìm thấy một tài nguyên đơn | Tài nguyên được yêu cầu không tồn tại | 404 Not Found |
-| Request sai cú pháp hoặc tham số không hợp lệ | Client gửi yêu cầu không hợp lệ | 400 Bad Request |
-| Người gọi không được phép truy cập | Quyền truy cập bị từ chối | 403 Forbidden hoặc chính sách bảo mật phù hợp |
-| Endpoint không có nội dung để trả theo thiết kế | Server chủ động không trả representation | Có thể dùng 204 No Content |
+| Valid query, no elements | The collection exists but is empty | 200 with an empty CollectionModel |
+| Single resource not found | The requested resource does not exist | 404 Not Found |
+| Malformed request or invalid parameters | The client sent an invalid request | 400 Bad Request |
+| Caller is not authorized to access | Access is denied | 403 Forbidden or appropriate security policy |
+| Endpoint has no content to return by design | The server intentionally returns no representation | Can use 204 No Content |
 
-Với API hypermedia, 200 cùng CollectionModel rỗng thường hữu ích hơn 204 khi client vẫn cần nhận link self, link tạo mới, link tìm kiếm hoặc thông tin điều hướng. 204 không có response body nên không thể mang CollectionModel và các link trong body.
+For hypermedia APIs, 200 with an empty CollectionModel is often more useful than 204 when the client still needs to receive a self link, creation link, search link, or navigation information. 204 has no response body, so it cannot carry CollectionModel or links in the body.
 
-Không nên trả 404 chỉ vì một truy vấn danh sách không có kết quả. 404 thường phù hợp với một URI tài nguyên đơn không được tìm thấy. Ý nghĩa HTTP cuối cùng vẫn phải nhất quán với hợp đồng API của ứng dụng.
+Do not return 404 solely because a list query has no results. 404 is generally appropriate when a single resource URI is not found. The final HTTP semantics must still remain consistent with the application's API contract.
 
-## 3. Tạo CollectionModel rỗng bằng empty()
+## 3. Creating an Empty CollectionModel with empty()
 
-Cách cơ bản:
+Basic approach:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
     CollectionModel.empty();
 ~~~
 
-Java có thể suy luận kiểu T từ kiểu đích của phép gán. Tuy nhiên, thông tin generic này chủ yếu phục vụ compiler. Do type erasure, khi chạy chương trình, collection không có phần tử để runtime suy ra kiểu thực tế.
+Java can infer type T from the target type of the assignment. However, this generic information primarily serves the compiler. Due to type erasure, at runtime the collection has no elements from which the runtime can infer the actual type.
 
-Nếu chỉ cần trả về một collection rỗng đơn giản và không có thành phần hạ tầng nào cần nhận biết kiểu phần tử, empty() có thể đủ. Nhưng nếu ứng dụng dùng RepresentationModelProcessor hoặc các cơ chế dò kiểu representation, nên khai báo fallback type rõ ràng.
+If you only need to return a simple empty collection and no infrastructure component needs to know the element type, empty() may be enough. However, if the application uses RepresentationModelProcessor or representation type-resolution mechanisms, declare a fallback type explicitly.
 
-### 3.1. Tạo collection rỗng kèm link
+### 3.1. Creating an Empty Collection with Links
 
-CollectionModel.empty() có overload nhận các link. Ví dụ:
+CollectionModel.empty() has overloads that accept links. For example:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
     CollectionModel.empty(selfLink, searchLink);
 ~~~
 
-Cũng có thể truyền Iterable<Link>:
+You can also pass an Iterable<Link>:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
     CollectionModel.empty(links);
 ~~~
 
-Trong đó links là tập hợp Link đã được tạo trước. Nếu cần thêm link sau khi tạo:
+Here, links is a previously created collection of Links. If you need to add links after creation:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
@@ -107,20 +107,20 @@ model.add(selfLink);
 model.add(searchLink);
 ~~~
 
-Link self nên trỏ đến URI của chính tập hợp, bao gồm query parameter nếu query đó là một phần của trạng thái truy vấn cần duy trì. Link search có thể dẫn đến endpoint tìm kiếm hoặc một biểu diễn affordance phù hợp với hợp đồng API.
+The self link should point to the URI of the collection itself, including query parameters if those query parameters are part of the query state to preserve. The search link can point to a search endpoint or an affordance representation matching the API contract.
 
-### 3.2. Khai báo fallback type ngay khi tạo
+### 3.2. Declaring the Fallback Type at Creation Time
 
-Spring HATEOAS cung cấp overload empty(Class<T> elementType, Class<?>... generics) để tạo collection rỗng cùng kiểu phần tử dự phòng:
+Spring HATEOAS provides the empty(Class<T> elementType, Class<?>... generics) overload to create an empty collection along with a fallback element type:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
     CollectionModel.empty(OrderRepresentation.class);
 ~~~
 
-Ở đây, OrderRepresentation là kiểu của mỗi phần tử trong collection. Fallback type giúp các thành phần xử lý representation nhận diện được loại payload khi không có phần tử thực tế.
+Here, OrderRepresentation is the type of each element in the collection. The fallback type helps representation-processing components recognize the payload type when no actual elements exist.
 
-Nếu phần tử là một kiểu generic lồng nhau, có thể dùng ParameterizedTypeReference hoặc ResolvableType để giữ đầy đủ thông tin kiểu. Ví dụ collection chứa EntityModel<OrderRepresentation>:
+If the element is a nested generic type, you can use ParameterizedTypeReference or ResolvableType to preserve full type information. For example, a collection containing EntityModel<OrderRepresentation>:
 
 ~~~java
 import org.springframework.core.ParameterizedTypeReference;
@@ -133,11 +133,11 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
     );
 ~~~
 
-Cách khai báo này bảo toàn cả kiểu wrapper EntityModel lẫn kiểu nội dung OrderRepresentation trong fallback type.
+This declaration preserves both the EntityModel wrapper type and the OrderRepresentation content type in the fallback type.
 
-## 4. Type erasure và lý do cần fallback type
+## 4. Type Erasure and Why a Fallback Type Is Needed
 
-Java thực hiện type erasure: phần lớn tham số generic bị loại khỏi kiểu runtime sau khi biên dịch. Ví dụ:
+Java performs type erasure: most generic parameters are removed from runtime types after compilation. For example:
 
 ~~~java
 CollectionModel<OrderRepresentation> orders =
@@ -147,33 +147,33 @@ CollectionModel<CustomerRepresentation> customers =
     CollectionModel.empty();
 ~~~
 
-Hai biến có kiểu generic khác nhau trong mã nguồn, nhưng cả hai đều là instance của cùng lớp CollectionModel tại runtime. Vì collection rỗng, runtime không thể đọc phần tử đầu tiên để xác định đó là OrderRepresentation hay CustomerRepresentation.
+The two variables have different generic types in source code, yet both are instances of the same CollectionModel class at runtime. Because the collection is empty, the runtime cannot inspect the first element to determine whether it is OrderRepresentation or CustomerRepresentation.
 
-Với collection không rỗng, hạ tầng có thể xem phần tử thực tế để suy ra kiểu. Với collection rỗng, không có phần tử để phân tích. Fallback type cung cấp thông tin thay thế cho trường hợp đó.
+For a non-empty collection, the infrastructure can inspect an actual element to infer the type. For an empty collection, there are no elements to analyze. The fallback type supplies the substitute information for that case.
 
-Có thể hình dung:
+You can visualize it as follows:
 
 ~~~text
 CollectionModel.of(nonEmptyItems)
         |
-        +-- Có phần tử
+        +-- Has elements
         |     |
-        |     +-- Runtime có thể xem kiểu phần tử
+        |     +-- Runtime can inspect element type
         |
 CollectionModel.empty()
         |
-        +-- Không có phần tử
+        +-- No elements
               |
-              +-- Không suy ra được payload type từ content
+              +-- Cannot infer payload type from content
               |
-              +-- Fallback type cung cấp kiểu dự phòng
+              +-- Fallback type supplies backup type information
 ~~~
 
-Fallback type không tạo ra phần tử giả và cũng không thay đổi nội dung collection. Nó chỉ khai báo kiểu phần tử mà collection được thiết kế để chứa.
+The fallback type does not create dummy elements and does not alter the collection's content. It only declares the element type that the collection is designed to hold.
 
-### 4.1. Dùng withFallbackType() khi collection có thể rỗng
+### 4.1. Using withFallbackType() When a Collection May Be Empty
 
-Không phải lúc nào ứng dụng cũng biết trước collection có rỗng hay không. Có thể tạo model từ kết quả repository rồi khai báo kiểu dự phòng:
+The application does not always know in advance whether a collection will be empty. You can create the model from a repository result and then declare the fallback type:
 
 ~~~java
 Iterable<OrderRepresentation> result =
@@ -184,22 +184,22 @@ CollectionModel<OrderRepresentation> model =
         .withFallbackType(OrderRepresentation.class);
 ~~~
 
-Nếu result có phần tử, Spring HATEOAS có thể xem kiểu phần tử thực tế. Nếu result rỗng, fallback type vẫn cung cấp kiểu OrderRepresentation.
+If result has elements, Spring HATEOAS can inspect the actual element type. If result is empty, the fallback type still provides the OrderRepresentation type.
 
-Có các overload với Class, ParameterizedTypeReference và ResolvableType. Chọn overload phù hợp với độ phức tạp của kiểu phần tử:
+Overloads exist for Class, ParameterizedTypeReference, and ResolvableType. Choose the overload matching the complexity of the element type:
 
-| API | Khi sử dụng |
+| API | When to Use |
 |---|---|
-| empty() | Tạo collection rỗng cơ bản |
-| empty(Class<T>) | Tạo collection rỗng với kiểu phần tử đơn giản |
-| empty(Link...) | Tạo collection rỗng cùng các link |
-| empty(ParameterizedTypeReference<T>) | Khai báo kiểu phần tử generic đầy đủ |
-| empty(ResolvableType) | Khai báo kiểu phần tử bằng mô hình kiểu của Spring |
-| withFallbackType(Class, ...) | Bổ sung kiểu dự phòng cho collection đã tạo |
-| withFallbackType(ParameterizedTypeReference) | Bổ sung kiểu dự phòng generic |
-| withFallbackType(ResolvableType) | Bổ sung kiểu dự phòng bằng ResolvableType |
+| empty() | Creating a basic empty collection |
+| empty(Class<T>) | Creating an empty collection with a simple element type |
+| empty(Link...) | Creating an empty collection with links |
+| empty(ParameterizedTypeReference<T>) | Declaring a full generic element type |
+| empty(ResolvableType) | Declaring an element type using Spring's type model |
+| withFallbackType(Class, ...) | Adding a fallback type to an already created collection |
+| withFallbackType(ParameterizedTypeReference) | Adding a generic fallback type |
+| withFallbackType(ResolvableType) | Adding a fallback type using ResolvableType |
 
-Ví dụ dùng ResolvableType cho phần tử EntityModel<OrderRepresentation>:
+Example using ResolvableType for an EntityModel<OrderRepresentation> element:
 
 ~~~java
 import org.springframework.core.ResolvableType;
@@ -215,11 +215,11 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
     CollectionModel.<EntityModel<OrderRepresentation>>empty(elementType);
 ~~~
 
-Đối với kiểu lồng nhau phức tạp, hãy khai báo đúng kiểu phần tử của CollectionModel. Nếu collection chứa EntityModel<OrderRepresentation>, fallback type phải mô tả EntityModel<OrderRepresentation>, không chỉ mô tả OrderRepresentation.
+For complex nested types, declare the exact element type of CollectionModel. If the collection contains EntityModel<OrderRepresentation>, the fallback type must describe EntityModel<OrderRepresentation>, not just OrderRepresentation.
 
-## 5. Ảnh hưởng của collection rỗng đến RepresentationModelProcessor
+## 5. Impact of Empty Collections on RepresentationModelProcessor
 
-RepresentationModelProcessor là cơ chế cho phép bổ sung hoặc điều chỉnh representation model sau khi model được tạo. Processor có thể được khai báo cho một kiểu model cụ thể, chẳng hạn collection đơn hàng:
+RepresentationModelProcessor is a mechanism that allows adding to or adjusting a representation model after the model is built. A processor can be declared for a specific model type, such as an orders collection:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -236,17 +236,17 @@ public class OrderCollectionProcessor implements
     public CollectionModel<EntityModel<OrderRepresentation>> process(
             CollectionModel<EntityModel<OrderRepresentation>> model) {
 
-        // Có thể bổ sung link cấp collection tại đây.
+        // Collection-level links can be added here.
         return model;
     }
 }
 ~~~
 
-Hạ tầng Spring HATEOAS cần xác định processor nào phù hợp với model đang xử lý. Với CollectionModel không rỗng, nó có thể phân tích các phần tử để suy ra kiểu payload. Với collection rỗng, không có phần tử để dò kiểu.
+Spring HATEOAS infrastructure needs to determine which processor matches the model being handled. For a non-empty CollectionModel, it can analyze the elements to infer the payload type. For an empty collection, there are no elements to inspect.
 
-Vì vậy, theo cơ chế mặc định, RepresentationModelProcessor có thể không được gọi cho CollectionModel rỗng nếu hạ tầng không xác định được kiểu payload. Đây là lý do thực tế quan trọng để khai báo fallback type.
+Therefore, by default, a RepresentationModelProcessor may not be invoked for an empty CollectionModel if the infrastructure cannot determine the payload type. This is an important practical reason to declare a fallback type.
 
-Ví dụ tạo collection rỗng có kiểu rõ ràng:
+Example of creating an empty collection with an explicit type:
 
 ~~~java
 CollectionModel<EntityModel<OrderRepresentation>> model =
@@ -257,13 +257,13 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
 return model.add(selfLink);
 ~~~
 
-Khi có fallback type, hạ tầng có thêm thông tin để đối chiếu kiểu model với processor đã đăng ký. Nếu ứng dụng dựa vào processor để gắn link hoặc áp dụng chính sách chung cho mọi collection đơn hàng, hãy kiểm thử riêng trường hợp collection rỗng.
+When a fallback type is present, the infrastructure has additional information to match the model type against registered processors. If the application relies on a processor to attach links or apply common policies across every order collection, test the empty collection case separately.
 
-Không nên xem fallback type là một mẹo chỉ phục vụ serializer. Nó còn có ý nghĩa với cơ chế chọn RepresentationModelProcessor theo generic type.
+Do not treat the fallback type as a trick solely for the serializer. It also matters for selecting RepresentationModelProcessor by generic type.
 
-## 6. Tạo CollectionModel rỗng trong controller
+## 6. Creating an Empty CollectionModel in a Controller
 
-Ví dụ endpoint tìm kiếm đơn hàng theo trạng thái. Repository/service trả về danh sách có thể rỗng:
+Example of an endpoint searching orders by status. The repository/service returns a list that may be empty:
 
 ~~~java
 @GetMapping
@@ -287,11 +287,11 @@ public CollectionModel<EntityModel<OrderRepresentation>> all(
 }
 ~~~
 
-Đoạn code minh họa việc xử lý hai trường hợp: có phần tử thì dùng assembler chuyển từng Order thành EntityModel; không có phần tử thì tạo CollectionModel rỗng với fallback type. Cả hai nhánh đều trả link self cho cùng endpoint và cùng tham số truy vấn.
+This snippet illustrates handling both cases: when there are elements, use the assembler to convert each Order into an EntityModel; when there are no elements, create an empty CollectionModel with a fallback type. Both branches return a self link for the same endpoint and the same query parameter.
 
-Trong mã nguồn đầy đủ, cần import ParameterizedTypeReference, CollectionModel, EntityModel và các lớp WebMvcLinkBuilder tương ứng. Kiểu OrderRepresentation là DTO của API, còn Order và service là thành phần nghiệp vụ.
+In complete source code, import ParameterizedTypeReference, CollectionModel, EntityModel, and the corresponding WebMvcLinkBuilder classes. The OrderRepresentation type is the API DTO, while Order and service are domain components.
 
-Có thể tách logic tạo link self để tránh lặp:
+You can extract the self link creation logic to avoid duplication:
 
 ~~~java
 private Link selfLink(String status) {
@@ -300,11 +300,11 @@ private Link selfLink(String status) {
 }
 ~~~
 
-Sau đó dùng selfLink(status) cho cả collection rỗng và không rỗng. Cách này giúp relation và cách tạo URI nhất quán.
+Then use selfLink(status) for both empty and non-empty collections. This keeps the relation and URI construction consistent.
 
-### 6.1. Một phương thức dùng fallback cho cả hai trường hợp
+### 6.1. A Single Path Using Fallback for Both Cases
 
-Nếu muốn tránh nhánh if/else, có thể tạo CollectionModel từ kết quả rồi đặt fallback type:
+If you want to avoid an if/else branch, you can build the CollectionModel from the results and then set the fallback type:
 
 ~~~java
 List<EntityModel<OrderRepresentation>> items =
@@ -319,11 +319,11 @@ return CollectionModel.of(items)
     .add(selfLink(status));
 ~~~
 
-Cách này đơn giản khi service đã trả về một danh sách hữu hạn. Với dữ liệu lớn hoặc truy vấn phân trang, không nên tải tất cả phần tử vào bộ nhớ chỉ để tạo CollectionModel. Hãy dùng truy vấn giới hạn và mô hình phân trang phù hợp.
+This approach is simple when the service already returns a bounded list. For large datasets or paginated queries, do not load all elements into memory just to construct a CollectionModel. Use bounded queries and an appropriate pagination model.
 
-## 7. Link ở cấp collection khi không có phần tử
+## 7. Collection-Level Links When There Are No Elements
 
-CollectionModel rỗng vẫn có thể mang nhiều link có ý nghĩa. Ví dụ:
+An empty CollectionModel can still carry several meaningful links. For example:
 
 ~~~java
 CollectionModel<OrderRepresentation> emptyOrders =
@@ -333,16 +333,16 @@ CollectionModel<OrderRepresentation> emptyOrders =
         .add(createLink);
 ~~~
 
-Các link có thể gồm:
+These links can include:
 
-- self: URI của collection hiện tại, có thể bao gồm bộ lọc đang áp dụng.
-- search: đường dẫn hoặc affordance để thực hiện truy vấn khác.
-- create: đường dẫn tạo tài nguyên mới nếu người dùng hiện tại được phép.
-- profile: mô tả profile hoặc ngữ nghĩa của tài nguyên theo hợp đồng API nếu ứng dụng sử dụng relation này.
+- self: URI of the current collection, potentially including active filters.
+- search: path or affordance to perform another query.
+- create: path to create a new resource if the current user is permitted.
+- profile: description of the resource profile or semantics under the API contract if the application uses this relation.
 
-Không phải collection rỗng nào cũng cần tất cả các link trên. Chỉ công bố các link có ý nghĩa trong ngữ cảnh và phù hợp với quyền truy cập. Ví dụ, nếu người dùng không được tạo đơn hàng, không nên thêm link create chỉ vì collection đang rỗng.
+Not every empty collection needs all of these links. Only advertise links that are meaningful in context and aligned with access permissions. For example, if a user is not allowed to create orders, do not add a create link simply because the collection is empty.
 
-Một response HAL minh họa:
+An illustrative HAL response:
 
 ~~~json
 {
@@ -361,29 +361,29 @@ Một response HAL minh họa:
 }
 ~~~
 
-Đây là biểu diễn minh họa cho collection rỗng có link điều hướng. Phần _embedded có thể không xuất hiện khi không có phần tử; hình dạng chính xác cần được xác nhận theo cấu hình serializer và relation provider của ứng dụng. Hợp đồng quan trọng là client vẫn nhận được tài nguyên tập hợp và các link đã công bố.
+This is an illustrative representation for an empty collection with navigation links. The _embedded section may not appear when there are no elements; the exact shape must be confirmed against the application's serializer and relation provider configuration. The essential contract is that the client still receives the collection resource and the advertised links.
 
-## 8. CollectionModel rỗng và phân trang
+## 8. Empty CollectionModel and Pagination
 
-Một collection rỗng có thể xảy ra trong API phân trang. Ví dụ client yêu cầu trang thứ 5 nhưng tập dữ liệu hiện chỉ có 2 trang, hoặc dữ liệu bị xóa sau khi client đọc trang trước.
+An empty collection can occur in paginated APIs. For example, a client requests page 5 when the dataset currently has only 2 pages, or records were deleted after the client read the previous page.
 
-Cần phân biệt CollectionModel rỗng với PagedModel rỗng:
+Distinguish an empty CollectionModel from an empty PagedModel:
 
-| Kiểu | Mục đích |
+| Type | Purpose |
 |---|---|
-| CollectionModel<T> | Biểu diễn tập hợp và các link của tập hợp |
-| PagedModel<T> | Biểu diễn tập hợp có metadata phân trang |
-| PagedModel.PageMetadata | Chứa thông tin kích thước, trang hiện tại, tổng phần tử và tổng số trang |
+| CollectionModel<T> | Represents a collection and the collection's links |
+| PagedModel<T> | Represents a collection with pagination metadata |
+| PagedModel.PageMetadata | Contains page size, current page, total elements, and total pages |
 
-Nếu API công bố metadata phân trang, hãy dùng PagedModel thay vì cố nhét thông tin trang vào các trường tùy ý của CollectionModel.
+If the API advertises pagination metadata, use PagedModel instead of stuffing page information into arbitrary fields on CollectionModel.
 
-Một trang không có phần tử vẫn có thể có metadata và link self. Link next, prev, first hoặc last chỉ nên xuất hiện khi trạng thái phân trang thực tế cho phép. Không tạo link next chỉ vì collection rỗng; điều đó có thể dẫn client đến một chuỗi điều hướng vô nghĩa.
+A page with no elements can still have metadata and a self link. Links such as next, prev, first, or last should only appear when the actual pagination state allows them. Do not generate a next link just because the collection is empty; that could lead clients into a meaningless navigation loop.
 
-Với repository Spring Data, các assembler hoặc phương thức hỗ trợ phân trang của Spring HATEOAS có thể chuyển Page thành PagedModel. Khi kết quả rỗng, cần giữ được kiểu phần tử và metadata phân trang phù hợp để serializer và processor hiểu đúng representation.
+With Spring Data repositories, Spring HATEOAS's assemblers or pagination helpers can convert a Page into a PagedModel. When the result is empty, preserve the element type and appropriate pagination metadata so serializers and processors understand the representation properly.
 
-## 9. Kiểm thử CollectionModel rỗng
+## 9. Testing an Empty CollectionModel
 
-Kiểm thử cần xác nhận collection không có phần tử, nhưng vẫn có link cấp tập hợp và đúng media type. Với Spring MVC, có thể dùng MockMvc:
+Tests need to confirm that the collection has no elements, yet still has collection-level links and the right media type. With Spring MVC, you can use MockMvc:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -394,9 +394,9 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Nếu cấu hình relation và serializer tạo _embedded.orders với mảng rỗng, có thể kiểm tra thêm đường dẫn đó. Tuy nhiên, không nên mặc định mọi cấu hình HAL luôn tạo cùng một cấu trúc _embedded cho collection không có phần tử. Hãy kiểm tra JSON thực tế của ứng dụng và xác định cấu trúc mà client được cam kết sử dụng.
+If the relation and serializer configuration produces _embedded.orders with an empty array, you can verify that path as well. However, do not assume every HAL configuration always generates the same _embedded structure for a collection with no elements. Inspect your application's actual JSON and define the structure committed to clients.
 
-Có thể kiểm thử nội dung model trực tiếp:
+You can test the model content directly:
 
 ~~~java
 CollectionModel<OrderRepresentation> model =
@@ -407,7 +407,7 @@ assertThat(model.getContent()).isEmpty();
 assertThat(model.hasLink("self")).isTrue();
 ~~~
 
-Nếu dùng RepresentationModelProcessor, cần có test riêng cho collection rỗng:
+If using a RepresentationModelProcessor, write a dedicated test for an empty collection:
 
 ~~~java
 CollectionModel<EntityModel<OrderRepresentation>> model =
@@ -421,49 +421,48 @@ CollectionModel<EntityModel<OrderRepresentation>> processed =
 assertThat(processed.hasLink("self")).isTrue();
 ~~~
 
-Test processor trực tiếp chỉ xác nhận logic process. Để kiểm tra cơ chế tự chọn processor của Spring HATEOAS, cần kiểm thử qua luồng tích hợp nơi RepresentationModelProcessorInvoker thực sự xử lý model.
+Testing the processor directly only verifies the process logic. To test Spring HATEOAS's automatic processor selection mechanism, test through an integration flow where RepresentationModelProcessorInvoker actually processes the model.
 
-Các trường hợp nên có trong bộ test:
+Cases to include in the test suite:
 
-1. Kết quả truy vấn có phần tử.
-2. Kết quả truy vấn rỗng.
-3. Collection rỗng có fallback type.
-4. Collection rỗng vẫn có self link.
-5. Processor có được áp dụng cho collection rỗng khi đã khai báo fallback type.
-6. Link create hoặc search chỉ xuất hiện khi phù hợp quyền và hợp đồng.
-7. Response có media type HAL JSON như endpoint công bố.
+1. A query result with elements.
+2. An empty query result.
+3. An empty collection with a fallback type.
+4. An empty collection still having a self link.
+5. Whether the processor is applied to an empty collection when the fallback type is declared.
+6. The create or search link appearing only when permitted by authorization and the contract.
+7. The response having the HAL JSON media type advertised by the endpoint.
 
-## 10. Lỗi thường gặp khi tạo CollectionModel rỗng
+## 10. Common Mistakes When Creating an Empty CollectionModel
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả null khi truy vấn không có kết quả | Client không nhận được biểu diễn collection nhất quán | Trả CollectionModel rỗng |
-| Trả 404 cho danh sách rỗng | Nhầm lẫn giữa collection không có phần tử và tài nguyên đơn không tồn tại | Dùng 200 với collection rỗng khi truy vấn hợp lệ |
-| Gọi empty() nhưng không khai báo fallback type | Runtime không suy ra kiểu phần tử; processor có thể không được gọi | Dùng empty(Class), empty(ParameterizedTypeReference) hoặc withFallbackType |
-| Nghĩ fallback type tạo phần tử | Hiểu sai vai trò của metadata kiểu | Nhớ rằng fallback type chỉ cung cấp thông tin kiểu, content vẫn rỗng |
-| Quên thêm self link | Client khó nhận biết URI của collection hiện tại | Thêm self link theo request và bộ lọc |
-| Luôn thêm link create | Công bố hành động không khả dụng với người dùng hiện tại | Kiểm tra quyền và chính sách nghiệp vụ |
-| Dùng CollectionModel khi cần metadata trang | Client không biết vị trí và tổng số trang | Dùng PagedModel cho response phân trang |
-| Kiểm thử giả định _embedded luôn có mảng rỗng | Test phụ thuộc chi tiết serializer không được bảo đảm | Kiểm tra response thực tế và hợp đồng media type |
+| Returning null when a query has no results | Clients do not receive a consistent collection representation | Return an empty CollectionModel |
+| Returning 404 for an empty list | Confuses an empty collection with a non-existent single resource | Use 200 with an empty collection when the query is valid |
+| Calling empty() without declaring a fallback type | Runtime cannot infer the element type; processors may not be invoked | Use empty(Class), empty(ParameterizedTypeReference), or withFallbackType |
+| Thinking fallback type creates elements | Misunderstands the role of type metadata | Remember that fallback type only supplies type information; content remains empty |
+| Forgetting to add a self link | Clients struggle to identify the current collection's URI | Add a self link reflecting the request and filters |
+| Always adding a create link | Advertises an action unavailable to the current user | Check authorization and business policy |
+| Using CollectionModel when page metadata is needed | Clients do not know their position or total pages | Use PagedModel for paginated responses |
+| Writing tests assuming _embedded always has an empty array | Tests depend on unguaranteed serializer details | Check the actual response and media type contract |
 
-## 11. Quy trình áp dụng
+## 11. Implementation Workflow
 
-Khi endpoint có thể trả collection rỗng, hãy thực hiện theo các bước:
+When an endpoint may return an empty collection, follow these steps:
 
-1. Xác định truy vấn có hợp lệ khi không có phần tử hay không.
-2. Trả CollectionModel rỗng thay vì null đối với kết quả danh sách hợp lệ.
-3. Thêm self link và các link cấp collection cần thiết.
-4. Khai báo fallback type khi cần processor hoặc thành phần runtime nhận diện kiểu payload.
-5. Dùng ParameterizedTypeReference hoặc ResolvableType cho kiểu phần tử generic lồng nhau.
-6. Dùng PagedModel khi response cần metadata phân trang.
-7. Kiểm thử cả collection có dữ liệu và collection rỗng, bao gồm link và processor.
+1. Determine whether the query is valid when there are no elements.
+2. Return an empty CollectionModel instead of null for valid list results.
+3. Add a self link and required collection-level links.
+4. Declare a fallback type when processors or runtime components need to identify the payload type.
+5. Use ParameterizedTypeReference or ResolvableType for nested generic element types.
+6. Use PagedModel when the response requires pagination metadata.
+7. Test both populated and empty collections, including links and processors.
 
-CollectionModel.empty() giúp API biểu diễn rõ một tập hợp hiện chưa có phần tử. Fallback type giải quyết khoảng trống thông tin kiểu do Java type erasure, để các thành phần Spring HATEOAS có thể tiếp tục xử lý representation ngay cả khi collection không có phần tử. Kết hợp collection rỗng với các link có ý nghĩa giúp client tiếp tục khám phá API và thực hiện bước tiếp theo theo hợp đồng hypermedia.
+CollectionModel.empty() helps an API clearly represent a collection that currently has no elements. The fallback type bridges the type information gap caused by Java type erasure so Spring HATEOAS components can still process the representation even when the collection is empty. Combining an empty collection with meaningful links helps clients continue discovering the API and take the next step under the hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Collection resource representation model](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [CollectionModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html)
 - [RepresentationModelProcessor API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelProcessor.html)
 - [PagedModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html)
-

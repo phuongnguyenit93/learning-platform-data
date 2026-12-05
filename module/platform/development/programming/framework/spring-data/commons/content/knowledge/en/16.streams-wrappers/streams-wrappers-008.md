@@ -1,14 +1,14 @@
-# Giới hạn bộ nhớ khi biến kết quả dạng luồng thành collection
+# Memory Bounds When Materializing Stream Results into Collections
 
-Trong chương **Luồng và wrapper** của Spring Data Commons (`SPRING_DATA_COMMONS`), `Stream<T>` giúp diễn đạt việc duyệt kết quả truy vấn. Tuy nhiên, khi kết thúc bằng thao tác gom toàn bộ phần tử thành collection, ứng dụng vẫn phải giữ toàn bộ kết quả được gom trong bộ nhớ.
+In the **Streams and Wrappers** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), `Stream<T>` helps express traversal over query results. However, when finishing by collecting all elements into a collection, the application still must hold all collected results in memory.
 
-Vấn đề cần giải quyết là **bao nhiêu đối tượng còn được giữ lại cùng lúc**, ở tầng nào và trong bao lâu. Kiểu trả về có chữ “stream” không tự tạo một ngân sách heap cho nguồn dữ liệu, pipeline hoặc kết quả cuối.
+The question to solve is **how many objects remain retained simultaneously**, at which layer, and for how long. A return type containing the word "stream" does not create a heap budget for the data source, pipeline, or final result.
 
-Bài học trình bày cách ước lượng bộ nhớ, đặt giới hạn kết quả và xử lý từng batch. Ví dụ repository cụ thể dùng Spring Data JPA; khả năng streaming, projection và giới hạn truy vấn phải được đối chiếu với từng module store. Code sử dụng cú pháp Java 17, không ngụ ý mọi ứng dụng Spring Data đang dùng cùng phiên bản JDK.
+This lesson presents how to estimate memory, bound results, and process in batches. The concrete repository example uses Spring Data JPA; streaming, projection, and query limiting capabilities must be verified against each store module. The code uses Java 17 syntax without implying that every Spring Data application uses the same JDK version.
 
-## 1. Stream giảm cách duyệt, collection quyết định phần được giữ lại
+## 1. Stream Governs Traversal, Collection Governs Retention
 
-Xét một nguồn trả các dòng phục vụ xuất dữ liệu:
+Consider a source returning rows for data export:
 
 ```java
 try (Stream<ExportRow> rows = repository.streamRows(tenantId)) {
@@ -17,79 +17,79 @@ try (Stream<ExportRow> rows = repository.streamRows(tenantId)) {
 }
 ```
 
-Dù nguồn có đọc tăng dần, `result` vẫn chứa tham chiếu tới tất cả các phần tử đã thu. Nếu trả một triệu dòng, một triệu đối tượng kết quả có thể phải sống ít nhất tới khi caller dùng xong list.
+Even if the source reads incrementally, `result` still holds references to all collected elements. If one million rows are returned, one million result objects may have to stay alive at least until the caller finishes with the list.
 
-Một đường giữ tham chiếu điển hình:
+A typical reference retention path:
 
 ```text
 Caller
   -> List
-      -> mảng hoặc cấu trúc lưu phần tử
+      -> backing array or storage structure
           -> ExportRow
-              -> các giá trị như String, Instant...
+              -> values such as String, Instant...
 ```
 
-Garbage collector không thể thu hồi đối tượng chỉ vì nó đã được stream duyệt qua nếu list kết quả vẫn giữ đường tham chiếu tới đối tượng đó.
+The garbage collector cannot reclaim an object merely because a stream has traversed it if the result list still retains a reference path to that object.
 
-Nếu `N` là số phần tử được gom và kích thước trung bình mỗi phần tử được giữ là `R`, phần bộ nhớ kết quả thường tăng theo `O(N × R)`. Đây là mô hình dung lượng, không phải cam kết về layout đối tượng của một implementation.
+If `N` is the number of collected elements and the average retained size per element is `R`, result memory typically grows as `O(N × R)`. This is a capacity model, not a guarantee about an implementation's object layout.
 
-`Stream.toList()` trả list không sửa được theo hợp đồng Java. Tính chất đó không giới hạn số phần tử hoặc số byte của kết quả. Xem [Java Stream.toList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html#toList()).
+`Stream.toList()` returns an unmodifiable list per the Java contract. That property does not limit the number of elements or bytes in the result. See [Java Stream.toList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html#toList()).
 
-## 2. Tách bốn loại giới hạn thường bị nhầm
+## 2. Separate Four Commonly Confused Limits
 
-| Giới hạn | Kiểm soát điều gì? | Không tự bảo đảm điều gì? |
+| Limit | What does it control? | What does it NOT guarantee? |
 | --- | --- | --- |
-| Giới hạn kết quả ở query | Số dòng mà query được yêu cầu trả về. | Tổng bộ nhớ của object graph, các buffer và nhiều request đồng thời. |
-| Fetch size của driver | Gợi ý cách lấy dữ liệu theo đợt ở tầng JDBC. | List cuối chỉ có từng ấy phần tử. |
-| Kích thước batch của ứng dụng | Số phần tử ứng dụng gom trước khi chuyển cho bộ xử lý. | Bộ xử lý phía sau không giữ lại mọi batch. |
-| Giới hạn collection đầu ra | Số phần tử được phép giữ trong kết quả của một lời gọi. | Mỗi phần tử có kích thước cố định hoặc đủ nhỏ. |
+| Query result limit | Number of rows requested from the query. | Total memory of the object graph, buffers, and multiple concurrent requests. |
+| Driver fetch size | Hint for batching rows at the JDBC layer. | That the final list contains only that many elements. |
+| Application batch size | Number of elements the application gathers before handing off to a processor. | That the downstream processor does not retain every batch. |
+| Output collection limit | Number of elements allowed in one call's result. | That each element has a fixed or small size. |
 
-Theo [JDBC Statement.setFetchSize](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html#setFetchSize(int)), fetch size là một hint cho driver. Cách driver thực hiện còn phụ thuộc cấu hình và loại cơ sở dữ liệu.
+According to [JDBC Statement.setFetchSize](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html#setFetchSize(int)), fetch size is a hint to the driver. How the driver applies it still depends on configuration and database type.
 
-Ví dụ nguồn trả 100.000 dòng, fetch size là 500 và cuối cùng gọi `toList()`. Nhiều đợt lấy dữ liệu vẫn có thể được cộng dồn thành list 100.000 phần tử.
+For example, the source returns 100,000 rows, fetch size is 500, and the code finishes with `toList()`. Multiple fetch batches still accumulate into a 100,000-element list.
 
-Ngược lại, batch 500 dòng chỉ kiểm soát collection đang xử lý nếu các batch trước được giải phóng khỏi mọi nơi giữ tham chiếu.
+Conversely, a 500-row batch only bounds the working collection if previous batches are released from every reference holder.
 
-## 3. Ước lượng ngân sách theo đối tượng còn sống
+## 3. Estimating a Budget by Live Objects
 
-Một mô hình thực dụng cho một công việc đọc dữ liệu là:
+A pragmatic model for a data-reading task is:
 
 ```text
-Bộ nhớ tăng thêm tại đỉnh
-  ≈ đối tượng kết quả còn được giữ
-  + cấu trúc collection và phần dung lượng dư
-  + dữ liệu nguồn hoặc persistence context chưa tính ở trên
-  + hàng đợi và buffer đầu ra
-  + cấu trúc trung gian, bản sao tạm thời
+Peak additional memory
+  ≈ retained result objects
+  + collection structure and slack capacity
+  + source data or persistence context not already counted above
+  + output queues and buffers
+  + intermediate structures, temporary copies
 ```
 
-Khi một entity vừa có trong list vừa có trong persistence context, không cộng kích thước cùng một đối tượng hai lần. Điều cần cộng thêm là các đối tượng hoặc metadata khác thực sự còn sống.
+When an entity is present in both a list and the persistence context, do not double-count the size of the same object. What must be added are the other distinct objects or metadata that remain alive.
 
-Giả sử phần object graph riêng của mỗi dòng chiếm trung bình **1 KiB**, chưa tính ô tham chiếu trong list. Đây là số liệu giả định để tính toán:
+Suppose the object graph owned per row takes **1 KiB** on average, excluding the reference slot in the list. These are hypothetical numbers for calculation:
 
-| Số dòng | Chỉ riêng object graph của các dòng |
+| Row count | Object graphs of the rows alone |
 | ---: | ---: |
-| 10.000 | Khoảng 9,8 MiB. |
-| 100.000 | Khoảng 97,7 MiB. |
-| 1.000.000 | Khoảng 976,6 MiB. |
+| 10,000 | About 9.8 MiB. |
+| 100,000 | About 97.7 MiB. |
+| 1,000,000 | About 976.6 MiB. |
 
-Trong bảng, `1 KiB = 1.024 byte`, `1 MiB = 1.048.576 byte`. Nếu giả định thêm mỗi ô tham chiếu là 8 byte, một triệu ô cần khoảng 7,6 MiB nữa. Kích thước tham chiếu thực tế phụ thuộc JVM và cấu hình; không dùng số giả định này như một hằng số của Java.
+In the table, `1 KiB = 1,024 bytes`, `1 MiB = 1,048,576 bytes`. Assuming an additional 8 bytes per reference slot, one million slots require roughly another 7.6 MiB. Actual reference size depends on the JVM and configuration; do not treat this hypothetical figure as a Java constant.
 
-Ứng dụng còn cần heap cho request khác, cache và các đối tượng đang xử lý. Nếu tổng heap là 256 MiB, điều đó không có nghĩa một request xuất dữ liệu được dùng trọn 256 MiB.
+The application also needs heap for other requests, caches, and active work. If total heap is 256 MiB, that does not mean a single export request can consume the full 256 MiB.
 
-Có thể chọn giới hạn số dòng ban đầu bằng:
+An initial row limit can be chosen by:
 
 ```text
-maxRows sơ bộ
-  ≤ ngân sách dành cho kết quả
-    / chi phí ước lượng cho mỗi dòng
+Initial maxRows
+  ≤ result memory budget
+    / estimated cost per row
 ```
 
-Sau đó phải điều chỉnh theo phần tử lớn, overhead và số công việc đồng thời. Một trường văn bản dài bất thường có thể làm giả định trung bình mất tác dụng.
+Afterward, adjust for large elements, overhead, and concurrency. An unusually long text field can invalidate average-size assumptions.
 
-## 4. Chọn dữ liệu đầu ra trước khi chọn collector
+## 4. Choose Output Data Before Choosing a Collector
 
-Giả sử entity JPA `AuditEvent` đã được mapping với `id`, `tenantId`, `createdAt`, `action` và một trường nội dung lớn khác. Bản xuất chỉ cần ba trường đầu ra:
+Suppose the JPA entity `AuditEvent` is mapped with `id`, `tenantId`, `createdAt`, `action`, and another large content field. The export needs only three output fields:
 
 ```java
 package example.audit;
@@ -103,7 +103,7 @@ public record ExportRow(
 ) {}
 ```
 
-Một repository JPA có thể khai báo query DTO tường minh:
+A JPA repository can declare an explicit DTO query:
 
 ```java
 package example.audit;
@@ -131,22 +131,22 @@ public interface AuditExportRepository
 }
 ```
 
-Đây là JPQL và annotation của Spring Data JPA. Constructor expression dùng tên đầy đủ của DTO và constructor phù hợp. Các cấu hình entity, repository scanning và transaction manager được giả định đã có.
+This uses JPQL and Spring Data JPA annotations. The constructor expression uses the DTO's fully qualified name and matching constructor. Entity configuration, repository scanning, and transaction manager setup are assumed to be in place.
 
-Projection lựa chọn trường cần dùng thay vì yêu cầu toàn bộ aggregate. Xem [Spring Data JPA: Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+Projections select only the required fields instead of fetching the entire aggregate. See [Spring Data JPA: Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
 
-Trong ví dụ, DTO không giữ tham chiếu tới entity hoặc trường nội dung lớn đã loại khỏi query. Tuy nhiên, `action` vẫn có kích thước thay đổi. Một triệu DTO nhỏ vẫn có thể vượt ngân sách nếu bị gom vào một list duy nhất.
+In the example, the DTO holds no reference to the entity or the large content field excluded from the query. Nevertheless, `action` still has variable size. One million small DTOs can still blow the budget if collected into a single list.
 
-## 5. Thu collection có giới hạn và báo rõ khi vượt mức
+## 5. Collecting Bounded Results and Reporting Overflows Explicitly
 
-Có hai hợp đồng khác nhau:
+There are two distinct contracts:
 
-- **Lấy tối đa K dòng:** trả một phần kết quả theo quy tắc đã công bố.
-- **Chỉ trả kết quả đầy đủ nếu không quá K dòng:** nếu vượt K, báo lỗi hoặc yêu cầu đổi cách lấy dữ liệu.
+- **Take at most K rows:** return a partial result per a documented rule.
+- **Return full results only if there are at most K rows:** if exceeding K, fail or require switching to another retrieval strategy.
 
-Không dùng `limit(K)` rồi trả kết quả như thể đó là toàn bộ dữ liệu khi caller yêu cầu hợp đồng thứ hai.
+Do not use `limit(K)` and return the result as if it were the complete dataset when the caller expects the second contract.
 
-Helper dưới đây thực hiện hợp đồng “đầy đủ hoặc báo vượt giới hạn”. Helper không đóng stream; caller sở hữu nguồn và phải đóng nó.
+The helper below implements the "complete or fail on limit" contract. The helper does not close the stream; the caller owns the source and must close it.
 
 ```java
 import java.util.ArrayList;
@@ -197,21 +197,21 @@ public final class BoundedStreams {
 }
 ```
 
-Hành vi của thuật toán:
+Algorithm behavior:
 
-| Số phần tử nguồn | Kết quả |
+| Source element count | Result |
 | --- | --- |
-| Nhỏ hơn K | Trả đầy đủ các phần tử. |
-| Bằng K | Kiểm tra nguồn đã hết rồi trả list K phần tử. |
-| Lớn hơn K | Khi biết còn phần tử sau K dòng đã giữ, ném lỗi. |
+| Fewer than K | Returns all elements. |
+| Equal to K | Checks that the source is exhausted, then returns the K-element list. |
+| Greater than K | Upon seeing another element after retaining K rows, throws an error. |
 
-List trong helper không chứa hơn K phần tử. Việc `hasNext()` kiểm tra còn phần tử có thể khiến nguồn lấy thêm dữ liệu hoặc giữ buffer riêng; giới hạn của list không phải giới hạn mọi tầng nguồn.
+The list inside the helper never holds more than K elements. Calling `hasNext()` to check for another element may cause the source to fetch additional data or retain its own buffer; bounding the list does not bound every source layer.
 
-Helper còn phụ thuộc pipeline đầu vào. Nếu caller truyền `source.sorted(...)`, việc tạo iterator không loại bỏ bộ nhớ mà phép sắp xếp cần trong lúc duyệt.
+The helper also depends on the input pipeline. If the caller passes `source.sorted(...)`, creating an iterator does not eliminate the memory required by sorting during traversal.
 
-### Đặt giới hạn tại service
+### Enforcing the Limit in the Service
 
-Ví dụ sau sử dụng DTO và repository ở phần trước; helper được đặt trong package có thể import tương ứng:
+The following example uses the DTO and repository from the previous section; the helper is placed in an importable package accordingly:
 
 ```java
 import java.util.List;
@@ -245,15 +245,15 @@ public class AuditExportService {
 }
 ```
 
-Giới hạn 5.000 là ví dụ về chính sách phía service, không phải giá trị chung nên dùng cho mọi hệ thống. Không cho caller tùy ý chọn một mức rất lớn rồi coi helper đã bảo vệ ngân sách.
+The 5,000 limit is an example of a service-side policy, not a universal value to apply to every system. Do not let callers pick an arbitrarily huge limit and assume the helper still protects the memory budget.
 
-Nếu vượt giới hạn, stream được đóng khi rời khối `try`. Method không âm thầm trả 5.000 dòng đầu như một bản xuất đầy đủ.
+If the limit is exceeded, the stream closes when exiting the `try` block. The method does not silently return the first 5,000 rows as if they were a complete export.
 
-Giới hạn này kiểm soát số đối tượng trong kết quả. Muốn có ngân sách byte chặt hơn còn phải kiểm soát kích thước trường, payload lớn và overhead thực tế.
+This limit bounds the number of objects in the result. For a tighter byte budget, also control field sizes, large payloads, and actual overhead.
 
-## 6. Không dùng một collection đã đầy để kiểm tra giới hạn
+## 6. Do Not Build a Full Collection Just to Check the Limit
 
-Thiết kế sau kiểm tra quá muộn:
+The following design checks too late:
 
 ```java
 List<ExportRow> result = rows.toList();
@@ -263,31 +263,31 @@ if (result.size() > maxRows) {
 }
 ```
 
-Tất cả phần tử đã được gom trước khi kiểm tra chạy. Nếu quá trình gom không đủ bộ nhớ, điều kiện phía sau không có cơ hội thực hiện.
+All elements have already been collected before the check runs. If collection runs out of memory, the condition afterward never gets a chance to execute.
 
-Một query đếm trước cũng không tự bảo đảm an toàn: dữ liệu có thể thay đổi giữa lần đếm và lần lấy, và số dòng không phản ánh kích thước từng dòng. Việc đếm có thể phục vụ nghiệp vụ nhưng vẫn cần giới hạn ngay tại nơi tích lũy.
+A preceding count query does not guarantee safety either: data can change between counting and fetching, and row count does not reflect per-row size. Counting can serve business logic, yet accumulation still needs bounding at the collection site.
 
-Khi module hỗ trợ, có thể yêu cầu query trả tối đa K + 1 dòng để phát hiện còn phần vượt K. Cần giữ cùng bộ lọc, thứ tự và hợp đồng kết quả; cách biểu diễn giới hạn thuộc khả năng của store. Với số nguyên giới hạn, cũng phải tránh tràn khi tính K + 1.
+When the module supports it, you can ask the query to return at most K + 1 rows to detect overflow beyond K. Preserve the same filters, ordering, and result contract; how the limit is expressed depends on store capabilities. With bounded integers, also avoid overflow when computing K + 1.
 
-Giới hạn tại query giúp tránh yêu cầu kết quả quá lớn từ nguồn. Giới hạn tại tầng gom bảo vệ hợp đồng của collection đầu ra. Hai vị trí giải quyết hai phần khác nhau của công việc.
+Limiting at the query avoids requesting an oversized result from the source. Limiting at the collection layer protects the output collection contract. The two places solve two different parts of the problem.
 
-## 7. Pipeline có thể giữ dữ liệu trước terminal operation
+## 7. Pipelines Can Retain Data Before the Terminal Operation
 
-Không phải mọi pipeline đều chỉ giữ một phần tử tại một thời điểm.
+Not every pipeline holds only one element at a time.
 
-| Pipeline hoặc collector | Dữ liệu có thể phải giữ |
+| Pipeline or collector | Data that may be retained |
 | --- | --- |
-| `map(...)` không có lưu trữ bên ngoài | Các giá trị đang xử lý và buffer của nguồn. |
-| `toList()`, `collect(toList())` | Các phần tử đầu ra đã gom. |
-| `toSet()`, `distinct()` | Thông tin về các giá trị phân biệt. |
-| `groupingBy(key)` với list mặc định | Toàn bộ phần tử trong các nhóm. |
-| `groupingBy(key, counting())` | Một trạng thái đếm cho mỗi khóa. |
-| `joining()` | Nội dung chuỗi đầu ra được tích lũy. |
-| `sorted()` trên nguồn chưa có thứ tự cần thiết | Có thể phải đệm dữ liệu để sắp xếp. |
+| `map(...)` with no external storage | Values currently in flight and source buffers. |
+| `toList()`, `collect(toList())` | Collected output elements. |
+| `toSet()`, `distinct()` | State tracking distinct values. |
+| `groupingBy(key)` with default list | All elements across all groups. |
+| `groupingBy(key, counting())` | One count state per key. |
+| `joining()` | Accumulated output string content. |
+| `sorted()` on a source lacking the required order | May have to buffer data in order to sort. |
 
-Các dạng reduction và nhóm được mô tả trong [Java Collectors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html).
+Reduction and grouping collectors are described in [Java Collectors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html).
 
-Ví dụ:
+Example:
 
 ```java
 List<ExportRow> firstRows = rows
@@ -296,27 +296,27 @@ List<ExportRow> firstRows = rows
     .toList();
 ```
 
-Kết quả cuối chỉ có tối đa 100 dòng, nhưng trên một nguồn chưa được sắp theo thời gian, phép `sorted` vẫn có thể phải xử lý và đệm toàn bộ dữ liệu.
+The final result has at most 100 rows, yet on a source not already ordered by timestamp, `sorted` may still have to process and buffer the entire dataset.
 
-Đảo thành `limit(100).sorted(...)` thay đổi ý nghĩa: chỉ sắp xếp 100 phần tử đã lấy trước, thay vì tìm 100 phần tử đứng đầu theo thời gian trên toàn tập.
+Flipping it to `limit(100).sorted(...)` changes the semantics: it only sorts the first 100 elements retrieved, rather than finding the top 100 elements by timestamp across the whole set.
 
-Khi yêu cầu là top K theo một thứ tự, hãy cân nhắc biểu diễn sắp xếp và giới hạn ngay trong query có hỗ trợ. Nếu buộc xử lý ở ứng dụng, một cấu trúc top K có giới hạn có thể phù hợp hơn sắp toàn bộ; phải giữ đúng comparator và quy tắc xử lý trường hợp bằng nhau.
+When the requirement is top K in a given order, consider expressing sorting and limiting directly in a supported query. If processing in the application is unavoidable, a bounded top-K structure can be more suitable than sorting everything; preserve the exact comparator and tie-breaking rules.
 
-Tương tự, đếm theo một khóa gần như duy nhất cho mỗi dòng vẫn có thể làm số nhóm tăng theo N. Đổi list thành map không tự tạo giới hạn dung lượng.
+Likewise, counting by a key that is nearly unique per row still grows the number of groups with N. Switching from a list to a map does not automatically create a memory bound.
 
-## 8. Xử lý theo batch để không giữ toàn bộ đầu ra
+## 8. Processing in Batches to Avoid Holding All Output
 
-Nếu bộ nhận dữ liệu có thể xử lý từng phần, ứng dụng có thể gom tối đa B dòng, chuyển batch đi, rồi bỏ tham chiếu tới batch đó.
+If the consumer can process incrementally, the application can collect up to B rows, hand off the batch, and drop references to that batch.
 
 ```text
-Nguồn
-  -> batch 1: xử lý xong và giải phóng
-  -> batch 2: xử lý xong và giải phóng
+Source
+  -> batch 1: processed and released
+  -> batch 2: processed and released
   -> ...
-  -> batch cuối
+  -> final batch
 ```
 
-Method sau có thể đặt trong helper `BoundedStreams`, cùng các import đã có và thêm `java.util.function.Consumer`:
+The following method can be placed in `BoundedStreams`, with existing imports plus `java.util.function.Consumer`:
 
 ```java
 public static <T> long forEachBatch(
@@ -363,17 +363,17 @@ public static <T> long forEachBatch(
 }
 ```
 
-Hợp đồng của `sink` trong ví dụ:
+Contract of `sink` in the example:
 
-- Chạy đồng bộ và xử lý xong batch trước khi trả về.
-- Không sửa nội dung batch và không giữ tham chiếu tới batch hoặc các dòng để tích lũy vô hạn.
-- Nếu thất bại, truyền lỗi về caller; không giả vờ rằng batch đã hoàn tất.
+- Runs synchronously and finishes processing the batch before returning.
+- Does not mutate batch contents and does not retain references to the batch or rows in unbounded structures.
+- On failure, propagates the error to the caller; does not pretend the batch succeeded.
 
-Helper không đóng nguồn. Service tiếp tục dùng `try-with-resources` và phạm vi giao dịch phù hợp khi gọi nó:
+The helper does not close the source. The service continues using `try-with-resources` and an appropriate transaction scope when calling it:
 
 ```java
-// Phần thân của một method service chạy trong giao dịch đọc.
-// sink có kiểu Consumer<List<ExportRow>>.
+// Body of a service method running inside a read transaction.
+// sink has type Consumer<List<ExportRow>>.
 try (Stream<ExportRow> rows = repository.streamRows(tenantId)) {
     long processed = BoundedStreams.forEachBatch(
         rows,
@@ -385,140 +385,140 @@ try (Stream<ExportRow> rows = repository.streamRows(tenantId)) {
 }
 ```
 
-Với 1.201 dòng và B = 500, các batch có kích thước 500, 500 và 201. Helper không tạo một list 1.201 dòng.
+With 1,201 rows and B = 500, the batches have sizes 500, 500, and 201. The helper never constructs a 1,201-row list.
 
-Đây là giới hạn bộ đệm tại ứng dụng. Nó chỉ dẫn tới mức giữ dữ liệu gần `O(B × R)` cho phần batch nếu nguồn, sink và các tầng khác cũng giữ dữ liệu có giới hạn.
+This is an application-side buffer limit. It only keeps batch retention near `O(B × R)` if the source, sink, and other layers also keep bounded state.
 
-Số đếm chỉ được trả khi method hoàn tất bình thường. Nếu sink lỗi sau khi đã tạo một phần tác động, chính sách retry và checkpoint vẫn thuộc nghiệp vụ.
+The count is returned only when the method completes normally. If `sink` fails after producing partial side effects, retry and checkpointing policies remain domain responsibilities.
 
-## 9. Những cách vô tình giữ lại toàn bộ batch
+## 9. Ways Every Batch Can Accidentally Be Retained
 
-Batching không còn đạt mục tiêu nếu sink làm việc này:
+Batching fails its purpose if the sink does this:
 
 ```java
 List<List<ExportRow>> allBatches = new ArrayList<>();
 
-// Mỗi batch được giữ lại trong một danh sách lớn hơn.
+// Each batch is retained inside a larger list.
 BoundedStreams.forEachBatch(rows, 500, allBatches::add);
 ```
 
-Tổng số dòng còn được giữ vẫn tăng theo N.
+Total retained rows still grow with N.
 
-Một hàng đợi tác vụ không giới hạn cũng tạo kết quả tương tự nếu nguồn đọc nhanh hơn consumer xử lý. Ví dụ producer tạo 100 batch mỗi giây, consumer xử lý được 20 batch mỗi giây; số batch chờ tăng khoảng 80 mỗi giây khi tải đó tiếp tục.
+An unbounded task queue produces the same outcome if the source reads faster than consumers process. For example, a producer generates 100 batches per second while consumers handle 20 batches per second; queued batches grow by about 80 per second as long as that load persists.
 
-Để giữ giới hạn, cần xác định:
+To keep bounds intact, specify limits at every stage:
 
-| Vị trí | Giới hạn cần có |
+| Stage | Bound needed |
 | --- | --- |
-| Batch đang tạo | Tối đa B dòng hoặc chính sách dung lượng tương ứng. |
-| Hàng đợi giữa producer và consumer | Số batch hoặc dung lượng tối đa. |
-| Consumer đang chạy | Số tác vụ đồng thời. |
-| Bộ đệm ghi file hoặc response | Chính sách ghi tăng dần, không tích lũy toàn bộ nội dung. |
+| Batch being assembled | At most B rows or corresponding byte policy. |
+| Queue between producer and consumer | Maximum batch count or capacity. |
+| Active consumers | Maximum concurrent tasks. |
+| File or response write buffer | Incremental flushing policy, without buffering the entire payload. |
 
-Nếu có Q batch chờ và W consumer, phần dữ liệu của đường xử lý có thể gần:
+With Q queued batches and W active consumers, the pipeline's working data can approach:
 
 ```text
-(Batch đang tạo + Q batch chờ + W batch đang xử lý)
-    × số dòng mỗi batch
-    × chi phí mỗi dòng
+(Active batch being built + Q queued batches + W batches being processed)
+    × rows per batch
+    × cost per row
 ```
 
-Đây là mô hình ước lượng cho các batch độc lập, không phải công thức layout chính xác. Cần cộng thêm nguồn và overhead.
+This is an estimation model for independent batches, not an exact layout formula. Source data and overhead must be added.
 
-Một thư viện ghi dữ liệu vào `ByteArrayOutputStream` rồi chỉ xuất một lần ở cuối vẫn có thể giữ toàn bộ bản xuất. Chuyển list lớn thành một mảng byte lớn không loại bỏ vấn đề dung lượng.
+A library writing data into a `ByteArrayOutputStream` and flushing only once at the end can still hold the entire export. Turning a huge list into a huge byte array does not eliminate the capacity issue.
 
-## 10. Streamable, wrapper và persistence context
+## 10. Streamable, Wrappers, and the Persistence Context
 
-### Wrapper không thay đổi ngân sách của dữ liệu bên dưới
+### Wrappers Do Not Change the Underlying Data's Budget
 
-`Streamable<T>` là abstraction tiện dụng trên `Iterable`, cung cấp cách tạo stream và chuyển thành collection. API `toList()` tạo list không sửa được. Xem [Spring Data Streamable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/util/Streamable.html).
+`Streamable<T>` is a convenience abstraction over `Iterable`, providing stream creation and collection conversion. Its `toList()` API creates an unmodifiable list. See [Spring Data Streamable](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/util/Streamable.html).
 
-Nếu `Streamable` hoặc một wrapper nghiệp vụ đang bao một collection đã có sẵn, việc gọi `stream()` không hoàn tác bộ nhớ collection đó đã dùng.
+If a `Streamable` or domain wrapper wraps an already-materialized collection, calling `stream()` does not reclaim the memory that collection has already allocated.
 
-Các tình huống cần nhận diện:
+Scenarios to recognize:
 
 ```java
-// Nếu findAll đã lấy đầy đủ kết quả thành List,
-// stream ở đây chỉ duyệt dữ liệu đã có trong bộ nhớ.
+// If findAll already fetched the full result into a List,
+// stream here only iterates over data already in memory.
 List<AuditEvent> events = repositoryWithList.findAll();
 Stream<AuditEvent> eventsStream = events.stream();
 ```
 
-Trong đoạn trên, `repositoryWithList` biểu diễn một repository có method `findAll()` trả list. Đây không phải thay đổi đối với `AuditExportRepository` đã khai báo.
+In the snippet above, `repositoryWithList` represents a repository with a `List`-returning `findAll()` method. This is not a change to the `AuditExportRepository` declared earlier.
 
-Tương tự, gọi `toList()` bên trong một wrapper để “tiện dùng lại” có thể biến một nguồn có thể duyệt thành dữ liệu được giữ dài hạn. Cần quyết định rõ wrapper biểu diễn nguồn, một batch hay toàn bộ kết quả.
+Similarly, calling `toList()` inside a wrapper "for convenient reuse" can turn an iterable source into long-lived retained data. Explicitly decide whether the wrapper represents a source, a batch, or the full result.
 
-### Managed entity có thể được giữ ngoài collection của ứng dụng
+### Managed Entities Can Be Retained Outside Application Collections
 
-Với Hibernate, persistence context giữ tham chiếu mạnh tới các managed entity. Xem [Hibernate Session](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/Session.html).
+With Hibernate, the persistence context holds strong references to managed entities. See [Hibernate Session](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/Session.html).
 
-Do đó, một vòng lặp entity với batch nhỏ vẫn có thể làm bộ nhớ tăng nếu session giữ các entity của mọi batch đã đọc. `@Transactional(readOnly = true)` không có nghĩa mỗi entity tự được detach sau khi consumer chạy xong.
+Consequently, iterating entities in small batches can still cause memory to grow if the session retains entities from every batch read. `@Transactional(readOnly = true)` does not mean each entity is automatically detached after a consumer runs.
 
-Trong một bản xuất chỉ cần giá trị, DTO projection như ví dụ có thể tránh việc đầu ra chứa managed entity. Nếu vẫn cần entity, phải thiết kế vòng đời persistence context, giao dịch và việc detach theo use case; không chèn `clear()` tùy tiện khi còn thay đổi đang chờ ghi.
+In an export needing only values, a DTO projection like the example avoids holding managed entities in the output. If entities are still needed, design the persistence context lifecycle, transactions, and detachment per use case; do not scatter `clear()` arbitrarily when pending writes exist.
 
-Những đặc điểm trên thuộc JPA/Hibernate. Không áp đặt persistence context hoặc cùng cách giải phóng entity cho mọi kho dữ liệu sử dụng Spring Data Commons.
+These characteristics belong to JPA/Hibernate. Do not impose a persistence context or identical entity-release behavior onto every data store using Spring Data Commons.
 
-## 11. Bộ nhớ đỉnh còn bao gồm bản sao và nhiều request
+## 11. Peak Memory Also Includes Copies and Concurrent Requests
 
-Một list có thể có capacity lớn hơn size. Với `ArrayList`, dung lượng tự tăng và chi tiết chính sách tăng không được API cố định cho mọi implementation. Xem [Java ArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html).
+A list may have capacity larger than its size. With `ArrayList`, capacity grows automatically and exact growth policy is not fixed across all implementations by the API. See [Java ArrayList](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html).
 
-Trong lúc mở rộng, chuyển dạng dữ liệu hoặc serialize, bộ nhớ đỉnh có thể cao hơn kích thước kết quả ổn định. Không coi số byte của file đầu ra là số byte heap chính xác.
+During resizing, data transformation, or serialization, peak memory can exceed steady-state result size. Do not treat output file byte size as exact heap byte usage.
 
-Một bản sao collection thường sao chép các tham chiếu, không mặc nhiên sao chép sâu từng DTO. Dù vậy, mảng hoặc cấu trúc tham chiếu mới và các buffer trung gian vẫn cần bộ nhớ.
+Copying a collection usually copies references rather than deep-copying each DTO. Even so, new backing arrays or reference structures and intermediate buffers still require memory.
 
-Cũng phải xét tải đồng thời. Nếu mỗi công việc đang giữ khoảng 30 MiB và có 12 công việc chạy cùng lúc, riêng phần đó đã khoảng 360 MiB, trước khi cộng heap nền.
+Concurrent load must also be factored in. If each task holds roughly 30 MiB and 12 tasks run concurrently, that portion alone is about 360 MiB before adding baseline heap.
 
-Vì vậy, ngân sách cần gắn với cả:
+Therefore, budgets must account for all of:
 
-- Số dòng và kích thước mỗi kết quả.
-- Số công việc được xử lý đồng thời.
-- Thời gian giữ kết quả trước khi giải phóng.
-- Bộ đệm ở các bước chuyển đổi và đầu ra.
+- Row count and per-result size.
+- Number of concurrent tasks.
+- How long results are retained before release.
+- Buffers across transformation and output steps.
 
-Tăng heap chỉ thay đổi dung lượng sẵn có. Nếu hợp đồng vẫn cho phép giữ kết quả tăng không giới hạn, một tập dữ liệu lớn hơn có thể lại vượt ngân sách.
+Increasing heap only changes available capacity. If the contract still permits unbounded result retention, a larger dataset can exceed the budget again.
 
-## 12. Chọn cấu trúc theo kết quả caller thực sự cần
+## 12. Choose Structures Based on What the Caller Truly Needs
 
-| Caller cần gì? | Cách biểu diễn nên cân nhắc |
+| What does the caller need? | Representation to consider |
 | --- | --- |
-| Một con số tổng hợp | Query tổng hợp hoặc reduction chỉ giữ trạng thái cần thiết. |
-| Một danh sách nhỏ, đầy đủ | Giới hạn phía query khi có hỗ trợ và kiểm tra ngay trong quá trình thu. |
-| Một trang giao diện | Trả đúng một trang hoặc slice theo khả năng module. |
-| Xuất toàn bộ dữ liệu lớn | Đọc và ghi tăng dần, batch có giới hạn, không gom mọi dòng. |
-| Top K theo thứ tự | Sắp xếp và giới hạn tại nguồn hoặc thuật toán top K phù hợp. |
-| Kết quả có thể duyệt lại nhiều lần | Xác định rõ nơi lưu, dung lượng và thời gian sống; có thể cần lưu ngoài heap. |
+| A single aggregate number | Aggregate query or reduction holding only required state. |
+| A small, complete list | Query-side limit when supported, plus checking during collection. |
+| One UI page | Return exactly one page or slice per module capabilities. |
+| Full export of large datasets | Incremental reading and writing, bounded batches, without collecting all rows. |
+| Ordered top K | Sort and limit at the source or an appropriate top-K algorithm. |
+| Results re-iterated multiple times | Define storage location, capacity, and lifetime explicitly; may require off-heap/external storage. |
 
-Không gom mọi `Page`, `Slice` hoặc `Window` vào một list lớn rồi coi việc phân trang đã giới hạn tổng bộ nhớ.
+Do not collect every `Page`, `Slice`, or `Window` into one giant list and assume pagination has bounded total memory.
 
-Spring Data Commons định nghĩa các hợp đồng dùng chung; module store quyết định cách truy vấn và hỗ trợ streaming cụ thể. Stream có thể giữ tài nguyên của store nên phải được đóng đúng vòng đời. Xem [Spring Data Commons: Streaming Query Results](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-streaming).
+Spring Data Commons defines shared contracts; store modules determine exact querying and streaming support. Streams may hold store resources and must be closed within the proper lifecycle. See [Spring Data Commons: Streaming Query Results](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-streaming).
 
-Đối với kết quả rất lớn cần đọc lại, có thể thiết kế một bản xuất được lưu thành file hoặc đối tượng lưu trữ rồi trả định danh bản xuất. Khi đó vẫn phải ghi tăng dần và quản lý thời gian sống của tài nguyên lưu trữ.
+For very large results that must be re-read, consider designing an export persisted to a file or object storage and returning an export identifier. Even then, write incrementally and manage the lifetime of storage resources.
 
-## 13. Thực hành xác định phần đang giữ bộ nhớ
+## 13. Practice Identifying What Holds Memory
 
-Hãy phân tích các biến thể sau mà không đồng nhất chúng chỉ vì đều có chữ `stream`:
+Analyze the following variants without equating them merely because all mention `stream`:
 
-1. Nguồn tăng dần rồi `toList()`.
-2. Nguồn tăng dần, xử lý đồng bộ từng batch 500 và không giữ batch cũ.
-3. Batch 500 nhưng thêm từng batch vào một list tổng.
-4. `groupingBy(action, counting())` với vài giá trị action.
-5. Đổi khóa nhóm thành một ID gần như duy nhất.
-6. `sorted(...).limit(100).toList()` trên nguồn chưa được sắp theo comparator.
-7. List DTO có tối đa 5.000 dòng nhưng một trường có thể chứa văn bản rất lớn.
+1. Incremental source followed by `toList()`.
+2. Incremental source, synchronous batch processing of 500 without retaining prior batches.
+3. Batch size 500, adding each batch to a master list.
+4. `groupingBy(action, counting())` with a handful of distinct action values.
+5. Changing the grouping key to an almost-unique ID.
+6. `sorted(...).limit(100).toList()` on a source not ordered by that comparator.
+7. DTO list capped at 5,000 rows where one field can contain huge text.
 
-Với mỗi biến thể, chỉ ra đường giữ tham chiếu và biến nào làm dung lượng tăng: tổng số dòng N, số khóa phân biệt D, kích thước batch B hay kích thước từng phần tử R.
+For each variant, trace the reference retention path and identify which variable drives memory growth: total rows N, distinct keys D, batch size B, or per-element size R.
 
-Các tình huống kiểm tra hợp đồng của helper:
+Test scenarios for verifying the helper's contract:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Nguồn rỗng | Collection rỗng; batching không gọi sink. |
-| Nguồn đúng K dòng | `collectAtMost` trả đầy đủ K dòng. |
-| Nguồn K + 1 dòng | Báo vượt giới hạn, không trả kết quả bị cắt như kết quả đầy đủ. |
-| 1.201 dòng, batch 500 | Ba lần xử lý với kích thước 500, 500, 201. |
-| Sink lỗi ở batch thứ hai | Nguồn vẫn cần được đóng; không có kết quả hoàn tất giả. |
-| Nhiều lượt xuất đồng thời | Ngân sách tổng phải tính cả các lượt đang chạy. |
+| Empty source | Empty collection; batching does not invoke sink. |
+| Source with exact K rows | `collectAtMost` returns all K rows. |
+| Source with K + 1 rows | Reports limit exceeded; does not return truncated output as a complete result. |
+| 1,201 rows, batch 500 | Three invocations of sizes 500, 500, 201. |
+| Sink fails on second batch | Source is still closed; no false completion result. |
+| Multiple concurrent exports | Total budget accounts for all active runs. |
 
-Khi đánh giá dung lượng trong môi trường thực tế, dùng dữ liệu có kích thước trường và số khóa gần tải thật. Đo cả bộ nhớ đỉnh, các đối tượng còn được giữ, tốc độ cấp phát và hành vi GC. Dữ liệu mô phỏng dùng chung một chuỗi ngắn cho mọi dòng không đại diện cho tập dữ liệu gồm các chuỗi dài khác nhau.
+When evaluating capacity in a real environment, use test data with field lengths and key cardinalities close to production load. Measure peak memory, live retained objects, allocation rate, and GC behavior. Synthetic data reusing one short string for every row does not represent a dataset of varying long strings.
 
-Một chính sách bộ nhớ có thể kiểm chứng cần nêu rõ giới hạn ở nguồn, nơi tích lũy, hàng đợi và đầu ra. Chuyển sang collection là quyết định giữ dữ liệu; hãy thực hiện quyết định đó với dung lượng và hợp đồng kết quả đã được xác định.
+A verifiable memory policy must state bounds at the source, accumulator, queues, and output. Converting to a collection is a decision to retain data; make that decision with explicit capacity and result contracts.

@@ -1,58 +1,58 @@
-# Vai trò của DocumentReader và Spring Resource trong bước trích xuất
+# The Role of DocumentReader and Spring Resource in the Extraction Step
 
-Trong ứng dụng Spring AI, trước khi tạo embedding và lưu vector, dữ liệu nguồn phải được đọc và chuyển thành cấu trúc mà pipeline có thể xử lý. Một file PDF, Markdown, JSON hay văn bản thuần không thể được đưa trực tiếp vào VectorStore như một vector. Ứng dụng cần truy cập nguồn dữ liệu, trích xuất nội dung, rồi biểu diễn nội dung đó thành các đối tượng **Document**.
+In a Spring AI application, before generating embeddings and storing vectors, source data must be read and converted into a structure that the pipeline can process. A PDF, Markdown, JSON, or plain text file cannot be fed directly into a VectorStore as a vector. The application needs to access the data source, extract its content, and represent that content as **Document** objects.
 
-Spring AI cung cấp **DocumentReader** để thực hiện bước đọc và trích xuất. Spring Framework cung cấp **Resource** để mô tả vị trí và cách truy cập dữ liệu, chẳng hạn file trong classpath, file trên hệ thống, URL hoặc dữ liệu trong bộ nhớ. Hai abstraction này kết hợp để tách biệt cách lấy nguồn dữ liệu khỏi cách phân tích định dạng của nó.
+Spring AI provides **DocumentReader** to perform the reading and extraction step. Spring Framework provides **Resource** to describe the location and access mechanism of data, such as a file on the classpath, a file on the filesystem, a URL, or in-memory data. These two abstractions work together to decouple how the data source is retrieved from how its format is parsed.
 
-Bài viết tập trung vào vị trí của DocumentReader và Spring Resource trong bước Extract của pipeline nạp dữ liệu, cách chọn Resource phù hợp, cách chọn reader theo định dạng, quản lý metadata, xử lý lỗi và chuẩn bị kết quả cho bước chunking, embedding và lưu vào VectorStore.
+This article focuses on the role of DocumentReader and Spring Resource in the Extract step of the data loading pipeline, how to choose an appropriate Resource, how to choose a reader by format, metadata management, error handling, and preparing the output for chunking, embedding, and loading into a VectorStore.
 
-## 1. Bước trích xuất nằm ở đâu trong pipeline?
+## 1. Where Does the Extraction Step Sit in the Pipeline?
 
-Một luồng nạp tài liệu cho RAG thường được tổ chức thành ba giai đoạn ETL:
+A document ingestion flow for RAG is typically organized into three ETL stages:
 
-1. **Extract:** lấy dữ liệu từ nguồn và chuyển thành các đối tượng Document.
-2. **Transform:** làm sạch, chuẩn hóa, bổ sung metadata và chia tài liệu thành các chunk phù hợp.
-3. **Load:** tạo embedding và ghi Document hoặc chunk vào VectorStore.
+1. **Extract:** retrieve data from the source and convert it into Document objects.
+2. **Transform:** clean, normalize, enrich with metadata, and split documents into appropriate chunks.
+3. **Load:** generate embeddings and write Documents or chunks into a VectorStore.
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
-Nguồn dữ liệu
+Data source
 (PDF, DOCX, HTML, JSON, TXT, ...)
           |
           v
   Spring Resource
-  mô tả nơi truy cập
+  describes access location
           |
           v
   DocumentReader
-  đọc và trích xuất
+  reads and extracts
           |
           v
   List<Document>
           |
           v
   DocumentTransformer
-  chuẩn hóa / bổ sung metadata / chunking
+  normalize / enrich metadata / chunking
           |
           v
   EmbeddingModel
-  tạo vector
+  generates vectors
           |
           v
   VectorStore
-  lưu nội dung, vector, metadata
+  stores content, vectors, metadata
 ~~~
 
-**DocumentReader chịu trách nhiệm biến nguồn dữ liệu thành Document.** Reader xử lý định dạng đầu vào và quyết định cách nội dung được chia thành các Document ban đầu. Bước này chưa đồng nghĩa với việc chia chunk tối ưu cho embedding.
+**DocumentReader is responsible for turning a data source into Documents.** The reader handles the input format and determines how the content is split into initial Documents. This step is not yet synonymous with splitting into optimal chunks for embedding.
 
-Ví dụ, một PDF có 20 trang có thể được reader chuyển thành 20 Document theo từng trang. Một TextReader có thể đọc toàn bộ file văn bản thành một Document. Sau đó, DocumentTransformer mới tiếp tục chia các Document thành các chunk nhỏ hơn theo token hoặc cấu trúc nội dung.
+For example, a 20-page PDF can be converted by a reader into 20 Documents, one per page. A TextReader can read an entire text file into a single Document. Afterward, a DocumentTransformer splits those Documents into smaller chunks based on tokens or content structure.
 
-Việc tách riêng các giai đoạn giúp thay reader hoặc thay nguồn dữ liệu mà không cần viết lại phần embedding và lưu trữ.
+Separating these stages makes it possible to swap the reader or data source without rewriting the embedding and storage logic.
 
-## 2. DocumentReader là gì?
+## 2. What Is DocumentReader?
 
-Trong Spring AI, DocumentReader là abstraction đại diện cho nguồn cung cấp danh sách Document. Theo API ETL, interface này mở rộng Supplier<List<Document>> và cung cấp phương thức read() làm tên gọi dễ hiểu hơn cho thao tác lấy dữ liệu:
+In Spring AI, DocumentReader is the abstraction representing a provider of a list of Documents. According to the ETL API, this interface extends `Supplier<List<Document>>` and provides the `read()` method as a clearer name for the data retrieval operation:
 
 ~~~java
 public interface DocumentReader extends Supplier<List<Document>> {
@@ -63,121 +63,121 @@ public interface DocumentReader extends Supplier<List<Document>> {
 }
 ~~~
 
-Điều đó có nghĩa là một reader có thể được sử dụng theo hai cách:
+This means a reader can be used in two ways:
 
 ~~~java
 List<Document> documents = reader.get();
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 List<Document> documents = reader.read();
 ~~~
 
-Hai lời gọi trên thực hiện cùng thao tác đọc. Trong mã nghiệp vụ, read() thường diễn đạt ý nghĩa rõ hơn.
+Both calls perform the same read operation. In business code, `read()` usually expresses the intent more clearly.
 
-Một DocumentReader cụ thể thường nhận một Resource hoặc một vị trí nguồn, đọc dữ liệu, phân tích định dạng rồi tạo ra một hoặc nhiều Document. Các reader khác nhau có thể tạo ra số lượng Document và metadata khác nhau từ cùng một loại tài liệu.
+A concrete DocumentReader typically accepts a Resource or source location, reads the data, parses the format, and produces one or more Documents. Different readers may produce different numbers of Documents and different metadata from the same type of document.
 
-### 2.1. Document là kết quả trích xuất
+### 2.1. Document as the Extraction Output
 
-Document là cấu trúc dữ liệu trung tâm của pipeline Spring AI. Một Document thường chứa:
+Document is the central data structure of the Spring AI pipeline. A Document typically contains:
 
-- **Nội dung văn bản:** phần nội dung được trích xuất và dùng cho các bước tiếp theo.
-- **Metadata:** thông tin mô tả nguồn hoặc ngữ cảnh, chẳng hạn tên file, trang, tiêu đề, loại tài liệu hoặc mã nguồn.
-- **Định danh:** ID của Document để tham chiếu hoặc quản lý trong pipeline.
-- **Dữ liệu đa phương thức tùy trường hợp:** một số luồng có thể mang thêm nội dung media như hình ảnh, âm thanh hoặc video theo khả năng của API và reader đang dùng.
+- **Text content:** the extracted content used by subsequent steps.
+- **Metadata:** information describing the source or context, such as filename, page, title, document type, or source identifier.
+- **Identifier:** the Document ID used for referencing or management within the pipeline.
+- **Multimodal data where applicable:** some flows may carry additional media content such as images, audio, or video depending on the capabilities of the API and reader in use.
 
-Có thể hình dung một Document:
+A Document can be visualized as:
 
 ~~~text
 Document
 +-- id: "doc-001"
-+-- text: "Spring AI cung cấp DocumentReader..."
++-- text: "Spring AI provides DocumentReader..."
 +-- metadata:
     +-- source: "spring-ai-guide.pdf"
     +-- page: 4
     +-- category: "technical-guide"
-    +-- language: "vi"
+    +-- language: "en"
 ~~~
 
-Metadata giúp truy vết nội dung về nguồn gốc và hỗ trợ lọc trong bước retrieval. Nếu metadata cần dùng để phân quyền, ứng dụng phải bảo đảm các thuộc tính quyền truy cập được gán từ nguồn đáng tin cậy và được kiểm tra ở tầng truy xuất.
+Metadata helps trace content back to its origin and supports filtering during retrieval. If metadata needs to be used for authorization, the application must ensure that access control attributes are assigned from a trusted source and checked at the retrieval layer.
 
-### 2.2. DocumentReader không phải VectorStore
+### 2.2. DocumentReader Is Not VectorStore
 
-Hai thành phần này có trách nhiệm khác nhau:
+These two components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Spring Resource | Mô tả và mở nguồn dữ liệu |
-| DocumentReader | Đọc, phân tích định dạng và tạo Document |
-| DocumentTransformer | Biến đổi Document, chẳng hạn làm sạch hoặc chia chunk |
-| EmbeddingModel | Chuyển nội dung thành vector số |
-| VectorStore | Lưu trữ và tìm kiếm Document/vector |
+| Spring Resource | Describes and opens the data source |
+| DocumentReader | Reads, parses formats, and creates Documents |
+| DocumentTransformer | Transforms Documents, such as cleaning or chunking |
+| EmbeddingModel | Converts content into numeric vectors |
+| VectorStore | Stores and searches Documents/vectors |
 
-Một reader có thể trả về Document mà chưa có embedding. VectorStore thường tham gia ở giai đoạn Load, nơi nội dung đã được chuẩn bị và được chuyển thành vector bằng embedding model phù hợp.
+A reader can return Documents without embeddings yet. VectorStore typically participates in the Load stage, where the prepared content is converted into vectors using a compatible embedding model.
 
-## 3. Spring Resource là gì?
+## 3. What Is Spring Resource?
 
-Resource thuộc package org.springframework.core.io của Spring Framework. Đây là abstraction mô tả một nguồn dữ liệu có thể đọc được, giúp mã ứng dụng làm việc với nhiều loại nguồn mà không cần phụ thuộc trực tiếp vào File, URL hoặc một đường dẫn cụ thể.
+Resource belongs to the `org.springframework.core.io` package of Spring Framework. It is an abstraction describing a readable data source, allowing application code to work with many kinds of sources without depending directly on `File`, `URL`, or a specific path.
 
-Một Resource có thể đại diện cho:
+A Resource can represent:
 
-- File nằm trong classpath.
-- File trên hệ thống tệp.
-- Tài nguyên được truy cập qua URL.
-- Nội dung nằm trong một mảng byte.
-- Một InputStream đã được mở.
-- Tài nguyên trong môi trường web hoặc một nguồn được Spring hỗ trợ.
+- A file on the classpath.
+- A file on the filesystem.
+- A resource accessed via a URL.
+- Content stored in a byte array.
+- An already-opened `InputStream`.
+- A resource in a web environment or another Spring-supported source.
 
-Resource là một đối tượng mô tả cách truy cập dữ liệu. Bản thân việc tạo Resource thường chưa đọc toàn bộ nội dung. Reader sẽ mở stream hoặc sử dụng cơ chế truy cập phù hợp khi cần trích xuất.
+A Resource is an object describing how to access the data. Creating a Resource usually does not read the entire content yet. The reader opens a stream or uses the appropriate access mechanism when extraction is needed.
 
-### 3.1. Các phương thức quan trọng
+### 3.1. Important Methods
 
-Một số phương thức thường dùng:
+Some commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| exists() | Kiểm tra tài nguyên có tồn tại hay không |
-| isReadable() | Kiểm tra tài nguyên có thể đọc hay không |
-| isOpen() | Cho biết Resource có đại diện cho stream đã mở hay không |
-| getInputStream() | Mở stream để đọc dữ liệu |
-| getFilename() | Lấy tên file nếu có |
-| getDescription() | Lấy mô tả nguồn để ghi log hoặc thông báo lỗi |
-| contentLength() | Lấy kích thước nội dung nếu nguồn hỗ trợ |
-| getURL() / getURI() | Lấy địa chỉ URL hoặc URI nếu nguồn hỗ trợ |
+| `exists()` | Checks whether the resource exists |
+| `isReadable()` | Checks whether the resource can be read |
+| `isOpen()` | Indicates whether the Resource represents an already-opened stream |
+| `getInputStream()` | Opens a stream to read data |
+| `getFilename()` | Gets the filename if available |
+| `getDescription()` | Gets a description of the source for logging or error messages |
+| `contentLength()` | Gets the content size if the source supports it |
+| `getURL()` / `getURI()` | Gets the URL or URI address if the source supports it |
 
-Không phải mọi Resource đều hỗ trợ chuyển thành File. Ví dụ, một file nằm bên trong JAR có thể đọc được qua stream nhưng không tồn tại như file độc lập trên filesystem. Vì vậy, code xử lý tài nguyên tổng quát nên ưu tiên getInputStream() hoặc truyền Resource cho reader, thay vì mặc định gọi getFile().
+Not every Resource supports conversion to a `File`. For example, a file inside a JAR can be read via a stream, but does not exist as a standalone file on the filesystem. Therefore, general resource-handling code should prefer `getInputStream()` or pass the Resource to a reader, rather than calling `getFile()` by default.
 
-Khi tự mở stream, hãy đóng stream bằng try-with-resources:
+When opening a stream manually, close it using try-with-resources:
 
 ~~~java
 try (InputStream inputStream = resource.getInputStream()) {
-    // Đọc dữ liệu từ inputStream.
+    // Read data from inputStream.
 }
 ~~~
 
-Khi dùng DocumentReader, reader thường chịu trách nhiệm mở và quản lý stream nội bộ. Không nên mở trước một stream rồi truyền lại một Resource khác nếu không hiểu rõ vòng đời của nó.
+When using DocumentReader, the reader is typically responsible for opening and managing the stream internally. Avoid opening a stream beforehand and passing another Resource unless you clearly understand its lifecycle.
 
-### 3.2. Các kiểu Resource thường gặp
+### 3.2. Common Resource Types
 
-| Kiểu Resource | Nguồn dữ liệu | Trường hợp sử dụng |
+| Resource Type | Data Source | Use Case |
 |---|---|---|
-| ClassPathResource | Classpath của ứng dụng | File mẫu hoặc tài liệu đóng gói cùng ứng dụng |
-| FileSystemResource | Hệ thống tệp | Tài liệu được lưu trên máy chủ |
-| PathResource | java.nio.file.Path | Làm việc với đường dẫn NIO |
-| UrlResource | URL như HTTPS hoặc file URL | Tài nguyên từ endpoint được kiểm soát |
-| ByteArrayResource | Mảng byte trong bộ nhớ | Nội dung upload đã được đọc thành byte |
-| InputStreamResource | InputStream đã mở hoặc nguồn stream | Nguồn stream đặc thù, chỉ đọc một lần |
-| ServletContextResource | Tài nguyên trong web application | Nội dung thuộc ứng dụng web |
+| ClassPathResource | Application classpath | Sample files or documents packaged with the application |
+| FileSystemResource | Filesystem | Documents stored on the server |
+| PathResource | `java.nio.file.Path` | Working with NIO paths |
+| UrlResource | URLs such as HTTPS or file URLs | Resources from controlled endpoints |
+| ByteArrayResource | In-memory byte array | Uploaded content already read into bytes |
+| InputStreamResource | Opened `InputStream` or stream source | Specialized stream sources, single-read only |
+| ServletContextResource | Resource within a web application | Content belonging to a web application |
 
-Chọn đúng kiểu Resource giúp ứng dụng tránh giả định sai về nơi lưu file, cách mở stream và khả năng đọc lặp lại.
+Choosing the right Resource type helps the application avoid wrong assumptions about where files live, how streams are opened, and whether reads are repeatable.
 
 ### 3.3. ClassPathResource
 
-ClassPathResource đại diện cho tài nguyên nằm trên classpath, thường là file được đóng gói trong src/main/resources.
+ClassPathResource represents a resource located on the classpath, typically files packaged in `src/main/resources`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/
@@ -187,14 +187,14 @@ src/
         spring-ai-guide.txt
 ~~~
 
-Có thể tạo Resource:
+A Resource can be created as:
 
 ~~~java
 Resource resource =
     new ClassPathResource("documents/spring-ai-guide.txt");
 ~~~
 
-Hoặc inject bằng @Value:
+Or injected with `@Value`:
 
 ~~~java
 @Component
@@ -210,56 +210,56 @@ public class KnowledgeSource {
 }
 ~~~
 
-Cách này phù hợp với tài liệu tĩnh được đóng gói cùng ứng dụng. Khi chạy từ JAR, tài nguyên có thể nằm bên trong archive. Hãy đọc qua stream hoặc dùng reader nhận Resource thay vì yêu cầu một đường dẫn file vật lý.
+This approach fits static documents packaged with the application. When running from a JAR, the resource may reside inside the archive. Read via a stream or use a reader that accepts a Resource instead of requiring a physical file path.
 
-### 3.4. FileSystemResource và PathResource
+### 3.4. FileSystemResource and PathResource
 
-Khi tài liệu được lưu ở thư mục do ứng dụng quản lý, có thể dùng:
+When documents are stored in a directory managed by the application, you can use:
 
 ~~~java
 Resource resource =
     new FileSystemResource("/data/knowledge/spring-ai-guide.pdf");
 ~~~
 
-Hoặc với NIO:
+Or with NIO:
 
 ~~~java
 Path path = Paths.get("/data/knowledge/spring-ai-guide.pdf");
 Resource resource = new PathResource(path);
 ~~~
 
-Đường dẫn nên lấy từ cấu hình đáng tin cậy của ứng dụng. Nếu người dùng có thể chọn file, hãy kiểm tra quyền truy cập, thư mục gốc được phép, kích thước file và loại file trước khi đọc.
+Paths should come from trusted application configuration. If users can select files, verify access permissions, allowed root directories, file size, and file type before reading.
 
-Không nên ghép trực tiếp chuỗi đường dẫn do người dùng gửi vào một FileSystemResource mà không kiểm tra. Cần phòng tránh path traversal như ../ khiến ứng dụng đọc được file ngoài vùng dữ liệu dự kiến.
+Do not concatenate user-supplied path strings directly into a FileSystemResource without validation. You must prevent path traversal such as `../` that could allow the application to read files outside the intended data directory.
 
-### 3.5. ByteArrayResource và InputStreamResource
+### 3.5. ByteArrayResource and InputStreamResource
 
-Với nội dung upload đã được lưu thành byte array, ByteArrayResource là lựa chọn phù hợp:
+For uploaded content already stored as a byte array, ByteArrayResource is an appropriate choice:
 
 ~~~java
 Resource resource = new ByteArrayResource(uploadedBytes);
 ~~~
 
-Resource này có thể tạo InputStream mới từ mảng byte khi được đọc.
+This Resource can create a new `InputStream` from the byte array each time it is read.
 
-InputStreamResource thường đại diện cho stream đã mở. Nó có thể chỉ đọc được một lần; không nên dùng nếu reader hoặc pipeline có thể cần mở lại cùng tài nguyên. Nếu có thể, ưu tiên ByteArrayResource hoặc Resource dựa trên file/path khi cần đọc lặp lại.
+InputStreamResource typically represents an already-opened stream. It may only be readable once; avoid using it if the reader or pipeline might need to reopen the same resource. When possible, prefer ByteArrayResource or a file/path-based Resource when repeatable reads are needed.
 
-Điều này đặc biệt quan trọng khi một luồng ingest có retry. Nếu stream đã bị tiêu thụ ở lần đầu, lần retry có thể đọc được dữ liệu rỗng hoặc gặp lỗi.
+This is especially important when an ingestion flow has retries. If the stream was consumed on the first attempt, a retry may read empty data or encounter an error.
 
-## 4. ResourceLoader và cách tìm tài nguyên
+## 4. ResourceLoader and Resource Resolution
 
-ResourceLoader là abstraction giúp lấy một Resource từ chuỗi vị trí. Spring ApplicationContext cũng triển khai ResourceLoader, nên các bean có thể nhận ResourceLoader qua dependency injection.
+ResourceLoader is the abstraction for obtaining a Resource from a location string. Spring `ApplicationContext` also implements ResourceLoader, so beans can receive ResourceLoader via dependency injection.
 
-Một số prefix phổ biến:
+Some common prefixes:
 
-| Prefix | Ví dụ | Cách hiểu |
+| Prefix | Example | Interpretation |
 |---|---|---|
-| classpath: | classpath:/documents/guide.txt | Tìm tài nguyên trên classpath |
-| file: | file:///data/guide.txt | Truy cập tài nguyên trên filesystem |
-| https: | https://example.org/guide.txt | Truy cập URL HTTPS |
-| Không có prefix | documents/guide.txt | Cách diễn giải phụ thuộc ResourceLoader/ApplicationContext |
+| `classpath:` | `classpath:/documents/guide.txt` | Resolves a resource on the classpath |
+| `file:` | `file:///data/guide.txt` | Accesses a resource on the filesystem |
+| `https:` | `https://example.org/guide.txt` | Accesses an HTTPS URL |
+| No prefix | `documents/guide.txt` | Interpretation depends on the ResourceLoader/ApplicationContext |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -288,11 +288,11 @@ public class ConfiguredDocumentSource {
 }
 ~~~
 
-ResourceLoader giúp tách vị trí nguồn khỏi cách đọc nội dung. Có thể đổi từ classpath: sang file: qua cấu hình môi trường mà không phải viết lại logic DocumentReader.
+ResourceLoader decouples the source location from how content is read. You can switch from `classpath:` to `file:` via environment configuration without rewriting DocumentReader logic.
 
-### 4.1. Đọc nhiều tài nguyên với ResourcePatternResolver
+### 4.1. Reading Multiple Resources with ResourcePatternResolver
 
-Nếu cần tìm nhiều tài liệu theo pattern, Spring cung cấp ResourcePatternResolver, mở rộng ResourceLoader. Prefix classpath*: có thể tìm tất cả tài nguyên khớp trên classpath, kể cả trong nhiều JAR:
+If you need to locate multiple documents using a pattern, Spring provides ResourcePatternResolver, which extends ResourceLoader. The `classpath*:` prefix can find all matching resources on the classpath, even across multiple JARs:
 
 ~~~java
 Resource[] resources =
@@ -301,34 +301,34 @@ Resource[] resources =
     );
 ~~~
 
-Cần lưu ý classpath: và classpath*: có ý nghĩa khác nhau:
+Note that `classpath:` and `classpath*:` have different meanings:
 
-- classpath: xác định một tài nguyên theo classpath.
-- classpath*: tìm tất cả tài nguyên phù hợp trên classpath.
+- `classpath:` identifies a single resource on the classpath.
+- `classpath*:` finds all matching resources across the classpath.
 
-Khi ingest nhiều tài nguyên, hãy xử lý từng Resource độc lập để có thể ghi nhận nguồn gây lỗi, tiếp tục với file hợp lệ và tránh một file hỏng làm dừng toàn bộ batch nếu chính sách ứng dụng cho phép.
+When ingesting multiple resources, process each Resource independently so you can record the failing source, continue with valid files, and prevent one corrupted file from halting the entire batch if application policy permits.
 
-## 5. Chọn DocumentReader theo định dạng
+## 5. Choosing a DocumentReader by Format
 
-DocumentReader cần hiểu cấu trúc của dữ liệu đầu vào. Không có một reader duy nhất tối ưu cho mọi định dạng.
+DocumentReader needs to understand the structure of the input data. There is no single reader optimal for every format.
 
-Một số reader thường gặp trong Spring AI:
+Some common readers in Spring AI:
 
-| Reader | Định dạng hoặc nguồn | Đặc điểm trích xuất |
+| Reader | Format or Source | Extraction Characteristics |
 |---|---|---|
-| TextReader | Văn bản thuần | Đọc nội dung file thành Document |
-| JsonReader | JSON | Chọn trường JSON để làm nội dung và tạo metadata |
-| MarkdownDocumentReader | Markdown | Nhận diện heading, paragraph, code block và blockquote |
-| JsoupDocumentReader | HTML | Dùng CSS selector để lấy phần nội dung cần thiết |
-| PagePdfDocumentReader | PDF | Trích xuất theo trang hoặc nhóm trang |
-| ParagraphPdfDocumentReader | PDF có cấu trúc mục lục phù hợp | Có thể phân đoạn theo cấu trúc paragraph |
-| TikaDocumentReader | Nhiều định dạng như PDF, DOCX, PPTX, HTML | Dùng Apache Tika để trích xuất văn bản |
+| TextReader | Plain text | Reads file content into Documents |
+| JsonReader | JSON | Selects JSON fields as content and builds metadata |
+| MarkdownDocumentReader | Markdown | Recognizes headings, paragraphs, code blocks, and blockquotes |
+| JsoupDocumentReader | HTML | Uses CSS selectors to extract required content |
+| PagePdfDocumentReader | PDF | Extracts by page or group of pages |
+| ParagraphPdfDocumentReader | PDF with suitable table of contents structure | Can segment by paragraph structure |
+| TikaDocumentReader | Multiple formats such as PDF, DOCX, PPTX, HTML | Uses Apache Tika to extract text |
 
-Các reader chuyên biệt có thể nằm trong artifact riêng. Khi thêm dependency, hãy đối chiếu tên artifact và API với phiên bản Spring AI mà dự án đang sử dụng.
+Specialized readers may reside in separate artifacts. When adding dependencies, check artifact names and APIs against the Spring AI version used in your project.
 
 ### 5.1. TextReader
 
-TextReader phù hợp với file văn bản thuần. Reader thường đưa toàn bộ nội dung file vào một Document. Có thể thêm metadata tùy chỉnh:
+TextReader is suitable for plain text files. The reader typically puts the entire file content into one Document. Custom metadata can be added:
 
 ~~~java
 Resource resource =
@@ -336,54 +336,54 @@ Resource resource =
 
 TextReader reader = new TextReader(resource);
 reader.getCustomMetadata().put("category", "operations");
-reader.getCustomMetadata().put("language", "vi");
+reader.getCustomMetadata().put("language", "en");
 
 List<Document> documents = reader.read();
 ~~~
 
-Với cách đọc này, một file dài có thể tạo thành một Document rất lớn. Điều đó không có nghĩa là nên đưa toàn bộ nội dung vào một embedding request. Bước transform cần chia nội dung thành các chunk phù hợp trước khi tạo embedding.
+With this reading approach, a long file can produce a very large Document. That does not mean you should send the entire content in a single embedding request. The transform step must split the content into suitable chunks before generating embeddings.
 
 ### 5.2. JsonReader
 
-JSON thường chứa cả trường nội dung lẫn trường dữ liệu có cấu trúc. Không phải mọi trường đều cần đưa vào embedding.
+JSON often contains both content fields and structured data fields. Not every field needs to be included in embeddings.
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~json
 [
   {
     "id": "kb-001",
-    "title": "Cấu hình PGvector",
-    "description": "Hướng dẫn tạo vector store với PostgreSQL",
+    "title": "PGvector Configuration",
+    "description": "Guide to creating a vector store with PostgreSQL",
     "category": "database",
-    "language": "vi"
+    "language": "en"
   },
   {
     "id": "kb-002",
     "title": "EmbeddingModel",
-    "description": "Cách tạo embedding từ văn bản",
+    "description": "How to generate embeddings from text",
     "category": "spring-ai",
-    "language": "vi"
+    "language": "en"
   }
 ]
 ~~~
 
-Có thể chọn những trường có ý nghĩa ngữ nghĩa làm nội dung Document, đồng thời giữ ID hoặc category trong metadata. Ví dụ, cấu hình JsonReader với các trường title và description sẽ giúp nội dung dễ tìm kiếm hơn so với việc embedding toàn bộ JSON gồm nhiều trường kỹ thuật không cần thiết.
+You can select semantically meaningful fields as Document content while keeping IDs or categories in metadata. For instance, configuring JsonReader with the `title` and `description` fields makes content more searchable than embedding the entire JSON including unnecessary technical fields.
 
-Khi dữ liệu JSON lồng nhau, hãy xác định rõ trường nào là nội dung, trường nào là metadata. Không nên đưa token, secret, thông tin cá nhân hoặc trường nội bộ không cần thiết vào embedding.
+When JSON data is nested, clearly determine which fields are content and which are metadata. Do not include tokens, secrets, personal information, or unnecessary internal fields in embeddings.
 
 ### 5.3. MarkdownDocumentReader
 
-Markdown thường được dùng cho tài liệu kỹ thuật vì có heading, danh sách, bảng và code block. MarkdownDocumentReader có thể nhận diện cấu trúc Markdown và tạo Document theo các phần nội dung.
+Markdown is commonly used for technical documentation because it has headings, lists, tables, and code blocks. MarkdownDocumentReader can recognize Markdown structure and create Documents according to content sections.
 
-Một số tùy chọn cấu hình có thể kiểm soát:
+Some configuration options can control:
 
-- Dùng horizontal rule để tạo ranh giới Document.
-- Giữ code block trong nội dung xung quanh hoặc tách thành Document riêng.
-- Giữ blockquote cùng nội dung hoặc tách riêng.
-- Bổ sung metadata chung cho các Document.
+- Using horizontal rules to create Document boundaries.
+- Keeping code blocks with surrounding content or splitting them into separate Documents.
+- Keeping blockquotes with content or separating them.
+- Adding shared metadata across Documents.
 
-Ví dụ cấu hình theo API của reader:
+Example configuration using the reader's API:
 
 ~~~java
 MarkdownDocumentReaderConfig config =
@@ -400,38 +400,38 @@ MarkdownDocumentReader reader =
 List<Document> documents = reader.read();
 ~~~
 
-Tài liệu kỹ thuật thường có code block quan trọng. Nếu tách code thành Document riêng, nên giữ metadata liên kết với heading hoặc section chứa đoạn code để kết quả retrieval không mất ngữ cảnh.
+Technical documentation often contains important code blocks. If splitting code into separate Documents, retain metadata linking to the heading or section containing the code snippet so retrieval results do not lose context.
 
 ### 5.4. JsoupDocumentReader
 
-Với HTML, lấy toàn bộ nội dung trang có thể đưa cả menu, footer, quảng cáo và phần điều hướng vào corpus. JsoupDocumentReader dùng CSS selector để chỉ lấy phần nội dung cần thiết.
+For HTML, taking the entire page content can pull menus, footers, ads, and navigation into the corpus. JsoupDocumentReader uses CSS selectors to extract only the needed content.
 
-Ví dụ, có thể chọn các đoạn trong thẻ article, lấy title và metadata từ thẻ meta. Cấu hình cũng có thể điều khiển việc đưa URL của liên kết vào metadata hoặc gom nhiều phần tử thành một Document.
+For example, you can select paragraphs inside an `article` tag, and extract titles and metadata from `meta` tags. Configuration can also control whether link URLs are included in metadata or whether multiple elements are grouped into a single Document.
 
-Cần kiểm tra HTML thực tế vì cấu trúc trang web có thể thay đổi. Một selector quá rộng có thể lấy cả phần điều hướng; selector quá hẹp có thể bỏ sót nội dung chính.
+You should inspect actual HTML because web page structures can change. A selector that is too broad may capture navigation; a selector that is too narrow may miss main content.
 
-### 5.5. PagePdfDocumentReader và ParagraphPdfDocumentReader
+### 5.5. PagePdfDocumentReader and ParagraphPdfDocumentReader
 
-PDF có thể chứa văn bản theo trang, bảng, header, footer hoặc cấu trúc mục lục. Hai reader PDF có cách phân đoạn khác nhau:
+PDFs can contain text organized by pages, tables, headers, footers, or table-of-contents structures. The two PDF readers segment content differently:
 
-- PagePdfDocumentReader thường tạo Document theo trang hoặc số trang được cấu hình.
-- ParagraphPdfDocumentReader có thể dựa vào catalog hoặc mục lục PDF để xác định ranh giới paragraph/section; không phải mọi PDF đều có cấu trúc này.
+- PagePdfDocumentReader typically creates Documents by page or a configured number of pages.
+- ParagraphPdfDocumentReader can rely on the PDF catalog or table of contents to determine paragraph/section boundaries; not all PDFs have this structure.
 
-PDF scan chỉ chứa hình ảnh có thể không có text layer để trích xuất trực tiếp. Khi đó cần OCR hoặc một giải pháp xử lý hình ảnh phù hợp trước khi tạo embedding văn bản.
+Scanned PDFs containing only images may lack a text layer for direct extraction. In that case, OCR or a suitable image-processing solution is needed before generating text embeddings.
 
-Khi trích xuất PDF, cần kiểm tra thứ tự đọc, bảng, ký tự tiếng Việt, header/footer và số trang. Metadata page giúp người dùng truy lại đúng vị trí trong tài liệu nguồn.
+When extracting PDFs, verify reading order, tables, Vietnamese characters, headers/footers, and page numbers. Page metadata helps users trace back to the exact location in the source document.
 
 ### 5.6. TikaDocumentReader
 
-Apache Tika hỗ trợ nhận diện và trích xuất văn bản từ nhiều định dạng, chẳng hạn PDF, DOC/DOCX, PPT/PPTX và HTML. TikaDocumentReader hữu ích khi ứng dụng cần xử lý nhiều định dạng file khác nhau.
+Apache Tika supports detecting and extracting text from many formats, such as PDF, DOC/DOCX, PPT/PPTX, and HTML. TikaDocumentReader is useful when an application needs to handle many different file formats.
 
-Tuy nhiên, một reader tổng quát không đảm bảo nội dung được trích xuất tối ưu cho mọi file. Với PDF có bố cục đặc biệt, HTML có cấu trúc rõ hoặc Markdown nhiều code block, reader chuyên biệt có thể cho kết quả phù hợp hơn.
+However, a general-purpose reader does not guarantee optimal content extraction for every file. For PDFs with special layouts, well-structured HTML, or Markdown with many code blocks, a specialized reader may yield better results.
 
-Nội dung trích xuất thường được giữ trong bộ nhớ. Phiên bản reader có thể đặt giới hạn số ký tự tối đa để tránh tài liệu làm cạn heap. Cần kiểm tra giới hạn và cấu hình theo tài liệu đúng phiên bản đang dùng; không nên tắt giới hạn với nguồn không tin cậy nếu chưa có kiểm soát kích thước đầu vào.
+Extracted content is usually held in memory. The reader version may set a maximum character limit to prevent a document from exhausting the heap. Check the limits and configuration in the documentation for your exact version; do not disable limits for untrusted sources without input size controls.
 
-## 6. Ví dụ kết hợp Spring Resource và DocumentReader
+## 6. Example Combining Spring Resource and DocumentReader
 
-Một component có thể nhận Resource từ cấu hình, kiểm tra khả năng đọc rồi chuyển giao cho reader:
+A component can receive a Resource from configuration, verify readability, and hand it off to a reader:
 
 ~~~java
 import java.util.List;
@@ -469,48 +469,48 @@ public class KnowledgeTextExtractor {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. Spring inject Resource trỏ đến tài liệu trên classpath.
-2. Component kiểm tra nguồn tồn tại và có thể đọc.
-3. TextReader đọc nội dung và tạo danh sách Document.
-4. Metadata source và format được gắn vào Document.
-5. Kết quả được trả về cho bước transform tiếp theo.
+1. Spring injects a Resource pointing to the document on the classpath.
+2. The component checks that the source exists and is readable.
+3. TextReader reads the content and creates a list of Documents.
+4. `source` and `format` metadata are attached to the Documents.
+5. The result is returned for the next transform step.
 
-Đoạn code dùng TextReader để minh họa luồng cơ bản. Nếu nguồn là PDF, JSON, HTML hoặc Markdown, cần thay bằng reader tương ứng và khai báo module phụ thuộc cần thiết.
+This snippet uses TextReader to illustrate the basic flow. If the source is PDF, JSON, HTML, or Markdown, replace it with the corresponding reader and declare the required dependency module.
 
-## 7. Metadata cần được giữ ngay từ bước trích xuất
+## 7. Metadata Must Be Preserved Starting from the Extraction Step
 
-Metadata được gắn trong giai đoạn đọc dữ liệu có thể giúp các bước sau giữ được nguồn gốc và ngữ cảnh. Những trường thường hữu ích:
+Metadata attached during the reading stage helps downstream steps preserve provenance and context. Commonly useful fields:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| source | Tên file, URL nội bộ hoặc mã nguồn |
-| documentId | Định danh tài liệu gốc |
-| page | Trang PDF |
-| section | Heading hoặc tên mục |
-| language | Ngôn ngữ nội dung |
-| category | Nhóm tài liệu |
-| version | Phiên bản tài liệu |
-| tenantId | Phạm vi khách hàng hoặc tổ chức nếu ứng dụng đa tenant |
-| accessLevel | Nhãn quyền truy cập do hệ thống xác định |
+| `source` | Filename, internal URL, or source key |
+| `documentId` | Original document identifier |
+| `page` | PDF page |
+| `section` | Heading or section name |
+| `language` | Content language |
+| `category` | Document group |
+| `version` | Document version |
+| `tenantId` | Customer or organization scope in multi-tenant applications |
+| `accessLevel` | System-determined access control label |
 
-Metadata phải được thiết kế có chủ đích. Nếu một thuộc tính sẽ được dùng để lọc retrieval, cần kiểm tra kiểu dữ liệu, cách chuẩn hóa và khả năng hỗ trợ filter của VectorStore.
+Metadata must be designed intentionally. If an attribute will be used for retrieval filtering, verify its data type, normalization strategy, and the VectorStore's filter support.
 
-Không nên tin metadata do người dùng tự khai báo nếu nó ảnh hưởng đến phân quyền. Ví dụ, accessLevel=public không thể được chấp nhận chỉ vì người upload đặt giá trị đó. Quyền phải đến từ hệ thống xác thực và chính sách truy cập có thẩm quyền.
+Do not trust user-declared metadata if it affects authorization. For example, `accessLevel=public` cannot be accepted simply because the uploader set that value. Permissions must come from an authoritative authentication system and access policy.
 
-### 7.1. Bảo toàn quan hệ giữa Document và nguồn gốc
+### 7.1. Preserving the Relationship Between Documents and Their Source
 
-Khi một tài liệu được chia thành nhiều Document hoặc chunk, metadata nguồn cần được sao chép hoặc biến đổi phù hợp để mỗi chunk vẫn có thể truy ngược về tài liệu gốc.
+When a document is split into multiple Documents or chunks, source metadata must be copied or transformed appropriately so that each chunk can still be traced back to the original document.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tài liệu gốc: spring-ai-guide.pdf
+Original document: spring-ai-guide.pdf
        |
-       +-- Trang 1 -> Document A
-       +-- Trang 2 -> Document B
-       +-- Trang 3 -> Document C
+       +-- Page 1 -> Document A
+       +-- Page 2 -> Document B
+       +-- Page 3 -> Document C
                     |
                     v
               Chunking
@@ -521,29 +521,29 @@ Tài liệu gốc: spring-ai-guide.pdf
           |         |         |
           +---------+---------+
                     |
-            Mỗi chunk giữ:
+            Each chunk keeps:
             documentId, source,
             page, section
 ~~~
 
-Nếu metadata nguồn bị mất khi transform, ứng dụng có thể tìm thấy đoạn nội dung nhưng không biết tài liệu hoặc trang nào chứa đoạn đó. Điều này làm giảm khả năng trích dẫn và kiểm chứng kết quả RAG.
+If source metadata is lost during transformation, the application might find a relevant snippet without knowing which document or page contains it. This reduces citation capability and the verifiability of RAG results.
 
-## 8. Ranh giới giữa trích xuất và chunking
+## 8. Boundary Between Extraction and Chunking
 
-DocumentReader tạo ra Document theo cấu trúc phù hợp với định dạng nguồn. Chunking là bước transform tiếp theo, nhằm tạo những đơn vị nội dung phù hợp với giới hạn embedding model và mục tiêu retrieval.
+DocumentReader produces Documents structured to match the source format. Chunking is the subsequent transform step, aimed at creating content units suited to embedding model limits and retrieval goals.
 
-Không nên mặc định mỗi Document từ reader chính là một chunk.
+Do not assume every Document returned by a reader is already a chunk.
 
-Ví dụ:
+For example:
 
-- TextReader có thể tạo một Document chứa toàn bộ file.
-- PagePdfDocumentReader có thể tạo một Document cho mỗi trang.
-- MarkdownDocumentReader có thể tạo Document theo section hoặc block.
-- JsonReader có thể tạo Document cho từng object hoặc phần nội dung được chọn.
+- TextReader may create one Document containing the entire file.
+- PagePdfDocumentReader may create one Document per page.
+- MarkdownDocumentReader may create Documents by section or block.
+- JsonReader may create Documents per object or selected content portion.
 
-Sau đó, TokenTextSplitter hoặc một DocumentTransformer khác có thể chia nội dung thành chunk theo token, kích thước, overlap và ranh giới phù hợp.
+Afterward, TokenTextSplitter or another DocumentTransformer can split content into chunks by tokens, size, overlap, and appropriate boundaries.
 
-Luồng Spring AI có thể được diễn đạt:
+The Spring AI flow can be expressed as:
 
 ~~~java
 List<Document> extractedDocuments = documentReader.read();
@@ -554,121 +554,121 @@ List<Document> chunks =
 vectorStore.write(chunks);
 ~~~
 
-Trong đó, VectorStore được cấu hình với EmbeddingModel tương thích để tạo vector và lưu dữ liệu. Cách gọi cụ thể có thể khác theo phiên bản Spring AI và loại VectorStore.
+Here, VectorStore is configured with a compatible EmbeddingModel to generate vectors and persist data. The exact call syntax may vary depending on the Spring AI version and VectorStore type.
 
-Khi thiết kế ranh giới chunk, cần xem xét cấu trúc tài liệu. Một đoạn code nên giữ heading giải thích liên quan; một bảng nên giữ tiêu đề cột; một đoạn PDF nên giữ số trang. Chia theo số token đơn thuần có thể cắt mất ngữ cảnh.
+When designing chunk boundaries, consider document structure. A code snippet should retain its explanatory heading; a table should retain its column headers; a PDF passage should retain its page number. Splitting purely by token count can sever context.
 
-## 9. Xử lý lỗi trong bước trích xuất
+## 9. Error Handling in the Extraction Step
 
-Lỗi ở bước đọc dữ liệu có thể xuất phát từ nguồn, quyền truy cập, định dạng hoặc parser.
+Errors during data reading can stem from the source, permissions, format, or parser.
 
-### 9.1. Resource không tồn tại hoặc không đọc được
+### 9.1. Resource Does Not Exist or Is Unreadable
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Sai prefix classpath:.
-- File không được đóng gói vào JAR.
-- Sai đường dẫn hoặc file đã bị di chuyển.
-- Tài khoản chạy ứng dụng không có quyền đọc.
-- URL không truy cập được.
+- Incorrect `classpath:` prefix.
+- File not packaged into the JAR.
+- Incorrect path or moved file.
+- Application runtime account lacks read permissions.
+- Unreachable URL.
 
-Nên kiểm tra exists(), isReadable() và log getDescription() để xác định nguồn gây lỗi.
+Check `exists()`, `isReadable()`, and log `getDescription()` to identify the failing source.
 
-### 9.2. Không thể chuyển Resource thành File
+### 9.2. Unable to Convert Resource to File
 
-Một Resource có thể nằm trong JAR hoặc được cung cấp qua URL. Nếu code gọi getFile() trong khi nguồn không phải file vật lý, thao tác có thể thất bại.
+A Resource may reside inside a JAR or be served via a URL. If code calls `getFile()` when the source is not a physical file, the operation may fail.
 
-Hãy dùng getInputStream() hoặc truyền Resource trực tiếp cho reader hỗ trợ Resource.
+Use `getInputStream()` or pass the Resource directly to a reader that supports Resource.
 
-### 9.3. Định dạng không đúng hoặc file bị hỏng
+### 9.3. Invalid Format or Corrupted File
 
-Phần mở rộng không đảm bảo nội dung thực sự thuộc định dạng đó. File có thể bị hỏng, bị mã hóa sai hoặc có cấu trúc không được parser hỗ trợ.
+A file extension does not guarantee that the actual content matches that format. A file may be corrupted, incorrectly encoded, or have a structure unsupported by the parser.
 
-Nên kiểm tra loại nội dung, kích thước, chữ ký định dạng khi phù hợp và xử lý exception theo từng file. Không nên dựa duy nhất vào tên file do người dùng gửi.
+Validate content type, size, and format signatures where appropriate, and handle exceptions per file. Do not rely solely on a user-provided filename.
 
-### 9.4. Sai charset hoặc lỗi tiếng Việt
+### 9.4. Wrong Charset or Encoding Issues with Vietnamese Text
 
-Văn bản có thể bị lỗi dấu nếu đọc bằng charset không phù hợp. Với reader cho phép cấu hình charset, hãy dùng encoding đúng với nguồn. UTF-8 thường là lựa chọn mặc định phổ biến, nhưng không phải mọi file cũ đều dùng UTF-8.
+Text can suffer from garbled diacritics if read with an inappropriate charset. For readers that allow charset configuration, use the encoding matching the source. UTF-8 is a common default, but not all legacy files use UTF-8.
 
-Cần kiểm tra nội dung sau extraction bằng các mẫu có dấu tiếng Việt, ký tự đặc biệt và code identifier.
+Verify extracted content using samples containing Vietnamese diacritics, special characters, and code identifiers.
 
-### 9.5. Tài liệu quá lớn
+### 9.5. Oversized Documents
 
-Reader có thể đưa nội dung vào bộ nhớ trước khi tạo Document. Một file rất lớn hoặc file nén có tỷ lệ giải nén bất thường có thể gây áp lực lên heap.
+Readers may load content into memory before constructing Documents. A very large file or a compressed file with an abnormal compression ratio can put pressure on the heap.
 
-Nên áp dụng giới hạn:
+Apply limits on:
 
-- Kích thước file đầu vào.
-- Số trang hoặc số bản ghi.
-- Số ký tự trích xuất.
-- Thời gian xử lý.
-- Số file xử lý đồng thời.
-- Kích thước batch và queue.
+- Input file size.
+- Number of pages or records.
+- Number of extracted characters.
+- Processing time.
+- Number of concurrently processed files.
+- Batch and queue sizes.
 
-Với dữ liệu lớn, nên xử lý theo batch hoặc streaming nếu reader và định dạng hỗ trợ. Tránh tải toàn bộ corpus vào bộ nhớ cùng lúc.
+For large datasets, process in batches or via streaming if the reader and format support it. Avoid loading the entire corpus into memory at once.
 
-### 9.6. URL và rủi ro SSRF
+### 9.6. URLs and SSRF Risks
 
-Không nên tạo DocumentReader trực tiếp từ URL tùy ý do người dùng cung cấp. Nếu ứng dụng cho phép đọc tài liệu qua URL, cần kiểm soát:
+Do not construct a DocumentReader directly from arbitrary user-supplied URLs. If the application allows reading documents via URLs, enforce controls:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Allowlist hostname hoặc domain đáng tin cậy.
-- Chặn truy cập loopback, link-local và địa chỉ IP nội bộ ngoài phạm vi cho phép.
-- Kiểm soát redirect để tránh chuyển hướng đến địa chỉ bị cấm.
-- Giới hạn kích thước response và thời gian tải.
-- Kiểm tra loại nội dung và xác thực nguồn.
-- Ghi log có kiểm soát, không để lộ URL chứa credential hoặc token.
+- Allow only necessary schemes, typically HTTPS.
+- Allowlist trusted hostnames or domains.
+- Block access to loopback, link-local, and internal IP addresses outside the allowed scope.
+- Control redirects to prevent redirection to forbidden addresses.
+- Limit response size and download timeout.
+- Verify content type and authenticate the source.
+- Log carefully without exposing URLs containing credentials or tokens.
 
-Đặc biệt, ResourceLoader có thể diễn giải prefix file: hoặc URL theo cơ chế tương ứng. Vì vậy, không nên xem một chuỗi location là đường dẫn vô hại nếu nó đến trực tiếp từ request của người dùng.
+In particular, ResourceLoader can interpret the `file:` prefix or URLs via its corresponding mechanism. Therefore, do not treat a location string as a harmless path if it comes directly from a user request.
 
-## 10. Thiết kế bước Extract có khả năng vận hành
+## 10. Designing an Operable Extract Step
 
-Một bước trích xuất tốt cần có khả năng quan sát, xử lý lỗi theo từng tài liệu và truy vết nguồn.
+A well-designed extraction step needs observability, per-document error handling, and source traceability.
 
-### 10.1. Ghi nhận trạng thái theo tài liệu
+### 10.1. Recording Status per Document
 
-Với mỗi file, có thể ghi nhận:
+For each file, you can record:
 
-- ID hoặc source key.
-- Loại định dạng.
-- Kích thước đầu vào.
-- Reader được chọn.
-- Số Document tạo ra.
-- Thời gian trích xuất.
-- Số ký tự hoặc token ước tính.
-- Trạng thái thành công/thất bại.
-- Mã lỗi đã chuẩn hóa.
+- ID or source key.
+- Format type.
+- Input size.
+- Selected reader.
+- Number of Documents produced.
+- Extraction duration.
+- Estimated character or token count.
+- Success/failure status.
+- Normalized error code.
 
-Không nên ghi toàn bộ nội dung tài liệu vào log nếu nó có thể chứa dữ liệu nội bộ hoặc thông tin cá nhân.
+Do not log full document content if it may contain internal data or personal information.
 
-### 10.2. Xử lý lỗi theo từng file
+### 10.2. Per-File Error Handling
 
-Trong batch ingest, một tài liệu hỏng không nhất thiết phải làm thất bại tất cả tài liệu còn lại. Có thể phân loại:
+In batch ingestion, one corrupted document does not have to fail all remaining documents. Failures can be categorized into:
 
-- Lỗi tạm thời: timeout, lỗi mạng hoặc dịch vụ lưu trữ tạm thời không khả dụng.
-- Lỗi vĩnh viễn: định dạng không hỗ trợ, file hỏng hoặc quyền truy cập bị từ chối.
-- Lỗi cấu hình: sai Resource location, thiếu dependency hoặc thiếu cấu hình reader.
+- Transient errors: timeouts, network errors, or storage service temporarily unavailable.
+- Permanent errors: unsupported format, corrupted file, or access denied.
+- Configuration errors: wrong Resource location, missing dependency, or missing reader configuration.
 
-Chỉ retry lỗi có khả năng phục hồi. Với lỗi dữ liệu, nên đưa file vào danh sách cần xử lý lại sau khi nguồn được sửa. Retry phải có giới hạn và backoff để tránh tạo tải lớn.
+Retry only recoverable errors. For data errors, route the file to a reprocessing list once the source is fixed. Retries must have limits and backoff to avoid generating heavy load.
 
-### 10.3. Tính lặp lại và cập nhật tài liệu
+### 10.3. Repeatability and Document Updates
 
-Nếu một tài liệu được ingest nhiều lần, ứng dụng cần nhận diện được bản cập nhật. Có thể lưu source ID, checksum, version hoặc thời điểm sửa đổi trong metadata hoặc hệ thống quản lý ingestion.
+If a document is ingested multiple times, the application needs to detect updated versions. You can store the source ID, checksum, version, or modification timestamp in metadata or an ingestion management system.
 
-Khi nguồn không đổi, ứng dụng có thể bỏ qua việc trích xuất và embedding lại. Khi nguồn thay đổi, cần xác định các Document/chunk cũ liên quan để cập nhật hoặc xóa khỏi VectorStore theo chính sách đồng bộ.
+When the source is unchanged, the application can skip re-extraction and re-embedding. When the source changes, identify the related old Documents/chunks to update or delete from the VectorStore according to the synchronization policy.
 
-### 10.4. Tách reader theo loại nguồn
+### 10.4. Separating Readers by Source Type
 
-Trong ứng dụng có nhiều loại tài liệu, nên có một thành phần điều phối chọn reader dựa trên loại file đã được xác thực. Ví dụ:
+In an application with multiple document types, use an orchestrating component to choose the reader based on the validated file type. For example:
 
 ~~~text
               Resource
                  |
                  v
-          Kiểm tra nguồn
+           Verify source
                  |
                  v
-          Nhận diện định dạng
+           Detect format
                  |
        +---------+---------+
        |         |         |
@@ -681,42 +681,41 @@ Trong ứng dụng có nhiều loại tài liệu, nên có một thành phần 
            List<Document>
 ~~~
 
-Việc chọn reader nên dựa trên định dạng thực tế và cấu hình được kiểm soát. Không nên cho phép người dùng truyền tên class hoặc reader implementation để ứng dụng khởi tạo tùy ý.
+Reader selection should rely on the actual format and controlled configuration. Do not allow users to pass class names or reader implementations for the application to instantiate arbitrarily.
 
-## 11. Checklist cho DocumentReader và Spring Resource
+## 11. Checklist for DocumentReader and Spring Resource
 
-Trước khi đưa bước trích xuất vào vận hành, hãy kiểm tra:
+Before putting the extraction step into production, verify:
 
-- [ ] Resource trỏ đến đúng nguồn và có thể đọc.
-- [ ] Đã chọn kiểu Resource phù hợp: classpath, filesystem, URL, byte array hoặc stream.
-- [ ] Không giả định mọi Resource đều chuyển được thành File.
-- [ ] Đã chọn DocumentReader phù hợp với định dạng và cấu trúc nội dung.
-- [ ] Đã khai báo module phụ thuộc của reader nếu reader nằm trong artifact riêng.
-- [ ] Charset được xác định đúng và tiếng Việt hiển thị chính xác.
-- [ ] Metadata source, document ID, page/section và ngữ cảnh cần thiết được giữ lại.
-- [ ] Nội dung nhạy cảm không bị đưa vào metadata hoặc log ngoài chính sách.
-- [ ] Có giới hạn kích thước, thời gian và số tài liệu xử lý.
-- [ ] Không dùng URL tùy ý do người dùng cung cấp làm nguồn đọc.
-- [ ] Có xử lý lỗi và retry phù hợp cho từng file.
-- [ ] Đã kiểm tra nội dung trích xuất trước khi chuyển sang chunking.
-- [ ] Đã xác định cách cập nhật hoặc loại bỏ Document cũ khi nguồn thay đổi.
+- [ ] Resource points to the right source and is readable.
+- [ ] Appropriate Resource type chosen: classpath, filesystem, URL, byte array, or stream.
+- [ ] No assumption that every Resource can be converted to a `File`.
+- [ ] DocumentReader chosen matches the format and content structure.
+- [ ] Reader dependency module declared if the reader lives in a separate artifact.
+- [ ] Charset is properly configured and Vietnamese text displays accurately.
+- [ ] Source metadata, document ID, page/section, and necessary context are preserved.
+- [ ] Sensitive content is not placed into metadata or logs outside policy.
+- [ ] Limits exist for size, duration, and number of processed documents.
+- [ ] Arbitrary user-supplied URLs are not used as reading sources.
+- [ ] Proper error handling and retries exist per file.
+- [ ] Extracted content has been inspected before passing to chunking.
+- [ ] Strategy defined for updating or removing old Documents when the source changes.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- DocumentReader là abstraction của Spring AI để đọc nguồn dữ liệu và tạo List<Document>. API ETL hỗ trợ get() và phương thức tên miền read().
-- Resource của Spring Framework mô tả nơi và cách truy cập dữ liệu, giúp reader làm việc với classpath, filesystem, URL và nguồn trong bộ nhớ.
-- ResourceLoader tạo Resource từ location; ResourcePatternResolver hỗ trợ tìm nhiều Resource theo pattern.
-- Chọn reader theo định dạng và cấu trúc: TextReader, JsonReader, MarkdownDocumentReader, JsoupDocumentReader, PDF readers hoặc TikaDocumentReader.
-- DocumentReader thực hiện extraction. Chunking thuộc bước transform tiếp theo; một Document từ reader chưa chắc là một chunk tối ưu.
-- Metadata cần giữ nguồn gốc và ngữ cảnh để hỗ trợ truy vết, trích dẫn và filter trong retrieval.
-- Không mặc định Resource là File; ưu tiên stream hoặc reader nhận Resource.
-- Kiểm soát kích thước, charset, quyền truy cập và URL đầu vào để bước trích xuất an toàn và ổn định.
-- Sau khi kiểm tra nội dung và metadata, chuyển Document sang bước chuẩn hóa, chunking, embedding và lưu vào VectorStore.
+- DocumentReader is Spring AI's abstraction for reading data sources and producing `List<Document>`. The ETL API supports `get()` and the domain-friendly method `read()`.
+- Spring Framework's Resource describes where and how to access data, enabling readers to work with classpath, filesystem, URL, and in-memory sources.
+- ResourceLoader creates a Resource from a location; ResourcePatternResolver supports finding multiple Resources by pattern.
+- Choose a reader by format and structure: TextReader, JsonReader, MarkdownDocumentReader, JsoupDocumentReader, PDF readers, or TikaDocumentReader.
+- DocumentReader performs extraction. Chunking belongs to the subsequent transform step; a Document from a reader is not necessarily an optimal chunk.
+- Metadata must preserve origin and context to support traceability, citation, and retrieval filtering.
+- Do not assume a Resource is a `File`; prefer streams or readers that accept Resource.
+- Control size, charset, access permissions, and input URLs so the extraction step remains safe and stable.
+- After inspecting content and metadata, pass Documents to normalization, chunking, embedding, and storage in VectorStore.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring Framework Reference – Resources](https://docs.spring.io/spring-framework/reference/core/resources.html)
 
-API, tên artifact và cấu hình reader có thể thay đổi theo phiên bản Spring AI. Khi triển khai, hãy đối chiếu tài liệu đúng phiên bản được quản lý trong dự án.
-
+APIs, artifact names, and reader configurations may vary across Spring AI versions. When implementing, consult the documentation for the exact version managed in your project.

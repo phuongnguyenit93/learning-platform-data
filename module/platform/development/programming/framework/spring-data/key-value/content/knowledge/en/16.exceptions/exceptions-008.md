@@ -1,57 +1,57 @@
-# Thiết kế thao tác lặp lại an toàn và điều kiện thử lại sau lỗi
+# Designing Safe Idempotent Operations and Retry Conditions After Errors
 
-Trong một ứng dụng Spring Data KeyValue, một yêu cầu lưu hoặc cập nhật có thể được gửi nhiều lần vì client retry, mạng timeout, worker xử lý lại message hoặc ứng dụng khởi động lại giữa chừng. Nếu mỗi lần thực hiện đều tạo một ID mới hoặc lặp lại side effect, dữ liệu có thể bị trùng, trạng thái sai hoặc một hành động nghiệp vụ bị thực hiện nhiều lần.
+In a Spring Data KeyValue application, a save or update request may be sent multiple times due to client retries, network timeouts, a worker reprocessing a message, or an application restarting mid-flight. If each execution generates a new ID or repeats side effects, data can become duplicated, state corrupted, or a business action executed multiple times.
 
-Hai kỹ thuật cần được thiết kế cùng nhau:
+Two techniques must be designed together:
 
-- **Idempotency (tính lặp lại an toàn):** thực hiện cùng một yêu cầu nhiều lần vẫn đưa hệ thống về cùng một trạng thái nghiệp vụ như thực hiện một lần.
-- **Retry (thử lại):** thực hiện lại thao tác khi lỗi có khả năng tạm thời và lần thử tiếp theo có cơ hội thành công.
+- **Idempotency (safe repeatability):** executing the same request multiple times leaves the system in the same business state as executing it once.
+- **Retry:** re-executing an operation when an error is likely transient and a subsequent attempt has a chance of succeeding.
 
-Retry chỉ an toàn khi thao tác có tính idempotent hoặc đã có cơ chế chống trùng tương đương. Đặc biệt, timeout không chứng minh lần ghi trước thất bại: backend có thể đã ghi xong nhưng phản hồi không đến được ứng dụng.
+Retries are safe only when the operation is idempotent or an equivalent deduplication mechanism is in place. In particular, a timeout does not prove the previous write failed: the backend may have completed the write while the response failed to reach the application.
 
-Trong Spring Data KeyValue, cặp **keyspace + ID** là nền tảng để nhận diện bản ghi. Tuy nhiên, một repository hoặc KeyValueTemplate không tự cung cấp bảo đảm exactly-once cho mọi thao tác. Ứng dụng phải xác định khóa idempotency, quy tắc ghi, khả năng nguyên tử của adapter và cách xử lý kết quả không chắc chắn.
+In Spring Data KeyValue, the **keyspace + ID** pair is the foundation for identifying a record. However, a repository or `KeyValueTemplate` does not automatically provide exactly-once guarantees for every operation. The application must define the idempotency key, write rules, adapter atomicity capabilities, and how uncertain outcomes are handled.
 
-## 1. Idempotency là gì?
+## 1. What Is Idempotency?
 
-Một thao tác được xem là idempotent nếu lặp lại nó với cùng đầu vào không làm thay đổi kết quả nghiệp vụ sau lần thực hiện đầu tiên.
+An operation is considered idempotent if repeating it with the same input does not change the business outcome after the first execution.
 
-Có thể mô tả bằng trạng thái S và thao tác f:
+This can be expressed in terms of state S and operation f:
 
 \[
 f(f(S)) = f(S)
 \]
 
-Ví dụ, đặt trạng thái đơn hàng thành CONFIRMED có thể idempotent nếu mọi lần gọi đều đặt cùng trạng thái. Ngược lại, tăng số lượng lên 1 không idempotent vì mỗi lần gọi đều làm giá trị tăng thêm.
+For example, setting an order status to CONFIRMED can be idempotent if every call sets the same status. Conversely, incrementing a quantity by 1 is not idempotent because each call increases the value further.
 
-| Thao tác | Có thể idempotent? | Điều kiện |
+| Operation | Can Be Idempotent? | Condition |
 |---|---|---|
-| Đọc entity theo ID | Có về mặt side effect | Không làm thay đổi dữ liệu; kết quả có thể khác nếu dữ liệu đồng thời thay đổi |
-| Ghi cùng entity vào cùng ID | Có thể | Backend có semantics ghi đè phù hợp và payload không sinh giá trị thay đổi mỗi lần |
-| Đặt trạng thái thành một giá trị cố định | Có thể | Cùng request luôn đặt cùng trạng thái |
-| Xóa một ID | Thường idempotent về trạng thái cuối | Bản ghi vắng mặt được xem là trạng thái mong muốn; side effect đi kèm phải được chống trùng |
-| Tăng bộ đếm | Không | Mỗi lần gọi làm thay đổi giá trị |
-| Thêm phần tử vào danh sách | Không mặc nhiên | Cần ID phần tử hoặc cơ chế loại trùng |
-| Gửi email/thanh toán/gửi message | Không mặc nhiên | Hệ thống nhận phải hỗ trợ idempotency hoặc deduplication |
+| Read entity by ID | Yes, regarding side effects | Does not mutate data; results may differ if data changes concurrently |
+| Write the same entity to the same ID | Potentially | Backend has appropriate overwrite semantics and the payload does not generate changing values each time |
+| Set a status to a fixed value | Potentially | Same request always sets the same status |
+| Delete an ID | Usually idempotent regarding final state | Absence of the record is treated as the desired state; accompanying side effects must be deduplicated |
+| Increment a counter | No | Each call mutates the value |
+| Append an item to a list | Not by default | Needs an item ID or deduplication mechanism |
+| Send email/payment/message | Not by default | Downstream system must support idempotency or deduplication |
 
-Idempotency nói về **hiệu ứng nghiệp vụ**, không chỉ về việc một dòng code có thể chạy nhiều lần. Ví dụ, ghi lại cùng một entity có thể giữ nguyên dữ liệu chính nhưng vẫn tạo thêm audit event, gửi thông báo hoặc cập nhật timestamp. Khi đó toàn bộ thao tác chưa chắc idempotent.
+Idempotency refers to **business effects**, not merely whether a line of code can run multiple times. For instance, saving the same entity again might keep the primary data intact yet emit another audit event, send a notification, or update a timestamp. In that case, the overall operation is not necessarily idempotent.
 
-## 2. Phân biệt idempotency với exactly-once
+## 2. Distinguishing Idempotency from Exactly-Once
 
-Idempotency giúp xử lý an toàn khi cùng một yêu cầu được thực hiện nhiều lần. Exactly-once là một bảo đảm mạnh hơn về việc một hiệu ứng chỉ xảy ra đúng một lần trong một phạm vi xác định.
+Idempotency ensures safe handling when the same request executes multiple times. Exactly-once is a stronger guarantee that an effect occurs strictly once within a defined scope.
 
-Trong hệ thống phân tán, ứng dụng thường không thể biết chắc một request đã được xử lý hay chưa nếu kết nối đứt sau khi backend nhận request. Vì vậy, thiết kế phổ biến là:
+In distributed systems, an application typically cannot know for certain whether a request was processed if the connection drops after the backend receives it. Therefore, the common design is:
 
-1. Cho phép request được gửi lại.
-2. Dùng một khóa idempotency ổn định để nhận diện cùng một yêu cầu.
-3. Lưu kết quả hoặc trạng thái xử lý để lần gọi sau có thể nhận lại kết quả cũ.
-4. Dùng thao tác nguyên tử hoặc transaction phù hợp để ngăn hai request cùng chiếm một khóa.
-5. Làm cho consumer của event/message có thể deduplicate.
+1. Allow the request to be re-sent.
+2. Use a stable idempotency key to identify the same logical request.
+3. Store the outcome or processing state so subsequent calls can return the previous result.
+4. Use atomic operations or suitable transactions to prevent two requests from claiming the same key concurrently.
+5. Make event/message consumers capable of deduplication.
 
-Đây là cách đạt được hiệu ứng gần với xử lý một lần ở cấp nghiệp vụ. Không nên quảng cáo một thao tác KeyValueTemplate là exactly-once nếu backend và quy trình xử lý không có các bảo đảm cần thiết.
+This achieves an effect close to single execution at the business level. Do not advertise a `KeyValueTemplate` operation as exactly-once if the backend and processing workflow lack the required guarantees.
 
-## 3. Dùng keyspace và ID ổn định
+## 3. Using Stable Keyspaces and IDs
 
-Với Spring Data KeyValue, entity thường được ánh xạ vào keyspace và có thuộc tính ID:
+With Spring Data KeyValue, entities are typically mapped to a keyspace and have an ID property:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -89,14 +89,14 @@ public class Customer {
 }
 ```
 
-Nếu mỗi lần retry lại sinh một UUID mới, mỗi lần có thể tạo một bản ghi Customer khác nhau. Hãy tạo ID một lần ở ngoài vùng retry hoặc suy ra ID ổn định từ một khóa nghiệp vụ phù hợp.
+If each retry generates a new UUID, each attempt can create a different `Customer` record. Generate the ID once outside the retry boundary or derive a stable ID from a suitable business key.
 
-Ví dụ:
+Example:
 
 ```java
 String customerId = request.customerId();
 
-// Giữ nguyên customerId cho mọi lần thử lại.
+// Keep the same customerId across all retry attempts.
 Customer customer = new Customer(
         customerId,
         request.name(),
@@ -106,33 +106,33 @@ Customer customer = new Customer(
 return retryExecutor.execute(() -> repository.save(customer));
 ```
 
-Trong ví dụ, request.customerId() phải ổn định giữa các lần gửi lại cùng yêu cầu. Nếu ID được tạo ngẫu nhiên, hãy tạo nó trước khi retry bắt đầu và lưu lại để lần retry sau dùng đúng ID đó.
+In this example, `request.customerId()` must remain stable across resends of the same request. If the ID is generated randomly, generate it before retries start and persist it so subsequent retries use that exact same ID.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Entity ID:** định danh entity trong keyspace.
-- **Idempotency key:** định danh yêu cầu nghiệp vụ để nhận diện các lần gửi lại.
-- **Event ID:** định danh sự kiện để consumer chống xử lý trùng.
+- **Entity ID:** identifies the entity within a keyspace.
+- **Idempotency key:** identifies the business request to recognize resends.
+- **Event ID:** identifies an event so consumers can prevent duplicate processing.
 
-Ba giá trị có thể trùng nhau trong một thiết kế đơn giản, nhưng không nhất thiết phải là một. Ví dụ nhiều thao tác cập nhật cùng một Customer có thể có entity ID giống nhau nhưng idempotency key khác nhau.
+These three values may coincide in a simple design, but they do not have to be identical. For example, multiple updates to the same `Customer` share the same entity ID while carrying different idempotency keys.
 
-## 4. Thiết kế bản ghi idempotency
+## 4. Designing an Idempotency Record
 
-Với một API tạo đơn hàng hoặc khách hàng, client có thể gửi header Idempotency-Key. Server dùng giá trị đó để nhận diện request logic.
+For an order- or customer-creation API, the client can send an `Idempotency-Key` header. The server uses that value to identify the logical request.
 
-Một bản ghi idempotency có thể lưu:
+An idempotency record can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| id | Idempotency key, được đánh dấu @Id |
-| requestFingerprint | Hash của payload đã chuẩn hóa |
-| status | IN_PROGRESS, COMPLETED hoặc trạng thái xử lý cần thiết |
-| resultReference | ID entity hoặc mã kết quả đã tạo |
-| createdAt | Thời điểm bắt đầu xử lý |
-| completedAt | Thời điểm hoàn thành |
-| expiresAt | Thời điểm hết hạn của khóa, nếu chính sách cho phép |
+| id | Idempotency key, annotated with @Id |
+| requestFingerprint | Hash of the canonicalized payload |
+| status | IN_PROGRESS, COMPLETED, or other required processing status |
+| resultReference | Created entity ID or result code |
+| createdAt | Processing start timestamp |
+| completedAt | Completion timestamp |
+| expiresAt | Key expiration timestamp, if policy permits |
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import java.time.Instant;
@@ -155,26 +155,26 @@ public class IdempotencyRecord {
     protected IdempotencyRecord() {
     }
 
-    // Constructor và accessor được lược bớt trong ví dụ.
+    // Constructors and accessors omitted in this example.
 }
 ```
 
-Khi nhận request:
+When receiving a request:
 
-1. Chuẩn hóa payload theo quy tắc ổn định.
-2. Tính request fingerprint.
-3. Tìm bản ghi theo idempotency key.
-4. Nếu đã COMPLETED và fingerprint giống nhau, trả lại kết quả đã lưu.
-5. Nếu key đã tồn tại nhưng fingerprint khác, từ chối vì cùng key đang bị dùng cho request khác.
-6. Nếu chưa có, chiếm quyền xử lý khóa bằng một thao tác nguyên tử.
-7. Thực hiện nghiệp vụ và lưu kết quả.
-8. Đánh dấu bản ghi COMPLETED.
+1. Canonicalize the payload according to stable rules.
+2. Compute the request fingerprint.
+3. Look up the record by idempotency key.
+4. If already COMPLETED with a matching fingerprint, return the stored result.
+5. If the key exists with a different fingerprint, reject because the same key is being reused for another request.
+6. If absent, claim ownership of the key via an atomic operation.
+7. Execute the business logic and persist the result.
+8. Mark the record COMPLETED.
 
-Không dùng timestamp hiện tại, UUID mới hoặc thứ tự field không ổn định trong fingerprint. Hai payload có cùng ý nghĩa cần được chuẩn hóa thành cùng một biểu diễn trước khi hash.
+Do not include the current timestamp, a fresh UUID, or unstable field ordering in the fingerprint. Two semantically identical payloads must normalize to the exact same representation before hashing.
 
-## 5. Tránh race condition khi chiếm idempotency key
+## 5. Avoiding Race Conditions When Claiming an Idempotency Key
 
-Một lỗi phổ biến là thực hiện chuỗi thao tác:
+A common mistake is executing the sequence:
 
 ```java
 IdempotencyRecord existing =
@@ -185,19 +185,19 @@ if (existing == null) {
 }
 ```
 
-Đoạn code này không tự bảo đảm tính duy nhất khi có hai request chạy đồng thời. Cả hai có thể cùng đọc thấy null rồi cùng ghi. Kiểm tra trước khi ghi và ghi sau đó là hai thao tác riêng biệt.
+This snippet does not guarantee uniqueness when two requests run concurrently. Both can read `null` and then both write. Checking before writing and writing afterward are two separate operations.
 
-Để chống race condition, backend cần cung cấp một cơ chế nguyên tử như:
+To prevent race conditions, the backend must provide an atomic primitive such as:
 
-- Insert-if-absent hoặc put-if-absent.
-- Unique constraint trên idempotency key.
+- Insert-if-absent or put-if-absent.
+- A unique constraint on the idempotency key.
 - Compare-and-set.
-- Transaction có isolation phù hợp.
-- Một cơ chế khóa phân tán có thời hạn và fencing token khi cần.
+- Transactions with appropriate isolation.
+- A bounded distributed lock with fencing tokens where needed.
 
-KeyValueAdapter chung không bảo đảm mọi triển khai có compare-and-set hoặc conditional insert. Nếu dùng KeyValueTemplate, phải kiểm tra adapter thực tế có hỗ trợ thao tác nguyên tử nào. Không nên giả định repository.save() tự tạo unique constraint hoặc khóa phân tán.
+The general `KeyValueAdapter` does not guarantee that every implementation supports compare-and-set or conditional insert. When using `KeyValueTemplate`, verify which atomic primitives the actual adapter supports. Do not assume `repository.save()` automatically creates a unique constraint or distributed lock.
 
-Có thể đóng gói khả năng này trong một abstraction riêng:
+You can encapsulate this capability behind a dedicated abstraction:
 
 ```java
 public interface IdempotencyStore {
@@ -222,87 +222,87 @@ public interface IdempotencyStore {
 }
 ```
 
-Đây là contract do ứng dụng định nghĩa. Implementation phải dùng primitive nguyên tử của backend; một implementation chỉ gọi find rồi save không đáp ứng contract khi có nhiều request đồng thời.
+This is an application-defined contract. The implementation must use atomic backend primitives; an implementation that merely calls `find` then `save` does not satisfy the contract under concurrent requests.
 
-## 6. Xử lý cùng idempotency key nhưng payload khác
+## 6. Handling the Same Idempotency Key with a Different Payload
 
-Một idempotency key chỉ nên đại diện cho một request logic. Nếu client gửi cùng key nhưng payload khác, server không nên trả lại kết quả cũ một cách âm thầm hoặc ghi đè bản ghi idempotency.
+One idempotency key should represent only one logical request. If a client sends the same key with a different payload, the server must not silently return the old result or overwrite the idempotency record.
 
-Ví dụ:
+Example:
 
-| Lần gọi | Idempotency key | Payload | Kết quả |
+| Attempt | Idempotency key | Payload | Outcome |
 |---|---|---|---|
-| 1 | req-1001 | Tạo khách hàng An | Xử lý và lưu kết quả |
-| 2 | req-1001 | Tạo khách hàng An | Trả lại kết quả lần 1 |
-| 3 | req-1001 | Tạo khách hàng Bình | Báo conflict |
-| 4 | req-1002 | Tạo khách hàng Bình | Một request mới |
+| 1 | req-1001 | Create customer An | Process and save result |
+| 2 | req-1001 | Create customer An | Return result from attempt 1 |
+| 3 | req-1001 | Create customer Binh | Report conflict |
+| 4 | req-1002 | Create customer Binh | A new request |
 
-Fingerprint cần bao gồm những field quyết định ý nghĩa nghiệp vụ. Không nên hash toàn bộ JSON thô nếu thứ tự field, định dạng ngày hoặc khoảng trắng có thể khác nhau giữa các lần serialize.
+The fingerprint should include fields that determine business meaning. Do not hash raw JSON verbatim if field order, date formatting, or whitespace can vary across serializations.
 
-Khi phát hiện cùng key nhưng fingerprint khác, có thể trả lỗi HTTP 409 Conflict hoặc lỗi nghiệp vụ tương ứng. Phản hồi cần hướng dẫn client dùng một idempotency key mới cho request mới.
+When detecting the same key with a different fingerprint, return HTTP 409 Conflict or an equivalent business error. The response should instruct the client to use a new idempotency key for a new request.
 
-## 7. Timeout và kết quả không chắc chắn
+## 7. Timeouts and Uncertain Outcomes
 
-Timeout là tình huống nguy hiểm nhất khi retry ghi dữ liệu. Ví dụ:
+Timeouts are the most hazardous scenario when retrying data writes. For example:
 
-1. Ứng dụng gửi lệnh ghi tới backend.
-2. Backend ghi thành công.
-3. Phản hồi bị mất trên mạng.
-4. Ứng dụng nhận timeout và không biết dữ liệu đã được ghi hay chưa.
+1. The application sends a write command to the backend.
+2. The backend writes successfully.
+3. The response is lost over the network.
+4. The application times out and does not know whether the data was written.
 
-Nếu tạo ID mới và gửi lại, dữ liệu có thể bị trùng. Nếu lặp lại một thao tác tăng bộ đếm hoặc phát thanh toán, hiệu ứng có thể xảy ra hai lần.
+If a new ID is generated and resent, data may be duplicated. If a counter increment or payment dispatch is repeated, the effect can occur twice.
 
-Cách xử lý:
+How to handle this:
 
-- Dùng lại cùng entity ID và idempotency key.
-- Đọc lại trạng thái theo khóa ổn định nếu backend cho phép.
-- So sánh fingerprint hoặc version để xác định request trước đã được áp dụng chưa.
-- Nếu kết quả đã hoàn tất, trả lại kết quả đã lưu.
-- Nếu chưa có record và lỗi được phân loại là transient, mới thực hiện retry.
-- Nếu trạng thái vẫn mơ hồ, giữ trạng thái pending/unknown và thực hiện reconciliation thay vì tạo một request mới.
+- Reuse the same entity ID and idempotency key.
+- Re-read state by the stable key if the backend allows.
+- Compare the fingerprint or version to determine whether the earlier request was already applied.
+- If the outcome is already complete, return the stored result.
+- If no record exists and the error is classified as transient, proceed with retrying.
+- If the state remains ambiguous, keep it pending/unknown and perform reconciliation rather than issuing a brand-new request.
 
-Không nên coi "không đọc thấy ngay" là bằng chứng tuyệt đối rằng ghi chưa thành công nếu backend có eventual consistency. Khi backend có độ trễ nhất quán, cần chính sách đọc lại, thời gian chờ và cơ chế đối soát phù hợp.
+Do not treat "not immediately visible on read" as definitive proof that the write failed if the backend has eventual consistency. When the backend exhibits consistency lag, establish appropriate re-read policies, wait times, and reconciliation mechanisms.
 
-## 8. Phân loại lỗi trước khi retry
+## 8. Classifying Errors Before Retrying
 
-Không phải exception nào cũng đáng thử lại. Hãy phân loại theo nguyên nhân và khả năng lỗi tự hết.
+Not every exception deserves a retry. Classify failures by root cause and likelihood of self-resolution.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Example | Handling Approach |
 |---|---|---|
-| Lỗi tạm thời | Backend tạm unavailable, connection reset, throttling | Có thể retry có giới hạn |
-| Timeout với kết quả mơ hồ | Request ghi có thể đã được áp dụng | Reconcile bằng idempotency key trước khi retry |
-| Xung đột đồng thời | Optimistic locking conflict, compare-and-set thất bại | Đọc lại state, tính lại thao tác nếu nghiệp vụ cho phép |
-| Lỗi validation | Thiếu field, email sai định dạng | Không retry; sửa dữ liệu đầu vào |
-| Lỗi xác thực/phân quyền | Credentials sai, access denied | Không retry mù; sửa quyền hoặc cấu hình |
-| Lỗi mapping/serialization | Không chuyển đổi được kiểu dữ liệu | Không retry nếu đầu vào và cấu hình không đổi |
-| Lỗi cấu hình | Sai keyspace, thiếu bean, adapter không hỗ trợ thao tác | Sửa cấu hình hoặc code |
-| Không tìm thấy dữ liệu | ID không tồn tại | Thường không retry; chỉ retry nếu backend có eventual consistency và nghiệp vụ cho phép |
-| Trùng khóa | ID hoặc idempotency key đã tồn tại | Đọc và đối chiếu record; không retry cùng payload một cách mù quáng |
+| Transient error | Backend temporarily unavailable, connection reset, throttling | Can retry with limits |
+| Timeout with ambiguous result | Write request may already have been applied | Reconcile via idempotency key before retrying |
+| Concurrency conflict | Optimistic locking conflict, compare-and-set failure | Re-read state and recompute operation if business rules permit |
+| Validation error | Missing field, malformed email | Do not retry; fix input data |
+| Auth/permission error | Wrong credentials, access denied | Do not retry blindly; fix permissions or configuration |
+| Mapping/serialization error | Unable to convert data types | Do not retry if input and config are unchanged |
+| Configuration error | Wrong keyspace, missing bean, unsupported adapter operation | Fix configuration or code |
+| Data not found | ID does not exist | Usually do not retry; retry only if backend is eventually consistent and business rules allow |
+| Duplicate key | ID or idempotency key already exists | Read and compare the record; do not blindly retry the same payload |
 
-Spring DAO có các nhánh exception như TransientDataAccessException và NonTransientDataAccessException để mô tả nhóm lỗi. Tuy nhiên, adapter cụ thể có thể ném exception riêng hoặc không chuyển đổi mọi lỗi sang cùng hệ phân cấp. Hãy kiểm tra exception thực tế của backend và chuẩn hóa chúng ở ranh giới adapter/service.
+Spring DAO provides branches such as `TransientDataAccessException` and `NonTransientDataAccessException` to describe error categories. However, a specific adapter may throw its own exceptions or not translate every failure into the same hierarchy. Inspect actual backend exceptions and normalize them at the adapter/service boundary.
 
-Không nên retry mọi DataAccessException. Nhóm này bao gồm cả lỗi tạm thời lẫn lỗi không tạm thời.
+Do not retry every `DataAccessException`. That hierarchy encompasses both transient and non-transient failures.
 
-## 9. Chính sách retry: số lần thử, backoff và jitter
+## 9. Retry Policy: Attempt Limits, Backoff, and Jitter
 
-Một chính sách retry tốt cần giới hạn:
+A sound retry policy constrains:
 
-- **Max attempts:** tổng số lần thực hiện tối đa, thường bao gồm lần đầu.
-- **Backoff:** thời gian chờ tăng dần giữa các lần thử.
-- **Jitter:** độ ngẫu nhiên để nhiều client không cùng retry một thời điểm.
-- **Deadline:** tổng thời gian tối đa cho toàn bộ request.
-- **Retry budget:** giới hạn tỷ lệ retry để không làm backend quá tải.
-- **Retry-After:** tôn trọng thời gian chờ do backend hoặc gateway yêu cầu nếu có.
+- **Max attempts:** maximum total executions, usually including the initial attempt.
+- **Backoff:** progressively increasing delay between attempts.
+- **Jitter:** randomness so multiple clients do not retry at the exact same instant.
+- **Deadline:** maximum total duration for the entire request.
+- **Retry budget:** cap on retry ratio to avoid overloading the backend.
+- **Retry-After:** honor wait durations requested by the backend or gateway when present.
 
-Backoff lũy thừa có thể được mô tả:
+Exponential backoff can be expressed as:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times multiplier^{n-1})
 \]
 
-Jitter thêm một khoảng ngẫu nhiên vào thời gian chờ để phân tán tải. Không retry vô hạn hoặc chờ một khoảng cố định ngắn khi backend đang quá tải.
+Jitter adds a random component to the wait interval to spread load. Never retry infinitely or use a short fixed delay when the backend is already overloaded.
 
-Ví dụ cấu hình với Spring Retry:
+Example configuration with Spring Retry:
 
 ```java
 import java.util.Map;
@@ -331,7 +331,7 @@ retryTemplate.setRetryPolicy(retryPolicy);
 retryTemplate.setBackOffPolicy(backOffPolicy);
 ```
 
-Sau đó thực hiện thao tác:
+Then execute the operation:
 
 ```java
 Customer saved = retryTemplate.execute(context ->
@@ -339,16 +339,16 @@ Customer saved = retryTemplate.execute(context ->
 );
 ```
 
-Spring Retry là thư viện riêng, không tự động được thêm chỉ vì dự án dùng Spring Data KeyValue. Cần khai báo dependency và cấu hình theo phiên bản dự án. Ví dụ này chỉ retry TransientDataAccessException; trong hệ thống thực tế cần xác nhận exception của adapter được phân loại đúng. Cấu hình trên cũng minh họa exponential backoff cơ bản, chưa thêm jitter hoặc deadline riêng.
+Spring Retry is a separate library and is not added automatically simply because a project uses Spring Data KeyValue. Declare the dependency and configure it according to your project version. This example retries only `TransientDataAccessException`; in real systems, verify that adapter exceptions are classified accurately. The configuration above also illustrates basic exponential backoff without adding custom jitter or a deadline.
 
-RetryTemplate không tự làm một thao tác non-idempotent trở nên idempotent. Chỉ dùng wrapper này cho thao tác đã có cơ chế chống lặp hoặc được xác nhận an toàn khi thực hiện lại.
+`RetryTemplate` does not make a non-idempotent operation idempotent. Use this wrapper only for operations that already have deduplication or are verified safe to repeat.
 
-## 10. Không sinh lại ID hoặc side effect bên trong retry callback
+## 10. Do Not Regenerate IDs or Side Effects Inside a Retry Callback
 
-Một lỗi thường gặp là sinh ID mới trong mỗi lần thực hiện callback:
+A frequent bug is generating a new ID on every callback invocation:
 
 ```java
-// Không an toàn: mỗi lần retry có thể tạo một entity khác.
+// Unsafe: each retry may create a different entity.
 Customer saved = retryTemplate.execute(context -> {
     String id = UUID.randomUUID().toString();
 
@@ -359,7 +359,7 @@ Customer saved = retryTemplate.execute(context -> {
 });
 ```
 
-Cách sửa là tạo ID một lần trước khi retry:
+The fix is to generate the ID once before retrying:
 
 ```java
 String customerId = UUID.randomUUID().toString();
@@ -372,21 +372,21 @@ Customer saved = retryTemplate.execute(context ->
 );
 ```
 
-Nếu client có thể gửi lại request qua nhiều lần gọi HTTP độc lập, ID ngẫu nhiên chỉ được tạo một lần trong lần gọi đầu tiên là chưa đủ. Cần nhận idempotency key ổn định từ client hoặc lưu mapping giữa key request và kết quả.
+If clients can resend the request across independent HTTP calls, a random ID generated once during the first call is not enough. Accept a stable idempotency key from the client or store a mapping between request keys and results.
 
-Tương tự, không gửi email, publish message hoặc gọi dịch vụ thanh toán bên trong callback retry nếu chưa có cơ chế deduplicate. Callback có thể chạy nhiều lần.
+Similarly, do not send emails, publish messages, or invoke payment services inside a retry callback unless deduplication is in place. The callback may execute multiple times.
 
-## 11. Thiết kế thao tác theo loại nghiệp vụ
+## 11. Designing Operations by Business Type
 
-### 11.1. Tạo entity
+### 11.1. Creating Entities
 
-Dùng idempotency key hoặc entity ID ổn định. Nếu request đã hoàn thành, trả lại kết quả cũ. Nếu cùng key nhưng payload khác, trả conflict.
+Use an idempotency key or a stable entity ID. If the request has already completed, return the prior result. If the same key arrives with a different payload, return a conflict.
 
-Không dựa vào việc kiểm tra findById rồi insert như một bảo đảm duy nhất khi có concurrent request. Backend phải hỗ trợ thao tác chiếm khóa nguyên tử.
+Do not rely on `findById` followed by `insert` as a uniqueness guarantee under concurrent requests. The backend must support atomic key-claiming operations.
 
-### 11.2. Cập nhật entity
+### 11.2. Updating Entities
 
-Một lệnh đặt giá trị cố định thường dễ làm idempotent hơn lệnh cộng/trừ:
+Setting a fixed value is generally easier to make idempotent than incrementing/decrementing:
 
 ```java
 Customer updated = new Customer(
@@ -398,35 +398,35 @@ Customer updated = new Customer(
 repository.save(updated);
 ```
 
-Nếu lặp lại cùng payload và cùng ID, trạng thái mong muốn không thay đổi. Tuy nhiên, cần xem xét timestamp tự cập nhật, version, domain event hoặc audit side effect.
+When repeating the same payload and same ID, the desired state does not change. Still, account for auto-updated timestamps, versions, domain events, or audit side effects.
 
-### 11.3. Tăng bộ đếm hoặc cộng dồn
+### 11.3. Incrementing Counters or Accumulating
 
-Thao tác sau không idempotent:
+The following operation is not idempotent:
 
 ```java
 counter.setValue(counter.getValue() + 1);
 repository.save(counter);
 ```
 
-Nếu retry, bộ đếm có thể tăng nhiều lần. Có thể thay bằng lệnh đặt giá trị tuyệt đối nếu client có version, hoặc dùng operation ID để deduplicate từng lần tăng. Backend cần cung cấp atomic increment hoặc compare-and-set nếu nhiều writer cùng cập nhật.
+On retry, the counter can increment multiple times. Replace it with setting an absolute value if the client tracks versions, or use an operation ID to deduplicate each increment. The backend must provide atomic increments or compare-and-set if multiple writers update concurrently.
 
-### 11.4. Xóa entity
+### 11.4. Deleting Entities
 
-Xóa theo ID có thể idempotent về trạng thái cuối nếu mục tiêu là "bản ghi không còn tồn tại". Nhưng event, audit hoặc notification phát ra khi xóa vẫn có thể lặp lại. Nếu nghiệp vụ cần phát đúng một sự kiện xóa, hãy dùng event ID hoặc trạng thái xử lý riêng để deduplicate.
+Deleting by ID can be idempotent in terms of final state if the goal is "the record no longer exists." However, events, audit logs, or notifications emitted during deletion can still repeat. If business rules require emitting exactly one deletion event, use an event ID or separate processing state for deduplication.
 
-## 12. Optimistic locking và thao tác read-modify-write
+## 12. Optimistic Locking and Read-Modify-Write Operations
 
-Một chuỗi đọc, tính toán rồi ghi có thể mất cập nhật khi hai request cùng thao tác:
+A read, compute, and write sequence can lose updates when two requests run concurrently:
 
-1. Request A đọc version 4.
-2. Request B cũng đọc version 4.
-3. A ghi giá trị mới.
-4. B ghi dựa trên dữ liệu cũ và ghi đè kết quả của A.
+1. Request A reads version 4.
+2. Request B also reads version 4.
+3. A writes the new value.
+4. B writes based on stale data and overwrites A's result.
 
-Nếu backend và mapping infrastructure hỗ trợ version property/optimistic locking, có thể phát hiện xung đột và đọc lại state trước khi tính toán lại. Khả năng này phụ thuộc adapter và backend; không nên giả định mọi KeyValueAdapter đều hỗ trợ optimistic locking.
+If the backend and mapping infrastructure support a version property/optimistic locking, conflicts can be detected and state re-read before recomputing. This capability depends on the adapter and backend; do not assume every `KeyValueAdapter` supports optimistic locking.
 
-Ví dụ entity có version metadata trong mô hình Spring Data:
+Example entity with version metadata in the Spring Data model:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -446,63 +446,63 @@ public class InventoryItem {
 }
 ```
 
-Annotation @Version chỉ có ý nghĩa nếu store/adapter và mapping infrastructure đang dùng hỗ trợ versioning. Nếu adapter không hỗ trợ, việc thêm field version không tự tạo compare-and-set hoặc bảo vệ cập nhật đồng thời.
+The `@Version` annotation only takes effect if the store/adapter and mapping infrastructure in use support versioning. If the adapter does not support it, adding a version field does not automatically create compare-and-set or concurrent update protection.
 
-Khi gặp conflict, chỉ retry sau khi đọc state mới và tính lại thao tác theo quy tắc nghiệp vụ. Không lặp lại nguyên trạng một object cũ vì nó có thể ghi đè thay đổi của request khác.
+On conflict, retry only after re-reading the fresh state and recomputing the operation per business rules. Never replay an old stale object verbatim, as doing so can overwrite another request's changes.
 
-## 13. Xử lý lỗi sau khi một phần nghiệp vụ đã hoàn tất
+## 13. Handling Failures After Partial Business Completion
 
-Một request có thể gồm nhiều bước:
+A request may span multiple steps:
 
-1. Ghi entity vào KeyValue store.
-2. Gửi event.
-3. Gọi dịch vụ bên ngoài.
-4. Đánh dấu idempotency record COMPLETED.
+1. Write the entity to the KeyValue store.
+2. Emit an event.
+3. Call an external service.
+4. Mark the idempotency record COMPLETED.
 
-Nếu bước 3 lỗi sau khi bước 1 thành công, retry toàn bộ có thể ghi lại entity và gửi event lần nữa. Hãy xác định ranh giới nhất quán:
+If step 3 fails after step 1 succeeds, retrying everything may rewrite the entity and re-emit the event. Define the consistency boundary clearly:
 
-- Nếu tất cả thao tác nằm trong cùng transaction được backend hỗ trợ, dùng transaction theo hợp đồng đó.
-- Nếu không có transaction xuyên suốt, thiết kế từng bước có thể lặp lại và có trạng thái tiến trình.
-- Dùng outbox khi cần ghi dữ liệu và thông điệp trong cùng ranh giới transaction.
-- Dùng idempotency key ở dịch vụ downstream nếu API của nó hỗ trợ.
-- Lưu kết quả từng bước để lần retry tiếp tục từ trạng thái đã hoàn thành.
+- If all operations fit within a single backend-supported transaction, use a transaction per that contract.
+- If no cross-cutting transaction exists, design each step to be repeatable with progress state.
+- Use an outbox when data and messages must be written within the same transaction boundary.
+- Pass idempotency keys to downstream services if their APIs support them.
+- Persist step outcomes so the next retry resumes from the completed state.
 
-Không nên đánh dấu COMPLETED trước khi các hiệu ứng bắt buộc đã được xác nhận. Ngược lại, nếu side effect đã hoàn tất nhưng không thể ghi trạng thái COMPLETED, lần retry cần có cách xác minh hoặc deduplicate ở hệ thống nhận.
+Do not mark COMPLETED before mandatory effects are confirmed. Conversely, if a side effect already completed but updating status to COMPLETED failed, subsequent retries need a way to verify or deduplicate at the receiving system.
 
-## 14. Map adapter và giới hạn khi triển khai idempotency
+## 14. The Map Adapter and Idempotency Implementation Limits
 
-MapKeyValueAdapter phù hợp để học mapping, repository và thao tác key-value trong bộ nhớ. Nhưng nó không cung cấp một cơ chế idempotency bền vững cho nhiều instance.
+`MapKeyValueAdapter` is suitable for learning mapping, repositories, and in-memory key-value operations. However, it does not provide a durable, multi-instance idempotency mechanism.
 
-Các giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Dữ liệu Map mất khi JVM kết thúc.
-- Mỗi instance ứng dụng có vùng dữ liệu riêng.
-- Không có unique constraint dùng chung giữa nhiều tiến trình.
-- Một chuỗi find rồi save không phải thao tác nguyên tử.
-- Không có bảo đảm transaction bền vững hoặc distributed lock chỉ vì dùng KeyValueTemplate.
-- Idempotency record lưu trong Map cũng mất khi restart, nên không thể chống retry xuyên qua lần khởi động lại.
+- Map data is lost when the JVM exits.
+- Each application instance maintains its own separate memory space.
+- There is no shared unique constraint across multiple processes.
+- A `find` followed by `save` sequence is not atomic.
+- Using `KeyValueTemplate` alone does not grant durable transactions or distributed locks.
+- Idempotency records stored in a Map are also lost on restart, so they cannot protect against retries across restarts.
 
-Với môi trường production, idempotency record và dữ liệu nghiệp vụ cần được lưu trong backend có primitive nguyên tử phù hợp. Nếu dùng Redis, database quan hệ hoặc một key-value store chuyên dụng, hãy dùng module tích hợp và tính năng atomic/transaction tương ứng của backend đó.
+In production environments, idempotency records and business data must reside in a backend with suitable atomic primitives. When using Redis, a relational database, or a dedicated key-value store, use that backend's integration module and corresponding atomic/transactional features.
 
-## 15. Kiểm thử tính idempotent và chính sách retry
+## 15. Testing Idempotency and Retry Policies
 
-Không chỉ kiểm thử lần gọi thành công. Cần mô phỏng request lặp, timeout mơ hồ, lỗi transient và lỗi permanent.
+Do not test only happy-path calls. Simulate duplicate requests, ambiguous timeouts, transient failures, and permanent errors.
 
-Một số trường hợp:
+Representative cases:
 
-| Kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Cùng idempotency key, cùng payload gửi hai lần | Cùng một kết quả nghiệp vụ, không tạo bản ghi trùng |
-| Cùng key, payload khác | Conflict rõ ràng |
-| Timeout sau khi backend đã ghi | Lần gọi lại nhận ra kết quả đã hoàn tất |
-| Lỗi transient trước khi ghi | Retry trong giới hạn và cuối cùng thành công hoặc trả lỗi |
-| Lỗi validation | Không retry |
-| Hai request đồng thời cùng key | Chỉ một request chiếm được khóa |
-| Callback retry chạy nhiều lần | ID và request fingerprint vẫn ổn định |
-| Consumer nhận event trùng | Side effect downstream chỉ được áp dụng một lần theo deduplication policy |
-| Hết retry budget | Trả lỗi có thể quan sát và có đường xử lý tiếp theo |
+| Same idempotency key, same payload sent twice | Same business outcome, no duplicate record created |
+| Same key, different payload | Clear conflict error |
+| Timeout after backend already wrote | Subsequent call recognizes completed result |
+| Transient error before write | Retries within bounds and eventually succeeds or fails cleanly |
+| Validation error | No retry |
+| Two concurrent requests with the same key | Only one request claims the key |
+| Retry callback executes multiple times | ID and request fingerprint stay stable |
+| Consumer receives duplicate events | Downstream side effect applies once per deduplication policy |
+| Retry budget exhausted | Returns observable error with clear fallback handling |
 
-Ví dụ kiểm thử callback không sinh ID mới:
+Example testing that the callback does not generate a new ID:
 
 ```java
 String stableId = "customer-request-1001";
@@ -519,43 +519,43 @@ Customer result = retryTemplate.execute(context -> {
 });
 ```
 
-Trong test thực tế, có thể cấu hình mock adapter/repository ném transient exception ở lần đầu và thành công ở lần tiếp theo. Xác minh tất cả lần gọi dùng cùng stableId và payload.
+In real tests, configure a mock adapter/repository to throw a transient exception on the first attempt and succeed on the next. Assert that all invocations used the exact same `stableId` and payload.
 
-Cần có test concurrency với backend thật nếu hệ thống dựa vào unique constraint, conditional insert hoặc compare-and-set. Mock đơn giản không chứng minh thao tác nguyên tử hoạt động trong môi trường nhiều writer.
+Write concurrency tests against a real backend when the system relies on unique constraints, conditional inserts, or compare-and-set. Simple mocks cannot prove atomic operations work under multi-writer contention.
 
-## 16. Quan sát và vận hành retry
+## 16. Observing and Operating Retries
 
-Retry cần được quan sát như một phần của hệ thống, không chỉ là vòng lặp trong code.
+Retries must be observable as part of the system, not just a hidden loop in code.
 
-Nên ghi nhận:
+Track metrics for:
 
-- Số lần retry theo loại thao tác và nhóm exception.
-- Số request thành công sau retry.
-- Số request hết retry budget.
-- Thời gian chờ tổng cộng và latency cuối cùng.
-- Số idempotency key bị conflict.
-- Số request đang IN_PROGRESS quá thời hạn.
-- Số lần reconciliation phát hiện thao tác đã hoàn tất trước timeout.
+- Retry counts by operation type and exception category.
+- Requests succeeding after retry.
+- Requests exhausting their retry budget.
+- Total wait time and end-to-end latency.
+- Idempotency key conflicts.
+- Requests remaining `IN_PROGRESS` past threshold.
+- Reconciliations discovering that an operation completed before timeout.
 
-Không ghi idempotency key hoặc payload nhạy cảm làm metric label nếu chúng có cardinality cao. Log nên che thông tin cá nhân và giữ correlation ID đủ để truy vết.
+Do not record high-cardinality idempotency keys or sensitive payloads as metric labels. Logs should mask personal data while keeping sufficient correlation IDs for tracing.
 
-Khi backend quá tải, retry có thể làm tăng tải và kéo dài sự cố. Hãy kết hợp circuit breaker, rate limit, queue hoặc bulkhead nếu phù hợp. Không retry đồng thời ở nhiều tầng mà không tính tổng số lần gọi; ví dụ HTTP client retry ba lần, service retry ba lần và worker retry ba lần có thể tạo số lần gọi lớn hơn dự kiến.
+When the backend is overloaded, retries can amplify traffic and prolong an outage. Combine circuit breakers, rate limits, queues, or bulkheads where appropriate. Never retry across multiple layers without calculating total amplification; for example, an HTTP client retrying three times, a service retrying three times, and a worker retrying three times can multiply calls far beyond expectations.
 
-## 17. Checklist thiết kế thao tác lặp lại an toàn
+## 17. Checklist for Designing Safe Idempotent Operations
 
-1. Xác định thao tác có thực sự idempotent ở cấp nghiệp vụ hay không.
-2. Dùng entity ID và idempotency key ổn định giữa các lần retry.
-3. Tạo ID ngoài retry callback; không sinh ID mới cho mỗi lần thử.
-4. Tính fingerprint từ payload đã chuẩn hóa.
-5. Từ chối cùng idempotency key nếu payload khác.
-6. Dùng thao tác atomic claim/unique constraint khi có concurrent request.
-7. Phân loại exception transient và permanent theo backend thực tế.
-8. Với timeout ghi, reconcile trước khi gửi lại.
-9. Đặt max attempts, backoff, jitter, deadline và retry budget.
-10. Không retry side effect không idempotent nếu không có deduplication.
-11. Dùng optimistic locking/compare-and-set khi cần bảo vệ read-modify-write và backend hỗ trợ.
-12. Kiểm thử request lặp, concurrency, timeout mơ hồ và lỗi permanent.
-13. Theo dõi retry và trạng thái idempotency record.
-14. Xác minh Map adapter có đáp ứng yêu cầu vòng đời hay không; không dùng Map làm kho idempotency production cần độ bền.
+1. Determine whether the operation is genuinely idempotent at the business level.
+2. Keep entity IDs and idempotency keys stable across retries.
+3. Generate IDs outside the retry callback; never create a new ID per attempt.
+4. Compute fingerprints from canonicalized payloads.
+5. Reject the same idempotency key if the payload differs.
+6. Use atomic key claiming / unique constraints when handling concurrent requests.
+7. Classify transient vs. permanent exceptions according to the actual backend.
+8. For write timeouts, reconcile before resending.
+9. Configure max attempts, backoff, jitter, deadline, and retry budget.
+10. Do not retry non-idempotent side effects without deduplication.
+11. Use optimistic locking/compare-and-set when read-modify-write protection is needed and supported by the backend.
+12. Test duplicate requests, concurrency, ambiguous timeouts, and permanent errors.
+13. Monitor retries and idempotency record states.
+14. Verify whether the Map adapter satisfies lifecycle requirements; never use an in-memory Map as a durable production idempotency store.
 
-Thiết kế retry an toàn bắt đầu từ việc nhận diện cùng một yêu cầu qua nhiều lần gửi, giữ ổn định keyspace và ID, rồi chỉ thử lại những lỗi có khả năng tạm thời. Spring Data KeyValue cung cấp abstraction entity, keyspace, repository và adapter; tính nguyên tử, độ bền và khả năng chống xử lý trùng vẫn phụ thuộc backend cùng thiết kế của ứng dụng.
+Safe retry design starts by recognizing the same logical request across multiple submissions, keeping keyspaces and IDs stable, and retrying only failures that are potentially transient. Spring Data KeyValue provides abstractions for entities, keyspaces, repositories, and adapters; atomicity, durability, and duplicate-processing protection still depend on the backend and application design.

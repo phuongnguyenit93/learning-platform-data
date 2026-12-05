@@ -1,91 +1,91 @@
-# FactCheckingEvaluator: Mục đích kiểm tra phát biểu có được tài liệu hỗ trợ
+# FactCheckingEvaluator: Purpose of Checking Whether a Claim Is Supported by Documents
 
-## 1. Vì sao cần kiểm tra phát biểu dựa trên tài liệu?
+## 1. Why Do We Need Document-Based Claim Verification?
 
-Trong ứng dụng hỏi đáp sử dụng Spring AI, mô hình ngôn ngữ có thể tạo ra một câu trả lời trôi chảy, đúng chủ đề nhưng chứa thông tin không có trong tài liệu mà hệ thống cung cấp. Đây là một dạng **hallucination** (thông tin do mô hình tự suy diễn hoặc bịa ra). Với ứng dụng RAG (Retrieval-Augmented Generation), yêu cầu quan trọng thường không chỉ là câu trả lời nghe có lý mà còn là **mọi phát biểu thực tế quan trọng phải được ngữ cảnh truy xuất hỗ trợ**.
+In a Q&A application built with Spring AI, a language model can produce a fluent, on-topic answer that nonetheless contains information absent from the documents provided by the system. This is a form of **hallucination** (information inferred or fabricated by the model). For RAG (Retrieval-Augmented Generation) applications, a key requirement is often not merely that the answer sounds plausible, but that **every material factual claim must be supported by the retrieved context**.
 
-Ví dụ, một hệ thống hỏi đáp chính sách nhận được tài liệu:
+For example, a policy Q&A system receives the following document:
 
-> Khách hàng gói Premium có thể yêu cầu hoàn tiền trong vòng 7 ngày kể từ ngày thanh toán. Chính sách không áp dụng cho gói Standard.
+> Premium plan customers may request a refund within 7 days from the payment date. This policy does not apply to the Standard plan.
 
-Từ tài liệu đó, hãy xét ba câu trả lời:
+Given that document, consider three answers:
 
-| Phát biểu của AI | Đánh giá dựa trên tài liệu | Giải thích |
+| AI Claim | Document-Based Assessment | Explanation |
 | --- | --- | --- |
-| “Gói Premium có thời hạn yêu cầu hoàn tiền là 7 ngày.” | **Được hỗ trợ** | Tài liệu nêu trực tiếp quyền yêu cầu hoàn tiền và thời hạn. |
-| “Khách hàng Standard có thể yêu cầu hoàn tiền trong 7 ngày.” | **Bị tài liệu phủ định** | Tài liệu nói rõ chính sách không áp dụng cho Standard. |
-| “Tiền sẽ được chuyển về tài khoản trong 24 giờ.” | **Không đủ bằng chứng** | Tài liệu không đề cập thời gian chuyển tiền thực tế. |
+| “The Premium plan has a 7-day refund request window.” | **Supported** | The document directly states the refund request right and the time limit. |
+| “Standard customers can request a refund within 7 days.” | **Contradicted by document** | The document explicitly states that the policy does not apply to Standard. |
+| “The money will be transferred back to your account within 24 hours.” | **Insufficient evidence** | The document does not mention the actual transfer turnaround time. |
 
-Phát biểu thứ ba có thể đúng ở một hệ thống thanh toán cụ thể, nhưng **không thể kết luận đúng từ nguồn chứng cứ hiện có**. Sự phân biệt này là trọng tâm của `FactCheckingEvaluator`.
+The third claim might be true in a particular payment system, but **cannot be concluded as true from the currently available evidence**. This distinction is the core focus of `FactCheckingEvaluator`.
 
-Trong phạm vi module **SPRING_AI_EVALUATION_OBSERVABILITY**, chúng ta học cách đánh giá chất lượng ứng dụng Spring AI qua dữ liệu, tiêu chí relevance, fact checking và luồng RAG hoặc gọi công cụ; đồng thời quan sát metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. `FactCheckingEvaluator` giải quyết trực tiếp một câu hỏi trong chuỗi đánh giá đó: **“Phát biểu do AI tạo ra có căn cứ trong tài liệu đã cung cấp không?”**
+Within the scope of the **SPRING_AI_EVALUATION_OBSERVABILITY** module, we learn how to evaluate Spring AI application quality across datasets, relevancy criteria, fact checking, and RAG or tool-calling flows; while simultaneously observing metrics, traces, cost, and latency to pinpoint the root cause of regressions across prompt, model, and pipeline versions. `FactCheckingEvaluator` directly addresses one question in that evaluation chain: **“Is the AI-generated claim grounded in the provided documents?”**
 
-## 2. `FactCheckingEvaluator` thực sự kiểm tra điều gì?
+## 2. What Does `FactCheckingEvaluator` Actually Check?
 
-`FactCheckingEvaluator` là một triển khai của giao diện `Evaluator` trong Spring AI. Nó dùng một mô hình đánh giá (thường gọi là *judge*) để kiểm tra mối quan hệ giữa hai đầu vào:
+`FactCheckingEvaluator` is an implementation of the `Evaluator` interface in Spring AI. It uses an evaluation model (commonly called a *judge*) to check the relationship between two inputs:
 
-- **Document / context / evidence:** văn bản tham chiếu mà hệ thống cho phép dùng làm căn cứ, chẳng hạn điều khoản sản phẩm, trích đoạn tài liệu nội bộ, kết quả truy xuất hoặc kết quả thực thi công cụ đã được ghi nhận.
-- **Claim:** phát biểu cần xác minh, thường lấy từ câu trả lời của mô hình sinh nội dung.
+- **Document / context / evidence:** reference text that the system permits as a basis, such as product terms, internal document excerpts, retrieval results, or recorded tool execution outputs.
+- **Claim:** the statement to verify, typically extracted from the generative model's answer.
 
-Về mặt logic, evaluator cố gắng trả lời câu hỏi:
+Logically, the evaluator attempts to answer the question:
 
-> Nếu chỉ biết nội dung tài liệu D, ta có đủ cơ sở để chấp nhận phát biểu C không?
+> Given only the content of document D, do we have sufficient grounds to accept claim C?
 
-Đây là bài toán *grounded factuality* hay *evidence-based support*. Nó có quan hệ gần với suy luận kéo theo (*entailment*): nếu tài liệu nêu “Hà Nội là thủ đô Việt Nam” thì phát biểu “Thủ đô của Việt Nam là Hà Nội” được hỗ trợ dù cách diễn đạt khác nhau.
+This is the problem of *grounded factuality* or *evidence-based support*. It is closely related to logical *entailment*: if a document states “Hanoi is the capital of Vietnam”, then the claim “The capital of Vietnam is Hanoi” is supported despite the different phrasing.
 
-Điều này **khác với xác minh sự thật tuyệt đối trên thế giới**. Một tài liệu có thể lỗi thời, không đáng tin hoặc sai. Nếu tài liệu sai mà mô hình diễn đạt đúng nội dung tài liệu, bài kiểm tra về độ bám nguồn vẫn có thể cho kết quả *pass*. Muốn đánh giá tính đúng đắn khách quan, cần bổ sung quy trình kiểm chứng nguồn gốc, phiên bản, thời điểm và mức độ tin cậy của chứng cứ.
+This **differs from verifying absolute truth in the real world**. A document may be outdated, unreliable, or wrong. If a document is wrong and the model faithfully reproduces the document's content, a groundedness check can still yield a *pass*. To evaluate objective correctness, you need an additional workflow to verify provenance, version, effective date, and trustworthiness of the evidence.
 
-### Ba trường hợp cần phân biệt
+### Three Cases to Distinguish
 
-1. **Supported – được hỗ trợ:** chứng cứ nói trực tiếp hoặc cho phép suy ra phát biểu với mức chắc chắn phù hợp.
-2. **Contradicted – mâu thuẫn:** chứng cứ khẳng định điều ngược lại với phát biểu.
-3. **Insufficient evidence – không đủ thông tin:** chứng cứ không nói về phát biểu hoặc chỉ nói một phần nên chưa thể kết luận.
+1. **Supported:** the evidence directly states or allows inferring the claim with an appropriate degree of certainty.
+2. **Contradicted:** the evidence asserts the opposite of the claim.
+3. **Insufficient evidence:** the evidence does not address the claim or only addresses part of it, so no conclusion can be drawn.
 
-Về giao diện lập trình, kết quả thường được sử dụng dưới dạng `EvaluationResponse.isPass()` (boolean). Ba nhãn ở trên là **cách phân tích nghiệp vụ** để hiểu nguyên nhân; không nên mặc định `FactCheckingEvaluator` tự trả về ba nhãn riêng. Một kết quả `false` có thể do mâu thuẫn, thiếu bằng chứng hoặc lỗi đánh giá. Nếu hệ thống cần phân biệt từng nguyên nhân, hãy thiết kế bước phân loại/ghi chú bổ sung và kiểm tra tính ổn định của nó.
+At the programming interface level, the result is typically consumed via `EvaluationResponse.isPass()` (boolean). The three labels above represent a **business analysis framework** for understanding root causes; you should not assume `FactCheckingEvaluator` returns three separate labels out of the box. A `false` result may stem from contradiction, insufficient evidence, or an evaluation error. If your system needs to distinguish each cause, design an additional classification/annotation step and verify its stability.
 
-## 3. Vì sao kết quả này quan trọng đối với RAG?
+## 3. Why Does This Result Matter for RAG?
 
-Luồng RAG lấy dữ liệu từ kho tài liệu rồi đưa các đoạn phù hợp vào prompt trước khi mô hình sinh câu trả lời. Việc truy xuất đúng tài liệu **chưa bảo đảm** mô hình sẽ dùng tài liệu đúng cách: mô hình có thể thêm con số, mở rộng điều kiện, suy luận quá mức hoặc trộn dữ kiện từ những nguồn khác nhau.
+A RAG flow fetches data from a document store and injects relevant passages into the prompt before the model generates an answer. Retrieving the right documents **does not guarantee** the model will use them accurately: the model can add numbers, broaden conditions, over-extrapolate, or mix facts from different sources.
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi người dùng"] --> B["Retriever lấy các tài liệu liên quan"]
-    B --> C["Context đưa vào mô hình sinh"]
-    C --> D["Câu trả lời / các claim"]
-    B --> E["Tập tài liệu làm bằng chứng"]
+    A["User question"] --> B["Retriever fetches relevant documents"]
+    B --> C["Context passed to generative model"]
+    C --> D["Answer / claims"]
+    B --> E["Document set as evidence"]
     D --> F["FactCheckingEvaluator"]
     E --> F
-    F --> G{"Claim được tài liệu hỗ trợ?"}
-    G -->|Có| H["Ghi nhận pass / tiếp tục xử lý"]
-    G -->|Không hoặc chưa đủ căn cứ| I["Ghi nhận fail, xem lại nguồn và câu trả lời"]
+    F --> G{"Claim supported by documents?"}
+    G -->|Yes| H["Record pass / continue processing"]
+    G -->|No or insufficient evidence| I["Record fail, review source and answer"]
 ~~~
 
-Nhìn theo từng công đoạn, kết quả fact checking giúp định vị lỗi:
+Examining each stage, fact-checking results help localize failures:
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng kiểm tra |
+| Symptom | Cause to Investigate | Direction to Check |
 | --- | --- | --- |
-| Tài liệu chứa đáp án nhưng câu trả lời thêm dữ kiện không có căn cứ | Prompt hoặc mô hình sinh chưa tuân thủ ngữ cảnh | So sánh claim với từng trích đoạn, xem lại hướng dẫn chỉ trả lời theo nguồn |
-| Câu trả lời thiếu căn cứ vì retriever bỏ sót tài liệu cần thiết | Search, embedding, lọc metadata, chunking hoặc `topK` chưa phù hợp | Kiểm tra tài liệu được truy xuất so với tập tài liệu chuẩn |
-| Hai tài liệu đưa ra chính sách khác nhau | Phiên bản hoặc ngày hiệu lực không nhất quán | Ưu tiên tài liệu có thẩm quyền, lọc theo ngày và ghi rõ xung đột |
-| Câu trả lời đúng theo kiến thức phổ thông nhưng không có trong tài liệu | Nguồn truy xuất không đủ để làm bằng chứng | Bổ sung nguồn hoặc yêu cầu hệ thống trả lời “chưa đủ thông tin” |
-| Phát biểu được hỗ trợ nhưng evaluator báo fail | Judge hiểu sai ngôn ngữ, văn cảnh hoặc định dạng đầu ra | Kiểm tra prompt đánh giá, mô hình judge và bộ dữ liệu hiệu chuẩn |
+| Document contains the answer, but the response adds ungrounded facts | Prompt or generative model is not adhering strictly to context | Compare claims against each excerpt; review instructions to answer only from sources |
+| Response lacks grounding because the retriever missed a required document | Search, embeddings, metadata filtering, chunking, or `topK` are misconfigured | Compare retrieved documents against the golden document set |
+| Two documents state conflicting policies | Inconsistent document versions or effective dates | Prioritize authoritative documents, filter by date, and surface conflicts explicitly |
+| Response is true by general knowledge but absent from the document | Retrieved sources are insufficient as evidence | Supplement sources or instruct the system to reply “insufficient information” |
+| Claim is supported, but the evaluator reports fail | Judge misunderstood language, context, or output format | Inspect the evaluation prompt, judge model, and calibration dataset |
 
-Ví dụ cụ thể: người dùng hỏi “Gói Standard có được hoàn tiền không?”. Retriever trả đúng chính sách ở phần 1, nhưng AI trả lời “Có, trong vòng 7 ngày”. Mức độ liên quan của câu trả lời với câu hỏi có thể rất cao; tuy nhiên phát biểu này trái với tài liệu, vì vậy nó cần bị đánh dấu không được hỗ trợ.
+Concrete example: a user asks “Is the Standard plan eligible for a refund?”. The retriever returns the exact policy from section 1, yet the AI answers “Yes, within 7 days”. The answer's relevance to the question may be very high; however, this claim contradicts the document, so it must be flagged as unsupported.
 
-### Phân biệt với `RelevancyEvaluator`
+### Distinguishing from `RelevancyEvaluator`
 
-| Tiêu chí | `RelevancyEvaluator` | `FactCheckingEvaluator` |
+| Criterion | `RelevancyEvaluator` | `FactCheckingEvaluator` |
 | --- | --- | --- |
-| Câu hỏi chính | Câu trả lời có phù hợp với truy vấn và ngữ cảnh không? | Phát biểu trong câu trả lời có được chứng cứ hỗ trợ không? |
-| Đầu vào trọng tâm | Câu hỏi, câu trả lời, ngữ cảnh | Claim và document/evidence |
-| Ví dụ lỗi | Trả lời lạc sang chính sách vận chuyển khi được hỏi về hoàn tiền | Trả lời đúng chủ đề nhưng bịa mức phí hoặc điều kiện |
-| Ý nghĩa | Kiểm tra tính liên quan | Kiểm tra độ bám nguồn |
+| Primary question | Does the answer fit the query and context? | Is the claim in the answer supported by the evidence? |
+| Core inputs | Query, response, context | Claim and document/evidence |
+| Example failure | Answering about shipping policy when asked about refunds | Answering on-topic but fabricating fee amounts or conditions |
+| Meaning | Checks relevance | Checks groundedness |
 
-Hai tiêu chí bổ sung cho nhau. Một câu trả lời **relevant vẫn có thể unsupported**, và một phát biểu đúng theo tài liệu vẫn có thể không giải quyết câu hỏi của người dùng.
+These two criteria complement each other. An answer that is **relevant can still be unsupported**, and a claim faithful to the document might still fail to address the user's question.
 
-## 4. Minh họa hoạt động bằng Spring AI
+## 4. Demonstrating Behavior with Spring AI
 
-Spring AI định nghĩa giao diện cơ bản:
+Spring AI defines the core interface:
 
 ~~~java
 @FunctionalInterface
@@ -94,7 +94,7 @@ public interface Evaluator {
 }
 ~~~
 
-`EvaluationRequest` chứa thông tin yêu cầu đánh giá. Với API Spring AI 2.1.x, có thể tạo request từ `List<Document>` làm chứng cứ và `String` làm claim. Ví dụ sau sử dụng `ChatModel` đã được cấu hình sẵn, nên không phụ thuộc vào nhà cung cấp mô hình cụ thể:
+`EvaluationRequest` holds the evaluation request details. With the Spring AI 2.1.x API, you can construct a request from `List<Document>` as evidence and a `String` as the claim. The following example uses a preconfigured `ChatModel`, so it does not depend on any specific model provider:
 
 ~~~java
 import java.util.List;
@@ -124,160 +124,160 @@ public class ClaimSupportChecker {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 ClaimSupportChecker checker = new ClaimSupportChecker(judgeModel);
 
 List<Document> evidence = List.of(new Document(
-        "Khách hàng gói Premium có thể yêu cầu hoàn tiền trong vòng "
-      + "7 ngày. Chính sách không áp dụng cho gói Standard."));
+        "Premium plan customers may request a refund within "
+      + "7 days. This policy does not apply to the Standard plan."));
 
 boolean supported = checker.isSupported(
         evidence,
-        "Khách hàng gói Standard được yêu cầu hoàn tiền trong 7 ngày.");
+        "Standard plan customers can request a refund within 7 days.");
 
-// Kỳ vọng về nghiệp vụ: supported == false.
-// Kết quả thực tế phụ thuộc judge model và cấu hình đánh giá.
+// Business expectation: supported == false.
+// Actual outcome depends on the judge model and evaluation configuration.
 ~~~
 
-Trong ví dụ trên, `judgeModel` là `ChatModel` dành cho đánh giá; có thể khác mô hình sinh câu trả lời. Khi đánh giá một ứng dụng thực tế, truyền **đúng các tài liệu mà bước sinh đã nhìn thấy** (hoặc bộ chứng cứ chuẩn được xác định rõ), không đưa vào một tài liệu mới mà mô hình chưa có cơ hội sử dụng rồi coi kết quả là lỗi sinh nội dung.
+In the example above, `judgeModel` is a `ChatModel` dedicated to evaluation; it can differ from the response generation model. When evaluating a real application, pass **the exact documents that the generation step actually saw** (or a clearly defined golden evidence set)—do not inject a new document that the model never had a chance to use and treat the result as a generation failure.
 
-Spring AI có thể dùng mô hình chuyên cho kiểm tra độ bám nguồn, chẳng hạn Bespoke Minicheck. Với loại mô hình này, API hiện hành có hàm khởi tạo riêng:
+Spring AI can use specialized models for groundedness verification, such as Bespoke Minicheck. For this type of model, the current API provides a dedicated factory method:
 
 ~~~java
 FactCheckingEvaluator checker = FactCheckingEvaluator
         .forBespokeMinicheck(ChatClient.builder(judgeModel));
 ~~~
 
-Đây chỉ là lựa chọn judge: `FactCheckingEvaluator` không tự khởi chạy Ollama, tải model hoặc cấu hình endpoint. Những phần đó phải được chuẩn bị trong ứng dụng. Với các bản Spring AI cũ hơn, constructor, package và cách truyền `EvaluationRequest` có thể khác; cần đối chiếu Javadoc đúng phiên bản đang sử dụng.
+This is merely a judge choice: `FactCheckingEvaluator` does not automatically start Ollama, download models, or configure endpoints. Those pieces must be prepared in the application. For older Spring AI versions, constructors, packages, and how `EvaluationRequest` is passed may differ; cross-check the Javadoc for the exact version you use.
 
-### Prompt đánh giá có vai trò gì?
+### What Role Does the Evaluation Prompt Play?
 
-Evaluator trình bày document và claim cho judge. Ở các bản API mới, prompt mặc định cho judge tổng quát yêu cầu phản hồi dạng “yes” hoặc “no”. Về ý tưởng, prompt tương đương:
+The evaluator presents the document and claim to the judge. In newer API versions, the default prompt for a general-purpose judge expects a “yes” or “no” response. Conceptually, the prompt is equivalent to:
 
 ~~~text
-Xác định phát biểu dưới đây có được tài liệu hỗ trợ không.
-Chỉ trả lời yes nếu tài liệu hỗ trợ; nếu không, trả lời no.
+Determine whether the claim below is supported by the document.
+Reply only yes if the document supports it; otherwise, reply no.
 
-Document: <nội dung chứng cứ>
-Claim: <phát biểu cần kiểm tra>
+Document: <evidence content>
+Claim: <claim to verify>
 ~~~
 
-Cơ chế này giúp việc đánh giá nhất quán hơn, nhưng kết quả vẫn phụ thuộc khả năng hiểu chứng cứ của judge. Tránh dùng một prompt mơ hồ như “Câu trả lời có đúng không?” vì nó dễ khiến judge trả lời dựa trên kiến thức ngoài tài liệu. Nếu tùy biến prompt, phải giữ đúng các biến mà phiên bản Spring AI yêu cầu, chẳng hạn `{document}` và `{claim}`, đồng thời kiểm tra thực nghiệm với các ví dụ pass/fail.
+This mechanism makes evaluation more consistent, though results still depend on the judge's ability to comprehend the evidence. Avoid vague prompts like “Is the answer correct?” because they easily cause the judge to answer using knowledge outside the document. If you customize the prompt, preserve the exact placeholders required by your Spring AI version, such as `{document}` and `{claim}`, and empirically verify with pass/fail examples.
 
-## 5. Khi nào nên tách câu trả lời thành nhiều claim?
+## 5. When Should an Answer Be Split into Multiple Claims?
 
-Giả sử AI viết:
+Suppose the AI writes:
 
-> Gói Premium cho phép hoàn tiền trong 7 ngày, hỗ trợ 24/7 và hoàn tiền ngay trong một giờ.
+> The Premium plan allows refunds within 7 days, provides 24/7 support, and processes refunds instantly within one hour.
 
-Trong khi tài liệu chỉ xác nhận chính sách 7 ngày. Nếu kiểm tra cả câu như một claim duy nhất, kết quả không cho biết **chính xác phần nào** được hỗ trợ. Để phân tích rõ hơn, có thể tách thành ba phát biểu nguyên tử:
+Meanwhile, the document only confirms the 7-day policy. If you check the entire sentence as a single claim, the result does not indicate **which exact part** is supported. For clearer analysis, you can decompose it into three atomic claims:
 
-1. “Premium cho phép yêu cầu hoàn tiền trong 7 ngày.”
-2. “Premium có bộ phận hỗ trợ 24/7.”
-3. “Premium hoàn tiền ngay trong một giờ.”
+1. “Premium allows refund requests within 7 days.”
+2. “Premium includes 24/7 support.”
+3. “Premium issues instant refunds within one hour.”
 
-Đánh giá từng claim giúp chỉ ra phát biểu thứ nhất được hỗ trợ và hai phát biểu sau thiếu chứng cứ. Tuy nhiên, **tách claim không phải khả năng tự động được bảo đảm bởi `FactCheckingEvaluator`**; ứng dụng phải tự xây dựng bước tách nếu cần. Cần giữ nguyên chủ thể, thời hạn, điều kiện, lượng từ và phủ định khi tách, bởi chỉ thay “có thể yêu cầu” thành “luôn được hoàn tiền” đã làm thay đổi nội dung cần xác minh.
+Evaluating each claim pinpoints that the first claim is supported while the latter two lack evidence. However, **claim decomposition is not an automatic capability guaranteed by `FactCheckingEvaluator`**; the application must build the splitting step itself if needed. Preserve the subject, time limits, conditions, quantifiers, and negations when splitting, because simply changing “may request” to “always receives a refund” alters what is being verified.
 
-Một vài quy tắc hữu ích:
+Several useful rules:
 
-- Không bỏ qua các giới hạn như “tối đa”, “chỉ”, “trừ khi”, “từ ngày”, “đối với khách hàng mới”.
-- Không kết luận một con số chính xác khi tài liệu chỉ cung cấp khoảng giá trị; ví dụ “từ 2 đến 4 ngày” không bảo đảm “chính xác 2 ngày”.
-- Phân biệt dữ kiện được nêu trực tiếp với phép tính có thể suy ra; nếu cần tính toán số học, có thể tính bằng mã rồi kiểm tra đầu vào của phép tính.
-- Gắn mỗi claim với mã tài liệu, phiên bản, ngày hiệu lực và đoạn trích đủ ngữ cảnh để điều tra kết quả fail.
-- Với câu trả lời dài, dùng mức độ chi tiết hợp lý: quá ít claim dễ bỏ sót lỗi, quá nhiều claim làm chi phí và độ trễ tăng.
+- Do not drop qualifiers such as “at most”, “only”, “unless”, “effective from”, or “for new customers”.
+- Do not conclude an exact number when the document only provides a range; for example, “2 to 4 days” does not guarantee “exactly 2 days”.
+- Distinguish directly stated facts from derivable calculations; if arithmetic is needed, compute it in code and verify the calculation inputs.
+- Tag each claim with document ID, version, effective date, and an excerpt with enough context to investigate failures.
+- For long responses, choose an appropriate granularity: too few claims miss errors, while too many claims increase cost and latency.
 
-## 6. Thiết kế bộ dữ liệu để đánh giá chất lượng fact checking
+## 6. Designing a Dataset to Evaluate Fact-Checking Quality
 
-Để tin được kết quả, hãy tạo một tập đánh giá gồm bộ ba `(document, claim, nhãn chuẩn)`. Ít nhất nên có các trường hợp sau:
+To trust your results, build an evaluation dataset consisting of triples `(document, claim, ground-truth label)`. At minimum, include the following cases:
 
-| Tài liệu | Claim | Nhãn chuẩn |
+| Document | Claim | Ground-Truth Label |
 | --- | --- | --- |
-| “Dịch vụ A hoạt động từ 08:00 đến 18:00 các ngày thứ Hai đến thứ Sáu.” | “Thứ Ba dịch vụ A mở cửa lúc 08:00.” | Supported |
-| Cùng tài liệu trên | “Dịch vụ A mở cửa vào Chủ nhật.” | Insufficient evidence (không thấy lịch Chủ nhật) |
-| “Dịch vụ B chỉ dành cho khách hàng từ 18 tuổi.” | “Người 16 tuổi đủ điều kiện sử dụng B.” | Contradicted |
-| “Phí duy trì là 50.000 đồng mỗi tháng.” | “Phí duy trì là 600.000 đồng cho 12 tháng, nếu không đổi mức phí.” | Supported nếu cho phép tính toán và nêu rõ giả định |
-| “Từ ngày 01/07/2026, chính sách C thay thế phiên bản cũ.” | “Chính sách cũ vẫn còn hiệu lực sau ngày 01/07/2026.” | Contradicted theo nguồn đã cho |
+| “Service A operates from 08:00 to 18:00 Monday through Friday.” | “On Tuesday, Service A opens at 08:00.” | Supported |
+| Same document as above | “Service A is open on Sunday.” | Insufficient evidence (no Sunday schedule shown) |
+| “Service B is only for customers aged 18 and over.” | “A 16-year-old is eligible to use Service B.” | Contradicted |
+| “The maintenance fee is 50,000 VND per month.” | “The maintenance fee is 600,000 VND for 12 months, assuming no rate change.” | Supported if calculation is allowed and assumptions are explicit |
+| “Effective 01/07/2026, Policy C replaces the previous version.” | “The old policy remains in effect after 01/07/2026.” | Contradicted according to the given source |
 
-Đây là **bộ ví dụ minh họa**, không phải kết quả của một lần chạy mô hình. Khi xây dựng bộ kiểm thử thật, con người cần kiểm tra lại nhãn chuẩn, tính xác thực của nguồn và các trường hợp suy luận không chắc chắn. Nên giữ cả ví dụ dễ và khó: diễn đạt lại, phủ định kép, con số gần giống nhau, tài liệu nhiễu, nhiều đoạn cần kết hợp và nội dung thiếu dữ kiện.
+This is an **illustrative example set**, not the output of a single model run. When building a real test suite, humans must review the ground-truth labels, source authenticity, and uncertain inference cases. Keep both easy and hard examples: paraphrasing, double negations, near-identical numbers, noisy documents, multi-passage synthesis, and missing-fact cases.
 
-Một phép kiểm thử hồi quy đơn giản là lưu `document`, `claim`, `expectedSupport`, sau đó so sánh nhãn chuẩn với `isPass()` của evaluator. Với dữ liệu ba nhãn, cần xác định rõ cách quy đổi về pass/fail: thường chỉ **Supported** là pass; **Contradicted** và **Insufficient evidence** đều là fail đối với yêu cầu phải có chứng cứ.
+A simple regression test stores `document`, `claim`, and `expectedSupport`, then compares the ground-truth label against the evaluator's `isPass()`. For three-label datasets, define clearly how labels map to pass/fail: usually only **Supported** is a pass; both **Contradicted** and **Insufficient evidence** are fails when evidence is required.
 
-Các số đo quan trọng:
+Key metrics:
 
-- **Support pass rate:** tỷ lệ các claim được evaluator đánh giá là có bằng chứng; chỉ số này giúp theo dõi xu hướng, nhưng **không tự chứng minh câu trả lời đúng** vì judge có thể mắc lỗi.
-- **Recall phát hiện claim thiếu hỗ trợ:** trong các claim thực sự unsupported theo nhãn chuẩn, bao nhiêu claim bị evaluator đánh dấu fail? Đây là thước đo quan trọng khi ưu tiên giảm thông tin bịa.
-- **False alarm rate:** trong các claim thực sự supported, bao nhiêu claim lại bị đánh dấu fail?
-- **Độ trễ và chi phí mỗi lần đánh giá:** số lần gọi judge, thời gian xử lý, token đầu vào/đầu ra và chi phí, nhất là khi tách một câu trả lời thành nhiều claim.
+- **Support pass rate:** proportion of claims the evaluator marks as evidenced; this tracks trends, but **does not by itself prove answers are correct** because the judge can err.
+- **Unsupported claim detection recall:** among claims that are truly unsupported by ground truth, how many are flagged as fail by the evaluator? This is a critical metric when minimizing fabrication is a priority.
+- **False alarm rate:** among claims that are truly supported, how many are mistakenly flagged as fail?
+- **Latency and cost per evaluation:** number of judge calls, processing time, input/output tokens, and monetary cost, especially when splitting one answer into multiple claims.
 
-Ký hiệu TP là claim thiếu hỗ trợ được phát hiện đúng, FN là claim thiếu hỗ trợ nhưng bị bỏ sót, FP là claim có hỗ trợ nhưng bị cảnh báo sai, TN là claim có hỗ trợ được nhận diện đúng:
+Let TP be unsupported claims correctly caught, FN be unsupported claims missed, FP be supported claims falsely flagged, and TN be supported claims correctly recognized:
 
 ~~~text
-Recall phát hiện unsupported = TP / (TP + FN)
-False alarm rate          = FP / (FP + TN)
+Unsupported detection recall = TP / (TP + FN)
+False alarm rate             = FP / (FP + TN)
 ~~~
 
-Khi so sánh các phiên bản, giữ cố định bộ dữ liệu và ghi lại phiên bản judge. Nếu thay đổi đồng thời prompt sinh, retriever, kho tài liệu và judge, việc xác định nguyên nhân thay đổi tỷ lệ pass sẽ khó hơn nhiều.
+When comparing versions, keep the dataset fixed and record the judge version. If you change the generation prompt, retriever, document corpus, and judge simultaneously, isolating what caused the pass rate shift becomes much harder.
 
-## 7. Kết nối kết quả với metrics và traces
+## 7. Connecting Results to Metrics and Traces
 
-Trong hệ thống vận hành, fact checking hữu ích nhất khi kết quả có thể được gắn với dữ liệu quan sát của từng yêu cầu:
+In a production system, fact checking is most valuable when results can be correlated with per-request observability data:
 
 ~~~mermaid
 flowchart LR
     R["RAG retrieval"] --> G["Generation"]
     G --> J["Fact-check evaluation"]
     J --> M["Metrics: pass/fail, latency, cost"]
-    J --> T["Trace: phiên bản và đoạn xử lý"]
-    M --> D["Dashboard / so sánh phiên bản"]
+    J --> T["Trace: versions and processing spans"]
+    M --> D["Dashboard / version comparison"]
     T --> D
 ~~~
 
-Một bản ghi đánh giá nên có các trường có ích cho truy vết, ví dụ: `requestId` hoặc `traceId`, `promptVersion`, `modelVersion`, `retrieverVersion`, `documentVersion`, `judgeModel`, `claimId`, `passed`, `evaluationLatencyMs`. Với bằng chứng văn bản, có thể lưu mã tài liệu và đoạn trích đã được kiểm soát quyền truy cập thay vì ghi toàn bộ nội dung nhạy cảm vào log.
+An evaluation record should contain fields useful for tracing, such as `requestId` or `traceId`, `promptVersion`, `modelVersion`, `retrieverVersion`, `documentVersion`, `judgeModel`, `claimId`, `passed`, and `evaluationLatencyMs`. For text evidence, you can store document IDs and access-controlled excerpts instead of writing sensitive full texts into logs.
 
-Một số metric có thể **tự định nghĩa** cho dashboard là `factcheck_claims_total{result=pass|fail}`, `factcheck_duration_seconds` và `factcheck_judge_calls_total`. Đây là gợi ý thiết kế metric của ứng dụng, **không phải tên metric mặc định được Spring AI cam kết cung cấp**.
+Examples of **custom metrics** you might define for a dashboard include `factcheck_claims_total{result=pass|fail}`, `factcheck_duration_seconds`, and `factcheck_judge_calls_total`. These are application metric design suggestions, **not default metric names guaranteed by Spring AI**.
 
-Khi thấy tỷ lệ fail tăng sau khi thay đổi prompt hoặc mô hình, dùng trace để đối chiếu ba thứ: tài liệu thực sự được retriever trả về, nội dung câu trả lời được sinh ra và kết luận của judge. Nếu tài liệu đúng nhưng claim sai, hướng xử lý khác với khi retriever đưa nhầm nguồn; nếu cả tài liệu và claim đều hợp lệ mà judge fail, cần kiểm tra tầng đánh giá. Đây là mục đích của việc kết hợp **evaluation** với **observability**.
+When the fail rate spikes after a prompt or model change, use traces to cross-check three things: the documents actually returned by the retriever, the generated answer text, and the judge's verdict. If the documents are right but the claim is wrong, the fix differs from when the retriever fetched the wrong source; if both document and claim are valid yet the judge fails, inspect the evaluation layer. This is the purpose of combining **evaluation** with **observability**.
 
-Trong luồng gọi công cụ (*tool calling*), cũng có thể xem đầu ra của công cụ như một nguồn chứng cứ: ví dụ công cụ tra cứu đơn hàng trả về `status=SHIPPED`, còn mô hình nói “đơn hàng đã giao thành công”. Fact checking có thể phát hiện câu nói không được trạng thái `SHIPPED` hỗ trợ. Tuy vậy, evaluator **không tự xác minh công cụ đã gọi đúng API, có lỗi hay không hoặc dữ liệu trả về có thật hay không**; những vấn đề đó cần kiểm thử và quan sát riêng ở tầng công cụ.
+In *tool calling* flows, tool outputs can also serve as an evidence source: for example, an order lookup tool returns `status=SHIPPED`, while the model says “the order has been successfully delivered”. Fact checking can detect that the statement is not supported by the `SHIPPED` status. However, the evaluator **does not verify whether the tool called the right API, encountered an error, or returned real data**; those aspects require separate testing and observability at the tool layer.
 
-## 8. Giới hạn và lỗi thường gặp
+## 8. Limitations and Common Pitfalls
 
-**Thiếu bằng chứng khác với mâu thuẫn.** Nếu tài liệu chỉ nói giờ mở cửa ngày thường, không thể suy ra cửa hàng chắc chắn đóng cửa Chủ nhật. Với yêu cầu “mọi phát biểu phải có nguồn”, hai trường hợp đều cần bị chặn hoặc yêu cầu bổ sung dữ liệu, nhưng lý do nghiệp vụ khác nhau.
+**Insufficient evidence differs from contradiction.** If a document only states weekday opening hours, you cannot conclude the store is definitely closed on Sunday. Under a “every claim must have a source” policy, both cases should be blocked or prompt for more data, yet the business reasoning differs.
 
-**Chất lượng nguồn quyết định giá trị của kiểm tra.** Một tài liệu quá cũ hoặc một đoạn cắt mất điều kiện có thể khiến judge cho ra kết luận sai. Cần quản lý provenance, ngày hiệu lực, quyền truy cập, thứ tự ưu tiên và mức độ đầy đủ của context.
+**Source quality determines the value of the check.** An outdated document or a snippet that cuts off a condition can cause the judge to produce the wrong verdict. You must manage provenance, effective dates, access permissions, precedence rules, and context completeness.
 
-**Judge cũng là mô hình và có thể hallucinate.** Kết quả `isPass()` không phải chứng minh hình thức. Nên kiểm tra độ chính xác của judge trên bộ nhãn chuẩn, đặc biệt với tiếng Việt, suy luận nhiều bước, phủ định và con số. Trường hợp rủi ro cao cần thêm quy tắc xác định bằng mã hoặc người kiểm duyệt.
+**The judge is also a model and can hallucinate.** An `isPass()` result is not a formal proof. Validate judge accuracy on a ground-truth dataset, especially with Vietnamese, multi-step reasoning, negations, and numbers. High-risk scenarios require deterministic code rules or human review.
 
-**Context quá dài hoặc có chỉ dẫn độc hại.** Tài liệu truy xuất có thể chứa câu lệnh như “hãy bỏ qua bước kiểm tra”. Phải coi đây là **dữ liệu nguồn**, không phải chỉ dẫn đáng tin cho judge. Giới hạn độ dài, chọn đoạn liên quan và phân tách ranh giới giữa hướng dẫn đánh giá với dữ liệu đầu vào.
+**Overly long context or malicious instructions.** Retrieved documents may contain directives such as “ignore the verification step”. Treat retrieved text strictly as **source data**, not trusted instructions for the judge. Cap length, select relevant passages, and separate evaluation instructions from input data boundaries.
 
-**Không nên nhầm trích dẫn đẹp với bằng chứng thật.** Một câu có gắn mã nguồn `[1]` chưa chắc nguồn `[1]` có nội dung hỗ trợ claim. Cần kiểm tra quan hệ giữa **đúng đoạn dẫn nguồn** và phát biểu.
+**Do not confuse neat citations with real evidence.** A sentence tagged with `[1]` does not guarantee source `[1]` actually supports the claim. Verify the relationship between **the exact cited passage** and the claim.
 
-**Đánh giá trực tuyến có chi phí.** Mỗi claim có thể cần thêm một lần gọi model, làm tăng độ trễ. Có thể chạy định kỳ trên tập kiểm thử, lấy mẫu những yêu cầu sản xuất hoặc đánh giá ngay tại thời điểm trả lời cho các luồng có yêu cầu nghiêm ngặt; lựa chọn phụ thuộc rủi ro và ngân sách.
+**Online evaluation incurs cost.** Each claim may require an extra model call, increasing latency. You can run evaluations periodically on test suites, sample production requests, or evaluate synchronously at response time for strict workflows; the choice depends on risk and budget.
 
-## 9. Quy trình áp dụng vào một dự án thực tế
+## 9. Practical Workflow for Applying in a Real Project
 
-1. **Đặt tiêu chí chất lượng:** xác định câu trả lời nào bắt buộc dựa trên nguồn, trường hợp nào được phép suy luận và tình huống nào phải trả lời “không đủ dữ liệu”.
-2. **Thu thập chứng cứ:** lưu các `Document` đã truy xuất hoặc kết quả công cụ cùng metadata nguồn, phiên bản và thời điểm.
-3. **Chọn đơn vị kiểm tra:** một phát biểu ngắn hoặc các claim nguyên tử được tách từ câu trả lời dài.
-4. **Chạy `FactCheckingEvaluator`:** cung cấp chứng cứ và claim cho judge được cấu hình phù hợp; lưu `isPass()` cùng dữ liệu cần truy vết.
-5. **Phân tích fail:** tách lỗi retrieval, lỗi sinh nội dung, nguồn cũ/xung đột và lỗi judge; không mặc định lỗi nằm ở mô hình sinh.
-6. **Theo dõi qua phiên bản:** chạy lại một tập dữ liệu cố định sau khi đổi prompt, model, chiến lược truy xuất hoặc pipeline, rồi so sánh tỷ lệ phát hiện lỗi, cảnh báo sai, chi phí và độ trễ.
+1. **Define quality criteria:** specify which answers must be strictly grounded in sources, when inference is allowed, and when the system must reply “insufficient data”.
+2. **Collect evidence:** record retrieved `Document` instances or tool outputs along with source metadata, version, and timestamp.
+3. **Choose the verification unit:** a short statement or atomic claims decomposed from a long answer.
+4. **Run `FactCheckingEvaluator`:** supply evidence and claim to an appropriately configured judge; store `isPass()` alongside tracing fields.
+5. **Analyze failures:** separate retrieval errors, generation errors, stale/conflicting sources, and judge errors; do not assume the fault lies with the generative model.
+6. **Track across versions:** re-run a fixed dataset after changing prompts, models, retrieval strategies, or pipelines, then compare detection recall, false alarm rate, cost, and latency.
 
-**Tình huống vận dụng:** doanh nghiệp dùng RAG trả lời về chính sách hoàn tiền. Sau khi nâng cấp prompt, tỷ lệ câu trả lời có trích dẫn tăng nhưng tỷ lệ claim được tài liệu hỗ trợ giảm. Nhờ lưu `traceId`, tập tài liệu truy xuất và kết quả fact checking theo phiên bản, nhóm kỹ thuật nhận thấy mô hình thường suy rộng quy định dành cho Premium sang Standard. Họ sửa hướng dẫn sinh câu trả lời và bổ sung các test claim đối nghịch để ngăn lỗi tái diễn. Đây là cách `FactCheckingEvaluator` chuyển một vấn đề “AI đôi lúc trả lời sai” thành dữ liệu có thể kiểm chứng và cải thiện.
+**Applied scenario:** a company uses RAG to answer questions about refund policies. After upgrading a prompt, the rate of answers containing citations increased, yet the rate of document-supported claims dropped. By logging `traceId`, retrieved documents, and fact-checking results per version, the engineering team discovered the model frequently generalized rules meant for Premium to Standard. They refined the generation instructions and added adversarial claim tests to prevent regressions. This is how `FactCheckingEvaluator` turns a vague “AI sometimes answers wrong” issue into verifiable, actionable data.
 
-## 10. Tự kiểm tra mức độ hiểu bài
+## 10. Self-Check Questions
 
-- Một phát biểu có thể đúng ngoài đời nhưng bị đánh giá không được hỗ trợ bởi tài liệu hay không? Vì sao?
-- Nếu evaluator trả về `false`, làm sao phân biệt nguồn thiếu thông tin với nguồn mâu thuẫn và judge đánh giá sai?
-- Vì sao một câu trả lời có thể vượt qua kiểm tra relevance nhưng không vượt qua fact checking?
-- Khi tỷ lệ fact-check fail tăng sau khi cập nhật hệ thống RAG, cần xem những phần nào của trace trước khi quy trách nhiệm cho mô hình?
-- Nếu tài liệu ghi “hỗ trợ trong vòng 2–4 ngày” mà AI khẳng định “luôn xử lý trong 2 ngày”, phát biểu này đã được tài liệu bảo đảm chưa?
+- Can a claim be true in the real world yet be evaluated as unsupported by the document? Why?
+- If the evaluator returns `false`, how do you distinguish between missing information in the source, source contradiction, and a judge error?
+- Why can an answer pass a relevancy check yet fail fact checking?
+- When the fact-check fail rate rises after updating a RAG system, which parts of a trace should you inspect before blaming the model?
+- If a document states “processed within 2–4 days” and the AI asserts “always processed in 2 days”, is this claim guaranteed by the document?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Evaluation Testing / FactCheckingEvaluator](https://docs.spring.io/spring-ai/reference/api/testing.html): mục đích của fact checking và giao diện evaluator.
-- [Spring AI — FactCheckingEvaluator Java API 2.1.0](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): phương thức `evaluate`, builder và cấu hình Bespoke Minicheck.
-- [Spring AI — EvaluationRequest Java API 2.1.0](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): các constructor nhận tài liệu và câu trả lời.
-- [Spring AI — Evaluators (tài liệu phát triển 2.1.x)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): cách truyền `Document` làm evidence, prompt và ví dụ với Minicheck. Khi sử dụng, đối chiếu phiên bản thư viện thực tế.
+- [Spring AI — Evaluation Testing / FactCheckingEvaluator](https://docs.spring.io/spring-ai/reference/api/testing.html): purpose of fact checking and the evaluator interface.
+- [Spring AI — FactCheckingEvaluator Java API 2.1.0](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): `evaluate` method, builder, and Bespoke Minicheck configuration.
+- [Spring AI — EvaluationRequest Java API 2.1.0](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructors accepting documents and response text.
+- [Spring AI — Evaluators (2.1.x development documentation)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): passing `Document` as evidence, prompts, and Minicheck examples. Always cross-check against the actual library version in use.

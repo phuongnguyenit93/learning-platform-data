@@ -1,31 +1,31 @@
-# Đảm bảo thao tác thất bại không để trạng thái nửa chừng trong Spring LDAP
+# Ensuring Failed Operations Do Not Leave Half-Completed State in Spring LDAP
 
-## 1. Một cập nhật thất bại có thể để lại những gì?
+## 1. What Can a Failed Update Leave Behind?
 
-Giả sử dịch vụ nhân sự dùng **Spring LDAP** để thay email, bổ sung số điện thoại và xóa ghi chú cũ của một người dùng. Một quy trình khác cần xóa tài khoản LDAP, gỡ tham chiếu khỏi các nhóm và cập nhật cơ sở dữ liệu ứng dụng.
+Suppose an HR service uses **Spring LDAP** to change a user's email, add a phone number, and remove an old note. Another workflow needs to delete an LDAP account, remove references from groups, and update the application database.
 
-Nếu lỗi xuất hiện giữa các lời gọi độc lập, trạng thái có thể lệch: email đã đổi nhưng ghi chú vẫn còn; tài khoản đã bị xóa nhưng database vẫn đánh dấu đang hoạt động; hoặc một số thành viên nhóm đã được gỡ nhưng những nhóm khác chưa thay đổi.
+If an error occurs between independent calls, state can drift out of sync: the email changed while the note remained; the account was deleted while the database still marks it active; or some group memberships were removed while other groups stayed unchanged.
 
-**Điều cốt lõi là phải phân biệt đơn vị nguyên tử của LDAP với transaction của cả quy trình nghiệp vụ.**
+**The core principle is distinguishing LDAP's atomic unit from the overall business workflow transaction.**
 
-- Một **LDAP Modify request** chứa nhiều sửa đổi trên **cùng một entry** được server áp dụng theo thứ tự **như một thao tác nguyên tử**: nếu một sửa đổi không hợp lệ, không được để lại những sửa đổi khác của cùng request ở trạng thái đã commit.
-- Một **LDAP Delete request** tác động lên một entry đích, không mặc nhiên xóa nguyên tử cả cây LDAP hay các tham chiếu trong entry khác.
-- Nhiều yêu cầu `modifyAttributes`, `unbind`, `rename`, thao tác SQL hoặc gọi API bên ngoài **không tự thành một transaction chung** chỉ vì chúng được gọi trong một phương thức Java.
+- A single **LDAP Modify request** containing multiple modifications on the **same entry** is applied sequentially by the server **as one atomic operation**: if any modification is invalid, none of the other modifications in that same request are left committed.
+- A single **LDAP Delete request** acts on one target entry and does not automatically delete an entire LDAP tree or references in other entries atomically.
+- Multiple `modifyAttributes`, `unbind`, `rename`, SQL operations, or external API calls **do not automatically form a shared transaction** simply because they appear inside one Java method.
 
-Bài này thuộc chương **Modify và delete** trong module **Spring LDAP**. Kiến thức liên quan bao gồm DN, schema, filter, `LdapTemplate`, `DirContextAdapter`, `LdapClient`/ODM, `ContextSource`, xác thực, kết nối TLS, pooling, xử lý lỗi và kiểm thử thư mục an toàn.
+This lesson belongs to the **Modify and delete** chapter in the **Spring LDAP** module. Related concepts include DNs, schemas, filters, `LdapTemplate`, `DirContextAdapter`, `LdapClient`/ODM, `ContextSource`, authentication, TLS connections, pooling, error handling, and safe directory testing.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Nhận biết thao tác LDAP nào nguyên tử ở phạm vi một entry.
-2. Gộp các thay đổi liên quan vào một `ModificationItem[]` để tránh cập nhật dở dang.
-3. Phân biệt lỗi bị server từ chối rõ ràng với kết quả **chưa biết** sau khi mất response.
-4. Thiết kế xóa user an toàn khi có quan hệ nhóm, dữ liệu SQL và các dịch vụ phụ thuộc.
-5. Áp dụng idempotency, checkpoint, bù trừ và đối soát cho quy trình nhiều bước.
-6. Kiểm thử thất bại có chủ đích, mất kết nối, ACL/schema và tính nhất quán của dữ liệu.
+1. Identify which LDAP operations are atomic within a single-entry scope.
+2. Combine related changes into a single `ModificationItem[]` to avoid partial updates.
+3. Distinguish explicit server-rejected errors from **unknown** outcomes after a lost response.
+4. Design safe user deletion involving group memberships, SQL data, and dependent services.
+5. Apply idempotency, checkpoints, compensation, and reconciliation for multi-step workflows.
+6. Test intentional failures, connection drops, ACL/schema constraints, and data consistency.
 
-## 2. So sánh một Modify request với ba Modify request
+## 2. Comparing One Modify Request vs. Three Modify Requests
 
-Giả sử entry thử nghiệm ban đầu:
+Suppose the initial test entry is:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -42,64 +42,64 @@ description: active
 description: onboarding
 ~~~
 
-Mục tiêu: đổi email thành `alice.new@example.org`, thêm `+84 28 3333 4444` và bỏ **đúng một giá trị** `onboarding`, giữ `active`.
+Goal: change email to `alice.new@example.org`, add `+84 28 3333 4444`, and remove **only the single value** `onboarding`, keeping `active`.
 
-### 2.1. Ba request: có khả năng cập nhật một phần
+### 2.1. Three Requests: Risk of Partial Update
 
 ~~~text
-Request 1: REPLACE mail                   -> thành công
-Request 2: ADD telephoneNumber            -> thành công
-Request 3: REMOVE description=onboarding  -> thất bại
+Request 1: REPLACE mail                   -> succeeds
+Request 2: ADD telephoneNumber            -> succeeds
+Request 3: REMOVE description=onboarding  -> fails
 
-Hậu quả: mail và phone có thể đã đổi, description vẫn còn onboarding.
+Consequence: mail and phone have changed, while description still contains onboarding.
 ~~~
 
-Nếu Request 3 bị server từ chối, LDAP **không tự rollback** hai request đã thành công trước đó.
+If Request 3 is rejected by the server, LDAP **does not automatically roll back** the two earlier successful requests.
 
-### 2.2. Một request: nguyên tử trên entry
+### 2.2. One Request: Atomic per Entry
 
 ~~~text
-LDAP Modify request duy nhất
+Single LDAP Modify request
   |
   +-- REPLACE mail
   +-- ADD telephoneNumber
   +-- REMOVE description=onboarding
   |
   v
-LDAP server kiểm tra toàn bộ danh sách và quyền/schema
+LDAP server validates the full list, permissions, and schema
   |
-  +-- thành công: áp dụng cả ba
+  +-- succeeds: applies all three
   |
-  +-- từ chối: không áp dụng một phần danh sách
+  +-- rejected: does not partially apply the list
 ~~~
 
-Nguyên tắc này thuộc ngữ nghĩa của LDAP Modify. Nó không bảo đảm rằng server, extension hoặc ứng dụng khác không có side effect bên ngoài entry; các hiệu ứng mở rộng cần được hiểu theo hạ tầng triển khai.
+This rule comes from LDAP Modify semantics. It does not guarantee that servers, extensions, or external applications have no side effects outside the entry; extended effects must be understood per deployment infrastructure.
 
-### 2.3. Bảng ranh giới quan trọng
+### 2.3. Key Boundary Table
 
-| Công việc | Số request thông thường | Tính nguyên tử có thể dựa vào |
+| Task | Typical Request Count | Atomicity You Can Rely On |
 | --- | --- | --- |
-| Sửa ba thuộc tính trong một entry bằng một Modify | 1 | Có cho danh sách Modify của entry đó |
-| Sửa email rồi sửa điện thoại bằng hai Modify | 2 | Chỉ mỗi request riêng |
-| Sửa user rồi sửa group | 2 | Không có transaction chung mặc định |
-| Xóa một entry không có con | 1 Delete | Một thao tác Delete với entry đích |
-| Xóa toàn subtree bằng nhiều Delete | Nhiều request | Có thể xóa dở dang |
-| Sửa LDAP rồi commit SQL | Hai hệ thống | Không có atomicity chung mặc định |
-| LDAP Modify bị timeout sau khi gửi | Có thể một request | Client **chưa biết** server đã áp dụng chưa |
+| Modify three attributes on one entry using one Modify | 1 | Yes, for that entry's Modify list |
+| Modify email then phone using two Modifies | 2 | Only within each individual request |
+| Modify user then modify group | 2 | No default shared transaction |
+| Delete one childless entry | 1 Delete | Single Delete operation on target entry |
+| Delete entire subtree using multiple Deletes | Multiple requests | Can be left partially deleted |
+| Modify LDAP then commit SQL | Two systems | No default cross-system atomicity |
+| LDAP Modify times out after sending | Possibly one request | Client **does not know** whether server applied it |
 
-Một số LDAP server có transaction extension hoặc overlay riêng. Chỉ dùng chúng khi đã kiểm tra sản phẩm, phiên bản và hợp đồng thực tế; không coi đó là tính năng mặc định của `LdapTemplate`.
+Some LDAP servers provide proprietary transaction extensions or overlays. Use them only after verifying the product, version, and real contract; never treat them as default `LdapTemplate` behavior.
 
-## 3. Sử dụng ModificationItem[] để gộp thay đổi
+## 3. Using ModificationItem[] to Combine Changes
 
-`ModificationItem` là kiểu **JNDI** biểu diễn một phép sửa thuộc tính, thường kết hợp `BasicAttribute` và một trong ba mã:
+`ModificationItem` is a **JNDI** type representing one attribute modification, typically combining `BasicAttribute` with one of three codes:
 
-| Mã thao tác | Ý nghĩa |
+| Operation Code | Meaning |
 | --- | --- |
-| `DirContext.ADD_ATTRIBUTE` | Thêm thuộc tính hoặc một số giá trị |
-| `DirContext.REPLACE_ATTRIBUTE` | Đặt lại tập giá trị của thuộc tính |
-| `DirContext.REMOVE_ATTRIBUTE` | Xóa một giá trị cụ thể hoặc toàn thuộc tính |
+| `DirContext.ADD_ATTRIBUTE` | Adds an attribute or specific values |
+| `DirContext.REPLACE_ATTRIBUTE` | Resets the attribute's value set |
+| `DirContext.REMOVE_ATTRIBUTE` | Removes a specific value or the entire attribute |
 
-Đây là ví dụ sửa ba thuộc tính bằng **một lần gọi**:
+Here is an example updating three attributes in **a single call**:
 
 ~~~java
 import javax.naming.Name;
@@ -110,7 +110,7 @@ import javax.naming.directory.ModificationItem;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// Giả định ldapTemplate là bean đã được cấu hình.
+// Assumes ldapTemplate is an already configured bean.
 Name dn = LdapNameBuilder.newInstance("ou=people")
         .add("uid", "alice")
         .build();
@@ -133,9 +133,9 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(dn, changes);
 ~~~
 
-Với `ContextSource.base = dc=example,dc=org`, DN tương đối `uid=alice,ou=people` trỏ đến DN đầy đủ `uid=alice,ou=people,dc=example,dc=org`.
+With `ContextSource.base = dc=example,dc=org`, the relative DN `uid=alice,ou=people` points to the full DN `uid=alice,ou=people,dc=example,dc=org`.
 
-Nếu tất cả thay đổi hợp lệ, trạng thái dự kiến:
+If all changes are valid, the expected state is:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -145,27 +145,27 @@ telephoneNumber: +84 28 3333 4444
 description: active
 ~~~
 
-### 3.1. Thứ tự của danh sách có ý nghĩa
+### 3.1. List Order Matters
 
-LDAP Modify xử lý các thay đổi theo thứ tự xuất hiện. Nếu cùng sửa một thuộc tính, chuỗi `REMOVE` rồi `ADD` có thể khác `ADD` rồi `REMOVE`, đặc biệt khi thuộc tính đơn trị hoặc giá trị trùng.
+LDAP Modify processes modifications in the order they appear. When modifying the same attribute, `REMOVE` followed by `ADD` can behave differently from `ADD` followed by `REMOVE`, especially for single-valued attributes or duplicate values.
 
-**“Thực hiện theo thứ tự” không có nghĩa server commit mỗi phần tử riêng lẻ.** Danh sách của một request vẫn được áp dụng như một thao tác nguyên tử. Không tự sắp xếp lại mảng khi có phụ thuộc thứ tự.
+**"Processed in order" does not mean the server commits each element independently.** The list in one request is still applied as a single atomic operation. Never reorder the array automatically when order dependencies exist.
 
-### 3.2. Atomicity không ngăn một yêu cầu sai nhưng hợp lệ
+### 3.2. Atomicity Does Not Prevent a Valid-Yet-Wrong Request
 
-Nếu `telephoneNumber` có ba giá trị nhưng code dùng `REPLACE_ATTRIBUTE` với chỉ một giá trị, những số còn lại có thể mất. Đây là lỗi diễn đạt **ý định nghiệp vụ**, không phải vi phạm atomicity.
+If `telephoneNumber` has three values but code sends `REPLACE_ATTRIBUTE` with only one value, the other numbers are lost. This is a bug in expressing **business intent**, not an atomicity violation.
 
-Muốn bổ sung một giá trị vào thuộc tính đa trị thì cân nhắc `ADD_ATTRIBUTE`; muốn xóa đúng một giá trị, dùng `REMOVE_ATTRIBUTE` kèm giá trị. Không thay toàn bộ tập giá trị chỉ vì form gửi một phần dữ liệu.
+To append a value to a multi-valued attribute, use `ADD_ATTRIBUTE`; to remove one exact value, use `REMOVE_ATTRIBUTE` with that value. Never replace the entire value set just because a form submitted partial data.
 
-### 3.3. Một phần tử không hợp lệ làm request thất bại
+### 3.3. One Invalid Item Fails the Entire Request
 
-Nếu entry không có `description: onboarding`, yêu cầu `REMOVE_ATTRIBUTE` có thể gặp `noSuchAttribute` (code 16). Khi đó cả request phải thất bại mà không áp dụng thay email hoặc thêm phone trong cùng request đó.
+If the entry does not have `description: onboarding`, the `REMOVE_ATTRIBUTE` item can fail with `noSuchAttribute` (code 16). Then the entire request fails without applying the email change or phone addition from that request.
 
-Nếu ACL chỉ cho phép thay mail nhưng không cho sửa phone, server cũng có thể từ chối cả Modify. **Đừng tách request chỉ để làm “phần được phép” cập nhật trước**, trừ khi nghiệp vụ chấp nhận trạng thái từng phần và quy trình theo dõi rõ ràng.
+If ACLs allow changing `mail` but forbid editing `telephoneNumber`, the server will also reject the entire Modify. **Do not split requests just to let "the permitted part" apply first**, unless business rules accept partial state and have an explicit tracking workflow.
 
-## 4. Vì sao ba lời gọi modifyAttributes không tạo một transaction?
+## 4. Why Three modifyAttributes Calls Do Not Form One Transaction
 
-Ví dụ ba mảng `ModificationItem[]` độc lập:
+Consider three independent `ModificationItem[]` arrays:
 
 ~~~java
 ldapTemplate.modifyAttributes(dn, mailChanges);
@@ -173,9 +173,9 @@ ldapTemplate.modifyAttributes(dn, phoneChanges);
 ldapTemplate.modifyAttributes(dn, noteChanges);
 ~~~
 
-Từng lời gọi được thực thi riêng. Nếu lời thứ nhất và thứ hai đã trả thành công, lỗi của lời thứ ba không khiến Spring LDAP tự phát lệnh ngược để hủy hai bước trước.
+Each call executes independently. If the first and second calls return successfully, a failure in the third call does not cause Spring LDAP to automatically issue inverse commands to undo the first two steps.
 
-Nếu ba thay đổi có chung điều kiện thành công/thất bại và cùng entry, tốt hơn là gộp:
+If all three changes share the same success/failure condition and target the same entry, it is better to combine them:
 
 ~~~java
 ModificationItem[] allChanges = {
@@ -187,13 +187,13 @@ ModificationItem[] allChanges = {
 ldapTemplate.modifyAttributes(dn, allChanges);
 ~~~
 
-Đoạn minh họa giả định mỗi mảng ban đầu chứa đúng một phần tử. Với một danh sách động, hãy giữ thứ tự và kiểm tra các thao tác có mâu thuẫn không.
+This snippet assumes each source array holds one item. For dynamic lists, preserve ordering and verify items do not conflict.
 
-**Giới hạn:** gộp một request chỉ có thể áp dụng nếu tất cả thay đổi thuộc **cùng entry**. Không thể gộp sửa user và sửa group thành một mảng rồi kỳ vọng LDAP tự biết hai DN.
+**Limitation:** combining into one request only works when all changes belong to **the same entry**. You cannot combine a user update and a group update into one array and expect LDAP to handle two DNs.
 
-## 5. DirContextAdapter cũng không tạo transaction đa entry
+## 5. DirContextAdapter Does Not Create Multi-Entry Transactions Either
 
-Spring LDAP cho phép đọc entry dưới dạng `DirContextOperations`, thay đổi trạng thái adapter rồi gửi một lần:
+Spring LDAP lets you read an entry as `DirContextOperations`, modify the adapter state, and send changes once:
 
 ~~~java
 import javax.naming.Name;
@@ -213,20 +213,20 @@ context.removeAttributeValue("description", "onboarding");
 ldapTemplate.modifyAttributes(context);
 ~~~
 
-Các setter/add/remove thay đổi **đối tượng ở phía client**; `modifyAttributes(context)` mới gửi LDAP Modify. Adapter có thể cung cấp `getModificationItems()` để quan sát delta.
+The setter/add/remove methods mutate the **client-side object**; `modifyAttributes(context)` is what sends the LDAP Modify. The adapter exposes `getModificationItems()` to inspect the delta.
 
-Cần lưu ý:
+Keep in mind:
 
-- Không giả định một setter luôn sinh đúng một opcode cụ thể trên mọi phiên bản; hãy kiểm thử với dữ liệu gốc và phiên bản Spring LDAP.
-- Tránh sửa trực tiếp `context.getAttributes()` rồi mặc định cơ chế dirty tracking nhận biết mọi thay đổi; ưu tiên API của `DirContextOperations`.
-- `lookupContext(dn)` rồi `modifyAttributes(context)` là **hai bước tách biệt theo thời gian**. Adapter không tự giải quyết thay đổi đồng thời xảy ra giữa hai bước.
-- Sửa user qua một adapter rồi sửa group qua adapter khác vẫn tạo **hai request** và không có atomicity chung.
+- Do not assume a setter always produces one specific opcode across every version; test against real data and your Spring LDAP version.
+- Avoid mutating `context.getAttributes()` directly and assuming dirty tracking detects every edit; prefer `DirContextOperations` methods.
+- `lookupContext(dn)` followed by `modifyAttributes(context)` are **two steps separated in time**. The adapter does not resolve concurrent updates happening in between.
+- Editing a user via one adapter and a group via another still issues **two requests** with no shared atomicity.
 
-**Đổi entry mới và sửa entry cũ là hai việc khác nhau:** `LdapTemplate.bind(context)` trong Spring LDAP tạo entry (LDAP Add); `modifyAttributes` sửa entry hiện có; `rename` thay DN/RDN.
+**Creating a new entry and updating an existing entry are different operations:** `LdapTemplate.bind(context)` creates an entry (LDAP Add); `modifyAttributes` modifies an existing entry; `rename` changes the DN/RDN.
 
-## 6. Delete một entry không đồng nghĩa xóa cả nhánh
+## 6. Deleting One Entry Does Not Delete an Entire Branch
 
-Để xóa một entry có DN đã biết:
+To delete an entry with a known DN:
 
 ~~~java
 import javax.naming.Name;
@@ -239,9 +239,9 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
 ldapTemplate.unbind(dn);
 ~~~
 
-Một LDAP Delete thông thường tác động lên **entry tại DN đích**, không mặc nhiên xóa nguyên tử cả subtree hoặc mọi tham chiếu trong entry khác.
+A standard LDAP Delete acts on **the entry at the target DN**, without automatically deleting an entire subtree or references inside other entries atomically.
 
-### 6.1. Delete một entry còn con thường bị từ chối
+### 6.1. Deleting an Entry with Children Is Usually Rejected
 
 ~~~text
 ou=engineering,ou=people,dc=example,dc=org
@@ -250,213 +250,212 @@ ou=engineering,ou=people,dc=example,dc=org
   +-- uid=carol
 ~~~
 
-Xóa `ou=engineering` bằng một LDAP Delete thông thường khi còn con có thể trả LDAP result code **66 — notAllowedOnNonLeaf**. `unbind(dn)` không phải lệnh “xóa đệ quy tất cả entry bên dưới”.
+Deleting `ou=engineering` with a standard LDAP Delete while children exist returns LDAP result code **66 — notAllowedOnNonLeaf**. `unbind(dn)` is not a "recursively delete everything below" command.
 
-Nếu ứng dụng tự xóa từng con rồi mới xóa OU:
-
-~~~text
-Delete uid=bob     -> thành công
-Delete uid=carol   -> thất bại
-Delete OU          -> không thể hoàn tất
-
-Cây đã mất Bob, nhưng Carol và OU vẫn còn.
-~~~
-
-Một số LDAP server có subtree-delete extension/control riêng, nhưng cần kiểm tra khả năng hỗ trợ và semantics cụ thể; không suy đoán tính nguyên tử của một extension từ API Delete thông thường.
-
-### 6.2. Group membership có thể ở entry khác
-
-Một người dùng có thể được tham chiếu từ entry nhóm:
+If the application deletes each child manually before deleting the OU:
 
 ~~~text
-uid=alice,ou=people,...          (entry người dùng)
-cn=developers,ou=groups,...      (thuộc tính member chứa DN Alice)
+Delete uid=bob     -> succeeds
+Delete uid=carol   -> fails
+Delete OU          -> cannot complete
+
+The tree lost Bob, while Carol and the OU remain.
 ~~~
 
-Nếu ứng dụng xóa user và đồng thời sửa membership của group, đó là **hai entry khác nhau** và thường là hai request LDAP.
+Some LDAP servers offer proprietary subtree-delete extensions/controls, but you must verify support and exact semantics; never assume atomicity for an extension based on the standard Delete API.
 
-Có server cài overlay/plugin **referential integrity** để tự điều chỉnh tham chiếu khi entry bị xóa hoặc đổi tên. Tuy nhiên, **không mặc định mọi server hoặc schema làm điều đó**. Trước khi triển khai, hãy kiểm tra đặc tính hạ tầng, quyền sửa nhóm và yêu cầu nghiệp vụ.
+### 6.2. Group Membership May Live in Another Entry
 
-### 6.3. Xóa là thao tác có thể khó hoàn tác hoàn toàn
+A user may be referenced from a group entry:
 
-Ngay cả khi ứng dụng lưu một bản sao thuộc tính rồi Add lại entry sau khi xóa, bạn **không chắc tái tạo đầy đủ** operational attributes, `entryUUID`, timestamp, thông tin xác thực, membership, quyền hoặc state do server quản lý. Vì vậy, “Delete rồi nếu lỗi thì Add lại” **không phải rollback hoàn hảo**.
+~~~text
+uid=alice,ou=people,...          (user entry)
+cn=developers,ou=groups,...      (member attribute contains Alice's DN)
+~~~
 
-Muốn an toàn cần xem xét **deprovisioning có giai đoạn**, giữ bản ghi kiểm toán, xác minh điều kiện và chỉ xóa vật lý ở bước phù hợp.
+If the application deletes the user and also updates group membership, those are **two distinct entries** and normally two LDAP requests.
 
-## 7. Phân biệt kết quả bị từ chối và kết quả không xác định
+Some servers run a **referential integrity** overlay/plugin that updates references automatically when an entry is deleted or renamed. However, **never assume every server or schema does this**. Before deploying, check infrastructure behavior, group edit permissions, and business requirements.
 
-Một thao tác ghi có ba trạng thái quan sát quan trọng:
+### 6.3. Deletion Is Hard to Undo Completely
 
-| Quan sát từ client | Ý nghĩa | Hướng xử lý |
+Even if an application saves a copy of attributes and re-Adds the entry after deletion, you **cannot guarantee full restoration** of operational attributes, `entryUUID`, timestamps, credentials, memberships, permissions, or server-managed state. Therefore, "Delete and re-Add on error" is **not a clean rollback**.
+
+For safety, consider **phased deprovisioning**, preserving audit records, verifying preconditions, and performing physical deletion only at the right stage.
+
+## 7. Distinguishing Rejected Results from Indeterminate Outcomes
+
+A write operation has three critical observable states:
+
+| Client Observation | Meaning | How to Handle |
 | --- | --- | --- |
-| Server xác nhận **success** | Request được xử lý thành công theo hợp đồng | Đọc lại nếu nghiệp vụ cần |
-| Server trả **error rõ ràng** | Request bị từ chối theo mã LDAP | Xử lý nguyên nhân, không giả định success |
-| **Không nhận được response** | Mất kết nối, timeout hoặc lỗi mạng sau khi gửi | Outcome **unknown**; không kết luận thành công hay thất bại |
+| Server confirms **success** | Request processed successfully per contract | Read back if business rules require it |
+| Server returns **explicit error** | Request rejected with LDAP code | Handle root cause; never assume success |
+| **No response received** | Connection drop, timeout, or network error after sending | Outcome is **unknown**; do not conclude success or failure |
 
-### 7.1. Mất response sau Modify
+### 7.1. Lost Response After Modify
 
 ~~~text
 Client                         LDAP server
   |                                 |
   +------ LDAP Modify ------------->|
-  |                                 +-- Có thể đã áp dụng
+  |                                 +-- May have already applied
   X <------ Response ---------------|
-       Kết nối đứt trước khi nhận
+       Connection drops before receipt
 ~~~
 
-Lúc này client không thể biết chắc request đã được commit chưa. Một hành động `ADD_ATTRIBUTE` retry có thể gặp `attributeOrValueExists` (code 20) vì lần đầu đã thêm giá trị. Một `REMOVE_ATTRIBUTE` retry có thể gặp `noSuchAttribute` (code 16) vì lần đầu đã xóa.
+At this point the client cannot know whether the request committed. Retrying an `ADD_ATTRIBUTE` can encounter `attributeOrValueExists` (code 20) because the first attempt already added the value. Retrying a `REMOVE_ATTRIBUTE` can encounter `noSuchAttribute` (code 16) because the first attempt already removed it.
 
-**Không retry mù quáng.** Trước hết nên đọc lại trạng thái entry bằng tài khoản có quyền, tại endpoint phù hợp, so sánh với ý định và xác định liệu có tác nhân khác sửa trong thời gian đó không.
+**Never retry blindly.** First read back the entry state using an authorized account at the proper endpoint, compare against the intent, and check whether another actor modified it in the meantime.
 
-### 7.2. Mất response sau Delete
+### 7.2. Lost Response After Delete
 
-Nếu Delete đã được server xử lý nhưng response mất, lần gọi lại có thể nhận `noSuchObject` (code 32). Nó có thể là dấu hiệu request trước đã thành công, nhưng **cũng có thể do DN sai, ACL che dữ liệu hoặc một tác nhân khác xóa entry**.
+If Delete was processed by the server but the response was lost, a retry may receive `noSuchObject` (code 32). That could indicate the previous request succeeded, yet **it could also mean a wrong DN, ACL-hidden entry, or deletion by another actor**.
 
-Chỉ coi Delete là “đã hoàn tất” khi chính sách nghiệp vụ cho phép trạng thái đích là entry vắng và việc đối soát đã đủ tin cậy; không biến mọi code 32 thành bằng chứng thực hiện thành công.
+Treat Delete as "completed" only when business policy accepts the target state as entry absence and reconciliation is reliable; never turn every code 32 into proof of successful execution.
 
-### 7.3. Readback cũng có giới hạn
+### 7.3. Readback Also Has Limits
 
-- Đọc từ replica có thể chịu độ trễ so với server ghi.
-- ACL của tài khoản đọc có thể không cho thấy thuộc tính cần xác minh.
-- Dữ liệu được trả về đúng có thể do một client khác sửa.
-- Sau mất kết nối, chính thao tác readback cũng có thể thất bại.
+- Reading from a replica may lag behind the primary write server.
+- The read account's ACLs may hide the attribute needing verification.
+- Observed data matching the target could have been written by another client.
+- After a connection drop, the readback operation itself can also fail.
 
-Vì vậy workflow cần trạng thái **UNKNOWN/PENDING_RECONCILIATION** thay vì ép mọi lỗi thành “SUCCESS” hoặc “FAILED”.
+Therefore, workflows need an **UNKNOWN/PENDING_RECONCILIATION** state rather than forcing every error into "SUCCESS" or "FAILED".
 
-## 8. Atomicity khác isolation: ngăn lost update
+## 8. Atomicity Is Not Isolation: Preventing Lost Updates
 
-Một Modify request là nguyên tử nhưng vẫn có thể **ghi đè cập nhật mới của người khác**.
+A Modify request is atomic, yet it can still **overwrite someone else's newer update**.
 
 ~~~text
-T1 Client A đọc: telephoneNumber = [P1]
-T2 Client B thêm P2
-T3 Client A REPLACE bằng [P1, P3]
+T1 Client A reads: telephoneNumber = [P1]
+T2 Client B adds P2
+T3 Client A REPLACES with [P1, P3]
 
-Kết quả có thể là [P1, P3]; giá trị P2 bị mất.
+Result can be [P1, P3]; value P2 is lost.
 ~~~
 
-Đây là **lost update**, không phải server commit một Modify request dở dang.
+This is a **lost update**, not the server partially committing a Modify request.
 
-### 8.1. Giảm nguy cơ lost update
+### 8.1. Reducing Lost Update Risk
 
-- Muốn thêm một giá trị đa trị, ưu tiên **ADD giá trị cụ thể** hơn là đọc tập rồi REPLACE.
-- Muốn bỏ một giá trị, ưu tiên **REMOVE giá trị cụ thể** nếu server/schema cho phép.
-- Không thay cả tập giá trị chỉ vì client gửi một trường cập nhật.
-- Khi nghiệp vụ yêu cầu “chỉ sửa nếu entry còn ở phiên bản đã đọc”, cân nhắc **LDAP Assertion Control (RFC 4528)** hoặc cơ chế điều kiện tương ứng **nếu LDAP server và client hỗ trợ**.
-- Không mặc định `modifyTimestamp` là ETag hoàn hảo: phải xét quyền đọc, độ phân giải, replication và matching rules.
+- To add a multi-valued item, prefer **ADD of the specific value** rather than reading the set and running REPLACE.
+- To drop one value, prefer **REMOVE of the specific value** if server/schema allow.
+- Never replace the entire value set just because a client submitted one updated field.
+- When business logic requires "modify only if entry is still at the version read", consider **LDAP Assertion Control (RFC 4528)** or an equivalent conditional mechanism **if supported by both LDAP server and client**.
+- Never assume `modifyTimestamp` is a perfect ETag: consider read permissions, timestamp resolution, replication, and matching rules.
 
-Assertion Control là điều kiện được kiểm tra tại server cùng thao tác, **không tự có** khi ứng dụng dùng `DirContextAdapter` hoặc `LdapQueryBuilder`. Cách truyền control phụ thuộc vào client API và server, phải kiểm thử tích hợp theo đúng phiên bản sử dụng.
+Assertion Control is a server-evaluated precondition attached to the operation; it is **not automatically active** when using `DirContextAdapter` or `LdapQueryBuilder`. How controls are attached depends on the client API and server, and must be integration-tested against your exact versions.
 
-### 8.2. Ba tính chất thường bị đánh đồng
+### 8.2. Three Properties Often Conflated
 
-| Khái niệm | Một LDAP Modify trên một entry | Quy trình nhiều bước |
+| Concept | One LDAP Modify on One Entry | Multi-Step Workflow |
 | --- | --- | --- |
-| **Atomicity** | Có cho danh sách Modify trong request | Không có mặc định |
-| **Isolation/khả năng chống lost update** | Không tự bảo vệ chuỗi đọc-rồi-ghi ở ứng dụng | Cần điều kiện đồng thời, version hoặc policy |
-| **Durability** | Theo hợp đồng và cấu hình server sau success | Cần xét từng hệ thống, replication và lưu trữ |
+| **Atomicity** | Yes, for the Modify list in the request | None by default |
+| **Isolation / lost-update protection** | Does not automatically protect read-then-write in the app | Requires concurrency conditions, versions, or policy |
+| **Durability** | Per server contract and configuration after success | Must evaluate each system, replication, and storage |
 
-Đừng dùng từ **transaction** nếu chưa xác định chính xác tài nguyên và ranh giới mà nó bao phủ.
+Never use the word **transaction** without precisely defining the resources and boundaries it covers.
 
+## 9. Designing Multi-Step Updates/Deletes as a Stateful Workflow
 
-## 9. Thiết kế cập nhật/xóa nhiều bước như một workflow có trạng thái
+When business logic must update multiple entries or multiple systems, instead of pretending a single transaction exists, model **steps that can be observed, retried, and reconciled**.
 
-Khi nghiệp vụ phải sửa nhiều entry hoặc nhiều hệ thống, thay vì giả vờ có một transaction, hãy mô tả **các bước có thể quan sát, thử lại và đối soát**.
-
-Ví dụ quy trình deprovisioning một nhân viên:
+Example employee deprovisioning workflow:
 
 ~~~text
-Yêu cầu được ủy quyền
+Authorized request
          |
          v
 VALIDATE_REQUEST
          |
          v
-DISABLE_ACCESS          (theo cơ chế được directory hỗ trợ)
+DISABLE_ACCESS          (using directory-supported mechanism)
          |
          v
-REMOVE_GROUP_LINKS      (có thể nhiều group, từng checkpoint)
+REMOVE_GROUP_LINKS      (possibly multiple groups, per-step checkpoint)
          |
          v
-DELETE_USER             (LDAP Delete theo chính sách)
+DELETE_USER             (LDAP Delete per policy)
          |
          v
-SYNC_APPLICATION_DB     (cập nhật trạng thái bên ngoài)
+SYNC_APPLICATION_DB     (update external state)
          |
          v
 COMPLETE
 ~~~
 
-**Đây là thứ tự minh họa**, không phải thứ tự đúng cho mọi hệ thống. Trong hạ tầng cụ thể, tham chiếu nhóm, policy vô hiệu hóa, audit và đặc tính plugin referential integrity có thể yêu cầu thứ tự khác. Cần cùng đội IAM/LDAP xác định trước khi triển khai.
+**This order is illustrative**, not the right order for every system. In a specific infrastructure, group references, disable policies, auditing, and referential-integrity plugins may dictate a different sequence. Align with the IAM/LDAP team before implementing.
 
-### 9.1. Vì sao nên có bước “vô hiệu hóa trước khi xóa”?
+### 9.1. Why Include a "Disable Before Delete" Step?
 
-Nếu phải xóa user khỏi nhiều nhóm, quá trình có thể kéo dài. Với một cơ chế **disable account thật sự được server xác nhận và có hiệu lực đối với authentication**, hệ thống có thể giảm rủi ro người dùng tiếp tục đăng nhập trong khi deprovisioning đang diễn ra.
+If a user must be removed from many groups, the process can take time. With a **genuine account-disable mechanism recognized by the server and enforced during authentication**, the system reduces the window where the user can keep logging in while deprovisioning runs.
 
-**Không được coi việc ghi `description=disabled` là biện pháp khóa đăng nhập**, trừ khi hạ tầng xác định rõ nó được dùng trong chính sách xác thực. Các directory có cơ chế khóa/vô hiệu hóa tài khoản khác nhau; cần dùng tính năng được vendor/schema và chính sách bảo mật hỗ trợ.
+**Never treat writing `description=disabled` as an authentication lock**, unless your infrastructure explicitly enforces it in authentication policies. Directories implement account locking/disabling differently; use features supported by your vendor/schema and security policy.
 
-Nếu bước disable thất bại, có thể dừng quy trình và báo vận hành thay vì tiếp tục những thao tác nhạy cảm.
+If the disable step fails, you can halt the workflow and alert operations before proceeding to sensitive steps.
 
-### 9.2. Lưu checkpoint bền vững
+### 9.2. Persisting Durable Checkpoints
 
-Mỗi công việc cần có một bản ghi trạng thái riêng, ví dụ:
+Each job needs its own persistent state record, for example:
 
-| Trường workflow | Ý nghĩa |
+| Workflow Field | Meaning |
 | --- | --- |
-| `operationId` | Định danh ổn định cho yêu cầu deprovision |
-| `targetDn` | DN đã được xác minh, lưu/log theo chính sách dữ liệu |
-| `requestedBy` | Danh tính gọi nghiệp vụ được ủy quyền |
+| `operationId` | Stable identifier for the deprovision request |
+| `targetDn` | Verified DN, stored/logged per data policy |
+| `requestedBy` | Authorized caller identity |
 | `phase` | VALIDATED, DISABLED, GROUPS_UPDATED, DELETED, COMPLETE |
 | `perStepStatus` | PENDING, SUCCEEDED, FAILED, UNKNOWN |
-| `attempts` | Số lần thử có giới hạn |
+| `attempts` | Bounded attempt counter |
 | `lastErrorCategory` | VALIDATION, ACL, SCHEMA, CONFLICT, NETWORK, UNKNOWN |
-| `updatedAt` | Thời điểm phục vụ vận hành/đối soát |
+| `updatedAt` | Timestamp for operations and reconciliation |
 
-Nên lưu tiến độ vào kho bền vững trước khi bước tiếp theo bắt đầu và ghi kết quả khi có bằng chứng. Trường hợp response mất thì lưu **UNKNOWN**, không tự gán **FAILED**.
+Persist progress to durable storage before starting the next step, and record outcomes based on actual evidence. When a response is lost, record **UNKNOWN**, not **FAILED**.
 
-**Đừng chỉ lưu biến trạng thái trong RAM**: nếu process chết giữa bước thứ ba, bản ghi bền vững giúp một worker khác tiếp tục đối soát thay vì xóa nhầm hoặc lặp lại vô hạn.
+**Never store workflow state only in RAM**: if the process crashes midway through step three, durable records let another worker resume reconciliation instead of deleting the wrong target or looping endlessly.
 
-### 9.3. Trạng thái trung gian phải có ý nghĩa bảo mật
+### 9.3. Intermediate States Must Be Security-Meaningful
 
-Trạng thái **DISABLED** có thể là một điểm dừng an toàn hơn trạng thái “một nửa group đã được gỡ nhưng tài khoản vẫn đăng nhập được”, nếu cơ chế vô hiệu hóa thực sự có hiệu lực. Trạng thái **GROUPS_PARTIAL** cần được hiển thị rõ để người vận hành biết dữ liệu nhóm có thể chưa đồng bộ.
+A **DISABLED** state is a safer stopping point than "half the groups removed while the account can still log in", provided the disable mechanism actually blocks login. A **GROUPS_PARTIAL** state should be surfaced clearly so operators know group data may be out of sync.
 
-Không được đánh dấu **COMPLETE** chỉ vì lệnh `unbind` trả thành công trong khi các bước SQL, group hoặc hệ thống phụ thuộc vẫn còn treo.
+Never mark **COMPLETE** simply because `unbind` returned successfully while SQL updates, group cleanups, or dependent systems are still pending.
 
-## 10. Saga và bù trừ: hữu ích nhưng không phải rollback hoàn hảo
+## 10. Sagas and Compensation: Useful, Not a Perfect Rollback
 
-Một **saga** là chuỗi thao tác độc lập, mỗi bước có kết quả và có thể có **compensating action** để phục hồi một phần trạng thái nghiệp vụ khi bước sau thất bại.
+A **saga** is a sequence of independent operations where each step produces an outcome and may define a **compensating action** to partially restore business state if a later step fails.
 
-Ví dụ một workflow:
+Example workflow:
 
-| Bước | Hành động | Khi lỗi sau bước này |
+| Step | Action | When a Failure Occurs After This Step |
 | --- | --- | --- |
-| 1 | Xác minh yêu cầu và target DN | Dừng, chưa thay dữ liệu |
-| 2 | Vô hiệu hóa tài khoản theo policy server | Giữ trạng thái disable nếu ưu tiên an toàn; cảnh báo |
-| 3 | Gỡ membership từng group | Đối soát nhóm đã xử lý, retry phần còn thiếu |
-| 4 | Xóa user theo chính sách | Nếu Delete thất bại, giữ checkpoint và kiểm tra trạng thái |
-| 5 | Đồng bộ SQL/tác vụ khác | Retry riêng; không tự phục hồi user chỉ để làm SQL “thành công” |
+| 1 | Verify request and target DN | Stop; no data modified yet |
+| 2 | Disable account per server policy | Keep disabled if safety takes priority; alert |
+| 3 | Remove membership from each group | Reconcile processed groups; retry remaining ones |
+| 4 | Delete user per policy | If Delete fails, keep checkpoint and inspect state |
+| 5 | Sync SQL / external tasks | Retry independently; never recreate user just to make SQL "succeed" |
 
-### 10.1. Bù trừ không đồng nghĩa phép đảo đối xứng
+### 10.1. Compensation Is Not Symmetric Inversion
 
-Có những thao tác tương đối dễ đảo khi được kiểm soát: ví dụ một giá trị `description` được thêm rồi cần loại bỏ. Nhưng “đảo” vẫn có thể thất bại vì concurrency, ACL hoặc dữ liệu thay đổi.
+Some operations are relatively straightforward to reverse under control: for example, adding a `description` value and later removing it. Even then, "undoing" can still fail due to concurrency, ACLs, or changed data.
 
-**Delete rồi Add lại** thường không khôi phục hoàn toàn:
+**Delete followed by re-Add** usually does not restore state completely:
 
-- Entry UUID và timestamps do server quản lý có thể khác.
-- Password hashes/policy/authentication state có thể không được sao lưu hoặc không thể tái tạo.
-- Group references, ACL, external IDs và workflow phụ thuộc có thể đã đổi.
-- Dữ liệu audit hoặc hiệu ứng plugin không nhất thiết được hoàn tác.
+- Server-managed Entry UUIDs and timestamps will differ.
+- Password hashes, password policies, and authentication state may not have been backed up or cannot be reconstructed.
+- Group references, ACLs, external IDs, and downstream workflows may already have changed.
+- Audit records or plugin side effects are not necessarily undone.
 
-Do đó, **compensation là một thao tác nghiệp vụ được thiết kế**, không phải sự bảo đảm ACID rollback. Đôi khi cách an toàn là **giữ account disabled** và mở sự cố vận hành, thay vì tạo lại một tài khoản có thể được cấp quyền nhầm.
+Therefore, **compensation is a deliberately designed business action**, not an ACID rollback guarantee. Sometimes the safest option is **keeping the account disabled** and opening an operations incident instead of recreating an account that might inherit wrong permissions.
 
-### 10.2. Không sao lưu mù quáng toàn bộ entry nhạy cảm
+### 10.2. Do Not Blindly Snapshot Entire Sensitive Entries
 
-Nếu cần bản chụp phục vụ rollback/đối soát, chỉ lưu **thuộc tính thật sự cần thiết** trong kho có mã hóa, giới hạn truy cập và retention rõ ràng. Không lưu plaintext password, token, toàn bộ chứng chỉ hoặc hash nhạy cảm vào log/workflow chỉ vì muốn “hoàn nguyên mọi thứ”.
+If you need a snapshot for rollback/reconciliation, store only **the strictly necessary attributes** in encrypted storage with tight access controls and retention policies. Never persist plaintext passwords, tokens, full certificates, or sensitive hashes in logs/workflows just to "undo everything".
 
-Khi yêu cầu khôi phục dữ liệu directory ở quy mô lớn, nên dùng quy trình backup/restore của quản trị viên thay vì một script tự dựng lại hàng nghìn entry.
+When large-scale directory restoration is required, rely on administrator backup/restore procedures rather than a script attempting to rebuild thousands of entries.
 
-## 11. Một thiết kế điều phối không che lỗi: mã Java minh họa
+## 11. An Error-Transparent Orchestration Design: Illustrative Java Code
 
-Không có transaction chung được giả định trong service. Thay vào đó, một giao diện bền vững lưu tiến độ theo từng bước:
+No shared transaction is assumed in the service. Instead, a durable interface persists progress step by step:
 
 ~~~java
 public enum DeprovisionPhase {
@@ -470,33 +469,33 @@ public enum DeprovisionPhase {
 }
 ~~~
 
-Một tập hợp hợp đồng nghiệp vụ:
+A set of business contracts:
 
 ~~~java
 import javax.naming.Name;
 
 public interface DeprovisionJournal {
-    // Lưu tiến độ bền vững, gắn với operationId;
-    // cập nhật có điều kiện để tránh hai worker xử lý cùng operation.
+    // Persist progress durably, keyed by operationId;
+    // update conditionally to prevent two workers handling the same operation.
     void checkpoint(String operationId, DeprovisionPhase phase);
 
     void markUnknown(String operationId, String step);
 }
 
 public interface DirectoryAccessPolicy {
-    // Phải thực sự chặn xác thực theo cơ chế của LDAP server.
+    // Must genuinely block authentication using the LDAP server's mechanism.
     void disableUser(Name dn);
 
-    // Gỡ tham chiếu thành viên theo model nhóm thực tế,
-    // với checkpoint/đối soát cho từng group.
+    // Remove member references per the actual group model,
+    // with checkpointing/reconciliation per group.
     void removeGroupReferences(Name dn);
 
-    // Xác minh trạng thái đọc lại khi response không chắc chắn.
+    // Verify read-back state when response was uncertain.
     boolean entryDefinitelyAbsent(Name dn);
 }
 ~~~
 
-Service **minh họa thứ tự và giới hạn**, không phải một thư viện transaction hoàn chỉnh:
+A service **illustrating ordering and boundaries**, not a complete transaction library:
 
 ~~~java
 import javax.naming.Name;
@@ -517,8 +516,8 @@ public class DeprovisionCoordinator {
     }
 
     public void execute(String operationId, Name dn) {
-        // Giả định đã xác thực/ủy quyền và khóa xử lý operationId,
-        // đã kiểm tra DN thuộc OU được phép.
+        // Assumes authentication/authorization, operationId lock,
+        // and verification that DN belongs to an allowed OU.
         try {
             journal.checkpoint(
                     operationId, DeprovisionPhase.VALIDATED);
@@ -535,8 +534,8 @@ public class DeprovisionCoordinator {
             journal.checkpoint(
                     operationId, DeprovisionPhase.LDAP_ENTRY_DELETED);
 
-            // Bước đồng bộ ứng dụng khác phải được thực hiện riêng
-            // và checkpoint khi có bằng chứng thành công.
+            // External application sync step must run separately
+            // and checkpoint upon verified success.
         } catch (RuntimeException failure) {
             journal.markUnknown(operationId, "current-step");
             throw failure;
@@ -545,31 +544,31 @@ public class DeprovisionCoordinator {
 }
 ~~~
 
-**Các giới hạn cần nhìn nhận thẳng:**
+**Limitations to acknowledge explicitly:**
 
-1. Phần `DeprovisionJournal` là interface cần implementation **bền vững**, không phải object in-memory.
-2. Đoạn code đánh dấu unknown cho mọi exception để **không tuyên bố sai rằng bước thất bại chưa làm gì**. Một triển khai production nên **phân loại lỗi rõ**: error server xác nhận và timeout sau khi gửi không giống nhau.
-3. Ngay cả khi `checkpoint` được gọi sau lệnh LDAP, nếu process chết **giữa success và checkpoint**, trạng thái journal vẫn cũ. Worker chạy lại phải **đối soát** trước khi gửi thao tác lần nữa.
-4. `removeGroupReferences` có thể gồm nhiều LDAP request. Nó phải tự lưu checkpoint từng group và xử lý retry/idempotency.
-5. Service chưa có phần `APPLICATION_SYNCED` và `COMPLETE`. **Không** coi nó là một workflow đã hoàn thiện; những phần còn lại cần thiết kế theo hệ thống thực tế.
-6. Không coi rollback tự động sẽ xảy ra chỉ vì tầng service được gắn `@Transactional`. Annotation của một transaction manager SQL không tự bao trùm LDAP server.
+1. `DeprovisionJournal` is an interface requiring a **durable** implementation, not an in-memory object.
+2. This snippet marks unknown on any exception so it **never falsely claims the failed step did nothing**. Production code should **classify errors explicitly**: an explicit server rejection differs from a post-send timeout.
+3. Even when `checkpoint` is called right after an LDAP command, if the process crashes **between success and checkpoint**, the journal stays stale. A recovery worker must **reconcile** before re-issuing the operation.
+4. `removeGroupReferences` can span multiple LDAP requests. It must checkpoint per group and handle retries/idempotency internally.
+5. The service does not yet include `APPLICATION_SYNCED` and `COMPLETE`. Do **not** treat it as a finished workflow; implement the remaining steps per your actual system.
+6. Never expect automatic rollback simply because a service layer carries `@Transactional`. A SQL transaction manager annotation does not wrap an LDAP server.
 
-Ví dụ giúp đặt đúng **ranh giới trách nhiệm**, không nên copy vào production mà thiếu transaction journal, locking, authorization, lifecycle, mã lỗi và kiểm thử.
+This example establishes clean **boundaries of responsibility**; do not copy it into production without a durable journal, locking, authorization, lifecycle handling, error mapping, and tests.
 
-### 11.1. Mỗi thao tác nên có tiền điều kiện và hậu điều kiện
+### 11.1. Every Operation Should Have Preconditions and Postconditions
 
-Ví dụ với bước Delete:
+For example, for the Delete step:
 
-- **Tiền điều kiện:** yêu cầu hợp lệ; entry DN được xác minh là đúng người; quyền Delete phù hợp; quy trình đã đạt các checkpoint bắt buộc.
-- **Hậu điều kiện:** entry không còn trong nguồn ghi theo chính sách xác minh; công việc được đánh dấu DELETED.
-- **Lỗi từ chối:** giữ checkpoint trước và ghi nguyên nhân.
-- **Timeout không rõ kết quả:** đánh dấu UNKNOWN, đọc lại/truy nguyên request trước khi retry.
+- **Preconditions:** valid request; entry DN verified to match the right person; Delete permission present; workflow reached mandatory checkpoints.
+- **Postconditions:** entry is absent from the write source per verification policy; job is marked DELETED.
+- **Explicit rejection error:** preserve the prior checkpoint and record the reason.
+- **Indeterminate timeout:** mark UNKNOWN, read back / trace request before retrying.
 
-Một bước “có thể retry” phải được thiết kế để kiểm tra trạng thái đích, không chỉ gọi đi gọi lại cùng API.
+A "retryable" step must be designed to verify target state rather than blindly calling the same API repeatedly.
 
-## 12. Đối chiếu một Modify nguyên tử bằng LDIF
+## 12. Verifying an Atomic Modify with LDIF
 
-Một tệp `update-alice.ldif` thể hiện nhiều thay đổi **trong cùng một Modify request**:
+An `update-alice.ldif` file expresses multiple changes **in a single Modify request**:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -584,9 +583,9 @@ delete: description
 description: onboarding
 ~~~
 
-Dấu `-` phân tách từng phép sửa. Chúng thuộc cùng record `changetype: modify` cho một DN.
+The `-` line separates individual modifications. They belong to the same `changetype: modify` record for one DN.
 
-Chạy **trên LDAP test server** bằng tài khoản editor được cấp quyền:
+Run **against a test LDAP server** using an authorized editor account:
 
 ~~~bash
 ldapmodify -x \
@@ -595,13 +594,13 @@ ldapmodify -x \
   -f update-alice.ldif
 ~~~
 
-`-W` yêu cầu nhập mật khẩu tương tác. Không đưa credentials vào command-line history hoặc log. Cấu hình LDAPS phải xác minh chứng chỉ và hostname.
+`-W` prompts for the password interactively. Never place credentials in shell command history or logs. LDAPS configuration must verify certificates and hostnames.
 
-### 12.1. Thử lỗi có chủ đích để kiểm tra atomicity
+### 12.1. Injecting an Intentional Failure to Verify Atomicity
 
-Chuẩn bị entry riêng cho test có `mail: before@example.org` và **không có** `description: missing-note`.
+Prepare a dedicated test entry with `mail: before@example.org` and **without** `description: missing-note`.
 
-LDIF thử nghiệm:
+Test LDIF:
 
 ~~~ldif
 dn: uid=atomic-test,ou=people,dc=example,dc=org
@@ -613,11 +612,11 @@ delete: description
 description: missing-note
 ~~~
 
-Kết quả kỳ vọng với LDAP Modify theo chuẩn: bước delete giá trị không tồn tại khiến request bị từ chối; **mail phải còn** `before@example.org`. Nếu thấy mail mới, cần xem lại cách gửi request, có phải hai record/two requests khác nhau, có tác nhân khác sửa hoặc server/extension có hành vi khác mong đợi.
+Expected outcome under standard LDAP Modify: deleting a nonexistent value causes the request to be rejected; **`mail` must remain** `before@example.org`. If the new mail appears, check how the request was sent—whether it was split into two records/requests, modified by another actor, or affected by non-standard server/extension behavior.
 
-**Không** chạy một bài test có chủ đích gây lỗi trên entry sản xuất.
+**Never** run an intentional failure test against a production entry.
 
-### 12.2. Đọc lại bằng ldapsearch
+### 12.2. Reading Back with ldapsearch
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -627,15 +626,15 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn mail description telephoneNumber
 ~~~
 
-Khi dùng `ContextSource.base = dc=example,dc=org`, Java truyền DN tương đối `uid=atomic-test,ou=people`, còn tham số `-b` của ldapsearch thường dùng DN đầy đủ.
+When using `ContextSource.base = dc=example,dc=org`, Java passes the relative DN `uid=atomic-test,ou=people`, whereas `ldapsearch`'s `-b` parameter usually takes the full DN.
 
-## 13. Kiểm thử tích hợp: chứng minh “không có trạng thái nửa chừng”
+## 13. Integration Testing: Proving "No Half-Completed State"
 
-Unit test có thể xác minh một method Java gọi `modifyAttributes` đúng **một lần** với mảng ba phần tử. Nhưng chỉ integration test với LDAP server thật hoặc container/directory test mới chứng minh schema, ACL và ngữ nghĩa thực thi.
+A unit test can verify that a Java method calls `modifyAttributes` **once** with a three-element array. Only integration tests against a real LDAP server or test container/directory prove schema, ACLs, and execution semantics.
 
-### 13.1. Ví dụ JUnit 5: request lỗi phải giữ nguyên mail
+### 13.1. JUnit 5 Example: A Failed Request Must Preserve Mail
 
-Giả sử test fixture cung cấp `LdapTemplate` trỏ đến server thử nghiệm, entry `atomic-test` đã tồn tại, có `objectClass=inetOrgPerson` và `mail: before@example.org`. Entry đó **không chứa** `description: missing-note`.
+Suppose the test fixture provides an `LdapTemplate` pointing to a test server, the `atomic-test` entry exists with `objectClass=inetOrgPerson` and `mail: before@example.org`, and the entry does **not** contain `description: missing-note`.
 
 ~~~java
 import javax.naming.Name;
@@ -653,7 +652,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AtomicModifyIntegrationTest {
     private final LdapTemplate template;
 
-    // Fixture/Spring Test cần cung cấp template.
+    // Fixture/Spring Test must supply template.
     AtomicModifyIntegrationTest(LdapTemplate template) {
         this.template = template;
     }
@@ -689,46 +688,46 @@ class AtomicModifyIntegrationTest {
 }
 ~~~
 
-**Lưu ý kiểm thử:** `assertThrows(RuntimeException.class)` trong khung trên chỉ minh họa rằng request bị từ chối qua hệ ngoại lệ runtime của Spring LDAP. Trong code dự án, nên assert **loại ngoại lệ/mã LDAP phù hợp** chứ không bắt mọi exception. Nếu failure xuất phát từ kết nối mất response, test chưa chứng minh atomicity; phải có test riêng xử lý trạng thái UNKNOWN.
+**Testing note:** `assertThrows(RuntimeException.class)` above only illustrates that the request is rejected through Spring LDAP's runtime exception hierarchy. In real project code, assert the **specific exception class / LDAP error code** rather than catching any exception. If failure came from a dropped response, the test does not prove atomicity; write dedicated tests for UNKNOWN state handling.
 
-Ví dụ cần test fixture thật, setup/teardown, cấu hình ACL/schema và bảo đảm mail ban đầu đã được khởi tạo. Không nên dùng constructor JUnit dạng trên mà không cấu hình injection tương ứng.
+Real tests require a proper fixture, setup/teardown, ACL/schema configuration, and guaranteed initialization of the starting mail value. Do not use a JUnit constructor like the one above without configuring the corresponding parameter injection.
 
-### 13.2. Test đọc lại toàn bộ các thuộc tính liên quan
+### 13.2. Testing Readback of All Relevant Attributes
 
-Khi request **thành công**, xác minh:
+When the request **succeeds**, verify:
 
-- `mail` chứa giá trị mới.
-- `telephoneNumber` có cả số cũ và số mới.
-- `description` vẫn còn `active` và không còn `onboarding`.
-- `uid`, `cn`, `sn` không bị thay đổi.
-- Test không dựa vào thứ tự giá trị của thuộc tính đa trị.
+- `mail` contains the new value.
+- `telephoneNumber` contains both old and new numbers.
+- `description` still contains `active` and no longer contains `onboarding`.
+- `uid`, `cn`, and `sn` remained unchanged.
+- Tests do not depend on value order in multi-valued attributes.
 
-Với JNDI, `Attribute.get()` chỉ đọc một giá trị; nếu cần toàn bộ tập, dùng `Attribute.getAll()` và đóng `NamingEnumeration` đúng cách. Đừng coi kết quả mapper thiếu một thuộc tính là bằng chứng nó đã bị xóa nếu ACL có thể ẩn thuộc tính đó.
+In JNDI, `Attribute.get()` reads only one value; to read the full set, use `Attribute.getAll()` and close the `NamingEnumeration` properly. Never treat a mapper result missing an attribute as proof it was deleted if ACLs could hide that attribute.
 
-### 13.3. Ma trận failure injection
+### 13.3. Failure Injection Matrix
 
-| Ca | Cách tạo điều kiện test | Kết quả mong đợi |
+| Case | How to Set Up the Test Condition | Expected Outcome |
 | --- | --- | --- |
-| Modify ba thuộc tính thành công | Dữ liệu hợp schema/ACL | Cả ba thay đổi, không chạm trường khác |
-| Phần tử Modify thứ hai sai | Xóa một giá trị không tồn tại | Không có thay đổi một phần của request |
-| Vi phạm MUST | Cố xóa `sn` của `person` | Request từ chối; entry còn hợp schema |
-| Thiếu quyền sửa một thuộc tính | Editor có ACL hạn chế | Cả request Modify bị từ chối |
-| Hai Modify độc lập, request sau thất bại | Gửi hai lần riêng | Request trước có thể đã commit |
-| Delete entry không con | DN test hợp lệ, ACL Delete cho phép | Entry đích bị xóa |
-| Delete OU còn child | Parent chứa entry con | Thường từ chối với code 66 |
-| Delete nhiều child, lỗi ở giữa | Test danh sách nhiều DN | Workflow cần checkpoint và đối soát |
-| Mất response sau Modify | Fault injection network | Outcome UNKNOWN, không retry mù |
-| Mất response sau Delete | Fault injection network | Đọc lại và xác minh ownership |
-| Update đồng thời | Hai client đọc rồi sửa | Xử lý mất cập nhật theo policy |
-| LDAP + SQL, SQL lỗi sau LDAP success | Giả lập SQL failure | Journal còn bước SQL pending, không gọi toàn bộ “rolled back” |
-| Reader cố sửa/xóa | Dùng account read-only | Server từ chối, không tự nâng quyền |
-| TLS sai | Cert/hostname không hợp lệ | Kết nối thất bại an toàn |
+| Modify three attributes succeeds | Schema/ACL-compliant data | All three change; other fields untouched |
+| Second Modify item invalid | Remove a nonexistent value | No partial change from the request |
+| MUST violation | Attempt to remove `sn` of `person` | Request rejected; entry remains schema-valid |
+| Missing permission on one attribute | Editor with restricted ACL | Entire Modify request rejected |
+| Two independent Modifies, second fails | Send two separate calls | First request may already have committed |
+| Delete childless entry | Valid test DN, Delete ACL allowed | Target entry deleted |
+| Delete OU with children | Parent holds child entries | Usually rejected with code 66 |
+| Delete multiple children, mid-way failure | Test list of multiple DNs | Workflow requires checkpointing and reconciliation |
+| Lost response after Modify | Network fault injection | UNKNOWN outcome, no blind retry |
+| Lost response after Delete | Network fault injection | Re-read and verify ownership |
+| Concurrent updates | Two clients read then edit | Handle lost updates per policy |
+| LDAP + SQL, SQL fails after LDAP success | Simulate SQL failure | Journal retains SQL pending; never claim everything "rolled back" |
+| Reader attempts modify/delete | Use read-only account | Server rejects; never auto-escalate privileges |
+| Broken TLS | Invalid cert/hostname | Connection fails safely |
 
-Hãy dùng DN duy nhất theo test, không thao tác tài khoản thật. Khi test xóa, chỉ xóa entry **do test tạo và sở hữu**. Cần phân biệt lỗi server được nhận rõ ràng với lỗi không chắc request đã gửi đến server chưa.
+Use unique per-test DNs and never touch real accounts. When testing deletions, delete only entries **created and owned by the test**. Distinguish explicit server errors from failures where it is uncertain whether the request reached the server.
 
-## 14. Cấu hình ContextSource, TLS và quyền tối thiểu
+## 14. Configuring ContextSource, TLS, and Least Privilege
 
-Một ví dụ Spring Java Config dùng thông tin từ môi trường:
+A Spring Java Config example loading settings from the environment:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -770,77 +769,77 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-`app.ldap.*` là property minh họa do ứng dụng tự định nghĩa. Nếu dùng Spring Boot auto-configuration, có các thuộc tính `spring.ldap.*` tương ứng; tránh tạo bean trùng nhau mà không kiểm soát cái nào được inject.
+`app.ldap.*` are illustrative custom application properties. If using Spring Boot auto-configuration, matching `spring.ldap.*` properties exist; avoid creating duplicate beans without controlling which one gets injected.
 
-### 14.1. Quyền hạn ghi xóa
+### 14.1. Write and Delete Permissions
 
-Tài khoản reader chỉ cần tra cứu; tài khoản editor/provisioner chỉ nên được sửa hoặc xóa entry trong OU được phê duyệt. Dùng admin account cho mọi thao tác khiến tác động của lỗi lập trình lớn hơn nhiều.
+Reader accounts only need lookup/search access; editor/provisioner accounts should only modify or delete entries within approved OUs. Using an admin account for everything magnifies the blast radius of programming mistakes.
 
-`ContextSource.getReadWriteContext()` không tự cấp quyền. **ACL do LDAP server thực thi**. Đặc biệt, Delete user và sửa các group ở OU khác nhau có thể yêu cầu các quyền khác nhau; giải pháp không nên chỉ là “cấp quyền admin” mà phải thiết kế workflow và ACL theo từng bước.
+`ContextSource.getReadWriteContext()` does not grant permissions by itself. **ACLs are enforced by the LDAP server.** In particular, deleting users and editing groups in separate OUs may require different permissions; the answer should not simply be "grant admin rights", but designing per-step workflows and scoped ACLs.
 
-### 14.2. TLS, pooling và trạng thái kết nối
+### 14.2. TLS, Pooling, and Connection State
 
-- Dùng **LDAPS** với xác minh chuỗi chứng chỉ/hostname hoặc **StartTLS** được kích hoạt thật trước khi simple bind.
-- URL `ldap://` không tự bật StartTLS; không truyền credentials trên kết nối chưa bảo vệ.
-- Mật khẩu bind lấy từ secret manager/biến môi trường, không hard-code hoặc log.
-- Pooling có thể cải thiện hiệu năng, **không** tạo atomicity hoặc thay ACL.
-- Với nhiều bind identity/StartTLS, phải kiểm tra tương thích pool, cách trả context và không tái sử dụng sai danh tính.
-- Khi lấy `DirContext` trực tiếp phải đóng nó đúng cách; `LdapTemplate` thường quản lý lifecycle cho các thao tác của template.
+- Use **LDAPS** with certificate-chain/hostname verification or **StartTLS** genuinely activated before simple bind.
+- An `ldap://` URL does not enable StartTLS automatically; never send credentials over unencrypted connections.
+- Load bind passwords from a secret manager or environment variables; never hardcode or log them.
+- Pooling can improve performance, but **never** creates atomicity or replaces ACLs.
+- With multiple bind identities or StartTLS, verify pool compatibility, context return behavior, and ensure identities are never mixed across reuses.
+- When acquiring a `DirContext` directly, close it properly; `LdapTemplate` normally manages context lifecycles for template operations.
 
-Một operation thành công nhưng response mất vì pool/socket lỗi cần được xử lý như **UNKNOWN**, không được coi là chắc chắn thất bại.
+An operation that succeeded on the server whose response was lost due to a pool/socket failure must be treated as **UNKNOWN**, never assumed definitively failed.
 
-## 15. Những phản mẫu cần tránh
+## 15. Anti-Patterns to Avoid
 
-| Phản mẫu | Hậu quả | Hướng sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Ba lời gọi Modify riêng cho một cập nhật cần nguyên tử | Có thể commit dở dang | Gộp một `ModificationItem[]` |
-| REPLACE cả thuộc tính đa trị từ dữ liệu form một phần | Làm mất giá trị không nhìn thấy | ADD/REMOVE giá trị cụ thể hoặc kiểm soát phiên bản |
-| Catch mọi exception và trả success | Che lỗi ACL/schema/network | Phân loại kết quả và trạng thái UNKNOWN |
-| Retry ADD/REMOVE/DELETE ngay sau timeout | Có thể gây duplicate hoặc lỗi giả | Readback và đối soát trước retry |
-| Dùng `@Transactional` SQL để mong LDAP rollback | Không có distributed transaction tự động | Journal/saga/compensation rõ ràng |
-| Xóa LDAP trước, bỏ qua nhóm và hệ thống phụ thuộc | Tham chiếu mồ côi hoặc lệch trạng thái | Quy trình deprovision có checkpoint |
-| Xóa subtree bằng vòng lặp không theo dõi | Xóa một phần khi lỗi giữa chừng | Kiểm kê và lưu tiến độ từng entry |
-| “Rollback” Delete bằng Add lại mọi thuộc tính | Không khôi phục chắc UUID/password/metadata | Backup/restore theo chính sách, staged delete |
-| Log toàn bộ entry hoặc error diagnostic | Lộ dữ liệu cá nhân, DN và secrets | Redaction, log tối thiểu, audit kiểm soát |
-| Khẳng định readback từ replica chứng minh commit mới nhất | Có thể bị replication lag | Chọn endpoint và mức nhất quán phù hợp |
+| Three separate Modify calls for one logical atomic update | Can commit partially | Combine into one `ModificationItem[]` |
+| REPLACE an entire multi-valued attribute from partial form input | Loses unseen values | ADD/REMOVE specific values or enforce version control |
+| Catch every exception and return success | Hides ACL/schema/network errors | Classify outcomes and use UNKNOWN state |
+| Immediately retry ADD/REMOVE/DELETE after timeout | Causes duplicates or misleading errors | Readback and reconcile before retrying |
+| Rely on SQL `@Transactional` expecting LDAP rollback | No automatic distributed transaction | Explicit journal/saga/compensation |
+| Delete LDAP entry first while ignoring groups and dependent systems | Orphaned references or state drift | Checkpointed deprovision workflow |
+| Delete a subtree in an untracked loop | Partial deletion on mid-way error | Inventory and persist progress per entry |
+| "Roll back" Delete by re-Adding all attributes | Fails to restore UUID/password/metadata reliably | Policy-driven backup/restore, staged delete |
+| Log full entries or raw diagnostic dumps | Leaks personal data, DNs, and secrets | Redaction, minimal logging, controlled audit |
+| Claim readback from a replica proves latest commit | Subject to replication lag | Choose appropriate endpoint and consistency model |
 
-## 16. Bài thực hành có hướng dẫn
+## 16. Guided Practice Exercise
 
-**Bối cảnh:** ứng dụng Spring LDAP cần đổi hồ sơ của `uid=training-01` và sau đó có một yêu cầu deprovision liên quan đến group, nhưng phải tránh báo “thành công” khi còn trạng thái chưa xử lý.
+**Scenario:** A Spring LDAP application needs to update the profile of `uid=training-01` and later execute a deprovisioning request involving groups, while never reporting "success" when steps remain unresolved.
 
-1. **Chuẩn bị directory test** có entry `training-01` với `mail`, hai giá trị `description` và một giá trị `telephoneNumber`; dùng LDAPS đã xác minh chứng chỉ.
-2. **Thực hành Modify đơn:** tạo ba `ModificationItem` REPLACE/ADD/REMOVE và gửi qua **một** `ldapTemplate.modifyAttributes(dn, changes)`.
-3. **Đọc lại:** so sánh toàn bộ tập giá trị, không dựa vào thứ tự. Kiểm tra các thuộc tính không liên quan vẫn giữ nguyên.
-4. **Tạo lỗi có chủ đích:** yêu cầu REMOVE giá trị `description` không tồn tại; quan sát server từ chối và xác minh mail cũng không đổi.
-5. **So sánh ba request:** gửi ba thay đổi thành ba Modify khác nhau, làm request cuối thất bại. Phân tích vì sao hai request đầu có thể đã commit.
-6. **Thử schema/ACL:** cố xóa `sn` bắt buộc và dùng reader identity để Modify; giải thích các nhóm lỗi.
-7. **Thử Delete:** xóa một entry riêng do test tạo; thử xóa OU còn entry con trong môi trường test và ghi lại lỗi.
-8. **Thiết kế workflow:** viết các phase VALIDATED, DISABLED, GROUPS_UPDATED, DELETED, SYNCED, COMPLETE và UNKNOWN; giải thích điều kiện vào/ra mỗi phase.
-9. **Mô phỏng timeout:** xem trạng thái khi server có thể đã nhận request nhưng client mất response. Viết kế hoạch readback và retry có giới hạn.
-10. **Đánh giá concurrent update:** hai client cùng sửa phone, so sánh REPLACE toàn tập với ADD giá trị cụ thể.
-11. **Kiểm tra ranh giới hệ thống:** giả lập SQL lỗi sau khi LDAP Delete thành công; xác minh journal giữ bước SQL chưa hoàn thành, không tuyên bố rollback LDAP.
-12. **Dọn dữ liệu test** theo quyền được cấp, chỉ xóa entry mà bài test tạo; bảo vệ secrets và không ghi toàn bộ thông tin cá nhân vào log.
+1. **Prepare a test directory** containing `training-01` with `mail`, two `description` values, and one `telephoneNumber` value; connect over LDAPS with verified certificates.
+2. **Practice single Modify:** build three `ModificationItem` entries (REPLACE/ADD/REMOVE) and submit them in **one** `ldapTemplate.modifyAttributes(dn, changes)` call.
+3. **Read back:** compare the full value sets without relying on order. Verify unrelated attributes remained untouched.
+4. **Trigger an intentional error:** request REMOVING a nonexistent `description` value; observe the server rejection and verify `mail` did not change either.
+5. **Compare against three requests:** send the three edits as three separate Modifies and make the last request fail. Analyze why the first two requests already committed.
+6. **Test schema/ACL:** attempt removing required `sn` and use a reader identity to run Modify; explain the error categories.
+7. **Test Delete:** delete a dedicated test-created entry; attempt deleting an OU that still contains child entries in the test environment and record the error.
+8. **Design the workflow:** write out phases VALIDATED, DISABLED, GROUPS_UPDATED, DELETED, SYNCED, COMPLETE, and UNKNOWN; explain entry/exit criteria for each phase.
+9. **Simulate timeout:** analyze state when the server may have received the request but the client lost the response. Write a readback and bounded-retry plan.
+10. **Evaluate concurrent updates:** two clients edit phone numbers simultaneously; compare full-set REPLACE with value-specific ADD.
+11. **Check system boundaries:** simulate an SQL failure after LDAP Delete succeeded; verify the journal keeps the SQL step pending without claiming LDAP rolled back.
+12. **Clean up test data** within granted permissions, deleting only entries created by the test; protect secrets and never log full personal details.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một `ModificationItem[]` với ba phần tử khác với ba lời gọi `modifyAttributes`?
-2. Tính nguyên tử của LDAP Modify bảo vệ những gì, và không bảo vệ những gì?
-3. Tại sao `REPLACE_ATTRIBUTE` trên thuộc tính đa trị có thể làm mất dữ liệu dù request vẫn nguyên tử?
-4. Một LDAP Delete thông thường có xóa nguyên tử toàn subtree không?
-5. Vì sao xóa user rồi bỏ group membership có thể để lại trạng thái không nhất quán?
-6. Nếu một Modify request bị server từ chối rõ ràng, các phần tử trước đó của **cùng request** có được phép ở trạng thái đã áp dụng không?
-7. Khi timeout sau khi gửi Delete, tại sao không được khẳng định server chưa xóa entry?
-8. Vì sao retry `ADD_ATTRIBUTE` có thể trả lỗi trùng sau khi response lần đầu bị mất?
-9. Readback ở replica khác có thể gặp vấn đề gì?
-10. Khi nào cần Assertion Control hoặc chiến lược điều kiện đồng thời?
-11. Saga/compensation khác ACID rollback thế nào?
-12. Vì sao Add lại entry vừa Delete không luôn khôi phục đúng trạng thái ban đầu?
-13. `@Transactional` của database SQL có bao trùm LDAP server không, nếu không có hạ tầng giao dịch được tích hợp rõ ràng?
-14. Vì sao tài khoản editor cần quyền tối thiểu ngay cả khi validation đầu vào tốt?
-15. Test nào chứng minh nhiều thao tác trong **một** Modify request không commit dở dang?
+1. Why is a single `ModificationItem[]` with three elements different from three `modifyAttributes` calls?
+2. What does LDAP Modify atomicity protect against, and what does it not protect against?
+3. Why can `REPLACE_ATTRIBUTE` on a multi-valued attribute lose data even though the request is atomic?
+4. Does a standard LDAP Delete atomically delete an entire subtree?
+5. Why can deleting a user and skipping group membership updates leave inconsistent state?
+6. If a Modify request is explicitly rejected by the server, are earlier items from **that same request** allowed to stay applied?
+7. On a timeout after sending Delete, why must you never claim the server has not deleted the entry?
+8. Why can retrying `ADD_ATTRIBUTE` return a duplicate error after the first response was lost?
+9. What issue can occur when reading back from a different replica?
+10. When do you need Assertion Control or a concurrent-condition strategy?
+11. How do sagas/compensation differ from ACID rollback?
+12. Why does re-Adding a recently deleted entry not always restore the exact original state?
+13. Does a SQL database `@Transactional` cover the LDAP server without explicitly integrated transaction infrastructure?
+14. Why does an editor account still need least-privilege permissions even with strong input validation?
+15. Which test proves multiple modifications in **one** Modify request do not commit partially?
 
-## 17. Tổng kết
+## 17. Summary
 
-Để **thao tác Modify/Delete thất bại không để trạng thái nửa chừng**, trước hết phải hiểu phạm vi bảo đảm: **LDAP Modify có tính nguyên tử cho danh sách thay đổi của một entry trong một request; LDAP Delete thông thường tác động lên một entry**. Nhiều request, nhiều entry và nhiều hệ thống **không tự có transaction chung**. Spring LDAP giúp gộp thay đổi bằng `LdapTemplate.modifyAttributes(dn, ModificationItem[])` hoặc `DirContextAdapter`, nhưng không tự ngăn lost update hay biến xóa nhiều bước thành thao tác nguyên tử.
+To ensure **failed Modify/Delete operations do not leave half-completed state**, first understand the guarantee boundaries: **LDAP Modify is atomic for the list of changes on a single entry within one request; standard LDAP Delete acts on a single entry**. Multiple requests, multiple entries, and multiple systems **do not automatically share a transaction**. Spring LDAP makes grouping changes easy via `LdapTemplate.modifyAttributes(dn, ModificationItem[])` or `DirContextAdapter`, yet it does not prevent lost updates or turn multi-step deletion into an atomic operation.
 
-Với quy trình phức tạp, cần thiết kế **checkpoint bền vững, idempotency, nhận diện kết quả UNKNOWN, đối soát, quyền tối thiểu và bù trừ theo nghiệp vụ**. Đặc biệt, khi response mất sau khi gửi yêu cầu, không retry mù quáng. Xác minh TLS, ACL/schema, đặc tính group references và kết quả thực tế qua kiểm thử tích hợp giúp giữ cho dữ liệu LDAP và những hệ thống phụ thuộc nhất quán, an toàn và có thể phục hồi khi xảy ra sự cố.
+For complex workflows, design **durable checkpoints, idempotency, UNKNOWN outcome detection, reconciliation, least-privilege access, and business-level compensation**. In particular, when a response is lost after sending a request, never retry blindly. Verifying TLS, ACL/schema rules, group reference behavior, and real execution outcomes through integration tests keeps LDAP data and dependent systems consistent, secure, and recoverable when failures occur.

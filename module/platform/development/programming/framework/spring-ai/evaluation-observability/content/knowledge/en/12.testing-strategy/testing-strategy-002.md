@@ -1,88 +1,88 @@
-# Giả lập mô hình để kiểm tra luồng xử lý có tính xác định
+# Mocking Models for Deterministic Flow Testing
 
-Trong ứng dụng Spring AI, một lời gọi mô hình ngôn ngữ có thể phụ thuộc vào mạng, nhà cung cấp dịch vụ, giới hạn tốc độ, phiên bản model và cách mô hình sinh văn bản. Nếu mọi bài test đều gọi LLM thật, chúng thường **chậm, tốn chi phí và khó tái lập chính xác khi thất bại**. Mặt khác, nhiều quy tắc quan trọng của ứng dụng hoàn toàn có thể kiểm tra mà không cần một mô hình “thông minh”: chọn tài liệu nào cho prompt, gọi công cụ theo tham số nào, dừng sau bao nhiêu bước, xử lý lỗi ra sao và ghi nhận telemetry như thế nào.
+In a Spring AI application, a language model call can depend on the network, service provider, rate limits, model version, and how the model generates text. If every test calls a real LLM, they are usually **slow, expensive, and hard to reproduce accurately when failing**. On the other hand, many critical application rules can be tested completely without an "intelligent" model: which documents are selected for the prompt, which tool is called with what parameters, after how many steps to stop, how errors are handled, and how telemetry is recorded.
 
-Kỹ thuật cốt lõi là **thay lời gọi mô hình thật bằng một bản giả lập có kiểm soát** (fake/stub/mock model), rồi kiểm tra đầu vào, đầu ra và các tương tác của luồng ứng dụng. Bài học thuộc chương **Chiến lược kiểm thử** của `SPRING_AI_EVALUATION_OBSERVABILITY`: dùng kiểm thử xác định làm nền cho đánh giá chất lượng RAG, tool calling và theo dõi metrics, traces, chi phí, độ trễ khi thay đổi prompt, model hoặc pipeline.
+The core technique is **replacing the real model call with a controlled fake/stub/mock model**, then verifying inputs, outputs, and application flow interactions. This lesson belongs to the **Testing Strategy** chapter of `SPRING_AI_EVALUATION_OBSERVABILITY`: using deterministic testing as a foundation for evaluating RAG quality, tool calling, and tracking metrics, traces, cost, and latency when changing prompts, models, or pipelines.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đầu ra **có tính xác định của bài test** với đầu ra **có thể biến thiên của LLM thật**.
-- Chọn ranh giới giả lập thích hợp khi ứng dụng dùng `ChatClient`, `ChatModel`, retriever và tool callback trong Spring AI.
-- Tạo **scripted fake model**: định nghĩa trước kết quả của từng lần gọi và ghi lại request.
-- Kiểm tra luồng RAG không nguồn, nhiều nguồn, điều kiện từ chối trả lời và quản lý provenance.
-- Kiểm tra luồng gọi công cụ nhiều bước, thứ tự tương tác, allowlist, tham số và giới hạn số lần gọi.
-- Tạo tình huống lỗi, timeout, retry, kết quả sai schema và xác minh cơ chế phục hồi một cách ổn định.
-- Phân biệt điều được fake chứng minh với điều phải đánh giá lại qua model thật và observability thực tế.
+- Distinguish **deterministic test outputs** from **variable outputs of a real LLM**.
+- Choose appropriate mocking boundaries when an application uses `ChatClient`, `ChatModel`, retrievers, and tool callbacks in Spring AI.
+- Build a **scripted fake model**: predefine the result for each call and record requests.
+- Test RAG flows with no sources, multiple sources, abstention conditions, and provenance management.
+- Test multi-step tool-calling flows, interaction order, allowlists, parameters, and call-count limits.
+- Simulate errors, timeouts, retries, and malformed schema outputs, and verify recovery mechanisms stably.
+- Distinguish what fakes prove from what must be re-evaluated with a real model and production-like observability.
 
-### 1.1. “Có tính xác định” nghĩa là gì?
+### 1.1. What does "deterministic" mean?
 
-Với **cùng mã ứng dụng, input, trạng thái ban đầu và kịch bản giả lập**, một test xác định phải cho cùng kết quả và cùng chuỗi tương tác. Ta chủ động khóa những biến nằm ngoài logic cần kiểm tra:
+Given the **same application code, input, initial state, and mock script**, a deterministic test must yield the same result and the same interaction sequence. We explicitly pin variables outside the logic under test:
 
-| Nguồn biến động | Cách kiểm soát trong test | Điều cần kiểm tra |
+| Source of variation | How to control in tests | What to verify |
 |---|---|---|
-| LLM sinh câu trả lời khác nhau | Fake trả văn bản hoặc cấu trúc tool call đã viết trước | Pipeline chuyển đúng prompt, context và xử lý đúng response |
-| Retriever/vector store trả chunk khác nhau | Fake repository trả danh sách chunk cố định | Ghép context, metadata, fallback, giới hạn chunk |
-| API nghiệp vụ thay đổi hoặc chậm | Fake tool hoặc HTTP stub | Tên tool, tham số, phân quyền, hành vi khi lỗi |
-| Đồng hồ và backoff thay đổi | Inject `Clock`, scheduler hoặc sleeper giả | Retry count, thời hạn, timeout, elapsed time logic |
-| Sinh ID ngẫu nhiên | Inject bộ sinh ID có seed/chuỗi cố định | Tương quan request ID, trace/test event |
-| Đa luồng hoặc xử lý bất đồng bộ | Dùng test scheduler, executor kiểm soát được | Thứ tự sự kiện và cách kết thúc luồng |
+| LLM generates different answers | Fake returns pre-written text or tool call structures | Pipeline forwards the right prompt and context and processes the response properly |
+| Retriever/vector store returns different chunks | Fake repository returns a fixed list of chunks | Context assembly, metadata, fallback, chunk limits |
+| Business API changes or is slow | Fake tool or HTTP stub | Tool name, parameters, authorization, error behavior |
+| Clock and backoff vary | Inject a fake `Clock`, scheduler, or sleeper | Retry count, deadlines, timeout, elapsed time logic |
+| Random ID generation | Inject a seeded or fixed-sequence ID generator | Request ID correlation, trace/test events |
+| Multithreading or async processing | Use a controllable test scheduler or executor | Event ordering and flow termination |
 
-**Giả lập không làm cho mô hình thật trở nên xác định**. Nó giúp phần code ứng dụng được kiểm thử với những phản hồi mô hình đã cố định. Khi cần đo relevance, fact checking, groundedness hoặc khả năng tự chọn công cụ của LLM, vẫn phải chạy evaluation riêng trên model thật.
+**Mocking does not make a real model deterministic**. It allows application code to be tested against fixed model responses. When measuring relevance, fact checking, groundedness, or the LLM's ability to choose tools on its own, separate evaluation on a real model is still required.
 
-## 2. Chọn loại test double phù hợp
+## 2. Choosing the Right Type of Test Double
 
-“Mock” thường được dùng như tên gọi chung, nhưng các kiểu giả lập có mục đích khác nhau:
+"Mock" is often used as a generic term, but different test doubles serve different purposes:
 
-| Kiểu | Cách hoạt động | Khi nên dùng |
+| Type | How it works | When to use |
 |---|---|---|
-| **Stub** | Trả một câu trả lời định trước | Test xử lý nhánh thành công hoặc lỗi |
-| **Fake** | Có triển khai đơn giản nhưng hoạt động thật, ví dụ queue kết quả và history các lần gọi | Test chuỗi RAG, tool calling nhiều bước |
-| **Mock** | Đặt kỳ vọng tương tác rồi verify số lần gọi, tham số và thứ tự | Xác minh gọi đúng dependency với Mockito |
-| **Spy** | Bọc một triển khai thật và ghi nhận lời gọi | Quan sát một adapter/prompt builder có ít tác dụng phụ |
-| **Record/replay** | Ghi lại phản hồi thật, sau đó phát lại từ fixture | Tái hiện lỗi và kiểm tra parser khi provider trả dữ liệu đặc biệt |
+| **Stub** | Returns a predefined answer | Testing success or failure branch handling |
+| **Fake** | Has a simplified but working implementation, e.g., a result queue and call history | Testing RAG chains and multi-step tool calling |
+| **Mock** | Sets interaction expectations, then verifies call counts, arguments, and order | Verifying calls to the right dependencies with Mockito |
+| **Spy** | Wraps a real implementation and records calls | Observing an adapter or prompt builder with minimal side effects |
+| **Record/replay** | Records real responses, then replays them from fixtures | Reproducing bugs and testing parsers when providers return unusual data |
 
-Record/replay cũng có giới hạn: fixture có thể chứa dữ liệu nhạy cảm, nhanh lỗi thời và không phản ánh thay đổi của provider. Cần làm sạch fixture trước khi lưu, quản lý phiên bản và kiểm tra hợp đồng với provider theo lịch.
+Record/replay also has limitations: fixtures may contain sensitive data, go stale quickly, and miss provider changes. Sanitize fixtures before storing, version them, and test contracts against the provider on a schedule.
 
-Một fake tốt nên có **ba khả năng**: trả kết quả theo kịch bản, ghi lại request thực nhận và **báo lỗi nếu ứng dụng gọi model nhiều hơn dự kiến**. Nếu fake cứ lặng lẽ trả “OK” cho mọi request, test khó phát hiện vòng lặp vô hạn hoặc gọi model thừa.
+A good fake should have **three capabilities**: return scripted results, record the actual requests received, and **fail if the application calls the model more times than expected**. If a fake silently returns "OK" for every request, tests can easily miss infinite loops or redundant model calls.
 
-### 2.1. Đặt fake ở ranh giới nào?
+### 2.1. Where to place the fake?
 
-Giả sử một ứng dụng hỏi đáp RAG có thể gọi tool kiểm tra đơn hàng:
+Consider a RAG Q&A application that can call a tool to check order status:
 
 ```mermaid
 flowchart LR
-    Q["Câu hỏi"] --> O["Application Service"]
+    Q["Question"] --> O["Application Service"]
     O --> R["Retriever"]
     R --> V["Vector Store"]
-    O --> P["Tạo prompt/context"]
+    O --> P["Build prompt/context"]
     P --> G["Model Gateway"]
     G --> C["Spring AI ChatClient / ChatModel"]
     C --> L["LLM Provider"]
     G --> O
     O --> T["Tool Dispatcher"]
-    T --> B["API nghiệp vụ"]
-    O --> A["Kết quả và telemetry"]
+    T --> B["Business API"]
+    O --> A["Result and telemetry"]
 ```
 
-Trong unit test của `Application Service`, đặt fake tại **Model Gateway** và **Retriever/Tool port**: phần điều phối thật vẫn chạy; các phụ thuộc bên ngoài được cố định. Trong integration test của Spring AI adapter, có thể giả lập sâu hơn ở `ChatModel` hoặc HTTP provider để kiểm tra việc `ChatClient` xây dựng prompt, nhận `ChatResponse` và xử lý metadata. Khi chạy đánh giá chất lượng, dùng model thật cùng dataset chuẩn.
+In unit tests for `Application Service`, place fakes at the **Model Gateway** and **Retriever/Tool port**: the real orchestration still runs while external dependencies are pinned. In integration tests for the Spring AI adapter, you can mock deeper at `ChatModel` or the provider HTTP layer to verify that `ChatClient` builds prompts, receives `ChatResponse`, and handles metadata. When running quality evaluations, use a real model with a standard dataset.
 
-Không nên đưa fake vào code production theo kiểu `if (testMode) return "OK"`. Dùng **dependency injection** để lựa chọn adapter qua cấu hình test, giữ logic sản phẩm không phụ thuộc vào chế độ kiểm thử.
+Do not put fakes into production code like `if (testMode) return "OK"`. Use **dependency injection** to select adapters via test configuration, keeping product logic independent of test mode.
 
-## 3. Ví dụ đầy đủ: kiểm thử luồng RAG bằng scripted fake
+## 3. Complete Example: Testing a RAG Flow with a Scripted Fake
 
-Ta xây một ứng dụng trả lời chính sách đổi hàng. Luồng mong muốn:
+Let us build an application that answers exchange policy questions. Desired flow:
 
-1. Kiểm tra câu hỏi hợp lệ.
-2. Truy xuất chứng cứ từ kho tài liệu.
-3. Nếu không có chứng cứ, trả thông báo thiếu dữ liệu mà **không gọi model**.
-4. Nếu có chứng cứ, tạo prompt kèm ID nguồn rồi gọi model đúng một lần.
-5. Trả lời và giữ danh sách tài liệu đã truy xuất để phục vụ quan sát, chẩn đoán.
+1. Validate that the question is valid.
+2. Retrieve evidence from the document store.
+3. If there is no evidence, return an insufficient-data message **without calling the model**.
+4. If there is evidence, build a prompt with source IDs and call the model exactly once.
+5. Return the answer and retain the list of retrieved documents for observability and diagnostics.
 
-Ví dụ sau sử dụng Java 17+, tách các cổng giao tiếp để có thể thay bằng model thật khi chạy ứng dụng. Các nguồn và chính sách đều **là dữ liệu giả định**.
+The following example uses Java 17+, separating communication ports so they can be swapped with a real model when running the application. All sources and policies are **hypothetical data**.
 
-### 3.1. Viết service với ranh giới rõ ràng
+### 3.1. Writing the service with clear boundaries
 
 ```java
 import java.util.List;
@@ -104,9 +104,9 @@ interface TextGenerator {
 
 final class RagService {
     static final String SYSTEM = """
-        Chỉ dùng thông tin trong tài liệu được cung cấp.
-        Nếu không có đủ căn cứ, hãy nói rõ không đủ dữ liệu.
-        Không tự thêm điều khoản, mức phí hay thời hạn.
+        Use only the information in the provided documents.
+        If there is not enough evidence, state clearly that there is not enough data.
+        Do not add terms, fee amounts, or deadlines on your own.
         """;
 
     private final EvidenceRetriever retriever;
@@ -119,25 +119,25 @@ final class RagService {
 
     RagResult answer(String question) {
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không được rỗng");
+            throw new IllegalArgumentException("Question must not be blank");
         }
 
         List<Evidence> evidence = Objects.requireNonNull(
-                retriever.retrieve(question), "Retriever trả null");
+                retriever.retrieve(question), "Retriever returned null");
 
         if (evidence.isEmpty()) {
-            return new RagResult("Không đủ dữ liệu để trả lời.", List.of());
+            return new RagResult("Not enough data to answer.", List.of());
         }
 
         String context = evidence.stream()
                 .map(item -> "[%s] %s".formatted(item.id(), item.text()))
                 .collect(Collectors.joining("\n"));
-        String prompt = "Tài liệu:\n" + context
-                + "\n\nCâu hỏi:\n" + question;
+        String prompt = "Documents:\n" + context
+                + "\n\nQuestion:\n" + question;
 
         String generated = model.generate(SYSTEM, prompt);
         if (generated == null || generated.isBlank()) {
-            throw new IllegalStateException("Mô hình không trả nội dung");
+            throw new IllegalStateException("Model returned no content");
         }
 
         return new RagResult(
@@ -147,11 +147,11 @@ final class RagService {
 }
 ```
 
-Ở đây `retrievedIds` chỉ có nghĩa **các tài liệu đã đưa vào prompt**, chưa phải nguồn chứng minh cho từng phát biểu trong câu trả lời. Nếu sản phẩm yêu cầu citation chính xác, cần có định dạng dẫn nguồn, bộ parser và bước kiểm tra citation riêng.
+Here `retrievedIds` only means **the documents passed into the prompt**, not proven citations for individual statements in the answer. If the product requires exact citations, a dedicated citation format, parser, and citation verification step are needed.
 
-### 3.2. Tạo fake model có kịch bản và history
+### 3.2. Building a scripted fake model with history
 
-Thay vì viết fake luôn trả cùng một chuỗi, ta tạo một queue kết quả. Lần gọi thứ nhất lấy phần tử thứ nhất, lần thứ hai lấy phần tử thứ hai. Fake cũng lưu bản sao tham số thật nhận được.
+Instead of writing a fake that always returns the same string, create a queue of responses. The first call pops the first element, the second call pops the second element. The fake also saves copies of the actual arguments received.
 
 ```java
 import java.util.ArrayDeque;
@@ -173,7 +173,7 @@ final class ScriptedTextGenerator implements TextGenerator {
     public String generate(String systemPrompt, String userPrompt) {
         requests.add(new ModelRequest(systemPrompt, userPrompt));
         if (responses.isEmpty()) {
-            throw new AssertionError("Có lời gọi model ngoài kịch bản");
+            throw new AssertionError("Unexpected model call outside script");
         }
         return responses.removeFirst();
     }
@@ -188,9 +188,9 @@ final class ScriptedTextGenerator implements TextGenerator {
 }
 ```
 
-Nếu code đột ngột gọi thêm model do thay đổi pipeline, fake sẽ báo lỗi. Nếu code bỏ qua một bước, cuối test còn response chưa dùng. Hai hướng kiểm tra này giúp phát hiện **cả gọi dư lẫn gọi thiếu**.
+If the code suddenly makes an extra model call due to a pipeline change, the fake throws an error. If the code skips a step, unused responses remain at the end of the test. This two-way check catches **both over-calling and under-calling**.
 
-### 3.3. Test với JUnit 5
+### 3.3. Testing with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -203,22 +203,22 @@ class RagServiceTest {
     @Test
     void buildsPromptWithEvidenceAndCallsModelExactlyOnce() {
         EvidenceRetriever retriever = question -> List.of(
-                new Evidence("policy-v2", "Được đổi hàng trong 14 ngày."));
+                new Evidence("policy-v2", "Exchange allowed within 14 days."));
         var model = new ScriptedTextGenerator(
-                List.of("Thời hạn đổi hàng là 14 ngày."));
+                List.of("The exchange period is 14 days."));
 
         RagResult result = new RagService(retriever, model)
-                .answer("Được đổi hàng trong bao lâu?");
+                .answer("How long is the exchange period?");
 
-        assertEquals("Thời hạn đổi hàng là 14 ngày.", result.text());
+        assertEquals("The exchange period is 14 days.", result.text());
         assertEquals(List.of("policy-v2"), result.retrievedIds());
         assertEquals(1, model.requests().size());
         assertTrue(model.requests().get(0).userPrompt()
-                .contains("[policy-v2] Được đổi hàng trong 14 ngày."));
+                .contains("[policy-v2] Exchange allowed within 14 days."));
         assertTrue(model.requests().get(0).userPrompt()
-                .contains("Được đổi hàng trong bao lâu?"));
+                .contains("How long is the exchange period?"));
         assertTrue(model.requests().get(0).systemPrompt()
-                .contains("Không tự thêm điều khoản"));
+                .contains("Do not add terms"));
         assertEquals(0, model.remainingResponses());
     }
 
@@ -228,9 +228,9 @@ class RagServiceTest {
         var model = new ScriptedTextGenerator(List.of());
 
         RagResult result = new RagService(retriever, model)
-                .answer("Phí đổi hàng là bao nhiêu?");
+                .answer("What is the exchange fee?");
 
-        assertEquals("Không đủ dữ liệu để trả lời.", result.text());
+        assertEquals("Not enough data to answer.", result.text());
         assertTrue(result.retrievedIds().isEmpty());
         assertTrue(model.requests().isEmpty());
     }
@@ -238,7 +238,7 @@ class RagServiceTest {
     @Test
     void rejectsBlankQuestionBeforeCallingDependencies() {
         EvidenceRetriever retriever = question -> {
-            throw new AssertionError("Retriever không được gọi");
+            throw new AssertionError("Retriever must not be called");
         };
         var model = new ScriptedTextGenerator(List.of());
         var service = new RagService(retriever, model);
@@ -251,21 +251,21 @@ class RagServiceTest {
     @Test
     void rejectsBlankModelAnswer() {
         EvidenceRetriever retriever = question -> List.of(
-                new Evidence("policy-v2", "Được đổi hàng trong 14 ngày."));
+                new Evidence("policy-v2", "Exchange allowed within 14 days."));
         var model = new ScriptedTextGenerator(List.of("  "));
 
         assertThrows(IllegalStateException.class,
-                () -> new RagService(retriever, model).answer("Thời hạn?"));
+                () -> new RagService(retriever, model).answer("Exchange period?"));
         assertEquals(0, model.remainingResponses());
     }
 }
 ```
 
-Tất cả assertion ở đây là **xác định** vì câu trả lời đến từ scripted fake. Chúng chứng minh rằng ứng dụng chuyển dữ liệu đúng và xử lý các nhánh đúng. Chúng **không chứng minh** LLM thật sẽ trả “14 ngày” hay sẽ luôn tuân thủ câu lệnh “không tự thêm điều khoản”.
+All assertions here are **deterministic** because answers come from the scripted fake. They prove that the application passes data properly and handles branches correctly. They **do not prove** that a real LLM will answer "14 days" or will always obey the instruction "do not add terms."
 
-### 3.4. Kết nối cổng này với Spring AI thật
+### 3.4. Connecting this port to real Spring AI
 
-Ứng dụng production có thể triển khai `TextGenerator` bằng `ChatClient`:
+The production application can implement `TextGenerator` with `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -288,34 +288,34 @@ final class SpringAiTextGenerator implements TextGenerator {
 }
 ```
 
-Ví dụ adapter dùng API `ChatClient` thường gặp của Spring AI; cách cấu hình model/provider và một số chữ ký API có thể thay đổi theo phiên bản dependency đang dùng. Unit test của `RagService` không phụ thuộc vào những chi tiết đó. Khi cần xác minh **Spring AI thực sự chuyển prompt và giải mã response đúng**, bổ sung test adapter với `ChatModel` giả hoặc provider HTTP stub; khi cần đo **chất lượng ngôn ngữ**, chạy model thật.
+The adapter example uses the common Spring AI `ChatClient` API; model/provider configuration and some API signatures may vary depending on the dependency version in use. Unit tests for `RagService` do not depend on those details. When verifying that **Spring AI actually forwards prompts and decodes responses properly**, add an adapter test with a fake `ChatModel` or provider HTTP stub; when measuring **language quality**, run a real model.
 
-## 4. Giả lập nhiều lượt gọi để kiểm tra tool calling
+## 4. Mocking Multi-Turn Calls to Test Tool Calling
 
-Tool calling khó hơn RAG văn bản một lượt: mô hình có thể đề xuất gọi công cụ, ứng dụng kiểm tra và thực thi công cụ, chuyển kết quả về model, rồi nhận câu trả lời cuối. Chỉ cần thứ tự hoặc tham số sai là có thể dẫn đến lỗi nghiệp vụ.
+Tool calling is harder than single-turn text RAG: the model can propose a tool call, the application validates and executes the tool, returns the result to the model, and receives the final answer. Even a wrong order or wrong parameter can cause a business bug.
 
-Ví dụ quy trình kiểm tra trạng thái đơn hàng:
+Example flow for checking order status:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant F as Tool Assistant
     participant M as Fake Model
     participant T as OrderStatus Tool
-    U->>F: "Trạng thái đơn DH-001?"
-    F->>M: Lượt 1 - câu hỏi
+    U->>F: "Status of order DH-001?"
+    F->>M: Turn 1 - question
     M-->>F: Call getOrderStatus(orderId="DH-001")
-    F->>F: Kiểm tra allowlist và tham số
+    F->>F: Check allowlist and parameters
     F->>T: lookup("DH-001")
-    T-->>F: "Đang giao"
-    F->>M: Lượt 2 - kết quả tool
-    M-->>F: "Đơn DH-001 đang giao."
-    F-->>U: Câu trả lời cuối
+    T-->>F: "In transit"
+    F->>M: Turn 2 - tool result
+    M-->>F: "Order DH-001 is in transit."
+    F-->>U: Final answer
 ```
 
-### 4.1. Biểu diễn quyết định của mô hình bằng dữ liệu có kiểu
+### 4.1. Representing model decisions with typed data
 
-Không nên kiểm tra tool call bằng cách tìm chuỗi “getOrderStatus” trong văn bản trả lời. Trong hệ thống thật, tool calls được biểu diễn bằng cấu trúc protocol/metadata. Trong ví dụ độc lập dưới đây, ta dùng kiểu `ModelStep` để phân biệt **trả lời cuối** và **đề nghị gọi tool**:
+Do not test tool calls by searching for the string "getOrderStatus" inside response text. In real systems, tool calls are represented by protocol/metadata structures. In the standalone example below, we use `ModelStep` to distinguish **final answer** from **tool-call request**:
 
 ```java
 import java.util.ArrayList;
@@ -352,36 +352,36 @@ final class ToolAssistant {
 
     String ask(String question) {
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Thiếu câu hỏi");
+            throw new IllegalArgumentException("Missing question");
         }
         List<Turn> transcript = new ArrayList<>();
         transcript.add(new Turn("user", question));
         boolean invokedTool = false;
 
-        // Tối đa 2 lượt model: đề nghị tool, rồi trả lời cuối.
+        // At most 2 model turns: propose tool, then final answer.
         for (int step = 0; step < 2; step++) {
             ModelStep response = model.next(List.copyOf(transcript));
 
             if (response instanceof ModelStep.FinalAnswer answer) {
                 if (answer.text() == null || answer.text().isBlank()) {
-                    throw new IllegalStateException("Câu trả lời cuối rỗng");
+                    throw new IllegalStateException("Final answer is blank");
                 }
                 return answer.text();
             }
             if (!(response instanceof ModelStep.CallTool call)) {
-                throw new IllegalStateException("Phản hồi model không hợp lệ");
+                throw new IllegalStateException("Invalid model response");
             }
             if (invokedTool) {
-                throw new IllegalStateException("Quá số lần gọi tool cho phép");
+                throw new IllegalStateException("Exceeded allowed tool call limit");
             }
             if (!"getOrderStatus".equals(call.name())) {
-                throw new IllegalArgumentException("Tool không được phép");
+                throw new IllegalArgumentException("Tool is not allowed");
             }
 
             String id = call.arguments() == null
                     ? null : call.arguments().get("orderId");
             if (id == null || !id.matches("DH-[0-9]{3,}")) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
 
             invokedTool = true;
@@ -390,14 +390,14 @@ final class ToolAssistant {
                     "assistant_tool_call", "getOrderStatus(orderId=" + id + ")"));
             transcript.add(new Turn("tool_result", status));
         }
-        throw new IllegalStateException("Model chưa tạo câu trả lời cuối");
+        throw new IllegalStateException("Model did not produce a final answer");
     }
 }
 ```
 
-`Turn` là dạng transcript **nội bộ dùng để dạy và kiểm thử luồng**. Khi triển khai trên provider thật, adapter phải chuyển sang cấu trúc message/tool-call ID của chính giao thức đó; không gửi các role minh họa như `assistant_tool_call` làm role thực cho provider. Ví dụ cũng cố tình dùng một tool chỉ đọc và giới hạn một lần gọi. Với tool có tác dụng phụ (đặt hàng, thanh toán, thay đổi dữ liệu), cần thêm xác thực quyền, idempotency và cơ chế xác nhận hành động phù hợp.
+`Turn` is an **internal transcript structure for teaching and flow testing**. When implementing on a real provider, the adapter must map to that protocol's native message/tool-call ID structures; do not send illustrative roles like `assistant_tool_call` as real provider roles. The example also intentionally uses a read-only tool capped at one call. For tools with side effects (placing orders, payments, mutating data), add authorization checks, idempotency, and appropriate action confirmation mechanisms.
 
-### 4.2. Fake phản hồi theo thứ tự và kiểm tra tool result
+### 4.2. Scripting responses in order and verifying tool results
 
 ```java
 import java.util.ArrayDeque;
@@ -417,7 +417,7 @@ final class ScriptedTurnModel implements TurnModel {
     public ModelStep next(List<Turn> transcript) {
         requests.add(List.copyOf(transcript));
         if (steps.isEmpty()) {
-            throw new AssertionError("Model được gọi ngoài kịch bản");
+            throw new AssertionError("Model called outside script");
         }
         return steps.removeFirst();
     }
@@ -432,7 +432,7 @@ final class ScriptedTurnModel implements TurnModel {
 }
 ```
 
-### 4.3. Kiểm thử chuỗi gọi công cụ bằng JUnit
+### 4.3. Testing the tool-calling chain with JUnit
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -449,26 +449,26 @@ class ToolAssistantTest {
         var fake = new ScriptedTurnModel(List.of(
                 new ModelStep.CallTool(
                         "getOrderStatus", Map.of("orderId", "DH-001")),
-                new ModelStep.FinalAnswer("Đơn DH-001 đang giao.")));
+                new ModelStep.FinalAnswer("Order DH-001 is in transit.")));
         var calledId = new AtomicReference<String>();
         var calls = new AtomicInteger();
         OrderStatusLookup tool = id -> {
             calledId.set(id);
             calls.incrementAndGet();
-            return "Đang giao";
+            return "In transit";
         };
 
         String answer = new ToolAssistant(fake, tool)
-                .ask("Trạng thái đơn DH-001?");
+                .ask("Status of order DH-001?");
 
-        assertEquals("Đơn DH-001 đang giao.", answer);
+        assertEquals("Order DH-001 is in transit.", answer);
         assertEquals("DH-001", calledId.get());
         assertEquals(1, calls.get());
         assertEquals(2, fake.requests().size());
         assertEquals(1, fake.requests().get(0).size());
         assertEquals("tool_result",
                 fake.requests().get(1).get(2).role());
-        assertEquals("Đang giao",
+        assertEquals("In transit",
                 fake.requests().get(1).get(2).content());
         assertEquals(0, fake.remainingSteps());
     }
@@ -479,12 +479,12 @@ class ToolAssistantTest {
                 new ModelStep.CallTool(
                         "refundOrder", Map.of("orderId", "DH-001"))));
         OrderStatusLookup forbidden = id -> {
-            throw new AssertionError("Không được thực thi tool");
+            throw new AssertionError("Tool must not be executed");
         };
 
         assertThrows(IllegalArgumentException.class,
                 () -> new ToolAssistant(fake, forbidden)
-                        .ask("Hoàn tiền DH-001"));
+                        .ask("Refund DH-001"));
     }
 
     @Test
@@ -497,61 +497,61 @@ class ToolAssistantTest {
         var calls = new AtomicInteger();
         OrderStatusLookup tool = id -> {
             calls.incrementAndGet();
-            return "Đang giao";
+            return "In transit";
         };
 
         assertThrows(IllegalStateException.class,
                 () -> new ToolAssistant(fake, tool)
-                        .ask("Kiểm tra đơn DH-001"));
+                        .ask("Check order DH-001"));
         assertEquals(1, calls.get());
     }
 }
 ```
 
-Các test chứng minh **khi nhận những quyết định giả lập cụ thể, ứng dụng xử lý chính xác**. Không có test nào chứng minh model thật sẽ tự chọn `getOrderStatus`, chọn đúng `orderId` hoặc không ảo giác về trạng thái đơn.
+These tests prove that **when given specific mocked decisions, the application handles them accurately**. None of them prove that a real model will choose `getOrderStatus`, pick the right `orderId`, or refrain from hallucinating order status.
 
-Nếu sử dụng **tool calling do Spring AI tự điều phối** qua `ChatClient` và `ToolCallback`, hãy giữ nguyên luồng do framework cung cấp. Có thể kiểm thử callback nghiệp vụ riêng và thay `ChatModel` bằng fake tạo phản hồi có metadata tool-call tương thích với phiên bản Spring AI. Không cần sao chép vòng điều phối tool của framework vào ứng dụng chỉ để viết test. Ví dụ `ToolAssistant` ở trên dành cho **trường hợp ứng dụng tự quản lý vòng điều phối**.
+If you use **framework-orchestrated tool calling in Spring AI** via `ChatClient` and `ToolCallback`, preserve the flow provided by the framework. You can unit test the business callback separately and replace `ChatModel` with a fake returning responses that contain tool-call metadata compatible with your Spring AI version. There is no need to copy the framework's tool orchestration loop into application code just to write tests. The `ToolAssistant` example above is for **cases where the application manages its own orchestration loop**.
 
-## 5. Fake cả lỗi và điều kiện biên, không chỉ kịch bản thành công
+## 5. Mocking Errors and Edge Cases, Not Just Happy Paths
 
-Để kiểm thử logic xử lý lỗi, fake phải phát ra **cùng loại tín hiệu** mà ứng dụng cần phản ứng: exception, response rỗng, dữ liệu sai cấu trúc, hoặc số lượt gọi bất thường. Không nhất thiết giả lập toàn bộ độ phức tạp của provider.
+To test error-handling logic, the fake must emit the **same kind of signal** the application must react to: exceptions, empty responses, malformed structures, or abnormal call counts. It is not necessary to simulate all provider complexity.
 
-| Tình huống giả lập | Kỳ vọng xác định của ứng dụng |
+| Simulated scenario | Deterministic application expectation |
 |---|---|
-| LLM trả chuỗi rỗng hoặc `null` | Báo lỗi có kiểm soát, không phát hành câu trả lời rỗng |
-| LLM trả JSON thiếu field bắt buộc | Parser/validator không nhận một object không hợp lệ |
-| LLM trả tool không nằm trong allowlist | Từ chối trước khi thực thi code nghiệp vụ |
-| Tham số tool sai kiểu, thiếu hoặc không đúng định dạng | Báo lỗi xác thực tham số, không gọi API |
-| Model liên tục yêu cầu tool | Dừng ở giới hạn lượt gọi và thông báo trạng thái thất bại |
-| Retriever trả không có tài liệu | Không tạo dữ kiện mới, fallback theo chính sách |
-| Retriever có tài liệu trùng hoặc quá dài | Áp dụng dedup, lọc metadata, giới hạn token/chunk như thiết kế |
-| Provider báo 429/503 | Retry đúng điều kiện, số lần và backoff; hết lượt thì dừng |
-| Provider báo 400 hoặc lỗi xác thực | Không retry vô hạn lỗi không thể phục hồi |
-| Tool trả timeout hoặc lỗi nghiệp vụ | Phân biệt lỗi tool, dừng/khôi phục theo chính sách |
-| Model stream bị ngắt giữa chừng | Không trả nội dung chưa hoàn chỉnh như một thành công |
+| LLM returns empty string or `null` | Fails in a controlled way, does not publish a blank answer |
+| LLM returns JSON missing a required field | Parser/validator rejects the invalid object |
+| LLM returns a tool not on the allowlist | Rejected before executing business code |
+| Tool argument has wrong type, is missing, or invalid format | Parameter validation error raised, API not called |
+| Model repeatedly requests tools | Stops at the turn limit and reports failure state |
+| Retriever returns no documents | Invents no new facts, falls back per policy |
+| Retriever returns duplicate or overly long documents | Applies deduplication, metadata filtering, token/chunk limits as designed |
+| Provider returns 429/503 | Retries under proper conditions, count, and backoff; stops when exhausted |
+| Provider returns 400 or authentication error | Does not infinitely retry unrecoverable errors |
+| Tool times out or returns business error | Distinguishes tool error, stops/recovers per policy |
+| Model stream is interrupted mid-flight | Does not return incomplete content as a success |
 
-### 5.1. Ví dụ fake phát lỗi từ lần gọi đầu tiên
+### 5.1. Example fake throwing an error on the first call
 
-Với `TextGenerator` đã tách ở phần 3, ta có thể dùng lambda:
+With `TextGenerator` extracted in section 3, a lambda can be used:
 
 ```java
 TextGenerator unavailableModel = (system, user) -> {
-    throw new IllegalStateException("Provider timeout (giả lập)");
+    throw new IllegalStateException("Provider timeout (simulated)");
 };
 
 var service = new RagService(
-        question -> List.of(new Evidence("policy-v2", "Đổi trong 14 ngày.")),
+        question -> List.of(new Evidence("policy-v2", "Exchange within 14 days.")),
         unavailableModel);
 
 assertThrows(IllegalStateException.class,
-        () -> service.answer("Thời hạn đổi hàng?"));
+        () -> service.answer("Exchange period?"));
 ```
 
-Test trên chỉ xác nhận **cơ chế hiện tại truyền lỗi lên caller**; nếu ứng dụng có retry hoặc fallback thật, test phải đặt fake bên trong thành phần đó và kiểm tra số lần thử cũng như kết quả sau từng lỗi. Không thể tuyên bố đã kiểm thử retry nếu code đang được gọi chưa hề có retry.
+The test above only verifies that **the current mechanism propagates errors to the caller**; if the application actually has retries or fallbacks, the test must place the fake inside that component and check attempt counts as well as outcomes after each failure. You cannot claim retries are tested if the code being invoked does not yet contain retry logic.
 
-### 5.2. Kiểm tra retry mà không phải chờ thời gian thật
+### 5.2. Testing retries without waiting in real time
 
-Một cách tổ chức tốt là đưa **backoff** qua interface để test không gọi `Thread.sleep`:
+A clean design injects **backoff** through an interface so tests do not call `Thread.sleep`:
 
 ```java
 import java.time.Duration;
@@ -561,74 +561,74 @@ interface Backoff {
     void pause(Duration duration);
 }
 
-// Ứng dụng thật:
+// Production application:
 // Backoff backoff = duration -> Thread.sleep(duration.toMillis());
 //
-// Trong test:
+// In tests:
 // List<Duration> pauses = new ArrayList<>();
 // Backoff fakeBackoff = pauses::add;
 //
-// Sau khi gọi RetryService thực tế, xác minh số lần gọi model,
-// pauses và hành vi khi đã hết maxAttempts.
+// After calling the real RetryService, verify model call count,
+// pauses, and behavior once maxAttempts is exhausted.
 ```
 
-Đây là **minh họa điểm tiêm phụ thuộc**, chưa phải một `RetryService` hoàn chỉnh. Với `RetryTemplate` hoặc `@Retryable` của Spring, cần kiểm thử qua đúng proxy/configuration đang kích hoạt retry; gọi trực tiếp một method tự gọi bên trong cùng bean có thể bỏ qua AOP. Timeout, reactive streaming và các retry scheduler cần fake tương ứng, tránh phụ thuộc đồng hồ thật.
+This is an **illustration of a dependency injection seam**, not a complete `RetryService`. With Spring's `RetryTemplate` or `@Retryable`, test through the actual proxy/configuration activating retry; calling a self-invoked method inside the same bean can bypass AOP. Timeouts, reactive streaming, and retry schedulers need corresponding fakes to avoid depending on the real clock.
 
-### 5.3. Dùng test data có cấu trúc cho output JSON
+### 5.3. Using structured test data for JSON outputs
 
-Nếu ứng dụng yêu cầu model trả:
+If the application requires the model to return:
 
 ```json
-{"answer":"14 ngày","sourceIds":["policy-v2"],"confidence":0.9}
+{"answer":"14 days","sourceIds":["policy-v2"],"confidence":0.9}
 ```
 
-Hãy tạo ít nhất các fixture: JSON hợp lệ; thiếu `answer`; `sourceIds` sai kiểu; thiếu trích dẫn; không phải JSON; chuỗi quá dài; chứa trường bất ngờ nếu schema cấm. **Cần kiểm tra bằng parser và schema validator thật** trong code ứng dụng. Fake chỉ cung cấp input lỗi để bắt buộc parser đi qua nhánh tương ứng; fake không tự chứng minh model thật luôn trả schema đúng.
+Create at least these fixtures: valid JSON; missing `answer`; wrong type for `sourceIds`; missing citations; non-JSON text; overly long string; unexpected fields if prohibited by schema. **Test with the real parser and schema validator** in the application code. The fake only supplies malformed inputs to force the parser through the corresponding branches; a fake cannot prove the real model always emits valid schema.
 
-## 6. Cách giả lập trực tiếp các thành phần Spring AI
+## 6. How to Mock Spring AI Components Directly
 
-Việc chọn giả lập ở cổng nghiệp vụ như `TextGenerator` giúp unit test ít bị ảnh hưởng khi nâng SDK. Tuy vậy, có những trường hợp cần thử chính phần tích hợp với Spring AI. Khi ấy có thể dùng fake hoặc mock tại mức tương ứng:
+Mocking at a business port like `TextGenerator` keeps unit tests insulated from SDK upgrades. However, some cases require testing the Spring AI integration itself. Then you can use fakes or mocks at the corresponding level:
 
-| Thành phần cần kiểm tra | Cách giả lập | Assertion nên có |
+| Component under test | How to mock | Assertions to include |
 |---|---|---|
-| Ứng dụng dùng `ChatClient` | Mock/fake `ChatModel` mà `ChatClient` được xây dựng từ đó | Nội dung messages, vai trò, thứ tự, options và response parser |
-| Service dùng `ChatModel` trực tiếp | Fake trả `ChatResponse` tương ứng phiên bản | Số lần `call(Prompt)`, nội dung prompt, mapping generation |
-| Advisor RAG | Retriever/vector store giả, đôi khi model cũng giả | Context được đưa vào đúng chỗ, các advisor tham gia đúng thứ tự |
-| Tool callback | Callback giả ghi nhận input/đầu ra hoặc tool thật với service giả | Tên tool, schema, tham số, kiểm tra quyền và số lần gọi |
-| Streaming | Fake phát nhiều chunk/event theo kịch bản | Ghép chunk, kết thúc stream, hủy, lỗi giữa chừng, không phát trùng |
-| Structured output | Model trả JSON cố định | Mapping, validation, xử lý malformed response |
+| Application using `ChatClient` | Mock/fake the `ChatModel` that `ChatClient` is built from | Message content, roles, order, options, and response parser |
+| Service using `ChatModel` directly | Fake returning a version-compatible `ChatResponse` | `call(Prompt)` invocation count, prompt content, generation mapping |
+| RAG Advisor | Fake retriever/vector store, sometimes a fake model as well | Context injected in the right place, advisors run in the right order |
+| Tool callback | Fake callback recording input/output, or real tool with fake service | Tool name, schema, parameters, permission checks, and call count |
+| Streaming | Fake emitting multiple scripted chunks/events | Chunk assembly, stream completion, cancellation, mid-stream errors, no duplicates |
+| Structured output | Model returns fixed JSON | Mapping, validation, malformed response handling |
 
-Về mặt khái niệm, một test adapter ở lớp Spring AI có thể:
+Conceptually, an adapter test at the Spring AI layer can look like:
 
 ```text
 Given:
-  ChatModel giả nhận Prompt, trả ChatResponse dựng sẵn.
-  ChatClient thật được tạo từ ChatModel giả.
+  Fake ChatModel receives Prompt, returns pre-built ChatResponse.
+  Real ChatClient is constructed from the fake ChatModel.
 When:
-  Service gọi ChatClient.prompt().system(...).user(...).call().
+  Service calls ChatClient.prompt().system(...).user(...).call().
 Then:
-  Fake nhận đúng messages và model options.
-  Service nhận/parse được nội dung từ ChatResponse.
-  Không có request tới provider bên ngoài.
+  Fake receives the expected messages and model options.
+  Service receives/parses the content from ChatResponse.
+  No request is sent to an external provider.
 ```
 
-Lưu ý các kiểu như `Prompt`, `ChatResponse`, `AssistantMessage`, `Generation`, cấu trúc `ToolCall` và API tool advisor có thể khác nhau giữa các phiên bản Spring AI. Khi viết test ở mức này phải **đồng bộ chính xác với version của dự án**, tránh sao chép constructor hoặc builder từ bài hướng dẫn thuộc version khác. Để không phụ thuộc vào chữ ký SDK trong unit test, ví dụ code chính đã dùng adapter `SpringAiTextGenerator`.
+Note that types such as `Prompt`, `ChatResponse`, `AssistantMessage`, `Generation`, `ToolCall` structures, and tool advisor APIs may differ across Spring AI versions. When writing tests at this level, **align strictly with the project's version**, avoiding copying constructors or builders from guides for a different version. To avoid coupling unit tests to SDK signatures, the main code example used the `SpringAiTextGenerator` adapter.
 
-Khi cần kiểm tra giao tiếp với nhà cung cấp, HTTP stub hoặc contract test cần xác minh cả request thực tế được serialize và response được deserialise. Test với `ChatModel` giả chạy trong cùng tiến trình chưa phát hiện được việc provider thay đổi endpoint, field, headers hoặc giới hạn API.
+When testing communication with the provider, an HTTP stub or contract test must verify both actual serialized requests and deserialized responses. An in-process fake `ChatModel` test cannot detect changes to provider endpoints, fields, headers, or API limits.
 
-## 7. Ghi nhận metrics, traces và chi phí trong test giả lập
+## 7. Recording Metrics, Traces, and Cost in Mocked Tests
 
-Module Spring AI evaluation & observability quan tâm đồng thời chất lượng, **metrics, traces, chi phí và độ trễ**. Fake model hữu ích cho việc kiểm tra **luồng ghi nhận telemetry**, nhưng phải tách điều này khỏi số liệu vận hành thật.
+The Spring AI evaluation & observability module cares simultaneously about quality, **metrics, traces, cost, and latency**. Fake models are useful for testing **telemetry emission flows**, though this must stay separate from real operational numbers.
 
-| Có thể kiểm tra bằng fake | Phải đo hoặc đối chiếu với model thật |
+| Can be verified with fakes | Must be measured or cross-checked with a real model |
 |---|---|
-| Có phát event `llm.request` / `llm.error` theo nhánh xử lý không? | Tần suất lỗi provider thực tế |
-| Có giữ cùng correlation/request/trace ID qua RAG và tool không? | Phân bố traces, lỗi mạng và hành vi provider thực |
-| Có gắn prompt version, model label, index version vào bản ghi không? | Chất lượng so sánh giữa các phiên bản thật |
-| Khi fake trả token metadata cố định, bộ tính chi phí có áp dụng đúng bảng giá giả định không? | Token usage thật, bảng giá có hiệu lực, chi phí hóa đơn thực |
-| Khi fake clock tiến 100 ms, code có tính thời gian đúng không? | Độ trễ p50/p95/p99 của retriever, tool và model thật |
-| Có tránh ghi prompt chứa PII vào metric labels không? | Tuân thủ chính sách dữ liệu trong hệ thống vận hành |
+| Are `llm.request` / `llm.error` events emitted per branch? | Actual provider error frequency |
+| Is the same correlation/request/trace ID preserved across RAG and tools? | Real trace distributions, network errors, and provider behavior |
+| Are prompt version, model label, and index version attached to records? | Comparative quality across real versions |
+| When a fake returns fixed token metadata, does the cost calculator apply the assumed pricing table properly? | Actual token usage, active pricing table, real invoice cost |
+| When a fake clock advances 100 ms, does the code calculate duration properly? | Real p50/p95/p99 latency of retriever, tools, and model |
+| Are prompts containing PII kept out of metric labels? | Compliance with data policies in production systems |
 
-Một test có thể dùng `SimpleMeterRegistry` của Micrometer để kiểm tra việc gia tăng counter, hoặc một observation handler chỉ ghi nhận event. Ví dụ minh họa trực tiếp Micrometer:
+A test can use Micrometer's `SimpleMeterRegistry` to verify counter increments, or an observation handler that only records events. Direct Micrometer illustration:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -646,66 +646,66 @@ try (var registry = new SimpleMeterRegistry()) {
 }
 ```
 
-Đoạn mã trên chỉ minh họa **kiểm tra metric recorder**. Để xác minh một **luồng ứng dụng**, registry phải được tiêm vào đúng component thực sự thực thi nhánh fallback và assertion phải đọc kết quả **sau khi gọi service**, không tự tăng counter trong chính test rồi kết luận luồng đã phát metric.
+The snippet above only illustrates **testing a metric recorder**. To verify an **application flow**, the registry must be injected into the real component executing the fallback branch and assertions must read the result **after calling the service**—never increment a counter inside the test itself and conclude the flow emitted the metric.
 
-Khi đo thời gian, có thể tiêm `Clock` hoặc `Ticker` giả để xác minh phép tính. Một model fake trả lời ngay lập tức không có ý nghĩa để đánh giá latency thực, cũng không trả token thật để suy ra chi phí. Với Spring AI, tên các metric/span có thể thay đổi theo version; hãy dùng tên/attribute đã chuẩn hóa theo phiên bản dự án đang chạy. Tránh đưa văn bản prompt, full response, người dùng hoặc mã đơn hàng vào nhãn metric có cardinality cao. Những dữ liệu cần phân tích nên đặt trong trace/log có kiểm soát và được che dữ liệu nhạy cảm.
+When measuring time, inject a fake `Clock` or `Ticker` to verify calculations. A fake model that responds instantaneously is meaningless for evaluating real latency, nor does it return real tokens for deriving cost. With Spring AI, metric/span names may vary by version; use names/attributes standardized for the project's version. Avoid putting prompt text, full responses, users, or order IDs into high-cardinality metric labels. Data needed for analysis should go into controlled traces/logs with sensitive fields redacted.
 
-## 8. Test matrix cho RAG và tool calling
+## 8. Test Matrix for RAG and Tool Calling
 
-Trước khi triển khai fake, nên xác định rõ **nhánh logic cần giữ ổn định**. Bảng sau là bộ test gợi ý:
+Before implementing fakes, clearly define the **logic branches that must remain stable**. The table below is a suggested test suite:
 
-| Case | Input fake | Kỳ vọng xác định |
+| Case | Fake input | Deterministic expectation |
 |---|---|---|
-| RAG-01 | Retriever trả một chunk có `id=policy-v2`; model trả câu cố định | Prompt có chunk + ID, model được gọi một lần |
-| RAG-02 | Retriever trả rỗng | Fallback và không gọi model |
-| RAG-03 | Retriever trả hai chunk theo thứ tự chọn | Prompt giữ đúng thứ tự hoặc áp dụng quy tắc sort xác định |
-| RAG-04 | Retriever trả tài liệu trùng/không đủ quyền | Logic dedup/filter loại đúng chunk trước khi gửi model |
-| RAG-05 | Model trả rỗng, sai JSON, thiếu citations | Validator xử lý lỗi, không âm thầm coi là hợp lệ |
-| TOOL-01 | Model lượt 1 đề nghị tool hợp lệ, lượt 2 trả lời | Gọi tool đúng một lần, đưa kết quả vào lượt 2 |
-| TOOL-02 | Model đề nghị tool không được phép | Chặn trước khi thực thi |
-| TOOL-03 | Model thiếu hoặc làm sai `orderId` | Không gọi API nghiệp vụ |
-| TOOL-04 | Model gọi tool lặp vượt giới hạn | Dừng và phát lỗi có kiểm soát |
-| TOOL-05 | Tool timeout/đổi schema | Retry/fallback theo chính sách, không tái thực thi nguy hiểm |
-| OBS-01 | Nhánh fallback, thành công, lỗi được kích hoạt bằng fake | Phát metric/event đúng nhãn và số lần |
-| OBS-02 | Đồng hồ giả, token usage giả | Phép tính và format đúng; không diễn giải là hiệu năng model thật |
+| RAG-01 | Retriever returns one chunk with `id=policy-v2`; model returns a fixed sentence | Prompt includes chunk + ID, model is called once |
+| RAG-02 | Retriever returns empty | Fallback triggers and model is not called |
+| RAG-03 | Retriever returns two chunks in selected order | Prompt preserves order or applies deterministic sorting rule |
+| RAG-04 | Retriever returns duplicate or unauthorized documents | Dedup/filter logic removes the right chunks before sending to model |
+| RAG-05 | Model returns empty, invalid JSON, or missing citations | Validator handles the error instead of silently accepting it |
+| TOOL-01 | Model turn 1 proposes allowed tool, turn 2 answers | Tool is called once, result is passed into turn 2 |
+| TOOL-02 | Model proposes disallowed tool | Blocked before execution |
+| TOOL-03 | Model omits or corrupts `orderId` | Business API is not called |
+| TOOL-04 | Model repeats tool calls past limit | Stops and emits a controlled error |
+| TOOL-05 | Tool times out / changes schema | Retries/falls back per policy without dangerous re-execution |
+| OBS-01 | Fallback, success, and error branches triggered via fakes | Metrics/events emitted with exact labels and counts |
+| OBS-02 | Fake clock, fake token usage | Math and formatting are right; never interpreted as real model performance |
 
-Với mỗi case, lưu rõ **test name, input fixture, expected behavior** và thành phần thật đang được kiểm tra. Có thể tổ chức fixture theo kịch bản `rag/no-evidence`, `rag/invalid-json`, `tools/unknown-tool` để bổ sung khi tìm thấy lỗi hồi quy. Test data không được chứa API key hoặc thông tin cá nhân thực.
+For each case, record a clear **test name, input fixture, expected behavior**, and the real component under test. Fixtures can be organized by scenario such as `rag/no-evidence`, `rag/invalid-json`, and `tools/unknown-tool` so regression failures can be added easily. Test data must not contain API keys or real personal information.
 
-### Tránh kiểm thử quá sát câu chữ của prompt
+### Avoid testing prompt wording too brittlely
 
-Ví dụ kiểm tra `assertEquals` toàn bộ prompt dài hàng nghìn ký tự có thể khiến test thất bại sau thay đổi trình bày không làm thay đổi hành vi. Khi yêu cầu là **cấu trúc context**, hãy kiểm tra các bất biến: có câu hỏi, có ID nguồn, có ranh giới tài liệu, có chính sách xử lý nguồn rỗng. Khi yêu cầu là **phiên bản prompt chính xác** (ví dụ đã khóa cho một release), kiểm tra snapshot có version và review thay đổi snapshot có chủ đích.
+For instance, checking `assertEquals` against an entire multi-thousand-character prompt can break tests after formatting edits that do not change behavior. When the requirement is **context structure**, test invariants: presence of question, source IDs, document boundaries, and empty-source handling policy. When the requirement is an **exact prompt version** (such as one locked for a release), test versioned snapshots and review snapshot diffs intentionally.
 
-Không thể chỉ dùng `contains("14 ngày")` để xác minh grounding: prompt có chứa một mệnh đề đúng không có nghĩa model thực tế sẽ áp dụng nó. Đây là lý do các test trên phải được ghép với evaluation.
+Using `contains("14 days")` alone cannot verify grounding: having a true statement in the prompt does not mean the model will actually follow it. This is why these tests must be paired with evaluation.
 
-## 9. Mối quan hệ với đánh giá mô hình thật
+## 9. Relationship to Real-Model Evaluation
 
-Ba tầng kiểm thử phối hợp với nhau:
+The three testing layers work together:
 
 ```mermaid
 flowchart TD
-    U["Thay đổi code / prompt / model / index"] --> D["Deterministic tests: fake model, fake retriever/tool"]
+    U["Code / prompt / model / index change"] --> D["Deterministic tests: fake model, fake retriever/tool"]
     D -->|Pass| C["Contract & integration tests"]
-    C -->|Pass| E["Evaluation trên model thật"]
+    C -->|Pass| E["Evaluation on real model"]
     E --> M["Relevance • Groundedness • Fact checking • Tool accuracy"]
-    M --> O["Đối chiếu metrics/traces/cost/latency"]
-    O --> G{"Đạt ngưỡng chất lượng và SLO?"}
-    G -->|Có| R["Có thể xét phát hành"]
-    G -->|Không| F["Phân tích regression và bổ sung case"]
+    M --> O["Cross-check metrics/traces/cost/latency"]
+    O --> G{"Meets quality thresholds and SLOs?"}
+    G -->|Yes| R["Candidate for release"]
+    G -->|No| F["Analyze regression and add test cases"]
     F --> D
 ```
 
-Deterministic test đặc biệt có ích khi thay đổi `prompt template`, `retriever orchestration`, `tool dispatcher`, retry hoặc schema parser. Nếu chúng pass nhưng evaluation lại giảm:
+Deterministic tests are especially helpful when changing `prompt template`, `retriever orchestration`, `tool dispatcher`, retry logic, or schema parsers. If they pass while evaluation drops:
 
-- **Nguồn retrieval sai:** kiểm tra retrieved document IDs, score, metadata filter và version index/embedding.
-- **Nguồn đúng nhưng câu trả lời sai:** kiểm tra prompt đã gửi, model version, context length và cách model dùng chứng cứ.
-- **Model chọn nhầm tool:** kiểm tra tool descriptions, schema, lời gọi thực tế và dữ liệu task; test giả lập chỉ chứng minh dispatcher xử lý tool request thế nào.
-- **Chi phí/độ trễ tăng:** kiểm tra token usage, số model turns, retry, span của từng bước; không suy ra p95 từ test dùng fake model.
+- **Wrong retrieved sources:** check retrieved document IDs, scores, metadata filters, and index/embedding versions.
+- **Right sources but wrong answer:** check the prompt actually sent, model version, context length, and how the model uses evidence.
+- **Model picks the wrong tool:** check tool descriptions, schemas, actual calls, and task data; mocked tests only prove how the dispatcher handles a tool request.
+- **Cost/latency increases:** check token usage, number of model turns, retries, and per-step spans; do not infer p95 from tests using fake models.
 
-**Nguyên tắc phân vai:** Unit test bằng fake trả lời “Code sẽ làm gì *nếu* mô hình trả X?”; model evaluation trả lời “Trong thực tế mô hình *có* trả X, trả đúng hay đưa ra hành vi mong muốn không?”. Hai câu hỏi khác nhau và đều cần thiết.
+**Division of responsibility:** Unit tests with fakes answer "What will the code do *if* the model returns X?"; model evaluation answers "In practice, *does* the model return X, answer accurately, and exhibit the desired behavior?" These are two different questions, and both are necessary.
 
-### Quản lý phiên bản và khả năng tái lập
+### Versioning and reproducibility
 
-Để một lỗi có thể điều tra sau nhiều phiên bản prompt, model và pipeline, lưu trong kết quả evaluation:
+To keep a failure investigable across multiple prompt, model, and pipeline versions, store in evaluation results:
 
 ```json
 {
@@ -724,55 +724,55 @@ Deterministic test đặc biệt có ích khi thay đổi `prompt template`, `re
 }
 ```
 
-Các giá trị chỉ để minh họa định dạng, không phải kết quả đo thật. Khi lưu lần chạy bằng fake, nên đặt `mode="simulated"` để tách hẳn với số liệu model thật; không đưa điểm từ fake vào dashboard đánh giá chất lượng ngôn ngữ như thể đó là kết quả thật.
+These values only illustrate the format, not real measurement results. When saving runs executed with fakes, set `mode="simulated"` to separate them completely from real-model data; never feed scores from fakes into language-quality evaluation dashboards as if they were real results.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to Avoid
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Fake luôn trả “OK” bất kể input | Không phát hiện prompt thiếu tài liệu hoặc lời gọi model dư | Ghi request, xác minh số lượt và dùng scripted outputs |
-| Mock mọi method của chính service đang kiểm thử | Test chỉ xác minh cách mock đã được cấu hình | Giữ logic service thật, mock phụ thuộc ở ranh giới |
-| Dùng fake để báo “relevance đạt 100%” | Điểm chỉ phản ánh câu trả lời do test tự điền | Đánh giá trên model thật với dataset và rubric rõ |
-| Kiểm tra nguyên văn câu trả lời từ LLM thật bằng `assertEquals` | Test dễ flaky dù câu trả lời vẫn đúng về nghĩa | Dùng fake cho nhánh xác định; rubric và evaluator cho ngữ nghĩa |
-| Không kiểm tra request fake nhận được | Fake trả đúng dù prompt/context bị lỗi | Ghi nhận và assert nội dung/metadata quan trọng |
-| Cho phép model giả đề xuất tool bất kỳ | Có thể bỏ sót kiểm tra allowlist và quyền | Test tool hợp lệ, tool bị cấm, tham số sai, giới hạn lượt gọi |
-| Test timeout bằng `Thread.sleep` thực | Test chậm và phụ thuộc scheduling | Inject clock, scheduler, backoff fake |
-| Coi mock ChatModel là kiểm tra tương thích provider | Không phát hiện thay đổi API thực | Bổ sung contract/integration smoke test |
-| Coi latency/token của fake là số liệu production | Kết luận sai về chi phí và SLO | Đo metrics/traces trên model và hạ tầng thật |
-| Gắn snapshot test với dữ liệu nhạy cảm | Lộ dữ liệu qua repository và CI logs | Dùng dữ liệu giả, redaction và quyền truy cập |
+| Fake always returns "OK" regardless of input | Misses prompts lacking documents or redundant model calls | Record requests, verify turn counts, and use scripted outputs |
+| Mocking every method of the service under test | Test only verifies how the mock was configured | Keep service logic real, mock dependencies at boundaries |
+| Using a fake to report "100% relevance" | Score only reflects answers written by the test itself | Evaluate on a real model with clear dataset and rubric |
+| Checking real LLM responses verbatim with `assertEquals` | Tests become flaky even when answers are semantically right | Use fakes for deterministic branches; rubrics and evaluators for semantics |
+| Not inspecting the requests received by the fake | Fake returns right output even when prompt/context is broken | Record and assert critical content and metadata |
+| Letting the fake model propose arbitrary tools | May miss allowlist and permission checks | Test allowed tools, forbidden tools, bad arguments, and turn limits |
+| Testing timeouts with real `Thread.sleep` | Slow tests dependent on OS scheduling | Inject fake clocks, schedulers, and backoffs |
+| Treating a mocked ChatModel as provider compatibility verification | Misses real API changes | Add contract/integration smoke tests |
+| Treating fake latency/tokens as production metrics | Wrong conclusions about cost and SLOs | Measure metrics/traces on real models and infrastructure |
+| Committing sensitive data in snapshot tests | Data leakage via repository and CI logs | Use synthetic data, redaction, and access controls |
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Thiết kế một chatbot hỗ trợ khách hàng có hai khả năng: trả lời chính sách đổi hàng từ RAG và kiểm tra đơn hàng qua `getOrderStatus`. Dùng dữ liệu **giả định**: `policy-v2` quy định 14 ngày; đơn `DH-001` có trạng thái “Đang giao”.
+Design a customer support chatbot with two capabilities: answering exchange policy questions via RAG and checking orders via `getOrderStatus`. Use **hypothetical** data: `policy-v2` specifies 14 days; order `DH-001` has status "In transit."
 
-**Phần A — RAG xác định**
+**Part A — Deterministic RAG**
 
-1. Tạo một fake retriever trả `policy-v2` và scripted model trả “14 ngày”.
-2. Test rằng prompt chứa câu hỏi, nội dung tài liệu và ID nguồn; model được gọi đúng một lần.
-3. Cho retriever trả danh sách rỗng: xác minh fallback và không gọi model.
-4. Cho model trả chuỗi rỗng: xác minh lỗi được xử lý thay vì phát câu trả lời rỗng.
+1. Create a fake retriever returning `policy-v2` and a scripted model returning "14 days."
+2. Test that the prompt contains the question, document content, and source ID, and that the model is called once.
+3. Have the retriever return an empty list: verify fallback and no model call.
+4. Have the model return a blank string: verify the error is handled instead of emitting an empty answer.
 
-**Phần B — Tool calling xác định**
+**Part B — Deterministic Tool Calling**
 
-1. Fake model trả `CallTool("getOrderStatus", {"orderId":"DH-001"})`, rồi `FinalAnswer("Đơn đang giao")`.
-2. Fake tool ghi nhận mã đơn hàng và trả “Đang giao”.
-3. Test số lần gọi model, số lần gọi tool và nội dung lượt thứ hai.
-4. Thử `refundOrder`, `orderId` thiếu và hai lần gọi tool liên tiếp: xác minh luồng dừng đúng quy tắc.
+1. Fake model returns `CallTool("getOrderStatus", {"orderId":"DH-001"})`, then `FinalAnswer("Order is in transit")`.
+2. Fake tool records the order ID and returns "In transit."
+3. Test model call count, tool call count, and the content of the second turn.
+4. Try `refundOrder`, a missing `orderId`, and two consecutive tool calls: verify the flow stops per rules.
 
-**Phần C — Kết nối với evaluation và observability**
+**Part C — Connecting to Evaluation and Observability**
 
-1. Thêm nhãn `promptVersion` và `pipelineVersion` trong event hoặc trace thử nghiệm.
-2. Chạy deterministic test trong mỗi pull request.
-3. Tạo tập evaluation riêng gồm câu có nguồn đúng, không có nguồn và câu hỏi cần tool; gọi model thật theo lịch hoặc trước phát hành.
-4. So sánh relevance, groundedness, tool-call accuracy, token, chi phí và latency khi thay đổi prompt/model/index. Dựa vào trace để tìm nguyên nhân nếu điểm giảm.
+1. Add `promptVersion` and `pipelineVersion` labels in test events or traces.
+2. Run deterministic tests on every pull request.
+3. Build a separate evaluation set containing questions with valid sources, no sources, and tool-requiring questions; call a real model on a schedule or before release.
+4. Compare relevance, groundedness, tool-call accuracy, tokens, cost, and latency across prompt/model/index changes. Use traces to diagnose root causes if scores drop.
 
-**Câu hỏi tự kiểm tra:** Fake model luôn trả “14 ngày”, toàn bộ unit test xanh, nhưng khi dùng model thật chatbot lại trả “30 ngày”. Test đã bỏ sót lỗi gì? Đáp án: unit test không kiểm tra khả năng mô hình thật đọc và tuân thủ chứng cứ. Hãy kiểm tra tài liệu đã truy xuất và prompt thực tế trong trace, sau đó chạy evaluation có nguồn chuẩn để xác định lỗi retrieval hay generation.
+**Self-check question:** A fake model always returns "14 days," all unit tests are green, yet when using a real model the chatbot answers "30 days." What bug did the tests miss? Answer: unit tests do not verify the real model's ability to read and obey evidence. Check the retrieved documents and actual prompt in the trace, then run evaluation with reference sources to determine whether it is a retrieval or generation failure.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Giả lập model** giúp khóa một phụ thuộc có biến động để kiểm thử logic ứng dụng theo cách nhanh, rẻ và tái lập được.
-- **Scripted fake có request history** hiệu quả hơn fake luôn trả cùng một câu; nó phát hiện lời gọi dư, thiếu, sai thứ tự và sai nội dung.
-- **RAG** cần kiểm tra context, nguồn truy xuất, fallback và xử lý response; **tool calling** cần kiểm tra tên tool, tham số, quyền, thứ tự, số lượt và xử lý lỗi.
-- Với **Spring AI**, nên đặt fake ở ranh giới nghiệp vụ để unit test bền vững; dùng fake `ChatModel` hoặc HTTP stub khi kiểm tra tích hợp thật của `ChatClient`.
-- Fake có thể kiểm tra **cơ chế phát metrics/traces và phép tính giả lập**, nhưng không đo được chất lượng câu trả lời, token, chi phí hay latency thực của mô hình.
-- Chiến lược đáng tin cậy kết hợp **deterministic tests → contract/integration tests → real-model evaluation → observability**, đồng thời quản lý phiên bản prompt, model, dataset và pipeline.
+- **Mocking models** pins a variable dependency so application logic can be tested quickly, cheaply, and reproducibly.
+- **Scripted fakes with request history** are more effective than fakes returning a single fixed string; they catch extra calls, missing calls, wrong ordering, and wrong content.
+- **RAG** needs tests for context, retrieved sources, fallbacks, and response handling; **tool calling** needs tests for tool names, parameters, permissions, ordering, turn counts, and error handling.
+- In **Spring AI**, place fakes at business boundaries to keep unit tests resilient; use fake `ChatModel` or HTTP stubs when testing real `ChatClient` integration.
+- Fakes can verify **metric/trace emission mechanisms and simulated calculations**, but cannot measure real answer quality, tokens, cost, or model latency.
+- A reliable strategy combines **deterministic tests → contract/integration tests → real-model evaluation → observability**, while versioning prompts, models, datasets, and pipelines.

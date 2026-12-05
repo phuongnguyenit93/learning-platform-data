@@ -1,14 +1,14 @@
-# Rủi ro ứng dụng không khởi động vì violation
+# Risk of Application Failing to Start Due to Violations
 
-Spring Modulith có thể kiểm tra cấu trúc application module ngay khi ứng dụng khởi động. Nếu bật runtime verification và mô hình module có vi phạm, Spring Boot sẽ dừng quá trình khởi động thay vì đưa một ứng dụng có ranh giới kiến trúc sai vào phục vụ request. Cơ chế này giúp phát hiện lỗi sớm ở môi trường chạy, nhưng cũng tạo ra rủi ro vận hành: một vi phạm kiến trúc chưa được xử lý có thể khiến instance không khởi động được.
+Spring Modulith can verify the application module structure as soon as the application starts up. If runtime verification is enabled and the module model contains violations, Spring Boot will halt startup rather than letting an application with broken architectural boundaries serve requests. This mechanism helps catch errors early in the runtime environment, but it also introduces an operational risk: an unresolved architectural violation can prevent an instance from starting.
 
-Runtime verification không tự bật chỉ vì dự án có các annotation như @ApplicationModule hoặc @NamedInterface. Để kích hoạt, ứng dụng cần có artifact spring-modulith-runtime trên runtime classpath và cấu hình spring.modulith.runtime.verification-enabled=true. Giá trị mặc định của property này là false. Vì vậy, cần phân biệt rõ kiểm tra trong test, kiểm tra khi khởi động và các lỗi khởi tạo Spring thông thường.
+Runtime verification does not turn itself on merely because a project has annotations such as @ApplicationModule or @NamedInterface. To activate it, the application needs the spring-modulith-runtime artifact on the runtime classpath and the configuration spring.modulith.runtime.verification-enabled=true. This property defaults to false. Therefore, it is important to clearly distinguish verification in tests, verification on startup, and ordinary Spring initialization failures.
 
-Trong SPRING_MODULITH_MODULE_MODEL, bài học này giải thích điều kiện khiến violation chặn startup, các loại vi phạm có thể được phát hiện, cách chẩn đoán log và cách triển khai runtime verification an toàn qua CI, staging và production.
+Within SPRING_MODULITH_MODULE_MODEL, this lesson explains the conditions under which a violation blocks startup, the types of violations that can be detected, how to diagnose logs, and how to roll out runtime verification safely across CI, staging, and production.
 
-## 1. Phân biệt verification trong test và verification lúc runtime
+## 1. Distinguishing verification in tests from verification at runtime
 
-Spring Modulith cung cấp ApplicationModules.verify() để kiểm tra mô hình application module. Cách dùng phổ biến là gọi phương thức này trong một JUnit test:
+Spring Modulith provides ApplicationModules.verify() to verify the application module model. The common usage is calling this method inside a JUnit test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -23,26 +23,26 @@ class ModularityTests {
 }
 ~~~
 
-Trong cách dùng này, vi phạm làm test thất bại. Nó không tự làm ứng dụng production dừng khởi động, vì test thường chạy trong test task hoặc CI chứ không nằm trong runtime classpath của ứng dụng.
+In this usage, violations fail the test. It does not automatically stop the production application from starting, because tests normally run in a test task or CI and are not part of the application's runtime classpath.
 
-Runtime verification là lựa chọn riêng. Khi bật tính năng runtime support, Spring Modulith tự động tạo bộ kiểm tra module trong quá trình bootstrap. Nếu bộ kiểm tra phát hiện violation, nó ném lỗi và Spring Boot không hoàn tất khởi động ứng dụng.
+Runtime verification is a separate option. When runtime support is enabled, Spring Modulith automatically creates the module verifier during bootstrap. If the verifier detects a violation, it throws an error and Spring Boot does not complete application startup.
 
-| Cách kiểm tra | Thời điểm | Hậu quả khi có violation |
+| Check method | Timing | Consequence when violations exist |
 |---|---|---|
-| ApplicationModules.verify() trong JUnit | Khi chạy test | Test thất bại; build/CI có thể bị chặn |
-| Runtime verification | Trong quá trình ứng dụng khởi động | Startup bị abort; instance không sẵn sàng phục vụ |
-| Spring context test | Khi test tạo ApplicationContext | Test thất bại nếu bean hoặc cấu hình không khởi tạo được |
-| Runtime bean initialization | Khi Spring tạo bean | Ứng dụng có thể dừng vì lỗi dependency injection hoặc cấu hình |
+| ApplicationModules.verify() in JUnit | When running tests | Test fails; build/CI can be blocked |
+| Runtime verification | During application startup | Startup is aborted; instance is not ready to serve |
+| Spring context test | When test creates ApplicationContext | Test fails if beans or configuration cannot be initialized |
+| Runtime bean initialization | When Spring creates beans | Application may stop due to dependency injection or configuration errors |
 
-Không nên suy luận rằng mọi module violation đều tự động làm ứng dụng không khởi động. Hậu quả đó xảy ra khi runtime verification được kích hoạt hoặc khi ứng dụng tự gọi verify trong một hook khởi động.
+You should not assume every module violation automatically prevents the application from starting. That outcome happens when runtime verification is enabled or when the application explicitly calls verify in a startup hook.
 
-## 2. Hai điều kiện để bật runtime verification
+## 2. Two conditions to enable runtime verification
 
-Runtime verification cần cả thư viện runtime và property bật tính năng.
+Runtime verification requires both the runtime library and the enabling property.
 
-### Thêm spring-modulith-runtime
+### Adding spring-modulith-runtime
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -50,7 +50,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -60,11 +60,11 @@ Với Maven:
 </dependency>
 ~~~
 
-Hãy để Spring Modulith BOM hoặc dependency management của dự án quản lý phiên bản đồng bộ giữa các artifact Spring Modulith.
+Let the Spring Modulith BOM or the project's dependency management keep versions synchronized across Spring Modulith artifacts.
 
-### Bật property
+### Enabling the property
 
-Trong application.yml:
+In application.yml:
 
 ~~~yaml
 spring:
@@ -73,45 +73,45 @@ spring:
       verification-enabled: true
 ~~~
 
-Property đầy đủ là spring.modulith.runtime.verification-enabled. Mặc định là false. Khi runtime artifact có mặt và property được bật, auto-configuration đăng ký RuntimeApplicationModuleVerifier để xác minh module arrangement khi ứng dụng khởi động.
+The full property is spring.modulith.runtime.verification-enabled. It defaults to false. When the runtime artifact is present and the property is enabled, auto-configuration registers RuntimeApplicationModuleVerifier to verify the module arrangement when the application starts.
 
-Hai trường hợp cần phân biệt:
+Two cases to distinguish:
 
-| Runtime artifact | Property | Kết quả |
+| Runtime artifact | Property | Result |
 |---|---|---|
-| Không có | false hoặc true | Không có runtime verifier do Spring Modulith runtime cung cấp; property cần artifact này để có tác dụng |
-| Có | false | Runtime support có thể được cấu hình, nhưng module verification lúc startup vẫn tắt |
-| Có | true | Module arrangement được kiểm tra khi startup; violation làm startup abort |
+| Absent | false or true | No runtime verifier provided by Spring Modulith runtime; the property requires this artifact to take effect |
+| Present | false | Runtime support may be configured, but startup module verification remains disabled |
+| Present | true | Module arrangement is verified at startup; violations abort startup |
 
-Chỉ thêm dependency runtime chưa có nghĩa ứng dụng sẽ bị chặn bởi module violation. Property bật verification mới là công tắc quyết định.
+Simply adding the runtime dependency does not mean the application will be blocked by module violations. The verification property is the deciding switch.
 
-## 3. Từ phiên bản nào có runtime verification?
+## 3. Which version introduced runtime verification?
 
-Runtime verification qua property spring.modulith.runtime.verification-enabled thuộc dòng Spring Modulith 2.0 trở lên. Các dự án dùng Spring Modulith 1.x không nên giả định property này có sẵn hoặc có cùng hành vi.
+Runtime verification via spring.modulith.runtime.verification-enabled belongs to Spring Modulith 2.0 and later. Projects using Spring Modulith 1.x should not assume this property is available or behaves the same way.
 
-Trước khi bật:
+Before enabling it:
 
-- Kiểm tra phiên bản Spring Modulith thực tế do BOM quản lý.
-- Đọc tài liệu runtime tương ứng với phiên bản đang dùng.
-- Không nâng riêng spring-modulith-runtime lệch phiên bản với các artifact Spring Modulith khác.
-- Nếu đang ở dòng 1.x, tiếp tục bảo vệ module structure bằng JUnit architecture test cho tới khi dự án nâng cấp phù hợp.
+- Check the actual Spring Modulith version managed by the BOM.
+- Read the runtime documentation corresponding to the version in use.
+- Do not upgrade spring-modulith-runtime alone out of sync with other Spring Modulith artifacts.
+- If still on 1.x, continue protecting module structure with JUnit architecture tests until the project upgrades appropriately.
 
-Nếu cấu hình property nhưng artifact hoặc phiên bản không hỗ trợ runtime verifier, đừng kết luận rằng ứng dụng đang được bảo vệ. Hãy xác nhận dependency runtime và hành vi thực tế theo tài liệu của phiên bản.
+If the property is configured but the artifact or version does not support the runtime verifier, do not conclude the application is protected. Verify the runtime dependency and actual behavior against that version's documentation.
 
-## 4. Runtime verifier kiểm tra những violation nào?
+## 4. Which violations does the runtime verifier check?
 
-Runtime verifier sử dụng mô hình application module và các quy tắc verification của Spring Modulith. Các nhóm quy tắc cốt lõi gồm:
+The runtime verifier uses the application module model and Spring Modulith's verification rules. Core rule categories include:
 
-| Nhóm violation | Ví dụ | Vì sao cần xử lý |
+| Violation category | Example | Why it must be fixed |
 |---|---|---|
-| Dependency cycle | order → inventory → catalog → order | Các module tạo thành vòng phụ thuộc, khó thay đổi độc lập |
-| Truy cập internal package | order import inventory.internal.InventoryRepository | Consumer phụ thuộc vào chi tiết triển khai chưa được provider công bố |
-| Dependency ngoài whitelist | order chỉ cho phép inventory nhưng tham chiếu trực tiếp payment | Quan hệ module vượt khỏi dependency đã khai báo |
-| Quy tắc kiến trúc bổ sung | jMolecules rule được kích hoạt khi integration tương ứng có trên classpath | Các ràng buộc bổ sung cũng có thể góp phần tạo verification failure |
+| Dependency cycle | order → inventory → catalog → order | Modules form a circular dependency, making independent changes difficult |
+| Internal package access | order imports inventory.internal.InventoryRepository | Consumer depends on implementation details not exposed by the provider |
+| Dependency outside whitelist | order only allows inventory yet directly references payment | Module relationship exceeds declared dependencies |
+| Additional architectural rules | jMolecules rules activated when the corresponding integration is on the classpath | Additional constraints can also contribute to verification failures |
 
 ### Dependency cycle
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -120,11 +120,11 @@ flowchart LR
     Catalog --> Order
 ~~~
 
-Đường đi order → inventory → catalog → order là một chu kỳ. Cần lần từng cạnh để xác định reference tạo ra quan hệ ngược và tái cấu trúc quyền sở hữu hợp đồng hoặc hướng giao tiếp.
+The path order → inventory → catalog → order is a cycle. Trace each edge to identify the reference creating the backward relationship and refactor contract ownership or communication direction.
 
-### Truy cập internal package
+### Internal package access
 
-Một kiểu public nằm trong package con chưa expose vẫn có thể vi phạm encapsulation:
+A public type inside an unexposed subpackage can still violate encapsulation:
 
 ~~~java
 package com.example.shop.order.internal;
@@ -140,11 +140,11 @@ class PlaceOrderService {
 }
 ~~~
 
-Nếu inventory là closed module, order cần sử dụng API package gốc hoặc Named Interface mà inventory công bố, thay vì import repository nội bộ.
+If inventory is a closed module, order needs to use the root API package or a Named Interface exposed by inventory instead of importing the internal repository.
 
-### Dependency không nằm trong allowedDependencies
+### Dependency not in allowedDependencies
 
-Nếu order khai báo:
+If order declares:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -153,56 +153,56 @@ Nếu order khai báo:
 package com.example.shop.order;
 ~~~
 
-nhưng code của order tham chiếu trực tiếp kiểu thuộc payment, verification sẽ phát hiện dependency không nằm trong whitelist. Nếu dependency có chủ đích, hãy khai báo đúng module identifier hoặc named interface. Nếu không, loại bỏ reference hoặc chuyển trách nhiệm về đúng module.
+but code in order directly references a type belonging to payment, verification will catch the non-whitelisted dependency. If the dependency is intentional, declare the proper module identifier or named interface. If not, remove the reference or move the responsibility to the right module.
 
-## 5. Vì sao violation có thể làm startup thất bại?
+## 5. Why can violations cause startup to fail?
 
-Khi runtime verification được bật, Spring Modulith tạo mô hình module từ ứng dụng và chạy các quy tắc verification trong quá trình bootstrap. Nếu có violation, verifier không cho ứng dụng tiếp tục khởi động như thể cấu trúc đã hợp lệ.
+When runtime verification is enabled, Spring Modulith builds the module model from the application and runs verification rules during bootstrap. If violations exist, the verifier prevents the application from continuing startup as though the structure were valid.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 flowchart TD
-    A["Spring Boot bắt đầu bootstrap"] --> B["Runtime auto-configuration"]
-    B --> C["Tạo ApplicationModules model"]
+    A["Spring Boot starts bootstrap"] --> B["Runtime auto-configuration"]
+    B --> C["Build ApplicationModules model"]
     C --> D["RuntimeApplicationModuleVerifier"]
-    D --> E{"Có violation?"}
-    E -->|Không| F["Tiếp tục startup"]
-    E -->|Có| G["Ném verification failure"]
-    G --> H["Spring Boot báo lỗi và abort startup"]
+    D --> E{"Has violations?"}
+    E -->|No| F["Continue startup"]
+    E -->|Yes| G["Throw verification failure"]
+    G --> H["Spring Boot reports error and aborts startup"]
 ~~~
 
-Điều này là fail-fast có chủ đích. Ứng dụng không được đưa vào trạng thái sẵn sàng nếu mô hình module vi phạm các quy tắc mà nhóm đã yêu cầu runtime kiểm tra.
+This is intentional fail-fast behavior. The application is not allowed to enter a ready state if the module model violates rules that the team asked the runtime to enforce.
 
-Hệ quả vận hành có thể gồm:
+Operational consequences can include:
 
-- Instance mới không thể chuyển sang trạng thái ready.
-- Deployment rollout bị đình trệ nếu instance mới không khởi động được.
-- Orchestrator có thể restart container nhiều lần nếu restart policy tiếp tục áp dụng.
-- Nếu thay thế toàn bộ replica cũ trước khi instance mới healthy, dịch vụ có nguy cơ mất khả năng phục vụ.
-- Một cấu hình sai được triển khai đồng loạt có thể làm nhiều instance cùng fail startup.
+- New instances cannot transition to the ready state.
+- Deployment rollouts stall if new instances fail to start.
+- Orchestrators may repeatedly restart containers if restart policies keep applying.
+- If all old replicas are replaced before new instances become healthy, the service risks losing availability.
+- A misconfiguration rolled out across replicas can cause multiple instances to fail startup simultaneously.
 
-Vì vậy, runtime verification nên được xem là một startup gate có ảnh hưởng trực tiếp tới khả năng triển khai.
+Therefore, runtime verification should be treated as a startup gate with direct impact on deployability.
 
-## 6. Violation không giống lỗi tạo Spring bean
+## 6. Violations are not the same as Spring bean creation errors
 
-Không phải mọi lỗi khiến ứng dụng không khởi động đều là module violation. Hãy phân biệt nguyên nhân:
+Not every error preventing application startup is a module violation. Distinguish the root causes:
 
-| Loại lỗi | Ví dụ | Cách kiểm tra |
+| Error type | Example | How to check |
 |---|---|---|
-| Module verification failure | Dependency cycle, internal package access, whitelist violation | ApplicationModules.verify() hoặc runtime verifier |
-| Bean creation failure | Không tìm được bean phù hợp để inject | Spring context test, đọc BeanCreationException |
-| Configuration failure | Thiếu property hoặc cấu hình không hợp lệ | Kiểm tra configuration binding và active profile |
-| Infrastructure failure | Không kết nối được database hoặc broker | Kiểm tra kết nối và health của hạ tầng |
-| Classpath/version failure | Thiếu class hoặc dependency không tương thích | Kiểm tra dependency management và runtime classpath |
+| Module verification failure | Dependency cycle, internal package access, whitelist violation | ApplicationModules.verify() or runtime verifier |
+| Bean creation failure | No matching bean found for injection | Spring context test, inspect BeanCreationException |
+| Configuration failure | Missing property or invalid configuration | Check configuration binding and active profiles |
+| Infrastructure failure | Cannot connect to database or broker | Check connectivity and infrastructure health |
+| Classpath/version failure | Missing class or incompatible dependencies | Inspect dependency management and runtime classpath |
 
-Ví dụ, một module có thể tuân thủ toàn bộ module boundary nhưng Spring context vẫn thất bại vì thiếu bean PaymentGateway. Ngược lại, Spring có thể tạo được tất cả bean nhưng runtime module verifier vẫn từ chối ứng dụng vì một module import internal package của module khác.
+For example, a module may respect every module boundary yet the Spring context still fails due to a missing PaymentGateway bean. Conversely, Spring may create all beans successfully while the runtime module verifier still rejects the application because one module imports an internal package of another.
 
-Đọc root cause và loại exception trước khi sửa. Không nên thêm whitelist hoặc mở module khi nguyên nhân thật sự là thiếu bean hay cấu hình database.
+Read the root cause and exception type before making changes. Do not add a whitelist entry or open a module when the real cause is a missing bean or database configuration.
 
-## 7. Cấu hình runtime verification theo môi trường
+## 7. Configuring runtime verification by environment
 
-Property có thể được quản lý theo profile hoặc external configuration. Ví dụ, bật trong môi trường staging:
+The property can be managed by profile or external configuration. For example, enabling it in staging:
 
 ~~~yaml
 spring:
@@ -214,38 +214,38 @@ spring:
       verification-enabled: true
 ~~~
 
-Nếu production cũng bật runtime verification, hãy bảo đảm cùng bộ kiểm tra đã chạy thành công ở CI và staging trước khi rollout. Không nên dựa vào việc chỉ staging có property nếu production cần được bảo vệ bằng cùng một gate.
+If production also enables runtime verification, ensure the same checks have already passed in CI and staging before rollout. Do not rely on having the property only in staging if production needs to be protected by the same gate.
 
-Quản lý cấu hình cần chú ý:
+Configuration management points to watch:
 
-- Kiểm tra profile thực sự được kích hoạt khi deploy.
-- Kiểm tra environment variable hoặc command-line argument có ghi đè property không.
-- Tránh để các replica trong cùng một deployment dùng cấu hình verification khác nhau ngoài chủ đích.
-- Ghi nhận rõ môi trường nào bật runtime verification.
-- Giữ cấu hình test architecture độc lập với property runtime.
+- Verify which profile is actually activated during deployment.
+- Check whether environment variables or command-line arguments override the property.
+- Avoid having replicas in the same deployment run with unintentionally different verification settings.
+- Document clearly which environments enable runtime verification.
+- Keep architecture test configuration independent from runtime properties.
 
-Spring Boot có thể nhận property từ nhiều nguồn. Khi một môi trường bất ngờ không khởi động, hãy xác minh effective configuration thay vì chỉ nhìn application.yml mặc định.
+Spring Boot can receive properties from many sources. When an environment unexpectedly fails to start, inspect the effective configuration instead of looking only at the default application.yml.
 
-## 8. Chẩn đoán startup failure do module violation
+## 8. Diagnosing startup failures caused by module violations
 
-Khi ứng dụng không khởi động, bắt đầu từ log của lần bootstrap thất bại:
+When the application fails to start, begin with the logs from the failed bootstrap:
 
-1. Xác nhận runtime verification có được bật hay không.
-2. Tìm thông báo Spring Modulith runtime verification hoặc lỗi có cause là Violations.
-3. Đọc toàn bộ danh sách violation, không chỉ dòng stack trace đầu tiên.
-4. Ghi lại consumer, provider và type/package liên quan.
-5. Phân loại cycle, internal access, dependency ngoài whitelist hoặc rule bổ sung.
-6. Tìm source reference gây ra cạnh dependency.
-7. Kiểm tra module metadata, Named Interface và allowedDependencies.
-8. Sửa nguyên nhân rồi chạy architecture test trước khi deploy lại.
+1. Confirm whether runtime verification is enabled.
+2. Locate the Spring Modulith runtime verification message or an error whose cause is Violations.
+3. Read the entire list of violations, not just the first line of the stack trace.
+4. Record the consumer, provider, and involved types/packages.
+5. Classify the issue as a cycle, internal access, out-of-whitelist dependency, or additional rule.
+6. Find the source reference creating that dependency edge.
+7. Check module metadata, Named Interfaces, and allowedDependencies.
+8. Fix the root cause and run architecture tests before redeploying.
 
-Ở các phiên bản hiện hành có runtime failure analyzer chuyên biệt, Spring Boot có thể đưa ra phần Failure Analysis dễ đọc hơn cho lỗi verification. Analyzer không thay thế việc đọc danh sách Violations và truy tìm source reference.
+In current versions with a dedicated runtime failure analyzer, Spring Boot can produce a more readable Failure Analysis section for verification errors. The analyzer does not replace reading the Violations list and tracing the source reference.
 
-Một stack trace trỏ tới RuntimeApplicationModuleVerifier chỉ cho biết nơi kiểm tra thất bại. Vị trí code gây violation thường nằm trong một lớp ở module consumer, không phải trong verifier của framework.
+A stack trace pointing to RuntimeApplicationModuleVerifier only indicates where the check failed. The code causing the violation usually lives in a class inside the consumer module, not in the framework verifier.
 
-## 9. Ví dụ phân tích một lần startup bị chặn
+## 9. Example analysis of a blocked startup
 
-Giả sử production được cấu hình:
+Suppose production is configured with:
 
 ~~~yaml
 spring:
@@ -254,41 +254,41 @@ spring:
       verification-enabled: true
 ~~~
 
-Runtime classpath có spring-modulith-runtime. Khi khởi động, verifier phát hiện:
+The runtime classpath includes spring-modulith-runtime. On startup, the verifier detects:
 
 ~~~text
 Module 'order' depends on non-exposed type
 'com.example.shop.inventory.internal.InventoryRepository'
 ~~~
 
-Đây là thông báo minh họa để giải thích cách phân tích; định dạng thực tế phụ thuộc phiên bản và failure analyzer.
+This is an illustrative message to explain how to analyze the issue; the actual format depends on the version and failure analyzer.
 
-Phân tích:
+Analysis:
 
-| Thành phần | Giá trị |
+| Element | Value |
 |---|---|
 | Consumer | order |
 | Provider | inventory |
 | Reference | InventoryRepository |
 | Package | inventory.internal |
-| Loại lỗi | Truy cập internal package |
-| Điều kiện gây lỗi | inventory là closed và package internal chưa được expose |
+| Error type | Internal package access |
+| Root condition | inventory is closed and its internal package is not exposed |
 
-Hướng sửa:
+Resolution steps:
 
-1. Xác định khả năng nghiệp vụ mà order thực sự cần.
-2. Công bố interface ổn định, ví dụ InventoryAvailability, tại API package của inventory.
-3. Để implementation và InventoryRepository ở package internal.
-4. Thay dependency trong order để chỉ tham chiếu InventoryAvailability.
-5. Chạy ApplicationModules.verify() trong test.
-6. Chạy Spring context test để xác nhận bean implementation được inject qua interface.
-7. Triển khai lại sau khi CI và staging đã xác nhận cấu trúc mới.
+1. Identify the business capability that order actually needs.
+2. Expose a stable interface, such as InventoryAvailability, in inventory's API package.
+3. Keep the implementation and InventoryRepository in the internal package.
+4. Update the dependency in order to reference only InventoryAvailability.
+5. Run ApplicationModules.verify() in tests.
+6. Run Spring context tests to confirm the implementation bean is injected through the interface.
+7. Redeploy after CI and staging confirm the new structure.
 
-Không nên chuyển inventory thành OPEN chỉ để startup qua nếu order chỉ cần một capability nhỏ.
+Do not switch inventory to OPEN just to get past startup when order only needs a small capability.
 
-## 10. Dùng architecture test làm hàng rào trước runtime
+## 10. Using architecture tests as a gate before runtime
 
-Runtime verification nên là lớp bảo vệ bổ sung. Cách phát hiện sớm và ít rủi ro vận hành hơn là chạy module verification trong CI:
+Runtime verification should be an additional safeguard. A faster, lower-risk way to catch issues early is running module verification in CI:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -303,9 +303,9 @@ class ModularityTests {
 }
 ~~~
 
-Khi test này chạy ở mỗi pull request hoặc pipeline build, violation được phát hiện trước khi artifact được đưa tới staging hoặc production.
+When this test runs on every pull request or build pipeline, violations are caught before the artifact reaches staging or production.
 
-Một pipeline hợp lý:
+A sound pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -318,126 +318,126 @@ flowchart LR
     G --> H["Deploy production"]
 ~~~
 
-Runtime verification bảo vệ cả những đường triển khai mà test có thể không chạy hoặc cấu hình môi trường có thể khác. Tuy nhiên, không nên dùng runtime gate thay thế architecture test trong CI.
+Runtime verification protects even deployment paths where tests may not have run or environment configuration may differ. However, do not use the runtime gate as a substitute for architecture tests in CI.
 
-## 11. Triển khai runtime verification an toàn
+## 11. Rolling out runtime verification safely
 
-Trước khi bật property trong môi trường có traffic, hãy thực hiện rollout có kiểm soát:
+Before enabling the property in traffic-serving environments, perform a controlled rollout:
 
-1. **Xác nhận phiên bản.** Dùng phiên bản Spring Modulith có runtime verification.
-2. **Xác nhận dependency.** spring-modulith-runtime có trên runtime classpath.
-3. **Bật trong môi trường phát triển.** Phát hiện vi phạm khi developer chạy ứng dụng.
-4. **Bật trong CI hoặc staging.** Kiểm tra cùng source và cấu hình detection như production.
-5. **Đánh giá log và startup time.** Xác nhận verifier hoàn thành và không tạo ra chậm trễ bất thường.
-6. **Kiểm tra readiness.** Bảo đảm deployment chỉ chuyển instance sang ready sau khi startup hoàn tất.
-7. **Rollout từng bước.** Theo dõi instance mới trước khi thay toàn bộ replica.
-8. **Chuẩn bị rollback cấu hình hoặc artifact.** Nếu phát hiện một violation ngoài dự kiến, có thể quay lại phiên bản đã biết hoạt động theo quy trình vận hành.
-9. **Giữ architecture test trong CI.** Không bỏ kiểm tra tĩnh sau khi đã bật runtime verification.
+1. **Confirm version.** Use a Spring Modulith version that supports runtime verification.
+2. **Confirm dependency.** Ensure spring-modulith-runtime is on the runtime classpath.
+3. **Enable in development.** Catch violations while developers run the application.
+4. **Enable in CI or staging.** Test with the same sources and detection configuration as production.
+5. **Evaluate logs and startup time.** Confirm the verifier completes without introducing unexpected delays.
+6. **Verify readiness.** Ensure deployments transition instances to ready only after startup completes.
+7. **Roll out incrementally.** Observe new instances before replacing all replicas.
+8. **Prepare configuration or artifact rollback.** If an unexpected violation appears, you can revert to a known-good version per operational procedures.
+9. **Keep architecture tests in CI.** Do not remove static checks after enabling runtime verification.
 
-Nếu cần tắt tạm runtime gate để khôi phục dịch vụ, hãy xem đó là biện pháp giảm thiểu sự cố có kiểm soát. Ghi nhận lý do, phạm vi và thời hạn; tiếp tục sửa violation và bật lại kiểm tra. Không biến việc tắt verification thành cách xử lý lâu dài.
+If you need to temporarily disable the runtime gate to restore service, treat it as a controlled incident mitigation measure. Record the reason, scope, and expiration; proceed to fix the violation and re-enable the check. Do not turn disabling verification into a permanent workaround.
 
-## 12. Detection strategy phải nhất quán giữa test và runtime
+## 12. Detection strategy must stay consistent between tests and runtime
 
-Runtime verification xây dựng module model từ production runtime configuration. Nếu test và runtime dùng các quy tắc phát hiện module khác nhau, hai nơi có thể nhìn thấy mô hình khác nhau.
+Runtime verification builds the module model from production runtime configuration. If tests and runtime use different module detection rules, the two environments can see different models.
 
-Ví dụ:
+For example:
 
-- Test có custom ApplicationModuleDetectionStrategy nhưng cấu hình chỉ nằm trong test source.
-- Production không có package metadata cần thiết cho explicit module detection.
-- Root application class trong runtime khác với class được dùng trong test.
-- Một số package bị ignored trong test nhưng không bị ignored trong runtime, hoặc ngược lại.
+- Tests have a custom ApplicationModuleDetectionStrategy, but the configuration lives only in test sources.
+- Production lacks package metadata required for explicit module detection.
+- The root application class at runtime differs from the class used in tests.
+- Certain packages are ignored in tests but not at runtime, or vice versa.
 
-Tài liệu runtime của Spring Modulith lưu ý rằng customizations cho module detection cần được đặt trong production sources để các tính năng runtime sử dụng được, trừ khi chúng đã hiện diện ở đó.
+Spring Modulith's runtime documentation notes that customizations for module detection must be placed in production sources so runtime features can use them, unless they are already present there.
 
-Hãy xác nhận:
+Confirm that:
 
-- Cùng root application class được sử dụng.
-- Detection strategy giống nhau.
-- @ApplicationModule và @NamedInterface có trong production artifact.
-- Các customizations cần thiết không chỉ tồn tại trong test.
-- Runtime classpath chứa các module và package cần được kiểm tra.
+- The same root application class is used.
+- The detection strategy is identical.
+- @ApplicationModule and @NamedInterface are present in the production artifact.
+- Required customizations do not exist solely in tests.
+- The runtime classpath includes the modules and packages that need to be verified.
 
-Nếu CI xanh nhưng runtime fail, khác biệt giữa test model và production model là một trong những điểm đầu tiên cần kiểm tra.
+If CI is green while runtime fails, differences between the test model and the production model are among the first things to inspect.
 
-## 13. Kiểm tra phạm vi verification và rule bổ sung
+## 13. Checking verification scope and additional rules
 
-Ngoài các quy tắc module cốt lõi, Spring Modulith có thể tích hợp thêm các rule kiến trúc từ jMolecules nếu dependency tương ứng hiện diện. Khi đó, runtime verification có thể phát hiện thêm violation theo các rule được kích hoạt.
+Beyond core module rules, Spring Modulith can integrate additional architectural rules from jMolecules when the corresponding dependency is present. In that case, runtime verification may surface extra violations under those activated rules.
 
-Vì vậy, khi kết quả test và runtime khác nhau, hãy kiểm tra:
+Therefore, when test and runtime results differ, check:
 
-- Runtime classpath có dependency jMolecules mà test classpath không có hoặc ngược lại không?
-- Có VerificationOptions tùy chỉnh trong test nhưng runtime dùng mặc định không?
-- Có package/type bị loại trừ khỏi test model nhưng vẫn xuất hiện trong runtime model không?
-- Có cấu hình detection hoặc module metadata chỉ tồn tại trong test source không?
+- Does the runtime classpath contain a jMolecules dependency that the test classpath lacks, or vice versa?
+- Are custom VerificationOptions used in tests while the runtime uses defaults?
+- Are certain packages/types excluded from the test model yet still present in the runtime model?
+- Does any detection configuration or module metadata exist only in test sources?
 
-Không nên kết luận rằng mọi lỗi bổ sung đều là lỗi Spring Modulith core. Hãy xác định rule nào phát ra violation và dependency nào kích hoạt rule đó.
+Do not assume every additional error is a bug in Spring Modulith core. Identify which rule emitted the violation and which dependency activated that rule.
 
-## 14. Runtime verification ảnh hưởng thế nào tới deployment?
+## 14. How does runtime verification affect deployment?
 
-Khi property được bật, một module violation trở thành điều kiện không cho instance khởi động. Điều này có lợi cho tính toàn vẹn kiến trúc nhưng cần được tính vào chiến lược triển khai.
+When the property is enabled, a module violation becomes a condition that prevents an instance from starting. This benefits architectural integrity but must be accounted for in the deployment strategy.
 
-| Tình huống | Tác động có thể xảy ra | Biện pháp |
+| Scenario | Potential impact | Mitigation |
 |---|---|---|
-| Deploy artifact mới có violation | Instance mới fail startup | Chặn artifact từ CI architecture test |
-| Cấu hình property bật nhầm ở production | Ứng dụng bắt đầu kiểm tra và có thể fail ngay | Review profile và effective configuration |
-| Các replica dùng cấu hình khác nhau | Hành vi startup không nhất quán | Đồng bộ deployment configuration |
-| Module detection khác giữa test và runtime | CI xanh nhưng production fail | Đưa customization vào production sources |
-| Thêm dependency jMolecules làm phát sinh rule | Runtime có thêm verification failure | Review classpath và rule bổ sung |
-| Rollout thay toàn bộ replica quá sớm | Nguy cơ giảm hoặc mất capacity phục vụ | Dùng rolling/canary rollout và readiness gate |
+| Deploying a new artifact with violations | New instances fail startup | Block the artifact via CI architecture tests |
+| Property accidentally enabled in production | Application starts checking and may fail immediately | Review profiles and effective configuration |
+| Replicas use different configurations | Inconsistent startup behavior | Synchronize deployment configuration |
+| Module detection differs between tests and runtime | CI is green but production fails | Move customizations into production sources |
+| Adding a jMolecules dependency triggers rules | Runtime experiences additional verification failures | Review classpath and additional rules |
+| Rollout replaces all replicas too early | Risk of reduced or lost serving capacity | Use rolling/canary rollouts and readiness gates |
 
-Runtime verification không tự thay thế health check, readiness probe hoặc rollback strategy. Nó chỉ quyết định mô hình module có vượt qua các quy tắc được cấu hình trước khi ứng dụng tiếp tục khởi động hay không.
+Runtime verification does not replace health checks, readiness probes, or rollback strategies. It only decides whether the module model passes the configured rules before the application proceeds with startup.
 
-## 15. Những cách xử lý sai cần tránh
+## 15. Anti-patterns to avoid
 
-| Cách xử lý | Rủi ro | Cách xử lý phù hợp |
+| Approach | Risk | Appropriate approach |
 |---|---|---|
-| Tắt property vĩnh viễn ngay khi gặp violation | Mất lớp bảo vệ runtime mà không giải quyết kiến trúc | Dùng tắt tạm có thời hạn, sửa lỗi và bật lại |
-| Chuyển module thành OPEN để bỏ lỗi internal access | Expose nhiều package hơn nhu cầu | Dùng API package gốc hoặc Named Interface |
-| Thêm tất cả module vào allowedDependencies | Whitelist không còn thể hiện thiết kế | Chỉ cho phép dependency trực tiếp có chủ đích |
-| Ignore toàn bộ violation | Che giấu dependency sai | Xử lý từng violation và chỉ ngoại lệ có lý do rõ |
-| Chỉ chạy runtime verification, bỏ architecture test | Phát hiện quá muộn ở thời điểm deploy/startup | Giữ test verification trong CI |
-| Sửa log hoặc failure analyzer thay vì source | Không loại bỏ dependency vi phạm | Lần về consumer và reference gây lỗi |
-| Giả định CI xanh bảo đảm runtime không fail | Test/runtime model hoặc classpath có thể khác | Đồng bộ detection, dependencies và production metadata |
+| Permanently disabling the property as soon as a violation occurs | Loses runtime protection without resolving architecture | Use a time-boxed temporary disable, fix the error, and re-enable |
+| Switching a module to OPEN to suppress internal access errors | Exposes more packages than needed | Use the root API package or a Named Interface |
+| Adding all modules to allowedDependencies | Whitelist no longer reflects design | Allow only intentional direct dependencies |
+| Ignoring all violations | Hides invalid dependencies | Address each violation and allow exceptions only with clear justification |
+| Running only runtime verification and dropping architecture tests | Violations caught too late at deploy/startup | Keep test verification in CI |
+| Modifying logs or failure analyzers instead of source code | Fails to remove the violating dependency | Trace back to the consumer and offending reference |
+| Assuming green CI guarantees runtime will not fail | Test/runtime models or classpaths may differ | Synchronize detection, dependencies, and production metadata |
 
-## 16. Checklist trước khi bật runtime verification
+## 16. Checklist before enabling runtime verification
 
-- [ ] Dự án dùng phiên bản Spring Modulith hỗ trợ runtime verification.
-- [ ] spring-modulith-runtime có trên runtime classpath.
-- [ ] Property spring.modulith.runtime.verification-enabled được đặt có chủ đích.
-- [ ] Nhóm hiểu property mặc định là false.
-- [ ] ApplicationModules.verify() đã chạy trong architecture test của CI.
-- [ ] Không còn dependency cycle.
-- [ ] Không còn truy cập internal package trái quy tắc.
-- [ ] allowedDependencies khớp với dependency trực tiếp.
-- [ ] Named Interface được khai báo và tham chiếu đúng.
-- [ ] Runtime và test dùng cùng root application class/detection strategy.
-- [ ] Custom module detection nằm trong production sources.
-- [ ] Các rule bổ sung trên runtime classpath đã được hiểu rõ.
-- [ ] Staging khởi động thành công với cùng cấu hình verification.
-- [ ] Readiness và rollout strategy đã tính tới trường hợp startup abort.
-- [ ] Có quy trình rollback và khôi phục cấu hình được kiểm soát.
+- [ ] The project uses a Spring Modulith version that supports runtime verification.
+- [ ] spring-modulith-runtime is on the runtime classpath.
+- [ ] The spring.modulith.runtime.verification-enabled property is set deliberately.
+- [ ] The team understands the property defaults to false.
+- [ ] ApplicationModules.verify() runs in CI architecture tests.
+- [ ] No dependency cycles remain.
+- [ ] No unauthorized internal package accesses remain.
+- [ ] allowedDependencies matches direct dependencies.
+- [ ] Named Interfaces are declared and referenced properly.
+- [ ] Runtime and tests use the same root application class/detection strategy.
+- [ ] Custom module detection resides in production sources.
+- [ ] Additional rules on the runtime classpath are well understood.
+- [ ] Staging starts successfully with the same verification configuration.
+- [ ] Readiness and rollout strategies account for startup aborts.
+- [ ] Controlled rollback and configuration recovery procedures are in place.
 
-## 17. Checklist khi ứng dụng không khởi động
+## 17. Checklist when the application fails to start
 
-- [ ] Xác nhận runtime verification có thực sự được bật không.
-- [ ] Xác nhận spring-modulith-runtime có trong runtime classpath không.
-- [ ] Tìm RuntimeApplicationModuleVerifier hoặc Violations trong log.
-- [ ] Đọc toàn bộ danh sách violation và loại rule.
-- [ ] Ghi lại consumer, provider và kiểu/package liên quan.
-- [ ] Phân biệt module violation với BeanCreationException, configuration error hoặc infrastructure failure.
-- [ ] So sánh module detection giữa test và runtime.
-- [ ] Kiểm tra profile, environment variable và property override.
-- [ ] Sửa source/API/dependency metadata theo nguyên nhân.
-- [ ] Chạy architecture test và context test trước khi deploy lại.
-- [ ] Theo dõi readiness và log của instance mới trong rollout.
+- [ ] Confirm whether runtime verification is actually enabled.
+- [ ] Confirm whether spring-modulith-runtime is on the runtime classpath.
+- [ ] Search logs for RuntimeApplicationModuleVerifier or Violations.
+- [ ] Read the entire list of violations and rule types.
+- [ ] Record the consumer, provider, and involved types/packages.
+- [ ] Distinguish module violations from BeanCreationException, configuration errors, or infrastructure failures.
+- [ ] Compare module detection between tests and runtime.
+- [ ] Check profiles, environment variables, and property overrides.
+- [ ] Fix source/API/dependency metadata based on the root cause.
+- [ ] Run architecture tests and context tests before redeploying.
+- [ ] Monitor readiness and logs of new instances during rollout.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Một application module violation có thể làm ứng dụng không khởi động nếu runtime verification được bật. Điều kiện cần là artifact spring-modulith-runtime có trên runtime classpath và property spring.modulith.runtime.verification-enabled được đặt thành true; mặc định property là false. Khi được kích hoạt, RuntimeApplicationModuleVerifier kiểm tra module arrangement trong startup và abort nếu phát hiện violation.
+An application module violation can prevent the application from starting if runtime verification is enabled. The prerequisites are having the spring-modulith-runtime artifact on the runtime classpath and setting spring.modulith.runtime.verification-enabled to true; the property defaults to false. When activated, RuntimeApplicationModuleVerifier checks the module arrangement during startup and aborts if violations are detected.
 
-Các lỗi thường gặp gồm dependency cycle, truy cập internal package và dependency trực tiếp ngoài allowedDependencies. Hãy phân biệt chúng với lỗi Spring bean creation hoặc hạ tầng, đọc đầy đủ diagnostic và lần về consumer/provider/reference gây ra violation. Để giảm rủi ro triển khai, chạy ApplicationModules.verify() trong CI, đồng bộ module detection giữa test và runtime, bật runtime gate ở staging trước production và có kế hoạch rollback rõ ràng. Runtime verification là lớp bảo vệ bổ sung cho ranh giới kiến trúc; nó cần đi cùng test tự động và quy trình rollout có kiểm soát.
+Common errors include dependency cycles, internal package access, and direct dependencies outside allowedDependencies. Distinguish them from Spring bean creation or infrastructure failures, read the full diagnostics, and trace back to the consumer/provider/reference causing the violation. To minimize deployment risk, run ApplicationModules.verify() in CI, synchronize module detection between tests and runtime, enable the runtime gate in staging before production, and maintain a clear rollback plan. Runtime verification is an additional safeguard for architectural boundaries; it should go hand in hand with automated tests and controlled rollout processes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

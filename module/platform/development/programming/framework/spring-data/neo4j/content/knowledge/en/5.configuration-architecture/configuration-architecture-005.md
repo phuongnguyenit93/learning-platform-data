@@ -1,75 +1,75 @@
-# Neo4jMappingContext và metadata của mô hình miền
+# Neo4jMappingContext and Domain Model Metadata
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `Neo4jMappingContext` trong Spring Data Neo4j (SDN).
-- Phân biệt metadata của entity, metadata của property và metadata của relationship.
-- Hiểu cách các annotation trên mô hình Java được chuyển thành mô tả node, label, property và relationship.
-- Mô tả cách SDN dùng metadata để đọc dữ liệu từ Neo4j và ghi đối tượng Java xuống đồ thị.
-- Nhận biết giới hạn của mapping metadata và các ảnh hưởng của mô hình relationship đến phạm vi dữ liệu được ánh xạ.
+- Explain the role of `Neo4jMappingContext` in Spring Data Neo4j (SDN).
+- Distinguish between entity metadata, property metadata, and relationship metadata.
+- Understand how annotations on a Java model are translated into node, label, property, and relationship descriptions.
+- Describe how SDN uses metadata to read data from Neo4j and write Java objects to the graph.
+- Recognize the boundaries of mapping metadata and how relationship modeling affects the scope of mapped data.
 
-## 1. Metadata mô hình miền là gì?
+## 1. What Is Domain Model Metadata?
 
-Trong ứng dụng Java, mô hình miền thường được biểu diễn bằng các lớp như `Person`, `Product`, `Order` hoặc `Company`. Mỗi lớp có thuộc tính và có thể tham chiếu đến các lớp khác. Neo4j lưu các thực thể đó dưới dạng node, property và relationship.
+In a Java application, the domain model is typically represented by classes such as `Person`, `Product`, `Order`, or `Company`. Each class has properties and may reference other classes. Neo4j stores those entities as nodes, properties, and relationships.
 
-Để chuyển đổi giữa hai cách biểu diễn, SDN cần biết nhiều thông tin hơn tên lớp Java. Chẳng hạn:
+To convert between the two representations, SDN needs more information than just the Java class name. For example:
 
-- Lớp `Person` tương ứng với node có label nào?
-- Trường `displayName` được lưu thành property nào?
-- Trường `friends` là property thông thường hay relationship?
-- Relationship có kiểu gì, hướng nào và kết nối đến loại node nào?
-- Thuộc tính nào là ID, thuộc tính nào dùng optimistic locking?
-- Khi đọc node, SDN cần gọi constructor nào và chuyển đổi kiểu dữ liệu ra sao?
+- Which node label does the `Person` class correspond to?
+- Which property name is the `displayName` field stored under?
+- Is the `friends` field a regular property or a relationship?
+- What is the relationship's type, direction, and target node type?
+- Which property is the ID, and which property is used for optimistic locking?
+- When reading a node, which constructor should SDN invoke and how should data types be converted?
 
-Tập thông tin mô tả cách lớp Java tương ứng với đồ thị Neo4j được gọi là **mapping metadata**. Metadata cho biết cách ánh xạ mô hình miền; nó không phải dữ liệu nghiệp vụ của từng đối tượng và cũng không phải bản sao của toàn bộ schema đang tồn tại trong cơ sở dữ liệu.
+The collection of information describing how Java classes correspond to the Neo4j graph is called **mapping metadata**. Metadata describes how the domain model is mapped; it is neither the business data of individual object instances nor a mirror of the entire schema currently existing in the database.
 
-Ví dụ, một đối tượng `Person` có thể tương ứng với node `(:Person)`, property `full_name` và các relationship `KNOWS` hướng ra ngoài. Metadata giúp SDN hiểu cách tạo hoặc đọc cấu trúc đó mà không cần viết thủ công toàn bộ phần chuyển đổi.
+For instance, a `Person` object may correspond to a `(:Person)` node, a `full_name` property, and outgoing `KNOWS` relationships. Metadata lets SDN understand how to create or read that structure without manually writing all conversion code.
 
-## 2. Neo4jMappingContext đảm nhiệm điều gì?
+## 2. What Does Neo4jMappingContext Do?
 
-`Neo4jMappingContext` là thành phần của SDN triển khai cơ chế `MappingContext` của Spring Data cho Neo4j. Nó thu thập, xây dựng và quản lý metadata của các kiểu miền được ánh xạ.
+`Neo4jMappingContext` is the SDN component that implements Spring Data's `MappingContext` mechanism for Neo4j. It collects, builds, and manages metadata for mapped domain types.
 
-Có thể hiểu vai trò của nó qua ba nhiệm vụ:
+Its role can be understood through three responsibilities:
 
-1. **Nhận diện kiểu miền:** xác định lớp Java nào được quản lý như một node hoặc một lớp mô tả relationship.
-2. **Xây dựng mô tả:** phân tích annotation, kiểu dữ liệu, trường định danh, thuộc tính và liên kết để tạo metadata.
-3. **Cung cấp metadata:** đưa mô tả đó cho các thành phần khác của SDN, đặc biệt là bộ chuyển đổi entity và các API truy cập dữ liệu.
+1. **Discovering domain types:** determining which Java classes are managed as nodes or relationship-properties classes.
+2. **Building descriptions:** analyzing annotations, data types, identifier fields, properties, and associations to produce metadata.
+3. **Providing metadata:** supplying those descriptions to other SDN components, especially the entity converter and data access APIs.
 
-Các kiểu metadata quan trọng gồm:
+Key metadata types include:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| `Neo4jPersistentEntity` | Mô tả một kiểu miền được quản lý, bao gồm label, định danh, property và relationship |
-| `Neo4jPersistentProperty` | Mô tả một thuộc tính Java và cách thuộc tính đó tham gia ánh xạ |
-| `NodeDescription` | Mô tả node trong đồ thị, gồm label, property và các relationship có thể đi tới |
-| `RelationshipDescription` | Mô tả liên kết giữa kiểu node nguồn và kiểu node đích, cùng thông tin relationship properties nếu có |
+| `Neo4jPersistentEntity` | Describes a managed domain type, including labels, identifier, properties, and relationships |
+| `Neo4jPersistentProperty` | Describes a Java property and how that property participates in mapping |
+| `NodeDescription` | Describes a node in the graph, including labels, properties, and outgoing/reachable relationships |
+| `RelationshipDescription` | Describes a link between a source node type and a target node type, along with relationship properties if present |
 
-`Neo4jPersistentEntity` kế thừa các khả năng mô tả entity của Spring Data và bổ sung thông tin dành cho Neo4j. `Neo4jPersistentProperty` bổ sung thông tin về property đồ thị, ID, association và các đặc điểm riêng của SDN.
+`Neo4jPersistentEntity` extends Spring Data's entity description capabilities and adds Neo4j-specific details. `Neo4jPersistentProperty` adds information about graph properties, IDs, associations, and SDN-specific characteristics.
 
-Trong ứng dụng Spring Boot sử dụng cấu hình SDN thông thường, mapping context được cấu hình trong Spring container. Nhà phát triển chủ yếu khai báo mô hình miền và repository. Việc tự tạo một `Neo4jMappingContext` riêng thường chỉ cần thiết khi có yêu cầu cấu hình mapping chuyên biệt.
+In a Spring Boot application using standard SDN configuration, the mapping context is configured in the Spring container. Developers primarily declare the domain model and repositories. Creating a custom `Neo4jMappingContext` directly is usually only necessary when specialized mapping configuration is required.
 
-## 3. Annotation tạo nên metadata của mô hình miền
+## 3. Annotations That Build Domain Model Metadata
 
-Annotation trên lớp và thuộc tính là nguồn thông tin quan trọng để mapping context xây dựng metadata.
+Annotations on classes and properties are a primary source of information for the mapping context to construct metadata.
 
-### 3.1. @Node xác định loại node và label
+### 3.1. @Node Identifies Node Types and Labels
 
-`@Node` đánh dấu một lớp là kiểu miền được quản lý và chỉ định label dùng để ánh xạ node:
+`@Node` marks a class as a managed domain type and specifies the label(s) used to map the node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Node;
 
 @Node("Person")
 public class Person {
-    // Các thuộc tính được ánh xạ ở bên dưới
+    // Mapped properties below
 }
 ```
 
-Trong ví dụ, lớp `Person` được ánh xạ với node mang label `Person`. Nếu không khai báo label, SDN dùng tên lớp đơn giản làm primary label.
+In this example, the `Person` class is mapped to a node carrying the `Person` label. If no label is declared, SDN uses the simple class name as the primary label.
 
-Một lớp cũng có thể sử dụng nhiều label:
+A class can also use multiple labels:
 
 ```java
 @Node(labels = {"Person", "Auditable"}, primaryLabel = "Person")
@@ -78,13 +78,13 @@ public class Person {
 }
 ```
 
-`Person` là primary label; `Auditable` là additional label. Primary label nên phản ánh loại miền cụ thể nhất của lớp. Các label tĩnh này được dùng khi SDN đọc và ghi node.
+`Person` is the primary label; `Auditable` is an additional label. The primary label should reflect the class's most specific domain type. These static labels are used when SDN reads and writes nodes.
 
-`@Node` không bắt buộc trong mọi trường hợp để mapping một POJO, nhưng được khuyến nghị vì giúp mapping context nhận diện và tiền xử lý kiểu miền. Nếu không có annotation này, POJO vẫn có thể được ánh xạ; metadata có thể phải được xây dựng khi đối tượng được lưu lần đầu, làm phát sinh thêm chi phí ở lần sử dụng đầu tiên.
+`@Node` is not strictly required in every case to map a POJO, but it is recommended because it helps the mapping context discover and pre-process domain types. Without this annotation, a POJO can still be mapped; metadata may have to be built the first time the object is saved, incurring extra cost on initial use.
 
-### 3.2. @Id và @GeneratedValue xác định metadata định danh
+### 3.2. @Id and @GeneratedValue Define Identifier Metadata
 
-Mỗi entity node cần một trường định danh:
+Every node entity needs an identifier field:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -102,13 +102,13 @@ public class Person {
 }
 ```
 
-Mapping metadata đánh dấu `id` là trường định danh của entity. `@GeneratedValue` mô tả chiến lược tạo ID. Với ví dụ trên, SDN dùng cơ chế internal ID mặc định của Neo4j.
+Mapping metadata marks `id` as the entity's identifier field. `@GeneratedValue` describes the ID generation strategy. In the example above, SDN uses Neo4j's default internal ID mechanism.
 
-Cần phân biệt trường ID nội bộ với property thông thường trên node. Khi dùng internal ID, trường này phục vụ định danh và ánh xạ, không được lưu như một property có tên `id` trên node. Nếu muốn một mã UUID hoặc business ID được lưu thành property, cần chọn chiến lược ID tương ứng.
+You must distinguish an internal ID field from a regular property on the node. When using an internal ID, that field serves identification and mapping and is not stored as a property named `id` on the node. If you want a UUID or business ID stored as a node property, choose the corresponding ID strategy.
 
-### 3.3. @Property ánh xạ tên thuộc tính
+### 3.3. @Property Maps Property Names
 
-Theo mặc định, tên trường Java được dùng làm tên property trong Neo4j. `@Property` cho phép chỉ định tên khác:
+By default, the Java field name is used as the property name in Neo4j. `@Property` allows specifying a different name:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Property;
@@ -117,13 +117,13 @@ import org.springframework.data.neo4j.core.schema.Property;
 private String displayName;
 ```
 
-Metadata ghi nhận rằng trường Java `displayName` tương ứng với property `display_name`. Điều này hữu ích khi ứng dụng dùng tên Java theo quy ước riêng nhưng cần tương thích với dữ liệu đồ thị đã có.
+Metadata records that the Java field `displayName` corresponds to the `display_name` property. This is useful when the application follows Java naming conventions while needing compatibility with existing graph data.
 
-Các kiểu đơn giản như chuỗi, số, boolean, ngày giờ hoặc kiểu có converter phù hợp thường được ánh xạ thành property. Một trường tham chiếu đến entity khác hoặc collection của entity thường được xem là association và cần được mô tả như relationship.
+Simple types such as strings, numbers, booleans, dates/times, or types with suitable converters are typically mapped as properties. A field referencing another entity or a collection of entities is treated as an association and should be modeled as a relationship.
 
-### 3.4. @Relationship mô tả association giữa các node
+### 3.4. @Relationship Describes Associations Between Nodes
 
-`@Relationship` cung cấp kiểu và hướng của liên kết:
+`@Relationship` provides the type and direction of a link:
 
 ```java
 import java.util.ArrayList;
@@ -135,19 +135,19 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 private List<Person> friends = new ArrayList<>();
 ```
 
-Metadata của thuộc tính này khác với metadata của một property thông thường:
+Metadata for this property differs from metadata for a regular property:
 
-- Tên trường Java là `friends`.
-- Kiểu relationship trong Neo4j là `KNOWS`.
-- Hướng relationship là `OUTGOING`.
-- Kiểu node đích là `Person`.
-- Giá trị Java là một collection các đối tượng `Person`.
+- The Java field name is `friends`.
+- The relationship type in Neo4j is `KNOWS`.
+- The relationship direction is `OUTGOING`.
+- The target node type is `Person`.
+- The Java value is a collection of `Person` objects.
 
-Mặc định, hướng relationship của SDN là `OUTGOING`. Khai báo hướng tường minh giúp người đọc mô hình nhận biết đúng chiều của liên kết. Tên trường Java không quyết định kiểu relationship trong Neo4j; thuộc tính `type` của annotation mới đảm nhiệm việc đó.
+By default, SDN's relationship direction is `OUTGOING`. Declaring the direction explicitly helps readers of the model immediately recognize the link's orientation. The Java field name does not determine the relationship type in Neo4j; the annotation's `type` attribute handles that.
 
-### 3.5. @RelationshipProperties và @TargetNode mô tả dữ liệu trên relationship
+### 3.5. @RelationshipProperties and @TargetNode Describe Data on Relationships
 
-Nếu relationship có property riêng, SDN cần metadata cho một lớp mô tả relationship:
+If a relationship carries its own properties, SDN needs metadata for a relationship-properties class:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -175,11 +175,11 @@ public class Membership {
 }
 ```
 
-`@RelationshipProperties` đánh dấu lớp chứa metadata của relationship. Trường `role` là property trên relationship, còn `@TargetNode` xác định entity ở đầu còn lại. Lớp này cần đúng một trường `@TargetNode` để chỉ ra node đích theo ngữ cảnh của relationship.
+`@RelationshipProperties` marks a class containing relationship metadata. The `role` field is a property on the relationship, while `@TargetNode` identifies the entity at the other end. This class needs exactly one `@TargetNode` field to designate the target node in the context of the relationship.
 
-`@RelationshipId` cung cấp nơi lưu định danh nội bộ của relationship để SDN theo dõi và cập nhật liên kết an toàn. Đây là thông tin kỹ thuật phục vụ ánh xạ, không phải mã nghiệp vụ của membership.
+`@RelationshipId` provides a place to store the relationship's internal identifier so SDN can safely track and update the link. This is technical mapping information, not a business code for the membership.
 
-Một entity có thể khai báo collection của lớp này:
+An entity can declare a collection of this class:
 
 ```java
 import java.util.ArrayList;
@@ -204,11 +204,11 @@ public class Group {
 }
 ```
 
-Metadata lúc này mô tả đường đi từ `Group` qua relationship `HAS_MEMBER`, mỗi relationship mang property `role` và trỏ đến một node `Person`.
+The metadata now describes a path from `Group` across `HAS_MEMBER` relationships, each carrying a `role` property and pointing to a `Person` node.
 
-## 4. Ví dụ metadata được hình thành từ một mô hình miền
+## 4. Example of Metadata Built from a Domain Model
 
-Xét mô hình rút gọn sau:
+Consider the following concise model:
 
 ```java
 import java.util.ArrayList;
@@ -242,24 +242,24 @@ public class Person {
 }
 ```
 
-Từ lớp Java này, metadata có thể được diễn giải như sau:
+From this Java class, the metadata can be interpreted as follows:
 
-| Thành phần Java | Metadata SDN ghi nhận | Cách biểu diễn trong Neo4j |
+| Java Element | SDN Metadata Recorded | Representation in Neo4j |
 | --- | --- | --- |
-| Lớp `Person` | Kiểu node, primary label `Person` | Node mang label `Person` |
-| Trường `id` | Định danh, generator nội bộ | Internal ID do Neo4j quản lý |
-| Trường `name` | Graph property, tên lưu `full_name` | Property `full_name` |
-| Trường `friends` | Association, kiểu `KNOWS`, hướng outgoing, đích `Person` | Relationship `KNOWS` nối đến node `Person` |
+| `Person` class | Node type, primary label `Person` | Node with label `Person` |
+| `id` field | Identifier, internal generator | Internal ID managed by Neo4j |
+| `name` field | Graph property, stored name `full_name` | Property `full_name` |
+| `friends` field | Association, type `KNOWS`, outgoing direction, target `Person` | Relationship `KNOWS` connected to a `Person` node |
 
-Ví dụ này cho thấy mapping context không chỉ đọc tên trường. Nó phân biệt trường nào trở thành property, trường nào là định danh và trường nào mô tả relationship. Đây là cơ sở để SDN tạo câu lệnh lưu và diễn giải kết quả truy vấn.
+This example shows that the mapping context does more than just read field names. It distinguishes which fields become properties, which field is the identifier, and which fields describe relationships. This forms the basis for SDN to generate persistence statements and interpret query results.
 
-## 5. Metadata được dùng trong quá trình đọc và ghi như thế nào?
+## 5. How Metadata Is Used During Reads and Writes
 
-Mapping context không tự thực hiện mọi thao tác truy cập cơ sở dữ liệu. Nó cung cấp metadata cho các thành phần thực hiện việc chuyển đổi.
+The mapping context does not perform every database operation itself. It supplies metadata to the components responsible for conversion.
 
 ```mermaid
 flowchart TD
-    A["Lớp miền Java và annotation"] --> B["Neo4jMappingContext"]
+    A["Java domain classes and annotations"] --> B["Neo4jMappingContext"]
     B --> C["Neo4jPersistentEntity"]
     B --> D["Neo4jPersistentProperty"]
     C --> E["Neo4jEntityConverter"]
@@ -268,33 +268,33 @@ flowchart TD
     F --> G["Neo4j database"]
     G --> F
     F --> E
-    E --> H["Đối tượng Java sau khi ánh xạ"]
+    E --> H["Mapped Java objects"]
 ```
 
-Khi ghi dữ liệu:
+When writing data:
 
-1. Repository hoặc `Neo4jTemplate` nhận entity từ ứng dụng.
-2. SDN tra cứu metadata tương ứng với kiểu entity.
-3. Bộ chuyển đổi đọc ID, graph properties và các association từ entity.
-4. SDN tạo dữ liệu cần thiết cho node và relationship, sau đó driver gửi thao tác đến Neo4j.
-5. Kết quả lưu được dùng để đồng bộ các giá trị do cơ sở dữ liệu hoặc generator tạo ra.
+1. A repository or `Neo4jTemplate` receives an entity from the application.
+2. SDN looks up the metadata corresponding to the entity type.
+3. The converter reads the ID, graph properties, and associations from the entity.
+4. SDN prepares the data needed for nodes and relationships, and the driver sends the operations to Neo4j.
+5. The save result is used to synchronize values generated by the database or ID generator.
 
-Khi đọc dữ liệu:
+When reading data:
 
-1. Neo4j trả về record chứa node, relationship và property theo truy vấn.
-2. Bộ chuyển đổi sử dụng metadata để xác định kiểu entity, label, property và association.
-3. SDN chuyển các giá trị sang kiểu Java tương ứng, tạo đối tượng qua constructor hoặc cơ chế truy cập thuộc tính phù hợp.
-4. Các relationship được ánh xạ thành tham chiếu hoặc collection theo mô hình miền.
+1. Neo4j returns records containing nodes, relationships, and properties matching the query.
+2. The converter uses metadata to determine the entity type, labels, properties, and associations.
+3. SDN converts values to their target Java types and constructs objects via the appropriate constructor or property access mechanism.
+4. Relationships are mapped into references or collections according to the domain model.
 
-`Neo4jEntityConverter` là thành phần điều phối chuyển đổi giữa record Neo4j và đối tượng Java. `Neo4jMappingContext` cung cấp metadata mà converter cần để biết phải đọc hoặc ghi trường nào và chuyển đổi ra sao.
+`Neo4jEntityConverter` is the component that orchestrates conversion between Neo4j records and Java objects. `Neo4jMappingContext` supplies the metadata the converter needs to know which fields to read or write and how to transform them.
 
-## 6. Metadata về constructor, kiểu dữ liệu và chuyển đổi
+## 6. Metadata for Constructors, Data Types, and Conversion
 
-Metadata không chỉ bao gồm label và relationship. SDN còn cần biết cách tạo instance Java và xử lý kiểu dữ liệu.
+Metadata covers more than labels and relationships. SDN also needs to know how to instantiate Java objects and handle data types.
 
-### Constructor và đối tượng bất biến
+### Constructors and Immutable Objects
 
-Nếu entity có nhiều constructor, có thể dùng `@PersistenceCreator` để chỉ rõ constructor được ưu tiên khi SDN tái tạo entity từ dữ liệu:
+If an entity has multiple constructors, you can use `@PersistenceCreator` to explicitly designate which constructor SDN should prefer when reconstructing entities from data:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -329,30 +329,30 @@ public class Product {
 }
 ```
 
-Với entity bất biến, SDN cần xác định constructor và các tham số tương ứng với property. Tên tham số, metadata thuộc tính và cơ chế truy cập phải nhất quán để việc tái tạo đối tượng thành công.
+For immutable entities, SDN must match the constructor and its parameters to properties. Parameter names, property metadata, and access mechanisms must align for object instantiation to succeed.
 
-Với entity mutable, SDN có thể sử dụng constructor phù hợp rồi gán các thuộc tính thông qua field, setter hoặc cơ chế wither tùy cách entity được thiết kế.
+For mutable entities, SDN can use an appropriate constructor and then populate properties via fields, setters, or wither methods depending on how the entity is designed.
 
-### Chuyển đổi kiểu dữ liệu
+### Data Type Conversion
 
-Neo4j có các kiểu property riêng. Một số kiểu Java được SDN hỗ trợ trực tiếp; kiểu tùy chỉnh có thể cần converter. `Neo4jConversions` và conversion service liên quan đến việc chuyển đổi giá trị giữa Java và kiểu mà Neo4j Driver hỗ trợ.
+Neo4j has its own native property types. Some Java types are supported directly by SDN; custom types may require converters. `Neo4jConversions` and the conversion service handle converting values between Java types and types supported by the Neo4j Driver.
 
-Ví dụ, ứng dụng có kiểu miền `Money` gồm số tiền và đơn vị tiền tệ. Thay vì giả định Neo4j hiểu trực tiếp kiểu này, cần quyết định biểu diễn nó thành property đơn giản, composite property hoặc một cấu trúc node phù hợp. Nếu chọn converter, converter phải được đăng ký trong cấu hình SDN và phù hợp cả chiều đọc lẫn chiều ghi.
+For example, suppose an application has a `Money` domain type holding an amount and a currency. Rather than assuming Neo4j understands this type natively, you must decide whether to represent it as a simple property, a composite property, or a dedicated node structure. If you choose a converter, it must be registered in the SDN configuration and handle both reading and writing consistently.
 
-Mapping metadata xác định thuộc tính nào cần chuyển đổi; converter định nghĩa cách chuyển giá trị. Hai trách nhiệm này phối hợp với nhau nhưng không đồng nhất.
+Mapping metadata determines which properties need conversion; converters define how values are transformed. These two responsibilities work together but are distinct.
 
-## 7. Metadata không phải schema migration
+## 7. Metadata Is Not Schema Migration
 
-Một nhầm lẫn phổ biến là xem annotation như lệnh tạo schema cho Neo4j. Trên thực tế, `Neo4jMappingContext` mô tả cách SDN ánh xạ các lớp Java; nó không tự động đồng bộ toàn bộ cấu trúc của database theo mô hình miền.
+A common misconception is treating annotations as schema creation commands for Neo4j. In reality, `Neo4jMappingContext` describes how SDN maps Java classes; it does not automatically synchronize the entire database structure to match the domain model.
 
-Ví dụ:
+For example:
 
-- `@Node("Person")` mô tả label mà SDN sử dụng khi đọc và ghi entity.
-- `@Property("email")` mô tả tên property được ánh xạ.
-- `@Relationship(type = "KNOWS")` mô tả liên kết mà SDN cần đọc hoặc ghi.
-- Unique constraint, index và các quy tắc bảo vệ dữ liệu cần được quản lý trong Neo4j bằng Cypher hoặc công cụ migration phù hợp.
+- `@Node("Person")` describes the label SDN uses when reading and writing the entity.
+- `@Property("email")` describes the mapped property name.
+- `@Relationship(type = "KNOWS")` describes the link SDN reads or writes.
+- Unique constraints, indexes, and data integrity rules must be managed in Neo4j via Cypher or an appropriate migration tool.
 
-Có thể tạo constraint riêng bằng Cypher:
+You can create a constraint separately with Cypher:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -360,53 +360,53 @@ FOR (person:Person)
 REQUIRE person.email IS UNIQUE
 ```
 
-Constraint này là một phần schema của database. Annotation `@Property` không tự tạo ra constraint tương ứng. Dự án nên quản lý schema và mapping metadata như hai phần liên quan nhưng có vòng đời riêng.
+This constraint is part of the database schema. The `@Property` annotation does not automatically create a corresponding constraint. Projects should manage schema and mapping metadata as related concerns with separate lifecycles.
 
-Tương tự, metadata không phải kết quả introspection đầy đủ của mọi node hiện có trong database. Nó được hình thành từ các kiểu miền mà ứng dụng quản lý. Nếu database chứa label hoặc property được ứng dụng khác tạo ra, SDN chỉ ánh xạ những phần được mô hình và truy vấn yêu cầu.
+Similarly, metadata is not the result of introspecting every existing node in the database. It is formed from the domain types managed by the application. If the database contains labels or properties created by another application, SDN maps only the parts requested by its model and queries.
 
-## 8. Quan hệ trong metadata ảnh hưởng đến phạm vi ánh xạ
+## 8. Relationships in Metadata Affect Mapping Scope
 
-Một trường relationship không chỉ mô tả cách lưu liên kết. Nó còn ảnh hưởng đến cấu trúc đối tượng mà SDN cần đọc và ghi.
+A relationship field does more than describe how a link is stored. It also affects the object graph structure that SDN reads and writes.
 
-Nếu một entity có nhiều relationship được khai báo, SDN có thể đi theo các liên kết trong mô hình khi xây dựng dữ liệu cần ánh xạ. Mô hình hai chiều có thể làm phạm vi dữ liệu được tải rộng hơn dự kiến. Ví dụ, nếu `Movie` có danh sách diễn viên và `Person` cũng có danh sách phim đã tham gia, khi đọc một bộ phim, việc ánh xạ tiếp các quan hệ từ diễn viên sang các phim khác có thể tạo ra một đồ thị đối tượng lớn.
+If an entity declares many relationships, SDN may follow links in the model when building the mapped data. Bidirectional models can expand the loaded data scope further than expected. For example, if `Movie` has a list of actors and `Person` also has a list of movies acted in, reading a single movie and continuing to map relationships from actors to other movies can produce a huge object graph.
 
-Vì vậy, không nên khai báo relationship ở cả hai phía chỉ vì muốn truy cập thuận tiện từ mọi hướng. Hãy cân nhắc:
+Therefore, avoid declaring relationships on both sides solely for convenient traversal in every direction. Consider:
 
-- Phía nào là nơi sở hữu thao tác cập nhật relationship?
-- Use case nào thực sự cần đi theo hướng ngược lại?
-- Có cần tải toàn bộ liên kết hay chỉ một projection của dữ liệu?
-- Có thể dùng truy vấn tùy chỉnh để giới hạn kết quả không?
+- Which side owns updates to the relationship?
+- Which use cases actually need to traverse in the reverse direction?
+- Do you need to load all linked objects or just a projection of the data?
+- Can a custom query be used to bound the results?
 
-Projection và truy vấn có phạm vi rõ ràng giúp tránh ánh xạ nhiều dữ liệu không cần thiết. Mô hình miền nên thể hiện các liên kết có ý nghĩa đối với ứng dụng, thay vì cố gắng tái tạo toàn bộ đồ thị trong mọi object.
+Projections and well-scoped queries prevent mapping excessive unnecessary data. The domain model should express relationships that are meaningful for the application, rather than trying to materialize the entire graph inside every object.
 
-## 9. Khi nào cần quan tâm trực tiếp đến Neo4jMappingContext?
+## 9. When Do You Need to Care Directly About Neo4jMappingContext?
 
-Phần lớn code nghiệp vụ không cần thao tác trực tiếp với mapping context. Repository và `Neo4jTemplate` đã sử dụng metadata phía dưới. Tuy vậy, hiểu thành phần này hữu ích trong một số tình huống:
+Most business code does not need to interact directly with the mapping context. Repositories and `Neo4jTemplate` already rely on metadata under the hood. However, understanding this component is useful in several situations:
 
-- **Lỗi mapping:** kiểm tra label, ID, property name hoặc relationship direction có khớp với mô hình và dữ liệu hay không.
-- **Entity phức tạp:** xác định vì sao một trường được xem là property, association hoặc kiểu cần converter.
-- **Kiểu miền mới:** kiểm tra annotation và chiến lược chuyển đổi để SDN có thể tạo metadata phù hợp.
-- **Cấu hình nâng cao:** khi cần kiểm soát tập entity ban đầu hoặc cấu hình mapping context theo yêu cầu của ứng dụng.
+- **Mapping errors:** checking whether labels, IDs, property names, or relationship directions match the model and the data.
+- **Complex entities:** determining why a field is treated as a property, an association, or a type requiring a converter.
+- **New domain types:** checking annotations and conversion strategies so SDN can build accurate metadata.
+- **Advanced configuration:** when you need to control the initial entity set or customize the mapping context for application requirements.
 
-SDN cung cấp các kiểu như `Neo4jPersistentEntity`, `Neo4jPersistentProperty` và `NodeDescription` để biểu diễn metadata. Một số API mô tả schema nội bộ của SDN phục vụ chính framework; không nên phụ thuộc vào các chi tiết nội bộ đó trong logic nghiệp vụ thông thường vì chúng có thể thay đổi giữa các phiên bản.
+SDN provides types such as `Neo4jPersistentEntity`, `Neo4jPersistentProperty`, and `NodeDescription` to represent metadata. Some internal SDN schema APIs exist for the framework itself; avoid depending on those internal details in regular business logic because they can change between versions.
 
-Nếu gặp lỗi ánh xạ, hãy kiểm tra lần lượt lớp có được nhận diện hay không, primary label có đúng không, tên property có khớp không, relationship có đúng kiểu và hướng không, rồi mới kiểm tra converter hoặc constructor. Cách kiểm tra theo từng lớp metadata giúp khoanh vùng nguyên nhân rõ ràng.
+If you encounter a mapping error, check in order whether the class is discovered, whether the primary label is correct, whether property names match, whether relationships have the right type and direction, and finally inspect converters or constructors. Checking layer by layer through metadata helps isolate the root cause clearly.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Mapping metadata khác dữ liệu node và schema database như thế nào?
-2. `Neo4jMappingContext` quản lý hai kiểu metadata quan trọng nào?
-3. `Neo4jPersistentEntity` và `Neo4jPersistentProperty` mô tả những thông tin gì?
-4. `@Node`, `@Property` và `@Relationship` đóng góp thông tin khác nhau ra sao?
-5. Vì sao một lớp có `@RelationshipProperties` cần trường `@TargetNode`?
-6. `Neo4jEntityConverter` sử dụng metadata trong quá trình đọc và ghi như thế nào?
-7. Vì sao annotation mapping không tự động thay thế migration hoặc việc tạo unique constraint?
-8. Vì sao mô hình relationship hai chiều có thể làm phạm vi dữ liệu được ánh xạ rộng hơn mong muốn?
+1. How does mapping metadata differ from node data and database schema?
+2. Which two key metadata types does `Neo4jMappingContext` manage?
+3. What information do `Neo4jPersistentEntity` and `Neo4jPersistentProperty` describe?
+4. How do `@Node`, `@Property`, and `@Relationship` contribute different information?
+5. Why does a class annotated with `@RelationshipProperties` require a `@TargetNode` field?
+6. How does `Neo4jEntityConverter` use metadata during reads and writes?
+7. Why do mapping annotations not automatically replace migrations or unique constraint creation?
+8. Why can bidirectional relationship modeling make the mapped data scope larger than intended?
 
-## Kết luận
+## Conclusion
 
-`Neo4jMappingContext` là trung tâm quản lý metadata của mô hình miền trong Spring Data Neo4j. Nó xây dựng mô tả entity và property từ kiểu Java cùng annotation, rồi cung cấp mô tả đó cho converter và các thành phần truy cập dữ liệu.
+`Neo4jMappingContext` is the central manager of domain model metadata in Spring Data Neo4j. It constructs entity and property descriptions from Java types and annotations, then supplies those descriptions to converters and data access components.
 
-`Neo4jPersistentEntity` mô tả node, label, ID, property và relationship; `Neo4jPersistentProperty` mô tả cách từng thuộc tính Java tham gia ánh xạ. Các annotation như `@Node`, `@Property`, `@Relationship`, `@RelationshipProperties` và `@TargetNode` giúp mô hình miền thể hiện rõ cấu trúc đồ thị.
+`Neo4jPersistentEntity` describes nodes, labels, IDs, properties, and relationships; `Neo4jPersistentProperty` describes how each Java property participates in mapping. Annotations such as `@Node`, `@Property`, `@Relationship`, `@RelationshipProperties`, and `@TargetNode` allow the domain model to express graph structures clearly.
 
-Khi thiết kế ứng dụng, hãy giữ mapping metadata nhất quán với mô hình miền, giới hạn relationship theo nhu cầu nghiệp vụ và quản lý index, constraint bằng quy trình schema riêng. Nhờ đó, tầng ánh xạ Java và cấu trúc dữ liệu Neo4j phối hợp rõ ràng, dễ kiểm soát và dễ bảo trì.
+When designing an application, keep mapping metadata aligned with the domain model, bound relationships to business needs, and manage indexes and constraints via a dedicated schema workflow. That way, the Java mapping layer and the Neo4j data structure work together cleanly, predictably, and maintainably.

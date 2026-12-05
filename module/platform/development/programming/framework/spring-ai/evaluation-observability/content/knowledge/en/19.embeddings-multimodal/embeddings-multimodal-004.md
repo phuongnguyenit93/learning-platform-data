@@ -1,32 +1,32 @@
-# Quan sát ImageModel theo phạm vi instrumentation hỗ trợ
+# Observing ImageModel Within Supported Instrumentation Scope
 
-## 1. Vì sao ImageModel cần observability riêng?
+## 1. Why Does ImageModel Need Dedicated Observability?
 
-Trong hệ thống dùng Spring AI, một yêu cầu tạo ảnh có thể chạy qua nhiều công đoạn: nhận prompt, gọi nhà cung cấp mô hình, nhận URL hoặc dữ liệu ảnh, tải ảnh nếu cần, kiểm tra định dạng, lưu đối tượng và hiển thị cho người dùng. Một giao diện chỉ hiện “Đang xử lý” khi mất 15 giây sẽ không cho biết thời gian nằm ở model hay ở bước tải/lưu ảnh.
+In a Spring AI system, an image generation request can pass through multiple stages: receiving a prompt, calling the model provider, obtaining a URL or image payload, downloading the image if needed, validating format, persisting the object, and rendering it to the user. A UI showing only "Processing" for 15 seconds does not reveal whether the time was spent in the model or in downloading and storing the image.
 
-Ví dụ người dùng yêu cầu:
+Suppose a user requests:
 
-> Tạo một ảnh minh họa sản phẩm, nền trắng, kích thước 1024×1024.
+> Generate a product illustration, white background, size 1024×1024.
 
-Ứng dụng có thể thực hiện:
+The application may execute:
 
-1. Kiểm tra nội dung và quyền truy cập của request.
-2. Gọi `ImageModel.call(ImagePrompt)`.
-3. Nhận `ImageResponse` gồm một hoặc nhiều kết quả `ImageGeneration`.
-4. Lấy URL hoặc dữ liệu Base64 của ảnh.
-5. Tải/giải mã, kiểm tra MIME, kích thước và dung lượng.
-6. Lưu file ảnh tại object storage có kiểm soát quyền truy cập.
-7. Trả đường dẫn hợp lệ cho người dùng.
+1. Validate request content and access permissions.
+2. Call `ImageModel.call(ImagePrompt)`.
+3. Receive `ImageResponse` containing one or more `ImageGeneration` results.
+4. Extract the image URL or Base64 payload.
+5. Download/decode and validate MIME type, dimensions, and file size.
+6. Persist the image file to access-controlled object storage.
+7. Return a valid link to the user.
 
-Trong bước 2, **observation của `ImageModel` chỉ phản ánh phạm vi lời gọi model đã được instrumentation**, không mặc nhiên bao trùm thời gian tải ảnh, lưu trữ, xử lý nội dung hay thời gian người dùng thực sự thấy ảnh.
+In step 2, **`ImageModel` observation reflects only the instrumented model-call scope**; it does not automatically cover image download time, storage, content processing, or when the user actually sees the image.
 
-Bài **“Quan sát ImageModel theo phạm vi instrumentation hỗ trợ”** thuộc chương **Embedding và đa phương thức** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, kiểm thử RAG/tool calling; đồng thời dùng metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua từng phiên bản prompt, model và pipeline.
+The lesson **"Observing ImageModel Within Supported Instrumentation Scope"** belongs to the **Embeddings and Multimodal** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI applications using datasets, relevance, fact checking, and RAG/tool-calling tests; while using metrics, traces, cost, and latency to detect causes of quality regressions across prompt, model, and pipeline versions.
 
-**Mục tiêu:** đọc đúng tài liệu về provider được hỗ trợ; phân biệt observation có sẵn với đo lường bổ sung; theo dõi latency, số ảnh trả về và token usage theo điều kiện; xây dựng tracing từ lời gọi model đến artifact; thiết kế kiểm thử instrumentation và theo dõi regression một cách có thể kiểm toán.
+**Objectives:** accurately read provider-support documentation; distinguish built-in observations from custom instrumentation; track latency, returned image counts, and conditional token usage; build tracing from model call to stored artifact; and design auditable instrumentation and regression tests.
 
-## 2. ImageModel là gì, và không phải là gì?
+## 2. What Is ImageModel, and What Is It Not?
 
-Spring AI `org.springframework.ai.image.ImageModel` là giao diện cho **mô hình tạo ảnh**. Chữ ký cốt lõi ở nhánh 2.1.x:
+Spring AI's `org.springframework.ai.image.ImageModel` is the interface for **image generation models**. Its core signature in the 2.1.x branch is:
 
 ```java
 @FunctionalInterface
@@ -36,72 +36,72 @@ public interface ImageModel extends Model<ImagePrompt, ImageResponse> {
 }
 ```
 
-Các kiểu liên quan:
+Related types:
 
-| Kiểu | Vai trò | Điều cần quan sát |
+| Type | Role | What to Observe |
 | --- | --- | --- |
-| `ImagePrompt` | Chứa yêu cầu tạo ảnh, các `ImageMessage` và `ImageOptions` | Số yêu cầu, model, size, style, định dạng đầu ra |
-| `ImageModel` | Gọi provider tạo ảnh | Thời gian gọi, lỗi provider, trace |
-| `ImageResponse` | Kết quả một lời gọi model | Số `ImageGeneration`, metadata khi có |
-| `ImageGeneration` | Một kết quả tạo ảnh | Có đầu ra ảnh hợp lệ hay không |
-| `Image` | Đầu ra ảnh | URL hoặc Base64 khi provider/format hỗ trợ |
-| `ImageResponseMetadata` | Metadata chung của response | Thời điểm tạo, usage nếu có |
+| `ImagePrompt` | Holds the image request, `ImageMessage` items, and `ImageOptions` | Request count, model, size, style, output format |
+| `ImageModel` | Invokes the provider to generate images | Call duration, provider errors, traces |
+| `ImageResponse` | Result of a model call | `ImageGeneration` count, metadata when available |
+| `ImageGeneration` | A single image generation result | Whether valid image output is present |
+| `Image` | Image output | URL or Base64 when supported by provider/format |
+| `ImageResponseMetadata` | Shared response metadata | Creation timestamp, usage if present |
 
-**Không đồng nhất `ImageModel` với `EmbeddingModel`.** Embedding model biểu diễn văn bản hoặc modality được hỗ trợ thành vector để tìm kiếm; ImageModel của Spring AI dùng cho tạo ảnh. Quan sát `ImageModel` không tự đo chất lượng vector truy xuất, OCR, image captioning hoặc toàn bộ quy trình hiểu ảnh.
+**Do not conflate `ImageModel` with `EmbeddingModel`.** Embedding models map text or supported modalities into vectors for search; Spring AI's `ImageModel` is for image generation. Observing `ImageModel` does not automatically measure retrieval vector quality, OCR, image captioning, or full image-understanding pipelines.
 
-Tùy provider, tính năng có thể hỗ trợ tạo ảnh từ text, dùng ảnh tham chiếu, chỉnh sửa ảnh hoặc lựa chọn định dạng. Không phải mọi implementation đều nhận cùng loại input hoặc cùng một bộ options; cần kiểm tra cụ thể từng provider và phiên bản.
+Depending on the provider, capabilities may include text-to-image, reference images, image editing, or format selection. Not every implementation accepts the same inputs or options; verify each provider and version specifically.
 
-### Một request không nhất thiết tạo đúng một ảnh
+### One Request Does Not Necessarily Produce Exactly One Image
 
-Một `ImagePrompt` có thể yêu cầu `n` ảnh nếu provider/model hỗ trợ. `ImageResponse.getResults()` có thể trả nhiều `ImageGeneration`. Vì vậy:
+An `ImagePrompt` can request `n` images if supported by the provider/model. `ImageResponse.getResults()` may return multiple `ImageGeneration` items. Therefore:
 
 ```text
 Model calls          = 1
 Requested images     = 4
-Returned generations = 4  (kỳ vọng minh họa)
-Usable image outputs = 3  (nếu một kết quả trống/hỏng)
-Persisted artifacts  = 2  (nếu một upload thất bại)
+Returned generations = 4  (illustrative expectation)
+Usable image outputs = 3  (if one result is empty/corrupt)
+Persisted artifacts  = 2  (if one upload fails)
 ```
 
-Bốn đơn vị này khác nhau. Không được coi một `gen_ai.client.operation` là một ảnh đã lưu, hoặc cứ HTTP 200 là tất cả ảnh đều hợp lệ.
+These four units are distinct. Never equate one `gen_ai.client.operation` with one saved image, or assume HTTP 200 means every returned image is valid.
 
-## 3. Phạm vi instrumentation Spring AI 2.1.0 hỗ trợ
+## 3. Instrumentation Scope Supported in Spring AI 2.1.0
 
-Theo **Spring AI Reference 2.1.0 – Observability**, phần `Image Model` liệt kê observability được hỗ trợ cho các implementation của:
+According to **Spring AI Reference 2.1.0 – Observability**, the `Image Model` section lists observability support for implementations of:
 
 - **OpenAI ImageModel**;
 - **Stability AI ImageModel**.
 
-Tài liệu cũng ghi các provider khác có thể được hỗ trợ ở bản phát hành sau. Trong khi đó, trang **Image Model API** liệt kê các implementation tạo ảnh như OpenAI, Stability AI và **Google GenAI**.
+The documentation also notes that additional providers may be supported in future releases. Meanwhile, the **Image Model API** page lists image generation implementations including OpenAI, Stability AI, and **Google GenAI**.
 
-Hai danh sách phản ánh **hai năng lực khác nhau**:
+These two lists reflect **two distinct capabilities**:
 
-| Provider / loại triển khai | Có ImageModel API? | Có thể mặc nhiên chờ ImageModel observation theo tài liệu 2.1.0? |
+| Provider / Implementation | Has ImageModel API? | Can You Assume Default ImageModel Observations per 2.1.0 Docs? |
 | --- | --- | --- |
-| OpenAI | Có | Có trong phạm vi được tài liệu liệt kê; vẫn phải kiểm tra cấu hình |
-| Stability AI | Có | Có trong phạm vi được tài liệu liệt kê; vẫn phải kiểm tra telemetry thực tế |
-| Google GenAI | Có | **Chưa được liệt kê trong danh sách hỗ trợ observability ImageModel** của trang 2.1.0 |
-| Provider tự viết adapter | Tùy ứng dụng | Không tự động; phải tự kiểm chứng hoặc bổ sung instrumentation |
-| Provider khác trong tương lai | Có thể | Phải xem tài liệu đúng bản Spring AI/adapter đang chạy |
+| OpenAI | Yes | Yes, within the documented scope; still verify configuration |
+| Stability AI | Yes | Yes, within the documented scope; still verify actual telemetry |
+| Google GenAI | Yes | **Not listed in the ImageModel observability support list** on the 2.1.0 page |
+| Custom-built provider adapter | App-dependent | Not automatic; must verify or add custom instrumentation |
+| Other providers in future releases | Possibly | Check documentation for the exact Spring AI/adapter version running |
 
-**Điều quan trọng:** một model có API gọi được không đồng nghĩa Spring AI đã tạo đầy đủ metrics và spans cho model đó. Ngược lại, tài liệu chưa liệt kê không chứng minh provider tuyệt đối không có HTTP tracing hoặc các chỉ số tự đo ở tầng khác.
+**Crucial point:** a model having a callable API does not mean Spring AI generates full metrics and spans for it. Conversely, omission from the documentation list does not prove the provider lacks HTTP-level tracing or custom metrics at another layer.
 
-Danh sách hỗ trợ **có tính phiên bản**. Đừng dùng thông tin của Spring AI 1.0, 2.0 hoặc snapshot để khẳng định một thuộc tính là mặc định trong 2.1.0. Khi nâng cấp, phải kiểm tra chính xác phiên bản Spring AI, provider starter và observation handler đang chạy.
+Support lists are **version-specific**. Do not rely on Spring AI 1.0, 2.0, or snapshot docs to claim an attribute is default in 2.1.0. When upgrading, check the exact Spring AI version, provider starter, and observation handlers active in your runtime.
 
-### Ba trạng thái cần phân biệt
+### Three States to Distinguish
 
-1. **SUPPORTED_BY_REFERENCE:** provider/implementation nằm trong phạm vi tính năng tài liệu nêu.
-2. **OBSERVED_IN_RUNTIME:** đã gọi model thật và nhìn thấy metric/span với các key phù hợp.
-3. **USAGE_AVAILABLE:** provider trả số liệu usage hợp lệ và hệ thống đã ghi nhận chúng.
+1. **SUPPORTED_BY_REFERENCE:** the provider/implementation falls within the documented feature scope.
+2. **OBSERVED_IN_RUNTIME:** a live model call ran and metrics/spans appeared with the expected keys.
+3. **USAGE_AVAILABLE:** the provider returned valid usage numbers and the system recorded them.
 
-Một provider có thể đạt trạng thái 1 và 2 nhưng **không có token usage** do API không báo dữ liệu. Một ứng dụng tự đo Timer có thể tạo metric runtime dù adapter chưa có built-in observation của Spring AI.
+A provider may satisfy states 1 and 2 yet **report no token usage** because its API omits usage data. An application using its own `Timer` can emit runtime metrics even if the adapter lacks built-in Spring AI observations.
 
-## 4. Observation tích hợp thực sự đo gì?
+## 4. What Do Built-in Observations Actually Measure?
 
-Theo tài liệu Spring AI:
+According to Spring AI documentation:
 
-- `gen_ai.client.operation` được ghi khi thực hiện lời gọi `ImageModel` ở implementation được hỗ trợ, đo **thời gian hoàn thành method model call** và truyền thông tin tracing.
-- `gen_ai.client.token.usage` có thể đo số token input/output do provider báo cho một model call.
+- `gen_ai.client.operation` is recorded when calling `ImageModel` on supported implementations, measuring **the completion time of the model call method** and propagating tracing context.
+- `gen_ai.client.token.usage` can measure input/output token counts reported by the provider for a model call.
 
 ```mermaid
 flowchart TD
@@ -112,7 +112,7 @@ flowchart TD
     D --> S["Object storage / CDN"]
     S --> V["User-visible result"]
     I --> O["gen_ai.client.operation"]
-    I --> T["gen_ai.client.token.usage khi có"]
+    I --> T["gen_ai.client.token.usage when available"]
     P --> A["App-layer request timer"]
     D --> B["App-layer artifact metrics"]
     S --> C["App-layer storage metrics"]
@@ -123,77 +123,77 @@ flowchart TD
     C --> X
 ```
 
-**Ranh giới đo:**
+**Measurement boundaries:**
 
-| Thành phần | Bắt đầu/kết thúc khi nào? | Có phải metric ImageModel built-in? |
+| Component | Starts / Ends When? | Is It a Built-in ImageModel Metric? |
 | --- | --- | --- |
-| Model call | Bao quanh lời gọi `ImageModel.call(...)` | Có, với implementation hỗ trợ |
-| Chuẩn hóa prompt / policy | Trước khi gọi model | Không; instrumentation riêng |
-| Download URL ảnh | Sau response nếu provider trả URL | Không mặc nhiên |
-| Giải mã Base64 / kiểm ảnh | Sau response | Không mặc nhiên |
-| Upload ảnh sang storage | Sau khi tạo ảnh | Không mặc nhiên |
-| Hiển thị ảnh trên trình duyệt | CDN/network/client | Không |
-| Chất lượng hình ảnh | Phù hợp prompt, bố cục, an toàn | Không phải thuộc tính mặc định của `gen_ai.client.operation` |
+| Model call | Wraps `ImageModel.call(...)` | Yes, on supported implementations |
+| Prompt normalization / policy | Before the model call | No; requires separate instrumentation |
+| Image URL download | After response if provider returns URL | Not by default |
+| Base64 decoding / image validation | After response | Not by default |
+| Uploading image to storage | After image creation | Not by default |
+| Displaying image in browser | CDN/network/client | No |
+| Visual image quality | Prompt adherence, composition, safety | Not a default attribute of `gen_ai.client.operation` |
 
-Nếu p95 thời gian trả ảnh là 18 giây, nhưng p95 model call 7 giây, việc tối ưu model chưa đủ. Cần xem bước tải/giải mã/lưu trữ và thời gian mạng của client.
+If end-to-end image delivery p95 is 18 seconds while model call p95 is 7 seconds, optimizing the model alone is not enough. You must examine download, decode, storage, and client network latency.
 
-Không cộng tất cả thời gian của các span lồng nhau thành tổng end-to-end. Một span tầng ứng dụng có thể bao quanh span model call; phép cộng sẽ đếm trùng cùng một thời gian.
+Never sum all nested span durations into an end-to-end total. An application-layer span can enclose the model-call span; summing them double-counts the same elapsed time.
 
-## 5. Các thuộc tính observation và cardinality
+## 5. Observation Attributes and Cardinality
 
-Tài liệu Spring AI 2.1.0 công bố:
+Spring AI 2.1.0 documentation lists:
 
-| Key | Cardinality | Vai trò |
+| Key | Cardinality | Role |
 | --- | --- | --- |
-| `gen_ai.operation.name` | Low | Loại operation, ví dụ image |
-| `gen_ai.system` | Low | Hệ thống/provider theo client instrumentation |
-| `gen_ai.request.model` | Low | Model được yêu cầu |
-| `gen_ai.request.image.response_format` | High | Định dạng trả ảnh, khi có |
-| `gen_ai.request.image.size` | High | Kích thước yêu cầu, ví dụ 1024×1024 |
-| `gen_ai.request.image.style` | High | Style yêu cầu, khi có |
-| `gen_ai.usage.input_tokens` | High | Input tokens do provider báo, khi có |
-| `gen_ai.usage.output_tokens` | High | Output tokens do provider báo, khi có |
-| `gen_ai.usage.total_tokens` | High | Total tokens do provider báo, khi có |
+| `gen_ai.operation.name` | Low | Operation type, e.g., `image` |
+| `gen_ai.system` | Low | System/provider per client instrumentation |
+| `gen_ai.request.model` | Low | Requested model |
+| `gen_ai.request.image.response_format` | High | Requested image response format, when present |
+| `gen_ai.request.image.size` | High | Requested size, e.g., `1024x1024` |
+| `gen_ai.request.image.style` | High | Requested style, when present |
+| `gen_ai.usage.input_tokens` | High | Provider-reported input tokens, when present |
+| `gen_ai.usage.output_tokens` | High | Provider-reported output tokens, when present |
+| `gen_ai.usage.total_tokens` | High | Provider-reported total tokens, when present |
 
-Theo quy ước, **low-cardinality keys** phù hợp làm nhãn metrics và traces; **high-cardinality keys** chỉ dành cho traces. Không tự cho rằng mọi thuộc tính high-cardinality đều đã xuất hiện trong thực tế.
+By convention, **low-cardinality keys** belong on metrics and traces; **high-cardinality keys** belong on traces only. Do not assume every high-cardinality attribute appears in practice.
 
-Một số tùy chọn không được mọi model hỗ trợ. Ví dụ có model không nhận width/height tùy ý mà nhận aspect ratio, quality hoặc size dạng tập giá trị. Khi đó metric không có `gen_ai.request.image.size` có thể là **do adapter không đặt thông tin**, không phải luôn do sai cấu hình.
+Some options are not supported by every model. For instance, certain models accept aspect ratios, quality tiers, or discrete size presets instead of arbitrary width/height. In that case, a missing `gen_ai.request.image.size` metric/attribute may simply mean **the adapter did not populate it**, not necessarily a misconfiguration.
 
-### Vì sao không biến prompt thành metric label?
+### Why Not Turn Prompts into Metric Labels?
 
-Một prompt là chuỗi gần như duy nhất cho mỗi request. Đưa text prompt, user ID, URL ảnh, Base64 hoặc request ID vào metric tags có thể:
+A prompt is an almost unique string per request. Putting prompt text, user IDs, image URLs, Base64 payloads, or request IDs into metric tags can:
 
-- làm bùng nổ số lượng time series;
-- tăng tài nguyên và chi phí của hệ thống quan sát;
-- vô tình lưu dữ liệu cá nhân hoặc thông tin bí mật;
-- khó tổng hợp biểu đồ theo model và provider.
+- explode time-series cardinality;
+- inflate observability compute and storage costs;
+- inadvertently leak personal or confidential information;
+- make aggregation across models and providers harder.
 
-Nên dùng **tag hữu hạn** như `stage=generation/persistence`, `outcome=success/error` và profile do ứng dụng quản lý; trace ID dùng để nối bản ghi trong hệ thống tracing, không thành một tag của mọi metric.
+Use **bounded tags** such as `stage=generation/persistence`, `outcome=success/error`, and application-managed profiles; use trace IDs to correlate records in a tracing backend rather than as a tag on every metric.
 
-## 6. Thiết lập Spring Boot Actuator và registry
+## 6. Configuring Spring Boot Actuator and Registry
 
-Để thu metrics và traces, ứng dụng cần hạ tầng Micrometer, Actuator và exporter thích hợp. Những dependency thường dùng:
+To collect metrics and traces, the application needs Micrometer, Actuator, and the appropriate exporter infrastructure. Common dependencies include:
 
 - `spring-boot-starter-actuator`;
-- `micrometer-registry-prometheus` nếu xuất Prometheus;
-- tracing bridge như `micrometer-tracing-bridge-otel` và exporter phù hợp nếu cần distributed tracing.
+- `micrometer-registry-prometheus` for Prometheus scraping;
+- a tracing bridge such as `micrometer-tracing-bridge-otel` and an exporter for distributed tracing.
 
-Cần kiểm tra sự tương thích giữa Spring Boot BOM, Spring AI BOM, provider starter và Micrometer.
+Verify compatibility across the Spring Boot BOM, Spring AI BOM, provider starters, and Micrometer.
 
-Ví dụ cấu hình cho **môi trường kiểm thử nội bộ**:
+Example configuration for an **internal testing environment**:
 
 ```properties
 management.endpoints.web.exposure.include=health,info,metrics,prometheus
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
 management.tracing.sampling.probability=1.0
 
-# Giữ mặc định bảo vệ nội dung prompt:
+# Keep default to protect prompt content:
 spring.ai.image.observations.log-prompt=false
 ```
 
-Nếu dùng môi trường production, chỉ mở những endpoint thật sự cần; bảo vệ xác thực và mạng, cân nhắc giảm tracing sampling rate để tránh quá tải và rò rỉ thông tin.
+In production, expose only truly required endpoints behind authentication and network controls, and consider lowering tracing sampling rates to prevent overload and sensitive data exposure.
 
-Sau một **lượt tạo ảnh có thật**, kiểm tra:
+After a **real image generation call**, check:
 
 ```text
 GET /actuator/metrics
@@ -201,25 +201,25 @@ GET /actuator/metrics/gen_ai.client.operation
 GET /actuator/prometheus
 ```
 
-Nếu metric không xuất hiện, không kết luận ngay provider không được hỗ trợ. Cần kiểm tra đã tạo request hay chưa, bean nào được gọi, adapter có instrumentation không, MeterRegistry có được tạo không, endpoint có bật không, và bản Spring AI đang dùng.
+If metrics do not appear, do not immediately assume the provider is unsupported. Check whether a request actually executed, which bean was invoked, whether the adapter has instrumentation, whether `MeterRegistry` is wired, whether endpoints are enabled, and which Spring AI version is running.
 
-**Không nên bật `log-prompt=true` chỉ vì muốn có trace.** Tracing có thể hoạt động với metadata mà không xuất nội dung prompt; cấu hình log prompt có mục đích khác và mặc định là `false` để bảo vệ dữ liệu.
+**Do not enable `log-prompt=true` just to get traces.** Tracing works with metadata without logging prompt text; prompt logging serves a different purpose and defaults to `false` to protect data.
 
-## 7. Đọc metric Prometheus cho ImageModel
+## 7. Reading Prometheus Metrics for ImageModel
 
-Tên observation `gen_ai.client.operation` khi qua Prometheus thường được xuất thành các series timer:
+When exported to Prometheus, the `gen_ai.client.operation` observation typically produces these timer series:
 
-| Tên Prometheus | Ý nghĩa |
+| Prometheus Name | Meaning |
 | --- | --- |
-| `gen_ai_client_operation_seconds_count` | Số lời gọi model đã hoàn tất |
-| `gen_ai_client_operation_seconds_sum` | Tổng thời gian tính bằng giây |
-| `gen_ai_client_operation_seconds_max` | Thời gian tối đa trong cửa sổ quan sát của registry |
-| `gen_ai_client_operation_seconds_bucket` | Các histogram buckets khi bật histogram |
-| `gen_ai_client_token_usage_total` | Counter token usage do provider báo, nếu có |
+| `gen_ai_client_operation_seconds_count` | Number of completed model calls |
+| `gen_ai_client_operation_seconds_sum` | Total elapsed seconds |
+| `gen_ai_client_operation_seconds_max` | Maximum duration in the registry observation window |
+| `gen_ai_client_operation_seconds_bucket` | Histogram buckets when histograms are enabled |
+| `gen_ai_client_token_usage_total` | Counter of provider-reported token usage, if present |
 
-**Các series là chung cho nhiều model operation**, không dành riêng cho ImageModel. Phải lọc theo nhãn operation/provider/model đã có trong runtime.
+**These series are shared across multiple model operations**, not exclusive to `ImageModel`. Filter by the operation, provider, and model labels actually emitted in runtime.
 
-Ví dụ với một hệ thống xuất `gen_ai_operation_name="image"`:
+Example for a system emitting `gen_ai_operation_name="image"`:
 
 ```promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -229,9 +229,9 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ```
 
-Kết quả là **số model calls/giây**, không phải số ảnh/giây. Khi triển khai, hãy xem giá trị `gen_ai_operation_name` xuất thực tế từ `/actuator/prometheus`; không dùng một truy vấn rỗng làm bằng chứng chưa có instrumentation nếu label khác.
+This yields **model calls per second**, not images per second. Inspect `/actuator/prometheus` in your deployment to confirm the exact `gen_ai_operation_name` value; do not treat an empty query as proof of missing instrumentation if the label differs.
 
-Thời gian trung bình của model call:
+Average model call duration:
 
 ```promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -247,11 +247,11 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ```
 
-Đơn vị là **giây/lời gọi**, không phải giây/ảnh hoàn tất, vì một lần gọi có thể trả nhiều kết quả. Khi không có call, mẫu số bằng 0; cần hiển thị trạng thái **NO_DATA**.
+The unit is **seconds per call**, not seconds per finished image, because one call can return multiple results. When no calls occur, the denominator is 0; render this as **NO_DATA**.
 
-### p95 phải có histogram
+### p95 Requires Histograms
 
-Sau khi cấu hình histogram, ví dụ:
+After enabling histograms, for example:
 
 ```promql
 histogram_quantile(
@@ -264,21 +264,21 @@ histogram_quantile(
 )
 ```
 
-Nếu `_bucket` không có, cần xác minh histogram đã được bật, registry export đầy đủ và có lưu lượng. Không thể tính p95 chính xác chỉ từ `_sum` và `_count`.
+If `_bucket` is missing, verify histograms are enabled, the registry exports buckets, and traffic exists. You cannot compute an accurate p95 from `_sum` and `_count` alone.
 
-p95 model call không giống **p95 end-to-end**; muốn đo người dùng chờ bao lâu tới khi ảnh thực sự dùng được, cần timer riêng bao cả download, validation, upload và delivery.
+Model call p95 is not **end-to-end p95**; to measure how long users wait until an image is usable, add a dedicated timer spanning download, validation, upload, and delivery.
 
-## 8. Token usage: có trong API không đồng nghĩa provider luôn báo
+## 8. Token Usage: Presence in the API Does Not Mean Every Provider Reports It
 
-Tài liệu Spring AI 2.1.0 nêu `gen_ai.client.token.usage` cho ImageModel. Tuy nhiên, model tạo ảnh có thể tính chi phí theo **ảnh, kích thước, chất lượng, độ phân giải, token hoặc đơn vị riêng** của provider.
+Spring AI 2.1.0 documentation lists `gen_ai.client.token.usage` for `ImageModel`. However, image generation services may bill by **image count, size, quality, resolution, tokens, or provider-specific units**.
 
-Với các provider hỗ trợ token usage, có thể thấy các token type:
+For providers that do report token usage, you may see these token types:
 
-- `input`: token đầu vào được model/provider đếm;
-- `output`: token đầu ra được model/provider đếm;
-- `total`: tổng token được provider báo cáo.
+- `input`: input tokens counted by the model/provider;
+- `output`: output tokens counted by the model/provider;
+- `total`: total tokens reported by the provider.
 
-Ví dụ truy vấn xem input token/giây nếu đã có series:
+Example query for input tokens/second if the series exists:
 
 ```promql
 sum by (gen_ai_request_model) (
@@ -289,13 +289,13 @@ sum by (gen_ai_request_model) (
 )
 ```
 
-**Không có dữ liệu** không đồng nghĩa đã dùng **0 token**, và càng không đồng nghĩa provider miễn phí. Nếu provider xuất cả `input`, `output` lẫn `total`, không cộng tất cả ba nhãn vì có thể đếm đôi.
+**No data** does not mean **0 tokens** were used, and certainly does not mean the provider is free. If a provider emits `input`, `output`, and `total`, do not sum all three labels or you will double-count.
 
-Các trường usage phụ thuộc việc provider trả dữ liệu và adapter có chuyển chúng vào metadata/observation. Nếu provider không báo usage, metric token có thể không được tăng và sẽ không giúp tính hóa đơn.
+Usage fields depend on the provider returning usage and the adapter forwarding it into metadata/observations. If the provider does not report usage, token metrics will not increment and cannot be used to compute invoices.
 
-### Đọc metadata response khi có
+### Reading Response Metadata When Available
 
-Javadoc `ImageResponseMetadata` ở nhánh 2.1.x có các phương thức như `getCreated()` và `getUsage()`. Nhưng không phải mọi response đều điền usage.
+In 2.1.x, `ImageResponseMetadata` Javadoc includes methods like `getCreated()` and `getUsage()`. However, not every response populates usage.
 
 ```java
 import org.springframework.ai.image.ImageModel;
@@ -314,7 +314,7 @@ public final class ImageUsageInspector {
 
     public void inspect() {
         ImageResponse response = imageModel.call(
-                new ImagePrompt("Minh họa một chiếc cốc trên nền trắng"));
+                new ImagePrompt("Illustration of a mug on a white background"));
 
         ImageResponseMetadata metadata = response.getMetadata();
 
@@ -335,44 +335,44 @@ public final class ImageUsageInspector {
 }
 ```
 
-Đây là ví dụ **đọc trường đã được trả về**, không tự yêu cầu provider phải có token. Không in `ImageResponse` nguyên vẹn hoặc nội dung ảnh vào log.
+This example **reads fields already returned**, without requiring the provider to supply tokens. Never dump the full `ImageResponse` or raw image payloads into logs.
 
-## 9. Số request, số ảnh được tạo và số artifact dùng được
+## 9. Requests, Generated Images, and Usable Artifacts
 
-Một lời gọi có thể trả nhiều `ImageGeneration`. Để đo chất lượng vận hành, nên phân biệt:
+A single call can return multiple `ImageGeneration` items. For operational quality, distinguish:
 
-| Chỉ số | Mẫu số hoặc đơn vị | Ý nghĩa |
+| Metric | Denominator or Unit | Meaning |
 | --- | --- | --- |
-| `image_model_calls` | Calls | Số lời gọi image model |
-| `requested_images` | Images | Tổng ảnh ứng dụng yêu cầu, nếu request có `n` |
-| `returned_generations` | Generations | Số phần tử trong response |
-| `usable_images` | Images | Số kết quả có thông tin ảnh hợp lệ theo quy tắc ứng dụng |
-| `downloaded_images` | Files | Số ảnh URL đã tải thành công |
-| `persisted_images` | Files | Số artifact được object storage xác nhận lưu |
-| `delivered_images` | Files | Số ảnh ứng dụng trả kết quả dùng được cho người dùng |
+| `image_model_calls` | Calls | Number of image model calls |
+| `requested_images` | Images | Total images requested by the app, if request specifies `n` |
+| `returned_generations` | Generations | Number of elements in the response |
+| `usable_images` | Images | Results containing valid image payload/location per app rules |
+| `downloaded_images` | Files | URL-based images successfully downloaded |
+| `persisted_images` | Files | Artifacts confirmed stored in object storage |
+| `delivered_images` | Files | Usable image results delivered to users |
 
-Một model call thành công nhưng không có ảnh hợp lệ là một **lỗi nghiệp vụ đầu ra** chứ không nhất thiết là exception của provider.
+A model call that succeeds at the transport level but yields no valid images is an **output business failure**, even without a provider exception.
 
-### URL và Base64 có ngữ nghĩa khác nhau
+### URL and Base64 Have Different Semantics
 
-`Image.getUrl()` có thể trả địa chỉ ảnh do provider lưu tạm. URL có thể cần quyền truy cập, có thời hạn hoặc không đảm bảo bền vững; kiểm tra chính sách provider trước khi sử dụng.
+`Image.getUrl()` may return a temporary image URL hosted by the provider. URLs may require credentials, expire quickly, or lack durability guarantees; verify provider policies before relying on them.
 
-`Image.getB64Json()` chứa dữ liệu Base64 theo định dạng mà API cung cấp. Chỉ vì chuỗi có nội dung không chứng minh ảnh giải mã thành công, MIME đúng hoặc kích thước ảnh đúng như yêu cầu.
+`Image.getB64Json()` holds Base64-encoded image data in the API-specified format. A non-empty string does not prove the image decodes cleanly, matches the expected MIME type, or meets requested dimensions.
 
-Cần thiết kế các bước:
+Design these processing steps:
 
-1. Xác minh có URL hoặc dữ liệu Base64 theo response format dự kiến.
-2. Nếu URL: tải bằng cơ chế hạn chế SSRF, domain allowlist khi phù hợp, timeout, giới hạn dung lượng và quyền truy cập.
-3. Nếu Base64: decode an toàn và giới hạn kích thước.
-4. Xác minh định dạng thực tế bằng cách đọc header ảnh, không chỉ dựa vào đuôi file.
-5. Chuyển vào storage do ứng dụng kiểm soát và lưu định danh artifact.
-6. Chỉ khi đã có artifact hợp lệ mới báo thành công end-to-end.
+1. Verify either a URL or Base64 payload is present matching the expected response format.
+2. If URL: download with SSRF protections, domain allowlists where appropriate, timeouts, size limits, and access controls.
+3. If Base64: decode safely with size limits.
+4. Verify actual file format by inspecting image headers rather than trusting file extensions alone.
+5. Store in application-controlled storage and record the artifact identifier.
+6. Report end-to-end success only after a valid artifact is persisted.
 
-Các bước này **không phải tính năng mà `gen_ai.client.operation` tự đo**.
+None of these steps are **automatically measured by `gen_ai.client.operation`**.
 
-## 10. Java: kiểm tra số kết quả mà không log ảnh nhạy cảm
+## 10. Java: Inspecting Result Counts Without Logging Sensitive Images
 
-Ví dụ sau đếm **thông tin mô tả kết quả**, không lưu URL, dữ liệu Base64 hoặc prompt vào metrics.
+The following example counts **descriptive result telemetry** without placing URLs, Base64 payloads, or prompts into metrics.
 
 ```java
 import java.util.List;
@@ -393,13 +393,13 @@ public final class ImageOutputInspector {
 
     public ImageOutputCount generate(String instruction) {
         if (instruction == null || instruction.isBlank()) {
-            throw new IllegalArgumentException("Prompt rỗng");
+            throw new IllegalArgumentException("Empty prompt");
         }
 
         ImageResponse response = model.call(
                 new ImagePrompt(instruction));
         if (response == null || response.getResults() == null) {
-            throw new IllegalStateException("Thiếu ImageResponse");
+            throw new IllegalStateException("Missing ImageResponse");
         }
 
         List<ImageGeneration> results = response.getResults();
@@ -432,13 +432,13 @@ public final class ImageOutputInspector {
 }
 ```
 
-**Giới hạn kiểm tra:** `outputsWithLocationOrPayload` mới là số kết quả **có trường dữ liệu**, chưa chứng minh URL có thể tải, Base64 decode được, nội dung đáp ứng prompt hoặc artifact đã lưu. Khi triển khai, nên tách một bước `validatedImages` sau khi kiểm file thực sự.
+**Check limitations:** `outputsWithLocationOrPayload` only counts results that **contain a non-empty field**; it does not prove the URL is downloadable, the Base64 decodes properly, the image matches the prompt, or the artifact was saved. In production, add a separate `validatedImages` stage after inspecting the actual file bytes.
 
-Code dùng cấu trúc API Spring AI 2.1.x, nhưng chưa được biên dịch/chạy với model thật. Phải kiểm tra provider options, quyền gọi và cách trả định dạng của implementation cụ thể.
+The code follows Spring AI 2.1.x API structure, though it has not been compiled/run against a real model. Verify provider options, permissions, and response formats for your specific implementation.
 
-## 11. Khi built-in instrumentation thiếu, bổ sung quan sát ở application boundary
+## 11. When Built-in Instrumentation Is Missing, Instrument at the Application Boundary
 
-Với provider chưa được liệt kê trong phạm vi ImageModel observation, hoặc khi cần đo **thời gian từ request đến khi response model trở về** độc lập với instrumentation mặc định, có thể dùng Micrometer Timer ở service ứng dụng.
+For providers not listed in the `ImageModel` observation scope, or when you need to measure **request-to-model-response duration** independently of default instrumentation, wrap the call with a Micrometer `Timer` in your application service.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -463,7 +463,7 @@ public final class ObservedImageGenerationService {
 
     public ImageResponse generate(String prompt) {
         if (prompt == null || prompt.isBlank()) {
-            throw new IllegalArgumentException("Prompt rỗng");
+            throw new IllegalArgumentException("Empty prompt");
         }
 
         Timer.Sample sample = Timer.start(meters);
@@ -476,7 +476,7 @@ public final class ObservedImageGenerationService {
             if (response == null || response.getResults() == null
                     || response.getResults().isEmpty()) {
                 outcome = "empty_output";
-                throw new IllegalStateException("Không có ảnh trả về");
+                throw new IllegalStateException("No images returned");
             }
 
             meters.summary("app.image.generations.returned",
@@ -502,15 +502,15 @@ public final class ObservedImageGenerationService {
 }
 ```
 
-Đây là **Timer và DistributionSummary tự định nghĩa**, không phải metric do Spring AI cung cấp. Chúng dùng tag hữu hạn và **không lưu prompt**. Với hệ thống thật, cần phân loại lỗi theo exception provider, timeout, quota, invalid response, policy refusal và cơ chế retry phù hợp.
+These are **custom-defined `Timer` and `DistributionSummary` meters**, not built-in Spring AI metrics. They use bounded tags and **do not store prompts**. In production, classify errors into provider exceptions, timeouts, quotas, invalid responses, policy refusals, and appropriate retry handling.
 
-Nếu model đã có `gen_ai.client.operation`, timer `app.image.model.boundary` sẽ **đo một lớp chồng lên** khoảng thời gian model call. Không cộng hai timer như hai chi phí thời gian độc lập; thay vào đó so chênh lệch hoặc chọn một nguồn đo thống nhất.
+If the model already emits `gen_ai.client.operation`, `app.image.model.boundary` will **measure an overlapping wrapper** around the model call. Do not add both timers together as independent durations; compare their delta or standardize on one source of truth.
 
-**Không lấy exception rate của service làm chính xác error rate của provider** khi service còn thực hiện validation response. Lỗi `empty_output` khác lỗi network hoặc token/quota.
+**Do not treat service exception rate as the exact provider error rate** when the service also performs response validation. An `empty_output` error is distinct from network, token, or quota errors.
 
-## 12. Bổ sung span cho pipeline tạo ảnh hoàn chỉnh
+## 12. Adding Spans for the Full Image-Generation Pipeline
 
-Một pipeline phổ biến gồm:
+A typical pipeline includes:
 
 ```mermaid
 sequenceDiagram
@@ -520,51 +520,51 @@ sequenceDiagram
     participant D as Downloader / Validator
     participant S as Object Storage
     participant O as Observability
-    U->>W: Prompt + yêu cầu size
-    W->>W: Kiểm quyền / policy / options
+    U->>W: Prompt + requested size
+    W->>W: Check permissions / policy / options
     W->>M: ImagePrompt
     M-->>W: ImageResponse (URL/Base64)
-    W->>D: Tải / decode / kiểm định
-    D-->>W: Artifact bytes hợp lệ
-    W->>S: Ghi file có kiểm soát
+    W->>D: Download / decode / validate
+    D-->>W: Valid artifact bytes
+    W->>S: Controlled file write
     S-->>W: Artifact ID
-    W-->>U: Link/ID ảnh có thể truy cập
-    M-->>O: Model observation khi hỗ trợ
+    W-->>U: Accessible image link/ID
+    M-->>O: Model observation when supported
     D-->>O: Download / decode / validation duration
     S-->>O: Storage duration, errors
     W-->>O: End-to-end duration
 ```
 
-Các span/metric tự định nghĩa nên đo:
+Custom spans/metrics should cover:
 
-| Giai đoạn | Mục đích | Tag thấp cardinality gợi ý |
+| Stage | Purpose | Suggested Low-Cardinality Tags |
 | --- | --- | --- |
-| `request_validation` | Policy, quyền, giới hạn n/size | `outcome` |
-| `image_model_call` | Provider/model call | `provider`, `model_profile` đã kiểm soát |
-| `artifact_download` | Tải URL ảnh | `outcome`, `transport=url` |
-| `artifact_decode` | Giải mã Base64 | `outcome`, `transport=base64` |
-| `artifact_validation` | MIME, width/height, dung lượng | `outcome`, `format_family` |
-| `artifact_persistence` | Lưu object storage | `outcome`, `storage_backend` |
-| `image_request_end_to_end` | Toàn bộ thời gian yêu cầu | `outcome`, `request_type` |
+| `request_validation` | Policy, permissions, `n`/size limits | `outcome` |
+| `image_model_call` | Provider/model call | `provider`, controlled `model_profile` |
+| `artifact_download` | Downloading image URL | `outcome`, `transport=url` |
+| `artifact_decode` | Decoding Base64 | `outcome`, `transport=base64` |
+| `artifact_validation` | MIME, width/height, file size | `outcome`, `format_family` |
+| `artifact_persistence` | Saving to object storage | `outcome`, `storage_backend` |
+| `image_request_end_to_end` | Entire request duration | `outcome`, `request_type` |
 
-**Không đưa URL ảnh, Base64, prompt, tên file tùy ý hoặc image ID thành metric tag.** Nếu cần truy nguyên một request, lưu correlation ID ở trace/log có quyền truy cập, không phải nhãn thời gian series.
+**Never place image URLs, Base64 payloads, prompts, arbitrary filenames, or image IDs into metric tags.** If you need to trace a specific request, keep the correlation ID in access-controlled traces/logs rather than time-series labels.
 
-Khi có thể, dùng Micrometer Observation API để giữ trace context xuyên các giai đoạn. Với công việc async, queue hoặc storage SDK có thread hopping, phải kiểm tra trace context có được truyền đúng hay không.
+Where possible, use the Micrometer Observation API to propagate trace context across stages. For async jobs, queues, or storage SDKs involving thread hopping, verify trace context propagation remains intact.
 
-## 13. Chi phí: token usage chỉ là một phần
+## 13. Cost: Token Usage Is Only Part of the Picture
 
-Nhiều dịch vụ tạo ảnh tính phí theo **số ảnh, kích thước, chất lượng, model, cách thức tạo ảnh hoặc token**, tùy nhà cung cấp và thời kỳ. Vì vậy không được tính giá từ `gen_ai.client.token.usage` mà chưa hiểu chính sách giá.
+Many image generation services bill by **image count, dimensions, quality tier, model, generation mode, or tokens**, depending on the provider and pricing schedule. Never compute cost from `gen_ai.client.token.usage` without understanding the pricing policy.
 
-| Đơn vị đo | Có thể có ở nguồn nào? | Cách diễn giải |
+| Measurement Unit | Where Available? | How to Interpret |
 | --- | --- | --- |
-| Provider-reported tokens | Response metadata/metric khi có | Lượng token provider báo, không nhất thiết đủ cho billing |
-| Requested image count | `ImageOptions.getN()` nếu được đặt và provider hỗ trợ | Số ảnh muốn tạo, không phải số thực tạo |
-| Returned generation count | `ImageResponse.getResults().size()` | Kết quả response, chưa xác minh file |
-| Validated artifact count | App validation | File dùng được, không phải số image units provider tính phí |
-| Size/quality/style | Request/provider-specific options | Thành phần có thể ảnh hưởng giá |
-| Provider invoice | Hóa đơn/usage API chính thức | Nguồn để đối chiếu chi phí thực |
+| Provider-reported tokens | Response metadata/metrics when available | Provider-reported token count; not necessarily sufficient for billing |
+| Requested image count | `ImageOptions.getN()` if set and supported | Number of images requested, not actual valid outputs |
+| Returned generation count | `ImageResponse.getResults().size()` | Response items, prior to file validation |
+| Validated artifact count | Application validation | Usable files, not necessarily provider-billed image units |
+| Size/quality/style | Request/provider-specific options | Attributes that often drive pricing tiers |
+| Provider invoice | Official billing/usage API | Source of truth for reconciling actual cost |
 
-Ví dụ một phép tính giả định:
+Hypothetical calculation example:
 
 ```text
 modelCalls                 = 10
@@ -575,13 +575,13 @@ assumedUnitPrice          = 0.05 USD / requested image
 estimatedProviderCost     = 20 × 0.05 = 1.00 USD
 ```
 
-Các số trên **được bịa cho mục đích minh họa phép tính**, không phải giá hiện hành của OpenAI, Stability AI hoặc provider khác. Provider có thể tính phí theo số ảnh thực tạo, số request, quality tier hoặc token; công thức phải dựa trên quy tắc và bảng giá áp dụng.
+These numbers are **fabricated purely to illustrate the arithmetic**, not current pricing for OpenAI, Stability AI, or any other provider. Providers may bill per generated image, per request, by quality tier, or by tokens; base your formula on the active pricing rules.
 
-Nếu ảnh chưa lưu được do lỗi storage, **chi phí provider có thể đã phát sinh**. Tỷ lệ image delivery thành công và chi phí model là hai biến riêng; không tính chi phí bằng 0 chỉ vì người dùng không nhận được ảnh.
+If an image fails to persist due to a storage outage, **the provider cost may already have been incurred**. Image delivery success rate and model cost are independent variables; do not record cost as zero just because the user never received the image.
 
-### Phân loại trạng thái chi phí
+### Classifying Cost Status
 
-Gợi ý record:
+Suggested record:
 
 ```json
 {
@@ -598,174 +598,174 @@ Gợi ý record:
 }
 ```
 
-Đây là schema tự thiết kế; không phải dữ liệu Spring AI tự trả. Khi đối chiếu billing, cần ghi currency, pricing effective date, số lần retry và cách provider tính phí cho failed calls.
+This is a custom schema, not data automatically returned by Spring AI. During billing reconciliation, track currency, pricing effective date, retry counts, and how the provider bills failed calls.
 
-## 14. Bảo mật của image prompt, URL và output
+## 14. Security of Image Prompts, URLs, and Outputs
 
-Tài liệu Spring AI nêu rõ prompt tạo ảnh có thể **lớn và chứa dữ liệu nhạy cảm**, nên mặc định không được xuất log.
+Spring AI documentation explicitly notes that image prompts can be **large and contain sensitive data**, so they are not logged by default.
 
-Cấu hình liên quan:
+Relevant property:
 
 ```properties
 spring.ai.image.observations.log-prompt=false
 ```
 
-Bật `true` có thể giúp debug nhưng cũng có nguy cơ ghi lại tên khách hàng, sản phẩm chưa công bố, thông tin cá nhân, nội dung ảnh tham chiếu hoặc yêu cầu nhạy cảm. Với production, ưu tiên giữ `false` và dùng mã case, loại yêu cầu hoặc hash có quản lý.
+Setting `true` may aid debugging but risks logging customer names, unreleased products, personal data, reference images, or sensitive instructions. In production, keep `false` and rely on case IDs, request categories, or controlled hashes.
 
-Quy tắc bảo vệ:
+Protection rules:
 
-- Không lưu URL ảnh có token ký tên hoặc query credentials trong metric labels.
-- Không log Base64 ảnh; kích thước lớn, tốn lưu trữ và có thể tiết lộ nội dung.
-- Nếu phải lưu ảnh để QA, dùng bucket và IAM chuyên dụng, encryption, retention policy và quy trình xóa.
-- Giới hạn URL download để tránh SSRF và rủi ro tải file từ host không tin cậy.
-- Phân biệt nội dung prompt của người dùng với instructions đáng tin cậy của ứng dụng.
-- Giữ quyền truy cập artifact nhất quán với người tạo hoặc tổ chức sở hữu.
-- Đảm bảo không xuất nội dung response thô từ provider sang log ngoài ý muốn thông qua exception hoặc debug logger.
+- Never store signed image URLs or URLs with query credentials in metric labels.
+- Never log Base64 image data; payloads are huge, costly to store, and expose image content.
+- If storing images for QA, use dedicated buckets and IAM policies, encryption, retention policies, and deletion workflows.
+- Restrict URL downloads to mitigate SSRF and prevent fetching files from untrusted hosts.
+- Separate untrusted user prompt text from trusted application instructions.
+- Enforce artifact access controls consistent with the creator or owning organization.
+- Ensure raw provider responses do not leak unexpectedly into logs via exceptions or debug loggers.
 
-**Không suy rằng tắt `log-prompt` có nghĩa mọi log khác đã an toàn.** HTTP client debug, exception stack trace hoặc code tự log vẫn có thể vô tình xuất prompt và URL. Cần xem toàn bộ cấu hình logging/tracing/exporter.
+**Do not assume disabling `log-prompt` automatically makes all other logs safe.** HTTP client debug logging, exception stack traces, or custom loggers can still expose prompts and URLs. Audit your entire logging, tracing, and exporter pipeline.
 
-## 15. Thiết kế kiểm thử instrumentation có bằng chứng
+## 15. Designing Evidence-Backed Instrumentation Tests
 
-Muốn xác nhận “ImageModel đang được quan sát”, phải kiểm chứng theo từng lớp:
+To verify that "`ImageModel` is being observed," validate layer by layer:
 
-### A. Unit test cho logic đo tự bổ sung
+### A. Unit Tests for Custom Instrumentation Logic
 
-Không cần provider thật: mock/stub `ImageModel` để trả response hoặc ném exception, rồi kiểm tra timer/counter tự tạo và cách phân loại response. Ví dụ:
+No real provider required: mock/stub `ImageModel` to return responses or throw exceptions, then assert custom timers/counters and response classification. For example:
 
-- 1 response có 2 generation → metric count theo thiết kế tăng hoặc summary nhận giá trị 2.
-- `ImageResponse` trống → `outcome=empty_output`.
-- Provider throw exception → `outcome=error`.
-- Prompt rỗng → validator chặn trước model call và không ghi là model failure.
+- 1 response with 2 generations → custom counter increments as designed or summary records 2.
+- Empty `ImageResponse` → `outcome=empty_output`.
+- Provider throws exception → `outcome=error`.
+- Empty prompt → validator blocks before the model call and does not count it as a model failure.
 
-Unit test **không chứng minh built-in Spring AI observation đã hoạt động**.
+Unit tests **do not prove built-in Spring AI observations work**.
 
-### B. Integration test có model provider thật
+### B. Integration Tests with a Real Model Provider
 
-Trong môi trường kiểm thử có API key hợp lệ, giới hạn quota và dữ liệu mẫu vô hại:
+In a test environment with valid API keys, quota caps, and benign sample prompts:
 
-1. Xác nhận phiên bản Spring AI và provider starter.
-2. Chọn provider được tài liệu phiên bản liệt kê (ví dụ OpenAI/Stability AI) để kiểm tra built-in instrumentation.
-3. Bật Actuator/Micrometer và, nếu cần, tracing exporter.
-4. Đọc số lượng model observation trước khi gọi.
-5. Thực hiện một `ImageModel.call(new ImagePrompt(...))` hợp lệ.
-6. Đọc lại `/actuator/metrics/gen_ai.client.operation`, tìm `gen_ai.operation.name`, `gen_ai.system` và model.
-7. Kiểm tra span trong tracing backend với cùng thời gian request.
-8. Kiểm tra token usage: nếu không có, ghi `UNAVAILABLE`, không đánh dấu test thất bại trừ khi provider/documentation bắt buộc có.
-9. Kiểm tra URL/Base64 và kết quả lưu artifact ở tầng ứng dụng nếu luồng bao gồm storage.
-10. Lưu ảnh/ID/trace trong phạm vi test, dọn tài nguyên và ghi chi phí phát sinh nếu có.
+1. Verify Spring AI and provider starter versions.
+2. Select a provider documented for the version (e.g., OpenAI/Stability AI) to verify built-in instrumentation.
+3. Enable Actuator/Micrometer and, if applicable, a tracing exporter.
+4. Read baseline model observation counts before calling.
+5. Execute a valid `ImageModel.call(new ImagePrompt(...))`.
+6. Re-read `/actuator/metrics/gen_ai.client.operation` and verify `gen_ai.operation.name`, `gen_ai.system`, and model tags.
+7. Verify the span in the tracing backend matching the request timestamp.
+8. Check token usage: if absent, record `UNAVAILABLE`; do not fail the test unless the provider/docs mandate token reporting.
+9. Verify URL/Base64 handling and artifact persistence at the application layer if the flow includes storage.
+10. Keep test images/IDs/traces scoped to the test run, clean up resources, and log any incurred costs.
 
-Phải chạy **model call thực** mới có cơ sở nói đã kiểm chứng instrumentation tự động. Không ghi “integration test passed” nếu chỉ xem tài liệu hoặc biên dịch một class.
+You must run a **live model call** to claim automatic instrumentation is verified. Do not mark an integration test as passing solely from reading docs or compiling a class.
 
-### C. Test provider chưa được liệt kê
+### C. Testing Unlisted Providers
 
-Đối với implementation chưa được tài liệu nêu có built-in observation:
+For implementations not documented as having built-in observations:
 
-- Chạy một request thử và kiểm tra xem telemetry nào thực sự xuất hiện.
-- Nếu thiếu model-level timer, thêm service-level Timer/Observation.
-- Nếu đã có HTTP-layer spans, ghi nhận đúng đó là **HTTP observation**, không tự gọi nó là `gen_ai.client.operation`.
-- Không giả định field `gen_ai.request.image.size` hoặc token usage tự có.
-- Xác minh hoạt động của fallback bằng unit/integration test riêng.
+- Run a probe request and inspect what telemetry actually appears.
+- If a model-level timer is missing, add a service-level `Timer`/Observation.
+- If HTTP-layer spans appear, label them accurately as **HTTP observations**, not `gen_ai.client.operation`.
+- Do not assume `gen_ai.request.image.size` or token usage fields exist automatically.
+- Verify fallback behavior with dedicated unit and integration tests.
 
-## 16. Kiểm thử hồi quy theo phiên bản model và request options
+## 16. Regression Testing Across Model Versions and Request Options
 
-Cùng một prompt có thể tạo ảnh rất khác nhau giữa các lượt. Vì thế benchmark phải đánh giá song song **hiệu năng**, **chi phí** và **chất lượng**, không dựa vào một ảnh đẹp hoặc một request nhanh.
+The same prompt can produce very different images across runs. Therefore, benchmarks must evaluate **performance**, **cost**, and **quality** side by side rather than relying on one appealing image or one fast request.
 
-Ví dụ bộ đánh giá:
+Example evaluation suite:
 
-| Trường hợp | Prompt mục tiêu | Thuộc tính cần kiểm |
+| Case | Target Prompt | Properties to Check |
 | --- | --- | --- |
-| Product on white background | Ảnh sản phẩm, nền trắng | Nền, vật thể, kích thước |
-| Multi-object composition | Hai sản phẩm đặt bên cạnh nhau | Đủ đối tượng, không lẫn số lượng |
-| Vietnamese text in image | Poster có tiêu đề tiếng Việt | Độ chính xác chữ, lỗi chính tả |
-| Brand-safe illustration | Không dùng logo người khác | Tuân thủ brand/legal policy |
-| Style consistency | Bộ ảnh cùng phong cách | Mức ổn định phong cách |
-| Response format | Yêu cầu URL/Base64 | Có dữ liệu hợp lệ sau parse/download |
-| Size boundary | Size model hỗ trợ và không hỗ trợ | Kiểm tra validation và lỗi rõ ràng |
+| Product on white background | Product illustration, white background | Background, subject, dimensions |
+| Multi-object composition | Two products placed side by side | Both objects present, accurate counts |
+| Vietnamese text in image | Poster with a Vietnamese headline | Text legibility, spelling errors |
+| Brand-safe illustration | No third-party logos | Brand/legal policy compliance |
+| Style consistency | Image set sharing one style | Style stability across items |
+| Response format | URL/Base64 requested | Valid payload after parse/download |
+| Size boundary | Supported and unsupported sizes | Clean validation and clear errors |
 
-Đo:
+Measure:
 
-- **Model call latency p50/p95**, error rate và request throughput;
-- **usable/delivered images per request**, tỷ lệ decode/download/storage failure;
-- **estimated provider cost** theo model, size, quality, n;
-- **quality score** từ bộ tiêu chí riêng, đánh giá người/vision judge nếu phù hợp và kiểm soát độ tin cậy;
-- **prompt template version**, provider, model, deployment và seed/options nếu có.
+- **Model call latency p50/p95**, error rate, and request throughput;
+- **usable/delivered images per request**, and decode/download/storage failure rates;
+- **estimated provider cost** by model, size, quality, and `n`;
+- **quality score** from a dedicated rubric, human review, or calibrated vision judge where appropriate;
+- **prompt template version**, provider, model, deployment, and seed/options if applicable.
 
-`FactCheckingEvaluator` được thiết kế để kiểm tra **claim văn bản với tài liệu**; không được coi nó là bộ chấm điểm trực tiếp chất lượng ảnh. Nếu hệ thống dùng vision judge để đánh giá hình, đó là một bước riêng và phải có bộ dữ liệu/tiêu chí kiểm chuẩn.
+`FactCheckingEvaluator` is designed to verify **text claims against documents**; do not treat it as a direct scorer of image quality. If your system uses a vision judge to evaluate images, treat it as a separate step requiring its own calibration dataset and rubric.
 
-## 17. Ma trận chẩn đoán khi metric không khớp kỳ vọng
+## 17. Diagnostic Matrix When Metrics Diverge from Expectations
 
-| Hiện tượng | Khả năng nguyên nhân | Kiểm tra |
+| Symptom | Likely Cause | Checks |
 | --- | --- | --- |
-| Không thấy `gen_ai.client.operation` | Provider/adapter chưa hỗ trợ, bean không instrumented, registry/exporter thiếu | Version, bean, provider support, endpoint |
-| Có model call nhưng token counter trống | Provider không báo usage hoặc adapter chưa chuyển usage | Response metadata, API contract, provider docs |
-| Token counter tăng nhưng chi phí không khớp hóa đơn | Giá tính theo ảnh/quality hoặc đơn vị khác | Price version, invoice, requested n/size |
-| `seconds_count=1` nhưng có 4 ảnh | Một lời gọi trả nhiều generation | Đếm `getResults()` riêng |
-| Image model p95 ổn nhưng người dùng chờ lâu | Download, storage, decode hoặc client/CDN | End-to-end trace và app timers |
-| Một số URL hết hạn khi xem lại | URL do provider trả có thời hạn | Lưu artifact vào storage do ứng dụng quản lý |
-| `log-prompt=false` nhưng vẫn thấy prompt ở log | App log hoặc HTTP debug tự ghi | Rà soát logger, exception, exporter |
-| p95 không có `_bucket` | Histogram chưa bật hoặc chưa phát data | Distribution config và registry |
-| Model call success nhưng file lỗi | Base64 invalid, MIME khác, download fail | Artifact validation |
-| Một provider phát metrics, provider khác không | Khác mức instrumentation | So danh sách hỗ trợ và instrumentation fallback |
-| Số ảnh delivered thấp hơn requested | Model trả thiếu, validation hoặc storage fail | Phân tách từng trạng thái item |
-| Giai đoạn tạo ảnh ổn nhưng chi phí tăng | Model/quality/size/n hoặc bảng giá đổi | Phiên bản options và pricing |
+| Missing `gen_ai.client.operation` | Unsupported provider/adapter, uninstrumented bean, missing registry/exporter | Version, bean wiring, provider support, endpoints |
+| Model calls counted, token counter empty | Provider omits usage or adapter drops it | Response metadata, API contract, provider docs |
+| Token counter increments, cost mismatches invoice | Billed by image/quality or different unit | Price version, invoice, requested `n`/size |
+| `seconds_count=1` yet 4 images generated | Single call returned multiple generations | Count `getResults()` separately |
+| Image model p95 steady, users wait longer | Download, storage, decode, or client/CDN | End-to-end traces and app timers |
+| Some URLs expire when viewed later | Provider-hosted URLs are short-lived | Persist artifacts into app-managed storage |
+| `log-prompt=false` yet prompt appears in logs | App logger or HTTP debug logging | Audit loggers, exceptions, exporters |
+| p95 missing `_bucket` | Histogram disabled or no traffic yet | Distribution config and registry |
+| Model call succeeds, file fails | Invalid Base64, wrong MIME, download error | Artifact validation |
+| One provider emits metrics, another does not | Different instrumentation coverage | Compare support list and fallback instrumentation |
+| Delivered images fewer than requested | Partial model return, validation, or storage failure | Track each item state separately |
+| Generation unchanged, cost increases | Changed model/quality/size/`n` or pricing schedule | Options version and pricing version |
 
-### Playbook điều tra
+### Investigation Playbook
 
-1. Lấy request/trace ID, model profile và thời điểm.
-2. Kiểm provider và phiên bản thư viện; xác định built-in observation có được tài liệu hỗ trợ không.
-3. Phân biệt mô hình trả lỗi, output rỗng hay bước artifact thất bại.
-4. Xem model call duration và end-to-end duration trong cùng trace.
-5. Kiểm count model calls, requested n, returned results, validated/persisted images.
-6. Kiểm usage theo token type và trạng thái thiếu dữ liệu.
-7. Kiểm thay đổi về prompt template, model, size/quality, response format và storage.
-8. Replay một bộ test cố định, ghi metrics và cải thiện thành phần bị lỗi.
+1. Gather request/trace ID, model profile, and timestamp.
+2. Check provider and library versions; determine whether built-in observations are documented.
+3. Distinguish model error, empty output, and artifact-handling failure.
+4. Inspect model call duration and end-to-end duration in the same trace.
+5. Check model call counts, requested `n`, returned results, and validated/persisted images.
+6. Check usage by token type and missing-data status.
+7. Audit changes to prompt templates, models, size/quality, response format, and storage.
+8. Replay a fixed test suite, record metrics, and remediate the failing stage.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. **Phạm vi hỗ trợ:** vì sao một `GoogleGenAiImageModel` có thể tạo ảnh thành công nhưng bạn không nên tự khẳng định nó có built-in ImageModel telemetry giống OpenAI trong tài liệu 2.1.0?
-2. **Tính độ trễ:** 100 model calls có tổng thời gian 650 giây. Tính trung bình/lượt và giải thích vì sao không thể suy ra p95.
-3. **Một request, nhiều ảnh:** một call yêu cầu 4 ảnh, response có 3 generation, chỉ 2 ảnh upload thành công. Hãy đặt tên bốn chỉ số khác nhau.
-4. **Thiếu usage:** `gen_ai_client_operation_seconds_count` tăng nhưng `gen_ai_client_token_usage_total` không tăng. Liệt kê ba khả năng và nguồn cần đối chiếu.
-5. **PromQL:** viết biểu thức tính request rate và average duration cho operation `image` theo `gen_ai_system`.
-6. **Histogram:** nêu property cần bật để Prometheus xuất bucket cho `gen_ai.client.operation`; tại sao chỉ có sum/count chưa đủ để tính p95?
-7. **Chi phí:** 20 ảnh có đơn giá giả định 0,07 USD/ảnh, một lần upload thất bại. Tính provider cost giả định và giải thích tại sao lỗi storage không làm chi phí provider bằng 0.
-8. **Trace:** model call mất 7 giây, download 4 giây, upload 3 giây, request end-to-end mất 15 giây. Vì sao không nên cộng timer bao ngoài và timer model call như hai phần độc lập?
-9. **Security:** điều gì có thể bị rò rỉ nếu bật `spring.ai.image.observations.log-prompt=true` ở production? Nêu giải pháp thay thế để debug.
-10. **Provider fallback:** thiết kế một `ObservedImageGenerationService` bọc adapter chưa được document là instrumented, đo timeout và số output.
-11. **Regression:** model B nhanh hơn nhưng tạo ít ảnh dùng được hơn. Bạn sẽ theo dõi các metric và rubric nào trước khi quyết định rollout?
-12. **Output validation:** vì sao `image.getB64Json() != null` chưa chứng minh file hợp lệ? Cần những phép kiểm tra tiếp theo?
-13. **Đa phương thức:** phân biệt việc tạo ảnh với embedding ảnh, OCR và vision-based image understanding. Observation của model nào cần đo ở mỗi bước?
-14. **Nguồn sự thật:** có thể dùng `getUsage()` để xác nhận hóa đơn ảnh không? Vì sao cần kiểm pricing model và số ảnh thực tế?
+1. **Support scope:** why might `GoogleGenAiImageModel` generate images successfully yet not allow you to assume it emits the same built-in `ImageModel` telemetry as OpenAI in the 2.1.0 docs?
+2. **Latency math:** 100 model calls take 650 total seconds. Compute the mean per call and explain why you cannot derive p95 from it.
+3. **One request, multiple images:** a call requests 4 images, the response contains 3 generations, and only 2 upload cleanly. Name the four distinct metrics.
+4. **Missing usage:** `gen_ai_client_operation_seconds_count` increments while `gen_ai_client_token_usage_total` stays flat. List three possible causes and what to verify.
+5. **PromQL:** write expressions for request rate and average duration of `image` operations grouped by `gen_ai_system`.
+6. **Histogram:** state the property needed for Prometheus to emit buckets for `gen_ai.client.operation`; why are `_sum` and `_count` insufficient for p95?
+7. **Cost:** 20 images at a hypothetical 0.07 USD/image experience one upload failure. Compute the hypothetical provider cost and explain why a storage error does not reduce provider charges to zero.
+8. **Tracing:** model call takes 7 seconds, download 4 seconds, upload 3 seconds, and end-to-end request takes 15 seconds. Why shouldn't you sum the outer timer and model-call timer as independent costs?
+9. **Security:** what can leak if `spring.ai.image.observations.log-prompt=true` is enabled in production? Propose a safe debugging alternative.
+10. **Provider fallback:** design an `ObservedImageGenerationService` wrapping an adapter not documented as instrumented, measuring timeouts and output counts.
+11. **Regression:** model B is faster but yields fewer usable images. Which metrics and rubric would you inspect before deciding on rollout?
+12. **Output validation:** why does `image.getB64Json() != null` not prove a valid file? What subsequent checks are needed?
+13. **Multimodal:** distinguish image generation from image embeddings, OCR, and vision-based image understanding. Which model observations apply at each step?
+14. **Source of truth:** can `getUsage()` verify an image generation invoice? Why must you check the pricing model and actual image counts?
 
-## 19. Checklist vận hành
+## 19. Operations Checklist
 
-Trước khi đưa chức năng tạo ảnh vào môi trường thật:
+Before releasing image generation to production:
 
-- [ ] Biết phiên bản Spring AI, provider và ImageModel adapter cụ thể.
-- [ ] Đã đối chiếu provider với **phạm vi observability của đúng bản tài liệu**.
-- [ ] Có evidence trong runtime về `gen_ai.client.operation` hoặc fallback app timer.
-- [ ] Có tag provider/model/operation theo quy tắc cardinality an toàn.
-- [ ] Đã xác minh whether token usage có được provider báo hay không.
-- [ ] Không suy token usage trống thành 0 hoặc thành miễn phí.
-- [ ] Tách model calls, requested images, returned generations, validated artifacts và delivered images.
-- [ ] Có tracing cho download, decode, validate, storage và end-to-end khi cần.
-- [ ] Không log prompt, URL ký tên, Base64 hay dữ liệu ảnh nhạy cảm ra metrics.
-- [ ] Đã có timeout, retry có giới hạn và phân loại error theo giai đoạn.
-- [ ] Tính chi phí theo chính sách billing của provider, lưu phiên bản bảng giá.
-- [ ] Có benchmark các prompt, kích thước và quality tier thực sự được hỗ trợ.
-- [ ] Có dashboard về latency p95, error rate, chi phí và tỷ lệ artifact dùng được.
-- [ ] Có kiểm thử tích hợp với provider thật trước khi khẳng định instrumentation hoạt động.
+- [ ] Know the exact Spring AI version, provider, and `ImageModel` adapter.
+- [ ] Cross-check the provider against **the observability scope in the matching documentation version**.
+- [ ] Verify runtime evidence of `gen_ai.client.operation` or a fallback app timer.
+- [ ] Apply safe-cardinality tags for provider/model/operation.
+- [ ] Verify whether the provider actually reports token usage.
+- [ ] Never interpret missing token usage as zero or free.
+- [ ] Separate model calls, requested images, returned generations, validated artifacts, and delivered images.
+- [ ] Trace download, decode, validation, storage, and end-to-end stages where needed.
+- [ ] Never log prompts, signed URLs, Base64 payloads, or sensitive image data into metrics.
+- [ ] Enforce timeouts, bounded retries, and per-stage error classification.
+- [ ] Estimate cost per provider billing rules and record the pricing schedule version.
+- [ ] Benchmark supported prompts, sizes, and quality tiers.
+- [ ] Maintain dashboards for p95 latency, error rate, cost, and usable artifact rate.
+- [ ] Run integration tests against a real provider before claiming instrumentation works.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): phần `Image Model`, provider được liệt kê hỗ trợ, `gen_ai.client.operation`, `gen_ai.client.token.usage`, cardinality và `log-prompt`.
-- [Spring AI 2.1.0 – Image Model API](https://docs.spring.io/spring-ai/reference/api/imageclient.html): `ImageModel`, `ImagePrompt`, `ImageResponse`, `ImageGeneration` và các implementation.
-- [Spring AI Javadoc 2.1.x – ImageModel](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/image/ImageModel.html): giao diện và phương thức `call(ImagePrompt)`.
+- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `Image Model` section, documented supported providers, `gen_ai.client.operation`, `gen_ai.client.token.usage`, cardinality, and `log-prompt`.
+- [Spring AI 2.1.0 – Image Model API](https://docs.spring.io/spring-ai/reference/api/imageclient.html): `ImageModel`, `ImagePrompt`, `ImageResponse`, `ImageGeneration`, and implementations.
+- [Spring AI Javadoc 2.1.x – ImageModel](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/image/ImageModel.html): interface and `call(ImagePrompt)` method.
 - [Spring AI Javadoc 2.1.x – ImageResponse](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/image/ImageResponse.html): `getResults()`, `getResult()`, `getMetadata()`.
-- [Spring AI Javadoc 2.1.x – ImageResponseMetadata](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/image/ImageResponseMetadata.html): `getCreated()` và `getUsage()`.
-- [Spring AI Javadoc 2.1.x – Image](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/image/Image.html): `getUrl()` và `getB64Json()`.
-- [Spring AI 2.1-SNAPSHOT – Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus timer/token metric names, histogram và quy tắc token type; bản snapshot có thể thay đổi.
-- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): cấu hình Micrometer, Prometheus và histogram.
-- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing bridge, sampling và xuất spans.
+- [Spring AI Javadoc 2.1.x – ImageResponseMetadata](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/image/ImageResponseMetadata.html): `getCreated()` and `getUsage()`.
+- [Spring AI Javadoc 2.1.x – Image](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/image/Image.html): `getUrl()` and `getB64Json()`.
+- [Spring AI 2.1-SNAPSHOT – Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus timer/token metric names, histograms, and token-type rules; snapshot pages may change.
+- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Prometheus, and histogram configuration.
+- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing bridges, sampling, and span exporting.
 
-> **Giới hạn phiên bản và kiểm chứng:** Bài đối chiếu Spring AI Reference 2.1.0 tại thời điểm soạn. Việc provider được nêu trong danh sách support, loại span, thuộc tính image, token usage và các options phụ thuộc bản Spring AI/model cụ thể. Ví dụ Java, PromQL, số liệu chi phí và quy trình quan sát là minh họa kỹ thuật; **chưa khẳng định đã chạy model provider, Gradle, benchmark hoặc Content QA chuyên môn trong dự án**.
+> **Version and Verification Limitations:** This lesson references Spring AI Reference 2.1.0 at the time of writing. Provider inclusion in support lists, span types, image attributes, token usage, and options depend on specific Spring AI/model versions. Java snippets, PromQL queries, cost figures, and observation workflows are technical illustrations; **we do not claim to have executed live model providers, Gradle builds, benchmarks, or specialized Content QA in this project**.

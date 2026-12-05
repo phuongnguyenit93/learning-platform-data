@@ -1,110 +1,110 @@
-# Chọn Java, Spring Framework, Commons và store module tương thích
+# Choosing Compatible Java, Spring Framework, Commons, and Store Modules
 
-Một ứng dụng Spring Data không chạy trên một dependency duy nhất. Nó chạy trên một tập hợp gồm Java, Spring Framework, Spring Data Commons, module tích hợp kho dữ liệu, thư viện truy cập dữ liệu và hệ quản trị phía ngoài. Khi các thành phần này không cùng đáp ứng yêu cầu tương thích, ứng dụng có thể biên dịch thành công nhưng lỗi ngay lúc khởi tạo repository hoặc chỉ lỗi khi thực hiện một truy vấn cụ thể.
+A Spring Data application does not run on a single dependency. It runs on a combined set consisting of Java, Spring Framework, Spring Data Commons, datastore integration modules, data-access libraries, and the external database management system. When these components do not jointly satisfy compatibility requirements, the application may compile cleanly yet fail immediately at repository initialization or fail only when executing a specific query.
 
-Trong chương **Phụ thuộc và phiên bản**, bài học này trình bày cách chọn một bộ dependency có căn cứ, quản lý phiên bản tập trung và kiểm tra bộ thực sự được sử dụng. Phạm vi là Spring Data Commons cùng các store module sử dụng những abstraction như Repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing.
+Within the **Dependencies and Versions** chapter, this lesson presents how to select a dependency set on solid grounds, manage versions centrally, and verify the set actually in use. The scope covers Spring Data Commons along with store modules that use abstractions such as Repository, CRUD, derived queries, pagination, sorting, projections, and auditing.
 
-Các ví dụ cấu hình dùng biến phiên bản để minh họa cơ chế quản lý. Khi áp dụng vào dự án, hãy gán giá trị cụ thể theo tài liệu yêu cầu hệ thống, dependency được quản lý và ghi chú phát hành của bộ phiên bản đã chọn.
+The configuration examples use version variables to illustrate management mechanisms. When applying them to a project, assign concrete values based on the system requirements documentation, managed dependencies, and release notes of the chosen version set.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các tầng phiên bản cần tương thích thay vì chỉ nhìn vào `spring-data-commons`.
-- Chọn điểm xuất phát phù hợp cho ứng dụng dùng Spring Boot hoặc tự quản lý Spring Framework.
-- Giải thích vai trò của release train và BOM trong việc đồng bộ Spring Data Commons với store module.
-- Phân biệt JDK dùng để build, Java target của ứng dụng và JVM dùng để chạy.
-- Đọc dependency graph để nhận ra override, dependency bắc cầu và khác biệt giữa compile classpath với runtime classpath.
-- Lập quy trình nâng cấp và kiểm tra theo những tính năng dữ liệu thực sự được sử dụng.
+- Identify the version layers that must be compatible instead of looking only at `spring-data-commons`.
+- Choose an appropriate starting point for an application using Spring Boot or managing Spring Framework independently.
+- Explain the role of the release train and BOM in aligning Spring Data Commons with store modules.
+- Distinguish between the JDK used to build, the Java target of the application, and the JVM used at runtime.
+- Read a dependency graph to spot overrides, transitive dependencies, and differences between compile classpath and runtime classpath.
+- Establish an upgrade and verification workflow tailored to the data features actually used.
 
-## 2. Bức tranh dependency: cần chọn cả một bộ
+## 2. The Dependency Picture: You Must Choose an Entire Set
 
-Xét ứng dụng lưu khách hàng bằng JPA. Repository của ứng dụng có thể dùng `CrudRepository`, `Pageable`, projection và các trường auditing. Các API đó liên quan đến Commons, nhưng hành vi chạy còn cần Spring Data JPA, Spring Framework, JPA provider, JDBC driver và hệ quản trị cơ sở dữ liệu.
+Consider an application storing customers using JPA. The application's repository may use `CrudRepository`, `Pageable`, projections, and auditing fields. Those APIs relate to Commons, while runtime behavior also requires Spring Data JPA, Spring Framework, a JPA provider, a JDBC driver, and the database management system.
 
-Một ứng dụng MongoDB có thể vẫn dùng nhiều kiểu của Commons, nhưng tầng truy cập dữ liệu phía dưới là Spring Data MongoDB và MongoDB driver. Chọn đúng Commons mà chọn sai module hoặc driver vẫn có thể làm ứng dụng không khởi động được.
+A MongoDB application can still use many Commons types, yet the underlying data-access layer is Spring Data MongoDB and the MongoDB driver. Choosing the right Commons while choosing the wrong store module or driver can still prevent the application from starting.
 
 ```text
-Mã ứng dụng
+Application code
     |
-    +-- Spring Boot, nếu sử dụng
-    |       +-- dependency management cho bộ thành phần
+    +-- Spring Boot, if used
+    |       +-- dependency management for the component set
     |
     +-- Spring Framework
-    |       +-- container, chuyển đổi kiểu, giao dịch và hạ tầng liên quan
+    |       +-- container, type conversion, transactions, and related infrastructure
     |
     +-- Spring Data store module
     |       +-- Spring Data Commons
-    |       +-- thư viện truy cập dữ liệu / provider / driver
+    |       +-- data-access library / provider / driver
     |
-    +-- JVM dùng để chạy
-            +-- kết nối tới phiên bản hệ quản trị được hỗ trợ
+    +-- Runtime JVM
+            +-- connects to a supported database server version
 ```
 
-Sơ đồ thể hiện các tầng cần xem xét, không thay thế dependency graph thực tế của một dự án.
+The diagram illustrates the layers to consider; it does not replace a project's actual dependency graph.
 
-| Thành phần | Cần xác định điều gì? | Sai lệch thường gây ra gì? |
+| Component | What must be determined? | What does a mismatch usually cause? |
 | --- | --- | --- |
-| Java | JDK build, mức bytecode, Java API được phép dùng và JVM runtime | Lỗi bytecode hoặc dùng API không có ở runtime |
-| Spring Framework | Dòng phiên bản mà bộ Spring Data yêu cầu | Thiếu lớp, thiếu phương thức hoặc lỗi khởi tạo hạ tầng |
-| Spring Data Commons | Phiên bản được chọn cùng store module | Module gọi API Commons không tồn tại trong JAR được nạp |
-| Store module | Loại store và phiên bản trong bộ phát hành phù hợp | Repository, mapping hoặc truy vấn không hoạt động đúng |
-| Provider hoặc driver | Phiên bản phù hợp với module và môi trường lưu trữ | Lỗi giao thức, mapping, kết nối hoặc hành vi không được hỗ trợ |
-| Hệ quản trị | Phiên bản, topology và tính năng cần sử dụng | Tính năng module cung cấp không thực thi được trên môi trường thật |
-| Công cụ build và plugin | Khả năng chạy với JDK, cấu hình compiler, đóng gói và kiểm thử | Build hoặc đóng gói khác với cấu hình mong đợi |
+| Java | Build JDK, bytecode level, permitted Java APIs, and runtime JVM | Bytecode errors or use of APIs absent at runtime |
+| Spring Framework | Version line required by the Spring Data set | Missing classes, missing methods, or infrastructure startup failures |
+| Spring Data Commons | Version selected alongside the store module | Module calls a Commons API absent from the loaded JAR |
+| Store module | Store type and version within the appropriate release set | Repositories, mappings, or queries malfunction |
+| Provider or driver | Version compatible with the module and storage environment | Protocol, mapping, connection, or unsupported-behavior errors |
+| Database server | Version, topology, and features to be used | Features offered by the module cannot execute in the real environment |
+| Build tool and plugins | Compatibility with the JDK, compiler configuration, packaging, and testing | Build or packaging differs from expected configuration |
 
-Có bốn ý nghĩa của “tương thích” cần tách biệt: tương thích mã nguồn, tương thích nhị phân, đáp ứng môi trường chạy và đáp ứng hành vi nghiệp vụ. Biên dịch thành công mới chỉ cung cấp một phần bằng chứng.
+Four senses of "compatible" must be separated: source compatibility, binary compatibility, runtime environment compliance, and business-behavior compliance. Successful compilation provides only part of the evidence.
 
-## 3. Release train và BOM giải quyết bài toán nào?
+## 3. What Problems Do the Release Train and BOM Solve?
 
-### 3.1. Release train là bộ phát hành phối hợp
+### 3.1. A Release Train Is a Coordinated Release Set
 
-Các module Spring Data được phát hành theo những bộ phối hợp, thường được gọi là **release train**. Mục đích là cung cấp một tập phiên bản module có quan hệ tương thích được xác định trong phạm vi bộ phát hành đó.
+Spring Data modules are released in coordinated sets, commonly called a **release train**. The purpose is to provide a set of module versions with verified compatibility relationships within the scope of that release set.
 
-Tên hoặc số phiên bản release train không nhất thiết là số phiên bản của từng artifact. Vì vậy, không lấy phiên bản của BOM rồi chép nguyên vào `spring-data-commons`, `spring-data-jpa` hoặc mọi store module.
+A release train name or version number is not necessarily the version number of each individual artifact. Therefore, do not take the BOM version and copy it verbatim onto `spring-data-commons`, `spring-data-jpa`, or every store module.
 
-Cũng không suy luận rằng hai artifact tương thích chỉ vì trông giống nhau ở số major hoặc minor. Quan hệ tương thích phải xuất phát từ bộ dependency được quản lý và yêu cầu của module.
+Nor should you infer that two artifacts are compatible just because their major or minor numbers look similar. Compatibility relationships must come from the managed dependency set and module requirements.
 
-### 3.2. BOM quản lý phiên bản, không thêm mọi dependency
+### 3.2. A BOM Manages Versions, Not Every Dependency Inclusion
 
-**BOM**, viết tắt của Bill of Materials, mô tả phiên bản được quản lý cho một tập dependency. Trong Maven, BOM thường được import ở `dependencyManagement`. Trong Gradle, có thể sử dụng cơ chế platform để đưa các ràng buộc phiên bản vào quá trình phân giải.
+A **BOM**, short for Bill of Materials, describes managed versions for a set of dependencies. In Maven, a BOM is typically imported in `dependencyManagement`. In Gradle, the platform mechanism can be used to feed version constraints into resolution.
 
-Cần phân biệt hai thao tác:
+Two actions must be distinguished:
 
-- **Quản lý phiên bản:** xác định phiên bản sẽ được chọn khi dependency liên quan tham gia dependency graph.
-- **Khai báo dependency:** đưa thư viện mà dự án cần vào cấu hình phụ thuộc tương ứng.
+- **Version management:** determines which version is selected when a related dependency enters the dependency graph.
+- **Dependency declaration:** adds a library required by the project into the corresponding dependency configuration.
 
-Import một BOM không có nghĩa là tải toàn bộ module Spring Data vào ứng dụng. Nó cũng không tự cấu hình kết nối cơ sở dữ liệu, tạo repository, chọn JDK hoặc chạy migration dữ liệu.
+Importing a BOM does not mean downloading all Spring Data modules into the application. Nor does it configure database connections, create repositories, select a JDK, or run data migrations.
 
-### 3.3. Chọn một nguồn điều phối chính
+### 3.3. Choose One Primary Coordinating Source
 
-Hai lộ trình thường gặp là:
+Two common paths are:
 
-| Bối cảnh | Điểm xuất phát | Vai trò quản lý phiên bản |
+| Context | Starting point | Role of version management |
 | --- | --- | --- |
-| Ứng dụng dùng Spring Boot | Một phiên bản Spring Boot phù hợp yêu cầu dự án | Dùng dependency management của Boot làm bộ mặc định, bao gồm các phiên bản Spring và Spring Data được quản lý |
-| Ứng dụng tự quản lý Spring Framework | Bộ Spring Data và dòng Spring Framework tương thích theo yêu cầu công bố | Quản lý rõ BOM Spring Data, Spring Framework và các thành phần ngoài phạm vi BOM |
+| Application using Spring Boot | A Spring Boot version matching project requirements | Use Boot's dependency management as the default set, including managed Spring and Spring Data versions |
+| Application managing Spring Framework directly | A Spring Data set and compatible Spring Framework line per published requirements | Explicitly manage the Spring Data BOM, Spring Framework, and components outside the BOM's scope |
 
-Hai lộ trình này đều yêu cầu kiểm tra Java, driver và hệ quản trị. Điểm khác biệt là nơi chịu trách nhiệm điều phối bộ thư viện.
+Both paths still require checking Java, drivers, and the database server. The difference lies in where responsibility for coordinating the library set resides.
 
-Nếu ứng dụng đang dùng bộ do Boot quản lý, việc thêm một BOM Spring Data khác hoặc đặt phiên bản riêng cho Commons là một thay đổi có ảnh hưởng tới bộ đó. Cần biết chính xác dependency nào sẽ bị thay đổi trước khi coi cấu hình mới là phù hợp.
+If an application already uses the Boot-managed set, adding another Spring Data BOM or setting an explicit version on Commons is a change affecting that set. You must know exactly which dependencies will change before treating the new configuration as valid.
 
-## 4. Lộ trình dùng Spring Boot
+## 4. The Spring Boot Path
 
-### 4.1. Bắt đầu từ yêu cầu của ứng dụng và môi trường
+### 4.1. Start from Application and Environment Requirements
 
-Trước khi chọn một phiên bản Boot, cần trả lời:
+Before choosing a Boot version, answer:
 
-1. Môi trường triển khai cho phép dùng dòng Java nào?
-2. Dự án cần tính năng nào của Spring Data hoặc store module?
-3. Hệ quản trị và driver hiện có thuộc phạm vi hỗ trợ nào?
-4. Chính sách bảo trì của dự án yêu cầu dòng phát hành còn được hỗ trợ như thế nào?
-5. Các thư viện tích hợp khác có giới hạn Spring Framework hoặc Java hay không?
+1. Which Java release lines does the deployment environment permit?
+2. Which features of Spring Data or the store module does the project need?
+3. What support range do the available database server and driver fall under?
+4. How does the project's maintenance policy require actively supported release lines?
+5. Do other integration libraries impose constraints on Spring Framework or Java?
 
-Đối chiếu các câu trả lời với yêu cầu hệ thống và danh sách dependency được quản lý của phiên bản Boot dự kiến. Không chỉ chọn một starter rồi giả định phần còn lại tự phù hợp với hạ tầng hiện có.
+Cross-check these answers against system requirements and the managed dependency list of the candidate Boot version. Do not simply pick a starter and assume everything else automatically fits existing infrastructure.
 
-### 4.2. Để dependency management chọn Commons và store module
+### 4.2. Let Dependency Management Choose Commons and the Store Module
 
-Ví dụ dưới đây là phần cấu hình Maven minh họa cách import BOM của Boot. Property `boot.version` phải được định nghĩa bằng giá trị đã chọn cho dự án.
+The example below is a Maven configuration snippet illustrating how to import the Boot BOM. The `boot.version` property must be defined with the value chosen for the project.
 
 ```xml
 <dependencyManagement>
@@ -127,23 +127,23 @@ Ví dụ dưới đây là phần cấu hình Maven minh họa cách import BOM 
 </dependencies>
 ```
 
-Starter JPA đưa vào các dependency cần thiết cho hướng tích hợp JPA theo bộ Boot quản lý. Ứng dụng vẫn cần cấu hình datasource và driver phù hợp với cơ sở dữ liệu sử dụng.
+The JPA starter brings in the dependencies needed for JPA integration under the Boot-managed set. The application still needs datasource configuration and a driver matching the database in use.
 
-Trong cách khai báo này, không đặt một version tùy ý lên starter, `spring-data-jpa` hoặc `spring-data-commons`. Store module đưa Commons vào dependency graph theo quan hệ bắc cầu; dependency management quyết định phiên bản thực tế.
+In this declaration style, do not attach an arbitrary version to the starter, `spring-data-jpa`, or `spring-data-commons`. The store module brings Commons into the dependency graph transitively; dependency management decides the actual version.
 
-Nếu ứng dụng chủ động khai báo Commons vì trực tiếp sử dụng API của thư viện, hãy tiếp tục để cùng nguồn dependency management quản lý phiên bản đó. Việc có thêm một khai báo trực tiếp không phải lý do để chọn một phiên bản Commons độc lập.
+If the application intentionally declares Commons because it uses the library's API directly, continue letting the same dependency-management source govern that version. Adding a direct declaration is not a reason to choose an independent Commons version.
 
-### 4.3. Phân biệt parent của Boot với import BOM
+### 4.3. Distinguishing the Boot Parent from Importing the BOM
 
-Một dự án Maven có thể dùng parent của Boot hoặc import BOM khi cần giữ parent khác. Hai cách này không cung cấp hoàn toàn cùng một phạm vi cấu hình.
+A Maven project can use the Boot parent or import the BOM when another parent must be kept. These two approaches do not provide the exact same configuration scope.
 
-BOM tập trung vào dependency management. Parent có thể cung cấp thêm cấu hình build và plugin theo thiết kế của nó. Vì vậy, khi chỉ import BOM, cần cấu hình compiler, plugin build và các giá trị liên quan một cách rõ ràng; không mặc định chúng đã giống một dự án dùng parent.
+A BOM focuses on dependency management. A parent can additionally supply build configuration and plugins by design. Therefore, when only importing the BOM, explicitly configure the compiler, build plugins, and related values; do not assume they already match a project using the parent.
 
-Ví dụ, đặt một property có tên `java.version` chỉ có tác dụng khi cấu hình hoặc plugin liên quan thực sự sử dụng property đó. Tên property không tự điều khiển mọi công cụ trong chuỗi build.
+For instance, setting a property named `java.version` takes effect only when the relevant configuration or plugin actually reads that property. A property name does not automatically control every tool in the build pipeline.
 
-### 4.4. Ví dụ tương ứng với Gradle
+### 4.4. Corresponding Example with Gradle
 
-Một đoạn Gradle Kotlin DSL có thể thể hiện lựa chọn BOM bằng platform:
+A Gradle Kotlin DSL snippet can express the BOM choice via a platform:
 
 ```kotlin
 val bootVersion: String by project
@@ -156,24 +156,24 @@ dependencies {
 }
 ```
 
-Đây là một phần của build script, với `bootVersion` được cấu hình ở dự án. Cấu hình plugin, toolchain và đóng gói ứng dụng phải được xác định riêng theo cách tổ chức build.
+This is one part of a build script, with `bootVersion` configured in the project. Plugin configuration, toolchains, and application packaging must be defined separately according to how the build is organized.
 
-Cơ chế platform tham gia phân giải phiên bản của Gradle. Vẫn cần xem phiên bản đã resolve khi có dependency, constraint hoặc rule khác cùng tác động. Không coi việc nhìn thấy dòng import BOM là đủ để kết luận mọi version cuối cùng đều đúng như dự kiến.
+The platform mechanism participates in Gradle's version resolution. You still need to inspect resolved versions when other dependencies, constraints, or rules interact. Do not treat seeing the BOM import line as sufficient to conclude every final version matches expectations.
 
-## 5. Lộ trình không dùng Spring Boot
+## 5. The Non-Spring Boot Path
 
-### 5.1. Chọn bộ Spring Data trước khi ghép dependency
+### 5.1. Choose the Spring Data Set Before Assembling Dependencies
 
-Khi tự quản lý Spring Framework, cần xác định:
+When managing Spring Framework directly, identify:
 
-- Bộ phát hành Spring Data chứa store module cần dùng.
-- Dòng Spring Framework phù hợp với bộ Spring Data đó.
-- Mức Java tối thiểu và phạm vi runtime được hỗ trợ của các thành phần.
-- Provider, driver và các thư viện bổ sung ngoài phạm vi quản lý hiện có.
+- The Spring Data release set containing the needed store module.
+- The Spring Framework line compatible with that Spring Data set.
+- The minimum Java level and supported runtime range of the components.
+- Providers, drivers, and additional libraries outside the current management scope.
 
-Có thể sử dụng `spring-data-bom` để đồng bộ các module Spring Data. Nếu quản lý Framework bằng `spring-framework-bom`, phải chọn phiên bản Framework phù hợp với yêu cầu của bộ Spring Data, thay vì ghép hai BOM bất kỳ.
+`spring-data-bom` can be used to synchronize Spring Data modules. If managing Framework with `spring-framework-bom`, choose a Framework version matching the Spring Data set's requirements rather than pairing two arbitrary BOMs.
 
-Ví dụ Maven sau thể hiện vị trí quản lý phiên bản. Các property là đầu vào phải được xác định trước theo quan hệ tương thích.
+The following Maven example shows where version management sits. The input properties must be determined beforehand based on compatibility relationships.
 
 ```xml
 <dependencyManagement>
@@ -203,128 +203,128 @@ Ví dụ Maven sau thể hiện vị trí quản lý phiên bản. Các property
 </dependencies>
 ```
 
-Đoạn cấu hình này không phải một ứng dụng JPA hoàn chỉnh. Còn cần các thành phần và cấu hình như provider, datasource, transaction manager và kích hoạt repository phù hợp. Các dependency ngoài phạm vi được BOM quản lý phải có nguồn quản lý phiên bản rõ ràng.
+This configuration snippet is not a complete JPA application. Components and configuration such as a provider, datasource, transaction manager, and appropriate repository activation are still required. Dependencies outside the BOM-managed scope must have clear version-management sources.
 
-### 5.2. Thư viện dùng Commons khác với ứng dụng dùng store
+### 5.2. Libraries Using Commons Differ from Applications Using a Store
 
-Một thư viện tiện ích chỉ cung cấp API dựa trên `Page`, `Sort` hoặc các abstraction chung có thể cần dependency trực tiếp vào `spring-data-commons` mà không cần chọn một store module.
+A utility library that only exposes APIs based on `Page`, `Sort`, or shared abstractions may need a direct dependency on `spring-data-commons` without selecting a store module.
 
-Ngược lại, một ứng dụng muốn có repository lưu dữ liệu cần module tích hợp tương ứng. Chỉ thêm Commons không tự tạo implementation cho một kho dữ liệu cụ thể.
+Conversely, an application wanting data-persistence repositories needs the corresponding integration module. Adding Commons alone does not create an implementation for a specific datastore.
 
-| Nhu cầu | Dependency cần cân nhắc |
+| Need | Dependency to consider |
 | --- | --- |
-| Thư viện dùng các kiểu dùng chung của Spring Data | Commons, với phạm vi dependency phù hợp cách thư viện công bố API |
-| Ứng dụng truy cập cơ sở dữ liệu qua JPA | Module hoặc starter JPA, provider, driver và hạ tầng cần thiết |
-| Ứng dụng làm việc với MongoDB | Module hoặc starter MongoDB và driver phù hợp |
-| Ứng dụng sử dụng nhiều store | Các module tương ứng trong bộ phiên bản tương thích, cộng cấu hình repository rõ ràng |
+| Library using Spring Data shared types | Commons, with dependency scope matching how the library exposes its API |
+| Application accessing a database via JPA | JPA module or starter, provider, driver, and required infrastructure |
+| Application working with MongoDB | MongoDB module or starter and matching driver |
+| Application using multiple stores | Corresponding modules from a compatible version set, plus explicit repository configuration |
 
-Với thư viện tái sử dụng, còn cần chú ý dependency được đưa tới ứng dụng tiêu thụ như thế nào. Nếu public API trả về một kiểu của Commons, ứng dụng tiêu thụ phải có phiên bản phù hợp để biên dịch và chạy API đó. Một version dùng trong quá trình phát triển thư viện không tự bảo đảm mọi ứng dụng tiêu thụ sẽ resolve cùng version.
+For reusable libraries, also pay attention to how dependencies are exposed to consuming applications. If a public API returns a Commons type, consuming applications must have a compatible version to compile and run that API. A version used during library development does not guarantee every consuming application resolves the same version.
 
-## 6. Chọn Java: có nhiều phiên bản cần kiểm soát
+## 6. Choosing Java: Multiple Versions Must Be Controlled
 
-Một máy có thể cài nhiều JDK. IDE, terminal, build daemon, CI và container có thể sử dụng các bản khác nhau. Do đó, câu “dự án dùng Java nào?” cần được trả lời ở nhiều vị trí.
+One machine can have multiple JDKs installed. The IDE, terminal, build daemon, CI, and container may use different releases. Hence, the question "which Java does the project use?" must be answered in multiple places.
 
-| Khái niệm | Ý nghĩa | Cần kiểm tra |
+| Concept | Meaning | What to verify |
 | --- | --- | --- |
-| JDK chạy công cụ build | Java thực thi Maven, Gradle và các plugin | Công cụ và plugin có chạy được trên JDK này không? |
-| Compiler hoặc toolchain | Bộ biên dịch được dùng để tạo class của ứng dụng | Có đúng JDK dự kiến và cấu hình nhất quán trên CI không? |
-| Mức Java target | Bytecode và Java API được cho phép với mã ứng dụng | Mã sinh ra có phù hợp runtime mục tiêu không? |
-| JVM runtime | Java thật sự chạy ứng dụng đã đóng gói | Có đáp ứng yêu cầu của ứng dụng và toàn bộ dependency không? |
+| JDK running the build tool | Java executing Maven, Gradle, and plugins | Can the tools and plugins run on this JDK? |
+| Compiler or toolchain | Compiler used to produce application classes | Is it the expected JDK and configured consistently in CI? |
+| Java target level | Bytecode and Java APIs permitted for application code | Does the generated bytecode match the target runtime? |
+| Runtime JVM | Java actually running the packaged application | Does it meet requirements of the application and all dependencies? |
 
-### 6.1. Mức tối thiểu cần đáp ứng toàn bộ dependency
+### 6.1. The Minimum Level Must Satisfy All Dependencies
 
-Nếu một dependency yêu cầu JVM mới hơn runtime triển khai, việc hạ Java target của mã ứng dụng không làm dependency đó chạy được trên JVM cũ. JAR của thư viện đã chứa bytecode được biên dịch sẵn.
+If a dependency requires a JVM newer than the deployment runtime, lowering the application code's Java target will not make that dependency run on the older JVM. Library JARs already contain precompiled bytecode.
 
-Tương tự, cấu hình compiler chỉ kiểm soát phần mã mà cấu hình đó tác động. Nó không tự chuyển đổi mọi class của Spring Framework, Commons, store module hoặc driver sang một mức bytecode thấp hơn.
+Similarly, compiler configuration controls only the code it compiles. It does not convert classes inside Spring Framework, Commons, store modules, or drivers down to a lower bytecode level.
 
-### 6.2. `--release` không thay thế ma trận hỗ trợ
+### 6.2. `--release` Does Not Replace a Support Matrix
 
-Khi dùng compiler Java hỗ trợ tùy chọn `--release`, tùy chọn này giúp kiểm soát mức ngôn ngữ, bytecode và Java API mục tiêu cho mã được biên dịch. Tuy nhiên, nó không xác nhận mọi dependency tương thích với runtime đã chọn.
+When using a Java compiler that supports the `--release` option, this option helps control the target language level, bytecode, and Java APIs for compiled code. However, it does not verify that every dependency is compatible with the chosen runtime.
 
-Cần kiểm tra riêng yêu cầu Java của bộ Spring và thư viện ngoài. Cũng cần phân biệt “đáp ứng mức Java tối thiểu” với “được thành phần đó công bố hỗ trợ trên một bản Java cụ thể”.
+Separately check the Java requirements of the Spring set and third-party libraries. Also distinguish "meets the minimum Java level" from "officially supported by that component on a specific Java version."
 
-### 6.3. Ghi rõ lựa chọn trong môi trường build và triển khai
+### 6.3. Record Choices Explicitly Across Build and Deployment Environments
 
-Một quyết định Java có thể được ghi dưới dạng:
+A Java decision can be documented in the form:
 
 ```text
-JDK chạy build: giá trị cụ thể của dự án
-Toolchain biên dịch: giá trị cụ thể của dự án
-Java release của mã ứng dụng: giá trị cụ thể của dự án
-JVM của image hoặc máy triển khai: giá trị cụ thể của dự án
-Căn cứ hỗ trợ: yêu cầu của bộ Spring và các dependency liên quan
+Build-tool JDK: project-specific value
+Compilation toolchain: project-specific value
+Application code Java release: project-specific value
+Deployment image or host JVM: project-specific value
+Support basis: requirements of the Spring set and related dependencies
 ```
 
-Bản ghi này giúp phát hiện tình huống IDE biên dịch được nhưng container chạy bằng JVM khác. Tùy dự án, toolchain, wrapper và image build là những nơi phù hợp để làm lựa chọn có thể tái lập.
+This record helps catch situations where the IDE compiles cleanly while a container runs a different JVM. Depending on the project, toolchains, wrappers, and image builds are appropriate places to make the choice reproducible.
 
-## 7. Chọn store module cùng với provider, driver và server
+## 7. Choosing the Store Module Together with Provider, Driver, and Server
 
-### 7.1. Commons không thay thế module tích hợp
+### 7.1. Commons Does Not Replace Integration Modules
 
-Commons cung cấp các abstraction dùng chung. Store module diễn giải repository, mapping và truy vấn theo công nghệ cụ thể.
+Commons supplies shared abstractions. Store modules interpret repositories, mappings, and queries for a specific technology.
 
-Vì vậy, khi chọn store module, phải kiểm tra cả những khả năng ứng dụng thực sự cần:
+Therefore, when choosing a store module, also verify the capabilities the application actually needs:
 
-- Derived query và các toán tử đang sử dụng.
-- `Page`, `Slice`, `Pageable` và `Sort` ở các phương thức liên quan.
-- Projection, DTO và cách ánh xạ kết quả.
-- Query by Example nếu có.
-- Auditing và nguồn thông tin chủ thể.
-- Giao dịch, optimistic locking hoặc thao tác cập nhật đặc thù.
+- Derived queries and the operators in use.
+- `Page`, `Slice`, `Pageable`, and `Sort` on relevant methods.
+- Projections, DTOs, and result mapping behavior.
+- Query by Example, if used.
+- Auditing and principal/auditor sources.
+- Transactions, optimistic locking, or store-specific update operations.
 
-Một API xuất hiện trong Commons không chứng minh module và phiên bản bất kỳ đều triển khai mọi khả năng của API đó. Việc chọn đúng phiên bản là điều kiện cần; kiểm tra khả năng hỗ trợ theo store vẫn là một bước riêng.
+An API appearing in Commons does not prove that an arbitrary module and version implements all of that API's capabilities. Choosing the right version is a necessary condition; verifying store-level support remains a separate step.
 
-### 7.2. Đừng dừng ở quan hệ Commons–store module
+### 7.2. Do Not Stop at the Commons–Store Module Relationship
 
-Với JPA, cần xem thêm provider, JDBC driver và cơ sở dữ liệu. Với MongoDB, cần xem driver và server. Những store khác có chuỗi thành phần tương ứng.
+For JPA, also examine the provider, JDBC driver, and database. For MongoDB, examine the driver and server. Other stores have corresponding component chains.
 
-Ngoài số phiên bản, topology cũng có thể ảnh hưởng khả năng sử dụng tính năng. Ví dụ, yêu cầu giao dịch hoặc cách đọc sau ghi có thể cần cấu hình triển khai phù hợp. Một bộ JAR tương thích không tự cấu hình những đặc điểm vận hành này.
+Beyond version numbers, topology can also affect feature availability. For example, transaction requirements or read-after-write behavior may require suitable deployment configuration. A compatible set of JARs does not configure these operational characteristics on its own.
 
-Nếu chọn reactive repository, cần module và driver có khả năng reactive phù hợp. Việc thêm các kiểu reactive vào chữ ký phương thức không tự biến một driver đồng bộ thành driver non-blocking.
+If choosing reactive repositories, you need a module and driver with matching reactive support. Adding reactive types to method signatures does not turn a synchronous driver into a non-blocking driver.
 
-### 7.3. Nhiều store cần cả đồng bộ phiên bản lẫn cấu hình
+### 7.3. Multiple Stores Require Both Version Alignment and Configuration
 
-Ứng dụng dùng nhiều module nên giữ các module Spring Data trong một bộ được quản lý phù hợp. Đồng thời cần xác định repository nào thuộc module nào, phạm vi quét và mapping tương ứng.
+An application using multiple modules should keep Spring Data modules within an appropriately managed set. At the same time, define which repository belongs to which module, along with scan scopes and corresponding mappings.
 
-Khi có nhiều repository factory trên classpath, một interface chỉ dựa vào abstraction chung có thể cần thêm thông tin để được gắn với module đúng. Nếu lỗi liên quan nhận diện repository, phải xem cả cấu hình và metadata; không kết luận ngay rằng Commons sai phiên bản.
+When multiple repository factories are on the classpath, an interface relying solely on shared abstractions may need extra information to bind to the right module. If an error involves repository detection, inspect both configuration and metadata; do not immediately assume Commons has the wrong version.
 
-## 8. Dependency đã khai báo khác dependency được resolve
+## 8. Declared Dependencies Differ from Resolved Dependencies
 
-### 8.1. Dependency bắc cầu tạo ra nhiều đường đi
+### 8.1. Transitive Dependencies Create Multiple Paths
 
-Một dependency trực tiếp có thể kéo theo các dependency khác. Cùng một artifact có thể được yêu cầu từ nhiều nhánh với các version khác nhau.
+A direct dependency can pull in other dependencies. The same artifact can be requested along multiple branches with different versions.
 
 ```text
-Ứng dụng
-    +-- store module được quản lý --> Commons thuộc bộ được chọn
+Application
+    +-- managed store module --------> Commons from chosen set
     |
-    +-- thư viện tích hợp cũ ------> yêu cầu Commons thuộc bộ khác
+    +-- legacy integration library --> requests Commons from another set
 ```
 
-Công cụ build sẽ áp dụng quy tắc phân giải, dependency management và các constraint liên quan để chọn dependency thực tế. Cơ chế cụ thể giữa Maven và Gradle có khác biệt; cần đọc kết quả resolve thay vì suy luận chỉ từ vị trí các dòng khai báo.
+The build tool applies resolution rules, dependency management, and relevant constraints to select the actual dependency. Specific mechanisms differ between Maven and Gradle; inspect the resolved result rather than inferring solely from where declarations appear.
 
-### 8.2. Những nguồn có thể làm lệch bộ dependency
+### 8.2. Sources That Can Skew a Dependency Set
 
-| Nguồn tác động | Ví dụ | Hướng xử lý |
+| Source of impact | Example | Resolution approach |
 | --- | --- | --- |
-| Version trực tiếp | Đặt riêng version cho Commons bên cạnh starter do Boot quản lý | Xác định lý do override và đối chiếu bộ tương thích |
-| Dependency management khác | Parent hoặc BOM khác quản lý trùng artifact | Xem cấu hình có hiệu lực và nguồn quyết định version |
-| Dependency bắc cầu | Thư viện cũ yêu cầu một dòng Spring khác | Tìm nhánh đưa vào, nâng cấp hoặc thay tích hợp phù hợp |
-| Rule của công cụ build | Constraint, resolution rule hoặc force chọn version khác | Đọc rule và kết quả resolve của configuration liên quan |
-| Exclusion | Loại bỏ dependency cần thiết lúc chạy | Kiểm tra lý do loại bỏ và dependency thay thế |
-| Môi trường đóng gói | Một số thư viện có ở compile nhưng không có trong gói runtime | Kiểm tra scope, configuration và artifact triển khai |
+| Direct version | Setting a separate version on Commons alongside a Boot-managed starter | Identify the override reason and cross-check the compatibility set |
+| Other dependency management | Another parent or BOM manages the same artifact | Inspect the effective configuration and version-deciding source |
+| Transitive dependency | An older library requests a different Spring line | Locate the introducing branch, upgrade, or replace with a compatible integration |
+| Build tool rules | Constraints, resolution rules, or force select a different version | Read the rules and resolution output for the relevant configuration |
+| Exclusion | Removes a dependency needed at runtime | Check the removal reason and any replacement dependency |
+| Packaging environment | Some libraries exist at compile time yet are absent from the runtime package | Inspect scopes, configurations, and the deployment artifact |
 
-Không dùng exclusion chỉ để dependency tree trông gọn hơn. Exclusion có thể loại bỏ thư viện mà module vẫn cần lúc thực thi.
+Do not use exclusions just to make the dependency tree look tidier. An exclusion can strip out a library that a module still needs at execution time.
 
-### 8.3. Compile classpath và runtime classpath phải được xem riêng
+### 8.3. Compile Classpath and Runtime Classpath Must Be Inspected Separately
 
-Ứng dụng có thể biên dịch với một phương thức tồn tại ở một phiên bản Commons, rồi chạy với JAR Commons khác không có phương thức đó. Khi ấy lỗi có thể là `NoSuchMethodError`, dù IDE không báo lỗi mã nguồn.
+An application can compile against a method present in one Commons version, then run with a different Commons JAR lacking that method. In that case the error may be `NoSuchMethodError`, even though the IDE reports no source errors.
 
-Tương tự, dependency chỉ có trong phạm vi test không chứng minh ứng dụng đóng gói sẽ có dependency đó. Cần xem configuration hoặc scope tương ứng với cách chạy và đóng gói thực tế.
+Similarly, a dependency present only in test scope does not prove the packaged application will include that dependency. Inspect the configuration or scope matching actual execution and packaging.
 
-## 9. Đọc dependency graph với một mục tiêu cụ thể
+## 9. Reading the Dependency Graph with a Concrete Goal
 
-Với Maven Wrapper trên Windows, các lệnh minh họa sau có thể dùng khi kiểm tra một dự án Maven:
+With the Maven Wrapper on Windows, the following illustrative commands can be used when inspecting a Maven project:
 
 ```powershell
 .\mvnw.cmd dependency:tree "-Dincludes=org.springframework.data:*"
@@ -332,154 +332,154 @@ Với Maven Wrapper trên Windows, các lệnh minh họa sau có thể dùng kh
 .\mvnw.cmd help:effective-pom
 ```
 
-Hai lệnh đầu giúp tập trung vào các nhánh Spring Data và Spring Framework. Effective POM giúp xem cấu hình sau khi tổng hợp parent, property và dependency management. Tùy vấn đề, cần xem thêm thông tin phân giải chi tiết, dependency runtime và provider hoặc driver liên quan.
+The first two commands focus on the Spring Data and Spring Framework branches. Effective POM shows the configuration after merging parents, properties, and dependency management. Depending on the issue, also inspect detailed resolution output, runtime dependencies, and related providers or drivers.
 
-Với Gradle, báo cáo dependencies và dependency insight cho configuration phù hợp giúp trả lời những câu hỏi tương tự: artifact nào được chọn, vì sao được chọn và nhánh nào yêu cầu nó.
+With Gradle, dependency reports and dependency insight for the appropriate configuration answer similar questions: which artifact was selected, why it was selected, and which branch requested it.
 
-Khi đọc báo cáo, cần trả lời lần lượt:
+When reading a report, answer in order:
 
-1. Commons thực tế có group, artifact và version nào?
-2. Các store module đang dùng thuộc bộ nào?
-3. Spring Framework có bị trộn nhiều phiên bản ngoài dự kiến không?
-4. Version được chọn đến từ BOM, khai báo trực tiếp hay rule khác?
-5. Provider và driver runtime là những phiên bản nào?
-6. Artifact triển khai có chứa đúng tập dependency dự kiến không?
+1. Which group, artifact, and version does Commons actually resolve to?
+2. Which release set do the store modules in use belong to?
+3. Is Spring Framework unexpectedly mixing multiple versions?
+4. Does the selected version come from a BOM, a direct declaration, or another rule?
+5. Which versions are the runtime provider and driver?
+6. Does the deployment artifact contain the expected set of dependencies?
 
-Đừng chỉ tìm xem artifact “có xuất hiện” hay không. Một dòng bị bỏ qua do xung đột và một dòng được chọn cuối cùng mang ý nghĩa khác nhau. Báo cáo phân giải cần được đọc theo ký hiệu của công cụ đang sử dụng.
+Do not merely check whether the artifact "appears." A line omitted due to conflict and a line ultimately selected carry different meanings. Resolution reports must be read according to the notation of the tool in use.
 
-## 10. Quy trình chọn bộ phiên bản cho một dự án
+## 10. Workflow for Choosing a Version Set for a Project
 
-### Bước 1: Ghi các ràng buộc trước khi chọn version
+### Step 1: Record Constraints Before Selecting Versions
 
-Lập bảng nhỏ cho Java triển khai, loại store, phiên bản server, mô hình imperative hoặc reactive, tính năng truy vấn và chính sách bảo trì. Nếu dự án đã có nền tảng Spring Boot, ghi rõ nền tảng đó để tránh vô tình tạo nguồn quản lý thứ hai.
+Create a small table for deployment Java, store type, server version, imperative or reactive model, query features, and maintenance policy. If the project already uses a Spring Boot foundation, note that foundation explicitly to avoid accidentally creating a second management source.
 
-### Bước 2: Chọn nguồn điều phối chính
+### Step 2: Select the Primary Coordinating Source
 
-- Với Boot: chọn phiên bản Boot theo yêu cầu hệ thống và bộ dependency được quản lý.
-- Không dùng Boot: chọn bộ Spring Data, xác định Spring Framework phù hợp và quản lý các thành phần liên quan.
+- With Boot: select a Boot version based on system requirements and the managed dependency set.
+- Without Boot: select a Spring Data set, identify the compatible Spring Framework line, and manage related components.
 
-Ghi lại căn cứ của lựa chọn, chẳng hạn trang yêu cầu hệ thống và ghi chú phát hành của đúng bộ. Một bảng không ghi rõ phiên bản áp dụng có thể bị hiểu nhầm khi dự án nâng cấp sau này.
+Record the basis for the choice, such as the system-requirements page and release notes of that exact set. A table without exact applied versions can be misread during later upgrades.
 
-### Bước 3: Chọn Java đáp ứng toàn bộ bộ thư viện
+### Step 3: Select Java Satisfying the Entire Library Set
 
-Xác định JDK build, toolchain, Java target và JVM triển khai. Kiểm tra cả yêu cầu của công cụ build, plugin và thư viện ngoài Spring.
+Define the build JDK, toolchain, Java target, and deployment JVM. Also check requirements of the build tool, plugins, and non-Spring libraries.
 
-### Bước 4: Khai báo module cần thiết
+### Step 4: Declare Necessary Modules
 
-Thêm starter hoặc store module đúng nhu cầu. Để nguồn dependency management đã chọn điều phối các version thuộc phạm vi của nó. Các dependency ngoài phạm vi quản lý phải có quyết định phiên bản riêng và căn cứ tương thích rõ ràng.
+Add starters or store modules matching requirements. Let the chosen dependency-management source coordinate versions within its scope. Dependencies outside management scope must have explicit version decisions and clear compatibility justification.
 
-### Bước 5: Đọc tập dependency đã resolve
+### Step 5: Inspect the Resolved Dependency Set
 
-Xác nhận Commons, store module, Framework, provider và driver đúng dự kiến. Điều tra các override hoặc xung đột trước khi chuyển sang kiểm tra hành vi.
+Confirm Commons, store modules, Framework, providers, and drivers match expectations. Investigate overrides or conflicts before moving to behavioral testing.
 
-### Bước 6: Kiểm tra đường chạy dữ liệu thực tế
+### Step 6: Verify the Real Data Execution Path
 
-Khởi động application context và kiểm tra những tính năng ứng dụng sử dụng trên store phù hợp. Kết quả này bổ sung bằng chứng về cấu hình và hành vi, thay vì chỉ xác nhận mã Java biên dịch được.
+Start the application context and test the features the application uses against an appropriate store. This result provides evidence of configuration and behavior, rather than merely confirming Java code compiles.
 
-### Bước 7: Làm cấu hình có thể tái lập
+### Step 7: Make the Configuration Reproducible
 
-Ghi version cụ thể ở nguồn quản lý đã chọn, thống nhất wrapper, toolchain và môi trường triển khai. Tránh dải phiên bản hoặc lựa chọn thay đổi theo thời điểm nếu dự án cần build có thể tái lập.
+Pin concrete versions in the chosen management source, and standardize wrappers, toolchains, and deployment environments. Avoid version ranges or time-varying selections if the project requires reproducible builds.
 
-## 11. Nâng cấp: thay đổi có kiểm soát thay vì nâng từng JAR tùy ý
+## 11. Upgrading: Controlled Changes Instead of Arbitrary Per-JAR Bumps
 
-### 11.1. Nâng theo nguồn điều phối
+### 11.1. Upgrade via the Coordinating Source
 
-Với ứng dụng được Boot quản lý, nâng cấp Boot thường là điểm xuất phát để nhận một bộ Spring và Spring Data được điều phối cùng nhau. Với dự án tự quản lý, cập nhật bộ Spring Data rồi đối chiếu yêu cầu Framework và Java tương ứng.
+For Boot-managed applications, upgrading Boot is usually the starting point to obtain a coordinated set of Spring and Spring Data together. For self-managed projects, update the Spring Data set and then cross-check corresponding Framework and Java requirements.
 
-Một bản sửa lỗi của riêng Commons có thể là nhu cầu thực tế, nhưng override vẫn cần được đánh giá theo phạm vi hỗ trợ và tác động tới module đang dùng. Không mặc định “chỉ tăng patch” là bằng chứng đủ cho mọi tổ hợp.
+A Commons-only bug fix can be a real need, yet an override still must be evaluated for support scope and impact on active modules. Do not assume "just a patch bump" is sufficient proof for every combination.
 
-Nếu buộc phải override, hãy ghi rõ lý do, artifact bị thay đổi, tác động dự kiến và điều kiện để bỏ override. Điều đó giúp lần nâng cấp sau không giữ lại một thay đổi đã hết cần thiết.
+If an override is unavoidable, document the reason, affected artifacts, expected impact, and the condition for removing the override. That prevents subsequent upgrades from carrying over a change that is no longer needed.
 
-### 11.2. Phân biệt thay đổi phiên bản với chuyển đổi thế hệ nền tảng
+### 11.2. Distinguish Version Updates from Platform Generation Transitions
 
-Một số lần nâng cấp có thể đi qua thay đổi lớn về namespace, API hoặc yêu cầu Java. Chẳng hạn, khi thành phần của dự án chuyển từ API `javax.persistence` sang `jakarta.persistence`, cần đồng bộ entity, provider và thư viện tích hợp theo dòng tương ứng.
+Some upgrades cross major shifts in namespaces, APIs, or Java requirements. For example, when project components move from `javax.persistence` APIs to `jakarta.persistence`, entities, providers, and integration libraries must be aligned to the corresponding release line.
 
-Hai namespace này là những tên kiểu khác nhau; cùng xuất hiện trong classpath không tự làm chúng tương đương. Việc đổi một import cũng chưa chứng minh provider và module phía dưới đã phù hợp.
+These two namespaces are distinct type names; appearing together on the classpath does not make them equivalent. Changing an import does not prove the underlying provider and module are compatible either.
 
-Các thay đổi về quan hệ kế thừa của interface, phương thức deprecated hoặc hành vi truy vấn cũng cần được đọc trong ghi chú nâng cấp của đúng dòng phiên bản.
+Changes to interface inheritance hierarchies, deprecated methods, or query behavior must also be read in the upgrade notes for the exact version line.
 
-### 11.3. Kiểm tra theo rủi ro ứng dụng
+### 11.3. Test According to Application Risk
 
-| Phạm vi kiểm tra | Ví dụ bằng chứng cần có |
+| Verification scope | Examples of required evidence |
 | --- | --- |
-| Khởi tạo hạ tầng | Context tạo được repository, mapping và converter cần thiết |
-| CRUD | Lưu mới, đọc theo ID, cập nhật và xóa chạy trên store mục tiêu |
-| Truy vấn | Derived query và truy vấn khai báo được tạo, thực thi đúng điều kiện |
-| Phân trang, sắp xếp | Nội dung trang, tổng số nếu cần và thứ tự phù hợp hợp đồng API |
-| Projection, Example | Mapping kết quả và quy tắc so khớp vẫn đáp ứng tính năng |
-| Auditing | Thông tin thời gian, chủ thể được điền trên các đường ghi liên quan |
-| Giao dịch, cạnh tranh | Rollback hoặc phát hiện cập nhật xung đột đúng yêu cầu nếu ứng dụng dùng |
-| Đóng gói, triển khai | Gói ứng dụng chạy được bằng JVM và cấu hình thực tế |
+| Infrastructure startup | Context creates required repositories, mappings, and converters |
+| CRUD | Creating, reading by ID, updating, and deleting run against the target store |
+| Queries | Derived queries and declared queries are created and execute with correct criteria |
+| Pagination, sorting | Page content, total counts if needed, and ordering match the API contract |
+| Projections, Example | Result mapping and matching rules continue to satisfy features |
+| Auditing | Timestamps and principal details are populated on relevant write paths |
+| Transactions, concurrency | Rollback or conflicting-update detection behaves as required if used |
+| Packaging, deployment | Packaged application runs under the actual JVM and configuration |
 
-Không cần kiểm tra mọi tính năng của toàn bộ hệ sinh thái Spring Data. Chọn những đường chạy ứng dụng đang phụ thuộc và những thay đổi mà ghi chú phát hành chỉ ra có liên quan. Unit test dùng mock repository không xác nhận được mapping, sự tương thích nhị phân hoặc hành vi của driver trên store thật.
+You do not need to test every feature across the entire Spring Data ecosystem. Choose the execution paths the application depends on and the changes flagged as relevant in release notes. Unit tests mocking repositories cannot verify mappings, binary compatibility, or driver behavior on a real store.
 
-## 12. Nhận diện lỗi để tìm đúng tầng
+## 12. Recognizing Errors to Locate the Right Layer
 
-Thông báo lỗi là điểm bắt đầu điều tra, không phải kết luận duy nhất về nguyên nhân.
+An error message is the starting point of an investigation, not the sole conclusion about root cause.
 
-| Triệu chứng | Nhóm nguyên nhân cần xem | Bằng chứng nên tìm |
+| Symptom | Cause category to inspect | Evidence to gather |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Bytecode của một lớp mới hơn khả năng JVM runtime | Lớp gây lỗi, JVM đang chạy và yêu cầu Java của artifact chứa lớp |
-| `NoSuchMethodError` | Mã gọi và thư viện runtime không thống nhất về phương thức | JAR chứa lớp, version đã resolve và version được đóng gói |
-| `AbstractMethodError` | Implementation không đáp ứng hợp đồng nhị phân đang được dùng | Các API và implementation có bị trộn dòng phiên bản không |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thiếu lớp runtime, sai scope/exclusion hoặc vấn đề khởi tạo lớp | Toàn bộ chuỗi nguyên nhân và dependency runtime liên quan |
-| Không tạo được repository | Mapping, package scan, derived query hoặc cấu hình module có vấn đề | Nguyên nhân sâu nhất khi khởi tạo repository và metadata miền |
-| Lỗi kết nối hoặc thao tác không được hỗ trợ | Driver, server, topology hoặc cấu hình tính năng | Phiên bản client/server, cấu hình kết nối và yêu cầu của thao tác |
+| `UnsupportedClassVersionError` | A class's bytecode is newer than the runtime JVM supports | Failing class, running JVM, and Java requirement of the artifact containing the class |
+| `NoSuchMethodError` | Caller code and runtime library disagree on a method | JAR containing the class, resolved version, and packaged version |
+| `AbstractMethodError` | Implementation does not satisfy the active binary contract | Whether API and implementation versions were mixed |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing runtime class, wrong scope/exclusion, or class-initialization issue | Full cause chain and related runtime dependencies |
+| Unable to create repository | Problem with mapping, package scan, derived query, or module config | Deepest root cause during repository and domain-metadata initialization |
+| Connection error or unsupported operation | Driver, server, topology, or feature configuration | Client/server versions, connection config, and operation requirements |
 
-Ví dụ, thấy lỗi khởi tạo repository không có nghĩa phải đổi Commons ngay. Nếu nguyên nhân là tên thuộc tính trong derived query sai, sửa bộ dependency sẽ không giải quyết đúng vấn đề.
+For example, seeing a repository creation failure does not mean Commons must be changed right away. If the root cause is a misspelled property name in a derived query, changing the dependency set will not fix the real issue.
 
-Ngược lại, nếu stack trace cho thấy store module gọi một phương thức không tồn tại trong Commons runtime, hãy điều tra tập JAR được chọn trước khi sửa logic nghiệp vụ.
+Conversely, if a stack trace shows the store module calling a method that does not exist in runtime Commons, investigate the selected JAR set before modifying business logic.
 
-## 13. Tình huống thực hành
+## 13. Practice Scenarios
 
-### Tình huống A: sửa lỗi bằng cách ghim Commons riêng
+### Scenario A: Fixing an Error by Pinning Commons Separately
 
-Một ứng dụng dùng starter dữ liệu của Boot. Nhóm phát triển thêm dependency Commons trực tiếp với một version lấy từ dự án khác. IDE biên dịch được nhưng ứng dụng lỗi `NoSuchMethodError` khi tạo repository.
+An application uses a Boot data starter. The development team adds a direct Commons dependency with a version copied from another project. The IDE compiles cleanly, yet the application fails with `NoSuchMethodError` when creating repositories.
 
-Cách phân tích:
+Analysis steps:
 
-1. Xác định version Commons được chọn và nhánh hoặc khai báo quyết định nó.
-2. Đối chiếu store module với bộ dependency mà Boot đang quản lý.
-3. Xác định có lý do bắt buộc giữ override hay không.
-4. Nếu không cần override, đưa dependency trở lại bộ được quản lý rồi kiểm tra đường chạy dữ liệu liên quan.
-5. Nếu cần một khả năng ở bộ mới hơn, đánh giá nâng nguồn điều phối hoặc bộ module phù hợp thay vì chỉ thay một JAR.
+1. Identify the selected Commons version and which branch or declaration determines it.
+2. Cross-check the store module against the dependency set Boot manages.
+3. Determine whether there is a mandatory reason to keep the override.
+4. If no override is needed, restore the dependency to the managed set and test the relevant data paths.
+5. If a capability from a newer set is needed, evaluate upgrading the coordinating source or appropriate module set instead of swapping a single JAR.
 
-Điểm cần học là lựa chọn phiên bản phải dựa trên quan hệ của cả bộ, không dựa trên việc một dự án khác từng chạy được với version đó.
+The key takeaway is that version choices must rest on relationships across the entire set, not on whether another project happened to run with that version.
 
-### Tình huống B: build thành công nhưng container không chạy
+### Scenario B: Build Succeeds, Yet the Container Fails to Run
 
-CI dùng JDK mới hơn JVM trong image triển khai. Mã ứng dụng được đặt target thấp, nhưng một dependency được biên dịch cho Java mới hơn runtime. Ứng dụng dừng với lỗi bytecode.
+CI uses a newer JDK than the JVM inside the deployment image. Application code targets a lower Java level, yet one dependency was compiled for a newer Java than runtime. The application halts with a bytecode error.
 
-Cần xác định dependency chứa lớp gây lỗi, yêu cầu Java của bộ thư viện và JVM thực tế trong image. Hạ target của mã ứng dụng không chuyển đổi bytecode của dependency. Các lựa chọn là dùng runtime phù hợp hoặc chọn lại bộ thư viện hỗ trợ runtime bắt buộc, sau khi đánh giá yêu cầu chức năng và bảo trì.
+Identify the dependency containing the failing class, the Java requirement of the library set, and the actual JVM in the image. Lowering the application code's target does not recompile a dependency's bytecode. Options are using a compatible runtime or choosing a library set supporting the mandatory runtime, after evaluating functional and maintenance requirements.
 
-### Tình huống C: bộ phiên bản đúng nhưng auditing không chạy
+### Scenario C: Version Set Is Correct, Yet Auditing Does Not Run
 
-Commons và store module đã nằm trong bộ được quản lý, repository đọc ghi được, nhưng trường người sửa không được điền.
+Commons and the store module are in the managed set and repositories read and write successfully, yet the modified-by field remains unpopulated.
 
-Cần kiểm tra cấu hình auditing của module, nguồn chủ thể và đường ghi có kích hoạt cơ chế auditing hay không. Tính tương thích của dependency không thay thế cấu hình tính năng. Đây là lý do quy trình lựa chọn cần cả dependency graph lẫn kiểm tra hành vi thực tế.
+Inspect the module's auditing configuration, the auditor/principal source, and whether the write path triggers auditing. Dependency compatibility does not substitute for feature configuration. This is why the selection workflow requires both inspecting the dependency graph and testing actual runtime behavior.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-### Câu 1: Có thể lấy version của release train để đặt cho mọi module không?
+### Question 1: Can the release train version be assigned to every module?
 
-Không. BOM ánh xạ bộ phát hành tới version của từng artifact. Hãy để dependency management áp dụng ánh xạ đó hoặc đối chiếu chính xác khi có nhu cầu quản lý riêng.
+No. The BOM maps the release set to each individual artifact's version. Let dependency management apply that mapping, or cross-check exact values when separate management is required.
 
-### Câu 2: Import BOM có tự thêm store module và cấu hình repository không?
+### Question 2: Does importing a BOM automatically add store modules and repository configuration?
 
-Không. BOM quản lý phiên bản. Dự án vẫn cần khai báo dependency cần dùng và cấu hình hạ tầng tương ứng.
+No. A BOM manages versions. The project still needs to declare needed dependencies and configure the corresponding infrastructure.
 
-### Câu 3: Vì sao compiler target thấp vẫn có thể gặp `UnsupportedClassVersionError`?
+### Question 3: Why can a low compiler target still encounter `UnsupportedClassVersionError`?
 
-Vì target của mã ứng dụng không thay đổi bytecode đã có trong dependency. JVM runtime phải đáp ứng yêu cầu của toàn bộ lớp được nạp.
+Because the application code's target does not alter bytecode already inside dependencies. The runtime JVM must satisfy the requirements of all loaded classes.
 
-### Câu 4: Ứng dụng dùng Boot có nên tự chọn Commons và Framework độc lập không?
+### Question 4: Should a Boot-based application pick Commons and Framework independently?
 
-Mặc định nên dùng bộ được Boot quản lý. Override cần có căn cứ tương thích và kiểm tra tác động rõ ràng. Nếu nhu cầu đòi hỏi một thế hệ Spring Data khác, hãy đánh giá thay đổi bộ quản lý thay vì chỉ ghim vài artifact.
+By default, use the Boot-managed set. Overrides require compatibility justification and explicit impact verification. If requirements demand a different Spring Data generation, evaluate changing the managed set rather than pinning a few artifacts.
 
-### Câu 5: Dependency graph đúng đã đủ chứng minh tính năng phân trang và auditing hoạt động chưa?
+### Question 5: Is a correct dependency graph enough to prove pagination and auditing work?
 
-Chưa. Còn cần module hỗ trợ tính năng, mapping và cấu hình phù hợp, cùng môi trường store đáp ứng yêu cầu. Dependency graph xác nhận tập thư viện; kiểm tra trên đường chạy thực tế xác nhận thêm cấu hình và hành vi.
+Not yet. You also need a module supporting those features, appropriate mappings and configuration, plus a store environment meeting requirements. The dependency graph confirms the library set; testing the real execution path additionally confirms configuration and behavior.
 
-### Câu 6: Thông tin nào cần lưu cùng quyết định chọn phiên bản?
+### Question 6: What information should be recorded alongside a version decision?
 
-Nguồn điều phối chính, phiên bản cụ thể của bộ được chọn, lựa chọn Java cho build và runtime, store/provider/driver liên quan, căn cứ tương thích và những override còn hiệu lực. Các thông tin này giúp người bảo trì tái lập môi trường và đánh giá lần nâng cấp tiếp theo.
+The primary coordinating source, the concrete version of the chosen set, Java choices for build and runtime, related store/provider/driver versions, compatibility justification, and any active overrides. This information helps maintainers reproduce the environment and evaluate the next upgrade.

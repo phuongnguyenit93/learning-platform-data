@@ -1,76 +1,76 @@
-# Kiểm thử probe khi API server hoặc dịch vụ phụ thuộc gián đoạn
+# Testing Probes During API Server or Dependency Outages
 
-Một ứng dụng Spring đang phục vụ bình thường có thể tạm thời mất kết nối tới Kubernetes API server mà vẫn xử lý được yêu cầu. Ngược lại, tiến trình Java vẫn chạy nhưng một chức năng nghiệp vụ đã ngừng hoạt động vì dịch vụ phụ thuộc bị lỗi. Nếu cả hai tình huống đều làm liveness thất bại, Kubernetes có thể khởi động lại hàng loạt container mà không khắc phục được nguyên nhân.
+A healthy Spring application can temporarily lose connectivity to the Kubernetes API server and still process requests. Conversely, the Java process may still be running while a business feature stops working because a dependency failed. If both scenarios make liveness fail, Kubernetes can restart containers en masse without fixing the root cause.
 
-Bài học thuộc chương **Actuator và sức khỏe** của **SPRING_CLOUD_KUBERNETES**. Mục tiêu là kiểm chứng khả năng suy giảm có kiểm soát và tự phục hồi của ứng dụng tích hợp Kubernetes: từ DiscoveryClient tới việc sử dụng ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher khi thực sự cần thiết.
+This lesson belongs to the **Actuator and Health** chapter of **SPRING_CLOUD_KUBERNETES**. The goal is to verify controlled degradation and self-recovery for a Kubernetes-integrated application—from DiscoveryClient to ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher when actually needed.
 
-## 1. Xác định chính sách trước khi gây lỗi
+## 1. Define the Policy Before Injecting Faults
 
-Sau bài học, bạn có thể phân biệt trạng thái sống của tiến trình, khả năng nhận lưu lượng và tình trạng kết nối tới control plane; thiết kế ma trận kiểm thử; thu bằng chứng từ HTTP, Pod, EndpointSlice và log; chứng minh ứng dụng tự phục hồi sau lỗi bên ngoài.
+After this lesson, you can distinguish process liveness, traffic-receiving readiness, and control-plane connectivity; design a test matrix; gather evidence from HTTP, Pods, EndpointSlices, and logs; and prove the application recovers automatically after external failures.
 
-Giả sử dịch vụ `orders` có hai bản sao, gọi một dịch vụ bắt buộc tên `inventory` và sử dụng Kubernetes DiscoveryClient. Chính sách mẫu là:
+Suppose the `orders` service runs two replicas, calls a mandatory service named `inventory`, and uses Kubernetes DiscoveryClient. Sample policy:
 
-| Tình huống | Liveness mong đợi | Readiness mong đợi | Bằng chứng cần có |
+| Scenario | Expected Liveness | Expected Readiness | Required Evidence |
 | --- | --- | --- | --- |
-| Bình thường, đã khởi động xong | HTTP 200 | HTTP 200 | Request thành công, restart ổn định |
-| Chỉ mất kết nối từ Pod tới API, dữ liệu hiện có vẫn dùng được | HTTP 200 | HTTP 200 | Discovery/cấu hình có thể chậm cập nhật; không restart do liveness |
-| `inventory` bắt buộc bị lỗi | HTTP 200 | HTTP 503 | Pod chuyển không sẵn sàng; container vẫn chạy |
-| Phụ thuộc tùy chọn bị lỗi và đã có fallback | HTTP 200 | HTTP 200 | Chức năng tương ứng suy giảm, có metric hoặc health riêng |
-| Phụ thuộc phục hồi | HTTP 200 | Tự về HTTP 200 | Nhận lưu lượng trở lại, không cần rollout |
-| Lỗi nội tại khiến tiến trình không thể tiếp tục phục vụ | Có thể thất bại | Thường thất bại | Restart chỉ hợp lý khi có khả năng sửa được lỗi nội tại |
+| Normal, startup complete | HTTP 200 | HTTP 200 | Requests succeed, restarts remain stable |
+| Only Pod-to-API connection lost, existing data still usable | HTTP 200 | HTTP 200 | Discovery/config updates may lag; no liveness restarts |
+| Mandatory `inventory` fails | HTTP 200 | HTTP 503 | Pod transitions to unready; container stays running |
+| Optional dependency fails and fallback exists | HTTP 200 | HTTP 200 | Corresponding feature degrades with separate metric or health check |
+| Dependency recovers | HTTP 200 | Automatically returns to HTTP 200 | Accepts traffic again without rollout |
+| Internal fault prevents process from continuing to serve | May fail | Usually fails | Restart makes sense only when it can fix the internal fault |
 
-Đây là **chính sách của ví dụ**, không phải hành vi được bảo đảm cho mọi ứng dụng Spring Cloud Kubernetes. Nếu mỗi yêu cầu nghiệp vụ bắt buộc gọi Kubernetes API và không có cách phục vụ thay thế, cần đánh giá readiness theo chức năng thực tế đó.
+This is the **example's policy**, not guaranteed behavior for every Spring Cloud Kubernetes application. If every business request must call the Kubernetes API and has no fallback, evaluate readiness against that actual capability.
 
-## 2. Hiểu đường đi của probe
+## 2. Understand the Probe Path
 
-Kubelet gửi HTTP probe tới địa chỉ Pod và cổng đã cấu hình. Probe không đi qua Kubernetes Service rồi mới tới ứng dụng.
+Kubelet sends HTTP probes directly to the Pod IP and configured port. Probes do not go through the Kubernetes Service before reaching the application.
 
 ```mermaid
 flowchart LR
-    K[Kubelet trên node] -->|GET /livez và /readyz| A[Ứng dụng orders]
-    A -->|Đọc trạng thái cục bộ| H[Health group Actuator]
-    A -->|Discovery và watch cấu hình| API[Kubernetes API server]
-    A -->|Yêu cầu nghiệp vụ| I[Dịch vụ inventory]
+    K[Kubelet on node] -->|GET /livez and /readyz| A[orders application]
+    A -->|Read local state| H[Actuator health groups]
+    A -->|Discovery and config watch| API[Kubernetes API server]
+    A -->|Business request| I[inventory service]
     C[Client] --> S[Kubernetes Service]
-    S -->|Endpoint đủ điều kiện| A
+    S -->|Eligible endpoints| A
 ```
 
-Startup probe bảo vệ giai đoạn khởi động; liveness có thể dẫn tới khởi động lại container; readiness điều khiển điều kiện nhận lưu lượng thông thường. Nếu cấu hình startup probe, liveness và readiness chỉ bắt đầu sau khi startup probe thành công. [Kubernetes: các loại probe](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Startup probes protect the startup window; liveness can trigger container restarts; readiness governs normal traffic eligibility. When a startup probe is configured, liveness and readiness begin only after startup succeeds. [Kubernetes: Probe Types](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Readiness thất bại không đồng nghĩa tiến trình dừng. Request trực tiếp tới Pod có thể vẫn được trả lời. Cập nhật trạng thái và lớp cân bằng tải cần thời gian; kết nối có sẵn cũng có thể tiếp tục được sử dụng. Đo bằng kết nối mới thay vì coi readiness là cơ chế cắt mọi kết nối ngay lập tức.
+Failing readiness does not stop the process. Direct requests to the Pod may still receive answers. Status updates and load-balancer convergence take time; existing connections can also continue being reused. Test with new connections rather than treating readiness as an instantaneous cut-off on all sockets.
 
-Ba nhóm thông tin cần tách:
+Separate three groups of information:
 
-1. **Availability:** ứng dụng còn sống và đã sẵn sàng nhận yêu cầu hay chưa.
-2. **Khả năng phục vụ nghiệp vụ:** phụ thuộc bắt buộc có đáp ứng trong ngân sách thời gian hay không.
-3. **Tích hợp Kubernetes:** discovery hoặc watch cấu hình còn cập nhật dữ liệu được hay không.
+1. **Availability:** whether the application is alive and ready to accept requests.
+2. **Business serving capability:** whether mandatory dependencies respond within budget.
+3. **Kubernetes integration:** whether discovery or config watches can still refresh data.
 
-Một Pod có thể phục vụ được nghiệp vụ trong khi tạm mất khả năng cập nhật dữ liệu Kubernetes.
+A Pod can remain capable of serving business traffic while temporarily unable to refresh Kubernetes data.
 
-Pod Health Indicator của Spring Cloud Kubernetes cung cấp thông tin liên quan tới Pod và môi trường Kubernetes; có thể tắt bằng `management.health.kubernetes.enabled=false`. Không diễn giải riêng trạng thái `UP` của contributor này thành bằng chứng rằng mọi thao tác API vẫn thành công. [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/pod-health-indicator.html).
+Spring Cloud Kubernetes' Pod Health Indicator exposes Pod and Kubernetes environment metadata; it can be disabled via `management.health.kubernetes.enabled=false`. Do not treat `UP` from this contributor alone as proof that all API operations are still succeeding. [Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/pod-health-indicator.html).
 
-Spring Cloud Commons mặc định để DiscoveryClientHealthIndicator gọi `getServices()`. Thuộc tính `spring.cloud.discovery.client.health-indicator.use-services-query=false` chuyển sang `probe()`; điều này không tự tạo phép kiểm tra mạng đầu cuối tới API server. Cần hiểu implementation và cache đang dùng. [Spring Cloud Commons: Health Indicators](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#_health_indicators).
+By default, Spring Cloud Commons has `DiscoveryClientHealthIndicator` call `getServices()`. `spring.cloud.discovery.client.health-indicator.use-services-query=false` switches to `probe()`; this does not create an end-to-end network check to the API server by itself. Understand the implementation and caches in use. [Spring Cloud Commons: Health Indicators](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#_health_indicators).
 
-## 3. Chuẩn bị ứng dụng và phạm vi lab
+## 3. Prepare the Application and Lab Scope
 
-Các ví dụ Actuator và Java bên dưới dùng API của Spring Boot 3.5 và Java 17. Sử dụng Spring Cloud BOM tương thích với Spring Boot của dự án, không ghép tùy ý các phiên bản starter.
+The Actuator and Java examples below use Spring Boot 3.5 APIs and Java 17. Use a Spring Cloud BOM compatible with your project's Spring Boot version rather than mixing starter versions arbitrarily.
 
-Ứng dụng cần:
+The application requires:
 
 - `spring-boot-starter-web`.
 - `spring-boot-starter-actuator`.
-- Một Kubernetes discovery starter, chẳng hạn `spring-cloud-starter-kubernetes-fabric8`.
-- `@EnableScheduling` trên lớp cấu hình hoặc lớp ứng dụng để chạy kiểm tra phụ thuộc nền.
+- One Kubernetes discovery starter, such as `spring-cloud-starter-kubernetes-fabric8`.
+- `@EnableScheduling` on a configuration or application class to run background dependency checks.
 
-Nếu dùng Kubernetes Java Client hoặc HTTP DiscoveryClient qua DiscoveryServer, đích cần gây lỗi sẽ khác. Xác định đúng implementation trước khi thử. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+If using the Kubernetes Java Client or HTTP DiscoveryClient via DiscoveryServer, the fault-injection target differs. Identify the exact implementation before testing. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Lab sử dụng namespace riêng `probe-lab`, Deployment `orders`, Service `orders` cổng 8080 và `inventory` giả lập. Image `orders` do bạn build từ ứng dụng có mã minh họa dưới đây. Các tên tệp trong lệnh là tên để lưu những ví dụ tương ứng khi thực hành.
+The lab uses a dedicated namespace `probe-lab`, Deployment `orders`, Service `orders` on port 8080, and a mock `inventory` service. You build the `orders` image from the sample code below. Filenames in the commands are names to save the corresponding examples during practice.
 
-Không cần bật thêm đọc Secret qua API, Configuration Watcher hoặc Spring Cloud LoadBalancer chỉ để dùng Actuator. Nếu ứng dụng thực tế sử dụng chúng, bổ sung các tình huống ở phần 10.
+Do not enable API-based Secret reads, Configuration Watcher, or Spring Cloud LoadBalancer just to use Actuator. If your real application uses them, add the scenarios in section 10.
 
-## 4. Tách liveness và readiness bằng health group
+## 4. Separate Liveness and Readiness with Health Groups
 
-Cấu hình ứng dụng:
+Application configuration:
 
 ```yaml
 server:
@@ -97,23 +97,23 @@ probe:
   inventory-uri: http://inventory:8080/health
 ```
 
-`inventory` là tên bean HealthIndicator ở phần tiếp theo. `/livez` và `/readyz` là đường dẫn bổ sung trên cổng ứng dụng chính. Hai group cũng có đường dẫn `/actuator/health/liveness` và `/actuator/health/readiness`.
+`inventory` is the `HealthIndicator` bean name defined in the next section. `/livez` and `/readyz` are additional paths on the main application port. Both groups are also reachable at `/actuator/health/liveness` and `/actuator/health/readiness`.
 
-Spring Boot hỗ trợ chỉ định contributor cho từng health group và đưa các đường probe bổ sung lên cổng ứng dụng. Nếu group tham chiếu contributor không tồn tại, startup có thể thất bại theo cấu hình mặc định; cần sửa tên hoặc cấu hình thay vì tắt kiểm tra membership. [Spring Boot: health groups và Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot supports assigning contributors per health group and exposing additional probe paths on the application port. If a group references a non-existent contributor, startup fails by default; fix the name or configuration rather than disabling membership validation. [Spring Boot: Health Groups and Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Các lựa chọn của ví dụ:
+Choices in this example:
 
-- Liveness chỉ phản ánh `livenessState`, không gọi database, discovery hoặc `inventory`.
-- Readiness ghép trạng thái sẵn sàng của Spring Boot với phụ thuộc bắt buộc `inventory`.
-- `/actuator/health` là health tổng hợp để chẩn đoán; manifest không dùng endpoint này làm liveness.
-- Trạng thái `DOWN` trả HTTP 503 theo mapping mặc định. Nếu dự án tùy biến mapping, kiểm tra mã HTTP thực tế.
-- `show-details: never` tránh trả chi tiết hạ tầng trong probe. Cấu hình Spring Security vẫn phải cho phép kubelet truy cập đúng endpoint.
+- Liveness reflects only `livenessState`; it does not call the database, discovery, or `inventory`.
+- Readiness combines Spring Boot's readiness state with the mandatory `inventory` dependency.
+- `/actuator/health` is the aggregated diagnostic health; the manifest does not point liveness at it.
+- `DOWN` status returns HTTP 503 under default mapping. If your project customizes mappings, verify the actual HTTP status code.
+- `show-details: never` avoids returning infrastructure details in probes. Spring Security must still let kubelet reach the exact probe endpoints.
 
-Probe availability không cần quyền RBAC. ServiceAccount dành cho các thao tác Kubernetes API của ứng dụng.
+Availability probes need no RBAC permissions. The ServiceAccount is for the application's Kubernetes API calls.
 
-## 5. HealthIndicator đọc kết quả kiểm tra nền
+## 5. HealthIndicator Reading Background Check Results
 
-Một readiness endpoint gọi nhiều dịch vụ đồng bộ mỗi lần kubelet truy vấn có thể tạo tải lớn khi phụ thuộc chậm. Trong lab, tác vụ nền kiểm tra `inventory`; HealthIndicator chỉ đọc snapshot trong bộ nhớ.
+A readiness endpoint calling multiple services synchronously on every kubelet poll can create heavy load when dependencies slow down. In this lab, a background task checks `inventory`; the `HealthIndicator` only reads an in-memory snapshot.
 
 ```java
 package example.probes;
@@ -168,7 +168,7 @@ public class InventoryCheck implements HealthIndicator {
             return false;
         }
         finally {
-            // Việc hủy I/O bên dưới phụ thuộc implementation.
+            // Underlying I/O cancellation depends on implementation.
             pending.cancel(true);
         }
     }
@@ -195,16 +195,16 @@ public class InventoryCheck implements HealthIndicator {
 }
 ```
 
-Thiết kế có những đặc điểm sau:
+Key design traits:
 
-- Trước mẫu thành công đầu tiên, readiness chưa sẵn sàng.
-- Mỗi lần chờ kết quả nền có ngân sách 800 ms, không retry trong vòng kiểm tra.
-- HealthIndicator không làm I/O nên probe không phải chờ upstream.
-- Snapshot quá 6 giây bị coi là hết hạn, tránh giữ `UP` vô thời hạn khi tác vụ nền ngừng chạy.
-- Độ trễ phát hiện lỗi gồm chu kỳ lấy mẫu, thời gian kiểm tra và ngưỡng readiness.
-- Khi vận hành, phải theo dõi lỗi lấy mẫu, tài nguyên client, giới hạn đồng thời và việc hủy request. Timeout không thay thế quản lý I/O.
+- Before the first successful sample, readiness is not yet ready.
+- Each background check wait has an 800 ms budget with no retries inside the check loop.
+- The `HealthIndicator` performs no I/O, so probes never block on upstream.
+- Snapshots older than 6 seconds are considered expired, preventing indefinite `UP` if the background task stalls.
+- Failure detection latency equals sampling period plus check time plus readiness threshold.
+- In production, monitor sampling errors, client resources, concurrency limits, and request cancellation. Timeouts do not replace I/O lifecycle management.
 
-Thêm hai endpoint minh họa:
+Add two illustrative endpoints:
 
 ```java
 package example.probes;
@@ -236,13 +236,13 @@ public class ProbeDemoController {
 }
 ```
 
-`/api/stock` chỉ minh họa lời gọi phụ thuộc, chưa kiểm chứng dữ liệu hoặc giao dịch. Hệ thống thật cần thêm synthetic request theo nghiệp vụ quan trọng; endpoint health của phụ thuộc trả 200 chưa chứng minh mọi thao tác đọc/ghi đều thành công.
+`/api/stock` only illustrates a dependency call; it does not verify data or transactions. Real systems need synthetic requests covering critical business flows; a dependency health endpoint returning 200 does not prove all read/write operations succeed.
 
-## 6. Khai báo tài nguyên Kubernetes
+## 6. Declare Kubernetes Resources
 
-### 6.1. Inventory giả lập
+### 6.1. Mock Inventory
 
-Lưu thành `inventory-lab.yaml`:
+Save as `inventory-lab.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -297,9 +297,9 @@ spec:
       targetPort: http
 ```
 
-### 6.2. ServiceAccount, RBAC và orders
+### 6.2. ServiceAccount, RBAC, and orders
 
-Lưu thành `orders-lab.yaml`. Thay `registry.example.com/lab/orders-probe:1.0` bằng image ứng dụng đã build và đẩy tới registry mà cluster truy cập được.
+Save as `orders-lab.yaml`. Replace `registry.example.com/lab/orders-probe:1.0` with the application image you built and pushed to a registry accessible by the cluster.
 
 ```yaml
 apiVersion: v1
@@ -400,15 +400,15 @@ spec:
       targetPort: http
 ```
 
-Role chỉ đọc tài nguyên discovery trong namespace lab. Thu hẹp thêm theo implementation và tính năng dùng thật; ví dụ không cấp quyền đọc Secret hay ConfigMap, không cho discovery toàn cluster.
+The Role reads only discovery resources in the lab namespace. Narrow it further to match your implementation and used features; for example, do not grant Secret or ConfigMap read permissions, and do not enable cluster-wide discovery.
 
-Startup probe có ngân sách danh nghĩa `60 × 2 = 120` giây. Vì kiểm tra `/livez`, nó chỉ xác nhận ứng dụng đã sống; readiness tiếp tục quản lý điều kiện nhận lưu lượng khi `inventory` chưa khỏe.
+The startup probe has a nominal budget of `60 × 2 = 120` seconds. Because it checks `/livez`, it only confirms the application is alive; readiness continues governing traffic acceptance while `inventory` is unhealthy.
 
-`failureThreshold × periodSeconds` là ước lượng thiết kế, không phải thời hạn chính xác. Pha lần probe kế tiếp, timeout, lịch thực thi và thời gian truyền trạng thái đều ảnh hưởng kết quả.
+`failureThreshold × periodSeconds` is a design estimate, not an exact deadline. Next-probe phase, timeouts, execution scheduling, and status propagation time all affect observed behavior.
 
-## 7. Thu bằng chứng baseline
+## 7. Gather Baseline Evidence
 
-Các lệnh dùng PowerShell. Khôi phục xong từng thí nghiệm trước khi chuyển sang thí nghiệm khác.
+Commands use PowerShell. Fully restore each experiment before starting the next.
 
 ```powershell
 kubectl apply -f inventory-lab.yaml
@@ -428,13 +428,13 @@ $baselineContainerId = ($baseline.status.containerStatuses |
     Where-Object { $_.name -eq 'orders' }).containerID
 ```
 
-Mở terminal khác, gán `$targetPod` bằng tên Pod đã chọn và giữ port-forward chạy:
+Open another terminal, assign `$targetPod` to the chosen Pod name, and keep port-forward running:
 
 ```powershell
 kubectl -n probe-lab port-forward "pod/$targetPod" 18080:8080
 ```
 
-Từ terminal khác nữa, kiểm tra:
+From a third terminal, test:
 
 ```powershell
 curl.exe --max-time 3 -i http://127.0.0.1:18080/livez
@@ -444,9 +444,9 @@ curl.exe --max-time 3 -i http://127.0.0.1:18080/ping
 curl.exe --max-time 3 -i http://127.0.0.1:18080/api/stock
 ```
 
-Cả năm endpoint phải phù hợp baseline khỏe. Ghi thời điểm, mã HTTP và độ trễ; baseline chưa đúng thì chưa gây lỗi.
+All five endpoints must match the healthy baseline. Record timestamps, HTTP status codes, and latency; do not inject faults until the baseline passes.
 
-Kiểm tra đường qua Service bằng kết nối mới:
+Verify the Service path using a fresh connection:
 
 ```powershell
 kubectl -n probe-lab run probe-client --image=busybox:1.36 --restart=Never --command -- sleep 3600
@@ -454,9 +454,9 @@ kubectl -n probe-lab wait --for=condition=Ready pod/probe-client --timeout=90s
 kubectl -n probe-lab exec probe-client -- wget -T 3 -q -O - http://orders:8080/ping
 ```
 
-Port-forward tới Pod và request qua Service kiểm tra hai đường đi khác nhau. Không dùng thành công của port-forward để kết luận client qua Service vẫn được phục vụ.
+Port-forwarding to a Pod and requesting through a Service test two different paths. Do not use port-forward success to conclude Service clients are still being served.
 
-Những nguồn bằng chứng cần thu:
+Evidence sources to collect:
 
 ```powershell
 kubectl -n probe-lab get pods -l app=orders -w
@@ -465,25 +465,25 @@ kubectl -n probe-lab logs $targetPod -c orders --since=5m
 kubectl -n probe-lab describe pod $targetPod
 ```
 
-Lệnh theo dõi kéo dài cần terminal riêng. Trong EndpointSlice, chú ý địa chỉ và `conditions.ready`. Endpoint có thể vẫn được biểu diễn trong tài nguyên nhưng không đủ điều kiện nhận lưu lượng thông thường.
+Long-running watch commands need their own terminal. In EndpointSlice, pay attention to addresses and `conditions.ready`. An endpoint may still be listed in the resource while ineligible to receive normal traffic.
 
-## 8. Thí nghiệm A: Pod mất kết nối Kubernetes API
+## 8. Experiment A: Pod Loses Kubernetes API Connectivity
 
-### 8.1. Giới hạn phạm vi và xác minh fault injection
+### 8.1. Scope Isolation and Verify Fault Injection
 
-Không dừng API server của cluster. Chỉ cô lập egress của Pod mang nhãn `fault-case=sck-probe`.
+Do not stop the cluster's API server. Isolate egress only for the Pod labeled `fault-case=sck-probe`.
 
-Trước khi áp dụng NetworkPolicy, xác nhận:
+Before applying the NetworkPolicy, confirm:
 
-- CNI thực thi egress NetworkPolicy.
-- Policy khác không đồng thời cho phép toàn bộ egress của Pod thử nghiệm.
-- Đã xác định đích API mà client thực sự sử dụng.
-- DNS và `inventory` có đường truy cập được phép.
-- Service mesh hoặc proxy không làm thay đổi đường kết nối ngoài dự kiến.
+- Your CNI enforces egress NetworkPolicies.
+- No other policy simultaneously permits all egress from the test Pod.
+- You identified the exact API target your client uses.
+- DNS and `inventory` have permitted paths.
+- A service mesh or proxy does not alter connection paths unexpectedly.
 
-NetworkPolicy cộng dồn quyền cho phép; policy mới không ghi đè một policy khác đang cho phép cùng lưu lượng. CNI có thể xử lý kết nối có sẵn và địa chỉ Service sau NAT khác nhau. Vì vậy, `kubectl apply` thành công chưa chứng minh API bị chặn. [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicies are additive; a new policy does not override another policy permitting the same traffic. CNIs can handle existing connections and post-NAT Service addresses differently. Therefore, `kubectl apply` succeeding does not prove the API is blocked. [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Có thể dùng ephemeral container trong cùng network namespace của Pod để kiểm tra mà không đòi hỏi image ứng dụng có `curl`:
+You can use an ephemeral container inside the Pod's network namespace to verify without requiring `curl` in the application image:
 
 ```powershell
 kubectl -n probe-lab debug "pod/$targetPod" --container=netcheck --image=curlimages/curl:8.10.1 -- sleep 3600
@@ -491,13 +491,13 @@ kubectl -n probe-lab debug "pod/$targetPod" --container=netcheck --image=curlima
 kubectl -n probe-lab exec $targetPod -c netcheck -- curl --insecure --connect-timeout 1 --max-time 2 -sS -o /dev/null -w "%{http_code}" https://kubernetes.default.svc:443/version
 ```
 
-Tài khoản thực hành cần quyền tạo ephemeral container; đợi container chạy trước khi `exec`. Nếu không có quyền, dùng công cụ chẩn đoán trong cùng network namespace mà môi trường lab hỗ trợ.
+Your lab account needs permission to create ephemeral containers; wait until the container runs before calling `exec`. Without that permission, use another diagnostic tool inside the same network namespace supported by your lab.
 
-HTTP 200, 401 hoặc 403 trong phép thử này đều chứng minh nhận được HTTP từ API; 401/403 chưa chứng minh ServiceAccount ứng dụng có quyền. `--insecure` chỉ dùng chẩn đoán transport ở lab; ứng dụng vẫn phải xác minh TLS bằng CA phù hợp. Nếu ứng dụng dùng API endpoint khác, thay đích curl theo endpoint đó.
+HTTP 200, 401, or 403 in this check all prove HTTP reached the API; 401/403 does not verify application ServiceAccount permissions. `--insecure` is used strictly for lab transport diagnostics; the application itself must still verify TLS against the proper CA. If the application uses another API endpoint, point curl to that endpoint instead.
 
-### 8.2. Chặn API nhưng giữ DNS và inventory
+### 8.2. Block the API While Keeping DNS and inventory
 
-Lưu thành `orders-api-cut.yaml`:
+Save as `orders-api-cut.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -534,7 +534,7 @@ spec:
           port: 8080
 ```
 
-Rule `inventory` chọn Pod trong cùng namespace. Rule DNS giả định DNS cluster có các nhãn trên; với NodeLocal DNSCache hoặc bố trí DNS khác, phải điều chỉnh theo thực tế.
+The `inventory` rule selects Pods in the same namespace. The DNS rule assumes cluster DNS carries those labels; with NodeLocal DNSCache or different DNS layouts, adjust accordingly.
 
 ```powershell
 kubectl apply -f orders-api-cut.yaml
@@ -544,49 +544,49 @@ kubectl -n probe-lab exec $targetPod -c netcheck -- curl --insecure --connect-ti
 kubectl -n probe-lab exec $targetPod -c netcheck -- curl --connect-timeout 1 --max-time 2 -i http://inventory:8080/health
 ```
 
-Mỗi lần curl tạo kết nối mới. Cần thấy API thất bại do transport, còn `inventory` trả 200. Nhận 403 từ API nghĩa là transport chưa bị chặn; `inventory` cũng lỗi nghĩa là chưa cô lập đúng nguyên nhân.
+Each curl invocation opens a new connection. You should see the API fail at the transport layer while `inventory` returns 200. Receiving 403 from the API means transport was not blocked; `inventory` also failing means you have not isolated the intended cause cleanly.
 
-API server chạy trên node hoặc đi qua cơ chế mạng đặc biệt có thể không bị policy này chặn. Nếu không chứng minh được fault injection, ghi nhận thí nghiệm không hợp lệ và dùng cơ chế cô lập theo Pod của CNI hoặc proxy thử nghiệm. Không kết luận đã chịu được mất API chỉ vì policy tồn tại.
+API servers running on nodes or accessed via special network paths might bypass this policy. If you cannot verify fault injection took effect, mark the experiment invalid and use Pod-level isolation supported by your CNI or a test proxy. Do not conclude the app survived API loss just because the policy exists.
 
-Watch mở từ trước có thể còn hoạt động. Ngoài kết nối mới, quan sát reconnect hoặc thao tác API của client ứng dụng; không mặc định policy cắt ngay mọi socket.
+Pre-existing watches may remain open. Beyond new connections, observe reconnects or API operations by the application client; do not assume the policy immediately tears down every existing socket.
 
-### 8.3. Quan sát và khôi phục
+### 8.3. Observe and Recover
 
-Giữ lỗi qua nhiều chu kỳ probe, chẳng hạn 90 giây trong lab này, đồng thời gọi lại các endpoint. Thời lượng đó không bảo đảm bao phủ mọi chu kỳ resync hoặc retry của DiscoveryClient.
+Hold the fault across multiple probe cycles—for example, 90 seconds in this lab—while re-calling the endpoints. That duration does not guarantee covering every resync or retry interval of DiscoveryClient.
 
-Kỳ vọng theo chính sách mẫu:
+Expected results under the sample policy:
 
-- `/livez` tiếp tục trả 200.
-- `/readyz` và `/api/stock` tiếp tục trả 200 vì `inventory` vẫn truy cập được.
-- UID, container ID và `restartCount` của `orders` giữ nguyên.
-- Log có thể ghi nhận lỗi kết nối hoặc reconnect của Kubernetes client.
-- Health tổng hợp có thể thay đổi hoặc vẫn `UP`, tùy contributor và cache; không dùng làm bằng chứng duy nhất.
-- Không hứa discovery cập nhật instance mới trong khi không đọc được API.
+- `/livez` keeps returning 200.
+- `/readyz` and `/api/stock` keep returning 200 because `inventory` remains reachable.
+- `orders` UID, container ID, and `restartCount` stay unchanged.
+- Logs may show Kubernetes client connection errors or reconnect attempts.
+- Aggregated health may change or remain `UP`, depending on contributors and caches; do not treat it as sole proof.
+- Do not expect discovery to pick up new instances while unable to read the API.
 
-Để đánh giá discovery, thay đổi endpoint của Service giả lập rồi quan sát `DiscoveryClient.getInstances(...)` từ đường chẩn đoán nội bộ hiện có. So sánh với Service/EndpointSlice mà tài khoản vận hành nhìn thấy. Response từ cache chưa chứng minh dữ liệu còn mới.
+To evaluate discovery, change the endpoints of a test Service and observe `DiscoveryClient.getInstances(...)` through an existing internal diagnostic path. Compare with the Service/EndpointSlice seen by an operator account. Responses served from cache do not prove data freshness.
 
-Khôi phục:
+Restore:
 
 ```powershell
 kubectl -n probe-lab delete networkpolicy orders-api-cut
 kubectl -n probe-lab exec $targetPod -c netcheck -- curl --insecure --connect-timeout 1 --max-time 2 -sS -o /dev/null -w "%{http_code}" https://kubernetes.default.svc:443/version
 ```
 
-Đợi client reconnect và xác nhận dữ liệu discovery cập nhật được. HTTP từ API trở lại chỉ chứng minh transport đã phục hồi.
+Wait for the client to reconnect and verify discovery data updates again. HTTP returning from the API proves only that transport recovered.
 
-### 8.4. Khác biệt với mất API toàn cluster
+### 8.4. Difference from a Cluster-Wide API Outage
 
-Thí nghiệm này là **Pod không tới được API**, trong khi control plane vẫn phục vụ kubelet và tài khoản vận hành. Nó không mô phỏng đầy đủ sự cố API toàn cluster.
+This experiment tests **a Pod unable to reach the API**, while the control plane still serves kubelet and operator accounts. It does not fully simulate a cluster-wide API outage.
 
-Nếu API thật sự ngừng phục vụ, kubelet có thể tiếp tục probe theo cấu hình đã nhận, nhưng báo cáo trạng thái Pod, cập nhật EndpointSlice và reconcile có thể đình trệ. Không suy ra mọi readiness thất bại lập tức được phản ánh tới toàn bộ lớp cân bằng tải. `kubectl`, `exec` và port-forward cũng có thể không dùng được.
+If the API genuinely stops serving, kubelet may continue running probes per cached configuration, yet Pod status reporting, EndpointSlice updates, and reconciliation can stall. Do not assume every readiness failure immediately propagates across all load balancers. `kubectl`, `exec`, and port-forward may also become unavailable.
 
-Kiểm thử control plane toàn phần cần môi trường chuyên biệt và nguồn quan sát qua data plane chuẩn bị trước. Không dùng kết quả cô lập một Pod để tuyên bố đã kiểm chứng trường hợp đó.
+Testing a full control-plane outage requires a dedicated environment and pre-positioned data-plane observation paths. Never cite single-Pod isolation results as proof for a full control-plane outage.
 
-## 9. Thí nghiệm B: phụ thuộc bắt buộc gián đoạn
+## 9. Experiment B: Mandatory Dependency Outage
 
-### 9.1. Làm inventory ngừng phục vụ
+### 9.1. Take inventory Out of Service
 
-Sau khi thí nghiệm A khôi phục hoàn toàn:
+Once Experiment A has fully recovered:
 
 ```powershell
 kubectl -n probe-lab scale deployment/inventory --replicas=0
@@ -594,34 +594,34 @@ kubectl -n probe-lab get pods -l app=inventory
 kubectl -n probe-lab get endpointslices -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Đợi các Pod inventory kết thúc và không còn endpoint sẵn sàng. Kiểm tra lại các endpoint qua port-forward của Pod.
+Wait for inventory Pods to terminate and ready endpoints to disappear. Re-check the endpoints via Pod port-forward.
 
-| Đường kiểm tra | Kết quả sau khi lỗi đã được phát hiện | Ý nghĩa |
+| Check Path | Result Once Fault Is Detected | Meaning |
 | --- | --- | --- |
-| `/livez` | HTTP 200 | Web server còn phục vụ probe |
-| `/readyz` | HTTP 503 | Snapshot phụ thuộc bắt buộc là `DOWN` |
-| `/actuator/health/inventory` | HTTP 503 | Contributor phản ánh lỗi phụ thuộc |
-| `/ping` | HTTP 200 | Xử lý cục bộ vẫn hoạt động |
-| `/api/stock` | HTTP 503 | Lời gọi phụ thuộc thất bại có giới hạn thời gian |
-| Pod Ready | `False` sau ngưỡng readiness | Không đủ điều kiện nhận lưu lượng thông thường |
-| Restart của `orders` | Không tăng | Không restart vì lỗi bên ngoài |
+| `/livez` | HTTP 200 | Web server still serves probes |
+| `/readyz` | HTTP 503 | Mandatory dependency snapshot is `DOWN` |
+| `/actuator/health/inventory` | HTTP 503 | Contributor reflects dependency outage |
+| `/ping` | HTTP 200 | Local processing still works |
+| `/api/stock` | HTTP 503 | Bounded dependency call fails |
+| Pod Ready | `False` after readiness threshold | Ineligible for normal traffic |
+| `orders` restarts | Does not increase | No restart for an external failure |
 
-Cả hai bản sao `orders` dùng chung `inventory` nên có thể cùng không sẵn sàng. Đây là hệ quả có chủ đích của readiness nghiêm ngặt trong ví dụ, không tạo ra bản sao khỏe thay thế cho một phụ thuộc chung đã hỏng.
+Both `orders` replicas share `inventory`, so both can become unready simultaneously. That is the intended consequence of strict readiness in this example; it does not conjure healthy replicas for a broken shared dependency.
 
-Khi Service không còn endpoint sẵn sàng, client có thể thấy timeout hoặc lỗi kết nối; Ingress hay proxy phía trước có thể tự trả 503. Phân biệt HTTP của Actuator trên Pod với lỗi client qua Service quan sát được.
+When a Service has zero ready endpoints, clients may observe timeouts or connection errors; Ingress or upstream proxies may emit 503 themselves. Distinguish Pod Actuator HTTP responses from Service client errors.
 
-### 9.2. Đo thời gian chuyển trạng thái
+### 9.2. Measure State Transition Timing
 
-Độ trễ có thể gồm:
+Observed delay can include:
 
 ```text
-Chờ mẫu nền kế tiếp
-+ thời gian nhận ra inventory lỗi
-+ thời gian đạt failureThreshold của readiness
-+ thời gian truyền trạng thái tới EndpointSlice và data plane
+Wait for next background sample
++ time to detect inventory failure
++ time to reach readiness failureThreshold
++ time to propagate status to EndpointSlice and data plane
 ```
 
-Không đặt assertion “đúng giây thứ 10 Pod phải mất khỏi Service”. Lấy mẫu đến khi điều kiện đạt hoặc hết giới hạn quan sát rồi ghi thời điểm thực tế.
+Do not assert "at exactly second 10 the Pod must vanish from the Service". Poll until the condition is met or the observation window expires, and record the actual timestamps.
 
 ```powershell
 $deadline = (Get-Date).AddSeconds(60)
@@ -630,7 +630,7 @@ $becameUnready = $false
 do {
     $podState = kubectl -n probe-lab get pod $targetPod -o json | ConvertFrom-Json
     if ($podState.metadata.uid -ne $baselineUid) {
-        throw 'Pod đã bị thay thế; phải đánh giá lại thí nghiệm.'
+        throw 'Pod was replaced; experiment must be re-evaluated.'
     }
 
     $ready = $podState.status.conditions |
@@ -644,13 +644,13 @@ do {
 } while ((Get-Date) -lt $deadline)
 
 if (-not $becameUnready) {
-    throw 'Chưa quan sát được Pod không sẵn sàng trong cửa sổ kiểm thử.'
+    throw 'Pod was not observed unready within the test window.'
 }
 ```
 
-Trong thời gian giữ lỗi, tiếp tục lấy mẫu `/livez` và số lần restart qua nhiều chu kỳ liveness. Readiness thất bại đúng chưa đủ chứng minh liveness đúng.
+While holding the fault, continue sampling `/livez` and restart count across multiple liveness intervals. Failing readiness properly does not by itself prove liveness is configured properly.
 
-### 9.3. Chứng minh tự phục hồi
+### 9.3. Prove Self-Recovery
 
 ```powershell
 kubectl -n probe-lab scale deployment/inventory --replicas=1
@@ -670,115 +670,115 @@ $afterContainerId = ($after.status.containerStatuses |
 }
 ```
 
-Xác nhận `/readyz`, `/api/stock` và request từ `probe-client` tới Service thành công trở lại. `successThreshold: 2` tránh nhận lưu lượng lại ngay sau một mẫu probe thành công đơn lẻ.
+Confirm `/readyz`, `/api/stock`, and requests from `probe-client` to the Service succeed again. `successThreshold: 2` prevents re-admitting traffic on a single lucky probe pass.
 
-Nếu chỉ hết lỗi sau restart `orders`, chưa đạt mục tiêu tự phục hồi. Kiểm tra cache, connection pool, retry hoặc circuit breaker không hồi phục.
+If the error clears only after restarting `orders`, self-recovery has failed. Investigate caches, connection pools, retries, or circuit breakers that do not recover.
 
-## 10. Mở rộng sát với triển khai thực tế
+## 10. Extending Closer to Production Deployments
 
-### 10.1. Phụ thuộc chậm thay vì lỗi nhanh
+### 10.1. Slow Dependencies Instead of Fast Failures
 
-Scale về 0 thường tạo lỗi nhanh, không đại diện request bị treo. Dùng stub hoặc proxy thử nghiệm để trì hoãn phản hồi, bỏ gói tin hoặc trả HTTP 500 trong phạm vi lab.
+Scaling to 0 typically causes fast failures rather than hanging requests. Use a stub or test proxy to inject response delays, packet drops, or HTTP 500s within the lab.
 
-Đo độ trễ `/livez`, `/readyz`, số request chờ, thread, connection pool và tài nguyên I/O. Kiểm tra snapshot hết hạn khi tác vụ nền đình trệ và khả năng tự phục hồi khi upstream trở lại bình thường.
+Measure `/livez`, `/readyz` latency, queued requests, threads, connection pools, and I/O resources. Verify snapshot expiration when the background task stalls and automatic recovery once upstream normalizes.
 
-Với mã mẫu, health endpoint chỉ đọc snapshot. Nếu readiness vẫn treo theo upstream, xem group có chứa contributor làm I/O khác không. Nếu web server bão hòa, liveness vẫn có thể timeout dù contributor không gọi mạng; phải đánh giá tài nguyên và tải thực tế.
+In the sample code, the health endpoint reads only the snapshot. If readiness still hangs on upstream, check whether the group includes another I/O-performing contributor. If the web server saturates, liveness can still time out even without network-calling contributors; evaluate real resource usage and load.
 
-### 10.2. Mất quyền RBAC
+### 10.2. Losing RBAC Permissions
 
-Trong namespace lab, có thể tạm bỏ RoleBinding rồi khôi phục:
+In the lab namespace, you can temporarily delete and restore the RoleBinding:
 
 ```powershell
 kubectl -n probe-lab delete rolebinding orders-discovery-read
 
-# Quan sát lỗi 403 khi có thao tác mới hoặc list/watch lại.
+# Observe 403 errors on new operations or re-list/re-watch.
 
 kubectl -n probe-lab create rolebinding orders-discovery-read --role=orders-discovery-read --serviceaccount=probe-lab:orders
 ```
 
-RoleBinding dùng chung cho hai Pod, khác phạm vi với chặn egress một Pod. Watch hoặc cache hiện có có thể khiến lỗi chưa biểu hiện ngay.
+A RoleBinding affects both Pods, unlike single-Pod egress isolation. Existing watches or caches may delay visible errors.
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Area to Check |
 | --- | --- |
-| HTTP 403 từ API | RBAC, namespace, resource và verb |
-| HTTP 401 | Token và xác thực |
-| TLS handshake thất bại | CA, tên máy chủ, chứng chỉ |
-| Connect timeout hoặc connection refused | Đường mạng, policy, proxy hoặc API endpoint |
-| Read timeout | Đích nhận kết nối nhưng phản hồi vượt ngân sách thời gian |
+| HTTP 403 from API | RBAC, namespace, resource, and verbs |
+| HTTP 401 | Token and authentication |
+| TLS handshake failure | CA, hostname, certificates |
+| Connect timeout or connection refused | Network path, policies, proxy, or API endpoint |
+| Read timeout | Target accepted connection but response exceeded budget |
 
-Không tăng quyền thành `cluster-admin` để làm probe xanh. Probe availability không cần đọc API; discovery chỉ cần quyền đúng phạm vi.
+Do not escalate to `cluster-admin` to turn probes green. Availability probes do not need API read access; discovery needs only properly scoped permissions.
 
-### 10.3. ConfigMap, Secret và Configuration Watcher
+### 10.3. ConfigMap, Secret, and Configuration Watcher
 
-Mất API có thể trì hoãn việc lấy cấu hình mới, trong khi giá trị đã nạp vẫn dùng được. Startup và runtime phải kiểm tra riêng.
+API loss can delay fetching updated configuration while already loaded values remain usable. Test startup and runtime separately.
 
-| Cách tích hợp | Điều nên kiểm chứng |
+| Integration Style | What to Verify |
 | --- | --- |
-| Đọc cấu hình qua API lúc startup | Có khởi động được không; fail-fast, retry và dự phòng nào đang áp dụng |
-| Cấu hình đã nạp trong bộ nhớ | Giá trị hiện tại còn đủ an toàn để tiếp tục phục vụ không |
-| ConfigMap/Secret qua volume | File đang có và khả năng đồng bộ; không giả định file tự biến mất khi API tạm lỗi |
-| Secret qua biến môi trường | Giá trị của tiến trình hiện tại; không mong tự đổi chỉ vì Secret thay đổi |
-| Configuration Watcher | Nhận sự kiện, gọi refresh và hội tụ cấu hình sau phục hồi |
+| Reading config via API at startup | Can it start? Which fail-fast, retry, and fallback rules apply? |
+| Config loaded in memory | Are current values still safe to keep serving? |
+| ConfigMap/Secret via volume | Present files and sync behavior; do not assume files vanish during brief API errors |
+| Secret via environment variables | Current process values; do not expect live mutation just because the Secret changed |
+| Configuration Watcher | Receiving events, calling refresh, and converging config after recovery |
 
-Không in Secret để kiểm thử. Dùng dấu mốc phiên bản không nhạy cảm và chứng minh ứng dụng thực sự chuyển sang phiên bản mới.
+Never print Secrets to test. Use a non-sensitive version marker and prove the application actually switched to the new version.
 
-Với Configuration Watcher, phân biệt lỗi tiến trình watcher, lỗi API của watcher và lỗi gọi ứng dụng đích. Readiness của `orders` không tự chứng minh toàn chuỗi hoạt động.
+With Configuration Watcher, separate watcher process failures, watcher API errors, and errors calling target apps. `orders` readiness does not prove the entire refresh pipeline works.
 
-### 10.4. DiscoveryClient và Spring Cloud LoadBalancer
+### 10.4. DiscoveryClient and Spring Cloud LoadBalancer
 
-Request thành công khi mất API có thể dùng instance từ cache của discovery hoặc LoadBalancer. Kiểm tra riêng:
+Successful requests during API loss may rely on instances cached by discovery or LoadBalancer. Verify separately:
 
-1. Instance cũ vẫn hoạt động khi API mất kết nối.
-2. Instance cũ bị loại bỏ trong lúc ứng dụng chưa đọc được API.
-3. Instance mới xuất hiện nhưng chưa tới được cache.
-4. Sau phục hồi, client cập nhật danh sách và ngừng chọn endpoint đã lỗi.
+1. Existing instances keep working during API connectivity loss.
+2. Old instances are removed while the app cannot read the API.
+3. New instances appear yet have not reached the cache.
+4. After recovery, the client updates its list and stops picking failed endpoints.
 
-Không giả định TTL chung cho mọi implementation hoặc cho rằng LoadBalancer bảo đảm dữ liệu luôn mới.
+Do not assume a uniform TTL across all implementations or assume LoadBalancer guarantees fresh data.
 
-Nếu chỉ cần gọi một Kubernetes Service ổn định bằng DNS, đánh giá liệu ứng dụng có thực sự cần DiscoveryClient và Spring Cloud LoadBalancer hay không. Giảm tích hợp không cần thiết cũng giảm đường phụ thuộc API phải vận hành.
+If you only need to call a stable Kubernetes Service via DNS, evaluate whether the app genuinely needs DiscoveryClient and Spring Cloud LoadBalancer. Dropping unnecessary integration also shrinks the API dependency surface to operate.
 
-### 10.5. Startup khi lỗi đã tồn tại
+### 10.5. Startup When Faults Already Exist
 
-Ứng dụng đang chạy chịu được mất API không chứng minh ứng dụng mới cũng khởi động được.
+A running application surviving API loss does not prove a newly launched instance can start up.
 
-Trong lần thử riêng, tạo bản sao thử nghiệm được cô lập ngay từ đầu, giữ các bản sao baseline. Quan sát lỗi khởi tạo discovery hoặc đọc cấu hình, thời gian startup, startup probe và readiness.
+In a separate test, launch an isolated replica while keeping baseline replicas intact. Observe discovery or config-read startup errors, startup duration, startup probe, and readiness.
 
-Với mã mẫu, `inventory` lỗi không chủ động làm tiến trình thoát: tác vụ nền phản ánh lỗi, `/livez` có thể đạt, `/readyz` giữ 503. Nếu dự án có bước khởi tạo đồng bộ bắt buộc gọi API hoặc upstream, startup có thể khác; phải ghi hành vi thật và chính sách mong muốn.
+In the sample code, `inventory` failing does not exit the process: the background task flags the fault, `/livez` can pass, and `/readyz` stays 503. If your project has synchronous startup steps that strictly call the API or upstream, startup behaves differently; document real behavior and desired policy.
 
-## 11. Khoanh vùng lỗi thường gặp
+## 11. Common Troubleshooting Patterns
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hành động |
+| Symptom | Cause to Check | Action |
 | --- | --- | --- |
-| Mất API khiến container restart | Liveness trỏ health tổng hợp hoặc chứa contributor gọi API | Kiểm tra manifest và membership liveness |
-| Chặn API nhưng luôn “đạt” | Fault injection chưa tác dụng, watch cũ còn sống hoặc chỉ đọc cache | Chứng minh kết nối mới thất bại và hành vi client thật |
-| Inventory lỗi nhưng readiness 200 | Include sai group, sai bean hoặc mẫu chưa cập nhật | Kiểm tra cấu hình, lịch lấy mẫu và cửa sổ quan sát |
-| Actuator khỏe nhưng ứng dụng không nhận request | Cổng quản trị tách biệt hoặc web server chính bão hòa | Probe cổng ứng dụng và kiểm tra request nghiệp vụ |
-| Probe nhận 401, 403 hoặc redirect | Spring Security hoặc proxy chặn endpoint | Cho phép đúng đường probe theo chính sách |
-| Tất cả bản sao unready | Readiness kiểm tra phụ thuộc chung bị lỗi | Đánh giá fallback và chính sách nhận lưu lượng |
-| Readiness dao động | Upstream chập chờn, timeout quá sát hoặc thiếu ổn định khi hồi phục | Đo độ trễ, điều chỉnh ngưỡng có chủ đích |
-| Readiness false nhưng vẫn thấy traffic | Kết nối cũ, gọi thẳng Pod hoặc discovery chưa hội tụ | Dùng kết nối mới và quan sát đúng tuyến |
-| Mất log trước lỗi | Container restart hoặc Pod bị thay thế | Đối chiếu UID, container ID, restart và log `--previous` nếu có |
+| API loss restarts containers | Liveness points to root health or contains an API-calling contributor | Check manifest and liveness membership |
+| API blocked yet always "passes" | Fault injection ineffective, old watch alive, or cache-only reads | Prove new connections fail and inspect real client behavior |
+| Inventory fails yet readiness stays 200 | Wrong group include, wrong bean name, or stale sample | Check config, sampling schedule, and observation window |
+| Actuator healthy yet app refuses requests | Separate management port or main web server saturated | Probe application port and test business requests |
+| Probes receive 401, 403, or redirects | Spring Security or proxy blocking endpoint | Permit exact probe paths per policy |
+| All replicas unready | Readiness checks a shared failing dependency | Evaluate fallback and traffic-admission policy |
+| Readiness flaps | Flaky upstream, overly tight timeouts, or unstable recovery | Measure latency and tune thresholds deliberately |
+| Readiness false yet traffic still arrives | Existing connections, direct Pod calls, or unconverged discovery | Test with new connections and inspect the exact route |
+| Pre-failure logs lost | Container restarted or Pod replaced | Check UID, container ID, restarts, and `--previous` logs if available |
 
-Khi thử một lỗi, tránh đồng thời thay image, probe và RBAC. Nhiều biến đổi cùng lúc khiến kết quả khó giải thích.
+When testing a fault, avoid changing image, probes, and RBAC at the same time. Multiple simultaneous changes make outcomes hard to explain.
 
-## 12. Tiêu chí nghiệm thu và báo cáo
+## 12. Acceptance Criteria and Reporting
 
-| Trường | Nội dung phải ghi |
+| Field | Required Content |
 | --- | --- |
-| Đối tượng | Namespace, Pod, UID, container ID, image và phiên bản thư viện |
-| Chính sách | Phụ thuộc bắt buộc, tùy chọn và fallback |
-| Probe | Đường dẫn, cổng, timeout, period và các threshold |
-| Baseline | HTTP, độ trễ, Ready, endpoint và restart trước lỗi |
-| Bằng chứng lỗi | Đích đã chặn hoặc trạng thái stub, phạm vi tác động |
-| Trong lỗi | HTTP probe, request nghiệp vụ, Ready, EndpointSlice, log và tài nguyên |
-| Sau phục hồi | HTTP thành công, discovery/cấu hình hội tụ, UID và restart giữ nguyên |
-| Giới hạn | Cache, watch chưa reconnect, CNI không hỗ trợ hoặc startup chưa kiểm thử |
+| Subject | Namespace, Pod, UID, container ID, image, and library versions |
+| Policy | Mandatory dependencies, optional dependencies, and fallbacks |
+| Probes | Paths, ports, timeouts, periods, and thresholds |
+| Baseline | HTTP codes, latency, Ready state, endpoints, and restarts before fault |
+| Fault evidence | Blocked target or stub state, blast radius |
+| During fault | Probe HTTP, business requests, Ready, EndpointSlice, logs, and resources |
+| Post-recovery | HTTP success, discovery/config convergence, unchanged UID and restarts |
+| Limitations | Caches, un-reconnected watches, unsupported CNI, or untested startup |
 
-Chỉ ghi đạt khi lỗi đã được chứng minh có tác dụng, phản ứng đúng chính sách, không restart ngoài dự kiến và có bằng chứng tự phục hồi. Không gây được lỗi phải ghi **chưa đủ bằng chứng**.
+Record a pass only when the fault was verified active, behavior matched policy, zero unexpected restarts occurred, and self-recovery was evidenced. If fault injection could not be verified, record **insufficient evidence**.
 
-## 13. Khôi phục môi trường lab
+## 13. Restore the Lab Environment
 
-Luôn gỡ lỗi mạng trước khi kết thúc:
+Always remove network fault policies before finishing:
 
 ```powershell
 kubectl -n probe-lab delete networkpolicy orders-api-cut --ignore-not-found
@@ -789,7 +789,6 @@ kubectl -n probe-lab label pod $targetPod fault-case-
 kubectl -n probe-lab delete pod probe-client --ignore-not-found
 ```
 
-Nếu đã thử gỡ RoleBinding, khôi phục nó trước khi kiểm tra discovery. Dừng các phiên port-forward và theo dõi log. Ephemeral container `netcheck` kết thúc khi lệnh hết thời gian; không dùng nó làm thành phần triển khai chính thức.
+If you tested deleting the RoleBinding, restore it before checking discovery. Stop port-forward sessions and log tails. The `netcheck` ephemeral container exits when its command finishes; do not keep it as a production workload component.
 
-Kiểm tra lần cuối readiness, request nghiệp vụ và dữ liệu discovery/cấu hình đã phục hồi, đồng thời không còn policy thử nghiệm. Kết quả này cùng danh tính container và số lần restart cho biết ứng dụng có phục hồi sau lỗi phụ thuộc đúng thiết kế hay không.
-
+Run a final check confirming readiness, business requests, and discovery/config data have recovered, with no leftover fault-injection policies. Together with container identity and restart counts, those results verify whether the application recovers from dependency failures as designed.

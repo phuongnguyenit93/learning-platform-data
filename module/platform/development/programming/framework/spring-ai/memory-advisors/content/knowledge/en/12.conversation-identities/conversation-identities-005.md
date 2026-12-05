@@ -1,80 +1,80 @@
-# Kiểm tra quyền khi tiếp tục, liệt kê hoặc xóa hội thoại
+# Checking Permissions When Resuming, Listing, or Deleting Conversations
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Một trợ lý AI lưu lịch sử theo `conversationId` có thể phục vụ nhiều học viên. Người dùng A có cuộc trò chuyện về Spring Boot với ID `9d48...`; người dùng B có cuộc trò chuyện khác. Nếu ứng dụng cho phép B gửi ID của A rồi lấy lịch sử, tiếp tục chat hoặc xóa chat đó, dữ liệu của A có thể bị lộ hoặc bị thay đổi.
+An AI assistant storing history by `conversationId` can serve many learners. User A has a Spring Boot conversation with ID `9d48...`; user B has a different conversation. If the application allows B to submit A's ID and retrieve history, continue chatting, or delete that chat, A's data can be exposed or altered.
 
-Trong Spring AI, các phương thức `ChatMemory.get(id)`, `ChatMemory.add(id, ...)`, `ChatMemory.clear(id)` và `ChatMemoryRepository.findByConversationId(id)` dùng **ID được cung cấp để chọn lịch sử**. Chúng không phải là hệ thống phân quyền theo tài khoản. Vì vậy, **ứng dụng phải xác minh người dùng hiện tại được phép làm thao tác cụ thể với cuộc trò chuyện đó trước khi truy cập ChatMemory/Repository hoặc gọi ChatClient có Memory Advisor**.
+In Spring AI, `ChatMemory.get(id)`, `ChatMemory.add(id, ...)`, `ChatMemory.clear(id)`, and `ChatMemoryRepository.findByConversationId(id)` use **the supplied ID to select history**. They are not an account-level authorization system. Therefore, **the application must verify that the current user is permitted to perform the requested operation on that specific conversation before accessing `ChatMemory`/Repository or calling `ChatClient` with Memory Advisor**.
 
-Bài thuộc chương **Định danh hội thoại** của module **SPRING_AI_MEMORY_ADVISORS**. Sau khi học, bạn có thể:
+This lesson belongs to the **Conversation Identities** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. After studying it, you will be able to:
 
-- Phân biệt **định danh hội thoại**, **danh tính người dùng**, **phạm vi tenant** và **quyền truy cập**.
-- Xác định quyền cần kiểm tra khi **tiếp tục**, **liệt kê** và **xóa** hội thoại.
-- Tránh lỗ hổng truy cập đối tượng trực tiếp không an toàn (IDOR/BOLA) khi client thay đổi conversation ID.
-- Tách kho lưu thông điệp `ChatMemoryRepository` khỏi kho metadata/quyền sở hữu do ứng dụng quản lý.
-- Viết lớp service đặt kiểm tra quyền trước khi gọi `ChatClient`, `ChatMemory` hoặc repository.
-- Đánh giá việc xóa dữ liệu khỏi transcript, cache, bản tóm tắt và Vector Store; xử lý đồng thời, token, chi phí và tính nhất quán.
+- Distinguish **conversation identity**, **user identity**, **tenant scope**, and **access permissions**.
+- Identify the permissions required when **resuming**, **listing**, and **deleting** conversations.
+- Prevent Insecure Direct Object Reference / Broken Object Level Authorization (IDOR/BOLA) vulnerabilities when clients modify conversation IDs.
+- Separate the `ChatMemoryRepository` message store from the application-managed metadata/ownership store.
+- Implement a service layer that enforces permission checks before invoking `ChatClient`, `ChatMemory`, or the repository.
+- Evaluate data deletion across transcripts, caches, summaries, and Vector Stores; handle concurrency, tokens, cost, and consistency.
 
-Các ví dụ chính dùng API `ChatMemory`/`ChatMemoryRepository` và `MessageChatMemoryAdvisor` của Spring AI 1.x. Với Spring AI 2.1+, nhóm API này được đánh dấu deprecated theo hướng chuyển sang **Session Memory**, nhưng nguyên tắc kiểm tra quyền ở tầng ứng dụng vẫn áp dụng.
+The main examples use Spring AI 1.x `ChatMemory`/`ChatMemoryRepository` and `MessageChatMemoryAdvisor` APIs. In Spring AI 2.1+, these APIs are marked deprecated as part of moving toward **Session Memory**, yet the application-layer authorization principles still apply.
 
-## 2. Conversation ID trả lời câu hỏi nào?
+## 2. Which Question Does Conversation ID Answer?
 
-Hãy xem bốn khái niệm khác nhau:
+Consider four distinct concepts:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **User ID** | `user-17` | Ai đang đăng nhập? |
-| **Tenant ID** | `school-a` | Người dùng thuộc tổ chức/phạm vi dữ liệu nào? |
-| **Conversation ID** | `d7d4c7e7-...` | Đang thao tác với chuỗi hội thoại nào? |
-| **Permission** | `READ`, `WRITE`, `DELETE` | Người này được làm gì với hội thoại đó? |
+| **User ID** | `user-17` | Who is logged in? |
+| **Tenant ID** | `school-a` | Which organization/data scope does the user belong to? |
+| **Conversation ID** | `d7d4c7e7-...` | Which conversation thread is being operated on? |
+| **Permission** | `READ`, `WRITE`, `DELETE` | What is this user allowed to do with that conversation? |
 
-`conversationId` là **khóa để chọn dữ liệu**, không phải bằng chứng sở hữu. Nếu API của bạn chỉ kiểm tra “ID này có tồn tại” rồi cho truy cập, một người biết hoặc đoán được ID của người khác có thể đọc, sửa hay xóa tài nguyên.
+`conversationId` is a **key for selecting data**, not proof of ownership. If your API only checks "does this ID exist" and grants access, someone who knows or guesses another person's ID can read, modify, or delete the resource.
 
-Điều này thuộc nhóm lỗi **IDOR** (Insecure Direct Object Reference), thường được mô tả trong API dưới tên **BOLA** (Broken Object Level Authorization).
+This belongs to the **IDOR** (Insecure Direct Object Reference) vulnerability class, often described in APIs as **BOLA** (Broken Object Level Authorization).
 
-Ví dụ lỗi:
+Example flaw:
 
 ~~~http
 GET /api/conversations/1001/messages
-Authorization: Bearer <token-cua-user-B>
+Authorization: Bearer <token-of-user-B>
 ~~~
 
-Nếu cuộc trò chuyện `1001` thuộc user A, việc user B thay đường dẫn từ `1002` sang `1001` không được phép giúp B xem nội dung của A.
+If conversation `1001` belongs to user A, user B changing the path from `1002` to `1001` must not allow B to view A's content.
 
-**ID dạng UUID ngẫu nhiên giúp khó đoán hơn nhưng không thay thế kiểm tra quyền.** ID rò rỉ qua link, log, ảnh chụp hoặc hệ thống bên thứ ba vẫn có thể bị sử dụng nếu server chỉ dựa vào sự bí mật của ID.
+**Random UUIDs make guessing harder, but do not replace authorization checks.** An ID leaked via links, logs, screenshots, or third-party systems can still be exploited if the server relies solely on ID secrecy.
 
-## 3. Ba thao tác, ba câu hỏi phân quyền
+## 3. Three Operations, Three Authorization Questions
 
-Một ứng dụng trợ lý có giao diện “Danh sách cuộc trò chuyện” thường cung cấp các hành động sau:
+An assistant application with a "Conversation List" UI typically exposes these actions:
 
-| Thao tác | API ví dụ | Quyền cần xác nhận | Nguy cơ nếu bỏ qua |
+| Operation | Example API | Permission to Verify | Risk if Skipped |
 |---|---|---|---|
-| **Tiếp tục** | `POST /api/conversations/{id}/messages` | Được **ghi/tham gia** cuộc trò chuyện; trạng thái còn hoạt động | Đọc lịch sử A qua Advisor và ghi thêm message vào A |
-| **Liệt kê** | `GET /api/conversations` | Chỉ nhìn thấy các cuộc trò chuyện được cấp quyền | Lộ ID, tiêu đề, thời gian, metadata, lịch sử của tài khoản khác |
-| **Xóa** | `DELETE /api/conversations/{id}` | Được **xóa** cuộc trò chuyện đó | Xóa dữ liệu của người khác hoặc xóa nhầm tài nguyên tổ chức |
+| **Resume** | `POST /api/conversations/{id}/messages` | Permitted to **write/participate** in the conversation; status is active | Reading A's history via Advisor and appending messages to A |
+| **List** | `GET /api/conversations` | Visible only for conversations the user is granted access to | Leaking IDs, titles, timestamps, metadata, or history of other accounts |
+| **Delete** | `DELETE /api/conversations/{id}` | Permitted to **delete** that conversation | Deleting someone else's data or accidentally deleting organizational resources |
 
-Một chính sách ví dụ cho hệ thống có chia sẻ hội thoại:
+An illustrative policy for a system supporting shared conversations:
 
-| Vai trò đối với một conversation | Xem nội dung | Tiếp tục/ghi | Liệt kê trong danh sách cá nhân | Xóa |
+| Role on a Conversation | View Content | Resume/Write | List in Personal List | Delete |
 |---|---|---|---|---|
-| Chủ sở hữu (owner) | Có | Có | Có | Có |
-| Cộng tác viên được cấp quyền ghi | Có | Có | Có nếu chính sách cho phép | Không mặc định |
-| Người được cấp quyền xem | Có | Không | Có nếu chính sách cho phép | Không |
-| Người cùng tenant nhưng không có quyền | Không | Không | Không | Không |
-| Người ở tenant khác | Không | Không | Không | Không |
+| Owner | Yes | Yes | Yes | Yes |
+| Collaborator with write access | Yes | Yes | Yes if policy permits | No by default |
+| Viewer with read access | Yes | No | Yes if policy permits | No |
+| Same-tenant user without grant | No | No | No | No |
+| User in another tenant | No | No | No | No |
 
-Đây là **chính sách minh họa**, không phải phân quyền có sẵn của Spring AI. Ứng dụng thực tế có thể có quyền `ADMIN_DELETE`, `SHARE`, `EXPORT` hoặc quy định giữ dữ liệu bắt buộc. Quyền phải xuất phát từ nghiệp vụ và được kiểm tra thống nhất ở các API.
+This is an **illustrative policy**, not built-in Spring AI authorization. Real applications may define `ADMIN_DELETE`, `SHARE`, `EXPORT`, or mandatory data retention rules. Permissions must derive from business logic and be checked consistently across APIs.
 
-### Xác thực không thay cho phân quyền
+### Authentication Does Not Replace Authorization
 
-- **Xác thực (authentication)**: yêu cầu được gửi bởi một người dùng đã đăng nhập.
-- **Phân quyền (authorization)**: người dùng đã đăng nhập có được thực hiện hành động **này** trên cuộc trò chuyện **này** hay không.
+- **Authentication**: the request comes from a logged-in user.
+- **Authorization**: the logged-in user is permitted to perform **this** action on **this** conversation.
 
-Một request có JWT hợp lệ vẫn phải bị từ chối nếu người dùng đó không được phép thao tác với conversation ID đã yêu cầu.
+A request with a valid JWT must still be rejected if that user is not authorized for the requested conversation ID.
 
-## 4. Kiến trúc đề xuất: tách ownership khỏi ChatMemory
+## 4. Recommended Architecture: Separate Ownership from `ChatMemory`
 
-`ChatMemoryRepository` của Spring AI lưu và truy xuất danh sách thông điệp theo conversation ID. Các phương thức cơ bản của API truyền thống gồm:
+Spring AI's `ChatMemoryRepository` stores and retrieves message lists by conversation ID. The core methods of the classic API include:
 
 ~~~java
 List<String> findConversationIds();
@@ -83,9 +83,9 @@ void saveAll(String conversationId, List<Message> messages);
 void deleteByConversationId(String conversationId);
 ~~~
 
-Giao diện này **không có đối số `userId` hay `tenantId` để tự xác minh quyền sở hữu**. Vì vậy, nên lưu metadata/quyền truy cập ở một kho riêng do ứng dụng kiểm soát.
+This interface **has no `userId` or `tenantId` arguments to verify ownership on its own**. Therefore, store metadata and access rights in a separate store controlled by the application.
 
-Ví dụ cấu trúc bảng quản lý:
+Example management table schema:
 
 ~~~text
 conversation_registry
@@ -96,7 +96,7 @@ conversation_registry
   status              ACTIVE | DELETING | DELETED
   created_at          Timestamp
   updated_at          Timestamp
-  version             Number (tùy chọn cho optimistic locking)
+  version             Number (optional for optimistic locking)
 
 conversation_grant
   conversation_id     String
@@ -105,32 +105,32 @@ conversation_grant
   permission          READ | WRITE | DELETE
 ~~~
 
-Một lần gọi có thể đi theo luồng:
+A single call can follow this flow:
 
 ~~~mermaid
 flowchart TD
-    R["Request từ client<br/>conversationId"] --> AU["Xác thực người gọi"]
-    AU --> ID["Actor = userId + tenantId<br/>từ thông tin đã xác thực"]
-    ID --> AC{"Kiểm tra quyền và trạng thái<br/>trong conversation_registry"}
-    AC -->|Không được phép| DENY["Từ chối; không đọc ChatMemory"]
-    AC -->|Được phép| OP["Thực hiện thao tác"]
+    R["Client request<br/>conversationId"] --> AU["Authenticate caller"]
+    AU --> ID["Actor = userId + tenantId<br/>from verified identity"]
+    ID --> AC{"Check permissions and status<br/>in conversation_registry"}
+    AC -->|Unauthorized| DENY["Reject; do not read ChatMemory"]
+    AC -->|Authorized| OP["Execute operation"]
     OP --> MEM["ChatMemory / ChatMemoryRepository"]
     OP --> CLI["ChatClient + Memory Advisor"]
-    MEM --> OUT["Kết quả đã được kiểm soát"]
+    MEM --> OUT["Controlled result"]
     CLI --> OUT
 ~~~
 
-**Quyền phải được kiểm tra trước khi Advisor chạy**, bởi Memory Advisor có thể đã đọc lịch sử từ repository ngay khi xử lý request. Không chờ mô hình trả lời rồi mới xác định người gọi có quyền hay không.
+**Permissions must be checked before the Advisor runs**, because Memory Advisor may read history from the repository as soon as it processes the request. Never wait until the model responds before checking whether the caller had permission.
 
-### Những dữ liệu cần tách biệt
+### Data That Must Be Separated
 
-`conversation_registry` là nguồn sự thật về owner, tenant, quyền và trạng thái hội thoại. `ChatMemoryRepository` là nguồn thông điệp phục vụ ngữ cảnh. Nếu cần giữ **toàn bộ transcript** cho người dùng hoặc nghiệp vụ, hãy có chính sách lưu trữ riêng: `MessageWindowChatMemory` có thể loại các message cũ theo `maxMessages`.
+`conversation_registry` is the source of truth for owner, tenant, permissions, and conversation status. `ChatMemoryRepository` is the source of context messages. If you need to retain **full transcripts** for users or business needs, maintain a dedicated storage policy: `MessageWindowChatMemory` may evict older messages based on `maxMessages`.
 
-Ngoài ra, bộ nhớ ngữ nghĩa qua Vector Store phải lưu thông tin owner/tenant và kiểm tra quyền khi truy xuất; không được lấy tài liệu của tenant khác chỉ vì vector tương đồng với câu hỏi.
+Additionally, semantic memory via a Vector Store must store owner/tenant metadata and enforce permissions at retrieval time; never pull another tenant's documents simply because a vector matches the query.
 
-## 5. Lấy danh tính người gọi từ nguồn đáng tin cậy
+## 5. Obtaining Caller Identity from a Trusted Source
 
-Ứng dụng Spring Boot có thể sử dụng Spring Security Resource Server để xác minh JWT. Trong ví dụ dưới, `sub` của token đã được xác minh là `userId` và claim `tenant_id` được hệ thống xác thực phát hành.
+A Spring Boot application can use Spring Security Resource Server to verify a JWT. In the example below, the verified token's `sub` is `userId` and the `tenant_id` claim is issued by the authentication system.
 
 ~~~java
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -155,24 +155,24 @@ public record Actor(String tenantId, String userId) {
 }
 ~~~
 
-**Điều kiện quan trọng:** ví dụ chỉ đúng khi Spring Security đã **xác minh chữ ký, issuer, audience/thời hạn theo cấu hình áp dụng** và ứng dụng tin tưởng nguồn phát hành `tenant_id`. Tên claim có thể khác ở hệ thống của bạn; đừng tự tin tưởng một `tenantId` do client gửi trong body/header.
+**Critical condition:** this example holds only when Spring Security has **verified signature, issuer, audience/expiration per applicable configuration** and the application trusts the issuer of `tenant_id`. Claim names may differ in your system; never trust a `tenantId` sent by the client in the request body or header.
 
-Ví dụ đầu vào **không đáng tin để quyết định quyền**:
+Example of **untrusted input for authorization decisions**:
 
 ~~~json
 {
   "conversationId": "conversation-of-user-A",
   "userId": "user-A",
   "tenantId": "school-A",
-  "message": "Tiếp tục cuộc trò chuyện này"
+  "message": "Continue this conversation"
 }
 ~~~
 
-Nếu user B tự điền `userId` và `tenantId` của A, server không được sử dụng hai giá trị đó làm danh tính người gọi. Thông tin người gọi cần lấy từ `Authentication`/principal đã được xác thực.
+If user B supplies A's `userId` and `tenantId`, the server must never treat those two values as the caller's identity. Caller identity must come from the authenticated `Authentication`/principal.
 
-## 6. Xây lớp phân quyền ở tầng ứng dụng
+## 6. Building an Application-Layer Authorization Component
 
-Để tập trung vào nguyên tắc, ví dụ khai báo một **hợp đồng ứng dụng**; `ConversationDirectory` và `ConversationAccess` dưới đây là các interface bạn tự triển khai bằng JPA/JDBC/nguồn phân quyền phù hợp, **không phải class có sẵn trong Spring AI**.
+To focus on principles, the example declares an **application contract**; `ConversationDirectory` and `ConversationAccess` below are interfaces you implement using JPA/JDBC/an appropriate authorization store, **not built-in Spring AI classes**.
 
 ~~~java
 import java.util.List;
@@ -187,18 +187,18 @@ public record ConversationSummary(
 
 public interface ConversationAccess {
 
-    // Từ chối nếu không có quyền hoặc status không còn ACTIVE.
+    // Reject if unauthorized or status is no longer ACTIVE.
     void requireActivePermission(
         Actor actor, String conversationId, Permission permission
     );
 
-    // Chỉ trả các cuộc trò chuyện actor được phép xem.
+    // Return only conversations the actor is allowed to view.
     List<ConversationSummary> listVisible(
         Actor actor, int limit
     );
 
-    // Kiểm tra quyền DELETE và chuyển ACTIVE -> DELETING
-    // trong một thao tác DB có điều kiện.
+    // Verify DELETE permission and transition ACTIVE -> DELETING
+    // in a single conditional DB operation.
     void markDeletingIfAuthorized(
         Actor actor, String conversationId
     );
@@ -207,20 +207,20 @@ public interface ConversationAccess {
 }
 ~~~
 
-Trong Java thực tế, mỗi `public` top-level type ở ví dụ trên cần đặt vào tệp riêng cùng tên; có thể thay bằng các nested type để minh họa trong một tệp. Các lời gọi tới interface là ý tưởng cho tầng nghiệp vụ, chưa phải bộ CRUD hoạt động nếu bạn chưa viết implementation.
+In real Java code, each `public` top-level type above must reside in its own matching file; they can be nested types when demonstrating in one file. Calling these interfaces illustrates the business-layer design and does not constitute a working CRUD layer until implemented.
 
-Quy tắc quan trọng của implementation:
+Key implementation rules:
 
-1. Xác định actor từ nguồn tin cậy.
-2. Tìm cuộc trò chuyện bằng `conversationId` **cùng tenant**.
-3. Kiểm tra owner hoặc grant dành cho actor và **quyền thao tác yêu cầu**.
-4. Kiểm tra trạng thái `ACTIVE`.
-5. Chỉ sau đó gọi `ChatMemory`, repository hoặc ChatClient.
-6. Với thao tác thay đổi trạng thái, cần kiểm soát concurrent request để tránh quyền đã được kiểm tra nhưng dữ liệu đã bị xóa hoặc thu hồi.
+1. Resolve the actor from a trusted source.
+2. Locate the conversation by `conversationId` **within the same tenant**.
+3. Check ownership or a grant for the actor matching **the requested permission**.
+4. Verify `ACTIVE` status.
+5. Only then call `ChatMemory`, the repository, or `ChatClient`.
+6. For state-changing operations, control concurrent requests so checks cannot be bypassed by mid-flight deletions or revocations.
 
-### Truy vấn SQL có kiểm tra owner
+### SQL Query Checking Ownership
 
-Đây là ví dụ cho chính sách **chỉ owner được tiếp tục**; nếu hỗ trợ cộng tác viên, bổ sung kiểm tra grant tương ứng:
+This example illustrates an **owner-only resume policy**; if collaborators are supported, add the corresponding grant checks:
 
 ~~~sql
 SELECT id, tenant_id, owner_user_id, status
@@ -231,11 +231,11 @@ WHERE id = :conversationId
   AND status = 'ACTIVE';
 ~~~
 
-Dùng tham số SQL được bind bởi JDBC/JPA; không nối giá trị người dùng trực tiếp vào câu SQL. Truy vấn trên chỉ chứng minh quyền theo **chính sách owner-only** của ví dụ. Với hệ có `conversation_grant`, kiểm tra quyền `READ/WRITE/DELETE` riêng.
+Use parameterized SQL bound by JDBC/JPA; never concatenate user values directly into SQL strings. This query only proves permission under the example's **owner-only policy**. For systems with `conversation_grant`, check `READ/WRITE/DELETE` permissions explicitly.
 
-## 7. Tiếp tục hội thoại: kiểm tra quyền trước ChatClient
+## 7. Resuming a Conversation: Check Permissions Before `ChatClient`
 
-Ở API tiếp tục, client cung cấp conversation ID và tin nhắn; server xác thực actor, kiểm tra `WRITE`, sau đó mới gửi request cho ChatClient với `ChatMemory.CONVERSATION_ID`.
+In the resume API, the client supplies the conversation ID and message; the server authenticates the actor, verifies `WRITE`, and only then invokes `ChatClient` with `ChatMemory.CONVERSATION_ID`.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -265,7 +265,7 @@ public class ConversationService {
             throw new IllegalArgumentException("Message must not be blank");
         }
 
-        // Bắt buộc trước mọi thao tác đọc/ghi lịch sử qua Advisor.
+        // Mandatory before any history read/write via Advisor.
         access.requireActivePermission(actor, conversationId, Permission.WRITE);
 
         return chatClient.prompt()
@@ -282,10 +282,10 @@ public class ConversationService {
     }
 
     public void deleteConversation(Actor actor, String conversationId) {
-        // Chuyển trạng thái trước: ngăn các lượt mới dùng hội thoại này.
+        // Transition state first: block new turns from using this conversation.
         access.markDeletingIfAuthorized(actor, conversationId);
 
-        // Lệnh này xóa dữ liệu của conversationId khỏi ChatMemory.
+        // Removes conversationId data from ChatMemory.
         chatMemory.clear(conversationId);
 
         access.markDeleted(conversationId);
@@ -293,9 +293,9 @@ public class ConversationService {
 }
 ~~~
 
-Đoạn `deleteConversation` thể hiện **đường xóa cơ bản**. Trong hệ production, xóa transcript, Vector Store, cache, backup và metadata có thể nằm ở nhiều kho khác nhau; `markDeletingIfAuthorized` nên là thao tác bền vững có thể retry, và quy trình xóa phải xử lý tình huống `clear` hoặc các bước dọn dữ liệu thất bại. Không nên xem ba lệnh trên là một transaction nguyên tử xuyên nhiều kho.
+`deleteConversation` demonstrates a **basic deletion path**. In production systems, deleting transcripts, Vector Store entries, caches, backups, and metadata may span multiple stores; `markDeletingIfAuthorized` should be durable and retryable, and the deletion workflow must handle failures in `clear` or cleanup steps. Never treat those three calls as a single atomic cross-store transaction.
 
-`MessageChatMemoryAdvisor` phải được đăng ký trên chính bean `ChatClient` mà `ConversationService` nhận. Ví dụ cấu hình:
+`MessageChatMemoryAdvisor` must be registered on the exact `ChatClient` bean injected into `ConversationService`. Configuration example:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -305,15 +305,15 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-### Vì sao không gọi ChatClient trước khi kiểm tra quyền?
+### Why Not Call `ChatClient` Before Checking Permissions?
 
-Nếu gọi `chatClient.prompt().advisors(...).call()` trước, Memory Advisor có thể truy xuất các message riêng tư của cuộc trò chuyện A và đưa chúng vào prompt cho B. Dù controller có kiểm tra `WRITE` sau khi model trả lời rồi từ chối phản hồi, dữ liệu đã được truy xuất và có thể đã bị gửi tới dịch vụ mô hình.
+If `chatClient.prompt().advisors(...).call()` runs first, Memory Advisor can retrieve private messages of conversation A and inject them into a prompt for B. Even if the controller checks `WRITE` after the model replies and discards the response, the data was already retrieved and potentially transmitted to the model service.
 
-**Đặt kiểm tra quyền tại ranh giới service trước lần gọi Advisor.** Nếu có nhiều đường đi (REST, WebSocket, stream, job, tool), cần bảo đảm tất cả đều qua cơ chế kiểm tra tương ứng.
+**Place permission checks at the service boundary before invoking the Advisor.** If multiple entry points exist (REST, WebSocket, streaming, jobs, tools), ensure all of them enforce equivalent checks.
 
-## 8. Ví dụ controller: ID từ URL, actor từ Security principal
+## 8. Controller Example: ID from URL, Actor from Security Principal
 
-Ví dụ dưới giả định Spring Security đã cấu hình Resource Server và `@AuthenticationPrincipal Jwt` chứa token đã được xác minh:
+The example below assumes Spring Security is configured as a Resource Server and `@AuthenticationPrincipal Jwt` carries a verified token:
 
 ~~~java
 import java.util.List;
@@ -363,29 +363,29 @@ public class ConversationController {
 }
 ~~~
 
-Controller trên chỉ mô tả luồng thành công. Một ứng dụng đầy đủ cần cấu hình xác thực/authorization ở Spring Security, xử lý ngoại lệ thành HTTP status phù hợp, giới hạn đầu vào, phân trang, kiểm soát timeout và xử lý xóa có thể retry.
+The controller above shows only the happy path. A complete application requires Spring Security authentication/authorization configuration, mapping exceptions to proper HTTP statuses, input limits, pagination, timeout controls, and retry-safe deletion handling.
 
-Để tránh lộ sự tồn tại của conversation ID, nhiều hệ thống trả cùng mã **404** cho “không tồn tại” và “không có quyền”, tùy chính sách bảo mật. `401` phù hợp cho trường hợp chưa xác thực; `403` có thể dùng khi muốn báo rõ người gọi đã xác thực nhưng không có quyền. Dù chọn kiểu phản hồi nào, **không được trả nội dung hội thoại trước khi kiểm tra quyền**.
+To avoid disclosing whether a conversation ID exists, many systems return the same **404** status for both "not found" and "unauthorized," depending on security policy. `401` suits unauthenticated callers; `403` can be used when explicitly signaling an authenticated caller lacks permission. Whichever response style is chosen, **never return conversation content before checking permissions**.
 
-## 9. Liệt kê hội thoại: không trả thẳng findConversationIds()
+## 9. Listing Conversations: Do Not Return `findConversationIds()` Directly
 
-Phương thức `ChatMemoryRepository.findConversationIds()` trả về danh sách các ID mà repository biết. Nó **không nhận user ID hoặc tenant ID làm đối số phân quyền**.
+`ChatMemoryRepository.findConversationIds()` returns the list of IDs known to the repository. It **does not accept a user ID or tenant ID as an authorization filter**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 @GetMapping("/api/conversations")
 public List<String> listAll() {
-    // Sai cho endpoint của người dùng thường: lộ ID của nhiều người.
+    // Wrong for regular user endpoints: leaks IDs belonging to many users.
     return chatMemoryRepository.findConversationIds();
 }
 ~~~
 
-Nếu backend dùng chung cho nhiều người dùng, kết quả có thể chứa các ID ngoài phạm vi của caller. Chỉ lọc ở UI là không đủ: response mạng đã chứa dữ liệu không được phép.
+When the backend is shared by multiple users, the result can contain IDs outside the caller's scope. Filtering only in the UI is insufficient: the network response already contains unauthorized data.
 
-### Liệt kê từ kho metadata đã giới hạn theo actor
+### Listing from an Actor-Scoped Metadata Store
 
-Ví dụ truy vấn cho danh sách thuộc owner, trong cùng tenant:
+Example query for an owner's list within the same tenant:
 
 ~~~sql
 SELECT id, title, status, updated_at
@@ -397,52 +397,52 @@ ORDER BY updated_at DESC, id DESC
 LIMIT :pageSize;
 ~~~
 
-Đối với hệ có chia sẻ quyền, có thể bổ sung grants vào truy vấn; tuy nhiên phải bảo đảm người dùng chỉ thấy các cuộc trò chuyện họ được cấp quyền xem.
+For systems with shared permissions, include grants in the query; ensure users see only conversations they are permitted to view.
 
-**Danh sách cũng là dữ liệu nhạy cảm:** ID, tiêu đề do người dùng đặt, thời điểm trao đổi và tên nhóm có thể tiết lộ thông tin. Chỉ trả DTO được phép hiển thị; không trả thẳng `Message` hay metadata nội bộ.
+**The list itself is sensitive data:** IDs, user-chosen titles, timestamps, and group names can leak information. Return only display-safe DTOs; never return raw `Message` objects or internal metadata.
 
-### Quy tắc phân trang và hiệu năng
+### Pagination and Performance Rules
 
-- Dùng `pageSize` nhỏ với giới hạn tối đa do server ấn định.
-- Dùng keyset/cursor pagination khi dữ liệu nhiều; cố định thứ tự để tránh trùng hoặc bỏ sót.
-- Tạo index phù hợp trên `(tenant_id, owner_user_id, status, updated_at)`.
-- Lưu ý danh sách có thể thay đổi khi có hội thoại mới, xóa hoặc được chia sẻ.
-- Không cần gọi `findByConversationId` cho mọi ID chỉ để tạo một danh sách tiêu đề, trừ khi có lý do nghiệp vụ và đã kiểm tra quyền từng ID.
+- Use a small `pageSize` capped by a server-enforced maximum.
+- Use keyset/cursor pagination for larger datasets; keep ordering deterministic to avoid duplicates or skipped items.
+- Create an appropriate index on `(tenant_id, owner_user_id, status, updated_at)`.
+- Remember that the list can change as conversations are created, deleted, or shared.
+- Avoid calling `findByConversationId` for every ID just to build a title list, unless there is a clear business requirement and each ID is authorized.
 
-`findConversationIds()` có thể hữu ích cho tác vụ nội bộ được cấp quyền đặc biệt, nhưng không nên dùng trực tiếp làm API danh sách hội thoại của người dùng.
+`findConversationIds()` can be useful for privileged internal maintenance tasks, yet should never serve directly as a user-facing conversation listing API.
 
-## 10. Xóa hội thoại: phân quyền và phạm vi dữ liệu
+## 10. Deleting Conversations: Authorization and Data Scope
 
-Xóa chat thường có ảnh hưởng lâu dài và có thể kéo theo nhiều nơi lưu:
+Deleting a chat often has lasting effects and may touch multiple stores:
 
-| Nguồn dữ liệu | Có thể chứa gì? | Cần cân nhắc |
+| Data Source | What May It Contain? | Considerations |
 |---|---|---|
-| `ChatMemory` / `ChatMemoryRepository` | Message đang được giữ cho Advisor | `chatMemory.clear(id)` hoặc `repository.deleteByConversationId(id)` |
-| Kho transcript riêng | Toàn bộ lịch sử UI, tệp đính kèm | Xóa/ẩn theo yêu cầu nghiệp vụ và chính sách retention |
-| Bảng metadata và grants | Owner, title, status, quyền chia sẻ | Chặn thao tác mới, thu hồi quyền và đánh dấu trạng thái xóa |
-| Vector Store | Embedding và đoạn văn rút từ cuộc trò chuyện | Xóa theo ID nguồn/tenant và mọi collection liên quan |
-| Bản tóm tắt, cache, search index | Những thông tin được suy từ lịch sử | Hủy các bản sao và bản ghi có liên quan |
-| Log, backup, audit | Bản ghi hoạt động và dữ liệu lưu trước đó | Xử lý theo chính sách bảo quản, thời hạn và yêu cầu pháp lý |
+| `ChatMemory` / `ChatMemoryRepository` | Messages currently retained for the Advisor | `chatMemory.clear(id)` or `repository.deleteByConversationId(id)` |
+| Dedicated transcript store | Full UI history, attachments | Delete/hide per business rules and retention policy |
+| Metadata and grants tables | Owner, title, status, share permissions | Block new operations, revoke grants, mark deletion status |
+| Vector Store | Embeddings and snippets extracted from the conversation | Delete by source/tenant ID across all relevant collections |
+| Summaries, caches, search indexes | Derived artifacts from history | Invalidate or purge related copies and records |
+| Logs, backups, audit trails | Activity records and historical snapshots | Handle per retention policies, schedules, and legal obligations |
 
-`chatMemory.clear(id)` chỉ xử lý bộ nhớ qua triển khai ChatMemory đó; **nó không tự xóa mọi bản sao** trong các kho transcript hoặc Vector Store. `deleteByConversationId(id)` ở repository truyền thống cũng chỉ xử lý phần lưu trữ của repository.
+`chatMemory.clear(id)` clears only memory managed by that `ChatMemory` implementation; **it does not automatically purge copies** in transcript stores or Vector Stores. Likewise, `deleteByConversationId(id)` on the classic repository removes only repository-managed storage.
 
-### Trình tự xóa an toàn
+### Safe Deletion Sequence
 
 ~~~mermaid
 flowchart TD
-    REQ["DELETE conversationId"] --> AUTH{"Xác thực + kiểm tra DELETE"}
-    AUTH -->|Không hợp lệ| DENY["Từ chối trước khi xóa"]
-    AUTH -->|Được phép| MARK["Đổi ACTIVE -> DELETING có điều kiện"]
-    MARK --> BLOCK["Chặn resume/list mới theo trạng thái"]
-    BLOCK --> CLEAN["Xóa ChatMemory và dữ liệu liên quan"]
-    CLEAN --> CHECK{"Dọn dữ liệu thành công?"}
-    CHECK -->|Có| DONE["Đánh dấu DELETED"]
-    CHECK -->|Chưa| RETRY["Giữ DELETING và retry có kiểm soát"]
+    REQ["DELETE conversationId"] --> AUTH{"Authenticate + check DELETE"}
+    AUTH -->|Invalid| DENY["Reject before deleting"]
+    AUTH -->|Authorized| MARK["Conditionally transition ACTIVE -> DELETING"]
+    MARK --> BLOCK["Block new resumes/listings by state"]
+    BLOCK --> CLEAN["Delete ChatMemory and related data"]
+    CLEAN --> CHECK{"Cleanup succeeded?"}
+    CHECK -->|Yes| DONE["Mark DELETED"]
+    CHECK -->|Not yet| RETRY["Keep DELETING and perform controlled retries"]
 ~~~
 
-**Đổi trạng thái thành `DELETING` trước khi dọn dữ liệu** giúp chặn lượt chat mới trong quá trình xóa. Trạng thái này phải được thực thi ở mọi đường đọc/ghi, không chỉ ẩn nút trên giao diện.
+**Transitioning status to `DELETING` before cleaning data** blocks new chat turns during deletion. Enforce this state across all read/write paths, not just by hiding UI buttons.
 
-Có thể dùng SQL để thực hiện thao tác đổi trạng thái và kiểm tra quyền trong **một** câu lệnh:
+Use SQL to combine the state transition and ownership check in **one** statement:
 
 ~~~sql
 UPDATE conversation_registry
@@ -454,21 +454,21 @@ WHERE id = :conversationId
   AND status = 'ACTIVE';
 ~~~
 
-Nếu số dòng được cập nhật là **0**, không có conversation ACTIVE thuộc owner ở tenant đã kiểm tra; hãy từ chối yêu cầu hoặc áp dụng semantics idempotent có kiểm soát. Chính sách có collaborator/admin phải bổ sung điều kiện permission phù hợp.
+If **0** rows are updated, no `ACTIVE` conversation belonging to that owner in the verified tenant exists; reject the request or apply controlled idempotent semantics. Policies allowing collaborators or admins must include the appropriate permission predicates.
 
-### Tránh xóa khi request tiếp tục đang chạy
+### Preventing Writes When a Resume Request Is In-Flight
 
-Một request có thể đã kiểm tra quyền `WRITE` rồi đang chờ mô hình trả lời đúng lúc một request `DELETE` đến. Nếu không kiểm soát race condition, Advisor có thể ghi message **sau khi** tác vụ xóa đã hoàn tất.
+A request may pass the `WRITE` check and await a model response just as a `DELETE` request arrives. Without race-condition controls, the Advisor could write a message **after** deletion finishes.
 
-Để giải quyết, có thể dùng lock/lease theo conversation ID, kiểm tra trạng thái ngay trước ghi, hủy tác vụ đang chạy, version check hoặc một hàng đợi xử lý tuần tự theo conversation. Phương án cụ thể phụ thuộc repository và mức nhất quán yêu cầu. Kiểm tra quyền **một lần ở đầu request** là cần thiết nhưng chưa đủ cho tình huống xóa đồng thời.
+To solve this, use a per-conversation-ID lock/lease, re-verify status right before persisting, cancel in-flight tasks, enforce version checks, or serialize operations per conversation in a queue. The exact choice depends on the repository and required consistency level. Checking permissions **once at the start of a request** is necessary yet insufficient for concurrent deletions.
 
-## 11. Quyền khi sử dụng Advisor và Vector Store
+## 11. Permissions When Using Advisors and Vector Stores
 
-`MessageChatMemoryAdvisor` dùng conversation ID trong advisor context:
+`MessageChatMemoryAdvisor` uses the conversation ID from advisor context:
 
 ~~~java
 chatClient.prompt()
-    .user("Tiếp tục bài học trước")
+    .user("Continue the previous lesson")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId
     ))
@@ -476,136 +476,135 @@ chatClient.prompt()
     .content();
 ~~~
 
-**Giá trị trong Advisor context chỉ xác định lịch sử cần lấy.** Nó không tự kèm người sở hữu đã được xác thực; cũng không tự kiểm tra grant hoặc tenant. Bởi vậy, code phía ngoài phải xác minh `WRITE` hay `READ` trước khi gọi ChatClient.
+**The value in the Advisor context only identifies which history to fetch.** It does not carry an authenticated owner, nor does it check grants or tenants. Hence, outer code must verify `WRITE` or `READ` before invoking `ChatClient`.
 
-Nếu ứng dụng có **Vector Store** cho bộ nhớ ngữ nghĩa, cần kiểm tra quyền ở cả hai tầng:
+If the application uses a **Vector Store** for semantic memory, enforce permissions at both layers:
 
-1. Quyền tiếp tục/đọc conversation khi dùng ChatMemory.
-2. Quyền truy xuất tài liệu được nhúng từ lịch sử hoặc dữ liệu của tenant/user.
+1. Permission to resume/read the conversation when using `ChatMemory`.
+2. Permission to retrieve embedded documents derived from conversation history or tenant/user data.
 
-Ví dụ, một bản ghi vector có thể gắn metadata `tenant_id`, `conversation_id` và `owner_user_id`. Bộ lọc truy vấn phải được tạo từ **danh tính đã xác thực và các ID được cấp quyền**, không đơn thuần nhận biểu thức filter do client tự gửi.
+For example, a vector record may carry metadata `tenant_id`, `conversation_id`, and `owner_user_id`. Query filters must be constructed from **the authenticated identity and authorized IDs**, never blindly accepting filter expressions sent by the client.
 
-**Vector similarity không phải authorization.** Một đoạn văn rất liên quan nhưng thuộc conversation của người khác phải bị loại ngay ở tầng truy xuất; không chờ mô hình tự quyết định có nên sử dụng hay không.
+**Vector similarity is not authorization.** A highly relevant passage belonging to someone else's conversation must be filtered out at the retrieval layer; never rely on the model to decide whether to use it.
 
-## 12. Kiểm thử phân quyền bằng ma trận tình huống
+## 12. Testing Authorization with a Scenario Matrix
 
-Hãy dựng hai người dùng A/B, hai tenant X/Y và ba hội thoại:
+Set up two users A/B, two tenants X/Y, and three conversations:
 
-- `C1` thuộc A ở tenant X.
-- `C2` thuộc B ở tenant X.
-- `C3` thuộc B ở tenant Y.
+- `C1` belongs to A in tenant X.
+- `C2` belongs to B in tenant X.
+- `C3` belongs to B in tenant Y.
 
-Giả sử chỉ owner được WRITE/DELETE và không có grant chia sẻ. Ma trận kiểm thử:
+Assume only owners can WRITE/DELETE and no share grants exist. Test matrix:
 
-| Actor | Thao tác | ID | Kết quả kỳ vọng |
+| Actor | Operation | ID | Expected Result |
 |---|---|---|---|
-| A / X | Tiếp tục | C1 | Cho phép; message chỉ ghi vào C1 |
-| A / X | Tiếp tục | C2 | Từ chối trước khi gọi Advisor |
-| A / X | Tiếp tục | C3 | Từ chối do khác tenant và owner |
-| A / X | Liệt kê | — | Chỉ thấy C1 |
-| B / X | Liệt kê | — | Chỉ thấy C2 |
-| A / X | Xóa | C2 | Từ chối; dữ liệu C2 giữ nguyên |
-| A / X | Xóa | C1 | Cho phép; trạng thái chuyển sang DELETING/DELETED |
-| A / X | Tiếp tục | C1 đã xóa | Từ chối; không có message mới |
-| B / Y | Tiếp tục | C3 | Cho phép |
-| Người chưa đăng nhập | Bất kỳ | C1/C2/C3 | Từ chối do thiếu xác thực |
+| A / X | Resume | C1 | Allowed; message written only to C1 |
+| A / X | Resume | C2 | Denied before calling Advisor |
+| A / X | Resume | C3 | Denied due to different tenant and owner |
+| A / X | List | — | Sees only C1 |
+| B / X | List | — | Sees only C2 |
+| A / X | Delete | C2 | Denied; C2 data untouched |
+| A / X | Delete | C1 | Allowed; state transitions to DELETING/DELETED |
+| A / X | Resume | Deleted C1 | Denied; no new messages |
+| B / Y | Resume | C3 | Allowed |
+| Unauthenticated caller | Any | C1/C2/C3 | Denied due to missing authentication |
 
-### Kiểm thử tự động có ý nghĩa
+### Meaningful Automated Tests
 
-Trong bài tập, dùng service và repository thử nghiệm có lưu dữ liệu độc lập để chứng minh:
+In exercises, use the service and an isolated test repository to prove:
 
-1. **Không gọi ChatClient** khi `requireActivePermission` từ chối `WRITE`.
-2. **Không gọi `chatMemory.clear`** khi người dùng không có quyền DELETE.
-3. **Danh sách không lộ tiêu đề/ID** của conversation khác, kể cả cùng tenant.
-4. Thay conversation ID trong URL/body không vượt qua được phân quyền.
-5. Khi xóa đã chuyển trạng thái, request mới không được tiếp tục; thử cả hai request chạy đồng thời.
-6. Nếu hỗ trợ chia sẻ, quyền READ không tự cấp quyền WRITE hoặc DELETE.
+1. **`ChatClient` is never called** when `requireActivePermission` denies `WRITE`.
+2. **`chatMemory.clear` is never called** when the user lacks DELETE permission.
+3. **Listings never leak titles/IDs** of other conversations, even within the same tenant.
+4. Swapping the conversation ID in the URL or body cannot bypass authorization.
+5. Once deletion updates state, new requests cannot resume; test both requests executing concurrently.
+6. When sharing is enabled, READ permission never implies WRITE or DELETE.
 
-Hạn chế chỉ kiểm tra response HTTP. Với test chống rò rỉ, còn cần xác nhận backend không thực hiện hành động nhạy cảm khi không đủ quyền.
+Avoid checking only HTTP status codes. For leak-prevention tests, verify the backend never executed sensitive operations when unauthorized.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Lỗi gốc | Cách sửa |
+| Symptom | Root Cause | Fix |
 |---|---|---|
-| User B đọc được chat của A khi đổi ID | Chỉ kiểm tra ID tồn tại, thiếu kiểm tra owner/tenant | Áp dụng object-level authorization trước `ChatMemory.get`/Advisor |
-| Danh sách hiển thị hội thoại của nhiều người | Trả trực tiếp `findConversationIds()` | Truy vấn từ kho metadata đã scope theo user/tenant |
-| Người có quyền xem xóa được hội thoại | Dùng một quyền “có truy cập” chung | Tách READ, WRITE, DELETE |
-| Xóa rồi vẫn thấy dữ kiện trong RAG | Chỉ xóa ChatMemory, không xóa vector/cache | Quản lý phạm vi xóa trên tất cả kho liên quan |
-| Conversation đã xóa vẫn nhận message mới | Race giữa DELETE và request đang chạy | Đặt trạng thái DELETING, chặn ghi mới, xử lý cạnh tranh |
-| Dùng ID `default` cho mọi user | Không tách cuộc trò chuyện | Sinh ID riêng, bảo đảm quyền và tenant |
-| Quyền trong JWT không khớp dữ liệu hiện tại | Dựa hoàn toàn vào claim ownership đã cũ | Kiểm tra quyền/sở hữu hiện tại trong kho ứng dụng |
-| Đã cấm ở giao diện nhưng API vẫn cho truy cập | Chỉ ẩn nút, không enforce server-side | Đặt kiểm tra trong service/data access |
-| Dùng filter vector do client truyền | Client có thể bỏ/đổi filter tenant | Tạo filter ở server từ actor đã xác thực |
-| Log để lộ conversation ID và nội dung | Ghi log request/prompt nguyên văn | Che/redact ID và tránh log thông tin nhạy cảm |
+| User B reads A's chat by changing ID | Only checked ID existence; missed owner/tenant check | Enforce object-level authorization before `ChatMemory.get`/Advisor |
+| Listing displays multiple users' conversations | Returned `findConversationIds()` directly | Query from a user/tenant-scoped metadata store |
+| Viewer can delete conversations | Used a single coarse "has access" flag | Separate `READ`, `WRITE`, and `DELETE` |
+| Deleted facts still surface in RAG | Cleared only `ChatMemory`, not vectors/caches | Scope deletion across all related stores |
+| Deleted conversation still receives new messages | Race between `DELETE` and in-flight request | Set `DELETING` state, block new writes, handle concurrency |
+| Using `default` ID for all users | Conversations not separated | Issue unique IDs; enforce permissions and tenant checks |
+| JWT claims diverge from current permissions | Relied solely on stale ownership claims | Check current permissions/ownership in the application store |
+| Hidden in UI yet accessible via API | Only hid buttons without server-side enforcement | Enforce checks in the service/data-access layer |
+| Using client-supplied vector filters | Client can drop/alter tenant filters | Build server-side filters from the verified actor |
+| Logs expose conversation IDs and content | Logged raw requests/prompts verbatim | Mask/redact IDs and avoid logging sensitive payloads |
 
-## 14. Chi phí, quyền riêng tư và tính nhất quán
+## 14. Cost, Privacy, and Consistency
 
-**Quyền riêng tư:** lịch sử có thể chứa thông tin cá nhân hoặc nghiệp vụ. Mỗi thao tác đọc/ghi/xóa phải có kiểm soát theo actor, tenant, mục đích và quyền được cấp. Khi ghi audit, lưu tối thiểu các dữ liệu cần để điều tra thao tác, hạn chế lưu toàn văn message.
+**Privacy:** history may contain personal or proprietary business data. Every read/write/delete must enforce checks on actor, tenant, purpose, and granted permissions. When writing audit logs, store the minimum fields needed for investigation and avoid logging full message bodies.
 
-**Chi phí:** kiểm tra quyền thường cần thêm truy vấn tới kho metadata, nhưng đó là một phần bắt buộc của bảo vệ dữ liệu. Tối ưu bằng index và truy vấn đã scope thay vì bỏ bước kiểm tra. Khi Advisor lấy lịch sử hoặc RAG truy xuất nhiều đoạn văn, token và độ trễ của mô hình tăng; kiểm soát `maxMessages`, số tài liệu truy xuất và lượng token thực tế.
+**Cost:** checking permissions typically adds a metadata query, which is mandatory for data protection. Optimize with indexes and scoped queries instead of skipping checks. When Advisors fetch history or RAG retrieves many chunks, model tokens and latency grow; control `maxMessages`, retrieved document counts, and actual token usage.
 
-**Tính nhất quán:** quyền có thể bị thu hồi, người dùng đổi tenant, cuộc trò chuyện bị xóa hoặc chuyển chủ sở hữu. Các thao tác có thời gian xử lý dài (streaming, tool calling, xóa nhiều kho) cần xem xét trạng thái mới nhất tại những điểm quan trọng. Các thay đổi phải tránh tình huống một nơi đã đánh dấu DELETED nhưng nơi khác vẫn cho phép tiếp tục.
+**Consistency:** permissions can be revoked, users can switch tenants, and conversations can be deleted or transferred. Long-running operations (streaming, tool calling, multi-store deletion) must re-check current state at critical boundaries. Updates must prevent situations where one store marks `DELETED` while another still allows resumption.
 
-**Giới hạn bộ nhớ:** `MessageWindowChatMemory` giữ số message có giới hạn; repository bền vững không mặc nhiên lưu đầy đủ transcript. Nếu một hội thoại bị xóa, phải xác định liệu có bản tóm tắt/embedding từ phần lịch sử đã bị loại khỏi cửa sổ hay không để xử lý nhất quán.
+**Memory limits:** `MessageWindowChatMemory` holds a bounded number of messages; even a persistent repository does not automatically retain a complete transcript. When a conversation is deleted, determine whether summaries or embeddings derived from evicted messages exist and handle them consistently.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập A — Kiểm tra quyền tiếp tục
+### Exercise A — Resumption Permission Check
 
-Tạo hai user A/B cùng tenant, mỗi người một conversation ID. Viết một `ConversationAccess` tối thiểu lưu owner trong database thử nghiệm. Gắn `MessageChatMemoryAdvisor` với `ChatClient`; lần đầu cho A nhắn tin vào C1, sau đó thử để B tiếp tục C1 bằng cách đổi ID.
+Create two users A and B in the same tenant, each with one conversation ID. Implement a minimal `ConversationAccess` storing ownership in a test database. Attach `MessageChatMemoryAdvisor` to `ChatClient`; first let A send a message to C1, then have B attempt to resume C1 by changing the ID.
 
-**Đạt yêu cầu khi:** request B bị từ chối **trước** khi ChatClient/Advisor đọc thông điệp hoặc gọi mô hình. Đọc lại bộ nhớ C1 để xác nhận không có message mới từ B.
+**Acceptance criteria:** B's request is rejected **before** `ChatClient`/Advisor reads messages or calls the model. Inspect C1's memory to confirm no new message from B exists.
 
-### Bài tập B — Danh sách và phân trang
+### Exercise B — Listing and Pagination
 
-Tạo mười hội thoại cho A và mười hội thoại cho B, cùng một repository ChatMemory. Viết endpoint `GET /api/conversations` trả tối đa năm mục mỗi trang từ kho metadata. Đăng nhập dưới A/B để kiểm tra không thấy tiêu đề và ID của nhau.
+Create ten conversations for A and ten for B sharing one `ChatMemory` repository. Implement `GET /api/conversations` returning at most five items per page from the metadata store. Log in as A and B to verify neither sees the other's titles or IDs.
 
-**Đạt yêu cầu khi:** dữ liệu trả về đúng phạm vi owner, có thứ tự ổn định và không dùng danh sách global `findConversationIds()` để xuất trực tiếp ra client.
+**Acceptance criteria:** returned data stays strictly within the owner's scope, maintains deterministic ordering, and never exposes global `findConversationIds()` directly to clients.
 
-### Bài tập C — Xóa và đua tranh
+### Exercise C — Deletion and Concurrency
 
-Cho A xóa C1 đồng thời một request khác đang tiếp tục C1. Đặt trạng thái `DELETING` và bảo đảm không có message mới ghi sau khi xóa hoàn tất. Cố tình làm bước xóa repository thất bại, sau đó thực hiện dọn lại theo trạng thái còn ghi nhận.
+Have A delete C1 concurrently while another request attempts to resume C1. Set state `DELETING` and guarantee no new message is written after deletion completes. Intentionally fail the repository deletion step once, then rerun cleanup based on the recorded state.
 
-**Đạt yêu cầu khi:** không có đường nào tiếp tục hội thoại đã chuyển trạng thái xóa; quá trình retry không cấp lại quyền hoặc xóa nhầm ID khác.
+**Acceptance criteria:** no code path resumes a conversation in deleting state; retries never re-grant permissions or accidentally delete another ID.
 
-### Bài tập D — Xóa bộ nhớ ngữ nghĩa
+### Exercise D — Deleting Semantic Memory
 
-Giả sử lịch sử C1 đã sinh các `Document` trong Vector Store. Xóa C1 rồi thử truy vấn có filter tenant/owner: các đoạn rút từ C1 không còn được trả về khi chính sách yêu cầu xóa. Nếu hệ thống có backup hoặc log, mô tả thời hạn và giới hạn xử lý tương ứng.
+Assume C1's history produced `Document` entries in a Vector Store. Delete C1 and query using tenant/owner filters: chunks originating from C1 must no longer be returned when policy requires deletion. If the system maintains backups or logs, describe corresponding retention timelines and operational limits.
 
-**Đạt yêu cầu khi:** phân biệt được xóa ChatMemory với xóa transcript và Vector Store, đồng thời nêu rõ quyền truy xuất của actor.
+**Acceptance criteria:** clearly distinguish clearing `ChatMemory` from deleting transcripts and Vector Store records, and specify actor retrieval permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao conversation ID được sinh bằng UUID vẫn cần kiểm tra quyền sở hữu?
-2. Tại sao `findConversationIds()` không phù hợp làm endpoint danh sách cho mọi người dùng?
-3. Cần quyền gì khi tiếp tục, liệt kê và xóa hội thoại?
-4. Memory Advisor có tự kiểm tra user/tenant hay không?
-5. Làm thế nào để bảo đảm request `DELETE` không xóa dữ liệu của người khác?
-6. Vì sao trạng thái `DELETING` hữu ích khi nhiều request chạy đồng thời?
-7. Xóa bằng `chatMemory.clear(id)` có xóa luôn embeddings và cache không?
-8. Vì sao phân quyền Vector Store phải được thực hiện trước khi tạo prompt cho LLM?
+1. Why does a conversation ID generated as a UUID still require ownership verification?
+2. Why is `findConversationIds()` unsuitable as a user-facing list endpoint?
+3. Which permissions are needed to resume, list, and delete a conversation?
+4. Does Memory Advisor check user/tenant permissions on its own?
+5. How do you ensure a `DELETE` request cannot delete someone else's data?
+6. Why is the `DELETING` state useful when multiple requests execute concurrently?
+7. Does clearing with `chatMemory.clear(id)` also delete embeddings and caches?
+8. Why must Vector Store authorization run before constructing the prompt for the LLM?
 
-## 16. Định hướng Session Memory và các API mới
+## 16. Session Memory Direction and Newer APIs
 
-Ở Spring AI 2.1.0+, `ChatMemory`/`ChatMemoryRepository`/`MessageChatMemoryAdvisor` thuộc API truyền thống đang được chuyển dần sang **Session Memory**. Phương thức và kiểu lưu trữ thay đổi, nhưng yêu cầu phân quyền vẫn như cũ:
+In Spring AI 2.1.0+, the classic `ChatMemory`/`ChatMemoryRepository`/`MessageChatMemoryAdvisor` APIs are gradually transitioning toward **Session Memory**. Method signatures and storage models change, yet authorization requirements remain unchanged:
 
-- Session/conversation ID dùng để chọn dữ liệu, **không phải token ủy quyền**.
-- Chỉ đọc, tiếp tục, liệt kê hoặc xóa session sau khi kiểm tra quyền theo actor và tenant.
-- Nếu có nhiều kho/session event, cần xác định phạm vi xóa và khả năng khôi phục.
-- Với ứng dụng nhiều người dùng, kho metadata chủ sở hữu và grant vẫn có ích ngay cả khi dùng `SessionService` và `SessionRepository`.
+- Session/conversation IDs select data; **they are not authorization tokens**.
+- Read, resume, list, or delete a session only after verifying permissions for the actor and tenant.
+- When multiple stores or session events exist, define deletion scope and recovery behavior.
+- In multi-user applications, an ownership and grant metadata store remains valuable even when using `SessionService` and `SessionRepository`.
 
-Đừng giả định rằng đổi từ ChatMemory sang Session Memory tự động giải quyết IDOR, ownership, quyền DELETE hoặc truy vấn Vector Store.
+Never assume migrating from `ChatMemory` to Session Memory automatically solves IDOR, ownership, `DELETE` permissions, or Vector Store authorization.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Trước khi tiếp tục, liệt kê hoặc xóa một cuộc trò chuyện, ứng dụng phải kiểm tra quyền của người gọi đối với đúng conversation ID và tenant.** `ChatMemory`/`ChatMemoryRepository` chỉ quản lý thông điệp theo ID; `MessageChatMemoryAdvisor` chỉ đưa lịch sử vào luồng `ChatClient`. Các lớp này không tự biết người dùng nào được phép xem hoặc xóa cuộc trò chuyện.
+**Before resuming, listing, or deleting a conversation, the application must verify the caller's permission for that exact conversation ID and tenant.** `ChatMemory`/`ChatMemoryRepository` only manage messages by ID; `MessageChatMemoryAdvisor` only wires history into the `ChatClient` flow. Neither component knows which user is allowed to view or delete a conversation.
 
-Thiết kế an toàn tách **identity** từ hệ thống xác thực, **ownership và grants** từ kho metadata của ứng dụng, và **messages** từ ChatMemoryRepository. Hãy kiểm tra WRITE trước khi gọi Advisor, liệt kê từ truy vấn đã scope theo quyền, kiểm tra DELETE trước khi xóa và kiểm soát trạng thái trong các luồng đồng thời. Nếu sử dụng Vector Store, transcript, cache hoặc summary, chính sách truy cập và xóa phải bao phủ các bản sao đó.
+A secure design separates **identity** from the authentication system, **ownership and grants** from the application metadata store, and **messages** from `ChatMemoryRepository`. Check `WRITE` before calling the Advisor, list via permission-scoped queries, verify `DELETE` before deleting, and manage state across concurrent flows. If you also use a Vector Store, transcripts, caches, or summaries, access and deletion policies must cover those copies as well.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): conversation ID, ChatMemory, repository và lộ trình Session Memory.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): conversation IDs, `ChatMemory`, repositories, and the Session Memory roadmap.
 - [Spring AI Java API 1.1.4 — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/1.1.4/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `findConversationIds`, `findByConversationId`, `saveAll`, `deleteByConversationId`.
-- [Spring Security Reference — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): triển khai phân quyền ở mức method và tách logic authorize.
-- [OWASP — IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): kiểm tra object-level authorization và ID khó đoán chỉ là bảo vệ bổ sung.
-
+- [Spring Security Reference — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): implementing method-level authorization and isolating authorization logic.
+- [OWASP — IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): enforcing object-level authorization and treating hard-to-guess IDs strictly as defense in depth.

@@ -1,41 +1,41 @@
-# Thiết kế payload cho application events trong Spring Modulith
+# Designing Payloads for Application Events in Spring Modulith
 
-## 1. Payload quyết định chất lượng hợp đồng giữa các module
+## 1. The payload determines the quality of the inter-module contract
 
-Trong kiến trúc **Spring Modulith**, module phát sự kiện và các module nhận sự kiện được tách khỏi lời gọi service trực tiếp. Tuy nhiên, chúng vẫn chia sẻ một **hợp đồng dữ liệu**: kiểu event và các trường bên trong event đó. Phần dữ liệu này gọi là **payload**.
+In a **Spring Modulith** architecture, the event-publishing module and event-receiving modules are decoupled from direct service calls. However, they still share a **data contract**: the event type and the fields inside that event. This data portion is called the **payload**.
 
-Giả sử module `orders` công bố `OrderConfirmed` khi đơn hàng được xác nhận. Module `notifications` cần mã đơn để gửi thông báo; module `loyalty` cần tổng tiền tại thời điểm xác nhận để tính điểm; module `analytics` cần thời điểm và số tiền để thống kê. Nếu payload thiếu dữ liệu, consumer phải gọi ngược quá nhiều vào `orders`. Nếu payload chứa cả entity nội bộ, mọi consumer lại bị ràng buộc vào mô hình dữ liệu và cách lưu trữ của `orders`.
+Suppose the `orders` module publishes `OrderConfirmed` when an order is confirmed. The `notifications` module needs the order ID to send a notification; the `loyalty` module needs the total amount at confirmation time to calculate points; the `analytics` module needs the timestamp and amount for reporting. If the payload lacks data, consumers have to call back into `orders` too often. If the payload includes the entire internal entity, every consumer becomes coupled to `orders`' data model and storage structure.
 
-Vì vậy, thiết kế payload cần đáp ứng đồng thời:
+Therefore, payload design must simultaneously satisfy:
 
-1. **Đúng ngữ nghĩa:** các trường mô tả sự kiện đã xảy ra, không phải một lệnh yêu cầu module khác làm việc.
-2. **Đủ dữ liệu:** consumer có thể xử lý sau commit, thậm chí sau một khoảng trễ hoặc khi phát lại sự kiện.
-3. **Giữ ranh giới module:** không làm lộ entity JPA, repository, service hay chi tiết persistence.
-4. **Bất biến và an toàn:** một event đã phát không bị thay đổi trong lúc các listener xử lý.
-5. **Bền với thay đổi:** dễ đọc, kiểm thử, quan sát và tiến hóa khi hợp đồng thay đổi.
+1. **Semantic accuracy:** fields describe an event that has occurred, not a command asking another module to perform work.
+2. **Sufficient data:** consumers can process it after commit, even after a delay or when the event is replayed.
+3. **Preserved module boundaries:** do not expose JPA entities, repositories, services, or persistence details.
+4. **Immutability and safety:** an already-published event is not mutated while listeners process it.
+5. **Resilience to change:** easy to read, test, observe, and evolve when the contract changes.
 
-Bài này tập trung vào **thiết kế payload**, từ chọn trường và kiểu dữ liệu đến triển khai Java record, xử lý transaction, idempotency, versioning và các phép kiểm thử hữu ích.
+This lesson focuses on **payload design**, from selecting fields and data types to implementing Java records, handling transactions, idempotency, versioning, and useful tests.
 
-## 2. Phân biệt sự kiện nghiệp vụ với dữ liệu trạng thái
+## 2. Distinguishing business events from state data
 
-Một payload tốt bắt đầu bằng tên event đúng. `OrderConfirmed` nghĩa là **đơn hàng đã được xác nhận**; `ConfirmOrder` chỉ là yêu cầu xác nhận và có thể thất bại. Sự khác biệt quyết định dữ liệu nào có giá trị:
+A good payload starts with the right event name. `OrderConfirmed` means **the order has been confirmed**; `ConfirmOrder` is only a confirmation request and may fail. This distinction determines which data is valuable:
 
-| Tên/kiểu thông điệp | Ý nghĩa | Payload nên tập trung vào |
+| Message name/type | Meaning | Payload should focus on |
 |---|---|---|
-| `ConfirmOrder` (command) | Hãy xác nhận đơn, nếu hợp lệ | `orderId`, thông tin yêu cầu và danh tính người ra lệnh khi cần |
-| `OrderConfirmed` (event) | Đơn đã chuyển sang trạng thái được xác nhận | `orderId`, thời điểm, số tiền hoặc snapshot cần thiết |
-| `Order` (entity/state) | Toàn bộ trạng thái hiện tại của đơn | Dữ liệu và hành vi bên trong aggregate; không mặc định trở thành payload |
-| `SendConfirmationEmail` (command) | Hãy gửi email xác nhận | Thông tin thực thi riêng của module `notifications` |
+| `ConfirmOrder` (command) | Confirm the order, if valid | `orderId`, request details, and caller identity when needed |
+| `OrderConfirmed` (event) | The order has transitioned to the confirmed state | `orderId`, timestamp, amount, or required snapshot |
+| `Order` (entity/state) | The entire current state of the order | Data and behavior inside the aggregate; should not become a payload by default |
+| `SendConfirmationEmail` (command) | Send the confirmation email | Execution details specific to the `notifications` module |
 
-Hạn chế những event quá rộng như `OrderUpdated` rồi bắt consumer đọc một trường `changedFields` phức tạp để đoán ý nghĩa. Các mốc `OrderConfirmed`, `OrderCancelled` và `OrderShipped` thường rõ ràng hơn khi có hành vi nghiệp vụ khác nhau.
+Avoid overly broad events like `OrderUpdated` that force consumers to inspect a complex `changedFields` field to guess the meaning. Milestones such as `OrderConfirmed`, `OrderCancelled`, and `OrderShipped` are generally much clearer when they carry distinct business behaviors.
 
-Đồng thời, không phải thao tác `save()` nào cũng tạo ra một sự kiện. Chỉ phát khi có **mốc nghiệp vụ thật**; một lệnh cập nhật lại cùng trạng thái không nên tự động tạo thêm event có ý nghĩa giống hệt.
+At the same time, not every `save()` operation should produce an event. Publish only when a **real business milestone** occurs; an update reapplying the same state should not automatically generate another event with the exact same meaning.
 
-## 3. Ba chiến lược chọn dữ liệu
+## 3. Three data-selection strategies
 
-Payload không có một kích thước phù hợp cho mọi consumer. Có ba chiến lược chính.
+There is no one-size-fits-all payload size for every consumer. There are three main strategies.
 
-### 3.1. Chỉ mang ID: payload tối giản
+### 3.1. ID-only: minimal payload
 
 ```java
 public record OrderConfirmed(
@@ -45,13 +45,13 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Ưu điểm: hợp đồng gọn, ít lộ dữ liệu, ít trường phải duy trì. Nhược điểm: consumer cần gọi API công khai của `orders` để biết thêm chi tiết. Khi listener xử lý muộn, **trạng thái đơn hiện tại có thể đã thay đổi** so với lúc xác nhận.
+Pros: compact contract, minimal data exposure, fewer fields to maintain. Cons: consumers must call `orders`' public API to learn additional details. When a listener processes late, **the current order state may have already changed** since confirmation.
 
-Ví dụ: `loyalty` xử lý `OrderConfirmed` sau khi đơn đã được hoàn tiền một phần. Nếu đọc tổng tiền hiện tại thay vì tổng tiền tại lúc xác nhận, điểm thưởng có thể sai với quy tắc ban đầu.
+Example: `loyalty` processes `OrderConfirmed` after the order has already been partially refunded. If it reads the current total instead of the total at confirmation time, reward points may violate the original rule.
 
-Phù hợp khi consumer chỉ cần ID để liên kết dữ liệu, hoặc cần truy vấn **trạng thái mới nhất**, không cần ảnh chụp lịch sử.
+Best suited when consumers only need the ID to correlate data, or need to query **the latest state** rather than a historical snapshot.
 
-### 3.2. Mang snapshot: dữ liệu tại thời điểm xảy ra sự kiện
+### 3.2. Snapshot: data at the time the event occurred
 
 ```java
 public record OrderConfirmed(
@@ -63,61 +63,61 @@ public record OrderConfirmed(
 ) {}
 ```
 
-`confirmedTotal` và `currencyCode` mô tả **giá trị đã được xác nhận lúc event phát sinh**. Nếu tổng tiền sau đó thay đổi, payload của event cũ vẫn giữ ý nghĩa ban đầu. Consumer có thể dùng snapshot mà không phải truy vấn lại trạng thái hiện tại.
+`confirmedTotal` and `currencyCode` describe **the values confirmed when the event occurred**. If the total changes later, the old event's payload retains its original meaning. Consumers can use the snapshot without re-querying current state.
 
-Đổi lại, payload lớn hơn và việc thêm hoặc thay đổi trường ảnh hưởng tới các consumer dùng chung hợp đồng.
+In return, the payload is larger, and adding or changing fields affects consumers sharing the contract.
 
-Phù hợp khi consumer tính toán từ dữ liệu lịch sử tại thời điểm phát event, cần thực hiện lại chính xác hoặc cần giảm số lần truy vấn chéo module.
+Best suited when consumers compute from historical data at event occurrence time, need exact replayability, or need to reduce cross-module queries.
 
-### 3.3. Kết hợp ID và một số snapshot quan trọng
+### 3.3. Combining IDs with key snapshot fields
 
-Trong ứng dụng thực tế, phương án **hybrid** thường cân bằng tốt:
+In real applications, a **hybrid** approach often strikes a good balance:
 
-- `eventId` và `orderId` để định danh.
-- `occurredAt` để biết thời điểm sự kiện phát sinh.
-- `confirmedTotal`, `currencyCode` để tính điểm và thống kê.
-- Không mang địa chỉ, số điện thoại, toàn bộ entity `Order` hoặc cấu trúc bảng nội bộ nếu consumer không cần.
+- `eventId` and `orderId` for identification.
+- `occurredAt` to know when the event occurred.
+- `confirmedTotal` and `currencyCode` for calculating points and statistics.
+- Omit address, phone number, the entire `Order` entity, or internal table structures if consumers do not need them.
 
-| Tiêu chí | Chỉ ID | Snapshot đầy đủ | ID + snapshot chọn lọc |
+| Criterion | ID-only | Full snapshot | ID + selective snapshot |
 |---|---|---|---|
-| Kích thước event | Nhỏ | Có thể rất lớn | Vừa phải |
-| Phụ thuộc truy vấn ngược | Dễ tăng | Thấp | Tùy dữ liệu thiếu |
-| Độ chính xác theo thời điểm xảy ra | Cần tra cứu phiên bản dữ liệu phù hợp | Tốt nếu snapshot đúng | Tốt với các trường đã chọn |
-| Lộ thông tin, thay đổi schema | Ít hơn | Nhiều hơn | Có thể kiểm soát |
-| Phù hợp nhất | Chỉ cần ID/trạng thái mới nhất | Bản ghi lịch sử đầy đủ có yêu cầu rõ | Phần lớn event tích hợp giữa module |
+| Event size | Small | Can be very large | Moderate |
+| Back-query dependency | Tends to grow | Low | Depends on missing data |
+| Point-in-time accuracy | Requires looking up the matching data version | Good if snapshot is accurate | Good for selected fields |
+| Data exposure & schema churn | Lower | Higher | Controllable |
+| Best fit | Only ID or latest state needed | Full historical record explicitly required | Most cross-module integration events |
 
-**Nguyên tắc thực hành:** hỏi mỗi consumer cần *dữ liệu tại thời điểm event* hay *trạng thái hiện tại*. Với trường hợp đầu, cân nhắc snapshot. Với trường hợp sau, cân nhắc ID và một API truy vấn công khai phù hợp.
+**Practical rule:** ask whether each consumer needs *data at event time* or *current state*. For the former, consider a snapshot. For the latter, consider an ID and an appropriate public query API.
 
-## 4. Phân loại các trường trong payload
+## 4. Categorizing fields in a payload
 
-Một hợp đồng event thường có các nhóm trường sau:
+An event contract typically contains the following groups of fields:
 
-| Nhóm | Trường ví dụ | Mục đích | Lưu ý thiết kế |
+| Group | Example fields | Purpose | Design note |
 |---|---|---|---|
-| Định danh event | `eventId` | Đối chiếu một lần phát sinh event | Giữ ổn định khi retry/phát lại cùng event |
-| Định danh nghiệp vụ | `orderId` | Xác định aggregate liên quan | Không sử dụng thay thế hoàn toàn cho `eventId` |
-| Thời gian | `occurredAt` | Ghi nhận thời điểm sự kiện xảy ra | Phân biệt với thời điểm listener nhận/hoàn tất |
-| Snapshot nghiệp vụ | `confirmedTotal`, `currencyCode` | Giúp consumer xử lý dữ liệu đúng thời điểm | Tránh đổi ý nghĩa trường giữa các phiên bản |
-| Truy vết | `correlationId`, `causationId` | Liên kết các bước trong một luồng nghiệp vụ | Không mặc định là khóa chống lặp |
-| Phiên bản | `schemaVersion` hoặc loại event có version | Hỗ trợ thay đổi hợp đồng | Chỉ thêm khi có chính sách versioning rõ ràng |
+| Event identity | `eventId` | Correlate a single event occurrence | Keep stable on retry/republication of the same event |
+| Business identity | `orderId` | Identify the related aggregate | Do not use as a complete replacement for `eventId` |
+| Timestamp | `occurredAt` | Record when the event occurred | Distinguish from when a listener receives or finishes it |
+| Business snapshot | `confirmedTotal`, `currencyCode` | Allow consumers to process point-in-time data | Avoid changing field semantics across versions |
+| Tracing | `correlationId`, `causationId` | Link steps in a business flow | Do not use as a deduplication key by default |
+| Versioning | `schemaVersion` or versioned event type | Support contract evolution | Add only when a clear versioning policy exists |
 
-### `eventId` khác `orderId` như thế nào?
+### How does `eventId` differ from `orderId`?
 
-Một đơn hàng có thể tạo nhiều sự kiện: `OrderCreated`, `OrderConfirmed`, `OrderShipped`. Các sự kiện đều mang cùng `orderId` nhưng có `eventId` khác nhau.
+One order can produce multiple events: `OrderCreated`, `OrderConfirmed`, `OrderShipped`. Those events share the same `orderId` but have different `eventId` values.
 
-Nếu listener đã nhận `OrderConfirmed` rồi sau đó registry phát lại **chính event ấy**, nó phải nhận **cùng `eventId`**. Tự sinh `eventId` mới trong mỗi lần retry sẽ khiến cơ chế chống lặp không nhận biết được đó là cùng một công việc.
+If a listener already received `OrderConfirmed` and the registry later replays **that exact event**, it must receive **the same `eventId`**. Generating a new `eventId` on every retry prevents deduplication mechanisms from recognizing that it is the same piece of work.
 
-### Thời điểm nghiệp vụ và thời điểm nhận không giống nhau
+### Business timestamp and delivery timestamp are not the same
 
-Trong Spring, `publishEvent(...)` có thể được gọi **trước khi transaction commit**. `occurredAt` thường biểu diễn thời điểm nghiệp vụ xác nhận sự kiện trong transaction, không nhất thiết là dấu thời gian của transaction commit. Listener chạy sau commit hoặc khôi phục sau lỗi có thể nhận event muộn hơn nhiều. Vì thế nên dùng `Instant` hoặc định dạng thời gian có múi giờ rõ ràng, tránh lấy thời gian nhận event thay cho thời gian phát sinh nghiệp vụ.
+In Spring, `publishEvent(...)` may be called **before the transaction commits**. `occurredAt` usually represents when the business event was confirmed within the transaction, not necessarily the transaction commit timestamp. Listeners running after commit or recovering from failures may receive the event much later. Therefore, use `Instant` or an explicit timezone-aware format, and avoid substituting event receipt time for business occurrence time.
 
-### ID truy vết không phải khóa nghiệp vụ
+### Tracing IDs are not business keys
 
-`correlationId` liên kết nhiều thao tác thuộc cùng yêu cầu; `causationId` có thể chỉ ra event/command đã dẫn đến event hiện tại. Chúng giúp quan sát, nhưng **không thay thế `eventId`** trong logic idempotency và không nên mặc định mang thông tin nhận diện người dùng.
+`correlationId` links multiple operations belonging to the same request; `causationId` can point to the event/command that led to the current event. They aid observability, but **do not replace `eventId`** in idempotency logic and should not carry user-identifying information by default.
 
-## 5. Thiết kế Java record bất biến, có kiểm tra dữ liệu
+## 5. Designing an immutable Java record with validation
 
-Ví dụ dưới đây là **payload hợp đồng** của module `orders`. Nó không chứa entity JPA hay service. Snapshot chỉ giữ tổng tiền và các dòng hàng cần thiết cho consumer báo cáo; tùy bài toán có thể bỏ danh sách dòng hàng để thu gọn thêm.
+The example below is a **contract payload** of the `orders` module. It contains no JPA entities or services. The snapshot only retains the total amount and line items needed by reporting consumers; depending on the problem, the line list can be omitted to make it even leaner.
 
 ```java
 package com.example.shop.orders;
@@ -146,11 +146,11 @@ public record OrderConfirmed(
 
         if (confirmedTotal.signum() < 0) {
             throw new IllegalArgumentException(
-                    "confirmedTotal không được âm");
+                    "confirmedTotal must not be negative");
         }
         if (!currencyCode.matches("[A-Z]{3}")) {
             throw new IllegalArgumentException(
-                    "currencyCode phải là mã tiền tệ ba chữ cái");
+                    "currencyCode must be a three-letter currency code");
         }
 
         lines = List.copyOf(lines);
@@ -165,26 +165,26 @@ public record OrderConfirmed(
             Objects.requireNonNull(productCode, "productCode");
             Objects.requireNonNull(unitPrice, "unitPrice");
             if (productCode.isBlank()) {
-                throw new IllegalArgumentException("productCode rỗng");
+                throw new IllegalArgumentException("productCode is blank");
             }
             if (quantity <= 0 || unitPrice.signum() < 0) {
                 throw new IllegalArgumentException(
-                        "quantity/unitPrice không hợp lệ");
+                        "quantity/unitPrice is invalid");
             }
         }
     }
 }
 ```
 
-Điểm thiết kế đáng chú ý:
+Notable design points:
 
-- `record` bất biến ở cấp tham chiếu; các thành phần như `UUID`, `Instant`, `BigDecimal`, `String` cũng là các kiểu bất biến.
-- `List.copyOf(lines)` tạo một danh sách không thể sửa trực tiếp và chống trường hợp bên ngoài thay đổi danh sách gốc sau khi event được tạo. Đây là **sao chép nông**; vì từng `LineSnapshot` cũng bất biến nên hợp đồng cụ thể này an toàn. Với phần tử mutable, cần sao chép sâu.
-- `currencyCode` là chuỗi mã tiền tệ (ví dụ `VND`, `USD`); kiểm tra regex trong ví dụ chỉ xác minh hình thức, không xác nhận mã có thuộc danh sách ISO 4217.
-- Số tiền dùng `BigDecimal` thay vì `double` để tránh sai lệch số học dấu phẩy động trong dữ liệu tài chính.
-- `confirmedTotal` là **giá trị đã chốt theo quy tắc nghiệp vụ**, không phải tổng được consumer tự tính lại tùy ý từ danh sách dòng hàng. Trong ứng dụng thật, cần quy ước rõ thuế, chiết khấu, phí vận chuyển và cách làm tròn.
+- A `record` is immutable at the reference level; components such as `UUID`, `Instant`, `BigDecimal`, and `String` are also immutable types.
+- `List.copyOf(lines)` creates an unmodifiable list and protects against external mutation of the original list after the event is constructed. This is a **shallow copy**; because each `LineSnapshot` is also immutable, this particular contract is safe. For mutable elements, deep copying is required.
+- `currencyCode` is a currency code string (such as `VND`, `USD`); the regex check in the example only validates format, not whether the code belongs to ISO 4217.
+- Monetary amounts use `BigDecimal` instead of `double` to avoid floating-point arithmetic inaccuracies in financial data.
+- `confirmedTotal` is the **finalized amount under business rules**, not a sum arbitrarily recalculated by consumers from the line items. In a real application, taxes, discounts, shipping fees, and rounding rules must be clearly specified.
 
-Ví dụ khởi tạo:
+Instantiation example:
 
 ```java
 OrderConfirmed event = new OrderConfirmed(
@@ -200,11 +200,11 @@ OrderConfirmed event = new OrderConfirmed(
 );
 ```
 
-Giả định `orderId` đã được xác định từ một đơn hàng hợp lệ. Trong dự án thật, dữ liệu snapshot phải lấy từ quyết định nghiệp vụ đã xác nhận, không tạo ngẫu nhiên từ consumer.
+This assumes `orderId` has been obtained from a valid order. In a real project, snapshot data must come from the confirmed business decision, not be generated arbitrarily by a consumer.
 
-## 6. Phát payload đúng lúc, đúng nguồn dữ liệu
+## 6. Publishing the payload at the right time from the right data source
 
-Publisher cần xây payload từ dữ liệu mà module `orders` sở hữu, và chỉ phát sau khi đã kiểm tra điều kiện nghiệp vụ.
+The publisher should construct the payload from data owned by the `orders` module, and publish it only after validating business rules.
 
 ```java
 package com.example.shop.orders;
@@ -241,7 +241,7 @@ public class OrderConfirmationService {
             return;
         }
 
-        order.confirm();  // Xác nhận quy tắc nghiệp vụ.
+        order.confirm();  // Validate business rules.
         orders.save(order);
 
         OrderConfirmed event = new OrderConfirmed(
@@ -263,15 +263,15 @@ public class OrderConfirmationService {
 }
 ```
 
-`Order` và `OrderRepository` là các kiểu minh họa thuộc module `orders`; ví dụ giả định application đã có bean `Clock` và transaction manager. Thực tế cần xử lý đồng thời (optimistic locking hoặc cơ chế phù hợp) để hai yêu cầu xác nhận song song không phát nhiều sự kiện cho cùng một chuyển trạng thái.
+`Order` and `OrderRepository` are illustrative types belonging to the `orders` module; the example assumes the application already provides a `Clock` bean and a transaction manager. In practice, concurrency control (optimistic locking or an appropriate mechanism) is needed so two concurrent confirmation requests do not publish multiple events for the same state transition.
 
-**Điểm quan trọng:** `publishEvent(event)` được gọi bên trong transaction, nhưng bản thân lời gọi này **không bảo đảm transaction đã commit**. Chỉ các listener dùng cơ chế sau commit, như `@ApplicationModuleListener` hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`, mới chờ transaction publisher commit thành công trước khi xử lý.
+**Important point:** `publishEvent(event)` is invoked inside the transaction, but calling it **does not guarantee the transaction has committed**. Only listeners using post-commit mechanisms, such as `@ApplicationModuleListener` or `@TransactionalEventListener(phase = AFTER_COMMIT)`, wait for the publisher's transaction to commit successfully before processing.
 
-Khi nhiều consumer phản ứng, không cần tạo nhiều phiên bản payload tương ứng với từng consumer. Một `OrderConfirmed` có thể đủ để các module `notifications`, `loyalty` và `analytics` tự giải thích dữ kiện theo nghiệp vụ riêng.
+When multiple consumers react, there is no need to create separate payload versions for each consumer. A single `OrderConfirmed` can suffice for `notifications`, `loyalty`, and `analytics` to interpret the fact according to their own domain logic.
 
-## 7. Payload ảnh hưởng trực tiếp đến cách listener xử lý
+## 7. How the payload directly shapes listener processing
 
-Ví dụ listener trong module `loyalty`:
+Example listener in the `loyalty` module:
 
 ```java
 package com.example.shop.loyalty;
@@ -301,40 +301,40 @@ class LoyaltyEventListener {
 }
 ```
 
-`LoyaltyService` là service giả định của module `loyalty`. `creditOnce(...)` cần hiện thực cơ chế **không cộng điểm trùng**: ví dụ lưu khóa duy nhất theo cặp `(consumerName, eventId)` trong cùng transaction với cập nhật số dư điểm.
+`LoyaltyService` is a hypothetical service of the `loyalty` module. `creditOnce(...)` must implement **deduplication against double-crediting**: for example, storing a unique key on the `(consumerName, eventId)` pair within the same transaction that updates the points balance.
 
-Annotation `@ApplicationModuleListener` trong Spring Modulith kết hợp lắng nghe **sau commit**, **bất đồng bộ** và xử lý listener với **transaction mới**. Vì consumer có thể chạy trễ hoặc được gọi lại sau lỗi, payload phải:
+Spring Modulith's `@ApplicationModuleListener` annotation combines **post-commit** listening, **asynchronous** execution, and running the listener in a **new transaction**. Because a consumer may run with delay or be invoked again after an error, the payload must:
 
-- Giữ nguyên dữ liệu trong suốt vòng đời xử lý và phát lại.
-- Không phụ thuộc vào session HTTP, thread-local, entity chưa load hoặc transaction của publisher.
-- Có định danh đủ để đối soát lần xử lý.
-- Chứa snapshot khi kết quả phụ thuộc trạng thái tại **thời điểm phát sinh event**.
+- Preserve its data intact throughout processing and replay.
+- Not depend on an HTTP session, thread-local, unloaded entity, or the publisher's transaction.
+- Carry identifiers sufficient to reconcile each processing attempt.
+- Contain a snapshot when results depend on state at **event occurrence time**.
 
-Payload cho phép `loyalty` tính điểm từ `confirmedTotal` ngay cả khi đơn hàng bị chỉnh sửa sau khi event được tạo. Tuy nhiên, `OrderConfirmed` **không có nghĩa** mọi consumer đã hoàn tất; nó chỉ đánh dấu sự thật nghiệp vụ thuộc `orders`.
+The payload allows `loyalty` to compute points from `confirmedTotal` even if the order is modified after the event is created. However, `OrderConfirmed` **does not mean** every consumer has finished; it only marks a business fact belonging to `orders`.
 
-## 8. Ranh giới công khai và phụ thuộc kiểu dữ liệu
+## 8. Public boundaries and data type dependencies
 
-Đặt hợp đồng dùng chung tại package API công khai của module phát, ví dụ:
+Place shared contracts in the publishing module's public API package, for example:
 
 ```text
 com.example.shop
 ├── orders
 │   ├── OrderConfirmed.java             # Public event contract
 │   └── internal
-│       ├── Order.java                  # Domain entity nội bộ
-│       └── OrderRepository.java        # Persistence nội bộ
+│       ├── Order.java                  # Internal domain entity
+│       └── OrderRepository.java        # Internal persistence
 ├── loyalty
 │   └── LoyaltyEventListener.java
 └── notifications
     └── NotificationEventListener.java
 ```
 
-Theo cách tổ chức mặc định của Spring Modulith, package gốc của module là bề mặt API công khai. Các module khác có thể import `orders.OrderConfirmed` nhưng không nên import `orders.internal.Order`. Nếu muốn đặt event ở subpackage riêng, hãy khai báo **named interface** phù hợp theo cơ chế xác minh module.
+Under Spring Modulith's default layout, the module's root package is its public API surface. Other modules may import `orders.OrderConfirmed` but should not import `orders.internal.Order`. If you want to place events in a dedicated subpackage, declare an appropriate **named interface** in line with module verification rules.
 
-Tránh các trường payload dạng:
+Avoid payload fields like:
 
 ```java
-// Ví dụ thiết kế không phù hợp cho event liên module.
+// Example of an unsuitable design for cross-module events.
 public record OrderConfirmed(
         OrderEntity entity,
         EntityManager entityManager,
@@ -342,48 +342,48 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Các kiểu như `OrderEntity` hoặc `EntityManager` và `HttpServletRequest` thể hiện chi tiết nội bộ/phiên xử lý; việc chia sẻ chúng phá vỡ ranh giới và gây lỗi khi listener chạy sau commit ở thread khác.
+Types like `OrderEntity`, `EntityManager`, and `HttpServletRequest` represent internal or session details; sharing them breaks boundaries and causes failures when listeners run post-commit on another thread.
 
-Một payload sử dụng toàn `UUID`, `String`, `BigDecimal`, `Instant`, `record` bất biến và collection không sửa được thường dễ kiểm thử và dễ đưa qua lớp serialization hơn. Nhưng **khả năng serialize thực tế** vẫn phụ thuộc serializer, cấu hình kiểu dữ liệu, phiên bản thư viện và cách lưu registry của ứng dụng.
+A payload composed exclusively of `UUID`, `String`, `BigDecimal`, `Instant`, immutable `record`s, and unmodifiable collections is generally easier to test and pass through a serialization layer. However, **actual serializability** still depends on the serializer, type configuration, library versions, and how the application's registry stores events.
 
-## 9. Payload và khả năng ghi bền/phát lại sự kiện
+## 9. Payloads, durability, and event replayability
 
-Với Spring application events thuần, `ApplicationEventPublisher` truyền object trong **cùng tiến trình ứng dụng**. Không có bảo đảm rằng event tự được lưu trong database hoặc tự đưa lên Kafka/RabbitMQ.
+With plain Spring application events, `ApplicationEventPublisher` passes the object within **the same application process**. There is no guarantee that the event is automatically persisted to a database or published to Kafka/RabbitMQ.
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi các publication cho transactional listener. Khi cài đặt phần tích hợp lưu trữ thích hợp, registry có thể lưu trạng thái publication chưa hoàn tất và hỗ trợ khôi phục việc phân phối theo cấu hình ứng dụng.
+Spring Modulith provides the **Event Publication Registry** to track publications for transactional listeners. When an appropriate persistence integration is configured, the registry can store incomplete publication states and support delivery recovery according to application configuration.
 
-Điều đó khiến payload cần phù hợp với **quy trình lưu và đọc lại**:
+This requires payloads to fit **persisting and re-reading workflows**:
 
-| Quyết định về payload | Ảnh hưởng khi registry lưu/phát lại |
+| Payload decision | Impact when registry persists/replays |
 |---|---|
-| Mang entity JPA hoặc proxy lazy | Có thể gặp lỗi truy cập dữ liệu hoặc serialization |
-| Mang kiểu giá trị đơn giản, bất biến | Dễ tạo bản ghi có thể tái dựng ổn định hơn |
-| Đổi tên kiểu event/trường khi còn publication cũ | Payload đã lưu có thể không deserialize được theo schema mới |
-| Sinh `eventId` mới mỗi lần phát lại | Consumer khó nhận biết cùng một event bị xử lý lại |
-| Mang dữ liệu nhạy cảm không cần thiết | Tăng phạm vi lưu giữ và nguy cơ lộ thông tin trong storage/log |
+| Carries JPA entities or lazy proxies | May encounter data-access or serialization errors |
+| Carries simple, immutable value types | Easier to produce stably reconstructible records |
+| Renames event type or fields while old publications remain | Stored payloads may fail to deserialize under the new schema |
+| Generates a new `eventId` on each replay | Consumers struggle to recognize the same event being reprocessed |
+| Carries unnecessary sensitive data | Expands retention scope and risk of leaking data in storage/logs |
 
-**Registry không tự tạo bảo đảm exactly-once cho side effect.** Ví dụ, consumer gửi email thành công nhưng ứng dụng lỗi trước khi đánh dấu publication hoàn tất; lần khôi phục tiếp theo có thể gửi lại email. Hợp đồng nên có định danh để hỗ trợ idempotency, và consumer phải triển khai chính sách tương ứng.
+**The registry does not automatically guarantee exactly-once side effects.** For example, a consumer sends an email successfully, but the application crashes before marking the publication complete; the next recovery run may resend the email. The contract should include an identifier to support idempotency, and consumers must implement the corresponding policy.
 
-### Một event, nhiều listener, nhiều trạng thái xử lý
+### One event, multiple listeners, multiple processing states
 
 ```mermaid
 flowchart TD
-    E["OrderConfirmed<br/>eventId = e-123"] --> N["Publication cho notifications"]
-    E --> L["Publication cho loyalty"]
-    E --> A["Publication cho analytics"]
-    N --> NS["Đã hoàn tất"]
-    L --> LF["Chưa hoàn tất / lỗi"]
-    A --> AS["Đã hoàn tất"]
-    LF --> RETRY["Xử lý lại cùng eventId"]
+    E["OrderConfirmed<br/>eventId = e-123"] --> N["Publication for notifications"]
+    E --> L["Publication for loyalty"]
+    E --> A["Publication for analytics"]
+    N --> NS["Completed"]
+    L --> LF["Incomplete / failed"]
+    A --> AS["Completed"]
+    LF --> RETRY["Reprocess with same eventId"]
 ```
 
-Sơ đồ dùng chuỗi `e-123` để minh họa ID, không phải giá trị UUID hợp lệ trong Java. Khi registry theo dõi publication theo listener, kết quả của một listener không tự suy ra kết quả của những listener khác. Khi listener lỗi, xử lý lại chính **payload cũ** tốt hơn tự dựng một payload mới từ trạng thái hiện tại của entity.
+The diagram uses the string `e-123` to illustrate an ID, not a valid Java UUID value. When the registry tracks publications per listener, the outcome of one listener does not imply the outcome of others. When a listener fails, reprocessing the **same old payload** is better than reconstructing a new payload from the entity's current state.
 
-## 10. Tiến hóa schema và ý nghĩa của hợp đồng
+## 10. Schema evolution and contract semantics
 
-Trong một ứng dụng Java monolith theo module, mọi consumer có thể được biên dịch cùng nhau. Điều này giúp phát hiện sớm một số thay đổi type, nhưng **không giải quyết toàn bộ bài toán tương thích** nếu event đã được lưu bền để xử lý sau.
+In a modular Java monolith, all consumers can be compiled together. That helps catch certain type changes early, but it **does not solve the full compatibility problem** if events have already been persisted for later processing.
 
-Ví dụ phiên bản đầu:
+Example initial version:
 
 ```java
 public record OrderConfirmed(
@@ -393,7 +393,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Sau đó hệ thống cần hỗ trợ nhiều tiền tệ:
+Later, the system needs multi-currency support:
 
 ```java
 public record OrderConfirmed(
@@ -404,32 +404,32 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Thêm trường vào Java record có thể làm lỗi những nơi khởi tạo constructor cũ, và payload đã lưu trước đây có thể không có `currencyCode`. Cần định nghĩa chính sách tương thích cụ thể cho serializer và dữ liệu tồn đọng.
+Adding a field to a Java record can break call sites using the old constructor, and previously persisted payloads may lack `currencyCode`. A concrete compatibility policy must be defined for the serializer and any backlog data.
 
-Các cách tiến hóa phổ biến:
+Common evolution approaches:
 
-1. **Thêm trường có giá trị mặc định được định nghĩa rõ:** phù hợp khi có thể đọc đúng cả event cũ và mới; kiểm tra deserialization thực tế.
-2. **Giữ lại constructor hoặc factory tương thích:** giảm lỗi biên dịch cho code Java gọi constructor, nhưng không tự xử lý mọi trường hợp dữ liệu cũ được serialize.
-3. **Tạo event/type phiên bản mới:** chẳng hạn `OrderConfirmedV2` khi ý nghĩa thay đổi đáng kể; cần kế hoạch chuyển consumer và xử lý backlog.
-4. **Tránh đổi nghĩa trường cũ:** không biến `confirmedTotal` từ *tổng đã gồm thuế* thành *tổng trước thuế* mà vẫn giữ nguyên tên và cách giải thích.
+1. **Add fields with well-defined default values:** suitable when both old and new events can be read accurately; test actual deserialization.
+2. **Keep compatible constructors or factories:** reduces compile errors for Java code invoking constructors, though it does not automatically solve all serialized legacy data cases.
+3. **Create a new versioned event/type:** e.g. `OrderConfirmedV2` when semantics change significantly; requires a consumer migration and backlog handling plan.
+4. **Avoid changing the meaning of existing fields:** do not turn `confirmedTotal` from *tax-inclusive total* into *pre-tax total* while keeping the same name and documentation.
 
-Nếu event chỉ chạy trong bộ nhớ và không lưu bền, yêu cầu tương thích khác với trường hợp event có thể ở lại trong registry qua nhiều lần triển khai. Khi dùng persistence hoặc message broker, cần kiểm thử **deserialize event được tạo bởi phiên bản cũ** với ứng dụng mới.
+If events only run in memory and are never persisted, compatibility requirements differ from cases where events may remain in the registry across deployments. When using persistence or a message broker, test **deserializing events produced by an older version** with the new application.
 
-## 11. Bảo mật và quyền riêng tư của payload
+## 11. Payload security and privacy
 
-Event có thể được phân phối đến nhiều consumer, được lưu trong registry, được in vào log hoặc gửi qua cơ chế tích hợp trong tương lai. Bởi vậy, payload nên áp dụng nguyên tắc **tối thiểu hóa dữ liệu**:
+An event may be distributed to many consumers, stored in the registry, printed in logs, or forwarded via future integration mechanisms. Therefore, payloads should follow the **data minimization** principle:
 
-- Không đưa mật khẩu, access token, số thẻ, thông tin xác thực, session hoặc secret vào event.
-- Tránh mang email, số điện thoại, địa chỉ nếu consumer có thể làm việc bằng mã tham chiếu và API có kiểm soát.
-- Nếu bắt buộc mang dữ liệu cá nhân, xác định rõ mục đích, phạm vi người nhận, cách bảo vệ, thời gian lưu và cách xử lý khi dữ liệu cần xóa.
-- Log các khóa như `eventId`, `orderId` và loại event để quan sát. Tránh ghi toàn bộ payload bằng `toString()` khi có thể chứa dữ liệu nhạy cảm.
-- Đừng coi việc một field nằm trong record là bằng chứng mọi module đều có quyền sử dụng nó; cần áp dụng quy tắc phân quyền của ứng dụng.
+- Do not put passwords, access tokens, card numbers, credentials, sessions, or secrets into events.
+- Avoid carrying emails, phone numbers, or addresses if consumers can operate using reference IDs and controlled APIs.
+- If carrying personal data is unavoidable, clearly define its purpose, recipient scope, protection mechanisms, retention period, and deletion handling.
+- Log keys like `eventId`, `orderId`, and event type for observability. Avoid logging entire payloads via `toString()` when they could contain sensitive data.
+- Do not treat a field's presence in a record as proof that every module has permission to use it; apply the application's authorization rules.
 
-Với yêu cầu vận hành, có thể ghi nhận thời gian từ lúc event phát đến lúc consumer hoàn tất, số lần retry và số publication chưa hoàn thành. Metadata quan sát có thể được lưu riêng, không nhất thiết phải nhồi toàn bộ vào business payload.
+For operational needs, you can record the latency from event publication to consumer completion, retry counts, and incomplete publication counts. Observability metadata can be tracked separately rather than stuffing everything into the business payload.
 
-## 12. Kiểm thử hợp đồng payload
+## 12. Testing the payload contract
 
-Với payload có collection, một kiểm thử nhỏ có thể chứng minh **danh sách đầu vào không thay đổi được nội dung của event**:
+For payloads containing collections, a small test can prove **the input list cannot mutate the event's contents**:
 
 ```java
 package com.example.shop.orders;
@@ -470,54 +470,54 @@ class OrderConfirmedTest {
 }
 ```
 
-Kiểm thử trên minh họa riêng lớp `OrderConfirmed`, giả định có JUnit Jupiter và Java hỗ trợ record. Nó không thay thế các kiểm thử nghiệp vụ và tích hợp.
+The test above exercises only the `OrderConfirmed` class, assuming JUnit Jupiter and a Java version supporting records. It does not replace business and integration tests.
 
-Đối với payload dùng trong application events, nên kiểm tra thêm:
+For payloads used in application events, you should also test:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Xác nhận đơn thành công | Publisher phát payload đúng `orderId`, số tiền, đơn vị tiền, thời điểm |
-| Xác nhận bị từ chối hoặc transaction rollback | Listener `AFTER_COMMIT` không thực hiện side effect |
-| Consumer xử lý sau khi Order đổi trạng thái | Kết quả dùng snapshot theo thời điểm event nếu đó là yêu cầu nghiệp vụ |
-| Consumer nhận lại cùng `eventId` | Không cộng điểm hoặc gửi hiệu ứng nghiệp vụ lặp ngoài chính sách |
-| Payload đã lưu trước khi nâng version | Ứng dụng mới đọc và xử lý được theo hợp đồng đã công bố, hoặc có migration rõ ràng |
-| Event payload được ghi log | Không làm lộ dữ liệu nhạy cảm |
+| Order confirmed successfully | Publisher emits payload with correct `orderId`, amount, currency, and timestamp |
+| Confirmation rejected or transaction rolled back | `AFTER_COMMIT` listener performs no side effects |
+| Consumer runs after Order changes state | Result uses the event-time snapshot if required by business rules |
+| Consumer receives the same `eventId` again | Does not double-credit points or repeat business side effects outside policy |
+| Payload persisted prior to version upgrade | New application reads and handles it per published contract, or has a clear migration |
+| Event payload is logged | Does not leak sensitive data |
 
-Spring Modulith có `@ApplicationModuleTest`, hỗ trợ xác minh ranh giới module và quan sát published events trong kiểm thử. Với listener bất đồng bộ, kiểm thử cần chờ kết quả bằng cơ chế kiểm soát thời gian phù hợp; không giả định listener chạy xong ngay khi `publishEvent(...)` trả về.
+Spring Modulith provides `@ApplicationModuleTest`, which helps verify module boundaries and observe published events in tests. With asynchronous listeners, tests must wait for results using an appropriate timing control mechanism; do not assume a listener has finished immediately when `publishEvent(...)` returns.
 
-## 13. Các lỗi thiết kế payload thường gặp
+## 13. Common payload design mistakes
 
-### Lỗi 1: Payload chứa toàn bộ aggregate
+### Mistake 1: Including the entire aggregate in the payload
 
-Đưa nguyên `Order` vào event tưởng như tiện vì consumer không phải truy vấn thêm, nhưng nó kéo các consumer phụ thuộc vào entity, có thể phát sinh lazy-loading và lộ những trường không cần thiết. Hãy chọn **ID cùng snapshot tối thiểu** có lý do nghiệp vụ rõ ràng.
+Putting the whole `Order` into an event looks convenient because consumers avoid extra queries, but it couples consumers to the entity, can trigger lazy-loading errors, and exposes unnecessary fields. Choose **an ID plus a minimal snapshot** with a clear business rationale.
 
-### Lỗi 2: Chỉ có ID dù consumer cần dữ liệu lịch sử
+### Mistake 2: ID-only when consumers need historical data
 
-Nếu listener dựa trên giá trị tiền lúc xác nhận, đọc lại `Order` hiện tại sau khi chỉnh sửa/hoàn tiền có thể làm sai kết quả. Bổ sung snapshot số tiền cùng tiền tệ tại thời điểm event.
+If a listener relies on the monetary amount at confirmation time, re-reading the current `Order` after edits or refunds can produce wrong results. Add an amount-and-currency snapshot captured at event time.
 
-### Lỗi 3: Dùng `double` cho tiền hoặc `LocalDateTime` không có quy ước múi giờ
+### Mistake 3: Using `double` for money or `LocalDateTime` without a timezone convention
 
-`double` có thể sai lệch số học; `LocalDateTime` không cho biết múi giờ. Dùng `BigDecimal` cho tiền và `Instant` cho thời điểm sự kiện khi phù hợp; quy định rõ làm tròn và ISO currency.
+`double` can introduce arithmetic inaccuracies; `LocalDateTime` conveys no timezone. Use `BigDecimal` for money and `Instant` for event timestamps where appropriate; explicitly specify rounding and ISO currency codes.
 
-### Lỗi 4: Xem Java record là bất biến sâu một cách tự động
+### Mistake 4: Treating a Java record as automatically deeply immutable
 
-Một record chứa `List<MutableLine>` vẫn có thể quan sát thay đổi bên trong phần tử. Cần collection không sửa được **và** kiểu phần tử bất biến hoặc bản sao phòng vệ.
+A record holding `List<MutableLine>` can still expose mutations inside its elements. You need an unmodifiable collection **and** immutable element types or defensive copies.
 
-### Lỗi 5: Dùng `orderId` làm khóa chống lặp duy nhất
+### Mistake 5: Using `orderId` as the sole deduplication key
 
-Một đơn có thể trải qua nhiều event hợp lệ. Dùng `orderId` để bỏ qua mọi event sau đó khiến consumer bỏ lỡ việc cần xử lý. Hãy phân biệt **định danh đối tượng**, **định danh event** và **quy tắc idempotency theo consumer**.
+An order can go through multiple valid events. Using `orderId` to skip all subsequent events causes consumers to miss work they should handle. Distinguish **object identity**, **event identity**, and **per-consumer idempotency rules**.
 
-### Lỗi 6: Thay đổi payload mà không kiểm tra backlog
+### Mistake 6: Changing the payload without checking the backlog
 
-Code mới có thể biên dịch nhưng registry vẫn giữ event cũ chưa xử lý. Với event lưu bền, cần kiểm tra việc deserialize và cách consumer hiểu dữ liệu cũ trước khi triển khai.
+New code may compile while the registry still holds unprocessed old events. For persisted events, verify deserialization and how consumers interpret legacy data before deploying.
 
-### Lỗi 7: Nhồi chi tiết của một consumer vào event
+### Mistake 7: Stuffing one consumer's details into the event
 
-Trường `sendEmailImmediately` hoặc `loyaltyMultiplierForCurrentCampaign` làm hợp đồng của module `orders` lệ thuộc quy tắc nội bộ của module nhận. Nếu business fact cần thể hiện chiến dịch hoặc mức giá, hãy đặt trường theo **ngữ nghĩa thuộc publisher**, còn quyết định cách phản ứng thuộc consumer.
+Fields like `sendEmailImmediately` or `loyaltyMultiplierForCurrentCampaign` make the `orders` module's contract depend on receiving modules' internal rules. If a business fact needs to reflect a campaign or pricing tier, name the field using **publisher semantics**, while leaving reaction decisions to consumers.
 
-## 14. Bài tập thực hành: tối ưu một payload quá tải
+## 14. Practice exercise: optimizing an overloaded payload
 
-Giả sử bạn thấy thiết kế sau:
+Suppose you encounter the following design:
 
 ```java
 public record PaymentCompleted(
@@ -528,9 +528,9 @@ public record PaymentCompleted(
 ) {}
 ```
 
-Hãy tự đánh giá: event này làm lộ hạ tầng nào? Có trường nào ra lệnh cho module khác? Payload có thể được lưu và phát lại khi request HTTP đã kết thúc không?
+Evaluate it yourself: what infrastructure does this event leak? Are any fields commanding other modules? Can this payload be persisted and replayed after the HTTP request has ended?
 
-Một hướng cải thiện minh họa:
+One illustrative direction for improvement:
 
 ```java
 public record PaymentCompleted(
@@ -543,21 +543,21 @@ public record PaymentCompleted(
 ) {}
 ```
 
-Ở đây `PaymentCompleted` chỉ nói về khoản tiền đã được ghi nhận, loại tiền và đối tượng nghiệp vụ có liên quan. Module `notifications` quyết định có gửi email hay không và dùng template nào. Module `accounting` có thể ghi nhận số tiền mà không cần biết entity JPA hoặc session HTTP.
+Here `PaymentCompleted` speaks solely about the captured amount, currency, and relevant business entities. The `notifications` module decides whether to send an email and which template to use. The `accounting` module can record the amount without knowing about JPA entities or HTTP sessions.
 
-**Yêu cầu mở rộng:** nếu nghiệp vụ thanh toán có hoàn một phần, hãy xác định có nên tạo event `PaymentPartiallyRefunded` với số tiền hoàn và ID giao dịch hoàn riêng hay không. Giải thích vì sao việc sửa lại payload cũ `PaymentCompleted` không biểu diễn được lịch sử diễn biến nghiệp vụ.
+**Extension prompt:** if payment workflows include partial refunds, determine whether a `PaymentPartiallyRefunded` event with the refunded amount and separate refund transaction ID should be introduced. Explain why mutating the old `PaymentCompleted` payload cannot represent the history of business events.
 
-## 15. Checklist trước khi công khai event contract
+## 15. Checklist before publishing an event contract
 
-- Tên event diễn đạt một **sự thật nghiệp vụ đã xảy ra**.
-- Mỗi trường có người dùng hoặc mục đích nghiệp vụ cụ thể; không mang dữ liệu thừa.
-- Có `eventId` ổn định cho xử lý lại và ID nghiệp vụ cho đối chiếu đối tượng.
-- Có snapshot ở những trường mà consumer phải đọc theo **thời điểm xảy ra**, thay vì theo trạng thái mới nhất.
-- Kiểu dữ liệu bất biến, collection được bảo vệ, tiền và thời gian có quy ước rõ ràng.
-- Không chứa entity JPA, framework context, repository, service, proxy, secret hay dữ liệu cá nhân không cần thiết.
-- Event nằm trong API công khai được cho phép của module phát; consumer không truy cập chi tiết nội bộ.
-- Đã xác định pha transaction của listener và cách lỗi sau commit được xử lý.
-- Có chiến lược idempotency, retry/khôi phục và khả năng deserialize nếu sử dụng registry lưu bền.
-- Khi thay đổi schema, đã kiểm tra consumer đang dùng và publication cũ còn tồn tại.
+- The event name expresses a **business fact that has occurred**.
+- Every field has a concrete consumer or business purpose; no superfluous data is carried.
+- Includes a stable `eventId` for reprocessing and business IDs for entity correlation.
+- Includes snapshots for fields consumers must read **as of event occurrence time**, rather than latest state.
+- Data types are immutable, collections are protected, and monetary and time conventions are explicit.
+- Contains no JPA entities, framework contexts, repositories, services, proxies, secrets, or unnecessary personal data.
+- The event resides in the publishing module's permitted public API; consumers do not access internal details.
+- Listener transaction phases and post-commit failure handling are defined.
+- Strategies exist for idempotency, retry/recovery, and deserialization when using a persistent registry.
+- When changing the schema, active consumers and remaining legacy publications have been checked.
 
-**Tổng kết:** Thiết kế payload trong Spring Modulith là thiết kế một **hợp đồng nghiệp vụ bền vững** giữa các module. Payload tối ưu cung cấp đủ sự thật để consumer tự xử lý sau commit, vẫn hạn chế phụ thuộc vào trạng thái và cấu trúc nội bộ của publisher. Với những luồng quan trọng, việc chọn trường hợp lý phải đi cùng bất biến, versioning, quan sát, Event Publication Registry khi được cấu hình, retry và idempotency.
+**Summary:** Designing payloads in Spring Modulith means designing a **durable business contract** between modules. An optimal payload provides enough facts for consumers to process autonomously after commit while minimizing coupling to the publisher's internal state and structure. For critical flows, sensible field selection must go hand in hand with immutability, versioning, observability, the Event Publication Registry when configured, retries, and idempotency.

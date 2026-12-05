@@ -1,14 +1,14 @@
-# EntityModel với DTO trong Spring HATEOAS
+# EntityModel with DTOs in Spring HATEOAS
 
-`EntityModel<T>` là kiểu biểu diễn dùng để bọc một đối tượng nội dung cùng các liên kết hypermedia. Khi kết hợp với DTO, nó cho phép API trả về dữ liệu đã được chọn lọc cho máy khách và bổ sung các liên kết điều hướng mà không cần biến DTO thành một lớp phụ thuộc trực tiếp vào Spring HATEOAS.
+`EntityModel<T>` is a representation type used to wrap a content object together with hypermedia links. When combined with a DTO, it enables the API to return curated data to the client and attach navigation links without turning the DTO into a class that directly depends on Spring HATEOAS.
 
-Đây là cách tổ chức phù hợp khi DTO đã mô tả tốt dữ liệu công khai của một tài nguyên, còn controller hoặc assembler chịu trách nhiệm gắn `self`, liên kết đến tập hợp và các hành động khả dụng.
+This is a clean structure when the DTO already describes a resource's public data well, while the controller or assembler takes responsibility for attaching `self`, collection links, and available actions.
 
-## 1. EntityModel là gì?
+## 1. What is EntityModel?
 
-Trong Spring HATEOAS, `EntityModel<T>` đại diện cho một tài nguyên đơn. Nó giữ một đối tượng nội dung kiểu `T` và một tập các `Link` mô tả tài nguyên đó có thể được khám phá hoặc tương tác như thế nào.
+In Spring HATEOAS, `EntityModel<T>` represents a single resource. It holds a content object of type `T` and a set of `Link` instances describing how that resource can be discovered or interacted with.
 
-Ví dụ, DTO đơn hàng có thể chứa mã, trạng thái và tổng tiền:
+For example, an order DTO might contain an ID, status, and total amount:
 
 ```java
 import java.math.BigDecimal;
@@ -20,52 +20,52 @@ public record OrderDto(
 ) {}
 ```
 
-Ví dụ dùng Java record, có từ Java 16. Với phiên bản Java cũ hơn, có thể định nghĩa DTO bằng class bất biến với constructor và getter.
+The example uses a Java record, available since Java 16. For older Java versions, a DTO can be defined as an immutable class with a constructor and getters.
 
-Khi bọc DTO này bằng `EntityModel`, API có thể cung cấp thêm liên kết:
+When wrapping this DTO with `EntityModel`, the API can provide additional links:
 
 ```java
 EntityModel<OrderDto> model = EntityModel.of(orderDto);
 ```
 
-Kiểu generic `T` cho biết nội dung mà EntityModel đang bọc. Trong ví dụ, `T` là `OrderDto`, do đó kiểu trả về là `EntityModel<OrderDto>`.
+The generic type `T` indicates the content that `EntityModel` wraps. In the example, `T` is `OrderDto`, so the return type is `EntityModel<OrderDto>`.
 
-Cần phân biệt hai khái niệm:
+Two concepts must be distinguished:
 
-- **Entity trong domain hoặc persistence:** đối tượng nghiệp vụ hoặc entity JPA, có thể chứa trạng thái và chi tiết nội bộ.
-- **EntityModel trong Spring HATEOAS:** wrapper thuộc tầng biểu diễn HTTP, chứa nội dung được công bố và các liên kết hypermedia.
+- **Domain or persistence entity:** a business object or JPA entity, which may hold internal state and details.
+- **EntityModel in Spring HATEOAS:** a web-layer representation wrapper containing published content and hypermedia links.
 
-Tên `EntityModel` không có nghĩa là phải bọc một JPA entity. Trong API thực tế, nên ưu tiên bọc DTO đã được thiết kế cho hợp đồng công khai.
+The name `EntityModel` does not mean you must wrap a JPA entity. In production APIs, prefer wrapping a DTO designed for the public contract.
 
-## 2. Vì sao kết hợp EntityModel với DTO?
+## 2. Why combine EntityModel with DTOs?
 
-DTO (Data Transfer Object) định nghĩa dữ liệu được trao đổi qua API. DTO giúp kiểm soát trường nào được trả về, kiểu dữ liệu và cấu trúc mà máy khách phụ thuộc.
+A DTO (Data Transfer Object) defines the data exchanged over the API. DTOs help control which fields are returned, their data types, and the structure clients rely on.
 
-Nếu DTO tự kế thừa `RepresentationModel`, lớp dữ liệu sẽ phụ thuộc vào Spring HATEOAS. Cách làm đó có thể hợp lý khi chính DTO là một representation model chuyên biệt, nhưng không cần thiết trong mọi trường hợp.
+If a DTO itself extends `RepresentationModel`, the data class becomes coupled to Spring HATEOAS. That approach can make sense when the DTO itself is a dedicated representation model, but it is unnecessary in many cases.
 
-Khi dùng `EntityModel<DTO>`, hai trách nhiệm được tách rõ:
+When using `EntityModel<DTO>`, two responsibilities are cleanly separated:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| DTO | Mô tả dữ liệu công khai của tài nguyên |
-| EntityModel | Bọc DTO và giữ các liên kết hypermedia |
-| Mapper | Chuyển domain object thành DTO |
-| Assembler | Bọc DTO bằng EntityModel và thêm liên kết |
-| Controller | Nhận request, gọi nghiệp vụ và trả về representation |
+| DTO | Describes the public data of the resource |
+| EntityModel | Wraps the DTO and holds hypermedia links |
+| Mapper | Converts domain objects into DTOs |
+| Assembler | Wraps DTOs with EntityModel and adds links |
+| Controller | Receives requests, invokes business logic, and returns representations |
 
-Cách kết hợp này mang lại một số lợi ích:
+This combination brings several benefits:
 
-- DTO có thể được dùng ở những nơi không cần Spring HATEOAS.
-- Link được thêm tại tầng biểu diễn, không phải trộn vào dữ liệu nghiệp vụ.
-- API tránh công bố trực tiếp entity JPA và các trường nội bộ.
-- Cùng một DTO có thể được bọc với các liên kết khác nhau tùy ngữ cảnh endpoint.
-- Logic ánh xạ và tạo liên kết có thể được tái sử dụng trong assembler.
+- DTOs can be used in places where Spring HATEOAS is not needed.
+- Links are added at the representation layer rather than mixed into business data.
+- The API avoids exposing JPA entities and internal fields directly.
+- The same DTO can be wrapped with different links depending on endpoint context.
+- Mapping and link-creation logic can be reused inside an assembler.
 
-## 3. Tạo EntityModel từ DTO
+## 3. Creating EntityModel from a DTO
 
-Cách đơn giản nhất là dùng factory method `EntityModel.of(...)`.
+The simplest approach is using the `EntityModel.of(...)` factory method.
 
-### Bọc nội dung mà chưa thêm liên kết
+### Wrapping content without links yet
 
 ```java
 OrderDto dto = new OrderDto(
@@ -77,11 +77,11 @@ OrderDto dto = new OrderDto(
 EntityModel<OrderDto> model = EntityModel.of(dto);
 ```
 
-Ở thời điểm này, model đã có nội dung nhưng chưa công bố liên kết. Có thể thêm link sau khi xác định được ngữ cảnh và các mapping của API.
+At this stage, the model has content but does not advertise any links yet. Links can be added once the context and API mappings are determined.
 
-### Tạo nội dung cùng các liên kết
+### Creating content along with links
 
-Factory method cũng nhận các liên kết:
+The factory method also accepts links:
 
 ```java
 EntityModel<OrderDto> model = EntityModel.of(
@@ -91,11 +91,11 @@ EntityModel<OrderDto> model = EntityModel.of(
 );
 ```
 
-Ví dụ tạo một link `self` trỏ đến endpoint đọc chính đơn hàng. Cách này ngắn gọn khi model chỉ cần một vài liên kết và tất cả đã có sẵn tại thời điểm tạo.
+The example creates a `self` link pointing to the endpoint that reads the order itself. This is concise when the model only needs a few links and all of them are ready at creation time.
 
-### Thêm liên kết sau khi tạo
+### Adding links after creation
 
-Khi liên kết phụ thuộc vào trạng thái nghiệp vụ, có thể tạo model trước rồi thêm từng link:
+When links depend on business state, you can create the model first and add links one by one:
 
 ```java
 EntityModel<OrderDto> model = EntityModel.of(dto);
@@ -113,13 +113,13 @@ if (order.canBeCancelled()) {
 }
 ```
 
-`add(Link)` thêm liên kết vào model. Việc kiểm tra `canBeCancelled()` quyết định API có công bố liên kết điều hướng tới thao tác hủy hay không. Endpoint hủy vẫn phải kiểm tra trạng thái, quyền và điều kiện nghiệp vụ tại thời điểm nhận request.
+`add(Link)` adds a link to the model. Checking `canBeCancelled()` decides whether the API advertises a navigation link to the cancel operation. The cancel endpoint must still check state, permissions, and business rules when the request arrives.
 
-## 4. Tạo link bằng WebMvcLinkBuilder
+## 4. Building links with WebMvcLinkBuilder
 
-Không nên ghép URL bằng cách nối chuỗi như `"/orders/" + id` ở nhiều nơi trong ứng dụng. Nếu mapping thay đổi, các chuỗi URL có thể không còn khớp với controller.
+Avoid constructing URLs by string concatenation like `"/orders/" + id` across multiple places in the application. If mappings change, hardcoded URL strings can drift out of sync with the controller.
 
-Spring HATEOAS cung cấp `WebMvcLinkBuilder` để tạo liên kết từ mapping Spring MVC:
+Spring HATEOAS provides `WebMvcLinkBuilder` to build links from Spring MVC mappings:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -130,11 +130,11 @@ Link self = linkTo(
 ).withSelfRel();
 ```
 
-- `methodOn(...)` tham chiếu đến phương thức controller và các tham số cần cho mapping.
-- `linkTo(...)` tạo link builder từ mapping đó.
-- `withSelfRel()` gắn quan hệ chuẩn `self`.
+- `methodOn(...)` references the controller method and the arguments needed for the mapping.
+- `linkTo(...)` creates a link builder from that mapping.
+- `withSelfRel()` attaches the standard `self` relation.
 
-Với liên kết đến tập hợp, có thể dùng relation chuẩn:
+For links to collections, you can use standard relations:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -145,22 +145,22 @@ Link collection = linkTo(
 ).withRel(IanaLinkRelations.COLLECTION);
 ```
 
-Các relation chuẩn được Spring HATEOAS cung cấp qua `IanaLinkRelations`, chẳng hạn `SELF`, `COLLECTION`, `NEXT`, `PREV`, `FIRST` và `LAST`.
+Standard relations are provided by Spring HATEOAS via `IanaLinkRelations`, such as `SELF`, `COLLECTION`, `NEXT`, `PREV`, `FIRST`, and `LAST`.
 
-Với quan hệ nghiệp vụ riêng như hủy đơn, thanh toán hoặc theo dõi vận chuyển, API nên định nghĩa và tài liệu hóa URI relation ổn định. Ví dụ `https://api.example.com/rels/cancel` có thể mô tả liên kết tới thao tác hủy. Máy khách cần biết ý nghĩa của relation qua tài liệu hợp đồng API; tên relation tùy ý không tự có ý nghĩa phổ quát.
+For domain-specific business relations such as cancelling an order, paying, or tracking shipment, the API should define and document stable relation URIs. For example, `https://api.example.com/rels/cancel` can describe the link to the cancel operation. Clients need to learn the meaning of relations from the API contract documentation; arbitrary relation names do not carry universal meaning on their own.
 
-## 5. Ánh xạ domain object sang DTO trước khi bọc
+## 5. Mapping domain objects to DTOs before wrapping
 
-Một lỗi thường gặp là đưa entity JPA thẳng vào `EntityModel`:
+A common mistake is passing a JPA entity straight into `EntityModel`:
 
 ```java
-// Không nên dùng làm mặc định cho API công khai.
+// Should not be used as the default for public APIs.
 return EntityModel.of(orderEntity);
 ```
 
-Cách làm này có thể làm lộ trường nội bộ, kéo theo quan hệ ORM không cần thiết, gây vòng lặp khi tuần tự hóa hoặc khiến cấu trúc persistence trở thành hợp đồng API ngoài ý muốn.
+Doing so can expose internal fields, pull in unnecessary ORM associations, cause serialization loops, or unintentionally turn the persistence structure into the API contract.
 
-Thay vào đó, chuyển domain object sang DTO:
+Instead, convert the domain object to a DTO:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -178,13 +178,13 @@ public class OrderDtoMapper {
 }
 ```
 
-Mapper chỉ chọn các trường được phép công bố. Nếu API có nhiều dạng biểu diễn, có thể định nghĩa DTO riêng cho danh sách, chi tiết hoặc màn hình tóm tắt. Việc chọn DTO phải theo hợp đồng và use case, không theo toàn bộ thuộc tính của entity.
+The mapper selects only the fields permitted for publication. If the API has multiple representation shapes, you can define separate DTOs for lists, details, or summary views. Choosing a DTO should follow the contract and use case, not mirror every property of the entity.
 
-## 6. Tổ chức việc tạo EntityModel bằng assembler
+## 6. Organizing EntityModel creation with an assembler
 
-Khi nhiều endpoint cần tạo cùng một kiểu tài nguyên, nên gom logic ánh xạ và tạo link vào một assembler. Spring HATEOAS định nghĩa `RepresentationModelAssembler<T, D>`; kiểu biểu diễn `D` có thể là `EntityModel<OrderDto>`.
+When multiple endpoints need to produce the same resource type, group the mapping and link-building logic into an assembler. Spring HATEOAS defines `RepresentationModelAssembler<T, D>`; the representation type `D` can be `EntityModel<OrderDto>`.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -235,17 +235,17 @@ public class OrderDtoAssembler
 }
 ```
 
-Assembler thực hiện ba việc liên quan trực tiếp đến representation:
+The assembler performs three tasks directly tied to the representation:
 
-1. Gọi mapper để tạo DTO từ domain object.
-2. Bọc DTO bằng `EntityModel.of(dto)`.
-3. Thêm các liên kết theo danh tính, quan hệ và trạng thái của tài nguyên.
+1. Calls the mapper to create a DTO from the domain object.
+2. Wraps the DTO with `EntityModel.of(dto)`.
+3. Adds links according to the resource's identity, relationships, and state.
 
-Assembler không nên tự thay thế service nghiệp vụ hoặc tầng bảo mật. Việc thêm hoặc ẩn link chỉ điều khiển khả năng điều hướng được công bố trong phản hồi. Endpoint đích vẫn phải thực hiện kiểm tra quyền và điều kiện nghiệp vụ.
+The assembler should not replace business services or the security layer. Adding or hiding links only controls which navigation options are advertised in the response. Target endpoints must still perform authorization and business-rule checks.
 
-## 7. Trả EntityModel từ controller
+## 7. Returning EntityModel from a controller
 
-Sau khi có assembler, controller có thể trả về kiểu `EntityModel<OrderDto>`:
+Once an assembler is in place, the controller can return `EntityModel<OrderDto>`:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -298,19 +298,19 @@ public class OrderController {
 }
 ```
 
-Ở đây:
+Here:
 
-- Endpoint `GET /orders/{id}` trả về một `EntityModel<OrderDto>`.
-- Endpoint `GET /orders` trả về `CollectionModel<EntityModel<OrderDto>>`, tức tập hợp các model đơn cùng link ở cấp collection.
-- Endpoint hủy gọi service để thực hiện nghiệp vụ rồi trả về representation của trạng thái mới.
+- The `GET /orders/{id}` endpoint returns an `EntityModel<OrderDto>`.
+- The `GET /orders` endpoint returns a `CollectionModel<EntityModel<OrderDto>>`, i.e., a collection of individual models along with collection-level links.
+- The cancel endpoint calls the service to execute the business operation and then returns a representation of the new state.
 
-Các lớp `Order` và `OrderService` đại diện cho domain model và tầng nghiệp vụ của ứng dụng. Chúng cần được triển khai theo mô hình thực tế. Ví dụ sử dụng `Stream.toList()`, phù hợp với Java 16 trở lên; với phiên bản Java cũ hơn có thể dùng `collect(Collectors.toList())`.
+The `Order` and `OrderService` classes represent the application's domain model and business layer. They should be implemented according to your actual model. The example uses `Stream.toList()`, available in Java 16 and later; in older Java versions, use `collect(Collectors.toList())`.
 
-## 8. EntityModel được tuần tự hóa thành HAL như thế nào?
+## 8. How is EntityModel serialized to HAL?
 
-Khi ứng dụng trả về `EntityModel<OrderDto>` và dùng HAL JSON, các trường của DTO xuất hiện trực tiếp trong biểu diễn cùng với thuộc tính `_links`. Nội dung DTO không bị bọc thêm trong một trường `content`.
+When an application returns `EntityModel<OrderDto>` and uses HAL JSON, the DTO fields appear directly in the representation alongside the `_links` property. The DTO content is not wrapped inside an extra `content` field.
 
-Ví dụ phản hồi:
+Example response:
 
 ```json
 {
@@ -331,19 +331,19 @@ Ví dụ phản hồi:
 }
 ```
 
-Cấu trúc này giúp máy khách đọc dữ liệu đơn hàng và các liên kết từ cùng một biểu diễn. Link `self` trỏ đến tài nguyên hiện tại; `collection` đưa máy khách về tập hợp; relation mở rộng `cancel` công bố khả năng điều hướng tới thao tác hủy.
+This structure allows clients to read order data and links from the same representation. The `self` link points to the current resource; `collection` takes the client back to the collection; the extension relation `cancel` advertises navigation to the cancel operation.
 
-Để nhận HAL, máy khách có thể gửi header:
+To receive HAL, a client can send the header:
 
 ```http
 Accept: application/hal+json
 ```
 
-Trong ứng dụng Spring Boot, `spring-boot-starter-hateoas` cung cấp tích hợp cần thiết cho các kiểu hypermedia và Jackson. Hợp đồng API cần xác định media type mà endpoint trả về, cũng như các media type mà endpoint chấp nhận.
+In a Spring Boot application, `spring-boot-starter-hateoas` provides the necessary integration for hypermedia types and Jackson. The API contract should specify the media types an endpoint produces as well as the media types it accepts.
 
-## 9. EntityModel trong collection và relation nhúng
+## 9. EntityModel in collections and embedded relations
 
-`EntityModel` dành cho tài nguyên đơn. Khi cần trả về nhiều tài nguyên, có thể kết hợp nó với `CollectionModel`:
+`EntityModel` is meant for single resources. When returning multiple resources, combine it with `CollectionModel`:
 
 ```java
 List<EntityModel<OrderDto>> orders = orderService.findAll()
@@ -355,15 +355,15 @@ CollectionModel<EntityModel<OrderDto>> collection =
     CollectionModel.of(orders);
 ```
 
-Mỗi phần tử có thể mang liên kết `self` riêng; collection có thể có liên kết `self`, `next`, `prev` hoặc các liên kết tìm kiếm tùy theo API.
+Each element can carry its own `self` link; the collection can have `self`, `next`, `prev`, or search links depending on the API.
 
-Khi tuần tự hóa thành HAL, collection thường có cấu trúc `_embedded` chứa danh sách phần tử và `_links` chứa liên kết cấp tập hợp. Relation dùng để đặt tên phần tử nhúng cần được xác định ổn định trong hợp đồng. Có thể khai báo metadata relation trên kiểu nội dung hoặc cấu hình relation/fallback type phù hợp với mô hình ứng dụng.
+When serialized to HAL, a collection typically has an `_embedded` structure containing the list of elements and `_links` containing collection-level links. The relation used to name embedded elements should be stably defined in the contract. You can declare relation metadata on the content type or configure an appropriate relation/fallback type for your application model.
 
-Không nên dùng `EntityModel` để bọc toàn bộ danh sách như thể danh sách là một tài nguyên đơn. Dùng `CollectionModel` cho tập hợp và `PagedModel` khi cần metadata phân trang.
+Do not use `EntityModel` to wrap an entire list as if the list were a single resource. Use `CollectionModel` for collections and `PagedModel` when pagination metadata is needed.
 
-## 10. Kiểm thử EntityModel với DTO
+## 10. Testing EntityModel with DTOs
 
-Kiểm thử controller nên xác nhận nội dung DTO và các liên kết hypermedia mà máy khách thực sự nhận được. Ví dụ với MockMvc:
+Controller tests should verify the DTO content and the hypermedia links that clients actually receive. Example with MockMvc:
 
 ```java
 mockMvc.perform(
@@ -379,7 +379,7 @@ mockMvc.perform(
     ).exists());
 ```
 
-Với đơn hàng không thể hủy, dùng một trường hợp kiểm thử riêng để xác nhận relation hủy không xuất hiện:
+For an order that cannot be cancelled, use a separate test case to confirm the cancel relation does not appear:
 
 ```java
 mockMvc.perform(
@@ -392,33 +392,33 @@ mockMvc.perform(
     ).doesNotExist());
 ```
 
-Nên kiểm tra cả trường hợp đơn hàng không thể hủy để bảo đảm link hành động không được công bố khi trạng thái không cho phép. Đồng thời, kiểm tra endpoint hủy từ chối request không đủ quyền hoặc không hợp lệ.
+Also test the non-cancellable order case to ensure the action link is not advertised when the state disallows it. At the same time, verify that the cancel endpoint rejects unauthorized or invalid requests.
 
-Một số điểm cần xác nhận trong kiểm thử:
+Key points to verify in tests:
 
-- DTO chỉ chứa các trường được phép công bố.
-- Link `self` trỏ đúng tài nguyên đang đọc.
-- Link `collection` hoặc relation liên quan có URI đúng.
-- Link hành động xuất hiện theo trạng thái và ngữ cảnh phù hợp.
-- Phản hồi dùng đúng media type.
-- Collection có relation nhúng và liên kết cấp tập hợp như hợp đồng đã định nghĩa.
+- The DTO contains only fields allowed for publication.
+- The `self` link points to the resource being read.
+- The `collection` link or related relations have the correct URIs.
+- Action links appear according to the appropriate state and context.
+- The response uses the expected media type.
+- Collections include the embedded relations and collection-level links defined by the contract.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Bọc entity JPA trực tiếp | Lộ trường nội bộ, quan hệ ORM hoặc gây lỗi tuần tự hóa | Ánh xạ sang DTO trước |
-| Tự ghép URL bằng chuỗi | Link dễ lệch mapping controller | Dùng `WebMvcLinkBuilder` |
-| Dùng relation tùy ý không tài liệu hóa | Máy khách không biết cách diễn giải link | Dùng relation chuẩn hoặc URI relation có tài liệu |
-| Thêm link mà không kiểm tra ngữ cảnh | Máy khách thấy hành động không khả dụng | Tạo link theo trạng thái và quyền đã xác định |
-| Xem việc ẩn link là cơ chế bảo mật | Endpoint vẫn có thể bị gọi trực tiếp | Kiểm tra quyền ở endpoint/service |
-| Dùng EntityModel cho một collection | Mô hình biểu diễn không đúng hình dạng dữ liệu | Dùng `CollectionModel` hoặc `PagedModel` |
-| Nhét link vào thuộc tính DTO | DTO phụ thuộc hypermedia và khó tái sử dụng | Để EntityModel giữ các link |
+| Wrapping JPA entities directly | Exposes internal fields, ORM relationships, or causes serialization errors | Map to a DTO first |
+| Concatenating URL strings manually | Links easily drift out of sync with controller mappings | Use `WebMvcLinkBuilder` |
+| Using undocumented arbitrary relations | Clients do not know how to interpret the link | Use standard relations or documented relation URIs |
+| Adding links without checking context | Clients see unavailable operations | Create links based on determined state and permissions |
+| Treating hidden links as security | Endpoints can still be called directly | Validate permissions in the endpoint/service |
+| Using EntityModel for a collection | The representation model does not match the shape of the data | Use `CollectionModel` or `PagedModel` |
+| Placing links inside DTO properties | The DTO becomes coupled to hypermedia and harder to reuse | Let EntityModel hold the links |
 
-## 12. Khi nào nên dùng EntityModel với DTO?
+## 12. When to use EntityModel with DTOs?
 
-`EntityModel<DTO>` phù hợp khi API trả về một tài nguyên đơn, DTO đã định nghĩa rõ nội dung công khai và cần bổ sung liên kết mà không muốn DTO phụ thuộc vào Spring HATEOAS.
+`EntityModel<DTO>` is suitable when an API returns a single resource, the DTO already defines the public content clearly, and links need to be attached without making the DTO depend on Spring HATEOAS.
 
-Nếu cần mô hình biểu diễn có nhiều hành vi, trường dữ liệu hoặc logic hypermedia chuyên biệt, có thể tạo lớp riêng kế thừa `RepresentationModel`. Nếu trả về nhiều phần tử, dùng `CollectionModel`; nếu cần phân trang, dùng `PagedModel`.
+If you need a representation model with custom behavior, fields, or specialized hypermedia logic, you can create a dedicated class extending `RepresentationModel`. If returning multiple elements, use `CollectionModel`; if pagination is needed, use `PagedModel`.
 
-Trong đa số API Spring MVC, cách tổ chức dễ duy trì là domain/service quản lý nghiệp vụ, mapper chuyển domain object thành DTO, assembler bọc DTO bằng `EntityModel` và tạo link, còn controller trả về representation tương ứng. Nhờ đó, dữ liệu công khai và khả năng điều hướng được công bố rõ ràng, trong khi DTO vẫn có thể được sử dụng độc lập ở những phần khác của ứng dụng.
+In most Spring MVC APIs, a maintainable organization is having the domain/service manage business logic, a mapper convert domain objects into DTOs, an assembler wrap DTOs in `EntityModel` and build links, and the controller return the corresponding representation. As a result, public data and navigability are clearly exposed while DTOs remain independently usable in other parts of the application.

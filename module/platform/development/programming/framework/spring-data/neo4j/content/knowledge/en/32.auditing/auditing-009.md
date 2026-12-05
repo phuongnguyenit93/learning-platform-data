@@ -1,29 +1,29 @@
-# Phân biệt thông tin lần sửa gần nhất với lịch sử thay đổi đầy đủ
+# Distinguishing Last-Modified Metadata from Complete Change History
 
-Spring Data Neo4j (SDN) hỗ trợ auditing để ghi nhận ai tạo entity, ai sửa entity và thời điểm những thao tác đó diễn ra. Các trường `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy` và `@LastModifiedDate` rất hữu ích cho màn hình quản trị, truy vết trách nhiệm gần nhất và kiểm tra thời điểm cập nhật.
+Spring Data Neo4j (SDN) supports auditing to record who created an entity, who modified it, and when those operations occurred. The `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy`, and `@LastModifiedDate` fields are very useful for admin screens, tracing most recent accountability, and checking update timestamps.
 
-Tuy nhiên, auditing metadata trên entity chỉ mô tả trạng thái tạo/sửa hiện tại. Khi entity được cập nhật nhiều lần, `@LastModifiedBy` và `@LastModifiedDate` được cập nhật theo lần sửa mới; các giá trị lần sửa trước không được tự động lưu thành danh sách. Nếu nghiệp vụ cần biết toàn bộ nội dung đã thay đổi, giá trị trước/sau, người thực hiện từng lần và thời điểm của từng lần, ứng dụng phải thiết kế một cơ chế lịch sử riêng như audit-event append-only hoặc revision snapshot. Với nhu cầu thu thập thay đổi ở cấp database để đồng bộ hệ thống, có thể cân nhắc Neo4j Change Data Capture (CDC) nếu edition và cấu hình hỗ trợ.
+However, auditing metadata on an entity only describes the current creation/modification state. When an entity is updated multiple times, `@LastModifiedBy` and `@LastModifiedDate` are updated to reflect the latest edit; values from previous edits are not automatically kept as a list. If business requirements demand knowing all modified contents, before/after values, who performed each edit, and when each edit happened, the application must design a separate history mechanism such as append-only audit events or revision snapshots. For capturing database-level changes to synchronize systems, consider Neo4j Change Data Capture (CDC) if your edition and configuration support it.
 
-## 1. Auditing metadata lưu điều gì?
+## 1. What Does Auditing Metadata Store?
 
-Spring Data Auditing cung cấp bốn annotation thường dùng:
+Spring Data Auditing provides four commonly used annotations:
 
-| Annotation | Ý nghĩa | Dữ liệu được giữ trên entity |
+| Annotation | Meaning | Data Retained on the Entity |
 | --- | --- | --- |
-| `@CreatedBy` | Principal tạo entity | Người tạo |
-| `@CreatedDate` | Thời điểm tạo entity | Thời điểm tạo |
-| `@LastModifiedBy` | Principal sửa entity gần nhất | Người sửa gần nhất |
-| `@LastModifiedDate` | Thời điểm sửa entity gần nhất | Thời điểm sửa gần nhất |
+| `@CreatedBy` | Principal who created the entity | Creator |
+| `@CreatedDate` | Timestamp when the entity was created | Creation timestamp |
+| `@LastModifiedBy` | Principal who last modified the entity | Most recent modifier |
+| `@LastModifiedDate` | Timestamp when the entity was last modified | Most recent modification timestamp |
 
-Ví dụ, một tài liệu được tạo bởi `alice`, sau đó được `bob` và `carol` sửa:
+For example, a document is created by `alice`, then edited by `bob` and `carol`:
 
-| Lần thao tác | Người thực hiện | Thời điểm |
+| Operation | Actor | Timestamp |
 | --- | --- | --- |
-| Tạo | alice | 09:00 |
-| Sửa 1 | bob | 10:15 |
-| Sửa 2 | carol | 14:30 |
+| Create | alice | 09:00 |
+| Edit 1 | bob | 10:15 |
+| Edit 2 | carol | 14:30 |
 
-Sau lần sửa cuối, metadata trên node có thể là:
+After the final edit, the metadata on the node might look like:
 
 ```text
 createdBy       = "alice"
@@ -32,11 +32,11 @@ lastModifiedBy  = "carol"
 lastModifiedAt  = 14:30
 ```
 
-Node không còn cho biết `bob` đã sửa lúc 10:15, field nào đã thay đổi hay giá trị trước khi sửa là gì. Auditing giữ thông tin lần tạo và lần sửa gần nhất; nó không tự tạo một record mới cho mỗi lần save.
+The node no longer shows that `bob` edited it at 10:15, which field changed, or what the previous value was. Auditing retains creation and most recent edit metadata; it does not automatically create a new record for each save.
 
-## 2. Cấu hình auditing trong Spring Data Neo4j
+## 2. Configuring Auditing in Spring Data Neo4j
 
-Khai báo auditing metadata trên entity và bật hạ tầng auditing:
+Declare auditing metadata on the entity and enable auditing infrastructure:
 
 ```java
 import java.time.Instant;
@@ -89,7 +89,7 @@ public class Document {
 }
 ```
 
-Vì `documentId` là business ID do ứng dụng gán, entity dùng thêm `@Version` kiểu `Long` để SDN phân biệt object mới (version `null`) với entity đã được persist. Tạo uniqueness constraint cho business ID:
+Because `documentId` is an application-assigned business ID, the entity also uses a `Long` `@Version` field so SDN can distinguish a new object (version `null`) from an already persisted entity. Create a uniqueness constraint for the business ID:
 
 ```cypher
 CREATE CONSTRAINT document_id_unique IF NOT EXISTS
@@ -97,7 +97,7 @@ FOR (d:Document)
 REQUIRE d.documentId IS UNIQUE
 ```
 
-Repository dùng để đọc và lưu entity:
+Repository used to read and save entities:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -125,58 +125,58 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Trong ứng dụng thực tế, `AuditorAware` nên lấy principal từ Spring Security hoặc ngữ cảnh request đáng tin cậy. Chuỗi cố định `document-service` trong ví dụ chỉ là giá trị minh họa. Nếu chỉ cần ngày tạo/sửa mà không cần người thực hiện, không bắt buộc phải khai báo `AuditorAware`.
+In a real application, `AuditorAware` should retrieve the principal from Spring Security or a trusted request context. The fixed string `document-service` in the example is only an illustrative placeholder. If you only need creation/modification dates without an actor, declaring `AuditorAware` is not required.
 
-Auditing cần được bật rõ ràng bằng `@EnableNeo4jAuditing`. Các annotation chỉ đánh dấu field; chính auditing infrastructure mới điền giá trị trong lifecycle persistence của SDN. Nếu ứng dụng cập nhật entity bằng Cypher tùy chỉnh qua `Neo4jClient` hoặc Driver, không nên mặc định auditing callback sẽ tự chạy cho câu lệnh đó.
+Auditing must be explicitly enabled with `@EnableNeo4jAuditing`. The annotations only mark the fields; the auditing infrastructure itself populates values during SDN's persistence lifecycle. If the application updates entities using custom Cypher via `Neo4jClient` or the Driver, do not assume auditing callbacks will run automatically for that statement.
 
-## 3. `@LastModified*` không phải lịch sử thay đổi
+## 3. `@LastModified*` Is Not a Change History
 
-Giả sử một entity được cập nhật năm lần. Auditing không tạo năm phiên bản metadata trên node. Nó ghi đè thông tin lần sửa gần nhất:
+Suppose an entity is updated five times. Auditing does not create five versions of metadata on the node. It overwrites the most recent modification information:
 
 ```mermaid
 flowchart TD
-    A[Document được tạo] --> B[createdBy = alice]
-    B --> C[Sửa lần 1: bob]
+    A[Document created] --> B[createdBy = alice]
+    B --> C[Edit 1: bob]
     C --> D[lastModifiedBy = bob]
-    D --> E[Sửa lần 2: carol]
+    D --> E[Edit 2: carol]
     E --> F[lastModifiedBy = carol]
-    F --> G[Node chỉ giữ metadata lần sửa mới nhất]
+    F --> G[Node only retains latest edit metadata]
 ```
 
-Auditing metadata phù hợp để trả lời:
+Auditing metadata is suitable for answering:
 
-- Ai tạo tài liệu này?
-- Tài liệu được tạo khi nào?
-- Ai là người sửa gần nhất?
-- Lần sửa gần nhất diễn ra lúc nào?
+- Who created this document?
+- When was this document created?
+- Who was the most recent editor?
+- When did the most recent edit occur?
 
-Nó không đủ để trả lời:
+It is insufficient for answering:
 
-- Ai đã sửa tài liệu ở từng lần trước?
-- Trước và sau mỗi lần sửa, field có giá trị gì?
-- Có bao nhiêu lần sửa trong một khoảng thời gian?
-- Một field đã trải qua những giá trị nào?
-- Ai đã xóa một relationship hoặc một node?
+- Who edited the document in each previous revision?
+- Before and after each edit, what values did a field hold?
+- How many edits occurred within a given time range?
+- Which values has a field transitioned through?
+- Who deleted a relationship or a node?
 
-Nếu cần các câu trả lời ở nhóm thứ hai, phải lưu các thay đổi thành dữ liệu lịch sử riêng hoặc dùng một cơ chế change capture phù hợp.
+If you need answers to the second group of questions, changes must be stored as dedicated historical data or handled via an appropriate change capture mechanism.
 
-## 4. Phân biệt auditing, `@Version` và lịch sử đầy đủ
+## 4. Distinguishing Auditing, `@Version`, and Full History
 
-Ba khái niệm này có mục đích khác nhau:
+These concepts serve different purposes:
 
-| Cơ chế | Trả lời câu hỏi | Có lưu từng lần thay đổi không? |
+| Mechanism | Question Answered | Stores Every Change? |
 | --- | --- | --- |
-| Auditing metadata | Ai tạo, ai sửa gần nhất, lúc nào? | Không |
-| `@Version` | Entity có bị cập nhật kể từ lúc tôi đọc không? | Không; version chỉ là số phiên bản phục vụ optimistic locking |
-| Audit-event log | Mỗi thao tác đã xảy ra, do ai thực hiện và thay đổi gì? | Có, nếu ứng dụng ghi một event cho mỗi thao tác cần theo dõi |
-| Revision snapshot | Entity có trạng thái đầy đủ như thế nào sau mỗi lần lưu? | Có, nếu ứng dụng lưu snapshot cho từng revision |
-| Neo4j CDC | Những thay đổi database nào đã được commit? | Có change stream trong phạm vi CDC và retention của transaction log |
+| Auditing metadata | Who created, who last modified, and when? | No |
+| `@Version` | Has the entity been updated since I read it? | No; version is merely a revision number for optimistic locking |
+| Audit-event log | What operation occurred, by whom, and what changed? | Yes, if the application writes an event per tracked operation |
+| Revision snapshot | What was the entity's full state after each save? | Yes, if the application stores a snapshot per revision |
+| Neo4j CDC | Which database changes were committed? | Provides a change stream within CDC and transaction log retention limits |
 
-Không dùng `@Version` như một audit log. Version `5` cho biết entity đã qua một số lần cập nhật được quản lý bởi persistence path có hỗ trợ version, nhưng không cho biết ai sửa, field nào đổi hoặc nội dung các version trước.
+Do not use `@Version` as an audit log. Version `5` indicates the entity went through several updates managed by a version-aware persistence path, but it does not reveal who made the edits, which fields changed, or the contents of earlier versions.
 
-## 5. Lưu lịch sử bằng audit-event node append-only
+## 5. Storing History with Append-Only Audit-Event Nodes
 
-Một cách trực tiếp trong graph là tạo node lịch sử riêng cho mỗi thao tác:
+A direct pattern in a graph is to create a separate history node for each operation:
 
 ```mermaid
 flowchart LR
@@ -185,12 +185,12 @@ flowchart LR
     D -->|HAS_AUDIT_EVENT| E3[AuditEvent v3]
 ```
 
-Mỗi `AuditEvent` ghi lại một hành động đã xảy ra. Ví dụ:
+Each `AuditEvent` records an action that occurred. Example:
 
 ```text
 (:Document {
   documentId: "DOC-001",
-  title: "Thiết kế hệ thống",
+  title: "System Design",
   lastModifiedBy: "carol",
   lastModifiedAt: ...,
   version: 3
@@ -202,33 +202,33 @@ Mỗi `AuditEvent` ghi lại một hành động đã xảy ra. Ví dụ:
   actorId: "bob",
   occurredAt: ...,
   entityVersion: 2,
-  beforeTitle: "Thiết kế ban đầu",
-  afterTitle: "Thiết kế hệ thống"
+  beforeTitle: "Initial Design",
+  afterTitle: "System Design"
 })
 ```
 
-Node chính vẫn giữ trạng thái hiện tại và metadata auditing. Mỗi lần thay đổi tạo thêm một node `DocumentAuditEvent` mới; các event cũ không bị ghi đè.
+The main node still holds the current state and auditing metadata. Each change creates a new `DocumentAuditEvent` node; older events are not overwritten.
 
-### Thiết kế các thuộc tính của audit event
+### Designing Audit Event Properties
 
-Một event thường nên có:
+An event should typically include:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 | --- | --- |
-| `eventId` | ID duy nhất của event, hỗ trợ idempotency |
-| `eventType` | Loại hành động, ví dụ `DOCUMENT_CREATED`, `TITLE_CHANGED`, `DOCUMENT_ARCHIVED` |
-| `entityId` hoặc relationship tới entity | Xác định đối tượng bị thay đổi |
-| `actorId` | Người dùng hoặc service account thực hiện |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra |
-| `entityVersion` | Phiên bản entity sau thao tác, nếu có versioning |
-| `before...` / `after...` | Giá trị trước và sau của field được theo dõi |
-| `changedFields` | Danh sách field thay đổi |
-| `correlationId` | Liên kết event với request hoặc workflow |
-| `schemaVersion` | Phiên bản cấu trúc event để hỗ trợ thay đổi schema |
+| `eventId` | Unique ID of the event, supporting idempotency |
+| `eventType` | Type of action, e.g., `DOCUMENT_CREATED`, `TITLE_CHANGED`, `DOCUMENT_ARCHIVED` |
+| `entityId` or relationship to entity | Identifies the modified subject |
+| `actorId` | Performing user or service account |
+| `occurredAt` | Business timestamp when the action happened |
+| `entityVersion` | Entity version after the operation, if versioned |
+| `before...` / `after...` | Before and after values of tracked fields |
+| `changedFields` | List of changed fields |
+| `correlationId` | Links the event to a request or workflow |
+| `schemaVersion` | Event structure version to support schema evolution |
 
-Trong Neo4j, property của node không thể là một map lồng tùy ý. Với dữ liệu trước/sau phức tạp, hãy dùng property phẳng có tên rõ ràng, các node con, hoặc serialize payload thành JSON string nếu chấp nhận đánh đổi khả năng truy vấn theo field. Không đặt Java `Map` trực tiếp làm property node.
+In Neo4j, a node property cannot be an arbitrary nested map. For complex before/after data, use clearly named flat properties, child nodes, or serialize the payload to a JSON string if you accept trading off per-field queryability. Do not pass a Java `Map` directly as a node property.
 
-Tạo uniqueness constraint cho event ID:
+Create a uniqueness constraint for the event ID:
 
 ```cypher
 CREATE CONSTRAINT document_audit_event_id IF NOT EXISTS
@@ -236,11 +236,11 @@ FOR (e:DocumentAuditEvent)
 REQUIRE e.eventId IS UNIQUE
 ```
 
-Nếu business ID của document chưa có constraint, cần tạo uniqueness constraint riêng cho `Document.documentId`.
+If the document's business ID does not yet have a constraint, create a separate uniqueness constraint for `Document.documentId`.
 
-## 6. Ghi entity và audit event trong cùng transaction
+## 6. Writing the Entity and Audit Event in the Same Transaction
 
-Nếu lịch sử là yêu cầu nghiệp vụ bắt buộc, cập nhật entity và thêm audit event trong cùng một Neo4j transaction. Khi một trong hai thao tác thất bại, cả hai phải rollback. Ví dụ service đổi tiêu đề:
+If history is a mandatory business requirement, update the entity and append the audit event within the same Neo4j transaction. When either operation fails, both must roll back. Example title-renaming service:
 
 ```java
 import java.util.Objects;
@@ -310,23 +310,23 @@ public class DocumentService {
 }
 ```
 
-Điểm quan trọng trong ví dụ:
+Key points in this example:
 
-1. Service đọc entity hiện tại và giữ lại giá trị trước khi sửa.
-2. `save(current)` cập nhật entity; nếu entity dùng `@Version`, SDN kiểm tra optimistic locking và trả về version mới.
-3. `Neo4jClient` tạo node event và relationship nối với document.
-4. `@Transactional` bao cả repository và client, nên chúng phải dùng cùng `Driver` và transaction manager Neo4j.
-5. Nếu tạo event thất bại, exception thoát khỏi method khiến cả cập nhật document và event rollback.
+1. The service reads the current entity and retains the value before modification.
+2. `save(current)` updates the entity; if the entity uses `@Version`, SDN checks optimistic locking and returns the new version.
+3. `Neo4jClient` creates the event node and the relationship linking it to the document.
+4. `@Transactional` spans both the repository and the client, so they must share the same Neo4j `Driver` and transaction manager.
+5. If event creation fails, the exception exits the method and rolls back both the document update and the event.
 
-`actorId` trong ví dụ phải lấy từ security context hoặc service identity đã xác thực ở server. Không nhận actor tùy ý từ request body, vì client có thể giả mạo người thực hiện. Trong hệ thống thực tế có thể dùng chung một `AuditorAware` hoặc một abstraction lấy current actor cho cả auditing metadata và audit event.
+`actorId` in the example must come from a server-verified security context or service identity. Do not accept an arbitrary actor from a request body, because clients could spoof the actor. In a real system, a shared `AuditorAware` or current-actor abstraction can serve both auditing metadata and audit events.
 
-`eventId` nên được tạo ở ranh giới command và giữ nguyên khi retry cùng một command. Constraint duy nhất giúp từ chối event trùng ID; nếu cần hỗ trợ client gửi lại request sau khi response bị mất, service nên kiểm tra idempotency key đã được xử lý và trả lại kết quả đã ghi thay vì áp dụng thay đổi lần nữa.
+`eventId` should be generated at the command boundary and kept constant across retries of the same command. The uniqueness constraint rejects duplicate event IDs; if you need to support clients retrying requests after a lost response, the service should check whether the idempotency key has already been processed and return the previously recorded result rather than reapplying the change.
 
-Query custom ở đây tạo event node; nó không tự gọi auditing callback cho entity. `documentRepository.save(...)` là thao tác SDN quản lý metadata auditing, còn custom query chỉ tạo lịch sử. Hãy giữ cả hai trong cùng transaction.
+The custom query here creates the event node; it does not automatically invoke auditing callbacks for the entity. `documentRepository.save(...)` is the SDN operation that manages auditing metadata, while the custom query only records history. Keep both within the same transaction.
 
-## 7. Đọc lịch sử của một entity
+## 7. Reading an Entity's History
 
-Lấy các event theo thứ tự version:
+Retrieve events ordered by version:
 
 ```cypher
 MATCH (d:Document {documentId: $documentId})
@@ -342,98 +342,98 @@ RETURN e.eventId AS eventId,
 ORDER BY e.entityVersion ASC
 ```
 
-Nếu mỗi lần cập nhật entity tạo đúng một event và version được tăng tuần tự, `entityVersion` là thứ tự tốt để trình bày lịch sử của entity. Timestamp có thể trùng nhau hoặc có độ phân giải khác nhau, nên không nên dựa riêng vào timestamp để phân biệt các thay đổi rất gần nhau.
+If each entity update generates exactly one event and version increments sequentially, `entityVersion` provides a reliable order for presenting an entity's history. Timestamps can collide or have varying precision, so do not rely solely on timestamps to order closely spaced changes.
 
-Có thể lấy lần sửa gần nhất từ entity hiện tại bằng auditing metadata, còn lịch sử chi tiết lấy từ các event node. Hai truy vấn phục vụ hai nhu cầu khác nhau.
+You can fetch the latest edit from the current entity via auditing metadata, while fetching detailed history from event nodes. The two queries serve two distinct needs.
 
-## 8. Audit event dạng delta hay revision snapshot?
+## 8. Delta Audit Events or Revision Snapshots?
 
-Có hai cách phổ biến để lưu lịch sử ở cấp ứng dụng:
+There are two common approaches for storing application-level history:
 
-| Chiến lược | Nội dung mỗi record | Ưu điểm | Đánh đổi |
+| Strategy | Contents per Record | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| Delta/event log | Hành động và các field thay đổi, gồm giá trị trước/sau | Nhẹ, dễ trả lời ai thay đổi field nào | Muốn dựng lại toàn bộ entity phải áp dụng các event theo đúng thứ tự |
-| Revision snapshot | Bản chụp đầy đủ trạng thái entity sau mỗi lần lưu | Dễ xem trạng thái tại revision cụ thể | Tốn dung lượng và có thể lặp nhiều dữ liệu |
+| Delta/event log | Action and changed fields, including before/after values | Lightweight; easy to answer who changed which field | Reconstructing the full entity requires replaying events in order |
+| Revision snapshot | Full capture of entity state after each save | Easy to inspect state at a specific revision | Consumes more storage and may duplicate lots of data |
 
-### Delta event
+### Delta Event
 
-Ví dụ một event chỉ lưu field thay đổi:
+Example of an event storing only the changed field:
 
 ```text
 eventType: "DOCUMENT_RENAMED"
 entityVersion: 4
-beforeTitle: "Bản nháp"
-afterTitle: "Bản phát hành"
+beforeTitle: "Draft"
+afterTitle: "Published"
 changedFields: ["title"]
 ```
 
-Delta phù hợp khi giao diện cần timeline hoặc danh sách thay đổi. Khi có nhiều field và kiểu dữ liệu, nên xác định schema event rõ ràng thay vì lưu một map tự do không kiểm soát.
+Delta events fit well when a UI needs a timeline or list of changes. With many fields and data types, define an explicit event schema rather than storing an uncontrolled free-form map.
 
-### Revision snapshot
+### Revision Snapshot
 
-Ví dụ mỗi revision lưu đầy đủ trạng thái cần khôi phục:
+Example where each revision stores the full state needed for restoration:
 
 ```text
 (:Document)-[:HAS_REVISION]->(:DocumentRevision {
   revision: 4,
   capturedAt: ...,
   actorId: "carol",
-  title: "Bản phát hành",
-  body: "Nội dung đầy đủ...",
+  title: "Published",
+  body: "Full content...",
   status: "PUBLISHED"
 })
 ```
 
-Snapshot phù hợp khi cần xem hoặc khôi phục trạng thái cũ nhanh. Có thể lưu snapshot ở mỗi lần thay đổi hoặc theo chu kỳ, kết hợp snapshot gần nhất với delta sau snapshot. Hãy xác định rõ những field nào cần snapshot; tránh lưu token, mật khẩu, dữ liệu nhạy cảm hoặc payload không cần thiết.
+Snapshots fit well when you need to quickly view or restore historical states. Snapshots can be saved on every change or periodically, combining the latest snapshot with subsequent deltas. Clearly define which fields belong in snapshots; avoid storing tokens, passwords, sensitive personal data, or unnecessary payloads.
 
-## 9. Event sourcing có giống audit log không?
+## 9. Is Event Sourcing the Same as an Audit Log?
 
-Audit log và event sourcing có thể dùng các event tương tự, nhưng mục tiêu khác nhau:
+An audit log and event sourcing may use similar-looking events, but their goals differ:
 
-- **Audit log** ghi lại hành động để truy vết, kiểm toán hoặc điều tra. Entity hiện tại thường vẫn là dữ liệu phục vụ đọc/ghi chính.
-- **Event sourcing** xem chuỗi domain event là nguồn sự thật; trạng thái hiện tại được dựng bằng cách áp dụng các event theo thứ tự.
+- An **audit log** records actions for traceability, compliance, or investigation. The current entity usually remains the primary source for reads/writes.
+- **Event sourcing** treats the sequence of domain events as the source of truth; current state is reconstructed by applying events in order.
 
-Không nên gọi một bảng audit đơn giản là event sourcing nếu ứng dụng vẫn cập nhật entity hiện tại độc lập và event không đủ để tái tạo trạng thái. Event sourcing đòi hỏi event schema ổn định, quy tắc versioning, replay, idempotency, xử lý event sai thứ tự và chiến lược snapshot.
+Do not call a simple audit table event sourcing if the application still updates the current entity independently and the events are insufficient to rebuild state. Event sourcing requires stable event schemas, versioning rules, replay, idempotency, out-of-order event handling, and snapshot strategies.
 
-Nếu yêu cầu chỉ là xem ai đã sửa gì, audit-event node append-only thường đơn giản hơn event sourcing đầy đủ.
+If the requirement is simply seeing who changed what, append-only audit-event nodes are usually much simpler than full event sourcing.
 
-## 10. Neo4j CDC: thu thập thay đổi ở cấp database
+## 10. Neo4j CDC: Capturing Changes at the Database Level
 
-Neo4j Change Data Capture (CDC) là khả năng của database để ghi nhận thay đổi node và relationship từ transaction log, sau đó cho phép client truy vấn hoặc tiêu thụ change event. CDC phù hợp khi cần đồng bộ Neo4j sang hệ thống khác, xây dựng pipeline dữ liệu hoặc xử lý thay đổi đã commit mà không phải thêm một audit node cho từng entity.
+Neo4j Change Data Capture (CDC) is a database capability that captures node and relationship changes from the transaction log, allowing clients to query or consume change events. CDC is well suited when you need to sync Neo4j to another system, build data pipelines, or process committed changes without adding an audit node per entity.
 
-Theo tài liệu Neo4j hiện hành, CDC có trên Neo4j Enterprise Edition và các dịch vụ Aura tier được hỗ trợ như AuraDB Business Critical và Virtual Dedicated Cloud. CDC được giới thiệu từ Neo4j 5.13; không mặc định có trên mọi edition hoặc mọi Aura tier.
+According to current Neo4j documentation, CDC is available in Neo4j Enterprise Edition and supported Aura tiers such as AuraDB Business Critical and Virtual Dedicated Cloud. CDC was introduced in Neo4j 5.13; it is not enabled or available by default on every edition or Aura tier.
 
-Hai chế độ capture chính:
+Two primary capture modes:
 
-| Chế độ | Dữ liệu thay đổi |
+| Mode | Change Data |
 | --- | --- |
-| `DIFF` | Các property/label được thêm, cập nhật hoặc xóa |
-| `FULL` | Trạng thái đầy đủ trước và sau của entity thay đổi |
+| `DIFF` | Added, updated, or deleted properties/labels |
+| `FULL` | Full before and after state of modified entities |
 
-CDC mặc định ở trạng thái `OFF`. Với self-managed Enterprise, database có thể được tạo hoặc cấu hình với `txLogEnrichment`:
+CDC defaults to `OFF`. On self-managed Enterprise, a database can be created or configured with `txLogEnrichment`:
 
 ```cypher
 CREATE DATABASE audit_source IF NOT EXISTS
 OPTIONS {txLogEnrichment: "FULL"}
 ```
 
-Hoặc đổi chế độ cho database hiện có:
+Or change the mode for an existing database:
 
 ```cypher
 ALTER DATABASE audit_source SET OPTION txLogEnrichment "DIFF"
 ```
 
-Thao tác bật CDC cần quyền quản trị database phù hợp. Thay đổi giữa `DIFF` và `FULL` làm thay đổi cấu trúc event; consumer phải hỗ trợ format tương ứng.
+Enabling CDC requires appropriate database administration privileges. Switching between `DIFF` and `FULL` alters the event structure; consumers must support the corresponding format.
 
-### Đọc change event bằng CDC procedure
+### Reading Change Events with CDC Procedures
 
-Khi CDC đã được bật, có thể lấy change identifier hiện tại:
+Once CDC is enabled, you can retrieve the current change identifier:
 
 ```cypher
 CALL db.cdc.current()
 ```
 
-Sau khi có một transaction tạo hoặc sửa node, truy vấn thay đổi sau identifier trước đó:
+After a transaction creates or modifies nodes, query changes after the previous identifier:
 
 ```cypher
 CALL db.cdc.query($previousChangeId)
@@ -441,121 +441,121 @@ YIELD id, txId, seq, metadata, event
 RETURN id, txId, seq, metadata, event
 ```
 
-`metadata` chứa thông tin transaction như thời điểm bắt đầu/commit và thông tin user/connection tùy môi trường. `event` mô tả node hoặc relationship bị thay đổi, bao gồm operation và state trước/sau theo capture mode.
+`metadata` contains transaction details such as start/commit timestamps and user/connection information depending on the environment. `event` describes the modified node or relationship, including the operation and before/after state according to the capture mode.
 
-### CDC không tự động trở thành audit history lâu dài
+### CDC Does Not Automatically Become Long-Term Audit History
 
-CDC lưu thông tin trong transaction log. Khả năng đọc lại thay đổi phụ thuộc retention của transaction log; khi log cũ bị prune, consumer không thể tiếp tục truy vấn các change event đã mất. Vì vậy:
+CDC stores data in the transaction log. The ability to re-read changes depends on transaction log retention; once old logs are pruned, consumers can no longer query the lost change events. Therefore:
 
-- Consumer cần checkpoint change identifier và xử lý lại an toàn khi restart.
-- Cần theo dõi lag và cấu hình retention phù hợp downtime tolerance.
-- CDC có overhead ghi transaction log và cần dự trù disk.
-- Thay đổi đi qua đường ghi trực tiếp như một số lệnh import/load có thể không đi qua transaction layer và không được CDC capture.
-- CDC là change stream ở cấp database, không tự biết ý nghĩa nghiệp vụ như “duyệt hợp đồng” hoặc “đổi chủ sở hữu”.
-- `seq` hỗ trợ phân biệt các thay đổi trong cùng transaction, nhưng thứ tự event trả về không nhất thiết phản ánh đúng thứ tự các thao tác được áp dụng bên trong transaction.
+- Consumers must checkpoint change identifiers and resume safely after restarts.
+- Monitor lag and configure retention to match downtime tolerance.
+- CDC introduces transaction log write overhead and requires disk capacity planning.
+- Changes using direct write paths such as certain import/load commands may bypass the transaction layer and not be captured by CDC.
+- CDC is a database-level change stream; it has no inherent knowledge of business semantics like "approve contract" or "transfer ownership".
+- `seq` helps distinguish changes within the same transaction, though the order of returned events does not necessarily reflect the exact execution order of operations inside the transaction.
 
-Nếu yêu cầu kiểm toán phải giữ lịch sử trong nhiều năm, hãy persist CDC event vào kho lưu trữ lâu dài hoặc thiết kế audit log nghiệp vụ. Không dựa vào transaction log retention như chính sách lưu trữ audit vĩnh viễn.
+If compliance requires retaining history for years, persist CDC events to durable storage or design a business audit log. Do not rely on transaction log retention as a permanent audit retention policy.
 
-## 11. So sánh các lựa chọn
+## 11. Comparing the Options
 
-| Tiêu chí | Auditing metadata | Audit-event node | Revision snapshot | Neo4j CDC |
+| Criterion | Auditing Metadata | Audit-Event Node | Revision Snapshot | Neo4j CDC |
 | --- | --- | --- | --- | --- |
-| Ai tạo / ai sửa gần nhất | Có | Có thể lưu | Có thể lưu | Có metadata transaction tùy cấu hình |
-| Lịch sử từng lần sửa | Không | Có | Có | Có trong phạm vi retention |
-| Giá trị trước/sau | Không | Có nếu thiết kế event | Có toàn trạng thái snapshot | Có theo DIFF/FULL |
-| Ý nghĩa nghiệp vụ | Metadata cơ bản | Có thể mô tả domain action | Lưu trạng thái theo revision | Thay đổi ở cấp database |
-| Cùng transaction với entity update | Auditing callback chạy trong persistence | Có thể ghi cùng transaction | Có thể ghi cùng transaction | Được capture từ transaction log |
-| Yêu cầu edition/tier đặc biệt | Không | Không | Không | Có; kiểm tra edition/tier và phiên bản |
-| Lưu trữ lâu dài | Chỉ trạng thái hiện tại | Do ứng dụng quản lý | Do ứng dụng quản lý | Phụ thuộc transaction-log retention nếu chưa export |
+| Who created / last modified | Yes | Can store | Can store | Has transaction metadata depending on configuration |
+| History of every edit | No | Yes | Yes | Yes within retention window |
+| Before/after values | No | Yes if designed into events | Yes, full snapshot state | Yes via DIFF/FULL |
+| Business semantics | Basic metadata | Can describe domain actions | Stores state by revision | Database-level changes |
+| Same transaction as entity update | Auditing callback runs during persistence | Can write in same transaction | Can write in same transaction | Captured from transaction log |
+| Special edition/tier required | No | No | No | Yes; check edition/tier and version |
+| Long-term storage | Current state only | Managed by application | Managed by application | Depends on transaction-log retention if not exported |
 
-Gợi ý chọn:
+Selection guidance:
 
-- Chỉ cần hiển thị người sửa cuối và thời điểm sửa: dùng auditing metadata.
-- Cần timeline ai thay đổi field nào: dùng audit-event node append-only.
-- Cần xem hoặc khôi phục trạng thái đầy đủ tại từng revision: dùng revision snapshot.
-- Cần đồng bộ thay đổi database tới nhiều hệ thống: cân nhắc CDC và consumer riêng.
-- Cần tái tạo trạng thái từ chuỗi domain event: thiết kế event sourcing có chủ đích.
+- Only need to display last editor and timestamp: use auditing metadata.
+- Need a timeline of who changed which field: use append-only audit-event nodes.
+- Need to view or restore full state at each revision: use revision snapshots.
+- Need to synchronize database changes to multiple systems: consider CDC and a dedicated consumer.
+- Need to reconstruct state from a stream of domain events: deliberately design event sourcing.
 
-## 12. Application event, callback và outbox
+## 12. Application Events, Callbacks, and Outbox
 
-Entity callback và application event không tự thay thế audit history:
+Entity callbacks and application events do not automatically replace audit history:
 
-- `BeforeBindCallback` chạy trước khi entity được bind; phù hợp chuẩn hóa hoặc bổ sung metadata, nhưng không tự giữ lại giá trị cũ nếu ứng dụng không đọc và lưu chúng.
-- Application event có thể thông báo rằng một hành động đã xảy ra. Listener chạy bất đồng bộ hoặc sau commit không mặc nhiên cùng transaction với entity update.
-- Nếu ghi audit event trong Neo4j là yêu cầu bắt buộc, tạo event node trong cùng transaction với entity update.
-- Nếu cần phát event ra Kafka, webhook hoặc hệ thống ngoài, dùng outbox pattern hoặc cơ chế giao nhận đáng tin cậy. Gửi trực tiếp message trước commit có thể tạo thông báo cho một thay đổi sau đó bị rollback.
+- `BeforeBindCallback` runs before entity binding; suitable for normalizing or enriching metadata, but does not retain old values unless the application reads and stores them.
+- Application events can notify that an action occurred. Listeners running asynchronously or after commit do not automatically share the entity update's transaction.
+- If recording an audit event in Neo4j is mandatory, create the event node within the same transaction as the entity update.
+- If publishing events to Kafka, webhooks, or external systems, use the outbox pattern or a reliable delivery mechanism. Sending messages directly before commit can emit notifications for changes that later roll back.
 
-Một thiết kế outbox thường ghi `OutboxEvent` trong cùng transaction với entity, sau đó worker đọc và publish; consumer phải idempotent vì message có thể được gửi lại.
+An outbox design typically writes an `OutboxEvent` in the same transaction as the entity, after which a worker reads and publishes it; consumers must be idempotent because messages may be redelivered.
 
-## 13. Những lưu ý về bảo mật và chất lượng lịch sử
+## 13. Security and History Quality Considerations
 
-**Audit log nên append-only.** Hạn chế quyền sửa/xóa event sau khi ghi. Nếu cần sửa sai lịch sử, tạo một event hiệu chỉnh mới và giữ lại dấu vết trước đó.
+**Audit logs should be append-only.** Restrict edit/delete permissions on events after writing. If historical corrections are needed, append a new compensating event while preserving the prior trail.
 
-**Ghi actor từ nguồn đáng tin cậy.** Lấy actor từ security context hoặc service identity đã xác thực. Không tin actorId do client tự gửi.
+**Record actors from trusted sources.** Obtain the actor from a verified security context or service identity. Never trust a client-supplied `actorId`.
 
-**Chỉ lưu dữ liệu cần thiết.** Tránh sao chép mật khẩu, token, dữ liệu cá nhân nhạy cảm hoặc nội dung lớn vào before/after payload. Có thể lưu tên field và giá trị đã được mask.
+**Store only necessary data.** Avoid copying passwords, tokens, sensitive personal data, or large payloads into before/after fields. Store field names and masked values where appropriate.
 
-**Đặt chính sách retention.** Xác định thời gian giữ event, quy trình archive, xóa theo yêu cầu pháp lý và cách xử lý backup. Append-only không có nghĩa là giữ mọi dữ liệu vô thời hạn bất kể chính sách.
+**Establish a retention policy.** Define event retention duration, archival workflows, legal deletion compliance, and backup handling. Append-only does not mean keeping all data indefinitely regardless of policy.
 
-**Bảo đảm idempotency.** Nếu request có thể retry, dùng event ID ổn định cho một command hoặc một idempotency key để tránh tạo hai audit event cho cùng một thao tác nghiệp vụ.
+**Ensure idempotency.** If requests can be retried, use a stable event ID per command or an idempotency key to avoid creating duplicate audit events for the same business operation.
 
-**Giữ thứ tự.** Dùng entity version hoặc sequence do ứng dụng quản lý để sắp xếp event cho một entity. Không giả định timestamp có thể phân biệt mọi thay đổi xảy ra gần như đồng thời.
+**Preserve ordering.** Use entity version or an application-managed sequence to order events for an entity. Do not assume timestamps can disambiguate nearly simultaneous changes.
 
-**Không dùng audit log thay cho optimistic locking.** Audit log cho biết thay đổi đã xảy ra; `@Version` giúp phát hiện stale update. Hệ thống có thể cần cả hai.
+**Do not use an audit log in place of optimistic locking.** An audit log shows that a change occurred; `@Version` detects stale updates. A system may need both.
 
-## 14. Kiểm thử auditing và lịch sử
+## 14. Testing Auditing and History
 
-Một integration test nên xác minh cả metadata hiện tại và lịch sử:
+An integration test should verify both current metadata and history:
 
-1. Tạo document dưới actor `alice`; xác minh `createdBy` và `createdAt` được điền.
-2. Đổi tiêu đề dưới actor `bob`; xác minh `lastModifiedBy` và `lastModifiedAt` phản ánh lần sửa mới.
-3. Đổi tiêu đề lần nữa dưới actor `carol`; xác minh metadata hiện tại chuyển sang `carol`.
-4. Truy vấn `DocumentAuditEvent`; xác minh có đủ hai event, actor đúng và giá trị before/after đúng.
-5. Gây lỗi khi tạo audit event; xác minh document update cũng rollback.
-6. Gửi lại cùng command/idempotency key; xác minh không sinh event trùng.
-7. Kiểm tra người dùng không có quyền đọc audit history không thể truy cập node event.
+1. Create a document as actor `alice`; verify `createdBy` and `createdAt` are populated.
+2. Rename the title as actor `bob`; verify `lastModifiedBy` and `lastModifiedAt` reflect the new edit.
+3. Rename the title again as actor `carol`; verify current metadata updates to `carol`.
+4. Query `DocumentAuditEvent`; verify both events exist with the right actors and before/after values.
+5. Inject a failure during audit event creation; verify the document update also rolls back.
+6. Resend the same command/idempotency key; verify no duplicate event is generated.
+7. Verify users without permission to read audit history cannot access event nodes.
 
-Ví dụ kỳ vọng sau hai lần sửa:
+Expected results after two edits:
 
-| Nguồn đọc | Kết quả |
+| Source | Result |
 | --- | --- |
-| Node `Document` | `createdBy = alice`, `lastModifiedBy = carol` |
-| Event 1 | `actorId = bob`, title từ `Bản nháp` sang `Thiết kế` |
-| Event 2 | `actorId = carol`, title từ `Thiết kế` sang `Bản phát hành` |
+| `Document` node | `createdBy = alice`, `lastModifiedBy = carol` |
+| Event 1 | `actorId = bob`, title from `Draft` to `Design` |
+| Event 2 | `actorId = carol`, title from `Design` to `Published` |
 
-Test cần chạy với Neo4j thật hoặc Testcontainers để xác minh transaction rollback và mapping. Mock callback đơn lẻ không chứng minh audit node đã commit cùng entity.
+Tests must run against real Neo4j or Testcontainers to verify transaction rollbacks and mapping. Unit mocking a standalone callback does not prove that audit nodes committed alongside the entity.
 
-## 15. Lỗi thường gặp
+## 15. Common Issues
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Chỉ thấy người sửa cuối | Dùng `@LastModifiedBy` như thể nó là lịch sử | Thêm audit-event log hoặc revision snapshot |
-| Không có giá trị trước khi sửa | Chỉ lưu entity sau khi thay đổi | Đọc giá trị cũ trước khi mutate hoặc dùng snapshot/CDC |
-| Entity update thành công nhưng thiếu event | Ghi event ngoài transaction hoặc swallow exception | Ghi cùng transaction và để lỗi rollback |
-| Event bị tạo trùng khi retry | Không có idempotency key/event ID ổn định | Dùng event ID duy nhất và constraint |
-| Custom Cypher không cập nhật auditing field | Bỏ qua SDN auditing callback | Cập nhật metadata tường minh hoặc dùng SDN persistence path |
-| Không thể xem thay đổi cũ qua CDC | Transaction log đã bị prune hoặc CDC chưa bật | Kiểm tra mode, retention và checkpoint; persist event dài hạn |
-| Không biết ai thực hiện thay đổi | `AuditorAware` không lấy được principal | Cấu hình auditor từ security context/service identity |
-| Audit event chứa dữ liệu nhạy cảm | Lưu toàn bộ payload không lọc | Mask/redact và giới hạn field được ghi |
+| Only the last editor is visible | Treating `@LastModifiedBy` as if it were history | Add an audit-event log or revision snapshots |
+| No before-edit values | Only saving the entity after mutation | Read old values before mutating, or use snapshots/CDC |
+| Entity update succeeds but event is missing | Writing event outside the transaction or swallowing exceptions | Write in the same transaction and let failures trigger rollback |
+| Duplicate events created on retry | Missing idempotency key / stable event ID | Use a unique event ID and constraint |
+| Custom Cypher does not update auditing fields | Bypassing SDN auditing callbacks | Update metadata explicitly or use the SDN persistence path |
+| Cannot see older changes via CDC | Transaction log pruned or CDC not enabled | Check mode, retention, and checkpoints; persist events long-term |
+| Unknown who performed the change | `AuditorAware` fails to retrieve principal | Configure auditor from security context/service identity |
+| Audit event contains sensitive data | Saving unfiltered full payloads | Mask/redact and restrict recorded fields |
 
-## 16. Checklist chọn chiến lược
+## 16. Strategy Selection Checklist
 
-1. Xác định chỉ cần metadata lần tạo/sửa gần nhất hay cần lịch sử từng lần.
-2. Dùng `@Created*` và `@LastModified*` cho metadata hiện tại.
-3. Dùng `@Version` riêng cho optimistic locking; không coi version là lịch sử.
-4. Nếu cần audit nghiệp vụ, thiết kế event schema và node append-only.
-5. Ghi entity và audit event trong cùng Neo4j transaction.
-6. Lưu actor, thời điểm, event type, entity version, correlation ID và before/after cần thiết.
-7. Tạo uniqueness constraint cho event ID và business ID phù hợp.
-8. Nếu cần snapshot, xác định đầy đủ field và chính sách retention.
-9. Chỉ chọn CDC khi edition/tier hỗ trợ; cấu hình mode, retention và consumer checkpoint.
-10. Kiểm thử rollback, retry, idempotency, quyền truy cập và dữ liệu nhạy cảm.
+1. Decide whether you only need creation/last-modified metadata or per-change history.
+2. Use `@Created*` and `@LastModified*` for current metadata.
+3. Use `@Version` separately for optimistic locking; do not treat version as history.
+4. If business auditing is required, design an event schema and append-only nodes.
+5. Write the entity and audit event in the same Neo4j transaction.
+6. Store actor, timestamp, event type, entity version, correlation ID, and necessary before/after values.
+7. Create uniqueness constraints for event IDs and business IDs as appropriate.
+8. If snapshots are needed, define all included fields and retention policies.
+9. Choose CDC only when edition/tier supports it; configure mode, retention, and consumer checkpoints.
+10. Test rollback, retries, idempotency, access control, and sensitive data handling.
 
-## Kết luận
+## Conclusion
 
-Spring Data Auditing trả lời ai tạo entity và ai sửa entity gần nhất; nó không lưu lại toàn bộ các lần sửa. `@Version` hỗ trợ optimistic locking chứ không phải audit trail. Khi cần lịch sử nghiệp vụ, hãy ghi các `AuditEvent` append-only hoặc revision snapshot và commit chúng cùng entity trong một transaction Neo4j. Khi cần capture thay đổi ở cấp database để tích hợp hệ thống, Neo4j CDC là lựa chọn riêng nhưng phụ thuộc edition/tier, cấu hình và retention của transaction log. Chọn đúng cơ chế theo câu hỏi mà ứng dụng cần trả lời, đồng thời bảo vệ actor, dữ liệu nhạy cảm, thứ tự và tính bất biến của lịch sử.
+Spring Data Auditing answers who created an entity and who last modified it; it does not retain a record of all edits. `@Version` supports optimistic locking rather than serving as an audit trail. When business history is needed, write append-only `AuditEvent` nodes or revision snapshots and commit them alongside the entity in a single Neo4j transaction. When database-level change capture is needed for system integration, Neo4j CDC is a separate option that depends on edition/tier, configuration, and transaction log retention. Choose the right mechanism for the questions your application needs to answer, while protecting actor integrity, sensitive data, ordering, and historical immutability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1 — Auditing](https://docs.spring.io/spring-data/neo4j/reference/auditing.html)
 - [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html)

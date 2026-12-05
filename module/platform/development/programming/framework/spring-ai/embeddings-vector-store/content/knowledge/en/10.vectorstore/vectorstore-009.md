@@ -1,35 +1,35 @@
-# Truy cập client gốc bằng getNativeClient và kiểm soát phụ thuộc đặc thù
+# Accessing the Native Client with getNativeClient and Controlling Backend-Specific Coupling
 
-Spring AI cung cấp `VectorStore` để ứng dụng thêm tài liệu, xóa dữ liệu và tìm kiếm theo độ tương đồng mà không phải phụ thuộc trực tiếp vào API của từng vector database. Tuy nhiên, đôi khi ứng dụng cần một thao tác riêng của backend, chẳng hạn chạy câu SQL chẩn đoán trên PostgreSQL, dùng API quản trị index của nhà cung cấp hoặc truy cập một tính năng chưa được abstraction của Spring AI biểu diễn.
+Spring AI provides `VectorStore` so applications can add documents, delete data, and run similarity searches without coupling directly to each vector database's API. Sometimes, however, an application needs a backend-specific operation, such as running diagnostic SQL on PostgreSQL, invoking a vendor's index management API, or accessing a feature not yet modeled by Spring AI's abstraction.
 
-Trong các trường hợp đó, một số implementation của `VectorStore` cung cấp `getNativeClient()` để lấy client gốc mà chúng đang sử dụng. Phương thức này là một lối truy cập có chủ đích đến tính năng đặc thù của backend. Nó hữu ích khi abstraction chưa đủ, nhưng cũng khiến code phụ thuộc vào loại vector store, client SDK và cấu hình hạ tầng cụ thể.
+In those cases, certain `VectorStore` implementations expose `getNativeClient()` to retrieve the underlying client they use. This method is an intentional escape hatch to backend-specific capabilities. It is useful when the abstraction falls short, yet it also couples code to a specific vector store type, client SDK, and infrastructure configuration.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần biết cách lấy native client an toàn, nhận diện đúng kiểu client, sử dụng nó cho tác vụ đặc thù và giữ ranh giới giữa code portable với code phụ thuộc PGvector hoặc nhà cung cấp khác.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, it is important to know how to obtain the native client safely, identify its exact type, use it for targeted tasks, and keep a clean boundary between portable code and code tied to PGvector or another provider.
 
-## 1. VectorStore abstraction và native client
+## 1. The VectorStore Abstraction and Native Clients
 
-`VectorStore` định nghĩa các thao tác chung mà ứng dụng RAG thường cần:
+`VectorStore` defines the common operations a RAG application typically requires:
 
-- `add(List<Document>)` để thêm document và tạo embedding thông qua model được cấu hình.
-- `similaritySearch(...)` để tìm các document gần với câu hỏi.
-- `delete(...)` để xóa theo ID hoặc metadata filter.
-- Các khả năng bổ sung như `upsert(...)` tùy implementation và phiên bản Spring AI.
+- `add(List<Document>)` to insert documents and generate embeddings through the configured model.
+- `similaritySearch(...)` to locate documents close to a query.
+- `delete(...)` to remove records by ID or metadata filter.
+- Additional capabilities such as `upsert(...)` depending on the implementation and Spring AI version.
 
-Nhờ abstraction, service nghiệp vụ có thể gọi `vectorStore.add(...)` hoặc `vectorStore.similaritySearch(...)` mà không cần biết backend là PGvector, Redis, Qdrant hay một hệ thống khác.
+Thanks to this abstraction, business services can call `vectorStore.add(...)` or `vectorStore.similaritySearch(...)` without knowing whether the backend is PGvector, Redis, Qdrant, or another system.
 
-Native client là đối tượng client hoặc API cấp thấp của implementation cụ thể. Ví dụ:
+A native client is the low-level client object or API of a specific implementation. Examples:
 
-| Vector store | Native client được tài liệu Spring AI công bố | Ví dụ tác vụ đặc thù |
+| Vector Store | Native Client Documented by Spring AI | Example Specialized Task |
 |---|---|---|
-| `PgVectorStore` | `JdbcTemplate` | SQL chẩn đoán, truy vấn catalog PostgreSQL hoặc thống kê index |
-| `CoherenceVectorStore` | Coherence `Session` | Dùng API riêng của Coherence |
-| `BedrockKnowledgeBaseVectorStore` | `BedrockAgentRuntimeClient` | Gọi thao tác đặc thù của Bedrock Knowledge Bases |
+| `PgVectorStore` | `JdbcTemplate` | Diagnostic SQL, querying PostgreSQL catalogs, or index statistics |
+| `CoherenceVectorStore` | Coherence `Session` | Invoking Coherence-specific APIs |
+| `BedrockKnowledgeBaseVectorStore` | `BedrockAgentRuntimeClient` | Calling Bedrock Knowledge Bases-specific operations |
 
-Không phải mọi `VectorStore` đều cung cấp native client. Phương thức trên interface có implementation mặc định trả về `Optional.empty()`; một vector store cụ thể chỉ trả client khi implementation đó hỗ trợ và override phương thức.
+Not every `VectorStore` exposes a native client. The interface method has a default implementation returning `Optional.empty()`; a concrete vector store returns a client only if that implementation supports and overrides the method.
 
-## 2. Hợp đồng của getNativeClient()
+## 2. The Contract of getNativeClient()
 
-Trong Spring AI 2.1.x, phương thức trên `VectorStore` có dạng:
+In Spring AI 2.1.x, the method on `VectorStore` has the form:
 
 ```java
 default <T> Optional<T> getNativeClient() {
@@ -37,20 +37,20 @@ default <T> Optional<T> getNativeClient() {
 }
 ```
 
-Phương thức trả về `Optional<T>` vì client có thể không tồn tại. Kiểu `T` được xác định theo client mà ứng dụng mong đợi, ví dụ `JdbcTemplate` với PGvector hoặc `Session` với Coherence.
+The method returns `Optional<T>` because a client may not be available. The type `T` is specified according to the client expected by the application, such as `JdbcTemplate` for PGvector or `Session` for Coherence.
 
-Có hai điều quan trọng cần nhớ:
+Two important rules apply:
 
-1. Nếu implementation không hỗ trợ native client, kết quả là `Optional.empty()`. Ứng dụng cần xử lý trường hợp này thay vì gọi `get()` một cách trực tiếp.
-2. Do Java type erasure, kiểu generic `T` không được kiểm tra ở runtime. Khai báo `Optional<JdbcTemplate>` không khiến Spring AI tự xác nhận rằng client thực tế là `JdbcTemplate`. Nếu truyền sai kiểu kỳ vọng, lỗi ép kiểu có thể xuất hiện khi lấy giá trị.
+1. If an implementation does not support a native client, the result is `Optional.empty()`. Applications must handle this case instead of calling `get()` blindly.
+2. Due to Java type erasure, the generic type `T` is not checked at runtime. Declaring `Optional<JdbcTemplate>` does not make Spring AI verify that the actual client is a `JdbcTemplate`. Passing the wrong expected type can trigger a cast exception when extracting the value.
 
-Vì vậy, chỉ yêu cầu kiểu client cụ thể khi đã biết rõ implementation của vector store và tài liệu của implementation xác nhận kiểu trả về. Nếu chỉ có một tham chiếu `VectorStore` tổng quát hoặc cấu hình có thể đổi backend, hãy nhận `Optional<?>` và kiểm tra kiểu bằng `instanceof` trước khi sử dụng.
+Therefore, request a concrete client type only when you know the vector store implementation for certain and its documentation confirms the return type. If holding a generic `VectorStore` reference or if the backend can change via configuration, receive `Optional<?>` and check the type with `instanceof` before use.
 
-## 3. Lấy JdbcTemplate từ PgVectorStore
+## 3. Obtaining JdbcTemplate from PgVectorStore
 
-Tài liệu PGvector của Spring AI xác nhận `PgVectorStore` cung cấp native client là `JdbcTemplate`. Đây là client Spring JDBC được dùng để giao tiếp với PostgreSQL.
+Spring AI's PGvector documentation confirms that `PgVectorStore` exposes `JdbcTemplate` as its native client. This is the Spring JDBC client used to communicate with PostgreSQL.
 
-Ví dụ service dưới đây dùng kiểu cụ thể `PgVectorStore`, sau đó lấy `JdbcTemplate` và thực hiện truy vấn chỉ đọc để đếm số dòng trong bảng vector mặc định:
+The service example below uses the concrete `PgVectorStore` type, retrieves `JdbcTemplate`, and runs a read-only query to count rows in the default vector table:
 
 ```java
 import java.util.Optional;
@@ -74,7 +74,7 @@ public class PgVectorDiagnosticsService {
 
         JdbcTemplate jdbcTemplate = nativeClient.orElseThrow(
             () -> new IllegalStateException(
-                "PgVectorStore không cung cấp JdbcTemplate native client"
+                "PgVectorStore does not provide a JdbcTemplate native client"
             )
         );
 
@@ -88,15 +88,15 @@ public class PgVectorDiagnosticsService {
 }
 ```
 
-Ví dụ giả định bảng có tên `public.vector_store`. Nếu ứng dụng cấu hình schema hoặc table khác bằng `schema-name` và `table-name`, câu SQL phải dùng đúng tên đã cấu hình. Tên bảng trong ví dụ là hằng số do ứng dụng kiểm soát; không ghép trực tiếp tên bảng hoặc điều kiện SQL tùy ý từ input của người dùng.
+This example assumes the table is named `public.vector_store`. If the application configures a custom schema or table via `schema-name` and `table-name`, the SQL query must use the exact configured name. The table name here is an application-controlled constant; never concatenate arbitrary table names or SQL predicates from user input.
 
-Đăng ký `PgVectorStore` dưới kiểu cụ thể giúp ý định phụ thuộc backend thể hiện ngay ở constructor. Nếu service chỉ inject `VectorStore`, code sẽ ít gắn với PGvector hơn, nhưng khi cần native client phải xác minh implementation thực tế trước khi dùng.
+Injecting the concrete `PgVectorStore` type makes the backend dependency explicit right in the constructor. If a service injects only `VectorStore`, the code stays less coupled to PGvector, but when requesting a native client it must verify the runtime implementation before use.
 
-## 4. Lấy native client khi chỉ có VectorStore
+## 4. Obtaining the Native Client When Holding Only VectorStore
 
-Trong một số ứng dụng, service nhận `VectorStore` thông qua abstraction. Nếu backend có thể thay đổi theo cấu hình, không nên giả định native client luôn là `JdbcTemplate`.
+In some applications, services receive `VectorStore` via the abstraction. If the backend can change across configurations, do not assume the native client is always `JdbcTemplate`.
 
-Có thể kiểm tra kiểu client lúc chạy:
+You can check the client type at runtime:
 
 ```java
 import java.util.Optional;
@@ -124,17 +124,17 @@ public class OptionalNativeClientService {
 }
 ```
 
-Cách này xử lý được cả hai trường hợp: implementation trả `Optional.empty()` hoặc implementation trả một native client thuộc kiểu khác. Nếu client không phải `JdbcTemplate`, kết quả sau cùng cũng là `Optional.empty()` và service có thể tiếp tục dùng API chung của `VectorStore`.
+This handles both cases: the implementation returning `Optional.empty()` or returning a native client of a different type. If the client is not a `JdbcTemplate`, the final result is `Optional.empty()` and the service can fall back to the standard `VectorStore` API.
 
-Không nên viết `Optional<JdbcTemplate> client = vectorStore.getNativeClient()` chỉ vì ứng dụng hiện tại đang dùng PGvector nếu service được thiết kế để có thể chạy với backend khác. Generic type không phải cơ chế phát hiện backend ở runtime.
+Avoid writing `Optional<JdbcTemplate> client = vectorStore.getNativeClient()` simply because the application currently uses PGvector if the service is designed to run against other backends. Generic types are not a runtime backend detection mechanism.
 
-## 5. Ví dụ native client khác: Coherence và Bedrock
+## 5. Other Native Client Examples: Coherence and Bedrock
 
-Spring AI cũng minh họa native client cho một số vector store khác:
+Spring AI also documents native clients for several other vector stores:
 
 ### Coherence
 
-`CoherenceVectorStore` cung cấp Coherence `Session`:
+`CoherenceVectorStore` exposes a Coherence `Session`:
 
 ```java
 import java.util.Optional;
@@ -145,13 +145,13 @@ import org.springframework.ai.vectorstore.coherence.CoherenceVectorStore;
 Optional<Session> nativeClient = coherenceVectorStore.getNativeClient();
 
 nativeClient.ifPresent(session -> {
-    // Gọi API đặc thù của Coherence khi thật sự cần.
+    // Call Coherence-specific APIs only when truly needed.
 });
 ```
 
 ### Amazon Bedrock Knowledge Bases
 
-`BedrockKnowledgeBaseVectorStore` cung cấp `BedrockAgentRuntimeClient`:
+`BedrockKnowledgeBaseVectorStore` exposes `BedrockAgentRuntimeClient`:
 
 ```java
 import java.util.Optional;
@@ -163,31 +163,31 @@ Optional<BedrockAgentRuntimeClient> nativeClient =
     bedrockKnowledgeBaseVectorStore.getNativeClient();
 
 nativeClient.ifPresent(client -> {
-    // Gọi API riêng của Bedrock Knowledge Bases.
+    // Call Bedrock Knowledge Bases-specific APIs.
 });
 ```
 
-Các import và dependency của ví dụ phụ thuộc starter/adapter tương ứng. Không đưa SDK của Coherence hoặc Bedrock vào ứng dụng chỉ để minh họa `getNativeClient()`; hãy thêm chúng khi dự án thật sự dùng backend đó.
+Imports and dependencies for these examples belong to their respective starters/adapters. Do not pull Coherence or Bedrock SDKs into an application merely to illustrate `getNativeClient()`; add them only when the project actually uses that backend.
 
-## 6. Khi nào nên dùng native client?
+## 6. When Should You Use the Native Client?
 
-Native client phù hợp khi có yêu cầu cụ thể mà abstraction chung chưa cung cấp, chẳng hạn:
+The native client fits concrete needs not yet provided by the common abstraction, such as:
 
-- Chạy truy vấn SQL chỉ đọc để chẩn đoán số lượng bản ghi, index hoặc trạng thái bảng PGvector.
-- Đọc thông tin quản trị, thống kê hoặc trạng thái cluster qua API riêng của backend.
-- Sử dụng tính năng tìm kiếm, filter hoặc quản lý index đặc thù mà adapter Spring AI chưa expose.
-- Tích hợp một thao tác quản trị của nhà cung cấp vào quy trình vận hành.
-- Điều tra sự cố ở tầng database/client mà API `VectorStore` không cung cấp đủ thông tin.
+- Running read-only diagnostic SQL queries for row counts, indexes, or PGvector table health.
+- Reading administrative metadata, metrics, or cluster status via backend-specific APIs.
+- Leveraging specialized search, filtering, or index management features not yet exposed by the Spring AI adapter.
+- Integrating a vendor administrative operation into operational workflows.
+- Investigating database/client-layer issues where the `VectorStore` API lacks sufficient visibility.
 
-Trước khi dùng native client, hãy kiểm tra liệu `VectorStore`, `VectorStoreRetriever`, `SearchRequest`, metadata filter hoặc builder của adapter đã có API đáp ứng nhu cầu chưa. Nếu đã có, dùng abstraction sẽ giữ code dễ thay backend và dễ kiểm thử hơn.
+Before reaching for the native client, verify whether `VectorStore`, `VectorStoreRetriever`, `SearchRequest`, metadata filters, or the adapter builder already cover your need. When they do, staying on the abstraction keeps code easier to port across backends and easier to test.
 
-Một quy tắc thực tế là giữ native client trong một adapter hoặc service hạ tầng nhỏ. Service nghiệp vụ nên gọi một interface nội bộ như `VectorIndexDiagnostics` thay vì phụ thuộc trực tiếp `JdbcTemplate`, `Session` hoặc SDK của nhà cung cấp.
+A practical rule is to confine the native client to a small infrastructure adapter or service. Business services should call an internal interface such as `VectorIndexDiagnostics` rather than depending directly on `JdbcTemplate`, `Session`, or vendor SDKs.
 
-## 7. Kiểm soát phụ thuộc vào native client
+## 7. Controlling Coupling to the Native Client
 
-### 7.1. Đóng gói phần phụ thuộc backend
+### 7.1. Encapsulating Backend Dependencies
 
-Không để kiểu native client lan qua nhiều tầng. Ví dụ, nếu chỉ cần thống kê index, có thể định nghĩa interface nội bộ:
+Do not let native client types leak across multiple layers. For example, if you only need index statistics, define an internal interface:
 
 ```java
 public interface VectorIndexDiagnostics {
@@ -196,7 +196,7 @@ public interface VectorIndexDiagnostics {
 }
 ```
 
-Implementation cho PGvector sẽ sử dụng `PgVectorStore` và `JdbcTemplate` bên trong:
+The PGvector implementation uses `PgVectorStore` and `JdbcTemplate` internally:
 
 ```java
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
@@ -216,7 +216,7 @@ public class PgVectorIndexDiagnostics implements VectorIndexDiagnostics {
     public long countDocuments() {
         JdbcTemplate jdbc = vectorStore.getNativeClient()
             .orElseThrow(() -> new IllegalStateException(
-                "Không lấy được JdbcTemplate từ PgVectorStore"
+                "Unable to obtain JdbcTemplate from PgVectorStore"
             ));
 
         Long count = jdbc.queryForObject(
@@ -229,95 +229,95 @@ public class PgVectorIndexDiagnostics implements VectorIndexDiagnostics {
 }
 ```
 
-Nếu chuyển sang backend khác, ứng dụng chỉ cần cung cấp implementation khác cho `VectorIndexDiagnostics`; các service nghiệp vụ vẫn dùng cùng interface.
+If you switch to another backend, the application simply supplies another `VectorIndexDiagnostics` implementation; business services continue using the same interface.
 
-### 7.2. Quản lý dependency theo adapter
+### 7.2. Scoping Dependencies per Adapter
 
-Dependency của native client nên nằm ở module hoặc package tích hợp backend tương ứng. Ví dụ:
+Native client dependencies should reside in the corresponding backend integration module or package. For instance:
 
-- PGvector: Spring JDBC, PostgreSQL driver và starter/adapter PGvector.
-- Coherence: Coherence client và adapter Coherence của Spring AI.
-- Bedrock: AWS SDK Bedrock Agent Runtime và adapter Bedrock Knowledge Base.
+- PGvector: Spring JDBC, PostgreSQL driver, and the PGvector starter/adapter.
+- Coherence: Coherence client and Spring AI Coherence adapter.
+- Bedrock: AWS SDK Bedrock Agent Runtime and Bedrock Knowledge Base adapter.
 
-Không nên để code domain hoặc use case import trực tiếp SDK của từng vector database. Cách đó khiến thay backend kéo theo thay đổi nhiều tầng và làm tăng chi phí bảo trì.
+Do not let domain or use-case code import vector-database-specific SDKs directly. Doing so spreads backend swaps across multiple layers and drives up maintenance costs.
 
-### 7.3. Giữ API chung cho thao tác thông thường
+### 7.3. Keeping the Common API for Standard Operations
 
-Thêm document, tìm kiếm tương đồng và xóa document nên tiếp tục đi qua `VectorStore` khi API chung đáp ứng yêu cầu. Nếu thực hiện các thao tác đó bằng native client, ứng dụng phải tự xử lý những chi tiết mà adapter Spring AI vốn đã quản lý, như tạo embedding, ánh xạ metadata, định dạng vector, filter và mapping kết quả.
+Adding documents, similarity search, and deleting documents should continue flowing through `VectorStore` whenever the common API meets requirements. Performing those operations via the native client forces the application to reimplement details already managed by the Spring AI adapter, such as embedding generation, metadata mapping, vector formatting, filtering, and result mapping.
 
-Ví dụ, không nên tự viết SQL insert vào bảng PGvector để thay thế `vectorStore.add(...)` nếu mục tiêu chỉ là lưu `Document`. SQL trực tiếp có thể bỏ qua bước embedding hoặc ghi sai số chiều, metadata và định dạng vector.
+For example, do not write manual SQL inserts into the PGvector table to replace `vectorStore.add(...)` when the goal is simply storing `Document` records. Direct SQL can bypass embedding generation or write incorrect dimensions, metadata, or vector formats.
 
-## 8. Rủi ro khi dùng native client để ghi dữ liệu
+## 8. Risks When Using the Native Client to Write Data
 
-Native client có quyền thao tác thấp hơn ở backend nên cũng có thể phá vỡ các giả định của `VectorStore` nếu được sử dụng tùy tiện.
+Because the native client operates at a lower level on the backend, careless use can break `VectorStore` invariants.
 
-| Rủi ro | Hệ quả | Cách kiểm soát |
+| Risk | Consequence | Control |
 |---|---|---|
-| Ghi trực tiếp vào bảng vector với schema sai | Adapter không đọc được content, metadata hoặc embedding | Dùng `VectorStore.add/upsert` cho ghi dữ liệu thông thường |
-| Ghi vector sai số chiều | Truy vấn lỗi hoặc không tìm thấy kết quả phù hợp | Đồng bộ dimensions giữa model và index |
-| Dùng embedding model khác | Vector có thể cùng số chiều nhưng thuộc không gian khác | Quản lý model/version và re-index khi thay đổi |
-| Bỏ qua metadata bắt buộc | Filter tenant, version hoặc quyền truy cập hoạt động sai | Duy trì metadata schema ở ingestion service |
-| Tạo index hoặc đổi schema thủ công | Cấu hình adapter không còn khớp database | Quản lý DDL bằng migration và kiểm thử với adapter |
-| Xóa trực tiếp không đồng bộ trạng thái nguồn | Tài liệu vẫn xuất hiện ở hệ thống nghiệp vụ hoặc bị mất dấu vết | Thực hiện lifecycle xóa qua service quản lý nguồn và index |
-| Native operation không có observability tương đương | Khó theo dõi latency, lỗi và metrics của vector store | Bổ sung tracing/metrics cho đường native riêng |
+| Writing directly to the vector table with wrong schema | Adapter fails to read content, metadata, or embeddings | Use `VectorStore.add/upsert` for standard writes |
+| Writing vectors with wrong dimensions | Queries fail or return no relevant matches | Align dimensions between model and index |
+| Using a different embedding model | Vectors may match dimensions yet sit in another space | Manage model/version and re-index on changes |
+| Omitting required metadata | Tenant, version, or access filters malfunction | Enforce metadata schema in ingestion service |
+| Creating indexes or altering schema manually | Adapter config diverges from database state | Manage DDL via migrations and test with adapter |
+| Direct deletion out of sync with source state | Documents linger in business systems or lose audit trail | Execute lifecycle deletions through source and index services |
+| Native operations lack equivalent observability | Harder to track vector store latency, errors, and metrics | Add tracing/metrics for dedicated native paths |
 
-Đặc biệt, `getNativeClient()` không biến thao tác native thành thao tác đã được `VectorStore` kiểm soát. Nếu gọi SQL trực tiếp, ứng dụng phải tự chịu trách nhiệm về quyền truy cập, tính đúng đắn của dữ liệu, schema và quan sát vận hành.
+In particular, `getNativeClient()` does not bring native operations under `VectorStore` governance. When invoking SQL directly, the application assumes full responsibility for permissions, data correctness, schema alignment, and operational observability.
 
-## 9. Transaction và vòng đời client
+## 9. Transactions and Client Lifecycle
 
-Native client được trả về là client mà implementation vector store sử dụng. Không nên tự đóng, thay thế hoặc tạo lại client đó nếu tài liệu backend không yêu cầu. Việc quản lý kết nối và vòng đời thường thuộc về Spring context hoặc adapter.
+The returned native client is the client actively used by the vector store implementation. Do not close, replace, or recreate that client unless backend documentation instructs otherwise. Connection and lifecycle management typically belong to the Spring context or adapter.
 
-Với `JdbcTemplate`, nếu một native SQL cần tham gia cùng transaction với các thao tác JDBC khác, hãy xác nhận chúng dùng cùng `DataSource`, transaction manager và transaction context. Việc lấy `JdbcTemplate` qua `getNativeClient()` tự nó không tạo transaction và cũng không bảo đảm các thao tác qua một client khác sẽ nằm trong cùng transaction.
+With `JdbcTemplate`, if native SQL must participate in the same transaction as other JDBC operations, verify both share the same `DataSource`, transaction manager, and transaction context. Obtaining `JdbcTemplate` via `getNativeClient()` does not start a transaction on its own, nor does it guarantee operations through another client share the same transaction.
 
-Không nên dùng native client để mở một kết nối database độc lập cho mỗi request. Hãy tận dụng cấu hình connection pool và vòng đời do Spring quản lý. Với SDK khác, kiểm tra quy tắc thread safety, async execution và resource cleanup trong tài liệu của chính client đó.
+Do not use the native client to open standalone database connections per request. Leverage the Spring-managed connection pool and lifecycle. For other SDKs, check thread safety, async execution, and resource cleanup rules in that client's documentation.
 
-## 10. Kiểm thử code sử dụng native client
+## 10. Testing Code That Uses a Native Client
 
-Native client làm code gắn với backend nên cần hai lớp kiểm thử:
+Because native clients tie code to a backend, two testing layers are needed:
 
-1. **Unit test:** mock interface nội bộ như `VectorIndexDiagnostics` hoặc mock `PgVectorStore` để kiểm tra service nghiệp vụ không phụ thuộc SDK cụ thể.
-2. **Integration test:** chạy backend thật hoặc Testcontainers phù hợp, lấy native client và xác nhận thao tác đặc thù hoạt động với schema/configuration hiện tại.
+1. **Unit tests:** mock internal interfaces like `VectorIndexDiagnostics` or mock `PgVectorStore` to verify business services do not depend on specific SDKs.
+2. **Integration tests:** run a real backend or appropriate Testcontainers instance, obtain the native client, and verify the specialized operation works against the active schema and configuration.
 
-Với PGvector, có thể kiểm tra:
+With PGvector, verify:
 
-- `getNativeClient()` trả về `JdbcTemplate` khi cấu hình `PgVectorStore` hỗ trợ.
-- Câu SQL dùng đúng schema và table name.
-- Truy vấn chẩn đoán không thay đổi nội dung index.
-- Các thao tác `VectorStore.add`, `similaritySearch` vẫn hoạt động sau khi bổ sung native diagnostics.
-- Khi cấu hình backend khác, service không giả định rằng native client luôn là `JdbcTemplate`.
+- `getNativeClient()` returns `JdbcTemplate` when configured with a supporting `PgVectorStore`.
+- SQL queries reference the exact schema and table name.
+- Diagnostic queries do not mutate index contents.
+- `VectorStore.add` and `similaritySearch` continue working after adding native diagnostics.
+- When another backend is configured, services do not assume the native client is always `JdbcTemplate`.
 
-Không nên chỉ mock `Optional<JdbcTemplate>` rồi xem đó là bằng chứng rằng native client của backend thật hoạt động. Kiểu client, schema và khả năng tương thích cần được kiểm tra bằng integration test.
+Never mock `Optional<JdbcTemplate>` alone and treat that as proof that the real backend's native client works. Client type, schema, and compatibility must be verified with integration tests.
 
-## 11. Những lỗi thường gặp
+## 11. Common Issues
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `Optional.empty()` | Implementation không cung cấp native client hoặc method mặc định được dùng | Kiểm tra adapter cụ thể và tài liệu API; có fallback qua `VectorStore` |
-| `ClassCastException` khi gọi `get()` | Generic type được khai báo không khớp native client thực tế | Dùng đúng implementation hoặc nhận `Optional<?>` rồi kiểm tra `instanceof` |
-| Không inject được `PgVectorStore` | Bean chỉ được expose theo cấu hình khác hoặc auto-configuration chưa được kích hoạt | Kiểm tra starter, cấu hình và loại bean thực tế |
-| SQL báo không tìm thấy bảng | Dùng tên mặc định nhưng store cấu hình schema/table khác | Đồng bộ câu SQL với `schema-name` và `table-name` |
-| Native SQL ghi xong nhưng similarity search không đúng | Ghi thiếu embedding, sai dimensions hoặc sai metadata | Dùng API ghi chung hoặc tuân thủ đầy đủ schema/embedding contract |
-| Transaction không bao gồm thao tác native | Client khác `DataSource` hoặc transaction manager | Kiểm tra cấu hình transaction và connection context |
+| `Optional.empty()` | Implementation provides no native client or default method is active | Check the specific adapter and API docs; keep a fallback via `VectorStore` |
+| `ClassCastException` on `get()` | Declared generic type mismatches the actual native client | Use the exact implementation or accept `Optional<?>` and check `instanceof` |
+| Cannot inject `PgVectorStore` | Bean is exposed under another configuration or auto-configuration is inactive | Check starter, configuration, and actual bean type |
+| SQL reports table not found | Used default name while store configures another schema/table | Align SQL with `schema-name` and `table-name` |
+| Native SQL writes succeed but similarity search breaks | Missing embeddings, wrong dimensions, or malformed metadata | Use the standard write API or adhere strictly to schema/embedding contracts |
+| Transaction excludes native operations | Client uses a different `DataSource` or transaction manager | Check transaction configuration and connection context |
 
-## 12. Checklist trước khi dùng getNativeClient()
+## 12. Checklist Before Using getNativeClient()
 
-- [ ] Đã xác nhận thao tác cần thiết chưa có API phù hợp trong `VectorStore` hoặc adapter.
-- [ ] Đã biết rõ implementation vector store đang được inject.
-- [ ] Đã tra kiểu native client cụ thể trong tài liệu của implementation.
-- [ ] Đã xử lý `Optional.empty()`.
-- [ ] Không dựa vào generic type như một kiểm tra runtime; dùng `Optional<?>` và `instanceof` khi backend có thể thay đổi.
-- [ ] Native client được đóng gói trong adapter/service hạ tầng.
-- [ ] Thao tác thông thường vẫn dùng `VectorStore` abstraction.
-- [ ] Native SQL hoặc SDK call không làm sai schema, dimensions, metadata và quyền truy cập.
-- [ ] Transaction, connection pool và vòng đời client đã được xác minh.
-- [ ] Có unit test cho service nghiệp vụ và integration test cho thao tác native.
-- [ ] Có metrics/log/tracing cho đường native nếu nó ảnh hưởng vận hành.
+- [ ] Confirmed the needed operation has no suitable API in `VectorStore` or the adapter.
+- [ ] Identified the exact vector store implementation being injected.
+- [ ] Verified the concrete native client type in the implementation's documentation.
+- [ ] Handled `Optional.empty()`.
+- [ ] Avoided treating generic types as runtime checks; used `Optional<?>` and `instanceof` when backends may vary.
+- [ ] Encapsulated the native client inside an infrastructure adapter/service.
+- [ ] Kept standard operations on the `VectorStore` abstraction.
+- [ ] Verified native SQL or SDK calls do not break schema, dimensions, metadata, or access controls.
+- [ ] Verified transactions, connection pooling, and client lifecycle.
+- [ ] Added unit tests for business services and integration tests for native operations.
+- [ ] Added metrics/logs/tracing for the native path if operationally significant.
 
-`getNativeClient()` là cầu nối giữa abstraction `VectorStore` và tính năng riêng của backend. Sử dụng nó khi có lý do kỹ thuật cụ thể, xác nhận đúng kiểu client và giới hạn phụ thuộc trong một adapter nhỏ. Cách này cho phép ứng dụng tận dụng khả năng đặc thù của PGvector hoặc nhà cung cấp khác mà vẫn giữ phần lớn luồng ingestion và retrieval dựa trên API chung của Spring AI.
+`getNativeClient()` bridges the `VectorStore` abstraction and backend-specific features. Use it when there is a concrete technical justification, verify the exact client type, and confine coupling inside a small adapter. This approach lets applications leverage specialized capabilities of PGvector or other providers while keeping most ingestion and retrieval flows on Spring AI's common API.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI — VectorStore API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): hợp đồng `getNativeClient()`, `Optional<T>` và cảnh báo type erasure.
-- [Spring AI — PGvector: Accessing the Native Client](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): ví dụ lấy `JdbcTemplate` từ `PgVectorStore`.
-- [Spring AI — Coherence Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/coherence.html): ví dụ lấy Coherence `Session`.
-- [Spring AI — Bedrock Knowledge Base Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/bedrock-knowledge-base.html): ví dụ lấy `BedrockAgentRuntimeClient`.
+- [Spring AI — VectorStore API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): `getNativeClient()` contract, `Optional<T>`, and type erasure notes.
+- [Spring AI — PGvector: Accessing the Native Client](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): example retrieving `JdbcTemplate` from `PgVectorStore`.
+- [Spring AI — Coherence Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/coherence.html): example retrieving Coherence `Session`.
+- [Spring AI — Bedrock Knowledge Base Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/bedrock-knowledge-base.html): example retrieving `BedrockAgentRuntimeClient`.

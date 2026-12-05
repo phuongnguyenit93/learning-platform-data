@@ -1,60 +1,60 @@
-# Tên test mô tả hành vi hoặc luật kiến trúc
+# Test Names That Describe Behavior or Architectural Rules
 
-## 1. Tên test là một phần của hợp đồng kiểm thử
+## 1. Test Names Are Part of the Testing Contract
 
-Trong ứng dụng **Spring Modulith**, các application module như `order`, `inventory`, `payment` và `notification` cùng được triển khai trong một tiến trình nhưng có ranh giới phụ thuộc riêng. Mỗi module cần được kiểm chứng ở hai khía cạnh: **hành vi nghiệp vụ** và **luật kiến trúc**. Khi CI báo `test1() failed`, người đọc phải mở source để hiểu điều gì sai; khi CI báo `publishesOrderSubmitted_whenStockIsAvailable() failed`, ý nghĩa sai lệch đã rõ hơn.
+In a **Spring Modulith** application, application modules such as `order`, `inventory`, `payment`, and `notification` are deployed together in one process while maintaining distinct dependency boundaries. Each module needs verification across two dimensions: **business behavior** and **architectural rules**. When CI reports `test1() failed`, readers must open the source code to understand what went wrong; when CI reports `publishesOrderSubmitted_whenStockIsAvailable() failed`, the nature of the failure is already much clearer.
 
-Tên test tốt diễn đạt **một yêu cầu có thể quan sát**: điều kiện ban đầu, hành động và kết quả mong đợi. Nó không chỉ sao chép tên phương thức production. Ví dụ `testPlaceOrder()` không nói hệ thống phải làm gì; `rejectsOrderWithoutEvent_whenStockIsUnavailable()` cho biết điều kiện từ chối và hệ quả không được phép xảy ra.
+A good test name expresses **an observable requirement**: the initial condition, the action, and the expected outcome. It does not merely copy the production method name. For example, `testPlaceOrder()` does not say what the system must do; `rejectsOrderWithoutEvent_whenStockIsUnavailable()` states both the rejection condition and the consequence that must not occur.
 
-Bài này nằm trong chương **JUnit integration** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu của học phần là kiểm chứng ranh giới bằng `ApplicationModules` và các quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp và xây dựng **quality gate CI** để ngăn phụ thuộc sai, hồi quy.
+This lesson belongs to the **JUnit integration** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module. The goal of the module is to verify boundaries using `ApplicationModules` and dependency rules, practice `@ApplicationModuleTest`, test events/databases/integrations, and build a **CI quality gate** to prevent invalid dependencies and regressions.
 
-Sau khi học, bạn có thể:
+After learning this, you will be able to:
 
-- Chuyển yêu cầu nghiệp vụ và quy tắc kiến trúc thành **tên test có thể kiểm chứng**.
-- Phân biệt tên bài **behavior test**, **module integration test**, **event-flow test** và **architecture test**.
-- Dùng `@DisplayName`, `@DisplayNameGeneration`, `@Nested`, `@ParameterizedTest(name = ...)` và `@Tag` của JUnit Jupiter đúng vai trò.
-- Viết `@ApplicationModuleTest` với tên trùng khớp assertion, `PublishedEvents` và mock tại ranh giới module.
-- Tên đúng cho bài `ApplicationModules.verify()` và thiết kế thông điệp lỗi CI hữu ích.
+- Turn business requirements and architectural rules into **verifiable test names**.
+- Distinguish names for **behavior tests**, **module integration tests**, **event-flow tests**, and **architecture tests**.
+- Use JUnit Jupiter's `@DisplayName`, `@DisplayNameGeneration`, `@Nested`, `@ParameterizedTest(name = ...)`, and `@Tag` in their proper roles.
+- Write `@ApplicationModuleTest` classes with names matching assertions, `PublishedEvents`, and mocks at module boundaries.
+- Choose accurate names for `ApplicationModules.verify()` tests and design useful CI failure messages.
 
-## 2. Hai nhóm hợp đồng: hành vi và kiến trúc
+## 2. Two Contract Groups: Behavior and Architecture
 
-**Hợp đồng hành vi** mô tả một kích thích đầu vào và kết quả nghiệp vụ quan sát được: giá trị trả về, exception, record được ghi, domain event được phát hoặc kết quả listener xử lý.
+**Behavior contracts** describe an input stimulus and observable business outcome: return value, exception, persisted record, published domain event, or listener processing result.
 
-**Hợp đồng kiến trúc** mô tả ràng buộc cấu trúc: không có chu trình dependency giữa module, chỉ truy cập API công khai của module khác, chỉ phụ thuộc những module được cho phép nếu dự án có khai báo luật đó.
+**Architectural contracts** describe structural constraints: no dependency cycles between modules, accessing only published APIs of other modules, and depending only on allowed modules if the project declares such rules.
 
-| Câu hỏi | Tên test biểu đạt tốt | Assertion cần có |
+| Question | Expressive Test Name | Required Assertion |
 | --- | --- | --- |
-| Đủ hàng có phát sự kiện? | `publishesOrderSubmitted_whenStockIsAvailable` | Event `OrderSubmitted` đúng mã đơn |
-| Hết hàng có phát event không? | `rejectsWithoutEvent_whenInventoryReportsOutOfStock` | Exception **và** không phát event |
-| Số lượng không hợp lệ được xử lý ra sao? | `rejectsInvalidQuantity_beforeCallingInventory` | Validation error, không gọi kho |
-| `order` dùng bean thật của `inventory`? | `placesOrder_usingRealInventoryModule` | Integration không dùng mock |
-| Listener xử lý xong event? | `createsReceipt_afterOrderSubmittedIsHandled` | Chờ receipt/state hoặc event kết quả |
-| Toàn bộ cấu trúc module hợp lệ? | `applicationModulesRespectSpringModulithRules` | `ApplicationModules.verify()` hoàn tất không lỗi |
+| Does sufficient stock publish an event? | `publishesOrderSubmitted_whenStockIsAvailable` | `OrderSubmitted` event with matching order ID |
+| Does out-of-stock avoid publishing an event? | `rejectsWithoutEvent_whenInventoryReportsOutOfStock` | Exception **and** no event published |
+| How is invalid quantity handled? | `rejectsInvalidQuantity_beforeCallingInventory` | Validation error, no inventory call |
+| Does `order` use the real `inventory` bean? | `placesOrder_usingRealInventoryModule` | Integration without mocks |
+| Has the listener finished handling the event? | `createsReceipt_afterOrderSubmittedIsHandled` | Wait for receipt/state or resulting event |
+| Is the overall module structure valid? | `applicationModulesRespectSpringModulithRules` | `ApplicationModules.verify()` completes without errors |
 
-**Tên phải đúng với bằng chứng.** Đừng đặt `persistsOrderInDatabase` nếu test chỉ mock repository và verify lời gọi `save(...)`. Đừng đặt `notificationProcessesEvent` nếu chỉ dùng `PublishedEvents` để chứng minh event đã publish. Tên test không được nói quá phạm vi assertion.
+**Names must match the evidence.** Do not name a test `persistsOrderInDatabase` if it only mocks the repository and verifies a `save(...)` call. Do not name a test `notificationProcessesEvent` if you only use `PublishedEvents` to prove the event was published. A test name must not overclaim beyond the scope of its assertions.
 
 ```mermaid
 flowchart LR
-    R[Yêu cầu hoặc luật kiến trúc] --> N[Tên test thể hiện kỳ vọng]
-    N --> S[Stimulus: dữ liệu và hành động]
-    S --> O[Kết quả quan sát được]
+    R[Requirement or architectural rule] --> N[Test name expressing expectation]
+    N --> S[Stimulus: data and action]
+    S --> O[Observable outcome]
     O --> A[Assertion]
-    A --> C[Thông điệp lỗi CI]
-    C -. Không khớp thì sửa tên hoặc assertion .-> N
+    A --> C[CI failure message]
+    C -. If mismatched, fix name or assertion .-> N
 ```
 
-## 3. Quy ước đặt tên dễ duy trì
+## 3. Maintainable Naming Conventions
 
-Không có convention bắt buộc duy nhất. Một nhóm nên thống nhất cú pháp Java dễ tìm kiếm, độ dài vừa phải và dùng display name tiếng Việt khi có lợi cho báo cáo.
+There is no single mandatory convention. A team should standardize on searchable Java naming syntax, moderate length, and descriptive display names when helpful for reports.
 
-### Mẫu A: kết quả trước, điều kiện sau
+### Pattern A: Outcome First, Condition Second
 
 ```text
 <expectedBehavior>_when<Condition>
 <expectedBehavior>_given<Context>
 ```
 
-Ví dụ (chỉ là chữ ký minh họa, không phải test hoàn chỉnh):
+Examples (illustrative signatures only, not complete tests):
 
 ```java
 void publishesOrderSubmitted_whenStockIsAvailable() {}
@@ -62,7 +62,7 @@ void rejectsOrder_whenQuantityExceedsLimit() {}
 void doesNotCreateReceipt_whenOrderWasCancelled() {}
 ```
 
-### Mẫu B: Given–When–Then
+### Pattern B: Given–When–Then
 
 ```text
 given<Context>_when<Action>_then<ObservableOutcome>
@@ -73,9 +73,9 @@ void givenUnavailableStock_whenOrderIsPlaced_thenRejectsWithoutEvent() {}
 void givenValidOrder_whenSubmitted_thenPublishesOrderSubmitted() {}
 ```
 
-Mẫu này thuận tiện khi có nhiều điều kiện nhưng dễ quá dài. Khi tên trở thành một đoạn văn, tách bối cảnh vào `@Nested` hoặc `@DisplayName` và giữ tên method tập trung vào kết quả.
+This pattern is convenient when there are multiple conditions, though it can easily grow too long. When a name turns into a paragraph, move the context into `@Nested` or `@DisplayName` and keep the method name focused on the outcome.
 
-### Mẫu C: luật kiến trúc là một mệnh đề
+### Pattern C: Architectural Rule as a Statement
 
 ```java
 void applicationModulesRespectSpringModulithRules() {}
@@ -83,23 +83,23 @@ void orderUsesOnlyPublishedInventoryAPIs() {}
 void dependencyGraphContainsNoCycles() {}
 ```
 
-**Cẩn thận:** Đây là ba phát biểu khác nhau. Nếu assertion thực tế chỉ gọi `ApplicationModules.verify()`, tên mô tả **toàn bộ kiểm chứng cấu trúc của Modulith** là trung thực hơn tên khẳng định một luật riêng biệt mà test không tách riêng.
+**Be careful:** These are three different statements. If the actual assertion simply calls `ApplicationModules.verify()`, a name describing **full Modulith structural verification** is more honest than a name claiming a single isolated rule that the test does not check separately.
 
-### Những tên cần tránh
+### Names to Avoid
 
-| Tên mơ hồ | Vấn đề | Tên có ý nghĩa hơn |
+| Vague Name | Problem | More Meaningful Name |
 | --- | --- | --- |
-| `test1` / `test2` | Không có hợp đồng | `rejectsBlankSku_beforeCheckingStock` |
-| `testService` | Chỉ nêu loại đối tượng | `publishesOrderSubmitted_whenAccepted` |
-| `shouldWork` | Không nói kết quả | `throwsOutOfStock_whenInventoryRejectsQuantity` |
-| `verifyEvent` | Không rõ event nào | `publishesOrderSubmittedWithMatchingId_whenAccepted` |
-| `integrationTest` | Không rõ tích hợp cái gì | `placesOrder_usingRealInventoryModule` |
-| `sendsEmailSuccessfully` trong test mock sender | Tên khẳng định quá mức | `requestsNotification_whenOrderCompletes` |
-| `allArchitectureRulesAreFine` | Quá chung, có thể vượt assertion | `applicationModulesRespectSpringModulithRules` |
+| `test1` / `test2` | No contract stated | `rejectsBlankSku_beforeCheckingStock` |
+| `testService` | Only names the object type | `publishesOrderSubmitted_whenAccepted` |
+| `shouldWork` | Does not state the outcome | `throwsOutOfStock_whenInventoryRejectsQuantity` |
+| `verifyEvent` | Unclear which event | `publishesOrderSubmittedWithMatchingId_whenAccepted` |
+| `integrationTest` | Unclear what is being integrated | `placesOrder_usingRealInventoryModule` |
+| `sendsEmailSuccessfully` in a mock-sender test | Name overclaims | `requestsNotification_whenOrderCompletes` |
+| `allArchitectureRulesAreFine` | Too generic; may exceed assertions | `applicationModulesRespectSpringModulithRules` |
 
-## 4. API JUnit Jupiter dùng để hiển thị tên
+## 4. JUnit Jupiter APIs for Displaying Names
 
-Tên Java method phục vụ tra cứu source/stack trace. `@DisplayName` giúp trình bày một câu đầy đủ trong IDE và báo cáo JUnit:
+Java method names serve source search and stack traces. `@DisplayName` helps present a full sentence in the IDE and JUnit reports:
 
 ```java
 package com.example.shop.order;
@@ -107,18 +107,18 @@ package com.example.shop.order;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("Order — quy tắc chấp nhận đơn hàng")
+@DisplayName("Order — order acceptance rules")
 class OrderNamingExamples {
 
     @Test
-    @DisplayName("Khi đủ hàng, hệ thống phát OrderSubmitted đúng mã đơn")
+    @DisplayName("When stock is available, the system publishes OrderSubmitted with the order ID")
     void publishesOrderSubmitted_whenStockIsAvailable() {
-        // Ví dụ tên; phần thực hành cung cấp assertion thực tế.
+        // Naming example; the practice sections provide real assertions.
     }
 }
 ```
 
-Tên method Java ưu tiên ASCII dễ tìm kiếm; display name có thể viết tiếng Việt đầy đủ. **Đừng dùng `@DisplayName` để che một method tên vô nghĩa**: stack trace hoặc công cụ chạy test theo method vẫn cần tên Java có ý nghĩa.
+Java method names should prioritize searchable ASCII; display names can be written as complete sentences. **Do not use `@DisplayName` to hide a meaningless method name**: stack traces and method-level test runners still rely on meaningful Java names.
 
 ### `@DisplayNameGeneration`
 
@@ -134,29 +134,29 @@ class OrderNamingByConventionTests {
 
     @Test
     void rejects_blank_sku_before_checking_stock() {
-        // Dấu gạch dưới thành dấu cách trong display name.
+        // Underscores become spaces in the display name.
     }
 }
 ```
 
-`ReplaceUnderscores` chỉ thay dấu gạch dưới bằng dấu cách; nó không biến `test_1` thành một tên hữu ích. JUnit Jupiter còn có `Standard`, `Simple` và `IndicativeSentences`. Thứ tự ưu tiên tên:
+`ReplaceUnderscores` only replaces underscores with spaces; it does not turn `test_1` into a useful name. JUnit Jupiter also provides `Standard`, `Simple`, and `IndicativeSentences`. Name precedence order:
 
-1. `@DisplayName` trên class/method, nếu có.
-2. Generator chỉ định bởi `@DisplayNameGeneration`.
-3. Generator mặc định của dự án, nếu cấu hình.
-4. Cách hiển thị chuẩn của JUnit.
+1. `@DisplayName` on the class/method, if present.
+2. Generator specified by `@DisplayNameGeneration`.
+3. Project default generator, if configured.
+4. JUnit's standard display formatting.
 
-Một ví dụ cấu hình generator mặc định trong `src/test/resources/junit-platform.properties`:
+An example default generator configuration in `src/test/resources/junit-platform.properties`:
 
 ```properties
 junit.jupiter.displayname.generator.default=org.junit.jupiter.api.DisplayNameGenerator$ReplaceUnderscores
 ```
 
-`@Tag("module")` hoặc `@Tag("architecture")` **không phải tên test**: chúng là metadata giúp lọc nhóm chạy trong CI. Tên vẫn phải nêu hành vi/luật có assertion.
+`@Tag("module")` or `@Tag("architecture")` are **not test names**: they are metadata used to filter execution groups in CI. The name must still state the asserted behavior or rule.
 
-## 5. Dự án mẫu `order → inventory`
+## 5. Sample Project `order → inventory`
 
-Ví dụ dùng Java 17+, **Spring Boot 3.4/3.5**, Spring Framework 6.2, Spring Modulith 1.4 và JUnit Jupiter 5, với các BOM tương thích. Nó không cần database/broker để minh họa đúng tên test và ranh giới kiểm thử. Với Spring Boot cũ hơn có thể cần `@MockBean` thay `@MockitoBean`.
+The example uses Java 17+, **Spring Boot 3.4/3.5**, Spring Framework 6.2, Spring Modulith 1.4, and JUnit Jupiter 5, with compatible BOMs. It does not need a database or broker to demonstrate accurate test names and testing boundaries. On older Spring Boot versions, `@MockBean` may be required instead of `@MockitoBean`.
 
 ```text
 src/
@@ -175,7 +175,7 @@ src/
     └── ModuleArchitectureTests.java
 ```
 
-Các dependency Maven tiêu biểu trong một dự án đã quản lý phiên bản:
+Typical Maven dependencies in a project with managed versions:
 
 ```xml
 <dependency>
@@ -210,7 +210,7 @@ public class ShopApplication {
 }
 ```
 
-API công khai của `inventory` — `StockLookup.java`:
+Public API of `inventory` — `StockLookup.java`:
 
 ```java
 package com.example.shop.inventory;
@@ -220,7 +220,7 @@ public interface StockLookup {
 }
 ```
 
-Implementation thật — `InMemoryStockLookup.java`:
+Real implementation — `InMemoryStockLookup.java`:
 
 ```java
 package com.example.shop.inventory;
@@ -237,7 +237,7 @@ public class InMemoryStockLookup implements StockLookup {
 }
 ```
 
-Interface nằm ở package gốc của `inventory`, tức là **API công khai mặc định** của module theo cách tổ chức thông thường. `order` không dùng class nằm trong `inventory.internal`.
+The interface lives in the root package of `inventory`, meaning it is the module's **default public API** under standard organization. `order` does not use classes located in `inventory.internal`.
 
 File `src/main/java/com/example/shop/order/OrderSubmitted.java`:
 
@@ -292,9 +292,9 @@ public class CheckoutService {
 }
 ```
 
-Nghiệp vụ minh họa có ba nhánh: dữ liệu không hợp lệ thì từ chối trước khi hỏi kho; hợp lệ nhưng kho báo hết hàng thì từ chối; hợp lệ và còn hàng thì phát `OrderSubmitted`.
+The sample business logic has three branches: invalid input is rejected before querying stock; valid input with unavailable stock is rejected; valid input with available stock publishes `OrderSubmitted`.
 
-## 6. Test hành vi với tên và assertion tương ứng
+## 6. Behavior Tests with Matching Names and Assertions
 
 File `src/test/java/com/example/shop/order/CheckoutBehaviorModuleTests.java`:
 
@@ -319,7 +319,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @Tag("module")
-@DisplayName("Order — chấp nhận đơn và phát sự kiện")
+@DisplayName("Order — order acceptance and event publication")
 @ApplicationModuleTest
 @TestPropertySource(properties = "orders.max-quantity=3")
 class CheckoutBehaviorModuleTests {
@@ -328,7 +328,7 @@ class CheckoutBehaviorModuleTests {
     @MockitoBean StockLookup inventory;
 
     @Test
-    @DisplayName("Đủ hàng → phát OrderSubmitted đúng mã đơn")
+    @DisplayName("Stock available → publishes OrderSubmitted with matching order ID")
     void publishesOrderSubmitted_whenStockIsAvailable(PublishedEvents events) {
         given(inventory.isAvailable("SKU-01", 2)).willReturn(true);
 
@@ -341,7 +341,7 @@ class CheckoutBehaviorModuleTests {
     }
 
     @Test
-    @DisplayName("Hết hàng → từ chối và không phát OrderSubmitted")
+    @DisplayName("Out of stock → rejects without publishing OrderSubmitted")
     void rejectsWithoutEvent_whenInventoryReportsOutOfStock(
             PublishedEvents events) {
         given(inventory.isAvailable("SKU-OUT", 1)).willReturn(false);
@@ -356,19 +356,19 @@ class CheckoutBehaviorModuleTests {
 }
 ```
 
-Hai test này chạy với **bean thật `CheckoutService`** nhưng `StockLookup` là mock ở ranh giới `order → inventory`. `@ApplicationModuleTest` dùng `STANDALONE` để chỉ bootstrap module `order`; `PublishedEvents` ghi nhận sự kiện nguồn. Test **không** xác nhận `inventory` thực sự giữ hàng hay consumer ở module khác đã xử lý event.
+These two tests run with the **real `CheckoutService` bean** while `StockLookup` is mocked at the `order → inventory` boundary. `@ApplicationModuleTest` uses `STANDALONE` to bootstrap only the `order` module; `PublishedEvents` captures outbound events. The tests do **not** verify that `inventory` actually reserves stock or that a consumer in another module handled the event.
 
-Tên `rejectsWithoutEvent_whenInventoryReportsOutOfStock` đi cùng **hai assertion** — ném exception và không publish event — bởi cả hai cùng diễn tả một hợp đồng từ chối đơn hàng. Tên `inventoryReservesStockSuccessfully` sẽ là một khẳng định sai trong lớp test này vì dependency đã bị mock.
+The name `rejectsWithoutEvent_whenInventoryReportsOutOfStock` accompanies **two assertions** — throwing an exception and publishing no event — because together they express a single order-rejection contract. The name `inventoryReservesStockSuccessfully` would be a false claim in this test class because the dependency is mocked.
 
-## 7. `@ParameterizedTest(name = ...)`: tên cho từng trường hợp dữ liệu
+## 7. `@ParameterizedTest(name = ...)`: Naming Each Data Case
 
-Khi nhiều dữ liệu khác nhau phải tuân thủ **cùng một quy tắc**, JUnit Jupiter hỗ trợ `@ParameterizedTest`. Đừng chỉ đặt tên chung `invalidInputTest`; hãy dùng tên nêu *loại giới hạn*, còn invocation name cho biết *giá trị nào* làm test thất bại.
+When multiple inputs must obey **the same rule**, JUnit Jupiter supports `@ParameterizedTest`. Do not just use a generic name like `invalidInputTest`; state the *kind of limit* in the method name, and let the invocation name indicate *which value* failed.
 
-Có thể thêm method sau vào lớp `CheckoutBehaviorModuleTests` ở phần 6:
+You can add the following method to `CheckoutBehaviorModuleTests` from Section 6:
 
 ```java
 @ParameterizedTest(
-    name = "[{index}] quantity={0}: từ chối trước khi gọi inventory"
+    name = "[{index}] quantity={0}: rejects before calling inventory"
 )
 @ValueSource(ints = {-1, 0, 4})
 void rejectsQuantityOutsideAllowedRange_beforeCheckingInventory(
@@ -381,40 +381,40 @@ void rejectsQuantityOutsideAllowedRange_beforeCheckingInventory(
 }
 ```
 
-Cần bổ sung hai import:
+Add two imports:
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 ```
 
-Trong test context đang dùng `orders.max-quantity=3`, các giá trị `-1`, `0`, `4` đều không hợp lệ. Mỗi invocation được hiển thị cùng `quantity` trong báo cáo. Cả ba trường hợp đều assert exception và việc **không gọi API kho**, nên tên và assertion khớp nhau.
+In the test context using `orders.max-quantity=3`, the values `-1`, `0`, and `4` are all invalid. Each invocation is displayed with its `quantity` in reports. All three cases assert both the exception and **no calls to the inventory API**, so the name and assertions match.
 
-**Phân biệt tên nhóm và tên invocation:**
+**Distinguishing group name and invocation name:**
 
-- Tên method mô tả quy tắc chung: “Từ chối số lượng ngoài giới hạn trước khi gọi kho”.
-- `@ParameterizedTest(name = ...)` cho biết lần kiểm thử cụ thể: `quantity=0` hoặc `quantity=4`.
-- Khi test có `@DisplayName`, tên đó có thể đóng vai trò nhãn của phương thức; cấu hình `name` tiếp tục quyết định nhãn từng invocation. Không dựa vào format report riêng của một IDE để suy rằng JUnit đã đổi tên phương thức Java.
+- The method name describes the general rule: "Rejects quantity outside allowed range before calling inventory."
+- `@ParameterizedTest(name = ...)` identifies the specific run: `quantity=0` or `quantity=4`.
+- When a test also has `@DisplayName`, that can act as the method's label; the `name` setting continues to determine the label of each invocation. Do not rely on a specific IDE's report format to infer that JUnit renamed the Java method.
 
-Đừng đưa dữ liệu ngẫu nhiên, token, email hoặc thông tin bí mật vào `@ParameterizedTest(name = ...)`, vì display name có thể xuất hiện trong log CI/artifact.
+Do not put random data, tokens, emails, or secrets into `@ParameterizedTest(name = ...)`, because display names can appear in CI logs and artifacts.
 
-### Khi nào cần `@CsvSource` hoặc `@MethodSource`?
+### When Do You Need `@CsvSource` or `@MethodSource`?
 
-Nếu một quy tắc phụ thuộc **nhiều tham số**, `@CsvSource` thuận tiện để ghi các ví dụ như SKU, quantity, expected result. Với dữ liệu phức tạp, `@MethodSource` cho phép cung cấp `Arguments.of(...)` và nhãn phù hợp. Nhưng các case trong cùng phương thức vẫn phải có **một hợp đồng assertion nhất quán**. Nếu mỗi hàng yêu cầu hành vi hoàn toàn khác, hãy tách thành bài test có tên riêng để khi fail dễ hiểu hơn.
+If a rule depends on **multiple parameters**, `@CsvSource` is convenient for listing examples such as SKU, quantity, and expected result. For complex data, `@MethodSource` lets you supply `Arguments.of(...)` with suitable labels. Still, cases in the same method must share **one consistent assertion contract**. If each row requires completely different behavior, split them into separately named tests so failures are easier to understand.
 
-## 8. `@Nested` giúp tách bối cảnh khỏi tên method
+## 8. `@Nested` Helps Separate Context from Method Names
 
-Tên quá dài như `givenExistingOrderAndAvailableStockAndPaymentApproved_whenCheckoutRuns_then...` thường là dấu hiệu cần tách bối cảnh. `@Nested` nhóm các bài test theo trạng thái, còn tên method giữ kết quả cụ thể.
+Overly long names such as `givenExistingOrderAndAvailableStockAndPaymentApproved_whenCheckoutRuns_then...` are usually a sign to separate context. `@Nested` groups tests by state while keeping method names focused on specific outcomes.
 
-Thêm lớp lồng vào bên trong `CheckoutBehaviorModuleTests`:
+Add a nested class inside `CheckoutBehaviorModuleTests`:
 
 ```java
 @Nested
-@DisplayName("Khi SKU không hợp lệ")
+@DisplayName("When SKU is invalid")
 class InvalidSku {
 
     @Test
-    @DisplayName("Từ chối trước khi kiểm tra tồn kho")
+    @DisplayName("Rejects before checking inventory")
     void rejectsBlankSku_beforeCallingInventory() {
         assertThatThrownBy(() -> checkout.place(" ", 1))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -425,21 +425,21 @@ class InvalidSku {
 }
 ```
 
-Cần import `org.junit.jupiter.api.Nested`. Đây là **inner class không static**, dùng các field và static imports của lớp test bao ngoài. Với Spring TestContext ở các phiên bản hỗ trợ, cấu hình test của lớp bao ngoài thường được kế thừa theo cơ chế nested test configuration; nếu dự án thay chính sách kế thừa bằng `@NestedTestConfiguration`, cần kiểm tra cấu hình tương ứng.
+You need to import `org.junit.jupiter.api.Nested`. This is a **non-static inner class** that shares the outer test class's fields and static imports. In supported versions of Spring TestContext, the outer class's test configuration is typically inherited under nested test configuration rules; if the project alters inheritance via `@NestedTestConfiguration`, check that configuration accordingly.
 
-Trong một báo cáo phân cấp, người đọc thấy:
+In a hierarchical report, readers see:
 
 ```text
-Order — chấp nhận đơn và phát sự kiện
-└── Khi SKU không hợp lệ
-    └── Từ chối trước khi kiểm tra tồn kho
+Order — order acceptance and event publication
+└── When SKU is invalid
+    └── Rejects before checking inventory
 ```
 
-Ba tầng đã cung cấp đủ ngữ cảnh, nên không cần lặp mọi chi tiết trong tên method. Ưu tiên `@Nested` khi thật sự có nhiều nhóm bối cảnh; chỉ một case đơn giản thì tên method trực tiếp thường rõ hơn.
+Three levels already supply sufficient context, so there is no need to repeat every detail in the method name. Prefer `@Nested` when there genuinely are multiple context groups; for a single simple case, a direct method name is usually clearer.
 
-## 9. Đặt tên bài integration test dùng dependency module thật
+## 9. Naming Integration Tests That Use Real Module Dependencies
 
-Tên một module test dùng mock **không** được tuyên bố bean ngoài module hoạt động thật. Khi mục tiêu đổi thành kiểm tra implementation của `inventory`, cấu hình test cũng phải đổi:
+The name of a module test using mocks must **not** claim that out-of-module beans work for real. When the goal changes to verifying `inventory`'s implementation, the test configuration must change as well:
 
 ```java
 package com.example.shop.order;
@@ -455,14 +455,14 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @Tag("module-integration")
-@DisplayName("Order và Inventory — tích hợp trực tiếp")
+@DisplayName("Order and Inventory — direct integration")
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class CheckoutWithInventoryModuleTests {
 
     @Autowired CheckoutService checkout;
 
     @Test
-    @DisplayName("Dùng implementation kho thật để chấp nhận SKU sẵn có")
+    @DisplayName("Uses real inventory implementation to accept an available SKU")
     void placesOrder_usingRealInventoryModule() {
         UUID id = checkout.place("SKU-READY", 2);
         assertThat(id).isNotNull();
@@ -470,15 +470,15 @@ class CheckoutWithInventoryModuleTests {
 }
 ```
 
-Test này dùng implementation `InMemoryStockLookup` thật vì `order → inventory` là quan hệ phụ thuộc trực tiếp. Nó **không** dùng `@MockitoBean`, nên tên `usingRealInventoryModule` đúng về bằng chứng. Trong ví dụ tối giản, implementation kho là in-memory chứ không phải database; vì thế test **không** nên mang tên `reservesRealDatabaseInventory`.
+This test uses the real `InMemoryStockLookup` implementation because `order → inventory` is a direct dependency. It does **not** use `@MockitoBean`, so the name `usingRealInventoryModule` is faithful to the evidence. In the minimal example, the inventory implementation is in-memory rather than database-backed; therefore, the test must **not** be named `reservesRealDatabaseInventory`.
 
-Nếu `inventory` lại phụ thuộc module `catalog`, `DIRECT_DEPENDENCIES` có thể chưa đủ để khởi tạo các bean `inventory`. Có thể mock dependency tầng sâu hoặc chọn `ALL_DEPENDENCIES` cho kịch bản tích hợp xuyên nhiều module. Tên test cần phản ánh **độ trung thực của hạ tầng được dùng**, không chỉ annotation hiện diện.
+If `inventory` in turn depends on a `catalog` module, `DIRECT_DEPENDENCIES` may not be enough to instantiate `inventory` beans. You can mock deeper dependencies or choose `ALL_DEPENDENCIES` for a cross-module integration scenario. The test name should reflect the **fidelity of the infrastructure used**, not just the annotation present.
 
-## 10. Tên kiến trúc: mô tả đúng quy tắc mà framework kiểm tra
+## 10. Architectural Names: Accurately Describing the Rule the Framework Checks
 
-Trong Spring Modulith, module test chạy thành công không đủ chứng minh **mọi quan hệ phụ thuộc đều hợp lệ**. Một class ở `order` vẫn có thể import `inventory.internal.SomeImplementation`, vượt qua ranh giới API công khai. Một bài test kiến trúc chuyên biệt nên có tên diễn tả những **bất biến cấu trúc**.
+In Spring Modulith, passing module tests are not enough to prove **all dependencies are valid**. A class in `order` could still import `inventory.internal.SomeImplementation`, crossing the public API boundary. A dedicated architecture test should have a name expressing **structural invariants**.
 
-Spring Modulith cung cấp `ApplicationModules` để phân tích mô hình và xác minh cấu trúc:
+Spring Modulith provides `ApplicationModules` to analyze the model and verify structure:
 
 ```java
 package com.example.shop;
@@ -489,24 +489,24 @@ import org.junit.jupiter.api.Test;
 import org.springframework.modulith.core.ApplicationModules;
 
 @Tag("architecture")
-@DisplayName("Kiến trúc Spring Modulith — các module tuân thủ ranh giới")
+@DisplayName("Spring Modulith Architecture — modules respect boundaries")
 class ModuleArchitectureTests {
 
     @Test
-    @DisplayName("Các module tuân thủ những quy tắc cấu trúc của Modulith")
+    @DisplayName("Modules comply with Modulith structural rules")
     void applicationModulesRespectSpringModulithRules() {
         ApplicationModules.of(ShopApplication.class).verify();
     }
 }
 ```
 
-Đây là **JUnit test thuần không cần Spring `ApplicationContext`**; `ApplicationModules.of(...).verify()` phân tích mô hình module và ném exception khi phát hiện vi phạm những quy tắc mà Spring Modulith áp dụng, như chu trình module hoặc truy cập trái quy tắc vào phần không công khai.
+This is a **plain JUnit test requiring no Spring `ApplicationContext`**; `ApplicationModules.of(...).verify()` analyzes the module model and throws an exception upon detecting violations of the rules Spring Modulith enforces, such as module cycles or illegal access to non-public parts.
 
-Tên `applicationModulesRespectSpringModulithRules` là chủ đích: một lần `verify()` kiểm tra **nhiều quy tắc cấu trúc**. Tên `orderDoesNotCallPaymentGatewayDirectly` sẽ quá cụ thể nếu không có assertion tương ứng. Nếu cần kiểm tra luật tùy chỉnh như “controller không được gọi repository”, phải viết test cấu trúc/ArchUnit riêng chứ không giả định `ApplicationModules.verify()` bao phủ mọi chuẩn kiến trúc của nhóm.
+The name `applicationModulesRespectSpringModulithRules` is deliberate: a single `verify()` call checks **multiple structural rules**. A name like `orderDoesNotCallPaymentGatewayDirectly` would be overly specific without a dedicated assertion. If you need to enforce custom rules such as "controllers must not call repositories", write a separate structural/ArchUnit test instead of assuming `ApplicationModules.verify()` covers every team convention.
 
-### Làm rõ ràng buộc dependency trong mô hình
+### Making Dependency Constraints Explicit in the Model
 
-Spring Modulith hỗ trợ khai báo `allowedDependencies` để giới hạn những module một module được phép phụ thuộc. Một ví dụ tùy chọn trong file `src/main/java/com/example/shop/order/package-info.java`:
+Spring Modulith supports declaring `allowedDependencies` to restrict which modules a module is allowed to depend on. An optional example in `src/main/java/com/example/shop/order/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -515,42 +515,42 @@ Spring Modulith hỗ trợ khai báo `allowedDependencies` để giới hạn nh
 package com.example.shop.order;
 ```
 
-Khi dự án chọn áp dụng rule này, `order` được phép tham chiếu `inventory` theo quy tắc API công khai, nhưng không tùy ý thêm dependency sang module khác. Lúc đó `verify()` có một ràng buộc **được khai báo rõ** để kiểm chứng. Với một mô hình không khai báo `allowedDependencies`, không nên đặt tên test như thể dự án đã tự động cấm mọi dependency ngoài `inventory`.
+When a project chooses to enforce this rule, `order` is allowed to reference `inventory` according to public API rules, but cannot arbitrarily add dependencies on other modules. Then `verify()` has an **explicitly declared** constraint to verify. In a model without `allowedDependencies`, do not name a test as though the project automatically forbids every dependency other than `inventory`.
 
-### Khi nào tách thành nhiều bài architecture test?
+### When to Split into Multiple Architecture Tests?
 
-Nếu các bất biến độc lập có cơ chế kiểm tra riêng, hãy tách:
+If independent invariants have separate verification mechanisms, split them:
 
-| Luật mong muốn | Đặt tên khi có assertion thực sự |
+| Desired Rule | Name When Backed by an Actual Assertion |
 | --- | --- |
-| Tất cả rule mặc định và khai báo của Modulith | `applicationModulesRespectSpringModulithRules` |
-| Không có dependency cycle (bài kiểm tra riêng) | `applicationModuleGraphContainsNoCycles` |
-| Không truy cập `inventory.internal` (bài kiểm tra riêng) | `orderUsesOnlyPublishedInventoryAPIs` |
-| Web adapter không truy cập repository trực tiếp (custom ArchUnit rule) | `webAdaptersDoNotDependOnPersistenceAdapters` |
+| All default and declared Modulith rules | `applicationModulesRespectSpringModulithRules` |
+| No dependency cycles (separate check) | `applicationModuleGraphContainsNoCycles` |
+| No access to `inventory.internal` (separate check) | `orderUsesOnlyPublishedInventoryAPIs` |
+| Web adapters do not access repositories directly (custom ArchUnit rule) | `webAdaptersDoNotDependOnPersistenceAdapters` |
 
-Không tạo các method `@Test` rỗng chỉ để có tên đẹp. **Mỗi tên phải có một assertion triển khai thực sự**; nếu không, CI có thể báo xanh giả.
+Do not create empty `@Test` methods just for nice names. **Every name must be backed by a real assertion**; otherwise, CI may report false greens.
 
-## 11. Tên của kiểm thử event flow và database phải chính xác
+## 11. Names for Event-Flow and Database Tests Must Be Exact
 
-Trong Spring Modulith, `PublishedEvents` và `Scenario` cung cấp **hai loại bằng chứng khác nhau**:
+In Spring Modulith, `PublishedEvents` and `Scenario` provide **two different kinds of evidence**:
 
-| Test kiểm chứng | Tên phù hợp | Điều cần assert |
+| What the Test Verifies | Appropriate Name | What to Assert |
 | --- | --- | --- |
-| `order` publish event | `publishesOrderSubmitted_whenCheckoutSucceeds` | Event nguồn đúng payload/ID |
-| Listener `notification` xử lý event | `marksNotificationSent_afterOrderSubmittedIsHandled` | State hoặc event kết quả từ consumer |
-| Repository ghi đơn thành công | `persistsOrderEntity_whenTransactionCommits` | Dữ liệu tồn tại sau commit thực tế |
-| Giao dịch bị rollback | `doesNotPersistOrder_whenTransactionRollsBack` | Trạng thái DB quan sát được sau rollback |
-| Message externalization | `externalizesOrderSubmitted_toBrokerWhenConfigured` | Thông điệp thực được publish tới broker test |
+| `order` publishes an event | `publishesOrderSubmitted_whenCheckoutSucceeds` | Source event with right payload/ID |
+| `notification` listener processes an event | `marksNotificationSent_afterOrderSubmittedIsHandled` | Resulting state or event from the consumer |
+| Repository persists an order successfully | `persistsOrderEntity_whenTransactionCommits` | Data exists after an actual commit |
+| Transaction is rolled back | `doesNotPersistOrder_whenTransactionRollsBack` | DB state observed after rollback |
+| Message externalization | `externalizesOrderSubmitted_toBrokerWhenConfigured` | Actual message published to test broker |
 
-Với bài đầu, `PublishedEvents` trong phần 6 là đủ. Với listener bất đồng bộ hoặc `@TransactionalEventListener`, chỉ kiểm tra “event đã publish” **không chứng minh consumer đã chạy**.
+For the first case, `PublishedEvents` from Section 6 suffices. For asynchronous listeners or `@TransactionalEventListener`, checking only "the event was published" **does not prove the consumer ran**.
 
-### Ví dụ đọc cấu trúc `Scenario`
+### Structural Example of `Scenario`
 
-Đoạn sau minh họa cách **đặt tên và tiêu chí chờ**; nó **chưa chạy độc lập** nếu chưa có `notificationWorkflow`, `NotificationSent`, listener và transaction manager:
+The snippet below illustrates **naming and waiting criteria**; it **cannot run standalone yet** without `notificationWorkflow`, `NotificationSent`, a listener, and a transaction manager:
 
 ```java
 @Test
-@DisplayName("Khi xử lý OrderSubmitted, notification tạo kết quả đúng đơn")
+@DisplayName("When OrderSubmitted is handled, notification produces a result for that order")
 void publishesNotificationSent_afterOrderSubmittedIsHandled(
         Scenario scenario) {
     UUID orderId = UUID.randomUUID();
@@ -564,44 +564,44 @@ void publishesNotificationSent_afterOrderSubmittedIsHandled(
 }
 ```
 
-Trong file test thực tế, cần import `Scenario`, `Duration`, `UUID`, `Test` và các type nghiệp vụ. Chú ý:
+In a real test file, you need to import `Scenario`, `Duration`, `UUID`, `Test`, and the domain types. Note:
 
-1. `Scenario.publish(...)` tạo stimulus; listener thực của module nhận event phải được nạp.
-2. `forEventOfType(...).matching(...)` chờ **event kết quả với correlation ID đúng**, không dùng event bất kỳ của suite.
-3. Khi listener ở module `notification` phụ thuộc ngược vào `order`, `ALL_DEPENDENCIES` của test `order` **không** tự nạp `notification`; dùng `extraIncludes` hoặc test riêng trong module consumer.
-4. Thời hạn chờ là điều kiện test, không phải cam kết sự kiện không bao giờ xuất hiện sau timeout. `Scenario` cần transaction infrastructure phù hợp cho stimulus.
+1. `Scenario.publish(...)` triggers the stimulus; the real listener of the receiving module must be loaded.
+2. `forEventOfType(...).matching(...)` waits for the **resulting event with the matching correlation ID**, not an arbitrary event in the suite.
+3. When a listener in `notification` inversely depends on `order`, `ALL_DEPENDENCIES` of an `order` test does **not** automatically load `notification`; use `extraIncludes` or a dedicated test in the consumer module.
+4. The timeout is a test condition, not a guarantee that the event can never arrive afterward. `Scenario` requires appropriate transaction infrastructure for the stimulus.
 
-**Với database:** Nếu test chỉ assert `repository.save(...)` được gọi trên mock, tên phải nói “gửi yêu cầu lưu” thay vì “đã lưu vào DB”. Muốn đặt tên `persistsOrderEntity_whenTransactionCommits`, cần repository thật, datasource/schema, transaction thực sự commit và quan sát dữ liệu sau commit. `@Transactional` trên test method thường rollback theo mặc định, nên phải phân biệt rõ trạng thái **trong transaction test** với trạng thái **sau commit**.
+**Regarding databases:** If a test only asserts that `repository.save(...)` was called on a mock, its name should say "requests save" rather than "persisted to DB". To use a name like `persistsOrderEntity_whenTransactionCommits`, you need a real repository, datasource/schema, an actually committed transaction, and observation of data after commit. `@Transactional` on a test method rolls back by default, so you must clearly distinguish state **inside the test transaction** from state **after commit**.
 
-## 12. JUnit report, CI và quy ước đặt tên theo nhóm
+## 12. JUnit Reports, CI, and Group Naming Conventions
 
-Một CI có thể chạy nhiều loại test và xuất báo cáo. Khi thất bại, người duyệt PR cần biết **tên hợp đồng**, **module liên quan** và **phạm vi bằng chứng** trước khi mở code.
+A CI pipeline may run many types of tests and produce reports. When a failure occurs, PR reviewers need to know the **contract name**, **module involved**, and **scope of evidence** before opening the code.
 
-| Thành phần | Gợi ý | Chức năng |
+| Element | Suggestion | Function |
 | --- | --- | --- |
-| Tên class | `CheckoutBehaviorModuleTests` | Nhóm test theo module và mục tiêu |
-| Tên method | `rejectsWithoutEvent_whenInventoryReportsOutOfStock` | Hợp đồng hành vi rõ ràng |
-| `@DisplayName` | “Hết hàng → từ chối, không phát OrderSubmitted” | Dễ đọc trong IDE/test report |
-| `@ParameterizedTest(name = ...)` | “quantity=4: từ chối trước khi gọi kho” | Phân biệt từng invocation |
-| `@Tag("module")` | Nhóm module integration tests | Dùng làm bộ lọc test task |
-| `@Tag("architecture")` | Nhóm kiến trúc | Tạo quality gate độc lập |
+| Class name | `CheckoutBehaviorModuleTests` | Groups tests by module and purpose |
+| Method name | `rejectsWithoutEvent_whenInventoryReportsOutOfStock` | Clear behavioral contract |
+| `@DisplayName` | "Out of stock → rejects, no OrderSubmitted published" | Readable in IDE/test reports |
+| `@ParameterizedTest(name = ...)` | "quantity=4: rejects before calling inventory" | Distinguishes each invocation |
+| `@Tag("module")` | Module integration test group | Used as a test task filter |
+| `@Tag("architecture")` | Architecture group | Creates an independent quality gate |
 
-Ví dụ minh họa log có ý nghĩa (không phải log cố định của JUnit):
+Illustrative example of meaningful log output (not fixed JUnit formatting):
 
 ```text
-FAILED: Order — chấp nhận đơn và phát sự kiện
-        Hết hàng → từ chối và không phát OrderSubmitted
+FAILED: Order — order acceptance and event publication
+        Out of stock → rejects without publishing OrderSubmitted
         Expected: no OrderSubmitted event
         Actual:   one OrderSubmitted event
 
-FAILED: Kiến trúc Spring Modulith — các module tuân thủ ranh giới
-        Các module tuân thủ những quy tắc cấu trúc của Modulith
+FAILED: Spring Modulith Architecture — modules respect boundaries
+        Modules comply with Modulith structural rules
         Cause: invalid inter-module dependency
 ```
 
-Thông điệp thực tế phụ thuộc engine, runner và assertion framework. Có thể dùng AssertJ `as("...")` để gắn thêm bối cảnh nghiệp vụ vào assertion, nhưng tránh lặp lại toàn bộ method name.
+Actual messages depend on the engine, runner, and assertion framework. You can use AssertJ's `as("...")` to attach extra business context to an assertion, while avoiding repeating the entire method name.
 
-### Phân nhóm test trong Gradle/JUnit Platform
+### Grouping Tests in Gradle/JUnit Platform
 
 ```kotlin
 tasks.test {
@@ -611,64 +611,64 @@ tasks.test {
 }
 ```
 
-Đoạn cấu hình này **chỉ chạy các test mang tag `module` trong task đó**. Nếu CI dùng bộ lọc này cho mọi job, architecture test có thể vô tình không chạy. Tổ chức một task/stage riêng hoặc cấu hình tags để **architecture gate luôn được thực thi**, rồi chạy các test tích hợp quan trọng khác theo chính sách.
+This configuration snippet **only runs tests tagged `module` in that task**. If CI applies this filter to every job, architecture tests might inadvertently be skipped. Configure a separate task/stage or tag setup so the **architecture gate is always executed**, alongside other important integration tests per policy.
 
-Chọn tên method/class ổn định: nhiều công cụ cho phép tìm hoặc lọc test bằng tên kỹ thuật, trong khi `@DisplayName` phục vụ cách trình bày. Khi refactor, hãy đổi tên cùng lúc với assertion; đừng đổi sang tên đẹp hơn mà giữ một kiểm chứng khác nội dung.
+Choose stable method/class names: many tools search or filter tests by technical name, while `@DisplayName` serves presentation. When refactoring, rename tests alongside their assertions; do not change to a prettier name while keeping an assertion that tests something else.
 
-## 13. Checklist phát hiện tên test “đẹp nhưng sai”
+## 13. Checklist for Spotting "Pretty but Wrong" Test Names
 
-Trước khi commit, đối chiếu tên và phần setup–act–assert:
+Before committing, compare the name against setup–act–assert:
 
-| Dấu hiệu | Vì sao không ổn | Cách sửa |
+| Sign | Why It Is Problematic | How to Fix |
 | --- | --- | --- |
-| Tên nói “thành công” nhưng chỉ assert `isNotNull()` | Không chứng minh đúng kết quả nghiệp vụ | Thêm assertion nội dung và trạng thái/event phù hợp |
-| Tên nói “đã lưu DB” nhưng dùng mock repository | Không có persistence thật | Đổi tên thành “gọi repository”, hoặc dùng DB test thật |
-| Tên nói “consumer xử lý” nhưng chỉ `PublishedEvents` | Chỉ biết event nguồn đã phát | Thêm `Scenario` hoặc assertion trên kết quả listener |
-| Tên nói “module độc lập” nhưng dùng full `@SpringBootTest` | Không kiểm tra được cô lập theo module | Chọn `@ApplicationModuleTest(STANDALONE)` |
-| Tên nói “mọi dependency bị cấm” nhưng chưa khai báo luật | Assertion không có cơ sở ràng buộc ấy | Khai báo `allowedDependencies` hoặc custom rule phù hợp |
-| Một test có 8 nhánh không liên quan | Tên không thể diễn tả tất cả hợp đồng | Tách test theo outcome |
-| Tên chứa chi tiết private helper | Refactor implementation làm tên lỗi thời | Đặt tên theo hành vi quan sát |
-| Tên chứa secret, email hay dữ liệu production | Dữ liệu lộ ra log/CI | Dùng fixture vô hại, nhãn ổn định |
+| Name says "succeeds" but only asserts `isNotNull()` | Does not prove the actual business outcome | Add content assertions and appropriate state/event checks |
+| Name says "saved to DB" but uses a mock repository | No real persistence happens | Rename to "invokes repository", or use a real test DB |
+| Name says "consumer processes" but only uses `PublishedEvents` | Only proves the source event was published | Add `Scenario` or assertions on listener output |
+| Name says "independent module" but uses full `@SpringBootTest` | Does not verify module isolation | Use `@ApplicationModuleTest(STANDALONE)` |
+| Name says "all dependencies forbidden" without declaring rules | Assertion has no basis for that constraint | Declare `allowedDependencies` or an appropriate custom rule |
+| One test has 8 unrelated branches | Name cannot express all contracts | Split tests by outcome |
+| Name includes private helper details | Implementation refactors make the name obsolete | Name by observable behavior |
+| Name contains secrets, emails, or production data | Sensitive data leaks into CI logs/artifacts | Use harmless fixtures and stable labels |
 
-### Quy trình cải thiện test cũ
+### Process for Improving Legacy Tests
 
-1. Đọc assertion trước, đừng bắt đầu từ tên cũ.
-2. Xác định phạm vi: unit, module, cross-module, kiến trúc hay full application.
-3. Ghi một câu theo dạng **“Khi …, hệ thống phải …”** hoặc **“Module … không được …”**.
-4. Chuyển câu đó thành tên method dễ tìm kiếm; dùng `@DisplayName` để giải thích trong báo cáo.
-5. Nếu assertion chưa đủ chứng minh tên, **bổ sung assertion hoặc hạ kỳ vọng trong tên**.
-6. Kiểm tra test thất bại thử nghiệm: thông điệp báo lỗi có đủ giúp điều tra không?
+1. Read the assertions first; do not start from the old name.
+2. Identify the scope: unit, module, cross-module, architecture, or full application.
+3. Write one sentence of the form **"When ..., the system must ..."** or **"Module ... must not ..."**.
+4. Convert that sentence into a searchable method name; use `@DisplayName` for report clarity.
+5. If assertions do not yet prove the name, **add assertions or lower the claim in the name**.
+6. Test a deliberate failure: is the failure message sufficient to investigate?
 
-## 14. Bài tập tự thực hành
+## 14. Self-Practice Exercises
 
-1. Đổi các tên `testOrder1`, `testOrder2`, `testService` thành các tên nêu rõ hành vi và điều kiện tương ứng; giải thích assertion nào hỗ trợ mỗi tên.
-2. Chạy `CheckoutBehaviorModuleTests`. Thử cố ý publish event sai `orderId` và xem tên bài test có giúp hiểu lỗi không.
-3. Thêm `@ParameterizedTest(name = ...)` cho các số lượng `-1`, `0`, `4`. So sánh cách hiển thị giữa một test thường và ba invocation có nhãn.
-4. Dùng `@Nested` chia nhóm “SKU không hợp lệ” và “Kho không đủ hàng”; chọn tên method để tránh lặp bối cảnh.
-5. Chuyển bài dùng `@MockitoBean StockLookup` sang `DIRECT_DEPENDENCIES` và implementation thật. Đổi tên test để phản ánh **độ trung thực tích hợp**.
-6. Tạo `package-info.java` với `allowedDependencies = "inventory"` cho `order`, cố tình tạo dependency tới một module khác rồi chạy `ApplicationModules.verify()`.
-7. Thêm listener trong `notification`, tạo event kết quả `NotificationSent` và dùng `Scenario` chờ đúng correlation ID. Đặt hai tên test riêng cho event **được phát** và event **được xử lý**.
-8. Viết bài repository/JPA với database test: so sánh tên “gọi save” với tên “dữ liệu có mặt sau commit” và mức assertion cần cho mỗi tên.
-9. Dùng `@Tag("module")` và `@Tag("architecture")` trong CI; thử một bộ lọc tag chỉ chạy module test rồi sửa cấu hình để architecture gate không bị bỏ sót.
-10. Trong code review, yêu cầu mỗi bài test trả lời được: “Tên nói gì? Setup tạo điều kiện đó chưa? Assertion chứng minh được phần nào?”
+1. Rename `testOrder1`, `testOrder2`, and `testService` to names clearly stating behavior and conditions; explain which assertions back each name.
+2. Run `CheckoutBehaviorModuleTests`. Try intentionally publishing an event with the wrong `orderId` and see whether the test name helps diagnose the bug.
+3. Add `@ParameterizedTest(name = ...)` for quantities `-1`, `0`, `4`. Compare how a single regular test versus three labeled invocations appear in reports.
+4. Use `@Nested` to group "Invalid SKU" and "Out of stock"; choose method names that avoid repeating context.
+5. Switch a test using `@MockitoBean StockLookup` to `DIRECT_DEPENDENCIES` with the real implementation. Rename the test to reflect **integration fidelity**.
+6. Create `package-info.java` with `allowedDependencies = "inventory"` for `order`, intentionally introduce a dependency on another module, and run `ApplicationModules.verify()`.
+7. Add a listener in `notification`, emit a resulting `NotificationSent` event, and use `Scenario` to wait for the matching correlation ID. Choose two distinct test names for the event **being published** and the event **being handled**.
+8. Write a repository/JPA test with a test database: compare the name "calls save" with "data exists after commit" and the assertion depth each name requires.
+9. Use `@Tag("module")` and `@Tag("architecture")` in CI; test a tag filter that runs only module tests, then fix the setup so the architecture gate is not skipped.
+10. During code review, require every test to answer: "What does the name claim? Did setup create that condition? Which part do the assertions prove?"
 
-## 15. Checklist trước khi merge
+## 15. Pre-Merge Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Tên nói về hành vi hoặc luật, không chỉ tên API? | Người đọc hiểu hợp đồng mà chưa mở code |
-| Điều kiện và kết quả có thể quan sát? | Setup–act–assert khớp tên |
-| `@DisplayName` có nhất quán với method name? | Không diễn tả hai outcome khác nhau |
-| Các invocation của parameterized test có phân biệt dữ liệu? | Log/CI chỉ ra case sai |
-| Có nhầm publish event với xử lý event? | Tên phù hợp với `PublishedEvents` hay `Scenario` |
-| Có nhầm mock với tích hợp thật? | Tên phản ánh đúng bean/hạ tầng thực sự dùng |
-| Architecture test có assertion thật? | `ApplicationModules.verify()` hoặc custom rule phù hợp |
-| Có dùng tags để phân loại mà không bỏ sót quality gate? | Architecture và regression suite vẫn được chạy |
-| Khi test fail, tên và thông điệp đủ để triage? | Xác định được module, hợp đồng và dữ liệu liên quan |
+| Does the name state behavior or a rule, not just an API name? | Readers understand the contract without opening code |
+| Are the condition and outcome observable? | Setup–act–assert matches the name |
+| Is `@DisplayName` consistent with the method name? | They do not describe two different outcomes |
+| Do parameterized test invocations distinguish input cases? | CI/logs point out the failing case |
+| Is publishing an event confused with handling an event? | Name aligns with `PublishedEvents` vs. `Scenario` |
+| Is a mock confused with real integration? | Name reflects the actual beans/infrastructure used |
+| Does the architecture test have a real assertion? | `ApplicationModules.verify()` or suitable custom rule |
+| Are tags used for grouping without skipping quality gates? | Architecture and regression suites still run |
+| When the test fails, are the name and message enough for triage? | Identifies the module, contract, and relevant data |
 
-**Ghi nhớ:** Một tên test tốt là bản mô tả ngắn của một **hợp đồng được assertion bảo vệ**. Với Spring Modulith, hãy nói rõ hành vi ở ranh giới module và phân biệt kiểm thử event nguồn, event flow, persistence thật và quy tắc kiến trúc. `@DisplayName`/`@Nested`/`@ParameterizedTest` cải thiện khả năng đọc báo cáo; `@ApplicationModuleTest` giới hạn phạm vi nghiệp vụ; `ApplicationModules.verify()` giữ quality gate kiến trúc trong CI. Khi tên và bằng chứng khớp nhau, test thất bại sẽ trở thành thông tin hành động được, không chỉ một dấu đỏ trong pipeline.
+**Key takeaway:** A good test name is a concise description of a **contract protected by assertions**. In Spring Modulith, clearly state behavior at module boundaries and distinguish tests for source events, event flows, real persistence, and architectural rules. `@DisplayName`/`@Nested`/`@ParameterizedTest` improve report readability; `@ApplicationModuleTest` scopes business execution; `ApplicationModules.verify()` maintains the architectural quality gate in CI. When names and evidence match, a failing test becomes actionable information rather than just a red mark in the pipeline.
 
-### Tài liệu tham khảo
+### References
 
 - [JUnit Jupiter User Guide — Display Names](https://docs.junit.org/5.14.4/writing-tests/display-names.html)
 - [JUnit Jupiter User Guide — Parameterized Tests](https://docs.junit.org/5.14.4/writing-tests/parameterized-tests.html)

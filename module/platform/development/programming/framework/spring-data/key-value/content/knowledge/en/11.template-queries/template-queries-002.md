@@ -1,40 +1,40 @@
-# Kết nối KeyValueQuery với QueryEngine tương ứng
+# Connecting KeyValueQuery with the Corresponding QueryEngine
 
-Trong Spring Data KeyValue, `KeyValueQuery` mô tả điều kiện truy vấn, còn `QueryEngine` chịu trách nhiệm diễn giải điều kiện đó và thực thi trên dữ liệu do `KeyValueAdapter` quản lý. Ba thành phần phối hợp với nhau để cùng một API truy vấn có thể làm việc trên các kiểu kho lưu trữ khác nhau.
+In Spring Data KeyValue, `KeyValueQuery` describes the query condition, while `QueryEngine` is responsible for interpreting that condition and executing it over data managed by `KeyValueAdapter`. These three components work together so that the same query API can operate across different types of storage backends.
 
-Điểm quan trọng là kiểu tiêu chí mà query mang theo phải tương thích với QueryEngine được cấu hình. Ví dụ, query chứa biểu thức SpEL cần engine hiểu SpEL; query chứa Predicate cần engine xử lý Predicate. Nếu chọn nhầm cặp, query có thể không được thực thi hoặc lỗi khi chạy.
+The key point is that the criteria type carried by the query must be compatible with the configured QueryEngine. For example, a query containing a SpEL expression requires an engine that understands SpEL; a query containing a Predicate requires an engine that processes Predicates. Choosing a mismatched pair can prevent the query from executing or cause a runtime error.
 
-## 1. Vai trò của từng thành phần
+## 1. Role of Each Component
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `KeyValueQuery<T>` | Đóng gói tiêu chí truy vấn, sắp xếp, offset và giới hạn số dòng |
-| `QueryEngine<ADAPTER, CRITERIA, SORT>` | Chuyển tiêu chí và sort thành thao tác thực thi phù hợp với adapter |
-| `KeyValueAdapter` | Đọc, ghi, đếm và xóa dữ liệu trong backing store |
-| `KeyValueTemplate` | Cung cấp API `KeyValueOperations`, nhận query và chuyển thao tác xuống adapter |
-| `QueryCreator` | Tạo query từ tên method repository hoặc cấu trúc truy vấn của Spring Data |
+| `KeyValueQuery<T>` | Encapsulates query criteria, sorting, offset, and row limit |
+| `QueryEngine<ADAPTER, CRITERIA, SORT>` | Translates criteria and sort into execution operations suitable for the adapter |
+| `KeyValueAdapter` | Reads, writes, counts, and deletes data in the backing store |
+| `KeyValueTemplate` | Provides the `KeyValueOperations` API, receives queries, and delegates operations to the adapter |
+| `QueryCreator` | Builds queries from repository method names or Spring Data query structures |
 
-`QueryEngine` là lớp trừu tượng có các tham số kiểu cho adapter, criteria và sort. Engine đọc thông tin từ `KeyValueQuery`, xác định keyspace, áp dụng điều kiện, thứ tự và giới hạn kết quả rồi trả về các đối tượng phù hợp.
+`QueryEngine` is an abstract class with type parameters for the adapter, criteria, and sort. The engine reads information from `KeyValueQuery`, identifies the keyspace, applies the condition, ordering, and result limits, and returns the matching objects.
 
-Luồng truy vấn trực tiếp thường có dạng:
+A direct query flow typically looks like this:
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng tạo KeyValueQuery] --> B[KeyValueTemplate.find]
+    A[Application creates KeyValueQuery] --> B[KeyValueTemplate.find]
     B --> C[KeyValueAdapter.find]
     C --> D[QueryEngine]
-    D --> E[Đọc tiêu chí, sort, offset, rows]
-    E --> F[Thực thi trên keyspace]
+    D --> E[Read criteria, sort, offset, rows]
+    E --> F[Execute on keyspace]
     F --> G[(Backing store)]
-    G --> H[Kết quả theo kiểu entity]
-    H --> I[Ứng dụng]
+    G --> H[Results by entity type]
+    H --> I[Application]
 ~~~
 
-Trong triển khai dựa trên `AbstractKeyValueAdapter`, adapter giữ một QueryEngine và ủy quyền các thao tác `find` và `count` cho engine đó. Vì vậy, cấu hình engine thường được thực hiện khi tạo adapter hoặc thông qua cấu hình repository, tùy đường tích hợp đang sử dụng.
+In implementations based on `AbstractKeyValueAdapter`, the adapter holds a QueryEngine and delegates `find` and `count` operations to that engine. Therefore, engine configuration is usually done when creating the adapter or through repository configuration, depending on the integration path being used.
 
-## 2. KeyValueQuery đóng gói tiêu chí
+## 2. KeyValueQuery Encapsulates Criteria
 
-`KeyValueQuery<T>` có tham số generic `T` là kiểu tiêu chí truy vấn, không phải kiểu entity. Với query dùng biểu thức SpEL, tiêu chí có kiểu `String`:
+`KeyValueQuery<T>` has a generic parameter `T` for the query criteria type, not the entity type. For queries using SpEL expressions, the criteria has type `String`:
 
 ~~~java
 import org.springframework.data.keyvalue.core.query.KeyValueQuery;
@@ -43,15 +43,15 @@ KeyValueQuery<String> query =
     new KeyValueQuery<>("lastname == 'targaryen'");
 ~~~
 
-Ở đây, biểu thức yêu cầu tìm các đối tượng có thuộc tính `lastname` bằng `targaryen`. Kiểu entity chỉ được truyền khi thực thi query:
+Here, the expression asks to find objects whose `lastname` property equals `targaryen`. The entity type is only passed when executing the query:
 
 ~~~java
 Iterable<Person> people = operations.find(query, Person.class);
 ~~~
 
-Kiểu `Person.class` giúp Spring Data phân giải keyspace và kiểu kết quả. Query không tự mang thông tin về một entity cụ thể.
+The `Person.class` type helps Spring Data resolve the keyspace and result type. The query itself does not carry information about a specific entity.
 
-Ngoài tiêu chí, `KeyValueQuery` có thể chứa sort, offset và số dòng cần lấy:
+In addition to criteria, `KeyValueQuery` can hold sort, offset, and the number of rows to fetch:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -67,13 +67,13 @@ query.setRows(20);
 Iterable<Person> people = operations.find(query, Person.class);
 ~~~
 
-`offset` là số phần tử bỏ qua; `rows` là số phần tử tối đa cần đọc. Giá trị âm biểu thị không giới hạn tương ứng. Engine phải hỗ trợ sort và phân trang theo hợp đồng của nó; không nên giả định mọi adapter có cách thực thi giống nhau.
+`offset` is the number of elements to skip; `rows` is the maximum number of elements to read. Negative values indicate no corresponding limit. The engine must support sorting and pagination according to its contract; do not assume every adapter implements them the same way.
 
-## 3. Dùng SpELQueryEngine cho truy vấn SpEL
+## 3. Using SpELQueryEngine for SpEL Queries
 
-Khi sử dụng `KeyValueTemplate` trực tiếp, engine mặc định thường dùng để xử lý query là `SpELQueryEngine`. Engine này diễn giải tiêu chí SpEL trong `KeyValueQuery`.
+When using `KeyValueTemplate` directly, the default engine typically used to handle queries is `SpELQueryEngine`. This engine interprets SpEL criteria inside `KeyValueQuery`.
 
-Ví dụ entity có các thuộc tính cần truy vấn:
+Example entity with queryable properties:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -119,7 +119,7 @@ public class Person {
 }
 ~~~
 
-Cấu hình adapter Map với engine SpEL tường minh:
+Configuring the Map adapter explicitly with the SpEL engine:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -150,7 +150,7 @@ class KeyValueConfiguration {
 }
 ~~~
 
-Sau đó có thể thực hiện truy vấn:
+Then you can execute a query:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -173,15 +173,15 @@ public class PersonFinder {
 }
 ~~~
 
-Với SpEL, các thuộc tính được truy vấn hoặc dùng để sort cần có getter và setter phù hợp để bộ máy biểu thức truy cập. Nếu biểu thức dùng tên thuộc tính sai hoặc entity không cung cấp accessor cần thiết, truy vấn có thể không hoạt động như mong muốn.
+With SpEL, properties being queried or used for sorting need appropriate getters and setters for the expression engine to access them. If an expression uses an incorrect property name or the entity lacks the required accessors, the query may fail to behave as expected.
 
-Cấu hình trên chỉ minh họa đường dùng Map adapter với SpEL engine cho thao tác qua template. Khi dùng repository Map với query creator mặc định, hãy xem phần tiếp theo để bảo đảm engine tương thích với loại query mà repository tạo.
+The configuration above only illustrates using the Map adapter with the SpEL engine for template-based operations. When using a Map repository with the default query creator, see the next section to ensure the engine matches the type of query the repository generates.
 
-## 4. PredicateQueryEngine trong Map repositories
+## 4. PredicateQueryEngine in Map Repositories
 
-Map repositories có cơ chế tạo query từ tên method. Trong cấu hình mặc định hiện đại, `PredicateQueryCreator` tạo tiêu chí dạng `Predicate`; `PredicateQueryEngine` là engine xử lý query dựa trên Predicate.
+Map repositories have a mechanism to generate queries from method names. In the modern default configuration, `PredicateQueryCreator` creates `Predicate`-based criteria; `PredicateQueryEngine` is the engine that processes Predicate-based queries.
 
-Ví dụ repository:
+Example repository:
 
 ~~~java
 import java.util.List;
@@ -197,9 +197,9 @@ public interface PersonRepository
 }
 ~~~
 
-Khi gọi `findByLastname("targaryen")`, Spring Data phân tích tên method và tham số, tạo query dạng Predicate, rồi chuyển query đến QueryEngine tương ứng. Ứng dụng không cần tự tạo `KeyValueQuery` cho các derived query này.
+When calling `findByLastname("targaryen")`, Spring Data parses the method name and arguments, builds a Predicate-based query, and passes the query to the corresponding QueryEngine. The application does not need to manually construct `KeyValueQuery` for these derived queries.
 
-Cấu hình Map repository cơ bản:
+Basic Map repository configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -211,13 +211,13 @@ class MapRepositoryConfiguration {
 }
 ~~~
 
-Cấu hình mặc định đã cung cấp cặp query creator và engine phù hợp. Chỉ cần tùy chỉnh khi có yêu cầu cụ thể về cách tạo hoặc thực thi query.
+The default configuration already provides a matching query creator and engine pair. You only need to customize it when you have specific requirements for how queries are created or executed.
 
-## 5. Tùy chỉnh QueryEngineFactory và QueryCreator
+## 5. Customizing QueryEngineFactory and QueryCreator
 
-Khi cần thay đổi cách Map repository tạo hoặc thực thi query, `@EnableMapRepositories` cung cấp các thuộc tính `queryCreator` và `queryEngineFactory`. Hai cấu hình này phải tương thích: QueryCreator tạo loại tiêu chí nào thì QueryEngine phải biết xử lý loại tiêu chí đó.
+When you need to change how a Map repository builds or executes queries, `@EnableMapRepositories` provides the `queryCreator` and `queryEngineFactory` attributes. These two settings must be compatible: whatever criteria type the QueryCreator produces, the QueryEngine must know how to handle it.
 
-Ví dụ factory tạo PredicateQueryEngine:
+Example factory creating PredicateQueryEngine:
 
 ~~~java
 import org.springframework.data.keyvalue.core.PredicateQueryEngine;
@@ -233,7 +233,7 @@ public class PredicateQueryEngineFactory implements QueryEngineFactory {
 }
 ~~~
 
-Kết nối factory với query creator:
+Connecting the factory with the query creator:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -249,63 +249,62 @@ class PredicateMapRepositoryConfiguration {
 }
 ~~~
 
-Factory được cấu hình qua annotation; theo hợp đồng `QueryEngineFactory`, implementation cần constructor không tham số hoặc constructor nhận `SortAccessor` khi cấu hình sort accessor tương ứng. Ví dụ trên chủ động ghép `PredicateQueryCreator` với `PredicateQueryEngine`.
+The factory is configured via the annotation; according to the `QueryEngineFactory` contract, an implementation requires a no-arg constructor or a constructor accepting `SortAccessor` when configuring a corresponding sort accessor. The example above explicitly pairs `PredicateQueryCreator` with `PredicateQueryEngine`.
 
-Nếu thay query creator sang loại tạo tiêu chí SpEL nhưng vẫn dùng PredicateQueryEngine, hai thành phần sẽ không tương thích. Ngược lại, engine SpEL không thể tự diễn giải một Predicate Java nếu không có hỗ trợ tương ứng.
+If you switch the query creator to one that produces SpEL criteria while still using PredicateQueryEngine, the two components will be incompatible. Conversely, the SpEL engine cannot automatically interpret a Java Predicate without corresponding support.
 
-Không cần tạo factory tùy chỉnh chỉ để lặp lại mặc định. Hãy giữ cấu hình đơn giản khi query method hiện có đáp ứng nhu cầu và chỉ thay đổi engine khi đã xác định rõ loại tiêu chí, sort và hành vi cần hỗ trợ.
+There is no need to create a custom factory just to repeat the default. Keep the configuration simple when existing query methods meet your needs, and only change the engine once you have clearly identified the criteria type, sort, and behavior you need to support.
 
-## 6. Phân biệt truy vấn Template và truy vấn Repository
+## 6. Distinguishing Template Queries and Repository Queries
 
-Hai đường truy vấn có chung adapter nhưng cách tạo query khác nhau:
+Both query paths share an adapter, but they create queries differently:
 
-| Khía cạnh | KeyValueTemplate | Map Repository |
+| Aspect | KeyValueTemplate | Map Repository |
 |---|---|---|
-| Cách tạo query | Ứng dụng tạo `KeyValueQuery` trực tiếp | Spring Data tạo query từ tên method hoặc cơ chế query được cấu hình |
-| Kiểu tiêu chí thường gặp | SpEL expression trong `KeyValueQuery<String>` | Predicate từ `PredicateQueryCreator` |
-| Engine tương ứng | `SpELQueryEngine` | `PredicateQueryEngine` |
-| Điểm gọi | `operations.find(query, Person.class)` | `repository.findByLastname(...)` |
-| Mức kiểm soát | Kiểm soát trực tiếp criteria, sort, offset và rows | API gọn theo nghiệp vụ và method repository |
+| Query creation | The application creates `KeyValueQuery` directly | Spring Data creates queries from method names or the configured query mechanism |
+| Typical criteria type | SpEL expression in `KeyValueQuery<String>` | Predicate from `PredicateQueryCreator` |
+| Corresponding engine | `SpELQueryEngine` | `PredicateQueryEngine` |
+| Call site | `operations.find(query, Person.class)` | `repository.findByLastname(...)` |
+| Level of control | Direct control over criteria, sort, offset, and rows | Clean business-oriented API and repository methods |
 
-Không nên dùng query string SpEL rồi truyền vào engine chỉ xử lý Predicate. Hãy xác định query được tạo ở đâu trước khi chọn engine.
+Do not construct a SpEL query string and pass it to an engine that only processes Predicates. Determine where the query is created before choosing the engine.
 
-## 7. Giới hạn thực thi và hiệu năng
+## 7. Execution Limitations and Performance
 
-QueryEngine thống nhất cách diễn giải query, nhưng không tự biến một Map thành cơ sở dữ liệu có chỉ mục. Hiệu năng phụ thuộc adapter và cách engine duyệt dữ liệu:
+QueryEngine unifies how queries are interpreted, but it does not automatically turn a Map into an indexed database. Performance depends on the adapter and how the engine scans data:
 
-- **Quét dữ liệu:** Map adapter có thể phải duyệt các phần tử trong keyspace để đánh giá điều kiện. Chi phí tăng theo số lượng phần tử.
-- **Sort:** nếu không có cấu trúc dữ liệu đã sắp xếp phù hợp, engine có thể phải sắp xếp kết quả sau khi đọc.
-- **Phân trang:** offset lớn có thể vẫn cần duyệt qua nhiều phần tử trước khi trả về các dòng cần lấy.
-- **Truy cập thuộc tính:** SpEL yêu cầu accessor phù hợp; việc đánh giá biểu thức có chi phí riêng.
-- **Tính năng native:** adapter cho kho bên ngoài có thể dùng QueryEngine riêng để tận dụng khả năng truy vấn native, nhưng chỉ hỗ trợ các toán tử mà store cung cấp.
+- **Data scanning:** The Map adapter may have to iterate over elements in the keyspace to evaluate conditions. Cost increases with the number of elements.
+- **Sorting:** Without an appropriately ordered data structure, the engine may have to sort results after reading them.
+- **Pagination:** A large offset may still require iterating past many elements before returning the requested rows.
+- **Property access:** SpEL requires appropriate accessors; expression evaluation also has its own overhead.
+- **Native features:** Adapters for external stores can use their own QueryEngine to leverage native query capabilities, but they only support the operators the store provides.
 
-Với truy vấn SpEL chạy thường xuyên, có thể xem xét bật biên dịch biểu thức bằng tùy chọn JVM `-Dspring.expression.compiler.mode=IMMEDIATE`. Hãy đo hiệu năng trước và sau khi thay đổi trong môi trường tương ứng. Không nên bật tối ưu này chỉ vì thấy query chậm nếu nguyên nhân chính là phải quét toàn bộ Map.
+For frequently executed SpEL queries, you can consider enabling expression compilation with the JVM option `-Dspring.expression.compiler.mode=IMMEDIATE`. Measure performance before and after the change in the target environment. Do not enable this optimization simply because a query feels slow if the primary cause is scanning the entire Map.
 
-Nếu hệ thống cần lọc dữ liệu lớn, join, aggregation hoặc chỉ mục phức tạp, hãy đánh giá adapter và kho lưu trữ chuyên dụng thay vì mở rộng quá nhiều logic trong Map QueryEngine.
+If the system needs large-scale filtering, joins, aggregations, or complex indexing, evaluate dedicated adapters and stores instead of adding too much logic inside a Map QueryEngine.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-**QueryCreator và QueryEngine không tương thích.** QueryCreator tạo Predicate nhưng engine chỉ hiểu SpEL, hoặc ngược lại. Hãy kiểm tra kiểu criteria mà creator tạo và loại engine nhận.
+**Incompatible QueryCreator and QueryEngine.** The QueryCreator generates a Predicate while the engine only understands SpEL, or vice versa. Check the criteria type produced by the creator and accepted by the engine.
 
-**Dùng nhầm query string.** `KeyValueQuery<String>` với SpEL không phải cùng loại với `KeyValueQuery<Predicate<?>>`. Kiểu generic phản ánh criteria, không phải entity.
+**Misusing the query string.** `KeyValueQuery<String>` with SpEL is not the same type as `KeyValueQuery<Predicate<?>>`. The generic type reflects the criteria, not the entity.
 
-**Thiếu getter/setter khi dùng SpEL.** Query hoặc sort không truy cập được thuộc tính. Hãy bổ sung accessor theo yêu cầu mapping/SpEL.
+**Missing getters/setters when using SpEL.** The query or sort cannot access properties. Add accessors as required by mapping/SpEL.
 
-**Nhầm QueryEngine với KeyValueTemplate.** Template cung cấp API thao tác; adapter giữ và ủy quyền truy vấn cho engine phù hợp. Không cấu hình engine bằng cách truyền nó vào constructor của `KeyValueTemplate` nếu API đang dùng không có constructor đó.
+**Confusing QueryEngine with KeyValueTemplate.** The template provides the operations API; the adapter holds and delegates queries to the appropriate engine. Do not configure an engine by passing it to the `KeyValueTemplate` constructor if the API you are using does not have such a constructor.
 
-**Giả định query luôn có chỉ mục.** Query chạy được không có nghĩa nó được thực thi bằng index. Hãy đo số lượng bản ghi, sort và offset với dữ liệu gần môi trường thực tế.
+**Assuming queries always use indexes.** A query that runs does not mean it executes via an index. Measure record counts, sorting, and offsets using data close to production conditions.
 
-## 9. Checklist kết nối query và engine
+## 9. Query and Engine Connection Checklist
 
-- [ ] Xác định query được tạo trực tiếp bằng Template hay từ Repository method.
-- [ ] Xác định kiểu tiêu chí: SpEL, Predicate hoặc định dạng riêng của adapter.
-- [ ] Chọn QueryEngine có khả năng xử lý đúng kiểu tiêu chí đó.
-- [ ] Với adapter kế thừa `AbstractKeyValueAdapter`, cấu hình engine qua adapter.
-- [ ] Với Map repositories, ghép `queryCreator` và `queryEngineFactory` tương thích.
-- [ ] Truyền đúng kiểu entity khi gọi `find`, `count` hoặc `exists`.
-- [ ] Kiểm tra getter/setter nếu dùng SpEL cho query hoặc sort.
-- [ ] Kiểm thử sort, offset và rows trên adapter thực tế.
-- [ ] Đo hiệu năng với kích thước keyspace dự kiến.
+- [ ] Identify whether the query is created directly with a Template or from a Repository method.
+- [ ] Identify the criteria type: SpEL, Predicate, or an adapter-specific format.
+- [ ] Select a QueryEngine capable of handling that exact criteria type.
+- [ ] For adapters extending `AbstractKeyValueAdapter`, configure the engine through the adapter.
+- [ ] For Map repositories, pair a compatible `queryCreator` and `queryEngineFactory`.
+- [ ] Pass the right entity type when calling `find`, `count`, or `exists`.
+- [ ] Check getters/setters if using SpEL for queries or sorting.
+- [ ] Test sorting, offset, and rows on the actual adapter.
+- [ ] Measure performance with the expected keyspace size.
 
-Khi kết nối đúng `KeyValueQuery` với `QueryEngine`, ứng dụng tách được phần mô tả điều kiện khỏi phần thực thi trên store. Template giữ API truy vấn trực tiếp, repository tạo query từ phương thức, adapter kết nối engine với dữ liệu; mỗi thành phần có trách nhiệm rõ ràng và có thể được thay thế theo nhu cầu lưu trữ.
-
+When `KeyValueQuery` is properly connected to `QueryEngine`, the application separates condition description from store execution. The template provides the direct query API, the repository generates queries from methods, and the adapter connects the engine to the data; each component has a clear responsibility and can be swapped as storage needs evolve.

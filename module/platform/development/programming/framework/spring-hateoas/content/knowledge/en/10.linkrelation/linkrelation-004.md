@@ -1,40 +1,40 @@
-# Relation mở rộng
+# Extension Relations
 
-Trong hypermedia, **link relation** (quan hệ liên kết) cho biết một link có ý nghĩa gì đối với tài nguyên hiện tại. `self` thường chỉ chính tài nguyên; `next` chỉ trang kế tiếp; `customer` có thể chỉ khách hàng liên quan. Khi API cần công bố một quan hệ nghiệp vụ riêng như phê duyệt đơn hàng, hủy đặt chỗ hoặc yêu cầu hoàn tiền, có thể định nghĩa một **extension relation** (relation mở rộng).
+In hypermedia, a **link relation** indicates what a link means in relation to the current resource. `self` typically points to the resource itself; `next` points to the next page; `customer` might point to a related customer. When an API needs to advertise a domain-specific relationship such as approving an order, canceling a reservation, or requesting a refund, it can define an **extension relation**.
 
-Spring HATEOAS biểu diễn quan hệ này bằng kiểu `LinkRelation`. Khi tạo link, ứng dụng gắn relation vào `Link`; khi serialize thành HAL JSON, relation trở thành tên khóa bên trong `_links`. Client dựa vào relation để hiểu ý nghĩa của link và dựa vào `href` để điều hướng tới đích.
+Spring HATEOAS represents this relationship using the `LinkRelation` type. When creating a link, the application attaches the relation to `Link`; when serialized to HAL JSON, the relation becomes the key name inside `_links`. Clients rely on the relation to understand the link's meaning and on `href` to navigate to the target.
 
-## Relation chuẩn và relation mở rộng
+## Standard Relations and Extension Relations
 
-Relation chuẩn được đăng ký trong IANA Link Relation Type Registry. Những tên quen thuộc như `self`, `next`, `prev`, `first`, `last`, `collection`, `item`, `related` và `search` có ngữ nghĩa được công bố để nhiều hệ thống có thể hiểu thống nhất.
+Standard relations are registered in the IANA Link Relation Type Registry. Familiar names like `self`, `next`, `prev`, `first`, `last`, `collection`, `item`, `related`, and `search` have published semantics so that diverse systems can interpret them consistently.
 
-Khi quan hệ cần thiết chưa có trong registry, API có thể định nghĩa một extension relation. Theo quy ước của Web Linking, extension relation được nhận diện bằng một URI tuyệt đối. URI đó nên ổn định và nên trỏ tới tài liệu giải thích ý nghĩa, điều kiện sử dụng và hành vi mà relation biểu thị.
+When the required relationship is not in the registry, an API can define an extension relation. By Web Linking conventions, an extension relation is identified by an absolute URI. That URI should be stable and should point to documentation explaining the meaning, usage conditions, and behavior that the relation signifies.
 
-Ví dụ:
+Example:
 
-| Relation | Loại | Ý nghĩa |
+| Relation | Type | Meaning |
 | --- | --- | --- |
-| `self` | Relation chuẩn | Tài nguyên hiện tại |
-| `next` | Relation chuẩn | Trang kế tiếp trong một chuỗi điều hướng |
-| `https://api.example.com/rels/approve` | Relation mở rộng | Điểm vào để yêu cầu phê duyệt tài nguyên |
-| `https://api.example.com/rels/cancel` | Relation mở rộng | Điểm vào để yêu cầu hủy tài nguyên |
+| `self` | Standard relation | The current resource |
+| `next` | Standard relation | The next page in a navigation sequence |
+| `https://api.example.com/rels/approve` | Extension relation | Entry point to request approval of the resource |
+| `https://api.example.com/rels/cancel` | Extension relation | Entry point to request cancellation of the resource |
 
-Không nên dùng một từ ngắn như `approve` hoặc `cancel` làm relation tùy chỉnh trong một API công khai có thể được nhiều hệ thống tích hợp, vì tên đó không tự xác định namespace và ngữ nghĩa dùng chung. URI mở rộng giúp tránh xung đột tên và cho phép API sở hữu tài liệu định nghĩa relation. Tên miền trong ví dụ chỉ minh họa; khi triển khai, hãy dùng miền do tổ chức kiểm soát.
+Do not use a short word like `approve` or `cancel` as a custom relation in a public API that may be integrated by multiple systems, because such a name does not identify its namespace or shared semantics. An extension URI prevents name collisions and lets the API own the relation definition documentation. The domain in the example is illustrative; in practice, use a domain controlled by your organization.
 
-## Phân biệt relation với href và affordance
+## Distinguishing Relation from Href and Affordance
 
-Một link thường có ít nhất hai thành phần quan trọng:
+A link typically has at least two essential components:
 
-- **Relation (`rel`):** mô tả mối quan hệ hoặc mục đích của link.
-- **Href:** URI đích mà client có thể điều hướng tới.
+- **Relation (`rel`):** describes the relationship or purpose of the link.
+- **Href:** the target URI that the client can navigate to.
 
-Ví dụ, `rel="https://api.example.com/rels/approve"` cho biết link biểu thị hành động phê duyệt; `href="/orders/42/approval"` cho biết nơi gửi request hoặc điều hướng tới. Server có thể đổi đường dẫn đích mà không cần đổi relation nếu ý nghĩa tương tác vẫn giữ nguyên.
+For example, `rel="https://api.example.com/rels/approve"` indicates that the link represents an approval action; `href="/orders/42/approval"` tells the client where to send the request or navigate. The server can change the target path without changing the relation if the interaction semantics remain the same.
 
-Relation tự nó không mô tả đầy đủ HTTP method, request body, kiểu dữ liệu hoặc các trường bắt buộc. Nếu client cần biết một thao tác dùng `POST` hay `PATCH`, hoặc cần gửi nội dung nào, API có thể gắn **affordance** với link và dùng media type có khả năng biểu diễn thông tin tương tác, chẳng hạn HAL-FORMS. Relation định danh ý nghĩa; affordance mô tả cách tương tác chi tiết hơn.
+A relation by itself does not fully describe the HTTP method, request body, data types, or required fields. If the client needs to know whether an operation uses `POST` or `PATCH`, or what content to send, the API can attach an **affordance** to the link and use a media type capable of expressing interaction metadata, such as HAL-FORMS. The relation identifies the meaning; the affordance describes the detailed interaction.
 
-## `LinkRelation` trong Spring HATEOAS
+## `LinkRelation` in Spring HATEOAS
 
-Spring HATEOAS cung cấp `LinkRelation` như một value object đại diện cho relation type. Có thể tạo relation mở rộng bằng `LinkRelation.of(...)`. Với relation chuẩn, dùng các hằng số trong `IanaLinkRelations` để tránh tự gõ tên và giữ ngữ nghĩa rõ ràng.
+Spring HATEOAS provides `LinkRelation` as a value object representing a relation type. You can create an extension relation using `LinkRelation.of(...)`. For standard relations, use constants from `IanaLinkRelations` to avoid manual typing and keep semantics clear.
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -56,11 +56,11 @@ class OrderLinks {
 }
 ```
 
-Trong ví dụ, `IanaLinkRelations.SELF` đại diện relation chuẩn `self`, còn `APPROVE` là relation do API định nghĩa. Khai báo relation ở một nơi giúp các controller, assembler và processor dùng cùng một giá trị, tránh sai khác do viết chuỗi ở nhiều chỗ.
+In this example, `IanaLinkRelations.SELF` represents the standard `self` relation, while `APPROVE` is an API-defined relation. Declaring relations in one place ensures controllers, assemblers, and processors share the exact same value, avoiding discrepancies from duplicating strings across multiple files.
 
-## Gắn relation mở rộng vào link controller
+## Attaching Extension Relations to Controller Links
 
-Giả sử đơn hàng ở trạng thái chờ có thể được phê duyệt. Controller công bố endpoint phê duyệt:
+Suppose a pending order can be approved. The controller exposes an approval endpoint:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -110,13 +110,13 @@ class OrderController {
 }
 ```
 
-`OrderRepresentation`, `OrderService`, `OrderPolicy` và `assembler` là các thành phần nghiệp vụ/biểu diễn giả định của ứng dụng. Link chỉ được thêm khi chính sách cho phép phê duyệt. `methodOn(...)` giúp Spring HATEOAS suy ra URI từ mapping của controller; lời gọi mô phỏng này không thực thi phương thức `approve`.
+`OrderRepresentation`, `OrderService`, `OrderPolicy`, and `assembler` are assumed domain/representation components of the application. The link is only added when the policy allows approval. `methodOn(...)` helps Spring HATEOAS derive the URI from the controller's mapping; this proxy invocation does not actually execute the `approve` method.
 
-Trong một ứng dụng lớn, có thể đặt phần tạo link trong `RepresentationModelAssembler` nếu relation gắn chặt với representation của đơn hàng, hoặc trong `RepresentationModelProcessor` nếu đó là quy tắc hậu xử lý dùng chung cho một kiểu model. Dù đặt ở đâu, hãy dùng chung hằng số `LinkRelation` để quan hệ luôn nhất quán.
+In a larger application, you can place link creation inside a `RepresentationModelAssembler` if the relation is tightly coupled to the order representation, or inside a `RepresentationModelProcessor` if it is a shared post-processing rule for a model type. Either way, share the same `LinkRelation` constant so relations remain consistent.
 
-## Relation mở rộng trong HAL JSON
+## Extension Relations in HAL JSON
 
-Với HAL JSON, các link được đặt dưới `_links`, và relation là tên khóa. Một representation có thể trông như sau:
+In HAL JSON, links are placed under `_links`, and the relation serves as the key name. A representation might look like:
 
 ```json
 {
@@ -133,11 +133,11 @@ Với HAL JSON, các link được đặt dưới `_links`, và relation là tê
 }
 ```
 
-Client tìm relation URI `https://api.example.com/rels/approve` để biết tài nguyên hiện tại có link phê duyệt. Client không cần tự suy luận URL từ `id` hoặc đoán route `/approval`. Nếu relation không xuất hiện, client nên hiểu rằng API không công bố tương tác đó trong representation hiện tại.
+Clients look up the URI relation `https://api.example.com/rels/approve` to see whether the current resource has an approval link. Clients do not need to infer the URL from `id` or guess the `/approval` route. If the relation is absent, clients should understand that the API does not advertise that interaction in the current representation.
 
-## Rút gọn URI relation bằng CURIE trong HAL
+## Compacting URI Relations with CURIEs in HAL
 
-URI mở rộng có thể dài. HAL hỗ trợ **CURIE** (Compact URI) để rút gọn cách viết relation URI trong `_links`, trong khi vẫn giữ namespace và ý nghĩa của relation. Một CURIE khai báo prefix và URI template; client có thể mở rộng tên viết tắt về URI đầy đủ.
+Extension URIs can be long. HAL supports **CURIEs** (Compact URIs) to shorten how URI relations are written inside `_links`, while preserving the relation's namespace and meaning. A CURIE declares a prefix and a URI template; clients can expand the shortened name back to the full URI.
 
 ```json
 {
@@ -159,13 +159,13 @@ URI mở rộng có thể dài. HAL hỗ trợ **CURIE** (Compact URI) để rú
 }
 ```
 
-Ở đây, `ex:approve` là dạng rút gọn của relation URI được tạo bằng cách thay biến `{rel}` trong CURIE template bằng `approve`. CURIE chỉ giúp representation ngắn gọn hơn; nó không tạo ra một relation mới hoặc thay đổi ngữ nghĩa của URI gốc. Client cần hỗ trợ quy tắc CURIE của HAL để giải mã relation rút gọn.
+Here, `ex:approve` is the compacted form of the URI relation obtained by substituting `approve` for the `{rel}` variable in the CURIE template. CURIEs only make the representation more compact; they do not create a new relation or alter the semantics of the original URI. Clients must support HAL CURIE rules to resolve compacted relations.
 
-Spring HATEOAS có cơ chế `CurieProvider` cho ứng dụng HAL muốn công bố CURIE. Khi bật CURIE, cần cấu hình prefix và URI template nhất quán với các relation mở rộng mà ứng dụng phát ra. Nếu không có nhu cầu rút gọn, dùng URI relation đầy đủ sẽ đơn giản hơn cho cả server lẫn client.
+Spring HATEOAS provides the `CurieProvider` mechanism for HAL applications that want to publish CURIEs. When enabling CURIEs, configure the prefix and URI template consistently with the extension relations emitted by the application. If shortening is unnecessary, using full URI relations is simpler for both server and client.
 
-## Relation cho tài nguyên nhúng và collection
+## Relations for Embedded Resources and Collections
 
-Trong Spring HATEOAS, relation của link và relation dùng để đặt tên tài nguyên nhúng có liên quan nhưng không hoàn toàn đồng nhất. `LinkRelation` gắn với một `Link`; `@Relation(itemRelation = ..., collectionRelation = ...)` giúp xác định tên relation của item và collection khi representation được nhúng, chẳng hạn dưới `_embedded` trong HAL.
+In Spring HATEOAS, link relations and relations used to name embedded resources are related but not identical. `LinkRelation` is attached to a `Link`; `@Relation(itemRelation = ..., collectionRelation = ...)` determines the item and collection relation names when representations are embedded, such as under `_embedded` in HAL.
 
 ```java
 import org.springframework.hateoas.server.core.Relation;
@@ -177,22 +177,22 @@ public record OrderRepresentation(
 ) {}
 ```
 
-Trong ví dụ, `order` và `orders` điều khiển tên item/collection trong representation nhúng. Nếu muốn một link dẫn tới collection đơn hàng từ tài nguyên khác, hãy tạo `Link` với relation thích hợp. Không nên nhầm tên collection trong `_embedded` với URI đích của link.
+In this example, `order` and `orders` control the item/collection names in embedded representations. If you want a link leading to the orders collection from another resource, create a `Link` with the appropriate relation. Do not confuse the collection name inside `_embedded` with a link's target URI.
 
-## Quy tắc thiết kế extension relation
+## Design Rules for Extension Relations
 
-- **Định nghĩa một ý nghĩa rõ ràng:** relation phải mô tả một loại quan hệ hoặc tương tác có thể giải thích độc lập với URL hiện tại.
-- **Dùng URI tuyệt đối cho relation mở rộng:** chọn miền do tổ chức kiểm soát và duy trì URI ổn định.
-- **Công bố tài liệu:** mô tả mục đích, điều kiện xuất hiện, đích đến và cách client nên sử dụng relation.
-- **Giữ ngữ nghĩa ổn định:** có thể đổi `href` khi route thay đổi, nhưng không âm thầm đổi ý nghĩa của relation.
-- **Không dùng relation làm cơ chế phân quyền:** link có thể vắng mặt trong response, nhưng endpoint đích vẫn phải xác thực và kiểm tra quyền.
-- **Không nhồi HTTP method vào tên relation:** relation nên diễn đạt ý nghĩa nghiệp vụ; affordance hoặc tài liệu media type mô tả chi tiết request.
-- **Dùng relation chuẩn khi đã có:** không tạo extension mới cho một ý nghĩa đã được registry chuẩn mô tả phù hợp.
-- **Kiểm tra client thực tế:** bảo đảm client nhận biết relation đầy đủ hoặc giải mã CURIE đúng cách.
+- **Define a clear meaning:** the relation must describe a relationship or interaction explainable independently of the current URL.
+- **Use absolute URIs for extension relations:** choose a domain controlled by your organization and keep the URI stable.
+- **Publish documentation:** describe the purpose, appearance conditions, target, and how clients should use the relation.
+- **Keep semantics stable:** you may change `href` when routes change, but never silently change the meaning of a relation.
+- **Do not use relations as an authorization mechanism:** a link may be omitted from the response, but the target endpoint must still authenticate and check permissions.
+- **Do not embed HTTP methods into relation names:** relations should express business semantics; affordances or media type docs describe request details.
+- **Use standard relations when available:** do not invent a new extension for a concept already well-described by the standard registry.
+- **Test with real clients:** verify that clients recognize full relations or expand CURIEs properly.
 
-## Kiểm thử relation mở rộng
+## Testing Extension Relations
 
-Kiểm thử nên xác nhận relation được serialize đúng và chỉ xuất hiện khi điều kiện nghiệp vụ thỏa mãn. Có thể kiểm tra trực tiếp model ở unit test:
+Tests should verify that the relation is serialized properly and only appears when business conditions are met. You can inspect the model directly in unit tests:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -203,6 +203,6 @@ assertThat(approve.getRel()).isEqualTo(OrderLinks.APPROVE);
 assertThat(approve.getHref()).endsWith("/orders/42/approval");
 ```
 
-Ở integration test, kiểm tra response HAL có khóa relation URI mong muốn trong `_links`, `href` đúng và relation vắng mặt khi đơn hàng không thể phê duyệt. Nếu dùng CURIE, kiểm tra cả entry `curies` và relation rút gọn mà client sẽ nhận.
+In integration tests, check that the HAL response contains the expected URI relation key inside `_links`, the right `href`, and that the relation is absent when the order cannot be approved. If using CURIEs, verify both the `curies` entry and the compacted relation received by the client.
 
-Relation mở rộng giúp Spring HATEOAS công bố những quan hệ nghiệp vụ mà relation chuẩn chưa mô tả. Khi dùng `LinkRelation` nhất quán, định nghĩa URI có tài liệu và kiểm thử response thực tế, client có thể khám phá tương tác theo ý nghĩa ổn định trong khi server vẫn linh hoạt thay đổi cấu trúc URL nội bộ.
+Extension relations allow Spring HATEOAS to publish domain relationships not covered by standard relations. By using `LinkRelation` consistently, defining documented URIs, and testing actual responses, clients can discover interactions via stable semantics while the server retains flexibility to evolve internal URL structures.

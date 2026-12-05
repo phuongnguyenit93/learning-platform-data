@@ -1,70 +1,70 @@
-# Cho phép nhúng một màn hình trong phạm vi đã xác định
+# Allowing a Single Screen to Be Embedded Within a Defined Scope
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Một ứng dụng Spring Security thường gửi các HTTP security headers để ngăn người khác nhúng trang của nó trong `<iframe>`. Đây là lớp bảo vệ quan trọng trước **clickjacking**: kẻ tấn công đặt một giao diện thật trong khung trong suốt hoặc giả giao diện, rồi dẫn người dùng đến thao tác mà họ không nhận ra.
+A Spring Security application normally emits HTTP security headers to prevent other sites from embedding its pages inside an `<iframe>`. This is an important defense against **clickjacking**: an attacker places the real UI inside a transparent frame or overlays fake UI controls, tricking users into taking actions they did not intend.
 
-Trong một số tình huống nghiệp vụ, tổ chức lại **cần cho phép nhúng đúng một màn hình**, chẳng hạn bảng tổng quan chỉ đọc của hệ thống báo cáo vào cổng thông tin nội bộ. Bài thực hành này hướng dẫn mở ngoại lệ có phạm vi xác định, kiểm tra được và giữ nguyên các phòng vệ HTTP khác.
+In some business scenarios, an organization genuinely **needs to allow embedding one specific screen**, such as embedding a read-only reporting overview dashboard into an internal portal. This practice walks through opening a tightly scoped, testable exception while keeping all other HTTP defenses intact.
 
-Tình huống dùng xuyên suốt:
+Scenario used throughout:
 
-- Ứng dụng cung cấp màn hình: `https://reports.example.com/embed/overview`.
-- Cổng được phép nhúng: `https://portal.example.com`; cũng cho phép chính `reports.example.com` nhúng trang của mình để thử nghiệm cùng origin.
-- Các đường dẫn khác, như `/account`, `/admin`, `/reports/export` và `/settings`, **không được nhúng**.
-- Người xem vẫn phải được **xác thực và ủy quyền** để đọc dữ liệu; việc cổng có quyền tạo iframe không tự cấp quyền dữ liệu.
-- Hệ thống dùng Spring Boot 3.x, Spring Security 6.x trên **Servlet/MVC**. Cuối bài nêu hướng áp dụng cho **WebFlux/Reactive**.
+- The application serves the screen at `https://reports.example.com/embed/overview`.
+- The portal permitted to embed it is `https://portal.example.com`; `reports.example.com` itself is also permitted to embed its own page for same-origin testing.
+- Other paths, such as `/account`, `/admin`, `/reports/export`, and `/settings`, **must not be embeddable**.
+- Viewers must still be **authenticated and authorized** to read data; allowing the portal to create an iframe does not grant data permissions.
+- The system uses Spring Boot 3.x and Spring Security 6.x on **Servlet/MVC**. The end of the lesson covers applying this to **WebFlux/Reactive**.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `Content-Security-Policy: frame-ancestors`, `X-Frame-Options` và `frame-src`.
-2. Cấu hình một ngoại lệ nhúng duy nhất theo route và origin trong Spring Security.
-3. Tự xác minh những trang khác vẫn chặn iframe và phiên đăng nhập/CSRF không bị nới lỏng.
-4. Kiểm thử browser, chain nhiều tầng, reverse proxy và giao tiếp `postMessage` nếu tính năng cần dùng.
-5. Chỉ ra giới hạn bảo mật của việc allowlist origin và cách giảm nguy cơ clickjacking.
+1. Distinguish `Content-Security-Policy: frame-ancestors`, `X-Frame-Options`, and `frame-src`.
+2. Configure a single embedding exception scoped by route and origin in Spring Security.
+3. Verify independently that other pages still block iframes and that login sessions/CSRF are not weakened.
+4. Test browsers, multi-chain setups, reverse proxies, and `postMessage` communication when required by the feature.
+5. Identify the security limits of origin allowlists and ways to reduce clickjacking risk.
 
-## 1. Xác định ranh giới trước khi mở ngoại lệ
+## 1. Define the Boundaries Before Opening an Exception
 
-Việc “cho phép nhúng một màn hình” gồm **hai quyết định tách biệt**:
+"Allowing a screen to be embedded" consists of **two separate decisions**:
 
-| Quyết định | Câu hỏi | Cơ chế chính |
+| Decision | Question | Primary Mechanism |
 | --- | --- | --- |
-| Quyền **đặt trang vào iframe** | Site nào được phép xuất hiện ở bất kỳ mức ancestor nào của màn hình? | Response header `Content-Security-Policy: frame-ancestors ...` |
-| Quyền **xem hoặc thao tác dữ liệu** | Người đang xem có quyền mở báo cáo/workspace cụ thể không? | Authentication, authorization và kiểm tra quyền tại service/DB |
+| Permission to **place the page in an iframe** | Which sites may appear at any ancestor level above the screen? | Response header `Content-Security-Policy: frame-ancestors ...` |
+| Permission to **view or act on data** | Does the current viewer have access to the specific report/workspace? | Authentication, authorization, and service/DB permission checks |
 
-Trình duyệt quyết định có được hiển thị iframe hay không; server vẫn phải kiểm tra người xem khi xử lý request. Một client ngoài browser có thể gửi request trực tiếp đến URL nhúng, bất kể `frame-ancestors`. Vì vậy, **header chống nhúng không thay thế xác thực hoặc phân quyền**.
+The browser decides whether to render the iframe; the server still checks the viewer when handling the request. A non-browser client can send a direct request to the embed URL regardless of `frame-ancestors`. Therefore, **anti-framing headers do not replace authentication or authorization**.
 
 ```mermaid
 flowchart TD
-    A[Trang portal.example.com] --> B[iframe gửi GET reports.example.com/embed/overview]
-    B --> C{Spring Security và quyền người xem}
-    C -- Không đủ quyền --> D[Server từ chối hoặc yêu cầu đăng nhập]
-    C -- Có quyền --> E[Server trả HTML cùng CSP frame-ancestors]
-    E --> F{Browser kiểm tra mọi ancestor}
-    F -- Có ancestor ngoài allowlist --> G[Chặn hiển thị iframe]
-    F -- Mọi ancestor hợp lệ --> H[Hiển thị màn hình báo cáo]
-    H --> I[Request API tiếp tục kiểm tra CSRF và quyền dữ liệu]
+    A[Page portal.example.com] --> B[iframe sends GET reports.example.com/embed/overview]
+    B --> C{Spring Security and viewer permissions}
+    C -- Insufficient permissions --> D[Server rejects or requires login]
+    C -- Authorized --> E[Server returns HTML with CSP frame-ancestors]
+    E --> F{Browser checks every ancestor}
+    F -- Ancestor outside allowlist --> G[Block iframe rendering]
+    F -- All ancestors valid --> H[Render report screen]
+    H --> I[API requests still check CSRF and data permissions]
 ```
 
-Bản thân request vẫn tới server, và Spring Security vẫn có thể trả nội dung hoặc lỗi. Việc browser chặn hiển thị không có nghĩa request chưa từng được gửi. Bởi vậy khi kiểm thử cần quan sát **HTTP response** cùng với **hành vi render** của browser.
+The request itself still reaches the server, and Spring Security still returns content or an error. When a browser blocks rendering, that does not mean the request was never sent. Always inspect both the **HTTP response** and the browser's **rendering behavior** during testing.
 
-### 1.1 Phân biệt các header thường gây nhầm lẫn
+### 1.1 Distinguishing Commonly Confused Headers
 
-| Header/chỉ thị | Công dụng | Có kiểm soát ai được nhúng màn hình này? |
+| Header/Directive | Purpose | Controls Who May Embed This Screen? |
 | --- | --- | --- |
-| `Content-Security-Policy: frame-ancestors 'none'` | Cấm mọi ancestor tạo frame cho trang | **Có**, không cho nhúng |
-| `Content-Security-Policy: frame-ancestors 'self'` | Chỉ cho phép ancestor cùng origin | **Có**, nhưng không cho portal khác origin |
-| `Content-Security-Policy: frame-ancestors 'self' https://portal.example.com` | Cho phép cùng origin và origin portal cụ thể | **Có**, đúng nhu cầu thực hành |
-| `X-Frame-Options: DENY` | Cấm nhúng theo cơ chế header cũ | **Có**, nhưng xung đột với ngoại lệ nếu còn áp dụng |
-| `X-Frame-Options: SAMEORIGIN` | Chỉ cho phép nhúng cùng origin | **Có**, không mô tả được allowlist portal khác origin |
-| `CSP: frame-src ...` | Chỉ định nguồn iframe mà **trang hiện tại được phép tải để nhúng vào chính nó** | **Không**, kiểm soát chiều ngược lại |
-| `CSP: default-src ...` | Fallback cho một số tài nguyên tải bởi trang | **Không**, không thay `frame-ancestors` |
-| `Access-Control-Allow-Origin` | Quy định JavaScript của origin khác được đọc phản hồi CORS hay không | **Không**, tải trang bằng iframe không dựa vào CORS cho việc nhúng |
+| `Content-Security-Policy: frame-ancestors 'none'` | Forbids any ancestor from framing the page | **Yes**, blocks embedding |
+| `Content-Security-Policy: frame-ancestors 'self'` | Allows only same-origin ancestors | **Yes**, but blocks a cross-origin portal |
+| `Content-Security-Policy: frame-ancestors 'self' https://portal.example.com` | Allows same origin and the exact portal origin | **Yes**, matches practice goal |
+| `X-Frame-Options: DENY` | Blocks framing via legacy header | **Yes**, but conflicts with the exception if still sent |
+| `X-Frame-Options: SAMEORIGIN` | Allows same-origin framing only | **Yes**, cannot express a cross-origin portal allowlist |
+| `CSP: frame-src ...` | Specifies which iframe sources **the current page may load inside itself** | **No**, controls the opposite direction |
+| `CSP: default-src ...` | Fallback for certain resources loaded by the page | **No**, does not replace `frame-ancestors` |
+| `Access-Control-Allow-Origin` | Governs whether another origin's JavaScript may read CORS responses | **No**, iframe page loading does not rely on CORS for embedding |
 
-`frame-ancestors` phải nằm trong **HTTP response header được thực thi**, không đặt trong thẻ `<meta http-equiv="Content-Security-Policy">` để mong browser áp dụng. `Content-Security-Policy-Report-Only` có ích trong quan sát một số chính sách CSP, nhưng không được xem là cách thực thi quyết định cho phép/chặn khung.
+`frame-ancestors` must be sent in an **enforced HTTP response header**; never put it in `<meta http-equiv="Content-Security-Policy">` expecting browsers to honor it. `Content-Security-Policy-Report-Only` helps observe some CSP rules, but must not be used to enforce frame allow/block decisions.
 
-Với `frame-ancestors`, các origin trong allowlist nên khai báo **scheme, host và port khi không phải cổng mặc định**. Đường dẫn `/embed/overview` không thuộc cú pháp xác định origin nhúng. Việc giới hạn **trang nào** được phép nhúng phải được thực hiện bằng **route trả response header**, còn việc giới hạn **ai được nhúng** phải được thể hiện bằng source list của `frame-ancestors`.
+In `frame-ancestors`, allowlisted origins should specify **scheme, host, and port if non-default**. The `/embed/overview` path does not belong in the embedding origin syntax. Restricting **which page** may be embedded is enforced by **which route returns the response header**, while restricting **who may embed it** is enforced by the `frame-ancestors` source list.
 
-Một response cho route trong bài:
+A response for the target route:
 
 ```http
 HTTP/1.1 200 OK
@@ -72,7 +72,7 @@ Content-Type: text/html;charset=UTF-8
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com
 ```
 
-Một response của trang khác:
+A response for another page:
 
 ```http
 HTTP/1.1 200 OK
@@ -80,44 +80,44 @@ Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Hai response khác nhau vì có chính sách riêng theo route. **Không gửi `X-Frame-Options: DENY` cho trang được nhúng**: mặc dù các browser hiện đại ưu tiên `frame-ancestors` khi CSP được thực thi, việc để hai header mâu thuẫn có thể gây kết quả khác nhau giữa browser cũ và mới.
+The two responses differ because policies are scoped per route. **Do not emit `X-Frame-Options: DENY` on the embedded page**: although modern browsers prioritize `frame-ancestors` when CSP is enforced, emitting conflicting headers can yield inconsistent results between older and newer browsers.
 
-### 1.2 Vì sao không dùng `ALLOW-FROM` hay một allowlist quá rộng?
+### 1.2 Why Not Use `ALLOW-FROM` or an Overly Broad Allowlist?
 
-`X-Frame-Options: ALLOW-FROM https://portal.example.com` là cú pháp lịch sử với mức hỗ trợ kém và không phù hợp để dựa vào trong các browser hiện đại. Dùng `frame-ancestors` cho yêu cầu allowlist theo origin.
+`X-Frame-Options: ALLOW-FROM https://portal.example.com` is an obsolete syntax with poor browser support and must not be relied upon in modern browsers. Use `frame-ancestors` for per-origin allowlists.
 
-Tránh các kiểu cấu hình như:
+Avoid configurations like:
 
 ```http
-# Sai mục tiêu: cho tất cả website đặt trang vào iframe.
+# Wrong target: allows every website to embed the page in an iframe.
 Content-Security-Policy: frame-ancestors *
 
-# Sai mục tiêu: cho mọi subdomain mà không có đánh giá tin cậy.
+# Wrong target: allows every subdomain without trust evaluation.
 Content-Security-Policy: frame-ancestors https://*.example.com
 ```
 
-Wildcard subdomain có thể bao gồm môi trường staging, hệ thống quản trị chưa được bảo vệ hoặc subdomain bị chiếm quyền. Giới hạn trong ví dụ chỉ gồm `'self'` và `https://portal.example.com`. Khi bổ sung một origin mới, phải qua đánh giá phạm vi và kiểm thử lại.
+Subdomain wildcards can include staging environments, unprotected admin tools, or subdomains vulnerable to takeover. Restrict the example strictly to `'self'` and `https://portal.example.com`. Any new origin requires scope review and re-testing.
 
-## 2. Thiết kế ngoại lệ theo màn hình, không theo toàn hệ thống
+## 2. Design the Exception Per Screen, Not System-Wide
 
-Đặt chính sách cần kiểm chứng:
+Define the verifiable policy:
 
-| Đường dẫn được trả về | Phương thức | Origin được phép nhúng | X-Frame-Options | Authentication/authorization |
+| Returned Path | Method | Allowed Embedding Origins | X-Frame-Options | Authentication/Authorization |
 | --- | --- | --- | --- | --- |
-| `/embed/overview` | `GET` | `'self'` và `https://portal.example.com` | Không gửi `DENY`/`SAMEORIGIN` | Bắt buộc và kiểm tra quyền xem báo cáo |
-| `/embed/overview` | `POST` | Không mở ngoại lệ | `DENY` | CSRF/ủy quyền như bình thường |
-| `/account` | `GET` | Không | `DENY` | Bắt buộc |
-| `/settings`, `/admin` | Mọi phương thức | Không | `DENY` | Bắt buộc, riêng quyền admin nếu cần |
-| `/reports/export` | Mọi phương thức | Không | `DENY` | Bắt buộc, kiểm soát quyền tài liệu |
-| Các URL không được khai báo | Mọi phương thức | Không | `DENY` | Theo quy tắc mặc định chặt |
+| `/embed/overview` | `GET` | `'self'` and `https://portal.example.com` | Do not send `DENY`/`SAMEORIGIN` | Required, plus report view permission check |
+| `/embed/overview` | `POST` | No exception granted | `DENY` | Normal CSRF and authorization |
+| `/account` | `GET` | None | `DENY` | Required |
+| `/settings`, `/admin` | All methods | None | `DENY` | Required, plus admin role where needed |
+| `/reports/export` | All methods | None | `DENY` | Required, document permission check |
+| Undeclared URLs | All methods | None | `DENY` | Strict default rules |
 
-Chọn một **trang chỉ đọc** khi bắt đầu. Nếu màn hình có nút xác nhận, xóa, chuyển tiền, đổi quyền hoặc xuất dữ liệu, cần thiết kế kỹ bảo vệ clickjacking và xác nhận thao tác; không cho rằng allowlist origin đã loại bỏ nguy cơ giao diện bị che phủ.
+Start with a **read-only page**. If a screen contains confirmation buttons, deletions, fund transfers, permission changes, or data exports, carefully design clickjacking defenses and action confirmations; never assume an origin allowlist eliminates UI overlay risks.
 
-Nên dùng một route chuyên dụng như `/embed/overview` thay vì nới `/reports/**`. Đường dẫn riêng giúp áp chính sách theo route, giới hạn chức năng và thu hồi ngoại lệ nhanh nếu có sự cố.
+Use a dedicated route like `/embed/overview` rather than loosening `/reports/**`. A dedicated path simplifies per-route policies, limits exposed features, and allows fast revocation during incidents.
 
-### 2.1 Mã cấu hình Spring Security Servlet
+### 2.1 Spring Security Servlet Configuration Code
 
-Ví dụ dùng hai `SecurityFilterChain` có thứ tự cụ thể. Chain đầu tiên chỉ khớp với **GET của route được phép nhúng**. Chain còn lại giữ mặc định chặn frame đối với các request khác.
+Example using two ordered `SecurityFilterChain` beans. The first chain matches only **GET on the embeddable route**. The second chain keeps default frame-blocking on all other requests.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -132,7 +132,7 @@ import static org.springframework.security.config.Customizer.withDefaults;
 @Configuration
 class FrameEmbeddingSecurityConfig {
 
-    // Chỉ GET /embed/overview nhận chính sách iframe được nới.
+    // Only GET /embed/overview receives the relaxed iframe policy.
     @Bean
     @Order(1)
     SecurityFilterChain embeddedOverviewChain(HttpSecurity http)
@@ -144,18 +144,18 @@ class FrameEmbeddingSecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .anyRequest().authenticated())
             .headers(headers -> headers
-                // Tắt X-Frame-Options chỉ trong chain này.
+                // Disable X-Frame-Options only inside this chain.
                 .frameOptions(frame -> frame.disable())
                 .contentSecurityPolicy(csp -> csp
                     .policyDirectives(
                         "frame-ancestors 'self' https://portal.example.com")))
             .formLogin(withDefaults());
 
-        // CSRF, HSTS và những header khác vẫn theo cấu hình phù hợp.
+        // CSRF, HSTS, and other headers still follow proper configuration.
         return http.build();
     }
 
-    // Tất cả URL còn lại đi qua chain chặn iframe.
+    // All remaining URLs go through the frame-blocking chain.
     @Bean
     @Order(2)
     SecurityFilterChain defaultApplicationChain(HttpSecurity http)
@@ -163,7 +163,7 @@ class FrameEmbeddingSecurityConfig {
 
         http
             .authorizeHttpRequests(auth -> auth
-                // Có thể thêm các route công khai và quyền riêng của ứng dụng.
+                // Application public routes and specific permissions can be added here.
                 .anyRequest().authenticated())
             .headers(headers -> headers
                 .frameOptions(frame -> frame.deny())
@@ -176,23 +176,23 @@ class FrameEmbeddingSecurityConfig {
 }
 ```
 
-**Cách đọc cấu hình:**
+**How to read this configuration:**
 
-1. `@Order(1)` kết hợp `securityMatcher` xác định **chain nào bảo vệ request**. Chỉ GET tới đúng `/embed/overview` sử dụng ngoại lệ nhúng.
-2. `frameOptions(frame -> frame.disable())` tắt riêng việc ghi `X-Frame-Options` trong chain màn hình nhúng. Lệnh này **không được đặt ở chain toàn cục**.
-3. CSP `frame-ancestors` trên màn hình nhúng chỉ chấp nhận origin khai báo. Việc chọn `'self'` là chủ đích của bài; nếu nội bộ không cần iframe cùng origin thì có thể loại bỏ nó sau khi thử nghiệm.
-4. Chain mặc định ghi `X-Frame-Options: DENY` và `frame-ancestors 'none'`, nên mọi trang khác bị chặn nhúng. Đây là giá trị rất chặt; nếu ứng dụng có các màn hình cũ đang nhúng cùng origin, phải kiểm kê và quyết định rõ trước khi áp chính sách.
-5. `authenticated()` yêu cầu người xem có danh tính hợp lệ, **chưa thay thế kiểm tra quyền đọc đối tượng**. Đoạn cấu hình này là phần HTTP/frame của bài tập; app thật cần tích hợp chính sách quyền, login, session và handler theo kiến trúc đang dùng.
+1. `@Order(1)` paired with `securityMatcher` determines **which chain protects the request**. Only GET requests to exact `/embed/overview` receive the embedding exception.
+2. `frameOptions(frame -> frame.disable())` disables `X-Frame-Options` specifically in the embedded-screen chain. Never place this on the global chain.
+3. `frame-ancestors` on the embedded screen permits only the declared origins. Including `'self'` is intentional for this exercise; remove it after testing if same-origin embedding is not needed.
+4. The default chain writes `X-Frame-Options: DENY` and `frame-ancestors 'none'`, blocking framing on all other pages. This is strict; if legacy screens depend on same-origin iframes, inventory and decide explicitly before enforcing.
+5. `authenticated()` verifies the viewer's identity, **not object-level read permissions**. This snippet covers the HTTP/frame portion of the exercise; a production app must integrate permissions, login, sessions, and handlers matching its architecture.
 
-`AntPathRequestMatcher` có mặt trong Spring Security 6.x; một số phiên bản mới đánh dấu API này deprecated và khuyến nghị matcher dựa trên `PathPattern`. Khi nâng phiên bản, hãy dùng matcher được hỗ trợ ở phiên bản mục tiêu nhưng vẫn giữ nguyên yêu cầu **GET + đường dẫn chính xác**. Không dùng `securityMatcher("/embed/**")` nếu phạm vi cho phép chỉ gồm một màn hình.
+`AntPathRequestMatcher` exists in Spring Security 6.x; newer releases deprecate it in favor of `PathPattern`-based matchers. When upgrading, adopt the version-supported matcher while keeping the exact **GET + exact path** constraint. Never use `securityMatcher("/embed/**")` if the exception covers only a single screen.
 
-Với ứng dụng đã có nhiều `SecurityFilterChain`, không sao chép cơ học hai bean trên làm mất các rule hiện tại. Phải đặt ngoại lệ ở đúng thứ tự, giữ lại xác thực và phân quyền của chain tương ứng. Nếu route được bảo vệ bằng OAuth2/OIDC, cấu hình login khác với `formLogin`; chỉ thay đổi cơ chế chứng thực để phù hợp ứng dụng.
+In apps that already define multiple `SecurityFilterChain` beans, do not copy these two beans mechanically and overwrite existing rules. Place the exception at the right order while retaining auth and authorization for that chain. If the route uses OAuth2/OIDC instead of `formLogin`, adapt only the authentication mechanism to fit the app.
 
-Nếu đã có CSP khác cho `script-src`, `style-src`, `object-src` hay `base-uri`, phải **ghép các chỉ thị đó vào policy** của cả hai chain, tránh vô tình ghi đè bằng CSP chỉ chứa `frame-ancestors`. Không tạo hai header CSP mâu thuẫn từ Spring Security và reverse proxy mà chưa thử hành vi thực tế.
+If your app already defines other CSP directives (`script-src`, `style-src`, `object-src`, `base-uri`), **merge them into the policy** of both chains so you do not accidentally overwrite them with a CSP containing only `frame-ancestors`. Do not emit two conflicting CSP headers from Spring Security and a reverse proxy without testing live behavior.
 
-### 2.2 Một controller tối thiểu để thử nghiệm
+### 2.2 A Minimal Controller for Testing
 
-Ứng dụng cần thật sự cung cấp response HTML từ route đã chọn. Ví dụ controller trả một màn hình read-only đơn giản, chỉ phục vụ mục đích thử nghiệm:
+The application must actually serve an HTML response on the target route. Example controller returning a simple read-only view for testing:
 
 ```java
 import org.springframework.http.MediaType;
@@ -208,10 +208,10 @@ class EmbeddedOverviewController {
     String overview() {
         return """
             <!doctype html>
-            <html lang="vi">
-              <head><meta charset="utf-8"><title>Báo cáo minh họa</title></head>
+            <html lang="en">
+              <head><meta charset="utf-8"><title>Sample Report</title></head>
               <body>
-                <main data-testid="overview">Bảng tổng quan chỉ đọc</main>
+                <main data-testid="overview">Read-only overview dashboard</main>
               </body>
             </html>
             """;
@@ -219,56 +219,56 @@ class EmbeddedOverviewController {
 }
 ```
 
-Trong sản phẩm thật, controller sẽ đọc quyền theo principal và ID báo cáo, sau đó render template có output encoding đúng. Nếu người dùng có thể chọn `reportId`, phải xác minh họ có quyền đọc **chính báo cáo đó**, không chỉ xác minh user đã login.
+In production, the controller checks permissions against the principal and report ID, then renders a template with proper output encoding. If the user can choose `reportId`, verify they have permission to view **that specific report**, not merely that they are logged in.
 
-Cấu hình `frame-ancestors` áp dụng theo **response HTML**, kể cả khi controller trả trang lỗi; test cần lấy đúng response thành công vì một redirect sang trang login có thể mang header khác.
+`frame-ancestors` applies to **the HTML response**, including error responses; tests should inspect the actual 200 success response because a redirect to a login page may carry different headers.
 
-## 3. Kết nối an toàn và phiên khi dùng iframe
+## 3. Secure Connections and Sessions Inside Iframes
 
-### 3.1 HTTPS và cookie cùng site/khác site
+### 3.1 HTTPS and Same-Site vs. Cross-Site Cookies
 
-Trong tình huống `reports.example.com` và `portal.example.com`, hai origin khác nhau nhưng thường là **cùng site** do có cùng scheme HTTPS và registrable domain `example.com`. Nếu phiên được thiết kế đúng, cookie `SameSite=Lax` có thể được gửi trên request cùng site dù iframe khác origin. Tuy nhiên cần kiểm tra các thiết lập browser và cookie cụ thể, không suy chỉ từ tên host.
+In our scenario with `reports.example.com` and `portal.example.com`, the origins differ yet are normally **same-site** because they share HTTPS and the registrable domain `example.com`. If sessions are configured properly, `SameSite=Lax` cookies may be sent on same-site requests even inside a cross-origin iframe. Still, test specific browser and cookie behaviors rather than assuming from hostnames alone.
 
-Khi portal thật ở `https://portal.partner.example` (khác site), iframe tới `https://reports.example.com` trở thành **ngữ cảnh cross-site**. Cookie `SameSite=Lax` hoặc `Strict` thông thường sẽ không được gửi trong request iframe cross-site; `SameSite=None; Secure` là yêu cầu cơ bản cho một số luồng cookie cross-site nhưng vẫn có thể bị trình duyệt **chặn third-party cookie**. Không có CSP nào buộc browser phải gửi những cookie đó.
+When a real partner portal sits at `https://portal.partner.example` (different site), an iframe loading `https://reports.example.com` becomes a **cross-site context**. `SameSite=Lax` or `Strict` cookies will normally not be sent in cross-site iframe requests; `SameSite=None; Secure` is required for some cross-site cookie flows, yet browsers may still **block third-party cookies**. No CSP header can force a browser to send those cookies.
 
-Các phương án cần cân nhắc:
+Options to consider:
 
-- Giữ embedding trên hai subdomain tin cậy của cùng site nếu kiến trúc cho phép.
-- Dùng điều hướng top-level để xác thực, sau đó kiểm thử lại hành vi cookie khi nhúng; không mặc định phiên sẽ tồn tại trong mọi chế độ riêng tư.
-- Nếu có thiết kế embed cho đối tác khác site, xây dựng cơ chế cấp quyền chuyên dụng với thời hạn và phạm vi tối thiểu, được kiểm thử bảo mật. Không đưa token lâu dài vào query string và không dùng origin iframe làm “chứng cứ” về danh tính người dùng.
-- Nếu trình duyệt/thiết bị không hỗ trợ phiên trong iframe, cung cấp đường mở màn hình ở tab mới thay vì yêu cầu người dùng tắt lớp bảo vệ quyền riêng tư.
+- Keep embedding between two trusted subdomains of the same site when architecture permits.
+- Authenticate via top-level navigation and re-test cookie behavior inside the iframe; never assume sessions survive all privacy modes.
+- If designing cross-site partner embedding, build a dedicated scoped, time-limited authorization mechanism reviewed for security. Never pass long-lived tokens in query strings and never treat iframe origin as "proof" of user identity.
+- If a browser/device blocks session cookies in iframes, offer an "open in new tab" fallback instead of asking users to disable privacy protections.
 
-`SameSite` bảo vệ cookie trong một số bối cảnh; nó không thay CSRF token. Một ứng dụng có phiên đăng nhập hợp lệ vẫn phải bảo vệ mọi `POST`/`PUT`/`PATCH`/`DELETE` theo mô hình xác thực. **Đừng gọi `csrf.disable()` chỉ để làm cho iframe hoạt động.**
+`SameSite` protects cookies in certain contexts; it does not replace CSRF tokens. Any logged-in session must still protect all `POST`/`PUT`/`PATCH`/`DELETE` operations per authentication model. **Never call `csrf.disable()` just to make an iframe work.**
 
-### 3.2 CSP và giao thức không đồng nghĩa với quyền truy cập
+### 3.2 CSP and Transport Do Not Equal Data Access
 
-CSP `frame-ancestors` có tác dụng kiểm tra **tổ tiên của frame**. Nếu ứng dụng cần cấm frame con từ nguồn lạ bên trong trang được nhúng, phải áp dụng thêm `frame-src` cho **trang nội dung**. Ở cổng portal, chính portal có thể có CSP `frame-src` hoặc `child-src` riêng; muốn nhúng được, **cả chính sách của portal lẫn của reports app đều phải cho phép**.
+CSP `frame-ancestors` validates **the frame's ancestors**. If the embedded page itself must forbid unknown child iframes, add `frame-src` to the **embedded page**. On the portal side, the portal may also enforce its own `frame-src` or `child-src`; for embedding to work, **both the portal's policy and the reports app's policy must permit it**.
 
-Các redirect đến IdP, trang login hoặc tài nguyên khác có thể có `X-Frame-Options: DENY` hoặc CSP nghiêm ngặt. Đây có thể là hành vi bảo mật đúng. Không hạ chính sách của IdP để “đăng nhập ngay trong iframe”; thường nên thực hiện đăng nhập bằng điều hướng top-level.
+Redirects to an IdP, login page, or other resource may return `X-Frame-Options: DENY` or strict CSP. That is often correct security behavior. Never weaken the IdP's framing policy just to "log in inside the iframe"; perform login via top-level navigation.
 
-Với HTTPS, kiểm tra cấu hình TLS, certificate và HSTS ở cả portal lẫn reports. Trang portal HTTPS nhúng iframe HTTP có thể bị browser chặn như mixed active content; không chữa bằng cách nới CSP hoặc CORS.
+With HTTPS, check TLS, certificates, and HSTS on both the portal and reports app. An HTTPS portal embedding an HTTP iframe will be blocked by browsers as mixed active content; never "fix" that by loosening CSP or CORS.
 
-## 4. Giảm rủi ro clickjacking ngay cả với origin đã cho phép
+## 4. Reducing Clickjacking Risk Even for Allowed Origins
 
-Allowlist một portal là quyết định tin cậy có giới hạn: nếu portal bị XSS, tài khoản portal bị chiếm hoặc người quản trị tùy biến HTML/JS thiếu kiểm soát, kẻ tấn công có thể thao túng giao diện chứa iframe.
+Allowlisting a portal is a bounded trust decision: if the portal suffers XSS, an admin account compromise, or unreviewed HTML/JS customization, an attacker can manipulate the UI framing the iframe.
 
-Vì vậy nên:
+Therefore:
 
-1. Giới hạn nội dung iframe thành **chỉ đọc**; không đưa nút xóa, đổi quyền, chuyển tiền hoặc quyết định nhạy cảm lên view nhúng.
-2. Nếu có thao tác thay đổi trạng thái, giữ CSRF, phân quyền server và yêu cầu xác nhận có ngữ cảnh rõ ràng khi cần. **Frame allowlist không đủ để bảo vệ thao tác nguy hiểm**.
-3. Chỉ lấy dữ liệu vừa đủ cho báo cáo; không expose API/route quản trị qua cùng chính sách nhúng.
-4. Không dùng header `Referer` hoặc `Origin` từ request GET làm **cơ chế duy nhất** để quyết định dữ liệu được phép đọc. Một số client không gửi header, và client ngoài browser có thể tự tạo chúng.
-5. Không mở `'unsafe-inline'`, `'unsafe-eval'` hay wildcard trong `script-src` chỉ vì frame load bị lỗi; kiểm tra CSP violation cụ thể và chỉnh tài nguyên cần thiết.
-6. Nếu báo cáo có thông tin nhạy cảm, đặt `Cache-Control` theo yêu cầu và tránh log nội dung. Việc cho iframe hiển thị không làm biến mất nguy cơ dữ liệu bị chụp màn hình trong trình duyệt của người dùng hợp lệ.
-7. Có người sở hữu allowlist portal, quy trình thu hồi origin và bộ test regression cho mỗi thay đổi môi trường/hostname.
+1. Keep iframe content **read-only**; omit delete, permission-change, payment, or sensitive decision buttons from the embedded view.
+2. If state-changing actions exist, preserve CSRF, server-side authorization, and clear contextual confirmation. **A frame allowlist alone does not protect dangerous actions.**
+3. Fetch only minimal report data; never expose admin APIs or routes under the embedding policy.
+4. Never use `Referer` or `Origin` on GET requests as the **sole mechanism** deciding who may read data. Some clients omit them, and non-browser clients can spoof them.
+5. Never enable `'unsafe-inline'`, `'unsafe-eval'`, or wildcards in `script-src` just because a frame failed to load; inspect the exact CSP violation and fix only the required resource.
+6. If reports hold sensitive data, set `Cache-Control` per policy and avoid logging report bodies. Rendering an iframe does not remove the risk of screenshots in a legitimate user's browser.
+7. Assign an owner to the portal allowlist, define an origin revocation process, and run regression tests on every environment/hostname change.
 
-Khi trang cha đặt thuộc tính `sandbox` trên iframe, browser sẽ giới hạn thêm các khả năng như chạy script, submit form, pop-up và điều hướng top-level. Đây là một lớp phòng vệ có thể hữu ích, nhưng nó phụ thuộc các flag `allow-*` cụ thể. Không bật tổ hợp `allow-scripts` và `allow-same-origin` mà chưa phân tích ảnh hưởng, đặc biệt khi nội dung có cùng origin và có thể tự tác động đến khung.
+Adding the `sandbox` attribute on the parent page's `<iframe>` further restricts scripts, form submissions, pop-ups, and top-level navigation. This is a helpful defense layer depending on exact `allow-*` flags. Never combine `allow-scripts` and `allow-same-origin` without analyzing the impact, especially when embedded content shares the same origin and can remove its own sandbox.
 
-Ví dụ của **trang portal**:
+Example on the **portal page**:
 
 ```html
 <iframe
-  title="Tổng quan báo cáo"
+  title="Report Overview"
   src="https://reports.example.com/embed/overview"
   loading="lazy"
   referrerpolicy="strict-origin-when-cross-origin"
@@ -276,18 +276,18 @@ Ví dụ của **trang portal**:
 </iframe>
 ```
 
-Đây là minh họa ban đầu, không phải chính sách `sandbox` bắt buộc cho mọi ứng dụng. Nếu nội dung cần đọc cookie/DOM theo origin của chính nó hoặc tích hợp API bị sandbox hạn chế, phải đánh giá flag phù hợp và kiểm thử; có thể cần cơ chế nhúng khác. Trang cha không thể dùng `sandbox` để thay thế `frame-ancestors` trên response của trang con.
+This is an initial illustration, not a mandatory `sandbox` policy for every app. If the embedded screen needs to read same-origin cookies/DOM or use APIs restricted by sandboxing, evaluate the right flags and test thoroughly—or choose another embedding pattern. A parent page cannot use `sandbox` to replace `frame-ancestors` on the child response.
 
-## 5. Giao tiếp giữa trang cha và iframe qua postMessage
+## 5. Parent–Iframe Communication via `postMessage`
 
-Hai origin khác nhau không thể tùy tiện đọc DOM của nhau do **same-origin policy**. Nếu portal cần thông báo lựa chọn bộ lọc hoặc nhận trạng thái “đã tải”, có thể trao đổi thông điệp qua `window.postMessage`, nhưng phải kiểm tra **origin, source và schema payload**.
+Two different origins cannot directly inspect each other's DOM due to the **same-origin policy**. If the portal needs to send filter selections or receive a "loaded" status, use `window.postMessage`, strictly validating **origin, source, and payload schema**.
 
-Ví dụ **JavaScript bên trong iframe**:
+Example **JavaScript inside the iframe**:
 
 ```javascript
 const allowedParentOrigin = "https://portal.example.com";
 
-// Chỉ thông báo một trạng thái không nhạy cảm cho đúng origin.
+// Report only non-sensitive state to the exact origin.
 window.parent.postMessage(
   { type: "report:ready", version: 1 },
   allowedParentOrigin
@@ -301,7 +301,7 @@ window.addEventListener("message", (event) => {
   if (!data || typeof data !== "object") return;
   if (data.type !== "report:set-period") return;
 
-  // Chỉ nhận giá trị đã được allowlist và tự kiểm tra quyền ở server.
+  // Accept only allowlisted values and verify permissions on the server.
   const allowed = new Set(["day", "week", "month"]);
   if (!allowed.has(data.period)) return;
 
@@ -309,17 +309,17 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-`renderPeriod` là hàm nghiệp vụ do ứng dụng định nghĩa; nếu nó gọi API server, API phải xác minh session/token và quyền dữ liệu như một request bình thường.
+`renderPeriod` is an application-defined function; if it calls a backend API, that API must verify session/tokens and data permissions just like any normal request.
 
-**Không dùng `postMessage(..., "*")` khi truyền dữ liệu nhạy cảm**. Không coi việc nhận thông điệp từ `portal.example.com` là bằng chứng đủ cho phép tải báo cáo của bất cứ user nào. Nếu có nhiều origin đối tác, phải đối chiếu với allowlist cụ thể cho đúng tài khoản/tích hợp, không so sánh theo suffix chuỗi dễ giả mạo.
+**Never use `postMessage(..., "*")` when transmitting sensitive data.** Never treat receiving a message from `portal.example.com` as proof a user may load arbitrary reports. With multiple partner origins, check against an explicit allowlist bound to the right account/integration rather than easily spoofed string suffix checks.
 
-Ở phía portal, khi gửi lệnh vào iframe, cũng phải truyền đúng `targetOrigin` là `https://reports.example.com`. Đối với dữ liệu nhạy cảm, tránh nhét trực tiếp vào message và ưu tiên API có xác thực/ủy quyền thích hợp.
+On the portal side, when messaging the iframe, specify `https://reports.example.com` as `targetOrigin`. Avoid placing sensitive data directly inside messages; prefer authenticated, authorized API calls.
 
-## 6. Kiểm thử Spring Security bằng MockMvc
+## 6. Testing Spring Security with MockMvc
 
-`MockMvc` có thể xác nhận **đúng chain** ghi **đúng header** cho từng route. Tuy nhiên nó không mô phỏng đầy đủ quyết định chặn iframe của browser, cookie policy hoặc các header bị reverse proxy bổ sung.
+`MockMvc` verifies that **the right chain** emits **the right headers** per route. However, it does not fully simulate browser iframe blocking, cookie policies, or headers injected by reverse proxies.
 
-Ví dụ sau giả định controller `/embed/overview` ở mục 2 cùng security configuration đã được đưa vào application context:
+The example below assumes the `/embed/overview` controller from Section 2 and the security config are loaded in the application context:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -370,78 +370,78 @@ class FramePolicyIT {
 }
 ```
 
-Bài test `post` chỉ kiểm tra response headers của chain mặc định; nếu CSRF đang bật thì request có thể trả `403` do thiếu token, hoàn toàn phù hợp. Chú ý rằng test header trên `/account` có thể chạy cả khi handler không tồn tại và trả `404`; trong dự án thật nên chọn route bảo vệ đang tồn tại và bổ sung assertion status mong đợi.
+The `post` test verifies headers from the default chain; with CSRF enabled, the request also returns `403` for missing a token, which is expected. Note that checking headers on `/account` can run even if no handler exists and returns `404`; in real projects, pick an existing protected route and assert the expected status too.
 
-Với nhiều chain thực tế, kiểm tra thêm đường dẫn có query, chữ hoa/thường, slash cuối, phiên bản route, `GET /embed/overview/` và đường dẫn gần giống. Mục tiêu là tránh matcher quá rộng tạo ngoại lệ cho những trang không dự tính. Nếu ứng dụng có CSP chung, test phải xác nhận **đủ các directive cần thiết** ngoài `frame-ancestors`.
+In multi-chain setups, also test paths with query parameters, case variations, trailing slashes, route versions, `GET /embed/overview/`, and lookalike paths. The goal is ensuring no overly broad matcher leaks the exception to unintended pages. If the app has a baseline CSP, verify **all required directives** remain present alongside `frame-ancestors`.
 
-## 7. Kiểm thử trên browser và proxy thật
+## 7. Testing Against Real Browsers and Proxies
 
-### 7.1 Vì sao chỉ xem header chưa đủ?
+### 7.1 Why Inspecting Headers Alone Is Not Enough
 
-Một browser có thể từ chối iframe vì nhiều nguyên nhân khác nhau:
+A browser can block an iframe for several distinct reasons:
 
-- `frame-ancestors` trên reports app không cho phép portal.
-- `X-Frame-Options: DENY` còn được reverse proxy thêm vào response của trang nhúng.
-- Portal gửi CSP `frame-src` chặn reports app.
-- Response thực tế là redirect sang login hoặc IdP có chính sách không cho nhúng.
-- Cookie phiên không được browser gửi khi nhúng khác site.
-- iframe bị giới hạn bởi `sandbox`, Mixed Content hoặc certificate lỗi.
+- `frame-ancestors` on the reports app does not allow the portal.
+- A reverse proxy still injects `X-Frame-Options: DENY` onto the embedded route's response.
+- The portal sends a CSP `frame-src` blocking the reports app.
+- The response actually redirects to a login page or IdP with anti-framing headers.
+- Session cookies are withheld by the browser during cross-site embedding.
+- The iframe is blocked by `sandbox`, Mixed Content, or certificate errors.
 
-Cần phân biệt lỗi frame policy với lỗi xác thực, kết nối và JavaScript để tránh “sửa” bằng cách tắt toàn bộ headers.
+Distinguish frame-policy blocks from authentication, connectivity, and JavaScript failures so you never "fix" it by disabling all headers.
 
-### 7.2 Xem response thật
+### 7.2 Inspecting Live Responses
 
-Sau khi đăng nhập bằng tài khoản thử nghiệm và gọi GET route, dùng Network tab của DevTools hoặc kiểm tra response tại môi trường staging:
+After signing in with a test account and calling the GET route, inspect DevTools Network or check staging responses:
 
 ```bash
-# GET thay vì HEAD vì ví dụ securityMatcher chỉ khớp GET.
-# Gọi từ môi trường đã có phiên hợp lệ, tránh đưa cookie vào lịch sử terminal/log.
+# Use GET instead of HEAD because the example securityMatcher matches only GET.
+# Run from an environment with a valid session, avoiding putting cookies into terminal history/logs.
 curl -sS -D - -o /dev/null https://reports.example.com/embed/overview
 
-# Trang thường phải giữ chính sách chặn nhúng.
+# Regular pages must keep frame-blocking policies.
 curl -sS -D - -o /dev/null https://reports.example.com/account
 ```
 
-Nếu chưa đăng nhập, lệnh đầu có thể nhận `302` hoặc `401/403` tùy cấu hình. Khi đó header quan sát được thuộc response xác thực thất bại, **không chứng minh** chính sách trên response `200` của màn hình nhúng. Kiểm tra response thành công qua browser đã đăng nhập hoặc fixture được kiểm soát. Không đưa session cookie thật vào command được chia sẻ hoặc ghi log HTTP.
+If unauthenticated, the first command may return `302` or `401/403` per configuration. Headers observed on an auth-failure response **do not prove** the policy on the `200` response of the embedded view. Verify the success response in a logged-in browser or controlled fixture. Never paste real session cookies into shared commands or HTTP logs.
 
-Kiểm tra cả header từ ứng dụng lẫn qua ingress/CDN. Nếu proxy tự thêm `X-Frame-Options: DENY` cho toàn hệ thống, ngoại lệ ở Spring Security vẫn bị ảnh hưởng. Chính sách nới phải được cấu hình nhất quán ở các tầng, chỉ áp cho đúng route.
+Check headers both from the application and after passing through ingress/CDN. If a proxy adds `X-Frame-Options: DENY` globally, the Spring Security exception will still be overridden. Relaxed headers must align consistently across tiers for the exact route only.
 
-### 7.3 Ma trận kiểm thử iframe
+### 7.3 Iframe Test Matrix
 
-| ID | Bối cảnh và hành động | Kỳ vọng |
+| ID | Context and Action | Expected Result |
 | --- | --- | --- |
-| F01 | Portal `https://portal.example.com` nhúng `GET /embed/overview` với user đủ quyền | Màn hình hiển thị, không có lỗi `frame-ancestors` |
-| F02 | Chính `https://reports.example.com` nhúng màn hình đó | Hiển thị vì `'self'` được phép |
-| F03 | `https://untrusted.example.net` nhúng màn hình | Browser chặn hiển thị theo CSP |
-| F04 | Portal hợp lệ nhúng `/account` | Browser chặn hiển thị |
-| F05 | Portal hợp lệ nhúng `/admin` | Browser chặn hiển thị, kể cả khi user có role admin |
-| F06 | Portal hợp lệ nhúng `/reports/export` | Browser chặn hiển thị |
-| F07 | Trang portal bị nhúng bên trong một origin không được cho phép; iframe báo cáo nằm sâu hơn | Browser chặn vì **mọi ancestor** đều phải phù hợp `frame-ancestors` |
-| F08 | Portal load báo cáo khi user chưa đăng nhập | Không lộ dữ liệu; hiển thị trạng thái xác thực hoặc hướng dẫn mở top-level |
-| F09 | User đăng nhập nhưng thiếu quyền với báo cáo | Server từ chối dữ liệu, dù origin portal hợp lệ |
-| F10 | Gửi `POST /embed/overview` hoặc một route gần giống | Không được hưởng ngoại lệ header GET chính xác |
-| F11 | Có X-Frame-Options bổ sung bởi reverse proxy/CDN | Phát hiện và sửa đúng ngoại lệ ở proxy; response cuối không còn header mâu thuẫn |
-| F12 | Portal CSP `frame-src` chặn reports app | Phát hiện chính sách của trang cha và cập nhật allowlist thật sự cần |
-| F13 | Chrome/Edge, Firefox và Safari thuộc phạm vi hỗ trợ | Hành vi cho phép/từ chối nhất quán; kiểm tra vấn đề cookie riêng |
-| F14 | iframe gửi `postMessage` từ origin không tin cậy hoặc payload sai schema | Handler bỏ qua; không thay đổi dữ liệu/không gọi API nhạy cảm |
-| F15 | Thử thao tác thay đổi trạng thái với CSRF thiếu/sai và user không đủ quyền | Server từ chối, không có side effect |
-| F16 | Thay đổi host/port/scheme của portal, ví dụ `http://portal.example.com` | Không được coi là origin đã allowlist `https://portal.example.com` |
+| F01 | Portal `https://portal.example.com` embeds `GET /embed/overview` for authorized user | Screen renders with no `frame-ancestors` error |
+| F02 | `https://reports.example.com` embeds the screen itself | Renders because `'self'` is allowed |
+| F03 | `https://untrusted.example.net` embeds the screen | Browser blocks rendering per CSP |
+| F04 | Valid portal embeds `/account` | Browser blocks rendering |
+| F05 | Valid portal embeds `/admin` | Browser blocks rendering, even for admin users |
+| F06 | Valid portal embeds `/reports/export` | Browser blocks rendering |
+| F07 | Portal page itself is embedded inside an unapproved origin, with reports iframe nested inside | Browser blocks because **every ancestor** must satisfy `frame-ancestors` |
+| F08 | Portal loads report while user is logged out | No data leaked; displays auth prompt or top-level open link |
+| F09 | User is logged in but lacks report permissions | Server denies data despite valid portal origin |
+| F10 | Send `POST /embed/overview` or a lookalike route | Does not receive the exact GET header exception |
+| F11 | Reverse proxy/CDN injects `X-Frame-Options` | Caught and fixed with scoped proxy exception; final response has no conflicting headers |
+| F12 | Portal CSP `frame-src` blocks reports app | Identified as parent policy and updated with minimal allowlist |
+| F13 | Supported Chrome/Edge, Firefox, and Safari versions | Consistent allow/deny behavior; check cookie nuances separately |
+| F14 | Iframe receives `postMessage` from untrusted origin or malformed schema | Handler ignores message; no data change or sensitive API call |
+| F15 | Attempt state mutation with missing/bad CSRF and unauthorized user | Server rejects with zero side effects |
+| F16 | Alter portal host/port/scheme, e.g. `http://portal.example.com` | Not treated as the allowlisted `https://portal.example.com` origin |
 
-**Kiểm thử nested iframe rất quan trọng.** `frame-ancestors` kiểm tra toàn bộ chuỗi ancestor, không chỉ trang cha gần nhất. Một trang của portal hợp lệ bị nhúng trong site lạ không được dùng làm “cầu nối” để site đó nhúng reports app.
+**Nested iframe testing is critical.** `frame-ancestors` inspects the entire ancestor chain, not just the immediate parent. A valid portal page framed inside an untrusted site must not act as a "bridge" letting that site embed the reports app.
 
-### 7.4 Ví dụ Playwright ở môi trường staging
+### 7.4 Playwright Example in Staging
 
-Kịch bản giả định đã có hai trang kiểm thử:
+Assumes two test pages exist:
 
-- `https://portal.example.com/frame-test` chứa iframe `data-testid="report-frame"` trỏ tới `https://reports.example.com/embed/overview`.
-- `https://untrusted.example.net/frame-test` chứa iframe tương tự.
+- `https://portal.example.com/frame-test` containing an iframe `data-testid="report-frame"` pointing to `https://reports.example.com/embed/overview`.
+- `https://untrusted.example.net/frame-test` containing an identical iframe.
 
-Dùng một test account đã đăng nhập hợp lệ vào reports app, và cấu hình browser context phù hợp với chính sách cookie đang kiểm thử.
+Use a test account logged cleanly into the reports app and configure the browser context to match the cookie policy under test.
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
-test("portal trong allowlist nhúng được overview", async ({ page }) => {
+test("allowlisted portal embeds overview", async ({ page }) => {
   await page.goto("https://portal.example.com/frame-test");
 
   const frame = page.frameLocator('[data-testid="report-frame"]');
@@ -449,7 +449,7 @@ test("portal trong allowlist nhúng được overview", async ({ page }) => {
       .toBeVisible();
 });
 
-test("origin ngoài allowlist không nhúng được overview", async ({ page }) => {
+test("origin outside allowlist cannot embed overview", async ({ page }) => {
   await page.goto("https://untrusted.example.net/frame-test");
 
   const frame = page.frameLocator('[data-testid="report-frame"]');
@@ -458,15 +458,15 @@ test("origin ngoài allowlist không nhúng được overview", async ({ page })
 });
 ```
 
-Đây là khung test; kết quả phụ thuộc các trang staging và session test được tạo sẵn. Trong bộ test thực tế, cần **ghi nhận CSP violation/console hoặc navigation error**, kiểm tra response mạng và có ca đối chứng dương. `toHaveCount(0)` đơn lẻ không đủ chứng minh CSP đang chặn: thiếu đăng nhập, route lỗi, mạng hỏng cũng làm phần tử không xuất hiện.
+This is a test skeleton; results depend on staging pages and pre-established test sessions. In real suites, **capture CSP violations/console or navigation errors**, check network responses, and run a positive control. `toHaveCount(0)` alone does not prove CSP blocked it—missing login, broken routes, or network errors also prevent the element from appearing.
 
-Không dùng `ignoreHTTPSErrors=true` để che lỗi certificate hoặc tắt mọi bảo vệ browser khi thực hành. Với Safari/iOS phải kiểm thử bằng môi trường hỗ trợ tương ứng; tự động hóa Chromium không chứng minh mọi browser xử lý cookie giống nhau.
+Never use `ignoreHTTPSErrors=true` to mask certificate errors or disable browser defenses during practice. Test Safari/iOS in matching environments; Chromium automation does not prove all browsers handle cookies identically.
 
-## 8. WebFlux/Reactive và hệ thống nhiều lớp
+## 8. WebFlux/Reactive and Multi-Layered Systems
 
-Khái niệm allowlist origin, `frame-ancestors`, `X-Frame-Options` và quyền người xem là như nhau trên Servlet và Reactive. Nhưng WebFlux dùng `SecurityWebFilterChain` và `ServerHttpSecurity`, không dùng bean `SecurityFilterChain`, `HttpSecurity` hay Servlet matcher ở mục 2.
+The concepts of origin allowlists, `frame-ancestors`, `X-Frame-Options`, and viewer permissions are identical on Servlet and Reactive. However, WebFlux uses `SecurityWebFilterChain` and `ServerHttpSecurity`—never the Servlet `SecurityFilterChain`, `HttpSecurity`, or Servlet matchers from Section 2.
 
-Ví dụ hướng cấu hình tương ứng cho **Spring Security WebFlux**:
+Equivalent configuration direction for **Spring Security WebFlux**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -512,51 +512,51 @@ class ReactiveFrameSecurityConfig {
 }
 ```
 
-Đoạn này trình bày ý tưởng về **matcher theo route/method** với API Reactive. Cần tích hợp cơ chế `formLogin`, `oauth2Login` hoặc authentication đang dùng trong ứng dụng Reactive; cũng phải đảm bảo CSRF và session policy phù hợp. Khi nâng phiên bản Spring Security, đối chiếu tên matcher/header API theo phiên bản thực tế trước khi biên dịch.
+This illustrates **route/method-scoped matchers** using Reactive APIs. Integrate the `formLogin`, `oauth2Login`, or authentication mechanism used in your Reactive app, and preserve matching CSRF and session policies. When upgrading Spring Security, verify exact matcher and header API names for that version before compiling.
 
-Ở cả hai stack, **header thực tế cuối cùng** sau khi qua reverse proxy, CDN, API gateway hoặc service mesh mới là header browser nhận. Hãy kiểm tra cả môi trường staging/production, vì unit test Spring Security không phát hiện lớp proxy chèn `X-Frame-Options: DENY` hoặc thay CSP.
+On both stacks, the **final actual headers** arriving after reverse proxies, CDNs, API gateways, or service meshes are what browsers enforce. Test in staging/production because Spring Security unit tests cannot catch a proxy layer injecting `X-Frame-Options: DENY` or rewriting CSP.
 
-## 9. Quy trình giải quyết lỗi khi iframe không hiển thị
+## 9. Troubleshooting Workflow When the Iframe Fails to Render
 
-Khi portal báo màn hình trắng, bắt đầu bằng bằng chứng cụ thể:
+When the portal shows a blank frame, gather concrete evidence first:
 
-1. Mở trực tiếp `https://reports.example.com/embed/overview` trong tab mới và xác minh trang trả `200`, có nội dung khi đã đăng nhập.
-2. Kiểm tra Network trong tab có iframe: request cuối cùng tới URL nào, response `200` hay redirect `302`/`401`/`403`, có cookie phiên không?
-3. Đọc **response headers cuối cùng** trên trang HTML: `Content-Security-Policy` có `frame-ancestors` đúng? Có `X-Frame-Options` mâu thuẫn do ứng dụng/proxy thêm?
-4. Kiểm tra console violation: browser chặn bởi chính sách của **trang con** (`frame-ancestors`) hay **trang cha** (`frame-src`)?
-5. Kiểm tra đúng scheme, host, port và **mọi ancestor**. `https://portal.example.com` và `http://portal.example.com` không phải một origin.
-6. Nếu trang đã hiển thị nhưng báo cáo rỗng, quay lại xác thực và kiểm tra quyền API/báo cáo; không nới CSP để giải quyết lỗi phân quyền.
-7. Nếu lỗi chỉ xảy ra trên Safari/chế độ riêng tư, kiểm tra cookie policy và flow đăng nhập; nếu cần, cung cấp đường mở top-level.
+1. Open `https://reports.example.com/embed/overview` directly in a new tab and verify it returns `200` with content when logged in.
+2. Inspect Network in the portal tab: which URL did the iframe hit last, was it `200` or a `302`/`401`/`403`, and was the session cookie sent?
+3. Inspect the **final response headers** on the HTML document: does `Content-Security-Policy` contain the right `frame-ancestors`? Did the app or proxy add a conflicting `X-Frame-Options`?
+4. Check console violations: did the browser block via the **child's** policy (`frame-ancestors`) or the **parent's** policy (`frame-src`)?
+5. Verify exact scheme, host, port, and **every ancestor**. `https://portal.example.com` and `http://portal.example.com` are different origins.
+6. If the page renders an empty report, examine authentication and API/report permissions; never loosen CSP to work around authorization errors.
+7. If failures happen only on Safari or private browsing, check cookie policies and login flow; provide a top-level launch link if needed.
 
-Lưu lại test case đã gây lỗi để lần sau không mở rộng allowlist ngoài ý muốn. Không đưa cookie, access token, CSRF token, session ID hoặc dữ liệu báo cáo nhạy cảm vào log chẩn đoán công khai.
+Save the failing test case so future edits do not accidentally broaden the allowlist. Never include cookies, access tokens, CSRF tokens, session IDs, or sensitive report data in public diagnostic logs.
 
-## 10. Bài tập mở rộng và tiêu chí hoàn thành
+## 10. Extension Exercise and Completion Criteria
 
-**Bài tập:** Cổng thông tin muốn nhúng thêm `https://reports.example.com/reports/export` vì người dùng thường cần tải CSV từ dashboard. Một đề xuất yêu cầu đổi `frame-ancestors` toàn ứng dụng sang `*` hoặc tắt `X-Frame-Options` ở mọi route.
+**Exercise:** The portal now wants to embed `https://reports.example.com/reports/export` because users often download CSVs from the dashboard. Someone proposes changing `frame-ancestors` app-wide to `*` or turning off `X-Frame-Options` on all routes.
 
-Hãy đánh giá đề xuất theo các câu hỏi:
+Evaluate the proposal using these questions:
 
-1. Vì sao chỉ cần iframe màn hình `/embed/overview` đã đạt nhu cầu xem báo cáo, còn export có thể mở qua một liên kết hoặc action riêng?
-2. `frame-ancestors *` tăng bề mặt clickjacking ra sao, kể cả khi người dùng đã đăng nhập?
-3. Nếu export thực sự cần nằm trong iframe, loại thao tác, CSRF, quyền báo cáo, dữ liệu nhạy cảm và browser cookie cần được kiểm thử thêm những gì?
-4. Khi thêm origin thứ hai vào allowlist, ai phê duyệt và làm thế nào để thu hồi nhanh?
-5. Những ca âm tính nào trong bảng F01–F16 phải chạy lại để chứng minh phạm vi không bị mở rộng?
+1. Why does embedding only `/embed/overview` satisfy viewing needs while export can open via a separate link or action?
+2. How does `frame-ancestors *` widen clickjacking exposure even for logged-in users?
+3. If export genuinely had to live inside an iframe, what additional checks would be required for actions, CSRF, report permissions, sensitive data, and browser cookies?
+4. When adding a second origin to the allowlist, who approves it and how can it be revoked quickly?
+5. Which negative tests in matrix F01–F16 must be re-run to prove scope did not widen?
 
-Một triển khai hoàn thành khi đạt **đồng thời** các điều kiện:
+An implementation is complete only when **all** of the following hold simultaneously:
 
-- Chỉ **GET `/embed/overview`** được trả header `frame-ancestors 'self' https://portal.example.com` và không bị `X-Frame-Options` mâu thuẫn.
-- Tất cả trang còn lại vẫn có chính sách chặn iframe, đặc biệt `/account`, `/admin`, `/settings` và endpoint hành động.
-- Người xem không đủ quyền không thể đọc dữ liệu ngay cả khi đến từ origin portal hợp lệ.
-- CSRF, session, HTTPS, phân quyền object và bảo vệ các API giữ nguyên theo chính sách ứng dụng.
-- Kiểm thử header, browser, nested iframe và proxy cho kết quả nhất quán; có ca đối chứng dương và ca bị từ chối.
-- Hệ thống có giới hạn hỗ trợ browser, quy trình cấp/thu hồi origin và ghi nhận thay đổi allowlist.
+- Only **GET `/embed/overview`** receives `frame-ancestors 'self' https://portal.example.com` without a conflicting `X-Frame-Options`.
+- All remaining pages retain frame-blocking headers, especially `/account`, `/admin`, `/settings`, and action endpoints.
+- Unauthorized viewers cannot read data even from the valid portal origin.
+- CSRF, sessions, HTTPS, object authorization, and API defenses remain intact per policy.
+- Header, browser, nested-iframe, and proxy tests agree, covering both positive controls and negative rejections.
+- Browser support limits, origin grant/revocation procedures, and allowlist audit records are documented.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — Security HTTP response headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP, frame options và security headers của Servlet.
-- [Spring Security Reference — WebFlux security headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cấu hình headers tương ứng trong Reactive.
-- [MDN — CSP frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): nguồn frame ancestor hợp lệ và các giới hạn của chỉ thị.
-- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN` và giới hạn tương thích.
-- [MDN — CSP frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src): chính sách tài nguyên iframe do trang cha tải.
-- [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html): nguyên tắc chống clickjacking và header áp dụng.
-- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): xác minh origin/source khi giao tiếp giữa frame.
+- [Spring Security Reference — Security HTTP response headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): Servlet CSP, frame options, and security headers.
+- [Spring Security Reference — WebFlux security headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): equivalent header config in Reactive.
+- [MDN — CSP frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): valid frame ancestor sources and directive limits.
+- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN`, and compatibility limits.
+- [MDN — CSP frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src): policy for iframe resources loaded by a parent page.
+- [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html): anti-clickjacking principles and headers.
+- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): verifying origin/source during cross-frame messaging.

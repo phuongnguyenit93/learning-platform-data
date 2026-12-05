@@ -1,29 +1,29 @@
-# DynamicPropertySource cho dependency chạy động
+# DynamicPropertySource for Dynamically Running Dependencies
 
-Trong một bài kiểm thử tích hợp Spring Modulith, không phải dependency nào cũng có địa chỉ cố định. PostgreSQL chạy bằng Testcontainers có thể được gán một cổng ngẫu nhiên; Redis, Kafka hay một mock HTTP server cũng có thể chỉ biết địa chỉ sau khi khởi động. Nếu hard-code `localhost:5432` hoặc dùng URL từ máy lập trình viên, test dễ thất bại trên CI, kết nối nhầm môi trường, hoặc chạy xanh với một dịch vụ không thuộc bài test.
+In a Spring Modulith integration test, not every dependency has a fixed address. PostgreSQL running via Testcontainers may be assigned a random port; Redis, Kafka, or a mock HTTP server may also only know their address after startup. If you hard-code `localhost:5432` or use a URL from a developer's machine, tests easily fail in CI, connect to the wrong environment, or pass against a service that does not belong to the test.
 
-Spring Framework cung cấp `@DynamicPropertySource` cùng `DynamicPropertyRegistry` để **đưa các giá trị được tạo trong lúc chạy test vào Spring `Environment`**. Khi một Spring bean cần JDBC URL, hostname hoặc port, nó đọc property được cung cấp bởi tài nguyên test đang hoạt động thay vì dựa vào một địa chỉ cố định.
+Spring Framework provides `@DynamicPropertySource` together with `DynamicPropertyRegistry` to **inject values generated during test execution into the Spring `Environment`**. When a Spring bean needs a JDBC URL, hostname, or port, it reads the property supplied by the active test resource instead of relying on a static address.
 
-Bài học thuộc chương **Test configuration** của **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, thực hành `@ApplicationModuleTest` với dependency ngoài chạy động, kiểm tra sự kiện/database/tích hợp và đặt các phép kiểm tra vào quality gate CI để hạn chế phụ thuộc sai và hồi quy.
+This lesson belongs to the **Test configuration** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. Its goal is to verify architectural boundaries with `ApplicationModules`, practice `@ApplicationModuleTest` with dynamically running external dependencies, check events/databases/integration, and put these checks into CI quality gates to prevent invalid dependencies and regressions.
 
-> **Phân biệt ngay từ đầu:** “dependency chạy động” ở đây là **hạ tầng hoặc dịch vụ bên ngoài được khởi động trong test** (database, broker, mock server), **không phải** cơ chế phát hiện hoặc cho phép một application module mới. `@DynamicPropertySource` không thay đổi đồ thị module mà `ApplicationModules.verify()` phân tích.
+> **Clarify from the start:** a "dynamically running dependency" here means **external infrastructure or services started during a test** (databases, brokers, mock servers), **not** a mechanism to discover or permit a new application module. `@DynamicPropertySource` does not change the module graph analyzed by `ApplicationModules.verify()`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao test với database/container/HTTP server có cổng động cần `@DynamicPropertySource`.
-2. Viết method `static` nhận một `DynamicPropertyRegistry` và đăng ký property bằng `Supplier`.
-3. Hiểu cơ chế **giá trị được lấy khi property được resolve**, không phải tất cả đều được chụp ngay lúc đăng ký.
-4. Kết hợp `@ApplicationModuleTest` và Testcontainers để kiểm tra **repository/JDBC thật** trong một module.
-5. Biết khi nào dùng `@DynamicPropertySource`, `@TestPropertySource`, `@ActiveProfiles`, `@TestConfiguration` và `@ServiceConnection`.
-6. Tránh lỗi do **container chưa chạy**, đọc mapped port quá sớm, context cache dùng lại endpoint cũ hoặc nguồn property ghi đè không mong đợi.
-7. Phân biệt test producer event, consumer event và kiểm thử transaction sau commit.
-8. Tạo quality gate CI kiểm tra kiến trúc module lẫn dependency runtime và dữ liệu.
+1. Explain why tests with databases/containers/HTTP servers on dynamic ports need `@DynamicPropertySource`.
+2. Write a `static` method accepting a `DynamicPropertyRegistry` and registering properties with a `Supplier`.
+3. Understand the mechanism whereby **values are retrieved when properties are resolved**, rather than all captured eagerly at registration time.
+4. Combine `@ApplicationModuleTest` and Testcontainers to test **real repositories/JDBC** within a module.
+5. Know when to use `@DynamicPropertySource`, `@TestPropertySource`, `@ActiveProfiles`, `@TestConfiguration`, and `@ServiceConnection`.
+6. Avoid bugs caused by **containers not yet started**, reading mapped ports too early, context caches reusing stale endpoints, or unexpected property overrides.
+7. Distinguish event producer tests, event consumer tests, and post-commit transaction tests.
+8. Build a CI quality gate verifying both module architecture and runtime dependencies and data.
 
-## 2. Dependency tĩnh và dependency chạy động là hai lớp khác nhau
+## 2. Static Dependencies and Dynamically Running Dependencies Are Two Different Layers
 
-Giả sử ứng dụng bán hàng có ba application module:
+Suppose the retail application has three application modules:
 
 ```text
 com.acme.shop
@@ -44,7 +44,7 @@ com.acme.shop
         └── OrderPlacedListener
 ```
 
-Mã của `orders` tham chiếu interface `inventory.StockAvailability`, nên đồ thị kiến trúc có cạnh **`orders → inventory`**. Listener của `notifications` tham chiếu `orders.events.OrderPlaced`, nên có cạnh **`notifications → orders`**. Đây là **dependency tĩnh giữa các kiểu Java**, được Spring Modulith dùng để kiểm chứng ranh giới module.
+`orders` code references the `inventory.StockAvailability` interface, so the architecture graph has an **`orders → inventory`** edge. `notifications`'s listener references `orders.events.OrderPlaced`, creating a **`notifications → orders`** edge. These are **static dependencies between Java types**, used by Spring Modulith to verify module boundaries.
 
 ```mermaid
 flowchart LR
@@ -52,34 +52,34 @@ flowchart LR
     O -->|"StockAvailability"| I["inventory"]
 ```
 
-Trong khi đó, `JdbcStockAvailability` của module `inventory` kết nối tới PostgreSQL. PostgreSQL là **dịch vụ runtime bên ngoài**, không phải application module thứ tư:
+Meanwhile, `JdbcStockAvailability` in the `inventory` module connects to PostgreSQL. PostgreSQL is an **external runtime service**, not a fourth application module:
 
 ```mermaid
 flowchart LR
     O["orders"] -->|"interface"| I["inventory"]
-    I -->|"JDBC URL động"| DB[("PostgreSQL container<br/>host + port do Testcontainers cấp")]
+    I -->|"dynamic JDBC URL"| DB[("PostgreSQL container<br/>host + port assigned by Testcontainers")]
 ```
 
-| Câu hỏi | Công cụ trả lời |
+| Question | Tool that answers it |
 | --- | --- |
-| `orders` có được tham chiếu API `inventory` không? | `ApplicationModules.verify()`, `allowedDependencies`, public API |
-| Trong test chỉ chạy `inventory` hay nạp thêm `orders`? | `@ApplicationModuleTest` và bootstrap mode |
-| PostgreSQL đang ở host/cổng nào? | Testcontainers hoặc công cụ quản lý hạ tầng test |
-| Đưa JDBC URL đó vào Spring như thế nào? | `@DynamicPropertySource` / `DynamicPropertyRegistry` |
-| Query, transaction hoặc schema có chạy thật không? | Database/integration test với assertion dữ liệu |
+| Is `orders` allowed to reference `inventory`'s API? | `ApplicationModules.verify()`, `allowedDependencies`, public API |
+| Does the test run only `inventory` or also load `orders`? | `@ApplicationModuleTest` and bootstrap mode |
+| Which host/port is PostgreSQL listening on? | Testcontainers or test infrastructure tooling |
+| How is that JDBC URL passed into Spring? | `@DynamicPropertySource` / `DynamicPropertyRegistry` |
+| Do queries, transactions, or schemas actually work? | Database/integration tests with data assertions |
 
-**Đừng nhầm:** đưa `spring.datasource.url` vào test context **không có nghĩa** test đã kiểm tra ranh giới application module; và `verify()` đạt **không có nghĩa** database sẵn sàng để kết nối.
+**Do not confuse:** supplying `spring.datasource.url` to the test context **does not mean** the test checked application module boundaries; and `verify()` passing **does not mean** the database is ready for connections.
 
-## 3. Cơ chế của @DynamicPropertySource
+## 3. Mechanism of @DynamicPropertySource
 
-Annotation và registry cần dùng:
+Annotation and registry to import:
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 ```
 
-Hình dạng method chuẩn:
+Standard method shape:
 
 ```java
 @DynamicPropertySource
@@ -88,18 +88,18 @@ static void registerDynamicValues(DynamicPropertyRegistry registry) {
 }
 ```
 
-Ví dụ trên chỉ giải thích **cú pháp**; URL cố định không phải lý do chính để dùng `@DynamicPropertySource`. Với dịch vụ chạy động, supplier sẽ lấy host/port thật tại runtime.
+The example above only illustrates **syntax**; a fixed URL is not the main reason to use `@DynamicPropertySource`. For dynamically running services, the supplier retrieves the real host/port at runtime.
 
-### Các yêu cầu quan trọng
+### Key requirements
 
-1. Method được đánh dấu `@DynamicPropertySource` phải là **`static`**.
-2. Method nhận **đúng một tham số** `DynamicPropertyRegistry`.
-3. `registry.add(name, supplier)` cần một **`Supplier`**, không phải giá trị string/int được tính sẵn.
-4. Khi tạo test `ApplicationContext`, Spring TestContext đăng ký các dynamic properties vào `Environment`.
-5. Supplier được gọi **khi property được resolve**; không nên giả định chỉ được gọi một lần.
-6. `@DynamicPropertySource` không tự tạo container, không chờ một dịch vụ bất kỳ sẵn sàng và không tự đăng ký bean ứng dụng.
+1. The method annotated with `@DynamicPropertySource` must be **`static`**.
+2. The method accepts **exactly one parameter** of type `DynamicPropertyRegistry`.
+3. `registry.add(name, supplier)` requires a **`Supplier`**, not a precomputed string/int value.
+4. When building the test `ApplicationContext`, Spring TestContext registers the dynamic properties into `Environment`.
+5. The supplier is invoked **when the property is resolved**; do not assume it is called only once.
+6. `@DynamicPropertySource` does not start containers, wait for arbitrary services to be ready, or register application beans.
 
-Ví dụ với một container đã khai báo:
+Example with a declared container:
 
 ```java
 @DynamicPropertySource
@@ -110,28 +110,28 @@ static void postgresProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Ở đây `postgres` là field `static PostgreSQLContainer<?>` được quản lý bởi Testcontainers. `postgres::getJdbcUrl` là một **method reference**, tương đương supplier `() -> postgres.getJdbcUrl()`.
+Here `postgres` is a `static PostgreSQLContainer<?>` field managed by Testcontainers. `postgres::getJdbcUrl` is a **method reference**, equivalent to the supplier `() -> postgres.getJdbcUrl()`.
 
-### Supplier khác giá trị eager
+### Supplier vs. eager value
 
 ```java
-// ĐÚNG: truyền hàm lấy giá trị khi Spring resolve property.
+// CORRECT: pass a function that retrieves the value when Spring resolves the property.
 registry.add("spring.datasource.url", postgres::getJdbcUrl);
 
-// ĐÚNG: lambda cũng là Supplier.
+// CORRECT: a lambda is also a Supplier.
 registry.add("spring.datasource.url", () -> postgres.getJdbcUrl());
 
-// SAI: kết quả String không phải Supplier.
+// WRONG: a String result is not a Supplier.
 // registry.add("spring.datasource.url", postgres.getJdbcUrl());
 ```
 
-**Một chi tiết thực tế:** lazy supplier không bảo đảm container sẽ tự khởi động đúng lúc. Nếu Spring resolve property trước khi dịch vụ sẵn sàng, supplier vẫn có thể ném lỗi hoặc trả endpoint không còn dùng được. Lifecycle của hạ tầng phải được quản lý **riêng** và phối hợp với test bootstrap.
+**A practical detail:** a lazy supplier does not guarantee the container will start at the right moment by itself. If Spring resolves a property before the service is ready, the supplier can still throw an error or return an unusable endpoint. Infrastructure lifecycle must be managed **separately** and coordinated with test bootstrapping.
 
-## 4. @DynamicPropertySource tham gia thứ tự ưu tiên property như thế nào?
+## 4. How Does @DynamicPropertySource Participate in Property Precedence?
 
-Trong Spring TestContext, các property đăng ký qua `@DynamicPropertySource` có **độ ưu tiên cao hơn** những giá trị đến từ `@TestPropertySource`, system properties, biến môi trường và nhiều nguồn ứng dụng thông thường.
+In Spring TestContext, properties registered via `@DynamicPropertySource` have **higher precedence** than values from `@TestPropertySource`, system properties, environment variables, and many standard application sources.
 
-Ví dụ:
+Example:
 
 ```yaml
 # src/test/resources/application-integration.yml
@@ -153,17 +153,17 @@ static void databaseProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Nếu cả ba nguồn cùng có hiệu lực, **giá trị trả về từ container qua dynamic property** sẽ thắng hai URL được khai báo cố định.
+If all three sources are active, **the value returned by the container via the dynamic property** wins over the two statically declared URLs.
 
-| Nguồn | Ví dụ | Kết quả khi cùng key |
+| Source | Example | Result when sharing the same key |
 | --- | --- | --- |
-| Config Data theo profile | `application-integration.yml` | Nguồn cấu hình thông thường |
-| Test property inline | `@TestPropertySource(properties = "...")` | Ưu tiên cao hơn Config Data |
-| Dynamic property | `registry.add("spring.datasource.url", postgres::getJdbcUrl)` | **Ưu tiên cao hơn `@TestPropertySource`** |
+| Profile-specific Config Data | `application-integration.yml` | Standard configuration source |
+| Inline test property | `@TestPropertySource(properties = "...")` | Higher precedence than Config Data |
+| Dynamic property | `registry.add("spring.datasource.url", postgres::getJdbcUrl)` | **Higher precedence than `@TestPropertySource`** |
 
-Đây là quan hệ ưu tiên của những nguồn **liên quan bài học**, không phải bảng tổng hợp toàn bộ nguồn cấu hình của Spring Boot. Các cơ chế như `ConnectionDetails` do `@ServiceConnection` tạo có cách chọn kết nối riêng; không nên suy chúng thành một hàng đơn giản trong bảng `PropertySource`.
+This shows the precedence among sources **relevant to this lesson**, not an exhaustive summary table of all Spring Boot configuration sources. Mechanisms such as `ConnectionDetails` created by `@ServiceConnection` have their own connection-selection rules; do not reduce them to a simple row in a `PropertySource` table.
 
-### Assert giá trị thực thay vì đoán
+### Assert actual values instead of guessing
 
 ```java
 @Autowired
@@ -176,13 +176,13 @@ void datasourceUrlComesFromThisContainer() {
 }
 ```
 
-Đoạn trên là method/field để đặt **trong class test đã khai báo container và dynamic property**, với import `Environment` và AssertJ phù hợp. Với JDBC URL có username/password, **không nên log toàn bộ credentials** ra CI; chỉ so sánh những giá trị cần thiết và tránh đưa secrets vào failure message.
+The snippet above is a method/field placed **inside the test class that declared the container and dynamic property**, with appropriate `Environment` and AssertJ imports. For JDBC URLs containing username/password, **do not log full credentials** to CI; only compare necessary values and keep secrets out of failure messages.
 
-## 5. Ví dụ production: module inventory dùng JDBC thật
+## 5. Production Example: The inventory Module Uses Real JDBC
 
-Để minh họa hạ tầng chạy động một cách có ý nghĩa, ta dùng PostgreSQL thật trong Testcontainers. Mã production không biết container; nó chỉ phụ thuộc vào Spring `JdbcTemplate` và `DataSource` được cấu hình cho môi trường tương ứng.
+To illustrate dynamic infrastructure meaningfully, we use real PostgreSQL in Testcontainers. Production code knows nothing about containers; it only depends on Spring's `JdbcTemplate` and `DataSource` configured for the target environment.
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -195,7 +195,7 @@ public class ShopApplication {
 }
 ```
 
-### 5.1. API công khai của inventory
+### 5.1. Public API of inventory
 
 ```java
 // src/main/java/com/acme/shop/inventory/StockAvailability.java
@@ -206,9 +206,9 @@ public interface StockAvailability {
 }
 ```
 
-Do interface nằm ở base package `inventory`, module `orders` có thể sử dụng nó như API công khai mặc định. Các truy vấn SQL và repository/adapter vẫn nằm trong `inventory.internal`.
+Because the interface sits in the `inventory` base package, the `orders` module can use it as the default public API. SQL queries and repositories/adapters remain inside `inventory.internal`.
 
-### 5.2. Triển khai JDBC thuộc nội bộ inventory
+### 5.2. JDBC implementation internal to inventory
 
 ```java
 // src/main/java/com/acme/shop/inventory/internal/JdbcStockAvailability.java
@@ -245,11 +245,11 @@ class JdbcStockAvailability implements StockAvailability {
 }
 ```
 
-Đây là một triển khai JDBC tối giản. Bảng `inventory_stock` cần được tạo bằng migration/schema của dự án hoặc bởi fixture test. Trong môi trường production thực, có thể cần transaction, concurrency control, kiểm tra số lượng âm, locking và quy trình giữ hàng – những hành vi đó **chưa được kiểm chứng** chỉ bởi phương thức `available(...)`.
+This is a minimal JDBC implementation. The `inventory_stock` table must be created by the project's migrations/schema or by a test fixture. In real production environments, transactions, concurrency control, negative-quantity validation, locking, and reservation workflows may be needed — those behaviors are **not yet verified** by `available(...)` alone.
 
-## 6. Bài @ApplicationModuleTest dùng PostgreSQL container
+## 6. @ApplicationModuleTest Using a PostgreSQL Container
 
-Đặt test trong package của `inventory` để Spring Modulith chỉ bootstrap module đó theo chế độ `STANDALONE` mặc định:
+Place the test in `inventory`'s package so Spring Modulith bootstraps only that module under the default `STANDALONE` mode:
 
 ```java
 // src/test/java/com/acme/shop/inventory/InventoryPostgresModuleTest.java
@@ -317,79 +317,79 @@ class InventoryPostgresModuleTest {
 }
 ```
 
-### Bài test này bảo đảm điều gì?
+### What does this test verify?
 
-1. `@Testcontainers` và `@Container` phối hợp để quản lý vòng đời PostgreSQL container dành cho test class.
-2. Docker có thể ánh xạ cổng PostgreSQL bên trong container sang một **cổng host không cố định**.
-3. `@DynamicPropertySource` đăng ký **JDBC URL, username, password thực tế** mà container cung cấp.
-4. Spring Boot auto-configuration tạo `DataSource`/`JdbcTemplate` theo thông tin kết nối đó, khi test classpath có các JDBC dependency cần thiết.
-5. `@ApplicationModuleTest` chọn module `inventory`; Spring tạo `JdbcStockAvailability` thật thay vì fake.
-6. `@BeforeEach` tạo bảng tối thiểu và nạp dữ liệu cho từng test method.
-7. Assert xác nhận **truy vấn thật qua PostgreSQL** trả kết quả phù hợp với fixture.
+1. `@Testcontainers` and `@Container` coordinate to manage the PostgreSQL container lifecycle for the test class.
+2. Docker may map the container's PostgreSQL port to a **non-fixed host port**.
+3. `@DynamicPropertySource` registers the **actual JDBC URL, username, and password** provided by the container.
+4. Spring Boot auto-configuration creates `DataSource`/`JdbcTemplate` using those connection details when the required JDBC dependencies are on the test classpath.
+5. `@ApplicationModuleTest` selects the `inventory` module; Spring instantiates the real `JdbcStockAvailability` instead of a fake.
+6. `@BeforeEach` creates the minimal table and seeds data for each test method.
+7. Assertions verify **real queries against PostgreSQL** return results matching the fixture.
 
-**Ranh giới:** bài test này không kiểm tra cả quy trình `orders → inventory`, không xác nhận giao dịch giữ hàng hoặc event consumer. Nó chỉ kiểm chứng module `inventory` với database thật ở phạm vi được minh họa.
+**Boundary:** this test does not test the entire `orders → inventory` workflow, nor does it verify stock-reservation transactions or event consumers. It only verifies the `inventory` module against a real database within the illustrated scope.
 
-### Các điều kiện để mã chạy được
+### Requirements for the code to run
 
-Ví dụ giả định project dùng Java hỗ trợ text blocks và có các thành phần sau:
+The example assumes the project uses a Java version supporting text blocks and includes:
 
-- Spring Boot JDBC starter hoặc cấu hình cung cấp `JdbcTemplate`, `DataSource`.
+- Spring Boot JDBC starter or configuration providing `JdbcTemplate` and `DataSource`.
 - PostgreSQL JDBC driver.
-- Spring Boot test và Spring Modulith test starter.
-- Testcontainers `postgresql` cùng `junit-jupiter`.
-- Docker/container runtime dùng được ở máy local và CI.
-- Không có schema initializer/migration khác xung đột với bảng `inventory_stock` của bài minh họa.
+- Spring Boot test and Spring Modulith test starter.
+- Testcontainers `postgresql` along with `junit-jupiter`.
+- A working Docker/container runtime locally and in CI.
+- No other schema initializer/migration conflicting with the illustrative `inventory_stock` table.
 
-**Trong công việc viết bài này không chạy Gradle, Maven, Docker hay test thật.** Các đoạn code cần được đối chiếu với build, phiên bản Java/Spring và database schema của dự án khi áp dụng.
+**Writing this article does not run Gradle, Maven, Docker, or real tests.** Code snippets must be cross-checked against your project's build, Java/Spring versions, and database schema when applied.
 
-## 7. Quy trình khởi động: container → property → bean → assertion
+## 7. Startup Sequence: Container → Property → Bean → Assertion
 
 ```mermaid
 flowchart TD
-    A["JUnit bắt đầu bài test"]
-    B["Testcontainers quản lý PostgreSQL"]
-    C["Container nhận mapped port động"]
-    D["@DynamicPropertySource đăng ký Suppliers"]
-    E["Spring Environment resolve JDBC properties"]
-    F["Boot tạo DataSource và JdbcTemplate"]
-    G["Modulith bootstrap module inventory"]
-    H["JUnit ghi fixture và kiểm tra SQL thật"]
+    A["JUnit starts the test"]
+    B["Testcontainers manages PostgreSQL"]
+    C["Container receives dynamic mapped port"]
+    D["@DynamicPropertySource registers Suppliers"]
+    E["Spring Environment resolves JDBC properties"]
+    F["Boot creates DataSource and JdbcTemplate"]
+    G["Modulith bootstraps inventory module"]
+    H["JUnit writes fixture and checks real SQL"]
     A --> B --> C --> D --> E --> F --> G --> H
 ```
 
-Sơ đồ thể hiện **trình tự logic cần được bảo đảm**, không khẳng định mọi callback của JUnit, Spring TestContext và Testcontainers đều chạy theo một thứ tự tuyến tính duy nhất trong tất cả phiên bản. Điểm bắt buộc là: **khi `DataSource` resolve JDBC URL và kết nối, container phải đã sẵn sàng**. Dùng `@Container` static theo mẫu được Testcontainers/Spring hỗ trợ giúp phối hợp lifecycle mà không phải tự hard-code port.
+The diagram shows the **logical ordering that must be guaranteed**, not a claim that every JUnit, Spring TestContext, and Testcontainers callback runs in a single linear order across all versions. The mandatory invariant is: **when `DataSource` resolves the JDBC URL and connects, the container must already be ready**. Using static `@Container` following the pattern supported by Testcontainers/Spring coordinates lifecycles without hard-coding ports.
 
-### Vì sao không dùng cổng 5432 cố định?
+### Why not use a fixed port 5432?
 
 ```properties
-# Ví dụ dễ sai trên CI nếu không chủ động cố định port:
+# Example prone to failure in CI if port is not explicitly fixed:
 spring.datasource.url=jdbc:postgresql://localhost:5432/shop
 ```
 
-Rủi ro:
+Risks:
 
-- Máy developer đã có PostgreSQL chiếm cổng 5432.
-- Runner CI không có dịch vụ tại địa chỉ đó.
-- Hai job chạy song song tranh chấp một cổng.
-- Test có thể kết nối nhầm database không do test khởi tạo.
+- A developer's machine already has PostgreSQL occupying port 5432.
+- A CI runner has no service listening at that address.
+- Two parallel jobs contend over the same port.
+- The test may accidentally connect to a database it did not initialize.
 
-Với container dùng mapped port ngẫu nhiên, test độc lập hơn với môi trường máy chạy và dễ thực thi song song khi quản lý data/isolation hợp lý.
+With containers using random mapped ports, tests are more independent of host environments and easier to run in parallel when data/isolation is managed properly.
 
-## 8. Đăng ký nhiều property động, không chỉ JDBC URL
+## 8. Registering Many Dynamic Properties, Not Just JDBC URLs
 
-Không có giới hạn chỉ dùng `@DynamicPropertySource` cho database. Những trường hợp phổ biến:
+There is no limit restricting `@DynamicPropertySource` to databases. Common use cases:
 
-| Hạ tầng | Property có thể đăng ký | Supplier điển hình |
+| Infrastructure | Properties you can register | Typical supplier |
 | --- | --- | --- |
 | PostgreSQL | `spring.datasource.url`, `username`, `password` | `postgres::getJdbcUrl`, `getUsername`, `getPassword` |
-| Redis | `spring.data.redis.host`, `spring.data.redis.port` (tùy version Boot) | `redis::getHost`, `redis::getFirstMappedPort` |
+| Redis | `spring.data.redis.host`, `spring.data.redis.port` (depends on Boot version) | `redis::getHost`, `redis::getFirstMappedPort` |
 | Kafka | `spring.kafka.bootstrap-servers` | `kafka::getBootstrapServers` |
-| HTTP mock server | `shop.payment.base-url` | Lambda lấy host/cổng ngẫu nhiên |
-| Message broker khác | Host/port/credentials test | Supplier từ container hoặc server đang chạy |
+| HTTP mock server | `shop.payment.base-url` | Lambda retrieving random host/port |
+| Other message brokers | Test host/port/credentials | Supplier from running container or server |
 
-**Kiểm tra property key theo phiên bản Spring Boot và client thực tế của dự án.** Một key sai chính tả có thể được đăng ký mà không bị lỗi ngay, nhưng bean sẽ không đọc nó.
+**Verify property keys against your project's Spring Boot version and actual clients.** A misspelled key can be registered without immediate failure, yet the bean will never read it.
 
-### Ví dụ Redis với mapped host và port
+### Redis example with mapped host and port
 
 ```java
 @Container
@@ -405,22 +405,22 @@ static void redisProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đoạn trên là **mảnh ghép vào một test có `@Testcontainers`**, cần import `GenericContainer`, `Container`, `DynamicPropertySource` và `DynamicPropertyRegistry`. Ví dụ sử dụng khóa cấu hình của dòng Spring Boot hiện đại; với version cũ hơn, khóa Redis có thể khác.
+This snippet is a **fragment to place inside a test with `@Testcontainers`**, requiring imports for `GenericContainer`, `Container`, `DynamicPropertySource`, and `DynamicPropertyRegistry`. The example uses modern Spring Boot property keys; on older versions, Redis keys may differ.
 
-**Đừng gọi `redis.getMappedPort(6379)` quá sớm**, trước khi container khởi động. Supplier lambda giúp trì hoãn việc lấy port đến lúc Spring resolve property.
+**Do not call `redis.getMappedPort(6379)` too early**, before the container starts. A lambda supplier defers port retrieval until Spring resolves the property.
 
-## 9. Dependency HTTP với endpoint ngẫu nhiên
+## 9. HTTP Dependencies with Random Endpoints
 
-Khi test một adapter gọi HTTP, ta thường khởi động mock server trên port `0` (hệ điều hành tự cấp port) hoặc chạy một container có mapped port ngẫu nhiên.
+When testing an HTTP-calling adapter, we often start a mock server on port `0` (OS-assigned ephemeral port) or run a container with a random mapped port.
 
-Giả sử mã production đọc:
+Suppose production code reads:
 
 ```java
 @Value("${shop.payment.base-url}")
 String paymentBaseUrl;
 ```
 
-Một test sử dụng container mô phỏng HTTP có thể đăng ký:
+A test using an HTTP-simulating container can register:
 
 ```java
 @DynamicPropertySource
@@ -432,45 +432,45 @@ static void paymentEndpoint(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đây là **mảnh cấu hình minh họa**, giả định `paymentServer` là một Testcontainers-managed container đã khai báo `static` với cổng 8080 được expose. Image, HTTP route, status code và dữ liệu response phải được cấu hình riêng theo giao thức thật của adapter.
+This is an **illustrative configuration fragment**, assuming `paymentServer` is a `static` Testcontainers-managed container exposing port 8080. Images, HTTP routes, status codes, and response bodies must be configured separately according to the adapter's real protocol.
 
-### Chọn mức mock phù hợp
+### Choosing the right mocking level
 
-| Mục tiêu | Hướng test |
+| Goal | Testing direction |
 | --- | --- |
-| Logic `orders` khi payment thành công/thất bại | Mock hoặc fake interface payment ở module test |
-| JSON request/response, timeout, HTTP status của adapter | Mock HTTP server chạy động và property base URL |
-| Kết nối với payment thật ở môi trường staging | Integration/contract test có credentials và endpoint riêng được cấp phép |
-| Phụ thuộc kiến trúc của module `orders` với `payment` | `ApplicationModules.verify()` và `allowedDependencies` |
+| `orders` logic when payment succeeds/fails | Mock or fake the payment interface in module tests |
+| Adapter JSON request/response, timeouts, HTTP status codes | Dynamically running mock HTTP server + base URL property |
+| Connecting to real payment in staging | Integration/contract test with dedicated permitted credentials and endpoints |
+| Architectural dependency of `orders` on `payment` | `ApplicationModules.verify()` and `allowedDependencies` |
 
-`@DynamicPropertySource` **chỉ cấp URL**; nó không giả lập response HTTP, không cấu hình stub và không xác nhận adapter đã gửi request. Những phần đó thuộc mock server và assertion của bài integration test.
+`@DynamicPropertySource` **only supplies the URL**; it does not simulate HTTP responses, configure stubs, or verify that the adapter sent a request. Those responsibilities belong to the mock server and integration test assertions.
 
-## 10. @DynamicPropertySource so với @ActiveProfiles và @TestPropertySource
+## 10. @DynamicPropertySource Compared to @ActiveProfiles and @TestPropertySource
 
-| Cơ chế | Tác dụng | Có tự tạo dịch vụ/bean? | Khi nào chọn? |
+| Mechanism | Effect | Creates services/beans itself? | When to choose? |
 | --- | --- | --- | --- |
-| `@ActiveProfiles("integration")` | Bật profile cho Spring Test context | Không | Chọn nhóm cấu hình integration |
-| `application-integration.yml` | Cấp giá trị tĩnh theo profile | Không | Defaults, timeout, flags |
-| `@TestPropertySource(properties=...)` | Override property tĩnh cho test class | Không | Một kịch bản cố định |
-| `@DynamicPropertySource` | Đăng ký supplier trả giá trị runtime | Không | Host, port, URL do container/server cấp |
-| `@TestConfiguration` + `@Bean` | Tạo bean chỉ cho context test được chọn | Có, đối với bean khai báo | Fake port hoặc test helper |
-| `@MockitoBean` | Dùng cơ chế override/mock bean của Spring Test | Có, theo mock/override | Thay dependency bằng Mockito |
-| `@ApplicationModuleTest` | Chọn phạm vi Spring Modulith bootstrap | Không tạo external service | Module integration test |
+| `@ActiveProfiles("integration")` | Activates profiles for the Spring Test context | No | Selecting an integration configuration group |
+| `application-integration.yml` | Supplies static values per profile | No | Defaults, timeouts, flags |
+| `@TestPropertySource(properties=...)` | Overrides static properties for a test class | No | A fixed scenario |
+| `@DynamicPropertySource` | Registers suppliers returning runtime values | No | Hosts, ports, URLs assigned by containers/servers |
+| `@TestConfiguration` + `@Bean` | Creates beans only for selected test contexts | Yes, for declared beans | Fake ports or test helpers |
+| `@MockitoBean` | Uses Spring Test's bean override/mock mechanism | Yes, via mock/override | Replacing a dependency with Mockito |
+| `@ApplicationModuleTest` | Chooses Spring Modulith bootstrap scope | Does not create external services | Module integration tests |
 
-**Một mẫu dễ bảo trì:**
+**A maintainable pattern:**
 
-- `@ActiveProfiles("integration")` đặt các flags chung và cấu hình không nhạy cảm.
-- `@DynamicPropertySource` chỉ cấp **giá trị thực sự biến động** khi dependency chạy.
-- `@TestConfiguration`/`@MockitoBean` chỉ dùng cho những cổng ngoài phạm vi cần kiểm tra.
-- `@ApplicationModuleTest` xác định phần code của module được bootstrap.
+- `@ActiveProfiles("integration")` sets shared flags and non-sensitive settings.
+- `@DynamicPropertySource` supplies only **values that genuinely vary** when dependencies run.
+- `@TestConfiguration`/`@MockitoBean` is used only for ports outside the test target.
+- `@ApplicationModuleTest` defines which module code is bootstrapped.
 
-Không nên thêm cả chục dynamic properties cho những giá trị cố định như `shop.orders.max-quantity=2`; `@TestPropertySource` hoặc file profile phù hợp hơn và dễ đọc hơn.
+Do not add dozens of dynamic properties for static values like `shop.orders.max-quantity=2`; `@TestPropertySource` or profile files are cleaner and easier to read.
 
-## 11. Đối chiếu với @ServiceConnection của Spring Boot
+## 11. Comparing with Spring Boot's @ServiceConnection
 
-Spring Boot hỗ trợ **service connections** khi tích hợp Testcontainers. Với những loại dịch vụ được Boot hỗ trợ, có thể khai báo `@ServiceConnection` trực tiếp trên container để Boot tạo `ConnectionDetails` tương ứng.
+Spring Boot supports **service connections** when integrating Testcontainers. For service types supported by Boot, you can place `@ServiceConnection` directly on the container so Boot produces the corresponding `ConnectionDetails`.
 
-Ví dụ khái niệm cho PostgreSQL:
+Conceptual example for PostgreSQL:
 
 ```java
 @Testcontainers
@@ -482,28 +482,28 @@ class InventoryWithServiceConnectionTest {
     static PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Inject JdbcTemplate và kiểm tra database như ví dụ chính.
+    // Inject JdbcTemplate and test the database as in the main example.
 }
 ```
 
-Mảnh trên cần import `org.springframework.boot.testcontainers.service.connection.ServiceConnection` và test dependency `spring-boot-testcontainers`; phiên bản Boot và loại container phải được hỗ trợ. Không cần giữ cùng lúc `@ServiceConnection` **và** đăng ký `spring.datasource.url` bằng `@DynamicPropertySource` cho một test nếu không có lý do rõ ràng.
+The snippet requires importing `org.springframework.boot.testcontainers.service.connection.ServiceConnection` and the `spring-boot-testcontainers` test dependency; your Boot version and container type must be supported. You do not need both `@ServiceConnection` **and** `@DynamicPropertySource` registering `spring.datasource.url` in the same test without a clear reason.
 
-| Tiêu chí | `@DynamicPropertySource` | `@ServiceConnection` |
+| Criterion | `@DynamicPropertySource` | `@ServiceConnection` |
 | --- | --- | --- |
-| Cách cung cấp kết nối | Thêm property vào `Environment` | Tạo `ConnectionDetails` cho auto-configuration tương thích |
-| Điều kiện | Biết tên property mà bean đọc | Loại container/service có factory hỗ trợ |
-| Mức linh hoạt | Rất cao, phù hợp custom HTTP endpoint và property riêng | Gọn cho database, Redis, broker được Boot hỗ trợ |
-| Điều cần chú ý | Khóa cấu hình, supplier, precedence, cache | Dependency `spring-boot-testcontainers` và ConnectionDetails precedence |
+| How connection is supplied | Adds properties to `Environment` | Creates `ConnectionDetails` for compatible auto-configurations |
+| Prerequisite | Know the property keys beans read | Container/service type has a supporting factory |
+| Flexibility | Very high; fits custom HTTP endpoints and arbitrary properties | Concise for Boot-supported databases, Redis, and brokers |
+| What to watch | Key names, suppliers, precedence, cache | `spring-boot-testcontainers` dependency and `ConnectionDetails` precedence |
 
-**ConnectionDetails do service connection cung cấp có thể được auto-configuration ưu tiên hơn các connection-related properties**. Vì vậy nếu test dùng `@ServiceConnection`, đừng chỉ nhìn `Environment.getProperty("spring.datasource.url")` rồi kết luận đó là kết nối được lựa chọn.
+**`ConnectionDetails` provided by a service connection may take precedence over connection-related properties in auto-configuration.** So if a test uses `@ServiceConnection`, do not inspect only `Environment.getProperty("spring.datasource.url")` and assume that is the connection being used.
 
-Đối với **custom endpoint ứng dụng** như `shop.payment.base-url`, `@DynamicPropertySource` vẫn là công cụ trực tiếp, dễ hiểu và linh hoạt.
+For **custom application endpoints** like `shop.payment.base-url`, `@DynamicPropertySource` remains direct, clear, and flexible.
 
-## 12. Khi external dependency do Spring bean quản lý: DynamicPropertyRegistrar
+## 12. When an External Dependency Is Managed by a Spring Bean: DynamicPropertyRegistrar
 
-`@DynamicPropertySource` thích hợp khi nguồn dữ liệu có thể truy cập từ **static test field/method**. Một trường hợp khác là server hỗ trợ test được tạo như một **Spring bean** và cần đăng ký URL sau khi bean được tạo.
+`@DynamicPropertySource` works well when the data source is accessible from a **static test field/method**. Another case is when a test-support server is created as a **Spring bean** and needs to register its URL after bean creation.
 
-Từ các dòng Spring Framework hiện đại hỗ trợ `DynamicPropertyRegistrar` (Spring Framework 6.2+), có thể đăng ký một bean callback như sau:
+In modern Spring Framework lines supporting `DynamicPropertyRegistrar` (Spring Framework 6.2+), you can register a callback bean as follows:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -523,59 +523,59 @@ class HttpTestInfrastructure {
 }
 ```
 
-Đây là **mảnh cấu hình minh họa**: `TestApiServer` là một abstraction do dự án định nghĩa, phải thực sự khởi chạy server và cung cấp `getBaseUrl()`. Các import cần thiết gồm `TestConfiguration`, `Bean` và `org.springframework.test.context.DynamicPropertyRegistrar`.
+This is an **illustrative configuration fragment**: `TestApiServer` is a project-defined abstraction that must actually start the server and expose `getBaseUrl()`. Required imports include `TestConfiguration`, `Bean`, and `org.springframework.test.context.DynamicPropertyRegistrar`.
 
-`DynamicPropertyRegistrar` là một bean được Spring TestContext nhận diện và khởi tạo **sớm trước giai đoạn pre-instantiation của các singleton**. Nó có thể truy cập bean khác, nhưng cũng có thể kéo việc khởi tạo dependency sớm hơn dự kiến.
+`DynamicPropertyRegistrar` is a bean recognized and initialized by Spring TestContext **early, prior to singleton pre-instantiation**. It can access other beans, though it can also pull dependency initialization earlier than expected.
 
-**Không nhầm hai lựa chọn:** `@DynamicPropertySource` là **static method trên test class**; `DynamicPropertyRegistrar` là **bean tích hợp vào test context**. Nếu dự án đang dùng Spring Framework trước phiên bản có `DynamicPropertyRegistrar`, tiếp tục dùng `@DynamicPropertySource` hoặc một giải pháp test infrastructure tương thích.
+**Do not confuse the two options:** `@DynamicPropertySource` is a **static method on a test class**; `DynamicPropertyRegistrar` is a **bean integrated into the test context**. If your project uses a Spring Framework version prior to `DynamicPropertyRegistrar`, continue using `@DynamicPropertySource` or a compatible test infrastructure solution.
 
-## 13. Context cache, inheritance và endpoint đã hết hạn
+## 13. Context Cache, Inheritance, and Expired Endpoints
 
-Spring TestContext cache `ApplicationContext` theo tổ hợp cấu hình, bao gồm các context customizers liên quan tới `@DynamicPropertySource`. Cache giúp giảm chi phí bootstrap, nhưng cũng gây một lỗi khó chẩn đoán: **context được reuse trong khi container hoặc mock server ban đầu đã bị dừng**.
+Spring TestContext caches `ApplicationContext` instances per configuration combination, including context customizers tied to `@DynamicPropertySource`. Caching reduces bootstrap overhead, yet can cause a subtle bug: **a context is reused after its original container or mock server has stopped**.
 
-Xét tình huống:
+Consider this scenario:
 
 ```text
-Test A tạo PostgreSQL container tại mapped port 49152
+Test A creates a PostgreSQL container on mapped port 49152
     |
-    +--> ApplicationContext A tạo DataSource(URL port 49152)
+    +--> ApplicationContext A creates DataSource(URL port 49152)
 
-Test A kết thúc, container dừng
+Test A finishes, container stops
 
-Test B dùng lại cấu hình/context cũ
+Test B reuses the old configuration/context
     |
-    +--> DataSource vẫn trỏ tới port 49152
-          nhưng container B chạy tại port 49201
+    +--> DataSource still points to port 49152
+          but container B runs on port 49201
 ```
 
-Đây là sơ đồ rủi ro, không phải khẳng định mọi `@Testcontainers` đều gây ra lỗi này. Lỗi xuất hiện khi **lifecycle hạ tầng** và **lifecycle/cache của Spring context** không được phối hợp.
+This is a risk diagram, not a claim that every `@Testcontainers` setup hits this error. The error occurs when **infrastructure lifecycle** and **Spring context lifecycle/caching** are uncoordinated.
 
-### Khi dùng base test class
+### When using a base test class
 
-`@DynamicPropertySource` có thể được **kế thừa** từ superclass, test interface hoặc class chứa theo cơ chế Spring TestContext. Nếu nhiều subclass dùng chung method đăng ký dynamic property nhưng lại sử dụng **container khác nhau**, context cache có thể giữ binding không phù hợp.
+`@DynamicPropertySource` can be **inherited** from a superclass, test interface, or enclosing class per Spring TestContext rules. If multiple subclasses share the same dynamic property registration method while running **different containers**, the context cache may hold an inappropriate binding.
 
-Một số cách xử lý:
+Ways to handle this:
 
-1. Dùng **một container ổn định** cho nhóm test có cùng context và lifecycle đã được kiểm soát.
-2. Nếu mỗi subclass cần backend khác, **tách cấu hình context** rõ ràng.
-3. Dùng `@DirtiesContext` có chọn lọc khi cần buộc tạo lại context sau khi endpoint thay đổi.
-4. Không dừng container hoặc mock server sớm hơn các context còn sử dụng nó.
-5. Tránh tạo/tắt container mới trong **mỗi test method** trong khi vẫn giữ singleton `DataSource` của context trước.
+1. Use **a single stable container** for the group of tests sharing a context with a controlled lifecycle.
+2. If each subclass needs a different backend, **separate context configurations** explicitly.
+3. Use `@DirtiesContext` selectively when you must force context recreation after an endpoint changes.
+4. Do not stop a container or mock server earlier than contexts still using it.
+5. Avoid creating/stopping a new container on **every test method** while keeping a singleton `DataSource` from an earlier context.
 
-**Lưu ý về cache key:** dynamic property supplier thường được xét qua thông tin method/configuration, **không tự bảo đảm giá trị URL mà supplier trả về tại mỗi thời điểm trở thành một cache key mới**.
+**Note on cache keys:** dynamic property suppliers are typically evaluated via method/configuration metadata, **without automatically guaranteeing that the URL returned by a supplier at any given moment creates a new cache key**.
 
-### Supplier không phải cơ chế refresh bean
+### A supplier is not a bean-refresh mechanism
 
-Giả sử `DataSource` đọc `spring.datasource.url` khi khởi tạo. Sau đó container đổi port và supplier trả một URL khác. `DataSource` đã được tạo **không tự cập nhật cấu hình kết nối** chỉ vì supplier có thể trả giá trị mới.
+Suppose `DataSource` reads `spring.datasource.url` at initialization. Later, the container changes ports and the supplier returns a different URL. The already-created `DataSource` **does not automatically reconfigure its connections** simply because the supplier can return a new value.
 
-Vì thế `@DynamicPropertySource` không phải cơ chế “đổi database nóng” cho một Spring singleton đã tồn tại. Khi endpoint đổi thực sự, test phải phối hợp **context/bean lifecycle** phù hợp.
+Hence `@DynamicPropertySource` is not a "hot database swap" mechanism for an existing Spring singleton. When an endpoint truly changes, tests must coordinate **context/bean lifecycles** appropriately.
 
-## 14. Vì sao @BeforeAll đôi khi quá muộn?
+## 14. Why Is @BeforeAll Sometimes Too Late?
 
-Một mẫu dễ viết nhưng khó bảo đảm đúng:
+An easy-to-write pattern that is hard to guarantee correct:
 
 ```java
-// MẪU DỄ GÂY RACE; không dùng khi chưa bảo đảm thứ tự lifecycle.
+// RACE-PRONE PATTERN; do not use without guaranteed lifecycle ordering.
 static MockHttpServer server = new MockHttpServer();
 
 @BeforeAll
@@ -589,31 +589,31 @@ static void properties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đây là pseudocode minh họa; `MockHttpServer` không phải một class Spring chuẩn. Vấn đề là Spring TestContext có thể tạo context và resolve `shop.payment.base-url` **trước khi callback `@BeforeAll` của bạn đã khởi chạy server**, tùy extension, lifecycle và cấu hình test.
+This is illustrative pseudocode; `MockHttpServer` is not a standard Spring class. The issue is that Spring TestContext may build the context and resolve `shop.payment.base-url` **before your `@BeforeAll` callback has started the server**, depending on extensions, lifecycles, and test configuration.
 
-Do đó:
+Therefore:
 
-- Ưu tiên mẫu Testcontainers `@Testcontainers` + `@Container static` đã được tích hợp với Spring Test.
-- Nếu tự quản lý server, bảo đảm nó **khởi động trước khi context resolve property**, bằng lifecycle phù hợp và có quy trình shutdown.
-- Tránh gọi các getter như `getMappedPort(...)` trước khi service đã start.
-- Không che race bằng `Thread.sleep(...)` hay retry vô hạn; phải giải quyết đúng thứ tự bootstrap/readiness.
+- Prefer Testcontainers' `@Testcontainers` + `@Container static` pattern integrated with Spring Test.
+- If managing a server manually, ensure it **starts before the context resolves properties**, using appropriate lifecycle hooks and shutdown logic.
+- Avoid calling getters like `getMappedPort(...)` before the service has started.
+- Do not paper over races with `Thread.sleep(...)` or infinite retries; fix the bootstrap/readiness order properly.
 
-**Tách hai mốc:** đăng ký supplier có thể xảy ra trước, nhưng khi supplier **được gọi thực sự** thì server phải đã sẵn sàng.
+**Separate two milestones:** supplier registration can happen earlier, but when the supplier is **actually invoked**, the server must already be ready.
 
-## 15. Test dữ liệu, transaction và event sau commit
+## 15. Testing Data, Transactions, and Post-Commit Events
 
-Một test sử dụng PostgreSQL thật chưa chứng minh mọi giao dịch và sự kiện chạy đúng. Hãy chọn assertion theo mục tiêu:
+A test using real PostgreSQL does not automatically prove every transaction and event runs properly. Choose assertions by objective:
 
-| Mục tiêu | Phạm vi test nên có | Sai lầm thường gặp |
+| Goal | Recommended test scope | Common mistake |
 | --- | --- | --- |
-| Kiểm tra `JdbcStockAvailability` truy vấn tồn kho | `@ApplicationModuleTest` của `inventory` + PostgreSQL thật | Fake repository khiến test không chạy SQL |
-| Kiểm tra tạo đơn và kiểm tra tồn kho | `@ApplicationModuleTest` của `orders` + fake `StockAvailability` | Dùng DB thật khi chỉ cần logic hẹp, khiến test chậm |
-| Kiểm tra `orders` phối hợp `inventory` thật | `DIRECT_DEPENDENCIES` + database fixture | Chỉ test riêng hai module rồi suy ra interaction |
-| Kiểm tra `OrderPlaced` được publish | `PublishedEvents` trong module test `orders` | Chỉ assert method trả ID |
-| Kiểm tra `notifications` xử lý `OrderPlaced` | Module consumer test hoặc integration test | Suy từ PublishedEvents phía producer |
-| Kiểm tra event sau commit và retry | Test transaction/commit và event infrastructure thật | `@Transactional` test rollback rồi chờ `AFTER_COMMIT` |
+| Testing `JdbcStockAvailability` stock queries | `@ApplicationModuleTest` for `inventory` + real PostgreSQL | Faking the repository so SQL never runs |
+| Testing order placement and stock check | `@ApplicationModuleTest` for `orders` + fake `StockAvailability` | Using a real DB when only narrow logic is needed, slowing tests |
+| Testing real `orders` + `inventory` collaboration | `DIRECT_DEPENDENCIES` + database fixture | Testing each module separately and assuming interaction works |
+| Testing `OrderPlaced` publication | `PublishedEvents` in `orders` module test | Asserting only that the method returns an ID |
+| Testing `notifications` handling of `OrderPlaced` | Consumer module test or integration test | Inferring from producer-side `PublishedEvents` |
+| Testing post-commit events and retries | Real transaction/commit and event infrastructure test | Rolling back `@Transactional` tests while expecting `AFTER_COMMIT` |
 
-Ví dụ code module `orders` phát sự kiện:
+Example `orders` module code publishing an event:
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderOperations.java
@@ -677,7 +677,7 @@ class DefaultOrderOperations implements OrderOperations {
     @Override
     public OrderId place(String sku, int quantity) {
         if (!stock.available(sku, quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
         OrderId id = new OrderId(UUID.randomUUID());
         publisher.publishEvent(new OrderPlaced(id, sku));
@@ -686,9 +686,9 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-### Test producer với fake dependency
+### Producer test with fake dependency
 
-Không phải bài test nào cũng cần PostgreSQL:
+Not every test needs PostgreSQL:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersEventModuleTest.java
@@ -729,15 +729,15 @@ class OrdersEventModuleTest {
 }
 ```
 
-Test này **không cần `@DynamicPropertySource`**, vì `StockAvailability` được fake trong `STANDALONE` và không có external endpoint nào cần cấp động. Việc **không dùng dynamic property khi không cần** cũng là một quyết định thiết kế test tốt.
+This test **does not need `@DynamicPropertySource`**, because `StockAvailability` is faked in `STANDALONE` and no external endpoint needs dynamic wiring. **Omitting dynamic properties when unnecessary** is also a sound test design decision.
 
-Để kiểm tra event consumer hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`, cần test khác với transaction thực sự commit và listener được bootstrap. `PublishedEvents` chỉ chứng minh sự kiện **đã được publish** trong context của producer, không đảm bảo consumer đã xử lý.
+To verify an event consumer or `@TransactionalEventListener(phase = AFTER_COMMIT)`, write a separate test where transactions actually commit and listeners are bootstrapped. `PublishedEvents` only proves the event **was published** in the producer's context; it does not guarantee the consumer processed it.
 
-## 16. Kiểm chứng ranh giới kiến trúc độc lập với hạ tầng chạy động
+## 16. Verifying Architectural Boundaries Independently of Dynamic Infrastructure
 
-Một test với PostgreSQL có thể chạy xanh dù code của `orders` import `inventory.internal.JdbcStockAvailability`, nếu Java kiểu đó được khai báo `public` và classpath cho phép. Trong khi đó, Spring Modulith coi package con `inventory.internal` là phần triển khai riêng của `inventory`, không phải API công khai mặc định.
+A test against PostgreSQL can pass even if `orders` code imports `inventory.internal.JdbcStockAvailability`, provided that Java type is `public` and on the classpath. Yet Spring Modulith treats the `inventory.internal` subpackage as private to `inventory`, not part of the default public API.
 
-Giới hạn module `orders`:
+Restricting the `orders` module:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -747,7 +747,7 @@ Giới hạn module `orders`:
 package com.acme.shop.orders;
 ```
 
-Nếu `notifications` chỉ được dùng sự kiện của `orders`:
+If `notifications` may only use `orders`'s events:
 
 ```java
 // src/main/java/com/acme/shop/notifications/package-info.java
@@ -757,7 +757,7 @@ Nếu `notifications` chỉ được dùng sự kiện của `orders`:
 package com.acme.shop.notifications;
 ```
 
-Bài JUnit kiến trúc **không cần Docker**:
+Architectural JUnit test **requiring no Docker**:
 
 ```java
 // src/test/java/com/acme/shop/ArchitectureVerificationTest.java
@@ -787,96 +787,96 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra các nhóm quy tắc chính:
+`ApplicationModules.verify()` checks three core rule categories:
 
-1. **Không có phụ thuộc vòng** giữa các application module.
-2. **Không tham chiếu kiểu nội bộ** của module khác theo mô hình module đóng.
-3. **Tuân thủ `allowedDependencies`** khi module nguồn khai báo danh sách.
+1. **No cyclic dependencies** between application modules.
+2. **No references to internal types** of other modules under the closed module model.
+3. **Compliance with `allowedDependencies`** when a source module declares a list.
 
-**Vai trò tách biệt:** `@DynamicPropertySource` truyền URL/port vào test `Environment`, nhưng không sửa dependency graph. Ngược lại, `verify()` không test query SQL, kết nối database hay readiness của một broker.
+**Separate responsibilities:** `@DynamicPropertySource` feeds URLs/ports into the test `Environment`, without altering the dependency graph. Conversely, `verify()` does not test SQL queries, database connections, or broker readiness.
 
-## 17. Khi dữ liệu động không khớp với bean
+## 17. When Dynamic Data Does Not Match Beans
 
-Một số lỗi thường gặp và cách chẩn đoán:
+Common errors and diagnostic steps:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `IllegalArgumentException` hoặc mapped port chưa có | Getter cổng được gọi trước khi container start | Dùng supplier; kiểm tra lifecycle `@Container`/readiness |
-| `Connection refused` dù registry có URL | Container đã dừng hoặc server chưa sẵn sàng | Kiểm tra mapped host/port và thời gian sống của service |
-| Test vẫn dùng `localhost:5432` | Sai property key, property không được resolve hoặc connection details khác thắng | Inspect `Environment` và DataSource/ConnectionDetails thực tế |
-| `@DynamicPropertySource` không được gọi | Method không `static`, sai signature hoặc class không dùng Spring TestContext | Đảm bảo method `static void` nhận `DynamicPropertyRegistry` |
-| `DataSource` thiếu driver | Chưa có PostgreSQL driver/JDBC starter trên test classpath | Bổ sung dependency build theo dự án |
-| Context cache dùng endpoint của test trước | Reuse context trong khi container cũ đã dừng | Điều chỉnh lifecycle, cấu hình cache, `@DirtiesContext` khi cần |
-| `@ActiveProfiles("integration")` nhưng không có database | Profile không tự khởi chạy Testcontainers | Dùng `@Container` hoặc cơ chế hạ tầng tương ứng |
-| Test chỉ kiểm tra API nhưng lại cần Docker | Đang dùng DB thật không cần thiết cho kịch bản hẹp | Chuyển sang `STANDALONE` và fake external port |
-| SQL báo bảng không tồn tại | Không chạy schema/migration hoặc `@BeforeEach` fixture sai | Tạo schema, kiểm tra datasource thật và migration |
-| Query chạy nhưng dữ liệu sai | Test dùng nhầm DB, seed data không được cleanup hoặc isolation chưa đúng | Kiểm tra JDBC URL, dataset, transaction |
-| `PublishedEvents` có sự kiện nhưng notification không chạy | Producer test ở `STANDALONE` không nạp consumer | Thêm test consumer/integration |
-| `ApplicationModules.verify()` fail dù DB test xanh | Mã production có internal access/chu trình/phụ thuộc sai | Sửa module boundary, không chỉnh URL để né lỗi |
+| `IllegalArgumentException` or mapped port missing | Port getter called before container started | Use a supplier; check `@Container` lifecycle/readiness |
+| `Connection refused` even though registry has URL | Container stopped or server not ready yet | Check mapped host/port and service lifetime |
+| Test still uses `localhost:5432` | Wrong property key, unresolved property, or other `ConnectionDetails` took precedence | Inspect `Environment` and actual DataSource/`ConnectionDetails` |
+| `@DynamicPropertySource` never invoked | Method not `static`, wrong signature, or class not using Spring TestContext | Ensure method is `static void` accepting `DynamicPropertyRegistry` |
+| `DataSource` missing driver | PostgreSQL driver/JDBC starter absent from test classpath | Add required build dependency per project |
+| Context cache reuses previous test's endpoint | Context reused after old container stopped | Fix lifecycle, cache config, or use `@DirtiesContext` where needed |
+| `@ActiveProfiles("integration")` yet no database exists | Profiles do not start Testcontainers automatically | Use `@Container` or corresponding infrastructure tooling |
+| Test only verifies API yet requires Docker | Unnecessarily using real DB for a narrow scenario | Switch to `STANDALONE` and fake external ports |
+| SQL reports table does not exist | Schema/migrations not run or wrong `@BeforeEach` fixture | Create schema; verify actual datasource and migrations |
+| Queries run but wrong data returned | Test hits wrong DB, seed data not cleaned up, or broken isolation | Check JDBC URL, dataset, and transactions |
+| `PublishedEvents` captures event but notification does not run | Producer test in `STANDALONE` does not load consumer | Add consumer/integration tests |
+| `ApplicationModules.verify()` fails even though DB test passes | Production code has internal access/cycle/wrong dependency | Fix module boundaries; do not tweak URLs to dodge errors |
 
-### Quy trình điều tra
+### Investigation workflow
 
-1. Xác nhận **test class thuộc application module nào** và dùng `@ApplicationModuleTest` mode gì.
-2. Kiểm tra container/service được khai báo và **đã thực sự chạy** chưa.
-3. Xác nhận `@DynamicPropertySource` có chữ ký đúng và những key được đăng ký đúng.
-4. Kiểm tra mapped host/port hoặc JDBC URL thực tế, **không in password vào log**.
-5. Xác nhận Spring bean (`DataSource`, HTTP client, Redis client, Kafka client) đang **đọc đúng key**.
-6. Kiểm tra `@ServiceConnection` có đang cung cấp `ConnectionDetails` ghi đè connection-related properties không.
-7. Nếu lỗi xuất hiện khi chạy cả suite, xem **context caching và lifecycle của container**.
-8. Kiểm tra schema/fixture, transaction và mục tiêu integration.
-9. Chạy `ApplicationModules.verify()` để tách lỗi hạ tầng test khỏi lỗi kiến trúc.
+1. Confirm **which application module the test class belongs to** and which `@ApplicationModuleTest` mode is used.
+2. Check that the container/service is declared and **has actually started**.
+3. Confirm `@DynamicPropertySource` has the right signature and registers the right keys.
+4. Check the actual mapped host/port or JDBC URL, **without printing passwords to logs**.
+5. Confirm Spring beans (`DataSource`, HTTP client, Redis client, Kafka client) **read the right keys**.
+6. Check whether `@ServiceConnection` is supplying `ConnectionDetails` that override connection-related properties.
+7. If failures appear when running the whole suite, examine **context caching and container lifecycles**.
+8. Check schema/fixtures, transactions, and integration targets.
+9. Run `ApplicationModules.verify()` to separate test infrastructure bugs from architectural bugs.
 
-## 18. Quality gate CI cho dynamic dependencies
+## 18. CI Quality Gate for Dynamic Dependencies
 
-CI nên có hai nhóm bảo đảm **độc lập**, sau đó có thể chạy nối tiếp để tiết kiệm tài nguyên:
+CI should have two **independent** assurance groups, which can run sequentially to save resources:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> COMPILE["Compile + unit/architecture tests"]
-    COMPILE --> ARCH{"Tập module và verify() đạt?"}
-    ARCH -->|"Không"| FAIL["Chặn merge"]
-    ARCH -->|"Có"| FAST["Module tests nhanh với fake"]
-    FAST --> F{"Hành vi cơ bản / PublishedEvents đạt?"}
-    F -->|"Không"| FAIL
-    F -->|"Có"| INFRA["Khởi chạy Testcontainers / mock server"]
+    COMPILE --> ARCH{"Module set and verify() pass?"}
+    ARCH -->|"No"| FAIL["Block merge"]
+    ARCH -->|"Yes"| FAST["Fast module tests with fakes"]
+    FAST --> F{"Basic behavior / PublishedEvents pass?"}
+    F -->|"No"| FAIL
+    F -->|"Yes"| INFRA["Start Testcontainers / mock servers"]
     INFRA --> INT["Integration tests<br/>@DynamicPropertySource"]
-    INT --> G{"DB/event/API contract đạt?"}
-    G -->|"Không"| FAIL
-    G -->|"Có"| OK["Quality gate PASS"]
+    INT --> G{"DB/event/API contracts pass?"}
+    G -->|"No"| FAIL
+    G -->|"Yes"| OK["Quality gate PASS"]
 ```
 
-### Điều kiện hạ tầng CI
+### CI infrastructure requirements
 
-- Runner có Docker/container runtime hoặc dịch vụ test tương thích.
-- Image/container và version database được chọn rõ, hạn chế tag biến động ngoài ý muốn.
-- Các test có timeout/retry có kiểm soát, không chỉ `Thread.sleep` tùy tiện.
-- Không hard-code host port của container.
-- Không dùng credentials production; fake tokens và secrets dành riêng cho integration test được quản lý an toàn.
-- Schema migration và seed/cleanup data phải có đường chạy xác định.
-- Test cases có thể chạy song song nếu container/database/ports được cách ly phù hợp.
-- Job CI kiểm tra cả `verify()` lẫn các integration test bắt buộc trước khi merge.
+- Runners have Docker/container runtimes or compatible test services.
+- Images/containers and database versions are pinned explicitly, avoiding unexpectedly shifting tags.
+- Tests use controlled timeouts/retries rather than arbitrary `Thread.sleep`.
+- Container host ports are never hard-coded.
+- Production credentials are never used; fake tokens and integration-specific secrets are managed safely.
+- Schema migrations and seed/cleanup data follow deterministic paths.
+- Test cases can run in parallel if containers/databases/ports are properly isolated.
+- CI jobs check both `verify()` and required integration tests before merge.
 
-Lệnh minh họa tùy build:
+Illustrative commands depending on build setup:
 
 ```bash
-# Maven Wrapper (khi integration test nằm trong lifecycle được cấu hình):
+# Maven Wrapper (when integration tests are part of the configured lifecycle):
 ./mvnw verify
 
-# Gradle Wrapper (nếu integration test được gắn vào check):
+# Gradle Wrapper (if integration tests are wired into check):
 ./gradlew check
 ```
 
-**Không mặc định** `verify` của Maven hay `check` của Gradle sẽ chạy mọi integration test trong mọi dự án: nhóm phát triển phải cấu hình Failsafe/test suites/tasks cho phù hợp. Trong bước viết tài liệu này **không thực thi Gradle, Maven, Python hay Docker**.
+**Do not assume** Maven `verify` or Gradle `check` runs every integration test in every project: the team must configure Failsafe/test suites/tasks appropriately. During authoring of this lesson, **Gradle, Maven, Python, or Docker are not executed**.
 
-### Vì sao nên giữ bước kiến trúc chạy nhanh?
+### Why keep the architecture step fast?
 
-Một lỗi `orders` import repository nội bộ của `inventory` có thể được phát hiện bằng `ApplicationModules.verify()` **không cần kết nối PostgreSQL**. Fail sớm giảm chi phí chạy containers và làm nguyên nhân lỗi rõ ràng hơn. Nhưng khi `verify()` đạt, vẫn cần DB/integration tests để phát hiện sai SQL, mapping, transaction và network behavior.
+A bug where `orders` imports an internal repository of `inventory` can be caught by `ApplicationModules.verify()` **without connecting to PostgreSQL**. Failing fast reduces container execution cost and makes root causes clearer. Yet when `verify()` passes, DB/integration tests are still needed to catch bad SQL, mappings, transactions, and network behavior.
 
-## 19. Bài thực hành: tìm đúng nguồn property và lỗi lifecycle
+## 19. Practice Exercise: Finding the Right Property Source and Lifecycle Bug
 
-Cho ứng dụng gồm module `booking`, `payment` và `notifications`. Module `payment` dùng PostgreSQL và một mock HTTP server để xác nhận thanh toán; hai dependency được khởi động riêng trong bài test.
+Given an application with modules `booking`, `payment`, and `notifications`. The `payment` module uses PostgreSQL and a mock HTTP server to confirm payments; both dependencies are started specifically during the test.
 
-Giả sử file test có:
+Suppose the test properties file contains:
 
 ```properties
 # src/test/resources/payment-test.properties
@@ -885,7 +885,7 @@ payment.gateway.base-url=http://localhost:8080
 payment.retry-count=2
 ```
 
-Trong test class:
+In the test class:
 
 ```java
 @TestPropertySource(
@@ -901,72 +901,72 @@ static void externalServices(DynamicPropertyRegistry registry) {
 }
 ```
 
-**Giả thiết:** `postgres` và `mockGateway` là những test resources được khởi động và quản lý lifecycle phù hợp. `mockGateway.getBaseUrl()` trả URL thật sau khi server sẵn sàng. Đoạn trên là **mảnh annotation/method trong một test class**, không phải chương trình độc lập.
+**Assumptions:** `postgres` and `mockGateway` are test resources whose lifecycles are started and managed properly. `mockGateway.getBaseUrl()` returns the real URL once the server is ready. The snippet above is an **annotation/method fragment inside a test class**, not a standalone program.
 
-### Câu hỏi
+### Questions
 
-1. `spring.datasource.url` nào thắng: URL trong `payment-test.properties` hay `postgres.getJdbcUrl()`?
-2. `payment.gateway.base-url` trong Spring `Environment` được lấy từ đâu?
-3. `payment.retry-count` được lấy từ nguồn nào nếu không có property source khác override?
-4. Vì sao `registry.add("spring.datasource.url", postgres.getJdbcUrl())` không đúng chữ ký API?
-5. Method `@DynamicPropertySource` có thể là instance method không? Nó nhận tham số gì?
-6. Nếu gọi `postgres.getMappedPort(5432)` trước khi container start, nguy cơ là gì?
-7. Nếu Spring context đã tạo `DataSource`, sau đó container đổi port, supplier mới trả giá trị khác thì `DataSource` tự cập nhật không?
-8. Nếu dùng cùng `@DynamicPropertySource` từ superclass nhưng mỗi subclass chạy container khác, cần chú ý điều gì?
-9. `@ActiveProfiles("integration")` có tự khởi động PostgreSQL không?
-10. Nếu dùng `@ServiceConnection` cho PostgreSQL, vì sao đọc mỗi `spring.datasource.url` có thể chưa đủ để biết kết nối nào đang được dùng?
-11. `@ApplicationModuleTest` ở `booking` có tự nạp `notifications` chỉ vì `booking` publish `BookingConfirmed` không?
-12. Nếu DB integration test xanh nhưng `booking` import `payment.internal.HttpPaymentGateway`, cần kiểm tra gì?
-13. Vì sao bài test kiểm tra event producer và bài test kiểm tra consumer là hai nghĩa vụ khác nhau?
-14. Hãy thiết kế một quality gate tối thiểu cho cả mã kiến trúc, database, HTTP và event handling.
+1. Which `spring.datasource.url` wins: the URL in `payment-test.properties` or `postgres.getJdbcUrl()`?
+2. Where does `payment.gateway.base-url` in Spring `Environment` come from?
+3. Which source supplies `payment.retry-count` if no other property source overrides it?
+4. Why does `registry.add("spring.datasource.url", postgres.getJdbcUrl())` fail to match the API signature?
+5. Can a `@DynamicPropertySource` method be an instance method? What parameter does it take?
+6. If `postgres.getMappedPort(5432)` is called before the container starts, what is the risk?
+7. If the Spring context has already created `DataSource`, and then the container changes ports so the supplier returns a new value, does `DataSource` automatically update?
+8. If sharing the same `@DynamicPropertySource` from a superclass while each subclass runs a different container, what should you watch out for?
+9. Does `@ActiveProfiles("integration")` automatically start PostgreSQL?
+10. If using `@ServiceConnection` for PostgreSQL, why might reading `spring.datasource.url` alone be insufficient to tell which connection is used?
+11. Does an `@ApplicationModuleTest` in `booking` automatically load `notifications` merely because `booking` publishes `BookingConfirmed`?
+12. If the DB integration test passes while `booking` imports `payment.internal.HttpPaymentGateway`, what must be checked?
+13. Why are an event producer test and an event consumer test two distinct responsibilities?
+14. Design a minimal quality gate covering architecture, database, HTTP, and event handling.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Dynamic property từ `postgres::getJdbcUrl` thắng**, do precedence cao hơn `@TestPropertySource`.
-2. Từ supplier `() -> mockGateway.getBaseUrl()`, khi key được Spring resolve.
-3. **`2`** từ `payment-test.properties` nếu không bị nguồn ưu tiên cao hơn ghi đè.
-4. `registry.add` nhận một **`Supplier<?>`**, không phải chuỗi String tính sẵn; dùng method reference hoặc lambda.
-5. **Không.** Method phải `static` và nhận đúng một `DynamicPropertyRegistry`.
-6. Port mapping chưa tồn tại hoặc getter có thể ném lỗi; phải phối hợp container lifecycle và truy xuất sau khi start.
-7. **Không tự động.** Bean đã đọc URL khi khởi tạo có thể giữ kết nối tới endpoint cũ; cần quản lý lại context/bean lifecycle.
-8. Spring TestContext có thể reuse context cache theo cấu hình method, trong khi endpoint runtime thay đổi. Cân nhắc container dùng chung ổn định hoặc `@DirtiesContext` khi phù hợp.
-9. **Không.** Profile chọn cấu hình; container cần Testcontainers/JUnit hoặc cơ chế quản lý riêng.
-10. `@ServiceConnection` có thể cung cấp `ConnectionDetails` được auto-configuration ưu tiên hơn connection-related properties.
-11. **Không.** `STANDALONE` chỉ bootstrap module đang test; producer test không tự chứng minh listener thuộc module khác đã chạy.
-12. Chạy `ApplicationModules.of(...).verify()` và sửa import đi qua API công khai của `payment`; dynamic database URL không hợp thức hóa internal access.
-13. Producer test chỉ xác nhận publish; consumer test kiểm tra xử lý, side effect, transaction/async/retry theo nhu cầu.
-14. Bài test phát hiện module + `verify()`, module tests nhanh với fake, integration tests với dynamic PostgreSQL/HTTP, test event consumer/after-commit và CI không cho merge khi bất kỳ quality gate bắt buộc nào thất bại.
+1. **The dynamic property from `postgres::getJdbcUrl` wins**, due to higher precedence than `@TestPropertySource`.
+2. From the `() -> mockGateway.getBaseUrl()` supplier, when Spring resolves the key.
+3. **`2`** from `payment-test.properties` unless overridden by a higher-precedence source.
+4. `registry.add` expects a **`Supplier<?>`**, not a precomputed String; use a method reference or lambda.
+5. **No.** The method must be `static` and take a single `DynamicPropertyRegistry`.
+6. The port mapping does not exist yet or the getter can throw an exception; coordinate container lifecycle and retrieve ports after startup.
+7. **Not automatically.** A bean that already read the URL at initialization may keep pointing to the old endpoint; manage context/bean lifecycles properly.
+8. Spring TestContext may reuse cached contexts by method configuration while the runtime endpoint changes. Consider a stable shared container or `@DirtiesContext` where appropriate.
+9. **No.** Profiles select configuration; containers require Testcontainers/JUnit or separate management.
+10. `@ServiceConnection` can provide `ConnectionDetails` prioritized over connection-related properties by auto-configuration.
+11. **No.** `STANDALONE` bootstraps only the module under test; a producer test does not prove listeners in other modules ran.
+12. Run `ApplicationModules.of(...).verify()` and refactor the import to use `payment`'s public API; dynamic database URLs do not legitimize internal access.
+13. Producer tests only verify publication; consumer tests verify processing, side effects, and transaction/async/retry behavior as needed.
+14. Module discovery + `verify()` test, fast module tests with fakes, integration tests with dynamic PostgreSQL/HTTP, consumer/after-commit event tests, and CI blocking merges whenever any required quality gate fails.
 
-### Bài nâng cao
+### Advanced Practice
 
-Tạo hai class test:
+Create two test classes:
 
-- `PaymentDatabaseIntegrationTest` chạy PostgreSQL Testcontainers, dùng `@DynamicPropertySource` cung cấp JDBC URL và kiểm tra repository thật.
-- `PaymentGatewayContractTest` chạy mock HTTP server có port động, dùng `@DynamicPropertySource` cấp `payment.gateway.base-url` rồi kiểm tra request/response và lỗi timeout.
+- `PaymentDatabaseIntegrationTest` running PostgreSQL Testcontainers, using `@DynamicPropertySource` to supply the JDBC URL and testing the real repository.
+- `PaymentGatewayContractTest` running a mock HTTP server on a dynamic port, using `@DynamicPropertySource` to supply `payment.gateway.base-url` and testing requests/responses and timeout errors.
 
-Sau đó chạy cả hai test trong một suite, thử đổi cách chia sẻ container qua superclass và giải thích vì sao **endpoint có thể hết hạn khi context còn được cache**. Đề xuất cách tổ chức lifecycle sao cho test chạy độc lập và ổn định trong CI.
+Then run both tests in one suite, experiment with sharing a container via a superclass, and explain why **an endpoint can become stale while the context remains cached**. Propose a lifecycle organization so tests run independently and reliably in CI.
 
-## 20. Checklist trước khi merge
+## 20. Pre-Merge Checklist
 
-- [ ] Đã xác định dependency chạy động là database, broker, mock HTTP server hay dịch vụ khác; không nhầm với application module.
-- [ ] Test class nằm trong package của module `@ApplicationModuleTest` cần kiểm thử.
-- [ ] `@DynamicPropertySource` đặt trên method `static` nhận duy nhất `DynamicPropertyRegistry`.
-- [ ] `registry.add(...)` dùng supplier/method reference, không dùng kết quả getter trực tiếp.
-- [ ] Container/server được start và sẵn sàng trước khi property được resolve.
-- [ ] Host, mapped port, JDBC URL và tên property khớp framework/client thực tế.
-- [ ] Không hard-code cổng host của Testcontainers trong test.
-- [ ] Property dynamic có precedence đúng; nếu dùng `@ServiceConnection` đã kiểm tra `ConnectionDetails` thực tế.
-- [ ] Không đưa database password/token thực lên log hoặc test resources commit vào Git.
-- [ ] Container lifecycle tương thích Spring TestContext cache; tránh endpoint stale giữa class/subclass.
-- [ ] Có assertion về query hoặc hành vi thật, không chỉ `contextLoads()`.
-- [ ] Event producer dùng `PublishedEvents` đúng phạm vi; consumer/after-commit có test riêng khi cần.
-- [ ] Database/transaction tests không fake mất chính thành phần đang cần kiểm chứng.
-- [ ] `ApplicationModules.verify()` và assertion module hiện diện nằm trong CI.
-- [ ] Runner CI có hạ tầng container, schema/migration, dữ liệu test và timeout phù hợp.
+- [ ] Dynamically running dependencies are clearly identified as databases, brokers, mock HTTP servers, or external services; not confused with application modules.
+- [ ] Test class resides in the package of the `@ApplicationModuleTest` module under test.
+- [ ] `@DynamicPropertySource` is placed on a `static` method accepting only `DynamicPropertyRegistry`.
+- [ ] `registry.add(...)` uses a supplier/method reference, not a direct getter result.
+- [ ] Containers/servers are started and ready before properties are resolved.
+- [ ] Hosts, mapped ports, JDBC URLs, and property names match the real framework/client.
+- [ ] Testcontainers host ports are never hard-coded in tests.
+- [ ] Dynamic properties have proper precedence; if using `@ServiceConnection`, actual `ConnectionDetails` are verified.
+- [ ] Real database passwords/tokens are never logged or committed in test resources to Git.
+- [ ] Container lifecycle is compatible with Spring TestContext caching; stale endpoints across classes/subclasses are avoided.
+- [ ] Assertions verify real queries or behavior, not merely `contextLoads()`.
+- [ ] Event producers use `PublishedEvents` in the right scope; consumer/after-commit behavior has dedicated tests when needed.
+- [ ] Database/transaction tests do not fake out the exact component under verification.
+- [ ] `ApplicationModules.verify()` and module-presence assertions run in CI.
+- [ ] CI runners have suitable container infrastructure, schemas/migrations, test data, and timeouts.
 
-**Ghi nhớ:** `@DynamicPropertySource` đưa **giá trị runtime từ dependency test đang chạy** vào Spring `Environment` thông qua **`Supplier`**, rất phù hợp với URL, host và mapped port của Testcontainers hoặc mock server. Nó **không khởi động dependency, không làm mới bean đã tạo và không sửa ranh giới Spring Modulith**. Dùng `@ApplicationModuleTest` để chọn phạm vi module, test database/event/tích hợp để xác minh hành vi thực, và `ApplicationModules.verify()` để giữ dependency graph hợp lệ trong quality gate CI.
+**Key takeaway:** `@DynamicPropertySource` injects **runtime values from active test dependencies** into the Spring `Environment` via **`Supplier`s**, making it ideal for URLs, hosts, and mapped ports of Testcontainers or mock servers. It **does not start dependencies, refresh already-created beans, or alter Spring Modulith boundaries**. Use `@ApplicationModuleTest` to select module scope, database/event/integration tests to verify real behavior, and `ApplicationModules.verify()` to keep the dependency graph valid in CI quality gates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — Context Configuration with Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
 - [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)

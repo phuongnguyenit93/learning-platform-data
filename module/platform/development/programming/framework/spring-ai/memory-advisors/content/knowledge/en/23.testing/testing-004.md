@@ -1,90 +1,90 @@
-# Dùng ChatModel giả để kiểm tra prompt mà không phụ thuộc dịch vụ LLM
+# Using a Fake ChatModel to Inspect Prompts Without Depending on an LLM Service
 
-Khi kiểm thử một trợ lý Spring AI có **ChatMemory**, câu trả lời của mô hình thường **không phải thứ cần kiểm tra đầu tiên**. Điều quan trọng hơn là: ChatClient đã gửi **đúng UserMessage**, đúng lịch sử hội thoại, đúng **SystemMessage**, đúng thứ tự và đúng phạm vi conversation hay chưa? Nếu dùng API của một nhà cung cấp LLM thật để trả lời các câu hỏi đó, test có thể chậm, tốn tiền, phụ thuộc mạng, cần secret và khó lặp lại vì model có thể tạo nhiều cách diễn đạt khác nhau.
+When testing a Spring AI assistant with **ChatMemory**, the model's answer is usually **not the first thing to assert**. More important is whether ChatClient sent the **right UserMessage**, right conversation history, right **SystemMessage**, right order, and right conversation scope. Using a live LLM provider API to answer those questions makes tests slow, expensive, network-dependent, secret-dependent, and hard to reproduce because the model can phrase replies differently each run.
 
-Một **ChatModel giả** (*fake ChatModel*) giải quyết vấn đề bằng cách thực thi giao diện `ChatModel` ngay trong tiến trình test: nó **ghi nhận `Prompt` đi vào** và **trả `ChatResponse` xác định**. Nhờ vậy, ta chạy **ChatClient cùng Advisor thật**, nhưng **không gọi nhà cung cấp LLM**. Cách làm đặc biệt hữu ích cho kiểm thử **MessageChatMemoryAdvisor**, **MessageWindowChatMemory**, **ChatMemoryRepository**, cách truyền conversation ID, RAG, giới hạn cửa sổ và streaming.
+A **fake ChatModel** solves this by implementing the `ChatModel` interface right inside the test process: it **records every incoming `Prompt`** and **returns a deterministic `ChatResponse`**. That lets you execute the **real ChatClient and real Advisors** without calling an external LLM provider. This is especially effective for testing **MessageChatMemoryAdvisor**, **MessageWindowChatMemory**, **ChatMemoryRepository**, conversation ID propagation, RAG, window bounds, and streaming.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_AI_MEMORY_ADVISORS**. Module nghiên cứu quản lý ngữ cảnh với ChatMemory, ChatMemoryRepository và Advisor của ChatClient; lưu/truy xuất thông điệp, memory window, semantic memory với Vector Store, quyền riêng tư, chi phí và tính nhất quán. Phạm vi của bài là **kiểm tra prompt thực tế tới ChatModel bằng fake**; không dùng đầu ra của fake để tuyên bố một mô hình AI thật sẽ hiểu, tuân thủ hay trả lời đúng.
+This lesson belongs to the **Testing** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module explores context management with ChatMemory, ChatMemoryRepository, and ChatClient Advisors; storing/retrieving messages, memory windows, semantic memory with Vector Stores, privacy, cost, and consistency. The scope of this lesson is **inspecting the actual prompt sent to ChatModel using a fake**; do not use a fake's output to claim a real AI model would understand, obey, or answer correctly.
 
-> **Nguyên tắc:** thay thế **ChatModel ở ranh giới cuối**, giữ nguyên những Advisor và repository đang muốn kiểm thử. Sau đó assert trên **`Prompt.getInstructions()`** cùng trạng thái memory. Fake phải tạo phản hồi xác định, không tự bổ sung lịch sử thay cho Advisor.
+> **Principle:** swap **ChatModel at the outermost boundary**, keeping the Advisors and repository you actually want to test intact. Then assert against **`Prompt.getInstructions()`** and memory state. A fake must produce deterministic responses without injecting history on the Advisor's behalf.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **unit test cấu trúc prompt**, **integration test của Advisor/repository** và **evaluation về chất lượng câu trả lời LLM**.
-2. Giải thích đường dữ liệu từ ChatClient → Advisor Chain → Prompt → ChatModel.
-3. Tạo một `RecordingChatModel` bằng Java, không dùng SDK của nhà cung cấp hoặc API key.
-4. Tạo `ChatResponse` cố định với `AssistantMessage` và `Generation`.
-5. Assert đúng **vai trò Message, nội dung, thứ tự, lịch sử và conversation ID** bằng JUnit 5 + AssertJ.
-6. Kiểm thử hai lượt hội thoại: lượt 2 có history của lượt 1 nhưng không lấy của conversation khác.
-7. Dùng fake để kiểm tra **MessageWindowChatMemory.maxMessages** và phân biệt prompt đang gửi với dữ liệu đã lưu.
-8. Dùng **Mockito ArgumentCaptor** như một lựa chọn khác khi chỉ muốn quan sát lời gọi `call(Prompt)`.
-9. Mô phỏng `stream(Prompt)` bằng Reactor `Flux` để kiểm tra subscription, completion, error và cancellation.
-10. Cô lập RAG bằng **DocumentRetriever giả** và hiểu ranh giới kiểm thử của ToolCallingAdvisor.
-11. Thiết kế test độc lập, không rò rỉ dữ liệu hoặc state giữa các ca, không phụ thuộc API LLM bên ngoài.
+1. Distinguish **prompt-structure unit tests**, **Advisor/repository integration tests**, and **LLM answer-quality evaluations**.
+2. Explain the data path from ChatClient → Advisor Chain → Prompt → ChatModel.
+3. Implement a `RecordingChatModel` in Java without any provider SDK or API key.
+4. Build fixed `ChatResponse` instances with `AssistantMessage` and `Generation`.
+5. Assert exact **Message roles, content, order, history, and conversation IDs** using JUnit 5 + AssertJ.
+6. Test two conversation turns: turn 2 includes turn 1's history without pulling from another conversation.
+7. Use a fake to test **MessageWindowChatMemory.maxMessages** and distinguish the prompt being sent from stored repository data.
+8. Use **Mockito ArgumentCaptor** as an alternative when you only need to observe `call(Prompt)` invocations.
+9. Simulate `stream(Prompt)` with Reactor `Flux` to test subscriptions, completion, errors, and cancellation.
+10. Isolate RAG with a **fake DocumentRetriever** and understand the testing boundaries of ToolCallingAdvisor.
+11. Design isolated tests that leak no data or state across cases and do not depend on external LLM APIs.
 
-Kiến thức nền: Java 17+, JUnit 5, Spring AI ChatClient, `Prompt`, `Message`, và một ít Reactor cho phần streaming.
+Prerequisites: Java 17+, JUnit 5, Spring AI ChatClient, `Prompt`, `Message`, and basic Reactor for streaming.
 
-## 2. Fake ChatModel thực sự kiểm tra điều gì?
+## 2. What does a fake ChatModel actually test?
 
-Hãy xét chuỗi xử lý:
+Consider the execution pipeline:
 
 ~~~mermaid
 flowchart LR
-    T["JUnit test"] --> C["ChatClient thật"]
-    C --> A["Advisor Chain thật"]
-    A --> M["MessageWindowChatMemory thật"]
+    T["JUnit test"] --> C["Real ChatClient"]
+    C --> A["Real Advisor Chain"]
+    A --> M["Real MessageWindowChatMemory"]
     M <--> R[("InMemoryChatMemoryRepository")]
-    A --> F["RecordingChatModel giả"]
-    F --> P[("Danh sách Prompt đã ghi")]
-    F --> S["ChatResponse xác định"]
+    A --> F["Fake RecordingChatModel"]
+    F --> P[("Recorded Prompts List")]
+    F --> S["Deterministic ChatResponse"]
     S --> A
     P --> T
     A --> T
 ~~~
 
-Test có thể trả lời những câu hỏi **quan sát được**:
+Tests can answer **observable** questions:
 
-| Cần kiểm tra | Cách quan sát | Dùng LLM thật? |
+| What to verify | How to observe | Needs real LLM? |
 |---|---|---|
-| ChatClient có gửi UserMessage hiện tại không? | Kiểm tra `Prompt.getInstructions()` | Không |
-| Lượt 2 có history của lượt 1 không? | So sánh Prompt lần 1/lần 2 | Không |
-| Conversation A có lộ memory của B? | Gửi với hai ID, xem Prompt | Không |
-| Advisor có giữ Message role và thứ tự? | Assert `MessageType`, text | Không |
-| Cửa sổ memory có giới hạn lịch sử? | Gửi nhiều lượt, đọc Prompt/repository | Không |
-| Stream chạy khi subscribe hay assembly? | Fake `Flux.defer` + counter | Không |
-| Một RAG Advisor đưa Document vào prompt? | Fake retriever và Prompt capture | Không |
-| Model thật có hiểu lịch sử đúng ý người dùng? | Evaluation với model + bộ câu hỏi | **Có** hoặc hình thức đánh giá khác |
-| Provider trả usage/token/latency thực? | Integration với provider/observability | **Có** |
+| Did ChatClient send the current UserMessage? | Inspect `Prompt.getInstructions()` | No |
+| Does turn 2 include turn 1's history? | Compare Prompt 1 vs. Prompt 2 | No |
+| Does conversation A leak B's memory? | Send with two IDs, inspect Prompt | No |
+| Does the Advisor preserve Message roles and order? | Assert `MessageType`, text | No |
+| Does the memory window limit history? | Run multiple turns, inspect Prompt/repository | No |
+| Does streaming run on subscribe or assembly? | Fake `Flux.defer` + counter | No |
+| Does a RAG Advisor inject Documents into the prompt? | Fake retriever and Prompt capture | No |
+| Does a real model understand history as users expect? | Evaluation with model + question set | **Yes** or other eval methods |
+| Does provider return real usage/tokens/latency? | Provider integration / observability | **Yes** |
 
-### 2.1. Test boundary quan trọng
+### 2.1. An important test boundary
 
-Để kiểm tra **Memory Advisor**, không nên mock luôn Advisor:
+To test a **Memory Advisor**, do not mock the Advisor itself:
 
 ~~~text
-NÊN:  ChatClient thật + Memory Advisor thật + repository test + ChatModel giả
-TRÁNH: Mock ChatClient + mock Advisor + mock repository + mock model
-       rồi kết luận Memory Advisor đã được kiểm thử
+DO:    Real ChatClient + Real Memory Advisor + test repository + Fake ChatModel
+AVOID: Mock ChatClient + mock Advisor + mock repository + mock model
+       and concluding the Memory Advisor has been tested
 ~~~
 
-Một test mock mọi thành phần chỉ chứng minh **các stub trả đúng dữ liệu bạn đã lập trình cho chúng**. Nó không cho biết memory có thực sự được thêm vào prompt của ChatClient hay không.
+A test that mocks every component only proves **the stubs return whatever you programmed them to return**. It tells you nothing about whether memory was actually added to ChatClient's prompt.
 
-### 2.2. Fake, stub, spy và mock
+### 2.2. Fake, stub, spy, and mock
 
-| Test double | Đặc trưng | Khi dùng |
+| Test double | Characteristics | When to use |
 |---|---|---|
-| **Fake** | Có logic đơn giản, ghi Prompt và trả lời cố định | Nhiều tình huống ChatClient/Advisor |
-| **Stub** | Cung cấp kết quả lập trình sẵn | Đơn giản hóa phản hồi mô hình |
-| **Spy** | Quan sát lời gọi của implementation thật hoặc wrapper | Đếm get/add/stream và lưu lịch sử |
-| **Mock** | Thiết lập kỳ vọng lời gọi và verify | Một test ngắn về argument/interaction |
-| **Real LLM** | Dùng endpoint nhà cung cấp | Evaluation ngôn ngữ, chất lượng model và tích hợp nhà cung cấp |
+| **Fake** | Simple working logic, records Prompts and returns fixed answers | Most ChatClient/Advisor scenarios |
+| **Stub** | Returns pre-programmed answers | Simplifying model responses |
+| **Spy** | Observes calls to a real implementation or wrapper | Counting get/add/stream and capturing history |
+| **Mock** | Configures expectations and verifies calls | Short tests verifying arguments/interactions |
+| **Real LLM** | Calls provider endpoint | Language evaluation, model quality, and provider integration |
 
-Trong bài này, `RecordingChatModel` là **fake có chức năng capture**, còn ví dụ Mockito ở phần sau là lựa chọn thay thế.
+In this lesson, `RecordingChatModel` is a **capturing fake**, while the Mockito example later is an alternative option.
 
-## 3. Môi trường và dependency
+## 3. Environment and dependencies
 
-Ví dụ dưới đây dùng API ChatModel/ChatClient của Spring AI **2.0.x/2.1.x**. Hãy quản lý version bằng BOM đồng bộ; khi sử dụng legacy ChatMemory trên 2.1 sẽ có cảnh báo deprecated.
+Examples below use Spring AI **2.0.x/2.1.x** ChatModel/ChatClient APIs. Keep versions aligned via the BOM; using legacy ChatMemory on 2.1 emits deprecation warnings.
 
 ~~~xml
 <dependencyManagement>
@@ -100,27 +100,27 @@ Ví dụ dưới đây dùng API ChatModel/ChatClient của Spring AI **2.0.x/2.
 </dependencyManagement>
 
 <dependencies>
-    <!-- ChatClient, Memory Advisor và mô hình giao diện -->
+    <!-- ChatClient, Memory Advisor, and model interfaces -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-client-chat</artifactId>
     </dependency>
 
-    <!-- Một số lớp có thể đến từ dependency bắc cầu;
-         có thể khai báo trực tiếp để hợp đồng rõ ràng. -->
+    <!-- Some classes may arrive transitively;
+         can be declared directly for an explicit contract. -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-model</artifactId>
     </dependency>
 
-    <!-- Kiểm thử; project Spring Boot thường dùng starter-test. -->
+    <!-- Testing; Spring Boot projects typically use starter-test. -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-test</artifactId>
         <scope>test</scope>
     </dependency>
 
-    <!-- Dùng StepVerifier khi kiểm tra Flux. -->
+    <!-- Use StepVerifier when testing Flux. -->
     <dependency>
         <groupId>io.projectreactor</groupId>
         <artifactId>reactor-test</artifactId>
@@ -129,13 +129,13 @@ Ví dụ dưới đây dùng API ChatModel/ChatClient của Spring AI **2.0.x/2.
 </dependencies>
 ~~~
 
-Các dependency này chỉ minh họa phần giao diện/kiểm thử. Nếu dự án **không dùng Spring Boot test starter**, có thể thay bằng JUnit Jupiter, AssertJ và Mockito như dependency test độc lập. Với bài có RAG modular ở mục 12, bổ sung `org.springframework.ai:spring-ai-rag` theo Spring AI BOM.
+These dependencies illustrate only the interface/testing setup. If a project **does not use the Spring Boot test starter**, replace it with standalone JUnit Jupiter, AssertJ, and Mockito test dependencies. For modular RAG in section 12, add `org.springframework.ai:spring-ai-rag` managed by the Spring AI BOM.
 
-**Không cần** `spring-ai-starter-model-openai`, API key, Ollama server, tài khoản cloud hay database ngoài để chạy những test thuần Java dùng `RecordingChatModel` và `InMemoryChatMemoryRepository`. Nếu ứng dụng Spring Boot đang tự tạo ChatModel bean thật qua một starter, trong test nên **không tải bean thật** hoặc thay nó bằng fake qua test configuration.
+You **do not need** `spring-ai-starter-model-openai`, an API key, an Ollama server, a cloud account, or an external database to run pure Java tests using `RecordingChatModel` and `InMemoryChatMemoryRepository`. If your Spring Boot application auto-configures a real ChatModel bean via a starter, tests should **skip loading the real bean** or override it with a fake via test configuration.
 
-### 3.1. Chọn Java test thay vì Spring context khi có thể
+### 3.1. Prefer plain Java tests over a Spring context when possible
 
-Đối với bài toán inspect prompt, có thể chạy **JUnit test không có `@SpringBootTest`**:
+For prompt inspection tasks, you can run **JUnit tests without `@SpringBootTest`**:
 
 ~~~text
 Test method
@@ -146,13 +146,13 @@ Test method
   -> assert
 ~~~
 
-Ít khởi tạo bean hơn, chạy nhanh hơn, không cần profile hay credentials, và không bị auto-configuration của model provider ảnh hưởng. Chỉ thêm Spring context test khi bạn thực sự cần kiểm tra wiring, bean qualifiers, properties hoặc security integration.
+Fewer beans created, faster execution, no profiles or credentials required, and no interference from model provider auto-configuration. Add Spring context tests only when you actually need to test wiring, bean qualifiers, properties, or security integration.
 
-## 4. Viết RecordingChatModel tối giản nhưng hữu dụng
+## 4. Writing a minimal yet practical RecordingChatModel
 
-Theo Spring AI, `ChatModel` là interface nhận `Prompt` và trả `ChatResponse`; nhánh streaming nhận `Prompt` và trả `Flux<ChatResponse>`. Với một fake test, ta không cần tokenizer, HTTP client hay phép suy luận LLM.
+In Spring AI, `ChatModel` is an interface accepting a `Prompt` and returning a `ChatResponse`; the streaming path accepts a `Prompt` and returns `Flux<ChatResponse>`. For a test fake, you do not need a tokenizer, HTTP client, or LLM inference.
 
-### 4.1. File test helper: RecordingChatModel.java
+### 4.1. Test helper file: RecordingChatModel.java
 
 ~~~java
 import java.util.List;
@@ -176,13 +176,13 @@ public final class RecordingChatModel implements ChatModel {
     @Override
     public ChatResponse call(Prompt prompt) {
         prompts.add(prompt);
-        // Cố định kết quả, không đọc mạng và không phát sinh ngôn ngữ.
+        // Fixed output, no network I/O and no text generation.
         return reply("FAKE-ANSWER");
     }
 
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
-        // defer giúp đo đúng số lần upstream được subscribe.
+        // defer lets us count exact upstream subscriptions.
         return Flux.defer(() -> {
             prompts.add(prompt);
             streamSubscriptions.incrementAndGet();
@@ -208,32 +208,32 @@ public final class RecordingChatModel implements ChatModel {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `ChatModel.call(Prompt)` ghi Prompt vào collection rồi trả lời cố định.
-2. `ChatResponse` chứa `Generation` với `AssistantMessage` hợp lệ; `.call().content()` có thể lấy text `FAKE-ANSWER`.
-3. `CopyOnWriteArrayList` an toàn khi nhiều test worker cùng ghi, nhưng **không tạo ra thứ tự lượt hội thoại được bảo đảm khi request thực thi đồng thời**.
-4. `stream(Prompt)` dùng `Flux.defer`: Prompt chỉ được record ở thời điểm có subscription vào nguồn fake; số lần subscription được đếm riêng.
-5. Hai chunk `FAKE-` và `STREAM` chỉ để test **đường dữ liệu streaming**, không đại diện token hoặc response metadata thật của một provider.
-6. `recordedPrompts()` trả bản sao danh sách, tránh test vô ý sửa cấu trúc lưu trong fake.
+1. `ChatModel.call(Prompt)` stores the Prompt in a collection and returns a fixed answer.
+2. `ChatResponse` wraps a `Generation` with a valid `AssistantMessage`; `.call().content()` extracts `FAKE-ANSWER`.
+3. `CopyOnWriteArrayList` is thread-safe when test workers append concurrently, though **it does not guarantee conversational turn ordering if requests execute concurrently**.
+4. `stream(Prompt)` uses `Flux.defer`: the Prompt is recorded only when a subscriber subscribes to the fake source; subscription count is tracked separately.
+5. The two chunks `FAKE-` and `STREAM` exist only to test the **streaming data path**, not real token chunks or provider response metadata.
+6. `recordedPrompts()` returns a defensive copy so tests cannot accidentally mutate the fake's internal list.
 
-**Giới hạn:** `Prompt` có thể tham chiếu cấu trúc tùy chọn/metadata do framework sở hữu. Với các test cần chứng minh trạng thái immutable ở thời điểm gọi, nên chụp một **snapshot chỉ gồm role, text và metadata cần thiết** ngay bên trong `call`/`stream`, thay vì giữ tham chiếu rồi cho code khác sửa sau đó. Ví dụ đơn giản hiện tại phù hợp để học cách capture Prompt.
+**Limitation:** `Prompt` can reference options/metadata structures owned by the framework. For tests that need to prove immutable state at invocation time, capture a **snapshot containing only role, text, and needed metadata** right inside `call`/`stream` instead of holding a mutable reference that later code might alter. The simple example above works well for learning prompt capture.
 
-### 4.2. Không để fake tự làm nhiệm vụ của Memory Advisor
+### 4.2. Never let the fake do the Memory Advisor's job
 
-Không nên lập trình fake:
+Do not code the fake like this:
 
 ~~~java
-// ANTI-PATTERN cho test Advisor:
+// ANTI-PATTERN for Advisor testing:
 public ChatResponse call(Prompt prompt) {
     List<Message> history = memory.get(conversationId);
-    // Fake tự thêm history rồi trả lời ...
+    // Fake injects history itself and responds ...
 }
 ~~~
 
-Nếu fake tự truy cập memory, test **không thể biết Advisor có thực hiện đúng việc truy xuất hay không**. Fake tốt nên quan sát đầu vào đã đi qua pipeline, không tự sửa chúng để “cứu” lỗi của Advisor.
+If the fake reads memory itself, the test **cannot tell whether the Advisor actually retrieved history properly**. A good fake observes the inputs that came through the pipeline without fixing them up to “rescue” Advisor bugs.
 
-## 5. Test đầu tiên: ChatClient truyền đúng prompt và nhận đáp án giả
+## 5. First test: ChatClient forwards the right prompt and receives the fake reply
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -251,7 +251,7 @@ class ChatClientPromptTest {
         ChatClient client = ChatClient.builder(fake).build();
 
         String result = client.prompt()
-                .user("Giải thích Java record.")
+                .user("Explain Java records.")
                 .call()
                 .content();
 
@@ -264,45 +264,45 @@ class ChatClientPromptTest {
                     assertThat(message.getMessageType())
                             .isEqualTo(MessageType.USER);
                     assertThat(message.getText())
-                            .isEqualTo("Giải thích Java record.");
+                            .isEqualTo("Explain Java records.");
                 });
     }
 }
 ~~~
 
-Test này chứng minh **một request đã đi tới ChatModel giả với UserMessage đúng text**. Nó **không chứng minh** một model thật sẽ giải thích Java record chính xác. Câu `assertThat(result).isEqualTo("FAKE-ANSWER")` chỉ bảo đảm ChatClient xử lý đầu ra fake đúng.
+This test proves **a request reached the fake ChatModel with a UserMessage containing the expected text**. It **does not prove** a real model would explain Java records accurately. `assertThat(result).isEqualTo("FAKE-ANSWER")` merely confirms ChatClient handled the fake's output.
 
-### 5.1. Assert trên Message thay vì so sánh Prompt.toString
+### 5.1. Assert on Message fields instead of Prompt.toString
 
-Đừng test bằng:
+Do not test with:
 
 ~~~java
 assertThat(captured.toString())
-        .contains("Giải thích Java record.");
+        .contains("Explain Java records.");
 ~~~
 
-`toString()` của Prompt hoặc Message có thể thay đổi theo version, thêm metadata và đặc biệt có nguy cơ làm lộ dữ liệu nếu copy nguyên prompt ra log. Assert **các trường cấu trúc** qua `getInstructions()`, `getMessageType()` và `getText()`.
+`toString()` on Prompt or Message can change across versions, include extra metadata, and risk leaking data if full prompts are dumped into logs. Assert **structured fields** via `getInstructions()`, `getMessageType()`, and `getText()`.
 
-### 5.2. Kiểm tra system message
+### 5.2. Inspecting system messages
 
 ~~~java
 ChatClient client = ChatClient.builder(fake)
-        .defaultSystem("Bạn là trợ lý hỗ trợ học Java.")
+        .defaultSystem("You are a Java learning assistant.")
         .build();
 
-client.prompt().user("Java record là gì?").call().content();
+client.prompt().user("What is a Java record?").call().content();
 
 Prompt captured = fake.recordedPrompts().get(0);
 assertThat(captured.getInstructions())
         .anySatisfy(m -> {
             if (m.getMessageType() == MessageType.SYSTEM) {
                 assertThat(m.getText())
-                        .contains("trợ lý hỗ trợ học Java");
+                        .contains("Java learning assistant");
             }
         });
 ~~~
 
-Đoạn `anySatisfy` với `if` ở trên chỉ minh họa truy xuất, **chưa phải assertion mạnh**: nếu không có system message, điều kiện không chạy nhưng một USER message vẫn có thể khiến test pass. Nên dùng cách lọc role thực sự:
+The `anySatisfy` with an `if` above illustrates inspection, **not a strong assertion**: if there is no system message, the branch does not execute yet a USER message could still make the test pass. Filter by role explicitly instead:
 
 ~~~java
 var systemMessages = captured.getInstructions().stream()
@@ -311,16 +311,16 @@ var systemMessages = captured.getInstructions().stream()
         .toList();
 
 assertThat(systemMessages)
-        .contains("Bạn là trợ lý hỗ trợ học Java.");
+        .contains("You are a Java learning assistant.");
 ~~~
 
-Một test tốt phải **fail khi trường cần bảo đảm bị thiếu**, không chỉ pass vì tìm được một message bất kỳ.
+A good test must **fail when the required field is missing**, not pass simply because some arbitrary message existed.
 
-## 6. Kiểm thử MessageChatMemoryAdvisor qua hai lượt hội thoại
+## 6. Testing MessageChatMemoryAdvisor across two conversation turns
 
-Mục tiêu quan trọng nhất trong module memory là quan sát **Prompt đi tới ChatModel ở lượt thứ hai**. Vì ChatModel giả trả câu trả lời cố định, ta biết mọi khác biệt trong Prompt là do ChatClient/Advisor/repository thực hiện, không do mô hình suy luận.
+The primary goal in the memory module is observing the **Prompt sent to ChatModel on the second turn**. Because the fake ChatModel returns a constant answer, any difference in the Prompt comes from ChatClient/Advisor/repository logic rather than model reasoning.
 
-### 6.1. Tạo fixture bộ nhớ riêng cho mỗi test
+### 6.1. Create a dedicated memory fixture per test
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -355,9 +355,9 @@ public final class MemoryTestFixture {
 }
 ~~~
 
-**Mỗi test tạo mới một fixture**, không dùng repository static/chung cho toàn bộ test class. Nhờ đó không có message từ ca trước làm một test sau pass hoặc fail sai. Nếu đang dùng backend test chung, cần conversation IDs khác nhau cùng chính sách cleanup rõ ràng.
+**Create a new fixture in every test** instead of sharing a static repository across the entire test class. That guarantees no message from an earlier case causes a later test to pass or fail falsely. When using a shared persistent test backend, use distinct conversation IDs and a clear cleanup policy.
 
-### 6.2. Kiểm tra lượt 2 có lịch sử lượt 1
+### 6.2. Verify turn 2 contains turn 1's history
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -377,14 +377,14 @@ class ChatMemoryPromptTest {
         String id = "conv-test-001";
 
         String first = fixture.client.prompt()
-                .user("Lượt 1: Tôi đang học ChatMemory.")
+                .user("Turn 1: I am learning ChatMemory.")
                 .advisors(a -> a.param(
                         ChatMemory.CONVERSATION_ID, id))
                 .call()
                 .content();
 
         String second = fixture.client.prompt()
-                .user("Lượt 2: Nhắc lại chủ đề trước.")
+                .user("Turn 2: Repeat the previous topic.")
                 .advisors(a -> a.param(
                         ChatMemory.CONVERSATION_ID, id))
                 .call()
@@ -399,17 +399,17 @@ class ChatMemoryPromptTest {
         Prompt secondPrompt =
                 fixture.fake.recordedPrompts().get(1);
 
-        // Lần đầu không có message của lượt thứ hai.
+        // First call does not contain the second turn's message.
         assertThat(messageTexts(firstPrompt))
-                .doesNotContain("Lượt 2: Nhắc lại chủ đề trước.");
+                .doesNotContain("Turn 2: Repeat the previous topic.");
 
-        // Lần thứ hai nhận lại USER của lượt 1,
-        // câu trả lời ASSISTANT đã lưu và USER hiện tại.
+        // Second call receives turn 1's USER,
+        // the saved ASSISTANT reply, and the current USER.
         assertThat(messageTexts(secondPrompt))
                 .containsSubsequence(
-                        "Lượt 1: Tôi đang học ChatMemory.",
+                        "Turn 1: I am learning ChatMemory.",
                         "FAKE-ANSWER",
-                        "Lượt 2: Nhắc lại chủ đề trước.");
+                        "Turn 2: Repeat the previous topic.");
 
         assertThat(fixture.memory.get(id))
                 .anySatisfy(message -> {
@@ -428,24 +428,24 @@ class ChatMemoryPromptTest {
 }
 ~~~
 
-**Điểm mạnh của test:** nó kiểm tra **cấu trúc Prompt sau khi Advisor xử lý**, thay vì chỉ kiểm tra `ChatMemory.get(id)`. Một repository có message không có nghĩa Advisor đã đưa đúng message vào prompt; hai phép assert bổ sung cho nhau.
+**Strength of this test:** it verifies the **Prompt structure after Advisor processing**, rather than checking only `ChatMemory.get(id)`. Having messages in a repository does not guarantee the Advisor injected them properly into the prompt; both assertions complement each other.
 
-### 6.3. Vì sao dùng containsSubsequence thay vì equals?
+### 6.3. Why use containsSubsequence instead of equals?
 
-Một ChatClient có thể có thêm SystemMessage, các Advisor khác hoặc những message metadata hợp lệ tùy version. So sánh toàn bộ `List<Message>` với một chuỗi cứng dễ gây test vỡ khi metadata hoặc format thay đổi dù hành vi nghiệp vụ vẫn đúng.
+A ChatClient may include an extra SystemMessage, other Advisors, or valid metadata messages depending on version. Comparing the entire `List<Message>` against a rigid list makes tests brittle when formatting or metadata changes while business behavior stays intact.
 
-Nên chọn mức độ kiểm tra theo nhu cầu:
+Choose assertion strictness by need:
 
-- **Chính xác tuyệt đối** khi test một serializer, message ordering hay prompt template cố định.
-- **Theo subsequence** khi test history xuất hiện đúng thứ tự trong một pipeline có thể chứa thêm system/context.
-- **Theo role và text** khi test cách tách USER/ASSISTANT/TOOL.
-- **Theo metadata/correlation** khi test session, tool call ID hoặc quyền.
+- **Exact equality** when testing a serializer, message ordering, or a fixed prompt template.
+- **Subsequence matching** when testing that history appears in order inside a pipeline that may carry extra system/context messages.
+- **Role and text checks** when verifying separation of USER/ASSISTANT/TOOL.
+- **Metadata/correlation checks** when verifying sessions, tool call IDs, or permissions.
 
-Đừng nới lỏng quá mức: test security cần **khẳng định không có dữ liệu trái quyền**, chứ không chỉ kiểm tra một message hợp lệ có xuất hiện.
+Do not over-relax assertions: security tests must **prove unauthorized data is absent**, not merely that one expected message appeared.
 
-## 7. Kiểm thử cách ly hai conversation ID
+## 7. Testing isolation between two conversation IDs
 
-Mỗi conversation phải có lịch sử riêng. Nếu ứng dụng vô tình dùng một ID mặc định cho mọi user, test một cuộc hội thoại sẽ không phát hiện lỗi.
+Each conversation must have its own history. If the app accidentally shares one default ID across all users, single-conversation tests will miss the bug.
 
 ~~~java
 @Test
@@ -453,7 +453,7 @@ void conversationBDoesNotReceiveHistoryFromConversationA() {
     MemoryTestFixture f = new MemoryTestFixture(20);
 
     f.client.prompt()
-            .user("PRIVATE-A-MARKER: chỉ thuộc conversation A")
+            .user("PRIVATE-A-MARKER: belongs only to conversation A")
             .advisors(a -> a.param(
                     ChatMemory.CONVERSATION_ID, "conv-A"))
             .call()
@@ -488,27 +488,27 @@ void conversationBDoesNotReceiveHistoryFromConversationA() {
 }
 ~~~
 
-Đoạn test là một **method bổ sung trong class test có import JUnit/AssertJ và Message/Prompt** như ở mục 6. Định danh marker là dữ liệu giả; test tuyệt đối không đưa thông tin cá nhân thật vào fixture.
+This snippet is an **additional test method inside a test class with the JUnit/AssertJ and Message/Prompt imports** from section 6. The marker strings are synthetic; never put real personal data into test fixtures.
 
-**Giới hạn bảo mật:** test này kiểm tra **cách ly dữ liệu theo key** của Memory Advisor. Nó **không chứng minh** API kiểm tra user A có quyền dùng `conv-A`. Nếu người dùng tự gửi `conversationId` của người khác, backend vẫn phải đối chiếu owner/tenant **trước khi gọi ChatClient**. Cần một test authorization riêng.
+**Security limitation:** this test verifies **key-based data isolation** in the Memory Advisor. It **does not prove** the API verifies whether user A is allowed to use `conv-A`. If a user supplies someone else's `conversationId`, the backend still must check owner/tenant permissions **before calling ChatClient**. A separate authorization test is required.
 
-### 7.1. Kiểm thử conversation ID bắt buộc
+### 7.1. Testing required conversation ID
 
-Spring AI **2.0+** yêu cầu conversation ID được cung cấp cho các Memory Advisor qua advisor context; không còn `ChatMemory.DEFAULT_CONVERSATION_ID`. Đối với một ChatClient đã gắn Memory Advisor:
+Spring AI **2.0+** requires a conversation ID to be provided to Memory Advisors via advisor context; `ChatMemory.DEFAULT_CONVERSATION_ID` is gone. On a ChatClient configured with a Memory Advisor:
 
 ~~~java
-// Thiếu conversation ID — hành vi cần bị từ chối.
+// Missing conversation ID — behavior that must be rejected.
 fixture.client.prompt()
-        .user("Thiếu ID")
+        .user("Missing ID")
         .call()
         .content();
 ~~~
 
-Test nên assert một lỗi thích hợp theo version, **không chấp nhận** việc tự dùng một kho lịch sử chung cho mọi user. Không cần assert nguyên exception message (nó có thể thay đổi khi nâng cấp thư viện).
+Tests should assert the appropriate version-specific error and **never accept** silently falling back to a shared history store for all users. Avoid asserting exact exception message wording (which may change across library upgrades).
 
-## 8. Kiểm tra role và thứ tự bằng MessageType
+## 8. Verifying roles and order with MessageType
 
-Hai prompt có cùng text nối lại chưa chắc giống nhau. ChatModel phân biệt các role như SYSTEM, USER, ASSISTANT và TOOL; một test dùng `String.join` đơn thuần có thể bỏ sót việc một ASSISTANT message bị lưu nhầm thành USER.
+Two prompts with identical concatenated text are not necessarily equivalent. ChatModel distinguishes roles such as SYSTEM, USER, ASSISTANT, and TOOL; a test using plain `String.join` can miss an ASSISTANT message mistakenly saved as USER.
 
 ~~~java
 import java.util.List;
@@ -526,7 +526,7 @@ for (int i = 0; i < messages.size(); i++) {
     Message message = messages.get(i);
 
     if (message.getMessageType() == MessageType.USER
-            && "Lượt 1: Tôi đang học ChatMemory."
+            && "Turn 1: I am learning ChatMemory."
                     .equals(message.getText())) {
         indexOldUser = i;
     }
@@ -537,7 +537,7 @@ for (int i = 0; i < messages.size(); i++) {
     }
 
     if (message.getMessageType() == MessageType.USER
-            && "Lượt 2: Nhắc lại chủ đề trước."
+            && "Turn 2: Repeat the previous topic."
                     .equals(message.getText())) {
         indexCurrentUser = i;
     }
@@ -548,19 +548,19 @@ assertThat(indexOldAssistant).isGreaterThan(indexOldUser);
 assertThat(indexCurrentUser).isGreaterThan(indexOldAssistant);
 ~~~
 
-Đây là đoạn assert đặt **trong test có dữ liệu từ mục 6**, không phải Java class độc lập. Nó chứng minh message của lượt 1 có role đúng và xuất hiện trước message mới của lượt 2.
+This assertion block belongs **inside a test using the data from section 6**, not as a standalone Java class. It proves turn 1's messages have the right roles and appear before turn 2's new message.
 
-### 8.1. Cẩn trọng với nhiều ASSISTANT messages giống nhau
+### 8.1. Watch out for identical ASSISTANT messages
 
-Fake đang trả `FAKE-ANSWER` cho **mọi lượt**. Khi test 10 lượt, tìm text bằng `indexOf("FAKE-ANSWER")` có thể trỏ đến lần trả lời không đúng lượt. Nếu cần kiểm tra một cuộc hội thoại dài, mở rộng fake để trả **`FAKE-ANSWER-<attemptIndex>`** hoặc gắn source turn ID ở fixture, rồi assert chính xác vị trí mong muốn.
+Our fake currently returns `FAKE-ANSWER` for **every turn**. When testing 10 turns, searching by `indexOf("FAKE-ANSWER")` can match the wrong turn's reply. When testing long conversations, extend the fake to return **`FAKE-ANSWER-<attemptIndex>`** or include a fixture turn ID, then assert exact positions.
 
-Không dùng random text cho mỗi lượt chỉ để tránh trùng. Test nên **xác định trước** tập câu trả lời, không phụ thuộc UUID/time khi không cần.
+Do not use random text per turn merely to avoid collisions. Tests should **predetermine** responses without relying on UUIDs or wall-clock time unnecessarily.
 
-## 9. Kiểm thử MessageWindowChatMemory mà không đoán số token
+## 9. Testing MessageWindowChatMemory without guessing token counts
 
-`MessageWindowChatMemory` giữ một cửa sổ theo **số message**, không phải số token. Một SystemMessage có thể được giữ theo chính sách riêng; trong một số tình huống, các message cũ được loại để không cắt đôi một turn.
+`MessageWindowChatMemory` maintains a window by **message count**, not token count. A SystemMessage may be retained under its own policy; in some situations, older messages are evicted together to avoid splitting a turn.
 
-### 9.1. Trường hợp nhiều lượt vượt maxMessages
+### 9.1. Many turns exceeding maxMessages
 
 ~~~java
 @Test
@@ -588,29 +588,29 @@ void oldTurnEventuallyFallsOutOfWindow() {
             .contains("QUESTION-6")
             .doesNotContain("QUESTION-1");
 
-    // Kiểm tra bộ nhớ sau khi hoàn thành đủ sáu lượt.
+    // Check memory after completing all six turns.
     assertThat(f.memory.get(id).stream()
             .map(Message::getText).toList())
             .doesNotContain("QUESTION-1");
 }
 ~~~
 
-Test **không nói** fake sử dụng đúng số token hay model sẽ nhớ được điều gì. Nó chứng minh một câu hỏi quá cũ **không còn nằm trong window/prompt** sau đủ lượt, theo policy đang kiểm thử.
+This test **does not say** the fake consumes a certain number of tokens or what a live model would remember. It proves that an old question **is no longer in the window/prompt** after enough turns, according to the policy under test.
 
-### 9.2. Hai điều phải phân biệt
+### 9.2. Two things to keep distinct
 
-| Thắc mắc | Cách kiểm chứng |
+| Question | How to verify |
 |---|---|
-| Repository còn chứa message nào? | `memory.get(id)` hoặc truy vấn repository phù hợp |
-| ChatModel thực sự nhận message nào? | `fake.recordedPrompts()` |
-| Token budget có vượt không? | Dùng tokenizer/bộ đếm token phù hợp model; không đếm ký tự giả định |
-| TTL của DB đã xóa message chưa? | Backend integration test theo retention, không suy ra từ window |
+| Which messages remain in the repository? | `memory.get(id)` or matching repository query |
+| Which messages did ChatModel actually receive? | `fake.recordedPrompts()` |
+| Is the token budget exceeded? | Use a model-specific tokenizer/token counter; do not guess from character counts |
+| Did DB TTL delete the messages? | Backend integration test for retention, not inferred from windowing |
 
-**Không chốt một quy tắc cứng “cửa sổ 4 luôn là hai lượt USER/ASSISTANT”.** Các kiểu message (SYSTEM, TOOL, đa phương thức), chính sách cắt lượt và implementation có thể ảnh hưởng số item thực tế. Khi bắt buộc kiểm tra chính xác maxMessages, hãy chuẩn bị fixture message types rõ ràng và xác minh contract của phiên bản.
+**Do not hardcode a rigid rule like “window 4 always equals two USER/ASSISTANT turns.”** Message types (SYSTEM, TOOL, multimodal), turn-splitting policies, and implementation details all affect actual item counts. When you need exact `maxMessages` checks, craft explicit message-type fixtures and verify your version's contract.
 
-## 10. Lựa chọn khác: Mockito ArgumentCaptor trên ChatModel
+## 10. Alternative: Mockito ArgumentCaptor on ChatModel
 
-Nếu test chỉ có một hoặc hai lời gọi, một **Mockito mock** có thể ngắn hơn fake viết tay. Quan trọng là mock **ChatModel**, không mock `ChatClient` và `MessageChatMemoryAdvisor` — vì chúng chính là đối tượng cần chạy thật trong test.
+When a test only makes one or two calls, a **Mockito mock** can be shorter than a hand-written fake. Crucially, mock **ChatModel**, never `ChatClient` or `MessageChatMemoryAdvisor`—because those are the components actually under test.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -635,8 +635,8 @@ class MockitoPromptTest {
 
     @Test
     void capturesPromptSentToChatModel() {
-        // CALLS_REAL_METHODS giúp các default methods của
-        // ChatModel (như getOptions trên 2.x) còn hoạt động.
+        // CALLS_REAL_METHODS keeps ChatModel default methods
+        // (such as getOptions on 2.x) working.
         ChatModel model = mock(ChatModel.class, CALLS_REAL_METHODS);
 
         ChatResponse fixed = new ChatResponse(
@@ -648,7 +648,7 @@ class MockitoPromptTest {
         ChatClient client = ChatClient.builder(model).build();
 
         assertThat(client.prompt()
-                .user("Một câu hỏi cố định")
+                .user("A fixed question")
                 .call()
                 .content())
                 .isEqualTo("FAKE-MOCK");
@@ -662,38 +662,38 @@ class MockitoPromptTest {
             assertThat(m.getMessageType())
                     .isEqualTo(MessageType.USER);
             assertThat(m.getText())
-                    .isEqualTo("Một câu hỏi cố định");
+                    .isEqualTo("A fixed question");
         });
     }
 }
 ~~~
 
-Đối với model mock, phương thức `call(Prompt)` là abstract nên Mockito trả `null` nếu không stub. `ChatClient` thường không thể lấy `.content()` từ response `null`. `CALLS_REAL_METHODS` ở đây nhằm cho phép các **default method** như `getOptions()` hoạt động theo interface ở dòng 2.x; nó không tạo response từ không khí. Vì vậy cần stub `call(Prompt)` như trên.
+On a mock model, `call(Prompt)` is abstract so Mockito returns `null` unless stubbed. `ChatClient` generally cannot extract `.content()` from a `null` response. `CALLS_REAL_METHODS` here lets **default methods** like `getOptions()` run per the 2.x interface; it does not invent a response. Hence you must stub `call(Prompt)` as shown.
 
-### 10.1. Khi nào Mockito thích hợp?
+### 10.1. When is Mockito a good fit?
 
-| Tình huống | Lựa chọn |
+| Scenario | Option |
 |---|---|
-| Một lời gọi cần kiểm tra Prompt | Mockito + ArgumentCaptor |
-| Nhiều lượt và nhiều Prompt cần quan sát | RecordingChatModel rõ ràng hơn |
-| Streaming cần kiểm soát subscribe/Flux lifecycle | Fake `stream` với `Flux.defer` |
-| Một lỗi cụ thể cần mô phỏng | Mockito `thenThrow` hoặc fake được cấu hình |
-| Cần test integration với provider | Mock **không đủ**; dùng một môi trường provider riêng |
+| Single call needing Prompt inspection | Mockito + ArgumentCaptor |
+| Multiple turns and multiple Prompts to observe | `RecordingChatModel` is clearer |
+| Streaming needing subscribe/Flux lifecycle control | Fake `stream` with `Flux.defer` |
+| Specific error simulation | Mockito `thenThrow` or configurable fake |
+| Provider integration testing needed | Mocks are **not enough**; use a dedicated provider environment |
 
-**Lưu ý code test:** `verify(model).call(...)` kỳ vọng một lần. Nếu một Advisor như query rewrite/tool loop có chủ đích gọi model nhiều lần, hãy dùng `times(n)` hoặc capture nhiều lượt **và kiểm tra lý do của từng lần gọi**. Không cố ép mọi pipeline có đúng một model call.
+**Test code note:** `verify(model).call(...)` expects one call. If an Advisor such as query rewriting or a tool loop intentionally invokes the model multiple times, use `times(n)` or capture all calls **and verify the purpose of each invocation**. Never force every pipeline to have exactly one model call.
 
-## 11. Streaming: fake phải thực sự hỗ trợ stream(Prompt)
+## 11. Streaming: the fake must genuinely implement stream(Prompt)
 
-Spring AI phân biệt:
+Spring AI distinguishes:
 
 ~~~java
-ChatResponse call(Prompt prompt);          // Một response.
-Flux<ChatResponse> stream(Prompt prompt);  // Nhiều response signals.
+ChatResponse call(Prompt prompt);          // Single response.
+Flux<ChatResponse> stream(Prompt prompt);  // Multiple response signals.
 ~~~
 
-Không thể gọi `.stream().content()` rồi kỳ vọng ChatClient tự dùng implementation của `call(Prompt)`. Fake ở mục 4 đã override cả hai phương thức.
+You cannot call `.stream().content()` and expect ChatClient to fall back to `call(Prompt)`. The fake in section 4 overrides both methods.
 
-### 11.1. Kiểm tra chỉ subscribe mới làm fake stream chạy
+### 11.1. Verify the fake stream runs only upon subscription
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -711,12 +711,12 @@ class StreamingPromptTest {
         ChatClient client = ChatClient.builder(fake).build();
 
         Flux<String> chunks = client.prompt()
-                .user("Giải thích Memory Advisor")
+                .user("Explain Memory Advisor")
                 .stream()
                 .content();
 
-        // Với RecordingChatModel dùng Flux.defer, upstream
-        // streaming chưa record trước khi subscribe.
+        // With RecordingChatModel using Flux.defer, upstream
+        // streaming is not recorded before subscribing.
         assertThat(fake.streamSubscriptionCount()).isZero();
 
         StepVerifier.create(
@@ -731,36 +731,36 @@ class StreamingPromptTest {
                 .getInstructions())
                 .anySatisfy(m ->
                         assertThat(m.getText())
-                                .contains("Giải thích Memory Advisor"));
+                                .contains("Explain Memory Advisor"));
     }
 }
 ~~~
 
-Đây là test về **nguồn streaming fake đã được định nghĩa**, không phải bằng chứng mọi provider real đều tạo chunk giống nhau. `String.join` kiểm tra nội dung tổng hợp mà không gắn test quá chặt với số chunk do layer ChatClient phát ra.
+This tests the **defined fake streaming source**, not proof that all real providers emit identical chunks. `String.join` validates aggregated content without coupling tests too tightly to the exact chunk count emitted by ChatClient.
 
-**Thời điểm quan trọng:** với một Publisher lạnh được tạo bằng `Flux.defer`, lần subscribe có thể kích hoạt một execution mới. Trong ChatClient thực tế, một số công việc chuẩn bị tham số hoặc Advisor có thể diễn ra ở thời điểm assembly; không mặc định **mọi side effect** đều phải đợi subscription.
+**Timing note:** with a cold Publisher built via `Flux.defer`, subscribing triggers execution. In real ChatClient pipelines, some parameter prep or Advisor work may happen at assembly time; do not assume **every side effect** waits for subscription.
 
-### 11.2. Hai lần subscribe vào cùng Publisher
+### 11.2. Subscribing twice to the same Publisher
 
 ~~~java
 Flux<String> chunks = client.prompt()
-        .user("Cùng một yêu cầu")
+        .user("Same request")
         .stream()
         .content();
 
-chunks.collectList().block(); // Subscription 1, chỉ minh họa test.
-chunks.collectList().block(); // Subscription 2, chỉ minh họa test.
+chunks.collectList().block(); // Subscription 1, test illustration only.
+chunks.collectList().block(); // Subscription 2, test illustration only.
 
 assertThat(fake.streamSubscriptionCount()).isEqualTo(2);
 ~~~
 
-Đoạn này dùng `block()` **chỉ trong test đồng bộ**, không phải mẫu dùng trong WebFlux controller. Vì fake được định nghĩa là cold `Flux.defer`, mỗi lần subscribe sẽ tăng counter. Trong ứng dụng thực, hai subscription có thể gây **hai lần gọi ChatModel, hai lần retrieval và side effect Memory Advisor lặp**.
+This uses `block()` **only in synchronous tests**, never as a pattern inside a WebFlux controller. Because the fake is a cold `Flux.defer`, each subscription increments the counter. In a real app, two subscriptions can cause **two ChatModel calls, two retrievals, and duplicate Memory Advisor side effects**.
 
-Thay vì `subscribe()` thủ công để log rồi trả nguyên Flux cho WebFlux, nên quan sát trên **cùng pipeline** với `doOnSubscribe`, `doOnNext`, `doOnError` và `doFinally`.
+Instead of manually calling `subscribe()` to log before returning the Flux to WebFlux, observe on the **same pipeline** with `doOnSubscribe`, `doOnNext`, `doOnError`, and `doFinally`.
 
-### 11.3. Test lỗi và cancel không cần model thật
+### 11.3. Testing errors and cancellation without a live model
 
-Tạo một Publisher giả chờ mãi để kiểm tra cancellation:
+Create a never-ending fake Publisher to test cancellation:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -780,9 +780,9 @@ StepVerifier.create(never)
 assertThat(end.get()).isEqualTo(SignalType.CANCEL);
 ~~~
 
-Đây là phép thử **Reactor lifecycle thuần**, không kiểm chứng ChatMemory Advisor sẽ ghi AssistantMessage vào thời điểm nào khi cancel. Muốn kiểm thử tích hợp, thay `RecordingChatModel.stream` bằng fake trả `Flux` theo kịch bản, gắn Memory Advisor thật, rồi **đọc lại repository sau cancel/error/complete**.
+This tests **pure Reactor lifecycle**, not when a ChatMemory Advisor writes an AssistantMessage on cancel. For integration tests, replace `RecordingChatModel.stream` with a scripted `Flux` fake, attach the real Memory Advisor, and **read back the repository after cancel/error/complete**.
 
-Một kịch bản lỗi có thể:
+An error scenario might look like:
 
 ~~~java
 Flux<ChatResponse> failed = Flux.concat(
@@ -793,34 +793,34 @@ Flux<ChatResponse> failed = Flux.concat(
                 "fake upstream failure")));
 ~~~
 
-Khi kiểm thử đường lỗi, lưu ý **response đã stream ra có thể không bị thu hồi**. Nếu dùng `retry`, nó có thể gọi lại model và đưa những chunk mới nối sau partial cũ; vì vậy test cần xác định chính sách phát lại/khôi phục rõ ràng.
+When testing error paths, note that **already-streamed chunks cannot be recalled**. If using `retry`, it may call the model again and append new chunks after old partial output; tests must define clear replay/recovery semantics.
 
-### 11.4. Giả lập streaming có kết quả công cụ
+### 11.4. Simulating streaming with tool results
 
-Trong Spring AI 2.1, ToolCallingAdvisor có thể kiểm tra response chứa `AssistantMessage.ToolCall`, gọi `ToolCallback`, rồi gửi `ToolResponseMessage` lại vào model. Một fake chỉ trả các đoạn text không đi vào nhánh tool.
+In Spring AI 2.1, ToolCallingAdvisor can inspect a response containing `AssistantMessage.ToolCall`, invoke `ToolCallback`, and send a `ToolResponseMessage` back to the model. A fake that only emits text chunks never enters the tool branch.
 
-Muốn test tool loop, cần một **fake theo kịch bản**: response đầu có tool call hợp lệ, response thứ hai là final assistant answer; kết hợp tool giả có bộ đếm và giới hạn quyền. Không chỉ assert `.content()` là “thành công”; phải assert **tool nào được thực thi**, arguments, ToolContext và số lần thực thi. Chi tiết này là bài kiểm thử tool integration, không phải điều mà fake trả text ở mục 4 tự bao phủ.
+To test a tool loop, build a **scripted fake**: the first response carries a valid tool call, the second carries a final assistant answer; pair it with a fake tool tracking call counts and enforcing permissions. Do not just assert `.content()` equals “success”; assert **which tool executed**, its arguments, `ToolContext`, and invocation count. That belongs to tool integration testing, beyond what the text-only fake in section 4 covers on its own.
 
-## 12. Kết hợp RAG bằng DocumentRetriever giả
+## 12. Combining RAG with a fake DocumentRetriever
 
-Trong một ChatClient có **RetrievalAugmentationAdvisor**, có thể có hai nguồn biến động:
+In a ChatClient configured with **RetrievalAugmentationAdvisor**, there can be two sources of variance:
 
-1. ChatModel thật tạo lời đáp không xác định.
-2. VectorStore và EmbeddingModel trả Document theo chỉ mục/threshold, có thể thay đổi khi data hoặc model đổi.
+1. A real ChatModel produces non-deterministic answers.
+2. VectorStore and EmbeddingModel return Documents based on indexes/thresholds that shift when data or models change.
 
-Nếu mục tiêu là **kiểm tra tài liệu đã được chèn vào prompt đúng cách**, hãy cô lập **cả hai ranh giới**:
+When the goal is **verifying that retrieved documents are injected into the prompt properly**, isolate **both boundaries**:
 
 ~~~mermaid
 flowchart TD
-    T["JUnit test"] --> C["ChatClient thật + RAG Advisor thật"]
-    C --> R["DocumentRetriever giả"]
-    R --> D["Document text cố định + metadata"]
+    T["JUnit test"] --> C["Real ChatClient + Real RAG Advisor"]
+    C --> R["Fake DocumentRetriever"]
+    R --> D["Fixed Document text + metadata"]
     C --> F["RecordingChatModel"]
     F --> P["Prompt capture"]
     P --> T
 ~~~
 
-### 12.1. Fake DocumentRetriever không cần VectorStore
+### 12.1. Fake DocumentRetriever without a VectorStore
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -846,7 +846,7 @@ class RagPromptTest {
         DocumentRetriever retriever = query -> {
             queries.add(query);
             return List.of(new Document(
-                    "FAKE-DOC-CONTEXT-001: Redis có TTL cấu hình."));
+                    "FAKE-DOC-CONTEXT-001: Redis supports configurable TTL."));
         };
 
         var rag = RetrievalAugmentationAdvisor.builder()
@@ -858,7 +858,7 @@ class RagPromptTest {
                 .build();
 
         client.prompt()
-                .user("Tài liệu Redis nói gì về TTL?")
+                .user("What do the Redis docs say about TTL?")
                 .call()
                 .content();
 
@@ -878,41 +878,41 @@ class RagPromptTest {
 }
 ~~~
 
-Test này **không kiểm tra vector similarity, EmbeddingModel hoặc filter của database thật**. Nó kiểm tra RAG Advisor nhận một Document cố định và đưa nội dung đó vào Prompt mà ChatModel sẽ thấy. Với kiểm thử quyền tenant, phải test riêng **DocumentRetriever backend/filter** và đảm bảo tài liệu tenant khác không bao giờ được trả.
+This test **does not test vector similarity, EmbeddingModel, or real database filters**. It verifies that the RAG Advisor takes a fixed Document and inserts its content into the Prompt seen by ChatModel. For tenant-permission tests, separately test the **DocumentRetriever backend/filter** and ensure another tenant's documents are never returned.
 
-### 12.2. Nếu RAG dùng QueryTransformer gọi model
+### 12.2. When RAG uses a QueryTransformer that calls a model
 
-Một `RewriteQueryTransformer` hoặc `CompressionQueryTransformer` có thể gọi thêm ChatModel. Khi đó **số Prompt ghi được có thể lớn hơn một request của người dùng**.
+A `RewriteQueryTransformer` or `CompressionQueryTransformer` can invoke a ChatModel too. In that case, **recorded Prompts can outnumber user requests**.
 
-Nên tách:
+Separate them:
 
-- ChatModel fake A cho **query rewrite** (trả query độc lập cố định);
-- DocumentRetriever fake trả Document xác định;
-- ChatModel fake B cho **final answer**, ghi Prompt cuối;
-- Assertions trên query trước/sau transform và ngữ cảnh cuối.
+- Fake ChatModel A for **query rewrite** (returns a fixed standalone query);
+- Fake DocumentRetriever returning fixed Documents;
+- Fake ChatModel B for **final answer**, recording the final Prompt;
+- Assertions on queries before/after transformation and on the final context.
 
-Nếu dùng **cùng một ChatClient có RAG Advisor để thực hiện query rewrite**, cần kiểm tra tránh vòng lặp gọi chính Advisor. Test có thể phát hiện sự cố bằng counter và hạn mức số call, không đợi treo vô hạn.
+If you use **the same ChatClient with a RAG Advisor to perform query rewriting**, guard against recursive loops re-entering the same Advisor. Tests can catch this using call counters and call limits instead of hanging indefinitely.
 
-### 12.3. VectorStoreChatMemoryAdvisor khác RAG tài liệu
+### 12.3. VectorStoreChatMemoryAdvisor vs. document RAG
 
-`VectorStoreChatMemoryAdvisor` truy xuất **văn bản hội thoại gần nghĩa** để bổ sung semantic memory, trong khi RetrievalAugmentationAdvisor thường truy xuất **Document kiến thức**. Khi test, hãy đánh dấu nguồn rõ ràng:
+`VectorStoreChatMemoryAdvisor` retrieves **semantically similar past conversation text** to supply semantic memory, whereas `RetrievalAugmentationAdvisor` typically retrieves **knowledge Documents**. When testing, label sources clearly:
 
 ~~~text
-CHAT-MEMORY-FACT-A: sở thích ví dụ bằng Java
-RAG-KNOWLEDGE-DOC-B: quy tắc TTL của Redis
+CHAT-MEMORY-FACT-A: prefers Java examples
+RAG-KNOWLEDGE-DOC-B: Redis TTL configuration rules
 ~~~
 
-Kiểm tra cả **Conversation ID filter** của vector memory và **tenant/project filter** của knowledge retriever. Không xem việc xuất hiện marker là bằng chứng filter thật hoạt động nếu retriever đã bị mock để trả marker bất kể quyền.
+Test both the **Conversation ID filter** of vector memory and the **tenant/project filter** of the knowledge retriever. Never treat a marker appearing in a prompt as proof that real filters work if your mocked retriever returns that marker regardless of permissions.
 
-## 13. Spring AI 2.1: kiểm thử Session Memory với cùng fake
+## 13. Spring AI 2.1: testing Session Memory with the same fake
 
-Từ Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` được đánh dấu **deprecated**, dự kiến bị loại bỏ ở 3.0.0. Spring AI khuyến nghị **Session Memory** cho ứng dụng mới. Một session lưu sự kiện theo log và tạo view cho prompt, cho phép quản lý các lượt hội thoại/phản hồi công cụ theo ranh giới rõ hơn.
+Starting in Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` are marked **deprecated**, slated for removal in 3.0.0. Spring AI recommends **Session Memory** for new applications. A session records events in an append-only log and builds an active view for prompts, enabling cleaner boundary handling for turns and tool responses.
 
-Điểm tích cực: **RecordingChatModel không phụ thuộc backend memory**, nên có thể dùng lại để test Session Advisor. Chỉ cần thay phần khởi tạo fixture.
+Good news: **`RecordingChatModel` has no dependency on the memory backend**, so you can reuse it to test Session Advisors. Simply swap out the fixture setup.
 
-### 13.1. Fixture Session Memory thuần Java
+### 13.1. Pure Java Session Memory fixture
 
-Ví dụ cho Spring AI 2.1, cần dependency:
+Example for Spring AI 2.1, requiring the dependency:
 
 ~~~xml
 <dependency>
@@ -945,13 +945,13 @@ ChatClient client = ChatClient.builder(fake)
 String sessionId = "session-test-001";
 
 client.prompt()
-        .user("Lượt 1: Tôi đang học Java.")
+        .user("Turn 1: I am learning Java.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 
 client.prompt()
-        .user("Lượt 2: Chủ đề là gì?")
+        .user("Turn 2: What is the topic?")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
@@ -960,29 +960,29 @@ assertThat(fake.recordedPrompts()).hasSize(2);
 assertThat(fake.recordedPrompts().get(1)
         .getInstructions().stream()
         .map(m -> m.getText()).toList())
-        .contains("Lượt 1: Tôi đang học Java.");
+        .contains("Turn 1: I am learning Java.");
 ~~~
 
-Đây là **đoạn code đặt trong test method** có import AssertJ/JUnit phù hợp. Session ID là giá trị test, không phải bằng chứng quyền sở hữu. Session Advisor có thể tạo session khi được dùng lần đầu; với dữ liệu production phải đảm bảo session thuộc actor được xác thực, áp dụng TTL/ACL phù hợp.
+This snippet goes **inside a test method** with the appropriate AssertJ/JUnit imports. The session ID is a test value, not proof of ownership. A Session Advisor may auto-create a session on first use; in production, ensure sessions belong to the authenticated actor and enforce proper TTL/ACLs.
 
-### 13.2. Không so sánh Session Memory với MessageWindow chỉ bằng số message
+### 13.2. Do not compare Session Memory and MessageWindow by message count alone
 
-| ChatMemory legacy | Session Memory 2.1 |
+| Legacy ChatMemory | Session Memory 2.1 |
 |---|---|
 | `MessageChatMemoryAdvisor` | `SessionAdvisors.builder(sessionService)` |
-| `ChatMemory.CONVERSATION_ID` | `SessionAdvisors.session(id)` hoặc `MemoryAdvisor.CONVERSATION_ID` |
-| `MessageWindowChatMemory.maxMessages` | EventFilter/compaction theo chính sách session |
+| `ChatMemory.CONVERSATION_ID` | `SessionAdvisors.session(id)` or `MemoryAdvisor.CONVERSATION_ID` |
+| `MessageWindowChatMemory.maxMessages` | EventFilter/compaction per session policy |
 | `ChatMemory.get(id)` | `SessionService.getActiveMessages(id)` |
 | `InMemoryChatMemoryRepository` | `InMemorySessionRepository` |
-| Lịch sử message theo window | Event log với active view/turn-aware compaction |
+| Windowed message list | Event log with active view / turn-aware compaction |
 
-Khi chuyển phiên bản, giữ cùng một **bộ câu hỏi kiểm thử về prompt, role, thứ tự, cách ly ID, cancel và tool calls**, nhưng điều chỉnh assertions theo hợp đồng Session Memory thực tế. Không bắt một session lưu event log y hệt danh sách message cũ.
+When migrating versions, keep the same **core test questions around prompts, roles, ordering, ID isolation, cancellation, and tool calls**, while adjusting assertions to match the actual Session Memory contract. Do not force a session event log to look identical to the legacy message list.
 
-**Quan trọng:** Session Memory 2.1 có hai Advisor (`SessionTurnAdvisor`, `SessionMemoryAdvisor`) do `SessionAdvisors` cấu hình chung. Đừng chỉ tự tạo một Advisor rồi kết luận mọi lifecycle của session đã được ghi, nhất là tool loop và compaction.
+**Important:** Session Memory 2.1 configures two Advisors (`SessionTurnAdvisor`, `SessionMemoryAdvisor`) together via `SessionAdvisors`. Do not instantiate only one Advisor by hand and assume full session lifecycle coverage—especially around tool loops and compaction.
 
-## 14. Kiểm thử khi ChatModel gặp lỗi
+## 14. Testing when ChatModel fails
 
-Fake hữu ích vì có thể chủ động tạo lỗi ở thời điểm cố định. Với Mockito:
+Fakes are valuable because you can trigger failures deterministically at exact points. With Mockito:
 
 ~~~java
 ChatModel model = mock(ChatModel.class, CALLS_REAL_METHODS);
@@ -991,19 +991,19 @@ when(model.call(any(Prompt.class)))
                 "synthetic model failure"));
 ~~~
 
-Sau đó gọi ChatClient/Memory Advisor để quan sát:
+Then invoke ChatClient/Memory Advisor and observe:
 
-1. Exception có được báo tới caller ở dạng hợp đồng phù hợp không?
-2. UserMessage có được lưu trước lỗi hay không?
-3. AssistantMessage có bị lưu như một final answer dù model thất bại không?
-4. Các lượt sau có nhìn thấy thông điệp lỗi/partial ngoài ý muốn không?
-5. Retry có gọi `ChatModel.call(Prompt)` nhiều lần và có làm memory trùng không?
+1. Is the exception propagated to the caller per contract?
+2. Was the UserMessage saved before the failure or not?
+3. Was an AssistantMessage saved as a final answer even though the model failed?
+4. Do subsequent turns see unintended error/partial messages?
+5. Do retries invoke `ChatModel.call(Prompt)` multiple times and duplicate memory?
 
-**Không mặc định** mọi Spring AI version và mọi Advisor có cùng chính sách ghi khi lỗi. Hãy assert trạng thái cụ thể sau khi chạy test và ghi lại baseline của version đang dùng. Nếu một test chỉ kiểm tra exception mà không đọc lại repository, nó có thể bỏ sót một **side effect lưu memory**.
+**Do not assume** every Spring AI version and every Advisor shares the exact same write-on-error policy. Assert exact state after running tests and record your version's baseline. A test that checks only the thrown exception without reading back the repository can miss a **memory write side effect**.
 
-### 14.1. Kiểm thử retry bằng counter
+### 14.1. Testing retries with a counter
 
-Một fake có thể lập trình “lần đầu lỗi, lần hai thành công” bằng `AtomicInteger`:
+A fake can be programmed to “fail first, succeed second” using `AtomicInteger`:
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
@@ -1018,294 +1018,293 @@ when(flaky.call(any(Prompt.class))).thenAnswer(invocation -> {
 });
 ~~~
 
-**Giới hạn:** fake chỉ mô phỏng lỗi, không tạo chính sách retry. Nếu pipeline chưa cấu hình retry, gọi một lần sẽ thất bại đúng như lập trình. Chỉ đưa retry vào khi cần kiểm tra **một Retry Advisor hoặc service retry thật**, và phải giới hạn số lần, deadline, backoff và side effect.
+**Limitation:** the fake only simulates an error; it does not implement retry policy. If the pipeline has no retry configured, a single call fails as programmed. Only introduce retries when testing a **real Retry Advisor or service retry**, and bound attempt count, deadline, backoff, and side effects.
 
-Đặc biệt, retry toàn bộ hội thoại sau khi model đã phát text partial có thể tăng chi phí và làm sai lịch sử. Fake có thể tái hiện điều đó mà không tốn token.
+In particular, retrying an entire conversation after partial text has streamed can inflate cost and corrupt history. A fake reproduces this without spending tokens.
 
-## 15. Kiểm thử đồng thời: Prompt capture không tự tạo thứ tự nghiệp vụ
+## 15. Concurrency testing: prompt capture does not create business ordering
 
-Một ChatMemoryRepository có thể dùng `ConcurrentHashMap` an toàn luồng nhưng cả chuỗi **đọc–sửa–ghi** của hai lượt AI không tự nhiên trở thành nguyên tử. Hai request cùng ID có thể đọc chung một history snapshot rồi hoàn tất theo thứ tự khác nhau.
+A ChatMemoryRepository may use a thread-safe `ConcurrentHashMap`, yet the entire **read–modify–write** sequence of two AI turns is not automatically atomic. Two requests with the same ID can read the same history snapshot and finish in arbitrary order.
 
-### 15.1. Vì sao không assert thứ tự khi chạy hai thread ngẫu nhiên?
+### 15.1. Why shouldn't you assert order when running two arbitrary threads?
 
 ~~~text
-Thread A: đọc history → gọi fake A → ghi response A
-Thread B: đọc history → gọi fake B → ghi response B
+Thread A: read history → call fake A → write response A
+Thread B: read history → call fake B → write response B
 ~~~
 
-Nếu hai thread chạy đồng thời, việc nào đến trước còn phụ thuộc scheduler. Một test kỳ vọng “A chắc chắn xuất hiện trước B” chỉ vì bạn gọi `executor.submit(A)` trước `submit(B)` sẽ gây flaky test.
+When two threads run concurrently, which arrives first depends on the OS scheduler. A test expecting “A definitely precedes B” simply because you called `executor.submit(A)` before `submit(B)` will be flaky.
 
-Muốn kiểm tra một race:
+To test a race condition properly:
 
-- dùng `CountDownLatch` hoặc `CyclicBarrier` để chặn ở điểm xác định;
-- cho fake model chờ tới khi cả hai request đã nhận Prompt;
-- ghi lại snapshot message của mỗi prompt;
-- thả cho B hoàn tất trước A rồi kiểm tra repository;
-- so sánh với **invariant đã định**: không lost update, không duplicate final, hoặc detect stale snapshot.
+- use `CountDownLatch` or `CyclicBarrier` to pause at a deterministic point;
+- have the fake model wait until both requests have received their Prompts;
+- capture the message snapshot of each prompt;
+- release B to finish before A and inspect the repository;
+- assert against your **defined invariant**: no lost update, no duplicate final, or stale-snapshot detection.
 
-Không tạo một fake model tự lock từng request trừ khi ứng dụng thật có chính sách serialize turns: fake có thể vô tình **che lấp race** của Memory Advisor.
+Do not make the fake model lock each request unless the real application serializes turns: a self-locking fake can accidentally **mask race conditions** in the Memory Advisor.
 
-### 15.2. Trạng thái riêng theo test hoặc theo attempt
+### 15.2. Isolated state per test or per attempt
 
-Nếu fake có biến:
+If a fake holds a field:
 
 ~~~java
 private int numberOfCalls;
 ~~~
 
-thì tăng biến này từ nhiều thread không an toàn. Dùng `AtomicInteger` để đếm, `CopyOnWriteArrayList` để capture, hoặc snapshot hóa state dưới khóa được kiểm soát. Tuy vậy, **test double thread-safe** chỉ bảo đảm ghi lại được số lần gọi; **nó không tự làm repository có transaction**.
+incrementing it from multiple threads is unsafe. Use `AtomicInteger` for counts, `CopyOnWriteArrayList` for captures, or snapshot state under controlled locking. Still, a **thread-safe test double** only guarantees accurate call recording; **it does not make a repository transactional**.
 
-### 15.3. Không thay thế integration test JDBC/Redis
+### 15.3. Do not replace JDBC/Redis integration tests
 
-Fake ChatModel kết hợp **repository thật ở Testcontainers** có thể kiểm tra concurrency ở storage mà vẫn không gọi dịch vụ LLM. Ví dụ:
+Pairing a fake ChatModel with a **real repository in Testcontainers** lets you test storage concurrency with zero LLM calls. For example:
 
 ~~~text
-Testcontainers PostgreSQL/Redis thật
-  + ChatMemoryRepository thật
-  + MessageWindowChatMemory / SessionService thật
-  + ChatClient thật + RecordingChatModel
-  -> kiểm tra thứ tự, transaction, phục hồi, TTL, query
+Real Testcontainers PostgreSQL/Redis
+  + Real ChatMemoryRepository
+  + Real MessageWindowChatMemory / SessionService
+  + Real ChatClient + RecordingChatModel
+  -> tests ordering, transactions, recovery, TTL, queries
 ~~~
 
-Đây là **integration test với kho lưu trữ**, không còn là unit test thuần RAM, nhưng vẫn không phụ thuộc nhà cung cấp model. Nếu không cần kiểm tra persistence, dùng InMemory repository cho nhanh.
+This is a **storage integration test**, no longer a pure RAM unit test, yet still independent of any model provider. When persistence isn't under test, use the InMemory repository for speed.
 
-## 16. Bảo mật khi ghi lại prompt trong test
+## 16. Security when recording prompts in tests
 
-Prompt có thể chứa system instruction, lịch sử chat, retrieved Document, thông tin cá nhân, tool output hoặc thông tin bí mật. Một fake test có thể ghi lại Prompt rất chi tiết — điều này hữu ích, nhưng cũng tạo nguy cơ lộ dữ liệu qua **test logs, JUnit report hoặc CI artifacts**.
+Prompts can contain system instructions, chat history, retrieved Documents, personal info, tool output, or secrets. A test fake can record very detailed Prompts—helpful for debugging, yet risky if leaked through **test logs, JUnit reports, or CI artifacts**.
 
-Quy tắc:
+Rules:
 
-1. Dùng **dữ liệu giả** (`USER-A-MARKER`, `DOC-TENANT-A`), không copy transcript production vào fixture.
-2. Không dùng `System.out.println(prompt)` để debug trên CI.
-3. Assert vai trò/text/metadata cần thiết thay vì snapshot toàn bộ prompt ngoài ý muốn.
-4. Không đưa API key, JWT, password hoặc nguyên tool credential vào fake `Prompt` để test.
-5. Khi cần golden prompt snapshot, **xóa/che thông tin nhạy cảm** và quản lý file snapshot theo quy trình review.
-6. Kiểm thử quyền **trước khi ChatClient được gọi**, không mặc định memory ID là một access token.
-7. Nếu test chứa thông tin nhạy cảm giả lập, đánh dấu rõ chỉ dùng cho kiểm thử; tách khỏi vector index dùng chung.
+1. Use **synthetic data** (`USER-A-MARKER`, `DOC-TENANT-A`); never copy production transcripts into fixtures.
+2. Never call `System.out.println(prompt)` to debug on CI.
+3. Assert specific roles/texts/metadata instead of accidentally snapshotting full prompts.
+4. Never put API keys, JWTs, passwords, or raw tool credentials into fake `Prompt` objects.
+5. If golden prompt snapshots are needed, **scrub/mask sensitive fields** and put snapshot files through code review.
+6. Test authorization **before ChatClient is called**; never treat a memory ID as an access token.
+7. If tests include synthetic sensitive strings, label them clearly as test-only and keep them out of shared vector indexes.
 
-**Fake model không có nghĩa pipeline không bao giờ gọi mạng.** Một Advisor tự triển khai, EmbeddingModel thật, retriever HTTP, tool callback hoặc một query transformer dùng ChatClient khác vẫn có thể gọi dịch vụ bên ngoài. Muốn test hoàn toàn offline, phải kiểm soát **toàn bộ những ranh giới I/O** đó, không chỉ thay ChatModel cuối.
+**A fake model does not mean the pipeline never hits the network.** A custom Advisor, real EmbeddingModel, HTTP retriever, tool callback, or query transformer using another ChatClient can still call external services. To test fully offline, control **all of those I/O boundaries**, not only the final ChatModel.
 
-## 17. Các tầng kiểm thử cần kết hợp
+## 17. Combining test layers
 
-| Tầng | Fake thành phần nào? | Thành phần thật | Phát hiện được |
+| Layer | What is faked? | What is real? | What it catches |
 |---|---|---|---|
-| **Pure unit test** | Model, mọi I/O ngoài | Service logic | Logic quyết định/tham số |
-| **ChatClient + Advisor test** | ChatModel | ChatClient, Memory Advisor, memory RAM | Prompt role/history/window |
+| **Pure unit test** | Model, all external I/O | Service logic | Decision logic / parameters |
+| **ChatClient + Advisor test** | ChatModel | ChatClient, Memory Advisor, RAM memory | Prompt roles/history/window |
 | **RAG prompt test** | ChatModel + DocumentRetriever | RAG Advisor | Document augmentation, query routing |
-| **Repository integration** | ChatModel | ChatClient, Advisor, JDBC/Redis test | Persistence, transaction, backend behavior |
-| **Spring context test** | ChatModel bean | Boot config, security/filter, Advisor beans | Bean wiring, qualifiers, properties |
-| **Provider contract test** | Không | Provider sandbox/LLM và adapter | SDK payload, auth, provider semantics |
-| **LLM evaluation** | Không hoặc có một model chấm riêng | Prompt/model thực, dataset và evaluator | Relevance, grounding, hallucination, wording |
+| **Repository integration** | ChatModel | ChatClient, Advisor, test JDBC/Redis | Persistence, transactions, backend behavior |
+| **Spring context test** | ChatModel bean | Boot config, security/filters, Advisor beans | Bean wiring, qualifiers, properties |
+| **Provider contract test** | None | Provider sandbox/LLM and adapter | SDK payloads, auth, provider semantics |
+| **LLM evaluation** | None or separate judge model | Real prompt/model, dataset and evaluator | Relevance, groundedness, hallucination, phrasing |
 
-**Fake prompt test không thay thế LLM evaluation.** Ngược lại, evaluation với model thật không tự chứng minh tenant isolation hoặc Memory Advisor đã giữ role chính xác. Hai nhóm test bổ sung nhau.
+**Fake prompt tests do not replace LLM evaluations.** Conversely, live-model evaluations do not prove tenant isolation or that the Memory Advisor preserved roles accurately. The two suites complement each other.
 
-## 18. Checklist thiết kế test prompt đáng tin cậy
+## 18. Checklist for designing reliable prompt tests
 
-### 18.1. Trước khi viết test
+### 18.1. Before writing tests
 
-1. Xác định **đối tượng thật cần kiểm tra**: Memory Advisor, Session Advisor, RAG Advisor, ChatClient builder hay service?
-2. Quyết định **cần một fake model hay mock bằng Mockito**.
-3. Chọn **boundary I/O** sẽ giả lập: model, retriever, embedding, tool, clock, repository.
-4. Chọn **dữ liệu giả** ngắn nhưng có marker duy nhất theo conversation/tenant.
-5. Viết **invariant có thể quan sát**: role, history, ordering, isolation, window, filter hay số lần thực thi.
-6. Nếu cần test lịch sử nhiều lượt, tạo fixture **không rò rỉ trạng thái giữa các test**.
-7. Kiểm tra phiên bản Spring AI; dùng ChatMemory legacy hay Session Memory 2.1 theo API dự án.
+1. Identify the **actual target under test**: Memory Advisor, Session Advisor, RAG Advisor, ChatClient builder, or service?
+2. Decide whether you **need a fake model or a Mockito mock**.
+3. Choose which **I/O boundaries** to fake: model, retriever, embedding, tools, clock, repository.
+4. Pick short **synthetic fixtures** with unique markers per conversation/tenant.
+5. Write **observable invariants**: role, history, ordering, isolation, window, filter, or invocation count.
+6. For multi-turn history tests, ensure fixtures **never leak state across tests**.
+7. Check your Spring AI version; use legacy ChatMemory or Session Memory 2.1 per your project's API.
 
-### 18.2. Trong khi viết test
+### 18.2. While writing tests
 
-| Điều cần làm | Tránh |
+| Do | Avoid |
 |---|---|
-| Kiểm tra `Prompt.getInstructions()` | Chỉ so sánh `.content()` của fake |
-| Assert role bằng `MessageType` | Ghép tất cả message vào một chuỗi rồi bỏ qua role |
-| Dùng `containsSubsequence` hoặc vị trí đã rõ | Phụ thuộc vào `toString()`/format nội bộ |
-| Tạo fake response có `Generation` hợp lệ | Trả `null` hoặc một chuỗi khác kiểu `ChatResponse` |
-| Kiểm tra isolation với hai conversation ID | Chỉ thử một ID và kết luận multi-tenant safe |
-| Kiểm tra memory `get` và Prompt | Chỉ kiểm tra repository hoặc chỉ kiểm tra fake |
-| Đếm call/subscription thật | Mặc định một HTTP request = một ChatModel call |
-| Tạo exception/stream có điều khiển | Dựa vào mạng chập chờn để “may ra” test lỗi |
-| Chọn scope chính xác của fake | Mock cả Advisor khiến test không còn ý nghĩa |
-| Giữ dữ liệu test không nhạy cảm | Dump prompt thật ra stdout/CI |
+| Inspect `Prompt.getInstructions()` | Asserting only the fake's `.content()` |
+| Assert roles via `MessageType` | Joining all messages into one string and ignoring roles |
+| Use `containsSubsequence` or explicit indexes | Relying on `toString()` or internal formatting |
+| Return a fake response with a valid `Generation` | Returning `null` or bypassing `ChatResponse` |
+| Verify isolation with two conversation IDs | Testing one ID and claiming multi-tenant safety |
+| Check both memory `get` and Prompt | Checking only the repository or only the fake |
+| Count actual calls/subscriptions | Assuming one HTTP request equals one ChatModel call |
+| Script controlled exceptions/streams | Hoping flaky networking tests error paths |
+| Scope fakes precisely | Mocking the Advisor too, rendering the test meaningless |
+| Keep test data non-sensitive | Dumping real prompts to stdout/CI |
 
-### 18.3. Sau khi test pass
+### 18.3. After tests pass
 
-Đặt câu hỏi: **Nếu Memory Advisor bị bỏ đi hoàn toàn, test này có fail không?**
+Ask: **If the Memory Advisor were removed completely, would this test fail?**
 
-Nếu câu trả lời là **không**, test có thể chỉ đang kiểm tra fake trả đúng constant. Hãy thêm assert rằng lượt hai **có** UserMessage/AssistantMessage của lượt một, hoặc một test có dữ liệu khác biệt theo conversation ID. Đây là cách thực tế để đánh giá **sức phát hiện lỗi** của test.
+If the answer is **no**, the test may just be checking that the fake returned its constant string. Add assertions confirming turn 2 **contains** turn 1's UserMessage/AssistantMessage, or add a test with distinct data per conversation ID. That is a practical check for a test's **fault-detection power**.
 
-Một phép thử hồi quy khác: tạm thời **đổi conversation ID ở lượt thứ hai**. Test history phải fail theo cách có ý nghĩa, vì memory không còn thuộc ID ban đầu. Không sửa code production chỉ để “làm test xanh”.
+Another quick mutation check: temporarily **change the conversation ID on turn 2**. History tests should fail meaningfully because memory is no longer matched to the original ID. Never weaken production code just to “make tests green.”
 
-## 19. Ma trận kiểm thử gợi ý cho module SPRING_AI_MEMORY_ADVISORS
+## 19. Suggested test matrix for the SPRING_AI_MEMORY_ADVISORS module
 
-| Mục tiêu | Fixture | Assertion cốt lõi |
+| Goal | Fixture | Core assertion |
 |---|---|---|
-| ChatClient không có Memory Advisor | RecordingChatModel | Prompt chỉ có message do request gửi và các defaults hợp lệ |
-| Một lượt có Memory Advisor | MemoryTestFixture | USER hiện tại đến model, response giả được xử lý |
-| Hai lượt cùng ID | MemoryTestFixture | Lượt hai có USER/ASSISTANT từ lượt một |
-| Hai ID khác nhau | MemoryTestFixture | Không có marker của A trong Prompt B |
-| Thiếu ID | ChatClient + Memory Advisor | Bị từ chối thay vì gộp history mặc định |
-| System policy | ChatClient.defaultSystem | SYSTEM vẫn là SYSTEM, không bị thay bằng USER |
-| Message window | maxMessages nhỏ, nhiều lượt | Lượt quá cũ ra khỏi view, không kết luận TTL |
-| Session Memory 2.1 | InMemorySessionRepository | Lượt sau có active view phù hợp |
-| RAG Document augmentation | Fake DocumentRetriever | Marker Document xuất hiện trong Prompt |
-| RAG ACL | Retriever/vector test thật | Document tenant khác **không được trả** |
-| Semantic memory | Vector adapter giả + scope | Đúng fact theo conversation/tenant, không tự sinh quyền |
+| ChatClient without Memory Advisor | RecordingChatModel | Prompt has only request messages and configured defaults |
+| Single turn with Memory Advisor | MemoryTestFixture | Current USER reaches model, fake response handled |
+| Two turns, same ID | MemoryTestFixture | Turn 2 contains USER/ASSISTANT from turn 1 |
+| Two distinct IDs | MemoryTestFixture | No marker from A appears in B's Prompt |
+| Missing ID | ChatClient + Memory Advisor | Rejected rather than sharing default history |
+| System policy | ChatClient.defaultSystem | SYSTEM stays SYSTEM, never turned into USER |
+| Message window | Small maxMessages, multiple turns | Old turns leave window/view; do not claim TTL |
+| Session Memory 2.1 | InMemorySessionRepository | Later turns receive appropriate active view |
+| RAG Document augmentation | Fake DocumentRetriever | Document marker appears in Prompt |
+| RAG ACL | Real retriever/vector test | Another tenant's documents are **never returned** |
+| Semantic memory | Fake vector adapter + scoping | Right facts per conversation/tenant, never auto-authorizes |
 | Streaming | Flux.defer + StepVerifier | Subscription/complete/cancel/error |
-| Retry | Fake lỗi rồi thành công | Attempt count, memory side effects và giới hạn |
-| Tool calling | Fake tool call + tool có spy | Chỉ tool được cấp quyền chạy; arguments/side effect đúng |
-| Concurrency | Latches + repository test | Không lost update hoặc conflict được báo rõ |
-| TTL và cleanup | Clock giả + repository | Sau hạn không còn quyền truy xuất/ghi |
-| Revoke quyền | Fake model chậm + ACL test | Quyền được kiểm tra ở điểm tool/backend thực thi |
+| Retry | Fake fails then succeeds | Attempt count, memory side effects, and bounds |
+| Tool calling | Fake tool call + spy tool | Only authorized tools run; args/side effects match |
+| Concurrency | Latches + repository test | No lost updates or conflicts surfaced clearly |
+| TTL and cleanup | Fake clock + repository | After expiry, no read/write access remains |
+| Permission revocation | Slow fake model + ACL test | Permissions checked at tool/backend execution point |
 
-**Không nhất thiết chạy mọi test trên mỗi commit.** Nên có **test offline nhanh** cho phần lớn logic, **integration test có backend thật** cho storage và ACL, và một **bộ evaluation LLM nhỏ** chạy khi cần kiểm tra thay đổi prompt/model hoặc trước phát hành.
+**You do not need to run every test on every commit.** Run **fast offline tests** for most logic, **real-backend integration tests** for storage and ACLs, and a **small LLM evaluation suite** when prompt/model changes require checking or before release.
 
-## 20. Lỗi thường gặp
+## 20. Common failures
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Likely cause | How to fix |
 |---|---|---|
-| Test pass dù gỡ Memory Advisor | Chỉ assert phản hồi constant của fake | Assert Prompt lượt hai và memory state |
-| ChatClient trả `null` hoặc NPE | Mockito mock chưa stub `call(Prompt)` | Trả `ChatResponse` hợp lệ |
-| Model fake không hỗ trợ streaming | Chỉ implement `call`, `stream` dùng default unsupported | Override `stream(Prompt)` |
-| Test đôi lúc thiếu message | Dùng shared fixture, concurrency không kiểm soát | Fixture riêng, latch/synchronization có chủ đích |
-| Lịch sử hai test trộn nhau | Shared repository hoặc một conversation ID chung | Reset state, ID khác nhau, lifecycle test rõ |
-| USER/ASSISTANT sai role nhưng test vẫn pass | So sánh một chuỗi text nối từ mọi role | Assert `MessageType` và vị trí |
-| Test chờ mạng dù đã fake ChatModel | Advisor/retriever/tool còn dùng HTTP hoặc LLM riêng | Cô lập tất cả I/O boundaries liên quan |
-| Unit test phụ thuộc API key | Auto-config khởi tạo provider thật | Pure JUnit hoặc test bean fake, không load starter không cần |
-| Lỗi “missing conversation id” | Chưa truyền advisor context | Dùng ID server sinh và `ChatMemory.CONVERSATION_ID`/session key |
-| Prompt có hai bản lịch sử | Đăng ký Memory Advisor hai lần hoặc tool loop cấu hình sai | Kiểm tra Advisor chain, version, order |
-| Kiểm tra số message cố định bị vỡ | Chính sách System/TOOL/window khác nhau | Assert invariants và đọc tài liệu version |
-| RAG test không có tài liệu | Retriever fake trả list rỗng | Cung cấp Document fixture hoặc test empty-context riêng |
-| RAG test pass nhưng production lộ tenant | Fake retriever không kiểm tra ACL | Backend/vector integration test với filter thật |
-| StepVerifier treo | Flux.never không có timeout/cancel | `thenCancel()` hoặc giới hạn tín hiệu |
-| Retry làm tăng số lần gọi | Resubscribe nguồn lạnh hoặc advisor retry | Đo attempt, áp dụng idempotency và policy |
-| `verify(model).call(...)` fail vì nhiều call | Query rewrite, tool loop, retry có gọi thêm model | Capture tất cả và phân loại theo mục đích |
-| Golden prompt snapshot đổi khi nâng version | Format/metadata thay đổi không ảnh hưởng nghiệp vụ | Assert role/text/metadata cần thiết |
-| Test kết luận “LLM hiểu câu hỏi” | Fake luôn trả một câu constant | Tách evaluation model thật |
-| Prompt bị in đầy đủ vào CI log | Debug bằng `toString()` | Dùng dữ liệu giả và assert cấu trúc |
+| Test passes even after removing Memory Advisor | Only asserting fake's constant reply | Assert turn 2 Prompt and memory state |
+| ChatClient returns `null` or NPE | Mockito mock did not stub `call(Prompt)` | Return a valid `ChatResponse` |
+| Fake model breaks streaming | Only implemented `call`; `stream` hits unsupported default | Override `stream(Prompt)` |
+| Test intermittently misses messages | Shared fixture, uncontrolled concurrency | Isolated fixtures, deliberate latches/synchronization |
+| Two tests mix histories | Shared repository or reused conversation ID | Reset state, distinct IDs, clear test lifecycle |
+| Wrong USER/ASSISTANT role passes anyway | Comparing one joined string across all roles | Assert `MessageType` and indexes |
+| Test hangs on network despite fake ChatModel | Advisor/retriever/tool still uses HTTP or another LLM | Isolate all relevant I/O boundaries |
+| Unit test needs an API key | Auto-config creates a real provider bean | Pure JUnit or test fake bean; omit unnecessary starters |
+| “Missing conversation id” error | Advisor context param omitted | Pass server-issued ID via `ChatMemory.CONVERSATION_ID`/session key |
+| Prompt has duplicated history | Memory Advisor registered twice or misconfigured tool loop | Inspect Advisor chain, version, order |
+| Fixed message-count assertion breaks | System/TOOL/window rules differ | Assert invariants and check version docs |
+| RAG test has no documents | Fake retriever returns empty list | Return Document fixtures or test empty-context explicitly |
+| RAG test passes yet production leaks tenants | Fake retriever skips ACLs | Real backend/vector integration test with real filters |
+| StepVerifier hangs | `Flux.never` without timeout/cancel | Add `thenCancel()` or signal bounds |
+| Retry multiplies model calls | Cold source re-subscribed or advisor retry | Count attempts, enforce idempotency and bounds |
+| `verify(model).call(...)` fails with multiple calls | Query rewrite, tool loop, or retry invoked model again | Capture all calls and classify by purpose |
+| Golden prompt snapshot shifts on upgrade | Benign format/metadata change | Assert required roles/text/metadata |
+| Test concludes “LLM understands the question” | Fake always returns a constant string | Keep real-model evaluation separate |
+| Full Prompt printed in CI logs | Debugging with `toString()` | Use synthetic data and structural assertions |
 
-## 21. Bài thực hành
+## 21. Hands-on exercises
 
-### Bài 1 — Viết RecordingChatModel
+### Exercise 1 — Write RecordingChatModel
 
-Tự tạo class `RecordingChatModel` có `call(Prompt)`, `stream(Prompt)`, lưu các Prompt đã nhận và trả phản hồi cố định. Không phụ thuộc OpenAI/Ollama/provider.
+Create a `RecordingChatModel` class implementing `call(Prompt)` and `stream(Prompt)`, recording received Prompts and returning fixed responses. No OpenAI/Ollama/provider dependencies.
 
-**Tiêu chí đạt:** `ChatClient.builder(fake)` có thể gọi `.call().content()`; số Prompt ghi lại đúng số lần gọi và không có kết nối mạng.
+**Pass criteria:** `ChatClient.builder(fake)` runs `.call().content()`; recorded Prompt count matches call count with zero network connections.
 
-### Bài 2 — Kiểm tra role SYSTEM/USER
+### Exercise 2 — Verify SYSTEM/USER roles
 
-Đặt defaultSystem cho ChatClient và gửi hai câu User. Đọc Prompt để kiểm tra **SystemMessage có vai trò SYSTEM**, UserMessage có vai trò USER và không bị nhập thành một chuỗi.
+Set `defaultSystem` on ChatClient and send two User prompts. Inspect the Prompt to verify **`SystemMessage` has role SYSTEM**, `UserMessage` has role USER, and they were not merged into one string.
 
-**Tiêu chí đạt:** test fail nếu SystemMessage bị xóa, đổi role hoặc user text sai.
+**Pass criteria:** the test fails if SystemMessage is removed, its role changes, or user text is wrong.
 
-### Bài 3 — Hai lượt ChatMemory
+### Exercise 3 — Two ChatMemory turns
 
-Dùng MemoryTestFixture với `maxMessages=20`. Gửi `U1` rồi `U2` cùng ID. Kiểm tra lần gọi model thứ hai có `U1`, `A1` và `U2`.
+Use `MemoryTestFixture` with `maxMessages=20`. Send `U1` then `U2` with the same ID. Verify the second model call receives `U1`, `A1`, and `U2`.
 
-**Tiêu chí đạt:** test vẫn chạy nếu fake luôn trả `A1`; không cần model “nhớ” thật.
+**Pass criteria:** the test still passes when the fake always returns `A1`; no real model “memory” needed.
 
-### Bài 4 — Tách hai cuộc hội thoại
+### Exercise 4 — Isolate two conversations
 
-Tạo conversation-A với marker `ONLY-A-221`; gửi câu vào conversation-B. Kiểm tra Prompt của B **không chứa marker của A**.
+Create conversation-A with marker `ONLY-A-221`; send a prompt to conversation-B. Verify B's Prompt **does not contain A's marker**.
 
-**Tiêu chí đạt:** có negative assertion bảo vệ cách ly ID, không chỉ kiểm tra câu hỏi B xuất hiện.
+**Pass criteria:** includes negative assertions protecting ID isolation, not just checking B's question appeared.
 
-### Bài 5 — Cửa sổ giới hạn message
+### Exercise 5 — Bounded message window
 
-Tạo `MessageWindowChatMemory` maxMessages nhỏ và gửi sáu lượt. Đánh dấu `QUESTION-1` và `QUESTION-6`.
+Create a `MessageWindowChatMemory` with a small `maxMessages` and run six turns. Mark `QUESTION-1` and `QUESTION-6`.
 
-**Tiêu chí đạt:** câu cũ được loại khỏi window/prompt theo hợp đồng, câu mới vẫn còn; biết phân biệt cửa sổ message với TTL/prompt token budget.
+**Pass criteria:** older questions fall out of the window/prompt per contract while newer ones stay; explain the difference between a message window, TTL, and prompt token budget.
 
-### Bài 6 — Mockito ArgumentCaptor
+### Exercise 6 — Mockito ArgumentCaptor
 
-Không viết RecordingChatModel, dùng Mockito mock ChatModel và `ArgumentCaptor<Prompt>`. Stub `call(Prompt)` trả `ChatResponse` hợp lệ.
+Without writing `RecordingChatModel`, use a Mockito mock ChatModel and `ArgumentCaptor<Prompt>`. Stub `call(Prompt)` to return a valid `ChatResponse`.
 
-**Tiêu chí đạt:** verify được model nhận đúng Prompt; biết khi nào Mockito ngắn hơn fake viết tay.
+**Pass criteria:** verify the model received the right Prompt; explain when Mockito is shorter than a hand-written fake.
 
-### Bài 7 — Streaming
+### Exercise 7 — Streaming
 
-Sử dụng fake `Flux.defer` và StepVerifier. Kiểm tra **trước subscribe chưa record streaming**, sau subscribe có Prompt và text tổng hợp đúng. Subscribe hai lần để so sánh counter.
+Use a `Flux.defer` fake and StepVerifier. Verify **nothing is recorded before subscribing**, and after subscribing both the Prompt and aggregated text match. Subscribe twice to compare the counter.
 
-**Tiêu chí đạt:** giải thích vì sao một cold Publisher có thể chạy lại upstream và ảnh hưởng memory/cost.
+**Pass criteria:** explain why a cold Publisher can re-run upstream and impact memory/cost.
 
-### Bài 8 — Lỗi, hủy và retry
+### Exercise 8 — Errors, cancellation, and retries
 
-Tạo fake stream phát một chunk rồi lỗi; một fake stream không kết thúc để test cancel. Cắm Memory Advisor thật và đọc repository sau từng kịch bản.
+Create a fake stream emitting one chunk then erroring, and a non-terminating fake stream to test cancellation. Attach the real Memory Advisor and read the repository after each case.
 
-**Tiêu chí đạt:** không nhầm `onComplete` với `cancel`, đo số attempt và không tự suy ra response đã lưu trọn vẹn khi lỗi.
+**Pass criteria:** distinguish `onComplete` from `cancel`, count attempts, and avoid assuming a full response was saved on error.
 
-### Bài 9 — RAG không cần VectorStore
+### Exercise 9 — RAG without a VectorStore
 
-Tạo `DocumentRetriever` fake trả một Document chứa marker `RAG-TEST-001`; nối RetrievalAugmentationAdvisor vào ChatClient dùng RecordingChatModel.
+Create a fake `DocumentRetriever` returning a Document containing `RAG-TEST-001`; wire `RetrievalAugmentationAdvisor` into a ChatClient using `RecordingChatModel`.
 
-**Tiêu chí đạt:** marker xuất hiện trong Prompt của fake, nhưng nhóm học biết đây **không phải bài test ACL/similarity của vector database thật**.
+**Pass criteria:** the marker appears in the fake's Prompt, while recognizing this **does not test real vector database ACLs or similarity**.
 
-### Bài 10 — Kiểm thử Session Memory 2.1
+### Exercise 10 — Testing Session Memory 2.1
 
-Dùng `DefaultSessionService`, `InMemorySessionRepository` và `SessionAdvisors` để thay legacy fixture. Chạy lại hai lượt cùng session ID và hai lượt khác session ID.
+Use `DefaultSessionService`, `InMemorySessionRepository`, and `SessionAdvisors` to replace the legacy fixture. Run two turns on the same session ID and two turns on different session IDs.
 
-**Tiêu chí đạt:** khẳng định active view đúng, biết phân biệt SessionEvent log với MessageWindow.
+**Pass criteria:** verify the right active view and distinguish the `SessionEvent` log from `MessageWindow`.
 
-### Bài 11 — Test security và thay đổi quyền
+### Exercise 11 — Security and permission changes
 
-Tạo service kiểm tra owner/tenant trước khi ChatClient được gọi. Cho actor B cố dùng conversation ID của actor A.
+Build a service checking owner/tenant before ChatClient runs. Have actor B try using actor A's conversation ID.
 
-**Tiêu chí đạt:** request bị từ chối **trước khi** fake ChatModel ghi Prompt mới; không đưa dữ liệu A vào model của B.
+**Pass criteria:** the request is rejected **before** the fake ChatModel records a new Prompt; none of A's data reaches B's model call.
 
-### Bài 12 — Phân cấp bộ test của dự án
+### Exercise 12 — Tier your project's test suite
 
-Thiết kế ba nhóm: offline prompt tests, repository integration tests, LLM evaluation tests. Ghi rõ nhóm nào cần network, API key, database thật và dữ liệu test.
+Design three tiers: offline prompt tests, repository integration tests, and LLM evaluation tests. Specify which tier needs network, API keys, a real database, and synthetic vs. curated data.
 
-**Tiêu chí đạt:** test chạy thường xuyên không cần LLM; evaluation được dùng cho chất lượng câu trả lời, không thay kiểm tra quyền/Prompt.
+**Pass criteria:** frequent tests need no LLM; evaluations measure answer quality rather than replacing authorization/Prompt checks.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Vì sao kiểm tra Prompt quan trọng hơn kiểm tra text trả về trong bài học về Memory Advisor?
-2. Fake ChatModel khác API LLM thật ở điểm nào?
-3. `ChatModel.call(Prompt)` và `stream(Prompt)` khác nhau về kiểu dữ liệu trả về ra sao?
-4. `ChatResponse` cần có cấu trúc gì để `ChatClient.call().content()` đọc được?
-5. Vì sao một fake không nên tự lấy ChatMemory rồi thêm history?
-6. `Prompt.getInstructions()` cho biết điều gì mà `ChatMemory.get(id)` chưa chứng minh?
-7. Làm sao assert UserMessage và AssistantMessage có role đúng?
-8. Vì sao so sánh toàn bộ `Prompt.toString()` thường là lựa chọn kém bền vững?
-9. Test hai lượt cùng conversation ID nên quan sát những message nào ở lượt hai?
-10. Test hai conversation ID phải có negative assertion nào?
-11. Memory window giới hạn message có đồng nghĩa TTL hay giới hạn token không?
-12. Vì sao nên tạo một repository test mới cho từng test method?
-13. Mockito ArgumentCaptor có ưu thế gì so với fake trong test một lời gọi?
-14. Khi nào cần `CALLS_REAL_METHODS` hoặc stub options trên ChatModel mock?
-15. `Flux.defer` liên quan thế nào đến thời điểm fake record một streaming Prompt?
-16. Nếu cùng cold Flux bị subscribe hai lần, fake có thể ghi mấy Prompt?
-17. `StepVerifier.thenCancel()` kiểm tra signal gì, và nó chưa kiểm tra điều gì về ChatMemory?
-18. Vì sao một test trả lời đúng nhờ fake không chứng minh model thật không hallucinate?
-19. Khi dùng RetrievalAugmentationAdvisor, nên fake những ranh giới nào để kiểm tra riêng prompt augmentation?
-20. Vì sao fake DocumentRetriever không đủ chứng minh một metadata filter thực sự an toàn?
-21. Query rewrite có thể khiến một ChatClient request có bao nhiêu model calls?
-22. Spring AI 2.1 khuyến nghị cơ chế memory nào cho dự án mới?
-23. Vì sao test đồng thời cần latch hoặc dữ liệu điều khiển thay vì dựa may rủi?
-24. Tại sao thay ChatModel không có nghĩa một pipeline chắc chắn không gọi network?
-25. Việc log toàn bộ Prompt trên CI có thể lộ những loại dữ liệu nào?
+1. Why is inspecting the Prompt more important than checking returned text when learning about Memory Advisors?
+2. How does a fake ChatModel differ from a real LLM API?
+3. How do `ChatModel.call(Prompt)` and `stream(Prompt)` differ in return type?
+4. What structure must `ChatResponse` have for `ChatClient.call().content()` to work?
+5. Why should a fake never read `ChatMemory` and inject history itself?
+6. What does `Prompt.getInstructions()` prove that `ChatMemory.get(id)` alone does not?
+7. How do you assert that UserMessage and AssistantMessage have the right roles?
+8. Why is comparing the entire `Prompt.toString()` usually brittle?
+9. In a two-turn test with the same conversation ID, which messages should appear on turn 2?
+10. What negative assertion must a two-conversation-ID test include?
+11. Does a message-count memory window imply TTL or a token limit?
+12. Why should you create a fresh test repository for each test method?
+13. What advantage does Mockito `ArgumentCaptor` have over a fake for single-call tests?
+14. When do you need `CALLS_REAL_METHODS` or option stubs on a ChatModel mock?
+15. How does `Flux.defer` affect when a fake records a streaming Prompt?
+16. If the same cold Flux is subscribed to twice, how many Prompts may the fake record?
+17. What signal does `StepVerifier.thenCancel()` test, and what does it leave untested regarding ChatMemory?
+18. Why does a passing fake test not prove a real model won't hallucinate?
+19. When using `RetrievalAugmentationAdvisor`, which boundaries should you fake to test prompt augmentation in isolation?
+20. Why is a fake `DocumentRetriever` insufficient to prove a metadata filter is actually secure?
+21. How many model calls can a single ChatClient request trigger when query rewriting is enabled?
+22. Which memory mechanism does Spring AI 2.1 recommend for new projects?
+23. Why do concurrency tests need latches or controlled coordination instead of relying on luck?
+24. Why does replacing ChatModel not guarantee a pipeline makes zero network calls?
+25. What kinds of sensitive data can be exposed by logging full Prompts on CI?
 
-## 23. Tổng kết
+## 23. Summary
 
-**Một ChatModel giả cho phép kiểm tra trực tiếp cấu trúc Prompt mà không cần gọi dịch vụ LLM.** Thiết kế hữu ích nhất là giữ **ChatClient và Memory Advisor thật**, dùng repository RAM/test backend để quản lý lịch sử, và đưa **RecordingChatModel** vào ranh giới model. Fake ghi Prompt rồi trả **ChatResponse có Generation/AssistantMessage xác định**, nhờ đó unit test có thể kiểm tra USER/ASSISTANT/SYSTEM, lịch sử nhiều lượt, thứ tự, message window và cách ly conversation ID một cách nhanh, ổn định và không tốn token.
+**A fake ChatModel lets you inspect Prompt structure directly without calling an LLM service.** The cleanest setup keeps the **real ChatClient and real Memory Advisor**, uses a RAM or test-backend repository for history, and places **`RecordingChatModel`** at the model boundary. The fake records Prompts and returns a **deterministic `ChatResponse` with `Generation`/`AssistantMessage`**, enabling unit tests to verify USER/ASSISTANT/SYSTEM roles, multi-turn history, ordering, message windows, and conversation ID isolation quickly, reliably, and at zero token cost.
 
-Với **Mockito**, dùng ArgumentCaptor khi chỉ cần ghi nhận một vài Prompt; với **Reactor streaming**, fake cần implement `stream(Prompt)` và dùng StepVerifier để kiểm tra lifecycle. Với **RAG**, thêm fake DocumentRetriever để test augmentation; với **Session Memory 2.1**, giữ nguyên fake model và thay fixture session tương ứng. Đừng coi test offline là bằng chứng về chất lượng câu trả lời LLM thật, độ chính xác của vector search, giao thức provider hoặc authorization của backend khi những ranh giới đó đã bị mock.
+With **Mockito**, use `ArgumentCaptor` when you only need to capture a few Prompts; with **Reactor streaming**, the fake must implement `stream(Prompt)` and pair with `StepVerifier` to test lifecycle signals. With **RAG**, add a fake `DocumentRetriever` to test augmentation; with **Session Memory 2.1**, keep the same fake model and swap in session fixtures. Never treat offline tests as proof of real LLM answer quality, vector search accuracy, provider protocol fidelity, or backend authorization when those boundaries were mocked out.
 
-**Chiến lược tốt:** phần lớn regression chạy offline và assert trực tiếp các bất biến prompt/memory; các test database thật xử lý persistence, concurrency và quyền; các evaluation có kiểm soát xử lý chất lượng sinh ngôn ngữ. Như vậy, một thay đổi nhỏ trong Advisor hoặc cấu hình conversation ID có thể bị phát hiện sớm mà không cần phụ thuộc mạng hoặc phí LLM.
+**Good strategy:** run most regressions offline asserting prompt/memory invariants directly; use real-database tests for persistence, concurrency, and permissions; and run controlled evaluations for language quality. That way, any subtle regression in an Advisor or conversation ID wiring is caught early without network dependencies or LLM fees.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): interface `ChatModel`, `Prompt`, `ChatResponse`, synchronous/streaming calls.
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): tạo ChatClient, `call()`, `stream()` và API Advisor.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): MessageChatMemoryAdvisor, MessageWindowChatMemory, repository và hướng thay thế Session Memory.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): SessionService, InMemorySessionRepository, SessionAdvisors và active view.
-- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): ánh xạ ChatMemory legacy sang Session Memory.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): thứ tự thực thi, context và chức năng của các Advisor.
-- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): RetrievalAugmentationAdvisor, DocumentRetriever, query transformation và Document augmentation.
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluation về độ phù hợp, groundedness/fact checking; khác với test prompt dùng fake.
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, test Publisher hoàn tất/lỗi/hủy.
-- [Mockito — ArgumentCaptor](https://site.mockito.org/): capture đối số và xác minh tương tác trong unit test.
-- [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): tổ chức test và assertions với Jupiter.
-
+- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel` interface, `Prompt`, `ChatResponse`, synchronous/streaming calls.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): building ChatClient, `call()`, `stream()`, and Advisor APIs.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): MessageChatMemoryAdvisor, MessageWindowChatMemory, repositories, and Session Memory replacement direction.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): SessionService, InMemorySessionRepository, SessionAdvisors, and active view.
+- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): mapping legacy ChatMemory to Session Memory.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): execution order, context, and Advisor responsibilities.
+- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): RetrievalAugmentationAdvisor, DocumentRetriever, query transformation, and Document augmentation.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): relevance and groundedness/fact-checking evaluations; distinct from fake-based prompt testing.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, testing Publisher completion/error/cancellation.
+- [Mockito — ArgumentCaptor](https://site.mockito.org/): capturing arguments and verifying interactions in unit tests.
+- [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): test organization and Jupiter assertions.
 
 
 

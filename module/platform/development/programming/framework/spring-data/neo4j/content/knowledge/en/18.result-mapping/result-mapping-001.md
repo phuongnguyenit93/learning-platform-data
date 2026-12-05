@@ -1,14 +1,14 @@
-# Record của Neo4j khác gì entity trong mô hình miền?
+# How Does a Neo4j Record Differ from a Domain Model Entity?
 
-Khi chạy Cypher bằng Neo4j Java Driver, kết quả được trả về dưới dạng các `Record`. Một `Record` biểu diễn một hàng kết quả với các trường có tên và giá trị tương ứng. Trong Spring Data Neo4j (SDN), entity như `Person` hoặc `Movie` lại biểu diễn một đối tượng trong mô hình ứng dụng, được ánh xạ từ node và relationship của đồ thị. Hai khái niệm có thể chứa dữ liệu liên quan đến cùng một người hoặc bộ phim, nhưng chúng có vai trò và cấu trúc khác nhau.
+When running Cypher with the Neo4j Java Driver, results are returned as `Record` objects. A `Record` represents a result row with named fields and their corresponding values. In Spring Data Neo4j (SDN), an entity such as `Person` or `Movie` represents an object in the application model, mapped from graph nodes and relationships. Both concepts may hold data related to the same person or movie, but they have different roles and structures.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và truy vấn Cypher. Ví dụ dùng `Person`, `Movie` và `ACTED_IN` để phân biệt kết quả dạng hàng của driver với entity miền, đồng thời chọn cách ánh xạ phù hợp khi dùng repository, `@Query` hoặc `Neo4jClient`.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer through node entities, relationships, repositories, and Cypher queries. The examples use `Person`, `Movie`, and `ACTED_IN` to distinguish driver row results from domain entities, as well as to choose the appropriate mapping approach when using repositories, `@Query`, or `Neo4jClient`.
 
-## 1. Record là một hàng kết quả của truy vấn
+## 1. A Record Is a Query Result Row
 
-Neo4j lưu dữ liệu dưới dạng graph gồm node, relationship và property. Khi chạy truy vấn, Cypher tạo ra một luồng kết quả gồm các hàng. Mỗi hàng là một `Record`; mỗi cột được xác định bởi tên hoặc alias trong mệnh đề `RETURN`.
+Neo4j stores data as a graph consisting of nodes, relationships, and properties. When running a query, Cypher produces a result stream made up of rows. Each row is a `Record`; each column is identified by its name or alias in the `RETURN` clause.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -16,7 +16,7 @@ RETURN p.name AS actorName,
        m.title AS movieTitle;
 ```
 
-Nếu một diễn viên tham gia ba phim, truy vấn có thể trả về ba hàng:
+If an actor appears in three movies, the query may return three rows:
 
 | actorName | movieTitle |
 |---|---|
@@ -24,13 +24,13 @@ Nếu một diễn viên tham gia ba phim, truy vấn có thể trả về ba h�
 | Keanu Reeves | John Wick |
 | Keanu Reeves | Speed |
 
-Mỗi hàng là một `Record` có hai trường `actorName` và `movieTitle`. `Record` không phải node `Person`, cũng không phải một entity `Person` được SDN quản lý. Nó chỉ mô tả dữ liệu của một hàng trong kết quả truy vấn đó.
+Each row is a `Record` with two fields: `actorName` and `movieTitle`. A `Record` is neither a `Person` node nor a `Person` entity managed by SDN. It only describes the data of a single row in that query result.
 
-Trong Java Driver, kiểu `org.neo4j.driver.Record` cung cấp cách truy cập các trường của hàng. Gọi `record.get("actorName")` trả về một `Value`; từ `Value`, ứng dụng chuyển sang kiểu Java phù hợp như chuỗi, số, boolean, node hoặc relationship.
+In the Java Driver, the `org.neo4j.driver.Record` type provides access to the row's fields. Calling `record.get("actorName")` returns a `Value`; from `Value`, the application converts it to the appropriate Java type such as a string, number, boolean, node, or relationship.
 
-## 2. Entity là đối tượng trong mô hình ứng dụng
+## 2. An Entity Is an Object in the Application Model
 
-Entity SDN là lớp Java được ánh xạ với node trong Neo4j bằng annotation `@Node`. Các trường của lớp đại diện cho property của node; thuộc tính có `@Relationship` mô tả các liên kết tới node khác.
+An SDN entity is a Java class mapped to a node in Neo4j using the `@Node` annotation. The fields of the class represent node properties; fields annotated with `@Relationship` describe links to other nodes.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -47,57 +47,57 @@ public class Person {
     private String name;
     private Integer born;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getter, and setter omitted.
 }
 ```
 
-Khi repository đọc entity:
+When a repository reads an entity:
 
 ```java
 Optional<Person> person = personRepository.findById(id);
 ```
 
-SDN dùng mapping metadata để chuyển dữ liệu Neo4j thành một instance `Person`. Instance này phù hợp với kiểu dữ liệu và hành vi mà tầng service/domain sử dụng. Entity có thể chứa ID, version, relationship properties, phương thức nghiệp vụ và các invariant mà một hàng kết quả thô không có.
+SDN uses mapping metadata to convert Neo4j data into a `Person` instance. This instance fits the data types and behavior used by the service/domain layer. An entity can contain an ID, version, relationship properties, business methods, and invariants that a raw result row does not have.
 
-Trong nhiều ứng dụng, lớp `@Node` vừa là persistence entity vừa được dùng trong domain model. Ở ứng dụng có domain model phức tạp, có thể tách persistence entity khỏi domain object và chuyển đổi giữa hai kiểu. Dù chọn cách nào, cần phân biệt vai trò của entity với hàng kết quả do driver trả về.
+In many applications, the `@Node` class serves as both the persistence entity and part of the domain model. In applications with a complex domain model, you can separate the persistence entity from the domain object and convert between the two types. Regardless of the choice, you must distinguish the role of an entity from a result row returned by the driver.
 
-## 3. Record, Value, Node và entity không phải cùng một kiểu
+## 3. Record, Value, Node, and Entity Are Not the Same Type
 
-Các kiểu sau xuất hiện ở những tầng khác nhau:
+The following types appear at different layers:
 
-| Kiểu | Package tiêu biểu | Ý nghĩa |
+| Type | Typical Package | Meaning |
 |---|---|---|
-| `Record` | `org.neo4j.driver.Record` | Một hàng kết quả truy vấn, chứa các trường được đặt tên |
-| `Value` | `org.neo4j.driver.Value` | Giá trị của một trường trong `Record`; có thể là scalar hoặc giá trị graph |
-| `Node` | `org.neo4j.driver.types.Node` | Node ở mức API của Neo4j Java Driver |
-| `Relationship` | `org.neo4j.driver.types.Relationship` | Relationship ở mức API của driver |
-| `Person` | Lớp ứng dụng có `@Node("Person")` | Entity Java do SDN ánh xạ |
+| `Record` | `org.neo4j.driver.Record` | A query result row containing named fields |
+| `Value` | `org.neo4j.driver.Value` | The value of a field in a `Record`; can be a scalar or a graph value |
+| `Node` | `org.neo4j.driver.types.Node` | A node at the Neo4j Java Driver API level |
+| `Relationship` | `org.neo4j.driver.types.Relationship` | A relationship at the driver API level |
+| `Person` | Application class with `@Node("Person")` | Java entity mapped by SDN |
 
-Nếu Cypher trả về:
+If Cypher returns:
 
 ```cypher
 MATCH (p:Person {name: $name})
 RETURN p AS person;
 ```
 
-kết quả vẫn là một `Record` có trường `person`. Giá trị trường đó là một `Value` có thể biểu diễn node. Việc `RETURN p` không tự biến hàng kết quả thành entity `Person`; tầng SDN phải thực hiện mapping nếu ứng dụng muốn nhận entity.
+the result is still a `Record` with a `person` field. That field's value is a `Value` that can represent a node. Using `RETURN p` does not automatically turn the result row into a `Person` entity; the SDN layer must perform mapping if the application wants to receive an entity.
 
-Tương tự, `RETURN p.name AS name` trả về một trường scalar, không phải một node. `RETURN p, m` trả về hai giá trị graph trong cùng một hàng; `RETURN p, m.title AS title` trộn một giá trị node và một scalar. Hình dạng kết quả phụ thuộc hoàn toàn vào biểu thức được trả về.
+Similarly, `RETURN p.name AS name` returns a scalar field, not a node. `RETURN p, m` returns two graph values in the same row; `RETURN p, m.title AS title` mixes a node value and a scalar. The shape of the result depends entirely on the expressions returned.
 
-## 4. Record là dữ liệu theo hàng; entity có thể đại diện một phần graph
+## 4. A Record Is Row-Based Data; an Entity Can Represent Part of a Graph
 
-Một hàng kết quả thường mô tả một tổ hợp giá trị. Entity lại được thiết kế quanh một thực thể trong mô hình ứng dụng và có thể chứa quan hệ tới các thực thể khác.
+A result row typically describes a combination of values. An entity, on the other hand, is designed around a domain object in the application model and can contain relationships to other entities.
 
-Ví dụ truy vấn:
+Query example:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN p AS person, m AS movie;
 ```
 
-Nếu một người đóng trong nhiều phim, người đó xuất hiện trong nhiều `Record`, mỗi hàng có cùng node `person` nhưng node `movie` khác nhau. Không thể kết luận rằng mỗi hàng là một `Person` riêng.
+If a person acts in multiple movies, that person appears in multiple `Record` rows, each containing the same `person` node but a different `movie` node. You cannot conclude that each row represents a separate `Person`.
 
-Nếu mục tiêu là một đối tượng thống kê cho mỗi người, có thể tổng hợp kết quả:
+If the goal is a summary object per person, you can aggregate the results:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -107,11 +107,11 @@ RETURN p.personId AS personId,
        count(DISTINCT m) AS movieCount;
 ```
 
-Lúc này mỗi hàng có thể mô tả một `PersonSummary` với danh sách phim và số lượng phim. `PersonSummary` là DTO/projection phục vụ một use case; nó không nhất thiết là entity `Person` có thể lưu ngược lại bằng repository.
+In this case, each row can describe a `PersonSummary` with a list of movies and a movie count. `PersonSummary` is a DTO/projection serving a use case; it is not necessarily a `Person` entity that can be saved back via a repository.
 
-## 5. Đọc Record trực tiếp từ Neo4j Java Driver
+## 5. Reading Records Directly from the Neo4j Java Driver
 
-Khi làm việc trực tiếp với driver, mỗi `Record` cung cấp các trường đã được truy vấn trả về. Ví dụ minh họa:
+When working directly with the driver, each `Record` provides the fields returned by the query. Illustrative example:
 
 ```java
 try (var session = driver.session()) {
@@ -134,13 +134,13 @@ try (var session = driver.session()) {
 }
 ```
 
-Đoạn code dùng Java Driver trực tiếp. `record.get(...)` trả về `Value`; `asString()` chuyển giá trị sang `String`. Tên `actorName` và `movieTitle` phải trùng với alias trong `RETURN`. Nếu đổi alias mà không đổi code đọc record, ứng dụng có thể báo lỗi vì không tìm thấy trường tương ứng.
+This snippet uses the Java Driver directly. `record.get(...)` returns a `Value`; `asString()` converts the value to a `String`. The names `actorName` and `movieTitle` must match the aliases in `RETURN`. If you rename an alias without updating the record-reading code, the application may throw an error because the corresponding field cannot be found.
 
-Khi cần kiểm tra dữ liệu tùy chọn, đừng gọi ngay `asString()` hoặc `asLong()` trên một giá trị có thể là `null`. Hãy kiểm tra `Value.isNull()` trước hoặc dùng cách chuyển đổi có giá trị mặc định phù hợp. Chọn phương thức chuyển đổi đúng kiểu: `asLong()` cho số nguyên dài, `asDouble()` cho số thực, `asBoolean()` cho boolean.
+When checking optional data, do not immediately call `asString()` or `asLong()` on a value that could be `null`. Check `Value.isNull()` first or use a conversion method with an appropriate default value. Choose the conversion method for the right type: `asLong()` for long integers, `asDouble()` for floating-point numbers, and `asBoolean()` for booleans.
 
-## 6. Ánh xạ kết quả thành entity qua repository
+## 6. Mapping Results to Entities via a Repository
 
-Nếu mục tiêu là làm việc với entity trong mô hình SDN, hãy ưu tiên repository. Ví dụ:
+If the goal is to work with entities in the SDN model, prefer using a repository. Example:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -149,9 +149,9 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Spring Data phân tích tên phương thức, thực thi truy vấn phù hợp và ánh xạ kết quả sang `Person`. Service không cần tự đọc `Record` hoặc tự chuyển từng property.
+Spring Data parses the method name, executes the appropriate query, and maps the result to `Person`. The service does not need to manually read `Record` objects or convert individual properties.
 
-Với truy vấn Cypher tùy chỉnh, repository có thể dùng `@Query`:
+For custom Cypher queries, a repository can use `@Query`:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -164,11 +164,11 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Trong trường hợp này, `RETURN p` cung cấp node để SDN ánh xạ vào kiểu `Person`. Nếu entity cần relationship hoặc dữ liệu bổ sung, câu truy vấn phải trả về đủ cấu trúc mà mapping của entity yêu cầu. Không nên giả định chỉ trả về node gốc là đủ để materialize mọi relationship ở mọi độ sâu.
+In this case, `RETURN p` provides the node for SDN to map into the `Person` type. If the entity needs relationships or additional data, the query must return enough structure to satisfy what the entity's mapping requires. You should not assume that returning only the root node is enough to materialize every relationship at every depth.
 
-## 7. Khi kết quả là DTO hoặc projection
+## 7. When the Result Is a DTO or Projection
 
-Nhiều truy vấn không nhằm tải một entity đầy đủ. Ví dụ màn hình thống kê cần mã người, tên và số phim. Có thể khai báo projection:
+Many queries are not meant to load a full entity. For example, a statistics screen needs a person's ID, name, and movie count. You can declare a projection:
 
 ```java
 public interface PersonMovieStats {
@@ -178,7 +178,7 @@ public interface PersonMovieStats {
 }
 ```
 
-Repository trả về projection với alias tương ứng:
+The repository returns the projection using matching aliases:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -194,15 +194,15 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Tên alias trong `RETURN` cần khớp với property mà projection yêu cầu. Projection là hình dạng kết quả dành cho use case; nó không tự động trở thành entity có thể gọi `save()`.
+The alias names in `RETURN` need to match the properties expected by the projection. A projection is a result shape tailored to a use case; it does not automatically become an entity on which you can call `save()`.
 
-Khi dùng DTO class hoặc Java record thay vì interface projection, hãy kiểm tra quy tắc constructor mapping và kiểu dữ liệu mà phiên bản SDN đang sử dụng hỗ trợ. Với kết quả phức tạp, có thể chủ động ánh xạ bằng `Neo4jClient`.
+When using a DTO class or Java record instead of an interface projection, check the constructor mapping rules and supported data types for the SDN version you are using. For complex results, you can explicitly map them using `Neo4jClient`.
 
-## 8. Dùng Neo4jClient để ánh xạ Record thành DTO
+## 8. Using Neo4jClient to Map a Record to a DTO
 
-`Neo4jClient` cho phép ứng dụng kiểm soát Cypher và cách chuyển từng hàng kết quả sang kiểu Java. Đây là ranh giới rõ giữa API driver và DTO ứng dụng.
+`Neo4jClient` lets the application control both the Cypher query and how each result row is converted to a Java type. This provides a clear boundary between the driver API and application DTOs.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public record PersonMovieSummary(
@@ -212,7 +212,7 @@ public record PersonMovieSummary(
 }
 ```
 
-Ví dụ mapping:
+Mapping example:
 
 ```java
 List<PersonMovieSummary> summaries = neo4jClient.query("""
@@ -231,55 +231,55 @@ List<PersonMovieSummary> summaries = neo4jClient.query("""
     .all();
 ```
 
-Ở đây `record` là một `org.neo4j.driver.Record` được cung cấp cho callback mapping. `mappedBy` chuyển hàng kết quả thành `PersonMovieSummary`; `all()` thu thập các DTO thành danh sách. Callback phải đọc đúng alias và chuyển đúng kiểu. Nếu trường có thể null, cần xử lý null trước khi gọi phương thức chuyển đổi.
+Here `record` is an `org.neo4j.driver.Record` passed to the mapping callback. `mappedBy` converts each result row into a `PersonMovieSummary`; `all()` collects the DTOs into a list. The callback must read the exact aliases and convert to the right types. If a field can be null, you must handle null before calling conversion methods.
 
-Không cần chuyển `Record` thành entity chỉ để hiển thị một báo cáo. DTO/projection giúp kết quả chỉ chứa dữ liệu mà use case cần và tránh tạo một object graph lớn không cần thiết.
+There is no need to convert a `Record` into an entity just to display a report. DTOs/projections ensure the result only contains the data needed by the use case and avoid constructing an unnecessarily large object graph.
 
-## 9. Chọn cách ánh xạ theo mục đích
+## 9. Choosing a Mapping Approach by Purpose
 
-| Mục đích | API phù hợp | Kiểu kết quả thường dùng |
+| Purpose | Suitable API | Common Result Type |
 |---|---|---|
-| Đọc, lưu và cập nhật một entity | `Neo4jRepository` | `Person`, `Movie`, `Optional<Person>` |
-| Truy vấn Cypher nhưng vẫn muốn entity SDN | Repository với `@Query` | Entity hoặc collection entity |
-| Trả về một tập trường cho màn hình/báo cáo | Projection hoặc DTO | `PersonMovieStats`, `PersonMovieSummary` |
-| Kiểm soát từng trường của kết quả driver | `Neo4jClient` với `fetchAs(...).mappedBy(...)` | DTO hoặc kiểu Java tùy chỉnh |
-| Làm việc trực tiếp ở tầng driver | Neo4j Java Driver | `Record`, `Value`, `Node`, `Relationship`, `Path` |
+| Read, save, and update an entity | `Neo4jRepository` | `Person`, `Movie`, `Optional<Person>` |
+| Run a Cypher query while still wanting SDN entities | Repository with `@Query` | Entity or collection of entities |
+| Return a set of fields for a screen/report | Projection or DTO | `PersonMovieStats`, `PersonMovieSummary` |
+| Control each field of the driver result | `Neo4jClient` with `fetchAs(...).mappedBy(...)` | DTO or custom Java type |
+| Work directly at the driver layer | Neo4j Java Driver | `Record`, `Value`, `Node`, `Relationship`, `Path` |
 
-Một quy tắc hữu ích: nếu service cần hành vi và quan hệ của một thực thể trong mô hình, trả entity; nếu service chỉ cần dữ liệu cho một tác vụ hoặc màn hình, trả projection/DTO; nếu cần điều khiển mapping chi tiết ở mức hàng driver, dùng `Neo4jClient` hoặc driver trực tiếp.
+A useful rule of thumb: if the service needs the behavior and relationships of a domain entity, return an entity; if the service only needs data for a task or screen, return a projection/DTO; if you need fine-grained mapping control at the driver row level, use `Neo4jClient` or the driver directly.
 
-## 10. Các lỗi thường gặp khi nhầm Record với entity
+## 10. Common Mistakes When Confusing Record with Entity
 
-| Nhầm lẫn | Hệ quả | Cách xử lý |
+| Misconception | Consequence | How to Handle |
 |---|---|---|
-| Coi một `Record` là một node | Diễn giải sai cấu trúc hàng kết quả | Kiểm tra alias và giá trị từng trường |
-| Coi `RETURN p` là tự động trả về `Person` | Lẫn kiểu driver với kiểu SDN | Dùng repository mapping hoặc ánh xạ qua `Neo4jClient` |
-| Dùng `record.get("name").asString()` khi trường có thể null | Lỗi chuyển đổi tại runtime | Kiểm tra `Value.isNull()` trước khi chuyển |
-| Đổi alias Cypher nhưng quên sửa callback | Không tìm thấy key hoặc đọc sai dữ liệu | Đồng bộ alias với tên projection/DTO |
-| Trả về nhiều hàng rồi coi mỗi hàng là một aggregate | Một entity xuất hiện lặp lại theo từng relationship | Dùng `collect`, `DISTINCT` hoặc nhóm kết quả đúng nhu cầu |
-| Dùng DTO như entity để gọi `save()` | DTO thiếu mapping metadata và trạng thái persistence | Chuyển đổi DTO sang entity hoặc dùng repository phù hợp |
-| Trả về entity cho báo cáo chỉ cần vài scalar | Tải dữ liệu không cần thiết và tạo coupling | Dùng projection hoặc DTO |
+| Treating a `Record` as a node | Misinterpreting the result row structure | Check the aliases and individual field values |
+| Assuming `RETURN p` automatically returns a `Person` | Confusing driver types with SDN types | Use repository mapping or map via `Neo4jClient` |
+| Calling `record.get("name").asString()` when a field can be null | Runtime conversion error | Check `Value.isNull()` before converting |
+| Renaming a Cypher alias but forgetting to update the callback | Key not found or reading wrong data | Keep aliases synchronized with projection/DTO names |
+| Returning multiple rows and treating each row as an aggregate | The same entity appears repeatedly per relationship | Use `collect`, `DISTINCT`, or group results appropriately |
+| Using a DTO like an entity to call `save()` | DTO lacks mapping metadata and persistence state | Convert the DTO to an entity or use the appropriate repository |
+| Returning an entity for a report that only needs a few scalars | Unnecessary data loading and coupling | Use a projection or DTO |
 
-## 11. Checklist thiết kế result mapping
+## 11. Result Mapping Design Checklist
 
-- Đọc rõ các biểu thức trong `RETURN` và alias của từng trường.
-- Xác định kết quả là scalar, node, relationship, path hay tổ hợp nhiều giá trị.
-- Không nhầm `org.neo4j.driver.Record` với entity `@Node` hoặc Java `record`.
-- Nếu cần entity, dùng repository mapping và trả về cấu trúc phù hợp với entity.
-- Nếu cần projection, đặt alias khớp tên getter/property.
-- Nếu dùng `Neo4jClient`, chuyển từng `Value` sang kiểu Java đúng và xử lý null.
-- Nếu truy vấn tạo nhiều hàng cho cùng node, cân nhắc `DISTINCT` hoặc aggregation.
-- Chỉ trả về các trường cần thiết để tránh tải dư dữ liệu.
-- Kiểm thử mapping với dữ liệu có quan hệ không tồn tại, property null và nhiều relationship.
+- Read the expressions in `RETURN` and the alias of each field clearly.
+- Determine whether the result is a scalar, node, relationship, path, or combination of multiple values.
+- Do not confuse `org.neo4j.driver.Record` with a `@Node` entity or a Java `record`.
+- If an entity is needed, use repository mapping and return a structure compatible with the entity.
+- If a projection is needed, match aliases to getter/property names.
+- If using `Neo4jClient`, convert each `Value` to the proper Java type and handle nulls.
+- If a query produces multiple rows for the same node, consider `DISTINCT` or aggregation.
+- Return only the required fields to avoid over-fetching data.
+- Test mapping with data that has missing relationships, null properties, and multiple relationships.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Chạy Cypher trả về `p.name AS actorName` và `m.title AS movieTitle`; giải thích vì sao mỗi hàng là một `Record`.
-2. Dùng Neo4j Java Driver đọc hai alias từ `Record` và chuyển `Value` sang `String`.
-3. Viết `PersonRepository.findByName` và so sánh kiểu kết quả với việc đọc `Record` trực tiếp.
-4. Viết `@Query` trả về node `p` và ánh xạ thành `Person`.
-5. Viết projection `PersonMovieStats` với `personId`, `name`, `movieCount` và bảo đảm alias Cypher khớp.
-6. Dùng `Neo4jClient.fetchAs(...).mappedBy(...)` để chuyển `Record` thành DTO `PersonMovieSummary`.
-7. Tạo truy vấn có một người tham gia nhiều phim; so sánh số hàng trước và sau khi dùng `collect(m.title)`.
-8. Thử trường hợp property có thể null và xử lý `Value` trước khi gọi `asString()`.
+1. Run a Cypher query returning `p.name AS actorName` and `m.title AS movieTitle`; explain why each row is a `Record`.
+2. Use the Neo4j Java Driver to read both aliases from a `Record` and convert `Value` to `String`.
+3. Write `PersonRepository.findByName` and compare the return type with reading a `Record` directly.
+4. Write a `@Query` returning node `p` and map it to `Person`.
+5. Write a `PersonMovieStats` projection with `personId`, `name`, and `movieCount`, ensuring the Cypher aliases match.
+6. Use `Neo4jClient.fetchAs(...).mappedBy(...)` to convert a `Record` into a `PersonMovieSummary` DTO.
+7. Create a query where one person acts in multiple movies; compare the row count before and after using `collect(m.title)`.
+8. Test a case where a property can be null and handle `Value` before calling `asString()`.
 
-Khi hoàn thành, bạn cần giải thích được `Record` là một hàng kết quả của driver, `Value` là giá trị của một trường, còn entity là đối tượng được SDN ánh xạ vào mô hình ứng dụng. Từ đó, bạn có thể chọn repository, projection, DTO hoặc `Neo4jClient` theo đúng hình dạng dữ liệu và trách nhiệm của tầng đang xử lý.
+Once completed, you should be able to explain that a `Record` is a driver result row, a `Value` is the value of a single field, and an entity is an object mapped by SDN into the application model. From there, you can choose a repository, projection, DTO, or `Neo4jClient` according to the data shape and the responsibilities of the layer being implemented.

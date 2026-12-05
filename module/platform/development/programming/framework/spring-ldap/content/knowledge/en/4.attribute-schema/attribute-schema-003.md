@@ -1,77 +1,77 @@
-# Attribute binary và xử lý dữ liệu byte
+# Binary Attributes and Byte Data Handling
 
-Khi đọc một entry LDAP bằng Spring LDAP, bạn thường thấy những thuộc tính như `cn`, `mail` hay `uid` được biểu diễn bằng chuỗi. Nhưng một số thuộc tính lưu **dữ liệu byte**, ví dụ ảnh JPEG, chứng chỉ X.509 hoặc mã định danh nhị phân. Nếu coi mọi giá trị LDAP đều là `String`, ứng dụng có thể làm hỏng dữ liệu, lưu sai kiểu hoặc gặp lỗi ép kiểu khi dùng `LdapTemplate`.
+When reading an LDAP entry with Spring LDAP, you often see attributes like `cn`, `mail`, or `uid` represented as strings. However, some attributes store **byte data**, such as JPEG photos, X.509 certificates, or binary identifiers. Treating every LDAP value as a `String` can corrupt data, store the wrong type, or trigger cast errors when using `LdapTemplate`.
 
-Bài học thuộc chương **Attribute và schema** trong **SPRING_LDAP**. Nội dung tập trung vào ý nghĩa của thuộc tính binary trong LDAP, cách Java/JNDI biểu diễn giá trị, cách đọc và cập nhật bằng Spring LDAP, cùng các lưu ý về schema, LDIF, bảo mật và kiểm thử.
+This lesson belongs to the **Attributes and Schema** chapter of **SPRING_LDAP**. It focuses on what binary attributes mean in LDAP, how Java/JNDI represents values, how to read and update them with Spring LDAP, as well as considerations for schemas, LDIF, security, and testing.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thuộc tính có dữ liệu dạng byte**, **cú pháp thuộc tính trong schema** và tùy chọn truyền `;binary`.
-- Hiểu khi nào JNDI trả về `byte[]` và vì sao không nên tự chuyển byte tùy ý thành `String`.
-- Đọc và cập nhật ảnh `jpegPhoto` qua `LdapTemplate`, có kiểm tra kiểu dữ liệu, kích thước và quyền truy cập.
-- Nhận biết cú pháp Base64 trong LDIF và chuyển đổi dữ liệu byte an toàn khi tích hợp API.
-- Xử lý các lỗi thường gặp khi kết nối đến OpenLDAP hoặc Active Directory.
+- Distinguish between **attributes holding byte data**, **attribute syntax in the schema**, and the `;binary` transfer option.
+- Understand when JNDI returns `byte[]` and why you should not arbitrarily convert raw bytes to a `String`.
+- Read and update a `jpegPhoto` image via `LdapTemplate`, validating data type, size, and access permissions.
+- Recognize Base64 syntax in LDIF and convert byte data safely when integrating APIs.
+- Troubleshoot common errors when connecting to OpenLDAP or Active Directory.
 
-## 1. Thuộc tính LDAP có phải lúc nào cũng là chuỗi?
+## 1. Are LDAP Attributes Always Strings?
 
-Một **entry** chứa các thuộc tính (`attributes`). Mỗi thuộc tính có **một hoặc nhiều giá trị**; **schema** quy định kiểu cú pháp (`syntax`), quy tắc so sánh (`matching rules`), phạm vi và số lượng giá trị được phép.
+An **entry** contains attributes. Each attribute has **one or more values**; the **schema** specifies the syntax, matching rules, scope, and allowed number of values.
 
-Ở tầng giao thức LDAP, giá trị được mang dưới dạng **chuỗi octet** (dãy byte). Tuy nhiên, **không phải mọi dãy byte đều mang nghĩa là tệp hoặc blob**. Nhiều cú pháp quy định giá trị là chuỗi ký tự, số, DN hoặc thời gian; những cú pháp khác mang dữ liệu nhị phân cần trình xử lý phù hợp.
+At the LDAP protocol layer, values are carried as **octet strings** (sequences of bytes). However, **not every byte sequence represents a file or blob**. Many syntaxes specify that values are character strings, numbers, DNs, or timestamps; other syntaxes carry binary data that requires appropriate handling.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Dữ liệu thường gặp | Cách ứng dụng thường xử lý |
+| Attribute | Typical Data | How Applications Usually Handle It |
 | --- | --- | --- |
-| `cn` | Tên người/nhóm, ví dụ `Lan Nguyen` | Giá trị văn bản. |
-| `mail` | `lan@example.org` | Giá trị văn bản. |
-| `jpegPhoto` | Nội dung ảnh JPEG | `byte[]`, có thể giải mã thành ảnh. |
-| `userCertificate;binary` | Chứng chỉ X.509 dạng mã hóa nhị phân (thường là DER) | `byte[]`, có thể phân tích bằng thư viện chứng chỉ. |
-| `objectGUID` (Active Directory) | GUID lưu dưới dạng 16 byte | `byte[]`; quy tắc biểu diễn GUID phụ thuộc AD. |
+| `cn` | Person/group name, e.g., `Lan Nguyen` | Text value. |
+| `mail` | `lan@example.org` | Text value. |
+| `jpegPhoto` | JPEG image content | `byte[]`, decodable as an image. |
+| `userCertificate;binary` | X.509 certificate in binary encoding (usually DER) | `byte[]`, parsable by a certificate library. |
+| `objectGUID` (Active Directory) | GUID stored as 16 bytes | `byte[]`; GUID formatting rules depend on AD. |
 
-**Điểm dễ nhầm:** `objectGUID` là thuộc tính đặc thù của Active Directory, không phải thuộc tính bắt buộc có trong mọi máy chủ LDAP. Tương tự, tên thuộc tính và khả năng ghi `jpegPhoto` phụ thuộc schema, cấu hình và quyền trên server.
+**Common pitfall:** `objectGUID` is specific to Active Directory and is not a standard attribute present in every LDAP server. Likewise, attribute names and whether `jpegPhoto` is writable depend on server schema, configuration, and permissions.
 
-### Ba lớp khác nhau của “binary”
+### Three Distinct Layers of "Binary"
 
-1. **Dữ liệu thực tế:** một ảnh JPEG là byte; không thể đọc bằng `new String(bytes)` mà vẫn giữ nguyên ý nghĩa.
-2. **LDAP schema:** định nghĩa attribute type, cú pháp, matching rule, khả năng đa trị và những lớp đối tượng nào được phép chứa thuộc tính.
-3. **Cách mã hóa khi truyền/hiển thị:** giao thức LDAP truyền giá trị dưới dạng octet; JNDI quyết định chuyển sang kiểu Java nào, còn LDIF có thể dùng Base64 để biểu diễn dãy byte dưới dạng văn bản.
+1. **Actual data:** a JPEG image is bytes; it cannot be read with `new String(bytes)` while preserving its meaning.
+2. **LDAP schema:** defines the attribute type, syntax, matching rules, multi-valued capability, and which object classes are permitted to contain the attribute.
+3. **Wire/display encoding:** the LDAP protocol transmits values as octets; JNDI decides which Java type to map to, while LDIF can use Base64 to represent byte sequences as text.
 
-Ba lớp trên có liên quan nhưng **không đồng nhất**. Cần kiểm tra schema của thư mục và phản hồi thực tế từ provider thay vì suy đoán kiểu dữ liệu dựa duy nhất vào tên thuộc tính.
+These three layers are related but **not identical**. Check the directory schema and actual provider responses rather than guessing data types from attribute names alone.
 
-## 2. Phân biệt `;binary` với giá trị kiểu binary
+## 2. Distinguishing `;binary` from Binary-Valued Attributes
 
-Theo LDAP, một **attribute description** có thể gồm tên thuộc tính và các option, ví dụ:
+In LDAP, an **attribute description** can consist of an attribute name plus options, for example:
 
 ```text
 jpegPhoto
 userCertificate;binary
 ```
 
-Tùy chọn `;binary` được định nghĩa để chỉ định cách truyền giá trị theo **binary transfer option** (tham khảo [RFC 4522](https://www.rfc-editor.org/rfc/rfc4522)). Nó **không phải** một “kiểu dữ liệu Java”, cũng không có nghĩa thêm `;binary` vào bất kỳ thuộc tính văn bản nào sẽ biến thuộc tính đó thành ảnh hay chứng chỉ.
+The `;binary` option is defined to specify the **binary transfer option** for transmitting values (see [RFC 4522](https://www.rfc-editor.org/rfc/rfc4522)). It is **not** a "Java data type", nor does appending `;binary` to an arbitrary text attribute turn it into an image or certificate.
 
-Hãy phân biệt:
+Distinguish between:
 
-- `jpegPhoto`: thuộc tính có cú pháp được thiết kế cho ảnh JPEG; khi đọc thường cần `byte[]`. Không phải cứ thấy dữ liệu byte là phải thêm hậu tố `;binary`.
-- `userCertificate;binary`: cách sử dụng tùy chọn truyền binary đặc biệt quan trọng với chứng chỉ theo schema PKIX; hỗ trợ và yêu cầu cụ thể phải theo server, schema và API LDAP đang dùng.
-- `objectGUID`: thuộc tính riêng của Active Directory; thường đọc ra các byte của GUID. Không thể lấy cách lưu GUID này áp dụng chung cho mọi attribute.
+- `jpegPhoto`: an attribute whose syntax is designed for JPEG images; when read, it typically requires `byte[]`. You do not append `;binary` whenever an attribute holds bytes.
+- `userCertificate;binary`: using the binary transfer option is particularly important for certificates under PKIX schemas; exact support and requirements depend on the server, schema, and LDAP API in use.
+- `objectGUID`: an Active Directory-specific attribute; typically read as raw GUID bytes. You cannot generalize this GUID storage format to every attribute.
 
-**Không có quy tắc “mọi giá trị byte đều phải đặt tên thuộc tính kèm `;binary`”.** Cũng không nên tự ý đổi tên attribute trong một phép ghi chỉ để khắc phục lỗi kiểu dữ liệu; cần xác nhận attribute description hợp lệ trên server.
+**There is no rule that "every byte value must name its attribute with `;binary`".** Nor should you arbitrarily rename an attribute during a write just to work around a type error; confirm the valid attribute description on the server.
 
-Một DN có thể dùng `uid=lan,ou=people,dc=example,dc=org` để định vị entry, trong khi thuộc tính ảnh của entry mang tên `jpegPhoto`. **DN xác định vị trí entry**; tên thuộc tính xác định phần dữ liệu cần đọc hoặc sửa. Hai việc này độc lập.
+A DN might use `uid=lan,ou=people,dc=example,dc=org` to locate the entry, while the photo attribute on that entry is named `jpegPhoto`. **The DN identifies the entry's location**; the attribute name identifies the piece of data to read or update. The two are independent.
 
-## 3. JNDI biểu diễn byte trong Java như thế nào?
+## 3. How Does JNDI Represent Bytes in Java?
 
-Spring LDAP sử dụng JNDI dưới lớp truy cập thư mục. Các API phổ biến:
+Spring LDAP uses JNDI underneath its directory access layer. Common APIs:
 
-| Kiểu/API | Mục đích |
+| Type/API | Purpose |
 | --- | --- |
-| `javax.naming.directory.Attributes` | Tập thuộc tính của một entry. |
-| `javax.naming.directory.Attribute` | Một thuộc tính và các giá trị của nó. |
-| `Attribute.get()` | Lấy một giá trị (kiểu `Object`) của thuộc tính. |
-| `Attribute.getAll()` | Duyệt các giá trị nếu thuộc tính đa trị. |
-| `byte[]` | Biểu diễn byte thô khi provider cung cấp dữ liệu nhị phân. |
+| `javax.naming.directory.Attributes` | The set of attributes of an entry. |
+| `javax.naming.directory.Attribute` | A single attribute and its values. |
+| `Attribute.get()` | Retrieves one value (`Object`) of the attribute. |
+| `Attribute.getAll()` | Iterates through values if the attribute is multi-valued. |
+| `byte[]` | Raw byte representation when the provider supplies binary data. |
 
-Do `Attribute.get()` trả về `Object`, ứng dụng nên **kiểm tra kiểu thực tế** trước khi ép kiểu:
+Because `Attribute.get()` returns `Object`, applications should **check the actual runtime type** before casting:
 
 ```java
 import javax.naming.directory.Attribute;
@@ -80,13 +80,13 @@ import javax.naming.directory.Attributes;
 public static byte[] readJpegPhoto(Attributes attributes) throws Exception {
     Attribute photo = attributes.get("jpegPhoto");
     if (photo == null) {
-        return null; // Entry không có ảnh.
+        return null; // Entry has no photo.
     }
 
     Object value = photo.get();
     if (!(value instanceof byte[])) {
         throw new IllegalStateException(
-            "jpegPhoto không được JNDI trả về dưới dạng byte[]: " +
+            "jpegPhoto was not returned by JNDI as byte[]: " +
             (value == null ? "null" : value.getClass().getName())
         );
     }
@@ -95,19 +95,19 @@ public static byte[] readJpegPhoto(Attributes attributes) throws Exception {
 }
 ```
 
-Ví dụ xử lý một giá trị ảnh. Nếu thuộc tính được cấu hình **đa trị**, cần xem xét các giá trị bằng `getAll()` và áp dụng quy tắc nghiệp vụ phù hợp; không được mặc định mọi attribute chỉ chứa một giá trị.
+This example handles a single photo value. If the attribute is configured as **multi-valued**, inspect all values using `getAll()` and apply appropriate business logic; never assume every attribute contains only one value.
 
-### Vì sao đôi khi JNDI trả về `String`?
+### Why Does JNDI Sometimes Return `String`?
 
-Kiểu trả về phụ thuộc LDAP provider, loại attribute và danh sách attribute được nhận diện là nhị phân. JNDI LDAP provider hỗ trợ thuộc tính môi trường:
+The return type depends on the LDAP provider, the attribute type, and the list of attributes recognized as binary. The JNDI LDAP provider supports the environment property:
 
 ```properties
 java.naming.ldap.attributes.binary=jpegPhoto objectGUID
 ```
 
-Giá trị là danh sách **tên thuộc tính phân cách bằng khoảng trắng** mà provider cần coi là nhị phân. Cấu hình này hữu ích nhất khi server trả thuộc tính đặc thù, chẳng hạn `objectGUID`, mà provider chưa tự nhận diện. Không thể thay thế việc kiểm tra schema bằng cách đánh dấu bừa tất cả các attribute là binary.
+The value is a **space-separated list of attribute names** that the provider should treat as binary. This setting is most useful when the server returns provider-specific attributes, such as `objectGUID`, that the JNDI provider does not automatically recognize. You cannot replace schema verification by blindly marking every attribute as binary.
 
-Khi tạo `LdapContextSource` thủ công, có thể bổ sung môi trường cho JNDI:
+When creating `LdapContextSource` manually, you can add this JNDI environment property:
 
 ```java
 import java.util.HashMap;
@@ -118,7 +118,7 @@ LdapContextSource source = new LdapContextSource();
 source.setUrl("ldaps://ldap.example.org:636");
 source.setBase("dc=example,dc=org");
 source.setUserDn("uid=svc-reader,ou=service,dc=example,dc=org");
-source.setPassword(bindPassword); // Lấy từ nguồn bí mật của ứng dụng.
+source.setPassword(bindPassword); // Retrieved from application secret store.
 
 Map<String, Object> env = new HashMap<>();
 env.put(
@@ -127,21 +127,21 @@ env.put(
 );
 source.setBaseEnvironmentProperties(env);
 
-// Khi quản lý bean bằng Spring, vòng đời bean sẽ gọi afterPropertiesSet().
+// When managed as a Spring bean, the bean lifecycle invokes afterPropertiesSet().
 ```
 
-Nếu ứng dụng đã dùng cấu hình tự động của Spring Boot, hãy áp dụng tùy chọn môi trường theo cơ chế cấu hình `ContextSource` thực tế của ứng dụng, tránh khai báo thêm bean khiến cấu hình kết nối hiện có bị thay thế. Việc đặt thuộc tính JNDI này chỉ điều khiển **phản ánh kiểu dữ liệu phía client**, không sửa schema của server.
+If your application already uses Spring Boot auto-configuration, apply environment options through the application's existing `ContextSource` configuration mechanism rather than declaring an extra bean that overrides existing connection settings. Setting this JNDI property only controls **client-side type mapping**; it does not alter the server schema.
 
-## 4. Đọc thuộc tính byte bằng `LdapTemplate`
+## 4. Reading Byte Attributes with `LdapTemplate`
 
-Giả sử:
+Assume:
 
-- LDAP server dùng TLS tại `ldaps://ldap.example.org:636`.
-- `ContextSource` có base `dc=example,dc=org`.
-- Entry cần tra cứu có DN đầy đủ `uid=lan,ou=people,dc=example,dc=org`.
-- Bean `ldapTemplate` đã được cấu hình và inject; tài khoản bind có quyền đọc `jpegPhoto`.
+- The LDAP server uses TLS at `ldaps://ldap.example.org:636`.
+- `ContextSource` has base `dc=example,dc=org`.
+- The target entry has full DN `uid=lan,ou=people,dc=example,dc=org`.
+- The `ldapTemplate` bean is configured and injected; the bind account has permission to read `jpegPhoto`.
 
-Dựng tên tương đối bằng `LdapNameBuilder`, rồi dùng `lookup`:
+Build the relative name with `LdapNameBuilder`, then call `lookup`:
 
 ```java
 import javax.naming.Name;
@@ -150,7 +150,7 @@ import org.springframework.ldap.core.AttributesMapper;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// Trong một service đã có field hoặc constructor-injected ldapTemplate:
+// Inside a service with a field- or constructor-injected ldapTemplate:
 Name relativeDn = LdapNameBuilder.newInstance()
     .add("ou", "people")
     .add("uid", "lan")
@@ -167,7 +167,7 @@ byte[] photo = ldapTemplate.lookup(
         Object raw = attribute.get();
         if (!(raw instanceof byte[])) {
             throw new IllegalStateException(
-                "Giá trị jpegPhoto phải là byte[]"
+                "jpegPhoto value must be byte[]"
             );
         }
         return ((byte[]) raw).clone();
@@ -175,25 +175,25 @@ byte[] photo = ldapTemplate.lookup(
 );
 
 if (photo == null) {
-    // Entry tồn tại, nhưng không có jpegPhoto.
+    // Entry exists, but has no jpegPhoto.
 } else {
-    // Kiểm tra kích thước/định dạng trước khi sử dụng.
+    // Validate size/format before using.
 }
 ```
 
-**Cần phân biệt ba kết quả:**
+**Distinguish three outcomes:**
 
-1. **Entry tồn tại và có ảnh:** trả về `byte[]` chứa dữ liệu ảnh.
-2. **Entry tồn tại nhưng thiếu ảnh:** ví dụ trên trả về `null`; bạn có thể thay bằng `Optional` trong lớp service.
-3. **Entry không tồn tại hoặc bị từ chối:** thao tác LDAP có thể ném ngoại lệ do Spring chuyển đổi từ lỗi LDAP/JNDI; không nên tự động diễn giải mọi ngoại lệ thành “không có ảnh”.
+1. **Entry exists and has a photo:** returns a `byte[]` containing the image data.
+2. **Entry exists but has no photo:** the example returns `null`; you can substitute `Optional` in your service layer.
+3. **Entry does not exist or access is denied:** the LDAP operation may throw an exception translated by Spring from the LDAP/JNDI error; do not automatically interpret every exception as "no photo".
 
-DN gửi đến `lookup` là **tương đối** khi `ContextSource` đã thiết lập base. Nếu tự ghép thêm `dc=example,dc=org` vào tên tương đối, ứng dụng có thể truy cập sai DN.
+The DN passed to `lookup` is **relative** when `ContextSource` already configures a base. If you also append `dc=example,dc=org` to the relative name, the application may target the wrong DN.
 
-Ngoài `LdapTemplate`, các đường truy cập khác như `LdapClient` hoặc LDAP ODM vẫn phải tôn trọng **cùng schema và kiểu giá trị**. Nếu dùng ODM ánh xạ sang một trường `byte[]`, hãy xác minh bộ chuyển đổi và quy tắc mapping thực tế trước khi đưa vào sử dụng.
+Beyond `LdapTemplate`, other access APIs such as `LdapClient` or LDAP ODM must still respect **the same schema and value types**. If using ODM to map to a `byte[]` field, verify the actual converter and mapping rules before putting it into production.
 
-## 5. Cập nhật dữ liệu binary cho entry đã tồn tại
+## 5. Updating Binary Data on an Existing Entry
 
-Có thể dùng `ModificationItem` và `BasicAttribute` của JNDI cùng `LdapTemplate.modifyAttributes` để thay thế ảnh.
+You can use JNDI's `ModificationItem` and `BasicAttribute` with `LdapTemplate.modifyAttributes` to replace a photo.
 
 ```java
 import java.nio.file.Files;
@@ -204,12 +204,12 @@ import javax.naming.directory.DirContext;
 import javax.naming.directory.ModificationItem;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// Trong một service đã có ldapTemplate:
+// Inside a service with ldapTemplate:
 byte[] jpeg = Files.readAllBytes(Path.of("avatar.jpg"));
 
-final int maxPhotoBytes = 256 * 1024; // Giới hạn ví dụ.
+final int maxPhotoBytes = 256 * 1024; // Example limit.
 if (jpeg.length == 0 || jpeg.length > maxPhotoBytes) {
-    throw new IllegalArgumentException("Kích thước ảnh không hợp lệ");
+    throw new IllegalArgumentException("Invalid image size");
 }
 
 Name relativeDn = LdapNameBuilder.newInstance()
@@ -228,22 +228,22 @@ ldapTemplate.modifyAttributes(
 );
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `Files.readAllBytes(...)` đọc **byte ảnh gốc**, không qua `String`.
-- `BasicAttribute("jpegPhoto", jpeg)` đặt giá trị `byte[]` cho thuộc tính.
-- `DirContext.REPLACE_ATTRIBUTE` thay nội dung thuộc tính hiện có (hoặc thêm nó nếu chưa có, tùy điều kiện cập nhật và server).
-- `ldapTemplate.modifyAttributes(...)` gửi yêu cầu đến server. Server xác thực schema, giới hạn kích thước, quyền ghi và các ràng buộc khác.
+- `Files.readAllBytes(...)` reads the **raw image bytes**, without going through a `String`.
+- `BasicAttribute("jpegPhoto", jpeg)` assigns the `byte[]` value to the attribute.
+- `DirContext.REPLACE_ATTRIBUTE` replaces the existing attribute contents (or adds it if absent, depending on update conditions and server behavior).
+- `ldapTemplate.modifyAttributes(...)` sends the request to the server. The server validates schema, size limits, write permissions, and other constraints.
 
-Đoạn code nhằm minh họa cập nhật attribute, chưa phải pipeline upload ảnh đầy đủ. Với dữ liệu từ người dùng, cần xác minh đó thật sự là JPEG trước khi lưu, đặt giới hạn dung lượng, xử lý quota, kiểm soát quyền cập nhật entry và quản lý lỗi. Không dùng một DN do người dùng tùy ý cung cấp để cập nhật ảnh ở bất kỳ entry nào.
+This snippet only illustrates updating an attribute, not a full image upload pipeline. For user-supplied input, verify it is genuinely a JPEG before saving, enforce size limits, manage quotas, enforce entry update authorization, and handle errors properly. Never use an arbitrary user-supplied DN to update photos on arbitrary entries.
 
-**Lưu ý:** Nếu attribute có thể chứa nhiều giá trị, thao tác `REPLACE_ATTRIBUTE` bằng một giá trị sẽ **thay thế tập giá trị hiện tại**. Hãy cân nhắc `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE` hoặc quy trình cập nhật theo schema và yêu cầu nghiệp vụ. Ảnh `jpegPhoto` thường được ứng dụng dùng như một giá trị đơn, nhưng khả năng đa trị phải theo schema của server.
+**Note:** If an attribute can hold multiple values, `REPLACE_ATTRIBUTE` with a single value will **replace the entire current value set**. Consider `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE`, or an update flow appropriate for the schema and business requirements. `jpegPhoto` is commonly used by applications as a single value, though multi-valued capability depends on the server schema.
 
-## 6. Byte, Base64, văn bản và LDIF: bốn khái niệm khác nhau
+## 6. Bytes, Base64, Text, and LDIF: Four Different Concepts
 
-### Base64 là cách **biểu diễn** byte thành văn bản
+### Base64 Is a Way to **Represent** Bytes as Text
 
-Nhiều REST API, cấu hình hoặc hệ thống xuất dữ liệu cần một chuỗi có thể in ra. Base64 chuyển byte sang chuỗi ký tự ASCII; khi giải mã Base64, ta khôi phục được **đúng dãy byte ban đầu**.
+Many REST APIs, configurations, or export systems require printable strings. Base64 converts bytes into an ASCII character string; decoding Base64 recovers the **exact original byte sequence**.
 
 ```java
 import java.util.Arrays;
@@ -258,25 +258,25 @@ byte[] decoded = Base64.getDecoder().decode(encoded);
 System.out.println(Arrays.equals(original, decoded)); // true
 ```
 
-**Base64 không phải mã hóa bảo mật**, cũng không làm dữ liệu trở thành kiểu văn bản. Đừng đưa Base64 vào `BasicAttribute("jpegPhoto", ...)` nếu server mong dữ liệu ảnh thô; khi đó server sẽ nhận **byte của chuỗi Base64** hoặc giá trị không đúng cú pháp thay vì ảnh JPEG.
+**Base64 is not security encryption**, nor does it make binary data into text. Do not pass Base64 into `BasicAttribute("jpegPhoto", ...)` if the server expects raw image bytes; otherwise the server receives the **bytes of the Base64 string** or an invalid syntax value instead of a JPEG image.
 
-Để tránh nhầm giữa các cách truyền:
+To avoid mixing up transfer formats:
 
-| Đầu vào | Giá trị Java | Giá trị gửi vào `jpegPhoto` |
+| Input | Java Value | Value Sent to `jpegPhoto` |
 | --- | --- | --- |
-| File ảnh JPEG | `byte[]` từ `Files.readAllBytes` | Dùng trực tiếp `byte[]` sau khi kiểm tra. |
-| JSON có trường ảnh Base64 | `String` Base64 | Giải mã `Base64.getDecoder().decode(...)` thành `byte[]`. |
-| Chuỗi đường dẫn file | `"avatar.jpg"` | Đọc file để lấy byte; không gửi tên file. |
-| Nội dung văn bản `"hello"` | `String` | Không hợp lệ để thay cho ảnh JPEG nếu schema yêu cầu ảnh. |
+| JPEG image file | `byte[]` from `Files.readAllBytes` | Pass `byte[]` directly after validation. |
+| JSON with a Base64 image field | Base64 `String` | Decode with `Base64.getDecoder().decode(...)` to `byte[]`. |
+| File path string | `"avatar.jpg"` | Read the file to obtain bytes; do not send the filename. |
+| Text content `"hello"` | `String` | Invalid as a replacement for a JPEG photo if the schema requires an image. |
 
-### LDIF dùng một hoặc hai dấu hai chấm
+### LDIF Uses One or Two Colons
 
-[LDIF theo RFC 2849](https://www.rfc-editor.org/rfc/rfc2849) mô tả dữ liệu LDAP dưới dạng văn bản:
+[LDIF per RFC 2849](https://www.rfc-editor.org/rfc/rfc2849) describes LDAP data in text form:
 
-- `attribute: value`: giá trị được viết trực tiếp theo cú pháp LDIF.
-- `attribute:: base64-value`: giá trị được biểu diễn bằng **Base64** trong file LDIF.
+- `attribute: value`: value written directly in LDIF syntax.
+- `attribute:: base64-value`: value represented in **Base64** inside the LDIF file.
 
-Ví dụ, **cùng một chuỗi văn bản** có thể biểu diễn dưới hai dạng:
+For example, **the same text string** can be represented in either form:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -290,11 +290,11 @@ sn: Nguyen
 description:: SGVsbG8sIExEQVAh
 ```
 
-Dòng `description:: SGVsbG8sIExEQVAh` biểu diễn giá trị `description` là **`Hello, LDAP!`**. Vì vậy, dấu `::` trong LDIF chỉ nói rằng giá trị trong **file này được mã hóa Base64**, **không khẳng định** schema của `description` là binary.
+The line `description:: SGVsbG8sIExEQVAh` represents a `description` value of **`Hello, LDAP!`**. Thus, `::` in LDIF only indicates that the value in **this file is Base64-encoded**; it does **not imply** that `description`'s schema syntax is binary.
 
-Đối với ảnh JPEG, dạng LDIF dùng `jpegPhoto::` rồi đến Base64 của **byte JPEG thực**. Khi chuyển đổi file lớn, công cụ xuất LDIF có thể xuống dòng và thụt đầu dòng theo quy tắc folding của LDIF. Không nên tự ghép/loại bỏ khoảng trắng tùy tiện trong nội dung Base64.
+For JPEG images, the LDIF form uses `jpegPhoto::` followed by the Base64 encoding of the **actual JPEG bytes**. When exporting large files, LDIF tools may wrap lines and indent continuation lines per LDIF folding rules. Do not arbitrarily splice or strip whitespace inside Base64 content.
 
-Ví dụ tạo Base64 từ byte thực bằng Java:
+Example generating Base64 from raw bytes in Java:
 
 ```java
 import java.nio.file.Files;
@@ -305,19 +305,19 @@ byte[] jpegBytes = Files.readAllBytes(Path.of("avatar.jpg"));
 String jpegBase64 = Base64.getEncoder().encodeToString(jpegBytes);
 
 System.out.println("jpegPhoto:: " + jpegBase64);
-// Dòng in ra minh họa giá trị; để tạo file LDIF thực tế
-// còn cần dn, cấu trúc entry hoặc changetype và quy tắc gấp dòng.
+// Printed line illustrates the value; to build a real LDIF file
+// you also need dn, entry structure or changetype, and line-folding rules.
 ```
 
-Đừng nhầm `;binary` trong **attribute description** với `::` trong **file LDIF**: chúng thuộc hai lớp cú pháp khác nhau.
+Do not confuse `;binary` in an **attribute description** with `::` in an **LDIF file**: they belong to two different syntactic layers.
 
-## 7. Tích hợp chứng chỉ và GUID nhị phân
+## 7. Integrating Certificates and Binary GUIDs
 
-### Chứng chỉ X.509
+### X.509 Certificates
 
-Chứng chỉ lưu trong LDAP có thể được trả về dạng byte theo attribute `userCertificate;binary`, tùy server và cơ chế truy xuất. **DER** là cách mã hóa nhị phân thông dụng của chứng chỉ; `PEM` thường là chứng chỉ DER được bọc Base64 trong phần văn bản có header/footer.
+Certificates stored in LDAP can be returned as bytes under the `userCertificate;binary` attribute, depending on the server and retrieval mechanism. **DER** is a common binary encoding for certificates; `PEM` is typically a Base64-wrapped DER certificate enclosed in text headers/footers.
 
-Nếu đã nhận đúng `byte[]` chứa chứng chỉ X.509, Java có thể phân tích:
+Once you have received the proper `byte[]` containing an X.509 certificate, Java can parse it:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -333,92 +333,92 @@ public static X509Certificate parseDerCertificate(byte[] derBytes)
 }
 ```
 
-**Phân tích được chứng chỉ không đồng nghĩa đã tin cậy nó.** Nếu dùng chứng chỉ để xác thực danh tính hoặc quyết định bảo mật, ứng dụng phải có chính sách trust, kiểm tra chuỗi chứng chỉ, thời hạn, mục đích sử dụng và những yêu cầu liên quan. Thuộc tính chứng chỉ trong directory cũng **khác** với việc cấu hình TLS để bảo vệ kênh kết nối LDAP.
+**Being able to parse a certificate does not mean trusting it.** If using a certificate for identity authentication or security decisions, the application must enforce a trust policy, validate the certificate chain, validity period, key usage, and related requirements. A certificate attribute stored in the directory is also **distinct** from configuring TLS to protect the LDAP connection channel.
 
-### `objectGUID` trong Active Directory
+### `objectGUID` in Active Directory
 
-Active Directory thường trả thuộc tính `objectGUID` dưới dạng 16 byte. Đừng dùng `new String(guidBytes)` để hiển thị GUID: đây không phải chuỗi UTF-8. Để hiển thị GUID theo định dạng quen thuộc, cần áp dụng **quy tắc thứ tự byte do Active Directory quy định** (một số nhóm byte không theo cùng thứ tự với cách in hex thẳng). Tương tự, khi tra cứu bằng filter theo `objectGUID`, phải tạo filter ở dạng byte/escape đúng quy tắc LDAP thay vì đưa chuỗi UUID hiển thị vào tùy ý.
+Active Directory typically returns the `objectGUID` attribute as 16 bytes. Do not use `new String(guidBytes)` to display a GUID: it is not a UTF-8 string. To format the GUID in its standard display representation, apply the **byte-ordering rules defined by Active Directory** (certain byte groups do not follow straight sequential hex printing). Similarly, when querying with a filter on `objectGUID`, construct the filter in escaped byte form per LDAP rules rather than passing a display UUID string directly.
 
-Đây là trường hợp đặc thù; các nhà cung cấp LDAP khác có thể không có attribute này.
+This is a vendor-specific case; other LDAP providers may not have this attribute.
 
-## 8. Bảo vệ dữ liệu byte trong ứng dụng
+## 8. Protecting Byte Data in Applications
 
-Binary attribute có thể tiêu thụ nhiều tài nguyên hơn các thuộc tính văn bản và có thể chứa nội dung nhạy cảm. Khi dùng Spring LDAP trong một dịch vụ, nên thực hiện các kiểm soát theo **mối nguy thực tế**:
+Binary attributes can consume more resources than text attributes and may contain sensitive data. When using Spring LDAP in a service, apply controls aligned with **real-world threats**:
 
-| Rủi ro | Biểu hiện | Cách xử lý |
+| Risk | Symptom | Mitigation |
 | --- | --- | --- |
-| Dữ liệu quá lớn | Tốn RAM/độ trễ, lỗi hạn mức server. | Giới hạn byte trước khi gửi, cấu hình giới hạn API và server. |
-| File giả mạo kiểu | Tệp `.jpg` nhưng chứa dữ liệu không phải JPEG. | Kiểm tra chữ ký định dạng và giải mã bằng thư viện ảnh khi cần; không tin phần mở rộng file. |
-| Dữ liệu nhị phân nhạy cảm | Chứng chỉ, thông tin liên quan danh tính được log. | Không log toàn bộ byte hoặc Base64; ghi log kích thước và định danh tối thiểu. |
-| Truy cập sai entry | DN được dựng từ đầu vào không được kiểm soát. | Ràng buộc nhánh cho phép, kiểm tra quyền và dựng DN/filter bằng API chuyên dụng. |
-| Kênh truyền không bảo vệ | Byte hoặc thông tin đăng nhập đi qua kết nối không mã hóa. | Dùng LDAPS/StartTLS với kiểm tra chứng chỉ server và cấu hình xác thực phù hợp. |
-| Thay thế sai tập giá trị | `REPLACE_ATTRIBUTE` làm mất các giá trị khác. | Kiểm tra schema và chọn thao tác sửa phù hợp. |
+| Oversized data | High RAM usage/latency, server quota errors. | Enforce byte limits before sending; configure API and server limits. |
+| Spoofed file type | `.jpg` file containing non-JPEG data. | Verify format signatures and decode with an image library as needed; do not trust file extensions. |
+| Sensitive binary data | Certificates or identity-related data logged. | Never log full bytes or Base64; log only size and minimal identifiers. |
+| Unauthorized entry access | DN constructed from untrusted input. | Restrict allowed subtrees, enforce permissions, and build DNs/filters with dedicated APIs. |
+| Unprotected transport | Bytes or credentials sent over an unencrypted link. | Use LDAPS/StartTLS with server certificate verification and proper authentication config. |
+| Overwriting value sets | `REPLACE_ATTRIBUTE` drops other values. | Check the schema and choose the appropriate modification operation. |
 
-Với ảnh hoặc file cung cấp qua REST API, hãy cân nhắc không đưa Base64 dung lượng lớn vào JSON nếu có cách truyền tệp phù hợp hơn. Khi bắt buộc dùng Base64, áp dụng giới hạn kích thước **trước và sau giải mã**, tránh tạo bản sao byte không cần thiết và xử lý lỗi Base64 không hợp lệ.
+For images or files submitted via REST APIs, consider avoiding large Base64 payloads inside JSON when multipart/file upload mechanisms are more suitable. When Base64 is required, enforce size limits **before and after decoding**, avoid unnecessary byte array copies, and handle malformed Base64 input cleanly.
 
-### Xử lý ngoại lệ với ngữ cảnh chính xác
+### Exception Handling with Accurate Context
 
-Spring LDAP chuyển nhiều lỗi JNDI/LDAP thành hệ thống ngoại lệ riêng của Spring. Một số tình huống thực tế:
+Spring LDAP translates many JNDI/LDAP errors into Spring's own exception hierarchy. Common practical scenarios:
 
-- **Sai schema hoặc không được phép cập nhật `jpegPhoto`:** kiểm tra `objectClass` của entry, định nghĩa attribute và quyền ghi.
-- **Không tồn tại DN:** phân biệt base của `ContextSource` với DN tương đối.
-- **Đọc về `String` thay vì `byte[]`:** xem lại đặc tả attribute, binary attribute handling của JNDI và thuộc tính môi trường `java.naming.ldap.attributes.binary`.
-- **Dữ liệu ảnh không mở được:** xác minh byte ban đầu có thực sự là JPEG và có bị mã hóa/giải mã Base64 sai bước hay không.
-- **Server từ chối kích thước:** kiểm tra hạn mức ở máy chủ, ở ứng dụng, ở reverse proxy hoặc API gateway.
+- **Schema error or unauthorized `jpegPhoto` update:** check the entry's `objectClass`, attribute definition, and write permissions.
+- **DN does not exist:** distinguish the `ContextSource` base from the relative DN.
+- **Returned `String` instead of `byte[]`:** review the attribute specification, JNDI binary attribute handling, and the `java.naming.ldap.attributes.binary` environment property.
+- **Unopenable image data:** verify the original bytes were truly JPEG and whether Base64 encoding/decoding was misapplied at some step.
+- **Server rejects size:** check limits on the directory server, application, reverse proxy, or API gateway.
 
-Không trả ra phản hồi HTTP toàn bộ thông điệp LDAP thô khi thông điệp có thể chứa DN nội bộ hoặc thông tin nhạy cảm. Phần lỗi công khai nên có mã lỗi nghiệp vụ rõ ràng; chi tiết kỹ thuật đưa vào log theo chính sách bảo mật.
+Do not return raw LDAP error messages in HTTP responses when those messages might leak internal DNs or sensitive details. Public errors should use clear business error codes; technical details belong in logs per security policy.
 
-## 9. Kiểm thử việc đọc/ghi binary
+## 9. Testing Binary Reads and Writes
 
-Một kiểm thử tích hợp với LDAP test server có **schema và quyền tương tự môi trường thật** giúp tránh lỗi do sự khác nhau giữa provider hoặc server. Bài kiểm thử nên xác minh:
+An integration test against an LDAP test server with **similar schema and permissions to production** prevents surprises from provider or server differences. Tests should verify:
 
-1. **Đọc đúng byte:** lưu một mẫu JPEG nhỏ và so sánh các byte đọc lại với byte ban đầu bằng `Arrays.equals(expected, actual)`.
-2. **Không có ảnh:** entry tồn tại nhưng thiếu `jpegPhoto` phải được xử lý đúng, không nhầm với lỗi entry không tồn tại.
-3. **Thay thế:** cập nhật ảnh mới, đọc lại và xác nhận byte cũ đã được thay; kiểm tra tác dụng của `REPLACE_ATTRIBUTE` nếu thuộc tính có nhiều giá trị.
-4. **Kiểu dữ liệu:** xác nhận provider trả `byte[]` và cấu hình binary attributes được áp dụng đúng.
-5. **Quyền/giới hạn:** tài khoản chỉ có quyền đọc không được phép thay ảnh; ảnh vượt mức phải bị từ chối ở lớp ứng dụng.
-6. **Chứng chỉ hoặc GUID:** nếu ứng dụng hỗ trợ, kiểm tra dữ liệu sau khi chuyển đổi sang đối tượng ứng dụng và ngược lại.
+1. **Accurate byte reads:** store a small sample JPEG and compare retrieved bytes against original bytes using `Arrays.equals(expected, actual)`.
+2. **Missing photo:** an existing entry without `jpegPhoto` must be handled properly, not confused with a missing entry error.
+3. **Replacement:** update with a new photo, read it back, and verify the old bytes were replaced; check `REPLACE_ATTRIBUTE` behavior if the attribute is multi-valued.
+4. **Data type:** confirm the provider returns `byte[]` and binary attribute settings are properly applied.
+5. **Permissions/limits:** a read-only account must not be allowed to change photos; oversized images must be rejected at the application layer.
+6. **Certificates or GUIDs:** if supported by your application, verify data round-trips cleanly to application objects and back.
 
-Ví dụ so sánh dữ liệu binary:
+Example binary data comparison:
 
 ```java
 import java.util.Arrays;
 
 public static void assertSamePhoto(byte[] expected, byte[] actual) {
     if (!Arrays.equals(expected, actual)) {
-        throw new AssertionError("Byte ảnh không khớp");
+        throw new AssertionError("Image bytes do not match");
     }
 }
 ```
 
-Không dùng `expected.toString()` hoặc `expected.equals(actual)` để so sánh nội dung mảng `byte[]`: hai cách này không so sánh từng byte của mảng. Khi cần kiểm tra mã hóa Base64, hãy so sánh **byte sau khi giải mã** với dữ liệu gốc.
+Never use `expected.toString()` or `expected.equals(actual)` to compare `byte[]` contents: neither compares the array element by element. When testing Base64 encoding, compare the **decoded bytes** against the original data.
 
-## 10. Tình huống thực hành và lời giải
+## 10. Practice Scenario and Solutions
 
-Một dịch vụ hồ sơ nhân viên dùng Spring LDAP. Mỗi nhân viên có DN dạng `uid=<mã>,ou=people,dc=example,dc=org`. Người dùng cập nhật ảnh đại diện bằng cách tải lên file `photo.jpg`. `ContextSource` đặt base `dc=example,dc=org`.
+An employee profile service uses Spring LDAP. Each employee has a DN of the form `uid=<id>,ou=people,dc=example,dc=org`. Users update their avatar by uploading a `photo.jpg` file. `ContextSource` sets the base to `dc=example,dc=org`.
 
-**Câu hỏi 1.** Nên ghi gì vào `jpegPhoto`: đường dẫn `photo.jpg`, chuỗi Base64 của ảnh hay byte JPEG?
+**Question 1.** What should be written to `jpegPhoto`: the path `photo.jpg`, a Base64 string of the image, or the JPEG bytes?
 
-**Trả lời:** Ghi **byte JPEG thực** dưới dạng `byte[]` cho API cập nhật attribute; Base64 chỉ dùng khi giao tiếp qua lớp yêu cầu biểu diễn văn bản, chẳng hạn LDIF hoặc JSON.
+**Answer:** Write the **actual JPEG bytes** as a `byte[]` to the attribute update API; Base64 is only used when crossing a layer that requires text representation, such as LDIF or JSON.
 
-**Câu hỏi 2.** Tên tương đối để `LdapTemplate` sửa ảnh của người dùng có `uid=lan` là gì?
+**Question 2.** What is the relative name for `LdapTemplate` to update the photo for the user with `uid=lan`?
 
-**Trả lời:** `uid=lan,ou=people`. Hậu tố `dc=example,dc=org` đã nằm trong base của `ContextSource`; nên dựng `Name` bằng `LdapNameBuilder`.
+**Answer:** `uid=lan,ou=people`. The `dc=example,dc=org` suffix is already configured as the base on `ContextSource`; build the `Name` using `LdapNameBuilder`.
 
-**Câu hỏi 3.** Vì sao `description:: SGVsbG8sIExEQVAh` trong LDIF không có nghĩa `description` là thuộc tính binary?
+**Question 3.** Why does `description:: SGVsbG8sIExEQVAh` in LDIF not mean `description` is a binary attribute?
 
-**Trả lời:** `::` báo rằng **file LDIF** đang mã hóa giá trị bằng Base64. Schema của `description` vẫn có thể yêu cầu cú pháp văn bản; Base64 không sửa schema.
+**Answer:** `::` indicates that the **LDIF file** encodes the value in Base64. The schema for `description` can still require text syntax; Base64 does not change the schema.
 
-**Câu hỏi 4.** Sau `lookup`, `attrs.get("jpegPhoto").get()` trả `String` và code ép kiểu bị lỗi. Nên xử lý thế nào?
+**Question 4.** After `lookup`, `attrs.get("jpegPhoto").get()` returns a `String` and casting fails. How should you handle this?
 
-**Trả lời:** Không chuyển String tùy tiện thành byte ảnh. Kiểm tra schema của `jpegPhoto`, provider JNDI, giá trị trả về và cấu hình `java.naming.ldap.attributes.binary` nếu cần; xác minh lại với LDAP server trước khi xử lý tiếp.
+**Answer:** Do not arbitrarily convert the String into image bytes. Inspect the schema for `jpegPhoto`, the JNDI provider, the returned value, and configure `java.naming.ldap.attributes.binary` if needed; re-verify against the LDAP server before proceeding.
 
-**Câu hỏi 5.** Có thể kiểm tra ảnh sau khi đọc về bằng `firstBytes.toString().equals(secondBytes.toString())` không?
+**Question 5.** Can you verify a retrieved image using `firstBytes.toString().equals(secondBytes.toString())`?
 
-**Trả lời:** Không. Dùng `Arrays.equals(firstBytes, secondBytes)` để so sánh nội dung, và dùng bộ giải mã JPEG nếu cần kiểm tra ảnh hợp lệ.
+**Answer:** No. Use `Arrays.equals(firstBytes, secondBytes)` to compare contents, and use a JPEG decoder if you need to validate the image itself.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**LDAP truyền các giá trị dưới dạng octet, nhưng schema mới quyết định ý nghĩa của chúng.** Trong Spring LDAP, dữ liệu như `jpegPhoto` cần được xử lý bằng byte; `;binary` là một tùy chọn truyền có quy tắc riêng, còn `::` trong LDIF chỉ đánh dấu biểu diễn Base64 của giá trị. Khi đọc và cập nhật, hãy dùng `LdapTemplate` với `Attributes`/`ModificationItem`, xác nhận kiểu `byte[]` và giới hạn kích thước, đồng thời để schema và quyền của máy chủ quyết định thao tác có hợp lệ hay không.
+**LDAP transmits values as octets, but the schema determines their meaning.** In Spring LDAP, data such as `jpegPhoto` must be handled as bytes; `;binary` is a transfer option with specific rules, while `::` in LDIF merely marks a Base64 representation of a value. When reading and updating, use `LdapTemplate` with `Attributes`/`ModificationItem`, verify `byte[]` types and size limits, and let the server's schema and permissions govern operation validity.
 
-Tài liệu nền để tra cứu khi cần: [RFC 4512 – LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512), [RFC 4517 – LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517), [RFC 4522 – LDAP Binary Encoding Option](https://www.rfc-editor.org/rfc/rfc4522), [RFC 4523 – LDAP Schema Definitions for X.509 Certificates](https://www.rfc-editor.org/rfc/rfc4523) và [RFC 2849 – LDIF](https://www.rfc-editor.org/rfc/rfc2849).
+Core reference documents when needed: [RFC 4512 – LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512), [RFC 4517 – LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517), [RFC 4522 – LDAP Binary Encoding Option](https://www.rfc-editor.org/rfc/rfc4522), [RFC 4523 – LDAP Schema Definitions for X.509 Certificates](https://www.rfc-editor.org/rfc/rfc4523), and [RFC 2849 – LDIF](https://www.rfc-editor.org/rfc/rfc2849).

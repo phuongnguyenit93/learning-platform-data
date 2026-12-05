@@ -1,19 +1,19 @@
-# Module phụ thuộc vào type chưa thuộc module nào
+# Module Dependencies on Types Not Assigned to Any Module
 
-Khi Spring Modulith kiểm tra kiến trúc, không phải mọi kiểu Java mà một application module sử dụng đều thuộc về một application module khác. Một type có thể nằm ngay trong package gốc của ứng dụng, hoặc nằm ngoài các package được nhận diện là module. Spring Modulith xem những type đó là **code chưa được gán cho application module nào**.
+When Spring Modulith checks architecture, not every Java type used by an application module belongs to another application module. A type might reside directly in the application's root package, or outside the packages recognized as modules. Spring Modulith treats such types as **code not assigned to any application module**.
 
-Điểm quan trọng là quy tắc `allowedDependencies` kiểm soát phụ thuộc giữa các application module. Theo mô hình mặc định, code trong một module vẫn có thể tham chiếu type chưa thuộc module nào, kể cả khi module đã khai báo danh sách dependency được phép. Vì vậy, cần hiểu rõ type đang thuộc module nào trước khi diễn giải kết quả kiểm tra.
+The key point is that the `allowedDependencies` rule controls dependencies between application modules. Under the default model, code inside a module can still reference types that do not belong to any module, even if the module has declared an allowed dependency list. Therefore, you need to understand which module a type belongs to before interpreting verification results.
 
-## 1. Vì sao có type không thuộc application module?
+## 1. Why do types exist outside any application module?
 
-Theo chiến lược phát hiện mặc định, package chứa lớp `@SpringBootApplication` là application root package. Các package con trực tiếp của nó được nhận diện là application module. Các type nằm trực tiếp trong application root package không tự tạo thành một module nghiệp vụ.
+Under the default detection strategy, the package containing the `@SpringBootApplication` class is the application root package. Its direct sub-packages are recognized as application modules. Types residing directly in the application root package do not automatically form a business module.
 
-Ví dụ:
+For example:
 
 ```text
 com.example.shop                    # Application root package
 ├── ShopApplication.java
-├── RequestMetadata.java             # Chưa thuộc application module nào
+├── RequestMetadata.java             # Does not belong to any application module
 ├── catalog                          # Application module
 │   └── ProductCatalog.java
 └── orders                           # Application module
@@ -21,17 +21,17 @@ com.example.shop                    # Application root package
         └── OrderService.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `com.example.shop.catalog` là base package của module `catalog`.
-- `com.example.shop.orders` là base package của module `orders`.
-- `com.example.shop.RequestMetadata` nằm trực tiếp trong application root package nên không thuộc module `catalog` hoặc `orders`, cũng không tự tạo thành một module thứ ba.
+- `com.example.shop.catalog` is the base package of the `catalog` module.
+- `com.example.shop.orders` is the base package of the `orders` module.
+- `com.example.shop.RequestMetadata` resides directly in the application root package, so it belongs to neither `catalog` nor `orders`, nor does it form a third module on its own.
 
-Spring Modulith xây dựng mô hình module từ package arrangement. Vì vậy, một type có thể được Java sử dụng bình thường mà không được gán vào một application module trong mô hình kiến trúc.
+Spring Modulith builds the module model from the package arrangement. Hence, a type can be used normally in Java without being assigned to an application module in the architectural model.
 
-## 2. Dependency đến type chưa được gán module
+## 2. Dependencies on unassigned types
 
-Giả sử `RequestMetadata` là một kiểu dữ liệu thuần Java được đặt ở application root package:
+Suppose `RequestMetadata` is a plain Java data type placed in the application root package:
 
 ```java
 package com.example.shop;
@@ -42,7 +42,7 @@ public record RequestMetadata(UUID requestId, String source) {
 }
 ```
 
-Module `orders` có thể sử dụng type này:
+The `orders` module can use this type:
 
 ```java
 package com.example.shop.orders.internal;
@@ -52,18 +52,18 @@ import com.example.shop.RequestMetadata;
 class OrderService {
 
     void createOrder(RequestMetadata metadata) {
-        // Xử lý đơn hàng với metadata của request.
+        // Process the order with the request metadata.
     }
 }
 ```
 
-Về mặt Java, đây là một tham chiếu type thông thường. Về mặt Spring Modulith, `RequestMetadata` chưa thuộc application module nào, nên tham chiếu này không tạo ra quan hệ phụ thuộc từ `orders` sang một module khác.
+From Java's standpoint, this is an ordinary type reference. From Spring Modulith's standpoint, `RequestMetadata` does not belong to any application module, so this reference does not create a dependency relationship from `orders` to another module.
 
-Điều đó hữu ích cho những type nền tảng hoặc hạ tầng nhỏ được dùng chung, nhưng không có trách nhiệm nghiệp vụ độc lập. Tuy nhiên, việc một type chưa được gán module không có nghĩa nó là một API module công khai. Nó chỉ nằm ngoài các ranh giới module mà Spring Modulith đang mô hình hóa.
+This is useful for small foundational or infrastructure types that are shared without carrying independent business responsibility. However, the fact that a type is not assigned to a module does not make it a public module API. It simply lies outside the module boundaries that Spring Modulith models.
 
-## 3. allowedDependencies vẫn cho phép type ngoài module
+## 3. allowedDependencies still permits non-module types
 
-Một module có thể khai báo danh sách module mà nó được phép phụ thuộc bằng `@ApplicationModule` trong `package-info.java`:
+A module can declare the list of modules it is allowed to depend on using `@ApplicationModule` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -72,24 +72,24 @@ Một module có thể khai báo danh sách module mà nó được phép phụ 
 package com.example.shop.orders;
 ```
 
-Khai báo này giới hạn code trong `orders` chỉ được phụ thuộc vào module `catalog` trong số các application module. Type không được gán cho application module nào, như `com.example.shop.RequestMetadata`, vẫn được phép tham chiếu.
+This declaration restricts code in `orders` to depend only on the `catalog` module among application modules. Types not assigned to any application module, such as `com.example.shop.RequestMetadata`, are still permitted to be referenced.
 
-Có thể phân biệt các trường hợp như sau:
+The cases can be distinguished as follows:
 
-| Type mà `orders` tham chiếu | Có thuộc application module? | Kết quả theo allow-list trên |
+| Type referenced by `orders` | Belongs to an application module? | Result under the allow-list above |
 |---|---|---|
-| `com.example.shop.catalog.ProductCatalog` | Có, thuộc `catalog` | Được phép |
-| `com.example.shop.inventory.StockAvailability` | Có, thuộc `inventory` | Bị từ chối vì `inventory` chưa được cho phép |
-| `com.example.shop.RequestMetadata` | Không thuộc module nào | Được phép |
-| `java.util.UUID` | Không phải application module của ứng dụng | Không tạo dependency giữa các application module |
+| `com.example.shop.catalog.ProductCatalog` | Yes, belongs to `catalog` | Allowed |
+| `com.example.shop.inventory.StockAvailability` | Yes, belongs to `inventory` | Rejected because `inventory` is not allowed |
+| `com.example.shop.RequestMetadata` | Does not belong to any module | Allowed |
+| `java.util.UUID` | Not an application module of the application | Does not create a dependency between application modules |
 
-Như vậy, `allowedDependencies` không phải danh sách mọi package hoặc mọi thư viện mà code có thể import. Nó là danh sách cho phép đối với các application module được Spring Modulith nhận diện.
+Thus, `allowedDependencies` is not a list of every package or library that code may import. It is an allow-list for the application modules recognized by Spring Modulith.
 
-## 4. Type trong package con trực tiếp sẽ được xem là module
+## 4. Types in a direct sub-package will be treated as a module
 
-Một nhầm lẫn thường gặp là cho rằng mọi type dùng chung đều có thể đặt trong package `shared` mà không tạo thêm module. Với chiến lược phát hiện mặc định, điều đó không đúng nếu `shared` là package con trực tiếp của application root.
+A common misconception is thinking that all shared types can be placed in a `shared` package without creating an extra module. Under the default detection strategy, that is not true if `shared` is a direct sub-package of the application root.
 
-Ví dụ:
+For example:
 
 ```text
 com.example.shop
@@ -100,7 +100,7 @@ com.example.shop
 └── orders
 ```
 
-Ở đây, `com.example.shop.shared` được nhận diện là một application module riêng. Khi `orders` tham chiếu `RequestMetadata`, mô hình có dependency từ `orders` sang `shared`. Nếu `orders` đã khai báo `allowedDependencies`, cần cho phép `shared` một cách tường minh:
+Here, `com.example.shop.shared` is recognized as a separate application module. When `orders` references `RequestMetadata`, the model has a dependency from `orders` to `shared`. If `orders` has declared `allowedDependencies`, `shared` must be explicitly permitted:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -109,29 +109,29 @@ com.example.shop
 package com.example.shop.orders;
 ```
 
-Ngược lại, nếu `RequestMetadata` nằm trực tiếp trong `com.example.shop`, nó không được gán vào module `shared` nào cả. Chỉ cần di chuyển một type từ application root package xuống package con trực tiếp, cách Spring Modulith phân loại dependency của nó có thể thay đổi.
+Conversely, if `RequestMetadata` sits directly in `com.example.shop`, it is not assigned to any `shared` module. Simply moving a type from the application root package down into a direct sub-package can change how Spring Modulith classifies dependencies on it.
 
-## 5. Có nên đặt mọi type dùng chung ở application root package?
+## 5. Should all shared types be placed in the application root package?
 
-Không nên dùng application root package như một nơi chứa tất cả các type mà nhiều module muốn chia sẻ. Vì dependency đến type chưa được gán module vẫn được cho phép, việc đặt logic nghiệp vụ vào root package có thể làm cho quan hệ phụ thuộc quan trọng không xuất hiện như một module dependency.
+Do not use the application root package as a dumping ground for every type that multiple modules want to share. Because dependencies on unassigned types remain permitted, placing business logic in the root package can prevent important dependency relationships from showing up as module dependencies.
 
-Hãy chọn vị trí dựa trên trách nhiệm của type:
+Choose a location based on the type's responsibility:
 
-| Loại type | Cách tổ chức phù hợp |
+| Type category | Appropriate organization |
 |---|---|
-| Lớp khởi động và cấu hình ở cấp ứng dụng | Có thể đặt trong application root package |
-| Metadata kỹ thuật nhỏ, trung lập, không sở hữu nghiệp vụ | Có thể đặt ở root nếu thực sự cần dùng chung và không tạo một module riêng |
-| Kiểu hoặc logic có trách nhiệm nghiệp vụ rõ ràng | Đặt trong module nghiệp vụ sở hữu nó |
-| Hợp đồng dùng chung có ý nghĩa độc lập với nhiều module | Cân nhắc một module `shared` có API và trách nhiệm được xác định rõ |
-| Kiểu đến từ JDK hoặc thư viện bên ngoài | Quản lý như dependency bên ngoài; chúng không phải application module của ứng dụng |
+| Application-level startup and configuration classes | Can be placed in the application root package |
+| Small, neutral technical metadata without business ownership | Can be placed at the root if truly shared and not warranting its own module |
+| Types or logic with clear business responsibility | Place inside the business module that owns them |
+| Shared contracts meaningful independently across multiple modules | Consider a `shared` module with clearly defined API and responsibilities |
+| Types from the JDK or external libraries | Manage as external dependencies; they are not application modules of the app |
 
-Nếu tạo module `shared`, hãy giữ nó tập trung vào những abstraction thực sự dùng chung và không để nó phụ thuộc ngược vào các module nghiệp vụ. Một module chia sẻ phụ thuộc vào `orders` trong khi `orders` cũng phụ thuộc vào `shared` sẽ tạo chu trình và làm mất lợi ích của ranh giới.
+If you create a `shared` module, keep it focused on genuinely shared abstractions and do not let it depend back on business modules. A shared module depending on `orders` while `orders` also depends on `shared` creates a cycle and defeats the purpose of boundaries.
 
-Tránh biến `common` hoặc `shared` thành nơi chứa mọi thứ chưa tìm được chủ sở hữu. Một module chia sẻ tốt cần có hợp đồng rõ ràng, phạm vi nhỏ và hướng phụ thuộc dễ giải thích.
+Avoid turning `common` or `shared` into a catch-all for everything without an owner. A good shared module should have clear contracts, small scope, and an easily explainable dependency direction.
 
-## 6. Cách kiểm tra dependency trong mô hình
+## 6. How to inspect dependencies in the model
 
-Ta có thể tạo mô hình và kiểm tra các quy tắc kiến trúc bằng `ApplicationModules.verify()`:
+You can build the model and check architectural rules using `ApplicationModules.verify()`:
 
 ```java
 package com.example.shop;
@@ -148,26 +148,26 @@ class ModularityTests {
 }
 ```
 
-Khi kiểm tra, Spring Modulith phân tích các tham chiếu giữa type thuộc các application module. Nó phát hiện dependency giữa module, kiểm tra chu trình và áp dụng allow-list nếu module khai báo `allowedDependencies`. Tham chiếu tới type chưa được gán module không trở thành dependency đến một application module khác.
+During verification, Spring Modulith analyzes references between types belonging to application modules. It detects inter-module dependencies, checks for cycles, and enforces the allow-list if a module declares `allowedDependencies`. References to unassigned types do not become dependencies on another application module.
 
-Khi cần quan sát cấu trúc, ta có thể duyệt các module được phát hiện:
+When you need to inspect the structure, you can iterate over the discovered modules:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Danh sách này giúp xác nhận `shared` có đang được nhận diện là một module hay không. Nếu một type nằm trực tiếp trong application root package, nó sẽ không xuất hiện như một application module riêng trong danh sách.
+This listing helps confirm whether `shared` is being recognized as a module. If a type resides directly in the application root package, it will not appear as a separate application module in the list.
 
-## 7. Cách xử lý khi gặp dependency đến type chưa thuộc module nào
+## 7. How to handle dependencies on unassigned types
 
-Khi thấy một module phụ thuộc vào type chưa được gán module, hãy lần lượt trả lời:
+When you see a module depending on an unassigned type, answer these questions in order:
 
-1. Type đó đang nằm ở package nào? Nó có nằm trực tiếp trong application root package hay ngoài phạm vi module được phát hiện không?
-2. Type đó chỉ là metadata hoặc abstraction kỹ thuật trung lập, hay đang chứa quy tắc nghiệp vụ?
-3. Nếu type có trách nhiệm nghiệp vụ, module nào nên sở hữu nó? Có nên tạo một application module riêng với API rõ ràng không?
-4. Nếu đã tạo module sở hữu, các module sử dụng có khai báo dependency hợp lệ trong `allowedDependencies` chưa?
+1. Which package is that type located in? Is it directly in the application root package or outside the scope of discovered modules?
+2. Is that type merely neutral technical metadata/abstraction, or does it contain business rules?
+3. If the type carries business responsibility, which module should own it? Should it belong to a dedicated application module with a clear API?
+4. Once an owning module is established, have consuming modules declared the valid dependency in `allowedDependencies`?
 
-Ví dụ, `RequestMetadata` chỉ mang thông tin định danh của request có thể là một type kỹ thuật dùng chung. Nhưng nếu một class `PricingPolicy` chứa quy tắc tính giá sản phẩm, nó nên thuộc module sở hữu nghiệp vụ giá hoặc catalog, thay vì được đặt ở application root chỉ để nhiều module import thuận tiện.
+For example, `RequestMetadata` carrying only request identification info can be a shared technical type. But if a `PricingPolicy` class holds product pricing rules, it should belong to the module owning pricing or catalog business logic, rather than being placed at the application root solely so multiple modules can import it conveniently.
 
-Hãy nhớ rằng một dependency không tạo thành module edge vẫn là một dependency ở cấp mã nguồn. Spring Modulith không dùng allow-list module để kiểm soát mọi tham chiếu Java đến mọi type. Vì vậy, hãy dùng package tree để làm rõ quyền sở hữu và dùng `ApplicationModules.verify()` để kiểm tra các ranh giới module đã mô hình hóa.
+Remember that a dependency that does not form a module edge is still a source-code-level dependency. Spring Modulith does not use module allow-lists to govern every Java reference to every type. Therefore, use the package tree to clarify ownership and use `ApplicationModules.verify()` to check modeled module boundaries.

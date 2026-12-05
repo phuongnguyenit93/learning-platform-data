@@ -1,12 +1,12 @@
-# Đọc package tree trước khi khai báo annotation
+# Reading the Package Tree Before Declaring Annotations
 
-Trước khi thêm `@ApplicationModule` hoặc `@NamedInterface`, hãy đọc cấu trúc package của ứng dụng. Spring Modulith dựa vào package để nhận diện application module và xác định ranh giới giữa API công khai với phần triển khai nội bộ. Nếu chưa hiểu package tree, ta có thể đặt annotation sai vị trí, công khai nhầm package hoặc vô tình chia ứng dụng thành những module kỹ thuật không mong muốn.
+Before adding `@ApplicationModule` or `@NamedInterface`, inspect the application's package structure. Spring Modulith relies on packages to identify application modules and determine the boundary between the public API and internal implementation. Without understanding the package tree, you can place annotations in the wrong location, expose the wrong package, or inadvertently split the application into unintended technical modules.
 
-Một trình tự dễ áp dụng là: xác định package gốc của ứng dụng, tìm các package con trực tiếp, phân loại trách nhiệm của từng package, rồi mới khai báo annotation tại những package cần metadata bổ sung.
+An easy-to-follow sequence is: identify the application root package, locate the direct subpackages, classify each package's responsibility, and only then declare annotations on the packages that need additional metadata.
 
-## 1. Bắt đầu từ package gốc của ứng dụng
+## 1. Starting from the application root package
 
-Giả sử lớp khởi động Spring Boot nằm trong package `com.example.shop`:
+Suppose the Spring Boot launcher class resides in the `com.example.shop` package:
 
 ```java
 package com.example.shop;
@@ -23,17 +23,17 @@ public class ShopApplication {
 }
 ```
 
-Package `com.example.shop` là application root package. Đây là điểm bắt đầu để Spring Modulith khám phá cấu trúc module khi ta khởi tạo:
+The package `com.example.shop` is the application root package. This is the starting point for Spring Modulith to discover the module structure when initializing:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Hãy xác định đúng package của lớp được truyền vào. Nếu chọn một lớp nằm trong package nghiệp vụ con như `com.example.shop.orders`, phạm vi khám phá sẽ bắt đầu từ package đó và có thể bỏ sót các module ngang hàng như `catalog` hoặc `inventory`.
+Make sure to identify the exact package of the class passed in. If you pick a class inside a business subpackage such as `com.example.shop.orders`, the discovery scope starts from that package and may miss peer modules such as `catalog` or `inventory`.
 
-## 2. Nhìn các package con trực tiếp để nhận diện module
+## 2. Looking at direct subpackages to identify modules
 
-Theo quy ước khám phá mặc định, các package con trực tiếp của application root package là những application module. Ví dụ:
+Under the default discovery convention, direct subpackages of the application root package are application modules. For example:
 
 ```text
 com.example.shop                  # Application root package
@@ -49,13 +49,13 @@ com.example.shop                  # Application root package
     └── internal
 ```
 
-Trong cây này, `catalog`, `orders` và `inventory` là các module ngang hàng. Những package sâu hơn như `catalog.internal` và `orders.internal` thuộc phạm vi của module cha; chúng không tự trở thành các module ngang hàng mới theo cách khám phá mặc định.
+In this tree, `catalog`, `orders`, and `inventory` are peer modules. Deeper packages such as `catalog.internal` and `orders.internal` fall within the scope of their parent module; they do not automatically become new peer modules under default discovery.
 
-Đây là lý do package tree cần phản ánh năng lực nghiệp vụ. Nếu một ứng dụng được chia thành `catalog`, `orders` và `inventory`, mỗi module có thể sở hữu dữ liệu, logic và API của mình. Cấu trúc package lúc này cho thấy ranh giới nghiệp vụ ngay cả trước khi ta đọc annotation.
+This is why the package tree needs to reflect business capabilities. If an application is divided into `catalog`, `orders`, and `inventory`, each module can own its data, logic, and APIs. The package structure then reveals business boundaries even before reading any annotations.
 
-## 3. Phân biệt package nghiệp vụ với package kỹ thuật
+## 3. Distinguishing business packages from technical packages
 
-Một cấu trúc như sau thường gây nhầm lẫn:
+A structure like the following often causes confusion:
 
 ```text
 com.example.shop
@@ -66,9 +66,9 @@ com.example.shop
 └── entity
 ```
 
-Với quy ước mặc định, các package con trực tiếp này có thể được Spring Modulith nhận diện như các application module riêng. Tuy nhiên, `controller`, `service`, `repository` và `entity` thường là các lớp kỹ thuật thuộc nhiều năng lực nghiệp vụ khác nhau, chứ không phải bốn module nghiệp vụ độc lập.
+With the default convention, these direct subpackages can be identified by Spring Modulith as separate application modules. However, `controller`, `service`, `repository`, and `entity` are usually technical layers belonging to many different business capabilities, rather than four independent business modules.
 
-Thay vì chia package theo loại lớp ở cấp root, hãy nhóm chúng dưới module sở hữu nghiệp vụ:
+Instead of splitting packages by class type at the root level, group them under the module that owns the business capability:
 
 ```text
 com.example.shop
@@ -95,33 +95,33 @@ com.example.shop
         └── StockService.java
 ```
 
-Trong cấu trúc này, mỗi controller, service và repository nằm trong module nghiệp vụ tương ứng. Nhờ đó, code liên quan đến một năng lực được tập trung cùng nhau và module sở hữu có thể kiểm soát API công khai.
+In this structure, each controller, service, and repository resides in its corresponding business module. As a result, code related to one capability stays grouped together and the owning module can control its public API.
 
-Một package kỹ thuật dùng chung ở cấp root chỉ nên được giữ lại khi nó thực sự là một module có trách nhiệm và hợp đồng riêng. Đừng tạo module `common` hoặc `shared` chỉ để gom những lớp chưa biết đặt ở đâu; hãy xác định rõ quyền sở hữu và hướng phụ thuộc của các thành phần dùng chung.
+A shared technical package at the root level should be kept only when it genuinely is a module with its own responsibilities and contracts. Do not create a `common` or `shared` module simply to collect classes you do not yet know where to place; clearly determine the ownership and dependency direction of shared components.
 
-## 4. Chỉ khai báo @ApplicationModule sau khi đã xác định module root
+## 4. Declaring @ApplicationModule only after identifying the module root
 
-`@ApplicationModule` cung cấp metadata và quy tắc cho một application module. Annotation này thường được đặt trong file `package-info.java` tại package gốc của module, không phải tại application root package của toàn ứng dụng.
+`@ApplicationModule` provides metadata and rules for an application module. This annotation is usually placed in `package-info.java` at the module's root package, not at the application root package of the entire application.
 
-Ví dụ, sau khi xác định `orders` là module nghiệp vụ, ta có thể khai báo:
+For example, after identifying `orders` as a business module, you can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng",
+    displayName = "Order Management",
     allowedDependencies = {"catalog", "inventory::api"}
 )
 package com.example.shop.orders;
 ```
 
-Đọc cây package trước giúp ta biết chính xác vị trí đặt annotation: `com.example.shop.orders` là module root, còn `com.example.shop` là application root. `allowedDependencies` phải tham chiếu đúng tên module và named interface đang tồn tại trong mô hình.
+Reading the package tree first tells us the exact place to put the annotation: `com.example.shop.orders` is the module root, while `com.example.shop` is the application root. `allowedDependencies` must accurately reference existing module names and named interfaces in the model.
 
-Không cần thêm `@ApplicationModule` một cách máy móc vào mọi package con. Trước hết, hãy để cấu trúc package thể hiện module; chỉ bổ sung annotation khi cần đặt metadata hoặc giới hạn phụ thuộc rõ ràng.
+There is no need to mechanically add `@ApplicationModule` to every subpackage. First, let the package structure express the modules; add annotations only when explicit metadata or dependency restrictions are needed.
 
-## 5. Chỉ khai báo @NamedInterface tại sub-package muốn công khai
+## 5. Declaring @NamedInterface only on subpackages you want to expose
 
-Sau khi xác định module root, hãy tìm những sub-package nào cần trở thành API công khai. Theo mặc định, package con của module được xem là nội bộ. Nếu module cần công khai có chọn lọc một nhóm API trong sub-package, hãy dùng `@NamedInterface` ở `package-info.java` của chính sub-package đó.
+After identifying the module root, find which subpackages need to become public APIs. By default, a module's subpackages are treated as internal. If a module needs to selectively expose an API group in a subpackage, use `@NamedInterface` in `package-info.java` of that exact subpackage.
 
-Ví dụ, cây package có thêm API cho các module khác:
+For example, a package tree adding an API for other modules:
 
 ```text
 com.example.shop
@@ -135,41 +135,41 @@ com.example.shop
         └── StockRepository.java
 ```
 
-Nội dung `inventory/api/package-info.java`:
+Contents of `inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.shop.inventory.api;
 ```
 
-Khai báo này công khai package `inventory.api` dưới named interface có tên `api`. Một module khác có thể khai báo phụ thuộc vào `inventory::api`. Package `inventory.internal` vẫn là nội bộ vì nó không được đánh dấu là named interface.
+This declaration exposes the `inventory.api` package under a named interface named `api`. Another module can declare a dependency on `inventory::api`. The `inventory.internal` package remains internal because it is not marked as a named interface.
 
-Điều quan trọng là annotation được đặt ở đúng package mà nó mô tả. Đặt `@NamedInterface` tại `com.example.shop.inventory` sẽ không có cùng ý nghĩa với việc đặt nó tại `com.example.shop.inventory.api`.
+What matters is placing the annotation on the exact package it describes. Putting `@NamedInterface` on `com.example.shop.inventory` does not have the same meaning as putting it on `com.example.shop.inventory.api`.
 
-## 6. Đọc cây package và annotation cùng nhau
+## 6. Reading the package tree and annotations together
 
-Khi xem một module, hãy đọc từ ngoài vào trong:
+When inspecting a module, read from the outside in:
 
-1. Xác định application root package từ lớp khởi động hoặc lớp được truyền cho `ApplicationModules.of(...)`.
-2. Liệt kê các package con trực tiếp và xác định package nào đại diện cho năng lực nghiệp vụ.
-3. Mở từng module root để xem package nào là API mặc định và package nào là implementation nội bộ.
-4. Kiểm tra `package-info.java` tại module root để biết module có `@ApplicationModule` và các quy tắc phụ thuộc nào.
-5. Kiểm tra `package-info.java` ở sub-package để biết package nào được mở bằng `@NamedInterface`.
+1. Identify the application root package from the launcher class or the class passed to `ApplicationModules.of(...)`.
+2. List the direct subpackages and identify which packages represent business capabilities.
+3. Open each module root to see which package is the default API and which packages are internal implementations.
+4. Check `package-info.java` at the module root to see whether the module has `@ApplicationModule` and any dependency rules.
+5. Check `package-info.java` in subpackages to see which packages are opened with `@NamedInterface`.
 
-Bảng sau tóm tắt vị trí và ý nghĩa của từng loại:
+The following table summarizes the location and meaning of each kind:
 
-| Vị trí | Vai trò | Annotation thường gặp |
+| Location | Role | Common annotation |
 |---|---|---|
-| `com.example.shop` | Application root package | Thường không cần annotation module |
-| `com.example.shop.orders` | Module root và API mặc định | `@ApplicationModule` khi cần metadata/quy tắc |
-| `com.example.shop.orders.internal` | Implementation nội bộ | Thường không khai báo named interface |
-| `com.example.shop.inventory.api` | Sub-package được công khai có chọn lọc | `@NamedInterface("api")` |
+| `com.example.shop` | Application root package | Usually no module annotation needed |
+| `com.example.shop.orders` | Module root and default API | `@ApplicationModule` when metadata/rules are needed |
+| `com.example.shop.orders.internal` | Internal implementation | Usually no named interface declared |
+| `com.example.shop.inventory.api` | Selectively exposed subpackage | `@NamedInterface("api")` |
 
-Việc đọc từ package root đến sub-package giúp tránh nhầm annotation cấp module với annotation cấp named interface. Đồng thời, ta có thể phát hiện các package kỹ thuật bị đặt nhầm ở cấp root hoặc những package API được công khai rộng hơn dự định.
+Reading from the root package down to subpackages prevents confusing module-level annotations with named-interface-level annotations. At the same time, you can catch technical packages misplaced at the root level or API packages exposed more broadly than intended.
 
-## 7. Kiểm chứng mô hình sau khi tổ chức package
+## 7. Verifying the model after organizing packages
 
-Sau khi sắp xếp package và thêm annotation cần thiết, hãy kiểm tra mô hình module bằng `verify()`:
+After arranging packages and adding necessary annotations, check the module model with `verify()`:
 
 ```java
 package com.example.shop;
@@ -186,6 +186,6 @@ class ModularityTests {
 }
 ```
 
-Kiểm tra này giúp phát hiện các vi phạm như module phụ thuộc vào package nội bộ của module khác, chu trình phụ thuộc hoặc phụ thuộc không nằm trong danh sách được cho phép. Nếu có lỗi, hãy quay lại package tree và xác định xem ranh giới module, vị trí API hay khai báo phụ thuộc có phản ánh đúng thiết kế hay chưa.
+This check catches violations such as a module depending on another module's internal package, dependency cycles, or dependencies not in the allowed list. If there is an error, revisit the package tree and determine whether module boundaries, API placement, or dependency declarations accurately reflect the design.
 
-Đừng dùng annotation để che đi một package tree chưa hợp lý. Hãy thiết kế cấu trúc theo trách nhiệm nghiệp vụ trước, sau đó dùng annotation để mô tả những ngoại lệ và quy tắc kiến trúc cần thiết. Cách làm này giúp Spring Modulith kiểm chứng một mô hình dễ hiểu, thay vì biến annotation thành cách vá cấu trúc package.
+Do not use annotations to mask an unreasonable package tree. Design the structure around business responsibilities first, then use annotations to express necessary exceptions and architectural rules. This approach lets Spring Modulith verify an understandable model rather than turning annotations into patches for package structure.

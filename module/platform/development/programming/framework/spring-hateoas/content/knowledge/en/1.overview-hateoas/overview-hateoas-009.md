@@ -1,35 +1,35 @@
-# Giới hạn của HATEOAS
+# Limitations of HATEOAS
 
-HATEOAS (Hypermedia as the Engine of Application State) đưa các liên kết và thông tin điều hướng vào biểu diễn tài nguyên. Thay vì phải biết trước mọi URI, client có thể bắt đầu từ một điểm vào đã thỏa thuận, đọc biểu diễn máy chủ trả về rồi đi theo liên kết phù hợp với trạng thái hiện tại.
+HATEOAS (Hypermedia as the Engine of Application State) places links and navigation metadata inside resource representations. Instead of having to know every URI upfront, clients can start from an agreed entry point, read the representation returned by the server, and follow links appropriate to the current state.
 
-Spring HATEOAS hỗ trợ cách thiết kế này bằng các kiểu như `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link` và các bộ dựng liên kết cho Spring MVC. Tuy nhiên, thư viện giúp tạo biểu diễn hypermedia; nó không tự giải quyết mọi vấn đề của thiết kế API. Hiểu rõ giới hạn giúp chọn đúng nơi áp dụng HATEOAS, tránh tạo thêm độ phức tạp mà client không sử dụng được.
+Spring HATEOAS supports this design with types such as `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link`, and link builders for Spring MVC. However, the library helps construct hypermedia representations; it does not automatically solve every API design problem. Understanding its limitations helps you choose where to apply HATEOAS and avoid adding complexity that clients cannot leverage.
 
-## 1. HATEOAS giải quyết vấn đề gì?
+## 1. What problem does HATEOAS solve?
 
-Một API chỉ trả dữ liệu thường buộc client biết trước cấu trúc đường dẫn và quy trình gọi. Ví dụ, sau khi đọc đơn hàng, ứng dụng có thể tự ghép `/orders/{id}/cancel` để hủy đơn. Khi máy chủ thay đổi cấu trúc URI, client phải được cập nhật dù quy tắc nghiệp vụ không đổi.
+A data-only API often forces clients to know path structures and call sequences in advance. For instance, after reading an order, an application might construct `/orders/{id}/cancel` itself to cancel the order. When the server changes URI structure, clients must be updated even when business rules have not changed.
 
-Với HATEOAS, máy chủ trả về tài nguyên cùng những liên kết có ý nghĩa trong ngữ cảnh đó. Client đọc liên kết `self` để nhận diện tài nguyên, `next` để chuyển trang, hoặc một quan hệ nghiệp vụ như `cancel` để biết có đường dẫn liên quan đến thao tác hủy. Máy chủ có thể thay đổi URI đích mà không bắt client tự ghép lại đường dẫn, miễn là client thực sự dựa vào liên kết và ý nghĩa của quan hệ.
+With HATEOAS, the server returns the resource along with links meaningful in that context. The client reads the `self` link to identify the resource, `next` to move to the next page, or a domain relation like `cancel` to discover a path related to cancellation. The server can change target URIs without forcing clients to reassemble paths, provided clients actually rely on links and relation semantics.
 
-HATEOAS hữu ích nhất khi API có nhiều trạng thái, các bước xử lý phụ thuộc vào trạng thái hiện tại, hoặc máy chủ cần kiểm soát những khả năng mà client có thể khám phá tại mỗi thời điểm.
+HATEOAS is most useful when an API has multiple states, steps depend on current state, or the server needs to control which capabilities clients can discover at any given moment.
 
-## 2. Những điều HATEOAS không tự bảo đảm
+## 2. Things HATEOAS does not guarantee on its own
 
-| Kỳ vọng dễ nhầm | Thực tế |
+| Misleading expectation | Reality |
 | --- | --- |
-| Client không cần biết gì về API | Client vẫn cần biết điểm vào ban đầu, media type, cách đọc biểu diễn và ý nghĩa của các quan hệ mà nó quan tâm. |
-| Có liên kết là client biết cách thực hiện thao tác | Một liên kết HAL thông thường chủ yếu cung cấp quan hệ và URI. Nó không nhất thiết mô tả HTTP method, cấu trúc request body, kiểu dữ liệu hay điều kiện tiền đề. |
-| Server đổi URI thì mọi client đều tự thích nghi | Điều này chỉ đúng với client đi theo liên kết và không phụ thuộc vào URI cố định. Client bỏ qua liên kết vẫn bị ràng buộc với cấu trúc cũ. |
-| Liên kết bảo đảm thao tác được phép | Liên kết không thay thế xác thực, phân quyền hoặc kiểm tra trạng thái ở phía server. |
-| HATEOAS thay thế tài liệu API và kiểm thử | Client vẫn cần hợp đồng về media type, quan hệ, dữ liệu và lỗi; đội phát triển vẫn cần kiểm thử hành vi. |
-| HATEOAS loại bỏ nhu cầu quản lý phiên bản | Thay đổi ý nghĩa quan hệ, cấu trúc biểu diễn hoặc quy tắc nghiệp vụ vẫn có thể phá vỡ client. |
+| Clients need to know nothing about the API | Clients still need to know the initial entry point, media type, how to parse representations, and the meaning of the relations they care about. |
+| Having a link means the client knows how to perform the operation | A typical HAL link primarily supplies a relation and a URI. It does not necessarily describe the HTTP method, request body structure, data types, or preconditions. |
+| If the server changes URIs, all clients adapt automatically | This holds only for clients that follow links and do not depend on fixed URIs. Clients that ignore links remain coupled to the old structure. |
+| Links guarantee the operation is permitted | Links do not replace authentication, authorization, or server-side state validation. |
+| HATEOAS replaces API documentation and testing | Clients still need contracts for media types, relations, payloads, and errors; the development team still needs behavioral tests. |
+| HATEOAS eliminates the need for versioning | Changes to relation semantics, representation structure, or business rules can still break clients. |
 
-Các giới hạn này không làm HATEOAS mất giá trị. Chúng xác định phần việc mà hypermedia đảm nhiệm và phần việc vẫn thuộc về hợp đồng API, bảo mật, vận hành và thiết kế client.
+These limitations do not diminish the value of HATEOAS. They clarify what hypermedia handles and what still belongs to API contracts, security, operations, and client design.
 
-## 3. Liên kết không phải là một đặc tả thao tác đầy đủ
+## 3. A link is not a complete operation specification
 
-Trong HAL, liên kết thường có dạng một quan hệ (`rel`) gắn với một `href`, đôi khi có thêm các thuộc tính như `type`, `title` hoặc `hreflang`. Quan hệ cho biết liên kết có ý nghĩa gì trong biểu diễn. Nhưng một liên kết như `cancel` không tự nói rõ client phải gửi `POST`, gửi trường nào trong body, có cần `If-Match` hay không, hoặc nhận những mã lỗi nào.
+In HAL, links usually take the form of a relation (`rel`) paired with an `href`, sometimes with extra attributes such as `type`, `title`, or `hreflang`. The relation states what the link means in the representation. However, a link like `cancel` does not by itself tell the client that it must send `POST`, which fields to include in the body, whether `If-Match` is required, or which error codes it may receive.
 
-Ví dụ, biểu diễn HAL có thể chứa:
+For example, a HAL representation might contain:
 
 ```json
 {
@@ -47,21 +47,21 @@ Ví dụ, biểu diễn HAL có thể chứa:
 }
 ```
 
-Client có thể nhận ra đơn hàng có một liên kết mang quan hệ `cancel`, nhưng HAL thuần không mô tả đầy đủ cách gửi yêu cầu hủy. Hai bên vẫn cần thống nhất hợp đồng cho quan hệ này hoặc dùng một định dạng có thể biểu diễn biểu mẫu và thao tác phong phú hơn. Trong hệ sinh thái Spring HATEOAS, có thể tìm hiểu affordance và HAL-FORMS khi cần mô tả thêm khả năng tương tác. OpenAPI vẫn có ích để công bố schema request/response, mã lỗi và chi tiết kỹ thuật cho công cụ, kiểm thử hoặc client được sinh mã.
+A client can recognize that the order has a link with the `cancel` relation, yet plain HAL does not fully describe how to submit the cancel request. Both sides still need an agreed contract for this relation or a format capable of expressing richer forms and operations. In the Spring HATEOAS ecosystem, you can explore affordances and HAL-FORMS when richer interaction descriptions are needed. OpenAPI also remains useful for publishing request/response schemas, error codes, and technical details for tooling, tests, or generated clients.
 
-Tên quan hệ cũng cần có ngữ nghĩa ổn định. Các quan hệ chuẩn của IANA phù hợp với ý nghĩa phổ biến như `self` hoặc `next`. Quan hệ riêng của miền nghiệp vụ như `cancel`, `approve` hay `shipment` cần được định nghĩa rõ và dùng nhất quán. Nếu client chỉ dựa vào một chuỗi quan hệ tùy ý mà không có quy ước chung, hypermedia không giúp hai bên hiểu nhau.
+Relation names also require stable semantics. Standard IANA relations fit common meanings like `self` or `next`. Domain-specific relations such as `cancel`, `approve`, or `shipment` must be clearly defined and consistently used. If clients merely rely on arbitrary relation strings without shared conventions, hypermedia cannot establish mutual understanding.
 
-## 4. Chi phí triển khai và bảo trì tăng lên
+## 4. Implementation and maintenance costs increase
 
-Để HATEOAS có ích, server phải tạo các liên kết đúng với tài nguyên và trạng thái nghiệp vụ. Khi API có nhiều loại tài nguyên, mỗi loại có các chuyển trạng thái và quan hệ riêng, phần xây dựng representation có thể trở nên dài và khó đồng nhất.
+For HATEOAS to be beneficial, the server must produce links that accurately match resources and business state. When an API spans many resource types, each with its own state transitions and relationships, representation construction can become verbose and hard to keep uniform.
 
-Spring HATEOAS cung cấp các cơ chế như `RepresentationModel`, `EntityModel`, `CollectionModel`, `WebMvcLinkBuilder` và `RepresentationModelAssembler` để tổ chức công việc này. Chúng giảm thao tác ghép URI thủ công và hỗ trợ tái sử dụng, nhưng không tự quyết định quy tắc nghiệp vụ nào làm một liên kết xuất hiện. Nhóm phát triển vẫn phải xác định điều kiện, giữ tên quan hệ ổn định và kiểm thử liên kết được phát ra.
+Spring HATEOAS provides mechanisms such as `RepresentationModel`, `EntityModel`, `CollectionModel`, `WebMvcLinkBuilder`, and `RepresentationModelAssembler` to organize this work. They reduce manual URI string assembly and support reuse, but they do not decide which business rules cause a link to appear. The development team must still define conditions, keep relation names stable, and test emitted links.
 
-Một API có ít endpoint, luồng cố định và client nội bộ được triển khai cùng nhịp có thể không thu được đủ lợi ích để bù chi phí này. Nếu thêm liên kết nhưng client vẫn gọi URL đã mã hóa cứng, hệ thống phải chịu thêm công việc tạo và duy trì liên kết mà không đạt được mục tiêu giảm phụ thuộc URI.
+An API with few endpoints, fixed flows, and internal clients deployed in lockstep may not gain enough value to justify this cost. If links are added while clients continue calling hardcoded URLs, the system incurs the effort of generating and maintaining links without achieving the goal of reduced URI coupling.
 
-## 5. Ví dụ: liên kết phụ thuộc trạng thái trong Spring HATEOAS
+## 5. Example: state-dependent links in Spring HATEOAS
 
-Giả sử API quản lý đơn hàng. Đơn ở trạng thái `PENDING` có thể được hủy; đơn đã giao hoặc đã hủy thì không. Controller có thể thêm liên kết `cancel` chỉ khi nghiệp vụ cho phép:
+Suppose an order management API. An order in the `PENDING` state can be canceled; a delivered or canceled order cannot. The controller can add the `cancel` link only when business rules allow:
 
 ```java
 @RestController
@@ -99,79 +99,79 @@ class OrderController {
 }
 ```
 
-Đoạn mã giả định `Order`, `OrderView`, `OrderService` và `OrderMapper` là các kiểu của ứng dụng. `linkTo(methodOn(...))` tạo URI dựa trên mapping của controller, còn `EntityModel` gói dữ liệu đơn hàng cùng các liên kết. Điều kiện `canBeCancelled()` là quy tắc nghiệp vụ quyết định liên kết có xuất hiện hay không.
+The snippet assumes `Order`, `OrderView`, `OrderService`, and `OrderMapper` are application types. `linkTo(methodOn(...))` generates URIs from controller mappings, while `EntityModel` packages order data together with links. The `canBeCancelled()` condition is the business rule determining whether the link appears.
 
-Ví dụ này thể hiện một lợi ích và một giới hạn cùng lúc:
+This example illustrates both a benefit and a limitation at the same time:
 
-- Client có thể khám phá rằng thao tác hủy hiện được công bố cho đơn hàng đó, thay vì tự suy ra từ chuỗi trạng thái.
-- Client vẫn cần biết hợp đồng của quan hệ `cancel` để gửi `POST` đúng cách. Liên kết HAL cơ bản không tự cung cấp schema thao tác.
-- Server vẫn phải kiểm tra quyền và trạng thái khi nhận `POST`. Trạng thái đơn có thể thay đổi sau khi client đọc biểu diễn; sự hiện diện của liên kết không phải giấy phép thực hiện thao tác.
+- The client can discover whether cancellation is currently advertised for that order, rather than inferring it from status strings.
+- The client still needs to know the contract for the `cancel` relation to send `POST` properly. A basic HAL link does not automatically supply the operation schema.
+- The server must still check permissions and state when receiving `POST`. Order state can change after the client reads the representation; link presence is not a license to execute the operation.
 
-Việc ẩn liên kết giúp client điều hướng theo trạng thái hiện được công bố, nhưng không thay thế kiểm tra ở endpoint. Hai yêu cầu có thể xảy ra cách nhau đủ lâu để dữ liệu thay đổi; do đó thao tác hủy phải được xác thực lại trong `OrderService` hoặc lớp nghiệp vụ tương ứng.
+Hiding links helps clients navigate according to currently advertised state, but does not replace checks at the endpoint. Enough time can pass between two requests for data to change; therefore, cancellation must be re-validated inside `OrderService` or the corresponding business layer.
 
-## 6. Tác động đến client, hiệu năng và cache
+## 6. Impact on clients, performance, and caching
 
-Client phải có khả năng phân tích media type và duyệt liên kết. Với client web linh hoạt, điều này có thể phù hợp. Với ứng dụng di động dùng SDK sinh từ OpenAPI, hệ thống tích hợp cũ hoặc client có mô hình dữ liệu cố định, việc hỗ trợ nhiều quan hệ và media type có thể làm tăng độ phức tạp. Một số client sẽ tiếp tục dùng endpoint cố định vì cách đó đơn giản hơn với nhu cầu của họ.
+Clients must be capable of parsing the media type and traversing links. For flexible web clients, this may fit well. For mobile apps using SDKs generated from OpenAPI, legacy integrations, or clients with rigid data models, supporting multiple relations and media types can increase complexity. Some clients will continue using fixed endpoints because that is simpler for their needs.
 
-Mỗi liên kết bổ sung làm biểu diễn lớn hơn và có thể khiến server phải thực hiện thêm công việc để xác định những khả năng được phép công bố. Khi một collection chứa nhiều tài nguyên, số lượng liên kết có thể tăng nhanh. Cần chọn các liên kết có ích cho bước tiếp theo của client, tránh biến representation thành danh sách mọi endpoint có thể tồn tại.
+Every additional link enlarges the representation and may require extra work on the server to determine which capabilities are permitted to be advertised. When a collection contains many resources, the number of links can grow rapidly. Select links that are genuinely useful for the client's next step rather than turning representations into a directory of every possible endpoint.
 
-Liên kết cũng có thể thay đổi theo người dùng, vai trò, trạng thái tài nguyên hoặc cấu hình. Điều này ảnh hưởng đến cache: hai người dùng đọc cùng một URI có thể nhận representation với các liên kết khác nhau. Chính sách cache phải phản ánh các yếu tố làm thay đổi representation, chẳng hạn thông qua `Cache-Control`, `Vary` và chiến lược cache phù hợp với dữ liệu riêng tư. Không nên cache công khai một representation có chứa các liên kết được cá nhân hóa theo quyền truy cập.
+Links can also vary by user, role, resource state, or configuration. This affects caching: two users reading the same URI may receive representations with different links. Cache policies must reflect whatever factors vary the representation, such as via `Cache-Control`, `Vary`, and caching strategies suited to private data. Do not publicly cache representations containing links personalized by access permissions.
 
-## 7. HATEOAS không phải là cơ chế bảo mật
+## 7. HATEOAS is not a security mechanism
 
-Không đưa liên kết `delete` vào representation không có nghĩa endpoint xóa đã được bảo vệ. Client có thể tự gửi request đến URI mà nó biết hoặc đoán được. Tương tự, một liên kết `approve` được phát ra trước đó không bảo đảm người dùng còn quyền phê duyệt khi request đến server.
+Omitting a `delete` link from a representation does not mean the delete endpoint is protected. Clients can still send requests to a URI they know or guess. Likewise, an `approve` link emitted earlier does not guarantee the user still has approval permission when the request reaches the server.
 
-Server phải xác thực danh tính, kiểm tra quyền trên đúng tài nguyên và xác minh điều kiện nghiệp vụ ở mỗi request. Việc tạo liên kết theo quyền chỉ cải thiện khả năng khám phá và trải nghiệm client; nó không thay thế authorization tại endpoint. Với thao tác nhạy cảm, cần xem xét thêm kiểm soát đồng thời, điều kiện tiền đề và ghi nhận kiểm toán theo yêu cầu nghiệp vụ.
+The server must authenticate identity, verify permissions on the specific resource, and validate business preconditions on every request. Generating links based on permissions improves discoverability and client experience; it does not replace endpoint authorization. For sensitive operations, also consider concurrency control, preconditions, and audit logging as required by the business.
 
-## 8. HATEOAS không loại bỏ thay đổi hợp đồng và quản lý phiên bản
+## 8. HATEOAS does not eliminate contract changes and versioning
 
-Liên kết giúp tách client khỏi URI cụ thể, nhưng client vẫn phụ thuộc vào:
+Links decouple clients from concrete URIs, yet clients still depend on:
 
-- Media type và cấu trúc representation mà nó phân tích.
-- Tên, ý nghĩa và quy tắc xuất hiện của các relation mà nó sử dụng.
-- Kiểu dữ liệu và ý nghĩa của các trường trong tài nguyên.
-- Quy tắc thao tác, lỗi và điều kiện chuyển trạng thái.
+- The media type and representation structure they parse.
+- The names, semantics, and appearance rules of the relations they consume.
+- Data types and meanings of fields in the resource.
+- Operation rules, error formats, and state transition conditions.
 
-Đổi URI đích thường ít ảnh hưởng hơn khi client đi theo liên kết. Ngược lại, đổi `rel="cancel"` thành một tên khác, thay đổi ý nghĩa của `cancel`, xóa trường client đang dùng hoặc thay đổi định dạng biểu diễn vẫn có thể gây lỗi. Vì vậy, quan hệ hypermedia và media type cũng là một phần của hợp đồng cần quản lý tương thích.
+Changing a target URI usually has minimal impact when clients follow links. Conversely, renaming `rel="cancel"` to something else, changing what `cancel` means, removing a field clients use, or changing the representation format can still cause errors. Thus, hypermedia relations and media types are also part of the contract requiring compatibility management.
 
-Khi thiết kế thay đổi, hãy xác định client đang dựa vào quan hệ nào, trường nào và media type nào. Có thể duy trì quan hệ cũ trong giai đoạn chuyển tiếp, bổ sung quan hệ mới hoặc công bố profile và tài liệu cập nhật. HATEOAS hỗ trợ tiến hóa API khi các quy ước được duy trì; nó không tự làm cho mọi thay đổi trở nên tương thích ngược.
+When planning changes, identify which relations, fields, and media types clients rely on. You can retain old relations during a transition period, introduce new relations, or publish updated profiles and documentation. HATEOAS supports API evolution when conventions are upheld; it does not make every change backward-compatible automatically.
 
-## 9. Cách giảm chi phí và dùng HATEOAS đúng chỗ
+## 9. How to reduce overhead and use HATEOAS where it fits
 
-Một số thực hành giúp tận dụng hypermedia mà không làm API quá nặng:
+Several practices help leverage hypermedia without overcomplicating the API:
 
-1. **Bắt đầu từ nhu cầu điều hướng của client.** Xác định điểm vào, các trạng thái và bước tiếp theo client cần khám phá. Chỉ phát ra những liên kết phục vụ các bước đó.
-2. **Định nghĩa relation rõ ràng.** Dùng relation chuẩn khi đúng ngữ nghĩa; với relation riêng, thống nhất tên và ý nghĩa giữa server, client và tài liệu API.
-3. **Tách logic tạo representation.** Dùng `RepresentationModelAssembler` hoặc các hàm tạo model dùng chung khi nhiều controller cần tạo cùng một kiểu liên kết. Đặt quy tắc nghiệp vụ trong lớp nghiệp vụ, không để việc dựng link trở thành nơi quyết định trạng thái.
-4. **Chọn đúng media type.** HAL phù hợp cho liên kết và tài nguyên nhúng. Nếu client cần biết cách gửi biểu mẫu hoặc mô tả thao tác, đánh giá affordance và HAL-FORMS. Dùng OpenAPI bổ sung schema, mã lỗi và thông tin cần cho công cụ.
-5. **Kiểm thử cả nội dung lẫn khả năng điều hướng.** Kiểm tra relation, URI, điều kiện xuất hiện và việc liên kết biến mất khi trạng thái không còn phù hợp. Tránh chỉ kiểm tra response có mã `200`.
-6. **Bảo vệ endpoint độc lập với liên kết.** Kiểm tra xác thực, quyền và trạng thái trong mọi thao tác thay đổi dữ liệu.
-7. **Đánh giá cache và kích thước response.** Chú ý representation thay đổi theo người dùng hoặc trạng thái; không phát quá nhiều liên kết không có giá trị với client.
+1. **Start from client navigation needs.** Identify entry points, states, and next steps clients need to discover. Emit only links that serve those steps.
+2. **Define relations clearly.** Use standard relations when semantics align; for custom relations, agree on names and meanings across server, clients, and API documentation.
+3. **Separate representation-building logic.** Use `RepresentationModelAssembler` or shared model factories when multiple controllers produce the same kind of links. Keep business rules in the business layer so link construction does not become where state rules are decided.
+4. **Pick the right media type.** HAL works well for links and embedded resources. If clients need to know how to submit forms or operation metadata, evaluate affordances and HAL-FORMS. Use OpenAPI alongside to document schemas, error codes, and tooling details.
+5. **Test both payload content and navigation.** Verify relations, URIs, appearance conditions, and link removal when state no longer allows an action. Avoid testing only that responses return `200`.
+6. **Secure endpoints independently of links.** Verify authentication, permissions, and state in every state-changing operation.
+7. **Evaluate caching and response size.** Pay attention to representations varying by user or state; avoid emitting excessive links that offer no value to clients.
 
-## 10. Khi nào nên áp dụng?
+## 10. When should you apply it?
 
-| Bối cảnh | Định hướng |
+| Context | Guidance |
 | --- | --- |
-| API công khai có nhiều loại client và URI có thể thay đổi | HATEOAS có thể giảm việc client phụ thuộc vào đường dẫn cố định, nếu client thực sự duyệt liên kết. |
-| Quy trình nghiệp vụ có nhiều trạng thái và chuyển tiếp | Liên kết theo trạng thái giúp client khám phá bước hiện có thể thực hiện. |
-| API có phân trang, quan hệ tài nguyên hoặc luồng khám phá | Các relation như `next`, `prev`, `self` và liên kết tài nguyên thường đem lại lợi ích rõ ràng. |
-| API nội bộ nhỏ, client cố định và endpoint ít thay đổi | Có thể dùng REST đơn giản cùng tài liệu hợp đồng; chỉ thêm hypermedia khi có nhu cầu cụ thể. |
-| Client cần schema thao tác chặt chẽ hoặc SDK sinh mã | Kết hợp hypermedia với OpenAPI hoặc định dạng affordance phù hợp; không kỳ vọng một liên kết HAL thay thế toàn bộ schema. |
+| Public API with diverse clients and potentially changing URIs | HATEOAS can reduce client coupling to fixed paths, provided clients actually traverse links. |
+| Business workflows with multiple states and transitions | State-driven links help clients discover currently executable steps. |
+| APIs with pagination, resource relationships, or discovery flows | Relations like `next`, `prev`, `self`, and resource links generally bring clear benefits. |
+| Small internal API, fixed client, and rarely changing endpoints | Plain REST with contract documentation may suffice; add hypermedia only when a concrete need exists. |
+| Clients needing strict operation schemas or generated SDKs | Combine hypermedia with OpenAPI or suitable affordance formats; do not expect a HAL link alone to replace full schemas. |
 
-Không có quy tắc rằng mọi API REST đều phải triển khai HATEOAS ở cùng mức độ. Có thể áp dụng chọn lọc: dùng liên kết cho phân trang, điều hướng tài nguyên hoặc các bước nghiệp vụ có trạng thái; giữ hợp đồng tĩnh cho phần mà client cần schema rõ ràng và ổn định.
+There is no rule requiring every REST API to implement HATEOAS to the same extent. You can apply it selectively: use links for pagination, resource navigation, or stateful workflow steps; keep static contracts where clients require strict, fixed schemas.
 
-## 11. Danh sách kiểm tra khi thiết kế
+## 11. Design checklist
 
-Trước khi đưa HATEOAS vào một API Spring, hãy tự trả lời:
+Before introducing HATEOAS into a Spring API, ask yourself:
 
-- Client bắt đầu khám phá API từ URI và media type nào?
-- Client có thực sự đi theo liên kết được trả về hay vẫn ghép URI thủ công?
-- Mỗi relation có tên và ý nghĩa được thống nhất không?
-- Client có đủ thông tin để thực hiện thao tác, gồm method, body, kiểu dữ liệu và điều kiện cần thiết không?
-- Liên kết có được tạo dựa trên trạng thái nghiệp vụ hiện tại không?
-- Endpoint có tự kiểm tra quyền và trạng thái khi request đến không?
-- Các liên kết có làm response quá lớn hoặc gây vấn đề cache theo người dùng không?
-- Kiểm thử có xác nhận cả relation được công bố và relation không được công bố trong từng trạng thái không?
-- Thay đổi relation, media type và trường dữ liệu có được xem là thay đổi hợp đồng API không?
+- From which URI and media type do clients begin discovering the API?
+- Do clients actually follow returned links, or do they still assemble URIs manually?
+- Does each relation have an agreed-upon name and meaning?
+- Do clients have enough information to execute operations, including method, body, data types, and prerequisites?
+- Are links generated based on current business state?
+- Do endpoints independently verify permissions and state when requests arrive?
+- Do links bloat responses or cause user-dependent caching issues?
+- Do tests verify both advertised relations and absent relations in each state?
+- Are changes to relations, media types, and payload fields treated as API contract changes?
 
-HATEOAS phát huy tác dụng khi server và client cùng tuân theo một hợp đồng hypermedia rõ ràng. Spring HATEOAS giúp xây dựng hợp đồng đó trong ứng dụng Spring, còn chất lượng cuối cùng phụ thuộc vào cách nhóm định nghĩa relation, công bố khả năng, bảo vệ thao tác và kiểm thử các luồng điều hướng.
+HATEOAS delivers value when server and client both adhere to a clear hypermedia contract. Spring HATEOAS helps implement that contract in Spring applications, while overall quality depends on how the team defines relations, advertises capabilities, secures operations, and tests navigation flows.

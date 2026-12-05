@@ -1,14 +1,14 @@
-# Event externalization là gì
+# What is Event Externalization
 
-Trong module SPRING_MODULITH_APPLICATION_EVENTS, application events giúp các module Spring Modulith giao tiếp với nhau mà không cần phụ thuộc trực tiếp vào implementation của nhau. Event externalization mở rộng cách giao tiếp đó ra ngoài ứng dụng: một sự kiện được phát sinh bên trong ứng dụng có thể được chuyển thành thông điệp để hệ thống khác nhận và xử lý.
+In the SPRING_MODULITH_APPLICATION_EVENTS module, application events allow Spring Modulith modules to communicate with each other without directly depending on each other's implementations. Event externalization extends that communication beyond the application boundary: an event raised inside the application can be converted into a message for another system to receive and process.
 
-Ví dụ, module Orders xác nhận đơn hàng. Các module nội bộ có thể nhận `OrderConfirmed` để cập nhật quy trình trong cùng ứng dụng; đồng thời hệ thống kho, vận chuyển hoặc phân tích dữ liệu có thể nhận một integration event tương ứng qua message broker. Bên phát chỉ công bố sự kiện mô tả điều đã xảy ra, còn bên nhận tự quyết định cách phản ứng.
+For example, the Orders module confirms an order. Internal modules can receive `OrderConfirmed` to update workflows within the same application; at the same time, inventory, shipping, or analytics systems can receive a corresponding integration event via a message broker. The publisher only publishes an event describing what happened, while each receiver decides independently how to react.
 
-## 1. Event externalization là gì?
+## 1. What is event externalization?
 
-Event externalization là quá trình đưa một application event vượt qua ranh giới của ứng dụng để một hệ thống hoặc dịch vụ khác có thể tiêu thụ. Thay vì gọi API của từng hệ thống đích, ứng dụng phát một thông điệp tới hạ tầng tích hợp như message broker. Các consumer độc lập đăng ký nhận thông điệp và xử lý theo nhu cầu.
+Event externalization is the process of taking an application event across the application boundary so that another system or service can consume it. Instead of calling the API of each target system, the application publishes a message to integration infrastructure such as a message broker. Independent consumers subscribe to the message and process it as needed.
 
-Trong Spring Modulith, có thể đánh dấu loại event cần externalize bằng annotation `@Externalized` và cấu hình cơ chế externalization cùng integration phù hợp. Ví dụ:
+In Spring Modulith, you can mark an event type for externalization using the `@Externalized` annotation and configure the appropriate externalization mechanism and integration. For example:
 
 ~~~java
 import java.time.Instant;
@@ -25,85 +25,85 @@ public record OrderConfirmed(
 }
 ~~~
 
-Trong ví dụ, `orders` là target logic của sự kiện. Cấu hình externalization và integration adapter quyết định target đó được chuyển tới destination nào trong hạ tầng messaging. Tên target không nhất thiết phải trùng với tên topic hoặc queue; cách ánh xạ phụ thuộc vào integration đang sử dụng.
+In this example, `orders` is the logical target of the event. The externalization configuration and integration adapter determine which destination in the messaging infrastructure that target maps to. The target name does not necessarily have to match the topic or queue name; the mapping depends on the integration in use.
 
-Annotation mô tả ý định externalize một event. Để thông điệp thực sự được gửi, ứng dụng vẫn cần cấu hình cơ chế externalization, destination, kết nối và serializer phù hợp. Chỉ thêm annotation không tự tạo broker, topic hay subscription.
+The annotation describes the intent to externalize an event. For the message to actually be sent, the application still needs an appropriate externalization mechanism, destination, connection, and serializer configured. Adding the annotation alone does not automatically create a broker, topic, or subscription.
 
-## 2. Vì sao cần externalize event?
+## 2. Why externalize events?
 
-Externalization hữu ích khi một sự kiện nghiệp vụ cần thông báo cho nhiều hệ thống độc lập. Ví dụ:
+Externalization is useful when a business event needs to notify multiple independent systems. For example:
 
-- Khi đơn hàng được xác nhận, hệ thống kho tạo yêu cầu giữ hàng.
-- Khi thanh toán hoàn tất, hệ thống vận chuyển bắt đầu chuẩn bị giao hàng.
-- Khi khách hàng thay đổi thông tin, hệ thống phân tích cập nhật dữ liệu phục vụ báo cáo.
-- Khi tài khoản được tạo, hệ thống thông báo gửi email chào mừng.
+- When an order is confirmed, the inventory system creates a stock reservation request.
+- When payment is completed, the shipping system starts preparing the delivery.
+- When a customer updates their information, the analytics system updates reporting data.
+- When an account is created, the notification system sends a welcome email.
 
-Cách tiếp cận này giảm phụ thuộc thời gian chạy giữa các hệ thống. Module Orders không cần biết hệ thống kho đang dùng công nghệ gì, địa chỉ endpoint nào hoặc có đang trực tuyến hay không. Nó công bố sự kiện theo một hợp đồng đã thống nhất; hạ tầng messaging đảm nhiệm việc chuyển thông điệp tới consumer.
+This approach reduces runtime coupling between systems. The Orders module does not need to know what technology the inventory system uses, what endpoint address it has, or whether it is currently online. It publishes the event according to an agreed contract; the messaging infrastructure takes care of delivering the message to consumers.
 
-Externalization cũng giúp bên nhận mở rộng độc lập. Có thể bổ sung một consumer mới để tạo báo cáo mà không cần sửa luồng xác nhận đơn hàng, miễn là hợp đồng sự kiện vẫn đáp ứng nhu cầu của consumer đó.
+Externalization also allows receivers to scale and evolve independently. You can add a new consumer for reporting without modifying the order confirmation flow, as long as the event contract still meets that consumer's needs.
 
-## 3. Phân biệt application event, integration event và event sourcing
+## 3. Distinguishing application events, integration events, and event sourcing
 
-Ba khái niệm này có liên quan nhưng phục vụ những mục đích khác nhau:
+These three concepts are related but serve different purposes:
 
-| Khái niệm | Phạm vi và mục đích |
+| Concept | Scope and Purpose |
 | --- | --- |
-| Application event | Thông báo một điều đã xảy ra trong ứng dụng; thường phục vụ giao tiếp giữa các module trong cùng tiến trình |
-| Integration event | Hợp đồng thông điệp được công bố qua ranh giới ứng dụng để hệ thống khác có thể hiểu và xử lý |
-| Event sourcing | Cách lưu trạng thái bằng chuỗi sự kiện làm nguồn dữ liệu chính để dựng lại trạng thái |
+| Application event | Notifies that something happened within the application; typically used for communication between modules in the same process |
+| Integration event | A message contract published across the application boundary so other systems can understand and process it |
+| Event sourcing | A way of storing state as a sequence of events serving as the primary data source to rebuild state |
 
-Externalization là cách chuyển một event ra ngoài ứng dụng; bản thân nó không biến hệ thống thành event-sourced. Một ứng dụng CRUD thông thường vẫn có thể externalize integration events mà không lưu toàn bộ lịch sử thay đổi làm nguồn dữ liệu chính.
+Externalization is a way of moving an event outside the application; by itself, it does not turn a system into an event-sourced system. A standard CRUD application can still externalize integration events without storing the entire change history as its primary data source.
 
-Application event nội bộ có thể chứa kiểu dữ liệu hoặc chi tiết implementation phù hợp với module trong ứng dụng. Integration event cần ổn định hơn vì consumer có vòng đời triển khai độc lập. Do đó, thường nên ánh xạ domain/application event sang một integration event có hợp đồng rõ ràng thay vì đưa mọi object nội bộ ra broker.
+Internal application events may contain data types or implementation details tailored to modules within the application. Integration events need to be more stable because consumers have independent deployment lifecycles. Therefore, it is generally better to map a domain/application event to an integration event with a clear contract rather than exposing every internal object to the broker.
 
-## 4. Luồng externalization trong ứng dụng
+## 4. The externalization flow in an application
 
-Một luồng phổ biến có thể diễn ra như sau:
+A common flow can unfold as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Module nghiệp vụ] --> B[Publish application event]
+    A[Business module] --> B[Publish application event]
     B --> C[Event publication tracking]
     C --> D[Externalization listener]
     D --> E[Message broker]
-    E --> F[Consumer hệ thống khác]
+    E --> F[External system consumer]
 ~~~
 
-1. Module nghiệp vụ thay đổi trạng thái và phát application event trong ngữ cảnh xử lý nghiệp vụ.
-2. Cơ chế event publication theo dõi publication tới listener cần xử lý, bao gồm listener thực hiện externalization khi được cấu hình.
-3. Externalization listener chuyển event thành thông điệp theo target, mapping và serialization đã cấu hình.
-4. Integration adapter gửi thông điệp tới broker hoặc hệ thống đích.
-5. Consumer nhận thông điệp, kiểm tra hợp đồng và xử lý nghiệp vụ của chính nó.
+1. The business module changes state and publishes an application event within the business processing context.
+2. The event publication mechanism tracks publications to the listeners that need to handle them, including the externalization listener when configured.
+3. The externalization listener converts the event into a message according to the configured target, mapping, and serialization.
+4. The integration adapter sends the message to the broker or target system.
+5. The consumer receives the message, validates the contract, and executes its own business logic.
 
-Ranh giới transaction cần được thiết kế cẩn thận. Nếu thông điệp được gửi trước khi transaction nghiệp vụ commit, consumer có thể nhìn thấy một thay đổi chưa được lưu thành công. Với luồng cần nhất quán, hãy cấu hình publication để externalization chỉ diễn ra sau commit và dùng cơ chế lưu publication bền vững phù hợp. Spring Modulith Event Publication Registry có thể theo dõi trạng thái xử lý publication; cấu hình persistence và transaction quyết định khả năng phục hồi khi ứng dụng dừng đột ngột.
+Transaction boundaries must be designed carefully. If a message is sent before the business transaction commits, a consumer might observe a change that was never successfully persisted. For flows that require consistency, configure publications so externalization only occurs after commit and use an appropriate persistent publication storage mechanism. The Spring Modulith Event Publication Registry can track publication processing state; persistence and transaction configuration determine recoverability when the application stops unexpectedly.
 
-Việc listener externalization hoàn tất thường chỉ cho biết thao tác gửi của listener đã hoàn tất theo adapter. Điều đó không đồng nghĩa consumer cuối cùng đã xử lý thành công nghiệp vụ. Trạng thái xác nhận ở broker và trạng thái xử lý ở consumer là hai chặng khác nhau; nếu cần xác nhận nghiệp vụ đầu cuối, phải thiết kế acknowledgement hoặc event phản hồi riêng.
+Completion of the externalization listener usually only indicates that the listener's send operation completed according to the adapter. That does not mean the final consumer has successfully processed the business logic. Broker acknowledgment state and consumer processing state are two separate stages; if end-to-end business confirmation is required, you must design a separate acknowledgement or reply event.
 
-## 5. Thiết kế hợp đồng integration event
+## 5. Designing integration event contracts
 
-Consumer bên ngoài có thể được viết bằng ngôn ngữ và công nghệ khác. Vì vậy, payload nên thể hiện hợp đồng dữ liệu ổn định, không phụ thuộc vào class nội bộ của ứng dụng phát.
+External consumers may be written in different languages and technologies. Therefore, the payload should represent a stable data contract that does not depend on the publisher's internal classes.
 
-Một integration event nên cân nhắc các trường sau:
+An integration event should consider the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `eventId` | Định danh duy nhất để consumer nhận biết thông điệp trùng lặp |
-| `eventType` | Tên loại sự kiện theo hợp đồng công bố |
-| `schemaVersion` | Phiên bản cấu trúc payload |
-| `occurredAt` | Thời điểm sự kiện nghiệp vụ xảy ra |
-| `aggregateId` | Định danh đối tượng nghiệp vụ liên quan, ví dụ `orderId` |
-| `correlationId` | Liên kết các thao tác thuộc cùng một luồng nghiệp vụ |
-| `payload` | Dữ liệu tối thiểu consumer cần để xử lý |
+| `eventId` | Unique identifier so consumers can detect duplicate messages |
+| `eventType` | Event type name according to the published contract |
+| `schemaVersion` | Version of the payload structure |
+| `occurredAt` | Timestamp when the business event occurred |
+| `aggregateId` | Identifier of the related business object, such as `orderId` |
+| `correlationId` | Links operations belonging to the same business flow |
+| `payload` | Minimum data the consumer needs to process the event |
 
-Không phải mọi event đều cần đúng các trường trên; hãy chọn theo hợp đồng thực tế. Điểm quan trọng là định danh, ý nghĩa và cách diễn giải payload phải được thống nhất giữa bên phát và bên nhận.
+Not every event needs these exact fields; choose them based on the actual contract. What matters is that the identifiers, semantics, and payload interpretation are agreed upon between publisher and consumer.
 
-Ưu tiên sự kiện mô tả một sự thật nghiệp vụ đã xảy ra, thường dùng tên ở thì quá khứ như `OrderConfirmed` hoặc `PaymentCaptured`. Tránh biến event thành command yêu cầu consumer thực hiện một hành động cụ thể. Event nói rằng một việc đã xảy ra; consumer tự quyết định có cần phản ứng hay không.
+Prefer events that describe a business fact that has already occurred, typically named in the past tense such as `OrderConfirmed` or `PaymentCaptured`. Avoid turning an event into a command instructing a consumer to perform a specific action. An event states that something happened; the consumer decides independently whether to react.
 
-Payload nên nhỏ và chứa đủ dữ liệu cho consumer. Nếu chỉ gửi ID rồi yêu cầu consumer gọi ngược API của bên phát để lấy mọi thông tin, sự phụ thuộc thời gian chạy có thể quay trở lại. Ngược lại, gửi toàn bộ entity nội bộ sẽ làm lộ implementation và khiến việc thay đổi model trở nên khó khăn.
+The payload should be small and contain enough data for the consumer. If you only send an ID and require the consumer to call back to the publisher's API for all details, runtime coupling can return. Conversely, sending an entire internal entity exposes implementation details and makes changing the model difficult.
 
-## 6. Ví dụ phát một event cần externalize
+## 6. Example of publishing an event for externalization
 
-Ví dụ sau minh họa module nghiệp vụ phát một application event khi xác nhận đơn hàng. Event type đã được đánh dấu bằng `@Externalized`; phần cấu hình externalization và adapter sẽ ánh xạ target `orders` tới hạ tầng messaging của môi trường:
+The following example illustrates a business module publishing an application event when confirming an order. The event type is already annotated with `@Externalized`; the externalization configuration and adapter map the `orders` target to the environment's messaging infrastructure:
 
 ~~~java
 import java.time.Instant;
@@ -140,48 +140,48 @@ class OrderApplicationService {
 }
 ~~~
 
-Đoạn mã tập trung vào việc công bố sự kiện. Repository, model và cấu hình externalization là thành phần của ứng dụng thực tế. Khi chạy production, cần bảo đảm event publication được phối hợp đúng với transaction và được lưu bền vững nếu yêu cầu nghiệp vụ không cho phép mất thông điệp khi tiến trình dừng.
+This snippet focuses on publishing the event. The repository, model, and externalization configuration are part of the actual application. In production, ensure that event publication is properly coordinated with the transaction and persisted durably if business requirements cannot tolerate losing messages when the process stops.
 
-## 7. Độ tin cậy, retry và xử lý trùng
+## 7. Reliability, retries, and deduplication
 
-Không nên giả định thông điệp chỉ được giao đúng một lần. Khi gửi thành công nhưng ứng dụng chưa kịp ghi nhận publication hoàn tất, một lần retry có thể gửi lại cùng event. Consumer cũng có thể nhận lại thông điệp do cơ chế retry của broker hoặc do sự cố mạng.
+Do not assume a message is delivered exactly once. When a send succeeds but the application fails before recording publication completion, a retry may send the same event again. A consumer may also receive a duplicate message due to broker retry mechanisms or network issues.
 
-Vì vậy, consumer nên idempotent: xử lý cùng một `eventId` nhiều lần không làm nghiệp vụ bị áp dụng lặp. Một cách thường dùng là lưu event ID đã xử lý trong cùng transaction với thay đổi nghiệp vụ của consumer. Nếu ID đã tồn tại, consumer có thể bỏ qua lần giao lặp.
+Therefore, consumers should be idempotent: processing the same `eventId` multiple times must not apply the business effect repeatedly. A common approach is to store processed event IDs in the same transaction as the consumer's business state change. If the ID already exists, the consumer can skip the duplicate delivery.
 
-Event Publication Registry giúp theo dõi publication tới listener và hỗ trợ xử lý các publication chưa hoàn tất khi ứng dụng được cấu hình persistence phù hợp. Retry cần có giới hạn, khoảng chờ và cơ chế xử lý lỗi cuối cùng. Thông điệp lỗi kéo dài nên được quan sát và chuyển tới quy trình điều tra hoặc dead-letter phù hợp với broker.
+The Event Publication Registry helps track publications to listeners and supports reprocessing incomplete publications when the application is configured with appropriate persistence. Retries need limits, backoff intervals, and a final failure-handling mechanism. Messages that fail persistently should be monitored and routed to an investigation workflow or a dead-letter destination appropriate for the broker.
 
-Externalization không tự bảo đảm thứ tự toàn cục. Nếu thứ tự theo từng đơn hàng quan trọng, hãy chọn partition key hoặc routing key ổn định dựa trên aggregate ID, đồng thời bảo đảm consumer xử lý tuần tự trong phạm vi cần thiết. Nếu hai event có thể đến sai thứ tự, consumer nên kiểm tra version hoặc sequence của aggregate trước khi áp dụng.
+Externalization does not automatically guarantee global ordering. If per-order ordering is important, choose a stable partition key or routing key based on the aggregate ID, and ensure the consumer processes them sequentially within the required scope. If two events can arrive out of order, the consumer should check the aggregate's version or sequence before applying changes.
 
-## 8. Bảo mật và tiến hóa schema
+## 8. Security and schema evolution
 
-Integration event là dữ liệu rời khỏi ranh giới ứng dụng. Trước khi công bố, hãy xem xét:
+An integration event is data leaving the application boundary. Before publishing, consider:
 
-- Không đưa mật khẩu, token, bí mật hệ thống hoặc dữ liệu cá nhân không cần thiết vào payload.
-- Dùng TLS và cơ chế xác thực phù hợp cho kết nối broker; giới hạn quyền publish và subscribe theo destination.
-- Xác định retention, quyền truy cập và quy trình xóa dữ liệu ở broker cũng như các hệ thống tiêu thụ.
-- Có chiến lược tương thích schema: ưu tiên thay đổi bổ sung có khả năng tương thích, quản lý phiên bản và thông báo khi có thay đổi phá vỡ hợp đồng.
-- Tránh tái sử dụng tên event cho một ý nghĩa nghiệp vụ khác sau khi consumer đã phụ thuộc vào nó.
+- Do not include passwords, tokens, system secrets, or unnecessary personal data in the payload.
+- Use TLS and appropriate authentication for broker connections; restrict publish and subscribe permissions per destination.
+- Define retention, access permissions, and data deletion processes on both the broker and consuming systems.
+- Have a schema compatibility strategy: prefer backward-compatible additive changes, manage versions, and communicate breaking contract changes.
+- Avoid reusing an event name for a different business meaning once consumers depend on it.
 
-Khi thay đổi payload, cần xem xét cả consumer đang chạy phiên bản cũ. Có thể triển khai theo hướng consumer chấp nhận cả schema cũ và mới, sau đó mới nâng cấp publisher; với thay đổi không tương thích, hãy công bố event type hoặc version mới và có kế hoạch chuyển đổi rõ ràng.
+When changing a payload, consider consumers still running older versions. You can roll out consumers that accept both the old and new schemas first, and then upgrade the publisher; for incompatible changes, publish a new event type or version with a clear migration plan.
 
-## 9. Kiểm thử và quan sát
+## 9. Testing and observability
 
-Kiểm thử externalization nên bao gồm nhiều lớp:
+Testing externalization should span multiple layers:
 
-1. Kiểm thử mapping: event nghiệp vụ được chuyển thành target và payload đúng hợp đồng.
-2. Kiểm thử transaction: xác minh thông điệp chỉ được externalize ở thời điểm phù hợp với commit của nghiệp vụ.
-3. Kiểm thử adapter: xác minh serializer, destination và header được cấu hình đúng.
-4. Kiểm thử lỗi: mô phỏng broker không sẵn sàng, timeout và retry; kiểm tra publication còn có thể được phục hồi.
-5. Kiểm thử consumer: gửi lặp cùng event ID và xác minh nghiệp vụ không bị áp dụng hai lần.
+1. Mapping tests: verify the business event is transformed into the target and payload matching the contract.
+2. Transaction tests: verify the message is only externalized at the right point relative to the business commit.
+3. Adapter tests: verify the serializer, destination, and headers are configured properly.
+4. Failure tests: simulate broker unavailability, timeouts, and retries; verify publications can still be recovered.
+5. Consumer tests: send the same event ID repeatedly and verify the business logic is not applied twice.
 
-Theo dõi số publication đang chờ, tuổi publication lâu nhất, số lần retry, lỗi gửi, thời gian gửi và số thông điệp bị chuyển sang dead-letter. Dùng event ID và correlation ID để lần theo một luồng qua publisher, broker và consumer. Log không nên chứa toàn bộ payload nếu payload có dữ liệu nhạy cảm.
+Monitor the number of pending publications, the age of the oldest publication, retry counts, send errors, send latency, and the count of messages routed to dead-letter destinations. Use event IDs and correlation IDs to trace a flow across publisher, broker, and consumer. Logs should not contain the full payload if the payload includes sensitive data.
 
-## 10. Khi nào nên externalize?
+## 10. When should you externalize?
 
-Nên externalize khi một sự kiện nghiệp vụ cần được nhiều hệ thống độc lập tiêu thụ, khi muốn giảm kết nối đồng bộ giữa các hệ thống, hoặc khi consumer có thể xử lý bất đồng bộ theo nhịp riêng.
+Externalize when a business event needs to be consumed by multiple independent systems, when you want to reduce synchronous coupling between systems, or when consumers can process asynchronously at their own pace.
 
-Không cần externalize mọi application event. Event chỉ phục vụ một listener nội bộ, chứa chi tiết implementation hoặc thay đổi thường xuyên có thể nên giữ trong ranh giới ứng dụng. Mỗi integration event tạo ra một hợp đồng mà publisher phải duy trì và consumer phải hiểu; chỉ công bố những sự kiện có ý nghĩa ngoài ranh giới đó.
+You do not need to externalize every application event. Events that only serve an internal listener, contain implementation details, or change frequently should likely stay within the application boundary. Every integration event creates a contract that the publisher must maintain and consumers must understand; only publish events that are meaningful outside that boundary.
 
-## Kết luận
+## Conclusion
 
-Event externalization đưa sự kiện từ bên trong ứng dụng ra hệ thống bên ngoài thông qua một hợp đồng integration event và hạ tầng messaging. Spring Modulith cung cấp cách đánh dấu và tổ chức externalization, còn adapter và cấu hình môi trường đảm nhiệm việc gửi tới destination cụ thể. Muốn giao sự kiện đáng tin cậy, cần phối hợp transaction, publication tracking, retry, idempotency, versioning, bảo mật và quan sát từ đầu đến cuối.
+Event externalization moves events from inside an application to external systems through an integration event contract and messaging infrastructure. Spring Modulith provides the means to mark and organize externalization, while adapters and environment configuration handle delivery to concrete destinations. Achieving reliable event delivery requires coordinating transactions, publication tracking, retries, idempotency, versioning, security, and end-to-end observability.

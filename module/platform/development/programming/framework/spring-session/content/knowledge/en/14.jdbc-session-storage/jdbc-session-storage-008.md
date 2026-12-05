@@ -1,31 +1,31 @@
-# Dữ liệu thuộc tính dạng nhị phân và chuyển đổi giá trị
+# Binary Attribute Data and Value Conversion
 
-Spring Session JDBC lưu metadata của phiên trong bảng `SPRING_SESSION` và lưu từng session attribute trong bảng `SPRING_SESSION_ATTRIBUTES`. Cột `ATTRIBUTE_BYTES` chứa biểu diễn nhị phân của giá trị attribute. Khi ứng dụng gọi `HttpSession.setAttribute()`, Spring Session phải chuyển object Java thành `byte[]` trước khi ghi xuống database; khi đọc phiên, repository chuyển các byte đó trở lại object Java.
+Spring Session JDBC stores session metadata in the `SPRING_SESSION` table and stores each session attribute in the `SPRING_SESSION_ATTRIBUTES` table. The `ATTRIBUTE_BYTES` column holds the binary representation of the attribute value. When an application calls `HttpSession.setAttribute()`, Spring Session must convert the Java object into a `byte[]` before writing to the database; when reading a session, the repository converts those bytes back into a Java object.
 
-Quá trình chuyển đổi này ảnh hưởng trực tiếp khả năng khôi phục session sau khi request chuyển sang instance khác hoặc sau khi ứng dụng được nâng cấp. Nếu các instance dùng serializer khác nhau, class không tương thích hoặc dữ liệu nhị phân không còn giải mã được, người dùng có thể gặp lỗi khi đọc session. Vì vậy, cần hiểu định dạng lưu trữ, `ConversionService`, serializer mặc định và cách thay đổi định dạng có kiểm soát.
+This conversion process directly affects the ability to restore a session after a request routes to another instance or after an application upgrade. If instances use different serializers, incompatible classes, or binary data that can no longer be decoded, users can hit errors when reading sessions. Therefore, you need to understand the storage format, `ConversionService`, the default serializer, and how to change formats in a controlled way.
 
-## 1. Metadata phiên và bảng lưu attributes
+## 1. Session Metadata and the Attributes Table
 
-Với schema JDBC mặc định của Spring Session, dữ liệu được chia thành hai nhóm:
+With Spring Session's default JDBC schema, data is split into two groups:
 
-- `SPRING_SESSION` chứa metadata như `PRIMARY_ID`, `SESSION_ID`, `CREATION_TIME`, `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL`, `EXPIRY_TIME` và có thể có `PRINCIPAL_NAME` tùy schema.
-- `SPRING_SESSION_ATTRIBUTES` chứa từng attribute, thường gồm `SESSION_PRIMARY_ID`, `ATTRIBUTE_NAME` và `ATTRIBUTE_BYTES`.
+- `SPRING_SESSION` contains metadata such as `PRIMARY_ID`, `SESSION_ID`, `CREATION_TIME`, `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL`, `EXPIRY_TIME`, and potentially `PRINCIPAL_NAME` depending on schema.
+- `SPRING_SESSION_ATTRIBUTES` contains individual attributes, typically consisting of `SESSION_PRIMARY_ID`, `ATTRIBUTE_NAME`, and `ATTRIBUTE_BYTES`.
 
-Ví dụ minh họa cấu trúc logic:
+Illustrative logical structure example:
 
 | SESSION_PRIMARY_ID | ATTRIBUTE_NAME | ATTRIBUTE_BYTES |
 |---|---|---|
-| ID nội bộ của bản ghi phiên | `cartSnapshot` | Dãy byte của object giỏ hàng |
-| ID nội bộ của bản ghi phiên | `SPRING_SECURITY_CONTEXT` | Dãy byte của SecurityContext |
-| ID nội bộ của bản ghi phiên | `preferredLocale` | Dãy byte của Locale hoặc kiểu tương ứng |
+| Internal ID of the session record | `cartSnapshot` | Byte array of the cart object |
+| Internal ID of the session record | `SPRING_SECURITY_CONTEXT` | Byte array of SecurityContext |
+| Internal ID of the session record | `preferredLocale` | Byte array of Locale or equivalent type |
 
-`SESSION_PRIMARY_ID` liên kết attribute với bản ghi metadata phiên. Nó không phải cookie session ID mà trình duyệt gửi. `ATTRIBUTE_NAME` cho biết tên thuộc tính; `ATTRIBUTE_BYTES` chứa payload đã được serialize. Schema SQL cụ thể có thể khác theo database và phiên bản Spring Session. Cột binary có thể được khai báo là `BLOB`, `BYTEA`, `VARBINARY` hoặc kiểu tương đương do schema dialect cung cấp.
+`SESSION_PRIMARY_ID` links the attribute to the session metadata record. It is not the cookie session ID sent by the browser. `ATTRIBUTE_NAME` identifies the attribute name; `ATTRIBUTE_BYTES` holds the serialized payload. Specific SQL schemas can vary by database and Spring Session version. The binary column may be declared as `BLOB`, `BYTEA`, `VARBINARY`, or an equivalent type provided by the schema dialect.
 
-Tách metadata khỏi payload giúp repository truy vấn thời hạn, principal hoặc danh sách session mà không cần deserialize toàn bộ attributes. Đồng thời, mỗi attribute có thể được lưu/cập nhật riêng theo cơ chế repository. Tuy nhiên, payload vẫn phụ thuộc serializer và class mà ứng dụng sử dụng.
+Separating metadata from payload allows the repository to query expiration, principal, or session lists without deserializing all attributes. At the same time, each attribute can be saved/updated individually according to the repository mechanism. However, the payload still depends on the serializer and classes used by the application.
 
-## 2. Đường đi chuyển đổi từ object sang byte[]
+## 2. Conversion Path from Object to byte[]
 
-Khi ứng dụng đặt một giá trị vào session, repository cần chuyển giá trị đó thành dữ liệu nhị phân để ghi vào `ATTRIBUTE_BYTES`. Khi nạp session, quá trình được đảo ngược.
+When an application puts a value into a session, the repository must convert that value into binary data to write into `ATTRIBUTE_BYTES`. When loading the session, the process is reversed.
 
 ```mermaid
 sequenceDiagram
@@ -36,27 +36,27 @@ sequenceDiagram
     participant DB as Database
 
     App->>Session: setAttribute(name, object)
-    Session->>Repo: Lưu thay đổi attribute
+    Session->>Repo: Save attribute change
     Repo->>Conv: convert(object, byte[].class)
     Conv-->>Repo: ATTRIBUTE_BYTES
     Repo->>DB: INSERT/UPDATE SPRING_SESSION_ATTRIBUTES
-    DB-->>Repo: Thành công
+    DB-->>Repo: Success
 
-    Note over DB,Conv: Request sau đọc cùng session
+    Note over DB,Conv: Subsequent request reads the same session
     Repo->>DB: SELECT ATTRIBUTE_BYTES
     DB-->>Repo: byte[]
     Repo->>Conv: convert(bytes, Object.class)
-    Conv-->>Repo: Object đã khôi phục
-    Repo-->>Session: Cung cấp attribute
+    Conv-->>Repo: Restored object
+    Repo-->>Session: Provide attribute
 ```
 
-`JdbcIndexedSessionRepository` sử dụng `ConversionService` để chuyển đổi giữa object attribute và `byte[]`. Cấu hình mặc định của Spring Session JDBC dùng cơ chế tuần tự hóa Java. Ứng dụng có thể cung cấp `ConversionService` riêng để dùng định dạng khác, nhưng converter phải hỗ trợ cả hai chiều và phải xử lý mọi kiểu attribute thực tế mà ứng dụng lưu.
+`JdbcIndexedSessionRepository` uses `ConversionService` to convert between attribute objects and `byte[]`. Spring Session JDBC's default configuration uses Java serialization. Applications can supply a custom `ConversionService` to use another format, but converters must support both directions and handle every actual attribute type the application stores.
 
-## 3. Cách tuần tự hóa mặc định
+## 3. Default Serialization Mechanism
 
-Trong cấu hình mặc định, Spring Session JDBC dùng converter dựa trên Java serialization để chuyển object thành byte array và khôi phục object từ byte array. Vì vậy, giá trị được lưu phải đáp ứng yêu cầu tuần tự hóa của Java.
+In the default configuration, Spring Session JDBC uses Java serialization-based converters to convert objects into byte arrays and restore objects from byte arrays. Consequently, stored values must satisfy Java serialization requirements.
 
-Ví dụ một attribute đơn giản:
+Example of a simple attribute:
 
 ```java
 import java.io.Serializable;
@@ -83,48 +83,48 @@ public final class CartSnapshot implements Serializable {
 }
 ```
 
-Có thể đặt object vào session:
+The object can be placed into the session:
 
 ```java
 HttpSession session = request.getSession();
 session.setAttribute("cartSnapshot", new CartSnapshot("CART-42", 3));
 ```
 
-Với Java serialization, object và toàn bộ object graph mà nó tham chiếu phải tuần tự hóa được. Nếu một trường tham chiếu tới class không triển khai `Serializable`, thao tác serialize có thể thất bại với `NotSerializableException`. Việc class ngoài cùng triển khai `Serializable` chưa bảo đảm mọi object bên trong đều hợp lệ.
+With Java serialization, the object and the entire object graph it references must be serializable. If a field references a class that does not implement `Serializable`, serialization can fail with `NotSerializableException`. Having the outermost class implement `Serializable` does not guarantee every nested object is valid.
 
-`serialVersionUID` xác định version của serialized class. Khai báo giá trị ổn định giúp kiểm soát tương thích khi class được thay đổi. Nếu không khai báo, Java có thể tính UID mặc định dựa trên cấu trúc class; thay đổi class có thể làm UID thay đổi và dữ liệu cũ không đọc được. Tuy nhiên, giữ nguyên UID cũng không bảo đảm mọi thay đổi field đều tương thích về mặt nghiệp vụ. Cần kiểm thử dữ liệu được ghi bởi phiên bản ứng dụng trước.
+`serialVersionUID` identifies the serialized class version. Declaring a stable value helps control compatibility when the class changes. If omitted, Java computes a default UID based on class structure; changing the class can change the UID and render old data unreadable. However, keeping the same UID does not guarantee every field change is business-compatible. You must test with data written by the previous application version.
 
-## 4. Những gì không nên lưu trong session
+## 4. What Should Not Be Stored in a Session
 
-Session attributes được serialize và giữ qua nhiều request. Hãy lưu dữ liệu nhỏ, ổn định và cần thiết cho việc tiếp tục xử lý request. Tránh lưu:
+Session attributes are serialized and kept across multiple requests. Store small, stable data required to continue request processing. Avoid storing:
 
-- `HttpServletRequest`, `HttpServletResponse`, `ServletContext` hoặc object gắn với vòng đời request.
-- JDBC `Connection`, Hibernate `Session`, EntityManager, transaction hoặc repository/service bean.
-- Socket, stream, file handle, thread, executor hoặc tài nguyên đang mở.
-- JPA entity có lazy proxy, quan hệ hai chiều hoặc đồ thị object lớn.
-- Object chứa cache, trạng thái mutable dùng chung hoặc dữ liệu có thể thay đổi thường xuyên.
-- Password, secret, access token hoặc credential thô nếu không có nhu cầu và kiểm soát rõ ràng.
+- `HttpServletRequest`, `HttpServletResponse`, `ServletContext`, or objects tied to the request lifecycle.
+- JDBC `Connection`, Hibernate `Session`, `EntityManager`, transactions, or repository/service beans.
+- Sockets, streams, file handles, threads, executors, or open resources.
+- JPA entities with lazy proxies, bidirectional relationships, or large object graphs.
+- Objects containing caches, shared mutable state, or frequently changing data.
+- Raw passwords, secrets, access tokens, or credentials without a clear need and explicit controls.
 
-Thay vì lưu một entity lớn, thường chỉ cần lưu `userId`, `cartId`, locale hoặc một DTO snapshot nhỏ. Khi cần dữ liệu nghiệp vụ mới nhất, dùng ID để truy vấn database nghiệp vụ. Cách này giảm kích thước BLOB, giảm lỗi tương thích và tránh lưu một bản sao cũ của dữ liệu.
+Instead of storing a large entity, usually store only `userId`, `cartId`, locale, or a small snapshot DTO. When fresh business data is needed, use the ID to query the business database. This reduces BLOB size, reduces compatibility errors, and avoids storing stale copies of data.
 
-## 5. Lỗi thường gặp với Java serialization
+## 5. Common Errors with Java Serialization
 
-| Lỗi/hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Error/symptom | Possible cause | Resolution |
 |---|---|---|
-| `NotSerializableException` | Một object hoặc field trong object graph không triển khai `Serializable` | Thay bằng DTO serializable hoặc loại trường không cần thiết |
-| `InvalidClassException` | `serialVersionUID` không khớp hoặc cấu trúc class không tương thích | Xác định phiên bản dữ liệu, kiểm thử migration hoặc buộc tạo session mới theo kế hoạch |
-| `ClassNotFoundException` | Instance đọc không có class từng được instance ghi sử dụng | Đồng bộ classpath và triển khai tương thích giữa các node |
-| `StreamCorruptedException` | Byte payload không phải Java serialization hợp lệ hoặc bị ghi dở/hỏng | Kiểm tra serializer ghi, schema migration và tính toàn vẹn dữ liệu |
-| `EOFException` | Payload thiếu hoặc bị cắt | Kiểm tra lỗi ghi, kiểu cột binary và đường truyền dữ liệu |
-| Session đọc được ở node này nhưng lỗi ở node khác | Các instance khác version class hoặc class loader | Đồng bộ artifact, kiểm tra rolling deployment và test đọc chéo |
+| `NotSerializableException` | An object or field in the object graph does not implement `Serializable` | Replace with a serializable DTO or exclude unnecessary fields |
+| `InvalidClassException` | `serialVersionUID` mismatch or incompatible class structure | Identify data version, test migration, or plan forced re-sessioning |
+| `ClassNotFoundException` | Reading instance lacks a class used by the writing instance | Synchronize classpath and deploy compatible artifacts across nodes |
+| `StreamCorruptedException` | Byte payload is not valid Java serialization or was partially written/corrupted | Check writer serializer, schema migrations, and data integrity |
+| `EOFException` | Payload incomplete or truncated | Check write errors, binary column type, and data transport |
+| Session readable on one node but errors on another | Instances run different class versions or class loaders | Synchronize artifacts, verify rolling deployment, and run cross-read tests |
 
-Không xử lý lỗi bằng cách bắt mọi exception rồi trả về `null` cho attribute. Cách đó có thể làm mất dữ liệu âm thầm và khiến lỗi bảo mật hoặc nghiệp vụ khó phát hiện. Hãy log loại exception, tên attribute đã được phép ghi log và mã tương quan; không log raw byte array hoặc toàn bộ object.
+Do not handle errors by catching all exceptions and returning `null` for attributes. That can silently lose data and mask security or business bugs. Log the exception type, allowed attribute name, and correlation ID; never log raw byte arrays or full objects.
 
-## 6. ConversionService trong Spring Session JDBC
+## 6. ConversionService in Spring Session JDBC
 
-`ConversionService` là abstraction của Spring để chuyển đổi giữa các kiểu. Spring Session JDBC dùng nó để chuyển đổi attribute giữa `Object` và `byte[]`. Điều này tạo điểm mở rộng để ứng dụng chọn định dạng serialization phù hợp.
+`ConversionService` is Spring's abstraction for converting between types. Spring Session JDBC uses it to convert attributes between `Object` and `byte[]`. This creates an extension point for applications to select an appropriate serialization format.
 
-Trong các cấu hình Spring Session JDBC hỗ trợ bean tùy chỉnh, bean có tên `springSessionConversionService` được dùng làm conversion service cho repository. Một cấu hình converter dựa trên Java serialization có thể được biểu diễn như sau:
+In Spring Session JDBC configurations that support custom beans, a bean named `springSessionConversionService` is used as the repository's conversion service. A Java serialization-based converter configuration can look like:
 
 ```java
 import org.springframework.core.convert.ConversionService;
@@ -150,22 +150,22 @@ class JdbcSessionConversionConfiguration {
 }
 ```
 
-Đoạn code trên minh họa cặp converter Java serialization. Trong một ứng dụng thực tế, cần xác nhận đúng tên bean và cơ chế auto-configuration của phiên bản Spring Session đang dùng. Nếu Spring Boot hoặc cấu hình JDBC đã tạo conversion service mặc định, hãy thay thế bean theo cơ chế được hỗ trợ thay vì tạo nhiều conversion service cạnh tranh.
+The snippet above illustrates a Java serialization converter pair. In a real application, confirm the exact bean name and auto-configuration mechanism of your Spring Session version. If Spring Boot or the JDBC configuration already creates a default conversion service, replace the bean using the supported mechanism instead of creating competing conversion services.
 
-Một conversion service tùy chỉnh phải hỗ trợ hai chiều:
+A custom conversion service must support both directions:
 
-- `Object` thành `byte[]` khi ghi attribute.
-- `byte[]` thành `Object` khi đọc attribute.
+- `Object` to `byte[]` when writing attributes.
+- `byte[]` to `Object` when reading attributes.
 
-Nếu chỉ đăng ký chiều ghi, request sau sẽ không khôi phục được session. Nếu chiều đọc trả về kiểu khác với kiểu mà code ứng dụng mong đợi, lỗi có thể chỉ xuất hiện khi request gọi `getAttribute()` và ép kiểu.
+If only the write converter is registered, subsequent requests will fail to restore the session. If the read direction returns a different type than application code expects, errors may only surface when a request calls `getAttribute()` and casts it.
 
-## 7. Dùng JSON thay cho Java serialization
+## 7. Using JSON Instead of Java Serialization
 
-Một số ứng dụng muốn payload dễ kiểm tra trong môi trường phát triển, tương thích đa ngôn ngữ hoặc có schema rõ ràng. Khi đó có thể dùng Jackson để chuyển DTO thành JSON rồi mã hóa JSON thành `byte[]` lưu trong cột binary.
+Some applications prefer payloads that are easy to inspect in development, cross-language compatible, or backed by an explicit schema. In that case, Jackson can convert DTOs to JSON and encode JSON into `byte[]` stored in the binary column.
 
-JSON không tự giải quyết việc khôi phục kiểu Java. Nếu repository yêu cầu chuyển `byte[]` thành `Object`, converter cần biết kiểu đích. Không nên lưu tên class tùy ý từ payload rồi cho Jackson khởi tạo bất kỳ class nào. Cách an toàn hơn là dùng type ID ổn định do ứng dụng quản lý và ánh xạ ID tới một tập class cho phép.
+JSON does not solve Java type restoration automatically. If the repository requires converting `byte[]` to `Object`, the converter must know the target type. Do not store arbitrary class names in the payload and let Jackson instantiate arbitrary classes. A safer approach is using application-managed stable type IDs mapped to an allowlist of classes.
 
-Ví dụ dưới đây minh họa converter cho một DTO session đã được allowlist:
+The example below illustrates converters for allowlisted session DTOs:
 
 ```java
 import java.io.IOException;
@@ -238,7 +238,7 @@ final class SessionAttributeFromBytes implements Converter<byte[], Object> {
 }
 ```
 
-Đăng ký converter với `GenericConversionService`:
+Registering converters with `GenericConversionService`:
 
 ```java
 @Bean(name = "springSessionConversionService")
@@ -258,15 +258,15 @@ ConversionService springSessionConversionService(ObjectMapper objectMapper) {
 }
 ```
 
-Đây là ví dụ minh họa cho tập attribute DTO được kiểm soát. Nếu ứng dụng lưu thêm `SecurityContext`, principal, locale hoặc kiểu framework khác, cần bổ sung serializer/deserializer và type ID tương ứng theo đúng phiên bản Spring Security/Jackson. Không dùng converter này nguyên trạng nếu nó không bao phủ tất cả kiểu session mà ứng dụng thực tế lưu.
+This is an illustrative example for a controlled set of attribute DTOs. If the application also stores `SecurityContext`, principal, locale, or other framework types, add corresponding serializers/deserializers and type IDs matching your Spring Security/Jackson versions. Do not use this converter verbatim if it does not cover every session type your application actually stores.
 
-Trong production, nên dùng một `ObjectMapper` được cấu hình rõ ràng cho session attributes, có module cần thiết và không bật polymorphic typing rộng. Type ID trong envelope là ID do ứng dụng quản lý, không phải class name bất kỳ do payload cung cấp.
+In production, use a dedicated `ObjectMapper` explicitly configured for session attributes, with required modules registered and broad polymorphic typing disabled. The type ID in the envelope is an application-managed identifier, not an arbitrary class name supplied by the payload.
 
-## 8. Version hóa payload và tương thích schema
+## 8. Payload Versioning and Schema Compatibility
 
-Khi định dạng attribute thay đổi, dữ liệu cũ vẫn có thể nằm trong bảng JDBC cho đến khi session hết hạn hoặc bị xóa. Vì vậy, converter mới có thể phải đọc payload do phiên bản cũ ghi.
+When attribute formats change, old data may remain in the JDBC table until sessions expire or are deleted. Therefore, a new converter may need to read payloads written by an older version.
 
-Một envelope JSON có thể thêm version:
+A JSON envelope can include a version:
 
 ```json
 {
@@ -280,142 +280,142 @@ Một envelope JSON có thể thêm version:
 }
 ```
 
-Khi đọc, converter kiểm tra `type` và `version`, sau đó chọn DTO hoặc migration function phù hợp. Ví dụ, version 1 có thể không có trường `currency`; converter có thể gán giá trị mặc định đã được nghiệp vụ phê duyệt. Không tự suy đoán giá trị mặc định nếu nó ảnh hưởng tiền tệ, quyền truy cập hoặc trạng thái nghiệp vụ.
+On read, the converter checks `type` and `version`, then selects the corresponding DTO or migration function. For example, version 1 may lack the `currency` field; the converter can assign a business-approved default value. Do not guess default values if they affect currency, access permissions, or business state.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-- Duy trì backward-compatible deserializer trong suốt thời gian session cũ còn hiệu lực.
-- Dùng DTO có version và chuyển đổi từng version sang model hiện tại.
-- Giới hạn thời gian sống session để giảm khoảng thời gian phải hỗ trợ format cũ.
-- Thực hiện migration dữ liệu có kiểm soát nếu cần thay đổi payload diện rộng.
-- Chủ động invalidation session trong một đợt triển khai nếu không thể đảm bảo tương thích, đồng thời chuẩn bị luồng đăng nhập lại.
+- Maintain a backward-compatible deserializer for as long as old sessions remain valid.
+- Use versioned DTOs and transform each version into the current model.
+- Bound session lifetimes to shorten the window requiring old format support.
+- Perform controlled data migration if a broad payload change is needed.
+- Proactively invalidate sessions during a deployment if compatibility cannot be guaranteed, while preparing a re-login flow.
 
-Không thay serializer trên một instance trong khi các instance khác vẫn đọc/ghi cùng bảng bằng format không tương thích. Trong rolling deployment, mọi node có thể nhận request của cùng một người dùng; serializer phải tương thích trong toàn bộ giai đoạn chuyển tiếp.
+Do not swap the serializer on one instance while other instances still read/write the same table using an incompatible format. In rolling deployments, any node can receive a given user's requests; serializers must remain compatible throughout the transition window.
 
-## 9. Kích thước payload và hiệu năng JDBC
+## 9. Payload Size and JDBC Performance
 
-Mỗi session attribute có thể tạo một hàng trong `SPRING_SESSION_ATTRIBUTES`. Một session chứa nhiều attributes lớn sẽ làm tăng:
+Each session attribute can create a row in `SPRING_SESSION_ATTRIBUTES`. A session containing many large attributes increases:
 
-- Kích thước database và chi phí backup.
-- Số byte truyền qua JDBC khi đọc/ghi session.
-- Thời gian serialize/deserialize và thời gian request.
-- I/O, buffer pool pressure và replication traffic.
-- Thời gian cleanup khi xóa session và các attribute liên quan.
+- Database size and backup cost.
+- Bytes transferred over JDBC when reading/writing sessions.
+- Serialization/deserialization duration and request latency.
+- I/O, buffer pool pressure, and replication traffic.
+- Cleanup duration when deleting sessions and related attributes.
 
-Hãy lưu DTO nhỏ thay vì object graph lớn. Nếu dữ liệu có thể tái tạo từ database nghiệp vụ, chỉ lưu khóa tham chiếu. Đặt giới hạn kích thước hợp lý cho attribute ở tầng ứng dụng và đo payload thực tế trước khi thay đổi serializer.
+Store small DTOs instead of large object graphs. If data can be reconstructed from the business database, store only reference keys. Enforce sensible attribute size limits at the application layer and measure real payloads before changing serializers.
 
-Không đọc `ATTRIBUTE_BYTES` trực tiếp trong SQL console chỉ để xem nội dung. Cột binary có thể chứa object serialization hoặc JSON có dữ liệu cá nhân và bảo mật. Nếu cần thống kê, ưu tiên truy vấn `COUNT(*)`, tổng kích thước payload hoặc số hàng theo session mà không xuất raw bytes. Quyền truy cập bảng session cần được giới hạn như dữ liệu xác thực.
+Do not read `ATTRIBUTE_BYTES` directly in a SQL console just to inspect contents. The binary column may hold Java serialization or JSON containing personal and security data. For statistics, prefer `COUNT(*)`, total payload sizes, or row counts per session without exporting raw bytes. Access permissions on session tables must be restricted like authentication data.
 
-## 10. Tương thích giữa các instance
+## 10. Compatibility Across Instances
 
-Trong môi trường nhiều instance, mọi node kết nối cùng database session. Node A có thể ghi attribute; node B sẽ deserialize attribute đó ở request tiếp theo. Vì vậy, các node cần thống nhất:
+In a multi-instance environment, all nodes connect to the same session database. Node A may write an attribute; Node B will deserialize that attribute on the next request. Therefore, nodes must agree on:
 
-- Cùng serializer và conversion rules.
-- Cùng version DTO hoặc khả năng đọc tương thích các version đang tồn tại.
-- Cùng custom principal và các class được lưu trong session.
-- Cùng timezone, format ngày giờ, enum mapping và quy tắc null nếu dùng JSON.
-- Cùng cấu hình Spring Session/JDBC schema.
+- The same serializer and conversion rules.
+- The same DTO versions or compatible reading across active versions.
+- The same custom principal and classes stored in sessions.
+- The same timezone, date/time formats, enum mappings, and null handling if using JSON.
+- The same Spring Session/JDBC schema configuration.
 
-Một class có thể serialize được trên node A nhưng không tồn tại hoặc không tương thích trên node B. Lỗi thường xuất hiện sau load balancing, khi request được chuyển sang instance khác. Test chỉ chạy trên một node không đủ để xác nhận khả năng đọc chéo.
+A class may serialize on Node A yet be missing or incompatible on Node B. Errors often appear behind load balancers when requests shift to another instance. Single-node tests are insufficient to verify cross-read compatibility.
 
-Khi deploy rolling, cần xem xét cả chiều đọc mới dữ liệu cũ và khả năng rollback. Nếu node mới ghi payload mà node cũ không hiểu, rollback có thể làm các session mới hỏng. Có thể triển khai theo hai pha: trước tiên phát hành phiên bản có khả năng đọc format cũ và mới nhưng vẫn ghi format cũ; sau khi mọi node đã nâng cấp, chuyển sang ghi format mới; cuối cùng loại bỏ reader cũ khi session cũ đã hết hạn.
+For rolling deployments, consider both reading old data from new nodes and rollback safety. If a new node writes a payload old nodes do not understand, a rollback can break newly created sessions. You can roll out in two phases: first release a version able to read both old and new formats while still writing the old format; once all nodes are upgraded, switch writers to the new format; finally remove old readers after legacy sessions expire.
 
-## 11. Bảo mật dữ liệu nhị phân
+## 11. Securing Binary Data
 
-Việc dữ liệu được lưu dưới dạng `BLOB` không làm nó tự động an toàn. Java serialization và JSON đều có thể chứa dữ liệu nhạy cảm. Một người có quyền đọc database có thể lấy payload và cố gắng giải mã nếu biết format hoặc có class phù hợp.
+Storing data as a `BLOB` does not automatically make it secure. Both Java serialization and JSON can contain sensitive data. Anyone with database read access can extract payloads and attempt to decode them if they know the format or have matching classes.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Giới hạn quyền đọc/ghi bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES` cho tài khoản ứng dụng và nhóm vận hành cần thiết.
-- Bảo vệ kết nối database bằng TLS và thông tin xác thực được quản lý an toàn.
-- Không lưu credential không cần thiết trong session; tránh ghi raw payload vào log hoặc backup debug.
-- Nếu cần mã hóa payload ở cấp ứng dụng, thiết kế key management, rotation và version hóa ciphertext trước khi triển khai.
-- Không deserialize payload từ nguồn không tin cậy. Với JSON polymorphic, dùng type ID/allowlist hẹp.
-- Cân nhắc rủi ro Java deserialization khi database hoặc dữ liệu có thể bị sửa bởi bên không đáng tin cậy; chỉ dùng object graph và class được kiểm soát.
+- Restrict read/write access on `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` to the application account and required operations teams.
+- Protect database connections with TLS and securely managed credentials.
+- Avoid storing unnecessary credentials in sessions; avoid logging raw payloads or debug backups.
+- If application-level payload encryption is required, design key management, rotation, and ciphertext versioning before rollout.
+- Never deserialize payloads from untrusted sources. With polymorphic JSON, use narrow type IDs/allowlists.
+- Account for Java deserialization risks if the database or data could be tampered with by untrusted actors; store only application-controlled object graphs and classes.
 
-Mã hóa payload làm tăng độ phức tạp cho rotation và phục hồi. Nếu mất encryption key, session có thể không còn đọc được. Hãy thử quy trình backup/restore và key rotation trước khi áp dụng.
+Payload encryption adds complexity to key rotation and recovery. If an encryption key is lost, sessions may become unreadable. Test backup/restore and key rotation procedures before enabling it.
 
-## 12. Kiểm thử chuyển đổi giá trị
+## 12. Testing Value Conversion
 
-Kiểm thử nên bao phủ cả hai chiều chuyển đổi và việc lưu qua repository thật.
+Tests should cover both conversion directions and persistence through the real repository.
 
-1. **Round-trip cơ bản:** serialize một DTO session rồi deserialize; xác nhận giá trị và kiểu được giữ đúng.
-2. **Object graph:** kiểm tra các field lồng nhau, collection, enum, ngày giờ và null nếu ứng dụng sử dụng.
-3. **Kiểu không hỗ trợ:** xác nhận converter từ chối class ngoài allowlist với lỗi rõ ràng.
-4. **Dữ liệu hỏng:** kiểm tra byte array bị cắt, sai format hoặc version không hỗ trợ; ứng dụng phải phát hiện thay vì trả object giả.
-5. **Backward compatibility:** đọc fixture do phiên bản trước tạo.
-6. **Forward/rollback compatibility:** xác nhận node cũ có thể xử lý dữ liệu mới nếu yêu cầu triển khai cần điều đó.
-7. **JDBC integration:** ghi session qua `JdbcIndexedSessionRepository`, đọc lại từ database và xác nhận attributes được khôi phục.
-8. **Cross-instance:** ghi bằng instance A và đọc bằng instance B với cùng schema và converter.
-9. **SecurityContext:** nếu session lưu Spring Security context, kiểm thử Authentication, authorities và principal thật của ứng dụng.
-10. **Kích thước:** đo thời gian và số byte với payload gần kích thước production.
+1. **Basic round-trip:** serialize a session DTO and deserialize it; verify values and types are preserved.
+2. **Object graph:** verify nested fields, collections, enums, date/time types, and nulls if used by the application.
+3. **Unsupported types:** verify converters reject non-allowlisted classes with clear errors.
+4. **Corrupted data:** test truncated byte arrays, invalid formats, or unsupported versions; the application must detect failures rather than returning dummy objects.
+5. **Backward compatibility:** read fixtures generated by the previous version.
+6. **Forward/rollback compatibility:** verify old nodes can handle new data if deployment requirements demand it.
+7. **JDBC integration:** write a session through `JdbcIndexedSessionRepository`, read it back from the database, and confirm attributes are restored.
+8. **Cross-instance:** write from instance A and read from instance B using the same schema and converters.
+9. **SecurityContext:** if sessions store Spring Security context, test real application `Authentication`, authorities, and principal types.
+10. **Size:** measure conversion time and byte sizes with payloads near production scale.
 
-Đối với Java serialization, giữ fixture byte array từ phiên bản class cũ để kiểm tra `serialVersionUID` và tương thích. Đối với JSON, giữ fixture từng version và kiểm tra migration function. Không dùng dữ liệu session thật của người dùng làm fixture; tạo dữ liệu giả không chứa thông tin cá nhân hoặc credential.
+For Java serialization, keep byte array fixtures from older class versions to verify `serialVersionUID` and compatibility. For JSON, keep fixtures for each version and test migration functions. Never use real user session data as fixtures; craft synthetic data containing no personal details or credentials.
 
-## 13. Lỗi thường gặp khi vận hành
+## 13. Common Operational Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation approach |
 |---|---|---|
-| Lỗi khi gọi `getAttribute()` | Deserializer không khôi phục được payload hoặc class không có trên classpath | Xem exception type, converter và version class; không dump payload |
-| `NotSerializableException` khi lưu | Attribute chứa object không serializable | Xác định class trong object graph và thay bằng DTO phù hợp |
-| `InvalidClassException` sau deploy | `serialVersionUID` hoặc cấu trúc class thay đổi | Kiểm thử fixture cũ, migration hoặc kế hoạch hết hạn session |
-| JSON không khôi phục đúng class | Thiếu type ID, allowlist hoặc converter mapping | Kiểm tra schema envelope và registry type ID |
-| Instance A đọc được, instance B lỗi | Converter/classpath khác nhau giữa node | Đồng bộ version và chạy test đọc chéo |
-| Bảng attributes tăng dung lượng nhanh | Payload lớn hoặc quá nhiều attributes trên mỗi session | Đo số hàng, kích thước trung bình và giảm object graph |
-| Deploy mới làm nhiều người bị đăng xuất/lỗi request | Format mới không đọc được payload cũ | Triển khai converter tương thích trước khi chuyển định dạng ghi |
-| SQL console hiển thị dữ liệu khó đọc | `ATTRIBUTE_BYTES` là binary serialization hoặc JSON encoded bytes | Không cố đọc raw payload trên production; dùng tool chẩn đoán đã lọc |
+| Error calling `getAttribute()` | Deserializer cannot restore payload or class is missing from classpath | Inspect exception type, converter, and class versions; do not dump payload |
+| `NotSerializableException` on save | Attribute contains a non-serializable object | Locate the class in the object graph and replace with an appropriate DTO |
+| `InvalidClassException` after deployment | `serialVersionUID` or class structure changed | Test legacy fixtures, migration, or session expiration plan |
+| JSON fails to restore expected class | Missing type ID, allowlist entry, or converter mapping | Check envelope schema and type ID registry |
+| Instance A reads successfully, Instance B fails | Different converters/classpaths across nodes | Synchronize versions and run cross-read tests |
+| Attributes table grows rapidly | Large payloads or too many attributes per session | Measure row counts, average size, and trim object graphs |
+| New deployment logs out users / fails requests | New format cannot read old payloads | Deploy compatible converter before switching write format |
+| SQL console displays unreadable data | `ATTRIBUTE_BYTES` contains binary serialization or JSON-encoded bytes | Do not attempt to read raw payloads in production; use filtered diagnostic tools |
 
-Khi điều tra, ghi nhận tên attribute nếu được phép, loại converter, exception class, application version và mã tương quan request. Không ghi byte array, session ID, principal hoặc toàn bộ object graph vào log.
+During investigation, record the attribute name if permitted, converter type, exception class, application version, and request correlation ID. Never write byte arrays, session IDs, principals, or entire object graphs to logs.
 
-## 14. Quy trình thay đổi serializer an toàn
+## 14. Safe Workflow for Changing Serializers
 
-Khi chuyển từ Java serialization sang JSON hoặc thay đổi schema payload, thực hiện theo trình tự:
+When switching from Java serialization to JSON or changing payload schemas, follow this sequence:
 
-1. Liệt kê các loại session attributes hiện đang được lưu, bao gồm `SecurityContext` nếu có.
-2. Tạo fixture giả đại diện cho các kiểu và version đang tồn tại.
-3. Xây converter đọc được format cũ trước khi bắt đầu ghi format mới.
-4. Kiểm thử round-trip, lỗi dữ liệu hỏng, type không được phép và đọc chéo instance.
-5. Triển khai phiên bản có thể đọc cả format cũ và mới trên toàn bộ node.
-6. Sau khi mọi node đã hỗ trợ format mới, chuyển writer sang format mới.
-7. Theo dõi lỗi deserialize và session lookup trong giai đoạn chuyển đổi.
-8. Chỉ bỏ reader cũ sau khi hết thời gian tồn tại tối đa của session cũ hoặc sau migration/invalidation đã được kiểm soát.
-9. Kiểm tra rollback plan; phiên bản cũ có thể không đọc được payload mới nếu chưa thiết kế tương thích ngược.
+1. Inventory all session attribute types currently stored, including `SecurityContext` if present.
+2. Create synthetic fixtures representing existing types and versions.
+3. Build converters capable of reading the old format before writing the new format.
+4. Test round-trip conversion, corrupted data handling, disallowed types, and cross-instance reads.
+5. Deploy a version capable of reading both old and new formats across all nodes.
+6. After all nodes support the new format, switch writers to the new format.
+7. Monitor deserialization errors and session lookup failures during the transition.
+8. Remove the old reader only after the maximum lifetime of old sessions has elapsed or after controlled migration/invalidation.
+9. Verify the rollback plan; older versions may not read new payloads unless backward compatibility was designed in.
 
-Nếu không thể duy trì tương thích, chọn thời điểm xóa phiên có kế hoạch bằng API Spring Session hoặc quy trình hỗ trợ chính thức. Không tự `DELETE` hàng loạt từ bảng attributes mà bỏ qua quan hệ metadata và logic repository.
+If compatibility cannot be maintained, schedule a planned session purge via Spring Session APIs or an officially supported procedure. Do not manually run bulk `DELETE` on the attributes table while ignoring metadata relationships and repository logic.
 
-## 15. Nguyên tắc cần nhớ
+## 15. Principles to Remember
 
-- `SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES` chứa biểu diễn nhị phân của từng session attribute; `ATTRIBUTE_NAME` xác định tên attribute.
-- Spring Session JDBC dùng `ConversionService` để chuyển `Object` thành `byte[]` và khôi phục `byte[]` thành object.
-- Cấu hình mặc định dựa trên Java serialization; object graph phải tuần tự hóa được và class cần tương thích khi deserialize.
-- `serialVersionUID` giúp kiểm soát version Java serialization nhưng không thay thế kiểm thử tương thích dữ liệu.
-- Có thể cung cấp `springSessionConversionService` để dùng converter riêng; phải hỗ trợ cả hai chiều và tất cả kiểu attribute thực tế.
-- JSON vẫn cần schema/type mapping; dùng type ID ổn định và allowlist class, không cho payload tự chọn class tùy ý.
-- Giữ serializer, DTO, classpath và conversion rules nhất quán giữa các instance.
-- Version hóa payload và triển khai reader tương thích trước khi chuyển writer trong rolling deployment.
-- Giữ session attributes nhỏ, tránh lưu tài nguyên hoặc entity lớn; không xuất raw BLOB hoặc session data vào log.
-# Dữ liệu thuộc tính dạng nhị phân và chuyển đổi giá trị
+- `SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES` holds the binary representation of each session attribute; `ATTRIBUTE_NAME` identifies the attribute name.
+- Spring Session JDBC uses `ConversionService` to convert `Object` to `byte[]` and restore `byte[]` back to an object.
+- Default configuration relies on Java serialization; the object graph must be serializable and classes must remain compatible at deserialization time.
+- `serialVersionUID` helps control Java serialization versioning but does not replace data compatibility testing.
+- You can supply `springSessionConversionService` for custom converters; both directions and all actual attribute types must be supported.
+- JSON still requires schema/type mapping; use stable type IDs and class allowlists, never letting payloads choose arbitrary classes.
+- Keep serializers, DTOs, classpaths, and conversion rules consistent across instances.
+- Version payloads and deploy compatible readers before switching writers during rolling deployments.
+- Keep session attributes small, avoid storing resources or large entities, and never print raw BLOBs or session data into logs.
+# Binary Attribute Data and Value Conversion
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session JDBC lưu thông tin phiên trong các bảng quan hệ. Mỗi thuộc tính của session có thể là String, số, collection hoặc object Java do ứng dụng định nghĩa. Cơ sở dữ liệu không lưu trực tiếp object Java, vì vậy repository phải chuyển giá trị thành dạng nhị phân trước khi ghi và khôi phục object khi đọc lại.
+Spring Session JDBC stores session information in relational tables. Each session attribute may be a String, number, collection, or application-defined Java object. Databases do not store live Java objects directly, so the repository must convert values into binary form before writing and restore objects when reading back.
 
-Bài học này giải thích vai trò của cột `ATTRIBUTE_BYTES`, cơ chế chuyển đổi hai chiều giữa object và byte array, ảnh hưởng của kiểu dữ liệu và JDBC driver, cũng như cách kiểm tra và xử lý lỗi mà không làm lộ nội dung session.
+This lesson explains the role of the `ATTRIBUTE_BYTES` column, the bidirectional conversion mechanism between objects and byte arrays, the impact of data types and JDBC drivers, as well as how to inspect and handle errors without exposing session contents.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cấu trúc bảng `SPRING_SESSION_ATTRIBUTES` và ý nghĩa của cột nhị phân.
-- Phân biệt chuyển đổi kiểu SQL, chuyển đổi JDBC và serialization object Java.
-- Giải thích cách Spring Session JDBC chuyển thuộc tính thành byte và khôi phục lại giá trị.
-- Nhận biết giới hạn của Java serialization và yêu cầu tương thích của object graph.
-- Chọn DTO phù hợp để lưu trong session.
-- Hiểu khi nào cần tùy chỉnh cơ chế chuyển đổi thuộc tính.
-- Kiểm tra kích thước và trạng thái dữ liệu nhị phân mà không đọc hoặc công bố bí mật trong session.
-- Kiểm thử round-trip, tương thích phiên bản và lỗi khi deserialize.
+- Describe the `SPRING_SESSION_ATTRIBUTES` table structure and the meaning of the binary column.
+- Distinguish SQL type conversion, JDBC conversion, and Java object serialization.
+- Explain how Spring Session JDBC converts attributes into bytes and restores values.
+- Recognize the limits of Java serialization and object graph compatibility requirements.
+- Choose suitable DTOs to store in a session.
+- Understand when customizing the attribute conversion mechanism is necessary.
+- Inspect binary data sizes and status without reading or exposing session secrets.
+- Test round-trip conversion, version compatibility, and deserialization errors.
 
-## 1. Vì sao thuộc tính session được lưu dưới dạng nhị phân?
+## 1. Why Are Session Attributes Stored in Binary Form?
 
-Một session có thể chứa nhiều kiểu dữ liệu:
+A session can contain many data types:
 
 ~~~java
 session.setAttribute("locale", "vi");
@@ -423,17 +423,17 @@ session.setAttribute("cartCount", 3);
 session.setAttribute("cartSnapshot", cartSnapshot);
 ~~~
 
-Cơ sở dữ liệu quan hệ lưu dữ liệu trong các cột có kiểu SQL như VARCHAR, INTEGER, TIMESTAMP, BLOB hoặc kiểu nhị phân tương đương. Nó không thể lưu một object Java đang tồn tại trong heap của JVM như một object có thể dùng trực tiếp sau khi ứng dụng khởi động lại.
+A relational database stores data in columns with SQL types such as `VARCHAR`, `INTEGER`, `TIMESTAMP`, `BLOB`, or equivalent binary types. It cannot store a Java object living on the JVM heap as an object directly usable after an application restart.
 
-Spring Session JDBC phải thực hiện hai bước:
+Spring Session JDBC must perform two steps:
 
-1. Chuyển giá trị thuộc tính Java thành byte array để ghi vào cột nhị phân.
-2. Đọc byte array từ JDBC result set rồi chuyển ngược thành object Java khi tải session.
+1. Convert the Java attribute value into a byte array to write into the binary column.
+2. Read the byte array from the JDBC result set and convert it back into a Java object when loading the session.
 
-Luồng dữ liệu:
+Data flow:
 
 ~~~text
-Object Java trong HttpSession
+Java Object in HttpSession
           |
           | serialization / conversion
           v
@@ -449,21 +449,21 @@ SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES
           |
           | deserialization / conversion
           v
-Object Java được khôi phục
+Restored Java Object
 ~~~
 
-Nhờ đó, session có thể được lưu trong cơ sở dữ liệu dùng chung và được khôi phục bởi một instance Spring khác. Instance đọc phải có khả năng hiểu định dạng byte mà instance ghi đã tạo ra.
+As a result, sessions can be stored in a shared database and restored by another Spring instance. The reading instance must be able to understand the byte format produced by the writing instance.
 
-Serialization là chuyển đổi biểu diễn dữ liệu. Nó không mặc nhiên mã hóa bí mật, nén dữ liệu hoặc xác thực tính toàn vẹn của nội dung.
+Serialization is a data representation conversion. It does not inherently encrypt secrets, compress data, or verify content integrity.
 
-## 2. Cấu trúc bảng thuộc tính trong Spring Session JDBC
+## 2. Attributes Table Structure in Spring Session JDBC
 
-Schema mặc định của Spring Session JDBC thường tách thông tin session và các thuộc tính thành hai bảng:
+Spring Session JDBC's default schema typically splits session information and attributes into two tables:
 
-- `SPRING_SESSION` lưu định danh, thời điểm tạo, lần truy cập gần nhất, thời hạn không hoạt động và thông tin chỉ mục nếu được sử dụng.
-- `SPRING_SESSION_ATTRIBUTES` lưu từng thuộc tính session dưới dạng một hàng có tên thuộc tính và dữ liệu nhị phân.
+- `SPRING_SESSION` stores identifiers, creation time, last access time, inactivity timeout, and index metadata if used.
+- `SPRING_SESSION_ATTRIBUTES` stores each session attribute as a row containing the attribute name and binary data.
 
-Ví dụ schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE SPRING_SESSION_ATTRIBUTES (
@@ -479,82 +479,82 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ~~~
 
-Đây là ví dụ theo kiểu dữ liệu PostgreSQL. Schema script của Spring Session có thể dùng kiểu nhị phân khác tùy hệ quản trị:
+This example uses PostgreSQL data types. Spring Session schema scripts may use different binary types depending on the database engine:
 
-| Hệ quản trị | Kiểu nhị phân thường gặp |
+| Database | Common binary type |
 |---|---|
 | PostgreSQL | `BYTEA` |
-| MySQL hoặc MariaDB | `BLOB` hoặc biến thể BLOB |
+| MySQL or MariaDB | `BLOB` or BLOB variants |
 | SQL Server | `VARBINARY(MAX)` |
 | Oracle | `BLOB` |
 
-Hãy dùng schema script dành cho đúng database và phiên bản Spring Session. Không tự thay cột nhị phân bằng VARCHAR hoặc TEXT chỉ để có thể xem nội dung bằng SQL.
+Use the schema script intended for your exact database and Spring Session version. Never replace the binary column with `VARCHAR` or `TEXT` simply to read contents via SQL.
 
-### Ý nghĩa các cột
+### Column Meanings
 
-| Cột | Vai trò |
+| Column | Role |
 |---|---|
-| `SESSION_PRIMARY_ID` | Tham chiếu đến khóa chính nội bộ của hàng session trong `SPRING_SESSION` |
-| `ATTRIBUTE_NAME` | Tên thuộc tính được đặt trong HttpSession |
-| `ATTRIBUTE_BYTES` | Byte đã serialize của giá trị thuộc tính |
+| `SESSION_PRIMARY_ID` | References the internal primary key of the session row in `SPRING_SESSION` |
+| `ATTRIBUTE_NAME` | Attribute name set in `HttpSession` |
+| `ATTRIBUTE_BYTES` | Serialized bytes of the attribute value |
 
-Khóa chính ghép giữa `SESSION_PRIMARY_ID` và `ATTRIBUTE_NAME` cho phép một session có nhiều thuộc tính, mỗi thuộc tính có một hàng riêng. Khóa ngoại liên kết hàng thuộc tính với hàng session. Với schema có `ON DELETE CASCADE`, xóa hàng session cũng xóa các hàng thuộc tính liên quan.
+The composite primary key of `SESSION_PRIMARY_ID` and `ATTRIBUTE_NAME` allows one session to hold many attributes, each with its own row. The foreign key links attribute rows to the session row. With schemas defining `ON DELETE CASCADE`, deleting the session row also deletes related attribute rows.
 
-Cần phân biệt `PRIMARY_ID` với `SESSION_ID` trong bảng session. `PRIMARY_ID` là khóa nội bộ dùng cho quan hệ trong database; `SESSION_ID` là định danh phiên được Spring Session sử dụng để tìm session từ request. Không nên công bố các giá trị này trong giao diện quản trị hoặc log không được bảo vệ.
+Distinguish `PRIMARY_ID` from `SESSION_ID` in the session table. `PRIMARY_ID` is the internal key used for database relationships; `SESSION_ID` is the session identifier Spring Session uses to look up the session from requests. Do not expose these values in administrative UIs or unprotected logs.
 
-Tên bảng, cột và kiểu dữ liệu có thể thay đổi khi ứng dụng tùy chỉnh schema hoặc nâng cấp phiên bản. Luôn đối chiếu schema script đang dùng thay vì giả định mọi hệ thống có cấu trúc giống ví dụ.
+Table names, columns, and data types can change when applications customize schemas or upgrade versions. Always check the active schema script instead of assuming every system matches the example structure.
 
-## 3. Ba lớp chuyển đổi cần phân biệt
+## 3. Three Conversion Layers to Distinguish
 
-Khi một thuộc tính được lưu vào JDBC, có ba lớp chuyển đổi khác nhau:
+When an attribute is stored in JDBC, three distinct conversion layers are involved:
 
-1. **Serialization object**: chuyển object Java thành byte array và ngược lại.
-2. **JDBC binding và retrieval**: truyền byte array vào PreparedStatement và lấy dữ liệu nhị phân từ ResultSet hoặc BLOB.
-3. **SQL type mapping**: ánh xạ kiểu cột của hệ quản trị sang kiểu mà JDBC driver hỗ trợ.
+1. **Object serialization**: converts a Java object into a byte array and vice versa.
+2. **JDBC binding and retrieval**: passes the byte array into a `PreparedStatement` and retrieves binary data from a `ResultSet` or `BLOB`.
+3. **SQL type mapping**: maps the database engine's column type to a type supported by the JDBC driver.
 
-Ví dụ, một object `CartSnapshot` được serialize thành `byte[]`. Repository gửi byte array đến cột `BYTEA` hoặc `BLOB`. Khi đọc, driver trả dữ liệu nhị phân về cho repository, sau đó cơ chế deserialization khôi phục `CartSnapshot`.
+For example, a `CartSnapshot` object is serialized into `byte[]`. The repository sends the byte array to a `BYTEA` or `BLOB` column. On read, the driver returns binary data to the repository, after which the deserialization mechanism restores `CartSnapshot`.
 
-JDBC driver không tự biết cách tạo lại object nghiệp vụ chỉ từ byte array. Ngược lại, serializer không chịu trách nhiệm mở kết nối hoặc thực hiện câu lệnh SQL.
+The JDBC driver does not know how to reconstruct business objects from a byte array on its own. Conversely, the serializer is not responsible for opening connections or executing SQL statements.
 
-### Chuyển đổi kiểu SQL không phải serialization
+### SQL Type Conversion Is Not Serialization
 
-Nếu cột là `BLOB`, JDBC driver có thể biểu diễn dữ liệu qua `Blob` hoặc byte array tùy cách repository truy cập. Nếu cột là `BYTEA`, driver PostgreSQL thường ánh xạ dữ liệu thành byte array.
+If the column is `BLOB`, the JDBC driver may represent data via `Blob` or a byte array depending on how the repository accesses it. If the column is `BYTEA`, the PostgreSQL driver normally maps data to a byte array.
 
-Những chuyển đổi đó chỉ xử lý cách lấy và gửi dữ liệu nhị phân. Bước khôi phục object Java vẫn do serializer hoặc conversion mechanism của Spring Session đảm nhiệm.
+Those conversions only handle transferring binary data. Restoring the Java object remains the responsibility of Spring Session's serializer or conversion mechanism.
 
-Vì vậy, ép kiểu cột bằng SQL CAST không thể thay thế deserialization. Byte array của một object Java không nhất thiết là văn bản UTF-8, JSON hoặc chuỗi có thể đọc trực tiếp.
+Therefore, casting columns with SQL `CAST` cannot replace deserialization. The byte array of a Java object is not necessarily UTF-8 text, JSON, or a human-readable string.
 
-## 4. Spring Session JDBC chuyển đổi thuộc tính như thế nào?
+## 4. How Does Spring Session JDBC Convert Attributes?
 
-Repository JDBC cần một cơ chế chuyển đổi hai chiều:
+The JDBC repository needs a bidirectional conversion mechanism:
 
-- Giá trị thuộc tính bất kỳ được ứng dụng hỗ trợ thành `byte[]`.
-- `byte[]` thành object Java tương ứng khi tải thuộc tính.
+- Any application-supported attribute value to `byte[]`.
+- `byte[]` back to the corresponding Java object when loading attributes.
 
-Trong các cấu hình Spring Session JDBC phổ biến, cơ chế mặc định dựa trên Java serialization thông qua các converter của Spring như `SerializingConverter` và `DeserializingConverter`. Cấu hình và extension point cụ thể có thể khác theo phiên bản thư viện.
+In common Spring Session JDBC configurations, the default mechanism relies on Java serialization through Spring converters such as `SerializingConverter` and `DeserializingConverter`. Exact configuration and extension points may vary by library version.
 
-Luồng ghi:
+Write flow:
 
-1. Controller hoặc service gọi `session.setAttribute(name, value)`.
-2. Spring Session đánh dấu thuộc tính cần lưu theo `SaveMode`.
-3. Repository chuyển object thành byte array bằng conversion/serialization mechanism.
-4. JDBC ghi byte array vào `ATTRIBUTE_BYTES`.
-5. Transaction của repository hoàn tất theo cấu hình.
+1. A controller or service calls `session.setAttribute(name, value)`.
+2. Spring Session marks the attribute to be saved per `SaveMode`.
+3. The repository converts the object to a byte array using the conversion/serialization mechanism.
+4. JDBC writes the byte array into `ATTRIBUTE_BYTES`.
+5. The repository transaction completes per configuration.
 
-Luồng đọc:
+Read flow:
 
-1. Request gửi Session ID hợp lệ.
-2. Repository tìm hàng session tương ứng.
-3. Repository đọc các hàng thuộc tính.
-4. JDBC driver trả dữ liệu nhị phân.
-5. Conversion/serialization mechanism deserialize byte thành object.
-6. Ứng dụng truy cập giá trị qua `session.getAttribute(name)`.
+1. A request sends a valid Session ID.
+2. The repository locates the matching session row.
+3. The repository reads the attribute rows.
+4. The JDBC driver returns binary data.
+5. The conversion/serialization mechanism deserializes bytes into objects.
+6. The application accesses the value via `session.getAttribute(name)`.
 
-Không nên viết SQL riêng để tự giải mã dữ liệu session trong luồng request. Hãy để Spring Session repository đảm nhiệm việc đọc và khôi phục thuộc tính.
+Do not write custom SQL to decode session data manually on the request path. Let the Spring Session repository handle reading and restoring attributes.
 
-### Ví dụ với converter của Spring
+### Example with Spring Converters
 
-Đoạn code sau minh họa cặp converter Java serialization độc lập:
+The snippet below illustrates a standalone Java serialization converter pair:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -579,13 +579,13 @@ public class AttributeSerializationExample {
 }
 ~~~
 
-Ví dụ giúp thấy rõ hai chiều chuyển đổi. Nó không phải cấu hình repository hoàn chỉnh và không nên được dùng để tự ghi vào bảng Spring Session. Khi cần thay đổi conversion mechanism, hãy dùng extension point được tài liệu hóa cho đúng phiên bản Spring Session JDBC đang triển khai.
+This example illustrates both conversion directions clearly. It is not a complete repository configuration and should not be used to write directly to Spring Session tables. When changing the conversion mechanism, use the extension point documented for your exact Spring Session JDBC version.
 
-## 5. Java serialization và yêu cầu với object graph
+## 5. Java Serialization and Object Graph Requirements
 
-Java serialization có thể chuyển object thành luồng byte nếu lớp và các object được tham chiếu đáp ứng yêu cầu serialization.
+Java serialization can turn an object into a byte stream if the class and referenced objects satisfy serialization rules.
 
-Ví dụ DTO nhỏ:
+Small DTO example:
 
 ~~~java
 import java.io.Serializable;
@@ -600,7 +600,7 @@ public record CartSnapshot(List<CartLine> lines)
 }
 ~~~
 
-Ứng dụng lưu snapshot:
+Application saving the snapshot:
 
 ~~~java
 HttpSession session = request.getSession();
@@ -610,27 +610,27 @@ session.setAttribute(
 );
 ~~~
 
-Ví dụ dùng Java record, yêu cầu Java 16 trở lên. Với phiên bản Java cũ hơn, có thể dùng class thông thường triển khai `Serializable`.
+This example uses Java records, requiring Java 16 or later. On older Java versions, use regular classes implementing `Serializable`.
 
-### Toàn bộ object graph phải tương thích
+### The Entire Object Graph Must Be Compatible
 
-Nếu `CartSnapshot` chứa `List<CartLine>` thì các phần tử trong danh sách cũng cần đáp ứng yêu cầu của serializer. Một object cha có `implements Serializable` không làm cho mọi object con tự động trở nên serializable.
+If `CartSnapshot` holds a `List<CartLine>`, the elements in the list must also meet the serializer's requirements. A parent object declaring `implements Serializable` does not automatically make every child object serializable.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-- Một field tham chiếu đến object không hỗ trợ serialization.
-- Collection chứa phần tử không serialize được.
-- Object giữ tham chiếu đến socket, stream, thread hoặc connection.
-- Entity ORM có proxy hoặc quan hệ lazy không thể khôi phục sau khi request kết thúc.
-- Class thay đổi giữa các phiên bản khiến dữ liệu cũ không deserialize được.
+- A field references an object that does not support serialization.
+- A collection contains an unserializable element.
+- An object retains references to sockets, streams, threads, or connections.
+- An ORM entity has proxies or lazy relationships that cannot be restored after the request ends.
+- A class changes across versions so old data fails to deserialize.
 
-Nên ưu tiên DTO nhỏ, chỉ chứa dữ liệu cần thiết cho request tiếp theo. Nếu cần dữ liệu nghiệp vụ mới nhất, lưu ID rồi truy vấn lại từ database nghiệp vụ.
+Prefer small DTOs containing only data needed for subsequent requests. If fresh business data is needed, store an ID and query the business database again.
 
 ### serialVersionUID
 
-Với class Java serialization truyền thống, `serialVersionUID` giúp xác định tính tương thích của class khi deserialize dữ liệu đã ghi trước đó.
+For traditional Java-serialized classes, `serialVersionUID` helps verify class compatibility when deserializing previously written data.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.Serializable;
@@ -660,32 +660,32 @@ public class CartSnapshot implements Serializable {
 }
 ~~~
 
-Đặt `serialVersionUID` rõ ràng giúp tránh thay đổi UID ngoài ý muốn do thay đổi cấu trúc class. Tuy nhiên, giữ nguyên UID không đảm bảo mọi thay đổi field đều tương thích về mặt nghiệp vụ. Cần kiểm thử dữ liệu cũ và quy tắc khởi tạo field mới.
+Declaring an explicit `serialVersionUID` prevents accidental UID changes caused by structural edits. However, keeping the UID unchanged does not guarantee every field modification is business-compatible. Test with legacy data and verify initialization rules for new fields.
 
-## 6. Chuyển đổi giá trị và ConversionService
+## 6. Value Conversion and ConversionService
 
-Spring cung cấp `ConversionService` để chuyển đổi giữa các kiểu Java. Trong ngữ cảnh lưu thuộc tính session, cần phân biệt:
+Spring provides `ConversionService` to convert between Java types. In the context of saving session attributes, distinguish:
 
-- Chuyển đổi kiểu ứng dụng, ví dụ String thành LocalDate.
-- Serialization, ví dụ DTO thành byte array.
-- Deserialization, ví dụ byte array thành DTO.
+- Application type conversion, such as String to `LocalDate`.
+- Serialization, such as a DTO to a byte array.
+- Deserialization, such as a byte array to a DTO.
 
-Các thao tác này liên quan nhưng không giống nhau.
+These operations are related, but not identical.
 
-Spring Session JDBC có cơ chế chuyển đổi thuộc tính để biến object thành byte và khôi phục object. Một số phiên bản cho phép tùy chỉnh conversion service hoặc converter thông qua API cấu hình repository. Cần kiểm tra extension point chính thức của phiên bản dự án trước khi viết cấu hình.
+Spring Session JDBC has an attribute conversion mechanism to turn objects into bytes and restore objects. Some versions allow customizing the conversion service or converters through repository configuration APIs. Check the official extension point of your project's version before writing configuration.
 
-Nếu tùy chỉnh, cần có đủ hai chiều:
+If customized, both directions must be present:
 
-| Chiều | Đầu vào | Đầu ra |
+| Direction | Input | Output |
 |---|---|---|
-| Ghi | Object thuộc tính | byte array |
-| Đọc | byte array | Object thuộc tính |
+| Write | Attribute object | byte array |
+| Read | byte array | Attribute object |
 
-Chỉ cung cấp converter ghi mà không có converter đọc sẽ tạo ra dữ liệu có thể lưu nhưng không thể khôi phục. Ngược lại, converter đọc không tương thích với định dạng đang được ghi cũng gây lỗi khi tải session.
+Supplying only a write converter without a read converter creates data that can be saved but never restored. Conversely, a read converter incompatible with the written format causes errors when loading sessions.
 
-### Ví dụ chiến lược chuyển đổi tùy chỉnh
+### Custom Conversion Strategy Example
 
-Giả sử ứng dụng muốn dùng định dạng JSON cho một DTO cụ thể. Có thể thiết kế converter theo hướng:
+Suppose an application wants to use JSON for a specific DTO. You can design converters along these lines:
 
 ~~~text
 CartSnapshot
@@ -705,27 +705,27 @@ ATTRIBUTE_BYTES
 CartSnapshot
 ~~~
 
-Converter cần xác định rõ kiểu DTO, phiên bản schema, cách xử lý field thiếu và dữ liệu không hợp lệ. Không nên dùng một JSON decoder tổng quát có thể khởi tạo mọi class tùy ý từ type metadata không được kiểm soát.
+Converters must clearly specify DTO types, schema versions, missing-field handling, and invalid-data handling. Do not use a generic JSON decoder capable of instantiating arbitrary classes from uncontrolled type metadata.
 
-Nếu repository của phiên bản đang dùng không hỗ trợ extension point phù hợp, không nên sửa trực tiếp bảng hoặc thay đổi byte trong SQL. Hãy chọn cách cấu hình được hỗ trợ hoặc lưu dữ liệu theo một mô hình riêng bên ngoài session.
+If the repository in your version does not expose a matching extension point, do not edit tables directly or alter bytes in SQL. Pick a supported configuration option or store data in a separate model outside the session.
 
-## 7. Dữ liệu nhị phân không phải văn bản có thể đọc bằng SQL
+## 7. Binary Data Is Not SQL-Readable Text
 
-Cột `ATTRIBUTE_BYTES` có thể chứa byte Java serialization hoặc định dạng nhị phân khác. Mở cột này trong database client có thể hiển thị ký tự rác, byte escape hoặc dữ liệu rất dài.
+The `ATTRIBUTE_BYTES` column may hold Java serialization bytes or another binary format. Opening this column in a database client may show garbled characters, escaped bytes, or very long data.
 
-Không nên:
+Do not:
 
-- Dùng `CAST(ATTRIBUTE_BYTES AS VARCHAR)` để đoán nội dung object.
-- Dùng `CONVERT` hoặc đổi encoding tùy tiện để đọc byte.
-- Xuất toàn bộ cột nhị phân ra CSV hoặc log.
-- Dùng `SELECT *` trên bảng thuộc tính trong công cụ quản trị.
-- Sao chép dữ liệu session production sang môi trường không được bảo vệ.
+- Use `CAST(ATTRIBUTE_BYTES AS VARCHAR)` to guess object contents.
+- Use `CONVERT` or change encodings arbitrarily to read bytes.
+- Export the entire binary column to CSV or logs.
+- Run `SELECT *` on the attributes table in administrative tools.
+- Copy production session data to unprotected environments.
 
-Dữ liệu session có thể chứa trạng thái đăng nhập, thông tin người dùng, token nội bộ hoặc dữ liệu quy trình. Việc cột ở dạng nhị phân không làm dữ liệu trở nên vô hại.
+Session data can contain login state, user details, internal tokens, or workflow data. Being stored in binary form does not make the data harmless.
 
-### Quan sát kích thước mà không đọc nội dung
+### Observing Sizes Without Reading Contents
 
-Trong PostgreSQL, có thể kiểm tra tên thuộc tính và số byte bằng `OCTET_LENGTH` mà không lấy nội dung nhị phân:
+In PostgreSQL, you can check attribute names and byte sizes using `OCTET_LENGTH` without retrieving binary contents:
 
 ~~~sql
 SELECT
@@ -736,54 +736,54 @@ WHERE SESSION_PRIMARY_ID = :primaryId
 ORDER BY ATTRIBUTE_NAME;
 ~~~
 
-Đây là ví dụ PostgreSQL. Hệ quản trị khác có hàm đo kích thước nhị phân tương ứng, chẳng hạn `DATALENGTH` trên SQL Server hoặc `OCTET_LENGTH` trên một số hệ quản trị khác.
+This is a PostgreSQL example. Other databases provide equivalent binary size functions, such as `DATALENGTH` in SQL Server or `OCTET_LENGTH` in several other systems.
 
-Ngay cả tên thuộc tính và kích thước cũng có thể tiết lộ thông tin về cấu trúc ứng dụng. Chỉ chạy truy vấn trong công cụ vận hành có quyền phù hợp, tránh đưa kết quả vào báo cáo công khai và không trả dữ liệu này cho người dùng cuối.
+Even attribute names and sizes can reveal details about application structure. Run queries only in operational tools with appropriate permissions, avoid placing results in public reports, and never return this data to end users.
 
-### Thống kê tổng hợp
+### Aggregate Statistics
 
-Để theo dõi dung lượng, thường nên dùng thống kê tổng hợp thay vì xem từng thuộc tính:
+To monitor storage capacity, prefer aggregate statistics over inspecting individual attributes:
 
-- Số hàng trong bảng thuộc tính.
-- Tổng số byte của dữ liệu thuộc tính.
-- Kích thước trung bình và phân vị theo nhóm.
-- Số session hết hạn đang chờ cleanup.
-- Tốc độ tăng dung lượng theo thời gian.
+- Row count in the attributes table.
+- Total bytes of attribute data.
+- Average size and percentiles by group.
+- Number of expired sessions awaiting cleanup.
+- Storage growth rate over time.
 
-Các phép đo kích thước cần dùng hàm phù hợp với database. Không chạy full table scan liên tục trên bảng lớn chỉ để cập nhật dashboard; hãy cân nhắc lịch lấy mẫu, thống kê database hoặc metric ở tầng ứng dụng.
+Size measurements must use database-appropriate functions. Avoid running continuous full table scans on large tables just to refresh dashboards; consider scheduled sampling, database statistics, or application-level metrics.
 
-## 8. Kiểu cột và JDBC driver
+## 8. Column Types and JDBC Drivers
 
-Kiểu nhị phân cụ thể phụ thuộc database. Schema script của Spring Session cung cấp kiểu cột phù hợp cho từng nền tảng được hỗ trợ.
+Exact binary types depend on the database. Spring Session schema scripts supply appropriate column types for each supported platform.
 
-Ví dụ:
+Examples:
 
-| Database | Cột nhị phân | Ghi chú |
+| Database | Binary column | Notes |
 |---|---|---|
-| PostgreSQL | BYTEA | JDBC thường xử lý dưới dạng byte array |
-| MySQL | BLOB | Có nhiều giới hạn kích thước khác nhau giữa BLOB, MEDIUMBLOB và LONGBLOB |
-| SQL Server | VARBINARY(MAX) | Phù hợp với dữ liệu nhị phân lớn, nhưng vẫn cần giới hạn kích thước ở ứng dụng |
-| Oracle | BLOB | Có thể được truy cập qua JDBC Blob hoặc byte array tùy driver và cách binding |
+| PostgreSQL | BYTEA | JDBC normally handles it as a byte array |
+| MySQL | BLOB | Different size limits across BLOB, MEDIUMBLOB, and LONGBLOB |
+| SQL Server | VARBINARY(MAX) | Suitable for large binary data, though application-level size limits are still needed |
+| Oracle | BLOB | May be accessed via JDBC Blob or byte array depending on driver and binding |
 
-Không nên tự chọn cột lớn nhất chỉ để tránh lỗi. Session attributes nên nhỏ; payload lớn làm tăng dung lượng database, thời gian ghi, backup và tải mạng.
+Do not automatically pick the largest column type just to avoid errors. Session attributes should stay small; large payloads increase database size, write latency, backups, and network traffic.
 
-### Giới hạn kích thước
+### Size Limits
 
-Mỗi hệ quản trị và driver có giới hạn riêng về kích thước LOB, packet, parameter và bộ nhớ. Một session chứa object quá lớn có thể gây:
+Each database engine and driver imposes its own limits on LOBs, packets, parameters, and memory. A session holding overly large objects can cause:
 
-- Request chậm khi serialize và ghi dữ liệu.
-- Tăng thời gian giữ transaction hoặc connection.
-- Tăng dung lượng database và log giao dịch.
-- Tăng chi phí backup, replication và restore.
-- Tăng thời gian đọc session ở request tiếp theo.
+- Slow requests during serialization and writes.
+- Longer transaction or connection hold times.
+- Larger database storage and transaction logs.
+- Higher backup, replication, and restore costs.
+- Slower session reads on subsequent requests.
 
-Nếu cần lưu file, ảnh hoặc dữ liệu lớn, hãy lưu trong object storage hoặc hệ thống dữ liệu phù hợp rồi chỉ giữ ID tham chiếu trong session.
+If you need to store files, images, or large data, store them in object storage or an appropriate data system and keep only reference IDs in the session.
 
-## 9. Cập nhật thuộc tính và lưu byte mới
+## 9. Updating Attributes and Writing New Bytes
 
-Khi thuộc tính session thay đổi, repository phải chuyển giá trị mới thành byte và cập nhật hàng tương ứng trong bảng thuộc tính.
+When a session attribute changes, the repository must convert the new value to bytes and update the corresponding row in the attributes table.
 
-Ví dụ:
+Example:
 
 ~~~java
 CartSnapshot updated =
@@ -792,115 +792,115 @@ CartSnapshot updated =
 session.setAttribute("cartSnapshot", updated);
 ~~~
 
-Với object khả biến, chỉ sửa field hoặc collection bên trong có thể không được cơ chế theo dõi thay đổi nhận biết như mong muốn. Nên tạo giá trị mới hoặc gọi lại `setAttribute` sau khi thay đổi.
+With mutable objects, modifying only a field or nested collection may not be detected by change tracking as expected. Create a new value or call `setAttribute` again after mutating.
 
-Spring Session có các chế độ lưu thuộc tính và thời điểm flush. Chi tiết phụ thuộc phiên bản và cấu hình:
+Spring Session provides attribute save policies and flush timing modes. Details depend on version and configuration:
 
-- `SaveMode` xác định thuộc tính nào cần được ghi khi session được lưu.
-- `FlushMode` xác định thay đổi được ghi ngay hay gom lại đến thời điểm lưu.
+- `SaveMode` determines which attributes must be written when the session is saved.
+- `FlushMode` determines whether changes are written immediately or batched until save time.
 
-Không nên coi việc ghi byte mới là transaction nghiệp vụ cho toàn bộ dữ liệu ứng dụng. Nếu một request đồng thời cập nhật cùng session, hai request vẫn có thể đọc snapshot cũ rồi ghi đè dữ liệu của nhau.
+Do not treat writing new bytes as a business transaction for all application data. If concurrent requests update the same session, two requests can still read the old snapshot and overwrite each other's changes.
 
-Với dữ liệu cần đảm bảo không mất cập nhật, hãy lưu trạng thái nghiệp vụ trong bảng riêng có transaction, version hoặc cơ chế cập nhật nguyên tử phù hợp. Session chỉ nên giữ ngữ cảnh nhỏ phục vụ request.
+For data where lost updates cannot be tolerated, store business state in dedicated tables with transactions, versioning, or appropriate atomic update mechanisms. Sessions should hold only small request-serving context.
 
-## 10. Thay đổi class và tương thích khi rolling deployment
+## 10. Class Changes and Compatibility During Rolling Deployments
 
-Dữ liệu nhị phân có thể tồn tại lâu hơn một phiên bản ứng dụng. Khi triển khai nhiều instance hoặc nâng cấp ứng dụng, phiên bản mới có thể đọc dữ liệu do phiên bản cũ ghi.
+Binary data can outlive a single application release. When running multiple instances or upgrading an application, a newer version may read data written by an older version.
 
-Ví dụ:
+Example:
 
-1. App A ghi `CartSnapshot` theo cấu trúc class cũ.
-2. Phiên bản mới được triển khai ở App B.
-3. Request tiếp theo đến App B.
-4. App B deserialize byte cũ bằng class mới.
-5. Nếu schema không tương thích, request có thể lỗi hoặc dữ liệu bị khôi phục thiếu field.
+1. App A writes `CartSnapshot` using the old class structure.
+2. A new version is deployed to App B.
+3. The next request hits App B.
+4. App B deserializes the old bytes using the new class.
+5. If schemas are incompatible, the request may fail or restore data with missing fields.
 
-### Các thay đổi có rủi ro
+### Risky Changes
 
-- Đổi tên package hoặc class.
-- Đổi tên field hoặc kiểu field.
-- Xóa class đang được lưu trong session.
-- Thay đổi `serialVersionUID`.
-- Thay serializer hoặc converter.
-- Thay cấu trúc collection hoặc kiểu lồng nhau.
-- Nâng Java hoặc thư viện làm thay đổi khả năng deserialize.
+- Renaming a package or class.
+- Renaming a field or changing a field's type.
+- Deleting a class currently stored in sessions.
+- Changing `serialVersionUID`.
+- Changing serializers or converters.
+- Changing collection structures or nested types.
+- Upgrading Java or libraries in ways that alter deserialization behavior.
 
-### Chiến lược chuyển đổi
+### Transition Strategies
 
-| Chiến lược | Cách thực hiện | Tác động |
+| Strategy | Implementation | Impact |
 |---|---|---|
-| Giữ tương thích ngược | Phiên bản mới đọc được byte do phiên bản cũ ghi | Cần kiểm thử fixture cũ |
-| Version hóa DTO | Lưu version và chuyển đổi sang model mới khi đọc | Tăng logic migration |
-| Chuyển đổi có kiểm soát | Đọc và ghi lại session theo schema mới | Cần xử lý lỗi và session đang hoạt động |
-| Chờ session hết hạn | Giữ định dạng cũ đến khi TTL tự loại bỏ session | Người dùng có thể phải đăng nhập lại |
-| Cắt chuyển đồng bộ | Drain writer cũ rồi chuyển sang định dạng mới | Có thể cần cửa sổ bảo trì |
+| Maintain backward compatibility | New version can read bytes written by old version | Requires testing legacy fixtures |
+| Version DTOs | Store version and transform to new model on read | Adds migration logic |
+| Controlled conversion | Read and rewrite sessions in the new schema | Requires error handling and handling active sessions |
+| Wait for session expiration | Keep old format until TTL naturally expires sessions | Users may have to log in again |
+| Coordinated cutover | Drain old writers and switch to the new format | May require a maintenance window |
 
-Không nên thay converter rồi giả định mọi hàng cũ tự được chuyển đổi. Database chỉ lưu byte, không hiểu class Java hoặc schema object.
+Do not swap converters and assume all existing rows convert automatically. Databases only store bytes; they do not understand Java classes or object schemas.
 
-Nếu cần duy trì trải nghiệm người dùng, hãy tạo fixture từ dữ liệu phiên bản cũ trong môi trường test và xác minh phiên bản mới có thể đọc. Không dùng dữ liệu production thật chứa bí mật làm fixture.
+If preserving user experience is required, create fixtures from old-version data in a test environment and verify the new version can read them. Never use real production data containing secrets as fixtures.
 
-## 11. Bảo mật khi lưu và chuyển đổi dữ liệu nhị phân
+## 11. Security When Storing and Converting Binary Data
 
-Dữ liệu nhị phân có thể chứa thông tin nhạy cảm như dữ liệu cá nhân, trạng thái xác thực hoặc token nội bộ. Cần bảo vệ cả lúc lưu, truyền và khi vận hành.
+Binary data can hold sensitive information such as personal details, authentication state, or internal tokens. Protect it during storage, transit, and operations.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng tài khoản database có quyền tối thiểu.
-- Không cấp quyền đọc bảng session cho người dùng hoặc dịch vụ không cần thiết.
-- Dùng TLS cho kết nối ứng dụng đến database khi môi trường yêu cầu.
-- Bật encryption at rest theo chính sách hạ tầng.
-- Không log byte array, session attributes hoặc Session ID.
-- Giới hạn truy cập công cụ SQL và audit thao tác quản trị.
-- Không deserialize dữ liệu do nguồn không tin cậy ghi vào database.
-- Giữ thư viện và converter được cập nhật.
-- Không xem Java serialization là cơ chế mã hóa hoặc kiểm tra toàn vẹn.
+- Use a least-privilege database account.
+- Do not grant session table read access to unnecessary users or services.
+- Use TLS for application-to-database connections where required by the environment.
+- Enable encryption at rest per infrastructure policy.
+- Never log byte arrays, session attributes, or Session IDs.
+- Restrict access to SQL tools and audit administrative operations.
+- Never deserialize data written into the database by untrusted sources.
+- Keep libraries and converters up to date.
+- Never treat Java serialization as an encryption or integrity verification mechanism.
 
-Java deserialization có thể nguy hiểm nếu dữ liệu đầu vào bị kiểm soát bởi tác nhân không tin cậy. Hạn chế quyền ghi database, kiểm soát classpath và chỉ lưu các DTO được ứng dụng quản lý. Nếu dùng serializer có polymorphic typing, cần giới hạn kiểu được phép.
+Java deserialization can be dangerous if input data is controlled by an untrusted actor. Restrict database write permissions, control the classpath, and store only application-managed DTOs. If using a serializer with polymorphic typing, restrict allowed types.
 
-### Mã hóa ở tầng ứng dụng
+### Application-Layer Encryption
 
-Nếu yêu cầu nghiệp vụ bắt buộc mã hóa thuộc tính trước khi lưu, cần thiết kế cơ chế mã hóa có quản lý khóa, rotation và version. Không chỉ mã hóa toàn bộ byte bằng một khóa cố định đặt trong source code.
+If business requirements mandate encrypting attributes before storage, design an encryption scheme with key management, rotation, and versioning. Do not simply encrypt all bytes using a hardcoded key in source code.
 
-Một thiết kế encryption cần xác định:
+An encryption design must specify:
 
-- Thuật toán và mode được chấp thuận.
-- Nguồn và vòng đời khóa.
-- Nonce/IV và authentication tag.
-- Version định dạng ciphertext.
-- Cách rotation khóa khi session cũ vẫn còn.
-- Xử lý lỗi khi giải mã không thành công.
+- Approved algorithms and modes.
+- Key source and lifecycle.
+- Nonce/IV and authentication tag.
+- Ciphertext format version.
+- How key rotation works while older sessions remain active.
+- Error handling when decryption fails.
 
-Đây là lớp bảo vệ riêng, không phải trách nhiệm mặc định của cột BLOB hoặc serializer.
+This is a separate protection layer, not a default responsibility of the BLOB column or serializer.
 
-## 12. Cấu hình schema và migration
+## 12. Schema and Migration Configuration
 
-Spring Session JDBC cần hai bảng session và attributes cùng các index/constraint tương ứng. Trong môi trường phát triển, Spring Boot có thể khởi tạo schema theo cấu hình như:
+Spring Session JDBC requires the session and attributes tables along with their corresponding indexes and constraints. In development, Spring Boot can initialize the schema with configuration such as:
 
 ~~~properties
 spring.session.jdbc.initialize-schema=always
 ~~~
 
-Trong production, nên quản lý schema bằng công cụ migration như Flyway hoặc Liquibase theo quy trình của tổ chức. Dùng schema script phù hợp với hệ quản trị và phiên bản Spring Session.
+In production, manage schemas with a migration tool such as Flyway or Liquibase following your organization's process. Use the schema script matching your database engine and Spring Session version.
 
-Không nên:
+Do not:
 
-- Đổi `ATTRIBUTE_BYTES` thành kiểu text để xem dữ liệu.
-- Xóa khóa ngoại hoặc khóa chính để tăng tốc mà không đánh giá tác động.
-- Thay đổi tên cột nội bộ mà không cấu hình repository tương ứng.
-- Chạy schema initialization phá hủy dữ liệu session đang hoạt động.
-- Nâng phiên bản Spring Session mà không kiểm tra thay đổi schema.
+- Change `ATTRIBUTE_BYTES` to a text type to view data.
+- Drop foreign keys or primary keys for speed without evaluating impact.
+- Rename internal columns without configuring the repository accordingly.
+- Run schema initialization that destroys active session data.
+- Upgrade Spring Session without checking for schema changes.
 
-Khi thay đổi schema, kiểm thử trên bản sao database hoặc môi trường staging với dữ liệu đại diện. Đảm bảo phiên bản ứng dụng cũ và mới có thể cùng hoạt động trong giai đoạn rollout nếu chiến lược triển khai yêu cầu.
+When modifying schemas, test on a database copy or staging environment with representative data. Ensure old and new application versions can coexist during rollout if your deployment strategy requires it.
 
-## 13. Kiểm thử chuyển đổi giá trị
+## 13. Testing Value Conversion
 
-Cần kiểm thử cả serializer/converter và luồng repository JDBC thật.
+Test both serializers/converters and real JDBC repository flows.
 
-### Unit test round-trip
+### Round-Trip Unit Tests
 
-Round-trip kiểm tra object sau khi serialize rồi deserialize có giữ được dữ liệu mong đợi.
+Round-trip tests verify that an object retains expected data after serialization and deserialization.
 
-Ví dụ với converter Java serialization:
+Example with Java serialization converters:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -945,107 +945,106 @@ class SessionAttributeConversionTest {
 }
 ~~~
 
-Đây là test minh họa converter. Test production cần dùng đúng converter và cấu hình repository thực tế. Nếu ứng dụng dùng custom conversion service, phải kiểm tra đúng cặp converter ghi/đọc.
+This test illustrates the converters. Production tests must use the actual converters and repository configuration. If the application uses a custom conversion service, test the exact write/read converter pair.
 
-### Integration test với JDBC repository
+### Integration Tests with the JDBC Repository
 
-Một integration test nên:
+An integration test should:
 
-1. Khởi động database test cùng hệ quản trị phù hợp.
-2. Khởi tạo schema Spring Session JDBC.
-3. Khởi động application context có repository JDBC.
-4. Gửi request tạo session và lưu DTO.
-5. Giữ cookie hoặc Session ID từ response.
-6. Gửi request mới để tải lại session.
-7. Xác minh thuộc tính được khôi phục đúng kiểu và giá trị.
-8. Cập nhật thuộc tính rồi xác minh dữ liệu mới được lưu.
-9. Invalidate session và xác minh hàng session cùng hàng thuộc tính được xử lý theo schema.
-10. Lặp lại test với dữ liệu được ghi bởi phiên bản DTO cũ nếu hỗ trợ rolling deployment.
+1. Start a test database matching the target engine.
+2. Initialize the Spring Session JDBC schema.
+3. Start the application context with the JDBC repository.
+4. Send a request creating a session and saving a DTO.
+5. Capture the cookie or Session ID from the response.
+6. Send a new request to reload the session.
+7. Verify the attribute is restored with the expected type and value.
+8. Update the attribute and verify the new data is saved.
+9. Invalidate the session and verify session and attribute rows are handled per schema.
+10. Repeat the test using data written by an older DTO version if rolling deployments are supported.
 
-Mock `HttpSession` không kiểm tra dữ liệu nhị phân, JDBC binding, transaction hoặc serialization. Cần integration test với repository thật.
+Mocking `HttpSession` does not test binary data, JDBC binding, transactions, or serialization. Integration tests with a real repository are necessary.
 
-### H2 và database production
+### H2 vs. Production Databases
 
-H2 hữu ích cho test nhanh, nhưng không đại diện đầy đủ cho BLOB, BYTEA, LOB handling, transaction và giới hạn driver của mọi database production.
+H2 is useful for fast tests, yet does not fully mirror `BLOB`, `BYTEA`, LOB handling, transactions, and driver limits of every production database.
 
-Nếu production dùng PostgreSQL, MySQL, SQL Server hoặc Oracle, hãy chạy thêm integration test với đúng hệ quản trị bằng Testcontainers hoặc môi trường kiểm thử tương đương. Điều này giúp phát hiện khác biệt về kiểu nhị phân và JDBC driver.
+If production uses PostgreSQL, MySQL, SQL Server, or Oracle, run additional integration tests against the real engine using Testcontainers or an equivalent test environment. This uncovers differences in binary types and JDBC drivers.
 
-## 14. Chẩn đoán lỗi dữ liệu nhị phân
+## 14. Diagnosing Binary Data Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Lỗi khi lưu thuộc tính | Object graph không serialize được | Kiểm tra class và các field lồng nhau |
-| Lỗi khi đọc session | Byte không tương thích với converter hiện tại | Xác minh serializer, phiên bản class và dữ liệu cũ |
-| ClassNotFoundException | Class được serialize không còn trong classpath | Kiểm tra package/class đã đổi tên hoặc bị loại bỏ |
-| InvalidClassException | serialVersionUID hoặc cấu trúc class không tương thích | Kiểm tra UID và fixture dữ liệu cũ |
-| Lỗi SQL khi ghi BLOB | Kiểu cột, giới hạn kích thước hoặc driver không phù hợp | Kiểm tra schema theo database và JDBC driver |
-| Lỗi đọc BLOB | Cách lấy dữ liệu nhị phân không tương thích với driver | Kiểm tra repository và phiên bản driver |
-| Request chậm khi lưu session | Object lớn hoặc serialize quá nhiều thuộc tính | Đo kích thước và giảm payload session |
-| App A đọc được, App B lỗi | Converter hoặc DTO giữa các instance không tương thích | So sánh cấu hình và class giữa instance |
+| Error saving attribute | Object graph is not serializable | Inspect class and nested fields |
+| Error reading session | Bytes incompatible with current converter | Verify serializer, class versions, and legacy data |
+| `ClassNotFoundException` | Serialized class is no longer on the classpath | Check renamed or removed packages/classes |
+| `InvalidClassException` | Incompatible `serialVersionUID` or class structure | Check UID and legacy data fixtures |
+| SQL error writing BLOB | Incompatible column type, size limit, or driver | Check database-specific schema and JDBC driver |
+| Error reading BLOB | Binary retrieval method incompatible with driver | Check repository and driver version |
+| Slow request when saving session | Large object or too many serialized attributes | Measure sizes and reduce session payload |
+| App A reads successfully, App B fails | Converters or DTOs incompatible across instances | Compare configuration and classes across instances |
 
-Khi điều tra, xác định lỗi nằm ở bước serialize, JDBC write, JDBC read hay deserialize. Không xuất byte array thật ra log để tìm hiểu nội dung.
+When investigating, pinpoint whether the failure occurs during serialization, JDBC write, JDBC read, or deserialization. Never dump actual byte arrays to logs to inspect contents.
 
-Có thể ghi metadata chẩn đoán an toàn như tên converter, loại exception, tên thuộc tính đã được che hoặc mã correlation không nhạy cảm. Hạn chế log tên thuộc tính nếu tên đó tiết lộ thông tin nghiệp vụ.
+You may log safe diagnostic metadata such as converter name, exception class, masked attribute name, or a non-sensitive correlation ID. Limit logging attribute names if those names reveal business information.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“ATTRIBUTE_BYTES là JSON nên có thể đọc trực tiếp.”**  
-Không. Cột này chứa byte theo converter đang dùng. Nếu dùng Java serialization, dữ liệu không phải JSON hay UTF-8 text.
+**"ATTRIBUTE_BYTES is JSON so it can be read directly."**  
+No. This column holds bytes produced by the active converter. When using Java serialization, the data is neither JSON nor UTF-8 text.
 
-**“JDBC driver tự khôi phục object Java.”**  
-Driver chỉ cung cấp dữ liệu nhị phân theo kiểu JDBC. Spring Session conversion mechanism mới khôi phục object.
+**"The JDBC driver restores Java objects automatically."**  
+The driver only supplies binary data according to JDBC types. Spring Session's conversion mechanism restores the objects.
 
-**“Thay kiểu cột thành TEXT giúp debug dễ hơn.”**  
-Thay đổi đó phá hợp đồng schema nhị phân và có thể làm repository không ghi hoặc đọc được dữ liệu.
+**"Changing the column type to TEXT makes debugging easier."**  
+That change breaks the binary schema contract and can prevent the repository from writing or reading data.
 
-**“RedisSerializer bean cũng điều khiển JDBC session.”**  
-Không. Bean `springSessionDefaultRedisSerializer` là cấu hình của Spring Session Redis. JDBC repository có cơ chế chuyển đổi thuộc tính riêng.
+**"The RedisSerializer bean also controls JDBC sessions."**  
+No. The `springSessionDefaultRedisSerializer` bean configures Spring Session Redis. The JDBC repository has its own attribute conversion mechanism.
 
-**“Chỉ object cha cần Serializable.”**  
-Các object trong graph được serialize cũng phải đáp ứng yêu cầu của serializer.
+**"Only the parent object needs Serializable."**  
+Objects referenced inside the serialized graph must also satisfy serializer requirements.
 
-**“Giữ serialVersionUID là mọi thay đổi đều tương thích.”**  
-UID ổn định không đảm bảo ý nghĩa field hoặc cấu trúc dữ liệu mới tương thích với dữ liệu cũ.
+**"Keeping serialVersionUID makes every change compatible."**  
+A stable UID does not guarantee that new field meanings or structures remain compatible with old data.
 
-**“Có thể xóa hàng attributes bằng SQL để sửa lỗi session.”**  
-Làm vậy có thể khiến session còn tồn tại nhưng thiếu thuộc tính hoặc mất trạng thái nghiệp vụ. Hãy dùng repository API và quy trình quản trị có kiểm soát.
+**"Deleting attribute rows with SQL fixes session errors."**  
+Doing so can leave sessions alive without attributes or drop business state. Use repository APIs and controlled administrative procedures.
 
-**“H2 test pass nghĩa là BLOB production chắc chắn hoạt động.”**  
-Kiểu cột, driver và LOB behavior khác nhau giữa các database. Cần kiểm thử với hệ quản trị production.
+**"Passing H2 tests means production BLOBs definitely work."**  
+Column types, drivers, and LOB behavior vary across databases. Test against the production database engine.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao Spring Session JDBC lưu thuộc tính trong cột nhị phân?
-2. `SPRING_SESSION_ATTRIBUTES` có vai trò gì?
-3. `SESSION_PRIMARY_ID` liên kết với cột nào của bảng session?
-4. Serialization khác JDBC type mapping như thế nào?
-5. Vì sao dữ liệu `ATTRIBUTE_BYTES` không thể mặc định đọc như UTF-8 hoặc JSON?
-6. Java serialization yêu cầu điều gì ở object graph?
-7. `serialVersionUID` giúp ích gì và không bảo đảm điều gì?
-8. Vì sao cần converter cho cả chiều ghi và chiều đọc?
-9. Vì sao không nên lưu entity JPA, socket hoặc HttpServletRequest trong session?
-10. Vì sao thay đổi converter cần kế hoạch tương thích khi rolling deployment?
-11. Có thể kiểm tra kích thước thuộc tính mà không đọc nội dung nhị phân bằng cách nào?
-12. Vì sao integration test với database production tương đương quan trọng hơn chỉ dùng mock?
+1. Why does Spring Session JDBC store attributes in a binary column?
+2. What is the role of `SPRING_SESSION_ATTRIBUTES`?
+3. Which column of the session table does `SESSION_PRIMARY_ID` link to?
+4. How does serialization differ from JDBC type mapping?
+5. Why cannot `ATTRIBUTE_BYTES` data be read as UTF-8 or JSON by default?
+6. What does Java serialization require from an object graph?
+7. What does `serialVersionUID` help with, and what does it not guarantee?
+8. Why are converters needed for both the write and read directions?
+9. Why should JPA entities, sockets, or `HttpServletRequest` not be stored in sessions?
+10. Why do converter changes need a compatibility plan during rolling deployments?
+11. How can attribute sizes be inspected without reading binary contents?
+12. Why are integration tests with a production-equivalent database more important than using mocks alone?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Vì thuộc tính có thể là object Java; repository phải chuyển chúng thành byte để lưu trong database.
-2. Bảng lưu từng thuộc tính theo session, với tên thuộc tính và dữ liệu nhị phân.
-3. `SESSION_PRIMARY_ID` tham chiếu `SPRING_SESSION.PRIMARY_ID`.
-4. Serialization chuyển object Java thành byte và ngược lại; JDBC type mapping xử lý cách driver truyền dữ liệu SQL như BLOB hoặc BYTEA.
-5. Vì byte có thể là Java serialization hoặc định dạng nhị phân khác, không phải văn bản.
-6. Các object được tham chiếu trong graph phải tương thích với serializer được dùng.
-7. UID giúp kiểm soát định danh phiên bản class trong Java serialization, nhưng không bảo đảm mọi thay đổi field tương thích về nghiệp vụ.
-8. Nếu thiếu converter đọc, dữ liệu có thể ghi được nhưng không khôi phục được; thiếu converter ghi thì không tạo được byte theo định dạng mong muốn.
-9. Những object đó gắn với vòng đời request, connection hoặc persistence context và không phù hợp để serialize/chia sẻ.
-10. Instance mới có thể không đọc được byte do instance cũ ghi.
-11. Dùng hàm đo kích thước nhị phân của database, ví dụ `OCTET_LENGTH` trên PostgreSQL, mà không chọn nội dung byte.
-12. Mock không mô phỏng đầy đủ schema, driver, LOB binding, transaction và serialization của repository thật.
+1. Because attributes can be Java objects; the repository must convert them into bytes to store them in a database.
+2. The table stores each attribute per session, with the attribute name and binary data.
+3. `SESSION_PRIMARY_ID` references `SPRING_SESSION.PRIMARY_ID`.
+4. Serialization converts Java objects to bytes and back; JDBC type mapping handles how the driver transfers SQL types such as `BLOB` or `BYTEA`.
+5. Because the bytes may be Java serialization or another binary format, not plain text.
+6. Referenced objects in the graph must be compatible with the serializer being used.
+7. A UID helps control class version identification in Java serialization, but does not guarantee every field change is business-compatible.
+8. Without a read converter, data can be written but never restored; without a write converter, bytes cannot be produced in the expected format.
+9. Those objects are tied to request, connection, or persistence lifecycles and are unsuitable for serialization/sharing.
+10. New instances may fail to read bytes written by old instances.
+11. Use the database's binary length function, such as `OCTET_LENGTH` in PostgreSQL, without selecting byte contents.
+12. Mocks do not faithfully simulate schema, driver, LOB binding, transactions, and serialization of the real repository.
 
-## Kết luận
+## Conclusion
 
-Spring Session JDBC lưu mỗi thuộc tính session trong `SPRING_SESSION_ATTRIBUTES`, với tên thuộc tính và byte đã chuyển đổi nằm trong `ATTRIBUTE_NAME` và `ATTRIBUTE_BYTES`. Repository chuyển object Java thành byte array khi ghi, sau đó dùng cơ chế conversion/deserialization để khôi phục object khi tải session. Kiểu cột nhị phân phụ thuộc hệ quản trị, chẳng hạn BYTEA, BLOB, VARBINARY hoặc BLOB của Oracle.
+Spring Session JDBC stores each session attribute in `SPRING_SESSION_ATTRIBUTES`, with the attribute name and converted bytes residing in `ATTRIBUTE_NAME` and `ATTRIBUTE_BYTES`. The repository converts Java objects into byte arrays on write, then uses the conversion/deserialization mechanism to restore objects when loading the session. The binary column type depends on the database engine, such as `BYTEA`, `BLOB`, `VARBINARY`, or Oracle `BLOB`.
 
-Hãy phân biệt serialization với JDBC type mapping, dùng DTO nhỏ và ổn định, kiểm soát toàn bộ object graph, đồng thời kiểm thử dữ liệu cũ khi thay đổi class hoặc converter. Không đọc, log hay công bố byte thuộc tính session trong công cụ vận hành; chỉ quan sát metadata và kích thước khi cần. Với thay đổi định dạng, cần kế hoạch tương thích hoặc migration để các instance trong rolling deployment vẫn đọc được dữ liệu do nhau ghi.
-
+Distinguish serialization from JDBC type mapping, use small and stable DTOs, control the entire object graph, and test legacy data when changing classes or converters. Never read, log, or expose session attribute bytes in operational tools; inspect only metadata and sizes when needed. For format changes, plan compatibility or migrations so instances in rolling deployments can continue reading data written by one another.

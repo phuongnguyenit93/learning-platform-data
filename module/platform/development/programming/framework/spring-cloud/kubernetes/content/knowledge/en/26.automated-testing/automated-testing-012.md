@@ -1,69 +1,69 @@
-# Giữ kiểm thử ổn định trước độ trễ đồng bộ của Kubernetes
+# Keeping Tests Stable Under Kubernetes Synchronization Delays
 
-Trong chương **Kiểm thử tự động** của **SPRING_CLOUD_KUBERNETES**, bài học này giải quyết tình huống cùng một ca cập nhật ConfigMap hoặc thay đổi số Pod thành công trên máy cá nhân nhưng thỉnh thoảng thất bại trên CI. Phép kiểm tra có thể chạy trước khi các thành phần liên quan quan sát và áp dụng thay đổi.
+In the **Automated Testing** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson addresses the case where a ConfigMap update or Pod scaling test passes on a developer's machine yet fails intermittently in CI. The assertion may execute before the relevant components observe and apply the change.
 
-Mục tiêu là viết kiểm thử có điều kiện thành công rõ ràng, thời hạn hữu hạn và thông tin lỗi đủ để biết hệ thống đang dừng ở đâu. Phạm vi gồm cấu hình Spring, Configuration Watcher, DiscoveryClient, Spring Cloud LoadBalancer, sức khỏe Pod và RBAC. Chỉ đưa những thành phần ứng dụng thực sự sử dụng vào đường kiểm thử.
+The goal is writing tests with clear success conditions, finite deadlines, and failure output detailed enough to pinpoint where the system stalled. Scope covers Spring configuration, Configuration Watcher, DiscoveryClient, Spring Cloud LoadBalancer, Pod health, and RBAC. Include only the components your application actually uses along the test path.
 
-## 1. Hiểu đúng điều cần chờ
+## 1. Understanding What Must Be Awaited
 
-Giả sử kiểm thử cập nhật một ConfigMap chứa thông điệp chào:
+Suppose a test updates a ConfigMap holding a greeting message:
 
 ~~~java
-updateConfigMap("demo.message", "Xin chào từ phiên bản mới");
-assertThat(callGreetingApi()).isEqualTo("Xin chào từ phiên bản mới");
+updateConfigMap("demo.message", "Hello from new version");
+assertThat(callGreetingApi()).isEqualTo("Hello from new version");
 ~~~
 
-Hai lệnh đứng cạnh nhau trong mã kiểm thử, nhưng thay đổi phải đi qua một chuỗi xử lý khác:
+The two statements sit side by side in test code, yet the change travels through a multi-step chain:
 
 ~~~mermaid
 sequenceDiagram
-    participant T as Kiểm thử
+    participant T as Test
     participant K as Kubernetes API
     participant W as Configuration Watcher
-    participant A as Ứng dụng Spring
-    T->>K: Cập nhật ConfigMap
-    K-->>T: Trả đối tượng đã cập nhật
-    K-->>W: Sự kiện thay đổi
-    W->>A: Thông báo refresh qua HTTP hoặc Bus
-    A->>K: Nạp lại nguồn cấu hình trong kịch bản đọc API
-    A->>A: Tạo lại bean hỗ trợ refresh
-    T->>A: Đọc kết quả đến khi đạt điều kiện
+    participant A as Spring Application
+    T->>K: Update ConfigMap
+    K-->>T: Return updated object
+    K-->>W: Change event
+    W->>A: Send refresh notice via HTTP or Bus
+    A->>K: Reload config source in API-read scenario
+    A->>A: Recreate refresh-capable beans
+    T->>A: Poll results until condition is met
 ~~~
 
-Sơ đồ minh họa kịch bản đọc cấu hình qua API. Nếu cấu hình đến từ volume, đường đi còn có bước đồng bộ file. Phản hồi cập nhật của API server xác nhận thay đổi tại đối tượng Kubernetes; nó chưa chứng minh bean hay kết quả nghiệp vụ đã thay đổi.
+The diagram illustrates the API config-reading scenario. If configuration comes from a volume, the path also includes file synchronization. The API server's update response confirms the change on the Kubernetes object; it does not yet prove beans or business outputs changed.
 
-Đây là vấn đề **hội tụ**: những bên quan sát khác nhau cần thời gian để phản ánh trạng thái mong muốn. Không nên suy ra rằng Kubernetes API luôn trả dữ liệu cũ, cũng không dùng tính bất đồng bộ để giải thích mọi lỗi.
+This is a **convergence** problem: different observers take time to reflect the desired state. Do not assume the Kubernetes API always returns stale data, and do not blame every failure on asynchrony.
 
-Một ca kiểm thử tốt mô tả bốn yếu tố:
+A well-designed test specifies four elements:
 
-1. **Thay đổi đầu vào:** thao tác nào đã hoàn tất?
-2. **Bên quan sát:** API Kubernetes, một Pod cụ thể hay ứng dụng gọi qua load balancer?
-3. **Điều kiện đích:** dữ liệu nào chứng minh tác động cần kiểm thử đã xảy ra?
-4. **Giới hạn:** sau bao lâu chưa đạt thì phải thất bại?
+1. **Input change:** which mutation completed?
+2. **Observer:** Kubernetes API, a specific Pod, or the app called through a load balancer?
+3. **Target condition:** which data proves the expected effect occurred?
+4. **Budget:** after how long without convergence must the test fail?
 
-Ví dụ: “Sau khi ghi ConfigMap chứa revision R, trong 90 giây, Pod có UID U phải trả revision R và thông điệp M từ bean nghiệp vụ; Pod đó không được bị thay thế”. Mốc 90 giây là ngân sách minh họa của fixture, không phải cam kết của Kubernetes.
+Example: “After writing the ConfigMap containing revision R, within 90 seconds, the Pod with UID U must return revision R and message M from the business bean; that Pod must not have been replaced.” The 90-second mark is an illustrative fixture budget, not a Kubernetes guarantee.
 
-## 2. Chọn bằng chứng ở đúng tầng
+## 2. Selecting Evidence at the Right Layer
 
-Chờ điều kiện yếu có thể khiến kiểm thử báo xanh trước khi hành vi cần kiểm tra hoạt động.
+Waiting on a weak condition can make a test report green before the target behavior actually works.
 
-| Tín hiệu quan sát | Điều có thể kết luận | Điều cần kiểm tra thêm |
+| Observed Signal | What Can Be Concluded | What Needs Further Verification |
 | --- | --- | --- |
-| Cập nhật ConfigMap thành công | API đã tiếp nhận dữ liệu mới | Ứng dụng đã áp dụng hay chưa |
-| Pod ở pha `Running` | Pod đã qua một phần vòng đời khởi động | Readiness và khả năng phục vụ nghiệp vụ |
-| Pod có `Ready=True` | Readiness đạt tại thời điểm quan sát | DiscoveryClient và đường gọi từ bên tiêu thụ |
-| Danh sách endpoint phù hợp | Control plane có các địa chỉ và điều kiện tương ứng | Cache của client và lưu lượng thực tế |
-| DiscoveryClient có instance mới | Client đó nhìn thấy instance | Load balancer đang dùng danh sách nào |
-| HTTP 200 | Request cụ thể thành công về giao thức | Đúng Pod, đúng revision và đúng nội dung hay chưa |
-| Một Pod trả revision mới | Pod đó phản ánh thay đổi | Những replica còn lại đã áp dụng hay chưa |
+| ConfigMap update succeeded | API accepted new data | Whether the application applied it |
+| Pod in `Running` phase | Pod passed part of startup lifecycle | Readiness and business serving capability |
+| Pod has `Ready=True` | Readiness met at observation time | DiscoveryClient and consumer call path |
+| Matching endpoint list | Control plane holds corresponding addresses and conditions | Client caches and actual traffic |
+| DiscoveryClient has new instance | That client sees the instance | Which list the load balancer is using |
+| HTTP 200 | Specific request succeeded at protocol level | Whether it hit the right Pod, revision, and body |
+| One Pod returns new revision | That Pod reflects the change | Whether remaining replicas applied it |
 
-Với EndpointSlice, xem các điều kiện `ready`, `serving`, `terminating` và cấu hình Service. `publishNotReadyAddresses` có thể làm thay đổi ý nghĩa mong đợi của `ready`. Hãy tổng hợp tất cả slice của Service và loại trùng theo danh tính endpoint; không giả định một Service luôn chỉ có một slice. Xem [EndpointSlices của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+With EndpointSlices, check `ready`, `serving`, `terminating` conditions and Service configuration. `publishNotReadyAddresses` can change the expected meaning of `ready`. Aggregate across all slices of the Service and deduplicate by endpoint identity; never assume a Service always has a single slice. See [Kubernetes EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Không áp đặt EndpointSlice vào mọi cấu hình Spring Cloud Kubernetes. Kiểm thử phải biết implementation DiscoveryClient đang dùng API nào và đọc bằng chứng tương ứng. EndpointSlice có thể hữu ích để chẩn đoán Service nhưng không thay thế phép quan sát ngay tại client.
+Do not assume EndpointSlices apply to every Spring Cloud Kubernetes setup. Tests must know which API the active DiscoveryClient implementation queries and gather matching evidence. EndpointSlices help diagnose Services, yet do not replace observing directly at the client.
 
-## 3. Chờ điều kiện thay cho thời gian ngủ cố định
+## 3. Waiting on Conditions Instead of Fixed Sleeps
 
-Mẫu sau vừa chậm vừa dễ thất bại:
+This pattern is both slow and fragile:
 
 ~~~java
 updateConfigMap();
@@ -71,12 +71,12 @@ Thread.sleep(10_000);
 assertNewBusinessValue();
 ~~~
 
-Nếu thay đổi hoàn tất sau 300 ms, kiểm thử vẫn mất 10 giây. Nếu CI cần 12 giây, kiểm thử thất bại dù hành vi cuối cùng đúng. Tăng thời gian ngủ chỉ dịch chuyển ranh giới.
+If the change finishes in 300 ms, the test still wastes 10 seconds. If CI takes 12 seconds, the test fails even though the eventual behavior is right. Increasing sleep durations merely shifts the boundary.
 
-Dùng Awaitility để diễn đạt điều kiện:
+Use Awaitility to express the condition:
 
 ~~~java
-await("ứng dụng áp dụng revision của lần chạy này")
+await("application applies this run's revision")
     .pollDelay(Duration.ZERO)
     .pollInterval(Duration.ofMillis(500))
     .atMost(Duration.ofSeconds(90))
@@ -87,47 +87,47 @@ await("ứng dụng áp dụng revision của lần chạy này")
     });
 ~~~
 
-`readFreshSnapshot()` phải thực hiện quan sát mới mỗi vòng. Đọc một lần trước `await` rồi lặp assertion trên cùng đối tượng không phát hiện được tiến triển.
+`readFreshSnapshot()` must perform a fresh observation on every iteration. Reading once before `await` and re-asserting on the same object never sees progress.
 
-Assertion chưa đạt trong `untilAsserted` sẽ được đánh giá lại. Ngoại lệ khác không mặc nhiên nên bỏ qua. Chỉ cấu hình bỏ qua các lỗi tạm thời đã biết; không dùng `ignoreExceptions()` cho mọi lỗi. Tài liệu [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage) mô tả polling, xử lý ngoại lệ và kiểm tra điều kiện được duy trì.
+Failed assertions inside `untilAsserted` are re-evaluated. Other exceptions should not be ignored blindly. Only configure ignoring known transient errors; never use `ignoreExceptions()` for everything. [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage) describes polling, exception handling, and sustained conditions.
 
-**Thao tác gây thay đổi nằm ngoài vòng chờ.** Nếu mỗi vòng lại patch ConfigMap, kiểm thử có thể liên tục tạo sự kiện mới và làm dịch chuyển mốc hội tụ. Vòng chờ chỉ nên quan sát.
+**Mutations belong outside the wait loop.** If every poll patches the ConfigMap again, the test keeps generating new events and shifting the convergence point. The wait loop should only observe.
 
-## 4. Xác định đường cập nhật cấu hình
+## 4. Identifying the Configuration Update Path
 
-Trước khi chọn timeout, xác định ứng dụng lấy cấu hình theo đường nào:
+Before picking timeouts, identify how the application receives configuration:
 
-| Đường cấu hình | Hợp đồng kiểm thử phù hợp |
+| Configuration Path | Suitable Test Contract |
 | --- | --- |
-| Biến môi trường của container | Đổi nguồn rồi triển khai lại workload; kiểm tra Pod mới |
-| File chiếu qua volume | Chờ file thay đổi, sau đó chờ cơ chế nạp lại của ứng dụng |
-| ConfigMap/Secret đọc qua Kubernetes API | Chờ cơ chế refresh nạp nguồn và bean nghiệp vụ phản ánh giá trị mới |
-| Cấu hình chỉ đọc khi khởi động | Kiểm thử restart/rollout |
-| Nguồn cấu hình bất biến | Tạo đối tượng phiên bản mới và cập nhật tham chiếu theo thiết kế |
+| Container environment variables | Update source then redeploy workload; inspect new Pod |
+| Volume-projected files | Wait for file update, then wait for app reload mechanism |
+| ConfigMap/Secret read via Kubernetes API | Wait for refresh mechanism to reload sources and business beans to reflect new values |
+| Startup-only configuration | Test restart/rollout |
+| Immutable configuration source | Create new versioned object and update references per design |
 
-Với ConfigMap, Kubernetes cập nhật volume theo cơ chế đồng bộ riêng; ứng dụng vẫn phải đọc lại file để dùng giá trị mới. Biến môi trường của container đang chạy không tự đổi theo ConfigMap. Mount bằng `subPath` cũng không nhận cập nhật ConfigMap như mount volume thông thường. Xem [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
+With ConfigMaps, Kubernetes updates volumes on its own sync cycle; the application must still re-read files to pick up new values. Running containers' environment variables never update automatically when a ConfigMap changes. Mounting with `subPath` also does not receive ConfigMap updates like a normal volume mount. See [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
 
-Configuration Watcher thông báo refresh qua HTTP hoặc Spring Cloud Bus. Với nguồn đọc file, thời điểm thông báo cần phù hợp thời gian đồng bộ file; refresh quá sớm có thể đọc lại giá trị cũ. Phân biệt **độ trễ refresh của Watcher** với **timeout kiểm thử**. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher triggers refresh via HTTP or Spring Cloud Bus. For file-based sources, notification timing must account for file sync delay; refreshing too early can re-read stale contents. Distinguish **Watcher refresh delay** from **test timeout**. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu thông báo đến quá sớm và không có lần refresh tiếp theo, tăng timeout kiểm thử không sửa được luồng đó. Khi kiểm thử Watcher, cũng không gọi `/actuator/refresh` thủ công trong vòng chờ vì có thể che lỗi thông báo.
+If a notification arrives too early without a follow-up refresh, increasing the test timeout will not fix that flow. When testing Watcher, also never call `/actuator/refresh` manually inside the wait loop, as that can mask broken notifications.
 
-Với Secret, điều kiện thành công nên là hành vi như kết nối bằng credential thử nghiệm mới hoặc báo mã phiên bản không nhạy cảm. Không đưa mật khẩu, token, nội dung Secret hay hash của bí mật có miền giá trị nhỏ vào chẩn đoán.
+For Secrets, success conditions should be behavioral—such as connecting with new test credentials or reporting a non-sensitive version marker. Never expose passwords, tokens, Secret contents, or hashes of low-entropy secrets in diagnostics.
 
-## 5. Chuẩn bị fixture và dấu vết cho từng lần chạy
+## 5. Preparing Fixtures and Trace Markers per Run
 
-Ví dụ Java dưới đây giả định fixture tích hợp đã được chuẩn bị:
+The Java example below assumes the integration fixture is prepared:
 
-- Mỗi lần chạy có namespace riêng hoặc mức cô lập tương đương.
-- Workload có **một replica** cho ca hot refresh; không có rollout tự động khi ConfigMap đổi.
-- ConfigMap có `demo.revision` và `demo.message`, là dữ liệu không nhạy cảm.
-- Ứng dụng đọc ConfigMap qua API bằng Spring Cloud Kubernetes; Watcher gửi refresh đến đúng ứng dụng.
-- Ứng dụng, Watcher và test runner có ServiceAccount/quyền riêng theo chức năng.
-- Endpoint quan sát chỉ có trong profile tích hợp và được truy cập trực tiếp ở Pod cần kiểm tra.
-- Test runner biết trước UID của Pod, lấy từ Kubernetes API, và có đường truy cập ổn định tới Pod ấy.
+- Each run gets a dedicated namespace or equivalent isolation.
+- Workload runs **one replica** for hot-refresh cases; no automatic rollout triggers when the ConfigMap changes.
+- ConfigMap holds `demo.revision` and `demo.message`, which are non-sensitive data.
+- App reads the ConfigMap via the API using Spring Cloud Kubernetes; Watcher sends refresh notices to the right app.
+- App, Watcher, and test runner have separate ServiceAccounts/permissions matching their roles.
+- Observation endpoint exists only in the integration profile and is accessed directly on the Pod under test.
+- Test runner knows the Pod UID beforehand from the Kubernetes API and has a stable route to that Pod.
 
-Dùng marker `it-<UUID>` để chứng minh kết quả thuộc lần thay đổi hiện tại. Chỉ kiểm tra giá trị thông dụng như `enabled=true` có thể vô tình chấp nhận trạng thái cũ.
+Use marker `it-<UUID>` to prove results belong to the current mutation. Checking only common values like `enabled=true` can accidentally accept stale state.
 
-Truyền UID vào ứng dụng bằng Downward API:
+Pass Pod UID into the application via the Downward API:
 
 ~~~yaml
 env:
@@ -137,9 +137,9 @@ env:
         fieldPath: metadata.uid
 ~~~
 
-Đoạn trên nằm trong cấu hình container của Deployment. Test runner chọn Pod thuộc fixture rồi đọc UID từ Kubernetes API. Không lấy UID mong đợi từ chính response cần kiểm chứng.
+This snippet sits in the Deployment's container spec. The test runner picks the fixture's Pod and reads its UID from the Kubernetes API. Never take the expected UID from the very response being verified.
 
-Cấu hình ứng dụng minh họa:
+Illustrative application configuration:
 
 ~~~yaml
 spring:
@@ -157,7 +157,7 @@ management:
         include: health,refresh
 ~~~
 
-ConfigMap do fixture tạo trong cùng namespace:
+ConfigMap created by the fixture in the same namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -168,18 +168,18 @@ metadata:
     spring.cloud.kubernetes.config: "true"
 data:
   demo.revision: baseline
-  demo.message: "Xin chào ban đầu"
+  demo.message: "Initial greeting"
 ~~~
 
-Fixture cần starter Config của implementation đã chọn, Actuator, Spring Cloud Context, Service và cấu hình Watcher hoàn chỉnh. Mở endpoint `refresh` chưa đủ để Watcher tìm và gọi đúng Pod. Chỉ cho phép thành phần cần thiết truy cập endpoint quản trị trong môi trường thử nghiệm.
+The fixture needs the Config starter for the chosen client family, Actuator, Spring Cloud Context, a Service, and complete Watcher config. Exposing `refresh` alone is not enough for Watcher to discover and reach the right Pod. Permit only necessary components to access management endpoints in the test environment.
 
-Ví dụ dùng Config Data import; không trộn thêm bootstrap cũ. Tên nguồn và ưu tiên property phải phù hợp dự án. Biến môi trường ghi đè `demo.message` có thể khiến kiểm thử chờ mãi dù ConfigMap đổi đúng. Tham khảo [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+The example uses Config Data import; do not mix in legacy bootstrap. Source names and property precedence must match your project. An environment variable overriding `demo.message` can make the test wait forever even though the ConfigMap updated properly. Refer to [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-## 6. Quan sát bean thực sự dùng cấu hình
+## 6. Observing the Bean Actually Consuming Configuration
 
-Ví dụ dùng Java 17 trở lên. Các lớp dưới đây đặt trong package của ứng dụng; mỗi lớp công khai nằm trong tệp tương ứng khi triển khai.
+Examples use Java 17 or higher. Classes below belong in the application package; each public class goes in its own file when deployed.
 
-Snapshot chỉ chứa dữ liệu không nhạy cảm:
+Snapshot containing only non-sensitive data:
 
 ~~~java
 public record GreetingSnapshot(
@@ -190,7 +190,7 @@ public record GreetingSnapshot(
 }
 ~~~
 
-Bean nghiệp vụ hỗ trợ refresh:
+Refresh-capable business bean:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -217,7 +217,7 @@ public class GreetingService {
 }
 ~~~
 
-Endpoint quan sát gọi chính bean nghiệp vụ:
+Observation endpoint invoking the business bean itself:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -246,24 +246,24 @@ public class ConfigObservationController {
 }
 ~~~
 
-Revision và message nằm trong cùng một bean đích và được trả trong một lần gọi `snapshot`. Không ghép revision của response này với message của response khác.
+`revision` and `message` live inside the same target bean and are returned from a single `snapshot` call. Never combine `revision` from one response with `message` from another.
 
-Nếu chỉ đọc `Environment`, kiểm thử chưa chứng minh bean nghiệp vụ đã được refresh: nguồn property có thể đổi trong khi bean còn giữ giá trị cũ. Với ứng dụng thật, chọn dữ liệu quan sát tối thiểu và không bật endpoint thử nghiệm trong profile phục vụ người dùng.
+If you only read `Environment`, the test has not proven the business bean refreshed: the property source can update while the bean retains stale values. For real apps, keep observed data minimal and never enable test endpoints in user-facing profiles.
 
-## 7. Kiểm thử tích hợp: ghi một lần, chờ đúng kết quả
+## 7. Integration Test: Write Once, Wait for the Right Outcome
 
-Ví dụ cần JUnit Jupiter, AssertJ, Awaitility 4.x, Jackson Databind và Fabric8 Kubernetes Client trong test classpath. Dùng phiên bản tương thích BOM và Spring Boot của dự án.
+The example requires JUnit Jupiter, AssertJ, Awaitility 4.x, Jackson Databind, and Fabric8 Kubernetes Client on the test classpath. Use versions compatible with your project's BOM and Spring Boot.
 
-Test runner nhận bốn biến môi trường:
+The test runner accepts four environment variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| `TEST_NAMESPACE` | Namespace fixture |
-| `TEST_CONFIGMAP` | ConfigMap ứng dụng thực sự đọc |
-| `TEST_POD_UID` | UID Pod chọn từ Kubernetes API |
-| `APP_DIAGNOSTIC_URL` | URL đầy đủ đến `/internal/test/config` của chính Pod đó |
+| `TEST_NAMESPACE` | Fixture namespace |
+| `TEST_CONFIGMAP` | Exact ConfigMap the app reads |
+| `TEST_POD_UID` | Pod UID read from the Kubernetes API |
+| `APP_DIAGNOSTIC_URL` | Full URL to `/internal/test/config` on that specific Pod |
 
-URL có thể dùng kết nối port-forward dành riêng cho Pod. Nếu test runner chạy trong cluster, có thể dùng địa chỉ Pod theo cấu hình mạng cho phép. Không trỏ URL này tới Service cân bằng nhiều replica trong ca kiểm thử một Pod.
+The URL can use a dedicated port-forward to the Pod. If the test runner executes in-cluster, it can use the Pod's address per network policy. Never point this URL at a Service balancing across multiple replicas in a single-Pod test case.
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -300,7 +300,7 @@ class ConfigRefreshIT {
 
     private final ObjectMapper json = new ObjectMapper();
     private final AtomicReference<String> lastObservation =
-        new AtomicReference<>("chưa quan sát");
+        new AtomicReference<>("not yet observed");
 
     public record Snapshot(
         String podUid,
@@ -317,7 +317,7 @@ class ConfigRefreshIT {
                 .withName(configMapName)
                 .get();
 
-            assertThat(before).as("ConfigMap của fixture").isNotNull();
+            assertThat(before).as("fixture ConfigMap").isNotNull();
             assertThat(before.getData()).isNotNull();
             assertThat(before.getData().get("demo.revision")).isNotBlank();
             assertThat(before.getData().get("demo.message")).isNotNull();
@@ -329,9 +329,9 @@ class ConfigRefreshIT {
             );
 
             String revision = "it-" + UUID.randomUUID();
-            String message = "Xin chào " + revision;
+            String message = "Hello " + revision;
 
-            // Gây thay đổi một lần, ngoài vòng polling.
+            // Mutate once, outside the polling loop.
             ConfigMap updated = client.configMaps()
                 .inNamespace(namespace)
                 .withName(configMapName)
@@ -354,10 +354,10 @@ class ConfigRefreshIT {
         String expectedMessage,
         Duration budget
     ) {
-        lastObservation.set("chưa quan sát trong giai đoạn này");
+        lastObservation.set("not yet observed in this phase");
 
         try {
-            await("ConfigMap tới bean nghiệp vụ của Pod " + expectedPodUid)
+            await("ConfigMap reaches business bean of Pod " + expectedPodUid)
                 .pollDelay(Duration.ZERO)
                 .pollInterval(Duration.ofMillis(500))
                 .atMost(budget)
@@ -370,7 +370,7 @@ class ConfigRefreshIT {
 
                     if (!expectedPodUid.equals(snapshot.podUid())) {
                         throw new IllegalStateException(
-                            "Endpoint trả Pod khác với fixture");
+                            "Endpoint returned a Pod different from fixture");
                     }
 
                     assertThat(snapshot.revision()).isEqualTo(expectedRevision);
@@ -378,7 +378,7 @@ class ConfigRefreshIT {
                 });
         } catch (ConditionTimeoutException timeout) {
             throw new AssertionError(
-                "Hết hạn; namespace=" + namespace
+                "Timed out; namespace=" + namespace
                     + ", configMap=" + configMapName
                     + ", expectedPodUid=" + expectedPodUid
                     + ", expectedRevision=" + expectedRevision
@@ -413,17 +413,17 @@ class ConfigRefreshIT {
         }
         if (status != 200) {
             throw new IllegalStateException(
-                "HTTP ngoài hợp đồng fixture: " + status);
+                "HTTP outside fixture contract: " + status);
         }
 
         Snapshot snapshot = json.readValue(response.body(), Snapshot.class);
         if (snapshot.podUid() == null
             || snapshot.revision() == null
             || snapshot.message() == null) {
-            throw new IllegalStateException("Response thiếu trường bắt buộc");
+            throw new IllegalStateException("Response missing required field");
         }
 
-        // Không lưu toàn bộ response hoặc giá trị cấu hình.
+        // Do not store full response or configuration values.
         lastObservation.set(
             "podUid=" + snapshot.podUid()
                 + ", revision=" + snapshot.revision());
@@ -433,7 +433,7 @@ class ConfigRefreshIT {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + name);
+            throw new IllegalStateException("Missing variable " + name);
         }
         return value;
     }
@@ -444,68 +444,68 @@ class ConfigRefreshIT {
 }
 ~~~
 
-Mẫu cập nhật ConfigMap dùng DSL `edit` của [Fabric8 Kubernetes Client](https://github.com/fabric8io/kubernetes-client/blob/main/doc/CHEATSHEET.md). Cần đặt timeout hữu hạn cho Kubernetes Client theo API của phiên bản đang dùng; Awaitility không bao trùm lệnh `get` và `edit` nằm bên ngoài nó.
+The ConfigMap update uses the `edit` DSL from [Fabric8 Kubernetes Client](https://github.com/fabric8io/kubernetes-client/blob/main/doc/CHEATSHEET.md). Set finite timeouts on the Kubernetes Client per your version's API; Awaitility does not wrap `get` and `edit` calls sitting outside it.
 
-Các điểm quyết định độ tin cậy:
+Choices driving reliability:
 
-- Chờ baseline trước khi patch để biết ứng dụng ban đầu đã đọc đúng nguồn.
-- Mỗi vòng có HTTP GET mới và kiểm tra hai trường trong cùng snapshot.
-- Mỗi request HTTP có timeout riêng.
-- UID khác là lỗi ngay vì mục tiêu là hot refresh trên cùng Pod.
-- Chỉ lỗi kết nối, timeout HTTP và HTTP 503 được coi là tạm thời theo hợp đồng fixture.
-- HTTP 401/403, 404, JSON sai và response thiếu trường không bị che bằng retry.
-- Test không gọi refresh thủ công: thay đổi phải đi qua Watcher đã cấu hình.
+- Wait for baseline before patching to confirm the app initially read the right source.
+- Every iteration makes a fresh HTTP GET and asserts both fields on the same snapshot.
+- Each HTTP request has its own timeout.
+- A mismatched UID fails immediately because the goal is hot refresh on the same Pod.
+- Only connection errors, HTTP timeouts, and HTTP 503 are treated as transient per the fixture contract.
+- HTTP 401/403, 404, malformed JSON, and responses missing fields are never hidden by retries.
+- The test never calls refresh manually: changes must travel through the configured Watcher.
 
-Chỉ bỏ qua HTTP 503 nếu fixture cho phép nó trong giai đoạn chuyển tiếp. Nếu sản phẩm cam kết không gián đoạn, cần test khác ghi nhận 503 là vi phạm. Phép chờ hội tụ này không tự chứng minh tính sẵn sàng liên tục.
+Ignore HTTP 503 only if your fixture allows it during transitions. If production guarantees zero downtime, write a separate test recording 503 as a violation. This convergence wait alone does not prove continuous availability.
 
-Lớp `ConfigRefreshIT` thực hiện phần kiểm chứng; fixture sở hữu việc tạo và dọn tài nguyên. Kết thúc test, fixture xóa namespace riêng kể cả khi assertion thất bại. Không khôi phục hay xóa tài nguyên dùng chung mà ca kiểm thử không sở hữu.
+`ConfigRefreshIT` handles verification; the fixture owns resource creation and cleanup. When the test finishes, the fixture deletes its dedicated namespace even if assertions failed. Never modify or delete shared resources the test case does not own.
 
-## 8. Chờ discovery và load balancer theo đường gọi thực tế
+## 8. Waiting for Discovery and Load Balancer Along the Real Call Path
 
-Spring Cloud Kubernetes LoadBalancer có chế độ chọn Pod và chế độ gọi qua Service. Hai chế độ dẫn tới cách xác minh khác nhau; xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes LoadBalancer supports Pod-selection mode and Service-call mode. The two modes require different verification; see [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Kiểm thử scale từ một lên hai Pod có thể tách thành ba mốc:
+Testing scaling from one to two Pods splits into three milestones:
 
-1. **Workload:** controller quan sát thế hệ mong muốn; số replica sẵn sàng và cập nhật phù hợp kịch bản.
-2. **Discovery:** instance client nhìn thấy tương ứng tập đích.
-3. **Lưu lượng:** lời gọi nghiệp vụ qua đường thực tế thành công và trả danh tính backend hợp lệ.
+1. **Workload:** controller observes the desired generation; ready and updated replicas match the scenario.
+2. **Discovery:** client-visible instances match the target set.
+3. **Traffic:** business calls along the real path succeed and return valid backend identities.
 
-Không dùng riêng `availableReplicas == 2` để kết luận rollout hoàn tất. Đối chiếu `observedGeneration`, `updatedReplicas`, condition và UID các Pod thuộc controller mong đợi khi mục tiêu có liên quan bản triển khai mới.
+Do not rely on `availableReplicas == 2` alone to conclude rollout finished. Cross-check `observedGeneration`, `updatedReplicas`, conditions, and Pod UIDs owned by the target controller when the goal involves a new deployment revision.
 
-Trong chế độ chọn Pod, có thể chuẩn hóa danh sách `ServiceInstance` thành tập `(host, port, namespace)` hoặc UID khi metadata cung cấp. Không giả định mọi implementation dùng Pod UID làm `instanceId`. Trong chế độ Service, một instance có thể đại diện Service; kỳ vọng “hai Pod thì discovery phải có hai instance” có thể sai với hợp đồng đó.
+In Pod-selection mode, normalize `ServiceInstance` lists into `(host, port, namespace)` sets—or UIDs when metadata provides them. Do not assume every implementation sets `instanceId` to Pod UID. In Service mode, a single instance may represent the Service; expecting “two Pods means discovery must return two instances” can contradict that contract.
 
-Giả mã cho adapter discovery của bộ kiểm thử:
+Pseudocode for the test suite's discovery adapter:
 
 ~~~text
-scale workload lên 2 một lần
-chờ workload của thế hệ cần kiểm tra sẵn sàng
-lấy tập backend mong đợi thuộc fixture
+scale workload to 2 once
+wait for the target generation's workload to become ready
+collect expected backends from the fixture
 
-chờ snapshot DiscoveryClient mới khớp tập đích theo chế độ sử dụng
-gửi request mới qua client nghiệp vụ
-kiểm tra backend trả lời thuộc tập hợp lệ và nội dung đúng
+wait for a fresh DiscoveryClient snapshot matching target set per active mode
+send new requests through the business client
+verify responding backends belong to the valid set with right payloads
 ~~~
 
-DiscoveryClient đạt đích chưa chắc danh sách LoadBalancer dùng đã đạt đích. Cache trong chuỗi `ServiceInstanceListSupplier` có thể thêm độ trễ. Tài liệu [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html) mô tả cache và TTL; đừng đưa mặc định của phiên bản khác vào ngân sách của dự án.
+DiscoveryClient reaching the target does not guarantee the list used by LoadBalancer has updated. Caches in the `ServiceInstanceListSupplier` chain add delay. [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html) documents caching and TTL; never copy another version's defaults into your project's budget.
 
-Có thể tắt cache trong ca chỉ kiểm tra discovery để giảm số thành phần tham gia. Ca tích hợp cache phải giữ cấu hình đại diện triển khai thực tế và quan sát qua đúng load balancer. Không dùng kết quả cấu hình tắt cache để kết luận độ trễ của cấu hình có cache.
+You can disable caching in discovery-only tests to reduce moving parts. Cache integration tests must retain representative deployment config and observe through the real load balancer. Never use cache-disabled test results to predict convergence latency under cached configurations.
 
-## 9. Kiểm tra loại bỏ Pod và điều kiện phủ định
+## 9. Testing Pod Removal and Negative Conditions
 
-Sau khi xóa Pod, kiểm tra ngay “không còn instance” thường quá sớm. Ngược lại, một snapshot rỗng có thể quá yếu: nó có thể là kết quả lỗi tạm thời của bên quan sát.
+Immediately after deleting a Pod, asserting “no instance remains” is often premature. Conversely, an empty snapshot can be too weak: it could stem from a transient observer error.
 
-Một quy trình kiểm thử loại bỏ backend:
+A backend-removal test flow:
 
-1. Ghi UID Pod bị loại và UID các Pod được phép phục vụ.
-2. Gây thay đổi một lần; nếu mục tiêu là scale xuống, đổi desired replicas thay vì chỉ xóa Pod để Deployment tạo lại.
-3. Chờ bên quan sát không còn chọn UID bị loại.
-4. Kiểm tra tập còn lại hợp lệ và lời gọi mới đi tới backend được phép.
-5. Nếu hợp đồng yêu cầu, quan sát điều kiện giữ được trong một cửa sổ hữu hạn.
+1. Record the removed Pod's UID and the UIDs of Pods permitted to serve.
+2. Trigger the change once; if scaling down, change desired replicas rather than merely deleting a Pod that the Deployment will recreate.
+3. Wait until the observer stops picking the removed UID.
+4. Confirm the remaining set is valid and new calls land on permitted backends.
+5. If the contract requires, observe the condition holding over a finite window.
 
-Ví dụ Awaitility với adapter của bộ kiểm thử:
+Awaitility example using the test suite's adapter:
 
 ~~~java
-await("backend cũ không xuất hiện lại trong cửa sổ quan sát")
+await("old backend does not reappear within observation window")
     .pollInterval(Duration.ofMillis(500))
     .during(Duration.ofSeconds(3))
     .atMost(Duration.ofSeconds(30))
@@ -516,147 +516,147 @@ await("backend cũ không xuất hiện lại trong cửa sổ quan sát")
     });
 ~~~
 
-Đây là quan sát theo mẫu, không chứng minh mọi request ở mọi thời điểm đều an toàn. Ba giây chỉ minh họa cú pháp; chọn cửa sổ theo hợp đồng sản phẩm.
+This is sampled observation, not proof that every request at every instant is safe. Three seconds merely illustrates syntax; pick the window per your product contract.
 
-Nói rõ đang xét request mới, kết nối mới hay request đang xử lý. HTTP keep-alive và phiên kết nối kéo dài có thể giữ đường đi tới backend cũ. Một request thành công tới Pod còn lại không chứng minh Pod bị loại đã biến mất khỏi mọi danh sách định tuyến.
+State clearly whether you are evaluating new requests, new connections, or in-flight requests. HTTP keep-alive and long-lived connections can preserve routes to old backends. One successful request hitting a surviving Pod does not prove the removed Pod disappeared from all routing lists.
 
-Không kiểm tra phân phối tải bằng “hai request phải thấy đủ hai Pod” trừ khi đã kiểm soát thuật toán, trạng thái client và các cơ chế ảnh hưởng. Kiểm tra thành viên discovery và kiểm tra phân phối lưu lượng là hai mục tiêu riêng.
+Never verify load distribution by asserting “two requests must hit both Pods” unless you control the algorithm, client state, and influencing mechanisms. Testing discovery membership and testing traffic distribution are two distinct goals.
 
-## 10. Đặt ngân sách thời gian và nhịp polling
+## 10. Setting Time Budgets and Polling Intervals
 
-Ghi ngân sách theo từng giai đoạn:
+Record budgets per phase:
 
-| Giai đoạn | Điều cần tính vào ngân sách |
+| Phase | Factors to Include in Budget |
 | --- | --- |
-| Khởi động fixture | Scheduling, kéo image, container start, startup/readiness probe |
-| Cấu hình qua API | Watcher nhận sự kiện, thông báo, nạp nguồn, refresh bean |
-| Cấu hình qua file | Đồng bộ volume, thời điểm thông báo, cơ chế đọc lại file |
-| Discovery/load balancer | Controller, cập nhật client, cache và kết nối |
-| Dọn tài nguyên | Grace period, finalizer, thời gian quan sát việc xóa |
+| Fixture startup | Scheduling, image pull, container start, startup/readiness probes |
+| Config via API | Watcher event receipt, notification, source reload, bean refresh |
+| Config via files | Volume sync, notification timing, file re-read mechanism |
+| Discovery/load balancer | Controller, client update, cache, and connections |
+| Resource cleanup | Grace period, finalizers, deletion observation window |
 
-Cách ước lượng phục vụ thiết kế:
+Design-time estimation formula:
 
 ~~~text
-Ngân sách hội tụ
-    = các độ trễ được cấu hình trên đường đi
-    + độ trễ quan sát từ những lần chạy thành công
-    + biên dự phòng đã giải thích
+Convergence budget
+    = configured delays along the path
+    + observed latencies from passing runs
+    + explained safety margin
 ~~~
 
-Đây là mô hình chọn timeout, không phải giới hạn cứng của Kubernetes. Đo riêng các giai đoạn giúp phân biệt kéo image chậm với thông báo refresh bị thất lạc.
+This is a model for picking timeouts, not a hard Kubernetes bound. Measuring phases separately distinguishes slow image pulls from lost refresh notifications.
 
-Phân biệt ba đại lượng:
+Distinguish three quantities:
 
-- **Timeout request:** giới hạn một lần gọi API/HTTP.
-- **Timeout hội tụ:** tổng thời gian chờ điều kiện đích.
-- **Timeout job:** giới hạn toàn ca chạy, gồm setup và cleanup.
+- **Request timeout:** bounds a single API/HTTP call.
+- **Convergence timeout:** total time waiting for a target condition.
+- **Job timeout:** bounds the entire test run, including setup and cleanup.
 
-Dùng deadline tổng nếu ca có giới hạn chung; mỗi giai đoạn chỉ nhận thời gian còn lại. Năm lần `atMost(90 giây)` độc lập không tạo thành giới hạn tổng 90 giây.
+Use an overall deadline when a case has a shared cap; each phase receives only remaining time. Five independent `atMost(90 seconds)` calls do not add up to a 90-second total cap.
 
-Nhịp polling vài trăm mili giây có thể hợp lý cho fixture nhỏ, không phải mặc định bắt buộc. Với N test đồng thời, mỗi vòng đọc M tài nguyên, chu kỳ P giây tạo xấp xỉ `N × M / P` lượt đọc mỗi giây, chưa tính retry và request nghiệp vụ. Dùng selector hẹp, nhịp phù hợp; test dồn request có thể tự làm cluster chậm.
+A polling interval of a few hundred milliseconds may fit small fixtures, not as a mandatory default. With N concurrent tests, each reading M resources every P seconds generates roughly `N × M / P` reads per second before counting retries and business calls. Use narrow selectors and sensible intervals; test-induced request storms can slow down the cluster itself.
 
-Khi tự viết deadline, dùng đồng hồ đơn điệu như `System.nanoTime()` để đo khoảng thời gian, tránh phụ thuộc thời gian lịch có thể được điều chỉnh.
+When implementing custom deadlines, use a monotonic clock such as `System.nanoTime()` to measure elapsed time rather than relying on wall-clock time that can jump.
 
-## 11. Retry có chọn lọc và fail fast
+## 11. Selective Retries and Failing Fast
 
-| Hiện tượng | Cách xử lý đề xuất |
+| Symptom | Suggested Handling |
 | --- | --- |
-| Chưa thấy revision mới trong snapshot hợp lệ | Quan sát tiếp đến deadline |
-| Chưa đủ endpoint trong khi workload đang tiến triển | Chờ trong ngân sách đã chọn |
-| Lỗi kết nối ở bước được phép gián đoạn | Retry hữu hạn và ghi lỗi gần nhất |
-| Kubernetes API trả 401/403 | Dừng để sửa thông tin xác thực hoặc RBAC |
-| Endpoint quan sát trả 404 | Kiểm tra fixture/profile/path |
-| Kubernetes API trả 404 | Phân biệt đang chờ tạo, chờ xóa hay đọc nhầm tên |
-| Response sai schema | Dừng để sửa hợp đồng hoặc phiên bản |
-| Revision đúng nhưng message sai | Assertion chưa đạt; nếu kéo dài, điều tra binding và ưu tiên nguồn |
-| Container lỗi cấu hình không thể khởi động | Báo lỗi triển khai; tăng timeout không giải quyết được |
+| New revision not yet in a valid snapshot | Keep observing until deadline |
+| Endpoints still incomplete while workload progresses | Wait within chosen budget |
+| Connection error in a step permitting transient gaps | Bounded retry and record latest error |
+| Kubernetes API returns 401/403 | Stop to fix credentials or RBAC |
+| Observation endpoint returns 404 | Check fixture/profile/path |
+| Kubernetes API returns 404 | Distinguish pending creation, pending deletion, or wrong name |
+| Response fails schema | Stop to fix contract or version |
+| Right revision yet wrong message | Assertion unmet; if persistent, debug binding and precedence |
+| Container fails config and cannot start | Report deployment failure; larger timeouts will not help |
 
-Tách retry của **quan sát** khỏi retry của **thao tác ghi**. Với lỗi ghi chưa rõ kết quả, đọc lại trạng thái và dùng idempotency hoặc optimistic concurrency phù hợp, không cứ gửi lại thao tác.
+Separate retries for **observation** from retries for **write operations**. On ambiguous write failures, re-read state and use idempotency or optimistic concurrency rather than blindly re-sending mutations.
 
-`resourceVersion` hữu ích cho watch và kiểm soát cập nhật đồng thời. Nó không phải revision nghiệp vụ chứng minh ứng dụng đã áp dụng cấu hình. Kiểm thử không cần ép nó thành số để so lớn nhỏ hoặc so giữa các loại tài nguyên. Dùng revision riêng để nối thay đổi nguồn với kết quả ứng dụng. Xem [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+`resourceVersion` is useful for watches and optimistic concurrency control. It is not a business revision proving the application applied configuration. Tests should not coerce it into a number for ordering or cross-resource comparisons. Use a dedicated revision marker to link source mutations to application outcomes. See [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-## 12. Thu thập thông tin khi hết hạn
+## 12. Gathering Diagnostics Upon Timeout
 
-Timeout cần trả lời được “kỳ vọng gì, đã quan sát gì, đang thiếu bước nào?”. Fixture có thể thu thập snapshot chẩn đoán có giới hạn:
+A timeout must answer: “what was expected, what was observed, and which step is missing?” Fixtures can capture a bounded diagnostic snapshot:
 
-- Namespace, run ID, tên tài nguyên, UID và revision kỳ vọng.
-- Thời gian đã dùng, số vòng polling, lỗi tạm thời gần nhất.
-- Thế hệ Deployment, số replica và condition liên quan.
-- UID Pod, deletion timestamp, readiness, restart count, trạng thái container.
-- Endpoint/EndpointSlice phù hợp và danh sách discovery tại client.
-- Backend của response nghiệp vụ gần nhất.
-- Đoạn log ứng dụng và Watcher trong cửa sổ ca chạy, đã loại dữ liệu nhạy cảm.
+- Namespace, run ID, resource names, UIDs, and expected revision.
+- Elapsed time, poll iterations, and most recent transient error.
+- Deployment generation, replica counts, and relevant conditions.
+- Pod UID, deletion timestamp, readiness, restart count, and container state.
+- Matching Endpoints/EndpointSlices and client-side discovery list.
+- Backend of the most recent business response.
+- Application and Watcher log excerpts within the run window, scrubbed of sensitive data.
 
-Ví dụ:
+Example:
 
 ~~~text
-Giai đoạn: refresh ConfigMap tới bean nghiệp vụ
+Phase: ConfigMap refresh to business bean
 Namespace: it-greeting-a8d1
 ConfigMap: greeting
 Expected revision: it-9b72
 Expected Pod UID: 6375...
 Last observed revision: baseline
 Pod Ready: true
-Watcher observation: yêu cầu refresh bị HTTP 403
+Watcher observation: refresh request returned HTTP 403
 Elapsed: 90s
 ~~~
 
-Thông tin này gợi ý kiểm tra quyền gọi endpoint quản trị, thay vì sửa lịch polling.
+This output points straight to checking permissions for calling the management endpoint instead of tweaking the polling schedule.
 
-Giới hạn riêng thời gian thu thập chẩn đoán để một lệnh đọc log không làm mất lỗi gốc. Cleanup có deadline và báo lỗi riêng. Nếu test chính đã thất bại, giữ lỗi chính và đính kèm lỗi cleanup.
+Bound diagnostic collection timeouts separately so a hanging log read never masks the original failure. Cleanup has its own deadline and error reporting. If the main test already failed, preserve the primary failure and attach cleanup errors.
 
-Không xuất toàn bộ Secret, biến môi trường hay response cấu hình vào CI. Revision của bài được thiết kế không nhạy cảm nên có thể dùng làm dấu vết.
+Never print full Secrets, environment variables, or configuration responses to CI logs. The lesson's revision marker is designed to be non-sensitive so it can safely serve as a trace marker.
 
-## 13. Cô lập kiểm thử song song và dọn tài nguyên
+## 13. Isolating Parallel Tests and Cleaning Up Resources
 
-Hai test cùng sửa một ConfigMap có thể lần lượt đổi revision của nhau; tăng timeout không giải quyết tranh chấp fixture.
+Two tests editing the same ConfigMap can overwrite each other's revisions; increasing timeouts will never fix fixture contention.
 
-Ưu tiên namespace riêng cho mỗi lần chạy hoặc nhóm test cần cô lập. Nếu chỉ khác tên, bảo đảm watcher selector, nguồn cấu hình, Service selector và phạm vi discovery không lẫn nhau. Discovery tìm trên nhiều namespace có thể ghép Service cùng tên ngoài dự kiến.
+Prefer a dedicated namespace per run or per isolated test group. If differing only by name, ensure watcher selectors, config sources, Service selectors, and discovery scopes do not collide. Multi-namespace discovery can accidentally merge same-named Services across tests.
 
-Phân tách quyền của ba bên:
+Separate permissions across three parties:
 
-| Chủ thể | Quyền cần xem xét |
+| Subject | Permissions to Review |
 | --- | --- |
-| Ứng dụng | Đọc nguồn cấu hình và discovery thực sự sử dụng |
-| Configuration Watcher | Quan sát nguồn trong phạm vi cho phép, tìm đích và gửi thông báo |
-| Test runner/fixture | Tạo, sửa, xóa tài nguyên thử nghiệm thuộc quyền sở hữu |
+| Application | Read only the config sources and discovery data it actually uses |
+| Configuration Watcher | Watch sources in permitted scope, discover targets, and send notifications |
+| Test runner/fixture | Create, edit, and delete test resources it owns |
 
-Chỉ cấp quyền trên tài nguyên và phạm vi cần thiết, gồm `list/watch` khi implementation thực sự dùng chúng. Không cấp quyền quản trị cluster cho ứng dụng chỉ để test vượt qua. Test RBAC riêng có thể kiểm tra cả trường hợp được phép và bị từ chối.
+Grant permissions strictly on needed resources and scopes, including `list/watch` when the implementation actually uses them. Never grant cluster-admin to the application just to make tests pass. Dedicated RBAC tests can verify both permitted and denied cases.
 
-Dọn tài nguyên trong cơ chế bảo đảm chạy khi thành công hoặc thất bại, như extension/fixture teardown. Với namespace riêng, xóa namespace rồi chờ tài nguyên biến mất trong deadline. Namespace ở trạng thái `Terminating` chưa phải đã xóa xong; thu thập thông tin finalizer nếu quá hạn, không tự gỡ finalizer trên tài nguyên không thuộc test.
+Clean up resources in a mechanism guaranteed to run on both success and failure, such as extension/fixture teardown. With isolated namespaces, delete the namespace and wait within a deadline for resources to disappear. A namespace stuck in `Terminating` is not deleted yet; collect finalizer info if it times out rather than stripping finalizers from non-test resources.
 
-Không phụ thuộc thứ tự chạy test. Nếu chia sẻ fixture để tiết kiệm thời gian, cần quy tắc sở hữu và cơ chế tuần tự hóa phần thay đổi.
+Never rely on test execution order. If sharing fixtures to save time, enforce strict ownership rules and serialize mutations.
 
-## 14. Đặt mỗi hành vi ở đúng tầng kiểm thử
+## 14. Placing Each Behavior in the Right Test Layer
 
-| Tầng | Nên kiểm tra |
+| Layer | What to Test |
 | --- | --- |
-| Unit test | Logic chọn giá trị, so revision, phân loại lỗi, xây điều kiện đích |
-| Test với API giả lập | Request/response, lỗi RBAC mô phỏng, nhánh retry của adapter |
-| Tích hợp trên cluster thử nghiệm | Probe, đồng bộ endpoint, Watcher, refresh, đường gọi thực |
-| Môi trường đại diện | Cache, mạng, nhiều replica, ngân sách hội tụ sát triển khai |
+| Unit tests | Value selection logic, revision comparison, error classification, target-condition builders |
+| Mock API tests | Requests/responses, simulated RBAC failures, adapter retry branches |
+| Test-cluster integration | Probes, endpoint sync, Watcher, refresh, real call paths |
+| Representative environment | Caching, networking, multiple replicas, production-like convergence budgets |
 
-API giả lập không có đầy đủ controller, kubelet, DNS hay mạng Kubernetes. Nó hữu ích để kiểm tra client, nhưng không chứng minh ConfigMap chiếu vào volume hoặc Service định tuyến sau rollout.
+Mock APIs lack full controllers, kubelet, DNS, and Kubernetes networking. They are great for testing clients, yet do not prove ConfigMaps project into volumes or Services route after rollouts.
 
-Chọn phạm vi theo nhu cầu triển khai:
+Scope tests to actual deployment needs:
 
-- Chỉ gọi Service qua DNS: kiểm tra đường DNS/Service đang dùng.
-- Dùng Spring Cloud LoadBalancer chọn Pod: kiểm tra discovery và đường chọn backend của client.
-- Dùng cấu hình lúc khởi động: kiểm tra rollout và Pod mới.
-- Dùng hot refresh: kiểm tra Watcher, RBAC, nguồn cấu hình và bean trên cùng Pod.
-- Dùng nhiều replica: kiểm tra từng UID thuộc tập đích; một response qua Service không xác nhận toàn bộ replica.
+- Calling Services via DNS only: test the active DNS/Service path.
+- Using Spring Cloud LoadBalancer to pick Pods: test discovery and client backend selection.
+- Startup-only configuration: test rollouts and new Pods.
+- Hot refresh: test Watcher, RBAC, config sources, and beans on the same Pod.
+- Multiple replicas: inspect every UID in the target set; one response through a Service does not verify all replicas.
 
-Với nhiều replica, cố định tập đích phù hợp hoặc giải thích cách xử lý Pod bị thay thế giữa lúc quan sát. Snapshot phải gắn với UID; chỉ đếm số response thành công có thể đếm nhiều lần cùng một Pod.
+With multiple replicas, pin the target set appropriately or define how mid-observation Pod replacements are handled. Snapshots must include UIDs; merely counting successful responses can count the same Pod repeatedly.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-1. Chạy ca ConfigMap với marker duy nhất; ghi thời gian từ khi API trả cập nhật đến khi bean phản ánh revision.
-2. Cho một nguồn ưu tiên cao hơn ghi đè message. Giải thích vì sao ConfigMap đúng nhưng assertion nghiệp vụ thất bại.
-3. Làm Watcher không gọi được refresh trong fixture. Kiểm tra báo lỗi phân biệt được nhận sự kiện và gửi thông báo hay chưa.
-4. Chuyển cấu hình sang biến môi trường. Viết hợp đồng rollout và kiểm tra Pod UID mới.
-5. Với fixture LoadBalancer, scale lên rồi xuống; ghi riêng mốc workload, discovery và request nghiệp vụ.
-6. Chạy song song hai fixture cô lập, sau đó chủ động cho dùng chung ConfigMap để quan sát tranh chấp.
+1. Run the ConfigMap case with a unique marker; measure elapsed time from API update response until the bean reflects the revision.
+2. Have a higher-precedence source override `demo.message`. Explain why the ConfigMap updated yet the business assertion failed.
+3. Prevent Watcher from reaching refresh in the fixture. Verify error reporting distinguishes event receipt from notification delivery.
+4. Switch configuration to environment variables. Write the rollout contract and check for the new Pod UID.
+5. With a LoadBalancer fixture, scale up and down; record workload, discovery, and business-request milestones separately.
+6. Run two isolated fixtures in parallel, then intentionally share a ConfigMap to observe fixture contention.
 
-Tiêu chí hoàn thành: không dùng thời gian ngủ cố định làm bằng chứng đồng bộ; mỗi phép chờ đọc dữ liệu mới, có deadline và điều kiện rõ ràng; lỗi cố định không bị retry vô hạn; timeout chỉ ra bên quan sát cuối cùng; tài nguyên được dọn theo quyền sở hữu.
+Completion criteria: never use fixed sleeps as proof of synchronization; every wait reads fresh data with a finite deadline and clear condition; deterministic errors are never retried endlessly; timeouts identify the last lagging observer; resources are cleaned up strictly by ownership.
 
-Kiểm thử ổn định vẫn phải thất bại nếu hệ thống không đạt hợp đồng trong thời hạn. Chờ điều kiện giúp kiểm tra đúng thời điểm và đúng tác động, đồng thời giữ khả năng phát hiện lỗi triển khai thực sự.
+Stable tests must still fail if the system misses the contract within the deadline. Conditional waiting checks the right moment and right effect while keeping real deployment bugs visible.

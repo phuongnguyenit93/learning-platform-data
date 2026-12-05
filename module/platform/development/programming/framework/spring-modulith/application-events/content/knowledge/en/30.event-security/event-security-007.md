@@ -1,32 +1,32 @@
-# Mã hóa khi truyền
+# Encryption in Transit
 
-## Mục tiêu
+## Objectives
 
-Application event trong Spring Modulith có thể được xử lý ngay trong cùng ứng dụng hoặc được externalize tới Kafka, RabbitMQ, HTTP endpoint và hệ thống khác. Khi dữ liệu rời khỏi process hoặc đi qua mạng, payload, metadata và thông tin xác thực có thể bị đọc hoặc sửa nếu kênh truyền không được bảo vệ.
+Application events in Spring Modulith can be handled within the same application or externalized to Kafka, RabbitMQ, HTTP endpoints, and other systems. Once data leaves the process or crosses the network, payloads, metadata, and authentication details can be read or modified if the channel is unprotected.
 
-**Mã hóa khi truyền (encryption in transit)** bảo vệ dữ liệu trong lúc di chuyển giữa publisher, broker, consumer, Schema Registry và các dịch vụ liên quan. Cơ chế nền tảng thường là TLS; mutual TLS (mTLS) bổ sung xác thực chứng thư của cả client và server. Với dữ liệu nhạy cảm cần bảo vệ xuyên qua nhiều hop, có thể mã hóa payload ở tầng ứng dụng bên cạnh TLS.
+**Encryption in transit** protects data while moving between publishers, brokers, consumers, Schema Registry, and related services. The foundational mechanism is typically TLS; mutual TLS (mTLS) adds certificate authentication for both client and server. For sensitive data requiring protection across multiple hops, application-layer payload encryption can complement TLS.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định những chặng mạng trong luồng application event cần mã hóa.
-- Cấu hình TLS và mTLS cho Kafka, RabbitMQ, HTTP và Schema Registry.
-- Phân biệt mã hóa, xác thực danh tính và phân quyền truy cập.
-- Quản lý trust store, client certificate, secret và vòng đời chứng thư.
-- Hiểu giới hạn của TLS hop-by-hop và khi nào cần mã hóa payload đầu cuối.
-- Kiểm thử, quan sát và vận hành kết nối an toàn cho event integration.
+- Identify which network hops in an application event flow require encryption.
+- Configure TLS and mTLS for Kafka, RabbitMQ, HTTP, and Schema Registry.
+- Distinguish encryption, identity authentication, and access authorization.
+- Manage trust stores, client certificates, secrets, and certificate lifecycles.
+- Understand the limitations of hop-by-hop TLS and when end-to-end payload encryption is needed.
+- Test, observe, and operate secure connections for event integrations.
 
-## 1. Xác định luồng dữ liệu cần bảo vệ
+## 1. Identifying Data Flows to Protect
 
-Trong cùng một Spring application context, `ApplicationEventPublisher` chuyển event tới listener trong process. Luồng này không đi qua mạng nên TLS không được áp dụng trực tiếp giữa publisher và listener. Tuy nhiên, các bước tiếp theo có thể sử dụng mạng:
+Within a single Spring application context, `ApplicationEventPublisher` dispatches events to in-process listeners. Because this flow does not cross the network, TLS does not apply directly between publisher and listener. However, subsequent steps may traverse the network:
 
-- Event được externalize từ ứng dụng tới Kafka hoặc RabbitMQ.
-- Consumer ở một ứng dụng khác đọc message từ broker.
-- Adapter gọi HTTP webhook hoặc REST API của hệ thống bên ngoài.
-- Producer/consumer kết nối tới Schema Registry để đăng ký hoặc lấy schema.
-- Event Publication Registry, outbox hoặc inbox lưu dữ liệu vào database ở máy chủ khác.
-- Dịch vụ quản lý khóa (KMS), secret manager hoặc hệ thống tracing nhận metadata liên quan.
+- Events externalized from the application to Kafka or RabbitMQ.
+- Consumers in another application reading messages from the broker.
+- Adapters calling HTTP webhooks or REST APIs of external systems.
+- Producers/consumers connecting to Schema Registry to register or fetch schemas.
+- The Event Publication Registry, outbox, or inbox persisting data to a database on another host.
+- Key management services (KMS), secret managers, or tracing systems receiving related metadata.
 
-Mỗi kết nối cần được xem là một chặng riêng. Bật TLS cho kết nối Kafka không tự động bảo vệ kết nối Schema Registry, database hoặc HTTP callback.
+Each connection must be treated as a separate hop. Enabling TLS for Kafka connections does not automatically protect connections to Schema Registry, databases, or HTTP callbacks.
 
 ```mermaid
 flowchart LR
@@ -37,59 +37,59 @@ flowchart LR
     E --> F[Consumer module]
     C -->|TLS| G[Schema Registry]
     B --> H[Event Publication Registry]
-    H -->|TLS nếu DB từ xa| I[(Database)]
+    H -->|TLS if DB is remote| I[(Database)]
     E -->|HTTPS / mTLS| J[External API]
 ```
 
-### Lập bản đồ kết nối
+### Mapping Connections
 
-Trước khi cấu hình, hãy liệt kê cho từng chặng:
+Before configuring, inventory each hop:
 
-| Chặng | Dữ liệu đi qua | Cơ chế bảo vệ thường dùng |
+| Hop | Data in Transit | Common Protection Mechanisms |
 | --- | --- | --- |
-| Ứng dụng tới Kafka | Key, value, headers, credentials | TLS; mTLS hoặc SASL qua TLS; ACL trên topic. |
-| Ứng dụng tới RabbitMQ | Message, routing metadata, credentials | AMQPS/TLS; mTLS hoặc cơ chế xác thực broker; quyền trên vhost/exchange/queue. |
-| Ứng dụng tới Schema Registry | Schema, subject, schema ID, credentials | HTTPS/TLS và authentication/authorization. |
-| Consumer tới HTTP service | Event payload hoặc command | HTTPS; mTLS khi cần xác thực hai chiều. |
-| Ứng dụng tới database | Publication/inbox/outbox và dữ liệu event | TLS cho kết nối database từ xa; quyền database tối thiểu. |
-| Ứng dụng tới KMS/secret manager | Yêu cầu lấy hoặc giải mã khóa | TLS, workload identity và quyền theo key/purpose. |
+| Application to Kafka | Key, value, headers, credentials | TLS; mTLS or SASL over TLS; topic ACLs. |
+| Application to RabbitMQ | Message, routing metadata, credentials | AMQPS/TLS; mTLS or broker authentication; vhost/exchange/queue permissions. |
+| Application to Schema Registry | Schema, subject, schema ID, credentials | HTTPS/TLS and authentication/authorization. |
+| Consumer to HTTP service | Event payload or command | HTTPS; mTLS when mutual authentication is needed. |
+| Application to database | Publication/inbox/outbox and event data | TLS for remote database connections; least-privilege database roles. |
+| Application to KMS/secret manager | Requests to retrieve or decrypt keys | TLS, workload identity, and key/purpose-scoped permissions. |
 
-Sơ đồ luồng nên thể hiện cả nơi TLS kết thúc. Nếu một load balancer hoặc proxy giải mã TLS rồi chuyển tiếp bằng HTTP nội bộ, chặng phía sau vẫn có thể bị nghe lén. Hãy quyết định rõ ranh giới tin cậy và mã hóa lại trên từng chặng cần bảo vệ.
+Flow diagrams should also indicate where TLS terminates. If a load balancer or proxy terminates TLS and forwards plain internal HTTP, downstream hops can still be eavesdropped. Explicitly define trust boundaries and re-encrypt across every hop needing protection.
 
-## 2. TLS bảo vệ những gì?
+## 2. What Does TLS Protect?
 
-TLS tạo một kênh truyền được mã hóa giữa hai đầu kết nối. Khi được cấu hình và xác minh chứng thư đúng cách, TLS cung cấp:
+TLS creates an encrypted channel between two connection endpoints. When configured with proper certificate verification, TLS provides:
 
-- **Bí mật (confidentiality):** bên trung gian không thể đọc nội dung truyền trên đường mạng chỉ bằng cách bắt gói tin.
-- **Toàn vẹn (integrity):** thay đổi dữ liệu trên đường truyền sẽ bị phát hiện.
-- **Xác thực server:** client kiểm tra chứng thư và danh tính server theo trust chain và hostname.
-- **Xác thực client tùy cấu hình:** với mTLS, server cũng yêu cầu client trình chứng thư hợp lệ.
+- **Confidentiality:** intermediaries cannot read network traffic simply by sniffing packets.
+- **Integrity:** tampering with data in transit is detected.
+- **Server authentication:** the client verifies the server's certificate and identity against the trust chain and hostname.
+- **Optional client authentication:** with mTLS, the server also requires the client to present a valid certificate.
 
-TLS không tự quyết định client được phép publish vào topic nào hoặc consume queue nào. Đó là nhiệm vụ của authorization như Kafka ACL, RabbitMQ permissions hoặc quyền ở API. TLS cũng không bảo vệ dữ liệu sau khi endpoint đã giải mã, không ngăn ứng dụng ghi payload vào log và không mã hóa dữ liệu đã lưu trong database/broker.
+TLS does not decide which topics a client may publish to or which queues it may consume from. That is the role of authorization mechanisms like Kafka ACLs, RabbitMQ permissions, or API scopes. TLS also does not protect data after an endpoint decrypts it, does not stop applications from logging payloads, and does not encrypt data at rest in databases or brokers.
 
-### TLS và mTLS
+### TLS and mTLS
 
-| Cơ chế | Xác thực | Trường hợp sử dụng |
+| Mechanism | Authentication | Use Cases |
 | --- | --- | --- |
-| TLS một chiều | Client xác thực server bằng chứng thư server. | Kết nối tới broker/API có danh tính client được xác thực bằng cơ chế khác. |
-| mTLS | Client xác thực server; server cũng xác thực client bằng chứng thư client. | Kết nối service-to-service cần danh tính workload ở cả hai đầu. |
-| SASL over TLS | TLS bảo vệ kênh; SASL xác thực client theo mechanism được hỗ trợ. | Kafka cần username/password, SCRAM hoặc cơ chế SASL khác qua kênh mã hóa. |
+| One-way TLS | Client authenticates server via server certificate. | Connecting to brokers/APIs where client identity is authenticated by another mechanism. |
+| mTLS | Client authenticates server; server also authenticates client via client certificate. | Service-to-service connections needing workload identity at both ends. |
+| SASL over TLS | TLS protects the channel; SASL authenticates the client per supported mechanism. | Kafka requiring username/password, SCRAM, or other SASL mechanisms over an encrypted channel. |
 
-mTLS và SASL giải quyết lớp xác thực khác nhau. Có thể dùng mTLS để xác thực workload và ACL để giới hạn quyền; hoặc dùng SASL qua TLS theo chính sách nền tảng. Không gửi SASL credentials qua kết nối plaintext.
+mTLS and SASL address different authentication layers. You can use mTLS to authenticate workloads and ACLs to restrict permissions, or SASL over TLS per platform policy. Never send SASL credentials over plaintext connections.
 
-### Phiên bản giao thức
+### Protocol Versions
 
-Ưu tiên TLS 1.2 hoặc TLS 1.3 theo khả năng của broker, client, runtime và chính sách tổ chức; ưu tiên TLS 1.3 khi toàn bộ hệ thống hỗ trợ. Vô hiệu hóa SSL và các phiên bản TLS cũ không còn được chấp nhận. Chỉ bật cipher suite được nền tảng hỗ trợ và đã được tổ chức phê duyệt.
+Prefer TLS 1.2 or TLS 1.3 depending on broker, client, runtime capabilities, and organizational policy; prefer TLS 1.3 when the entire stack supports it. Disable SSL and deprecated legacy TLS versions. Enable only cipher suites supported by the platform and approved by your organization.
 
-Không hạ cấp giao thức hoặc tắt xác minh chứng thư chỉ để làm cho kết nối hoạt động. Nếu handshake thất bại, hãy kiểm tra trust chain, hostname, thời hạn chứng thư, protocol và cấu hình hai đầu.
+Never downgrade protocols or disable certificate verification merely to make a connection work. When handshakes fail, inspect the trust chain, hostname, certificate expiration, protocol, and configuration at both endpoints.
 
-## 3. TLS cho Kafka trong ứng dụng Spring
+## 3. TLS for Kafka in Spring Applications
 
-Khi Spring Modulith externalize application event tới Kafka, integration adapter sử dụng Kafka client để kết nối broker. TLS được cấu hình ở Kafka client/container; annotation `@Externalized` chỉ đánh dấu event cần externalize và không tự bật mã hóa mạng.
+When Spring Modulith externalizes application events to Kafka, the integration adapter uses the Kafka client to connect to the broker. TLS is configured on the Kafka client/container; the `@Externalized` annotation only marks an event for externalization and does not automatically enable network encryption.
 
-### Kết nối TLS với server authentication
+### TLS Connections with Server Authentication
 
-Ví dụ cấu hình Spring Boot dạng YAML cho Kafka client dùng trust store:
+Example Spring Boot YAML configuration for a Kafka client using a trust store:
 
 ```yaml
 spring:
@@ -104,11 +104,11 @@ spring:
       trust-store-type: PKCS12
 ```
 
-Trust store chứa CA hoặc chứng thư tin cậy để client xác minh broker. `ssl.endpoint.identification.algorithm=https` bật kiểm tra hostname theo cấu hình Kafka client; không nên đặt giá trị rỗng để bỏ qua kiểm tra tên server. Tên host dùng để kết nối phải khớp SAN trong chứng thư broker.
+The trust store holds the CA or trusted certificates the client uses to verify the broker. `ssl.endpoint.identification.algorithm=https` enables hostname verification per Kafka client configuration; do not set it to an empty value to bypass server name checks. The hostname used to connect must match a SAN in the broker certificate.
 
-### mTLS với client certificate
+### mTLS with Client Certificates
 
-Khi broker yêu cầu client certificate, bổ sung key store chứa private key và certificate chain của ứng dụng:
+When the broker requires a client certificate, add a key store containing the application's private key and certificate chain:
 
 ```yaml
 spring:
@@ -127,11 +127,11 @@ spring:
       key-password: ${KAFKA_KEY_PASSWORD}
 ```
 
-Tên thuộc tính chính xác có thể thay đổi theo phiên bản Spring Boot/Kafka client. Hãy đối chiếu metadata cấu hình của phiên bản dự án đang dùng. File store nên được mount từ secret volume hoặc cấp qua secret manager; không commit keystore/password vào source control hay image container.
+Exact property names may vary across Spring Boot and Kafka client versions. Verify against the configuration metadata of your project's version. Store files should be mounted from secret volumes or supplied via a secret manager; never commit keystores/passwords to source control or container images.
 
-### SASL qua TLS
+### SASL over TLS
 
-Nếu Kafka dùng SASL/SCRAM, đặt protocol thành `SASL_SSL` để SASL authentication diễn ra trong kênh TLS:
+If Kafka uses SASL/SCRAM, set the protocol to `SASL_SSL` so SASL authentication runs inside the TLS channel:
 
 ```yaml
 spring:
@@ -148,19 +148,19 @@ spring:
       trust-store-type: PKCS12
 ```
 
-`KAFKA_SASL_JAAS_CONFIG` phải được cấp từ secret manager hoặc môi trường triển khai an toàn. Tránh ghi username/password trực tiếp vào YAML, log startup hoặc command line có thể bị quan sát. Mechanism phải khớp cấu hình broker; ví dụ trên chỉ phù hợp khi cluster bật SCRAM-SHA-512.
+`KAFKA_SASL_JAAS_CONFIG` must be supplied from a secret manager or secure deployment environment. Avoid placing usernames/passwords directly in YAML, startup logs, or observable command lines. The mechanism must match the broker configuration; the example above applies only when the cluster enables SCRAM-SHA-512.
 
-### Cấu hình producer và consumer
+### Producer and Consumer Configuration
 
-Spring Boot thường dùng chung cấu hình Kafka client cho producer, consumer và admin client. Trong hệ thống có nhiều cluster hoặc yêu cầu trust identity khác nhau, cần cấu hình riêng từng client factory thay vì giả định mọi kết nối có cùng trust store/credential. Hãy kiểm tra producer và consumer thực tế đều kết nối bằng protocol bảo mật; cấu hình ở một client không chứng minh client còn lại đã được bảo vệ.
+Spring Boot commonly shares Kafka client properties across producers, consumers, and admin clients. In systems with multiple clusters or differing trust identities, configure each client factory separately instead of assuming every connection shares the same trust store or credentials. Verify that both actual producers and consumers connect over the secure protocol; configuring one client does not prove the other is protected.
 
-## 4. TLS cho RabbitMQ và HTTP adapter
+## 4. TLS for RabbitMQ and HTTP Adapters
 
-### RabbitMQ qua AMQPS
+### RabbitMQ over AMQPS
 
-RabbitMQ hỗ trợ TLS listener thường dùng cổng AMQPS. Ứng dụng Spring Boot có thể bật SSL cho Rabbit client và cấu hình trust store/client key store tùy chính sách broker.
+RabbitMQ supports TLS listeners, typically on the AMQPS port. Spring Boot applications can enable SSL for the Rabbit client and configure trust stores and client key stores per broker policy.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```yaml
 spring:
@@ -178,43 +178,43 @@ spring:
       key-store-password: ${RABBIT_KEYSTORE_PASSWORD}
 ```
 
-Các thuộc tính và khả năng mTLS phụ thuộc phiên bản Spring Boot, Spring AMQP và cấu hình RabbitMQ. Hãy xác minh property được hỗ trợ trong phiên bản thực tế. Broker phải bật TLS listener, cài certificate chain phù hợp và cấu hình client certificate requirement nếu muốn mTLS. Cần kiểm tra hostname verification vẫn được bật.
+Supported properties and mTLS capabilities depend on Spring Boot, Spring AMQP, and RabbitMQ configuration. Verify supported properties in your actual version. The broker must enable a TLS listener, install a valid certificate chain, and require client certificates if mTLS is desired. Confirm that hostname verification remains enabled.
 
-TLS không thay thế RabbitMQ authentication và authorization. Dùng user/service identity riêng cho từng ứng dụng, giới hạn vhost, exchange, queue và routing key theo nhu cầu.
+TLS does not replace RabbitMQ authentication and authorization. Use dedicated users/service identities per application and restrict vhosts, exchanges, queues, and routing keys as needed.
 
-### HTTPS cho webhook hoặc REST endpoint
+### HTTPS for Webhooks or REST Endpoints
 
-Nếu event được chuyển qua HTTP, luôn dùng HTTPS. Client cần xác minh certificate chain và hostname của server. Với mTLS, client cung cấp certificate riêng và server xác minh client certificate theo CA tin cậy.
+If events are delivered over HTTP, always use HTTPS. Clients must verify the server's certificate chain and hostname. With mTLS, the client presents its own certificate and the server validates the client certificate against trusted CAs.
 
-Ví dụ khi cấu hình Java HTTP client, hãy dùng SSL context/trust material được quản lý bởi runtime hoặc secret provider; tránh tạo trust manager chấp nhận mọi certificate. Trong môi trường production, không dùng cấu hình kiểu `trust-all` hoặc tắt hostname verification để bỏ qua lỗi chứng thư.
+When configuring a Java HTTP client, use an SSL context and trust material managed by the runtime or secret provider; avoid creating a trust manager that accepts all certificates. In production, never use `trust-all` settings or disable hostname verification to silence certificate errors.
 
-Nếu TLS kết thúc ở API gateway, gateway cần xác thực client theo chính sách; chặng từ gateway tới service nội bộ cũng phải được bảo vệ khi đi qua mạng hoặc ranh giới tin cậy. Đừng coi mạng nội bộ là mặc nhiên an toàn.
+If TLS terminates at an API gateway, the gateway must authenticate clients per policy; the hop from the gateway to internal services must also be protected whenever crossing networks or trust boundaries. Never assume an internal network is inherently safe.
 
-## 5. Bảo vệ kết nối tới Schema Registry và database
+## 5. Protecting Connections to Schema Registry and Databases
 
-Kafka producer/consumer có thể kết nối broker qua TLS nhưng vẫn truy cập Schema Registry bằng HTTP nếu endpoint được cấu hình sai. Khi dùng registry từ xa, đặt URL HTTPS và cấu hình trust/authentication riêng. Credentials của registry không nhất thiết giống credentials của Kafka broker; cấp quyền tối thiểu cho từng service.
+Kafka producers and consumers may connect to the broker over TLS while still reaching Schema Registry over plain HTTP if the endpoint is misconfigured. When using a remote registry, configure an HTTPS URL and dedicated trust/authentication settings. Registry credentials do not need to match Kafka broker credentials; grant least privilege per service.
 
-Event Publication Registry lưu trạng thái publication trong database. Nếu database nằm trên host khác, cấu hình TLS ở JDBC/database driver và xác minh chứng thư server theo chính sách của database. Outbox/inbox chứa payload hoặc metadata event cũng cần được bảo vệ khi truyền tới database. TLS cho broker không bao phủ đường kết nối database.
+The Event Publication Registry persists publication state in a database. If the database resides on another host, configure TLS in the JDBC/database driver and verify the server certificate according to database policy. An outbox or inbox holding event payloads or metadata must also be protected while in transit to the database. Broker TLS does not cover database connections.
 
-KMS/secret manager cũng là một endpoint mạng. Khi ứng dụng lấy khóa mã hóa payload, kết nối và workload identity tới KMS cần được bảo vệ. Không tải khóa bí mật qua endpoint không xác thực hoặc lưu cache lâu hơn chính sách cho phép.
+KMS and secret managers are also network endpoints. When applications fetch payload encryption keys, connections and workload identities to the KMS must be protected. Never retrieve secret keys over unauthenticated endpoints or cache them longer than policy allows.
 
-## 6. TLS hop-by-hop và mã hóa payload đầu cuối
+## 6. Hop-by-Hop TLS and End-to-End Payload Encryption
 
-TLS thường bảo vệ từng kết nối giữa hai endpoint. Ví dụ producer mã hóa khi gửi tới Kafka; broker giải mã ở đầu nhận và lưu message; consumer lại thiết lập TLS khi đọc. Broker và các thành phần được cấp quyền trên broker có thể truy cập plaintext của message.
+TLS typically protects individual connections between two endpoints. For example, a producer encrypts when sending to Kafka; the broker decrypts upon receipt and stores the message; the consumer establishes TLS again when reading. The broker and authorized broker components can still access plaintext messages.
 
-Nếu yêu cầu bảo mật đòi hỏi broker, proxy hoặc một số operator không được đọc nội dung, có thể mã hóa payload ở tầng ứng dụng trước khi publish và chỉ consumer đích mới giải mã. Đây là mã hóa payload đầu cuối (end-to-end payload encryption), bổ sung cho TLS chứ không thay thế TLS.
+If security requirements forbid brokers, proxies, or certain operators from reading contents, encrypt payloads at the application layer before publishing so only target consumers can decrypt. This is end-to-end payload encryption, which complements TLS rather than replacing it.
 
-### Mã hóa payload bằng envelope encryption
+### Payload Encryption via Envelope Encryption
 
-Một cách triển khai phổ biến là envelope encryption:
+A common implementation is envelope encryption:
 
-1. Producer yêu cầu KMS tạo hoặc cấp một data encryption key (DEK).
-2. Producer dùng DEK để mã hóa payload bằng thuật toán AEAD như AES-GCM.
-3. DEK được mã hóa (wrapped) bằng key encryption key (KEK) do KMS quản lý.
-4. Message mang ciphertext, nonce/IV, authentication tag, key ID và wrapped DEK.
-5. Consumer có quyền yêu cầu KMS unwrap DEK rồi giải mã và xác minh authentication tag.
+1. The producer requests the KMS to generate or issue a data encryption key (DEK).
+2. The producer uses the DEK to encrypt the payload with an AEAD algorithm such as AES-GCM.
+3. The DEK is encrypted (wrapped) with a key encryption key (KEK) managed by the KMS.
+4. The message carries the ciphertext, nonce/IV, authentication tag, key ID, and wrapped DEK.
+5. An authorized consumer asks the KMS to unwrap the DEK, then decrypts and verifies the authentication tag.
 
-Envelope khái niệm:
+Conceptual envelope:
 
 ```json
 {
@@ -228,145 +228,145 @@ Envelope khái niệm:
 }
 ```
 
-Đây chỉ là cấu trúc minh họa, không phải wire format chuẩn. Dùng thư viện mật mã và KMS được tổ chức phê duyệt; không tự thiết kế thuật toán, không dùng lại nonce với cùng key trong AES-GCM và không tự lưu plaintext DEK trong message/log.
+This is an illustrative structure, not a standard wire format. Use vetted cryptographic libraries and organization-approved KMS services; never design custom algorithms, never reuse a nonce with the same key in AES-GCM, and never store plaintext DEKs in messages or logs.
 
-### Những giới hạn cần hiểu
+### Limitations to Understand
 
-- Metadata bên ngoài ciphertext như topic, partition, key, message size, timestamp và một số headers vẫn có thể bị quan sát.
-- Consumer cần schema/version của envelope và cách xác định key ID.
-- Search/filter theo field đã mã hóa sẽ khó hoặc không thể thực hiện trực tiếp ở broker.
-- Mọi consumer cần quyền giải mã; cấp quyền quá rộng sẽ làm mất mục tiêu end-to-end.
-- Replay lịch sử yêu cầu giữ key version cũ hoặc có quy trình re-encryption.
-- Mã hóa payload không xác thực nguồn gửi nếu không có cơ chế identity/signature phù hợp; AEAD xác thực ciphertext và associated data trong phạm vi key.
+- Metadata outside the ciphertext—such as topic, partition, key, message size, timestamp, and some headers—remains observable.
+- Consumers need the envelope schema/version and a way to resolve the key ID.
+- Searching or filtering on encrypted fields becomes difficult or impossible directly at the broker.
+- Every consumer needs decryption rights; granting overly broad access defeats the end-to-end goal.
+- Historical replay requires retaining older key versions or running a re-encryption workflow.
+- Payload encryption does not authenticate the sender without an appropriate identity/signature mechanism; AEAD authenticates ciphertext and associated data only within the key's scope.
 
-Chỉ mã hóa những trường thực sự cần bảo vệ nếu consumer vẫn cần routing metadata. Nếu dùng field-level encryption, hãy định nghĩa rõ version, key ID, nonce, tag và quy tắc xoay khóa.
+Encrypt only fields that truly require protection if consumers still depend on routing metadata. When using field-level encryption, clearly define version, key ID, nonce, tag, and key-rotation rules.
 
-## 7. Quản lý certificate, trust store và secret
+## 7. Managing Certificates, Trust Stores, and Secrets
 
-TLS chỉ an toàn khi certificate và private key được quản lý đúng.
+TLS is only as secure as the management of certificates and private keys.
 
-### Trust store và key store
+### Trust Stores and Key Stores
 
-- **Trust store** chứa CA/certificate mà client tin cậy để xác minh server hoặc client certificate.
-- **Key store** chứa private key và certificate chain của chính ứng dụng khi client cần chứng minh danh tính, ví dụ mTLS.
-- **Private key** phải được bảo vệ khỏi người dùng không có quyền; giới hạn quyền file, mount và process access.
-- **Certificate chain** cần đầy đủ intermediate CA theo cấu hình server/client; tránh chỉ cài leaf certificate nếu quy trình trust yêu cầu CA.
+- **Trust stores** hold the CAs/certificates a client trusts to verify server or client certificates.
+- **Key stores** hold the application's own private key and certificate chain when the client must prove its identity, such as in mTLS.
+- **Private keys** must be protected from unauthorized users; restrict file permissions, volume mounts, and process access.
+- **Certificate chains** must include complete intermediate CAs per server/client configuration; avoid installing only the leaf certificate when trust verification requires intermediates.
 
-Không dùng trust store chứa mọi CA công cộng hoặc CA nội bộ không cần thiết. Trust anchor nên được giới hạn theo môi trường và service. Certificate SAN phải chứa hostname mà client thực sự dùng để kết nối.
+Avoid trust stores packed with unnecessary public or internal CAs. Trust anchors should be scoped to the environment and service. Certificate SANs must include the actual hostname clients use to connect.
 
-### Vòng đời và xoay certificate
+### Certificate Lifecycle and Rotation
 
-Quy trình xoay chứng thư nên có thời gian chồng lấn để tránh gián đoạn:
+Certificate rotation workflows should include an overlap window to avoid outages:
 
-1. Phát hành certificate mới và xác minh subject/SAN, EKU, chain và thời hạn.
-2. Cập nhật trust store ở phía nhận để tin cậy CA/certificate mới trong khi chứng thư cũ còn hiệu lực.
-3. Triển khai client/server certificate mới theo thứ tự tương thích.
-4. Kiểm tra handshake, hostname và quyền truy cập trên tất cả instance.
-5. Theo dõi kết nối và loại bỏ trust cũ sau khi không còn client sử dụng.
-6. Thu hồi certificate bị lộ hoặc không còn hợp lệ theo quy trình PKI.
+1. Issue the new certificate and verify subject/SAN, EKU, chain, and expiration.
+2. Update trust stores on receiving sides to trust the new CA/certificate while the old certificate remains valid.
+3. Roll out new client/server certificates in a compatible order.
+4. Verify handshakes, hostnames, and access permissions across all instances.
+5. Monitor connections and remove old trust entries once no clients use them.
+6. Revoke compromised or invalid certificates per PKI procedures.
 
-Đặt cảnh báo trước ngày hết hạn. Với workload nhiều instance, cần biết instance nào còn dùng certificate cũ. Không chờ tới khi chứng thư hết hạn mới thay; sự cố đồng loạt có thể làm gián đoạn publish/consume và tích tụ backlog.
+Set alerts ahead of expiration dates. In multi-instance workloads, track which instances still use old certificates. Never wait until expiration to rotate; simultaneous failures can halt publishing/consuming and accumulate backlogs.
 
-### Quản lý secret
+### Secret Management
 
-- Lấy password/key material từ secret manager hoặc secret volume của nền tảng.
-- Không commit secret vào Git, file mẫu có giá trị thật, Docker image hoặc log.
-- Không đưa password vào tham số command line nếu có thể bị lưu trong process listing.
-- Tách credential theo service và môi trường; xoay vòng định kỳ hoặc khi có dấu hiệu lộ.
-- Hạn chế quyền đọc file keystore và quyền gọi KMS.
-- Không chia sẻ cùng một client certificate/private key cho nhiều ứng dụng nếu có thể cấp danh tính riêng.
+- Fetch passwords and key material from a secret manager or platform secret volume.
+- Never commit secrets, sample files with real values, Docker images, or logs to Git.
+- Never pass passwords via command-line arguments where they may appear in process listings.
+- Separate credentials by service and environment; rotate periodically or upon signs of compromise.
+- Restrict read permissions on keystore files and permissions to invoke KMS.
+- Never share a single client certificate/private key across multiple applications when distinct identities can be issued.
 
-## 8. Authentication, authorization và network controls
+## 8. Authentication, Authorization, and Network Controls
 
-Mã hóa chỉ là một lớp trong bảo vệ event transport. Hệ thống cần kết hợp:
+Encryption is only one layer in protecting event transport. Systems must combine:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ kiểm soát |
+| Layer | Question Answered | Example Controls |
 | --- | --- | --- |
-| Encryption | Ai có thể đọc dữ liệu trên đường truyền? | TLS/mTLS, payload encryption. |
-| Authentication | Kết nối đến từ workload nào? | Client certificate, SASL/SCRAM, service identity, OAuth client credentials. |
-| Authorization | Workload được phép làm gì? | Kafka ACL, RabbitMQ vhost/permissions, API scopes, database grants. |
-| Network isolation | Kết nối có thể đi từ đâu tới đâu? | Private endpoint, firewall, security group, network policy. |
-| Audit | Ai đã kết nối và thao tác gì? | Broker audit log, identity, topic/queue access log. |
+| Encryption | Who can read data in transit? | TLS/mTLS, payload encryption. |
+| Authentication | Which workload is connecting? | Client certificates, SASL/SCRAM, service identities, OAuth client credentials. |
+| Authorization | What is the workload allowed to do? | Kafka ACLs, RabbitMQ vhosts/permissions, API scopes, database grants. |
+| Network isolation | From where to where can connections travel? | Private endpoints, firewalls, security groups, network policies. |
+| Audit | Who connected and what did they do? | Broker audit logs, identities, topic/queue access logs. |
 
-Tạo identity riêng cho producer, consumer và service quản trị. Producer chỉ cần quyền ghi topic; consumer chỉ cần quyền đọc topic/group tương ứng; service quản trị schema chỉ cần quyền quản lý subject cần thiết. Không dùng tài khoản admin chung cho mọi ứng dụng.
+Create separate identities for producers, consumers, and administrative services. Producers only need topic write permissions; consumers only need read permissions on corresponding topics/groups; schema management services only need permissions for required subjects. Never use a shared admin account across all applications.
 
-## 9. Quan sát và xử lý sự cố TLS
+## 9. Observing and Troubleshooting TLS
 
-Một cấu hình TLS sai thường biểu hiện bằng handshake failure, connection timeout hoặc lỗi xác minh certificate. Cần thu thập đủ thông tin để phân biệt lỗi mạng, lỗi trust và lỗi identity.
+Misconfigured TLS typically manifests as handshake failures, connection timeouts, or certificate verification errors. Collect enough signals to distinguish network errors, trust errors, and identity errors.
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ kết nối/handshake thành công và thất bại theo broker/endpoint.
-- Lỗi certificate expired, unknown CA, hostname mismatch và client certificate rejected.
-- Thời gian còn lại trước khi certificate hết hạn.
-- Kết nối producer/consumer, số lần reconnect và thời gian mất kết nối.
-- Consumer lag, publication chưa hoàn tất và outbox backlog khi broker không truy cập được.
-- Lỗi truy cập Schema Registry, database và KMS riêng theo endpoint.
+- Connection/handshake success and failure rates per broker/endpoint.
+- Expired certificate, unknown CA, hostname mismatch, and rejected client certificate errors.
+- Remaining time before certificates expire.
+- Producer/consumer connections, reconnect counts, and disconnection durations.
+- Consumer lag, incomplete publications, and outbox backlogs when the broker is unreachable.
+- Access errors to Schema Registry, databases, and KMS broken down by endpoint.
 
-Log lỗi nên ghi endpoint logic, client identity, error category và correlation ID nếu phù hợp; không log private key, password, token, plaintext payload hoặc toàn bộ TLS secret. Không bật debug TLS quá rộng trong production vì log có thể chứa dữ liệu nhạy cảm và tạo lượng lớn thông tin.
+Error logs should record logical endpoint, client identity, error category, and correlation ID where appropriate; never log private keys, passwords, tokens, plaintext payloads, or full TLS secrets. Do not enable overly verbose TLS debug logging in production, as logs may capture sensitive data and generate high log volumes.
 
-### Checklist điều tra handshake failure
+### Handshake Failure Investigation Checklist
 
-1. Xác nhận hostname và port đang dùng đúng endpoint TLS.
-2. Kiểm tra server certificate còn hạn, SAN khớp hostname và chain đầy đủ.
-3. Kiểm tra client trust store có CA cần thiết và file/password có thể đọc.
-4. Nếu dùng mTLS, kiểm tra client certificate, private key, EKU và CA mà server tin cậy.
-5. Kiểm tra hai đầu có phiên bản TLS/cipher suite giao nhau.
-6. Kiểm tra proxy/load balancer có kết thúc TLS hay yêu cầu client certificate ở chặng nào.
-7. Kiểm tra SASL/authentication và ACL sau khi TLS handshake đã thành công.
-8. Kiểm tra thời gian hệ thống và đồng hồ nếu xác minh thời hạn certificate gặp vấn đề.
+1. Confirm hostname and port target the proper TLS endpoint.
+2. Verify the server certificate is unexpired, its SAN matches the hostname, and the chain is complete.
+3. Verify the client trust store contains the required CA and the file/password are readable.
+4. When using mTLS, inspect the client certificate, private key, EKU, and CA trusted by the server.
+5. Verify both sides share overlapping TLS protocol versions and cipher suites.
+6. Check whether proxies/load balancers terminate TLS or require client certificates at an intermediate hop.
+7. Check SASL/authentication and ACLs after the TLS handshake succeeds.
+8. Check system time and clock skew if certificate validity checks fail.
 
-Không khắc phục bằng cách tắt hostname verification, chấp nhận mọi certificate hoặc chuyển sang plaintext. Sửa trust chain, SAN, credential hoặc cấu hình listener đúng nguyên nhân.
+Never "fix" issues by disabling hostname verification, trusting all certificates, or falling back to plaintext. Fix the trust chain, SAN, credentials, or listener configuration at the root cause.
 
-## 10. Kiểm thử mã hóa khi truyền
+## 10. Testing Encryption in Transit
 
-Kiểm thử cần chứng minh kết nối được mã hóa và endpoint xác minh danh tính đúng. Một số trường hợp cần có:
+Tests must prove connections are encrypted and endpoints verify identities properly. Essential test cases include:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Client kết nối broker bằng TLS hợp lệ | Handshake thành công; producer/consumer hoạt động. |
-| Server certificate do CA không tin cậy ký | Client từ chối kết nối. |
-| Hostname không khớp SAN | Client từ chối kết nối khi hostname verification bật. |
-| Certificate hết hạn | Kết nối bị từ chối và cảnh báo được phát. |
-| mTLS thiếu client certificate | Server từ chối client theo policy. |
-| Client certificate không được CA tin cậy | Server từ chối handshake. |
-| SASL credentials sai trên SASL_SSL | TLS có thể thành công nhưng authentication thất bại. |
-| ACL không cho phép publish/consume | Kết nối đã xác thực nhưng thao tác bị từ chối. |
-| Schema Registry không có TLS hoặc sai CA | Producer/consumer không thể dùng endpoint theo policy. |
-| Broker tạm mất kết nối | Client reconnect; publication/message được xử lý lại theo cơ chế độ tin cậy đã cấu hình. |
-| Xoay certificate | Client mới và cũ chuyển đổi trong khoảng overlap mà không mất kết nối ngoài kế hoạch. |
+| Client connects to broker with valid TLS | Handshake succeeds; producer/consumer operate normally. |
+| Server certificate signed by untrusted CA | Client rejects the connection. |
+| Hostname does not match SAN | Client rejects the connection when hostname verification is enabled. |
+| Expired certificate | Connection is rejected and alerts fire. |
+| mTLS missing client certificate | Server rejects client per policy. |
+| Client certificate not signed by trusted CA | Server rejects handshake. |
+| Wrong SASL credentials over SASL_SSL | TLS may succeed, yet authentication fails. |
+| ACL forbids publish/consume | Connection authenticates, yet operations are denied. |
+| Schema Registry without TLS or wrong CA | Producer/consumer cannot use endpoint per policy. |
+| Temporary broker outage | Client reconnects; publications/messages resume per configured reliability mechanism. |
+| Certificate rotation | Old and new clients transition during overlap without unplanned disconnections. |
 
-Integration test có thể dùng broker/container cấu hình TLS với certificate test riêng. Không dùng certificate production hoặc private key thật trong test. Test negative path rất quan trọng: nếu kết nối vẫn thành công khi server certificate sai hoặc hostname không khớp, cấu hình xác minh đang bị bỏ qua.
+Integration tests can use a TLS-configured broker/container with dedicated test certificates. Never use production certificates or real private keys in tests. Negative-path tests are critical: if connections still succeed with a wrong server certificate or mismatched hostname, verification is being bypassed.
 
-Với Spring Modulith, kiểm tra externalized event thực sự đi qua Kafka client đã cấu hình TLS; kiểm tra listener/publication status khi broker unavailable và sau khi kết nối phục hồi. Event Publication Registry theo dõi publication, nhưng không tự chứng minh TLS được bật. Cần quan sát cấu hình và handshake ở transport layer.
+With Spring Modulith, verify that externalized events actually travel through the TLS-configured Kafka client; verify listener/publication states when the broker is unavailable and after connectivity recovers. The Event Publication Registry tracks publications, but does not prove TLS is enabled. Inspect configuration and handshakes at the transport layer.
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ bật TLS cho Kafka, quên Schema Registry | Schema và credentials có thể đi qua HTTP plaintext. | Cấu hình HTTPS/trust/auth riêng cho registry. |
-| Tắt hostname verification để tránh lỗi certificate | Có thể kết nối tới server giả mạo có certificate không khớp hostname. | Sửa SAN hoặc endpoint DNS và bật hostname verification. |
-| Dùng trust-all certificate | Client chấp nhận server không đáng tin cậy. | Cài đúng CA vào trust store. |
-| Nhầm TLS với authorization | Workload đã mã hóa vẫn có thể truy cập topic/queue quá rộng. | Dùng ACL/permissions/scopes riêng. |
-| Dùng cùng credential cho mọi service | Khó thu hồi và xác định nguồn truy cập khi có sự cố. | Cấp workload identity riêng và quyền tối thiểu. |
-| Lưu password/keystore trong Git | Secret có thể bị lộ lâu dài qua history và artifact. | Secret manager, secret volume và quy trình rotation. |
-| Chỉ mã hóa một hop rồi gửi plaintext nội bộ | Dữ liệu có thể bị đọc ở chặng sau khi TLS kết thúc. | Mã hóa từng chặng qua ranh giới tin cậy; cân nhắc payload encryption. |
-| Không theo dõi ngày hết hạn certificate | Broker/client mất kết nối đột ngột khi certificate hết hạn. | Metric và alert trước hạn, rotation có overlap. |
-| Dùng payload encryption nhưng không quản lý key version | Consumer không thể giải mã message lịch sử sau khi xoay khóa. | Giữ key version cần thiết và có quy trình re-encryption/retention. |
+| Enabling TLS only for Kafka, forgetting Schema Registry | Schemas and credentials may traverse plain HTTP. | Configure dedicated HTTPS/trust/auth for the registry. |
+| Disabling hostname verification to avoid certificate errors | Clients can connect to rogue servers with mismatched certificates. | Fix the SAN or DNS endpoint and enable hostname verification. |
+| Using trust-all certificates | Clients accept untrusted servers. | Install the proper CA in the trust store. |
+| Confusing TLS with authorization | Encrypted workloads can still access overly broad topics/queues. | Enforce separate ACLs/permissions/scopes. |
+| Sharing credentials across all services | Hard to revoke and attribute access during incidents. | Issue separate workload identities with least privilege. |
+| Storing passwords/keystores in Git | Secrets remain exposed across history and artifacts. | Use secret managers, secret volumes, and rotation workflows. |
+| Encrypting one hop then sending internal plaintext | Data can be sniffed downstream after TLS termination. | Encrypt every hop across trust boundaries; consider payload encryption. |
+| Failing to monitor certificate expiration | Brokers/clients lose connectivity abruptly upon expiration. | Set pre-expiry metrics/alerts and rotate with overlap. |
+| Using payload encryption without key versioning | Consumers cannot decrypt historical messages after key rotation. | Retain required key versions and establish re-encryption/retention workflows. |
 
-## 12. Quy trình áp dụng
+## 12. Implementation Workflow
 
-Khi bảo vệ giao tiếp event trong ứng dụng Spring Modulith:
+When securing event communication in a Spring Modulith application:
 
-1. Lập bản đồ mọi chặng mạng: broker, Schema Registry, HTTP, database và KMS.
-2. Bật TLS 1.2/1.3 theo policy; xác minh certificate chain và hostname ở mọi client.
-3. Chọn mTLS hoặc SASL/OAuth phù hợp để xác thực workload; cấu hình ACL/permissions riêng.
-4. Cấu hình Kafka/RabbitMQ client và HTTPS endpoint bằng trust/key material được cấp an toàn.
-5. Bảo vệ kết nối database, Schema Registry và secret manager độc lập với broker.
-6. Xác định TLS termination point và mã hóa lại trên các chặng qua ranh giới tin cậy.
-7. Nếu broker không được phép đọc payload, thiết kế envelope encryption với KMS, key ID và version rõ ràng.
-8. Quản lý certificate, secret, rotation, expiry alert và quyền thu hồi.
-9. Kiểm thử handshake hợp lệ và các trường hợp certificate/hostname/authentication sai.
-10. Theo dõi TLS failures cùng consumer lag, publication backlog và lỗi externalization.
+1. Map every network hop: broker, Schema Registry, HTTP, database, and KMS.
+2. Enable TLS 1.2/1.3 per policy; verify certificate chains and hostnames on all clients.
+3. Choose mTLS or SASL/OAuth appropriately for workload authentication; configure separate ACLs/permissions.
+4. Configure Kafka/RabbitMQ clients and HTTPS endpoints using securely provisioned trust/key material.
+5. Protect database, Schema Registry, and secret manager connections independently of the broker.
+6. Identify TLS termination points and re-encrypt across hops crossing trust boundaries.
+7. If brokers must not read payloads, design envelope encryption with KMS, explicit key IDs, and versioning.
+8. Manage certificates, secrets, rotation, expiry alerts, and revocation procedures.
+9. Test valid handshakes as well as invalid certificate/hostname/authentication scenarios.
+10. Monitor TLS failures alongside consumer lag, publication backlogs, and externalization errors.
 
-Mã hóa khi truyền bảo vệ event trên đường đi giữa các thành phần. Khi kết hợp TLS/mTLS đúng cách, xác thực và phân quyền tối thiểu, quản lý chứng thư có vòng đời và kiểm thử negative path, ứng dụng Spring Modulith có thể externalize application events qua mạng mà vẫn bảo vệ tính bí mật và toàn vẹn của dữ liệu.
+Encryption in transit protects events as they travel between components. Combining proper TLS/mTLS, least-privilege authentication and authorization, lifecycle-managed certificates, and negative-path testing enables a Spring Modulith application to externalize application events across the network while preserving data confidentiality and integrity.

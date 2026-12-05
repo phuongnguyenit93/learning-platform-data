@@ -1,22 +1,22 @@
-# Cú pháp lọc dạng chuỗi và biểu diễn Filter.Expression
+# String Filter Syntax and Filter.Expression Representation
 
-Trong ứng dụng Spring AI, metadata đi cùng mỗi Document giúp mô tả nguồn, tenant, loại nội dung, trạng thái và các thuộc tính nghiệp vụ khác. Khi tìm kiếm, ứng dụng có thể dùng metadata filter để giới hạn tập tài liệu được phép xét theo các điều kiện đó.
+In a Spring AI application, metadata accompanying each Document describes its source, tenant, content type, status, and other business attributes. When searching, the application can use metadata filters to restrict the eligible document set based on those conditions.
 
-Spring AI cung cấp hai cách biểu diễn điều kiện lọc: cú pháp dạng chuỗi gần giống SQL và cấu trúc Filter.Expression. Cả hai mô tả điều kiện trên metadata của Document, sau đó được adapter chuyển sang cách truy vấn phù hợp với vector store đang sử dụng.
+Spring AI provides two ways to represent filter conditions: a SQL-like string syntax and a `Filter.Expression` structure. Both describe conditions on Document metadata and are then translated by the adapter into the appropriate query format for the vector store in use.
 
-## 1. Metadata filter giải quyết việc gì?
+## 1. What Does Metadata Filtering Solve?
 
-Tìm kiếm vector xếp hạng tài liệu theo mức độ gần với embedding của câu hỏi. Tuy nhiên, độ tương đồng ngữ nghĩa không thể hiện đầy đủ các quy tắc nghiệp vụ. Một tài liệu có thể gần về ngữ nghĩa nhưng thuộc tenant khác, đã hết hiệu lực, ở trạng thái nháp hoặc nằm ngoài phạm vi quyền của người dùng.
+Vector search ranks documents by proximity to the query embedding. However, semantic similarity does not fully capture business rules. A document might be semantically close yet belong to another tenant, be expired, be in draft status, or fall outside the user's permission scope.
 
-Metadata filter bổ sung các điều kiện như:
+Metadata filters add conditions such as:
 
-- Chỉ tìm tài liệu thuộc tenant hiện tại.
-- Chỉ lấy tài liệu có trạng thái published.
-- Giới hạn theo loại nội dung, ngôn ngữ hoặc ngày hiệu lực.
-- Chọn tài liệu có version từ một mốc nhất định.
-- Kết hợp nhiều điều kiện bằng AND, OR và NOT.
+- Searching only documents belonging to the current tenant.
+- Retrieving only documents with `published` status.
+- Limiting by content type, language, or effective date.
+- Selecting documents with a version from a specific milestone onward.
+- Combining multiple conditions with AND, OR, and NOT.
 
-Ví dụ, một Document có thể mang metadata:
+For example, a Document can carry metadata:
 
 ~~~java
 import java.util.Map;
@@ -24,7 +24,7 @@ import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document document = new Document(
-        "Hướng dẫn cấu hình dịch vụ tìm kiếm...",
+        "Guide to configuring the search service...",
         Map.of(
                 "tenantId", "tenant-42",
                 "category", "operations",
@@ -35,26 +35,26 @@ Document document = new Document(
 );
 ~~~
 
-Metadata là các cặp key-value. Kiểu dữ liệu của value cần được giữ nhất quán giữa lúc ghi và lúc lọc. Trong ví dụ, year là số nguyên và isActive là boolean; không nên lúc ghi year dưới dạng số 2025, lúc khác lại lưu chuỗi "2025".
+Metadata consists of key-value pairs. The data type of each value must stay consistent between write time and filter time. In the example, `year` is an integer and `isActive` is a boolean; you should not write `year` as the number `2025` in one place and as the string `"2025"` in another.
 
-Metadata filter chỉ kiểm tra metadata. Nó không tìm từ khóa trong phần text và cũng không thay thế phép đo khoảng cách vector.
+Metadata filters only inspect metadata. They do not search for keywords in the text body and do not replace vector distance calculation.
 
-## 2. Hai cách biểu diễn điều kiện lọc
+## 2. Two Ways to Represent Filter Conditions
 
-Spring AI có hai dạng chính:
+Spring AI has two main forms:
 
-| Dạng | Cách tạo | Phù hợp khi |
+| Form | How it is created | Best suited when |
 |---|---|---|
-| Filter string | Viết biểu thức dưới dạng chuỗi | Điều kiện cố định, cấu hình khai báo hoặc biểu thức dễ đọc |
-| Filter.Expression | Tạo cây biểu thức bằng FilterExpressionBuilder hoặc API Filter | Điều kiện được xây dựng từ dữ liệu đầu vào và cần kiểm soát kiểu dữ liệu |
+| Filter string | Write the expression as a string | Fixed conditions, declarative configuration, or readable expressions |
+| Filter.Expression | Build an expression tree with FilterExpressionBuilder or the Filter API | Conditions are built from input data and require data type control |
 
-Cả hai được truyền vào SearchRequest.Builder.filterExpression(...). Spring AI dùng FilterExpressionTextParser để phân tích chuỗi thành Filter.Expression. Với Filter.Expression, ứng dụng tạo cấu trúc điều kiện trực tiếp bằng Java.
+Both are passed into `SearchRequest.Builder.filterExpression(...)`. Spring AI uses `FilterExpressionTextParser` to parse strings into `Filter.Expression`. With `Filter.Expression`, the application builds the condition structure directly in Java.
 
-Không phải mọi vector store đều hỗ trợ mọi tính năng filter. Tính di động của biểu thức chỉ áp dụng trong phạm vi adapter có hỗ trợ metadata filtering và các toán tử tương ứng.
+Not every vector store supports every filter feature. Expression portability only applies within the scope of adapters that support metadata filtering and the corresponding operators.
 
-## 3. Cú pháp filter dạng chuỗi
+## 3. String Filter Syntax
 
-Filter string là một DSL gần giống mệnh đề WHERE của SQL. Ví dụ:
+A filter string is a DSL similar to a SQL WHERE clause. For example:
 
 ~~~text
 country == 'VN'
@@ -63,16 +63,16 @@ isActive == true && status == 'published'
 genre in ['comedy', 'documentary', 'drama']
 ~~~
 
-Một số quy tắc cơ bản:
+A few basic rules:
 
-- Tên metadata đứng bên trái toán tử.
-- Giá trị chuỗi đặt trong dấu nháy đơn.
-- Số và số thập phân viết trực tiếp, không đặt trong dấu nháy.
-- Boolean dùng true hoặc false.
-- Danh sách giá trị đặt trong dấu ngoặc vuông.
-- Dùng dấu ngoặc đơn để nhóm các điều kiện phức tạp.
+- Metadata key names appear on the left side of the operator.
+- String values are enclosed in single quotes.
+- Integers and decimals are written directly without quotes.
+- Booleans use `true` or `false`.
+- Value lists are enclosed in square brackets.
+- Use parentheses to group complex conditions.
 
-Ví dụ với metadata của tài liệu nội bộ:
+Example with internal document metadata:
 
 ~~~text
 tenantId == 'tenant-42'
@@ -81,24 +81,24 @@ tenantId == 'tenant-42'
 && isActive == true
 ~~~
 
-Biểu thức trên chỉ khớp các Document đồng thời thuộc tenant-42, đã xuất bản, có year từ 2024 trở lên và đang hoạt động.
+The expression above matches only Documents that simultaneously belong to `tenant-42`, are published, have `year` >= 2024, and are active.
 
-### Các toán tử so sánh
+### Comparison Operators
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| == | Bằng | status == 'published' |
-| != | Khác | status != 'draft' |
-| > | Lớn hơn | year > 2020 |
-| >= | Lớn hơn hoặc bằng | year >= 2020 |
-| < | Nhỏ hơn | price < 100 |
-| <= | Nhỏ hơn hoặc bằng | priority <= 3 |
+| == | Equal | status == 'published' |
+| != | Not equal | status != 'draft' |
+| > | Greater than | year > 2020 |
+| >= | Greater than or equal | year >= 2020 |
+| < | Less than | price < 100 |
+| <= | Less than or equal | priority <= 3 |
 
-Các phép so sánh lớn hơn/nhỏ hơn phù hợp với metadata có kiểu số hoặc kiểu có thứ tự được backend hỗ trợ. Không nên so sánh ngày, số hoặc version được lưu dưới dạng chuỗi nếu ý nghĩa thứ tự không được định nghĩa rõ ràng.
+Greater-than / less-than comparisons are suitable for numeric metadata or ordered types supported by the backend. Do not compare dates, numbers, or versions stored as strings unless ordering semantics are clearly defined.
 
-### Kết hợp AND và OR
+### Combining AND and OR
 
-Dùng AND khi tất cả điều kiện phải đúng:
+Use AND when all conditions must be true:
 
 ~~~text
 tenantId == 'tenant-42'
@@ -106,13 +106,13 @@ tenantId == 'tenant-42'
 && language == 'vi'
 ~~~
 
-Dùng OR khi chỉ cần một trong các điều kiện đúng:
+Use OR when only one of the conditions needs to be true:
 
 ~~~text
 category == 'security' || category == 'operations'
 ~~~
 
-Có thể kết hợp AND và OR. Dùng ngoặc đơn để thể hiện rõ nhóm điều kiện:
+AND and OR can be combined. Use parentheses to clearly express condition groups:
 
 ~~~text
 tenantId == 'tenant-42'
@@ -120,44 +120,44 @@ tenantId == 'tenant-42'
 && status == 'published'
 ~~~
 
-Không nên dựa vào thứ tự ưu tiên toán tử khi biểu thức có nhiều nhóm logic. Viết ngoặc đơn rõ ràng giúp người đọc, parser và adapter diễn giải đúng ý định.
+Do not rely on operator precedence when an expression has multiple logic groups. Writing explicit parentheses helps readers, parsers, and adapters interpret the intent accurately.
 
-### IN, NOT IN và NOT
+### IN, NOT IN, and NOT
 
-Dùng IN để kiểm tra một giá trị có thuộc danh sách cho phép:
+Use IN to check whether a value belongs to an allowed list:
 
 ~~~text
 status in ['published', 'approved']
 ~~~
 
-Dùng NOT IN để loại trừ một danh sách:
+Use NOT IN to exclude a list:
 
 ~~~text
 category not in ['archived', 'temporary']
 ~~~
 
-Có thể dùng NOT để phủ định một biểu thức:
+NOT can be used to negate an expression:
 
 ~~~text
 not (isActive == false)
 ~~~
 
-Cú pháp cụ thể cần được kiểm tra theo parser và adapter của phiên bản đang sử dụng. Đặc biệt, không suy luận rằng mọi toán tử trong DSL đều được backend hỗ trợ giống nhau.
+Exact syntax should be verified against the parser and adapter of the version in use. In particular, do not assume every operator in the DSL is supported identically by every backend.
 
-### Kiểm tra giá trị null
+### Checking for Null Values
 
-Filter DSL có thể biểu diễn điều kiện:
+The Filter DSL can express conditions such as:
 
 ~~~text
 source is null
 source is not null
 ~~~
 
-Tuy nhiên, IS NULL và IS NOT NULL chưa được triển khai trong tất cả vector store. Ngoài ra, giá trị null tường minh và metadata không có key có thể được backend xử lý khác nhau. Nếu nghiệp vụ phụ thuộc vào trường hợp này, hãy kiểm thử trực tiếp trên backend thật hoặc thiết kế metadata với giá trị trạng thái tường minh.
+However, IS NULL and IS NOT NULL are not yet implemented across all vector stores. Additionally, an explicit null value and a missing metadata key may be handled differently by a backend. If business logic depends on this case, test directly against the real backend or design metadata with explicit status values.
 
-## 4. Dùng FilterExpressionBuilder để tạo Filter.Expression
+## 4. Using FilterExpressionBuilder to Create Filter.Expression
 
-FilterExpressionBuilder cung cấp API fluent để tạo biểu thức Java. Ví dụ điều kiện đơn giản:
+`FilterExpressionBuilder` provides a fluent API to construct Java expressions. Example of a simple condition:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -169,7 +169,7 @@ Filter.Expression expression =
         b.eq("country", "VN").build();
 ~~~
 
-Ví dụ kết hợp nhiều điều kiện:
+Example combining multiple conditions:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -183,34 +183,34 @@ Filter.Expression expression = b.and(
 ).build();
 ~~~
 
-Trong builder, and(...) và or(...) nhận hai biểu thức. Khi cần kết hợp ba điều kiện trở lên, có thể lồng biểu thức như ví dụ trên hoặc dùng group(...) để kiểm soát nhóm.
+In the builder, `and(...)` and `or(...)` take two expressions. When combining three or more conditions, you can nest expressions as shown above or use `group(...)` to control grouping.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| eq(key, value) | Bằng |
-| ne(key, value) | Khác |
-| gt(key, value) | Lớn hơn |
-| gte(key, value) | Lớn hơn hoặc bằng |
-| lt(key, value) | Nhỏ hơn |
-| lte(key, value) | Nhỏ hơn hoặc bằng |
-| and(left, right) | Cả hai biểu thức đúng |
-| or(left, right) | Một trong hai biểu thức đúng |
-| in(key, values...) | Giá trị thuộc danh sách |
-| nin(key, values...) | Giá trị không thuộc danh sách |
-| not(expression) | Phủ định biểu thức |
-| isNull(key) | Metadata key có giá trị null theo semantics của backend |
-| isNotNull(key) | Metadata key không null theo semantics của backend |
-| group(expression) | Nhóm biểu thức |
+| eq(key, value) | Equal |
+| ne(key, value) | Not equal |
+| gt(key, value) | Greater than |
+| gte(key, value) | Greater than or equal |
+| lt(key, value) | Less than |
+| lte(key, value) | Less than or equal |
+| and(left, right) | Both expressions are true |
+| or(left, right) | Either expression is true |
+| in(key, values...) | Value is in list |
+| nin(key, values...) | Value is not in list |
+| not(expression) | Negate expression |
+| isNull(key) | Metadata key has null value per backend semantics |
+| isNotNull(key) | Metadata key is not null per backend semantics |
+| group(expression) | Group expression |
 
-FilterExpressionBuilder.Op là biểu diễn trung gian. Gọi build() để nhận Filter.Expression có thể truyền vào SearchRequest.
+`FilterExpressionBuilder.Op` is the intermediate representation. Call `build()` to obtain a `Filter.Expression` that can be passed into `SearchRequest`.
 
-## 5. Truyền filter vào SearchRequest
+## 5. Passing Filters into SearchRequest
 
-SearchRequest gom các tham số của một lần truy xuất: query, topK, similarityThreshold và filterExpression.
+`SearchRequest` bundles the parameters of a single retrieval call: `query`, `topK`, `similarityThreshold`, and `filterExpression`.
 
-Ví dụ dùng chuỗi:
+Example using a string:
 
 ~~~java
 import java.util.List;
@@ -241,7 +241,7 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Ví dụ dùng Filter.Expression:
+Example using `Filter.Expression`:
 
 ~~~java
 import java.util.List;
@@ -274,25 +274,25 @@ public List<Document> searchForTenant(
 }
 ~~~
 
-Trong ví dụ thứ hai, authenticatedTenantId phải đến từ security context hoặc dịch vụ xác thực phía server. Không lấy tenantId tùy ý từ request body rồi dùng nó để xác định phạm vi dữ liệu.
+In the second example, `authenticatedTenantId` must come from the security context or a server-side authentication service. Do not take an arbitrary `tenantId` from the request body and use it to define the data scope.
 
-Trong Spring AI 2.1.0, SearchRequest.Builder có overload filterExpression(String) và filterExpression(Filter.Expression). Nếu dùng phiên bản cũ hơn, cần đối chiếu API của đúng phiên bản Spring AI trong dự án.
+In Spring AI 2.1.0, `SearchRequest.Builder` has `filterExpression(String)` and `filterExpression(Filter.Expression)` overloads. If using an older version, verify the API against the exact Spring AI version in your project.
 
-## 6. Kết hợp metadata filter với topK và similarityThreshold
+## 6. Combining Metadata Filters with topK and similarityThreshold
 
-Ba thành phần này có vai trò khác nhau:
+These three components have distinct roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| filterExpression | Giới hạn tài liệu theo điều kiện metadata |
-| topK | Giới hạn số kết quả tối đa được yêu cầu |
-| similarityThreshold | Loại các kết quả có điểm tương đồng thấp hơn ngưỡng |
+| filterExpression | Restricts documents based on metadata conditions |
+| topK | Limits the maximum number of requested results |
+| similarityThreshold | Drops results with similarity scores below the threshold |
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách bảo vệ API key trong môi trường production")
+        .query("How to protect API keys in a production environment")
         .topK(8)
         .similarityThreshold(0.72)
         .filterExpression(
@@ -300,13 +300,13 @@ SearchRequest request = SearchRequest.builder()
         .build();
 ~~~
 
-Filter không làm tăng điểm tương đồng của tài liệu. Nó xác định nhóm tài liệu được phép tham gia truy xuất theo metadata. topK giới hạn số lượng kết quả và similarityThreshold lọc theo điểm tương đồng.
+A filter does not increase a document's similarity score. It determines the group of documents allowed to participate in retrieval based on metadata. `topK` caps the number of results, and `similarityThreshold` filters by similarity score.
 
-Cách backend áp dụng metadata filter — trước khi tìm kiếm vector, trong truy vấn native hay ở bước xử lý sau — phụ thuộc adapter. Điều này có thể ảnh hưởng đến hiệu năng và số lượng kết quả cuối cùng. Hãy kiểm tra tài liệu backend và đo trên dữ liệu thực tế.
+How the backend applies metadata filters — before vector search, inside a native query, or in a post-processing step — depends on the adapter. This can affect performance and the final result count. Check the backend documentation and measure on real data.
 
-## 7. Chọn giữa chuỗi và Filter.Expression
+## 7. Choosing Between String and Filter.Expression
 
-Dùng filter string khi điều kiện ổn định, dễ đọc và không cần ghép giá trị động:
+Use a filter string when conditions are static, readable, and do not require concatenating dynamic values:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -315,7 +315,7 @@ SearchRequest request = SearchRequest.builder()
         .build();
 ~~~
 
-Dùng FilterExpressionBuilder khi điều kiện phụ thuộc vào dữ liệu runtime:
+Use `FilterExpressionBuilder` when conditions depend on runtime data:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -327,19 +327,19 @@ Filter.Expression filter = b.and(
 ).build();
 ~~~
 
-Trong ví dụ, toArray() cung cấp các phần tử dưới dạng Object[] cho overload varargs của builder. FilterExpressionBuilder giúp tránh nối chuỗi thủ công và giữ giá trị dưới dạng object Java. Đây là lựa chọn phù hợp khi giá trị đến từ người dùng hoặc security context.
+In the example, `toArray()` supplies the elements as `Object[]` for the builder's varargs overload. `FilterExpressionBuilder` avoids manual string concatenation and keeps values as Java objects. This is the right choice when values come from users or the security context.
 
-Không viết:
+Do not write:
 
 ~~~java
 String filter = "tenantId == '" + tenantIdFromRequest + "'";
 ~~~
 
-Việc ghép chuỗi từ dữ liệu không đáng tin cậy có thể làm thay đổi cú pháp hoặc phạm vi điều kiện. Nếu cần nhận lựa chọn từ người dùng, hãy kiểm tra quyền và giá trị hợp lệ rồi đưa chúng vào builder.
+Concatenating strings from untrusted data can alter the syntax or scope of the condition. If you need to accept selections from users, validate permissions and allowed values, then pass them into the builder.
 
 ## 8. FilterExpressionTextParser
 
-Spring AI cung cấp FilterExpressionTextParser để chuyển biểu thức chuỗi thành Filter.Expression. Ví dụ:
+Spring AI provides `FilterExpressionTextParser` to convert a string expression into a `Filter.Expression`. Example:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -351,33 +351,33 @@ Filter.Expression expression = parser.parse(
         "country == 'VN' && isActive == true && year >= 2020");
 ~~~
 
-Trong SearchRequest.Builder, overload filterExpression(String) thực hiện bước phân tích này bên trong. Dùng parser trực tiếp khi ứng dụng cần phân tích biểu thức trước khi truyền vào một thành phần khác, kiểm tra cú pháp hoặc chuẩn hóa luồng cấu hình.
+In `SearchRequest.Builder`, the `filterExpression(String)` overload performs this parsing step internally. Use the parser directly when the application needs to parse an expression before passing it to another component, validate syntax, or normalize a configuration flow.
 
-Nếu biểu thức không hợp lệ, parser có thể ném lỗi phân tích cú pháp. Nên kiểm tra biểu thức cấu hình lúc khởi động hoặc trả lỗi đầu vào rõ ràng thay vì để lỗi xuất hiện giữa một request truy xuất.
+If the expression is invalid, the parser can throw a parsing error. Validate configured expressions at startup or return clear input errors instead of letting failures occur mid-retrieval request.
 
-## 9. Khác biệt giữa các vector store
+## 9. Differences Across Vector Stores
 
-Filter.Expression là biểu diễn chung của Spring AI. Adapter chuyển nó sang ngôn ngữ filter hoặc cấu trúc truy vấn riêng của backend.
+`Filter.Expression` is Spring AI's common representation. Each adapter translates it into the backend's own filter language or query structure.
 
-| Khía cạnh | Cần kiểm tra |
+| Aspect | What to check |
 |---|---|
-| Toán tử | Backend hỗ trợ EQ, NE, so sánh số, IN, NOT IN, AND, OR đến đâu |
-| Kiểu metadata | String, number, decimal, boolean và list được ánh xạ thế nào |
-| Null | IS NULL và IS NOT NULL có được hỗ trợ không |
-| Nested metadata | Backend có lọc được field lồng nhau hay chỉ field cấp cao nhất |
-| Thực thi | Filter được đẩy xuống server hay xử lý ở tầng adapter/client |
-| Hiệu năng | Có index cho các trường metadata thường lọc không |
-| Giới hạn | Độ dài biểu thức, số điều kiện, kích thước danh sách IN |
+| Operators | To what extent the backend supports EQ, NE, numeric comparisons, IN, NOT IN, AND, OR |
+| Metadata types | How string, number, decimal, boolean, and list are mapped |
+| Null | Whether IS NULL and IS NOT NULL are supported |
+| Nested metadata | Whether the backend can filter nested fields or only top-level fields |
+| Execution | Whether the filter is pushed down to the server or processed at the adapter/client layer |
+| Performance | Whether indexes exist for frequently filtered metadata fields |
+| Limits | Expression length, number of conditions, IN list size |
 
-Một biểu thức parse thành công không đồng nghĩa backend chắc chắn thực thi được mọi toán tử trong biểu thức đó. Khi chuyển từ pgvector sang Redis, Qdrant hoặc một vector store khác, cần kiểm tra lại capability và test cùng một bộ điều kiện.
+An expression that parses successfully does not guarantee the backend can execute every operator in that expression. When migrating from pgvector to Redis, Qdrant, or another vector store, re-check capabilities and test the same set of conditions.
 
-Nếu một filter bắt buộc cho bảo mật nhưng backend không hỗ trợ, ứng dụng cần từ chối truy vấn hoặc dùng cơ chế phân vùng/quyền truy cập khác đã được kiểm chứng. Không âm thầm bỏ điều kiện lọc.
+If a filter is mandatory for security but the backend does not support it, the application must reject the query or use another verified partitioning/access-control mechanism. Never silently drop the filter condition.
 
-## 10. Bảo mật và phân vùng dữ liệu bằng metadata
+## 10. Security and Data Partitioning with Metadata
 
-Trong một index dùng chung cho nhiều tenant, mỗi Document cần có metadata nhận diện tenant ngay từ lúc ghi. Truy vấn cần áp dụng điều kiện tenant lấy từ danh tính đã xác thực.
+In an index shared across multiple tenants, every Document must carry tenant-identifying metadata right at write time. Queries must apply a tenant condition taken from the authenticated identity.
 
-Ví dụ metadata khi nạp:
+Example metadata on ingestion:
 
 ~~~java
 Document document = new Document(
@@ -390,7 +390,7 @@ Document document = new Document(
 );
 ~~~
 
-Ví dụ filter khi tìm kiếm:
+Example filter on search:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -401,20 +401,20 @@ Filter.Expression tenantScope = b.and(
 ).build();
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- Gắn tenantId từ backend, không lấy từ text hoặc metadata do người tải file tự khai báo.
-- Áp dụng tenant filter cho mọi đường truy xuất có thể đọc index dùng chung.
-- Không cho client tự gửi một filter expression tùy ý nếu không có bước kiểm tra quyền.
-- Không dùng filter metadata thay cho xác thực và phân quyền ở tầng ứng dụng.
-- Kiểm thử trường hợp hai tenant có documentId hoặc tên tài liệu giống nhau.
-- Nếu backend không hỗ trợ filter đúng yêu cầu, tách collection/index theo tenant hoặc dùng cơ chế cô lập khác.
+- Attach `tenantId` from the backend, not from text or metadata self-declared by the file uploader.
+- Apply the tenant filter on every retrieval path that can read the shared index.
+- Do not allow clients to send arbitrary filter expressions without an authorization check.
+- Do not use metadata filters as a replacement for application-layer authentication and authorization.
+- Test the case where two tenants have the same `documentId` or document name.
+- If the backend does not support the required filtering, separate collections/indexes per tenant or use another isolation mechanism.
 
-Filter giúp giới hạn tập dữ liệu được tìm kiếm, nhưng ứng dụng vẫn chịu trách nhiệm xác định người dùng được phép truy cập tài liệu nào.
+Filters narrow the searchable dataset, but the application remains responsible for determining which documents a user is permitted to access.
 
-## 11. Kiểm thử biểu thức lọc
+## 11. Testing Filter Expressions
 
-Nên kiểm thử metadata filter với một bộ dữ liệu nhỏ có giá trị đa dạng:
+Test metadata filters against a small dataset with diverse values:
 
 | Document | tenantId | status | year | isActive |
 |---|---|---|---:|---|
@@ -423,7 +423,7 @@ Nên kiểm thử metadata filter với một bộ dữ liệu nhỏ có giá tr
 | C | tenant-99 | published | 2025 | true |
 | D | tenant-42 | published | 2021 | false |
 
-Với filter:
+With the filter:
 
 ~~~text
 tenantId == 'tenant-42'
@@ -432,57 +432,57 @@ tenantId == 'tenant-42'
 && isActive == true
 ~~~
 
-Chỉ Document A thỏa tất cả điều kiện.
+Only Document A satisfies all conditions.
 
-Bộ kiểm thử nên có:
+The test suite should cover:
 
-1. Kiểm tra từng toán tử bằng, khác và so sánh số.
-2. Kiểm tra AND, OR, NOT và ngoặc nhóm.
-3. Kiểm tra IN và NOT IN với danh sách có một hoặc nhiều giá trị.
-4. Kiểm tra string, number, decimal và boolean.
-5. Kiểm tra key không tồn tại và giá trị null theo khả năng backend.
-6. Kiểm tra cùng một filter qua SearchRequest với cả chuỗi và Filter.Expression.
-7. Kiểm tra tenant isolation và các trường hợp metadata thiếu.
-8. Đo latency khi filter trên tập dữ liệu có quy mô gần môi trường vận hành.
+1. Testing equality, inequality, and numeric comparison operators individually.
+2. Testing AND, OR, NOT, and parenthesized grouping.
+3. Testing IN and NOT IN with single-element and multi-element lists.
+4. Testing string, number, decimal, and boolean types.
+5. Testing non-existent keys and null values according to backend behavior.
+6. Testing the same filter through `SearchRequest` with both string and `Filter.Expression`.
+7. Testing tenant isolation and missing metadata cases.
+8. Measuring filter latency on a dataset sized close to production scale.
 
-Đối với các filter quan trọng, hãy kiểm tra kết quả bằng truy vấn native hoặc API quản trị của backend trong môi trường kiểm thử. Không chỉ dựa vào một lần similarity search vì topK và similarityThreshold cũng ảnh hưởng số kết quả quan sát được.
+For critical filters, verify results using native queries or the backend's admin API in the test environment. Do not rely solely on a single `similaritySearch` call because `topK` and `similarityThreshold` also affect the observed result count.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-**Sai kiểu dữ liệu.** Metadata year được lưu là chuỗi nhưng filter so sánh với số. Chuẩn hóa schema metadata và dùng một kiểu thống nhất.
+**Wrong data type.** Metadata `year` is stored as a string while the filter compares it against a number. Standardize the metadata schema and use a consistent type.
 
-**Quên dấu nháy của chuỗi.** Giá trị text trong filter string cần được đặt trong dấu nháy đơn. Với giá trị runtime, dùng FilterExpressionBuilder để tránh lỗi tạo biểu thức.
+**Forgetting quotes around strings.** Text values in a filter string must be enclosed in single quotes. For runtime values, use `FilterExpressionBuilder` to avoid expression formatting bugs.
 
-**Dùng OR làm nới rộng phạm vi ngoài ý muốn.** Điều kiện tenant phải được kết hợp bằng AND với nhóm điều kiện nghiệp vụ. Hãy dùng ngoặc để thể hiện chính xác nhóm OR.
+**Using OR and unintentionally widening scope.** The tenant condition must be combined with business condition groups using AND. Use parentheses to express OR groups accurately.
 
-**Cho rằng mọi backend hỗ trợ toàn bộ toán tử.** Null check hoặc một số toán tử có thể chưa được adapter hỗ trợ. Kiểm tra capability và chạy integration test trên backend thật.
+**Assuming every backend supports all operators.** Null checks or certain operators may not be supported by an adapter. Check capabilities and run integration tests against the real backend.
 
-**Nối trực tiếp dữ liệu người dùng vào filter string.** Việc này có thể gây lỗi cú pháp hoặc làm thay đổi điều kiện. Kiểm tra quyền và dùng builder với giá trị đã xác thực.
+**Concatenating user input directly into filter strings.** This can cause syntax errors or alter filter conditions. Verify permissions and use the builder with validated values.
 
-**Quên filter trên một đường truy xuất.** Một service có thể áp dụng tenant filter nhưng một service khác lại tìm kiếm trực tiếp trên VectorStore mà không có điều kiện. Tập trung logic tạo SearchRequest vào một thành phần dùng chung và kiểm thử mọi đường gọi.
+**Forgetting the filter on a retrieval path.** One service may apply a tenant filter while another searches `VectorStore` directly without conditions. Centralize `SearchRequest` construction in a shared component and test all call paths.
 
-**Nhầm metadata filter với tìm kiếm từ khóa.** Filter chỉ kiểm tra metadata key-value. Muốn tìm từ trong nội dung cần dùng full-text search hoặc cơ chế hybrid search phù hợp.
+**Confusing metadata filters with keyword search.** Filters only inspect key-value metadata. Searching for words inside document content requires full-text search or an appropriate hybrid search mechanism.
 
-**Không đánh giá hiệu năng.** Filter trên trường metadata không có index hoặc bị xử lý ở client có thể làm truy vấn chậm khi dữ liệu tăng. Theo dõi query plan, latency và khả năng index của backend.
+**Ignoring performance evaluation.** Filtering on unindexed metadata fields or evaluating filters client-side can slow down queries as data grows. Monitor query plans, latency, and backend indexing capabilities.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-- [ ] Metadata schema được định nghĩa và kiểu dữ liệu nhất quán.
-- [ ] Đã xác định trường nào dùng để filter và trường nào chỉ phục vụ hiển thị.
-- [ ] Biểu thức string có cú pháp rõ ràng và được kiểm tra trước khi dùng.
-- [ ] Filter.Expression được tạo bằng FilterExpressionBuilder khi có giá trị runtime.
-- [ ] Điều kiện AND/OR được nhóm bằng ngoặc hoặc biểu thức lồng nhau.
-- [ ] Đã xác minh các toán tử được backend hỗ trợ.
-- [ ] Đã kiểm tra semantics của null và key không tồn tại.
-- [ ] Tenant scope lấy từ danh tính đã xác thực.
-- [ ] Tất cả đường truy xuất đều áp dụng filter bắt buộc.
-- [ ] Có integration test cho metadata filter và tenant isolation.
-- [ ] Đã đo hiệu năng với dữ liệu gần production.
+- [ ] Metadata schema is defined with consistent data types.
+- [ ] Fields used for filtering are distinguished from fields used solely for display.
+- [ ] String expressions have clear syntax and are validated before use.
+- [ ] `Filter.Expression` is constructed with `FilterExpressionBuilder` when runtime values are involved.
+- [ ] AND/OR conditions are grouped with parentheses or nested expressions.
+- [ ] Operators used are verified to be supported by the backend.
+- [ ] Semantics of null and missing keys have been tested.
+- [ ] Tenant scope is obtained from the authenticated identity.
+- [ ] All retrieval paths apply mandatory filters.
+- [ ] Integration tests exist for metadata filters and tenant isolation.
+- [ ] Performance has been measured on near-production data.
 
-Cú pháp filter dạng chuỗi phù hợp với các điều kiện khai báo dễ đọc; Filter.Expression phù hợp khi cần tạo điều kiện động bằng Java. Dù dùng cách nào, ứng dụng cần duy trì schema metadata nhất quán, xác minh capability của backend và kiểm thử phạm vi truy xuất. Đây là nền tảng để Spring AI kết hợp tìm kiếm vector với các quy tắc dữ liệu của ứng dụng.
+String filter syntax suits readable declarative conditions; `Filter.Expression` suits building dynamic conditions in Java. Either way, the application must maintain a consistent metadata schema, verify backend capabilities, and test retrieval scope. This is the foundation for Spring AI to combine vector search with application data rules.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Vector Databases và Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI 2.1.0 — Vector Databases and Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html)
 - [SearchRequest.Builder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html)

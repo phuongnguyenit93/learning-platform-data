@@ -1,14 +1,14 @@
-# Chuyển giữa CompletableFuture và Reactor tại ranh giới rõ ràng
+# Bridging Between CompletableFuture and Reactor at Explicit Boundaries
 
-Trong ứng dụng **Spring Data Cassandra**, đôi khi một tầng dùng **Java Driver bất đồng bộ** với `CompletionStage`/`CompletableFuture`, trong khi tầng HTTP hoặc nghiệp vụ dùng **Project Reactor** với `Mono`/`Flux`. Một thành phần khác lại yêu cầu trả `CompletableFuture` để tương thích với thư viện Java không dùng Reactor. Ta có thể chuyển đổi giữa các kiểu này, nhưng **chuyển đúng kiểu dữ liệu không tự bảo đảm đúng vòng đời thực thi**.
+In **Spring Data Cassandra** applications, one layer sometimes uses the **asynchronous Java Driver** with `CompletionStage`/`CompletableFuture`, while the HTTP or business layer uses **Project Reactor** with `Mono`/`Flux`. Another component may require returning `CompletableFuture` to stay compatible with non-Reactor Java libraries. You can convert between these types, yet **converting types does not automatically ensure a sound execution lifecycle**.
 
-Sự khác biệt quan trọng là: **một tác vụ `CompletableFuture` thường đã được khởi động trước khi được trao cho người gọi**, còn **một publisher Reactor thường là công thức thực thi lười** được kích hoạt khi có subscriber. Nếu tạo future quá sớm, một câu CQL có thể chạy trước khi xác thực yêu cầu; nếu subscribe nhiều lần, cùng mutation có thể được gửi nhiều lần; nếu timeout rồi retry mà không xét idempotency, một thao tác counter có thể bị cộng hai lần.
+The crucial distinction is that **a `CompletableFuture` task has usually already started before being handed to the caller**, whereas **a Reactor publisher is normally a lazy execution recipe** triggered only upon subscription. Creating a future too early can execute CQL before request validation; subscribing multiple times can dispatch the same mutation multiple times; timing out and retrying without checking idempotency can double-increment a counter.
 
-Bài thuộc chương **Truy cập bất đồng bộ** của module **SPRING_DATA_CASSANDRA**. Ta sẽ thiết kế **ranh giới chuyển đổi rõ ràng**, kết hợp `CqlSession.executeAsync`, Spring Data reactive repository/template, `Mono.fromCompletionStage`, `Mono.toFuture`, phân trang bất đồng bộ, quản lý lỗi và kiểm thử. Mục đích là duy trì các nguyên tắc **partition key, consistency, paging và kiểm soát hiệu năng** ngay cả khi API chuyển giữa hai hệ bất đồng bộ.
+This lesson belongs to the **Asynchronous Access** chapter of the **SPRING_DATA_CASSANDRA** module. We will design **explicit conversion boundaries**, combining `CqlSession.executeAsync`, Spring Data reactive repositories/templates, `Mono.fromCompletionStage`, `Mono.toFuture`, asynchronous paging, error management, and testing. The goal is to uphold **partition key, consistency, paging, and performance control** principles even when APIs bridge between two async models.
 
-## 1. Khi nào ứng dụng cần chuyển đổi?
+## 1. When Does an Application Need Conversion?
 
-Một kiến trúc thực tế có thể gồm:
+A real-world architecture might look like:
 
 ~~~text
               WebFlux Controller
@@ -20,7 +20,7 @@ Một kiến trúc thực tế có thể gồm:
           +----------+----------+
           |                     |
           v                     v
-  ReactiveCassandraRepository   Adapter đến thư viện Java
+  ReactiveCassandraRepository   Adapter to Java library
   ReactiveCassandraTemplate     CompletionStage / CompletableFuture
           |                     |
           +----------+----------+
@@ -29,37 +29,37 @@ Một kiến trúc thực tế có thể gồm:
               Cassandra cluster
 ~~~
 
-Hoặc hệ thống có Spring MVC/Java SDK cũ dùng `CompletableFuture`, nhưng một service nội bộ mới dùng `ReactiveCassandraTemplate`.
+Or a system has legacy Spring MVC/Java SDK components using `CompletableFuture`, while a newer internal service uses `ReactiveCassandraTemplate`.
 
-Nguyên tắc thiết kế là **chuyển đổi một lần tại ranh giới giữa hai hợp đồng API**, không liên tục đổi `Mono → Future → Mono` trong từng method vì điều đó làm khó kiểm soát subscription, cancellation, tracing và số request Cassandra.
+The design principle is **converting once at the boundary between two API contracts**, rather than repeatedly flipping `Mono → Future → Mono` inside every method, which obscures subscriptions, cancellation, tracing, and Cassandra request counts.
 
-| Tầng | Hợp đồng tự nhiên | Hướng nên làm |
+| Layer | Natural Contract | Recommended Direction |
 | --- | --- | --- |
-| Java Driver 4.x bất đồng bộ | `CompletionStage<AsyncResultSet>` | Đổi sang `Mono` tại adapter khi service dùng Reactor |
-| Spring Data Cassandra reactive | `Mono<T>`, `Flux<T>` | Giữ Reactor xuyên service/controller reactive |
-| Thư viện Java chỉ nhận `CompletionStage<T>` | `CompletionStage<T>` | Chuyển từ `Mono` bằng `toFuture()` tại biên |
-| Spring Data Cassandra đồng bộ | Giá trị Java hoặc `Optional<T>` | Không giả vờ non-blocking; dùng API reactive hoặc cách ly blocking |
-| Batch/stream xử lý nhiều hàng | `Flux<T>` hoặc các page async | Thiết kế số trang, backpressure và giới hạn tải rõ ràng |
+| Java Driver 4.x async | `CompletionStage<AsyncResultSet>` | Convert to `Mono` in the adapter when services use Reactor |
+| Spring Data Cassandra reactive | `Mono<T>`, `Flux<T>` | Keep Reactor throughout reactive services/controllers |
+| Java libraries accepting only `CompletionStage<T>` | `CompletionStage<T>` | Convert from `Mono` via `toFuture()` at the boundary |
+| Synchronous Spring Data Cassandra | Java values or `Optional<T>` | Never pretend it is non-blocking; use reactive APIs or isolate blocking |
+| Multi-row batch/stream processing | `Flux<T>` or async pages | Design page counts, backpressure, and load bounds explicitly |
 
-## 2. Khác nhau giữa CompletionStage, CompletableFuture, Mono và Flux
+## 2. Differences Between CompletionStage, CompletableFuture, Mono, and Flux
 
-| Loại | Vai trò | Đặc tính cần nhớ |
+| Type | Role | Key Characteristics to Remember |
 | --- | --- | --- |
-| `CompletionStage<T>` | Hợp đồng cho một kết quả bất đồng bộ và các bước tiếp nối | Có thể đã chạy; không đòi đối tượng phải là `CompletableFuture` cụ thể |
-| `CompletableFuture<T>` | Một cách triển khai `Future` và `CompletionStage` | Có thể hoàn thành, thất bại, bị hủy; `get()/join()` là blocking |
-| `Mono<T>` | Publisher 0 hoặc 1 giá trị | Thường cold/lazy; hoàn thành rỗng là một trạng thái hợp lệ |
-| `Flux<T>` | Publisher 0..N giá trị | Hỗ trợ demand/backpressure trong pipeline |
+| `CompletionStage<T>` | Contract for an async result and continuation steps | May already be running; does not require a concrete `CompletableFuture` |
+| `CompletableFuture<T>` | An implementation of `Future` and `CompletionStage` | Can complete, fail, or cancel; `get()/join()` are blocking |
+| `Mono<T>` | Publisher of 0 or 1 value | Typically cold/lazy; empty completion is a valid state |
+| `Flux<T>` | Publisher of 0..N values | Supports demand/backpressure along the pipeline |
 
-**Hai khác biệt quan trọng:**
+**Two critical differences:**
 
-1. `CompletionStage` không phải publisher có `request(n)`. Khi một future đã được tạo, downstream Reactor **không điều khiển số request DB** đã khởi động bằng backpressure.
-2. `Mono.empty()` và `CompletableFuture.completedFuture(null)` có thể được ánh xạ thành **cùng sự kiện hoàn thành không có giá trị** trong Reactor. Nếu nghiệp vụ phân biệt *không tìm thấy* và *thành công với null*, cần một kiểu kết quả rõ ràng như `Optional<T>` hoặc record.
+1. `CompletionStage` is not a publisher with `request(n)`. Once a future is created, downstream Reactor **cannot throttle already-started DB requests** using backpressure.
+2. `Mono.empty()` and `CompletableFuture.completedFuture(null)` can map to **the same empty completion signal** in Reactor. If business logic distinguishes *not found* from *succeeded with null*, use an explicit result type like `Optional<T>` or a record.
 
-**Một thay đổi kiểu trả về không làm câu lệnh blocking trở thành non-blocking.** `Mono.just(template.selectOne(...))` vẫn thực hiện truy vấn đồng bộ trước khi tạo publisher. Ta sẽ xem cách tránh lỗi này ở mục sau.
+**Changing a return type does not turn a blocking call into non-blocking I/O.** `Mono.just(template.selectOne(...))` still executes the synchronous query before creating the publisher. We will see how to avoid that pitfall shortly.
 
-## 3. Dữ liệu minh họa: đọc sự kiện theo một partition
+## 3. Sample Data: Reading Events Within a Partition
 
-Giả sử API lấy sự kiện của một tenant theo ngày, sắp xếp mới nhất trước:
+Suppose an API fetches events for one tenant by day, newest first:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_ks
@@ -81,9 +81,9 @@ CREATE TABLE IF NOT EXISTS activity_ks.events_by_tenant_day (
 );
 ~~~
 
-Schema này dùng **partition key `(tenant_id, event_day)`** và clustering columns `event_time`, `event_id`. Ví dụ này minh họa một datacenter `dc1` có RF=3; cluster thật phải dùng topology/replication phù hợp và quản lý schema qua migration.
+This schema uses **partition key `(tenant_id, event_day)`** and clustering columns `event_time`, `event_id`. The example shows datacenter `dc1` with RF=3; real clusters must use appropriate topology/replication and manage schemas via migrations.
 
-Truy vấn danh sách nên chỉ lấy những cột cần thiết:
+List queries should select only required columns:
 
 ~~~sql
 SELECT event_time, event_id, event_type
@@ -92,11 +92,11 @@ WHERE tenant_id = ?
   AND event_day = ?;
 ~~~
 
-Ở đây có đủ partition key và không cần `ALLOW FILTERING`. **Đổi từ synchronous sang asynchronous không làm một truy vấn thiếu partition key bỗng trở nên hiệu quả**. Nếu một ngày có quá nhiều sự kiện, cần xem xét bucket nhỏ hơn, phân trang, projection và kích thước partition.
+Here the full partition key is present with no `ALLOW FILTERING`. **Switching from synchronous to asynchronous does not suddenly make a query missing a partition key efficient**. If a single day holds too many events, revisit smaller buckets, paging, projections, and partition sizing.
 
-## 4. Java Driver bất đồng bộ trả CompletionStage
+## 4. Async Java Driver Returns CompletionStage
 
-Java Driver 4.x có `CqlSession.executeAsync(...)` trả về `CompletionStage<AsyncResultSet>`. Thực thi bất đồng bộ không có nghĩa caller phải tạo thread riêng cho mỗi request.
+Java Driver 4.x provides `CqlSession.executeAsync(...)` returning `CompletionStage<AsyncResultSet>`. Asynchronous execution does not mean callers spawn a dedicated thread per request.
 
 ~~~java
 import java.time.LocalDate;
@@ -124,7 +124,7 @@ public final class EventDriverClient {
     public CompletionStage<AsyncResultSet> executeFirstPage(
             UUID tenantId, LocalDate day, int fetchSize) {
         if (fetchSize < 1 || fetchSize > 100) {
-            throw new IllegalArgumentException("fetchSize ngoài phạm vi");
+            throw new IllegalArgumentException("fetchSize out of range");
         }
         BoundStatement statement = query.bind(tenantId, day)
                 .setPageSize(fetchSize);
@@ -133,13 +133,13 @@ public final class EventDriverClient {
 }
 ~~~
 
-Phương thức này **bắt đầu gửi statement khi được gọi**, và trả lại một stage sẽ hoàn thành sau đó. Trong thực tế, các lỗi có thể xuất hiện **đồng bộ** (ví dụ validate hoặc bind sai kiểu) hoặc **bất đồng bộ** qua stage thất bại.
+This method **starts dispatching the statement when called**, returning a stage that completes later. In practice, failures can occur **synchronously** (e.g., validation or type-binding errors) or **asynchronously** via a failed stage.
 
-`AsyncResultSet` đại diện cho **trang dữ liệu hiện tại**, không nhất thiết toàn bộ kết quả. Để đọc trang kế tiếp, dùng `hasMorePages()` và `fetchNextPage()`; tuyệt đối không giả định một lần `executeAsync` đã trả hết mọi row của partition.
+`AsyncResultSet` represents **the current page of data**, not necessarily all results. To read the next page, use `hasMorePages()` and `fetchNextPage()`; never assume one `executeAsync` returns every row in the partition.
 
-## 5. Cách không đúng: tạo Future trước khi tạo Mono
+## 5. Wrong Approach: Creating the Future Before Creating the Mono
 
-Mã sau chuyển kiểu nhưng làm mất tính lazy:
+The following converts types while losing laziness:
 
 ~~~java
 CompletionStage<AsyncResultSet> started =
@@ -149,20 +149,20 @@ Mono<AsyncResultSet> mono =
         Mono.fromCompletionStage(started);
 ~~~
 
-Ở dòng đầu, Cassandra request đã được khởi tạo **trước khi có subscriber**. Trong một method controller hoặc service, điều này có thể làm request chạy quá sớm; tạo lại Mono từ cùng stage sau đó không tạo một request mới khi subscribe lại, nhưng cũng **không thể trì hoãn** request đã gửi.
+On the first line, the Cassandra request already started **before any subscriber existed**. Inside a controller or service method, this can fire requests prematurely; wrapping the same stage in another Mono later will not fire a fresh request on re-subscribe, nor can it **defer** an already-dispatched request.
 
-Một lỗi khác:
+Another bug:
 
 ~~~java
 Mono<CompletionStage<AsyncResultSet>> wrong =
         Mono.just(eventClient.executeFirstPage(tenantId, day, 25));
 ~~~
 
-Đoạn này phát ra **đối tượng stage** như một giá trị, không đợi kết quả `AsyncResultSet`; downstream sẽ phải xử lý lồng thêm một lớp async. `Mono.just(...)` cũng đã gọi method gửi Cassandra trước khi publisher được subscribe.
+This emits the **stage object itself** as a value without awaiting `AsyncResultSet`; downstream must unwrap an extra async layer. `Mono.just(...)` also invokes the Cassandra call before the publisher is subscribed.
 
-## 6. CompletionStage → Mono: dùng supplier tại ranh giới
+## 6. CompletionStage → Mono: Use a Supplier at the Boundary
 
-Nên dùng overload nhận `Supplier<CompletionStage<T>>`:
+Prefer the overload taking `Supplier<CompletionStage<T>>`:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -177,24 +177,24 @@ public Mono<AsyncResultSet> firstPage(
 }
 ~~~
 
-Với **Reactor version hỗ trợ supplier overload**, cách này giữ việc gọi driver trong **lúc subscribe**:
+On **Reactor versions supporting the supplier overload**, this keeps the driver call inside **subscription time**:
 
 ~~~text
-Controller tạo Mono
+Controller creates Mono
       |
-      | (chưa executeAsync)
+      | (no executeAsync yet)
       v
-Subscriber bắt đầu
-      |
-      v
-Supplier được gọi -> executeAsync(...)
+Subscriber subscribes
       |
       v
-Stage completed -> Mono onNext/onComplete
-               hoặc Mono onError
+Supplier invoked -> executeAsync(...)
+      |
+      v
+Stage completes -> Mono onNext/onComplete
+                or Mono onError
 ~~~
 
-Một cách tường minh khác:
+An explicit alternative:
 
 ~~~java
 public Mono<AsyncResultSet> firstPageDeferred(
@@ -209,24 +209,24 @@ public Mono<AsyncResultSet> firstPageDeferred(
 }
 ~~~
 
-`Mono.defer(...)` làm cùng mục tiêu: **khởi tạo một stage mới theo từng subscription**. Không cần kết hợp cả hai lớp defer cho cùng mục đích.
+`Mono.defer(...)` achieves the same goal: **creating a fresh stage per subscription**. Do not stack both defer layers for the same purpose.
 
-### Mỗi subscription có thể gửi một CQL request mới
+### Each Subscription Can Send a Fresh CQL Request
 
 ~~~java
 Mono<AsyncResultSet> page = firstPage(tenantId, day, 25);
 
-page.subscribe();   // request Cassandra thứ nhất
-page.subscribe();   // request Cassandra thứ hai
+page.subscribe();   // First Cassandra request
+page.subscribe();   // Second Cassandra request
 ~~~
 
-Đây là hệ quả quan trọng của publisher cold. Với **SELECT idempotent**, nhiều lần subscribe có thể chỉ tốn thêm I/O; với **counter increment hoặc INSERT có side effects**, nhiều subscription có thể tạo tác động ngoài ý muốn.
+This is an important consequence of cold publishers. For **idempotent SELECTs**, multiple subscriptions merely spend extra I/O; for **counter increments or side-effecting INSERTs**, multiple subscriptions can trigger unwanted duplicate effects.
 
-Không gọi `subscribe()` bên trong service rồi lại trả `Mono` để controller subscribe lần nữa. Controller/WebFlux runtime là nơi giữ quyền điều khiển subscription của một HTTP request.
+Never call `subscribe()` inside a service and also return the `Mono` for the controller to subscribe again. The controller/WebFlux runtime owns subscription control for an HTTP request.
 
-## 7. Từ AsyncResultSet thành Mono của một trang
+## 7. From AsyncResultSet to a Single-Page Mono
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 import java.time.Instant;
@@ -239,7 +239,7 @@ public record EventSummary(
 ) {}
 ~~~
 
-Ta muốn trả **chỉ trang đầu** một cách có chủ đích:
+Intentionally returning **only the first page**:
 
 ~~~java
 import java.util.ArrayList;
@@ -266,13 +266,13 @@ public Mono<List<EventSummary>> listFirstPage(
 }
 ~~~
 
-Đây là phương thức nhận một page và **chủ động bỏ qua các page sau**, vì tên `listFirstPage` nói rõ hợp đồng. Đối với API public hỗ trợ phân trang, cần trả thêm paging state/cursor chứ không để client tưởng đã lấy hết dữ liệu.
+This method fetches one page and **deliberately ignores subsequent pages**, as the name `listFirstPage` states in its contract. For public paginated APIs, return paging state/cursors too rather than letting clients believe all data was returned.
 
-Mã mapping chạy trong quá trình xử lý response; chỉ nên thực hiện phép chuyển đổi nhẹ, **không chạy blocking I/O hoặc CPU-heavy transform** ngay trên thread callback/event loop của driver.
+Mapping code executes during response processing; perform only lightweight transforms, **never running blocking I/O or CPU-heavy work** on driver callback/event-loop threads.
 
-## 8. Từ CompletionStage<AsyncResultSet> thành Flux nhiều trang
+## 8. From CompletionStage<AsyncResultSet> to a Multi-Page Flux
 
-Nếu nhu cầu là xử lý tất cả hàng (trong **phạm vi đã giới hạn**), có thể nối các page bằng `fetchNextPage()`:
+If you need to process all rows (within **bounded scope**), chain pages using `fetchNextPage()`:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -300,15 +300,15 @@ public Flux<EventSummary> streamEvents(
 }
 ~~~
 
-**Giới hạn của ví dụ:** nó duyệt toàn bộ các page nếu downstream tiếp tục yêu cầu dữ liệu. `expand` là cách minh họa chuỗi page; không dùng trực tiếp để trả toàn bộ lịch sử không giới hạn cho client. Với API paginated, tốt hơn là **mỗi request chỉ lấy một page và phát một continuation cursor được bảo vệ**.
+**Limitation of this example:** it traverses all pages if downstream keeps requesting items. `expand` illustrates page chaining; never use it directly to dump unbounded history to clients. For paginated APIs, **return one page per request alongside a protected continuation cursor**.
 
-`Flux` có backpressure ở mức publisher, nhưng **không bảo đảm mỗi yêu cầu `request(1)` của downstream chỉ phát sinh đúng một row-level Cassandra request**. Driver fetch theo page, có bộ đệm và việc request page sau còn phụ thuộc operator/prefetch. Nên đo memory, số page đang được fetch và giới hạn số hàng/partition.
+`Flux` supports publisher-level backpressure, yet **does not guarantee each downstream `request(1)` issues strictly one row-level Cassandra request**. The driver fetches in pages, buffers rows, and next-page requests depend on operators/prefetching. Measure memory, in-flight page fetches, and cap row/partition limits.
 
-Một pipeline xử lý có ngưỡng nghiệp vụ có thể dùng `take(maxItems)`, nhưng **`take()` không thay thế việc hạn chế kích thước query/partition và cancellation của request đã gửi**.
+A pipeline with a business cap can apply `take(maxItems)`, though **`take()` does not replace bounding query/partition size or cancelling already-sent requests**.
 
-## 9. Mono và Flux từ Spring Data Cassandra reactive
+## 9. Mono and Flux from Reactive Spring Data Cassandra
 
-Nếu đã có **Spring Data reactive stack**, thường không cần đi qua CompletableFuture chỉ để dùng Cassandra:
+If you already have the **Spring Data reactive stack**, you usually do not need `CompletableFuture` at all just to talk to Cassandra:
 
 ~~~xml
 <dependency>
@@ -317,7 +317,7 @@ Nếu đã có **Spring Data reactive stack**, thường không cần đi qua Co
 </dependency>
 ~~~
 
-Repository reactive:
+Reactive repository:
 
 ~~~java
 import java.util.UUID;
@@ -334,9 +334,9 @@ public Mono<EventRow> findByFullKey(
 }
 ~~~
 
-`EventKey` là class composite key được ánh xạ tới primary key của `events_by_tenant_day`; `EventRow` là entity tương ứng. Constructor/mapping chi tiết cần thống nhất với bảng thực tế và có thể dùng `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey` như các bài entity mapping.
+`EventKey` is a composite key class mapped to the primary key of `events_by_tenant_day`; `EventRow` is the corresponding entity. Align constructors/mapping with the real table using `@PrimaryKeyClass`, `@PrimaryKeyColumn`, and `@PrimaryKey` as covered in entity mapping lessons.
 
-`ReactiveCassandraTemplate` cũng trả publisher reactive theo API tương ứng:
+`ReactiveCassandraTemplate` likewise returns reactive publishers through its API:
 
 ~~~java
 import org.springframework.data.cassandra.core.ReactiveCassandraTemplate;
@@ -348,11 +348,11 @@ public Mono<EventRow> load(
 }
 ~~~
 
-**Không chuyển `Mono` sang Future rồi lại sang `Mono`** giữa repository và WebFlux controller. Một chuỗi Reactor thuần giúp giữ cùng cơ chế subscription, context, cancellation và error propagation.
+**Never convert `Mono` to a Future and back to `Mono`** between a repository and WebFlux controller. A pure Reactor chain preserves unified subscription, context, cancellation, and error propagation.
 
-## 10. Reactor → CompletableFuture tại biên thư viện Java
+## 10. Reactor → CompletableFuture at Java Library Boundaries
 
-Khi một API Java bên ngoài **buộc trả `CompletionStage` hoặc `CompletableFuture`**, ta có thể dùng `Mono.toFuture()`:
+When an external Java API **requires returning `CompletionStage` or `CompletableFuture`**, use `Mono.toFuture()`:
 
 ~~~java
 import java.util.UUID;
@@ -365,17 +365,17 @@ public CompletableFuture<EventRow> findAsFuture(
 
     return repository.findById(key)
         .switchIfEmpty(Mono.error(
-            new NoSuchElementException("Không tìm thấy event")
+            new NoSuchElementException("Event not found")
         ))
         .toFuture();
 }
 ~~~
 
-**Điểm mấu chốt:** `toFuture()` **subscribe ngay** để thực thi publisher. Phương thức này không trả một “future lười” đang chờ ai đó subscribe; khi được gọi, nó kích hoạt truy vấn reactive để đi tới kết quả.
+**Crucial detail:** `toFuture()` **subscribes immediately** to execute the publisher. It does not return a “lazy future” waiting for someone to subscribe; calling it triggers the reactive query toward completion.
 
-Nếu upstream `Mono` phát một giá trị, future thành công với giá trị đó. Nếu upstream lỗi, future thất bại. Nếu upstream hoàn thành rỗng mà không dùng `switchIfEmpty`, future có thể hoàn thành với `null`, dễ làm tầng Java hiểu sai thành công/không tìm thấy.
+If the upstream `Mono` emits a value, the future succeeds with that value. If upstream errors, the future fails. If upstream completes empty without `switchIfEmpty`, the future can complete with `null`, which easily confuses Java layers between success and not-found.
 
-Một API cho phép kết quả tùy chọn có thể trả kiểu `CompletionStage<Optional<EventRow>>`:
+An API allowing optional results can return `CompletionStage<Optional<EventRow>>`:
 
 ~~~java
 public CompletableFuture<Optional<EventRow>> findOptional(
@@ -387,14 +387,14 @@ public CompletableFuture<Optional<EventRow>> findOptional(
 }
 ~~~
 
-Ở ví dụ này cần import `java.util.Optional`. Dùng `Optional` giúp hợp đồng API phân biệt “không có hàng” với một lỗi thực thi truy vấn.
+Remember to import `java.util.Optional`. Using `Optional` makes the API contract explicitly separate “no row found” from query execution failures.
 
-## 11. Flux → Future: đừng materialize vô hạn
+## 11. Flux → Future: Never Materialize Unboundedly
 
-`Flux<T>` có thể trả nhiều phần tử, trong khi `CompletableFuture<T>` chỉ mang **một kết quả**. Muốn đổi, trước tiên xác định **kết quả duy nhất mong muốn**.
+`Flux<T>` can emit many items, whereas `CompletableFuture<T>` carries **only one result**. Before converting, define the **single desired result**.
 
 ~~~java
-// Muốn tối đa 25 event.
+// Want at most 25 events.
 CompletableFuture<List<EventSummary>> pageFuture =
     eventFlux
         .take(25)
@@ -402,42 +402,42 @@ CompletableFuture<List<EventSummary>> pageFuture =
         .toFuture();
 ~~~
 
-Hoặc lấy đúng phần tử đầu tiên:
+Or take just the first element:
 
 ~~~java
 CompletableFuture<EventSummary> firstFuture =
     eventFlux.next()
         .switchIfEmpty(Mono.error(
-            new NoSuchElementException("Không có sự kiện")
+            new NoSuchElementException("No event found")
         ))
         .toFuture();
 ~~~
 
-Không dùng `eventFlux.collectList().toFuture()` trên một chuỗi không giới hạn chỉ để “đổi Flux thành future”. Cách đó có thể giữ rất nhiều row trong heap và đọc hết các page Cassandra. Với luồng vô hạn, future có thể không bao giờ hoàn thành.
+Never write `eventFlux.collectList().toFuture()` on an unbounded stream just to “convert Flux to a future”. That can retain huge row counts in heap and drain every Cassandra page. On infinite streams, the future may never complete.
 
-**Số lượng kết quả và cách kết thúc luồng** phải là một phần hợp đồng API của ranh giới chuyển đổi.
+**Result counts and stream termination** must be part of the conversion boundary's API contract.
 
-## 12. Giá trị null, Mono.empty và CompletionStage<Void>
+## 12. Null Values, Mono.empty, and CompletionStage<Void>
 
-Một `Mono<T>` không phát `onNext(null)`; không có giá trị được biểu diễn bằng **hoàn thành rỗng**. Nhưng `CompletableFuture<T>` có thể hoàn thành thành công với `null`:
+A `Mono<T>` never emits `onNext(null)`; absence of a value is represented by **empty completion**. Conversely, `CompletableFuture<T>` can succeed with `null`:
 
 ~~~java
 CompletableFuture<String> future =
     CompletableFuture.completedFuture(null);
 
 Mono<String> publisher = Mono.fromCompletionStage(() -> future);
-// Hoàn thành rỗng, không phát chuỗi null.
+// Completes empty; does not emit a null String.
 ~~~
 
-| Trạng thái | Ý nghĩa nên định nghĩa tại biên |
+| State | Meaning to Define at Boundary |
 | --- | --- |
-| `Mono<EventRow>` phát một item | Tìm thấy bản ghi |
-| `Mono.empty()` | Không tìm thấy, không phải lỗi DB |
-| `Mono.error(ex)` | Có lỗi cần phản hồi/ghi log |
-| `CompletionStage<Optional<EventRow>>` | Có/không có bản ghi được biểu diễn tường minh |
-| `CompletionStage<Void>` | Chỉ quan tâm hoàn thành/thất bại |
+| `Mono<EventRow>` emits an item | Record found |
+| `Mono.empty()` | Not found, not a DB error |
+| `Mono.error(ex)` | Failure requiring error response/logging |
+| `CompletionStage<Optional<EventRow>>` | Presence/absence explicitly typed |
+| `CompletionStage<Void>` | Care only about completion/failure |
 
-Đổi một lệnh ghi sang tín hiệu chỉ quan tâm hoàn thành:
+Converting a write command to a completion-only signal:
 
 ~~~java
 public Mono<Void> write(BoundStatement statement) {
@@ -447,27 +447,27 @@ public Mono<Void> write(BoundStatement statement) {
 }
 ~~~
 
-`then()` bỏ `AsyncResultSet` sau khi stage hoàn tất, nhưng **không nuốt lỗi**. Nếu cần xác định cập nhật điều kiện `IF` có được áp dụng, không dùng `then()` trước khi đã kiểm tra trường `[applied]`.
+`then()` discards `AsyncResultSet` after completion without **swallowing errors**. If you must check whether a conditional `IF` update applied, never call `then()` before inspecting `[applied]`.
 
-Không dùng `onErrorResume(ex -> Mono.empty())` để biến mọi lỗi Cassandra thành “không có hàng”; nó khiến timeout/unavailable trông giống dữ liệu thực sự không tồn tại.
+Never use `onErrorResume(ex -> Mono.empty())` to turn every Cassandra failure into “no row”; that disguises timeouts and unavailable errors as missing data.
 
-## 13. Truyền lỗi giữa hai mô hình bất đồng bộ
+## 13. Propagating Errors Between Both Async Models
 
-Khi `CompletionStage` thất bại, Reactor phát `onError`:
+When a `CompletionStage` fails, Reactor emits `onError`:
 
 ~~~java
 public Mono<EventRow> loadEvent(UUID id) {
     return Mono.fromCompletionStage(
         () -> legacyEventClient.loadAsync(id)
     ).switchIfEmpty(Mono.error(
-        new NoSuchElementException("Không tìm thấy event")
+        new NoSuchElementException("Event not found")
     ));
 }
 ~~~
 
-`legacyEventClient.loadAsync(id)` là API giả định trả `CompletionStage<EventRow>`. Một stage có thể thất bại với nguyên nhân từ driver; tại một số ranh giới Future, lỗi có thể được bọc bởi `CompletionException` hoặc `ExecutionException`. Cần phân loại nguyên nhân thật, không mặc định mọi lỗi cùng một lớp.
+`legacyEventClient.loadAsync(id)` is a hypothetical API returning `CompletionStage<EventRow>`. A stage can fail with driver exceptions; across some Future boundaries, errors arrive wrapped in `CompletionException` or `ExecutionException`. Classify the real root cause rather than treating all errors identically.
 
-Đường ngược lại:
+The reverse direction:
 
 ~~~java
 CompletableFuture<EventRow> future =
@@ -478,34 +478,34 @@ CompletableFuture<EventRow> future =
         .toFuture();
 ~~~
 
-`Mono.error` làm future hoàn thành với lỗi, không trả một `EventRow` giả. Nếu caller dùng `join()`/`get()`, nó cần xử lý các exception wrapper tương ứng.
+`Mono.error` fails the future instead of returning a bogus `EventRow`. If callers invoke `join()`/`get()`, they must handle the corresponding wrapper exceptions.
 
-**Không gọi `join()` hay `get()` trong WebFlux event loop hoặc callback của Cassandra driver.** Hai method đó có thể chặn thread và làm giảm khả năng phục vụ các request khác.
+**Never call `join()` or `get()` inside a WebFlux event loop or Cassandra driver callback.** Both block threads and degrade request handling.
 
-## 14. Cancellation không phải rollback Cassandra
+## 14. Cancellation Is Not a Cassandra Rollback
 
-Reactor hỗ trợ tín hiệu **cancel**, ví dụ client HTTP đóng kết nối hoặc pipeline đã nhận đủ phần tử. `CompletableFuture` hỗ trợ `cancel(...)`. Tuy nhiên một mutation Cassandra có thể đã đến coordinator trước khi client ngừng đợi.
+Reactor supports **cancel** signals—e.g., when an HTTP client disconnects or a pipeline receives enough items. `CompletableFuture` supports `cancel(...)`. Yet a Cassandra mutation may already have reached the coordinator before the client stopped waiting.
 
 ~~~text
-HTTP client đóng kết nối
+HTTP client closes connection
        |
        v
-Reactor subscriber bị cancel
+Reactor subscriber cancels
        |
        v
-Adapter ngừng quan tâm kết quả
+Adapter stops caring about result
        |
        v
-Cassandra request có thể vẫn tiếp tục ở replica
+Cassandra request may continue executing on replicas
 ~~~
 
-**Không có bảo đảm rằng hủy subscriber hoặc future sẽ rollback `INSERT/UPDATE/DELETE`.** Với SELECT, cancellation có thể tránh một số fetch tiếp theo, nhưng request đã gửi cũng có thể vẫn tiêu tốn tài nguyên. Propagation của cancellation từ Reactor sang future phụ thuộc overload và implementation. Reactor có overload `Mono.fromFuture(future, true)` ở những phiên bản hỗ trợ để **suppress cancellation** xuống future; nó không phải một cách để điều khiển transaction server.
+**There is no guarantee that cancelling a subscriber or future rolls back `INSERT/UPDATE/DELETE`.** For SELECTs, cancellation can skip subsequent page fetches, though already-dispatched requests may still consume resources. Cancellation propagation from Reactor to a future depends on overloads and implementations; supported Reactor versions provide `Mono.fromFuture(future, true)` to **suppress cancellation** toward the future, which is not a server-transaction control mechanism.
 
-Đối với thao tác ghi quan trọng, cần **command ID ổn định**, chính sách retry có kiểm soát, kiểm tra trạng thái sau kết quả không chắc chắn và reconciliation. Đặc biệt, counter increment **không idempotent** và rất dễ đếm đôi khi client tự retry sau timeout/cancel.
+For critical writes, use **stable command IDs**, controlled retry policies, post-ambiguous status checks, and reconciliation. Specifically, counter increments **are non-idempotent** and easily double-count if clients retry after timeouts or cancellation.
 
-## 15. Timeout phía Reactor và timeout của driver
+## 15. Reactor Timeouts vs. Driver Timeouts
 
-Ví dụ giới hạn thời gian quan sát một trang:
+Example bounding observation time of one page:
 
 ~~~java
 import java.time.Duration;
@@ -517,21 +517,21 @@ public Mono<List<EventSummary>> readWithTimeout(
 }
 ~~~
 
-`timeout` ở Reactor giới hạn **thời gian subscriber đợi tín hiệu**. Nó có thể phát lỗi và cancel upstream; không thể mặc nhiên chứng minh query Cassandra đã ngừng. Driver còn có request timeout và retry policy riêng.
+Reactor's `timeout` bounds **how long the subscriber awaits signals**. It emits an error and cancels upstream, yet cannot prove the Cassandra query stopped. The driver also maintains its own request timeouts and retry policies.
 
-| Tầng | Vai trò |
+| Layer | Role |
 | --- | --- |
-| HTTP deadline | Giới hạn thời gian request của client |
-| Reactor `timeout` | Giới hạn thời gian pipeline phát tín hiệu |
-| Java Driver timeout | Giới hạn request đến Cassandra theo driver |
-| Bounded concurrency | Giới hạn số request in-flight |
-| Retry deadline | Chặn chuỗi thử lại kéo dài không kiểm soát |
+| HTTP deadline | Bounds client request duration |
+| Reactor `timeout` | Bounds pipeline signal wait time |
+| Java Driver timeout | Bounds Cassandra requests per driver config |
+| Bounded concurrency | Caps in-flight requests |
+| Retry deadline | Prevents runaway retry chains |
 
-Các ngưỡng phải phối hợp với latency SLO; hai giây chỉ là ví dụ. Một query đã timeout ở Reactor vẫn có thể tiêu hao tài nguyên phía Cassandra, vì vậy cần đo **in-flight requests**, quá tải và các lần retry mới.
+Thresholds must align with latency SLAs; two seconds is illustrative only. A query timed out in Reactor may still consume Cassandra resources, so monitor **in-flight requests**, overload, and fresh retries.
 
-## 16. Retry tạo subscription mới: idempotency là bắt buộc
+## 16. Retries Create Fresh Subscriptions: Idempotency Is Mandatory
 
-Với supplier `Mono.fromCompletionStage(() -> executeAsync(...))`, `retryWhen(...)` sẽ subscribe lại và có thể **gửi một CQL request mới**. Ví dụ chỉ dùng với một **truy vấn đọc idempotent**:
+With a supplier `Mono.fromCompletionStage(() -> executeAsync(...))`, `retryWhen(...)` re-subscribes and can **issue a new CQL request**. Only apply this pattern to **idempotent read queries**:
 
 ~~~java
 import java.time.Duration;
@@ -545,22 +545,22 @@ public Mono<List<EventSummary>> readRetryable(
 }
 ~~~
 
-`isTransientReadFailure(Throwable)` là hàm do ứng dụng triển khai, nhận diện những lỗi thật sự có thể thử lại. Không retry sai cú pháp CQL, sai schema hoặc lỗi authorization.
+`isTransientReadFailure(Throwable)` is an application-implemented predicate recognizing genuinely retryable errors. Never retry invalid CQL syntax, schema errors, or authorization failures.
 
-**Không sao chép tùy tiện pattern retry sang mutation không idempotent**, chẳng hạn:
+**Never blindly copy retry patterns onto non-idempotent mutations**, such as:
 
 ~~~java
 Mono.fromCompletionStage(() -> counterDao.addOneAsync(...))
     .retryWhen(Retry.backoff(3, Duration.ofMillis(100)));
 ~~~
 
-Nếu lần `+1` đầu đã được Cassandra thực hiện nhưng phản hồi thất lạc, lần thử kế tiếp có thể tăng số đếm lần nữa. Tương tự phải xem xét list append, LWT, side effects ngoài Cassandra và write timestamp/TTL của những ghi cạnh tranh.
+If the first `+1` succeeded in Cassandra while its response dropped, the next attempt increments again. Apply the same scrutiny to list appends, LWTs, external side effects, and write timestamps/TTLs under concurrent writes.
 
-Ngay cả với SELECT, retry quá nhiều có thể làm cluster đang lỗi càng quá tải. Cần hạn chế số lần, tổng deadline và dùng backoff.
+Even for SELECTs, excessive retries amplify load on struggling clusters. Cap attempts, total deadlines, and apply backoff.
 
-## 17. Blocking CassandraTemplate không trở thành non-blocking vì được bọc bằng Mono
+## 17. Blocking CassandraTemplate Does Not Become Non-Blocking by Wrapping in Mono
 
-Ví dụ **sai**:
+**Broken** example:
 
 ~~~java
 public Mono<EventRow> wrong(EventKey key) {
@@ -570,9 +570,9 @@ public Mono<EventRow> wrong(EventKey key) {
 }
 ~~~
 
-Lệnh `findById` chạy **trước khi có subscription**, vẫn chặn thread đang gọi method, có thể là event loop của WebFlux.
+`findById` runs **before subscription**, blocking the calling thread—potentially a WebFlux event loop.
 
-Nếu phải tích hợp một API **blocking** và chưa thể chuyển sang reactive:
+When forced to integrate a **blocking** API before migrating to reactive:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -586,15 +586,15 @@ public Mono<EventRow> loadFromBlockingRepository(EventKey key) {
 }
 ~~~
 
-Ở đây repository trả `Optional<EventRow>`; `boundedElastic` cách ly việc blocking khỏi event loop với tài nguyên được quản lý. **I/O vẫn là blocking**, vì vậy đây là giải pháp chuyển tiếp. Khi có thể, ưu tiên `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` hoặc Java Driver async rồi bridge ở adapter.
+Here the repository returns `Optional<EventRow>`; `boundedElastic` isolates blocking off the event loop using managed threads. **I/O remains blocking**, making this a transitional measure. Prefer `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` or Java Driver async bridged at the adapter whenever possible.
 
-Tránh dùng `CompletableFuture.supplyAsync(blockingCall)` trên common pool không được quản trị, `subscribeOn(Schedulers.parallel())` cho blocking I/O hoặc gọi `block()/join()` để lấy kết quả giữa một pipeline Reactor.
+Avoid `CompletableFuture.supplyAsync(blockingCall)` on the unmanaged common pool, `subscribeOn(Schedulers.parallel())` for blocking I/O, or calling `block()/join()` mid-pipeline in Reactor.
 
-## 18. Reactor Context không tự đi theo callback CompletionStage
+## 18. Reactor Context Does Not Follow CompletionStage Callbacks Automatically
 
-Reactor có **Context** theo subscription, nhưng Java `CompletionStage` có thể thực hiện callback trên thread khác. `ThreadLocal`, MDC hoặc security context không được bảo đảm tiếp tục tồn tại nếu không có cơ chế context propagation phù hợp.
+Reactor carries **Context** per subscription, whereas Java `CompletionStage` may run callbacks on different threads. `ThreadLocal`, MDC, and security contexts are not guaranteed to survive without proper context propagation.
 
-Ví dụ lấy tenant từ **ngữ cảnh tin cậy đã được thiết lập sau khi xác thực**, rồi truyền tường minh xuống driver:
+Example reading tenant from a **trusted post-authentication context** and passing it explicitly to the driver:
 
 ~~~java
 public Mono<AsyncResultSet> readFromContext(LocalDate day) {
@@ -607,26 +607,26 @@ public Mono<AsyncResultSet> readFromContext(LocalDate day) {
 }
 ~~~
 
-Không lấy tenant từ client rồi tự nhét vào Context để coi như đã authorization. Cũng không dùng một singleton mutable variable để “giữ requestId của thread hiện tại”.
+Never accept a client-supplied tenant, stuff it into Context, and pretend that performs authorization. Likewise, never use a mutable singleton variable to “hold the current thread's requestId”.
 
-Đối với tracing/logging:
+For tracing/logging:
 
-- Truyền correlation ID/tenant được ủy quyền vào adapter như tham số.
-- Dùng cơ chế tracing và context propagation chính thức khi đi qua Reactor/Future.
-- Không giả định `ThreadLocal.get()` trong `thenApply` là request gốc.
-- Chỉ log thông tin cần thiết, tránh dữ liệu nhạy cảm và paging state thô.
+- Pass authorized tenant/correlation IDs into adapters as explicit parameters.
+- Use official tracing and context-propagation support across Reactor/Future boundaries.
+- Never assume `ThreadLocal.get()` inside `thenApply` reflects the original request.
+- Log only necessary metadata, avoiding sensitive payloads and raw paging state.
 
-## 19. Backpressure, page size và concurrency là ba thứ khác nhau
+## 19. Backpressure, Page Size, and Concurrency Are Three Distinct Things
 
-| Cơ chế | Điều khiển |
+| Mechanism | What It Controls |
 | --- | --- |
-| Reactor backpressure | Demand từ downstream tới publisher |
-| Java Driver `setPageSize(n)` | Kích thước fetch dự kiến mỗi đợt Cassandra |
-| `flatMap(mapper, concurrency)` | Số publisher/request được xử lý đồng thời trong đoạn pipeline |
-| Rate limit / request deadline | Tổng công việc do client tạo ra |
-| Partition key | Dữ liệu nằm ở đâu, replica nào phục vụ |
+| Reactor backpressure | Downstream demand signaled to publishers |
+| Java Driver `setPageSize(n)` | Expected fetch chunk size per Cassandra round-trip |
+| `flatMap(mapper, concurrency)` | Number of concurrent inner publishers/requests in a pipeline step |
+| Rate limits / request deadlines | Total client-generated workload |
+| Partition keys | Data placement and serving replicas |
 
-Ví dụ đọc nhiều tenant với **tối đa tám publisher cùng được subscribe**:
+Example reading across multiple tenants with **at most eight concurrently subscribed publishers**:
 
 ~~~java
 Flux<List<EventSummary>> pages =
@@ -637,15 +637,15 @@ Flux<List<EventSummary>> pages =
         );
 ~~~
 
-Giả sử `authorizedTenantIds` và `selectedDay` đã được kiểm tra quyền/phạm vi. `flatMap` không bảo đảm giữ thứ tự kết quả theo danh sách đầu vào; nếu cần thứ tự, cân nhắc `concatMap` hoặc xử lý sắp xếp sau đó.
+Assume `authorizedTenantIds` and `selectedDay` are already authorized and scoped. `flatMap` does not guarantee input ordering in outputs; if order matters, consider `concatMap` or post-sorting.
 
-**Không tạo sẵn hàng nghìn Future rồi mới bọc bằng Flux.** Khi đó các request đã được gửi trước khi backpressure có thể can thiệp. Muốn kiểm soát tải, đặt `executeAsync` bên trong supplier/defer và giới hạn concurrency **ở nơi tạo request**.
+**Never create thousands of Futures upfront and wrap them in Flux.** Requests already fired before backpressure could act. To regulate load, put `executeAsync` inside a supplier/defer and bound concurrency **where requests are created**.
 
-Page size nhỏ không thay thế thiết kế partition/bucket; nên đọc đủ partition key, chọn projection nhỏ, giới hạn thời gian và trả cursor cho API phân trang thay vì materialize toàn bộ dữ liệu.
+Small page sizes do not replace partition/bucket design; supply full partition keys, narrow projections, time bounds, and cursors for paginated APIs instead of materializing everything.
 
-## 20. Đặt biên chuyển đổi ở adapter, không ở mọi method
+## 20. Place Conversion Boundaries at Adapters, Not Every Method
 
-Một cấu trúc rõ ràng:
+Clean layering:
 
 ~~~text
 WebFlux Controller      Mono<EventPage>
@@ -653,13 +653,13 @@ WebFlux Controller      Mono<EventPage>
 Reactive Service        Mono<EventPage>
         |
 EventReaderAdapter      Mono<AsyncResultSet>
-        |  [Stage -> Mono đúng một lần]
+        |  [Stage -> Mono exactly once]
 EventDriverPort         CompletionStage<AsyncResultSet>
         |
 Java Driver             Cassandra
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface EventDriverPort {
@@ -683,13 +683,13 @@ public final class ReactorEventAdapter {
 }
 ~~~
 
-Giả sử các import `CompletionStage`, `Mono`, `AsyncResultSet`, `UUID`, `LocalDate` đã được bổ sung. Port không cần biết Reactor, còn reactive service không cần hiểu chi tiết executor/future của driver.
+Assume `CompletionStage`, `Mono`, `AsyncResultSet`, `UUID`, and `LocalDate` imports are included. The port knows nothing about Reactor, and the reactive service stays decoupled from driver future/executor mechanics.
 
-Nếu toàn bộ đường đi dùng `ReactiveCassandraTemplate`, không cần chuyển đổi qua `CompletableFuture` ở giữa. Ngược lại, thư viện Java ngoài hệ Reactor có thể nhận `Mono.toFuture()` đúng tại ranh giới SDK.
+If the entire path uses `ReactiveCassandraTemplate`, avoid converting through `CompletableFuture` in the middle. Conversely, non-Reactor Java libraries can accept `Mono.toFuture()` right at the SDK boundary.
 
-## 21. Kiểm thử tính lazy bằng StepVerifier
+## 21. Testing Laziness with StepVerifier
 
-Một test đơn vị quan trọng: **chưa tạo request trước khi subscribe**.
+A crucial unit test: **no request starts before subscription**.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -721,9 +721,9 @@ class AsyncBoundaryTest {
 }
 ~~~
 
-Nếu tạo future trước rồi mới truyền vào `fromCompletionStage(future)`, biến `calls` có thể đã tăng **trước** StepVerifier. Nếu subscribe cùng một cold Mono hai lần, supplier thông thường cũng được gọi hai lần; nên có test riêng để tránh nhân đôi mutation khi dùng pipeline chung cho nhiều người tiêu thụ.
+If a future is created upfront and passed to `fromCompletionStage(future)`, `calls` increments **before** `StepVerifier`. Subscribing twice to the same cold Mono invokes the supplier twice; write separate tests to guard against duplicate mutations on shared pipelines.
 
-### Kiểm tra error propagation
+### Testing Error Propagation
 
 ~~~java
 @Test
@@ -739,11 +739,11 @@ void futureFailureBecomesMonoError() {
 }
 ~~~
 
-Test này kiểm chứng cơ chế bridge với một failure giả lập. Khi chạy cùng Cassandra thật, lớp exception có thể khác; cần kiểm tra policy của driver/version.
+This tests the bridge with a simulated failure. Against real Cassandra, exception classes may differ; check your driver/version translation behavior.
 
-## 22. Kiểm thử chiều Reactor → CompletableFuture
+## 22. Testing Reactor → CompletableFuture
 
-`toFuture()` **subscribe ngay**. Ví dụ:
+`toFuture()` **subscribes immediately**. Example:
 
 ~~~java
 @Test
@@ -764,130 +764,130 @@ void toFutureTriggersSubscription() {
 }
 ~~~
 
-`join()` ở đây chỉ xuất hiện trong **test với Mono.just hoàn thành tức thời**. Không dùng nó như mẫu chặn một future trên production event loop.
+`join()` appears here only in a **test with an immediately completing `Mono.just`**. Never use it as a pattern to block futures on production event loops.
 
-Các kịch bản cần thêm:
+Additional scenarios to test:
 
-- `Mono.empty()` và hợp đồng nullable/Optional khi tạo future.
-- `Mono.error(...)` và việc caller Java nhận exception.
-- Cancel future từ caller Java và xác minh reactive subscription được xử lý theo phiên bản.
-- Hai lời gọi `toFuture()` trên cùng publisher cold có gây hai subscription không.
-- Không chia sẻ một publisher `cache()` cho tenant khác hoặc request khác khi quyền và dữ liệu thay đổi.
+- `Mono.empty()` and nullable/`Optional` contracts when creating futures.
+- `Mono.error(...)` and Java callers receiving the exception.
+- Cancelling the future from Java callers and checking how reactive subscriptions behave on your version.
+- Whether two `toFuture()` calls on the same cold publisher trigger two subscriptions.
+- Ensuring a `cache()`d publisher is never shared across tenants or requests with changing authorization/data.
 
-## 23. Integration test Cassandra và khả năng quan sát
+## 23. Cassandra Integration Tests and Observability
 
-Khi có Cassandra test cluster đúng phiên bản:
+With a version-matched Cassandra test cluster:
 
-1. Tạo dữ liệu thử nhiều hơn một page trong **một partition nhỏ**.
-2. Kiểm tra adapter không gọi `executeAsync` trước subscribe (dùng spy/mocked port).
-3. Lấy đúng page đầu, so sánh giá trị và thứ tự clustering với CQL.
-4. Dùng `fetchNextPage()` trong một pipeline đa trang và đối chiếu toàn bộ hàng khi **không có ghi/xóa đồng thời**.
-5. Đổi tenant/day; không tái sử dụng paging state cho statement/bind parameters khác.
-6. Mô phỏng stage thất bại và kiểm tra `Mono.onError`.
-7. Hủy một SELECT, theo dõi request in-flight và nhận thức rằng hủy không luôn ngừng I/O đã gửi.
-8. Thử timeout/retry SELECT có giới hạn và đếm số lần supplier tạo request.
-9. Xác nhận `flatMap(..., 8)` không để vượt số request mong muốn ở tầng ứng dụng.
-10. Kiểm thử reactive repository/template với entity có composite key.
-11. Kiểm thử chiều `Mono → CompletableFuture` với value, empty, error và cancel.
-12. Với mutation có khả năng bị retry, dùng primary key/command ID ổn định và kiểm tra idempotency.
+1. Seed more than one page of test data inside **a small partition**.
+2. Verify the adapter does not invoke `executeAsync` before subscription (using a spy/mocked port).
+3. Fetch only the first page; verify values and clustering order match CQL.
+4. Use `fetchNextPage()` in a multi-page pipeline and verify all rows when **no concurrent writes/deletes occur**.
+5. Switch tenant/day; never reuse paging state for different statements/bind values.
+6. Simulate stage failures and assert `Mono.onError`.
+7. Cancel a SELECT, monitor in-flight requests, and confirm awareness that cancellation does not always stop already-sent I/O.
+8. Test bounded SELECT timeouts/retries and count supplier invocations.
+9. Verify `flatMap(..., 8)` keeps application-level requests within expected bounds.
+10. Test reactive repositories/templates with composite-key entities.
+11. Test `Mono → CompletableFuture` across value, empty, error, and cancel cases.
+12. For retryable mutations, use stable primary keys/command IDs and verify idempotency.
 
-**Đừng đo hiệu năng bằng thời gian phương thức `executeAsync` trả stage.** Đó chủ yếu là thời gian khởi tạo request; latency thực phải tính tới khi future/publisher hoàn thành.
+**Never benchmark by measuring how fast `executeAsync` returns a stage.** That mostly measures request initiation; real latency runs until the future/publisher completes.
 
-| Metric | Câu hỏi quan trọng |
+| Metric | Key Question |
 | --- | --- |
-| Requests per subscription | Có gọi Cassandra hai lần vì subscribe trùng không? |
-| Cassandra in-flight requests | Có tạo future quá sớm/vượt giới hạn không? |
-| P50/P95/P99 read latency | Có hot partition hoặc overload không? |
-| Page count / bytes / rows | Flux có fetch hết lịch sử ngoài ý muốn không? |
-| Subscriber timeout/cancellation | Client ngắt kết nối khi query vẫn chạy? |
-| Driver timeout/unavailable/retries | Timeout đến từ tầng nào? |
-| boundedElastic saturation | Có blocking I/O bị đưa vào reactive đường nóng không? |
-| Duplicate commands | Retry có gây ghi hoặc tăng counter hai lần không? |
+| Requests per subscription | Is Cassandra hit twice due to duplicate subscriptions? |
+| Cassandra in-flight requests | Are futures created too eagerly or exceeding caps? |
+| P50/P95/P99 read latency | Are hot partitions or overload occurring? |
+| Page count / bytes / rows | Is Flux accidentally draining full history? |
+| Subscriber timeouts/cancellations | Are clients disconnecting while queries keep running? |
+| Driver timeouts/unavailable/retries | Which layer produced the timeout? |
+| `boundedElastic` saturation | Is blocking I/O sneaking onto reactive hot paths? |
+| Duplicate commands | Are retries causing duplicate writes or counter increments? |
 
-## 24. Những sai lầm phổ biến khi chuyển Future và Reactor
+## 24. Common Mistakes When Bridging Future and Reactor
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| `Mono.just(executeAsync(...))` | Khởi chạy sớm, phát stage thay vì kết quả | `Mono.fromCompletionStage(() -> executeAsync(...))` |
-| Tạo Future trước rồi mới wrap Mono | Mất tính lazy | Supplier overload hoặc `Mono.defer` |
-| `subscribe()` trong service rồi trả Mono | Có thể tạo hai lần thực thi | Trả publisher cho controller/framework |
-| Gọi `join()`/`block()` trong WebFlux | Chặn event loop | Ghép bước bằng `flatMap`/`then` |
-| `Flux.collectList().toFuture()` không giới hạn | Tăng heap và đọc quá nhiều page | Có cap/cursor rõ ràng |
-| Retry counter update bằng `retryWhen` | Double count sau timeout | Không retry mù quáng, dùng ledger/reconciliation |
-| Coi cancellation là rollback | Ghi Cassandra có thể vẫn xảy ra | Xử lý kết quả không chắc chắn |
-| Biến mọi lỗi thành `Mono.empty()` | Che giấu DB failure | Phân biệt empty và error |
-| `Mono.just(blockingRepository.findById(...))` | Chạy blocking quá sớm | Reactive API hoặc `fromCallable` + boundedElastic |
-| Tin ThreadLocal/MDC tự đi theo Future | Mất tenant/trace context | Context propagation hoặc truyền tham số |
-| Tạo sẵn hàng nghìn Future | Backpressure không chặn request đã gửi | Defer và giới hạn concurrency |
-| Coi page size là giới hạn tổng số hàng | Query có thể còn page tiếp | Cursor/page contract hoặc fetchNextPage |
-| Dùng `cache()` mà không có scope | Kết quả cũ hoặc chia sẻ giữa người dùng | Cache có key/tenant/TTL rõ ràng |
-| Đổi Future ↔ Mono liên tục nhiều lớp | Khó kiểm soát subscription/lỗi | Một adapter tại ranh giới |
+| `Mono.just(executeAsync(...))` | Starts eagerly; emits stage instead of result | `Mono.fromCompletionStage(() -> executeAsync(...))` |
+| Creating Future first then wrapping in Mono | Loses laziness | Supplier overload or `Mono.defer` |
+| `subscribe()` in service then returning Mono | Can trigger double execution | Return publisher to controller/framework |
+| Calling `join()`/`block()` in WebFlux | Blocks event loop | Compose with `flatMap`/`then` |
+| Unbounded `Flux.collectList().toFuture()` | Bloats heap and fetches too many pages | Enforce clear caps/cursors |
+| Retrying counter updates with `retryWhen` | Double-counts after timeouts | Avoid blind retries; use ledger/reconciliation |
+| Treating cancellation as rollback | Cassandra writes may still apply | Handle uncertain outcomes explicitly |
+| Converting all errors to `Mono.empty()` | Masks DB failures | Separate empty from errors |
+| `Mono.just(blockingRepository.findById(...))` | Runs blocking eagerly | Reactive API or `fromCallable` + `boundedElastic` |
+| Assuming ThreadLocal/MDC follows Futures | Loses tenant/trace context | Context propagation or explicit parameters |
+| Pre-creating thousands of Futures | Backpressure cannot stop already-sent requests | Defer creation and bound concurrency |
+| Treating page size as total row cap | Query can still have subsequent pages | Explicit cursor/page contract or `fetchNextPage` |
+| Unscoped `cache()` | Stale results or cross-user leakage | Key/tenant/TTL-scoped caching |
+| Flipping Future ↔ Mono across many layers | Hard to track subscriptions/errors | Single adapter at boundary |
 
-## 25. Checklist trước production
+## 25. Pre-Production Checklist
 
-- [ ] Mỗi API boundary có hợp đồng rõ: `CompletionStage`, `CompletableFuture`, `Mono` hay `Flux`.
-- [ ] Driver stage được khởi tạo qua supplier/defer nếu pipeline cần lazy execution.
-- [ ] Biết rằng `toFuture()` subscribe ngay và có thể bắt đầu CQL request.
-- [ ] Không dùng `Mono.just` với lời gọi blocking hoặc lời gọi async có side effect.
-- [ ] Không dùng `block()`/`join()` trên WebFlux event loop hoặc driver callback.
-- [ ] Có quy tắc cho empty/null/Optional, lỗi và cancellation.
-- [ ] Reactor timeout và driver timeout nằm trong ngân sách chung của request.
-- [ ] Retry phụ thuộc idempotency của statement và business command, không áp dụng mù quáng.
-- [ ] CQL được chuẩn bị/bind đúng và chứa partition key theo access pattern.
-- [ ] Có page size, projection nhỏ, giới hạn hàng/partition và cursor khi cần.
-- [ ] Có bounded concurrency khi đọc nhiều partition/tenant.
-- [ ] Không dựa vào ThreadLocal khi qua completion callback nếu thiếu propagation.
-- [ ] `CqlSession`/prepared statement được tái sử dụng, không tạo session mỗi request.
-- [ ] Không cache publisher giữa tenant hoặc request khi thiếu phạm vi/authorization.
-- [ ] Có test hai chiều bridge, subscribe count, cancellation, empty và failure.
-- [ ] Có metrics in-flight, p95/p99, page count, timeout, retry và duplicate commands.
+- [ ] Every API boundary has a clear contract: `CompletionStage`, `CompletableFuture`, `Mono`, or `Flux`.
+- [ ] Driver stages are created via supplier/`defer` whenever pipelines require lazy execution.
+- [ ] Understood that `toFuture()` subscribes immediately and may start CQL requests.
+- [ ] Never using `Mono.just` with blocking calls or side-effecting async calls.
+- [ ] Zero `block()`/`join()` calls on WebFlux event loops or driver callbacks.
+- [ ] Explicit rules defined for empty/null/Optional, errors, and cancellation.
+- [ ] Reactor timeouts and driver timeouts fit within the request's overall budget.
+- [ ] Retries depend on statement and business-command idempotency, never applied blindly.
+- [ ] CQL prepared/bound cleanly and includes partition keys matching access patterns.
+- [ ] Page size, narrow projections, row/partition limits, and cursors configured where needed.
+- [ ] Bounded concurrency enforced when reading multiple partitions/tenants.
+- [ ] No reliance on `ThreadLocal` across completion callbacks without propagation.
+- [ ] `CqlSession`/prepared statements reused rather than created per request.
+- [ ] Publishers never cached across tenants or requests lacking scoping/authorization.
+- [ ] Bidirectional bridge tests cover subscription counts, cancellation, empty, and failure.
+- [ ] Metrics track in-flight counts, p95/p99, page counts, timeouts, retries, and duplicate commands.
 
-## 26. Bài tập và câu hỏi tự kiểm tra
+## 26. Exercises and Self-Check Questions
 
-**Bài tập A – Lazy execution.** Viết `Mono<List<EventSummary>>` từ `executeAsync` và dùng `AtomicInteger` để chứng minh câu CQL **chưa khởi chạy trước subscription**. Subscribe hai lần để quan sát hai lần gọi supplier.
+**Exercise A – Lazy Execution.** Build a `Mono<List<EventSummary>>` from `executeAsync` and use an `AtomicInteger` to prove CQL **does not start before subscription**. Subscribe twice to observe two supplier invocations.
 
-**Bài tập B – Chuyển ngược.** Tạo một Java SDK method trả `CompletionStage<Optional<EventRow>>` dựa trên `ReactiveEventRepository.findById`. Kiểm thử tìm thấy, không tìm thấy và exception. Không dùng `block()`.
+**Exercise B – Reverse Conversion.** Create a Java SDK method returning `CompletionStage<Optional<EventRow>>` backed by `ReactiveEventRepository.findById`. Test found, not-found, and exception cases without `block()`.
 
-**Bài tập C – Paging.** Tạo 120 event trong một partition, fetch size 25. So sánh endpoint chỉ trả một page/cursor với một `Flux` duyệt nhiều page. Giải thích vì sao hai API có mức tiêu hao tài nguyên khác nhau.
+**Exercise C – Paging.** Seed 120 events in one partition with fetch size 25. Compare an endpoint returning a single page/cursor against a `Flux` traversing multiple pages. Explain why their resource footprints differ.
 
-**Bài tập D – Retry.** Đề xuất retry policy cho một SELECT theo partition key và một UPDATE counter `+1`. Nêu lý do không thể dùng cùng một `retryWhen` mặc định.
+**Exercise D – Retries.** Propose retry policies for a partition-keyed SELECT and a `+1` counter UPDATE. Explain why both cannot share the same default `retryWhen`.
 
-**Bài tập E – Bounded concurrency.** Thiết kế pipeline đọc danh sách 1.000 tenant đã được ủy quyền với concurrency tối đa tám và đo số request Cassandra in-flight.
+**Exercise E – Bounded Concurrency.** Design a pipeline reading across 1,000 authorized tenants with max concurrency 8 and measure in-flight Cassandra requests.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** Vì sao supplier overload của `Mono.fromCompletionStage` giữ được tính lazy?
+**Question 1.** Why does the supplier overload of `Mono.fromCompletionStage` preserve laziness?
 
-**Đáp án:** Supplier chỉ được gọi khi subscribe. Truyền trực tiếp stage đã tạo nghĩa là tác vụ đã được khởi động trước đó.
+**Answer:** The supplier runs only on subscription. Passing an already-created stage means the task started earlier.
 
-**Câu 2.** `Mono.toFuture()` có đợi một subscriber khác không?
+**Question 2.** Does `Mono.toFuture()` wait for another subscriber?
 
-**Đáp án:** Không. Nó tự subscribe để đi tới kết quả của future.
+**Answer:** No. It subscribes immediately to drive the future to completion.
 
-**Câu 3.** Có thể coi `Mono.empty()` là exception “not found” tự động không?
+**Question 3.** Can `Mono.empty()` automatically be treated as a “not found” exception?
 
-**Đáp án:** Không. Cần `switchIfEmpty(Mono.error(...))` hoặc hợp đồng `Optional.empty()` rõ ràng.
+**Answer:** No. Use `switchIfEmpty(Mono.error(...))` or an explicit `Optional.empty()` contract.
 
-**Câu 4.** Cancel subscriber có chắc chắn rollback Cassandra UPDATE không?
+**Question 4.** Does cancelling a subscriber guarantee rolling back a Cassandra UPDATE?
 
-**Đáp án:** Không. Mutation có thể đã đến replica; ứng dụng phải xử lý kết quả không chắc chắn.
+**Answer:** No. The mutation may already have reached replicas; applications must handle uncertain outcomes.
 
-**Câu 5.** Tại sao `collectList().toFuture()` có thể nguy hiểm?
+**Question 5.** Why can `collectList().toFuture()` be dangerous?
 
-**Đáp án:** Nó có thể materialize toàn bộ Flux trong bộ nhớ và fetch nhiều page, kể cả khi API chỉ cần một page.
+**Answer:** It can materialize the entire Flux in memory and fetch many pages, even when an API only needs one page.
 
-**Câu 6.** `fromCallable(...).subscribeOn(boundedElastic())` có làm CassandraTemplate blocking trở thành non-blocking thật không?
+**Question 6.** Does `fromCallable(...).subscribeOn(boundedElastic())` make a blocking `CassandraTemplate` truly non-blocking?
 
-**Đáp án:** Không. Nó cách ly blocking I/O khỏi event loop; I/O vẫn blocking.
+**Answer:** No. It isolates blocking I/O off the event loop; the underlying I/O remains blocking.
 
-**Câu 7.** Vì sao retry một Mono dùng supplier có thể gửi lại statement CQL?
+**Question 7.** Why can retrying a supplier-backed Mono resend the CQL statement?
 
-**Đáp án:** Retry tạo subscription mới; supplier lại gọi `executeAsync`. An toàn hay không phụ thuộc idempotency.
+**Answer:** Retrying creates a fresh subscription; the supplier calls `executeAsync` again. Safety depends on idempotency.
 
-**Câu 8.** Vì sao không nên dựa vào ThreadLocal trong `CompletionStage.thenApply`?
+**Question 8.** Why shouldn't you rely on `ThreadLocal` inside `CompletionStage.thenApply`?
 
-**Đáp án:** Callback có thể chạy trên thread khác; cần truyền thông tin tường minh hoặc cấu hình context propagation.
+**Answer:** Callbacks may run on a different thread; pass data explicitly or configure context propagation.
 
 ---
 
-**Ghi nhớ:** `CompletionStage`/`CompletableFuture` và Reactor `Mono`/`Flux` đều xử lý bất đồng bộ nhưng **khác vòng đời thực thi**. Chuyển **Stage → Mono** bằng supplier hoặc `Mono.defer` nếu cần lazy, chuyển **Mono → Future** bằng `toFuture()` đúng tại biên Java, và tránh đổi kiểu lặp lại trong toàn bộ service. Khi truy cập Cassandra, **cancel không phải rollback, backpressure không cứu Future đã chạy và retry có thể thực thi lại mutation**. Vẫn phải thiết kế partition key, paging, consistency, timeout, idempotency và giới hạn concurrency phù hợp workload.
+**Key Takeaway:** Both `CompletionStage`/`CompletableFuture` and Reactor `Mono`/`Flux` handle asynchrony, yet **differ in execution lifecycle**. Convert **Stage → Mono** with a supplier or `Mono.defer` when laziness is needed, convert **Mono → Future** via `toFuture()` right at the Java boundary, and avoid repeatedly flipping types across services. When accessing Cassandra, **cancellation is not rollback, backpressure cannot throttle an already-started Future, and retries can re-execute mutations**. Partition keys, paging, consistency, timeouts, idempotency, and concurrency limits must still match the workload.

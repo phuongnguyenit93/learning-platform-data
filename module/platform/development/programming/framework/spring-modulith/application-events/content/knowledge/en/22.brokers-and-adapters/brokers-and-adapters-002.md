@@ -1,33 +1,33 @@
-# Adapter với broker
+# Broker Adapters
 
-Trong một ứng dụng Spring Modulith, module nghiệp vụ nên publish application event qua `ApplicationEventPublisher`. Khi một số event cần được gửi tới hệ thống khác, ứng dụng cần thêm một lớp kết nối giữa event contract và message broker. Lớp kết nối đó là adapter: nó chuyển payload cùng thông tin định tuyến thành lời gọi phù hợp với Kafka, AMQP, JMS hoặc một hạ tầng messaging khác.
+In a Spring Modulith application, a business module should publish application events via `ApplicationEventPublisher`. When some events need to be sent to another system, the application needs an additional layer connecting the event contract and the message broker. That connecting layer is the adapter: it translates the payload along with routing information into an appropriate call for Kafka, AMQP, JMS, or another messaging infrastructure.
 
-Spring Modulith cung cấp các adapter có sẵn cho những broker phổ biến và các điểm mở rộng để tích hợp transport riêng. Nhờ vậy, module nghiệp vụ không phải biết broker đang dùng, tên API của client hay cách xác nhận message. Module chỉ công bố event có ý nghĩa nghiệp vụ; cấu hình externalization quyết định event nào được gửi ra ngoài, còn adapter đảm nhiệm giao tiếp với broker.
+Spring Modulith provides built-in adapters for popular brokers and extension points to integrate custom transports. As a result, the business module does not need to know which broker is used, the client API names, or how messages are acknowledged. The module simply publishes events with business meaning; the externalization configuration decides which events are sent externally, while the adapter handles communicating with the broker.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt application event, externalization và thao tác gửi message tới broker.
-- Chọn adapter có sẵn của Spring Modulith cho Kafka, AMQP, JMS hoặc Spring Messaging.
-- Khai báo target, routing key, payload mapping và message header.
-- Hiểu vai trò của `EventExternalizationTransport` khi cần transport tùy chỉnh.
-- Kết hợp adapter với Event Publication Registry và lựa chọn mô hình outbox phù hợp.
-- Kiểm thử việc định tuyến, gửi thành công, lỗi broker, retry, idempotency và quan sát vận hành.
+- Distinguish between application events, externalization, and sending messages to a broker.
+- Choose a built-in Spring Modulith adapter for Kafka, AMQP, JMS, or Spring Messaging.
+- Declare targets, routing keys, payload mappings, and message headers.
+- Understand the role of `EventExternalizationTransport` when a custom transport is needed.
+- Combine adapters with the Event Publication Registry and select an appropriate outbox model.
+- Test routing, successful sends, broker failures, retries, idempotency, and operational observability.
 
-## 1. Kiến trúc giữa module và broker
+## 1. Architecture Between Module and Broker
 
-Luồng gửi một integration event có thể chia thành các bước:
+The flow of sending an integration event can be broken down into the following steps:
 
-1. Module nghiệp vụ thay đổi trạng thái và publish event trong application context.
-2. Spring Modulith kiểm tra event có được chọn để externalize hay không.
-3. Cấu hình externalization có thể chuyển event thành payload phù hợp với hợp đồng bên ngoài, bổ sung header và xác định target.
-4. Adapter chuyển payload tới broker bằng client hoặc API tương ứng.
-5. Kết quả gửi được trả về để publication được đánh dấu hoàn tất hoặc giữ lại cho việc phục hồi khi thất bại.
+1. The business module changes state and publishes an event in the application context.
+2. Spring Modulith checks whether the event is selected for externalization.
+3. The externalization configuration may transform the event into a payload conforming to the external contract, attach headers, and determine the target.
+4. The adapter dispatches the payload to the broker using the corresponding client or API.
+5. The send result is returned so the publication is marked completed or retained for recovery upon failure.
 
 ```mermaid
 flowchart LR
-    A[Module nghiệp vụ] --> B[ApplicationEventPublisher]
+    A[Business module] --> B[ApplicationEventPublisher]
     B --> C[Event externalization]
     C --> D[Selection, mapping, routing]
     D --> E[Broker adapter]
@@ -36,28 +36,28 @@ flowchart LR
     G --> H[Event Publication Registry]
 ```
 
-| Phần | Trách nhiệm |
+| Part | Responsibility |
 |---|---|
-| Module nghiệp vụ | Phát event contract mô tả sự kiện đã xảy ra |
-| Externalization configuration | Chọn event, biến đổi payload, thêm header và xác định target |
-| Broker adapter | Chuyển payload và target thành thao tác gửi của broker |
-| Message broker | Lưu trữ hoặc phân phối message theo semantics của broker |
-| Event Publication Registry | Theo dõi publication tới externalizer và hỗ trợ phục hồi khi gửi lỗi |
+| Business module | Publishes the event contract describing what happened |
+| Externalization configuration | Selects events, transforms payloads, adds headers, and determines targets |
+| Broker adapter | Translates payload and target into a broker send operation |
+| Message broker | Stores or distributes messages according to broker semantics |
+| Event Publication Registry | Tracks publications to the externalizer and supports recovery on send failures |
 
-Adapter là ranh giới giữa mô hình event của ứng dụng và API của hạ tầng messaging. Nếu đổi từ Kafka sang RabbitMQ, module nghiệp vụ và event contract thường không cần đổi; adapter, dependency, target và cấu hình broker sẽ thay đổi.
+The adapter is the boundary between the application's event model and the messaging infrastructure's API. When switching from Kafka to RabbitMQ, the business module and event contracts usually do not need to change; the adapter, dependencies, targets, and broker configuration will change.
 
-## 2. Chọn adapter có sẵn
+## 2. Choosing a Built-In Adapter
 
-Spring Modulith cung cấp các artifact externalization theo broker. Chọn artifact tương ứng và dùng cùng phiên bản với BOM hoặc dependency management Spring Modulith của ứng dụng.
+Spring Modulith provides externalization artifacts per broker. Choose the corresponding artifact and use the same version as the application's Spring Modulith BOM or dependency management.
 
-| Hạ tầng | Artifact | Cách adapter sử dụng target |
+| Infrastructure | Artifact | How the adapter uses the target |
 |---|---|---|
-| Kafka | `spring-modulith-events-kafka` | Target logic được dùng làm topic; routing key được dùng làm message key |
-| AMQP | `spring-modulith-events-amqp` | Adapter ánh xạ routing target/key sang cơ chế định tuyến AMQP; cần khai báo client broker cụ thể, ví dụ Spring Rabbit |
-| JMS | `spring-modulith-events-jms` | Target xác định destination; adapter JMS không hỗ trợ routing key |
-| Spring Messaging | `spring-modulith-events-messaging` | Target là tên bean `MessageChannel`; routing information được chuyển thành header để downstream flow xử lý |
+| Kafka | `spring-modulith-events-kafka` | Logical target is used as the topic; routing key is used as the message key |
+| AMQP | `spring-modulith-events-amqp` | Adapter maps routing target/key to AMQP routing mechanisms; requires a specific broker client, e.g. Spring Rabbit |
+| JMS | `spring-modulith-events-jms` | Target identifies the destination; the JMS adapter does not support routing keys |
+| Spring Messaging | `spring-modulith-events-messaging` | Target is a `MessageChannel` bean name; routing information is passed as a header for downstream flow handling |
 
-Ví dụ khai báo adapter Kafka trong Maven:
+Example declaring the Kafka adapter in Maven:
 
 ```xml
 <dependency>
@@ -66,7 +66,7 @@ Ví dụ khai báo adapter Kafka trong Maven:
 </dependency>
 ```
 
-Ví dụ với AMQP:
+Example with AMQP:
 
 ```xml
 <dependency>
@@ -79,13 +79,13 @@ Ví dụ với AMQP:
 </dependency>
 ```
 
-Các dependency trên chỉ minh họa việc chọn adapter. Ứng dụng vẫn phải cấu hình kết nối, credentials, TLS, exchange/topic/queue, serializer và các thuộc tính broker theo môi trường. Không đặt thông tin xác thực trực tiếp trong source code.
+The dependencies above only illustrate selecting the adapter. The application still must configure connections, credentials, TLS, exchanges/topics/queues, serializers, and broker properties per environment. Do not place credentials directly in source code.
 
-Khi broker đã có adapter chính thức, hãy ưu tiên adapter đó. Nó tích hợp với cơ chế externalization và publication của Spring Modulith, đồng thời giảm lượng code phải tự duy trì. Chỉ xây adapter riêng khi cần transport chưa được hỗ trợ hoặc có yêu cầu tích hợp đặc thù.
+When a broker already has an official adapter, prefer that adapter. It integrates with Spring Modulith's externalization and publication mechanisms while reducing the amount of code you have to maintain yourself. Only build a custom adapter when an unsupported transport is needed or special integration requirements exist.
 
-## 3. Đánh dấu event và xác định target
+## 3. Marking Events and Defining Targets
 
-Event được externalize nên là integration event có hợp đồng ổn định, không phải entity hoặc object nội bộ của module. Ví dụ:
+An externalized event should be an integration event with a stable contract, not an entity or internal module object. For example:
 
 ```java
 import java.time.Instant;
@@ -102,9 +102,9 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Với adapter Kafka, target `orders` trở thành topic. Với AMQP, adapter chuyển routing target và key thành thông tin định tuyến AMQP theo cách tích hợp của nó. Ý nghĩa vật lý của target vì thế phụ thuộc broker; hãy đặt tên target theo hợp đồng tích hợp và mapping thực tế của hạ tầng.
+With the Kafka adapter, the target `orders` becomes the topic. With AMQP, the adapter converts the routing target and key into AMQP routing information according to its integration rules. The physical meaning of a target therefore depends on the broker; name targets according to the integration contract and actual infrastructure mapping.
 
-Một số broker hỗ trợ routing key riêng bên trong target. Có thể khai báo target và key bằng cú pháp `target::key`:
+Some brokers support a separate routing key within the target. You can declare both target and key using the `target::key` syntax:
 
 ```java
 @Externalized("orders::#{#this.orderId()}")
@@ -115,15 +115,15 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Với Kafka, key thường được dùng để chọn partition và giữ các message cùng key trong cùng partition theo semantics của Kafka. Với AMQP, key được dùng như routing key để broker định tuyến message theo binding. Với JMS, adapter không hỗ trợ routing key. Chỉ thêm key khi nó có ý nghĩa đối với cách consumer đọc hoặc broker phân phối message.
+With Kafka, the key is typically used to choose a partition and keep messages with the same key in the same partition according to Kafka semantics. With AMQP, the key is used as a routing key for the broker to route messages via bindings. With JMS, the adapter does not support routing keys. Only add a key when it is meaningful for how consumers read or how the broker distributes messages.
 
-Nếu không khai báo target, Spring Modulith có thể suy ra target từ tên kiểu event theo quy tắc application-local name. Để hợp đồng hạ tầng ổn định và dễ vận hành, nên khai báo target tường minh cho event tích hợp quan trọng thay vì để tên package/class trở thành tên topic hoặc destination ngoài ý muốn.
+If no target is declared, Spring Modulith can derive a target from the event type name according to the application-local name rule. To keep infrastructure contracts stable and easy to operate, explicitly declare targets for important integration events instead of letting package/class names become unintended topic or destination names.
 
-## 4. Cấu hình chọn event, mapping và header
+## 4. Configuring Event Selection, Mapping, and Headers
 
-Externalization có ba quyết định chính: event nào được gửi, payload nào được gửi và gửi tới đâu. `EventExternalizationConfiguration` cho phép tùy chỉnh các quyết định này.
+Externalization involves three main decisions: which events are sent, which payload is sent, and where it is sent. `EventExternalizationConfiguration` lets you customize these decisions.
 
-Ví dụ cấu hình chọn event có annotation `@Externalized`, chuyển event sang payload phiên bản 1, thêm header và tạo routing key từ `orderId`:
+Example configuration selecting events annotated with `@Externalized`, mapping them to a version 1 payload, adding a header, and generating a routing key from `orderId`:
 
 ```java
 import java.util.Map;
@@ -153,19 +153,19 @@ class OrderExternalizationConfiguration {
 }
 ```
 
-`OrderConfirmedV1` là DTO tích hợp do ứng dụng định nghĩa. Ví dụ giả định record này có các trường tương ứng với constructor ở trên. Cấu hình mapping không thay đổi event nội bộ đã publish; nó tạo payload dùng cho bước gửi ra ngoài.
+`OrderConfirmedV1` is an integration DTO defined by the application. The example assumes this record has fields matching the constructor above. Mapping configuration does not alter the internal event already published; it produces the payload used for outbound dispatch.
 
-Lưu ý rằng khi mapping event, target mặc định vẫn được xác định từ event gốc, trừ khi cấu hình yêu cầu định tuyến theo payload đã mapping bằng `routeMapped()`. Nếu target hoặc routing key được suy ra từ payload mới, hãy cấu hình điều đó một cách tường minh.
+Note that when mapping an event, the default target is still determined from the original event unless the configuration explicitly requests routing based on the mapped payload using `routeMapped()`. If the target or routing key is derived from the new payload, configure that explicitly.
 
-Lời gọi `.select(...)` thay thế điều kiện lựa chọn mặc định. Khi dùng `annotatedAsExternalized()` như ví dụ, điều kiện chọn tập trung vào annotation và không còn áp dụng bộ lọc application base package mặc định. Nếu ứng dụng cần giới hạn package, hãy kết hợp điều kiện package với annotation hoặc dùng các API lựa chọn theo package phù hợp. Kiểm thử danh sách event được chọn sau mỗi thay đổi cấu hình.
+Calling `.select(...)` replaces the default selection predicate. When using `annotatedAsExternalized()` as in the example, the selection condition focuses on the annotation and no longer applies the default application base package filter. If the application needs to restrict packages, combine the package condition with the annotation or use appropriate package-based selection APIs. Test the list of selected events after every configuration change.
 
-Adapter Kafka và AMQP hỗ trợ bổ sung message header qua cấu hình externalization. Header có thể mang schema version, correlation ID, tenant ID hoặc thông tin tracing đã được kiểm soát. Đừng giả định adapter JMS hoặc Spring Messaging xử lý header giống hệt hai adapter này; hãy kiểm tra khả năng của transport đang dùng. Không đưa access token, mật khẩu, dữ liệu cá nhân không cần thiết hoặc payload nhạy cảm vào header vì header thường được ghi log và truyền qua nhiều thành phần hạ tầng.
+The Kafka and AMQP adapters support adding message headers through externalization configuration. Headers can carry schema version, correlation ID, tenant ID, or controlled tracing metadata. Do not assume the JMS or Spring Messaging adapters handle headers identically to those two adapters; check the capabilities of the transport you are using. Never put access tokens, passwords, unnecessary personal data, or sensitive payloads into headers, as headers are frequently logged and passed through many infrastructure components.
 
-## 5. Adapter có sẵn và adapter tùy chỉnh
+## 5. Built-In Adapters and Custom Adapters
 
-Adapter có sẵn của Spring Modulith đóng gói cách gọi broker client. Ứng dụng chỉ cần khai báo dependency và cấu hình broker. Ví dụ, adapter Kafka dùng Spring Kafka; adapter AMQP dùng Spring AMQP; adapter JMS dùng Spring JMS.
+Spring Modulith's built-in adapters encapsulate how broker clients are invoked. The application only needs to declare the dependency and configure the broker. For instance, the Kafka adapter uses Spring Kafka; the AMQP adapter uses Spring AMQP; the JMS adapter uses Spring JMS.
 
-Khi cần tích hợp một transport chưa được hỗ trợ, Spring Modulith từ phiên bản 2.1 cung cấp SPI `EventExternalizationTransport`. Adapter tùy chỉnh triển khai một phương thức nhận payload và `RoutingTarget`, sau đó trả về `CompletableFuture` mô tả kết quả gửi:
+When you need to integrate an unsupported transport, Spring Modulith starting from version 2.1 provides the `EventExternalizationTransport` SPI. A custom adapter implements a method receiving the payload and `RoutingTarget`, then returns a `CompletableFuture` representing the send result:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -195,9 +195,9 @@ class CustomBrokerTransport implements EventExternalizationTransport {
 }
 ```
 
-`VendorMessagePublisher` là abstraction do ứng dụng định nghĩa quanh SDK của broker cụ thể. Phương thức `publish` cần trả về future chỉ hoàn tất khi transport đã có kết quả gửi mà ứng dụng chấp nhận, ví dụ broker đã xác nhận nhận message. Không trả về một future đã hoàn tất ngay sau khi đưa message vào bộ đệm trong bộ nhớ nếu việc gửi thực tế vẫn có thể thất bại sau đó.
+`VendorMessagePublisher` is an application-defined abstraction around the specific broker SDK. The `publish` method should return a future that completes only when the transport achieves a send outcome the application accepts—for example, when the broker has acknowledged receipt of the message. Do not return an already-completed future immediately after placing the message into an in-memory buffer if actual delivery can still fail later.
 
-Với transport tùy chỉnh, cần đăng ký listener externalizer để Spring Modulith chuyển event được chọn tới SPI:
+With a custom transport, you need to register an externalizer listener so Spring Modulith forwards selected events to the SPI:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -218,57 +218,57 @@ class CustomBrokerConfiguration {
 }
 ```
 
-Đây là điểm tích hợp dành cho adapter riêng; khi dùng artifact broker chính thức, cấu hình tự động của adapter sẽ cung cấp externalizer tương ứng. Không đăng ký trùng một externalizer cho cùng một transport nếu adapter chính thức đã được kích hoạt, vì một event có thể bị gửi hai lần.
+This is the integration point for custom adapters; when using an official broker artifact, the adapter's auto-configuration provides the corresponding externalizer. Do not register a duplicate externalizer for the same transport if an official adapter is already active, as an event could be sent twice.
 
-Adapter phải chuyển tiếp lỗi đồng bộ hoặc lỗi bất đồng bộ thành trạng thái thất bại của future. Nếu adapter nuốt exception và trả về thành công, Event Publication Registry sẽ nghĩ việc externalize đã hoàn tất dù broker chưa nhận message. Nếu SDK trả về callback, hãy chuyển callback đó thành `CompletableFuture` và hoàn tất future đúng theo kết quả broker.
+The adapter must propagate synchronous or asynchronous failures into a failed state on the future. If the adapter swallows an exception and returns success, the Event Publication Registry will think externalization succeeded even though the broker never received the message. If the SDK uses callbacks, bridge that callback into a `CompletableFuture` and complete the future strictly according to the broker's outcome.
 
-## 6. Hiểu target, topic, exchange và destination
+## 6. Understanding Target, Topic, Exchange, and Destination
 
-Target là tên logic được khai báo ở lớp event. Adapter ánh xạ tên logic đó sang khái niệm của broker:
+A target is a logical name declared at the event layer. The adapter maps that logical name to a broker concept:
 
-| Khái niệm logic | Kafka | AMQP | JMS | Spring Messaging |
+| Logical concept | Kafka | AMQP | JMS | Spring Messaging |
 |---|---|---|---|---|
-| Target | Topic | Target logic được adapter diễn giải để định tuyến | Queue hoặc destination | Tên bean `MessageChannel` |
-| Routing key | Message key | Key/routing information được ánh xạ thành AMQP routing key | Không hỗ trợ | Header `springModulith_routingTarget` cho downstream xử lý |
-| Phân phối | Topic, partition và consumer group | Exchange, binding và queue | Destination và subscription | Channel và flow cấu hình |
+| Target | Topic | Logical target interpreted by the adapter for routing | Queue or destination | `MessageChannel` bean name |
+| Routing key | Message key | Key/routing information mapped to AMQP routing key | Not supported | `springModulith_routingTarget` header for downstream processing |
+| Distribution | Topic, partition, and consumer group | Exchange, binding, and queue | Destination and subscription | Channel and configured flow |
 
-Với AMQP, thông tin định tuyến không tự tạo exchange, queue hoặc binding. Quản trị viên hoặc cấu hình hạ tầng phải tạo topology tương ứng. Hãy xác nhận adapter đang dùng exchange và routing key nào, rồi kiểm tra exchange, binding và queue để message thực sự tới consumer mong đợi.
+With AMQP, routing information does not automatically create exchanges, queues, or bindings. Administrators or infrastructure configuration must provision the corresponding topology. Verify which exchange and routing key the adapter uses, then inspect exchanges, bindings, and queues so messages actually reach the expected consumers.
 
-Với Kafka, topic phải tồn tại hoặc broker/client được cấu hình cho phép tạo topic tự động theo chính sách môi trường. Key ảnh hưởng tới phân vùng và thứ tự trong partition. Thứ tự toàn cục giữa nhiều partition không được bảo đảm.
+With Kafka, the topic must exist or the broker/client must be configured to allow auto-creation per environment policy. The key affects partitioning and ordering within a partition. Global ordering across multiple partitions is not guaranteed.
 
-Với JMS, target phải ánh xạ tới destination phù hợp với queue/topic mode của ứng dụng. Vì adapter không hỗ trợ routing key, không dựa vào key để phân phối message.
+With JMS, the target must map to a destination matching the application's queue/topic mode. Since the adapter does not support routing keys, do not rely on keys for message distribution.
 
-Với Spring Messaging, target trỏ tới bean `MessageChannel`. Adapter chuyển routing information trong header `springModulith_routingTarget`; một Spring Integration `IntegrationFlow` hoặc thành phần downstream có thể dùng header đó để quyết định bước tiếp theo.
+With Spring Messaging, the target points to a `MessageChannel` bean. The adapter passes routing information in the `springModulith_routingTarget` header; a Spring Integration `IntegrationFlow` or downstream component can use that header to decide the next step.
 
-## 7. Kết hợp adapter với Event Publication Registry
+## 7. Combining Adapters with the Event Publication Registry
 
-Spring Modulith triển khai externalization native thông qua một transactional event listener ủy quyền việc gửi cho adapter broker. Event Publication Registry ghi nhận publication của externalizer trong transaction phát sinh event nếu ứng dụng đã cấu hình kho lưu trữ publication bền vững. Khi broker xác nhận gửi thành công và listener hoàn tất, publication được đánh dấu hoàn tất. Nếu thao tác gửi lỗi, publication vẫn chưa hoàn tất để ứng dụng có thể phục hồi hoặc gửi lại qua API publication tương ứng.
+Spring Modulith implements native externalization via a transactional event listener that delegates sending to the broker adapter. The Event Publication Registry records the externalizer's publication within the transaction that originates the event if the application has configured a durable publication store. When the broker confirms a successful send and the listener completes, the publication is marked completed. If the send fails, the publication remains incomplete so the application can recover or resend via the corresponding publication API.
 
-Vì vậy, broker adapter cần báo đúng kết quả gửi. Thành công ở đây phải phản ánh kết quả mà client broker trả về theo cấu hình acknowledgement/confirm, không chỉ là việc lời gọi gửi đã được tạo. Khi ứng dụng không cấu hình Event Publication Registry bền vững, khả năng phục hồi sau khi tiến trình dừng sẽ bị giới hạn; hãy xác định rõ mức đảm bảo cần thiết trước khi triển khai.
+Therefore, the broker adapter must accurately report send outcomes. Success here must reflect the result returned by the broker client according to acknowledgement/confirm configuration, not merely that a send call was initiated. When an application does not configure a durable Event Publication Registry, recovery capability after a process shutdown is limited; clearly determine the required level of guarantee before deploying.
 
-Mô hình externalization native dựa trên listener là cách tích hợp đơn giản và hữu ích, nhưng không nên tự động xem nó tương đương một transactional outbox đầy đủ. Khi cần cơ chế outbox chuyên biệt, Spring Modulith 2.1 trở lên có hỗ trợ tích hợp Namastack Outbox và JobRunr. Chế độ outbox được cấu hình bằng:
+The native listener-based externalization model is a simple and useful integration approach, but it should not automatically be treated as equivalent to a full transactional outbox. When a dedicated outbox mechanism is required, Spring Modulith 2.1 and later supports integrating Namastack Outbox and JobRunr. Outbox mode is configured with:
 
 ```properties
 spring.modulith.events.externalization.mode=outbox
 ```
 
-Chế độ này cần dependency và cấu hình outbox tương ứng. Hãy chọn theo yêu cầu atomicity, khối lượng gửi, khả năng vận hành và hạ tầng lưu trữ của ứng dụng. Không bật chế độ outbox chỉ vì có broker; hãy hiểu rõ cách outbox được ghi, lấy ra gửi và đánh dấu hoàn tất trong phiên bản đang dùng.
+This mode requires the corresponding outbox dependencies and configuration. Choose based on the application's atomicity requirements, send volume, operational capabilities, and storage infrastructure. Do not enable outbox mode simply because a broker is present; clearly understand how the outbox is written, polled/dispatched, and marked completed in the version in use.
 
-### Thứ tự gửi và tính song song
+### Send Ordering and Concurrency
 
-Externalization có thể chạy từ nhiều thread, vì vậy message sau có thể tới broker trước message trước nếu các thao tác gửi có thời gian hoàn tất khác nhau. Nếu thứ tự gửi theo thứ tự publication là yêu cầu, Spring Modulith cung cấp thuộc tính:
+Externalization can run from multiple threads, so a later message may arrive at the broker before an earlier message if send operations take different amounts of time to complete. If sending in publication order is required, Spring Modulith provides the property:
 
 ```properties
 spring.modulith.events.externalization.serialize-externalization=true
 ```
 
-Thuộc tính này tuần tự hóa tương tác externalization theo cơ chế hỗ trợ của Spring Modulith. Nó có thể làm giảm thông lượng vì chỉ một event được gửi tại một thời điểm. Nếu chỉ cần thứ tự theo aggregate hoặc khách hàng, hãy cân nhắc routing key/partition key ổn định và thiết kế consumer theo thứ tự trong phạm vi đó thay vì tuần tự hóa toàn bộ luồng.
+This property serializes externalization interactions according to Spring Modulith's supported mechanism. It can reduce throughput because only one event is sent at a time. If ordering is only needed per aggregate or per customer, consider stable routing/partition keys and design consumers to enforce order within that scope instead of serializing the entire stream.
 
-## 8. Bảo đảm consumer xử lý an toàn
+## 8. Ensuring Safe Consumer Processing
 
-Adapter có thể gửi lại message khi broker timeout, acknowledgement bị mất hoặc publication được resubmit. Trong một số tình huống, broker đã nhận message nhưng ứng dụng không nhận được phản hồi; lần gửi lại có thể tạo một message trùng. Vì vậy, không nên giả định externalization đảm bảo exactly-once end-to-end.
+An adapter may resend a message when a broker times out, an acknowledgement is lost, or a publication is resubmitted. In some situations, the broker has already received the message, yet the application did not receive the response; a retry may produce a duplicate message. Therefore, do not assume externalization guarantees end-to-end exactly-once delivery.
 
-Consumer cần idempotency. Một cách phổ biến là đưa `eventId` ổn định vào payload và lưu dấu event đã xử lý trong cùng transaction với thay đổi nghiệp vụ của consumer:
+Consumers need idempotency. A common approach is to include a stable `eventId` in the payload and record processed events in the same transaction as the consumer's business state change:
 
 ```java
 @Transactional
@@ -282,85 +282,85 @@ void handle(OrderConfirmed event) {
 }
 ```
 
-Ví dụ giả định `exists` và `record` được bảo vệ bằng unique constraint hoặc thao tác upsert phù hợp. Nếu kiểm tra và ghi nhận không nguyên tử, hai consumer song song có thể cùng xử lý một event. Hãy lưu idempotency key trong cùng transaction với cập nhật nghiệp vụ hoặc dùng cơ chế inbox có khóa duy nhất.
+This example assumes `exists` and `record` are protected by a unique constraint or an appropriate upsert operation. If checking and recording are not atomic, two concurrent consumers could process the same event simultaneously. Store the idempotency key in the same transaction as the business update or use an inbox mechanism with a unique key.
 
-Ngoài idempotency, consumer cần:
+In addition to idempotency, consumers need to:
 
-- Phân biệt lỗi tạm thời và lỗi vĩnh viễn.
-- Có retry với giới hạn và backoff ở phía consumer.
-- Có dead-letter hoặc quy trình xử lý message không thể tiêu thụ.
-- Kiểm tra schema và phiên bản payload trước khi áp dụng thay đổi nghiệp vụ.
-- Ghi nhận correlation ID và event ID để hỗ trợ đối soát.
+- Distinguish between transient errors and permanent errors.
+- Implement consumer-side retries with limits and backoff.
+- Provide a dead-letter or handling workflow for unconsumable messages.
+- Validate schema and payload version before applying business changes.
+- Log correlation ID and event ID to support reconciliation.
 
-## 9. Kiểm thử adapter và luồng externalization
+## 9. Testing Adapters and Externalization Flows
 
-Nên chia kiểm thử thành ba lớp. Unit test kiểm tra mapping, routing key và chuyển đổi kết quả SDK thành future. Integration test với broker kiểm tra topology, serialization, acknowledgement và cấu hình kết nối. Kiểm thử luồng ứng dụng xác nhận event được chọn, externalizer được gọi và publication được đánh dấu hoàn tất hoặc giữ lại khi lỗi.
+Testing should be split into three layers. Unit tests verify mapping, routing keys, and converting SDK results into futures. Integration tests against a broker verify topology, serialization, acknowledgements, and connection configuration. Application flow tests confirm events are selected, the externalizer is invoked, and publications are marked completed or retained on failure.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 |---|---|
-| Event có `@Externalized` | Event được chọn và gửi tới đúng target |
-| Event không được chọn | Không có message gửi tới broker |
-| Mapping payload | Broker nhận DTO đúng schema, không nhận object nội bộ không cần thiết |
-| Routing key | Kafka key hoặc AMQP routing key có giá trị mong đợi |
-| Header | Chỉ chứa metadata được phép và đúng kiểu dữ liệu |
-| Broker xác nhận thành công | Future hoàn tất thành công và publication được đánh dấu hoàn tất |
-| Broker từ chối hoặc timeout | Future thất bại và publication còn khả năng phục hồi |
-| Ứng dụng khởi động lại | Publication chưa hoàn tất được khôi phục theo cấu hình registry |
-| Gửi lại publication | Consumer xử lý trùng an toàn nhờ idempotency |
-| Nhiều event đồng thời | Thứ tự và partitioning đáp ứng yêu cầu đã chọn |
+| Event has `@Externalized` | Event is selected and sent to the correct target |
+| Event is not selected | No message is sent to the broker |
+| Payload mapping | Broker receives DTO matching schema, not unnecessary internal objects |
+| Routing key | Kafka key or AMQP routing key has the expected value |
+| Headers | Only allowed metadata is present with the right data types |
+| Broker confirms success | Future completes successfully and publication is marked completed |
+| Broker rejects or times out | Future fails and publication remains recoverable |
+| Application restarts | Incomplete publications are recovered per registry configuration |
+| Publication resent | Consumer handles duplicates safely via idempotency |
+| Multiple concurrent events | Ordering and partitioning satisfy chosen requirements |
 
-Với Kafka, có thể dùng embedded broker hoặc container test để kiểm tra topic, key và payload. Với AMQP, cần xác nhận exchange, binding, routing key và queue. Với JMS, kiểm tra destination và acknowledgement mode. Không chỉ mock `KafkaTemplate` hoặc `RabbitTemplate` rồi kết luận topology broker đã đúng.
+For Kafka, you can use an embedded broker or test containers to verify topics, keys, and payloads. For AMQP, verify exchanges, bindings, routing keys, and queues. For JMS, verify destinations and acknowledgement modes. Do not merely mock `KafkaTemplate` or `RabbitTemplate` and conclude that broker topology is correct.
 
-## 10. Quan sát adapter trong môi trường thật
+## 10. Observing Adapters in Production
 
-Adapter nằm ở ranh giới giữa ứng dụng và hạ tầng, vì vậy cần có metric và log cho cả kết quả gửi lẫn publication. Nên theo dõi:
+Adapters sit at the boundary between the application and infrastructure, so metrics and logs are needed for both send outcomes and publications. Monitor:
 
-- Số message gửi thành công và thất bại theo target và loại event.
-- Độ trễ từ lúc bắt đầu gửi tới khi broker xác nhận.
-- Số publication externalization chưa hoàn tất và tuổi của publication cũ nhất.
-- Số lần resubmit, số lần gửi timeout và tỷ lệ lỗi theo broker.
-- Kích thước backlog hoặc consumer lag nếu broker cung cấp metric tương ứng.
-- Tỷ lệ lỗi serialization, lỗi schema và lỗi xác thực kết nối.
+- Successful and failed message sends by target and event type.
+- Latency from send initiation to broker acknowledgement.
+- Count of incomplete externalization publications and age of the oldest publication.
+- Resubmit counts, send timeouts, and error rates by broker.
+- Backlog size or consumer lag if the broker exposes corresponding metrics.
+- Serialization error rates, schema errors, and connection authentication errors.
 
-Log nên chứa event type, event ID, target, routing key khi phù hợp, correlation ID, kết quả gửi và mã lỗi của broker. Không ghi toàn bộ payload hoặc credentials. Tránh dùng event ID, order ID hoặc routing key có cardinality lớn làm metric label; dùng chúng trong log/trace và giới hạn metric ở các nhãn như event type, target, outcome và broker.
+Logs should contain event type, event ID, target, routing key when appropriate, correlation ID, send outcome, and broker error code. Do not log full payloads or credentials. Avoid using high-cardinality values like event ID, order ID, or routing keys as metric labels; put those in logs/traces and restrict metric labels to dimensions like event type, target, outcome, and broker.
 
-Khi có lỗi, kiểm tra theo ranh giới: ứng dụng có chọn event không, mapping có tạo payload hợp lệ không, target có tồn tại không, adapter có nhận được acknowledgement không, registry có lưu publication chưa hoàn tất không và consumer có đọc được message không. Cách phân chia này giúp xác định lỗi thuộc module nghiệp vụ, cấu hình externalization, adapter, broker hay consumer.
+When errors occur, inspect across boundaries: did the application select the event, did mapping produce a valid payload, does the target exist, did the adapter receive an acknowledgement, did the registry retain the incomplete publication, and can the consumer read the message. This separation helps pinpoint whether the fault belongs to the business module, externalization configuration, adapter, broker, or consumer.
 
-## 11. Lỗi thường gặp khi tích hợp broker
+## 11. Common Mistakes in Broker Integration
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Module nghiệp vụ gọi trực tiếp `KafkaTemplate` | Nghiệp vụ phụ thuộc vào broker và khó đổi transport | Publish application event; để adapter gửi ra ngoài |
-| Dùng event nội bộ làm wire contract | Refactor nội bộ có thể phá consumer bên ngoài | Tạo integration DTO ổn định và mapping rõ ràng |
-| Nhầm target với queue hoặc exchange đã tồn tại | Message không tới consumer dù lời gọi gửi thành công | Quản lý topology broker và kiểm thử routing |
-| Adapter báo thành công trước broker acknowledgement | Registry đánh dấu hoàn tất dù message chưa được broker nhận | Trả future phản ánh đúng kết quả gửi |
-| Không có publication store bền vững | Khó phục hồi khi ứng dụng dừng giữa lúc gửi | Cấu hình Event Publication Registry phù hợp |
-| Cho rằng registry đảm bảo exactly-once | Consumer có thể nhận message trùng | Dùng event ID và idempotent consumer |
-| Tuần tự hóa mọi message không cần thiết | Giảm throughput và tạo nút thắt | Chọn partition key và phạm vi thứ tự theo nghiệp vụ |
-| Đăng ký đồng thời adapter có sẵn và custom externalizer | Một event có thể được externalize nhiều lần | Chỉ kích hoạt một đường externalization cho mỗi event |
+| Business module calls `KafkaTemplate` directly | Business logic couples to the broker and transport is hard to change | Publish application events; let the adapter send externally |
+| Using internal events as the wire contract | Internal refactoring can break external consumers | Create stable integration DTOs and explicit mappings |
+| Confusing target with existing queue or exchange | Messages never reach consumers despite successful send calls | Manage broker topology and test routing |
+| Adapter reports success before broker acknowledgement | Registry marks completion even though the broker did not receive the message | Return a future reflecting the actual send outcome |
+| No durable publication store | Hard to recover when the application stops mid-send | Configure an appropriate Event Publication Registry |
+| Assuming the registry guarantees exactly-once | Consumers may receive duplicate messages | Use event IDs and idempotent consumers |
+| Serializing every message unnecessarily | Reduces throughput and creates a bottleneck | Choose partition keys and ordering scope by business need |
+| Registering both a built-in adapter and a custom externalizer | An event may be externalized multiple times | Activate only one externalization path per event |
 
-## 12. Quy trình lựa chọn adapter
+## 12. Adapter Selection Workflow
 
 ```mermaid
 flowchart TD
-    A[Module publish integration event] --> B[Chọn event bằng @Externalized/config]
-    B --> C[Mapping payload và metadata]
-    C --> D{Broker có adapter chính thức?}
-    D -->|Có| E[Thêm artifact broker-specific]
-    D -->|Không| F[Triển khai EventExternalizationTransport]
-    F --> G[Đăng ký EventExternalizerModuleListener]
-    E --> H[Ánh xạ target và cấu hình broker]
+    A[Module publishes integration event] --> B[Select event via @Externalized/config]
+    B --> C[Map payload and metadata]
+    C --> D{Does the broker have an official adapter?}
+    D -->|Yes| E[Add broker-specific artifact]
+    D -->|No| F[Implement EventExternalizationTransport]
+    F --> G[Register EventExternalizerModuleListener]
+    E --> H[Map target and configure broker]
     G --> H
-    H --> I[Gửi message và nhận acknowledgement]
-    I --> J{Gửi thành công?}
-    J -->|Có| K[Đánh dấu publication hoàn tất]
-    J -->|Không| L[Giữ publication để phục hồi]
-    L --> M[Retry có giới hạn và consumer idempotent]
+    H --> I[Send message and receive acknowledgement]
+    I --> J{Send succeeded?}
+    J -->|Yes| K[Mark publication completed]
+    J -->|No| L[Retain publication for recovery]
+    L --> M[Bounded retry and idempotent consumer]
 ```
 
-Hãy để module nghiệp vụ chỉ công bố sự kiện có ý nghĩa. Chọn adapter chính thức khi có hỗ trợ; chỉ triển khai transport riêng khi có lý do rõ ràng. Xác định target, mapping, key và header như một phần của hợp đồng tích hợp. Sau đó cấu hình publication registry hoặc outbox theo mức đảm bảo cần thiết, kiểm thử acknowledgement và khả năng phục hồi, đồng thời làm consumer idempotent để message gửi lại không tạo tác động nghiệp vụ trùng lặp.
+Let business modules only publish meaningful events. Choose an official adapter when supported; only implement a custom transport when there is a clear reason. Define target, mapping, key, and headers as part of the integration contract. Then configure the publication registry or outbox according to the required guarantees, test acknowledgements and recovery, and make consumers idempotent so resent messages never create duplicate business side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [EventExternalizationTransport API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/support/EventExternalizationTransport.html)

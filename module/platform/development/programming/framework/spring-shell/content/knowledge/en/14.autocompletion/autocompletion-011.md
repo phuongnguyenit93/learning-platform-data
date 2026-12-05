@@ -1,58 +1,58 @@
-# Giới hạn thời gian, số kết quả và dữ liệu nhạy cảm trong gợi ý
+# Limiting Latency, Result Counts, and Sensitive Data in Suggestions
 
-Tự hoàn thành giúp người dùng khám phá command và giá trị option nhanh hơn, nhưng mỗi lần nhấn Tab có thể kích hoạt việc tìm kiếm dữ liệu. Nếu provider gọi database hoặc dịch vụ từ xa, một truy vấn chậm có thể làm terminal đứng lại; trả về quá nhiều kết quả khiến danh sách khó dùng; và đưa dữ liệu nhạy cảm vào gợi ý có thể làm lộ thông tin ngay trên màn hình hoặc trong command buffer.
+Autocompletion helps users discover commands and option values faster, yet every Tab press can trigger a data lookup. If a provider calls a database or remote service, a slow query can freeze the terminal; returning too many results makes the list hard to use; and placing sensitive data in suggestions can expose information directly on screen or in the command buffer.
 
-Trong Spring Shell 4.x, `CompletionProvider` nhận `CompletionContext` và trả về danh sách `CompletionProposal`. API này tập trung vào việc tạo gợi ý; nó không tự đặt timeout cho truy vấn, không giới hạn số proposal và không tự lọc dữ liệu theo quyền của người dùng. Các giới hạn đó cần được thiết kế trong provider và dịch vụ cung cấp dữ liệu. Bài viết trình bày cách đặt ngân sách thời gian, giới hạn số kết quả, bảo vệ dữ liệu và kiểm thử hành vi autocomplete.
+In Spring Shell 4.x, `CompletionProvider` receives a `CompletionContext` and returns a list of `CompletionProposal` instances. This API focuses on generating proposals; it does not automatically set query timeouts, cap the number of proposals, or filter data by user permissions. Those bounds must be designed into the provider and its backing data service. This article explains how to set time budgets, limit result counts, protect data, and test autocomplete behavior.
 
-## 1. Hiểu đường đi của một lần nhấn Tab
+## 1. Understanding the Path of a Single Tab Press
 
-Trong JLine-based Shell, người dùng có thể nhấn Tab khi đang nhập command để yêu cầu Spring Shell đề xuất phần còn thiếu. Spring Shell dùng completion provider mặc định cho command và option; ứng dụng có thể đăng ký `CompletionProvider` tùy chỉnh ở cấp command.
+In a JLine-based shell, users can press Tab while typing a command to ask Spring Shell to propose the missing part. Spring Shell uses a default completion provider for commands and options; applications can register a custom `CompletionProvider` at the command level.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```text
-Người dùng nhấn Tab
+User presses Tab
         |
         v
-JLine lấy input buffer và vị trí con trỏ
+JLine reads input buffer and cursor position
         |
         v
-Spring Shell tạo CompletionContext
+Spring Shell creates CompletionContext
         |
         v
-CompletionProvider đọc ngữ cảnh và prefix
+CompletionProvider reads context and prefix
         |
         v
-Tra cứu dữ liệu / lọc theo người dùng / giới hạn kết quả
+Data lookup / user filtering / result cap
         |
         v
-Trả List<CompletionProposal>
+Returns List<CompletionProposal>
         |
         v
-JLine hiển thị danh sách gợi ý
+JLine displays suggestion list
 ```
 
-`CompletionProvider` là functional interface mở rộng `Function<CompletionContext, List<CompletionProposal>>`. Do đó, lời gọi provider là đồng bộ: nó phải trả về danh sách proposal. Không có tham số timeout hoặc `maxResults` được Spring Shell tự áp dụng trong interface này. Nếu provider gọi I/O chậm, thao tác hoàn thành có thể bị chậm theo.
+`CompletionProvider` is a functional interface extending `Function<CompletionContext, List<CompletionProposal>>`. Consequently, provider calls are synchronous: they must return a list of proposals. Spring Shell does not enforce a built-in timeout parameter or `maxResults` in this interface. If a provider performs slow I/O, completion slows down with it.
 
-Autocomplete chủ yếu phục vụ shell tương tác dựa trên JLine. Khi ứng dụng chạy non-interactive hoặc qua script, không nên giả định người dùng có thể nhấn Tab trong cùng cách thức; cần kiểm thử riêng luồng chạy và tích hợp completion ở shell hệ điều hành nếu có yêu cầu.
+Autocomplete primarily serves the JLine-based interactive shell. When an application runs non-interactively or via scripts, do not assume users can press Tab in the same way; test execution flows separately and integrate OS shell completion if required.
 
-## 2. Đặt ngân sách thời gian cho mỗi lần hoàn thành
+## 2. Setting a Time Budget per Completion
 
-Người dùng thường nhấn Tab nhiều lần liên tiếp khi gõ. Provider nên trả lời nhanh và có giới hạn thời gian rõ ràng. Một truy vấn autocomplete không nên chờ vô hạn để lấy dữ liệu hoàn hảo.
+Users frequently press Tab several times in a row while typing. A provider should respond quickly with a clear time bound. An autocomplete query should never wait indefinitely for perfect data.
 
-Các nguyên tắc nên áp dụng:
+Recommended principles:
 
-- **Đặt timeout ở nơi thực hiện I/O:** cấu hình connect timeout và request/read timeout cho HTTP client; cấu hình timeout truy vấn hoặc statement timeout cho database.
-- **Dùng ngân sách nhỏ:** chọn timeout theo trải nghiệm terminal và độ trễ hệ thống. Ví dụ, một ứng dụng có thể đặt mục tiêu khoảng 100–200 ms cho một lần tra cứu nhanh; đây là ngân sách thiết kế cần đo thực tế, không phải giá trị mặc định của Spring Shell.
-- **Không chờ retry nhiều lần:** retry có thể nhân thời gian chờ và khiến mỗi lần nhấn Tab làm nghẽn shell. Nếu cần retry, giới hạn rất chặt hoặc bỏ retry trong đường autocomplete.
-- **Fallback an toàn:** khi timeout hoặc dịch vụ gợi ý tạm thời không sẵn sàng, trả danh sách rỗng hoặc dữ liệu cache còn hợp lệ. Người dùng vẫn có thể nhập giá trị đầy đủ bằng tay.
-- **Giữ provider nhẹ:** không chạy tác vụ nghiệp vụ, không tải toàn bộ entity graph và không thực hiện thao tác có side effect.
+- **Enforce timeouts where I/O happens:** configure connect timeouts and request/read timeouts on HTTP clients; configure query or statement timeouts on databases.
+- **Use a small budget:** pick a timeout aligned with terminal UX and system latency. For example, an application might target around 100–200 ms for a fast lookup; this is a design budget to measure in practice, not a Spring Shell default.
+- **Avoid multi-retry loops:** retries multiply wait times and let every Tab press stall the shell. If retries are needed at all, bound them tightly or omit retries on the autocomplete path.
+- **Safe fallback:** when a timeout occurs or the suggestion service is temporarily unavailable, return an empty list or still-valid cached data. Users can still enter the full value manually.
+- **Keep the provider lightweight:** do not run business operations, load full entity graphs, or perform side effects.
 
-Timeout phải được áp dụng ở client hoặc repository thực hiện truy vấn. Chỉ đo thời gian bằng `System.nanoTime()` sau khi lời gọi đã hoàn tất không ngăn được provider treo lâu; đó chỉ là đo lường, không phải timeout.
+Timeouts must be applied at the client or repository executing the query. Merely measuring elapsed time with `System.nanoTime()` after a call finishes does not stop a provider from hanging; that is measurement, not a timeout.
 
-### Ví dụ hợp đồng dịch vụ có timeout
+### Example Service Contract with Timeout
 
-Có thể định nghĩa một dịch vụ tra cứu gợi ý với giới hạn kết quả và thời gian rõ ràng:
+You can define a suggestion lookup service with explicit result and time bounds:
 
 ```java
 public interface DocumentSuggestionService {
@@ -65,28 +65,28 @@ public interface DocumentSuggestionService {
 }
 ```
 
-Hợp đồng này yêu cầu implementation:
+This contract requires the implementation to:
 
-1. Chỉ tìm tài liệu mà `principalId` được phép nhìn thấy.
-2. Lọc theo `prefix` ngay tại nguồn dữ liệu.
-3. Áp dụng `limit` trong câu truy vấn, không tải toàn bộ rồi mới cắt danh sách.
-4. Thiết lập deadline thực tế cho truy vấn hoặc lời gọi HTTP.
-5. Ném exception timeout có kiểu rõ ràng hoặc trả kết quả rỗng theo quy ước thống nhất.
+1. Search only documents that `principalId` is allowed to view.
+2. Filter by `prefix` directly at the data source.
+3. Apply `limit` in the query rather than loading everything and truncating afterward.
+4. Establish a real deadline for the query or HTTP call.
+5. Throw a clearly typed timeout exception or return empty results per a consistent convention.
 
-`Duration timeout` trong ví dụ là tham số của abstraction do ứng dụng tự định nghĩa; Spring Shell không tự đọc tham số này. Implementation cần chuyển nó thành timeout mà driver hoặc HTTP client thực sự hỗ trợ.
+`Duration timeout` in the example is an application-defined abstraction parameter; Spring Shell does not read this parameter automatically. The implementation must translate it into timeouts that the driver or HTTP client actually enforces.
 
-## 3. Chỉ truy vấn khi prefix đủ dài
+## 3. Query Only When the Prefix Is Long Enough
 
-Một prefix quá ngắn thường khớp với rất nhiều bản ghi. Nếu tìm kiếm từ một ký tự, provider có thể phải đọc một tập kết quả lớn và tạo danh sách ít hữu ích.
+An overly short prefix often matches very many records. Searching from a single character may force the provider to scan a large result set and produce an unhelpful list.
 
-Hãy đặt ngưỡng tối thiểu phù hợp với dữ liệu:
+Set a minimum threshold suited to your data:
 
-- Với mã định danh có cấu trúc, có thể yêu cầu 2–3 ký tự đầu.
-- Với enum hoặc tập lựa chọn nhỏ cố định, không cần ngưỡng prefix vì dữ liệu đã giới hạn.
-- Với tên người dùng, email hoặc dữ liệu riêng tư, không nên bật gợi ý rộng chỉ vì prefix đủ dài; phải xét quyền và chính sách riêng tư trước.
-- Nếu người dùng xóa prefix về rỗng, trả danh sách rỗng thay vì truy vấn toàn bộ tài nguyên.
+- For structured identifiers, you can require the first 2–3 characters.
+- For enums or small fixed option sets, no prefix threshold is needed since the dataset is already bounded.
+- For usernames, emails, or private data, do not enable broad suggestions simply because the prefix is long enough; check permissions and privacy policies first.
+- If the user deletes the prefix back to empty, return an empty list instead of querying all resources.
 
-Ví dụ:
+Example:
 
 ```java
 private static final int MIN_PREFIX_LENGTH = 2;
@@ -96,18 +96,18 @@ if (prefix == null || prefix.strip().length() < MIN_PREFIX_LENGTH) {
 }
 ```
 
-Ngưỡng này giúp giảm tải và hạn chế việc lộ danh sách tài nguyên khi người dùng chưa cung cấp đủ ngữ cảnh. Không xem nó là cơ chế bảo mật: mọi truy vấn vẫn phải được giới hạn theo principal, tenant và quyền truy cập.
+This threshold reduces load and limits resource list exposure when the user has not provided enough context. Do not treat it as a security mechanism: every query must still be scoped by principal, tenant, and access permissions.
 
-## 4. Giới hạn số proposal ở cả truy vấn và provider
+## 4. Limiting Proposal Counts in Both Queries and Providers
 
-Một completion list quá dài khó điều hướng và tốn thời gian truy vấn, chuyển đổi, sắp xếp và hiển thị. Hãy đặt một giới hạn nhỏ, ổn định, ví dụ 10–20 kết quả cho danh sách tên tài nguyên.
+An overly long completion list is hard to navigate and wastes time querying, mapping, sorting, and rendering. Set a small, stable limit—such as 10–20 results for resource name lists.
 
-Giới hạn cần được áp dụng ở hai nơi:
+Limits should be applied in two places:
 
-1. **Nguồn dữ liệu:** database dùng `LIMIT`/`FETCH FIRST`, `Pageable` hoặc cơ chế tương ứng; API từ xa nhận tham số page size hoặc limit.
-2. **Provider:** giới hạn lần cuối trước khi trả về `List<CompletionProposal>` để bảo vệ shell nếu service trả quá nhiều kết quả do lỗi hoặc thay đổi implementation.
+1. **Data source:** databases use `LIMIT`/`FETCH FIRST`, `Pageable`, or equivalent; remote APIs take a page size or limit parameter.
+2. **Provider:** apply a final cap before returning `List<CompletionProposal>` to protect the shell if the service returns too many results due to a bug or implementation change.
 
-Ví dụ truy vấn database theo ý tưởng:
+Conceptual database query example:
 
 ```sql
 SELECT public_id, display_name
@@ -119,13 +119,13 @@ ORDER BY normalized_name, public_id
 FETCH FIRST :limit ROWS ONLY
 ```
 
-Tên cột và cú pháp phân trang tùy hệ quản trị dữ liệu. Điểm quan trọng là lọc quyền, prefix, thứ tự và số lượng ngay trong truy vấn. `stream().limit(20)` sau khi tải hàng trăm nghìn bản ghi không giải quyết được chi phí ở database hoặc mạng.
+Column names and pagination syntax depend on the database engine. The key point is enforcing permissions, prefix filtering, ordering, and result limits inside the query itself. Calling `stream().limit(20)` after loading hundreds of thousands of rows does not eliminate database or network overhead.
 
-Nên sắp xếp ổn định, chẳng hạn theo tên chuẩn hóa rồi theo ID công khai. Kết quả ổn định giúp người dùng dự đoán lựa chọn và tránh danh sách thay đổi tùy thứ tự trả về ngẫu nhiên.
+Use deterministic ordering, such as normalized name followed by public ID. Stable results help users predict choices and avoid lists shifting due to arbitrary return order.
 
-## 5. Triển khai `CompletionProvider` có timeout và giới hạn
+## 5. Implementing a `CompletionProvider` with Timeouts and Limits
 
-Ví dụ sau dùng một service abstraction có trách nhiệm áp dụng timeout và giới hạn truy vấn. `CurrentUserProvider` là thành phần của ứng dụng, cung cấp principal hiện tại sau khi xác thực.
+The following example uses a service abstraction responsible for enforcing timeouts and query limits. `CurrentUserProvider` is an application component supplying the currently authenticated principal.
 
 ```java
 import java.time.Duration;
@@ -192,7 +192,7 @@ public class DocumentCompletionProvider implements CompletionProvider {
 }
 ```
 
-Gắn provider vào command:
+Attaching the provider to the command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -218,22 +218,22 @@ public class DocumentCommands {
 }
 ```
 
-Các kiểu `DocumentSuggestionService`, `DocumentSuggestion`, `CurrentUserProvider`, `CompletionLookupTimeoutException` và `CompletionLookupUnavailableException` là abstraction/kiểu của ứng dụng trong ví dụ. Implementation của `DocumentSuggestionService` phải bảo đảm timeout và truy vấn có giới hạn như hợp đồng ở phần trước. Tên option và cách trích prefix cần được điều chỉnh theo command context thực tế; `CompletionContext` cung cấp current word, vị trí con trỏ, option và command đang được hoàn thành.
+Types such as `DocumentSuggestionService`, `DocumentSuggestion`, `CurrentUserProvider`, `CompletionLookupTimeoutException`, and `CompletionLookupUnavailableException` are application abstractions/types in the example. The `DocumentSuggestionService` implementation must enforce timeouts and bounded queries as specified in the earlier contract. Option names and prefix extraction must match the actual command context; `CompletionContext` provides the current word, cursor position, option, and command being completed.
 
-Ví dụ proposal ở trên giả định người dùng hoàn thành option theo dạng `--document-id=prefix`. Nếu CLI cho phép cú pháp tách token `--document-id prefix`, provider cần dùng `CompletionContext.getCommandOption()` cùng vị trí từ hiện tại để chỉ trả giá trị ID, không chèn lại tên option vào vị trí value. Với command có nhiều option cần gợi ý khác nhau, hãy phân nhánh theo option trong context thay vì chỉ dựa vào nội dung chuỗi hiện tại.
+The proposal example above assumes the user completes the option in `--document-id=prefix` form. If the CLI permits separate-token syntax `--document-id prefix`, the provider should use `CompletionContext.getCommandOption()` along with the current word index to return only the ID value without re-inserting the option name at the value position. For commands with multiple options requiring distinct suggestions, branch on the option in context rather than relying solely on the current string content.
 
-`CompletionProposal` tách riêng:
+`CompletionProposal` separates:
 
-- `value`: chuỗi sẽ được chèn vào input khi người dùng chọn proposal.
-- `displayText`: nội dung hiển thị trong danh sách.
-- `description`: mô tả bổ sung.
-- `category`: nhóm của proposal nếu cần.
+- `value`: string inserted into the input when the user selects the proposal.
+- `displayText`: text displayed in the list.
+- `description`: additional description.
+- `category`: proposal group if needed.
 
-Không nhầm `displayText` đã được che với `value` đã an toàn. `value` vẫn được chèn vào command buffer và có thể được lưu trong history hoặc log tùy cấu hình terminal.
+Do not confuse a masked `displayText` with a safe `value`. `value` is still inserted into the command buffer and may be saved in history or logs depending on terminal configuration.
 
-## 6. Giới hạn thời gian khi gọi HTTP hoặc database
+## 6. Enforcing Time Limits on HTTP or Database Calls
 
-Nếu suggestion service gọi một API từ xa, hãy cấu hình timeout trên HTTP client thay vì dựa vào timeout giả định ở provider. Ví dụ với Java `HttpClient`:
+If a suggestion service calls a remote API, configure timeouts on the HTTP client rather than relying on an assumed timeout in the provider. Example with Java `HttpClient`:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -249,52 +249,52 @@ HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 ```
 
-`connectTimeout` giới hạn thời gian thiết lập kết nối; `HttpRequest.timeout` giới hạn thời gian chờ phản hồi cho request. Khi timeout, implementation cần chuyển lỗi tương ứng thành `CompletionLookupTimeoutException` hoặc kết quả rỗng theo hợp đồng của ứng dụng. Không ghi URL chứa query nhạy cảm hoặc response body chứa dữ liệu cá nhân vào log autocomplete.
+`connectTimeout` limits connection establishment time; `HttpRequest.timeout` limits how long to wait for a response to the request. On timeout, the implementation should translate the error into `CompletionLookupTimeoutException` or empty results per the application's contract. Never write URLs containing sensitive query parameters or response bodies containing personal data into autocomplete logs.
 
-Với database, cấu hình query timeout hoặc statement timeout qua JDBC/ORM/driver phù hợp. Timeout ở tầng connection pool chỉ giới hạn việc chờ lấy connection; nó không nhất thiết giới hạn thời gian thực thi SQL. Hãy xác định rõ timeout nào đang bảo vệ từng đoạn của đường gọi.
+For databases, configure query or statement timeouts via the appropriate JDBC/ORM/driver settings. Connection pool timeouts only cap waiting to acquire a connection; they do not necessarily bound SQL execution time. Clearly identify which timeout protects each segment of the call path.
 
-Nếu dùng `Future.get(timeout, unit)` để giới hạn một tác vụ đồng bộ, cần dùng executor có số thread và queue hữu hạn, hủy tác vụ khi hết hạn và bảo đảm client bên dưới cũng có timeout. `Future.cancel(true)` chỉ gửi tín hiệu interrupt; nó không bảo đảm một truy vấn I/O sẽ dừng nếu driver không hỗ trợ hủy.
+If using `Future.get(timeout, unit)` to bound a synchronous task, use an executor with a bounded thread count and queue, cancel the task upon expiration, and ensure the underlying client also has a timeout. `Future.cancel(true)` only sends an interrupt signal; it does not guarantee an I/O query will abort if the driver does not support cancellation.
 
-## 7. Dùng cache có phạm vi và thời hạn rõ ràng
+## 7. Using Caches with Clear Scope and Expiration
 
-Cache giúp giảm truy vấn lặp lại khi người dùng nhấn Tab liên tục với cùng prefix. Tuy nhiên, cache autocomplete có thể làm lộ dữ liệu nếu key không bao gồm danh tính hoặc tenant.
+Caching helps reduce repeated queries when users press Tab consecutively with the same prefix. However, an autocomplete cache can leak data if the key omits identity or tenant information.
 
-Một cache key phù hợp thường bao gồm:
+A proper cache key typically includes:
 
-- Principal hoặc subject đã xác thực.
-- Tenant/workspace hiện tại.
-- Loại tài nguyên và quyền lọc liên quan.
-- Prefix đã chuẩn hóa.
-- Phiên bản quyền hoặc scope nếu quyền có thể thay đổi trong thời gian cache.
+- Authenticated principal or subject.
+- Current tenant/workspace.
+- Resource type and relevant permission filters.
+- Normalized prefix.
+- Permission version or scope if permissions can change during the cache window.
 
-Các nguyên tắc:
+Principles:
 
-1. Đặt TTL ngắn theo độ mới cần thiết, ví dụ vài giây đến vài chục giây cho dữ liệu thường thay đổi.
-2. Giới hạn số entry và kích thước cache để tránh tăng bộ nhớ theo số prefix.
-3. Không dùng chung cache giữa người dùng hoặc tenant nếu kết quả phụ thuộc quyền.
-4. Xóa hoặc làm mất hiệu lực cache khi logout, đổi tenant, đổi role hoặc quyền tài nguyên bị thu hồi nếu hệ thống yêu cầu phản ánh ngay.
-5. Không cache secret, token, mật khẩu hoặc giá trị credential.
-6. Không coi cache là nguồn quyết định authorization; khi người dùng chọn giá trị, service phải kiểm tra quyền lại.
+1. Set a short TTL matched to freshness needs, such as a few seconds to tens of seconds for frequently changing data.
+2. Bound entry counts and cache size to prevent memory growth across prefixes.
+3. Never share caches across users or tenants when results depend on permissions.
+4. Evict or invalidate cache entries on logout, tenant switch, role change, or permission revocation if immediate reflection is required.
+5. Never cache secrets, tokens, passwords, or credential values.
+6. Never treat cache entries as authorization decisions; when a user picks a value, the service must re-check permissions.
 
-Cache chỉ là tối ưu hiệu năng. Nếu cache miss, provider vẫn phải tuân theo timeout và result limit. Nếu cache entry hết hạn, fallback không nên làm lộ dữ liệu cũ của principal khác.
+Caching is strictly a performance optimization. On a cache miss, the provider must still obey timeouts and result limits. When a cache entry expires, fallbacks must never expose stale data belonging to another principal.
 
-## 8. Không đưa dữ liệu nhạy cảm vào proposal
+## 8. Never Put Sensitive Data in Proposals
 
-Completion list có thể xuất hiện trên màn hình, trong command buffer, shell history, log, bản ghi terminal hoặc ảnh chụp màn hình. Do đó, không được dùng autocomplete làm kênh phân phối secret.
+Completion lists can appear on screen, in command buffers, shell history, logs, terminal recordings, or screenshots. Therefore, never use autocomplete as a channel to distribute secrets.
 
-Không gợi ý các giá trị như:
+Never suggest values such as:
 
-- Mật khẩu, API key, access token, refresh token, session ID hoặc private key.
-- Connection string có username/password.
-- Mã khôi phục, mã OTP hoặc credential tạm thời.
-- Giá trị bí mật trong environment variable hoặc file cấu hình.
-- Thông tin cá nhân hoặc dữ liệu khách hàng mà principal hiện tại không được phép xem.
+- Passwords, API keys, access tokens, refresh tokens, session IDs, or private keys.
+- Connection strings containing usernames/passwords.
+- Recovery codes, OTP codes, or temporary credentials.
+- Secret values from environment variables or configuration files.
+- Personal information or customer data that the current principal is not permitted to view.
 
-Với dữ liệu tài nguyên, hãy chỉ gợi ý bản ghi mà người dùng có quyền truy cập. Tốt nhất, áp dụng điều kiện tenant, owner, ACL và trạng thái bản ghi ngay trong truy vấn. Không lấy toàn bộ tên tài liệu rồi mới lọc quyền trong bộ nhớ; cách đó vừa tốn tài nguyên vừa có thể tạo side channel qua số lượng hoặc thời gian phản hồi.
+For resource data, suggest only records the user is authorized to access. Preferably, apply tenant, owner, ACL, and record status conditions directly in the query. Do not fetch all document names and filter permissions in memory afterward; doing so wastes resources and can create side channels through result counts or response timing.
 
-Nếu cần hiển thị tài nguyên, dùng `publicId` hoặc identifier không nhạy cảm làm `value`, và một nhãn an toàn làm `displayText`. `description` và `category` cũng phải được rà soát vì chúng có thể chứa tên khách hàng, email, đường dẫn nội bộ hoặc trạng thái riêng tư.
+When displaying resources, use a `publicId` or non-sensitive identifier as `value`, and a safe label as `displayText`. Review `description` and `category` as well, since they may contain customer names, emails, internal paths, or private statuses.
 
-Ví dụ:
+Example:
 
 ```java
 new CompletionProposal(document.publicId())
@@ -302,7 +302,7 @@ new CompletionProposal(document.publicId())
         .description("Accessible document");
 ```
 
-Không nên viết:
+Avoid writing:
 
 ```java
 new CompletionProposal(document.apiToken())
@@ -310,13 +310,13 @@ new CompletionProposal(document.apiToken())
         .description(document.connectionString());
 ```
 
-Che một phần `displayText` không bảo vệ được nếu `value` vẫn chứa secret. Nếu một giá trị cần được giữ bí mật, đừng đưa nó vào proposal ở bất kỳ trường nào.
+Partially masking `displayText` offers no protection if `value` still contains a secret. If a value must remain secret, exclude it from every field of the proposal.
 
-## 9. Lọc theo quyền trước khi giới hạn kết quả
+## 9. Filter by Permissions Before Limiting Results
 
-Thứ tự lọc quan trọng. Truy vấn nên áp dụng principal/tenant/ACL trước, sau đó lọc prefix, sắp xếp và giới hạn kết quả. Nếu lấy top 20 bản ghi toàn hệ thống rồi mới lọc quyền, người dùng có thể nhận ít hơn 20 gợi ý dù còn tài nguyên hợp lệ; nghiêm trọng hơn, logic phân trang và cache có thể vô tình tiết lộ thông tin về bản ghi không được phép xem.
+Filtering order matters. Queries should apply principal/tenant/ACL scopes first, then prefix matching, sorting, and result limiting. If you fetch the system-wide top 20 records and filter permissions afterward, users may receive fewer than 20 suggestions even when valid resources remain; worse, pagination and caching logic can inadvertently leak information about unauthorized records.
 
-Thứ tự đề xuất:
+Recommended order:
 
 ```text
 Principal + tenant + authorization scope
@@ -337,90 +337,90 @@ Principal + tenant + authorization scope
       Final defensive limit (N)
 ```
 
-Ngay cả khi suggestion đã được lọc, command thực thi vẫn phải kiểm tra quyền trên ID được gửi. Người dùng có thể sửa command buffer bằng tay, gọi một ID không nằm trong danh sách hoặc dùng giá trị cũ sau khi quyền bị thu hồi. Autocomplete chỉ hỗ trợ khám phá; nó không phải cơ chế authorization.
+Even after suggestions are filtered, command execution must still verify permissions for the submitted ID. Users can edit the command buffer manually, pass an ID not in the list, or reuse an old value after permissions were revoked. Autocomplete only aids discovery; it is not an authorization mechanism.
 
-## 10. Tránh log và telemetry làm lộ dữ liệu
+## 10. Prevent Logs and Telemetry from Leaking Data
 
-Provider có thể được gọi rất thường xuyên. Log toàn bộ `CompletionContext`, prefix hoặc danh sách proposal sẽ tạo nhiều dữ liệu và có thể vô tình lưu thông tin nhạy cảm.
+Providers can be invoked very frequently. Logging full `CompletionContext` objects, prefixes, or proposal lists generates high log volume and can inadvertently store sensitive information.
 
-Nên ghi các số liệu tổng hợp:
+Log aggregate metrics instead:
 
-- Tên provider/command.
-- Thời gian xử lý theo bucket hoặc histogram.
-- Số proposal trả về.
-- Tỷ lệ timeout, lỗi dịch vụ và cache hit/miss.
-- Kết quả có bị cắt bởi giới hạn hay không.
+- Provider/command name.
+- Processing latency in buckets or histograms.
+- Number of returned proposals.
+- Timeout, service error, and cache hit/miss rates.
+- Whether results were truncated by the limit.
 
-Tránh ghi:
+Avoid logging:
 
-- Raw input buffer hoặc toàn bộ `CompletionContext`.
-- Prefix chứa email, mã khách hàng, token hoặc dữ liệu người dùng.
-- Toàn bộ `CompletionProposal.value`, `displayText` hoặc `description`.
-- Response body từ dịch vụ gợi ý.
+- Raw input buffers or entire `CompletionContext` instances.
+- Prefixes containing emails, customer codes, tokens, or user data.
+- Full `CompletionProposal.value`, `displayText`, or `description` fields.
+- Response bodies from suggestion services.
 
-Nếu cần correlation ID để điều tra, dùng ID ngẫu nhiên không mang thông tin nhận dạng và tuân theo chính sách lưu log của ứng dụng. Telemetry nên cho biết provider chậm ở đâu mà không cần thu thập nội dung người dùng đang gõ.
+If a correlation ID is needed for troubleshooting, use a random non-identifying ID and follow your application's log retention policy. Telemetry should show where a provider is slow without collecting what users are typing.
 
-## 11. Những lỗi thường gặp
+## 11. Common Errors
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Error | Consequence | Resolution |
 |---|---|---|
-| Provider gọi API không timeout | Nhấn Tab có thể treo terminal | Đặt connect/request timeout ở HTTP client |
-| Chỉ đo thời gian sau khi query hoàn tất | Không giới hạn được thời gian chờ | Dùng timeout thật ở client/driver |
-| Tải tất cả bản ghi rồi dùng `limit()` | Tốn database, mạng và bộ nhớ | Đưa limit vào câu truy vấn |
-| Trả hàng trăm proposal | Danh sách khó sử dụng và chậm | Chọn giới hạn nhỏ, ổn định như 10–20 |
-| Truy vấn khi prefix rỗng | Có thể trả toàn bộ tài nguyên | Yêu cầu prefix tối thiểu hoặc trả rỗng |
-| Cache chỉ theo prefix | Dữ liệu người dùng A có thể xuất hiện cho B | Đưa principal, tenant và scope vào cache key |
-| Chỉ che `displayText` | `value` hoặc description vẫn có thể lộ secret | Không đưa secret vào bất kỳ trường proposal nào |
-| Lấy dữ liệu trước rồi mới lọc ACL | Có nguy cơ rò rỉ qua kết quả hoặc timing | Lọc quyền ngay trong truy vấn nguồn |
-| Tin rằng gợi ý đồng nghĩa với được phép | Người dùng có thể gọi ID khác bằng tay | Kiểm tra quyền lại trong command/service |
-| Log toàn bộ context và proposals | Log lưu prefix và dữ liệu riêng tư | Chỉ log metric tổng hợp, không log giá trị |
-| Retry nhiều lần trong mỗi lần Tab | Tăng độ trễ và tải dịch vụ | Bỏ retry hoặc giới hạn nghiêm ngặt |
+| Provider calls API without timeout | Pressing Tab can hang the terminal | Configure connect/request timeouts on the HTTP client |
+| Only measuring duration after query completes | Does not limit wait time | Enforce real timeouts on the client/driver |
+| Loading all records then calling `limit()` | Wastes database, network, and memory | Push the limit into the query |
+| Returning hundreds of proposals | List is unwieldy and slow | Choose a small, stable cap such as 10–20 |
+| Querying on an empty prefix | Can return the entire resource set | Require a minimum prefix or return empty |
+| Caching solely by prefix | User A's data can appear to User B | Include principal, tenant, and scope in the cache key |
+| Masking only `displayText` | `value` or description can still leak secrets | Exclude secrets from every proposal field |
+| Fetching data first then filtering ACLs | Risks leaks via results or timing | Filter permissions inside the source query |
+| Assuming suggested means authorized | Users can manually invoke another ID | Re-check permissions inside command/service |
+| Logging full context and proposals | Logs store prefixes and private data | Log aggregate metrics only, never values |
+| Multiple retries on each Tab press | Increases latency and service load | Omit retries or bound them strictly |
 
-## 12. Kiểm thử giới hạn và bảo vệ dữ liệu
+## 12. Testing Limits and Data Protection
 
-Nên kiểm thử provider độc lập với terminal, sau đó kiểm thử tích hợp JLine để xác nhận trải nghiệm Tab.
+Test the provider independently of the terminal, then run JLine integration tests to verify the Tab experience.
 
-| Trường hợp | Điều kiện | Kỳ vọng |
+| Case | Condition | Expectation |
 |---|---|---|
-| Prefix quá ngắn | Ít hơn `MIN_PREFIX_LENGTH` | Không gọi dịch vụ; trả danh sách rỗng |
-| Nhiều kết quả | Service trả nhiều hơn giới hạn | Provider chỉ trả tối đa `MAX_RESULTS` |
-| Truy vấn chậm | Service vượt deadline | Provider trả fallback trong ngân sách đã đặt |
-| Dịch vụ lỗi | API/database unavailable | Không làm shell treo; trả rỗng hoặc cache hợp lệ |
-| Hai principal | Cùng prefix, khác tenant/ACL | Không có proposal của principal kia |
-| Secret trong dữ liệu nguồn | Bản ghi chứa token hoặc credential | Không có secret trong value/displayText/description/category |
-| Quyền bị thu hồi | Cache cũ còn tồn tại | Cache bị vô hiệu hóa theo chính sách; command vẫn từ chối khi thực thi |
-| Prefix chứa dữ liệu riêng tư | Email hoặc mã khách hàng | Không ghi raw prefix vào log/telemetry |
-| Kết quả trùng | Nhiều bản ghi tạo cùng proposal | Loại trùng theo identifier ổn định |
-| Không có kết quả | Prefix không khớp | Trả danh sách rỗng, không ném lỗi |
+| Prefix too short | Fewer than `MIN_PREFIX_LENGTH` | Does not call service; returns empty list |
+| Many results | Service returns more than the cap | Provider returns at most `MAX_RESULTS` |
+| Slow query | Service exceeds deadline | Provider returns fallback within the configured budget |
+| Service error | API/database unavailable | Does not hang shell; returns empty or valid cache |
+| Two principals | Same prefix, different tenant/ACL | No proposals from the other principal appear |
+| Secret in source data | Record contains token or credential | No secret in value/displayText/description/category |
+| Permission revoked | Stale cache entry exists | Cache invalidated per policy; command still rejects at execution |
+| Prefix holds private data | Email or customer code | Raw prefix is not written to logs/telemetry |
+| Duplicate results | Multiple records produce the same proposal | Deduplicate by stable identifier |
+| No matches | Prefix matches nothing | Returns empty list, throws no errors |
 
-Các kiểm thử nên xác nhận cả số lần gọi dịch vụ và dữ liệu trả về. Ví dụ, prefix quá ngắn phải không gọi repository; timeout phải kết thúc trong ngân sách đã chọn; giới hạn được áp dụng ở truy vấn và ở provider; dữ liệu ngoài tenant không xuất hiện trong proposal.
+Tests should verify both service call counts and returned data. For example, an overly short prefix must not call the repository; timeouts must finish within the chosen budget; limits must be enforced at both query and provider layers; cross-tenant data must never appear in proposals.
 
-Với kiểm thử bảo mật, đừng chỉ kiểm tra `displayText`. Hãy kiểm tra toàn bộ `value`, `displayText`, `description` và `category`, đồng thời kiểm tra log nếu provider có ghi log. Sau khi chọn một proposal, gọi command bằng một ID ngoài danh sách để xác nhận service vẫn thực hiện authorization.
+For security tests, do not inspect only `displayText`. Assert across `value`, `displayText`, `description`, and `category`, and inspect logs if the provider emits any. After selecting a proposal, also invoke the command with an ID outside the list to confirm the service still performs authorization.
 
-## 13. Checklist trước khi đưa completion vào sử dụng
+## 13. Pre-Release Checklist for Completion
 
-- [ ] Provider chỉ thực hiện công việc cần thiết cho gợi ý.
-- [ ] Đã đặt timeout thực tế cho mọi HTTP/database I/O.
-- [ ] Đã chọn ngân sách thời gian dựa trên số đo thực tế của terminal.
-- [ ] Prefix rỗng hoặc quá ngắn không kích hoạt truy vấn rộng.
-- [ ] Database/API giới hạn số bản ghi ngay tại nguồn.
-- [ ] Provider áp dụng thêm giới hạn cuối trước khi trả proposal.
-- [ ] Kết quả có thứ tự ổn định và không trùng lặp.
-- [ ] Dữ liệu được lọc theo principal, tenant và quyền trước khi trả về.
-- [ ] Cache có TTL, giới hạn kích thước và key theo principal/tenant/scope.
-- [ ] Không đưa password, token, key hoặc credential vào bất kỳ trường proposal nào.
-- [ ] `value`, `displayText`, `description` và `category` đều đã được rà soát.
-- [ ] Command/service kiểm tra quyền lại khi thực thi giá trị được chọn.
-- [ ] Log và telemetry không ghi raw input hoặc proposal nhạy cảm.
-- [ ] Có test timeout, result cap, prefix ngắn, cache isolation và quyền truy cập.
-- [ ] Đã thử autocomplete bằng JLine trên môi trường chạy thực tế.
+- [ ] Provider performs only the work needed for suggestions.
+- [ ] Real timeouts are configured for all HTTP/database I/O.
+- [ ] Time budget was chosen based on real terminal measurements.
+- [ ] Empty or overly short prefixes do not trigger broad queries.
+- [ ] Database/API limits record counts directly at the source.
+- [ ] Provider applies a final defensive cap before returning proposals.
+- [ ] Results have deterministic ordering and no duplicates.
+- [ ] Data is filtered by principal, tenant, and permissions before returning.
+- [ ] Caches have TTLs, size caps, and keys scoped by principal/tenant/scope.
+- [ ] No passwords, tokens, keys, or credentials appear in any proposal field.
+- [ ] `value`, `displayText`, `description`, and `category` have all been reviewed.
+- [ ] Command/service re-checks permissions when executing the selected value.
+- [ ] Logs and telemetry record neither raw input nor sensitive proposals.
+- [ ] Tests cover timeouts, result caps, short prefixes, cache isolation, and access permissions.
+- [ ] Tested autocomplete with JLine in a real runtime environment.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) – custom `CompletionProvider`, provider mặc định, enum, file và composite provider.
-2. [Spring Shell 4 – `CompletionProvider` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html) – hợp đồng `CompletionContext` sang `List<CompletionProposal>`.
-3. [Spring Shell 4 – `CompletionContext` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html) – từ hiện tại, vị trí con trỏ, command và option context.
-4. [Spring Shell 4 – `CompletionProposal` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html) – phân biệt value, display text, description, category và quoting flags.
-5. [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – completion được tập trung ở cấp command bằng `CompletionProvider`, hỗ trợ ngữ cảnh giữa các option.
+1. [Spring Shell 4 – Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) – custom `CompletionProvider`, default provider, enum, file, and composite providers.
+2. [Spring Shell 4 – `CompletionProvider` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html) – contract from `CompletionContext` to `List<CompletionProposal>`.
+3. [Spring Shell 4 – `CompletionContext` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html) – current word, cursor position, command, and option context.
+4. [Spring Shell 4 – `CompletionProposal` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html) – distinguishing value, display text, description, category, and quoting flags.
+5. [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – command-level completion via `CompletionProvider`, supporting cross-option context.
 
-Một completion provider tốt trả lời nhanh, đưa ra một tập lựa chọn nhỏ và chỉ tiết lộ những giá trị mà người dùng hiện tại được phép nhìn thấy. Hãy đặt timeout ở tầng truy vấn, giới hạn dữ liệu ngay từ nguồn, giữ proposal không chứa secret và luôn xác thực lại giá trị khi command thực sự chạy.
+A well-designed completion provider responds quickly, offers a small set of choices, and reveals only values the current user is allowed to see. Enforce timeouts at the query layer, limit data right at the source, keep secrets out of proposals, and always re-validate values when the command actually runs.

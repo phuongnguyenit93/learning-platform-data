@@ -1,48 +1,48 @@
-# Luồng từ lời gọi ứng dụng đến hệ thống thu thập telemetry
+# Flow from Application Call to Telemetry Collection System
 
-Trong một ứng dụng Spring Boot dùng **Spring Modulith**, ta có thể mô tả các application module và quan hệ phụ thuộc giữa chúng bằng mô hình kiến trúc. Nhưng khi hệ thống phục vụ người dùng thật, còn một nhóm câu hỏi khác: yêu cầu đã đi qua module nào, bước nào chậm, lỗi phát sinh ở đâu, và sự kiện giữa các module đã được xử lý chưa?
+In a Spring Boot application using **Spring Modulith**, you can describe application modules and their dependency relationships with an architectural model. When the system serves real users, however, another set of questions arises: which modules did a request traverse, which step was slow, where did errors happen, and were inter-module events processed?
 
-Để trả lời, ứng dụng cần tạo **telemetry** — dữ liệu cho phép quan sát hành vi lúc chạy như metrics, traces và logs — rồi đưa dữ liệu này đến hệ thống thu thập, lưu trữ và truy vấn. Bài học này trình bày **toàn bộ đường đi từ một lời gọi thực tế đến dashboard**, nhấn mạnh vai trò của Spring Modulith Insight, Spring Boot Actuator, Micrometer Observation, tracing, event metrics, exporter, collector và context propagation.
+To answer these questions, the application must emit **telemetry**—data exposing runtime behavior such as metrics, traces, and logs—and deliver that data to systems that collect, store, and query it. This lesson walks through **the entire path from a real call to a dashboard**, highlighting the roles of Spring Modulith Insight, Spring Boot Actuator, Micrometer Observation, tracing, event metrics, exporters, collectors, and context propagation.
 
-> **Phạm vi phiên bản:** Các dependency và cấu hình dưới đây minh họa cho hệ sinh thái Spring Boot 3.x và phiên bản Spring Modulith tương thích. Tên endpoint, tên meter, khả năng tự động instrument và một số thuộc tính cấu hình có thể thay đổi theo phiên bản. Hãy kiểm tra dependency tree và tài liệu của phiên bản dự án đang dùng.
+> **Version scope:** The dependencies and configuration below illustrate the Spring Boot 3.x ecosystem and compatible Spring Modulith versions. Endpoint names, meter names, automatic instrumentation capabilities, and certain configuration properties may vary by version. Check your project's dependency tree and version-specific documentation.
 
-## 1. Bạn sẽ học được gì?
+## 1. What Will You Learn?
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Vẽ lại pipeline **lời gọi → instrumentation → Observation → metrics/spans/logs → export → hệ thống thu thập → dashboard**.
-2. Phân biệt dữ liệu mô tả **kiến trúc module** với dữ liệu mô tả **lời gọi runtime**.
-3. Giải thích cách Micrometer chuyển một observation thành các tín hiệu đo lường và vì sao không phải observation nào cũng tạo đủ metric, trace và log.
-4. Phân biệt Prometheus **scrape/pull** với OTLP **export/push**.
-5. Theo dõi cả lời gọi đồng bộ và consumer sự kiện bất đồng bộ, kể cả trường hợp trace context bị đứt.
-6. Xác minh từng mắt xích khi dashboard không có dữ liệu hoặc telemetry không phản ánh đúng hoạt động nghiệp vụ.
+1. Sketch the pipeline **call → instrumentation → Observation → metrics/spans/logs → export → collection system → dashboard**.
+2. Distinguish data describing **module architecture** from data describing **runtime calls**.
+3. Explain how Micrometer converts an observation into telemetry signals and why not every observation yields metrics, traces, and logs alike.
+4. Distinguish Prometheus **scrape/pull** from OTLP **export/push**.
+5. Follow both synchronous calls and asynchronous event consumers, including cases where trace context breaks.
+6. Verify each link in the chain when dashboards show no data or telemetry misrepresents business behavior.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
-Giả sử ứng dụng bán hàng có ba application module:
+Suppose an e-commerce application has three application modules:
 
-| Module | Trách nhiệm chính | Điểm quan sát gợi ý |
+| Module | Primary responsibility | Suggested observation points |
 | --- | --- | --- |
-| `order` | Tiếp nhận, lưu đơn và phát `OrderPlaced` | Độ trễ HTTP, thời gian tạo đơn, số lần phát event |
-| `inventory` | Kiểm tra và giữ hàng | Độ trễ, tỷ lệ lỗi, số lượt xử lý event |
-| `notification` | Phát thông báo cho khách | Số lượt gửi, tỷ lệ thất bại, độ trễ downstream |
+| `order` | Receives and saves orders, publishes `OrderPlaced` | HTTP latency, order-creation time, event publication count |
+| `inventory` | Checks and reserves stock | Latency, error rate, event processing count |
+| `notification` | Sends customer notifications | Delivery count, failure rate, downstream latency |
 
-Khi client gọi `POST /orders`, Spring Boot có thể tạo observation cho HTTP; Spring Modulith Insight có thể bổ sung khả năng quan sát tương tác qua ranh giới application module; ứng dụng có thể thêm observation nghiệp vụ tại các bước quan trọng. Dữ liệu được chuyển đến những handler phù hợp, rồi ra các hệ thống thu thập khác nhau:
+When a client invokes `POST /orders`, Spring Boot can create an HTTP observation; Spring Modulith Insight can add observability for interactions across application module boundaries; the application can add business observations at critical steps. Data flows to registered handlers and out to different collection systems:
 
 ~~~mermaid
 flowchart TB
     Req["Client: POST /orders"] --> Call["Spring MVC → order → inventory / event"]
-    Call --> Instr["Instrumentation: Spring Boot, Modulith, mã ứng dụng"]
+    Call --> Instr["Instrumentation: Spring Boot, Modulith, app code"]
     Instr --> Obs["Micrometer ObservationRegistry"]
     Obs --> MeterH["Metrics ObservationHandler"]
     Obs --> TraceH["Tracing ObservationHandler"]
-    Instr -. "Log tại điểm nghiệp vụ" .-> Log["Logs + MDC traceId/spanId nếu có"]
+    Instr -. "Logs at business points" .-> Log["Logs + MDC traceId/spanId if present"]
     MeterH --> Meter["MeterRegistry: Timer, Counter, Gauge"]
     TraceH --> Span["Micrometer Tracing: spans"]
     Meter --> Actuator["/actuator/prometheus"]
     Actuator --> Prom["Prometheus scrape (pull)"]
     Span --> Exporter["OTLP exporter (push)"]
-    Exporter --> Collector["OpenTelemetry Collector (tùy chọn)"]
+    Exporter --> Collector["OpenTelemetry Collector (optional)"]
     Collector --> TraceDB["Trace backend: Tempo/Jaeger/..."]
     Log --> LogAgent["Log shipper/collector"]
     LogAgent --> LogDB["Log backend"]
@@ -51,55 +51,55 @@ flowchart TB
     LogDB --> Dash
 ~~~
 
-Đây là **một cách triển khai điển hình**, không phải bắt buộc mọi hệ thống đều dùng tất cả các thành phần. Prometheus có thể scrape ứng dụng trực tiếp. OTLP exporter có thể gửi trực tiếp đến tracing backend có OTLP receiver mà không qua Collector. Logs cần pipeline riêng; bật tracing không tự động gửi toàn bộ log đến trace backend.
+This is a **typical deployment layout**, not a requirement that every system run every component. Prometheus can scrape the application directly. An OTLP exporter can send directly to a tracing backend with an OTLP receiver without a Collector. Logs require their own pipeline; enabling tracing does not automatically ship all logs to the trace backend.
 
-Điều cần phân biệt ngay từ đầu:
+Clarify three distinctions from the start:
 
-- **Module graph / tài liệu mô-đun**: module nào tồn tại, phụ thuộc nào hợp lệ, API module là gì. Đây chủ yếu là kiến thức **tĩnh**.
-- **Instrumentation / Observation**: thao tác nào đã được gắn điểm đo khi mã chạy.
-- **Telemetry đã xuất**: những dữ liệu nào thực sự được gửi, nhận, lưu và có thể truy vấn. Chúng chịu ảnh hưởng của sampling, cấu hình exporter, thời gian thu thập và lỗi đường truyền.
+- **Module graph / module docs**: which modules exist, which dependencies are allowed, and what the module APIs are. This is primarily **static** knowledge.
+- **Instrumentation / Observation**: which operations have measurement hooks when code runs.
+- **Exported telemetry**: which data is actually sent, received, stored, and queryable. This is shaped by sampling, exporter settings, scrape intervals, and network errors.
 
-Không thấy một tương tác trên tracing UI **không chứng minh** tương tác ấy chưa xảy ra; điểm gọi có thể không được instrument hoặc trace đã bị bỏ khi sampling.
+Not seeing an interaction in the tracing UI **does not prove** the interaction did not occur; the call site may lack instrumentation or the trace may have been dropped by sampling.
 
-## 3. Chặng 1 — Lời gọi thực thi và instrumentation
+## 3. Stage 1 — Runtime Execution and Instrumentation
 
-**Instrumentation** là cơ chế bao quanh một thao tác để ghi nhận lúc bắt đầu, khi hoàn tất, độ trễ, lỗi và thông tin ngữ cảnh. Nó có thể đến từ framework, thư viện hoặc mã tự viết:
+**Instrumentation** wraps an operation to record its start, completion, latency, errors, and contextual metadata. It can come from frameworks, libraries, or custom code:
 
-1. **Spring Boot**: instrumentation HTTP server/client và các thư viện hỗ trợ Micrometer Observation.
-2. **Spring Modulith Insight**: khả năng quan sát tương tác application module theo ranh giới được Spring Modulith nhận diện, khi phiên bản/starter tương ứng hỗ trợ.
-3. **Business instrumentation**: các observation hay counter tự định nghĩa để theo dõi logic như giữ hàng hoặc xử lý sự kiện.
-4. **Application logs**: log do lập trình viên hoặc thư viện chủ động ghi lại tại các thời điểm quan trọng.
+1. **Spring Boot**: HTTP server/client instrumentation and libraries supporting Micrometer Observation.
+2. **Spring Modulith Insight**: observability of application module interactions at boundaries detected by Spring Modulith, when supported by the corresponding version/starter.
+3. **Business instrumentation**: custom observations or counters tracking logic such as stock reservation or event handling.
+4. **Application logs**: logs explicitly written by developers or libraries at key milestones.
 
-Spring Modulith có thể tạo module graph/tài liệu ranh giới từ cấu trúc ứng dụng. Phần quan sát runtime giúp bổ sung góc nhìn “module đang được thực thi”, nhưng **module graph không phải dòng telemetry** và không tự chứng minh một module đã được chạy. Ngược lại, việc một trace có span của module cũng không thay thế kiểm tra ràng buộc kiến trúc bằng test.
+Spring Modulith can generate module graphs/boundary documentation from application structure. Runtime observability adds the view of "modules currently executing," yet **the module graph is not a telemetry stream** and does not prove a module ran. Conversely, seeing a module span in a trace does not replace architectural constraint verification via tests.
 
-Hãy xét các thao tác:
+Consider these operations:
 
 ~~~text
 HTTP POST /orders
     |
     v
-order.placeOrder()           [được instrument nếu có hỗ trợ/cấu hình]
+order.placeOrder()           [instrumented if supported/configured]
     |
-    +--> inventory.check()   [lời gọi đồng bộ qua API module]
+    +--> inventory.check()   [synchronous call via module API]
     |
     +--> publish OrderPlaced
              |
-             +--> inventory listener   [có thể chạy async sau commit]
+             +--> inventory listener   [may run async after commit]
              +--> notification listener
 ~~~
 
-Một lời gọi Java nội bộ cùng bean, việc tự gọi phương thức hoặc đoạn code không đi qua tầng instrumentation/proxy phù hợp có thể **không sinh span riêng**. Hãy kiểm tra chính điểm thực thi thay vì suy đoán từ sơ đồ source code.
+An internal Java call within the same bean, self-invocation, or code bypassing the appropriate instrumentation/proxy layer may **produce no separate span**. Verify the actual execution point rather than guessing from source diagrams.
 
-## 4. Chặng 2 — Micrometer Observation làm cầu nối
+## 4. Stage 2 — Micrometer Observation as the Bridge
 
-**Micrometer Observation** cho phép mô tả một công việc theo mô hình chung, đồng thời gửi lifecycle của công việc đến các `ObservationHandler` đã đăng ký trong `ObservationRegistry`. Thông tin có thể gồm:
+**Micrometer Observation** models a unit of work uniformly and dispatches lifecycle events to `ObservationHandler` instances registered in `ObservationRegistry`. Metadata can include:
 
-- **Name**: định danh loại thao tác, chẳng hạn `shop.inventory.reserve`.
-- **Low-cardinality key values**: thuộc tính có ít giá trị khác nhau, ví dụ `application.module=inventory`, thích hợp để tạo metric tags.
-- **High-cardinality key values**: thuộc tính nhiều giá trị khác nhau, có thể phù hợp hơn với trace nếu cần và được phép; tránh dùng làm metric tags.
-- **Error, start/stop, context**: cho biết thao tác bắt đầu, kết thúc thế nào, và observation nào đang hoạt động.
+- **Name**: identifies the operation kind, such as `shop.inventory.reserve`.
+- **Low-cardinality key values**: attributes with a small distinct value set, e.g., `application.module=inventory`, suitable for metric tags.
+- **High-cardinality key values**: attributes with many distinct values, more appropriate for traces when needed and permitted; avoid using them as metric tags.
+- **Error, start/stop, context**: tracks how the operation started and ended, and which observation is active.
 
-Ví dụ tự thêm một observation cho bước giữ hàng:
+Example adding a custom observation around stock reservation:
 
 ~~~java
 package com.example.shop.inventory;
@@ -127,16 +127,16 @@ public class InventoryService {
     }
 
     private void persistReservation(UUID orderId) {
-        // Thao tác giữ hàng thật và xử lý lỗi nghiệp vụ tại đây.
+        // Actual stock reservation and business error handling here.
     }
 }
 ~~~
 
-`observe(...)` bắt đầu và kết thúc observation quanh callback; nếu callback ném exception, vòng đời observation có thể ghi nhận lỗi theo cơ chế Micrometer. Đoạn `persistReservation` là placeholder cho mã thật, không phải giải pháp transaction, retry hay tính nhất quán dữ liệu.
+`observe(...)` starts and stops the observation around the callback; if the callback throws an exception, the observation lifecycle records the error per Micrometer semantics. `persistReservation` is a placeholder for real logic, not a solution for transactions, retries, or data consistency.
 
-**Đừng tự động bọc mọi phương thức.** Nếu instrumentation từ Spring Modulith hoặc framework đã đo cùng thao tác, thêm observation có thể làm xuất hiện span/timer trùng hoặc nhiều tầng lồng nhau không cần thiết. Chỉ thêm điểm đo khi giúp trả lời câu hỏi vận hành cụ thể.
+**Do not blindly wrap every method.** If Spring Modulith or framework instrumentation already measures the same operation, adding another observation creates duplicate spans/timers or unnecessary nesting. Only instrument points that answer concrete operational questions.
 
-### Từ observation thành những tín hiệu khác nhau
+### From Observation to Distinct Signals
 
 ~~~mermaid
 flowchart LR
@@ -147,20 +147,20 @@ flowchart LR
     T --> TR["Tracer → Span"]
 ~~~
 
-Sự kiện bắt đầu/kết thúc observation được các handler chuyển thành telemetry. Nếu thiếu metric handler/registry, observation chưa chắc tạo meter. Nếu thiếu tracing bridge/exporter, observation chưa chắc xuất trace. **Observation cũng không tự động tạo log nghiệp vụ**.
+Observation start/stop events are translated into telemetry by handlers. Without a meter handler/registry, an observation will not produce meters. Without a tracing bridge/exporter, an observation will not export traces. **Nor does an Observation automatically emit business logs**.
 
-## 5. Chặng 3A — Metrics được tổng hợp và scrape
+## 5. Stage 3A — Aggregated and Scraped Metrics
 
-Metrics trả lời câu hỏi tổng hợp theo thời gian, chẳng hạn có bao nhiêu request mỗi giây, tỷ lệ lỗi của listener, thời gian xử lý trung bình và p95 độ trễ.
+Metrics answer time-aggregated questions such as requests per second, listener error rates, average processing time, and p95 latency.
 
-| Meter | Ý nghĩa | Ví dụ |
+| Meter | Meaning | Example |
 | --- | --- | --- |
-| **Counter** | Đếm số lần phát sinh một sự kiện | Số lượt xử lý event thất bại |
-| **Timer** | Ghi số lần và thời lượng thực thi | Thời gian `inventory.reserve` |
-| **Gauge** | Giá trị tức thời | Số publication đang chờ, nếu có nguồn trạng thái |
-| **DistributionSummary** | Phân bố một đại lượng không phải thời gian | Số item trong mỗi đơn |
+| **Counter** | Counts occurrences of an event | Number of failed event executions |
+| **Timer** | Records execution count and duration | Duration of `inventory.reserve` |
+| **Gauge** | Instantaneous value | Number of pending publications, if backed by a status source |
+| **DistributionSummary** | Distribution of a non-time quantity | Number of items per order |
 
-Đoạn mã sau minh họa cách đếm riêng số lần xử lý event:
+The snippet below illustrates counting event-processing outcomes explicitly:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -184,27 +184,27 @@ class EventProcessingMetrics {
 }
 ~~~
 
-Giới hạn `consumerModule` trong danh sách module đã biết, `outcome` trong tập kết quả nhỏ, ví dụ `success` và `failure`. **Không** dùng `orderId`, `userId`, email, `traceId` hoặc exception message làm metric tag. Chúng có thể tạo số lượng chuỗi thời gian rất lớn và tăng chi phí bộ nhớ/lưu trữ.
+Restrict `consumerModule` to the known module list and `outcome` to a small outcome set such as `success` and `failure`. **Never** use `orderId`, `userId`, email, `traceId`, or exception messages as metric tags. They generate huge numbers of time series and drive up memory and storage overhead.
 
-Với `micrometer-registry-prometheus` và Actuator đã cấu hình, ứng dụng có thể công bố metrics tại `/actuator/prometheus`. Prometheus chủ động gửi HTTP GET để **scrape** endpoint này theo chu kỳ:
+With `micrometer-registry-prometheus` and Actuator configured, the application exposes metrics at `/actuator/prometheus`. Prometheus actively sends HTTP GET requests to **scrape** that endpoint periodically:
 
 ~~~text
-Ứng dụng Spring Boot
+Spring Boot application
   └─ MeterRegistry
       └─ /actuator/prometheus  <-- HTTP GET / scrape --  Prometheus
                                                        └─ time series / query / alert
 ~~~
 
-`/actuator/metrics` hỗ trợ xem meter và đo kiểm nhanh dưới dạng dữ liệu Actuator; nó **khác** endpoint `/actuator/prometheus` có định dạng dành cho Prometheus scrape.
+`/actuator/metrics` lets you inspect meters and spot-check values in Actuator format; it is **distinct** from `/actuator/prometheus`, which formats data specifically for Prometheus scraping.
 
-Một timer thường có số lượt và tổng thời gian; muốn tính percentiles bằng Prometheus histogram cần cấu hình distribution histogram phù hợp. Không được giả định mọi timer tự động xuất histogram bucket hoặc có thể query p95 toàn hệ thống.
+A timer usually tracks count and total time; computing percentiles with Prometheus histograms requires enabling appropriate distribution histograms. Never assume every timer automatically publishes histogram buckets or supports system-wide p95 queries.
 
-## 6. Chặng 3B — Traces và spans đi theo một yêu cầu cụ thể
+## 6. Stage 3B — Traces and Spans Following a Specific Request
 
-**Trace** thể hiện các đoạn công việc được instrument của một request hoặc hoạt động có ngữ cảnh chung. **Span** là một đoạn được ghi thời gian; span có `spanId`, thường liên quan đến `traceId` và có thể có quan hệ cha–con:
+A **trace** represents the instrumented units of work belonging to one request or shared-context operation. A **span** is one timed segment; it has a `spanId`, normally belongs to a `traceId`, and can have parent–child relationships:
 
 ~~~text
-traceId = 8be3... (minh họa)
+traceId = 8be3... (illustrative)
 
 HTTP POST /orders                  140 ms
 └─ order.placeOrder                105 ms
@@ -212,9 +212,9 @@ HTTP POST /orders                  140 ms
    └─ persistence.saveOrder         55 ms
 ~~~
 
-Ví dụ trên mô tả **các bước đã được instrument**, không phải tên span hay thời gian cố định do Spring Modulith tạo ra. Tổng durations của các span lồng nhau có thể lớn hơn thời gian request nếu cộng trực tiếp vì có khoảng thời gian chồng lấp.
+This example shows **instrumented steps**, not fixed span names or timings emitted by Spring Modulith. Summing nested span durations directly can exceed request time due to overlapping intervals.
 
-Khi một `TracingObservationHandler` hoạt động, Micrometer Tracing có thể chuyển observation thành span và mang ngữ cảnh tracing. Nếu dùng cầu nối OpenTelemetry, exporter sẽ gửi spans theo giao thức đã cấu hình, thường là **OTLP**.
+When a `TracingObservationHandler` is active, Micrometer Tracing converts observations into spans and carries tracing context. With an OpenTelemetry bridge, the exporter ships spans over the configured protocol, typically **OTLP**.
 
 ~~~mermaid
 sequenceDiagram
@@ -227,50 +227,50 @@ sequenceDiagram
 
     U->>A: POST /orders
     A->>O: HTTP observation start
-    O->>T: Bắt đầu span HTTP
+    O->>T: Start HTTP span
     A->>O: Module observation start
-    O->>T: Bắt đầu span module
+    O->>T: Start module span
     A->>O: Module observation stop
-    O->>T: Kết thúc span module
+    O->>T: End module span
     A-->>U: HTTP response
     A->>O: HTTP observation stop
-    O->>T: Kết thúc span HTTP
-    T-->>C: Export spans qua OTLP
-    C-->>B: Export đến backend
+    O->>T: End HTTP span
+    T-->>C: Export spans via OTLP
+    C-->>B: Export to backend
 ~~~
 
-Điểm cần nhớ: **kết thúc span không đồng nghĩa backend đã nhận span**. Exporter có thể gửi theo batch, qua mạng và qua Collector. Với sampling, một phần trace có thể không được giữ lại để giảm chi phí. Ngay cả khi backend trống, nghiệp vụ vẫn có thể chạy bình thường.
+Key reminder: **ending a span does not mean the backend has received it**. Exporters may batch sends across the network and through a Collector. With sampling, a portion of traces may be dropped to control cost. Even when the backend is empty, business logic may still run normally.
 
-## 7. Chặng 3C — Logs là một pipeline riêng
+## 7. Stage 3C — Logs as a Separate Pipeline
 
-Log được ứng dụng ghi tại những điểm cần thông tin chi tiết: quyết định nghiệp vụ, exception, retry hoặc trạng thái event. Khi logging framework hỗ trợ MDC và tracing context được thiết lập, log có thể chứa `traceId`/`spanId`:
+Logs are written by the application wherever detailed context is needed: business decisions, exceptions, retries, or event states. When the logging framework supports MDC and tracing context is active, logs can include `traceId`/`spanId`:
 
 ~~~text
 INFO  traceId=8be3... module=order event=OrderPlaced result=published
 WARN  traceId=8be3... module=inventory operation=reserve result=retryable-failure
 ~~~
 
-Đây là ví dụ log mang tính minh họa; muốn có output tương tự cần cấu hình logging pattern/structured logging, MDC và context propagation thực tế.
+This is an illustrative log sample; producing similar output requires configuring your logging pattern / structured logging, MDC, and actual context propagation.
 
 ~~~text
-Logger trong ứng dụng
+Application logger
     → stdout / file / structured logs
-    → log shipper hoặc collector
+    → log shipper or collector
     → log backend
-    → query theo traceId, module và thời điểm
+    → query by traceId, module, and timestamp
 ~~~
 
-Bật OTLP exporter cho traces **không tự động** chuyển toàn bộ logs sang tracing backend. Muốn tra cùng một giao dịch ở cả hai hệ thống, log pipeline phải giữ trường tương quan; nếu trace context đã mất khi đổi thread, log có thể không còn `traceId`.
+Enabling an OTLP exporter for traces **does not automatically** ship all logs to the tracing backend. To look up the same transaction in both systems, your log pipeline must preserve correlation fields; if trace context was lost across a thread switch, logs may lose `traceId`.
 
-Chỉ log những gì cần thiết; không đưa access token, mật khẩu, dữ liệu cá nhân hoặc nội dung đơn hàng nhạy cảm vào log/span attributes. Trace ID dùng để tương quan tín hiệu, không phải khóa idempotency của nghiệp vụ.
+Log only what is necessary; never write access tokens, passwords, personal data, or sensitive order contents into logs or span attributes. Trace IDs correlate telemetry signals—they are not business idempotency keys.
 
-## 8. Context propagation giữ mối liên hệ giữa các bước
+## 8. Context Propagation Preserves Linkage Across Steps
 
-**Context propagation** là cơ chế mang ngữ cảnh của tracing/observation qua các ranh giới thực thi. Nó ảnh hưởng trực tiếp đến việc một span có nằm cùng trace với yêu cầu gốc hay không.
+**Context propagation** carries tracing/observation context across execution boundaries. It directly determines whether a span belongs to the same trace as the originating request.
 
-### Lời gọi đồng bộ
+### Synchronous Calls
 
-Nếu request đến với header W3C `traceparent` và instrumentation hỗ trợ, server có thể trích xuất trace context; các observation con cùng luồng thực thi có thể tiếp nối trace hiện hành:
+If an incoming request carries a W3C `traceparent` header and instrumentation supports it, the server extracts the trace context; child observations on the same execution thread continue the active trace:
 
 ~~~text
 Request thread [traceId=A]
@@ -278,11 +278,11 @@ Request thread [traceId=A]
        inventory.checkAvailability [traceId=A]
 ~~~
 
-Context tồn tại không có nghĩa mọi hàm Java đều được ghi thành span; vẫn cần instrumentation tại các điểm đo.
+Having an active context does not mean every Java function becomes a span; instrumentation at measurement points is still needed.
 
-### Listener bất đồng bộ sau commit
+### Asynchronous Listeners After Commit
 
-Với event `OrderPlaced`, listener tại `inventory` có thể chạy trên executor khác sau khi transaction tạo đơn đã commit:
+With `OrderPlaced`, a listener in `inventory` can run on another executor after the order-creation transaction commits:
 
 ~~~mermaid
 flowchart LR
@@ -292,45 +292,45 @@ flowchart LR
     Event -. "Capture / restore tracing context" .-> Listener
 ~~~
 
-Nếu không truyền context, log của listener có thể mất trace ID hoặc xuất hiện trace mới. Với các phiên bản Spring Framework/Micrometer hỗ trợ, `ContextPropagatingTaskDecorator` có thể giúp chuyển ngữ cảnh ở **executor thực sự chạy listener**. Nếu event đi qua Kafka/RabbitMQ, cần instrumentation producer/consumer inject/extract trace headers.
+Without context propagation, listener logs can lose the trace ID or start a fresh trace. On supported Spring Framework/Micrometer versions, `ContextPropagatingTaskDecorator` transfers context on **the executor actually running the listener**. If events pass through Kafka/RabbitMQ, producer/consumer instrumentation must inject/extract trace headers.
 
-Phân biệt bốn khái niệm:
+Distinguish four concepts:
 
-| Khái niệm | Giải quyết việc gì? | Không giải quyết việc gì? |
+| Concept | What does it solve? | What does it not solve? |
 | --- | --- | --- |
-| Trace context | Nối hoặc tương quan spans/logs | Không cam kết transaction thành công |
-| Transaction context | Commit/rollback dữ liệu trong phạm vi giao dịch | Không tự theo thread async |
-| Event ID / idempotency key | Nhận biết hoặc ngăn xử lý trùng theo quy tắc nghiệp vụ | Không thay thế trace của request |
-| Event Publication Registry của Spring Modulith (nếu cấu hình) | Theo dõi publication còn chờ/đã hoàn tất và hỗ trợ xử lý sự kiện tin cậy | Không phải telemetry collector và không tự thay thế metrics/traces |
+| Trace context | Links or correlates spans/logs | Does not guarantee transaction commit |
+| Transaction context | Commits/rolls back data within a transaction scope | Does not automatically follow async threads |
+| Event ID / idempotency key | Identifies or prevents duplicate processing per business rules | Does not replace the request trace |
+| Spring Modulith Event Publication Registry (if configured) | Tracks pending/completed publications and supports reliable event handling | Not a telemetry collector and does not replace metrics/traces |
 
-Với tác vụ bất đồng bộ tách khỏi vòng đời request ban đầu, có thể dùng trace link hoặc correlation key nghiệp vụ thay vì giả định luôn có một cây span cha–con liên tục. Tracing context không chuyển transaction và không bảo đảm xử lý event theo cơ chế exactly-once.
+For async tasks decoupled from the initial request lifecycle, use trace links or business correlation keys instead of assuming an unbroken parent–child span tree. Tracing context neither transfers transactions nor guarantees exactly-once event processing.
 
-## 9. Chặng 4 — Đưa telemetry ra khỏi ứng dụng
+## 9. Stage 4 — Exporting Telemetry Out of the Application
 
-Khi metrics và spans đã được tạo, cần kiểm tra **cơ chế vận chuyển**, không chỉ kiểm tra instrumentation.
+Once metrics and spans are generated, verify the **transport mechanisms**, not just instrumentation.
 
-| Thuộc tính | Metrics với Prometheus | Traces với OTLP |
+| Property | Metrics with Prometheus | Traces with OTLP |
 | --- | --- | --- |
-| Dữ liệu gốc | MeterRegistry | Tracer/span exporter |
-| Điểm truyền | `/actuator/prometheus` | OTLP receiver endpoint |
-| Chiều truyền | Prometheus chủ động scrape (pull) | Ứng dụng chủ động export (push) |
-| Nhịp dữ liệu | Theo lịch scrape | Khi exporter gửi, thường theo batch |
-| Nơi lưu thông dụng | Prometheus/backend tương thích | Tempo, Jaeger/backend tracing |
-| Phân tích mạnh nhất | Tỷ lệ lỗi, độ trễ, xu hướng, cảnh báo | Đường đi và lỗi một request được lấy mẫu |
+| Source data | MeterRegistry | Tracer/span exporter |
+| Transfer point | `/actuator/prometheus` | OTLP receiver endpoint |
+| Transfer direction | Prometheus actively scrapes (pull) | Application actively exports (push) |
+| Cadence | On scrape schedule | When exporter flushes, usually batched |
+| Common storage | Prometheus / compatible backend | Tempo, Jaeger / tracing backend |
+| Strongest analysis | Error rates, latency, trends, alerting | Path and errors of a sampled request |
 
-### Vai trò của OpenTelemetry Collector
+### Role of the OpenTelemetry Collector
 
-Collector là thành phần trung gian tùy chọn để nhận, xử lý và xuất telemetry:
+The Collector is an optional intermediary that receives, processes, and exports telemetry:
 
 ~~~text
 OTLP Receiver  →  Processor (batch/filter/transform)  →  Exporter  →  Backend
 ~~~
 
-Collector có thể giảm tải cấu hình exporter tại ứng dụng, áp dụng chính sách xử lý dữ liệu và gửi tới nhiều backend. Nó **không tự suy ra module graph** của Spring Modulith hoặc tự biết nghiệp vụ `OrderPlaced` nghĩa là gì. Nó chỉ xử lý những thuộc tính/tín hiệu mà instrumentation gửi đến.
+A Collector can simplify exporter config inside apps, apply processing policies, and fan out to multiple backends. It **does not infer Spring Modulith's module graph** or understand what `OrderPlaced` means in your business domain. It processes only the attributes and signals sent by instrumentation.
 
-### Dependency và cấu hình minh họa
+### Illustrative Dependencies and Configuration
 
-Ví dụ Maven dùng quản lý phiên bản thích hợp với Spring Boot và Spring Modulith:
+Maven example using appropriate version management for Spring Boot and Spring Modulith:
 
 ~~~xml
 <dependencies>
@@ -357,7 +357,7 @@ Ví dụ Maven dùng quản lý phiên bản thích hợp với Spring Boot và 
 </dependencies>
 ~~~
 
-Một số starter có thể đã kéo theo dependency liên quan, nên hãy kiểm tra dependency tree để tránh khai báo thừa. Ví dụ cấu hình **môi trường phát triển**:
+Some starters already pull in transitive dependencies, so inspect your dependency tree to avoid redundant declarations. **Development environment** configuration example:
 
 ~~~yaml
 management:
@@ -373,18 +373,18 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Registry Prometheus và endpoint Actuator là điều kiện để scrape theo định dạng Prometheus.
-- `sampling.probability: 1.0` giúp quan sát mọi trace trong bài thực hành; **production** thường phải điều chỉnh theo tải và chính sách chi phí.
-- Endpoint OTLP/HTTP trên là nơi exporter gửi traces, giả sử có receiver đang lắng nghe tại địa chỉ đó. Chỉ thêm cấu hình mà không chạy Collector/backend tương ứng thì vẫn không xem được trace.
-- Có thể bật endpoint `/actuator/modulith` khi dependency và phiên bản hỗ trợ, để xem thông tin application module; endpoint này **không phải** endpoint export metrics hoặc traces.
+- The Prometheus registry and Actuator endpoint are prerequisites for Prometheus-format scraping.
+- `sampling.probability: 1.0` captures every trace during lab exercises; **production** usually tunes this for traffic and cost policies.
+- The OTLP/HTTP endpoint is where the exporter pushes traces, assuming a receiver listens at that address. Adding configuration without running the Collector/backend will still yield no visible traces.
+- You can expose `/actuator/modulith` when supported by your dependencies and version to inspect application module metadata; that endpoint is **not** a metrics or trace export endpoint.
 
-Các actuator endpoint cần được bảo vệ bằng xác thực/phân quyền hoặc giới hạn mạng phù hợp, đặc biệt trong production.
+Actuator endpoints must be protected with authentication/authorization or network restrictions, especially in production.
 
-## 10. Theo dõi một giao dịch xuyên qua cả hệ thống
+## 10. Following One Transaction Across the Entire System
 
-Tình huống: khách tạo đơn thành công, HTTP trả `201`, nhưng tác vụ giữ hàng của `inventory` thất bại sau commit.
+Scenario: a customer places an order successfully, HTTP returns `201`, yet `inventory`'s stock-reservation task fails after commit.
 
 ~~~mermaid
 sequenceDiagram
@@ -399,48 +399,48 @@ sequenceDiagram
     Order->>Obs: HTTP + order observations
     Order->>Order: Save, publish OrderPlaced, commit
     Order-->>Client: 201 Created
-    Note over Order,Inventory: Listener có thể chạy async sau commit
+    Note over Order,Inventory: Listener may run async after commit
     Order-->>Inventory: OrderPlaced
     Inventory->>Obs: inventory processing observation
     Inventory->>Inventory: reserve → exception
-    Inventory->>Obs: Báo lỗi, kết thúc observation
-    Note over Obs,Prom: Prometheus scrape MeterRegistry qua endpoint
-    Note over Obs,Trace: Tracing exporter gửi spans qua OTLP pipeline
+    Inventory->>Obs: Record error, stop observation
+    Note over Obs,Prom: Prometheus scrapes MeterRegistry via endpoint
+    Note over Obs,Trace: Tracing exporter sends spans via OTLP pipeline
 ~~~
 
-Hai chú thích cuối cố ý phân biệt việc **Prometheus scrape** với **tracing export**. `ObservationRegistry` không chủ động gửi HTTP sang Prometheus hay backend tracing.
+The last two notes intentionally contrast **Prometheus scraping** with **tracing export**. `ObservationRegistry` does not actively push HTTP requests to Prometheus or the tracing backend.
 
-Những dấu hiệu cần đối chiếu:
+Signals to cross-check:
 
-| Tầng | Bằng chứng cần tìm | Ý nghĩa và giới hạn |
+| Layer | Evidence to look for | Meaning and limitations |
 | --- | --- | --- |
-| HTTP | Status `201`, latency, HTTP span | Request thành công theo hợp đồng HTTP; **chưa chứng minh** listener sau commit thành công |
-| `order` | Observation/log phát event | Thao tác tạo đơn được instrument; cần xác nhận việc phát/commit qua dữ liệu thực |
-| Publication registry (nếu có) | Publication đang chờ, hoàn tất, lỗi | Giúp xem lifecycle sự kiện; không thay thế trạng thái giữ hàng |
-| `inventory` | Timer/counter lỗi, exception log, listener span | Listener chạy và lỗi; số lượt có thể bao gồm retry |
-| Prometheus | Tỷ lệ lỗi tăng, độ trễ xử lý thay đổi | Cho biết xu hướng, không xác định trực tiếp order ID nào lỗi |
-| Trace backend | Span và thời gian các bước được ghi/lấy mẫu | Giúp xem một đường đi cụ thể, có thể thiếu nhánh async |
-| Cơ sở dữ liệu nghiệp vụ | Trạng thái đơn/giữ hàng | Bằng chứng cuối cùng về kết quả nghiệp vụ |
+| HTTP | Status `201`, latency, HTTP span | Request succeeded per HTTP contract; **does not prove** post-commit listener succeeded |
+| `order` | Event-publication observation/logs | Order creation was instrumented; confirm publication/commit via real data |
+| Publication registry (if enabled) | Pending, completed, failed publications | Reveals event lifecycle; does not replace stock reservation state |
+| `inventory` | Error timer/counter, exception logs, listener span | Listener executed and failed; counts may include retries |
+| Prometheus | Rising error rate, latency shifts | Shows trends; does not directly identify which order ID failed |
+| Trace backend | Recorded/sampled spans and step timings | Shows a concrete path; may omit async branches |
+| Business database | Order and reservation state | Ultimate proof of business outcome |
 
-Một dashboard HTTP trông ổn vẫn có thể che một luồng event hỏng sau commit. Vì thế cần **metric/trace/log riêng tại consumer**, và khi yêu cầu tính tin cậy cao cần có cách đối chiếu publication với trạng thái nghiệp vụ.
+A healthy-looking HTTP dashboard can still hide a broken post-commit event flow. Therefore, maintain **dedicated metrics/traces/logs on consumers**, and when high reliability is required, reconcile publications against actual business state.
 
-## 11. Kiểm tra pipeline theo từng chặng
+## 11. Verifying the Pipeline Stage by Stage
 
-Không nên chỉ thấy dependency có trong Maven rồi mặc định toàn bộ observability đã chạy. Hãy kiểm tra từ nguồn đến đích.
+Never assume all observability works simply because dependencies exist in Maven. Verify end-to-end from source to destination.
 
-| Chặng | Cách kiểm tra | Kết quả dự kiến |
+| Stage | How to verify | Expected result |
 | --- | --- | --- |
-| Lời gọi → observation | Kích hoạt một API đã instrument; xem log hoặc số đo cục bộ | Có thao tác được ghi nhận |
-| Observation → meter | Xem `/actuator/metrics` | Meter liên quan xuất hiện sau khi thao tác chạy |
-| Meter → scrape endpoint | Xem `/actuator/prometheus` | Có output định dạng Prometheus |
-| Scrape → Prometheus | Kiểm tra target và query metric thật | Target hoạt động, time series thay đổi |
-| Observation → span | Xác nhận tracing bridge, sampler và điểm đo | Có span cho request được lấy mẫu |
-| Span → OTLP receiver | Kiểm tra endpoint, kết nối, log/metrics collector | Receiver nhận payload hoặc báo lỗi cụ thể |
-| Collector → tracing backend | Tra cứu trace ID/thời điểm | Thấy span sau khoảng trễ export phù hợp |
-| Log → kho log | Truy vấn theo trace ID hoặc correlation key | Log có trường liên kết được bảo toàn |
-| Event → consumer | Kích hoạt thành công và lỗi trong môi trường test | Chỉ số, log, trạng thái publication/nghiệp vụ phản ánh đúng |
+| Call → observation | Trigger an instrumented API; inspect logs or local meters | Operation is recorded |
+| Observation → meter | Inspect `/actuator/metrics` | Relevant meter appears after the operation runs |
+| Meter → scrape endpoint | Inspect `/actuator/prometheus` | Output appears in Prometheus format |
+| Scrape → Prometheus | Check scrape target and query real metrics | Target is up, time series advance |
+| Observation → span | Verify tracing bridge, sampler, and hook | Spans appear for sampled requests |
+| Span → OTLP receiver | Check endpoint, connectivity, collector logs/metrics | Receiver accepts payloads or logs specific errors |
+| Collector → tracing backend | Query by trace ID / timestamp | Spans appear after expected export delay |
+| Log → log store | Query by trace ID or correlation key | Logs preserve linking fields |
+| Event → consumer | Trigger both success and failure in tests | Metrics, logs, publication state, and business state match reality |
 
-Ví dụ lệnh khi chạy local:
+Example local commands:
 
 ~~~bash
 curl http://localhost:8080/actuator
@@ -448,61 +448,61 @@ curl http://localhost:8080/actuator/metrics
 curl http://localhost:8080/actuator/prometheus
 ~~~
 
-Nếu `/actuator/prometheus` trả `404`, có thể thiếu registry, endpoint chưa expose hoặc khác phiên bản. Nếu endpoint hoạt động nhưng chưa có meter tự định nghĩa, hãy chạy thao tác trước: nhiều meter chỉ được đăng ký khi có lần thực thi đầu tiên.
+If `/actuator/prometheus` returns `404`, the registry may be missing, the endpoint unexposed, or versions mismatched. If the endpoint works yet your custom meter is absent, trigger the operation first: many meters are only registered on first execution.
 
-Để truy vấn Prometheus, phải dựa vào tên meter **thực tế đã export**. Chẳng hạn timer có thể cho phép truy số lượt bằng series dạng `*_seconds_count` và tổng thời gian bằng `*_seconds_sum`. Minh họa một truy vấn ý tưởng sau khi đã xác minh tên metric:
+To query Prometheus, use the meter names **actually exported**. For instance, a timer may expose counts as `*_seconds_count` and total duration as `*_seconds_sum`. Illustrative conceptual query once metric names are verified:
 
 ~~~promql
 sum(rate(shop_inventory_reserve_seconds_count[5m]))
 ~~~
 
-Đây là tên metric **minh họa**, không phải tên Spring Modulith mặc định. Cách đổi tên, suffix, tags và histogram phụ thuộc registry/cấu hình. Truy vấn `histogram_quantile` chỉ có ý nghĩa khi bucket histogram phù hợp thực sự được export.
+This is an **illustrative** metric name, not a default Spring Modulith name. Exact naming, suffixes, tags, and histograms depend on the registry and configuration. `histogram_quantile` queries are meaningful only when matching histogram buckets are actually exported.
 
-## 12. Khi telemetry không xuất hiện: tìm lỗi ở đâu?
+## 12. When Telemetry Is Missing: Where to Look?
 
-| Dấu hiệu | Khả năng cần kiểm tra | Bước tiếp theo |
+| Symptom | Possibilities to check | Next step |
 | --- | --- | --- |
-| Không có meter mới | Chưa instrument, observation chưa chạy, thiếu handler/registry | Chạy đúng nghiệp vụ, xem registry và meter tại ứng dụng |
-| Có `/actuator/metrics` nhưng không thấy trên Prometheus | Registry Prometheus/endpoint/scrape target sai | Kiểm tra `/actuator/prometheus`, target và quyền truy cập |
-| Có metrics nhưng không có traces | Chưa có tracing bridge, sampling, exporter hoặc receiver lỗi | Kiểm tra configuration, sampler, đường OTLP, backend |
-| Chỉ có span HTTP, thiếu span module | Tích hợp Modulith chưa bật hoặc lời gọi ngoài phạm vi instrument | Kiểm tra starter, proxy, vị trí điểm gọi và phiên bản |
-| Span đứt ở listener | Không propagate context qua executor/broker | Kiểm tra executor thật và cơ chế inject/extract context |
-| Collector nhận mà backend trống | Pipeline exporter của Collector lỗi, auth hoặc backend từ chối | Kiểm tra receiver/processor/exporter và log backend |
-| Có trace nhưng log không có `traceId` | MDC hoặc log pattern/pipeline thiếu trường | Xem cấu hình logging và propagation xuyên pipeline |
-| Metric sinh quá nhiều series | Gắn user ID, order ID hoặc dữ liệu động thành tag | Thay tag bằng nhóm giá trị hữu hạn |
-| HTTP thành công, listener lỗi | Xử lý bất đồng bộ sau commit | Đo riêng consumer và kiểm tra publication/nghiệp vụ |
+| No new meters | Uninstrumented, observation never ran, missing handler/registry | Trigger the business path; inspect registry and meters in the app |
+| Visible in `/actuator/metrics` but missing in Prometheus | Wrong Prometheus registry, endpoint, or scrape target | Check `/actuator/prometheus`, scrape target, and access permissions |
+| Metrics present, traces missing | Missing tracing bridge, sampling, exporter, or receiver error | Inspect tracing config, sampler, OTLP path, and backend |
+| Only HTTP spans, missing module spans | Modulith integration disabled or call outside instrumented scope | Check starter, proxies, call sites, and versions |
+| Spans break at listener | Context not propagated across executor/broker | Check actual executor and context inject/extract mechanics |
+| Collector receives spans, backend is empty | Collector exporter pipeline error, auth, or backend rejection | Inspect Collector receiver/processor/exporter and backend logs |
+| Traces exist, logs lack `traceId` | MDC or log pattern/pipeline missing fields | Inspect logging config and propagation across the pipeline |
+| Metrics explode in series count | User ID, order ID, or dynamic values used as tags | Replace tags with bounded value sets |
+| HTTP succeeds, listener fails | Async post-commit processing | Instrument consumer separately and check publication/business state |
 
-Chẩn đoán theo **thứ tự dữ liệu di chuyển**: nếu ứng dụng chưa tạo meter/span thì hãy tìm tại instrumentation; nếu ứng dụng đã tạo nhưng Collector không nhận thì tìm ở exporter/mạng; nếu Collector nhận rồi mà dashboard không có thì tìm ở backend/query.
+Diagnose in the **order data travels**: if the app has not created meters/spans, check instrumentation; if the app created them yet the Collector does not receive them, check exporters/networking; if the Collector receives them yet dashboards are empty, check the backend/queries.
 
-## 13. Bài thực hành tự kiểm chứng
+## 13. Self-Verification Lab Exercise
 
-Hãy tạo một ví dụ gồm ít nhất hai module, một API gọi module đồng bộ và một event được xử lý bất đồng bộ.
+Create an example with at least two modules, one synchronous inter-module API call, and one asynchronously processed event.
 
-1. **Định nghĩa luồng nghiệp vụ:** phác họa ranh giới `order`, `inventory`, sự kiện `OrderPlaced` và điểm listener có thể chạy sau commit.
-2. **Gắn điểm đo:** dùng instrumentation sẵn có, bổ sung `Observation` nếu cần. Chỉ dùng labels có tập giá trị nhỏ.
-3. **Gửi request:** ghi lại thời điểm, HTTP status và một correlation key thử nghiệm. Tìm điểm đo trong Actuator.
-4. **Kiểm chứng Prometheus:** xem `/actuator/prometheus`, target và truy vấn tốc độ thực thi một thao tác. Đối chiếu số lượt xử lý thật.
-5. **Kiểm chứng tracing:** xem span HTTP và span ranh giới module; giải thích những bước không có span và khả năng sampling.
-6. **Kiểm chứng async:** kích hoạt listener; xem trace ID/log có liên kết với request gốc hay cần propagation/correlation ID.
-7. **Tạo lỗi có kiểm soát trong test:** cho listener ném exception; so metric lỗi, log, trạng thái publication (nếu cấu hình) và trạng thái dữ liệu nghiệp vụ.
-8. **Thử ngắt một mắt xích thu thập:** tạm dùng OTLP endpoint sai hoặc dừng scrape ở test; xác định dấu hiệu và sửa, rồi kiểm tra dữ liệu xuất hiện trở lại.
+1. **Define the business flow:** sketch `order`, `inventory`, the `OrderPlaced` event, and the listener point that may run post-commit.
+2. **Add measurement points:** use built-in instrumentation and add an `Observation` if needed. Use only bounded-cardinality labels.
+3. **Send a request:** record the timestamp, HTTP status, and a test correlation key. Locate the meters in Actuator.
+4. **Verify Prometheus:** inspect `/actuator/prometheus`, check the scrape target, and query the execution rate of an operation. Compare against actual processed counts.
+5. **Verify tracing:** inspect HTTP spans and module-boundary spans; explain which steps lack spans and how sampling applies.
+6. **Verify async:** trigger the listener; check whether trace ID/logs link to the original request or require propagation/correlation IDs.
+7. **Inject controlled test failures:** make the listener throw an exception; compare error metrics, logs, publication state (if configured), and business database state.
+8. **Break one collection link deliberately:** temporarily point to a wrong OTLP endpoint or pause scraping in tests; observe symptoms, fix it, and verify data returns.
 
-Cuối bài, hãy lập bảng gồm **tín hiệu đã có**, **hệ thống quan sát thấy**, **kết luận được phép rút ra** và **điều chưa thể kết luận**.
+At the end, compile a table with **signals emitted**, **what the observability stack showed**, **valid conclusions**, and **things that still cannot be concluded**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao `/actuator/prometheus` có metric nhưng tracing backend vẫn trống?
-2. Khác biệt cơ bản giữa Prometheus scrape và OTLP exporter là gì?
-3. Không có span `inventory` có đủ chứng minh module đó không chạy?
-4. Vì sao consumer sự kiện có thể lỗi sau khi HTTP trả `201`?
-5. `traceId` có thể dùng thay khóa idempotency cho retry hay không?
-6. Lúc nào phải kiểm tra context propagation, và khi nào nguyên nhân thực sự là thiếu instrumentation?
-7. Một Collector nhận được span nhưng backend không hiện trace: phải kiểm tra những chặng nào?
+1. Why can `/actuator/prometheus` have metrics while the tracing backend remains empty?
+2. What is the fundamental difference between Prometheus scraping and an OTLP exporter?
+3. Is the absence of an `inventory` span sufficient to prove that module did not run?
+4. Why can an event consumer fail after HTTP returns `201`?
+5. Can `traceId` replace an idempotency key for retries?
+6. When should you investigate context propagation versus missing instrumentation?
+7. A Collector receives spans yet the backend displays no traces: which stages must you check?
 
-## 14. Tổng kết
+## 14. Summary
 
-Khả năng quan sát trong Spring Modulith là **một chuỗi xử lý và vận chuyển dữ liệu**:
+Observability in Spring Modulith is **a data processing and transport pipeline**:
 
-**Lời gọi trong ứng dụng → instrumentation tại HTTP/module/event → Micrometer Observation → meter/span/log → exposition hoặc exporter → scraper/collector → backend → truy vấn và cảnh báo.**
+**Application call → HTTP/module/event instrumentation → Micrometer Observation → meters/spans/logs → exposition or exporter → scraper/collector → backend → queries and alerts.**
 
-Module graph cho biết ranh giới **dự kiến**; Actuator, Micrometer và tracing cho biết những hành vi **đã được đo**; exporter/collector đưa telemetry đến nơi phân tích; log và trạng thái nghiệp vụ giúp diễn giải sự cố. Hiểu từng chặng, cả lời gọi đồng bộ lẫn event bất đồng bộ, giúp tìm đúng nguyên nhân khi không thấy dữ liệu và dùng tín hiệu vận hành để kiểm chứng kiến trúc mô-đun một cách có căn cứ.
+The module graph defines **intended** boundaries; Actuator, Micrometer, and tracing show **measured** behavior; exporters and collectors carry telemetry to analysis tools; logs and business state help interpret incidents. Understanding every stage—for both synchronous calls and asynchronous events—lets you pinpoint missing telemetry and use operational signals to validate modular architecture with solid evidence.

@@ -1,55 +1,55 @@
-# Thiết kế điều kiện dừng nghiệp vụ và ngân sách chi phí
+# Designing Business Stop Conditions and Cost Budgets
 
-Giới hạn số lần gọi công cụ chỉ kiểm soát một phần của vòng tool calling. Một lượt có thể chưa vượt `maxTotalToolCalls` nhưng đã tiêu tốn quá nhiều token, chạy quá thời hạn, gọi một dịch vụ bên ngoài có tính phí hoặc lặp đi lặp lại mà không tiến gần mục tiêu. Ngược lại, một tác vụ có thể cần nhiều lần tra cứu hợp lệ nhưng phải dừng ngay khi trạng thái nghiệp vụ đã đạt yêu cầu.
+Limiting the number of tool calls controls only part of a tool-calling loop. A turn may stay under `maxTotalToolCalls` yet still consume too many tokens, run past its deadline, call a billed external service, or repeat without getting closer to the goal. Conversely, a task may require several valid lookups yet need to stop immediately once the target business state is satisfied.
 
-Vì vậy, ứng dụng cần thiết kế hai nhóm chính sách riêng:
+Therefore, applications need to design two distinct policy groups:
 
-- **Điều kiện dừng nghiệp vụ:** xác định khi nào mục tiêu đã hoàn tất, cần thêm thông tin, cần người duyệt hoặc không thể tiếp tục.
-- **Ngân sách tài nguyên và chi phí:** giới hạn số vòng mô hình, số tool call, token, tiền, thời gian, retry và chi phí dịch vụ bên ngoài.
+- **Business stop conditions:** determine when the goal is complete, more input is needed, human approval is required, or continuation is not possible.
+- **Resource and cost budgets:** bound model rounds, tool calls, tokens, money, time, retries, and external service costs.
 
-Mô hình có thể đề xuất bước tiếp theo, nhưng ứng dụng phải đánh giá trạng thái thực tế và quyết định có cho phép bước đó chạy hay không. Không để mô hình tự tuyên bố đã hoàn thành hoặc tự quyết định được phép tiêu thêm ngân sách.
+The model may propose the next step, but the application must evaluate actual state and decide whether that step is allowed to run. Never let the model declare completion on its own or decide for itself that it is allowed to spend additional budget.
 
-Bài này sử dụng Spring AI 2.1.0 làm mốc API. Các ví dụ về giá chỉ dùng công thức và bảng giá do ứng dụng quản lý; không gắn đơn giá cố định vào mã vì giá của model/provider có thể thay đổi theo model, khu vực, loại token và thời điểm.
+This lesson uses Spring AI 2.1.0 as its API baseline. Pricing examples use only application-managed formulas and rate cards; do not hard-code fixed unit prices in code because model/provider pricing can change by model, region, token type, and effective date.
 
-## Phân biệt điều kiện dừng và giới hạn kỹ thuật
+## Distinguishing stop conditions from technical limits
 
-Một tác vụ AI có thể dừng vì nhiều lý do. Hãy đặt tên rõ cho từng lý do để hệ thống có thể phản hồi đúng và thống kê được nguyên nhân.
+An AI task can stop for many reasons. Give each reason an explicit name so the system can respond appropriately and track causes accurately.
 
-| Nhóm | Điều kiện | Ví dụ |
+| Category | Condition | Example |
 |---|---|---|
-| Thành công nghiệp vụ | Trạng thái đích đã được service xác minh. | Đã tìm thấy đúng đơn hàng và trạng thái giao hàng mới nhất. |
-| Cần thêm dữ liệu | Thiếu đầu vào bắt buộc hoặc có nhiều đối tượng phù hợp. | Có ba khách hàng cùng tên; cần hỏi mã khách hàng. |
-| Cần phê duyệt | Hành động cần con người cho phép trước khi chạy. | Yêu cầu hoàn tiền vượt ngưỡng. |
-| Bị từ chối | Policy hoặc trạng thái nghiệp vụ không cho phép. | Người dùng không có quyền trên đơn hàng thuộc tenant khác. |
-| Không tiến triển | Nhiều vòng liên tiếp không tạo thông tin mới hoặc lặp lại cùng tool call. | Mô hình gọi lại cùng truy vấn với cùng arguments nhưng kết quả không đổi. |
-| Hết ngân sách | Chạm trần token, tiền, số lần gọi hoặc số vòng. | Đã dùng hết ngân sách 0,05 USD cho một lượt. |
-| Hết thời gian | Deadline của request hoặc workflow đã đến. | Tổng thời gian vượt 15 giây. |
-| Lỗi không thể phục hồi | Dịch vụ hoặc provider thất bại sau chính sách retry. | Provider trả lỗi xác thực hoặc dịch vụ nghiệp vụ không khả dụng. |
-| Người dùng hủy | Có tín hiệu cancellation hợp lệ. | Người dùng bấm dừng tác vụ đang chạy. |
+| Business success | Target state verified by the service. | Found the exact order and its latest shipping status. |
+| More data needed | Required input is missing or multiple matching entities exist. | Three customers share the same name; need to ask for the customer ID. |
+| Approval required | Action requires human authorization before running. | Refund request exceeds the threshold. |
+| Policy denied | Policy or business state forbids the action. | User lacks permission for an order belonging to another tenant. |
+| No progress | Consecutive rounds yield no new info or repeat the same tool call. | Model calls the same query with the same arguments while the result never changes. |
+| Budget exhausted | Token, monetary, call-count, or round ceiling reached. | Spent the 0.05 USD budget for one turn. |
+| Timed out | Request or workflow deadline arrived. | Total elapsed time exceeded 15 seconds. |
+| Unrecoverable error | Service or provider failed after the retry policy. | Provider returned an authentication error or business service is unavailable. |
+| User cancelled | Valid cancellation signal received. | User clicked stop on a running task. |
 
-Đừng gộp tất cả thành một trạng thái `FAILED`. Một yêu cầu chờ phê duyệt, một yêu cầu hết ngân sách và một yêu cầu hoàn thành là ba kết quả khác nhau, cần cách xử lý và thông báo khác nhau.
+Do not collapse everything into a single `FAILED` status. A request awaiting approval, a request out of budget, and a completed request are three different outcomes requiring different handling and user messages.
 
-## Mô hình hóa một lượt xử lý như một state machine
+## Modeling a processing turn as a state machine
 
-Trước khi viết vòng lặp, hãy mô tả các trạng thái và chuyển tiếp hợp lệ. Ví dụ:
+Before writing the loop, define valid states and transitions. For example:
 
 ```mermaid
 stateDiagram-v2
     [*] --> STARTED
     STARTED --> CHECK_POLICY
-    CHECK_POLICY --> NEEDS_INPUT: Thiếu dữ liệu
-    CHECK_POLICY --> DENIED: Không đủ quyền
-    CHECK_POLICY --> CHECK_BUDGET: Hợp lệ
-    CHECK_BUDGET --> BUDGET_EXCEEDED: Hết ngân sách
-    CHECK_BUDGET --> MODEL_CALL: Còn ngân sách
-    MODEL_CALL --> GOAL_REACHED: Đã đủ điều kiện hoàn tất
-    MODEL_CALL --> NEEDS_APPROVAL: Cần con người duyệt
-    MODEL_CALL --> EXECUTE_TOOLS: Có tool call hợp lệ
-    MODEL_CALL --> NO_PROGRESS: Không có tiến triển
-    EXECUTE_TOOLS --> CHECK_BUDGET: Có kết quả mới
-    EXECUTE_TOOLS --> FAILED: Lỗi không thể phục hồi
-    NO_PROGRESS --> MODEL_CALL: Còn lượt thử và có chiến lược mới
-    NO_PROGRESS --> PARTIAL: Đã hết lượt thử
+    CHECK_POLICY --> NEEDS_INPUT: Missing data
+    CHECK_POLICY --> DENIED: Insufficient permissions
+    CHECK_POLICY --> CHECK_BUDGET: Valid
+    CHECK_BUDGET --> BUDGET_EXCEEDED: Out of budget
+    CHECK_BUDGET --> MODEL_CALL: Within budget
+    MODEL_CALL --> GOAL_REACHED: Completion criteria met
+    MODEL_CALL --> NEEDS_APPROVAL: Human approval required
+    MODEL_CALL --> EXECUTE_TOOLS: Valid tool call
+    MODEL_CALL --> NO_PROGRESS: No progress
+    EXECUTE_TOOLS --> CHECK_BUDGET: New result received
+    EXECUTE_TOOLS --> FAILED: Unrecoverable error
+    NO_PROGRESS --> MODEL_CALL: Retries remain and new strategy available
+    NO_PROGRESS --> PARTIAL: Retries exhausted
     GOAL_REACHED --> COMPLETED
     NEEDS_INPUT --> [*]
     NEEDS_APPROVAL --> [*]
@@ -60,72 +60,72 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Mỗi lần chuyển trạng thái cần dựa trên dữ liệu có thể kiểm chứng. Ví dụ, `GOAL_REACHED` nên được xác nhận bằng kết quả từ service hoặc database, không chỉ bằng câu trả lời “Tôi đã hoàn tất” do mô hình tạo ra.
+Every state transition should rely on verifiable data. For example, `GOAL_REACHED` should be confirmed by results from the service or database, not solely by a model-generated reply saying "I'm done."
 
-### Điều kiện hoàn thành phải đo được
+### Completion conditions must be measurable
 
-Một mục tiêu nghiệp vụ nên có tiêu chí hoàn tất rõ ràng trước khi gọi mô hình:
+A business goal should have explicit completion criteria defined before calling the model:
 
-- Tra cứu: đã tìm thấy đúng một bản ghi theo định danh và có dữ liệu cần thiết.
-- Báo cáo: đã thu thập đủ các nhóm dữ liệu bắt buộc và kiểm tra khoảng thời gian.
-- Đặt lịch: đã có booking ID và trạng thái xác nhận từ hệ thống đặt lịch.
-- Cập nhật: service trả kết quả thành công và đọc lại trạng thái mới để xác minh.
-- Hoàn tiền: giao dịch đã qua phê duyệt, được thực thi và có mã giao dịch từ hệ thống thanh toán.
+- Lookup: found the exact single record by identifier with required fields.
+- Reporting: collected all required data groups and validated the time range.
+- Booking: obtained a booking ID and confirmed status from the booking system.
+- Update: service returned success and re-read the new state to verify.
+- Refund: transaction passed approval, executed, and returned a payment-system transaction ID.
 
-Với tác vụ nhiều bước, biểu diễn mục tiêu thành các điều kiện con. Không tiếp tục gọi công cụ sau khi tất cả điều kiện con đã đạt; không đánh dấu thành công khi mới chỉ hoàn thành một phần.
+For multi-step tasks, express the goal as sub-conditions. Do not keep calling tools after all sub-conditions are satisfied; do not mark success when only part of them completed.
 
-## Thiết kế các điều kiện dừng nghiệp vụ
+## Designing business stop conditions
 
-### Hoàn thành mục tiêu
+### Goal completion
 
-Khi service xác nhận mục tiêu đã đạt, dừng vòng lặp ngay cả khi mô hình còn đề xuất một công cụ khác. Một lời gọi thừa có thể làm tăng chi phí hoặc vô tình thay đổi dữ liệu đã đúng.
+When the service confirms the goal is reached, stop the loop even if the model still proposes another tool. One redundant call can raise cost or accidentally mutate already-correct data.
 
-### Thiếu thông tin hoặc mơ hồ
+### Missing information or ambiguity
 
-Nếu thiếu mã định danh, khoảng thời gian hoặc lựa chọn có ảnh hưởng đến kết quả, hãy dừng để hỏi người dùng. Không để mô hình thử đoán nhiều lần các giá trị mà người dùng cần xác nhận.
+If an identifier, date range, or choice affecting the outcome is missing, stop to ask the user. Do not let the model guess values repeatedly that the user needs to confirm.
 
-### Không tiến triển và lặp arguments
+### No progress and repeated arguments
 
-Ghi nhận dấu vết tối thiểu cho từng lần gọi: tên công cụ, hash của arguments đã chuẩn hóa, trạng thái kết quả và trạng thái nghiệp vụ sau khi thực thi. Nếu cùng một tool cùng arguments lặp lại mà không có dữ liệu mới, tăng bộ đếm `noProgressCount`.
+Record a minimal trace for each invocation: tool name, hash of canonicalized arguments, result status, and business state after execution. If the same tool with the same arguments repeats without new data, increment `noProgressCount`.
 
-Có thể dừng khi:
+You can stop when:
 
-- Cùng một tool và arguments lặp quá số lần cho phép.
-- Nhiều vòng liên tiếp không làm thay đổi trạng thái nghiệp vụ hoặc tập dữ liệu đã thu thập.
-- Mô hình liên tục yêu cầu một hành động đã bị từ chối.
-- Tool trả kết quả rỗng lặp lại mà không có chiến lược truy vấn mới.
+- The exact same tool and arguments repeat past the allowed count.
+- Consecutive rounds do not change business state or the collected dataset.
+- The model repeatedly requests an action that was already denied.
+- A tool repeatedly returns empty results without a new query strategy.
 
-Không xem hai lần gọi cùng tên là lặp vô ích nếu arguments khác nhau hoặc dữ liệu nguồn đã thay đổi. Quy tắc phát hiện không tiến triển phải xét cả mục tiêu và kết quả, không chỉ đếm tên tool.
+Do not treat two calls with the same tool name as pointless repetition if the arguments differ or source data changed. No-progress detection rules must consider both goal and outcome, not merely count tool names.
 
-### Cần phê duyệt hoặc bị từ chối
+### Approval needed or policy denied
 
-Với thao tác có tác động như thanh toán, xóa, hủy hoặc hoàn tiền, hãy dừng trước khi thực thi nếu cần người dùng hoặc nhân viên duyệt. Spring AI 2.1.0 có Tool Call Confirmation: `ToolCallingManager` có thể tạm dừng cả reply khi có call cần xác nhận; ứng dụng nhận các call chờ quyết định và chỉ chạy những call được cho phép. Xác thực người duyệt, chống replay và lưu quyết định vẫn là trách nhiệm của ứng dụng.
+For impactful actions such as payments, deletions, cancellations, or refunds, stop before executing if user or staff approval is needed. Spring AI 2.1.0 includes Tool Call Confirmation: `ToolCallingManager` can pause the whole reply when a call requires confirmation; the application receives pending calls and executes only approved ones. Approver authentication, replay protection, and decision persistence remain the application's responsibility.
 
-Nếu policy từ chối, trả trạng thái `DENIED` hoặc kết quả nghiệp vụ tương ứng. Không thử gọi một tool khác để vòng qua cùng một quyết định bảo mật.
+If policy denies the action, return `DENIED` or the corresponding business outcome. Never try calling another tool to bypass the same security decision.
 
-## Phân biệt các loại ngân sách
+## Distinguishing types of budgets
 
-Một hệ thống nên quản lý ngân sách theo nhiều chiều. Không dùng số tool call để đại diện cho toàn bộ chi phí.
+A system should manage budgets across multiple dimensions. Do not use tool call count as a proxy for total cost.
 
-| Ngân sách | Đơn vị | Phạm vi thường gặp |
+| Budget | Unit | Common scope |
 |---|---|---|
-| Model call budget | Số request tới model | Một lượt hoặc một workflow. |
-| Iteration budget | Số vòng model/tool | Một lượt hội thoại. |
-| Tool call budget | Số lần gọi từng tool và tổng số tool | Một lượt; Spring AI có giới hạn mặc định riêng. |
-| Token budget | Prompt token, completion token hoặc tổng token | Một lượt, người dùng, tenant hoặc chu kỳ thanh toán. |
-| Monetary budget | USD hoặc đơn vị tiền nội bộ | Một lượt, user, tenant, ngày hoặc tháng. |
-| Tool/service budget | Số request, thời gian hoặc phí của API ngoài | Một lượt hoặc một tenant. |
-| Time budget | Millisecond/second | Deadline toàn request và timeout từng bước. |
-| Retry budget | Số lần thử lại | Một tool hoặc toàn workflow. |
-| Concurrency budget | Số tác vụ đồng thời | User, tenant hoặc toàn ứng dụng. |
+| Model call budget | Number of requests to the model | One turn or one workflow. |
+| Iteration budget | Number of model/tool rounds | One conversation turn. |
+| Tool call budget | Calls per tool and total tools | One turn; Spring AI has separate built-in defaults. |
+| Token budget | Prompt tokens, completion tokens, or total tokens | One turn, user, tenant, or billing cycle. |
+| Monetary budget | USD or internal currency units | One turn, user, tenant, day, or month. |
+| Tool/service budget | Requests, duration, or fees of external APIs | One turn or one tenant. |
+| Time budget | Milliseconds/seconds | Request-wide deadline and per-step timeouts. |
+| Retry budget | Number of retries | Single tool or entire workflow. |
+| Concurrency budget | Number of concurrent tasks | User, tenant, or whole application. |
 
-Ví dụ, một request có thể dùng hai model call nhưng mỗi prompt rất dài; tổng token có thể cao. Một tool call có thể chỉ mất một lần nhưng gọi API tìm kiếm tính phí. Một vòng có thể dùng ít token nhưng kéo dài do dịch vụ ngoài chậm. Hãy đo và giới hạn đúng đơn vị.
+For example, a request might use two model calls yet have very long prompts; total tokens can be high. A tool call might run only once yet invoke a billed search API. A round might use few tokens yet drag on because an external service is slow. Measure and constrain the right unit.
 
-## Lập ngân sách chi phí cho model
+## Budgeting model costs
 
-### Tách prompt token và completion token
+### Separating prompt tokens and completion tokens
 
-Spring AI cung cấp metadata usage từ response của provider. Với `ChatResponse`, có thể đọc:
+Spring AI exposes usage metadata from provider responses. With `ChatResponse`, you can read:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
@@ -138,11 +138,11 @@ if (usage != null) {
 }
 ```
 
-`promptTokens` đo phần đầu vào được xử lý; `completionTokens` đo phần sinh ra; `totalTokens` thường là tổng hai loại. Tùy provider và model, metadata có thể thiếu hoặc có thêm chi tiết về cache, reasoning, audio hay modality khác. Hãy kiểm tra khả năng hỗ trợ của provider đang dùng.
+`promptTokens` measures processed input; `completionTokens` measures generated output; `totalTokens` is typically their sum. Depending on provider and model, metadata may be missing or include extra details for caching, reasoning, audio, or other modalities. Check what your provider supports.
 
-### Công thức ước tính chi phí
+### Cost estimation formula
 
-Không thể suy ra chi phí chỉ từ tổng token nếu giá đầu vào và đầu ra khác nhau. Một công thức cơ bản:
+Cost cannot be derived from total tokens alone when input and output prices differ. A basic formula:
 
 \[
 \text{ModelCost} =
@@ -150,16 +150,16 @@ Không thể suy ra chi phí chỉ từ tổng token nếu giá đầu vào và 
 \frac{P_{out}}{10^6}R_{out}
 \]
 
-Trong đó:
+Where:
 
-- \(P_{in}\): số prompt token được tính phí.
-- \(P_{out}\): số completion token được tính phí.
-- \(R_{in}\): giá cho một triệu prompt token của model/plan đang dùng.
-- \(R_{out}\): giá cho một triệu completion token.
+- \(P_{in}\): number of billable prompt tokens.
+- \(P_{out}\): number of billable completion tokens.
+- \(R_{in}\): price per million prompt tokens for the model/plan in use.
+- \(R_{out}\): price per million completion tokens.
 
-Nếu provider có giá riêng cho cached input, cache write, reasoning token hoặc audio/image token, mở rộng công thức theo từng loại usage. Không cộng lại một nhóm token nếu provider đã tính nó trong tổng prompt/completion; dùng đúng cách tính phí của provider.
+If the provider has separate pricing for cached input, cache writes, reasoning tokens, or audio/image tokens, expand the formula per usage category. Do not double-count a token group if the provider already includes it inside prompt/completion totals; follow the provider's exact billing rules.
 
-Chi phí của toàn lượt nên gồm:
+Turn-wide cost should include:
 
 \[
 \text{TotalCost} = \sum \text{ModelCost}_i +
@@ -167,37 +167,37 @@ Chi phí của toàn lượt nên gồm:
 \text{OtherBillableCost}
 \]
 
-`ExternalToolCost` có thể là phí truy vấn tìm kiếm, geocoding, OCR, dịch vụ dữ liệu hoặc API nghiệp vụ tính phí. Đừng chỉ ghi nhận tiền model nếu các công cụ phía sau cũng tạo chi phí.
+`ExternalToolCost` may include search query fees, geocoding, OCR, data services, or billed business APIs. Do not record only model spend when downstream tools also incur charges.
 
-### Ước tính trước và quyết toán sau
+### Estimate upfront and settle afterward
 
-Trước mỗi model call, ứng dụng cần ước tính chi phí tối đa hoặc một khoản dự trữ đủ an toàn:
+Before each model call, the application must estimate maximum cost or reserve a safe buffer:
 
-1. Ước tính token của system prompt, lịch sử hội thoại, tool definitions và user message.
-2. Dành ngân sách cho `maxTokens` hoặc giới hạn output tương ứng của model.
-3. Dùng model, vùng triển khai và bảng giá đúng với request.
-4. Kiểm tra còn đủ ngân sách cho model call và phần tổng hợp cuối hay không.
-5. Sau response, lấy usage thực tế và quyết toán phần dự trữ.
+1. Estimate tokens for the system prompt, conversation history, tool definitions, and user message.
+2. Reserve budget for `maxTokens` or the model's corresponding output limit.
+3. Use the exact model, deployment region, and rate card for the request.
+4. Check whether enough budget remains for the model call and final synthesis step.
+5. After the response, read actual usage and settle the reservation.
 
-Ước tính token bằng tokenizer/provider nếu có. Nếu không có, dùng ước tính bảo thủ và chừa biên an toàn; số ký tự không tương đương chính xác với token. Tool definitions và lịch sử tool response cũng chiếm prompt token ở các vòng sau.
+Estimate tokens with the provider/tokenizer if available. Otherwise, use a conservative estimate with safety headroom; character count is not exact token count. Tool definitions and tool response history also consume prompt tokens in subsequent rounds.
 
-Luôn dành một phần ngân sách cho câu trả lời cuối hoặc bước bàn giao. Nếu tiêu hết tiền vào các lần tìm kiếm, ứng dụng có thể không còn ngân sách để tổng hợp kết quả cho người dùng.
+Always reserve part of the budget for the final answer or handoff step. If all funds are spent on search calls, the application may have no budget left to summarize results for the user.
 
-### Không cố định bảng giá trong code
+### Do not hard-code pricing tables in code
 
-Lưu bảng giá theo provider, model, phiên bản, vùng và thời điểm hiệu lực trong cấu hình hoặc dịch vụ quản lý giá. Mỗi bản ghi nên có đơn vị, loại token, currency, effective date và nguồn giá. Khi tính chi phí lịch sử, dùng phiên bản bảng giá có hiệu lực lúc request chạy, không áp giá mới nhất ngược cho dữ liệu cũ.
+Store rate cards by provider, model, version, region, and effective timestamp in configuration or a pricing management service. Each record should include unit, token type, currency, effective date, and price source. When calculating historical cost, use the rate card version effective when the request ran rather than retroactively applying current prices to old data.
 
-Giá trị trong ví dụ học tập chỉ là giả định. Trước khi triển khai, hãy lấy giá từ trang giá chính thức của provider và quy đổi tiền tệ theo chính sách kế toán của ứng dụng.
+Numbers in learning examples are illustrative only. Before deploying, retrieve pricing from your provider's official pricing page and convert currencies according to your application's accounting policy.
 
-## Ghi nhận usage qua nhiều vòng Spring AI
+## Recording usage across multiple Spring AI rounds
 
-Trong Spring AI 2.1.0, `ChatResponseMetadata` cung cấp `getUsage()` và `getRateLimit()`. `Usage` có prompt, completion và total tokens; `RateLimit` có thể cung cấp giới hạn request/token và thời gian reset nếu model implementation ánh xạ thông tin đó từ provider.
+In Spring AI 2.1.0, `ChatResponseMetadata` provides `getUsage()` and `getRateLimit()`. `Usage` contains prompt, completion, and total tokens; `RateLimit` can provide request/token limits and reset times if the model implementation maps them from the provider.
 
-Không phải provider/model nào cũng trả usage hoặc rate-limit metadata. Khi không có usage, không được xem chi phí là `0`; hãy đánh dấu số liệu chưa xác định, dùng ước tính bảo thủ và áp dụng chính sách fail-closed nếu hard cap bắt buộc phải được bảo đảm. Khi `getRateLimit()` trả `EmptyRateLimit`, các accessor có thể trả `0` vì không có dữ liệu; không hiểu nhầm đó là quota thực tế đã cạn.
+Not every provider/model returns usage or rate-limit metadata. When usage is absent, never treat cost as `0`; mark the metric as unknown, use a conservative estimate, and apply a fail-closed policy if a hard cap must be guaranteed. When `getRateLimit()` returns `EmptyRateLimit`, accessors may return `0` due to missing data; do not mistake that for an exhausted real quota.
 
-Với `ChatClient` có tool-calling loop tự động, usage ở response cuối được cộng dồn qua các model call trong cùng exchange. Đây là số liệu phù hợp để quyết toán sau khi vòng lặp kết thúc. `getNativeUsage()` là dữ liệu provider-specific; không thể hợp nhất qua nhiều response và có thể là `null` sau khi usage đã được tổng hợp.
+With `ChatClient`'s automatic tool-calling loop, usage on the final response is accumulated across all model calls within the same exchange. This is the right metric for settlement after the loop ends. `getNativeUsage()` is provider-specific data; it cannot be merged across multiple responses and may be `null` after usage aggregation.
 
-Ví dụ đọc usage cuối lượt:
+Example reading end-of-turn usage:
 
 ```java
 ChatResponse response = chatClient.prompt()
@@ -216,24 +216,24 @@ if (usage != null) {
 }
 ```
 
-Đoạn mã này phù hợp cho đo lường và quyết toán sau exchange. Nó không tự dừng vòng lặp trước khi chi phí vượt ngưỡng, vì lúc nhận response cuối thì các model call bên trong đã hoàn tất.
+This snippet suits post-exchange measurement and settlement. It does not automatically stop the loop before cost exceeds a threshold, because by the time the final response is received, all internal model calls have already completed.
 
-### Hard budget cần kiểm tra ở ranh giới từng vòng
+### Hard budgets must be checked at each round boundary
 
-Nếu chỉ ghi usage sau `.call()` của `ChatClient`, ứng dụng chỉ biết tổng chi phí sau khi advisor đã chạy xong vòng tool calling. Muốn dừng trước model call tiếp theo khi sắp hết ngân sách, cần kiểm tra ở ranh giới từng iteration:
+If you only record usage after `ChatClient.call()`, the application learns total cost only after the advisor finishes the tool-calling loop. To stop before the next model call when budget is nearly exhausted, check at each iteration boundary:
 
-- Dùng vòng lặp thủ công với `ChatModel`/`ToolCallingManager`, kiểm tra ngân sách trước mỗi model call và trước khi dispatch tool.
-- Hoặc mở rộng `ToolCallingAdvisor` bằng hook/checker phù hợp với phiên bản để quan sát usage từng response và ngăn iteration tiếp theo theo một chính sách có kết quả dừng rõ ràng.
+- Use a manual loop with `ChatModel`/`ToolCallingManager`, checking budget before each model call and before tool dispatch.
+- Or extend `ToolCallingAdvisor` with version-appropriate hooks/checkers to observe each response's usage and prevent the next iteration under a policy with an explicit stop outcome.
 
-`ToolCallingAdvisor` có `doAfterCall` để quan sát response từng iteration và `doBeforeCall` để kiểm tra trước iteration tiếp theo. Nếu dùng custom advisor, hãy xử lý cả blocking và streaming hook tương ứng. Không chỉ trả `false` từ eligibility checker rồi mặc định rằng một response vẫn chứa tool call sẽ trở thành câu trả lời cuối hợp lệ; ứng dụng phải chuyển nó thành trạng thái dừng rõ ràng hoặc yêu cầu người dùng tiếp tục.
+`ToolCallingAdvisor` offers `doAfterCall` to observe each iteration's response and `doBeforeCall` to check before the next iteration. If using a custom advisor, handle both blocking and streaming hooks correspondingly. Never just return `false` from an eligibility checker and assume a response still containing tool calls becomes a valid final answer; the application must translate it into an explicit stop state or prompt the user to continue.
 
-Với hard monetary cap, cách dễ kiểm soát nhất thường là điều phối thủ công: sau từng response, cập nhật usage; trước khi thực thi tool và trước lần gọi model tiếp theo, kiểm tra phần ngân sách còn lại.
+For hard monetary caps, the easiest approach to control is usually manual orchestration: after each response, update usage; before executing tools and before the next model call, check remaining budget.
 
-## Thiết kế Budget Guard và sổ cái chi phí
+## Designing BudgetGuard and the cost ledger
 
-Không nên rải phép so sánh chi phí ở nhiều callback. Hãy tạo một thành phần chịu trách nhiệm đọc snapshot, dự trữ ngân sách, ghi usage và quyết định có cho phép bước tiếp theo hay không.
+Do not scatter cost comparisons across multiple callbacks. Create one component responsible for reading snapshots, reserving budget, recording usage, and deciding whether to allow the next step.
 
-Một mô hình dữ liệu tối thiểu:
+A minimal data model:
 
 ```java
 public record RunBudget(
@@ -262,18 +262,18 @@ public enum StopReason {
 }
 ```
 
-Đây là kiểu dữ liệu do ứng dụng định nghĩa, không phải API Spring AI. `BudgetGuard` có thể cung cấp các thao tác:
+These are application-defined types, not Spring AI APIs. `BudgetGuard` can expose operations:
 
-| Thao tác | Khi gọi | Mục đích |
+| Operation | When called | Purpose |
 |---|---|---|
-| `reserveModelCall(...)` | Trước khi gọi model | Dự trữ ngân sách dựa trên prompt estimate và output cap. |
-| `recordModelUsage(...)` | Sau mỗi model response | Quyết toán token thực tế và model cost. |
-| `reserveToolExecution(...)` | Trước khi chạy tool | Kiểm tra số lượt, chi phí dự kiến, deadline và quyền. |
-| `recordToolCost(...)` | Sau khi tool hoàn tất | Ghi phí API ngoài hoặc đơn vị tài nguyên. |
-| `checkBusinessStop(...)` | Sau khi có kết quả mới | Xác định mục tiêu hoàn thành, cần hỏi hoặc bị từ chối. |
-| `remainingBudget(...)` | Trước mỗi bước | Trả phần token, tiền và thời gian còn lại. |
+| `reserveModelCall(...)` | Before calling the model | Reserves budget based on prompt estimate and output cap. |
+| `recordModelUsage(...)` | After each model response | Settles actual tokens and model cost. |
+| `reserveToolExecution(...)` | Before running a tool | Checks call counts, expected cost, deadline, and permissions. |
+| `recordToolCost(...)` | After a tool finishes | Records external API charges or resource units. |
+| `checkBusinessStop(...)` | After receiving a new result | Determines if goal is reached, input is needed, or action is denied. |
+| `remainingBudget(...)` | Before each step | Returns remaining tokens, funds, and time. |
 
-### Pseudocode cho vòng điều phối có ngân sách
+### Pseudocode for a budgeted orchestration loop
 
 ```java
 while (true) {
@@ -317,133 +317,133 @@ while (true) {
 }
 ```
 
-Đây là pseudocode mô tả thứ tự kiểm tra, không phải một lớp có thể biên dịch nguyên trạng. `RunState`, `StopDecision`, `ToolBatchDecision` và `BudgetGuard` là abstraction của ứng dụng. Trong code thật, cần xử lý response không có generation, lỗi provider, cancellation, timeout và partial tool results.
+This pseudocode illustrates check ordering, not an as-is compilable class. `RunState`, `StopDecision`, `ToolBatchDecision`, and `BudgetGuard` are application abstractions. In real code, handle responses with no generation, provider errors, cancellation, timeouts, and partial tool results.
 
-Trước khi gọi `executeToolCalls(...)`, hãy kiểm tra toàn bộ batch nếu chi phí, quyền hoặc phê duyệt phụ thuộc từng tool call. Manager có thể thực thi nhiều call trong một batch; nếu một call hoàn tất rồi call tiếp theo chạm giới hạn, phần đã hoàn tất không tự rollback. Với thao tác ghi cần tính nguyên tử, hãy thiết kế workflow và idempotency ở service thay vì dựa vào batch tool execution.
+Before calling `executeToolCalls(...)`, validate the entire batch if cost, permissions, or approval depend on individual tool calls. The manager can execute multiple calls in one batch; if one call completes and the next hits a limit, the completed part does not roll back automatically. For write operations requiring atomicity, design workflows and idempotency in the service rather than relying on batch tool execution.
 
-## Dự trữ ngân sách nguyên tử khi có request đồng thời
+## Atomic budget reservations under concurrent requests
 
-Nếu nhiều request của cùng user hoặc tenant chạy đồng thời, kiểm tra `spent < limit` rồi mới gọi model có thể gây overspend: hai request cùng đọc một số dư và cùng cho rằng còn đủ ngân sách.
+If multiple requests from the same user or tenant run concurrently, checking `spent < limit` before calling the model can cause overspending: two requests read the same balance simultaneously and both assume enough budget remains.
 
-Hãy dùng một ledger có thao tác nguyên tử:
+Use a ledger with atomic operations:
 
-1. Tính khoản dự trữ ước tính cho bước tiếp theo.
-2. Trong một transaction hoặc thao tác atomic, kiểm tra `spent + reserved + requested <= limit`.
-3. Nếu đủ, tạo reservation có ID duy nhất và gắn với run/request.
-4. Sau response, quyết toán theo usage thực tế; giải phóng phần dự trữ thừa.
-5. Nếu request timeout hoặc bị hủy, xử lý reservation hết hạn bằng cơ chế recovery.
+1. Compute the estimated reservation for the next step.
+2. In a single transaction or atomic operation, check `spent + reserved + requested <= limit`.
+3. If sufficient, create a reservation with a unique ID tied to the run/request.
+4. After the response, settle against actual usage; release unused reservation.
+5. If the request times out or is cancelled, resolve expired reservations via a recovery mechanism.
 
-Ledger có thể đặt trong database hoặc Redis tùy yêu cầu nhất quán. Với ngân sách tài chính hoặc quota tenant, tránh chỉ dùng biến `AtomicLong` trong một instance vì nhiều replica ứng dụng sẽ có bộ đếm riêng.
+The ledger can live in a database or Redis depending on consistency needs. For financial budgets or tenant quotas, avoid relying solely on an in-memory `AtomicLong` in a single instance because multiple application replicas will maintain separate counters.
 
-Ghi nhận các trường như `runId`, `tenantRef`, `model`, `priceVersion`, `reservedAmount`, `actualAmount`, `currency`, `status` và timestamp. Không ghi prompt hoặc arguments nhạy cảm vào ledger.
+Record fields such as `runId`, `tenantRef`, `model`, `priceVersion`, `reservedAmount`, `actualAmount`, `currency`, `status`, and timestamps. Do not store prompts or sensitive arguments in the ledger.
 
-## Deadline, cancellation và timeout
+## Deadlines, cancellation, and timeouts
 
-Ngân sách thời gian nên là deadline tuyệt đối của toàn request, không chỉ là timeout riêng cho từng lần gọi. Trước mỗi bước, tính `remaining = deadline - now` và truyền phần thời gian còn lại xuống model client, HTTP client và service khi API hỗ trợ.
+The time budget should be an absolute request-wide deadline, not merely per-call timeouts. Before each step, compute `remaining = deadline - now` and propagate remaining time down to the model client, HTTP client, and service where supported by APIs.
 
-Ví dụ một workflow có deadline 20 giây:
+Example workflow with a 20-second deadline:
 
-- Model call đầu dùng 4 giây.
-- Tool tra cứu dùng 7 giây.
-- Còn 9 giây cho model call tiếp theo, tool bổ sung và câu trả lời cuối.
+- First model call takes 4 seconds.
+- Lookup tool takes 7 seconds.
+- 9 seconds remain for the next model call, additional tools, and the final answer.
 
-Không bắt đầu một bước mới nếu thời gian còn lại không đủ cho timeout tối thiểu và bước tổng hợp cuối. Timeout ở HTTP client không tự dừng một vòng tool calling nếu advisor tiếp tục retry; deadline phải được kiểm tra giữa các iteration.
+Do not start a new step if remaining time is insufficient for a minimum timeout and the final synthesis step. HTTP client timeouts do not stop a tool-calling loop if the advisor keeps retrying; the deadline must be checked between iterations.
 
-Khi người dùng hủy, truyền cancellation tới tác vụ đang chạy và không khởi tạo iteration mới. Nếu tool bên dưới không hỗ trợ cancellation, cần timeout, idempotency và cơ chế kiểm tra trạng thái để tránh tác vụ tiếp tục ghi dữ liệu sau khi caller đã rời đi.
+When the user cancels, propagate cancellation to running tasks and start no new iterations. If an underlying tool does not support cancellation, rely on timeouts, idempotency, and status checks to prevent tasks from continuing to write data after the caller has left.
 
-## Khi hết ngân sách: dừng có kiểm soát
+## When budget runs out: controlled termination
 
-Hết ngân sách không đồng nghĩa luôn trả lỗi kỹ thuật. Chọn cách kết thúc dựa trên trạng thái dữ liệu đã có:
+Exhausting a budget does not always mean returning a technical error. Choose how to end based on the state of data already gathered:
 
-| Trạng thái tại thời điểm dừng | Cách phản hồi |
+| State at stop time | How to respond |
 |---|---|
-| Mục tiêu đã đạt và đã xác minh | Trả `COMPLETED` cùng kết quả đã kiểm tra. |
-| Có một phần dữ liệu hữu ích nhưng chưa đủ | Trả `PARTIAL`, nêu phần đã hoàn thành và phần còn thiếu. |
-| Cần người dùng bổ sung dữ liệu | Trả `NEEDS_INPUT` cùng câu hỏi cụ thể. |
-| Chờ phê duyệt | Trả `AWAITING_APPROVAL` và lưu trạng thái chờ theo cơ chế an toàn. |
-| Không đủ quyền | Trả `DENIED` với thông báo không tiết lộ tài nguyên của người khác. |
-| Hết token hoặc chi phí | Trả `BUDGET_EXCEEDED`, không tự gọi model lần nữa để giải thích nếu ngân sách đã hết. |
-| Hết deadline | Trả `TIMED_OUT` hoặc trạng thái một phần phù hợp; ghi nhận công cụ nào đã hoàn tất. |
-| Không tiến triển | Trả `NEEDS_INPUT` hoặc `PARTIAL`, tránh lặp lại cùng một yêu cầu. |
+| Goal reached and verified | Return `COMPLETED` along with verified results. |
+| Some useful data collected, though incomplete | Return `PARTIAL`, stating what finished and what is missing. |
+| User needs to provide additional data | Return `NEEDS_INPUT` with a specific question. |
+| Waiting for approval | Return `AWAITING_APPROVAL` and persist pending state securely. |
+| Insufficient permissions | Return `DENIED` with a message that does not leak others' resources. |
+| Out of tokens or cost | Return `BUDGET_EXCEEDED`; do not call the model again to explain if budget is already exhausted. |
+| Deadline expired | Return `TIMED_OUT` or an appropriate partial status; record which tools completed. |
+| No progress | Return `NEEDS_INPUT` or `PARTIAL`, avoiding repeating the same request. |
 
-Nếu cần tóm tắt kết quả sau khi chạm ngân sách model, hãy dùng một template deterministic ở ứng dụng hoặc dành trước ngân sách cho một lần tổng hợp ngắn. Không gọi thêm model sau khi đã tuyên bố hard cap bị chạm.
+If you need to summarize results after hitting the model budget, use a deterministic template in the application or pre-reserve budget for one short synthesis call. Never make another model call after declaring that a hard cap was hit.
 
-## Tách ngân sách theo từng cấp
+## Separating budgets by tier
 
-Một sản phẩm thường cần nhiều mức ngân sách cùng lúc:
+A product often needs multiple budget tiers enforced simultaneously:
 
-| Cấp | Ví dụ chính sách | Mục đích |
+| Tier | Example policy | Purpose |
 |---|---|---|
-| Một lượt hội thoại | Tối đa 12.000 token, 0,05 USD, 8 iteration | Ngăn một yêu cầu đơn lẻ chạy quá lâu hoặc quá tốn kém. |
-| Một người dùng | 0,50 USD mỗi ngày | Ngăn một tài khoản tiêu thụ quá nhiều tài nguyên. |
-| Một tenant | 100 USD mỗi tháng | Phân bổ chi phí giữa các khách hàng tổ chức. |
-| Toàn ứng dụng | Ngưỡng cảnh báo và hard cap theo ngày/tháng | Bảo vệ ngân sách vận hành và giới hạn provider. |
-| Một công cụ | Tối đa 3 lần gọi API tìm kiếm có phí mỗi lượt | Kiểm soát dịch vụ ngoài đắt tiền. |
+| Single conversation turn | Max 12,000 tokens, 0.05 USD, 8 iterations | Prevents a single request from running too long or costing too much. |
+| Single user | 0.50 USD per day | Prevents one account from consuming excessive resources. |
+| Single tenant | 100 USD per month | Allocates cost across organizational customers. |
+| Entire application | Daily/monthly warning thresholds and hard caps | Protects operating budget and provider limits. |
+| Single tool | Max 3 calls to a billed search API per turn | Controls expensive external services. |
 
-Các con số trên chỉ là ví dụ. Ngân sách phải dựa trên chi phí thực tế, SLA, gói dịch vụ và yêu cầu sản phẩm. Khi nhiều cấp cùng áp dụng, request phải còn đủ ngân sách ở tất cả các cấp trước khi được tiếp tục.
+The numbers above are only examples. Budgets must be grounded in real costs, SLAs, service tiers, and product requirements. When multiple tiers apply together, a request must have sufficient budget across all tiers before proceeding.
 
-## Kiểm thử điều kiện dừng và ngân sách
+## Testing stop conditions and budgets
 
-Hãy kiểm thử bằng model giả lập và ledger giả để có thể tạo usage, chi phí và chuỗi tool call xác định. Không dựa vào model thật để tái hiện chính xác một vòng lặp có chi phí cao.
+Test with mock models and a mock ledger so you can generate deterministic usage, costs, and tool-call sequences. Do not rely on a real model to accurately reproduce an expensive loop.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Mục tiêu đã đạt | Dừng ngay và không gọi thêm tool/model. |
-| Thiếu dữ liệu bắt buộc | Chuyển `NEEDS_INPUT`, không đoán vô hạn. |
-| Tool lặp cùng arguments | Bộ phát hiện no-progress dừng theo ngưỡng. |
-| Model call chạm token cap | Không khởi tạo model call tiếp theo. |
-| Usage cuối `ChatClient` có nhiều iteration | Token được cộng dồn đúng, không chỉ lấy lần gọi cuối. |
-| Usage metadata không có | Dùng chính sách ước tính bảo thủ và đánh dấu usage unavailable; không xem thiếu dữ liệu là chi phí bằng 0. |
-| Prompt cache có usage riêng | Tính theo quy tắc giá cache của provider, không cộng trùng token. |
-| External tool có phí | Ghi nhận phí tool ngoài cùng ngân sách model. |
-| Hai request đồng thời cùng tenant | Reservation atomic ngăn tổng chi tiêu vượt cap do race condition. |
-| Provider timeout và retry | Retry nằm trong deadline và retry budget. |
-| Cần phê duyệt | Không có tool call nào trong batch được chạy trước khi quyết định hợp lệ. |
-| Một phần batch đã chạy rồi chạm limit | Partial result được ghi nhận; không giả định rollback. |
-| Người dùng hủy | Không bắt đầu iteration mới và xử lý tác vụ đang chạy theo cancellation policy. |
-| Hết ngân sách giữa vòng | Trả trạng thái một phần hoặc budget exceeded theo policy; không gọi model thêm để giải thích. |
+| Goal reached | Stops immediately and invokes no further tools/model calls. |
+| Missing required data | Transitions to `NEEDS_INPUT` instead of guessing indefinitely. |
+| Tool repeats same arguments | No-progress detector stops at threshold. |
+| Model call hits token cap | No subsequent model call is initiated. |
+| Final `ChatClient` usage across multiple iterations | Tokens are summed accurately rather than taking only the final call. |
+| Usage metadata missing | Applies conservative estimation policy and marks usage unavailable; never treats missing data as zero cost. |
+| Prompt cache has separate usage | Computes per provider cache pricing rules without double-counting tokens. |
+| Billed external tool | External tool fee is recorded alongside model budget. |
+| Two concurrent requests for same tenant | Atomic reservation prevents total spend from exceeding cap due to race conditions. |
+| Provider timeout and retries | Retries stay within deadline and retry budget. |
+| Approval required | No tool call in the batch runs before a valid decision is made. |
+| Part of batch ran before hitting limit | Partial result is recorded; rollback is not assumed. |
+| User cancels | Starts no new iteration and handles running tasks per cancellation policy. |
+| Budget runs out mid-loop | Returns partial status or budget exceeded per policy; makes no extra model call to explain. |
 
-Đo thêm các chỉ số: chi phí trung bình và p95 mỗi lượt, token đầu vào/đầu ra, số model call, số tool call theo tên, iteration, thời gian từng bước, tỷ lệ no-progress, tỷ lệ chạm ngân sách và tỷ lệ tác vụ hoàn thành. Không dùng user ID hoặc tenant ID thô làm metric label có cardinality cao.
+Track additional metrics: average and p95 cost per turn, input/output tokens, model calls, tool calls by name, iterations, per-step durations, no-progress rate, budget-hit rate, and task completion rate. Do not use raw user IDs or tenant IDs as high-cardinality metric labels.
 
-## Bài tập thực hành
+## Practice exercise
 
-Thiết kế một trợ lý xử lý yêu cầu hoàn tiền:
+Design an assistant for handling refund requests:
 
-1. Định nghĩa mục tiêu nghiệp vụ: xác định đúng đơn, kiểm tra điều kiện hoàn tiền và nhận phê duyệt trước khi tạo giao dịch.
-2. Đặt ngân sách ví dụ: tối đa 6 model call, 8 tool call, 5 iteration, 15 giây và 0,05 USD mỗi lượt.
-3. Định nghĩa điều kiện dừng `COMPLETED`, `NEEDS_INPUT`, `AWAITING_APPROVAL`, `DENIED`, `NO_PROGRESS`, `BUDGET_EXCEEDED` và `TIMED_OUT`.
-4. Đọc usage sau từng model response và tính chi phí bằng bảng giá có version.
-5. Dự trữ ngân sách trước mỗi model call và tool có phí; quyết toán sau khi có usage thực tế.
-6. Giữ một phần ngân sách cho câu trả lời cuối.
-7. Mô phỏng model gọi lặp cùng tool/arguments và xác minh no-progress stop.
-8. Chạy hai request đồng thời của cùng tenant để kiểm tra reservation atomic.
-9. Mô phỏng timeout, cancellation, partial batch và phê duyệt bị từ chối.
-10. Xác minh không có model call nào phát sinh sau hard stop.
+1. Define the business goal: identify the exact order, verify refund eligibility, and obtain approval before creating the transaction.
+2. Set example budgets: at most 6 model calls, 8 tool calls, 5 iterations, 15 seconds, and 0.05 USD per turn.
+3. Define stop conditions `COMPLETED`, `NEEDS_INPUT`, `AWAITING_APPROVAL`, `DENIED`, `NO_PROGRESS`, `BUDGET_EXCEEDED`, and `TIMED_OUT`.
+4. Read usage after each model response and compute cost using a versioned rate card.
+5. Reserve budget before each model call and billed tool; settle once actual usage is available.
+6. Reserve part of the budget for the final answer.
+7. Simulate the model repeating the same tool/arguments and verify the no-progress stop.
+8. Run two concurrent requests for the same tenant to test atomic reservation.
+9. Simulate timeouts, cancellation, partial batches, and rejected approvals.
+10. Verify zero model calls occur after a hard stop.
 
-Bạn hoàn thành khi có thể giải thích vì sao lượt xử lý dừng, ngân sách đã tiêu bao nhiêu, phần nào đã hoàn thành, phần nào còn thiếu và cách hệ thống quyết toán chi phí mà không vượt giới hạn do race condition.
+You are finished when you can explain why a turn stopped, how much budget was spent, what completed, what remains missing, and how the system settles cost without exceeding limits under race conditions.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-deployment checklist
 
-- [ ] Mục tiêu nghiệp vụ có tiêu chí hoàn thành đo được và được service xác minh.
-- [ ] Có trạng thái riêng cho completed, partial, needs input, awaiting approval, denied, budget exceeded, timeout và failure.
-- [ ] Có điều kiện dừng khi không tiến triển hoặc lặp cùng tool arguments.
-- [ ] Có giới hạn model call, iteration, tool call riêng và tổng.
-- [ ] Có token budget tách prompt và completion token.
-- [ ] Có monetary budget theo lượt và theo user/tenant khi cần.
-- [ ] Bảng giá có version theo provider/model/region/effective date; không hardcode giá hiện hành.
-- [ ] Usage được ghi nhận sau từng response hoặc được cộng dồn đúng cho multi-step `ChatClient` exchange.
-- [ ] Hard budget được kiểm tra ở ranh giới trước model call/tool dispatch, không chỉ quyết toán sau khi vòng tự động kết thúc.
-- [ ] Có dự trữ cho output tối đa và câu trả lời cuối.
-- [ ] Có tính phí dịch vụ ngoài, retry và cache theo đúng quy tắc provider.
-- [ ] Budget reservation an toàn khi nhiều request đồng thời và nhiều replica.
-- [ ] Có deadline tổng, timeout từng bước, cancellation và retry budget.
-- [ ] Thao tác ghi có authorization, confirmation, idempotency và audit.
-- [ ] Khi dừng, hệ thống trả trạng thái và phần kết quả đã xác minh; không tuyên bố hoàn tất khi mới có partial result.
-- [ ] Có kiểm thử no-progress, budget exhaustion, usage thiếu, race condition, timeout và partial execution.
+- [ ] Business goals have measurable completion criteria verified by services.
+- [ ] Distinct statuses exist for completed, partial, needs input, awaiting approval, denied, budget exceeded, timeout, and failure.
+- [ ] Stop conditions exist for no progress or repeated identical tool arguments.
+- [ ] Limits cover model calls, iterations, per-tool calls, and total tool calls.
+- [ ] Token budgets separate prompt tokens and completion tokens.
+- [ ] Monetary budgets exist per turn and per user/tenant where needed.
+- [ ] Rate cards are versioned by provider/model/region/effective date; current prices are not hard-coded.
+- [ ] Usage is recorded after each response or summed accurately across multi-step `ChatClient` exchanges.
+- [ ] Hard budgets are checked at boundaries before model calls/tool dispatch, not only settled after the automatic loop finishes.
+- [ ] Budget is reserved for max output and the final answer.
+- [ ] External service fees, retries, and caching are billed accurately per provider rules.
+- [ ] Budget reservations are safe under concurrent requests and multiple replicas.
+- [ ] Overall deadline, per-step timeouts, cancellation, and retry budgets are enforced.
+- [ ] Write operations enforce authorization, confirmation, idempotency, and auditing.
+- [ ] On stopping, the system returns the status and verified partial results; never claims completion on partial results.
+- [ ] Tests cover no-progress, budget exhaustion, missing usage, race conditions, timeouts, and partial execution.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Chat Response Metadata và Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html)
-- [Spring AI 2.1.0 – Tool Calling và Tool Call Limits](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 – ToolCallingAdvisor và các hook điều phối](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 – Chat Response Metadata and Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html)
+- [Spring AI 2.1.0 – Tool Calling and Tool Call Limits](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 – ToolCallingAdvisor and Orchestration Hooks](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 – Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)

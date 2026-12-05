@@ -1,27 +1,27 @@
-# Quorum queue không khả dụng hoặc chạm delivery limit
+# Quorum Queue Unavailable or Hitting the Delivery Limit
 
-## 1. Nhận diện đúng sự cố trước khi can thiệp
+## 1. Identify the Exact Failure Before Intervening
 
-Trong hệ thống dùng **Spring AMQP** và **RabbitMQ**, dịch vụ `orders-service` có thể publish sự kiện bằng `RabbitTemplate` tới exchange `orders.events.x`, route vào quorum queue `orders.work.qq`, rồi xử lý qua `@RabbitListener`. Một hôm dashboard báo hai triệu chứng rất khác nhau:
+In a system using **Spring AMQP** and **RabbitMQ**, `orders-service` may publish events via `RabbitTemplate` to exchange `orders.events.x`, route them into quorum queue `orders.work.qq`, and process them via `@RabbitListener`. One day, dashboards show two very different symptoms:
 
-- **Triệu chứng A — Queue không khả dụng:** Publisher không nhận confirm đúng hạn, consumer không nhận message; broker log có lỗi leader election/quorum. Quorum queue đang thiếu **đa số thành viên** hoặc không thể duy trì leader.
-- **Triệu chứng B — Message biến mất sau khi xử lý lỗi liên tiếp:** Queue và các node vẫn khỏe, nhưng một event bị giao đi giao lại rồi xuất hiện trong DLQ với lý do `delivery_limit`, hoặc bị loại nếu không có DLX phù hợp.
+- **Symptom A — Queue unavailable:** Publishers miss confirms within their deadline, consumers receive no messages, and broker logs show leader election / quorum errors. The quorum queue lacks a **majority of members** or cannot maintain a leader.
+- **Symptom B — Messages vanish after repeated processing failures:** The queue and nodes look healthy, yet an event redelivers repeatedly and lands in the DLQ with reason `delivery_limit`, or is dropped if no matching DLX exists.
 
-Hai triệu chứng có thể xảy ra đồng thời: broker mất một node, ứng dụng reconnect, những delivery đang unacked bị giao lại; số lần xử lý thất bại tăng tới giới hạn. Vì vậy không thể chỉ nhìn `messages_ready=0` rồi kết luận message đã được xử lý thành công.
+Both symptoms can occur together: the broker loses a node, the app reconnects, unacked deliveries get redelivered, and failure counts hit the limit. Therefore you can never look at `messages_ready=0` alone and assume messages succeeded.
 
-**Mục tiêu bài học** thuộc chương **Chẩn đoán sự cố** của module `SPRING_AMQP`:
+**Lesson objectives** in the **Troubleshooting** chapter of `SPRING_AMQP`:
 
-1. Phân biệt thiếu quorum/leader với lỗi routing, kết nối, listener hoặc consumer backlog.
-2. Hiểu chính xác quorum queue `delivery-limit`, `x-delivery-count` và sự thay đổi quan trọng từ RabbitMQ **4.3**.
-3. Đọc bằng chứng ở broker, Spring logs, DLQ và database mà **không phá hủy dữ liệu**.
-4. Cấu hình topology, listener, retry, dead-letter và idempotency an toàn.
-5. Thực hiện runbook khôi phục theo từng mức độ và viết kiểm thử ngăn sự cố lặp lại.
+1. Separate quorum/leader loss from routing, connectivity, listener, or consumer backlog issues.
+2. Understand quorum queue `delivery-limit`, `x-delivery-count`, and the pivotal change in RabbitMQ **4.3**.
+3. Read evidence across the broker, Spring logs, DLQ, and database **without destroying data**.
+4. Configure topology, listeners, retries, dead-lettering, and idempotency safely.
+5. Follow tiered recovery runbooks and write tests preventing recurrence.
 
-> **Nguyên tắc khẩn cấp:** Đừng `purge`, xóa/tạo lại queue, `force_reset`, ép node rời cluster, tắt delivery limit hay khởi động lại hàng loạt node chỉ để làm dashboard chuyển màu xanh. Trước hết phải xác định queue còn quorum không, message được broker xác nhận tới đâu, và side effect nào đã commit.
+> **Emergency rule:** Never `purge`, delete/recreate queues, run `force_reset`, kick nodes out of the cluster, disable delivery limits, or mass-restart nodes just to turn dashboards green. First determine whether the queue still has quorum, how far the broker confirmed messages, and which side effects already committed.
 
-## 2. Hai cơ chế nền tảng: Raft majority và poison-message protection
+## 2. Two Foundational Mechanisms: Raft Majority and Poison-Message Protection
 
-Quorum queue là queue **durable, replicated**, sử dụng thuật toán **Raft**. Mỗi queue có một nhóm **members** gồm leader và followers. Các thay đổi trạng thái được điều phối qua leader và phải đạt đa số khi cần commit. Broker xác nhận publish vào quorum queue sau khi message được ghi an toàn theo cơ chế quorum. Consumer ACK là chuyện khác: nó xảy ra sau khi ứng dụng xử lý delivery.
+A quorum queue is a **durable, replicated** queue powered by the **Raft** consensus algorithm. Each queue has a set of **members** consisting of a leader and followers. State changes coordinate through the leader and must reach a majority to commit. The broker confirms a publish into a quorum queue once the message is safely replicated under quorum rules. Consumer ACKs are separate: they happen after the application processes the delivery.
 
 ```mermaid
 flowchart LR
@@ -37,15 +37,15 @@ flowchart LR
     DLX --> DLQ["Parking / DLQ"]
 ```
 
-### 2.1. Khi nào quorum queue còn hoạt động?
+### 2.1. When Is a Quorum Queue Available?
 
-Với **N thành viên thực tế của queue**, không phải số node tùy ý trong cluster:
+Given **N actual members of the queue** (not arbitrary cluster nodes):
 
 \[
 \text{majority}(N) = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-| Thành viên của queue | Số thành viên online tối thiểu để có quorum | Số thành viên có thể mất |
+| Queue members | Minimum online members for quorum | Members that can be lost |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -53,172 +53,172 @@ Với **N thành viên thực tế của queue**, không phải số node tùy �
 | 4 | 3 | 1 |
 | 5 | 3 | 2 |
 
-Ví dụ một cluster có ba node A, B, C nhưng `orders.work.qq` chỉ có **một** member trên A, thì B và C vẫn khỏe **không** giúp queue chịu được việc mất A. Một queue có ba members đặt trên A/B/C có thể chịu một node mất kết nối; nếu mất hai members, queue không có quorum và sẽ không được phép tiến hành ghi như thể vẫn an toàn.
+For example, in a three-node cluster A, B, C where `orders.work.qq` has only **one** member on A, healthy nodes B and C **cannot** help the queue survive losing A. A queue with three members across A/B/C tolerates losing one member; losing two members strips quorum and stops the queue from accepting unsafe writes.
 
-**Lưu ý:** Mất leader tạm thời khi đa số vẫn còn có thể gây gián đoạn ngắn do bầu leader mới. Mất đa số khác với một kết nối ứng dụng bị ngắt; sửa network của một client không phục hồi được một nhóm Raft đang thiếu quorum.
+**Note:** Temporary leader loss while a majority survives causes a brief pause during leader election. Losing majority differs from a dropped client connection; fixing client networking cannot restore a Raft group lacking quorum.
 
-### 2.2. `delivery-limit` bảo vệ điều gì?
+### 2.2. What Does `delivery-limit` Protect Against?
 
-Quorum queue có **poison-message handling** để tránh cùng một message thất bại và được giao lại vô hạn. Nó không kiểm tra giá trị nghiệp vụ, không sửa JSON sai và không thay thế retry/backoff ở ứng dụng.
+Quorum queues include **poison-message handling** to prevent the same message from failing and redelivering forever. It does not validate business values, fix malformed JSON, or replace application retry/backoff logic.
 
-- RabbitMQ **4.0 trở lên** đặt giới hạn mặc định **20** cho quorum queue, trừ khi được cấu hình khác.
-- RabbitMQ **3.13.x** không có delivery limit mặc định theo cách 4.x áp dụng.
-- Có thể cấu hình bằng **policy** `delivery-limit` hoặc queue argument `x-delivery-limit`.
-- Khi số lần thất bại theo cách broker đếm **vượt giới hạn**, message được **dead-letter** nếu có DLX phù hợp; nếu không, message có thể bị loại khỏi queue và không còn khả năng replay từ đó.
-- Giá trị `-1` vô hiệu hóa giới hạn, **không được dùng như phản xạ chữa lỗi** vì có thể gây vòng lặp requeue làm quá tải broker.
+- RabbitMQ **4.0 and newer** enforce a default limit of **20** on quorum queues unless configured otherwise.
+- RabbitMQ **3.13.x** does not apply a default delivery limit the way 4.x does.
+- Configurable via **policy** `delivery-limit` or queue argument `x-delivery-limit`.
+- When broker-counted failed deliveries **exceed the limit**, the message is **dead-lettered** if a matching DLX exists; otherwise it can be dropped from the queue with no way to replay from there.
+- A value of `-1` disables the limit; **never use it as a knee-jerk fix** because requeue loops can overload the broker.
 
-**Quan trọng:** `delivery-limit=5` không có nghĩa chính xác “ứng dụng được phép chạy handler năm lần rồi broker luôn đưa tới DLQ”. Cách tính có thay đổi theo phiên bản RabbitMQ, các lần thử local của Spring Retry có thể chưa quay về broker, và một delivery chưa chắc đã tới code handler trước khi consumer bị ngắt.
+**Important:** `delivery-limit=5` does not literally mean "the app runs the handler five times and then the broker always moves it to the DLQ." Counting rules changed across RabbitMQ versions, local Spring Retry attempts may not return to the broker, and a delivery might never even reach handler code before a consumer disconnects.
 
-## 3. Sơ đồ chẩn đoán nhanh
+## 3. Quick Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    START["Báo lỗi queue / message mất"] --> Q{"Quorum queue có majority<br/>và leader online?"}
-    Q -->|"Không"| MAJ["Dừng thay đổi gây gián đoạn<br/>Khôi phục member/network/disk"]
-    Q -->|"Có"| PUB{"Publisher confirm<br/>và route bình thường?"}
-    PUB -->|"Không"| ROUTE["Kiểm tra exchange/binding/vhost<br/>permissions, returns, alarms"]
-    PUB -->|"Có"| CONS{"Có active consumer<br/>và delivery được ACK?"}
-    CONS -->|"Không"| APP["Kiểm tra container, prefetch,<br/>exception, DB và ACK"]
-    CONS -->|"Có"| DLQCHK{"Có x-death reason<br/>delivery_limit ở DLQ?"}
-    DLQCHK -->|"Có"| POISON["Tìm failure loop và phiên bản<br/>Kiểm tra x-delivery-count"]
-    DLQCHK -->|"Không"| BIZ["Đối soát eventId ở outbox/inbox<br/>và dữ liệu nghiệp vụ"]
+    START["Queue error / missing messages reported"] --> Q{"Does quorum queue have<br/>majority and online leader?"}
+    Q -->|"No"| MAJ["Halt disruptive changes<br/>Restore members/network/disk"]
+    Q -->|"Yes"| PUB{"Publisher confirms<br/>and routing normal?"}
+    PUB -->|"No"| ROUTE["Check exchange/binding/vhost<br/>permissions, returns, alarms"]
+    PUB -->|"Yes"| CONS{"Active consumers<br/>and deliveries ACKed?"}
+    CONS -->|"No"| APP["Check container, prefetch,<br/>exceptions, DB, and ACKs"]
+    CONS -->|"Yes"| DLQCHK{"x-death reason<br/>delivery_limit in DLQ?"}
+    DLQCHK -->|"Yes"| POISON["Find failure loop and version<br/>Inspect x-delivery-count"]
+    DLQCHK -->|"No"| BIZ["Reconcile eventId in outbox/inbox<br/>and business data"]
 ```
 
-| Tín hiệu | Giả thuyết ưu tiên | Bằng chứng để phân biệt |
+| Signal | Primary hypothesis | Evidence to distinguish |
 | --- | --- | --- |
-| `quorum_status` cho thấy thiếu đa số | Queue unavailable thực sự | Member online/leader, cluster partitions, logs |
-| `cluster_status` bình thường nhưng một queue không có leader | Một queue hỏng membership/leader riêng | `rabbitmq-queues quorum_status`, node chứa members |
-| Queue có quorum, publisher confirm timeout | Disk alarm, flow control, quá tải, network/connection | Node alarms, confirms/NACK, connection logs, disk |
-| Publisher confirm ACK nhưng consumer không thấy message | Unroutable, sai vhost, binding/routing key | Mandatory return, exchange/binding, queue name |
-| Queue có `messages_ready` tăng, consumer = 0 | Listener chưa chạy hoặc không subscribe đúng queue | `@RabbitListener`, startup logs, auth, container state |
-| `messages_unacknowledged` cao | Consumer xử lý chậm/treo hoặc prefetch lớn | DB latency, handler, consumer timeouts |
-| Redelivery liên tục, DLQ nhận event | Handler lỗi/ACK sai hoặc delivery limit | `x-delivery-count`, `x-death`, application exceptions |
-| Queue/DLQ đều trống nhưng DB chưa có kết quả | Không thể suy ra nguyên nhân từ queue depth | Outbox, publisher confirm/return, message ID, audit |
+| `quorum_status` shows missing majority | Queue genuinely unavailable | Online members/leader, cluster partitions, logs |
+| `cluster_status` healthy yet one queue lacks a leader | Single queue lost its own membership/leader | `rabbitmq-queues quorum_status`, nodes hosting members |
+| Queue has quorum, publisher confirms time out | Disk alarm, flow control, overload, network/connection | Node alarms, confirms/NACKs, connection logs, disk |
+| Publisher confirm ACK yet consumer sees nothing | Unroutable, wrong vhost, binding/routing key | Mandatory returns, exchange/bindings, queue name |
+| Queue `messages_ready` rises, `consumers=0` | Listener stopped or subscribed to wrong queue | `@RabbitListener`, startup logs, auth, container state |
+| High `messages_unacknowledged` | Slow/wedged consumer or large prefetch | DB latency, handlers, consumer timeouts |
+| Continuous redeliveries, DLQ receives events | Handler errors / bad ACKs or delivery limit | `x-delivery-count`, `x-death`, app exceptions |
+| Both queue and DLQ empty while DB lacks results | Cannot deduce cause from queue depth alone | Outbox, publisher confirms/returns, message IDs, audits |
 
-Đừng chẩn đoán một message chỉ dựa trên `redelivered=true`: flag này cho biết broker từng cố giao lại, **không chứng minh** handler trước đã commit hoặc thực sự đọc được message.
+Never diagnose a message solely from `redelivered=true`: that flag shows the broker attempted redelivery before, **not** that an earlier handler committed or even read the payload.
 
-## 4. Thu thập bằng chứng trước khi sửa hệ thống
+## 4. Gather Evidence Before Changing the System
 
-Các lệnh dưới đây là **lệnh đọc/truy vấn trạng thái**; chạy trên một node quản trị có quyền trong **đúng cluster và virtual host**. Chúng không được dùng để tự thay trạng thái broker:
+The commands below are **read-only status queries**; run them on an authorized admin node in the **right cluster and virtual host**. They must not be used to alter broker state:
 
 ```bash
-# Thông tin node, alarm, phiên bản và trạng thái chung.
+# Node details, alarms, version, and general status.
 rabbitmqctl status
 rabbitmq-diagnostics cluster_status
 
-# Danh sách queue và policy trong vhost /.
+# Queues and policies in vhost /.
 rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged consumers arguments
 rabbitmqctl list_policies -p /
 
-# Quorum queue cụ thể: leader, followers và tình trạng members.
+# Specific quorum queue: leader, followers, and member health.
 rabbitmq-queues quorum_status -p / orders.work.qq
 
-# Kiểm tra node này có critical trước một lần dừng node tiếp theo?
+# Check whether stopping this node would break quorum for any queue?
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Trên một số bản RabbitMQ, tùy chọn/field của CLI có thể khác; xem `--help` của đúng phiên bản nếu câu lệnh không chạy. Khi chưa rõ vhost, cần xác minh URL `spring.rabbitmq.virtual-host`, chứ không mặc định mọi queue nằm ở `/`.
+On some RabbitMQ releases, CLI flags/fields differ; consult `--help` for your version if a command fails. When unsure of the vhost, check `spring.rabbitmq.virtual-host` instead of assuming `/` holds every queue.
 
-**Giới hạn quan trọng:** `check_if_node_is_quorum_critical` trả lời **nếu dừng node này thì có mất quorum không**. Nó **không thay** việc đọc status từng quorum queue để xác định queue hiện có leader/majority. Một cluster có nhiều node ở trạng thái running cũng chưa chắc tất cả quorum queue đều có đầy đủ replica.
+**Important limitation:** `check_if_node_is_quorum_critical` answers **whether stopping this node would lose quorum**. It **does not replace** inspecting individual `quorum_status` to confirm a queue currently has a leader and majority. A cluster with multiple running nodes still does not guarantee every quorum queue has full replicas.
 
-### 4.1. Bản ghi incident tối thiểu
+### 4.1. Minimal Incident Record
 
-| Dữ liệu | Ví dụ/giải thích |
+| Data point | Example / explanation |
 | --- | --- |
-| Thời điểm UTC | Khoảng thời gian chính xác xảy ra lỗi |
+| UTC timestamp | Exact time window when failures occurred |
 | Cluster/vhost/queue | `cluster-a`, `/`, `orders.work.qq` |
-| RabbitMQ version | Quan trọng vì delivery-count thay đổi ở **4.3** |
-| Thành viên/leader | Danh sách thành viên của queue và online/offline |
-| Node alarms/partitions | Disk/memory/network partition, leader election |
-| Queue type/policy | `x-queue-type=quorum`, `delivery-limit`, DLX |
-| Spring AMQP version | Listener lỗi được settle bằng `basic.reject` hay `basic.nack`? |
-| `eventId`/`messageId` | Khoá tra cứu một logical event |
-| Publisher outcome | Confirm ACK/NACK/timeout và returned/unroutable |
+| RabbitMQ version | Critical because delivery-count changed in **4.3** |
+| Members/leader | Queue member list and online/offline status |
+| Node alarms/partitions | Disk/memory/network partitions, leader elections |
+| Queue type/policies | `x-queue-type=quorum`, `delivery-limit`, DLX |
+| Spring AMQP version | Do listener errors settle with `basic.reject` or `basic.nack`? |
+| `eventId`/`messageId` | Lookup key for one logical event |
+| Publisher outcome | Confirm ACK/NACK/timeout and returned/unroutable |
 | Consumer outcome | ACK, reject, requeue, exception, crash, DB commit |
-| DLQ death reason | `delivery_limit` hay `rejected`/`expired` |
+| DLQ death reason | `delivery_limit` vs `rejected`/`expired` |
 
-Không log mật khẩu, credentials, payload chứa dữ liệu cá nhân hoặc toàn bộ headers chưa kiểm tra. Dùng ID nghiệp vụ được chuẩn hóa để liên kết producer, broker, consumer và DB.
+Never log passwords, credentials, payloads with PII, or raw uninspected headers. Use standardized business IDs to correlate producer, broker, consumer, and DB.
 
-## 5. Nhánh A: quorum queue không khả dụng
+## 5. Branch A: Quorum Queue Unavailable
 
-### 5.1. Xác định phạm vi mất quorum
+### 5.1. Determine the Scope of Quorum Loss
 
-Ví dụ một quorum queue có members A, B, C. Node A đang offline, B đang online, C bị network partition:
+Suppose a quorum queue has members A, B, C. Node A is offline, B is online, and C is network-partitioned:
 
 ```text
 Members configured: A, B, C
 Online and mutually reachable for queue: B only
 Quorum required: 2
 
-Result: Không có đa số để xử lý những thay đổi trạng thái an toàn.
+Result: No majority to safely commit state transitions.
 ```
 
-Trong tình huống này:
+In this state:
 
-- Publisher có thể timeout, nhận NACK hoặc gặp lỗi kết nối/phát hiện queue không khả dụng; **không mặc định một kết quả cụ thể** khi Raft đang bầu leader.
-- `RabbitTemplate.send()` đã return **không có nghĩa** broker đã confirm message.
-- Consumer không thể trông đợi xử lý delivery như lúc queue có leader ổn định.
-- Dữ liệu đã được publisher xác nhận bền vững trước sự cố có cam kết an toàn trong điều kiện còn đa số dữ liệu/replicas có thể phục hồi; message **chưa được confirm** vẫn có kết quả bất định.
+- Publishers may time out, receive NACKs, or encounter connection/queue-unavailable errors; **do not assume one fixed outcome** while Raft is electing a leader.
+- `RabbitTemplate.send()` returning **does not mean** the broker confirmed the message.
+- Consumers cannot expect normal deliveries while the queue lacks a stable leader.
+- Data already durably confirmed to the publisher before the outage stays safe provided a majority of replicas/data can be recovered; **unconfirmed** messages remain uncertain.
 
-Nếu thiếu quorum, **không** tiếp tục restart nốt node khỏe còn lại, không buộc một follower đơn lẻ làm leader bằng thao tác không được hỗ trợ, và không recreate queue cùng tên để “có queue mới”.
+When quorum is lost, **do not** restart the last healthy node, force a lone follower into leadership via unsupported hacks, or recreate a queue of the same name "to get a fresh queue."
 
-### 5.2. Quy trình an toàn theo mức độ
+### 5.2. Tiered Safe Recovery Workflow
 
-**P0 — Đóng băng thay đổi:**
+**P0 — Freeze changes:**
 
-1. Dừng rolling upgrade, autoscaling/restarts không cần thiết trên các member còn sống.
-2. Đặt maintenance/incident gate cho luồng quan trọng; nếu có transactional outbox, cho event chờ relay thay vì blind publish retry.
-3. Thu logs, `cluster_status`, `quorum_status`, node alerts, disk headroom và lịch deploy gần nhất.
-4. Đảm bảo không có automation xóa volume khi pod bị recreate; dữ liệu Raft nằm trong storage, không chỉ memory.
+1. Halt rolling upgrades, autoscaling, and unnecessary restarts on surviving members.
+2. Enable maintenance/incident gates on critical paths; if using a transactional outbox, hold events for relay instead of blind publish retries.
+3. Capture logs, `cluster_status`, `quorum_status`, node alerts, disk headroom, and recent deployment history.
+4. Ensure no automation wipes volumes on pod recreation; Raft state lives on persistent storage, not just RAM.
 
-**P1 — Khôi phục nguyên nhân thành viên không khả dụng:**
+**P1 — Heal the root cause of unavailable members:**
 
-- **Node tắt/hỏng process:** kiểm tra RabbitMQ/Erlang runtime, log startup, systemd/Kubernetes events và đủ disk.
-- **Network partition:** kiểm tra DNS, inter-node ports/TLS, firewall, latency/packet loss; không chỉnh membership trước khi hiểu partition.
-- **Disk/memory alarms:** xác định áp lực tài nguyên, cấp headroom phù hợp; flow control có thể khiến publisher chậm ngay khi quorum còn sống.
-- **Node bị nâng version sai:** kiểm tra upgrade path, Erlang/OTP, feature flags và plugin compatibility; không tự downgrade broker.
-- **Replica nằm trên node đã bị decommission:** đánh giá lại membership chỉ theo **quy trình RabbitMQ chính thức** và có người vận hành có thẩm quyền.
+- **Node down / crashed process:** check RabbitMQ/Erlang runtime, startup logs, systemd/Kubernetes events, and disk space.
+- **Network partition:** check DNS, inter-node ports/TLS, firewalls, latency/packet loss; never edit membership before understanding the partition.
+- **Disk/memory alarms:** resolve resource pressure and restore headroom; flow control stalls publishers even while quorum survives.
+- **Botched node upgrade:** verify upgrade path, Erlang/OTP, feature flags, and plugin compatibility; never blindly downgrade brokers.
+- **Replica stranded on a decommissioned node:** adjust membership only via **official RabbitMQ procedures** executed by authorized operators.
 
-**P2 — Đợi cluster tái lập majority và kiểm chứng:**
+**P2 — Wait for majority re-establishment and verify:**
 
-1. Khôi phục đủ members (hoặc đường phục hồi do operator/DR đã duyệt).
-2. Xác minh queue có leader hợp lệ, followers đã bắt kịp, không còn partition/alarms bất thường.
-3. Cho một producer canary publish event ID riêng, **đợi publisher confirm** và kiểm tra đúng queue/consumer.
-4. Đối soát event IDs đã confirm trước incident và những publish timeout (trạng thái *unknown*).
-5. Khôi phục traffic tăng dần, theo dõi p95/p99 confirm, backlog, consumer ACK, DLQ và DB business state.
+1. Restore enough members (or follow an operator/DR-approved recovery path).
+2. Confirm the queue has a valid leader, followers caught up, and no lingering partitions/alarms.
+3. Have a canary producer publish a distinct event ID, **wait for publisher confirm**, and verify queue/consumer flow.
+4. Reconcile pre-incident confirmed event IDs and timed-out publishes (*unknown* state).
+5. Ramp traffic gradually, watching confirm p95/p99, backlogs, consumer ACKs, DLQs, and DB business state.
 
-**P3 — Nếu không thể có majority:** chuyển cấp cho người quản trị/DR, giữ nguyên storage và bằng chứng. Việc xóa member, force boot hoặc phục hồi từ backup có nguy cơ mất những message khác và đòi quy trình chính thức. Không khuyến nghị một lệnh “cứu queue” duy nhất trong bài học chung này.
+**P3 — If majority cannot be restored:** escalate to cluster admins/DR while preserving storage and evidence. Deleting members, force-booting, or restoring backups risks losing messages and demands formal procedures. No single "magic queue-rescue command" is recommended in this general guide.
 
-### 5.3. Cluster khỏe chưa chắc queue khỏe
+### 5.3. A Healthy Cluster Does Not Guarantee Every Queue Is Healthy
 
-Một lỗi thường gặp là xem `cluster_status` thấy ba node running rồi kết luận `orders.work.qq` có ba members. Thành viên quorum queue được quản lý **theo queue**. Thêm node mới vào cluster cũng **không tự bảo đảm** queue cũ được thêm replica. Kiểm tra:
+A common mistake is seeing three running nodes in `cluster_status` and assuming `orders.work.qq` has three members. Quorum queue membership is managed **per queue**. Adding a new node to a cluster **does not automatically** add replicas to older queues. Check:
 
 ```bash
 rabbitmq-queues quorum_status -p / orders.work.qq
 ```
 
-Nếu queue chỉ có một member và không có failure tolerance, phải lập kế hoạch membership change **sau khi queue ổn định**, có đa số và đủ placement; không thực hiện `add_member`/`delete_member` như bước phản xạ trong incident thiếu quorum.
+If a queue has only one member and lacks fault tolerance, plan a membership change **after the queue stabilizes** with majority and proper placement—never run `add_member`/`delete_member` reflexively mid-quorum-outage.
 
-### 5.4. Phân biệt một số lỗi có triệu chứng tương tự
+### 5.4. Distinguish Similar-Looking Errors
 
-| Lỗi | Tại sao không phải mất quorum? | Chẩn đoán |
+| Error | Why is it NOT quorum loss? | Diagnosis |
 | --- | --- | --- |
-| `404 NOT_FOUND` khi subscribe | Queue không tồn tại trong vhost/đã bị xóa, không phải Raft minority mặc định | Queue name/vhost, RabbitAdmin declaration, quyền |
-| `406 PRECONDITION_FAILED - inequivalent arg x-queue-type` | Ứng dụng redeclare queue cùng tên với loại khác | `QueueBuilder.quorum()` vs queue tồn tại, policy/arguments |
-| `403 ACCESS_REFUSED` | Permission `configure`, `read`, `write` thiếu | User/vhost/ACL; không thay queue type |
-| Publish unroutable | Exchange tồn tại nhưng binding/routing key không dẫn đến queue | `mandatory=true`, returned message, bindings |
-| Queue có quorum nhưng lag cao | Consumer chậm, prefetch/DB bottleneck, disk/network pressure | `ready`/`unacked`, processing latency |
-| Consumer không start | Listener factory sai, missing queue, converter hoặc connection | Spring logs, container registry, exception |
-| Node bị alarm | Disk/memory limits có thể chặn publisher dù queue vẫn có đa số | Alarms, free disk, queue backlog |
+| `404 NOT_FOUND` on subscribe | Queue missing in vhost / deleted, not Raft minority | Queue name/vhost, `RabbitAdmin` declaration, permissions |
+| `406 PRECONDITION_FAILED - inequivalent arg x-queue-type` | App redeclares an existing queue with a different type | `QueueBuilder.quorum()` vs existing queue, policy/arguments |
+| `403 ACCESS_REFUSED` | Missing `configure`, `read`, or `write` permission | User/vhost/ACLs; never change queue type for this |
+| Unroutable publish | Exchange exists yet binding/routing key misses the queue | `mandatory=true`, returned messages, bindings |
+| Queue has quorum yet high lag | Slow consumers, prefetch/DB bottleneck, disk/network pressure | `ready`/`unacked`, processing latency |
+| Consumer won't start | Wrong listener factory, missing queue, converter, or connection | Spring logs, container registry, exceptions |
+| Node under alarm | Disk/memory limits block publishers even with majority | Alarms, free disk, queue backlogs |
 
-Đặc biệt, **queue type bất biến**: không đổi classic thành quorum bằng cách sửa `QueueBuilder.quorum()` rồi để `RabbitAdmin` redeclare cùng tên. Cần tạo queue mới và migration có đối soát, không xóa dữ liệu cũ.
+Specifically, **queue type is immutable**: you cannot convert classic to quorum by editing `QueueBuilder.quorum()` and letting `RabbitAdmin` redeclare the same name. Create a new queue and run a reconciled migration without deleting old data.
 
-## 6. Nhánh B: message chạm `delivery-limit`
+## 6. Branch B: Messages Hitting `delivery-limit`
 
-### 6.1. Một kịch bản thực tế
+### 6.1. A Real-World Scenario
 
-Handler `OrderCreated` ném exception vì schema mới thiếu field bắt buộc. Spring listener container liên tục trả message về queue. Với quorum queue có giới hạn, broker có thể loại message khỏi work queue sau các lần thất bại được đếm:
+An `OrderCreated` handler throws because a new schema lacks a required field. The Spring listener container repeatedly returns the message to the queue. On a bounded quorum queue, the broker removes the message from the work queue after counted failures:
 
 ```mermaid
 flowchart LR
@@ -227,59 +227,59 @@ flowchart LR
     C -->|"failed + requeue"| Q
     Q -->|"delivery limit exceeded"| DLX["orders.dead.x"]
     DLX --> DLQ["orders.dead.q"]
-    Q -.->|"không có DLX"| LOST["Có thể bị drop"]
+    Q -.->|"no DLX"| LOST["May be dropped"]
 ```
 
-Khác với queue mất quorum, ở đây **queue vẫn có leader, vẫn nhận publish mới**. Điều bất thường nằm ở quá trình consume, retry, acknowledgement hoặc việc app bị crash liên tiếp.
+Unlike quorum loss, here **the queue has a leader and accepts new publishes**. The abnormality lies in consumption, retries, acknowledgements, or repeated app crashes.
 
-Một message không còn trong work queue có thể vì:
+A message can leave a work queue because:
 
-1. Handler thành công, ACK và commit DB.
-2. Message hết TTL hoặc bị queue length limit tác động.
-3. Consumer reject với `requeue=false` nên chuyển DLQ với reason `rejected`.
-4. Quorum queue vượt `delivery-limit` nên chuyển DLQ với reason `delivery_limit` hoặc drop.
-5. Admin đã purge/delete queue — phải tra audit log, **không** suy ra là tự động do broker.
+1. The handler succeeded, ACKed, and committed to the DB.
+2. The message expired via TTL or hit a queue length limit.
+3. The consumer rejected with `requeue=false`, sending it to DLQ with reason `rejected`.
+4. The quorum queue exceeded `delivery-limit`, sending it to DLQ with reason `delivery_limit` or dropping it.
+5. An admin purged/deleted the queue—verify audit logs rather than assuming automatic broker action.
 
-### 6.2. Khác biệt RabbitMQ trước/sau 4.3 — rất quan trọng
+### 6.2. Critical Difference Before and After RabbitMQ 4.3
 
-RabbitMQ **4.3** phân biệt rõ số lần **đã giao cho consumer** và số lần **delivery thất bại**:
+RabbitMQ **4.3** sharply separates how many times a message **was handed to consumers** from **failed deliveries**:
 
-| Hành động từ AMQP 0-9-1 | RabbitMQ 4.2 trở về trước | RabbitMQ 4.3 trở lên |
+| AMQP 0-9-1 action | RabbitMQ 4.2 and earlier | RabbitMQ 4.3 and newer |
 | --- | --- | --- |
-| Consumer `basic.nack(tag, false, true)` | Có thể tăng delivery count theo cơ chế cũ | **Không** tăng `x-delivery-count` cho failed delivery |
-| Consumer `basic.reject(tag, true)` | Được tính là failure/redelivery | **Tăng** `x-delivery-count` |
-| Consumer `basic.reject(tag, false)` | Reject terminal, dead-letter nếu có DLX | Reject terminal, dead-letter nếu có DLX |
-| Consumer crash/connection loss với unacked messages | Có thể khiến count tăng | **Tăng** failed-delivery count |
-| Network partition khiến consumer node bị nghi ngờ down | Hành vi đếm tùy release | `acquired-count` tăng, failed count không tăng theo bảng 4.3 |
-| Consumer timeout chưa ACK | Hành vi đếm tùy release | `acquired-count` tăng, failed count không tăng theo bảng 4.3 |
+| Consumer `basic.nack(tag, false, true)` | Could increment delivery count under legacy counting | Does **NOT** increment `x-delivery-count` as a failed delivery |
+| Consumer `basic.reject(tag, true)` | Counted as failure/redelivery | **Increments** `x-delivery-count` |
+| Consumer `basic.reject(tag, false)` | Terminal reject; dead-letters if DLX exists | Terminal reject; dead-letters if DLX exists |
+| Consumer crash / connection loss with unacked | Could increment count | **Increments** failed-delivery count |
+| Network partition suspecting consumer node down | Counting varied by release | `acquired-count` increments; failed count does not per 4.3 table |
+| Consumer timeout without ACK | Counting varied by release | `acquired-count` increments; failed count does not per 4.3 table |
 
-Ở RabbitMQ **4.3+**, header `x-acquired-count` theo dõi số lần message được gán cho consumer; còn `x-delivery-count` theo dõi **failed delivery attempts**. Một message được gán nhưng app crash trước khi xử lý vẫn có thể được tính là failed delivery. Cả hai đều **không phải** số lần logic nghiệp vụ thực sự chạy tới DB.
+In RabbitMQ **4.3+**, `x-acquired-count` tracks total deliveries assigned to consumers, whereas `x-delivery-count` tracks **failed delivery attempts**. A message acquired by an app that crashes before processing still counts as a failed delivery. Neither equals the exact number of business DB executions.
 
-**Hệ quả thực tế:** Một ứng dụng dựa vào `basic.nack(requeue=true)` để cho broker tự tăng tới limit rồi dead-letter có thể **requeue mãi** sau khi nâng lên 4.3. Nếu muốn đánh dấu một lần xử lý thực sự **thất bại** và tiếp tục dùng delivery limit, kiểm thử cách settle bằng `basic.reject(requeue=true)` hoặc outcome AMQP 1.0 thích hợp. Tuy nhiên cách làm tốt hơn cho lỗi tạm thời thường là **retry có backoff hữu hạn** rồi đưa message vào DLQ có kiểm soát.
+**Practical consequence:** An app relying on `basic.nack(requeue=true)` expecting the broker to hit the limit and dead-letter can **requeue infinitely** after upgrading to 4.3. To mark an attempt as genuinely **failed** under delivery-limit counting, test settling with `basic.reject(requeue=true)` or appropriate AMQP 1.0 outcomes. Better yet, handle transient failures with **bounded backoff retries** followed by controlled DLQ routing.
 
-Không bỏ qua version của **Spring AMQP**: listener container có thể dùng các biến thể nack/reject khác nhau theo ACK mode, batching và việc handler có truy cập `Channel` hay không. Ví dụ Spring AMQP 4.0.6 đã điều chỉnh cách reject từng delivery thay vì cumulative nack trong một số tình huống; nhưng **đếm trên broker 4.3 vẫn phải kiểm chứng theo semantics của broker 4.3**. Không suy cơ chế đếm từ một property Java duy nhất.
+Do not ignore **Spring AMQP versions** either: listener containers choose different nack/reject frames depending on ACK mode, batching, and whether the handler injects `Channel`. For example, Spring AMQP 4.0.6 adjusted single-delivery reject vs cumulative nack in certain paths; still, **broker 4.3 counting must be verified against 4.3 semantics**. Never infer counting behavior from one Java property alone.
 
-### 6.3. `x-delivery-count`, `x-acquired-count` và `x-death`
+### 6.3. `x-delivery-count`, `x-acquired-count`, and `x-death`
 
-| Header/field | Thường thấy ở đâu | Dùng làm gì |
+| Header/field | Where it appears | What it is used for |
 | --- | --- | --- |
-| `x-delivery-count` | Message từ **quorum queue** được redeliver | Số failed delivery theo định nghĩa broker/phiên bản |
-| `x-acquired-count` | RabbitMQ **4.3+** | Số lần broker đã gán delivery, kể cả không thành công |
-| `redelivered` | `MessageProperties` từ delivery | Boolean cho biết message được giao lại |
-| `x-death` | Message đã **dead-letter**, quan sát ở queue đích | Lịch sử chết theo queue/reason/count |
-| `x-first-death-reason` | Message đã dead-letter | Reason đầu tiên, có thể là `delivery_limit` |
-| `x-last-death-reason` | Message đã dead-letter nhiều lần | Reason gần nhất |
-| `messageId`/`eventId` | Producer đặt, thường trong message/body | Khóa truy cứu và idempotency nghiệp vụ |
+| `x-delivery-count` | Redelivered messages from a **quorum queue** | Failed delivery count per broker/version rules |
+| `x-acquired-count` | RabbitMQ **4.3+** | Times the broker assigned a delivery, even if not counted failed |
+| `redelivered` | `MessageProperties` on delivery | Boolean indicating prior delivery |
+| `x-death` | **Dead-lettered** messages on the target queue | Death history by queue/reason/count |
+| `x-first-death-reason` | Dead-lettered messages | First reason, e.g., `delivery_limit` |
+| `x-last-death-reason` | Messages dead-lettered multiple times | Most recent reason |
+| `messageId`/`eventId` | Set by producer in properties/body | Forensic lookup and business idempotency key |
 
-`x-death.reason` có thể là `rejected`, `expired`, `maxlen` hoặc **`delivery_limit`**. Đừng nhầm `rejected` (ứng dụng từ chối/chết ngay) với `delivery_limit` (giới hạn failed redeliveries). Một message đi qua nhiều DLX có thể mang nhiều mục `x-death`; `x-first-death-reason` không nhất thiết là reason mới nhất.
+`x-death.reason` can be `rejected`, `expired`, `maxlen`, or **`delivery_limit`**. Do not confuse `rejected` (app rejected immediately) with `delivery_limit` (exhausted failed redeliveries). A message traversing multiple DLXs carries multiple `x-death` entries; `x-first-death-reason` is not necessarily the latest reason.
 
-**Lưu ý bảo mật và độ tin cậy:** `x-*` headers liên quan broker do broker quản lý. Không cố tạo client-side `x-death` giả để điều khiển retry; ở các phiên bản mới, RabbitMQ không tin những history fields tự ý do client publish. Dùng business `retryCount`/schema rõ ràng khi ứng dụng thực hiện republish theo kiểu riêng.
+**Security and reliability note:** broker `x-*` headers are broker-managed. Never forge client-side `x-death` headers to drive retries; modern RabbitMQ releases do not trust client-published death history. Use explicit business `retryCount`/schema fields when an application republishes messages itself.
 
-## 7. Kiểm tra policy và DLX trước khi động tới delivery limit
+## 7. Check Policies and DLX Before Touching Delivery Limit
 
-### 7.1. Policy và queue argument
+### 7.1. Policies vs Queue Arguments
 
-Quorum queue có thể khai báo với:
+A quorum queue can be declared with:
 
 ```java
 QueueBuilder.durable("orders.work.qq")
@@ -288,59 +288,59 @@ QueueBuilder.durable("orders.work.qq")
         .build();
 ```
 
-Đây là cách đặt `x-delivery-limit` ở lúc khai báo. Với những hệ thống cần điều chỉnh linh hoạt trong vận hành, dùng **RabbitMQ policy** `delivery-limit` có thể thuận tiện hơn; khi cả policy và queue argument cùng tồn tại, phải **kiểm tra cấu hình hiệu lực**, không giả định cái mới sửa sẽ tự ghi đè mọi giá trị đã khai báo.
+This sets `x-delivery-limit` at declaration time. For operational flexibility, using a **RabbitMQ policy** for `delivery-limit` is often better; when both a policy and a queue argument exist, always **verify the effective configuration** rather than assuming your latest edit overrides everything.
 
-**Ví dụ chỉ trên môi trường lab**, dùng shell Bash:
+**Lab-only Bash example:**
 
 ```bash
-# Chỉ áp dụng quorum queue này trong vhost /.
-# Đảm bảo DLX và dead queue đã được khai báo, binding đúng.
+# Applies only to this quorum queue in vhost /.
+# Ensure the DLX and dead queue are already declared and bound properly.
 rabbitmqctl set_policy -p / lab-qq-poison \
   '^lab[.]orders[.]qq$' \
   '{"delivery-limit":5,"dead-letter-exchange":"lab.orders.dlx","dead-letter-routing-key":"orders.failed"}' \
   --priority 50 --apply-to "quorum_queues"
 
-# Xem policy; đối chiếu effective policy/arguments trong Management UI.
+# Inspect policies; compare effective policy/arguments in Management UI.
 rabbitmqctl list_policies -p /
 
-# Nếu cần gỡ chính policy lab:
+# Remove only the lab policy if needed:
 rabbitmqctl clear_policy -p / lab-qq-poison
 ```
 
-Cú pháp dấu nháy là **Bash**; Windows PowerShell/cmd cần escape JSON khác. Không áp dụng regex rộng vào production vì thay delivery limit của nhiều queue có thể khiến **nhiều message chưa xử lý bị loại cùng lúc**. Khi dùng `set_policy`, phải xác định **priority** và những policy khác đang match queue; kiểm tra queue hiện có argument `x-delivery-limit` hay chưa.
+Quoting is **Bash** syntax; Windows PowerShell/cmd require different JSON escaping. Never apply broad regexes in production, as changing delivery limits across many queues at once can **drop or dead-letter large backlogs simultaneously**. When running `set_policy`, check **priority**, competing policies, and whether the queue already hardcodes `x-delivery-limit`.
 
-Thay policy có thể tác động lên quorum queue đã tồn tại mà không redeclare. Tuy nhiên tăng giới hạn **không phục hồi** message đã bị dead-letter/drop trước đó. Đừng tăng từ 20 lên một triệu chỉ để ngăn alert: bạn có thể biến một poison message thành vòng lặp ăn CPU, disk và network.
+Policy updates affect existing quorum queues without redeclaration. However, raising the limit **never resurrects** messages already dead-lettered or dropped earlier. Never jump from 20 to 1,000,000 just to clear alerts: you turn a poison message into a CPU-, disk-, and network-burning loop.
 
-### 7.2. DLX phải route tới queue thực
+### 7.2. The DLX Must Route to a Real Queue
 
-Một cấu hình có `dead-letter-exchange` nhưng **không có** exchange/queue/binding đích phù hợp sẽ không giữ message trong parking queue. Khi quorum queue chạm limit, message có thể rời khỏi work queue mà không có bản sao mà bạn mong đợi ở DLQ.
+Having `dead-letter-exchange` configured **without** the matching target exchange/queue/binding will not preserve messages in a parking queue. When a quorum queue hits the limit, messages leave the work queue with no copy landing in the expected DLQ.
 
-Với event quan trọng:
+For critical events:
 
-- Provision DLX và DLQ **trước** khi bật policy.
-- Đảm bảo exchange type/routing key và vhost đúng; kiểm tra publisher/queue permissions.
-- DLQ phải đủ dung lượng, durable nếu muốn bảo vệ qua restart; message nên mang delivery mode persistent khi luồng DLX yêu cầu độ bền.
-- Có hệ thống giám sát DLQ và một **quy trình xử lý/replay** riêng; DLQ không phải thùng rác vĩnh viễn không ai theo dõi.
-- Kiểm tra broker **at-most-once vs at-least-once dead-letter strategy** nếu mức an toàn trong quá trình chuyển từ work queue sang DLQ là bắt buộc.
+- Provision DLX and DLQ **before** enabling the policy.
+- Verify exchange type, routing keys, vhost, and publisher/queue permissions.
+- Make the DLQ durable with sufficient capacity; publish persistent messages when the DLX path requires durability.
+- Monitor DLQs with a dedicated **triage/replay workflow**; a DLQ is not an unmonitored trash bin.
+- Verify broker **at-most-once vs at-least-once dead-letter strategy** if transfer safety between the work queue and DLQ is mandatory.
 
-### 7.3. At-most-once và at-least-once dead-lettering
+### 7.3. At-Most-Once vs At-Least-Once Dead-Lettering
 
-Quorum queue mặc định dùng **`at-most-once` dead-lettering**. Nếu target DLQ không khả dụng hoặc dead-letter exchange/binding sai, message có rủi ro mất khi chuyển. RabbitMQ hỗ trợ một chế độ **`at-least-once`** an toàn hơn cho chuyển message khỏi quorum queue, nhưng cần:
+Quorum queues default to **`at-most-once` dead-lettering**. If the target DLQ is unavailable or the DLX/binding is wrong, messages risk being lost during transfer. RabbitMQ offers a safer **`at-least-once`** mode for dead-lettering from quorum queues, requiring:
 
 1. `dead-letter-strategy=at-least-once`.
-2. `overflow=reject-publish` (không phải mặc định `drop-head`).
-3. Có `dead-letter-exchange` và topology đích hợp lệ.
-4. Các điều kiện tương thích/feature flags trong phiên bản RabbitMQ đang dùng.
+2. `overflow=reject-publish` (not the default `drop-head`).
+3. Valid `dead-letter-exchange` and target topology.
+4. Matching compatibility/feature flags for your RabbitMQ release.
 
-Trong cơ chế `at-least-once`, source quorum queue **giữ các dead-lettered messages chờ target confirm**; nếu target không nhận, chúng có thể tiếp tục chiếm disk/resource của source và khiến queue đầy. Việc republish trong trường hợp lỗi có thể tạo **duplicate** ở target. Không tự bật chế độ này trên production mà chưa kiểm tra capacity, policy `max-length`, target availability và idempotent DLQ processor.
+Under `at-least-once`, the source quorum queue **retains dead-lettered messages until the target confirms**; if the target stays down, retained messages continue consuming source disk/resources and can fill the queue. Error retries during transfer can also create **duplicates** at the target. Never enable this in production without verifying capacity, `max-length` policies, target availability, and an idempotent DLQ processor.
 
-**Cảnh báo:** Chuyển từ `at-least-once` sang `at-most-once`, hoặc đổi `overflow` làm mất điều kiện bảo đảm, có thể khiến những message đang chờ xác nhận dead-letter bị loại. Đây **không** phải một toggle khôi phục vô hại.
+**Warning:** Switching from `at-least-once` back to `at-most-once`, or changing `overflow` in a way that breaks prerequisites, can discard messages currently awaiting dead-letter confirmation. This is **not** a harmless toggle.
 
-## 8. Ví dụ Spring AMQP: topology có quorum và dead-letter
+## 8. Spring AMQP Example: Quorum + Dead-Letter Topology
 
-Ví dụ này minh họa Java 17+, Spring Boot/Spring AMQP có `QueueBuilder.quorum()`; các imports từ Spring AMQP 3.x hoặc 4.x thông dụng. Tên `lab.*` cho biết **chỉ dùng trong test/sandbox**.
+This example targets Java 17+, Spring Boot/Spring AMQP with `QueueBuilder.quorum()`, using standard Spring AMQP 3.x or 4.x imports. `lab.*` names indicate **test/sandbox use only**.
 
-### 8.1. Khai báo exchange, queue và DLQ rõ ràng
+### 8.1. Explicit Exchange, Queue, and DLQ Declarations
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -364,7 +364,7 @@ public class LabQuorumTopology {
         Queue work = QueueBuilder.durable("lab.orders.qq")
                 .quorum()
                 // Deliberately do NOT set x-delivery-limit:
-                // quản lý bằng RabbitMQ policy trong lab.
+                // managed via RabbitMQ policy in the lab.
                 .build();
 
         Queue parking = QueueBuilder.durable("lab.orders.dead.q")
@@ -384,11 +384,11 @@ public class LabQuorumTopology {
 }
 ```
 
-Ở ví dụ này **DLX/delivery limit nằm trong policy** (mục 7), không hard-code `x-dead-letter-exchange` trong queue bean. Nếu chạy app trên broker sạch trước khi policy được áp dụng, message bị reject có thể **bị loại**. Thứ tự setup cho lab là: tạo exchange/queue/binding, áp dụng policy có DLX, xác nhận effective policy, **sau đó mới publish message thử**.
+Here **DLX/delivery limit live in policy** (Section 7) rather than hardcoded `x-dead-letter-exchange` on the queue bean. Running the app on a clean broker before applying the policy risks **dropping** rejected messages. Lab setup order: create exchanges/queues/bindings, apply the DLX policy, verify the effective policy, and **only then publish test messages**.
 
-Khi dùng `RabbitAdmin`, topology có thể được khai báo khi connection AMQP sẵn sàng. Nếu queue **đã tồn tại dưới dạng classic**, việc redeclare cùng tên với `.quorum()` có thể gây `406 PRECONDITION_FAILED`. Không sửa bằng cách xóa queue production; cần migration queue riêng.
+With `RabbitAdmin`, topology declares when the AMQP connection opens. If the queue **already exists as classic**, redeclaring the same name with `.quorum()` triggers `406 PRECONDITION_FAILED`. Never fix this by deleting a production queue; perform a dedicated queue migration.
 
-### 8.2. Spring Boot configuration cho publisher và listener
+### 8.2. Spring Boot Configuration for Publisher and Listener
 
 ```yaml
 spring:
@@ -409,15 +409,15 @@ spring:
         acknowledge-mode: manual
 ```
 
-Cấu hình `prefetch: 1` và một consumer giúp **lab** quan sát một message lần lượt, tránh nhiều unacked message bị requeue cùng lúc khi consumer crash. Không coi đây là lựa chọn hiệu năng tối ưu cho tất cả workload. Với production, thiết kế số consumer/prefetch theo throughput, xử lý concurrency và risk của crash.
+Setting `prefetch: 1` and one consumer helps the **lab** observe messages one by one without mass unacked requeues on crashes. Do not treat this as optimal throughput tuning for all workloads. In production, size consumers and prefetch for throughput, concurrency, and crash burst tolerance.
 
-**Chú ý:** `acknowledge-mode: manual` nghĩa là **application phải ACK/reject từng delivery**. Nếu handler chỉ log rồi return mà không ACK, message sẽ ở trạng thái unacked đến khi channel đóng hoặc timeout; nó không tự động thành công.
+**Note:** `acknowledge-mode: manual` means **the application must ACK/reject every delivery**. If a handler logs and returns without ACKing, the message stays unacked until channel closure or timeout—it does not succeed automatically.
 
-## 9. Listener: ACK, reject và version-dependent delivery limit
+## 9. Listener: ACKs, Rejects, and Version-Dependent Delivery Limits
 
-### 9.1. Ví dụ manual acknowledgement chỉ cho lab
+### 9.1. Lab-Only Manual Acknowledgement Example
 
-Ví dụ dùng `Channel` của RabbitMQ Java Client để thể hiện chính xác settlement; service `OrderLabHandler` chỉ là contract minh họa:
+This uses RabbitMQ Java Client's `Channel` to show exact settlement; `OrderLabHandler` is an illustrative domain contract:
 
 ```java
 import java.io.IOException;
@@ -453,15 +453,15 @@ public class QuorumLabListener {
                 failures, acquired);
 
         try {
-            // Demo: applyOnce phải commit DB + inbox trong một transaction.
+            // Demo: applyOnce must commit DB + inbox in one transaction.
             handler.applyOnce(message.getBody());
             channel.basicAck(tag, false);
         } catch (InvalidOrderMessageException invalid) {
-            // Lỗi vĩnh viễn: dead-letter NGAY (reason rejected).
+            // Permanent error: dead-letter IMMEDIATELY (reason rejected).
             channel.basicReject(tag, false);
         } catch (TemporaryOrderFailure temporary) {
-            // CHỈ dùng trong lab minh họa delivery-limit.
-            // RabbitMQ 4.3+: basic.reject(requeue=true) tính failed delivery.
+            // ONLY for lab demonstration of delivery-limit.
+            // RabbitMQ 4.3+: basic.reject(requeue=true) counts as failed delivery.
             channel.basicReject(tag, true);
         } catch (RuntimeException unexpected) {
             log.error("Unexpected lab processing failure", unexpected);
@@ -478,17 +478,17 @@ class InvalidOrderMessageException extends RuntimeException {}
 class TemporaryOrderFailure extends RuntimeException {}
 ```
 
-**Ràng buộc vận hành:**
+**Operational constraints:**
 
-- Code manual phải settle **đúng một lần** cho **mỗi delivery tag trên channel**. Không để listener container ACK thêm sau đó; dùng factory `AcknowledgeMode.MANUAL`.
-- `channel.basicReject(tag, true)` trong ví dụ **requeue ngay**, có thể tạo tight loop và tiêu thụ CPU, network, DB. **Không triển khai nguyên mẫu này vào production** cho lỗi downstream kéo dài; dùng broker delayed retry (ở phiên bản hỗ trợ) hoặc retry queue TTL/DLX/backoff có giới hạn.
-- `channel.basicReject(tag, false)` dead-letter ngay nếu DLX được cấu hình. Nó **không đợi** tới `delivery-limit`. Vì vậy một message trong DLQ với reason `rejected` không phải bằng chứng limit đã chạm.
-- Khi `basicAck`/`basicReject` ném `IOException`, kết quả settlement có thể chưa chắc chắn. Để recovery của container quản lý connection, bảo toàn event ID/idempotency; **không ACK lần hai một cách mù quáng**.
-- `OrderLabHandler` cần tự triển khai validate schema, DB transaction và inbox. Nếu service xử lý thanh toán, phải dùng idempotency key với external payment API và có chiến lược đối soát riêng.
+- Manual code must settle **exactly once** per **delivery tag on the channel**. Never let the listener container ACK afterward; use an `AcknowledgeMode.MANUAL` factory.
+- `channel.basicReject(tag, true)` here **requeues immediately**, risking tight loops burning CPU, network, and DB. **Never deploy this verbatim in production** for prolonged downstream outages; use broker delayed retries (where supported) or bounded TTL/DLX backoff queues.
+- `channel.basicReject(tag, false)` dead-letters immediately when a DLX exists—it **does not wait** for `delivery-limit`. Therefore a DLQ message with reason `rejected` is not evidence the limit was hit.
+- When `basicAck`/`basicReject` throws `IOException`, settlement outcome is uncertain. Let container recovery restore the connection and rely on event IDs/idempotency; **never blindly ACK a second time**.
+- `OrderLabHandler` must implement schema validation, DB transactions, and inbox checks. For payments, also enforce idempotency keys with external gateways and dedicated reconciliation.
 
-### 9.2. Vì sao AUTO ACK của Spring có thể tạo loop khác?
+### 9.2. Why Can Spring `AUTO` ACK Create a Different Loop?
 
-Với `@RabbitListener` và `AcknowledgeMode.AUTO`, Spring container sẽ ACK sau khi method thành công; khi method ném exception, `defaultRequeueRejected` mặc định có thể khiến message requeue. Người viết code **không nhìn thấy** một `basicNack`/`basicReject` cụ thể nếu không bật log hoặc kiểm tra cơ chế listener container của đúng Spring AMQP version.
+With `@RabbitListener` and `AcknowledgeMode.AUTO`, the Spring container ACKs on method completion; on exceptions, default `defaultRequeueRejected` can requeue messages. Developers **do not see** explicit `basicNack`/`basicReject` calls without enabling logs or checking listener container internals for their Spring AMQP version.
 
 ```yaml
 spring:
@@ -499,13 +499,13 @@ spring:
         default-requeue-rejected: false
 ```
 
-Cấu hình trên dùng cho **biến thể handler khác**: listener lỗi sẽ bị reject **không requeue**, phù hợp đưa poison message vào DLQ trực tiếp thay vì quay vòng. Nó **không phải** cách tạo ra năm failed deliveries để thử `delivery-limit=5`. Đừng trộn config AUTO với code manual ACK ở mục 9.1.
+This configuration is for a **different handler variant**: failing deliveries reject **without requeue**, routing poison messages straight to the DLQ instead of looping. It is **not** how to generate five failed deliveries to test `delivery-limit=5`. Never mix `AUTO` config with the manual ACK code in Section 9.1.
 
-Spring AMQP còn có `AmqpRejectAndDontRequeueException` để buộc không requeue; `ImmediateRequeueAmqpException` để buộc requeue. Khi dùng Spring Retry advice chain hoặc `RepublishMessageRecoverer`, retry có thể xảy ra **trong JVM** rồi republish tới error exchange; broker nhìn thấy một delivery khác với khi mỗi attempt quay về cùng queue. Phải kiểm tra cấu hình thực tế trước khi dùng `x-delivery-count` làm bộ đếm business retries.
+Spring AMQP also provides `AmqpRejectAndDontRequeueException` to force no-requeue and `ImmediateRequeueAmqpException` to force requeue. When using Spring Retry advice chains or `RepublishMessageRecoverer`, retries run **inside the JVM** and republish to an error exchange; the broker sees a single delivery rather than each attempt returning to the work queue. Inspect your actual setup before relying on `x-delivery-count` as a business retry counter.
 
-## 10. Idempotency: tránh sai nghiệp vụ khi khôi phục quorum hoặc retry
+## 10. Idempotency: Prevent Business Errors During Quorum Recovery or Retries
 
-Ngay cả khi publisher nhận confirm ACK, consumer có thể commit DB rồi crash trước ACK:
+Even when publishers receive confirm ACKs, consumers can commit to the DB and crash before ACKing:
 
 ```mermaid
 sequenceDiagram
@@ -518,13 +518,13 @@ sequenceDiagram
     Q->>C: Delivery E42
     C->>D: BEGIN + inbox(E42) + side effect
     D-->>C: COMMIT
-    Note over C,Q: Consumer crash trước ACK
-    Q->>C: Redeliver E42 (count có thể tăng)
-    C->>D: inbox E42 đã tồn tại -> no-op
+    Note over C,Q: Consumer crashes before ACK
+    Q->>C: Redeliver E42 (count may increment)
+    C->>D: inbox E42 already exists -> no-op
     C-->>Q: Consumer ACK
 ```
 
-Trong database:
+In the database:
 
 ```sql
 CREATE TABLE processed_events (
@@ -533,7 +533,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Pseudocode **trong cùng database transaction**:
+Pseudocode **inside the same database transaction**:
 
 ```text
 BEGIN
@@ -546,173 +546,173 @@ COMMIT
 ACK delivery
 ```
 
-Nếu producer không tự gán `messageId`, phải có `eventId` bền vững trong JSON/body. Không dùng `deliveryTag`, `x-delivery-count` hoặc `redelivered` làm dedup key: chúng có thể thay đổi qua redelivery và không đại diện cùng một logical event.
+If producers omit `messageId`, enforce a durable `eventId` in the JSON body. Never use `deliveryTag`, `x-delivery-count`, or `redelivered` as deduplication keys: they change across redeliveries and do not represent a single logical event.
 
-**Không bao giờ dùng việc đã vượt delivery limit làm bằng chứng business thất bại hoàn toàn.** Có thể DB đã commit ở một attempt trước nhưng ACK bị mất. Khi replay message từ DLQ, phải kiểm tra inbox/DB và trạng thái hệ thống ngoài như payment provider trước khi quyết định phát lại.
+**Never treat exceeding the delivery limit as proof business processing completely failed.** The DB may have committed on an earlier attempt whose ACK was lost. Before replaying from the DLQ, verify inbox/DB state and external system states such as payment providers.
 
-## 11. Runbook 15 phút đầu: phân nhánh, ngăn mất dữ liệu
+## 11. First-15-Minute Runbook: Triage and Prevent Data Loss
 
-| Giai đoạn | Nếu queue thiếu quorum | Nếu queue khỏe nhưng message ở DLQ/đã chạm limit |
+| Window | If queue lacks quorum | If queue is healthy yet messages hit DLQ / limit |
 | --- | --- | --- |
-| 0–2 phút | Dừng upgrade/restart, không can thiệp membership | Tạm giảm/stop consumer lỗi để ngăn requeue storm |
-| 2–5 phút | Thu cluster/quorum status, alarms, partitions, node logs | Thu policy/arguments, version 4.2 vs 4.3, consumer exceptions |
-| 5–8 phút | Xác định member mất do process/network/disk | Kiểm tra `x-death.reason`, x-delivery-count, DLX binding |
-| 8–12 phút | Khôi phục **đa số** bằng quy trình operator | Phân loại lỗi schema vs transient; xác định cách ACK/nack/reject |
-| 12–15 phút | Canary confirms/consume và đối soát outbox | Fix root cause, test delayed retry/DLQ, chuẩn bị replay có giới hạn |
+| 0–2 min | Halt upgrades/restarts; do not touch membership | Throttle/stop failing consumers to halt requeue storms |
+| 2–5 min | Collect cluster/quorum status, alarms, partitions, node logs | Collect policy/arguments, 4.2 vs 4.3 version, consumer exceptions |
+| 5–8 min | Identify lost member cause: process/network/disk | Inspect `x-death.reason`, `x-delivery-count`, DLX bindings |
+| 8–12 min | Restore **majority** via operator procedure | Separate schema vs transient errors; inspect ACK/nack/reject mode |
+| 12–15 min | Canary confirms/consume and reconcile outbox | Fix root cause, test delayed retry/DLQ, prepare bounded replay |
 
-Các mốc phút chỉ là cấu trúc ưu tiên cho **response runbook**, không phải cam kết queue phải hồi phục trong 15 phút. Nếu không có bằng chứng an toàn để thao tác, dừng và chuyển cấp thay vì thử lệnh phá dữ liệu.
+Minute markers structure an **incident response triage**, not a promise every queue heals in 15 minutes. Without safe evidence, pause and escalate rather than running destructive commands.
 
-### Tiêu chí mở traffic trở lại
+### Criteria to Reopen Traffic
 
-- Quorum queue có leader/majority, followers còn đủ, không có partition mới.
-- Disk/memory alarms và network đã ổn định; publish confirm p95/p99 trở về ngưỡng chấp nhận.
-- Lỗi consumer đã được khắc phục hoặc có cơ chế backoff/parking được kiểm chứng.
-- Queue đích DLX/DLQ route được, đủ capacity; không có dữ liệu chưa biết số phận.
-- Canary với event ID mới đi qua publish → queue → DB → ACK thành công.
-- Đã đối soát event IDs trước/sau incident ở outbox, inbox và DLQ; trùng lặp không gây side effect lần hai.
+- Quorum queue has an active leader/majority, healthy followers, and zero fresh partitions.
+- Disk/memory alarms and network stabilized; publish confirm p95/p99 returned to acceptable bounds.
+- Consumer defect fixed or verified backoff/parking in place.
+- Target DLX/DLQ routes properly with sufficient capacity; no messages left in unknown limbo.
+- Canary with a fresh event ID succeeds end-to-end: publish -> queue -> DB -> ACK.
+- Event IDs before/after incident reconciled across outbox, inbox, and DLQ; duplicates caused zero repeated side effects.
 
-## 12. Bài thực hành có kiểm soát
+## 12. Controlled Lab Exercises
 
-### Thực hành A — Kiểm tra quorum và member placement
+### Lab A — Verify Quorum and Member Placement
 
-1. Tạo cluster thử nghiệm ba node, khai báo `lab.orders.qq` với ba members thực tế.
-2. Kiểm tra `rabbitmq-queues quorum_status` để ghi lại leader, followers và online members.
-3. Publish N message với `messageId` duy nhất, **đợi publisher confirms** và ghi IDs đã confirm.
-4. Dừng **một node** trong môi trường lab: ghi lại leader election và độ trễ confirm; khi còn hai members, queue phải có khả năng tiếp tục hoạt động sau khi ổn định.
-5. Trong thí nghiệm riêng đã được cho phép, làm mất đa số: quan sát queue unavailable, client timeout và phục hồi khi trả lại đa số.
-6. Khôi phục cluster, đối soát IDs; không biến các publish timeout thành giả định “chắc chắn chưa publish”.
+1. Create a three-node test cluster and declare `lab.orders.qq` with three real members.
+2. Run `rabbitmq-queues quorum_status` to record leader, followers, and online members.
+3. Publish N messages with unique `messageId`s, **wait for publisher confirms**, and record confirmed IDs.
+4. Stop **one node** in the lab: observe leader election and confirm latency; with two members left, the queue must remain operational once settled.
+5. In a dedicated authorized lab test, drop majority: observe queue unavailability, client timeouts, and recovery once majority returns.
+6. Restore the cluster and reconcile IDs; never assume timed-out publishes "definitely never published."
 
-**Không thực hành việc mất quorum trên RabbitMQ production.** Không làm trên laptop một node rồi tuyên bố đã kiểm tra HA ba node.
+**Never practice quorum loss on production RabbitMQ.** Never run on a single-node laptop and claim you tested three-node HA.
 
-### Thực hành B — Chạm `delivery-limit` với một poison message
+### Lab B — Hitting `delivery-limit` with a Poison Message
 
-1. Dùng RabbitMQ **4.3+** lab, apply policy `delivery-limit=5` và DLX hợp lệ như mục 7.
-2. Đặt `prefetch=1`; dùng listener MANUAL ở mục 9.1 với handler luôn ném `TemporaryOrderFailure` cho event ID `lab-poison-1`.
-3. Publish **một** message `lab-poison-1` dạng persistent, đợi publisher confirm.
-4. Theo dõi số lần nhận và header `x-delivery-count` / `x-acquired-count`.
-5. Vì code dùng `basic.reject(requeue=true)` (đánh dấu failed delivery trên 4.3), broker sẽ dead-letter khi vượt ngưỡng; kiểm tra queue đích DLQ và reason **`delivery_limit`**.
-6. Kiểm tra một message hợp lệ khác vẫn được ACK thành công. Không coi một poison message là lý do phải xóa cả queue.
+1. Using a RabbitMQ **4.3+** lab, apply `delivery-limit=5` policy and a valid DLX per Section 7.
+2. Set `prefetch=1`; run the Section 9.1 `MANUAL` listener throwing `TemporaryOrderFailure` for event ID `lab-poison-1`.
+3. Publish **one** persistent `lab-poison-1` message and wait for publisher confirm.
+4. Track delivery attempts and `x-delivery-count` / `x-acquired-count` headers.
+5. Because code sends `basic.reject(requeue=true)` (counted as failed delivery in 4.3), the broker dead-letters past the threshold; verify the target DLQ and reason **`delivery_limit`**.
+6. Verify another valid message still ACKs normally. Never treat one poison message as a reason to delete an entire queue.
 
-### Thực hành C — Thấy khác biệt giữa nack và reject từ 4.3
+### Lab C — Observe `nack` vs `reject` Difference in 4.3
 
-1. Tạo queue lab riêng, giữ policy limit hữu hạn và DLQ.
-2. Thay **chỉ trên lab** `channel.basicReject(tag, true)` bằng `channel.basicNack(tag, false, true)`.
-3. Với RabbitMQ 4.3+, đối chiếu: số acquired có thể tăng nhưng `x-delivery-count` không tăng theo mỗi `basic.nack`; poison event có thể không chạm giới hạn như kỳ vọng.
-4. Dừng consumer ngay sau khi đã có đủ số lần quan sát, tránh tạo vòng lặp vô hạn gây nghẽn broker.
-5. Viết kết luận về thay đổi behavior khi nâng từ RabbitMQ 4.2 xuống/qua 4.3, không chỉ đổi API một cách mù quáng.
+1. Create an isolated lab queue with a bounded limit policy and DLQ.
+2. In **lab code only**, swap `channel.basicReject(tag, true)` for `channel.basicNack(tag, false, true)`.
+3. On RabbitMQ 4.3+, observe: `x-acquired-count` rises while `x-delivery-count` does not increment per `basic.nack`; the poison event may never trigger the limit as expected.
+4. Stop the consumer promptly after observing enough iterations to avoid an unbounded broker loop.
+5. Document behavioral differences when upgrading from/across RabbitMQ 4.2 to 4.3 instead of blindly swapping APIs.
 
-### Thực hành D — Lỗi DLX
+### Lab D — Broken DLX
 
-1. Trong lab tách biệt, cấu hình policy có tên DLX sai hoặc binding không khớp.
-2. Đẩy một message tới terminal reject/limit.
-3. Quan sát `orders.work.qq` và DLQ, so sánh **không có message trong DLQ** với event ID đã publish.
-4. Khôi phục đúng topology rồi thử lại bằng event ID **mới**; không kỳ vọng message đã bị drop tự xuất hiện lại.
-5. Lập runbook phát hiện **missing DLX** trước khi deploy vào production.
+1. In an isolated lab, configure a policy with a misspelled DLX name or mismatched binding.
+2. Drive a message to terminal reject or delivery limit.
+3. Inspect `orders.work.qq` and the DLQ, comparing **missing DLQ messages** against published event IDs.
+4. Fix topology and retest with a **new** event ID; do not expect previously dropped messages to reappear.
+5. Write a pre-deploy check catching **missing DLXs** before production rollouts.
 
-### Thực hành E — Consumer crash và prefetch
+### Lab E — Consumer Crash and Prefetch
 
-1. Thử `prefetch=1` rồi tăng lên `prefetch=20` trong lab.
-2. Làm consumer crash khi đang có nhiều unacked deliveries; theo dõi việc chúng được giao lại.
-3. So sánh sự tăng `x-delivery-count`, số message có nguy cơ chạm giới hạn khi nhiều delivery bị requeue theo nhóm, và trạng thái DB.
-4. Cấu hình graceful shutdown, cân đối prefetch/consumer concurrency và thêm inbox idempotency, thử lại.
+1. Test `prefetch=1`, then increase to `prefetch=20` in the lab.
+2. Crash the consumer while holding multiple unacked deliveries and observe redelivery.
+3. Compare `x-delivery-count` increases, the risk of multiple grouped deliveries approaching the limit, and DB state.
+4. Configure graceful shutdown, balance prefetch/consumer concurrency, add inbox idempotency, and retest.
 
-## 13. Kiểm thử hồi quy sau khi sửa
+## 13. Post-Fix Regression Tests
 
-| Test ID | Đầu vào / điều kiện | Kết quả phải có |
+| Test ID | Input / condition | Expected result |
 | --- | --- | --- |
-| Q-01 | Cluster ba members, dừng một member | Queue phục hồi và tiếp tục confirm sau leader election |
-| Q-02 | Mất đa số members trong lab | Không có successful publish giả; client phân loại timeout/unknown |
-| Q-03 | Cluster có ba node nhưng queue chỉ có một member | Kiểm tra phát hiện thiếu HA, không báo “chịu lỗi một node” |
-| Q-04 | Publish vào exchange không có binding | Mandatory return/unroutable được ghi nhận |
-| Q-05 | Queue đúng quorum nhưng Spring consumer sai vhost | Chẩn đoán queue missing/auth, không gán lỗi cho Raft |
-| D-01 | Handler luôn reject/requeue trên RabbitMQ 4.3 | Xác minh `x-delivery-count` tăng khi **basic.reject** |
-| D-02 | Handler requeue bằng `basic.nack` trên RabbitMQ 4.3 | `x-delivery-count` không tăng vì nack đơn thuần |
-| D-03 | Chạm delivery limit + DLX đúng | Message vào DLQ, reason `delivery_limit` |
-| D-04 | Handler terminal reject | DLQ reason `rejected`, không chờ delivery limit |
-| D-05 | Không có DLX/binding đích | Test phát hiện nguy cơ drop, không đánh dấu xử lý thành công |
-| D-06 | Broker 4.2 ↔ 4.3 upgrade rehearsal | So hành vi nack/reject và Spring version thật |
-| D-07 | Crash sau DB commit trước ACK | Redelivery nhưng không tạo duplicate side effect |
-| D-08 | Prefetch lớn + consumer crash | Đo redeliveries/limit, không mất dữ liệu ngoài chính sách |
-| D-09 | Áp dụng policy mới khi queue tồn tại | Effective policy được ghi nhận; test không vô ý áp dụng rộng |
-| D-10 | DLQ consumer replay message cũ | Inbox/DB chặn double charge, schema lỗi được xử lý trước replay |
-| D-11 | At-least-once DLX target unavailable | Source giữ pending dead-letter; đo disk/headroom và khả năng phục hồi |
+| Q-01 | Three-member cluster, stop one member | Queue recovers and resumes confirms after leader election |
+| Q-02 | Lose majority in lab | No fake successful publishes; client classifies timeout/unknown |
+| Q-03 | Three-node cluster yet queue has one member | Check catches missing HA instead of claiming "1-node fault tolerance" |
+| Q-04 | Publish to unbound exchange | Mandatory return / unroutable recorded |
+| Q-05 | Valid quorum queue, Spring consumer on wrong vhost | Diagnoses missing queue/auth rather than blaming Raft |
+| D-01 | Handler always rejects/requeues on RabbitMQ 4.3 | Verifies `x-delivery-count` increments on **`basic.reject`** |
+| D-02 | Handler requeues with `basic.nack` on RabbitMQ 4.3 | `x-delivery-count` does not increment on plain nack |
+| D-03 | Exceed delivery limit + valid DLX | Message enters DLQ with reason `delivery_limit` |
+| D-04 | Handler terminal reject | DLQ reason `rejected`, without waiting for delivery limit |
+| D-05 | Missing target DLX/binding | Test surfaces drop risk rather than marking success |
+| D-06 | Broker 4.2 <-> 4.3 upgrade rehearsal | Compares nack/reject behavior against actual Spring version |
+| D-07 | Crash after DB commit before ACK | Redelivers without duplicate side effects |
+| D-08 | Large prefetch + consumer crash | Measures redeliveries/limits with zero unexpected data loss |
+| D-09 | Apply new policy to existing queue | Effective policy verified; test regex avoids broad unintended match |
+| D-10 | DLQ consumer replays old messages | Inbox/DB blocks double charges; schema issues fixed prior to replay |
+| D-11 | At-least-once DLX target unavailable | Source retains pending dead-letters; disk headroom and recovery tested |
 
-Một test chỉ kiểm tra `RabbitTemplate.convertAndSend(...)` không thể chứng minh quorum, DLX hoặc delivery count. Hãy dùng **RabbitMQ cluster thật trong môi trường kiểm thử** để kiểm tra majority/leader, hoặc Testcontainers/broker một node chỉ cho các test phù hợp như conversion và poison handling (không coi đó là HA benchmark).
+A unit test checking only `RabbitTemplate.convertAndSend(...)` cannot prove quorum, DLX, or delivery counts. Use a **real RabbitMQ test cluster** for majority/leader tests, and single-node Testcontainers only for targeted tests like conversion and poison handling (never as an HA benchmark).
 
-## 14. Metrics và cảnh báo vận hành
+## 14. Operational Metrics and Alerts
 
-| Layer | Metric/observation nên thu | Dấu hiệu cần phản ứng |
+| Layer | Metric/observation to collect | Signal requiring action |
 | --- | --- | --- |
-| Cluster | Member/node online, partitions, alarms | Mất member hoặc đang dần mất đa số |
-| Quorum queue | Leader, members online, replica catch-up | Queue không còn leader/quorum |
-| Publish | Confirm ACK/NACK, timeout, mandatory returns | Outbox tăng, publish unknown/unroutable |
-| Consumer | Active count, prefetch, `ready`, `unacked` | Consumer không xử lý hoặc giữ delivery quá lâu |
-| Redelivery | Redelivered rate, x-delivery-count distribution | Crash loop/poison message, delivery count tăng nhanh |
-| DLQ | Dead-letter count, `x-death.reason`, DLQ depth | `delivery_limit` hoặc `rejected` tăng bất thường |
-| Resources | Disk free/alarm, memory, CPU, network, WAL | Quorum chậm hoặc bị resource throttling |
-| Business | Inbox duplicates prevented, missing event IDs, order status | Có rủi ro mất/nhân đôi side effect |
+| Cluster | Online members/nodes, partitions, alarms | Lost members or approaching majority loss |
+| Quorum queue | Leader, online members, replica catch-up | Queue lacks leader/quorum |
+| Publish | Confirm ACK/NACK, timeouts, mandatory returns | Outbox growing, unknown/unroutable publishes |
+| Consumer | Active count, prefetch, `ready`, `unacked` | Consumers stalled or holding deliveries too long |
+| Redelivery | Redelivery rate, `x-delivery-count` distribution | Crash loop / poison message; counts climbing fast |
+| DLQ | Dead-letter count, `x-death.reason`, DLQ depth | Abnormal spike in `delivery_limit` or `rejected` |
+| Resources | Free disk/alarms, memory, CPU, network, WAL | Quorum slowing down or throttled |
+| Business | Inbox duplicates prevented, missing event IDs, order state | Risk of lost or duplicated side effects |
 
-Đừng đưa `eventId`, `traceId` hoặc `messageId` vào **low-cardinality metrics labels**; những ID đó có quá nhiều giá trị. Đưa vào structured logs/traces có kiểm soát, còn metrics dùng queue/vhost/service/outcome/error class nếu tập nhãn được giới hạn.
+Never place `eventId`, `traceId`, or `messageId` into **low-cardinality metric labels**; they explode series cardinality. Keep them in controlled structured logs/traces while keeping metric labels bounded to queue, vhost, service, outcome, and error class.
 
-### Các alert quan trọng
+### Critical Alerts
 
-- **Quorum critical node:** Nếu một node tiếp theo bị dừng sẽ mất majority cho bất kỳ quorum queue quan trọng nào, chặn rolling maintenance.
-- **Leader unavailable / member count thấp:** Điều tra ngay cả khi các publisher khác vẫn hoạt động vì chúng có thể dùng queue khác.
-- **Publisher confirms timeout hoặc outbox backlog:** Không bỏ qua event có outcome không rõ.
-- **`delivery_limit` dead-letter spike:** Tìm schema bug/crash loop, không chỉ tăng limit.
-- **DLQ backlog và target unroutable:** Chặn mất message và đảm bảo replay pipeline có owner.
-- **Repeated consumer restarts + prefetch lớn:** Có nguy cơ nhiều delivery bị tính thất bại cùng lúc.
-- **At-least-once DLX pending tăng:** Target không xác nhận; source queue có thể đầy và reject publish mới.
+- **Quorum-critical node:** stopping one more node would break majority on any critical quorum queue—block rolling maintenance.
+- **Leader unavailable / low member count:** investigate immediately even if other publishers still work on other queues.
+- **Publisher confirm timeouts or outbox backlog:** never ignore uncertain publish outcomes.
+- **Spike in `delivery_limit` dead-letters:** investigate schema bugs or crash loops rather than blindly raising the limit.
+- **DLQ backlog or unroutable target:** prevent silent message loss and ensure an owner handles replay.
+- **Repeated consumer restarts + high prefetch:** risk of multiple deliveries accruing failures toward the limit together.
+- **Rising at-least-once DLX pending:** target is not confirming; source queue may fill and reject new publishes.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-1. **“Cluster đủ ba node là mọi quorum queue chịu được mất một node.”** Phải kiểm tra **members của từng queue**, không chỉ số cluster nodes.
-2. **“Queue không có message nghĩa là đã xử lý xong.”** Có thể đã bị drop, dead-letter, purge hoặc publish chưa tới queue.
-3. **“Publisher `send()` return là message được xác nhận an toàn.”** Phải đợi publisher confirm/return và xác định queue đích.
-4. **“Mất quorum thì cứ xóa queue để RabbitAdmin tạo lại.”** Có thể mất dữ liệu; cần khôi phục members/network/backup theo quy trình.
-5. **“Bật `x-delivery-limit=-1` là đã sửa poison message.”** Chỉ tắt hàng rào bảo vệ, dễ gây retry storm.
-6. **“Limit 20 nghĩa đúng 20 lần method business chạy.”** Broker đếm theo settlement/connection và release, không phải business function invocation.
-7. **“`basic.nack(requeue=true)` luôn làm tăng `x-delivery-count`.”** Không đúng với RabbitMQ 4.3+.
-8. **“`basic.reject(requeue=false)` sẽ chờ hết limit.”** Nó là terminal reject, có thể dead-letter ngay.
-9. **“`x-acquired-count` là số lần DB transaction đã chạy.”** Không: chỉ là số lần broker gán delivery.
-10. **“Spring Retry ba lần đồng nghĩa broker tăng delivery count ba lần.”** Retry trong JVM có thể dùng một broker delivery.
-11. **“Cấu hình dead-letter-exchange là chắc chắn có DLQ.”** Còn cần exchange/queue/binding, capacity và đúng vhost.
-12. **“At-least-once DLX không bao giờ có duplicate.”** Có thể có republish/retry; handler đích vẫn cần idempotency.
-13. **“Thay delivery limit sau khi message bị drop sẽ hồi sinh dữ liệu.”** Không; cần source of truth/archive để replay.
-14. **“`AmqpRejectAndDontRequeueException` tăng x-delivery-count tới limit.”** Nó thường yêu cầu reject không requeue và đi DLQ ngay.
-15. **“Auto ACK của Spring giống RabbitMQ `autoAck=true`.”** `AcknowledgeMode.AUTO` là container ACK sau khi handler thành công; `NONE` mới tương ứng không chờ ACK ứng dụng.
-16. **“Tăng prefetch luôn tăng throughput mà không đổi rủi ro.”** Prefetch lớn làm nhiều unacked deliveries bị ảnh hưởng khi app crash.
+1. **"With three cluster nodes, every quorum queue survives losing one node."** Check **per-queue members**, not just cluster node count.
+2. **"An empty queue means everything processed."** Messages may have dropped, dead-lettered, purged, or never routed there.
+3. **"Publisher `send()` returned, so the message is safely confirmed."** Wait for publisher confirms/returns and verify destination queues.
+4. **"Quorum lost—just delete the queue so `RabbitAdmin` recreates it."** Risks data loss; restore members, networking, or backups via procedure.
+5. **"Setting `x-delivery-limit=-1` fixed the poison message."** It only disables the guardrail and invites retry storms.
+6. **"Limit 20 means the business method ran exactly 20 times."** The broker counts settlements/disconnects per release rules, not business function calls.
+7. **"`basic.nack(requeue=true)` always increments `x-delivery-count`."** False in RabbitMQ 4.3+.
+8. **"`basic.reject(requeue=false)` waits for the delivery limit."** It is a terminal reject and dead-letters immediately.
+9. **"`x-acquired-count` counts DB transactions executed."** False: it only counts how many times the broker dispatched the delivery.
+10. **"Three Spring Retry attempts increment broker delivery count by three."** In-JVM retries occur within one broker delivery.
+11. **"Configuring `dead-letter-exchange` guarantees a DLQ."** You also need the exchange, queue, binding, capacity, and matching vhost.
+12. **"At-least-once DLX never produces duplicates."** Transfer retries can republish; the target consumer still needs idempotency.
+13. **"Raising the delivery limit resurrects dropped messages."** False; replay requires a source of truth or archive.
+14. **"`AmqpRejectAndDontRequeueException` increments `x-delivery-count` to the limit."** It rejects without requeue and routes to DLQ immediately.
+15. **"Spring's AUTO ACK equals RabbitMQ `autoAck=true`."** `AcknowledgeMode.AUTO` is container ACK after handler success; `NONE` skips client ACKs.
+16. **"Increasing prefetch always boosts throughput with no added risk."** High prefetch exposes more unacked deliveries when consumers crash.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Phân biệt quorum queue **không có majority** với queue có majority nhưng không có consumer.
-2. Tại sao `cluster_status` có ba node running vẫn chưa chứng minh mọi quorum queue có ba members khỏe mạnh?
-3. Với quorum queue ba members, mất một node và mất hai node dẫn tới các trạng thái nào?
-4. Tại sao chưa có publisher confirm thì ứng dụng không được đánh dấu outbox row là đã publish?
-5. RabbitMQ 4.0 thay đổi delivery limit mặc định ra sao so với RabbitMQ 3.13?
-6. Tại sao sau RabbitMQ 4.3 một consumer dùng `basic.nack(tag,false,true)` có thể không bao giờ chạm limit?
-7. Khi nào dùng `basic.reject(tag,true)` và khi nào dùng `basic.reject(tag,false)`? Những rủi ro của requeue nóng?
-8. `x-delivery-count`, `x-acquired-count` và `x-death` khác nhau về vị trí và ý nghĩa thế nào?
-9. Nếu DLQ có `x-first-death-reason=delivery_limit`, điều gì đã xảy ra ở work quorum queue?
-10. Khi `defaultRequeueRejected=false` của Spring AMQP có hiệu lực, lỗi listener thường vào DLQ vì `delivery_limit` hay `rejected`?
-11. Vì sao không thể coi `rabbitmq-diagnostics check_if_node_is_quorum_critical` là health check đầy đủ cho mọi queue?
-12. Tại sao việc nâng delivery limit trong policy không giúp khôi phục những event đã bị drop?
-13. Nêu các điều kiện bật `at-least-once` dead-lettering và lý do nó có thể làm source queue đầy khi target unavailable.
-14. Vì sao consumer cần inbox/idempotency sau khi DB commit nhưng ACK bị mất?
-15. Hãy viết runbook cho tình huống vừa mất node C, vừa có 50 message vào DLQ với reason `delivery_limit`.
-16. Thiết kế một phép test chứng minh broker 4.3 đếm khác nhau giữa `basic.reject` và `basic.nack` mà không gây hại production.
+1. Distinguish a quorum queue **lacking majority** from a queue with majority yet **no consumers**.
+2. Why does `cluster_status` showing three running nodes not prove every quorum queue has three healthy members?
+3. For a three-member quorum queue, what state results from losing one node vs losing two nodes?
+4. Why must an application never mark an outbox row as published before receiving a publisher confirm?
+5. How did RabbitMQ 4.0 change default delivery limits compared to RabbitMQ 3.13?
+6. Why can a consumer using `basic.nack(tag,false,true)` on RabbitMQ 4.3+ never hit the delivery limit?
+7. When do you use `basic.reject(tag,true)` vs `basic.reject(tag,false)`? What are the risks of hot requeues?
+8. How do `x-delivery-count`, `x-acquired-count`, and `x-death` differ in placement and meaning?
+9. If a DLQ message shows `x-first-death-reason=delivery_limit`, what happened on the source quorum queue?
+10. With Spring AMQP `defaultRequeueRejected=false`, do listener errors normally reach the DLQ due to `delivery_limit` or `rejected`?
+11. Why can't `rabbitmq-diagnostics check_if_node_is_quorum_critical` serve as a complete health check for all queues?
+12. Why does raising the policy delivery limit not restore already-dropped events?
+13. State the prerequisites for `at-least-once` dead-lettering and why it can fill the source queue if the target goes down.
+14. Why do consumers need inbox/idempotency when the DB commits before an ACK is lost?
+15. Write a runbook for an incident combining Node C loss and 50 messages hitting the DLQ with reason `delivery_limit`.
+16. Design a safe test proving RabbitMQ 4.3 counts `basic.reject` differently from `basic.nack` without impacting production.
 
-**Ghi nhớ:** Khi một quorum queue “không hoạt động”, trước hết kiểm tra **leader và majority của chính queue đó**, rồi mới tới connection, routing, consumer, ACK hoặc resource pressure. Khi message bị giao lại nhiều lần, kiểm tra **RabbitMQ version, `x-delivery-count`, `x-acquired-count`, `x-death` và settlement thực tế**: từ RabbitMQ 4.3, `basic.nack(requeue=true)` không còn tự tăng failed delivery count. Hãy cấu hình **DLX có thể kiểm chứng, retry với backoff, publisher confirms và consumer idempotency**; khôi phục thiếu quorum bằng quy trình vận hành an toàn thay vì xóa queue hoặc vô hiệu hóa hàng rào bảo vệ.
+**Remember:** When a quorum queue "stops working," inspect **that specific queue's leader and majority first**, before connections, routing, consumers, ACKs, or resource pressure. When messages redeliver repeatedly, inspect **RabbitMQ version, `x-delivery-count`, `x-acquired-count`, `x-death`, and actual settlement frames**: starting in RabbitMQ 4.3, `basic.nack(requeue=true)` no longer increments failed delivery counts. Configure **verifiable DLXs, backoff retries, publisher confirms, and consumer idempotency**; recover lost quorum through safe operational procedures rather than deleting queues or disabling guardrails.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft majority, availability, poison-message handling, delivery limits, at-least-once dead-lettering và các thay đổi từ 4.3.
-- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): chẩn đoán partition, leader election, `quorum_status`, `check_if_node_is_quorum_critical`.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `x-death`, `delivery_limit`, các lý do dead-letter và routing.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): policy priority, cách áp dụng và tương tác với queue arguments.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck`, `basicNack`, `basicReject`, confirms và trạng thái publish không chắc chắn.
-- [RabbitMQ — Quorum Queue 4.2 Documentation](https://www.rabbitmq.com/docs/4.2/quorum-queues): so sánh behavior trước 4.3.
-- [RabbitMQ — RabbitMQ 4.3 Release](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release): `delivery-count` so với `acquired-count` và unlimited returns.
-- [Spring AMQP — Resilience and Broker Delivery Limits](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener exceptions, default requeue, recoverers và broker delivery limit.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, ACK mode, defaultRequeueRejected và shutdown.
-- [Spring AMQP — QueueBuilder API](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/core/QueueBuilder.html): `.quorum()`, `.deliveryLimit()` và queue arguments.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft majority, availability, poison-message handling, delivery limits, at-least-once dead-lettering, and 4.3 changes.
+- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): partition diagnosis, leader elections, `quorum_status`, and `check_if_node_is_quorum_critical`.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `x-death`, `delivery_limit`, dead-letter reasons, and routing.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): policy priority, application, and interaction with queue arguments.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck`, `basicNack`, `basicReject`, confirms, and uncertain publish outcomes.
+- [RabbitMQ — Quorum Queue 4.2 Documentation](https://www.rabbitmq.com/docs/4.2/quorum-queues): pre-4.3 behavior comparison.
+- [RabbitMQ — RabbitMQ 4.3 Release](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release): `delivery-count` vs `acquired-count` and unlimited returns.
+- [Spring AMQP — Resilience and Broker Delivery Limits](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener exceptions, default requeue, recoverers, and broker delivery limits.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): prefetch, ACK modes, `defaultRequeueRejected`, and shutdown.
+- [Spring AMQP — QueueBuilder API](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/core/QueueBuilder.html): `.quorum()`, `.deliveryLimit()`, and queue arguments.

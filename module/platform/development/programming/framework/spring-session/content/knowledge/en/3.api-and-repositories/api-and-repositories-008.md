@@ -1,41 +1,41 @@
-# ReactiveFindByIndexNameSessionRepository và khả năng tra cứu phản ứng
+# ReactiveFindByIndexNameSessionRepository and Reactive Lookup Capabilities
 
-Trong ứng dụng Spring WebFlux, một người dùng có thể đăng nhập trên nhiều trình duyệt hoặc thiết bị, vì vậy hệ thống đôi khi cần tìm tất cả phiên thuộc về một principal để hiển thị danh sách phiên đang hoạt động, giới hạn số phiên đồng thời hoặc thu hồi các phiên cũ. `ReactiveFindByIndexNameSessionRepository` cung cấp hợp đồng tra cứu phiên theo một chỉ mục và trả kết quả dưới dạng `Flux`, phù hợp với luồng xử lý reactive.
+In a Spring WebFlux application, a user may be logged in across multiple browsers or devices, so the system sometimes needs to find all sessions belonging to a principal to display active sessions, limit concurrent sessions, or revoke old ones. `ReactiveFindByIndexNameSessionRepository` provides a contract for looking up sessions by an index and returning results as a `Flux`, fitting reactive processing flows.
 
-Spring Session có thể lưu phiên ở kho dùng chung để nhiều instance ứng dụng cùng truy cập. Ở tầng WebFlux, phiên được biểu diễn qua `WebSession`; repository reactive là lớp lưu trữ phía dưới. API tra cứu theo index cho phép tìm các phiên theo một giá trị như tên principal mà không buộc mã ứng dụng phải quét toàn bộ kho dữ liệu. Khả năng tra cứu thực tế phụ thuộc vào repository triển khai và các index mà repository đó hỗ trợ.
+Spring Session can store sessions in a shared store accessed by multiple application instances. At the WebFlux layer, sessions are represented via `WebSession`; the reactive repository is the underlying storage layer. The index-based lookup API enables finding sessions by a value such as principal name without forcing application code to scan the entire data store. Actual lookup capability depends on the repository implementation and the indexes it supports.
 
-## 1. Vai trò của ReactiveFindByIndexNameSessionRepository
+## 1. Role of ReactiveFindByIndexNameSessionRepository
 
-`ReactiveFindByIndexNameSessionRepository<S extends Session>` là một hợp đồng repository trong Spring Session. Nó mở rộng `ReactiveSessionRepository<S>` và bổ sung phương thức tìm phiên theo tên index và giá trị index:
+`ReactiveFindByIndexNameSessionRepository<S extends Session>` is a repository contract in Spring Session. It extends `ReactiveSessionRepository<S>` and adds a method to find sessions by index name and index value:
 
 ```java
 Flux<S> findByIndexNameAndIndexValue(String indexName, String indexValue);
 ```
 
-Hai tham số có ý nghĩa như sau:
+The two parameters mean:
 
-- `indexName` xác định loại dữ liệu được dùng làm khóa tra cứu, ví dụ chỉ mục tên principal.
-- `indexValue` là giá trị cần tìm trong chỉ mục, ví dụ username đã chuẩn hóa của người dùng.
+- `indexName` identifies the kind of data used as the lookup key, such as the principal name index.
+- `indexValue` is the value to look up in the index, such as the user's normalized username.
 
-Kết quả là `Flux<S>` vì một principal có thể gắn với nhiều phiên. Nếu không có phiên phù hợp, publisher hoàn tất mà không phát phần tử nào. Đây là một luồng dữ liệu có thể có không, một hoặc nhiều phần tử, không phải một `Mono` chứa duy nhất một phiên.
+The result is `Flux<S>` because one principal can be associated with multiple sessions. If no sessions match, the publisher completes without emitting any items. It is a stream that may emit zero, one, or many items—not a `Mono` holding a single session.
 
-Repository reactive cơ bản còn cung cấp các thao tác vòng đời phiên qua `ReactiveSessionRepository`, thường gồm tạo phiên, tìm theo ID, lưu và xóa theo ID. Có thể hình dung các trách nhiệm như sau:
+The base reactive repository also provides session lifecycle operations via `ReactiveSessionRepository`, typically creating sessions, finding by ID, saving, and deleting by ID. Responsibilities can be summarized as follows:
 
-| API | Mục đích | Kiểu kết quả reactive |
+| API | Purpose | Reactive Return Type |
 | --- | --- | --- |
-| `createSession()` | Tạo một đối tượng phiên mới | `Mono<S>` |
-| `findById(id)` | Tìm một phiên theo session ID | `Mono<S>` |
-| `save(session)` | Lưu phiên hoặc cập nhật trạng thái phiên | `Mono<Void>` |
-| `deleteById(id)` | Xóa phiên theo session ID | `Mono<Void>` |
-| `findByIndexNameAndIndexValue(name, value)` | Tìm các phiên theo một chỉ mục | `Flux<S>` |
+| `createSession()` | Creates a new session object | `Mono<S>` |
+| `findById(id)` | Finds a session by session ID | `Mono<S>` |
+| `save(session)` | Saves a session or updates session state | `Mono<Void>` |
+| `deleteById(id)` | Deletes a session by session ID | `Mono<Void>` |
+| `findByIndexNameAndIndexValue(name, value)` | Finds sessions by an index | `Flux<S>` |
 
-Tên và kiểu trả về cụ thể cần được đối chiếu với phiên bản Spring Session mà dự án sử dụng, nhưng điểm cốt lõi không đổi: API index trả về một luồng nhiều phiên và các thao tác repository được biểu diễn bằng publisher của Reactor.
+Exact method names and return types should be checked against the Spring Session version your project uses, but the core idea remains constant: the index API returns a multi-item session stream and repository operations are expressed as Reactor publishers.
 
-Không nhầm `ReactiveFindByIndexNameSessionRepository` với `FindByIndexNameSessionRepository`. Hai interface có mục đích tương tự, nhưng bản blocking trả kết quả đồng bộ (thường là `Map<String, S>`), còn bản reactive trả `Flux<S>`. Ứng dụng Servlet truyền thống thường sử dụng API blocking; ứng dụng WebFlux cần repository reactive tương thích. Một repository JDBC blocking không tự trở thành reactive chỉ vì được gọi từ controller WebFlux. Hãy chọn implementation thực sự hỗ trợ reactive session.
+Do not confuse `ReactiveFindByIndexNameSessionRepository` with `FindByIndexNameSessionRepository`. Both interfaces serve a similar purpose, but the blocking version returns synchronous results (typically `Map<String, S>`), whereas the reactive version returns `Flux<S>`. Traditional Servlet applications typically use the blocking API; WebFlux applications need a compatible reactive repository. A blocking JDBC repository does not automatically become reactive merely by being called from a WebFlux controller. Choose an implementation that genuinely supports reactive sessions.
 
-## 2. Chỉ mục principal và tên index chuẩn
+## 2. The Principal Index and Standard Index Name
 
-Trường hợp sử dụng phổ biến nhất là tìm tất cả phiên của một người dùng. Spring Session định nghĩa hằng số `PRINCIPAL_NAME_INDEX_NAME` trong `FindByIndexNameSessionRepository` để các thành phần dùng chung một tên index chuẩn:
+The most common use case is finding all sessions belonging to a user. Spring Session defines the `PRINCIPAL_NAME_INDEX_NAME` constant on `FindByIndexNameSessionRepository` so components share one standard index name:
 
 ```java
 import org.springframework.session.FindByIndexNameSessionRepository;
@@ -47,9 +47,9 @@ repository.findByIndexNameAndIndexValue(
 );
 ```
 
-Ví dụ, nếu `principalName` là `linh.nguyen`, repository trả về các phiên có principal index khớp với giá trị đó. Tên principal phải nhất quán giữa lúc lưu và lúc tra cứu. Nếu hệ thống chuẩn hóa username thành chữ thường khi xác thực, phần tra cứu cũng phải sử dụng cùng quy tắc; khác biệt về chữ hoa, chữ thường hoặc khoảng trắng có thể khiến kết quả rỗng.
+For example, if `principalName` is `linh.nguyen`, the repository returns sessions whose principal index matches that value. The principal name must be consistent between saving and looking up. If the system normalizes usernames to lowercase during authentication, lookups must apply the same rule; differences in casing or whitespace can lead to empty results.
 
-Một index chỉ có ích khi repository biết cách xây dựng và duy trì index đó. Với Spring Security, khi `SecurityContext` được lưu trong phiên và implementation có resolver principal tương ứng, repository có thể suy ra tên principal từ ngữ cảnh bảo mật. Điều này phụ thuộc vào cấu hình và implementation cụ thể. Với cơ chế xác thực tùy biến, cần xác nhận principal thực sự được đưa vào index. Một cách phổ biến là lưu giá trị theo khóa chuẩn trước khi lưu phiên:
+An index is useful only when the repository knows how to build and maintain it. With Spring Security, when `SecurityContext` is stored in the session and the implementation has a corresponding principal resolver, the repository can derive the principal name from the security context. This depends on configuration and the specific implementation. With custom authentication mechanisms, verify that the principal actually gets indexed. A common approach is to store the value under the standard key before saving the session:
 
 ```java
 session.setAttribute(
@@ -58,23 +58,23 @@ session.setAttribute(
 );
 ```
 
-Đoạn mã trên chỉ minh họa việc gắn giá trị principal vào phiên. Ứng dụng vẫn phải lưu phiên qua repository reactive và tuân theo cơ chế index của implementation. Không lưu mật khẩu, access token hoặc bí mật xác thực làm index value.
+The snippet above only illustrates attaching the principal value to the session. The application must still save the session through the reactive repository and follow the implementation's indexing mechanism. Never store passwords, access tokens, or authentication secrets as index values.
 
-Interface nhận một `indexName` tổng quát, nhưng điều đó không có nghĩa mọi thuộc tính phiên đều tự động trở thành index. Ví dụ, việc thêm thuộc tính `department` vào session không bảo đảm có thể gọi `findByIndexNameAndIndexValue("department", "sales")`. Implementation phải hỗ trợ index đó và được cấu hình để tạo, cập nhật, xóa index tương ứng. Nếu cần index tùy chỉnh, hãy xem tài liệu của repository đang dùng và kiểm tra cách khai báo resolver/index trước khi xây dựng chức năng dựa trên nó.
+The interface accepts a generic `indexName`, which does not mean every session attribute automatically becomes indexed. For example, adding a `department` attribute to the session does not guarantee you can call `findByIndexNameAndIndexValue("department", "sales")`. The implementation must support that index and be configured to create, update, and delete it accordingly. If you need a custom index, check your repository's documentation and verify how resolvers/indexes are declared before building features on top of it.
 
-## 3. Repository reactive và WebFlux
+## 3. Reactive Repositories and WebFlux
 
-Trong Spring WebFlux, `WebSession` cung cấp phiên gắn với request. Spring Session tích hợp repository reactive để lưu trạng thái của phiên này vào kho dữ liệu dùng chung. Với Redis, cấu hình reactive thường sử dụng implementation hỗ trợ index như `ReactiveRedisIndexedSessionRepository` và cấu hình WebFlux tương ứng, chẳng hạn `@EnableRedisWebSession` khi ứng dụng tự cấu hình Spring Session. Spring Boot có thể cung cấp cấu hình tự động tùy dependency và phiên bản; không nên khai báo thêm một repository thủ công nếu ứng dụng đã có bean phù hợp.
+In Spring WebFlux, `WebSession` provides the request-bound session. Spring Session integrates a reactive repository to persist this session's state in a shared data store. With Redis, reactive setups commonly use an index-supporting implementation such as `ReactiveRedisIndexedSessionRepository` and the corresponding WebFlux configuration, such as `@EnableRedisWebSession` when manually configuring Spring Session. Spring Boot can supply auto-configuration depending on dependencies and version; avoid declaring an extra manual repository if the application already has an appropriate bean.
 
-Một số điểm cần xác minh khi cấu hình:
+Points to verify during configuration:
 
-1. Ứng dụng đang chạy WebFlux và dùng loại session reactive (`WebSession`), không phải chỉ dùng `HttpSession` của Servlet.
-2. Dependency và repository implementation thực sự triển khai `ReactiveFindByIndexNameSessionRepository`.
-3. Các instance dùng cùng kho phiên, namespace và cấu hình serializer tương thích.
-4. Principal index được tạo bởi resolver hoặc được ghi vào session theo quy ước của repository.
-5. Security context được lưu vào WebSession nếu chức năng tra cứu dựa vào principal được xác thực.
+1. The application runs on WebFlux and uses reactive sessions (`WebSession`), not solely Servlet `HttpSession`.
+2. Dependencies and the repository implementation actually implement `ReactiveFindByIndexNameSessionRepository`.
+3. All instances use the same session store, namespace, and compatible serializer configuration.
+4. The principal index is generated by a resolver or written to the session per the repository's convention.
+5. The security context is saved in `WebSession` if lookup relies on the authenticated principal.
 
-Ví dụ sau minh họa một service phụ thuộc vào interface reactive thay vì phụ thuộc trực tiếp vào lớp Redis cụ thể. Kiểu `Session` cung cấp metadata cần thiết để dựng kết quả an toàn cho tầng API:
+The example below illustrates a service depending on the reactive interface rather than directly on a concrete Redis class. The `Session` type supplies the metadata needed to construct a safe API response:
 
 ```java
 import java.time.Duration;
@@ -120,9 +120,9 @@ public class UserSessionQueryService {
 }
 ```
 
-Service chỉ chuyển những trường metadata cần thiết thành `SessionSummary`. Không nên trả toàn bộ đối tượng session hoặc tất cả session attributes ra API vì trong đó có thể chứa `SecurityContext`, dữ liệu nội bộ hay thông tin nhạy cảm. Trong hệ thống thực tế, có thể loại bỏ session ID khỏi response công khai hoặc chỉ cung cấp một định danh đã được kiểm soát nếu giao diện cần chọn phiên để thu hồi.
+The service maps only the required metadata fields into `SessionSummary`. Never return the entire session object or all session attributes from an API because they may contain `SecurityContext`, internal data, or sensitive information. In real systems, consider omitting the raw session ID from public responses or providing only a controlled identifier if the UI needs to select a session to revoke.
 
-Controller WebFlux có thể lấy principal hiện tại từ request rồi gọi service:
+A WebFlux controller can obtain the current principal from the request and call the service:
 
 ```java
 @RestController
@@ -143,33 +143,33 @@ class MySessionsController {
 }
 ```
 
-Endpoint này phải được bảo vệ bởi Spring Security để chỉ người đã xác thực mới truy vấn được. Quan trọng hơn, service nhận principal từ ngữ cảnh bảo mật của request. Nếu endpoint cho phép truyền username tùy ý từ query parameter mà không kiểm tra quyền, người gọi có thể dò hoặc đọc thông tin phiên của tài khoản khác.
+This endpoint must be protected by Spring Security so only authenticated users can query it. More importantly, the service obtains the principal from the request's security context. If an endpoint lets callers pass an arbitrary username via a query parameter without authorization checks, a caller could enumerate or read another account's session information.
 
-## 4. Tính chất của Flux và cách xử lý kết quả
+## 4. Flux Characteristics and Handling Results
 
-`Flux<S>` là publisher nhiều phần tử. Nó mô tả một phép tính reactive; truy vấn thường chỉ được thực thi khi có subscriber đăng ký. Vì vậy, gọi phương thức repository rồi bỏ publisher đi sẽ không tạo ra kết quả hữu ích. Cần trả publisher cho WebFlux hoặc kết hợp nó với một pipeline reactive khác.
+`Flux<S>` is a multi-element publisher. It describes a reactive computation; the query typically executes only when a subscriber subscribes. Therefore, calling a repository method and discarding the publisher produces no useful result. Return the publisher to WebFlux or compose it into another reactive pipeline.
 
-Các phép toán Reactor thường dùng khi làm việc với kết quả tra cứu:
+Common Reactor operators when working with lookup results:
 
-| Toán tử | Ý nghĩa | Khi nên dùng |
+| Operator | Meaning | When to Use |
 | --- | --- | --- |
-| `map` | Chuyển từng session thành DTO hoặc giá trị khác | Ẩn chi tiết repository khỏi API |
-| `filter` | Giữ các phần tử thỏa điều kiện | Lọc bổ sung khi điều kiện không có index hỗ trợ |
-| `take(n)` | Chỉ nhận tối đa `n` phần tử đầu tiên | Giới hạn kết quả hoặc tải xử lý |
-| `collectList()` | Thu toàn bộ phần tử thành `Mono<List<T>>` | Danh sách dự kiến nhỏ và cần response dạng mảng |
-| `next()` | Lấy phần tử đầu tiên rồi hoàn tất | Chỉ khi nghiệp vụ thực sự cần một kết quả |
-| `flatMap` | Chuyển từng phần tử thành một publisher khác | Gọi repository để xử lý từng session |
-| `then()` | Bỏ các giá trị phát ra, chỉ chờ hoàn tất | Hoàn thành một chuỗi thao tác không cần trả dữ liệu |
+| `map` | Transforms each session into a DTO or another value | Hide repository details from the API |
+| `filter` | Keeps elements matching a predicate | Additional filtering when no index supports the condition |
+| `take(n)` | Takes at most the first `n` elements | Bound results or processing load |
+| `collectList()` | Collects all elements into `Mono<List<T>>` | List is expected to be small and an array response is needed |
+| `next()` | Takes the first element and completes | Only when business logic genuinely needs one result |
+| `flatMap` | Maps each element to another publisher | Call the repository to process each session |
+| `then()` | Ignores emitted values and waits for completion | Finish an operation chain without returning data |
 
-Không nên mặc định dùng `collectList()` cho tài khoản có thể có số lượng phiên rất lớn. Toán tử này giữ tất cả phần tử trong bộ nhớ cho tới khi luồng hoàn tất. Nếu nghiệp vụ chỉ cần số lượng giới hạn, dùng `take(n)` hoặc thiết kế API phân trang dựa trên khả năng của repository. `ReactiveFindByIndexNameSessionRepository` không tự đảm bảo có cursor hay phân trang theo trang; không tự tạo phân trang bằng cách giả định `Flux` có thứ tự ổn định.
+Do not default to `collectList()` for accounts that could have a very large number of sessions. That operator buffers every element in memory until the stream completes. If business logic needs only a bounded count, use `take(n)` or design a paginated API based on the repository's capabilities. `ReactiveFindByIndexNameSessionRepository` does not automatically guarantee cursors or page-based pagination; do not invent pagination by assuming `Flux` has a stable ordering.
 
-Không giả định kết quả được sắp xếp theo thời gian đăng nhập hoặc thời điểm truy cập. Nếu giao diện cần thứ tự, hãy xác định rõ trường sắp xếp và thực hiện theo cơ chế mà implementation hỗ trợ; với tập kết quả nhỏ có thể thu thập rồi sắp xếp ở tầng ứng dụng. Nếu cần thứ tự và phân trang cho tập dữ liệu lớn, nên chọn kho hoặc mô hình index hỗ trợ trực tiếp yêu cầu đó.
+Do not assume results are sorted by login time or access time. If the UI needs ordering, define the sort field explicitly and sort using a mechanism supported by the implementation; for small result sets, you can collect and sort in the application layer. If sorting and pagination are required for large datasets, choose a store or index model that directly supports that requirement.
 
-Tránh gọi `.block()` trong controller hoặc service chạy trên event-loop của WebFlux. `block()` biến lời gọi reactive thành chờ đồng bộ, có thể làm nghẽn luồng xử lý và phá vỡ lợi ích của mô hình non-blocking. Hãy trả `Mono`/`Flux` từ tầng service tới WebFlux hoặc kết hợp bằng các toán tử Reactor. Nếu bắt buộc tích hợp thư viện blocking, cô lập nó trên scheduler phù hợp và kiểm soát số luồng; không biến repository blocking thành reactive bằng cách chỉ bọc lời gọi trong `Mono.just`.
+Avoid calling `.block()` in controllers or services running on the WebFlux event loop. `block()` turns the reactive call into a synchronous wait, risking stalling processing threads and negating non-blocking benefits. Return `Mono`/`Flux` from the service layer to WebFlux or compose with Reactor operators. If integrating a blocking library is unavoidable, isolate it on an appropriate scheduler and bound concurrency; do not pretend a blocking repository is reactive simply by wrapping the call in `Mono.just`.
 
-## 5. Thu hồi nhiều phiên theo principal
+## 5. Revoking Multiple Sessions by Principal
 
-Tra cứu theo principal thường được dùng để đăng xuất các phiên khác khi người dùng đổi mật khẩu, yêu cầu đăng xuất mọi thiết bị hoặc quản trị viên thu hồi phiên bị nghi ngờ. Có thể kết hợp luồng tìm kiếm với thao tác xóa theo session ID:
+Principal-based lookups are often used to sign out other sessions when a user changes their password, requests signing out of all devices, or an administrator revokes suspicious sessions. You can combine the lookup stream with deletion by session ID:
 
 ```java
 public Mono<Void> revokeAllSessions(String principalName) {
@@ -181,66 +181,66 @@ public Mono<Void> revokeAllSessions(String principalName) {
 }
 ```
 
-Ví dụ dùng `concatMap` để thực hiện lần lượt thao tác xóa và chỉ hoàn tất khi các publisher xóa đã hoàn tất. Nếu số lượng phiên lớn và repository chịu được xử lý song song, có thể dùng `flatMap` với giới hạn concurrency phù hợp. Không mở concurrency không giới hạn chỉ vì API trả `Flux`.
+This example uses `concatMap` to execute deletions sequentially and complete only after all delete publishers complete. If session counts are large and the repository tolerates parallel processing, you can use `flatMap` with an explicit concurrency limit. Do not open unbounded concurrency merely because the API returns a `Flux`.
 
-Khi triển khai chức năng này, cần lưu ý:
+When implementing this feature, keep these points in mind:
 
-- Xác định principal từ danh tính đã được xác thực hoặc từ quyền quản trị được kiểm tra rõ ràng. Không cho người dùng thông thường tùy ý chọn principal khác.
-- Nếu chỉ muốn đăng xuất các thiết bị khác, cần nhận diện phiên hiện tại và loại phiên đó khỏi danh sách trước khi xóa.
-- Xóa phiên trong kho chia sẻ để mọi instance đều nhìn thấy việc thu hồi ở request tiếp theo.
-- Xử lý trường hợp phiên hết hạn hoặc bị xóa giữa lúc tra cứu và lúc xóa. Dữ liệu kết quả truy vấn chỉ là ảnh chụp tại thời điểm đọc.
-- Ghi audit cho hành động thu hồi theo chính sách, nhưng không ghi session ID thô hoặc nội dung nhạy cảm của session attributes.
+- Determine the principal from the authenticated identity or from explicitly verified administrative privileges. Never let regular users choose arbitrary other principals.
+- If signing out only other devices, identify the current session and exclude it from the list before deleting.
+- Delete sessions in the shared store so all instances observe the revocation on the next request.
+- Handle sessions expiring or being deleted between lookup and deletion. Query results are only a snapshot at read time.
+- Record revocation actions in audit logs per policy, without logging raw session IDs or sensitive contents of session attributes.
 
-Xóa session bằng repository là thao tác ở tầng lưu trữ. Với phiên hiện tại của request WebFlux, cơ chế `WebSession.invalidate()` là cách diễn đạt ý định vô hiệu hóa phiên trong ngữ cảnh WebFlux. Hãy phối hợp với cấu hình Spring Security và xử lý cookie tương ứng để response đăng xuất hoàn chỉnh. Việc xóa bản ghi trong kho dữ liệu mà không xử lý response cookie có thể khiến trình duyệt tiếp tục gửi một ID cũ; server vẫn phải từ chối ID đó.
+Deleting a session via the repository is a storage-layer operation. For the current session of a WebFlux request, `WebSession.invalidate()` expresses the intent to invalidate the session in the WebFlux context. Coordinate with Spring Security configuration and cookie handling so the logout response is complete. Deleting the record in the data store without handling the response cookie may cause the browser to keep sending an old ID; the server must still reject that ID.
 
-## 6. Index được duy trì như thế nào?
+## 6. How Are Indexes Maintained?
 
-Index là cấu trúc phụ trợ để ánh xạ một giá trị như principal name tới một hoặc nhiều session ID. Khi session được tạo, cập nhật thuộc tính principal hoặc bị xóa/hết hạn, implementation phải duy trì cấu trúc này. Với Redis indexed repository, dữ liệu phiên và các cấu trúc index được quản lý trong Redis theo namespace của repository. Chi tiết key, TTL và cách dọn index là chi tiết triển khai; ứng dụng nên dùng API repository thay vì tự sửa key Redis nội bộ.
+An index is an auxiliary structure mapping a value such as principal name to one or more session IDs. When a session is created, its principal attribute is updated, or it is deleted/expired, the implementation must maintain this structure. With a Redis indexed repository, session data and index structures are managed in Redis under the repository's namespace. Key layouts, TTLs, and index cleanup are implementation details; applications should use repository APIs instead of editing internal Redis keys directly.
 
-Một số nguyên tắc quan trọng:
+Key principles:
 
-1. **Index không thay thế session ID.** Dùng `findById` khi đã có ID; dùng tìm kiếm theo index khi chỉ biết giá trị principal hoặc một thuộc tính được hỗ trợ.
-2. **Index không phải truy vấn tùy ý trên mọi attribute.** Chỉ các index được implementation hỗ trợ và cấu hình mới có thể tra cứu hiệu quả.
-3. **Giá trị index phải nhất quán.** Principal name thay đổi cách chuẩn hóa hoặc cách ánh xạ giữa các instance có thể làm kết quả tra cứu không khớp.
-4. **Vòng đời index gắn với vòng đời phiên.** Xóa phiên qua repository để implementation cập nhật dữ liệu index; tránh xóa key session trực tiếp trong Redis.
-5. **Kết quả có thể thay đổi ngay sau khi đọc.** Phiên có thể hết hạn, bị thu hồi hoặc được cập nhật bởi request đồng thời trước khi service xử lý xong danh sách.
+1. **Indexes do not replace session IDs.** Use `findById` when you already have an ID; use index lookups when you only know the principal or a supported indexed attribute.
+2. **Indexes are not arbitrary queries across every attribute.** Only indexes supported and configured in the implementation can be queried efficiently.
+3. **Index values must be consistent.** Changing how principal names are normalized or mapped between instances can cause lookups to miss matches.
+4. **Index lifecycle is tied to session lifecycle.** Delete sessions through the repository so the implementation updates index data; avoid deleting session keys directly in Redis.
+5. **Results can go stale immediately after reading.** A session may expire, be revoked, or be updated by a concurrent request before the service finishes processing the list.
 
-Nếu sử dụng nhiều ứng dụng chung một Redis, đặt namespace khác nhau cho từng ứng dụng hoặc môi trường để tránh xung đột key và index. Mọi instance của cùng một ứng dụng phải thống nhất namespace, cấu trúc dữ liệu và phiên bản tương thích trong quá trình rolling deployment. Khi nâng cấp Spring Session hoặc thay đổi cách serialize session, cần đánh giá khả năng đọc dữ liệu cũ và ảnh hưởng tới index trước khi triển khai đồng thời các phiên bản.
+If multiple applications share one Redis instance, set distinct namespaces per application or environment to avoid key and index collisions. Every instance of the same application must agree on namespace, data structure, and compatible versions during rolling deployments. When upgrading Spring Session or changing how sessions are serialized, evaluate readability of existing data and impact on indexes before running mixed versions concurrently.
 
-## 7. Xử lý lỗi và quan sát hoạt động
+## 7. Error Handling and Observability
 
-Trong reactive pipeline, lỗi từ repository được truyền thành tín hiệu `onError`. Có thể xử lý lỗi ở tầng phù hợp bằng `onErrorMap`, `onErrorResume` hoặc cơ chế xử lý lỗi tập trung của WebFlux. Không nên biến mọi lỗi kết nối Redis thành danh sách rỗng: làm vậy khiến hệ thống nhầm sự cố kho dữ liệu với trường hợp người dùng không có phiên.
+In a reactive pipeline, repository errors propagate as `onError` signals. Handle errors at the appropriate layer using `onErrorMap`, `onErrorResume`, or WebFlux's centralized error handling. Do not turn every Redis connection error into an empty list: doing so makes the system mistake a data-store outage for a user having no sessions.
 
-Phân biệt các tình huống sau:
+Distinguish these scenarios:
 
-| Tình huống | Cách hiểu và xử lý |
+| Scenario | Interpretation and Handling |
 | --- | --- |
-| `Flux` hoàn tất mà không có phần tử | Không có phiên khớp index tại thời điểm tra cứu; trả danh sách rỗng nếu đó là hành vi nghiệp vụ mong muốn |
-| Lỗi kết nối hoặc timeout kho dữ liệu | Đây là lỗi hạ tầng; ghi nhận, trả lỗi phù hợp và áp dụng retry có giới hạn nếu thao tác an toàn |
-| Phiên hết hạn trong lúc xử lý | Bỏ qua hoặc xử lý theo nghiệp vụ; không coi snapshot cũ là trạng thái hiện tại |
-| Không tìm thấy principal index | Kiểm tra giá trị principal, việc lưu SecurityContext, index resolver và khả năng index của repository |
-| Chỉ một instance không tra cứu được | So sánh namespace, cấu hình repository, serializer và phiên bản ứng dụng giữa các instance |
+| `Flux` completes with no elements | No sessions match the index at lookup time; return an empty list if that is the desired business behavior |
+| Data-store connection error or timeout | Infrastructure error; record/log, return an appropriate error, and apply bounded retries if the operation is safe |
+| Session expires mid-processing | Skip or handle per business rules; do not treat a stale snapshot as current state |
+| Principal index not found | Check principal value, `SecurityContext` persistence, index resolver, and repository indexing support |
+| Only one instance fails to look up | Compare namespace, repository config, serializer, and application version across instances |
 
-Retry cần được dùng có chủ đích. Tra cứu đọc thường có thể retry giới hạn với backoff khi gặp lỗi tạm thời. Với chuỗi thao tác thu hồi nhiều phiên, cần xác định thao tác xóa có tính idempotent theo implementation và xử lý trường hợp một phần phiên đã bị xóa trước khi lỗi xảy ra. Không retry vô hạn hoặc che giấu lỗi để API báo thành công khi chưa biết trạng thái thực tế.
+Retries must be deliberate. Read lookups can usually be retried with bounded backoff on transient failures. For chains revoking multiple sessions, determine whether deletion is idempotent in your implementation and handle partial deletions if a failure occurs partway through. Never retry indefinitely or swallow errors so an API reports success without knowing actual state.
 
-Các chỉ số hữu ích gồm thời gian truy vấn index, số session trả về, tỷ lệ truy vấn rỗng, lỗi/timeout repository, số phiên được thu hồi và độ trễ thao tác xóa. Log nên ghi loại index, mã tương quan và kết quả tổng quát; tránh ghi principal nhạy cảm hoặc session ID đầy đủ nếu chính sách bảo mật không cho phép. Khi cần điều tra một tài khoản cụ thể, dùng audit có kiểm soát quyền truy cập thay vì bật log toàn bộ session attributes.
+Useful metrics include index lookup duration, returned session count, empty-lookup rate, repository errors/timeouts, revoked session count, and delete latency. Logs should record index type, correlation ID, and general outcome; avoid logging sensitive principals or full session IDs if security policy forbids it. When investigating a specific account, use access-controlled auditing rather than logging all session attributes.
 
-## 8. Kiểm thử repository reactive
+## 8. Testing the Reactive Repository
 
-Kiểm thử nên bao phủ cả hợp đồng reactive và hành vi index của implementation thực tế. Một số trường hợp cơ bản:
+Tests should cover both the reactive contract and the index behavior of the real implementation. Baseline scenarios:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Principal có một phiên | `Flux` phát đúng phiên đó |
-| Principal có nhiều phiên | Trả đủ các phiên thuộc principal |
-| Principal chưa có phiên | `Flux` hoàn tất rỗng, không phát `null` |
-| Hai principal khác nhau | Không trả chéo phiên giữa các tài khoản |
-| Phiên bị xóa | Phiên không còn xuất hiện trong truy vấn index tiếp theo |
-| Phiên hết hạn | Repository không trả phiên đã hết hạn theo chính sách implementation |
-| Principal thay đổi hoặc index tùy chỉnh | Index cũ được cập nhật và tra cứu theo giá trị mới đúng quy ước |
-| Lỗi kho dữ liệu | Lỗi được truyền hoặc chuyển đổi đúng, không bị giả thành kết quả rỗng |
+| Principal has one session | `Flux` emits that exact session |
+| Principal has multiple sessions | Returns all sessions belonging to the principal |
+| Principal has no sessions | `Flux` completes empty, without emitting `null` |
+| Two different principals | Does not return sessions belonging to the other account |
+| Deleted session | Session no longer appears in subsequent index queries |
+| Expired session | Repository does not return expired sessions per implementation policy |
+| Changed principal or custom index | Old index entry is updated and lookup by new value follows conventions |
+| Data-store error | Error propagates or is translated properly, never masked as empty results |
 
-Với Reactor Test, `StepVerifier` giúp kiểm tra publisher mà không cần gọi `block()`:
+With Reactor Test, `StepVerifier` verifies publishers without calling `block()`:
 
 ```java
 StepVerifier.create(
@@ -251,33 +251,33 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đoạn kiểm thử trên chỉ minh họa một phiên. Nếu kỳ vọng nhiều phiên, hãy kiểm tra số phần tử và định danh; nếu không có phiên, dùng `verifyComplete()` mà không yêu cầu `expectNext`. Dùng repository thật trong kiểm thử tích hợp (ví dụ Redis chạy bằng Testcontainers) để xác minh index, TTL và xóa phiên. Mock interface hữu ích cho kiểm thử service nhưng không chứng minh implementation đã tạo và dọn index đúng.
+The test snippet above illustrates a single session. If expecting multiple sessions, verify item count and identifiers; if expecting none, use `verifyComplete()` without `expectNext`. Use a real repository in integration tests (for example, Redis running via Testcontainers) to verify indexing, TTLs, and session deletion. Mocking the interface is helpful for service unit tests, but does not prove the implementation creates and cleans up indexes correctly.
 
-Đối với ứng dụng nhiều instance, tạo phiên hoặc đăng nhập qua instance A, sau đó truy vấn index qua instance B. Tiếp tục xóa phiên ở một instance và xác minh instance còn lại không tìm thấy phiên đó trong truy vấn tiếp theo. Kiểm thử này xác nhận dữ liệu index và session thực sự được chia sẻ thay vì chỉ tồn tại trong bộ nhớ của một tiến trình.
+For multi-instance applications, create a session or log in through instance A, then query the index through instance B. Next, delete the session on one instance and verify the other instance no longer finds that session on the next query. This test confirms index and session data are genuinely shared rather than confined to one process's memory.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Mistakes and Diagnostics
 
-**Truy vấn principal luôn trả về rỗng.** Xác minh ứng dụng đang dùng implementation có hỗ trợ index, đã lưu `SecurityContext` hoặc principal index, và đang truyền đúng `PRINCIPAL_NAME_INDEX_NAME`. So sánh chính xác giá trị principal được lưu với giá trị tìm kiếm. Nếu dùng xác thực tùy biến, kiểm tra resolver thay vì giả định repository tự biết username.
+**Principal lookup always returns empty.** Verify the application uses an index-supporting implementation, stores `SecurityContext` or the principal index, and passes `PRINCIPAL_NAME_INDEX_NAME` correctly. Compare the exact stored principal value against the queried value. If using custom authentication, check the resolver instead of assuming the repository automatically knows the username.
 
-**Đã có phiên nhưng không tra cứu được bằng index tùy chỉnh.** Việc đặt một attribute tùy ý vào session không tự tạo index. Xem implementation có hỗ trợ index đó không và resolver có được cấu hình để trích xuất giá trị không. Nếu không, dùng index chuẩn có sẵn hoặc thiết kế repository/index riêng phù hợp với yêu cầu.
+**Session exists, but custom index lookup finds nothing.** Putting an arbitrary attribute into the session does not automatically create an index. Check whether the implementation supports that index and whether a resolver is configured to extract the value. If not, use built-in standard indexes or design a dedicated repository/index tailored to the requirement.
 
-**Controller WebFlux bị treo hoặc độ trễ tăng.** Tìm các lời gọi `.block()`, thao tác JDBC/JPA blocking hoặc I/O đồng bộ trong event-loop. Trả publisher từ service và sử dụng client/repository reactive thực sự. Bọc một thao tác blocking bằng `Mono.just` không làm thao tác đó non-blocking.
+**WebFlux controller hangs or latency spikes.** Look for `.block()` calls, blocking JDBC/JPA operations, or synchronous I/O on the event loop. Return publishers from services and use genuinely reactive clients/repositories. Wrapping a blocking operation in `Mono.just` does not make it non-blocking.
 
-**Tra cứu lúc có lúc không giữa các instance.** So sánh namespace, kết nối Redis, serializer, cấu hình index và phiên bản Spring Session. Xác nhận request đi tới các instance đang dùng chung kho phiên. Đừng chỉ dựa vào sticky session để che giấu cấu hình repository không đồng nhất.
+**Lookups succeed intermittently across instances.** Compare namespaces, Redis connections, serializers, index configurations, and Spring Session versions. Confirm requests hit instances sharing the same session store. Never rely on sticky sessions to mask inconsistent repository configurations.
 
-**Thu hồi phiên chỉ có tác dụng trên một node.** Xác nhận thao tác xóa đi qua repository chia sẻ và session ID cũ không còn được chấp nhận ở node khác. Nếu chỉ xóa cookie ở một trình duyệt, các bản sao cookie khác vẫn có thể gửi ID cũ; cần thu hồi phía server.
+**Session revocation only works on one node.** Verify deletion goes through the shared repository and that the old session ID is no longer accepted on other nodes. If you only clear the cookie in one browser, other copies of the cookie can still send the old ID; server-side revocation is required.
 
-**Tải tăng khi một principal có quá nhiều phiên.** Không thu toàn bộ phiên vào bộ nhớ nếu chỉ cần một phần kết quả. Giới hạn số phần tử, giới hạn concurrency khi thu hồi, theo dõi kích thước index và đặt chính sách giới hạn phiên phù hợp. Với nhu cầu phân trang hoặc truy vấn phức tạp, đánh giá khả năng của kho dữ liệu và thiết kế index chuyên biệt.
+**Load spikes when a principal has too many sessions.** Do not collect all sessions into memory if only a subset is needed. Bound element counts, limit concurrency during revocation, monitor index sizes, and enforce appropriate session limits. For pagination or complex queries, evaluate the data store's capabilities and design dedicated indexes.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-- Chọn API reactive cho WebFlux và API blocking cho Servlet stack tương ứng.
-- Dùng `ReactiveFindByIndexNameSessionRepository` khi cần tra cứu nhiều phiên theo index; dùng `findById` khi đã có session ID.
-- Dùng `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME` cho principal index và bảo đảm giá trị principal được lưu nhất quán.
-- Kiểm tra repository implementation có hỗ trợ index đang truy vấn; không giả định mọi session attribute đều có thể tìm kiếm.
-- Xử lý `Flux` theo cách reactive, giới hạn việc thu thập toàn bộ kết quả và tránh `.block()` trên event-loop.
-- Chỉ cho phép người dùng xem hoặc thu hồi phiên theo principal mà họ được phép quản lý.
-- Dùng repository để xóa phiên nhằm duy trì index và xác minh thu hồi giữa nhiều instance.
-- Kiểm thử trường hợp nhiều phiên, index rỗng, hết hạn, xóa, lỗi kho dữ liệu và truy vấn chéo instance.
+- Choose the reactive API for WebFlux and the blocking API for the Servlet stack accordingly.
+- Use `ReactiveFindByIndexNameSessionRepository` when looking up multiple sessions by index; use `findById` when you already have the session ID.
+- Use `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME` for the principal index and ensure principal values are stored consistently.
+- Verify the repository implementation supports the queried index; do not assume every session attribute is searchable.
+- Process `Flux` reactively, limit collecting all results in memory, and avoid `.block()` on the event loop.
+- Allow users to view or revoke sessions only for principals they are authorized to manage.
+- Use the repository to delete sessions so indexes stay updated, and verify revocation across multiple instances.
+- Test multiple sessions, empty index results, expiration, deletion, data-store errors, and cross-instance lookups.
 
-Khi được cấu hình đúng, `ReactiveFindByIndexNameSessionRepository` giúp ứng dụng WebFlux tìm và quản lý tập phiên theo principal trong một pipeline non-blocking. Chất lượng của chức năng phụ thuộc vào việc repository duy trì index đúng, principal được ghi nhất quán và ứng dụng xử lý kết quả reactive cũng như lỗi kho dữ liệu một cách có kiểm soát.
+When configured properly, `ReactiveFindByIndexNameSessionRepository` lets WebFlux applications find and manage a principal's sessions inside a non-blocking pipeline. Solution quality depends on the repository maintaining indexes properly, consistent principal recording, and disciplined handling of reactive results and data-store errors.

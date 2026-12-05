@@ -1,62 +1,62 @@
-# Kiểm soát auto-declare, shouldDeclare và admin chịu trách nhiệm
+# Controlling Auto-Declare, shouldDeclare, and Responsible Admins
 
-Trong **Spring AMQP** (tích hợp RabbitMQ theo AMQP 0-9-1), việc tạo **exchange**, **queue** và **binding** có thể được khai báo bằng các bean Spring rồi tự động áp dụng lên RabbitMQ. Cơ chế này giúp môi trường phát triển khởi chạy thuận tiện, nhưng khi một ứng dụng kết nối nhiều broker, nhiều virtual host hoặc dùng chung tài nguyên do dịch vụ khác quản lý, **tự động khai báo không kiểm soát** có thể tạo tài nguyên nhầm chỗ hoặc gây lỗi khi thuộc tính khai báo không khớp.
+In **Spring AMQP** (RabbitMQ integration via AMQP 0-9-1), creating **exchanges**, **queues**, and **bindings** can be declared via Spring beans and then automatically applied to RabbitMQ. This mechanism makes development environments convenient to spin up, yet when an application connects to multiple brokers, multiple virtual hosts, or shares resources managed by another service, **uncontrolled automatic declaration** can create resources in the wrong place or fail when declaration properties mismatch.
 
-Bài học thuộc chương **Khai báo tài nguyên**, tập trung vào ba câu hỏi:
+This lesson belongs to the **Resource Declarations** chapter, focusing on three questions:
 
-1. **Khi nào** Spring AMQP tự khai báo tài nguyên trên broker? Đây là trách nhiệm của **RabbitAdmin** và cơ chế **auto-declare**.
-2. **Tài nguyên nào** được phép tự khai báo? Đây là vai trò của **Declarable.shouldDeclare()** và **setShouldDeclare(false)**.
-3. **RabbitAdmin nào** có trách nhiệm khai báo tài nguyên đó? Đây là vai trò của **setAdminsThatShouldDeclare(...)** và **RabbitAdmin.setExplicitDeclarationsOnly(true)**.
+1. **When** does Spring AMQP automatically declare resources on the broker? This is the responsibility of **RabbitAdmin** and the **auto-declare** mechanism.
+2. **Which resources** are allowed to be auto-declared? This is the role of **Declarable.shouldDeclare()** and **setShouldDeclare(false)**.
+3. **Which RabbitAdmin** is responsible for declaring a given resource? This is the role of **setAdminsThatShouldDeclare(...)** and **RabbitAdmin.setExplicitDeclarationsOnly(true)**.
 
-Các thiết lập này điều khiển **topology** của RabbitMQ. Chúng không thay thế **RabbitTemplate** để gửi message, **@RabbitListener** để nhận message, xác nhận giao nhận, retry, dead-letter hay quyền truy cập mà broker cấp cho từng tài khoản.
+These settings control RabbitMQ **topology**. They do not replace **RabbitTemplate** for sending messages, **@RabbitListener** for receiving messages, delivery confirmations, retries, dead-lettering, or account permissions granted by the broker.
 
-## 1. Nhìn đúng vòng đời khai báo tài nguyên
+## 1. Seeing the Resource Declaration Lifecycle Clearly
 
-Một bean Java kiểu **Queue** chỉ mô tả queue mong muốn trong **ApplicationContext**; bản thân việc tạo bean không bảo đảm queue đã tồn tại ở RabbitMQ. Để biến mô tả đó thành tài nguyên thực, ứng dụng cần một thành phần quản trị phù hợp, thường là **RabbitAdmin**.
+A Java bean of type **Queue** only describes the desired queue in the **ApplicationContext**; instantiating the bean does not guarantee the queue already exists in RabbitMQ. To turn that description into an actual resource, the application needs a suitable administrative component, typically **RabbitAdmin**.
 
 ~~~mermaid
 flowchart TD
-    A["Spring ApplicationContext"] --> B["Queue / Exchange / Binding<br/>hoặc Declarables"]
+    A["Spring ApplicationContext"] --> B["Queue / Exchange / Binding<br/>or Declarables"]
     A --> C["RabbitAdmin"]
-    B --> D{"Lọc các khai báo"}
+    B --> D{"Filter declarations"}
     C --> D
-    D -->|"shouldDeclare = false"| X["Bỏ qua tài nguyên"]
-    D -->|"Không thuộc admin này<br/>hoặc strict mode không có owner"| Y["Bỏ qua với admin này"]
-    D -->|"Thỏa điều kiện"| E["ConnectionFactory<br/>của RabbitAdmin"]
-    E --> F[("RabbitMQ broker<br/>vhost tương ứng")]
-    F --> G["Exchange, Queue, Binding<br/>được khai báo"]
+    D -->|"shouldDeclare = false"| X["Skip resource"]
+    D -->|"Does not belong to this admin<br/>or strict mode with no owner"| Y["Skip for this admin"]
+    D -->|"Conditions met"| E["ConnectionFactory<br/>of RabbitAdmin"]
+    E --> F[("RabbitMQ broker<br/>corresponding vhost")]
+    F --> G["Exchange, Queue, Binding<br/>declared"]
 ~~~
 
-Trình tự thường gặp:
+Typical sequence:
 
-1. Spring tạo các bean **Exchange**, **Queue**, **Binding** hoặc nhóm **Declarables**.
-2. **RabbitAdmin** lấy các khai báo từ cùng ApplicationContext.
-3. Khi một kết nối phù hợp được mở, admin kiểm tra cờ khai báo của từng tài nguyên và admin được chỉ định.
-4. Các đối tượng hợp lệ được gửi thành lệnh khai báo đến RabbitMQ qua **ConnectionFactory** mà admin sử dụng.
-5. RabbitMQ tạo tài nguyên mới nếu chưa có, hoặc kiểm tra tính tương thích của tài nguyên đã tồn tại.
+1. Spring creates **Exchange**, **Queue**, **Binding**, or **Declarables** beans.
+2. **RabbitAdmin** collects declarations from the same ApplicationContext.
+3. When a matching connection opens, the admin inspects each resource's declaration flag and designated admins.
+4. Valid objects are sent as declaration commands to RabbitMQ through the **ConnectionFactory** used by that admin.
+5. RabbitMQ creates new resources if missing, or verifies compatibility of existing resources.
 
-Với cấu hình phổ biến dùng **CachingConnectionFactory** ở chế độ cache **CHANNEL** và RabbitAdmin bật auto startup, Spring AMQP thực hiện khai báo theo cơ chế *lazy*: thao tác có thể bắt đầu khi kết nối AMQP đầu tiên mở, sau đó có thể thực hiện lại khi kết nối được khôi phục. Vì thế **không nên suy luận chỉ từ việc ApplicationContext đã khởi tạo xong rằng broker đã có đủ queue**.
+With the common setup using **CachingConnectionFactory** in **CHANNEL** cache mode and RabbitAdmin auto-startup enabled, Spring AMQP performs declarations *lazily*: execution can begin when the first AMQP connection opens, and can repeat when the connection is restored. Therefore, **do not conclude solely from ApplicationContext startup completing that all queues already exist on the broker**.
 
-**Ví dụ:** ứng dụng đăng ký bean **orders.created.queue**, nhưng broker chưa sẵn sàng hoặc chưa hề có kết nối nào được tạo. Bean vẫn tồn tại trong JVM; queue tương ứng chưa chắc xuất hiện trong RabbitMQ Management.
+**Example:** an application registers the **orders.created.queue** bean, yet the broker is unavailable or no connection has been established yet. The bean still exists in the JVM; the corresponding queue has not necessarily appeared in RabbitMQ Management.
 
-### Phân biệt đối tượng khai báo trong code với tài nguyên broker
+### Distinguishing code declaration objects from broker resources
 
-| Trong Spring | Trên RabbitMQ | Ý nghĩa |
+| In Spring | On RabbitMQ | Meaning |
 | --- | --- | --- |
-| **new Queue("orders.created")** | Queue **orders.created** | Bean mô tả thuộc tính; RabbitAdmin hoặc thao tác khác phải khai báo lên broker. |
-| **new DirectExchange("orders.events")** | Exchange **orders.events** | Exchange trong code chưa tự tạo ra queue hoặc binding. |
-| **BindingBuilder.bind(...).to(...)** | Binding giữa exchange và queue | Cần queue/exchange đích tồn tại và được khai báo phù hợp. |
-| **new Declarables(exchange, queue, binding)** | Bộ ba tài nguyên được admin duyệt | Là nhóm khai báo để RabbitAdmin phát hiện; không phải lời gọi publish message. |
-| **RabbitTemplate.convertAndSend(...)** | Message đi vào exchange | Là gửi message; không thay cho việc quản trị topology. |
-| **@RabbitListener(queues = "...")** | Consumer đăng ký lắng nghe queue | Chỉ nêu tên queue cần tiêu thụ; queue phải tồn tại hoặc được khai báo bằng cơ chế thích hợp. |
+| **new Queue("orders.created")** | Queue **orders.created** | Bean describes properties; RabbitAdmin or another operation must declare it on the broker. |
+| **new DirectExchange("orders.events")** | Exchange **orders.events** | An exchange in code does not create queues or bindings by itself. |
+| **BindingBuilder.bind(...).to(...)** | Binding between exchange and queue | Requires target queue/exchange to exist and be declared properly. |
+| **new Declarables(exchange, queue, binding)** | Trio of resources inspected by admin | A declaration group for RabbitAdmin to discover; not a message publish call. |
+| **RabbitTemplate.convertAndSend(...)** | Message enters exchange | Sends a message; does not substitute for topology management. |
+| **@RabbitListener(queues = "...")** | Consumer registers to listen on queue | Only names the queue to consume from; queue must exist or be declared via an appropriate mechanism. |
 
-## 2. Mặc định auto-declare hoạt động thế nào?
+## 2. How Does Auto-Declare Work by Default?
 
-**RabbitAdmin** triển khai giao diện **AmqpAdmin**. Nó có thể khai báo tự động các bean **Declarable** trong cùng ApplicationContext và cũng cung cấp API thao tác chủ động như **declareExchange**, **declareQueue**, **declareBinding**, **deleteQueue**.
+**RabbitAdmin** implements the **AmqpAdmin** interface. It can automatically declare **Declarable** beans in the same ApplicationContext and also provides imperative APIs such as **declareExchange**, **declareQueue**, **declareBinding**, and **deleteQueue**.
 
-Trong nhiều dự án Spring Boot sử dụng tích hợp RabbitMQ AMQP 0-9-1, auto-configuration tạo **AmqpAdmin/RabbitAdmin** khi có đủ điều kiện. Thuộc tính Boot **spring.rabbitmq.dynamic** thường có giá trị mặc định **true** và kiểm soát việc Boot tự tạo **AmqpAdmin**. Nếu cấu hình riêng các admin hoặc connection factory, cần kiểm tra bean thực tế trong context thay vì giả định Boot luôn tạo đúng một admin.
+In many Spring Boot projects using RabbitMQ AMQP 0-9-1 integration, auto-configuration creates **AmqpAdmin/RabbitAdmin** when conditions are met. The Boot property **spring.rabbitmq.dynamic** typically defaults to **true** and controls whether Boot automatically creates **AmqpAdmin**. If you configure custom admins or connection factories, inspect the actual beans in the context rather than assuming Boot always creates exactly one admin.
 
-Ví dụ một ứng dụng có các bean:
+Example of an application with these beans:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -89,34 +89,34 @@ public class BasicTopology {
 }
 ~~~
 
-Nếu ApplicationContext có một **RabbitAdmin** hoạt động và ứng dụng mở kết nối thành công, ba bean có thể được dùng để tạo exchange, queue và binding trên broker. Ví dụ dùng tên tham số bean **orderQueue** và **orderExchange** để Spring phân giải; trong ứng dụng có nhiều Queue/Exchange, nên sử dụng **@Qualifier** nhằm tránh chọn nhầm bean.
+If the ApplicationContext has an active **RabbitAdmin** and the application opens a connection successfully, the three beans can be used to create the exchange, queue, and binding on the broker. The example uses parameter names **orderQueue** and **orderExchange** for Spring resolution; in an application with multiple Queues/Exchanges, use **@Qualifier** to avoid selecting the wrong bean.
 
-### Những nút điều khiển dễ bị nhầm
+### Easily confused control switches
 
-| Thiết lập | Áp dụng lên | Mục đích |
+| Setting | Applies To | Purpose |
 | --- | --- | --- |
-| **spring.rabbitmq.dynamic=false** | Spring Boot auto-configuration | Không tự tạo **AmqpAdmin** theo cơ chế Boot tương ứng; không cấm bạn tạo admin thủ công. |
-| **RabbitAdmin.setAutoStartup(false)** | Một RabbitAdmin | Không đăng ký cơ chế khai báo tự động của admin đó khi kết nối mở; có thể chủ động gọi **initialize()** hoặc dùng admin theo cơ chế khác. |
-| **queue.setShouldDeclare(false)** | Một Queue | Loại queue này khỏi **auto-declaration** bởi các admin. |
-| **exchange.setShouldDeclare(false)** | Một Exchange | Tương tự cho exchange. |
-| **binding.setShouldDeclare(false)** | Một Binding | Tương tự cho binding. |
-| **setAdminsThatShouldDeclare(admin)** | Từng tài nguyên Declarable | Chọn một hoặc nhiều admin được phép tự khai báo tài nguyên. |
-| **admin.setExplicitDeclarationsOnly(true)** | Một RabbitAdmin | Admin này chỉ xử lý các tài nguyên **chỉ định đích danh** admin đó. |
-| **container.setAutoDeclare(false)** | Listener container | Tắt hành vi **listener container** chủ động nhờ admin khai báo lại tài nguyên khi phát hiện queue bị thiếu lúc bắt đầu. |
+| **spring.rabbitmq.dynamic=false** | Spring Boot auto-configuration | Does not auto-create **AmqpAdmin** via Boot's dynamic mechanism; does not forbid creating an admin manually. |
+| **RabbitAdmin.setAutoStartup(false)** | One RabbitAdmin | Does not register that admin's auto-declaration on connection open; you can explicitly call **initialize()** or use the admin imperatively. |
+| **queue.setShouldDeclare(false)** | One Queue | Excludes this queue from **auto-declaration** by admins. |
+| **exchange.setShouldDeclare(false)** | One Exchange | Same for an exchange. |
+| **binding.setShouldDeclare(false)** | One Binding | Same for a binding. |
+| **setAdminsThatShouldDeclare(admin)** | Individual Declarable resource | Selects one or more admins permitted to auto-declare the resource. |
+| **admin.setExplicitDeclarationsOnly(true)** | One RabbitAdmin | This admin only processes resources that **explicitly name** that admin. |
+| **container.setAutoDeclare(false)** | Listener container | Disables the **listener container**'s behavior of asking an admin to redeclare missing queues at startup. |
 
-**Chú ý:** cờ **autoStartup** của **RabbitAdmin** và cờ **autoDeclare** của **message listener container** là **hai cơ chế khác nhau**. Việc tắt một cơ chế không tự động làm mọi cơ chế còn lại ngừng tạo queue.
+**Note:** **RabbitAdmin**'s **autoStartup** flag and the **message listener container**'s **autoDeclare** flag are **two separate mechanisms**. Disabling one mechanism does not automatically stop every other mechanism from creating queues.
 
-## 3. shouldDeclare: loại từng tài nguyên khỏi vòng khai báo tự động
+## 3. shouldDeclare: Excluding Individual Resources from Auto-Declaration
 
-Các loại **Queue**, **Exchange** và **Binding** có triển khai **Declarable**. Giao diện cung cấp **shouldDeclare()** để RabbitAdmin quyết định có nên khai báo tự động đối tượng hay không. Các lớp triển khai thông dụng có phương thức **setShouldDeclare(boolean)**.
+**Queue**, **Exchange**, and **Binding** implement **Declarable**. The interface provides **shouldDeclare()** so RabbitAdmin can decide whether to auto-declare the object. Standard implementation classes provide **setShouldDeclare(boolean)**.
 
-Mặc định:
+Default:
 
 ~~~text
 shouldDeclare() == true
 ~~~
 
-Nếu muốn ứng dụng **tham chiếu nhưng không sở hữu việc tạo** queue do một dịch vụ khác hoặc quy trình triển khai quản lý:
+If you want the application to **reference but not own creation** of a queue managed by another service or deployment pipeline:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -136,19 +136,19 @@ class ExternallyManagedQueueConfig {
 }
 ~~~
 
-Ý nghĩa thực tế:
+Practical implications:
 
-- **partnerOrdersQueue** vẫn là bean có thể được inject, tham chiếu bằng tên hoặc dùng khi cấu hình listener.
-- RabbitAdmin sẽ **không tự tạo** queue này khi quét các bean khai báo.
-- **setShouldDeclare(false)** **không xóa** queue nếu nó đã tồn tại trên broker.
-- **setShouldDeclare(false)** **không cấp quyền** cho user AMQP và **không cấm** code khác gọi trực tiếp API quản trị hoặc hệ thống khác tạo queue.
-- Nếu queue chưa được tạo bởi bên chịu trách nhiệm, listener trỏ tới tên queue đó có thể gặp lỗi khi cố tiêu thụ.
+- **partnerOrdersQueue** remains a bean that can be injected, referenced by name, or used when configuring listeners.
+- RabbitAdmin will **not auto-create** this queue when scanning declarable beans.
+- **setShouldDeclare(false)** **does not delete** the queue if it already exists on the broker.
+- **setShouldDeclare(false)** **does not grant permissions** to the AMQP user and **does not prevent** other code from directly calling the admin API or another system from creating the queue.
+- If the responsible party has not created the queue yet, a listener pointing to that queue name may fail when trying to consume.
 
-Đây là cách thích hợp khi một dịch vụ có nhu cầu **sử dụng tài nguyên có sẵn** nhưng chỉ có một hệ thống quản lý topology.
+This fits when a service needs to **use existing resources** while a single system manages topology.
 
-### Mỗi thành phần có cờ riêng
+### Each component has its own flag
 
-Giả sử queue và exchange đều do hệ thống bên ngoài tạo, nhưng code vẫn khai báo một binding:
+Suppose both the queue and exchange are created by an external system, yet the code still declares a binding:
 
 ~~~java
 Queue queue = QueueBuilder.durable("partner.orders.inbound").build();
@@ -159,24 +159,24 @@ Binding binding = BindingBuilder.bind(queue)
 
 queue.setShouldDeclare(false);
 exchange.setShouldDeclare(false);
-// binding vẫn có shouldDeclare=true nếu không chỉnh!
+// binding still has shouldDeclare=true if not adjusted!
 ~~~
 
-RabbitAdmin có thể **vẫn cố khai báo binding** dù hai đối tượng còn lại bị bỏ qua. Điều này chỉ thành công nếu exchange và queue thực sự đã tồn tại và quyền trên broker cho phép tạo binding. Nếu toàn bộ topology do bên ngoài quản lý, cần xem xét:
+RabbitAdmin may **still try to declare the binding** even though the other two objects are skipped. This succeeds only if the exchange and queue already exist and broker permissions allow creating bindings. If the entire topology is managed externally, consider:
 
 ~~~java
 binding.setShouldDeclare(false);
 ~~~
 
-**Quy tắc:** kiểm soát đầy đủ **Exchange + Queue + Binding**. Đặt cờ trên queue **không tự lan truyền** sang binding hay exchange liên quan.
+**Rule:** control all of **Exchange + Queue + Binding**. Setting the flag on a queue **does not automatically propagate** to related bindings or exchanges.
 
-## 4. Chọn admin được phép khai báo bằng setAdminsThatShouldDeclare
+## 4. Choosing Allowed Admins with setAdminsThatShouldDeclare
 
-Khi có nhiều **RabbitAdmin** trong cùng ApplicationContext, các admin có thể sử dụng **ConnectionFactory** khác nhau, hướng tới các broker hoặc virtual host khác nhau.
+When multiple **RabbitAdmin** instances exist in the same ApplicationContext, those admins may use different **ConnectionFactory** beans pointing to different brokers or virtual hosts.
 
-Nếu không chỉ định danh sách admin chịu trách nhiệm, mặc định **mọi RabbitAdmin** được phép xem xét khai báo những tài nguyên có **shouldDeclare=true**, miễn là admin hoạt động và không đặt **explicitDeclarationsOnly=true**. Với nhiều broker, điều này có thể khiến queue của nghiệp vụ A xuất hiện nhầm trên broker B.
+Without specifying responsible admins, by default **every RabbitAdmin** is allowed to consider declaring resources with **shouldDeclare=true**, provided the admin is active and does not have **explicitDeclarationsOnly=true**. With multiple brokers, this can accidentally create domain A's queues on broker B.
 
-Để phân quyền sở hữu ngay trong topology:
+To assign ownership directly in the topology:
 
 ~~~java
 Queue queue = QueueBuilder.durable("billing.orders.inbound").build();
@@ -191,27 +191,27 @@ Binding binding = BindingBuilder.bind(queue)
 binding.setAdminsThatShouldDeclare(billingAdmin);
 ~~~
 
-Ở ví dụ này, **billingAdmin** là bean **RabbitAdmin** đã có sẵn. Khi tự động quét các Declarable, chỉ admin được chỉ định mới xử lý những khai báo này. Nếu cần hai admin cùng chịu trách nhiệm cho cùng một định nghĩa, có thể truyền cả hai:
+In this example, **billingAdmin** is an existing **RabbitAdmin** bean. During automatic scanning of Declarables, only the designated admin processes these declarations. If two admins need to take responsibility for the same definition, you can pass both:
 
 ~~~java
 queue.setAdminsThatShouldDeclare(billingAdmin, backupBillingAdmin);
 ~~~
 
-Việc này có ý nghĩa khi hai admin thực sự cần khai báo tài nguyên tại những đích khác nhau; nó **không sao chép message từ broker này sang broker kia**. Tự động khai báo queue giống tên trên hai broker chỉ tạo **hai queue độc lập**, không thiết lập replication/federation.
+This makes sense when two admins genuinely need to declare resources at different targets; it **does not replicate messages from one broker to another**. Auto-declaring identically named queues on two brokers only creates **two independent queues**; it does not set up replication/federation.
 
-### Quan hệ giữa tên bean và tên tài nguyên
+### Relationship between bean name and resource name
 
-Bạn có thể có bean **@Bean("billingQueue")** quản lý queue thực tên **billing.orders.inbound**. Hai tên này có vai trò khác nhau:
+You may have a **@Bean("billingQueue")** managing an actual queue named **billing.orders.inbound**. These two names serve different purposes:
 
-- **Tên bean Spring:** dùng để inject, tham chiếu bằng **@Qualifier** hoặc xác định đối tượng trong ApplicationContext.
-- **Tên RabbitMQ queue:** dùng trong lệnh declare và khi listener/publisher thực sự giao tiếp với broker.
-- **Admin chịu trách nhiệm:** là một hoặc nhiều bean RabbitAdmin mà declarable liên kết qua **setAdminsThatShouldDeclare**.
+- **Spring bean name:** used for injection, **@Qualifier** references, or identifying the object in ApplicationContext.
+- **RabbitMQ queue name:** used in declare commands and when listeners/publishers actually talk to the broker.
+- **Responsible admin:** one or more RabbitAdmin beans that the declarable links to via **setAdminsThatShouldDeclare**.
 
-Đừng suy luận RabbitAdmin sẽ tự biết ai là chủ tài nguyên chỉ vì bean và queue đặt tên có cùng tiền tố.
+Do not assume RabbitAdmin knows who owns a resource just because bean and queue names share a prefix.
 
-## 5. explicitDeclarationsOnly: mặc định không nhận tài nguyên “không ai sở hữu”
+## 5. explicitDeclarationsOnly: Ignoring "Unowned" Resources by Default
 
-**RabbitAdmin.setExplicitDeclarationsOnly(true)** là chính sách theo admin: **chỉ khai báo những Declarable đã chỉ định admin đó** bằng **setAdminsThatShouldDeclare(...)**.
+**RabbitAdmin.setExplicitDeclarationsOnly(true)** is a per-admin policy: **only declare Declarables that explicitly named that admin** via **setAdminsThatShouldDeclare(...)**.
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -234,39 +234,39 @@ class AdminConfig {
 }
 ~~~
 
-Đoạn này giả định **billingConnectionFactory** được định nghĩa trước với broker/vhost và thông tin xác thực thích hợp.
+This snippet assumes **billingConnectionFactory** is pre-defined with the appropriate broker/vhost and credentials.
 
-Với cấu hình trên:
+With the configuration above:
 
-- Tài nguyên có **shouldDeclare=true**, nhưng **không chỉ định admin**, bị **billingAdmin bỏ qua**.
-- Tài nguyên gọi **setAdminsThatShouldDeclare(billingAdmin)** và **shouldDeclare=true** sẽ được admin này khai báo tự động khi điều kiện kết nối cho phép.
-- Tài nguyên **shouldDeclare=false** vẫn bị bỏ qua, **kể cả** đã gán billingAdmin.
-- Nếu trong context còn một admin khác có **explicitDeclarationsOnly=false**, admin kia **vẫn có thể** khai báo các tài nguyên không chỉ định ai. Chỉ đặt strict mode ở một admin không đủ để kiểm soát các admin còn lại.
+- Resources with **shouldDeclare=true**, yet **no admin specified**, are **ignored by billingAdmin**.
+- Resources calling **setAdminsThatShouldDeclare(billingAdmin)** with **shouldDeclare=true** will be auto-declared by this admin when connection conditions permit.
+- Resources with **shouldDeclare=false** are still ignored, **even if** billingAdmin was assigned.
+- If the context contains another admin with **explicitDeclarationsOnly=false**, that other admin **can still** declare unowned resources. Enabling strict mode on one admin alone is not enough to control the remaining admins.
 
-### Ma trận quyết định
+### Decision matrix
 
-Giả sử có hai RabbitAdmin đều đã kết nối được, **A** và **B**; **A.explicitDeclarationsOnly=true**, **B.explicitDeclarationsOnly=false**. Cả hai bật **autoStartup**, trừ khi nói khác:
+Suppose there are two connected RabbitAdmins, **A** and **B**; **A.explicitDeclarationsOnly=true**, **B.explicitDeclarationsOnly=false**. Both have **autoStartup** enabled unless noted otherwise:
 
-| shouldDeclare | adminsThatShouldDeclare | A có tự khai báo? | B có tự khai báo? | Giải thích |
+| shouldDeclare | adminsThatShouldDeclare | Does A auto-declare? | Does B auto-declare? | Explanation |
 | --- | --- | --- | --- | --- |
-| **true** | Không chỉ định | Không | Có | A chỉ nhận tài nguyên gán đích danh; B nhận khai báo không chỉ định. |
-| **true** | **A** | Có | Không | Tài nguyên thuộc A. |
-| **true** | **B** | Không | Có | Tài nguyên thuộc B. |
-| **true** | **A, B** | Có | Có | Cả hai admin được chỉ định. |
-| **false** | Không chỉ định | Không | Không | Cờ tại tài nguyên chặn mọi auto-declare. |
-| **false** | **A, B** | Không | Không | Gán admin không ghi đè **shouldDeclare=false**. |
+| **true** | Unspecified | No | Yes | A accepts only explicitly assigned resources; B accepts unspecified declarations. |
+| **true** | **A** | Yes | No | Resource belongs to A. |
+| **true** | **B** | No | Yes | Resource belongs to B. |
+| **true** | **A, B** | Yes | Yes | Both admins are specified. |
+| **false** | Unspecified | No | No | Resource flag blocks all auto-declaration. |
+| **false** | **A, B** | No | No | Assigning admins does not override **shouldDeclare=false**. |
 
-Nếu **B.explicitDeclarationsOnly=true** nữa, dòng không chỉ định admin sẽ bị **cả A lẫn B** bỏ qua. Nếu A hay B bật **setAutoStartup(false)**, nó không tự thực hiện vòng khai báo theo connection callback; bảng trên chỉ mô tả **quyền được xem xét**, không bảo đảm thời điểm thực thi.
+If **B.explicitDeclarationsOnly=true** as well, the row with unspecified admin is ignored by **both A and B**. If either A or B sets **setAutoStartup(false)**, it does not automatically run the declaration pass on connection callback; the table above only describes **eligibility**, not guaranteed execution timing.
 
-### Khi nào dùng chế độ strict?
+### When to use strict mode?
 
-Phù hợp với hệ thống nhiều ứng dụng hoặc nhiều broker, khi bạn muốn mỗi tài nguyên có **chủ sở hữu rõ ràng**. Cách cấu hình này giúp việc review topology dễ dàng hơn: một queue vô tình được thêm vào ApplicationContext nhưng chưa được gán admin sẽ không tự xuất hiện trên broker của những admin ở chế độ strict.
+It suits multi-application or multi-broker systems where you want every resource to have **a clear owner**. This configuration makes topology reviews easier: a queue accidentally added to ApplicationContext without an assigned admin will not silently appear on brokers managed by strict-mode admins.
 
-## 6. Ví dụ cấu hình hoàn chỉnh cho một admin chịu trách nhiệm
+## 6. Complete Configuration Example for a Responsible Admin
 
-Ví dụ một ứng dụng nhận sự kiện tạo đơn hàng và sở hữu topology **demo.orders.events → demo.orders.email**. Cùng ứng dụng đó cần biết queue **partner.orders.inbound** nhưng queue này do đối tác tạo trước.
+Suppose an application receives order-creation events and owns the topology **demo.orders.events → demo.orders.email**. The same application needs to know about **partner.orders.inbound**, yet that queue is pre-created by a partner.
 
-Giả sử Spring Boot đã cấu hình RabbitMQ (host, port, username, password, vhost), cung cấp bean **ConnectionFactory** và thư viện **spring-rabbit** tương thích.
+Assume Spring Boot has configured RabbitMQ (host, port, username, password, vhost), providing the **ConnectionFactory** bean and a compatible **spring-rabbit** library.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -318,9 +318,9 @@ public class OwnedTopologyConfiguration {
 }
 ~~~
 
-Với Spring Boot, khi đã tự khai báo bean **RabbitAdmin**, auto-configuration thường không tạo một admin mặc định thứ hai nếu điều kiện tạo bean mặc định không còn phù hợp. Tuy vậy, cần **kiểm tra tất cả admin đang tồn tại** trong ApplicationContext nếu dùng thêm cấu hình thư viện hoặc cấu hình tùy chỉnh.
+In Spring Boot, once you define your own **RabbitAdmin** bean, auto-configuration usually does not create a second default admin if default bean conditions no longer match. Even so, **inspect all admins present** in ApplicationContext if using extra library or custom configurations.
 
-Đường đi mong đợi:
+Expected flow:
 
 ~~~mermaid
 flowchart LR
@@ -328,19 +328,19 @@ flowchart LR
     A -->|"declare"| E["demo.orders.events"]
     A -->|"declare"| Q["demo.orders.email"]
     A -->|"declare"| B["Binding: order.created"]
-    C -->|"partnerQueue<br/>shouldDeclare=false"| P["Không tự declare<br/>partner.orders.inbound"]
+    C -->|"partnerQueue<br/>shouldDeclare=false"| P["Do not auto-declare<br/>partner.orders.inbound"]
 ~~~
 
-**Đối chiếu ở RabbitMQ Management** sau khi ứng dụng đã mở kết nối:
+**Cross-check in RabbitMQ Management** after the application opens a connection:
 
-| Tài nguyên | Kỳ vọng sau auto-declare |
+| Resource | Expectation After Auto-Declare |
 | --- | --- |
-| Exchange **demo.orders.events** | Có, loại direct, durable. |
-| Queue **demo.orders.email** | Có, durable. |
-| Binding key **order.created** | Có, nối exchange với queue. |
-| Queue **partner.orders.inbound** | Không được tạo **bởi ordersAdmin**; nếu đã tồn tại từ trước vẫn còn đó. |
+| Exchange **demo.orders.events** | Present, direct type, durable. |
+| Queue **demo.orders.email** | Present, durable. |
+| Binding key **order.created** | Present, connecting exchange to queue. |
+| Queue **partner.orders.inbound** | Not created **by ordersAdmin**; if it already existed beforehand, it remains there. |
 
-Nếu publish:
+If publishing:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -350,20 +350,20 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Message được route tới **demo.orders.email** khi binding đã tồn tại. Phần publish này **không làm thay đổi** cấu hình admin chịu trách nhiệm hay cờ shouldDeclare.
+The message routes to **demo.orders.email** once the binding exists. This publish call **does not change** responsible admin configuration or the shouldDeclare flag.
 
-### Tùy chọn khi cần một queue khác do cùng admin quản lý
+### Option when another queue needs to be managed by the same admin
 
-Để thêm **demo.orders.audit** vào nhóm tài nguyên thuộc **ordersAdmin**, hãy tạo queue cùng binding tương ứng rồi gán admin cho **cả hai đối tượng** trước khi đưa vào **Declarables**. Không nên chỉ tạo queue rồi bỏ quên binding, hoặc chỉ gán admin cho queue mà quên gán cho exchange và binding.
+To add **demo.orders.audit** to the resource group owned by **ordersAdmin**, create the queue and its matching binding and assign the admin to **both objects** before placing them into **Declarables**. Do not create just the queue and forget the binding, or assign the admin only to the queue while forgetting the exchange and binding.
 
-## 7. Trường hợp nhiều broker: tránh khai báo nhầm đích
+## 7. Multi-Broker Scenarios: Avoiding Misdirected Declarations
 
-Giả sử dịch vụ có hai kết nối độc lập:
+Suppose a service maintains two independent connections:
 
-- **ordersConnectionFactory** trỏ tới RabbitMQ phục vụ đơn hàng.
-- **auditConnectionFactory** trỏ tới RabbitMQ phục vụ hệ thống audit.
+- **ordersConnectionFactory** points to the RabbitMQ serving orders.
+- **auditConnectionFactory** points to the RabbitMQ serving the audit system.
 
-Mỗi ConnectionFactory cần được cấu hình riêng với host, port, user và vhost của broker tương ứng. Ví dụ sau tập trung vào điều phối admin; giả định hai bean ConnectionFactory này đã được đăng ký:
+Each ConnectionFactory must be configured separately with its broker's host, port, user, and vhost. The example below focuses on admin coordination; it assumes these two ConnectionFactory beans are already registered:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -429,32 +429,32 @@ public class MultiBrokerDeclarations {
 }
 ~~~
 
-Kỳ vọng:
+Expectation:
 
-| Broker/vhost | Admin sở hữu | Tài nguyên xuất hiện sau auto-declare |
+| Broker/vhost | Owning Admin | Resources Appearing After Auto-Declare |
 | --- | --- | --- |
 | Orders | **ordersAdmin** | **orders.events**, **orders.notifications**, binding **order.created** |
 | Audit | **auditAdmin** | **audit.events**, **audit.log**, binding **audit.recorded** |
 
-Nếu admin khác kết nối cùng hoặc khác broker mà không có **explicitDeclarationsOnly=true**, cần đảm bảo tài nguyên đều được **chỉ định admin** rõ ràng. Thí dụ trên đã gán admin cho từng exchange, queue và binding nên tránh khai báo chéo trong các vòng auto-declare theo những admin này.
+If another admin connects to the same or a different broker without **explicitDeclarationsOnly=true**, ensure all resources have **explicitly assigned admins**. The example above assigns the admin to each exchange, queue, and binding, avoiding cross-declaration during auto-declare passes by these admins.
 
-### Đừng quên consumer và publisher cũng phải chọn đúng broker
+### Do not forget consumers and publishers must also target the right broker
 
-**setAdminsThatShouldDeclare(ordersAdmin)** chỉ điều khiển **ai khai báo topology**. Nó **không tự chuyển** RabbitTemplate hay @RabbitListener sang ordersConnectionFactory.
+**setAdminsThatShouldDeclare(ordersAdmin)** only controls **who declares the topology**. It **does not automatically switch** RabbitTemplate or @RabbitListener to ordersConnectionFactory.
 
-- **RabbitTemplate** gửi message thông qua connection factory của chính template.
-- **@RabbitListener** dùng listener container factory được chọn (mặc định hoặc thông qua **containerFactory**), mà factory đó cũng phải trỏ tới broker/vhost cần tiêu thụ.
-- **RabbitAdmin** quản lý topology qua connection factory được truyền khi khởi tạo.
+- **RabbitTemplate** sends messages through the template's own connection factory.
+- **@RabbitListener** uses the selected listener container factory (default or via **containerFactory**), which must also point to the broker/vhost being consumed from.
+- **RabbitAdmin** manages topology through the connection factory passed at instantiation.
 
-Nếu admin trỏ tới broker Orders nhưng listener container lại trỏ tới broker Audit, listener vẫn có thể báo **queue not found**, dù queue đã được tạo đúng trên Orders. Khi dựng hệ thống nhiều broker, cần ghép nhất quán **admin + connection factory + RabbitTemplate + listener container factory**.
+If the admin points to the Orders broker while the listener container points to the Audit broker, the listener can still report **queue not found**, even though the queue was created properly on Orders. When building a multi-broker system, consistently pair **admin + connection factory + RabbitTemplate + listener container factory**.
 
-Việc hai broker cùng có queue/exchange trùng tên cũng **không tạo ra đồng bộ message giữa broker**. Muốn truyền sự kiện giữa broker cần giải pháp tích hợp riêng, không phải chỉ bật auto-declare.
+Having identically named queues/exchanges on two brokers also **does not synchronize messages between brokers**. Passing events across brokers requires a dedicated integration solution, not merely enabling auto-declare.
 
-## 8. Ba cách tắt hoặc trì hoãn tự khai báo: chọn đúng lớp
+## 8. Four Ways to Disable or Defer Auto-Declaration: Choosing the Right Layer
 
-### Cách A: Tắt tạo AmqpAdmin mặc định của Spring Boot
+### Approach A: Disable Spring Boot's default AmqpAdmin creation
 
-Trong dự án dùng auto-configuration RabbitMQ có hỗ trợ thuộc tính tương ứng:
+In projects using RabbitMQ auto-configuration that supports this property:
 
 ~~~yaml
 spring:
@@ -462,11 +462,11 @@ spring:
     dynamic: false
 ~~~
 
-Điều này kiểm soát **việc Boot tự tạo bean AmqpAdmin**. Nếu ApplicationContext có bean **RabbitAdmin tự định nghĩa**, cấu hình trên **không có tác dụng xóa hoặc vô hiệu hóa** bean đó. Các phiên bản Boot và starter có thể khác nhau, vì vậy cần đối chiếu phần auto-configuration của phiên bản đang dùng.
+This controls **whether Boot auto-creates the AmqpAdmin bean**. If the ApplicationContext contains a **user-defined RabbitAdmin** bean, the setting above **does not remove or disable** that bean. Boot and starter versions can differ, so check the auto-configuration behavior of your active version.
 
-Phù hợp khi topology được quản lý bởi **Terraform, Helm, RabbitMQ definitions, quy trình hạ tầng** hoặc một dịch vụ quản trị riêng và ứng dụng chỉ publish/consume.
+Suitable when topology is managed by **Terraform, Helm, RabbitMQ definitions, infrastructure pipelines**, or a dedicated management service and the app only publishes/consumes.
 
-### Cách B: Tắt cơ chế auto startup của một admin
+### Approach B: Disable auto-startup on a specific admin
 
 ~~~java
 @Bean
@@ -477,155 +477,155 @@ RabbitAdmin deferredAdmin(ConnectionFactory connectionFactory) {
 }
 ~~~
 
-Khi đó admin không tự đăng ký callback khai báo theo vòng mở kết nối thông thường. Có thể thực hiện **initialize()** một cách chủ động khi đã xác định thời điểm phù hợp và có kết nối broker. Không nhầm với **RabbitAdmin.declareQueue(queue)**: đây là lệnh quản trị chủ động, không phải vòng tự động quét bean.
+Then the admin does not register declaration callbacks on normal connection opens. You can explicitly call **initialize()** once the right moment is reached and a broker connection exists. Do not confuse with **RabbitAdmin.declareQueue(queue)**: that is an imperative admin command, not an automatic bean-scanning pass.
 
-Một listener container có cơ chế tự khai báo lại queue bị thiếu cũng có thể tương tác với RabbitAdmin trong một số cấu hình. Nếu yêu cầu là **tuyệt đối không để ứng dụng tạo topology**, phải rà soát cả admin, listener container và mọi lời gọi quản trị trực tiếp.
+A listener container that redeclares missing queues may also interact with RabbitAdmin in some configurations. If the requirement is **never allow the application to create topology**, audit the admin, listener containers, and any direct admin API calls.
 
-### Cách C: Chặn một tài nguyên cụ thể
+### Approach C: Block a specific resource
 
 ~~~java
 Queue queue = QueueBuilder.durable("external.reports").build();
 queue.setShouldDeclare(false);
 ~~~
 
-Khi ứng dụng sở hữu các queue khác nhưng chỉ có **external.reports** do bên ngoài quản lý, cách này cho phép giữ auto-declare trên phần tài nguyên ứng dụng sở hữu.
+When the application owns other queues while **external.reports** is externally managed, this keeps auto-declare active for application-owned resources.
 
-### Cách D: Chỉ chấp nhận tài nguyên được gán chủ
+### Approach D: Accept only explicitly assigned resources
 
 ~~~java
 admin.setExplicitDeclarationsOnly(true);
 queue.setAdminsThatShouldDeclare(admin);
 ~~~
 
-Cách này kiểm soát chặt **mối quan hệ giữa tài nguyên và admin** mà không tắt toàn bộ cơ chế khai báo.
+This strictly controls **the relationship between resources and admins** without turning off declaration entirely.
 
-## 9. Phân biệt RabbitAdmin.autoStartup và listener container.autoDeclare
+## 9. Distinguishing RabbitAdmin.autoStartup and Listener Container autoDeclare
 
-Đây là lỗi suy luận phổ biến: thấy listener tạo lại queue khi khởi động rồi cho rằng **shouldDeclare** hoặc **RabbitAdmin.autoStartup** bị bỏ qua. Thực tế tồn tại nhiều đường kích hoạt liên quan:
+This is a common misinterpretation: seeing a listener recreate a queue at startup and concluding that **shouldDeclare** or **RabbitAdmin.autoStartup** was ignored. In reality, multiple trigger paths exist:
 
-| Tình huống | Cơ chế có thể liên quan | Điều cần kiểm tra |
+| Scenario | Potentially Involved Mechanism | What to Check |
 | --- | --- | --- |
-| Kết nối AMQP đầu tiên được mở | **RabbitAdmin** tự khai báo các bean Declarable | Có bean admin không, **autoStartup**, **shouldDeclare**, admin sở hữu, cache mode. |
-| Broker mất kết nối rồi hoạt động lại | RabbitAdmin có thể khai báo lại topology sau khi kết nối khôi phục | Tài nguyên có cờ durable/auto-delete gì, cấu hình admin còn hợp lệ không. |
-| Listener container bắt đầu khi một queue của nó bị thiếu | Listener container có thể nhờ **RabbitAdmin** khai báo lại | **autoDeclare** của container, admin được chỉ định và danh sách queue. |
-| Ứng dụng gọi **amqpAdmin.declareQueue(queue)** | Lời gọi quản trị **chủ động** | Ai gọi API, chạy ở thời điểm nào, có quyền tạo queue không. |
-| Một dịch vụ khác deploy topology | Công cụ/quy trình bên ngoài Spring | RabbitMQ Management, logs/audit và cấu hình của dịch vụ triển khai. |
+| First AMQP connection opens | **RabbitAdmin** auto-declares Declarable beans | Admin bean exists, **autoStartup**, **shouldDeclare**, owning admin, cache mode. |
+| Broker loses connection then recovers | RabbitAdmin can redeclare topology after connection restores | Resource durable/auto-delete flags, whether admin config is still valid. |
+| Listener container starts when one of its queues is missing | Listener container may ask **RabbitAdmin** to redeclare | Container **autoDeclare**, designated admin, and queue list. |
+| Application calls **amqpAdmin.declareQueue(queue)** | **Imperative** admin call | Who calls the API, when it runs, whether queue-creation permissions exist. |
+| Another service deploys topology | Tool/process outside Spring | RabbitMQ Management, logs/audit, and deployment service configuration. |
 
-Ở listener container, **autoDeclare** thường mặc định là **true**; khi nó phát hiện thiếu queue cần nghe lúc khởi động, nó có thể yêu cầu RabbitAdmin khai báo lại các AMQP object liên quan. Để dùng cơ chế này trong context có **nhiều RabbitAdmin**, listener container cần được chỉ định admin phù hợp theo cách cấu hình của phiên bản Spring AMQP đang dùng. Cơ chế recovery còn phụ thuộc việc queue cần nghe có tồn tại hay không và loại listener container; không nên cho rằng mọi queue thiếu luôn được tạo lại thành công.
+On a listener container, **autoDeclare** typically defaults to **true**; when it detects a missing queue at startup, it can ask RabbitAdmin to redeclare the relevant AMQP objects. To use this mechanism in a context with **multiple RabbitAdmins**, the listener container must be pointed to the appropriate admin per your Spring AMQP version's configuration. Recovery also depends on whether the listened queue exists and the listener container type; do not assume every missing queue is always recreated successfully.
 
-**setShouldDeclare(false)** không bảo đảm ứng dụng có thể consume queue chưa tồn tại; nó đơn giản yêu cầu admin **không tự tạo** queue đó. Nếu listener khởi động và broker chưa có queue, hãy đưa topology vào broker trước hoặc thay đổi thứ tự khởi động cho phù hợp.
+**setShouldDeclare(false)** does not guarantee the application can consume a non-existent queue; it simply tells the admin **not to auto-create** that queue. If the listener starts before the queue exists on the broker, provision the topology onto the broker first or adjust startup ordering accordingly.
 
-## 10. Những lỗi thực tế khi kiểm soát khai báo
+## 10. Real-World Mistakes When Controlling Declarations
 
-### Lỗi 1: PRECONDITION_FAILED vì thuộc tính không khớp
+### Mistake 1: PRECONDITION_FAILED due to mismatched properties
 
-Broker đã có queue **orders.jobs** không durable, trong khi code mới khai báo:
+The broker already has a non-durable queue **orders.jobs**, while new code declares:
 
 ~~~java
 Queue queue = QueueBuilder.durable("orders.jobs").build();
 ~~~
 
-RabbitMQ không cho phép khai báo lại cùng tên queue với các thuộc tính không tương đương; nó có thể đóng channel và trả lỗi **PRECONDITION_FAILED**. **shouldDeclare=true** không có nghĩa là được tùy ý cập nhật thuộc tính queue đang có.
+RabbitMQ does not allow redeclaring the same queue name with inequivalent properties; it can close the channel and return **PRECONDITION_FAILED**. **shouldDeclare=true** does not mean you can arbitrarily update an existing queue's properties.
 
-Cách xử lý: xác định ai là chủ topology, đối chiếu durable, auto-delete, arguments và queue type. Thiết kế thay đổi phù hợp (ví dụ tạo queue tên mới và chuyển lưu lượng). Không tự động xóa queue đang chứa dữ liệu chỉ để lệnh declare chạy qua.
+Resolution: identify the topology owner, compare durable, auto-delete, arguments, and queue type. Design an appropriate change (such as creating a newly named queue and shifting traffic). Never automatically delete a queue containing data just to make the declare command succeed.
 
-### Lỗi 2: Đã gán admin cho queue nhưng quên binding
+### Mistake 2: Assigning an admin to the queue but forgetting the binding
 
 ~~~java
 queue.setAdminsThatShouldDeclare(ordersAdmin);
-// binding và exchange chưa gán admin
+// binding and exchange not yet assigned to an admin
 ~~~
 
-Nếu admin chạy strict mode, queue được khai báo nhưng exchange/binding có thể bị bỏ qua. Khi publisher gửi message, queue không nhận do thiếu đường routing. Chỉ định quyền sở hữu **trên cả ba loại tài nguyên**.
+If the admin runs in strict mode, the queue gets declared while the exchange/binding may be skipped. When a publisher sends messages, the queue receives nothing due to the missing route. Assign ownership **across all three resource types**.
 
-### Lỗi 3: setShouldDeclare(false) rồi tưởng queue sẽ biến mất
+### Mistake 3: Calling setShouldDeclare(false) and expecting the queue to vanish
 
-Các cờ khai báo chỉ tác động đến lần **auto-declare sau đó**. Chúng không phải công cụ reconcile để xóa tài nguyên cũ; RabbitMQ giữ queue hiện có cho tới khi một quy trình xóa hoặc chính sách vòng đời phù hợp diễn ra.
+Declaration flags only affect **subsequent auto-declare** passes. They are not reconciliation tools to delete old resources; RabbitMQ retains existing queues until an explicit deletion or lifecycle policy runs.
 
-### Lỗi 4: Tắt RabbitAdmin auto startup nhưng queue vẫn xuất hiện
+### Mistake 4: Disabling RabbitAdmin auto-startup yet the queue still appears
 
-Có thể queue do admin khác, container recovery hoặc thao tác **declareQueue** trực tiếp tạo ra. Cần kiểm tra **toàn bộ bean RabbitAdmin**, code cấu hình listener container và nguồn tạo topology bên ngoài ứng dụng.
+The queue may be created by another admin, container recovery, or direct **declareQueue** calls. Check **all RabbitAdmin beans**, listener container configuration code, and external topology sources.
 
-### Lỗi 5: Có hai broker nhưng khai báo nhầm cả hai
+### Mistake 5: Having two brokers and accidentally declaring on both
 
-Nếu hai admin cùng tự quét bean và không dùng **setAdminsThatShouldDeclare**, cùng một topology có thể bị khai báo trên cả hai broker. Áp dụng **explicitDeclarationsOnly=true** cho từng admin và gán rõ quyền sở hữu cho mỗi tài nguyên.
+If two admins both scan beans without **setAdminsThatShouldDeclare**, the same topology can be declared on both brokers. Apply **explicitDeclarationsOnly=true** to each admin and explicitly assign ownership to every resource.
 
-### Lỗi 6: Dùng ignoreDeclarationExceptions để che lỗi topology
+### Mistake 6: Using ignoreDeclarationExceptions to hide topology errors
 
 ~~~java
 admin.setIgnoreDeclarationExceptions(true);
 ~~~
 
-Thiết lập này có thể cho admin **ghi log lỗi rồi tiếp tục** các khai báo khác, nhưng nó **không sửa** lỗi quyền, cấu hình không tương thích hoặc binding sai. Chỉ dùng khi có lý do rõ ràng và hệ thống có giám sát; khi cần phát hiện topology sai sớm, nên giữ hành vi fail/raise phù hợp.
+This setting allows the admin to **log the error and continue** other declarations, yet it **does not fix** permission errors, incompatible configurations, or broken bindings. Use only with clear justification and active monitoring; when early detection of invalid topology is needed, keep fail/raise behavior intact.
 
-### Lỗi 7: Kết nối sai virtual host hoặc thiếu quyền
+### Mistake 7: Connecting to the wrong virtual host or lacking permissions
 
-Queue trong **/** và queue cùng tên trong **/orders** là hai đối tượng khác nhau. RabbitAdmin dùng broker/vhost theo **ConnectionFactory** của nó, không theo tên @Bean. Tài khoản AMQP phải có quyền phù hợp để khai báo cấu trúc; **setAdminsThatShouldDeclare** là quyết định ở phía ứng dụng, không phải cơ chế cấp ACL của RabbitMQ.
+A queue in **/** and an identically named queue in **/orders** are two separate objects. RabbitAdmin uses the broker/vhost from its **ConnectionFactory**, not from the @Bean name. The AMQP account must have sufficient permissions to declare structures; **setAdminsThatShouldDeclare** is an application-side decision, not a RabbitMQ ACL grant mechanism.
 
-## 11. Cách kiểm chứng bằng RabbitMQ Management và log
+## 11. Verifying with RabbitMQ Management and Logs
 
-Để xác minh bài thực hành, dùng một RabbitMQ cục bộ và ứng dụng Spring Boot đã kết nối được. Có thể thực hiện tuần tự:
+To verify this lab, use a local RabbitMQ instance and a connected Spring Boot application. Follow sequentially:
 
-1. Đảm bảo broker chưa có các tài nguyên có tiền tố **demo.orders.** dùng trong ví dụ, hoặc chọn một bộ tên mới để tránh trùng với topology đã tạo từ trước.
-2. Chạy cấu hình **OwnedTopologyConfiguration** với **ordersAdmin** strict mode và mở kết nối RabbitMQ qua publisher, listener hoặc API đã cấu hình.
-3. Trong RabbitMQ Management, kiểm tra **Exchanges**, **Queues** và **Bindings** để xác nhận ba đối tượng thuộc admin được tạo như dự kiến.
-4. Xác nhận **partner.orders.inbound** không bị tạo chỉ vì có bean **partnerQueue** với **shouldDeclare=false**. Nếu queue đã tồn tại, kiểm chứng bằng log hoặc thử ở môi trường mới thay vì suy đoán từ tên queue.
-5. Tạm thời bỏ việc chỉ định admin trên một queue thử nghiệm trong một môi trường sạch, vẫn giữ **explicitDeclarationsOnly=true**; kiểm tra queue đó không được tạo qua admin strict.
-6. Gán lại admin bằng **setAdminsThatShouldDeclare(ordersAdmin)**; mở/kích hoạt lại kết nối trong điều kiện an toàn hoặc chủ động gọi **ordersAdmin.initialize()** để kiểm tra khai báo.
-7. Nếu có hai broker, kiểm tra **mỗi broker riêng** để bảo đảm topology xuất hiện đúng vị trí dự kiến.
+1. Ensure the broker does not already hold resources prefixed with **demo.orders.** used in the example, or pick a fresh set of names to avoid colliding with prior topologies.
+2. Run **OwnedTopologyConfiguration** with **ordersAdmin** in strict mode and open a RabbitMQ connection via a publisher, listener, or configured API.
+3. In RabbitMQ Management, inspect **Exchanges**, **Queues**, and **Bindings** to confirm the three admin-owned objects were created as expected.
+4. Confirm **partner.orders.inbound** was not created simply because the **partnerQueue** bean exists with **shouldDeclare=false**. If the queue already existed, verify via logs or test in a clean environment rather than guessing from the queue name.
+5. Temporarily remove the admin assignment on a test queue in a clean environment while keeping **explicitDeclarationsOnly=true**; confirm that queue is not created by the strict admin.
+6. Re-assign the admin with **setAdminsThatShouldDeclare(ordersAdmin)**; safely open/trigger the connection or explicitly invoke **ordersAdmin.initialize()** to verify declaration.
+7. If two brokers exist, inspect **each broker separately** to ensure topology appears in the exact intended location.
 
-Quan sát nên gồm:
+Observations should include:
 
-| Nguồn kiểm tra | Câu hỏi cần trả lời |
+| Inspection Source | Question to Answer |
 | --- | --- |
-| **Spring ApplicationContext / logs** | Có bao nhiêu RabbitAdmin và ConnectionFactory? Admin nào đang hoạt động? |
-| **RabbitMQ Management → Exchanges** | Exchange đã được khai báo đúng loại, durable và vhost chưa? |
-| **RabbitMQ Management → Queues** | Queue nào được tạo? Có queue ngoài phạm vi bị tạo nhầm không? |
-| **RabbitMQ Management → Bindings** | Binding đúng nguồn, đích, routing key chưa? |
-| **Broker logs / ứng dụng logs** | Có lỗi NOT_FOUND, ACCESS_REFUSED hay PRECONDITION_FAILED không? |
-| **Publisher và consumer** | Sau khi topology hợp lệ, message có đi đúng exchange và đến queue phù hợp không? |
+| **Spring ApplicationContext / logs** | How many RabbitAdmins and ConnectionFactories exist? Which admin is active? |
+| **RabbitMQ Management → Exchanges** | Is the exchange declared with the right type, durability, and vhost? |
+| **RabbitMQ Management → Queues** | Which queues were created? Were any out-of-scope queues created by mistake? |
+| **RabbitMQ Management → Bindings** | Does the binding have the right source, destination, and routing key? |
+| **Broker logs / application logs** | Are there any NOT_FOUND, ACCESS_REFUSED, or PRECONDITION_FAILED errors? |
+| **Publisher and consumer** | Once topology is valid, do messages enter the right exchange and reach the intended queue? |
 
-**Không dùng việc message gửi thành công để kết luận topology được khai báo chính xác.** Một exchange có thể tồn tại nhưng binding bị thiếu, khiến message không được route. Publisher confirm cũng không bảo đảm consumer đã xử lý hoàn tất; chất lượng giao nhận cần kiểm tra thêm ack, retry, dead-letter và idempotency theo yêu cầu nghiệp vụ.
+**Do not use successful message sending to conclude the topology is declared properly.** An exchange may exist while a binding is missing, leaving messages unrouted. Publisher confirms also do not guarantee consumers finished processing; delivery quality requires verifying ack, retry, dead-letter, and idempotency per business needs.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercises
 
-**Tình huống A:** Có một queue **invoice.inbound** đã được hạ tầng tạo, ứng dụng cần dùng @RabbitListener nhưng không muốn tạo queue này. Bạn cấu hình thế nào?
+**Scenario A:** Queue **invoice.inbound** is already created by infrastructure; the application needs `@RabbitListener` yet must not create this queue. How do you configure it?
 
-**Gợi ý:** tạo bean Queue hoặc tham chiếu queue theo tên, dùng **setShouldDeclare(false)** nếu bean tham gia vòng auto-declare; bảo đảm queue được hạ tầng tạo trước khi consumer khởi động.
+**Hint:** define the Queue bean or reference the queue by name, using **setShouldDeclare(false)** if the bean participates in auto-declare; ensure infrastructure creates the queue before the consumer starts.
 
-**Tình huống B:** Ứng dụng có hai admin: **adminA** và **adminB**, cả hai có **explicitDeclarationsOnly=true**. Queue **q1** có **shouldDeclare=true** nhưng không gán admin. Queue **q2** gán **adminA**. Admin nào tạo từng queue?
+**Scenario B:** An application has two admins: **adminA** and **adminB**, both with **explicitDeclarationsOnly=true**. Queue **q1** has **shouldDeclare=true** with no assigned admin. Queue **q2** is assigned **adminA**. Which admin creates each queue?
 
-**Đáp án:** **q1** không được admin nào tự khai báo theo cơ chế quét; **q2** được **adminA** tự khai báo nếu admin đang hoạt động và kết nối thành công.
+**Answer:** **q1** is not auto-declared by either admin during scanning; **q2** is auto-declared by **adminA** if that admin is active and connected successfully.
 
-**Tình huống C:** Queue được gán **adminA**, nhưng **setShouldDeclare(false)**. Chỉ định admin có “bật lại” auto-declare không?
+**Scenario C:** A queue is assigned **adminA**, yet has **setShouldDeclare(false)**. Does assigning an admin "re-enable" auto-declare?
 
-**Đáp án:** Không. **shouldDeclare=false** chặn auto-declare của tài nguyên.
+**Answer:** No. **shouldDeclare=false** blocks auto-declaration of the resource.
 
-**Tình huống D:** Đã gọi **exchange.setShouldDeclare(false)**, nhưng binding đến exchange đó vẫn được khai báo bởi admin. Có gì cần lưu ý?
+**Scenario D:** You called **exchange.setShouldDeclare(false)**, yet a binding to that exchange is still declared by the admin. What should you watch out for?
 
-**Đáp án:** Cờ không lan truyền giữa các đối tượng. Binding vẫn có thể được admin cố khai báo và thất bại nếu exchange chưa tồn tại. Cần quyết định quyền khai báo cho từng phần topology.
+**Answer:** Flags do not propagate across objects. The admin may still attempt to declare the binding and fail if the exchange does not exist yet. Decide declaration ownership for every part of the topology.
 
-**Tình huống E:** Admin strict mode đã khai báo đúng queue trên broker Orders, nhưng @RabbitListener vẫn báo không tìm thấy queue. Nguyên nhân nào cần kiểm tra trước?
+**Scenario E:** A strict-mode admin declared the queue correctly on the Orders broker, yet `@RabbitListener` still reports queue not found. What cause should you check first?
 
-**Đáp án:** Listener container có thể đang sử dụng ConnectionFactory trỏ sang broker/vhost khác; tiếp theo kiểm tra queue name, quyền tài khoản, tình trạng kết nối và cơ chế listener autoDeclare.
+**Answer:** The listener container may be using a ConnectionFactory pointing to a different broker/vhost; next check the queue name, account permissions, connection state, and listener autoDeclare mechanism.
 
-## 13. Checklist khi thiết kế topology cho hệ thống thực tế
+## 13. Checklist When Designing Production Topologies
 
-| Câu hỏi | Quyết định cần ghi rõ |
+| Question | Decision to Document Clearly |
 | --- | --- |
-| Ai sở hữu queue, exchange và binding? | Ứng dụng hiện tại, ứng dụng khác hay nền tảng hạ tầng? |
-| Broker/vhost nào lưu tài nguyên? | ConnectionFactory của admin tương ứng. |
-| Có cho auto-declare hay không? | **shouldDeclare** ở từng Declarable; autoStartup ở RabbitAdmin. |
-| Admin nào được quyền tự khai báo? | **setAdminsThatShouldDeclare** cho queue, exchange và binding. |
-| Có chặn các khai báo không gán chủ? | **explicitDeclarationsOnly=true** ở các admin cần strict mode. |
-| Listener có thể tạo lại queue bị thiếu không? | Kiểm tra **autoDeclare** của listener container và admin được chọn. |
-| Nếu khai báo thất bại thì sao? | Xem xét hành vi fail, logs, **ignoreDeclarationExceptions** và giám sát. |
-| Khi thay đổi topology có dữ liệu cũ? | Lập kế hoạch migration; auto-declare không tự sửa mọi thuộc tính queue/exchange. |
+| Who owns the queue, exchange, and binding? | Current app, another app, or infrastructure platform? |
+| Which broker/vhost stores the resources? | The corresponding admin's ConnectionFactory. |
+| Is auto-declare allowed? | **shouldDeclare** on each Declarable; autoStartup on RabbitAdmin. |
+| Which admins are authorized to auto-declare? | **setAdminsThatShouldDeclare** for queues, exchanges, and bindings. |
+| Should unowned declarations be blocked? | **explicitDeclarationsOnly=true** on admins requiring strict mode. |
+| Can the listener recreate a missing queue? | Check listener container **autoDeclare** and selected admin. |
+| What if declaration fails? | Review failure behavior, logs, **ignoreDeclarationExceptions**, and monitoring. |
+| When changing topology holding existing data? | Plan migration; auto-declare does not arbitrarily alter existing queue/exchange properties. |
 
-**Nguyên tắc vận hành:** mô tả topology rõ trong code; chỉ định **một bên chịu trách nhiệm** khai báo cho từng tài nguyên; chọn đúng admin/ConnectionFactory; kiểm tra các tài nguyên thực trên broker trước khi đánh giá luồng RabbitTemplate và @RabbitListener. Đây là nền tảng để triển khai các phần tiếp theo của **Spring AMQP**: routing, publisher confirm, consumer ack, retry, dead-letter, giao dịch và quan sát hệ thống một cách đáng tin cậy.
+**Operational principle:** describe topology clearly in code; designate **one responsible owner** for declaring each resource; select the right admin/ConnectionFactory; verify actual broker resources before evaluating RabbitTemplate and @RabbitListener flows. This is the foundation for implementing subsequent parts of **Spring AMQP**: routing, publisher confirms, consumer acks, retries, dead-lettering, transactions, and reliable system observability.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP – Configuring the Broker (Automatic và Conditional Declaration)](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
+- [Spring AMQP – Configuring the Broker (Automatic and Conditional Declaration)](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
 - [Spring AMQP – Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)
 - [Spring Boot – Common Application Properties (spring.rabbitmq.dynamic)](https://docs.spring.io/spring-boot/appendix/application-properties/)

@@ -1,62 +1,62 @@
-# Tạo đối tượng phiên khác với lưu phiên vào kho
+# Creating a Session Object vs. Saving a Session to the Store
 
-Trong Spring Session, tạo một đối tượng phiên và lưu phiên vào kho dữ liệu là hai thao tác có ý nghĩa khác nhau. Lệnh tạo phiên cấp phát một đối tượng Session trong tiến trình đang chạy. Lệnh lưu phiên ghi trạng thái của đối tượng đó vào repository để lần đọc sau có thể tìm thấy, kể cả khi yêu cầu được xử lý bởi một instance ứng dụng khác.
+In Spring Session, creating a session object and saving a session to the data store are two operations with distinct meanings. Creating a session allocates a Session object inside the running process. Saving a session writes that object's state to the repository so subsequent reads can find it, even when a request is handled by a different application instance.
 
-Sự phân biệt này quan trọng khi làm việc trực tiếp với API SessionRepository. Với ứng dụng Servlet thông thường, SessionRepositoryFilter tích hợp Spring Session với HttpSession và tự quản lý phần lớn vòng đời lưu phiên trong quá trình xử lý yêu cầu. Khi gọi repository trực tiếp, mã ứng dụng phải chủ động gọi save sau khi tạo hoặc thay đổi phiên.
+This distinction matters when working directly with the SessionRepository API. In a typical Servlet application, SessionRepositoryFilter integrates Spring Session with HttpSession and automatically manages most of the session-saving lifecycle during request processing. When calling the repository directly, application code must explicitly call save after creating or modifying a session.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-Spring Session tách mô hình phiên, thao tác truy cập phiên và nơi lưu dữ liệu thành các phần riêng:
+Spring Session separates the session model, session access operations, and data storage into distinct parts:
 
-- **Session:** mô tả dữ liệu và trạng thái của một phiên, gồm mã phiên, thời điểm truy cập gần nhất, thời hạn không hoạt động và các thuộc tính như userId hoặc cartId. Đây là đối tượng mà mã ứng dụng đọc và cập nhật.
-- **SessionRepository<S extends Session>:** cung cấp các thao tác tạo, tìm, lưu và xóa phiên. Repository là ranh giới giữa đối tượng phiên trong ứng dụng và cơ chế lưu trữ.
-- **Kho dữ liệu:** nơi repository ghi dữ liệu phiên, chẳng hạn Redis hoặc các bảng trong cơ sở dữ liệu quan hệ khi dùng Spring Session JDBC.
+- **Session:** describes the data and state of a session, including session ID, last accessed time, maximum inactive interval, and attributes such as userId or cartId. This is the object application code reads and updates.
+- **SessionRepository<S extends Session>:** provides operations to create, find, save, and delete sessions. The repository is the boundary between the session object in the application and the storage mechanism.
+- **Data store:** where the repository writes session data, such as Redis or relational database tables when using Spring Session JDBC.
 
-Một đối tượng Session đang tồn tại trong heap của Instance A không tự động xuất hiện trong heap của Instance B. Ngay cả khi hai instance dùng chung Redis, mỗi instance vẫn làm việc với đối tượng Java của riêng mình. Repository chuyển trạng thái qua kho dữ liệu; nó không chia sẻ cùng một tham chiếu Java giữa các tiến trình.
+A Session object existing in Instance A's heap does not automatically appear in Instance B's heap. Even when two instances share Redis, each instance still works with its own Java object. The repository transfers state through the data store; it does not share a single Java reference across processes.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Đối tượng Session | Giữ trạng thái phiên trong lần xử lý hiện tại | Mã phiên, userId, cartId |
-| SessionRepository | Tạo, tìm, lưu và xóa trạng thái phiên | createSession(), findById(), save() |
-| Kho dữ liệu | Giữ dữ liệu để các lần xử lý sau có thể truy cập | Redis, JDBC |
+| Session object | Holds session state during the current processing | Session ID, userId, cartId |
+| SessionRepository | Creates, finds, saves, and deletes session state | createSession(), findById(), save() |
+| Data store | Persists data so subsequent requests can access it | Redis, JDBC |
 
-## 2. Vòng đời của một phiên
+## 2. Lifecycle of a Session
 
-Một phiên được quản lý bởi repository thường trải qua các bước: tạo đối tượng, đặt thuộc tính, lưu, đọc lại, cập nhật và cuối cùng xóa hoặc hết hạn.
+A repository-managed session typically goes through these steps: create the object, set attributes, save, read back, update, and finally delete or expire.
 
 ~~~mermaid
 flowchart TD
-    A["createSession()"] --> B["Đối tượng Session trong bộ nhớ"]
-    B --> C["Đặt thuộc tính và thời hạn"]
+    A["createSession()"] --> B["In-memory Session object"]
+    B --> C["Set attributes and expiration"]
     C --> D["save(session)"]
-    D --> E[("Kho dữ liệu phiên")]
+    D --> E[("Session data store")]
     E --> F["findById(sessionId)"]
-    F --> G["Đối tượng phiên được nạp cho lần xử lý mới"]
-    G --> H["Cập nhật thuộc tính"]
+    F --> G["Session object loaded for next processing"]
+    G --> H["Update attributes"]
     H --> D
-    E --> I["deleteById(sessionId) hoặc hết TTL"]
+    E --> I["deleteById(sessionId) or TTL expiration"]
 ~~~
 
-Điểm quyết định là bước save. Trước khi lưu, đối tượng mới chỉ là trạng thái trong bộ nhớ của tiến trình hiện tại. Sau khi lưu thành công, repository đã ghi trạng thái phiên vào kho dữ liệu theo cơ chế của implementation đang dùng. Một instance khác có thể gọi findById với cùng mã phiên để tải trạng thái đã lưu.
+The decisive point is the save step. Before saving, the new object is only in-memory state within the current process. After a successful save, the repository has written the session state to the data store according to the implementation in use. Another instance can then call findById with the same session ID to load the saved state.
 
-Việc lưu thành công không có nghĩa mọi instance cùng nhận được một đối tượng Java đang sống. Instance B đọc phiên sẽ nhận một đối tượng riêng được tạo từ dữ liệu trong repository. Vì thế, sau khi thay đổi đối tượng, ứng dụng vẫn cần lưu lại để thay đổi có thể được những lần đọc sau nhìn thấy.
+A successful save does not mean every instance receives the same live Java object. Instance B reading the session receives a separate object constructed from data in the repository. Therefore, after modifying the object, the application still needs to save again so changes become visible to subsequent reads.
 
-## 3. API cốt lõi của SessionRepository
+## 3. Core SessionRepository API
 
-SessionRepository là API trung tâm để thao tác với phiên. Kiểu S là kiểu cụ thể triển khai Session; nó có thể khác nhau tùy repository đang được cấu hình.
+SessionRepository is the central API for working with sessions. The type S is the concrete type implementing Session; it may vary depending on the configured repository.
 
-| Phương thức | Ý nghĩa | Kết quả thường gặp |
+| Method | Meaning | Typical Outcome |
 | --- | --- | --- |
-| createSession() | Tạo đối tượng phiên mới và chuẩn bị mã phiên | Trả về một đối tượng S |
-| findById(id) | Tìm phiên đã được lưu theo mã phiên | Trả về S, hoặc null nếu không tìm thấy |
-| save(session) | Lưu phiên mới hoặc trạng thái cập nhật | Ghi trạng thái qua repository |
-| deleteById(id) | Xóa phiên theo mã | Phiên không còn được truy xuất như một phiên đang tồn tại |
+| createSession() | Creates a new session object and prepares a session ID | Returns an S object |
+| findById(id) | Finds a saved session by session ID | Returns S, or null if not found |
+| save(session) | Saves a new session or updated state | Persists state through the repository |
+| deleteById(id) | Deletes a session by ID | The session can no longer be retrieved as an existing session |
 
-Tên và kiểu tham số của các API trên thể hiện rõ trách nhiệm. createSession() tạo đối tượng; save() thực hiện thao tác lưu. Không nên suy ra rằng gọi createSession() đồng nghĩa repository đã có bản ghi phiên có thể đọc lại.
+The names and parameter types of these APIs clearly express their responsibilities. createSession() creates the object; save() performs the persistence operation. Do not infer that calling createSession() means the repository already has a readable session record.
 
-### Tạo đối tượng phiên
+### Creating a Session Object
 
-createSession() tạo một đối tượng phiên mới. Repository thường chuẩn bị một session ID và các giá trị mặc định như thời điểm truy cập hoặc khoảng thời gian không hoạt động. Ở bước này, ứng dụng có thể đặt thuộc tính lên đối tượng:
+createSession() creates a new session object. The repository typically prepares a session ID and default values such as access time or inactivity interval. At this stage, the application can set attributes on the object:
 
 ~~~java
 var session = repository.createSession();
@@ -64,22 +64,22 @@ session.setAttribute("userId", "user-42");
 session.setAttribute("cartId", "cart-105");
 ~~~
 
-Đoạn mã trên mới tạo và thay đổi đối tượng trong bộ nhớ. Nếu ứng dụng kết thúc xử lý mà không gọi save, không có cam kết rằng một lần findById tiếp theo sẽ tìm thấy phiên đó.
+The snippet above only creates and modifies the object in memory. If the application finishes processing without calling save, there is no guarantee that a subsequent findById call will find that session.
 
-### Lưu phiên
+### Saving a Session
 
-Sau khi chuẩn bị dữ liệu cần lưu, gọi save(session):
+After preparing the data to store, call save(session):
 
 ~~~java
 repository.save(session);
 String sessionId = session.getId();
 ~~~
 
-Khi lời gọi save hoàn tất thành công, repository đã thực hiện thao tác ghi theo implementation của nó. Nếu thao tác gặp lỗi kết nối, lỗi tuần tự hóa hoặc lỗi cơ sở dữ liệu, ứng dụng cần xử lý ngoại lệ phù hợp. Không nên coi session ID là một phiên đã sẵn sàng sử dụng nếu thao tác lưu chưa thành công.
+Once the save call completes successfully, the repository has performed the write operation according to its implementation. If the operation encounters a connection failure, serialization error, or database error, the application must handle the exception appropriately. Do not treat a session ID as a ready-to-use session if the save operation has not succeeded.
 
-### Tìm và cập nhật phiên
+### Finding and Updating a Session
 
-Để tiếp tục làm việc với phiên đã lưu, dùng findById:
+To continue working with a saved session, use findById:
 
 ~~~java
 var session = repository.findById(sessionId);
@@ -91,21 +91,21 @@ session.setAttribute("lastAction", "ADD_ITEM");
 repository.save(session);
 ~~~
 
-findById tải trạng thái phiên từ repository vào đối tượng mà lần xử lý hiện tại sử dụng. Thay đổi thuộc tính trên đối tượng vừa tải không tự động đồng nghĩa với việc kho dữ liệu đã thay đổi. Gọi save sau khi cập nhật để ghi trạng thái mới.
+findById loads session state from the repository into an object used by the current processing. Modifying attributes on the loaded object does not automatically mean the data store has changed. Call save after updating to persist the new state.
 
-### Xóa phiên
+### Deleting a Session
 
-Khi không còn cần phiên, có thể xóa bằng deleteById:
+When the session is no longer needed, it can be removed with deleteById:
 
 ~~~java
 repository.deleteById(sessionId);
 ~~~
 
-Trong ứng dụng Servlet, thao tác đăng xuất thường được biểu diễn bằng HttpSession.invalidate(). Khi dùng Spring Session filter, thao tác này được chuyển thành việc xóa phiên qua repository và xử lý cookie tương ứng. Nếu thao tác trực tiếp với repository, ứng dụng tự chịu trách nhiệm về giao thức nhận diện phiên và việc thông báo cho client rằng phiên không còn hợp lệ.
+In a Servlet application, logout is typically expressed with HttpSession.invalidate(). When using the Spring Session filter, this operation is translated into deleting the session through the repository and handling the cookie accordingly. If interacting directly with the repository, the application itself is responsible for the session identification protocol and informing the client that the session is no longer valid.
 
-## 4. Ví dụ dùng SessionRepository trực tiếp
+## 4. Example of Using SessionRepository Directly
 
-Ví dụ sau minh họa một hàm generic có thể làm việc với các implementation SessionRepository khác nhau. S được suy ra từ kiểu repository thực tế được truyền vào:
+The following example illustrates a generic helper that can work with different SessionRepository implementations. S is inferred from the actual repository type passed in:
 
 ~~~java
 import org.springframework.session.Session;
@@ -125,7 +125,7 @@ public final class CartSessionOperations {
         session.setAttribute("userId", userId);
         session.setAttribute("cartId", cartId);
 
-        // Ghi phiên vào kho trước khi dùng session ID ở nơi khác.
+        // Persist the session to the store before using the session ID elsewhere.
         repository.save(session);
         return session.getId();
     }
@@ -154,15 +154,15 @@ public final class CartSessionOperations {
 }
 ~~~
 
-Đây là ví dụ ở mức API repository. Ứng dụng cần cung cấp một bean repository đã được cấu hình và kiểu S tương ứng với implementation đó. Với Redis, kiểu phiên cụ thể do repository Redis cung cấp; với JDBC, kiểu phiên do repository JDBC cung cấp. Không nên ép kiểu mọi implementation về MapSession nếu kiểu thực tế không phải MapSession.
+This is a repository-API-level example. The application must provide a configured repository bean and an S type matching that implementation. With Redis, the concrete session type is provided by the Redis repository; with JDBC, the session type is provided by the JDBC repository. Do not cast every implementation to MapSession if the actual type is not MapSession.
 
-Trình tự trong hàm create có chủ ý: tạo đối tượng, đặt các thuộc tính cần thiết, lưu thành công rồi mới trả session ID. Hàm updateCart cũng đọc phiên hiện có, kiểm tra trường hợp không tìm thấy, cập nhật và lưu lại. Hàm remove chỉ thao tác với repository; nếu ứng dụng dùng cookie hoặc một cơ chế token riêng, lớp xử lý HTTP cần phối hợp để client không tiếp tục dùng một mã phiên đã bị xóa.
+The sequence inside create is intentional: create the object, set the required attributes, save successfully, and only then return the session ID. Similarly, updateCart reads the existing session, checks the not-found case, updates it, and saves again. The remove method only interacts with the repository; if the application uses cookies or a custom token mechanism, the HTTP handling layer must coordinate so the client stops using a deleted session ID.
 
-## 5. Spring Session tích hợp với HttpSession như thế nào?
+## 5. How Does Spring Session Integrate with HttpSession?
 
-Phần lớn ứng dụng Spring MVC hoặc Spring Boot Servlet không cần gọi SessionRepository trực tiếp. Spring Session cung cấp SessionRepositoryFilter, một Servlet filter bọc request và response để tích hợp repository với API HttpSession.
+Most Spring MVC or Spring Boot Servlet applications do not need to call SessionRepository directly. Spring Session provides SessionRepositoryFilter, a Servlet filter that wraps the request and response to integrate the repository with the HttpSession API.
 
-Controller có thể dùng API Servlet quen thuộc:
+Controllers can use the familiar Servlet API:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -182,28 +182,28 @@ class CartController {
 }
 ~~~
 
-Khi SessionRepositoryFilter đứng trong chuỗi filter và được cấu hình với repository, request wrapper chuyển các thao tác HttpSession sang đối tượng Session mà Spring Session quản lý. Ở mức khái niệm, luồng xử lý như sau:
+When SessionRepositoryFilter is in the filter chain and configured with a repository, the request wrapper delegates HttpSession operations to the Session object managed by Spring Session. Conceptually, the flow works as follows:
 
-1. Trình duyệt gửi cookie chứa session ID nếu đã có phiên.
-2. Filter đọc session ID và dùng repository để tìm phiên tương ứng.
-3. Nếu mã ứng dụng gọi request.getSession() mà chưa có phiên, wrapper yêu cầu repository tạo đối tượng phiên mới.
-4. Controller đọc hoặc thay đổi thuộc tính thông qua HttpSession.
-5. Filter lưu trạng thái phiên theo cơ chế flush đã cấu hình và xử lý cookie phiên trong response.
+1. The browser sends a cookie containing the session ID if a session already exists.
+2. The filter reads the session ID and uses the repository to find the corresponding session.
+3. If application code calls request.getSession() without an existing session, the wrapper asks the repository to create a new session object.
+4. The controller reads or modifies attributes through HttpSession.
+5. The filter saves the session state according to the configured flush mechanism and handles the session cookie in the response.
 
-Do đó, request.getSession() có thể làm xuất hiện một đối tượng phiên trong lần xử lý hiện tại mà không có nghĩa controller đã trực tiếp ghi dữ liệu vào Redis ngay tại dòng lệnh đó. Filter chịu trách nhiệm quản lý việc lưu phiên trong vòng đời request/response.
+Therefore, request.getSession() can make a session object available during the current processing without meaning that the controller immediately wrote data to Redis on that exact line. The filter is responsible for managing session persistence across the request/response lifecycle.
 
-### getSession() và getSession(false)
+### getSession() and getSession(false)
 
-Hai cách gọi này có ý nghĩa khác nhau:
+These two calls have different meanings:
 
-- request.getSession() trả về phiên hiện tại; nếu chưa có phiên hợp lệ, container hoặc wrapper có thể tạo phiên mới.
-- request.getSession(false) chỉ trả về phiên hiện có; nếu không có phiên thì trả về null, không tạo phiên mới.
+- request.getSession() returns the current session; if no valid session exists yet, the container or wrapper may create a new one.
+- request.getSession(false) returns only an existing session; if none exists, it returns null without creating a new session.
 
-Khi chỉ muốn kiểm tra trạng thái đăng nhập hoặc đọc một thuộc tính tùy chọn, getSession(false) giúp tránh tạo phiên mới không cần thiết. Nếu mọi request đọc trạng thái đều vô tình tạo session, ứng dụng có thể phát sinh nhiều phiên rỗng và tăng tải cho kho dữ liệu.
+When you only want to check login status or read an optional attribute, getSession(false) helps avoid creating unnecessary sessions. If every status-reading request accidentally creates a session, the application can generate many empty sessions and increase load on the data store.
 
-### Đăng xuất qua HttpSession
+### Logging Out via HttpSession
 
-Với Servlet API, đăng xuất thường gọi:
+With the Servlet API, logout typically calls:
 
 ~~~java
 void logout(HttpServletRequest request) {
@@ -214,114 +214,114 @@ void logout(HttpServletRequest request) {
 }
 ~~~
 
-Khi Spring Session quản lý HttpSession, filter chuyển thao tác invalidate thành việc xóa phiên qua repository. Cookie phiên trong response cũng cần được xử lý để trình duyệt không tiếp tục dùng mã cũ. Trong ứng dụng dùng Spring Security, nên tích hợp với cơ chế logout của Spring Security để việc xóa context xác thực, vô hiệu hóa session và xử lý cookie đi cùng nhau.
+When Spring Session manages HttpSession, the filter translates invalidation into deleting the session via the repository. The session cookie in the response must also be handled so the browser does not keep sending the old ID. In applications using Spring Security, integrate with Spring Security's logout mechanism so clearing the authentication context, invalidating the session, and handling cookies happen together.
 
-## 6. Thời điểm lưu: flush mode và save mode
+## 6. Save Timing: Flush Mode and Save Mode
 
-Khi dùng trực tiếp repository, thời điểm ghi rõ ràng là lúc mã gọi save(session). Khi dùng HttpSession qua SessionRepositoryFilter, filter quyết định thời điểm gọi repository dựa trên cấu hình lưu.
+When using the repository directly, the write timing is explicit: right when code calls save(session). When using HttpSession through SessionRepositoryFilter, the filter decides when to call the repository based on the save configuration.
 
-Hai cấu hình thường được nhắc đến là FlushMode và SaveMode. Chúng giải quyết hai câu hỏi khác nhau:
+Two frequently mentioned configurations are FlushMode and SaveMode. They answer two different questions:
 
-| Cấu hình | Câu hỏi | Ý nghĩa |
+| Configuration | Question | Meaning |
 | --- | --- | --- |
-| FlushMode | Khi nào đẩy thay đổi xuống repository? | ON_SAVE gom thay đổi đến lúc lưu; IMMEDIATE cố gắng lưu thay đổi ngay khi có thể |
-| SaveMode | Thuộc tính nào cần được lưu? | Kiểm soát cách phát hiện và ghi thuộc tính phiên, ví dụ ON_SET_ATTRIBUTE, ALWAYS hoặc ON_GET_ATTRIBUTE |
+| FlushMode | When are changes pushed to the repository? | ON_SAVE batches changes until save time; IMMEDIATE tries to save changes as soon as possible |
+| SaveMode | Which attributes need to be saved? | Controls how session attributes are detected and written, such as ON_SET_ATTRIBUTE, ALWAYS, or ON_GET_ATTRIBUTE |
 
-Với ON_SAVE, thay đổi có thể nằm trong đối tượng phiên trong suốt quá trình xử lý request và được ghi khi filter lưu phiên, thường gắn với thời điểm response được commit. IMMEDIATE giảm khoảng thời gian thay đổi chưa được ghi nhưng có thể làm tăng số lần truy cập kho dữ liệu. Hành vi chi tiết còn phụ thuộc repository và cách filter quản lý request.
+With ON_SAVE, changes can remain on the session object throughout request processing and be written when the filter persists the session, usually tied to when the response is committed. IMMEDIATE narrows the window where changes are unsaved but can increase data-store round-trips. Detailed behavior still depends on the repository and how the filter manages the request.
 
-SaveMode không thay thế FlushMode. Chọn ON_SET_ATTRIBUTE có nghĩa Spring Session theo dõi việc gọi setAttribute để xác định thuộc tính cần lưu; nó không có nghĩa dữ liệu tự động được ghi ngay lập tức. Ngược lại, chọn IMMEDIATE không làm cho mọi thao tác đọc-sửa-ghi nhiều bước trở thành giao dịch nguyên tử.
+SaveMode does not replace FlushMode. Choosing ON_SET_ATTRIBUTE means Spring Session tracks calls to setAttribute to determine which attributes to save; it does not mean data is automatically written immediately. Conversely, choosing IMMEDIATE does not turn multi-step read-modify-write operations into atomic transactions.
 
-Nếu mã ứng dụng thay đổi một đối tượng mutable đã nằm trong session mà không gọi lại setAttribute, repository có thể không phát hiện thay đổi trong một số chế độ lưu. Ví dụ, lấy một List, thêm phần tử trực tiếp rồi không gán lại thuộc tính có thể không được nhận diện như một lần cập nhật thuộc tính. Một cách rõ ràng hơn là tạo giá trị mới rồi gọi session.setAttribute("items", updatedItems), đồng thời chọn save mode phù hợp.
+If application code mutates a mutable object already inside the session without calling setAttribute again, the repository may fail to detect the change under certain save modes. For example, retrieving a List, appending an element directly, and not reassigning the attribute may not be recognized as an attribute update. A clearer approach is to create a new value and call session.setAttribute("items", updatedItems), while choosing an appropriate save mode.
 
-## 7. Repository khác nhau, ranh giới API vẫn giống nhau
+## 7. Different Repositories, Same API Boundary
 
-Spring Session cung cấp các repository implementation để lưu phiên ở những hệ thống khác nhau. Mã ứng dụng làm việc với abstraction SessionRepository, còn implementation đảm nhận việc ánh xạ dữ liệu phiên vào kho cụ thể.
+Spring Session provides repository implementations for storing sessions across different systems. Application code works with the SessionRepository abstraction, while the implementation handles mapping session data to a specific store.
 
-| Repository / kho lưu | Cách lưu tổng quát | Điều cần lưu ý |
+| Repository / store | General storage approach | Things to note |
 | --- | --- | --- |
-| Map hoặc repository trong bộ nhớ | Giữ phiên trong cấu trúc dữ liệu của tiến trình | Phù hợp cho kiểm thử hoặc tình huống đơn giản; không tự chia sẻ dữ liệu giữa nhiều tiến trình |
-| Redis | Lưu dữ liệu phiên trong cấu trúc dữ liệu Redis và áp dụng thời hạn tương ứng | Các instance cần cùng Redis, namespace và cấu hình tương thích |
-| JDBC | Lưu dữ liệu phiên trong các bảng cơ sở dữ liệu quan hệ | Các instance cần cùng database/schema; cần quan tâm tải truy vấn và dọn dữ liệu hết hạn |
+| Map or in-memory repository | Keeps sessions in process data structures | Suitable for testing or simple cases; does not automatically share data across multiple processes |
+| Redis | Stores session data in Redis data structures and applies corresponding expiration | Instances must share the same Redis, namespace, and compatible settings |
+| JDBC | Stores session data in relational database tables | Instances must share the same database/schema; watch query load and expired data cleanup |
 
-API tạo và lưu có thể giống nhau, nhưng đặc tính vận hành không giống nhau. Repository trong bộ nhớ thường mất trạng thái khi tiến trình dừng và mỗi instance có vùng lưu riêng. Redis có thể cung cấp truy cập nhanh và TTL ở kho dữ liệu, nhưng phụ thuộc kết nối và cấu hình khả dụng của Redis. JDBC tận dụng hệ quản trị cơ sở dữ liệu quan hệ, nhưng lưu lượng session làm tăng tải database.
+The creation and save APIs may look identical, but operational characteristics are not the same. In-memory repositories typically lose state when a process stops, and each instance has its own storage region. Redis can offer fast access and store-level TTLs, though it depends on connectivity and Redis availability settings. JDBC leverages a relational database management system, though session traffic increases database load.
 
-Một kho dữ liệu dùng chung chỉ phát huy tác dụng khi các instance thực sự kết nối đến cùng đích lưu trữ và dùng cấu hình tương thích. Nếu Instance A lưu vào Redis namespace app-a còn Instance B tìm trong namespace app-b, B không thể tìm thấy phiên dù cả hai dùng cùng máy chủ Redis.
+A shared data store only works when instances actually connect to the same storage target with compatible configurations. If Instance A saves to Redis namespace app-a while Instance B looks in namespace app-b, B cannot find the session even though both use the same Redis server.
 
-### TTL và hết hạn
+### TTL and Expiration
 
-Phiên thường có khoảng thời gian không hoạt động tối đa. Repository có thể dùng giá trị này để xác định thời điểm phiên hết hạn và, tùy implementation, cấu hình TTL ở kho dữ liệu hoặc cơ chế dọn dữ liệu. Cần phân biệt:
+A session typically has a maximum inactivity interval. The repository can use this value to determine when a session expires and, depending on the implementation, configure store TTLs or cleanup mechanisms. Note the distinctions:
 
-- **Giá trị hết hạn của phiên:** quy tắc cho biết một phiên còn hợp lệ hay không.
-- **TTL của bản ghi trong kho:** thời gian dữ liệu được giữ trước khi kho tự loại bỏ hoặc đánh dấu hết hạn.
-- **Dọn dữ liệu vật lý:** tác vụ loại bỏ bản ghi đã hết hạn khỏi bảng hoặc cấu trúc lưu trữ.
+- **Session expiration value:** the rule determining whether a session is still valid.
+- **Record TTL in the store:** how long data is kept before the store automatically removes or marks it expired.
+- **Physical data cleanup:** the job that removes expired records from tables or storage structures.
 
-Các cơ chế này không nhất thiết xảy ra cùng một thời điểm. Với JDBC, bản ghi hết hạn có thể còn tồn tại vật lý cho đến khi tác vụ dọn dữ liệu chạy; điều đó không đồng nghĩa ứng dụng được phép coi phiên đã hết hạn là hợp lệ. Với Redis, TTL có thể làm key tự hết hạn, nhưng ứng dụng vẫn cần xử lý trường hợp không tìm thấy phiên.
+These mechanisms do not necessarily happen at the same instant. With JDBC, an expired record may physically remain until a cleanup task runs; that does not mean the application is allowed to treat an expired session as valid. With Redis, TTL can expire keys automatically, yet the application still needs to handle the session-not-found case.
 
-## 8. Lỗi thường gặp khi nhầm tạo phiên với lưu phiên
+## 8. Common Mistakes When Confusing Session Creation with Saving
 
-### Tạo phiên nhưng không lưu
+### Creating a Session Without Saving
 
-Mã gọi createSession, đặt thuộc tính và trả ID về client mà bỏ qua save. Client gửi ID trong request sau nhưng repository không có phiên để tải. Cách sửa là lưu thành công trước khi công bố ID hoặc dùng SessionRepositoryFilter để quản lý vòng đời qua HttpSession.
+Code calls createSession, sets attributes, and returns the ID to the client while skipping save. The client sends the ID on the next request, but the repository has no session to load. The fix is to save successfully before exposing the ID or use SessionRepositoryFilter to manage the lifecycle via HttpSession.
 
-### Lưu trước rồi tiếp tục thay đổi nhưng không lưu lại
+### Saving First, Then Modifying Again Without Saving
 
-Ứng dụng gọi save, sau đó thay đổi thêm thuộc tính trên cùng đối tượng nhưng không gọi save lần nữa. Những lần đọc sau có thể chỉ nhìn thấy trạng thái đã lưu ở lần trước. Cần lưu sau mỗi nhóm thay đổi cần được giữ lại.
+The application calls save, then modifies more attributes on the same object without calling save again. Subsequent reads may see only the state saved the previous time. You must save after each group of changes that needs to be persisted.
 
-### Cho rằng object được chia sẻ giữa các instance
+### Assuming Objects Are Shared Between Instances
 
-Hai instance cùng dùng một repository không có nghĩa chúng cùng giữ một tham chiếu Java. Instance B phải tải trạng thái qua repository. Nếu A thay đổi object trong bộ nhớ nhưng chưa lưu, B không thể thấy thay đổi đó.
+Two instances sharing a repository does not mean they share a Java reference. Instance B must load state through the repository. If A modifies an object in memory without saving, B cannot see that change.
 
-### Cho rằng save bảo đảm mọi cập nhật đồng thời
+### Assuming save Guarantees All Concurrent Updates
 
-Hai request có thể cùng tải một phiên, cùng sửa một thuộc tính rồi lưu theo thứ tự khác nhau. Kết quả cuối cùng có thể phụ thuộc thứ tự ghi và cách repository xử lý cập nhật. save là thao tác lưu trạng thái phiên; nó không tự biến một chuỗi đọc-sửa-ghi thành thao tác nguyên tử. Với dữ liệu cần tính đúng đắn khi cập nhật đồng thời, dùng giao dịch, lệnh nguyên tử của kho dữ liệu hoặc thiết kế dữ liệu phù hợp.
+Two requests may load the same session, modify the same attribute, and save in different orders. The final outcome may depend on write order and how the repository handles updates. save is an operation that persists session state; it does not automatically turn a read-modify-write sequence into an atomic operation. For data requiring correctness under concurrent updates, use transactions, atomic store commands, or an appropriate data design.
 
-### Dùng repository trong bộ nhớ để kết luận hệ thống nhiều instance hoạt động
+### Using an In-Memory Repository to Conclude Multi-Instance Systems Work
 
-Một bài kiểm thử với repository trong bộ nhớ chỉ xác nhận logic API trong một tiến trình. Nó không xác nhận hai instance có thể chia sẻ session. Kiểm thử tích hợp cần dùng cùng loại kho chia sẻ mà hệ thống dự kiến vận hành, hoặc một cấu hình tương đương.
+A test with an in-memory repository only validates API logic inside a single process. It does not prove two instances can share sessions. Integration testing must use the same kind of shared store the system plans to run, or an equivalent setup.
 
-### Bỏ qua lỗi lưu
+### Ignoring Save Failures
 
-Khi Redis hoặc database không khả dụng, save có thể thất bại. Nếu ứng dụng vẫn gửi session ID như thể phiên đã được lưu, request sau có thể không tìm thấy trạng thái. Cần xử lý lỗi lưu theo chính sách của ứng dụng, ghi log có kiểm soát và phát cảnh báo. Không ghi session ID hoặc dữ liệu nhạy cảm của phiên vào log.
+When Redis or the database is unavailable, save can fail. If the application still sends the session ID as though the session were saved, subsequent requests may fail to find state. Save failures must be handled per application policy, logged cleanly, and alerted on. Do not write session IDs or sensitive session data into logs.
 
-## 9. Kiểm thử sự khác nhau giữa tạo và lưu
+## 9. Testing the Difference Between Creating and Saving
 
-Một bài kiểm thử repository nên kiểm tra riêng từng giai đoạn:
+A repository test should verify each stage separately:
 
-1. Gọi createSession() và đặt một thuộc tính.
-2. Xác nhận mã ứng dụng chưa gọi save ở giai đoạn này.
-3. Gọi save(session).
-4. Dùng findById(session.getId()) để tải phiên.
-5. Kiểm tra thuộc tính đã được lưu.
-6. Thay đổi thuộc tính, gọi save lần nữa và tải lại để xác nhận giá trị mới.
-7. Gọi deleteById rồi xác nhận lần tìm sau không còn trả về phiên.
+1. Call createSession() and set an attribute.
+2. Verify application code has not called save at this stage.
+3. Call save(session).
+4. Use findById(session.getId()) to load the session.
+5. Verify the attribute was saved.
+6. Modify the attribute, call save again, and reload to verify the new value.
+7. Call deleteById, then verify subsequent lookups no longer return the session.
 
-Đối với repository trong bộ nhớ, bài kiểm thử này có thể xác nhận hợp đồng API và cách mã ứng dụng sử dụng save. Để xác nhận tính chia sẻ, cần chạy hai ứng dụng hoặc hai tiến trình kết nối cùng kho dữ liệu:
+For an in-memory repository, this test can verify the API contract and how application code uses save. To confirm sharing across instances, run two applications or two processes connected to the same data store:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Instance A
-    participant R as SessionRepository / kho dùng chung
+    participant R as SessionRepository / shared store
     participant B as Instance B
     A->>R: createSession()
-    R-->>A: Session mới trong bộ nhớ A
+    R-->>A: New Session in A's memory
     A->>A: setAttribute(userId)
     A->>R: save(session)
-    R-->>A: Lưu thành công
+    R-->>A: Save succeeded
     B->>R: findById(sessionId)
-    R-->>B: Dữ liệu phiên đã lưu
-    B->>B: Đọc userId trên object riêng
+    R-->>B: Stored session data
+    B->>B: Read userId on its own object
 ~~~
 
-Một kiểm thử khác nên cố ý bỏ qua save để chứng minh đối tượng mới không tự trở thành dữ liệu dùng chung. Khi kiểm thử repository thật, hãy dọn dữ liệu sau mỗi test, dùng namespace hoặc database riêng cho test và không để các test dùng chung session ID có thể ảnh hưởng lẫn nhau.
+Another test should intentionally omit save to prove that a newly created object does not automatically become shared data. When testing a real repository, clean up data after each test, use a dedicated test namespace or database, and avoid letting tests share session IDs that could interfere with one another.
 
-## 10. Nguyên tắc thiết kế khi sử dụng API
+## 10. Design Principles When Using the API
 
-- Dùng HttpSession và SessionRepositoryFilter cho phần lớn luồng web Servlet; để filter quản lý việc tạo, nạp, lưu, xóa và cookie.
-- Dùng SessionRepository trực tiếp khi thật sự cần thao tác ở mức repository, chẳng hạn một thành phần hạ tầng hoặc tác vụ quản trị phiên. Khi đó phải quản lý tường minh việc lưu sau khi tạo và sau khi cập nhật.
-- Chỉ công bố session ID sau khi phiên đã được lưu thành công và có cơ chế xác thực, bảo vệ cookie hoặc token phù hợp.
-- Lưu lượng và dữ liệu phiên nên nhỏ, có cấu trúc ổn định, tương thích với cơ chế tuần tự hóa của repository. Điều này giúp tránh lỗi khi nhiều phiên bản ứng dụng cùng chạy trong rolling deployment.
-- Đặt TTL phù hợp với yêu cầu bảo mật và nghiệp vụ; không giữ phiên vô hạn để né việc xử lý hết hạn.
-- Xem save là ranh giới ghi dữ liệu, không phải cơ chế đồng bộ tham chiếu Java hoặc khóa giao dịch cho mọi thao tác đồng thời.
-- Kiểm thử cả trường hợp tạo nhưng không lưu, cập nhật nhưng quên lưu, hết hạn, xóa phiên và lỗi kết nối kho.
+- Use HttpSession and SessionRepositoryFilter for most Servlet web flows; let the filter manage creation, loading, saving, deletion, and cookies.
+- Use SessionRepository directly only when you genuinely need repository-level operations, such as an infrastructure component or session administration task. In that case, explicitly manage saving after creation and after updates.
+- Expose a session ID only after the session has been saved successfully and appropriate authentication, cookie protection, or token mechanisms are in place.
+- Keep session traffic and data small, with a stable structure compatible with the repository's serialization mechanism. This helps prevent errors when multiple application versions run simultaneously during rolling deployments.
+- Set a TTL aligned with security and business requirements; do not keep sessions forever to avoid handling expiration.
+- Treat save as a persistence boundary, not a Java reference synchronization mechanism or a transaction lock for all concurrent operations.
+- Test creating without saving, updating without saving, expiration, session deletion, and store connection failures.
 
-Khi nắm rõ ranh giới này, việc sử dụng Spring Session trở nên dễ dự đoán hơn: đối tượng phiên biểu diễn trạng thái trong lần xử lý hiện tại, repository quản lý vòng đời lưu trữ, còn Redis hoặc JDBC giữ dữ liệu để các instance khác có thể tải lại. Tạo phiên là bước khởi đầu của vòng đời; lưu phiên mới làm cho trạng thái đó có thể được truy xuất qua kho dữ liệu.
+Once this boundary is clear, using Spring Session becomes much more predictable: the session object represents state during the current execution, the repository manages the persistence lifecycle, and Redis or JDBC stores data so other instances can load it back. Creating a session is the start of the lifecycle; saving the session makes that state retrievable through the data store.

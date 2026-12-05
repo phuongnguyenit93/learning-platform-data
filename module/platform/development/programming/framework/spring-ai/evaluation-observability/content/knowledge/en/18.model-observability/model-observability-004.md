@@ -1,80 +1,80 @@
-# Quan sát mô hình: Đọc token đầu vào, đầu ra và tổng mức sử dụng
+# Model Observability: Reading Input, Output, and Total Token Usage
 
-## 1. Vì sao token usage quan trọng?
+## 1. Why Does Token Usage Matter?
 
-Một ứng dụng Spring AI có thể đưa vào mô hình nhiều dữ liệu hơn câu hỏi mà người dùng nhìn thấy: system prompt, lịch sử hội thoại, các chunk RAG, khai báo công cụ và tool results. Khi mô hình trả lời, provider cũng có thể tính token cho nội dung đầu ra, lời gọi công cụ, phần suy luận hoặc dữ liệu đa phương thức.
+A Spring AI application can feed far more data to a model than the question visible to the user: system prompts, conversation history, RAG chunks, tool declarations, and tool results. When the model responds, the provider may also bill tokens for generated output, tool calls, reasoning steps, or multimodal data.
 
-Muốn đánh giá thay đổi của prompt, model hay pipeline, cần quan sát ít nhất ba đại lượng:
+To evaluate changes to a prompt, model, or pipeline, you need to observe at least three quantities:
 
-- **Input tokens / prompt tokens:** lượng token được provider ghi nhận ở đầu vào của lời gọi.
-- **Output tokens / completion tokens:** lượng token được provider ghi nhận cho phần sinh kết quả.
-- **Total tokens:** tổng mức tiêu thụ được Spring AI hoặc provider báo cho lời gọi/trao đổi.
+- **Input tokens / prompt tokens:** tokens recorded by the provider for the call's input.
+- **Output tokens / completion tokens:** tokens recorded by the provider for the generated output.
+- **Total tokens:** total consumption reported by Spring AI or the provider for the call or exchange.
 
-Ví dụ mô phỏng một lượt hỏi đáp RAG:
+Simulated example of a RAG Q&A turn:
 
 ~~~text
-Câu hỏi và yêu cầu hệ thống:        180 token
-Ngữ cảnh từ retriever:             900 token
-Lịch sử và dữ liệu khác:           120 token
--------------------------------------------
-Input tokens:                    1.200 token
-Output tokens:                     160 token
-Total tokens:                    1.360 token
+Question and system instructions:     180 tokens
+Context from retriever:               900 tokens
+History and other data:               120 tokens
+------------------------------------------------
+Input tokens:                       1,200 tokens
+Output tokens:                        160 tokens
+Total tokens:                       1,360 tokens
 ~~~
 
-**Các số trên chỉ để minh họa**, không phải kết quả tokenizer hoặc benchmark. Số token không thể được suy ra chính xác bằng cách đếm ký tự, từ hay dòng trong Markdown.
+**These numbers are illustrative only**, not tokenizer output or benchmark results. Token counts cannot be inferred accurately by counting characters, words, or lines in Markdown.
 
-Bài học thuộc chương **Quan sát mô hình** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module kết hợp dataset, đánh giá relevance, fact checking, kiểm thử RAG/tool calling với metrics, traces, chi phí và độ trễ để truy nguyên nguyên nhân suy giảm chất lượng qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Model Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. The module combines datasets, relevance evaluation, fact checking, and RAG/tool-calling testing with metrics, traces, cost, and latency to trace the root causes of quality regressions across prompt, model, and pipeline versions.
 
-**Mục tiêu:**
+**Objectives:**
 
-1. Đọc `ChatResponseMetadata.getUsage()` và hiểu ba phương thức `getPromptTokens()`, `getCompletionTokens()`, `getTotalTokens()`.
-2. Phân biệt usage thiếu, bằng 0, có một phần và được tổng hợp qua nhiều model calls.
-3. Đọc cache read/write, `getNativeUsage()` và giới hạn của chúng theo provider.
-4. Tránh cộng trùng các lượt tool calling, stream chunks và metric có nhãn `total`.
-5. Tạo dashboard Prometheus cho token usage và nhận diện missing usage.
-6. Ước lượng chi phí theo model/đơn giá mà không nhầm tổng token với hóa đơn.
-7. Liên kết token với latency, quality metrics và phiên bản RAG/evaluation.
+1. Read `ChatResponseMetadata.getUsage()` and understand `getPromptTokens()`, `getCompletionTokens()`, and `getTotalTokens()`.
+2. Distinguish missing usage, zero usage, partial usage, and usage aggregated across multiple model calls.
+3. Read cache read/write tokens, `getNativeUsage()`, and their provider-specific limitations.
+4. Avoid double-counting tool-calling loops, stream chunks, and `total`-labeled metrics.
+5. Build Prometheus dashboards for token usage and detect missing usage.
+6. Estimate costs by model/unit price without confusing total tokens with an invoice.
+7. Correlate tokens with latency, quality metrics, and RAG/evaluation versions.
 
-## 2. Những điều token không đo trực tiếp
+## 2. What Tokens Do Not Measure Directly
 
-| Khái niệm | Đơn vị | Phản ánh | Không đồng nghĩa |
+| Concept | Unit | Reflects | Not Equivalent To |
 | --- | --- | --- | --- |
-| Ký tự trong câu hỏi | Code unit hoặc ký tự Unicode | Độ dài văn bản | Prompt tokens |
-| Số từ | Từ ngôn ngữ tự nhiên | Độ dài diễn đạt | Tokenizer của provider |
-| Prompt tokens | Token theo model/provider | Đầu vào lời gọi | Chỉ văn bản của user |
-| Completion tokens | Token theo model/provider | Đầu ra lời gọi | Chỉ text hiển thị |
-| Total tokens | Theo usage schema | Tổng mức sử dụng | Số API requests |
-| Model operations | Số `ChatModel` calls | Hoạt động model | Số câu hỏi người dùng |
-| User requests | Số yêu cầu sản phẩm | Lưu lượng nghiệp vụ | Số tool loops hoặc retries |
+| Characters in the question | Code units or Unicode characters | Text length | Prompt tokens |
+| Word count | Natural language words | Phrasing length | Provider's tokenizer |
+| Prompt tokens | Tokens per model/provider | Call input | Only the user's text |
+| Completion tokens | Tokens per model/provider | Call output | Only displayed text |
+| Total tokens | Per usage schema | Total consumption | Number of API requests |
+| Model operations | Count of `ChatModel` calls | Model activity | Number of user questions |
+| User requests | Product-level requests | Business traffic | Number of tool loops or retries |
 
-Một câu tiếng Việt có thể được tokenizer của hai model chia khác nhau. Token output cũng có thể gồm tool-call arguments hoặc token đặc thù mà người dùng không nhìn thấy dưới dạng một đoạn text.
+A Vietnamese sentence may be split differently by two models' tokenizers. Output tokens can also include tool-call arguments or special tokens that the user never sees as a rendered text block.
 
-### 2.1. Input thường gồm những thành phần nào?
+### 2.1. What Does Input Typically Include?
 
-Tùy provider và cách xây prompt:
+Depending on the provider and how the prompt is built:
 
-- System instructions và các messages của hội thoại.
-- Retrieval context đã đưa vào lượt RAG.
-- Chat history/memory thực sự được gắn vào prompt.
-- Tool definitions, function schemas và tool results.
-- Trường dữ liệu có cấu trúc, hoặc multimodal input nếu model hỗ trợ.
+- System instructions and conversation messages.
+- Retrieval context injected into the RAG turn.
+- Chat history/memory actually attached to the prompt.
+- Tool definitions, function schemas, and tool results.
+- Structured data fields, or multimodal inputs if supported by the model.
 
-**Không lấy riêng độ dài user question làm input token count.** Một câu hỏi 30 token có thể đi cùng context 4.000 token và danh sách tool schemas dài. Ngược lại, sự tăng token có thể do memory, không phải do retriever.
+**Never take user question length alone as the input token count.** A 30-token question can travel alongside 4,000 tokens of context and a long list of tool schemas. Conversely, a token spike might come from chat memory rather than the retriever.
 
-### 2.2. Output tokens có thể khác số token của câu trả lời cuối
+### 2.2. Output Tokens Can Differ from Final Answer Tokens
 
-Trong một vòng gọi công cụ, model đầu tiên có thể sinh chỉ dẫn gọi tool; lời gọi tiếp theo mới tạo câu trả lời cuối. Tổng output tokens của vòng này có thể lớn hơn token ước lượng của đoạn trả lời hiển thị. Các model có reasoning tokens hoặc output đặc thù còn có cách accounting riêng của provider.
+In a tool-calling loop, the first model turn may generate tool-invocation instructions; only a later call produces the final answer. Total output tokens for the loop can exceed the estimated tokens of the displayed reply. Models with reasoning tokens or specialized outputs also follow provider-specific accounting rules.
 
-Không suy diễn `outputTokens=0` chỉ vì phần text hiển thị rỗng. Trước hết phải xem provider usage và trạng thái gọi mô hình.
+Do not infer `outputTokens=0` merely because displayed text is empty. First inspect provider usage and the model call outcome.
 
-## 3. Đường đi của Usage trong Spring AI
+## 3. How Usage Flows in Spring AI
 
-Spring AI 2.1.0 chuẩn hóa việc đọc usage qua `org.springframework.ai.chat.metadata.Usage` được trả trong metadata của `ChatResponse`.
+Spring AI 2.1.0 standardizes reading usage via `org.springframework.ai.chat.metadata.Usage` returned in `ChatResponse` metadata.
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi + history + RAG context"] --> P["Prompt"]
+    Q["Question + history + RAG context"] --> P["Prompt"]
     P --> M["ChatModel.call(prompt)"]
     M --> PR["Provider / model"]
     PR --> RES["ChatResponse"]
@@ -89,18 +89,18 @@ flowchart TD
     OBS --> COUNTER["gen_ai.client.token.usage"]
 ~~~
 
-| Phương thức trong `Usage` | Ý nghĩa | Kiểu |
+| Method on `Usage` | Meaning | Type |
 | --- | --- | --- |
-| `getPromptTokens()` | Token đầu vào | `Integer` |
-| `getCompletionTokens()` | Token đầu ra | `Integer` |
-| `getTotalTokens()` | Tổng tokens | `Integer` |
-| `getCacheReadInputTokens()` | Số token đầu vào đọc từ prompt cache khi có | `Long`, có thể `null` |
-| `getCacheWriteInputTokens()` | Số token đầu vào ghi vào prompt cache khi có | `Long`, có thể `null` |
-| `getNativeUsage()` | Object usage gốc của provider | `Object`, có thể `null` |
+| `getPromptTokens()` | Input tokens | `Integer` |
+| `getCompletionTokens()` | Output tokens | `Integer` |
+| `getTotalTokens()` | Total tokens | `Integer` |
+| `getCacheReadInputTokens()` | Input tokens read from prompt cache when available | `Long`, nullable |
+| `getCacheWriteInputTokens()` | Input tokens written to prompt cache when available | `Long`, nullable |
+| `getNativeUsage()` | Provider's native usage object | `Object`, nullable |
 
-`getTotalTokens()` có cách tính mặc định từ prompt và completion tokens; tùy implementation cũng có thể phản ánh tổng do provider báo. Dữ liệu usage phản ánh **quy ước accounting của provider**, không phải phép đo khách quan về chất lượng câu trả lời.
+`getTotalTokens()` has a default calculation from prompt and completion tokens; depending on the implementation, it may also reflect a provider-reported total. Usage data reflects the **provider's accounting conventions**, not an objective measure of answer quality.
 
-### 3.1. Ví dụ Java với ChatModel
+### 3.1. Java Example with ChatModel
 
 ~~~java
 import org.springframework.ai.chat.metadata.Usage;
@@ -120,13 +120,13 @@ public final class ModelUsageInspector {
         ChatResponse response = model.call(new Prompt(question));
 
         if (response == null || response.getMetadata() == null) {
-            System.out.println("Không có ChatResponse metadata");
+            System.out.println("No ChatResponse metadata");
             return;
         }
 
         Usage usage = response.getMetadata().getUsage();
         if (usage == null) {
-            System.out.println("Không có usage để đọc");
+            System.out.println("No usage available to read");
             return;
         }
 
@@ -141,18 +141,18 @@ public final class ModelUsageInspector {
 }
 ~~~
 
-Đây là **ví dụ API**, chưa phải code đã chạy với provider. Khi ứng dụng dùng Spring Boot, có thể inject một bean `ChatModel` đã cấu hình; phải có API key/endpoint hợp lệ mới gọi model thật.
+This is an **API example**, not code already executed against a provider. In a Spring Boot application, you can inject a configured `ChatModel` bean; a valid API key/endpoint is required to call a real model.
 
-### 3.2. Đọc usage từ ChatClient
+### 3.2. Reading Usage from ChatClient
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.metadata.Usage;
 
-// chatClient là ChatClient đã cấu hình.
+// chatClient is a configured ChatClient.
 ChatResponse response = chatClient.prompt()
-        .user("Thời hạn đổi trả đơn online là bao lâu?")
+        .user("What is the return window for online orders?")
         .call()
         .chatResponse();
 
@@ -166,29 +166,29 @@ if (response != null && response.getMetadata() != null) {
 }
 ~~~
 
-Chọn `chatResponse()` để giữ metadata. Lời gọi `call().content()` chỉ trả văn bản, không cung cấp trực tiếp `ChatResponseMetadata` cho tầng code hiện tại. `ChatClient.call()` đơn thuần chưa kích hoạt model cho đến khi dùng terminal method như `chatResponse()` hoặc `content()`.
+Choose `chatResponse()` to preserve metadata. Calling `call().content()` returns only text and does not directly expose `ChatResponseMetadata` to the caller. `ChatClient.call()` alone does not trigger the model until a terminal method such as `chatResponse()` or `content()` is invoked.
 
-## 4. Tổng token: khi nào được cộng, khi nào không?
+## 4. Total Tokens: When to Add, When Not To
 
-Một tổng chuẩn thường được hiểu là:
+A standard total is typically understood as:
 
 ~~~text
 total = input + output
 ~~~
 
-Ví dụ:
+Example:
 
-| Phần | Số token |
+| Part | Token Count |
 | --- | ---: |
-| Input | 1.200 |
+| Input | 1,200 |
 | Output | 160 |
-| **Total** | **1.360** |
+| **Total** | **1,360** |
 
-Lỗi phổ biến là lấy `input + output + total`, tạo kết quả 2.720 — **gấp đôi** mức sử dụng thực tế trong ví dụ.
+A common mistake is summing `input + output + total`, yielding 2,720 — **double** the actual usage in the example.
 
-### 4.1. Nếu các số không khớp?
+### 4.1. What If the Numbers Do Not Add Up?
 
-Giả sử provider báo:
+Suppose a provider reports:
 
 ~~~text
 input  = 900
@@ -196,43 +196,43 @@ output = 100
 total  = 1050
 ~~~
 
-Không nên tự sửa thành 1.000 trước khi kiểm tra. Có thể có khác biệt schema, usage đa phương thức, dữ liệu được tổng hợp không cùng cấp, hoặc adapter có logic bổ sung.
+Do not manually "fix" it to 1,000 before investigating. There may be schema differences, multimodal usage, data aggregated across mismatched levels, or extra adapter logic.
 
-Cách điều tra:
+How to investigate:
 
-1. Xác nhận ba giá trị thuộc **cùng model call/response**.
-2. Kiểm tra chúng là **mỗi lượt** hay **tổng của một vòng ChatClient**.
-3. Đọc usage gốc của provider nếu có.
-4. Kiểm tra provider có tính cached/reasoning tokens theo quy tắc đặc thù không.
-5. Xác minh response không phải chunk stream bị cộng lặp.
-6. Lưu version Spring AI, SDK, provider/model và thời điểm.
+1. Confirm all three values belong to the **same model call/response**.
+2. Check whether they are **per-turn** or an **aggregate of a ChatClient loop**.
+3. Inspect the provider's native usage if available.
+4. Check whether the provider accounts for cached/reasoning tokens under special rules.
+5. Verify the response is not stream chunks summed repeatedly.
+6. Record the Spring AI version, SDK, provider/model, and timestamp.
 
-Chỉ sau khi xác minh mới quyết định có lỗi adapter hay không. **Không âm thầm điều chỉnh usage** để bảng tổng trông hợp lý.
+Only after verifying should you decide whether an adapter bug exists. **Never silently adjust usage** just to make summary tables look tidy.
 
-### 4.2. Phân biệt số liệu provider và số liệu ước lượng
+### 4.2. Distinguishing Provider-Reported vs. Estimated Numbers
 
-`Usage` là metadata Spring AI lấy từ provider/adapter. Nếu một provider không báo usage, bạn có thể dùng tokenizer để **ước lượng** nhưng phải gắn nhãn `ESTIMATED`, không ghi thành `PROVIDER_REPORTED`. Ước lượng có thể sai khi prompt chứa tool schemas, multimodal hay token accounting đặc thù.
+`Usage` is metadata Spring AI receives from the provider/adapter. If a provider does not report usage, you can use a tokenizer to **estimate**, but you must tag it `ESTIMATED` rather than `PROVIDER_REPORTED`. Estimates can be inaccurate when prompts include tool schemas, multimodal inputs, or special token accounting.
 
-## 5. Không có usage khác với 0 token
+## 5. Missing Usage Is Not Zero Tokens
 
-Khi xây dashboard, cần phân biệt những tình huống sau:
+When building dashboards, distinguish the following cases:
 
-| Trường hợp | Ý nghĩa cần báo cáo |
+| Case | Meaning to Report |
 | --- | --- |
-| Không có `ChatResponse` vì timeout/exception | Usage chưa xác định; cần trạng thái lỗi model riêng |
-| `ChatResponseMetadata` rỗng | Thiếu metadata |
-| `getUsage() == null` | Không có usage được báo |
-| `getUsage() instanceof EmptyUsage` | `EmptyUsage` trả các số 0, có thể là placeholder thiếu dữ liệu |
-| `getPromptTokens() == null` | Không có số token đầu vào |
-| `getCompletionTokens() == null` | Không có số token đầu ra |
-| Provider báo 0 có bằng chứng | Cần giải thích theo API provider, không tự gán là missing |
-| Stream bị hủy trước khi có usage | Usage có thể thiếu hoặc chưa đầy đủ |
+| No `ChatResponse` due to timeout/exception | Usage undetermined; requires a separate model error status |
+| `ChatResponseMetadata` is empty | Missing metadata |
+| `getUsage() == null` | No usage reported |
+| `getUsage() instanceof EmptyUsage` | `EmptyUsage` returns zeros, which can be a missing-data placeholder |
+| `getPromptTokens() == null` | Input token count unavailable |
+| `getCompletionTokens() == null` | Output token count unavailable |
+| Provider reports 0 with evidence | Explain per provider API rather than labeling as missing |
+| Stream canceled before usage arrived | Usage may be missing or incomplete |
 
-Trong Spring AI có implementation `EmptyUsage` trả 0 ở các getter. Nếu chỉ dựa trên `getTotalTokens()==0`, có thể nhầm placeholder “không có thông tin” với **lượt gọi thật sự tiêu 0 token**.
+Spring AI includes an `EmptyUsage` implementation whose getters return 0. Relying solely on `getTotalTokens()==0` can confuse a "no data available" placeholder with **a call that genuinely consumed 0 tokens**.
 
-### 5.1. Java: tạo bản ghi phân loại usage
+### 5.1. Java: Creating a Classified Usage Record
 
-Đoạn code sau **do ứng dụng tự định nghĩa**, không phải API có sẵn của Spring AI. Nó giữ nguyên `null` khi thiếu dữ liệu:
+The snippet below is **application-defined**, not a built-in Spring AI API. It preserves `null` when data is missing:
 
 ~~~java
 import org.springframework.ai.chat.metadata.EmptyUsage;
@@ -287,9 +287,9 @@ public final class UsageReader {
 }
 ~~~
 
-`REPORTED` chỉ có nghĩa cả ba trường tồn tại, **không chứng minh** provider độc lập đã báo cả ba hay các giá trị chắc chắn chính xác. Nếu dự án cần kiểm toán billing, còn phải lưu nguồn usage, raw provider response và chính sách retention phù hợp.
+`REPORTED` only means all three fields exist; it **does not prove** the provider independently reported all three or that the numbers are guaranteed accurate. If a project needs billing audits, also store the usage source, raw provider response, and appropriate retention policies.
 
-### 5.2. Unit test không cần gọi mô hình
+### 5.2. Unit Test Without Calling a Model
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -325,29 +325,29 @@ class UsageReaderTest {
 }
 ~~~
 
-Kết quả test chỉ xác nhận **đường xử lý Java**; nó không xác nhận một provider thực sự đã gửi token chính xác. Với Spring AI dependency khác phiên bản, kiểm tra lại constructor `DefaultUsage` và kiểu `Usage` tương ứng trước khi sao chép.
+Test results only verify the **Java handling path**; they do not verify that a real provider actually sent accurate tokens. For a different Spring AI dependency version, re-check the `DefaultUsage` constructor and corresponding `Usage` types before copying.
 
-## 6. Cache tokens: đọc/ghi và nguy cơ cộng trùng
+## 6. Cache Tokens: Reads/Writes and Double-Counting Risk
 
-Prompt caching có thể giúp giảm latency hoặc chi phí khi các đoạn prompt được tái sử dụng. Spring AI 2.1.0 cung cấp accessor chung:
+Prompt caching can reduce latency or cost when prompt prefixes are reused. Spring AI 2.1.0 provides portable accessors:
 
 ~~~java
 Long cacheRead = usage.getCacheReadInputTokens();
 Long cacheWrite = usage.getCacheWriteInputTokens();
 ~~~
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Note |
 | --- | --- | --- |
-| `cacheRead` | Token đầu vào được đọc từ cache theo provider | Có thể được tính phí mức khác |
-| `cacheWrite` | Token đầu vào được ghi vào cache | Có thể chịu giá tạo cache |
-| `null` | Không hỗ trợ hoặc không có báo cáo phù hợp | Không có nghĩa bằng 0 |
-| `0` | Provider/adapter ghi 0 | Cần biết có thật sự hỗ trợ metric không |
+| `cacheRead` | Input tokens read from cache per provider | May be billed at a different rate |
+| `cacheWrite` | Input tokens written to cache | May incur a cache-creation price |
+| `null` | Unsupported or not reported | Does not mean 0 |
+| `0` | Provider/adapter recorded 0 | Check whether the metric is actually supported |
 
-Theo bảng hỗ trợ trong tài liệu Spring AI 2.1.0, ví dụ Anthropic và AWS Bedrock hỗ trợ cache read/write, OpenAI và Google Gemini có cache read qua adapter được mô tả. Điều này **phụ thuộc phiên bản** và không nói provider nhất thiết luôn có cache hit.
+According to the support matrix in the Spring AI 2.1.0 documentation, for example Anthropic and AWS Bedrock support cache read/write, while OpenAI and Google Gemini expose cache read via documented adapters. This is **version-dependent** and does not mean a provider will always produce cache hits.
 
-### 6.1. Cache read thường không phải token bổ sung
+### 6.1. Cache Reads Are Usually Not Additional Tokens
 
-Ví dụ:
+Example:
 
 ~~~text
 Input tokens:                  1200
@@ -356,13 +356,13 @@ Total tokens:                  1360
 Cached input tokens read:       800
 ~~~
 
-Không tự tính tổng là `1360 + 800 = 2160`. Với nhiều provider, cached input là một **phần của input** được định giá khác. Nếu adapter/provider có semantics khác, cần xem tài liệu usage và hóa đơn để biết chính xác.
+Do not compute a sum like `1360 + 800 = 2160`. For many providers, cached input is a **subset of input** billed at a different rate. If an adapter/provider has different semantics, consult its usage docs and invoices to confirm.
 
-Tương tự, không tự cộng `cacheWrite` vào input token đã báo. Một số provider tính cache creation bằng cơ chế riêng; quy tắc tính giá phải được xác nhận trước khi ước lượng tiền.
+Similarly, do not blindly add `cacheWrite` on top of reported input tokens. Some providers price cache creation with separate mechanisms; confirm pricing rules before estimating cost.
 
-### 6.2. Không lấy phép trừ làm mặc định cho mọi provider
+### 6.2. Do Not Assume Subtraction Works Across All Providers
 
-Đôi khi công thức chi phí là:
+Sometimes a cost formula looks like:
 
 ~~~text
 input_cost =
@@ -371,23 +371,23 @@ input_cost =
   + cache_write_tokens   * cache_write_rate
 ~~~
 
-Nhưng đây là **khung tư duy**, chỉ dùng được nếu các nhóm tokens không chồng lấp và provider xác nhận cách tách. Không tự tạo `uncached_input_tokens = input - cache_read - cache_write` cho mọi model khi chưa biết cache accounting.
+However, this is a **mental framework** that only works if token groups are disjoint and the provider confirms that split. Do not invent `uncached_input_tokens = input - cache_read - cache_write` for every model without verifying cache accounting.
 
-## 7. Native usage: dữ liệu chi tiết theo provider
+## 7. Native Usage: Provider-Specific Granular Data
 
-`Usage.getNativeUsage()` cho phép lấy object usage đặc thù từ SDK khi còn tồn tại. Ngoài input/output tiêu chuẩn, provider có thể báo:
+`Usage.getNativeUsage()` lets you access the SDK's native usage object when present. Beyond standard input/output, a provider may report:
 
-- Cached tokens theo kiểu riêng.
-- Reasoning tokens trong completion.
-- Audio hoặc multimodal tokens.
-- Token được chấp nhận/từ chối trong một số chế độ tạo sinh.
-- Các nhóm usage khác có ảnh hưởng định giá.
+- Provider-specific cached tokens.
+- Reasoning tokens in completion.
+- Audio or multimodal tokens.
+- Accepted/rejected tokens in certain generation modes.
+- Other usage breakdowns that impact pricing.
 
-Tài liệu Spring AI 2.1.0 đưa ra ví dụ với OpenAI Java SDK:
+The Spring AI 2.1.0 documentation gives an example using the OpenAI Java SDK:
 
 ~~~java
-// Phần này chỉ áp dụng nếu native usage là CompletionUsage
-// từ OpenAI SDK tương ứng, không phải mọi provider.
+// Applies only if native usage is CompletionUsage
+// from the corresponding OpenAI SDK, not every provider.
 if (usage.getNativeUsage()
         instanceof com.openai.models.completions.CompletionUsage nativeUsage) {
 
@@ -401,33 +401,33 @@ if (usage.getNativeUsage()
 }
 ~~~
 
-**Không cast mù quáng** native usage của Anthropic, Ollama hoặc gateway thành OpenAI SDK object. Object native có thể khác loại hoặc là `null`. Khi nâng SDK/provider, cũng cần đối chiếu field names và types.
+**Never blindly cast** native usage from Anthropic, Ollama, or a gateway to an OpenAI SDK object. The native object can be a different type or `null`. When upgrading SDKs/providers, re-verify field names and types as well.
 
-### 7.1. Dữ liệu chuẩn và dữ liệu gốc phục vụ hai mục tiêu
+### 7.1. Portable Data and Native Data Serve Two Purposes
 
-| Mục đích | Nguồn nên dùng |
+| Purpose | Recommended Source |
 | --- | --- |
-| So sánh tổng input/output nhiều provider | Các getter tiêu chuẩn của `Usage` |
-| Đọc cache portable | Các getter cache của `Usage` khi hỗ trợ |
-| Điều tra reasoning/audio tokens | Native usage phù hợp provider |
-| Chi phí theo loại token | Usage và quy tắc billing chính thức |
-| Benchmark trên cùng dataset | Usage + model/prompt versions + quality labels |
+| Comparing total input/output across providers | Standard `Usage` getters |
+| Reading portable cache counts | `Usage` cache getters when supported |
+| Investigating reasoning/audio tokens | Provider-specific native usage |
+| Cost by token category | Usage plus official billing rules |
+| Benchmarking on the same dataset | Usage + model/prompt versions + quality labels |
 
-Đừng cố thay hoàn toàn số liệu usage chuẩn bằng native object khi hệ thống dùng nhiều provider; phần native có thể không ghép được giữa các calls.
+Do not try to replace standard usage metrics entirely with native objects in a multi-provider system; native shapes may not merge cleanly across calls.
 
-## 8. Vòng tool calling: usage cuối có thể đã được cộng dồn
+## 8. Tool-Calling Loops: Final Usage May Already Be Aggregated
 
-Trong Spring AI 2.1.0, `ChatClient` khi điều phối **tool-calling loop** có thể gọi `ChatModel` nhiều lần rồi mới tạo câu trả lời cuối. Tài liệu nêu `response.getMetadata().getUsage()` của ChatClient response đã là usage **cộng dồn qua tất cả model calls** trong trao đổi đó.
+In Spring AI 2.1.0, when `ChatClient` orchestrates a **tool-calling loop**, it may invoke `ChatModel` multiple times before producing the final answer. The documentation states that `response.getMetadata().getUsage()` on the ChatClient response already holds the **aggregated usage across all model calls** in that exchange.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant CC as ChatClient
     participant M as ChatModel
     participant T as Tool
-    U->>CC: Hỏi trạng thái đơn
+    U->>CC: Ask order status
     CC->>M: Model call #1
-    M-->>CC: Gọi tool + usage #1
+    M-->>CC: Call tool + usage #1
     CC->>T: getOrderStatus
     T-->>CC: Tool result
     CC->>M: Model call #2
@@ -435,125 +435,125 @@ sequenceDiagram
     CC-->>U: ChatResponse + aggregate usage
 ~~~
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Cấp | Input | Output | Total |
+| Level | Input | Output | Total |
 | --- | ---: | ---: | ---: |
 | Model call #1 | 500 | 50 | 550 |
 | Model call #2 | 800 | 120 | 920 |
 | **ChatClient aggregate** | **1300** | **170** | **1470** |
 
-Nếu cần tổng token của **một trao đổi ChatClient**, dùng 1470. **Không cộng tiếp 550 và 920 vào 1470**, vì hai lượt đó đã được tính.
+If you need the total tokens for **one ChatClient exchange**, use 1470. **Do not add 550 and 920 on top of 1470**, because those two turns are already included.
 
-### 8.1. Vì sao native usage có thể bằng null sau tool loop?
+### 8.1. Why Can Native Usage Be Null After a Tool Loop?
 
-Spring AI có `UsageCalculator` để gộp các token tiêu chuẩn và cache counters. Nhưng object native của provider không thể gộp xuyên nhiều phản hồi một cách tổng quát. Khi `ChatClient` đã tổng hợp usage nhiều model calls, **`getNativeUsage()` trả `null`** theo tài liệu.
+Spring AI uses `UsageCalculator` to aggregate standard tokens and cache counters. However, provider-specific native objects cannot be merged generically across multiple responses. When `ChatClient` aggregates usage across multiple model calls, **`getNativeUsage()` returns `null`** according to the documentation.
 
-Do đó:
+Therefore:
 
 ~~~text
-aggregate.getPromptTokens()      = có thể là tổng input
-aggregate.getCompletionTokens()  = có thể là tổng output
-aggregate.getTotalTokens()       = có thể là tổng của toàn loop
-aggregate.getNativeUsage()       = null sau multi-call aggregate
+aggregate.getPromptTokens()      = may be the input sum
+aggregate.getCompletionTokens()  = may be the output sum
+aggregate.getTotalTokens()       = may be the sum for the entire loop
+aggregate.getNativeUsage()       = null after multi-call aggregate
 ~~~
 
-**Native null không có nghĩa usage tiêu chuẩn bị thiếu.** Nếu cần native usage cho từng lượt, thu trực tiếp ở từng `ChatModel` call, rồi gắn vào các events riêng của workflow.
+**A null native object does not mean standard usage is missing.** If you need native usage per turn, collect it directly on each `ChatModel` call and attach it to separate workflow events.
 
-### 8.2. Chọn đúng cấp tổng hợp
+### 8.2. Choosing the Right Aggregation Level
 
-| Cấp | Mẫu số | Cách đo |
+| Level | Denominator | How to Measure |
 | --- | --- | --- |
-| **Model call** | Một lời gọi model | Usage của provider cho lượt đó |
-| **ChatClient exchange** | Một vòng trao đổi, có thể chứa tool calls | Usage đã tổng hợp của ChatClient |
-| **Evaluation case** | Một case có answer, judge, RAG/tools | Tổng do ứng dụng định nghĩa từ các phần không chồng lấp |
-| **Batch/dataset** | Nhiều case | Cộng các case đã đo đủ; báo cáo missing |
+| **Model call** | One model invocation | Provider usage for that turn |
+| **ChatClient exchange** | One exchange, possibly containing tool calls | ChatClient's aggregated usage |
+| **Evaluation case** | One case with answer, judge, RAG/tools | Application-defined sum of non-overlapping parts |
+| **Batch/dataset** | Multiple cases | Sum fully measured cases; report missing |
 
-Khi một case gọi thêm `RelevancyEvaluator` hoặc fact checker sau khi trả lời, lượt judge **không mặc nhiên nằm trong usage của answer ChatClient**. Để tính toàn bộ chi phí case, tính các thành phần riêng theo `workflow_role=answer`, `judge`, `embedding` ... rồi tổng hợp **không trùng lặp**.
+When a case also invokes `RelevancyEvaluator` or a fact checker after answering, the judge turn is **not automatically included in the answer ChatClient's usage**. To compute total case cost, track components separately by `workflow_role=answer`, `judge`, `embedding`, etc., and sum them **without overlap**.
 
-## 9. Streaming: không cộng tokens của từng chunk một cách máy móc
+## 9. Streaming: Do Not Mechanically Sum Tokens from Every Chunk
 
-Với `ChatClient.stream().chatResponse()`, ứng dụng nhận một `Flux<ChatResponse>`. Các event có thể mang một phần text hoặc metadata, và usage có thể xuất hiện khác nhau theo provider/adapter.
+With `ChatClient.stream().chatResponse()`, the application receives a `Flux<ChatResponse>`. Events may carry partial text or metadata, and usage can arrive differently depending on the provider/adapter.
 
-**Không làm như sau:**
+**Do not do this:**
 
 ~~~java
-// Phản ví dụ: có thể NullPointerException hoặc đếm trùng
-// nếu provider phát số usage cộng dồn ở nhiều chunk.
+// Anti-pattern: can throw NullPointerException or double-count
+// if the provider emits cumulative usage across multiple chunks.
 long total = chunks.stream()
         .mapToLong(c -> c.getMetadata()
                 .getUsage().getTotalTokens())
         .sum();
 ~~~
 
-Đây là code **sai về giả định**, không phải ví dụ sử dụng được. Một số chunk có thể không có metadata; số usage cuối có thể không phải phần tăng mới cho từng chunk.
+This code rests on **false assumptions**, not a working example. Some chunks may lack metadata; the trailing usage figure may be cumulative rather than an incremental delta per chunk.
 
-### 9.1. Cách xử lý an toàn
+### 9.1. Safe Handling Approach
 
-1. Dùng `Flux<ChatResponse>` thay cho `Flux<String>` khi cần metadata.
-2. Kiểm tra provider/SDK có gửi usage vào chunk cuối hay không.
-3. Ưu tiên response đã tổng hợp bởi API/aggregator được hỗ trợ, nếu có.
-4. Nếu tự gom, định nghĩa rõ logic xác định usage của **toàn lượt**, tránh cộng cùng tổng nhiều lần.
-5. Với stream bị `CANCEL` hoặc `ON_ERROR`, ghi thiếu/chưa đầy đủ thay vì gán token bằng 0.
-6. Đối chiếu provider billing khi đòi hỏi thông tin chi phí chính xác.
+1. Use `Flux<ChatResponse>` instead of `Flux<String>` when metadata is needed.
+2. Check whether the provider/SDK sends usage on the final chunk.
+3. Prefer responses aggregated by a supported API/aggregator when available.
+4. If aggregating manually, explicitly define how **whole-turn usage** is extracted so totals are never added multiple times.
+5. For `CANCEL` or `ON_ERROR` streams, record missing/incomplete rather than assigning 0 tokens.
+6. Reconcile with provider billing when exact cost numbers are required.
 
-Đo `time to first token` hoặc full-stream latency là việc khác với đọc token usage. Một stream xuất text sớm không có nghĩa đã biết tổng tokens trước khi luồng kết thúc.
+Measuring `time to first token` or full-stream latency is separate from reading token usage. Emitting text early in a stream does not mean total tokens are known before the stream finishes.
 
-### 9.2. Lượt stream bị hủy có thể vẫn bị tính phí
+### 9.2. Canceled Streams May Still Be Billed
 
-Một client cancel giữa chừng có thể không bao giờ nhận usage đầy đủ, dù provider đã xử lý prompt và sinh một phần output. Đừng lấy số ký tự đã hiển thị làm số token chắc chắn được tính phí.
+A client canceling mid-stream may never receive full usage, even though the provider already processed the prompt and generated partial output. Never treat rendered character count as the exact number of billed tokens.
 
 ~~~text
 streamStatus = CANCELLED
 usageStatus = UNKNOWN_OR_PARTIAL
-providerInvoice = cần đối chiếu nếu có yêu cầu kiểm toán
+providerInvoice = requires reconciliation if auditing is needed
 ~~~
 
-Các tên trạng thái là **quy ước ứng dụng minh họa**, không phải enum Spring AI.
+These status names are **illustrative application conventions**, not Spring AI enums.
 
-## 10. Token usage trong Micrometer và Prometheus
+## 10. Token Usage in Micrometer and Prometheus
 
-Spring AI cung cấp metric `gen_ai.client.token.usage` cho các model calls được instrument. Trong Prometheus, counter thường xuất dưới tên:
+Spring AI provides the `gen_ai.client.token.usage` metric for instrumented model calls. In Prometheus, the counter is typically exported as:
 
 ~~~text
 gen_ai_client_token_usage_total
 ~~~
 
-Theo Spring AI Metrics Reference 2.1-SNAPSHOT, counter dùng nhãn `gen_ai_token_type`:
+Per the Spring AI Metrics Reference 2.1-SNAPSHOT, the counter uses the `gen_ai_token_type` label:
 
-| Giá trị nhãn | Ý nghĩa |
+| Label Value | Meaning |
 | --- | --- |
-| `input` | Token đầu vào |
-| `output` | Token đầu ra |
-| `total` | Tổng token |
-| `gen_ai_operation_name=chat` | Chỉ lọc thao tác model chat |
-| `gen_ai_system` | Provider do instrumentation xác định |
-| `gen_ai_request_model` | Model được yêu cầu |
-| `gen_ai_response_model` | Model được phản hồi báo về nếu có |
+| `input` | Input tokens |
+| `output` | Output tokens |
+| `total` | Total tokens |
+| `gen_ai_operation_name=chat` | Filter to chat model operations only |
+| `gen_ai_system` | Provider identified by instrumentation |
+| `gen_ai_request_model` | Requested model |
+| `gen_ai_response_model` | Model reported by the response if available |
 
-**Provider không trả token usage thì lượt gọi đó không làm tăng counter token usage.** Timer `gen_ai.client.operation` vẫn có thể đếm lời gọi. Vì vậy, dashboard cần phân biệt “không có usage” và “usage bằng 0”.
+**If a provider does not return token usage, that call does not increment the token usage counter.** The `gen_ai.client.operation` timer may still count the call. Therefore, dashboards must distinguish "usage unavailable" from "0 tokens used."
 
-### 10.1. Khác biệt giữa response usage và metric
+### 10.1. Difference Between Response Usage and Metrics
 
-- `response.getMetadata().getUsage()` là số token cho **một response/trao đổi**.
-- `gen_ai_client_token_usage_total` là **counter tích lũy** của các model calls theo tags và thời gian.
+- `response.getMetadata().getUsage()` gives token counts for **a single response/exchange**.
+- `gen_ai_client_token_usage_total` is a **cumulative counter** across model calls grouped by tags and time.
 
-Không đưa cả token counter lẫn usage ChatClient aggregate vào một số tổng mà không chọn cấp đo. Nếu model calls bên dưới ChatClient đã được counter ghi nhận, usage ChatClient tổng hợp không phải một lượt token mới.
+Do not combine both the token counter and ChatClient aggregate usage into one sum without selecting a single measurement level. If the underlying model calls inside ChatClient were already recorded by the counter, ChatClient's aggregated usage is not an additional batch of tokens.
 
-Các thuộc tính như `gen_ai.usage.input_tokens` trong traces thuộc nhóm high-cardinality observation details; **không mặc nhiên là label của timer**. Muốn biểu đồ token, dùng metric token usage chuyên dụng.
+Attributes such as `gen_ai.usage.input_tokens` in traces belong to high-cardinality observation details; they are **not timer labels by default**. For token charts, use the dedicated token usage metric.
 
-## 11. PromQL: đọc input, output và total
+## 11. PromQL: Reading Input, Output, and Total
 
-Với Spring Boot Actuator và Prometheus registry được cấu hình:
+With Spring Boot Actuator and the Prometheus registry configured:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Đây là **lệnh hướng dẫn tự kiểm tra**, không phải kết quả chạy trong workspace. Kiểm tra series thật trước khi chép PromQL, vì version/registry có thể chuẩn hóa tên nhãn khác nhau.
+These are **self-verification commands**, not output executed in this workspace. Inspect actual series before copying PromQL, since versions/registries may normalize label names differently.
 
-**Token input và output mỗi phút theo model:**
+**Input and output tokens per minute by model:**
 
 ~~~promql
 sum by (gen_ai_system, gen_ai_request_model, gen_ai_token_type) (
@@ -564,7 +564,7 @@ sum by (gen_ai_system, gen_ai_request_model, gen_ai_token_type) (
 ) * 60
 ~~~
 
-**Tổng token mỗi phút theo model:**
+**Total tokens per minute by model:**
 
 ~~~promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -575,9 +575,9 @@ sum by (gen_ai_system, gen_ai_request_model) (
 ) * 60
 ~~~
 
-Chỉ sử dụng series `total` khi provider báo đúng; nếu không có total nhưng có input/output, có thể tổng hợp từ hai loại. **Không cộng input + output + total.**
+Use the `total` series only when the provider reports it reliably; if `total` is absent while `input`/`output` exist, sum those two. **Do not add input + output + total.**
 
-### 11.1. Tỷ lệ input/output
+### 11.1. Input/Output Ratio
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -595,9 +595,9 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Tỷ lệ cao thường là dấu hiệu prompt/context dài so với output, nhưng chưa chứng minh retriever kém. Mẫu số `output` có thể bằng 0 hoặc không có series, khi đó biểu đồ cần hiển thị “không đủ dữ liệu”.
+A high ratio often signals long prompts/context relative to output, though it does not by itself prove the retriever is poor. The `output` denominator can be 0 or missing, in which case the panel should show "insufficient data."
 
-### 11.2. Token trung bình trên tất cả model calls
+### 11.2. Average Tokens Across All Model Calls
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -614,13 +614,13 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-**Cảnh báo về coverage:** tử số chỉ tăng khi provider báo usage, mẫu số có thể đếm cả những calls không có usage. Vì vậy phép chia này đo **token báo cáo được trên một model call hoàn tất**, không phải trung bình chính xác token sử dụng của mọi calls nếu missing rate đáng kể.
+**Coverage warning:** the numerator only increases when the provider reports usage, whereas the denominator may count calls without usage. Consequently, this division measures **reported tokens per completed model call**, not the exact average token usage across all calls if the missing rate is significant.
 
-Nếu muốn `average_token_per_reported_call`, phải thu thêm bộ đếm **số calls có usage hợp lệ** ở tầng ứng dụng hoặc hệ thống quan sát phù hợp.
+If you want `average_token_per_reported_call`, collect an additional counter for **calls with valid usage** at the application layer or a suitable observation system.
 
-## 12. Ước lượng chi phí mà không nhầm với hóa đơn
+## 12. Estimating Cost Without Confusing It with an Invoice
 
-Với provider định giá theo triệu token:
+For providers billed per million tokens:
 
 ~~~text
 estimated_cost =
@@ -628,81 +628,81 @@ estimated_cost =
   + output_tokens / 1_000_000 * output_price_per_million
 ~~~
 
-Ví dụ **giá hoàn toàn giả định**:
+Example with **completely hypothetical pricing**:
 
-| Loại | Giá |
+| Category | Price |
 | --- | ---: |
-| Input | 1,50 USD / triệu token |
-| Output | 6,00 USD / triệu token |
+| Input | 1.50 USD / million tokens |
+| Output | 6.00 USD / million tokens |
 
-Với 1.200 input, 160 output:
+With 1,200 input and 160 output tokens:
 
 ~~~text
 Input  = 1200 / 1_000_000 * 1.50 = 0.00180 USD
 Output =  160 / 1_000_000 * 6.00 = 0.00096 USD
-Tổng ước tính                   = 0.00276 USD
+Estimated total                  = 0.00276 USD
 ~~~
 
-Các mức giá trên **không phải giá thực tế của bất kỳ provider nào**.
+The prices above are **not actual pricing for any provider**.
 
-### 12.1. Những lý do ước tính khác hóa đơn
+### 12.1. Reasons Estimates Differ from Invoices
 
-- Cache read/write có đơn giá riêng.
-- Reasoning, audio, image hoặc output đặc thù được tính khác.
-- Retry, tool calling, một request gọi nhiều model.
-- Provider không báo đầy đủ usage cho cuộc gọi lỗi/hủy stream.
-- Model alias hoặc model response khác với tên cấu hình.
-- Khu vực, tài khoản, pricing tier, thời điểm và làm tròn.
+- Cache read/write has separate unit prices.
+- Reasoning, audio, image, or specialized outputs are billed differently.
+- Retries, tool calling, and single requests invoking multiple models.
+- Providers not reporting full usage on failed or canceled stream calls.
+- Model aliases or response models differing from configured names.
+- Region, account, pricing tier, timing, and rounding.
 
-Để truy vết chi phí, hãy lưu phiên bản bảng giá, provider/model, usage provenance và tình trạng missing. **Không dùng `totalTokens` với một mức đơn giá duy nhất** khi input/output có giá khác.
+To audit cost, store the pricing sheet version, provider/model, usage provenance, and missing status. **Do not multiply `totalTokens` by a single flat rate** when input and output have different prices.
 
-## 13. Ghép usage với chất lượng RAG và độ trễ
+## 13. Pairing Usage with RAG Quality and Latency
 
-Một số tình huống đáng điều tra:
+Patterns worth investigating:
 
-| Tín hiệu | Giả thuyết | Cần xem thêm |
+| Signal | Hypothesis | What Else to Inspect |
 | --- | --- | --- |
-| Input tokens tăng sau đổi RAG | `topK`, chunk size hoặc chat history tăng | Document context, retriever config, prompt version |
-| Output tăng | Model giải thích dài hơn hoặc có tool calls | Answer, tool events, finish reason |
-| Total tăng mà pass rate không tăng | Context dư thừa hoặc pipeline chưa hiệu quả | Relevance, fact checking, nhãn chuyên gia |
-| Tokens giảm, quality giảm | Cắt mất chunk quan trọng hoặc giới hạn output | Retrieval coverage, `TRUNCATED` |
-| Latency tăng, tokens ổn định | Provider/network/concurrency/retry thay đổi | Traces, HTTP, runtime metrics |
-| Cost tăng, tokens không đổi | Giá/model/cache mix thay đổi | Pricing version, cache breakdown |
-| Usage ChatClient lớn hơn call cuối | Có tool loop | Các child model calls, aggregate logic |
+| Input tokens increase after RAG change | `topK`, chunk size, or chat history grew | Document context, retriever config, prompt version |
+| Output increases | Model gives longer explanations or makes tool calls | Answer, tool events, finish reason |
+| Total increases without pass-rate gain | Redundant context or ineffective pipeline | Relevance, fact checking, expert labels |
+| Tokens drop, quality drops | Important chunks cut off or output capped | Retrieval coverage, `TRUNCATED` |
+| Latency rises, tokens stay flat | Provider/network/concurrency/retry changes | Traces, HTTP, runtime metrics |
+| Cost rises, tokens stay flat | Price/model/cache mix changed | Pricing version, cache breakdown |
+| ChatClient usage exceeds final call | Tool loop occurred | Child model calls, aggregation logic |
 
-Ví dụ thử trên cùng 50 case:
+Sample experiment on the same 50 cases:
 
-| Chỉ số giả lập | Pipeline A | Pipeline B |
+| Simulated Metric | Pipeline A | Pipeline B |
 | --- | ---: | ---: |
-| Mean input tokens/case | 1.100 | 1.850 |
+| Mean input tokens/case | 1,100 | 1,850 |
 | Mean output tokens/case | 150 | 145 |
 | Relevance pass rate | 82% | 84% |
-| P95 model latency | 1,4 giây | 2,2 giây |
+| P95 model latency | 1.4 seconds | 2.2 seconds |
 | Retrieval source coverage | 88% | 89% |
 
-Pipeline B sử dụng nhiều input hơn để đổi lấy cải thiện chất lượng nhỏ trong dữ liệu minh họa. Không thể kết luận B “không đáng tiền” trước khi xem ý nghĩa nghiệp vụ của các case cải thiện, giá model và độ bất định của judge.
+In this illustrative data, Pipeline B uses significantly more input in exchange for a small quality gain. You cannot conclude B is "not worth the cost" before checking the business impact of the improved cases, model pricing, and judge uncertainty.
 
-Khi **so sánh answer prompt/model**, cố định judge model/rubric và dataset. Nếu thay judge cùng lúc, pass rate có thể đổi do **thước đo**, không phải answer model.
+When **comparing answer prompts/models**, keep the judge model/rubric and dataset fixed. If you change the judge at the same time, the pass rate may shift due to the **yardstick**, not the answer model.
 
-### 13.1. Trường hợp vừa trả lời vừa chấm
+### 13.1. Combined Answering and Scoring Flows
 
-Một case RAG có thể có:
+A RAG case can involve:
 
 ~~~text
 1 user request
   - Embedding query
   - Vector search
   - ChatModel answer #1
-  - Có thể ChatModel answer #2 sau tool call
+  - Possibly ChatModel answer #2 after tool call
   - RelevancyEvaluator judge model call
-  - Có thể FactCheckingEvaluator judge model call
+  - Possibly FactCheckingEvaluator judge model call
 ~~~
 
-Không có một con số `ChatModel.getUsage()` duy nhất bao gồm **tất cả** các bước trên. Hãy gắn vai trò `answer`, `judge`, `embedding` và quy ước tổng riêng cho case. Đừng lẫn **chi phí trả lời online** với **chi phí chấm offline**.
+There is no single `ChatModel.getUsage()` number that covers **all** of these steps. Tag roles such as `answer`, `judge`, and `embedding` and define a separate per-case sum. Do not mix **online serving cost** with **offline scoring cost**.
 
-## 14. Bản ghi usage nên chứa những gì?
+## 14. What Should a Usage Record Contain?
 
-Ví dụ JSON do ứng dụng tự thiết kế:
+Application-designed JSON example:
 
 ~~~json
 {
@@ -725,25 +725,25 @@ Ví dụ JSON do ứng dụng tự thiết kế:
 }
 ~~~
 
-Đây **không phải payload Spring AI tự xuất**. Các trường `caseId`, dataset, role và versions do tầng workflow cung cấp.
+This is **not a payload automatically emitted by Spring AI**. Fields like `caseId`, dataset, role, and versions are supplied by the workflow layer.
 
-Các nguyên tắc lưu dữ liệu:
+Data storage principles:
 
-1. Gắn usage vào **đúng lời gọi model** hoặc đúng aggregate exchange.
-2. Lưu usage source/status: reported, partial, missing, estimated.
-3. Với aggregate tool loop, không cộng lại với các child model calls.
-4. Với case evaluation, giữ answer và judge usage tách biệt.
-5. Đánh dấu streaming cancel/error và độ tin cậy của usage.
-6. Lưu model request/response, provider và pricing version.
-7. Không đưa raw prompt, PII và tài liệu nội bộ vào metrics chỉ để đo token.
+1. Attach usage to the **exact model call** or exact aggregate exchange.
+2. Store usage source/status: reported, partial, missing, estimated.
+3. For tool-loop aggregates, do not re-add child model calls.
+4. For evaluation cases, keep answer and judge usage separate.
+5. Flag stream cancellations/errors and usage reliability.
+6. Store requested/reported model, provider, and pricing version.
+7. Never put raw prompts, PII, or internal documents into metrics just to track tokens.
 
-## 15. Chất lượng dữ liệu và bảo mật telemetry
+## 15. Data Quality and Telemetry Security
 
-Nhãn metric nên có tập giá trị giới hạn như `gen_ai.system`, `gen_ai.operation.name`, `gen_ai.token.type`, `workflow.role` hoặc nhóm model đã kiểm soát.
+Metric labels should have bounded value sets such as `gen_ai.system`, `gen_ai.operation.name`, `gen_ai.token.type`, `workflow.role`, or controlled model groups.
 
-**Không dùng** user ID, email, số điện thoại, order ID, API key, request UUID, raw prompt hoặc raw response làm low-cardinality metric labels. Điều đó vừa có nguy cơ rò rỉ dữ liệu vừa gây bùng nổ số time series.
+**Never use** user IDs, emails, phone numbers, order IDs, API keys, request UUIDs, raw prompts, or raw responses as low-cardinality metric labels. Doing so risks both data leakage and time-series explosion.
 
-Spring AI mặc định không xuất nội dung prompt và completion, vì có thể nhạy cảm. Không cần bật ghi nội dung để đọc token usage:
+By default, Spring AI does not emit prompt and completion content because they can be sensitive. You do not need to enable content logging just to read token usage:
 
 ~~~properties
 spring.ai.chat.observations.log-prompt=false
@@ -752,89 +752,89 @@ spring.ai.chat.client.observations.log-prompt=false
 spring.ai.chat.client.observations.log-completion=false
 ~~~
 
-Nếu thật sự cần log chi tiết để điều tra một lỗi, hãy dùng test data không nhạy cảm, redaction, quyền truy cập và chính sách lưu giữ phù hợp.
+If detailed logging is genuinely needed to debug a fault, use non-sensitive test data, redaction, access controls, and proper retention policies.
 
-### 15.1. Theo dõi độ đầy đủ của dữ liệu usage
+### 15.1. Tracking Usage Data Completeness
 
-Một ứng dụng có thể bổ sung metrics riêng:
+An application can add custom metrics:
 
-| Metric ứng dụng tự định nghĩa | Mục đích |
+| Application-Defined Metric | Purpose |
 | --- | --- |
-| `usage_reported_calls` | Số calls có usage đầy đủ |
-| `usage_partial_calls` | Số calls chỉ có một phần số liệu |
-| `usage_missing_calls` | Số calls không có usage |
-| `usage_inconsistent_calls` | Dữ liệu khác định nghĩa kỳ vọng |
-| `usage_aggregated_exchanges` | Trao đổi ChatClient đã gộp nhiều calls |
-| `pricing_rule_missing` | Không có giá áp dụng cho model/thời điểm |
+| `usage_reported_calls` | Calls with complete usage |
+| `usage_partial_calls` | Calls with only partial numbers |
+| `usage_missing_calls` | Calls with no usage |
+| `usage_inconsistent_calls` | Data differing from expected definition |
+| `usage_aggregated_exchanges` | ChatClient exchanges aggregating multiple calls |
+| `pricing_rule_missing` | No applicable pricing found for model/timestamp |
 
-Các tên này chỉ là **thiết kế gợi ý**, không phải metric mặc định của Spring AI. Dashboard token phải cho biết **tỷ lệ calls có usage**, tránh đọc thiếu thành rẻ.
+These names are **suggested designs**, not default Spring AI metrics. Token dashboards should show the **percentage of calls with usage**, preventing missing data from looking cheap.
 
-## 16. Lỗi thường gặp và hướng xử lý
+## 16. Common Issues and How to Address Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `getUsage() == null` | Provider/adapter không báo | Ghi missing, đọc model metadata |
-| Tổng bằng 0 ở mọi lượt | `EmptyUsage` hoặc mock | Kiểm tra kiểu usage và đường gọi thực |
-| Total gấp đôi | Cộng input + output + total | Chọn total **hoặc** input + output |
-| Tool loop bị tính đôi | Cộng ChatClient aggregate với child calls | Chọn đúng cấp tính |
-| `getNativeUsage() == null` sau tool loop | Native object không gộp được | Đọc native ở từng ChatModel call |
-| Token cache làm tổng tăng bất thường | Cộng cache read/write lên tổng | Xem provider cache accounting |
-| Stream token tăng theo số chunk | Cộng usage từ mọi chunk | Dùng aggregate hợp lệ |
-| Stream bị cancel, usage thiếu | Không có metadata cuối | Ghi `UNKNOWN_OR_PARTIAL`, đối chiếu billing |
-| Token metric ít hơn số thực | Provider thiếu usage hoặc calls lỗi | Theo dõi coverage và retries |
-| Output text ngắn nhưng output tokens cao | Reasoning/tool/multimodal | Kiểm tra native usage và request |
-| Input tăng sau đổi RAG | Thêm context/history/tool schema | So versions và số chunk |
-| Cost tăng dù tokens ổn định | Giá/alias/cache thay đổi | Đối chiếu pricing và model identity |
-| Pass rate giảm dù token không đổi | Lỗi ngữ nghĩa hoặc judge drift | Dataset, source, answer và judge |
-| PromQL không có series | Chưa cài exporter, chưa gọi model hoặc thiếu usage | Xem `/actuator/prometheus` |
+| `getUsage() == null` | Provider/adapter did not report it | Record missing, inspect model metadata |
+| Totals are 0 on every turn | `EmptyUsage` or mock | Inspect usage class and actual call path |
+| Total is doubled | Added input + output + total | Choose total **or** input + output |
+| Tool loop double-counted | Added ChatClient aggregate to child calls | Choose one aggregation level |
+| `getNativeUsage() == null` after tool loop | Native objects cannot be aggregated | Read native usage on individual ChatModel calls |
+| Cache tokens inflate total abnormally | Added cache read/write onto total | Check provider cache accounting |
+| Stream tokens grow with chunk count | Summed usage across all chunks | Use valid aggregation |
+| Stream canceled, usage missing | No final metadata received | Record `UNKNOWN_OR_PARTIAL`, check billing |
+| Token metrics lower than expected | Provider omitted usage or calls errored | Monitor coverage and retries |
+| Short output text yet high output tokens | Reasoning/tool/multimodal tokens | Inspect native usage and request |
+| Input grows after RAG update | Added context/history/tool schemas | Compare versions and chunk counts |
+| Cost rises while tokens stay steady | Price/alias/cache mix changed | Check pricing and model identity |
+| Pass rate drops while tokens stay unchanged | Semantic error or judge drift | Check dataset, sources, answer, and judge |
+| PromQL has no series | Missing exporter, no model calls, or missing usage | Inspect `/actuator/prometheus` |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài 1. Đọc ba trường Usage
+### Exercise 1. Reading the Three Usage Fields
 
-Tạo một service gọi `ChatModel.call(new Prompt(...))` và đọc `getPromptTokens()`, `getCompletionTokens()`, `getTotalTokens()`. Ghi lại khi provider không có usage thay vì tự mặc định 0.
+Create a service calling `ChatModel.call(new Prompt(...))` and read `getPromptTokens()`, `getCompletionTokens()`, and `getTotalTokens()`. Record when a provider omits usage instead of defaulting to 0.
 
-### Bài 2. Viết unit test UsageReader
+### Exercise 2. Writing UsageReader Unit Tests
 
-Dùng `new DefaultUsage(1200, 160, 1360)` và `new EmptyUsage()`. Thử trường hợp usage thiếu, số liệu một phần, ba trường không khớp và có cache tokens. Thiết kế bước kiểm tra thay vì sửa usage âm thầm.
+Use `new DefaultUsage(1200, 160, 1360)` and `new EmptyUsage()`. Test missing usage, partial numbers, mismatched totals, and cache tokens. Design a validation step rather than silently altering usage.
 
-### Bài 3. Kiểm thử tool calling
+### Exercise 3. Testing Tool Calling
 
-Cấu hình `ChatClient` với một tool lấy thông tin đơn hàng. Đọc usage cuối từ `chatResponse()` và đối chiếu với các lượt ChatModel riêng nếu có instrumentation. Giải thích vì sao **không cộng tổng hai cấp**.
+Configure `ChatClient` with a tool fetching order details. Read final usage from `chatResponse()` and compare it with individual ChatModel turns if instrumented. Explain why **the two levels must not be summed**.
 
-### Bài 4. Streaming
+### Exercise 4. Streaming
 
-Đo một stream hoàn tất và một stream bị hủy. Kiểm tra khi nào metadata usage xuất hiện, có lặp lại trong các chunk hay không. Nêu cách tránh tính trùng và cách biểu diễn missing/partial.
+Measure one completed stream and one canceled stream. Check when usage metadata arrives and whether it repeats across chunks. Explain how to avoid double-counting and how to represent missing/partial usage.
 
-### Bài 5. Xây dashboard Prometheus
+### Exercise 5. Building a Prometheus Dashboard
 
-Tạo panel input, output, total tokens/phút theo provider/model. Chỉ dùng các nhãn và series thực xuất từ ứng dụng. Thêm biểu đồ usage coverage nếu có metric riêng.
+Create panels for input, output, and total tokens/minute by provider/model. Use only labels and series actually exported by the application. Add a usage-coverage chart if you emit custom metrics.
 
-### Bài 6. Đo RAG
+### Exercise 6. Measuring RAG
 
-Chạy 30 case có nhãn chuyên gia, giữ judge model/rubric cố định, thay `topK` hoặc chunk size. So input/output/total usage, source coverage, relevance pass rate và latency. Phân tích những case tốn thêm token mà chất lượng không cải thiện.
+Run 30 expert-labeled cases with a fixed judge model/rubric while varying `topK` or chunk size. Compare input/output/total usage, source coverage, relevance pass rate, and latency. Analyze cases that consumed extra tokens without improving quality.
 
-### Bài 7. Ước lượng chi phí
+### Exercise 7. Estimating Cost
 
-Với giá giả định input 1,50 USD/triệu token và output 6 USD/triệu token, tính chi phí 1.200 input + 160 output. Sau đó giả định 800 input tokens được đọc cache; nêu rõ quy tắc provider trước khi tính giảm chi phí.
+Using hypothetical pricing of 1.50 USD/million input tokens and 6 USD/million output tokens, calculate the cost of 1,200 input + 160 output tokens. Then assume 800 input tokens were cache reads; state the provider's accounting rules before computing any discount.
 
-## 18. Tổng kết
+## 18. Summary
 
-Trong Spring AI, đọc usage từ `ChatResponseMetadata.getUsage()` với ba trường chính:
+In Spring AI, read usage from `ChatResponseMetadata.getUsage()` using its three primary fields:
 
-- `getPromptTokens()` — token đầu vào.
-- `getCompletionTokens()` — token đầu ra.
-- `getTotalTokens()` — tổng mức sử dụng.
+- `getPromptTokens()` — input tokens.
+- `getCompletionTokens()` — output tokens.
+- `getTotalTokens()` — total consumption.
 
-Cache read/write và native usage bổ sung chi tiết khi provider hỗ trợ. **Số 0 khác với thiếu dữ liệu; tổng token khác với input + output + total; usage của ChatClient tool loop khác với usage của từng model call.**
+Cache read/write and native usage add granularity when supported by the provider. **Zero is different from missing data; total tokens is different from input + output + total; ChatClient tool-loop usage is different from per-model-call usage.**
 
-Metric `gen_ai.client.token.usage` và `gen_ai_client_token_usage_total` giúp giám sát theo provider/model, nhưng chúng chỉ phản ánh các lượt provider có báo usage. Khi kết hợp với dataset, relevance, fact checking, RAG context, traces, latency và bảng giá theo phiên bản, bạn có thể đánh giá liệu tăng token có cải thiện chất lượng hay chỉ làm pipeline tốn tài nguyên hơn.
+The `gen_ai.client.token.usage` metric and `gen_ai_client_token_usage_total` enable monitoring by provider/model, but they only reflect turns where the provider reported usage. Combined with datasets, relevance, fact checking, RAG context, traces, latency, and versioned pricing tables, you can evaluate whether higher token spend actually improves quality or merely makes the pipeline more expensive.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Chat Response Metadata / Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): các API `Usage`, cache metrics, native usage và usage cộng dồn trong tool calling.
-- [Spring AI 2.1.0 API — Usage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/Usage.html): kiểu dữ liệu và semantics của các phương thức.
-- [Spring AI API — EmptyUsage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/EmptyUsage.html): implementation trả các giá trị 0, cần phân biệt dữ liệu thiếu.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics/traces cho `ChatModel`.
-- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): counter `gen_ai_client_token_usage_total`, token type tags, PromQL.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `chatResponse()`, streaming và metadata.
+- [Spring AI 2.1.0 Reference — Chat Response Metadata / Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `Usage` APIs, cache metrics, native usage, and aggregated usage in tool calling.
+- [Spring AI 2.1.0 API — Usage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/Usage.html): data types and method semantics.
+- [Spring AI API — EmptyUsage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/EmptyUsage.html): implementation returning 0 values, to be distinguished from missing data.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics/traces for `ChatModel`.
+- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): `gen_ai_client_token_usage_total` counter, token type tags, PromQL.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `chatResponse()`, streaming, and metadata.

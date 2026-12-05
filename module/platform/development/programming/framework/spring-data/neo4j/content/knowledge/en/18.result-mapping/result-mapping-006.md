@@ -1,12 +1,12 @@
-# Kết quả đường đi: tách node và relationship để ánh xạ
+# Path Results: Splitting Nodes and Relationships for Mapping
 
-Trong Neo4j, một đường đi (path) là chuỗi các node được nối với nhau bằng các relationship theo một thứ tự xác định. Khi truy vấn trả về cả đường đi, kết quả không còn là một node đơn lẻ mà là một cấu trúc gồm nhiều node và nhiều relationship. Để chuyển kết quả này thành dữ liệu Java có ích, ứng dụng cần hiểu cách tách hai thành phần và ánh xạ chúng theo đúng thứ tự của đường đi.
+In Neo4j, a path is a sequence of nodes connected by relationships in a defined order. When a query returns an entire path, the result is no longer a single node but a structure composed of multiple nodes and multiple relationships. To turn this result into useful Java data, the application must understand how to split the two components and map them while preserving the order of the path.
 
-Spring Data Neo4j (SDN) ánh xạ node và relationship thành entity khi kết quả truy vấn có hình dạng phù hợp với mô hình domain. Với truy vấn cần xử lý một path như một cấu trúc độc lập, `Neo4jClient` kết hợp Neo4j Java Driver cho phép đọc giá trị `Path`, duyệt node và relationship rồi chuyển chúng thành DTO hoặc mô hình kết quả riêng. Cách tiếp cận này đặc biệt hữu ích với truy vấn tìm tuyến đường, chuỗi phụ thuộc, luồng kết nối hoặc đường đi nhiều bước.
+Spring Data Neo4j (SDN) maps nodes and relationships into entities when the query result has a shape that matches the domain model. For queries that need to handle a path as an independent structure, `Neo4jClient` combined with the Neo4j Java Driver lets you read the `Path` value, iterate over its nodes and relationships, and convert them into a DTO or custom result model. This approach is especially useful for queries finding routes, dependency chains, connection flows, or multi-hop paths.
 
-## 1. Path gồm những thành phần nào?
+## 1. What Components Make Up a Path?
 
-Một path có dạng xen kẽ giữa node và relationship:
+A path alternates between nodes and relationships:
 
 ```mermaid
 flowchart LR
@@ -15,34 +15,34 @@ flowchart LR
     C -->|Relationship 3| D[Node D]
 ```
 
-Với path có `n` relationship, path có `n + 1` node. Thứ tự node và relationship phản ánh thứ tự duyệt trong path. Ví dụ:
+For a path with `n` relationships, the path has `n + 1` nodes. The order of nodes and relationships reflects the traversal order along the path. For example:
 
 ```cypher
 MATCH path = (a:Station {code: 'SGN'})-[:CONNECTS*1..4]->(b:Station {code: 'DAD'})
 RETURN path;
 ```
 
-Biến `path` là một giá trị tổng hợp. Nó chứa các node và relationship đi qua từ ga `SGN` tới ga `DAD`. Khi trả về `path`, ứng dụng có thể đọc từng node và từng cạnh thay vì chỉ nhận một node cuối cùng.
+The `path` variable is a composite value. It contains the nodes and relationships traversed from station `SGN` to station `DAD`. When returning `path`, the application can read each node and each edge instead of receiving only the final node.
 
-## 2. Phân biệt kết quả path với kết quả entity
+## 2. Distinguishing Path Results from Entity Results
 
-Không phải mọi kết quả có chứa node đều nên được ánh xạ thành một entity duy nhất.
+Not every result containing nodes should be mapped to a single entity.
 
-| Hình dạng Cypher trả về | Ý nghĩa | Cách ánh xạ thường phù hợp |
+| Cypher Return Shape | Meaning | Usually Suitable Mapping Approach |
 |---|---|---|
-| `RETURN n` | Một node | Entity `@Node` tương ứng |
-| `RETURN n, m` | Hai node riêng | Nhiều entity hoặc projection theo nhu cầu |
-| `RETURN r` | Một relationship | Dữ liệu relationship hoặc DTO phù hợp |
-| `RETURN path` | Một path gồm nhiều node và relationship | Đọc `Path` bằng driver và tách thành DTO hoặc cấu trúc kết quả |
-| `RETURN nodes(path), relationships(path)` | Hai danh sách thành phần của path | Ánh xạ từng danh sách theo thứ tự tương ứng |
+| `RETURN n` | One node | Corresponding `@Node` entity |
+| `RETURN n, m` | Two separate nodes | Multiple entities or a projection as needed |
+| `RETURN r` | One relationship | Relationship data or an appropriate DTO |
+| `RETURN path` | A path containing multiple nodes and relationships | Read `Path` via the driver and split into a DTO or result structure |
+| `RETURN nodes(path), relationships(path)` | Two lists of path components | Map each list in its corresponding order |
 
-Nếu mục tiêu là tải một entity domain, hãy để SDN ánh xạ node và các relationship cần thiết theo metadata entity. Nếu mục tiêu là trả về toàn bộ tuyến đường với danh sách node và cạnh theo đúng thứ tự, DTO path thường thể hiện ý định rõ hơn. Không nên ép một path nhiều node thành một entity đơn lẻ vì sẽ làm mất cấu trúc đường đi.
+If the goal is to load a domain entity, let SDN map the node and required relationships according to entity metadata. If the goal is to return an entire route with ordered lists of nodes and edges, a path DTO usually expresses the intent more clearly. Do not force a multi-node path into a single entity, as doing so loses the path structure.
 
-## 3. Mô hình kết quả đường đi bằng DTO
+## 3. Modeling a Path Result with a DTO
 
-Giả sử ứng dụng quản lý các ga và các tuyến kết nối. Node `Station` có `code` và `name`; relationship `CONNECTS` có property `distanceKm`.
+Suppose the application manages stations and connecting routes. A `Station` node has `code` and `name`; a `CONNECTS` relationship has a `distanceKm` property.
 
-Kết quả Java có thể được biểu diễn bằng ba kiểu:
+The Java result can be represented by three types:
 
 ```java
 import java.util.List;
@@ -60,28 +60,28 @@ public record RouteView(
 }
 ```
 
-`RouteView` giữ riêng danh sách node và danh sách relationship. Vị trí phần tử trong hai danh sách có quan hệ với nhau: `connections[i]` nối `stations[i]` với `stations[i + 1]` theo thứ tự của path. Với path hợp lệ không rỗng, số station bằng số connection cộng một.
+`RouteView` keeps the list of nodes and the list of relationships separate. The element positions in the two lists correspond to each other: `connections[i]` connects `stations[i]` to `stations[i + 1]` in the order of the path. For a valid non-empty path, the number of stations equals the number of connections plus one.
 
-DTO này chỉ biểu diễn kết quả truy vấn. Nó không bắt buộc phải là entity được SDN quản lý hoặc được lưu ngược lại vào Neo4j.
+This DTO only represents a query result. It does not have to be an SDN-managed entity or saved back into Neo4j.
 
-## 4. Truy vấn path bằng Cypher
+## 4. Querying Paths with Cypher
 
-Truy vấn sau tìm các đường đi có từ một đến bốn relationship giữa hai ga:
+The following query finds paths of one to four relationships between two stations:
 
 ```cypher
 MATCH path = (origin:Station {code: $from})-[:CONNECTS*1..4]->(destination:Station {code: $to})
 RETURN path;
 ```
 
-Các điểm cần chú ý:
+Key points:
 
-- `path = ...` gán toàn bộ đường đi vào biến `path`.
-- `*1..4` giới hạn độ dài đường đi từ một đến bốn relationship.
-- Mũi tên `->` xác định hướng duyệt của relationship.
-- `$from` và `$to` là tham số giá trị, được bind từ ứng dụng.
-- Mỗi hàng kết quả có thể chứa một path; truy vấn có thể trả về nhiều path nếu tồn tại nhiều tuyến phù hợp.
+- `path = ...` assigns the entire path to the variable `path`.
+- `*1..4` restricts path length from one to four relationships.
+- The arrow `->` specifies the traversal direction of the relationship.
+- `$from` and `$to` are value parameters bound from the application.
+- Each result row can hold one path; the query can return multiple paths if multiple matching routes exist.
 
-Nếu cần nhìn riêng hai thành phần ở phía Cypher, có thể dùng:
+If you need to inspect the two components separately on the Cypher side, you can use:
 
 ```cypher
 MATCH path = (origin:Station {code: $from})-[:CONNECTS*1..4]->(destination:Station {code: $to})
@@ -89,11 +89,11 @@ RETURN nodes(path) AS pathNodes,
        relationships(path) AS pathRelationships;
 ```
 
-`nodes(path)` trả về danh sách node theo thứ tự path; `relationships(path)` trả về danh sách relationship theo thứ tự tương ứng. Không dùng `UNWIND` cả hai danh sách độc lập rồi ghép kết quả nếu không kiểm soát số hàng, vì hai lần `UNWIND` có thể tạo tích Descartes và nhân bản dữ liệu.
+`nodes(path)` returns the list of nodes in path order; `relationships(path)` returns the list of relationships in the corresponding order. Do not independently `UNWIND` both lists and combine them without controlling row counts, because two `UNWIND` clauses can create a Cartesian product and duplicate data.
 
-## 5. Tách node và relationship bằng Neo4jClient
+## 5. Splitting Nodes and Relationships with Neo4jClient
 
-Khi Cypher trả về `path`, `Neo4jClient` có thể đọc giá trị đó thành kiểu `Path` của Neo4j Java Driver. Sau đó, duyệt `path.nodes()` và `path.relationships()` để ánh xạ riêng từng thành phần.
+When Cypher returns `path`, `Neo4jClient` can read that value as the Neo4j Java Driver `Path` type. Then, iterate over `path.nodes()` and `path.relationships()` to map each component separately.
 
 ```java
 import java.util.ArrayList;
@@ -150,40 +150,40 @@ public class RouteQueryRepository {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `record.get("path").asPath()` đọc giá trị path từ record.
-2. `path.nodes()` cung cấp các node theo thứ tự đường đi.
-3. `path.relationships()` cung cấp các relationship theo thứ tự đường đi.
-4. Mỗi node được chuyển thành `StationView`; mỗi relationship thành `ConnectionView`.
-5. `RouteView` gom hai danh sách thành một kết quả hoàn chỉnh.
+1. `record.get("path").asPath()` reads the path value from the record.
+2. `path.nodes()` provides the nodes in path order.
+3. `path.relationships()` provides the relationships in path order.
+4. Each node is converted into a `StationView`; each relationship into a `ConnectionView`.
+5. `RouteView` packages the two lists into one complete result.
 
-Truy vấn yêu cầu `code`, `name` và `distanceKm` tồn tại trên các node/relationship tương ứng. Nếu property có thể vắng mặt, hãy kiểm tra null trước khi gọi `asString()` hoặc `asDouble()`, rồi chọn kiểu nullable hoặc giá trị mặc định theo quy tắc nghiệp vụ. Không tự mặc định một giá trị có ý nghĩa như khoảng cách bằng `0` nếu dữ liệu thực tế chưa biết.
+The query assumes `code`, `name`, and `distanceKm` exist on the corresponding nodes/relationships. If a property can be absent, check for null before calling `asString()` or `asDouble()`, then choose a nullable type or default value according to business rules. Do not arbitrarily default a meaningful metric like distance to `0` when the actual value is unknown.
 
-## 6. Duy trì quan hệ vị trí giữa node và relationship
+## 6. Preserving Positional Correspondence Between Nodes and Relationships
 
-Khi tách path, không nên chỉ tạo hai tập hợp không có thứ tự. Cần giữ thứ tự và quan hệ liền kề giữa các phần tử:
+When splitting a path, do not create two unordered sets. You must preserve both the order and adjacency between elements:
 
 ```text
 stations:     [A, B, C, D]
 connections:  [AB, BC, CD]
 ```
 
-`connections[0]` nối `stations[0]` với `stations[1]`; `connections[1]` nối `stations[1]` với `stations[2]`, và cứ tiếp tục như vậy. Nếu sắp xếp riêng hai danh sách hoặc loại bỏ phần tử trùng lặp không đúng cách, kết quả có thể không còn mô tả đúng path ban đầu.
+`connections[0]` connects `stations[0]` to `stations[1]`; `connections[1]` connects `stations[1]` to `stations[2]`, and so on. If you sort the two lists independently or deduplicate elements improperly, the result may no longer accurately represent the original path.
 
-Một path có thể đi qua cùng một node nhiều lần tùy pattern và quy tắc truy vấn. Nếu dùng `DISTINCT` hoặc chuyển node sang `Set`, bạn có thể làm mất thông tin thứ tự hoặc số lần xuất hiện. Hãy giữ danh sách theo path khi thứ tự duyệt là một phần của nghiệp vụ.
+A path can visit the same node multiple times depending on the pattern and query rules. If you use `DISTINCT` or convert nodes into a `Set`, you can lose ordering or occurrence count information. Keep lists in path order when traversal order is part of the business logic.
 
-## 7. Đọc hướng relationship đúng cách
+## 7. Reading Relationship Direction Correctly
 
-Path có thứ tự duyệt; relationship trong Neo4j cũng có hướng lưu trữ. Với truy vấn dùng pattern có hướng như `-[:CONNECTS]->`, thứ tự node và relationship trong path phản ánh hướng khớp của pattern.
+A path has a traversal order; relationships in Neo4j also have a stored direction. With a directed pattern such as `-[:CONNECTS]->`, the order of nodes and relationships in the path matches the pattern direction.
 
-Nếu truy vấn dùng relationship không định hướng như `-[:CONNECTS]-`, một cạnh có thể được duyệt theo hướng ngược với hướng lưu trữ của relationship. Trong trường hợp cần biểu diễn hướng di chuyển, hãy dựa trên thứ tự node trong path và hiểu rõ chiều duyệt, không suy ra hướng nghiệp vụ chỉ từ `relationship.type()`.
+If a query uses an undirected relationship such as `-[:CONNECTS]-`, an edge can be traversed opposite to the stored direction of the relationship. When you need to represent the direction of travel, rely on the order of nodes in the path and understand the traversal direction rather than inferring business direction from `relationship.type()` alone.
 
-Khi cần biết hướng lưu trữ của relationship, Neo4j Java Driver cung cấp thông tin endpoint của relationship. So sánh endpoint với hai node liên tiếp trong path để xác định cạnh đang được duyệt cùng hay ngược chiều lưu trữ. Với truy vấn tuyến đường, cách đơn giản nhất là viết pattern có hướng rõ ràng ngay từ đầu.
+When you need to know the stored direction of a relationship, the Neo4j Java Driver provides the relationship's endpoint information. Compare the endpoints with two consecutive nodes in the path to determine whether the edge is traversed along or against its stored direction. For route queries, the simplest approach is to write an explicitly directed pattern from the start.
 
-## 8. Khi nào dùng mapping entity của SDN?
+## 8. When to Use SDN Entity Mapping
 
-Nếu truy vấn cần trả về một entity `Station` cùng các quan hệ được mô hình hóa trong entity, hãy để SDN ánh xạ theo domain model. Một truy vấn custom repository thường trả về node hoặc các thành phần graph mà mapping cần:
+If a query needs to return a `Station` entity along with relationships modeled on the entity, let SDN map it according to the domain model. A custom repository query typically returns the node or the graph components required for mapping:
 
 ```java
 import java.util.Optional;
@@ -202,48 +202,48 @@ public interface StationRepository extends Neo4jRepository<Station, Long> {
 }
 ```
 
-Đối với path gồm nhiều node và relationship, trả về `path` là một giá trị tổng hợp. Nếu mục tiêu là một DTO mô tả đường đi, hãy xử lý path rõ ràng qua `Neo4jClient` như ví dụ trên. Nếu mục tiêu là ánh xạ các node thành entity, hãy thiết kế query trả về các node và relationship cần thiết theo hình dạng mà SDN có thể ánh xạ vào kiểu trả về; tránh giả định rằng một đối tượng `Path` tự động trở thành một entity domain.
+For a path composed of multiple nodes and relationships, returning `path` yields a composite value. If the goal is a DTO describing the route, process the path explicitly via `Neo4jClient` as in the example above. If the goal is mapping nodes into entities, design the query to return the required nodes and relationships in a shape SDN can map into the return type; avoid assuming that a `Path` object automatically turns into a domain entity.
 
-## 9. Xử lý nhiều path và node lặp
+## 9. Handling Multiple Paths and Repeated Nodes
 
-Một truy vấn có thể trả về nhiều path. Mỗi record cần được ánh xạ thành một `RouteView` độc lập. Không ghép tất cả node từ mọi record vào một danh sách toàn cục nếu ứng dụng cần giữ từng tuyến riêng.
+A query can return multiple paths. Each record should be mapped into an independent `RouteView`. Do not merge all nodes from every record into one global list if the application needs to keep each route separate.
 
-Các path khác nhau có thể dùng chung node hoặc relationship. Nếu cần tối ưu dữ liệu trả về, có thể xây dựng một graph DTO với danh sách node duy nhất và danh sách cạnh tham chiếu node bằng khóa ổn định. Tuy nhiên, cấu trúc đó cần giữ thông tin thứ tự của từng path riêng biệt. Chỉ khử trùng lặp khi use case thực sự cần mô hình graph dùng chung; với một tuyến đường, danh sách tuần tự thường đơn giản và chính xác hơn.
+Different paths may share nodes or relationships. If you need to optimize the returned payload, you can construct a graph DTO with a list of unique nodes and a list of edges referencing nodes by a stable key. However, that structure still needs to preserve the sequence of each individual path. Only deduplicate when the use case truly calls for a shared graph model; for individual routes, sequential lists are usually simpler and more accurate.
 
-Không dùng internal element ID của driver làm khóa nghiệp vụ công khai. Nếu cần tham chiếu node giữa các kết quả hoặc API, hãy dùng property định danh ổn định của ứng dụng như `code` hoặc UUID đã được ràng buộc duy nhất.
+Do not use the driver's internal element ID as a public business key. If you need to reference nodes across results or APIs, use a stable application identifier property such as `code` or a UUID protected by a uniqueness constraint.
 
-## 10. Hiệu năng và giới hạn độ dài path
+## 10. Performance and Path Length Limits
 
-Truy vấn path có thể tạo ra nhiều kết quả khi graph có nhiều nhánh. Giới hạn độ dài như `*1..4` giúp thu hẹp không gian tìm kiếm, nhưng không tự bảo đảm số path nhỏ. Một graph có nhiều cạnh có thể sinh ra rất nhiều tổ hợp ngay cả ở độ sâu thấp.
+Path queries can produce many results when a graph has high branching. A length bound like `*1..4` narrows the search space, but it does not guarantee a small number of paths. A densely connected graph can generate huge numbers of combinations even at low depth.
 
-Một số nguyên tắc:
+Key guidelines:
 
-- Lọc node đầu và cuối bằng property có index, chẳng hạn `Station.code`.
-- Đặt giới hạn độ dài path theo nghiệp vụ; tránh truy vấn đường đi không giới hạn khi graph lớn.
-- Chỉ trả về property cần dùng nếu không cần toàn bộ node/relationship.
-- Tránh `UNWIND` nhiều danh sách độc lập nếu điều đó tạo tích Descartes.
-- Dùng `EXPLAIN` hoặc `PROFILE` để kiểm tra số lượng row, operator và chi phí thực thi.
-- Cân nhắc trả về một tập kết quả giới hạn hoặc phân trang theo mô hình truy vấn phù hợp.
+- Filter start and end nodes using indexed properties, such as `Station.code`.
+- Bound path length according to business requirements; avoid unbounded path queries on large graphs.
+- Return only the properties you use if full nodes/relationships are unnecessary.
+- Avoid `UNWIND`ing multiple independent lists if doing so creates a Cartesian product.
+- Use `EXPLAIN` or `PROFILE` to inspect row counts, operators, and execution cost.
+- Consider returning a bounded result set or paginating using an appropriate query pattern.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Coi path là một node | Mất thông tin các node và cạnh trung gian | Đọc path và tách `nodes()` cùng `relationships()` |
-| Ánh xạ path thành entity đơn | Kiểu kết quả không phản ánh cấu trúc đường đi | Dùng DTO path hoặc trả về entity phù hợp với từng node |
-| Duyệt hai danh sách mà không giữ thứ tự | Cạnh có thể bị ghép sai với node | Giữ danh sách theo thứ tự path; số node bằng số cạnh cộng một |
-| `UNWIND nodes(path)` và `UNWIND relationships(path)` độc lập | Tạo tích Descartes, nhân bản row | Trả path trực tiếp hoặc xử lý hai list trong cùng record |
-| Dùng `Set` để khử trùng lặp node | Mất thứ tự và số lần node xuất hiện trong path | Dùng `List` khi thứ tự đường đi quan trọng |
-| Truy vấn path không giới hạn độ dài | Số path tăng mạnh trên graph nhiều nhánh | Đặt giới hạn và phân tích bằng `PROFILE` |
-| Giả định mapping entity tự chuẩn hóa path | Kết quả không đúng với nhu cầu tùy chỉnh | Viết rõ bước chuyển đổi trong mapper |
+| Treating a path as a single node | Loses intermediate nodes and edges | Read the path and extract `nodes()` and `relationships()` |
+| Mapping a path to a single entity | Return type does not reflect the path structure | Use a path DTO or return entities suited to each node |
+| Iterating two lists without preserving order | Edges can be mismatched with nodes | Keep lists in path order; node count equals edge count plus one |
+| Independent `UNWIND nodes(path)` and `UNWIND relationships(path)` | Creates a Cartesian product and duplicates rows | Return the path directly or process both lists within the same record |
+| Using `Set` to deduplicate nodes | Loses order and occurrence count in the path | Use `List` when path order matters |
+| Unbounded path length queries | Path count explodes on branching graphs | Set bounds and analyze with `PROFILE` |
+| Assuming entity mapping automatically normalizes paths | Results do not match custom requirements | Write explicit conversion steps in the mapper |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Một path có bao nhiêu node nếu có bốn relationship?
-2. `nodes(path)` và `relationships(path)` trả về những gì và theo thứ tự nào?
-3. Vì sao `RETURN path` phù hợp với việc tạo DTO đường đi qua `Neo4jClient`?
-4. Vì sao không nên `UNWIND` hai danh sách node và relationship độc lập trong cùng một query mà không kiểm soát số row?
-5. Nếu path có node lặp, vì sao chuyển danh sách node thành `Set` có thể làm sai kết quả?
-6. Khi nào nên dùng SDN entity mapping và khi nào nên ánh xạ path thủ công thành DTO?
+1. How many nodes does a path have if it contains four relationships?
+2. What do `nodes(path)` and `relationships(path)` return, and in what order?
+3. Why is `RETURN path` well suited for building a path DTO via `Neo4jClient`?
+4. Why should you avoid `UNWIND`ing two independent lists of nodes and relationships in the same query without controlling row counts?
+5. If a path visits a node more than once, why can converting the node list into a `Set` produce wrong results?
+6. When should you use SDN entity mapping, and when should you manually map a path to a DTO?
 
-Khi tách path thành danh sách node và relationship mà vẫn giữ nguyên thứ tự, ứng dụng có thể biểu diễn chính xác cấu trúc đường đi. Hãy chọn entity mapping khi kết quả là domain entity; dùng `Neo4jClient` và DTO khi cần kiểm soát tường minh từng node, cạnh và thứ tự traversal.
+By splitting a path into lists of nodes and relationships while preserving their order, an application can accurately represent the traversal structure. Choose entity mapping when the result is a domain entity; use `Neo4jClient` and a DTO when you need explicit control over every node, edge, and traversal order.

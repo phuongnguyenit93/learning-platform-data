@@ -1,28 +1,28 @@
-# PathInput cho đường dẫn và điều kiện hợp lệ
+# PathInput for Paths and Validation Conditions
 
-Nhiều command cần người dùng chọn một file nguồn, một thư mục làm việc hoặc đường dẫn đích. Nếu chỉ yêu cầu nhập chuỗi, ứng dụng phải tự chuyển chuỗi thành `Path` và giải thích lỗi khi đường dẫn sai. Spring Shell 3.x có component `PathInput` để hỏi đường dẫn trong terminal và trả về đối tượng `java.nio.file.Path`.
+Many commands need the user to select a source file, a working directory, or a destination path. If you only ask for a string input, the application has to convert the string into a `Path` itself and explain errors when the path is wrong. Spring Shell 3.x provides the `PathInput` component to prompt for a path in the terminal and return a `java.nio.file.Path` object.
 
-`PathInput` giúp thu thập đường dẫn theo giao diện tương tác và hiển thị thông tin liên quan đến path. Sau khi nhận kết quả, ứng dụng vẫn cần xác định điều kiện hợp lệ theo nghiệp vụ: file có tồn tại không, có phải file thường không, có đọc được không, thư mục đích có ghi được không hoặc path có nằm trong vùng được phép truy cập không.
+`PathInput` collects paths through an interactive UI and displays path-related information. After receiving the result, the application still needs to validate business conditions: whether the file exists, is a regular file, is readable, whether the destination directory is writable, or whether the path is within an allowed region.
 
-## 1. PathInput là gì?
+## 1. What is PathInput?
 
-`PathInput` là một built-in component thuộc package `org.springframework.shell.component`. Component này kế thừa `AbstractTextComponent<Path, PathInput.PathInputContext>`, vì vậy giá trị kết quả của nó có kiểu `Path` thay vì `String`.
+`PathInput` is a built-in component in the `org.springframework.shell.component` package. This component extends `AbstractTextComponent<Path, PathInput.PathInputContext>`, so its result value has type `Path` instead of `String`.
 
-Các thành phần quan trọng:
+Key parts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `PathInput` | Hiển thị prompt và nhận đường dẫn |
-| `PathInput.PathInputContext` | Lưu input, kết quả `Path` và thông báo của component |
-| `setPathProvider(Function<String, Path>)` | Cấu hình cách chuyển chuỗi đầu vào thành `Path` |
-| `ResourceLoader` | Cung cấp tài nguyên và template cho component |
-| `TemplateExecutor` | Thực thi template hiển thị của component |
+| `PathInput` | Displays the prompt and reads the path |
+| `PathInput.PathInputContext` | Stores the input, `Path` result, and component message |
+| `setPathProvider(Function<String, Path>)` | Configures how the input string is converted to a `Path` |
+| `ResourceLoader` | Provides resources and templates for the component |
+| `TemplateExecutor` | Executes the component's display template |
 
-`PathInput` phù hợp khi cần yêu cầu người dùng nhập một đường dẫn. Nếu cần quét một thư mục, tìm theo biểu thức và chọn một kết quả từ danh sách, hãy xem component `PathSearch`.
+`PathInput` is suitable when you need to prompt the user to enter a path. If you need to scan a directory, search by expression, and choose a result from a list, see the `PathSearch` component.
 
-## 2. Tạo PathInput trong command
+## 2. Creating PathInput in a command
 
-Trong mô hình command annotation của Spring Shell 3.x, có thể kế thừa `AbstractShellComponent` để truy cập terminal, resource loader và template executor:
+In the Spring Shell 3.x command annotation model, you can extend `AbstractShellComponent` to access the terminal, resource loader, and template executor:
 
 ~~~java
 import java.nio.file.Path;
@@ -35,9 +35,9 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class PathCommands extends AbstractShellComponent {
 
-    @ShellMethod(key = "component path input", value = "Nhập một đường dẫn")
+    @ShellMethod(key = "component path input", value = "Enter a path")
     public String pathInput() {
-        PathInput component = new PathInput(getTerminal(), "Nhập đường dẫn");
+        PathInput component = new PathInput(getTerminal(), "Enter path");
         component.setResourceLoader(getResourceLoader());
         component.setTemplateExecutor(getTemplateExecutor());
 
@@ -45,35 +45,35 @@ public class PathCommands extends AbstractShellComponent {
                 component.run(PathInput.PathInputContext.empty());
 
         Path path = context.getResultValue();
-        return "Đường dẫn đã nhập: " + path;
+        return "Entered path: " + path;
     }
 }
 ~~~
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Tạo component với terminal hiện tại và tên prompt.
-2. Gắn `ResourceLoader` và `TemplateExecutor` của Spring Shell.
-3. Tạo context rỗng bằng `PathInputContext.empty()`.
-4. Gọi `run(context)` để hiển thị prompt và nhận đầu vào.
-5. Lấy đường dẫn bằng `context.getResultValue()`.
+1. Create the component with the current terminal and prompt name.
+2. Attach Spring Shell's `ResourceLoader` and `TemplateExecutor`.
+3. Create an empty context with `PathInputContext.empty()`.
+4. Call `run(context)` to display the prompt and read input.
+5. Retrieve the path using `context.getResultValue()`.
 
-Kết quả là một đối tượng `Path`. Có thể dùng trực tiếp với Java NIO như `Files.exists(path)`, `Files.isDirectory(path)` hoặc `Files.isReadable(path)`.
+The result is a `Path` object. You can use it directly with Java NIO such as `Files.exists(path)`, `Files.isDirectory(path)`, or `Files.isReadable(path)`.
 
-## 3. Đọc dữ liệu từ PathInputContext
+## 3. Reading data from PathInputContext
 
-`PathInputContext` kế thừa `AbstractTextComponent.TextComponentContext<Path, PathInputContext>`. Những thuộc tính quan trọng gồm:
+`PathInputContext` extends `AbstractTextComponent.TextComponentContext<Path, PathInputContext>`. Key properties include:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getInput()` | Chuỗi người dùng đang hoặc đã nhập |
-| `getResultValue()` | Kết quả kiểu `Path` |
-| `getName()` | Tên prompt |
-| `getMessage()` | Thông báo hiện tại |
-| `getMessageLevel()` | Mức thông báo: INFO, WARN hoặc ERROR |
-| `setMessage(message, level)` | Gắn thông báo và mức hiển thị |
+| `getInput()` | String the user is typing or has typed |
+| `getResultValue()` | Result of type `Path` |
+| `getName()` | Prompt name |
+| `getMessage()` | Current message |
+| `getMessageLevel()` | Message level: INFO, WARN, or ERROR |
+| `setMessage(message, level)` | Attaches a message and severity level |
 
-Ví dụ đọc kết quả và xử lý trường hợp không có path:
+Example reading the result and handling the case where no path is present:
 
 ~~~java
 PathInput.PathInputContext context =
@@ -81,23 +81,23 @@ PathInput.PathInputContext context =
 
 Path path = context.getResultValue();
 if (path == null) {
-    return "Chưa chọn đường dẫn.";
+    return "No path selected.";
 }
 
-return "Đã nhận: " + path.toAbsolutePath().normalize();
+return "Received: " + path.toAbsolutePath().normalize();
 ~~~
 
-`getInput()` hữu ích khi cần xem chuỗi thô, còn `getResultValue()` là giá trị đã được component chuyển thành `Path`. Trong phần xử lý nghiệp vụ, ưu tiên dùng kết quả kiểu `Path`.
+`getInput()` is useful when you need to inspect the raw string, while `getResultValue()` is the value already converted by the component into a `Path`. In business logic, prefer using the `Path` result.
 
-## 4. Tùy chỉnh cách phân giải đường dẫn
+## 4. Customizing path resolution
 
-`PathInput` cung cấp `setPathProvider(Function<String, Path>)` để ứng dụng thay đổi cách chuyển chuỗi thô thành đối tượng `Path`. Ví dụ, ứng dụng muốn hỗ trợ ký hiệu `~` ở đầu đường dẫn để biểu diễn thư mục home:
+`PathInput` provides `setPathProvider(Function<String, Path>)` so the application can customize how a raw string is converted into a `Path` object. For example, if the application wants to support a leading `~` to represent the home directory:
 
 ~~~java
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
-PathInput component = new PathInput(getTerminal(), "File nguồn");
+PathInput component = new PathInput(getTerminal(), "Source file");
 component.setResourceLoader(getResourceLoader());
 component.setTemplateExecutor(getTemplateExecutor());
 component.setPathProvider(rawPath -> {
@@ -110,13 +110,13 @@ component.setPathProvider(rawPath -> {
 });
 ~~~
 
-`setPathProvider` là điểm tùy chỉnh việc phân giải path. Nó không tự xác nhận file tồn tại, không kiểm tra quyền đọc/ghi và không áp dụng quy tắc bảo mật của ứng dụng. Những điều kiện đó phải được kiểm tra sau khi nhận kết quả.
+`setPathProvider` is an extension point for customizing path resolution. It does not automatically verify file existence, check read/write permissions, or enforce application security rules. Those conditions must be checked after receiving the result.
 
-Nếu ứng dụng không cần quy tắc phân giải riêng, hãy dùng cách phân giải mặc định. Không nên chuẩn hóa hoặc viết lại path theo một quy tắc riêng nếu người dùng cần giữ nguyên đường dẫn tương đối.
+If the application does not need custom resolution rules, use the default path resolution. Do not normalize or rewrite paths according to a custom rule if users need to preserve relative paths.
 
-## 5. Kiểm tra file nguồn có tồn tại và đọc được
+## 5. Checking that a source file exists and is readable
 
-`PathInput` nhận đường dẫn; Java NIO cung cấp các phép kiểm tra thực tế. Ví dụ, command cần một file CSV có sẵn và đọc được:
+`PathInput` reads a path; Java NIO provides the actual checks. For example, a command needs an existing and readable CSV file:
 
 ~~~java
 import java.nio.file.Files;
@@ -129,30 +129,30 @@ private boolean isReadableRegularFile(Path path) {
 }
 ~~~
 
-Ý nghĩa của từng điều kiện:
+Meaning of each condition:
 
-- `Files.exists(path)` kiểm tra path có tồn tại tại thời điểm kiểm tra.
-- `Files.isRegularFile(path)` xác nhận path trỏ tới file thường.
-- `Files.isDirectory(path)` xác nhận path trỏ tới thư mục.
-- `Files.isReadable(path)` kiểm tra tiến trình hiện tại có thể đọc.
-- `Files.isWritable(path)` kiểm tra tiến trình hiện tại có thể ghi.
-- `Files.isExecutable(path)` kiểm tra tiến trình hiện tại có thể thực thi.
+- `Files.exists(path)` checks whether the path exists at the time of inspection.
+- `Files.isRegularFile(path)` confirms the path points to a regular file.
+- `Files.isDirectory(path)` confirms the path points to a directory.
+- `Files.isReadable(path)` checks whether the current process can read it.
+- `Files.isWritable(path)` checks whether the current process can write to it.
+- `Files.isExecutable(path)` checks whether the current process can execute it.
 
-`Files.isRegularFile` và các phương thức kiểm tra tương tự thường trả về `false` khi path không tồn tại hoặc không thể xác định thuộc tính. Nếu cần biết nguyên nhân I/O chi tiết, dùng thao tác như `Files.readAttributes` hoặc mở file và xử lý `IOException`.
+`Files.isRegularFile` and similar check methods normally return `false` when the path does not exist or attributes cannot be determined. If you need the detailed I/O cause, use operations like `Files.readAttributes` or open the file and handle `IOException`.
 
-## 6. Yêu cầu file nguồn và thư mục đích khác nhau
+## 6. Requirements differ for source files and destination directories
 
-Điều kiện hợp lệ phụ thuộc mục đích sử dụng path. Không nên dùng cùng một phép kiểm tra cho mọi trường hợp.
+Validity conditions depend on how the path is used. You should not apply the same check to every scenario.
 
-| Mục đích | Điều kiện cần kiểm tra |
+| Purpose | Conditions to Check |
 |---|---|
-| Đọc file nguồn | File tồn tại, là file thường và đọc được |
-| Đọc thư mục | Tồn tại, là thư mục và có thể liệt kê nội dung nếu cần |
-| Ghi file mới | Thư mục cha tồn tại và ghi được |
-| Ghi đè file | File đích nếu tồn tại phải đúng loại và có thể ghi; thư mục cha cũng phải ghi được |
-| Chạy chương trình | File tồn tại, là file phù hợp và có quyền thực thi |
+| Reading a source file | File exists, is a regular file, and is readable |
+| Reading a directory | Exists, is a directory, and contents can be listed if needed |
+| Writing a new file | Parent directory exists and is writable |
+| Overwriting a file | Destination file if existing must be the right type and writable; parent directory must also be writable |
+| Running a program | File exists, is a suitable file, and has execute permission |
 
-Ví dụ kiểm tra file nguồn:
+Example checking a source file:
 
 ~~~java
 private Path requireReadableFile(Path input) {
@@ -160,17 +160,17 @@ private Path requireReadableFile(Path input) {
 
     if (!Files.isRegularFile(path)) {
         throw new IllegalArgumentException(
-                "Đường dẫn không phải file thường: " + path);
+                "Path is not a regular file: " + path);
     }
     if (!Files.isReadable(path)) {
         throw new IllegalArgumentException(
-                "Không có quyền đọc file: " + path);
+                "No permission to read file: " + path);
     }
     return path;
 }
 ~~~
 
-Ví dụ kiểm tra thư mục đích:
+Example checking a destination directory:
 
 ~~~java
 private Path requireWritableDirectory(Path input) {
@@ -178,23 +178,23 @@ private Path requireWritableDirectory(Path input) {
 
     if (!Files.isDirectory(path)) {
         throw new IllegalArgumentException(
-                "Thư mục đích không tồn tại: " + path);
+                "Destination directory does not exist: " + path);
     }
     if (!Files.isWritable(path)) {
         throw new IllegalArgumentException(
-                "Không có quyền ghi vào thư mục: " + path);
+                "No permission to write to directory: " + path);
     }
     return path;
 }
 ~~~
 
-`Files.isWritable` là phép kiểm tra tại thời điểm gọi. Nó không bảo đảm thao tác ghi sau đó chắc chắn thành công; ổ đĩa có thể đầy, quyền có thể thay đổi hoặc file có thể bị tiến trình khác thay thế.
+`Files.isWritable` is a point-in-time check when called. It does not guarantee that a subsequent write operation will succeed; the disk could fill up, permissions could change, or another process could replace the file.
 
-## 7. Yêu cầu đường dẫn file đầu ra
+## 7. Requiring an output file path
 
-File đầu ra có thể chưa tồn tại. Vì vậy, không thể bắt buộc `Files.exists(output)` như với file nguồn.
+An output file might not exist yet. Therefore, you cannot require `Files.exists(output)` as you would for a source file.
 
-Một cách kiểm tra thường dùng:
+A common validation approach:
 
 ~~~java
 private Path requireWritableOutput(Path input) {
@@ -203,42 +203,42 @@ private Path requireWritableOutput(Path input) {
 
     if (parent == null || !Files.isDirectory(parent)) {
         throw new IllegalArgumentException(
-                "Thư mục cha của file đầu ra không tồn tại.");
+                "Parent directory of the output file does not exist.");
     }
     if (!Files.isWritable(parent)) {
         throw new IllegalArgumentException(
-                "Không có quyền ghi vào thư mục đích.");
+                "No permission to write to the destination directory.");
     }
     if (Files.exists(output)
             && (!Files.isRegularFile(output) || !Files.isWritable(output))) {
         throw new IllegalArgumentException(
-                "File đầu ra hiện có không thể ghi: " + output);
+                "Existing output file is not writable: " + output);
     }
     return output;
 }
 ~~~
 
-Sau bước kiểm tra, vẫn phải bắt `IOException` khi thực sự tạo hoặc ghi file:
+After the check, you must still catch `IOException` when actually creating or writing the file:
 
 ~~~java
 try (var writer = Files.newBufferedWriter(output)) {
     writer.write("report content");
 } catch (IOException ex) {
     throw new IllegalStateException(
-            "Không thể ghi file đầu ra: " + output, ex);
+            "Unable to write output file: " + output, ex);
 }
 ~~~
 
-Kiểm tra trước giúp đưa ra thông báo thân thiện. Thao tác mở file mới là bước xác nhận cuối cùng rằng hệ điều hành cho phép ghi.
+Pre-checking helps provide friendly error messages. The actual file-open operation is the final confirmation that the operating system permits writing.
 
-## 8. Yêu cầu người dùng nhập lại khi path không hợp lệ
+## 8. Re-prompting the user when the path is invalid
 
-`PathInput` không khai báo một thuộc tính validator chuyên biệt như một số form framework. Cách đơn giản là chạy component, kiểm tra kết quả và hiển thị thông báo trước khi yêu cầu nhập lại:
+`PathInput` does not declare a dedicated validator property like some form frameworks. A simple approach is to run the component, check the result, and display a message before asking again:
 
 ~~~java
 private Path askForReadableFile() {
     PathInput component = new PathInput(
-            getTerminal(), "Nhập file nguồn");
+            getTerminal(), "Enter source file");
     component.setResourceLoader(getResourceLoader());
     component.setTemplateExecutor(getTemplateExecutor());
 
@@ -255,20 +255,20 @@ private Path askForReadableFile() {
         }
 
         System.out.println(
-                "File không tồn tại, không phải file thường hoặc không đọc được. Hãy thử lại.");
+                "File does not exist, is not a regular file, or is not readable. Please try again.");
     }
 }
 ~~~
 
-Vòng lặp giữ cho quy tắc kiểm tra nằm trong ứng dụng. Nếu người dùng thoát component hoặc không có kết quả, command có thể kết thúc theo nhánh riêng thay vì tiếp tục với giá trị null.
+The loop keeps validation rules in the application. If the user exits the component or produces no result, the command can take an alternate exit branch instead of continuing with a null value.
 
-Với thông báo cần hiển thị ngay trong giao diện component, context hỗ trợ `setMessage(message, MessageLevel)`. Có thể dùng renderer hoặc template riêng để trình bày thông báo và trạng thái. Tuy nhiên, logic kiểm tra vẫn do ứng dụng định nghĩa.
+For messages that should appear right inside the component UI, the context supports `setMessage(message, MessageLevel)`. You can use a custom renderer or template to present the message and state. However, validation logic is still defined by the application.
 
-## 9. Dùng ComponentFlow cho nhiều đường dẫn
+## 9. Using ComponentFlow for multiple paths
 
-Khi cần nhập file nguồn và thư mục đích trong cùng một wizard, `ComponentFlow` giúp nối nhiều component thành một luồng. `ComponentFlow.Builder` cung cấp `withPathInput(id)`; `PathInputSpec` hỗ trợ tên, giá trị mặc định, renderer, handler trước/sau và hàm `next` để chọn component tiếp theo.
+When you need to enter a source file and a destination directory in the same wizard, `ComponentFlow` helps connect multiple components into a flow. `ComponentFlow.Builder` provides `withPathInput(id)`; `PathInputSpec` supports name, default value, renderer, pre/post handlers, and a `next` function to pick the next component.
 
-Ví dụ luồng hỏi file nguồn, kiểm tra điều kiện rồi hỏi thư mục đích:
+Example flow prompting for a source file, validating it, and then prompting for a destination directory:
 
 ~~~java
 import java.nio.file.Files;
@@ -286,7 +286,7 @@ class ImportWizard {
     public void run() {
         ComponentFlow flow = componentFlowBuilder.clone().reset()
                 .withPathInput("source")
-                    .name("File nguồn")
+                    .name("Source file")
                     .next(context -> {
                         Path path = context.getResultValue();
                         if (path != null
@@ -295,13 +295,13 @@ class ImportWizard {
                             return "destination";
                         }
                         context.setMessage(
-                                "Chọn file thường đang tồn tại và có thể đọc.",
+                                "Select an existing regular file that is readable.",
                                 MessageLevel.ERROR);
                         return "source";
                     })
                     .and()
                 .withPathInput("destination")
-                    .name("Thư mục đích")
+                    .name("Destination directory")
                     .next(context -> {
                         Path path = context.getResultValue();
                         if (path != null
@@ -310,7 +310,7 @@ class ImportWizard {
                             return null;
                         }
                         context.setMessage(
-                                "Chọn thư mục tồn tại và có thể ghi.",
+                                "Select an existing directory that is writable.",
                                 MessageLevel.ERROR);
                         return "destination";
                     })
@@ -321,32 +321,32 @@ class ImportWizard {
         Path source = result.getContext().get("source", Path.class);
         Path destination = result.getContext().get("destination", Path.class);
 
-        // Tiếp tục xử lý import sau khi cả hai path đã hợp lệ.
+        // Continue import processing once both paths are valid.
     }
 }
 ~~~
 
-Trong ví dụ, `next` nhận context của PathInput vừa chạy:
+In the example, `next` receives the context of the PathInput that just ran:
 
-- Nếu file nguồn hợp lệ, trả về id `destination` để chuyển sang bước tiếp theo.
-- Nếu không hợp lệ, gắn thông báo mức ERROR và trả về id `source` để yêu cầu nhập lại.
-- Với thư mục đích, chỉ kết thúc flow khi thư mục tồn tại và có thể ghi.
-- Trả về `null` làm flow dừng.
+- If the source file is valid, return id `destination` to move to the next step.
+- If invalid, attach an ERROR-level message and return id `source` to ask for input again.
+- For the destination directory, only finish the flow when the directory exists and is writable.
+- Returning `null` stops the flow.
 
-`ComponentFlowResult.getContext()` trả về context chung. Mỗi component lưu kết quả theo id của nó; có thể lấy kiểu tường minh bằng `get("source", Path.class)`. Việc lưu kết quả được bật mặc định trong `PathInputSpec`, nhưng có thể điều chỉnh bằng `storeResult(boolean)`.
+`ComponentFlowResult.getContext()` returns the shared context. Each component saves its result under its id; you can retrieve it with an explicit type via `get("source", Path.class)`. Result storage is enabled by default in `PathInputSpec`, though it can be adjusted with `storeResult(boolean)`.
 
-## 10. Chọn PathInput hay PathSearch?
+## 10. Choosing PathInput or PathSearch?
 
-Spring Shell 3.x có hai component liên quan đến đường dẫn:
+Spring Shell 3.x has two path-related components:
 
-| Component | Cách tương tác | Trường hợp phù hợp |
+| Component | Interaction Style | Appropriate Scenario |
 |---|---|---|
-| `PathInput` | Người dùng nhập một đường dẫn | Nhập file hoặc thư mục đã biết |
-| `PathSearch` | Quét thư mục gốc, tìm theo biểu thức và chọn từ danh sách kết quả | Người dùng chưa biết chính xác tên file hoặc muốn duyệt kết quả |
+| `PathInput` | User types a path | Entering a known file or directory |
+| `PathSearch` | Scans a base directory, searches by expression, and chooses from a result list | User does not know the exact file name or wants to browse results |
 
-`PathSearch` nhận base directory và biểu thức tìm kiếm tùy chọn. `PathSearchConfig` cho phép giới hạn số path được tìm/hiển thị và cấu hình hướng tìm, phân biệt chữ hoa/chữ thường hoặc chuẩn hóa chuỗi.
+`PathSearch` accepts a base directory and an optional search expression. `PathSearchConfig` allows limiting the number of paths searched/displayed and configuring search direction, case sensitivity, or string normalization.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.component.PathSearch;
@@ -360,7 +360,7 @@ config.setSearchCaseSensitive(false);
 config.setSearchNormalize(false);
 
 PathSearch component =
-        new PathSearch(getTerminal(), "Tìm file", config);
+        new PathSearch(getTerminal(), "Search file", config);
 component.setResourceLoader(getResourceLoader());
 component.setTemplateExecutor(getTemplateExecutor());
 
@@ -369,13 +369,13 @@ PathSearch.PathSearchContext context =
 Path selected = context.getResultValue();
 ~~~
 
-`PathSearch` phù hợp cho thao tác khám phá và chọn kết quả. Sau khi chọn, vẫn cần kiểm tra quyền truy cập và điều kiện nghiệp vụ giống như với `PathInput`.
+`PathSearch` is well-suited for discovery and choosing from results. After selection, you still need to check access permissions and business conditions just as with `PathInput`.
 
-## 11. Giới hạn và bảo vệ đường dẫn
+## 11. Restricting and protecting paths
 
-Chuyển một chuỗi thành `Path` không có nghĩa đường dẫn đó an toàn. Khi command chỉ cho phép thao tác trong một thư mục gốc, cần kiểm tra path sau khi chuẩn hóa và xử lý symbolic link.
+Converting a string into a `Path` does not mean that path is safe. When a command only permits operations within a root directory, you must inspect the path after normalizing and resolving symbolic links.
 
-Ví dụ, với file nguồn đã tồn tại:
+For example, with an existing source file:
 
 ~~~java
 Path allowedRoot = configuredRoot.toRealPath();
@@ -383,64 +383,64 @@ Path candidate = input.toRealPath();
 
 if (!candidate.startsWith(allowedRoot)) {
     throw new SecurityException(
-            "Đường dẫn nằm ngoài thư mục được phép.");
+            "Path is outside the allowed directory.");
 }
 ~~~
 
-`normalize()` chỉ loại bỏ các đoạn dư như `.` và `..` trong biểu diễn path. Nó không tự giải quyết symbolic link. `toRealPath()` yêu cầu đường dẫn tồn tại và trả về đường dẫn đã phân giải theo hệ thống file, vì vậy phù hợp để kiểm tra file nguồn.
+`normalize()` only removes redundant segments such as `.` and `..` from the path representation. It does not resolve symbolic links. `toRealPath()` requires the path to exist and returns the filesystem-resolved path, making it suitable for verifying source files.
 
-Với file đầu ra chưa tồn tại, hãy xác minh thư mục cha bằng `toRealPath()` và bảo đảm thư mục đó nằm dưới thư mục gốc được phép. Nếu file đích đã tồn tại, kiểm tra cả đường dẫn thực của file để tránh symbolic link trỏ ra ngoài vùng cho phép.
+For output files that do not exist yet, verify the parent directory with `toRealPath()` and ensure that directory lies under the allowed root directory. If the destination file already exists, also verify the file's real path to prevent symbolic links from pointing outside the permitted area.
 
-Không dựa vào một lần kiểm tra `Files.isWritable` để bảo đảm thao tác sau đó thành công. Quyền và trạng thái file có thể thay đổi giữa lúc kiểm tra và lúc mở file. Luôn bắt lỗi I/O tại thời điểm đọc hoặc ghi.
+Do not rely on a single `Files.isWritable` check to guarantee subsequent operations succeed. Permissions and file state can change between the check and opening the file. Always catch I/O errors at read or write time.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common error handling
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| `getResultValue()` trả về `null` | Người dùng thoát hoặc không hoàn tất nhập | Xử lý nhánh hủy trước khi gọi API file |
-| Path chuyển đổi được nhưng file không tồn tại | Chỉ mới phân giải chuỗi thành `Path` | Kiểm tra `Files.exists` hoặc phép kiểm tra chuyên biệt |
-| Chọn nhầm thư mục thay vì file | Chỉ kiểm tra tồn tại | Dùng `Files.isRegularFile` |
-| Có file nhưng không đọc được | Quyền của tiến trình không cho phép đọc | Kiểm tra `Files.isReadable` và xử lý `IOException` |
-| Thư mục đích tồn tại nhưng không ghi được | Quyền ghi hoặc chính sách hệ thống file không cho phép | Kiểm tra `Files.isWritable` và bắt lỗi khi tạo file |
-| Đường dẫn tương đối trỏ sai nơi | Thư mục làm việc hiện tại khác dự kiến | Hiển thị path tuyệt đối và chuẩn hóa khi phù hợp |
-| Path thoát khỏi thư mục gốc | Dùng `..` hoặc symbolic link | Kiểm tra `toRealPath` và quan hệ `startsWith` với root |
-| Flow không chuyển sang bước tiếp theo | `next` trả về sai id hoặc id không tồn tại | Dùng id trùng với tên khai báo trong `withPathInput` |
-| Flow dừng sớm | `next` trả về `null` hoặc id không hợp lệ | Chỉ trả `null` khi muốn kết thúc wizard |
-| Component không hiển thị đúng trong test | Test không cung cấp terminal tương tác phù hợp | Dùng terminal test của Spring Shell và kiểm tra TTY |
+| `getResultValue()` returns `null` | User exited or did not complete input | Handle cancellation branch before calling file APIs |
+| Path converts cleanly but file does not exist | Only resolved string into `Path` | Check `Files.exists` or specialized check |
+| Accidentally picked a directory instead of a file | Only checked existence | Use `Files.isRegularFile` |
+| File exists but cannot be read | Process lacks read permission | Check `Files.isReadable` and handle `IOException` |
+| Destination directory exists but cannot be written | Write permission or filesystem policy denies it | Check `Files.isWritable` and catch errors on file creation |
+| Relative path points to the wrong place | Current working directory differs from expected | Display absolute path and normalize when appropriate |
+| Path escapes root directory | Used `..` or symbolic links | Check `toRealPath` and `startsWith` against root |
+| Flow does not proceed to the next step | `next` returns wrong id or nonexistent id | Use an id matching the one declared in `withPathInput` |
+| Flow terminates early | `next` returns `null` or invalid id | Only return `null` when you want to end the wizard |
+| Component does not render properly in tests | Test does not supply a suitable interactive terminal | Use Spring Shell's terminal test harness and verify TTY |
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Xây dựng command `import-data` với hai đầu vào:
+Build an `import-data` command with two inputs:
 
-- File CSV nguồn phải tồn tại, là file thường và đọc được.
-- Thư mục đích phải tồn tại và có thể ghi.
+- The source CSV file must exist, be a regular file, and be readable.
+- The destination directory must exist and be writable.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `PathInput` cho file nguồn và thư mục đích.
-2. Gắn `ResourceLoader` và `TemplateExecutor` cho từng component.
-3. Lấy kết quả kiểu `Path` từ `PathInputContext`.
-4. Kiểm tra file nguồn bằng `Files.isRegularFile` và `Files.isReadable`.
-5. Kiểm tra thư mục đích bằng `Files.isDirectory` và `Files.isWritable`.
-6. Nếu đầu vào sai, thông báo rõ điều kiện chưa đạt và yêu cầu nhập lại.
-7. Thực hiện import chỉ sau khi cả hai đường dẫn hợp lệ.
-8. Thêm kiểm tra đường dẫn thực nếu ứng dụng giới hạn truy cập trong một thư mục gốc.
+1. Create `PathInput` for the source file and destination directory.
+2. Attach `ResourceLoader` and `TemplateExecutor` to each component.
+3. Obtain the `Path` result from `PathInputContext`.
+4. Validate the source file with `Files.isRegularFile` and `Files.isReadable`.
+5. Validate the destination directory with `Files.isDirectory` and `Files.isWritable`.
+6. If the input is invalid, clearly inform which condition failed and prompt again.
+7. Run the import only after both paths are valid.
+8. Add real-path checking if the application restricts access within a root directory.
 
-Thử các trường hợp:
+Test these cases:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected Result |
 |---|---|
-| File CSV hợp lệ và thư mục có thể ghi | Tiếp tục import |
-| File không tồn tại | Yêu cầu nhập lại file nguồn |
-| Path trỏ tới thư mục thay vì file | Báo file nguồn phải là file thường |
-| File không đọc được | Báo lỗi quyền đọc |
-| Thư mục đích không tồn tại | Yêu cầu nhập lại thư mục |
-| Thư mục đích không ghi được | Báo lỗi quyền ghi |
-| Path nằm ngoài root được phép | Từ chối thao tác |
+| Valid CSV file and writable directory | Proceed with import |
+| File does not exist | Re-prompt for source file |
+| Path points to a directory instead of a file | Report that source file must be a regular file |
+| Unreadable file | Report read permission error |
+| Destination directory does not exist | Re-prompt for directory |
+| Unwritable destination directory | Report write permission error |
+| Path lies outside the allowed root | Reject operation |
 
-Sau khi hoàn thành, hãy giải thích được sự khác nhau giữa việc phân giải một chuỗi thành `Path` và việc xác nhận path đáp ứng điều kiện nghiệp vụ.
+Once finished, be able to explain the difference between resolving a string into a `Path` and verifying that a path meets business conditions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Path Input](https://docs.spring.io/spring-shell/reference/3.4/components/ui/pathinput.html)
 - [Spring Shell 3.4 API – PathInput](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/PathInput.html)

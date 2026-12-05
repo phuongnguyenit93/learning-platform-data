@@ -1,33 +1,33 @@
-# Phân tầng kiểm thử parser, command, service và tiến trình
+# Layering Tests for Parser, Command, Service, and Process
 
-Kiểm thử một ứng dụng Spring Shell cần xác nhận nhiều phần khác nhau: cú pháp dòng lệnh được phân tích đúng, tham số được gắn vào command, command gọi đúng service, Spring khởi tạo đủ bean và tiến trình Java trả kết quả đúng cho hệ điều hành. Nếu chỉ kiểm tra method command hoặc chỉ kiểm tra dòng chữ hiển thị, một số lỗi quan trọng vẫn có thể lọt qua, chẳng hạn option sai kiểu, thiếu bean, command không được đăng ký hoặc process luôn trả mã thoát `0`.
+Testing a Spring Shell application requires verifying several distinct layers: command-line syntax is parsed accurately, arguments are bound to the command, the command invokes the right service, Spring initializes all required beans, and the Java process returns the proper result to the operating system. If you only test the command method directly or only assert on displayed text, critical bugs can still slip through—such as mistyped options, missing beans, unregistered commands, or a process that always exits with code `0`.
 
-Bài học thuộc chương **Kiểm thử**. Nội dung xây dựng chiến lược kiểm thử theo tầng từ parser, command, service, Spring context đến tiến trình đã đóng gói. Mỗi tầng có phạm vi, công cụ và loại lỗi cần phát hiện riêng; các tầng kết hợp tạo thành bộ kiểm thử đủ tin cậy cho terminal, script và CI/CD.
+This lesson is part of the **Testing** chapter. It builds a layered testing strategy spanning the parser, command, service, Spring context, and packaged process. Each layer has its own scope, tools, and failure modes to catch; together, these layers form a reliable test suite for terminals, scripts, and CI/CD.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng tầng kiểm thử cho parser, command, service và process.
-- Kiểm tra cú pháp option, argument, quoting và conversion.
-- Dùng `@ShellTest`, `ShellTestClient`, `ShellScreen` và `ShellAssertions`.
-- Giả lập dữ liệu nhập vào command bằng `ShellInputProvider`.
-- Kiểm thử service độc lập với terminal và shell parser.
-- Xác nhận command, service và cấu hình được đăng ký trong Spring context.
-- Chạy JAR thật bằng `ProcessBuilder` để kiểm tra stdout, stderr và exit code.
-- Tổ chức kiểm thử theo tầng trong Maven/Gradle và CI.
+- Choose the right testing layer for the parser, command, service, and process.
+- Test option, argument, quoting, and conversion syntax.
+- Use `@ShellTest`, `ShellTestClient`, `ShellScreen`, and `ShellAssertions`.
+- Simulate user input for commands with `ShellInputProvider`.
+- Test services independently of the terminal and shell parser.
+- Verify that commands, services, and configurations are registered in the Spring context.
+- Execute the real JAR using `ProcessBuilder` to verify stdout, stderr, and exit codes.
+- Organize layered tests in Maven/Gradle and CI.
 
-## Vì sao cần phân tầng kiểm thử?
+## Why Layer Your Tests?
 
-Spring Shell kết hợp nhiều thành phần: parser, command registry, argument binding, command method, Spring bean, terminal renderer và runner. Một test duy nhất không thể xác nhận đầy đủ tất cả các thành phần này.
+Spring Shell combines multiple components: the parser, command registry, argument binding, command methods, Spring beans, terminal renderer, and runners. No single test can thoroughly verify all of these components at once.
 
-| Tầng | Câu hỏi cần trả lời | Công cụ phù hợp |
+| Layer | Question to Answer | Suitable Tools |
 | --- | --- | --- |
-| Parser | Cú pháp và giá trị được phân tích đúng không? | `CommandParser`, test cú pháp qua shell client. |
-| Command | Command có nhận đúng option, gọi đúng service và tạo output đúng không? | `@ShellTest`, `ShellTestClient`. |
-| Service | Quy tắc nghiệp vụ có đúng khi được gọi độc lập không? | JUnit, Mockito hoặc fake repository. |
-| Spring context | Command, service, configuration và dependency có được wiring đúng không? | `@SpringBootTest`, `@ContextConfiguration`. |
-| Process | JAR có khởi động, kết thúc và trả đúng mã cho hệ điều hành không? | `ProcessBuilder`, shell script hoặc CI job. |
+| Parser | Are the syntax and values parsed accurately? | `CommandParser`, syntax tests via the shell client. |
+| Command | Does the command receive the right options, call the right service, and produce the expected output? | `@ShellTest`, `ShellTestClient`. |
+| Service | Are the business rules correct when invoked independently? | JUnit, Mockito, or fake repositories. |
+| Spring context | Are commands, services, configurations, and dependencies wired properly? | `@SpringBootTest`, `@ContextConfiguration`. |
+| Process | Does the JAR start, terminate, and return the correct code to the OS? | `ProcessBuilder`, shell scripts, or CI jobs. |
 
-Các tầng kiểm thử bổ sung cho nhau. Test parser và service thường chạy nhanh; test command kiểm tra việc ghép các thành phần; process test chạy chậm hơn nhưng xác nhận hành vi thật của artifact được phát hành.
+The testing layers complement one another. Parser and service tests typically run fast; command tests verify component integration; process tests run slower but validate the real behavior of the distributable artifact.
 
 ```mermaid
 flowchart TD
@@ -38,11 +38,11 @@ flowchart TD
     E --> F[CI / release verification]
 ```
 
-Không cần chạy mọi trường hợp ở tầng process. Hãy kiểm tra nhiều biến thể nghiệp vụ ở unit test và command test, sau đó dùng một số kịch bản đại diện ở cấp tiến trình để xác nhận artifact và cấu hình khởi chạy.
+You do not need to run every edge case at the process layer. Cover most business variations in unit tests and command tests, then use a handful of representative scenarios at the process level to verify the packaged artifact and startup configuration.
 
-## Dependency kiểm thử
+## Testing Dependencies
 
-Với Spring Shell 4.x và Spring Boot, các module test thường dùng là:
+For Spring Shell 4.x and Spring Boot, the commonly used test modules are:
 
 ```xml
 <dependencies>
@@ -64,23 +64,23 @@ Với Spring Shell 4.x và Spring Boot, các module test thường dùng là:
 </dependencies>
 ```
 
-Quản lý phiên bản Spring Shell bằng dependency BOM hoặc dependency management của dự án để các module test cùng phiên bản với ứng dụng. `spring-shell-test` chứa API kiểm thử cốt lõi; `spring-shell-test-autoconfigure` cung cấp `@ShellTest` và cấu hình test cho ứng dụng Spring Boot.
+Manage the Spring Shell version through your project's dependency BOM or dependency management so the test modules stay aligned with the application version. `spring-shell-test` provides the core testing API; `spring-shell-test-autoconfigure` supplies `@ShellTest` and test auto-configuration for Spring Boot applications.
 
-Nếu service cần mock dependency, `spring-boot-starter-test` cung cấp JUnit Jupiter, AssertJ và Mockito. Chỉ thêm thư viện chuyên biệt khác khi dự án thật sự cần.
+If your services require mocked dependencies, `spring-boot-starter-test` includes JUnit Jupiter, AssertJ, and Mockito. Only add other specialized libraries when the project genuinely needs them.
 
-## Tầng parser: kiểm tra cú pháp và cách phân tích input
+## Parser Layer: Testing Syntax and Input Parsing
 
-Parser chuyển dòng lệnh dạng text thành tên command, argument và option. Những lỗi cần kiểm tra gồm:
+The parser converts a text command line into a command name, arguments, and options. Cases to verify include:
 
-- Option dài và option ngắn.
-- Dạng `--key=value` và `--key value`.
-- Argument vị trí và thứ tự option.
-- Giá trị có khoảng trắng được đặt trong dấu nháy.
-- Dấu nháy hoặc escape không hợp lệ.
-- Option bắt buộc bị thiếu.
-- Giá trị không chuyển đổi được sang kiểu dữ liệu yêu cầu.
+- Long options and short options.
+- `--key=value` and `--key value` forms.
+- Positional arguments and option ordering.
+- Values containing spaces enclosed in quotes.
+- Unclosed quotes or invalid escape sequences.
+- Missing required options.
+- Values that cannot be converted to the target data type.
 
-Ví dụ các lệnh tương đương về ý nghĩa:
+Example of semantically equivalent commands:
 
 ```text
 report export --format csv --output report.csv
@@ -88,15 +88,15 @@ report export --format=csv --output=report.csv
 report export --output report.csv --format csv
 ```
 
-Nếu command nhận một mô tả có khoảng trắng, kiểm tra cả cú pháp có dấu nháy:
+If a command accepts a description containing spaces, test the quoted syntax as well:
 
 ```text
 report create --name "Monthly sales report"
 ```
 
-### Kiểm thử CommandParser trong Spring Shell 4.x
+### Testing CommandParser in Spring Shell 4.x
 
-Spring Shell 4.x cung cấp interface `CommandParser` với `parse(String)` trả về `ParsedInput`. Có thể inject parser mặc định từ application context để kiểm tra các cú pháp cơ bản. Ví dụ giả định application context đã đăng ký `ReportCommands` như phần kiểm thử command bên dưới để parser nhận diện các command tương ứng:
+Spring Shell 4.x provides the `CommandParser` interface with `parse(String)` returning `ParsedInput`. You can inject the default parser from the application context to verify basic syntax handling. The following example assumes the application context registers `ReportCommands` as shown in the command testing section below so the parser recognizes the corresponding commands:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -140,19 +140,19 @@ class CommandParserTests {
 }
 ```
 
-Test này xác nhận parser được wiring trong context và chấp nhận/từ chối các dạng input cơ bản. Nếu ứng dụng cung cấp parser tùy chỉnh, hãy kiểm tra riêng quy tắc đặc thù của parser đó. Với parser mặc định, tránh lặp lại toàn bộ test nội bộ của framework; ưu tiên kiểm tra các cú pháp mà người dùng thực sự được hỗ trợ.
+This test verifies that the parser is wired into the context and accepts/rejects basic input forms. If your application provides a custom parser, test that parser's specific rules separately. With the default parser, avoid duplicating all of the framework's internal tests; focus on testing the syntax patterns your users actually rely on.
 
-Trong Spring Shell 4.x, `CommandParser.parse(String)` xử lý raw command line. API parser của 3.3.x khác: `org.springframework.shell.command.CommandParser` nhận mảng `String[]` và trả về kết quả parse riêng của dòng 3.x. Không dùng import hoặc assertion dựa trên `ParsedInput` của 4.x trong project 3.3.x.
+In Spring Shell 4.x, `CommandParser.parse(String)` processes a raw command line. The 3.3.x parser API is different: `org.springframework.shell.command.CommandParser` accepts a `String[]` array and returns the 3.x-specific parse result. Do not use 4.x `ParsedInput` imports or assertions in a 3.3.x project.
 
-### Kiểm tra parser qua đường gọi command
+### Testing the Parser Through Command Invocation
 
-Test parser trực tiếp không thay thế command test. Parser có thể tách chuỗi đúng nhưng command vẫn nhận sai kiểu, sai default hoặc gọi nhầm service. Hãy thêm test qua `ShellTestClient` cho các trường hợp quan trọng như thiếu option bắt buộc, giá trị enum không hợp lệ và input có khoảng trắng.
+Testing the parser directly does not replace command tests. The parser might split tokens accurately while the command still receives the wrong type, wrong default, or calls the wrong service. Add `ShellTestClient` tests for important edge cases such as missing required options, invalid enum values, and inputs with whitespace.
 
-## Tầng service: kiểm thử quy tắc nghiệp vụ độc lập
+## Service Layer: Testing Business Rules in Isolation
 
-Service không nên phụ thuộc vào terminal, prompt, ANSI color hoặc cách parser chia token. Unit test service tập trung vào kết quả nghiệp vụ và tương tác với repository/client.
+Services should not depend on the terminal, prompts, ANSI colors, or how the parser tokenizes input. Service unit tests focus on business outcomes and interactions with repositories or clients.
 
-Ví dụ service xuất báo cáo:
+Example report service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -189,7 +189,7 @@ class ReportService {
 }
 ```
 
-Unit test dùng Mockito để kiểm tra kết quả và các nhánh nghiệp vụ:
+Unit test using Mockito to verify return values and business branches:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -231,21 +231,21 @@ class ReportServiceTests {
 }
 ```
 
-`Report`, `ReportNotFoundException` là kiểu dữ liệu và exception do ứng dụng định nghĩa. Test tập trung vào hành vi của service, không khởi động Spring Shell hoặc terminal.
+`Report` and `ReportNotFoundException` are application-defined types and exceptions. The test focuses strictly on service behavior without booting Spring Shell or a terminal.
 
-Với service có transaction, security, cache hoặc event, cần thêm test tích hợp phù hợp để xác nhận các proxy và infrastructure đó hoạt động. Unit test dùng `new` hoặc `@InjectMocks` không tự kiểm tra các interceptor do Spring cung cấp.
+For services involving transactions, security, caching, or events, add appropriate integration tests to verify that Spring proxies and infrastructure behave properly. Unit tests using `new` or `@InjectMocks` do not exercise Spring-provided interceptors.
 
-## Tầng command: kiểm tra binding, gọi service và output
+## Command Layer: Testing Binding, Service Calls, and Output
 
-Command test cần chạy qua Spring Shell để kiểm tra cách parser, command registry, argument binding và result handler kết hợp với nhau. Spring Shell 4.x cung cấp:
+Command tests should execute through Spring Shell to verify how the parser, command registry, argument binding, and result handlers work together. Spring Shell 4.x provides:
 
-- `@ShellTest`: tạo test context cho shell components.
-- `ShellTestClient`: gửi command hoặc input giả lập.
-- `ShellScreen`: biểu diễn nội dung shell hiển thị.
-- `ShellAssertions`: assertion chuyên cho shell screen.
-- `ShellInputProvider`: cung cấp input hoặc password cho command cần hỏi thêm.
+- `@ShellTest`: creates a test context for shell components.
+- `ShellTestClient`: sends commands or simulated inputs.
+- `ShellScreen`: represents the rendered shell screen output.
+- `ShellAssertions`: assertions tailored to the shell screen.
+- `ShellInputProvider`: supplies input or passwords for commands that prompt for extra data.
 
-Ví dụ command:
+Example command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -261,19 +261,19 @@ public class ReportCommands {
         this.reportService = reportService;
     }
 
-    @Command(name = "report status", description = "Xem trạng thái báo cáo")
+    @Command(name = "report status", description = "View report status")
     public String status(@Option(longName = "id") String id) {
         return "Report " + id + ": " + reportService.status(id);
     }
 
-    @Command(name = "report note", description = "Ghi chú báo cáo")
+    @Command(name = "report note", description = "Add report note")
     public String note(@Option(longName = "message") String message) {
         return "Note: " + message;
     }
 }
 ```
 
-Tạo một ứng dụng test và bean service giả:
+Create a test application and a stub service dependency bean:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -283,7 +283,7 @@ class TestShellApplication {
 }
 ```
 
-Đặt `TestShellApplication`, `ReportCommands` và các lớp test trong package được component scan của ứng dụng bao phủ để command bean được phát hiện.
+Place `TestShellApplication`, `ReportCommands`, and the test classes in packages covered by the application's component scan so the command beans are discovered.
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -299,7 +299,7 @@ class ReportTestConfiguration {
 }
 ```
 
-Kiểm thử command bằng `ShellTestClient`:
+Test the command with `ShellTestClient`:
 
 ```java
 import static org.springframework.shell.test.ShellAssertions.assertThat;
@@ -330,11 +330,11 @@ class ReportCommandTests {
 }
 ```
 
-`ShellTestClient.sendCommand(...)` thực thi command như thể người dùng đã nhập nó. Test xác nhận đồng thời tên command, cú pháp option, binding tham số, wiring service và output cuối. Nếu command không tồn tại, `sendCommand(...)` có thể ném `CommandNotFoundException`; hãy kiểm tra trường hợp này khi command registry là một phần quan trọng của cấu hình.
+`ShellTestClient.sendCommand(...)` executes the command as if a user had typed it. The test simultaneously verifies command name resolution, option syntax, parameter binding, service wiring, and final output. If a command does not exist, `sendCommand(...)` may throw `CommandNotFoundException`; test that case when the command registry is an important part of your configuration.
 
-### Giả lập input bổ sung
+### Simulating Additional Input
 
-Command có thể đọc dữ liệu qua `CommandContext.inputReader()` hoặc prompt/component. Trong Spring Shell 4.x, `ShellInputProvider` giúp cung cấp dữ liệu kiểm thử:
+Commands may read data via `CommandContext.inputReader()` or prompts/components. In Spring Shell 4.x, `ShellInputProvider` supplies test input:
 
 ```java
 import org.springframework.shell.test.ShellInputProvider;
@@ -342,30 +342,30 @@ import org.springframework.shell.test.ShellScreen;
 
 ShellInputProvider input = ShellInputProvider
     .providerFor("report annotate")
-    .withInput("Đã xác minh")
+    .withInput("Verified")
     .build();
 
 ShellScreen screen = client.sendCommand(input);
 ```
 
-API cũng hỗ trợ hàng đợi password riêng để kiểm thử prompt bí mật. Không đưa password thật vào test log hoặc fixture được commit. Dùng dữ liệu giả và xác nhận output không làm lộ nội dung password.
+The API also supports a separate password queue for testing secret prompts. Never put real passwords into test logs or committed fixtures. Use dummy test values and assert that the output does not leak the password contents.
 
-### Kiểm tra command lỗi và validation
+### Testing Error Cases and Validation
 
-Command test nên bao gồm:
+Command tests should cover:
 
-- Option bắt buộc bị thiếu.
-- Option không chuyển đổi được sang kiểu đích.
-- Giá trị không qua validation.
-- Command không tồn tại hoặc hiện không khả dụng.
-- Service ném exception nghiệp vụ.
-- Output lỗi có thông báo dễ hiểu và không chứa stack trace/secret ngoài ý muốn.
+- Missing required options.
+- Options that cannot be converted to the target type.
+- Values failing validation constraints.
+- Non-existent or currently unavailable commands.
+- Business exceptions thrown by services.
+- Clear error output that does not expose unintended stack traces or secrets.
 
-Không chỉ kiểm tra command thành công. Lỗi parser, lỗi validation và lỗi nghiệp vụ thường đi qua các result handler khác nhau.
+Do not test only happy-path commands. Parser errors, validation errors, and business exceptions typically flow through different result handlers.
 
-## Kiểm thử interactive session trong Spring Shell 3.3.x
+## Testing Interactive Sessions in Spring Shell 3.3.x
 
-API test của Spring Shell 3.3.x khác với API `sendCommand(...)` trong 4.x. Với dòng 3.3.x, `ShellTestClient` cung cấp session tương tác và không tương tác:
+The Spring Shell 3.3.x test API differs from the `sendCommand(...)` API in 4.x. In 3.3.x, `ShellTestClient` provides interactive and non-interactive sessions:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -408,7 +408,7 @@ class InteractiveShellTests {
 }
 ```
 
-Với non-interactive command, API 3.3.x dùng `client.nonInterative(...).run()`; tên method trong API có cách viết `nonInterative` như trên:
+For non-interactive commands, the 3.3.x API uses `client.nonInterative(...).run()`—note the exact spelling `nonInterative` in the API:
 
 ```java
 NonInteractiveShellSession session = client
@@ -420,22 +420,22 @@ await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
         .containsText("Report 42: READY"));
 ```
 
-Các session có hoạt động terminal bất đồng bộ. Hãy đợi một điều kiện cụ thể bằng Awaitility hoặc cơ chế đồng bộ tương đương; tránh dùng `Thread.sleep(...)` với thời gian cố định. `@DirtiesContext` sau mỗi test hữu ích khi test tạo interactive session có trạng thái terminal riêng.
+Sessions perform asynchronous terminal operations. Wait for a specific condition using Awaitility or an equivalent synchronization mechanism; avoid fixed `Thread.sleep(...)` calls. `@DirtiesContext` after each test method is helpful when tests create interactive sessions with their own terminal state.
 
-Không sao chép trực tiếp API session 3.3.x vào test 4.x. Spring Shell 4.x dùng `ShellTestClient.sendCommand(...)` cho lệnh và `ShellInputProvider` cho input bổ sung.
+Do not copy 3.3.x session APIs directly into 4.x tests. Spring Shell 4.x uses `ShellTestClient.sendCommand(...)` for commands and `ShellInputProvider` for additional input.
 
-## Tầng Spring context: xác nhận wiring và cấu hình
+## Spring Context Layer: Verifying Wiring and Configuration
 
-Unit test có thể tạo service thành công dù Spring application context không khởi động được. Context test kiểm tra các thành phần được đăng ký đúng:
+Unit tests can instantiate services successfully even when the Spring application context fails to start. Context tests verify that components are registered properly:
 
-- Command bean được phát hiện và đăng ký.
-- Service, repository và client được inject.
-- Configuration properties được bind.
-- Bean theo profile được chọn đúng.
-- Validation cấu hình được kích hoạt.
-- Không có bean bị thiếu hoặc nhiều implementation gây xung đột.
+- Command beans are discovered and registered.
+- Services, repositories, and clients are injected.
+- Configuration properties are bound.
+- Profile-specific beans are selected accurately.
+- Configuration validation is enabled.
+- No beans are missing or have conflicting implementations.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -461,11 +461,11 @@ class ApplicationContextTests {
 }
 ```
 
-`spring.shell.interactive.enabled=false` tránh mở REPL trong test khởi tạo application. Nếu chỉ kiểm tra shell components, `@ShellTest` thường nhẹ hơn một full `@SpringBootTest`. Nếu cần xác nhận toàn bộ auto-configuration, profile và external configuration, dùng context test đầy đủ.
+Setting `spring.shell.interactive.enabled=false` prevents opening an interactive REPL during application startup tests. If you only need to test shell components, `@ShellTest` is typically lighter than a full `@SpringBootTest`. When you need to verify full auto-configuration, profiles, and external configuration, use a full context test.
 
-## Kiểm thử đầu-cuối bằng Spring Boot
+## End-to-End Testing with Spring Boot
 
-Spring Shell có thể được kiểm thử đầu-cuối trong Spring Boot test context bằng `@SpringBootTest` và `OutputCaptureExtension`. Cách này hữu ích khi muốn khởi chạy một command qua application runner và kiểm tra console output.
+Spring Shell can be tested end-to-end inside a Spring Boot test context using `@SpringBootTest` and `OutputCaptureExtension`. This approach is useful when you want to launch a command via the application runner and inspect console output.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -492,20 +492,20 @@ class ShellStartupTests {
 }
 ```
 
-Vì command được truyền trong `args` của `@SpringBootTest`, cách này không thuận tiện khi cần chạy nhiều command khác nhau trong cùng test class. Dùng `ShellTestClient` cho nhiều command; dùng `@SpringBootTest` với `OutputCaptureExtension` cho một kịch bản startup đại diện.
+Because the command is passed in `@SpringBootTest`'s `args`, this approach is inconvenient when running many different commands within the same test class. Use `ShellTestClient` for testing multiple commands; use `@SpringBootTest` with `OutputCaptureExtension` for a representative startup scenario.
 
-## Tầng process: kiểm tra JAR và mã thoát thật
+## Process Layer: Testing the Real JAR and Exit Codes
 
-Shell test client chạy command trong test context. Nó không thay thế kiểm tra tiến trình Java độc lập. Process test xác nhận artifact đã đóng gói có thể chạy trong môi trường gần với người dùng:
+The shell test client executes commands inside a test context. It does not replace testing an independent Java process. Process tests verify that the packaged artifact runs properly in an environment close to production:
 
-- JAR khởi động được với JVM và cấu hình triển khai.
-- Runner chọn đúng interactive hoặc non-interactive mode.
-- Command thực thi qua process arguments.
-- stdout chứa dữ liệu kết quả và stderr chứa log/lỗi theo thiết kế.
-- Process kết thúc trong thời gian cho phép.
-- Exit code phản ánh thành công hoặc thất bại.
+- The JAR launches with the target JVM and deployment configuration.
+- The runner selects interactive or non-interactive mode properly.
+- Commands execute via process arguments.
+- stdout contains result data and stderr contains logs/errors as designed.
+- The process terminates within the allowed timeout.
+- The exit code reflects success or failure.
 
-Ví dụ kiểm tra JAR bằng `ProcessBuilder`:
+Example testing the JAR with `ProcessBuilder`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -551,33 +551,33 @@ class ReportCliProcessTests {
 }
 ```
 
-Đặt system property trước `-jar` để JVM nhận được nó. Các token command đặt sau tên JAR là application arguments. `ProcessBuilder` nhận từng token riêng nên không cần tự thêm dấu nháy kiểu Bash hoặc PowerShell cho mỗi argument. Nếu một giá trị có khoảng trắng, truyền nó thành một phần tử chuỗi duy nhất trong danh sách arguments.
+Place system properties before `-jar` so the JVM picks them up. Command tokens placed after the JAR filename are passed as application arguments. `ProcessBuilder` takes individual tokens directly, so you do not need to manually add Bash or PowerShell quotes around each argument. If a value contains spaces, pass it as a single string element in the arguments list.
 
-Trong test thực tế, hãy lấy đường dẫn JAR từ build output hoặc system property thay vì phụ thuộc một working directory cố định. Dọn file tạm bằng `@TempDir` hoặc `Files.deleteIfExists(...)` sau test.
+In real tests, resolve the JAR path from the build output or a system property instead of relying on a fixed working directory. Clean up temporary files using `@TempDir` or `Files.deleteIfExists(...)` after the test.
 
-### Kiểm tra trường hợp lỗi
+### Testing Failure Cases
 
-Thêm một test chạy command với dữ liệu không hợp lệ hoặc tài nguyên không tồn tại. Xác nhận process trả đúng mã khác `0`, stderr có thông báo phù hợp và không có file đầu ra thành công bị tạo nhầm. Nếu ứng dụng dùng exit code tùy chỉnh, test phải xác nhận đúng mã đã quy ước.
+Add a test that runs the command with invalid data or a non-existent resource. Verify that the process returns a non-zero exit code, stderr contains an appropriate error message, and no accidental success output file is created. If the application uses custom exit codes, assert on the exact documented code.
 
-Không chỉ kiểm tra output text. Một command có thể in thông báo lỗi nhưng process vẫn trả `0`; pipeline sẽ xem đó là thành công. Tương tự, không suy ra process exit code từ `ExitStatus` của command nếu chưa kiểm tra cầu nối runner/exception mapper trong ứng dụng.
+Do not check only the output text. A command can print an error message while the process still exits with `0`; pipelines will treat that as success. Similarly, do not assume the process exit code matches a command's `ExitStatus` unless you have verified the runner/exception mapper bridge in the application.
 
-### Chạy process test sau khi đóng gói
+### Running Process Tests After Packaging
 
-Process test cần JAR đã được tạo. Với Maven, có thể đặt test này vào integration-test phase bằng Maven Failsafe và chạy `mvn verify`. Với Gradle, có thể tạo source set/task `integrationTest` phụ thuộc vào `bootJar` hoặc `jar` rồi đưa task đó vào `check` khi CI cần.
+Process tests require the JAR to already be built. With Maven, place these tests in the integration-test phase using Maven Failsafe and run `mvn verify`. With Gradle, create an `integrationTest` source set/task depending on `bootJar` or `jar`, and wire that task into `check` when needed in CI.
 
-Không chạy process test phụ thuộc JAR trong pha unit test trước khi artifact được đóng gói, trừ khi build đã có bước chuẩn bị JAR tương ứng.
+Do not run JAR-dependent process tests during the unit test phase before the artifact is packaged, unless the build explicitly prepares the JAR beforehand.
 
-## Kiểm tra terminal output và input bất đồng bộ
+## Testing Terminal Output and Asynchronous Input
 
-Terminal khác với một chuỗi text thông thường. Nội dung nhìn thấy có thể đi kèm ANSI escape, điều khiển con trỏ, cập nhật dòng tại chỗ và thay đổi kích thước terminal. Vì vậy:
+A terminal differs from a plain text string. Visible content may include ANSI escape sequences, cursor controls, in-place line updates, and terminal resizing. Therefore:
 
-- Ưu tiên assertion theo nội dung có ý nghĩa thay vì so sánh toàn bộ chuỗi có ANSI.
-- Kiểm tra bảng hoặc TUI ở một số kích thước terminal đại diện.
-- Chờ điều kiện screen cập nhật thay vì giả định thao tác ghi input đồng bộ.
-- Kiểm tra Unicode, line ending và nội dung dài trên hệ điều hành mục tiêu.
-- Dùng terminal giả lập cho test tự động; vẫn chạy smoke test trên terminal thật khi phát hành.
+- Prefer assertions on meaningful text content over exact matching of raw strings containing ANSI codes.
+- Test tables or TUI views across several representative terminal sizes.
+- Wait for screen update conditions rather than assuming input writes are synchronous.
+- Test Unicode characters, line endings, and long content on the target operating systems.
+- Use emulated terminals for automated tests, and still run smoke tests on real terminals before release.
 
-Spring Shell test auto-configuration cho phép thay đổi kích thước terminal giả lập qua `spring.shell.test.terminal-width` và `spring.shell.test.terminal-height` trong các bản 3.x. Ví dụ:
+Spring Shell test auto-configuration lets you configure the emulated terminal dimensions via `spring.shell.test.terminal-width` and `spring.shell.test.terminal-height` in 3.x releases. For example:
 
 ```java
 @ShellTest(properties = {
@@ -588,78 +588,78 @@ class WideTerminalTests {
 }
 ```
 
-Các property terminal test này thuộc test auto-configuration của dòng 3.x. Hãy xác nhận API annotation và property của đúng phiên bản đang dùng trước khi tái sử dụng cấu hình này trong project 4.x.
+These terminal test properties belong to the 3.x test auto-configuration. Verify the exact annotation API and properties for your target version before reusing this configuration in a 4.x project.
 
-## Ma trận kiểm thử đề xuất
+## Recommended Testing Matrix
 
-| Khu vực | Trường hợp thành công | Trường hợp lỗi |
+| Area | Happy Path Cases | Failure Cases |
 | --- | --- | --- |
-| Parser | Option hợp lệ, quoting hợp lệ, thứ tự option khác nhau. | Thiếu option, sai kiểu, dấu nháy không đóng. |
-| Command | Binding đúng, gọi service đúng, output đúng. | Command không tồn tại, unavailable, exception được xử lý. |
-| Service | Kết quả nghiệp vụ đúng, dependency được gọi đúng. | Không tìm thấy dữ liệu, vi phạm quy tắc, dependency lỗi. |
-| Context | Bean và profile được đăng ký đúng. | Thiếu bean, cấu hình sai, validation thất bại. |
-| Process | JAR khởi động, stdout đúng, exit code `0`. | Timeout, stderr có lỗi, exit code khác `0`. |
-| Terminal | Prompt, bảng, selector và TUI hiển thị đúng. | Terminal hẹp, input không hợp lệ, không có TTY. |
+| Parser | Valid options, valid quoting, varied option order. | Missing options, wrong types, unclosed quotes. |
+| Command | Proper binding, right service call, expected output. | Unknown command, unavailable command, handled exceptions. |
+| Service | Correct business result, expected dependency calls. | Missing data, rule violations, dependency failures. |
+| Context | Beans and profiles registered properly. | Missing beans, misconfiguration, validation failure. |
+| Process | JAR boots, expected stdout, exit code `0`. | Timeout, error on stderr, non-zero exit code. |
+| Terminal | Prompts, tables, selectors, and TUI render properly. | Narrow terminal, invalid input, missing TTY. |
 
-Không cần kiểm thử mọi tổ hợp ở mọi tầng. Hãy đặt phần lớn biến thể dữ liệu và quy tắc trong service unit test; kiểm tra các đường kết nối chính trong command/context test; chỉ chọn các kịch bản đại diện để chạy process test.
+You do not need to test every combination at every layer. Put most data variations and business rules into service unit tests; test primary wiring paths in command/context tests; and choose representative scenarios for process tests.
 
-## Tổ chức kiểm thử trong CI
+## Organizing Tests in CI
 
-Một pipeline thường chia thành các bước:
+A typical pipeline is structured into the following stages:
 
-1. **Unit tests:** parser tùy chỉnh, service, mapper và validator chạy nhanh.
-2. **Shell component tests:** command binding, output, prompt và input provider.
-3. **Context tests:** Spring wiring, configuration properties, profile và security.
-4. **Package:** tạo JAR/ứng dụng phân phối.
-5. **Process integration tests:** chạy artifact với command thành công và thất bại; xác nhận stdout, stderr, timeout và exit code.
-6. **Cross-platform smoke tests:** chạy một tập lệnh nhỏ trên Linux và Windows nếu CLI hỗ trợ cả hai.
+1. **Unit tests:** custom parsers, services, mappers, and validators running fast.
+2. **Shell component tests:** command binding, output, prompts, and input providers.
+3. **Context tests:** Spring wiring, configuration properties, profiles, and security.
+4. **Package:** build the distributable JAR/application.
+5. **Process integration tests:** run the artifact with both succeeding and failing commands; verify stdout, stderr, timeout, and exit codes.
+6. **Cross-platform smoke tests:** run a small command suite on both Linux and Windows if the CLI supports both.
 
-Khi test phụ thuộc môi trường, dùng profile hoặc test configuration riêng. Không gọi API production, không dùng credential thật và không phụ thuộc dữ liệu bên ngoài có thể thay đổi theo thời gian. Nếu cần kiểm tra HTTP client, dùng mock server hoặc stub có dữ liệu cố định.
+When tests depend on the environment, use dedicated profiles or test configurations. Never call production APIs, never use real credentials, and never depend on mutable external data. If you need to test HTTP clients, use a mock server or deterministic stubs.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Test context bị treo ở prompt | Interactive runner được bật và test không gửi lệnh thoát. | Dùng `@ShellTest` hoặc tắt interactive mode cho context test. |
-| Test command không phát hiện lỗi option | Chỉ gọi method Java trực tiếp, bỏ qua parser và argument binding. | Gọi command bằng `ShellTestClient`. |
-| Test service cần khởi động terminal | Service đang phụ thuộc command/UI. | Tách nghiệp vụ vào service độc lập và mock repository/client. |
-| Test interactive chập chờn | Screen cập nhật bất đồng bộ. | Dùng Awaitility hoặc điều kiện chờ có timeout, không dùng sleep cố định. |
-| Assertion output thất bại do mã màu | Test so sánh ANSI escape hoặc khoảng trắng terminal. | Assert nội dung có ý nghĩa và kiểm soát theme/terminal khi cần. |
-| `@ShellTest` không tìm thấy bean | Thiếu test auto-configuration hoặc class cấu hình chưa được import. | Thêm đúng test module và `@ContextConfiguration`/`@Import`. |
-| Process test luôn trả mã `0` | Test chỉ đọc output hoặc chưa cấu hình ánh xạ lỗi thành process exit code. | Kiểm tra `Process.exitValue()` và test cả đường lỗi. |
-| Process test timeout | Runner đang chờ input, thread nền giữ JVM hoặc command bị chặn. | Tắt interactive mode, thêm timeout và thu log/thread dump khi cần. |
-| JAR không tồn tại trong test | Process test chạy trước pha package. | Chuyển sang integration-test/verify hoặc task phụ thuộc bootJar. |
-| Test pass trên Linux nhưng fail trên Windows | Quoting, line ending, path, Unicode hoặc shell redirection khác nhau. | Dùng `ProcessBuilder` với token riêng, `Path` API và CI đa nền tảng. |
-| Test 3.3.x không biên dịch với API 4.x | Test client/parser đã thay đổi giữa hai dòng phiên bản. | Dùng API theo đúng Spring Shell dependency của project. |
+| Context test hangs at a prompt | The interactive runner is enabled and the test sends no exit command. | Use `@ShellTest` or disable interactive mode in context tests. |
+| Command test misses option errors | Calling the Java method directly, bypassing the parser and argument binding. | Invoke commands via `ShellTestClient`. |
+| Service test requires booting a terminal | The service depends directly on command/UI classes. | Extract business logic into an independent service and mock repositories/clients. |
+| Flaky interactive tests | Screen updates occur asynchronously. | Use Awaitility or a bounded wait condition instead of fixed sleeps. |
+| Output assertions fail due to colors | Asserting exact ANSI escape codes or terminal whitespace. | Assert on meaningful text content and control theme/terminal settings as needed. |
+| `@ShellTest` cannot find beans | Missing test auto-configuration or configuration class not imported. | Add the proper test module and `@ContextConfiguration`/`@Import`. |
+| Process test always returns `0` | Test only checks output or error-to-exit-code mapping is unconfigured. | Assert on `Process.exitValue()` and test failure paths explicitly. |
+| Process test times out | Runner waits for input, background thread keeps JVM alive, or command blocks. | Disable interactive mode, add timeouts, and capture logs/thread dumps if needed. |
+| JAR missing during test | Process test runs before the packaging phase. | Move to `integration-test`/`verify` or a task depending on `bootJar`. |
+| Tests pass on Linux but fail on Windows | Differences in quoting, line endings, paths, Unicode, or shell redirection. | Pass discrete tokens to `ProcessBuilder`, use the `Path` API, and run cross-platform CI. |
+| 3.3.x test fails to compile against 4.x API | Test client/parser APIs changed between major versions. | Use the test API matching your project's Spring Shell dependency version. |
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Parser được kiểm tra với option, argument, quoting và conversion quan trọng.
-- [ ] Command được gọi qua `ShellTestClient`, không chỉ gọi method trực tiếp.
-- [ ] Input bổ sung và password prompt được giả lập bằng test data.
-- [ ] Service có unit test cho cả nhánh thành công và lỗi nghiệp vụ.
-- [ ] Spring context test xác nhận command, service và configuration được wiring.
-- [ ] Interactive test có timeout và đồng bộ với screen update.
-- [ ] Terminal output được kiểm tra ở kích thước phù hợp.
-- [ ] Process test chạy JAR đã đóng gói và xác nhận exit code thật.
-- [ ] stdout và stderr được kiểm tra riêng nếu CLI có phân luồng output.
-- [ ] Process test có timeout và dọn process nếu không kết thúc.
-- [ ] CI kiểm tra ít nhất một kịch bản thành công và một kịch bản thất bại ở cấp process.
-- [ ] API test được chọn đúng phiên bản Spring Shell 3.3.x hoặc 4.x.
+- [ ] Parser is tested with key options, arguments, quoting, and type conversions.
+- [ ] Commands are invoked via `ShellTestClient`, not only by calling methods directly.
+- [ ] Additional input and password prompts are simulated with test data.
+- [ ] Services have unit tests covering both success paths and business exceptions.
+- [ ] Spring context tests verify command, service, and configuration wiring.
+- [ ] Interactive tests specify timeouts and synchronize on screen updates.
+- [ ] Terminal output is verified at appropriate terminal dimensions.
+- [ ] Process tests run the packaged JAR and verify real exit codes.
+- [ ] stdout and stderr are verified separately if the CLI separates streams.
+- [ ] Process tests enforce timeouts and destroy hanging processes.
+- [ ] CI tests at least one succeeding and one failing scenario at the process level.
+- [ ] Test APIs match the project's Spring Shell version (3.3.x or 4.x).
 
-## Ghi nhớ
+## Key Takeaways
 
-Phân tầng kiểm thử giúp tìm lỗi đúng nơi: parser kiểm tra cú pháp; command test kiểm tra binding, service call và output; service test kiểm tra quy tắc nghiệp vụ; context test kiểm tra Spring wiring; process test kiểm tra JAR, stdout/stderr và exit code thật. Trong Spring Shell 4.x, dùng `@ShellTest`, `ShellTestClient.sendCommand(...)`, `ShellScreen`, `ShellAssertions` và `ShellInputProvider`. Trong 3.3.x, `ShellTestClient` dùng các interactive/non-interactive session. Luôn kiểm tra artifact đã đóng gói ở cấp process trước khi đưa CLI vào CI/CD.
+Layered testing helps pinpoint bugs where they happen: parser tests verify syntax; command tests verify binding, service calls, and output; service tests verify business rules; context tests verify Spring wiring; and process tests verify the real JAR, stdout/stderr, and exit codes. In Spring Shell 4.x, use `@ShellTest`, `ShellTestClient.sendCommand(...)`, `ShellScreen`, `ShellAssertions`, and `ShellInputProvider`. In 3.3.x, `ShellTestClient` uses interactive and non-interactive sessions. Always test the packaged artifact at the process level before shipping a CLI into CI/CD.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `@ShellTest`, `ShellTestClient`, `ShellScreen`, `ShellAssertions`, `ShellInputProvider` và end-to-end test.
-- [Spring Shell 4.0.3 API — `ShellTestClient`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html): gửi command và input provider vào shell.
-- [Spring Shell 4.0.3 API — `ShellInputProvider`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.html): giả lập input và password cho command.
-- [Spring Shell 4.0.3 API — `CommandParser`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html): parse raw input thành `ParsedInput`.
-- [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): option, argument, quoting và escape.
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive và non-interactive runner của dòng 3.3.x.
-- [Spring Shell 3.3.0 API — `ShellTestClient`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html): interactive và non-interactive session API của dòng 3.x.
-- [Spring Shell 3.3.0 API — `ShellAssertions`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html): assertion cho nội dung `ShellScreen`.
-- [Spring Shell 3.3.0 API — `@ShellTest`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/autoconfigure/ShellTest.html): bootstrap test context và cấu hình terminal test.
-- [Spring Shell 4.0.4 Release](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/): bản phát hành 4.0.4 và trạng thái bảo trì của dòng 4.x.
+- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `@ShellTest`, `ShellTestClient`, `ShellScreen`, `ShellAssertions`, `ShellInputProvider`, and end-to-end tests.
+- [Spring Shell 4.0.3 API — `ShellTestClient`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html): sending commands and input providers into the shell.
+- [Spring Shell 4.0.3 API — `ShellInputProvider`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.html): simulating user input and passwords for commands.
+- [Spring Shell 4.0.3 API — `CommandParser`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html): parsing raw input into `ParsedInput`.
+- [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): options, arguments, quoting, and escaping.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive and non-interactive runners in the 3.3.x line.
+- [Spring Shell 3.3.0 API — `ShellTestClient`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html): interactive and non-interactive session API in the 3.x line.
+- [Spring Shell 3.3.0 API — `ShellAssertions`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html): assertions for `ShellScreen` content.
+- [Spring Shell 3.3.0 API — `@ShellTest`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/autoconfigure/ShellTest.html): bootstrapping the test context and configuring the test terminal.
+- [Spring Shell 4.0.4 Release](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/): the 4.0.4 release and maintenance status of the 4.x line.

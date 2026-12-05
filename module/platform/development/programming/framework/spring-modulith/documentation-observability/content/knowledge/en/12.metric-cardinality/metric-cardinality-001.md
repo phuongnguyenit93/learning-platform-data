@@ -1,25 +1,25 @@
-# Cardinality là gì trong telemetry
+# What Is Cardinality in Telemetry
 
-## 1. Cardinality quan trọng thế nào với Spring Modulith?
+## 1. Why Does Cardinality Matter for Spring Modulith?
 
-Trong chương **Cardinality** thuộc học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta học cách dùng Spring Modulith để tài liệu hóa ranh giới **application module** và quan sát tương tác bên trong ứng dụng Spring Boot. Module graph và Actuator cho biết các module phụ thuộc nhau như thế nào; module spans, event metrics và tracing giúp nhìn thấy hoạt động khi hệ thống vận hành. Khi thu thập telemetry ở quy mô lớn, một câu hỏi thiết kế then chốt là: **nên gắn bao nhiêu loại thông tin vào metric, trace và log?**
+In the **Cardinality** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, we learn how to use Spring Modulith to document **application module** boundaries and observe internal interactions within a Spring Boot application. The module graph and Actuator show how modules depend on one another; module spans, event metrics, and tracing provide visibility into runtime behavior. When collecting telemetry at scale, a key design question is: **how many kinds of information should be attached to metrics, traces, and logs?**
 
-Ví dụ, module `order` phát `OrderPlaced`. Gắn `module.identifier=order` và `module.event.type=OrderPlaced` vào một metric thường hữu ích, vì số module và loại sự kiện trong mã nguồn có giới hạn. Nhưng nếu gắn `orderId=<UUID>` vào metric cho mỗi đơn hàng, số lượng chuỗi đo riêng biệt có thể tăng theo tổng số đơn hàng đã đi qua tiến trình. Hiện tượng này liên quan trực tiếp đến **cardinality**.
+For example, the `order` module publishes `OrderPlaced`. Attaching `module.identifier=order` and `module.event.type=OrderPlaced` to a metric is generally useful, because the number of modules and event types in the codebase is bounded. However, if you attach `orderId=<UUID>` to a metric for every order, the number of distinct measurement series can grow with the total number of orders processed by the instance. This phenomenon is directly tied to **cardinality**.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Định nghĩa cardinality của tag/label, metric và time series.
-2. Tính hoặc ước lượng số time series khi kết hợp nhiều chiều phân loại.
-3. Phân biệt low cardinality và high cardinality; hiểu vì sao cùng một dữ liệu có thể phù hợp với tracing nhưng không phù hợp với metrics.
-4. Nhận biết các tag của Spring Modulith event metrics và module entry observations.
-5. Sử dụng Micrometer `Observation`, `MeterRegistry`, `MeterFilter` và truy vấn Prometheus để phòng ngừa, chẩn đoán sự tăng cardinality.
-6. Thiết kế bộ tag đủ phục vụ kiểm chứng kiến trúc module mà vẫn kiểm soát được tài nguyên và độ nhạy cảm của dữ liệu.
+1. Define cardinality for tags/labels, metrics, and time series.
+2. Calculate or estimate the number of time series when combining multiple classification dimensions.
+3. Distinguish low cardinality from high cardinality; understand why the same data may fit tracing but not metrics.
+4. Identify the tags of Spring Modulith event metrics and module entry observations.
+5. Use Micrometer `Observation`, `MeterRegistry`, `MeterFilter`, and Prometheus queries to prevent and diagnose cardinality growth.
+6. Design a tag set that supports module architecture verification while keeping resource usage and data sensitivity under control.
 
-## 2. Cardinality là gì?
+## 2. What Is Cardinality?
 
-Trong telemetry, **cardinality** là số lượng **giá trị phân biệt** có thể xuất hiện ở một trường hoặc số lượng tổ hợp phân biệt dùng để định danh các bản ghi đo. Ý nghĩa cụ thể phụ thuộc tín hiệu quan sát.
+In telemetry, **cardinality** is the number of **distinct values** that can appear in a field, or the number of distinct combinations used to identify measurement records. Its exact meaning depends on the observability signal.
 
-Đối với **metrics** dạng time series, mỗi cặp **tên metric + tập nhãn/tag và giá trị nhãn** xác định một series riêng. Chẳng hạn:
+For time-series **metrics**, each pair of **metric name + set of labels/tags and label values** defines a separate series. For example:
 
 ```text
 shop_orders_total{module="order", channel="WEB"}   120
@@ -27,146 +27,146 @@ shop_orders_total{module="order", channel="STORE"}  35
 shop_orders_total{module="payment", channel="WEB"}  90
 ```
 
-Đây là **3 time series khác nhau**, mặc dù cả ba cùng dùng tên metric `shop_orders_total`. Trong một hệ thống Prometheus, mỗi series còn gồm các mẫu dữ liệu theo thời gian.
+These are **3 different time series**, even though all three share the metric name `shop_orders_total`. In a Prometheus system, each series also contains data samples over time.
 
-### 2.1. Phân biệt key, value, label set và series
+### 2.1. Distinguishing Key, Value, Label Set, and Series
 
-| Khái niệm | Ví dụ | Cardinality liên quan |
+| Concept | Example | Related Cardinality |
 | --- | --- | --- |
-| **Tên metric** | `module.events.published` | Có bao nhiêu tên metric được đăng ký |
-| **Tag/label key** | `module.identifier` | Tên của một chiều phân loại |
-| **Tag/label value** | `order`, `inventory`, `payment` | Các giá trị khác nhau của một key |
-| **Label set** | `module=order, event=OrderPlaced` | Một tổ hợp key-value cụ thể |
-| **Time series** | `module_events_published_total{module_identifier="order", ...}` | Một chuỗi đo riêng biệt cho một tên metric và một label set |
+| **Metric name** | `module.events.published` | How many metric names are registered |
+| **Tag/label key** | `module.identifier` | Name of a classification dimension |
+| **Tag/label value** | `order`, `inventory`, `payment` | Distinct values of a key |
+| **Label set** | `module=order, event=OrderPlaced` | A specific key-value combination |
+| **Time series** | `module_events_published_total{module_identifier="order", ...}` | A distinct measurement series for one metric name and one label set |
 
-**Cardinality của một tag** thường nói tới số lượng giá trị phân biệt của nó. Ví dụ `channel` chỉ có `WEB`, `STORE`, `MOBILE` thì cardinality của tag `channel` là **3**. Nếu `orderId` thay đổi với mỗi đơn hàng, cardinality của tag `orderId` có thể tăng không giới hạn theo hoạt động nghiệp vụ.
+The **cardinality of a tag** usually refers to its number of distinct values. For example, if `channel` only has `WEB`, `STORE`, `MOBILE`, then the cardinality of the `channel` tag is **3**. If `orderId` changes with every order, the cardinality of the `orderId` tag can grow without bound alongside business activity.
 
-**Cardinality của một nhóm metric** nói tới số tổ hợp label set thực sự được tạo, trong phạm vi tên metric hoặc nhóm metric đang xét. Hai khái niệm liên quan nhưng không giống nhau: tag `region` có 4 giá trị và tag `channel` có 3 giá trị **không đảm bảo** có đủ 12 tổ hợp; chúng chỉ cho biết mức tối đa lý thuyết nếu mọi tổ hợp đều xảy ra.
+The **cardinality of a metric group** refers to the number of label set combinations actually created within the metric name or metric group under consideration. The two concepts are related but not identical: a `region` tag with 4 values and a `channel` tag with 3 values **do not guarantee** all 12 combinations exist; they only indicate the theoretical maximum if every combination occurs.
 
-### 2.2. Đếm sự kiện khác đếm time series
+### 2.2. Counting Events vs. Counting Time Series
 
-Giả sử `module.events.published` có:
+Suppose `module.events.published` has:
 
 ```text
 {module.identifier="order", module.event.type="OrderPlaced"}     count=1000
 {module.identifier="order", module.event.type="OrderCancelled"}  count=40
 ```
 
-Ở đây:
+Here:
 
-- Có **2 time series** của counter tổng hợp (trong phạm vi label set đang xét).
-- Số lần tăng counter là **1.000** và **40**.
-- Tổng số lần publish theo hai series là **1.040**, nhưng cardinality của chúng vẫn là **2**.
+- There are **2 time series** of the aggregate counter (within the label set scope considered).
+- The counter increment counts are **1,000** and **40**.
+- The total number of publishes across both series is **1,040**, yet their cardinality remains **2**.
 
-**Không nhầm giá trị `Counter.count()` với số series.** Một counter có thể tăng một triệu lần mà chỉ là **một series** nếu bộ tag không thay đổi.
+**Do not confuse `Counter.count()` with the number of series.** A counter can be incremented a million times and still be **one series** if its tag set never changes.
 
-## 3. Vì sao nhiều tag làm số series tăng theo cấp số nhân?
+## 3. Why Do Multiple Tags Cause Exponential Series Growth?
 
-Giả sử metric `http_server_requests_seconds_count` được phân loại theo:
+Suppose the metric `http_server_requests_seconds_count` is categorized by:
 
-| Tag | Số giá trị giả định |
+| Tag | Hypothetical Number of Values |
 | --- | ---: |
 | `method` | 2: GET, POST |
-| `status` | 3 nhóm |
-| `uri` | 5 mẫu route |
-| `region` | 4 vùng |
+| `status` | 3 groups |
+| `uri` | 5 route patterns |
+| `region` | 4 regions |
 
-Nếu mọi tổ hợp đều xuất hiện, số series của **một time series family** là:
+If every combination occurs, the number of series for **one time series family** is:
 
 \[
 2 \times 3 \times 5 \times 4 = 120
 \]
 
-Nếu thêm `customerId` có 10.000 giá trị khác nhau và mọi tổ hợp đều xảy ra, giới hạn tổ hợp tăng thành:
+If you add `customerId` with 10,000 distinct values and every combination occurs, the upper bound of combinations increases to:
 
 \[
-120 \times 10.000 = 1.200.000
+120 \times 10,000 = 1,200,000
 \]
 
-**Con số 1,2 triệu là giới hạn minh họa**, không phải dự đoán chính xác: nhiều khách hàng có thể chỉ dùng một method/route/region. Tuy nhiên, ngay cả khi chỉ một phần nhỏ tổ hợp xuất hiện, một tag có giá trị gần như duy nhất theo request vẫn có thể tạo ra lượng series rất lớn.
+**The 1.2 million figure is an illustrative upper bound**, not an exact prediction: many customers may only use a single method/route/region. However, even if only a small fraction of combinations appear, a tag with nearly unique values per request can still generate a huge number of series.
 
 ```mermaid
 flowchart LR
-    A["method<br/>2 giá trị"] --> E["Tổ hợp label set"]
-    B["status<br/>3 giá trị"] --> E
-    C["uri template<br/>5 giá trị"] --> E
-    D["region<br/>4 giá trị"] --> E
-    E --> F["Tối đa 120 series"]
-    G["Thêm customerId<br/>10.000 giá trị"] --> H["Tối đa 1.200.000 series"]
+    A["method<br/>2 values"] --> E["Label set combinations"]
+    B["status<br/>3 values"] --> E
+    C["uri template<br/>5 values"] --> E
+    D["region<br/>4 values"] --> E
+    E --> F["Up to 120 series"]
+    G["Add customerId<br/>10,000 values"] --> H["Up to 1,200,000 series"]
     F --> H
 ```
 
-Quy tắc tính tổng quát, khi các chiều có số giá trị lần lượt là `c₁, c₂, ..., cₙ`:
+The general formula, when dimensions have value counts `c₁, c₂, ..., cₙ` respectively:
 
 \[
-\text{Số tổ hợp tối đa} = \prod_{i=1}^{n} c_i
+\text{Max combinations} = \prod_{i=1}^{n} c_i
 \]
 
-Số series thực tế phụ thuộc những tổ hợp đã từng được đăng ký và còn tồn tại trong registry/backend. Trong hệ thống nhiều instance còn có các nhãn hạ tầng như `instance`, `job`, `pod`; chúng tiếp tục phân chia series. **Histogram** cũng thường xuất thêm nhiều series cho bucket/count/sum, làm số series lớn hơn số meter logic trong ứng dụng.
+The actual number of series depends on which combinations have been registered and still exist in the registry/backend. In multi-instance systems, there are also infrastructure labels such as `instance`, `job`, and `pod`; these further subdivide series. A **Histogram** also typically emits multiple additional series for bucket/count/sum, making the series count larger than the number of logical meters in the application.
 
-### Phân biệt cardinality với sample volume
+### Distinguishing Cardinality from Sample Volume
 
-Tăng tần suất scrape từ 30 giây lên 10 giây có thể làm **số điểm dữ liệu theo thời gian tăng**, nhưng không nhất thiết làm **số series phân biệt** tăng. Ngược lại, thêm tag `orderId` có thể làm số series tăng mạnh dù tần suất scrape giữ nguyên.
+Increasing the scrape frequency from 30 seconds to 10 seconds can increase **the number of data points over time**, without necessarily increasing **the number of distinct series**. Conversely, adding an `orderId` tag can sharply increase the number of series even when the scrape interval stays the same.
 
-Đây là hai nguồn chi phí khác nhau: **nhiều series** làm tốn metadata/index/bộ nhớ; **nhiều samples** làm tăng dữ liệu cần ghi và xử lý. Khi phân tích một sự cố giám sát, cần kiểm tra cả hai.
+These are two different sources of cost: **many series** consume metadata/index/memory; **many samples** increase data ingestion and processing load. When analyzing a monitoring incident, both must be checked.
 
-## 4. Low cardinality và high cardinality
+## 4. Low Cardinality and High Cardinality
 
-Một chiều là **low cardinality** khi số giá trị được kiểm soát và tương đối nhỏ so với ngân sách telemetry của hệ thống. Một chiều là **high cardinality** khi có rất nhiều giá trị hoặc tập giá trị tăng liên tục, khó dự đoán giới hạn.
+A dimension is **low cardinality** when the number of values is controlled and relatively small compared to the system's telemetry budget. A dimension is **high cardinality** when there are very many values or the value set grows continuously with an unpredictable bound.
 
-| Thuộc tính | Giá trị ví dụ | Nhận định |
+| Attribute | Example Values | Assessment |
 | --- | --- | --- |
-| `module.identifier` | `order`, `payment`, `inventory` | Thường thấp; số module hữu hạn |
-| `module.event.type` | `OrderPlaced`, `PaymentCaptured` | Thường thấp nếu tập loại event được quản lý trong code |
-| `channel` | `WEB`, `STORE`, `APP` | Thấp nếu enum hữu hạn |
-| `payment.outcome` | `SUCCESS`, `DECLINED`, `FAILED` | Thấp nếu nhóm trạng thái cố định |
-| `http.method` | `GET`, `POST`, `PUT`... | Thấp |
-| `http.route` | `/orders/{orderId}` | Thấp nếu dùng **route template**, không phải URL mở rộng |
-| `uri` với ID thực | `/orders/4e5...`, `/orders/8a1...` | Cao; mỗi đơn có thể sinh giá trị mới |
-| `orderId`, `userId` | UUID/ID thật | Cao; tăng theo entity/request |
-| `traceId` hoặc `requestId` | ID gần như duy nhất | Rất cao |
-| `error.message` | Chuỗi lỗi có giá trị động | Có thể rất cao và có nguy cơ lộ dữ liệu |
-| `tenantId` | Tùy hệ thống | Có thể thấp nếu ít tenant, cao nếu hàng nghìn tenant |
+| `module.identifier` | `order`, `payment`, `inventory` | Usually low; finite number of modules |
+| `module.event.type` | `OrderPlaced`, `PaymentCaptured` | Usually low if event types are managed in code |
+| `channel` | `WEB`, `STORE`, `APP` | Low if backed by a finite enum |
+| `payment.outcome` | `SUCCESS`, `DECLINED`, `FAILED` | Low if state set is fixed |
+| `http.method` | `GET`, `POST`, `PUT`... | Low |
+| `http.route` | `/orders/{orderId}` | Low if using a **route template**, not an expanded URL |
+| `uri` with actual ID | `/orders/4e5...`, `/orders/8a1...` | High; each order can produce a new value |
+| `orderId`, `userId` | Real UUID/ID | High; grows per entity/request |
+| `traceId` or `requestId` | Nearly unique ID | Very high |
+| `error.message` | Error string with dynamic values | Can be very high and risks leaking data |
+| `tenantId` | Depends on the system | Can be low if few tenants, high if thousands of tenants |
 
-**Không có con số tuyệt đối** để kết luận mọi tag dưới một ngưỡng cố định đều an toàn. Nên đánh giá quy mô toàn hệ thống, số instance, loại meter, tần suất thay đổi và mức ngân sách mà backend chịu được. Một tag có 20 giá trị có thể ổn cho một counter; cùng tag đó kết hợp với nhiều chiều khác và nhiều histogram có thể tạo nhiều series hơn dự kiến.
+**There is no absolute number** guaranteeing that any tag below a fixed threshold is safe. You must evaluate overall system scale, instance count, meter types, churn rate, and the budget your backend can sustain. A tag with 20 values might be fine for a counter; that same tag combined with several other dimensions and multiple histograms can create far more series than expected.
 
-### Route template và raw URI
+### Route Template vs. Raw URI
 
-So sánh:
+Compare:
 
 ```text
-Không nên dùng làm metric label:
+Avoid using as a metric label:
 uri="/orders/3fda0a31-..."
 uri="/orders/871b4c55-..."
 uri="/orders/b6297ad1-..."
 
-Nên dùng:
+Use instead:
 uri="/orders/{orderId}"
 ```
 
-Route template giữ nguyên ý nghĩa cần biết để đo latency theo endpoint mà không tạo một series mới cho từng đơn hàng. Khi ứng dụng có nhiều route động không thể chuẩn hóa hoàn toàn, cần cân nhắc nhóm chúng vào `UNKNOWN` hoặc giá trị giới hạn khác theo quy ước của framework.
+A route template preserves the information needed to measure latency per endpoint without creating a new series for every order. When an application has many dynamic routes that cannot be fully normalized, consider grouping them under `UNKNOWN` or another bounded value per framework conventions.
 
-## 5. Cardinality tác động đến metrics, traces và logs khác nhau
+## 5. Cardinality Affects Metrics, Traces, and Logs Differently
 
-Telemetry gồm nhiều loại tín hiệu. Không nên áp nguyên một quy tắc tag cho mọi loại:
+Telemetry consists of multiple signal types. You should not apply the exact same tagging rule to all of them:
 
-| Tín hiệu | Đơn vị quan sát chính | High cardinality ảnh hưởng thế nào? |
+| Signal | Primary Observation Unit | How Does High Cardinality Affect It? |
 | --- | --- | --- |
-| **Metrics** | Một time series cho mỗi tên metric + label set | Thêm series tốn bộ nhớ, tài nguyên scrape/ingest/index, tăng thời gian query và chi phí lưu trữ |
-| **Traces** | Span và các thuộc tính của từng lần thực thi | Thuộc tính nhiều giá trị thường có thể được ghi theo từng span, nhưng vẫn tốn dữ liệu, chi phí truy vấn/index và cần kiểm soát dữ liệu nhạy cảm |
-| **Logs** | Bản ghi sự kiện và structured fields | Có thể lưu ID cụ thể để điều tra, nhưng volume, indexing, quyền truy cập và dữ liệu cá nhân vẫn cần kiểm soát |
+| **Metrics** | One time series per metric name + label set | Extra series consume memory, scrape/ingest/index resources, and increase query latency and storage cost |
+| **Traces** | Spans and attributes of individual executions | Many-valued attributes can usually be recorded per span, though they still consume data volume, query/index cost, and require sensitive-data controls |
+| **Logs** | Event records and structured fields | Can store specific IDs for investigation, though volume, indexing, access control, and personal data still require governance |
 
-Trong **Micrometer Observation**, framework phân biệt `lowCardinalityKeyValue(...)` và `highCardinalityKeyValue(...)`. Meter handler chuẩn **chỉ chuyển low-cardinality key-value thành metric tags**; high-cardinality key-value được dành cho backend có khả năng xử lý các thuộc tính theo bản ghi, thường là tracing.
+In **Micrometer Observation**, the framework distinguishes between `lowCardinalityKeyValue(...)` and `highCardinalityKeyValue(...)`. The standard meter handler **only converts low-cardinality key-values into metric tags**; high-cardinality key-values are intended for backends capable of handling per-record attributes, typically tracing.
 
-Điều đó **không có nghĩa tracing miễn phí hoặc nên lưu mọi thông tin**. Một `traceId` hoặc mã đơn hàng có thể hữu ích cho tương quan, nhưng không nên đưa thông tin bí mật, dữ liệu cá nhân hoặc payload thô lên trace backend mà chưa kiểm soát quyền truy cập và retention.
+That **does not mean tracing is free or should store everything**. A `traceId` or order ID can be useful for correlation, but you should not send secrets, personal data, or raw payloads to a trace backend without access controls and retention policies.
 
-### Chi phí còn gồm series churn
+### Cost Also Includes Series Churn
 
-Một metric gắn `requestId` có thể tạo một series mới mỗi request, rồi series cũ ngừng nhận dữ liệu. Không chỉ số series hoạt động cùng lúc, **tốc độ tạo ra series mới** (churn) cũng gây áp lực lên bộ nhớ/index/ingestion của backend. Chỉ nhìn số series hiện tại ở một thời điểm có thể bỏ sót vấn đề này.
+A metric tagged with `requestId` can create a new series on every request, after which the old series stops receiving data. Not only the number of concurrently active series, but also **the rate at which new series are created** (churn) puts pressure on backend memory, indexing, and ingestion. Looking solely at active series count at a single point in time can miss this issue.
 
-## 6. Low/high cardinality trong Micrometer Observation API
+## 6. Low/High Cardinality in the Micrometer Observation API
 
-Xét đoạn Java:
+Consider this Java snippet:
 
 ```java
 package com.acme.shop.observability;
@@ -185,7 +185,7 @@ public class OrderTiming {
     }
 
     public void measure(String channel, String correlationRef, Runnable action) {
-        // channel phải được chuẩn hóa về một tập giá trị hữu hạn.
+        // channel must be normalized to a finite set of values.
         String normalizedChannel = switch (channel) {
             case "WEB", "STORE", "APP" -> channel;
             default -> "OTHER";
@@ -201,18 +201,18 @@ public class OrderTiming {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- Tên observation `shop.order.process` **cố định**, không nối `orderId` hay thông tin người dùng.
-- `channel` được whitelist thành `WEB`, `STORE`, `APP` hoặc `OTHER`, tối đa **4** giá trị, nên phù hợp để phân nhóm metric.
-- `correlation.ref` là một giá trị kỹ thuật có thể khác nhau theo mỗi request. Đánh dấu high cardinality để meter handler chuẩn **không đưa nó vào metric tags**. Khi có tracing handler phù hợp, thuộc tính này có thể xuất hiện trong span metadata.
-- `observation.observe(action)` quản lý vòng đời start/scope/error/stop theo Micrometer. Code hành động cần có ngữ nghĩa nghiệp vụ riêng, còn instrumentation chỉ quan sát.
+- The observation name `shop.order.process` is **fixed**, without appending `orderId` or user info.
+- `channel` is whitelisted to `WEB`, `STORE`, `APP`, or `OTHER`, at most **4** values, making it suitable for metric grouping.
+- `correlation.ref` is a technical value that can vary per request. Marking it high cardinality ensures the standard meter handler **does not turn it into a metric tag**. When an appropriate tracing handler is configured, this attribute can appear in span metadata.
+- `observation.observe(action)` manages the Micrometer start/scope/error/stop lifecycle. Action code should carry its own business semantics, while instrumentation only observes.
 
-**Cẩn trọng với `correlationRef`:** Chỉ truyền định danh phi nhạy cảm và đã được phép đưa vào trace; sử dụng ID kỹ thuật ngẫu nhiên không làm nó trở thành dữ liệu công khai. Đừng truyền email, access token hoặc payload thanh toán vào key này.
+**Caution with `correlationRef`:** Only pass non-sensitive identifiers that are approved for traces; using a random technical ID does not make it public data. Do not pass emails, access tokens, or payment payloads in this key.
 
-### Tại sao không dùng `lowCardinalityKeyValue("orderId", orderId)`?
+### Why Not Use `lowCardinalityKeyValue("orderId", orderId)`?
 
-Vì Micrometer sẽ xem đây là một dimension hợp lệ cho metrics khi meter handler chuyển observation thành timer/counter. Với mỗi order mới, label set có thể thay đổi:
+Because Micrometer will treat it as a valid metric dimension when the meter handler converts the observation into a timer/counter. With every new order, the label set changes:
 
 ```text
 shop_order_process_seconds_count{channel="WEB",orderId="order-001"} ...
@@ -221,34 +221,34 @@ shop_order_process_seconds_count{channel="WEB",orderId="order-003"} ...
 ...
 ```
 
-Tag có tên là `orderId` không tự xấu; vấn đề nằm ở **tập giá trị gần như không giới hạn**. Cách đúng để đối chiếu một đơn cụ thể là tìm bằng log hoặc trace có quyền truy cập phù hợp, rồi dùng metrics để đánh giá mức tải/độ trễ theo các nhóm đã chuẩn hóa.
+A tag named `orderId` is not inherently bad; the problem lies in its **virtually unbounded set of values**. The right way to inspect a specific order is to look it up via logs or traces with proper access control, and use metrics to evaluate load/latency across normalized groups.
 
-## 7. Cardinality trong Spring Modulith event metrics
+## 7. Cardinality in Spring Modulith Event Metrics
 
-Spring Modulith có các counter để quan sát domain events:
+Spring Modulith provides counters to observe domain events:
 
-1. `module.events.published` — counter tổng hợp cho các sự kiện được publish.
-2. `module.events.published.$moduleIdentifier.$simpleEventTypeName` — counter cho từng loại event trong từng module.
+1. `module.events.published` — aggregate counter for published events.
+2. `module.events.published.$moduleIdentifier.$simpleEventTypeName` — per-event-type counter within each module.
 
-Các tag của counter tổng hợp gồm `module.event.type`, `module.identifier`, `module.name`. Counter riêng theo event có các tag module và có thể được enrich bằng tag nghiệp vụ thông qua `ModulithEventMetricsCustomizer`.
+Tags on the aggregate counter include `module.event.type`, `module.identifier`, and `module.name`. Per-event counters include module tags and can be enriched with business tags via `ModulithEventMetricsCustomizer`.
 
-### 7.1. Ví dụ số series trong một ứng dụng
+### 7.1. Example Series Count in an Application
 
-Giả sử có ba module và các event:
+Suppose there are three modules and the following events:
 
-| Module | Event types |
+| Module | Event Types |
 | --- | --- |
 | `order` | `OrderPlaced`, `OrderCancelled` |
 | `payment` | `PaymentAuthorized`, `PaymentFailed` |
 | `inventory` | `StockReserved` |
 
-Nếu mỗi module/event type tạo đúng một bộ tag `module.identifier` / `module.event.type` và không có các chiều phân loại khác, counter tổng hợp có **5 series**. Việc có 10, 1.000 hoặc 1 triệu lần phát event **không làm tăng số series** miễn các tag của từng series giữ nguyên.
+If each module/event type creates exactly one `module.identifier` / `module.event.type` tag set with no other dimensions, the aggregate counter has **5 series**. Having 10, 1,000, or 1 million event publications **does not increase the series count** as long as the tags for each series remain unchanged.
 
-Hai counter khác nhau không nên cộng trực tiếp để tính số lần publish: counter tổng hợp và counter riêng cùng có thể phản ánh những lần publish đó ở hai mức phân loại.
+The two different counters should not be summed directly to calculate total publishes: the aggregate counter and the per-event counter can both reflect the same publications at two levels of granularity.
 
-### 7.2. Tùy biến bằng tag nghiệp vụ hữu hạn
+### 7.2. Customizing with Bounded Business Tags
 
-Giả sử `OrderPlaced` có một enum `SalesChannel`:
+Suppose `OrderPlaced` has a `SalesChannel` enum:
 
 ```java
 package com.acme.shop.order;
@@ -260,9 +260,9 @@ public enum SalesChannel { WEB, STORE, APP }
 public record OrderPlaced(UUID orderId, SalesChannel channel) {}
 ```
 
-Trong Java thực tế, mỗi kiểu top-level `public` phải nằm trong file `.java` tương ứng. Đoạn trên trình bày gộp để minh họa mô hình dữ liệu.
+In real Java code, each top-level `public` type must reside in its own `.java` file. The snippet above combines them to illustrate the data model.
 
-Nếu muốn phân tích lượng event theo kênh bán, có thể thêm một tag **chỉ cho metric riêng theo `OrderPlaced`**:
+If you want to analyze event volume by sales channel, you can add a tag **only for the dedicated `OrderPlaced` metric**:
 
 ```java
 // com/acme/shop/observability/EventMetricConfiguration.java
@@ -286,38 +286,38 @@ class EventMetricConfiguration {
 }
 ```
 
-Tag `channel` có đúng 3 giá trị nếu enum được kiểm soát. Vì vậy counter riêng cho `OrderPlaced` có thể có tối đa **3 series theo channel** trên mỗi bộ tag module khác. `OrderPlaced` chứa `orderId`, nhưng không gắn `orderId` làm metric tag.
+The `channel` tag has exactly 3 values when the enum is controlled. Thus, the dedicated counter for `OrderPlaced` can have at most **3 series by channel** for each set of other module tags. `OrderPlaced` contains `orderId`, but `orderId` is not attached as a metric tag.
 
-Tùy biến này cần API observability của Spring Modulith trong compile classpath và runtime instrumentation phù hợp. Ví dụ chỉ nhằm minh họa lựa chọn tag; **không đồng nghĩa listener đã xử lý event thành công**. Counter `module.events.published` đo mốc publish, còn trạng thái xử lý cần xem listener, Event Publication Registry hoặc metric chuyên biệt.
+This customization requires Spring Modulith's observability API on the compile classpath and appropriate runtime instrumentation. The example is solely to illustrate tag selection; **it does not imply a listener processed the event successfully**. The `module.events.published` counter measures publication time, whereas processing status requires checking listeners, the Event Publication Registry, or dedicated metrics.
 
-### 7.3. Khi bổ sung tag không an toàn
+### 7.3. When Adding Unsafe Tags
 
-Không nên viết:
+Do not write:
 
 ```java
-// PHẢN VÍ DỤ — tuyệt đối tránh trong metrics production.
+// ANTI-PATTERN — strictly avoid in production metrics.
 (event, builder) ->
         builder.tag("orderId", event.orderId().toString())
 ```
 
-Nếu mỗi `OrderPlaced` mang `orderId` mới, mỗi ID gần như tạo một meter series mới. Sau một triệu đơn hàng, số series đã đăng ký có thể cực lớn ngay cả khi ứng dụng chỉ có **một event type**.
+If each `OrderPlaced` carries a new `orderId`, nearly every ID creates a new meter series. After one million orders, the number of registered series can become massive even when the application has only **one event type**.
 
-**Thiết kế thay thế:** Giữ `channel`, `payment.method`, `outcome` hoặc những chiều nghiệp vụ hữu hạn. Nếu cần tra cứu một đơn cụ thể, ghi `orderId` có kiểm soát trong log/trace hoặc dùng hệ thống truy vấn dữ liệu nghiệp vụ, tránh chuyển nó sang labels của metrics.
+**Alternative design:** Keep `channel`, `payment.method`, `outcome`, or other bounded business dimensions. If you need to look up a specific order, record `orderId` securely in logs/traces or query business data stores rather than putting it into metric labels.
 
-## 8. Module spans: vì sao `module.method` là high cardinality?
+## 8. Module Spans: Why Is `module.method` High Cardinality?
 
-Spring Modulith gắn metadata lên module entry observations/spans, tiêu biểu:
+Spring Modulith attaches metadata to module entry observations/spans, notably:
 
-| Thuộc tính | Vai trò | Cardinality theo convention |
+| Attribute | Role | Cardinality by Convention |
 | --- | --- | --- |
-| `module.identifier` | ID application module | Low |
-| `module.name` | Tên hiển thị của module | Low |
-| `module.invocation-type` | Kiểu gọi, ví dụ bean/event listener | Low |
-| `module.method` | Phương thức thực thi tại điểm vào module | **High** |
+| `module.identifier` | Application module ID | Low |
+| `module.name` | Display name of the module | Low |
+| `module.invocation-type` | Invocation kind, e.g., bean/event listener | Low |
+| `module.method` | Method executed at module entry | **High** |
 
-`module.method` là một **high-cardinality observation key** theo convention của Modulith. Một module có thể có nhiều method API, và theo thời gian/phiên bản ứng dụng có thể phát sinh nhiều giá trị method khác nhau. Vì thế nên xem method-level attribute trong **traces** để điều tra lời gọi, thay vì mặc nhiên biến nó thành metric tag cho mọi thao tác.
+`module.method` is a **high-cardinality observation key** per Modulith's convention. A module can expose many API methods, and across time and application versions, many distinct method values can appear. Therefore, method-level attributes should be inspected in **traces** to investigate calls, rather than turning them into metric tags for every operation by default.
 
-Ví dụ:
+Example:
 
 ```text
 trace A:
@@ -331,13 +331,13 @@ trace B:
   module.method = "PaymentOperations.capture"
 ```
 
-Trong module graph, cả hai method vẫn thuộc module `payment`. Trên metric tổng hợp, nên ưu tiên tag `module.identifier=payment` để theo dõi health/throughput của module. Trong trace, `module.method` giúp tìm điểm vào cụ thể đang chậm.
+In the module graph, both methods still belong to the `payment` module. On aggregate metrics, prefer `module.identifier=payment` to track module health/throughput. In traces, `module.method` helps pinpoint the specific slow entry point.
 
-**Không mặc định** rằng giá trị `module.method` sẽ luôn được in đúng như ví dụ: nó phụ thuộc observation convention và phiên bản Spring Modulith. Muốn query chính xác, hãy kiểm tra attributes thực tế của span trên backend.
+**Do not assume** that the `module.method` value will always be formatted exactly like the example: it depends on the observation convention and Spring Modulith version. To query accurately, inspect the actual span attributes in your backend.
 
-## 9. Quan sát cardinality trong MeterRegistry
+## 9. Inspecting Cardinality in MeterRegistry
 
-Micrometer `MeterRegistry` quản lý các meter có tên và bộ tag tương ứng. Muốn chẩn đoán cardinality, hãy **đếm meter theo tên**, không cộng `Counter.count()`.
+Micrometer `MeterRegistry` manages meters with their names and corresponding tag sets. To diagnose cardinality, **count meters by name**, do not sum `Counter.count()`.
 
 ```java
 package com.acme.shop.observability;
@@ -360,7 +360,7 @@ public class MetricCardinalityInspector {
         this.registry = registry;
     }
 
-    // Mỗi Meter ID là một tên meter + tập tag tương ứng trong registry.
+    // Each Meter ID is a meter name + corresponding tag set in the registry.
     public Map<String, Long> metersPerName() {
         return registry.getMeters().stream()
                 .collect(Collectors.groupingBy(
@@ -368,7 +368,7 @@ public class MetricCardinalityInspector {
                         Collectors.counting()));
     }
 
-    // Danh sách metric đang có nhiều Meter ID nhất.
+    // List of metrics currently having the most Meter IDs.
     public List<Map.Entry<String, Long>> largestMeterFamilies(int limit) {
         return metersPerName().entrySet().stream()
                 .sorted(Map.Entry.<String, Long>comparingByValue(
@@ -377,14 +377,14 @@ public class MetricCardinalityInspector {
                 .toList();
     }
 
-    // Đếm series của counter tổng hợp Modulith trong registry hiện tại.
+    // Count series of the Modulith aggregate counter in the current registry.
     public int countPublishedEventSeries() {
         return registry.find("module.events.published")
                 .counters()
                 .size();
     }
 
-    // Xem các tag thực tế của từng series thay vì đoán tên/giá trị.
+    // Inspect actual tags of each series instead of guessing names/values.
     public List<Meter.Id> publishedEventMeterIds() {
         return registry.find("module.events.published")
                 .counters()
@@ -395,19 +395,19 @@ public class MetricCardinalityInspector {
 }
 ```
 
-Điểm cần lưu ý khi đọc kết quả:
+Points to keep in mind when reading the results:
 
-- `registry.getMeters()` liệt kê các **meter IDs đã đăng ký** trong registry mà ứng dụng đang dùng, không phải mọi series lịch sử đã từng tồn tại ở Prometheus.
-- `countPublishedEventSeries()` đếm những `Counter` đã có cho tên `module.events.published`, **không phải số lần publish**.
-- `Counter#count()` là giá trị đo của counter, thường tăng mỗi lần metric được ghi nhận.
-- Với `Timer` hoặc `DistributionSummary` cấu hình histogram, **một meter logic** có thể xuất ra nhiều series ở backend (bucket, sum, count, v.v.). Vì thế kết quả đếm meter ID **không luôn bằng** số time series Prometheus.
-- Nếu có `CompositeMeterRegistry` hoặc nhiều registry/backend, số meter được nhìn thấy phụ thuộc registry được inject và cách xuất dữ liệu.
+- `registry.getMeters()` lists the **registered meter IDs** in the registry used by the application, not every historical series that has ever existed in Prometheus.
+- `countPublishedEventSeries()` counts existing `Counter` instances named `module.events.published`, **not the number of publishes**.
+- `Counter#count()` is the measured counter value, typically incremented each time the metric is recorded.
+- For a `Timer` or `DistributionSummary` configured with histograms, **one logical meter** can emit multiple series in the backend (bucket, sum, count, etc.). Thus, the meter ID count **does not always equal** the Prometheus time series count.
+- If a `CompositeMeterRegistry` or multiple registries/backends are present, the observed meter count depends on the injected registry and export configuration.
 
-Đây là công cụ **chẩn đoán read-only**. Không tạo thêm meter bằng `registry.counter(name)` chỉ để kiểm tra tồn tại, vì hàm đó có thể đăng ký meter mới với tag sai hoặc thiếu.
+This is a **read-only diagnostic** tool. Do not create meters with `registry.counter(name)` just to check existence, as that call can register a new meter with wrong or missing tags.
 
-### Đọc riêng giá trị của counter
+### Reading Counter Values Separately
 
-Để kiểm tra sự khác biệt giữa cardinality và giá trị:
+To verify the difference between cardinality and value:
 
 ```java
 var counters = registry.find("module.events.published").counters();
@@ -418,11 +418,11 @@ double totalPublished = counters.stream()
         .sum();
 ```
 
-`numberOfSeries` là số series của counter trong registry hiện tại. `totalPublished` là **tổng các giá trị Counter** của những series đó, dùng để mô tả số lần ghi nhận publication trong phạm vi chúng đo. Hai phép đo trả lời hai câu hỏi khác nhau.
+`numberOfSeries` is the number of counter series in the current registry. `totalPublished` is the **sum of Counter values** across those series, describing how many publications were recorded within their scope. The two measurements answer two different questions.
 
-## 10. Đọc cardinality từ Actuator và Prometheus
+## 10. Reading Cardinality from Actuator and Prometheus
 
-Nếu đã có Spring Boot Actuator, bạn có thể expose endpoint phục vụ chẩn đoán trong **môi trường được bảo vệ**:
+If Spring Boot Actuator is enabled, you can expose endpoints for diagnostics in a **secured environment**:
 
 ```yaml
 management:
@@ -432,7 +432,7 @@ management:
         include: "health,metrics,prometheus"
 ```
 
-`/actuator/prometheus` yêu cầu `micrometer-registry-prometheus` ở runtime. Tùy yêu cầu vận hành, hãy bảo vệ endpoint bằng xác thực/phân quyền và giới hạn mạng.
+`/actuator/prometheus` requires `micrometer-registry-prometheus` at runtime. Depending on operational requirements, protect endpoints with authentication/authorization and network restrictions.
 
 ### 10.1. Actuator
 
@@ -441,60 +441,60 @@ curl -s http://localhost:8080/actuator/metrics
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-Endpoint `/actuator/metrics` hiển thị tên metric, measurement và `availableTags`. Đây là cách xác định những tag/value đang xuất hiện. Tuy nhiên, một response tổng hợp có thể **cộng nhiều series cùng tên**, nên không dùng `COUNT` của metric để kết luận có bao nhiêu series.
+The `/actuator/metrics` endpoint displays metric names, measurements, and `availableTags`. This is how you identify which tags/values are appearing. However, an aggregated response may **sum across multiple series of the same name**, so do not use a metric's `COUNT` to deduce how many series exist.
 
 ### 10.2. Prometheus
 
-Micrometer/Prometheus thường chuẩn hóa tên meter có dấu chấm thành dấu gạch dưới, và counter có hậu tố `_total`. Ví dụ output minh họa:
+Micrometer/Prometheus typically normalizes dot-separated meter names to underscores and appends `_total` to counters. Illustrative output:
 
 ```text
 module_events_published_total{module_identifier="order",module_event_type="OrderPlaced",module_name="Order"} 120
 module_events_published_total{module_identifier="order",module_event_type="OrderCancelled",module_name="Order"} 6
 ```
 
-Với tên series **đã xác minh trên backend**, có thể chạy:
+With a series name **verified on the backend**, you can run:
 
 ```promql
-# Số series đang khớp ở thời điểm query.
+# Number of matching series at the time of the query.
 count(module_events_published_total)
 ```
 
 ```promql
-# Đếm series theo application module.
+# Count series by application module.
 count by (module_identifier) (module_events_published_total)
 ```
 
 ```promql
-# Đây là tốc độ publish theo module, KHÔNG phải cardinality.
+# This is the publish rate per module, NOT cardinality.
 sum by (module_identifier) (
   rate(module_events_published_total[5m])
 )
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `count(metric)` đếm số series trong một instant vector đang tồn tại và khớp truy vấn tại thời điểm đó.
-- `count by (...)` nhóm số series theo label.
-- `rate(counter[5m])` đo tốc độ tăng counter mỗi giây; không đếm số label set.
-- Instant vector không cho biết tất cả series đã từng tồn tại hoặc bị churn trong nhiều ngày. Để điều tra churn/series lịch sử, dùng thêm số liệu lưu trữ hoặc TSDB diagnostics của Prometheus/backend.
+- `count(metric)` counts the number of series in an instant vector that exist and match the query at that moment.
+- `count by (...)` groups series counts by label.
+- `rate(counter[5m])` measures the counter's rate of increase per second; it does not count label sets.
+- An instant vector does not reveal all series that have ever existed or churned over multiple days. To investigate churn/historical series, also consult storage metrics or Prometheus/backend TSDB diagnostics.
 
-Đừng chép nguyên tên `module_events_published_total` nếu exporter/phiên bản của bạn xuất tên khác. Xem `/actuator/prometheus` hoặc metric explorer trước rồi điều chỉnh PromQL.
+Do not copy `module_events_published_total` verbatim if your exporter/version outputs a different name. Check `/actuator/prometheus` or the metric explorer first and adjust the PromQL accordingly.
 
-### 10.3. Vì sao số series có thể cao hơn phép tính tại source?
+### 10.3. Why Might Series Count Be Higher Than Calculated at the Source?
 
-Giả sử mỗi Spring Boot instance có 5 series event counter. Khi Prometheus scrape 8 instance khác nhau, label `instance` phân biệt nguồn, nên riêng phần đó có thể tạo **40 series**. Nếu backend còn gắn `environment`, `cluster`, `namespace` hay các nhãn hạ tầng khác, cần tính thêm từng chiều. Histogram metrics còn có nhiều bucket và series `_count`/`_sum`, nên càng cần phân biệt số meter ID với số series được xuất.
+Suppose each Spring Boot instance has 5 event counter series. When Prometheus scrapes 8 different instances, the `instance` label distinguishes each source, so that alone can produce **40 series**. If the backend also attaches `environment`, `cluster`, `namespace`, or other infrastructure labels, each extra dimension must be factored in. Histogram metrics also emit multiple buckets and `_count`/`_sum` series, making it even more important to distinguish meter ID count from exported series count.
 
-## 11. Phòng ngừa cardinality explosion bằng thiết kế và MeterFilter
+## 11. Preventing Cardinality Explosion by Design and with MeterFilter
 
-Cách khắc phục tốt nhất là **giảm những chiều phân loại không có ý nghĩa tổng hợp** ngay ở nơi tạo telemetry:
+The best remedy is to **reduce dimensions that lack meaningful aggregation** right where telemetry is created:
 
-1. Chỉ thêm tag để trả lời một câu hỏi vận hành có thật (theo module, outcome, channel, route template).
-2. Dùng enum/whitelist/mapping cho giá trị không được kiểm soát, như `OTHER` hoặc `UNKNOWN`.
-3. Dùng route template thay URL đầy đủ; chỉ ghi loại exception thay vì message có dữ liệu động.
-4. Đưa ID cụ thể vào trace/log đã kiểm soát quyền truy cập, không đưa vào metric tags.
-5. Kiểm soát số series tăng khi thêm mỗi tag mới bằng một **ngân sách cardinality** cho metric quan trọng.
+1. Only add tags that answer a real operational question (by module, outcome, channel, route template).
+2. Use enums/whitelists/mappings for uncontrolled values, such as `OTHER` or `UNKNOWN`.
+3. Use route templates instead of full URLs; record exception types rather than messages containing dynamic data.
+4. Put specific IDs into access-controlled traces/logs, not into metric tags.
+5. Control series growth when adding each new tag by maintaining a **cardinality budget** for critical metrics.
 
-### 11.1. Ví dụ counter an toàn
+### 11.1. Safe Counter Example
 
 ```java
 package com.acme.shop.observability;
@@ -519,7 +519,7 @@ public class OrderOutcomeMetrics {
         };
 
         Counter.builder("shop.order.outcomes")
-                .description("Số lần ghi nhận kết quả xử lý đơn hàng")
+                .description("Number of recorded order processing outcomes")
                 .tag("module", "order")
                 .tag("outcome", safeOutcome)
                 .register(registry)
@@ -528,11 +528,11 @@ public class OrderOutcomeMetrics {
 }
 ```
 
-Trong ví dụ, `outcome` có tối đa **4** giá trị. `register(registry)` lấy lại meter đã có cùng ID, không tạo series mới khi `outcome` trùng giá trị cũ. Counter này đo **mốc mà code gọi `record`**, vì vậy phải gọi đúng vị trí nghiệp vụ (sau khi biết kết quả) nếu muốn ý nghĩa `SUCCESS/FAILED` đáng tin cậy. Nó **không thay thế** Spring Modulith `module.events.published`.
+In this example, `outcome` has at most **4** values. `register(registry)` retrieves the existing meter with the same ID rather than creating a new series when `outcome` matches a previous value. This counter measures **the point where the code calls `record`**, so it must be invoked at the right business step (after the outcome is known) for `SUCCESS/FAILED` semantics to be reliable. It **does not replace** Spring Modulith's `module.events.published`.
 
-### 11.2. MeterFilter để đặt giới hạn phòng vệ
+### 11.2. MeterFilter for Defensive Limits
 
-Micrometer hỗ trợ `MeterFilter.maximumAllowableTags(...)`. Đây là hàng rào bảo vệ **khi không kiểm soát được nguồn tag**, không phải cách sửa ngữ nghĩa telemetry đã thiết kế sai.
+Micrometer supports `MeterFilter.maximumAllowableTags(...)`. This serves as a guardrail **when tag sources cannot be fully controlled**, not as a fix for poorly designed telemetry semantics.
 
 ```java
 package com.acme.shop.observability;
@@ -547,103 +547,103 @@ class MeterCardinalityGuardConfiguration {
     @Bean
     MeterFilter limitOrderOutcomeValues() {
         return MeterFilter.maximumAllowableTags(
-                "shop.order.",        // Tiền tố tên meter cần bảo vệ.
-                "outcome",            // Tag được giới hạn.
-                8,                    // Tối đa 8 giá trị khác nhau.
-                MeterFilter.deny()); // Từ chối đăng ký meter vượt ngưỡng.
+                "shop.order.",        // Meter name prefix to protect.
+                "outcome",            // Tag key being capped.
+                8,                    // Maximum of 8 distinct values.
+                MeterFilter.deny()); // Deny registration of meters exceeding the threshold.
     }
 }
 ```
 
-Khi Spring Boot nhận bean `MeterFilter` và áp dụng vào registry, các meter mới vượt giới hạn có thể bị **từ chối đăng ký**. Kết quả là **có thể mất dữ liệu metric** cho những giá trị tới sau, dù ứng dụng nghiệp vụ vẫn chạy. Vì vậy cần giám sát tín hiệu bị từ chối và sửa nơi tạo tag; không xem đây là giải pháp duy nhất.
+When Spring Boot picks up the `MeterFilter` bean and applies it to the registry, new meters exceeding the limit may be **denied registration**. As a result, **metric data may be lost** for subsequent values, even though the business application continues running. Therefore, monitor denied signals and fix the tag source; do not treat this as a standalone solution.
 
-Lưu ý: `maximumAllowableTags` giới hạn **số giá trị của một tag trong tập meter khớp tiền tố**, không phải giới hạn tổng dung lượng của backend. Nó không thu hồi những series đã tồn tại, và không chống lại trường hợp người viết mã chèn ID động vào **tên metric** thay vì tag.
+Note: `maximumAllowableTags` limits **the number of values for one tag across meters matching the prefix**, not the total capacity of the backend. It does not evict already existing series, and it does not guard against code injecting dynamic IDs into the **metric name** instead of a tag.
 
 ### 11.3. HighCardinalityTagsDetector
 
-Micrometer cũng cung cấp `HighCardinalityTagsDetector` để phát hiện dấu hiệu một tên meter có **quá nhiều Meter IDs**. Detector hữu ích để cảnh báo vấn đề khi ứng dụng chạy, nhưng kết quả phải được diễn giải đúng:
+Micrometer also provides `HighCardinalityTagsDetector` to detect signs that a meter name has **too many Meter IDs**. The detector is useful for alerting on issues at runtime, but its output must be interpreted carefully:
 
-- Nhiều meter cùng tên **có thể** chỉ ra tag cardinality cao.
-- Detector không trực tiếp chứng minh tag nào là nguyên nhân.
-- Nếu ứng dụng tạo **tên metric khác nhau theo request ID**, việc đếm meter theo cùng tên có thể **không phát hiện** vấn đề.
+- Many meters sharing a name **may** indicate high tag cardinality.
+- The detector does not directly prove which tag is the cause.
+- If the application creates **different metric names per request ID**, counting meters per shared name may **fail to detect** the problem.
 
-Nên kết hợp detector với thống kê số meter theo tên trong `MeterRegistry`, inspection của tag keys/values và số liệu TSDB của backend.
+Combine the detector with per-name meter counts in `MeterRegistry`, inspection of tag keys/values, and backend TSDB metrics.
 
-## 12. Quy trình xử lý khi metrics tăng bất thường
+## 12. Workflow for Handling Abnormal Metric Growth
 
-Giả sử sau một bản deploy, số series trong backend tăng nhanh, memory của Prometheus tăng và dashboard module `order` chậm.
+Suppose that after a deployment, series count in the backend spikes rapidly, Prometheus memory grows, and the `order` module dashboard becomes slow.
 
-| Bước | Cách kiểm tra | Điều cần tìm |
+| Step | How to Check | What to Look For |
 | --- | --- | --- |
-| 1 | So sánh số series theo tên metric trước/sau deploy | Metric nào có tốc độ tăng series bất thường |
-| 2 | Xem tag keys và một số tag values thực tế | `orderId`, `userId`, `uri` mở rộng, `error.message` hay ID động |
-| 3 | Kiểm tra thay đổi instrumentation | Có thêm tag trong `ModulithEventMetricsCustomizer`, `ObservationConvention` hoặc manual `Counter.builder(...)` không |
-| 4 | Dùng `MeterRegistry` để đếm meter IDs theo tên | Vấn đề xuất phát từ registry ứng dụng hay nhân lên do nhiều instance/bucket |
-| 5 | Tính lại cardinality theo từng chiều | Giới hạn tổ hợp lý thuyết và quy mô xuất hiện thật |
-| 6 | Chuẩn hóa tag hoặc loại bỏ chiều không cần thiết | Chuyển ID sang trace/log, dùng enum/route template |
-| 7 | Thiết lập ngưỡng cảnh báo và filter dự phòng | Phòng ngừa hồi quy sau deploy |
-| 8 | Kiểm tra lại dashboards và alerts | Có còn đáp ứng mục tiêu quan sát mà không làm mất tín hiệu quan trọng không |
+| 1 | Compare series count per metric name before/after deploy | Which metric has an abnormal series growth rate |
+| 2 | Inspect tag keys and a sample of actual tag values | `orderId`, `userId`, expanded `uri`, `error.message`, or dynamic IDs |
+| 3 | Review instrumentation changes | Newly added tags in `ModulithEventMetricsCustomizer`, `ObservationConvention`, or manual `Counter.builder(...)` |
+| 4 | Use `MeterRegistry` to count meter IDs by name | Whether the issue originates in the app registry or multiplies via instances/buckets |
+| 5 | Recalculate cardinality per dimension | Theoretical combination ceiling and actual observed scale |
+| 6 | Normalize tags or remove unnecessary dimensions | Move IDs to traces/logs, use enums/route templates |
+| 7 | Set alert thresholds and fallback filters | Prevent regressions after future deployments |
+| 8 | Re-verify dashboards and alerts | Whether they still meet observability goals without losing critical signals |
 
-**Thận trọng khi sửa:** Thay tên tag hoặc gộp giá trị tag sẽ ảnh hưởng PromQL, dashboard và alert hiện có. Cần cập nhật các truy vấn liên quan; việc hệ thống đo đạc thay đổi schema thường cần kế hoạch chuyển đổi phù hợp.
+**Be careful when fixing:** Renaming tags or collapsing tag values affects existing PromQL queries, dashboards, and alerts. Related queries must be updated; schema changes in a measurement system usually require a proper migration plan.
 
-### Ví dụ suy luận nhanh
+### Quick Reasoning Example
 
-Một hệ thống có:
+A system has:
 
 ```text
 module.events.published.order.OrderPlaced{channel="WEB"}     150
 module.events.published.order.OrderPlaced{channel="STORE"}    25
 ```
 
-Hai series có thể tồn tại ổn định qua một triệu lần publish. Nếu thêm `orderId` vào mỗi series, bạn có thể tạo một series mới cho mỗi đơn hàng — đó là vấn đề cardinality; **số đơn nhiều không phải lỗi**, mà **tổ chức tag không phù hợp** mới khiến hệ thống quan sát khó mở rộng.
+These two series can remain stable across one million publishes. If you add `orderId` to each series, you can create a new series per order — that is a cardinality problem; **having many orders is not a bug**, rather **improper tag design** makes the observability system hard to scale.
 
-## 13. Những hiểu nhầm phổ biến
+## 13. Common Misconceptions
 
-| Nhận định | Đúng/sai | Giải thích |
+| Statement | True/False | Explanation |
 | --- | --- | --- |
-| “Counter tăng đến một triệu nghĩa là có một triệu series.” | **Sai** | Counter value và số series là hai đại lượng độc lập |
-| “Chỉ số lượng tag keys mới quyết định cardinality.” | **Sai** | Tập **giá trị** và tổ hợp các giá trị mới quyết định số series |
-| “Một tag chỉ có 10 giá trị luôn an toàn.” | **Chưa chắc** | Còn phụ thuộc các tag khác, số instance và loại metric |
-| “Cardinality chỉ là vấn đề của Prometheus.” | **Sai** | Nó cũng ảnh hưởng registry trong JVM, các backend metrics khác và chi phí index/query |
-| “High-cardinality metadata không thể dùng ở đâu.” | **Sai** | Có thể phù hợp trong traces/logs nếu được quản lý đúng |
-| “Đổi ID thành tag high cardinality trên Observation vẫn tăng metrics.” | **Thường sai với meter handler chuẩn** | Micrometer meter handler dùng low-cardinality keys; high keys không đưa vào metric tags |
-| “Có thể dùng `orderId` làm metric name thay vì tag.” | **Sai về thiết kế** | Tạo nhiều tên meter không kiểm soát được; detector theo tên có thể không bắt gặp |
-| “Module graph có 5 module tức là chỉ có 5 metric series.” | **Sai** | Các loại event, tags, instance và meter family còn tạo thêm series |
-| “`module.method` phải là low-cardinality tag để tìm method chậm.” | **Sai** | Theo Modulith đây là high-cardinality observation key; tìm method bằng trace, còn metrics cần quy ước riêng |
-| “MeterFilter giải quyết triệt để mọi cardinality explosion.” | **Sai** | Filter là giới hạn dự phòng, có thể làm rơi số liệu và không sửa được thiết kế nguồn |
+| “A counter reaching one million means there are one million series.” | **False** | Counter value and series count are independent quantities |
+| “Only the number of tag keys determines cardinality.” | **False** | The set of **values** and value combinations determine the number of series |
+| “A tag with only 10 values is always safe.” | **Not necessarily** | It also depends on other tags, instance count, and metric type |
+| “Cardinality is only a Prometheus issue.” | **False** | It also affects the JVM registry, other metric backends, and index/query costs |
+| “High-cardinality metadata cannot be used anywhere.” | **False** | It can be appropriate in traces/logs when properly governed |
+| “Making an ID a high-cardinality key on Observation still grows metrics.” | **Usually false with the standard meter handler** | The Micrometer meter handler uses low-cardinality keys; high keys are not added to metric tags |
+| “You can use `orderId` as the metric name instead of a tag.” | **Bad design** | Creates uncontrolled numbers of meter names; name-based detectors may miss it |
+| “Having 5 modules in the module graph means only 5 metric series.” | **False** | Event types, tags, instances, and meter families create additional series |
+| “`module.method` must be a low-cardinality tag to find slow methods.” | **False** | Per Modulith it is a high-cardinality observation key; find slow methods via traces, while metrics need dedicated conventions |
+| “MeterFilter completely solves every cardinality explosion.” | **False** | Filters are fallback limits that can drop metrics and do not fix the underlying source design |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Tính cardinality
+### Exercise 1 — Calculate Cardinality
 
-Ứng dụng có một metric `shop_checkout_duration` với các tag:
+An application has a metric `shop_checkout_duration` with the tags:
 
-- `module`: 4 giá trị.
-- `outcome`: 3 giá trị.
-- `channel`: 2 giá trị.
-- `region`: 3 giá trị.
+- `module`: 4 values.
+- `outcome`: 3 values.
+- `channel`: 2 values.
+- `region`: 3 values.
 
-**Câu hỏi:** Nếu mọi tổ hợp đều xảy ra, một series family có tối đa bao nhiêu label sets? Nếu thêm `orderId` với 20.000 giá trị khác nhau, giới hạn tổ hợp lý thuyết tăng thành bao nhiêu?
+**Question:** If every combination occurs, what is the maximum number of label sets for one series family? If `orderId` with 20,000 distinct values is added, what does the theoretical combination upper bound become?
 
-**Đáp án:** `4 × 3 × 2 × 3 = 72` tổ hợp; thêm ID: `72 × 20.000 = 1.440.000` tổ hợp tối đa. Số thực tế thấp hơn khi không xuất hiện đầy đủ mọi tổ hợp.
+**Answer:** `4 × 3 × 2 × 3 = 72` combinations; adding the ID: `72 × 20,000 = 1,440,000` maximum combinations. The actual count is lower when not all combinations occur.
 
-### Bài 2 — Chọn nơi lưu thông tin
+### Exercise 2 — Choose Where to Store Information
 
-Hệ thống phát `OrderPlaced(orderId, channel)`. Bạn muốn (a) xem throughput theo channel, (b) truy vết một đơn hàng cụ thể bị lỗi, (c) xem module nào gọi `payment`.
+The system publishes `OrderPlaced(orderId, channel)`. You want to (a) view throughput by channel, (b) trace a specific failed order, (c) see which module calls `payment`.
 
-**Đáp án gợi ý:** (a) Metric `module.events.published`/metric riêng với tag `channel` hữu hạn; (b) trace/log hoặc dữ liệu nghiệp vụ được bảo vệ để liên hệ `orderId`; (c) module graph để xem dependency tĩnh và module entry spans để xác định lời gọi thực tế.
+**Suggested Answer:** (a) `module.events.published` metric / custom metric with a bounded `channel` tag; (b) secured trace/log or business data query to correlate `orderId`; (c) module graph for static dependencies and module entry spans to identify actual invocations.
 
-### Bài 3 — Đọc MeterRegistry
+### Exercise 3 — Read MeterRegistry
 
-Giả sử `registry.find("module.events.published").counters()` trả về ba counter, lần lượt `count()` là 10, 200 và 30.
+Suppose `registry.find("module.events.published").counters()` returns three counters with `count()` equal to 10, 200, and 30 respectively.
 
-**Câu hỏi:** Cardinality của counter family trong registry này là bao nhiêu? Tổng counter value là bao nhiêu?
+**Question:** What is the cardinality of this counter family in this registry? What is the total counter value?
 
-**Đáp án:** **3 meter series** và **240** lần tăng counter theo những series đó, với giả định mỗi lần publish phù hợp tăng một đơn vị.
+**Answer:** **3 meter series** and **240** counter increments across those series, assuming each relevant publication increments by one unit.
 
-### Bài 4 — Chẩn đoán tag gây nổ series
+### Exercise 4 — Diagnose a Tag Causing Series Explosion
 
-Sau deploy, bạn thấy:
+After a deployment, you see:
 
 ```text
 shop_payment_requests_total{status="SUCCESS",paymentId="p-00001"} 1
@@ -652,23 +652,23 @@ shop_payment_requests_total{status="SUCCESS",paymentId="p-00003"} 1
 ...
 ```
 
-**Yêu cầu:** Chỉ ra nguy cơ, thiết kế sửa đổi và một phép kiểm tra sau sửa.
+**Task:** Identify the risk, a remediation design, and a post-fix verification check.
 
-**Đáp án gợi ý:** `paymentId` có giá trị gần như duy nhất → series tăng theo số payment. Bỏ tag này, giữ `status` trong tập enum; đưa `paymentId` vào trace/log có quyền truy cập phù hợp. Sau sửa, đo lại `count(shop_payment_requests_total)` và kiểm tra các truy vấn `rate(...[5m])` theo status vẫn hữu ích.
+**Suggested Answer:** `paymentId` has nearly unique values → series count grows with the number of payments. Remove this tag and keep `status` within an enum set; move `paymentId` into access-controlled traces/logs. After the fix, re-measure `count(shop_payment_requests_total)` and verify that `rate(...[5m])` queries by status remain useful.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Cardinality trong metrics là số lượng tổ hợp tên metric và bộ tag-value tạo ra các time series riêng.** Cần đặc biệt chú ý **số giá trị khác nhau của mỗi tag** và tác động nhân khi thêm nhiều chiều. Một counter có thể tăng hàng triệu lần mà chỉ là một series; ngược lại, chỉ một metric kèm ID thay đổi theo request có thể sinh lượng series khổng lồ.
+**Cardinality in metrics is the number of metric-name and tag-value set combinations that produce distinct time series.** Pay close attention to **the number of distinct values per tag** and the multiplicative effect when combining dimensions. A counter can increment millions of times while remaining a single series; conversely, a single metric carrying a per-request ID can generate an enormous number of series.
 
-Với Spring Modulith, hãy dùng `module.identifier`, `module.name`, `module.event.type` và các tag nghiệp vụ **có tập giá trị hữu hạn** để đo event metrics. Dùng `module.method` và metadata chi tiết trong traces để kiểm tra thực thi; dùng log/trace được bảo vệ cho định danh đơn hàng và correlation. Micrometer `Observation` phân biệt low/high cardinality, `MeterRegistry` giúp kiểm tra meter IDs, còn `MeterFilter` và detector giúp bảo vệ, cảnh báo khi vượt giới hạn. Kết hợp các tín hiệu đúng cách sẽ giữ được giá trị kiểm chứng kiến trúc mà không biến hệ thống giám sát thành nút thắt mới.
+With Spring Modulith, use `module.identifier`, `module.name`, `module.event.type`, and **bounded** business tags for event metrics. Use `module.method` and detailed metadata in traces to inspect execution; use secured logs/traces for order identifiers and correlation. Micrometer `Observation` separates low/high cardinality, `MeterRegistry` helps inspect meter IDs, and `MeterFilter` plus detectors help guard and alert when limits are exceeded. Combining signals properly preserves architecture verification value without turning the monitoring stack into a new bottleneck.
 
-## Tài liệu tham khảo
+## References
 
-1. [Micrometer – Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): low/high cardinality, vòng đời Observation và cách gắn key-value.
-2. [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): meter handler dùng low-cardinality tags, xử lý Observation.Context.
-3. [Micrometer – High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): cardinality explosion, phát hiện meter families bất thường và `MeterFilter.maximumAllowableTags`.
-4. [Micrometer – Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): giới hạn/chuyển đổi tên meter và tags.
-5. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry span tags, event metrics và `ModulithEventMetricsCustomizer`.
-6. [Prometheus – Data Model](https://prometheus.io/docs/concepts/data_model/): tên metric, labels và cách định danh series.
-7. [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): hướng dẫn nhãn và cảnh báo high-cardinality label values.
-8. [Prometheus – Instrumentation](https://prometheus.io/docs/practices/instrumentation/): chi phí label sets và kiểm soát cardinality.
+1. [Micrometer – Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): low/high cardinality, Observation lifecycle, and attaching key-values.
+2. [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): meter handler using low-cardinality tags, handling Observation.Context.
+3. [Micrometer – High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): cardinality explosion, detecting abnormal meter families, and `MeterFilter.maximumAllowableTags`.
+4. [Micrometer – Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): limiting/transforming meter names and tags.
+5. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry span tags, event metrics, and `ModulithEventMetricsCustomizer`.
+6. [Prometheus – Data Model](https://prometheus.io/docs/concepts/data_model/): metric names, labels, and how series are identified.
+7. [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): label guidelines and warnings on high-cardinality label values.
+8. [Prometheus – Instrumentation](https://prometheus.io/docs/practices/instrumentation/): label set costs and cardinality control.

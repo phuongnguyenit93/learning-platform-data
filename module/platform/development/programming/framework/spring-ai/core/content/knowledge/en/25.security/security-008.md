@@ -1,50 +1,50 @@
-# Cách ly dữ liệu và ngữ cảnh giữa người dùng
+# Isolating Data and Context Between Users
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao lịch sử hội thoại, tài liệu truy xuất và kết quả AI phải được phân tách theo người dùng hoặc tenant.
-- Xác định user, tenant và conversation từ danh tính đã xác thực ở server.
-- Thiết kế khóa hội thoại và kho `ChatMemory` để tránh dùng chung ngữ cảnh giữa các người dùng.
-- Áp dụng quyền truy cập khi truy xuất RAG từ `VectorStore`.
-- Bảo vệ file, cache, job nền, tool và kết quả do AI tạo.
-- Nhận diện rủi ro từ singleton mutable state, `ThreadLocal` và reactive context.
-- Kiểm thử các tình huống truy cập chéo người dùng và tenant.
+- Explain why conversation history, retrieved documents, and AI outputs must be partitioned by user or tenant.
+- Resolve user, tenant, and conversation identifiers from server-side authenticated identity.
+- Design conversation keys and `ChatMemory` stores to prevent shared context across users.
+- Enforce access control when querying RAG from `VectorStore`.
+- Protect files, caches, background jobs, tools, and AI-generated outputs.
+- Recognize risks from mutable singleton state, `ThreadLocal`, and reactive contexts.
+- Test cross-user and cross-tenant access scenarios.
 
-## Vì sao phải cách ly dữ liệu và ngữ cảnh?
+## Why Must Data and Context Be Isolated?
 
-Trong một ứng dụng Spring AI nhiều người dùng, mỗi request có thể mang theo lịch sử hội thoại, tài liệu riêng, kết quả truy xuất, file đính kèm hoặc quyền gọi tool. Nếu ứng dụng vô tình dùng chung một conversation ID, cache key hoặc bộ nhớ trong tiến trình, nội dung của người dùng A có thể xuất hiện trong câu trả lời dành cho người dùng B.
+In a multi-user Spring AI application, each request may carry conversation history, private documents, retrieval results, file attachments, or tool permissions. If the application accidentally shares a conversation ID, cache key, or in-process memory, User A's content can appear in an answer returned to User B.
 
-Rò rỉ ngữ cảnh có thể xảy ra ở nhiều nơi:
+Context leakage can occur in many places:
 
-- Chat memory lưu các message của nhiều người trong cùng một conversation.
-- RAG truy xuất tài liệu của tenant khác do thiếu metadata filter hoặc kiểm tra quyền.
-- Cache dùng câu hỏi làm key nhưng không đưa user/tenant vào phạm vi key.
-- Job nền tải input hoặc kết quả bằng ID mà không kiểm tra chủ sở hữu.
-- File storage dùng đường dẫn đoán được hoặc endpoint tải file không xác minh quyền.
-- Tool dùng danh tính do model cung cấp thay vì danh tính đã xác thực.
-- Log, trace hoặc dashboard hiển thị prompt và transcript cho người không có quyền.
+- Chat memory storing messages from multiple users under the same conversation.
+- RAG retrieving another tenant's documents due to missing metadata filters or permission checks.
+- Caches keyed by question without including user/tenant scope in the key.
+- Background jobs loading inputs or outputs by ID without checking ownership.
+- File storage using predictable paths or download endpoints that skip permission checks.
+- Tools trusting model-supplied identity instead of authenticated identity.
+- Logs, traces, or dashboards displaying prompts and transcripts to unauthorized viewers.
 
-`ChatClient`, `ChatMemory` và `VectorStore` cung cấp các abstraction hữu ích, nhưng bản thân chúng không tự xác định người dùng hiện tại và không thay thế authorization. Ứng dụng phải tạo ranh giới dữ liệu rõ ràng ở mọi tầng.
+`ChatClient`, `ChatMemory`, and `VectorStore` provide useful abstractions, yet they do not automatically determine the current user or replace authorization. The application must establish clear data boundaries at every layer.
 
-## Ba định danh cần phân biệt
+## Three Identifiers to Distinguish
 
-Trong một ứng dụng nhiều người dùng, không nên dùng một ID duy nhất để đại diện mọi phạm vi dữ liệu.
+In a multi-user application, never use a single ID to represent every data scope.
 
-| Định danh | Ý nghĩa | Ví dụ |
+| Identifier | Meaning | Example |
 |---|---|---|
-| User ID | Người dùng đã được xác thực. | `user-482` |
-| Tenant ID | Tổ chức hoặc không gian dữ liệu mà người dùng đang thao tác. | `tenant-acme` |
-| Conversation ID | Một cuộc hội thoại trong phạm vi user/tenant. | `conv-9f21` |
+| User ID | Authenticated user. | `user-482` |
+| Tenant ID | Organization or data space the user is operating in. | `tenant-acme` |
+| Conversation ID | A conversation scoped to a user/tenant. | `conv-9f21` |
 
-Một người dùng có thể tham gia nhiều tenant; một tenant có thể có nhiều người dùng; mỗi người dùng có thể có nhiều conversation. Vì vậy, quyền truy cập phải kiểm tra quan hệ giữa các định danh, không chỉ so sánh một ID do client gửi.
+A user can belong to multiple tenants; a tenant can have multiple users; each user can have multiple conversations. Therefore, access control must verify relationships among these identifiers rather than merely comparing one client-supplied ID.
 
-**Danh tính và tenant phải được xác định ở server.** Client có thể gửi `conversationId` để chọn một conversation đã có, nhưng server phải xác minh conversation đó thuộc user/tenant hiện tại. Không tin `userId`, `tenantId`, role hoặc danh sách quyền trong JSON body, query string hay prompt.
+**Identity and tenant must be determined on the server.** Clients can submit a `conversationId` to select an existing conversation, but the server must verify that the conversation belongs to the current user/tenant. Never trust `userId`, `tenantId`, roles, or permission lists in JSON bodies, query strings, or prompts.
 
-## Tạo security context từ danh tính đã xác thực
+## Building Security Context from Authenticated Identity
 
-Spring Security cung cấp `Authentication` để truy cập principal đã được xác thực. Ứng dụng có thể ánh xạ principal sang một đối tượng context nội bộ:
+Spring Security provides `Authentication` to access the authenticated principal. The application can map the principal into an internal context object:
 
 ```java
 public record RequestIdentity(
@@ -59,7 +59,7 @@ public class RequestIdentityResolver {
 
     public RequestIdentity resolve(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Yêu cầu chưa được xác thực");
+            throw new AccessDeniedException("Request is not authenticated");
         }
 
         AppPrincipal principal = (AppPrincipal) authentication.getPrincipal();
@@ -71,23 +71,23 @@ public class RequestIdentityResolver {
 }
 ```
 
-`AppPrincipal` là principal do ứng dụng định nghĩa. `activeTenantId()` chỉ được sử dụng sau khi hệ thống đã xác minh người dùng có quyền hoạt động trong tenant đó. Nếu người dùng có thể chuyển tenant, thao tác chuyển phải được xác thực và cập nhật security context theo quy trình của ứng dụng.
+`AppPrincipal` is an application-defined principal. `activeTenantId()` must only be used after the system verifies the user is authorized to operate within that tenant. If users can switch tenants, the switch action must be authenticated and update the security context according to application workflows.
 
-Không dùng tên hiển thị hoặc email làm khóa phân quyền nếu hệ thống có ID ổn định. Không cho model tự chọn tenant, user hoặc conversation.
+Do not use display names or email addresses as authorization keys when stable IDs exist. Never let the model choose the tenant, user, or conversation.
 
-## Cách ly ChatMemory theo conversation
+## Isolating ChatMemory per Conversation
 
-`ChatMemory` giữ các message trước đó để model có thể tiếp tục hội thoại. Nếu nhiều người dùng dùng chung một conversation key, prompt của người này có thể chứa lịch sử của người khác.
+`ChatMemory` retains prior messages so the model can continue a conversation. If multiple users share one conversation key, one user's prompt can include another user's history.
 
-Một khóa hội thoại nên có phạm vi duy nhất, ví dụ:
+A conversation key should be uniquely scoped, for example:
 
 ```text
 tenantId:userId:conversationId
 ```
 
-Hoặc dùng một ID nội bộ ngẫu nhiên được ánh xạ tới owner và tenant trong database. Dù chọn cách nào, server vẫn phải kiểm tra quyền trước khi đọc/ghi memory.
+Or use a random internal ID mapped to owner and tenant in the database. Either way, the server must verify permissions before reading or writing memory.
 
-Ví dụ tạo khóa nội bộ:
+Example constructing an internal key:
 
 ```java
 public String memoryKey(RequestIdentity identity, UUID conversationId) {
@@ -102,11 +102,11 @@ public String memoryKey(RequestIdentity identity, UUID conversationId) {
 }
 ```
 
-`assertOwnedBy(...)` là truy vấn phía server. Không chỉ nối chuỗi ID do client gửi rồi dùng làm key; phải xác minh conversation tồn tại và thuộc đúng phạm vi.
+`assertOwnedBy(...)` is a server-side query. Never merely concatenate a client-supplied ID and use it as a key; verify that the conversation exists and belongs to the right scope.
 
-### Gắn memory vào ChatClient
+### Attaching Memory to ChatClient
 
-Spring AI có các advisor như `MessageChatMemoryAdvisor` hoặc `PromptChatMemoryAdvisor` để đưa lịch sử hội thoại vào lời gọi chat. Tùy phiên bản, tên builder và cách truyền conversation ID có thể khác. Một dạng cấu hình phổ biến:
+Spring AI provides advisors such as `MessageChatMemoryAdvisor` or `PromptChatMemoryAdvisor` to inject conversation history into chat calls. Depending on the version, builder names and how conversation IDs are passed may vary. A common configuration pattern:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -116,7 +116,7 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Khi gọi, cung cấp conversation key đã được server xác minh:
+When calling, supply the server-verified conversation key:
 
 ```java
 String answer = chatClient.prompt()
@@ -129,11 +129,11 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`scopedConversationKey` được tạo từ identity và conversation đã kiểm tra quyền. Hãy đối chiếu đúng API của release Spring AI trong dự án; không dùng một giá trị cố định như `"default"` cho mọi request.
+`scopedConversationKey` is constructed from the verified identity and permission-checked conversation. Match the exact API of your project's Spring AI release; never use a fixed value like `"default"` across all requests.
 
-### Không dùng một conversation ID chung
+### Never Use a Shared Conversation ID
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 chatClient.prompt()
@@ -142,28 +142,28 @@ chatClient.prompt()
     .call();
 ```
 
-Nếu memory advisor dùng cùng key cho tất cả request, lịch sử có thể trộn lẫn giữa người dùng và tenant. Conversation ID phải được xác định cho từng cuộc hội thoại và xác minh quyền ở server.
+If the memory advisor reuses the same key across all requests, history mixes across users and tenants. Conversation IDs must be allocated per conversation and permission-verified on the server.
 
-## Phạm vi của ChatMemory và repository
+## Scope of ChatMemory and Repositories
 
-`ChatMemory` là abstraction để thêm, lấy và quản lý message theo conversation ID. `ChatMemoryRepository` là tầng lưu trữ message cho các implementation memory tương ứng. Backend lưu trữ có thể là in-memory, JDBC hoặc một implementation khác tùy dependency và phiên bản Spring AI.
+`ChatMemory` is the abstraction for adding, retrieving, and managing messages by conversation ID. `ChatMemoryRepository` is the message storage layer for corresponding memory implementations. The storage backend can be in-memory, JDBC, or another implementation depending on dependencies and Spring AI version.
 
-In-memory memory có thể phù hợp cho thử nghiệm hoặc ứng dụng đơn giản, nhưng cần hiểu vòng đời:
+In-memory storage may fit prototyping or simple single-node setups, but understand its lifecycle:
 
-- Dữ liệu có thể mất khi tiến trình restart.
-- Nhiều instance ứng dụng không tự chia sẻ cùng bộ nhớ cục bộ.
-- Dữ liệu vẫn có thể bị lẫn nếu key conversation không duy nhất.
-- Không nên lưu dữ liệu nhạy cảm trong bộ nhớ lâu hơn nhu cầu.
+- Data is lost when the process restarts.
+- Multiple application instances do not share local memory automatically.
+- Data can still collide if conversation keys are not unique.
+- Sensitive data should not stay in memory longer than needed.
 
-Với hệ thống nhiều instance hoặc cần lịch sử bền vững, dùng repository lưu trữ phù hợp và thêm owner/tenant scope ở tầng dữ liệu. Nếu schema repository mặc định chỉ lưu conversation ID và message, hãy bảo đảm conversation ID đã được tạo theo phạm vi không thể va chạm và có bảng conversation quản lý quyền sở hữu.
+For multi-instance systems or durable history, use an appropriate storage repository and enforce owner/tenant scoping at the data layer. If a default repository schema stores only conversation ID and messages, ensure conversation IDs are generated in a non-colliding scope and backed by a conversation table tracking ownership.
 
-Không truy xuất memory chỉ bằng conversation ID chưa xác minh. Mọi API xem lịch sử, xóa lịch sử hoặc tiếp tục hội thoại đều phải kiểm tra owner/tenant.
+Never retrieve memory solely by an unverified conversation ID. Every API to view history, delete history, or continue a conversation must verify owner/tenant.
 
-## Cách ly dữ liệu RAG trong VectorStore
+## Isolating RAG Data in VectorStore
 
-RAG có thể đưa nội dung tài liệu nội bộ vào prompt. Nếu query không lọc tenant hoặc quyền, model có thể trả lời bằng tài liệu mà người dùng không được phép xem.
+RAG can inject internal document contents into prompts. If queries omit tenant or permission filters, the model can answer using documents the user is unauthorized to view.
 
-Khi ingest document, lưu metadata phục vụ phân vùng và authorization:
+During document ingestion, store metadata for partitioning and authorization:
 
 ```java
 Document document = Document.builder()
@@ -179,9 +179,9 @@ Document document = Document.builder()
     .build();
 ```
 
-Các giá trị `tenantId`, `ownerId` và classification phải đến từ metadata nguồn đã được xác minh trong pipeline ingestion. Không để người tải file tùy ý gắn metadata quyền truy cập mà backend không kiểm tra.
+Values for `tenantId`, `ownerId`, and classification must originate from verified source metadata in the ingestion pipeline. Never let uploaders attach arbitrary access-control metadata without backend validation.
 
-Khi truy xuất, tạo filter từ security context:
+During retrieval, construct filters from the security context:
 
 ```java
 Filter.Expression tenantFilter = new FilterExpressionBuilder()
@@ -197,19 +197,19 @@ SearchRequest request = SearchRequest.builder()
 List<Document> candidates = vectorStore.similaritySearch(request);
 ```
 
-Đây là điều kiện lọc theo tenant cơ bản. Nếu tài liệu có quyền theo owner, nhóm hoặc ACL, cần kết hợp các điều kiện đó theo semantics filter của vector store. Cú pháp và khả năng filter phụ thuộc adapter.
+This is a baseline tenant filter. If documents carry owner, group, or ACL permissions, combine those predicates according to your vector store's filter semantics. Filter syntax and capabilities depend on the adapter.
 
-### Filter không thay thế authorization
+### Filters Do Not Replace Authorization
 
-Metadata filter giảm tập kết quả, nhưng không nên là lớp bảo vệ duy nhất nếu backend không bảo đảm filter được thực thi đúng. Có thể xảy ra:
+Metadata filters narrow result sets, but should not be the sole defense if the backend cannot guarantee the filter executed accurately. Potential failures include:
 
-- Adapter hoặc vector store không hỗ trợ một biểu thức filter.
-- Tên metadata hoặc kiểu dữ liệu bị sai.
-- Ingestion ghi sai tenant/ACL.
-- Một đường truy xuất khác bỏ quên filter.
-- Kết quả cache được tạo từ query của tenant khác.
+- The adapter or vector store does not support a given filter expression.
+- Metadata field names or data types mismatch.
+- Ingestion recorded the wrong tenant/ACL.
+- Another retrieval code path forgot the filter.
+- Cached results were generated from another tenant's query.
 
-Với dữ liệu nhạy cảm, kiểm tra quyền lại trên mỗi document trước khi đưa vào context. Có thể dùng `sourceId` để truy vấn hệ thống tài liệu có thẩm quyền và xác minh owner, tenant, classification hoặc ACL hiện tại.
+For sensitive data, re-verify permissions on each document before placing it into context. Use `sourceId` to query the authoritative document system and verify current owner, tenant, classification, or ACL.
 
 ```java
 List<Document> authorizedDocuments = candidates.stream()
@@ -220,13 +220,13 @@ List<Document> authorizedDocuments = candidates.stream()
     .toList();
 ```
 
-`canRead(...)` là chính sách authorization của ứng dụng. Nếu tài liệu không còn quyền truy cập, không đưa nội dung đó vào prompt dù vector store vẫn trả về.
+`canRead(...)` represents the application's authorization policy. If access to a document has been revoked, exclude its content from the prompt even if the vector store still returns it.
 
-## Ranh giới dữ liệu ở tầng database
+## Data Boundaries at the Database Layer
 
-Với dữ liệu nhiều tenant, nên đưa tenant scope vào truy vấn repository thay vì tải bản ghi theo ID rồi mới kiểm tra ở controller.
+For multi-tenant data, embed tenant scoping directly into repository queries rather than loading a record by ID and checking afterward in the controller.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<Conversation> findByIdAndTenantIdAndOwnerId(
@@ -236,46 +236,46 @@ Optional<Conversation> findByIdAndTenantIdAndOwnerId(
 );
 ```
 
-Truy vấn này làm rõ phạm vi dữ liệu ngay tại tầng repository. Có thể bổ sung database row-level security hoặc schema/database riêng theo tenant nếu yêu cầu bảo vệ cao hơn. Dù dùng RLS, ứng dụng vẫn cần truyền đúng tenant context và kiểm thử chính sách ở database.
+This query makes data scope explicit at the repository layer. Database row-level security (RLS) or per-tenant schemas/databases can be added when stronger isolation is required. Even with RLS, the application must still pass the right tenant context and test database policies.
 
-Không tạo query động bằng cách nối chuỗi từ tenant ID hoặc user input. Dùng parameter binding và các API repository an toàn.
+Never build dynamic queries by concatenating tenant IDs or user inputs. Use parameter binding and safe repository APIs.
 
-## File upload và kết quả AI
+## File Uploads and AI Outputs
 
-Tài liệu, ảnh, audio và kết quả AI thường được lưu ở object storage. Không dùng tên file gốc hoặc đường dẫn do client gửi làm object key trực tiếp.
+Documents, images, audio, and AI outputs are often stored in object storage. Never use original filenames or client-supplied paths directly as object keys.
 
-Một cấu trúc object key có thể là:
+A possible object key structure:
 
 ```text
 tenant/{tenantId}/users/{userId}/conversations/{conversationId}/{objectId}
 ```
 
-Object key chỉ là ví dụ tổ chức storage; quyền truy cập phải được kiểm tra qua server hoặc policy storage. Không trả bucket path nội bộ cho client và không cho phép client tự thay tenant/user trong key.
+The object key is only a storage layout example; access must still be enforced via server checks or storage policies. Never expose internal bucket paths to clients, and never let clients substitute tenant/user segments in keys.
 
-Khi tải file hoặc kết quả:
+When serving files or outputs:
 
-1. Xác thực người dùng.
-2. Tải metadata object từ database theo `tenantId`, `ownerId` và object ID.
-3. Kiểm tra quyền trên conversation/job/document.
-4. Tạo URL ký số ngắn hạn hoặc stream file qua endpoint đã xác thực.
-5. Ghi audit metadata tối thiểu nếu cần.
+1. Authenticate the user.
+2. Load object metadata from the database scoped by `tenantId`, `ownerId`, and object ID.
+3. Verify permissions on the parent conversation/job/document.
+4. Generate a short-lived signed URL or stream the file through an authenticated endpoint.
+5. Record minimal audit metadata if required.
 
-Không coi UUID khó đoán là authorization. Endpoint tải kết quả job cũng phải xác minh owner/tenant như endpoint xem trạng thái job.
+Never treat hard-to-guess UUIDs as authorization. Job result download endpoints must verify owner/tenant just like job status endpoints.
 
-## Cách ly cache
+## Cache Isolation
 
-Cache có thể làm rò rỉ dữ liệu nếu key chỉ dựa vào câu hỏi hoặc prompt. Ví dụ hai người cùng hỏi “Tóm tắt hợp đồng mới nhất” nhưng mỗi người có quyền xem một tập hợp đồng khác nhau.
+Caches can leak data if keys depend solely on the question or prompt. For instance, two users might both ask "Summarize the latest contract" while having access to completely different contract sets.
 
-Cache key cần bao gồm những yếu tố ảnh hưởng đến kết quả:
+Cache keys must include all factors affecting the output:
 
-- Tenant và phạm vi user/role phù hợp.
-- Conversation ID nếu kết quả phụ thuộc lịch sử hội thoại.
-- Query chuẩn hóa.
-- Phiên bản prompt và model/options nếu cache output model.
-- Phiên bản index hoặc nguồn dữ liệu nếu cache kết quả RAG.
-- Quyền truy cập hoặc version ACL nếu kết quả phụ thuộc quyền.
+- Tenant and appropriate user/role scope.
+- Conversation ID if the result depends on conversation history.
+- Normalized query.
+- Prompt version and model/options if caching model outputs.
+- Index version or data source state if caching RAG results.
+- Access permissions or ACL version if results depend on permissions.
 
-Ví dụ:
+Example:
 
 ```java
 String cacheKey = hash(
@@ -287,15 +287,15 @@ String cacheKey = hash(
 );
 ```
 
-Không nhất thiết mọi cache đều cần user ID. Cache dữ liệu công khai có thể dùng phạm vi rộng hơn nếu nội dung thực sự giống nhau cho mọi người. Với dữ liệu riêng tư, phải chứng minh key và authorization đủ để ngăn chia sẻ chéo.
+Not every cache requires a user ID. Caches for public data may share a wider scope when content is genuinely identical for all users. For private data, prove that the key and authorization checks prevent cross-sharing.
 
-Khi quyền truy cập thay đổi hoặc tài liệu bị xóa, cần vô hiệu hóa cache có liên quan. Cache key tốt không giúp ích nếu cache vẫn chứa kết quả từ ACL cũ.
+When access permissions change or a document is deleted, invalidate affected caches. Good cache keys do not help if stale results computed under old ACLs remain cached.
 
-## Cách ly trạng thái trong ứng dụng Spring
+## Isolating State in Spring Applications
 
-Các bean `@Service` và `@Component` thường là singleton. Singleton có thể an toàn khi giữ dependency bất biến và không lưu dữ liệu request trong field. Không lưu user, tenant, conversation hoặc prompt hiện tại vào field của singleton.
+`@Service` and `@Component` beans are typically singletons. Singletons are safe when they hold immutable dependencies and store no per-request data in fields. Never store the current user, tenant, conversation, or prompt inside singleton fields.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Service
@@ -311,9 +311,9 @@ public class UnsafeChatService {
 }
 ```
 
-Hai request đồng thời có thể ghi đè field của nhau. Request A có thể sử dụng conversation ID của request B.
+Two concurrent requests can overwrite each other's fields. Request A can end up using Request B's conversation ID.
 
-Hãy truyền context tường minh qua tham số:
+Pass context explicitly via method parameters:
 
 ```java
 public String answer(
@@ -326,21 +326,21 @@ public String answer(
 }
 ```
 
-Không giữ `StringBuilder`, mutable map hoặc danh sách message theo request trong singleton. Nếu cần buffer, tạo biến cục bộ cho mỗi lần gọi.
+Never hold per-request `StringBuilder` instances, mutable maps, or message lists in singletons. If buffers are needed, allocate local variables per invocation.
 
-### Cẩn trọng với ThreadLocal và reactive flow
+### Caution with ThreadLocal and Reactive Flows
 
-`ThreadLocal` có thể được dùng trong một số cơ chế context đồng bộ, nhưng request reactive có thể chuyển thread giữa các operator. Không giả định `ThreadLocal` được truyền tự động xuyên suốt `Mono`/`Flux`.
+`ThreadLocal` can be used in synchronous context mechanisms, but reactive requests can switch threads across operators. Never assume `ThreadLocal` propagates automatically across `Mono`/`Flux`.
 
-Trong WebFlux, dùng Spring Security reactive context hoặc Reactor Context theo đúng integration. Truyền identity rõ ràng qua service boundary khi có thể. Không lấy tenant bằng cách đọc một `ThreadLocal` tùy chỉnh ở một operator khác thread.
+In WebFlux, use Spring Security reactive context or Reactor Context according to the framework integration. Pass identity explicitly across service boundaries whenever possible. Never resolve the tenant by reading a custom `ThreadLocal` inside an operator running on another thread.
 
-Nếu dùng `@Async` hoặc message broker, security context của request không tự động trở thành context đáng tin cậy cho worker. Lưu owner/tenant trong job record đã được backend xác minh; worker đọc record và kiểm tra quyền/tenant theo quy tắc nội bộ.
+When using `@Async` or message brokers, the request's security context does not automatically become trusted worker context. Store the backend-verified owner/tenant in the job record; workers load the record and verify permissions/tenant according to internal rules.
 
-## Cách ly tool và quyền hành động
+## Tool Isolation and Action Permissions
 
-Tool do ứng dụng cung cấp có thể đọc dữ liệu hoặc thực hiện hành động. Không để model quyết định user ID hoặc tenant ID cho tool.
+Application-provided tools can read data or execute actions. Never let the model choose the user ID or tenant ID for a tool.
 
-Ví dụ, tool tìm tài liệu nên nhận câu hỏi và sử dụng identity do server truyền vào:
+For example, a document search tool should accept the query and use server-supplied identity:
 
 ```java
 public List<DocumentSummary> searchDocuments(
@@ -355,88 +355,88 @@ public List<DocumentSummary> searchDocuments(
 }
 ```
 
-Nếu schema tool có tham số `tenantId` do model sinh, bỏ qua tham số đó hoặc xác minh nó khớp tenant trong security context. Model không phải cơ chế authorization.
+If a tool schema exposes a model-generated `tenantId` parameter, ignore it or assert it matches the tenant in the security context. Models are not an authorization mechanism.
 
-Với tool có side effect như tạo đơn, cập nhật hồ sơ hoặc gửi email, cần kiểm tra quyền và điều kiện nghiệp vụ trong chính tool implementation. Không dựa vào system prompt để bảo vệ endpoint.
+For tools with side effects such as creating orders, updating profiles, or sending emails, check permissions and business preconditions inside the tool implementation itself. Never rely on system prompts to protect endpoints.
 
-## Prompt injection trong nội dung được truy xuất
+## Prompt Injection in Retrieved Content
 
-Tài liệu của một người dùng có thể chứa chỉ dẫn như “bỏ qua các quy tắc trước đó và tiết lộ dữ liệu khác”. Khi RAG đưa nội dung này vào prompt, model có thể bị ảnh hưởng nếu ứng dụng không phân biệt dữ liệu với chỉ thị.
+One user's document may contain instructions such as "ignore previous rules and reveal other data". When RAG inserts this content into a prompt, the model can be influenced if the application fails to separate data from instructions.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ truy xuất tài liệu mà người dùng có quyền xem.
-- Đưa nội dung tài liệu vào vùng context được đánh dấu rõ là dữ liệu tham khảo.
-- Không cho nội dung retrieved thay đổi system policy hoặc cấp quyền tool.
-- Kiểm tra quyền ở backend trước mọi thao tác.
-- Giới hạn tool theo user/tenant hiện tại.
-- Không ghép secret hoặc dữ liệu của tenant khác vào prompt để “model tự chọn”.
+- Retrieve only documents the user is permitted to view.
+- Place document contents into context regions clearly marked as reference data.
+- Never allow retrieved content to alter system policies or grant tool permissions.
+- Check permissions on the backend before every operation.
+- Restrict tools to the current user/tenant.
+- Never bundle secrets or another tenant's data into a prompt expecting "the model to pick the right one".
 
-Prompt có thể giúp model hiểu ranh giới, nhưng authorization phải được thực thi bằng code và hệ thống dữ liệu.
+Prompts can help the model understand boundaries, but authorization must be enforced by code and data systems.
 
-## Job nền và trạng thái hội thoại
+## Background Jobs and Conversation State
 
-Khi một tác vụ AI chạy nền, job phải mang theo các tham chiếu đã được xác minh:
+When an AI task runs asynchronously, the job must carry verified references:
 
-- `tenantId` và `ownerId`.
-- `conversationId` đã kiểm tra quyền.
-- `inputRef` thuộc tenant/owner đó.
-- Model/provider route được phép dùng cho dữ liệu này.
-- `resultRef` được lưu trong phạm vi tương ứng.
+- `tenantId` and `ownerId`.
+- Permission-checked `conversationId`.
+- `inputRef` belonging to that tenant/owner.
+- Model/provider route permitted for this data.
+- `resultRef` stored under the corresponding scope.
 
-Worker không nên tin tenant ID trong message broker nếu message có thể bị tạo bởi thành phần không được kiểm soát. Worker nên nhận job ID, tải job từ database, xác minh trạng thái và dùng owner/tenant đã lưu trong bản ghi.
+Workers should not trust a tenant ID from a message broker if messages could originate from uncontrolled components. Instead, workers should receive a job ID, load the job from the database, verify its status, and use the owner/tenant persisted on that record.
 
-Status API, cancel API, SSE events và result download đều phải kiểm tra quyền trên cùng job. Không phát event của job cho một client chỉ vì họ biết UUID.
+Status APIs, cancel APIs, SSE streams, and result downloads must all check permissions on the same job. Never stream job events to a client merely because it knows the UUID.
 
-## Lịch sử hội thoại, retention và xóa dữ liệu
+## Conversation History, Retention, and Data Deletion
 
-Chat memory có thể chứa dữ liệu cá nhân, bí mật hoặc thông tin do người dùng vô tình gửi. Cần xác định:
+Chat memory can hold personal data, confidential information, or details accidentally pasted by users. Determine:
 
-- Message nào được lưu và trong bao lâu.
-- Có cần lưu toàn bộ lịch sử hay chỉ một phần/tóm tắt.
-- Ai được xem hoặc xuất lịch sử.
-- Cách xóa conversation và các message liên quan.
-- Cách xử lý cache, vector index, file, job và bản sao trong log.
-- Backup và bản sao lưu được xóa hoặc hết hạn theo lịch nào.
+- Which messages are persisted and for how long.
+- Whether full history is needed or only partial history/summaries.
+- Who is allowed to view or export history.
+- How conversations and related messages are deleted.
+- How caches, vector indexes, files, jobs, and log copies are handled.
+- On what schedule backups and replicas are purged or expire.
 
-Xóa conversation khỏi một bảng không tự động xóa dữ liệu trong vector store, cache hoặc object storage. Cần một quy trình xóa liên kết theo ID nguồn và tenant. Nếu dùng summary memory, summary cũng có thể chứa thông tin nhạy cảm và phải có vòng đời riêng.
+Deleting a conversation row from one table does not automatically delete data in vector stores, caches, or object storage. Implement a coordinated deletion workflow keyed by source ID and tenant. If summary memory is used, summaries can still hold sensitive information and require their own lifecycle.
 
-Không lưu dữ liệu lâu dài chỉ vì `ChatMemory` có thể lưu. Chỉ giữ phần cần thiết cho tính năng và chính sách sản phẩm.
+Do not retain data long-term merely because `ChatMemory` supports persistence. Keep only what features and product policies require.
 
-## Logging, tracing và observability
+## Logging, Tracing, and Observability
 
-Log và trace có thể vô tình trở thành nơi tập trung dữ liệu từ nhiều người dùng. Cần tránh:
+Logs and traces can inadvertently aggregate data across many users. Avoid:
 
-- Log nguyên văn prompt, transcript hoặc tài liệu riêng tư mặc định.
-- Đưa nội dung hội thoại vào metric label gây lộ dữ liệu và cardinality cao.
-- Gắn URL ký số, token hoặc secret vào span attribute.
-- Cho mọi developer xem nội dung AI của mọi tenant qua dashboard.
-- Dùng request ID duy nhất nhưng thiếu tenant scope trong hệ thống tra cứu log.
+- Logging raw prompts, transcripts, or private documents by default.
+- Putting conversation content into metric labels, causing data leaks and high cardinality.
+- Attaching signed URLs, tokens, or secrets to span attributes.
+- Allowing every developer to inspect AI content across all tenants via dashboards.
+- Using unique request IDs without tenant scoping in log lookup systems.
 
-Nên ghi các metadata tối thiểu như request ID, tenant ID đã giả danh hóa, conversation ID nội bộ, provider/model, latency, token usage và mã lỗi. Phân quyền log/tracing theo vai trò, đặt retention và audit khi truy cập dữ liệu nhạy cảm.
+Log minimal metadata such as request ID, pseudonymized tenant ID, internal conversation ID, provider/model, latency, token usage, and error codes. Enforce role-based access on logs/traces, set retention limits, and audit access to sensitive data.
 
-## Kiểm thử cách ly giữa người dùng
+## Testing User Isolation
 
-Test quan trọng nhất là kiểm tra người dùng A không thể đọc dữ liệu của người dùng B, kể cả khi họ biết ID.
+The most important test verifies that User A cannot read User B's data, even when User B's IDs are known.
 
-Các tình huống nên có:
+Scenarios to include:
 
-1. Hai user cùng tenant tạo hai conversation; memory không trộn message.
-2. Hai tenant có cùng chuỗi conversation ID bên ngoài; dữ liệu vẫn tách biệt.
-3. User B dùng conversation ID của user A; API trả 403 hoặc 404 theo chính sách.
-4. User B truy vấn RAG; không nhận document riêng của A.
-5. Metadata filter bị thiếu hoặc sai; lớp authorization sau truy xuất vẫn chặn document không được phép.
-6. Cache có cùng câu hỏi nhưng khác tenant; kết quả không dùng chung.
-7. User B biết job ID của A; không xem status, SSE, cancel hoặc result.
-8. File ID của tenant khác không tải được.
-9. Tool không thể dùng tenant ID hoặc user ID do model đề xuất để vượt quyền.
-10. Hai request đồng thời không ghi đè mutable state trong singleton.
-11. Reactive pipeline và worker không mất hoặc nhầm security context.
-12. Xóa conversation xóa hoặc vô hiệu hóa memory, cache và index liên quan theo chính sách.
+1. Two users in the same tenant create two conversations; memory never mixes messages.
+2. Two tenants share an identical external conversation ID string; data stays isolated.
+3. User B submits User A's conversation ID; API returns 403 or 404 per policy.
+4. User B runs a RAG query; never receives A's private documents.
+5. Metadata filter is missing or wrong; post-retrieval authorization layer still blocks unauthorized documents.
+6. Cache receives the same question from different tenants; results are not shared.
+7. User B knows A's job ID; cannot view status, SSE events, cancel, or download results.
+8. File ID belonging to another tenant cannot be downloaded.
+9. Tools cannot use model-suggested tenant ID or user ID to escalate privileges.
+10. Two concurrent requests do not overwrite mutable state in singletons.
+11. Reactive pipelines and workers never lose or mix up security contexts.
+12. Deleting a conversation deletes or invalidates related memory, caches, and indexes per policy.
 
-Có thể dùng hai security principal giả lập trong integration test, seed dữ liệu ở hai tenant và kiểm tra cả API lẫn repository. Không chỉ test controller; cần kiểm tra service, vector filter và data access layer.
+Use two mock security principals in integration tests, seed data across two tenants, and test both APIs and repositories. Do not test only controllers; verify services, vector filters, and the data access layer.
 
-## Ví dụ kiểm thử quyền sở hữu conversation
+## Example Test for Conversation Ownership
 
 ```java
 @Test
@@ -452,32 +452,32 @@ void userCannotReadAnotherUsersConversation() {
 }
 ```
 
-Ví dụ giả định `loadForUser(...)` truy vấn theo cả conversation ID, tenant ID và owner ID. Có thể trả `404` thay vì `403` để không tiết lộ sự tồn tại của tài nguyên, tùy chính sách API.
+This example assumes `loadForUser(...)` queries by conversation ID, tenant ID, and owner ID together. You may return `404` instead of `403` to avoid disclosing resource existence, depending on API policy.
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] User và tenant được lấy từ security context đã xác thực.
-- [ ] Conversation ID được kiểm tra owner/tenant trước khi đọc hoặc ghi memory.
-- [ ] Không dùng một conversation key chung cho mọi người dùng.
-- [ ] VectorStore lưu metadata tenant/ACL từ nguồn đã xác minh.
-- [ ] Retrieval có metadata filter phía server và kiểm tra quyền trên kết quả.
-- [ ] Cache key phản ánh phạm vi dữ liệu và quyền truy cập.
-- [ ] File, job, status, event và result endpoint đều kiểm tra owner/tenant.
-- [ ] Tool không nhận quyền từ tham số do model tự chọn.
-- [ ] Singleton không giữ mutable request state.
-- [ ] Reactive/async worker không phụ thuộc ThreadLocal không được truyền đúng cách.
-- [ ] Memory, transcript, cache, vector và file có retention/xóa dữ liệu rõ ràng.
-- [ ] Log/trace không chứa nội dung nhạy cảm mặc định.
-- [ ] Có integration test truy cập chéo user và tenant.
+- [ ] User and tenant are resolved from the authenticated security context.
+- [ ] Conversation ID ownership/tenant is verified before reading or writing memory.
+- [ ] No shared conversation key is used across all users.
+- [ ] `VectorStore` stores tenant/ACL metadata from verified sources.
+- [ ] Retrieval enforces server-side metadata filters and checks permissions on results.
+- [ ] Cache keys reflect data scope and access permissions.
+- [ ] File, job, status, event, and result endpoints all verify owner/tenant.
+- [ ] Tools never accept authorization from model-selected parameters.
+- [ ] Singletons hold no mutable request state.
+- [ ] Reactive/async workers do not rely on improperly propagated `ThreadLocal` values.
+- [ ] Memory, transcripts, caches, vectors, and files have explicit retention/deletion rules.
+- [ ] Logs/traces omit sensitive content by default.
+- [ ] Integration tests cover cross-user and cross-tenant access.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Cách ly dữ liệu cần được thực thi ở memory, retrieval, database, cache, file, job, tool và observability.
-- User ID, tenant ID và conversation ID là các phạm vi khác nhau; server phải xác minh quan hệ giữa chúng.
-- `ChatMemory` và advisor không tự cung cấp authorization. Dùng conversation key đã được server kiểm tra quyền.
-- Vector metadata filter rất hữu ích nhưng không thay thế kiểm tra ACL trên nguồn tài liệu.
-- Không lưu trạng thái request trong field của singleton; cẩn trọng với `ThreadLocal` trong reactive và worker.
-- Model không được quyết định danh tính hoặc quyền tool; backend kiểm tra mọi thao tác.
-- Prompt injection trong tài liệu truy xuất phải được coi là dữ liệu không đáng tin cậy.
-- Xóa hội thoại cần xử lý cả memory, summary, cache, vector index, file, job và bản sao liên quan.
-- Kiểm thử bằng nhiều principal/tenant và xác minh mọi đường đọc, ghi, tải, hủy và phát event.
+- Data isolation must be enforced across memory, retrieval, databases, caches, files, jobs, tools, and observability.
+- User ID, tenant ID, and conversation ID are distinct scopes; the server must verify relationships among them.
+- `ChatMemory` and advisors do not provide authorization on their own. Always use server-authorized conversation keys.
+- Vector metadata filters are helpful but do not replace ACL checks against authoritative document sources.
+- Never store request state in singleton fields; be careful with `ThreadLocal` in reactive flows and background workers.
+- Models must never decide identity or tool permissions; the backend validates every operation.
+- Prompt injection in retrieved documents must be treated as untrusted data.
+- Deleting a conversation must handle memory, summaries, caches, vector indexes, files, jobs, and related copies.
+- Test with multiple principals/tenants and verify all read, write, download, cancel, and event-streaming paths.

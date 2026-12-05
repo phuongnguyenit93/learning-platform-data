@@ -1,21 +1,21 @@
-# `CookieHttpSessionIdResolver` và nhận, gửi định danh phiên bằng cookie
+# `CookieHttpSessionIdResolver` and Receiving, Sending Session Identifiers via Cookie
 
-Trong ứng dụng Spring Session chạy trên Servlet, trình duyệt thường giữ một cookie chứa mã định danh phiên. Mỗi request tiếp theo gửi cookie đó để máy chủ tìm lại dữ liệu `HttpSession` trong repository như Redis hoặc JDBC. `CookieHttpSessionIdResolver` là thành phần đảm nhiệm việc đọc mã phiên từ cookie của request và ghi cookie vào response khi phiên được tạo, thay đổi định danh hoặc kết thúc.
+In a Spring Session application running on Servlet, the browser typically holds a cookie containing the session identifier. Each subsequent request sends that cookie so the server can look up the `HttpSession` data in a repository such as Redis or JDBC. `CookieHttpSessionIdResolver` is the component responsible for reading the session ID from the request cookie and writing the cookie to the response when the session is created, changes its identifier, or ends.
 
-Resolver chỉ xử lý cách truyền session ID giữa client và server. Nó không lưu dữ liệu phiên, không xác thực người dùng và không quyết định người dùng được phép truy cập tài nguyên nào. Những việc đó thuộc về `SessionRepositoryFilter`, repository và tầng xác thực/phân quyền. Hiểu rõ ranh giới này giúp cấu hình cookie đúng, chia sẻ phiên giữa nhiều instance và tránh nhầm lẫn giữa cookie hết hạn với dữ liệu phiên hết hạn ở máy chủ.
+The resolver only handles how the session ID is transmitted between the client and the server. It does not store session data, does not authenticate users, and does not decide which resources a user is allowed to access. Those responsibilities belong to `SessionRepositoryFilter`, the repository, and the authentication/authorization layer. Understanding this boundary helps configure cookies properly, share sessions across multiple instances, and avoid confusing an expired cookie with expired session data on the server.
 
-## 1. Cookie phiên mang định danh, không mang toàn bộ session
+## 1. A Session Cookie Carries an Identifier, Not the Entire Session
 
-Một session có thể chứa `userId`, giỏ hàng, ngôn ngữ hoặc trạng thái tạm thời. Những thuộc tính này được lưu ở phía server trong repository. Trình duyệt chỉ cần giữ một mã định danh đủ để server tìm đúng bản ghi.
+A session can contain `userId`, a shopping cart, language preference, or temporary state. These attributes are stored on the server side in the repository. The browser only needs to keep an identifier sufficient for the server to locate the right record.
 
-Ví dụ về một response tạo phiên:
+Example of a response that creates a session:
 
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: SESSION=abc123; Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
-Request sau đó gửi cookie:
+The subsequent request sends the cookie:
 
 ```http
 GET /account HTTP/1.1
@@ -23,55 +23,55 @@ Host: app.example.com
 Cookie: SESSION=abc123
 ```
 
-`abc123` chỉ là giá trị minh họa. Trong cấu hình thực tế, session ID thường là một giá trị khó đoán và cookie serializer có thể mã hóa biểu diễn của nó. Không nên tự tạo ID dễ đoán hoặc ghi session ID thật vào log.
+`abc123` is only an illustrative value. In real configurations, the session ID is typically an unpredictable value, and the cookie serializer may encode its representation. You should not generate predictable IDs yourself or write real session IDs to logs.
 
-Các thuộc tính `Path`, `Domain`, `HttpOnly`, `Secure` và `SameSite` được gửi trong `Set-Cookie` để trình duyệt biết cách lưu và gửi cookie. Trong request, trình duyệt thường chỉ gửi cặp tên/giá trị cookie; các cờ bảo vệ không được gửi lại như một phần của header `Cookie`.
+The `Path`, `Domain`, `HttpOnly`, `Secure`, and `SameSite` attributes are sent in `Set-Cookie` so the browser knows how to store and send the cookie. In requests, the browser typically sends only the cookie name/value pair; protection flags are not sent back as part of the `Cookie` header.
 
-## 2. Vai trò của CookieHttpSessionIdResolver
+## 2. Role of CookieHttpSessionIdResolver
 
-Spring Session Servlet sử dụng `HttpSessionIdResolver` để trừu tượng hóa cách lấy và phát session ID. `CookieHttpSessionIdResolver` là implementation sử dụng cookie HTTP. Nó phối hợp với `CookieSerializer` để đọc giá trị cookie từ request và tạo hoặc hết hạn cookie trong response.
+Spring Session Servlet uses `HttpSessionIdResolver` to abstract how session IDs are retrieved and issued. `CookieHttpSessionIdResolver` is the implementation that uses HTTP cookies. It works with `CookieSerializer` to read the cookie value from the request and create or expire the cookie in the response.
 
-Hợp đồng của `HttpSessionIdResolver` gồm ba thao tác chính:
+The `HttpSessionIdResolver` contract consists of three main operations:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `resolveSessionIds(request)` | Đọc các session ID mà client gửi lên trong request |
-| `setSessionId(request, response, sessionId)` | Gửi cookie mang session ID khi cần thiết |
-| `expireSession(request, response)` | Gửi cookie hết hạn để trình duyệt ngừng sử dụng định danh phiên hiện tại |
+| `resolveSessionIds(request)` | Reads the session IDs sent by the client in the request |
+| `setSessionId(request, response, sessionId)` | Sends a cookie carrying the session ID when necessary |
+| `expireSession(request, response)` | Sends an expired cookie so the browser stops using the current session identifier |
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
-1. Trình duyệt gửi cookie `SESSION` trong request.
-2. `SessionRepositoryFilter` gọi resolver để lấy session ID.
-3. Filter dùng ID đó tra cứu `SessionRepository`.
-4. Nếu tìm thấy phiên hợp lệ, filter cung cấp `HttpSession` được bọc cho ứng dụng.
-5. Nếu ứng dụng tạo phiên mới, filter lưu phiên qua repository và resolver phát cookie chứa ID.
-6. Khi phiên bị vô hiệu hóa, resolver phát cookie hết hạn để trình duyệt xóa cookie.
+1. The browser sends the `SESSION` cookie in the request.
+2. `SessionRepositoryFilter` calls the resolver to retrieve the session ID.
+3. The filter uses that ID to query `SessionRepository`.
+4. If a valid session is found, the filter provides the wrapped `HttpSession` to the application.
+5. If the application creates a new session, the filter saves the session via the repository and the resolver issues a cookie containing the ID.
+6. When the session is invalidated, the resolver issues an expired cookie so the browser deletes the cookie.
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant Filter as SessionRepositoryFilter
     participant Resolver as CookieHttpSessionIdResolver
     participant Repo as SessionRepository
     Browser->>Filter: Request + Cookie: SESSION=...
     Filter->>Resolver: resolveSessionIds(request)
-    Resolver-->>Filter: Danh sách session ID
+    Resolver-->>Filter: List of session IDs
     Filter->>Repo: findById(sessionId)
-    Repo-->>Filter: Phiên hoặc không tìm thấy
-    Filter->>Filter: Cung cấp HttpSession cho ứng dụng
-    Filter->>Repo: Lưu phiên mới/thay đổi khi cần
-    Filter->>Resolver: setSessionId(...), nếu cần phát ID
+    Repo-->>Filter: Session or not found
+    Filter->>Filter: Provide HttpSession to application
+    Filter->>Repo: Save new/modified session when needed
+    Filter->>Resolver: setSessionId(...), if ID needs to be issued
     Resolver-->>Browser: Set-Cookie: SESSION=...
 ```
 
-Sơ đồ thể hiện luồng khái niệm. Chi tiết thời điểm lưu và phát cookie còn phụ thuộc việc request có tạo phiên, thay đổi ID hoặc invalidate phiên hay không.
+The diagram illustrates the conceptual flow. Exact timing of saving and issuing the cookie also depends on whether the request creates a session, changes the ID, or invalidates the session.
 
-## 3. Resolver mặc định và cấu hình CookieSerializer
+## 3. Default Resolver and CookieSerializer Configuration
 
-Khi bật Spring Session cho Servlet, cơ chế cookie thường được dùng mặc định thông qua `CookieHttpSessionIdResolver`. Trong trường hợp thông thường, không cần tự viết resolver. Có thể tùy chỉnh cách cookie được tạo bằng cách cung cấp bean `CookieSerializer`.
+When Spring Session for Servlet is enabled, the cookie mechanism is usually used by default via `CookieHttpSessionIdResolver`. In typical cases, there is no need to write a custom resolver. You can customize how the cookie is created by providing a `CookieSerializer` bean.
 
-Ví dụ cấu hình Redis session và cookie:
+Example of Redis session and cookie configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -97,51 +97,51 @@ public class SessionConfiguration {
 }
 ```
 
-Trong ví dụ, cookie có tên `SESSION`, áp dụng cho toàn bộ ứng dụng, chỉ được gửi qua HTTPS và không cho JavaScript đọc bằng API cookie thông thường. `SameSite=Lax` là lựa chọn thường dùng cho ứng dụng web cùng site, nhưng cần đánh giá lại nếu luồng đăng nhập sử dụng SSO hoặc điều hướng cross-site.
+In this example, the cookie is named `SESSION`, applies to the entire application, is only sent over HTTPS, and cannot be read by JavaScript via standard cookie APIs. `SameSite=Lax` is a common choice for same-site web applications, but should be re-evaluated if the login flow uses SSO or cross-site navigation.
 
-`DefaultCookieSerializer` thực hiện tuần tự hóa và phân tích cookie. Tên cookie mặc định của Spring Session thường là `SESSION`; nó khác tên `JSESSIONID` mà Servlet container thường sử dụng khi tự quản lý session. Nếu muốn dùng tên `JSESSIONID` để tương thích với client hoặc hệ thống hiện hữu, cần cấu hình rõ ràng và kiểm tra không có cookie cũ cùng tên nhưng khác `Path` hoặc `Domain`.
+`DefaultCookieSerializer` performs cookie serialization and parsing. Spring Session's default cookie name is usually `SESSION`; it differs from `JSESSIONID`, which a Servlet container typically uses when managing sessions itself. If you want to use `JSESSIONID` for compatibility with existing clients or systems, configure it explicitly and verify there are no old cookies with the same name but different `Path` or `Domain`.
 
-Các thuộc tính API có thể thay đổi theo phiên bản Spring Session. Khi dùng phiên bản cũ, hãy kiểm tra các phương thức serializer có sẵn trong dependency đang dùng, đặc biệt với `SameSite` và các tùy chọn bảo vệ cookie.
+API properties may vary depending on the Spring Session version. When using an older version, check the serializer methods available in your dependency, especially for `SameSite` and cookie protection options.
 
-## 4. Cách cookie được đọc từ request
+## 4. How Cookies Are Read from Requests
 
-### 4.1. Tìm cookie theo tên
+### 4.1. Finding the Cookie by Name
 
-Khi request đến, resolver dùng serializer để tìm cookie có tên đã cấu hình. Nếu tìm thấy, giá trị được phân tích thành session ID và trả cho `SessionRepositoryFilter`. Nếu không có cookie tương ứng, request được xử lý như không cung cấp session ID.
+When a request arrives, the resolver uses the serializer to look for a cookie with the configured name. If found, the value is parsed into a session ID and returned to `SessionRepositoryFilter`. If there is no matching cookie, the request is processed as not providing a session ID.
 
-Không nên tự đọc header `Cookie` trong controller để khôi phục session. Controller nên dùng `HttpSession`; Spring Session và resolver chịu trách nhiệm ánh xạ cookie sang phiên. Tự phân tích cookie có thể tạo ra logic không đồng nhất về encoding, nhiều cookie trùng tên, path/domain và thay đổi phiên.
+You should not manually read the `Cookie` header in a controller to restore a session. Controllers should use `HttpSession`; Spring Session and the resolver are responsible for mapping the cookie to the session. Parsing cookies manually can introduce inconsistent logic around encoding, multiple cookies with the same name, path/domain, and session changes.
 
-### 4.2. Cookie không tồn tại hoặc ID không còn hợp lệ
+### 4.2. Missing Cookie or No Longer Valid ID
 
-Có cookie không đồng nghĩa có phiên hợp lệ. Một số trường hợp:
+Having a cookie does not mean having a valid session. Several cases include:
 
-- Trình duyệt không gửi cookie vì cookie đã hết hạn, bị xóa hoặc không khớp domain/path.
-- Cookie có tên khác với tên serializer đang cấu hình.
-- Giá trị cookie bị thay đổi hoặc không thể phân tích.
-- ID hợp lệ về định dạng nhưng repository không còn dữ liệu tương ứng do phiên hết hạn hoặc đã bị xóa.
+- The browser does not send the cookie because it expired, was deleted, or does not match the domain/path.
+- The cookie has a different name from the one configured on the serializer.
+- The cookie value was altered or cannot be parsed.
+- The ID is validly formatted, but the repository no longer has corresponding data because the session expired or was deleted.
 
-Resolver chịu trách nhiệm đọc định danh. Việc tra cứu ID và xác định phiên còn hiệu lực do repository và filter đảm nhiệm. Ứng dụng không được coi sự hiện diện của cookie là bằng chứng người dùng đã xác thực.
+The resolver is responsible for reading the identifier. Looking up the ID and determining whether the session is still active are handled by the repository and filter. The application must not treat the mere presence of a cookie as proof that the user is authenticated.
 
-### 4.3. Nhiều cookie cùng tên
+### 4.3. Multiple Cookies with the Same Name
 
-Trình duyệt có thể lưu nhiều cookie cùng tên nếu chúng được tạo với `Path` hoặc `Domain` khác nhau. Khi đó request có thể gửi nhiều cặp cùng tên và việc chọn giá trị phụ thuộc cách serializer phân tích cookie. Đây thường là nguyên nhân của lỗi khó tái hiện sau khi đổi tên cookie, đổi path hoặc chuyển domain.
+Browsers can store multiple cookies with the same name if they were created with different `Path` or `Domain` values. In that case, a request may send multiple pairs with the same name, and which value is chosen depends on how the serializer parses the cookies. This is often the cause of hard-to-reproduce bugs after renaming a cookie, changing its path, or moving domains.
 
-Khi đổi cấu hình cookie trong môi trường đã chạy, cần có kế hoạch chuyển đổi:
+When changing cookie configuration in a running environment, you need a migration plan:
 
-1. Xác định tên, domain và path đang được phát.
-2. Phát cookie mới theo cấu hình đích.
-3. Hết hạn cookie cũ với đúng tên, path và domain cũ nếu còn có thể kiểm soát.
-4. Kiểm thử trình duyệt có nhiều cookie cùng tên và xóa dữ liệu cookie cũ trong quá trình xác minh.
+1. Identify the name, domain, and path currently being issued.
+2. Issue the new cookie using the target configuration.
+3. Expire the old cookie with the exact old name, path, and domain if you still control it.
+4. Test browsers that hold multiple cookies with the same name and clear old cookie data during verification.
 
-Không nên chỉ đổi `cookieName` rồi giả định cookie cũ tự biến mất. Trình duyệt có thể tiếp tục gửi cookie cũ cho đến khi nó hết hạn hoặc được xóa đúng phạm vi.
+Do not simply change `cookieName` and assume the old cookie disappears automatically. Browsers may continue sending the old cookie until it expires or is deleted within the exact matching scope.
 
-## 5. Cách cookie được phát trong response
+## 5. How Cookies Are Issued in Responses
 
-### 5.1. Khi tạo session mới
+### 5.1. When Creating a New Session
 
-Khi ứng dụng gọi `request.getSession()` và chưa có phiên hợp lệ, Spring Session có thể tạo một session mới. Sau khi repository lưu phiên, `CookieHttpSessionIdResolver` gửi `Set-Cookie` chứa ID mới về trình duyệt.
+When the application calls `request.getSession()` and no valid session exists yet, Spring Session can create a new session. After the repository saves the session, `CookieHttpSessionIdResolver` sends a `Set-Cookie` header containing the new ID back to the browser.
 
-Ví dụ controller đơn giản:
+Simple controller example:
 
 ```java
 @PostMapping("/cart")
@@ -152,69 +152,69 @@ public ResponseEntity<Void> createCart(HttpServletRequest request) {
 }
 ```
 
-Controller không tự tạo `Set-Cookie`. Filter của Spring Session xử lý việc lưu phiên và resolver phát cookie theo cấu hình. Nếu chỉ kiểm tra phiên hiện tại mà không muốn tạo mới, dùng `request.getSession(false)`.
+The controller does not construct `Set-Cookie` itself. Spring Session's filter handles saving the session and the resolver issues the cookie according to configuration. If you only want to check the current session without creating a new one, use `request.getSession(false)`.
 
-### 5.2. Khi session ID thay đổi
+### 5.2. When the Session ID Changes
 
-Một số thao tác bảo mật có thể thay đổi session ID mà vẫn giữ hoặc chuyển dữ liệu phiên theo chính sách của framework. Ví dụ, Spring Security có thể áp dụng session fixation protection sau khi xác thực. Khi ID thay đổi, client cần nhận ID mới để các request tiếp theo tham chiếu đến phiên đúng.
+Certain security operations may change the session ID while preserving or transferring session data according to the framework's policy. For example, Spring Security may apply session fixation protection after authentication. When the ID changes, the client needs to receive the new ID so subsequent requests reference the correct session.
 
-Ứng dụng không nên tự đặt session ID theo user ID, email hoặc giá trị dễ đoán. Session ID cần được tạo bởi cơ chế an toàn của framework. Không gửi ID phiên trong URL, query string hoặc log vì các kênh đó dễ bị lưu trong lịch sử trình duyệt, proxy và hệ thống giám sát.
+Applications should not set session IDs from user IDs, emails, or predictable values. Session IDs must be generated by the framework's secure mechanism. Do not transmit session IDs in URLs, query strings, or logs because those channels are easily stored in browser history, proxies, and monitoring systems.
 
-### 5.3. Khi session bị invalidate
+### 5.3. When a Session Is Invalidated
 
-Khi ứng dụng gọi `HttpSession.invalidate()`, Spring Session xóa phiên khỏi repository theo luồng quản lý session và resolver gửi cookie hết hạn về trình duyệt. Cookie hết hạn thường được phát bằng `Set-Cookie` cùng tên và phạm vi cookie nhưng có thời hạn kết thúc hoặc `Max-Age` phù hợp.
+When the application calls `HttpSession.invalidate()`, Spring Session deletes the session from the repository according to the session management flow and the resolver sends an expired cookie to the browser. An expired cookie is typically issued via `Set-Cookie` with the same cookie name and scope, but with a past expiration date or an appropriate `Max-Age`.
 
-Xóa cookie ở trình duyệt không đủ để thu hồi session ID đã bị sao chép. Điều quan trọng là dữ liệu phiên phía server phải bị xóa hoặc vô hiệu hóa để ID cũ không còn được chấp nhận. Cookie expiration chỉ giúp client hiện tại ngừng gửi ID đó.
+Deleting the cookie in the browser is not enough to revoke a session ID that has already been copied. What matters is that the server-side session data is deleted or invalidated so the old ID is no longer accepted. Cookie expiration only ensures the current client stops sending that ID.
 
-## 6. Các thuộc tính cookie quan trọng
+## 6. Important Cookie Attributes
 
-### 6.1. Cookie name
+### 6.1. Cookie Name
 
-Tên cookie phải thống nhất giữa mọi instance và mọi phiên bản ứng dụng đang phục vụ cùng người dùng. Nếu A phát `SESSION` còn B chỉ đọc `JSESSIONID`, B sẽ không nhận được ID mà A đã gửi. Khi thay đổi tên cookie, cần cân nhắc triển khai cuốn chiếu và khả năng tương thích với request đang mang cookie cũ.
+The cookie name must be consistent across all instances and all application versions serving the same users. If instance A issues `SESSION` while instance B only reads `JSESSIONID`, instance B will not receive the ID sent by A. When changing the cookie name, consider rolling deployments and compatibility with requests carrying the old cookie.
 
 ### 6.2. Path
 
-`Path` giới hạn đường dẫn request mà trình duyệt gửi cookie. `Path=/` khiến cookie được gửi đến các đường dẫn trong toàn ứng dụng. Nếu ứng dụng chỉ đặt `Path=/shop`, request đến `/admin` sẽ không mang cookie đó.
+`Path` restricts the request paths for which the browser sends the cookie. `Path=/` causes the cookie to be sent to paths across the entire application. If the application sets `Path=/shop`, requests to `/admin` will not carry that cookie.
 
-Với nhiều ứng dụng cùng host, path có thể giúp phân tách cookie, nhưng phải thống nhất giữa các instance của cùng ứng dụng. Khi xóa cookie, phải dùng cùng path đã dùng khi tạo cookie.
+With multiple applications on the same host, path can help separate cookies, but it must remain consistent across instances of the same application. When deleting a cookie, you must use the same path that was used when creating it.
 
 ### 6.3. Domain
 
-Nếu không đặt `Domain`, cookie thường là host-only và chỉ được gửi đến host đã phát nó. Nếu cần chia sẻ cookie giữa các subdomain, có thể cấu hình domain chung, nhưng phải đánh giá rủi ro mở rộng phạm vi cookie.
+If `Domain` is not set, the cookie is typically host-only and sent only to the host that issued it. If you need to share a cookie across subdomains, you can configure a common domain, but you must assess the risk of widening the cookie's scope.
 
-Không đặt domain rộng hơn mức cần thiết. Cookie chia sẻ cho nhiều subdomain làm tăng số thành phần có thể nhận session ID. Tránh cấu hình domain là public suffix hoặc domain không thuộc quyền kiểm soát của ứng dụng.
+Do not set a domain broader than necessary. A cookie shared across many subdomains increases the number of components that can receive the session ID. Avoid configuring the domain as a public suffix or a domain not under the application's control.
 
 ### 6.4. Secure
 
-`Secure` yêu cầu trình duyệt chỉ gửi cookie qua kết nối HTTPS. Production nên dùng HTTPS và bật `Secure`. Nếu TLS kết thúc ở reverse proxy, ứng dụng cần cấu hình proxy headers đúng để framework nhận biết request gốc là HTTPS khi serializer tự quyết định thuộc tính này.
+`Secure` instructs the browser to send the cookie only over HTTPS connections. Production should use HTTPS and enable `Secure`. If TLS terminates at a reverse proxy, the application must configure proxy headers properly so the framework recognizes the original request as HTTPS when the serializer determines this attribute automatically.
 
-Trong môi trường local HTTP, cookie `Secure` có thể không được gửi bởi trình duyệt. Có thể dùng cấu hình riêng cho local/test, nhưng không để cấu hình đó vô tình được dùng ở production.
+In a local HTTP environment, a `Secure` cookie may not be sent by the browser. You can use a separate configuration for local/test, but ensure that configuration is never accidentally used in production.
 
 ### 6.5. HttpOnly
 
-`HttpOnly` ngăn JavaScript đọc cookie qua `document.cookie`. Điều này làm giảm nguy cơ mã JavaScript độc hại lấy trực tiếp session ID qua API cookie. Nó không ngăn trình duyệt gửi cookie tự động cùng request và không thay thế bảo vệ chống XSS.
+`HttpOnly` prevents JavaScript from reading the cookie via `document.cookie`. This reduces the risk of malicious JavaScript directly stealing the session ID through cookie APIs. It does not prevent the browser from automatically sending the cookie with requests and does not replace XSS protection.
 
 ### 6.6. SameSite
 
-`SameSite` kiểm soát việc trình duyệt gửi cookie trong ngữ cảnh cross-site:
+`SameSite` controls whether the browser sends the cookie in cross-site contexts:
 
-| Giá trị | Hành vi khái quát | Khi cân nhắc |
+| Value | General Behavior | When to Consider |
 |---|---|---|
-| `Strict` | Hạn chế gửi cookie trong điều hướng từ site khác | Ứng dụng có thể chấp nhận việc người dùng phải xác thực lại khi quay về từ liên kết ngoài |
-| `Lax` | Cho phép một số điều hướng top-level an toàn nhưng hạn chế nhiều request cross-site | Thường phù hợp ứng dụng web thông thường |
-| `None` | Cho phép cookie trong ngữ cảnh cross-site nếu trình duyệt chấp nhận; cần `Secure` | SSO hoặc frontend/backend cross-site có yêu cầu cookie cross-site |
+| `Strict` | Restricts sending the cookie on navigations from another site | The application can accept users having to re-authenticate when returning from an external link |
+| `Lax` | Allows some safe top-level navigations while restricting many cross-site requests | Usually suitable for standard web applications |
+| `None` | Allows cookies in cross-site contexts if accepted by the browser; requires `Secure` | SSO or cross-site frontend/backend setups that require cross-site cookies |
 
-`SameSite=None` cần đi cùng `Secure` trong các trình duyệt hiện đại. Nếu frontend và backend khác site, cần cấu hình CORS credentials và cookie phù hợp; `SameSite=None` một mình không làm request cross-origin tự gửi cookie. Hãy kiểm tra cả chính sách trình duyệt và cấu hình `Access-Control-Allow-Credentials` cùng origin được phép.
+`SameSite=None` must be paired with `Secure` in modern browsers. If the frontend and backend are on different sites, CORS credentials and cookies must be configured properly; `SameSite=None` alone does not cause cross-origin requests to send cookies automatically. Check both browser policies and `Access-Control-Allow-Credentials` along with allowed origins.
 
-### 6.7. Max-Age và cookie phiên
+### 6.7. Max-Age and Session Cookies
 
-Nếu không đặt `Max-Age` hoặc `Expires`, cookie thường là session cookie và trình duyệt quản lý thời gian tồn tại theo phiên duyệt web. Nếu đặt thời hạn, cookie có thể tồn tại sau khi đóng/mở lại trình duyệt.
+If neither `Max-Age` nor `Expires` is set, the cookie is usually a session cookie and the browser manages its lifetime per browsing session. If an expiration is set, the cookie can persist after closing and reopening the browser.
 
-Thời hạn cookie ở client độc lập với TTL của session trong Redis/JDBC. Cookie còn hạn không làm sống lại session đã hết hạn ở server. Ngược lại, session có thể vẫn còn trong repository sau khi cookie đã bị trình duyệt xóa. Khi cấu hình cookie bền vững, phải bảo đảm thời hạn phía client không tạo cảm giác rằng phiên được đảm bảo tồn tại lâu hơn chính sách server.
+Client-side cookie lifetime is independent of session TTL in Redis/JDBC. A cookie that has not expired does not revive an expired session on the server. Conversely, a session may still exist in the repository after the browser has deleted the cookie. When configuring persistent cookies, ensure the client-side lifetime does not give the impression that the session is guaranteed to last longer than the server's policy.
 
-## 7. Ví dụ cấu hình CookieSerializer chi tiết
+## 7. Detailed CookieSerializer Configuration Example
 
-Một cấu hình minh họa có thể đặt các thuộc tính thường dùng:
+An illustrative configuration can set commonly used attributes:
 
 ```java
 @Bean
@@ -225,18 +225,18 @@ public CookieSerializer cookieSerializer() {
     serializer.setUseHttpOnlyCookie(true);
     serializer.setUseSecureCookie(true);
     serializer.setSameSite("Lax");
-    // Không đặt Max-Age để dùng session cookie của trình duyệt.
+    // Do not set Max-Age to use a browser session cookie.
     return serializer;
 }
 ```
 
-Nếu muốn giới hạn domain, có thể cấu hình `setDomainName(...)` hoặc cơ chế domain pattern được `DefaultCookieSerializer` hỗ trợ. Chỉ dùng domain pattern khi hiểu rõ quy tắc khớp host và đã kiểm thử với tất cả domain hợp lệ. Không lấy domain từ header do client tự gửi mà không xác thực, vì có thể phát cookie cho một phạm vi ngoài dự kiến.
+If you want to restrict the domain, you can configure `setDomainName(...)` or the domain pattern mechanism supported by `DefaultCookieSerializer`. Only use domain patterns when you clearly understand the host-matching rules and have tested against all valid domains. Do not take the domain from a client-supplied header without validation, as that could issue cookies for an unintended scope.
 
-Trong một hệ thống có nhiều môi trường, nên tách cấu hình local, test, staging và production. Cookie production nên có `Secure`, `HttpOnly`, `SameSite` phù hợp và domain/path được xác định rõ. Mọi instance trong cùng môi trường phải dùng cấu hình giống nhau.
+In a system with multiple environments, separate configurations for local, test, staging, and production. Production cookies should have appropriate `Secure`, `HttpOnly`, and `SameSite` flags and clearly defined domain/path values. Every instance in the same environment must use the same configuration.
 
-## 8. Khi nào cần tự khai báo CookieHttpSessionIdResolver?
+## 8. When Do You Need to Declare CookieHttpSessionIdResolver Manually?
 
-Với cấu hình chuẩn, Spring Session Servlet thường tự dùng `CookieHttpSessionIdResolver`. Nếu cần thay cách phân giải session ID, ứng dụng có thể cung cấp bean `HttpSessionIdResolver` riêng. Ví dụ tạo resolver cookie tường minh:
+With standard configuration, Spring Session Servlet usually uses `CookieHttpSessionIdResolver` automatically. If you need to change how session IDs are resolved, the application can provide its own `HttpSessionIdResolver` bean. Example of explicitly creating a cookie resolver:
 
 ```java
 @Bean
@@ -248,60 +248,60 @@ public HttpSessionIdResolver httpSessionIdResolver(
 }
 ```
 
-Đây là lựa chọn khi ứng dụng muốn kiểm soát trực tiếp resolver. Nếu cấu hình hiện tại đã tự tạo resolver mặc định và tự liên kết `CookieSerializer`, không cần khai báo thêm resolver bean chỉ để đổi tên cookie. Hãy chọn một cách cấu hình và tránh tạo nhiều bean resolver cạnh tranh.
+This is the option when the application wants direct control over the resolver. If the current configuration already creates the default resolver and wires `CookieSerializer` automatically, there is no need to declare an extra resolver bean just to change the cookie name. Choose one configuration approach and avoid creating multiple competing resolver beans.
 
-Một số ứng dụng dùng `HeaderHttpSessionIdResolver` thay vì cookie, chẳng hạn API client gửi session ID trong header. Đó là một cơ chế khác; không nên đồng thời phát cookie và header với cùng mục đích nếu chưa có chính sách rõ ràng về thứ tự ưu tiên, thu hồi và bảo vệ định danh.
+Some applications use `HeaderHttpSessionIdResolver` instead of cookies, such as API clients sending the session ID in a header. That is a different mechanism; you should not simultaneously issue both a cookie and a header for the same purpose without a clear policy on precedence, revocation, and identifier protection.
 
-## 9. Cookie trong hệ thống nhiều instance
+## 9. Cookies in Multi-Instance Systems
 
-Cookie được trình duyệt gửi đến host của ứng dụng, sau đó load balancer chuyển request đến một instance. Mọi instance cần đọc cùng tên cookie và cùng cách phân tích giá trị. Để khôi phục được phiên, chúng cũng cần truy cập cùng repository, namespace và cấu hình serializer tương thích.
+Cookies are sent by the browser to the application's host, and then the load balancer forwards the request to an instance. Every instance needs to read the same cookie name and parse the value the same way. To restore the session, they also need access to the same repository, namespace, and compatible serializer configuration.
 
 ```mermaid
 flowchart TD
-    B[Trình duyệt<br/>Cookie: SESSION=id] --> LB[Load balancer]
+    B[Browser<br/>Cookie: SESSION=id] --> LB[Load balancer]
     LB --> A[Instance A<br/>CookieHttpSessionIdResolver]
     LB --> C[Instance B<br/>CookieHttpSessionIdResolver]
-    A --> R[(Repository dùng chung)]
+    A --> R[(Shared repository)]
     C --> R
 ```
 
-Nếu các instance dùng cookie name, path, domain hoặc cách encoding khác nhau, request có thể không mang hoặc không giải mã đúng session ID. Nếu cookie được đọc đúng nhưng repository khác nhau, lookup vẫn không tìm thấy phiên. Vì vậy, việc đồng bộ cookie configuration và repository configuration là hai yêu cầu độc lập.
+If instances use different cookie names, paths, domains, or encodings, requests may not carry or decode the session ID properly. If the cookie is read correctly but the repositories differ, lookups still will not find the session. Therefore, synchronizing cookie configuration and repository configuration are two separate requirements.
 
-Khi triển khai phiên bản mới theo rolling deployment, tránh để hai phiên bản phát cookie cùng tên nhưng có định dạng không tương thích. Nếu cần thay đổi serializer hoặc encoding, hãy có chiến lược chuyển đổi, kiểm thử request cũ/mới và thời gian tương thích đủ cho cookie hiện có hết hạn.
+When deploying a new version using rolling deployment, avoid having two versions issue cookies with the same name but incompatible formats. If you need to change the serializer or encoding, prepare a migration strategy, test old/new requests, and allow a compatibility period long enough for existing cookies to expire.
 
-## 10. Bảo mật session ID
+## 10. Session ID Security
 
-Session ID là một bearer credential: người có được ID hợp lệ có thể có khả năng sử dụng phiên tương ứng cho đến khi phiên hết hạn hoặc bị thu hồi. Vì vậy:
+A session ID is a bearer credential: anyone who obtains a valid ID may be able to use the corresponding session until it expires or is revoked. Therefore:
 
-- Chỉ truyền cookie qua HTTPS trong production và bật `Secure`.
-- Bật `HttpOnly` để giảm khả năng JavaScript đọc trực tiếp cookie.
-- Chọn `SameSite` theo luồng ứng dụng và triển khai bảo vệ CSRF phù hợp.
-- Không đưa session ID vào URL, log, analytics, thông báo lỗi hoặc mã nguồn frontend.
-- Không tự tạo ID từ thông tin người dùng hoặc giá trị tuần tự dễ đoán.
-- Bảo vệ endpoint logout bằng phương thức và chính sách CSRF phù hợp; không dùng request GET tùy tiện để kết thúc phiên.
-- Sau xác thực, áp dụng session fixation protection; khi logout, xóa phiên phía server và hết hạn cookie.
-- Không chấp nhận cookie chỉ vì nó có mặt; luôn để Spring Session tra cứu repository và tầng Security xác minh quyền.
+- Transmit cookies only over HTTPS in production and enable `Secure`.
+- Enable `HttpOnly` to reduce the ability of JavaScript to read the cookie directly.
+- Choose `SameSite` according to application flows and implement appropriate CSRF protection.
+- Do not include session IDs in URLs, logs, analytics, error messages, or frontend source code.
+- Do not generate IDs from user information or predictable sequential values.
+- Protect logout endpoints with an appropriate HTTP method and CSRF policy; do not use arbitrary GET requests to end a session.
+- After authentication, apply session fixation protection; on logout, delete the server-side session and expire the cookie.
+- Do not accept a cookie merely because it is present; always let Spring Session look up the repository and the Security layer verify permissions.
 
-`HttpOnly`, `Secure` và `SameSite` giảm một số rủi ro nhưng không thay thế việc ngăn XSS, CSRF, bảo vệ transport, quản lý quyền và thu hồi phiên.
+`HttpOnly`, `Secure`, and `SameSite` reduce certain risks but do not replace XSS prevention, CSRF protection, transport security, authorization management, and session revocation.
 
-## 11. Kiểm thử nhận và gửi cookie
+## 11. Testing Cookie Receiving and Sending
 
-Kiểm thử cần xác minh cả header HTTP và trạng thái repository. Một số trường hợp quan trọng:
+Testing should verify both HTTP headers and repository state. Key cases include:
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Tạo session mới | Gửi request tạo phiên và đọc `Set-Cookie` | Có cookie đúng tên và thuộc tính cấu hình |
-| Request tiếp theo | Gửi lại cookie từ response trước | Repository khôi phục đúng session |
-| Không có cookie | Gửi request không có cookie session | Không khôi phục phiên cũ; chỉ tạo phiên nếu ứng dụng yêu cầu |
-| Cookie ID không tồn tại | Gửi ID không có trong repository | Không được xem là đã xác thực |
-| Invalidate | Đăng xuất và kiểm tra response | Repository xóa phiên và response phát cookie hết hạn |
-| Cookie path/domain | Gửi request đến các path/host khác nhau | Trình duyệt chỉ gửi cookie trong phạm vi được cấu hình |
-| Secure | Kiểm thử HTTPS và HTTP | Cookie production chỉ được gửi qua HTTPS |
-| SameSite | Kiểm thử luồng cùng site và cross-site trên trình duyệt | Cookie được gửi theo chính sách mong đợi |
-| Nhiều instance | Tạo session ở A, gửi cookie đến B | B tìm được cùng phiên trong repository chung |
-| Rolling deployment | Gửi cookie tạo bởi phiên bản cũ đến phiên bản mới | Hai phiên bản đọc được định dạng cookie tương thích trong giai đoạn chuyển đổi |
+| Create new session | Send a request that creates a session and inspect `Set-Cookie` | Cookie exists with configured name and attributes |
+| Subsequent request | Resend the cookie from the previous response | Repository restores the same session |
+| No cookie | Send a request without a session cookie | Old session is not restored; only creates a session if requested by the application |
+| Non-existent cookie ID | Send an ID not present in the repository | Not treated as authenticated |
+| Invalidate | Log out and inspect response | Repository deletes session and response issues an expired cookie |
+| Cookie path/domain | Send requests to different paths/hosts | Browser sends cookie only within configured scope |
+| Secure | Test HTTPS and HTTP | Production cookie is sent only over HTTPS |
+| SameSite | Test same-site and cross-site browser flows | Cookie is sent according to expected policy |
+| Multiple instances | Create session on A, send cookie to B | B finds the same session in the shared repository |
+| Rolling deployment | Send cookie created by old version to new version | Both versions read a compatible cookie format during transition |
 
-Ví dụ kiểm thử Spring MVC bằng MockMvc:
+Example Spring MVC test using MockMvc:
 
 ```java
 @Test
@@ -319,31 +319,31 @@ void shouldReuseSessionWhenCookieIsSent() throws Exception {
 }
 ```
 
-Đoạn mã là khung minh họa; endpoint và status cần khớp với ứng dụng thực tế. Kiểm thử tích hợp nên dùng repository Redis/JDBC thực hoặc môi trường tương đương, sau đó gửi cùng cookie qua hai instance để chứng minh session được chia sẻ.
+The snippet is an illustrative skeleton; endpoints and statuses should match the real application. Integration tests should use a real Redis/JDBC repository or equivalent environment, then send the same cookie across two instances to verify the session is shared.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Request không gửi cookie | Sai `Path`, `Domain`, `Secure` hoặc cookie đã hết hạn | Kiểm tra `Set-Cookie` và điều kiện request của trình duyệt |
-| Resolver không tìm thấy ID | Cookie name không khớp hoặc giá trị không phân tích được | Kiểm tra `CookieSerializer` và header `Cookie` |
-| Đăng nhập xong request tiếp theo mất session | Cookie không được lưu/gửi, ID bị thay đổi hoặc repository không dùng chung | Kiểm tra response đầu, request sau và repository |
-| Logout nhưng cookie vẫn còn | Resolver không phát cookie hết hạn hoặc sai path/domain | Kiểm tra response logout và thuộc tính cookie ban đầu |
-| Có nhiều cookie `SESSION` | Cấu hình cũ tạo cookie với path/domain khác | Kiểm tra cookie trong trình duyệt và hết hạn đúng phạm vi |
-| Cookie dùng được trên HTTP | Thiếu `Secure` hoặc proxy HTTPS chưa được nhận diện đúng | Kiểm tra TLS, forwarded headers và serializer |
-| SSO cross-site không hoạt động | `SameSite` hoặc CORS credentials không phù hợp | Kiểm tra `SameSite=None; Secure`, origin và credentials |
-| Instance A nhận phiên nhưng B không nhận | Cookie resolver hoặc repository configuration khác nhau | Đồng bộ tên cookie, serializer, namespace và store |
+| Request does not send cookie | Wrong `Path`, `Domain`, `Secure`, or cookie expired | Check `Set-Cookie` and browser request conditions |
+| Resolver cannot find ID | Cookie name mismatch or value cannot be parsed | Check `CookieSerializer` and `Cookie` header |
+| Session lost on next request after login | Cookie not saved/sent, ID changed, or repository not shared | Check first response, next request, and repository |
+| Cookie remains after logout | Resolver did not issue expired cookie or wrong path/domain | Check logout response and original cookie attributes |
+| Multiple `SESSION` cookies exist | Old configuration created cookie with different path/domain | Inspect browser cookies and expire with exact scope |
+| Cookie works over HTTP | Missing `Secure` or HTTPS proxy not recognized properly | Check TLS, forwarded headers, and serializer |
+| Cross-site SSO fails | Incompatible `SameSite` or CORS credentials | Check `SameSite=None; Secure`, origin, and credentials |
+| Instance A sees session but B does not | Different cookie resolver or repository configuration | Synchronize cookie name, serializer, namespace, and store |
 
-## 13. Nguyên tắc áp dụng
+## 13. Guidelines for Use
 
-- Dùng `CookieHttpSessionIdResolver` để truyền session ID bằng cookie trong ứng dụng Servlet.
-- Để resolver đọc, phát và hết hạn cookie; để repository lưu dữ liệu phiên.
-- Tùy chỉnh cookie bằng `CookieSerializer` khi chỉ cần thay tên, path, domain hoặc cờ bảo vệ.
-- Chỉ cung cấp resolver bean riêng khi cần thay đổi cơ chế phân giải; tránh đăng ký resolver cạnh tranh.
-- Dùng `Secure`, `HttpOnly` và `SameSite` phù hợp; production phải dùng HTTPS.
-- Đồng bộ cookie name, serializer, path/domain và repository trên mọi instance.
-- Phân biệt thời hạn cookie phía trình duyệt với TTL của session phía server.
-- Khi logout, thu hồi phiên trong repository và phát cookie hết hạn.
-- Kiểm thử header `Set-Cookie`, header `Cookie`, ID không tồn tại, nhiều cookie trùng tên và luồng nhiều instance.
+- Use `CookieHttpSessionIdResolver` to transmit session IDs via cookies in Servlet applications.
+- Let the resolver read, issue, and expire cookies; let the repository store session data.
+- Customize cookies with `CookieSerializer` when you only need to change the name, path, domain, or security flags.
+- Only provide a custom resolver bean when you need to change the resolution mechanism; avoid registering competing resolvers.
+- Use appropriate `Secure`, `HttpOnly`, and `SameSite` settings; production must use HTTPS.
+- Synchronize cookie name, serializer, path/domain, and repository across all instances.
+- Distinguish browser cookie lifetime from server-side session TTL.
+- On logout, revoke the session in the repository and issue an expired cookie.
+- Test `Set-Cookie` headers, `Cookie` headers, non-existent IDs, duplicate cookie names, and multi-instance flows.
 
-`CookieHttpSessionIdResolver` kết nối định danh phiên ở phía trình duyệt với `SessionRepository` ở phía server. Khi cookie được phát và đọc nhất quán, mọi instance có thể dùng cùng session ID để tìm trạng thái phiên trong kho dữ liệu chia sẻ. Bảo vệ cookie, quản lý TTL và thu hồi session vẫn cần được cấu hình và kiểm thử như các phần riêng của vòng đời xác thực.
+`CookieHttpSessionIdResolver` connects the browser-side session identifier with `SessionRepository` on the server. When cookies are issued and read consistently, every instance can use the same session ID to look up session state in the shared data store. Cookie protection, TTL management, and session revocation still need to be configured and tested as separate parts of the authentication lifecycle.

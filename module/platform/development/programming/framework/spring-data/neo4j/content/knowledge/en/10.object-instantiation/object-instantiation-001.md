@@ -1,21 +1,21 @@
-# Cách SDN dựng entity từ record và gán thuộc tính
+# How SDN Instantiates Entities from Records and Populates Properties
 
-Khi truy vấn Neo4j, ứng dụng nhận về các dòng kết quả (`Record`) chứa những giá trị như node, relationship, path hoặc scalar. Spring Data Neo4j (SDN) dùng metadata của entity để chuyển các giá trị phù hợp thành đối tượng Java. Quá trình này gồm hai việc chính: **khởi tạo đối tượng** bằng constructor hoặc factory method, sau đó **gán các property còn lại** từ dữ liệu đã đọc.
+When querying Neo4j, the application receives result rows (`Record`) containing values such as nodes, relationships, paths, or scalars. Spring Data Neo4j (SDN) uses entity metadata to convert the appropriate values into Java objects. This process consists of two main steps: **instantiating the object** using a constructor or factory method, and then **populating the remaining properties** from the retrieved data.
 
-Hiểu quy trình này giúp chọn constructor đúng, thiết kế entity bất biến, xử lý field tùy chọn và tránh lỗi khi tham số constructor không khớp tên property. Cũng cần phân biệt `Record` của Neo4j Java Driver với `record` của Java: một cái là một hàng kết quả truy vấn, cái còn lại là một kiểu lớp dữ liệu có constructor canonical.
+Understanding this process helps you choose the right constructor, design immutable entities, handle optional fields, and avoid errors when constructor parameters do not match property names. It is also important to distinguish Neo4j Java Driver's `Record` from Java's `record`: one is a query result row, and the other is a data class type with a canonical constructor.
 
-## 1. Từ kết quả Cypher đến entity Java
+## 1. From Cypher Results to Java Entities
 
-Neo4j Java Driver trả về kết quả truy vấn dưới dạng các `Record`. Mỗi record có các trường được đặt tên; mỗi trường chứa một `Value`. Value có thể đại diện cho node, relationship, path, số, chuỗi, boolean, thời gian hoặc cấu trúc dữ liệu khác.
+Neo4j Java Driver returns query results as `Record` instances. Each record has named fields; each field holds a `Value`. A value can represent a node, relationship, path, number, string, boolean, temporal value, or other data structure.
 
-Ví dụ truy vấn:
+Example query:
 
 ```cypher
 MATCH (m:Film {movie_id: $movieId})
 RETURN m
 ```
 
-Một record có trường `m`, và giá trị của trường đó đại diện cho node `Film`. Khi repository hoặc API mapping của SDN nhận node này, mapping layer đọc label và property, đối chiếu với metadata của lớp `@Node`, chuyển đổi kiểu dữ liệu, rồi dựng entity.
+A record has a field `m`, and the value of that field represents the `Film` node. When a repository or SDN's mapping API receives this node, the mapping layer reads its labels and properties, matches them against the metadata of the `@Node` class, converts data types, and builds the entity.
 
 ```mermaid
 flowchart TD
@@ -29,21 +29,21 @@ flowchart TD
     H --> I[Mapped entity]
 ```
 
-Mapping metadata được tạo từ các annotation như `@Node`, `@Id`, `@Property`, `@Relationship` và `@RelationshipProperties`. Metadata cho SDN biết label nào đại diện cho entity, property nào tương ứng với field Java và relationship nào cần ánh xạ.
+Mapping metadata is built from annotations such as `@Node`, `@Id`, `@Property`, `@Relationship`, and `@RelationshipProperties`. The metadata tells SDN which label represents the entity, which properties correspond to which Java fields, and which relationships need to be mapped.
 
-Không phải mọi `Record` đều tự động trở thành entity. Nếu truy vấn chỉ trả về các scalar như `title`, `count` hoặc `revenue`, kết quả thường phù hợp với projection hoặc DTO. Nếu muốn ánh xạ thành entity, truy vấn phải trả về cấu trúc node/relationship phù hợp với mapping mà API SDN đang sử dụng.
+Not every `Record` automatically becomes an entity. If a query only returns scalars such as `title`, `count`, or `revenue`, the results are usually better suited for a projection or DTO. To map to an entity, the query must return a node/relationship structure that matches the mapping expected by the SDN API in use.
 
-## 2. SDN chọn constructor để khởi tạo như thế nào?
+## 2. How Does SDN Choose a Constructor for Instantiation?
 
-Spring Data dùng một constructor hoặc factory method được xác định là persistence creator để tạo entity. Quy tắc thường gặp:
+Spring Data uses a constructor or factory method identified as the persistence creator to instantiate an entity. Common rules:
 
-1. Nếu có một static factory method được đánh dấu `@PersistenceCreator`, Spring Data có thể dùng factory method đó.
-2. Nếu lớp chỉ có một constructor, constructor đó được dùng.
-3. Nếu có nhiều constructor, constructor được đánh dấu `@PersistenceCreator` là lựa chọn tường minh.
-4. Với Java record, canonical constructor được dùng để tạo instance.
-5. Nếu không có lựa chọn phù hợp ở trên và có constructor không tham số, Spring Data có thể dùng constructor đó rồi gán property sau.
+1. If there is a static factory method annotated with `@PersistenceCreator`, Spring Data can use that factory method.
+2. If the class has only one constructor, that constructor is used.
+3. If there are multiple constructors, the constructor annotated with `@PersistenceCreator` is the explicit choice.
+4. For a Java record, the canonical constructor is used to create the instance.
+5. If none of the above applies and there is a no-arg constructor, Spring Data can use that constructor and populate properties afterward.
 
-Khi có nhiều constructor, nên đánh dấu rõ constructor dành cho persistence để không phụ thuộc vào việc thêm constructor mới về sau. Annotation `@PersistenceCreator` thuộc Spring Data Commons:
+When there are multiple constructors, you should explicitly mark the constructor intended for persistence so it does not break if another constructor is added later. The `@PersistenceCreator` annotation belongs to Spring Data Commons:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -76,15 +76,15 @@ public class Movie {
 }
 ```
 
-Trong ví dụ, SDN đọc property `movie_id`, `title` và `released`, chuyển đổi kiểu dữ liệu rồi truyền lần lượt vào constructor. Các field là `final`, vì vậy đối tượng được tạo với trạng thái đầy đủ ngay từ đầu và không cần setter để thay đổi chúng.
+In this example, SDN reads the `movie_id`, `title`, and `released` properties, converts their data types, and passes them in order to the constructor. The fields are `final`, so the object is created with its complete state right from the start and requires no setters to mutate them.
 
-Nếu lớp chỉ có constructor này, `@PersistenceCreator` có thể không bắt buộc. Tuy nhiên, annotation giúp ý định rõ ràng, đặc biệt khi lớp có thêm constructor dành cho code nghiệp vụ hoặc các factory khác.
+If the class only has this constructor, `@PersistenceCreator` may not be strictly required. However, the annotation makes the intent clear, especially when the class gains additional constructors for business logic or other factories.
 
-## 3. Ghép tham số constructor với property
+## 3. Matching Constructor Parameters to Properties
 
-Tên tham số constructor phải tương ứng với tên persistent property trong mô hình Java. Tên lưu trong Neo4j có thể khác nhờ `@Property`, nhưng alias database không thay thế tên property Java khi ghép tham số.
+Constructor parameter names must correspond to persistent property names in the Java model. The name stored in Neo4j can differ via `@Property`, but the database alias does not replace the Java property name when matching parameters.
 
-Ví dụ:
+Example:
 
 ```java
 @Node("Film")
@@ -105,15 +105,15 @@ public class Movie {
 }
 ```
 
-Tham số đúng là `movieId` và `releaseYear`, không phải `movie_id` và `released`. SDN dùng metadata `@Property` để đọc đúng tên property trong Neo4j, sau đó ghép giá trị với persistent property tương ứng trong Java.
+The correct parameter names are `movieId` and `releaseYear`, not `movie_id` and `released`. SDN uses `@Property` metadata to read the correct property name in Neo4j, then maps the value to the corresponding persistent property in Java.
 
-Để Spring Data đọc được tên tham số qua reflection, hãy biên dịch Java với tùy chọn `-parameters` hoặc cung cấp metadata tên tham số tương đương theo cấu hình build. Nếu tên tham số không được giữ lại và không có metadata thay thế, việc ghép constructor có thể thất bại hoặc không xác định được property cần truyền.
+For Spring Data to read parameter names via reflection, compile Java with the `-parameters` flag or provide equivalent parameter name metadata through your build configuration. If parameter names are not retained and no alternative metadata is available, constructor matching may fail or fail to determine which property to pass.
 
-Constructor nên nhận các property cần thiết và gán trực tiếp vào field. Tránh đặt truy vấn database, gọi HTTP hoặc thực hiện side effect trong constructor; SDN gọi constructor trong lúc mapping dữ liệu, nên constructor có side effect sẽ làm việc đọc entity khó dự đoán và khó kiểm thử.
+Constructors should accept the necessary properties and assign them directly to fields. Avoid placing database queries, HTTP calls, or side effects inside constructors; SDN invokes the constructor while mapping data, so constructors with side effects make reading entities unpredictable and hard to test.
 
-## 4. Dùng `@PersistenceCreator` khi có nhiều constructor
+## 4. Using `@PersistenceCreator` with Multiple Constructors
 
-Một entity có thể có constructor đầy đủ cho persistence và constructor tiện dụng cho code nghiệp vụ. Đánh dấu constructor đầy đủ bằng `@PersistenceCreator` để Spring Data không chọn nhầm:
+An entity may have a full constructor for persistence and convenience constructors for business code. Mark the full constructor with `@PersistenceCreator` so Spring Data does not pick the wrong one:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -147,13 +147,13 @@ public class Person {
 }
 ```
 
-Constructor ba tham số là persistence creator. Constructor hai tham số chỉ là API tiện dụng cho ứng dụng. Khi SDN đọc entity có đủ ba property, nó vẫn dùng constructor đã đánh dấu và truyền `age` nếu có dữ liệu.
+The three-argument constructor is the persistence creator. The two-argument constructor is merely a convenience API for the application. When SDN reads an entity that has all three properties, it still uses the annotated constructor and passes `age` if data is present.
 
-Nếu dùng static factory method, có thể đánh dấu factory bằng `@PersistenceCreator`. Factory phải trả về đúng kiểu entity và nhận các tham số tương ứng với persistent properties. Chọn một cơ chế tạo đối tượng rõ ràng; đừng để nhiều constructor hoặc factory cùng có vẻ phù hợp mà không có chỉ dẫn.
+If using a static factory method, you can annotate the factory with `@PersistenceCreator`. The factory must return the entity type and accept parameters corresponding to persistent properties. Choose one clear instantiation mechanism; do not leave multiple constructors or factories looking equally eligible without guidance.
 
-## 5. Khi dùng constructor không tham số và gán property sau đó
+## 5. Using a No-Arg Constructor and Populating Properties Afterward
 
-Entity mutable thường có constructor không tham số, sau đó SDN gán các property chưa được khởi tạo. Việc gán có thể thông qua setter hoặc truy cập field tùy cách property được mô hình hóa.
+Mutable entities typically have a no-arg constructor, after which SDN populates uninitialized properties. Assignment can happen via setters or field access depending on how the property is modeled.
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -170,7 +170,7 @@ public class MutablePerson {
     private Integer age;
 
     protected MutablePerson() {
-        // Constructor dành cho persistence.
+        // Constructor for persistence.
     }
 
     public String getPersonId() { return personId; }
@@ -184,23 +184,23 @@ public class MutablePerson {
 }
 ```
 
-Ở đây, SDN tạo `MutablePerson` bằng constructor không tham số rồi điền `personId`, `name` và `age` từ node. Constructor không tham số có thể để `protected`; không nhất thiết phải mở public chỉ để phục vụ mapping.
+Here, SDN creates `MutablePerson` using the no-arg constructor and then populates `personId`, `name`, and `age` from the node. The no-arg constructor can be `protected`; it does not need to be public just to support mapping.
 
-Trong cơ chế property population của Spring Data, thứ tự lựa chọn thông thường là:
+In Spring Data's property population mechanism, the usual order of preference is:
 
-1. Nếu có wither method cho property, Spring Data dùng wither để nhận một instance mới có giá trị cập nhật.
-2. Nếu có setter phù hợp, setter được gọi.
-3. Nếu không có setter hoặc wither phù hợp, Spring Data có thể gán trực tiếp vào field.
+1. If a wither method exists for the property, Spring Data uses the wither to obtain a new instance with the updated value.
+2. If a matching setter exists, the setter is called.
+3. If neither a matching setter nor a wither exists, Spring Data can set the field directly.
 
-Các property đã được truyền qua persistence constructor không cần được gán lại sau đó. Điều này giúp entity bất biến có thể được tạo một lần với các giá trị cần thiết, trong khi entity mutable có thể nhận thêm các giá trị còn lại.
+Properties already passed via the persistence constructor do not need to be populated again afterward. This allows immutable entities to be constructed once with their required values, while mutable entities can receive remaining values.
 
-Không nên trộn field `final` với kỳ vọng rằng SDN sẽ cập nhật chúng bằng setter sau khi khởi tạo. Với field bất biến, hãy đưa giá trị vào persistence constructor hoặc dùng một thiết kế wither phù hợp nếu property cần được thay đổi bằng cách tạo instance mới.
+Do not mix `final` fields with the expectation that SDN will update them via setters after instantiation. For immutable fields, pass the values into the persistence constructor or use an appropriate wither design if a property needs to be changed by creating a new instance.
 
-## 6. Entity bất biến, wither và giá trị được sinh sau khi lưu
+## 6. Immutable Entities, Withers, and Values Generated After Saving
 
-Entity bất biến dùng `final` field và không cung cấp setter. Thiết kế này giảm khả năng đối tượng bị thay đổi ngoài ý muốn, nhưng mọi giá trị cần thiết khi mapping phải được truyền qua constructor hoặc được xử lý bằng cách tạo instance mới.
+Immutable entities use `final` fields and expose no setters. This design reduces the chance of unintended object mutation, though all values required during mapping must be passed via the constructor or handled by creating a new instance.
 
-Một trường hợp đặc biệt là giá trị được sinh trong quá trình lưu, chẳng hạn ID do database tạo. Nếu entity cần nhận giá trị mới sau khi insert nhưng không có setter, một wither method có thể tạo bản sao với ID đã sinh:
+A special case is a value generated during the save operation, such as a database-generated ID. If an entity needs to receive the new value after an insert without having a setter, a wither method can return a copy with the generated ID:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -232,13 +232,13 @@ public class Note {
 }
 ```
 
-`withId` trả về một instance mới, giữ nguyên `text` và thay ID. Đây là mẫu thiết kế cho entity bất biến khi mapping cần cập nhật một giá trị sau thao tác lưu. Cần chọn đúng chiến lược `@GeneratedValue` và kiểu ID theo cấu hình Neo4j/SDN của dự án; không dùng ví dụ này thay cho business key đã có trong graph.
+`withId` returns a new instance, preserving `text` and replacing the ID. This is the design pattern for immutable entities when mapping needs to update a value after a save operation. Be sure to select the proper `@GeneratedValue` strategy and ID type according to your project's Neo4j/SDN configuration; do not use this example in place of an existing business key in the graph.
 
-Nếu không cần bất biến tuyệt đối, setter hoặc field mutable có thể đơn giản hơn. Hãy chọn theo yêu cầu miền nghiệp vụ và khả năng kiểm soát trạng thái, không nên thêm wither chỉ vì framework hỗ trợ.
+If strict immutability is not needed, setters or mutable fields may be simpler. Choose based on domain requirements and state-control needs rather than adding withers solely because the framework supports them.
 
-## 7. Java record và constructor canonical
+## 7. Java Records and Canonical Constructors
 
-Java `record` là kiểu dữ liệu bất biến có các component được khai báo ngay trên header. Compiler tạo canonical constructor nhận toàn bộ component theo đúng thứ tự. Spring Data hỗ trợ dùng canonical constructor để khởi tạo record.
+A Java `record` is an immutable data type whose components are declared directly in its header. The compiler generates a canonical constructor accepting all components in exact order. Spring Data supports using the canonical constructor to instantiate records.
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -253,41 +253,41 @@ public record MovieView(
 ) {}
 ```
 
-Các component `movieId`, `title` và `releaseYear` được truyền vào canonical constructor. Annotation ánh xạ component sang label và property Neo4j tương ứng. Record phù hợp với entity nhỏ, bất biến hoặc projection có cấu trúc rõ ràng. Nếu cần các thao tác cập nhật từng field theo kiểu mutable, hãy cân nhắc lớp thông thường.
+The `movieId`, `title`, and `releaseYear` components are passed into the canonical constructor. Annotations map components to the corresponding Neo4j label and properties. Records suit small, immutable entities or clearly structured projections. If you need field-by-field mutable updates, consider a regular class.
 
-Record Java và `Record` của Neo4j Driver là hai khái niệm khác nhau:
+Java records and Neo4j Driver's `Record` are two distinct concepts:
 
-| Tên | Ý nghĩa | Vai trò |
+| Name | Meaning | Role |
 | --- | --- | --- |
-| Neo4j Driver `Record` | Một hàng trong kết quả Cypher, gồm các trường tên và `Value` | Nguồn dữ liệu để SDN hoặc mapper đọc |
-| Java `record` | Một kiểu lớp dữ liệu có component và canonical constructor | Có thể là kiểu entity/DTO được tạo từ dữ liệu |
+| Neo4j Driver `Record` | A row in a Cypher result, consisting of named fields and `Value`s | Data source read by SDN or a mapper |
+| Java `record` | A data class type with components and a canonical constructor | Can serve as an entity/DTO type created from data |
 
-## 8. Kiểu dữ liệu và chuyển đổi property
+## 8. Data Types and Property Conversion
 
-Trước khi gọi constructor hoặc gán field, SDN cần chuyển đổi giá trị từ Neo4j sang kiểu Java tương ứng. Các kiểu cơ bản và nhiều kiểu dữ liệu phổ biến được hỗ trợ sẵn, nhưng kiểu Java và kiểu lưu trong Neo4j phải tương thích.
+Before invoking a constructor or setting fields, SDN needs to convert values from Neo4j to the corresponding Java types. Basic types and many common data types are supported out of the box, but the Java type and the type stored in Neo4j must be compatible.
 
-Ví dụ:
+Examples:
 
-| Giá trị Neo4j | Kiểu Java thường dùng |
+| Neo4j Value | Common Java Type |
 | --- | --- |
 | String | `String` |
-| Integer | `Integer`, `Long` tùy miền giá trị |
+| Integer | `Integer`, `Long` depending on value range |
 | Float | `Double` |
 | Boolean | `Boolean` |
 | Date | `java.time.LocalDate` |
 | LocalDateTime | `java.time.LocalDateTime` |
-| DateTime | `java.time.ZonedDateTime` hoặc kiểu thời gian phù hợp |
-| Mảng/list cùng kiểu | Collection hoặc array tương ứng |
+| DateTime | `java.time.ZonedDateTime` or appropriate temporal type |
+| Homogeneous array/list | Corresponding collection or array |
 
-Không nên dựa vào việc ép kiểu ngầm nếu dữ liệu có thể vượt miền giá trị hoặc có quy tắc thời gian đặc biệt. Ví dụ, `Integer` không phù hợp với bộ đếm có thể vượt giới hạn 32-bit; `LocalDateTime` không chứa múi giờ nên không thể thay thế `ZonedDateTime` khi nghiệp vụ cần giữ offset/zone.
+Do not rely on implicit type coercion if data may exceed value ranges or has special temporal rules. For instance, `Integer` is unsuitable for counters that may exceed 32-bit limits; `LocalDateTime` contains no time zone and cannot replace `ZonedDateTime` when business logic requires preserving offset/zone.
 
-Với kiểu miền nghiệp vụ riêng, có thể đăng ký custom converter theo cơ chế conversion của Spring Data Neo4j. Converter nên mô tả rõ cách chuyển giữa kiểu Java và kiểu Neo4j; không giấu các truy vấn bổ sung hoặc side effect trong quá trình convert.
+For custom domain types, you can register a custom converter using Spring Data Neo4j's conversion mechanism. Converters should clearly describe how to convert between the Java type and Neo4j type; do not hide additional queries or side effects inside conversion logic.
 
-## 9. Khởi tạo relationship và đối tượng lồng nhau
+## 9. Instantiating Relationships and Nested Objects
 
-Khi entity có relationship, SDN cũng cần ánh xạ node đích và relationship properties. Các entity ở đầu kia được dựng theo metadata và quy tắc constructor tương tự entity gốc.
+When an entity has relationships, SDN also needs to map target nodes and relationship properties. Entities at the other end are instantiated according to the same metadata and constructor rules as the root entity.
 
-Ví dụ relationship có property:
+Example of a relationship with properties:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -315,13 +315,13 @@ public class ActingCredit {
 }
 ```
 
-Entity `Movie` có thể khai báo collection `Set<ActingCredit> cast`. Khi mapping graph phù hợp, SDN tạo các `Person` và `ActingCredit` tương ứng rồi gắn vào entity phim. `@TargetNode` xác định đối tượng node ở đầu kia của relationship; các field còn lại trong lớp relationship properties mô tả dữ liệu gắn trên relationship.
+The `Movie` entity can declare a `Set<ActingCredit> cast` collection. When mapping an appropriate graph, SDN creates the corresponding `Person` and `ActingCredit` instances and attaches them to the movie entity. `@TargetNode` identifies the node object at the other end of the relationship; the remaining fields in the relationship properties class describe data attached to the relationship.
 
-Đồ thị có thể có chu trình, chẳng hạn `Person` liên kết đến `Movie` và `Movie` lại liên kết đến `Person`. Vì vậy, hãy thiết kế các truy vấn và graph được tải theo đúng phạm vi nghiệp vụ. Tránh giả định rằng một entity luôn cần tải toàn bộ neighborhood của nó. Dùng query/projection phù hợp để giới hạn dữ liệu, đặc biệt với collection có thể rất lớn.
+Graphs can contain cycles, such as `Person` linking to `Movie` and `Movie` linking back to `Person`. Therefore, design queries and loaded graphs to match your exact business scope. Avoid assuming an entity always needs to load its entire neighborhood. Use appropriate queries or projections to limit data, especially for collections that can grow very large.
 
-## 10. Constructor và property mapping trong truy vấn tùy chỉnh
+## 10. Constructor and Property Mapping in Custom Queries
 
-Với repository trả về entity, SDN quản lý mapping theo metadata entity. Với truy vấn tùy chỉnh, hình dạng kết quả phải phù hợp với kiểu trả về khai báo. Ví dụ, trả về node `m` phù hợp khi phương thức cần entity `Movie`; trả về các biểu thức như `m.title`, `count(*)` phù hợp hơn với projection hoặc DTO.
+For repositories returning entities, SDN manages mapping using entity metadata. For custom queries, the result shape must match the declared return type. For example, returning node `m` fits when the method expects a `Movie` entity; returning expressions such as `m.title` or `count(*)` is better suited to a projection or DTO.
 
 ```java
 import java.util.List;
@@ -341,7 +341,7 @@ List<Movie> findReleasedSince(@Param("year") int year);
 }
 ```
 
-Trong ví dụ, truy vấn trả về node `m`, cho phép SDN ánh xạ thành `Movie`. Nếu thay bằng:
+In this example, the query returns node `m`, allowing SDN to map it to `Movie`. If instead you use:
 
 ```cypher
 MATCH (m:Film)
@@ -349,36 +349,36 @@ WHERE m.released >= $year
 RETURN m.title AS title, m.released AS year
 ```
 
-thì kết quả chỉ gồm hai scalar. Không nên mong SDN dựng đầy đủ entity `Movie` từ một record thiếu node và thiếu các property bắt buộc. Hãy định nghĩa DTO/projection với component hoặc constructor khớp dữ liệu trả về, hoặc dùng mapper tường minh qua `Neo4jClient`.
+the result only consists of two scalars. Do not expect SDN to instantiate a full `Movie` entity from a record missing the node and required properties. Define a DTO or projection with components or a constructor matching the returned data, or use an explicit mapper via `Neo4jClient`.
 
-## 11. Lỗi thường gặp khi khởi tạo entity
+## 11. Common Pitfalls When Instantiating Entities
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không tìm được constructor phù hợp | Có nhiều constructor nhưng không đánh dấu persistence creator | Đánh dấu constructor bằng `@PersistenceCreator` |
-| Tham số constructor nhận null hoặc ghép sai | Tên tham số không khớp persistent property hoặc thiếu parameter metadata | Kiểm tra tên Java property và bật `-parameters` |
-| Alias database không được nhận | Dùng tên `@Property` làm tên tham số constructor | Dùng tên property Java, giữ alias ở annotation |
-| Field `final` không được cập nhật | Property không có trong constructor và không có wither | Đưa property vào constructor hoặc thiết kế wither |
-| Field mutable không được gán như mong đợi | Thiếu setter/constructor phù hợp hoặc kiểu dữ liệu không chuyển đổi được | Kiểm tra metadata, setter, field và converter |
-| Entity trả về thiếu relationship | Truy vấn không trả về graph shape cần thiết hoặc mapping relationship không khớp | Kiểm tra Cypher, relationship type/direction và kiểu trả về |
-| DTO không dựng được | Scalar aliases không khớp component/constructor của DTO | Đồng bộ tên, kiểu và thứ tự constructor/projection |
-| Constructor gây tác dụng phụ khi đọc | Đưa logic nghiệp vụ hoặc I/O vào persistence constructor | Giữ constructor tập trung vào gán và bảo đảm trạng thái object |
+| Unable to find a suitable constructor | Multiple constructors exist without a marked persistence creator | Mark the constructor with `@PersistenceCreator` |
+| Constructor parameter receives null or maps incorrectly | Parameter name does not match persistent property or parameter metadata is missing | Check Java property names and enable `-parameters` |
+| Database alias is not recognized | `@Property` name used as constructor parameter name | Use the Java property name and keep the alias in the annotation |
+| `final` field is not updated | Property is missing from the constructor and has no wither | Include the property in the constructor or design a wither |
+| Mutable field is not populated as expected | Missing suitable setter/constructor or data type cannot be converted | Check metadata, setters, fields, and converters |
+| Returned entity is missing relationships | Query does not return the required graph shape or relationship mapping mismatches | Check Cypher, relationship type/direction, and return type |
+| DTO cannot be instantiated | Scalar aliases do not match DTO components/constructor | Align names, types, and order in constructor/projection |
+| Constructor causes side effects when reading | Business logic or I/O placed inside the persistence constructor | Keep constructors focused on assignment and maintaining object state |
 
-## 12. Checklist thiết kế entity dễ mapping
+## 12. Checklist for Mapping-Friendly Entity Design
 
-Trước khi dùng entity trong repository hoặc custom query, hãy kiểm tra:
+Before using an entity in a repository or custom query, check:
 
-1. Lớp có `@Node` với label đúng với graph thực tế.
-2. Field `@Id` ánh xạ đúng định danh và có constraint bảo vệ tính duy nhất nếu cần.
-3. Mọi tên property khác tên field đều được khai báo bằng `@Property`.
-4. Constructor persistence được chọn rõ ràng và tên tham số khớp persistent property Java.
-5. Build giữ lại tên tham số bằng `-parameters` khi cần reflection.
-6. Field bất biến được cung cấp qua constructor hoặc wither phù hợp.
-7. Field mutable có setter hoặc được SDN truy cập qua field theo mapping metadata.
-8. Kiểu Java tương thích với kiểu Neo4j hoặc có converter rõ ràng.
-9. Relationship type, direction và relationship properties khớp graph.
-10. Query trả về đúng hình dạng dữ liệu với kiểu entity/DTO được khai báo.
+1. The class has `@Node` with the label matching the actual graph.
+2. The `@Id` field maps the identifier properly and has a uniqueness constraint if needed.
+3. Every property name differing from the field name is declared with `@Property`.
+4. The persistence constructor is clearly chosen and parameter names match Java persistent properties.
+5. The build preserves parameter names using `-parameters` when reflection is needed.
+6. Immutable fields are supplied via constructor or an appropriate wither.
+7. Mutable fields have setters or are accessed by SDN via fields according to mapping metadata.
+8. Java types are compatible with Neo4j types or have explicit converters.
+9. Relationship types, directions, and relationship properties match the graph.
+10. Queries return the exact data shape expected by the declared entity/DTO type.
 
-## Kết luận
+## Conclusion
 
-SDN chuyển dữ liệu Neo4j thành entity bằng cách đọc `Record` và `Value`, tra cứu mapping metadata, chuyển đổi kiểu, chọn persistence constructor hoặc factory rồi gán các property còn lại qua wither, setter hoặc field. Constructor parameters cần khớp tên persistent property Java; `@Property` chỉ định tên lưu trong Neo4j. Dùng constructor rõ ràng cho entity bất biến, constructor không tham số cùng property population cho entity mutable, và canonical constructor cho Java record. Khi truy vấn trả về entity hoặc DTO, hãy bảo đảm result shape phù hợp với kiểu đích để mapping chính xác và dễ bảo trì.
+SDN converts Neo4j data into entities by reading `Record` and `Value`, looking up mapping metadata, converting types, selecting a persistence constructor or factory, and then populating remaining properties via wither, setter, or field access. Constructor parameters must match Java persistent property names; `@Property` specifies the name stored in Neo4j. Use explicit constructors for immutable entities, a no-arg constructor with property population for mutable entities, and canonical constructors for Java records. When queries return entities or DTOs, ensure the result shape matches the target type for accurate and maintainable mapping.

@@ -1,42 +1,42 @@
-# Đăng ký ApplicationListener hoặc @EventListener
+# Registering ApplicationListener or @EventListener
 
-Trong module **SPRING_DATA_KEY_VALUE**, Spring Data KeyValue quản lý entity qua `KeyValueTemplate`, repository, keyspace và adapter. Ở một số điểm trong vòng đời lưu trữ, hạ tầng có thể phát sự kiện để ứng dụng phản ứng khi entity được lưu hoặc xóa. Spring Framework cung cấp hai cách đăng ký listener phổ biến: triển khai `ApplicationListener` hoặc đánh dấu một phương thức bằng `@EventListener`.
+In the **SPRING_DATA_KEY_VALUE** module, Spring Data KeyValue manages entities through `KeyValueTemplate`, repositories, keyspaces, and adapters. At certain points in the storage lifecycle, the infrastructure can publish events so applications react when entities are saved or deleted. Spring Framework provides two common ways to register listeners: implementing `ApplicationListener` or annotating a method with `@EventListener`.
 
-Listener giúp tách phần phản ứng sau một thao tác lưu trữ khỏi service thực hiện thao tác đó. Ví dụ, ứng dụng có thể ghi log, cập nhật một bộ đếm, làm mới cache hoặc phát một thông báo nội bộ sau khi entity được lưu. Cần chọn đúng loại sự kiện và thời điểm xử lý; listener không tự thay thế transaction, cơ chế retry hay hàng đợi bền vững.
+Listeners help decouple post-operation reactions from the service that performs the storage operation. For example, an application can log, update a counter, invalidate a cache, or emit an internal notification after an entity is saved. Choose the right event type and processing timing; listeners do not substitute for transactions, retry mechanisms, or durable queues.
 
-## 1. Sự kiện vòng đời trong Spring
+## 1. Lifecycle Events in Spring
 
-Spring sử dụng cơ chế application event để một thành phần phát sự kiện và các thành phần khác đăng ký nhận. Thành phần phát sự kiện thường dùng `ApplicationEventPublisher`; listener nhận sự kiện khi publisher gửi nó vào `ApplicationContext`.
+Spring uses the application event mechanism so one component can publish an event and other components can subscribe to receive it. The publishing component typically uses `ApplicationEventPublisher`; listeners receive the event when the publisher sends it into `ApplicationContext`.
 
-Với Spring Data, các event vòng đời có thể biểu thị những mốc như trước khi lưu, sau khi lưu hoặc sau khi xóa. Tên và tập event cụ thể phụ thuộc module Spring Data và phiên bản được dùng. Với adapter KeyValue, hãy kiểm tra event mà `KeyValueTemplate`/adapter đang dùng thực sự phát ra trước khi chọn listener.
+With Spring Data, lifecycle events can represent milestones such as before saving, after saving, or after deleting. Exact event names and sets depend on the Spring Data module and version in use. For a KeyValue adapter, verify which events the `KeyValueTemplate`/adapter actually publishes before choosing a listener.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A[Service gọi Repository hoặc KeyValueTemplate] --> B[Spring Data thực hiện thao tác]
-    B --> C[ApplicationEventPublisher phát event nếu được hỗ trợ]
-    C --> D[ApplicationContext phân phối event]
+    A[Service calls Repository or KeyValueTemplate] --> B[Spring Data executes operation]
+    B --> C[ApplicationEventPublisher publishes event if supported]
+    C --> D[ApplicationContext dispatches event]
     D --> E[ApplicationListener]
     D --> F[@EventListener]
-    E --> G[Log / cache / metric / xử lý nội bộ]
+    E --> G[Log / cache / metric / internal processing]
     F --> G
 ```
 
-Listener chỉ nhận được event khi thao tác và cấu hình thực tế có phát event đó, publisher được nối với Spring context và bean listener được đăng ký.
+A listener receives an event only when the actual operation and configuration publish that event, the publisher is wired to the Spring context, and the listener bean is registered.
 
-## 2. Phân biệt ApplicationListener và @EventListener
+## 2. Distinguishing ApplicationListener and @EventListener
 
-| Cách đăng ký | Cách hoạt động | Khi phù hợp |
+| Registration Method | How It Works | When Appropriate |
 |---|---|---|
-| `ApplicationListener<E>` | Một bean triển khai interface và định nghĩa `onApplicationEvent` | Listener có cấu trúc rõ, cần kiểu event cụ thể hoặc muốn tái sử dụng như một bean độc lập |
-| `@EventListener` | Đánh dấu phương thức trong bean; Spring đăng ký phương thức làm listener | Muốn viết handler gọn, một bean có thể có nhiều phương thức xử lý event |
+| `ApplicationListener<E>` | A bean implements the interface and defines `onApplicationEvent` | Well-structured listeners needing a specific event type or reusable as a standalone bean |
+| `@EventListener` | Marks a method in a bean; Spring registers the method as a listener | Concise handlers where a single bean can host multiple event-handling methods |
 
-Cả hai cách đều sử dụng cơ chế event của Spring. Thông thường, chỉ cần chọn một cách cho cùng một xử lý. Nếu đăng ký cả hai listener cho cùng một event, xử lý có thể chạy hai lần.
+Both approaches use Spring's event mechanism. Typically, choose only one approach for the same logic. If you register both types of listeners for the same event, the logic may execute twice.
 
-## 3. Đăng ký listener bằng ApplicationListener
+## 3. Registering a Listener via ApplicationListener
 
-Một listener dạng interface triển khai `ApplicationListener` và chỉ định kiểu event cần nhận. Ví dụ dưới đây minh họa việc nhận event sau khi lưu entity; import và loại event cụ thể cần đối chiếu với phiên bản Spring Data KeyValue trong dự án:
+An interface-based listener implements `ApplicationListener` and specifies the event type to receive. The example below illustrates receiving an event after saving an entity; exact imports and event types should be verified against the Spring Data KeyValue version in your project:
 
 ```java
 import org.springframework.context.ApplicationListener;
@@ -50,14 +50,14 @@ public class CustomerSavedListener
     @Override
     public void onApplicationEvent(AfterSaveEvent event) {
         Object savedObject = event.getSource();
-        // Ghi log hoặc thực hiện xử lý nội bộ nhẹ
+        // Log or perform lightweight internal processing
     }
 }
 ```
 
-`@Component` giúp component scan đăng ký listener thành bean. Listener khai báo kiểu event mà nó nhận; nếu cần xử lý riêng một entity type, có thể kiểm tra payload của event hoặc dùng cơ chế lọc event phù hợp với API của phiên bản đang dùng.
+`@Component` lets component scanning register the listener as a bean. The listener declares the event type it receives; if you need to handle a specific entity type, check the event payload or use an event filtering mechanism compatible with your version's API.
 
-Nếu listener chỉ quan tâm một kiểu entity nhưng event không cung cấp generic type phù hợp, có thể kiểm tra kiểu đối tượng nguồn:
+If the listener only cares about a single entity type while the event does not provide a matching generic type, you can check the source object's type:
 
 ```java
 @Override
@@ -65,16 +65,16 @@ public void onApplicationEvent(AfterSaveEvent event) {
     Object source = event.getSource();
 
     if (source instanceof Customer customer) {
-        // Xử lý riêng cho Customer
+        // Customer-specific handling
     }
 }
 ```
 
-Không nên thực hiện công việc kéo dài hoặc gọi hệ thống ngoài trong listener đồng bộ nếu nó làm tăng thời gian của thao tác lưu. Nếu cần xử lý nặng, hãy chuyển công việc sang executor, message broker hoặc cơ chế xử lý nền phù hợp.
+Avoid long-running tasks or external system calls inside synchronous listeners if they increase save latency. When heavy processing is required, offload the work to an executor, message broker, or appropriate background processing mechanism.
 
-## 4. Đăng ký listener bằng @EventListener
+## 4. Registering a Listener via @EventListener
 
-`@EventListener` cho phép đánh dấu trực tiếp phương thức xử lý event. Bean chứa phương thức vẫn phải được Spring quản lý, thường bằng `@Component` hoặc `@Service`.
+`@EventListener` lets you annotate an event-handling method directly. The bean containing the method must still be managed by Spring, usually via `@Component` or `@Service`.
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -89,32 +89,32 @@ public class CustomerEventHandlers {
         Object source = event.getSource();
 
         if (source instanceof Customer customer) {
-            // Ghi log, cập nhật metric hoặc xử lý nội bộ
+            // Log, update metrics, or perform internal processing
         }
     }
 }
 ```
 
-Spring phát hiện phương thức `@EventListener` trong bean và đăng ký nó với event multicaster của application context. Không cần tự tạo `ApplicationListener` cho phương thức này.
+Spring detects `@EventListener` methods on the bean and registers them with the application context's event multicaster. You do not need to manually build an `ApplicationListener` for this method.
 
-Nếu event type được xác định rõ, có thể khai báo tham số trực tiếp theo kiểu event. Điều này giúp handler dễ đọc và tránh phải lọc nhiều loại event trong cùng phương thức.
+If the event type is well-defined, you can declare the parameter directly with that event type. This makes handlers easier to read and avoids filtering multiple event types in the same method.
 
-## 5. Chọn event theo thời điểm vòng đời
+## 5. Choosing Events by Lifecycle Timing
 
-Tên event phản ánh thời điểm mà listener được gọi. Với các event vòng đời được store hỗ trợ, những nhóm thường gặp có ý nghĩa như sau:
+Event names reflect when the listener is invoked. For store-supported lifecycle events, common groups have the following meanings:
 
-| Thời điểm | Mục đích xử lý | Lưu ý |
+| Timing | Processing Purpose | Notes |
 |---|---|---|
-| Trước khi chuyển đổi/lưu | Chuẩn hóa hoặc kiểm tra dữ liệu trước khi ghi | Không dùng listener thay validation nghiệp vụ chính |
-| Trước khi ghi vào adapter | Quan sát dữ liệu chuẩn bị được lưu | Không giả định mọi store phát event này |
-| Sau khi lưu thành công | Ghi log, metric hoặc yêu cầu làm mới cache | Xác minh thao tác lưu đã hoàn tất theo hợp đồng event |
-| Sau khi xóa | Dọn cache hoặc cập nhật trạng thái phụ | Xác định event có mang entity, ID hay keyspace |
+| Before conversion/save | Normalize or inspect data before writing | Do not use listeners to replace primary business validation |
+| Before adapter write | Observe data about to be saved | Do not assume every store publishes this event |
+| After successful save | Logging, metrics, or cache invalidation requests | Verify the save completed according to the event contract |
+| After delete | Cache cleanup or secondary state updates | Check whether the event carries an entity, ID, or keyspace |
 
-Một số module Spring Data dùng các event như `BeforeSaveEvent` và `AfterSaveEvent`; module hoặc adapter khác có thể có tên và payload khác. Đừng sao chép tên event từ Spring Data MongoDB, Redis hoặc JDBC sang KeyValue mà chưa kiểm tra API của đúng dependency.
+Some Spring Data modules use events like `BeforeSaveEvent` and `AfterSaveEvent`; other modules or adapters may have different names and payloads. Do not copy event names from Spring Data MongoDB, Redis, or JDBC into KeyValue without checking the API of the exact dependency.
 
-## 6. Đăng ký handler cho nhiều event
+## 6. Registering Handlers for Multiple Events
 
-Một bean có thể chứa nhiều phương thức `@EventListener`, mỗi phương thức nhận một event type:
+A single bean can contain multiple `@EventListener` methods, each accepting one event type:
 
 ```java
 @Component
@@ -123,25 +123,25 @@ public class CustomerLifecycleHandlers {
     @EventListener
     public void afterCustomerSaved(AfterSaveEvent event) {
         if (event.getSource() instanceof Customer customer) {
-            // Xử lý sau lưu
+            // Post-save handling
         }
     }
 
     @EventListener
     public void afterCustomerDeleted(AfterDeleteEvent event) {
         Object source = event.getSource();
-        // Xử lý sau xóa theo payload mà event cung cấp
+        // Post-delete handling based on the payload provided by the event
     }
 }
 ```
 
-Đoạn mã minh họa cách tổ chức handler khi phiên bản đang dùng cung cấp các event tương ứng. Hãy xác nhận package, tên class, generic type và nội dung `source` của event trước khi biên dịch. Nếu adapter không phát event xóa, handler tương ứng sẽ không được gọi.
+This snippet illustrates how to organize handlers when the version in use provides the corresponding events. Confirm the package, class names, generic types, and `source` contents of the event before compiling. If the adapter does not publish delete events, the corresponding handler will not be invoked.
 
-Không nên gộp mọi event vào một phương thức lớn với nhiều nhánh `instanceof` nếu các hành vi có mục đích khác nhau. Các handler nhỏ giúp dễ kiểm thử và theo dõi.
+Avoid combining every event into one large method with multiple `instanceof` branches when behaviors serve different purposes. Small handlers are easier to test and trace.
 
-## 7. Đảm bảo publisher được kết nối với ApplicationContext
+## 7. Ensuring the Publisher Is Connected to ApplicationContext
 
-Listener có thể được đăng ký đúng nhưng vẫn không nhận event nếu nơi phát sự kiện không sử dụng publisher của Spring. Với bean được Spring quản lý, `ApplicationEventPublisher` có thể được inject:
+A listener may be properly registered yet still receive no events if the publishing site does not use Spring's publisher. In Spring-managed beans, `ApplicationEventPublisher` can be injected:
 
 ```java
 @Component
@@ -159,60 +159,60 @@ public class CustomerEventPublisher {
 }
 ```
 
-Ví dụ trên dùng một custom application event do ứng dụng định nghĩa. Nó minh họa cơ chế publish event của Spring, không khẳng định Spring Data KeyValue tự phát `CustomerSavedApplicationEvent`.
+The example above uses an application-defined custom application event. It illustrates Spring's event publishing mechanism and does not imply Spring Data KeyValue automatically emits `CustomerSavedApplicationEvent`.
 
-Với event do Spring Data KeyValue phát, template/adapter phải được cấu hình để phát event vào application context theo API của phiên bản đang dùng. Khi sử dụng cấu hình Spring Boot hoặc bean template được tạo thủ công, hãy kiểm tra cách `ApplicationEventPublisher` được gắn vào template và adapter. Không chỉ dựa vào việc listener có `@Component` để kết luận event sẽ tự xuất hiện.
+For events emitted by Spring Data KeyValue, the template/adapter must be configured to publish events into the application context according to the version's API. When using Spring Boot configuration or manually created template beans, check how `ApplicationEventPublisher` is attached to the template and adapter. Do not assume events will automatically appear solely because a listener has `@Component`.
 
-## 8. Phân biệt Spring Data event và custom application event
+## 8. Distinguishing Spring Data Events from Custom Application Events
 
-Hai loại event có mục tiêu khác nhau:
+The two types of events serve different goals:
 
-| Loại event | Ai phát | Ví dụ mục đích |
+| Event Type | Published By | Example Purpose |
 |---|---|---|
-| Spring Data lifecycle event | Hạ tầng Spring Data/template/adapter khi thao tác lưu trữ đạt một mốc | Quan sát trước/sau lưu hoặc xóa |
-| Custom application event | Mã ứng dụng chủ động phát qua `ApplicationEventPublisher` | Báo nghiệp vụ đã đăng ký khách hàng, duyệt đơn hoặc thay đổi cấu hình |
+| Spring Data lifecycle event | Spring Data/template/adapter infrastructure when a storage operation reaches a milestone | Observing before/after save or delete |
+| Custom application event | Application code proactively publishing via `ApplicationEventPublisher` | Signaling business milestones such as customer registration, order approval, or config change |
 
-Không nên dùng lifecycle event của persistence để biểu diễn mọi sự kiện nghiệp vụ. Một thao tác `save` có thể chỉ là lưu bản nháp hoặc cập nhật kỹ thuật, không nhất thiết có nghĩa một nghiệp vụ đã hoàn tất.
+Do not use persistence lifecycle events to represent every business event. A `save` operation may just be saving a draft or performing a technical update, not necessarily meaning a business process has completed.
 
-Nếu cần thông báo “khách hàng đã được kích hoạt” hoặc “đơn hàng đã được duyệt”, service nghiệp vụ nên phát event có tên và payload thể hiện đúng sự kiện đó sau khi quy tắc nghiệp vụ hoàn tất.
+If you need to signal "customer activated" or "order approved," the business service should publish an event whose name and payload accurately express that event after business rules succeed.
 
-## 9. Thứ tự xử lý và tính đồng bộ
+## 9. Processing Order and Synchronicity
 
-Trong cấu hình Spring mặc định, event multicaster thường gọi listener đồng bộ trên thread phát event nếu không được cấu hình khác. Khi đó, thời gian listener có thể ảnh hưởng trực tiếp đến thời gian hoàn thành thao tác lưu.
+Under Spring's default configuration, the event multicaster typically invokes listeners synchronously on the publishing thread unless configured otherwise. In that case, listener execution time can directly affect the completion time of the save operation.
 
-Ví dụ, nếu `AfterSaveEvent` được phát trong luồng gọi repository, listener gửi email hoặc gọi HTTP chậm có thể làm request lưu entity chậm theo. Nếu listener ném exception, exception có thể truyền ngược về publisher tùy event multicaster và cách framework gọi listener.
+For example, if `AfterSaveEvent` is published within a repository call flow, a listener sending emails or making slow HTTP calls can slow down the entity save request. If a listener throws an exception, that exception may propagate back to the publisher depending on the event multicaster and how the framework invokes listeners.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-1. Giữ listener đồng bộ ngắn và ít lỗi.
-2. Không đặt validation nghiệp vụ quan trọng duy nhất trong listener sau lưu.
-3. Không giả định thứ tự giữa nhiều listener nếu ứng dụng không cấu hình thứ tự rõ ràng.
-4. Nếu dùng `@Order`, chỉ dùng khi có phụ thuộc thứ tự thực sự và đã kiểm thử.
-5. Nếu xử lý bất đồng bộ, xác định cách truyền context, xử lý exception và retry.
+1. Keep synchronous listeners short and low-risk.
+2. Do not place critical business validation exclusively inside a post-save listener.
+3. Do not assume ordering across multiple listeners unless the application explicitly configures ordering.
+4. When using `@Order`, use it only when an actual ordering dependency exists and is tested.
+5. For asynchronous processing, define context propagation, exception handling, and retry strategies.
 
-Có thể đánh dấu phương thức `@EventListener` với `@Async` nếu ứng dụng đã bật async processing và cấu hình executor:
+You can annotate an `@EventListener` method with `@Async` if the application has enabled async processing and configured an executor:
 
 ```java
 @Async
 @EventListener
 public void onCustomerSaved(AfterSaveEvent event) {
-    // Xử lý nền; không chặn thread phát event
+    // Background processing; does not block the event-publishing thread
 }
 ```
 
-`@Async` thay đổi thời điểm thực thi và cách exception được quan sát. Nó không bảo đảm event được lưu bền vững hoặc tự retry khi ứng dụng dừng đột ngột.
+`@Async` changes execution timing and how exceptions are observed. It does not guarantee events are durably stored or automatically retried if the application stops abruptly.
 
-## 10. Listener không thay thế transaction hoặc outbox
+## 10. Listeners Do Not Replace Transactions or Outboxes
 
-Application event trong cùng tiến trình thường chỉ là cơ chế thông báo nội bộ. Nếu ứng dụng lưu dữ liệu vào Map adapter, dữ liệu và event đều phụ thuộc vòng đời tiến trình; chúng không tự được lưu bền vững.
+In-process application events are normally only an internal notification mechanism. If the application stores data in a Map adapter, both data and events depend on the process lifecycle; they are not durably persisted.
 
-Ngay cả khi backend có transaction, việc phát event trước/sau transaction cần được xem xét cẩn thận. Listener chạy trước commit có thể quan sát dữ liệu chưa được commit; listener chạy sau khi method repository trả về cũng không mặc nhiên đồng nghĩa transaction bên ngoài đã commit.
+Even when the backend has transactions, publishing events before/after a transaction requires careful consideration. A listener running before commit may observe uncommitted data; a listener running after a repository method returns does not inherently mean an outer transaction has committed.
 
-Với nghiệp vụ cần phát thông báo ra hệ thống khác một cách tin cậy, cân nhắc transaction-bound event hoặc transactional outbox khi backend hỗ trợ transaction và độ bền cần thiết. Với Map adapter trong bộ nhớ, không thể dựa vào nó để cung cấp bảo đảm outbox bền vững qua restart.
+For business workflows that must reliably emit notifications to other systems, consider transaction-bound events or a transactional outbox when the backend supports the required transactions and durability. With an in-memory Map adapter, you cannot rely on it to provide durable outbox guarantees across restarts.
 
-## 11. Kiểm thử ApplicationListener và @EventListener
+## 11. Testing ApplicationListener and @EventListener
 
-Kiểm thử listener nên xác minh rằng event đúng loại được nhận và hành vi mong đợi được thực hiện. Có thể kiểm tra listener trực tiếp bằng cách tạo event phù hợp với API:
+Listener tests should verify that the expected event type is received and the intended behavior executes. You can test a listener directly by constructing an event matching the API:
 
 ```java
 @Test
@@ -224,13 +224,13 @@ void listenerHandlesCustomerSavedEvent() {
 
     listener.onApplicationEvent(event);
 
-    // Assert hành vi quan sát được của listener
+    // Assert observable listener behavior
 }
 ```
 
-`createAfterSaveEventForTest` ở đây đại diện cho cách khởi tạo event theo constructor thật của phiên bản đang dùng; không nên đoán constructor vì payload có thể gồm entity, keyspace hoặc ID.
+Here `createAfterSaveEventForTest` represents creating the event using the real constructor of the version in use; do not guess the constructor because the payload may include the entity, keyspace, or ID.
 
-Với `@EventListener`, nên dùng Spring test context để xác nhận bean được phát hiện và phương thức được gọi:
+For `@EventListener`, use a Spring test context to confirm the bean is detected and the method is invoked:
 
 ```java
 @SpringBootTest
@@ -245,47 +245,47 @@ class CustomerEventHandlerTests {
                 new Customer("cus-1001", "Lan", "ACTIVE")
         ));
 
-        // Assert listener xử lý custom event
+        // Assert listener handles the custom event
     }
 }
 ```
 
-Với Spring Data lifecycle event, nên kiểm thử qua thao tác thật trên template/repository và adapter được cấu hình. Điều này xác nhận cả publisher wiring lẫn thời điểm event được phát. Có thể dùng spy hoặc một collector bean để quan sát event mà không phụ thuộc vào log.
+For Spring Data lifecycle events, test through real operations on the configured template/repository and adapter. This verifies both publisher wiring and when events are published. You can use a spy or a collector bean to observe events without relying on logs.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-- Listener bean được đăng ký trong application context.
-- Đúng event được phát khi thực hiện thao tác tương ứng.
-- Event chứa payload đúng theo API phiên bản đang dùng.
-- Event không bị xử lý hai lần do đăng ký listener trùng.
-- Exception trong listener có tác động đúng như thiết kế.
-- Listener async được kiểm tra bằng cơ chế chờ phù hợp, không dùng sleep tùy tiện.
+- The listener bean is registered in the application context.
+- The right event is published when executing the corresponding operation.
+- The event carries the payload matching your version's API.
+- Events are not processed twice due to duplicate listener registrations.
+- Listener exceptions have the designed effect.
+- Async listeners are tested with an appropriate wait mechanism rather than arbitrary sleeps.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Listener không được gọi | Bean không nằm trong component scan hoặc phương thức không được đăng ký | Kiểm tra application context và package scan |
-| Listener được đăng ký nhưng không nhận event | Template/adapter không phát event hoặc publisher chưa được gắn | Kiểm tra cấu hình event publisher và thao tác thực tế |
-| Sai kiểu event | Dùng event của module Spring Data khác | Đối chiếu package và API của Spring Data KeyValue đang dùng |
-| Handler nhận event nhưng không lấy được entity như dự kiến | Payload/source của event khác giả định | Kiểm tra constructor, getter và nội dung event |
-| Một hành vi chạy hai lần | Cùng logic được đăng ký bằng cả ApplicationListener và @EventListener | Loại bỏ đăng ký trùng hoặc phân chia rõ trách nhiệm |
-| Request lưu dữ liệu bị chậm | Listener đồng bộ thực hiện công việc nặng | Rút ngắn handler hoặc chuyển xử lý nền |
-| Exception listener làm thao tác gọi thất bại | Exception truyền ngược từ listener | Xác định chính sách exception và ranh giới transaction |
-| Event bị mất khi restart | Dùng application event trong bộ nhớ như cơ chế message bền vững | Dùng broker/outbox phù hợp nếu cần bảo đảm bền vững |
+| Listener is not invoked | Bean is outside component scan or method is not registered | Check application context and package scanning |
+| Listener is registered but receives no events | Template/adapter does not publish events or publisher is not attached | Check event publisher configuration and actual operations |
+| Wrong event type | Using an event from another Spring Data module | Cross-check the package and API of the Spring Data KeyValue version in use |
+| Handler receives event but cannot extract expected entity | Event payload/source differs from assumptions | Inspect constructor, getters, and event contents |
+| Logic executes twice | Same logic registered via both ApplicationListener and @EventListener | Remove duplicate registration or separate responsibilities clearly |
+| Data save request is slow | Synchronous listener performs heavy work | Shorten the handler or move work to background processing |
+| Listener exception causes caller operation to fail | Exception propagates back from listener | Define exception policy and transaction boundaries |
+| Events lost on restart | Using in-memory application events as a durable messaging mechanism | Use a suitable broker/outbox if durability guarantees are needed |
 
-## 13. Quy trình đăng ký listener
+## 13. Listener Registration Workflow
 
-Khi tích hợp listener vào ứng dụng Spring Data KeyValue, thực hiện theo trình tự:
+When integrating a listener into a Spring Data KeyValue application, follow this sequence:
 
-1. Xác định lifecycle event thực sự được phát bởi template/adapter của phiên bản đang dùng.
-2. Chọn `ApplicationListener` cho listener dạng interface hoặc `@EventListener` cho handler dạng phương thức.
-3. Đăng ký listener bean bằng component scan hoặc cấu hình bean tường minh.
-4. Xác nhận `ApplicationEventPublisher` được nối với hạ tầng phát event.
-5. Chỉ xử lý payload mà event thực sự cung cấp; kiểm tra entity, ID hoặc keyspace theo API.
-6. Giữ handler ngắn; chọn async/executor nếu công việc có thể kéo dài.
-7. Tách custom business event khỏi persistence lifecycle event.
-8. Kiểm thử thao tác thật để xác nhận event được phát đúng một lần và đúng thời điểm.
-9. Nếu cần thông báo bền vững giữa các hệ thống, chọn broker/outbox và backend có bảo đảm phù hợp.
+1. Identify which lifecycle events are actually published by the template/adapter in your version.
+2. Choose `ApplicationListener` for interface-based listeners or `@EventListener` for method-based handlers.
+3. Register the listener bean via component scanning or explicit bean configuration.
+4. Verify that `ApplicationEventPublisher` is wired to the event-publishing infrastructure.
+5. Process only payloads that the event actually provides; check entity, ID, or keyspace per the API.
+6. Keep handlers short; use async/executors if work may be long-running.
+7. Separate custom business events from persistence lifecycle events.
+8. Test with real operations to confirm events are published once and at the expected time.
+9. If durable notifications across systems are needed, choose a broker/outbox and backend with appropriate guarantees.
 
-`ApplicationListener` và `@EventListener` là hai cách đăng ký nhận event trong Spring. Chúng giúp ứng dụng phản ứng với các mốc vòng đời mà Spring Data KeyValue/adapter phát ra, đồng thời cho phép mã nghiệp vụ phát custom event riêng. Hãy xác minh event type và publisher của đúng phiên bản, giữ listener gọn và thiết kế riêng cơ chế transaction hoặc thông báo bền vững khi nghiệp vụ yêu cầu.
+`ApplicationListener` and `@EventListener` are two ways to subscribe to events in Spring. They help applications react to lifecycle milestones emitted by Spring Data KeyValue/adapters, while also allowing business code to publish custom events. Verify the exact event types and publisher for your version, keep listeners concise, and design separate transaction or durable messaging mechanisms when business requirements demand them.

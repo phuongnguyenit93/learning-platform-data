@@ -1,72 +1,72 @@
-# Sinh tài liệu module để kiểm tra kiến trúc
+# Generating Module Documentation to Inspect Architecture
 
-Một hệ thống Spring Modulith có thể chạy đúng chức năng nhưng dần hình thành **phụ thuộc chéo module**, công bố quá nhiều kiểu nội bộ hoặc tạo một vòng phụ thuộc khó nhận biết. Khi người phát triển chỉ xem code theo từng class, bức tranh về **module nào sở hữu chức năng, module nào đang phụ thuộc vào module nào** rất dễ bị bỏ sót.
+A Spring Modulith system can function properly while gradually accumulating **cross-module dependencies**, exposing too many internal types, or forming hard-to-spot dependency cycles. When developers only view code class by class, the bigger picture of **which module owns which functionality and which module depends on which** is easily lost.
 
-Spring Modulith cung cấp mô hình `ApplicationModules` cùng công cụ `org.springframework.modulith.docs.Documenter` để **sinh tài liệu kiến trúc từ cấu trúc ứng dụng**. Tài liệu được tạo tự động, đặc biệt là sơ đồ các application module và mô tả từng module, giúp nhóm phát triển quan sát, thảo luận và kiểm tra xem cấu trúc hiện tại còn phù hợp với thiết kế mong muốn hay không.
+Spring Modulith provides the `ApplicationModules` model alongside `org.springframework.modulith.docs.Documenter` to **generate architectural documentation from the application structure**. Automatically generated documentation—especially application module diagrams and per-module descriptions—helps the team inspect, discuss, and check whether the current structure still aligns with the intended design.
 
-Bài thuộc chương **Observability tests** của chương trình **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ xây dựng một ví dụ, sinh tài liệu module, đọc các đường phụ thuộc, kết hợp **`ApplicationModules.verify()`** làm quality gate, sau đó xác định vai trò bổ trợ của **`@ApplicationModuleTest`**, test sự kiện, cơ sở dữ liệu và tích hợp trong CI.
+This lesson belongs to the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** program. We will build an example, generate module documentation, read the dependency paths, combine **`ApplicationModules.verify()`** as a quality gate, and then clarify the complementary roles of **`@ApplicationModuleTest`**, event tests, database tests, and CI integration.
 
-> **Ghi nhớ ngay từ đầu:** Tài liệu được sinh tự động phản ánh **mô hình kiến trúc mà Spring Modulith nhận diện**, chứ không phải lời khẳng định mọi quyết định thiết kế đều đúng. **`Documenter` dùng để mô tả; `verify()` dùng để kiểm chứng các quy tắc cấu trúc; kiểm thử hành vi và quan sát runtime giải quyết các câu hỏi khác.**
+> **Keep in mind from the start:** Automatically generated documentation reflects **the architectural model that Spring Modulith detects**, not an assertion that every design decision is sound. **`Documenter` is for describing; `verify()` is for verifying structural rules; behavioral testing and runtime observability address different questions.**
 
-## 1. Vì sao nên sinh tài liệu thay vì chỉ vẽ sơ đồ thủ công?
+## 1. Why Generate Documentation Instead of Only Drawing Diagrams Manually?
 
-Giả sử ứng dụng có ba module `catalog`, `checkout` và `shipping`:
+Suppose an application has three modules: `catalog`, `checkout`, and `shipping`:
 
-- `catalog` quản lý sản phẩm, giá và dữ liệu sản phẩm.
-- `checkout` tạo đơn hàng, cần tra cứu báo giá từ `catalog`.
-- `shipping` chuẩn bị giao hàng khi nhận sự kiện đơn đã được tạo.
+- `catalog` manages products, pricing, and product data.
+- `checkout` creates orders and needs to look up quotes from `catalog`.
+- `shipping` prepares deliveries upon receiving an order-created event.
 
-Nhóm có thể vẽ sơ đồ ban đầu:
-
-```mermaid
-flowchart LR
-    C["catalog"] -->|API offers| O["checkout"]
-    O -->|sự kiện| S["shipping"]
-```
-
-Nhưng sơ đồ này dễ gây hiểu lầm về **hướng phụ thuộc mã nguồn**. Về kiến trúc tĩnh, `checkout` tham chiếu API của `catalog`; `shipping` tham chiếu **kiểu sự kiện do `checkout` công bố**. Do đó sơ đồ phụ thuộc compile-time đúng hơn là:
+The team might initially draw a diagram like this:
 
 ```mermaid
 flowchart LR
-    SHIPPING["shipping"] -->|"dùng checkout::events"| CHECKOUT["checkout"]
-    CHECKOUT -->|"dùng catalog::offers"| CATALOG["catalog"]
+    C["catalog"] -->|offers API| O["checkout"]
+    O -->|event| S["shipping"]
 ```
 
-Một sơ đồ nghiệp vụ “dòng thông tin đi từ đâu đến đâu” và sơ đồ “mã nguồn module nào phụ thuộc vào module nào” **không nhất thiết có mũi tên cùng chiều**. Đây là lý do tài liệu kiến trúc cần được tạo từ mô hình ứng dụng và có lời giải thích rõ ràng.
+However, this diagram easily causes confusion about **source-code dependency direction**. Statically, `checkout` references `catalog`'s API; `shipping` references **the event type exposed by `checkout`**. Therefore, a more accurate compile-time dependency diagram is:
 
-| Tài liệu thủ công | Tài liệu sinh từ `ApplicationModules` |
+```mermaid
+flowchart LR
+    SHIPPING["shipping"] -->|"uses checkout::events"| CHECKOUT["checkout"]
+    CHECKOUT -->|"uses catalog::offers"| CATALOG["catalog"]
+```
+
+A business-flow diagram showing "where information flows" and a diagram showing "which module's code depends on which module" **do not necessarily point in the same direction**. This is why architectural documentation should be generated from the application model and accompanied by clear explanations.
+
+| Manual documentation | Documentation generated from `ApplicationModules` |
 | --- | --- |
-| Thuận tiện khi trình bày mục tiêu hoặc kiến trúc mong muốn | Hữu ích khi phản ánh cấu trúc được phát hiện từ mã |
-| Có thể không cập nhật sau khi đổi package/import | Có thể tái tạo sau mỗi lần thay đổi |
-| Cho phép thêm ngữ cảnh nghiệp vụ không có trong mã | Gắn sát các application module và quan hệ phân tích được |
-| Không tự phát hiện phụ thuộc sai | Có thể kết hợp `verify()` và test để chặn phụ thuộc sai |
-| Vẫn cần người bảo trì | Vẫn cần review để xác nhận mô hình được phát hiện là **đúng ý đồ** |
+| Convenient for presenting goals or target architecture | Useful for reflecting the structure detected from code |
+| Can become stale after package/import changes | Can be regenerated after every change |
+| Allows adding business context absent from code | Closely tracks detected application modules and analyzed relationships |
+| Does not automatically catch invalid dependencies | Can be paired with `verify()` and tests to block invalid dependencies |
+| Still requires maintenance | Still requires review to confirm the detected model **matches design intent** |
 
-**Mục tiêu không phải loại bỏ mọi sơ đồ thủ công**, mà là dùng chúng cho phần giải thích nghiệp vụ và dùng tài liệu sinh tự động để đối chiếu với mã thực tế.
+**The goal is not to eliminate all manual diagrams**, but to use them for business explanations while using generated documentation to cross-check against actual code.
 
-## 2. `ApplicationModules`, `Documenter` và `verify()` đóng vai trò gì?
+## 2. What Roles Do `ApplicationModules`, `Documenter`, and `verify()` Play?
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng cần phân biệt:
+These concepts often appear together, so it helps to distinguish them:
 
-| Thành phần | Vai trò chính | Điều không bảo đảm |
+| Component | Primary role | What it does not guarantee |
 | --- | --- | --- |
-| `ApplicationModules.of(...)` | Khởi tạo mô hình application module từ lớp ứng dụng/cấu hình | Chưa kết luận các phụ thuộc hợp lệ |
-| `ApplicationModules.toString()` | Tạo mô tả văn bản để xem nhanh mô hình | Không tự trở thành một bài test kiến trúc |
-| `Documenter` | Sinh tài liệu trực quan, chẳng hạn sơ đồ PlantUML và tài liệu module theo phiên bản sử dụng | Không tự sửa quan hệ sai; không phải runtime tracer |
-| `ApplicationModules.verify()` | Kiểm tra các quy tắc cấu trúc như phụ thuộc vượt API, giới hạn và chu trình | Không chứng minh SQL, transaction, event hay logic nghiệp vụ đúng |
-| `@ApplicationModuleTest` | Kiểm thử bootstrap và hành vi của module trong Spring test context | Không thay thế `verify()` hoặc mô tả toàn bộ topology |
-| Test event/database/tích hợp | Kiểm chứng hành vi ở runtime và sự phối hợp thật | Không thay thế đánh giá ranh giới tĩnh |
+| `ApplicationModules.of(...)` | Initializes the application module model from the application/config class | Does not yet conclude that dependencies are valid |
+| `ApplicationModules.toString()` | Produces a textual description for quick model inspection | Does not itself act as an architecture test |
+| `Documenter` | Generates visual documentation, such as PlantUML diagrams and module docs depending on the version | Does not fix bad relationships; is not a runtime tracer |
+| `ApplicationModules.verify()` | Checks structural rules such as out-of-API dependencies, boundaries, and cycles | Does not prove SQL, transactions, events, or business logic are correct |
+| `@ApplicationModuleTest` | Tests module bootstrapping and behavior in a Spring test context | Does not replace `verify()` or full topology descriptions |
+| Event/database/integration tests | Verify runtime behavior and real collaboration | Do not replace static boundary evaluation |
 
-Thông thường, quy trình hợp lý là **dựng mô hình → kiểm chứng → sinh tài liệu → đọc và review → chạy các test hành vi**. Việc sinh tài liệu giúp quan sát; điều kiện `verify()` PASS mới làm test kiến trúc thành quality gate.
+Typically, a sound workflow is **build model → verify → generate docs → read and review → run behavioral tests**. Generating documentation enables observation; having `verify()` PASS is what turns the architecture test into a quality gate.
 
-## 3. Dựng một ứng dụng ví dụ có ranh giới rõ ràng
+## 3. Building a Sample Application with Clear Boundaries
 
-Giả sử lớp khởi động `ShopApplication` nằm ở `com.example.shop`. Theo quy ước phát hiện module mặc định, các package con trực tiếp có thể được nhận diện là application module:
+Suppose the startup class `ShopApplication` is in `com.example.shop`. Under default module detection conventions, direct subpackages may be detected as application modules:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
-├── catalog/                               ← module catalog
+├── catalog/                               ← catalog module
 │   ├── offers/
 │   │   ├── package-info.java             ← @NamedInterface("offers")
 │   │   ├── CatalogOffers.java
@@ -74,20 +74,20 @@ com.example.shop
 │   └── internal/
 │       ├── PriceRepository.java
 │       └── DefaultCatalogOffers.java
-├── checkout/                              ← module checkout
-│   ├── package-info.java                  ← dùng catalog::offers
+├── checkout/                              ← checkout module
+│   ├── package-info.java                  ← uses catalog::offers
 │   ├── CheckoutService.java
 │   ├── events/
 │   │   ├── package-info.java             ← @NamedInterface("events")
 │   │   └── OrderPlaced.java
 │   └── internal/
 │       └── OrderRepository.java
-└── shipping/                              ← module shipping
-    ├── package-info.java                  ← dùng checkout::events
+└── shipping/                              ← shipping module
+    ├── package-info.java                  ← uses checkout::events
     └── OrderPlacedListener.java
 ```
 
-Lớp khởi động:
+Startup class:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -105,20 +105,20 @@ public class ShopApplication {
 }
 ```
 
-### Module `catalog` công bố hợp đồng báo giá
+### Module `catalog` Exposes a Quote Contract
 
 File `catalog/offers/package-info.java`:
 
 ```java
 /**
- * Hợp đồng tra cứu báo giá dành cho các application module khác.
- * Không công bố repository hoặc entity lưu trữ.
+ * Quote lookup contract for other application modules.
+ * Does not expose repositories or persistence entities.
  */
 @org.springframework.modulith.NamedInterface("offers")
 package com.example.shop.catalog.offers;
 ```
 
-Hai kiểu API:
+Two API types:
 
 ```java
 // catalog/offers/OfferQuote.java
@@ -145,9 +145,9 @@ public interface CatalogOffers {
 }
 ```
 
-Phần `catalog.internal` hiện thực API và quản lý repository. Module khác không cần import repository để lấy giá.
+`catalog.internal` implements the API and manages the repository. Other modules do not need to import the repository to retrieve prices.
 
-### Module `checkout` chỉ dùng `catalog::offers`
+### Module `checkout` Uses Only `catalog::offers`
 
 File `checkout/package-info.java`:
 
@@ -158,7 +158,7 @@ File `checkout/package-info.java`:
 package com.example.shop.checkout;
 ```
 
-Ví dụ service:
+Example service:
 
 ```java
 // checkout/CheckoutService.java
@@ -184,14 +184,14 @@ public class CheckoutService {
 }
 ```
 
-### Module `checkout` công bố sự kiện cho `shipping`
+### Module `checkout` Exposes Events to `shipping`
 
-Tạo `checkout/events/package-info.java`:
+Create `checkout/events/package-info.java`:
 
 ```java
 /**
- * Các sự kiện nghiệp vụ của checkout dành cho module tích hợp.
- * Payload chỉ mang dữ liệu cần thiết; không trả entity.
+ * Business events from checkout for integrating modules.
+ * Payload carries only required data; does not return entities.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.checkout.events;
@@ -234,21 +234,21 @@ class OrderPlacedListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Khởi tạo công việc giao hàng bằng event.orderId().
-        // Trong hệ thống thật phải xử lý lặp, lỗi và giao dịch.
+        // Initialize shipping work using event.orderId().
+        // In a real system, handle retries, errors, and transactions.
     }
 }
 ```
 
-Đây là **mã minh họa quan hệ phụ thuộc**, không phải ứng dụng hoàn chỉnh: cần implementation `CatalogOffers`, logic tạo đơn/phát `OrderPlaced`, repository và môi trường Spring Test phù hợp khi kiểm thử hành vi.
+This is **code illustrating dependency relationships**, not a complete application: you need a `CatalogOffers` implementation, order-creation/event-publishing logic for `OrderPlaced`, repositories, and an appropriate Spring Test environment when testing behavior.
 
-**Hai quan hệ kiến trúc cần quan sát trên sơ đồ** là `checkout -> catalog` và `shipping -> checkout`. Các package `offers` và `events` là named interface, **không phải application module độc lập**.
+**The two architectural relationships to observe on the diagram** are `checkout -> catalog` and `shipping -> checkout`. The `offers` and `events` packages are named interfaces, **not standalone application modules**.
 
-## 4. Thêm công cụ sinh tài liệu vào test scope
+## 4. Adding the Documentation Tool to Test Scope
 
-Spring Modulith có mô-đun tài liệu `spring-modulith-docs`, cung cấp `org.springframework.modulith.docs.Documenter`. Trong một dự án đã quản lý phiên bản Spring Modulith bằng BOM hoặc cơ chế quản lý dependency, có thể thêm dependency vào test scope.
+Spring Modulith includes the `spring-modulith-docs` module, which provides `org.springframework.modulith.docs.Documenter`. In a project already managing Spring Modulith versions via a BOM or dependency management mechanism, you can add this dependency to test scope.
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -257,7 +257,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -267,13 +267,13 @@ Với Maven:
 </dependency>
 ```
 
-Đây là **đoạn cấu hình bổ sung**, không phải toàn bộ build file. Dự án cần Spring Modulith core, Spring Boot và JUnit phù hợp; phiên bản của các dependency phải được quản lý đồng bộ. Nếu không dùng BOM/dependency management, cần chỉ định phiên bản tương thích theo cấu hình thực tế.
+These are **additional configuration snippets**, not complete build files. The project needs Spring Modulith core, Spring Boot, and compatible JUnit; dependency versions must be managed consistently. If not using a BOM/dependency management, specify compatible versions matching your actual setup.
 
-Đặt Documenter trong phạm vi **test hoặc tác vụ sinh tài liệu** thường hợp lý hơn việc gắn logic tạo sơ đồ vào luồng request runtime của ứng dụng.
+Placing `Documenter` in **test scope or a documentation generation task** usually makes more sense than embedding diagram generation logic inside the application's runtime request flow.
 
-## 5. Sinh sơ đồ PlantUML từ `ApplicationModules`
+## 5. Generating PlantUML Diagrams from `ApplicationModules`
 
-Ví dụ JUnit dùng `Documenter`:
+JUnit example using `Documenter`:
 
 ```java
 // src/test/java/com/example/shop/ModulithDocumentationTest.java
@@ -290,11 +290,11 @@ class ModulithDocumentationTest {
         ApplicationModules modules =
                 ApplicationModules.of(ShopApplication.class);
 
-        // Kiểm chứng trước: không tạo cảm giác sơ đồ hợp lệ
-        // đồng nghĩa với ranh giới kiến trúc đã được xác nhận.
+        // Verify first: avoid creating the impression that a valid-looking
+        // diagram means architectural boundaries have been verified.
         modules.verify();
 
-        // Sơ đồ tổng quan các module.
+        // Module overview diagram.
         new Documenter(modules)
                 .writeModulesAsPlantUml()
                 .writeIndividualModulesAsPlantUml();
@@ -302,18 +302,18 @@ class ModulithDocumentationTest {
 }
 ```
 
-Các thao tác trong ví dụ mang ý nghĩa:
+The calls in the example mean:
 
-- `ApplicationModules.of(ShopApplication.class)` tạo mô hình từ ứng dụng.
-- `modules.verify()` xác nhận các quy tắc kiến trúc cơ bản trước khi tạo tài liệu.
-- `writeModulesAsPlantUml()` tạo **biểu diễn tổng quan quan hệ giữa các module** dưới dạng PlantUML.
-- `writeIndividualModulesAsPlantUml()` tạo biểu diễn tập trung vào **từng module**, hữu ích khi nhiều quan hệ khiến sơ đồ tổng quan quá dày đặc.
+- `ApplicationModules.of(ShopApplication.class)` creates the model from the application.
+- `modules.verify()` confirms baseline architectural rules before generating docs.
+- `writeModulesAsPlantUml()` creates an **overview representation of relationships between modules** in PlantUML format.
+- `writeIndividualModulesAsPlantUml()` creates representations focused on **individual modules**, useful when many relationships make the overview diagram too dense.
 
-Tùy phiên bản thư viện, Documenter còn hỗ trợ cách sinh tài liệu gộp hoặc tài liệu mô tả module (thường được gọi là **module canvas**). API và tùy chọn đầu ra cụ thể có thể thay đổi theo phiên bản; nên sử dụng Javadoc/reference của phiên bản đã khai báo trong build.
+Depending on the library version, `Documenter` also supports combined documentation generation or descriptive module docs (commonly called a **module canvas**). Specific APIs and output options may vary by version; consult the Javadoc/reference for the version declared in your build.
 
-### Biến thể sinh bộ tài liệu gộp
+### Variant for Combined Documentation Generation
 
-Một cách gọi khác thường được dùng với `Documenter`:
+Another commonly used invocation with `Documenter`:
 
 ```java
 @Test
@@ -327,22 +327,22 @@ void createsCompleteModuleDocumentation() {
 }
 ```
 
-Có thể dùng **một trong hai cách** phù hợp với mục tiêu: chỉ tạo sơ đồ theo phương thức tường minh hoặc dùng thao tác sinh bộ tài liệu tổng hợp. Không cần bắt buộc cả hai cùng chạy trong một bộ test nếu chúng tạo các hiện vật trùng lặp.
+You can use **whichever approach** fits your goal: generating only diagrams via explicit methods or calling the combined documentation method. You do not need to run both in the same test suite if they produce duplicate artifacts.
 
-**Lưu ý quan trọng về đầu ra:** tên file, đường dẫn sinh tài liệu mặc định và nội dung từng loại hiện vật phụ thuộc phiên bản Spring Modulith, tùy chọn Documenter và hệ thống build. Không nên tự ghi cứng một đường dẫn như thể đó là hợp đồng ổn định; hãy quan sát nơi Documenter thực sự ghi file trong project rồi cấu hình CI để lưu đúng thư mục.
+**Important note on outputs:** filenames, default output paths, and exact contents of each artifact depend on the Spring Modulith version, `Documenter` options, and build system. Do not hardcode a path as if it were a stable contract; observe where `Documenter` actually writes files in your project and configure CI to archive the right directory.
 
-## 6. Đọc sơ đồ sinh ra để kiểm tra kiến trúc
+## 6. Reading Generated Diagrams to Inspect Architecture
 
-### 6.1. Sơ đồ tổng quan trả lời câu hỏi nào?
+### 6.1. What Questions Does the Overview Diagram Answer?
 
-Sơ đồ module tổng quan giúp nhóm xem:
+The module overview diagram helps the team see:
 
-1. Spring Modulith đang **nhận diện những application module nào**.
-2. Mỗi module có **phụ thuộc tĩnh tới module nào** theo phần mô hình được biểu diễn.
-3. Mô hình có xuất hiện **phụ thuộc ngược**, **chu trình** hoặc một module kết nối tới quá nhiều module khác không.
-4. Những vùng nào cần soi kỹ bằng sơ đồ riêng và mã nguồn.
+1. Which **application modules** Spring Modulith is detecting.
+2. Which modules each module **statically depends on** according to the modeled representation.
+3. Whether the model exhibits **reverse dependencies**, **cycles**, or a module connecting to too many other modules.
+4. Which areas need closer inspection via individual diagrams and source code.
 
-Với ứng dụng ví dụ, hướng phụ thuộc mong muốn là:
+For our sample application, the intended dependency directions are:
 
 ```mermaid
 flowchart LR
@@ -350,53 +350,53 @@ flowchart LR
     CHECKOUT -->|"catalog::offers"| CATALOG["catalog"]
 ```
 
-**Đây là sơ đồ kỳ vọng về mặt kiến trúc**, không phải ảnh chụp chính xác từ PlantUML được sinh trong một project đã chạy. Sơ đồ thực tế có thể hiển thị các thành phần và nhãn khác, tùy mô hình nhận diện và tùy chọn hiển thị.
+**This is the expected architectural diagram**, not a verbatim snapshot of PlantUML generated from a specific running project. The actual diagram may show different components and labels depending on the detected model and display options.
 
-Cách đọc hữu ích là mô tả mỗi mũi tên thành một câu: “`checkout` biết đến API báo giá của `catalog`”; “`shipping` biết đến kiểu sự kiện của `checkout`”. Sau đó hỏi **vì sao quan hệ đó cần thiết**, nó có phù hợp với quyền hạn `allowedDependencies` không, và nó có làm module sở hữu mất khả năng refactor độc lập không.
+A helpful reading technique is to verbalize each arrow as a sentence: "`checkout` knows about `catalog`'s quote API"; "`shipping` knows about `checkout`'s event type." Then ask **why that relationship is necessary**, whether it aligns with `allowedDependencies`, and whether it prevents the owning module from refactoring independently.
 
-### 6.2. Sơ đồ từng module hữu ích khi nào?
+### 6.2. When Are Per-Module Diagrams Useful?
 
-Khi ứng dụng có nhiều module, một sơ đồ tổng quan có thể trở thành “mạng nhện”. Sơ đồ dành riêng cho `checkout` giúp tập trung vào:
+When an application has many modules, an overview diagram can turn into a "spiderweb." A dedicated diagram for `checkout` helps focus on:
 
-- Những module `checkout` đang sử dụng.
-- Những module đang phụ thuộc vào `checkout`.
-- Bề mặt API công bố mà nhóm cần bảo trì, kết hợp với thông tin package và annotation.
-- Tác động tiềm năng nếu đổi tên interface hoặc chuyển vị trí một kiểu public.
+- Which modules `checkout` uses.
+- Which modules depend on `checkout`.
+- The exposed API surface the team must maintain, combined with package and annotation details.
+- Potential impact if an interface is renamed or a public type is moved.
 
-Không nên giả định sơ đồ riêng **luôn tự hiển thị mọi method, mọi class và mọi annotation**. Nếu cần trả lời một câu hỏi ở mức kiểu Java, hãy đọc package source và sử dụng phép kiểm tra/API phù hợp thay vì suy đoán từ phần trình bày.
+Do not assume a per-module diagram **automatically displays every method, class, and annotation**. If you need to answer a Java-type-level question, read the package source and use appropriate checks/APIs instead of guessing from the diagram rendering.
 
-### 6.3. Module canvas bổ sung điều gì?
+### 6.3. What Does a Module Canvas Add?
 
-Một số khả năng tài liệu của Spring Modulith mô tả mỗi application module như một **module canvas**: giúp tập hợp những thông tin mà người phát triển cần khi tìm hiểu module và các điểm tích hợp của nó. Tùy phiên bản và cấu hình, các phần mô tả có thể liên quan tới giao diện cung cấp, phụ thuộc tới module khác, các thành phần Spring được nhận diện và sự kiện.
+Some documentation capabilities of Spring Modulith describe each application module as a **module canvas**: aggregating information developers need when exploring a module and its integration points. Depending on version and configuration, sections may cover exposed interfaces, dependencies on other modules, detected Spring components, and events.
 
-Dùng module canvas như **mục lục để điều tra**, không coi sự hiện diện của một bean hoặc event trong tài liệu là bằng chứng rằng bean đã khởi tạo thành công hay event đã thực sự được phát ở runtime.
+Use the module canvas as an **index for investigation**; do not treat the presence of a bean or event in documentation as proof that the bean initialized successfully or that the event was actually published at runtime.
 
-| Tầng tài liệu | Câu hỏi nên hỏi |
+| Documentation layer | Questions to ask |
 | --- | --- |
-| Toàn ứng dụng | Các module lớn và chiều phụ thuộc có phù hợp thiết kế không? |
-| Từng module | Module này nhận phụ thuộc từ ai và đang dùng những module nào? |
-| API/module canvas | Phần API công bố và các điểm tích hợp có dễ hiểu, đủ tối thiểu không? |
-| Mã và JavaDoc | Chính xác class/method/DTO nào thuộc hợp đồng, với ngữ nghĩa gì? |
-| Test kiến trúc/hành vi | Những quy tắc và hành vi nào đã được kiểm chứng thực sự? |
+| Whole application | Do major modules and dependency directions match the design? |
+| Individual module | Who depends on this module and which modules does it use? |
+| API/module canvas | Are the exposed API and integration points easy to understand and minimal? |
+| Code and JavaDoc | Exactly which classes/methods/DTOs belong to the contract, and with what semantics? |
+| Architecture/behavior tests | Which rules and behaviors have actually been verified? |
 
-## 7. Quan sát cấu trúc không đồng nghĩa với kiểm chứng hợp lệ
+## 7. Observing Structure Is Not the Same as Validating Rules
 
-`Documenter` và `ApplicationModules.verify()` xử lý **hai nhiệm vụ khác nhau**:
+`Documenter` and `ApplicationModules.verify()` handle **two different responsibilities**:
 
 ```mermaid
 flowchart TD
-    SOURCE["Mã nguồn + package + annotation"] --> MODEL["ApplicationModules"]
-    MODEL --> VERIFY["verify(): kiểm tra quy tắc"]
-    MODEL --> DOCS["Documenter: sinh mô tả và sơ đồ"]
+    SOURCE["Source code + packages + annotations"] --> MODEL["ApplicationModules"]
+    MODEL --> VERIFY["verify(): check rules"]
+    MODEL --> DOCS["Documenter: generate descriptions and diagrams"]
     VERIFY --> GATE["JUnit / CI quality gate"]
-    DOCS --> REVIEW["Code review / onboarding / phân tích thay đổi"]
-    REVIEW --> CHANGE["Đề xuất điều chỉnh kiến trúc"]
+    DOCS --> REVIEW["Code review / onboarding / change analysis"]
+    REVIEW --> CHANGE["Propose architectural adjustments"]
     CHANGE -.-> SOURCE
 ```
 
-Một sơ đồ có thể hiển thị đường phụ thuộc không mong muốn nhưng **không tự ngăn commit**. Ngược lại, `verify()` trả về kết quả kiểm chứng có thể làm JUnit thất bại khi gặp vi phạm.
+A diagram can display an unintended dependency path, yet **it does not block a commit on its own**. Conversely, `verify()` produces a verification outcome that can fail a JUnit test on violations.
 
-Đặt test kiến trúc riêng giúp người phát triển hiểu rõ đâu là điều kiện bắt buộc:
+Separating the architecture test makes mandatory conditions clear to developers:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -414,83 +414,83 @@ class ModulithArchitectureTest {
 }
 ```
 
-Trong các quy tắc cốt lõi, phép kiểm chứng có thể phát hiện:
+Among core rules, verification can detect:
 
-- Các quan hệ phụ thuộc tạo chu trình giữa application module.
-- Module ngoài sử dụng kiểu không thuộc API đã công bố của **closed module**.
-- Phụ thuộc của module tiêu thụ vượt danh sách `allowedDependencies`.
+- Dependency relationships creating cycles between application modules.
+- External modules using types outside the exposed API of a **closed module**.
+- Consumer module dependencies exceeding the `allowedDependencies` list.
 
-**Một giới hạn quan trọng:** `verify()` kiểm chứng theo những quy tắc **đã được biểu diễn**. Nếu một repository bị chuyển vào package công bố hoặc `allowedDependencies` bị nới quá rộng, mô hình có thể vẫn hợp lệ về mặt quy tắc nhưng **không còn phù hợp với ý đồ thiết kế**. Vì vậy, review sơ đồ và bề mặt API vẫn cần thiết.
+**An important limitation:** `verify()` checks against **the rules that have been declared**. If a repository is moved into an exposed package or `allowedDependencies` is broadened too far, the model may remain rule-compliant while **no longer matching design intent**. Thus, reviewing diagrams and the API surface remains essential.
 
-## 8. Bộ thí nghiệm dùng tài liệu để phát hiện “kiến trúc bị trôi”
+## 8. Experiment Suite Using Documentation to Detect "Architectural Drift"
 
-Giữ một bản baseline hợp lệ, sau đó tạo từng thay đổi tạm thời để học cách đọc sơ đồ và diễn giải test:
+Keep a valid baseline, then make temporary changes one by one to practice reading diagrams and interpreting tests:
 
-| Thí nghiệm | Thay đổi | Điều nên quan sát trong tài liệu | Kỳ vọng với `verify()` |
+| Experiment | Change | What to observe in documentation | Expected `verify()` result |
 | --- | --- | --- | --- |
-| **A — Baseline** | `checkout` dùng `catalog::offers`; `shipping` dùng `checkout::events` | Hướng phụ thuộc phù hợp thiết kế | **PASS** nếu toàn bộ mô hình hợp lệ |
-| **B — Đi tắt vào internal** | `checkout` tham chiếu kiểu public ở `catalog.internal` | Vẫn thấy quan hệ giữa hai module; cần soi mức API trong mã | **FAIL** do dùng phần không công bố |
-| **C — Sai named interface** | `checkout` dùng một kiểu `catalog::events`, chưa được cho phép | Có thể vẫn là cùng cặp module trên sơ đồ tổng quan | **FAIL** do vượt `allowedDependencies` |
-| **D — Chu trình** | Thêm quan hệ `catalog -> checkout` khi đã có `checkout -> catalog` | Sơ đồ có thể bộc lộ hai chiều | **FAIL** do phụ thuộc vòng |
-| **E — Đổi tên interface lệch quyền** | Đổi `@NamedInterface("offers")` thành `"pricing"`, không cập nhật `checkout` | Mô hình và metadata API thay đổi; không nhất thiết có mũi tên mới | **FAIL** do quyền không còn khớp |
-| **F — Đặt sai package** | Chuyển một class `checkout` vào package `catalog.internal` | Module sở hữu class bị nhận diện khác dự kiến | **Phụ thuộc quy tắc**; cần review |
-| **G — Công bố quá rộng** | Chuyển repository vào package `catalog.offers` | Tên module có thể không đổi, sơ đồ vẫn nhìn “đẹp” | Có thể **PASS**; cần review API |
-| **H — Sai dữ liệu** | `CatalogOffers` trả giá sai nhưng vẫn dùng đúng API | Sơ đồ cấu trúc có thể không đổi | Có thể **PASS**; test hành vi phải phát hiện |
+| **A — Baseline** | `checkout` uses `catalog::offers`; `shipping` uses `checkout::events` | Dependency directions match design | **PASS** if entire model is valid |
+| **B — Shortcut into internal** | `checkout` references a public type in `catalog.internal` | Relationship between the two modules still appears; must inspect API level in code | **FAIL** for using unexposed part |
+| **C — Wrong named interface** | `checkout` uses a `catalog::events` type without permission | May still show the same module pair on the overview diagram | **FAIL** for exceeding `allowedDependencies` |
+| **D — Cycle** | Add `catalog -> checkout` when `checkout -> catalog` already exists | Diagram may reveal bidirectional link | **FAIL** due to cyclic dependency |
+| **E — Interface rename mismatch** | Rename `@NamedInterface("offers")` to `"pricing"` without updating `checkout` | Model and API metadata change; may not show a new arrow | **FAIL** due to mismatched permission |
+| **F — Wrong package placement** | Move a `checkout` class into `catalog.internal` | Owning module for the class is detected differently than expected | **Depends on rules**; needs review |
+| **G — Overly broad exposure** | Move repository into `catalog.offers` | Module names may stay the same, diagram still looks "clean" | May **PASS**; needs API review |
+| **H — Wrong data** | `CatalogOffers` returns wrong price while using the right API | Structure diagram may look unchanged | May **PASS**; behavior tests must catch it |
 
-Các kết quả này là **kỳ vọng của bài thực hành**, không phải khẳng định đã chạy test trên dự án cụ thể. Từng sơ đồ sinh ra có thể khác tùy phiên bản và cấu hình.
+These outcomes are **exercise expectations**, not claims of having run tests on a specific repository. Individual generated diagrams may vary by version and configuration.
 
-### Thí nghiệm phụ thuộc sai nhưng Java vẫn biên dịch
+### Experimenting with Invalid Dependencies While Java Still Compiles
 
-Nếu class `DefaultCatalogOffers` ở `catalog.internal` là package-private, `checkout` không thể import nó; lỗi biên dịch Java xảy ra trước khi Spring Modulith kiểm tra kiến trúc. Để kiểm tra riêng ranh giới của Modulith, dùng **một kiểu public giả lập** trong `catalog.internal` và thật sự tham chiếu kiểu đó từ field hoặc method của `checkout`. Một dòng `import` không sử dụng chưa chắc tạo được phụ thuộc mà công cụ phân tích nhìn thấy trong bytecode.
+If `DefaultCatalogOffers` in `catalog.internal` is package-private, `checkout` cannot import it; a Java compilation error occurs before Spring Modulith checks architecture. To test Modulith's boundary checks in isolation, use **a dummy public type** inside `catalog.internal` and actually reference it from a field or method in `checkout`. An unused `import` statement might not create a dependency visible to bytecode analysis.
 
-Sau thí nghiệm, xóa mã cố tình sai và chạy lại cả test kiến trúc lẫn tài liệu để khôi phục baseline.
+After the experiment, remove the intentionally faulty code and re-run both architecture tests and documentation generation to restore the baseline.
 
-### Vì sao tài liệu hữu ích dù không luôn cho thấy sai phạm?
+### Why Is Documentation Useful Even When It Does Not Always Show Violations?
 
-Một đường `checkout -> catalog` có thể xuất hiện trong cả hai trường hợp:
+A `checkout -> catalog` edge can appear in both cases:
 
-- `checkout` dùng đúng `CatalogOffers`.
-- `checkout` dùng sai `catalog.internal.PriceRepository`.
+- `checkout` properly uses `CatalogOffers`.
+- `checkout` improperly uses `catalog.internal.PriceRepository`.
 
-Nhìn ở **mức module**, cả hai có cùng hướng phụ thuộc. Phần sai nằm ở **API cụ thể được sử dụng**. Vì vậy, sơ đồ tổng quan giúp định vị quan hệ cần xem, nhưng **`verify()` và việc đọc kiểu phụ thuộc** mới phân biệt hợp lệ và không hợp lệ.
+Viewed at the **module level**, both have the same dependency direction. The error lies in **the specific API being used**. Therefore, the overview diagram helps locate relationships to examine, while **`verify()` and reading the referenced types** distinguish valid from invalid usage.
 
-## 9. Kiểm tra sự thay đổi tài liệu trong pull request
+## 9. Checking Documentation Diffs in Pull Requests
 
-Một bản sinh tài liệu có thể cho thấy các thay đổi khó nhận ra khi chỉ đọc diff Java:
+Regenerating documentation can surface changes that are hard to notice when reading Java diffs alone:
 
-- Một application module mới xuất hiện sau khi thêm package cấp cao.
-- Quan hệ phụ thuộc đổi chiều hoặc thêm module tiêu thụ mới.
-- Một module vốn ít phụ thuộc trở thành điểm nối của nhiều module khác.
-- Một module bị phân chia/gộp lại do thay cấu hình phát hiện.
-- Named interface hoặc quyền tiêu thụ bị đổi tên, cần đối chiếu với các module liên quan.
+- A new application module appears after adding a top-level package.
+- A dependency direction flips or a new consumer module is added.
+- A previously low-coupling module becomes a hub connecting many modules.
+- A module splits or merges due to detection configuration changes.
+- A named interface or consumer permission is renamed, requiring cross-checks with related modules.
 
-Cách tổ chức review hiệu quả:
+An effective review workflow:
 
-1. **Sinh lại tài liệu** ở trạng thái mã của pull request, không dùng hình vẽ cũ.
-2. **Đọc sơ đồ tổng quan** để nhận ra module và đường phụ thuộc mới.
-3. **Đọc sơ đồ theo module** với những module bị thay đổi.
-4. **Đối chiếu ý đồ nghiệp vụ**: module mới có một trách nhiệm rõ ràng không? Phụ thuộc mới có cần thiết không?
-5. **Kiểm chứng hợp đồng**: named interface, kiểu public và `allowedDependencies` có được thiết kế hẹp và đồng bộ không?
-6. **Chạy `verify()` và test hành vi** để bảo vệ các thuộc tính mà tài liệu không chứng minh.
+1. **Regenerate documentation** at the pull request's code state rather than relying on old diagrams.
+2. **Read the overview diagram** to spot new modules and dependency edges.
+3. **Read per-module diagrams** for modified modules.
+4. **Cross-check business intent:** does the new module have a single clear responsibility? Is the new dependency necessary?
+5. **Verify contracts:** are named interfaces, public types, and `allowedDependencies` kept narrow and synchronized?
+6. **Run `verify()` and behavior tests** to guard properties that documentation does not prove.
 
-**Không nên dùng snapshot nguyên văn mọi dòng PlantUML/AsciiDoc làm tiêu chí duy nhất để chặn PR.** Thứ tự hoặc cấu trúc trình bày có thể thay đổi giữa các phiên bản công cụ; một thay đổi biểu diễn không nhất thiết là lỗi kiến trúc. Nếu cần kiểm tra các bất biến riêng, hãy dùng các assertion được thiết kế cho mô hình hoặc bộ kiểm tra kiến trúc chuyên biệt.
+**Do not use verbatim line-by-line snapshots of PlantUML/AsciiDoc as the sole criterion to block PRs.** Ordering or rendering structure may change across tool versions; a formatting change is not necessarily an architectural error. If custom invariants must be enforced, use assertions designed for the model or dedicated architecture checks.
 
-### Ví dụ biên bản review ngắn
+### Short Review Checklist Example
 
-| Câu hỏi | Câu trả lời cần có trước khi hợp nhất |
+| Question | Answer required before merging |
 | --- | --- |
-| Có application module mới không? | Tên và trách nhiệm được đồng ý, không phải package phát sinh vô tình |
-| Có mũi tên phụ thuộc mới không? | Giải thích vì sao module tiêu thụ cần API của module cung cấp |
-| Phụ thuộc có đi vào internal không? | Không; test `verify()` bảo vệ ranh giới |
-| Có API mới được công bố không? | Chữ ký, DTO và JavaDoc đã được kiểm tra |
-| Có sự kiện tích hợp mới không? | Event payload, thời điểm phát, listener và khả năng retry được test |
-| CI có tái tạo tài liệu không? | Có bước rõ ràng, artifact được tìm thấy và người review có thể truy cập khi cần |
+| Any new application module? | Name and responsibility agreed upon, not an accidental package |
+| Any new dependency arrow? | Explanation of why the consuming module needs the provider's API |
+| Does any dependency reach into internal? | No; `verify()` test guards the boundary |
+| Any newly exposed API? | Signatures, DTOs, and JavaDoc reviewed |
+| Any new integration event? | Event payload, emission timing, listeners, and retry behavior tested |
+| Does CI regenerate docs? | Clear step exists, artifacts are located, and reviewers can access them when needed |
 
-## 10. Kết hợp tài liệu với `@ApplicationModuleTest` để kiểm tra hành vi
+## 10. Combining Documentation with `@ApplicationModuleTest` to Verify Behavior
 
-Sơ đồ chỉ phản ánh các module và phụ thuộc tĩnh. Nó không xác nhận Spring đã tạo đúng bean hay một lời gọi có trả đúng dữ liệu không.
+Diagrams only reflect modules and static dependencies. They do not confirm that Spring creates the expected beans or that a call returns the right data.
 
-Một bài test của module `catalog` có thể dùng API công khai:
+A test for the `catalog` module can exercise the public API:
 
 ```java
 // src/test/java/com/example/shop/catalog/CatalogModuleTest.java
@@ -516,178 +516,178 @@ class CatalogModuleTest {
 }
 ```
 
-Đây là **test khởi tạo/wiring**, chưa chứng minh báo giá chính xác. Trong một dự án thật, nên thêm kiểm thử `findBySku` cho SKU tồn tại/không tồn tại, giá trị tiền, quy tắc làm tròn và đầu vào không hợp lệ.
+This is a **bootstrap/wiring test**; it does not yet prove quotes are accurate. In a real project, add tests for `findBySku` with existing/missing SKUs, monetary values, rounding rules, and invalid inputs.
 
-Nếu implementation dùng database, cần datasource và dữ liệu test phù hợp. Khi ứng dụng thay repository, tài liệu module vẫn có thể gần như không đổi — **đó có thể là một dấu hiệu tốt** vì ranh giới công khai ổn định — nhưng các test persistence vẫn phải chạy.
+If the implementation uses a database, provide a datasource and appropriate test data. When the application swaps repositories, module documentation may remain nearly unchanged—**which can be a good sign** because the public boundary stayed stable—yet persistence tests must still run.
 
-### Sự kiện: sơ đồ đúng vẫn có thể xử lý sai
+### Events: A Clean Diagram Can Still Misbehave
 
-Tương tự, sơ đồ có thể xác nhận `shipping` chỉ tham chiếu kiểu `OrderPlaced` thuộc `checkout::events`. Tuy nhiên, vẫn cần kiểm tra:
+Similarly, a diagram may confirm that `shipping` only references `OrderPlaced` in `checkout::events`. Nevertheless, you still need to check:
 
-| Câu hỏi sự kiện | Phép kiểm tra thích hợp |
+| Event question | Appropriate check |
 | --- | --- |
-| `checkout` có thực sự phát `OrderPlaced` khi tạo đơn thành công không? | Producer/event test |
-| Payload `orderId` và `occurredAt` có đúng không? | Contract test cho event |
-| Listener `shipping` có xử lý đúng khi event đến không? | `@ApplicationModuleTest`/integration test |
-| Event có thể bị xử lý lặp mà không tạo giao hàng trùng không? | Test idempotency |
-| Event được xử lý tại thời điểm transaction phù hợp không? | Test transaction/event integration |
-| Module nghe event có quyền tham chiếu đúng không? | `ApplicationModules.verify()` |
+| Does `checkout` actually publish `OrderPlaced` when an order succeeds? | Producer/event test |
+| Are the `orderId` and `occurredAt` payloads accurate? | Event contract test |
+| Does the `shipping` listener process the event properly on arrival? | `@ApplicationModuleTest`/integration test |
+| Can the event be reprocessed without creating duplicate shipments? | Idempotency test |
+| Is the event handled at the right transactional boundary? | Transaction/event integration test |
+| Does the listening module have proper reference permissions? | `ApplicationModules.verify()` |
 
-Trong Spring Modulith, một listener gắn `@ApplicationModuleListener` có các đặc điểm xử lý sự kiện cần hiểu theo phiên bản đang sử dụng. Không thể suy ra cơ chế xử lý, độ bền hoặc thứ tự giao nhận chỉ bằng việc nhìn mũi tên trên sơ đồ.
+In Spring Modulith, listeners annotated with `@ApplicationModuleListener` have event-handling semantics that must be understood for your version. Processing mechanics, durability, or delivery ordering cannot be deduced simply by looking at an arrow on a diagram.
 
-## 11. Mối quan hệ với kiểm thử database và tích hợp
+## 11. Relationship with Database and Integration Testing
 
-Khi mô hình kiến trúc được sinh ra từ code, các package nội bộ và ứng dụng thực tế vẫn có thể phát triển nhanh:
+While the architectural model is generated from code, internal packages and the real application can evolve rapidly:
 
-- `catalog` chuyển từ in-memory sang JPA.
-- `checkout` thêm transaction và logic lưu đơn.
-- `shipping` gọi dịch vụ vận chuyển ngoài hoặc lưu tiến trình giao hàng.
+- `catalog` moves from in-memory to JPA.
+- `checkout` adds transactions and order-persistence logic.
+- `shipping` calls an external carrier service or persists delivery progress.
 
-Những thay đổi này có thể giữ nguyên **các mũi tên kiến trúc hợp lệ** nhưng phát sinh nhiều loại hồi quy runtime:
+These changes can preserve **valid architectural arrows** while introducing numerous runtime regressions:
 
-| Rủi ro | Dấu hiệu ở tài liệu | Kiểm thử cần thêm |
+| Risk | Visibility in documentation | Additional testing needed |
 | --- | --- | --- |
-| Trả sai giá từ repository | Không nhất thiết thấy | Test database/producer contract |
-| Transaction tạo đơn bị rollback sai | Không thể suy ra từ sơ đồ | Integration/transaction test |
-| Bean `CatalogOffers` không có implementation | Không được tài liệu chứng minh | `@ApplicationModuleTest` hoặc `@SpringBootTest` |
-| Event đúng kiểu nhưng phát sai thời điểm | Không được tài liệu chứng minh | Event/transaction test |
-| `shipping` tham chiếu trực tiếp `checkout.internal` | Có thể vẫn là cùng đường phụ thuộc module | `verify()` |
-| Một kiểu JPA entity lọt vào API công khai | Sơ đồ tổng quan có thể không phản ánh đủ | API signature review/test |
+| Wrong price returned from repository | Not necessarily visible | Database/producer contract test |
+| Order creation transaction rolls back incorrectly | Cannot be inferred from diagram | Integration/transaction test |
+| `CatalogOffers` bean lacks an implementation | Not proven by documentation | `@ApplicationModuleTest` or `@SpringBootTest` |
+| Right event type emitted at wrong time | Not proven by documentation | Event/transaction test |
+| `shipping` directly references `checkout.internal` | May still show the same module edge | `verify()` |
+| A JPA entity type leaks into public API | Overview diagram may not reflect enough detail | API signature review/test |
 
-Vì vậy, cần duy trì một **kim tự tháp bằng chứng**: sơ đồ giúp quan sát topology; `verify()` bảo vệ quy tắc; test module và test tích hợp xác nhận hành vi; observability runtime hỗ trợ chẩn đoán những luồng thật đang chạy.
+Thus, maintain an **evidence pyramid**: diagrams observe topology; `verify()` enforces rules; module and integration tests confirm behavior; runtime observability helps diagnose live execution flows.
 
-## 12. Tích hợp sinh tài liệu vào CI mà không nhầm với quality gate
+## 12. Integrating Doc Generation into CI Without Confusing It with a Quality Gate
 
-Một workflow thực tế nên tách ý nghĩa của **sinh hiện vật** và **kiểm tra PASS/FAIL**.
+A practical workflow should separate **artifact generation** from **PASS/FAIL checks**.
 
-Ví dụ chạy JUnit tests với Gradle:
+Example running JUnit tests with Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 mvn test
 ```
 
-Nếu muốn chỉ chạy bài test sinh tài liệu trong quá trình phát triển, có thể dùng bộ lọc test phù hợp với công cụ build, ví dụ với Gradle:
+If you want to run only the documentation generation test during development, use your build tool's test filter, for example with Gradle:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModulithDocumentationTest'
 ```
 
-Với Maven Surefire:
+With Maven Surefire:
 
 ```bash
 mvn -Dtest=ModulithDocumentationTest test
 ```
 
-Việc lọc test chỉ giúp xem tài liệu nhanh; **pipeline chính vẫn phải chạy các bài test kiến trúc và hành vi bắt buộc**. Nếu test tạo tài liệu đã gọi `modules.verify()` thì nó cũng có thể fail do kiến trúc, nhưng nên có test `ModulithArchitectureTest` độc lập để ý nghĩa quality gate luôn rõ ràng.
+Test filtering only helps preview docs quickly; **the main pipeline must still run mandatory architecture and behavior tests**. If the documentation test calls `modules.verify()`, it can also fail on architectural issues, but keeping a standalone `ModulithArchitectureTest` keeps the quality gate's intent unmistakable.
 
-### Quy trình CI đề xuất
+### Recommended CI Workflow
 
 ```mermaid
 flowchart TD
-    PR["Pull request"] --> COMPILE["Biên dịch"]
+    PR["Pull request"] --> COMPILE["Compile"]
     COMPILE --> ARCH["Architecture test: verify()"]
     ARCH --> TESTS["Module / event / database / integration tests"]
-    TESTS --> DOC["Sinh sơ đồ và tài liệu module"]
-    DOC --> ARTIFACT["Lưu tài liệu như CI artifact"]
-    ARTIFACT --> REVIEW["Người review đối chiếu kiến trúc"]
+    TESTS --> DOC["Generate diagrams and module documentation"]
+    DOC --> ARTIFACT["Save documentation as CI artifact"]
+    ARTIFACT --> REVIEW["Reviewers cross-check architecture"]
 ```
 
-**Gợi ý triển khai:**
+**Implementation tips:**
 
-1. Cài dependency `spring-modulith-docs` trong phạm vi phù hợp.
-2. Tạo JUnit test hoặc tác vụ sinh tài liệu rõ tên, sử dụng `Documenter`.
-3. Cho test kiến trúc `verify()` chạy ở mỗi PR, đảm bảo lỗi gây **non-zero exit**.
-4. Chạy các test module, event, database/tích hợp theo cấu hình dự án; lưu ý một lệnh `test` chưa chắc đã bao gồm những integration test nằm ở task/plugin riêng.
-5. Sau khi sinh tài liệu, xác minh các file đầu ra thực sự được tạo tại vị trí **đã quan sát hoặc cấu hình**, rồi đưa thư mục đó vào cơ chế upload artifact của CI.
-6. Trong review, so sánh ý đồ thiết kế với sơ đồ/module canvas mới; yêu cầu giải thích đối với phụ thuộc hoặc API mới.
-7. Không tự động commit file sinh ra vào repository nếu chưa có quy ước rõ ràng. Có thể dùng artifact từ CI để tránh diff lớn không cần thiết; nếu team chọn commit tài liệu, cần cơ chế tái tạo nhất quán.
+1. Add the `spring-modulith-docs` dependency in the appropriate scope.
+2. Create a clearly named JUnit test or documentation generation task using `Documenter`.
+3. Run the `verify()` architecture test on every PR, ensuring failures produce a **non-zero exit**.
+4. Run module, event, and database/integration tests per project configuration; note that a single `test` command might not include integration tests placed in separate tasks/plugins.
+5. After generating docs, verify that output files are actually created at the **observed or configured** path, then pass that directory to CI's artifact upload step.
+6. During review, compare design intent against the new diagrams/module canvas; require justification for new dependencies or APIs.
+7. Do not auto-commit generated files to the repository without a clear convention. You can use CI artifacts to avoid noisy diffs; if the team chooses to commit docs, establish a consistent regeneration mechanism.
 
-Lưu ý: mã Java gọi `Documenter` **không tự tải lên** CI artifact hoặc tự cấp quyền truy cập tài liệu; bước lưu/trình bày là trách nhiệm của pipeline. Ngoài ra, sơ đồ có thể chứa tên class/package nội bộ, nên áp dụng chính sách lưu trữ/phân quyền phù hợp.
+Note: Java code invoking `Documenter` **does not automatically upload** CI artifacts or grant access to docs; storing and publishing them is the pipeline's responsibility. Additionally, diagrams may contain internal class/package names, so apply appropriate storage and access-control policies.
 
-### Vì sao không dùng tài liệu như bằng chứng duy nhất?
+### Why Not Use Documentation as Sole Evidence?
 
-Giả sử một PR chuyển `PriceRepository` từ `catalog.internal` sang chính `catalog.offers`. Tài liệu có thể vẫn thể hiện đúng các module và chiều phụ thuộc. `verify()` cũng có thể PASS vì repository đã nằm trong API được công bố. Nhưng **đây là thay đổi làm lộ chi tiết lưu trữ**; chỉ code review hoặc một bài kiểm tra bề mặt API có yêu cầu rõ mới giúp chặn.
+Suppose a PR moves `PriceRepository` from `catalog.internal` directly into `catalog.offers`. Documentation might still show the right modules and dependency directions. `verify()` might also PASS because the repository now sits inside the exposed API. Yet **this change exposes persistence internals**; only code review or an explicit API-surface check can stop it.
 
-Vì vậy, tài liệu được tạo tự động là **công cụ thảo luận và quan sát**, không phải “giấy phép” để mở rộng API tùy ý.
+Hence, automatically generated documentation is **a discussion and observation tool**, not a "blank check" to expand APIs arbitrarily.
 
-## 13. Các lỗi thường gặp khi sinh và đọc tài liệu module
+## 13. Common Pitfalls When Generating and Reading Module Docs
 
-**1. Chỉ chạy `Documenter`, không chạy `verify()`.** Hệ thống vẫn có thể tạo sơ đồ khi có phụ thuộc không hợp lệ. Phải giữ bài test kiến trúc làm gate rõ ràng.
+**1. Running `Documenter` without running `verify()`.** The system can still generate diagrams when invalid dependencies exist. Keep architecture tests as an explicit gate.
 
-**2. Nhầm mũi tên nghiệp vụ với mũi tên phụ thuộc mã nguồn.** Sự kiện có thể đi từ `checkout` sang `shipping`, nhưng dependency Java của listener thường là `shipping` đến kiểu event công bố bởi `checkout`.
+**2. Confusing business arrows with source-code dependency arrows.** Events may flow from `checkout` to `shipping`, while the listener's Java dependency points from `shipping` to the event type exposed by `checkout`.
 
-**3. Hiểu một named interface là một application module riêng.** `catalog.offers` vẫn thuộc module `catalog`; chú thích `@NamedInterface` chỉ công bố một nhóm kiểu API.
+**3. Treating a named interface as a separate application module.** `catalog.offers` still belongs to the `catalog` module; `@NamedInterface` only exposes a group of API types.
 
-**4. Ghi cứng đường dẫn và tên file sinh ra mà chưa xác minh.** Vị trí và cách đặt tên đầu ra thay đổi theo phiên bản/cấu hình build; trước khi upload artifact, kiểm tra thư mục thực tế.
+**4. Hardcoding generated paths and filenames without verifying.** Output locations and naming vary across versions and build configs; check the actual directory before uploading artifacts.
 
-**5. Dùng snapshot nguyên văn tài liệu làm thay thế kiểm chứng kiến trúc.** Định dạng/giá trị trình bày có thể thay đổi, tạo false positive hoặc bỏ sót sai lệch ngữ nghĩa.
+**5. Using verbatim documentation snapshots instead of architectural verification.** Formatting/display details can change, producing false positives or missing semantic drift.
 
-**6. Chuyển module thành open để sơ đồ/test bớt phức tạp.** Open module nới lỏng ranh giới nội bộ; đó không phải giải pháp tự động cho một phụ thuộc sai.
+**6. Making a module open to simplify diagrams/tests.** An open module relaxes internal boundaries; it is not an automatic fix for a bad dependency.
 
-**7. Tin rằng module canvas cho biết bean hoạt động tốt.** Module canvas mô tả mô hình; `@ApplicationModuleTest` và test runtime mới xác nhận wiring, dữ liệu và giao dịch.
+**7. Assuming a module canvas proves beans work properly.** A module canvas describes the model; `@ApplicationModuleTest` and runtime tests confirm wiring, data, and transactions.
 
-**8. Chỉ quan sát sơ đồ tổng quan.** Sơ đồ ở mức module có thể không phân biệt phụ thuộc hợp lệ tới named interface với phụ thuộc sai tới `internal`; cần `verify()` và soi mã/chi tiết module.
+**8. Inspecting only the overview diagram.** Module-level diagrams may not distinguish a valid dependency on a named interface from an invalid dependency on `internal`; you need `verify()` and inspection of code/module details.
 
-**9. Quên regenerate tài liệu khi refactor module.** Sơ đồ cũ có thể làm review hiểu sai kiến trúc mới. Nên sinh lại từ cùng commit với code đang đánh giá.
+**9. Forgetting to regenerate documentation during module refactoring.** Stale diagrams can mislead reviewers about the new architecture. Always regenerate from the same commit under review.
 
-**10. Cho rằng CI đã kiểm tra mọi tích hợp chỉ vì `./gradlew test` PASS.** Tùy dự án, integration test có thể được cấu hình ở task hoặc plugin riêng; chất lượng gate phụ thuộc các job thực tế được chạy.
+**10. Assuming CI tested every integration just because `./gradlew test` PASSED.** Depending on the project, integration tests may live in separate tasks or plugins; gate quality depends on which jobs actually execute.
 
-## 14. Bài thực hành: dùng tài liệu sinh ra để phát hiện phụ thuộc sai
+## 14. Exercise: Using Generated Documentation to Spot Invalid Dependencies
 
-### Bối cảnh
+### Context
 
-Ứng dụng bán hàng có ba module `catalog`, `checkout`, `shipping`. Nhóm phát triển cần một **bộ tài liệu kiến trúc tái tạo được** để review PR, đồng thời muốn tự động chặn các phụ thuộc trái với hợp đồng.
+A sales application has three modules: `catalog`, `checkout`, and `shipping`. The development team needs a **reproducible architectural documentation suite** for PR reviews while automatically blocking dependencies that violate contracts.
 
-### Nhiệm vụ từng bước
+### Step-by-Step Tasks
 
-1. **Dựng module:** tạo `ShopApplication` trong `com.example.shop`; đặt `catalog`, `checkout`, `shipping` ở các package con trực tiếp.
-2. **Công bố API báo giá:** tạo `catalog.offers`, khai báo `@NamedInterface("offers")`, định nghĩa `CatalogOffers` và `OfferQuote`; giữ implementation ở `catalog.internal`.
-3. **Công bố kiểu sự kiện:** tạo `checkout.events` với `@NamedInterface("events")` và `OrderPlaced`.
-4. **Giới hạn người tiêu thụ:** `checkout` chỉ dùng `catalog::offers`; `shipping` chỉ dùng `checkout::events`.
-5. **Dựng test kiến trúc:** viết `ApplicationModules.of(ShopApplication.class).verify()` và xác nhận baseline không có phụ thuộc sai.
-6. **Sinh tài liệu:** dùng `Documenter` với `writeModulesAsPlantUml()` và `writeIndividualModulesAsPlantUml()` hoặc phương thức sinh tài liệu gộp phù hợp; kiểm tra đầu ra được tạo.
-7. **Đọc sơ đồ:** xác định chiều phụ thuộc `checkout -> catalog`, `shipping -> checkout`; giải thích vì sao chiều dòng nghiệp vụ có thể khác chiều phụ thuộc mã.
-8. **Tạo lỗi mức API:** để `checkout` tham chiếu một kiểu public giả lập ở `catalog.internal`. Chạy lại compile và `verify()`; giải thích vì sao sơ đồ tổng quan có thể chưa đủ kết luận.
-9. **Tạo lỗi mức module:** thêm phụ thuộc `catalog -> checkout` để hình thành chu trình khi đã có chiều ngược lại. Quan sát sự thay đổi trên sơ đồ và lỗi test.
-10. **Tạo lỗi hành vi:** vẫn giữ quan hệ module đúng nhưng trả báo giá sai. Đối chiếu vì sao tài liệu và `verify()` có thể PASS, còn test `@ApplicationModuleTest`/database cần FAIL nếu có assertion thích hợp.
-11. **Khôi phục và xác minh:** bỏ mã sai, sinh lại tài liệu, chạy test kiến trúc và các test hành vi liên quan.
-12. **Đưa vào CI:** chạy bộ kiểm thử bắt buộc, sinh và lưu tài liệu như artifact để reviewer có thể đối chiếu cùng commit.
+1. **Set up modules:** create `ShopApplication` in `com.example.shop`; place `catalog`, `checkout`, and `shipping` as direct subpackages.
+2. **Expose the quote API:** create `catalog.offers`, declare `@NamedInterface("offers")`, define `CatalogOffers` and `OfferQuote`; keep implementations in `catalog.internal`.
+3. **Expose the event type:** create `checkout.events` with `@NamedInterface("events")` and `OrderPlaced`.
+4. **Restrict consumers:** `checkout` uses only `catalog::offers`; `shipping` uses only `checkout::events`.
+5. **Create the architecture test:** write `ApplicationModules.of(ShopApplication.class).verify()` and confirm the baseline has no invalid dependencies.
+6. **Generate docs:** use `Documenter` with `writeModulesAsPlantUml()` and `writeIndividualModulesAsPlantUml()` or the appropriate combined documentation method; inspect the generated outputs.
+7. **Read the diagrams:** identify `checkout -> catalog` and `shipping -> checkout`; explain why business flow direction can differ from code dependency direction.
+8. **Introduce an API-level error:** make `checkout` reference a dummy public type in `catalog.internal`. Recompile and run `verify()`; explain why the overview diagram alone is not conclusive.
+9. **Introduce a module-level error:** add a `catalog -> checkout` dependency to form a cycle alongside the reverse edge. Observe the change in the diagram and the test failure.
+10. **Introduce a behavioral bug:** keep module relationships valid while returning a wrong quote. Contrast why docs and `verify()` may PASS while `@ApplicationModuleTest`/database tests must FAIL when proper assertions exist.
+11. **Restore and verify:** remove the faulty code, regenerate docs, and run the architecture test along with related behavior tests.
+12. **Integrate into CI:** run required verification suites, generate and store documentation as an artifact so reviewers can cross-check against the same commit.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-| Tình trạng | Tài liệu module | `verify()` | Test runtime |
+| Situation | Module documentation | `verify()` | Runtime tests |
 | --- | --- | --- | --- |
-| Cấu trúc và hành vi đúng | Phản ánh các module và phụ thuộc mong đợi | **PASS** | **PASS** |
-| Phụ thuộc vào kiểu nội bộ của module khác | Sơ đồ tổng quan có thể vẫn trông giống baseline | **FAIL** | Có thể không phát hiện |
-| Chu trình mới giữa các module | Có thể bộc lộ chiều phụ thuộc mới | **FAIL** | Không nhất thiết nhận ra |
-| Công bố repository nhầm vào API | Có thể vẫn biểu diễn như một mô hình hợp lệ | Có thể **PASS** | Cần review/kiểm tra API |
-| Báo giá sai, ranh giới đúng | Cấu trúc có thể không đổi | Có thể **PASS** | **FAIL** khi test có expected value |
+| Structure and behavior valid | Reflects expected modules and dependencies | **PASS** | **PASS** |
+| Dependency on internal type of another module | Overview diagram may still resemble baseline | **FAIL** | May not detect |
+| New cycle between modules | May reveal the new dependency edge | **FAIL** | May not notice |
+| Repository accidentally exposed in API | May still render as a valid model | May **PASS** | Needs API review/check |
+| Wrong quote, valid boundaries | Structure may remain unchanged | May **PASS** | **FAIL** when tests assert expected values |
 
-**Đây là kết quả kỳ vọng của bài thực hành**, không phải báo cáo đã chạy build/test trong một repository cụ thể.
+**These are expected outcomes for the exercise**, not reports from running a build/test in a specific repository.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. Vì sao tài liệu sinh từ `ApplicationModules` đáng tin hơn sơ đồ viết tay về cấu trúc hiện tại?** Vì tài liệu bắt nguồn từ mô hình được xây dựng từ code/cấu hình tại thời điểm sinh, giảm nguy cơ bỏ sót thay đổi; nhưng vẫn cần đối chiếu với ý đồ kiến trúc.
+**1. Why is documentation generated from `ApplicationModules` more reliable about current structure than hand-drawn diagrams?** Because it originates from the model built from code/configuration at generation time, reducing the risk of missed changes; yet it still must be compared against architectural intent.
 
-**2. Vì sao `Documenter` không thay thế `ApplicationModules.verify()`?** Vì sinh mô tả không tự phán định mọi quan hệ phụ thuộc là hợp lệ hoặc khiến test thất bại theo các quy tắc cần bảo vệ.
+**2. Why does `Documenter` not replace `ApplicationModules.verify()`?** Because generating descriptions does not adjudicate whether every dependency is valid or fail tests against enforced rules.
 
-**3. Vì sao `shipping -> checkout` có thể là chiều đúng trên sơ đồ phụ thuộc, dù event đi từ `checkout` tới `shipping`?** Vì `shipping` cần tham chiếu kiểu `OrderPlaced` mà `checkout` công bố; hướng compile-time dependency được xác định bởi code tiêu thụ.
+**3. Why can `shipping -> checkout` be the accurate direction on a dependency diagram even though events flow from `checkout` to `shipping`?** Because `shipping` must reference the `OrderPlaced` type exposed by `checkout`; compile-time dependency direction is determined by the consuming code.
 
-**4. Khi sơ đồ không đổi nhưng một test database FAIL, có nên kết luận tài liệu sai không?** Không. Topology tĩnh và dữ liệu runtime là hai tầng thông tin khác nhau; cần sửa hành vi và giữ test phù hợp.
+**4. When diagrams are unchanged but a database test FAILS, should you conclude the documentation is wrong?** No. Static topology and runtime data are two separate layers of information; fix the behavior and keep the appropriate tests.
 
-**5. Khi thêm một named interface, cần kiểm tra những gì?** Package công bố, các kiểu/DTO/event public, `allowedDependencies` của người tiêu thụ, phụ thuộc hiện có, test kiến trúc, test hành vi và tài liệu sinh lại.
+**5. When adding a new named interface, what must be checked?** The exposed package, public types/DTOs/events, consumer `allowedDependencies`, existing dependencies, architecture tests, behavior tests, and regenerated documentation.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Sinh tài liệu module là một cách quan sát và kiểm tra sự tiến hóa kiến trúc của Spring Modulith.** Từ `ApplicationModules.of(...)`, dùng **`Documenter`** để tạo sơ đồ tổng quan, sơ đồ từng module và tài liệu mô tả tương ứng với phiên bản dự án. Đọc chúng để đối chiếu **module sở hữu, chiều phụ thuộc và API công bố** với thiết kế dự kiến. Dùng **`ApplicationModules.verify()`** như quality gate cấu trúc, không dùng sơ đồ hay snapshot văn bản thay cho phán định. Cuối cùng, duy trì **`@ApplicationModuleTest`**, kiểm thử sự kiện, database, tích hợp và quan sát runtime để xác nhận hành vi. Khi kết hợp trong **CI**, tài liệu giúp nhóm hiểu kiến trúc còn kiểm thử giúp ngăn phụ thuộc sai và hồi quy.
+**Generating module documentation is a way to observe and verify the architectural evolution of Spring Modulith.** From `ApplicationModules.of(...)`, use **`Documenter`** to produce overview diagrams, per-module diagrams, and descriptive docs appropriate to your project version. Read them to cross-check **owning modules, dependency directions, and exposed APIs** against the intended design. Use **`ApplicationModules.verify()`** as the structural quality gate, rather than substituting diagrams or text snapshots for rule adjudication. Finally, maintain **`@ApplicationModuleTest`**, event tests, database tests, integration tests, and runtime observability to confirm behavior. Combined in **CI**, documentation helps the team understand the architecture while tests prevent invalid dependencies and regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Spring Modulith Reference — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

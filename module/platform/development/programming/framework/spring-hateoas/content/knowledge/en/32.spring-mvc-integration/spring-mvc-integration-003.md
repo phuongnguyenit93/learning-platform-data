@@ -1,33 +1,33 @@
-# ResponseEntity với model
+# ResponseEntity with Models
 
-Trong Spring MVC, controller có thể trả trực tiếp một đối tượng representation model như `EntityModel<OrderResponse>` hoặc `CollectionModel<OrderModel>`. Spring sẽ dùng các `HttpMessageConverter` đã đăng ký để ghi body thành định dạng mà request yêu cầu. Khi controller còn cần quyết định HTTP status, thêm header như `Location` hoặc `ETag`, hoặc trả về body tùy theo kết quả nghiệp vụ, `ResponseEntity<T>` là lựa chọn phù hợp.
+In Spring MVC, a controller can directly return a representation model object such as `EntityModel<OrderResponse>` or `CollectionModel<OrderModel>`. Spring uses the registered `HttpMessageConverter`s to write the body in the format requested by the client. When the controller also needs to decide the HTTP status, add headers such as `Location` or `ETag`, or return a body conditionally based on the business outcome, `ResponseEntity<T>` is the appropriate choice.
 
-Với Spring HATEOAS, kiểu trả về thường có dạng `ResponseEntity<EntityModel<T>>`, `ResponseEntity<CollectionModel<T>>` hoặc `ResponseEntity<PagedModel<T>>`. `ResponseEntity` quản lý phần HTTP response gồm status, headers và body; representation model ở bên trong body quản lý content nghiệp vụ cùng các hypermedia links. Hai lớp này bổ sung cho nhau: một lớp điều khiển HTTP, một lớp mô tả tài nguyên.
+With Spring HATEOAS, return types commonly take the form `ResponseEntity<EntityModel<T>>`, `ResponseEntity<CollectionModel<T>>`, or `ResponseEntity<PagedModel<T>>`. `ResponseEntity` manages the HTTP response parts—status, headers, and body; the representation model inside the body manages the business content along with hypermedia links. These two layers complement each other: one controls HTTP, and the other describes the resource.
 
-Trong module SPRING_HATEOAS, tích hợp `ResponseEntity` giúp controller trả representation có links theo đúng ngữ nghĩa HTTP. Bài học này tập trung vào cấu trúc kiểu trả về, cách trả một resource và collection, cách tạo tài nguyên mới với status `201 Created` và header `Location`, cách xử lý resource không tồn tại, lựa chọn status cho thao tác cập nhật/xóa, content negotiation và kiểm thử response.
+In the SPRING_HATEOAS module, integrating `ResponseEntity` enables controllers to return representations with links following proper HTTP semantics. This lesson focuses on return type structure, returning a single resource and a collection, creating a new resource with `201 Created` status and a `Location` header, handling non-existent resources, choosing statuses for update/delete operations, content negotiation, and testing responses.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `ResponseEntity<T>` với representation model `EntityModel<T>`.
-- Chọn kiểu trả về phù hợp cho item, collection và paged collection.
-- Kết hợp status, headers và HATEOAS body trong cùng response.
-- Trả `201 Created` cùng `Location` và self link sau khi tạo resource.
-- Dùng `ResponseEntity.of(Optional<T>)` để ánh xạ kết quả có/không có resource.
-- Chọn `200`, `202`, `204` và `404` theo kết quả thao tác.
-- Dùng `produces`, `Accept` và Content-Type khi trả HAL.
-- Kiểm thử status, header và links bằng MockMvc.
+- Distinguish `ResponseEntity<T>` from the representation model `EntityModel<T>`.
+- Choose appropriate return types for items, collections, and paged collections.
+- Combine status, headers, and HATEOAS body in the same response.
+- Return `201 Created` with `Location` and a self link after creating a resource.
+- Use `ResponseEntity.of(Optional<T>)` to map the presence or absence of a resource.
+- Choose `200`, `202`, `204`, and `404` according to operation results.
+- Use `produces`, `Accept`, and Content-Type when returning HAL.
+- Test status, headers, and links using MockMvc.
 
-## ResponseEntity và representation model có vai trò gì?
+## What roles do ResponseEntity and representation models play?
 
-`ResponseEntity<T>` là kiểu HTTP response của Spring. Nó cho phép controller quyết định ba thành phần:
+`ResponseEntity<T>` is Spring's HTTP response type. It allows the controller to control three parts:
 
-1. **Status code:** ví dụ 200, 201, 202, 204 hoặc 404.
-2. **Response headers:** ví dụ Location, ETag, Cache-Control hoặc Vary.
-3. **Body:** đối tượng được ghi thành HTTP representation.
+1. **Status code:** e.g., 200, 201, 202, 204, or 404.
+2. **Response headers:** e.g., Location, ETag, Cache-Control, or Vary.
+3. **Body:** the object serialized as the HTTP representation.
 
-`EntityModel<T>`, `CollectionModel<T>` và `PagedModel<T>` là các kiểu representation của Spring HATEOAS. Chúng giữ content và links, có thể được serialize thành HAL JSON hoặc media type hypermedia đã cấu hình.
+`EntityModel<T>`, `CollectionModel<T>`, and `PagedModel<T>` are Spring HATEOAS representation types. They hold content and links, and can be serialized into HAL JSON or any configured hypermedia media type.
 
-Khi kết hợp hai loại:
+When combining both:
 
 ~~~java
 ResponseEntity<EntityModel<OrderResponse>>
@@ -35,35 +35,35 @@ ResponseEntity<CollectionModel<EntityModel<OrderResponse>>>
 ResponseEntity<PagedModel<EntityModel<OrderResponse>>>
 ~~~
 
-`ResponseEntity` không tự thêm links vào body. Controller hoặc assembler phải tạo representation model và gắn links trước khi đưa model vào `ResponseEntity`.
+`ResponseEntity` does not automatically add links to the body. The controller or assembler must construct the representation model and attach links before placing the model inside `ResponseEntity`.
 
-### Phân biệt với HttpEntity và @ResponseBody
+### Distinguishing from HttpEntity and @ResponseBody
 
-`@ResponseBody` yêu cầu Spring ghi giá trị trả về vào response body; status mặc định thường là 200 và header có thể được cấu hình qua annotation hoặc cơ chế khác. `HttpEntity<T>` mang body cùng headers nhưng không mang status riêng. `ResponseEntity<T>` kế thừa `HttpEntity<T>` và bổ sung status code, vì vậy phù hợp khi kết quả nghiệp vụ quyết định status hoặc headers.
+`@ResponseBody` instructs Spring to write the return value to the response body; the default status is typically 200, and headers can be configured via annotations or other mechanisms. `HttpEntity<T>` carries a body along with headers but does not carry an explicit status. `ResponseEntity<T>` extends `HttpEntity<T>` and adds a status code, making it suitable when the business outcome determines the status or headers.
 
-| Cách trả về | Body | Headers | Status |
+| Return mechanism | Body | Headers | Status |
 | --- | --- | --- | --- |
-| `@ResponseBody T` | Có | Không trực tiếp trong kiểu trả về | Theo mặc định hoặc annotation |
-| `HttpEntity<T>` | Có | Có | Theo mặc định của framework |
-| `ResponseEntity<T>` | Có thể có hoặc rỗng | Có | Có thể chỉ định |
+| `@ResponseBody T` | Yes | Not directly in the return type | Default or via annotation |
+| `HttpEntity<T>` | Yes | Yes | Framework default |
+| `ResponseEntity<T>` | Present or empty | Yes | Explicitly specifiable |
 
-### So sánh kiểu trả về
+### Comparing return types
 
-| Kiểu trả về | Vai trò | Khi dùng |
+| Return type | Role | When to use |
 | --- | --- | --- |
-| `EntityModel<T>` | Một content object cùng links | Trả một tài nguyên |
-| `CollectionModel<T>` | Một collection cùng links cấp collection | Trả danh sách |
-| `PagedModel<T>` | Collection có metadata trang và links điều hướng | Trả kết quả phân trang |
-| `ResponseEntity<T>` | Status, headers và body | Cần điều khiển HTTP response |
-| `ResponseEntity<EntityModel<T>>` | HTTP response chứa một item representation | Cần status/header và HATEOAS links cho một tài nguyên |
+| `EntityModel<T>` | One content object with links | Returning a single resource |
+| `CollectionModel<T>` | A collection with collection-level links | Returning a list |
+| `PagedModel<T>` | Collection with page metadata and navigation links | Returning paginated results |
+| `ResponseEntity<T>` | Status, headers, and body | Need HTTP response control |
+| `ResponseEntity<EntityModel<T>>` | HTTP response containing an item representation | Need status/headers and HATEOAS links for a resource |
 
-Nếu endpoint luôn trả `200 OK` và không cần header động, controller có thể trả trực tiếp `EntityModel<T>`. Nếu endpoint cần trả `201 Created`, `404 Not Found` hoặc header riêng theo kết quả, `ResponseEntity` làm rõ hợp đồng HTTP.
+If an endpoint always returns `200 OK` and needs no dynamic headers, the controller can return `EntityModel<T>` directly. If an endpoint needs to return `201 Created`, `404 Not Found`, or outcome-specific headers, `ResponseEntity` makes the HTTP contract explicit.
 
-### ResponseEntity được Spring MVC xử lý như thế nào?
+### How does Spring MVC process ResponseEntity?
 
-Spring MVC nhận `ResponseEntity` từ controller, áp dụng status và headers vào HTTP response, sau đó ghi body bằng `HttpMessageConverter` tương ứng. Khi body là representation model và client yêu cầu `application/hal+json`, cấu hình Spring HATEOAS sẽ serialize content cùng links thành HAL JSON.
+Spring MVC receives `ResponseEntity` from the controller, applies the status and headers to the HTTP response, and then writes the body using the matching `HttpMessageConverter`. When the body is a representation model and the client requests `application/hal+json`, the Spring HATEOAS configuration serializes the content along with links into HAL JSON.
 
-Ví dụ:
+For example:
 
 ~~~java
 @GetMapping(value = "/orders/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -73,13 +73,13 @@ ResponseEntity<EntityModel<OrderResponse>> one(@PathVariable Long id) {
 }
 ~~~
 
-`ResponseEntity.ok(model)` đặt status 200 và body là representation model. Spring MVC thực hiện serialize body; controller không cần tự chuyển model thành JSON string.
+`ResponseEntity.ok(model)` sets status 200 with the representation model as the body. Spring MVC performs body serialization; the controller does not need to convert the model into a JSON string manually.
 
-## Trả về một resource bằng ResponseEntity<EntityModel<T>>
+## Returning a resource with ResponseEntity<EntityModel<T>>
 
-Với endpoint đọc một tài nguyên, body thường là `EntityModel<T>`. Assembler chuyển domain object thành DTO và gắn self link cùng các relation phù hợp.
+For an endpoint reading a single resource, the body is typically `EntityModel<T>`. The assembler converts the domain object into a DTO and attaches the self link along with appropriate relations.
 
-Assembler ví dụ:
+Example assembler:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -106,7 +106,7 @@ class OrderModelAssembler
 }
 ~~~
 
-Controller có thể trả response như sau:
+The controller can return the response as follows:
 
 ~~~java
 @GetMapping(value = "/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -118,11 +118,11 @@ public ResponseEntity<EntityModel<OrderResponse>> one(@PathVariable Long id) {
 }
 ~~~
 
-Ví dụ giả định service trả về order hợp lệ và assembler đã được inject. Nếu service không tìm thấy order, cần chuyển kết quả đó thành 404 thay vì để một lỗi không được xử lý trở thành 500.
+This example assumes the service returns a valid order and the assembler is injected. If the service does not find the order, that outcome must be translated into 404 rather than letting an unhandled error become 500.
 
-### Xử lý resource không tồn tại
+### Handling non-existent resources
 
-Nếu service trả `Optional<Order>`, có thể chuyển Optional thành Optional representation rồi dùng `ResponseEntity.of`:
+If the service returns `Optional<Order>`, you can map the Optional to an Optional representation and use `ResponseEntity.of`:
 
 ~~~java
 @GetMapping(value = "/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -132,11 +132,11 @@ public ResponseEntity<EntityModel<OrderResponse>> one(@PathVariable Long id) {
 }
 ~~~
 
-`ResponseEntity.of(Optional<T>)` trả `200 OK` với body khi Optional có giá trị và `404 Not Found` với body rỗng khi Optional không có giá trị. API này có từ Spring Framework 5.1.
+`ResponseEntity.of(Optional<T>)` returns `200 OK` with a body when the Optional has a value and `404 Not Found` with an empty body when the Optional is empty. This API has been available since Spring Framework 5.1.
 
-Nếu cần body lỗi theo một schema riêng, hãy xử lý bằng exception handler hoặc tạo response lỗi theo hợp đồng API. `ResponseEntity.of` chỉ giải quyết lựa chọn 200/404 đơn giản; nó không tự tạo thông tin lỗi chi tiết.
+If an error body matching a custom schema is required, handle it with an exception handler or construct an error response according to the API contract. `ResponseEntity.of` only handles a simple 200/404 choice; it does not automatically generate detailed error information.
 
-Có thể viết rõ nhánh xử lý nếu cần thêm headers hoặc logging:
+You can write explicit branches if you need to add headers or logging:
 
 ~~~java
 Optional<Order> result = orderService.findById(id);
@@ -149,11 +149,11 @@ EntityModel<OrderResponse> model = assembler.toModel(result.get());
 return ResponseEntity.ok(model);
 ~~~
 
-## Tạo resource mới: 201 Created, Location và self link
+## Creating a new resource: 201 Created, Location, and self link
 
-Khi client gửi POST để tạo tài nguyên, response thường dùng `201 Created`. Header `Location` chỉ URI của tài nguyên vừa được tạo. Body có thể chứa representation model của tài nguyên đó, gồm self link và các relation khác mà client có thể sử dụng.
+When a client sends a POST to create a resource, the response typically uses `201 Created`. The `Location` header indicates the URI of the newly created resource. The body can contain the representation model of that resource, including the self link and other relations the client can use.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /orders
@@ -197,42 +197,42 @@ public ResponseEntity<EntityModel<OrderResponse>> create(
 }
 ~~~
 
-Ví dụ giả định assembler luôn thêm relation `self` và service trả về tài nguyên đã lưu với ID được tạo. `ResponseEntity.created(location)` tạo status 201 và header `Location`. `body(model)` đặt representation model vào response body.
+The example assumes the assembler always adds the `self` relation and the service returns the saved resource with its generated ID. `ResponseEntity.created(location)` produces status 201 and the `Location` header. `body(model)` places the representation model into the response body.
 
-### Location và self link khác nhau thế nào?
+### How do Location and self link differ?
 
-Hai giá trị thường trỏ đến cùng một URI nhưng có vai trò ở hai lớp:
+Both values usually point to the same URI, yet they serve roles at two different layers:
 
-| Thành phần | Nằm ở đâu | Ý nghĩa |
+| Component | Where it lives | Meaning |
 | --- | --- | --- |
-| `Location` | HTTP response header | Cho biết URI của resource vừa được tạo |
-| `self` | Hypermedia links trong body | Cho client biết link định danh representation hiện tại |
+| `Location` | HTTP response header | Indicates the URI of the newly created resource |
+| `self` | Hypermedia links in the body | Tells the client the link identifying the current representation |
 
-Client HTTP có thể đọc Location ngay cả khi không phân tích body. Client HATEOAS có thể đọc self link trong representation và tiếp tục điều hướng. Giữ hai URI đồng nhất giúp hợp đồng dễ hiểu và tránh hai nguồn định danh mâu thuẫn.
+An HTTP client can read `Location` even without parsing the body. A HATEOAS client can read the `self` link in the representation and continue navigating. Keeping the two URIs consistent makes the contract clear and avoids conflicting identifiers.
 
-Nếu không muốn phụ thuộc vào assembler để lấy self link, có thể tạo URI bằng controller mapping:
+If you do not want to rely on the assembler to retrieve the self link, you can build the URI from the controller mapping:
 
 ~~~java
 URI location = linkTo(methodOn(OrderController.class)
     .one(created.id())).toUri();
 ~~~
 
-`WebMvcLinkBuilder` xây URI từ mapping controller và request hiện tại, giúp tránh hard-code đường dẫn. Nếu dùng cách này, vẫn phải bảo đảm assembler tạo self link cùng target.
+`WebMvcLinkBuilder` builds the URI from the controller mapping and current request, avoiding hardcoded paths. If using this approach, ensure the assembler still produces a self link with the same target.
 
-### Khi nào dùng 202 Accepted?
+### When to use 202 Accepted?
 
-Nếu POST chỉ tiếp nhận công việc và xử lý bất đồng bộ, tài nguyên nghiệp vụ có thể chưa được tạo xong tại thời điểm trả response. Trong trường hợp đó, `202 Accepted` có thể phù hợp hơn `201 Created`. Body nên mô tả operation hoặc job đang chạy, có link để client kiểm tra trạng thái:
+If POST only accepts work for asynchronous processing, the business resource might not yet be created when the response is sent. In that case, `202 Accepted` may be more appropriate than `201 Created`. The body should describe the running operation or job, including a link for the client to check status:
 
 ~~~java
 return ResponseEntity.accepted()
     .body(operationAssembler.toModel(operation));
 ~~~
 
-Không nên trả 201 nếu tài nguyên được chỉ định trong Location chưa thực sự được tạo theo semantics của endpoint.
+Do not return 201 if the resource specified in `Location` has not actually been created according to the endpoint's semantics.
 
-## Trả về collection và paged collection
+## Returning collections and paged collections
 
-Với collection, body thường là `CollectionModel<T>` hoặc `CollectionModel<EntityModel<T>>`. `ResponseEntity` cho phép gắn status và headers ở cấp HTTP mà không làm thay đổi cấu trúc collection representation.
+For collections, the body is usually `CollectionModel<T>` or `CollectionModel<EntityModel<T>>`. `ResponseEntity` lets you attach HTTP-level status and headers without altering the collection representation structure.
 
 ~~~java
 @GetMapping(produces = MediaTypes.HAL_JSON_VALUE)
@@ -244,9 +244,9 @@ public ResponseEntity<CollectionModel<EntityModel<OrderResponse>>> all() {
 }
 ~~~
 
-Collection model có thể rỗng mà vẫn là response hợp lệ. Nếu collection không có phần tử, server thường trả `200 OK` cùng collection rỗng và self link, thay vì trả 404.
+A collection model can be empty and still be a valid response. If the collection has no elements, the server typically returns `200 OK` with an empty collection and a self link rather than returning 404.
 
-Với kết quả phân trang:
+For paginated results:
 
 ~~~java
 @GetMapping(value = "/search", produces = MediaTypes.HAL_JSON_VALUE)
@@ -262,33 +262,33 @@ public ResponseEntity<PagedModel<EntityModel<OrderResponse>>> search(
 }
 ~~~
 
-`PagedResourcesAssembler` tạo page metadata và các navigation links dựa trên request cùng kết quả `Page`. `ResponseEntity` ở đây chỉ bọc toàn bộ paged representation với status 200. Nó không thay thế chức năng phân trang hay tự sinh các page links.
+`PagedResourcesAssembler` generates page metadata and navigation links based on the request and the `Page` result. Here, `ResponseEntity` simply wraps the entire paged representation with status 200. It does not replace pagination functionality or generate page links on its own.
 
-### Chọn body model theo hình dạng response
+### Choosing the body model by response shape
 
-| Dữ liệu từ service | Representation model | Kiểu ResponseEntity |
+| Data from service | Representation model | ResponseEntity type |
 | --- | --- | --- |
-| Một order | `EntityModel<OrderResponse>` | `ResponseEntity<EntityModel<OrderResponse>>` |
-| Danh sách order có links từng item | `CollectionModel<EntityModel<OrderResponse>>` | `ResponseEntity<CollectionModel<EntityModel<OrderResponse>>>` |
-| Trang order có links từng item | `PagedModel<EntityModel<OrderResponse>>` | `ResponseEntity<PagedModel<EntityModel<OrderResponse>>>` |
+| Single order | `EntityModel<OrderResponse>` | `ResponseEntity<EntityModel<OrderResponse>>` |
+| List of orders with item links | `CollectionModel<EntityModel<OrderResponse>>` | `ResponseEntity<CollectionModel<EntityModel<OrderResponse>>>` |
+| Page of orders with item links | `PagedModel<EntityModel<OrderResponse>>` | `ResponseEntity<PagedModel<EntityModel<OrderResponse>>>` |
 
-Giữ kiểu generic cụ thể giúp người đọc hiểu body và giúp compiler phát hiện một số lỗi gán nhầm model. Hạn chế dùng raw type hoặc `ResponseEntity<Object>` nếu endpoint có một kiểu body thành công ổn định.
+Keeping concrete generic types helps readers understand the body and helps the compiler catch mismatched model assignments. Avoid using raw types or `ResponseEntity<Object>` if the endpoint has a stable success body type.
 
-## Chọn status code theo kết quả thao tác
+## Choosing status codes by operation outcome
 
-`ResponseEntity` cung cấp các builder tĩnh giúp biểu đạt status rõ ràng:
+`ResponseEntity` provides static builders that express statuses clearly:
 
-| Builder | Status | Tình huống thường gặp |
+| Builder | Status | Common scenario |
 | --- | --- | --- |
-| `ResponseEntity.ok(body)` | 200 OK | Đọc hoặc cập nhật và trả representation |
-| `ResponseEntity.created(uri)` | 201 Created | Tạo resource mới, có Location |
-| `ResponseEntity.accepted()` | 202 Accepted | Chấp nhận xử lý bất đồng bộ |
-| `ResponseEntity.noContent()` | 204 No Content | Thao tác thành công, không trả body |
-| `ResponseEntity.notFound()` | 404 Not Found | Resource đích không tồn tại |
-| `ResponseEntity.badRequest()` | 400 Bad Request | Request không hợp lệ khi xử lý thủ công |
-| `ResponseEntity.status(status)` | Status tùy chọn | Hợp đồng cần status khác |
+| `ResponseEntity.ok(body)` | 200 OK | Reading or updating and returning a representation |
+| `ResponseEntity.created(uri)` | 201 Created | Creating a new resource, with Location |
+| `ResponseEntity.accepted()` | 202 Accepted | Accepted for asynchronous processing |
+| `ResponseEntity.noContent()` | 204 No Content | Operation succeeded, no body returned |
+| `ResponseEntity.notFound()` | 404 Not Found | Target resource does not exist |
+| `ResponseEntity.badRequest()` | 400 Bad Request | Invalid request when handled manually |
+| `ResponseEntity.status(status)` | Custom status | Contract requires another status |
 
-Ví dụ cập nhật và xóa:
+Examples for update and delete:
 
 ~~~java
 @PutMapping(value = "/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -312,22 +312,22 @@ public ResponseEntity<Void> delete(@PathVariable Long id) {
 }
 ~~~
 
-Ví dụ giả định service trả Optional khi update và boolean khi delete. Nếu PUT trả representation đã cập nhật, `200 OK` cùng model là phù hợp. Nếu DELETE thành công và không cần trả representation, `204 No Content` là lựa chọn thông dụng.
+The example assumes the service returns an Optional on update and a boolean on delete. If PUT returns the updated representation, `200 OK` with the model is appropriate. If DELETE succeeds and does not need to return a representation, `204 No Content` is the standard choice.
 
-Không gửi body cùng status 204. Khi đã chọn `noContent().build()`, response không chứa representation model; client có thể tải lại collection hoặc resource qua link đã có nếu cần đồng bộ giao diện.
+Do not send a body with status 204. Once `noContent().build()` is chosen, the response has no representation body; the client can reload the collection or resource via existing links if UI synchronization is needed.
 
-## Thêm response headers cùng HATEOAS body
+## Adding response headers alongside a HATEOAS body
 
-Ngoài status và body, `ResponseEntity.BodyBuilder` hỗ trợ thêm headers:
+In addition to status and body, `ResponseEntity.BodyBuilder` supports adding headers:
 
-- `header(name, values...)` thêm header tùy chỉnh.
-- `contentType(mediaType)` đặt Content-Type.
-- `eTag(value)` đặt ETag.
-- `lastModified(value)` đặt Last-Modified.
-- `cacheControl(value)` đặt Cache-Control.
-- `varyBy(headers...)` khai báo các request header ảnh hưởng response.
+- `header(name, values...)` adds custom headers.
+- `contentType(mediaType)` sets Content-Type.
+- `eTag(value)` sets ETag.
+- `lastModified(value)` sets Last-Modified.
+- `cacheControl(value)` sets Cache-Control.
+- `varyBy(headers...)` declares request headers that affect the response.
 
-Ví dụ response HAL có ETag và cache policy:
+Example HAL response with ETag and cache policy:
 
 ~~~java
 import java.time.Duration;
@@ -348,32 +348,32 @@ public ResponseEntity<EntityModel<OrderResponse>> one(@PathVariable Long id) {
 }
 ~~~
 
-Ví dụ giả định `versionTag()` trả về giá trị version phù hợp với ETag và order có thể cache riêng cho user. `Vary: Accept` hữu ích khi cùng URI có thể trả nhiều media type tùy header Accept; cache sẽ biết representation phụ thuộc header đó.
+This example assumes `versionTag()` returns a version value suitable for ETag and the order can be cached privately per user. `Vary: Accept` is helpful when the same URI can return multiple media types depending on the Accept header; caches will know the representation varies by that header.
 
-Không đặt cache policy công khai cho representation chứa dữ liệu cá nhân hoặc dữ liệu phân quyền nếu cache dùng chung có thể làm lộ nội dung. Chọn Cache-Control theo tính nhạy cảm và khả năng thay đổi của dữ liệu.
+Do not apply a public cache policy to representations containing personal data or permission-restricted data if a shared cache could leak content. Choose Cache-Control based on data sensitivity and mutability.
 
-### Không cần tự serialize body
+### Avoid manually serializing the body
 
-Không làm như sau:
+Do not do the following:
 
 ~~~java
 String json = objectMapper.writeValueAsString(model);
 return ResponseEntity.ok(json);
 ~~~
 
-Cách này biến body thành String và có thể làm Spring xử lý nó như văn bản, khiến Content-Type và hypermedia converter không còn được chọn theo kiểu model. Hãy trả trực tiếp model:
+This turns the body into a String and can cause Spring to treat it as plain text, preventing Content-Type and the hypermedia converter from being selected by model type. Return the model directly:
 
 ~~~java
 return ResponseEntity.ok(model);
 ~~~
 
-Để Spring MVC cùng message converter xử lý serialization.
+Let Spring MVC and its message converters handle serialization.
 
-## Content negotiation cho ResponseEntity chứa model
+## Content negotiation for ResponseEntity containing a model
 
-`ResponseEntity` không quyết định media type hypermedia. Media type được xác định thông qua cấu hình converter, mapping của controller và header request.
+`ResponseEntity` does not decide the hypermedia media type. The media type is determined via converter configuration, controller mappings, and request headers.
 
-Ví dụ endpoint chỉ công bố HAL JSON:
+Example endpoint exposing only HAL JSON:
 
 ~~~java
 @GetMapping(value = "/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -382,14 +382,14 @@ public ResponseEntity<EntityModel<OrderResponse>> one(@PathVariable Long id) {
 }
 ~~~
 
-Client yêu cầu:
+Client request:
 
 ~~~http
 GET /orders/42
 Accept: application/hal+json
 ~~~
 
-Response có dạng:
+Response looks like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -406,9 +406,9 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Nếu controller khai báo `produces = application/hal+json`, client yêu cầu một media type không tương thích có thể nhận `406 Not Acceptable`. Nếu endpoint hỗ trợ nhiều representation, khai báo các media type tương ứng và để Spring chọn converter phù hợp.
+If the controller declares `produces = application/hal+json`, a client requesting an incompatible media type may receive `406 Not Acceptable`. If the endpoint supports multiple representations, declare the corresponding media types and let Spring pick the right converter.
 
-Có thể đặt Content-Type tường minh trên builder:
+Content-Type can be set explicitly on the builder:
 
 ~~~java
 return ResponseEntity.ok()
@@ -416,11 +416,11 @@ return ResponseEntity.ok()
     .body(model);
 ~~~
 
-Chỉ đặt tường minh khi hợp đồng cần cố định media type. Tránh đặt Content-Type không khớp body hoặc không khớp media type mà endpoint công bố.
+Only set it explicitly when the contract requires fixing the media type. Avoid setting a Content-Type that does not match the body or the media types declared by the endpoint.
 
-## Xử lý lỗi và representation lỗi
+## Error handling and error representations
 
-Response lỗi cũng cần có status và body nhất quán. Có thể dùng `@RestControllerAdvice` để ánh xạ exception thành HTTP response. Với Spring Framework hỗ trợ Problem Details, `ProblemDetail` có thể biểu diễn lỗi theo định dạng chuẩn.
+Error responses also need consistent status codes and bodies. You can use `@RestControllerAdvice` to map exceptions to HTTP responses. With Spring Framework's Problem Details support, `ProblemDetail` can represent errors in a standard format.
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -444,19 +444,19 @@ class ApiExceptionHandler {
 }
 ~~~
 
-Ví dụ dùng overload `ResponseEntity.of(ProblemDetail)` có từ Spring Framework 6.0; status của response lấy từ ProblemDetail. Nếu ứng dụng chạy Spring Framework cũ hơn, dùng `ResponseEntity.status(problem.getStatus()).body(problem)` hoặc exception handling phù hợp với version đó.
+This example uses the `ResponseEntity.of(ProblemDetail)` overload introduced in Spring Framework 6.0; the response status is taken from the ProblemDetail. If your application runs an older Spring Framework version, use `ResponseEntity.status(problem.getStatus()).body(problem)` or exception handling appropriate for that version.
 
-Overload này tạo builder đã giữ sẵn ProblemDetail làm body, vì vậy gọi `build()` để tạo `ResponseEntity<ProblemDetail>`; không gọi `body(problem)` lần nữa.
+This overload creates a builder that already holds ProblemDetail as its body, so call `build()` to create `ResponseEntity<ProblemDetail>`; do not call `body(problem)` again.
 
-Problem Details là representation lỗi ở cấp HTTP. Nó không tự trở thành `EntityModel` và không tự có HATEOAS links. Nếu API muốn lỗi cũng có hypermedia links, hãy thiết kế error representation riêng hoặc enrich model theo hợp đồng đã công bố.
+Problem Details is an HTTP-level error representation. It does not automatically become an `EntityModel` and does not automatically contain HATEOAS links. If the API wants errors to also include hypermedia links, design a dedicated error representation or enrich the model per the published contract.
 
-Không nên trộn body thành công kiểu `EntityModel<OrderResponse>` và body lỗi kiểu `ProblemDetail` vào một kiểu trả về quá rộng mà không tài liệu hóa. Dùng exception handler riêng để success endpoint vẫn giữ generic type rõ ràng.
+Do not mix a success body of type `EntityModel<OrderResponse>` and an error body of type `ProblemDetail` into an overly broad return type without documentation. Use a dedicated exception handler so success endpoints keep clear generic types.
 
-## Kiểm thử ResponseEntity và HATEOAS model bằng MockMvc
+## Testing ResponseEntity and HATEOAS models with MockMvc
 
-Kiểm thử cần xác minh ba phần: status code, HTTP headers và representation body. Một test chỉ kiểm tra `200 OK` chưa đủ để xác nhận response có đúng media type hoặc hypermedia links.
+Tests need to verify three parts: status code, HTTP headers, and representation body. A test checking only `200 OK` is not enough to confirm the response has the right media type or hypermedia links.
 
-### Kiểm thử tạo resource
+### Testing resource creation
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -501,9 +501,9 @@ class OrderResponseEntityTest {
 }
 ~~~
 
-Test giả định request hợp lệ, service lưu được order và assembler thêm self link. Nếu endpoint dùng status 201, hãy xác minh Location trỏ đến cùng resource với self link.
+This test assumes a valid request, that the service saves the order, and that the assembler adds a self link. If the endpoint returns status 201, verify that `Location` points to the same resource as the self link.
 
-### Kiểm thử resource không tồn tại
+### Testing non-existent resources
 
 ~~~java
 @Test
@@ -514,9 +514,9 @@ void returnsNotFoundWhenOrderDoesNotExist() throws Exception {
 }
 ~~~
 
-Test giả định ID không tồn tại và controller chuyển Optional rỗng thành 404. Có thể kiểm tra thêm response body rỗng hoặc Problem Details tùy hợp đồng lỗi.
+This test assumes the ID does not exist and the controller converts an empty Optional into 404. You can additionally assert an empty response body or Problem Details depending on the error contract.
 
-### Kiểm thử collection và 204
+### Testing collections and 204
 
 ~~~java
 @Test
@@ -536,54 +536,54 @@ void deleteReturnsNoContent() throws Exception {
 }
 ~~~
 
-Ví dụ giả định endpoint collection thêm self link và order 42 tồn tại để xóa. Với test DELETE, không gửi Accept HAL nếu response 204 không có representation body.
+The example assumes the collection endpoint adds a self link and order 42 exists for deletion. For the DELETE test, do not send a HAL Accept header if the 204 response has no representation body.
 
-Các trường hợp nên kiểm thử:
+Cases worth testing:
 
-1. GET item trả 200 cùng EntityModel và self link.
-2. GET item không tồn tại trả 404.
-3. POST tạo mới trả 201, Location và body model.
-4. Location và self link trỏ đến cùng resource.
-5. GET collection trả CollectionModel và links cấp collection.
-6. GET search trả PagedModel cùng page metadata và navigation links.
-7. PUT trả 200 với model hoặc 204 không body theo hợp đồng.
-8. DELETE thành công trả 204 và body rỗng.
-9. Response có Content-Type tương thích với Accept.
-10. Accept không được hỗ trợ nhận 406 khi mapping giới hạn bằng produces.
-11. ETag, Cache-Control và Vary có giá trị đúng nếu endpoint sử dụng.
-12. Error handler trả status cùng error representation đã công bố.
+1. GET item returns 200 with EntityModel and self link.
+2. GET non-existent item returns 404.
+3. POST creation returns 201, Location, and body model.
+4. Location and self link point to the same resource.
+5. GET collection returns CollectionModel and collection-level links.
+6. GET search returns PagedModel with page metadata and navigation links.
+7. PUT returns 200 with model or 204 with no body per contract.
+8. Successful DELETE returns 204 and an empty body.
+9. Response has Content-Type compatible with Accept.
+10. Unsupported Accept receives 406 when mapping restricts via produces.
+11. ETag, Cache-Control, and Vary have expected values if used by the endpoint.
+12. Error handler returns the status and error representation published in the contract.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Nhầm ResponseEntity với EntityModel.** ResponseEntity quản lý status/header/body; EntityModel quản lý content và links. Khi cần cả hai, dùng ResponseEntity<EntityModel<T>>.
+**Confusing ResponseEntity with EntityModel.** ResponseEntity manages status/headers/body; EntityModel manages content and links. When both are needed, use ResponseEntity<EntityModel<T>>.
 
-**Trả DTO thuần khi client cần hypermedia.** DTO không tự có links. Hãy chuyển DTO/domain object thành representation model bằng assembler.
+**Returning plain DTOs when clients need hypermedia.** DTOs do not automatically include links. Convert DTOs/domain objects into representation models using an assembler.
 
-**Trả 200 khi tạo resource mới.** Nếu thao tác đã tạo resource, 201 Created cùng Location thường mô tả chính xác hơn.
+**Returning 200 when creating a new resource.** If the operation created a resource, 201 Created with Location usually describes the outcome more accurately.
 
-**Chỉ đặt Location mà quên self link.** HTTP client có Location, nhưng client HATEOAS cần self relation trong body để điều hướng theo representation.
+**Setting Location while forgetting the self link.** HTTP clients get Location, but HATEOAS clients need the self relation in the body to navigate via the representation.
 
-**Location và self link trỏ đến hai URI khác nhau.** Hãy tạo chúng từ cùng controller mapping hoặc lấy Location từ self link của model.
+**Location and self link pointing to two different URIs.** Build them from the same controller mapping or derive Location from the model's self link.
 
-**Dùng 204 nhưng vẫn trả body.** 204 No Content không có representation body. Nếu cần trả model sau thao tác, dùng status phù hợp như 200.
+**Using 204 while still returning a body.** 204 No Content has no representation body. If a model must be returned after the operation, use an appropriate status such as 200.
 
-**Tự serialize model thành JSON String.** Trả model trực tiếp để Spring HATEOAS converter xử lý media type và links.
+**Manually serializing the model to a JSON String.** Return the model directly so Spring HATEOAS converters handle media types and links.
 
-**Đặt Content-Type không khớp với body.** Dùng produces và Accept cho negotiation; chỉ đặt contentType tường minh khi cần.
+**Setting a Content-Type that does not match the body.** Use produces and Accept for negotiation; only set contentType explicitly when necessary.
 
-**Dùng ResponseEntity<Object> cho mọi endpoint.** Giữ generic type cụ thể để hợp đồng rõ và giảm lỗi gán nhầm body.
+**Using ResponseEntity<Object> for every endpoint.** Keep concrete generic types so the contract stays clear and mismatched body assignments are caught early.
 
-**Coi ResponseEntity.of(Optional) là error handler đầy đủ.** Nó chỉ ánh xạ Optional có/không có thành 200/404. Lỗi cần chi tiết nên được xử lý theo error contract riêng.
+**Treating ResponseEntity.of(Optional) as a complete error handler.** It only maps present/empty Optional to 200/404. Errors needing details should be handled by a dedicated error contract.
 
-**Cho rằng ResponseEntity tự tạo affordance hoặc links.** Links phải được assembler hoặc controller thêm vào representation model trước khi trả response.
+**Assuming ResponseEntity automatically generates affordances or links.** Links must be added to the representation model by the assembler or controller before returning the response.
 
-## Kết luận
+## Conclusion
 
-`ResponseEntity<T>` giúp Spring MVC kiểm soát HTTP status, headers và body trong cùng một kiểu trả về. Khi làm việc với Spring HATEOAS, đặt representation model bên trong body: `EntityModel<T>` cho một tài nguyên, `CollectionModel<T>` cho collection và `PagedModel<T>` cho collection phân trang. Spring MVC dùng message converter đã cấu hình để serialize body theo media type client yêu cầu.
+`ResponseEntity<T>` enables Spring MVC to control HTTP status, headers, and body in a single return type. When working with Spring HATEOAS, place the representation model inside the body: `EntityModel<T>` for a single resource, `CollectionModel<T>` for a collection, and `PagedModel<T>` for a paginated collection. Spring MVC uses configured message converters to serialize the body according to the media type requested by the client.
 
-Với thao tác tạo resource, trả `201 Created` cùng `Location` và body có self link. Với truy vấn có thể không tìm thấy tài nguyên, `ResponseEntity.of(Optional<T>)` giúp biểu đạt 200 hoặc 404. Với thao tác không trả body, dùng 204; với collection hoặc paged result, để assembler tạo links và metadata trước khi bọc bằng ResponseEntity. Kiểm thử status, headers, Content-Type và links để bảo đảm hợp đồng HTTP và hypermedia thống nhất.
+For resource creation operations, return `201 Created` along with `Location` and a body containing a self link. For queries that may not find a resource, `ResponseEntity.of(Optional<T>)` expresses 200 or 404 concisely. For operations returning no body, use 204; for collections or paged results, let the assembler generate links and metadata before wrapping in ResponseEntity. Test status codes, headers, Content-Type, and links to ensure a consistent HTTP and hypermedia contract.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring HATEOAS Reference — Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models).
 - [Spring HATEOAS Reference — Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder.mvc).

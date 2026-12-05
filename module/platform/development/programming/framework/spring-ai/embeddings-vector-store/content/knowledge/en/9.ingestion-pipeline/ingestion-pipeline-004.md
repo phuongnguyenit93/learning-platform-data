@@ -1,87 +1,87 @@
-# Phân biệt chia tài liệu thành đoạn với gom tài liệu thành lô
+# Distinguishing Document Chunking from Batching
 
-Trong pipeline ingestion, **chunking** và **batching** đều có thể tạo ra nhiều phần tử từ một tập dữ liệu, nhưng chúng giải quyết hai vấn đề khác nhau. Chunking chia một tài liệu thành các đoạn nội dung nhỏ có ý nghĩa để embedding và truy xuất chính xác. Batching gom nhiều phần tử đã chuẩn bị thành một lô để xử lý cùng lúc, giảm overhead và tận dụng tài nguyên tốt hơn.
+In an ingestion pipeline, **chunking** and **batching** can both produce multiple units from a dataset, yet they solve two different problems. Chunking splits a single document into small, meaningful content segments for accurate embedding and retrieval. Batching groups multiple prepared items into a batch for simultaneous processing, reducing overhead and utilizing resources better.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần thiết kế hai thao tác này độc lập rồi phối hợp chúng trong luồng nạp dữ liệu. Kích thước chunk quyết định nội dung nào được biểu diễn trong một vector; kích thước batch quyết định bao nhiêu phần tử được gửi hoặc ghi trong một lượt xử lý. Một chunk có thể nằm trong batch cùng nhiều chunk khác, và batch có thể chứa chunk từ nhiều tài liệu nguồn.
+For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, these two operations must be designed independently and then coordinated within the data ingestion flow. Chunk size determines what content is represented by a single vector; batch size determines how many items are sent or written in a single processing turn. One chunk can sit in a batch alongside many other chunks, and a batch can contain chunks from multiple source documents.
 
-## 1. Chunking là chia nội dung theo ý nghĩa và giới hạn model
+## 1. Chunking Splits Content by Meaning and Model Limits
 
-Chunking là quá trình tách một tài liệu dài thành nhiều đoạn nhỏ hơn. Mỗi đoạn thường trở thành một `Document` hoặc một đơn vị văn bản được embedding riêng. Mục tiêu là giữ đủ ngữ cảnh để vector đại diện đúng một ý, đồng thời bảo đảm đoạn nằm trong giới hạn token của embedding model.
+Chunking is the process of splitting a long document into smaller segments. Each segment typically becomes a `Document` or a separate text unit to embed. The goal is to retain enough context so the vector accurately represents a single idea, while ensuring the segment stays within the embedding model's token limit.
 
-Ví dụ, một tài liệu hướng dẫn PostgreSQL có 20 mục. Thay vì tạo một embedding cho toàn bộ tài liệu, pipeline có thể tạo các chunk theo từng mục hoặc nhóm đoạn liên quan:
-
-```text
-Tài liệu nguồn: database-guide.md
-  ├── Chunk 1: Tổng quan PostgreSQL
-  ├── Chunk 2: Cài đặt extension PGvector
-  ├── Chunk 3: Khai báo cột vector
-  ├── Chunk 4: Tạo chỉ mục HNSW
-  └── Chunk 5: Truy vấn láng giềng gần nhất
-```
-
-Mỗi chunk nên có nội dung đủ độc lập để hiểu khi được truy xuất riêng. Có thể gắn `sourceId`, `headingPath`, `page`, `chunkIndex` và `sourceRevision` để truy ngược nguồn. Nếu chunk quá lớn, model có thể từ chối hoặc truncate đầu vào; nếu quá nhỏ, ngữ cảnh bị vỡ và kết quả tìm kiếm có thể thiếu thông tin cần thiết.
-
-Chunking thường được thực hiện sau khi trích xuất và chuẩn hóa nội dung, trước khi tạo embedding. Nó là quyết định về cấu trúc dữ liệu tìm kiếm và ảnh hưởng trực tiếp đến chất lượng retrieval.
-
-## 2. Batching là gom nhiều phần tử để xử lý cùng lượt
-
-Batching là quá trình gom nhiều phần tử đã sẵn sàng thành một nhóm, sau đó gửi nhóm đó đến một thao tác xử lý. Trong ingestion, có thể batching ở nhiều giai đoạn:
-
-- Đọc hoặc trích xuất nhiều file nguồn trong một lượt.
-- Gửi nhiều chuỗi/chunk vào một request embedding.
-- Ghi nhiều `Document` vào vector store trong một lần gọi.
-- Đọc nhiều event từ outbox hoặc queue để xử lý cùng một worker cycle.
-
-Ví dụ, sau khi chunking 5 tài liệu, pipeline có 50 chunk. Có thể gom 10 chunk vào một batch để gửi đến `VectorStore`:
+For example, a PostgreSQL guide document has 20 sections. Instead of generating one embedding for the entire document, the pipeline can create chunks per section or group of related paragraphs:
 
 ```text
-50 chunks sau chunking
-  ├── Batch 1: Chunk  1 - 10
-  ├── Batch 2: Chunk 11 - 20
-  ├── Batch 3: Chunk 21 - 30
-  ├── Batch 4: Chunk 31 - 40
-  └── Batch 5: Chunk 41 - 50
+Source document: database-guide.md
+  ├── Chunk 1: PostgreSQL overview
+  ├── Chunk 2: Installing the PGvector extension
+  ├── Chunk 3: Declaring the vector column
+  ├── Chunk 4: Creating an HNSW index
+  └── Chunk 5: Nearest-neighbor queries
 ```
 
-Batch là nhóm xử lý tạm thời. Việc một chunk thuộc batch số 1 hay batch số 4 không làm thay đổi nội dung, ranh giới ngữ nghĩa hoặc định danh của chunk đó. Batching chủ yếu ảnh hưởng đến throughput, độ trễ, bộ nhớ, giới hạn request và cách phục hồi khi một lượt xử lý thất bại.
+Each chunk should have sufficiently self-contained content to be understood when retrieved on its own. You can attach `sourceId`, `headingPath`, `page`, `chunkIndex`, and `sourceRevision` to trace back to the source. If a chunk is too large, the model may reject or truncate the input; if it is too small, context fragments and search results may miss essential information.
 
-## 3. So sánh trực tiếp chunking và batching
+Chunking is typically performed after content extraction and normalization, prior to embedding generation. It is a structural decision about search data and directly affects retrieval quality.
 
-| Tiêu chí | Chunking (chia đoạn) | Batching (gom lô) |
+## 2. Batching Groups Multiple Items for Single-Turn Processing
+
+Batching is the process of grouping multiple ready items into a unit and sending that group to a processing operation. During ingestion, batching can occur at several stages:
+
+- Reading or extracting multiple source files in one pass.
+- Sending multiple strings/chunks in one embedding request.
+- Writing multiple `Document` instances to a vector store in one call.
+- Reading multiple events from an outbox or queue to process within a single worker cycle.
+
+For example, after chunking 5 documents, the pipeline has 50 chunks. It can group 10 chunks into a batch to send to `VectorStore`:
+
+```text
+50 chunks after chunking
+  ├── Batch 1: Chunks  1 - 10
+  ├── Batch 2: Chunks 11 - 20
+  ├── Batch 3: Chunks 21 - 30
+  ├── Batch 4: Chunks 31 - 40
+  └── Batch 5: Chunks 41 - 50
+```
+
+A batch is a temporary processing group. Whether a chunk belongs to batch 1 or batch 4 does not change its content, semantic boundaries, or identifier. Batching primarily affects throughput, latency, memory, request limits, and recovery behavior when a processing turn fails.
+
+## 3. Direct Comparison of Chunking and Batching
+
+| Criterion | Chunking (Splitting) | Batching (Grouping) |
 |---|---|---|
-| Mục tiêu | Tạo đơn vị nội dung phù hợp để embedding và retrieval. | Tăng hiệu quả xử lý nhiều phần tử trong một lượt. |
-| Đầu vào | Một tài liệu hoặc một đơn vị nội dung dài. | Nhiều tài liệu, chunk hoặc event đã sẵn sàng. |
-| Đầu ra | Nhiều chunk có ranh giới và metadata. | Một nhóm phần tử được xử lý cùng nhau. |
-| Đơn vị điều chỉnh | Token, câu, đoạn, cấu trúc hoặc đơn vị ngữ nghĩa. | Số phần tử, tổng token, kích thước payload, thời gian hoặc tài nguyên. |
-| Ảnh hưởng chính | Chất lượng embedding và độ chính xác truy xuất. | Throughput, latency, chi phí request và bộ nhớ. |
-| Có làm đổi nội dung? | Có, vì nội dung được phân đoạn và có thể thêm context/metadata. | Không; chỉ gom các phần tử hiện có thành nhóm xử lý. |
-| Phụ thuộc model? | Có, vì cần tuân thủ giới hạn token và đặc tính embedding model. | Có thể có, do provider giới hạn số input hoặc tổng token mỗi request. |
-| Quan hệ lưu trữ | Chunk thường là đơn vị được lưu vào vector store. | Batch thường không phải đơn vị dữ liệu lâu dài. |
+| Goal | Create content units suited for embedding and retrieval. | Increase efficiency by processing multiple items in one turn. |
+| Input | One document or a long unit of content. | Multiple ready documents, chunks, or events. |
+| Output | Multiple chunks with boundaries and metadata. | A group of items processed together. |
+| Tuning unit | Tokens, sentences, paragraphs, structure, or semantic units. | Item count, total tokens, payload size, time, or resources. |
+| Primary impact | Embedding quality and retrieval accuracy. | Throughput, latency, request cost, and memory. |
+| Modifies content? | Yes, since content is segmented and may add context/metadata. | No; merely groups existing items for processing. |
+| Model-dependent? | Yes, must respect token limits and embedding model traits. | Potentially, due to provider limits on inputs or total tokens per request. |
+| Storage relationship | Chunks are typically the units persisted in the vector store. | Batches are typically not persistent data units. |
 
-Hai khái niệm này không thay thế nhau. Chunking giải quyết “mỗi vector đại diện cho phần nội dung nào”; batching giải quyết “xử lý bao nhiêu phần tử trong một lượt”.
+These two concepts do not replace each other. Chunking answers “what content does each vector represent?”; batching answers “how many items are processed in one turn?”.
 
-## 4. Vì sao cần cả hai trong một pipeline?
+## 4. Why Both Are Needed in One Pipeline
 
-Giả sử hệ thống nhận 100 tài liệu, mỗi tài liệu trung bình 8.000 token. Embedding model chỉ nhận tối đa 512 token cho một input. Nếu gửi nguyên tài liệu, request có thể thất bại hoặc nội dung bị cắt. Vì vậy, pipeline cần chunking để chia mỗi tài liệu thành các đoạn nhỏ phù hợp.
+Suppose a system receives 100 documents averaging 8,000 tokens each. The embedding model accepts at most 512 tokens per input. Sending whole documents would cause requests to fail or content to be truncated. Thus, the pipeline needs chunking to break each document into suitably sized segments.
 
-Sau khi chunking, giả sử tạo được 2.000 chunk, mỗi chunk khoảng 350 token. Gọi provider 2.000 lần riêng lẻ có thể làm tăng overhead mạng và chi phí request. Pipeline có thể gom 16 chunk vào một batch embedding, nếu provider cho phép, rồi tiếp tục gom nhiều `Document` để ghi vector store.
+After chunking, suppose 2,000 chunks are produced at roughly 350 tokens each. Calling the provider 2,000 separate times increases network overhead and request cost. The pipeline can group 16 chunks into an embedding batch, if allowed by the provider, and then group multiple `Document` instances for writing to the vector store.
 
 ```mermaid
 flowchart TD
-    A["100 tài liệu nguồn"] --> B["Trích xuất và chuẩn hóa"]
-    B --> C["Chunking từng tài liệu"]
-    C --> D["2.000 chunk"]
-    D --> E["Chia batch theo giới hạn request"]
+    A["100 source documents"] --> B["Extract and normalize"]
+    B --> C["Chunk each document"]
+    C --> D["2,000 chunks"]
+    D --> E["Batch within request limits"]
     E --> F["EmbeddingModel / provider"]
-    F --> G["VectorStore ghi theo batch"]
-    G --> H["Các chunk có thể truy xuất"]
+    F --> G["VectorStore writes in batches"]
+    G --> H["Retrievable chunks"]
 ```
 
-Pipeline thực tế có thể batching ở cả bước embedding và bước ghi database. Nếu dùng `VectorStore.add(List<Document>)`, vector store thường gọi embedding model đã cấu hình và thực hiện việc lưu theo cách triển khai của backend. Khi đó, ứng dụng có thể chia danh sách chunk thành các lô `Document` rồi gọi `add` từng lô.
+A real pipeline may batch at both the embedding step and the database write step. When using `VectorStore.add(List<Document>)`, the vector store typically invokes the configured embedding model and performs persistence according to its backend implementation. The application can split the chunk list into `Document` batches and call `add` per batch.
 
-## 5. Ví dụ: chunking một tài liệu trước khi batching
+## 5. Example: Chunking a Document Before Batching
 
-Giả sử ứng dụng nhận một `Document` đại diện cho một tài liệu nguồn. Thành phần `DocumentChunker` là logic của ứng dụng hoặc splitter được cấu hình để chia nội dung theo cấu trúc và giới hạn token.
+Suppose the application receives a `Document` representing a source document. A `DocumentChunker` component holds application logic or a configured splitter to divide content by structure and token limits.
 
 ```java
 import java.util.List;
@@ -102,10 +102,10 @@ public class IngestionService {
     }
 
     public void ingest(Document sourceDocument) {
-        // Bước 1: chia một tài liệu thành các chunk có ý nghĩa.
+        // Step 1: split one document into meaningful chunks.
         List<Document> chunks = documentChunker.split(sourceDocument);
 
-        // Bước 2: gom các chunk thành batch để ghi.
+        // Step 2: group chunks into batches for writing.
         int batchSize = 16;
         for (int start = 0; start < chunks.size(); start += batchSize) {
             int end = Math.min(start + batchSize, chunks.size());
@@ -117,13 +117,13 @@ public class IngestionService {
 }
 ```
 
-`DocumentChunker` trong ví dụ là interface do ứng dụng định nghĩa; `batchSize = 16` chỉ là giá trị minh họa. Trong thực tế, cần đặt giới hạn batch dựa trên số chunk, token count tổng, giới hạn provider, payload và tài nguyên database. `VectorStore.add` thường chịu trách nhiệm tạo embedding và lưu các document theo cấu hình của backend. Không cần gọi `EmbeddingModel.embed` trước nếu ứng dụng không cần giữ vector riêng.
+`DocumentChunker` in the example is an application-defined interface; `batchSize = 16` is merely illustrative. In practice, batch limits should be based on chunk count, total token count, provider limits, payload size, and database resources. `VectorStore.add` is typically responsible for generating embeddings and saving documents according to the backend configuration. Avoid calling `EmbeddingModel.embed` beforehand unless the application needs to keep the vectors separately.
 
-Điểm quan trọng là chunking hoàn tất trước khi gom batch. Batch chứa các chunk đã được xác định ranh giới và metadata; nó không chia lại nội dung của chunk.
+The key point is that chunking finishes before batching begins. Batches hold chunks whose boundaries and metadata are already finalized; batching never re-splits chunk content.
 
-## 6. Ví dụ batching nhiều chuỗi cho EmbeddingModel
+## 6. Example: Batching Multiple Strings for EmbeddingModel
 
-Nếu ứng dụng gọi `EmbeddingModel` trực tiếp, có thể truyền danh sách chuỗi bằng `embed(List<String>)`:
+If the application calls `EmbeddingModel` directly, it can pass a list of strings via `embed(List<String>)`:
 
 ```java
 import java.util.List;
@@ -137,47 +137,47 @@ public List<float[]> embedBatch(List<Document> documents) {
 }
 ```
 
-Kết quả là danh sách vector tương ứng với danh sách văn bản đầu vào theo thứ tự. Ứng dụng phải giữ ánh xạ giữa input, vector, ID chunk và metadata. Nếu tự tạo embedding rồi muốn lưu vector, cách lưu cụ thể phụ thuộc API/backend hỗ trợ; đừng gọi `embeddingModel.embed` rồi tiếp tục gọi `vectorStore.add(documents)` nếu `add` lại tạo embedding, vì như vậy cùng nội dung có thể bị embed hai lần.
+The result is a list of vectors corresponding positionally to the input text list. The application must preserve the mapping between inputs, vectors, chunk IDs, and metadata. If you generate embeddings yourself and wish to store vectors, the exact persistence mechanism depends on backend API support; do not call `embeddingModel.embed` and then pass those documents to `vectorStore.add(documents)` if `add` embeds again, as the same content would be embedded twice.
 
-Batch embedding giúp giảm số lần gọi và tận dụng khả năng xử lý nhiều input của provider. Tuy nhiên, không có nghĩa provider nhận số input không giới hạn. Cần xét cả số input tối đa và tổng token trong một request.
+Batch embedding reduces request count and leverages the provider's multi-input throughput. However, providers do not accept unlimited inputs. Both maximum input count and total tokens per request must be considered.
 
-## 7. Kích thước chunk và kích thước batch là hai tham số riêng
+## 7. Chunk Size and Batch Size Are Two Separate Parameters
 
-Đây là điểm dễ nhầm nhất khi cấu hình ingestion. Kích thước chunk thường được đo bằng token hoặc cấu trúc nội dung. Kích thước batch thường được đo bằng số document/chunk, tổng token, byte payload hoặc giới hạn tài nguyên.
+This is the easiest point to confuse when configuring ingestion. Chunk size is typically measured in tokens or content structure. Batch size is typically measured in document/chunk count, total tokens, payload bytes, or resource limits.
 
-| Tham số | Ví dụ | Câu hỏi cần trả lời |
+| Parameter | Example | Question to Answer |
 |---|---:|---|
-| `chunkSize` | 400 token | Một chunk có bao nhiêu token để embedding model xử lý? |
-| `chunkOverlap` | 40 token | Có bao nhiêu token được lặp giữa hai chunk liên tiếp? |
-| `batchSize` | 16 chunk | Một lần gọi embedding hoặc vector store chứa bao nhiêu chunk? |
-| `maxBatchTokens` | 6.000 token | Tổng token của các input trong một request có vượt giới hạn không? |
-| `maxPayloadBytes` | 1 MB | Payload request có vượt giới hạn mạng/provider không? |
-| `maxConcurrency` | 4 batch | Có bao nhiêu batch được xử lý đồng thời? |
+| `chunkSize` | 400 tokens | How many tokens does one chunk hold for the embedding model? |
+| `chunkOverlap` | 40 tokens | How many tokens overlap between two consecutive chunks? |
+| `batchSize` | 16 chunks | How many chunks does one embedding or vector store call contain? |
+| `maxBatchTokens` | 6,000 tokens | Do the total tokens across inputs in one request exceed limits? |
+| `maxPayloadBytes` | 1 MB | Does the request payload exceed network/provider limits? |
+| `maxConcurrency` | 4 batches | How many batches are processed concurrently? |
 
-Các con số trong bảng là ví dụ để minh họa cách tách tham số. Hãy lấy giới hạn thật từ model/provider/backend đang sử dụng và đo trên dữ liệu thực tế.
+Numbers in the table are examples illustrating parameter separation. Obtain real limits from the model/provider/backend in use and measure against real data.
 
-Ví dụ: một batch có 16 chunk, mỗi chunk trung bình 400 token, tương đương khoảng 6.400 token đầu vào, chưa tính token đặc biệt hoặc overhead theo cách tính của provider. Nếu provider giới hạn tổng request thấp hơn mức này, batch cần giảm dù từng chunk riêng lẻ vẫn hợp lệ.
+For instance, a batch of 16 chunks averaging 400 tokens each totals around 6,400 input tokens, excluding special tokens or provider-specific overhead. If the provider caps total request tokens below that level, the batch must shrink even though every individual chunk is valid.
 
-Ngược lại, nếu chunk size tăng từ 400 lên 800 token, bạn có thể phải giảm số chunk trong mỗi batch để giữ tổng token dưới giới hạn. Điều chỉnh batch không có nghĩa cần chia nhỏ nội dung hơn; điều chỉnh chunk không có nghĩa bắt buộc phải thay đổi cách ghi database trong mọi trường hợp.
+Conversely, if chunk size increases from 400 to 800 tokens, you may need to reduce the number of chunks per batch to keep total tokens under the cap. Adjusting batch size does not mean splitting content further; adjusting chunk size does not necessarily require changing how database writes are batched in every case.
 
-## 8. Các loại giới hạn batch cần kiểm tra
+## 8. Types of Batch Limits to Check
 
-Một batch có thể hợp lệ ở một tầng nhưng thất bại ở tầng khác. Pipeline nên kiểm tra riêng các giới hạn sau:
+A batch may be valid at one layer yet fail at another. The pipeline should independently check the following limits:
 
-| Tầng | Giới hạn thường gặp | Cách xử lý |
+| Layer | Common Limits | Mitigation |
 |---|---|---|
-| Embedding model | Token tối đa cho một input. | Chunking và kiểm tra token count từng chunk. |
-| Embedding provider | Số input tối đa, tổng token, payload hoặc request rate. | Chia batch theo nhiều điều kiện, retry có backoff. |
-| Spring AI abstraction | API nhận danh sách input; implementation có thể áp dụng batching nội bộ. | Đọc giới hạn provider và hành vi implementation đang dùng. |
-| VectorStore backend | Số bản ghi mỗi lần insert, kích thước statement hoặc transaction. | Chia lô ghi phù hợp với backend. |
-| Database | Giới hạn bind parameter, statement, transaction và connection pool. | Giảm số bản ghi mỗi transaction, điều tiết concurrency. |
-| Worker/runtime | Heap, native memory, queue capacity và thời gian xử lý. | Giới hạn batch và số batch đồng thời. |
+| Embedding model | Max tokens per single input. | Chunk and check token count per chunk. |
+| Embedding provider | Max input count, total tokens, payload size, or request rate. | Split batches under multiple constraints; retry with backoff. |
+| Spring AI abstraction | API takes a list of inputs; implementations may batch internally. | Check provider limits and implementation behavior in use. |
+| VectorStore backend | Records per insert, statement size, or transaction size. | Partition write batches to fit the backend. |
+| Database | Bind parameter limits, statement size, transaction duration, and connection pool. | Reduce records per transaction; throttle concurrency. |
+| Worker/runtime | Heap, native memory, queue capacity, and processing time. | Bound batch size and concurrent batches. |
 
-Không chỉ giới hạn batch theo số lượng phần tử. Mười sáu chunk rất ngắn và mười sáu chunk gần giới hạn token có thể có chi phí hoàn toàn khác nhau. Với provider có giới hạn tổng token, nên theo dõi token count của từng input và tổng token trước khi gửi.
+Do not limit batches by item count alone. Sixteen very short chunks and sixteen chunks near the token limit have completely different costs. For providers with a total-token limit, track per-input token counts and total batch tokens before sending.
 
-## 9. Chia batch theo nhiều điều kiện
+## 9. Multi-Constraint Batching
 
-Một chiến lược an toàn là chỉ thêm phần tử vào batch khi thỏa đồng thời giới hạn số phần tử và tổng token. Ví dụ dưới đây minh họa cách gom các `Document` theo token count đã được tính trước.
+A safe strategy adds an item to a batch only while both the item-count limit and total-token limit are satisfied. The example below shows how to group `Document` instances using pre-computed token counts.
 
 ```java
 import java.util.ArrayList;
@@ -227,15 +227,15 @@ public List<List<Document>> createBatches(
 }
 ```
 
-`TokenCounter` là abstraction minh họa; implementation phải dùng tokenizer tương ứng với embedding model hoặc quy tắc token counting được provider công bố. Nếu provider tính tổng token theo cách khác, cần tính thêm khoảng dự phòng. Ví dụ trên không xử lý giới hạn byte payload hoặc concurrency; các giới hạn đó cần được áp dụng ở tầng điều phối request.
+`TokenCounter` is an illustrative abstraction; the implementation must use a tokenizer matching the embedding model or token counting rules published by the provider. If the provider computes total tokens differently, leave headroom. The example above does not enforce payload byte limits or concurrency; those constraints should be applied at the request orchestration layer.
 
-Với nội dung rất dài, chunker vẫn phải bảo đảm mỗi chunk không vượt giới hạn input riêng của model. `maxTokens` trong hàm là ngân sách tổng của batch, không thay thế giới hạn cho từng input.
+For very long content, the chunker must still guarantee each chunk stays within the model's individual input limit. `maxTokens` in this function is the batch's total budget, not a replacement for the per-input limit.
 
-## 10. Metadata và thứ tự khi gom batch
+## 10. Metadata and Ordering During Batching
 
-Batch có thể chứa chunk từ nhiều tài liệu nguồn. Điều này giúp tận dụng request và worker tốt hơn, nhưng yêu cầu mỗi chunk tự mang metadata đủ để xác định nguồn.
+A batch may hold chunks from multiple source documents. This improves request and worker utilization, but requires each chunk to carry enough metadata to identify its source.
 
-Ví dụ một batch:
+Example of a batch:
 
 ```text
 Batch 12
@@ -249,101 +249,101 @@ Batch 12
         sourceId=faq-19, chunkIndex=4
 ```
 
-Không nên phụ thuộc vào vị trí phần tử trong batch để suy ra tài liệu nguồn. Batch có thể được retry, chia nhỏ, ghép lại hoặc xử lý song song. Hãy lưu `sourceId`, `sourceRevision`, `chunkId`, `chunkIndex` và các metadata cần thiết trong từng `Document`.
+Do not rely on an item's position in a batch to infer its source document. Batches can be retried, split, recombined, or processed in parallel. Store `sourceId`, `sourceRevision`, `chunkId`, `chunkIndex`, and required metadata inside every `Document`.
 
-Một batch không nhất thiết giữ các chunk liền kề của cùng tài liệu. Nếu một nghiệp vụ yêu cầu xử lý tất cả chunk của một tài liệu cùng nhau, có thể gom theo `sourceId`; nếu ưu tiên throughput embedding, có thể gom chunk từ nhiều tài liệu. Dù chọn cách nào, không được để metadata bị tách khỏi chunk.
+A batch does not necessarily keep adjacent chunks of the same document together. If a business workflow requires processing all chunks of a document together, group by `sourceId`; if prioritizing embedding throughput, mix chunks from multiple documents. Either way, metadata must never be separated from its chunk.
 
-## 11. Xử lý lỗi và retry theo batch
+## 11. Batch Error Handling and Retries
 
-Batching làm giảm số request, nhưng cũng thay đổi phạm vi ảnh hưởng khi một request thất bại. Nếu batch gồm 20 chunk và provider trả lỗi cho toàn request, cả 20 chunk có thể chưa được xử lý. Một số API có thể trả kết quả từng input hoặc chỉ báo lỗi ở cấp request; hành vi phụ thuộc provider.
+Batching reduces request counts, but it also widens the blast radius when a request fails. If a batch of 20 chunks fails at the request level, all 20 chunks may remain unprocessed. Some APIs return per-input results while others only report request-level errors; behavior depends on the provider.
 
-Pipeline cần xác định:
+The pipeline must define:
 
-- Lỗi nào có thể retry: timeout, lỗi mạng tạm thời, rate limit hoặc lỗi dịch vụ.
-- Lỗi nào cần đưa vào dead-letter hoặc đánh dấu dữ liệu không hợp lệ: input vượt giới hạn, nội dung rỗng hoặc định dạng không hỗ trợ.
-- Retry toàn batch hay chỉ các phần tử thất bại, dựa trên semantics của API.
-- Cách tránh ghi trùng nếu batch đã được xử lý nhưng worker mất phản hồi.
-- Cách ghi nhận trạng thái theo `chunkId` hoặc `batchId` để tiếp tục sau khi worker khởi động lại.
+- Which errors are retryable: timeouts, transient network errors, rate limits, or service errors.
+- Which errors go to dead-letter or mark invalid data: over-limit inputs, empty content, or unsupported formats.
+- Whether to retry the whole batch or only failed items, based on API semantics.
+- How to avoid duplicate writes if a batch succeeded remotely while the worker lost the response.
+- How to record status by `chunkId` or `batchId` to resume after a worker restart.
 
-Với vector store, không giả định `add(List<Document>)` luôn có tính nguyên tử cho cả danh sách. Backend có thể ghi theo batch nội bộ, transaction hoặc cơ chế riêng. Nếu request thất bại giữa chừng, cần dựa vào ID ổn định, upsert semantics nếu được hỗ trợ và bước reconciliation để xác định phần nào đã tồn tại.
+For vector stores, never assume `add(List<Document>)` is always atomic across the entire list. Backends may write in internal sub-batches, transactions, or custom mechanisms. If a request fails partway through, rely on stable IDs, upsert semantics where supported, and a reconciliation step to determine what already exists.
 
-Ví dụ chiến lược retry:
+Example retry strategy:
 
-1. Tạo batch từ các chunk chưa được đánh dấu hoàn tất.
-2. Gửi request và ghi nhận kết quả theo từng chunk nếu API cung cấp.
-3. Đánh dấu thành công các chunk đã xác nhận.
-4. Với lỗi tạm thời, retry theo exponential backoff và jitter, có giới hạn số lần.
-5. Với lỗi vĩnh viễn, lưu nguyên nhân và đưa chunk vào luồng xử lý lỗi.
-6. Khi worker chạy lại, chỉ lấy chunk chưa hoàn tất hoặc cần đối soát.
+1. Build batches from chunks not yet marked complete.
+2. Send the request and record per-chunk results if provided by the API.
+3. Mark confirmed chunks as succeeded.
+4. For transient errors, retry with exponential backoff and jitter, up to a bounded limit.
+5. For permanent errors, save the cause and route the chunk to an error-handling path.
+6. When the worker restarts, fetch only incomplete chunks or chunks needing reconciliation.
 
-Chunk ID ổn định theo `sourceId`, revision và vị trí hoặc content hash giúp thao tác ghi có thể lặp lại an toàn hơn. Tránh sinh UUID mới mỗi lần retry nếu backend sẽ coi đó là một bản ghi mới.
+Stable chunk IDs derived from `sourceId`, revision, and position or content hash make writes safer to repeat. Avoid generating a new UUID on every retry if the backend treats it as a new record.
 
-## 12. Concurrency và backpressure
+## 12. Concurrency and Backpressure
 
-Tăng số batch xử lý đồng thời có thể cải thiện throughput cho đến khi một tài nguyên trở thành nút thắt. Nếu vượt quá giới hạn provider, connection pool hoặc bộ nhớ, độ trễ và số lần retry có thể tăng mạnh.
+Increasing the number of concurrent batches improves throughput until a resource becomes the bottleneck. Exceeding provider limits, connection pools, or memory can cause latency and retry counts to spike sharply.
 
-Phân biệt hai tham số:
+Distinguish two parameters:
 
-- `batchSize`: số phần tử hoặc lượng token trong một batch.
-- `maxConcurrency`: số batch được xử lý đồng thời.
+- `batchSize`: item count or token volume in a single batch.
+- `maxConcurrency`: number of batches processed simultaneously.
 
-Ví dụ, batch size 16 và concurrency 4 có thể tạo tối đa 64 chunk đang được xử lý ở cùng thời điểm, chưa tính buffer và request đang chờ. Tăng cả hai cùng lúc làm lượng bộ nhớ và tải tăng nhanh.
+For example, a batch size of 16 and concurrency of 4 can result in up to 64 chunks actively in flight at once, excluding buffers and queued requests. Increasing both simultaneously multiplies memory pressure and load rapidly.
 
-Hãy áp dụng backpressure khi queue tăng hoặc provider trả rate limit. Worker nên giới hạn số batch đang chạy, dùng timeout hợp lý và không tải toàn bộ tài liệu vào heap nếu nguồn dữ liệu lớn. Có thể dùng phân trang, streaming hoặc queue để nạp theo từng phần.
+Apply backpressure when queues grow or providers return rate limits. Workers should cap in-flight batches, apply sensible timeouts, and avoid loading entire datasets into the heap when sources are large. Use pagination, streaming, or queues to ingest incrementally.
 
-## 13. Đo hiệu năng và chọn cấu hình
+## 13. Measuring Performance and Tuning Configuration
 
-Không có batch size hoặc chunk size tối ưu chung. Cần đo riêng tác động của từng tham số và sau đó đo tổ hợp.
+There is no universally optimal batch size or chunk size. Measure the impact of each parameter individually and then in combination.
 
-| Chỉ số | Đo ở đâu? | Mục đích |
+| Metric | Where to Measure | Purpose |
 |---|---|---|
-| Chunk count per source | Sau chunking | Biết số vector cần tạo cho mỗi tài liệu. |
-| Token count p50/p95/max | Trước embedding | Phát hiện chunk quá dài hoặc phân bố bất thường. |
-| Embedding latency per batch | Provider/model | Đánh giá overhead và thời gian xử lý batch. |
-| Tokens per second | Embedding stage | Đo throughput xử lý token. |
-| Insert latency per batch | Vector store/database | Đánh giá chi phí ghi. |
-| Retry/rate-limit rate | Provider và worker | Phát hiện batch hoặc concurrency vượt khả năng. |
-| Queue lag | Ingestion worker | Đo thời gian từ lúc nhận tài liệu đến khi index xong. |
-| Memory/RSS | Worker/JVM | Phát hiện batch và concurrency gây áp lực bộ nhớ. |
-| Retrieval quality | Sau indexing | Kiểm tra chunking có giữ chất lượng tìm kiếm. |
+| Chunk count per source | After chunking | Know how many vectors are generated per document. |
+| Token count p50/p95/max | Before embedding | Detect overly long chunks or skewed distributions. |
+| Embedding latency per batch | Provider/model | Evaluate overhead and batch processing duration. |
+| Tokens per second | Embedding stage | Measure token processing throughput. |
+| Insert latency per batch | Vector store/database | Evaluate write cost. |
+| Retry/rate-limit rate | Provider and worker | Detect batches or concurrency exceeding capacity. |
+| Queue lag | Ingestion worker | Measure time from document receipt to completed indexing. |
+| Memory/RSS | Worker/JVM | Detect batches and concurrency causing memory pressure. |
+| Retrieval quality | After indexing | Verify chunking preserves search quality. |
 
-Quy trình thử nghiệm:
+Tuning workflow:
 
-1. Cố định tập tài liệu, model, tokenizer và cấu hình vector store.
-2. Chọn một cấu hình chunk size/overlap để làm baseline.
-3. Thử một số batch size khác nhau trong giới hạn provider.
-4. Đo throughput, latency p50/p95, token count, retry, RSS và chi phí.
-5. Giữ batch size tốt nhất tạm thời, rồi thử thay chunk size và overlap.
-6. Đánh giá Recall@K hoặc Precision@K để bảo đảm thay đổi chunk không làm retrieval kém đi.
-7. Tăng concurrency từ từ và theo dõi rate limit, queue lag cùng bộ nhớ.
+1. Fix the document set, model, tokenizer, and vector store configuration.
+2. Choose a chunk size/overlap configuration as a baseline.
+3. Test several batch sizes within provider limits.
+4. Measure throughput, p50/p95 latency, token count, retries, RSS, and cost.
+5. Hold the best batch size temporarily, then vary chunk size and overlap.
+6. Evaluate Recall@K or Precision@K to ensure chunk changes do not degrade retrieval.
+7. Increase concurrency gradually while monitoring rate limits, queue lag, and memory.
 
-Đừng tối ưu throughput bằng cách tăng chunk size nếu việc đó làm mất khả năng truy xuất chính xác từng đoạn. Cũng đừng tăng batch vô hạn chỉ để giảm số request; batch lớn có thể làm retry tốn kém hơn và tăng thời gian chờ của phần tử đầu tiên trong batch.
+Never optimize throughput by enlarging chunk size if doing so degrades precise passage retrieval. Also avoid inflating batches endlessly just to cut request counts; huge batches make retries more expensive and increase wait time for the first item in the batch.
 
-## 14. Các lỗi thường gặp
+## 14. Common Pitfalls
 
-- **Dùng batching thay cho chunking:** gửi một tài liệu dài vào batch không làm nó ngắn hơn. Phải chia tài liệu trước khi gom lô.
-- **Dùng chunk size làm batch size:** một tham số kiểm soát nội dung, tham số kia kiểm soát lượng công việc. Đặt và đo riêng.
-- **Chỉ giới hạn số phần tử:** batch có thể vượt tổng token hoặc payload dù số chunk nhỏ. Kiểm tra số input, token tổng và byte request.
-- **Chunk quá nhỏ để vừa batch:** làm mất ngữ cảnh và tăng số vector. Chọn chunk theo nội dung và giới hạn model trước.
-- **Gom batch nhưng mất metadata:** không biết chunk thuộc tài liệu nào sau khi xử lý song song. Mỗi chunk phải mang ID và metadata nguồn.
-- **Giả định batch luôn atomic:** một số backend có thể xử lý một phần trước khi lỗi. Dùng ID ổn định, trạng thái xử lý và reconciliation.
-- **Retry cả batch không kiểm soát:** có thể embed hoặc ghi lại những phần đã thành công. Theo dõi kết quả theo chunk nếu API hỗ trợ.
-- **Tăng concurrency quá nhanh:** vượt rate limit, connection pool hoặc RAM. Dùng giới hạn đồng thời và backpressure.
-- **Đo throughput mà bỏ qua retrieval quality:** batch nhanh không bảo đảm chunking tốt. Đánh giá retrieval trên bộ truy vấn có nhãn.
-- **Không phân biệt batch ở từng tầng:** embedding provider và database có giới hạn khác nhau. Thiết kế batch size riêng cho từng stage.
+- **Using batching instead of chunking:** sending a long document inside a batch does not make it shorter. Split documents before batching.
+- **Using chunk size as batch size:** one parameter governs content semantics, while the other governs workload grouping. Configure and measure them separately.
+- **Limiting by item count only:** a batch can exceed total tokens or payload bytes even with few chunks. Check input count, total tokens, and request bytes.
+- **Making chunks too small just to fit batches:** destroys context and inflates vector counts. Size chunks around content and model limits first.
+- **Batching while losing metadata:** unable to tell which document a chunk belongs to after parallel processing. Every chunk must carry source IDs and metadata.
+- **Assuming batches are always atomic:** some backends process part of a batch before failing. Use stable IDs, processing states, and reconciliation.
+- **Uncontrolled full-batch retries:** can re-embed or re-write items that already succeeded. Track per-chunk results if the API supports it.
+- **Ramping concurrency too quickly:** exhausts rate limits, connection pools, or RAM. Enforce concurrency limits and backpressure.
+- **Measuring throughput while ignoring retrieval quality:** fast batches do not guarantee good chunking. Evaluate retrieval on a labeled query set.
+- **Not separating batching per layer:** embedding providers and databases have different limits. Design separate batch sizes for each stage.
 
-## 15. Checklist thiết kế ingestion
+## 15. Ingestion Design Checklist
 
-- [ ] Giải thích được chunking và batching giải quyết hai vấn đề khác nhau.
-- [ ] Chia tài liệu theo cấu trúc/ngữ nghĩa và giới hạn token trước khi tạo batch.
-- [ ] Giữ metadata nguồn trên từng chunk, không phụ thuộc vị trí trong batch.
-- [ ] Đặt chunk size và overlap theo embedding model và chất lượng retrieval.
-- [ ] Đặt batch size theo số input, tổng token và payload của provider.
-- [ ] Đặt batch ghi vector store theo giới hạn backend/database.
-- [ ] Kiểm soát concurrency, timeout, retry và backpressure.
-- [ ] Xử lý được batch thất bại một phần hoặc kết quả không rõ sau timeout.
-- [ ] Dùng chunk ID ổn định để hỗ trợ retry và indexing idempotent.
-- [ ] Đo throughput, latency, RSS, retry, queue lag và chi phí.
-- [ ] Đánh giá Recall@K/Precision@K sau khi thay đổi chunking.
+- [ ] Can explain how chunking and batching solve two distinct problems.
+- [ ] Split documents by structure/semantics and token limits before creating batches.
+- [ ] Retain source metadata on each chunk without relying on batch position.
+- [ ] Configure chunk size and overlap based on embedding model and retrieval quality.
+- [ ] Configure embedding batch size based on provider input count, total tokens, and payload limits.
+- [ ] Configure vector store write batches based on backend/database limits.
+- [ ] Control concurrency, timeouts, retries, and backpressure.
+- [ ] Handle partial batch failures or ambiguous outcomes after timeouts.
+- [ ] Use stable chunk IDs to support retries and idempotent indexing.
+- [ ] Measure throughput, latency, RSS, retries, queue lag, and cost.
+- [ ] Evaluate Recall@K/Precision@K after chunking changes.
 
-Chunking quyết định chất lượng và ranh giới của dữ liệu được embedding; batching quyết định hiệu quả đưa các phần tử đó qua từng công đoạn. Khi cấu hình riêng từng bước và đo bằng workload thật, pipeline có thể giữ ngữ cảnh tốt, tuân thủ giới hạn provider và xử lý ingestion với throughput ổn định.
+Chunking determines the quality and boundaries of embedded data; batching determines how efficiently those units move through each stage. When each step is configured independently and measured against real workloads, the pipeline preserves context well, respects provider limits, and ingests data with steady throughput.

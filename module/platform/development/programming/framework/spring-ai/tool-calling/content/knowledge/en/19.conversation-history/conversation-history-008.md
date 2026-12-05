@@ -1,107 +1,107 @@
-# Phân biệt phát lại lịch sử với cho phép chạy lại hành động
+# Distinguishing History Replay from Allowing Action Re-Execution
 
-Phát lại lịch sử hội thoại và chạy lại một tool là hai thao tác khác nhau. Phát lại lịch sử đưa các message đã lưu trở lại prompt để mô hình hiểu ngữ cảnh. Chạy lại tool gọi callback và có thể tạo tác động mới lên hệ thống, chẳng hạn gửi email, đặt hàng, chuyển tiền hoặc cập nhật dữ liệu.
+Replaying conversation history and re-executing a tool are two distinct operations. Replaying history puts saved messages back into the prompt so the model understands the context. Re-executing a tool invokes a callback and can cause new effects on the system—such as sending an email, placing an order, transferring money, or updating data.
 
-Một ứng dụng có thể phát lại cùng lịch sử nhiều lần mà không thực thi lại các hành động cũ. Ngược lại, nếu ứng dụng gọi lại `ToolCallingManager.executeToolCalls(...)` với một tool call đã được duyệt, callback sẽ chạy lại. Spring AI không tự bảo đảm việc resume confirmation là idempotent; tài liệu cảnh báo chạy cùng quyết định hai lần sẽ chạy tool hai lần.
+An application can replay the same history many times without re-running past actions. Conversely, if the application calls `ToolCallingManager.executeToolCalls(...)` again with an already approved tool call, the callback runs again. Spring AI does not automatically guarantee that confirmation resumption is idempotent; the documentation warns that running the same decision twice will execute the tool twice.
 
-Trong module `SPRING_AI_TOOL_CALLING`, cần quản lý riêng hai loại trạng thái: lịch sử hội thoại cho biết mô hình đã nói gì và nhận được kết quả nào; operation ledger của ứng dụng cho biết hành động nghiệp vụ nào đã được phê duyệt, bắt đầu, hoàn tất hoặc cần đối soát. Không dùng việc lưu một tool call vào history làm bằng chứng rằng hành động đã hoặc chưa xảy ra.
+In the `SPRING_AI_TOOL_CALLING` module, two kinds of state must be managed separately: conversation history records what the model said and what results it received; the application's operation ledger records which business actions have been approved, started, completed, or need reconciliation. Never use storing a tool call in history as proof of whether an action did or did not occur.
 
-## 1. Bốn thao tác thường bị nhầm lẫn
+## 1. Four operations that are commonly confused
 
-| Thao tác | Điều gì được thực hiện? | Callback có chạy không? |
+| Operation | What is performed? | Does the callback run? |
 |---|---|---|
-| Replay history | Đọc message đã lưu và gửi lại trong prompt để khôi phục ngữ cảnh | Không, chỉ vì message được replay |
-| Regenerate model response | Gọi model lần nữa với history cũ để sinh phản hồi mới | Có thể model yêu cầu tool call mới |
-| Resume tool call | Gửi tool call đang chờ cùng quyết định allow/deny qua `ToolCallingManager` | Có, nếu call được allow |
-| Retry action | Thực hiện lại business command sau timeout/lỗi hoặc do client gửi lại request | Có thể tạo tác động lần nữa nếu không có idempotency |
+| Replay history | Reads saved messages and resends them in the prompt to restore context | No, not merely because messages are replayed |
+| Regenerate model response | Calls the model again with prior history to generate a new reply | Possibly, if the model requests a new tool call |
+| Resume tool call | Sends a pending tool call with an allow/deny decision via `ToolCallingManager` | Yes, if the call is allowed |
+| Retry action | Re-executes a business command after timeout/error or client request retry | Can cause duplicate side effects without idempotency |
 
-Điểm phân biệt nằm ở ranh giới thực thi. Một `AssistantMessage` có tool calls chỉ là yêu cầu của mô hình. Một `ToolResponseMessage` là kết quả được ghi vào lịch sử. Việc gửi lại hai message này cho model không tự chạy callback. Callback chỉ chạy khi ứng dụng đưa tool call vào execution path, chẳng hạn `ToolCallingManager`.
+The distinction lies at the execution boundary. An `AssistantMessage` containing tool calls is only a request from the model. A `ToolResponseMessage` is a result recorded in history. Sending these two messages back to the model does not execute callbacks on its own. Callbacks only run when the application sends a tool call into an execution path, such as `ToolCallingManager`.
 
 ```mermaid
 flowchart TD
-    A[Đọc history đã lưu] --> B[Replay messages vào prompt]
-    B --> C[Gọi model để tiếp tục hội thoại]
-    C --> D{Model có tạo tool call mới?}
-    D -->|Không| E[Trả câu trả lời]
-    D -->|Có| F[Application quyết định có execute hay không]
+    A[Read saved history] --> B[Replay messages into prompt]
+    B --> C[Call model to continue conversation]
+    C --> D{Does model produce a new tool call?}
+    D -->|No| E[Return answer]
+    D -->|Yes| F[Application decides whether to execute]
     F --> G[ToolCallingManager / ToolCallback]
-    G --> H[Tác động nghiệp vụ]
+    G --> H[Business side effect]
 
-    I[Paused reply đã lưu phía server] --> J[Nhận quyết định allow/deny]
-    J --> K[Resume bằng ToolCallingManager]
+    I[Server-stored paused reply] --> J[Receive allow/deny decision]
+    J --> K[Resume with ToolCallingManager]
     K --> G
 ```
 
-Replay là thao tác đọc và dựng lại context. Resume/retry là thao tác điều phối thực thi. Một lần replay có thể khiến model đề xuất một hành động tương tự lần trước, vì vậy service vẫn cần idempotency để bảo vệ tác động nghiệp vụ.
+Replay is a read and context-reconstruction operation. Resume/retry is an execution orchestration operation. A replay can cause the model to propose a similar action as before, so services still need idempotency to protect business side effects.
 
-## 2. Replay history không có nghĩa chạy lại các tool cũ
+## 2. Replaying history does not mean re-running past tools
 
-LLM thường không giữ trạng thái giữa hai request. Mỗi lần gọi model, ứng dụng gửi system instructions và phần history cần thiết để mô hình tiếp tục. History có thể chứa:
+LLMs generally do not retain state between two requests. On each model call, the application sends system instructions and the portion of history needed for the model to continue. History can contain:
 
-- `UserMessage`: câu hỏi hoặc yêu cầu của người dùng.
-- `AssistantMessage`: nội dung trả lời hoặc một hay nhiều tool call.
-- `ToolResponseMessage`: kết quả của các tool call trước đó.
-- Các message khác theo giao thức của provider.
+- `UserMessage`: the user's question or request.
+- `AssistantMessage`: reply text or one or more tool calls.
+- `ToolResponseMessage`: results of earlier tool calls.
+- Other messages per the provider's protocol.
 
-Ví dụ một lượt đã hoàn tất:
+Example of a completed turn:
 
 ```text
-UserMessage: "Gửi hóa đơn INV-2048 cho khách hàng."
+UserMessage: "Send invoice INV-2048 to the customer."
 AssistantMessage: tool call sendInvoice(call_81, invoiceId=INV-2048)
 ToolResponseMessage: call_81 -> {"status":"SENT","receiptId":"R-901"}
-AssistantMessage: "Hóa đơn đã được gửi. Mã biên nhận R-901."
+AssistantMessage: "The invoice has been sent. Receipt ID R-901."
 ```
 
-Khi lượt sau cần tiếp tục, ứng dụng có thể replay các message trên vào prompt. Mô hình nhìn thấy rằng tool call đã có kết quả `SENT` và có thể trả lời dựa trên kết quả đó. Việc replay không gọi `sendInvoice` thêm lần nữa.
+When a subsequent turn needs to continue, the application can replay these messages into the prompt. The model sees that the tool call already returned `SENT` and can answer based on that result. Replaying does not invoke `sendInvoice` a second time.
 
-Không được bỏ `ToolResponseMessage` khi replay một assistant message có tool calls. Nhiều provider yêu cầu mọi tool call trong assistant message phải có tool response tương ứng. Một history chỉ có assistant tool call nhưng thiếu tool result có thể bị provider từ chối hoặc khiến luồng hội thoại không hợp lệ.
+Never omit `ToolResponseMessage` when replaying an assistant message with tool calls. Many providers require every tool call in an assistant message to have a matching tool response. A history with an assistant tool call but missing its tool result can be rejected by the provider or leave the conversation flow invalid.
 
-## 3. Model có thể tạo một tool call mới khi replay cùng history
+## 3. The model can generate a new tool call when replaying the same history
 
-Replay history không tự chạy tool cũ, nhưng việc gọi model lại vẫn có thể sinh ra một tool call mới. Ví dụ:
+Replaying history does not execute old tools by itself, yet calling the model again can still cause it to emit a new tool call. For example:
 
-1. History ghi nhận người dùng muốn gửi hóa đơn.
-2. Tool trước đó đã gửi thành công, nhưng tool result chưa được lưu do process bị dừng.
-3. Ứng dụng replay history không đầy đủ hoặc gửi lại câu hỏi gốc.
-4. Mô hình yêu cầu `sendInvoice` lần nữa.
+1. History records that the user wants to send an invoice.
+2. The earlier tool succeeded, but its tool result was not saved because the process crashed.
+3. The application replays incomplete history or resends the original question.
+4. The model requests `sendInvoice` again.
 
-Tool call mới có thể có ID khác với lần trước, dù tên tool và arguments giống nhau. Nếu business service chỉ dựa vào tool call ID để chống trùng, nó có thể vẫn gửi hóa đơn lần hai.
+The new tool call may have a different ID from the previous one, even if the tool name and arguments are identical. If the business service relies solely on tool call ID for deduplication, it can still send the invoice a second time.
 
-Vì vậy, phải kiểm tra trạng thái nghiệp vụ trước khi tạo tác động. Với thao tác gửi hóa đơn, server có thể tạo một `operationId` cho ý định gửi hóa đơn cụ thể và giữ ID đó qua mọi lần retry của cùng hành động. Khi service nhận lại cùng operation, nó trả kết quả đã lưu thay vì gọi nhà cung cấp gửi hóa đơn lần nữa.
+Therefore, check business state before causing side effects. For sending an invoice, the server can create an `operationId` for that specific invoice-sending intent and keep that ID across every retry of the same action. When the service receives the same operation again, it returns the saved result instead of calling the invoice provider a second time.
 
-## 4. Resume một tool call đang chờ xác nhận là thực thi thật
+## 4. Resuming a tool call awaiting confirmation is real execution
 
-Spring AI 2.1 hỗ trợ Tool Call Confirmation. Khi một tool được đánh dấu `requiresConfirmation=true`, tool-calling loop tạm dừng trước khi thực thi bất kỳ tool call nào trong cùng assistant reply. Ứng dụng nhận `ChatResponse` chứa tool calls đang chờ quyết định.
+Spring AI 2.1 supports Tool Call Confirmation. When a tool is marked `requiresConfirmation=true`, the tool-calling loop pauses before executing any tool call in that assistant reply. The application receives a `ChatResponse` containing the tool calls awaiting a decision.
 
 ```java
 @Component
 public class BookingTools {
 
-    @Tool(description = "Đặt vé máy bay", requiresConfirmation = true)
+    @Tool(description = "Book a flight ticket", requiresConfirmation = true)
     public BookingResult bookFlight(String flightNumber) {
         return bookingService.book(flightNumber);
     }
 }
 ```
 
-Nhận phản hồi tạm dừng:
+Receiving the paused reply:
 
 ```java
 ChatResponse reply = chatClient.prompt()
-        .user("Đặt chuyến bay VN204 vào ngày mai")
+        .user("Book flight VN204 for tomorrow")
         .call()
         .chatResponse();
 
 List<String> awaiting = ToolCallDecisions.awaitingDecision(reply);
 if (!awaiting.isEmpty()) {
-    // Lưu paused reply vào kho server-side, gắn với session và approval ID.
+    // Save the paused reply in server-side storage, bound to the session and approval ID.
     pendingActionStore.save(reply, awaiting, authenticatedUser.id());
 }
 ```
 
-`content()` có thể rỗng khi loop tạm dừng; cần kiểm tra `chatResponse()` hoặc `chatClientResponse()` và `ToolCallDecisions.awaitingDecision(...)` để nhận biết trạng thái chờ xác nhận.
+`content()` may be empty when the loop pauses; inspect `chatResponse()` or `chatClientResponse()` along with `ToolCallDecisions.awaitingDecision(...)` to detect the pending confirmation state.
 
-Khi người dùng duyệt, ứng dụng phải tải paused reply từ kho dữ liệu server-side, xác thực người duyệt và tạo một quyết định cho từng tool call trong reply. Sau đó ứng dụng gọi:
+When the user approves, the application must load the paused reply from server-side storage, verify the approver, and construct a decision for every tool call in the reply. Then the application invokes:
 
 ```java
 ToolExecutionResult result = toolCallingManager.executeToolCalls(
@@ -110,87 +110,87 @@ ToolExecutionResult result = toolCallingManager.executeToolCalls(
         decisions);
 ```
 
-Đây là lệnh thực thi. Các call được allow sẽ chạy callback; các call bị deny trả thông điệp từ chối về mô hình mà không chạy callback. Kết quả chứa conversation history với paused reply và tool response tương ứng.
+This is an execution call. Allowed calls execute their callbacks; denied calls return a denial message to the model without running the callback. The result contains the conversation history with the paused reply and matching tool responses.
 
-## 5. Phải lưu paused reply phía server và giữ nguyên nội dung gốc
+## 5. Persist the paused reply server-side and preserve its original content
 
-Paused reply chứa tool name và arguments mà model đã tạo. Người dùng cuối không được phép tự sửa các giá trị này rồi gửi lại để ứng dụng thực thi.
+A paused reply contains the tool name and arguments generated by the model. End users must never be allowed to edit those values and send them back for the application to execute.
 
-Không nhận `ChatResponse`, `AssistantMessage` hoặc JSON tool calls từ request body của client làm đầu vào cho resume. Nếu client có thể thay đổi reply, họ có thể sửa `transferMoney` thành một tool khác, thay số tiền hoặc tự tạo yêu cầu có quyền cao hơn.
+Never accept `ChatResponse`, `AssistantMessage`, or tool call JSON from a client request body as input for resumption. If a client can alter the reply, they could change `transferMoney` to another tool, alter the amount, or forge a higher-privileged request.
 
-Hãy lưu tối thiểu:
+Store at minimum:
 
-- `approvalId` do server tạo.
-- `sessionId` và user/tenant sở hữu session.
-- Paused `ChatResponse` nguyên bản, gồm tool call IDs, names và arguments.
-- Tool definitions/callback set hoặc phiên bản contract cần dùng khi resume.
-- Các tool call keys đang chờ quyết định.
-- Người được phép phê duyệt, quyết định, thời điểm và trạng thái xử lý.
-- `operationId` ổn định cho từng hành động có tác động phụ.
+- Server-generated `approvalId`.
+- `sessionId` and the user/tenant owning the session.
+- The original paused `ChatResponse`, including tool call IDs, names, and arguments.
+- The tool definitions/callback set or contract version required on resume.
+- The tool call keys awaiting decisions.
+- Authorized approver, decision, timestamp, and processing status.
+- A stable `operationId` for each side-effecting action.
 
-Khi resume, đọc lại paused reply từ kho server-side và xác minh nó vẫn thuộc session/user hiện tại. `ToolCallingManager` chạy các tool calls trong reply được truyền vào; việc xác thực người duyệt là trách nhiệm của ứng dụng. Quyết định allow cũng không thay thế việc kiểm tra quyền truy cập tài nguyên ngay tại business service khi callback thực thi.
+On resume, reload the paused reply from server-side storage and verify it still belongs to the current session/user. `ToolCallingManager` executes the tool calls in the reply passed to it; authenticating and authorizing the approver is the application's responsibility. An allow decision also does not replace resource authorization checks inside the business service when the callback runs.
 
-## 6. Mỗi tool call trong một reply cần có quyết định
+## 6. Every tool call in a reply needs a decision
 
-Nếu một assistant reply có nhiều tool call và ít nhất một call cần confirmation, toàn bộ reply tạm dừng trước khi bất kỳ call nào chạy. Khi resume, cần có quyết định cho tất cả call trong reply, kể cả những call không bị policy đánh dấu cần confirmation.
+If an assistant reply has multiple tool calls and at least one requires confirmation, the entire reply pauses before any call executes. On resume, decisions must be supplied for all calls in the reply, including calls not flagged as requiring confirmation by policy.
 
-Ví dụ model yêu cầu:
+Suppose the model requests:
 
-| Tool call | Quyết định |
+| Tool call | Decision |
 |---|---|
 | `getFlightStatus` | Allow |
-| `bookFlight` | Allow sau khi người dùng duyệt |
+| `bookFlight` | Allow after user approval |
 | `sendEmail` | Deny |
 
 ```java
 ToolCallDecisions decisions = ToolCallDecisions.of(
         ToolCallDecision.allow("call_status"),
         ToolCallDecision.allow("call_booking"),
-        ToolCallDecision.deny("call_email", "Người dùng chưa đồng ý gửi email."));
+        ToolCallDecision.deny("call_email", "The user did not consent to sending the email."));
 ```
 
-Các key thường là tool call ID. Với provider không có ID hoặc có ID trùng, Spring AI dùng vị trí `#0`, `#1`, ... làm key quyết định. Hãy lấy key bằng `ToolCallDecisions.toolCallKeys(assistantMessage)` và resume với paused reply nguyên bản, giữ thứ tự tool calls ban đầu.
+Keys are typically tool call IDs. For providers without IDs or with duplicate IDs, Spring AI uses positional keys `#0`, `#1`, ... as decision keys. Obtain keys via `ToolCallDecisions.toolCallKeys(assistantMessage)` and resume with the original paused reply, preserving the initial order of tool calls.
 
-Không chỉ gửi quyết định allow cho tool cần confirmation rồi bỏ qua các call còn lại. `ToolCallingManager` kiểm tra một quyết định cho mỗi tool call trong reply và từ chối quyết định không thuộc reply.
+Do not send an allow decision only for the tool requiring confirmation while omitting the remaining calls. `ToolCallingManager` checks for one decision per tool call in the reply and rejects decisions that do not belong to the reply.
 
-Thông điệp deny được gửi về mô hình dưới dạng tool result. Spring AI không tự làm sạch thông điệp này; ứng dụng cần loại bỏ dữ liệu nhạy cảm, nội dung độc hại hoặc chi tiết nội bộ trước khi đưa vào `ToolCallDecision.deny(key, message)`.
+The deny message is returned to the model as a tool result. Spring AI does not sanitize this message automatically; the application must strip sensitive data, malicious content, or internal details before passing it to `ToolCallDecision.deny(key, message)`.
 
-## 7. Cùng một quyết định resume có thể chạy tool hai lần
+## 7. The same resume decision can run a tool twice
 
-Tool Call Confirmation giữ loop stateless trong Spring AI. Framework trả paused reply về ứng dụng và chờ một request resume. Nó không tự lưu trạng thái đã thực thi hay khóa replay cho quyết định.
+Tool Call Confirmation keeps the loop stateless in Spring AI. The framework returns the paused reply to the application and awaits a resume request. It does not automatically persist executed state or lock out decision replay.
 
-Nếu ứng dụng gọi `executeToolCalls(prompt, reply, decisions)` hai lần với cùng paused reply và decisions, các tool được allow có thể được thực thi hai lần. Đây không phải replay history; đó là hai lần gọi execution path.
+If the application calls `executeToolCalls(prompt, reply, decisions)` twice with the same paused reply and decisions, allowed tools can execute twice. That is not history replay; it is invoking the execution path twice.
 
-Các tình huống có thể tạo duplicate execution:
+Scenarios that can cause duplicate execution:
 
-- Người dùng nhấn nút “Duyệt” hai lần.
-- Browser gửi lại POST do timeout hoặc retry.
-- API gateway retry request sau khi backend đã chạy tool nhưng response bị mất.
-- Hai instance xử lý đồng thời cùng `approvalId`.
-- Worker chạy lại message trong queue sau khi consumer không ack.
-- Process đã gọi dịch vụ ngoài thành công nhưng chết trước khi lưu trạng thái hoàn tất.
+- The user clicks the “Approve” button twice.
+- The browser resends a POST due to timeout or retry.
+- An API gateway retries a request after the backend ran the tool and lost the response.
+- Two instances process the same `approvalId` concurrently.
+- A worker re-processes a queue message after a consumer fails to ack.
+- The process called an external service successfully but crashed before saving completion state.
 
-Không dựa vào giao diện disable nút hoặc một biến `boolean` trong memory của JVM. Cần trạng thái bền vững trong database và cập nhật nguyên tử để chỉ một worker được nhận quyền thực thi một approval.
+Do not rely on disabling a UI button or an in-memory JVM `boolean` flag. You need durable state in the database and an atomic update so only one worker acquires the right to execute an approval.
 
-## 8. Phân biệt lịch sử hội thoại với operation ledger
+## 8. Distinguishing conversation history from an operation ledger
 
-History và operation ledger có mục đích khác nhau:
+History and an operation ledger serve different purposes:
 
-| Dữ liệu | Câu hỏi được trả lời | Dùng để chống chạy trùng? |
+| Data | Question answered | Usable to prevent duplicate execution? |
 |---|---|---|
-| Conversation history | Người dùng và mô hình đã trao đổi những gì? Tool đã trả kết quả gì trong hội thoại? | Không đủ |
-| Session event log | Những message và runtime event nào đã được ghi vào session? | Có thể hỗ trợ audit/state, nhưng cần operation identity và atomic claim |
-| Approval record | Ai đã duyệt paused reply nào, vào lúc nào? | Ngăn resume cùng approval nhiều lần nếu được cập nhật nguyên tử |
-| Operation ledger | Hành động nghiệp vụ nào đã bắt đầu/kết thúc với operation ID nào? | Có, là điểm kiểm soát idempotency ở ứng dụng |
-| Provider idempotency key | Dịch vụ ngoài đã xử lý command này chưa? | Có, nếu provider hỗ trợ và giữ key theo hợp đồng |
+| Conversation history | What did the user and model exchange? What results did tools return in the chat? | Insufficient |
+| Session event log | Which messages and runtime events were appended to the session? | Can assist audit/state, but still needs operation identity and atomic claim |
+| Approval record | Who approved which paused reply, and when? | Prevents resuming the same approval twice if updated atomically |
+| Operation ledger | Which business action started/finished under which operation ID? | Yes, serves as the application-level idempotency checkpoint |
+| Provider idempotency key | Has the external service already processed this command? | Yes, if the provider supports and retains the key per contract |
 
-Một `ToolResponseMessage` có nội dung `{"status":"SENT"}` là bằng chứng mô hình đã nhận một kết quả. Nó không thay thế trạng thái giao dịch bền vững của dịch vụ gửi hóa đơn. Ngược lại, operation ledger có thể biết hóa đơn đã gửi dù tool response chưa kịp được ghi vào session.
+A `ToolResponseMessage` containing `{"status":"SENT"}` proves the model received a result. It does not replace durable transaction state in the invoicing service. Conversely, the operation ledger can know an invoice was sent even if the tool response was never saved to the session.
 
-## 9. Dùng operation ID ổn định cho hành động có tác động phụ
+## 9. Use a stable operation ID for side-effecting actions
 
-Khi người dùng duyệt một hành động, server tạo một `operationId` và lưu nó cùng paused reply, tool call key, actor, resource và payload hash. Mọi retry của cùng hành động phải dùng lại operation ID đó.
+When the user approves an action, the server creates an `operationId` and stores it alongside the paused reply, tool call key, actor, resource, and payload hash. Every retry of the same action must reuse that operation ID.
 
-Ví dụ bảng lưu trạng thái:
+Example state table:
 
 ```sql
 CREATE TABLE tool_operation (
@@ -207,7 +207,7 @@ CREATE TABLE tool_operation (
 );
 ```
 
-Trạng thái có thể gồm:
+States may include:
 
 ```text
 PENDING_APPROVAL
@@ -223,13 +223,13 @@ PENDING_APPROVAL
                                                           +--> UNKNOWN_OUTCOME
 ```
 
-`operationId` được tạo và lưu một lần. Không tạo ID mới mỗi khi client retry. `payloadHash` giúp phát hiện trường hợp một operation ID bị dùng lại với tool name hoặc arguments khác; trường hợp này phải bị từ chối.
+`operationId` is generated and persisted once. Do not generate a new ID whenever a client retries. `payloadHash` detects if an operation ID is reused with a different tool name or arguments; that case must be rejected.
 
-## 10. Claim approval một cách nguyên tử
+## 10. Claiming approvals atomically
 
-Trước khi gọi `ToolCallingManager`, application service cần claim approval bằng một thao tác compare-and-set trong database. Chỉ một request được chuyển từ `APPROVED` sang `RUNNING`.
+Before calling `ToolCallingManager`, the application service must claim the approval using a compare-and-set operation in the database. Only one request transitions from `APPROVED` to `RUNNING`.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 UPDATE tool_approval
@@ -241,20 +241,20 @@ WHERE approval_id = :approvalId
   AND version = :expectedVersion;
 ```
 
-Nếu số dòng cập nhật là `1`, request hiện tại đã claim được approval. Nếu là `0`, request khác đã claim hoặc approval không còn ở trạng thái có thể chạy. Khi đó đọc trạng thái hiện tại:
+If the updated row count is `1`, the current request claimed the approval. If it is `0`, another request claimed it or the approval is no longer in a runnable state. Read the current status:
 
-- `SUCCEEDED`: trả lại kết quả đã lưu, không chạy callback.
-- `RUNNING`: trả trạng thái đang xử lý hoặc cho client kiểm tra lại sau.
-- `DENIED`/`CANCELLED`: không chạy.
-- `UNKNOWN_OUTCOME`: cần đối soát trước khi quyết định retry.
+- `SUCCEEDED`: return the saved result without running the callback.
+- `RUNNING`: return an in-progress status or tell the client to check back later.
+- `DENIED`/`CANCELLED`: do not run.
+- `UNKNOWN_OUTCOME`: reconcile before deciding whether to retry.
 
-Đừng giữ một database transaction mở trong lúc gọi model hoặc một dịch vụ mạng lâu dài. Tách bước claim bền vững, thực thi, rồi ghi kết quả. Nếu process chết sau khi claim, worker recovery cần kiểm tra trạng thái operation và hệ thống đích trước khi tiếp tục.
+Do not hold a database transaction open while calling a model or a long-running network service. Separate the durable claim step, execution, and result persistence. If the process crashes after claiming, recovery workers must inspect operation state and the target system before proceeding.
 
-## 11. Idempotency phải nằm sát business side effect
+## 11. Idempotency must sit close to the business side effect
 
-Claim approval ngăn hai request resume cùng một approval cùng lúc. Nó chưa đủ để giải quyết crash sau khi dịch vụ ngoài đã thực hiện hành động nhưng trước khi ứng dụng lưu `SUCCEEDED`.
+Claiming the approval prevents two requests from resuming the same approval simultaneously. It is not enough to handle a crash occurring after the external service executed the action but before the application persisted `SUCCEEDED`.
 
-Ví dụ service gửi hóa đơn:
+Example invoice-sending service:
 
 ```java
 @Service
@@ -288,7 +288,7 @@ public class InvoiceApplicationService {
 
         InvoiceResult result = invoiceGateway.send(
                 invoiceId,
-                operationId); // Gửi operationId làm idempotency key nếu gateway hỗ trợ.
+                operationId); // Pass operationId as idempotency key if the gateway supports it.
 
         operations.markSucceeded(operationId, result);
         return result;
@@ -296,17 +296,17 @@ public class InvoiceApplicationService {
 }
 ```
 
-`ToolOperationRepository`, `InvoiceGateway` và các phương thức trạng thái trong ví dụ là thành phần của ứng dụng. `InvoiceGateway.send(..., operationId)` cần truyền operation ID vào idempotency header/field theo hợp đồng của nhà cung cấp. Nếu nhà cung cấp không hỗ trợ idempotency, ứng dụng phải dùng reconciliation hoặc một workflow có thể đối soát; không thể khẳng định exactly-once chỉ bằng một transaction database cục bộ.
+`ToolOperationRepository`, `InvoiceGateway`, and the status methods in this example are application components. `InvoiceGateway.send(..., operationId)` must forward the operation ID in the idempotency header/field per the provider's contract. If the provider does not support idempotency, the application must use reconciliation or a reconcilable workflow; exactly-once cannot be claimed from a local database transaction alone.
 
-Nếu side effect nằm trong cùng database, có thể ghi trạng thái nghiệp vụ và operation ledger trong một transaction. Nếu side effect ở hệ thống ngoài, dùng transactional outbox, provider idempotency key và đối soát trạng thái để xử lý crash giữa hai hệ thống.
+If the side effect lives in the same database, business state and the operation ledger can be written in a single transaction. If the side effect lives in an external system, use a transactional outbox, provider idempotency keys, and state reconciliation to handle crashes between the two systems.
 
-## 12. Gắn operation ID với tool call mà không cho mô hình tự chọn
+## 12. Binding an operation ID to a tool call without letting the model choose it
 
-`operationId` là metadata của ứng dụng, không phải tham số để mô hình tự tạo. Không thêm một trường `operationId` vào input schema rồi tin giá trị model gửi.
+`operationId` is application metadata, not a parameter for the model to invent. Do not add an `operationId` field to the tool input schema and trust whatever value the model passes.
 
-Với một hành động duy nhất trong một request, ứng dụng có thể truyền operation ID qua context tin cậy hoặc một callback wrapper được tạo cho approval đó. Với một reply có nhiều tool calls, mỗi call cần một operation ID riêng, được lưu theo `approvalId` và tool call key. Khi dispatch callback, adapter/wrapper lấy operation ID tương ứng từ server-side approval state.
+For a single action in a request, the application can pass the operation ID via trusted context or a callback wrapper created for that approval. For a reply containing multiple tool calls, each call needs its own operation ID, stored by `approvalId` and tool call key. When dispatching callbacks, the adapter/wrapper looks up the corresponding operation ID from server-side approval state.
 
-Ví dụ một tool đọc operation ID từ `ToolContext` do application tạo:
+Example of a tool reading the operation ID from application-populated `ToolContext`:
 
 ```java
 @Component
@@ -318,9 +318,9 @@ public class InvoiceTools {
         this.invoiceService = invoiceService;
     }
 
-    @Tool(description = "Gửi hóa đơn đã được người dùng phê duyệt.")
+    @Tool(description = "Send an invoice approved by the user.")
     public InvoiceResult sendInvoice(
-            @ToolParam(description = "Mã hóa đơn") String invoiceId,
+            @ToolParam(description = "Invoice ID") String invoiceId,
             ToolContext toolContext) {
 
         String operationId = requireTrustedString(toolContext, "operationId");
@@ -330,22 +330,22 @@ public class InvoiceTools {
 }
 ```
 
-Ví dụ này giả định một operation ID đã được bind cho callback/request hiện tại. Nếu một reply chứa nhiều hành động cần thực thi, không dùng chung một `operationId` cho tất cả; hãy bind operation ID riêng cho từng call trong adapter điều phối.
+This example assumes one operation ID was bound for the current callback/request. If a reply contains multiple actions to execute, do not share one `operationId` across all of them; bind a separate operation ID per call inside the dispatching adapter.
 
-## 13. Resume đúng cách với ToolCallingManager
+## 13. Resuming properly with ToolCallingManager
 
-Khi ứng dụng giữ conversation, hãy lưu prompt/history và paused reply ở server. Khi người dùng duyệt:
+When the application retains the conversation, store the prompt/history and paused reply on the server. When the user approves:
 
-1. Xác thực người duyệt và quyền duyệt đối với hành động cụ thể.
-2. Đọc paused reply nguyên bản từ storage.
-3. Kiểm tra approval còn `APPROVED`, chưa hết hạn và chưa được claim.
-4. Claim approval nguyên tử.
-5. Tạo `ToolCallDecisions` đầy đủ cho từng call.
-6. Gọi cùng `ToolCallingManager` với prompt mang đúng tool callbacks và paused reply đã lưu.
-7. Lưu tool results và trạng thái operation.
-8. Tiếp tục hội thoại bằng `ToolExecutionResult.conversationHistory()`.
+1. Authenticate the approver and verify approval permission for the specific action.
+2. Read the original paused reply from storage.
+3. Verify the approval is still `APPROVED`, unexpired, and unclaimed.
+4. Claim the approval atomically.
+5. Build complete `ToolCallDecisions` for every call.
+6. Call the same `ToolCallingManager` with the prompt carrying the right tool callbacks and the stored paused reply.
+7. Save tool results and operation status.
+8. Continue the conversation using `ToolExecutionResult.conversationHistory()`.
 
-Ví dụ minh họa phần điều phối:
+Illustrative orchestration example:
 
 ```java
 public ResumeResult resumeApprovedAction(
@@ -358,7 +358,7 @@ public ResumeResult resumeApprovedAction(
 
     ClaimResult claim = approvalStore.claimAtomically(approvalId, actor.id());
     if (!claim.acquired()) {
-        return claim.toResumeResult(); // Đã chạy, đang chạy hoặc không còn hợp lệ.
+        return claim.toResumeResult(); // Already ran, currently running, or no longer valid.
     }
 
     Prompt prompt = approval.toPromptWithOriginalToolsAndHistory();
@@ -378,30 +378,30 @@ public ResumeResult resumeApprovedAction(
 }
 ```
 
-Các kiểu `StoredApproval`, `ClaimResult` và `ResumeResult` là abstraction của ứng dụng. Mã này minh họa nơi đặt claim và nơi gọi manager; transaction claim/complete phải được lưu bền vững. Nếu exception xảy ra sau khi tool đã tạo side effect, không tự động đưa approval về `APPROVED` để chạy lại. Hãy chuyển sang `UNKNOWN_OUTCOME` và đối soát bằng operation ID.
+Types like `StoredApproval`, `ClaimResult`, and `ResumeResult` are application abstractions. This code illustrates where to place the claim and where to call the manager; claim/complete transitions must be durably persisted. If an exception occurs after the tool already caused a side effect, do not automatically reset the approval back to `APPROVED` to rerun it. Transition to `UNKNOWN_OUTCOME` and reconcile by operation ID.
 
-## 14. Đừng resume một pause đã bị đóng bởi lượt người dùng mới
+## 14. Do not resume a pause already closed by a new user turn
 
-Một confirmation có thể bị bỏ dở: người dùng không duyệt mà gửi câu hỏi mới. Khi lượt mới đã được chấp nhận, pause cũ không còn là một yêu cầu đang chờ có thể resume.
+A confirmation can be abandoned: instead of approving, the user sends a new question. Once the new turn has been accepted, the old pause is no longer a pending request eligible for resumption.
 
-Spring AI Session Memory xử lý open tool calls từ lượt cũ bằng `SessionTurnAdvisor`. Ở lượt tiếp theo, advisor ghi một tool result trung lập:
+Spring AI Session Memory handles open tool calls from an earlier turn via `SessionTurnAdvisor`. On the next turn, the advisor writes a neutral tool result:
 
 ```text
 No result was recorded for this tool call.
 ```
 
-Thông điệp này nói đúng những gì log biết. Nếu vòng trước thất bại sau khi callback chạy, tool có thể đã tạo side effect dù chưa có tool result được lưu. Advisor không tự chạy lại tool. Nếu ứng dụng muốn ghi nhận người dùng chủ động từ chối, hãy gửi quyết định deny qua confirmation flow trước khi chấp nhận message mới.
+This message states exactly what the log knows. If the earlier round failed after the callback ran, the tool may already have caused a side effect even though no tool result was saved. The advisor does not rerun the tool. If the application wants to record that the user actively rejected the action, submit a deny decision through the confirmation flow before accepting the new message.
 
-Sau khi message mới đã được chấp nhận, không resume pause cũ. Nếu resume sau đó, tool result sẽ là câu trả lời thứ hai cho cùng tool call và read guard có thể loại nó khỏi prompt.
+Once the new message has been accepted, do not resume the old pause. If resumed later, the tool result would become a second answer for the same tool call and the read guard could strip it from the prompt.
 
-## 15. Session history là append-only log, không phải operation ledger
+## 15. Session history is an append-only log, not an operation ledger
 
-Spring AI 2.1 Session Memory lưu hội thoại như một append-only log của `SessionEvent`. Event có ID, session ID, timestamp, type, message hoặc payload. Compaction tạo boundary event để thay đổi active view mà không sửa/xóa event cũ.
+Spring AI 2.1 Session Memory stores conversations as an append-only log of `SessionEvent` entries. Events carry an ID, session ID, timestamp, type, and message or payload. Compaction creates boundary events to change the active view without editing or deleting older events.
 
 ```java
 SessionEvent messageEvent = SessionEvent.builder()
         .sessionId(sessionId)
-        .message(new UserMessage("Kiểm tra trạng thái hóa đơn INV-2048"))
+        .message(new UserMessage("Check status of invoice INV-2048"))
         .build();
 
 sessionService.appendEvent(messageEvent);
@@ -410,34 +410,34 @@ List<Message> activeHistory = sessionService.getActiveMessages(sessionId);
 List<SessionEvent> fullLog = sessionService.getEvents(sessionId, EventFilter.all());
 ```
 
-Một event có thể được append lại idempotently nếu dùng lại cùng event ID đã commit: Spring AI không tạo duplicate event và không tăng log version. Đây là bảo đảm chống ghi event trùng trong session repository. Nó không có nghĩa `ToolCallback` được gọi lại với cùng event ID sẽ không tạo side effect.
+An event can be appended idempotently if the same committed event ID is reused: Spring AI does not create duplicate events and does not bump the log version. This guarantees against duplicate event writes in the session repository. It does not mean calling `ToolCallback` again with the same event ID will avoid side effects.
 
-Hãy tách rõ:
+Keep these cleanly separated:
 
-- `SessionEvent.id`: định danh một event trong lịch sử.
-- `toolCall.id`: định danh một lần model yêu cầu gọi tool.
-- `approvalId`: định danh yêu cầu phê duyệt.
-- `operationId`: định danh một hành động nghiệp vụ để chống thực thi trùng.
+- `SessionEvent.id`: identifies an event in history.
+- `toolCall.id`: identifies a model request to invoke a tool.
+- `approvalId`: identifies an approval request.
+- `operationId`: identifies a business action to prevent duplicate execution.
 
-Các ID có thể được liên kết với nhau trong operation ledger, nhưng chúng có phạm vi và ý nghĩa khác nhau. Không dùng event ID thay cho operation ID.
+These IDs can be cross-linked inside the operation ledger, yet they have distinct scopes and meanings. Never use an event ID in place of an operation ID.
 
-## 16. SessionTurnAdvisor và read guard bảo vệ tính hợp lệ của history
+## 16. SessionTurnAdvisor and read guard protect history validity
 
-Session advisors giúp giữ lịch sử hợp lệ khi tool loop bị pause hoặc thất bại:
+Session advisors help keep history valid when a tool loop pauses or fails:
 
-- `SessionMemoryAdvisor` chạy trong tool loop, lưu tool call và tool result theo từng vòng.
-- `SessionTurnAdvisor` chạy ngoài loop, lưu kết quả của vòng kết thúc mà không có model round tiếp theo, ví dụ `returnDirect` hoặc vượt tool-call limit.
-- Nếu một turn cũ có tool call chưa có kết quả, `SessionTurnAdvisor` ghi `UNANSWERED_TOOL_RESULT` ở lượt tiếp theo.
-- Read guard loại assistant tool call không có đủ tool response theo sau và loại tool response không có call trước đó khỏi prompt.
-- Khi ghi kết quả cho call đang mở, advisor dùng version check để không append kết quả lần nữa nếu writer khác đã ghi trước.
+- `SessionMemoryAdvisor` runs inside the tool loop, persisting tool calls and tool results per round.
+- `SessionTurnAdvisor` runs outside the loop, persisting results when a loop terminates without another model round—such as `returnDirect` or exceeding the tool-call limit.
+- If an older turn has a tool call without a result, `SessionTurnAdvisor` records `UNANSWERED_TOOL_RESULT` on the next turn.
+- The read guard excludes assistant tool calls without complete following tool responses and excludes tool responses without a preceding call from the prompt.
+- When writing a result for an open call, the advisor uses a version check so it does not append the result again if another writer already wrote it.
 
-Read guard giữ prompt hợp lệ. Nó không thể xác nhận tool đã hoặc chưa tạo side effect. Nếu log nói “No result was recorded”, điều đó chỉ có nghĩa không có result event được ghi; không chứng minh callback chưa chạy.
+The read guard keeps prompts valid. It cannot verify whether a tool did or did not cause a side effect. When the log says “No result was recorded”, it only means no result event was written; it does not prove the callback never ran.
 
-## 17. Serialize các lượt trên cùng một session
+## 17. Serialize turns on the same session
 
-Session Memory ghi history theo thứ tự event, nhưng log không tự lưu trạng thái “turn này vẫn đang chạy”. Nếu một request thứ hai tới cùng session khi tool của request đầu chưa hoàn tất, advisor có thể nhìn thấy open tool call và ghi unanswered result. Khi callback đầu tiên hoàn tất, kết quả thật có thể trở thành câu trả lời thứ hai và bị read guard loại khỏi prompt.
+Session Memory appends history in event order, yet the log does not track a “this turn is still running” state on its own. If a second request arrives on the same session while the first request's tool has not finished, the advisor can observe an open tool call and record an unanswered result. When the first callback later completes, its real result can become a second answer and get dropped from the prompt by the read guard.
 
-Vì vậy, Spring AI khuyến nghị chỉ một call cho mỗi session tại một thời điểm. Ứng dụng cần serialize các request theo session ID bằng hàng đợi, distributed lock hoặc session lease có thời hạn. Không chỉ dùng `synchronized` trong một JVM nếu ứng dụng chạy nhiều instance.
+For this reason, Spring AI recommends only one active call per session at a time. The application must serialize requests by session ID using a queue, distributed lock, or time-bounded session lease. Do not rely solely on `synchronized` within one JVM if the application runs across multiple instances.
 
 ```mermaid
 sequenceDiagram
@@ -456,55 +456,55 @@ sequenceDiagram
     B->>S: Replay complete history, start next turn
 ```
 
-Lease cần có TTL và fencing/version để xử lý process chết. Nếu lease hết hạn trong khi callback cũ vẫn chạy, operation ledger và idempotency ở business service vẫn phải bảo vệ side effect.
+Leases need TTLs and fencing/versioning to handle process crashes. If a lease expires while an old callback is still running, the operation ledger and idempotency in the business service must still protect against duplicate side effects.
 
-## 18. Lưu ý khi dùng ChatMemory cũ
+## 18. Notes when using legacy ChatMemory
 
-Trong Spring AI 2.1, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã deprecated để chuyển sang Session Memory; chúng dự kiến bị loại bỏ ở 3.0. Ngoài ra, các repository như `JdbcChatMemoryRepository` cũ không hỗ trợ tool call messages: `AssistantMessage` có tool calls và `ToolResponseMessage` có thể bị lọc khỏi history khi lưu.
+In Spring AI 2.1, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are deprecated in favor of Session Memory; they are scheduled for removal in 3.0. In addition, legacy repositories such as `JdbcChatMemoryRepository` do not support tool-call messages: `AssistantMessage` with tool calls and `ToolResponseMessage` can be filtered out from history on save.
 
-Với ứng dụng dùng tool calling, cần kiểm tra repository có giữ đầy đủ tool-call/result messages hay không. Session JDBC lưu các message type và event cần thiết. Dù chọn repository nào, history chỉ là nguồn context/audit; trạng thái hành động vẫn phải có operation ledger riêng.
+For applications using tool calling, verify whether the repository retains complete tool-call/result messages. Session JDBC stores the required message types and events. Regardless of which repository is chosen, history is only a context/audit source; action state still requires its own operation ledger.
 
-## 19. Các tình huống và quyết định đúng
+## 19. Scenarios and right decisions
 
-| Tình huống | Hành động đúng | Điều cần tránh |
+| Scenario | Right action | What to avoid |
 |---|---|---|
-| Người dùng mở lại conversation cũ | Replay active history và tiếp tục model | Chạy lại tất cả callback đã xuất hiện trong history |
-| Process chết sau khi tool đã chạy nhưng chưa lưu result | Đối soát operation/provider bằng operation ID; ghi result đã xác minh | Gọi tool lại chỉ vì history thiếu ToolResponseMessage |
-| Tool call đang chờ confirmation | Tải paused reply server-side, xác thực approver, claim approval rồi resume | Nhận paused reply từ client hoặc gọi manager hai lần |
-| Client retry nút duyệt | Trả trạng thái/result đã lưu từ approval/operation ledger | Tạo operation ID mới và gửi lại side effect |
-| Model được gọi lại và sinh tool call mới tương tự | Service kiểm tra idempotency key theo business action | Chỉ so sánh tool call ID do model tạo |
-| Người dùng gửi message mới khi pause cũ chưa duyệt | Đóng pause cũ bằng deny/unanswered policy theo ứng dụng | Resume pause cũ sau khi turn mới đã được nhận |
-| History bị thiếu một nửa tool pair | Sửa persistence/filter hoặc để read guard loại pair không hợp lệ | Gửi prompt có assistant tool call không có result |
-| Hai request đồng thời cùng session | Serialize turn theo session | Để message và tool results xen kẽ |
+| User reopens an old conversation | Replay active history and continue with the model | Re-running every callback that appeared in history |
+| Process crashes after tool ran but before saving result | Reconcile operation/provider by operation ID; record verified result | Calling the tool again merely because history lacks `ToolResponseMessage` |
+| Tool call awaiting confirmation | Load server-side paused reply, verify approver, claim approval, then resume | Accepting paused reply from client or calling manager twice |
+| Client retries approve button | Return saved status/result from approval/operation ledger | Generating a new operation ID and re-sending the side effect |
+| Model is called again and emits a similar new tool call | Service checks idempotency key per business action | Comparing only the model-generated tool call ID |
+| User sends a new message while old pause is unapproved | Close old pause using deny/unanswered policy per application rules | Resuming the old pause after the new turn was accepted |
+| History is missing half of a tool pair | Fix persistence/filtering or let read guard drop invalid pairs | Sending a prompt containing an assistant tool call without a result |
+| Two concurrent requests on the same session | Serialize turns per session | Letting messages and tool results interleave |
 
-## 20. Kiểm thử replay và execution độc lập
+## 20. Testing replay and execution independently
 
-Test cần chứng minh rằng replay history không chạy callback, còn resume/retry có kiểm soát được side effect.
+Tests must prove that replaying history never executes callbacks, while resume/retry properly controls side effects.
 
-| Ca kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test case | Scenario | Expected outcome |
 |---|---|---|
-| Replay completed turn | Load user, assistant tool call, tool result và final answer; gọi model với history | Callback cũ không được gọi lại |
-| Replay incomplete pair | History có assistant tool call nhưng thiếu tool result | Read guard/validation ngăn gửi history không hợp lệ |
-| Resume approved pause | Server lưu paused reply; approver hợp lệ allow | Callback chạy theo đúng tool call đã lưu |
-| Duplicate resume | Gửi cùng approval request hai lần | Chỉ một request claim; lần sau nhận trạng thái/result đã lưu |
-| Concurrent resume | Hai instance cùng claim approval | Một claimant duy nhất được thực thi |
-| Crash after side effect | Provider hoàn tất nhưng app chưa lưu result | Reconciliation/provider idempotency trả cùng kết quả, không tạo tác động lần hai |
-| Regenerate model response | Replay history rồi model phát tool call mới cùng business intent | Operation ledger chặn duplicate business effect |
-| Deny decision | Người dùng từ chối tool call | Callback không chạy; tool result phản ánh deny |
-| New turn closes pause | Có message mới trước khi resume | Pause cũ không được resume |
-| Event append retry | Append lại cùng SessionEvent ID | Không tạo event duplicate; không ảnh hưởng operation execution |
-| Same session concurrent turns | Hai request cùng session | Application queue/lease chạy từng turn tuần tự |
+| Replay completed turn | Load user, assistant tool call, tool result, and final answer; call model with history | Old callback is never invoked again |
+| Replay incomplete pair | History has assistant tool call without tool result | Read guard/validation prevents sending invalid history |
+| Resume approved pause | Server stores paused reply; valid approver allows | Callback runs for the exact stored tool call |
+| Duplicate resume | Submit the same approval request twice | Only one request claims; subsequent one gets saved status/result |
+| Concurrent resume | Two instances claim the approval simultaneously | Only a single claimant executes |
+| Crash after side effect | Provider finishes but app has not persisted result | Reconciliation/provider idempotency returns the same result without a second side effect |
+| Regenerate model response | Replay history and model emits a new tool call with the same business intent | Operation ledger blocks duplicate business effect |
+| Deny decision | User rejects the tool call | Callback does not run; tool result reflects denial |
+| New turn closes pause | New message arrives before resume | Old pause cannot be resumed |
+| Event append retry | Re-append the same `SessionEvent` ID | No duplicate event created; no impact on operation execution |
+| Same session concurrent turns | Two requests target the same session | Application queue/lease runs each turn sequentially |
 
-Ví dụ test đơn giản cho callback counter:
+Simple test example for a callback counter:
 
 ```java
 @Test
 void replayingHistoryDoesNotExecuteThePreviousToolAgain() {
     List<Message> completedHistory = List.of(
-            new UserMessage("Gửi hóa đơn INV-2048"),
+            new UserMessage("Send invoice INV-2048"),
             assistantMessageWithToolCall("call_81", "sendInvoice"),
             toolResponse("call_81", "{\"status\":\"SENT\"}"),
-            new AssistantMessage("Hóa đơn đã được gửi."));
+            new AssistantMessage("The invoice has been sent."));
 
     chatModel.call(new Prompt(completedHistory));
 
@@ -512,33 +512,33 @@ void replayingHistoryDoesNotExecuteThePreviousToolAgain() {
 }
 ```
 
-Ví dụ là test phác họa: `assistantMessageWithToolCall(...)` và `toolResponse(...)` tạo message hợp lệ theo API/provider của ứng dụng. Integration test cần dùng model giả lập để xác minh không có callback nào được dispatch chỉ vì message cũ xuất hiện trong prompt.
+This is a sketch test: `assistantMessageWithToolCall(...)` and `toolResponse(...)` construct valid messages matching the application's API/provider. Integration tests should use a mock model to verify no callback is dispatched solely because old messages appear in the prompt.
 
-## 21. Checklist chống chạy lại hành động ngoài ý muốn
+## 21. Checklist against unintended action re-execution
 
-- Phân biệt replay history, regenerate model response, resume confirmation và retry business action.
-- Paused reply được lưu server-side, không nhận từ client.
-- Người duyệt được xác thực và có quyền duyệt đúng resource/action.
-- Mỗi tool call có approval key và operation ID do server quản lý.
-- Resume được claim nguyên tử bằng trạng thái bền vững.
-- Callback ghi dữ liệu kiểm tra idempotency ngay tại business service.
-- Payload hash ngăn reuse operation ID cho arguments khác.
-- Provider idempotency key hoặc reconciliation xử lý crash sau side effect.
-- Tool result chỉ được ghi sau khi xác định kết quả thực thi.
-- Không tự retry operation ở trạng thái `UNKNOWN_OUTCOME`.
-- History luôn có assistant tool call và tool response hợp lệ theo protocol.
-- SessionTurnAdvisor/read guard được hiểu là bảo vệ history, không phải bảo đảm exactly-once.
-- Các request cùng session được serialize ở mức application/distributed.
-- Test replay không chạy callback, duplicate resume, concurrent resume và crash window.
-- Audit log phân biệt approval, tool execution và message persistence.
+- Distinguish history replay, model response regeneration, confirmation resumption, and business action retries.
+- Paused replies are stored server-side, never accepted from the client.
+- Approvers are authenticated and authorized for the specific resource/action.
+- Every tool call has a server-managed approval key and operation ID.
+- Resumption is claimed atomically using durable state.
+- Data-writing callbacks check idempotency right inside the business service.
+- Payload hashes prevent reusing an operation ID for different arguments.
+- Provider idempotency keys or reconciliation handle crashes after side effects.
+- Tool results are recorded only after determining the execution outcome.
+- Never auto-retry an operation in `UNKNOWN_OUTCOME` state.
+- History always preserves valid assistant tool calls and tool responses per protocol.
+- Understand `SessionTurnAdvisor`/read guard as history protection, not an exactly-once guarantee.
+- Requests on the same session are serialized at the application/distributed level.
+- Test that replay does not run callbacks, plus duplicate resume, concurrent resume, and crash windows.
+- Audit logs separate approval, tool execution, and message persistence.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session append-only event log, active view, session service và idempotent event append.
-- [Spring AI 2.1 — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): message events, turn boundaries, event IDs, append semantics và optimistic concurrency.
-- [Spring AI 2.1 — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor`, `SessionTurnAdvisor`, read guard, unanswered tool result và giới hạn một call mỗi session.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): paused reply, allow/deny decisions, resume qua `ToolCallingManager` và cảnh báo replay không idempotent.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): application sở hữu tool execution và tool calling loop.
-- [Spring AI — Chat Memory and migration to Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): trạng thái deprecated của ChatMemory API và bảng chuyển sang Session Memory.
+- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session append-only event log, active view, session service, and idempotent event append.
+- [Spring AI 2.1 — Session Concepts](https://docs.spring.io/spring-ai/reference/api/session/concepts.html): message events, turn boundaries, event IDs, append semantics, and optimistic concurrency.
+- [Spring AI 2.1 — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor`, `SessionTurnAdvisor`, read guard, unanswered tool results, and the single-call-per-session limit.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): paused replies, allow/deny decisions, resuming via `ToolCallingManager`, and the non-idempotent replay warning.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): application ownership of tool execution and the tool-calling loop.
+- [Spring AI — Chat Memory and migration to Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): deprecation status of the `ChatMemory` API and migration table to Session Memory.
 
-Hãy replay history để mô hình hiểu những gì đã diễn ra. Chỉ resume hoặc retry khi ứng dụng có một hành động đang chờ thực thi, đã xác thực quyết định và có operation ID bền vững. Lịch sử hội thoại giữ ngữ cảnh; operation ledger giữ sự thật về tác động nghiệp vụ. Tách hai trách nhiệm này giúp ứng dụng có thể khôi phục hội thoại sau sự cố mà không gửi email, đặt hàng hoặc cập nhật dữ liệu lần nữa ngoài ý muốn.
+Replay history so the model understands what has already happened. Resume or retry only when the application has a pending execution action, a verified decision, and a durable operation ID. Conversation history holds context; the operation ledger holds the truth about business side effects. Separating these two responsibilities lets an application recover conversations after failures without accidentally sending emails, placing orders, or updating data a second time.

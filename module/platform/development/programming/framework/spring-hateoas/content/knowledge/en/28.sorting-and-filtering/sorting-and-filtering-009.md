@@ -1,59 +1,59 @@
-# Tài liệu tham số
+# Documenting Parameters
 
-API tìm kiếm thường nhận các tham số query để lọc, sắp xếp và phân trang dữ liệu. Ví dụ, client có thể tìm đơn hàng theo trạng thái, khách hàng, khoảng thời gian; chọn thứ tự sắp xếp; rồi yêu cầu trang tiếp theo. Nếu tên, kiểu và quy tắc của các tham số không được công bố rõ, client phải đoán query string hoặc phụ thuộc vào tài liệu ngoài API.
+Search APIs typically receive query parameters for filtering, sorting, and pagination. For example, clients can search orders by status, customer, and time range; choose a sort order; and then request the next page. If parameter names, types, and rules are not published clearly, clients must guess query strings or rely on out-of-band documentation.
 
-Trong REST API có hypermedia, server có thể công bố một link tìm kiếm dưới dạng URI template. Template cho client biết những biến query nào có thể được cung cấp. Spring MVC bind các biến đó bằng `@RequestParam` và `Pageable`; Spring HATEOAS đưa template vào `_links` để client khám phá trực tiếp từ representation. Tài liệu API tĩnh như OpenAPI hoặc Spring REST Docs bổ sung kiểu dữ liệu, ý nghĩa, giá trị mặc định và ràng buộc chi tiết.
+In hypermedia REST APIs, the server can advertise a search link as a URI template. The template tells clients which query variables can be supplied. Spring MVC binds those variables with `@RequestParam` and `Pageable`; Spring HATEOAS places the template into `_links` so clients discover it directly from the representation. Static API documentation such as OpenAPI or Spring REST Docs supplements this with data types, meanings, default values, and detailed constraints.
 
-## Tham số query là một phần hợp đồng API
+## Query Parameters Are Part of the API Contract
 
-Giả sử endpoint tìm kiếm đơn hàng hỗ trợ:
+Suppose an order search endpoint supports:
 
 ```http
 GET /api/orders?status=PAID&customerId=3fa85f64-5717-4562-b3fc-2c963f66afa6&page=0&size=20&sort=createdAt,desc
 Accept: application/hal+json
 ```
 
-Các tham số này không phải chi tiết nội bộ của controller. Chúng là đầu vào mà client phải hiểu để gọi endpoint đúng cách. Hợp đồng cần mô tả tối thiểu:
+These parameters are not internal controller details. They are inputs that clients must understand to call the endpoint correctly. The contract should document at minimum:
 
-- Tên tham số chính xác và mục đích lọc/sắp xếp/phân trang.
-- Kiểu dữ liệu và định dạng truyền trên URL.
-- Tham số bắt buộc hay tùy chọn.
-- Giá trị mặc định khi client bỏ qua.
-- Miền giá trị hợp lệ, giới hạn và các giá trị được hỗ trợ.
-- Cách truyền nhiều giá trị hoặc nhiều tiêu chí sắp xếp.
-- Hành vi khi tham số sai định dạng hoặc không được hỗ trợ.
+- Exact parameter name and filtering/sorting/pagination purpose.
+- Data type and URL wire format.
+- Whether the parameter is required or optional.
+- Default value when omitted by the client.
+- Valid value domain, bounds, and supported values.
+- How to pass multiple values or multiple sort criteria.
+- Behavior when a parameter is malformed or unsupported.
 
-Ví dụ bảng tham số cho endpoint trên:
+Example parameter table for the endpoint above:
 
-| Tham số | Kiểu/định dạng | Bắt buộc | Mặc định và quy tắc |
+| Parameter | Type/format | Required | Defaults and rules |
 | --- | --- | --- | --- |
-| `status` | Enum: `PENDING`, `PAID`, `SHIPPED`, `CANCELLED` | Không | Bỏ qua filter trạng thái nếu không truyền. |
-| `customerId` | UUID | Không | Chỉ trả đơn hàng thuộc khách hàng có ID này. |
-| `createdAfter` | ISO-8601 date-time | Không | Chỉ lấy đơn hàng tạo tại hoặc sau thời điểm này. |
-| `createdBefore` | ISO-8601 date-time | Không | Chỉ lấy đơn hàng tạo tại hoặc trước thời điểm này. |
-| `page` | Số nguyên không âm | Không | `0`, trang đầu tiên. |
-| `size` | Số nguyên dương | Không | `20`, giới hạn tối đa `100`. |
-| `sort` | Tên trường và hướng, dạng `field,direction` | Không | `createdAt,desc`; chỉ cho phép trường được whitelist. |
+| `status` | Enum: `PENDING`, `PAID`, `SHIPPED`, `CANCELLED` | No | Omits status filter when not provided. |
+| `customerId` | UUID | No | Returns only orders belonging to this customer ID. |
+| `createdAfter` | ISO-8601 date-time | No | Returns only orders created at or after this instant. |
+| `createdBefore` | ISO-8601 date-time | No | Returns only orders created at or before this instant. |
+| `page` | Non-negative integer | No | `0`, the first page. |
+| `size` | Positive integer | No | `20`, maximum limit `100`. |
+| `sort` | Field name and direction, `field,direction` | No | `createdAt,desc`; only whitelisted fields are allowed. |
 
-Nếu API dùng tên hoặc quy tắc khác, hãy mô tả đúng hợp đồng thực tế. Không nên tài liệu hóa một tham số mà endpoint chưa hỗ trợ.
+If your API uses different names or rules, document the actual contract. Never document a parameter that the endpoint does not yet support.
 
-## Phân biệt tham số query với property của request body
+## Distinguishing Query Parameters from Request Body Properties
 
-Tham số query thường điều khiển việc chọn tập tài nguyên: filter, sort, page, size. Property của request body thường mang dữ liệu để tạo hoặc cập nhật một tài nguyên. Hai nhóm này có thể dùng kiểu dữ liệu giống nhau nhưng được truyền và xử lý khác nhau.
+Query parameters typically control selection of a resource set: filter, sort, page, size. Request body properties typically carry data to create or update a resource. Both groups may use similar data types yet are transmitted and processed differently.
 
-| Loại đầu vào | Vị trí | Ví dụ | Cách mô tả |
+| Input kind | Location | Example | How to describe |
 | --- | --- | --- | --- |
-| Query parameter | URL sau dấu `?` | `?status=PAID&page=0` | `@RequestParam`, `Pageable`, URI template. |
-| Path variable | Một phần đường dẫn | `/orders/{orderId}` | `@PathVariable` và path template. |
-| Request body property | Body của POST/PUT/PATCH | `{ "note": "Giao buổi sáng" }` | Request DTO, schema và affordance/HAL-FORMS template. |
+| Query parameter | URL after `?` | `?status=PAID&page=0` | `@RequestParam`, `Pageable`, URI template. |
+| Path variable | Part of the path | `/orders/{orderId}` | `@PathVariable` and path template. |
+| Request body property | Body of POST/PUT/PATCH | `{ "note": "Morning delivery" }` | Request DTO, schema, and affordance/HAL-FORMS template. |
 
-Trong Spring HATEOAS, link URI template là cách phù hợp để công bố các biến query của một thao tác tìm kiếm GET. HAL-FORMS `_templates` thường mô tả thao tác có input body; không nên nhầm nó với danh sách query parameter của một link tìm kiếm.
+In Spring HATEOAS, a URI template link is the right way to advertise the query variables of a GET search operation. HAL-FORMS `_templates` usually describes operations with an input body; do not confuse it with the query parameter list of a search link.
 
-## Công bố URI template trong hypermedia
+## Publishing URI Templates in Hypermedia
 
-Một link thông thường trỏ đến một URI cụ thể. URI template công bố URI có các biến mà client có thể điền. Với RFC 6570, biểu thức `{?status,customerId,page,size,sort}` cho biết các biến query có thể được mở rộng thành query string.
+A regular link points to a concrete URI. A URI template advertises a URI with variables that clients can fill in. With RFC 6570, the expression `{?status,customerId,page,size,sort}` indicates query variables that can be expanded into a query string.
 
-Ví dụ HAL:
+HAL example:
 
 ```json
 {
@@ -66,23 +66,23 @@ Ví dụ HAL:
 }
 ```
 
-Client đọc relation `search`, nhận biết link là template qua `templated: true`, rồi mở rộng những biến cần dùng. Ví dụ, nếu client chỉ muốn tìm đơn hàng đã thanh toán của một khách hàng cụ thể, nó có thể mở rộng template thành:
+Clients read the `search` relation, recognize the link as templated via `templated: true`, and expand whichever variables they need. For example, if a client only wants paid orders for a specific customer, it can expand the template into:
 
 ```text
 /api/orders?status=PAID&customerId=3fa85f64-5717-4562-b3fc-2c963f66afa6
 ```
 
-Nếu client muốn trang thứ hai với 20 item mỗi trang, nó có thể mở rộng thành:
+If the client wants the second page with 20 items per page, it can expand it into:
 
 ```text
 /api/orders?page=1&size=20
 ```
 
-Client không cần tự đoán endpoint `/api/orders` từ tên class hay tự ghép các URL theo quy ước không được công bố. Server vẫn kiểm soát URI gốc và tên biến được hỗ trợ.
+Clients do not need to guess the `/api/orders` endpoint from class names or construct URLs by undocumented conventions. The server retains control over the base URI and supported variable names.
 
-## Tạo search link bằng Spring HATEOAS
+## Creating Search Links with Spring HATEOAS
 
-Spring HATEOAS có kiểu `Link` để biểu diễn link và hỗ trợ URI template. Có thể tạo link tìm kiếm bằng relation `search`:
+Spring HATEOAS provides the `Link` type to represent links and support URI templates. You can create a search link with the `search` relation:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -110,9 +110,9 @@ class ApiRoot extends RepresentationModel<ApiRoot> {
 }
 ```
 
-`Link.of(...)` tạo link với URI template; khi serialize HAL, link có biến được đánh dấu `templated: true`. Relation `search` cho client biết đây là điểm bắt đầu của thao tác tìm kiếm. Trong ứng dụng thực tế, hãy dùng một nguồn cấu hình URI hoặc link builder nhất quán nếu base path thay đổi theo môi trường; không để các client tự xây URI từ cấu trúc nội bộ.
+`Link.of(...)` builds a link with a URI template; during HAL serialization, links with variables are marked `templated: true`. The `search` relation tells clients this is the starting point for search operations. In real applications, use a consistent URI configuration source or link builder if the base path varies by environment; do not let clients build URIs from internal structure.
 
-Một response root có thể trông như sau:
+A root response might look like:
 
 ```json
 {
@@ -125,11 +125,11 @@ Một response root có thể trông như sau:
 }
 ```
 
-Template chỉ công bố tên biến. Nó không tự mô tả đầy đủ kiểu dữ liệu, danh sách enum, giá trị mặc định hay giới hạn `size`; những thông tin đó cần được mô tả trong tài liệu API hoặc profile phù hợp.
+Templates only advertise variable names. They do not fully describe data types, enum lists, defaults, or `size` limits; those details belong in API documentation or an appropriate profile.
 
-## Bind tham số bằng @RequestParam
+## Binding Parameters with @RequestParam
 
-Controller khai báo query parameter bằng `@RequestParam`. Spring MVC chuyển giá trị chuỗi trong URL sang kiểu Java tương ứng:
+Controllers declare query parameters with `@RequestParam`. Spring MVC converts string values in the URL to the corresponding Java types:
 
 ```java
 import java.time.Instant;
@@ -160,25 +160,25 @@ class OrderSearchController {
 }
 ```
 
-Ví dụ dùng `Object` và `searchService` để tập trung vào binding; endpoint thực tế nên trả resource model hoặc `PagedModel` theo hợp đồng hypermedia. Các kiểu `OrderStatus` và `searchService` thuộc ứng dụng.
+The example uses `Object` and `searchService` to focus on binding; real endpoints should return a resource model or `PagedModel` per the hypermedia contract. `OrderStatus` and `searchService` belong to the application.
 
-Một số điểm cần nhớ:
+Key points to keep in mind:
 
-- `required = false` cho phép client bỏ qua filter.
-- `UUID` giúp Spring chuyển chuỗi sang UUID; giá trị sai định dạng thường dẫn đến lỗi binding.
-- `@DateTimeFormat` quy định định dạng ngày giờ được chấp nhận.
-- Enum giới hạn tập giá trị hợp lệ theo kiểu Java, nhưng tài liệu vẫn cần liệt kê các giá trị mà client được dùng.
-- Nếu có giá trị mặc định, dùng `defaultValue` hoặc xử lý mặc định ở tầng phân trang/service và ghi rõ trong hợp đồng.
+- `required = false` lets clients omit the filter.
+- `UUID` instructs Spring to parse strings into UUIDs; malformed values typically trigger a binding error.
+- `@DateTimeFormat` specifies accepted date-time formats.
+- Enums restrict valid values at the Java type level, yet documentation still needs to list the values clients may use.
+- If a default exists, use `defaultValue` or apply the default in the pagination/service layer and document it in the contract.
 
-Không dùng `@RequestParam` mà không nêu ý nghĩa của tham số. Tên Java có thể thay đổi trong refactor; tên query parameter công khai cần được cố định rõ bằng `name` khi cần:
+Never use `@RequestParam` without stating the parameter's meaning. Java variable names can change during refactoring; fix public query parameter names explicitly with `name` when needed:
 
 ```java
 @RequestParam(name = "customerId", required = false) UUID customerId
 ```
 
-## Bind page, size và sort bằng Pageable
+## Binding page, size, and sort with Pageable
 
-Spring Data Web có thể bind các tham số `page`, `size` và `sort` thành `Pageable`. Nhờ vậy, controller không phải tự khai báo và chuyển đổi từng tham số phân trang:
+Spring Data Web can bind `page`, `size`, and `sort` parameters into `Pageable`. That avoids declaring and converting each pagination parameter manually in the controller:
 
 ```java
 import java.util.UUID;
@@ -208,37 +208,37 @@ PagedModel<OrderResource> search(
 }
 ```
 
-Với cấu hình trên, query parameter `page` mặc định là `0`, `size` mặc định là `20`, sort mặc định theo `createdAt` giảm dần. Có thể đặt giới hạn page size tối đa trong cấu hình `PageableHandlerMethodArgumentResolver`; tài liệu cần nêu giới hạn đó để client không gửi request vượt quá khả năng API.
+With this configuration, the `page` query parameter defaults to `0`, `size` defaults to `20`, and default sorting is `createdAt` descending. You can set a maximum page size in the `PageableHandlerMethodArgumentResolver` configuration; documentation must state that limit so clients do not send requests exceeding API capacity.
 
-Spring Data hỗ trợ nhiều tiêu chí sort bằng cách lặp tham số `sort`, ví dụ:
+Spring Data supports multiple sort criteria by repeating the `sort` parameter, for example:
 
 ```http
 GET /api/orders?sort=status,asc&sort=createdAt,desc
 ```
 
-Hãy kiểm tra resolver và cấu hình thực tế để xác nhận cách parse sort trong phiên bản Spring Data đang dùng. Nếu API hỗ trợ cú pháp khác, mô tả đúng cú pháp đó thay vì mặc định client phải biết quy ước Spring.
+Check your actual resolver and configuration to confirm how sorting is parsed in your version of Spring Data. If the API supports a different syntax, document that exact syntax instead of assuming clients know Spring conventions.
 
-## Tài liệu hóa tên, kiểu và ràng buộc
+## Documenting Names, Types, and Constraints
 
-URI template chỉ cho biết tên biến. Bảng tài liệu tham số cần mô tả semantics và constraint mà client không thể suy ra từ tên biến:
+A URI template only communicates variable names. Parameter documentation tables must describe semantics and constraints that clients cannot infer from variable names alone:
 
-| Tham số | Mô tả | Ví dụ | Ràng buộc |
+| Parameter | Description | Example | Constraints |
 | --- | --- | --- | --- |
-| `status` | Chỉ lấy đơn hàng theo trạng thái. | `PAID` | Một trong các enum đã công bố. |
-| `customerId` | Chỉ lấy đơn hàng của khách hàng. | `3fa85f64-5717-4562-b3fc-2c963f66afa6` | UUID hợp lệ. |
-| `createdAfter` | Mốc thời gian bắt đầu. | `2026-01-01T00:00:00Z` | ISO-8601 date-time; inclusive nếu hợp đồng quy định. |
-| `createdBefore` | Mốc thời gian kết thúc. | `2026-01-31T23:59:59Z` | ISO-8601 date-time; cần lớn hơn hoặc bằng `createdAfter`. |
-| `page` | Chỉ số trang. | `0` | Số nguyên không âm. |
-| `size` | Số item tối đa trong một trang. | `20` | Từ `1` đến `100`. |
-| `sort` | Trường và hướng sắp xếp. | `createdAt,desc` | Chỉ trường được whitelist; hướng `asc` hoặc `desc`. |
+| `status` | Filter orders by status. | `PAID` | One of the published enum values. |
+| `customerId` | Filter orders for a customer. | `3fa85f64-5717-4562-b3fc-2c963f66afa6` | Valid UUID. |
+| `createdAfter` | Start timestamp. | `2026-01-01T00:00:00Z` | ISO-8601 date-time; inclusive if specified by contract. |
+| `createdBefore` | End timestamp. | `2026-01-31T23:59:59Z` | ISO-8601 date-time; must be greater than or equal to `createdAfter`. |
+| `page` | Page index. | `0` | Non-negative integer. |
+| `size` | Maximum items per page. | `20` | From `1` to `100`. |
+| `sort` | Sort field and direction. | `createdAt,desc` | Whitelisted fields only; direction `asc` or `desc`. |
 
-Ghi rõ cách kết hợp filter. Ví dụ, nếu `status` và `customerId` cùng xuất hiện, API có thể áp dụng điều kiện AND. Với khoảng thời gian, cần nói rõ hai đầu mút inclusive hay exclusive và cách xử lý khi `createdAfter` lớn hơn `createdBefore`.
+State explicitly how filters combine. For instance, if `status` and `customerId` appear together, the API may combine them with AND. For time ranges, state whether endpoints are inclusive or exclusive and how `createdAfter` after `createdBefore` is handled.
 
-Ghi rõ tham số lặp được hay chỉ nhận một giá trị. Ví dụ `sort` có thể lặp nhiều lần; `status` có thể chỉ nhận một trạng thái. Nếu API hỗ trợ nhiều trạng thái, hãy quy định cú pháp cụ thể như `status=PAID&status=SHIPPED` hoặc `status=PAID,SHIPPED`.
+State whether parameters are repeatable or single-valued. For example, `sort` may repeat multiple times while `status` accepts a single status. If the API supports multiple statuses, specify the exact syntax such as `status=PAID&status=SHIPPED` or `status=PAID,SHIPPED`.
 
-## Whitelist sort và công bố giới hạn
+## Whitelisting Sort Fields and Publishing Limits
 
-Không nên cho client sắp xếp theo mọi thuộc tính của entity. Một số thuộc tính nội bộ có thể gây truy vấn tốn kém, không được index hoặc không nên trở thành một phần hợp đồng. Hãy ánh xạ tên sort công khai sang thuộc tính được phép ở tầng query:
+Do not let clients sort by every entity property. Some internal properties can trigger expensive queries, lack indexes, or should not become part of the contract. Map public sort names to permitted properties in the query layer:
 
 ```java
 import java.util.Map;
@@ -262,35 +262,35 @@ class OrderSortPolicy {
 }
 ```
 
-Đây là policy minh họa cho trường hợp controller nhận sort riêng; nếu dùng `Pageable` trực tiếp, hãy áp dụng whitelist tương đương trước khi đưa `Sort` vào repository. Không nên nối trực tiếp chuỗi sort của client vào SQL. Server phải kiểm tra tên trường và hướng sắp xếp trước khi truy vấn.
+This policy illustrates a controller receiving sort parameters separately; if using `Pageable` directly, apply an equivalent whitelist before passing `Sort` to the repository. Never concatenate client sort strings straight into SQL. The server must validate field names and sort directions before querying.
 
-Tài liệu cần nêu:
+Documentation must state:
 
-- Các trường được sort và tên public tương ứng.
-- Hướng mặc định và cú pháp truyền hướng.
-- Có hỗ trợ nhiều tiêu chí sort không.
-- Giới hạn page size và giá trị mặc định.
-- Hành vi với tên trường không hợp lệ: trả lỗi rõ ràng hay bỏ qua theo chính sách đã công bố.
+- Sortable fields and their public names.
+- Default direction and syntax for passing directions.
+- Whether multiple sort criteria are supported.
+- Page size limits and default value.
+- Behavior for invalid field names: explicit error or ignored per documented policy.
 
-## Bảo toàn tham số khi điều hướng trang
+## Preserving Parameters Across Page Navigation
 
-Khi client theo link `next`, các filter và sort hiện tại cần được giữ lại, chỉ thay đổi page. Ví dụ:
+When a client follows the `next` link, active filters and sort criteria must be preserved, changing only the page. Example:
 
 ```text
-Trang hiện tại:
+Current page:
 /api/orders?status=PAID&customerId=3fa85f64-5717-4562-b3fc-2c963f66afa6&page=0&size=20&sort=createdAt,desc
 
-Link next:
+Next link:
 /api/orders?status=PAID&customerId=3fa85f64-5717-4562-b3fc-2c963f66afa6&page=1&size=20&sort=createdAt,desc
 ```
 
-`PagedResourcesAssembler` tạo các link phân trang dựa trên `Page` và request hiện tại. Khi controller nhận filter riêng, hãy kiểm tra các tham số đó còn xuất hiện trong link `next`/`prev` ở response thực tế. Nếu tự tạo link, cần bảo toàn mọi filter/sort có ảnh hưởng đến tập kết quả.
+`PagedResourcesAssembler` builds pagination links from `Page` and the current request. When controllers accept separate filters, verify those parameters remain in `next`/`prev` links in real responses. If building links manually, preserve every filter and sort criterion that affects the result set.
 
-Một link phân trang là URI cụ thể cho trang hiện tại/tiếp theo; search link ở resource gốc có thể là URI template để client bắt đầu một truy vấn mới. Hai loại link phục vụ hai bước khác nhau trong quá trình khám phá API.
+A pagination link is a concrete URI for the current or next page; a `search` link on the root resource can be a URI template for clients to start a new query. Both link types serve distinct steps in API discovery.
 
-## Bổ sung tài liệu bằng OpenAPI
+## Supplementing Documentation with OpenAPI
 
-URI template giúp client khám phá tên biến trong runtime. OpenAPI bổ sung tài liệu có cấu trúc cho công cụ sinh client, Swagger UI và quy trình review hợp đồng. Với springdoc-openapi, có thể dùng `@Parameter` để mô tả từng query parameter:
+URI templates help clients discover variable names at runtime. OpenAPI adds structured documentation for client generators, Swagger UI, and contract reviews. With springdoc-openapi, you can use `@Parameter` to describe each query parameter:
 
 ```java
 import io.swagger.v3.oas.annotations.Parameter;
@@ -299,19 +299,19 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 @Parameter(
         name = "status",
-        description = "Chỉ lấy đơn hàng theo trạng thái",
+        description = "Filter orders by status",
         schema = @Schema(implementation = OrderStatus.class),
         example = "PAID")
 @RequestParam(name = "status", required = false) OrderStatus status
 ```
 
-Đoạn annotation được đặt cùng tham số method trong controller. Các annotation OpenAPI thuộc dependency springdoc/OpenAPI, không phải Spring HATEOAS core. Với `Pageable`, springdoc có hỗ trợ `@ParameterObject` để biểu diễn các query parameter phân trang; hãy kiểm tra phiên bản springdoc đang dùng và tùy chỉnh mô tả cho `page`, `size`, `sort` nếu cần.
+These annotations sit alongside controller method parameters. OpenAPI annotations belong to the springdoc/OpenAPI dependency, not Spring HATEOAS core. For `Pageable`, springdoc supports `@ParameterObject` to represent pagination query parameters; check your springdoc version and customize descriptions for `page`, `size`, and `sort` if needed.
 
-Không để OpenAPI và runtime link template lệch nhau. Nếu OpenAPI nói `size` tối đa 100 nhưng server cho phép 500, hoặc URI template thiếu biến `createdAfter`, client sẽ nhận hai hợp đồng mâu thuẫn. Nên kiểm thử và review cả hai nguồn tài liệu khi thay đổi endpoint.
+Never let OpenAPI and runtime link templates drift apart. If OpenAPI states max `size` is 100 while the server allows 500, or the URI template omits `createdAfter`, clients receive two conflicting contracts. Test and review both documentation sources whenever endpoints change.
 
-## Bổ sung tài liệu bằng Spring REST Docs
+## Supplementing Documentation with Spring REST Docs
 
-Spring REST Docs tạo snippet từ request/response đã được kiểm thử. Với query parameter, `requestParameters(...)` ghi lại tên, mô tả, bắt buộc/tùy chọn và ví dụ:
+Spring REST Docs generates snippets from tested requests and responses. For query parameters, `requestParameters(...)` records names, descriptions, optional/required flags, and examples:
 
 ```java
 import static org.springframework.restdocs.mockmvc.MockMvcRestDocumentation.document;
@@ -328,41 +328,41 @@ mockMvc.perform(get("/api/orders")
         requestParameters(
             parameterWithName("status")
                 .optional()
-                .description("Lọc theo trạng thái đơn hàng"),
+                .description("Filter by order status"),
             parameterWithName("page")
                 .optional()
-                .description("Chỉ số trang, bắt đầu từ 0"),
+                .description("Zero-based page index"),
             parameterWithName("size")
                 .optional()
-                .description("Số item mỗi trang, tối đa 100"))));
+                .description("Number of items per page, maximum 100"))));
 ```
 
-Snippet chỉ được tạo khi test thực thi thành công. Cách này giúp tài liệu phản ánh request thực tế mà ứng dụng xử lý. Spring REST Docs là công cụ bổ trợ; nó không tự công bố metadata trong HAL response và không thay thế URI template trong hypermedia.
+Snippets are generated only when tests pass. This ensures documentation reflects actual requests handled by the application. Spring REST Docs is a complementary tool; it does not inject metadata into HAL responses and does not replace hypermedia URI templates.
 
-## Xử lý tham số sai và bảo mật
+## Handling Invalid Parameters and Security
 
-Tài liệu cần mô tả hành vi khi client gửi giá trị không hợp lệ. Ví dụ:
+Documentation should describe behavior when clients send invalid values. Examples:
 
-- `customerId=abc` không phải UUID hợp lệ.
-- `status=UNKNOWN` không nằm trong enum được hỗ trợ.
-- `createdAfter` có định dạng ngày giờ sai.
-- `createdAfter` muộn hơn `createdBefore`.
-- `size=1000` vượt giới hạn tối đa.
-- `sort=internalSecret,desc` dùng trường không được công bố.
+- `customerId=abc` is not a valid UUID.
+- `status=UNKNOWN` is not in the supported enum.
+- `createdAfter` has a malformed date-time format.
+- `createdAfter` is later than `createdBefore`.
+- `size=1000` exceeds the maximum limit.
+- `sort=internalSecret,desc` uses an unpublished field.
 
-Chọn status code và cấu trúc lỗi nhất quán, thường là `400 Bad Request` cho tham số sai định dạng hoặc ngoài miền giá trị. Không tiết lộ tên thuộc tính nội bộ, câu SQL hoặc chi tiết persistence trong lỗi trả về.
+Choose a consistent status code and error structure, typically `400 Bad Request` for malformed or out-of-range parameters. Never expose internal property names, SQL statements, or persistence details in error payloads.
 
-Các filter cũng phải tuân theo quyền truy cập. Việc client biết tên tham số hoặc mở rộng URI template không cấp quyền đọc dữ liệu. Service/repository phải áp dụng tenant scope, authorization và row-level policy phù hợp trước khi trả kết quả.
+Filters must also obey access controls. Knowing a parameter name or expanding a URI template grants no permission to read data. Services and repositories must enforce tenant scope, authorization, and row-level policies before returning results.
 
-## Kiểm thử tài liệu tham số và URI template
+## Testing Parameter Documentation and URI Templates
 
-Kiểm thử nên xác nhận ba lớp:
+Tests should verify three layers:
 
-1. Search link công bố đúng các biến query và được đánh dấu `templated`.
-2. Controller bind đúng kiểu và áp dụng đúng filter/sort/page.
-3. Link phân trang giữ nguyên filter và sort trong khi thay đổi page.
+1. The `search` link advertises the right query variables and is marked `templated`.
+2. The controller binds types accurately and applies filters, sorting, and pagination properly.
+3. Pagination links preserve filters and sorting while changing `page`.
 
-Ví dụ kiểm tra HAL search link:
+Example checking the HAL `search` link:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -377,7 +377,7 @@ mockMvc.perform(get("/api").accept(MediaTypes.HAL_JSON))
                         "{?status,customerId,createdAfter,createdBefore,page,size,sort}")));
 ```
 
-Ví dụ kiểm tra tham số tìm kiếm và link phân trang:
+Example checking search parameters and pagination links:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -397,29 +397,29 @@ mockMvc.perform(get("/api/orders")
                         org.hamcrest.Matchers.containsString("sort=createdAt"))));
 ```
 
-Đoạn test minh họa assertion; test đầy đủ cần import MockMvc, `MediaTypes`, `jsonPath` và chuẩn bị fixture có nhiều hơn một trang kết quả. Nên có test cho giá trị enum sai, UUID sai, page size vượt giới hạn và sort field không được phép.
+This snippet illustrates the assertions; complete tests need imports for MockMvc, `MediaTypes`, and `jsonPath`, plus a fixture with more than one page of results. Also include tests for invalid enum values, invalid UUIDs, out-of-range page sizes, and disallowed sort fields.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | How to Fix |
 | --- | --- | --- |
-| Chỉ ghi `@RequestParam` trong code mà không công bố hợp đồng | Client không biết tên và cách dùng tham số. | Công bố URI template và tài liệu chi tiết. |
-| URI template không có biến query | Client phải đoán tham số được hỗ trợ. | Thêm biến RFC 6570 vào link `search`. |
-| Nghĩ URI template mô tả luôn kiểu và giới hạn | Client có thể gửi giá trị sai. | Bổ sung bảng tham số, OpenAPI hoặc REST Docs. |
-| Tài liệu và runtime binding khác nhau | Client sinh request không hợp lệ. | Kiểm thử và đồng bộ hai hợp đồng. |
-| Cho sort theo mọi thuộc tính entity | Lộ cấu trúc nội bộ hoặc gây truy vấn kém an toàn. | Whitelist sort property. |
-| Link next làm mất filter | Client chuyển sang một tập kết quả khác khi phân trang. | Kiểm tra href và giữ filter/sort hiện tại. |
-| Dùng HAL-FORMS cho mọi query parameter | Lẫn lộn query của search với input body của action. | Dùng URI template cho GET query; dùng HAL-FORMS khi cần mô tả template thao tác có input. |
+| Putting `@RequestParam` in code without publishing the contract | Clients do not know parameter names or usage. | Publish URI templates and detailed documentation. |
+| URI templates without query variables | Clients must guess supported parameters. | Add RFC 6570 variables to the `search` link. |
+| Assuming URI templates communicate types and bounds | Clients may send invalid values. | Add parameter tables, OpenAPI, or REST Docs. |
+| Documentation drifting from runtime binding | Clients generate invalid requests. | Test and keep both contracts synchronized. |
+| Allowing sorting on any entity property | Exposes internal structure or unsafe queries. | Whitelist sort properties. |
+| `next` links dropping filters | Clients move to a different result set when paging. | Check hrefs and preserve active filters/sorting. |
+| Using HAL-FORMS for every query parameter | Confuses search queries with action input bodies. | Use URI templates for GET queries; use HAL-FORMS for operations with input templates. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Xem tên, kiểu và ràng buộc query parameter là một phần hợp đồng API.
-- Dùng relation `search` cùng URI template để client khám phá các biến query.
-- Dùng `@RequestParam` cho filter và `Pageable` cho page/size/sort.
-- Mô tả rõ kiểu, required, default, enum, định dạng, giới hạn và khả năng lặp.
-- Whitelist trường sort và xác thực mọi tham số ở server.
-- Giữ filter/sort trong các link phân trang.
-- Dùng OpenAPI hoặc Spring REST Docs để cung cấp tài liệu chi tiết cho người phát triển và công cụ.
-- Kiểm thử search template, binding, lỗi tham số và href phân trang.
+- Treat query parameter names, types, and constraints as part of the API contract.
+- Use the `search` relation with a URI template so clients can discover query variables.
+- Use `@RequestParam` for filters and `Pageable` for page, size, and sort.
+- Clearly document types, required status, defaults, enums, formats, bounds, and repeatability.
+- Whitelist sort fields and validate all parameters on the server.
+- Preserve filters and sorting in pagination links.
+- Use OpenAPI or Spring REST Docs to provide detailed documentation for developers and tooling.
+- Test search templates, parameter binding, error responses, and pagination hrefs.
 
-Tài liệu tham số tốt kết hợp khả năng khám phá runtime với mô tả hợp đồng rõ ràng. URI template trong Spring HATEOAS chỉ ra những biến mà client có thể dùng; `@RequestParam` và `Pageable` xác định cách server tiếp nhận chúng; OpenAPI hoặc Spring REST Docs giải thích kiểu, mặc định và ràng buộc. Khi ba phần thống nhất, client có thể tìm kiếm và phân trang theo các link do server công bố mà không phải đoán cấu trúc endpoint.
+Good parameter documentation combines runtime discoverability with clear contract specifications. URI templates in Spring HATEOAS show which variables clients can use; `@RequestParam` and `Pageable` define how the server receives them; OpenAPI or Spring REST Docs explain types, defaults, and constraints. When all three align, clients can search and paginate via server-published links without guessing endpoint structures.

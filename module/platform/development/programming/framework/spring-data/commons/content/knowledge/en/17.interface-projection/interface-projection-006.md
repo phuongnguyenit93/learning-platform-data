@@ -1,8 +1,8 @@
-# Optional và các wrapper null trong accessor
+# Optional and nullable wrappers in accessors
 
-## 1. Accessor có thể biểu diễn rõ giá trị vắng mặt
+## 1. Accessors can explicitly express absent values
 
-Một interface projection có thể đọc các thuộc tính mà dữ liệu cho phép null. Ví dụ, khách hàng đã tồn tại nhưng chưa có email. Nếu getter trả `String`, bên gọi phải tự biết giá trị đó có thể null:
+An interface projection may read properties where the data allows null. For example, a customer exists but has no email yet. If the getter returns `String`, the caller must simply remember that the value can be null:
 
 ```java
 public interface CustomerEmailView {
@@ -10,7 +10,7 @@ public interface CustomerEmailView {
 }
 ```
 
-Với nullable wrapper, hợp đồng đọc thể hiện sự vắng mặt ngay trong kiểu trả về:
+With a nullable wrapper, the read contract expresses absence directly in the return type:
 
 ```java
 import java.util.Optional;
@@ -20,28 +20,28 @@ public interface CustomerEmailView {
 }
 ```
 
-Spring Data Commons hỗ trợ nullable wrapper trên getter của interface projection: backing value khác null được đưa vào biểu diễn có giá trị; backing value null được đưa vào biểu diễn rỗng của wrapper. Xem [Commons — Nullable Wrappers](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.nullable-wrappers).
+Spring Data Commons supports nullable wrappers on interface projection getters: a non-null backing value is placed in a present wrapper; a null backing value is placed in an empty wrapper. See [Commons — Nullable Wrappers](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.nullable-wrappers).
 
-Trong ví dụ này, accessor vẫn đọc property `email`. `Optional` mô tả cách trả giá trị cho bên gọi, không đổi tên property và không yêu cầu thêm một property `optionalEmail`.
+In this example, the accessor still reads the `email` property. `Optional` describes how the value is returned to the caller; it does not rename the property or require adding an `optionalEmail` property.
 
-## 2. Những wrapper được công bố hỗ trợ
+## 2. Documented supported wrappers
 
-Tài liệu Commons liệt kê các kiểu sau cho accessor projection:
+The Commons documentation lists the following types for projection accessors:
 
-| Kiểu đầy đủ | Hệ thư viện | Biểu diễn vắng mặt thường gặp |
+| Full type | Library ecosystem | Common absent representation |
 |---|---|---|
 | `java.util.Optional<T>` | JDK | `Optional.empty()` |
 | `com.google.common.base.Optional<T>` | Guava | `Optional.absent()` |
 | `scala.Option<T>` | Scala | `None` |
 | `io.vavr.control.Option<T>` | Vavr | `Option.none()` |
 
-Đối với ứng dụng Java đã dùng JDK, `java.util.Optional` là lựa chọn thuận tiện vì không cần thêm thư viện chỉ để có wrapper này. Nếu dự án đã thống nhất dùng Guava, Scala hoặc Vavr, cần giữ cách dùng nhất quán với hệ thư viện đó.
+For Java applications already using the JDK, `java.util.Optional` is a convenient choice because no extra library is required just for this wrapper. If a project already standardizes on Guava, Scala, or Vavr, stay consistent with that ecosystem.
 
-Không nên suy từ tên gọi “optional” rằng mọi kiểu tương tự đều được converter hỗ trợ. Ví dụ, `OptionalInt`, `OptionalLong`, `OptionalDouble` hoặc một lớp `MaybeValue<T>` tự viết không tự thuộc danh sách trên. Cần kiểm tra riêng khả năng của phiên bản đang dùng.
+Do not assume from the word "optional" that every similar type is supported by converters. For example, `OptionalInt`, `OptionalLong`, `OptionalDouble`, or a custom `MaybeValue<T>` class do not automatically belong to the list above. Verify capabilities specifically for the version in use.
 
-### 2.1. Hai lớp Optional khác package không phải cùng một kiểu
+### 2.1. Two `Optional` classes in different packages are not the same type
 
-Java có thể gặp xung đột import giữa JDK và Guava. Khi cần minh họa nhiều lựa chọn, dùng tên đầy đủ sẽ rõ hơn:
+Java can encounter import collisions between the JDK and Guava. When illustrating multiple options, fully qualified names are clearer:
 
 ```java
 public interface GuavaEmailView {
@@ -57,41 +57,41 @@ public interface VavrEmailView {
 }
 ```
 
-Đây là các interface thay thế nhau, giả định thư viện tương ứng có trên classpath. Ví dụ không yêu cầu thêm cả ba thư viện vào một dự án.
+These are alternative interfaces, assuming the corresponding library is on the classpath. The example does not ask you to add all three libraries to a single project.
 
-Guava dùng `absent()` và có API khác JDK; không thể chỉ đổi import rồi giữ nguyên mọi lời gọi `orElse`, `flatMap`. Xem [Guava Optional](https://guava.dev/releases/33.4.8-jre/api/docs/com/google/common/base/Optional.html). Scala và Vavr cũng có hợp đồng riêng, lần lượt được mô tả tại [Scala Option](https://www.scala-lang.org/api/2.13.16/scala/Option.html) và [Vavr Option](https://docs.vavr.io/#_option).
+Guava uses `absent()` and has a different API from the JDK; you cannot merely swap imports and keep every `orElse` or `flatMap` call unchanged. See [Guava Optional](https://guava.dev/releases/33.4.8-jre/api/docs/com/google/common/base/Optional.html). Scala and Vavr also have their own contracts, documented respectively at [Scala Option](https://www.scala-lang.org/api/2.13.16/scala/Option.html) and [Vavr Option](https://docs.vavr.io/#_option).
 
-Sự hỗ trợ ở accessor có nghĩa framework biết tạo wrapper tương ứng từ backing value. Nó không làm cho toàn bộ API của các thư viện trở nên giống nhau.
+Support at the accessor means the framework knows how to construct the corresponding wrapper from a backing value. It does not make the APIs of those libraries identical.
 
-## 3. Không có bản ghi khác với thuộc tính null
+## 3. No record is different from a null property
 
-Có hai vị trí đặt wrapper thường bị nhầm:
+There are two wrapper placements that are often confused:
 
 ```java
 Optional<CustomerContactView> findContactById(Long id);
 ```
 
-và:
+and:
 
 ```java
 Optional<String> getEmail();
 ```
 
-Wrapper ngoài phương thức repository biểu diễn việc có tìm được một kết quả hay không. Wrapper trong getter biểu diễn việc một thuộc tính của kết quả có giá trị hay không.
+The outer wrapper on the repository method represents whether a result record was found. The inner wrapper on the getter represents whether a property on that result has a value.
 
-### 3.1. Ví dụ projection và repository
+### 3.1. Projection and repository example
 
-Giả sử `Customer` là domain type đã được ánh xạ cho store đang dùng, có các thuộc tính:
+Suppose `Customer` is a mapped domain type for the store in use, with the following properties:
 
-| Property | Kiểu domain | Ý nghĩa |
+| Property | Domain type | Meaning |
 |---|---|---|
-| `id` | `Long` | Định danh khác null của bản ghi tồn tại |
-| `segment` | `String` | Nhóm khách hàng dùng làm điều kiện truy vấn |
-| `email` | `String` | Có thể null |
-| `emailVerified` | `Boolean` | Có thể null, true hoặc false |
-| `creditLimit` | `BigDecimal` | Có thể chưa xác định |
+| `id` | `Long` | Non-null identifier of an existing record |
+| `segment` | `String` | Customer segment used as query criterion |
+| `email` | `String` | Nullable |
+| `emailVerified` | `Boolean` | Nullable: true or false |
+| `creditLimit` | `BigDecimal` | Possibly unset |
 
-Projection khai báo:
+Projection declaration:
 
 ```java
 import java.math.BigDecimal;
@@ -109,7 +109,7 @@ public interface CustomerContactView {
 }
 ```
 
-Repository khai báo query riêng:
+Repository declaring dedicated queries:
 
 ```java
 import java.util.List;
@@ -125,28 +125,28 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ giả định module store và phiên bản hỗ trợ interface projection với đường query này. Domain type của repository vẫn là `Customer`; projection là hình dạng dữ liệu đọc.
+The example assumes the store module and version support interface projections on these query paths. The repository's domain type remains `Customer`; the projection is the shape of the read data.
 
-### 3.2. Bảng trạng thái
+### 3.2. State matrix
 
-| Dữ liệu truy vấn | Wrapper ngoài repository | Getter `getEmail()` |
+| Query data | Outer repository wrapper | `getEmail()` getter |
 |---|---|---|
-| Không tìm thấy khách hàng | Rỗng | Không có projection để gọi getter |
-| Có khách hàng, `email = null` | Có projection | Rỗng |
-| Có khách hàng, `email = ""` | Có projection | Có giá trị là chuỗi rỗng |
-| Có khách hàng, email bình thường | Có projection | Có giá trị email |
+| Customer not found | Empty | No projection to invoke getter on |
+| Customer exists, `email = null` | Present projection | Empty |
+| Customer exists, `email = ""` | Present projection | Present with empty string |
+| Customer exists, normal email | Present projection | Present with email value |
 
-Khai báo `id` trong projection giúp ví dụ thể hiện rõ bản ghi tồn tại dù email null. Không lấy kết quả của một truy vấn chỉ chọn scalar nullable rồi mặc định suy ra đầy đủ các trạng thái như truy vấn projection này.
+Declaring `id` in the projection helps the example show clearly that the record exists even when `email` is null. Do not take the result of a query selecting only a single nullable scalar and assume it conveys all states like this projection query does.
 
-Repository trả `Optional<T>` vẫn có hợp đồng tối đa một kết quả. Nếu truy vấn trả nhiều kết quả khi chỉ được phép một, `Optional` không có nghĩa “tự chọn phần tử đầu tiên”; tài liệu nêu lỗi `IncorrectResultSizeDataAccessException`. Xem [Repository Query Return Types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html).
+A repository returning `Optional<T>` still carries an at-most-one-result contract. If a query returns multiple results when only one is allowed, `Optional` does not mean "pick the first element automatically"; the documentation notes `IncorrectResultSizeDataAccessException`. See [Repository Query Return Types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html).
 
-Đối với truy vấn danh sách, không có hàng nào được biểu diễn bằng danh sách rỗng theo hợp đồng repository. Còn trong một danh sách có phần tử, từng projection có thể có accessor wrapper rỗng. Xem [Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
+For list queries, no matching rows is represented by an empty list under the repository contract. Within a non-empty list, individual projections can still have empty wrapper accessors. See [Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
 
-## 4. Null khác chuỗi rỗng, false và số không
+## 4. Null is distinct from empty string, false, and zero
 
-Nullable wrapper không tự gán ý nghĩa nghiệp vụ cho giá trị. Nó biểu diễn sự có mặt của backing value.
+A nullable wrapper does not attach business meaning to a value by itself. It strictly represents the presence of the backing value.
 
-Giả sử có các khách hàng thuộc nhóm `RETAIL`:
+Suppose we have customers in the `RETAIL` segment:
 
 | id | email | emailVerified | creditLimit |
 |---|---|---|---|
@@ -155,48 +155,48 @@ Giả sử có các khách hàng thuộc nhóm `RETAIL`:
 | 23 | `""` | true | 500000 |
 | 24 | `"   "` | false | null |
 
-Kết quả đọc mong đợi:
+Expected read results:
 
-| Getter | Giá trị domain | Trạng thái wrapper |
+| Getter | Domain value | Wrapper state |
 |---|---|---|
-| `getEmail()` | null | Rỗng |
-| `getEmail()` | `""` | Có giá trị |
-| `getEmail()` | `"   "` | Có giá trị |
-| `getEmailVerified()` | false | Có giá trị false |
-| `getEmailVerified()` | null | Rỗng |
-| `getCreditLimit()` | 0 | Có giá trị số không |
-| `getCreditLimit()` | null | Rỗng |
+| `getEmail()` | null | Empty |
+| `getEmail()` | `""` | Present |
+| `getEmail()` | `"   "` | Present |
+| `getEmailVerified()` | false | Present with value `false` |
+| `getEmailVerified()` | null | Empty |
+| `getCreditLimit()` | 0 | Present with value zero |
+| `getCreditLimit()` | null | Empty |
 
-Do đó:
+Therefore:
 
-- `Optional.empty()` của email không đồng nghĩa với mọi email không dùng được.
-- `Optional.of(false)` khác trạng thái chưa có thông tin xác minh.
-- Hạn mức bằng 0 khác hạn mức chưa xác định.
+- `Optional.empty()` for email is not synonymous with every unusable email.
+- `Optional.of(false)` differs from having no verification information yet.
+- A credit limit of 0 differs from an undetermined credit limit.
 
-Nếu nghiệp vụ cần phân biệt “không được thu thập”, “người dùng đã xóa”, “đã ẩn do quyền truy cập” hoặc “chưa tải”, một wrapper rỗng đơn thuần không giữ đủ lý do. Khi đó cần một mô hình kết quả có trạng thái rõ ràng hơn.
+If the business needs to distinguish "not collected," "user deleted," "hidden due to permissions," or "not loaded," a plain empty wrapper does not carry enough reason. In that case, you need a result model with explicit status fields.
 
-### 4.1. Không gộp trạng thái quá sớm
+### 4.1. Do not collapse states too early
 
-Đoạn sau có thể phù hợp cho một chính sách cụ thể:
+The following snippet may fit a specific policy:
 
 ```java
 boolean verified =
         contact.getEmailVerified().orElse(false);
 ```
 
-Nhưng nó đã gộp hai trường hợp: có thông tin là false và không có thông tin. Nếu màn hình cần phân biệt, hãy giữ cả ba trạng thái:
+However, it merges two cases: knowing it is false vs. having no information. If the screen needs to tell them apart, preserve all three states:
 
 ```java
 String verificationLabel = contact.getEmailVerified()
-        .map(value -> value ? "Đã xác minh" : "Chưa xác minh")
-        .orElse("Chưa có thông tin xác minh");
+        .map(value -> value ? "Verified" : "Unverified")
+        .orElse("Verification status unavailable");
 ```
 
-Tương tự, chỉ dùng `creditLimit.orElse(BigDecimal.ZERO)` khi quy tắc nghiệp vụ cho phép coi chưa có hạn mức là số không. Việc chọn mặc định là quyết định của ứng dụng, không phải kết luận do wrapper áp đặt.
+Similarly, only use `creditLimit.orElse(BigDecimal.ZERO)` when business rules allow treating an unset limit as zero. Choosing a default is an application decision, not a rule imposed by the wrapper.
 
-## 5. Đọc Optional theo mục đích sử dụng
+## 5. Reading `Optional` according to intent
 
-### 5.1. Tách lỗi không có khách hàng khỏi email vắng mặt
+### 5.1. Separating missing customer errors from absent email
 
 ```java
 CustomerContactView contact = repository.findContactById(id)
@@ -205,31 +205,31 @@ CustomerContactView contact = repository.findContactById(id)
                         "Customer not found: " + id));
 
 String emailLabel = contact.getEmail()
-        .orElse("Chưa có email");
+        .orElse("No email");
 ```
 
-Luồng này xử lý hai tình huống ở hai bước: không có khách hàng được báo lỗi; khách hàng tồn tại nhưng email null được biểu diễn bằng nhãn.
+This flow handles two situations in two steps: a missing customer raises an error; an existing customer with a null email is represented with a label.
 
-Lựa chọn loại lỗi và cách phản hồi ở API thuộc về ứng dụng. Ví dụ chỉ minh họa việc giữ hai ý nghĩa riêng.
+Choosing the exception type and API response belongs to the application. The example only illustrates keeping the two meanings separate.
 
-### 5.2. Chuẩn hóa hiển thị là một bước riêng
+### 5.2. Display normalization is a separate step
 
-Nếu màn hình muốn coi chuỗi rỗng và toàn khoảng trắng như chưa có email, có thể áp dụng chính sách đó sau khi đọc:
+If a screen wants to treat empty and whitespace-only strings as having no email, apply that policy after reading:
 
 ```java
 String emailLabel = contact.getEmail()
         .map(String::trim)
         .filter(value -> !value.isEmpty())
-        .orElse("Chưa có email");
+        .orElse("No email");
 ```
 
-Ở đây, `map` và `filter` của mã ứng dụng mới làm chuỗi rỗng trở thành trạng thái rỗng trong chuỗi xử lý. Getter projection ban đầu không tự trim và không tự loại chuỗi rỗng.
+Here, it is the application's `map` and `filter` that turn an empty string into an empty state in the processing chain. The underlying projection getter does not automatically trim or discard empty strings.
 
-Thao tác này cũng không cập nhật email lưu trữ. Nếu dữ liệu cần chuẩn hóa lâu dài, hãy thực hiện qua luồng ghi và quy tắc validation thích hợp.
+Nor does this operation update the stored email. If data needs lasting normalization, enforce it through write flows and proper validation rules.
 
-### 5.3. Khi chủ đích là lấy email nếu có
+### 5.3. When the goal is simply getting an email if available
 
-Có thể nối hai wrapper bằng `flatMap`:
+You can chain the two wrappers with `flatMap`:
 
 ```java
 Optional<String> email =
@@ -237,26 +237,26 @@ Optional<String> email =
                 .flatMap(CustomerContactView::getEmail);
 ```
 
-Biểu thức này trả rỗng trong cả hai trường hợp: không có khách hàng hoặc có khách hàng nhưng email null. Điều đó phù hợp nếu bên gọi chỉ cần “email có sẵn”.
+This expression returns empty in both cases: either the customer does not exist, or the customer exists with a null email. That fits when the caller only cares about "an available email."
 
-Nếu cần phân biệt hai trường hợp, hãy giữ wrapper ngoài hoặc xử lý khách hàng trước như phần 5.1. Việc làm phẳng đã chủ động bỏ một phần thông tin.
+If you need to distinguish the two cases, keep the outer wrapper or handle the customer first as in section 5.1. Flattening intentionally discards one piece of information.
 
-Ngược lại, dùng `map(CustomerContactView::getEmail)` trên wrapper ngoài sẽ tạo hai tầng `Optional` khi khách hàng tồn tại. Hai cách viết có ý nghĩa khác nhau.
+Conversely, calling `map(CustomerContactView::getEmail)` on the outer wrapper produces two nested layers of `Optional` when the customer exists. The two styles have different meanings.
 
-### 5.4. Tránh gọi get khi chưa xác định giá trị tồn tại
+### 5.4. Avoid calling `get` without verifying a value is present
 
 ```java
-// Có thể lỗi nếu backing value là null.
+// May throw if the backing value is null.
 String email = contact.getEmail().get();
 ```
 
-Hãy chọn hành vi theo nhu cầu: `orElse` cho giá trị mặc định, `ifPresent` cho hành động chỉ khi có giá trị, hoặc `orElseThrow` cho điều kiện bắt buộc.
+Pick the behavior matching your need: `orElse` for a default value, `ifPresent` for an action only when present, or `orElseThrow` for a required condition.
 
-Nếu giá trị dự phòng cần tính toán, `orElseGet` cho phép chỉ gọi supplier khi wrapper rỗng. Chi tiết hợp đồng `map`, `flatMap`, `get` và các phương thức xử lý được mô tả tại [Java Optional API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html).
+If the fallback value is expensive to compute, `orElseGet` invokes the supplier only when the wrapper is empty. Contract details for `map`, `flatMap`, `get`, and related methods are described in [Java Optional API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html).
 
-## 6. Optional trong projection không buộc entity dùng Optional
+## 6. `Optional` in a projection does not force the entity to use `Optional`
 
-Với property domain:
+Given a domain property:
 
 ```java
 private String email;
@@ -266,81 +266,81 @@ public String getEmail() {
 }
 ```
 
-projection vẫn có thể khai báo:
+a projection can still declare:
 
 ```java
 Optional<String> getEmail();
 ```
 
-Tầng projection chịu trách nhiệm biểu diễn giá trị trả về bằng wrapper được hỗ trợ. Không cần đổi field entity thành `Optional<String>` chỉ để đạt mục tiêu này.
+The projection layer handles representing the return value using the supported wrapper. You do not need to change the entity field to `Optional<String>` just to achieve this.
 
-Cần giữ riêng các hợp đồng:
+Keep the contracts separate:
 
-| Hợp đồng | Câu hỏi cần trả lời |
+| Contract | Question to answer |
 |---|---|
-| Schema và mapping | Dữ liệu lưu trữ có cho phép null không? |
-| Domain | Null có ý nghĩa gì trong nghiệp vụ? |
-| Accessor projection | Bên gọi nhận giá trị nullable hay một wrapper? |
-| Repository | Truy vấn có thể không có bản ghi hoặc có nhiều bản ghi không? |
-| API đầu ra | Giá trị vắng mặt được biểu diễn thế nào cho client? |
+| Schema and mapping | Does persisted storage allow null? |
+| Domain | What does null mean in business terms? |
+| Projection accessor | Does the caller receive a nullable value or a wrapper? |
+| Repository | Can the query find no records or multiple records? |
+| Output API | How are absent values represented to clients? |
 
-Một getter wrapper không tạo ràng buộc `NOT NULL`, không sửa schema và không làm giá trị email trở thành hợp lệ. Ngược lại, một ràng buộc dữ liệu cũng không bảo đảm rằng mọi query tùy biến đều trả đúng alias và giá trị cho getter.
+A wrapper getter does not create a `NOT NULL` constraint, alter the schema, or validate email values. Conversely, a database constraint does not guarantee that every custom query returns the exact alias and value expected by the getter.
 
-Nullability annotation của dự án giúp mô tả hợp đồng kiểu, nhưng không thay thế quy tắc chuyển backing value thành nullable wrapper. Cần dùng annotation phù hợp với phiên bản và cấu hình của ứng dụng.
+Project nullability annotations help describe type contracts, but they do not replace the rule converting backing values to nullable wrappers. Use annotations appropriate for your application's version and configuration.
 
-### 6.1. Getter vẫn phải khớp property
+### 6.1. Getters must still match properties
 
-Khai báo đúng:
+Correct declaration:
 
 ```java
 Optional<String> getEmail();
 ```
 
-Khai báo sai tên khi domain không có property tương ứng:
+Misspelled name when the domain has no matching property:
 
 ```java
 Optional<String> getEmai();
 ```
 
-Một getter sai tên không tự trở thành một trường tùy chọn mới. Tùy store và đường query, lỗi có thể xuất hiện khi xây dựng truy vấn, xử lý kết quả hoặc đọc accessor.
+A misspelled getter does not become a new optional field automatically. Depending on the store and query path, errors may surface during query construction, result processing, or accessor invocation.
 
-Đặc biệt với query khai báo, một alias bị thiếu có thể khiến giá trị đầu vào của projection không đúng mong đợi. Không thấy giá trị trong wrapper chưa đủ để kết luận cột trong database đang null; trước hết phải kiểm tra mapping và query.
+Especially with explicitly declared queries, a missing alias can leave the projection's input value wrong. Seeing an empty wrapper is not enough to conclude the database column is null; check mapping and queries first.
 
-### 6.2. Nullable wrapper không tự đổi sang open projection
+### 6.2. Nullable wrappers do not automatically turn a projection open
 
-Nếu accessor tiếp tục đọc đúng property `email`, việc đổi `String` thành `Optional<String>` không thêm một biểu thức tính toán tùy ý. Không cần viết SpEL chỉ để bọc null.
+If the accessor still reads the `email` property directly, changing `String` to `Optional<String>` does not introduce an arbitrary computed expression. You do not need to write SpEL just to wrap nulls.
 
-Khả năng giới hạn dữ liệu đọc vẫn phụ thuộc hình dạng projection, loại query và module store. Wrapper hỗ trợ null là một phần của hợp đồng kết quả, không phải cam kết độc lập về số cột hoặc số truy vấn.
+The ability to narrow fetched data still depends on projection shape, query type, and the store module. Nullable wrapper support is part of the result contract, not an independent guarantee on column counts or query counts.
 
-## 7. Biên chuyển đổi và những trường hợp cần kiểm tra riêng
+## 7. Conversion boundaries and cases requiring separate checks
 
-### 7.1. Interface proxy và DTO constructor là hai cơ chế khác nhau
+### 7.1. Interface proxies and DTO constructors are two different mechanisms
 
-Bài này nói về getter của interface projection. Không suy rằng mọi constructor DTO có tham số `Optional<String>` đều tự nhận được một cột nullable theo cùng cơ chế.
+This lesson covers interface projection getters. Do not infer that every DTO constructor with an `Optional<String>` parameter automatically receives a nullable column via the same mechanism.
 
-Nếu chọn class projection hoặc record DTO, cần kiểm tra mapping constructor và khả năng của store. Khi cần, ứng dụng có thể nhận kiểu dữ liệu thích hợp rồi tự ánh xạ sang DTO đầu ra.
+If you choose a class projection or record DTO, verify constructor mapping and store capabilities. When needed, the application can fetch an appropriate type and map it explicitly to the output DTO.
 
-### 7.2. Không trả null thay cho một wrapper
+### 7.2. Do not return null instead of a wrapper
 
-Nếu tự viết một implementation projection hoặc một adapter thủ công, phải giữ hợp đồng:
+If you write a manual projection implementation or adapter, uphold the contract:
 
 ```java
 Optional<String> email = Optional.ofNullable(rawEmail);
 ```
 
-Không viết:
+Do not write:
 
 ```java
 Optional<String> email = null;
 ```
 
-Trong trường hợp nullable, `Optional.ofNullable` phù hợp; `Optional.of(null)` sẽ ném ngoại lệ. Việc framework xử lý getter chuẩn không sửa được một implementation tự viết đang trả null.
+For nullable values, `Optional.ofNullable` fits; `Optional.of(null)` throws an exception. Framework handling for standard getters cannot fix a hand-written implementation that returns null.
 
-Một wrapper rỗng là đối tượng hợp lệ có thể gọi `isPresent()`; một tham chiếu wrapper null vẫn gây lỗi khi gọi phương thức.
+An empty wrapper is a valid object on which `isPresent()` can be called; a null wrapper reference still fails when a method is invoked on it.
 
-### 7.3. Chuyển sang dữ liệu đầu ra một cách chủ động
+### 7.3. Mapping to output data explicitly
 
-Một ứng dụng có thể chọn DTO cho giao tiếp bên ngoài:
+An application may choose a DTO for external communication:
 
 ```java
 import java.math.BigDecimal;
@@ -353,7 +353,7 @@ public record CustomerContactResponse(
 }
 ```
 
-Ví dụ ánh xạ tại biên API:
+Example mapping at the API boundary:
 
 ```java
 CustomerContactResponse response =
@@ -364,35 +364,35 @@ CustomerContactResponse response =
                 contact.getCreditLimit().orElse(null));
 ```
 
-DTO này chủ động dùng các giá trị nullable. Nếu hợp đồng API yêu cầu bỏ field vắng mặt hoặc thêm trạng thái lý do, cần thiết kế DTO và cấu hình serialization tương ứng.
+This DTO intentionally uses nullable values. If the API contract requires omitting absent fields or adding status-reason fields, design the DTO and serialization configuration accordingly.
 
-Không mặc định rằng mọi serializer sẽ biến các loại Optional thành cùng một JSON. Hình dạng truyền ra phải được xác nhận trong ứng dụng; kiểu wrapper dùng nội bộ không thay thế thiết kế hợp đồng API.
+Do not assume every serializer turns all `Optional` types into the exact same JSON. Output shape must be verified in the application; internal wrapper types do not replace API contract design.
 
-## 8. Những tình huống thực hành cần quan sát
+## 8. Practical scenarios to observe
 
-Có thể dùng các hàng dữ liệu ở phần 4 làm tập ví dụ nhỏ. Các kết quả dưới đây là kỳ vọng để kiểm chứng trong dự án đích, không phải kết quả chạy trên một store chưa được chỉ định.
+You can use the sample rows from section 4 as a small test set. The outcomes below are expectations to verify in the target project, not test output from an unspecified store.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| ID không tồn tại | Wrapper ngoài repository rỗng |
-| Khách hàng tồn tại, email null | Có projection, getter email rỗng |
-| Email là chuỗi rỗng | Getter có giá trị chuỗi rỗng |
-| Email là toàn khoảng trắng | Getter vẫn có giá trị trước bước chuẩn hóa của ứng dụng |
-| `emailVerified = false` | Wrapper có giá trị false |
-| `emailVerified = null` | Wrapper rỗng |
-| `creditLimit = 0` | Wrapper có giá trị số không |
-| Getter sai tên hoặc alias thiếu | Điều tra mapping, không tự diễn giải là dữ liệu nghiệp vụ vắng mặt |
-| Truy vấn danh sách không có hàng | Danh sách rỗng |
-| Truy vấn đơn trả nhiều hàng | Không dùng Optional để che lỗi số lượng kết quả |
-| Dùng Guava, Scala hoặc Vavr | Có dependency phù hợp và đúng kiểu wrapper thực tế |
-| Ánh xạ sang response | Hình dạng đầu ra đúng hợp đồng API đã chọn |
+| ID does not exist | Outer repository wrapper is empty |
+| Customer exists, email is null | Projection is present, email getter is empty |
+| Email is an empty string | Getter is present with an empty string |
+| Email is whitespace-only | Getter is still present before application normalization |
+| `emailVerified = false` | Wrapper is present with value `false` |
+| `emailVerified = null` | Wrapper is empty |
+| `creditLimit = 0` | Wrapper is present with value zero |
+| Misspelled getter or missing alias | Investigate mapping; do not interpret as missing business data |
+| List query finds no rows | Empty list |
+| Single query returns multiple rows | Do not use `Optional` to mask result-size errors |
+| Using Guava, Scala, or Vavr | Matching dependency is present and actual wrapper type aligns |
+| Mapping to response | Output shape matches the chosen API contract |
 
-Khi xác minh, cần quan sát cả sự có mặt của wrapper và giá trị bên trong. Chỉ kiểm tra “không có NullPointerException” chưa đủ để bảo đảm ứng dụng còn phân biệt được false, zero và unknown.
+When verifying, inspect both wrapper presence and the inner value. Checking only "no `NullPointerException`" is not enough to ensure the application still distinguishes `false`, zero, and unknown.
 
-## 9. Lựa chọn hợp đồng accessor trong thực tế
+## 9. Choosing accessor contracts in practice
 
-Nên dùng `Optional<T>` trên accessor khi sự vắng mặt của thuộc tính là một phần có ý nghĩa trong mô hình đọc và bên gọi cần xử lý rõ ràng. Các wrapper được công bố hỗ trợ giúp diễn đạt điều đó mà vẫn giữ tên property domain.
+Use `Optional<T>` on an accessor when property absence is a meaningful part of the read model and callers should handle it explicitly. Documented supported wrappers express that while keeping the domain property name intact.
 
-Lựa chọn mặc định, chuẩn hóa chuỗi và gộp trạng thái thuộc về nghiệp vụ. Một màn hình có thể hiện “Chưa có email”, trong khi một luồng gửi thông báo có thể yêu cầu email tồn tại và báo lỗi nếu thiếu. Cùng một projection có thể phục vụ hai cách xử lý mà không tự áp đặt một mặc định.
+Choosing defaults, normalizing strings, and collapsing states belong to business logic. One screen might display "No email," while a notification flow might require an email to exist and fail if missing. The same projection can serve both workflows without imposing a single default.
 
-Hợp đồng tốt giữ rõ ba câu hỏi: có bản ghi hay không, thuộc tính có giá trị hay không, và giá trị hiện có có đáp ứng yêu cầu nghiệp vụ hay không. Nullable wrapper giải quyết câu hỏi thứ hai; repository và logic ứng dụng hoàn thiện hai phần còn lại.
+A clear contract keeps three questions distinct: whether a record exists, whether a property has a value, and whether an existing value satisfies business rules. Nullable wrappers address the second question; repositories and application logic complete the other two.

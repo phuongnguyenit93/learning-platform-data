@@ -1,14 +1,14 @@
-# Chuỗi, số nguyên, số thực, boolean và giới hạn miền giá trị
+# Strings, Integers, Floats, Booleans, and Value Range Limits
 
-Khi ánh xạ entity bằng Spring Data Neo4j (SDN), kiểu Java của mỗi thuộc tính cần phù hợp với kiểu property mà Neo4j lưu trữ và quy tắc nghiệp vụ của ứng dụng. Chuỗi, số nguyên, số thực và boolean là những kiểu cơ bản thường xuất hiện trong node. Tuy nhiên, chọn đúng kiểu dữ liệu mới chỉ là bước đầu: một số lượng tồn kho còn phải không âm, điểm đánh giá phải nằm trong khoảng cho phép, tên phải có độ dài hợp lý và trạng thái bắt buộc phải được cung cấp.
+When mapping entities with Spring Data Neo4j (SDN), the Java type of each property must match the property type stored by Neo4j and the business rules of the application. Strings, integers, floats, and booleans are the basic types commonly found in nodes. However, choosing the right data type is only the first step: an inventory quantity must also be non-negative, a rating must fall within the allowed range, a name must have a reasonable length, and a required status must be provided.
 
-Bài học này giải thích cách chọn kiểu Java, giới hạn lưu trữ của Neo4j, cách biểu diễn giá trị thiếu, cách kiểm tra miền giá trị bằng Bean Validation và cách bảo vệ dữ liệu khi ghi qua repository hoặc Cypher.
+This lesson explains how to choose Java types, Neo4j storage limits, how to represent missing values, how to validate value ranges with Bean Validation, and how to protect data when writing via repositories or Cypher.
 
-## Kiểu property trong Neo4j và kiểu Java trong SDN
+## Neo4j Property Types and Java Types in SDN
 
-Neo4j lưu property dưới các kiểu dữ liệu nguyên thủy mà graph database hỗ trợ. SDN chuyển đổi giữa kiểu Java trong entity và kiểu property tương ứng khi đọc hoặc ghi node.
+Neo4j stores properties using primitive data types supported by the graph database. SDN converts between Java types in entities and corresponding property types when reading or writing nodes.
 
-| Kiểu Java thường dùng | Kiểu property Neo4j | Ví dụ |
+| Common Java Type | Neo4j Property Type | Example |
 |---|---|---|
 | **String** | **STRING** | "Neo4j" |
 | **Integer**, **int** | **INTEGER** | 42 |
@@ -17,15 +17,15 @@ Neo4j lưu property dưới các kiểu dữ liệu nguyên thủy mà graph dat
 | **Double**, **double** | **FLOAT** | 3.1415926535 |
 | **Boolean**, **boolean** | **BOOLEAN** | true |
 
-Neo4j không lưu riêng kiểu Integer và Long: cả hai đều được lưu thành số nguyên 64-bit. Tương tự, property FLOAT của Neo4j là số thực 64-bit theo dạng double precision. Nếu dùng Java Float, độ chính xác đã bị giới hạn ở 32-bit trước khi giá trị được ghi; với dữ liệu số thực cần độ chính xác tốt hơn, thường nên chọn Double.
+Neo4j does not store Integer and Long as separate types: both are stored as 64-bit integers. Similarly, Neo4j's FLOAT property is a 64-bit double-precision floating-point number. If you use Java Float, precision is already limited to 32-bit before the value is written; for floating-point data requiring better precision, Double is usually the better choice.
 
-Kiểu Java cần được chọn theo ý nghĩa và phạm vi dữ liệu. Một số lượng hàng hóa nhỏ có thể vừa Integer, nhưng số đếm lớn, số tiền tính theo đơn vị nhỏ nhất hoặc giá trị có thể vượt giới hạn 32-bit nên cân nhắc Long. Đối với cờ bật/tắt, dùng Boolean. Đối với tên, mã và nội dung văn bản, dùng String.
+Java types should be chosen based on semantics and data range. A small item quantity may fit in Integer, but large counts, monetary amounts in minor units, or values that could exceed 32-bit limits should consider Long. For toggle flags, use Boolean. For names, codes, and textual content, use String.
 
-## Chuỗi: nội dung, độ dài và chuẩn hóa
+## Strings: Content, Length, and Normalization
 
-String phù hợp với dữ liệu văn bản như tên, mã sản phẩm, email, trạng thái dạng mã và mô tả ngắn. Neo4j lưu chuỗi dưới kiểu STRING; không nên lưu một giá trị số dưới dạng chuỗi nếu cần so sánh số học, sắp xếp theo giá trị hoặc tính tổng.
+String is suitable for textual data such as names, product codes, emails, code-based statuses, and short descriptions. Neo4j stores strings as type STRING; you should not store a numeric value as a string if you need numeric comparisons, numeric sorting, or summation.
 
-Ví dụ, mã sản phẩm nên là chuỗi vì nó là mã nhận diện, có thể chứa chữ cái, số 0 ở đầu hoặc dấu phân cách:
+For example, a product code should be a string because it is an identifier that may contain letters, leading zeros, or separators:
 
 ~~~cypher
 CREATE (:Product {
@@ -35,18 +35,18 @@ CREATE (:Product {
 });
 ~~~
 
-Nếu lưu sku dưới kiểu số, giá trị 00042 có thể mất các số 0 đầu và mã không còn giữ đúng định dạng. Mã định danh, số điện thoại, mã bưu chính và số tài khoản thường nên được xem là chuỗi nếu ứng dụng không thực hiện phép tính số học trên chúng.
+If sku is stored as a numeric type, the value 00042 could lose its leading zeros and the code would no longer keep its proper format. Identifiers, phone numbers, postal codes, and account numbers should generally be treated as strings if the application does not perform arithmetic operations on them.
 
-### Độ dài và nội dung hợp lệ
+### Valid Length and Content
 
-Một chuỗi có thể hợp lệ về kiểu nhưng sai quy tắc nghiệp vụ. Ví dụ:
+A string can be type-valid yet violate business rules. For example:
 
-- Tên sản phẩm không được để trống và có thể giới hạn tối đa 120 ký tự.
-- SKU phải theo định dạng mã đã thống nhất.
-- Email cần được kiểm tra định dạng trước khi lưu.
-- Mã trạng thái chỉ được nhận các giá trị nằm trong tập trạng thái hợp lệ.
+- A product name must not be blank and may be limited to a maximum of 120 characters.
+- An SKU must follow an agreed-upon code format.
+- An email must be validated for format before saving.
+- A status code may only accept values from the valid status set.
 
-Có thể dùng Jakarta Bean Validation trên request DTO:
+You can use Jakarta Bean Validation on a request DTO:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -66,7 +66,7 @@ public record CreateProductRequest(
 }
 ~~~
 
-@NotBlank từ chối chuỗi null, rỗng hoặc chỉ chứa khoảng trắng. @Size giới hạn độ dài. @Pattern kiểm tra định dạng bằng biểu thức chính quy. Các annotation này chỉ có tác dụng khi tầng ứng dụng thực sự kích hoạt Bean Validation, ví dụ controller dùng @Valid trên request body và dự án có dependency validation tương ứng.
+@NotBlank rejects null, empty, or whitespace-only strings. @Size limits length. @Pattern validates format using a regular expression. These annotations only take effect when the application layer actually triggers Bean Validation, for example when a controller uses @Valid on a request body and the project has the corresponding validation dependency.
 
 ~~~java
 @PostMapping("/products")
@@ -75,41 +75,41 @@ public Product create(@Valid @RequestBody CreateProductRequest request) {
 }
 ~~~
 
-Nên chuẩn hóa dữ liệu chuỗi trước khi áp dụng quy tắc duy nhất: trim khoảng trắng ngoài, thống nhất chữ hoa/chữ thường cho mã không phân biệt hoa thường và chuẩn hóa Unicode nếu nghiệp vụ yêu cầu. Neo4j so sánh chuỗi theo giá trị được lưu; SKU-42 và sku-42 là hai giá trị khác nhau. Nếu mã phải duy nhất không phân biệt hoa thường, có thể lưu thêm thuộc tính chuẩn hóa như skuNormalized và đặt uniqueness constraint trên thuộc tính đó.
+String data should be normalized before applying uniqueness rules: trim outer whitespace, standardize case for case-insensitive codes, and normalize Unicode if business logic requires it. Neo4j compares strings by their stored value; SKU-42 and sku-42 are two different values. If a code must be unique case-insensitively, you can store an additional normalized property such as skuNormalized and place a uniqueness constraint on that property.
 
-### Chuỗi rỗng, null và property không tồn tại
+### Empty Strings, Null, and Missing Properties
 
-Trong Neo4j, property có giá trị null không được lưu như một property. Trong Cypher, câu lệnh SET p.description = null loại bỏ property description khỏi node. Chuỗi rỗng "" là một giá trị chuỗi có thật và khác với property không tồn tại.
+In Neo4j, a property with a null value is not stored as a property. In Cypher, the statement SET p.description = null removes the description property from the node. An empty string "" is a real string value and differs from a non-existent property.
 
-Ba trường hợp sau có ý nghĩa khác nhau:
+The following three states have different meanings:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| p.description = "Useful book" | Có mô tả |
-| p.description = "" | Có property nhưng nội dung rỗng |
-| Không có p.description | Chưa cung cấp hoặc không áp dụng |
+| p.description = "Useful book" | Has a description |
+| p.description = "" | Has property, but content is empty |
+| No p.description | Not provided yet or not applicable |
 
-Hãy quyết định rõ trường nào bắt buộc và trường nào tùy chọn. Với trường bắt buộc, kiểm tra bằng @NotBlank hoặc quy tắc tương đương. Với trường tùy chọn, tránh tự thay giá trị thiếu bằng chuỗi rỗng nếu điều đó làm mất ý nghĩa “chưa biết”.
+Decide clearly which fields are required and which are optional. For required fields, validate using @NotBlank or an equivalent rule. For optional fields, avoid automatically replacing missing values with empty strings if doing so erases the "unknown" meaning.
 
-## Số nguyên: số lượng, bộ đếm và giá trị rời rạc
+## Integers: Quantities, Counters, and Discrete Values
 
-Neo4j lưu số nguyên dưới kiểu INTEGER có dấu 64-bit. Phạm vi lưu trữ là:
+Neo4j stores integers as 64-bit signed INTEGER. The storage range is:
 
 \[
 -2^{63} \leq n \leq 2^{63}-1
 \]
 
-Tức là từ -9,223,372,036,854,775,808 đến 9,223,372,036,854,775,807. Java int chỉ có phạm vi 32-bit, còn long có phạm vi 64-bit. Nếu dùng Integer, giá trị vẫn phải nằm trong giới hạn của Java int dù Neo4j có thể lưu số lớn hơn.
+That is from -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807. Java int only has a 32-bit range, whereas long has a 64-bit range. If you use Integer, the value must still stay within Java int bounds even though Neo4j can store larger numbers.
 
-Các trường phù hợp với số nguyên:
+Fields suited for integers:
 
-- Số lượng tồn kho.
-- Số lượt xem, số lần thử hoặc bộ đếm.
-- Số thứ tự, số lượng sản phẩm trong đơn.
-- Giá tiền theo đơn vị nhỏ nhất khi quy tắc tiền tệ và độ chính xác đã được xác định.
-- Khối lượng tính theo gram hoặc khoảng cách tính theo đơn vị nguyên đã chọn.
+- Inventory quantities.
+- View counts, retry counts, or counters.
+- Sequence numbers, item quantities in an order.
+- Monetary prices in minor units when currency and precision rules have been defined.
+- Weight in grams or distance in a chosen integer unit.
 
-Ví dụ entity sản phẩm:
+Product entity example:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -156,39 +156,39 @@ public class Product {
 }
 ~~~
 
-Trong ví dụ, stockQuantity là số lượng nguyên, priceVnd là số tiền theo đơn vị đồng Việt Nam và weightGrams là khối lượng theo gram. Cách biểu diễn bằng đơn vị nguyên tránh sai số dấu phẩy động trong các phép tính tiền. Nếu ứng dụng hỗ trợ nhiều loại tiền tệ, hãy lưu mã tiền tệ và xác định số chữ số thập phân theo quy tắc của từng loại tiền; không mặc định mọi tiền tệ đều có hai chữ số thập phân.
+In this example, stockQuantity is an integer count, priceVnd is a monetary amount in Vietnamese Dong, and weightGrams is weight in grams. Representing values in integer units avoids floating-point errors in monetary calculations. If the application supports multiple currencies, store the currency code and determine the number of decimal digits according to each currency's rules; do not assume all currencies have two decimal places.
 
-### Giới hạn kiểu và giới hạn nghiệp vụ
+### Type Limits vs. Business Limits
 
-Giới hạn lưu trữ của kiểu dữ liệu khác với giới hạn mà domain cho phép. Neo4j và Java có thể lưu số âm, nhưng số lượng tồn kho thường không được âm. Một số lượng có thể nằm trong phạm vi Long nhưng nghiệp vụ chỉ cho phép tối đa một triệu đơn vị.
+A data type's storage limits differ from the limits allowed by the domain. Neo4j and Java can store negative numbers, but inventory quantity typically cannot be negative. A quantity may fit within Long range while business rules allow at most one million units.
 
-Ví dụ, domain quy định:
+For example, domain rules specify:
 
-| Thuộc tính | Kiểu đề xuất | Miền giá trị |
+| Property | Recommended Type | Value Range |
 |---|---|---|
-| stockQuantity | Long | 0 đến 1.000.000 |
-| priceVnd | Long | 0 đến giới hạn kinh doanh đã xác định |
-| weightGrams | Long | Lớn hơn 0 |
-| retryCount | Integer | 0 đến 10 |
+| stockQuantity | Long | 0 to 1,000,000 |
+| priceVnd | Long | 0 to defined business limit |
+| weightGrams | Long | Greater than 0 |
+| retryCount | Integer | 0 to 10 |
 
-Không nên dựa vào kiểu Long để kết luận số lượng tồn kho hợp lệ. Kiểu dữ liệu chỉ ngăn giá trị vượt giới hạn kỹ thuật; ứng dụng cần kiểm tra giới hạn nghiệp vụ.
+Do not rely on the Long type alone to conclude that an inventory quantity is valid. Data types only prevent values from exceeding technical bounds; the application must validate business bounds.
 
-## Số thực: đo lường, điểm số và sai số dấu phẩy động
+## Floats: Measurements, Scores, and Floating-Point Errors
 
-Neo4j lưu số thực bằng kiểu FLOAT 64-bit. Trong Java, Double thường là lựa chọn phù hợp để ánh xạ trực tiếp kiểu này. Số thực hữu ích cho các giá trị đo lường hoặc kết quả tính toán như:
+Neo4j stores floating-point numbers using 64-bit FLOAT. In Java, Double is usually the appropriate choice to map this type directly. Floats are useful for measurement values or calculated results such as:
 
-- Điểm đánh giá trung bình.
-- Tỷ lệ hoặc xác suất.
-- Nhiệt độ, tọa độ hoặc số đo có phần thập phân.
-- Trọng số hoặc hệ số trong thuật toán.
+- Average rating scores.
+- Ratios or probabilities.
+- Temperatures, coordinates, or measurements with decimal parts.
+- Weights or coefficients in algorithms.
 
-Trong entity **Product** đã khai báo ở trên, có thể thêm thuộc tính điểm đánh giá trung bình:
+In the **Product** entity declared above, you can add an average rating property:
 
 ~~~java
 private Double averageRating;
 ~~~
 
-Nếu điểm đánh giá chỉ nằm trong khoảng 0 đến 5, Double vẫn có thể lưu giá trị 7.8 hoặc -1.0. Do đó, cần kiểm tra miền giá trị:
+If a rating is only allowed between 0 and 5, Double can still store values like 7.8 or -1.0. Therefore, value range validation is needed:
 
 ~~~java
 import jakarta.validation.constraints.DecimalMax;
@@ -204,24 +204,24 @@ public record UpdateRatingRequest(
 }
 ~~~
 
-### Không dùng FLOAT cho tiền cần độ chính xác tuyệt đối
+### Do Not Use FLOAT for Money Requiring Exact Precision
 
-Số dấu phẩy động biểu diễn nhiều số thập phân theo dạng gần đúng nhị phân. Vì vậy, các phép tính tiền như cộng, trừ hoặc so sánh có thể gặp sai số làm tròn nếu dùng Float hoặc Double.
+Floating-point numbers represent many decimal numbers as binary approximations. Therefore, monetary operations such as addition, subtraction, or comparison can encounter rounding errors if Float or Double is used.
 
-Không nên lưu trực tiếp giá trị tiền cần chính xác bằng Double. Có thể lưu số tiền bằng số nguyên theo đơn vị nhỏ nhất đã xác định, ví dụ priceVnd = 199000, hoặc dùng một quy ước decimal được chuẩn hóa và chuyển đổi rõ ràng ở tầng ứng dụng. Khi cần số chữ số thập phân tùy ý, BigDecimal phù hợp cho tính toán trong Java, nhưng Neo4j không có property decimal nguyên thủy tương ứng; cần quyết định cách serialize và khôi phục giá trị trước khi ánh xạ.
+Do not store monetary values requiring precision directly as Double. You can store monetary amounts as integers in a defined minor unit, such as priceVnd = 199000, or use a standardized decimal convention converted explicitly at the application layer. When arbitrary decimal digits are needed, BigDecimal is suitable for calculations in Java, but Neo4j has no corresponding native decimal property type; you must decide how to serialize and restore the value before mapping.
 
-Không làm tròn dữ liệu tùy tiện khi lưu. Hãy xác định scale, quy tắc rounding và đơn vị ngay từ hợp đồng dữ liệu, rồi dùng nhất quán trong API, service và truy vấn.
+Do not round data arbitrarily when saving. Define scale, rounding rules, and units upfront in the data contract, then apply them consistently across APIs, services, and queries.
 
-## Boolean: cờ đúng hoặc sai
+## Boolean: True or False Flags
 
-Boolean trong Java ánh xạ thành property BOOLEAN của Neo4j. Kiểu này phù hợp với cờ đơn giản:
+Boolean in Java maps to Neo4j's BOOLEAN property. This type fits simple flags:
 
-- active: tài khoản có đang hoạt động không.
-- published: nội dung đã được công bố chưa.
-- verified: thông tin đã được xác minh chưa.
-- deleted: bản ghi đã được đánh dấu xóa chưa.
+- active: whether the account is active.
+- published: whether the content has been published.
+- verified: whether the information has been verified.
+- deleted: whether the record has been marked for deletion.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 CREATE (:Account {
@@ -231,32 +231,32 @@ CREATE (:Account {
 });
 ~~~
 
-Boolean chỉ có hai giá trị thực sự: true và false. Nếu cần biểu diễn trạng thái thứ ba như “chưa xác định”, không nên ép nó thành false. Hãy quyết định dùng property tùy chọn (không có giá trị khi chưa biết), enum trạng thái hoặc một mô hình trạng thái rõ ràng.
+Boolean only has two true values: true and false. If you need to represent a third state such as "undetermined", do not force it into false. Decide to use an optional property (no value when unknown), a status enum, or an explicit state model.
 
-### boolean hay Boolean?
+### boolean or Boolean?
 
-| Kiểu Java | Có thể null? | Phù hợp khi |
+| Java Type | Nullable? | Suitable When |
 |---|---|---|
-| boolean | Không | Giá trị luôn bắt buộc và luôn có true/false |
-| Boolean | Có | Cần phân biệt true, false và chưa có giá trị |
+| boolean | No | The value is always required and always true/false |
+| Boolean | Yes | You need to distinguish true, false, and no value yet |
 
-Primitive boolean mặc định là false, vì vậy nếu không gán giá trị, ứng dụng có thể vô tình ghi nhận trạng thái false dù nghiệp vụ muốn biểu diễn “chưa thiết lập”. Dùng Boolean khi cần phân biệt giá trị chưa được cung cấp với false. Dùng Bean Validation @NotNull nếu API yêu cầu client phải gửi cờ này.
+Primitive boolean defaults to false, so if left unassigned, the application might accidentally record a false state when business logic intends to represent "not set yet". Use Boolean when you need to distinguish an unprovided value from false. Use Bean Validation @NotNull if the API requires the client to send this flag.
 
-## Kiểm tra miền giá trị bằng Bean Validation
+## Validating Value Ranges with Bean Validation
 
-Bean Validation giúp kiểm tra dữ liệu đầu vào tại biên ứng dụng trước khi ghi vào Neo4j. Một số annotation thường dùng:
+Bean Validation helps validate input data at the application boundary before writing to Neo4j. Some commonly used annotations:
 
-| Annotation | Công dụng | Ví dụ |
+| Annotation | Purpose | Example |
 |---|---|---|
-| @NotNull | Giá trị không được null | Trạng thái bắt buộc |
-| @NotBlank | Chuỗi không được null, rỗng hoặc chỉ có khoảng trắng | Tên sản phẩm |
-| @Size(min, max) | Giới hạn độ dài chuỗi hoặc kích thước collection | SKU tối đa 32 ký tự |
-| @Min, @Max | Giới hạn số nguyên | Tồn kho từ 0 đến 1.000.000 |
-| @Positive, @PositiveOrZero | Số phải dương hoặc không âm | Khối lượng, số lượng |
-| @DecimalMin, @DecimalMax | Giới hạn giá trị số thập phân | Điểm đánh giá từ 0 đến 5 |
-| @Pattern | Kiểm tra chuỗi theo regex | Mã chỉ gồm chữ hoa, số và dấu gạch nối |
+| @NotNull | Value must not be null | Required status |
+| @NotBlank | String must not be null, empty, or whitespace-only | Product name |
+| @Size(min, max) | Limits string length or collection size | SKU maximum 32 characters |
+| @Min, @Max | Limits integer values | Inventory from 0 to 1,000,000 |
+| @Positive, @PositiveOrZero | Number must be positive or non-negative | Weight, quantity |
+| @DecimalMin, @DecimalMax | Limits decimal number values | Rating from 0 to 5 |
+| @Pattern | Validates string against regex | Code containing only uppercase letters, digits, and hyphens |
 
-Ví dụ request đầy đủ cho thao tác tạo sản phẩm:
+Full request example for product creation:
 
 ~~~java
 import jakarta.validation.constraints.DecimalMax;
@@ -298,7 +298,7 @@ public record CreateProductRequest(
 }
 ~~~
 
-Khi controller nhận request, kích hoạt validation bằng @Valid:
+When the controller receives the request, trigger validation with @Valid:
 
 ~~~java
 @PostMapping
@@ -307,15 +307,15 @@ public Product create(@Valid @RequestBody CreateProductRequest request) {
 }
 ~~~
 
-Để các annotation hoạt động, dự án cần có implementation Bean Validation, thường được cung cấp qua starter validation của Spring Boot. Hãy đặt validation ở tầng nhận dữ liệu và service để các luồng ghi khác nhau dùng chung quy tắc. Nếu một tác vụ import hoặc batch không đi qua controller, tác vụ đó vẫn phải gọi validator hoặc kiểm tra dữ liệu trước khi ghi.
+For the annotations to work, the project needs a Bean Validation implementation, usually provided via Spring Boot's validation starter. Place validation at the ingestion and service layers so different write paths share the same rules. If an import or batch job bypasses the controller, that job must still invoke the validator or check the data before writing.
 
-Bean Validation không tự động bảo vệ mọi lệnh Cypher. Một script chạy trực tiếp trong Neo4j, một công cụ ETL hoặc một dịch vụ khác có thể ghi dữ liệu mà không đi qua controller. Vì vậy, cần có thêm quy tắc ở tầng database và quy trình kiểm tra dữ liệu.
+Bean Validation does not automatically protect every Cypher command. A script executed directly in Neo4j, an ETL tool, or another service may write data without passing through the controller. Therefore, additional rules at the database layer and data verification processes are needed.
 
-## Bảo vệ kiểu dữ liệu bằng constraint của Neo4j
+## Protecting Data Types with Neo4j Constraints
 
-Neo4j hỗ trợ các constraint như uniqueness, existence và property type constraint. Chúng có thể bảo vệ một số quy tắc ở tầng database ngay cả khi dữ liệu được ghi từ nhiều ứng dụng.
+Neo4j supports constraints such as uniqueness, existence, and property type constraints. They can enforce certain rules at the database layer even when data is written from multiple applications.
 
-Ví dụ uniqueness constraint cho SKU:
+Example uniqueness constraint for SKU:
 
 ~~~cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -323,7 +323,7 @@ FOR (p:Product)
 REQUIRE p.sku IS UNIQUE;
 ~~~
 
-Với các phiên bản và edition Neo4j hỗ trợ property type constraint, có thể yêu cầu property tồn tại dưới một kiểu nhất định, ví dụ:
+In Neo4j versions and editions that support property type constraints, you can require a property to exist with a specific type, for example:
 
 ~~~cypher
 CREATE CONSTRAINT product_stock_type IF NOT EXISTS
@@ -331,9 +331,9 @@ FOR (p:Product)
 REQUIRE p.stockQuantity IS :: INTEGER;
 ~~~
 
-Khả năng sử dụng property type constraint và property existence constraint phụ thuộc phiên bản, edition và môi trường Neo4j. Kiểm tra tài liệu của phiên bản DBMS đang triển khai trước khi đưa chúng vào migration. Uniqueness constraint không đồng nghĩa với constraint kiểm tra miền giá trị.
+Availability of property type constraints and property existence constraints depends on the Neo4j version, edition, and environment. Check the documentation for the deployed DBMS version before adding them to migrations. A uniqueness constraint is not the same as a value range constraint.
 
-Neo4j không cung cấp một biểu thức CHECK tổng quát tương đương SQL để khai báo mọi điều kiện như stockQuantity >= 0 hoặc averageRating <= 5. Những giới hạn min/max cần được kiểm tra ở tầng ứng dụng, trong các đường import và trong các quy trình ghi dữ liệu được kiểm soát. Có thể dùng truy vấn kiểm tra để phát hiện dữ liệu vi phạm:
+Neo4j does not provide a general SQL-equivalent CHECK expression to declare arbitrary conditions such as stockQuantity >= 0 or averageRating <= 5. Min/max limits must be checked at the application layer, in import pipelines, and in controlled data-write procedures. Verification queries can be used to detect violating data:
 
 ~~~cypher
 MATCH (p:Product)
@@ -343,13 +343,13 @@ WHERE p.stockQuantity IS NULL
 RETURN p.sku, p.stockQuantity;
 ~~~
 
-Truy vấn này tìm sản phẩm thiếu số lượng tồn kho hoặc có số lượng ngoài miền 0 đến 1.000.000. Có thể chạy định kỳ như một bước kiểm tra chất lượng dữ liệu, đặc biệt sau import hoặc migration.
+This query finds products missing an inventory quantity or having a quantity outside the 0 to 1,000,000 range. It can be run periodically as a data quality check, especially after imports or migrations.
 
-## Đảm bảo cùng một quy tắc ở Repository và Cypher
+## Enforcing the Same Rules Across Repositories and Cypher
 
-Repository và Cypher đều có thể ghi property. Nếu chỉ controller kiểm tra dữ liệu, các lệnh ghi khác có thể tạo giá trị không hợp lệ. Hãy gom quy tắc nghiệp vụ ở service hoặc validator dùng chung, rồi bảo đảm các tác vụ import và Cypher trực tiếp tuân theo cùng hợp đồng.
+Both repositories and Cypher can write properties. If only the controller validates data, other write commands may introduce invalid values. Consolidate business rules in a shared service or validator, and ensure import tasks and direct Cypher follow the same contract.
 
-Ví dụ cập nhật tồn kho nên kiểm tra đầu vào trước khi gọi repository:
+For example, updating stock should validate input before calling the repository:
 
 ~~~java
 @Transactional
@@ -366,7 +366,7 @@ public Product updateStock(String sku, long newQuantity) {
 }
 ~~~
 
-Nếu dùng Cypher trực tiếp, dùng tham số và chỉ ghi sau khi điều kiện đã được kiểm tra trong luồng xử lý:
+If using Cypher directly, use parameters and write only after conditions are checked in the execution flow:
 
 ~~~cypher
 MATCH (p:Product {sku: $sku})
@@ -376,13 +376,13 @@ SET p.stockQuantity = $newQuantity
 RETURN p;
 ~~~
 
-Nếu điều kiện không thỏa mãn, truy vấn không cập nhật node và không trả về kết quả. Service cần kiểm tra số bản ghi được cập nhật để phân biệt SKU không tồn tại với số lượng không hợp lệ. Với thao tác quan trọng, hãy trả lỗi nghiệp vụ rõ ràng thay vì âm thầm coi trường hợp không có kết quả là thành công.
+If the condition is not satisfied, the query does not update the node and returns no result. The service needs to check the number of updated records to distinguish a non-existent SKU from an invalid quantity. For critical operations, return a clear business error instead of silently treating no results as success.
 
-## Chuyển đổi và làm sạch dữ liệu cũ
+## Converting and Cleaning Legacy Data
 
-Khi đổi kiểu property, không nên chuyển dữ liệu ngay mà chưa kiểm kê. Ví dụ, một hệ thống cũ có thể lưu stockQuantity dưới dạng chuỗi "120"; entity mới lại khai báo Long. Cần xác định các giá trị không chuyển đổi được, giá trị null, khoảng trắng và số nằm ngoài miền trước khi migration.
+When changing a property type, do not convert data immediately without auditing it first. For example, a legacy system might store stockQuantity as the string "120"; the new entity declares Long. Unconvertible values, nulls, whitespace, and out-of-range numbers must be identified before migration.
 
-Có thể tìm các giá trị không phải chuỗi chữ số bằng Cypher:
+You can find non-digit string values with Cypher:
 
 ~~~cypher
 MATCH (p:Product)
@@ -391,7 +391,7 @@ WHERE p.stockQuantityText IS NOT NULL
 RETURN p.sku, p.stockQuantityText;
 ~~~
 
-Sau khi dữ liệu đã được kiểm tra và xử lý, có thể chuyển đổi bằng toInteger() trong một migration có kiểm soát:
+After data has been inspected and cleaned, it can be converted using toInteger() in a controlled migration:
 
 ~~~cypher
 MATCH (p:Product)
@@ -400,39 +400,38 @@ SET p.stockQuantity = toInteger(p.stockQuantityText)
 RETURN count(p) AS migrated;
 ~~~
 
-Không chạy migration này nếu chưa xử lý các giá trị sai định dạng hoặc vượt phạm vi số nguyên. Hãy sao lưu, thử trên bản sao dữ liệu, xác minh số lượng node đã chuyển và chỉ xóa property cũ sau khi ứng dụng mới đọc đúng dữ liệu.
+Do not run this migration before handling malformed values or numbers exceeding integer bounds. Back up data, test on a copy, verify the count of migrated nodes, and delete the old property only after the new application reads the data properly.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Lưu mã SKU hoặc số điện thoại dưới kiểu số | Mất số 0 đầu hoặc định dạng ký tự | Dùng String |
-| Lưu số lượng dưới kiểu String | So sánh và sắp xếp có thể theo thứ tự từ điển | Dùng Integer hoặc Long |
-| Dùng Double cho tiền cần độ chính xác tuyệt đối | Sai số dấu phẩy động khi tính toán | Dùng số nguyên theo đơn vị tiền nhỏ nhất đã xác định |
-| Chỉ dựa vào Long để kiểm tra tồn kho không âm | Vẫn có thể lưu giá trị âm | Thêm validation miền giá trị |
-| Dùng primitive boolean cho trạng thái có thể chưa biết | Giá trị mặc định false che mất trạng thái chưa thiết lập | Dùng Boolean hoặc enum trạng thái |
-| Coi chuỗi rỗng giống property không tồn tại | Mất phân biệt giữa “đã nhập rỗng” và “chưa cung cấp” | Quy định rõ null, empty và required |
-| Chỉ validate ở controller | Batch hoặc Cypher trực tiếp có thể ghi dữ liệu sai | Dùng validator/service chung và kiểm tra các đường ghi khác |
-| Giả định constraint kiểu dữ liệu kiểm tra được min/max | Giá trị đúng kiểu nhưng sai miền vẫn được ghi | Kiểm tra min/max trong ứng dụng và quy trình dữ liệu |
+| Storing SKUs or phone numbers as numeric types | Loss of leading zeros or character formatting | Use String |
+| Storing quantities as String | Comparisons and sorting may use lexicographical order | Use Integer or Long |
+| Using Double for money requiring exact precision | Floating-point errors during calculations | Use integers in a defined minor currency unit |
+| Relying solely on Long to ensure non-negative inventory | Negative values can still be saved | Add range validation |
+| Using primitive boolean for potentially unknown states | Default false value hides the unset state | Use Boolean or a status enum |
+| Treating empty strings like missing properties | Loss of distinction between "entered empty" and "not provided" | Explicitly define null, empty, and required |
+| Validating only in the controller | Batch jobs or direct Cypher can write invalid data | Use shared validators/services and guard other write paths |
+| Assuming data type constraints enforce min/max | Type-valid but out-of-range values are still saved | Validate min/max in the application and data pipelines |
 
-## Bài tập thực hành
+## Hands-on Exercise
 
-Với entity Product trong một hệ thống bán hàng, hãy chọn kiểu dữ liệu và miền giá trị cho các thuộc tính sau:
+For the Product entity in a sales system, choose data types and value ranges for the following properties:
 
-1. sku: mã có thể chứa chữ, số và số 0 ở đầu.
-2. name: tên sản phẩm bắt buộc, tối đa 120 ký tự.
-3. stockQuantity: số lượng tồn kho, từ 0 đến 1.000.000.
-4. priceVnd: giá tiền tính bằng đồng Việt Nam, không âm.
-5. averageRating: điểm đánh giá trung bình từ 0 đến 5.
-6. active: cờ sản phẩm đang được kinh doanh; xác định xem trạng thái này có được phép chưa thiết lập hay không.
+1. sku: code that may contain letters, digits, and leading zeros.
+2. name: required product name, maximum 120 characters.
+3. stockQuantity: inventory quantity, from 0 to 1,000,000.
+4. priceVnd: price in Vietnamese Dong, non-negative.
+5. averageRating: average rating score from 0 to 5.
+6. active: flag indicating whether the product is actively sold; decide whether this state is allowed to be unset.
 
-Sau đó thực hiện các bước:
+Then perform the following steps:
 
-- Khai báo entity với kiểu Java phù hợp và repository có kiểu ID đúng với thuộc tính @Id.
-- Tạo request DTO dùng Bean Validation để kiểm tra chuỗi, số nguyên, số thực và boolean.
-- Tạo uniqueness constraint cho SKU và cân nhắc property type constraint nếu phiên bản Neo4j hỗ trợ.
-- Viết một truy vấn kiểm tra các sản phẩm có tồn kho âm hoặc điểm đánh giá vượt giới hạn.
-- Thử ghi dữ liệu qua repository và Cypher với các giá trị hợp lệ, không hợp lệ để xác nhận mọi đường ghi đều tuân thủ quy tắc.
+- Declare the entity with appropriate Java types and a repository whose ID type matches the @Id property.
+- Create a request DTO using Bean Validation to validate strings, integers, floats, and booleans.
+- Create a uniqueness constraint for SKU and consider a property type constraint if supported by your Neo4j version.
+- Write a query to check for products with negative inventory or out-of-bounds ratings.
+- Test writing data through both the repository and Cypher with valid and invalid values to verify all write paths follow the rules.
 
-Khi thiết kế property trong Spring Data Neo4j, hãy chọn kiểu Java phù hợp với kiểu Neo4j, phân biệt giới hạn kỹ thuật với giới hạn nghiệp vụ và xác định rõ cách xử lý giá trị thiếu. Kiểm tra ở tầng ứng dụng kết hợp constraint phù hợp của Neo4j giúp dữ liệu nhất quán ngay cả khi có nhiều nguồn ghi khác nhau.
-
+When designing properties in Spring Data Neo4j, choose Java types aligned with Neo4j types, distinguish technical limits from business limits, and clearly define how missing values are handled. Combining application-layer validation with appropriate Neo4j constraints keeps data consistent even with multiple write sources.

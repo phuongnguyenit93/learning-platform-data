@@ -1,140 +1,140 @@
-# Ranh giới giữa API mở rộng được hỗ trợ và chi tiết triển khai nội bộ
+# Boundaries Between Supported Extension APIs and Internal Implementation Details
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Repository của Spring Data thường được ứng dụng sử dụng thông qua một interface. Spring Data tạo đối tượng repository, ghép các thành phần cần thiết và đưa lời gọi phương thức đến phần xử lý thích hợp. Cách ghép đó khiến một thay đổi nhỏ trông có vẻ rất dễ thực hiện: thêm advice, thay factory hoặc dùng reflection lấy một đối tượng nằm bên trong proxy.
+Spring Data repositories are typically consumed by applications through an interface. Spring Data creates the repository object, composes the required components, and routes method invocations to the appropriate handler. That composition makes a small tweak look temptingly easy: add advice, swap the factory, or use reflection to grab an object inside the proxy.
 
-Tuy nhiên, việc một kỹ thuật chạy được hôm nay chưa chứng minh rằng framework hỗ trợ kỹ thuật ấy như một điểm mở rộng. Nếu mã ứng dụng phụ thuộc vào tên lớp proxy, trường private hoặc cách sắp xếp interceptor, một lần nâng cấp thư viện có thể làm hỏng chức năng dù interface repository của ứng dụng vẫn giữ nguyên.
+However, the fact that a technique works today does not prove the framework supports that technique as an extension point. If application code depends on proxy class names, private fields, or interceptor ordering, a library upgrade can break functionality even though the application's repository interface stays unchanged.
 
-Trong phạm vi Spring Data Commons, bài này tập trung vào cách chọn điểm mở rộng cho repository và các thành phần liên quan. Các abstraction như Repository, CRUD, truy vấn, phân trang, sắp xếp, projection và auditing có hợp đồng chung, nhưng khả năng thực thi còn phụ thuộc mô-đun kho dữ liệu. Một hook tồn tại trong Commons không tự động làm cho mọi kho dữ liệu có cùng tính năng.
+Within the scope of Spring Data Commons, this lesson focuses on choosing extension points for repositories and related components. Abstractions such as Repository, CRUD, queries, pagination, sorting, projections, and auditing have shared contracts, yet execution capabilities still depend on the data-store module. A hook existing in Commons does not automatically give every data store the same features.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt API sử dụng, SPI mở rộng và chi tiết triển khai.
-- Chọn repository fragment, interface nền, lớp triển khai nền hoặc factory theo đúng nhu cầu.
-- Giải thích vì sao `public`, `protected` hoặc việc nhìn thấy một bean chưa đủ để kết luận một thành phần được hỗ trợ cho mục đích tùy biến cụ thể.
-- Nhận diện phụ thuộc dễ vỡ vào proxy và thay bằng hợp đồng có thể kiểm chứng.
+- Distinguish consumer APIs, extension SPIs, and internal implementation details.
+- Choose a repository fragment, base interface, base implementation class, or factory according to actual need.
+- Explain why `public`, `protected`, or seeing a bean is not enough to conclude a component is supported for a specific customization goal.
+- Identify brittle proxy dependencies and replace them with testable contracts.
 
-## 2. Ba khái niệm thường bị đánh đồng
+## 2. Three Concepts Often Conflated
 
-### API dành cho bên sử dụng
+### Consumer-Facing API
 
-API là hợp đồng để ứng dụng gọi vào framework. Với repository, đó có thể là `Repository`, `CrudRepository`, `Pageable`, `Sort`, `Page`, `Slice` hoặc các abstraction projection. Người gọi dựa vào hành vi được công bố của chúng thay vì dựa vào đối tượng triển khai cụ thể.
+An API is the contract for application code calling into the framework. For repositories, that may be `Repository`, `CrudRepository`, `Pageable`, `Sort`, `Page`, `Slice`, or projection abstractions. Callers rely on their published behavior rather than concrete implementation objects.
 
-Ví dụ, một dịch vụ nhận `CustomerRepository` qua constructor và gọi `findById`. Dịch vụ không cần biết đối tượng thực tế được tạo bởi cơ chế proxy nào.
+For example, a service receives `CustomerRepository` via constructor and calls `findById`. The service does not need to know which proxy mechanism created the actual object.
 
-### SPI và điểm mở rộng được hỗ trợ
+### SPI and Supported Extension Points
 
-SPI là hợp đồng dành cho mã được framework gọi lại. Repository fragment, hợp đồng cung cấp auditor và những hook factory được tài liệu xác định cho việc mở rộng là các ví dụ thuộc nhóm này.
+An SPI is a contract for code called back by the framework. Repository fragments, auditor-providing contracts, and factory hooks documented for extension are examples in this group.
 
-Một điểm mở rộng thường quy định đồng thời:
+An extension point typically specifies all of the following together:
 
-1. Bạn được cung cấp loại thành phần nào.
-2. Thành phần được đăng ký bằng cách nào.
-3. Framework gọi thành phần trong bối cảnh nào.
-4. Những giả định nào người triển khai phải giữ.
+1. What kind of component you provide.
+2. How the component is registered.
+3. In what context the framework invokes the component.
+4. Which invariants the implementer must uphold.
 
-Một interface tự khai báo trong ứng dụng chỉ trở thành fragment của repository khi được ghép và phát hiện theo cơ chế repository composition tương ứng. Việc interface đó có các phương thức `public` chưa đủ để hoàn thành bước đăng ký.
+An interface declared in the application only becomes a repository fragment when discovered and composed through the corresponding repository composition mechanism. Having `public` methods on that interface is not enough to complete registration.
 
-### Chi tiết triển khai nội bộ
+### Internal Implementation Details
 
-Chi tiết nội bộ là cách framework hiện thực hóa hợp đồng. Ví dụ gồm danh sách interceptor cụ thể, trường chứa delegate, tên lớp proxy được sinh ra, cache nội bộ và các lớp điều phối không được công bố như điểm tùy biến.
+Internal details are how the framework implements its contracts. Examples include the concrete interceptor list, delegate-holding fields, generated proxy class names, internal caches, and dispatch classes not published as customization points.
 
-Những chi tiết này hữu ích khi đọc mã nguồn hoặc chẩn đoán lỗi. Chúng không mặc nhiên trở thành nền tảng phù hợp để viết quy tắc nghiệp vụ.
+These details are helpful when reading source code or diagnosing errors. They do not implicitly become a sound foundation for writing business rules.
 
-| Khía cạnh | API sử dụng | SPI mở rộng | Chi tiết nội bộ |
+| Aspect | Consumer API | Extension SPI | Internal detail |
 | --- | --- | --- | --- |
-| Bên gọi chính | Mã ứng dụng | Framework gọi mã mở rộng | Các thành phần framework gọi nhau |
-| Cách sử dụng | Gọi theo hợp đồng | Triển khai hoặc đăng ký đúng hook | Quan sát để hiểu hoặc chẩn đoán |
-| Cần biết lớp triển khai cụ thể? | Thường không | Có thể cần lớp nền được chỉ định | Thường phụ thuộc sâu vào cấu trúc hiện tại |
-| Ví dụ | `CrudRepository`, `Pageable` | Repository fragment, `AuditorAware` | Tên lớp proxy sinh ra, trường private |
-| Cơ sở đánh giá tương thích | Hợp đồng API của phiên bản dùng | Hợp đồng hook và mô-đun tích hợp | Không được suy ra từ việc từng chạy thành công |
+| Primary caller | Application code | Framework calling extension code | Framework components calling one another |
+| Usage | Call per contract | Implement or register the proper hook | Observe to understand or diagnose |
+| Need concrete implementation class? | Usually no | May need a designated base class | Often deeply coupled to current structure |
+| Examples | `CrudRepository`, `Pageable` | Repository fragment, `AuditorAware` | Generated proxy class name, private fields |
+| Compatibility basis | API contract of the version in use | Hook contract and integration module | Cannot be inferred from having worked once |
 
-API và SPI đều có thể thay đổi trong quá trình phát triển framework. “Được hỗ trợ” có nghĩa là bạn có một hợp đồng để đối chiếu, không có nghĩa là mọi lần nâng cấp đều tương thích tuyệt đối.
+Both APIs and SPIs can evolve as the framework develops. "Supported" means you have a contract to check against, not that every upgrade is strictly binary-compatible without review.
 
-## 3. Nhìn repository như một hợp đồng có nhiều thành phần
+## 3. Viewing a Repository as a Multi-Component Contract
 
-Sơ đồ dưới đây chỉ mô tả ý tưởng điều phối, không khẳng định thứ tự interceptor hay cấu trúc lớp nội bộ:
+The diagram below illustrates the dispatch concept only, without asserting interceptor ordering or internal class structure:
 
 ```mermaid
 flowchart TD
-    A[Service gọi interface repository] --> B[Repository proxy]
-    B --> C[Hành vi bao quanh lời gọi]
-    B --> D[Điều phối phương thức]
+    A[Service calls repository interface] --> B[Repository proxy]
+    B --> C[Call-wrapping behavior]
+    B --> D[Method dispatch]
     D --> E[Repository fragment]
-    D --> F[Thực thi query được mô-đun hỗ trợ]
-    D --> G[Triển khai repository nền của kho dữ liệu]
-    E --> H[Adapter hoặc client của ứng dụng]
-    F --> I[Kho dữ liệu]
+    D --> F[Module-supported query execution]
+    D --> G[Store base repository implementation]
+    E --> H[Application adapter or client]
+    F --> I[Data store]
     G --> I
     H --> I
 ```
 
-Một lời gọi có thể liên quan đến transaction, truy vấn khai báo, xử lý kết quả hoặc thành phần khác tùy cấu hình. Không nên đọc sơ đồ thành cam kết rằng mọi repository có cùng chuỗi xử lý.
+A call may involve transactions, declared queries, result processing, or other components depending on configuration. Do not read the diagram as a guarantee that every repository has the exact same processing chain.
 
-Từ góc nhìn ứng dụng, ranh giới quan trọng là interface và những điểm ghép được hỗ trợ. Bạn không cần truy cập đối tượng đích của proxy để thêm một thao tác nghiệp vụ nếu repository fragment đã giải quyết được yêu cầu.
+From the application perspective, the important boundary is the interface and supported composition points. You do not need to access the proxy's target object to add a business operation if a repository fragment already solves the requirement.
 
-Cũng không nên đánh đồng repository proxy với toàn bộ hệ thống proxy của Spring. Các tiện ích AOP tổng quát có thể cung cấp thông tin phục vụ chẩn đoán, nhưng không tự công bố hợp đồng cho cách repository phân phối phương thức đến từng fragment hoặc bộ thực thi query.
+Nor should you equate a repository proxy with Spring's entire proxy system. General AOP utilities can provide diagnostic info, yet they do not publish contracts for how a repository dispatches methods to fragments or query executors.
 
-## 4. Làm sao xác định một điểm mở rộng có được hỗ trợ?
+## 4. How to Determine Whether an Extension Point Is Supported
 
-### 4.1. Bắt đầu từ phiên bản và mô-đun đang sử dụng
+### 4.1. Start from the Version and Module in Use
 
-Một câu trả lời đúng cần gắn với Spring Data Commons và mô-đun kho dữ liệu thực tế, chẳng hạn JPA hoặc MongoDB. Tài liệu về một mô-đun không thay thế hợp đồng của mô-đun khác.
+A correct answer must be tied to Spring Data Commons and the actual data-store module, such as JPA or MongoDB. Documentation for one module does not replace the contract of another module.
 
-Khi quyết định dùng một hook, hãy đối chiếu tài liệu tham chiếu và Javadoc của phiên bản dự án đang sử dụng. Tìm những mô tả cụ thể như cách đăng ký custom implementation, cách thay lớp nền repository hoặc hook tùy biến factory. Kiểm tra cả thông báo deprecated và hướng dẫn chuyển đổi nếu có.
+When deciding to use a hook, consult the reference documentation and Javadoc for your project's exact version. Look for concrete guidance on registering custom implementations, replacing the repository base class, or customizing factory hooks. Also check deprecation notices and migration guides if present.
 
-Bài học không cố định tên lớp nội bộ hay một cấu hình factory cho mọi phiên bản. Đây là lựa chọn có chủ đích: cấu hình thực tế phải theo hợp đồng của phiên bản và kho dữ liệu mà ứng dụng đã chọn.
+This lesson does not pin internal class names or a single factory setup across all versions. That is deliberate: real configuration must follow the contracts of the version and data store your application chose.
 
-### 4.2. Đánh giá theo mục đích sử dụng
+### 4.2. Evaluate by Intended Purpose
 
-Một kiểu có thể là API công khai để đọc metadata nhưng không phải điểm cho phép thay thế quá trình thực thi. Có thể gọi một phương thức không đồng nghĩa với có thể kế thừa lớp chứa nó hoặc thay thế bean do framework quản lý.
+A type can be a public API for reading metadata without being a point intended for replacing execution. Being able to call a method does not mean you can subclass its declaring class or replace a framework-managed bean.
 
-Các dấu hiệu có giá trị gồm:
+Valuable signals include:
 
-- Tài liệu mô tả trực tiếp tình huống tùy biến mà bạn cần.
-- Có interface, lớp nền hoặc hook được chỉ định cho bên mở rộng.
-- Có cơ chế đăng ký và phạm vi tác động rõ ràng.
-- Javadoc mô tả trách nhiệm, tham số, vòng đời và điều kiện sử dụng.
+- Documentation directly describes the customization scenario you need.
+- There is a designated interface, base class, or hook for extenders.
+- There is a clear registration mechanism and scope of impact.
+- Javadoc specifies responsibilities, parameters, lifecycle, and usage preconditions.
 
-Các dấu hiệu chưa đủ gồm:
+Insufficient signals include:
 
-- IDE cho phép import một lớp.
-- Constructor hoặc phương thức có visibility `public` hay `protected`.
-- Một ví dụ cộng đồng dùng reflection và có kết quả mong muốn.
-- Một kiểm thử có thể lấy bean hoặc cast đối tượng thành kiểu đang quan sát được.
-- Tên package chứa `support`, `core` hoặc một lớp có tên bắt đầu bằng `Simple`.
+- The IDE lets you import a class.
+- A constructor or method has `public` or `protected` visibility.
+- A community example uses reflection and produces the desired outcome.
+- A test can fetch the bean or cast the object to an observed type.
+- The package name contains `support` or `core`, or a class name starts with `Simple`.
 
-Không thể suy ra tính nội bộ chỉ từ tên package hoặc tên lớp. Ngược lại, một lớp `public` vẫn có thể chủ yếu phục vụ phối hợp giữa các thành phần framework.
+You cannot infer internal-only status solely from a package name or class name. Conversely, a `public` class may still exist primarily to coordinate between framework components.
 
-### 4.3. Phân biệt hợp đồng với sự trùng hợp của triển khai
+### 4.3. Distinguish Contracts from Implementation Coincidences
 
-Giả sử mục tiêu là bảo đảm repository có thể tìm khách hàng theo email trong phạm vi người dùng được phép xem. Hợp đồng cần quan tâm là đầu vào, kết quả và quy tắc phân quyền. Tên interceptor đã xử lý lời gọi không thuộc yêu cầu nghiệp vụ.
+Suppose the goal is to ensure a repository can look up customers by email within the scope the current user is allowed to view. The contract that matters is inputs, outputs, and authorization rules. The name of the interceptor that handled the call is not part of the business requirement.
 
-Nếu kiểm thử chỉ thành công khi lớp proxy có một tên nhất định, kiểm thử đang bảo vệ một sự trùng hợp của triển khai. Nếu kiểm thử xác minh người dùng không được phép không nhận được dữ liệu, nó đang bảo vệ hành vi cần thiết.
+If a test passes only when the proxy class has a certain name, the test is guarding an implementation coincidence. If the test verifies an unauthorized user receives no data, it is guarding the required behavior.
 
-## 5. Chọn điểm mở rộng từ yêu cầu cụ thể
+## 5. Choosing an Extension Point from Concrete Requirements
 
-| Nhu cầu | Hướng tiếp cận phù hợp để xem xét | Điều cần kiểm tra |
+| Requirement | Suitable approach to evaluate | What to verify |
 | --- | --- | --- |
-| Thêm một thao tác có tên và hợp đồng riêng | Repository fragment | Cơ chế phát hiện, ghép fragment và adapter thực thi |
-| Dùng chung một phương thức tiện ích từ các phương thức repository đã có | Interface nền và default method | Khả năng biểu đạt bằng hợp đồng hiện hữu |
-| Thay đổi cách triển khai một nhóm thao tác cơ sở trên nhiều repository | Lớp nền repository được mô-đun hỗ trợ | Constructor, metadata và cấu hình lớp nền của mô-đun |
-| Can thiệp quá trình tạo hoặc cấu hình repository | Hook factory được hỗ trợ | Thứ tự khởi tạo, phạm vi tác động và hợp đồng phiên bản |
-| Xác định người thực hiện thay đổi để auditing | `AuditorAware` hoặc hợp đồng reactive tương ứng | Auditing đã được mô-đun kích hoạt và kiểu auditor phù hợp |
-| Đổi hình dạng dữ liệu trả về | Projection được mô-đun hỗ trợ | Cách ánh xạ và khả năng query của kho dữ liệu |
-| Truy vấn đơn giản theo dữ liệu mẫu | Query by Example khi mô-đun hỗ trợ | Giới hạn matcher, kiểu dữ liệu và cách thực thi |
-| Ghi log hoặc đo thời gian một thao tác ứng dụng | Service/decorator hoặc AOP được cấu hình qua cơ chế công khai | Phạm vi đo, transaction và đường gọi thực tế |
+| Add an operation with its own name and contract | Repository fragment | Discovery, fragment composition, and execution adapter |
+| Share a utility method built from existing repository methods | Base interface and default method | Expressibility using existing contracts |
+| Change how a group of base operations executes across many repositories | Module-supported repository base class | Constructor, metadata, and module base-class configuration |
+| Intervene in repository creation or configuration | Supported factory hook | Initialization order, scope of impact, and version contract |
+| Identify who made a change for auditing | `AuditorAware` or reactive counterpart | Auditing enabled by the module and matching auditor type |
+| Change returned data shape | Module-supported projection | Mapping and query capabilities of the data store |
+| Simple queries by sample data | Query by Example when module supports it | Matcher limits, data types, and execution mechanics |
+| Log or time an application operation | Service/decorator or AOP configured via public mechanisms | Measurement scope, transactions, and actual call path |
 
-Bảng là công cụ chọn hướng, không phải khẳng định mọi kho dữ liệu hỗ trợ mọi dòng. Ví dụ, việc Commons có abstraction phân trang không biến một thao tác tùy chỉnh bất kỳ thành truy vấn có tổng số phần tử chính xác.
+This table is a directional guide, not a claim that every data store supports every row. For example, Commons having pagination abstractions does not turn an arbitrary custom operation into a query with an accurate total element count.
 
-Ưu tiên điểm mở rộng gần yêu cầu nhất. Một thao tác tìm kiếm mới thường không cần thay factory của toàn bộ repository trong ứng dụng.
+Prefer the extension point closest to the requirement. A new search operation rarely requires replacing the factory for every repository in the application.
 
-## 6. Ví dụ: bổ sung thao tác bằng repository fragment
+## 6. Example: Adding an Operation with a Repository Fragment
 
-Giả sử ứng dụng cần phương thức `findVisibleByEmail`. Quy tắc “visible” do tầng truy cập dữ liệu của ứng dụng thực hiện theo ngữ cảnh người dùng. Bạn muốn dịch vụ gọi một hợp đồng rõ ràng mà không biết bên dưới là JPA, MongoDB hay một cơ chế tìm kiếm khác.
+Suppose the application needs a `findVisibleByEmail` method. The "visible" rule is enforced by the application's data-access layer per user context. You want services to call a clear contract without knowing whether JPA, MongoDB, or another search engine lies underneath.
 
-Ví dụ dùng mô hình Java tối giản sau. Các kiểu được đặt trong những file riêng thuộc package `com.example.customer`. Đây là mã minh họa hợp đồng; khi tích hợp, mô hình phải có ánh xạ định danh và lưu trữ phù hợp với mô-đun đã chọn.
+The example uses the minimal Java model below. Types live in separate files under package `com.example.customer`. This is contract-illustrating code; during integration, the model must carry identifier and storage mappings appropriate for the chosen module.
 
 ```java
 package com.example.customer;
@@ -160,7 +160,7 @@ public final class Customer {
 }
 ```
 
-Khai báo fragment chỉ diễn đạt thao tác cần thêm:
+The fragment declaration expresses only the operation to add:
 
 ```java
 package com.example.customer;
@@ -172,7 +172,7 @@ public interface CustomerLookup {
 }
 ```
 
-Gateway là hợp đồng do ứng dụng sở hữu. Nó chịu trách nhiệm truy vấn theo quyền xem hiện hành; adapter cụ thể sẽ dùng API của kho dữ liệu tương ứng.
+The gateway is an application-owned contract. It is responsible for querying under current view permissions; the concrete adapter will use the corresponding data store's API.
 
 ```java
 package com.example.customer;
@@ -184,7 +184,7 @@ public interface CustomerLookupGateway {
 }
 ```
 
-Lớp triển khai fragment phụ thuộc gateway qua constructor:
+The fragment implementation depends on the gateway via constructor:
 
 ```java
 package com.example.customer;
@@ -202,14 +202,14 @@ public class CustomerLookupImpl implements CustomerLookup {
     @Override
     public Optional<Customer> findVisibleByEmail(String email) {
         if (email == null || email.trim().isEmpty()) {
-            throw new IllegalArgumentException("Email không được để trống");
+            throw new IllegalArgumentException("Email must not be blank");
         }
         return gateway.findVisibleByEmail(email);
     }
 }
 ```
 
-Repository ghép hợp đồng tìm kiếm vào interface công khai:
+The repository composes the lookup contract into its public interface:
 
 ```java
 package com.example.customer;
@@ -225,26 +225,26 @@ public interface CustomerRepository
 }
 ```
 
-Trong cấu hình dùng quy ước hậu tố `Impl`, tên `CustomerLookupImpl` gắn với interface fragment `CustomerLookup`. Cần đặt lớp trong phạm vi phát hiện thích hợp hoặc đăng ký theo cơ chế custom implementation được mô-đun hỗ trợ. Nếu thay hậu tố hoặc có nhiều implementation cùng tên, phải cấu hình việc ghép một cách rõ ràng.
+In configurations using the `Impl` suffix convention, `CustomerLookupImpl` binds to the `CustomerLookup` fragment interface. Place the class within the appropriate discovery scope or register it via the custom implementation mechanism supported by the module. If you change the suffix or have multiple identically named implementations, configure composition explicitly.
 
-Để chạy trong ứng dụng thật, còn cần một bean triển khai `CustomerLookupGateway`, cấu hình repository của mô-đun và ánh xạ `Customer`. Ví dụ không ngụ ý rằng chỉ khai báo gateway là framework tự biết cách viết truy vấn hay áp dụng phân quyền.
+To run in a real application, you also need a bean implementing `CustomerLookupGateway`, module repository configuration, and `Customer` mapping. The example does not imply that merely declaring a gateway lets the framework automatically write queries or enforce authorization.
 
-Điểm mở rộng được sử dụng ở đây là repository composition. Gateway là lựa chọn thiết kế của ứng dụng, không phải SPI có sẵn của Spring Data. Sự phân biệt này giúp xác định rõ ai chịu trách nhiệm cho từng hợp đồng.
+The extension point used here is repository composition. The gateway is an application design choice, not a built-in Spring Data SPI. This distinction clarifies who owns each contract.
 
-Những điều ví dụ không tự bảo đảm:
+What the example does not guarantee on its own:
 
-- Fragment không tự cấp quyền hay giới hạn tenant; adapter phải thực hiện đúng quy tắc truy cập.
-- Phương thức tùy chỉnh không mặc nhiên có mọi thiết lập transaction của các phương thức CRUD được mô-đun cung cấp.
-- Cách đặt tên theo quy ước không thay thế cấu hình scan và xử lý trường hợp nhiều bean cùng phù hợp.
-- Chuyển kho dữ liệu vẫn cần viết adapter tương ứng và kiểm chứng khả năng biểu đạt truy vấn.
+- The fragment does not automatically grant permissions or isolate tenants; the adapter must enforce access rules properly.
+- Custom methods do not by default carry all transaction settings of module-provided CRUD methods.
+- Naming by convention does not replace scan configuration and handling multiple matching beans.
+- Switching data stores still requires writing a corresponding adapter and verifying query expressiveness.
 
-## 7. Interface nền, default method và lớp triển khai nền
+## 7. Base Interfaces, Default Methods, and Base Implementation Classes
 
-Ba lựa chọn này nằm ở các mức khác nhau.
+These three options sit at different levels.
 
-### 7.1. Interface nền bổ sung hợp đồng dùng chung
+### 7.1. Base Interfaces Add Shared Contracts
 
-Nếu cần một thao tác “tìm hoặc báo lỗi” trên mọi repository CRUD, có thể diễn đạt bằng các phương thức đã công khai:
+If you need a "find or fail" operation across all CRUD repositories, you can express it using already-exposed methods:
 
 ```java
 package com.example.shared;
@@ -259,210 +259,210 @@ public interface RequiredEntityRepository<T, ID>
 
     default T requireById(ID id) {
         return findById(id).orElseThrow(() ->
-                new NoSuchElementException("Không tìm thấy thực thể: " + id));
+                new NoSuchElementException("Entity not found: " + id));
     }
 }
 ```
 
-`@NoRepositoryBean` thể hiện đây là interface trung gian, không phải một repository cụ thể cần tạo bean trực tiếp. Repository thực tế kế thừa interface này với kiểu thực thể và kiểu định danh cụ thể.
+`@NoRepositoryBean` indicates this is an intermediate interface, not a concrete repository for which a bean should be created directly. Concrete repositories extend this interface with concrete entity and identifier types.
 
-`requireById` dùng hợp đồng của `findById`; nó không cần đọc target của proxy. Ví dụ cố ý kế thừa `CrudRepository`, vì vậy cũng công khai toàn bộ hợp đồng CRUD. Nếu ứng dụng muốn giới hạn thao tác, cần thiết kế interface repository tương ứng với yêu cầu đó.
+`requireById` uses the `findById` contract; it does not need to inspect the proxy's target. The example intentionally extends `CrudRepository`, thus exposing the entire CRUD contract as well. If an application wants to restrict operations, design a repository interface matching that requirement.
 
-Default method thích hợp cho logic có thể biểu đạt bằng các phương thức sẵn có. Nó không thay đổi tự động cách lưu, ánh xạ hay tối ưu truy vấn của kho dữ liệu.
+Default methods fit logic expressible through existing methods. They do not automatically change how the data store saves, maps, or optimizes queries.
 
-### 7.2. Lớp triển khai nền thay đổi hành vi thực thi chung
+### 7.2. Base Implementation Classes Change Shared Execution Behavior
 
-Nếu cần thay đổi cách thực thi một thao tác cơ sở cho nhiều repository, chỉ thêm một default method có thể không giải quyết được vấn đề. Khi đó cần xem cơ chế custom repository base class của mô-đun.
+If you need to change how a base operation executes across many repositories, adding a default method alone may not solve it. In that case, look into the module's custom repository base class mechanism.
 
-Lớp nền thường phải nhận metadata thực thể và đối tượng truy cập kho dữ liệu. Các tham số và constructor này là một phần của hợp đồng tích hợp mà bạn phải kiểm tra trước khi kế thừa.
+A base class typically must accept entity metadata and a data-store access object. Those parameters and constructors are part of the integration contract you must verify before subclassing.
 
-Một tên lớp như `SimpleJpaRepository` không tự chứng minh rằng lớp ấy là chi tiết bị cấm mở rộng. Trong Spring Data JPA, lớp này có vai trò trong cơ chế tùy biến lớp nền được tài liệu của mô-đun mô tả. Nhưng điều đó không khiến nó trở thành lớp nền chung cho repository MongoDB hay các mô-đun khác.
+A class name like `SimpleJpaRepository` does not by itself prove the class is a detail forbidden from extension. In Spring Data JPA, that class plays a role in the base-class customization mechanism described in the module's documentation. Yet that does not make it a universal base class for MongoDB repositories or other modules.
 
-Điểm quyết định là mục đích mở rộng được công bố, không phải tên lớp hoặc việc lớp thuộc một package có chữ `support`.
+The deciding factor is the published extension purpose, not the class name or whether the class lives in a package containing `support`.
 
-### 7.3. Khi nào nên giữ logic ở service?
+### 7.3. When Should Logic Stay in a Service?
 
-Nếu thao tác phối hợp nhiều repository, gọi dịch vụ ngoài hoặc quyết định một quy trình nghiệp vụ, service thường là ranh giới rõ ràng hơn. Không nên gom mọi logic dùng dữ liệu vào lớp nền repository chỉ vì có thể kế thừa nó.
+If an operation coordinates multiple repositories, calls external services, or decides a business workflow, a service is usually a clearer boundary. Do not push all data-using logic into a repository base class simply because you can inherit from it.
 
-Ví dụ, quy trình “đổi email, gửi thông báo và ghi nhận yêu cầu xác minh” liên quan nhiều trách nhiệm hơn một thao tác truy cập dữ liệu. Đặt nó trong factory repository sẽ làm phạm vi ảnh hưởng rộng và khó giải thích vòng đời thực thi.
+For example, a workflow to "change email, send notification, and record verification request" involves more responsibilities than a data-access operation. Placing it in a repository factory widens blast radius and obscures execution lifecycle.
 
-## 8. Factory và hook proxy: được hỗ trợ nhưng cần đúng mức
+## 8. Factories and Proxy Hooks: Supported, Yet Scope Matters
 
-Spring Data Commons có các thành phần phục vụ việc xây dựng repository, trong đó có `RepositoryFactorySupport` và `RepositoryFactoryBeanSupport`. Các mô-đun kho dữ liệu xây dựng cơ chế tạo repository trên nền tảng này.
+Spring Data Commons provides components for building repositories, including `RepositoryFactorySupport` and `RepositoryFactoryBeanSupport`. Data-store modules build their repository creation machinery atop this foundation.
 
-Sự hiện diện của chúng không có nghĩa ứng dụng nên tạo một factory chung rồi tự thay thế mọi bước cấu hình của mô-đun. Metadata, chuyển đổi kiểu, query lookup và thành phần thực thi vẫn phải được tích hợp đúng.
+Their presence does not mean applications should instantiate a generic factory and replace all module configuration steps themselves. Metadata, type conversion, query lookup, and execution components must still be integrated properly.
 
-| Thành phần hoặc cơ chế | Vai trò cần hiểu | Giới hạn khi mở rộng |
+| Component or mechanism | Role to understand | Extension limits |
 | --- | --- | --- |
-| `RepositoryFactorySupport` | Hỗ trợ tạo repository và cấu hình các thành phần liên quan | Chỉ dùng hoặc override những hook phù hợp hợp đồng phiên bản; không bỏ qua yêu cầu của mô-đun |
-| `RepositoryFactoryBeanSupport` | Tích hợp quá trình tạo repository với vòng đời bean | Cần giữ đúng khởi tạo, phụ thuộc và các bước cấu hình do mô-đun thực hiện |
-| `RepositoryProxyPostProcessor` | Hợp đồng để tùy biến cấu hình proxy trong quá trình tạo repository | Cần được gắn vào factory bằng đường mở rộng được hỗ trợ và kiểm tra phạm vi tác động |
-| Interceptor nội bộ quan sát được khi debug | Một cách framework hiện thực hóa điều phối | Không suy ra quyền thay thế, thứ tự ổn định hoặc hợp đồng kế thừa |
+| `RepositoryFactorySupport` | Supports creating repositories and configuring related components | Only use or override hooks matching the version contract; do not bypass module requirements |
+| `RepositoryFactoryBeanSupport` | Integrates repository creation with the bean lifecycle | Must preserve initialization, dependencies, and configuration steps performed by the module |
+| `RepositoryProxyPostProcessor` | Contract for customizing proxy configuration during repository creation | Must be attached to the factory via supported extension paths and have its scope tested |
+| Internal interceptors visible while debugging | One way the framework implements dispatch | Do not infer replacement rights, stable ordering, or inheritance contracts |
 
-`RepositoryProxyPostProcessor` là ví dụ quan trọng: không phải mọi tùy biến liên quan proxy đều là can thiệp nội bộ. Có thể tồn tại hook công khai cho mục đích đó. Ranh giới nằm ở cách hook được sử dụng và những giả định kèm theo.
+`RepositoryProxyPostProcessor` is an important example: not every proxy-related customization is internal meddling. A public hook may exist for that purpose. The boundary lies in how the hook is used and the assumptions attached to it.
 
-Nếu thêm advice qua hook được hỗ trợ, vẫn phải xem xét:
+If adding advice via a supported hook, still evaluate:
 
-- Advice áp dụng cho phương thức nào, kể cả phương thức query và fragment.
-- Exception có được giữ nguyên ngữ nghĩa hay bị chuyển thành kiểu khác.
-- Thời gian đo có bao gồm transaction, truy cập mạng hoặc việc tiêu thụ kết quả hay không.
-- Việc gọi lại repository từ advice có dẫn tới lặp vô hạn hay không.
-- Cách advice phối hợp với cấu hình của mô-đun và các cơ chế AOP khác.
+- Which methods the advice applies to, including query methods and fragments.
+- Whether exceptions preserve their semantics or get converted into another type.
+- Whether measured duration includes transactions, network access, or result consumption.
+- Whether calling back into the repository from advice leads to infinite recursion.
+- How the advice interacts with module configuration and other AOP mechanisms.
 
-Không suy ra thứ tự chạy chỉ từ thứ tự nhìn thấy các interceptor trong một phiên debug. Nếu thứ tự là điều kiện bắt buộc của chức năng, cần dùng cơ chế sắp xếp được công bố trong bối cảnh đó và kiểm chứng đường gọi thực tế. Nếu không có hợp đồng phù hợp, nên thiết kế lại ranh giới chức năng.
+Do not infer execution order solely from the order of interceptors observed during a debug session. If ordering is a mandatory precondition of a feature, use the ordering mechanism published for that context and verify the actual call path. If no suitable contract exists, redesign the feature boundary.
 
-## 9. Những phụ thuộc vào nội bộ cần nhận diện
+## 9. Internal Dependencies to Recognize and Avoid
 
-### 9.1. Kiểm tra tên lớp proxy để quyết định nghiệp vụ
+### 9.1. Inspecting Proxy Class Names to Make Business Decisions
 
-Đoạn mã sau là ví dụ về phụ thuộc dễ vỡ:
+The snippet below is an example of a brittle dependency:
 
 ```java
 String runtimeType = repository.getClass().getName();
 if (runtimeType.contains("$Proxy")) {
-    // Chọn một nhánh nghiệp vụ dựa trên cách sinh proxy.
+    // Choose a business branch based on how the proxy was generated.
 }
 ```
 
-Tên lớp sinh ra không mô tả năng lực nghiệp vụ của repository. Cấu hình, môi trường chạy hoặc cơ chế tạo proxy thay đổi có thể làm điều kiện sai mà dữ liệu và hợp đồng repository không đổi.
+Generated class names do not describe a repository's business capabilities. Configuration, runtime environment, or proxy-generation changes can flip that condition while data and repository contracts remain unchanged.
 
-Nếu cần một năng lực cụ thể, hãy biểu đạt nó bằng interface hoặc một thành phần ứng dụng có hợp đồng rõ ràng. Không dùng tên lớp runtime để suy luận quyền truy cập, loại query hay hỗ trợ transaction.
+If a specific capability is needed, express it via an interface or an application component with a clear contract. Do not use runtime class names to infer permissions, query types, or transaction support.
 
-### 9.2. Reflection vào trường private hoặc lớp điều phối
+### 9.2. Reflecting Into Private Fields or Dispatch Classes
 
-Một thủ thuật có thể tìm được trường chứa delegate rồi thay nó bằng một đối tượng khác. Cách này phụ thuộc vào tên trường, kiểu trường, cấu trúc lớp và thời điểm khởi tạo. Mỗi yếu tố có thể thay đổi độc lập với API repository.
+A trick might locate a delegate-holding field and swap it with another object. This approach depends on field names, field types, class structure, and initialization timing. Every one of those factors can change independently of the repository API.
 
-Ngay cả khi reflection thành công, việc thay delegate có thể bỏ qua advice, conversion hoặc xử lý exception. Kết quả trả về đúng trong một ca kiểm thử đơn giản không chứng minh các đặc tính còn lại được bảo toàn.
+Even if reflection succeeds, swapping the delegate can bypass advice, conversions, or exception handling. Returning the right value in a simple test case does not prove the remaining properties are preserved.
 
-Giải pháp cần xuất phát từ mục tiêu: thêm thao tác thì cân nhắc fragment; thay hành vi chung thì cân nhắc lớp nền; tùy biến tạo proxy thì tìm hook factory được hỗ trợ.
+Solutions should flow from intent: to add an operation, consider a fragment; to change shared behavior, consider a base class; to customize proxy creation, look for a supported factory hook.
 
-### 9.3. Ép kiểu repository proxy thành implementation
+### 9.3. Casting the Repository Proxy to an Implementation
 
-Repository được inject là đối tượng thực hiện hợp đồng repository, không có cam kết nó là instance trực tiếp của lớp fragment hoặc lớp nền mà bạn viết.
+An injected repository is an object fulfilling the repository contract, with no guarantee it is a direct instance of the fragment class or base class you wrote.
 
-Nếu service cần gọi `CustomerLookup`, hãy để interface repository kế thừa hợp đồng đó như ví dụ trước. Nếu service cần một thành phần độc lập khác, inject chính thành phần ấy qua interface của nó. Ép kiểu proxy thành `CustomerLookupImpl` thường cho thấy ranh giới sử dụng đang bị nhầm với cấu trúc triển khai.
+If a service needs to call `CustomerLookup`, have the repository interface extend that contract as in the earlier example. If the service needs a separate independent component, inject that component directly via its interface. Casting a proxy to `CustomerLookupImpl` usually indicates consumer boundaries are being confused with implementation structure.
 
-### 9.4. Gọi thẳng target để tránh một hành vi bao quanh
+### 9.4. Calling the Target Directly to Bypass Wrapping Behavior
 
-Lấy target và gọi trực tiếp có thể bỏ qua hành vi được cấu hình trên proxy. Nếu mục tiêu là thay transaction hoặc quyền truy cập, phải cấu hình đúng những cơ chế đó ở ranh giới thích hợp.
+Grabbing the target and calling it directly can bypass behavior configured on the proxy. If the goal is to change transactions or permissions, configure those mechanisms properly at the appropriate boundary.
 
-Một công cụ quan sát proxy có thể được dùng trong chẩn đoán kỹ thuật. Không nên chuyển thao tác chẩn đoán ấy thành đường gọi nghiệp vụ thường xuyên mà không có hợp đồng rõ ràng.
+A proxy-inspection tool may be used in technical diagnostics. Do not turn that diagnostic action into a regular business call path without a clear contract.
 
-## 10. Hợp đồng chung không xóa khác biệt giữa kho dữ liệu
+## 10. Shared Contracts Do Not Erase Differences Between Data Stores
 
-Spring Data Commons chia sẻ abstraction; mô-đun kho dữ liệu quyết định cách hiện thực hóa. Có ba câu hỏi cần tách riêng:
+Spring Data Commons shares abstractions; data-store modules decide how to realize them. Separate three questions:
 
-1. Commons có kiểu hoặc interface biểu đạt yêu cầu không?
-2. Mô-đun hiện tại có hỗ trợ yêu cầu đó không?
-3. Cấu hình và truy vấn cụ thể của ứng dụng có đáp ứng hành vi mong muốn không?
+1. Does Commons have a type or interface expressing the requirement?
+2. Does the current module support that requirement?
+3. Do the application's specific configuration and queries satisfy the desired behavior?
 
-Ví dụ:
+Examples:
 
-- `Pageable` biểu đạt yêu cầu phân trang, nhưng custom fragment phải thực sự áp dụng giới hạn, sắp xếp và cách lấy dữ liệu phù hợp.
-- `Page` biểu đạt cả thông tin trang và tổng số phần tử. Không được bịa tổng số từ kích thước danh sách vừa đọc nếu chưa có cơ sở tính toán.
-- Projection cần được mô-đun ánh xạ đúng; không nên phụ thuộc vào tên lớp proxy projection hoặc dùng reflection để lấy đối tượng nền.
-- Query by Example có giới hạn biểu đạt và thực thi theo mô-đun; nó không tương đương một ngôn ngữ truy vấn tùy ý.
-- Auditing cần cấu hình hỗ trợ của mô-đun, metadata thực thể và nguồn thông tin auditor phù hợp.
+- `Pageable` expresses a pagination request, yet a custom fragment must actually apply limits, sorting, and appropriate data fetching.
+- `Page` expresses both page contents and total element count. Never fabricate the total count from the size of the list just read when no calculation basis exists.
+- Projections must be mapped properly by the module; do not rely on projection proxy class names or use reflection to grab an underlying object.
+- Query by Example has module-specific expressiveness and execution limits; it is not equivalent to an arbitrary query language.
+- Auditing requires module support configuration, entity metadata, and an appropriate auditor source.
 
-`AuditorAware<T>` là hợp đồng để cung cấp auditor trong bối cảnh phù hợp. Tự thay interceptor nội bộ để điền `createdBy` sẽ trộn trách nhiệm auditing với cấu trúc điều phối repository. Tuy nhiên, chỉ khai báo `AuditorAware` cũng không đủ để auditing tự hoạt động nếu các bước tích hợp còn lại chưa được thực hiện.
+`AuditorAware<T>` is the contract for supplying the auditor in an appropriate context. Swapping internal interceptors yourself to populate `createdBy` mixes auditing responsibilities with repository dispatch structure. However, merely declaring `AuditorAware` is also insufficient for auditing to work automatically if the remaining integration steps are not completed.
 
-Đặc biệt, không thể coi mọi cách ghi dữ liệu đều đi qua cùng đường repository. Native query, bulk operation hoặc client truy cập trực tiếp có thể có hành vi khác về callback và auditing. Khi yêu cầu cần bao phủ các đường này, phải xác định hợp đồng thực tế của từng đường ghi.
+In particular, do not assume every way of writing data passes through the same repository path. Native queries, bulk operations, or direct client calls can behave differently regarding callbacks and auditing. When requirements must cover those paths, verify the actual contract of each write path.
 
-## 11. Những đặc tính phải giữ khi thêm một extension
+## 11. Properties to Preserve When Adding an Extension
 
-### Transaction và exception
+### Transactions and Exceptions
 
-Fragment hoặc advice không tự có mọi thiết lập transaction mong muốn. Cần xác định ranh giới transaction ở service, phương thức tùy chỉnh hoặc cấu hình do mô-đun hỗ trợ. Không nên suy luận từ việc phương thức có tên bắt đầu bằng `save` hay nằm trên interface repository.
+Fragments or advice do not automatically receive every desired transaction setting. Define transaction boundaries at services, custom methods, or module-supported configurations. Do not infer behavior merely because a method name starts with `save` or sits on a repository interface.
 
-Exception cũng là một phần của hợp đồng. Nếu advice bắt mọi lỗi rồi trả `Optional.empty()`, ứng dụng có thể nhầm lỗi hạ tầng với trường hợp không tìm thấy dữ liệu. Việc thay đổi ấy có thể gây hậu quả lớn hơn bản thân cơ chế tùy biến proxy.
+Exceptions are also part of the contract. If advice catches every error and returns `Optional.empty()`, the application may mistake infrastructure failures for missing data. That alteration can cause greater harm than the proxy customization itself.
 
-### Kiểu trả về và khả năng thực thi
+### Return Types and Execution Semantics
 
-Không thay `Optional`, collection, kiểu phân trang hoặc kiểu bất đồng bộ chỉ để phù hợp với một interceptor tự viết. Hợp đồng phương thức phải được tôn trọng xuyên suốt từ service đến adapter.
+Do not change `Optional`, collections, pagination types, or async types just to fit a custom-written interceptor. Method contracts must be respected end to end from service to adapter.
 
-Với repository reactive, việc tạo publisher và việc thực thi khi có subscription là hai thời điểm khác nhau. Advice chỉ đo thời gian gọi phương thức có thể đang đo thời gian tạo publisher. Fragment gọi API blocking cũng không trở thành non-blocking chỉ vì bọc kết quả trong một kiểu reactive.
+With reactive repositories, creating a publisher and executing upon subscription happen at two different times. Advice measuring only method call time may be measuring publisher assembly time. A fragment calling blocking APIs does not become non-blocking merely by wrapping the result in a reactive type.
 
-### Phân quyền và tenant
+### Authorization and Tenancy
 
-Một fragment có điều kiện tenant không chứng minh rằng mọi phương thức CRUD hoặc query khác đã được giới hạn theo tenant. Nếu chính sách phải áp dụng cho toàn bộ truy cập dữ liệu, cần thiết kế và kiểm chứng phạm vi đầy đủ.
+A fragment having a tenant condition does not prove every other CRUD or query method is scoped by tenant. If a policy must apply to all data access, design and verify full coverage.
 
-Không dựa vào thứ tự interceptor không được công bố để bảo đảm “kiểm tra quyền luôn xảy ra trước khi query chạy”. Một yêu cầu bảo mật cần được biểu đạt qua cơ chế có hợp đồng tương ứng.
+Do not rely on unpublished interceptor ordering to guarantee "permission checks always happen before the query runs". Security requirements must be expressed through mechanisms with matching contracts.
 
-### Khởi tạo, phụ thuộc và vòng đời
+### Initialization, Dependencies, and Lifecycle
 
-Custom factory hoặc base class có thể tạo ra vòng phụ thuộc nếu nó yêu cầu một service mà service đó lại inject chính repository đang được tạo. Hãy giữ phụ thuộc của thành phần hạ tầng đủ rõ và tránh kéo toàn bộ luồng nghiệp vụ vào giai đoạn khởi tạo repository.
+A custom factory or base class can create a dependency cycle if it requires a service that in turn injects the very repository being created. Keep infrastructure component dependencies clear and avoid pulling entire business workflows into repository initialization.
 
-Cũng không nên giả định mọi lời gọi lồng nhau đều đi qua cùng chuỗi advice. Cách gọi, loại proxy và ranh giới đối tượng ảnh hưởng đến hành vi; hãy xác minh chính đường gọi ứng dụng sử dụng.
+Nor should you assume all nested calls pass through the same interceptor chain. Invocation style, proxy type, and object boundaries affect behavior; verify the exact call path your application uses.
 
-## 12. Kiểm chứng hành vi mà không khóa chặt triển khai
+## 12. Verifying Behavior Without Locking Down Implementation
 
-Sau khi triển khai một extension trong dự án thực tế, kiểm chứng nên tập trung vào hợp đồng công khai và cấu hình tích hợp.
+After implementing an extension in a real project, verification should focus on public contracts and integration configuration.
 
-| Điều cần bảo vệ | Cách kiểm chứng có ý nghĩa | Cách kiểm chứng dễ vỡ |
+| What to protect | Meaningful verification | Brittle verification |
 | --- | --- | --- |
-| Fragment được ghép đúng | Khởi tạo context với cấu hình repository thật, gọi qua interface repository | Chỉ tự `new` lớp fragment rồi kết luận việc ghép đã đúng |
-| Kết quả đúng | Kiểm tra dữ liệu trả về cho ca có và không có kết quả | Kiểm tra tên lớp thực thi query |
-| Quy tắc quyền xem | Dùng dữ liệu và ngữ cảnh có quyền khác nhau | Chỉ xác minh một advice đã được gọi |
-| Transaction cần thiết | Quan sát hành vi commit hoặc rollback thích hợp với mô-đun | Tìm một interceptor có tên quen thuộc |
-| Tương thích nâng cấp | Chạy lại ca tích hợp qua API và đối chiếu thay đổi hợp đồng | Assert tên `$Proxy` hoặc vị trí interceptor |
-| Auditing | Kiểm tra metadata audit sau đường ghi cần hỗ trợ | Chỉ xác minh bean auditor tồn tại |
+| Fragment composed properly | Boot context with real repository config, call through repository interface | Only `new`-ing the fragment class and concluding composition works |
+| Correct results | Check returned data for both matching and empty cases | Checking the query executor class name |
+| View permission rules | Use data and contexts with differing permissions | Only verifying an advice was invoked |
+| Required transactions | Observe commit or rollback behavior appropriate for the module | Looking for an interceptor with a familiar name |
+| Upgrade compatibility | Re-run integration cases through APIs and check contract changes | Asserting `$Proxy` names or interceptor positions |
+| Auditing | Inspect audit metadata after supported write paths | Only verifying the auditor bean exists |
 
-Kiểm thử đơn vị cho `CustomerLookupImpl` có thể xác minh việc từ chối email rỗng và chuyển lời gọi đến gateway. Nó không chứng minh Spring Data đã phát hiện fragment. Điều đó cần được kiểm chứng ở mức tích hợp có repository proxy thực tế.
+Unit tests for `CustomerLookupImpl` can verify rejecting blank emails and delegating calls to the gateway. They do not prove Spring Data discovered the fragment. That must be verified at the integration level with a real repository proxy.
 
-Tương tự, một kiểm thử tích hợp đi qua một phương thức không chứng minh toàn bộ đường đọc và ghi đều tuân thủ chính sách tenant. Phạm vi kiểm chứng phải tương ứng với phạm vi cam kết của tính năng.
+Similarly, an integration test covering one method does not prove all read and write paths enforce tenant policies. Verification scope must match the feature's promised scope.
 
-## 13. Tình huống thay một tùy biến dễ vỡ
+## 13. Scenario: Replacing a Brittle Customization
 
-Một đội muốn ghi nhận thời gian tìm kiếm khách hàng. Phiên bản đầu lấy đối tượng proxy, tìm một trường nội bộ chứa bộ thực thi query rồi bọc đối tượng ấy. Sau khi nâng cấp, trường đổi tên và ứng dụng không khởi động.
+A team wants to record customer search latency. The first version grabs the proxy object, finds an internal field holding the query executor, and wraps that object. After an upgrade, the field is renamed and the application fails to start.
 
-Có thể xử lý theo các bước sau:
+You can address it with the following steps:
 
-1. Xác định chính xác số đo cần có: thời gian thao tác service, thời gian một phương thức repository hay thời gian hoàn tất truy vấn.
-2. Chọn ranh giới công khai phù hợp. Nếu cần thời gian thao tác ứng dụng, decorator hoặc service có thể đủ. Nếu cần hành vi ở mức repository, đánh giá AOP hoặc hook proxy được hỗ trợ cho cấu hình đó.
-3. Loại bỏ việc truy cập trường private và tên lớp điều phối.
-4. Quy định cách xử lý thành công, exception, kết quả lazy hoặc reactive nếu có.
-5. Kiểm chứng lời gọi qua interface được ứng dụng sử dụng và môi trường kho dữ liệu tương ứng.
-6. Ghi lại phạm vi đo cùng phụ thuộc framework cần theo dõi khi nâng cấp.
+1. Define the exact measurement needed: service operation duration, repository method duration, or query completion duration.
+2. Choose an appropriate public boundary. If application operation latency is needed, a decorator or service may suffice. If repository-level behavior is needed, evaluate AOP or supported proxy hooks for that configuration.
+3. Remove all access to private fields and dispatch class names.
+4. Specify how success, exceptions, lazy results, or reactive flows (if any) are handled.
+5. Verify calls through the interface used by the application and the corresponding data-store environment.
+6. Document the measurement scope alongside framework dependencies to watch during upgrades.
 
-Không thể quyết định đúng hook chỉ từ từ khóa “đo query”. Một lời gọi trả về stream hoặc publisher có thể chưa hoàn tất đọc dữ liệu lúc phương thức repository trả về. Thiết kế số đo phải phù hợp vòng đời kết quả.
+You cannot choose the right hook from the keyword "measure query" alone. A call returning a stream or publisher may not have finished reading data when the repository method returns. Measurement design must match the result lifecycle.
 
-## 14. Quy trình quyết định trước khi đưa extension vào dự án
+## 14. Decision Checklist Before Introducing an Extension
 
-Có thể dùng chuỗi câu hỏi sau khi xem xét một tùy biến:
+You can use this sequence of questions when evaluating a customization:
 
-1. **Hành vi cần thêm là gì?** Viết đầu vào, đầu ra, lỗi và phạm vi áp dụng bằng ngôn ngữ nghiệp vụ hoặc hạ tầng cụ thể.
-2. **Có hợp đồng sẵn có giải quyết được không?** Xem fragment, interface nền, query, projection, auditing hoặc lớp service trước khi chọn factory.
-3. **Điểm mở rộng thuộc Commons hay thuộc mô-đun kho dữ liệu?** Ghi rõ nơi cung cấp hợp đồng và khả năng thực thi cần có.
-4. **Tài liệu phiên bản có mô tả mục đích này không?** Phân biệt quyền gọi một API với quyền override hoặc thay thế thành phần.
-5. **Có phụ thuộc vào tên lớp sinh ra, trường private hay thứ tự ngầm định không?** Nếu có, tìm cách loại bỏ giả định đó hoặc thu hẹp tính năng.
-6. **Cơ chế đăng ký và vòng đời có rõ không?** Kiểm tra scan, bean cần thiết, factory được sử dụng và các bước khởi tạo.
-7. **Hợp đồng phụ có còn được giữ không?** Xem transaction, exception, kiểu trả về, phân quyền và khả năng reactive.
-8. **Có thể chứng minh hành vi qua interface công khai không?** Nếu chỉ chứng minh được bằng cách soi cấu trúc nội bộ, thiết kế còn phụ thuộc quá sâu.
+1. **What behavior needs to be added?** State inputs, outputs, errors, and applicability scope in concrete business or infrastructure terms.
+2. **Can an existing contract solve it?** Check fragments, base interfaces, queries, projections, auditing, or service classes before choosing a factory.
+3. **Does the extension point belong to Commons or the data-store module?** Note explicitly where the contract and required execution capability come from.
+4. **Does your version's documentation describe this purpose?** Distinguish permission to call an API from permission to override or replace a component.
+5. **Does it depend on generated class names, private fields, or implicit ordering?** If so, eliminate that assumption or narrow the feature.
+6. **Are registration and lifecycle clear?** Check scanning, required beans, the active factory, and initialization steps.
+7. **Are secondary contracts preserved?** Check transactions, exceptions, return types, authorization, and reactive semantics.
+8. **Can behavior be proven through public interfaces?** If it can only be proven by inspecting internal structures, the design is too deeply coupled.
 
-Chỉ cần phụ thuộc một hook factory có chủ đích đã đủ tạo ra công việc bảo trì. Nên tập trung phụ thuộc đó trong một thành phần hạ tầng nhỏ, giải thích lý do sử dụng và tránh để các service nghiệp vụ import trực tiếp những kiểu triển khai không cần thiết.
+Even relying intentionally on a single factory hook creates maintenance work. Centralize that dependency in a small infrastructure component, document why it is used, and avoid letting business services directly import unnecessary implementation types.
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-### Tình huống A: import được một lớp `public`
+### Scenario A: Importing a `public` Class
 
-Một lập trình viên tìm thấy lớp điều phối trong source dependency và muốn kế thừa để sửa cách xử lý query. IDE không báo lỗi truy cập.
+A developer finds a dispatch class in dependency sources and wants to subclass it to alter query handling. The IDE reports no access error.
 
-Hãy nêu những bằng chứng còn thiếu để kết luận đây là một điểm mở rộng được hỗ trợ. Xem xét mục đích sử dụng, hợp đồng override, cách đăng ký và tính phù hợp với mô-đun kho dữ liệu.
+List the missing evidence needed to conclude this is a supported extension point. Consider intended purpose, override contracts, registration method, and fit with the data-store module.
 
-### Tình huống B: thêm một thao tác tìm kiếm
+### Scenario B: Adding a Search Operation
 
-Ứng dụng cần `findVisibleByEmail` với điều kiện quyền xem riêng. Có hai đề xuất: repository fragment và reflection thay delegate của query executor.
+The application needs `findVisibleByEmail` with custom view permissions. There are two proposals: a repository fragment versus reflection swapping the query executor's delegate.
 
-Hãy chọn hướng thiết kế, xác định thành phần chịu trách nhiệm truy vấn và liệt kê điều cần kiểm chứng khi gọi qua repository proxy. Giải thích vì sao fragment không tự bảo đảm mọi phương thức khác cũng có cùng giới hạn quyền xem.
+Choose the design direction, identify which component owns the query, and list what to verify when calling through the repository proxy. Explain why a fragment does not automatically guarantee every other method shares the same view-permission restriction.
 
-### Tình huống C: dùng lại một lớp nền giữa hai kho dữ liệu
+### Scenario C: Reusing a Base Class Across Two Data Stores
 
-Một dự án đã có lớp nền tùy chỉnh cho repository JPA và muốn dùng nguyên lớp ấy cho MongoDB vì cả hai cùng phụ thuộc Commons.
+A project already has a custom base class for JPA repositories and wants to reuse that exact class for MongoDB because both depend on Commons.
 
-Hãy tách phần hợp đồng có thể chia sẻ khỏi phần triển khai gắn với kho dữ liệu. Xác định những yếu tố như metadata, đối tượng truy cập dữ liệu và hành vi transaction cần đánh giá lại.
+Separate the shareable contract part from the data-store-bound implementation part. Identify factors such as metadata, data-access objects, and transaction behavior that must be re-evaluated.
 
-### Tình huống D: nâng cấp làm thay đổi proxy
+### Scenario D: Upgrade Changes the Proxy
 
-Sau khi nâng cấp, tên lớp runtime của repository thay đổi. Các ca tích hợp về dữ liệu, transaction và fragment vẫn đúng, nhưng một kiểm thử so sánh tên proxy bị lỗi.
+After an upgrade, the repository's runtime class name changes. Integration cases for data, transactions, and fragments still pass, yet a test comparing the proxy name fails.
 
-Hãy xác định kiểm thử nào đang bảo vệ hành vi cần thiết, kiểm thử nào đang khóa cấu trúc triển khai và cách điều chỉnh kiểm thử để phản ánh đúng hợp đồng ứng dụng dựa vào.
+Identify which tests protect essential behavior, which test locks down implementation structure, and how to adjust the test to reflect the contract the application actually relies on.

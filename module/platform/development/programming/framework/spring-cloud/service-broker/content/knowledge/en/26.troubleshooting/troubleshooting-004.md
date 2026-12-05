@@ -1,48 +1,48 @@
-# Cấp phát bị gọi lặp và tài nguyên đã tồn tại bên nhà cung cấp
+# Provisioning Called Repeatedly and Resource Already Exists on the Provider
 
-Trong một service broker, yêu cầu provision có thể được gửi lại khi platform không nhận được response, kết nối bị timeout hoặc người vận hành chạy lại thao tác. Đồng thời, provider có thể đã tạo database, bucket, queue hay namespace ở lần gọi trước. Nếu broker xử lý lần gọi tiếp theo như một yêu cầu hoàn toàn mới, nó có thể tạo tài nguyên trùng, nhận lỗi "already exists", hoặc lưu trạng thái không khớp với tài nguyên thực tế.
+In a service broker, a provision request can be resent when the platform does not receive a response, the connection times out, or an operator re-runs the operation. Meanwhile, the provider may already have created the database, bucket, queue, or namespace on the previous call. If the broker treats the subsequent call as a brand-new request, it may create duplicate resources, receive an "already exists" error, or persist state that disagrees with the actual resource.
 
-Với **SPRING_CLOUD_SERVICE_BROKER**, đây là sự cố quan trọng vì Open Service Broker API (OSB API) yêu cầu broker xử lý vòng đời service instance một cách idempotent. Spring Cloud Open Service Broker (SCOSB) cung cấp request/response model và service abstraction; ứng dụng broker chịu trách nhiệm định danh instance, lưu operation, điều phối provider call và khôi phục khi kết quả không chắc chắn.
+With **SPRING_CLOUD_SERVICE_BROKER**, this is a critical failure mode because the Open Service Broker API (OSB API) requires brokers to handle the service instance lifecycle idempotently. Spring Cloud Open Service Broker (SCOSB) provides the request/response model and service abstractions; the broker application is responsible for identifying instances, persisting operations, orchestrating provider calls, and recovering when outcomes are uncertain.
 
-Bài học này giúp phân biệt request lặp với tài nguyên mồ côi, chẩn đoán lỗi provider báo tài nguyên đã tồn tại, thiết kế idempotency ở broker và provider, xử lý race condition, reconciliation sau timeout, khôi phục trạng thái database và kiểm thử các tình huống cấp phát lặp.
+This lesson explains how to distinguish duplicate requests from orphaned resources, diagnose provider "already exists" errors, design idempotency at the broker and provider layers, handle race conditions, reconcile after timeouts, recover database state, and test repeated provisioning scenarios.
 
-## 1. Nhận diện triệu chứng
+## 1. Identifying Symptoms
 
-Một số dấu hiệu thường gặp:
+Common symptoms include:
 
-- Platform gửi nhiều lần PUT provision cho cùng một service instance ID.
-- Broker log ghi nhiều lần bắt đầu provision cho cùng một instance.
-- Provider trả lỗi như ResourceAlreadyExists, AlreadyExists, DuplicateName hoặc HTTP 409.
-- Database broker không có instance record nhưng provider đã có resource.
-- Database có instance ở trạng thái PROVISIONING lâu bất thường.
-- Có nhiều provider resource mang tên gần giống nhau cho cùng một yêu cầu.
-- Platform polling last_operation nhưng operation không tiến triển.
-- Worker retry tạo tài nguyên mới dù lần gọi trước có thể đã thành công.
-- Provision response bị timeout, trong khi provider console cho thấy resource đã được tạo.
-- Một instance record trỏ tới provider resource ID không còn tồn tại.
+- The platform sends multiple `PUT` provision requests for the same service instance ID.
+- Broker logs record provisioning starting multiple times for the same instance.
+- The provider returns errors such as `ResourceAlreadyExists`, `AlreadyExists`, `DuplicateName`, or HTTP 409.
+- The broker database has no instance record while the provider already has the resource.
+- The database holds an instance in `PROVISIONING` state for an unusually long time.
+- Multiple provider resources with similar names exist for a single request.
+- The platform polls `last_operation`, yet the operation makes no progress.
+- A worker retry creates a new resource even though the previous call may have succeeded.
+- The provision response timed out while the provider console shows the resource was created.
+- An instance record points to a provider resource ID that no longer exists.
 
-Không nên kết luận ngay rằng provider bị lỗi chỉ vì response có chữ "already exists". Có thể đây là request lặp hợp lệ, một lần chạy trước đã thành công nhưng broker chưa ghi nhận kết quả, hai worker chạy đồng thời, hoặc tài nguyên tồn tại từ một hệ thống khác.
+Do not immediately conclude that the provider is broken just because the response says "already exists." It may be a legitimate duplicate request, a previous attempt that succeeded before the broker recorded the result, two workers running concurrently, or a resource pre-existing from another system.
 
-## 2. Phân biệt bốn tình huống
+## 2. Distinguishing Four Scenarios
 
-Cần phân loại tình huống trước khi retry hoặc can thiệp tài nguyên.
+Classify the scenario before retrying or modifying resources.
 
-| Tình huống | Broker database | Provider | Cách xử lý |
+| Scenario | Broker Database | Provider | Handling |
 |---|---|---|---|
-| Request lặp cùng nội dung | Instance và operation đã có | Resource đã tồn tại và thuộc instance | Trả kết quả idempotent hoặc trạng thái operation hiện tại |
-| Provider tạo xong, broker chưa lưu kết quả | Instance/operation đang tạo hoặc thiếu provider ID | Resource đã tồn tại và có ownership marker phù hợp | Reconcile rồi gắn provider resource ID vào instance |
-| Hai worker cùng provision | Một operation hoặc hai attempt cạnh tranh | Hai create call có thể chạy gần nhau | Claim/lock và provider idempotency; không tạo side effect lần hai |
-| Resource có trước, không thuộc broker | Không có mapping hợp lệ | Resource trùng tên/ID nhưng owner khác hoặc không rõ | Báo conflict; không tự nhận quyền sở hữu hay xóa resource |
+| Duplicate request with identical payload | Instance and operation already exist | Resource already exists and belongs to the instance | Return idempotent result or current operation status |
+| Provider created resource, broker failed to save result | Instance/operation creating or missing provider ID | Resource exists with matching ownership marker | Reconcile and attach the provider resource ID to the instance |
+| Two workers provision concurrently | One operation or two competing attempts | Two create calls may run close together | Claim/lock and provider idempotency; avoid a second side effect |
+| Pre-existing resource not owned by the broker | No valid mapping | Resource has matching name/ID but different or unknown owner | Report conflict; do not claim ownership or delete the resource |
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-**Request lặp (duplicate request)** là cùng một yêu cầu nghiệp vụ được gửi lại do retry, timeout hoặc client gửi lại. Nếu dữ liệu có ý nghĩa nghiệp vụ giống nhau và instance ID giống nhau, broker phải xử lý như cùng một lần provision.
+**Duplicate request** is the same business request resent due to retries, timeouts, or client resubmission. If the business meaning and instance ID match, the broker must treat it as the same provision attempt.
 
-**Tài nguyên đã tồn tại (pre-existing resource)** là một resource provider có trước lần provision hiện tại. Nó có thể thuộc chính broker do lần chạy trước, thuộc một instance khác, hoặc do người vận hành/hệ thống khác tạo. Chỉ trường hợp xác minh được ownership và cấu hình mới có thể được reconcile an toàn.
+**Pre-existing resource** is a provider resource that existed before the current provision attempt. It may belong to the broker from a prior run, belong to another instance, or have been created by an operator/external system. Only when ownership and configuration are verified can it be reconciled safely.
 
-## 3. OSB API yêu cầu idempotency ở đâu?
+## 3. Where Does the OSB API Require Idempotency?
 
-Provision của OSB API dùng request PUT theo service instance ID:
+OSB API provisioning uses a `PUT` request keyed by service instance ID:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}?accepts_incomplete=true
@@ -50,34 +50,34 @@ Content-Type: application/json
 X-Broker-API-Version: 2.17
 ~~~
 
-Request thường mang service ID, plan ID, parameters và context. Platform có thể gửi lại cùng request nếu response trước bị mất hoặc không xác định được.
+The request typically carries service ID, plan ID, parameters, and context. The platform may resend the same request if the previous response was lost or indeterminate.
 
-Broker cần bảo đảm:
+The broker must guarantee:
 
-- Cùng instance ID và cùng nội dung nghiệp vụ không tạo thêm provider resource.
-- Request lặp trong khi operation đang chạy không khởi động một operation độc lập.
-- Request lặp sau khi provision thành công trả lại kết quả hiện tại theo contract OSB API.
-- Cùng instance ID nhưng service, plan hoặc parameters xung đột phải được phát hiện.
-- Retry sau timeout phải xác định kết quả lần gọi trước trước khi tạo side effect mới.
+- Same instance ID and same business payload do not create additional provider resources.
+- A duplicate request while an operation is running does not start a separate operation.
+- A duplicate request after provisioning succeeds returns the existing outcome per the OSB API contract.
+- Same instance ID with conflicting service, plan, or parameters must be detected.
+- A retry after a timeout must determine the outcome of the prior attempt before creating new side effects.
 
-Với provision đồng bộ, response lần đầu thường là **201 Created**. Với xử lý bất đồng bộ được chấp nhận, broker trả **202 Accepted** cùng operation identifier. Với request lặp tương đương, broker trả response thành công idempotent theo quy định của phiên bản OSB API; request xung đột với instance đã tồn tại phải được xử lý theo conflict contract, thường là **409 Conflict**.
+For synchronous provisioning, the initial response is typically **201 Created**. For accepted asynchronous processing, the broker returns **202 Accepted** along with an operation identifier. For an equivalent duplicate request, the broker returns the idempotent success response specified by the OSB API version; a request conflicting with an existing instance must follow the conflict contract, typically **409 Conflict**.
 
-Không dùng HTTP status để thay thế việc kiểm tra state. Response 202 chỉ nói broker đã nhận operation; nó không chứng minh provider đã tạo xong tài nguyên.
+Do not use HTTP status codes as a substitute for checking state. A 202 response only means the broker accepted the operation; it does not prove the provider finished creating the resource.
 
-## 4. Xác định khóa định danh của một yêu cầu provision
+## 4. Defining the Identifying Key of a Provision Request
 
-Không dùng tên resource provider làm khóa idempotency duy nhất. Một tên như **orders-db** có thể được tái sử dụng ở tenant khác, account khác hoặc region khác.
+Do not use the provider resource name as the sole idempotency key. A name like **orders-db** might be reused in another tenant, account, or region.
 
-Một định danh nội bộ thường kết hợp:
+An internal identifier typically combines:
 
-- Platform hoặc broker registration nếu broker phục vụ nhiều platform.
-- Service instance ID do OSB platform gửi.
-- Tenant/organization reference đã được xác thực.
-- Service ID và plan ID.
-- Provider account/region hoặc target đã được policy chọn.
-- Operation ID và request fingerprint.
+- Platform or broker registration, if the broker serves multiple platforms.
+- Service instance ID sent by the OSB platform.
+- Verified tenant/organization reference.
+- Service ID and plan ID.
+- Provider account/region or target chosen by policy.
+- Operation ID and request fingerprint.
 
-Ví dụ:
+Example:
 
 ~~~text
 platform_id = cf-prod
@@ -89,7 +89,7 @@ provider_account = aws-account-a
 region = ap-southeast-1
 ~~~
 
-Trong database, có thể dùng unique constraint trên khóa instance phù hợp với phạm vi triển khai:
+In the database, use a unique constraint on the instance key appropriate for the deployment scope:
 
 ~~~sql
 CREATE TABLE broker_service_instance (
@@ -107,20 +107,20 @@ CREATE TABLE broker_service_instance (
 );
 ~~~
 
-Nếu một broker chỉ phục vụ một platform và OSB instance ID đã duy nhất trong phạm vi đó, schema có thể đơn giản hơn. Hãy chọn khóa theo phạm vi định danh thực tế và bảo đảm unique constraint được database thực thi, không chỉ kiểm tra bằng code.
+If a broker serves only a single platform and OSB instance IDs are already unique within that scope, the schema can be simpler. Choose the key based on actual identification scope and ensure the unique constraint is enforced by the database, not merely checked in code.
 
-## 5. Tạo request fingerprint ổn định
+## 5. Building a Stable Request Fingerprint
 
-Để xác định request lặp hay xung đột, broker có thể tạo fingerprint từ các trường nghiệp vụ có ý nghĩa:
+To distinguish duplicate requests from conflicting ones, the broker can compute a fingerprint from semantically meaningful business fields:
 
 - Service ID.
 - Plan ID.
-- Parameters sau khi validate và chuẩn hóa.
-- Context field có ảnh hưởng đến việc chọn provider hoặc tạo tài nguyên.
-- Provider target đã được broker xác định.
-- Phiên bản schema hoặc cấu hình provisioning nếu cần.
+- Parameters after validation and normalization.
+- Context fields that influence provider selection or resource creation.
+- Provider target resolved by the broker.
+- Schema version or provisioning configuration version if applicable.
 
-Ví dụ dữ liệu trước khi tính fingerprint:
+Example payload before fingerprinting:
 
 ~~~json
 {
@@ -134,27 +134,27 @@ Ví dụ dữ liệu trước khi tính fingerprint:
 }
 ~~~
 
-Cần canonicalize JSON để thứ tự key không làm thay đổi fingerprint. Ví dụ hai payload có thứ tự field khác nhau nhưng cùng giá trị nghiệp vụ phải cho cùng fingerprint.
+Canonicalize JSON so field ordering does not alter the fingerprint. For example, two payloads with different key orders but identical business values must yield the same fingerprint.
 
-Không đưa các trường không có ý nghĩa đối với provisioning vào fingerprint, như request timestamp hoặc trace ID. Nếu platform thay đổi metadata không ảnh hưởng resource, broker không nên coi đó là một provision khác.
+Exclude fields irrelevant to provisioning, such as request timestamps or trace IDs. If the platform changes metadata that has no impact on the resource, the broker should not treat it as a different provision request.
 
-Nếu parameters có secret, không lưu plaintext trong fingerprint. Có thể dùng HMAC với key quản lý riêng để tạo digest an toàn hơn hash thường; tuyệt đối không log raw parameters. Fingerprint cần có version để thay đổi quy tắc canonicalization không làm broker so sánh sai dữ liệu cũ.
+If parameters contain secrets, never store plaintext in the fingerprint. You can use an HMAC with a separately managed key for a safer digest than a plain hash; never log raw parameters. Include a version in the fingerprint so changes to canonicalization rules do not cause miscomparisons against older records.
 
-## 6. Quy trình xử lý request lặp tại broker
+## 6. Handling Duplicate Requests at the Broker
 
-Một luồng xử lý an toàn:
+A safe processing flow:
 
-1. Xác thực request và kiểm tra service/plan.
-2. Validate parameters và tính fingerprint.
-3. Thử insert instance cùng operation trong transaction database.
-4. Nếu insert thành công, ghi outbox event trong cùng transaction.
-5. Nếu vi phạm unique constraint, đọc instance hiện có.
-6. So sánh tenant, service, plan và fingerprint.
-7. Nếu cùng yêu cầu, trả kết quả idempotent hoặc operation hiện tại.
-8. Nếu dữ liệu xung đột, trả conflict theo contract.
-9. Worker chỉ xử lý operation đã được claim hợp lệ.
+1. Authenticate the request and validate the service/plan.
+2. Validate parameters and compute the fingerprint.
+3. Attempt to insert the instance along with the operation inside a database transaction.
+4. If the insert succeeds, write an outbox event in the same transaction.
+5. On a unique constraint violation, read the existing instance.
+6. Compare tenant, service, plan, and fingerprint.
+7. If it is the same request, return the idempotent result or current operation.
+8. If the payload conflicts, return a conflict per contract.
+9. Workers only process operations that have been validly claimed.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
@@ -172,30 +172,30 @@ flowchart TD
     H -->|No| M["Return conflict"]
 ~~~
 
-Điểm quan trọng là kiểm tra unique constraint ở database. Cách làm "SELECT trước, rồi INSERT" mà không có constraint vẫn có race condition: hai request đồng thời đều thấy chưa có record và cùng tạo mới.
+The key point is relying on a database unique constraint. A "SELECT first, then INSERT" pattern without a constraint still suffers from race conditions: two concurrent requests both observe no existing row and both try to insert.
 
-## 7. Xử lý request trùng trong từng trạng thái
+## 7. Handling Duplicate Requests in Each State
 
-Cùng một request lặp có thể đến khi instance đang ở các trạng thái khác nhau.
+An identical duplicate request can arrive while the instance is in different states.
 
-| Instance/operation state | Hành vi với request cùng fingerprint |
+| Instance/operation state | Behavior for request with matching fingerprint |
 |---|---|
-| Chưa có record | Tạo instance và operation mới |
-| QUEUED | Không tạo operation thứ hai; trả trạng thái đã nhận |
-| CLAIMED/PROVISIONING | Không gọi provider lần nữa; trả operation hiện tại |
-| WAITING_PROVIDER | Trả operation đang chờ provider |
-| SUCCEEDED/READY | Trả kết quả provision đã có theo OSB contract |
-| FAILED rõ ràng, chưa có side effect | Có thể cho phép retry theo policy và idempotency |
-| FAILED nhưng kết quả provider chưa rõ | Reconcile trước khi retry |
-| RECONCILIATION_REQUIRED | Không tạo operation mới; tiếp tục đối chiếu |
+| No record yet | Create new instance and operation |
+| QUEUED | Do not create a second operation; return accepted state |
+| CLAIMED/PROVISIONING | Do not call the provider again; return current operation |
+| WAITING_PROVIDER | Return operation waiting on provider |
+| SUCCEEDED/READY | Return existing provision result per OSB contract |
+| Clear FAILED with no side effect | May permit retry per policy and idempotency |
+| FAILED with unclear provider outcome | Reconcile before retrying |
+| RECONCILIATION_REQUIRED | Do not create a new operation; continue reconciliation |
 
-Không được tự động chuyển FAILED sang QUEUED nếu không biết provider đã tạo resource hay chưa. Nếu lần gọi provider timeout sau khi server provider đã nhận request, kết quả có thể là "thành công nhưng response bị mất".
+Never automatically transition `FAILED` back to `QUEUED` without knowing whether the provider already created the resource. If the provider call timed out after the provider server accepted the request, the outcome may be "succeeded but response lost."
 
-## 8. Phân biệt resource collision và resource do lần chạy trước tạo
+## 8. Distinguishing Resource Collisions from Prior-Attempt Resources
 
-Provider trả AlreadyExists không cho biết resource thuộc ai. Broker cần xác minh bằng metadata hoặc truy vấn provider.
+A provider returning `AlreadyExists` does not tell you who owns the resource. The broker must verify via metadata or provider queries.
 
-Khi tạo resource, nên gắn ownership marker do broker quản lý, ví dụ:
+When creating a resource, attach broker-managed ownership markers, for example:
 
 ~~~text
 managed_by = spring-cloud-service-broker
@@ -206,33 +206,33 @@ service_id = svc-postgresql
 plan_id = plan-standard
 ~~~
 
-Với Kubernetes, có thể dùng labels/annotations. Với cloud resource, dùng tags hoặc metadata được provider hỗ trợ. Không đưa password, token hoặc dữ liệu cá nhân vào tag.
+With Kubernetes, use labels/annotations. With cloud resources, use tags or metadata supported by the provider. Never put passwords, tokens, or personal data in tags.
 
-Khi provider báo resource đã tồn tại:
+When the provider reports the resource already exists:
 
-1. Tìm resource theo external ID hoặc ownership marker ổn định.
-2. Đọc metadata của resource.
-3. Xác minh broker identity, tenant, instance ID và service.
-4. So sánh cấu hình quan trọng với request hiện tại.
-5. Xác định resource thuộc operation hiện tại, một attempt trước hay hệ thống khác.
-6. Chỉ adopt/reconcile khi ownership và trạng thái được xác minh.
-7. Nếu không xác minh được, giữ conflict để người vận hành xử lý.
+1. Look up the resource by external ID or stable ownership marker.
+2. Read the resource metadata.
+3. Verify broker identity, tenant, instance ID, and service.
+4. Compare critical configuration against the current request.
+5. Determine whether the resource belongs to the current operation, a prior attempt, or another system.
+6. Adopt/reconcile only when both ownership and state are verified.
+7. If unable to verify, leave it as a conflict for operator handling.
 
-Không chỉ kiểm tra tên resource trùng. Một resource có cùng tên nhưng thuộc tenant khác không phải tài nguyên để broker tự động nhận.
+Do not rely solely on matching resource names. A resource with the same name belonging to another tenant is not a resource the broker may automatically adopt.
 
-## 9. Thiết kế provider idempotency key
+## 9. Designing Provider Idempotency Keys
 
-Nếu provider API hỗ trợ idempotency token, hãy gửi một key ổn định cho cùng một operation:
+If the provider API supports an idempotency token, send a stable key for the same operation:
 
 ~~~text
 idempotency_key = broker_id + platform_id + instance_id + operation_type
 ~~~
 
-Với một provision operation, mọi retry phải dùng cùng key. Không tạo UUID mới ở mỗi lần gọi provider vì như vậy provider coi mỗi lần retry là một yêu cầu mới.
+For a single provision operation, every retry must use the exact same key. Do not generate a new UUID on each provider call, as doing so makes the provider treat every retry as a brand-new request.
 
-Provider idempotency key nên được tạo từ dữ liệu ổn định, giới hạn độ dài theo API provider và không chứa secret. Lưu key cùng operation để worker sau restart có thể dùng lại.
+The provider idempotency key should be derived from stable data, stay within the provider API's length limit, and contain no secrets. Persist the key alongside the operation so a worker can reuse it after a restart.
 
-Ví dụ payload nội bộ:
+Internal payload example:
 
 ~~~json
 {
@@ -243,22 +243,22 @@ Ví dụ payload nội bộ:
 }
 ~~~
 
-Số attempt thay đổi, nhưng provider idempotency key không thay đổi giữa các lần retry của cùng operation.
+The attempt count changes, while the provider idempotency key remains constant across retries of the same operation.
 
-Nếu provider không hỗ trợ idempotency token, broker cần dùng external reference ổn định, resource tag hoặc truy vấn theo ownership marker để xác định resource đã được tạo chưa trước khi gọi create lần nữa.
+If the provider does not support idempotency tokens, the broker must use a stable external reference, resource tags, or lookups by ownership marker to determine whether the resource already exists before calling create again.
 
-## 10. Provider timeout sau khi tạo resource
+## 10. Provider Timeout After Resource Creation
 
-Đây là tình huống khó nhất:
+This is the hardest scenario:
 
-1. Worker gửi create request.
-2. Provider tạo thành công resource.
-3. Response provider bị mất hoặc worker timeout.
-4. Broker chưa lưu provider resource ID.
-5. Queue giao lại message hoặc worker retry.
-6. Provider trả AlreadyExists.
+1. Worker sends the create request.
+2. Provider creates the resource successfully.
+3. Provider response is lost or the worker times out.
+4. Broker has not yet saved the provider resource ID.
+5. Queue redelivers the message or the worker retries.
+6. Provider returns `AlreadyExists`.
 
-Broker không nên coi AlreadyExists là thất bại cuối cùng ngay lập tức. Cần chuyển sang reconciliation:
+The broker should not immediately treat `AlreadyExists` as a terminal failure. It must transition to reconciliation:
 
 ~~~mermaid
 sequenceDiagram
@@ -277,30 +277,30 @@ sequenceDiagram
     W->>DB: Save provider resource ID and READY state
 ~~~
 
-Các bước reconciliation:
+Reconciliation steps:
 
-- Dùng provider operation ID hoặc idempotency key để tra cứu nếu có.
-- Nếu không có, tìm theo ownership marker duy nhất.
-- Kiểm tra trạng thái provisioning của resource.
-- Nếu resource còn đang tạo, tiếp tục poll.
-- Nếu resource đã sẵn sàng và thuộc đúng instance, ghi mapping và hoàn tất operation.
-- Nếu resource không tồn tại, mới xem xét gửi create lại.
-- Nếu có resource nhưng ownership/configuration không khớp, đánh dấu conflict cần xử lý.
+- Look up using the provider operation ID or idempotency key if available.
+- Otherwise, query by the unique ownership marker.
+- Inspect the provisioning status of the resource.
+- If the resource is still being created, continue polling.
+- If the resource is ready and belongs to the right instance, record the mapping and complete the operation.
+- Only consider re-sending create if the resource does not exist.
+- If a resource exists but ownership/configuration mismatches, mark a conflict for handling.
 
-Không dùng tên resource chung để tìm kiếm nếu tên đó không bảo đảm duy nhất trong account hoặc tenant.
+Do not search by generic resource name if that name is not guaranteed unique across the account or tenant.
 
-## 11. Transaction boundary giữa broker database và provider
+## 11. Transaction Boundary Between the Broker Database and the Provider
 
-Database broker và provider thường không nằm trong cùng transaction ACID. Không thể rollback cloud resource chỉ bằng cách rollback database.
+The broker database and the provider normally do not participate in the same ACID transaction. You cannot roll back a cloud resource simply by rolling back a database transaction.
 
-Một mẫu phù hợp:
+A suitable pattern:
 
-- Transaction A: tạo instance, operation và outbox.
-- Worker: gọi provider ngoài transaction.
-- Transaction B: lưu provider resource ID, state và operation result.
-- Nếu kết quả provider không chắc chắn: ghi RECONCILIATION_REQUIRED để worker khác tra cứu tiếp.
+- Transaction A: create instance, operation, and outbox.
+- Worker: invoke the provider outside any transaction.
+- Transaction B: save provider resource ID, state, and operation result.
+- If the provider outcome is uncertain: write `RECONCILIATION_REQUIRED` so another worker follows up.
 
-Ví dụ bảng operation:
+Example operation table:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -319,26 +319,26 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Không giữ database transaction mở trong suốt provider call. Transaction dài có thể giữ lock, làm cạn connection pool và tăng deadlock. Hãy lưu checkpoint trước/sau side effect bằng các transaction ngắn.
+Do not hold a database transaction open across a provider call. Long transactions hold locks, exhaust the connection pool, and increase deadlocks. Persist checkpoints before and after side effects using short transactions.
 
-## 12. Ngăn hai request hoặc hai worker cùng tạo resource
+## 12. Preventing Two Requests or Two Workers from Creating the Same Resource
 
-Có thể có hai kiểu cạnh tranh:
+Two kinds of contention can occur:
 
-**Request race:** platform gửi hai PUT gần như đồng thời cho cùng instance ID.
+**Request race:** the platform sends two `PUT` requests almost simultaneously for the same instance ID.
 
-**Worker race:** queue giao cùng message nhiều lần, hoặc lease hết hạn khiến worker thứ hai bắt đầu trong khi worker đầu chưa dừng.
+**Worker race:** the queue delivers the same message multiple times, or a lease expires causing a second worker to start while the first has not stopped.
 
-Biện pháp ở broker:
+Safeguards at the broker:
 
-- Unique constraint cho instance key.
-- Transaction và conditional update khi claim operation.
-- Lease có thời hạn và heartbeat.
-- Version hoặc fencing token để worker cũ không ghi đè kết quả worker mới.
-- Một operation đang chạy chỉ có một owner hợp lệ.
-- Consumer idempotency khi nhận queue message lặp.
+- Unique constraint on the instance key.
+- Transaction and conditional update when claiming an operation.
+- Time-bounded leases with heartbeats.
+- Version or fencing token so an old worker cannot overwrite a newer worker's result.
+- A running operation has only one valid owner.
+- Consumer idempotency when receiving duplicate queue messages.
 
-Ví dụ claim bằng conditional update:
+Example claim via conditional update:
 
 ~~~sql
 UPDATE broker_operation
@@ -352,58 +352,58 @@ WHERE operation_id = :operation_id
   AND (lease_until IS NULL OR lease_until < now());
 ~~~
 
-Worker chỉ tiếp tục khi update thành công đúng một row. Khi lease hết hạn, worker mới phải kiểm tra provider state trước khi lặp side effect. Fencing/version phải được kiểm tra ở các lần ghi database để worker cũ không ghi kết quả muộn.
+The worker proceeds only if the update affects exactly one row. When a lease expires, the new worker must inspect provider state before repeating side effects. Fencing/version checks must be enforced on database writes so a stale worker cannot record a late result.
 
-## 13. Khi provider không hỗ trợ idempotency
+## 13. When the Provider Does Not Support Idempotency
 
-Một số provider không nhận idempotency key hoặc không cho tra cứu resource theo request token. Khi đó, broker phải tăng khả năng tự đối chiếu:
+Some providers do not accept idempotency keys or allow querying resources by request token. In that case, the broker must strengthen self-reconciliation:
 
-- Tạo external resource name có định danh ổn định, nếu provider cho phép.
-- Gắn ownership tags/labels/annotations.
-- Lưu operation ID trong metadata resource nếu provider hỗ trợ.
-- Truy vấn danh sách resource theo marker trước khi create.
-- Dùng provider resource ID ngay khi nhận được và lưu nhanh.
-- Giới hạn concurrency theo instance/provider account.
-- Dùng reconciliation job cho các operation có kết quả không chắc chắn.
+- Construct an external resource name with a stable identifier, if the provider permits.
+- Attach ownership tags/labels/annotations.
+- Store the operation ID in resource metadata if supported by the provider.
+- Query existing resources by marker before calling create.
+- Persist the provider resource ID immediately upon receipt.
+- Limit concurrency per instance/provider account.
+- Run a reconciliation job for operations with uncertain outcomes.
 
-Nếu provider không hỗ trợ marker và không có API tra cứu đáng tin cậy, không thể bảo đảm loại bỏ hoàn toàn duplicate side effect chỉ bằng logic broker. Cần chọn một chiến lược có kiểm soát: serialize create theo khóa, sử dụng tên resource duy nhất, hoặc chuyển trường hợp không rõ kết quả sang manual reconciliation. Không tuyên bố exactly-once nếu provider không cung cấp cơ chế cần thiết.
+If the provider supports neither markers nor reliable lookup APIs, broker logic alone cannot guarantee total elimination of duplicate side effects. Choose a controlled strategy: serialize creates by key, use unique resource names, or route uncertain outcomes to manual reconciliation. Do not claim exactly-once semantics if the provider does not offer the necessary primitives.
 
-## 14. Resource tồn tại từ trước nhưng không có broker mapping
+## 14. Pre-Existing Resource Without a Broker Mapping
 
-Có thể provider resource được tạo thủ công trước khi broker quản lý service instance. Khi broker provision với tên tương tự, provider trả AlreadyExists nhưng database broker không có record.
+A provider resource might have been created manually before the broker managed the service instance. When the broker provisions with a similar name, the provider returns `AlreadyExists` while the broker database has no record.
 
-Trước khi adopt resource, cần xác minh:
+Before adopting the resource, verify:
 
-- Resource có marker managed_by đúng broker không?
-- Tenant và account có khớp với request không?
-- Resource có thuộc instance ID này không?
-- Service type và plan có tương thích không?
-- Cấu hình quan trọng như region, storage, network và encryption có khớp không?
-- Broker có được phép quản lý resource đã tạo bên ngoài không?
-- Việc adopt có được hỗ trợ bởi chính sách và contract sản phẩm không?
+- Does the resource have the right broker `managed_by` marker?
+- Do tenant and account match the request?
+- Does the resource belong to this instance ID?
+- Are service type and plan compatible?
+- Do critical settings such as region, storage, network, and encryption match?
+- Is the broker permitted to manage externally created resources?
+- Is adoption supported by policy and product contract?
 
-Nếu tất cả điều kiện xác minh đạt và sản phẩm cho phép import/adopt, tạo mapping có audit và lưu nguồn gốc resource. Nếu không, trả conflict hoặc chuyển sang quy trình import có phê duyệt. Không tự động adopt chỉ vì tên resource giống nhau.
+If all verification checks pass and the product allows import/adoption, create an audited mapping and record the resource origin. Otherwise, return a conflict or route to an approved import workflow. Never auto-adopt solely because the resource name matches.
 
-## 15. Không xóa resource chỉ để làm cho retry thành công
+## 15. Do Not Delete Resources Just to Make a Retry Succeed
 
-Khi gặp AlreadyExists, một cách xử lý nguy hiểm là xóa resource hiện có rồi tạo lại. Điều này có thể làm mất dữ liệu production hoặc phá binding của instance khác.
+When encountering `AlreadyExists`, a dangerous shortcut is deleting the existing resource and recreating it. This can destroy production data or break bindings of another instance.
 
-Chỉ được xóa resource khi:
+Only delete a resource when:
 
-- Ownership đã được xác minh.
-- Resource được tạo bởi operation hiện tại hoặc một attempt thuộc cùng instance.
-- Chính sách cho phép compensation.
-- Không có consumer hoặc binding đang sử dụng.
-- Có checkpoint và audit cho hành động xóa.
-- Có phương án phục hồi dữ liệu nếu resource chứa dữ liệu quan trọng.
+- Ownership has been verified.
+- The resource was created by the current operation or an attempt belonging to the same instance.
+- Policy allows compensation.
+- No consumers or bindings are actively using it.
+- Checkpoints and audits exist for the deletion action.
+- A data recovery plan exists if the resource holds critical data.
 
-Nếu resource thuộc tenant khác hoặc không xác định được owner, không xóa. Nếu resource do lần chạy trước của chính operation tạo ra, ưu tiên reconcile/adopt thay vì xóa và tạo lại.
+If the resource belongs to another tenant or its owner is unknown, do not delete it. If the resource was created by an earlier attempt of the same operation, prefer reconciling/adopting rather than deleting and recreating.
 
-## 16. Chẩn đoán bằng log, operation và provider metadata
+## 16. Diagnosing Using Logs, Operations, and Provider Metadata
 
-Khi điều tra, cần nối được một request OSB với operation và provider call.
+During investigation, you must be able to link an OSB request to its operation and provider calls.
 
-Các trường log hữu ích:
+Useful log fields:
 
 ~~~text
 event=provision_attempt
@@ -418,29 +418,29 @@ provider_result=ALREADY_EXISTS
 correlation_id=trace-91a2
 ~~~
 
-Không ghi raw parameters, password, token hoặc toàn bộ provider request body. Nếu fingerprint được tạo từ dữ liệu nhạy cảm, log digest đã giới hạn quyền hoặc một identifier đã mask theo policy.
+Do not log raw parameters, passwords, tokens, or full provider request bodies. If the fingerprint is built from sensitive inputs, log a restricted digest or a masked identifier per policy.
 
-Khi điều tra, thu thập:
+During investigation, collect:
 
-1. Request ID/correlation ID của platform.
-2. Instance ID, service ID và plan ID.
-3. Operation ID và lịch sử state transition.
-4. Request fingerprint và phiên bản canonicalization.
-5. Attempt count, worker ID, lease và thời điểm retry.
-6. Provider idempotency key hoặc external reference.
-7. Provider resource ID và ownership metadata.
-8. Error code, HTTP status và thời điểm provider trả lỗi.
-9. Database row và outbox/queue delivery history.
+1. Platform request ID/correlation ID.
+2. Instance ID, service ID, and plan ID.
+3. Operation ID and state transition history.
+4. Request fingerprint and canonicalization version.
+5. Attempt count, worker ID, lease, and retry timestamps.
+6. Provider idempotency key or external reference.
+7. Provider resource ID and ownership metadata.
+8. Error code, HTTP status, and timestamp returned by the provider.
+9. Database rows and outbox/queue delivery history.
 
-Không chỉ nhìn log dòng cuối. Cần xác định thứ tự thời gian: provider đã tạo resource trước hay sau khi broker ghi operation? Worker nào giữ lease? Có response bị timeout không?
+Do not read only the last log line. Establish the chronological order: did the provider create the resource before or after the broker persisted the operation? Which worker held the lease? Did any response time out?
 
-## 17. Cây quyết định xử lý AlreadyExists
+## 17. Decision Tree for Handling AlreadyExists
 
-Có thể áp dụng trình tự sau:
+You can apply the following sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Provider trả AlreadyExists"] --> B["Lookup resource by stable ID/marker"]
+    A["Provider returns AlreadyExists"] --> B["Lookup resource by stable ID/marker"]
     B --> C{"Resource found?"}
     C -->|No| D["Check provider consistency / retry lookup"]
     D --> E{"Still absent?"}
@@ -454,11 +454,11 @@ flowchart TD
     J -->|Yes| L["Adopt mapping and complete operation"]
 ~~~
 
-Cây quyết định không nên rút gọn thành "AlreadyExists = success". Chỉ khi resource được xác minh thuộc đúng broker instance và cấu hình phù hợp mới có thể hoàn tất operation như thành công.
+This decision tree should not be oversimplified to "AlreadyExists = success." Only when the resource is verified to belong to the right broker instance with matching configuration can the operation complete as a success.
 
-## 18. Phục hồi operation sau lỗi
+## 18. Recovering Operations After Failure
 
-Một operation có thể đi qua các trạng thái:
+An operation can transition through these states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -474,18 +474,18 @@ stateDiagram-v2
     RECONCILIATION_REQUIRED --> FAILED: Confirmed unrecoverable conflict
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **RETRYABLE:** biết chắc bước trước chưa tạo side effect hoặc provider idempotency bảo đảm retry an toàn.
-- **RECONCILIATION_REQUIRED:** kết quả lần trước không rõ, cần tra cứu provider trước khi làm lại.
-- **FAILED:** đã xác định lỗi kết thúc và không còn bước tự phục hồi hợp lệ.
-- **SUCCEEDED:** provider resource đã được xác minh và broker đã lưu mapping/state.
+- **RETRYABLE:** known for certain that the previous step produced no side effect, or provider idempotency guarantees a safe retry.
+- **RECONCILIATION_REQUIRED:** outcome of the previous attempt is uncertain; must query the provider before acting again.
+- **FAILED:** terminal failure confirmed with no valid automatic recovery path remaining.
+- **SUCCEEDED:** provider resource verified and broker has persisted the mapping/state.
 
-Không chuyển RECONCILIATION_REQUIRED sang QUEUED một cách mù quáng. Worker phải chạy lookup hoặc reconciliation step trước.
+Do not blindly transition `RECONCILIATION_REQUIRED` to `QUEUED`. A worker must run a lookup or reconciliation step first.
 
-## 19. Ví dụ application service trong Spring
+## 19. Application Service Example in Spring
 
-Ví dụ pseudocode minh họa cách xử lý request provision lặp bằng repository và fingerprint:
+Pseudocode illustrating how to handle duplicate provision requests using a repository and fingerprint:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -540,19 +540,19 @@ public class ProvisionApplicationService {
 }
 ~~~
 
-Đây là ví dụ thiết kế, không phải class SCOSB có sẵn. Trong triển khai thực tế:
+This is a design example, not a built-in SCOSB class. In a real implementation:
 
-- insertIfAbsent phải dựa trên unique constraint và xử lý duplicate key ở database.
-- Tạo instance, operation và outbox cần nằm trong cùng transaction.
-- Nếu insert instance thành công nhưng operation/outbox thất bại, transaction phải rollback.
-- Nếu instance đã tồn tại, phải xác minh record thuộc đúng tenant và platform.
-- findCurrent cần trả operation đúng với lần provision đang xét, không chọn operation bất kỳ của instance.
-- HTTP adapter chuyển ProvisionDecision thành status/response theo OSB API version.
-- Không gọi provider trực tiếp trong request handler nếu operation cần chạy bất đồng bộ.
+- `insertIfAbsent` must rely on a unique constraint and handle duplicate keys at the database level.
+- Creating the instance, operation, and outbox entry must occur in the same transaction.
+- If inserting the instance succeeds but operation/outbox fails, the transaction must roll back.
+- When an instance already exists, verify the record belongs to the right tenant and platform.
+- `findCurrent` must return the operation corresponding to the provision under consideration, not an arbitrary operation of that instance.
+- The HTTP adapter converts `ProvisionDecision` into status/response per the OSB API version.
+- Do not call the provider directly in the request handler when the operation must run asynchronously.
 
-## 20. Worker gọi provider và reconciliation
+## 20. Worker Provider Calls and Reconciliation
 
-Worker có thể dùng provider idempotency key ổn định:
+The worker can use a stable provider idempotency key:
 
 ~~~java
 public Mono<ProviderResource> provisionOrReconcile(
@@ -580,90 +580,89 @@ public Mono<ProviderResource> provisionOrReconcile(
 }
 ~~~
 
-Đây là pseudocode để thể hiện ý tưởng. Provider lookup có thể trả empty khi resource chưa tồn tại, hoặc trả lỗi eventual consistency ngay sau create. Cần retry lookup có giới hạn trước khi kết luận resource vắng mặt.
+This is pseudocode to demonstrate the concept. A provider lookup may return empty when the resource does not yet exist, or return an eventual consistency error right after creation. Perform bounded lookup retries before concluding the resource is absent.
 
-verifyOwnershipAndConfiguration phải so sánh broker marker, tenant, instance ID, service type và các thuộc tính quan trọng. Nếu không khớp, phát sinh conflict có mã lỗi nội bộ rõ ràng; không attach resource.
+`verifyOwnershipAndConfiguration` must compare the broker marker, tenant, instance ID, service type, and key attributes. On mismatch, raise a conflict with a clear internal error code; do not attach the resource.
 
-Khi lưu mapping, dùng conditional update/version để operation cũ không ghi đè kết quả mới. Chỉ đánh dấu SUCCEEDED sau khi provider resource ID và instance state được lưu bền vững.
+When saving the mapping, use conditional updates/versioning so an older operation cannot overwrite a newer result. Mark `SUCCEEDED` only after the provider resource ID and instance state are durably persisted.
 
-## 21. Những tình huống cần kiểm thử
+## 21. Scenarios to Test
 
-Bộ test cần chứng minh không tạo tài nguyên trùng và không nhận nhầm resource của hệ thống khác.
+The test suite must prove no duplicate resources are created and no external system's resources are mistakenly adopted.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| IDEM-001 | Provision lần đầu | Tạo một instance, một operation và một provider resource |
-| IDEM-002 | Cùng instance ID, cùng request gửi lại | Không gọi provider create lần hai |
-| IDEM-003 | Cùng instance ID nhưng plan khác | Conflict, không side effect |
-| IDEM-004 | Cùng instance ID nhưng parameters khác | Conflict theo policy/contract |
-| IDEM-005 | Hai request đồng thời cùng instance ID | Chỉ một operation được tạo |
-| IDEM-006 | Worker nhận message lặp | Không tạo resource thứ hai |
-| IDEM-007 | Provider tạo xong, broker timeout trước khi lưu | Reconciliation tìm và attach resource |
-| IDEM-008 | Provider trả AlreadyExists, marker khớp | Xác minh rồi hoàn tất operation |
-| IDEM-009 | Provider trả AlreadyExists, owner khác | Conflict, không adopt hoặc xóa |
-| IDEM-010 | Resource tồn tại nhưng cấu hình khác | Reconciliation/conflict, không ghi READY giả |
-| IDEM-011 | Worker lease hết hạn trong provider call | Worker mới tra cứu trước retry |
-| IDEM-012 | Provider không hỗ trợ idempotency key | Dùng marker/lookup hoặc manual reconciliation |
-| IDEM-013 | Broker DB lỗi sau provider create | Operation giữ trạng thái chưa kết luận; phục hồi mapping |
-| IDEM-014 | Request lặp khi operation đang chạy | Trả operation hiện tại |
-| IDEM-015 | Request lặp sau khi READY | Trả kết quả thành công idempotent |
-| IDEM-016 | Retry sau FAILED chắc chắn chưa tạo resource | Retry theo policy |
-| IDEM-017 | Retry sau lỗi chưa rõ side effect | Reconcile trước khi create |
-| IDEM-018 | Provider lookup eventual consistency | Retry lookup có giới hạn, không create mù |
-| IDEM-019 | Resource có tên trùng ở tenant khác | Không nhận nhầm tenant |
-| IDEM-020 | Deprovision/retry trên mapping đã reconcile | Xóa đúng resource thuộc instance |
+| IDEM-001 | Initial provision | Creates one instance, one operation, and one provider resource |
+| IDEM-002 | Same instance ID, identical request resent | Does not call provider create a second time |
+| IDEM-003 | Same instance ID with different plan | Conflict, no side effects |
+| IDEM-004 | Same instance ID with different parameters | Conflict per policy/contract |
+| IDEM-005 | Two concurrent requests for the same instance ID | Only one operation is created |
+| IDEM-006 | Worker receives duplicate message | Does not create a second resource |
+| IDEM-007 | Provider finishes creating, broker times out before saving | Reconciliation finds and attaches the resource |
+| IDEM-008 | Provider returns `AlreadyExists`, marker matches | Verifies then completes the operation |
+| IDEM-009 | Provider returns `AlreadyExists`, different owner | Conflict, does not adopt or delete |
+| IDEM-010 | Resource exists with different configuration | Reconciliation/conflict, does not mark fake READY |
+| IDEM-011 | Worker lease expires during provider call | New worker looks up state before retrying |
+| IDEM-012 | Provider does not support idempotency keys | Uses markers/lookup or manual reconciliation |
+| IDEM-013 | Broker DB fails after provider create | Operation remains inconclusive; recovers mapping |
+| IDEM-014 | Duplicate request while operation is running | Returns current operation |
+| IDEM-015 | Duplicate request after READY | Returns idempotent success result |
+| IDEM-016 | Retry after FAILED confirmed not to have created resource | Retries per policy |
+| IDEM-017 | Retry after error with uncertain side effect | Reconciles before creating |
+| IDEM-018 | Provider lookup eventual consistency | Bounded lookup retries, no blind create |
+| IDEM-019 | Resource with same name in another tenant | Does not misidentify tenant |
+| IDEM-020 | Deprovision/retry on reconciled mapping | Deletes the exact resource belonging to the instance |
 
-Mỗi test nên kiểm tra cả HTTP response, database state, operation history và số lần provider call. Mock provider phải mô phỏng được trường hợp create thành công nhưng response bị mất.
+Each test should verify HTTP response, database state, operation history, and provider call count. The mock provider must be able to simulate a create succeeding while the response is lost.
 
-## 22. Kiểm tra vận hành sau khi khắc phục
+## 22. Operational Verification After Remediation
 
-Sau khi xử lý sự cố:
+After resolving an incident:
 
-- Có đúng một broker instance record cho khóa platform/instance.
-- Có một operation provision chính đang đại diện cho yêu cầu.
-- Provider resource ID được lưu trong mapping.
-- Ownership marker trên provider khớp với broker instance.
-- Plan, region, tenant và cấu hình quan trọng khớp.
-- Operation kết thúc SUCCEEDED hoặc trạng thái cuối cùng theo contract.
-- last_operation trả trạng thái đúng.
-- Retry request không tạo thêm resource.
-- Outbox/queue không còn message bị kẹt không giải thích được.
-- Không còn resource mồ côi do attempt cũ.
-- Log và audit cho phép truy vết nhưng không lộ secret.
+- Exactly one broker instance record exists for the platform/instance key.
+- One primary provision operation represents the request.
+- The provider resource ID is stored in the mapping.
+- Ownership markers on the provider match the broker instance.
+- Plan, region, tenant, and critical configuration match.
+- The operation ends in `SUCCEEDED` or the final contract state.
+- `last_operation` returns the right status.
+- Retrying the request creates no additional resources.
+- No unexplained stuck messages remain in the outbox/queue.
+- No orphaned resources remain from earlier attempts.
+- Logs and audits enable traceability without exposing secrets.
 
-Nếu phải can thiệp thủ công, ghi lại actor, lý do, resource ID, thao tác đã thực hiện và kết quả. Không chỉnh database trực tiếp để đánh dấu READY khi chưa xác minh provider.
+If manual intervention is required, record the actor, reason, resource ID, action taken, and outcome. Do not edit the database directly to mark `READY` without verifying the provider.
 
-## 23. Checklist phòng ngừa
+## 23. Prevention Checklist
 
-Trước khi phát hành broker, hãy kiểm tra:
+Before releasing the broker, verify:
 
-- Instance ID có unique constraint đúng phạm vi.
-- Request fingerprint được canonicalize và version hóa.
-- Cùng request lặp không tạo operation/provider resource mới.
-- Request cùng ID nhưng nội dung xung đột bị từ chối.
-- Operation và outbox được lưu nguyên tử.
-- Provider idempotency key ổn định qua retry.
-- Provider resource có ownership marker.
-- Worker claim có lease/version/fencing.
-- Timeout sau provider create chuyển sang reconciliation.
-- AlreadyExists chỉ được coi là thành công sau khi xác minh ownership và configuration.
-- Resource ngoài broker không bị auto-adopt hoặc xóa.
-- Operation state và last_operation phản ánh đúng kết quả.
-- Có test request race, worker duplicate, lost response và eventual consistency.
-- Có metric cho duplicate request, AlreadyExists, reconciliation và orphan resource.
-- Có runbook cho manual conflict và cleanup có kiểm soát.
+- Instance ID has a properly scoped unique constraint.
+- Request fingerprints are canonicalized and versioned.
+- Identical duplicate requests do not create new operations/provider resources.
+- Requests with the same ID but conflicting content are rejected.
+- Operations and outbox events are persisted atomically.
+- Provider idempotency keys stay stable across retries.
+- Provider resources carry ownership markers.
+- Worker claims use leases/versions/fencing.
+- Timeouts after provider creation transition to reconciliation.
+- `AlreadyExists` is treated as success only after verifying ownership and configuration.
+- External resources outside the broker are never auto-adopted or deleted.
+- Operation state and `last_operation` accurately reflect the outcome.
+- Tests cover request races, worker duplicates, lost responses, and eventual consistency.
+- Metrics exist for duplicate requests, `AlreadyExists`, reconciliation, and orphan resources.
+- Runbooks exist for controlled manual conflict handling and cleanup.
 
-## Kết luận
+## Conclusion
 
-Cấp phát bị gọi lặp và provider báo tài nguyên đã tồn tại là vấn đề về idempotency và đồng bộ trạng thái giữa broker với hệ thống bên ngoài. Broker cần dùng instance ID cùng request fingerprint để nhận diện request lặp, dùng unique constraint và transaction để ngăn tạo record trùng, đồng thời giữ provider idempotency key ổn định qua các lần retry. Khi provider đã tạo resource nhưng response bị mất, broker phải reconciliation bằng provider operation ID, idempotency key hoặc ownership marker trước khi gửi create lại. Chỉ adopt resource khi xác minh được đúng owner, tenant và cấu hình; nếu không, giữ conflict để xử lý có kiểm soát. Cách làm này giúp Spring Cloud Service Broker tránh tạo tài nguyên trùng, không nhận nhầm resource của hệ thống khác và duy trì trạng thái OSB operation chính xác.
+Repeated provisioning calls and the provider reporting that a resource already exists are issues of idempotency and state synchronization between the broker and external systems. The broker must combine instance IDs with request fingerprints to detect duplicate requests, use unique constraints and transactions to prevent duplicate records, and keep provider idempotency keys stable across retries. When the provider has created a resource but the response was lost, the broker must reconcile via provider operation ID, idempotency key, or ownership marker before sending create again. Adopt a resource only after verifying the right owner, tenant, and configuration; otherwise, retain the conflict for controlled handling. This approach prevents Spring Cloud Service Broker from creating duplicate resources, avoids adopting resources owned by other systems, and keeps OSB operation state accurate.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — provision, asynchronous operation, conflict và service instance lifecycle.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — provision service abstraction và request/response model.
-- [AWS API — Making requests idempotent](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html) — idempotency token và xử lý request lặp.
-- [Kubernetes — Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/) — định danh object và phạm vi tên.
-- [Kubernetes — Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) — gắn metadata để nhận diện và truy vấn resource.
-- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — phối hợp database commit và event delivery.
-- [PostgreSQL — INSERT](https://www.postgresql.org/docs/current/sql-insert.html) — unique constraint và ON CONFLICT.
-
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — provision, asynchronous operations, conflicts, and service instance lifecycle.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — provision service abstractions and request/response model.
+- [AWS API — Making requests idempotent](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html) — idempotency tokens and handling repeated requests.
+- [Kubernetes — Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/) — object identification and naming scope.
+- [Kubernetes — Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) — attaching metadata to identify and query resources.
+- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — coordinating database commits and event delivery.
+- [PostgreSQL — INSERT](https://www.postgresql.org/docs/current/sql-insert.html) — unique constraints and `ON CONFLICT`.

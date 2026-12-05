@@ -1,174 +1,174 @@
-# Khi nào dùng local partitioning trong Spring Batch?
+# When to Use Local Partitioning in Spring Batch?
 
-> **Chương:** Ma trận lựa chọn  
-> **Module:** `SPRING_BATCH_SCALING_OPERATIONS` — mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; chú trọng đo nút thắt, thread safety, retry/restart và vận hành dựa trên tài nguyên thực tế.
+> **Chapter:** Scaling Decision Matrix  
+> **Module:** `SPRING_BATCH_SCALING_OPERATIONS` — scaling Spring Batch for high-volume workloads using multi-threaded steps, parallel steps, partitioning, and distributed models; emphasizing bottleneck measurement, thread safety, retry/restart, and resource-driven operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác **local partitioning** là gì, cách nó khác multi-threaded step, parallel steps, remote partitioning và remote chunking.
-2. Quyết định **khi nào nên dùng** dựa trên khả năng chia dữ liệu, tài nguyên một JVM, thời gian xử lý, yêu cầu phục hồi và chi phí vận hành.
-3. Thiết kế partition không chồng lấn, có ranh giới ổn định qua retry/restart và xử lý được data skew.
-4. Phân biệt `gridSize`, số partition thực tế, concurrency của `TaskExecutor`, `chunkSize` và kích thước connection pool.
-5. Vận dụng `StepScope`, `ExecutionContext`, `JobRepository`, writer idempotent và các phép đối soát để bảo đảm tính đúng đắn.
-6. Thiết lập baseline, thử nghiệm tăng tải và tiêu chí go/no-go trước khi đưa local partitioning vào production.
+1. Define **local partitioning** accurately and explain how it differs from multi-threaded steps, parallel steps, remote partitioning, and remote chunking.
+2. Decide **when to use it** based on data splittability, single-JVM resources, processing duration, recovery requirements, and operational cost.
+3. Design non-overlapping partitions with boundaries that remain stable across retries/restarts and handle data skew.
+4. Distinguish `gridSize`, actual partition count, `TaskExecutor` concurrency, `chunkSize`, and connection pool sizing.
+5. Apply `StepScope`, `ExecutionContext`, `JobRepository`, idempotent writers, and reconciliation checks to guarantee correctness.
+6. Establish baselines, step-up load tests, and go/no-go criteria before promoting local partitioning to production.
 
-## 1. Câu trả lời nhanh: khi nào chọn local partitioning?
+## 1. Quick Answer: When to Choose Local Partitioning?
 
-**Local partitioning** là cơ chế Spring Batch chia một **worker step** thành nhiều phân vùng logic (partition). Mỗi partition có một `StepExecution` và `ExecutionContext` riêng; các worker step chạy **đồng thời trong cùng tiến trình JVM** nhờ `TaskExecutor`, thường do `TaskExecutorPartitionHandler` phối hợp.
+**Local partitioning** is Spring Batch's mechanism for splitting a **worker step** into multiple logical partitions. Each partition gets its own `StepExecution` and `ExecutionContext`; the worker steps run **concurrently inside the same JVM process** via a `TaskExecutor`, typically coordinated by `TaskExecutorPartitionHandler`.
 
-Nên ưu tiên đánh giá **local partitioning** khi đồng thời có những điều kiện:
+Prioritize evaluating **local partitioning** when all of these conditions hold:
 
-1. **Dữ liệu có thể chia thành các tập độc lập:** theo dải khóa, shard, file, tenant hoặc manifest đã chốt; mỗi bản ghi thuộc đúng phạm vi dự kiến.
-2. **Một máy/JVM vẫn còn dư năng lực thực:** CPU, heap, I/O, connection pool và dịch vụ downstream chịu được concurrency tăng.
-3. **Muốn có checkpoint và trạng thái theo partition:** dễ quan sát phần việc hoàn tất/thất bại và khởi động lại những partition đủ điều kiện.
-4. **Chưa cần phân phối qua nhiều nút:** không muốn gánh thêm message broker, remote worker lifecycle, network và correlation protocol.
+1. **Data can be split into independent sets:** by key range, shard, file, tenant, or fixed manifest; every record belongs to its intended slice.
+2. **One machine/JVM still has real spare capacity:** CPU, heap, I/O, connection pools, and downstream services can handle higher concurrency.
+3. **You want per-partition checkpoints and status:** making it straightforward to observe completed/failed slices and restart eligible partitions.
+4. **Multi-node distribution is not yet needed:** you want to avoid operating a message broker, remote worker lifecycles, network hops, and correlation protocols.
 
-Không nên dùng local partitioning chỉ vì job xử lý nhiều dòng. Nếu database đã bão hòa, reader không chia được dữ liệu, tác vụ phải thực hiện tuần tự theo thứ tự toàn cục hoặc một JVM không đủ CPU/RAM, tăng số partition có thể **làm job chậm hơn hoặc tăng rủi ro dữ liệu**.
+Do not use local partitioning merely because a job processes many rows. If the database is already saturated, the reader cannot partition the data, the task requires strict global ordering, or a single JVM lacks CPU/RAM, increasing partition counts can **slow the job down or increase data risk**.
 
-> **Quy tắc quyết định:** local partitioning phù hợp khi **có thể chia công việc đúng**, **có tài nguyên cục bộ để chạy song song**, và **muốn quản lý từng phần việc bằng metadata Spring Batch**.
+> **Decision rule:** local partitioning fits when **work can be split cleanly**, **local resources exist for concurrent execution**, and **you want to track each slice via Spring Batch metadata**.
 
-### Tình huống trực quan
+### Concrete Illustration
 
-Một job đọc 8 triệu bản ghi đã chốt trong bảng `invoice_snapshot` và tính tổng mỗi hóa đơn độc lập. Server có 8 CPU, database còn băng thông và connection pool. Có thể chia 8 triệu record thành 16 dải ID ổn định; chạy tối đa 4 dải đồng thời trong một JVM rồi benchmark tăng lên 8. Đây là ứng viên tốt cho local partitioning.
+A job reads 8 million finalized records from `invoice_snapshot` and computes each invoice total independently. The server has 8 CPUs, and the database still has bandwidth and connection pool headroom. Those 8 million records can be divided into 16 stable ID ranges; start by running up to 4 slices concurrently in one JVM and benchmark up to 8. This is a strong candidate for local partitioning.
 
-Ngược lại, nếu mọi giao dịch phải ghi vào cùng một sổ cái theo **thứ tự thời gian tuyệt đối** và bản ghi sau phụ thuộc số dư bản ghi trước, partitioning không tự giải quyết quan hệ phụ thuộc đó. Phải thiết kế lại bất biến theo từng tài khoản hoặc giữ phần nghiệp vụ bắt buộc tuần tự.
+Conversely, if all transactions must be posted to a single ledger in **strict chronological order** where each record depends on the running balance from the previous one, partitioning does not resolve that dependency by itself. You must either redesign invariants per account or keep the order-dependent portion sequential.
 
-## 2. Cơ chế hoạt động
+## 2. How It Works
 
-Một **manager step** gọi `Partitioner` để sinh bản đồ partition name → `ExecutionContext`. Spring Batch tạo/điều phối `StepExecution` tương ứng, giao cho `PartitionHandler` chạy worker step và tổng hợp trạng thái. Trong local partitioning, những worker step chạy bằng các luồng trong **cùng một JVM**.
+A **manager step** invokes a `Partitioner` to produce a map of partition name → `ExecutionContext`. Spring Batch creates and coordinates the corresponding `StepExecution`s, delegates execution of the worker step to a `PartitionHandler`, and aggregates their statuses. In local partitioning, those worker steps run on threads inside **the same JVM**.
 
 ~~~mermaid
 flowchart TB
     J[Job] --> M[Manager / PartitionStep]
-    M --> P[Partitioner tạo manifest phân vùng]
+    M --> P[Partitioner builds partition manifest]
     P --> EC1["partition-000: ExecutionContext A"]
     P --> EC2["partition-001: ExecutionContext B"]
     P --> ECN["partition-N: ExecutionContext N"]
     EC1 --> W1[Worker StepExecution A]
     EC2 --> W2[Worker StepExecution B]
     ECN --> WN[Worker StepExecution N]
-    W1 --> T[TaskExecutor: giới hạn thread đồng thời]
+    W1 --> T[TaskExecutor: bounds concurrent threads]
     W2 --> T
     WN --> T
-    T --> S[Reader / Processor / Writer theo partition]
+    T --> S[Reader / Processor / Writer per partition]
     S --> DB[(Business data)]
     W1 -. status, checkpoint .-> JR[(JobRepository)]
     W2 -. status, checkpoint .-> JR
     WN -. status, checkpoint .-> JR
-    JR -. tổng hợp trạng thái .-> M
+    JR -. status aggregation .-> M
 ~~~
 
-**Những điều không nên hiểu nhầm:**
+**Common misconceptions to avoid:**
 
-- `gridSize=16` là một thông số gợi ý cho việc phân vùng; không tự tạo 16 JVM hoặc bảo đảm 16 luồng xử lý đồng thời. `Partitioner` quyết định số partition trong map trả về.
-- `TaskExecutor` quyết định **bao nhiêu worker step có thể chạy đồng thời trong JVM**, chịu ảnh hưởng từ cấu hình pool/queue và các hạn chế khác.
-- `chunkSize` quyết định kích thước giao dịch/chunk ở **bên trong từng worker step**. Có 16 partition với `chunkSize=500` không có nghĩa sẽ commit 8.000 record một lần.
-- Mỗi partition có `StepExecution` riêng, nhưng **không đồng nghĩa** mỗi partition có toàn bộ tài nguyên riêng: mọi partition vẫn chia sẻ CPU, heap, mạng, disk, DB và các singleton ứng dụng.
-- Local partitioning thường sử dụng chung một `JobRepository`; nếu ứng dụng crash, tất cả worker thread đang hoạt động trong JVM đó đều chịu ảnh hưởng.
+- `gridSize=16` is a hint for partitioning; it does not create 16 JVMs or guarantee 16 concurrent threads. The `Partitioner` determines how many partitions are returned in the map.
+- `TaskExecutor` controls **how many worker steps can run concurrently within the JVM**, bounded by pool/queue configuration and other limits.
+- `chunkSize` controls the transaction/chunk size **inside each worker step**. Having 16 partitions with `chunkSize=500` does not mean 8,000 records commit as one transaction.
+- Each partition gets its own `StepExecution`, which **does not mean** each partition has isolated hardware resources: all partitions still share CPU, heap, network, disk, DB, and application singletons.
+- Local partitioning normally shares a single `JobRepository`; if the JVM crashes, every active worker thread inside that process is affected.
 
-### Những thành phần cần biết
+### Key Components to Know
 
-| Thành phần | Chức năng | Điều cần lưu ý |
+| Component | Purpose | What to watch out for |
 |---|---|---|
-| `PartitionStep` / manager step | Quản lý partition và trạng thái | Phải quan sát cả manager lẫn worker executions |
-| `Partitioner` | Sinh tên partition và `ExecutionContext` | Ranh giới phải ổn định, đúng và không chồng lấn |
-| `TaskExecutorPartitionHandler` | Chạy worker step cục bộ bằng `TaskExecutor` | Không tạo worker trên máy khác |
-| `StepExecution` | Trạng thái và số đếm của một partition | Có thể restart tùy chính sách step/job |
-| `ExecutionContext` | Lưu tham số phân vùng và checkpoint | Hợp đồng key/serializer phải ổn định qua restart |
-| `@StepScope` | Tạo bean theo ngữ cảnh step execution | Tránh chia sẻ state reader/writer không thread-safe |
-| `JobRepository` | Lưu metadata thực thi | Tăng số partition/chunk có thể tăng tải DB metadata |
+| `PartitionStep` / manager step | Manages partitions and status | Monitor both manager and worker executions |
+| `Partitioner` | Produces partition names and `ExecutionContext`s | Boundaries must be stable, accurate, and non-overlapping |
+| `TaskExecutorPartitionHandler` | Executes worker steps locally via `TaskExecutor` | Does not spawn workers on other machines |
+| `StepExecution` | Status and counters for a single partition | Restartable depending on step/job policy |
+| `ExecutionContext` | Stores partition parameters and checkpoints | Key contract and serialization must remain compatible across restarts |
+| `@StepScope` | Instantiates beans per step execution | Prevents sharing non-thread-safe reader/writer state |
+| `JobRepository` | Persists execution metadata | More partitions/chunks can increase metadata DB load |
 
-## 3. Ma trận so sánh các lựa chọn scaling
+## 3. Scaling Options Comparison Matrix
 
-| Cách xử lý | Đơn vị song song | Nơi chạy | Thích hợp khi | Chi phí/rủi ro chính |
+| Approach | Parallel unit | Where it runs | Best suited when | Primary cost / risk |
 |---|---|---|---|---|
-| **Single-thread step** | Một luồng/chunk tuần tự | Một JVM | Khối lượng nhỏ, logic thứ tự, baseline | Throughput bị giới hạn |
-| **Multi-threaded step** | Chunk song song của **cùng step execution** | Một JVM | Muốn song song chunk và các component xử lý được concurrency | Reader/writer thread safety, thứ tự đọc, restart phức tạp |
-| **Local partitioning** | **Nhiều StepExecution** theo dải dữ liệu | Một JVM, nhiều thread | Dataset chia độc lập; cần cô lập state/checkpoint theo partition | Khai thác giới hạn một node; manifest và resource contention |
-| **Parallel steps** | Các step khác nhau chạy song song | Một JVM hoặc mô hình triển khai tương ứng | Nhiều nhánh công việc độc lập trong flow | Phụ thuộc giữa step, tổng hợp kết quả |
-| **Remote partitioning** | Partition được giao cho worker process | Nhiều JVM/nút | Một node không đủ tài nguyên hoặc cần scale ngang | Messaging, ownership, network, version/contract, quan sát phân tán |
-| **Remote chunking** | Manager đọc và gửi chunk cho worker | Nhiều JVM/nút | Reader tập trung, processor/writer cần phân tán | Request/reply, redelivery, idempotency, manager bottleneck |
+| **Single-thread step** | One thread/chunk sequentially | One JVM | Small volume, sequential logic, baseline | Limited throughput |
+| **Multi-threaded step** | Concurrent chunks of the **same step execution** | One JVM | Want chunk concurrency and components are concurrency-safe | Reader/writer thread safety, read ordering, complex restarts |
+| **Local partitioning** | **Multiple StepExecutions** by data slice | One JVM, multiple threads | Dataset splits independently; need per-partition state/checkpoints | Single-node limit; manifest management and resource contention |
+| **Parallel steps** | Distinct steps running concurrently | One JVM or matching deployment model | Multiple independent branches in a flow | Step dependencies, result aggregation |
+| **Remote partitioning** | Partitions dispatched to worker processes | Multiple JVMs/nodes | One node lacks resources or horizontal scale is needed | Messaging, ownership, network, version/contracts, distributed observability |
+| **Remote chunking** | Manager reads and sends chunks to workers | Multiple JVMs/nodes | Centralized reader; processor/writer need distribution | Request/reply, redelivery, idempotency, manager bottleneck |
 
-**Câu hỏi phân biệt quan trọng:** nếu vấn đề là nhiều **nhánh business flow**, nghĩ tới *parallel steps*. Nếu đó là **một loại step áp dụng cho nhiều tập dữ liệu độc lập**, nghĩ tới *partitioning*. Nếu công việc phải phân tán qua nhiều máy, cân nhắc *remote partitioning*; local partitioning không vượt qua giới hạn tài nguyên của một JVM.
+**Key distinguishing question:** if the problem involves multiple **business flow branches**, think *parallel steps*. If it is **one step type applied across multiple independent data subsets**, think *partitioning*. If work must span multiple machines, evaluate *remote partitioning*; local partitioning cannot exceed one JVM's resource limits.
 
-### 3.1. Local partitioning so với multi-threaded step
+### 3.1. Local Partitioning vs. Multi-Threaded Step
 
-Cả hai có thể dùng `TaskExecutor` nhưng trạng thái xử lý khác nhau:
+Both can use a `TaskExecutor`, but their execution state differs:
 
-- **Multi-threaded step:** các chunk cùng thuộc một step logic và có thể dùng chung reader/processor/writer tùy cấu hình. Phải xác minh khả năng thread-safe của từng component và semantics của checkpoint trong môi trường nhiều luồng.
-- **Local partitioning:** mỗi partition có `StepExecution` và context riêng; với bean `@StepScope` đúng cách, reader/writer có state riêng cho từng worker step. Đây là ưu thế khi reader là dạng cursor/paging theo từng dải dữ liệu.
+- **Multi-threaded step:** chunks belong to a single logical step and may share the reader/processor/writer depending on configuration. You must verify thread safety of every component and checkpoint semantics under concurrency.
+- **Local partitioning:** each partition has its own `StepExecution` and context; with properly `@StepScope`d beans, each worker step gets isolated reader/writer state. This is a major advantage for cursor/paging readers scoped to a data range.
 
-Local partitioning vẫn cần kiểm tra **shared singleton**, static cache, DB connection pool, transaction isolation và bảng kết quả chung. Partition không tạo một JVM độc lập để bảo vệ khỏi race condition.
+Local partitioning still requires auditing **shared singletons**, static caches, DB connection pools, transaction isolation, and shared target tables. Partitions do not create separate JVMs to shield against race conditions.
 
-### 3.2. Local partitioning so với remote partitioning
+### 3.2. Local Partitioning vs. Remote Partitioning
 
-Hai mô hình thường dùng chung ý tưởng `Partitioner`, `StepExecution` và ranh giới dữ liệu. Khác biệt cốt lõi:
+Both models share the `Partitioner`, `StepExecution`, and data-boundary concepts. Core differences:
 
-| Tiêu chí | Local | Remote |
+| Criterion | Local | Remote |
 |---|---|---|
-| Vị trí worker | Thread cùng JVM | Tiến trình hoặc máy khác |
-| Truyền công việc | Điều phối trong process | Cần hạ tầng giao tiếp/transport được cấu hình |
-| Network giữa manager/worker | Không cần broker cho điều phối nội bộ | Thường có message/broker hoặc transport tương ứng |
-| Giới hạn scale | CPU, RAM, I/O của node | Cụm worker và tài nguyên downstream |
-| Khi JVM crash | Mọi partition đang chạy đều bị ảnh hưởng | Worker khác có thể tiếp tục, tùy thiết kế |
-| Độ phức tạp vận hành | Thấp hơn | Cao hơn: routing, retry, DLQ, version contract, scaling |
+| Worker location | Threads in the same JVM | Separate processes or hosts |
+| Work dispatch | In-process coordination | Requires configured messaging/transport infrastructure |
+| Network between manager/worker | No broker needed for internal dispatch | Typically requires messaging/broker or corresponding transport |
+| Scaling ceiling | Node CPU, RAM, I/O | Worker cluster and downstream resources |
+| On JVM crash | All in-flight partitions are impacted | Other workers may keep running depending on design |
+| Operational complexity | Lower | Higher: routing, retries, DLQs, version contracts, scaling |
 
-Đừng xem remote partitioning là bước nâng cấp bắt buộc chỉ vì dữ liệu có hàng triệu dòng. Nếu DB là nút thắt, tăng số JVM chỉ tăng cạnh tranh connection và lock.
+Do not treat remote partitioning as a mandatory upgrade just because data reaches millions of rows. If the DB is the bottleneck, adding JVMs only intensifies connection and lock contention.
 
-## 4. Cây quyết định chọn local partitioning
+## 4. Decision Tree for Choosing Local Partitioning
 
 ~~~mermaid
 flowchart TD
-    A[Job hiện tại chưa đạt SLA] --> B{Đã đo bottleneck?}
-    B -->|Chưa| BASE[Đo baseline CPU, I/O, DB, wait, throughput]
+    A[Current job misses SLA] --> B{Bottleneck measured?}
+    B -->|No| BASE[Measure baseline CPU, I/O, DB, waits, throughput]
     BASE --> B
-    B -->|Rồi| C{Đầu vào chia độc lập được?}
-    C -->|Không| ALT[Giữ tuần tự hoặc thiết kế lại data dependency]
-    C -->|Có| D{Một JVM còn tài nguyên thực?}
-    D -->|Không| E{Nguồn downstream còn khả năng scale?}
-    E -->|Không| TUNE[Tối ưu SQL, pool, I/O, truy vấn, downstream]
-    E -->|Có| REM[Đánh giá remote partitioning / nhiều node]
-    D -->|Có| F{Cần trạng thái/checkpoint theo phần dữ liệu?}
-    F -->|Có| LOC[Thử local partitioning]
-    F -->|Không| MT[So sánh multi-threaded step và local partitioning]
-    LOC --> BENCH[Benchmark 1, 2, 4, 8 worker và đối soát]
+    B -->|Yes| C{Input splittable independently?}
+    C -->|No| ALT[Keep sequential or redesign data dependency]
+    C -->|Yes| D{Single JVM has spare resources?}
+    D -->|No| E{Downstream still scalable?}
+    E -->|No| TUNE[Optimize SQL, pools, I/O, queries, downstream]
+    E -->|Yes| REM[Evaluate remote partitioning / multi-node]
+    D -->|Yes| F{Need per-slice state/checkpoint?}
+    F -->|Yes| LOC[Try local partitioning]
+    F -->|No| MT[Compare multi-threaded step and local partitioning]
+    LOC --> BENCH[Benchmark 1, 2, 4, 8 workers and reconcile]
     MT --> BENCH
-    BENCH --> G{Throughput tăng và dữ liệu đúng?}
-    G -->|Có| GO[Rollout tăng tải có kiểm soát]
-    G -->|Không| REVISIT[Xem lại chia dải, skew và tài nguyên]
+    BENCH --> G{Throughput up and data correct?}
+    G -->|Yes| GO[Controlled concurrency rollout]
+    G -->|No| REVISIT[Review slicing, skew, and resources]
 ~~~
 
-Cây quyết định không thay thế benchmark. Nó chỉ giúp giảm số phương án phải thử và buộc nhóm trả lời **tại sao** muốn tăng concurrency.
+The decision tree does not replace benchmarking. It simply narrows the candidate approaches and forces the team to articulate **why** concurrency is being added.
 
-## 5. Điều kiện tiên quyết: partition độc lập và bao phủ đủ dữ liệu
+## 5. Prerequisite: Independent and Complete Partitions
 
-Partitioning an toàn phụ thuộc vào cách chia dữ liệu hơn là số thread. Mỗi business item phải được xử lý **đúng phạm vi dự kiến**, có thể khôi phục và có khóa nhận diện.
+Safe partitioning depends more on how you split the data than on thread count. Every business item must be processed **within its exact intended range**, recoverably, and with a clear identifying key.
 
-### 5.1. Phép kiểm tra đúng của một tập partition
+### 5.1. Correctness Check for a Partition Set
 
-Gọi `I` là tập business key trong một snapshot logic cố định và `P_i` là tập khóa của partition thứ `i`. Với xử lý một-vào-một, phân vùng lý tưởng có:
+Let `I` be the set of business keys in a fixed logical snapshot and `P_i` be the key set of partition `i`. For one-to-one processing, an ideal partitioning satisfies:
 
 ~~~text
-Union(P_i) = I                         # Không thiếu dữ liệu
-Intersection(P_i, P_j) = empty (i != j) # Không chồng lấn dữ liệu
-Mỗi partition có tên và phạm vi ổn định qua restart
+Union(P_i) = I                         # No missing data
+Intersection(P_i, P_j) = empty (i != j) # No overlapping data
+Each partition keeps a stable name and range across restarts
 ~~~
 
-Nếu một record được chủ động sao chép sang nhiều partition để phục vụ tính toán, cần **quy tắc kết hợp kết quả** khác; không áp dụng máy móc bất biến “mỗi key xuất hiện một lần”.
+If a record is intentionally replicated across multiple partitions for computation, you need a different **result-merging rule**; do not blindly apply the "each key appears once" invariant.
 
-### 5.2. Các chiến lược chia đầu vào
+### 5.2. Input Splitting Strategies
 
-| Chiến lược | Khi phù hợp | Điểm phải kiểm tra |
+| Strategy | When suitable | What to verify |
 |---|---|---|
-| **Range theo ID hoặc thời gian** | Dữ liệu có khóa có thể sắp xếp, range scan nhanh | Dải thưa/dày gây skew; cutoff và ranh giới inclusive/exclusive |
-| **Hash/modulo theo business key** | Khóa phân bố đều, không cần thứ tự | Index/SQL có hỗ trợ, modulo ổn định qua restart |
-| **Danh sách file/object shard** | Input gồm nhiều file độc lập | File immutable, version/ETag, không đọc hai lần một file |
-| **Tenant/merchant/region** | Có boundary nghiệp vụ rõ | Tenant lớn tạo partition quá tải; cần phân biệt quyền truy cập |
-| **Manifest theo khối lượng ước lượng** | Dữ liệu lệch mạnh, cần cân bằng partition | Cần snapshot/manifest bền vững và có thể tạo lại |
+| **Range by ID or timestamp** | Orderable keys with fast range scans | Sparse/dense ranges cause skew; cutoffs and inclusive/exclusive bounds |
+| **Hash/modulo on business key** | Uniform key distribution, order not needed | Index/SQL support, modulo stability across restarts |
+| **List of files/object shards** | Input consists of independent files | Immutable files, version/ETag checks, never read a file twice |
+| **Tenant/merchant/region** | Clear business boundaries | Huge tenants create overloaded partitions; access isolation |
+| **Estimated-volume manifest** | Heavily skewed data needing balanced partitions | Requires durable, reproducible snapshot/manifest |
 
-Một câu SQL dùng dải nửa mở cho input đã chốt:
+A SQL query using half-open intervals on a frozen input:
 
 ~~~sql
 SELECT id, amount, merchant_id
@@ -179,7 +179,7 @@ WHERE batch_id = :batch_id
 ORDER BY id;
 ~~~
 
-Ví dụ phân vùng:
+Example ranges:
 
 ~~~text
 partition-000: [0,       1_000_000)
@@ -188,31 +188,31 @@ partition-002: [2_000_000, 3_000_000)
 ...
 ~~~
 
-Dấu `[a,b)` có nghĩa `a` được tính, `b` không được tính. Dùng nửa mở giúp hai partition liền kề không cùng đọc một ID ranh giới. Các dải chỉ là ví dụ; production phải tính từ khóa thực và bảo đảm không mất record nằm ngoài dải.
+The `[a,b)` notation means `a` is included and `b` is excluded. Using half-open ranges prevents adjacent partitions from both reading a boundary ID. These ranges are illustrative; production must compute from actual keys and guarantee no records fall outside all ranges.
 
-**Cần giữ snapshot:** nếu bảng nguồn vẫn thêm/sửa/xóa record trong lúc worker xử lý, hai worker có thể nhìn các trạng thái khác nhau. `batch_id`, snapshot table hoặc high-water mark cố định giúp tránh đọc thiếu/đọc lại khi restart. Với paging reader, sort key nên **duy nhất và ổn định**.
+**Snapshot stability is required:** if the source table is still receiving inserts, updates, or deletes while workers run, two workers can see inconsistent state. A fixed `batch_id`, snapshot table, or high-water mark prevents missing or duplicated reads on restart. For paging readers, the sort key must be **unique and stable**.
 
-### 5.3. Data skew làm hỏng giả định chia đều
+### 5.3. Data Skew Breaks Equal-Range Assumptions
 
-Chia 16 dải ID có chiều dài bằng nhau không có nghĩa 16 dải có khối lượng xử lý bằng nhau. Ví dụ một dải có 70% record, các dải còn lại hầu như rỗng: tốc độ cả job bị giới hạn bởi **partition chậm nhất**.
+Splitting into 16 equal-length ID ranges does not mean the 16 ranges carry equal processing work. For example, if one range holds 70% of records while others are nearly empty, overall job runtime is dictated by the **slowest partition**.
 
-Khắc phục bằng cách:
+Mitigations:
 
-1. Thống kê mật độ record/chi phí xử lý theo dải trước khi chia.
-2. Chia thành **nhiều partition logic hơn số worker chạy đồng thời**, ví dụ 32–64 partition với 4–8 thread, để queue có cơ hội cân bằng tải.
-3. Dùng manifest có các dải theo **số record hoặc work cost ước lượng**, không chỉ chia đều ID space.
-4. Với tenant cực lớn, cho phép chia tiếp tenant thành nhóm con theo khóa thứ hai nếu nghiệp vụ cho phép.
-5. Đo `p50/p95/max partition duration` và throughput theo partition; không chỉ dùng số partition đã hoàn tất.
+1. Profile record density and per-range processing cost before splitting.
+2. Create **more logical partitions than concurrent workers**, e.g. 32–64 partitions for 4–8 threads, so the work queue can balance load dynamically.
+3. Build manifests sized by **record count or estimated work cost**, rather than uniform ID-space width.
+4. For oversized tenants, allow sub-partitioning a tenant by a secondary key if business semantics permit.
+5. Track `p50/p95/max partition duration` and per-partition throughput, not just completed partition count.
 
-Số partition quá lớn cũng có giá: nhiều `StepExecution` hơn, metadata/transaction overhead và thời gian khởi tạo context lớn hơn.
+Too many partitions carry overhead too: more `StepExecution` rows, metadata/transaction writes, and context initialization time.
 
-## 6. Cấu hình Spring Batch: ví dụ local partitioning
+## 6. Spring Batch Configuration: Local Partitioning Example
 
-Ví dụ dưới đây minh họa **Spring Batch theo phong cách builder ở các phiên bản hiện đại**, sử dụng JDBC và `TaskExecutor`. Các lớp domain, store manifest và writer là thành phần **ứng dụng phải tự xây dựng**; tên property, kiểu exception hoặc bean wiring có thể được điều chỉnh theo phiên bản Spring Batch dự án đang dùng.
+The example below illustrates **modern builder-style Spring Batch** with JDBC and a `TaskExecutor`. Domain classes, the manifest store, and writers are **application-supplied components**; property names, exception types, and bean wiring may vary with your Spring Batch version.
 
-### 6.1. Tạo một partition manifest cố định
+### 6.1. Creating a Fixed Partition Manifest
 
-Một manifest được lưu theo `batchId` chứa các tên và dải khóa đã chốt:
+A manifest persisted by `batchId` holds fixed partition names and key ranges:
 
 ~~~text
 batchId=invoice-2026-11-26
@@ -222,7 +222,7 @@ partition-002: fromInclusive=500000,  toExclusive=750000
 partition-003: fromInclusive=750000,  toExclusive=1000000
 ~~~
 
-`Partitioner` lấy manifest và chuyển thành `ExecutionContext`:
+The `Partitioner` reads the manifest and builds `ExecutionContext` entries:
 
 ~~~java
 import org.springframework.batch.core.partition.support.Partitioner;
@@ -231,7 +231,7 @@ import org.springframework.batch.item.ExecutionContext;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-// PartitionRange và PartitionManifestStore là abstraction của ứng dụng.
+// PartitionRange and PartitionManifestStore are application abstractions.
 public final class ManifestPartitioner implements Partitioner {
     private final PartitionManifestStore manifestStore;
     private final String batchId;
@@ -246,7 +246,7 @@ public final class ManifestPartitioner implements Partitioner {
     public Map<String, ExecutionContext> partition(int gridSize) {
         Map<String, ExecutionContext> partitions = new LinkedHashMap<>();
 
-        // Manifest bất biến, được chốt trước khi bắt đầu JobInstance.
+        // Immutable manifest finalized before starting the JobInstance.
         for (PartitionRange r : manifestStore.loadRanges(batchId)) {
             ExecutionContext context = new ExecutionContext();
             context.putString("batchId", batchId);
@@ -262,9 +262,9 @@ public final class ManifestPartitioner implements Partitioner {
 }
 ~~~
 
-Trong ví dụ này, số partition được **manifest định trước**; tham số `gridSize` không dùng để tính lại ranh giới. Đó là lựa chọn có chủ ý nhằm giữ tên/phạm vi ổn định khi restart. Nếu ứng dụng muốn tự sinh partition theo `gridSize`, nó phải lưu hoặc tái tạo **cùng bản đồ partition cho cùng job logic**.
+In this example, the partition count is **predetermined by the manifest**; `gridSize` is not used to recompute boundaries. That is deliberate so partition names and ranges remain stable on restart. If an application derives partitions dynamically from `gridSize`, it must persist or deterministically recreate the **exact same partition map for the same logical job**.
 
-### 6.2. Cấu hình manager và worker step
+### 6.2. Configuring the Manager and Worker Steps
 
 ~~~java
 @Bean
@@ -310,13 +310,13 @@ public Step localPartitionManager(
 }
 ~~~
 
-Ở đây `gridSize(16)` là gợi ý; nếu manifest thực tế có 32 partition, map của `ManifestPartitioner` chứa 32 phần. Executor cấu hình tối đa **4 worker task chạy đồng thời** trong ví dụ, phần còn lại chờ queue. Không nên xem `gridSize` như số thread và không đặt `maxPoolSize` bằng số record.
+Here `gridSize(16)` is a hint; if the actual manifest contains 32 partitions, `ManifestPartitioner`'s map returns 32 entries. The executor allows at most **4 concurrent worker tasks** in this example while the remaining partitions wait in the queue. Do not treat `gridSize` as thread count, and never set `maxPoolSize` equal to the record count.
 
-`ThreadPoolTaskExecutor`, `StepBuilder`, `JobRepository`, `PlatformTransactionManager`, `ItemReader`, `ItemProcessor` và `ItemWriter` cần import từ Spring Framework/Spring Batch phù hợp. Mẫu trên tập trung vào việc nối manager/worker; phần tạo `ManifestPartitioner` theo `JobParameters`, khai báo domain, writer và giao dịch phải được hoàn thiện trong ứng dụng.
+`ThreadPoolTaskExecutor`, `StepBuilder`, `JobRepository`, `PlatformTransactionManager`, `ItemReader`, `ItemProcessor`, and `ItemWriter` require the corresponding Spring Framework/Spring Batch imports. The snippet focuses on manager/worker wiring; building `ManifestPartitioner` from `JobParameters`, domain classes, writers, and transaction setup must be completed in the application.
 
-### 6.3. Reader phải lấy đúng context của partition
+### 6.3. Reader Must Bind to Its Partition Context
 
-Với worker step, reader có thể sử dụng late binding:
+Inside the worker step, the reader can use late binding:
 
 ~~~java
 @Bean
@@ -352,20 +352,20 @@ public JdbcPagingItemReader<SourceRow> partitionReader(
 }
 ~~~
 
-Đây là **mẫu cấu hình JDBC/PostgreSQL**; import lớp query provider, `Order` và builder theo version thực tế. `@StepScope` giúp bean nhận đúng `stepExecutionContext` khi worker step chạy, tạo state reader theo partition thay vì tái sử dụng một cursor duy nhất trên nhiều thread. `SourceRow` là domain type của ứng dụng. Đảm bảo cột `id` là sort key duy nhất, phạm vi không overlap và dữ liệu snapshot bất biến trong lúc job/restart.
+This is a **JDBC/PostgreSQL configuration pattern**; import the query provider, `Order`, and builder classes matching your version. `@StepScope` ensures the bean receives the partition's `stepExecutionContext` when the worker step runs, creating isolated reader state per partition instead of reusing one cursor across threads. `SourceRow` is an application domain type. Ensure `id` is a unique sort key, ranges do not overlap, and snapshot data remains immutable across the job and any restarts.
 
-Một reader dùng checkpoint state cần tên ổn định (ở đây `invoicePartitionReader`), và phải được kiểm thử khi restart. Nếu thay tên bean/reader hoặc cấu trúc `ExecutionContext` giữa các release, checkpoint cũ có thể không còn tương thích.
+A stateful checkpointing reader needs a stable name (here `invoicePartitionReader`) and must be tested across restarts. Changing the bean/reader name or `ExecutionContext` structure across releases can break compatibility with existing checkpoints.
 
-## 7. `gridSize`, executor, chunk size và pool: bốn núm chỉnh khác nhau
+## 7. `gridSize`, Executor, Chunk Size, and Pool: Four Different Knobs
 
-| Cấu hình | Điều khiển | Sai lầm thường gặp |
+| Setting | Controls | Common mistake |
 |---|---|---|
-| `gridSize` / manifest | Số phần việc logic hoặc gợi ý cho `Partitioner` | Nghĩ rằng đó là số luồng hoặc số process |
-| `TaskExecutor` core/max/queue | Số worker step có thể chạy đồng thời trong một JVM | Dồn quá nhiều task gây quá tải CPU/RAM |
-| `chunkSize` | Số item trong một chunk transaction | Tăng quá lớn khiến rollback/retry đắt và heap tăng |
-| JDBC/API connection pool | Số kết nối/tác vụ I/O phục vụ worker | Cho nhiều thread hơn tổng tài nguyên DB/downstream |
+| `gridSize` / manifest | Logical work slices or hint to `Partitioner` | Thinking it sets thread count or process count |
+| `TaskExecutor` core/max/queue | Concurrent worker steps in one JVM | Submitting too many concurrent tasks and overloading CPU/RAM |
+| `chunkSize` | Items per chunk transaction | Setting it too large, raising rollback/retry cost and heap usage |
+| JDBC/API connection pool | Connections/I/O slots serving workers | Running more threads than DB/downstream capacity |
 
-Một cách ước lượng ban đầu:
+A rough initial estimation:
 
 ~~~text
 activePartitions <= availableExecutorThreads
@@ -377,108 +377,108 @@ memoryHeadroom >
     + JVM/GC/application overhead
 ~~~
 
-Đây là **bất đẳng thức vận hành sơ bộ**, không phải giới hạn do Spring Batch tự tính. Nhiều writer có thể giữ buffer, batch statement hoặc session riêng; mỗi partition có thể sử dụng nhiều connection trong một transaction phức tạp. Đo heap và connection thực tế mới biết giới hạn.
+This is a **preliminary operational inequality**, not a limit enforced by Spring Batch. Many writers hold internal buffers, batch statements, or dedicated sessions; a single partition may also acquire multiple connections within a complex transaction. Measuring live heap and connections is the only way to know true bounds.
 
-### Ví dụ chọn concurrency
+### Concurrency Sizing Example
 
-Giả sử:
+Suppose:
 
-- JVM chạy trên một node **8 vCPU**.
-- Database có pool giới hạn **24 connection** cho ứng dụng, trong đó các thành phần khác cần giữ khoảng **8 connection**.
-- Mỗi worker partition thường giữ **1–2 connection** tại cùng thời điểm tùy implementation.
-- Mục tiêu là xử lý 16–32 partition logic.
+- The JVM runs on an **8-vCPU** node.
+- The database pool is capped at **24 connections** for this application, of which other components need roughly **8 connections**.
+- Each worker partition typically holds **1–2 connections** simultaneously depending on implementation.
+- The goal is to process 16–32 logical partitions.
 
-Khoảng dư DB cho worker là `24 - 8 = 16` connection. Nếu worker có thể dùng 2 connection đồng thời thì giới hạn sơ bộ do DB là `16 / 2 = 8` worker. Nhưng 8 vCPU không có nghĩa luôn nên chạy 8 worker; bắt đầu từ **4 worker**, benchmark 2 → 4 → 8 và kiểm tra cả CPU, GC, pool wait, DB locks, throughput, latency.
+Available DB headroom for workers is `24 - 8 = 16` connections. If a worker can hold 2 connections at once, the preliminary DB ceiling is `16 / 2 = 8` workers. Yet 8 vCPUs does not automatically mean running 8 workers is optimal; start at **4 workers**, benchmark 2 → 4 → 8, and inspect CPU, GC, pool wait, DB locks, throughput, and latency.
 
-Nên dùng **partition count lớn hơn concurrency** một mức hợp lý khi thời gian xử lý từng partition khác nhau. Ví dụ 32 partition, 4 thread cho phép worker rảnh tiếp tục lấy partition kế tiếp mà không phải chờ partition dài nhất ngay từ đầu.
+Use a **partition count moderately larger than concurrency** when partition durations vary. For instance, 32 partitions with 4 threads let idle workers pick up the next partition instead of stalling behind the longest partition right away.
 
-### 7.1. Chọn chunk size
+### 7.1. Choosing Chunk Size
 
-Giả sử mỗi partition có reader/write riêng, `chunkSize=500` nghĩa là một worker xử lý 500 item trong mỗi chunk transaction theo cấu hình. Tăng lên 5.000 có thể giảm số commit và tăng throughput **nếu** writer/broker/DB phù hợp, nhưng cũng làm:
+Assuming each partition has its own reader/writer, `chunkSize=500` means a worker processes 500 items per configured chunk transaction. Increasing to 5,000 can reduce commit frequency and raise throughput **if** the writer, broker, or DB handles it well, but it also:
 
-- Dùng thêm RAM cho item/buffer.
-- Tăng thời gian giữ transaction và khả năng tranh chấp lock.
-- Tăng chi phí làm lại chunk khi transaction rollback.
-- Kéo dài thời gian dừng có kiểm soát hoặc checkpoint.
+- Consumes more RAM for items and buffers.
+- Extends transaction duration and lock contention risk.
+- Increases rework cost when a chunk transaction rolls back.
+- Lengthens graceful shutdown or checkpoint intervals.
 
-Hãy tune `chunkSize` và worker concurrency theo từng trục trong một phép thử có kiểm soát; tránh thay cả hai rồi không biết nguyên nhân tăng/giảm hiệu năng.
+Tune `chunkSize` and worker concurrency along one axis at a time in controlled runs; avoid changing both at once and losing attribution.
 
-## 8. Ước lượng lợi ích và điểm dừng scale
+## 8. Estimating Gains and Scaling Limits
 
-Local partitioning tăng tốc phần **có thể xử lý song song**. Phần cố định như mở kết nối, sinh manifest, tổng hợp trạng thái, I/O đã bão hòa hoặc bước tuần tự vẫn còn đó.
+Local partitioning accelerates only the **parallelizable portion** of the work. Fixed costs—opening connections, generating the manifest, aggregating status, saturated I/O, or sequential steps—remain.
 
-Một cách ước lượng theo định luật Amdahl:
+An Amdahl's law estimate:
 
 ~~~text
 Speedup(N) <= 1 / (s + (1 - s) / N)
 
-s = phần thời gian phải xử lý tuần tự (0 <= s <= 1)
-N = số worker có thể chạy song song hiệu quả
+s = sequential fraction of time (0 <= s <= 1)
+N = number of effectively parallel workers
 ~~~
 
-Nếu `s=0.15`, trần tăng tốc lý thuyết với 4 worker:
+If `s=0.15`, the theoretical speedup ceiling with 4 workers is:
 
 ~~~text
-1 / (0.15 + 0.85 / 4) ≈ 2.76 lần
+1 / (0.15 + 0.85 / 4) ≈ 2.76x
 ~~~
 
-Với 8 worker:
+With 8 workers:
 
 ~~~text
-1 / (0.15 + 0.85 / 8) ≈ 3.90 lần
+1 / (0.15 + 0.85 / 8) ≈ 3.90x
 ~~~
 
-Đây là **giới hạn minh họa**, chưa tính lock contention, network, GC, data skew, metadata commits và external API rate limit. Trong thực tế, `speedup(N)` có thể thấp hơn nhiều hoặc giảm khi tăng N.
+This is an **illustrative bound**, excluding lock contention, network latency, GC, data skew, metadata commits, and external API rate limits. In reality, `speedup(N)` can be much lower or even regress as `N` increases.
 
-### Bảng benchmark giả định
+### Hypothetical Benchmark Table
 
-| Worker đồng thời | Thời gian xử lý cùng snapshot 2 triệu bản ghi | Throughput trung bình | Nhận xét |
+| Concurrent workers | Time on same 2M-record snapshot | Average throughput | Observation |
 |---:|---:|---:|---|
-| 1 | 80 phút | ~417 record/giây | Baseline |
-| 2 | 44 phút | ~758 record/giây | Tăng tốt |
-| 4 | 27 phút | ~1.235 record/giây | Có lợi |
-| 8 | 25 phút | ~1.333 record/giây | Lợi ích tăng ít |
-| 12 | 31 phút | ~1.075 record/giây | Có thể đã tranh chấp DB/GC |
+| 1 | 80 min | ~417 records/s | Baseline |
+| 2 | 44 min | ~758 records/s | Strong gain |
+| 4 | 27 min | ~1,235 records/s | Beneficial |
+| 8 | 25 min | ~1,333 records/s | Diminishing returns |
+| 12 | 31 min | ~1,075 records/s | Likely DB/GC contention |
 
-**Tất cả số trên là ví dụ giả định**, không phải benchmark Spring Batch chung. Nếu đường cong thử nghiệm thực tế giống như vậy, 4 worker có thể là lựa chọn tốt hơn 8–12 worker nhờ ít tài nguyên, độ trễ ổn định và headroom cho tải khác.
+**All numbers above are hypothetical examples**, not a generic Spring Batch benchmark. If a real test curve looks like this, 4 workers may outperform 8–12 workers overall thanks to lower resource draw, steadier latency, and headroom for co-located workloads.
 
-### Chi phí không nên bỏ qua
+### Overhead Not to Overlook
 
-Đối với 64 partition nhưng chỉ 4 worker, số lần ghi metadata và tạo `StepExecution` nhiều hơn so với 4 partition. Nếu partition quá nhỏ, phần tạo/dispatch/commit có thể chiếm tỷ trọng đáng kể. Nếu quá lớn, một partition chậm làm ảnh hưởng thời gian kết thúc toàn job. Chọn granularity từ đo đạc `partitionDuration` và `partitionSkewRatio`, không áp dụng công thức “partition = CPU × 10” cho mọi hệ thống.
+With 64 partitions on 4 workers, metadata writes and `StepExecution` creations are much higher than with 4 partitions. If partitions are too tiny, setup/dispatch/commit overhead becomes significant. If too huge, one slow partition dictates total job finish time. Pick granularity from measured `partitionDuration` and `partitionSkewRatio`, not a blanket rule like `partitions = CPU × 10`.
 
-## 9. Thread safety và trạng thái khi chạy nhiều partition
+## 9. Thread Safety and State Across Concurrent Partitions
 
-**Tạo nhiều `StepExecution` không bảo đảm mọi bean đều cô lập.** Một bean singleton có state mutable vẫn có thể được các worker sử dụng đồng thời.
+**Creating multiple `StepExecution`s does not guarantee every bean is isolated.** A singleton bean holding mutable state can still be accessed concurrently by multiple workers.
 
-| Loại thành phần | Rủi ro | Khuyến nghị |
+| Component type | Risk | Recommendation |
 |---|---|---|
-| Stateful `ItemReader` | Cùng cursor hoặc chỉ số đọc bị truy cập đồng thời | Bean `@StepScope` riêng theo partition và bounds từ context |
-| Stateful `ItemProcessor` | Dùng chung map/cache/counter mutable | Pure function hoặc state theo StepScope, không mutable global |
-| `ItemWriter` | Buffer/số thứ tự/connection shared không an toàn | Writer phù hợp cho concurrency, transaction rõ ràng |
-| `JobScope` bean | State có thể được chia sẻ giữa worker steps | Chỉ dùng cho cấu hình hoặc state thread-safe |
-| `static` cache/singleton | Rò rỉ trạng thái giữa partition và giữa job | Tránh state mutable không được đồng bộ |
-| External API client | Rate limit, connection contention, non-idempotent call | Pool/rate limit chung, idempotency key và retry bounded |
-| Aggregation table | Cùng key bị nhiều partition update | Phân vùng theo business key hoặc dùng lock/atomic update phù hợp |
+| Stateful `ItemReader` | Shared cursor or index accessed concurrently | Partition-scoped `@StepScope` bean with bounds from context |
+| Stateful `ItemProcessor` | Shared mutable map, cache, or counter | Pure functions or `@StepScope` state, no mutable globals |
+| `ItemWriter` | Unsafe shared buffer, sequence, or connection | Concurrency-safe writer with clear transaction scope |
+| `JobScope` bean | State can be shared across worker steps | Use only for configuration or thread-safe state |
+| `static` cache/singleton | State leaks across partitions and jobs | Avoid unsynchronized mutable state |
+| External API client | Rate limits, connection contention, non-idempotent calls | Shared pool/rate limiter, idempotency keys, bounded retries |
+| Aggregation table | Same key updated by multiple partitions | Partition by business key or use proper locking/atomic updates |
 
-### 9.1. Tách reader theo partition không giải quyết mọi race
+### 9.1. Per-Partition Readers Do Not Prevent Every Race
 
-Hai partition có reader riêng nhưng cùng xử lý một customer ID do manifest overlap vẫn có thể ghi trùng vào cùng bảng. Sự cố lúc đó là **partition boundary**, không chỉ thread safety. Hãy dùng ràng buộc duy nhất theo business key, validation của manifest và đối soát.
+Two partitions with separate readers that process the same customer ID due to an overlapping manifest can still write conflicting updates to the same table. That bug is a **partition boundary** issue, not just thread safety. Enforce unique constraints on business keys, manifest validation, and reconciliation.
 
-Nếu business logic cần cập nhật một aggregate chung, thiết kế theo khóa owner duy nhất hoặc tính partial results rồi giảm/tổng hợp sau. Một `ConcurrentHashMap` trong JVM có thể làm chương trình ít race hơn nhưng không tự giải quyết consistency khi job restart hoặc JVM crash.
+If business logic must update a shared aggregate, design around a single owner key or compute partial results first and reduce/aggregate afterward. An in-JVM `ConcurrentHashMap` may reduce races, yet it still cannot guarantee consistency across job restarts or JVM crashes.
 
-## 10. Restart, retry và bảo toàn tính đúng đắn
+## 10. Restart, Retry, and Correctness Preservation
 
-Local partitioning có ưu thế mỗi partition sở hữu `StepExecution` và `ExecutionContext`. Khi job thất bại rồi restart đúng `JobInstance`, framework có thể dùng metadata đã lưu để xác định các partition đã hoàn tất và các partition phải chạy tiếp, **phụ thuộc cấu hình restart/step và trạng thái thực tế**.
+Local partitioning benefits from giving each partition its own `StepExecution` and `ExecutionContext`. When a job fails and restarts with the same `JobInstance`, the framework can inspect stored metadata to determine which partitions already finished and which should resume, **depending on step/restart configuration and actual state**.
 
-Các bất biến cần giữ:
+Invariants to preserve:
 
-1. **Partition name và dữ liệu nguồn ổn định:** `partition-000` phải ứng với đúng tập input đã chốt, kể cả sau restart.
-2. **Checkpoint đúng ranh giới commit:** reader state, writer transaction và metadata có ngữ nghĩa phục hồi rõ ràng.
-3. **Không tiếp tục hai phiên bản cùng xử lý một partition vô ý:** một JVM cũ có thể chưa dừng khi bản mới chạy.
-4. **Writer idempotent:** nếu item bị đọc lại vì crash hoặc commit/reply lệch, không sinh side effect trùng.
-5. **Đối soát độc lập:** kiểm tra tập business key và giá trị nguồn/đích, không chỉ nhìn `BatchStatus.COMPLETED`.
+1. **Stable partition names and source slices:** `partition-000` must map to the exact same frozen input set, including across restarts.
+2. **Checkpoints aligned with commit boundaries:** reader state, writer transactions, and metadata share clear recovery semantics.
+3. **Never allow two instances to process the same partition unintentionally:** an old JVM might still be alive when a new run starts.
+4. **Idempotent writer:** if an item is re-read due to a crash or commit/reply mismatch, no duplicate side effects occur.
+5. **Independent reconciliation:** verify source and target business key sets and values rather than trusting `BatchStatus.COMPLETED` alone.
 
-### Tình huống lỗi thường gặp
+### Common Failure Scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -486,22 +486,22 @@ sequenceDiagram
     participant W as Worker partition-003
     participant D as Business DB
     participant R as JobRepository
-    P->>W: Chạy partition-003
-    W->>D: Ghi chunk 500 item
+    P->>W: Run partition-003
+    W->>D: Write 500-item chunk
     D-->>W: Commit
-    Note over W,R: JVM lỗi trước checkpoint phù hợp
-    P->>R: Restart cùng JobInstance
-    R-->>P: Trạng thái checkpoint đã lưu
-    P->>W: Chạy lại phần chưa xác nhận
-    W->>D: Ghi lại business key đã có
-    D-->>W: Idempotent/đối soát chặn trùng
+    Note over W,R: JVM fails before corresponding checkpoint
+    P->>R: Restart same JobInstance
+    R-->>P: Saved checkpoint state
+    P->>W: Rerun unconfirmed portion
+    W->>D: Rewrite existing business key
+    D-->>W: Idempotency/reconciliation blocks duplicates
 ~~~
 
-Nếu business DB và `JobRepository` cùng tham gia một transaction nhất quán, rủi ro commit lệch có thể được giảm; nếu ghi sang hệ thống khác hoặc gọi API, ranh giới transaction có thể khác. Không được tuyên bố exactly-once chỉ nhờ local partitioning.
+If the business DB and `JobRepository` share a single consistent transaction, split-commit risk decreases; if writing to another datastore or calling an external API, transaction boundaries differ. Never claim exactly-once semantics solely from local partitioning.
 
-### 10.1. Viết idempotent ở đích
+### 10.1. Idempotent Writes at the Destination
 
-Với một kết quả duy nhất theo ngày và invoice:
+For a unique result per date and invoice:
 
 ~~~sql
 CREATE TABLE invoice_result (
@@ -520,195 +520,195 @@ INSERT INTO invoice_result (
 ON CONFLICT (business_date, invoice_id) DO NOTHING;
 ~~~
 
-Mẫu PostgreSQL trên giúp tránh duplicate row nhưng **không đủ** nếu bản chạy lại cho cùng invoice ID tính ra `amount` hoặc `calculation_version` khác. Khi có conflict, ứng dụng nên kiểm tra kết quả cũ có tương đương hay không; nếu không, đưa vào báo cáo sai lệch thay vì bỏ qua âm thầm.
+The PostgreSQL pattern above prevents duplicate rows, but it is **insufficient** if a rerun for the same invoice ID computes a different `amount` or `calculation_version`. On conflict, the application should verify whether the existing result matches; if not, route it to a discrepancy report instead of silently ignoring it.
 
-### 10.2. Khi thay đổi partition count qua restart
+### 10.2. Changing Partition Count Across Restarts
 
-Một sai lầm nghiêm trọng là dựa vào `gridSize` để tính lại dải dữ liệu sau khi job chạy lỗi: lần đầu tạo 8 partition, lần restart cấu hình thành 16 partition với **tên/phạm vi đã đổi**. Các `StepExecution` lưu trong JobRepository có thể không còn tương ứng dữ liệu ban đầu.
+A serious mistake is letting `gridSize` recompute data ranges after a job failure: the initial run creates 8 partitions, and the restart configures 16 partitions with **changed names and boundaries**. Existing `StepExecution`s in `JobRepository` may no longer align with the original slices.
 
-Giải pháp là lưu manifest bất biến theo logical batch/job, giữ partition names, source snapshot ID và ranh giới. Khi muốn repartition, phải coi đó là **một quy trình migration/replay** có kiểm chứng dữ liệu, không tự ý đổi giữa restart.
+The fix is to persist an immutable manifest per logical batch/job, keeping partition names, source snapshot ID, and boundaries fixed. Whenever repartitioning is required, treat it as a **verified data migration/replay procedure**, never an ad-hoc change mid-restart.
 
-### 10.3. Các dấu hiệu phải điều tra trước khi restart
+### 10.3. Warning Signs to Investigate Before Restarting
 
-- Worker JVM cũ còn sống hoặc có job/step thực sự đang ghi.
-- Snapshot nguồn không còn tồn tại hoặc đã thay đổi.
-- Trạng thái `ExecutionContext` khác schema mà bản mới hiểu.
-- External side effect đã commit nhưng checkpoint không đồng bộ.
-- Manifest có partition mất tên, thiếu dải, overlap hoặc thay đổi thứ tự keyset.
-- Có kết quả đích nhưng các count trong StepExecution chưa xác nhận.
+- An old worker JVM is still alive or another job/step is actively writing.
+- The source snapshot no longer exists or has mutated.
+- Stored `ExecutionContext` schema differs from what the new build expects.
+- External side effects committed while checkpoints are out of sync.
+- The manifest has missing partition names, gaps, overlaps, or altered keyset ordering.
+- Destination rows exist whose counts are unconfirmed in `StepExecution`.
 
-Khi không xác định được ranh giới, cần **fencing và đối soát** trước khi replay; đừng tự tạo `run.id` mới để chạy lại toàn bộ batch.
+When boundaries are uncertain, apply **fencing and reconciliation** before replaying; never generate a fresh `run.id` to blindly rerun the whole batch.
 
-## 11. Vận hành và quan sát local partitioning
+## 11. Operating and Observing Local Partitioning
 
-Các metric nên gắn với **job/step/release** và có thể tổng hợp theo partition khi cần chẩn đoán. Tránh đưa business key hoặc ID có cardinality cao vào metric label.
+Metrics should be tagged by **job/step/release** and aggregatable by partition when diagnosing issues. Avoid high-cardinality business keys or IDs in metric labels.
 
-| Metric hoặc kiểm tra | Phản ánh | Cách dùng |
+| Metric or check | What it reflects | How to use it |
 |---|---|---|
-| Partition count theo `COMPLETED/FAILED/STARTED` | Tiến độ thực thi | Tìm partition treo hoặc thất bại |
-| `readCount`, `writeCount`, `filterCount`, skip/retry | Tình trạng từng StepExecution | Khoanh vùng dữ liệu lỗi |
-| Duration / max / p95 của partition | Skew và nút thắt chậm nhất | Điều chỉnh manifest granularity |
-| Active/queued executor tasks | Concurrency và queue | Phát hiện pool đầy/quá dài |
-| CPU, heap, GC pause | Giới hạn JVM | Tránh overparallelization |
-| JDBC active, idle, pending, lock wait | Giới hạn DB | Tối ưu SQL, pool và concurrency |
-| Rows/giây và latency chunk | Throughput thực | So sánh các mức parallelism |
-| Duplicate/missing/extra key | Đúng sai dữ liệu nghiệp vụ | Go/no-go độc lập với status |
-| JobRepository update latency | Chi phí metadata | Giảm partition quá nhỏ/commit overhead |
+| Partition count by `COMPLETED/FAILED/STARTED` | Execution progress | Spot stuck or failed partitions |
+| `readCount`, `writeCount`, `filterCount`, skip/retry | Per-`StepExecution` health | Isolate bad data slices |
+| Partition duration / max / p95 | Skew and slowest bottleneck | Tune manifest granularity |
+| Active/queued executor tasks | Concurrency and queue backlog | Detect full/overlong pools |
+| CPU, heap, GC pauses | JVM limits | Prevent over-parallelization |
+| JDBC active, idle, pending, lock waits | DB limits | Tune SQL, pool size, and concurrency |
+| Rows/sec and chunk latency | Actual throughput | Compare parallelism levels |
+| Duplicate/missing/extra keys | Business data correctness | Go/no-go independent of status |
+| `JobRepository` update latency | Metadata overhead | Avoid tiny partitions / excessive commits |
 
-### Những cảnh báo vận hành có ích
+### Useful Operational Alerts
 
-- Một partition có duration cao hơn nhiều so với các partition tương đương → **skew**.
-- Executor active luôn kịch trần nhưng CPU thấp, JDBC pool pending cao → **I/O/DB contention**.
-- CPU gần đầy, GC liên tục, throughput giảm khi tăng worker → **saturated JVM**.
-- Một partition lỗi lặp lại cùng business key → **lỗi dữ liệu hoặc range**, không nên retry vô hạn.
-- `BatchStatus.COMPLETED` nhưng output key set không khớp manifest → **lỗi nghiệp vụ** vẫn phải xử lý.
+- One partition takes far longer than peer partitions → **skew**.
+- Executor active threads stay maxed while CPU is low and JDBC pool pending is high → **I/O or DB contention**.
+- CPU near saturation, constant GC, and throughput drops when adding workers → **saturated JVM**.
+- One partition fails repeatedly on the same business key → **bad data or bad range**; do not retry infinitely.
+- `BatchStatus.COMPLETED` yet output key set disagrees with manifest → **business correctness failure** still needing action.
 
-## 12. Runbook triển khai có kiểm soát
+## 12. Controlled Rollout Runbook
 
-### Bước 1 — Đo baseline tuần tự
+### Step 1 — Measure the Sequential Baseline
 
-Trên một snapshot đại diện, ghi lại:
+On a representative snapshot, record:
 
-1. Tổng item, số item lọc/skip, số lượng output và checksum/tổng kiểm soát nghiệp vụ.
-2. Thời gian job, throughput theo phút, latency reader/processor/writer/chunk.
-3. CPU, heap, GC, I/O, JDBC active/wait, lock contention và giới hạn API.
-4. Kết quả khi gây retry và restart ở phiên bản tuần tự.
+1. Total items, filtered/skipped items, output count, and business checksums/control totals.
+2. Job duration, per-minute throughput, and reader/processor/writer/chunk latency.
+3. CPU, heap, GC, I/O, JDBC active/wait counts, lock contention, and API limits.
+4. Behavior when injecting retries and restarts in sequential mode.
 
-Nếu truy vấn reader chiếm 80% thời gian vì full table scan, việc thêm worker nhiều khả năng khiến DB tệ hơn. Tối ưu filter, index, partition pruning và query plan trước.
+If the reader query consumes 80% of runtime due to a full table scan, adding workers will likely make the DB worse. Optimize filters, indexes, partition pruning, and query plans first.
 
-### Bước 2 — Chốt partition manifest
+### Step 2 — Lock Down the Partition Manifest
 
-Chọn business key ổn định, snapshot/cutoff và chiến lược chia dải. Sinh manifest, kiểm tra tổng số record, intersection/gap, dải không rỗng và skew ước lượng. Giữ manifest đủ lâu để phục vụ restart.
+Choose a stable business key, snapshot/cutoff, and slicing strategy. Generate the manifest and validate total record count, zero overlaps/gaps, non-empty slices, and estimated skew. Retain the manifest long enough to support restarts.
 
-### Bước 3 — Cô lập state và giới hạn tài nguyên
+### Step 3 — Isolate State and Bound Resources
 
-Tạo worker step với `@StepScope` cho reader/writer stateful, kiểm tra shared services và transaction. Chọn `chunkSize` dựa trên baseline. Cấu hình `ThreadPoolTaskExecutor` với giới hạn thread/queue rõ ràng, đặt headroom cho DB connection pool và downstream.
+Configure the worker step with `@StepScope` for stateful readers/writers and audit shared services and transactions. Pick `chunkSize` from the baseline. Configure `ThreadPoolTaskExecutor` with explicit thread/queue bounds and leave headroom for the DB connection pool and downstream systems.
 
-### Bước 4 — Benchmark theo bậc
+### Step 4 — Step-Up Benchmarks
 
-Chạy **cùng snapshot** và cùng logic nghiệp vụ theo các mức 1 → 2 → 4 → 8 worker (tùy hạ tầng). Không tự đổi chunk size, SQL và số worker cùng lúc. Thu thập speedup, resource usage, partition skew và đối soát kết quả sau mỗi lần chạy.
+Run the **same snapshot** and identical business logic across 1 → 2 → 4 → 8 workers (as hardware allows). Do not change chunk size, SQL, and worker count simultaneously. Record speedup, resource usage, partition skew, and data reconciliation after every run.
 
-### Bước 5 — Kiểm tra lỗi và restart
+### Step 5 — Failure and Restart Verification
 
-Trên môi trường thử nghiệm, cố ý:
+In a test environment, deliberately:
 
-- Làm hỏng một partition có dữ liệu lỗi.
-- Dừng JVM giữa lúc một partition đang ghi chunk.
-- Cho writer commit xong rồi giả lập lỗi trước checkpoint theo thiết kế transaction phù hợp.
-- Restart cùng JobInstance và kiểm tra những partition `COMPLETED` không bị xử lý lại ngoài chính sách.
-- Kiểm tra output chống duplicate và đúng số record/giá trị.
-- Thử một dải có nhiều record hơn các dải khác để kiểm tra tail latency.
+- Fail one partition with invalid data.
+- Kill the JVM while a partition is mid-chunk write.
+- Let a writer commit and inject a failure before checkpoint according to your transaction design.
+- Restart the same `JobInstance` and confirm `COMPLETED` partitions are not reprocessed outside policy.
+- Verify output has zero duplicates and exact record/value totals.
+- Create one partition with significantly more records than others to inspect tail latency.
 
-### Bước 6 — Rollout và giữ phương án quay lại
+### Step 6 — Roll Out with a Fallback Plan
 
-Triển khai dần trên một nhóm job/khối dữ liệu độc lập, ghi nhãn release, `batchId`, manifest version và các chỉ số. Giữ cấu hình xử lý tuần tự hoặc concurrency thấp hơn để giảm tải khi cần; **không làm mất checkpoint/manifest** trong lúc rollback cấu hình. Chỉ tăng tải khi đạt ngưỡng đúng dữ liệu và throughput.
+Roll out incrementally to an independent job group or data slice, tagging release, `batchId`, manifest version, and metrics. Keep a sequential or lower-concurrency configuration ready to shed load if needed; **never lose checkpoints or manifests** during a configuration rollback. Increase concurrency only after passing both correctness and throughput thresholds.
 
-## 13. Tình huống thực tế: xử lý 6 triệu giao dịch
+## 13. Practical Scenario: Processing 6 Million Transactions
 
-Một batch settlement đọc **6 triệu giao dịch** từ bảng snapshot cố định, mỗi giao dịch độc lập tạo một kết quả theo business key. SLA xử lý là **90 phút**.
+A settlement batch reads **6 million transactions** from a fixed snapshot table; each transaction independently produces one keyed output record. Processing SLA is **90 minutes**.
 
-**Baseline:** một worker hoàn thành trong 150 phút. CPU JVM chỉ sử dụng khoảng 25%, DB còn khả năng xử lý nhưng một truy vấn nguồn chậm ở vài dải ID. Nhóm tối ưu index/range query rồi thử local partitioning.
+**Baseline:** a single worker completes in 150 minutes. JVM CPU hovers around 25% and the DB still has headroom, though a source query lags on certain ID ranges. The team tunes indexes/range queries and then pilots local partitioning.
 
-**Thiết kế:** tạo 24 partition theo manifest, mỗi partition khoảng 250.000 giao dịch trên dữ liệu snapshot. Executor có 4 thread, `chunkSize=500`, reader `@StepScope` và writer idempotent. Trong thử nghiệm dữ liệu thật, các dải không chia đều chi phí nên nhóm theo dõi duration từng partition.
+**Design:** generate 24 manifest partitions of ~250,000 transactions each over the snapshot. Configure an executor with 4 threads, `chunkSize=500`, `@StepScope` reader, and idempotent writer. In tests on real data, ranges vary in cost, so the team tracks per-partition duration.
 
-| Thử nghiệm | Thời gian giả định | Kết quả |
+| Run | Hypothetical duration | Outcome |
 |---|---:|---|
-| Single-thread baseline | 150 phút | Không đạt SLA |
-| Local, 2 worker | 89 phút | Đạt sát ngưỡng, ít headroom |
-| Local, 4 worker | 55 phút | Đạt SLA với headroom |
-| Local, 8 worker | 53 phút | Ít lợi ích thêm, pool DB wait tăng |
+| Single-thread baseline | 150 min | Misses SLA |
+| Local, 2 workers | 89 min | Barely meets threshold, little headroom |
+| Local, 4 workers | 55 min | Meets SLA with headroom |
+| Local, 8 workers | 53 min | Minimal extra gain, DB pool wait rises |
 
-Các con số là **tình huống minh họa**. Quyết định chọn **4 worker** dựa trên tốc độ, khả năng dự phòng và database capacity; không chọn 8 worker chỉ vì nhanh hơn 2 phút.
+All figures are **illustrative scenarios**. Choosing **4 workers** balances speed, safety margin, and database capacity; avoid picking 8 workers just to shave off 2 minutes.
 
-### Khi có lỗi trong partition
+### Handling a Failed Partition
 
-Giả sử `partition-017` thất bại do một input không hợp lệ. Các partition còn lại đã commit thành công. Sau khi phân loại lỗi và sửa nguồn theo policy, hệ thống restart cùng logical job; manifest và partition name không đổi. Những phần đã hoàn tất không cần xử lý lại nếu framework và cấu hình restart xác nhận đúng trạng thái. Đối soát source snapshot với business sink để tìm thiếu/thừa/giá trị lệch trước khi công bố kết quả.
+Suppose `partition-017` fails due to a malformed input record. The remaining partitions commit cleanly. After triaging and fixing the source per policy, operations restarts the same logical job; the manifest and partition names remain unchanged. Already-completed partitions do not need reprocessing if the framework and restart configuration confirm their state. Reconcile the source snapshot against the business sink for missing, extra, or mismatched values before publishing results.
 
-### Khi nào chuyển sang remote?
+### When to Move to Remote?
 
-Sáu tháng sau, dữ liệu tăng gấp 5 lần; node hiện tại đã gần hết CPU/heap trong khi DB và các service downstream còn capacity. Benchmark cho thấy tăng thread trong một JVM không cải thiện được. Khi đó có lý do để thử **remote partitioning** với nhiều worker JVM, giữ lại manifest và idempotency contract đang có, đồng thời bổ sung transport, ownership, retry và observability phân tán. Nếu downstream đã bão hòa, chuyển remote vẫn chưa giải quyết được vấn đề gốc.
+Six months later, volume grows 5x; the current node approaches CPU/heap exhaustion while the DB and downstream services still have headroom. Benchmarks confirm adding threads inside one JVM yields no further gain. At that point, there is clear justification to evaluate **remote partitioning** across multiple worker JVMs—reusing the existing manifest and idempotency contract while adding distributed transport, ownership, retries, and observability. If downstream is already saturated, going remote will not fix the root bottleneck.
 
-## 14. Chọn phương án khác khi local partitioning không phù hợp
+## 14. Alternatives When Local Partitioning Does Not Fit
 
-| Tín hiệu thực tế | Hướng thay thế đáng thử | Lý do |
+| Observed signal | Alternative worth trying | Why |
 |---|---|---|
-| Job nhỏ, overhead partition chiếm đáng kể | Sequential step | Ít chi phí quản lý, dễ vận hành |
-| Chia input khó, nhưng chunks có thể xử lý song song an toàn | Multi-threaded step | Không cần tự thiết kế manifest nhiều partition |
-| Có nhiều nhánh công việc độc lập | Parallel steps | Song song theo nghiệp vụ thay vì chia một step |
-| Worker CPU-bound, một node hết CPU/heap | Remote partitioning | Scale ngang trên nhiều JVM/nút |
-| Reader tập trung nhưng processor/writer tốn thời gian ở nơi khác | Remote chunking | Đẩy phần xử lý chunk tới worker remote |
-| DB I/O, locks, SQL là nút thắt | Index, query optimization, caching hợp lệ, batching | Tăng worker có thể làm DB quá tải |
-| Tác vụ yêu cầu thứ tự toàn cục nghiêm ngặt | Sequential hoặc thiết kế lại theo owner key | Partition độc lập không giữ được total order |
-| External API giới hạn QPS nghiêm | Global rate limiter, workload scheduling | Thêm partition có thể làm nhiều lỗi 429 hơn |
-| Khó đảm bảo nguồn immutable và restart chính xác | Snapshot/manifest trước, rồi mới scale | Correctness là điều kiện trước khi tăng tốc |
+| Small job where partition overhead dominates | Sequential step | Minimal management overhead, simple ops |
+| Input is hard to partition, yet chunks are safe in parallel | Multi-threaded step | Avoids designing a multi-partition manifest |
+| Multiple independent workflow branches | Parallel steps | Parallelism by business flow rather than splitting one step |
+| CPU-bound workers exhausting one node's CPU/heap | Remote partitioning | Horizontal scale across multiple JVMs/nodes |
+| Centralized reader with heavy remote processing/writing | Remote chunking | Offloads chunk work to remote workers |
+| DB I/O, locks, or SQL are the bottleneck | Indexes, query tuning, valid caching, batching | Adding workers can overload the DB |
+| Task requires strict global ordering | Sequential or redesign by owner key | Independent partitions cannot preserve total order |
+| External API enforces strict QPS caps | Global rate limiter, workload scheduling | More partitions can trigger more 429 errors |
+| Hard to guarantee immutable input and exact restarts | Snapshot/manifest first, then scale | Correctness comes before speed |
 
-## 15. Những anti-pattern dễ gặp
+## 15. Common Anti-Patterns
 
-**1. `gridSize=100` nên mặc định sẽ có 100 thread.** Sai: partitioner có thể tạo ít hoặc nhiều partition hơn gợi ý; executor quyết định concurrency.
+**1. Assuming `gridSize=100` spawns 100 threads.** Wrong: the partitioner may produce fewer or more partitions than the hint; the executor controls concurrency.
 
-**2. Chia range theo min/max nhưng không kiểm tra mật độ record.** Một dải có phần lớn dữ liệu làm job kết thúc theo partition chậm nhất.
+**2. Splitting ranges by min/max without checking record density.** One dense range holding most records forces the entire job to wait for that single slow partition.
 
-**3. Dùng reader singleton có cursor mutable cho mọi partition.** Dễ gây race và checkpoint lỗi; dùng step-scoped reader với bounds cụ thể.
+**3. Sharing a singleton reader with a mutable cursor across partitions.** Causes race conditions and broken checkpoints; use a step-scoped reader with explicit bounds.
 
-**4. Thay partition names/ranges khi restart để “cân bằng lại”.** StepExecution/ExecutionContext cũ có thể không còn khớp đầu vào; phải có kế hoạch migration có kiểm chứng.
+**4. Changing partition names/ranges on restart to "rebalance."** Existing `StepExecution`/`ExecutionContext` records may no longer match the input; any repartitioning requires a verified migration plan.
 
-**5. Tăng worker vì CPU đang thấp dù JDBC pool chờ cao.** Trường hợp này có thể đang nghẽn DB; tăng thread chỉ tăng contention.
+**5. Adding workers because CPU is low while JDBC pool wait is high.** That usually signals DB contention; adding threads only increases contention.
 
-**6. Tăng chunk size quá lớn để giảm commit.** Có thể tăng heap, transaction duration và retry cost.
+**6. Making chunk size huge just to cut commits.** Increases heap usage, transaction duration, and rollback rework cost.
 
-**7. Gộp bộ đếm của manager và mọi worker như số record nghiệp vụ.** Metadata có thể gồm nhiều execution và retry; đối soát phải theo business key tại sink.
+**7. Summing manager and worker counters as business record counts.** Metadata can reflect multiple executions and retries; reconcile by business key at the sink.
 
-**8. Cho rằng mỗi partition tự có đúng một writer an toàn.** Khi overlap input hoặc external side effect không idempotent, cùng record có thể bị ghi nhiều lần.
+**8. Assuming one writer per partition guarantees safety.** Overlapping inputs or non-idempotent external side effects can still write the same record twice.
 
-**9. Chỉ theo dõi job status = COMPLETED.** Cần kiểm chứng input/output count, key set và quy tắc nghiệp vụ, nhất là sau restart.
+**9. Monitoring only `status = COMPLETED`.** Always verify input/output counts, key sets, and business invariants, especially after restarts.
 
-**10. Mở quá nhiều partition mà không giới hạn queue và pool.** Làm tăng metadata, memory, backpressure và thời gian dừng.
+**10. Opening too many partitions without bounding queues and pools.** Inflates metadata, memory footprint, backpressure issues, and shutdown time.
 
-## 16. Checklist ra quyết định
+## 16. Decision Checklist
 
-Trước khi chọn local partitioning:
+Before choosing local partitioning:
 
-- [ ] Đã đo bottleneck của job tuần tự trên snapshot và workload đại diện.
-- [ ] Business item có thể chia độc lập; đã mô tả bất biến coverage và no-overlap.
-- [ ] Có business key ổn định, snapshot/cutoff hoặc manifest có thể khôi phục.
-- [ ] Có lý do rõ ràng để cần `StepExecution` và checkpoint theo partition.
-- [ ] JVM còn CPU/heap/I/O phù hợp, database và API downstream còn headroom.
-- [ ] Đã chọn số partition logic khác với giới hạn worker đồng thời.
-- [ ] Reader/writer stateful được scope theo step; các singleton còn lại đã được kiểm tra thread safety.
-- [ ] Pool, chunk size, executor queue và giới hạn external QPS được cấu hình rõ.
-- [ ] Writer idempotent hoặc có cơ chế xử lý replay/compensation tương đương.
-- [ ] Đã kiểm thử restart cùng JobInstance, partition names/bounds ổn định và xử lý lỗi.
-- [ ] Đã đối soát source/output theo key, count và value dưới concurrency.
-- [ ] Benchmark chứng minh throughput tăng và resource usage còn trong ngưỡng an toàn.
-- [ ] Có số liệu phân biệt CPU saturation, DB contention, GC và partition skew.
-- [ ] Có kế hoạch rollback concurrency hoặc chuyển hướng khi một node chạm giới hạn.
+- [ ] Measured sequential job bottlenecks on a representative snapshot and workload.
+- [ ] Business items split cleanly; coverage and no-overlap invariants are defined.
+- [ ] Stable business key, snapshot/cutoff, or recoverable manifest is in place.
+- [ ] Clear need for per-partition `StepExecution` and checkpoints.
+- [ ] Single JVM has adequate CPU/heap/I/O, and DB plus downstream APIs have headroom.
+- [ ] Logical partition count is decoupled from concurrent worker limit.
+- [ ] Stateful readers/writers are `@StepScope`; remaining singletons are audited for thread safety.
+- [ ] Pool sizes, chunk size, executor queue, and external QPS caps are explicitly bounded.
+- [ ] Writer is idempotent or backed by equivalent replay/compensation handling.
+- [ ] Tested restart on the same `JobInstance`, stable partition names/bounds, and failure recovery.
+- [ ] Reconciled source and output by key, count, and value under concurrency.
+- [ ] Benchmarks prove higher throughput with resource usage inside safe thresholds.
+- [ ] Telemetry separates CPU saturation, DB contention, GC, and partition skew.
+- [ ] Rollback plan exists to lower concurrency or switch strategies if one node hits limits.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** `gridSize=24` và executor có 4 thread. Có bao nhiêu partition chạy đồng thời?
+**Question 1.** `gridSize=24` and the executor has 4 threads. How many partitions run concurrently?
 
-*Gợi ý:* Tùy số partition thực tế và giới hạn executor; với 24 partition được tạo ra và pool chỉ có 4 thread phục vụ task, thường tối đa khoảng 4 partition worker chạy cùng lúc. `gridSize` không buộc 24 thread.
+*Hint:* It depends on the actual partition count and executor cap; if 24 partitions are generated and the pool has 4 worker threads, typically up to 4 partition workers run simultaneously. `gridSize` does not force 24 threads.
 
-**Câu 2.** Vì sao `@StepScope` đặc biệt hữu ích cho reader trong local partitioning?
+**Question 2.** Why is `@StepScope` especially useful for readers in local partitioning?
 
-*Gợi ý:* Mỗi `StepExecution` có context khác nhau và reader state riêng; tránh dùng chung cursor, state checkpoint hoặc tham số range.
+*Hint:* Each `StepExecution` gets its own context and isolated reader state, avoiding shared cursors, checkpoint corruption, or colliding range parameters.
 
-**Câu 3.** Vì sao chia đều dải ID chưa chắc tối ưu?
+**Question 3.** Why is splitting an ID range into equal numerical widths often suboptimal?
 
-*Gợi ý:* ID space có thể thưa/dày không đồng đều, và chi phí xử lý từng record có thể khác nhau. Tổng thời gian phụ thuộc partition chậm nhất.
+*Hint:* The ID space may have uneven density, and per-record processing cost can vary. Total runtime depends on the slowest partition.
 
-**Câu 4.** Job tăng từ 4 lên 8 worker nhưng throughput gần như không đổi, JDBC pool pending tăng. Có nên tăng tiếp?
+**Question 4.** Scaling from 4 to 8 workers left throughput flat while JDBC pool pending increased. Should you keep scaling up?
 
-*Gợi ý:* Không đủ cơ sở. Cần kiểm tra database, SQL/locks, connection pool và giới hạn I/O; tăng concurrency có thể gây chậm hơn.
+*Hint:* Not without evidence. Inspect the database, SQL/locks, connection pool, and I/O limits; more concurrency can degrade performance further.
 
-**Câu 5.** Partition đã commit 500 invoice nhưng JVM crash trước checkpoint tương ứng. Khi restart cần điều gì?
+**Question 5.** A partition commits 500 invoices, then the JVM crashes before its checkpoint saves. What is required on restart?
 
-*Gợi ý:* Writer idempotent theo business key, ranh giới transaction rõ và đối soát kết quả; không giả định checkpoint phản ánh mọi side effect.
+*Hint:* A writer idempotent by business key, clear transaction boundaries, and output reconciliation; never assume checkpoints reflect every external side effect.
 
-**Câu 6.** Khi nào remote partitioning phù hợp hơn local partitioning?
+**Question 6.** When does remote partitioning fit better than local partitioning?
 
-*Gợi ý:* Khi dữ liệu đã chia độc lập và một JVM/nút chạm giới hạn thực, còn downstream vẫn có capacity; chấp nhận thêm độ phức tạp của phân phối, messaging và vận hành.
+*Hint:* When data already partitions cleanly and a single JVM/node hits real resource limits while downstream still has capacity—and the team accepts the added complexity of distribution, messaging, and operations.
 
-## Kết luận
+## Conclusion
 
-Local partitioning là lựa chọn tốt khi **một loại công việc có thể chia thành nhiều tập dữ liệu độc lập**, **một JVM vẫn đủ tài nguyên để xử lý đồng thời** và hệ thống cần **trạng thái/checkpoint riêng theo partition** để quản lý retry/restart. Hiệu năng đến từ phân vùng đúng, StepScope đúng, concurrency có giới hạn, truy vấn hiệu quả và writer an toàn; không đến từ việc tăng `gridSize` vô hạn. Hãy chốt snapshot và manifest, đo baseline, thử nhiều mức worker và đối soát theo business key. Nếu bottleneck nằm ở database hoặc dependency có thứ tự, giải quyết nút thắt đó trước; nếu một node đã hết năng lực trong khi downstream còn dư, lúc ấy mới có lý do kỹ thuật rõ ràng để đánh giá remote partitioning.
+Local partitioning is a strong choice when **one job type splits into independent data subsets**, **one JVM still has enough resources for concurrent execution**, and the system needs **per-partition state and checkpoints** for retry and restart control. Performance comes from sound partitioning, proper `@StepScope` isolation, bounded concurrency, efficient queries, and safe writers—never from cranking up `gridSize` blindly. Lock down your snapshot and manifest, measure a baseline, benchmark stepped worker counts, and reconcile by business key. If the bottleneck is the database or sequential dependencies, resolve that first; once a single node hits its ceiling while downstream has headroom, you have a clear engineering reason to evaluate remote partitioning.

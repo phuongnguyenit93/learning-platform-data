@@ -1,57 +1,57 @@
-# Đọc tùy chọn đã phân tích và dữ liệu ngữ cảnh đúng phiên bản
+# Reading Parsed Options and Version-Appropriate Context Data
 
-Khi một command được thực thi, Spring Shell không chỉ gọi phương thức xử lý. Framework còn cung cấp thông tin về lần gọi hiện tại: option nào đã được phân tích, argument nào được truyền, command nào đang chạy và cách đọc/ghi dữ liệu với terminal. Những thông tin này được tập hợp trong `CommandContext`.
+When a command is executed, Spring Shell does more than just invoke the handler method. The framework also provides information about the current invocation: which options were parsed, which arguments were passed, which command is running, and how to read/write data with the terminal. This information is gathered in `CommandContext`.
 
-`CommandContext` hữu ích khi command cần xử lý đầu vào linh hoạt, kiểm tra một option có được truyền hay không, xem dữ liệu parser đã tạo hoặc tương tác trực tiếp với shell. API của nó thay đổi đáng kể giữa Spring Shell 3.x và 4.x. Trong 3.x, context là interface với các phương thức `get...()` và có `ShellContext`; trong 4.x, context là một record chứa `ParsedInput`, `CommandRegistry`, `PrintWriter` và `InputReader`.
+`CommandContext` is useful when a command needs to process input dynamically, check whether an option was passed, inspect parser output, or interact directly with the shell. Its API changed significantly between Spring Shell 3.x and 4.x. In 3.x, the context is an interface with `get...()` methods and exposes `ShellContext`; in 4.x, the context is a record containing `ParsedInput`, `CommandRegistry`, `PrintWriter`, and `InputReader`.
 
-Vì vậy, khi đọc code mẫu hoặc nâng cấp ứng dụng, cần xác định đúng major version trước khi chọn package và phương thức. Không thể thay `getOptionValue(...)` bằng một tên gọi gần giống trong 4.x: mô hình dữ liệu đã được tổ chức lại.
+Therefore, when reading code examples or upgrading an application, you need to identify the exact major version before choosing packages and methods. You cannot simply replace `getOptionValue(...)` with a similarly named method in 4.x: the data model has been reorganized.
 
-## `CommandContext` chứa thông tin của lần gọi hiện tại
+## `CommandContext` Holds Current Invocation Information
 
-Hãy phân biệt ba phạm vi thông tin:
+Distinguish three scopes of information:
 
-- **Dữ liệu command:** tên command, option và argument mà người dùng vừa truyền.
-- **Ngữ cảnh thực thi:** thông tin liên quan đến shell hoặc registry command, tùy phiên bản.
-- **Kênh nhập/xuất:** cách command đọc thêm dữ liệu và ghi kết quả ra terminal.
+- **Command data:** command name, options, and arguments the user just passed.
+- **Execution context:** information related to the shell or command registry, depending on the version.
+- **I/O channels:** how the command reads additional data and writes results to the terminal.
 
-Sơ đồ dưới đây thể hiện vị trí của context trong luồng xử lý:
+The diagram below shows where the context sits in the processing flow:
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập command] --> B[Parser phân tích token]
-    B --> C[Binding option và argument]
-    C --> D[CommandContext của lần gọi]
-    D --> E[Đọc option / argument]
-    D --> F[Đọc trạng thái hoặc metadata]
-    D --> G[Đọc thêm input]
-    D --> H[Ghi output]
-    E --> I[Command method hoặc target]
+    A[User enters command] --> B[Parser tokenizes input]
+    B --> C[Option and argument binding]
+    C --> D[CommandContext for invocation]
+    D --> E[Read options / arguments]
+    D --> F[Read state or metadata]
+    D --> G[Read additional input]
+    D --> H[Write output]
+    E --> I[Command method or target]
     F --> I
     G --> I
     I --> H
 ```
 
-Với command có hợp đồng đầu vào cố định, nên khai báo `@Option` và `@Argument` trực tiếp trên tham số phương thức. Dùng `CommandContext` khi cần truy cập dữ liệu parser tổng quát, kiểm tra option có xuất hiện hay không, đọc nhiều giá trị động hoặc tương tác với input/output của shell.
+For commands with a fixed input contract, prefer declaring `@Option` and `@Argument` directly on method parameters. Use `CommandContext` when you need access to general parser data, check whether an option is present, read multiple dynamic values, or interact with shell input/output.
 
-## Spring Shell 3.x: interface và các phương thức `get...()`
+## Spring Shell 3.x: Interface and `get...()` Methods
 
-Trong Spring Shell 3.x, `CommandContext` thuộc package `org.springframework.shell.command` và là một interface. Khi dùng target `Function` hoặc `Consumer` với `CommandRegistration`, Spring Shell truyền context vào lambda.
+In Spring Shell 3.x, `CommandContext` belongs to the `org.springframework.shell.command` package and is an interface. When using a `Function` or `Consumer` target with `CommandRegistration`, Spring Shell passes the context into the lambda.
 
-Các phương thức quan trọng:
+Key methods:
 
-| Phương thức | Dữ liệu nhận được | Khi nên dùng |
+| Method | Data Received | When to Use |
 | --- | --- | --- |
-| `getOptionValue(name)` | Giá trị option đã được ánh xạ | Lấy giá trị theo tên option |
-| `hasMappedOption(name)` | `true` nếu option đã được ánh xạ | Phân biệt option đã có giá trị được parser ánh xạ |
-| `getRawArgs()` | Mảng chuỗi argument thô của command | Chẩn đoán hoặc xử lý trường hợp cần xem token gốc |
-| `getParserResults()` | Kết quả phân tích option và positional token | Kiểm tra chi tiết parser, lỗi và token chưa ánh xạ |
-| `getCommandRegistration()` | Registration của command đang chạy | Đọc metadata và cấu hình command |
-| `getTerminal()` | Terminal của JLine | Đọc/ghi trực tiếp qua terminal |
-| `getShellContext()` | Ngữ cảnh shell dùng chung giữa các lần gọi | Xem chế độ tương tác và trạng thái PTY |
+| `getOptionValue(name)` | Mapped option value | Retrieve value by option name |
+| `hasMappedOption(name)` | `true` if the option was mapped | Distinguish options that have a parser-mapped value |
+| `getRawArgs()` | Array of raw command argument strings | Diagnostics or cases requiring original tokens |
+| `getParserResults()` | Parsed results for options and positional tokens | Inspect parser details, errors, and unmapped tokens |
+| `getCommandRegistration()` | Registration of the currently running command | Read command metadata and configuration |
+| `getTerminal()` | JLine Terminal | Read/write directly through the terminal |
+| `getShellContext()` | Shell context shared across invocations | Inspect interaction mode and PTY status |
 
-### Đọc giá trị option bằng `getOptionValue`
+### Reading Option Values with `getOptionValue`
 
-Với command được đăng ký bằng builder, `getOptionValue("...")` lấy giá trị theo tên option đã khai báo. Ví dụ:
+For commands registered with the builder, `getOptionValue("...")` retrieves the value by declared option name. For example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -90,20 +90,20 @@ public class OrderCommandConfiguration {
 }
 ```
 
-Người dùng gọi:
+The user invokes:
 
 ```text
 order show --code ORD-2026-001
 order show --code ORD-2026-001 --include-items true
 ```
 
-Target đọc option theo tên logic `code` và `include-items`, không cần tự tìm vị trí token trong dòng lệnh. Kiểu đích được khai báo bằng `.type(...)`; giá trị trả về từ `getOptionValue(...)` được ánh xạ theo cấu hình option và conversion service của Spring Shell.
+The target reads options by logical names `code` and `include-items`, without needing to locate token positions on the command line. The target type is declared via `.type(...)`; the value returned by `getOptionValue(...)` is mapped according to the option configuration and Spring Shell's conversion service.
 
-`getOptionValue(...)` không thay thế việc khai báo `required`, `defaultValue`, kiểu dữ liệu hoặc validation. Những quy tắc đó nên được mô tả ở registration để parser và trợ giúp hiểu đúng hợp đồng đầu vào.
+`getOptionValue(...)` does not replace declaring `required`, `defaultValue`, data type, or validation. Those rules should be described in the registration so the parser and help system understand the input contract properly.
 
-### Kiểm tra option có được ánh xạ hay không
+### Checking Whether an Option Was Mapped
 
-Một số command cần phân biệt trường hợp người dùng bỏ qua option với trường hợp đã truyền option. Dùng `hasMappedOption(name)` để hỏi parser có ánh xạ option đó hay không:
+Some commands need to distinguish between a user omitting an option and passing it. Use `hasMappedOption(name)` to ask the parser whether that option was mapped:
 
 ```java
 .function(context -> {
@@ -113,50 +113,50 @@ Một số command cần phân biệt trường hợp người dùng bỏ qua op
     Boolean includeItems = context.getOptionValue("include-items");
 
     if (!includeItemsWasMapped) {
-        return "Người dùng không cung cấp --include-items";
+        return "User did not provide --include-items";
     }
 
-    return "Giá trị include-items: " + includeItems;
+    return "Value of include-items: " + includeItems;
 })
 ```
 
-Phương thức này hữu ích khi cần kiểm tra trạng thái ánh xạ, nhưng đừng suy ra mọi chi tiết về nguồn giá trị chỉ từ một boolean. Khi option có `defaultValue`, hãy kiểm thử hành vi của đúng phiên bản để biết parser đánh dấu giá trị mặc định như thế nào. Nếu nghiệp vụ chỉ cần giá trị cuối cùng, đọc `getOptionValue(...)` là đủ.
+This method is helpful when you need to check mapping status, but do not infer every detail about value origin from a single boolean alone. When an option has a `defaultValue`, test the behavior of your exact version to see how the parser marks default values. If business logic only needs the final value, reading `getOptionValue(...)` is sufficient.
 
-### Đọc kết quả parser và positional token
+### Reading Parser Results and Positional Tokens
 
-`getParserResults()` trả về `CommandParser.CommandParserResults`. Kết quả này cung cấp:
+`getParserResults()` returns `CommandParser.CommandParserResults`. This result provides:
 
-- `registration()`: registration được dùng để phân tích command.
-- `results()`: danh sách kết quả ánh xạ option và giá trị tương ứng.
-- `positional()`: các positional token chưa được ánh xạ vào option.
-- `errors()`: lỗi phân tích cú pháp được ghi nhận.
+- `registration()`: the registration used to parse the command.
+- `results()`: list of mapped option results and their corresponding values.
+- `positional()`: positional tokens not mapped to an option.
+- `errors()`: recorded syntax parsing errors.
 
-Ví dụ kiểm tra token còn dư:
+Example checking leftover tokens:
 
 ```java
 .function(context -> {
     var parserResults = context.getParserResults();
 
     if (!parserResults.positional().isEmpty()) {
-        return "Có đối số chưa được xử lý: "
+        return "Unprocessed arguments present: "
                 + String.join(", ", parserResults.positional());
     }
 
-    return "Các option đã được phân tích thành công.";
+    return "Options were parsed successfully.";
 })
 ```
 
-Thông thường, parser và cấu hình option đã xử lý các lỗi thiếu giá trị hoặc sai cú pháp trước khi target chạy. `getParserResults()` hữu ích hơn khi command cần quan sát chi tiết kết quả parser hoặc khi ứng dụng có parser tùy chỉnh. Không nên tự viết lại parser bằng cách duyệt `getRawArgs()` nếu dữ liệu đã có trong kết quả phân tích.
+Normally, the parser and option configuration already handle missing-value or syntax errors before the target runs. `getParserResults()` is more useful when a command needs to observe detailed parser output or when the application uses a custom parser. You should not rewrite a parser by iterating over `getRawArgs()` if the data is already available in the parsed results.
 
-### Đọc argument thô và registration
+### Reading Raw Arguments and Registration
 
-`getRawArgs()` trả về các chuỗi argument thô được truyền vào command. Đây là dữ liệu hữu ích cho chẩn đoán, nhưng không nên coi nó là API chính để lấy option đã có tên. Cách viết cú pháp, thứ tự option và quy tắc quote có thể thay đổi; dùng `getOptionValue(...)` và `getParserResults()` để làm việc với dữ liệu đã được parser hiểu.
+`getRawArgs()` returns the raw argument strings passed to the command. This data is useful for diagnostics, but it should not be treated as the primary API for retrieving named options. Syntax forms, option ordering, and quoting rules can vary; use `getOptionValue(...)` and `getParserResults()` to work with data already understood by the parser.
 
-`getCommandRegistration()` trả về registration hiện tại. Có thể dùng nó khi cần kiểm tra metadata như tên command hoặc cấu hình option. Nếu chỉ cần giá trị người dùng nhập, hãy đọc trực tiếp option thay vì duyệt registration.
+`getCommandRegistration()` returns the current registration. You can use it when checking metadata such as the command name or option configuration. If you only need user-entered values, read the options directly instead of traversing the registration.
 
-### Đọc ngữ cảnh shell bằng `getShellContext`
+### Reading Shell Context with `getShellContext`
 
-Trong 3.x, `getShellContext()` trả về `ShellContext`, một ngữ cảnh cấp shell có thể được dùng để chia sẻ một số thông tin giữa các thành phần và giữa các lần gọi command. Hai thông tin thường cần kiểm tra là:
+In 3.x, `getShellContext()` returns `ShellContext`, a shell-level context that can be used to share certain information across components and across command invocations. Two properties commonly checked are:
 
 ```java
 import org.springframework.shell.context.InteractionMode;
@@ -167,28 +167,28 @@ InteractionMode mode = shellContext.getInteractionMode();
 boolean hasPty = shellContext.hasPty();
 ```
 
-`InteractionMode` có các giá trị `INTERACTIVE`, `NONINTERACTIVE` và `ALL`. `hasPty()` cho biết terminal có pseudo-terminal hay không; giá trị này có thể là `false` khi output được pipe vào file hoặc command chạy trong CI không có terminal thực.
+`InteractionMode` has the values `INTERACTIVE`, `NONINTERACTIVE`, and `ALL`. `hasPty()` indicates whether the terminal has a pseudo-terminal; this value can be `false` when output is piped to a file or when a command runs in CI without a real terminal.
 
-Đừng nhầm `ShellContext` với `CommandContext`: `CommandContext` mô tả lần gọi hiện tại; `ShellContext` mô tả trạng thái shell có thể tồn tại xuyên qua nhiều lần gọi. Không lưu dữ liệu nghiệp vụ quan trọng hoặc bí mật vào shell context chỉ vì nó tồn tại lâu hơn một command.
+Do not confuse `ShellContext` with `CommandContext`: `CommandContext` describes the current invocation; `ShellContext` describes shell state that can persist across multiple invocations. Do not store important business data or secrets in the shell context just because it outlives a single command.
 
-### Đọc và ghi qua Terminal trong 3.x
+### Reading and Writing Through Terminal in 3.x
 
-`getTerminal()` trả về `org.jline.terminal.Terminal`. Với target `Consumer`, có thể ghi qua writer của terminal:
+`getTerminal()` returns `org.jline.terminal.Terminal`. With a `Consumer` target, you can write via the terminal's writer:
 
 ```java
 .consumer(context -> {
     String code = context.getOptionValue("code");
     context.getTerminal().writer()
-            .println("Đang xử lý đơn hàng " + code);
+            .println("Processing order " + code);
     context.getTerminal().writer().flush();
 })
 ```
 
-Đọc và ghi qua terminal của context giúp command làm việc với I/O của shell hiện tại. Tránh dùng `System.out` hoặc `System.in` cho mọi tình huống nếu ứng dụng cần kiểm thử terminal, chuyển hướng output hoặc chạy trong môi trường có cấu hình I/O riêng.
+Reading and writing through the context's terminal allows the command to work with the current shell's I/O. Avoid using `System.out` or `System.in` for every situation if the application needs terminal testing, output redirection, or execution in environments with custom I/O configuration.
 
-## Spring Shell 4.x: record và dữ liệu đã phân tích
+## Spring Shell 4.x: Record and Parsed Data
 
-Trong Spring Shell 4.x, `CommandContext` chuyển sang package `org.springframework.shell.core.command` và được định nghĩa dưới dạng record:
+In Spring Shell 4.x, `CommandContext` moved to the `org.springframework.shell.core.command` package and is defined as a record:
 
 ```java
 public record CommandContext(
@@ -199,27 +199,27 @@ public record CommandContext(
 }
 ```
 
-Record này cung cấp bốn thành phần:
+This record provides four components:
 
-| Thành phần | Kiểu | Ý nghĩa |
+| Component | Type | Meaning |
 | --- | --- | --- |
-| `parsedInput()` | `ParsedInput` | Kết quả parser đã tách tên command, subcommand, option và argument |
-| `commandRegistry()` | `CommandRegistry` | Registry chứa các command đang được ứng dụng đăng ký |
-| `outputWriter()` | `PrintWriter` | Writer dành cho output của command |
-| `inputReader()` | `InputReader` | API đọc input bổ sung từ người dùng |
+| `parsedInput()` | `ParsedInput` | Parser output separating command name, subcommands, options, and arguments |
+| `commandRegistry()` | `CommandRegistry` | Registry containing commands registered by the application |
+| `outputWriter()` | `PrintWriter` | Writer dedicated to command output |
+| `inputReader()` | `InputReader` | API for reading additional input from the user |
 
-Ngoài các accessor của record, context cung cấp các phương thức tiện ích:
+In addition to the record accessors, the context provides convenience methods:
 
-- `getOptionByName(String)`: tìm option theo tên ngắn hoặc tên dài.
-- `getOptionByLongName(String)`: tìm option theo tên dài.
-- `getOptionByShortName(char)`: tìm option theo tên ngắn.
-- `getArgumentByIndex(int)`: tìm argument theo chỉ số.
+- `getOptionByName(String)`: finds an option by short or long name.
+- `getOptionByLongName(String)`: finds an option by long name.
+- `getOptionByShortName(char)`: finds an option by short name.
+- `getArgumentByIndex(int)`: finds an argument by index.
 
-Các phương thức tìm option và argument trả về `null` nếu không tìm thấy, vì vậy cần kiểm tra null trước khi đọc dữ liệu.
+The option and argument lookup methods return `null` if not found, so check for null before reading data.
 
-### Đọc option và argument trong 4.x
+### Reading Options and Arguments in 4.x
 
-Ví dụ command nhận `CommandContext` trực tiếp:
+Example of a command receiving `CommandContext` directly:
 
 ```java
 import org.springframework.shell.core.command.CommandArgument;
@@ -227,7 +227,7 @@ import org.springframework.shell.core.command.CommandContext;
 import org.springframework.shell.core.command.CommandOption;
 import org.springframework.shell.core.command.annotation.Command;
 
-@Command(name = "order inspect", description = "Kiểm tra dữ liệu đầu vào của đơn hàng")
+@Command(name = "order inspect", description = "Inspect order input data")
 public void inspect(CommandContext context) {
     CommandOption statusOption = context.getOptionByLongName("status");
     CommandArgument codeArgument = context.getArgumentByIndex(0);
@@ -235,29 +235,29 @@ public void inspect(CommandContext context) {
     String status = statusOption == null ? null : statusOption.value();
     String orderCode = codeArgument == null ? null : codeArgument.value();
 
-    context.outputWriter().println("Mã đơn hàng: " + orderCode);
-    context.outputWriter().println("Trạng thái: " + status);
+    context.outputWriter().println("Order code: " + orderCode);
+    context.outputWriter().println("Status: " + status);
     context.outputWriter().flush();
 }
 ```
 
-Trong 4.x, `CommandOption` và `CommandArgument` là record mô tả cả metadata lẫn giá trị runtime. Một số accessor thường dùng:
+In 4.x, `CommandOption` and `CommandArgument` are records describing both metadata and runtime values. Commonly used accessors:
 
-| Record | Accessor | Ý nghĩa |
+| Record | Accessor | Meaning |
 | --- | --- | --- |
-| `CommandOption` | `longName()`, `shortName()` | Tên dài và tên ngắn của option |
-| `CommandOption` | `value()` | Giá trị option được parser ghi nhận |
-| `CommandOption` | `defaultValue()`, `required()`, `type()` | Metadata của option |
-| `CommandArgument` | `index()` | Vị trí argument |
-| `CommandArgument` | `value()` | Giá trị argument được parser ghi nhận |
-| `CommandArgument` | `defaultValue()`, `type()`, `variadic()` | Metadata của argument |
+| `CommandOption` | `longName()`, `shortName()` | Long and short names of the option |
+| `CommandOption` | `value()` | Option value recorded by the parser |
+| `CommandOption` | `defaultValue()`, `required()`, `type()` | Option metadata |
+| `CommandArgument` | `index()` | Argument position |
+| `CommandArgument` | `value()` | Argument value recorded by the parser |
+| `CommandArgument` | `defaultValue()`, `type()`, `variadic()` | Argument metadata |
 
-Trong API 4.x, `value()` trên các record này có kiểu `String`. Nếu command cần một giá trị đã chuyển đổi sang `Long`, `LocalDate`, enum hoặc kiểu miền, hãy khai báo kiểu trực tiếp trên tham số `@Option`/`@Argument` để Spring Shell thực hiện binding và conversion. Chỉ đọc `value()` khi cần xem dữ liệu parser đã ghi nhận hoặc khi chủ động chuyển đổi theo quy tắc riêng.
+In the 4.x API, `value()` on these records has type `String`. If a command needs a value converted to `Long`, `LocalDate`, an enum, or a domain type, declare the type directly on the `@Option`/`@Argument` parameter so Spring Shell performs binding and conversion. Only read `value()` when you need to inspect the raw parser-recorded data or when intentionally converting with custom rules.
 
-Ví dụ với tham số kiểu tường minh:
+Example with explicit parameter types:
 
 ```java
-@Command(name = "order show", description = "Hiển thị đơn hàng")
+@Command(name = "order show", description = "Display order")
 public String show(
         @Argument(index = 0) Long orderId,
         @Option(longName = "status") OrderStatus status) {
@@ -266,21 +266,21 @@ public String show(
 }
 ```
 
-Ở đây, `orderId` và `status` được nhận qua method binding. Không cần truy cập `CommandContext` chỉ để chuyển một chuỗi thành kiểu Java.
+Here, `orderId` and `status` are received via method binding. There is no need to access `CommandContext` just to convert a string into a Java type.
 
-### Đọc toàn bộ cấu trúc qua `ParsedInput`
+### Reading the Full Structure via `ParsedInput`
 
-`context.parsedInput()` trả về record `ParsedInput`, gồm:
+`context.parsedInput()` returns a `ParsedInput` record, consisting of:
 
-- `commandName()`: tên command chính.
-- `subCommands()`: danh sách các từ tạo thành phần command con.
-- `options()`: danh sách `CommandOption` đã phân tích.
-- `arguments()`: danh sách `CommandArgument` đã phân tích.
+- `commandName()`: main command name.
+- `subCommands()`: list of words forming the subcommand part.
+- `options()`: list of parsed `CommandOption` items.
+- `arguments()`: list of parsed `CommandArgument` items.
 
-Ví dụ:
+Example:
 
 ```java
-@Command(name = "command inspect", description = "Hiển thị cấu trúc command đã phân tích")
+@Command(name = "command inspect", description = "Display parsed command structure")
 public void inspect(CommandContext context) {
     var parsed = context.parsedInput();
 
@@ -299,11 +299,11 @@ public void inspect(CommandContext context) {
 }
 ```
 
-`ParsedInput` phù hợp khi command cần duyệt một tập option hoặc argument thay đổi theo cấu hình. Với command thông thường, dùng `getOptionByLongName(...)` hoặc `getArgumentByIndex(...)` sẽ trực tiếp hơn.
+`ParsedInput` is suitable when a command needs to iterate over a set of options or arguments that varies by configuration. For typical commands, using `getOptionByLongName(...)` or `getArgumentByIndex(...)` is more direct.
 
-### Tra cứu command trong `CommandRegistry`
+### Looking Up Commands in `CommandRegistry`
 
-`commandRegistry()` cung cấp registry command của ứng dụng. Có thể dùng nó để tra cứu một command đã đăng ký:
+`commandRegistry()` provides the application's command registry. It can be used to look up a registered command:
 
 ```java
 var command = context.commandRegistry().getCommandByName("order show");
@@ -313,41 +313,41 @@ if (command != null) {
 }
 ```
 
-`CommandRegistry` là registry của command, không phải shell-wide state như `ShellContext` trong 3.x. Nếu ứng dụng cần lưu trạng thái nghiệp vụ dùng chung giữa nhiều command, hãy đặt trạng thái đó trong một Spring bean/service có vòng đời phù hợp thay vì xem registry là nơi lưu dữ liệu phiên.
+`CommandRegistry` is a registry of commands, not shell-wide state like `ShellContext` in 3.x. If the application needs to store shared business state across multiple commands, place that state in a Spring bean/service with an appropriate lifecycle scope rather than treating the registry as session storage.
 
-## Đọc thêm input và ghi output trong 4.x
+## Reading Additional Input and Writing Output in 4.x
 
-Spring Shell 4.x tách I/O thành hai API trong context: `InputReader` và `PrintWriter`.
+Spring Shell 4.x separates I/O into two APIs in the context: `InputReader` and `PrintWriter`.
 
-### Đọc một dòng input
+### Reading a Line of Input
 
-`InputReader.readInput(...)` đọc một dòng từ người dùng và có thể hiển thị prompt:
+`InputReader.readInput(...)` reads a line from the user and can display a prompt:
 
 ```java
-@Command(name = "customer note", description = "Nhập ghi chú cho khách hàng")
+@Command(name = "customer note", description = "Enter a note for a customer")
 public String addNote(CommandContext context) throws Exception {
-    String note = context.inputReader().readInput("Ghi chú: ");
+    String note = context.inputReader().readInput("Note: ");
     customerService.addNote(note);
-    return "Đã lưu ghi chú.";
+    return "Note saved.";
 }
 ```
 
-Chỉ yêu cầu input bổ sung khi luồng chạy có thể tương tác với người dùng. Với command được gọi từ script hoặc pipeline, hãy xác định trước hành vi khi không có input tương tác và kiểm thử trường hợp EOF hoặc stdin được chuyển hướng.
+Only request additional input when the execution flow can interact with a user. For commands invoked from scripts or pipelines, define behavior in advance for when interactive input is unavailable and test EOF or redirected stdin cases.
 
-### Đọc mật khẩu
+### Reading Passwords
 
-`InputReader.readPassword(...)` trả về `char[]`, phù hợp hơn `String` khi đọc bí mật vì ứng dụng có thể xóa nội dung mảng sau khi sử dụng:
+`InputReader.readPassword(...)` returns `char[]`, which is safer than `String` when reading secrets because the application can clear the array contents after use:
 
 ```java
 import java.util.Arrays;
 
-@Command(name = "account authenticate", description = "Xác thực tài khoản")
+@Command(name = "account authenticate", description = "Authenticate account")
 public String authenticate(CommandContext context) throws Exception {
-    char[] password = context.inputReader().readPassword("Mật khẩu: ");
+    char[] password = context.inputReader().readPassword("Password: ");
 
     try {
         accountService.authenticate(password);
-        return "Xác thực thành công.";
+        return "Authentication succeeded.";
     }
     finally {
         Arrays.fill(password, '\0');
@@ -355,14 +355,14 @@ public String authenticate(CommandContext context) throws Exception {
 }
 ```
 
-Không chuyển mật khẩu sang `String` nếu không cần thiết, không in nó ra terminal và không ghi vào log. Việc xóa mảng giúp giảm thời gian dữ liệu bí mật còn trong bộ nhớ của ứng dụng.
+Do not convert passwords to `String` unless necessary, do not print them to the terminal, and do not write them to logs. Clearing the array reduces the time secret data remains in application memory.
 
-### Ghi output
+### Writing Output
 
-Dùng `outputWriter()` để ghi kết quả vào luồng output của shell hiện tại:
+Use `outputWriter()` to write results to the current shell's output stream:
 
 ```java
-@Command(name = "system status", description = "Hiển thị trạng thái hệ thống")
+@Command(name = "system status", description = "Display system status")
 public void status(CommandContext context) {
     context.outputWriter().println("Customer service: available");
     context.outputWriter().println("Order service: available");
@@ -370,29 +370,29 @@ public void status(CommandContext context) {
 }
 ```
 
-`PrintWriter` là kênh output do Spring Shell cung cấp cho command. Dùng nó thay vì gọi `System.out` trực tiếp giúp output đi qua cấu hình shell và dễ kiểm thử hơn.
+`PrintWriter` is the output channel provided by Spring Shell to commands. Using it instead of calling `System.out` directly ensures output flows through the shell configuration and makes testing easier.
 
-## Bảng đối chiếu API 3.x và 4.x
+## API Comparison Table: 3.x vs. 4.x
 
-| Nhu cầu | Spring Shell 3.x | Spring Shell 4.x |
+| Need | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
-| Package `CommandContext` | `org.springframework.shell.command.CommandContext` | `org.springframework.shell.core.command.CommandContext` |
-| Kiểu context | Interface | Record |
-| Đọc option theo tên | `getOptionValue("name")` | `getOptionByName("name").value()` hoặc khai báo tham số method |
-| Kiểm tra option được ánh xạ | `hasMappedOption("name")` | Kiểm tra `getOptionByName(...)` có `null` hay không và xem `ParsedInput` |
-| Đọc argument | Qua target method, parser results hoặc raw args | `getArgumentByIndex(index)` hoặc `parsedInput().arguments()` |
-| Kết quả parser | `getParserResults()` | `parsedInput()` |
+| `CommandContext` package | `org.springframework.shell.command.CommandContext` | `org.springframework.shell.core.command.CommandContext` |
+| Context type | Interface | Record |
+| Read option by name | `getOptionValue("name")` | `getOptionByName("name").value()` or declare method parameter |
+| Check if option was mapped | `hasMappedOption("name")` | Check whether `getOptionByName(...)` is `null` and inspect `ParsedInput` |
+| Read arguments | Via target method, parser results, or raw args | `getArgumentByIndex(index)` or `parsedInput().arguments()` |
+| Parser results | `getParserResults()` | `parsedInput()` |
 | Registration/registry | `getCommandRegistration()` | `commandRegistry()` |
-| Terminal/output | `getTerminal()` rồi lấy writer | `outputWriter()` |
-| Đọc input bổ sung | Thường qua terminal/LineReader tùy cấu hình | `inputReader().readInput(...)` |
-| Đọc password | Tùy cách tích hợp terminal/LineReader | `inputReader().readPassword(...)` trả `char[]` |
-| Shell-wide context | `getShellContext()` | Không có thành phần tương đương trong `CommandContext` record |
+| Terminal/output | `getTerminal()` then obtain writer | `outputWriter()` |
+| Read additional input | Typically via terminal/LineReader depending on configuration | `inputReader().readInput(...)` |
+| Read password | Depending on terminal/LineReader integration | `inputReader().readPassword(...)` returning `char[]` |
+| Shell-wide context | `getShellContext()` | No equivalent component in the `CommandContext` record |
 
-Các thay đổi này là thay đổi API, không chỉ đổi tên phương thức. Khi chuyển code 3.x sang 4.x, cần cập nhật package import, cách truy cập dữ liệu parser và cách đọc/ghi terminal.
+These changes are API changes, not mere method renames. When migrating 3.x code to 4.x, you must update package imports, how parser data is accessed, and how terminal I/O is performed.
 
-## Chuyển code 3.x sang 4.x
+## Migrating 3.x Code to 4.x
 
-Giả sử code 3.x đọc option như sau:
+Suppose 3.x code reads options as follows:
 
 ```java
 String code = context.getOptionValue("code");
@@ -401,7 +401,7 @@ String[] rawArgs = context.getRawArgs();
 Terminal terminal = context.getTerminal();
 ```
 
-Trong 4.x, nếu muốn đọc dữ liệu parser tương ứng:
+In 4.x, if you want to read the corresponding parser data:
 
 ```java
 CommandOption codeOption = context.getOptionByLongName("code");
@@ -414,37 +414,37 @@ List<CommandArgument> arguments = parsed.arguments();
 PrintWriter writer = context.outputWriter();
 ```
 
-Nếu chỉ cần giá trị kiểu Java, cách chuyển đổi đơn giản nhất thường là khai báo `@Option` hoặc `@Argument` trên tham số phương thức và để Spring Shell binding dữ liệu. Không nên cố tái tạo `getRawArgs()` bằng cách ghép lại `ParsedInput`, vì cấu trúc parsed data không nhất thiết giữ nguyên cách người dùng gõ, khoảng trắng hoặc dấu quote ban đầu.
+If you only need Java-typed values, the simplest migration path is usually declaring `@Option` or `@Argument` on method parameters and letting Spring Shell bind the data. Do not try to reconstruct `getRawArgs()` by concatenating `ParsedInput`, because parsed data structures do not necessarily preserve the user's original typing, whitespace, or quotes.
 
-Không có phương thức `getShellContext()` trong record 4.x. Nếu code cũ dùng `ShellContext` để giữ trạng thái ứng dụng giữa các command, hãy xác định chính xác dữ liệu cần chia sẻ và chuyển nó sang Spring bean/service có phạm vi vòng đời phù hợp. Nếu chỉ cần biết một command đang chạy ở môi trường nào, hãy thiết kế cấu hình hoặc đầu vào rõ ràng cho ứng dụng; đừng giả định `CommandRegistry` thay thế `ShellContext`.
+There is no `getShellContext()` method in the 4.x record. If legacy code used `ShellContext` to hold application state across commands, identify the exact data that needs to be shared and move it into a Spring bean/service with an appropriate lifecycle scope. If you only need to know which environment a command is running in, design explicit configuration or inputs for the application; do not assume `CommandRegistry` replaces `ShellContext`.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng import `org.springframework.shell.command.CommandContext` trong 4.x | Không tìm thấy class ở package mới | Dùng `org.springframework.shell.core.command.CommandContext` |
-| Gọi `getOptionValue(...)` trong 4.x | Phương thức không tồn tại | Dùng `getOptionByName(...)` hoặc khai báo tham số method |
-| Gọi `getTerminal()` trong 4.x | API context mới không cung cấp terminal | Dùng `outputWriter()` và `inputReader()` |
-| Giả định `CommandOption.value()` là kiểu đã convert | Có thể nhận chuỗi thay vì kiểu nghiệp vụ | Dùng method parameter binding hoặc conversion rõ ràng |
-| Không kiểm tra `null` khi tìm option/argument trong 4.x | Có thể phát sinh `NullPointerException` | Kiểm tra kết quả `getOption...()` và `getArgumentByIndex()` |
-| Dùng `getRawArgs()` để parse lại option | Tạo parser thứ hai, dễ lệch quy tắc framework | Dùng `getOptionValue()` và `getParserResults()` trong 3.x |
-| Nhầm `ShellContext` với `CommandContext` | Trộn trạng thái shell với dữ liệu của một lần gọi | Phân biệt shell-wide state và command invocation context |
-| Ghi output trực tiếp qua `System.out` trong mọi command | Khó kiểm thử và có thể bỏ qua output writer của shell | Dùng terminal writer ở 3.x hoặc `outputWriter()` ở 4.x |
-| Đọc password thành `String` và giữ lâu | Bí mật tồn tại lâu hơn trong bộ nhớ | Dùng `readPassword()` trả `char[]` ở 4.x và xóa mảng sau khi dùng |
+| Importing `org.springframework.shell.command.CommandContext` in 4.x | Class not found in the new package | Use `org.springframework.shell.core.command.CommandContext` |
+| Calling `getOptionValue(...)` in 4.x | Method does not exist | Use `getOptionByName(...)` or declare method parameters |
+| Calling `getTerminal()` in 4.x | New context API does not expose terminal | Use `outputWriter()` and `inputReader()` |
+| Assuming `CommandOption.value()` is already converted | May receive a string instead of a domain type | Use method parameter binding or explicit conversion |
+| Omitting `null` checks on option/argument lookups in 4.x | Can throw `NullPointerException` | Check results of `getOption...()` and `getArgumentByIndex()` |
+| Using `getRawArgs()` to re-parse options | Creates a second parser that easily diverges from framework rules | Use `getOptionValue()` and `getParserResults()` in 3.x |
+| Confusing `ShellContext` with `CommandContext` | Mixes shell state with single-invocation data | Separate shell-wide state from command invocation context |
+| Writing output directly via `System.out` in all commands | Hard to test and may bypass the shell output writer | Use terminal writer in 3.x or `outputWriter()` in 4.x |
+| Reading passwords into `String` and keeping them long | Secrets linger longer in memory | Use `readPassword()` returning `char[]` in 4.x and clear the array after use |
 
-## Quy trình chọn API context
+## Workflow for Choosing Context APIs
 
-1. Xác nhận major/minor version Spring Shell trong dependency đã resolve.
-2. Chọn đúng package và API `CommandContext` của phiên bản đó.
-3. Nếu đầu vào cố định, ưu tiên khai báo `@Option` và `@Argument` trên tham số method.
-4. Nếu cần truy cập dữ liệu parser, dùng các phương thức context tương ứng với phiên bản.
-5. Nếu cần đọc thêm input hoặc ghi output, dùng Terminal ở 3.x và `InputReader`/`PrintWriter` ở 4.x.
-6. Nếu cần trạng thái dùng chung giữa command, xác định rõ đó là shell context hay application state.
-7. Kiểm thử command ở cả terminal tương tác và chế độ script/non-interactive nếu ứng dụng hỗ trợ cả hai.
+1. Confirm the resolved Spring Shell major/minor version in dependencies.
+2. Select the matching `CommandContext` package and API for that version.
+3. If inputs are fixed, prefer declaring `@Option` and `@Argument` on method parameters.
+4. If parser data access is needed, use the version-appropriate context methods.
+5. If additional input or output is needed, use Terminal in 3.x and `InputReader`/`PrintWriter` in 4.x.
+6. If shared state across commands is needed, clearly distinguish shell context from application state.
+7. Test commands in both interactive terminal and script/non-interactive modes if the application supports both.
 
-`CommandContext` giúp command làm việc với dữ liệu đã phân tích và các tài nguyên I/O của shell. Dùng đúng API theo phiên bản giúp tránh lỗi biên dịch khi nâng cấp, giữ cách đọc option nhất quán và tách rõ dữ liệu của một lần gọi khỏi trạng thái dùng chung của ứng dụng.
+`CommandContext` enables commands to work with parsed data and shell I/O resources. Using the right API for your version prevents compilation errors during upgrades, keeps option reading consistent, and cleanly separates per-invocation data from shared application state.
 
-## Tài liệu tham khảo
+## References
 
 - [Command Context – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/commands/context.html)
 - [CommandContext API – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html)

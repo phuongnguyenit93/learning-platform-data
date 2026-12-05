@@ -1,48 +1,48 @@
-# CPU và memory limit khi mở rộng Spring Batch
+# CPU and Memory Limits When Scaling Spring Batch
 
-Một batch job xử lý 5 triệu bản ghi có thể chạy nhanh trên máy phát triển, nhưng khi triển khai lên Kubernetes lại chậm bất thường, dù dashboard còn CPU trống. Có job tăng số partition lên gấp bốn nhưng throughput không đổi; có worker liên tục khởi động lại với `OOMKilled` dù JVM chỉ sử dụng 60% heap đã cấu hình. Đây là những triệu chứng của **giới hạn CPU, bộ nhớ và cơ chế quản lý tài nguyên theo process/container** — không phải lúc nào cũng là lỗi thuật toán hoặc lỗi Spring Batch.
+A batch job processing 5 million records may run fast on a developer laptop, yet become unusually slow when deployed to Kubernetes even while dashboards show spare CPU. Another job quadruples partition count with zero throughput gain; another worker keeps restarting with `OOMKilled` even though the JVM only uses 60% of its configured heap. These are symptoms of **CPU limits, memory limits, and process/container resource governance** — not always algorithmic bugs or Spring Batch errors.
 
-Bài học **CPU và memory limit** thuộc chương **Resource pool** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu là mở rộng Spring Batch trên workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và worker phân tán **theo tài nguyên thực tế**: hiểu `requests/limits`, CPU throttling, cgroup, heap và native memory của JVM; ước lượng số thread/partition/chunk; thiết kế backpressure; đo đúng nút thắt; và bảo đảm restart, retry, idempotency khi worker mất tài nguyên.
+The **CPU and Memory Limits** lesson belongs to the **Resource pool** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Its objective is to scale Spring Batch on large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed workers **within actual resources**: understanding `requests/limits`, CPU throttling, cgroups, JVM heap and native memory; sizing threads/partitions/chunks; designing backpressure; measuring true bottlenecks; and ensuring restartability, retries, and idempotency when workers hit resource limits.
 
-Ví dụ tập trung **Linux, Kubernetes, Java 17+, Spring Batch 5.x và Spring Framework 6.x**. Các con số CPU/memory là **giá trị để thực hành**, không phải khuyến nghị mặc định cho mọi ứng dụng. Một số hành vi container-aware của JVM phụ thuộc bản JDK, kernel, container runtime và cgroup v1/v2; hãy xác minh bằng số liệu của **process thực**.
+Examples focus on **Linux, Kubernetes, Java 17+, Spring Batch 5.x, and Spring Framework 6.x**. CPU/memory figures are **values for practice**, not default recommendations for every application. Certain JVM container-awareness behaviors depend on JDK build/update, kernel, container runtime, and cgroup v1/v2; always verify against metrics from the **actual process**.
 
-## 1. Ba tầng giới hạn cần nhìn đồng thời
+## 1. Three Limit Layers to Inspect Together
 
-Khi manager phân phối nhiều partition, số tài nguyên khả dụng phụ thuộc **ít nhất ba tầng**:
+When a manager distributes multiple partitions, available resources depend on **at least three layers**:
 
 ```mermaid
 flowchart TD
     CL["Cluster / node: allocatable CPU, memory, pressure"] --> K["Pod / container: requests, limits, cgroups"]
     K --> J["JVM: heap, native memory, GC, thread pools"]
     J --> B["Spring Batch: Step, chunk, partition, reader, writer"]
-    B --> E["JDBC / HTTP / broker pools và downstream"]
-    E --> C["Throughput đã commit đúng + restartability"]
+    B --> E["JDBC / HTTP / broker pools and downstream"]
+    E --> C["Valid committed throughput + restartability"]
 ```
 
-- **Node/cluster:** giới hạn tài nguyên vật lý/ảo, process khác tranh CPU, memory pressure và chính sách scheduler/eviction.
-- **Container/cgroup:** mức CPU time được dùng và mức bộ nhớ mà kernel tính cho nhóm process.
-- **JVM:** Java heap, thread stacks, metaspace, JIT code cache, direct buffers, native allocations và garbage collector.
-- **Spring Batch:** số task/partition đang hoạt động, chunk size, batch item buffering, request/reply và retry queue.
-- **Dịch vụ ngoài:** JDBC connection pool, HTTP quota, broker prefetch và database locks có thể giới hạn throughput sớm hơn CPU.
+- **Node/cluster:** physical/virtual resource limits, other processes competing for CPU, memory pressure, and scheduler/eviction policies.
+- **Container/cgroup:** usable CPU time and memory accounted by the kernel for the process group.
+- **JVM:** Java heap, thread stacks, metaspace, JIT code cache, direct buffers, native allocations, and garbage collector.
+- **Spring Batch:** active tasks/partitions, chunk size, batch item buffering, requests/replies, and retry queues.
+- **External services:** JDBC connection pools, HTTP quotas, broker prefetch, and database locks can cap throughput earlier than CPU.
 
-**Không đồng nhất:** số CPU trên node ≠ CPU quota của container; `-Xmx` ≠ toàn bộ RAM JVM dùng; số partition ≠ số partition active; và `JobExecution=COMPLETED` ≠ nghiệp vụ đã ghi đúng một lần nếu có side effect ngoài transaction.
+**Do not conflate:** node CPU count ≠ container CPU quota; `-Xmx` ≠ total RAM used by the JVM; partition count ≠ active partition count; and `JobExecution=COMPLETED` ≠ business data written once accurately when out-of-transaction side effects exist.
 
-## 2. Kubernetes CPU request, CPU limit, memory request và memory limit
+## 2. Kubernetes CPU Request, CPU Limit, Memory Request, and Memory Limit
 
-Một Pod có thể khai báo `resources.requests` và `resources.limits` cho từng container.
+A Pod can declare `resources.requests` and `resources.limits` for each container.
 
-| Cấu hình | Vai trò chính | Nếu ứng dụng dùng vượt mức |
+| Configuration | Primary Role | If Usage Exceeds It |
 | --- | --- | --- |
-| `requests.cpu` | Scheduler dùng để quyết định placement; khi có tranh chấp CPU thường ảnh hưởng trọng số CPU | Có thể dùng hơn request nếu chính sách/limit cho phép |
-| `limits.cpu` | Giới hạn CPU time qua kernel cgroup quota | **Throttling**: process bị trì hoãn CPU, thông thường **không bị kill** chỉ vì chạm CPU limit |
-| `requests.memory` | Scheduler tính nhu cầu memory; liên quan QoS/eviction, tùy runtime có thể ảnh hưởng memory protection | Không phải hard cap; có thể dùng hơn request |
-| `limits.memory` | Trần bộ nhớ kernel áp cho cgroup | Khi memory pressure và không reclaim đủ, có thể bị **OOM kill** |
+| `requests.cpu` | Used by the scheduler for placement; under CPU contention, typically shapes CPU weight | Can use more than request if policies/limits permit |
+| `limits.cpu` | Caps CPU time via kernel cgroup quota | **Throttling**: process is delayed on CPU, normally **not killed** simply for hitting CPU limit |
+| `requests.memory` | Used by the scheduler for memory placement; relates to QoS/eviction and runtime memory protection | Not a hard cap; can use more than request |
+| `limits.memory` | Memory ceiling kernel enforces on the cgroup | Under memory pressure without enough reclaim, can be **OOM killed** |
 
-Kubernetes dùng **CPU unit**: `1000m = 1 CPU`, `500m = 0.5 CPU`. Giới hạn 2 CPU không nhất thiết là hai core vật lý cố định; nó thường là **ngân sách CPU time** trên khoảng thời gian quota. `memory` dùng đơn vị bytes như `Mi` và `Gi`: `1Gi = 1024Mi`.
+Kubernetes uses **CPU units**: `1000m = 1 CPU`, `500m = 0.5 CPU`. A 2-CPU limit is not necessarily two pinned physical cores; it is typically a **CPU time budget** per quota period. `memory` uses byte units such as `Mi` and `Gi`: `1Gi = 1024Mi`.
 
-**Cảnh báo đơn vị:** `400m` CPU là 0,4 CPU; `400M` memory là hệ thập phân, khác `400Mi`. Sai một ký tự có thể làm giới hạn khác đáng kể. Không dùng `m` cho memory với ý nghĩa “megabyte”.
+**Unit warning:** `400m` CPU is 0.4 CPU; `400M` memory is decimal megabytes, distinct from `400Mi`. A single character typo shifts limits dramatically. Never write `m` on memory intending "megabytes."
 
-### 2.1. Ví dụ hiểu đúng một cấu hình
+### 2.1. Example of Reading a Configuration Properly
 
 ```yaml
 resources:
@@ -54,91 +54,91 @@ resources:
     memory: "4Gi"
 ```
 
-Trong cấu hình này, scheduler tính request **0,5 CPU và 1Gi memory** khi tìm node. Container có thể sử dụng tối đa **2 CPU time** theo cơ chế quota và memory đến giới hạn **4Gi** theo cgroup. Không nên diễn giải rằng ứng dụng **luôn được cấp cố định 2 CPU** hoặc luôn có 4Gi vật lý hoàn toàn riêng biệt.
+In this configuration, the scheduler accounts for **0.5 CPU and 1Gi memory** when placing the Pod on a node. The container can consume up to **2 CPUs of time** under quota mechanics and up to **4Gi** of memory under cgroup limits. Never interpret this as the application **always getting 2 dedicated CPUs** or 4Gi of strictly isolated physical RAM.
 
-Nếu khai báo limit mà không khai báo request, Kubernetes có thể sao chép limit thành request khi không có admission-time default khác. `LimitRange` hoặc policy của cluster cũng có thể thay đổi resource values; kiểm manifest **sau admission**.
+If a limit is declared without a request, Kubernetes may default request equal to limit unless another admission-time default applies. `LimitRange` or cluster policies can also mutate resource values; inspect manifests **post-admission**.
 
-## 3. CPU throttling: container chưa hết việc nhưng hết CPU time
+## 3. CPU Throttling: Container Still Has Work Yet Runs Out of CPU Time
 
-Ví dụ worker có limit **2 CPU** nhưng dùng executor 8 thread cho xử lý JSON nặng. Trong một quota period giả định 100 ms, cgroup có thể có tổng **200 ms CPU time** để phân phối giữa các CPU đang chạy. Nếu nhiều thread chạy đồng thời trên nhiều core, quota có thể được tiêu hết trước khi kết thúc period; các thread bị **throttle** cho đến khi quota mới được cấp.
+Suppose a worker has a **2 CPU** limit yet uses an 8-thread executor for heavy JSON parsing. Within a hypothetical 100 ms quota period, the cgroup may have **200 ms total CPU time** distributed across running CPUs. When multiple threads execute simultaneously across multiple cores, the quota can burn out before the period ends; threads are **throttled** until the next period replenishes quota.
 
 ```mermaid
 sequenceDiagram
     participant W as 8 CPU-bound threads
     participant C as cgroup CPU quota
     participant OS as Linux CPU scheduler
-    W->>C: Cùng yêu cầu chạy
-    C->>OS: Cho dùng CPU time còn trong period
-    OS-->>W: Chạy song song, tiêu quota
-    Note over C: Quota của period đã hết
-    C-->>W: Throttled, phải đợi period sau
-    Note over W: Wall-clock latency tăng dù code không sleep
+    W->>C: Concurrently request CPU
+    C->>OS: Grant remaining CPU time in period
+    OS-->>W: Run in parallel, consume quota
+    Note over C: Period quota exhausted
+    C-->>W: Throttled, wait until next period
+    Note over W: Wall-clock latency climbs without code sleeping
 ```
 
-Những triệu chứng hay gặp:
+Common symptoms:
 
-- CPU usage gần limit nhưng throughput không còn tăng.
-- `cpu.stat` tăng `nr_throttled` hoặc `throttled_usec`.
-- Chunk duration, HTTP p95 và database transaction duration tăng theo wall time.
-- GC/JIT cũng bị cạnh tranh CPU với worker threads.
-- Tăng executor threads không cải thiện kết quả, đôi khi làm scheduling/GC overhead tăng.
+- CPU usage hovers near limit while throughput stops climbing.
+- `cpu.stat` shows increasing `nr_throttled` or `throttled_usec`.
+- Chunk duration, HTTP p95, and database transaction duration stretch in wall-clock time.
+- GC/JIT also compete with worker threads for CPU time.
+- Adding executor threads fails to help and sometimes increases scheduling/GC overhead.
 
-**Không suy ra chỉ cần thấy `nr_throttled > 0` là job đã sai hoặc mọi latency đều do throttling.** Kiểm **mức tăng theo thời gian**, CPU utilization, queue wait, GC pause và throughput. Một period bị throttle rất ngắn có thể ít ảnh hưởng; throttling kéo dài ở critical path mới đáng chú ý.
+**Do not conclude merely from `nr_throttled > 0` that the job is broken or that all latency comes from throttling.** Inspect **growth rate over time**, CPU utilization, queue waits, GC pauses, and throughput. Brief occasional throttling may have minimal impact; sustained throttling on the critical path warrants action.
 
-## 4. Memory limit: vượt ngưỡng không phải “chạy chậm tương tự CPU”
+## 4. Memory Limits: Exceeding Them Does Not "Just Slow Down Like CPU"
 
-Memory limit có cơ chế khác CPU:
+Memory limits behave differently from CPU limits:
 
-1. JVM cấp phát heap/native memory, buffer, threads, socket và page cache.
-2. Kernel/cgroup ghi nhận memory theo chính sách accounting.
-3. Khi tới ngưỡng, kernel có thể reclaim cache và gây memory pressure.
-4. Nếu không reclaim đủ, **OOM killer** có thể chấm dứt process trong cgroup; pod/container được báo `OOMKilled` trong Kubernetes.
+1. The JVM allocates heap/native memory, buffers, threads, sockets, and page cache.
+2. Kernel/cgroups charge memory according to accounting policies.
+3. Near the ceiling, the kernel attempts cache reclaim and induces memory pressure.
+4. If reclaim falls short, the **OOM killer** terminates a process inside the cgroup; Kubernetes marks the Pod/container `OOMKilled`.
 
-Thường sẽ thấy dấu hiệu container restart, mất kết nối tới broker và `StepExecution` còn `STARTED` nếu JVM bị kill đột ngột trước khi cập nhật metadata.
+Typical signs include container restarts, dropped broker connections, and `StepExecution` stuck in `STARTED` when the JVM is killed abruptly before updating metadata.
 
-**Cần phân biệt ba tình huống:**
+**Distinguish three scenarios:**
 
-| Tình huống | Dấu hiệu | Cách hiểu |
+| Scenario | Symptom | Interpretation |
 | --- | --- | --- |
-| `java.lang.OutOfMemoryError: Java heap space` | JVM ném exception, có thể log/heap dump | Heap không chứa thêm object; có thể xảy ra **trước** cgroup OOM |
-| `OutOfMemoryError: Direct buffer memory` | Lỗi cấp phát direct buffer | Giới hạn/áp lực direct memory; không nhất thiết heap đầy |
-| Kernel/container `OOMKilled` | Pod last state reason, `memory.events: oom_kill` | Kernel kill process do memory pressure; JVM có thể **không ghi được exception/heap dump** |
+| `java.lang.OutOfMemoryError: Java heap space` | JVM throws exception, may log or write heap dump | Heap cannot hold more objects; can happen **before** cgroup OOM |
+| `OutOfMemoryError: Direct buffer memory` | Direct buffer allocation failure | Direct memory cap/pressure; heap is not necessarily full |
+| Kernel/container `OOMKilled` | Pod last state reason, `memory.events: oom_kill` | Kernel killed the process due to memory pressure; JVM may **fail to log any exception or heap dump** |
 
-Exit code **137** thường tương ứng SIGKILL, nhưng không đủ để tự kết luận là OOM: người vận hành hoặc orchestrator cũng có thể gửi SIGKILL. Kiểm **`reason: OOMKilled`**, cgroup counters, events và node state trước khi xác nhận root cause.
+Exit code **137** usually indicates `SIGKILL`, which alone is insufficient to prove OOM: an operator or orchestrator can also send `SIGKILL`. Verify **`reason: OOMKilled`**, cgroup counters, events, and node state before confirming root cause.
 
-## 5. Đọc CPU/memory limits thực tế từ cgroup v2
+## 5. Reading Real CPU/Memory Limits from cgroup v2
 
-Với Linux **cgroup v2**, nhiều container thấy controller files dưới `/sys/fs/cgroup`. Trên môi trường cho phép:
+On Linux **cgroup v2**, many containers expose controller files under `/sys/fs/cgroup`. Where permitted:
 
 ```bash
 cat /proc/self/cgroup
 cat /sys/fs/cgroup/cgroup.controllers
 
-# CPU quota / period và thống kê tiêu thụ, throttling
+# CPU quota / period and consumption, throttling stats
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 
-# Memory limit, current charge và sự kiện OOM
+# Memory limit, current charge, and OOM events
 cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ```
 
-Đây là ví dụ cho trường hợp **cgroup của process được mount tương ứng tại `/sys/fs/cgroup`**. Trong một số môi trường systemd/container, process thuộc cgroup con hoặc mount có namespace riêng. Cần xác định **đúng cgroup path từ `/proc/self/cgroup` và `/proc/self/mountinfo`**, cũng như giới hạn của các cgroup cha; không đọc nhầm cgroup root rồi tưởng process không bị giới hạn.
+This example assumes **the process's cgroup is mounted directly at `/sys/fs/cgroup`**. In some systemd/container setups, processes live in sub-cgroups or differently namespaced mounts. Identify the **exact cgroup path from `/proc/self/cgroup` and `/proc/self/mountinfo`**, plus parent cgroup limits; never misread the root cgroup and assume the process is uncapped.
 
-### 5.1. Diễn giải cpu.max
+### 5.1. Interpreting cpu.max
 
-Ví dụ:
+Example:
 
 ```text
 cpu.max = 200000 100000
 CPU quota ≈ 200000 / 100000 = 2 CPU
 ```
 
-Hai số biểu thị `quota period` và `period`, tính theo microseconds. Nếu hiện `max 100000`, cgroup ấy **không khai báo CPU quota tại mức đó**; vẫn có thể bị giới hạn bởi cgroup cha, cpuset hoặc scheduler contention.
+The two numbers represent `quota` and `period` in microseconds. If it reads `max 100000`, that cgroup **declares no CPU quota at that level**; parent cgroups, cpusets, or scheduler contention can still constrain it.
 
-`cpu.stat` thường chứa:
+`cpu.stat` typically includes:
 
 ```text
 usage_usec      35000000
@@ -149,9 +149,9 @@ nr_throttled         850
 throttled_usec    9200000
 ```
 
-Các số trên chỉ minh họa. `nr_periods` là tổng số period được theo dõi, `nr_throttled` là số period có throttling, `throttled_usec` là thời gian throttled được hạch toán. **So delta trên cùng một cgroup và cùng khoảng đo**, không coi counters tích lũy là tỷ lệ hiện tại.
+These numbers are illustrative. `nr_periods` is total elapsed periods, `nr_throttled` is periods experiencing throttling, and `throttled_usec` is accounted throttled time. **Compare deltas on the same cgroup across identical intervals** rather than treating cumulative counters as current rates.
 
-### 5.2. Diễn giải memory.max, memory.current, memory.events
+### 5.2. Interpreting memory.max, memory.current, memory.events
 
 ```text
 memory.max     4294967296
@@ -164,13 +164,13 @@ memory.events:
   oom_kill 0
 ```
 
-`4294967296 bytes = 4Gi`. `memory.max=max` thường nghĩa là không đặt hard cap **tại cgroup đó**. `memory.current` là accounting của cgroup, không đồng nhất với Java heap used hoặc RSS của riêng JVM. `memory.events` cho biết các loại pressure/giới hạn; `oom` không phải lúc nào cũng dẫn tới `oom_kill` ngay.
+`4294967296 bytes = 4Gi`. `memory.max=max` usually means no hard cap **at that specific cgroup**. `memory.current` is cgroup accounting, not identical to Java heap used or JVM-only RSS. `memory.events` reports pressure/limit events; `oom` does not always trigger `oom_kill` immediately.
 
-Ở cgroup v2, `memory.stat` có các nhóm như `anon`, `file`, `kernel`, giúp phân biệt anonymous memory với file cache/tmpfs và kernel accounting. Những trang dùng bởi `emptyDir` có `medium: Memory` cũng có thể tiêu tốn memory budget. Đừng chỉ nhìn heap graph.
+In cgroup v2, `memory.stat` breaks down categories like `anon`, `file`, and `kernel`, separating anonymous memory from file cache/tmpfs and kernel accounting. Pages used by `emptyDir` with `medium: Memory` also consume the memory budget. Do not look only at the heap graph.
 
-## 6. Nếu hệ thống dùng cgroup v1
+## 6. If the System Uses cgroup v1
 
-Một số Linux/container vẫn sử dụng cgroup v1. Đường dẫn phổ biến:
+Some Linux/container environments still use cgroup v1. Common paths:
 
 ```bash
 cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us
@@ -182,13 +182,13 @@ cat /sys/fs/cgroup/memory/memory.usage_in_bytes
 cat /sys/fs/cgroup/memory/memory.failcnt
 ```
 
-Đây là **layout minh họa**, không chắc tồn tại ở mọi distribution/mount. Quota âm (`-1`) trong `cpu.cfs_quota_us` thường thể hiện không có quota ở cấp đó. Cgroup v1 CPU `throttled_time` thường có đơn vị **nanoseconds**, khác `throttled_usec` trong v2. Một memory limit giá trị cực lớn ở v1 có thể biểu thị unbounded theo kernel/ABI, không có nghĩa JVM có thể dùng hết con số ấy.
+This is an **illustrative layout**, not guaranteed across every distro/mount. Negative quota (`-1`) in `cpu.cfs_quota_us` generally indicates no quota at that level. Cgroup v1 CPU `throttled_time` is typically in **nanoseconds**, unlike `throttled_usec` in v2. An astronomically large memory limit in v1 can denote unbounded per kernel/ABI convention, not that the JVM can actually use that much RAM.
 
-**Không trộn metrics v1 và v2** trong cùng biểu thức hoặc so thời gian throttling mà không đổi đơn vị.
+**Never mix v1 and v2 metrics** in the same expression or compare throttling times without converting units.
 
-## 7. Bộ nhớ JVM: Xmx chỉ là một phần của process
+## 7. JVM Memory: Xmx Is Only One Part of the Process
 
-Ngân sách memory trong container phải chứa cả Java heap lẫn native/off-heap:
+A container's memory budget must accommodate both Java heap and native/off-heap memory:
 
 ```mermaid
 flowchart TD
@@ -198,37 +198,37 @@ flowchart TD
     L --> S["Thread stacks + JVM/GC native memory"]
     L --> D["Direct/NIO/TLS/network buffers"]
     L --> N["JNI/native libraries/malloc"]
-    L --> F["Page cache, mmap, tmpfs và kernel charges"]
+    L --> F["Page cache, mmap, tmpfs, and kernel charges"]
 ```
 
-Không đơn giản lấy `memory limit - Xmx` là “memory rảnh” có thể dùng tùy ý. Các vùng khác phát triển theo số thread, connection, payload, classloading và cách GC hoạt động. File cache có thể được reclaim một phần nhưng không nên cộng toàn bộ vào headroom chắc chắn; memory overhead còn phụ thuộc runtime/kernel và số process cùng cgroup.
+Do not naively treat `memory limit - Xmx` as "free memory" available at will. Other regions grow with threads, connections, payloads, classloading, and GC behavior. File cache is partly reclaimable, yet should not be counted entirely as guaranteed headroom; memory overhead also varies with runtime/kernel and co-located processes in the cgroup.
 
-| Thành phần | Có bị `-Xmx` kiểm soát trực tiếp? | Dấu hiệu tăng |
+| Region | Directly Bounded by `-Xmx`? | Growth Drivers |
 | --- | --- | --- |
-| Java heap | **Có** (trần heap) | Batch chunks lớn, item graph, cache |
-| Metaspace | Không; có flag riêng | Nhiều class/classloader |
-| Code cache | Không; có flag riêng | JIT compiled code |
-| Thread stacks | Không | Nhiều executor/consumer/GC threads |
-| Direct `ByteBuffer` | Không thuộc heap; có cơ chế giới hạn riêng | Network buffers, streaming |
-| JNI/native malloc | Không | Compression, TLS, image/parser/native libs |
-| cgroup page cache/tmpfs | Không | File scan, memory-backed temp, mmap |
+| Java heap | **Yes** (heap ceiling) | Large batch chunks, item graphs, caches |
+| Metaspace | No; separate flags | Many classes/classloaders |
+| Code cache | No; separate flags | JIT-compiled code |
+| Thread stacks | No | Many executor/consumer/GC threads |
+| Direct `ByteBuffer` | Outside heap; separate cap mechanisms | Network buffers, streaming |
+| JNI/native malloc | No | Compression, TLS, image/parser/native libs |
+| cgroup page cache/tmpfs | No | File scans, memory-backed temp files, mmap |
 
-Một JVM có `-Xmx2g` **vẫn có thể** làm container `3Gi` bị OOM nếu native+file memory vượt headroom. Ngược lại, heap used cao chưa đủ kết luận memory leak; GC có thể giữ heap reserved/committed cho nhu cầu dự kiến.
+A JVM with `-Xmx2g` **can still** OOM a `3Gi` container if native+file memory exceeds headroom. Conversely, high heap utilization alone does not prove a memory leak; GC may retain reserved/committed heap for expected demand.
 
-## 8. Ví dụ tính ngân sách RAM cho một worker JVM
+## 8. Example RAM Budget for One Worker JVM
 
-Giả sử worker được cấp **memory limit 4Gi = 4096Mi**:
+Suppose a worker is allocated **memory limit 4Gi = 4096Mi**:
 
-| Khoản dự trù (minh họa) | MiB |
+| Budget Line Item (Illustrative) | MiB |
 | --- | ---: |
 | Java heap target/max | 2253 |
-| Thread stacks và JVM/GC/JIT/native | 450 |
+| Thread stacks and JVM/GC/JIT/native | 450 |
 | Direct buffers, network, TLS, compression | 350 |
-| File cache/tmpfs/kernel accounting và biến động | 400 |
-| **Headroom dự kiến** | **643** |
-| **Tổng** | **4096** |
+| File cache/tmpfs/kernel accounting and variance | 400 |
+| **Planned headroom** | **643** |
+| **Total** | **4096** |
 
-Với `-XX:MaxRAMPercentage=55.0` và JVM thật sự dùng limit 4Gi làm cơ sở, max heap lý thuyết khoảng **2253MiB**. Các khoản còn lại là **ngân sách minh họa**, không phải JVM tự phân chia chính xác theo bảng. Phải đo actual RSS/cgroup memory và high-water mark dưới benchmark.
+With `-XX:MaxRAMPercentage=55.0` and the JVM recognizing the 4Gi limit, theoretical max heap is roughly **2253MiB**. Remaining items are an **illustrative budget**, not exact allocations enforced by the JVM. Measure actual RSS/cgroup memory and high-water marks under benchmark loads.
 
 ```text
 container_limit
@@ -240,54 +240,54 @@ container_limit
    + safety_headroom
 ```
 
-**Một lỗi nguy hiểm:** đặt `-Xmx4g` cho container `memory.limit=4Gi`. Khi heap gần max, chỉ cần thêm metaspace, thread stacks, buffers hoặc cache cũng có thể chạm hard cap. Nhưng cũng không nên cố định `55%` cho mọi job: workload ít native overhead có thể dùng heap lớn hơn, workload nhiều I/O/direct buffers cần headroom rộng hơn.
+**A dangerous mistake:** setting `-Xmx4g` inside a `memory.limit=4Gi` container. As heap approaches max, metaspace, thread stacks, buffers, or cache can easily push usage over the hard cap. Yet you also should not hardcode `55%` for every job: workloads with tiny native overhead can afford larger heaps, while heavy I/O/direct-buffer workloads need wider headroom.
 
-### 8.1. Memory budget theo số chunk/thread
+### 8.1. Memory Budget by Chunk/Thread Count
 
-Giả sử mỗi item sau deserialize giữ khoảng **300KiB** trên heap, một worker có **4 chunk concurrent × 250 item/chunk**:
+Suppose each deserialized item occupies around **300KiB** on the heap, and a worker runs **4 concurrent chunks × 250 items/chunk**:
 
 ```text
 Minimum item payload ≈ 4 × 250 × 300KiB
                      ≈ 293MiB
 ```
 
-Con số chưa tính object headers, copy đầu vào/đầu ra, queue, SQL batch, retry context, message serialization hoặc cache. Nếu xử lý giữ cả `Input` và `Output` đồng thời, peak có thể cao hơn nhiều. **Đừng tính RAM chỉ từ kích thước file CSV nén hoặc JSON trên wire**: kích thước object graph trong JVM thường khác.
+This omits object headers, input/output copies, queues, SQL batches, retry contexts, message serialization, or caches. If processing retains both `Input` and `Output` simultaneously, peak usage can be far higher. **Do not estimate RAM solely from compressed CSV file sizes or wire JSON sizes**: in-JVM object graph footprints are usually very different.
 
-## 9. JVM container awareness và các flag quan trọng
+## 9. JVM Container Awareness and Key Flags
 
-Các bản HotSpot/OpenJDK hiện đại (bao gồm JDK 17 trong cấu hình hỗ trợ) có `UseContainerSupport` được bật mặc định, để JVM phát hiện một phần giới hạn cgroup cho heap/CPU ergonomics. Nhưng kết quả còn phụ thuộc **JDK build/update, cgroup version và runtime**.
+Modern HotSpot/OpenJDK builds (including JDK 17 in supported configurations) enable `UseContainerSupport` by default so the JVM detects cgroup limits for heap/CPU ergonomics. Still, exact behavior depends on **JDK build/update, cgroup version, and runtime**.
 
-Một số lựa chọn:
+Key options:
 
-| JVM flag | Tác dụng | Lưu ý |
+| JVM Flag | Effect | Notes |
 | --- | --- | --- |
-| `-XX:+UseContainerSupport` | Cho phép JVM nhận diện container | Thường mặc định bật trên HotSpot JDK 17 |
-| `-XX:MaxRAMPercentage=55` | Tính trần heap theo % memory JVM nhận diện | Không giới hạn toàn bộ native memory |
-| `-Xmx2250m` | Trần Java heap tuyệt đối | Nếu cùng đặt `-Xmx`, nó có ưu tiên hơn percentage cho max heap |
-| `-XX:InitialRAMPercentage=...` | Điều chỉnh kích thước heap ban đầu theo % | Không cần bằng maximum |
-| `-XX:ActiveProcessorCount=2` | Override CPU count dùng cho nhiều quyết định JVM | Không thay kernel CPU quota hay pin hai core |
-| `-Xss512k` | Điều chỉnh stack size cho từng Java thread | Quá nhỏ có thể `StackOverflowError`; phải test |
-| `-XX:MaxDirectMemorySize=...` | Giới hạn một số cấp phát direct buffer trong JVM | Không bao trùm mọi native/JNI allocations |
-| `-XX:NativeMemoryTracking=summary` | Bật Native Memory Tracking | Có overhead; cần bật lúc khởi động |
+| `-XX:+UseContainerSupport` | Enables JVM container detection | Enabled by default on HotSpot JDK 17 |
+| `-XX:MaxRAMPercentage=55` | Computes heap cap as % of detected RAM | Does not bound total native memory |
+| `-Xmx2250m` | Absolute Java heap cap | If set alongside percentage, `-Xmx` takes precedence for max heap |
+| `-XX:InitialRAMPercentage=...` | Sets initial heap size as % | Need not equal maximum |
+| `-XX:ActiveProcessorCount=2` | Overrides CPU count used for various JVM ergonomics | Does not change kernel CPU quota or pin two cores |
+| `-Xss512k` | Sets stack size per Java thread | Too small risks `StackOverflowError`; test thoroughly |
+| `-XX:MaxDirectMemorySize=...` | Caps certain JVM direct buffer allocations | Does not cover all native/JNI allocations |
+| `-XX:NativeMemoryTracking=summary` | Enables Native Memory Tracking | Adds overhead; must be enabled at startup |
 
-Để xem JVM phát hiện container thế nào, ví dụ trong môi trường test:
+To inspect how the JVM detects container limits, e.g. in a test environment:
 
 ```bash
 java -XshowSettings:system -version
 java -Xlog:os+container=debug -version
 ```
 
-Độ chi tiết output phụ thuộc JDK. Dùng `Runtime.getRuntime().availableProcessors()` để quan sát CPU count JVM báo, nhưng **không mặc định** con số này đúng bằng `requests.cpu`, `limits.cpu` hay số core của node trên mọi phiên bản. `ActiveProcessorCount` có thể làm JVM báo con số theo override; nó **không tạo thêm CPU time** nếu quota thấp.
+Output verbosity depends on the JDK. Use `Runtime.getRuntime().availableProcessors()` to observe what CPU count the JVM sees, but **never assume** it equals `requests.cpu`, `limits.cpu`, or host core count across all versions. `ActiveProcessorCount` changes what the JVM sees; it **creates zero extra CPU time** when quota is tight.
 
-### 9.1. Không set flag theo “công thức thần kỳ”
+### 9.1. Do Not Set Flags by "Magic Formulas"
 
-Ví dụ `MaxRAMPercentage=90` có thể phù hợp một ứng dụng chỉ dùng heap ít native overhead, nhưng với remote chunking có broker buffers, HTTP connections và compression, headroom 10% có thể không đủ. Tương tự, `ActiveProcessorCount=32` với limit 2 CPU không giúp xử lý CPU-bound nhanh hơn; có thể khiến GC/executor chọn nhiều thread hơn cần thiết.
+For instance, `MaxRAMPercentage=90` might suit a heap-centric app with tiny native overhead, yet for remote chunking with broker buffers, HTTP connections, and compression, 10% headroom may fail. Likewise, `ActiveProcessorCount=32` under a 2-CPU limit will not speed up CPU-bound work; it may coax GC/executors into spawning too many threads.
 
-**Luôn kiểm chứng heap max thực** qua `jcmd`/JMX và **container memory.current** ở runtime. Nếu dùng JDK 17 cũ không nhận diện đúng cgroup v2, hãy cân nhắc nâng JDK update trước khi cố sửa bằng hàng loạt override.
+**Always verify actual max heap** via `jcmd`/JMX and **container `memory.current`** at runtime. If running an older JDK 17 build that misreads cgroup v2, consider upgrading JDK updates before piling on overrides.
 
-## 10. Kubernetes Deployment minh họa cho remote worker
+## 10. Illustrative Kubernetes Deployment for Remote Workers
 
-Ví dụ worker Spring Batch nhận `StepExecutionRequest` hoặc `ChunkRequest` từ broker, chạy dưới `Deployment` với 4 replica:
+Example Spring Batch worker receiving `StepExecutionRequest` or `ChunkRequest` from a broker, deployed as a 4-replica `Deployment`:
 
 ```yaml
 apiVersion: apps/v1
@@ -319,39 +319,39 @@ spec:
               value: "-XX:MaxRAMPercentage=55.0"
 ```
 
-Image là **placeholder**, chưa có cấu hình broker, secrets, health checks, termination grace period hoặc storage; **không phải manifest production hoàn chỉnh**. Khi triển khai thật phải quan sát resource values được admission/`LimitRange` áp dụng.
+The image is a **placeholder**, omitting broker config, secrets, health checks, termination grace periods, and storage; **it is not a complete production manifest**. In real deployments, inspect final resource values applied by admission/`LimitRange`.
 
-Trong ví dụ này:
+In this example:
 
-- **4 worker JVM**, mỗi worker có giới hạn danh nghĩa **2 CPU, 4Gi**.
-- Tổng limit danh nghĩa của worker pool là **8 CPU và 16Gi** nếu cả bốn replica hoạt động, nhưng node scheduling/quotas/overhead và contention vẫn ảnh hưởng throughput.
-- `requests.cpu=500m`, `requests.memory=1Gi` nhỏ hơn limits nên Pod thường thuộc QoS **Burstable** nếu không có cấu hình khác; không nên coi request 1Gi là bảo đảm mọi thời điểm luôn có 4Gi miễn phí.
-- Mỗi replica có **heap/pools/threads riêng**. Nếu 4 worker mỗi nơi có HTTP pool 20 connection, cluster có thể tạo tới khoảng 80 HTTP connections; memory và FD được tính ở từng JVM/node.
+- **4 worker JVMs**, each with nominal limits of **2 CPU, 4Gi**.
+- Total nominal limit across the worker pool is **8 CPU and 16Gi** when all four replicas run, though node scheduling/quotas/overhead and contention still shape real throughput.
+- `requests.cpu=500m` and `requests.memory=1Gi` are lower than limits, so Pods generally land in **Burstable** QoS unless configured otherwise; never treat a 1Gi request as a guarantee that 4Gi is always freely available.
+- Each replica has its **own heap/pools/threads**. If 4 workers each maintain a 20-connection HTTP pool, the cluster can open roughly 80 HTTP connections; memory and FDs are accounted per JVM/node.
 
-Không chạy **manager job launch trùng** trong mỗi replica của một Deployment worker; manager và worker có vai trò khác nhau trong remote partitioning/chunking. Các replica nên nhận việc qua broker/partition handler và có idempotency theo business key.
+Never run **duplicate manager job launches** inside every replica of a worker Deployment; managers and workers play distinct roles in remote partitioning/chunking. Replicas should consume work via broker/partition handlers with idempotency keyed by business ID.
 
-## 11. Số thread không phải số CPU core
+## 11. Thread Count Is Not CPU Core Count
 
-Xét hai loại workload:
+Consider two workload classes:
 
-| Loại xử lý | Hành vi khi tăng thread trên cùng CPU limit | Cần đo |
+| Processing Type | Behavior When Adding Threads Under Same CPU Limit | What to Measure |
 | --- | --- | --- |
-| **CPU-bound**: parse JSON lớn, hash, mã hóa, tính toán | Tăng thread quá số CPU time khả dụng thường không tăng throughput; có thể tăng context switch, GC pressure | CPU usage, throttling, items/s, GC CPU |
-| **I/O-bound**: chờ HTTP, JDBC, broker | Nhiều thread có thể hữu ích vì một số đang block | HTTP/JDBC pool, upstream quota, pending queues, memory/FD |
-| **Mixed**: đọc DB → HTTP → transform → ghi DB | Điểm nghẽn có thể chuyển từ CPU sang pool/API | Đo từng pha, không suy bằng một thông số |
+| **CPU-bound**: large JSON parsing, hashing, encryption, math | Adding threads past available CPU time rarely boosts throughput; can raise context switching and GC pressure | CPU usage, throttling, items/s, GC CPU |
+| **I/O-bound**: waiting on HTTP, JDBC, broker | More threads can help because several are blocked | HTTP/JDBC pools, upstream quotas, pending queues, memory/FDs |
+| **Mixed**: read DB → HTTP → transform → write DB | Bottleneck can shift from CPU to pools/APIs | Measure each phase instead of inferring from one metric |
 
-**Ví dụ CPU-bound:** nếu mỗi item tốn khoảng **20ms CPU time** và container có quota 2 CPU, throughput trần lý thuyết trước overhead là:
+**CPU-bound example:** if each item consumes roughly **20ms CPU time** and the container has a 2-CPU quota, theoretical throughput ceiling before overhead is:
 
 ```text
-2 CPU-seconds mỗi giây / 0.020 CPU-seconds mỗi item
-= khoảng 100 items/second
+2 CPU-seconds per second / 0.020 CPU-seconds per item
+= roughly 100 items/second
 ```
 
-Thêm 32 worker threads không biến trần CPU time thành 1600 items/s. Với I/O-bound, throughput có thể tiếp tục tăng khi threads > CPU count, nhưng chỉ nếu HTTP/DB/broker và memory/FD cho phép.
+Adding 32 worker threads will not turn that CPU-time ceiling into 1,600 items/s. For I/O-bound work, throughput can scale past CPU count only if HTTP/DB/brokers, memory, and FDs permit.
 
-## 12. Bounded TaskExecutor cho multi-threaded step
+## 12. Bounded TaskExecutor for a Multi-Threaded Step
 
-Một `ThreadPoolTaskExecutor` được quản lý bởi Spring với queue hữu hạn:
+A Spring-managed `ThreadPoolTaskExecutor` with a bounded queue:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -375,9 +375,9 @@ public class BatchExecutorConfiguration {
 }
 ```
 
-Với queue capacity 16, executor thường mở tới **corePoolSize** trước; khi queue đầy mới mở thêm threads tới **maxPoolSize**. Đừng nghĩ `maxPoolSize=4` có nghĩa lúc nào cũng chạy bốn thread. Task bị từ chối khi toàn bộ capacity hết; cần quan sát `active/queued/rejected` và chọn chính sách backpressure rõ ràng.
+With queue capacity 16, the executor scales up to **`corePoolSize`** first; only once the queue fills does it create additional threads up to **`maxPoolSize`**. Never assume `maxPoolSize=4` means four threads are always running. Tasks are rejected when total capacity fills; monitor `active/queued/rejected` and choose an explicit backpressure policy.
 
-Minh họa wiring step theo Spring Batch 5.x:
+Illustrative Spring Batch 5.x step wiring:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -408,83 +408,83 @@ Step invoiceStep(
 }
 ```
 
-Đây là method đặt trong `@Configuration`, giả định có DTO `Invoice`/`InvoiceResult`, các bean reader/processor/writer và batch infrastructure. **Không mặc nhiên sử dụng một stateful reader/writer trên nhiều thread.** Trước khi bật executor, kiểm hợp đồng thread safety, listener, transaction state và restart; nhiều workload phù hợp với **partitioning theo phạm vi ID/file có reader `@StepScope` riêng** hơn.
+This method lives inside a `@Configuration` class, assuming `Invoice`/`InvoiceResult` DTOs, reader/processor/writer beans, and batch infrastructure. **Never blindly run a stateful reader/writer across multiple threads.** Before enabling an executor, verify thread-safety contracts, listeners, transaction state, and restartability; many workloads fit **partitioning by ID/file range with per-partition `@StepScope` readers** better.
 
-Trong Spring Batch 5.x, `throttleLimit` của tasklet step đã được **deprecated**; giới hạn concurrency còn chịu ảnh hưởng của repeat operations/step infrastructure. Nếu cần tinh chỉnh beyond defaults, đối chiếu API đúng version và custom `RepeatOperations` thay vì chỉ tăng `maxPoolSize` rồi kết luận mọi thread đều được sử dụng.
+In Spring Batch 5.x, tasklet step `throttleLimit` is **deprecated**; concurrency caps are also governed by repeat operations/step infrastructure. If tuning beyond defaults, consult your exact version's APIs and custom `RepeatOperations` instead of raising `maxPoolSize` and assuming all threads are used.
 
-## 13. Partitioning: giới hạn số StepExecution active
+## 13. Partitioning: Bounding Active StepExecutions
 
-Một job có `gridSize=64` không có nghĩa 64 partition đồng thời chạy trên một worker. Actual concurrency bị giới hạn bởi `PartitionHandler`, `TaskExecutor`, số consumer/worker process và quota tài nguyên:
+A job with `gridSize=64` does not mean 64 partitions run concurrently on one worker. Actual concurrency is constrained by `PartitionHandler`, `TaskExecutor`, consumer/worker processes, and resource quotas:
 
 ```text
 Remote partitioning:
-  Manager tạo 64 partitions
+  Manager creates 64 partitions
   4 worker processes
-  Mỗi worker 2 concurrent partition executions
-  => tối đa danh nghĩa khoảng 8 active partitions
+  2 concurrent partition executions per worker
+  => nominal maximum of about 8 active partitions
 
 Local partitioning:
-  Manager tạo 64 partitions
-  Một TaskExecutor có 6 active threads
-  => tối đa danh nghĩa khoảng 6 active partitions
+  Manager creates 64 partitions
+  One TaskExecutor with 6 active threads
+  => nominal maximum of about 6 active partitions
 ```
 
-**Cân đối memory theo active concurrency**, không chỉ theo tổng partition count. Nếu mỗi active partition giữ 250MiB (reader buffers, processor caches, item graph, output), 8 concurrent partitions có thể chiếm thêm khoảng **2Gi** ngoài overhead/pools chung; với worker limit 4Gi, đó có thể là mức quá cao.
+**Size memory to active concurrency**, not merely total partition count. If each active partition holds 250MiB (reader buffers, processor caches, item graphs, output), 8 concurrent partitions can add roughly **2Gi** atop base overhead and shared pools; under a 4Gi worker limit, that may be excessive.
 
-Giữ partition identity ổn định để restart đúng `JobInstance`. Khi job thất bại do OOM, không tùy tiện đổi partition keys/ranges để “chữa” nếu metadata đã checkpoint theo các keys cũ. Có thể hạ **concurrency** mà vẫn giữ **partition naming và snapshot**; thử nghiệm cách framework khôi phục trước khi rollout.
+Keep partition identities stable to restart the same `JobInstance` cleanly. When a job fails with OOM, never arbitrarily rename partition keys/ranges to "fix" it if metadata already checkpointed old keys. You can lower **concurrency** while preserving **partition naming and snapshots**; test framework recovery before rollout.
 
-## 14. Chunk size, prefetch và queue là memory multipliers
+## 14. Chunk Size, Prefetch, and Queues Are Memory Multipliers
 
-Tăng `chunk(100)` lên `chunk(5000)` có thể giảm transaction overhead nhưng tăng số item giữ trên heap trong cùng transaction. Remote chunking còn phải serialize/copy các item vào `ChunkRequest`; broker listener prefetch và queue trong RAM có thể nhân peak memory.
+Raising `chunk(100)` to `chunk(5000)` can trim transaction overhead, yet raises the items held on heap inside a single transaction. Remote chunking also serializes/copies items into `ChunkRequest`; broker listener prefetch and in-RAM queues can multiply peak memory.
 
-Ví dụ:
+Example:
 
 ```text
 8 in-flight chunks × 200 items/chunk × 50KiB decoded/item
-= 80,000 KiB ≈ 78MiB payload tối thiểu
+= 80,000 KiB ≈ 78MiB minimum payload
 ```
 
-Con số đó **chưa tính** message headers, object copies, processor output, deserializer intermediate buffers, DLQ/reply queue hoặc temporary `byte[]`. Nếu client giữ nhiều bản copy cho cùng chunk, peak memory có thể cao hơn nhiều.
+That figure **excludes** message headers, object copies, processor outputs, intermediate deserializer buffers, DLQ/reply queues, or temporary `byte[]` arrays. If clients keep multiple copies of the same chunk, peak memory climbs far higher.
 
-| Tham số tăng | Lợi ích có thể có | Rủi ro memory |
+| Parameter Raised | Potential Benefit | Memory Risk |
 | --- | --- | --- |
-| Chunk size | Ít commit/roundtrip hơn | Batch item graph, DB batch và rollback lớn |
-| Executor threads | Thêm CPU/I/O concurrency | Thread stacks, chunks đồng thời, context switch |
-| Queue capacity | Hấp thu burst | Hàng chờ giữ payload và bị GC quét |
-| Broker prefetch | Giảm roundtrip delivery | Nhiều unacked messages/decoded chunks trên worker |
-| `gridSize` | Phân chia workload chi tiết | Metadata/manager buffers; active partitions tùy handler |
-| HTTP/JDBC pool | Giảm thời gian đợi kết nối | Sockets, native buffers và DB/server load |
+| Chunk size | Fewer commits/roundtrips | Large batch item graphs, DB batches, and rollbacks |
+| Executor threads | More CPU/I/O concurrency | Thread stacks, concurrent chunks, context switches |
+| Queue capacity | Absorbs bursts | Queues hold payloads and get scanned by GC |
+| Broker prefetch | Reduces delivery roundtrips | Many unacked messages/decoded chunks on workers |
+| `gridSize` | Finer workload slicing | Metadata/manager buffers; active partitions depend on handler |
+| HTTP/JDBC pools | Cuts connection wait times | Sockets, native buffers, and DB/server load |
 
-**Nguyên tắc:** dùng queue **bounded** và backpressure rõ ràng. Nếu manager đọc item nhanh hơn worker xử lý, queue vô hạn chuyển điểm nghẽn từ broker sang heap; GC tăng và có thể OOM trước khi upstream phát hiện lỗi. Với `QueueChannel` trong RAM, đảm bảo capacity và delivery/ACK boundaries phù hợp với restart.
+**Principle:** use **bounded** queues and explicit backpressure. If a manager reads items faster than workers process them, unbounded queues move the backlog from the broker onto the heap; GC spikes and OOM can strike before upstream notices. With in-RAM `QueueChannel`, ensure capacity and delivery/ACK boundaries align with restarts.
 
-## 15. Phân biệt bốn loại “job chậm vì tài nguyên”
+## 15. Distinguishing Four Types of "Slow Job Due to Resources"
 
-| Quan sát | Nguyên nhân khả dĩ | Bằng chứng cần thu |
+| Observation | Likely Cause | Evidence to Collect |
 | --- | --- | --- |
-| CPU gần quota, `nr_throttled` và `throttled_usec` tăng nhanh | Cgroup CPU throttling | Cgroup delta, CPU usage, items/s, chunk p95 |
-| Heap used tăng tới max, GC liên tục, cuối cùng `Java heap space` | Heap thiếu hoặc object retention/leak | GC logs, heap dump/test, allocation profile |
-| Heap ổn nhưng `memory.current` sát limit, container `OOMKilled` | Native/direct/file cache/tmpfs/kernal charge hoặc memory bị giữ ngoài heap | Memory.stat, NMT, thread count, buffers, events |
-| CPU thấp, memory còn headroom, throughput vẫn thấp | JDBC/HTTP/broker pool, database locks, I/O hoặc thiếu runnable tasks | Pool pending, SQL waits, broker queue, executor stats |
+| CPU near quota, `nr_throttled` and `throttled_usec` climbing rapidly | Cgroup CPU throttling | Cgroup deltas, CPU usage, items/s, chunk p95 |
+| Heap used climbs to max, nonstop GC, eventually `Java heap space` | Insufficient heap or object retention/leak | GC logs, heap dump/test, allocation profile |
+| Heap stable yet `memory.current` near limit, container `OOMKilled` | Native/direct/file cache/tmpfs/kernel charges or off-heap retention | `memory.stat`, NMT, thread counts, buffers, events |
+| CPU low, memory headroom ample, throughput still low | JDBC/HTTP/broker pools, DB locks, I/O, or lack of runnable tasks | Pool pending, SQL waits, broker queues, executor stats |
 
-**Không chẩn đoán bằng một biểu đồ duy nhất.** CPU throttling có thể làm GC lâu hơn; memory pressure có thể gây reclaim, làm latency tăng; HTTP timeout có thể khiến worker retry, giữ chunk lâu và tăng heap. Cần vẽ **timeline nguyên nhân–hệ quả** thay vì kết luận chỉ từ giá trị CPU cao.
+**Do not diagnose from a single chart.** CPU throttling can stretch GC pauses; memory pressure can trigger reclaim and spike latency; HTTP timeouts can trigger worker retries, holding chunks longer and growing heap. Build a **cause-and-effect timeline** instead of concluding from high CPU alone.
 
-### 15.1. CPU throttling khác với GC pause
+### 15.1. CPU Throttling Differs from GC Pauses
 
-Một GC pause là khoảng thời gian JVM tạm dừng một số luồng ứng dụng để thu gom bộ nhớ, còn CPU throttling do kernel cgroup điều tiết CPU time. Chúng có thể xảy ra đồng thời:
+A GC pause stops application threads while the JVM reclaims heap, whereas CPU throttling comes from the kernel cgroup metering CPU time. Both can happen together:
 
 ```text
-T0  CPU quota bị tiêu hết
-T1  GC threads phải chờ CPU
-T2  Wall-clock GC pause dài hơn kỳ vọng
-T3  Worker xử lý chunk lâu hơn
-T4  Manager hoặc HTTP client chạm timeout
+T0  CPU quota exhausted
+T1  GC threads must wait for CPU
+T2  Wall-clock GC pause longer than expected
+T3  Worker processes chunk slower
+T4  Manager or HTTP client hits timeout
 ```
 
-Nếu chỉ đọc GC pause mà tăng heap vô điều kiện, có thể không xử lý nguyên nhân CPU quota. Ngược lại, nếu GC thực sự chiếm phần lớn CPU, tăng CPU limit có thể chỉ làm job đốt CPU nhanh hơn mà vẫn thiếu memory cho live objects. Phải đo **GC frequency, pause, allocation rate, CPU throttling và committed throughput**.
+Seeing a GC pause and blindly enlarging heap may miss the CPU quota root cause. Conversely, if GC truly burns most of the CPU, raising the CPU limit may merely let the job burn CPU faster while live objects still lack heap. Measure **GC frequency, pause durations, allocation rate, CPU throttling, and committed throughput**.
 
-## 16. JVM GC diagnostics và Native Memory Tracking
+## 16. JVM GC Diagnostics and Native Memory Tracking
 
-Trong một môi trường test có quyền kiểm soát JVM, có thể bật GC logging:
+In a test environment where you control JVM flags, enable GC logging:
 
 ```bash
 java \
@@ -493,9 +493,9 @@ java \
   -jar invoice-worker.jar
 ```
 
-Đường dẫn log phải tồn tại, ghi được và có chính sách rotation. Đừng bật logging ở mức quá chi tiết trên production mà không tính storage, I/O và ảnh hưởng performance. `GC logs` cho thấy việc sử dụng heap và pause, **không thể tự suy ra toàn bộ native memory**.
+The log directory must exist, be writable, and have rotation policies. Avoid overly verbose logging in production without accounting for storage, I/O, and performance impact. `GC logs` reveal heap behavior and pauses; **they cannot directly expose total native memory**.
 
-Một số lệnh `jcmd` (cần quyền attach và JDK/tools phù hợp):
+Useful `jcmd` commands (requiring attach permissions and matching JDK/tools):
 
 ```bash
 PID=12345
@@ -505,64 +505,64 @@ jcmd "$PID" VM.info
 jcmd "$PID" GC.heap_info
 jcmd "$PID" Thread.print
 
-# Chỉ hữu ích nếu JVM đã bật NMT khi khởi động:
+# Only useful if the JVM enabled NMT at startup:
 jcmd "$PID" VM.native_memory summary
 ```
 
-**Native Memory Tracking (NMT)** cần được bật từ lúc JVM khởi động, ví dụ `-XX:NativeMemoryTracking=summary`. Nó cung cấp breakdown một phần native allocations được JVM theo dõi (threads, class, code, GC...), nhưng **không đảm bảo bao phủ toàn bộ native libraries, page cache và cgroup memory**. NMT có overhead, nên đo trong môi trường phù hợp.
+**Native Memory Tracking (NMT)** must be enabled at JVM startup, e.g., `-XX:NativeMemoryTracking=summary`. It breaks down a portion of JVM-tracked native allocations (threads, classes, code, GC, etc.), yet **is not guaranteed to cover all native libraries, page cache, or cgroup memory**. NMT adds overhead, so measure in an appropriate environment.
 
-Không gọi `jcmd` vào JVM không thuộc quyền quản trị, không attach bừa khi host rất thiếu memory/CPU và không ghi heap dump lớn vào filesystem gần đầy. Nếu container đã `OOMKilled`, JVM không còn để attach; phải dựa trên **metrics lịch sử, cgroup events và logs từ lần chạy trước**.
+Never run `jcmd` on JVMs outside your administrative authority, never attach recklessly on memory/CPU-starved hosts, and never write huge heap dumps to nearly full filesystems. Once a container is `OOMKilled`, the JVM is gone and cannot be attached to; rely on **historical metrics, cgroup events, and logs from the prior run**.
 
-## 17. Chẩn đoán trên Kubernetes: process nào bị giới hạn?
+## 17. Kubernetes Diagnostics: Which Process Hit a Limit?
 
-Trong namespace mà operator có quyền truy cập, các lệnh dưới đây giúp thu thập bằng chứng:
+In namespaces where operators hold access, these commands gather evidence:
 
 ```bash
-# Metrics hiện tại (yêu cầu metrics-server hoặc pipeline phù hợp)
+# Current metrics (requires metrics-server or compatible pipeline)
 kubectl top pod invoice-batch-worker-xyz --containers -n batch
 
 # Events, requests/limits, last terminated reason, restart count
 kubectl describe pod invoice-batch-worker-xyz -n batch
 
-# Log lần container trước nếu còn
+# Previous container logs if still available
 kubectl logs invoice-batch-worker-xyz -n batch --previous
 
-# Xem trạng thái container đã kết thúc
+# Inspect terminated container status
 kubectl get pod invoice-batch-worker-xyz -n batch \
   -o jsonpath='{.status.containerStatuses[*].lastState.terminated.reason}'
 ```
 
-`invoice-batch-worker-xyz` và `batch` là tên **giả định**. Các lệnh trên chỉ thu thập thông tin; không chạy tự động trên cluster và không đòi quyền admin nếu RBAC cho phép đọc. `kubectl top` là snapshot không phải biểu đồ peak/historical; metrics-server có thể chưa triển khai hoặc không cung cấp mọi metric.
+`invoice-batch-worker-xyz` and `batch` are **hypothetical** names. These commands only gather read-only information; they do not alter the cluster and do not require cluster-admin if RBAC grants read access. `kubectl top` is a point-in-time snapshot rather than a peak/historical chart; `metrics-server` may be absent or omit metrics.
 
-Khi `describe` cho biết `OOMKilled`:
+When `describe` reports `OOMKilled`:
 
-1. Đối chiếu **timestamp** với memory usage và `memory.events`.
-2. Kiểm `heap.max`, Java GC, direct buffers, thread count và input size/chunk size.
-3. Tìm spike do prefetch/retry, JSON payload, cache hoặc nén dữ liệu.
-4. Kiểm container có **sidecar** hoặc resource limit ở cấp Pod khác; không mặc định mọi process trong Pod dùng cùng cgroup/limit.
-5. Kiểm node pressure/eviction events để phân biệt **OOM trong container** với **Pod eviction do node memory pressure**.
+1. Correlate the **timestamp** with memory usage and `memory.events`.
+2. Check `heap.max`, Java GC, direct buffers, thread count, and input/chunk sizes.
+3. Look for spikes from prefetch/retries, JSON payloads, caches, or data compression.
+4. Check for **sidecars** or Pod-level resource limits; do not assume every process in a Pod shares the same cgroup/limit.
+5. Check node pressure/eviction events to distinguish **in-container OOM** from **Pod eviction caused by node memory pressure**.
 
-Nếu chỉ có exit 137 mà không có `reason`, trạng thái vẫn là **chưa đủ bằng chứng**. Không ép kết luận OOM để rồi tăng memory limit sai chỗ.
+Exit code 137 without a `reason` remains **insufficient proof**. Do not force an OOM conclusion and raise the wrong memory limit.
 
-## 18. Spring Boot Actuator, Micrometer và cgroup metrics
+## 18. Spring Boot Actuator, Micrometer, and Cgroup Metrics
 
-Một dashboard cho worker nên có:
+A worker dashboard should cover:
 
-| Tầng | Chỉ số | Ý nghĩa |
+| Layer | Metrics | Meaning |
 | --- | --- | --- |
-| JVM heap | `jvm.memory.used`, `jvm.memory.max` phân theo area | Heap pressure và nonheap, phụ thuộc metric tags |
-| JVM threads | `jvm.threads.live`, `jvm.threads.peak` | Kiểm số thread đang tăng bất thường |
-| JVM GC | pause count/time, allocation rate (nếu có) | GC cost dưới cùng workload |
-| JVM direct buffers | `jvm.buffer.memory.used` (nếu binder có) | Một phần NIO direct/mapped buffers |
-| Process CPU | `process.cpu.usage`, CPU time | CPU demand; không phải CPU throttling |
-| Cgroup CPU | `cpu.stat`, usage/throttling | Xác minh cgroup bị kernel quota |
-| Cgroup memory | `memory.current`, `memory.max`, `memory.events`, `memory.stat` | Đối chiếu toàn bộ memory charge |
-| Spring Batch | read/write/skip/rollback, chunk durations, StepExecution | Tiến độ thật và side effects |
-| Downstream | JDBC/HTTP pool active/pending, broker backlog | Bottleneck không nằm ở CPU/memory |
+| JVM heap | `jvm.memory.used`, `jvm.memory.max` by area | Heap and nonheap pressure, depending on metric tags |
+| JVM threads | `jvm.threads.live`, `jvm.threads.peak` | Detect abnormal thread growth |
+| JVM GC | pause count/time, allocation rate (if available) | GC cost under the same workload |
+| JVM direct buffers | `jvm.buffer.memory.used` (if binder available) | Subset of NIO direct/mapped buffers |
+| Process CPU | `process.cpu.usage`, CPU time | CPU demand; not CPU throttling |
+| Cgroup CPU | `cpu.stat`, usage/throttling | Confirms kernel cgroup quota enforcement |
+| Cgroup memory | `memory.current`, `memory.max`, `memory.events`, `memory.stat` | Reconciles total memory charge |
+| Spring Batch | read/write/skip/rollback, chunk durations, `StepExecution` | Real progress and side effects |
+| Downstream | JDBC/HTTP pool active/pending, broker backlog | Bottlenecks outside CPU/memory |
 
-Tên metric phụ thuộc phiên bản Spring Boot/Micrometer/exporter; **không mặc định** mọi metric có sẵn hoặc cùng semantic. `jvm.memory.used` đo vùng bộ nhớ JVM, **không tương đương memory.current** của cgroup. `container_memory_working_set_bytes` từ một số Kubernetes/cAdvisor exporters cũng **không giống hệt** `memory.current` vì chính sách loại trừ cache.
+Exact metric names depend on Spring Boot/Micrometer/exporter versions; **never assume** every metric exists or carries identical semantics. `jvm.memory.used` measures JVM memory areas, **not cgroup `memory.current`**. Likewise, `container_memory_working_set_bytes` from Kubernetes/cAdvisor exporters is **not identical** to `memory.current` due to cache-exclusion rules.
 
-Với exporter có các counters thông dụng, một tỷ lệ throttled periods có thể tính theo ý tưởng:
+With exporters providing standard counters, a throttled-period ratio can conceptually look like:
 
 ```promql
 rate(container_cpu_cfs_throttled_periods_total[5m])
@@ -570,9 +570,9 @@ rate(container_cpu_cfs_throttled_periods_total[5m])
 rate(container_cpu_cfs_periods_total[5m])
 ```
 
-Đây là **ví dụ metric query**, không đảm bảo có tên này trong mọi môi trường cgroup v2/monitoring stack. Cần lọc đúng container/pod, bảo đảm denominator > 0 và kiểm nhãn không cộng nhầm container cũ sau restart. Tỷ lệ này phản ánh **tỷ lệ period bị throttle**, không phải “tỷ lệ CPU time bị mất” và không tự chứng minh bottleneck chính của job.
+This is an **example metric query**, with no guarantee those exact names exist in every cgroup v2/monitoring stack. Filter accurately to the container/pod, guard against zero denominators, and prevent labels from double-counting previous containers after restarts. This ratio reflects **fraction of periods throttled**, not "fraction of CPU time lost," and does not by itself prove the job's primary bottleneck.
 
-### 18.1. Theo dõi cả tỷ lệ và tốc độ tăng
+### 18.1. Track Both Utilization Ratios and Growth Rates
 
 ```text
 memory_utilization = memory_current_bytes / memory_limit_bytes
@@ -582,11 +582,11 @@ CPU demand        ~= delta CPU usage time / delta wall time
 Throttling signal  = delta nr_throttled, delta throttled_usec
 ```
 
-Các phép tính là **khung phân tích**, chưa xử lý reset counter khi container restart hoặc nhiều CPU/cgroup cha. Không tạo metric label theo từng item/`stepExecutionId` vì số lượng partition lớn có thể làm cardinality nổ; lưu ID chi tiết vào logs/traces.
+These expressions are an **analytical framework**, omitting counter resets across container restarts or multi-CPU/parent-cgroup nuances. Never attach per-item/`stepExecutionId` metric labels across large partition counts or cardinality will explode; keep detailed IDs in logs/traces.
 
-## 19. Chẩn đoán JVM bằng Java Management API
+## 19. Diagnosing the JVM with the Java Management API
 
-Với JDK 17, có thể ghi log định kỳ về heap, nonheap, số thread và CPU count JVM đang báo:
+With JDK 17, you can periodically log heap, nonheap, thread count, and JVM-reported CPU count:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -616,13 +616,13 @@ public final class BatchResourceSnapshot {
 }
 ```
 
-Trong ứng dụng thực, đưa log vào metrics/timer được lấy mẫu thay vì in console mỗi item. Số `availableProcessors` có thể ảnh hưởng đến executor/GC defaults; **đừng dùng nó làm nguồn duy nhất để quyết định CPU quota thật**.
+In production apps, emit sampled metrics/timers rather than printing to stdout on every item. `availableProcessors` can influence executor/GC defaults; **do not rely on it alone to determine true CPU quota**.
 
-Nếu muốn đo process CPU time, HotSpot thường cung cấp `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()`, nhưng availability khác nhau theo JVM/OS. Heap + nonheap MXBean **vẫn thiếu** nhiều khoản native memory và page cache; đối chiếu với cgroup metrics.
+To measure process CPU time, HotSpot often provides `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()`, though availability varies by JVM/OS. MXBean heap + nonheap **still misses** many native allocations and page cache; cross-check against cgroup metrics.
 
-## 20. CPU/memory limit và Spring Batch restartability
+## 20. CPU/Memory Limits and Spring Batch Restartability
 
-Một manager/worker bị kill vì OOM hoặc bị throttle quá nặng có thể gây:
+A manager or worker killed by OOM or severely throttled can trigger:
 
 ```mermaid
 sequenceDiagram
@@ -630,118 +630,118 @@ sequenceDiagram
     participant Q as Broker
     participant W as Worker
     participant DB as Database/JobRepository
-    M->>Q: Giao partition/chunk
+    M->>Q: Dispatch partition/chunk
     Q->>W: Request
-    W->>DB: Commit một số chunk
-    Note over W: Memory tăng cao, OOM kill
-    Note over W: JVM không kịp gọi close/listeners
-    Q-->>Q: Request có thể redeliver
-    M->>DB: Thấy completion/timeout chưa chắc đã cuối
-    Note over M,DB: Cần reconcile, restart đúng execution khi hợp lệ
+    W->>DB: Commit several chunks
+    Note over W: Memory spikes, OOM kill
+    Note over W: JVM cannot run close/listeners
+    Q-->>Q: Request may redeliver
+    M->>DB: Completion/timeout state may not be final
+    Note over M,DB: Must reconcile, restart exact execution when valid
 ```
 
-Trong **remote partitioning**, mỗi worker `StepExecution` có metadata/`ExecutionContext` theo partition; khi process chết đột ngột, một số execution có thể còn `STARTED`. Trong **remote chunking**, manager đọc item và chờ `ChunkResponse`; worker có thể đã commit business write trước khi mất response, khiến request được redeliver.
+In **remote partitioning**, each worker `StepExecution` has partition metadata/`ExecutionContext`; an abrupt process death can leave executions in `STARTED`. In **remote chunking**, the manager reads items and awaits `ChunkResponse`; a worker may commit business writes before losing the reply, causing request redelivery.
 
-Hệ quả quan trọng:
+Critical implications:
 
-- **Container restart không bằng `JobInstance` restart.** Kubernetes tạo process mới nhưng không tự chuyển mọi `StepExecution` lỗi sang `FAILED` theo cách an toàn.
-- `@PreDestroy`, `ItemStream.close()` hoặc shutdown hook **không bảo đảm được gọi** khi kernel SIGKILL/OOM kill.
-- Broker ACK và business DB commit **không thuộc cùng transaction mặc định**.
-- Khi worker gửi API/payment/email, side effect ngoài DB có thể đã thành công trước crash.
-- `ExitOnOutOfMemoryError` chỉ tác động khi JVM phát hiện và ném Java OOME phù hợp; **không thay thế xử lý cgroup OOM kill**.
+- **Container restart is not `JobInstance` restart.** Kubernetes spawns a new process without automatically transitioning crashed `StepExecution` records to `FAILED` safely.
+- `@PreDestroy`, `ItemStream.close()`, and shutdown hooks **are not guaranteed to run** under kernel `SIGKILL`/OOM kill.
+- Broker ACK and business DB commit **do not share an atomic transaction by default**.
+- When workers call APIs/payments/emails, external side effects may have succeeded before the crash.
+- `ExitOnOutOfMemoryError` triggers only when the JVM detects and throws a Java OOME; **it does not substitute for handling cgroup OOM kills**.
 
-Vì vậy, mọi quy trình tăng memory limit rồi restart phải kiểm **JobRepository/ExecutionContext, request/reply queue, worker ownership và idempotency nghiệp vụ**.
+Therefore, any runbook that raises memory limits and restarts must inspect **`JobRepository`/`ExecutionContext`, request/reply queues, worker ownership, and business idempotency**.
 
-## 21. Kịch bản crash sau commit nhưng trước reply
+## 21. Crash After Commit But Before Reply
 
-Giả sử worker xử lý partition `invoiceWorker:partition03`:
+Suppose a worker processes partition `invoiceWorker:partition03`:
 
 ```text
-T1: Worker đọc IDs [300000, 400000)
-T2: Transaction chunk số 40 commit business DB
-T3: Memory đột biến do serialize reply/payload
-T4: Kernel OOM kill worker trước ACK hoặc gửi StepExecution reply
-T5: Broker giao lại cùng request hoặc manager restart job
+T1: Worker reads IDs [300000, 400000)
+T2: Chunk transaction #40 commits to business DB
+T3: Memory spikes while serializing reply/payload
+T4: Kernel OOM-kills worker before ACK or sending StepExecution reply
+T5: Broker redelivers the same request or manager restarts job
 ```
 
-Nếu writer chỉ làm `UPDATE balance SET total=total+:amount` mà không có deduplication, các bản ghi đã commit ở T2 có thể bị cộng lại. Thiết kế đúng phải có **business operation key/conditional update/upsert idempotent** hoặc checkpoint/transaction bảo đảm phù hợp.
+If the writer simply runs `UPDATE balance SET total=total+:amount` without deduplication, records committed at T2 can be added twice. Proper design requires a **business operation key/conditional update/idempotent upsert** or matching checkpoint/transaction guarantees.
 
-**Không vì lỗi OOM mà xóa `BATCH_STEP_EXECUTION` hoặc đổi `STATUS='FAILED'` thủ công.** Một số worker cũ có thể vẫn chạy trong trường hợp timeout/split-brain. Phải xác định process cũ đã chết hoặc mất ownership, sau đó dùng `JobOperator.restart(...)` hoặc orchestration tương thích với trạng thái metadata, không tự tạo identifying `JobParameters` mới rồi coi đó là resume.
+**Never delete `BATCH_STEP_EXECUTION` rows or manually flip `STATUS='FAILED'` because of an OOM.** Older workers might still be running during timeouts/split-brain events. Confirm the old process is dead or fenced, then use `JobOperator.restart(...)` or metadata-compatible orchestration — never invent fresh identifying `JobParameters` and pretend that is a resume.
 
-### 21.1. Khi CPU throttling làm timeout giả
+### 21.1. When CPU Throttling Causes False Timeouts
 
-CPU quota thấp có thể khiến chunk/step execution kéo dài, dẫn tới `responseTimeout` HTTP, listener heartbeat failure hoặc manager repository/reply timeout. Lỗi timeout **không chứng minh worker đã chết**. Trước khi gửi lại request, xác nhận process liveness, activity, `StepExecution` và business output; redelivery khi worker cũ còn hoạt động có nguy cơ xử lý trùng.
+A tight CPU quota can stretch chunk/step execution, triggering HTTP `responseTimeout`, listener heartbeat failures, or manager repository/reply timeouts. A timeout **does not prove the worker is dead**. Before resending requests, verify process liveness, activity, `StepExecution`, and business outputs; redelivering while the old worker is still active risks duplicate processing.
 
-Đặt timeout dựa trên **p95/p99 thực tế dưới CPU limit dự kiến**, không dựa trên máy phát triển không bị throttle.
+Set timeouts from **real p95/p99 measurements under the target CPU limit**, not from an unthrottled developer workstation.
 
-## 22. Manager và worker nên có ngân sách riêng
+## 22. Manager and Workers Should Have Separate Budgets
 
-Trong remote partitioning:
+In remote partitioning:
 
-- **Manager:** tạo partition/`StepExecution`, gửi request, nhận reply hoặc poll `JobRepository`, giữ state tổng hợp.
-- **Worker:** đọc source, processor, writer, buffers và transaction; thường tiêu CPU/memory lớn hơn nếu workload nặng ở xử lý item.
+- **Manager:** creates partitions/`StepExecution`, dispatches requests, collects replies or polls `JobRepository`, holds aggregate state.
+- **Worker:** reads source data, runs processors/writers, manages buffers and transactions; typically consumes more CPU/memory for item-heavy processing.
 
-Trong remote chunking:
+In remote chunking:
 
-- **Manager:** sở hữu reader, chia chunk, serialize request và có thể giữ pending `ChunkRequest/ChunkResponse`; memory áp lực có thể đáng kể.
-- **Worker:** deserialize, processor/writer, kết nối DB/API và reply; CPU/memory tùy business logic.
+- **Manager:** owns the reader, slices chunks, serializes requests, and may hold pending `ChunkRequest/ChunkResponse`; memory pressure can be substantial.
+- **Worker:** deserializes, runs processors/writers, connects to DBs/APIs, and replies; CPU/memory scales with business logic.
 
-Không mặc định “manager nhẹ, worker nặng” cho mọi mô hình. Nếu manager remote chunking đọc hàng triệu item rồi giữ queue không giới hạn, **manager có thể OOM trước worker**. Với reply aggregation, tập responses và pending correlation cũng cần giới hạn/timeout phù hợp.
+Never assume "light manager, heavy worker" fits every topology. If a remote-chunking manager reads millions of items into an unbounded queue, **the manager can OOM before the workers**. For reply aggregation, pending response maps and correlation windows also need caps and timeouts.
 
-Sử dụng **requests/limits, thread/pool sizing và alerting riêng** cho manager và worker theo đo tải. Không cho nhiều JobInstances chạy đồng thời trong một manager process nếu aggregate memory của chúng vượt budget.
+Use **separate requests/limits, thread/pool sizing, and alerting** for managers and workers based on load tests. Do not run multiple concurrent `JobInstance` executions inside one manager process if their combined memory exceeds budget.
 
-## 23. Requests/limits và Horizontal Pod Autoscaler
+## 23. Requests/Limits and the Horizontal Pod Autoscaler
 
-HPA dựa trên CPU utilization thường so mức CPU đang dùng với **CPU request**, không phải CPU limit. Ví dụ worker request `500m`, dùng `400m` có thể được xem là khoảng **80% utilization của request**, dù container limit là 2 CPU.
+CPU-based HPA typically compares actual CPU usage against **CPU request**, not CPU limit. For example, a worker with `request=500m` using `400m` registers roughly **80% request utilization**, even if the container limit is 2 CPUs.
 
-Điều này ảnh hưởng thiết kế:
+Design consequences:
 
-- Đặt request quá thấp có thể khiến HPA scale up sớm hơn dự kiến.
-- Thêm Pod làm **tổng CPU/memory requests và số connection DB/HTTP/broker** tăng, không bảo đảm upstream chịu được.
-- Batch worker có backlog biến động; queue depth/lag hoặc số partition pending có thể phản ánh nhu cầu tốt hơn CPU utilization trong một số topology.
-- Pod đang OOM/restart liên tục không trở thành khỏe mạnh chỉ nhờ tăng replica.
-- CPU usage gần limit có thể phản ánh throttling; cần xem thêm throttling metrics trước khi kết luận scale-up hiệu quả.
+- Setting requests too low can trigger premature HPA scale-ups.
+- Adding Pods raises **total CPU/memory requests and DB/HTTP/broker connections**, with no guarantee upstream can absorb them.
+- Batch workers see fluctuating backlogs; queue depth/lag or pending partitions can reflect demand better than CPU utilization in several topologies.
+- A Pod crash-looping on OOM does not become healthy by adding more replicas.
+- CPU usage near the limit may indicate throttling; inspect throttling metrics before concluding scale-up helped.
 
-HPA, event-driven scaling và worker pool elasticity là **lựa chọn vận hành bổ sung**, không có nghĩa Spring Batch tự động bảo vệ partition ownership, idempotency hay JobInstance concurrency khi Pod count thay đổi.
+HPA, event-driven scaling, and elastic worker pools are **additional operational tools**; Spring Batch does not automatically preserve partition ownership, idempotency, or `JobInstance` concurrency when Pod counts shift.
 
-## 24. Resource requests thấp có thể khiến job bị eviction
+## 24. Low Resource Requests Can Cause Pod Eviction
 
-Memory request chủ yếu giúp scheduler lập lịch và ảnh hưởng một số chính sách QoS/eviction. Nếu request thấp hơn đáng kể so với mức dùng thực, Pod có thể chạy ổn khi node rảnh nhưng bị **evict** khi node gặp memory pressure. Eviction khác với một process vượt `memory.max` và bị cgroup OOM kill; cần đọc reason/events.
+Memory requests guide scheduler placement and influence QoS/eviction behavior. If a request is far lower than real usage, a Pod may run fine on an idle node yet get **evicted** when the node hits memory pressure. Eviction differs from a process exceeding `memory.max` and getting cgroup OOM-killed; inspect Pod reasons/events.
 
-| Sự kiện | Triệu chứng | Hướng xử lý |
+| Event | Symptom | Action |
 | --- | --- | --- |
-| Không đủ request capacity trên node | Pod `Pending` / `Unschedulable` | Kiểm node allocatable, resource requests, quotas |
-| CPU limit thấp | Worker chạy chậm, throttling | Đo CPU.stat, throughput, concurrency |
-| Container chạm memory limit | `OOMKilled`, restart count tăng | Phân tích cgroup memory, heap/native/queues |
-| Node memory pressure | Pod `Evicted` hoặc node events | Kiểm requests/QoS/priority, node pressure |
-| Memory leak JVM/reader | Memory tăng theo số item, không plateau | Heap/native profile, close lifecycle |
-| Downstream quá tải | CPU thấp, 429/DB timeouts | Giảm concurrency, quota và retry |
+| Insufficient request capacity on nodes | Pod `Pending` / `Unschedulable` | Check node allocatable, resource requests, quotas |
+| Low CPU limit | Slow worker, throttling | Measure `cpu.stat`, throughput, concurrency |
+| Container hits memory limit | `OOMKilled`, rising restart count | Analyze cgroup memory, heap/native/queues |
+| Node memory pressure | Pod `Evicted` or node events | Inspect requests/QoS/priority, node pressure |
+| JVM/reader memory leak | Memory climbs with item count, never plateaus | Profile heap/native, check close lifecycles |
+| Downstream overload | Low CPU, 429s/DB timeouts | Lower concurrency, tune quotas and retries |
 
-Không tăng requests/limits theo cảm tính. **Requests quá lớn** có thể làm Pods không được schedule dù workload thực cần ít hơn; **requests quá nhỏ** khiến scheduler overcommit, performance khó đoán và tăng eviction risk.
+Do not raise requests/limits on gut instinct. **Overly large requests** prevent Pods from scheduling even when the workload needs less; **overly small requests** let the scheduler overcommit nodes, creating unpredictable performance and eviction risks.
 
-## 25. Bốn nguyên tắc giảm memory peak
+## 25. Four Principles to Reduce Peak Memory
 
-### 25.1. Streaming thay vì materialize toàn bộ dataset
+### 25.1. Stream Instead of Materializing the Entire Dataset
 
-Không `readAll()` hàng triệu item vào `List` trước khi chạy batch nếu có reader streaming/chunking phù hợp. `ItemReader` nên cung cấp item dần dần; processor trả output theo từng item; writer xử lý các chunk có kích thước được đo.
+Never `readAll()` millions of items into a `List` before running the batch if streaming/chunked readers work. `ItemReader` should yield items incrementally; processors transform item by item; writers flush measured chunks.
 
-### 25.2. Tránh lưu state theo item không giới hạn
+### 25.2. Avoid Unbounded Per-Item State Retention
 
-Các map kiểu `Map<Id, Payload> processedSoFar` có thể tăng cùng dataset thay vì active concurrency. Nếu chỉ cần dedupe, dùng **unique constraints/business keys** hoặc store bền vững có TTL/partition, không giữ mọi ID trong heap tới khi job xong.
+Maps like `Map<Id, Payload> processedSoFar` grow with dataset size rather than active concurrency. When deduplication is needed, use **unique constraints/business keys** or durable partitioned/TTL stores instead of keeping every ID in heap until job completion.
 
-### 25.3. Giới hạn parallelism và buffers đồng thời
+### 25.3. Cap Parallelism and Concurrent Buffers
 
-Đo số concurrent chunk × size item object, số in-flight HTTP/JDBC requests, broker prefetch và các queue. Giảm `chunk size` hoặc `prefetch` có thể cải thiện ổn định dù số transaction tăng. Giữ timeout, retry và backpressure thống nhất để không tích tụ hàng đợi sau một sự cố ngắn.
+Measure concurrent chunks × item object size, in-flight HTTP/JDBC requests, broker prefetch, and queues. Lowering `chunk size` or `prefetch` can boost stability even though transaction count rises. Align timeouts, retries, and backpressure so queues do not pile up after brief blips.
 
-### 25.4. Tách nghiệp vụ có memory footprint khác nhau
+### 25.4. Isolate Workloads with Distinct Memory Footprints
 
-Nếu parse PDF/ZIP hoặc machine-learning enrichment tạo native buffers lớn, cân nhắc **worker pool chuyên biệt** với memory limit và concurrency riêng thay vì trộn với bước batch nhẹ trên cùng process. Điều này giúp cô lập blast radius khi một loại item lớn bất thường.
+If PDF/ZIP parsing or ML enrichment allocates huge native buffers, consider a **dedicated worker pool** with its own memory limit and concurrency rather than mixing it with lightweight steps in the same process. That isolates blast radius when an unusually large item arrives.
 
-**Tối ưu không chỉ để tránh OOM:** memory ổn định giảm GC, giúp duration/timeout dự đoán tốt hơn và giảm khả năng retry bão.
+**Optimization is not only to avoid OOM:** steady memory reduces GC overhead, makes durations/timeouts predictable, and lowers retry-storm risk.
 
-## 26. Công thức sizing CPU và memory cho cụm worker
+## 26. Sizing Formula for Worker Cluster CPU and Memory
 
-Giả sử một worker cấu hình:
+Suppose one worker is configured with:
 
 ```text
 CPU request/worker     = 500m = 0.5 CPU
@@ -751,7 +751,7 @@ Memory limit/worker    = 4Gi
 Worker replica count   = 4
 ```
 
-Tổng danh nghĩa:
+Nominal totals:
 
 ```text
 Cluster worker CPU requests    = 4 × 0.5 = 2 CPU
@@ -760,193 +760,193 @@ Cluster worker memory requests = 4 × 1Gi = 4Gi
 Cluster worker memory limits   = 4 × 4Gi = 16Gi
 ```
 
-Nhưng đây chỉ là **tổng khai báo**. Node allocatable, memory reserved cho hệ thống, placement, replica readiness, network, DB/server quotas và process khác ảnh hưởng khả năng chạy thực tế. Ngoài ra, một cgroup cha hoặc namespace limit có thể thêm giới hạn không thể hiện ở công thức đơn giản.
+These are only **declared totals**. Node allocatable capacity, system-reserved memory, placement, replica readiness, networking, DB/server quotas, and co-located processes govern actual execution capacity. Furthermore, a parent cgroup or namespace ResourceQuota can enforce bounds not shown by simple multiplication.
 
-### 26.1. Từ benchmark tính CPU demand/item
+### 26.1. Computing CPU Demand/Item from Benchmarks
 
-Nếu ở workload xác định, một item tốn trung bình `0.015 CPU-second` để parse/transform:
+If in a defined workload one item averages `0.015 CPU-second` to parse/transform:
 
 ```text
 Target throughput       = 200 items/second
-CPU demand lý thuyết    = 200 × 0.015 = 3 CPU
+Theoretical CPU demand  = 200 × 0.015 = 3 CPU
 ```
 
-Nếu 4 worker mỗi worker limit 1 CPU, tổng limit 4 CPU có thể đủ *về CPU time*, **chưa tính GC, serialization, read/write, retries và headroom**. Cần benchmark dưới throttling thực tế. Nếu mỗi item tốn CPU time tăng theo kích thước payload, dùng phân phối p95/p99, không chỉ trung bình.
+If 4 workers each have a 1-CPU limit, total 4-CPU limit may suffice *for raw item CPU time*, **excluding GC, serialization, reads/writes, retries, and headroom**. Benchmark under real throttling. If per-item CPU scales with payload size, plan using p95/p99 distributions rather than just averages.
 
-### 26.2. Memory sizing theo peak thay vì average
+### 26.2. Size Memory to Peaks, Not Averages
 
-Ưu tiên đo **peak cgroup memory** trong job thực tế, gồm giai đoạn:
+Prioritize measuring **peak cgroup memory** in realistic runs across these phases:
 
-1. Cold start và classloading/JIT.
-2. Burst đọc input/deserialize.
-3. Chunk và writer buffers lớn nhất.
-4. Retry/backoff tạo pending work.
-5. Worker reconnect sau broker outage.
-6. GC đang chạy trong CPU quota.
-7. Shutdown/restart và drain pending tasks.
+1. Cold start and classloading/JIT warmup.
+2. Input read/deserialization bursts.
+3. Largest chunks and writer buffers.
+4. Pending work accumulated during retries/backoff.
+5. Worker reconnects after broker outages.
+6. GC running inside CPU quota constraints.
+7. Shutdown/restart and draining in-flight tasks.
 
-Chọn headroom theo biến động đo được và failure mode. Đừng lấy mỗi `avg(memory.current)` để đặt hard limit, vì một spike ngắn cũng có thể dẫn tới OOM kill.
+Choose headroom from measured variance and failure modes. Never set a hard limit from `avg(memory.current)`, as a brief spike can still trigger an OOM kill.
 
-## 27. Runbook: job chậm, CPU throttled hoặc OOMKilled
+## 27. Runbook: Job Slow, CPU Throttled, or OOMKilled
 
-### Bước 1 — Khoanh vùng
+### Step 1 — Isolate the Scope
 
-Ghi `jobInstance`/`jobExecutionId`, step, manager/worker role, Pod/container, thời điểm bất thường, phiên bản JDK và cấu hình requests/limits. Đảm bảo biết **process cũ còn sống** hay đã restart.
+Record `jobInstance`/`jobExecutionId`, step, manager/worker role, Pod/container, incident timestamp, JDK version, and requests/limits config. Confirm whether the **old process is still alive** or already restarted.
 
-### Bước 2 — Thu bằng chứng theo timeline
+### Step 2 — Gather Timeline Evidence
 
-So `cpu.stat`, `memory.current/events/stat`, CPU/heap/GC metrics, thread count, executor active/queue, JDBC/HTTP pending, broker lag và `StepExecution` counters. Với OOM kill, lấy events và metrics của **container trước khi restart**, không chỉ trạng thái container mới.
+Correlate `cpu.stat`, `memory.current/events/stat`, CPU/heap/GC metrics, thread counts, executor active/queued counts, JDBC/HTTP pending, broker lag, and `StepExecution` counters. For OOM kills, pull events and metrics from the **pre-restart container**, not just the fresh container.
 
-### Bước 3 — Phân loại
+### Step 3 — Classify
 
-| Dấu hiệu chính | Hướng quyết định |
+| Primary Signal | Decision Direction |
 | --- | --- |
-| `nr_throttled` tăng mạnh + CPU usage sát quota | Xem CPU limit, giảm CPU-bound threads hoặc tăng quota có căn cứ |
-| CPU còn thấp nhưng HTTP/JDBC pending cao | Tối ưu downstream/connection pools, không vội tăng CPU |
-| Heap liên tục full và GC không lấy lại đủ | Profile retention, giảm chunk/cache, tăng heap nếu budget cho phép |
-| Heap ổn, `memory.current` rất cao | Tìm native/direct/thread stacks/tmpfs/file cache, không chỉ tăng `Xmx` |
-| Pod `OOMKilled` ngay sau broker reconnect | Đo prefetch/message buffers/retry storm, memory peak |
-| Node `Evicted` | Xem requests, QoS, node pressure, không nhầm cgroup OOM |
+| Sharp rise in `nr_throttled` + CPU usage near quota | Inspect CPU limit, lower CPU-bound threads, or raise quota with evidence |
+| Low CPU yet high HTTP/JDBC pending | Tune downstream/connection pools; do not rush to add CPU |
+| Heap repeatedly full and GC fails to reclaim enough | Profile retention, shrink chunks/caches, raise heap if budget allows |
+| Heap steady, `memory.current` very high | Check native/direct/thread stacks/tmpfs/file cache; do not just raise `Xmx` |
+| Pod `OOMKilled` right after broker reconnect | Measure prefetch/message buffers/retry storms and peak memory |
+| Node `Evicted` | Inspect requests, QoS, node pressure; do not confuse with cgroup OOM |
 
-### Bước 4 — Giảm áp lực không phá correctness
+### Step 4 — Relieve Pressure Without Breaking Correctness
 
-Giảm worker concurrency, bounded queue/prefetch, chunk size hoặc fan-out; điều chỉnh JVM heap/native headroom và resource limits bằng đo tải. Nếu tăng số worker, tính lại DB connections, HTTP quota và per-node memory. Giữ partition ranges/keys và business snapshot ổn định khi restart.
+Lower worker concurrency, bounded queues/prefetch, chunk sizes, or fan-out; adjust JVM heap/native headroom and resource limits using load tests. When scaling workers, recalculate DB connections, HTTP quotas, and per-node memory. Keep partition ranges/keys and business snapshots stable across restarts.
 
-### Bước 5 — Khôi phục Spring Batch
+### Step 5 — Recover Spring Batch
 
-Xác minh manager/worker cũ không còn xử lý cùng partition, đối chiếu `JobRepository`/`ExecutionContext`, request/reply pending và side effects đã commit. Khi `JobExecution` hợp lệ để restart, dùng cơ chế `JobOperator`/orchestrator đã kiểm soát; không tự sửa bảng `BATCH_*`, không tạo JobInstance mới ngoài chủ đích.
+Confirm old managers/workers are no longer processing the same partitions; reconcile `JobRepository`/`ExecutionContext`, pending requests/replies, and committed side effects. Once `JobExecution` is validly restartable, use controlled `JobOperator`/orchestrator mechanisms; never manually edit `BATCH_*` tables or spin up an unintended new `JobInstance`.
 
-### Bước 6 — Kiểm chứng
+### Step 6 — Verify
 
-Job phải có trạng thái cuối hợp lệ **và** input/output business keys không thiếu/trùng. So throughput, p95 chunk duration, CPU throttling và peak memory trước/sau. Nếu tăng limit nhưng leak vẫn khiến memory tăng theo thời gian, incident chưa được giải quyết.
+The job must finish with a valid final status **and** zero missing or duplicate input/output business keys. Compare throughput, p95 chunk duration, CPU throttling, and peak memory before/after. If raising the limit still leaves memory climbing steadily over time due to a leak, the incident is not resolved.
 
-## 28. Failure injection và load test có kiểm soát
+## 28. Controlled Failure Injection and Load Testing
 
-Một lab an toàn có thể dùng **môi trường thử biệt lập**, dữ liệu cố định và khả năng mô phỏng HTTP/DB/broker latency. Không chủ ý làm OOM ở môi trường production.
+A safe lab uses an **isolated test environment**, fixed datasets, and simulated HTTP/DB/broker latencies. Never intentionally induce OOMs in production.
 
-1. **CPU-bound baseline:** đo 1 worker, CPU limit 1, threads 1/2/4/8; xác minh throughput/CPU throttling và context-switch trend.
-2. **I/O-bound workload:** gọi mock HTTP delay 300ms, đo threads 2/4/8 cùng HTTP pool/rate quota.
-3. **CPU quota thay đổi:** giữ workload, thử CPU limit 500m/1/2 CPU ở process thử nghiệm; so `cpu.stat` và chunk p95.
-4. **Memory heap pressure:** tăng kích thước input item và chunk size có giới hạn; đo heap used, GC và peak `memory.current`.
-5. **Native memory case:** dùng mock network/direct buffers, kiểm vì sao heap used thấp mà cgroup memory cao.
-6. **Prefetch/queue burst:** gửi nhiều chunk sau broker outage, chứng minh bounded queue tránh tăng memory không giới hạn.
-7. **Kill worker sau business commit trước ACK:** kiểm idempotency và redelivery đúng.
-8. **Manager timeout khi CPU throttled:** giữ worker còn sống nhưng chậm; xác minh không phát lại partition trùng vô điều kiện.
-9. **Pod OOM test:** chỉ trong sandbox với hard cap thấp, quan sát `OOMKilled`, memory events và cách controller restart.
-10. **Pod eviction simulation:** trong môi trường test có kiểm soát, nghiên cứu node pressure/QoS; không gây áp lực lên node chia sẻ người dùng khác.
-11. **Remote partitioning 4→8 workers:** đo throughput, tổng DB connections, HTTP quota và CPU/memory peak từng JVM.
-12. **Remote chunking payload lớn:** so chunk size 100/500/1000, prefetch 1/4/8 và heap/response latency.
-13. **Long run:** chạy nhiều JobInstances liên tiếp, kiểm heap/nonheap có plateau hay leak theo số job.
-14. **Recovery drill:** restart cùng `JobInstance` sau failure hợp lệ, đối chiếu chính xác business output và `StepExecution`.
+1. **CPU-bound baseline:** measure 1 worker, 1 CPU limit, threads 1/2/4/8; check throughput, CPU throttling, and context-switch trends.
+2. **I/O-bound workload:** call mock HTTP with 300ms delay; measure threads 2/4/8 alongside HTTP pool/rate quotas.
+3. **Varying CPU quota:** hold workload constant, test 500m/1/2 CPU limits on a test process; compare `cpu.stat` and chunk p95.
+4. **Heap memory pressure:** increase input item sizes and bounded chunk sizes; measure heap used, GC, and peak `memory.current`.
+5. **Native memory case:** exercise mock network/direct buffers; verify why heap used stays low while cgroup memory climbs.
+6. **Prefetch/queue burst:** release a backlog of chunks after a broker outage; prove bounded queues prevent unbounded memory growth.
+7. **Kill worker after business commit before ACK:** verify idempotency and accurate redelivery.
+8. **Manager timeout under CPU throttling:** keep worker alive yet slow; verify duplicate partitions are not blindly redispatched.
+9. **Pod OOM test:** in a sandbox only with a tight hard cap, observe `OOMKilled`, memory events, and controller restarts.
+10. **Pod eviction simulation:** in a controlled test environment, study node pressure/QoS without impacting nodes shared with other users.
+11. **Remote partitioning 4→8 workers:** measure throughput, total DB connections, HTTP quotas, and per-JVM CPU/memory peaks.
+12. **Large-payload remote chunking:** compare chunk sizes 100/500/1000, prefetch 1/4/8, and heap/response latency.
+13. **Soak run:** execute consecutive `JobInstance` runs; verify heap/nonheap plateau rather than leaking per job.
+14. **Recovery drill:** restart the same `JobInstance` after valid failure and reconcile exact business outputs and `StepExecution` states.
 
-### Bảng mẫu ghi kết quả
+### Sample Results Recording Table
 
-| Case | Workers | CPU limit/worker | Memory limit/worker | Active partitions | Items/s đã commit | CPU throttle | Peak memory | Missing/duplicate |
+| Case | Workers | CPU Limit/Worker | Memory Limit/Worker | Active Partitions | Committed Items/s | CPU Throttle | Peak Memory | Missing/Duplicate |
 | --- | ---: | --- | --- | ---: | --- | --- | --- | --- |
-| A | 1 | 1 | 2Gi | 1 | Đo thực | Đo thực | Đo thực | Đo thực |
-| B | 1 | 1 | 2Gi | 4 | Đo thực | Đo thực | Đo thực | Đo thực |
-| C | 4 | 2 | 4Gi | 8 | Đo thực | Đo thực | Đo thực | Đo thực |
-| D | 8 | 2 | 4Gi | 16 | Đo thực | Đo thực | Đo thực | Đo thực |
+| A | 1 | 1 | 2Gi | 1 | Measure | Measure | Measure | Measure |
+| B | 1 | 1 | 2Gi | 4 | Measure | Measure | Measure | Measure |
+| C | 4 | 2 | 4Gi | 8 | Measure | Measure | Measure | Measure |
+| D | 8 | 2 | 4Gi | 16 | Measure | Measure | Measure | Measure |
 
-Đây là **kế hoạch thí nghiệm, không phải kết quả đã chạy**. Giữ input, snapshot, downstream latency và database resources nhất quán khi so sánh.
+This is an **experiment plan, not executed benchmark results**. Keep inputs, snapshots, downstream latencies, and database resources consistent when comparing.
 
-### Bất biến kiểm tra sau lỗi
+### Post-Failure Verification Invariants
 
 ```text
-Input unique business IDs                = 100.000
-Output unique business IDs               = 100.000
+Input unique business IDs                = 100,000
+Output unique business IDs               = 100,000
 Missing IDs                              = 0
 Duplicate committed business operations  = 0
 Unexpected partition overlap             = 0
-Final JobExecution status                = COMPLETED sau recovery hợp lệ
-Unreconciled requests/replies             = 0 theo chính sách vận hành
+Final JobExecution status                = COMPLETED after valid recovery
+Unreconciled requests/replies            = 0 per operational policy
 ```
 
-**Kết quả đúng quan trọng hơn số thread.** Nếu throughput cao hơn nhưng side effect lặp hoặc checkpoint không restart được, cấu hình tài nguyên đó chưa đáp ứng yêu cầu batch production.
+**Correct outputs matter more than thread counts.** If throughput rises while side effects duplicate or checkpoints fail to restart, that resource configuration is unfit for production batch.
 
-## 29. Những sai lầm phổ biến
+## 29. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách tiếp cận |
+| Mistake | Why Is It Wrong? | Right Approach |
 | --- | --- | --- |
-| “CPU request = CPU hard cap” | Request chủ yếu phục vụ scheduling/weight | Đọc limit/quota và CPU throttling thực |
-| “Chạm CPU limit thì Pod bị kill” | CPU quota thường gây throttling | Đo `cpu.stat` và latency |
-| “Memory limit giống CPU limit, chỉ bị chậm” | Memory pressure có thể OOM kill | Đo events/peak, phân biệt reclaim/OOM |
-| “`-Xmx` là toàn bộ RAM JVM dùng” | Native/direct/stacks/cache ngoài heap | Lập budget container đầy đủ |
-| “Heap used 60% nên chắc không thể OOMKilled” | Cgroup memory còn native/file charges | Đọc `memory.current/stat` và NMT |
-| “Exit 137 chắc chắn là OOMKilled” | SIGKILL có nhiều nguồn | Kiểm terminated reason/events |
-| “Tăng thread gấp bốn sẽ nhanh gấp bốn” | CPU quota/DB/API/locks giới hạn | Benchmark CPU vs I/O workload |
-| “`gridSize=64` nghĩa 64 partition active” | Phụ thuộc handler/executor/worker | Đo actual concurrency |
-| “Tăng heap lên đúng memory limit” | Native/GC/JIT không có headroom | Đặt heap max dưới limit theo workload |
-| “CPU quota 2 thì cứ set ActiveProcessorCount=16” | Không tạo thêm CPU time | Chỉ override theo thử nghiệm |
-| “Chỉ nhìn `kubectl top` là biết peak memory” | Snapshot bỏ lỡ spike/OOM trước restart | Lưu time-series và cgroup events |
-| “HPA CPU dựa vào CPU limit” | Thường dùng utilization so với CPU request | Kiểm HPA target semantics |
-| “Restart Pod là Spring Batch restart” | Không tự tạo JobExecution mới hợp lệ | Đối chiếu JobRepository và orchestrator |
-| “OOM thì gửi lại mọi message” | Có thể đã commit business side effect | Idempotency + checkpoint/reconciliation |
-| “Tắt checkpoint giảm memory là luôn tốt” | Có thể mất restart position | Thiết kế item stream và idempotency |
-| “Queue vô hạn giúp tránh mất task” | Chuyển backlog thành heap OOM | Bounded queue + durable broker/backpressure |
-| “Tăng replicas không có chi phí phụ” | Nhân pool, DB connections, CPU/memory/node cost | Sizing toàn cluster |
+| "CPU request = CPU hard cap" | Requests mainly guide scheduling/weights | Inspect limits/quotas and real CPU throttling |
+| "Hitting CPU limit kills the Pod" | CPU quotas typically cause throttling | Measure `cpu.stat` and latency |
+| "Memory limit behaves like CPU limit, only slower" | Memory pressure can trigger OOM kill | Track events/peaks; distinguish reclaim vs. OOM |
+| "`-Xmx` is all the RAM the JVM uses" | Native/direct/stacks/cache live outside heap | Build a complete container budget |
+| "Heap used is 60%, so OOMKilled is impossible" | Cgroup memory includes native/file charges | Read `memory.current/stat` and NMT |
+| "Exit 137 always means OOMKilled" | `SIGKILL` can come from multiple sources | Check terminated reason/events |
+| "4x threads = 4x speed" | CPU quota/DB/API/locks constrain scaling | Benchmark CPU vs. I/O workloads |
+| "`gridSize=64` means 64 active partitions" | Depends on handler/executor/workers | Measure actual concurrency |
+| "Set heap equal to container memory limit" | Leaves zero headroom for native/GC/JIT | Set max heap below limit per workload |
+| "With 2-CPU quota, just set ActiveProcessorCount=16" | Creates zero extra CPU time | Override only based on testing |
+| "`kubectl top` alone shows peak memory" | Point-in-time snapshot misses spikes/OOMs before restart | Retain time-series metrics and cgroup events |
+| "CPU HPA scales against CPU limit" | Usually computes utilization against CPU request | Verify HPA target semantics |
+| "Restarting the Pod equals restarting Spring Batch" | Does not automatically create a valid restart execution | Reconcile `JobRepository` and orchestrator |
+| "On OOM, resend all messages" | Business side effects may already have committed | Idempotency + checkpoint/reconciliation |
+| "Disabling checkpoints to save RAM is always good" | Can lose restart positions | Design item streams and idempotency |
+| "Unbounded queues prevent losing tasks" | Turns backlogs into heap OOMs | Bounded queues + durable brokers/backpressure |
+| "Adding replicas has no side cost" | Multiplies pools, DB connections, CPU/memory/node cost | Size cluster-wide |
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Câu 1.** Kubernetes container có `requests.cpu=500m` và `limits.cpu=2`. Worker đang dùng 1 CPU có vượt request không? Có bắt buộc bị throttle ở 500m không?
+**Question 1.** A Kubernetes container has `requests.cpu=500m` and `limits.cpu=2`. A worker using 1 CPU exceeds its request—will it inevitably be throttled at 500m?
 
-**Đáp án:** Có vượt request, nhưng request không phải hard cap. Container có thể sử dụng CPU time tới giới hạn 2 CPU theo quota và tình trạng tranh chấp thực tế.
+**Answer:** It exceeds the request, yet request is not a hard cap. The container can consume CPU time up to its 2-CPU limit depending on quota and real node contention.
 
-**Câu 2.** Khi chạm CPU limit, kernel thường làm gì? Có giống memory limit không?
+**Question 2.** When hitting a CPU limit, what does the kernel usually do? Is it the same as hitting a memory limit?
 
-**Đáp án:** CPU thường bị **throttling**; memory có thể dẫn đến **OOM kill** nếu không reclaim đủ. Đây là hai cơ chế khác nhau.
+**Answer:** CPU normally triggers **throttling**; memory can trigger an **OOM kill** if reclaim cannot keep up. They are two distinct mechanisms.
 
-**Câu 3.** Container limit 4Gi, JVM `-Xmx4g` có phải cấu hình an toàn không?
+**Question 3.** With a 4Gi container limit, is JVM `-Xmx4g` a safe configuration?
 
-**Đáp án:** Không mặc định. Heap là một phần RAM; còn metaspace, stacks, direct/native buffers, GC/JIT và page cache. Cần headroom và benchmark thực.
+**Answer:** Not by default. Heap is only part of RAM; metaspace, stacks, direct/native buffers, GC/JIT, and page cache also consume memory. Leave headroom and benchmark realistically.
 
-**Câu 4.** `memory.max=max` tại một cgroup nghĩa là JVM không bị giới hạn memory ở toàn bộ hệ thống?
+**Question 4.** Does `memory.max=max` in a cgroup mean the JVM has no memory limit system-wide?
 
-**Đáp án:** Không. Cgroup cha, node memory, container runtime và OOM/eviction policies vẫn có thể giới hạn.
+**Answer:** No. Parent cgroups, node memory, container runtimes, and OOM/eviction policies can still impose limits.
 
-**Câu 5.** `cpu.max = 150000 100000` biểu thị bao nhiêu CPU quota xấp xỉ?
+**Question 5.** Roughly what CPU quota does `cpu.max = 150000 100000` represent?
 
-**Đáp án:** `1.5 CPU`, do `150000/100000`, nếu không có giới hạn bổ sung khác.
+**Answer:** `1.5 CPU`, from `150000/100000`, assuming no tighter external bounds.
 
-**Câu 6.** Heap used giảm sau GC nhưng `memory.current` vẫn rất cao. Nên kiểm gì?
+**Question 6.** Heap used drops after GC, yet `memory.current` stays very high. What should you inspect?
 
-**Đáp án:** Direct/native allocations, thread stacks, class metadata, mmap/page cache/tmpfs, cgroup `memory.stat` và NMT; không chỉ tăng `Xmx`.
+**Answer:** Direct/native allocations, thread stacks, class metadata, mmap/page cache/tmpfs, cgroup `memory.stat`, and NMT—not just raising `Xmx`.
 
-**Câu 7.** Vì sao 8 worker × 4Gi không bảo đảm node luôn chịu được 32Gi workload?
+**Question 7.** Why do 8 workers × 4Gi not guarantee a node can always handle 32Gi of batch workload?
 
-**Đáp án:** Node allocatable/overhead, memory accounting, scheduling, cgroup cha và process khác còn dùng RAM. Đó chỉ là tổng limits khai báo, không phải bộ nhớ vật lý đã dành riêng tuyệt đối.
+**Answer:** Node allocatable/overhead, memory accounting, scheduling, parent cgroups, and other processes also consume RAM. That sum is merely declared limits, not strictly reserved physical memory.
 
-**Câu 8.** Worker OOMKilled sau khi commit chunk nhưng trước reply. Có chắc restart worker sẽ không ghi trùng không?
+**Question 8.** A worker is `OOMKilled` after committing a chunk but before replying. Is restarting the worker guaranteed not to write duplicates?
 
-**Đáp án:** Không. Broker có thể giao lại request. Phải kiểm `JobRepository`/`ExecutionContext` và business idempotency, đặc biệt với API bên ngoài.
+**Answer:** No. The broker may redeliver the request. You must verify `JobRepository`/`ExecutionContext` and business idempotency, especially for external APIs.
 
-**Câu 9.** Tăng chunk size từ 100 lên 5000 có thể giảm số transaction; tại sao vẫn có thể làm job chậm hoặc OOM?
+**Question 9.** Raising chunk size from 100 to 5000 cuts transaction count; why can it still slow down the job or cause OOM?
 
-**Đáp án:** Tăng item graph và buffers cùng lúc, rollback cost và GC pressure; có thể giữ transaction/DB lock dài. Cần đo memory peak và throughput đã commit.
+**Answer:** It enlarges simultaneous item graphs and buffers, rollback scope, and GC pressure, and can hold transactions/DB locks longer. Measure peak memory and committed throughput.
 
-**Câu 10.** `kubectl top` cho thấy RAM hiện tại 2Gi, Pod vừa OOMKilled ở limit 4Gi. Có mâu thuẫn không?
+**Question 10.** `kubectl top` shows 2Gi RAM currently used, yet the Pod was just `OOMKilled` at a 4Gi limit. Is that a contradiction?
 
-**Đáp án:** Không. `kubectl top` là snapshot của container **hiện tại**, có thể đã restart; spike/usage của process trước không còn. Dùng metrics lịch sử và OOM events.
+**Answer:** No. `kubectl top` is a snapshot of the **current** container, likely after a restart; the prior process's spike is gone. Inspect historical metrics and OOM events.
 
-**Câu 11.** HPA sử dụng CPU utilization 80%. Nếu request 500m, mức sử dụng 400m tương ứng bao nhiêu % request?
+**Question 11.** HPA targets 80% CPU utilization. If request is 500m, what % of request does 400m usage represent?
 
-**Đáp án:** Khoảng `80%` request, bất kể CPU limit của container là 1 hay 2 CPU.
+**Answer:** About `80%` of request, regardless of whether the container CPU limit is 1 or 2 CPUs.
 
-**Câu 12.** Khi CPU usage thấp mà batch chậm, có nên lập tức tăng CPU limit không?
+**Question 12.** When CPU usage is low yet the batch is slow, should you immediately raise the CPU limit?
 
-**Đáp án:** Không. Kiểm reader/DB lock, HTTP/JDBC pool pending, broker backlog, thread count và I/O wait; có thể CPU không phải bottleneck.
+**Answer:** No. Check reader/DB locks, HTTP/JDBC pool pending, broker backlogs, thread counts, and I/O waits; CPU may not be the bottleneck.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits, CPU throttling, memory OOM, scheduling và units.
-- [Kubernetes — Pod Quality of Service](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/): Guaranteed/Burstable/BestEffort và hành vi eviction.
-- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): CPU utilization trên request, thuật toán scale.
-- [Linux Kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `cpu.max`, `cpu.stat`, `memory.max`, `memory.current` và `memory.events`.
-- [Oracle Java 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `UseContainerSupport`, `MaxRAMPercentage`, `ActiveProcessorCount` và GC/JVM flags.
-- [Java 17 — ManagementFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ManagementFactory.html): quan sát heap/nonheap/thread management.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning và distributed processing.
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): transaction/chunk và checkpoint.
-- [Spring Framework — ThreadPoolTaskExecutor API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max/queue capacity và executor lifecycle.
-- [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): restart/stop quản lý job execution.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits, CPU throttling, memory OOM, scheduling, and units.
+- [Kubernetes — Pod Quality of Service](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/): Guaranteed/Burstable/BestEffort and eviction behavior.
+- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): CPU utilization relative to requests, scaling algorithms.
+- [Linux Kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `cpu.max`, `cpu.stat`, `memory.max`, `memory.current`, and `memory.events`.
+- [Oracle Java 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `UseContainerSupport`, `MaxRAMPercentage`, `ActiveProcessorCount`, and GC/JVM flags.
+- [Java 17 — ManagementFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ManagementFactory.html): inspecting heap/nonheap/thread management.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, and distributed processing.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): transactions/chunks and checkpoints.
+- [Spring Framework — ThreadPoolTaskExecutor API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max/queue capacity and executor lifecycle.
+- [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): managing job execution restarts/stops.
 
-**Ghi nhớ:** **CPU và memory limit** là giới hạn tại **container/process**, không chỉ là kích thước thread pool hoặc Java heap. CPU limit thường dẫn đến **throttling**, memory limit có thể gây **OOM kill**, và `requests` phục vụ scheduling/điều phối thay vì thay thế limits. Để mở rộng Spring Batch an toàn, phải **đo cgroup + JVM + Batch + downstream cùng lúc, tính memory theo heap và native, giới hạn active partition/chunk/queue, tránh retry storm, và đối soát checkpoint/idempotency sau mọi crash**. Sizing chỉ thành công khi **throughput đã commit đúng tăng**, không phải chỉ khi số thread hoặc CPU/memory limit lớn hơn.
+**Remember:** **CPU and memory limits** are **container/process-level boundaries**, not merely thread pool sizes or Java heap sizes. CPU limits typically lead to **throttling**, memory limits can cause **OOM kills**, and `requests` serve scheduling/resource weighting rather than replacing limits. To scale Spring Batch safely, **observe cgroups + JVM + Batch + downstream together, budget both heap and native memory, bound active partitions/chunks/queues, prevent retry storms, and reconcile checkpoints/idempotency after any crash**. Sizing succeeds only when **accurate committed throughput rises**, not merely when thread counts or CPU/memory limits are larger.

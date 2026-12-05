@@ -1,14 +1,14 @@
-# Kiểm tra điều kiện trước khi ghi và giới hạn race condition
+# Pre-Write Condition Checks and Limiting Race Conditions
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java thao tác với dịch vụ thư mục LDAP qua Spring Data LDAP repository, entity ODM và `LdapTemplate`. Mỗi entry có DN (*Distinguished Name*), các `objectClass` và thuộc tính chịu ràng buộc schema. Khi nhiều request hoặc nhiều instance cùng sửa một entry người dùng, nhóm hay cấu hình, câu hỏi quan trọng không chỉ là **ghi dữ liệu thế nào**, mà còn là **làm sao bảo đảm trạng thái kiểm tra vẫn đúng vào thời điểm ghi**.
+In **SPRING_DATA_LDAP**, a Java application interacts with an LDAP directory service through Spring Data LDAP repositories, ODM entities, and `LdapTemplate`. Each entry has a DN (*Distinguished Name*), `objectClass` values, and attributes constrained by the schema. When multiple requests or instances modify the same user, group, or configuration entry concurrently, the key question is not just **how to write the data**, but **how to ensure the checked state still holds at write time**.
 
-Một luồng có vẻ hợp lý như “đọc entry → kiểm tra phiên bản/quyền/giá trị → ghi thay đổi” vẫn có thể gặp **race condition**. Trong khoảng thời gian giữa bước đọc và bước ghi, một luồng khác có thể cập nhật hoặc xóa entry. Spring Data LDAP không tự biến chuỗi thao tác này thành một giao dịch cách ly như các transaction của cơ sở dữ liệu quan hệ.
+A seemingly logical flow like "read entry → check version/permissions/value → write change" can still suffer from a **race condition**. Between the read step and the write step, another thread may update or delete the entry. Spring Data LDAP does not automatically turn this sequence of operations into an isolated transaction like relational database transactions.
 
-Bài học này phân biệt **kiểm tra trước ghi phục vụ nghiệp vụ** với **điều kiện được server kiểm tra cùng thao tác ghi**; giải thích LDAP Modify atomic trong phạm vi một entry, hai cách hạn chế lost update, xử lý xung đột, giới hạn giữa nhiều entry và cách kiểm thử thực tế.
+This lesson distinguishes **pre-write checks for business logic** from **conditions checked by the server alongside the write operation**; explains atomic LDAP Modify within a single entry, two approaches to reducing lost updates, conflict handling, multi-entry boundaries, and practical testing.
 
-## 1. Race condition xảy ra ở đâu?
+## 1. Where Do Race Conditions Occur?
 
-Giả sử entry người dùng Lan đang có email cũ:
+Suppose user Lan's entry currently has an old email address:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -22,74 +22,74 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Hai người quản trị cùng đọc entry này rồi thay đổi email:
+Two administrators read this entry concurrently and change the email:
 
 ```text
-Thời điểm    Admin A                       Admin B
+Time         Admin A                       Admin B
 ---------    ---------------------------   ----------------------------
-t0           Đọc mail=lan@example.org
-t1                                         Đọc mail=lan@example.org
-t2           Kiểm tra mail vẫn là cũ
-t3                                         Kiểm tra mail vẫn là cũ
-t4           Ghi mail=lan.a@example.org
-t5                                         Ghi mail=lan.b@example.org
-t6           Hiển thị "đã lưu"
-t7                                         Hiển thị "đã lưu"
-Kết quả      Giá trị của A bị ghi đè mà A không biết.
+t0           Reads mail=lan@example.org
+t1                                         Reads mail=lan@example.org
+t2           Checks mail is still old
+t3                                         Checks mail is still old
+t4           Writes mail=lan.a@example.org
+t5                                         Writes mail=lan.b@example.org
+t6           Displays "saved"
+t7                                         Displays "saved"
+Result       A's value is overwritten without A knowing.
 ```
 
-Đây là **lost update**: hai người cùng dựa vào một trạng thái đã đọc nhưng bản ghi sau ghi đè bản ghi trước. LDAP Modify có thể bảo đảm **mỗi request sửa một entry được áp dụng nguyên tử**, nhưng không tự bảo đảm request sau phải từ chối vì người viết đã đọc dữ liệu cũ.
+This is a **lost update**: both writers acted on a previously read state, and the later write overwrites the earlier write. LDAP Modify guarantees that **each request modifying a single entry is applied atomically**, but it does not automatically reject a later request just because the writer read stale data.
 
-Một biến thể khác là **TOCTOU** (*time-of-check to time-of-use*):
+Another variant is **TOCTOU** (*time-of-check to time-of-use*):
 
 ```text
-Thread A:   lookup(DN) -> entry đang tồn tại
+Thread A:   lookup(DN) -> entry exists
 Thread B:                             delete(DN)
 Thread A:                                         modify(DN) -> noSuchObject
 ```
 
-Hoặc:
+Or:
 
 ```text
-Thread A:   search("(uid=lan)") -> chưa có người dùng
+Thread A:   search("(uid=lan)") -> user not found
 Thread B:                             add(uid=lan,...)
 Thread A:                                         add(uid=lan,...) -> entryAlreadyExists
 ```
 
-Một lần kiểm tra kết quả đúng ở `t0` **không chứng minh** điều kiện vẫn đúng ở `t1`. Cần xác định điều kiện nào chỉ để tạo thông báo sớm và điều kiện nào phải được **LDAP server cưỡng chế ngay khi ghi**.
+A check returning true at `t0` **does not prove** the condition still holds at `t1`. You must distinguish which checks only provide early user feedback from which conditions must be **enforced by the LDAP server at write time**.
 
-## 2. Phân loại các điều kiện trước khi ghi
+## 2. Classifying Pre-Write Conditions
 
-Không phải kiểm tra nào cũng giải quyết cùng một vấn đề:
+Not every check solves the same problem:
 
-| Điều kiện | Ví dụ | Kiểm tra ở đâu? | Có ngăn race condition một mình không? |
+| Condition | Example | Where Is It Checked? | Does It Prevent Race Conditions Alone? |
 |---|---|---|---|
-| Cú pháp dữ liệu | Email đúng định dạng; tên tài khoản không rỗng | Java service/validation | **Không** |
-| DN hợp lệ | Tạo DN bằng `LdapNameBuilder` thay vì nối chuỗi | Client; server cũng kiểm tra LDAP DN | **Không** |
-| Schema | `objectClass` cho phép thuộc tính, `sn` bắt buộc | LDAP server; có thể validate sớm ở client | Server cưỡng chế schema, nhưng **không** tự ngăn lost update |
-| ACL / quyền ghi | Tài khoản bind có quyền sửa `mail` | LDAP server lúc xử lý yêu cầu | Quyền được kiểm tra khi ghi; không thay thế điều kiện phiên bản |
-| Entry/parent tồn tại | DN đích hoặc DN cha hợp lệ | Tra cứu sớm và LDAP result code của thao tác ghi | Check riêng lẻ **không** |
-| Giá trị đang là bản cũ | `appRevision = r7` trước khi sửa | Phải kiểm tra **cùng thao tác ghi** | **Có thể**, nếu dùng cơ chế conditional update đúng |
-| Tính duy nhất | Không có hai entry cùng DN; một `uid` là duy nhất trong tenant | Server bảo đảm DN duy nhất; uniqueness của `uid` cần cơ chế riêng | Search trước ghi **không** |
-| Quy tắc nhiều entry | Không xóa user khi vẫn còn ở nhóm quan trọng | Nghiệp vụ; cơ chế server/điều phối nhiều entry | Không bảo đảm toàn hệ thống bằng hai LDAP request độc lập |
+| Data syntax | Valid email format; non-empty username | Java service/validation | **No** |
+| Valid DN | Build DN with `LdapNameBuilder` instead of string concatenation | Client; server also validates LDAP DN | **No** |
+| Schema | `objectClass` allows the attribute; `sn` is required | LDAP server; can pre-validate on client | Server enforces schema, yet **does not** prevent lost updates alone |
+| ACL / write permission | Bind account has permission to edit `mail` | LDAP server while processing request | Permissions are checked at write time; does not replace version checks |
+| Entry/parent existence | Target DN or parent DN is valid | Early lookup and LDAP result code of write operation | Standalone check **no** |
+| Value is still the expected version | `appRevision = r7` before modifying | Must be checked **together with the write operation** | **Possibly**, if using an appropriate conditional update mechanism |
+| Uniqueness | No two entries share the same DN; a `uid` is unique within a tenant | Server guarantees DN uniqueness; `uid` uniqueness needs its own mechanism | Search before write **no** |
+| Multi-entry rule | Do not delete user while still in a critical group | Business logic; multi-entry server/coordination mechanism | Cannot be guaranteed system-wide by two independent LDAP requests |
 
-**Nguyên tắc:** validate sớm để người dùng nhận lỗi rõ ràng, nhưng với điều kiện quan trọng cho tính đúng đắn, hãy để **server xác nhận tại điểm commit của thao tác LDAP**. Nếu không có cơ chế cưỡng chế tương ứng, hãy coi khả năng race còn tồn tại và thiết kế cách phát hiện/khắc phục.
+**Principle:** validate early so users receive clear errors, but for conditions essential to correctness, let the **server verify them at the commit point of the LDAP operation**. If no corresponding enforcement mechanism exists, assume the race possibility remains and design detection/recovery accordingly.
 
-## 3. Những bảo đảm thật sự của một LDAP Modify
+## 3. What a Single LDAP Modify Actually Guarantees
 
-LDAPv3 có các thao tác riêng như Add, Delete, Modify, ModifyDN và Compare. Theo RFC 4511, các thay đổi nằm trong **một `ModifyRequest`** cho **một entry** được xử lý theo thứ tự và như **một thao tác nguyên tử**: khi một thay đổi thất bại, request đó không được áp dụng một phần.
+LDAPv3 provides separate operations such as Add, Delete, Modify, ModifyDN, and Compare. Under RFC 4511, changes within **a single `ModifyRequest`** for **a single entry** are processed in order as **one atomic operation**: if any change fails, the request must not be partially applied.
 
-Ví dụ sửa hai thuộc tính cùng một entry:
+Example updating two attributes on the same entry:
 
 ```text
 ModifyRequest: uid=lan,ou=people,dc=example,dc=org
   replace mail        = lan.new@example.org
   replace description = Updated by profile service
 
-=> Server chấp nhận cả hai thay đổi hoặc từ chối request.
+=> Server accepts both changes or rejects the request.
 ```
 
-Với Spring LDAP, `LdapTemplate.modifyAttributes(...)` có thể gửi các `ModificationItem` trong cùng một thao tác:
+With Spring LDAP, `LdapTemplate.modifyAttributes(...)` can send multiple `ModificationItem`s in a single operation:
 
 ```java
 import javax.naming.Name;
@@ -112,27 +112,27 @@ void changeContact(LdapTemplate ldapTemplate, Name relativeDn,
 }
 ```
 
-Ở đây, `relativeDn` tương đối với `LdapContextSource.base`. Ví dụ base kết nối là `dc=example,dc=org` thì tên cần truyền là `uid=lan,ou=people`; không tự gắn lặp suffix.
+Here, `relativeDn` is relative to `LdapContextSource.base`. For example, if the connection base is `dc=example,dc=org`, the name to pass is `uid=lan,ou=people`; do not append the suffix twice.
 
-**Những điều LDAP Modify không tự bảo đảm:**
+**What LDAP Modify does NOT guarantee on its own:**
 
-- Không tự từ chối request B chỉ vì B đã đọc một snapshot trước khi A ghi.
-- Không tạo transaction ACID chung cho nhiều entry (ví dụ user và hai group).
-- Không tự bảo đảm phiên bản vừa ghi đã nhìn thấy ngay khi đọc từ **replica khác**.
-- Không tự hiểu quy tắc “chỉ sửa khi giá trị email vẫn chưa đổi” nếu request không có điều kiện đó.
+- It does not automatically reject request B merely because B read a snapshot before A wrote.
+- It does not create an ACID transaction across multiple entries (for example, a user and two groups).
+- It does not guarantee that a newly written version is immediately visible when reading from **another replica**.
+- It does not infer rules like "update only if the email value has not changed" unless the request includes such a condition.
 
-Đừng nhầm tính **atomic của từng ModifyRequest** với tính **cách ly giữa nhiều thao tác** hoặc tính nhất quán xuyên replica.
+Do not confuse the **atomicity of an individual ModifyRequest** with **isolation across multiple operations** or cross-replica consistency.
 
-## 4. Khi nào kiểm tra riêng lẻ là đủ?
+## 4. When Are Standalone Checks Enough?
 
-Có những kiểm tra hữu ích nhưng không cần biến thành cơ chế compare-and-swap:
+Some checks are useful without needing a compare-and-swap mechanism:
 
-1. **Cú pháp/định dạng:** từ chối email rỗng hoặc DN chứa input không hợp lệ trước khi gửi LDAP request.
-2. **Thông báo nghiệp vụ:** kiểm tra nhóm tồn tại để hiển thị lời giải thích thân thiện; vẫn xử lý `noSuchObject` nếu entry bị xóa sau lần kiểm tra.
-3. **Thêm một giá trị riêng lẻ:** một `ModifyRequest` với `ADD_ATTRIBUTE` có thể thêm một member vào nhóm mà không phải đọc toàn bộ danh sách `member` rồi ghi đè.
-4. **Tạo entry theo DN cố định:** gửi LDAP `AddRequest` để server thực thi tính duy nhất của **DN**, thay vì `lookup` trước rồi mới `add`.
+1. **Syntax/format:** reject empty emails or DNs containing invalid input before sending an LDAP request.
+2. **Business messaging:** check that a group exists to provide a friendly explanation; still handle `noSuchObject` if the entry is deleted after the check.
+3. **Adding a single value:** a `ModifyRequest` with `ADD_ATTRIBUTE` can add one member to a group without reading the whole `member` list and overwriting it.
+4. **Creating an entry at a fixed DN:** send an LDAP `AddRequest` so the server enforces **DN uniqueness**, rather than calling `lookup` first and then `add`.
 
-Ví dụ thêm đúng một DN vào `groupOfNames.member`:
+Example adding exactly one DN to `groupOfNames.member`:
 
 ```java
 import javax.naming.Name;
@@ -151,36 +151,36 @@ void addMember(LdapTemplate ldapTemplate, Name groupRelativeDn,
 }
 ```
 
-LDAP server sẽ kiểm tra schema/ACL và quy tắc xử lý giá trị đã tồn tại. Khi giá trị `member` đã có, server có thể trả `attributeOrValueExists`; khi group bị xóa, có thể trả `noSuchObject`. **Đừng đọc toàn bộ member, thêm vào `List` trong Java rồi `REPLACE_ATTRIBUTE` cả danh sách**, vì thao tác đó dễ ghi đè thay đổi của người khác.
+The LDAP server checks schema/ACLs and rules for existing values. If the `member` value already exists, the server may return `attributeOrValueExists`; if the group was deleted, it may return `noSuchObject`. **Do not read all members, add to a Java `List`, and then `REPLACE_ATTRIBUTE` the whole list**, because that easily overwrites someone else's change.
 
-Điều kiện “không có entry nào cùng DN” được LDAP Add cưỡng chế tại server. Nhưng yêu cầu **`uid` duy nhất trên tất cả container/tenant** không được bảo đảm chỉ bằng việc Add dưới một DN: hai DN khác nhau vẫn có thể mang cùng `uid`. Trường hợp này cần quy tắc đặt tên, cơ chế uniqueness của server hoặc dịch vụ cấp phát định danh chung.
+The condition "no other entry has the same DN" is enforced on the server by LDAP Add. However, requiring **`uid` uniqueness across all containers/tenants** is not guaranteed simply by Adding under one DN: two different DNs can still carry the same `uid`. That case requires naming rules, a server uniqueness mechanism, or a centralized identity allocation service.
 
-## 5. Optimistic concurrency: lưu và kiểm tra phiên bản của entry
+## 5. Optimistic Concurrency: Storing and Checking an Entry Version
 
-Nếu hai writer cùng thay đổi một thuộc tính hoặc một nhóm thuộc tính, ta cần biết **snapshot mà request đang dựa vào** còn là bản mới nhất hay không. Một giải pháp phổ biến là dùng *optimistic concurrency control*.
+When two writers modify an attribute or group of attributes concurrently, we need to know whether **the snapshot the request relies on** is still the latest version. A common solution is *optimistic concurrency control*.
 
-Mô hình:
+Model:
 
 ```text
-Entry ban đầu:
+Initial entry:
   mail        = lan@example.org
   appRevision = 7
 
-Admin A đọc revision=7
-Admin B đọc revision=7
+Admin A reads revision=7
+Admin B reads revision=7
            |
-Admin A: conditional write expected=7 -> mail mới, revision=8
+Admin A: conditional write expected=7 -> new mail, revision=8
            |
-Admin B: conditional write expected=7 -> CONFLICT (revision hiện tại != 7)
+Admin B: conditional write expected=7 -> CONFLICT (current revision != 7)
 ```
 
-`appRevision` là **thuộc tính ví dụ do ứng dụng tự quản lý**, **không phải** thuộc tính mặc định của `inetOrgPerson`. Trước khi dùng trong production, cần mở rộng schema/objectClass thích hợp, xác định syntax và single-value, cấp ACL đúng; mọi writer liên quan phải tuân thủ protocol đổi revision.
+`appRevision` is an **illustrative application-managed attribute**, **not** a default attribute of `inetOrgPerson`. Before using it in production, extend the appropriate schema/objectClass, define its syntax and single-value constraint, grant proper ACLs, and ensure all relevant writers follow the revision-update protocol.
 
-Có thể dùng một token revision duy nhất cho mỗi lần cập nhật, chẳng hạn UUID mới, thay vì số nguyên, để giảm nguy cơ **ABA** (trạng thái đổi đi rồi quay lại cùng token). Định danh ổn định như `entryUUID`/`objectGUID` thường giúp biết **entry nào**, nhưng không tự thay thế token biểu thị **lần cập nhật nào**.
+You can use a unique revision token per update, such as a new UUID instead of an integer, to reduce the **ABA** risk (state changing and returning to the same token). Stable identifiers like `entryUUID`/`objectGUID` tell you **which entry**, not **which update revision**.
 
-### 5.1. Đọc snapshot cần để tạo điều kiện
+### 5.1. Reading the Snapshot Needed to Build the Condition
 
-Ví dụ Java 17 với `LdapTemplate`:
+Java 17 example with `LdapTemplate`:
 
 **`PersonSnapshot.java`**
 
@@ -193,7 +193,7 @@ public record PersonSnapshot(
 ) {}
 ```
 
-**`PersonEmailStore.java` — phần đọc**
+**`PersonEmailStore.java` — read part**
 
 ```java
 package com.example.ldap;
@@ -226,7 +226,7 @@ public class PersonEmailStore {
         Attribute attr = attrs.get(name);
         if (attr == null || attr.size() == 0) {
             throw new IllegalStateException(
-                    "Không thể đọc revision/thuộc tính: " + name);
+                    "Unable to read revision/attribute: " + name);
         }
         return (String) attr.get();
     }
@@ -240,7 +240,7 @@ public class PersonEmailStore {
 }
 ```
 
-Để gọi:
+To call it:
 
 ```java
 import javax.naming.Name;
@@ -251,17 +251,17 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
         .build();
 PersonSnapshot snapshot = store.load(relativeDn);
 
-// UI/API mang snapshot.revision() như version/ETag của lần đọc.
-// Không được coi việc load() tự tạo khóa bảo vệ khỏi ghi đè.
+// UI/API carries snapshot.revision() as the read version/ETag.
+// Do not treat calling load() as locking against overwrites.
 ```
 
-**Quan trọng:** `load()` chỉ lấy bản đọc. Nếu sau đó gọi `modifyAttributes` bằng `REPLACE_ATTRIBUTE` thông thường, race condition **vẫn còn**. Cần một trong các cơ chế **conditional update ngay tại server** sau đây.
+**Important:** `load()` only fetches a read snapshot. If you subsequently call `modifyAttributes` with a plain `REPLACE_ATTRIBUTE`, the race condition **still remains**. You need one of the following **server-side conditional update** mechanisms.
 
-## 6. Cách 1: dùng LDAP Assertion Control (RFC 4528)
+## 6. Approach 1: Using LDAP Assertion Control (RFC 4528)
 
-LDAP Assertion Control cho phép client gắn một **điều kiện filter** vào thao tác LDAP như Modify, Delete hoặc ModifyDN (khi server hỗ trợ). Server phải đánh giá điều kiện trên entry đích **như một phần của thao tác**, không phải một `CompareRequest` riêng rồi mới ghi.
+LDAP Assertion Control lets a client attach a **filter condition** to an LDAP operation such as Modify, Delete, or ModifyDN (when supported by the server). The server must evaluate the condition against the target entry **as part of the operation**, not as a separate `CompareRequest` followed by a write.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
 ModifyRequest:
@@ -276,17 +276,17 @@ ModifyRequest:
     replace appRevision -> 8
 ```
 
-Nếu entry còn `appRevision=7`, server có thể chấp nhận request và đổi cả email/revision. Nếu điều kiện không còn đúng, server trả lỗi **`assertionFailed (122)`** và **không áp dụng** thay đổi. Nếu server không hiểu **critical control**, nó phải từ chối theo cơ chế LDAP (ví dụ `unavailableCriticalExtension (12)`) thay vì âm thầm bỏ qua điều kiện.
+If the entry still has `appRevision=7`, the server can accept the request and update both email and revision. If the condition no longer holds, the server returns **`assertionFailed (122)`** and **does not apply** the change. If the server does not understand the **critical control**, it must reject the request per LDAP rules (e.g., `unavailableCriticalExtension (12)`) rather than silently ignoring the condition.
 
-### 6.1. Lưu ý khi tích hợp Java/Spring LDAP
+### 6.1. Notes on Java/Spring LDAP Integration
 
-Với JNDI, interface `javax.naming.ldap.LdapContext` hỗ trợ `setRequestControls(...)` và `BasicControl` có thể chứa control OID, criticality và giá trị BER. Tuy nhiên, giá trị của Assertion Control là **LDAP Filter được mã hóa BER theo RFC 4528**, **không phải** mảng byte UTF-8 của chuỗi `"(appRevision=7)"`.
+In JNDI, `javax.naming.ldap.LdapContext` supports `setRequestControls(...)`, and `BasicControl` can hold the control OID, criticality, and BER-encoded value. However, the Assertion Control value is a **BER-encoded LDAP Filter per RFC 4528**, **not** the UTF-8 byte array of the string `"(appRevision=7)"`.
 
-Đoạn **pseudocode** sau diễn tả thứ tự thao tác, cố ý không phải mã biên dịch hoàn chỉnh:
+The following **pseudocode** shows the operation sequence and is intentionally not complete compilable code:
 
 ```java
-// PSEUDOCODE: encodeFilterBer(...) cần ASN.1/BER encoder đúng RFC 4511.
-// Dùng LdapContext cho phép gắn request control trước một ModifyRequest.
+// PSEUDOCODE: encodeFilterBer(...) requires a proper RFC 4511 ASN.1/BER encoder.
+// LdapContext allows attaching request controls before a ModifyRequest.
 byte[] assertionBer = encodeFilterBer("(appRevision=7)");
 Control assertion = new BasicControl(
         "1.3.6.1.1.12", true, assertionBer);
@@ -300,22 +300,22 @@ try {
 }
 ```
 
-Không copy pseudocode này trực tiếp vào dự án nếu chưa có thư viện encode LDAP Filter BER, chưa kiểm chứng server hỗ trợ control và chưa chuẩn hóa đường đóng/trả context. Với Spring LDAP, `LdapTemplate` có các điểm mở rộng cho context/DirContext processing ở một số API, nhưng **không mặc định mọi `repository.save()` đều gửi Assertion Control**. Hãy kiểm tra tính tương thích API, pooling và control lifecycle của phiên bản được sử dụng.
+Do not copy this pseudocode directly into a project without an LDAP Filter BER encoding library, verified server control support, and proper context closing/return handling. In Spring LDAP, `LdapTemplate` has extension points for context/`DirContext` processing in some APIs, but **`repository.save()` does not send an Assertion Control by default**. Check API compatibility, pooling, and control lifecycle in your target version.
 
-Chọn **`critical=true`** với điều kiện bắt buộc để tránh trường hợp server bỏ qua kiểm tra mà vẫn ghi dữ liệu. Kiểm thử cả kịch bản server không hỗ trợ control trước khi triển khai.
+Set **`critical=true`** for mandatory conditions so the server cannot ignore the check and still write data. Test the scenario where the server does not support the control before deploying.
 
-**Cẩn trọng khi dùng metadata làm revision:** `modifyTimestamp` là operational attribute thường được server duy trì, nhưng độ phân giải, thời điểm ghi, quyền đọc và behavior khi replication khác nhau; hai lần thay đổi nhanh có thể làm nó không đủ làm token duy nhất. `uSNChanged` trên Active Directory cũng không phải version toàn cục độc lập với replica. Nếu dùng chúng làm tiền điều kiện, phải chứng minh semantics của backend, không coi chúng là CAS token phổ quát.
+**Caution when using metadata as a revision:** `modifyTimestamp` is an operational attribute commonly maintained by servers, but its resolution, write timing, read permissions, and replication behavior vary; two rapid changes can prevent it from serving as a unique token. `uSNChanged` in Active Directory is also not a replica-independent global version. If you use them as preconditions, prove the backend semantics rather than treating them as universal CAS tokens.
 
-## 7. Cách 2: một ModifyRequest kiểm tra phiên bản bằng xóa giá trị cũ
+## 7. Approach 2: One ModifyRequest Checking Version by Removing the Old Value
 
-Khi backend không hỗ trợ Assertion Control, một phương án hữu ích cho **thuộc tính revision ứng dụng tự quản lý** là đưa cả việc **xóa revision cũ**, **thêm revision mới** và **thay đổi dữ liệu** vào **cùng một `ModifyRequest`**.
+When the backend does not support Assertion Control, a useful approach for an **application-managed revision attribute** is placing **removing the old revision**, **adding the new revision**, and **updating the data** inside **the same `ModifyRequest`**.
 
-Theo LDAP Modify, nếu một yêu cầu **xóa giá trị cụ thể** của thuộc tính nhưng giá trị đó không tồn tại, server phải trả lỗi; và vì mọi thay đổi trong request được áp dụng nguyên tử, các thay đổi khác trong request **không được commit**. Do đó, request tiếp theo mang expected revision đã cũ sẽ bị từ chối.
+Under LDAP Modify, if a request attempts to **remove a specific value** of an attribute and that value does not exist, the server must return an error; and because all modifications in the request are applied atomically, the other modifications in the request **are not committed**. Consequently, a subsequent request carrying a stale expected revision is rejected.
 
-Ví dụ:
+Example:
 
 ```text
-Entry hiện tại: appRevision = r7
+Current entry: appRevision = r7
 
 ModifyRequest A:
   delete appRevision: r7
@@ -323,16 +323,16 @@ ModifyRequest A:
   replace mail: lan.a@example.org
   => SUCCESS
 
-ModifyRequest B (vẫn nghĩ revision là r7):
-  delete appRevision: r7   <-- giá trị r7 không còn
+ModifyRequest B (still thinks revision is r7):
+  delete appRevision: r7   <-- value r7 is gone
   add    appRevision: r9
   replace mail: lan.b@example.org
-  => FAIL; tất cả thay đổi của B không được áp dụng
+  => FAIL; none of B's changes are applied
 ```
 
-Phương án này yêu cầu **server tuân thủ semantics Modify của LDAP**, revision có giá trị **single-valued** với schema cho phép thao tác xóa/thêm, và **mọi writer** phải duy trì quy tắc đổi revision. Trong schema có ràng buộc khiến việc xóa một thuộc tính bắt buộc bị từ chối ngay cả khi request thêm lại, cần kiểm thử hoặc chọn Assertion Control thay vì giả định thao tác luôn được chấp nhận.
+This approach requires **server compliance with LDAP Modify semantics**, a **single-valued** revision attribute whose schema permits delete/add in the same request, and **all writers** adhering to the revision update rule. In schemas where deleting a required attribute is rejected even when the same request re-adds it, test thoroughly or prefer Assertion Control rather than assuming it will always be accepted.
 
-**`PersonEmailStore.java` — phương thức cập nhật có điều kiện** (thêm vào class ở mục 5):
+**`PersonEmailStore.java` — conditional update method** (added to the class in section 5):
 
 ```java
 import java.util.UUID;
@@ -345,10 +345,10 @@ public String updateEmailIfRevisionMatches(
         Name relativeDn, String expectedRevision, String newEmail) {
 
     if (expectedRevision == null || expectedRevision.isBlank()) {
-        throw new IllegalArgumentException("Thiếu expectedRevision");
+        throw new IllegalArgumentException("Missing expectedRevision");
     }
     if (newEmail == null || newEmail.isBlank()) {
-        throw new IllegalArgumentException("Email không được rỗng");
+        throw new IllegalArgumentException("Email must not be blank");
     }
 
     String newRevision = UUID.randomUUID().toString();
@@ -365,21 +365,21 @@ public String updateEmailIfRevisionMatches(
                 new BasicAttribute("mail", newEmail))
     };
 
-    // Một thao tác LDAP Modify; không tách thành ba lời gọi.
+    // Single LDAP Modify operation; do not split into three calls.
     ldapTemplate.modifyAttributes(relativeDn, changes);
     return newRevision;
 }
 ```
 
-Đây là mã minh họa **logic ghi** có thể gắn vào `PersonEmailStore`; `appRevision` phải tồn tại trong entry và được schema cho phép. Method không tự chuyển lỗi thành HTTP status, vì Spring LDAP/JNDI có nhiều lớp exception tùy nguyên nhân.
+This code illustrates **write logic** that can live in `PersonEmailStore`; `appRevision` must exist on the entry and be permitted by the schema. The method does not translate errors directly into HTTP statuses, because Spring LDAP/JNDI expose different exception classes depending on the root cause.
 
-Khi một writer gửi `expectedRevision` không còn tồn tại, server có thể trả result code **`noSuchAttribute (16)`** cho bước xóa revision; Spring LDAP sẽ chuyển đổi ngoại lệ theo lớp `NamingException`/`DataAccessException` phù hợp phiên bản. **Đừng tự động gán mọi `noSuchAttribute` là “409 conflict”** khi request còn thao tác khác hoặc server có schema/ACL không như mong đợi. Lớp service cần phân loại lỗi trong ngữ cảnh operation và có thể đọc lại entry để xác định revision thực.
+When a writer sends an `expectedRevision` that no longer exists, the server can return result code **`noSuchAttribute (16)`** for the revision deletion step; Spring LDAP translates the exception into the version-appropriate `NamingException`/`DataAccessException` subclass. **Do not automatically map every `noSuchAttribute` to "409 conflict"** when the request includes other operations or the server schema/ACLs behave unexpectedly. The service layer should classify errors in the operation context and may re-read the entry to inspect the actual revision.
 
-**Tại sao `REPLACE_ATTRIBUTE("appRevision", next)` đơn lẻ không đủ?** Vì `REPLACE_ATTRIBUTE` không đòi giá trị cũ khớp `expectedRevision`. Hai luồng đều có thể ghi đè mà không phát hiện xung đột. Tính nguyên tử của từng request không đồng nghĩa với tính điều kiện của request.
+**Why is a standalone `REPLACE_ATTRIBUTE("appRevision", next)` insufficient?** Because `REPLACE_ATTRIBUTE` does not require the old value to match `expectedRevision`. Two threads can both overwrite without detecting a conflict. Request atomicity is not the same as conditional execution.
 
-## 8. Xây API để trả conflict thay vì lặng lẽ ghi đè
+## 8. Building APIs to Return Conflicts Instead of Silently Overwriting
 
-Trong một API chỉnh sửa thông tin, nên trả kèm **revision** khi đọc:
+In an editing API, return the **revision** alongside the read payload:
 
 ```json
 {
@@ -390,96 +390,96 @@ Trong một API chỉnh sửa thông tin, nên trả kèm **revision** khi đọ
 }
 ```
 
-Client gửi bản sửa kèm revision đã đọc. Backend thực hiện một conditional write theo một trong hai cách ở trên.
+The client submits its edit together with the revision it read. The backend performs a conditional write using one of the two approaches above.
 
 ```text
 GET /people/lan
-  -> email cũ, revision=r7
+  -> old email, revision=r7
           |
           v
 PUT /people/lan
-  body: email mới; expectedRevision=r7
+  body: new email; expectedRevision=r7
           |
           v
 Conditional LDAP Modify
   |
-  +-- Thỏa điều kiện   -> ghi; trả revision mới
+  +-- Condition holds     -> write; return new revision
   |
-  +-- Không còn khớp  -> CONFLICT; trả trạng thái mới có kiểm soát
+  +-- No longer matches   -> CONFLICT; return controlled fresh state
   |
-  +-- Lỗi ACL/schema/network -> lỗi tương ứng; không báo là conflict
+  +-- ACL/schema/network error -> corresponding error; do not report as conflict
 ```
 
-Nếu xây REST API, có thể dùng `ETag`/`If-Match` và trả `412 Precondition Failed` khi version của tài nguyên đã thay đổi (hoặc `409 Conflict` theo contract ứng dụng). Quan trọng hơn mã HTTP cụ thể là **không trả 200 thành công khi thao tác đã bị từ chối** và **không tự retry bằng cách ghi đè snapshot mới nhất** khi người dùng chưa giải quyết xung đột.
+When building a REST API, you can use `ETag`/`If-Match` and return `412 Precondition Failed` when the resource version has changed (or `409 Conflict` per your application contract). More important than the exact HTTP status code is **never returning 200 success when the operation was rejected** and **never auto-retrying by overwriting the latest snapshot** before the user resolves the conflict.
 
-Khi gặp conflict:
+When a conflict occurs:
 
-1. Thông báo bản đang sửa đã lỗi thời.
-2. Đọc lại **từ nguồn ghi phù hợp** để có revision và nội dung mới nhất theo semantics backend.
-3. Cho người dùng xem khác biệt hoặc tính lại thay đổi nghiệp vụ.
-4. Gửi request có revision mới khi người dùng đồng ý; không tự đổi `expectedRevision` mà giữ nguyên dữ liệu cũ rồi ghi lại.
+1. Inform the user that the edited version is stale.
+2. Re-read **from the appropriate write source** to obtain the latest revision and content per backend semantics.
+3. Show the user the diff or recompute the business change.
+4. Send a request with the new revision once the user confirms; never swap in the new `expectedRevision` while keeping stale payload fields and blindly re-writing.
 
-Với thao tác có thể retry sau lỗi mạng, cần phân biệt **“server chưa ghi”** với **“server đã ghi nhưng client không nhận response”**. Tra cứu lại revision/giá trị hoặc dùng operation ID/idempotency design thích hợp trước khi lặp lại một thao tác không idempotent.
+For operations that may be retried after network errors, distinguish **"server did not write"** from **"server wrote but the client missed the response"**. Re-check the revision/value or use an operation ID/idempotency design before repeating a non-idempotent operation.
 
-## 9. Những điều kiểm tra trước ghi **không** thể bảo đảm
+## 9. What Pre-Write Checks **Cannot** Guarantee
 
-### 9.1. `exists()` rồi `bind()` không bảo vệ tính duy nhất
+### 9.1. `exists()` Followed by `bind()` Does Not Protect Uniqueness
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ```java
-// Giữa hai lời gọi có thể có request khác tạo entry.
+// Between the two calls, another request can create the entry.
 if (!ldapTemplate.nameExists(relativeDn)) {
-    // Gọi bind/create theo API phù hợp...
+    // Call bind/create via the appropriate API...
 }
 ```
 
-Ngay cả khi `nameExists` trả false, entry có thể được tạo ngay sau đó. Nếu cần tạo entry tại DN chưa tồn tại, **gửi LDAP Add** và để server phát hiện DN trùng (result code `entryAlreadyExists (68)`). Khi nhiều container có thể chứa cùng `uid`, DN trùng và `uid` trùng là hai vấn đề khác nhau.
+Even if `nameExists` returns false, the entry can be created immediately afterward. When creating an entry at a non-existent DN, **send an LDAP Add** and let the server detect duplicate DNs (result code `entryAlreadyExists (68)`). When multiple containers can hold the same `uid`, duplicate DNs and duplicate `uid`s are two separate problems.
 
-### 9.2. LDAP Compare rồi Modify vẫn có TOCTOU
+### 9.2. LDAP Compare Followed by Modify Still Has TOCTOU
 
-`CompareRequest` là một thao tác giao thức riêng, có thể xác nhận `(appRevision=r7)` vào lúc so sánh. Nhưng trình tự:
+`CompareRequest` is a separate protocol operation that can confirm `(appRevision=r7)` at comparison time. However, the sequence:
 
 ```text
 Compare(appRevision=r7) -> true
-                  [writer khác sửa entry]
-Modify(mail=...)    -> vẫn có thể ghi đè
+                  [another writer modifies entry]
+Modify(mail=...)    -> can still overwrite
 ```
 
-vẫn có race. Để chặn lost update, phải gắn điều kiện vào **cùng** operation ghi hoặc dùng server-side mechanism tương đương.
+still has a race. To prevent lost updates, attach the condition to **the same** write operation or use an equivalent server-side mechanism.
 
-### 9.3. Thêm thành viên vào nhóm và xóa user là hai entry
+### 9.3. Adding a Member to a Group and Deleting a User Touch Two Entries
 
-Ví dụ:
+Example:
 
 ```text
-Thread A: kiểm tra uid=lan tồn tại
-Thread B: xóa uid=lan
-Thread A: thêm DN của Lan vào group.member
+Thread A: checks uid=lan exists
+Thread B: deletes uid=lan
+Thread A: adds Lan's DN to group.member
 ```
 
-Kết quả có thể là nhóm chứa **tham chiếu DN đã không còn entry**. Cả request xóa user lẫn request sửa group đều có thể thành công theo LDAP server; mỗi request chỉ bảo đảm quy tắc của entry mình thao tác.
+The result can be a group holding a **dangling DN reference to a deleted entry**. Both the user deletion and the group modification can succeed according to the LDAP server; each request enforces rules only for the entry it touches.
 
-Một số backend cung cấp referential integrity plugin, overlay hoặc transaction extension. **Không mặc định** mọi server có chức năng đó. Khi cần nhất quán nhiều entry, cân nhắc:
+Some backends provide referential integrity plugins, overlays, or transaction extensions. **Never assume** every server has such features enabled. When multi-entry consistency is needed, consider:
 
-- Server-side referential integrity / uniqueness constraint được hỗ trợ và bật đúng.
-- LDAP Transactions extension (RFC 5805) **nếu** server/client thực sự hỗ trợ và đã kiểm thử.
-- Điều phối theo một writer/queue có kiểm soát, phiên bản hóa và reconciliation job để sửa liên kết sai.
-- Thiết kế hệ thống chịu **eventual consistency** ở những quan hệ cho phép, nhưng không dùng dữ liệu chưa xác minh để ra quyết định cấp quyền quan trọng.
+- Server-side referential integrity / uniqueness constraints that are supported and properly enabled.
+- LDAP Transactions extension (RFC 5805) **if** the server and client truly support and have tested it.
+- Coordination through a controlled single writer/queue, versioning, and a reconciliation job to fix broken links.
+- Designing systems to tolerate **eventual consistency** for permissible relationships, while never relying on unverified data for critical authorization grants.
 
-Một distributed lock ở tầng ứng dụng có thể giảm tranh chấp giữa các instance tham gia, nhưng **không chặn writer ngoài hệ thống**, không tự tạo transaction trên LDAP server và có thể thất bại khi lease hết hạn hoặc network partition.
+An application-tier distributed lock can reduce contention among participating instances, but **it cannot block external writers**, does not create a transaction on the LDAP server, and can fail on lease expiration or network partitions.
 
-### 9.4. Rename/move không chỉ là sửa một thuộc tính
+### 9.4. Rename/Move Is Not Just Editing One Attribute
 
-`ModifyDN` đổi tên hoặc chuyển entry sang container khác theo khả năng server. Kiểm tra “DN đích chưa tồn tại” trước khi rename vẫn là TOCTOU. Phải xử lý lỗi đích trùng, không đủ quyền và thay đổi tham chiếu `member` ở group.
+`ModifyDN` renames an entry or moves it to another container depending on server capabilities. Checking "target DN does not exist yet" before renaming is still TOCTOU. You must handle duplicate target errors, insufficient permissions, and updating `member` DN references in groups.
 
-Nếu entry mang thuộc tính revision, cần xét rõ khi rename: DN cũ có thể mất hiệu lực dù token vẫn giữ nguyên, hoặc đối tượng được chuyển qua naming context/replica khác. Đừng chỉ dựa vào `uid` như khóa bất biến; xác định đúng identity của entry và thao tác cần bảo vệ.
+If an entry carries a revision attribute, carefully evaluate renames: the old DN can become invalid even if the token stays the same, or the object may move across naming contexts/replicas. Do not rely solely on `uid` as an immutable key; identify the true entry identity and the operations requiring protection.
 
-## 10. Repository `save` và optimistic locking có tự hoạt động không?
+## 10. Do Repository `save` and Optimistic Locking Work Automatically?
 
-Trong nhiều công nghệ Spring Data khác, người học thường thấy `@Version` và suy ra `repository.save(entity)` luôn từ chối update khi có writer khác. **Không nên mang giả định đó sang Spring Data LDAP.**
+In several other Spring Data modules, learners often see `@Version` and assume `repository.save(entity)` always rejects updates when another writer interferes. **Do not carry that assumption into Spring Data LDAP.**
 
-Ví dụ:
+Example:
 
 ```java
 public interface PersonRepository
@@ -487,25 +487,25 @@ public interface PersonRepository
 }
 ```
 
-`LdapRepository<T>` dùng entity ODM có `@Entry` và `@Id Name`; `save` thực hiện các thao tác tương ứng qua tầng LDAP. Nó **không tự động biến mọi cập nhật thành CAS** chỉ vì ứng dụng đã đọc entity trước đó. Khi cần bảo vệ lost update, phải xác nhận rõ phiên bản Spring Data LDAP và cơ chế conditional write được dùng trong đường ghi thực tế.
+`LdapRepository<T>` uses ODM entities annotated with `@Entry` and `@Id Name`; `save` performs the corresponding operations through the LDAP layer. It **does not automatically turn every update into a CAS operation** just because the application read the entity beforehand. When lost-update protection is required, verify your exact Spring Data LDAP version and the conditional-write mechanism used in the actual write path.
 
-Một phương án kiến trúc là:
+One architectural option is:
 
 ```text
-PersonRepository   -> đọc entity, truy vấn thông thường
-PersonWriteService -> kiểm tra yêu cầu + conditional LdapTemplate Modify
+PersonRepository   -> read entities, standard queries
+PersonWriteService -> validate request + conditional LdapTemplate Modify
                             |
                             v
                        LDAP server
 ```
 
-Khi cập nhật chỉ một thuộc tính đã xác minh, `LdapTemplate.modifyAttributes` với `ModificationItem` mô tả thay đổi cụ thể thường dễ kiểm soát hơn chu trình “đọc toàn entity → sửa một field → save lại cả entity”.
+When updating only a verified single attribute, `LdapTemplate.modifyAttributes` with `ModificationItem`s describing the exact change is typically easier to control than a "read entire entity → edit one field → save entire entity" cycle.
 
-**Cũng không phải** mọi thay đổi đều cần optimistic lock. Cập nhật độc lập một giá trị đa trị bằng Add/Delete hoặc thao tác idempotent có thể phù hợp hơn, miễn là nghiệp vụ chấp nhận semantics của server và có chính sách retry.
+**Nor does** every change require an optimistic lock. Independent single-value updates to multi-valued attributes using Add/Delete or idempotent operations can be a better fit, provided the business logic accepts server semantics and has a retry policy.
 
-## 11. Replica, topology và read-after-write
+## 11. Replicas, Topology, and Read-After-Write
 
-Một ứng dụng LDAP có thể đọc từ replica A nhưng ghi qua writable server B:
+An LDAP application may read from replica A while writing to writable server B:
 
 ```text
                  Application
@@ -515,46 +515,46 @@ Một ứng dụng LDAP có thể đọc từ replica A nhưng ghi qua writable 
                  A             B
                  |             |
                  +-- replication --+
-                       (có độ trễ)
+                       (has lag)
 ```
 
-Nếu A chưa nhận dữ liệu mới từ B, lần đọc sau khi ghi có thể trả **revision cũ**. Điều này không chứng minh conditional write trên B thất bại; chỉ là khả năng **replication lag**. Ngược lại, writer gửi conditional update đến hai writable server khác nhau trước khi replica hội tụ có thể gặp hành vi xung đột/giải quyết replication phụ thuộc backend.
+If A has not yet received the new data from B, a read-after-write may return the **old revision**. This does not prove the conditional write on B failed; it may simply be **replication lag**. Conversely, writers sending conditional updates to two different writable servers before replicas converge can encounter backend-specific replication conflicts/resolution behavior.
 
-Đối với luồng cần đọc–sửa–ghi nhất quán, phải xác định rõ:
+For flows requiring consistent read–modify–write, clearly establish:
 
-1. Nơi nhận **write** là server/naming context nào.
-2. Nguồn **read** được phép cung cấp revision cho CAS.
-3. Có đảm bảo **read-your-writes** hoặc đọc trên cùng writable authority không.
-4. Khi referral/failover xảy ra, operation có thể được định tuyến sang server nào.
-5. Khi dữ liệu đa vùng chưa hội tụ, API báo lỗi hoặc hiển thị trạng thái gì.
+1. Which server/naming context receives **writes**.
+2. Which **read** source is allowed to supply revisions for CAS.
+3. Whether **read-your-writes** or reading from the same writable authority is guaranteed.
+4. When referral/failover happens, which server operations may be routed to.
+5. What error or status the API reports when multi-region data has not yet converged.
 
-LDAP Modify atomic ở một server **không tự cung cấp global serializability** trên topology có replication. Kiểm thử trên cấu hình production tương đương nếu consistency là yêu cầu quan trọng.
+Atomic LDAP Modify on a single server **does not provide global serializability** across a replicated topology. Test against a production-equivalent topology if consistency is a critical requirement.
 
-## 12. Bảo mật và tính đúng đắn cùng phải được kiểm soát
+## 12. Security and Correctness Must Both Be Enforced
 
-Trước thao tác ghi người dùng/nhóm:
+Before writing user/group entries:
 
-| Bước | Điều cần thực hiện |
+| Step | Action to Take |
 |---|---|
-| Xác thực | Xác định caller, bind/service identity và tenant hợp lệ |
-| Phân quyền | Kiểm tra quyền nghiệp vụ ở app; LDAP server vẫn phải cưỡng chế ACL tại thời điểm ghi |
-| Xác định target | Tra đúng DN/entry identity, tránh tự ghép DN từ input chưa xác minh |
-| Validate dữ liệu | Schema, format, giới hạn độ dài, thuộc tính được phép sửa |
-| Điều kiện trạng thái | Revision/giá trị cũ được server kiểm tra trong cùng Modify nếu nghiệp vụ cần |
-| Giới hạn tác động | Chỉ sửa các thuộc tính liên quan, không ghi đè vô ý danh sách đa trị |
-| Audit | Ghi action, outcome, revision đã làm sạch, request ID; không ghi password/bind secret |
+| Authentication | Verify caller, bind/service identity, and valid tenant |
+| Authorization | Enforce business permissions in app; LDAP server still enforces ACLs at write time |
+| Target resolution | Look up the exact DN/entry identity; avoid assembling DNs from unverified input |
+| Data validation | Schema, format, length limits, allowed mutable attributes |
+| State condition | Server checks revision/old value in the same Modify if required by business rules |
+| Blast radius limit | Modify only relevant attributes; do not unintentionally overwrite multi-valued lists |
+| Audit | Log action, outcome, sanitized revision, request ID; never log passwords/bind secrets |
 
-`LdapQueryBuilder` và `LdapNameBuilder` hỗ trợ escape dữ liệu ở các **cú pháp khác nhau**: filter khác DN. Đối với Assertion Control, còn phải mã hóa filter theo **BER**, không thể coi mọi chuỗi filter đã escape là control value hợp lệ.
+`LdapQueryBuilder` and `LdapNameBuilder` handle escaping in **different syntaxes**: filter escaping differs from DN escaping. For Assertion Control, you must also **BER-encode** the filter; an escaped filter string is not by itself a valid control value.
 
-Không lấy toàn bộ `Attributes` rồi ghi log để điều tra conflict: entry có thể chứa thông tin nhạy cảm như email, số điện thoại, nhóm quyền hoặc thuộc tính xác thực. Chỉ log những trường metadata đủ để điều tra mà không tăng bề mặt lộ dữ liệu.
+Do not log full `Attributes` when investigating conflicts: entries can hold sensitive details such as emails, phone numbers, privilege groups, or authentication attributes. Log only metadata fields needed for troubleshooting without expanding data exposure.
 
-Trong hệ thống phân quyền, “đọc thấy user chưa thuộc nhóm” rồi quyết định cấp quyền không đủ để loại trừ thay đổi đồng thời. Phải phân biệt việc **cấp quyền thành công** với **trạng thái quyền hiện tại** sau khi backend đã áp dụng mọi quy tắc nhóm lồng nhau, ACL và replication.
+In authorization systems, reading "user is not yet in group" and then deciding to grant access is insufficient to rule out concurrent changes. Distinguish **granting membership succeeded** from **effective current permissions** after the backend applies nested group rules, ACLs, and replication.
 
-## 13. Thiết kế kiểm thử race condition có thể lặp lại
+## 13. Designing Repeatable Race-Condition Tests
 
-Unit test kiểm tra việc xây danh sách `ModificationItem` là hữu ích nhưng **không chứng minh** tính atomic của LDAP server. Cần integration test với directory có schema chứa `appRevision` hoặc backend thực sự hỗ trợ Assertion Control.
+Unit tests verifying `ModificationItem` list construction are helpful, yet they **do not prove** LDAP server atomicity. Write integration tests against a directory whose schema includes `appRevision` or a backend that genuinely supports Assertion Control.
 
-### 13.1. Kịch bản hai writer cùng expected revision
+### 13.1. Scenario: Two Writers Using the Same Expected Revision
 
 Fixture:
 
@@ -564,20 +564,20 @@ mail        = lan@example.org
 appRevision = r7
 ```
 
-Dùng hai thread, cho chúng cùng đọc `r7`, sau đó mở `CountDownLatch` để gửi hai conditional write gần như đồng thời:
+Use two threads, have both read `r7`, and release a `CountDownLatch` to dispatch two nearly simultaneous conditional writes:
 
 ```text
 Thread A: update(expected=r7, mail=a@example.org, next=r8)
 Thread B: update(expected=r7, mail=b@example.org, next=r9)
                          |
                          v
-Kết quả mong đợi:
-  Số request SUCCESS = 1
-  Số request conflict do revision cũ = 1
-  Email/revision cuối cùng = cặp giá trị của writer thành công
+Expected outcome:
+  SUCCESS requests = 1
+  Stale-revision conflict requests = 1
+  Final email/revision = the winning writer's pair of values
 ```
 
-Ví dụ **khung kiểm thử JUnit 5** cho một store đã chuẩn hóa ngoại lệ stale revision thành `RevisionConflictException` (lớp này do ứng dụng định nghĩa):
+Example **JUnit 5 test skeleton** for a store that maps stale-revision exceptions to `RevisionConflictException` (an application-defined class):
 
 ```java
 import java.util.List;
@@ -607,71 +607,71 @@ void oneWriterWinsWhenBothUseSameRevision() throws Exception {
         });
         start.countDown();
 
-        // Khung kiểm thử: thu outcome từng Future, phân loại exception
-        // thành SUCCESS / RevisionConflictException / lỗi khác.
-        // Assert 1 SUCCESS + 1 CONFLICT và đọc lại email/revision.
+        // Test skeleton: collect each Future's outcome, classify exceptions
+        // into SUCCESS / RevisionConflictException / other error.
+        // Assert 1 SUCCESS + 1 CONFLICT and re-read email/revision.
     } finally {
         executor.shutdownNow();
     }
 }
 ```
 
-Đoạn khung thể hiện cách gây tranh chấp; để có **test hoàn chỉnh**, cần triển khai bộ phân loại lỗi và các assertion outcome, không được coi bất kỳ exception nào cũng là conflict. Hãy dọn lại fixture trước/sau mỗi test để tránh test khác tác động song song. Trong test thực, có thể dùng `CountDownLatch` bổ sung để bảo đảm cả hai thread **đã sẵn sàng trước khi phát lệnh**, thay vì chỉ dựa vào timing/sleep.
+This skeleton demonstrates how to trigger contention; for a **complete test**, implement the error classifier and outcome assertions rather than treating any arbitrary exception as a conflict. Reset the fixture before/after each test to avoid interference from parallel tests. In real tests, you can use an additional `CountDownLatch` to ensure both threads **are ready before firing**, instead of relying on timing/sleep.
 
-### 13.2. Ma trận tình huống nên kiểm tra
+### 13.2. Scenario Matrix to Test
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Một writer với revision hợp lệ | Ghi thành công; email và revision cùng đổi |
-| Hai writer có cùng revision | Chỉ một thành công; writer còn lại bị từ chối rõ ràng |
-| Revision không tồn tại | Không sửa email; lỗi được phân loại đúng |
-| Entry bị xóa sau khi đọc | Thao tác ghi thất bại với trạng thái entry đã biến mất, không tạo lại nhầm |
-| Caller không có quyền sửa email/revision | Server từ chối; không có thay đổi một phần |
-| Schema không cho phép `appRevision` | Báo lỗi cấu hình/schema, **không** trả là conflict |
-| Assertion Control không được hỗ trợ | Với critical control, request bị từ chối thay vì bỏ qua điều kiện |
-| Hai thay đổi trong một `ModifyRequest`, thay đổi thứ hai lỗi | Không có thay đổi thứ nhất được commit |
-| Reader đọc qua replica đang trễ | Không nhầm snapshot replica cũ với phiên bản authoritative |
-| Rename/move xảy ra đồng thời | Phân biệt DN cũ không còn tồn tại, đích trùng hoặc lỗi ACL |
-| Thêm member cùng lúc từ hai request | Không làm mất các thành viên khác; xử lý duplicate value |
-| Lỗi mạng sau khi gửi Modify | Kiểm tra outcome qua revision/readback trước khi retry không an toàn |
+| Single writer with valid revision | Write succeeds; both email and revision change |
+| Two writers with the same revision | Only one succeeds; the other is explicitly rejected |
+| Non-existent revision | Email unchanged; error classified accurately |
+| Entry deleted after read | Write fails indicating missing entry; not accidentally recreated |
+| Caller lacks permission to modify email/revision | Server rejects; no partial modification |
+| Schema forbids `appRevision` | Reports configuration/schema error, **not** conflict |
+| Assertion Control unsupported | With critical control, request is rejected rather than ignoring condition |
+| Two changes in one `ModifyRequest`, second fails | First change is not committed |
+| Reader reads from a lagging replica | Does not mistake stale replica snapshot for authoritative version |
+| Concurrent rename/move | Distinguishes missing old DN, duplicate target, or ACL error |
+| Concurrent member additions from two requests | Does not lose other members; handles duplicate value |
+| Network error after sending Modify | Checks outcome via revision/readback before unsafe retry |
 
-Không nên chạy test tranh chấp trên directory production hoặc bằng tài khoản có quyền sửa nhóm quản trị. Dùng LDAP test directory, naming context riêng và ACL tối thiểu. Với hai writer qua **hai replica writable khác nhau**, cần thêm kiểm thử topology riêng; test trên một server không chứng minh nhất quán toàn hệ thống.
+Never run contention tests on a production directory or with credentials allowed to edit admin groups. Use an isolated test LDAP directory, dedicated naming context, and least-privilege ACLs. For two writers hitting **two different writable replicas**, add dedicated topology tests; single-server tests do not prove system-wide consistency.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Hai admin cùng lưu và người ghi trước bị mất thay đổi | `read -> modify(REPLACE)` không có điều kiện | Dùng Assertion Control hoặc revision guard trong một ModifyRequest |
-| Kiểm tra `exists` xong vẫn bị `entryAlreadyExists` | TOCTOU giữa lookup và Add | Xử lý kết quả Add của server; thiết kế uniqueness đúng scope |
-| Lỗi `noSuchAttribute` nhưng backend trả 409 cho mọi trường hợp | Phân loại lỗi quá rộng | Chỉ coi lỗi là stale revision khi xác minh đúng thao tác guard |
-| `repository.save` được cho là tự có `@Version` | Suy luận từ Spring Data module khác | Kiểm tra support thực; có write service conditional rõ ràng |
-| Group mất member của người khác | Đọc cả danh sách rồi ghi `REPLACE_ATTRIBUTE` | Dùng Add/Remove một giá trị hoặc có điều kiện version |
-| Xóa user rồi group còn DN cũ | Không có transaction/referential integrity liên entry | Server plugin/reconciliation hoặc điều phối phù hợp |
-| Dùng `modifyTimestamp` để CAS nhưng vẫn mất update | Timestamp không phải token version đủ mạnh trong backend đó | Chọn revision được bảo vệ; kiểm tra semantics server |
-| API luôn retry khi thấy conflict | Tự ghi đè thay đổi mới với dữ liệu cũ | Đọc lại, merge hoặc yêu cầu người dùng giải quyết |
-| Test hai thread chỉ thấy “có exception” | Không phân biệt xung đột với lỗi mạng/schema/ACL | Assert cụ thể error code và trạng thái cuối |
-| Đọc lại ngay nhưng vẫn thấy bản cũ | Đọc từ replica có độ trễ | Xác định read-your-writes policy/authoritative server |
+| Two admins save concurrently and the first loses changes | Unconditional `read -> modify(REPLACE)` | Use Assertion Control or a revision guard in a single ModifyRequest |
+| `entryAlreadyExists` occurs even after checking `exists` | TOCTOU between lookup and Add | Handle server Add outcomes; design scoped uniqueness |
+| Backend returns 409 for all `noSuchAttribute` errors | Overly broad error classification | Treat as stale revision only when verified to be the guard operation |
+| Assuming `repository.save` has automatic `@Version` | Extrapolated from another Spring Data module | Verify actual support; provide an explicit conditional write service |
+| Group loses other users' members | Reading full list then calling `REPLACE_ATTRIBUTE` | Use single-value Add/Remove or version conditions |
+| Deleting a user leaves old DN in groups | No cross-entry transaction/referential integrity | Server plugin/reconciliation or proper coordination |
+| Using `modifyTimestamp` for CAS still loses updates | Timestamp is not a strong enough version token on that backend | Choose a protected revision attribute; verify server semantics |
+| API always retries on conflict | Overwrites newer changes with stale data | Re-read, merge, or ask the user to resolve |
+| Two-thread test only checks "an exception occurred" | Fails to distinguish conflicts from network/schema/ACL errors | Assert exact error codes and final directory state |
+| Immediate readback returns stale data | Reading from a lagging replica | Define read-your-writes policy / authoritative server |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao kiểm tra `lookup`/`exists` rồi mới `modify` không đủ chống race condition?
-2. Tính nguyên tử của **một** `ModifyRequest` khác gì transaction xuyên nhiều entry?
-3. Khi nào `REPLACE_ATTRIBUTE` có thể gây lost update, và vì sao chỉ thêm một giá trị qua `ADD_ATTRIBUTE` thường an toàn hơn việc ghi đè cả danh sách?
-4. Assertion Control có OID nào, dùng filter thế nào và vì sao `critical=true` quan trọng?
-5. Trong phương án xóa `appRevision` cũ rồi thêm revision mới trong một ModifyRequest, tại sao request thứ hai dùng revision cũ phải thất bại?
-6. Vì sao không nên dùng `modifyTimestamp` hoặc `entryUUID` làm optimistic-lock version mặc định mà không kiểm chứng semantics?
-7. Khi user được đổi DN, điều gì xảy ra với tham chiếu thành viên nhóm dạng DN?
-8. Khi nào API nên trả conflict và khi nào phải trả lỗi schema/ACL/network riêng?
-9. Tại sao replica lag có thể làm một lần đọc sau ghi trả dữ liệu cũ?
-10. Một bài kiểm thử hai writer cần xác nhận trạng thái cuối và loại lỗi như thế nào để chứng minh cơ chế chống lost update?
+1. Why is checking `lookup`/`exists` before calling `modify` insufficient to prevent race conditions?
+2. How does the atomicity of **one** `ModifyRequest` differ from a multi-entry transaction?
+3. When can `REPLACE_ATTRIBUTE` cause lost updates, and why is adding a single value via `ADD_ATTRIBUTE` usually safer than overwriting the entire list?
+4. What OID does Assertion Control use, how does it use filters, and why is `critical=true` important?
+5. In the approach that deletes the old `appRevision` and adds a new revision in one ModifyRequest, why must a second request carrying the stale revision fail?
+6. Why should `modifyTimestamp` or `entryUUID` not be used as an optimistic-lock version by default without verifying backend semantics?
+7. When a user's DN is renamed, what happens to DN-based group membership references?
+8. When should an API return a conflict versus returning distinct schema/ACL/network errors?
+9. Why can replication lag cause a read-after-write to return stale data?
+10. What final state and error types must a two-writer test assert to prove lost-update protection?
 
-**Ghi nhớ:** kiểm tra dữ liệu trước ghi giúp phát hiện lỗi sớm nhưng **không tự ngăn TOCTOU**. Để giới hạn race condition, ưu tiên thao tác đơn lẻ mà LDAP server tự cưỡng chế (Add một DN, Modify một giá trị) và dùng **điều kiện được kiểm tra cùng thao tác ghi** khi cần bảo vệ phiên bản. LDAP bảo đảm atomic trong phạm vi một ModifyRequest trên một entry, **không** mặc nhiên bảo đảm transaction nhiều entry hay serializability trên các replica. Hãy thiết kế conflict handling, retry, ACL, monitoring và integration test dựa trên semantics backend thực tế.
+**Remember:** pre-write data checks catch errors early, yet **do not prevent TOCTOU on their own**. To limit race conditions, prefer single server-enforced operations (Add one DN, Modify one value) and use **server-checked conditions alongside the write** when version protection is needed. LDAP guarantees atomicity within a single ModifyRequest on a single entry, **not** multi-entry transactions or serializability across replicas. Design conflict handling, retries, ACLs, monitoring, and integration tests around actual backend semantics.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add, Delete, Modify, Compare, ModifyDN và tính nguyên tử của Modify.
-- IETF [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): Assertion Control OID `1.3.6.1.1.12` và result code `assertionFailed`.
-- IETF [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): transaction extension tùy chọn, không mặc định được hỗ trợ.
-- Spring LDAP API — [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `modifyAttributes`, `lookup` và các thao tác cơ bản.
-- Oracle Java SE — [`ModificationItem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/ModificationItem.html), [`DirContext`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html) và [`LdapContext`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapContext.html).
-- Spring Data LDAP Reference — [Repositories](https://docs.spring.io/spring-data/ldap/reference/ldap/repositories.html): entity ODM, LDAP repository và các giới hạn so với repository của datastore khác.
+- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add, Delete, Modify, Compare, ModifyDN, and Modify atomicity.
+- IETF [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): Assertion Control OID `1.3.6.1.1.12` and `assertionFailed` result code.
+- IETF [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): optional transaction extension, not supported by default.
+- Spring LDAP API — [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `modifyAttributes`, `lookup`, and core operations.
+- Oracle Java SE — [`ModificationItem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/ModificationItem.html), [`DirContext`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html), and [`LdapContext`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapContext.html).
+- Spring Data LDAP Reference — [Repositories](https://docs.spring.io/spring-data/ldap/reference/ldap/repositories.html): ODM entities, LDAP repositories, and limitations compared to repositories for other datastores.

@@ -1,109 +1,109 @@
-# Cấu hình thứ tự thực thi và scheduler theo API phiên bản
+# Configuring Execution Order and Scheduler by API Version
 
-> **Chương:** MessageChatMemoryAdvisor  
-> **Module:** `SPRING_AI_MEMORY_ADVISORS` — quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và Advisor gắn với `ChatClient`; kết hợp Vector Store khi cần, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+> **Chapter:** MessageChatMemoryAdvisor  
+> **Module:** `SPRING_AI_MEMORY_ADVISORS` — managing conversation context with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; combining with a Vector Store when needed while controlling privacy, cost, and consistency.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hai cấu hình của `MessageChatMemoryAdvisor.Builder`: `order(int)` và `scheduler(Scheduler)`.
-2. Giải thích quy tắc Advisor có order thấp chạy trước khi xử lý request và chạy sau khi phản hồi quay về.
-3. Đặt Memory Advisor trước/sau các Advisor truy xuất dữ liệu và xác định vị trí tương đối với `ToolCallingAdvisor` ở Spring AI 2.x.
-4. Phân tích vì sao scheduler chủ yếu ảnh hưởng đường `stream()`; không dùng scheduler để thay đổi `call()` đồng bộ.
-5. Chọn Reactor Scheduler thích hợp cho những thao tác đọc/ghi memory có thể blocking và xác định giới hạn khi stream bị lỗi, hủy.
-6. Phân biệt chữ ký API và order mặc định giữa Spring AI 1.x, 2.0 và 2.1.
-7. Thiết kế phép thử kiểm tra order, thread, độ trễ, lỗi, hội thoại đồng thời và quyền sở hữu dữ liệu.
+1. Distinguish the two configurations on `MessageChatMemoryAdvisor.Builder`: `order(int)` and `scheduler(Scheduler)`.
+2. Explain the rule that an Advisor with a lower order value runs earlier on the request path and later on the response return path.
+3. Place the Memory Advisor before/after retrieval Advisors and determine its relative position to `ToolCallingAdvisor` in Spring AI 2.x.
+4. Analyze why `scheduler` primarily affects the `stream()` path; never use `scheduler` expecting to turn synchronous `call()` into async.
+5. Choose an appropriate Reactor `Scheduler` for potentially blocking memory read/write operations and identify limits when streams error or cancel.
+6. Distinguish API signatures and default orders across Spring AI 1.x, 2.0, and 2.1.
+7. Design tests to verify order, threads, latency, errors, concurrent conversations, and data ownership.
 
-**Câu hỏi chính:** Khi `ChatClient` có Memory Advisor, RAG Advisor và vòng gọi công cụ, làm thế nào biết Memory Advisor sẽ đọc/ghi lúc nào, chạy ở đâu và cấu hình ra sao để hệ thống đúng ngữ cảnh?
+**Core question:** When `ChatClient` has a Memory Advisor, a RAG Advisor, and a tool-calling loop, how do you know when the Memory Advisor reads/writes, where it runs, and how to configure it so the system maintains accurate context?
 
-Các ví dụ Java tập trung vào API `MessageChatMemoryAdvisor.builder(chatMemory).order(...).scheduler(...).build()` được Javadoc Spring AI 2.0.1 xác nhận. Những phiên bản khác phải đối chiếu dependency thực tế trước khi dùng. Spring AI 2.1 đánh dấu Chat Memory API cũ là deprecated và định hướng chuyển sang Session Memory.
+The Java examples focus on the `MessageChatMemoryAdvisor.builder(chatMemory).order(...).scheduler(...).build()` API confirmed by the Spring AI 2.0.1 Javadoc. Other versions must be checked against your actual dependencies before use. Spring AI 2.1 marks the legacy Chat Memory API as deprecated and points toward Session Memory.
 
 ---
 
-## 2. Vai trò của MessageChatMemoryAdvisor
+## 2. Role of MessageChatMemoryAdvisor
 
-`ChatModel` tự nó không có lịch sử hội thoại lâu dài giữa các lần gọi độc lập. `MessageChatMemoryAdvisor` là điểm nối từ `ChatClient` tới `ChatMemory`.
+`ChatModel` by itself has no persistent conversation history across independent calls. `MessageChatMemoryAdvisor` is the bridge from `ChatClient` to `ChatMemory`.
 
-Ở chiều request, Advisor lấy lịch sử theo `conversationId`, bổ sung các thông điệp vào prompt và ghi nhận thông điệp người dùng hiện tại theo cơ chế của phiên bản. Ở chiều response, Advisor lưu thông điệp trợ lý. Repository ở dưới có thể lưu trong RAM, JDBC hoặc một backend phù hợp.
+On the request path, the Advisor fetches history by `conversationId`, appends messages to the prompt, and records the current user message according to the version's mechanism. On the response path, the Advisor stores the assistant message. The underlying repository can store data in RAM, JDBC, or another suitable backend.
 
-Ví dụ hai lượt:
+Two-turn example:
 
 ~~~text
-Lượt 1
-User:      Tôi học Spring AI bằng Java.
-Assistant: Chúng ta sẽ dùng các ví dụ Java.
+Turn 1
+User:      I am learning Spring AI with Java.
+Assistant: We will use Java examples.
 
-Lượt 2
-User:      Hãy cho tôi một ví dụ theo ngữ cảnh vừa nói.
+Turn 2
+User:      Give me an example based on the context we just discussed.
 ~~~
 
-Khi hai lượt cùng dùng ID hội thoại đã được server xác minh quyền sở hữu, Memory Advisor giúp lượt 2 nhìn thấy lịch sử lượt 1. Điều này phụ thuộc vào repository, cấu hình cửa sổ và thứ tự Advisor, không phải mô hình tự lưu ký ức.
+When both turns use a conversation ID whose ownership has been verified by the server, Memory Advisor lets turn 2 see turn 1's history. This relies on the repository, window configuration, and Advisor ordering—not on the model retaining memory on its own.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người học
-    participant A as Ứng dụng
+    actor U as Learner
+    participant A as Application
     participant C as ChatClient
     participant M as MessageChatMemoryAdvisor
     participant R as ChatMemory / Repository
     participant L as ChatModel
-    U->>A: Câu hỏi
-    A->>A: Xác thực quyền conversationId
+    U->>A: Question
+    A->>A: Verify conversationId permission
     A->>C: prompt + conversationId
     C->>M: Request
     M->>R: get(conversationId)
     R-->>M: History
-    M->>R: Ghi user message theo phiên bản
-    M->>L: Prompt có history
+    M->>R: Save user message per version
+    M->>L: Prompt with history
     L-->>M: ChatResponse
-    M->>R: Ghi assistant message
+    M->>R: Save assistant message
     M-->>C: Response
-    C-->>A: Nội dung
-    A-->>U: Trả lời
+    C-->>A: Content
+    A-->>U: Answer
 ~~~
 
-Sơ đồ diễn tả luồng thông thường. Việc đọc memory, gọi mô hình và ghi memory **không tự tạo thành một transaction nguyên tử**. Nếu ghi sau phản hồi lỗi hoặc hai yêu cầu đồng thời, ứng dụng phải có cơ chế xử lý riêng.
+This diagram shows the normal flow. Reading memory, calling the model, and writing memory **do not automatically form an atomic transaction**. If writing after a response fails or two requests arrive concurrently, the application needs dedicated handling.
 
 ---
 
-## 3. Ba biến cấu hình dễ bị nhầm
+## 3. Three Easily Confused Configuration Settings
 
-| Thành phần | Ý nghĩa | Điều nó quyết định | Điều nó không quyết định |
+| Setting | Meaning | What It Determines | What It Does Not Determine |
 | --- | --- | --- | --- |
-| `order(int)` trên Advisor | Giá trị ưu tiên trong chuỗi `ChatClient`. | Vị trí tương đối so với Memory, RAG, ToolCalling và custom Advisor khác. | Không chọn thread, không bảo đảm ghi dữ liệu bền vững. |
-| `scheduler(Scheduler)` trên Advisor | Reactor Scheduler cho đường xử lý streaming của Advisor. | Nơi một số phần trong `adviseStream` được lên lịch, đặc biệt `before` đọc memory. | Không điều chỉnh Advisor order, không ép mọi I/O thành non-blocking, không tự tuần tự hóa hội thoại. |
-| `maxMessages(int)` của `MessageWindowChatMemory` | Kích thước cửa sổ bộ nhớ theo số lượng thông điệp. | Thông điệp nào còn trong ngữ cảnh được quản lý. | Không phải ngân sách token, không chọn thread hoặc vị trí Advisor. |
+| `order(int)` on Advisor | Priority value inside the `ChatClient` chain. | Relative position compared to Memory, RAG, `ToolCalling`, and other custom Advisors. | Does not pick threads; does not guarantee durable persistence. |
+| `scheduler(Scheduler)` on Advisor | Reactor `Scheduler` for the Advisor's streaming path. | Where scheduled parts of `adviseStream` run, especially `before` reading memory. | Does not adjust Advisor order, force all I/O to be non-blocking, or serialize conversations. |
+| `maxMessages(int)` on `MessageWindowChatMemory` | Memory window size by message count. | Which messages remain in the managed context. | Not a token budget; does not select threads or Advisor position. |
 
-`conversationId` là khóa thứ tư không thể thiếu: nó xác định lịch sử cần đọc/ghi. Nhưng ID là dữ liệu định tuyến, **không phải bằng chứng phân quyền**. Server phải gắn nó với người dùng/tenant được phép.
+`conversationId` is the indispensable fourth setting: it identifies which history to read/write. However, an ID is a routing key, **not authorization proof**. The server must bind it to an authorized user/tenant.
 
-### 3.1. Vì sao cần thiết lập order?
+### 3.1. Why Configure order?
 
-Giả sử có một Advisor truy xuất từ Vector Store. Nếu memory chạy trước retrieval, truy xuất có thể sử dụng bối cảnh từ cuộc hội thoại để giải nghĩa câu “vấn đề vừa nói”. Nếu retrieval chạy trước, nó có thể dựa chủ yếu vào câu hỏi hiện tại.
+Suppose there is an Advisor that retrieves from a Vector Store. If memory runs before retrieval, retrieval can use conversation context to interpret phrases like “the issue just mentioned.” If retrieval runs first, it may rely primarily on the current question.
 
-Cả hai thứ tự đều có thể hợp lý trong một ứng dụng cụ thể. Điều quan trọng là lựa chọn theo mục đích và kiểm thử thay vì phụ thuộc thứ tự đăng ký.
+Both orders can make sense in a given application. What matters is choosing deliberately for your goal and testing it rather than relying on registration order.
 
-### 3.2. Vì sao cần scheduler?
+### 3.2. Why Configure scheduler?
 
-Đường `stream()` thường dùng Reactor; `ChatMemoryRepository` sử dụng JDBC thì thao tác đọc/ghi có thể blocking. Một Scheduler thích hợp giúp chuyển **đoạn công việc được lên lịch** ra khỏi luồng nhạy cảm với I/O. Đổi Scheduler không thay đổi thứ tự các Advisor.
+The `stream()` path typically uses Reactor; if `ChatMemoryRepository` uses JDBC, read/write operations may block. An appropriate `Scheduler` moves the **scheduled unit of work** off I/O-sensitive threads. Changing the `Scheduler` does not change Advisor ordering.
 
 ---
 
-## 4. Khác biệt theo phiên bản Spring AI
+## 4. Differences Across Spring AI Versions
 
-### 4.1. Ma trận API và mặc định
+### 4.1. API and Defaults Matrix
 
-| Phiên bản | Builder API | Order và tool loop | Lưu ý triển khai |
+| Version | Builder API | Order and Tool Loop | Implementation Notes |
 | --- | --- | --- | --- |
-| **Milestone trước 1.0** | Có bài hướng dẫn cũ dùng kiểu `CallAroundAdvisor` hoặc constructor khác. | Không suy order từ API ổn định. | Dùng Javadoc của chính milestone hoặc nâng cấp. |
-| **Spring AI 1.0.x** | Javadoc liệt kê `order(int)` và `scheduler(Scheduler)`. Một số bản đầu còn có `conversationId(String)` trên builder, bản sau đã bỏ. | `Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER` ở họ `HIGHEST_PRECEDENCE + 1000`; tool calling chưa tích hợp vòng điều phối trong Advisor chain như 2.x. | Nên truyền conversation ID theo từng call. |
-| **Spring AI 2.0.x** | Javadoc 2.0.1 có `order(int)`, `scheduler(Scheduler)` và `build()`. | Tài liệu tool calling 2.0 mô tả memory `HIGHEST_PRECEDENCE + 200` và ToolCallingAdvisor `+300`. | Có thể quyết định memory ở ngoài/trong vòng tool; xác nhận constant khi chạy. |
-| **Spring AI 2.1.x** | `order(int)` và `scheduler(Scheduler)` vẫn có; `MessageChatMemoryAdvisor` được đánh dấu deprecated. | Tài liệu 2.1 mô tả mặc định memory `+200`, tool `+300`. | Với dự án mới, cân nhắc Session Memory; Chat Memory API cũ dự kiến loại bỏ ở 3.0. |
+| **Pre-1.0 Milestones** | Some older guides use `CallAroundAdvisor` style or different constructors. | Do not infer order from stable APIs. | Consult that exact milestone's Javadoc or upgrade. |
+| **Spring AI 1.0.x** | Javadoc lists `order(int)` and `scheduler(Scheduler)`. Early builds also had `conversationId(String)` on builder, removed in later builds. | `Advisor.DEFAULT_CHAT_MEMORY_PRECEDENCE_ORDER` in the `HIGHEST_PRECEDENCE + 1000` family; tool calling was not yet coordinated inside the Advisor chain like 2.x. | Pass conversation ID per call. |
+| **Spring AI 2.0.x** | Javadoc 2.0.1 has `order(int)`, `scheduler(Scheduler)`, and `build()`. | 2.0 tool-calling docs describe memory at `HIGHEST_PRECEDENCE + 200` and `ToolCallingAdvisor` at `+300`. | Can choose memory outside/inside tool loop; verify constants at runtime. |
+| **Spring AI 2.1.x** | `order(int)` and `scheduler(Scheduler)` remain; `MessageChatMemoryAdvisor` is marked deprecated. | 2.1 docs describe default memory `+200`, tool `+300`. | For new projects, consider Session Memory; legacy Chat Memory API slated for removal in 3.0. |
 
-**Lưu ý:** Tài liệu nâng cấp có đoạn ghi default đổi từ `HIGHEST_PRECEDENCE + 1000` sang `+200`, trong khi tài liệu một số bản 2.0 cũng ghi `+200`. Đừng quyết định behavior theo một dòng tutorial; kiểm tra `advisor.getOrder()` và constant từ artifact thực tế.
+**Note:** Upgrade notes state the default changed from `HIGHEST_PRECEDENCE + 1000` to `+200`, while some 2.0 docs also list `+200`. Do not base behavior on a single tutorial line; inspect `advisor.getOrder()` and constants from your actual artifact.
 
-### 4.2. Chữ ký builder cần nhớ
+### 4.2. Builder Signatures to Remember
 
 ~~~java
 MessageChatMemoryAdvisor advisor =
@@ -113,7 +113,7 @@ MessageChatMemoryAdvisor advisor =
                 .build();
 ~~~
 
-Các phương thức liên quan:
+Related methods:
 
 ~~~text
 Builder.order(int)
@@ -123,15 +123,15 @@ MessageChatMemoryAdvisor.getOrder()
 MessageChatMemoryAdvisor.getScheduler()
 ~~~
 
-Có ví dụ trong upgrade notes dùng tên `advisorOrder(...)`, nhưng Javadoc builder 2.0.1 và 2.1 liệt kê `order(int)`. Nếu IDE báo không có `advisorOrder`, kiểm tra Javadoc của dependency rồi dùng `order`. Không sửa bừa theo hướng dẫn thuộc version khác.
+Some upgrade-note examples mention `advisorOrder(...)`, whereas the 2.0.1 and 2.1 builder Javadocs list `order(int)`. If your IDE reports `advisorOrder` does not exist, check your dependency's Javadoc and use `order`. Do not copy code blindly from guides targeting another version.
 
-### 4.3. Conversation ID theo API
+### 4.3. Conversation ID per API
 
-Đoạn code dùng Chat Memory API:
+Snippet using the Chat Memory API:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Tôi đang học đến đâu?")
+        .user("Where am I in my study?")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId
@@ -140,35 +140,35 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Ở Spring AI 2.1, khóa `MemoryAdvisor.CONVERSATION_ID` dùng chung cho memory/session advisors và có cùng giá trị với khóa `ChatMemory.CONVERSATION_ID` cũ. Chọn hằng phù hợp với phiên bản biên dịch.
+In Spring AI 2.1, the key `MemoryAdvisor.CONVERSATION_ID` is shared across memory/session advisors and has the same value as the legacy `ChatMemory.CONVERSATION_ID` key. Choose the constant matching your compile version.
 
-**Không sử dụng một ID cố định cho tất cả người dùng.** Phải có phiên đăng nhập, xác thực quyền sở hữu hội thoại và phạm vi tenant. Các phiên bản mới yêu cầu ID ở mỗi lượt; thiếu ID có thể làm Advisor ném `IllegalArgumentException`.
+**Never use a single fixed ID for all users.** Require an authenticated session, verify conversation ownership, and enforce tenant scope. Newer versions require the ID on every turn; omitting it causes the Advisor to throw `IllegalArgumentException`.
 
-### 4.4. Kiểm tra phiên bản trong dự án
+### 4.4. Checking the Version in Your Project
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=org.springframework.ai
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Đây là các lệnh tham khảo để người học tự chạy trong dự án của mình. Bài viết không giả định một code snippet từ nhánh 2.1 có thể biên dịch nguyên vẹn trong nhánh 1.0.
+These are reference commands you can run in your own project. This article does not assume a code snippet from 2.1 compiles verbatim in 1.0.
 
 ---
 
-## 5. Thứ tự thực thi trong Advisor chain
+## 5. Execution Order in the Advisor Chain
 
-### 5.1. Quy tắc getOrder
+### 5.1. The getOrder Rule
 
-Spring AI dùng `getOrder()` để sắp xếp Advisor. Giá trị nhỏ chạy trước khi xử lý request, và thường chạy sau khi response quay ra, theo dạng các lớp bao nhau. Hai Advisor bằng order **không có thứ tự tương đối được bảo đảm**.
+Spring AI uses `getOrder()` to sort Advisors. Lower values run earlier on the request path and typically run later on the response path, like nested wrappers. Two Advisors with equal order **have no guaranteed relative order**.
 
-Ví dụ thứ tự **tự chọn để minh họa**, không phải giá trị mặc định thư viện:
+An **illustrative custom** ordering example (not library defaults):
 
 ~~~text
 TracingAdvisor: 10
@@ -176,21 +176,21 @@ MemoryAdvisor:  20
 RagAdvisor:     30
 ~~~
 
-Chiều request:
+Request path:
 
 ~~~text
 Tracing.before
-  Memory.before  -> lấy lịch sử
-    RAG.before   -> truy xuất tài liệu
+  Memory.before  -> fetch history
+    RAG.before   -> retrieve documents
       ChatModel
 ~~~
 
-Chiều response:
+Response path:
 
 ~~~text
       ChatModel
     RAG.after
-  Memory.after   -> lưu phản hồi
+  Memory.after   -> save response
 Tracing.after
 ~~~
 
@@ -205,7 +205,7 @@ sequenceDiagram
     Note over T: before
     T->>M: Request
     Note over M: before
-    M->>R: Request có history
+    M->>R: Request with history
     Note over R: before
     R->>L: Prompt
     L-->>R: Response
@@ -217,9 +217,9 @@ sequenceDiagram
     T-->>App: Result
 ~~~
 
-Trong streaming, lời gọi `after` chịu ảnh hưởng của tín hiệu kết thúc luồng và có thể không chạy nếu luồng lỗi/hủy trước khi có phản hồi đủ điều kiện.
+In streaming, `after` calls are tied to stream completion signals and may not execute if the stream errors or cancels before producing a qualifying response.
 
-### 5.2. Không dùng thứ tự đăng ký thay getOrder()
+### 5.2. Do Not Rely on Registration Order Instead of getOrder()
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel)
@@ -227,7 +227,7 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Đây là cách **đăng ký**, không có nghĩa thứ tự execution sẽ giống thứ tự truyền đối số trong mọi trường hợp. Nếu retrieval cần thấy history thì xác minh:
+This is **registration**, which does not guarantee execution order matches argument order in every case. If retrieval must see history, verify explicitly:
 
 ~~~java
 int memoryOrder = memoryAdvisor.getOrder();
@@ -235,22 +235,22 @@ int retrievalOrder = retrievalAdvisor.getOrder();
 
 if (memoryOrder >= retrievalOrder) {
     throw new IllegalStateException(
-            "Ứng dụng này cần memory chạy trước retrieval"
+            "This application requires memory to run before retrieval"
     );
 }
 ~~~
 
-Đây là phép kiểm tra cho một **yêu cầu thiết kế cụ thể**; không phải tất cả hệ thống RAG đều bắt buộc memory trước retrieval.
+This check enforces a **specific design requirement**; not every RAG system requires memory before retrieval.
 
-### 5.3. Order không trao thêm quyền truy cập
+### 5.3. Order Does Not Grant Extra Access Privileges
 
-Advisor chạy trước không có nghĩa dữ liệu nó truy xuất đáng tin hơn. Một Vector Store phải lọc tenant, user và nguồn dữ liệu ở tầng truy vấn. Prompt yêu cầu mô hình “chỉ dùng dữ liệu đúng người” không thay thế cơ chế phân quyền.
+An Advisor running earlier does not make the data it retrieves more trustworthy. A Vector Store must filter by tenant, user, and data source at query time. Prompt instructions telling the model “only use data for the right person” do not replace authorization checks.
 
 ---
 
-## 6. Cấu hình ChatClient cơ bản
+## 6. Basic ChatClient Configuration
 
-Đoạn code dùng API ổn định kiểu Spring AI 2.0.1:
+Snippet using the stable Spring AI 2.0.1-style API:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -277,15 +277,15 @@ public final class MemoryClientFactory {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `.order(...)` minh họa cách đặt vị trí tường minh; không bắt buộc phải override khi default đúng mục tiêu.
-- Không đặt scheduler thì builder dùng `BaseAdvisor.DEFAULT_SCHEDULER`.
-- `ChatMemory` cần được cung cấp từ bean/repository phù hợp.
-- `conversationId` vẫn phải được truyền theo từng request.
-- Với tool loop trên 2.x, `+200` thường đặt memory phía ngoài `ToolCallingAdvisor` `+300`.
+- `.order(...)` demonstrates setting an explicit position; overriding is unnecessary when the default matches your goal.
+- If no scheduler is set, the builder uses `BaseAdvisor.DEFAULT_SCHEDULER`.
+- `ChatMemory` must be supplied from an appropriate bean/repository.
+- `conversationId` must still be passed on every request.
+- For tool loops on 2.x, `+200` normally places memory outside `ToolCallingAdvisor` (`+300`).
 
-### 6.1. Cửa sổ memory độc lập với order
+### 6.1. Memory Window Is Independent of Order
 
 ~~~java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -294,23 +294,23 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ~~~
 
-`maxMessages(12)` giới hạn số lượng message, không phải 12 lượt hoặc 12 token. Một lịch sử dài và truy xuất Vector Store có thể làm prompt tốn nhiều token dù window nhỏ.
+`maxMessages(12)` caps message count, not 12 turns or 12 tokens. Long individual messages plus Vector Store retrieval can still make prompts token-heavy even with a small window.
 
-### 6.2. Tránh lưu hoặc đưa history hai lần
+### 6.2. Avoid Saving or Injecting History Twice
 
-Nếu `MessageChatMemoryAdvisor` đã đưa lịch sử vào prompt, một custom Advisor không nên tự thêm lại nguyên danh sách từ `ChatMemory.get(conversationId)`. Việc thêm lặp dễ gây nhiễu, làm tăng token và làm sai dữ kiện ưu tiên.
+Once `MessageChatMemoryAdvisor` puts history into the prompt, a custom Advisor should not re-inject the entire list from `ChatMemory.get(conversationId)`. Duplicate injection adds noise, inflates token cost, and distorts fact salience.
 
-Ngược lại, khi gọi trực tiếp `ChatModel.call(...)`, Memory Advisor gắn với `ChatClient` sẽ không tự chạy. Khi đó ứng dụng phải tự quản lý `get/add` hoặc chuyển sang `ChatClient`.
+Conversely, when calling `ChatModel.call(...)` directly, Memory Advisors attached to `ChatClient` do not run automatically. In that case the application must manage `get/add` itself or switch to `ChatClient`.
 
 ---
 
-## 7. Scheduler ảnh hưởng đường xử lý nào?
+## 7. Which Processing Path Does Scheduler Affect?
 
-### 7.1. `call()` là đường đồng bộ
+### 7.1. `call()` Is the Synchronous Path
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Hãy giải thích ChatMemory.")
+        .user("Please explain ChatMemory.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId
@@ -319,13 +319,13 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Đây là `call()` đồng bộ. Đọc memory, gọi mô hình và ghi memory thực hiện trong luồng xử lý của lời gọi đó. `MessageChatMemoryAdvisor.builder(...).scheduler(...)` **không tự biến `call()` thành bất đồng bộ** hoặc đẩy toàn bộ truy vấn JDBC sang pool riêng. Muốn tối ưu độ trễ ở đường này, cần quan sát model, JDBC, connection pool, timeout, contention và tải đồng thời.
+This is a synchronous `call()`. Reading memory, calling the model, and writing memory run on that call's execution path. `MessageChatMemoryAdvisor.builder(...).scheduler(...)` **does not turn `call()` asynchronous** or offload all JDBC queries to a separate pool. To optimize latency on this path, inspect the model, JDBC, connection pool, timeouts, contention, and concurrent load.
 
-### 7.2. `stream()` sử dụng Reactor
+### 7.2. `stream()` Uses Reactor
 
 ~~~java
 Flux<String> chunks = chatClient.prompt()
-        .user("Hãy tiếp tục bài học vừa nói.")
+        .user("Please continue the lesson we just discussed.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId
@@ -334,7 +334,7 @@ Flux<String> chunks = chatClient.prompt()
         .content();
 ~~~
 
-`MessageChatMemoryAdvisor` cung cấp `adviseStream`; cấu trúc triển khai đã công bố có thể diễn giải bằng **giả mã**:
+`MessageChatMemoryAdvisor` implements `adviseStream`; its published implementation structure can be summarized in **pseudocode**:
 
 ~~~text
 Mono.just(request)
@@ -344,41 +344,41 @@ Mono.just(request)
     .transform(aggregateResponseAndCallAfter)
 ~~~
 
-Điều quan trọng:
+Key points:
 
-- Scheduler từ `getScheduler()` được dùng tại `publishOn(...)`; bước `before` lấy lịch sử từ `ChatMemory` được đưa lên Scheduler đó.
-- Bước `nextStream` tiếp tục chuỗi và trả luồng từ model/advisor phía sau.
-- Việc lưu response trong `after` được gọi qua bộ tổng hợp response; nó không phải callback cho **mỗi token**.
-- **Không giả định** mọi thao tác `after`, mọi tín hiệu publisher và mọi bước downstream đều chạy trên đúng Scheduler đã cấu hình. Reactor/provider có thể đổi thread ở các toán tử khác.
+- The `Scheduler` from `getScheduler()` is used at `publishOn(...)`; the `before` step that reads history from `ChatMemory` is scheduled onto that `Scheduler`.
+- `nextStream` continues the chain and returns the stream from downstream models/advisors.
+- Saving the response in `after` is invoked through the response aggregator; it is not a callback per **every token**.
+- **Do not assume** every `after` operation, every publisher signal, and every downstream step runs on the exact configured `Scheduler`. Reactor or providers can switch threads in other operators.
 
-Nếu bắt buộc chuyển riêng **mọi thao tác JDBC** lên một pool, cần kiểm chứng thread thực tế và có thể dùng `StreamAdvisor` tùy biến hoặc một repository có hợp đồng reactive phù hợp. Đổi `scheduler(...)` một mình không đủ để kết luận không còn blocking ở những bước khác.
+If you strictly need **every JDBC operation** offloaded to a dedicated pool, verify the actual runtime threads and consider a custom `StreamAdvisor` or a repository with an appropriate reactive contract. Changing `scheduler(...)` alone is not enough to conclude no blocking occurs in other steps.
 
-### 7.3. Scheduler mặc định
+### 7.3. Default Scheduler
 
-Builder lấy Scheduler mặc định từ `BaseAdvisor.DEFAULT_SCHEDULER`. Tài liệu Spring AI mô tả nhóm mặc định dạng `Schedulers.boundedElastic()`, phù hợp cho những đoạn có khả năng blocking. Reactor vẫn có giới hạn tài nguyên; không nên nghĩ rằng đây là pool vô hạn.
+The builder takes the default `Scheduler` from `BaseAdvisor.DEFAULT_SCHEDULER`. Spring AI documentation describes this default as `Schedulers.boundedElastic()`, suited for potentially blocking work. Reactor still enforces resource limits; do not treat it as an infinite pool.
 
-Nếu default đã đáp ứng được mục tiêu, không nhất thiết phải cấu hình Scheduler riêng.
+If the default already meets your goals, there is no need to configure a custom `Scheduler`.
 
-### 7.4. Các lựa chọn Reactor Scheduler
+### 7.4. Reactor Scheduler Options
 
-| Scheduler | Mục đích | Đánh giá với JDBC blocking |
+| Scheduler | Purpose | Assessment for Blocking JDBC |
 | --- | --- | --- |
-| `Schedulers.boundedElastic()` | Shared pool dành cho tác vụ có thể blocking, có kiểm soát giới hạn. | Khởi điểm hợp lý trong nhiều trường hợp. |
-| `Schedulers.newBoundedElastic(threads, queued, name)` | Pool riêng, hạn chế worker và hàng đợi. | Hữu ích khi cần cô lập tải, phải quản lý lifecycle. |
-| `Schedulers.parallel()` | Tác vụ CPU ngắn, không chặn lâu. | Không nên dùng để chờ JDBC blocking kéo dài. |
-| `Schedulers.single()` | Một worker shared. | Dễ tắc khi nhiều hội thoại truy cập DB đồng thời. |
-| `Schedulers.immediate()` | Thực thi ngay trên thread hiện tại. | Có nguy cơ chạy blocking trên thread nhạy cảm của ứng dụng reactive. |
-| `Schedulers.newSingle(...)` | Một worker chuyên biệt. | Chỉ dùng khi thật sự cần; không đảm bảo thứ tự giữa nhiều JVM. |
+| `Schedulers.boundedElastic()` | Shared pool for potentially blocking tasks with bounded limits. | Reasonable starting point in many cases. |
+| `Schedulers.newBoundedElastic(threads, queued, name)` | Dedicated pool with capped workers and queue. | Useful for workload isolation; requires lifecycle management. |
+| `Schedulers.parallel()` | Short, non-blocking CPU work. | Avoid for long-running blocking JDBC calls. |
+| `Schedulers.single()` | Single shared worker. | Easily bottlenecks when many conversations query DB concurrently. |
+| `Schedulers.immediate()` | Executes immediately on the current thread. | Risks blocking sensitive reactive event-loop threads. |
+| `Schedulers.newSingle(...)` | Dedicated single worker. | Use only when truly needed; does not guarantee cross-JVM ordering. |
 
-Đừng nhầm việc dùng một worker với tính nhất quán hội thoại. Hai request cùng ID có thể đọc cùng lịch sử và ghi cạnh tranh. Scheduler không thay thế queue/lock/version ở tầng nghiệp vụ.
+Do not confuse using a single worker with conversation consistency. Two requests with the same ID can still read the same history and race on writes. A `Scheduler` does not replace queues, locks, or versioning at the business layer.
 
 ---
 
-## 8. Cấu hình scheduler riêng bằng Spring Boot
+## 8. Configuring a Dedicated Scheduler in Spring Boot
 
-### 8.1. Một ví dụ đầy đủ
+### 8.1. Complete Example
 
-Giả định ứng dụng đã có bean `ChatMemory` và `ChatClient.Builder` tương ứng với model provider:
+Assuming the application already has a `ChatMemory` bean and a `ChatClient.Builder` for the model provider:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -396,8 +396,8 @@ public class MemoryAdvisorConfiguration {
 
     @Bean(name = "memoryAdvisorScheduler", destroyMethod = "dispose")
     Scheduler memoryAdvisorScheduler() {
-        // 4 worker, giới hạn tối đa 128 task chờ mỗi worker.
-        // Chỉ là ví dụ; cần benchmark với database thật.
+        // 4 workers, max 128 queued tasks per worker.
+        // Example only; benchmark against a real database.
         return Schedulers.newBoundedElastic(
                 4, 128, "memory-advisor-io"
         );
@@ -424,17 +424,17 @@ public class MemoryAdvisorConfiguration {
 }
 ~~~
 
-- `newBoundedElastic` tạo một Scheduler mới có giới hạn; không phải một Scheduler dùng chung do Reactor quản lý.
-- `destroyMethod = "dispose"` bảo đảm bean Scheduler do ứng dụng tạo được giải phóng khi Spring context dừng.
-- `.order(...)` quyết định vị trí Advisor trong chain; `.scheduler(...)` quyết định Scheduler dùng cho phần streaming được lên lịch.
-- `ChatMemory` cần cấu hình repository riêng, ví dụ `MessageWindowChatMemory` với JDBC backend.
-- Nếu dự án đã auto-configure `ChatClient` hoặc một Memory Advisor khác, tránh tạo bean trùng hoặc gắn cùng chức năng hai lần.
+- `newBoundedElastic` creates a new bounded `Scheduler`; it is not Reactor's shared global instance.
+- `destroyMethod = "dispose"` ensures the application-created `Scheduler` bean is released when the Spring context shuts down.
+- `.order(...)` sets the Advisor's position in the chain; `.scheduler(...)` sets the `Scheduler` used for scheduled streaming work.
+- `ChatMemory` needs its own repository configuration, such as `MessageWindowChatMemory` with a JDBC backend.
+- If the project already auto-configures `ChatClient` or another Memory Advisor, avoid creating duplicate beans or attaching the same capability twice.
 
-**Không tự dispose `Schedulers.boundedElastic()` dùng chung** của Reactor. Chỉ quản lý việc dispose Scheduler riêng do bạn tạo.
+**Do not manually dispose Reactor's shared `Schedulers.boundedElastic()`.** Only manage disposal for custom `Scheduler` instances you create.
 
-### 8.2. Khi nào nên giữ mặc định?
+### 8.2. When Should You Keep the Default?
 
-Cấu hình ngắn gọn hơn:
+Simpler configuration:
 
 ~~~java
 MessageChatMemoryAdvisor advisor =
@@ -443,50 +443,50 @@ MessageChatMemoryAdvisor advisor =
                 .build(); // BaseAdvisor.DEFAULT_SCHEDULER
 ~~~
 
-Giữ mặc định nếu không có lý do hiệu năng rõ ràng. Khi muốn thay đổi, hãy so sánh p50/p95, saturation, lỗi scheduling, tốc độ JDBC và số lượng cuộc hội thoại đồng thời. Một pool 4 worker có thể quá nhỏ khi 100 request cùng chờ DB, còn tăng lên 100 worker có thể tạo áp lực cho connection pool chỉ có 10 kết nối.
+Keep the default unless you have a clear performance reason. When considering changes, compare p50/p95 latency, saturation, scheduling errors, JDBC speed, and concurrent conversation volume. A 4-worker pool may be too small when 100 requests wait on the DB, while raising to 100 workers can overwhelm a connection pool with only 10 connections.
 
-### 8.3. Không hiểu nhầm backpressure
+### 8.3. Do Not Misunderstand Backpressure
 
-Scheduler chỉ quyết định một số task được thực thi ở đâu. JDBC blocking vẫn chiếm worker trong lúc chờ I/O; backpressure không tạo thêm kết nối database, không tự sửa lỗi nạp quá nhiều lịch sử và không bảo đảm ghi đúng thứ tự. Cần giới hạn request, timeout, connection pool và cơ chế hủy phù hợp với sản phẩm.
+A `Scheduler` only decides where certain tasks execute. Blocking JDBC still occupies a worker while waiting on I/O; backpressure does not create extra database connections, does not fix loading too much history, and does not guarantee write ordering. You still need request limits, timeouts, connection pool tuning, and cancellation handling appropriate for your product.
 
 ---
 
-## 9. Order của memory so với Vector Store và RAG
+## 9. Order of Memory vs. Vector Store and RAG
 
-Một trợ lý học lập trình có hội thoại:
+A programming study assistant has this conversation:
 
 ~~~text
-Lượt trước: Tôi đang gỡ lỗi JDBC với PostgreSQL.
-Lượt này:  Có tài liệu nào về vấn đề đó không?
+Previous turn: I am debugging JDBC with PostgreSQL.
+Current turn:  Is there any documentation about that issue?
 ~~~
 
-### 9.1. Memory trước RAG
+### 9.1. Memory Before RAG
 
 ~~~mermaid
 flowchart TD
-    U["Câu hỏi: vấn đề đó"] --> M["Memory Advisor: đưa history vào prompt"]
-    M --> R["RAG Advisor: truy xuất theo ngữ cảnh"]
+    U["Question: that issue"] --> M["Memory Advisor: adds history to prompt"]
+    M --> R["RAG Advisor: retrieves using context"]
     R --> L["ChatModel"]
-    L --> O["Phản hồi có nguồn"]
+    L --> O["Grounded response"]
 ~~~
 
-Một RAG pipeline có khả năng dùng history sẽ hiểu rõ hơn cụm “vấn đề đó”. Nhưng đây không phải điều chắc chắn cho mọi RAG Advisor: một số triển khai chỉ dùng thông điệp user mới để tìm kiếm.
+A RAG pipeline capable of using history will better resolve “that issue.” However, this is not guaranteed for every RAG Advisor: some implementations search using only the new user message.
 
-### 9.2. RAG trước Memory
+### 9.2. RAG Before Memory
 
 ~~~mermaid
 flowchart TD
-    U["Câu hỏi: vấn đề đó"] --> R["RAG: truy vấn trước khi có history"]
-    R --> M["Memory: bổ sung history sau"]
+    U["Question: that issue"] --> R["RAG: queries before history is added"]
+    R --> M["Memory: appends history afterward"]
     M --> L["ChatModel"]
-    L --> O["Trả lời"]
+    L --> O["Answer"]
 ~~~
 
-Trường hợp này có thể truy xuất nhầm tài liệu hoặc thiếu keyword dù ChatModel cuối cùng nhận thêm lịch sử. Với RAG dùng truy vấn độc lập mỗi lượt, thứ tự này vẫn có thể hợp lý. Hãy đánh giá trên hội thoại đại diện thay vì tuyên bố luôn sai.
+This case may retrieve the wrong documents or miss keywords even though `ChatModel` eventually receives the history. For RAG setups with standalone per-turn queries, this order can still be reasonable. Evaluate on representative conversations rather than declaring it always wrong.
 
-### 9.3. Quy tắc thứ tự do ứng dụng chọn
+### 9.3. Application-Chosen Ordering Rules
 
-Nếu muốn retrieval sử dụng memory:
+If you want retrieval to use memory:
 
 ~~~text
 TimingAdvisor.order() < MemoryAdvisor.order()
@@ -494,45 +494,45 @@ MemoryAdvisor.order() < RetrievalAdvisor.order()
 RetrievalAdvisor.order() < ChatModelAdvisor.order()
 ~~~
 
-Đây là quan hệ mong muốn, không phải các hằng số mặc định. Đặc biệt nếu ToolCallingAdvisor tham gia, hãy kiểm tra vị trí tất cả Advisor trong chain đã sắp xếp.
+These are desired relationships, not default constants. Especially if `ToolCallingAdvisor` is involved, verify the positions of all Advisors in the sorted chain.
 
-### 9.4. Bảo mật không phụ thuộc order
+### 9.4. Security Does Not Depend on Order
 
-RAG/Vector Store phải lọc quyền tenant, user, nguồn và trạng thái hiệu lực ngay tại bước truy vấn. Một đoạn truy xuất có độ tương đồng cao chưa chắc chính xác hoặc còn hợp lệ. Nội dung lịch sử và kết quả RAG có thể chứa prompt injection; không tự nâng chúng thành `SystemMessage` có quyền cao hơn.
+RAG/Vector Stores must filter by tenant, user, source, and validity state at query time. A high-similarity retrieved chunk is not automatically accurate or currently valid. History content and RAG results can contain prompt injections; never elevate them into a higher-privilege `SystemMessage`.
 
 ---
 
-## 10. Đặt Memory Advisor so với vòng ToolCallingAdvisor
+## 10. Placing Memory Advisor Relative to the ToolCallingAdvisor Loop
 
-### 10.1. Vị trí mặc định trên Spring AI 2.x
+### 10.1. Default Position in Spring AI 2.x
 
-Spring AI 2.0/2.1 đưa vòng gọi công cụ vào Advisor chain. Theo tài liệu cho các bản 2.x tương ứng:
+Spring AI 2.0/2.1 brings the tool-calling loop into the Advisor chain. According to documentation for those 2.x releases:
 
 ~~~text
 MessageChatMemoryAdvisor: HIGHEST_PRECEDENCE + 200
 ToolCallingAdvisor:       HIGHEST_PRECEDENCE + 300
 ~~~
 
-Order nhỏ hơn làm Memory Advisor nằm **ngoài** vòng tool. Nó lấy lịch sử trước vòng, sau đó chỉ ghi cặp user/assistant cuối khi vòng hoàn tất. ToolCallingAdvisor tự quản lý các message trung gian trong vòng hiện tại.
+A smaller order places Memory Advisor **outside** the tool loop. It loads history before the loop and only saves the final user/assistant pair once the loop finishes. `ToolCallingAdvisor` manages intermediate messages within the current loop itself.
 
 ~~~mermaid
 flowchart TD
-    M1["Memory trước vòng tool"] --> T["ToolCallingAdvisor"]
+    M1["Memory before tool loop"] --> T["ToolCallingAdvisor"]
     T --> L["ChatModel"]
-    L --> D{"Model muốn gọi tool?"}
-    D -->|Có| X["Gọi tool, bổ sung tool result"]
+    L --> D{"Model wants to call tool?"}
+    D -->|Yes| X["Call tool, append tool result"]
     X --> T
-    D -->|Không| M2["Memory sau vòng tool"]
-    M2 --> O["Kết quả cuối"]
+    D -->|No| M2["Memory after tool loop"]
+    M2 --> O["Final result"]
 ~~~
 
-### 10.2. Vì sao đây thường là mặc định phù hợp?
+### 10.2. Why Is This Usually a Good Default?
 
-Các repository của Chat Memory cũ không đồng nhất khả năng lưu thông điệp tool; `JdbcChatMemoryRepository` không lưu đầy đủ `AssistantMessage` có tool calls và `ToolResponseMessage`. Đặt Memory Advisor ngoài loop giúp tránh phụ thuộc các kiểu message mà repository cũ có thể không hỗ trợ.
+Legacy Chat Memory repositories vary in their ability to store tool messages; `JdbcChatMemoryRepository` does not fully persist `AssistantMessage` entries with tool calls and `ToolResponseMessage` objects. Keeping Memory Advisor outside the loop avoids depending on message types that legacy repositories may not support.
 
-### 10.3. Khi muốn memory nằm trong vòng tool
+### 10.3. When You Want Memory Inside the Tool Loop
 
-Ở Spring AI 2.1, có thể cố ý chọn order lớn hơn ToolCallingAdvisor:
+In Spring AI 2.1, you can intentionally choose an order greater than `ToolCallingAdvisor`:
 
 ~~~java
 MessageChatMemoryAdvisor memoryAdvisor =
@@ -541,52 +541,51 @@ MessageChatMemoryAdvisor memoryAdvisor =
                 .build();
 ~~~
 
-Nhưng hãy thực hiện điều này chỉ khi:
+Only do this when:
 
-- Backend thực sự hỗ trợ những loại tool message bạn cần ghi.
-- Bạn có cách tránh lưu trùng lịch sử giữa memory và ToolCallingAdvisor.
-- Bạn đã thử lỗi tool, hủy stream và nhiều vòng tool.
-- Bạn đã đo số message, token, latency và thứ tự của các vòng.
+- Your backend actually supports the tool message types you need to record.
+- You prevent duplicate history saving between memory and `ToolCallingAdvisor`.
+- You have tested tool failures, stream cancellations, and multi-round tool calls.
+- You have measured message counts, tokens, latency, and round ordering.
 
-Tài liệu 2.1 nói `DefaultChatClient` có thể tự phát hiện `MemoryAdvisor` nằm trong loop để vô hiệu hóa việc giữ history nội bộ của ToolCallingAdvisor được auto-register. Nếu bạn **tự tạo ToolCallingAdvisor**, cần cấu hình `disableInternalConversationHistory()` đúng theo API phiên bản.
+Spring AI 2.1 documentation notes that `DefaultChatClient` can auto-detect a `MemoryAdvisor` inside the loop and disable the internal conversation history of an auto-registered `ToolCallingAdvisor`. If you **create `ToolCallingAdvisor` manually**, configure `disableInternalConversationHistory()` according to your version's API.
 
-### 10.4. Hướng Session Memory ở 2.1
+### 10.4. Session Memory Direction in 2.1
 
-`MessageChatMemoryAdvisor` và Chat Memory API cũ deprecated từ Spring AI 2.1, dự kiến loại bỏ ở 3.0. Session Memory xây dựng dựa trên `Session`, `SessionEvent` và các Session Advisors để giữ event và dựng active view; đây là hướng cần cân nhắc khi xây ứng dụng mới cần lịch sử tool đầy đủ. `VectorStoreChatMemoryAdvisor` phục vụ memory ngữ nghĩa và có trạng thái API khác, đừng mặc định nó bị deprecated chỉ vì có chữ ChatMemoryAdvisor trong tên.
-
+`MessageChatMemoryAdvisor` and the legacy Chat Memory API are deprecated as of Spring AI 2.1 and slated for removal in 3.0. Session Memory builds on `Session`, `SessionEvent`, and Session Advisors to preserve events and build an active view; consider this direction for new applications requiring full tool history. `VectorStoreChatMemoryAdvisor` serves semantic memory and has a different API status—do not assume it is deprecated solely because `ChatMemoryAdvisor` appears in its name.
 
 ---
 
-## 11. Lỗi, hủy stream và tính nhất quán
+## 11. Errors, Stream Cancellation, and Consistency
 
-### 11.1. Model hoàn tất nhưng lưu memory lỗi
+### 11.1. Model Completes but Memory Save Fails
 
 ~~~text
-1. ChatModel trả lời thành công.
-2. Memory Advisor gọi ChatMemory.add(...).
-3. JDBC báo timeout hoặc kết nối bị ngắt.
-4. Lượt tiếp theo không được mặc định rằng câu trả lời đã được nhớ.
+1. ChatModel responds successfully.
+2. Memory Advisor calls ChatMemory.add(...).
+3. JDBC reports timeout or dropped connection.
+4. The next turn must not assume the reply was remembered.
 ~~~
 
-Thay đổi `order` hoặc `scheduler` không tự xử lý transaction thất bại. Ứng dụng cần có trạng thái request, metric lỗi, retry có giới hạn và cách thông báo đúng những bước đã thành công. Khi một yêu cầu bắt buộc được lưu, nên có `requestId` và cơ chế idempotency ở tầng nghiệp vụ.
+Changing `order` or `scheduler` does not automatically handle failed transactions. The application needs request state tracking, error metrics, bounded retries, and accurate reporting of which steps succeeded. When persistence is mandatory, add a `requestId` and business-layer idempotency.
 
-### 11.2. Stream bị hủy giữa chừng
+### 11.2. Stream Cancelled Mid-Flight
 
-Client có thể đóng kết nối trước chunk cuối. Lúc đó callback tổng hợp response hoặc bước `after` có thể chưa chạy; **không khẳng định trợ lý đã ghi đủ AssistantMessage** nếu repository chưa xác nhận. Nếu cần lưu sự kiện hủy để xử lý sau, dùng kho sự kiện riêng có chính sách phù hợp, tránh đưa thông điệp chưa hoàn tất vào history như một phản hồi chắc chắn.
+The client may close the connection before the final chunk. At that point the response aggregator callback or `after` step may not have run; **do not assert the assistant persisted a complete `AssistantMessage`** unless confirmed by the repository. If cancellation events must be recorded for follow-up, use a dedicated event store with an appropriate policy rather than putting incomplete output into history as a settled answer.
 
-### 11.3. Hai request cùng conversationId
+### 11.3. Two Requests Sharing a conversationId
 
-A và B có thể cùng đọc một snapshot H rồi gọi model song song; thao tác ghi có thể đảo thứ tự. Một Scheduler một thread **không** bảo đảm thứ tự trong ứng dụng nhiều node và cũng không biến `get → call → add` thành transaction. Nếu hội thoại cần tuần tự mạnh, thiết kế queue, khóa theo hội thoại hoặc version/optimistic locking ở tầng phù hợp.
+A and B may both read snapshot `H` and call the model concurrently; writes can land out of order. A single-threaded `Scheduler` **does not** guarantee ordering across multi-node apps and does not turn `get → call → add` into a transaction. If a conversation requires strict serialization, implement per-conversation queues, locks, or version/optimistic locking at the appropriate layer.
 
-### 11.4. Xóa và quyền riêng tư
+### 11.4. Deletion and Privacy
 
-`ChatMemory.clear(conversationId)` xóa thông điệp theo backend memory, **không tự xóa** bản nhúng Vector Store, tóm tắt, cache, log hay backup. Cần kiểm tra quyền sở hữu trước thao tác đọc/ghi/xóa và quản lý dữ liệu dẫn xuất theo cùng phạm vi xóa. Không đưa raw prompt, token API hoặc nội dung nhạy cảm vào log chỉ để đo Scheduler.
+`ChatMemory.clear(conversationId)` deletes messages from the memory backend, **not automatically** from Vector Store embeddings, summaries, caches, logs, or backups. Verify ownership before read/write/delete operations and govern derived data under the same deletion scope. Never log raw prompts, API tokens, or sensitive content just to benchmark a `Scheduler`.
 
 ---
 
-## 12. Kiểm thử đúng hai cấu hình
+## 12. Properly Testing Both Settings
 
-### 12.1. Test builder ở mức đơn vị
+### 12.1. Unit Testing the Builder
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -624,37 +623,37 @@ class MemoryAdvisorSettingsTest {
 }
 ~~~
 
-Test xác nhận builder nhận đúng giá trị nhưng **chưa chứng minh** thứ tự runtime trong chuỗi hay Thread mà JDBC thực sự sử dụng. Phải có test tích hợp cho những điều đó, với ChatModel và repository giả lập.
+This test confirms the builder stores the values, yet **does not prove** runtime chain ordering or which thread JDBC actually runs on. Integration tests with a mock `ChatModel` and repository are needed for those.
 
-### 12.2. Ma trận kiểm thử tích hợp
+### 12.2. Integration Test Matrix
 
-| Tình huống | Điều kiện cần xác minh |
+| Scenario | Condition to Verify |
 | --- | --- |
-| Advisor order 10/20/30 | `before` tăng dần, `after` giảm dần khi `call()` thành công. |
-| Hai Advisor cùng order | Không phụ thuộc thứ tự ngẫu nhiên. |
-| `advisor.getOrder()` | Bằng giá trị đã cấu hình cho đúng phiên bản. |
-| `advisor.getScheduler()` | Cùng Scheduler đã truyền vào builder. |
-| `call()` | Không coi scheduler là cách biến call thành bất đồng bộ. |
-| `stream()` | Memory `before` đi qua đoạn được Scheduler lên lịch. |
-| Stream hủy sớm | Không coi assistant response đã ghi khi readback chưa xác nhận. |
-| JDBC chậm | Đo queue, độ trễ, lỗi và connection pool. |
-| Memory trước RAG | Retrieval nhìn thấy đúng phạm vi history mà thiết kế mong muốn. |
-| Memory ngoài/vào vòng tool | Kiểm tra số lượt đọc/ghi và kiểu message repository hỗ trợ. |
-| Hai request cùng hội thoại | Có quy tắc thứ tự/phiên bản nếu nghiệp vụ đòi hỏi. |
-| Hai tenant | Không truy xuất history/vector của người không có quyền. |
-| Retry cùng requestId | Không lặp tác vụ nghiệp vụ quan trọng. |
+| Advisors ordered 10/20/30 | `before` runs ascending, `after` runs descending when `call()` succeeds. |
+| Two Advisors with equal order | No reliance on accidental registration order. |
+| `advisor.getOrder()` | Matches the configured value for the target version. |
+| `advisor.getScheduler()` | Same `Scheduler` instance passed to the builder. |
+| `call()` | Do not treat `scheduler` as turning `call` asynchronous. |
+| `stream()` | Memory `before` executes on the scheduled segment. |
+| Early stream cancellation | Do not assume assistant response was saved unless readback confirms it. |
+| Slow JDBC | Measure queues, latency, errors, and connection pool saturation. |
+| Memory before RAG | Retrieval sees the exact history scope intended by design. |
+| Memory outside/inside tool loop | Check read/write counts and repository-supported message types. |
+| Two requests on same conversation | Ordering/versioning rules enforced if required by business logic. |
+| Two tenants | No reads of unauthorized users' history or vectors. |
+| Retry with same `requestId` | Critical business side effects are not duplicated. |
 
-Một fake repository có thể ghi `Thread.currentThread().getName()` ở `get/add`. Khi streaming, kiểm tra thread đọc memory, nhưng không viết test buộc **mọi** callback downstream hoặc `after` chạy đúng một thread: provider/Reactor có thể chuyển thread. Với lỗi/hủy, quan sát các sự kiện terminal và trạng thái memory thực sau khi kết thúc.
+A fake repository can record `Thread.currentThread().getName()` in `get/add`. During streaming, inspect the thread reading memory, but do not write assertions forcing **every** downstream callback or `after` onto a single thread: providers or Reactor may switch threads. For errors/cancellations, observe terminal signals and actual memory state afterward.
 
 ---
 
-## 13. Bài thực hành
+## 13. Hands-On Exercises
 
-### Bài A — Dự đoán order
+### Exercise A — Predicting Order
 
-Tạo một Advisor quan sát với order 10, Memory Advisor order 20 và RAG mock order 30. Chạy một request không có tool và ghi event `before/after` bằng dữ liệu giả lập.
+Create an observer Advisor with order 10, Memory Advisor with order 20, and a mock RAG Advisor with order 30. Run a request without tools and record `before/after` events using synthetic data.
 
-**Kết quả mong đợi:**
+**Expected result:**
 
 ~~~text
 Observer.before
@@ -666,102 +665,102 @@ Memory.after
 Observer.after
 ~~~
 
-Sau đó chuyển Memory Advisor sang order 40 và giải thích liệu truy vấn RAG có thể nhìn thấy history hay không.
+Then change Memory Advisor to order 40 and explain whether the RAG query can see history.
 
-### Bài B — So sánh scheduler
+### Exercise B — Comparing Schedulers
 
-Chạy cùng bộ hội thoại giả lập qua `stream()` với Scheduler mặc định và một `newBoundedElastic(4, 128, "memory-test")`. Đo p50/p95, thời gian đọc memory, số worker và lỗi quá tải.
+Run the same synthetic conversation via `stream()` with the default `Scheduler` and a `newBoundedElastic(4, 128, "memory-test")`. Measure p50/p95, memory read duration, worker counts, and overload errors.
 
-**Đạt khi:** dùng kết quả đo để đánh giá Scheduler, không tự kết luận tạo thêm pool luôn nhanh hơn.
+**Pass when:** you evaluate the `Scheduler` using measured metrics rather than assuming adding another pool is always faster.
 
-### Bài C — Call và stream
+### Exercise C — Call vs. Stream
 
-Sử dụng cùng Advisor đã cấu hình scheduler, gọi một lần bằng `call()` và một lần bằng `stream()` với model mock. Quan sát thread tại `ChatMemory.get/add`.
+Using the same scheduler-configured Advisor, invoke once with `call()` and once with `stream()` against a mock model. Observe the threads inside `ChatMemory.get/add`.
 
-**Đạt khi:** phân biệt được tác dụng của Scheduler giữa hai đường và không nhầm scheduler với order.
+**Pass when:** you distinguish the `Scheduler`'s effect between the two paths and do not confuse `scheduler` with `order`.
 
-### Bài D — Tool loop
+### Exercise D — Tool Loop
 
-Trên Spring AI 2.x, chạy một yêu cầu cần tool với Memory Advisor order `+200`; ghi số lần đọc/ghi memory và loại message. Sau đó thiết kế phép thử cho `+400` cùng repository hỗ trợ tool messages.
+On Spring AI 2.x, run a tool-requiring request with Memory Advisor at order `+200`; log memory read/write counts and message types. Then design a test for `+400` with a repository that supports tool messages.
 
-**Đạt khi:** hiểu vì sao mặc định memory nằm ngoài loop và không dùng JDBC chat memory cũ như event log đầy đủ.
+**Pass when:** you understand why memory defaults outside the loop and why legacy JDBC chat memory is not a complete event log.
 
-### Bài E — Đồng thời và phân quyền
+### Exercise E — Concurrency and Authorization
 
-Tạo hai hội thoại thuộc hai người dùng giả lập; thử lấy ID hội thoại của người kia, thử hai yêu cầu cùng ID gần như đồng thời, rồi thử xóa dữ liệu dẫn xuất.
+Create two conversations belonging to two synthetic users; attempt to fetch the other user's conversation ID, send two nearly simultaneous requests for the same ID, and then test deleting derived data.
 
-**Đạt khi:** mọi truy xuất trái quyền bị chặn từ server; tính nhất quán và yêu cầu xóa được kiểm tra ở từng kho.
-
----
-
-## 14. Lỗi phổ biến
-
-**“Order nhỏ nghĩa là Scheduler có ưu tiên cao.”** Sai: order là vị trí trong chain, scheduler là điều phối công việc.
-
-**“Thay scheduler làm call() non-blocking.”** Sai: cấu hình builder này chủ yếu liên quan đường streaming.
-
-**“Tất cả lời gọi add() luôn chạy trong Scheduler cấu hình.”** Không có bảo đảm chung; cần quan sát thread ở callback downstream.
-
-**“Scheduler single sẽ xếp đúng lượt mọi conversationId.”** Không: nhiều instance, retry và các bước nằm ngoài scheduler vẫn có thể cạnh tranh.
-
-**“Thứ tự đăng ký defaultAdvisors luôn quyết định thứ tự chạy.”** Không dựa vào điều đó khi Advisor có `getOrder()`.
-
-**“Mọi phiên bản có method advisorOrder().”** Javadoc `MessageChatMemoryAdvisor.Builder` 2.0.1/2.1 liệt kê `order(int)`.
-
-**“Có Memory Advisor nghĩa là lưu đủ mọi tool message.”** JDBC Chat Memory cũ có giới hạn với tool call/response.
-
-**“maxMessages(12) là 12 token.”** Không: cửa sổ tính theo số message, còn token tùy độ dài nội dung.
-
-**“conversationId là chứng cứ xác thực quyền.”** Không: phải kiểm tra quyền server-side trước khi truy cập repository.
+**Pass when:** all unauthorized access is blocked server-side, and consistency and deletion requirements are verified across every store.
 
 ---
 
-## 15. Checklist triển khai
+## 14. Common Misconceptions
 
-- [ ] Xác nhận phiên bản Spring AI từ dependency được resolve.
-- [ ] Đối chiếu Javadoc của `MessageChatMemoryAdvisor.Builder`.
-- [ ] Biết `getOrder()` của memory, RAG, tool và các custom Advisor.
-- [ ] Đặt thứ tự theo nhu cầu thực sự, tránh trùng order cho các bước có phụ thuộc.
-- [ ] Biết memory đang nằm trước hay sau vòng ToolCallingAdvisor.
-- [ ] Chọn Scheduler phù hợp với đường `stream()` và repository đang dùng.
-- [ ] Nếu tự tạo boundedElastic, đã giới hạn worker/queue và dispose đúng vòng đời.
-- [ ] Có kiểm thử `call()`, `stream()`, lỗi, cancellation và readback.
-- [ ] Đã đo connection pool, p95 latency, token, queue và tỷ lệ lỗi.
-- [ ] Không dùng scheduler thay cho lock, transaction hoặc idempotency.
-- [ ] `conversationId` được liên kết với quyền user/tenant đã xác thực.
-- [ ] Memory, tóm tắt và Vector Store tuân theo chính sách lưu/xóa.
-- [ ] Nếu dùng 2.1+, đã đánh giá hướng Session Memory thay API deprecated.
+**“A smaller order means the Scheduler has higher priority.”** False: `order` is chain position; `scheduler` dispatches execution work.
 
-## 16. Câu hỏi tự đánh giá
+**“Changing scheduler makes call() non-blocking.”** False: this builder setting primarily concerns the streaming path.
 
-1. `order` và `scheduler` trên builder giải quyết hai nhiệm vụ nào?
-2. Vì sao Memory Advisor có order 20 chạy trước RAG order 30 trên request nhưng `after` chạy sau?
-3. Vì sao `Schedulers.parallel()` không phù hợp với JDBC blocking dài?
-4. Đổi Scheduler có chắc `after` chạy trên thread của Scheduler đó không?
-5. Đối với 2.x, order memory `+200` và tool `+300` đặt memory ở đâu?
-6. Nếu đặt memory `+400`, cần quan tâm loại message và cơ chế lưu history nào?
-7. Hai request cùng ID có thể ghi sai thứ tự dù dùng `boundedElastic` không?
-8. Vì sao stream bị hủy chưa đủ bằng chứng rằng AssistantMessage đã được persist?
-9. Vì sao không nên lấy một ví dụ `advisorOrder(...)` ở tài liệu khác version làm căn cứ duy nhất?
-10. `maxMessages(12)` có giới hạn token tuyệt đối không?
-11. Vì sao lọc tenant phải thực thi ngay tại dữ liệu?
-12. Spring AI 2.1 định hướng API bộ nhớ hội thoại nào thay cho Chat Memory cũ?
+**“Every add() call always runs on the configured Scheduler.”** Not generally guaranteed; inspect threads in downstream callbacks.
 
-**Gợi ý đối chiếu:** (1) thứ tự chain và môi trường xử lý streaming; (2) cơ chế stack; (3) blocking chặn worker CPU; (4) không; (5) ngoài loop; (6) hỗ trợ tool messages và tránh history trùng; (7) có; (8) callback cuối có thể không chạy; (9) chữ ký API khác; (10) không; (11) prompt không thay thế phân quyền; (12) Session Memory.
+**“A single-thread Scheduler serializes every conversationId.”** False: multiple instances, retries, and work outside the scheduler can still race.
+
+**“defaultAdvisors registration order always sets execution order.”** Do not rely on that when Advisors implement `getOrder()`.
+
+**“Every version has an advisorOrder() method.”** The 2.0.1/2.1 `MessageChatMemoryAdvisor.Builder` Javadoc lists `order(int)`.
+
+**“Having a Memory Advisor means all tool messages are stored.”** Legacy JDBC Chat Memory has limitations with tool calls/responses.
+
+**“maxMessages(12) means 12 tokens.”** False: the window counts messages, while tokens depend on content length.
+
+**“conversationId is proof of authorization.”** False: enforce server-side authorization before accessing the repository.
 
 ---
 
-## 17. Tài liệu tham khảo chính thức
+## 15. Implementation Checklist
 
-- [MessageChatMemoryAdvisor.Builder 1.0.1 Javadoc](https://docs.spring.io/spring-ai/docs/1.0.1/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html): `order`, `scheduler` và API builder cũ.
-- [MessageChatMemoryAdvisor.Builder 2.0.1 Javadoc](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html): chữ ký builder ổn định.
-- [BaseAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/1.0.1/api/org/springframework/ai/chat/client/advisor/api/BaseAdvisor.html): `DEFAULT_SCHEDULER` và `getScheduler`.
-- [Spring AI Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): quy tắc `getOrder()`.
-- [Spring AI Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): MessageChatMemoryAdvisor, conversation ID, hướng Session Memory.
-- [Spring AI Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vị trí trong/ngoài vòng tool.
-- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): default order và deprecation.
-- [MessageChatMemoryAdvisor source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java): đối chiếu `before`, `after`, `adviseStream`; nhánh main có thể khác bản đã phát hành.
+- [ ] Confirm the Spring AI version from resolved dependencies.
+- [ ] Verify the Javadoc of `MessageChatMemoryAdvisor.Builder`.
+- [ ] Know `getOrder()` for memory, RAG, tool, and custom Advisors.
+- [ ] Set ordering based on actual dependencies, avoiding duplicate orders where order matters.
+- [ ] Know whether memory sits before or after the `ToolCallingAdvisor` loop.
+- [ ] Pick a `Scheduler` suited for the `stream()` path and repository in use.
+- [ ] If creating a custom `boundedElastic`, cap workers/queue and dispose properly on shutdown.
+- [ ] Test `call()`, `stream()`, errors, cancellation, and readback.
+- [ ] Measure connection pool usage, p95 latency, tokens, queue depth, and error rates.
+- [ ] Never substitute `scheduler` for locks, transactions, or idempotency.
+- [ ] Bind `conversationId` to authenticated user/tenant permissions.
+- [ ] Ensure memory, summaries, and Vector Store comply with retention/deletion policies.
+- [ ] If on 2.1+, evaluate Session Memory to replace deprecated APIs.
 
-### Ghi nhớ trọng tâm
+## 16. Self-Assessment Questions
 
-`MessageChatMemoryAdvisor.builder(...).order(...)` quyết định **vị trí logic trong chuỗi Advisor**; `scheduler(...)` chọn **Scheduler cho đoạn xử lý streaming được lên lịch**. Hai cấu hình độc lập, phụ thuộc vào API Spring AI đang dùng và phải được kiểm chứng khi có RAG, JDBC hoặc tool loop. Độ bền repository, thứ tự hội thoại, quyền riêng tư, chi phí token và khả năng quên vẫn cần cơ chế quản lý ở tầng dữ liệu và ứng dụng.
+1. What separate responsibilities do `order` and `scheduler` solve on the builder?
+2. Why does a Memory Advisor with order 20 run before a RAG Advisor with order 30 on request, yet its `after` runs afterward?
+3. Why is `Schedulers.parallel()` poorly suited for long-running blocking JDBC calls?
+4. Does changing the `Scheduler` guarantee `after` runs on that `Scheduler`'s thread?
+5. On 2.x, where do memory order `+200` and tool order `+300` place memory?
+6. If memory is set to `+400`, what message types and history mechanisms must you watch out for?
+7. Can two requests with the same ID still write out of order when using `boundedElastic`?
+8. Why isn't a cancelled stream sufficient proof that an `AssistantMessage` was persisted?
+9. Why shouldn't an `advisorOrder(...)` example from another version's docs be treated as the sole reference?
+10. Does `maxMessages(12)` impose an absolute token limit?
+11. Why must tenant filtering be enforced directly at the data layer?
+12. Which conversation memory API does Spring AI 2.1 introduce to replace legacy Chat Memory?
+
+**Answer key:** (1) chain order and streaming execution environment; (2) stack-like nesting; (3) blocking stalls CPU workers; (4) no; (5) outside the loop; (6) tool message support and avoiding duplicate history; (7) yes; (8) final callback may not run; (9) API signatures differ; (10) no; (11) prompts cannot replace authorization; (12) Session Memory.
+
+---
+
+## 17. Official References
+
+- [MessageChatMemoryAdvisor.Builder 1.0.1 Javadoc](https://docs.spring.io/spring-ai/docs/1.0.1/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html): `order`, `scheduler`, and legacy builder API.
+- [MessageChatMemoryAdvisor.Builder 2.0.1 Javadoc](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html): stable builder signatures.
+- [BaseAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/1.0.1/api/org/springframework/ai/chat/client/advisor/api/BaseAdvisor.html): `DEFAULT_SCHEDULER` and `getScheduler`.
+- [Spring AI Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `getOrder()` rules.
+- [Spring AI Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, conversation ID, and Session Memory direction.
+- [Spring AI Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): placement inside/outside the tool loop.
+- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): default orders and deprecations.
+- [MessageChatMemoryAdvisor source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java): reference `before`, `after`, `adviseStream`; `main` branch may differ from released artifacts.
+
+### Key Takeaway
+
+`MessageChatMemoryAdvisor.builder(...).order(...)` governs **logical position in the Advisor chain**; `scheduler(...)` chooses the **Scheduler for scheduled streaming steps**. These two settings are independent, depend on your Spring AI API version, and must be verified alongside RAG, JDBC, or tool loops. Repository durability, conversation ordering, privacy, token cost, and forgetting policies still require dedicated management at the data and application layers.

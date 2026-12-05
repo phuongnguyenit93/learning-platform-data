@@ -1,40 +1,40 @@
-# Phân biệt lỗi giao thức, lỗi transport và kết quả lỗi của công cụ
+# Distinguishing Protocol Errors, Transport Failures, and Tool Execution Error Results
 
-Trong ứng dụng Spring AI MCP, một lời gọi công cụ có thể thất bại vì **không truyền được thông điệp**, vì **thông điệp không hợp lệ theo MCP/JSON-RPC**, hoặc vì **công cụ đã được gọi nhưng không thực hiện thành công**. Cả ba trường hợp đều có thể xuất hiện trên màn hình người dùng dưới dạng “không tra cứu được đơn hàng”, nhưng chúng có ý nghĩa kỹ thuật và cách xử lý khác nhau.
+In a Spring AI MCP application, a tool call can fail because **the message could not be delivered**, because **the message is invalid under MCP/JSON-RPC**, or because **the tool was invoked but did not succeed**. All three cases may appear on the user's screen as "unable to look up order", yet they carry distinct technical meanings and require different handling.
 
-Bài học thuộc chương **Hợp đồng giao thức và tương thích phiên bản** của module **SPRING_AI_MCP**. Kiến thức này phục vụ việc triển khai MCP Server và Client bằng Spring AI và MCP Java SDK, tích hợp tool vào `ChatClient`, lựa chọn transport, kiểm soát quyền truy cập và thiết kế kiểm thử lỗi. Đặc biệt, nâng cấp MCP Java SDK hoặc Spring AI Starter có thể làm thay đổi nơi ngoại lệ xuất hiện, nên phải phân loại lỗi theo **hợp đồng quan sát được** thay vì dựa riêng vào thông báo của một thư viện.
+This lesson belongs to the **Protocol Contract and Version Compatibility** chapter of module **SPRING_AI_MCP**. This knowledge supports implementing MCP Servers and Clients with Spring AI and the MCP Java SDK, integrating tools into `ChatClient`, choosing transports, enforcing access control, and designing failure tests. In particular, upgrading the MCP Java SDK or Spring AI Starter can shift where exceptions surface, so you must classify errors by the **observable contract** rather than relying solely on a single library's exception message.
 
-## 1. Ba lớp thất bại trên cùng đường gọi tool
+## 1. Three Failure Layers on the Same Tool-Calling Path
 
-Giả sử người dùng hỏi: “Đơn DH-42 đang ở trạng thái nào?”. Ứng dụng dùng `ChatClient` kết hợp MCP Client để gọi tool `lookup_order_status` do một MCP Server công bố. Đường đi gồm nhiều lớp:
+Suppose a user asks: "What is the status of order DH-42?". The application uses `ChatClient` paired with an MCP Client to invoke `lookup_order_status` exposed by an MCP Server. The path spans multiple layers:
 
 ```mermaid
 flowchart LR
-    A["Người dùng"] --> B["Spring AI ChatClient<br/>ToolCallback"]
+    A["User"] --> B["Spring AI ChatClient<br/>ToolCallback"]
     B --> C["MCP Java SDK<br/>Client"]
     C <-->|"Transport:<br/>STDIO / HTTP"| D["MCP Java SDK<br/>Server"]
     D --> E["Tool handler<br/>OrderService"]
-    E --> F["Cơ sở dữ liệu / API"]
-    T["LỖI TRANSPORT<br/>Không truyền/nhận đúng thông điệp"] -.-> C
-    P["LỖI GIAO THỨC<br/>JSON-RPC error"] -.-> D
-    R["KẾT QUẢ TOOL LỖI<br/>CallToolResult.isError=true"] -.-> E
+    E --> F["Database / API"]
+    T["TRANSPORT FAILURE<br/>Unable to send/receive valid message"] -.-> C
+    P["PROTOCOL ERROR<br/>JSON-RPC error"] -.-> D
+    R["TOOL ERROR RESULT<br/>CallToolResult.isError=true"] -.-> E
 ```
 
-Ba trạng thái cần phân biệt:
+Three states to distinguish:
 
-| Lớp | Định nghĩa | Dấu hiệu điển hình trên giao diện MCP | Ví dụ |
+| Layer | Definition | Typical Signal on the MCP Interface | Example |
 | --- | --- | --- | --- |
-| **Transport failure** | Client và Server không trao đổi được thông điệp MCP đầy đủ, hoặc kết nối/phiên bị lỗi ở lớp vận chuyển | Ngoại lệ kết nối, timeout, HTTP response không chứa thông điệp MCP hợp lệ, tiến trình STDIO chết | `Connection refused`, `broken pipe`, proxy trả 502 |
-| **Protocol error** | Có phản hồi lỗi theo hợp đồng giao thức: JSON-RPC message có trường `error` thay vì `result`; lỗi ở mức request/method/parameter/capability | `{"jsonrpc":"2.0","id":7,"error":{...}}` | Method không được hỗ trợ, yêu cầu sai schema |
-| **Tool execution error result** | Lời gọi `tools/call` được phản hồi bằng **JSON-RPC result hợp lệ**, nhưng kết quả thực thi tool có `isError: true` | `{"jsonrpc":"2.0","id":7,"result":{"content":[...],"isError":true}}` | Hệ thống đơn hàng tạm thời không xử lý được truy vấn |
+| **Transport failure** | Client and Server cannot exchange a complete MCP message, or the connection/session fails at the transport layer | Connection exception, timeout, HTTP response without a valid MCP message, dead STDIO process | `Connection refused`, `broken pipe`, proxy returning 502 |
+| **Protocol error** | Error response per the protocol contract: JSON-RPC message has an `error` field instead of `result`; failure at the request/method/parameter/capability level | `{"jsonrpc":"2.0","id":7,"error":{...}}` | Unsupported method, request violating schema |
+| **Tool execution error result** | `tools/call` receives a **valid JSON-RPC result**, yet the tool execution outcome has `isError: true` | `{"jsonrpc":"2.0","id":7,"result":{"content":[...],"isError":true}}` | Order system temporarily unable to process the query |
 
-**Phân biệt tối quan trọng:** `isError: true` là **trạng thái trong kết quả gọi công cụ**, không phải trường `error` ở tầng JSON-RPC. Một kết quả tool bị lỗi vẫn có thể được truyền thành công qua MCP, trong khi lỗi transport thậm chí có thể khiến Client không nhận được bất kỳ thông điệp JSON-RPC nào.
+**Critical distinction:** `isError: true` is a **status inside the tool-call result**, not an `error` field at the JSON-RPC layer. A failed tool result can still be delivered cleanly over MCP, whereas a transport failure may prevent the Client from receiving any JSON-RPC message at all.
 
-Cũng không nên đồng nhất **thông báo nghiệp vụ** với **lỗi công cụ**. Chẳng hạn “không tồn tại đơn DH-99” có thể là kết quả nghiệp vụ hợp lệ (`isError: false` hoặc không khai báo `isError`), nếu hợp đồng của tool quy định truy vấn không tìm thấy là một trạng thái thông thường.
+Also avoid equating a **business notice** with a **tool error**. For example, "order DH-99 does not exist" may be a valid business result (`isError: false` or `isError` omitted) if the tool's contract defines a not-found lookup as a normal outcome.
 
-## 2. Một lời gọi, ba kiểu kết quả trên wire
+## 2. One Call, Three Wire Outcome Shapes
 
-Ta sử dụng cùng một lời gọi MCP:
+Consider the same MCP call:
 
 ```json
 {
@@ -50,9 +50,9 @@ Ta sử dụng cùng một lời gọi MCP:
 }
 ```
 
-Trường `id` liên kết phản hồi với request, `method` mô tả thao tác và `params` chứa tên tool cùng arguments. Tên tool, schema của `arguments` và khả năng thực thi phải được Server công bố/đăng ký. Các đoạn JSON bên dưới là minh họa hợp đồng, không yêu cầu một version cụ thể của Spring AI để hiểu.
+The `id` field correlates the response with the request, `method` specifies the operation, and `params` holds the tool name and arguments. The tool name, `arguments` schema, and execution capability must be advertised/registered by the Server. The JSON snippets below illustrate the contract and do not require a specific Spring AI version to understand.
 
-### 2.1. Thành công: JSON-RPC result chứa kết quả hợp lệ
+### 2.1. Success: JSON-RPC Result Containing Valid Output
 
 ```json
 {
@@ -70,11 +70,11 @@ Trường `id` liên kết phản hồi với request, `method` mô tả thao t�
 }
 ```
 
-Phản hồi có `result` nên đây là một JSON-RPC response thành công. Bên trong, `isError: false` cho biết tool xử lý thành công theo hợp đồng do Server xây dựng. Client có thể chuyển nội dung cho Spring AI để mô hình tạo câu trả lời; mã ứng dụng vẫn cần kiểm tra tính phù hợp của dữ liệu, nhất là khi kết quả là nội dung từ nguồn bên ngoài.
+Because the response has `result`, this is a successful JSON-RPC response. Inside it, `isError: false` indicates the tool succeeded under the Server's contract. The Client can pass the content to Spring AI so the model can compose an answer; application code must still validate the appropriateness of data, especially when results originate from external sources.
 
-### 2.2. Lỗi giao thức: JSON-RPC error
+### 2.2. Protocol Error: JSON-RPC Error
 
-Giả sử Client truyền tham số sai dạng khiến Server từ chối request trước khi thực thi tool:
+Suppose the Client sends a malformed parameter type, causing the Server to reject the request before executing the tool:
 
 ```json
 {
@@ -90,13 +90,13 @@ Giả sử Client truyền tham số sai dạng khiến Server từ chối reque
 }
 ```
 
-Đây là **JSON-RPC error**: thông điệp lỗi có trường `error`, trong đó `code` và `message` diễn tả vấn đề của request; `data` là phần tùy chọn. `-32602` là mã chuẩn JSON-RPC cho tham số không hợp lệ. Những trường hợp bị từ chối ở bước xác minh request thường không nên bị diễn giải như lỗi nghiệp vụ từ `OrderService`.
+This is a **JSON-RPC error**: the error message contains the `error` object, where `code` and `message` describe the request problem; `data` is optional. `-32602` is the standard JSON-RPC code for invalid parameters. Requests rejected during validation generally should not be interpreted as business failures from `OrderService`.
 
-Lưu ý: chính xác điểm nào được xác thực ở lớp protocol và điểm nào để tool tự xác thực phụ thuộc vào cách Server đăng ký handler và cách SDK/Starter ánh xạ ngoại lệ. Ví dụ trên cố ý mô tả trường hợp **Server đã trả JSON-RPC error**; không khẳng định mọi lỗi validation của mọi triển khai phải trả đúng `-32602`.
+Note: exactly which validations happen at the protocol layer versus inside the tool handler depends on how the Server registers handlers and how the SDK/Starter maps exceptions. The example above deliberately depicts a case where **the Server returned a JSON-RPC error**; it does not claim every validation failure in every implementation must return `-32602`.
 
-### 2.3. Kết quả lỗi của tool: JSON-RPC result có isError
+### 2.3. Tool Error Result: JSON-RPC Result with isError
 
-Giả sử request hợp lệ, tool đã được chọn nhưng API đơn hàng đang gặp sự cố:
+Suppose the request is valid and the tool is selected, yet the orders API is experiencing an outage:
 
 ```json
 {
@@ -106,7 +106,7 @@ Giả sử request hợp lệ, tool đã được chọn nhưng API đơn hàng 
     "content": [
       {
         "type": "text",
-        "text": "Không thể tra cứu trạng thái đơn hàng lúc này."
+        "text": "Unable to look up order status at this time."
       }
     ],
     "isError": true
@@ -114,112 +114,112 @@ Giả sử request hợp lệ, tool đã được chọn nhưng API đơn hàng 
 }
 ```
 
-Ở đây **giao thức đã chuyển kết quả thành công**, nhưng **tác vụ của tool thất bại**. Client nhận được một đối tượng kết quả gọi tool có cờ `isError`; host có thể đưa thông tin lỗi an toàn cho mô hình, yêu cầu thử lại có kiểm soát hoặc trả lời trực tiếp cho người dùng.
+Here **the protocol delivered the result successfully**, but **the tool's task failed**. The Client receives a tool-call result object with the `isError` flag; the host can supply safe error details to the model, trigger a controlled retry, or respond directly to the user.
 
-`isError: true` không phải JSON-RPC error code. Vì vậy, quy tắc kiểu “hễ có JSON-RPC `result` thì nghiệp vụ thành công” là sai.
+`isError: true` is not a JSON-RPC error code. Therefore, any rule along the lines of "if JSON-RPC `result` is present, the business operation succeeded" is wrong.
 
-### 2.4. Lỗi transport: có thể không có JSON-RPC response
+### 2.4. Transport Failure: Potentially No JSON-RPC Response
 
-Với Server triển khai qua HTTP, Client có thể gặp:
+With a Server deployed over HTTP, the Client may encounter:
 
 ```text
 POST https://mcp.example.internal/mcp
 → TCP connection timeout
-→ Không nhận được JSON-RPC response có id = 7
+→ No JSON-RPC response received for id = 7
 ```
 
-Hoặc khi Server chạy qua STDIO:
+Or when the Server runs over STDIO:
 
 ```text
-Host khởi chạy: java -jar orders-mcp-server.jar
-→ Subprocess kết thúc trước khi trả response
-→ Client nhận EOF / broken pipe
+Host launches: java -jar orders-mcp-server.jar
+→ Subprocess exits before returning a response
+→ Client receives EOF / broken pipe
 ```
 
-Đây là bằng chứng **đường vận chuyển không hoàn tất việc trao đổi**, chứ không phải bằng chứng tool chưa chạy. Nếu kết nối đứt sau khi Server đã ghi dữ liệu, Client vẫn không biết tác động phụ đã xảy ra hay chưa. Đây là lý do không được tự động thử lại mọi tool ghi dữ liệu.
+This is evidence that **the transport channel did not complete the exchange**, not proof that the tool never ran. If the connection drops after the Server has written data, the Client still does not know whether side effects occurred. That is why you must never automatically retry every write tool.
 
-## 3. Lỗi giao thức: đọc đúng JSON-RPC error và ngữ cảnh MCP
+## 3. Protocol Errors: Reading JSON-RPC Errors and MCP Context Correctly
 
-MCP dùng JSON-RPC 2.0 cho request, response và notification. Một response có `error` phản ánh request không được hoàn thành như một kết quả bình thường theo hợp đồng đó. Các mã JSON-RPC chuẩn thường gặp:
+MCP uses JSON-RPC 2.0 for requests, responses, and notifications. A response with `error` reflects that the request could not be completed as a normal result under that contract. Common standard JSON-RPC codes:
 
-| Mã lỗi | Tên thông dụng | Ý nghĩa | Hướng xử lý |
+| Error Code | Standard Name | Meaning | Resolution |
 | --- | --- | --- | --- |
-| `-32700` | Parse error | Không phân tích được JSON | Kiểm tra encoder, framing và payload gốc |
-| `-32600` | Invalid Request | Cấu trúc request không hợp lệ | Sửa dạng JSON-RPC, `id`, `method` hoặc trường bắt buộc |
-| `-32601` | Method not found | Không nhận diện/hỗ trợ method được gọi | Kiểm tra capability, tên method, phiên bản giao thức |
-| `-32602` | Invalid params | Tham số của method không hợp lệ | Đối chiếu schema và contract của API MCP |
-| `-32603` | Internal error | Lỗi nội bộ ở tầng xử lý JSON-RPC | Kiểm tra log Server và SDK; không suy đoán nguyên nhân nghiệp vụ từ mã này |
+| `-32700` | Parse error | Unable to parse JSON | Check encoder, framing, and raw payload |
+| `-32600` | Invalid Request | Invalid request structure | Fix JSON-RPC shape, `id`, `method`, or required fields |
+| `-32601` | Method not found | Called method is unrecognized/unsupported | Check capabilities, method name, protocol version |
+| `-32602` | Invalid params | Method parameters are invalid | Cross-check schema and MCP API contract |
+| `-32603` | Internal error | Internal error in the JSON-RPC handling layer | Inspect Server and SDK logs; do not guess business causes from this code |
 
-Ngoài các mã chuẩn, triển khai MCP có thể dùng mã lỗi chuyên biệt; đừng tự suy ra ý nghĩa của mã không rõ bằng cách chỉ nhìn số âm. JSON-RPC error có thể được biểu diễn thành exception trong MCP Java SDK, còn Spring AI adapter có thể ghi nhận hoặc ánh xạ nó theo cơ chế xử lý lỗi của phiên bản đang dùng. **Cần xác minh payload trên wire hoặc loại lỗi thực tế, không chỉ đọc chuỗi exception cuối cùng.**
+Beyond standard codes, MCP implementations may use specialized error codes; never guess the meaning of an unknown code merely by looking at the negative number. JSON-RPC errors may be surfaced as exceptions in the MCP Java SDK, while the Spring AI adapter may log or map them according to the error-handling mechanism of the active version. **Verify the wire payload or actual error type, rather than reading only the outermost exception string.**
 
-Các nguyên nhân liên quan đến hợp đồng MCP bao gồm:
+Causes tied to the MCP contract include:
 
-- **Sai trình tự:** Client chưa khởi tạo phiên hợp lệ nhưng đã gọi method chỉ dành cho phiên sẵn sàng.
-- **Không hỗ trợ method/capability:** Client gọi một phương thức mà Server hoặc phiên bản giao thức đã thương lượng không hỗ trợ.
-- **Sai tham số:** tên trường, kiểu dữ liệu, schema hoặc đối số nằm ngoài hợp đồng đã công bố.
-- **Khác biệt phiên bản:** Client và Server giả định hai tập capability hoặc hai dạng payload không tương thích.
-- **Method/tool không tồn tại:** cần phân biệt method MCP (ví dụ `tools/call`) với tên công cụ bên trong method (ví dụ `lookup_order_status`). Mã lỗi chính xác khi tên tool không tồn tại phụ thuộc contract và cách Server thực hiện; không đồng nhất hai loại tên này.
+- **Out-of-order lifecycle:** Client has not initialized a valid session yet called a method restricted to ready sessions.
+- **Unsupported method/capability:** Client calls a method unsupported by the Server or negotiated protocol version.
+- **Invalid parameters:** field names, data types, schema, or arguments fall outside the published contract.
+- **Version mismatch:** Client and Server assume incompatible capability sets or payload shapes.
+- **Missing method vs. missing tool:** distinguish the MCP method (e.g., `tools/call`) from the tool name inside the method (e.g., `lookup_order_status`). The exact error code when a tool name does not exist depends on the contract and Server implementation; do not conflate the two kinds of names.
 
-**Quy tắc xử lý:** nếu Client gửi request sai hợp đồng, retry y nguyên thường không giúp ích. Cần sửa request, đồng bộ định nghĩa tool hoặc xác minh tương thích phiên bản. Nếu Server trả lỗi nội bộ, chỉ retry theo chính sách đã xét đến loại thao tác và khả năng tác động phụ.
+**Handling rule:** if the Client sent a contract-violating request, retrying the exact same payload rarely helps. Fix the request, synchronize tool definitions, or verify version compatibility. If the Server returns an internal error, retry only under a policy that accounts for operation type and potential side effects.
 
-## 4. Lỗi transport: STDIO, HTTP và ngoại lệ kết nối
+## 4. Transport Failures: STDIO, HTTP, and Connection Exceptions
 
-Transport là phương tiện vận chuyển thông điệp MCP giữa Client và Server. Nó không quyết định nội dung nghiệp vụ của tool.
+Transport is the carrier moving MCP messages between Client and Server. It does not determine the business semantics of tools.
 
-### 4.1. STDIO: vấn đề ở vòng đời tiến trình và kênh vào/ra
+### 4.1. STDIO: Issues in Process Lifecycle and I/O Streams
 
-Trong mô hình STDIO, ứng dụng host thường khởi chạy MCP Server như một tiến trình con. Các tình huống phổ biến:
+In the STDIO model, the host application typically spawns the MCP Server as a child process. Common failure situations:
 
-- Lệnh khởi chạy sai hoặc JAR không tồn tại.
-- Thiếu biến môi trường khiến tiến trình không khởi động hoặc thoát sớm.
-- Server ghi log, banner hoặc text tùy ý vào `stdout` làm hỏng dòng thông điệp JSON-RPC.
-- Tiến trình chết hoặc bị kết thúc khi Client đang đợi phản hồi.
-- Đầu đọc/ghi bị đóng, gây EOF, `broken pipe` hoặc timeout.
+- Wrong launch command or missing JAR file.
+- Missing environment variables causing the process to fail to start or exit early.
+- Server prints arbitrary logs, banners, or text to `stdout`, corrupting the JSON-RPC message stream.
+- Process crashes or is killed while the Client is waiting for a response.
+- Reader/writer streams close, causing EOF, `broken pipe`, or timeout.
 
-Với STDIO, cần để `stdout` phục vụ thông điệp giao thức và ghi log ứng dụng qua `stderr` hoặc hệ thống phù hợp. Một JSON-RPC message bị hỏng vì dữ liệu thừa có thể phát sinh **parse error** sau một sự cố nguồn gốc transport; nên ghi nhận cả lỗi biểu hiện và nguyên nhân gây hỏng luồng.
+With STDIO, reserve `stdout` strictly for protocol messages and send application logs to `stderr` or an appropriate logging backend. A JSON-RPC message corrupted by extraneous output may raise a **parse error** stemming from a transport-layer root cause; record both the visible symptom and the cause that broke the stream.
 
-### 4.2. HTTP: phân biệt trạng thái HTTP với payload JSON-RPC
+### 4.2. HTTP: Distinguishing HTTP Status from JSON-RPC Payload
 
-Với Streamable HTTP, cùng một request có hai tầng cần quan sát: **trạng thái/headers của HTTP** và **JSON-RPC body** khi có. Một mã HTTP riêng lẻ không đủ để kết luận mọi trường hợp là lỗi giao thức hay lỗi tool.
+With Streamable HTTP, a single request has two layers to observe: **HTTP status/headers** and the **JSON-RPC body** when present. An HTTP code alone is insufficient to classify every case as a protocol error or a tool error.
 
-| Hiện tượng ở HTTP | Nhận định ban đầu | Việc cần làm |
+| HTTP Observation | Initial Assessment | Action to Take |
 | --- | --- | --- |
-| Timeout, DNS/TLS lỗi, connection reset | Không nhận được phản hồi MCP đầy đủ; transport/network | Kiểm tra network, TLS, proxy, Server và deadline |
-| HTTP 401 hoặc 403 từ gateway trước xử lý MCP | Lớp HTTP/auth từ chối truy cập | Kiểm tra token, quyền và chính sách; không sửa prompt/model |
-| HTTP 404 do sai endpoint hoặc phiên HTTP không hợp lệ | Vấn đề đường dẫn/phiên ở transport HTTP | Xác minh endpoint, session header, cấu hình Client/Server |
-| HTTP 502/503 không có JSON-RPC response hợp lệ | Sự cố proxy/upstream/Server availability | Quan sát gateway log và sức khỏe Server; cân nhắc retry an toàn |
-| HTTP trả về JSON-RPC response hợp lệ có `error` | Có **lỗi giao thức** được biểu đạt bằng JSON-RPC | Phân loại từ `error.code`; đồng thời lưu HTTP status để truy vết |
-| HTTP trả về JSON-RPC response hợp lệ có `result.isError: true` | Có **kết quả lỗi của tool** | Xử lý theo hợp đồng tool và policy nghiệp vụ |
-| HTTP chấp nhận notification và không trả JSON-RPC response tương ứng | Có thể là hành vi **đúng hợp đồng** | Xác minh loại message, phiên bản và quy tắc transport; không gắn nhãn timeout vô cớ |
+| Timeout, DNS/TLS error, connection reset | No complete MCP response received; transport/network | Check network, TLS, proxy, Server, and deadlines |
+| HTTP 401 or 403 from gateway before MCP handling | HTTP/auth layer denied access | Check tokens, permissions, and policies; do not tweak prompt/model |
+| HTTP 404 due to wrong endpoint or invalid HTTP session | Path/session issue at HTTP transport | Verify endpoint, session headers, Client/Server config |
+| HTTP 502/503 without valid JSON-RPC response | Proxy/upstream/Server availability issue | Inspect gateway logs and Server health; consider safe retry |
+| HTTP returns valid JSON-RPC response with `error` | **Protocol error** expressed in JSON-RPC | Classify from `error.code`; also record HTTP status for tracing |
+| HTTP returns valid JSON-RPC response with `result.isError: true` | **Tool error result** | Handle per tool contract and business policy |
+| HTTP accepts notification and returns no JSON-RPC response | Potentially **contract-compliant** behavior | Verify message type, version, and transport rules; do not falsely flag as timeout |
 
-Phải xem **cả status, headers và body**. Ví dụ một HTTP response có status báo lỗi nhưng body vẫn chứa JSON-RPC error hợp lệ có thể mang thông tin của **hai tầng**: HTTP báo thất bại và JSON-RPC giải thích request bị từ chối. Tùy phiên bản giao thức/transport, cách Server gói response có thể khác nhau.
+You must inspect **status, headers, and body together**. For example, an HTTP response with an error status whose body still contains a valid JSON-RPC error can convey **two layers of information**: HTTP reports failure while JSON-RPC explains why the request was rejected. Depending on the protocol/transport version, how the Server wraps responses may differ.
 
-MCP đã trải qua những thay đổi về transport, trong đó HTTP+SSE được dùng ở nhiều hệ thống cũ và Streamable HTTP được áp dụng ở các bản sau. Khi chuyển transport, cần cập nhật cả hai đầu, đúng endpoint, header/phiên và cơ chế xác thực theo phiên bản triển khai.
+MCP has evolved its transports, with HTTP+SSE used in many older systems and Streamable HTTP adopted in later releases. When migrating transports, update both sides, the endpoint, headers/sessions, and authentication mechanisms according to the deployed version.
 
-### 4.3. Bẫy timeout: không biết tool đã chạy hay chưa
+### 4.3. The Timeout Trap: Not Knowing Whether the Tool Executed
 
-Giả sử tool `refund_payment` đã ghi yêu cầu hoàn tiền rồi mới mất kết nối. Client nhìn thấy timeout nhưng Server có thể đã xử lý xong. Nếu gửi lại cùng thao tác mà không có khóa idempotency hoặc kiểm tra trạng thái, người dùng có thể nhận hai lần hoàn tiền.
+Suppose the `refund_payment` tool writes a refund request and then the connection drops. The Client sees a timeout, yet the Server may have already finished processing. Re-sending the same operation without an idempotency key or status check can issue two refunds to the user.
 
-Với các thao tác **ghi/xóa/thanh toán**, khi xảy ra timeout hoặc đứt kết nối, nên:
+For **write/delete/payment** operations, when a timeout or disconnection happens, you should:
 
-1. Ghi nhận mã nghiệp vụ, request/correlation ID và dấu thời gian, tránh ghi nội dung nhạy cảm.
-2. Hỏi trạng thái xử lý bằng một API/tool **chỉ đọc** nếu có thể.
-3. Chỉ retry nếu có idempotency key hoặc cơ chế xác định thao tác trước chưa thành công.
-4. Báo người dùng rằng trạng thái đang được xác minh khi không có đủ bằng chứng.
+1. Record the business identifier, request/correlation ID, and timestamp while avoiding sensitive content.
+2. Query processing status using a **read-only** API/tool if possible.
+3. Retry only if an idempotency key or verification mechanism confirms the earlier operation did not succeed.
+4. Inform the user that status is being verified when sufficient evidence is unavailable.
 
-Ngay cả với thao tác chỉ đọc, retry nên có giới hạn số lần, exponential backoff và timeout tổng để tránh nhân tải khi Server đang quá tải.
+Even for read-only operations, retries should have bounded attempt counts, exponential backoff, and an overall timeout to avoid amplifying load on an already overloaded Server.
 
-## 5. Lỗi công cụ: phân biệt failure với dữ liệu nghiệp vụ
+## 5. Tool Errors: Separating Failures from Business Data
 
-Khi MCP Server thực thi một tool, kết quả trả về có thể mang `isError: true`. Đây là đường truyền hữu ích cho những tình huống **tool đã được dispatch**, chẳng hạn backend nghiệp vụ tạm unavailable, xác thực dữ liệu nghiệp vụ thất bại hoặc một ngoại lệ được tool handler chuyển thành kết quả lỗi có kiểm soát.
+When an MCP Server executes a tool, the returned result may carry `isError: true`. This is a useful channel for situations where **the tool was dispatched**, such as a temporarily unavailable backend service, business validation failure, or an exception caught and converted by the tool handler into a controlled error result.
 
-Nhưng có ba trường hợp dễ bị hiểu sai:
+However, three situations are commonly misunderstood:
 
-1. **“Đơn hàng không tồn tại” không nhất thiết là lỗi.** Nếu tool được định nghĩa là tra cứu và trả trạng thái `NOT_FOUND` khi không có bản ghi, đây có thể là `result` thành công; host cần hiển thị đúng tình huống nghiệp vụ.
-2. **Tool có `isError: true` không bảo đảm handler đã hoàn tất tác động phụ.** Nó chỉ phản ánh kết quả mà Server trả về. Lỗi có thể xảy ra sau một bước ghi dữ liệu hoặc trong giai đoạn xử lý tiếp theo.
-3. **Handler ném ngoại lệ không bảo đảm Server sẽ tạo `isError: true`.** Hành vi ánh xạ exception có thể do SDK, Starter, tool adapter và cấu hình error handler quyết định. Muốn Server trả kết quả lỗi theo hợp đồng tool thì phải thiết kế, kiểm thử hành vi đó.
+1. **"Order does not exist" is not necessarily an error.** If the tool is defined as a lookup returning `NOT_FOUND` when no record exists, that may be a successful `result`; the host should present the exact business outcome.
+2. **A tool returning `isError: true` does not guarantee the handler avoided side effects.** It only reflects the result returned by the Server. Failure could have happened after a write step or in a subsequent processing stage.
+3. **A handler throwing an exception does not guarantee the Server will produce `isError: true`.** Exception mapping behavior can be governed by the SDK, Starter, tool adapter, and error-handler configuration. If you want the Server to return a tool error result per contract, design and test that behavior explicitly.
 
-Ví dụ payload của một lỗi nghiệp vụ được trình bày có kiểm soát:
+Example payload of a controlled business error:
 
 ```json
 {
@@ -229,7 +229,7 @@ Ví dụ payload của một lỗi nghiệp vụ được trình bày có kiểm
     "content": [
       {
         "type": "text",
-        "text": "Kho vận chưa có dữ liệu cho khu vực này. Hãy thử lại sau."
+        "text": "Warehouse logistics data is unavailable for this region. Please try again later."
       }
     ],
     "isError": true
@@ -237,23 +237,23 @@ Ví dụ payload của một lỗi nghiệp vụ được trình bày có kiểm
 }
 ```
 
-Phần `text` phải là thông tin an toàn để đưa qua client/model; không đưa SQL stack trace, đường dẫn nội bộ, API key hay dữ liệu tenant khác vào kết quả lỗi. Trong trường hợp cần ghi log chi tiết, giữ chúng ở Server và liên kết qua correlation ID nội bộ.
+The `text` portion must be safe to pass through the client/model; never place SQL stack traces, internal URLs, API keys, or other tenants' data into error results. When detailed diagnostics are needed, keep them on the Server and link them via an internal correlation ID.
 
-### So sánh lỗi có thể sửa bằng tác nhân nào
+### Comparing Which Actor Can Fix Which Failure
 
-| Tình huống | Tác nhân có thể xử lý | Có nên đưa nguyên văn cho LLM? |
+| Situation | Actor Capable of Resolving | Should Raw Details Go to the LLM? |
 | --- | --- | --- |
-| Sai method hoặc schema trong JSON-RPC | Lập trình viên Client/Server; chỉnh version/configuration | Không; có thể cung cấp thông báo gọn nếu cần |
-| DNS fail, timeout, subprocess chết | Lớp kết nối và vận hành | Không; chỉ cung cấp trạng thái chung |
-| Tool trả `isError: true` do nghiệp vụ | Lớp nghiệp vụ, hoặc người dùng sửa dữ liệu đầu vào | Chỉ đưa thông tin đã lọc và phù hợp quyền |
-| Truy vấn thành công nhưng không có dữ liệu | Ứng dụng xử lý kết quả nghiệp vụ | Có, theo cách diễn đạt rõ “không tìm thấy” |
-| Gọi tool ghi dữ liệu không xác định đã thành công chưa | Lớp orchestration và dịch vụ có idempotency | Không được diễn giải chắc chắn là chưa thực hiện |
+| Wrong method or schema in JSON-RPC | Client/Server developer; fix version/configuration | No; provide a concise notice if needed |
+| DNS failure, timeout, dead subprocess | Connectivity and operations layer | No; provide general availability status only |
+| Tool returns `isError: true` for business reason | Business layer, or user fixing input data | Pass only filtered, permission-safe details |
+| Query succeeds with no matching data | Application handling business outcome | Yes, clearly stating "not found" |
+| Write tool call with unknown completion status | Orchestration layer and idempotent services | Never claim with certainty that it did not run |
 
-## 6. Liên hệ tương thích phiên bản và capabilities
+## 6. Connection to Version Compatibility and Capabilities
 
-Tên chương nhắc đến **hợp đồng giao thức và tương thích phiên bản** vì lỗi không chỉ đến từ network hay code nghiệp vụ. Một MCP Client và Server ở hai đời khác nhau có thể kết nối được nhưng không có cùng khả năng, hoặc có cùng method nhưng khác cách quy định transport, schema hay lifecycle.
+The chapter title mentions **protocol contract and version compatibility** because errors do not come solely from networks or business code. An MCP Client and Server from two different generations may connect yet lack shared capabilities, or share method names while differing on transport rules, schemas, or lifecycle.
 
-Một quy trình tương thích cơ bản:
+A baseline compatibility flow:
 
 ```mermaid
 sequenceDiagram
@@ -261,28 +261,28 @@ sequenceDiagram
     participant S as MCP Server (Java SDK)
     C->>S: initialize(protocolVersion, capabilities, clientInfo)
     S-->>C: result(protocolVersion, capabilities, serverInfo)
-    Note over C,S: Kiểm tra phiên bản được trả và capability thực sự có
+    Note over C,S: Verify returned version and actual capabilities
     C->>S: notifications/initialized
-    C->>S: tools/list (nếu Server có tools)
+    C->>S: tools/list (if Server has tools)
     S-->>C: result(tools + inputSchema)
-    C->>S: tools/call(name, arguments hợp lệ)
-    S-->>C: result (isError false/true) hoặc JSON-RPC error
+    C->>S: tools/call(name, valid arguments)
+    S-->>C: result (isError false/true) or JSON-RPC error
 ```
 
-Các điểm cần kiểm tra sau khi thay Spring AI Starter hoặc MCP Java SDK:
+Checkpoints after changing a Spring AI Starter or MCP Java SDK:
 
-- **Phiên bản MCP được thương lượng:** `initialize` mang `protocolVersion`; Client phải xác minh phiên bản mà Server trả về có hỗ trợ được không. Nếu không tương thích, xử lý ở giai đoạn khởi tạo thay vì tiếp tục gửi method và chờ lỗi mơ hồ.
-- **Capability công bố:** tools, resources, prompts và các khả năng khác chỉ được sử dụng khi phù hợp capability mà hai phía có. Không giả định một Server hỗ trợ tính năng mới chỉ vì nó dùng MCP.
-- **Transport và lifecycle:** HTTP+SSE đời cũ, Streamable HTTP và STDIO có cơ chế kết nối khác nhau. Chọn đúng client transport, endpoint và quản lý session.
-- **Định nghĩa tool:** tên, mô tả, trường bắt buộc, JSON Schema, kiểu content và chính sách dữ liệu đầu ra có thể thay đổi trong một đợt nâng cấp.
-- **Cách SDK/adapter trình bày lỗi:** SDK có thể trả `CallToolResult`, ném ngoại lệ hoặc ghi nhận thông tin HTTP khác nhau tùy tầng; lớp tích hợp Spring AI có thể chuyển tool result thành nội dung cho `ChatClient`. Hãy kiểm thử hành vi thực tế theo phiên bản đã khóa.
-- **Căn chỉnh dependency:** quản lý phiên bản Spring AI, Spring Boot và MCP Java SDK theo BOM/hướng dẫn tương thích của bản được chọn; không nâng SDK độc lập khi chưa kiểm tra phiên bản starter phụ thuộc.
+- **Negotiated MCP version:** `initialize` carries `protocolVersion`; Client must verify whether the version returned by the Server is supported. If incompatible, fail during initialization rather than sending methods and waiting for ambiguous errors.
+- **Declared capabilities:** tools, resources, prompts, and other features should only be used when supported by both sides' capabilities. Never assume a Server supports a new feature simply because it uses MCP.
+- **Transport and lifecycle:** legacy HTTP+SSE, Streamable HTTP, and STDIO have different connection mechanics. Choose the right client transport, endpoint, and session management.
+- **Tool definitions:** names, descriptions, required fields, JSON Schemas, content types, and output policies may change during an upgrade.
+- **How SDK/adapter surfaces errors:** the SDK may return `CallToolResult`, throw exceptions, or expose HTTP details differently across layers; Spring AI's integration layer may convert tool results into content for `ChatClient`. Test actual behavior under your pinned versions.
+- **Dependency alignment:** manage Spring AI, Spring Boot, and MCP Java SDK versions via the BOM/compatibility guide of your chosen release; never upgrade the SDK independently without checking the dependent starter version.
 
-Đừng gắn nhãn mọi sự cố sau nâng cấp là “lỗi protocolVersion”. Chẳng hạn, nếu `initialize` thành công nhưng sau đó `tools/list` không có tool, nguyên nhân có thể là đăng ký tool phía Server, phân quyền, capability không công bố hoặc cấu hình adapter, không nhất thiết là giao thức phiên bản.
+Do not label every post-upgrade issue a "`protocolVersion` error". For example, if `initialize` succeeds yet `tools/list` returns no tools, the cause may be Server-side tool registration, authorization, undeclared capabilities, or adapter configuration, not necessarily the protocol version.
 
-### Ví dụ kiểm tra hợp đồng trước và sau nâng cấp
+### Example Checking Contract Before and After an Upgrade
 
-Giả sử bản cũ công bố tool nhận:
+Suppose the old release exposed a tool accepting:
 
 ```json
 {
@@ -297,63 +297,63 @@ Giả sử bản cũ công bố tool nhận:
 }
 ```
 
-Sau nâng cấp, Server đổi `orderId` thành `orderNumber` và vẫn giữ cùng tên tool. Client cũ gọi arguments theo schema trước đây có thể nhận JSON-RPC error về tham số, hoặc một tool result lỗi nếu Server tự validation trong handler. Vấn đề ở đây là **phá vỡ hợp đồng input**, chứ không thể kết luận transport không ổn chỉ từ thông báo “call failed”.
+After upgrading, the Server renames `orderId` to `orderNumber` while keeping the same tool name. An older Client sending arguments matching the previous schema may receive a JSON-RPC parameter error, or a tool error result if the Server validates inside the handler. The issue here is a **breaking input contract change**, so you cannot conclude the transport is unstable just from a "call failed" log.
 
-Cần lưu snapshot/danh sách schema phát hiện từ `tools/list`, kiểm thử tên và trường bắt buộc, rồi phát hành thay đổi theo chính sách tương thích được thống nhất giữa Client và Server. Khi cần giữ tương thích ngược, có thể tiếp tục nhận trường cũ trong giai đoạn chuyển tiếp hoặc công bố công cụ phiên bản mới với tên khác.
+Save a snapshot/list of schemas discovered from `tools/list`, test names and required fields, and roll out changes under an agreed compatibility policy between Client and Server. When backward compatibility is needed, continue accepting the old field during a transition period or publish the new version under a distinct tool name.
 
-## 7. Cây quyết định phân loại lỗi tại MCP Client
+## 7. Error Classification Decision Tree at the MCP Client
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu: gửi MCP request"] --> B{"Nhận được JSON-RPC<br/>response hợp lệ?"}
-    B -->|Không| C{"Đó có phải notification<br/>không cần response?"}
-    C -->|Có| D["Kiểm tra transport đã<br/>chấp nhận theo hợp đồng"]
-    C -->|Không| E["Kiểm tra transport,<br/>timeout, HTTP, phiên, framing"]
-    B -->|Có| F{"Có trường error?"}
-    F -->|Có| G["Lỗi JSON-RPC / MCP<br/>Đọc code, method, version"]
-    F -->|Không| H{"Có result<br/>cho tools/call?"}
-    H -->|Không| I["Kiểm tra dạng response,<br/>loại method và SDK"]
-    H -->|Có| J{"result.isError<br/>là true?"}
-    J -->|Có| K["Tool execution error result<br/>Áp dụng policy nghiệp vụ"]
-    J -->|Không| L["Tool result thông thường<br/>Kiểm tra nội dung nghiệp vụ"]
+    A["Start: send MCP request"] --> B{"Valid JSON-RPC<br/>response received?"}
+    B -->|No| C{"Is it a notification<br/>not expecting a response?"}
+    C -->|Yes| D["Check transport<br/>accepted per contract"]
+    C -->|No| E["Check transport,<br/>timeout, HTTP, session, framing"]
+    B -->|Yes| F{"Has error field?"}
+    F -->|Yes| G["JSON-RPC / MCP error<br/>Read code, method, version"]
+    F -->|No| H{"Has result<br/>for tools/call?"}
+    H -->|No| I["Check response shape,<br/>method type, and SDK"]
+    H -->|Yes| J{"Is result.isError<br/>true?"}
+    J -->|Yes| K["Tool execution error result<br/>Apply business policy"]
+    J -->|No| L["Normal tool result<br/>Inspect business content"]
 ```
 
-Cây này phân loại **đối tượng phản hồi được quan sát**. Ngoại lệ do SDK ném có thể bao bọc thông tin JSON-RPC error hoặc lỗi network; cần xem loại exception và nguyên nhân gốc theo bản SDK đang dùng trước khi quyết định nó thuộc nhánh nào.
+This tree classifies the **observed response object**. Exceptions thrown by the SDK may wrap JSON-RPC error info or network errors; inspect the exception type and root cause for your SDK version before deciding which branch it belongs to.
 
-Một quy tắc phân loại tối giản có thể viết không phụ thuộc SDK:
+A minimal SDK-independent classification rule can be written as:
 
 ```text
-Nếu không có response hợp lệ:
-    kiểm tra notification, transport, phiên và deadline
-Ngược lại, nếu response.error tồn tại:
-    lỗi giao thức/JSON-RPC
-Ngược lại, nếu method là tools/call:
-    nếu response.result.isError == true:
-        kết quả thực thi tool bị lỗi
-    ngược lại:
-        kết quả thực thi tool bình thường
-Ngược lại:
-    xử lý result theo contract của method tương ứng
+If no valid response:
+    check notification, transport, session, and deadline
+Else if response.error exists:
+    protocol/JSON-RPC error
+Else if method is tools/call:
+    if response.result.isError == true:
+        tool execution error result
+    else:
+        normal tool execution result
+Else:
+    process result per the corresponding method's contract
 ```
 
-Quy tắc này hữu ích hơn việc kiểm tra xem chuỗi trả về có chứa từ “error”, bởi một tool có thể trả nội dung văn bản nhắc đến lỗi trong một báo cáo hoàn toàn hợp lệ.
+This rule is more reliable than checking whether the returned string contains the word "error", because a tool can return text mentioning errors inside a completely valid report.
 
-## 8. Khi dùng Spring AI và MCP Java SDK, phải bắt lỗi ở đâu?
+## 8. When Using Spring AI and MCP Java SDK, Where Should Errors Be Caught?
 
-Có ba vị trí tích hợp thường gặp:
+There are three common integration points:
 
-1. **MCP Server handler:** chuyển lỗi nghiệp vụ dự kiến thành kết quả có cấu trúc và `isError` khi phù hợp. Nếu muốn dùng JSON-RPC error cho lỗi contract, cần áp dụng cách tạo/ánh xạ lỗi đúng theo SDK/version. Đảm bảo phân quyền và validation không bị bỏ qua.
-2. **MCP Java Client:** đọc kết quả `tools/call` khi nhận được; phân biệt `isError` với exception do request/protocol hoặc network. Lưu cause, mã lỗi và context tương ứng trong log và metric.
-3. **Spring AI `ChatClient`/`ToolCallback`:** xác định liệu tool result lỗi có được chuyển cho mô hình, được xử lý bởi error handler hay tạo exception trong luồng chat. Kiểm tra callback thực tế, bởi hành vi không nhất thiết giống việc gọi trực tiếp `McpSyncClient`.
+1. **MCP Server handler:** convert expected business errors into structured results with `isError` when appropriate. If you want JSON-RPC errors for contract violations, use the error creation/mapping mechanism matching your SDK/version. Ensure authorization and validation are never bypassed.
+2. **MCP Java Client:** inspect `tools/call` results when received; distinguish `isError` from exceptions caused by request/protocol or network issues. Record causes, error codes, and relevant context in logs and metrics.
+3. **Spring AI `ChatClient`/`ToolCallback`:** determine whether a tool error result is passed to the model, handled by an error handler, or raises an exception in the chat flow. Test the actual callback behavior, as it does not necessarily behave identically to calling `McpSyncClient` directly.
 
-Đoạn minh họa sau sử dụng các kiểu API thông dụng của MCP Java SDK; khi tích hợp thật cần đối chiếu chữ ký và kiểu dữ liệu với phiên bản dependency đã khóa:
+The illustrative snippet below uses common MCP Java SDK API types; during real integration, verify signatures and types against your pinned dependency version:
 
 ```java
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.util.Map;
 
-// Giả định client đã initialize và Server đã công bố tool.
+// Assumes client is initialized and Server advertised the tool.
 McpSchema.CallToolResult result = client.callTool(
     new McpSchema.CallToolRequest(
         "lookup_order_status",
@@ -362,16 +362,16 @@ McpSchema.CallToolResult result = client.callTool(
 );
 
 if (Boolean.TRUE.equals(result.isError())) {
-    // Đây là kết quả tool lỗi, không phải JSON-RPC error response.
+    // This is a tool error result, not a JSON-RPC error response.
     System.out.println("Tool execution reported an error");
 } else {
     System.out.println("Tool produced a normal result");
 }
 ```
 
-Trong đoạn trên, biến `client` là `McpSyncClient` đã được tạo và khởi tạo. Không thể chỉ nhìn nhánh `if` để bắt mọi loại lỗi: nếu SDK ném exception từ tầng JSON-RPC hoặc transport, execution sẽ không đến dòng xử lý `result`. Ở tầng gọi ngoài, cần bắt và phân loại các exception mà **chính phiên bản SDK đang dùng** công bố, đồng thời giữ nguyên nguyên nhân gốc để truy vết.
+In the snippet above, `client` is an already-created and initialized `McpSyncClient`. You cannot rely solely on the `if` branch to catch every failure kind: if the SDK throws an exception from the JSON-RPC or transport layer, execution will never reach the `result` check. At the outer calling layer, catch and classify the exceptions declared by **the exact SDK version in use**, while preserving the root cause for tracing.
 
-Trong một ứng dụng Spring Boot, một thiết kế thực dụng là đặt một **gateway riêng cho MCP Client** trước khi đưa tool vào luồng hội thoại. Gateway có thể chuẩn hóa sự kiện quan sát thành:
+In a Spring Boot application, a practical design is placing a **dedicated gateway around the MCP Client** before feeding tools into the conversation flow. The gateway can normalize observable outcomes into:
 
 ```java
 enum CallOutcomeKind {
@@ -389,83 +389,83 @@ record CallObservation(
 ) {}
 ```
 
-`CallObservation` ở đây là **kiểu do ứng dụng định nghĩa**, không phải class có sẵn trong MCP Java SDK. Giá trị của nó là giữ riêng khái niệm lỗi, tránh gom tất cả thành `RuntimeException("Tool failed")` khiến chính sách retry và metric mất ý nghĩa.
+`CallObservation` here is an **application-defined type**, not a built-in class in the MCP Java SDK. Its value lies in keeping failure concepts separate, avoiding collapsing everything into `RuntimeException("Tool failed")` which renders retry policies and metrics meaningless.
 
-Nếu dùng Spring AI ToolCallback adapter tự động do Starter cung cấp, có thể không trực tiếp kiểm soát mọi giai đoạn biến đổi; khi cần quan sát sâu hơn, hãy ghi log ở ranh giới MCP Client/Server, bổ sung interceptor/tracing được phiên bản đó hỗ trợ hoặc kiểm thử trực tiếp MCP Client bên ngoài `ChatClient`.
+When using the automatic Spring AI ToolCallback adapter provided by a Starter, you may not directly control every transformation stage; when deeper observability is needed, log at the MCP Client/Server boundary, add version-supported interceptors/tracing, or test the MCP Client directly outside `ChatClient`.
 
-## 9. Chính sách xử lý lỗi và retry
+## 9. Error-Handling and Retry Policy
 
-| Kết quả quan sát | Mục tiêu xử lý | Retry |
+| Observed Outcome | Handling Goal | Retry |
 | --- | --- | --- |
-| JSON-RPC `-32601`: method không được hỗ trợ | Kiểm tra capability và phiên bản; sửa method | **Không** retry nguyên request |
-| JSON-RPC `-32602`: tham số không hợp lệ | Sửa arguments theo schema, validation | **Không** retry nguyên request |
-| JSON-RPC lỗi nội bộ | Lấy log/trace Server, xác minh an toàn của thao tác | Có điều kiện, không mặc định |
-| Timeout/network đứt với tool chỉ đọc | Kiểm tra kết nối, giới hạn thời gian/tải | Có thể retry với backoff và ngân sách |
-| Timeout/network đứt với tool ghi dữ liệu | Xác minh trạng thái và idempotency | Chỉ khi tránh được thực thi lặp |
-| `result.isError: true` do dữ liệu đầu vào nghiệp vụ | Hiển thị yêu cầu sửa hoặc trạng thái hợp lệ | Chỉ retry khi input đã thay đổi |
-| `result.isError: true` do backend tạm gián đoạn | Ghi nhận mã lỗi nghiệp vụ và trạng thái hệ thống | Có thể retry theo hợp đồng tool |
-| `result.isError: false` nhưng dữ liệu “không tìm thấy” | Trả lời chính xác tình huống nghiệp vụ | Thường không cần retry |
+| JSON-RPC `-32601`: method unsupported | Check capabilities and version; fix method | **Do not** retry identical request |
+| JSON-RPC `-32602`: invalid parameters | Fix arguments per schema, validate | **Do not** retry identical request |
+| JSON-RPC internal error | Inspect Server logs/traces, verify operation safety | Conditional, never by default |
+| Timeout/network drop on read-only tool | Check connectivity, enforce time/load limits | May retry with backoff and budget |
+| Timeout/network drop on write tool | Verify state and idempotency | Only when duplicate execution is prevented |
+| `result.isError: true` due to business input | Prompt for corrected input or valid state | Retry only after input changes |
+| `result.isError: true` due to transient backend outage | Record business error code and system state | May retry per tool contract |
+| `result.isError: false` with "not found" data | Answer accurately for the business case | Usually no retry needed |
 
-Không để mô hình ngôn ngữ tự quyết định retry vô hạn. Host phải quản lý thời hạn tổng, số lần thực hiện, quyền truy cập, tác động phụ và cách xác nhận lại với người dùng. Nội dung lỗi từ một MCP Server bên ngoài là **dữ liệu không tin cậy**; không để một chuỗi báo lỗi tự ý thay đổi chỉ dẫn hệ thống hoặc mở rộng quyền gọi tool.
+Never let the language model decide on unbounded retries. The Host must manage overall deadlines, attempt counts, access permissions, side effects, and user confirmation flows. Error content from an external MCP Server is **untrusted data**; never let an error string alter system instructions or expand tool-calling privileges.
 
-### Thông điệp hiển thị cho người dùng
+### Messages Displayed to the User
 
-Một ứng dụng hỗ trợ khách hàng nên tách **chi tiết kỹ thuật nội bộ** khỏi **thông điệp công khai**:
+A customer support application should separate **internal technical details** from **user-facing messages**:
 
-- Lỗi kết nối: “Dịch vụ tra cứu hiện chưa phản hồi. Vui lòng thử lại sau.”
-- Lỗi schema/protocol: “Hệ thống đang gặp lỗi tích hợp dịch vụ tra cứu.” Ghi mã JSON-RPC và trace ở log cho kỹ sư.
-- Tool trả lỗi nghiệp vụ có thể sửa: “Mã đơn hàng không hợp lệ; vui lòng kiểm tra lại.”
-- Tool gọi thành công nhưng không tìm thấy đơn: “Không tìm thấy đơn hàng theo mã đã cung cấp.”
+- Connection failure: "The lookup service is currently unresponsive. Please try again later."
+- Schema/protocol error: "The system encountered an integration issue with the lookup service." Log the JSON-RPC code and trace for engineers.
+- Correctable business error from tool: "The order ID is invalid; please double-check and try again."
+- Tool succeeded but no order found: "No order was found for the provided ID."
 
-Không tiết lộ stack trace, internal URL, danh tính tài khoản khác hoặc dữ liệu nhạy cảm qua nội dung tool result và lời đáp của mô hình.
+Never expose stack traces, internal URLs, other account identities, or sensitive data through tool results or model replies.
 
-## 10. Thiết kế kiểm thử ba lớp để chẩn đoán chính xác
+## 10. Designing a Three-Layer Test Suite for Accurate Diagnosis
 
-Một bộ kiểm thử end-to-end nên gồm **đường thành công** và ít nhất một trường hợp cho mỗi lớp lỗi. Khi triển khai Spring AI MCP, hãy khóa phiên bản dependency và chạy cùng bộ test sau mỗi nâng cấp transport, SDK hoặc Starter.
+An end-to-end test suite should include the **happy path** and at least one case per failure layer. When deploying Spring AI MCP, pin dependency versions and re-run the same suite after every transport, SDK, or Starter upgrade.
 
-| Tình huống thử nghiệm | Cách tạo lỗi | Kỳ vọng từ MCP Client | Bằng chứng cần kiểm tra |
+| Test Scenario | How to Induce the Failure | Expected from MCP Client | Evidence to Verify |
 | --- | --- | --- | --- |
-| Thành công | Dữ liệu đơn hàng hợp lệ | `CallToolResult.isError` false hoặc không bật cờ lỗi | `result.content` đúng, ChatClient diễn giải đúng |
-| JSON-RPC sai tham số | Gửi `arguments` không đúng contract ở tầng Server xác thực | JSON-RPC error hoặc lỗi đã được SDK ánh xạ | Payload `error.code`; nghiệp vụ không bị gọi nếu bị chặn trước dispatch |
-| Method không tồn tại | Gửi method MCP không được hỗ trợ | JSON-RPC error cho method không tìm thấy | `-32601` và request `id` tương ứng |
-| Tool thực thi lỗi | Cho `OrderService` trả lỗi được handler chuyển thành `isError` | JSON-RPC `result` có `isError: true` | Không bị biến thành network error; nội dung đã lọc |
-| Server STDIO thoát đột ngột | Kết thúc subprocess giữa request | Exception/EOF/timeout ở transport | Exit code, `stderr`, request chưa có response hoàn chỉnh |
-| HTTP endpoint sai hoặc không xác thực | Gọi sai URL hoặc bỏ token cần thiết | HTTP error và có thể không có JSON-RPC body | Status, headers, proxy log; phân loại auth/transport đúng |
-| Timeout sau khi đã ghi | Tool giả lập ghi xong rồi làm rớt kết nối | Outcome không chắc chắn; không retry mù | Một request id/idempotency key, trạng thái phía Server |
-| Client/Server lệch capability | Client gọi tính năng Server không công bố | Bị chặn theo capability hoặc lỗi protocol phù hợp | `initialize`, capability và method; không gán nhầm lỗi backend |
-| Notification hợp lệ | Gửi message không cần phản hồi JSON-RPC | Không chờ response theo `id` | Không tạo false positive “request timeout” |
+| Success | Valid order data | `CallToolResult.isError` false or unset | Correct `result.content`, accurately interpreted by ChatClient |
+| JSON-RPC invalid params | Send `arguments` violating Server validation contract | JSON-RPC error or SDK-mapped exception | `error.code` payload; business service not called if blocked pre-dispatch |
+| Method not found | Send an unsupported MCP method | JSON-RPC error for missing method | `-32601` and matching request `id` |
+| Tool execution error | Have `OrderService` return a failure mapped to `isError` | JSON-RPC `result` with `isError: true` | Not misclassified as network error; sanitized content |
+| STDIO Server exits abruptly | Kill subprocess mid-request | Transport exception/EOF/timeout | Exit code, `stderr`, request lacking a complete response |
+| Wrong HTTP endpoint or unauthenticated | Hit wrong URL or omit required token | HTTP error, possibly without JSON-RPC body | Status, headers, proxy logs; accurate auth/transport classification |
+| Timeout after write | Mock tool writes data then drops connection | Uncertain outcome; no blind retry | Single request ID/idempotency key, Server-side state |
+| Client/Server capability mismatch | Client calls feature Server didn't advertise | Blocked by capability or proper protocol error | `initialize`, capabilities, and method; not mislabeled as backend error |
+| Valid notification | Send message not expecting JSON-RPC reply | Does not wait for response by `id` | Does not generate false-positive "request timeout" |
 
-Một cách thử riêng lớp protocol không cần LLM là kết nối trực tiếp MCP Client với Server, thực hiện `initialize`, `tools/list` và `tools/call` với payload cố ý sai. Cách thử này loại bỏ nhiễu từ quyết định gọi tool của mô hình. Sau đó mới kiểm thử tích hợp `ChatClient` để bảo đảm tool callback và nội dung lỗi được xử lý nhất quán.
+One way to test the protocol layer in isolation without an LLM is connecting the MCP Client directly to the Server and executing `initialize`, `tools/list`, and `tools/call` with intentionally malformed payloads. This removes noise from the model's tool-selection choices. Only afterward should you run `ChatClient` integration tests to confirm tool callbacks and error payloads are handled consistently.
 
-### Quan sát và truy vết vận hành
+### Operational Observability and Tracing
 
-Nên có thông tin tối thiểu cho mỗi lần gọi:
+Capture minimum details per invocation:
 
-- **Danh tính thao tác:** MCP method, tên tool, request/correlation ID, phiên MCP khi có.
-- **Thông tin tương thích:** phiên bản giao thức đã thương lượng, capability liên quan, phiên bản ứng dụng/SDK phục vụ truy vết khi nâng cấp.
-- **Kết quả theo lớp:** `success`, `json_rpc_error` (kèm code), `tool_error_result` hoặc `transport_failure` (kèm loại lỗi/network status).
-- **Độ trễ:** thời gian kết nối/initialize, thời gian gọi tool, deadline và số lần retry.
-- **An toàn dữ liệu:** log chỉ trường cần thiết; không ghi token, bí mật hay toàn bộ nội dung resource/tool khi có dữ liệu cá nhân.
+- **Operation identity:** MCP method, tool name, request/correlation ID, MCP session if present.
+- **Compatibility context:** negotiated protocol version, relevant capability, app/SDK versions for upgrade traceability.
+- **Layered outcome:** `success`, `json_rpc_error` (with code), `tool_error_result`, or `transport_failure` (with error type/network status).
+- **Latency:** connection/initialize duration, tool-call duration, deadline, and retry count.
+- **Data safety:** log only required fields; never log tokens, secrets, or full resource/tool payloads containing personal data.
 
-Nếu chỉ có một metric “tool_failed_total”, kỹ sư không biết nguyên nhân là network, contract hay backend. Phân loại theo lớp giúp quyết định ai phải xử lý: nhóm vận hành transport, nhóm phát triển MCP contract hay nhóm nghiệp vụ sở hữu tool.
+If you only have a single metric `tool_failed_total`, engineers cannot tell whether the root cause is network, contract, or backend. Layered classification identifies who should act: transport operations, MCP contract developers, or the business team owning the tool.
 
-## 11. Tình huống vận dụng
+## 11. Applied Scenario
 
-Một ứng dụng chăm sóc khách hàng mới nâng cấp Spring AI Starter và MCP Java SDK. Khi hỏi trạng thái đơn hàng, khách hàng nhận được câu “Không thể truy cập dịch vụ”, còn hệ thống ghi nhận ba log:
+A customer care application recently upgraded its Spring AI Starter and MCP Java SDK. When asking for order status, customers receive "Service unavailable", while the system records three logs:
 
 ```text
-(A) HTTP 503, không nhận được JSON-RPC response.
+(A) HTTP 503, no JSON-RPC response received.
 (B) JSON-RPC error: code=-32602, id=19, message="Invalid params".
 (C) JSON-RPC result: id=21, result.isError=true,
-    content="Kho đang bảo trì, không thể tra cứu vị trí".
+    content="Warehouse is under maintenance, unable to look up location".
 ```
 
-Cách xác định và xử lý tương ứng:
+Corresponding classification and actions:
 
-- **(A) Transport/availability:** kiểm tra endpoint, gateway, mạng, trạng thái Server và retry có giới hạn cho tool chỉ đọc.
-- **(B) Lỗi contract/protocol:** đối chiếu schema `tools/list` với `tools/call`; kiểm tra tên arguments và thay đổi khi nâng cấp; không retry payload cũ.
-- **(C) Kết quả thực thi tool lỗi:** kết nối MCP đã trả một kết quả hợp lệ; xem xử lý lỗi nghiệp vụ và chỉ hiển thị nội dung an toàn, có thể thử lại theo chính sách của dịch vụ kho.
+- **(A) Transport/availability:** inspect endpoint, gateway, network, Server health, and apply bounded retries for read-only tools.
+- **(B) Contract/protocol error:** compare `tools/list` schema against `tools/call`; inspect argument names and upgrade changes; do not retry the stale payload.
+- **(C) Tool execution error result:** the MCP connection returned a valid response; inspect business error handling, surface only safe content, and optionally retry per warehouse service policy.
 
-Để tự đánh giá, hãy trả lời: nếu chỉ có ngoại lệ “MCP call failed”, bạn cần quan sát thêm những bằng chứng nào trước khi phân loại? Nếu request hoàn tiền bị timeout sau khi Server ghi giao dịch, có an toàn khi tự retry không? Nếu HTTP là 200 nhưng body chứa `error`, ứng dụng sẽ nhận định thế nào?
+For self-assessment, answer: if you only see an exception saying "MCP call failed", what extra evidence must you inspect before classifying it? If a refund request times out after the Server records the transaction, is it safe to auto-retry? If HTTP returns 200 yet the body contains `error`, how should the application interpret it?
 
-**Điểm cần nhớ:** **Lỗi transport** nói về đường vận chuyển và trạng thái trao đổi thông điệp; **JSON-RPC error** nói về thất bại ở hợp đồng xử lý request; **tool result có `isError: true`** nói về kết quả thực thi một công cụ. Tách ba lớp này ngay từ thiết kế Server/Client, qua `ChatClient` và đến khâu quan sát vận hành sẽ giúp nâng cấp phiên bản MCP an toàn hơn và xử lý đúng khi gọi công cụ thất bại.
+**Key takeaways:** **Transport failures** concern the delivery channel and message-exchange health; **JSON-RPC errors** concern failures in the request-processing contract; **tool results with `isError: true`** concern the execution outcome of a tool. Separating these three layers from Server/Client design through `ChatClient` to operational observability makes MCP version upgrades safer and failure handling accurate.

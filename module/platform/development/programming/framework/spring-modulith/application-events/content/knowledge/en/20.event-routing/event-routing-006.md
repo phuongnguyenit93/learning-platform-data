@@ -1,27 +1,27 @@
-# Định tuyến theo loại event
+# Routing by event type
 
-Trong module SPRING_MODULITH_APPLICATION_EVENTS, application events giúp các module trao đổi thông tin qua những sự kiện mô tả điều đã xảy ra. Khi một ứng dụng có nhiều loại event và nhiều listener, hệ thống cần xác định listener nào nhận loại event nào, đồng thời xác định event nào được gửi ra hệ thống bên ngoài. Định tuyến theo loại event làm rõ trách nhiệm của từng listener và giữ cho luồng nghiệp vụ dễ mở rộng.
+In the SPRING_MODULITH_APPLICATION_EVENTS module, application events allow modules to exchange information through events describing what has happened. When an application has many event types and many listeners, the system must determine which listener receives which event type, as well as which events are sent to external systems. Routing by event type clarifies each listener's responsibility and keeps business flows extensible.
 
-Định tuyến có thể diễn ra ở hai ranh giới. Bên trong ứng dụng, Spring phân phối event tới các listener có kiểu tham số phù hợp. Khi externalize, Spring Modulith và integration adapter chuyển event tới target hoặc destination đã cấu hình để broker phân phối cho consumer. Hai lớp này liên quan với nhau nhưng có cấu hình và mục tiêu khác nhau.
+Routing can happen at two boundaries. Inside the application, Spring dispatches events to listeners with matching parameter types. When externalizing, Spring Modulith and integration adapters forward events to configured targets or destinations so a broker can deliver them to consumers. These two layers are related, yet they have different configurations and goals.
 
-## 1. Định tuyến theo loại event là gì?
+## 1. What is routing by event type?
 
-Định tuyến theo loại event là cách chọn nơi xử lý dựa trên kiểu hoặc ý nghĩa của event. Ví dụ, `OrderConfirmed` có thể được chuyển tới listener cập nhật tồn kho và listener tạo yêu cầu giao hàng; `PaymentCaptured` có thể được chuyển tới listener phát hành biên nhận và listener đối soát.
+Routing by event type is the practice of selecting where processing happens based on the type or meaning of the event. For example, `OrderConfirmed` can be routed to a listener that updates inventory and a listener that creates a fulfillment request; `PaymentCaptured` can be routed to a listener that issues a receipt and a listener that performs reconciliation.
 
-Trong Spring application events, listener khai báo kiểu event mà nó quan tâm. Spring tìm các listener có thể nhận kiểu đó và gọi chúng khi event được publish. Vì vậy, một event có thể được phân phối tới nhiều listener. Publisher chỉ công bố sự kiện; publisher không cần gọi trực tiếp từng listener.
+In Spring application events, a listener declares the event type it is interested in. Spring locates listeners capable of accepting that type and invokes them when the event is published. Thus, a single event can be delivered to multiple listeners. The publisher simply announces the event; the publisher does not need to call each listener directly.
 
-| Loại event | Listener nội bộ | Ý nghĩa xử lý |
+| Event type | Internal listener | Processing intent |
 | --- | --- | --- |
-| `OrderConfirmed` | Inventory listener | Cập nhật nhu cầu giữ hàng |
-| `OrderConfirmed` | Fulfillment listener | Khởi tạo quy trình giao hàng |
-| `PaymentCaptured` | Receipt listener | Tạo biên nhận thanh toán |
-| `PaymentCaptured` | Accounting listener | Ghi nhận dữ liệu đối soát |
+| `OrderConfirmed` | Inventory listener | Update stock reservation demand |
+| `OrderConfirmed` | Fulfillment listener | Initiate delivery workflow |
+| `PaymentCaptured` | Receipt listener | Generate payment receipt |
+| `PaymentCaptured` | Accounting listener | Record reconciliation data |
 
-Định tuyến theo loại event không phải là chọn đúng một listener duy nhất. Nếu nhiều listener cùng khai báo nhận một kiểu event, tất cả các listener phù hợp đều có thể được gọi theo cơ chế event multicaster.
+Routing by event type does not mean picking strictly one single listener. If multiple listeners declare the same event type, all matching listeners can be invoked via the event multicaster mechanism.
 
-## 2. Định tuyến nội bộ bằng kiểu tham số listener
+## 2. Internal routing via listener parameter types
 
-Ví dụ, module Orders publish event sau khi xác nhận đơn hàng:
+For example, the Orders module publishes an event after confirming an order:
 
 ~~~java
 import java.time.Instant;
@@ -33,7 +33,7 @@ public record OrderConfirmed(
 }
 ~~~
 
-Publisher công bố event qua `ApplicationEventPublisher`:
+The publisher emits the event via `ApplicationEventPublisher`:
 
 ~~~java
 import org.springframework.context.ApplicationEventPublisher;
@@ -51,13 +51,13 @@ class OrderService {
 
     @Transactional
     public void confirm(UUID orderId) {
-        // Thay đổi trạng thái đơn hàng trong transaction.
+        // Change order status inside the transaction.
         events.publishEvent(new OrderConfirmed(orderId, Instant.now()));
     }
 }
 ~~~
 
-Listener nhận đúng loại event mà nó khai báo:
+Listeners receive the exact event type they declare:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -68,7 +68,7 @@ class InventoryOnOrderConfirmed {
 
     @EventListener
     void reserveStock(OrderConfirmed event) {
-        // Tạo hoặc cập nhật yêu cầu giữ hàng cho event.orderId().
+        // Create or update stock reservation request for event.orderId().
     }
 }
 
@@ -77,22 +77,22 @@ class FulfillmentOnOrderConfirmed {
 
     @EventListener
     void startFulfillment(OrderConfirmed event) {
-        // Khởi tạo quy trình giao hàng cho event.orderId().
+        // Initialize fulfillment workflow for event.orderId().
     }
 }
 ~~~
 
-Cả hai listener đều nhận `OrderConfirmed`, nhưng mỗi listener sở hữu một phản ứng nghiệp vụ riêng. Khi thêm listener mới, publisher không cần biết listener đó tồn tại. Điều này giúp giảm phụ thuộc giữa module phát event và module tiêu thụ event.
+Both listeners receive `OrderConfirmed`, yet each listener owns an independent business reaction. When adding a new listener, the publisher does not need to know that listener exists. This reduces coupling between the publishing module and consuming modules.
 
-Spring cũng có thể phân phối event tới listener nhận một kiểu cha hoặc interface mà event triển khai. Nếu cần định tuyến thật rõ ràng, hãy thiết kế event type có ý nghĩa cụ thể và tránh dùng một listener nhận `Object` hoặc một supertype quá rộng rồi tự viết nhiều nhánh `if/else` cho từng loại event.
+Spring can also dispatch events to listeners accepting a supertype or interface that the event implements. When explicit routing is needed, design event types with clear specific meanings and avoid writing a listener that accepts `Object` or an overly broad supertype only to branch with `if/else` per event type.
 
-## 3. Chọn event type theo ý nghĩa nghiệp vụ
+## 3. Choosing event types by business meaning
 
-Mỗi event type nên mô tả một sự thật nghiệp vụ đã xảy ra, thường dùng tên ở thì quá khứ như `OrderConfirmed`, `PaymentCaptured` hoặc `ShipmentDispatched`. Tên event cần trả lời được điều gì đã xảy ra mà không gắn chặt vào một hành động kỹ thuật của listener.
+Each event type should describe a business fact that occurred, typically named in the past tense such as `OrderConfirmed`, `PaymentCaptured`, or `ShipmentDispatched`. The event name should answer what happened without being coupled to a listener's technical action.
 
-Tránh tạo một event tổng quát như `BusinessEvent` với trường `type` chứa nhiều chuỗi khác nhau nếu các biến thể có payload và ý nghĩa khác nhau. Với thiết kế đó, listener thường phải tự kiểm tra discriminator và ép kiểu payload; lỗi sai tên hoặc sai cấu trúc chỉ xuất hiện lúc chạy.
+Avoid creating a generic event like `BusinessEvent` with a string `type` field if variants have different payloads and semantics. With that design, listeners often have to inspect a discriminator and cast payloads; mismatched names or structures only surface at runtime.
 
-Nếu các event có ý nghĩa và dữ liệu khác nhau, hãy dùng các kiểu riêng:
+If events carry different meanings and data, use separate types:
 
 ~~~java
 public record OrderConfirmed(UUID orderId) { }
@@ -102,21 +102,21 @@ public record PaymentCaptured(UUID paymentId, UUID orderId) { }
 public record ShipmentDispatched(UUID shipmentId, UUID orderId) { }
 ~~~
 
-Nếu các event thật sự chia sẻ một hợp đồng chung, có thể dùng interface hoặc supertype để tạo listener dùng chung. Chỉ nên làm vậy khi listener xử lý cùng một ý nghĩa và không cần phân nhánh theo loại cụ thể.
+If events genuinely share a common contract, an interface or supertype can be used to create a shared listener. Only do this when the listener handles the exact same semantics and does not need to branch by concrete subtype.
 
-## 4. Phân biệt định tuyến listener và định tuyến ra broker
+## 4. Distinguishing listener routing and broker routing
 
-Định tuyến nội bộ quyết định listener nào trong ứng dụng nhận application event. Định tuyến externalization quyết định event được gửi ra destination nào và consumer bên ngoài nào đăng ký destination đó.
+Internal routing decides which listeners inside the application receive an application event. Externalization routing decides which destination an event is sent to and which external consumers subscribe to that destination.
 
-| Lớp định tuyến | Cơ chế lựa chọn | Ví dụ |
+| Routing layer | Selection mechanism | Example |
 | --- | --- | --- |
-| Trong ứng dụng | Kiểu event và kiểu tham số listener | `OrderConfirmed` tới Inventory listener và Fulfillment listener |
-| Externalization | Target được khai báo cho event và ánh xạ của integration adapter | Integration event của đơn hàng tới destination `orders` |
-| Broker tới consumer | Topic, queue, subscription, routing key hoặc partition key tùy broker | Consumer kho subscribe destination đơn hàng |
+| Inside the application | Event type and listener parameter type | `OrderConfirmed` to Inventory listener and Fulfillment listener |
+| Externalization | Target declared on the event and integration adapter mapping | Order integration event to destination `orders` |
+| Broker to consumer | Topic, queue, subscription, routing key, or partition key depending on broker | Warehouse consumer subscribes to the order destination |
 
-Trong Spring Modulith, event cần externalize có thể được đánh dấu bằng `@Externalized`. Target trong annotation biểu thị đích logic của externalization; integration adapter và cấu hình môi trường ánh xạ target đó tới destination thực tế. Tên target không mặc nhiên là tên topic hoặc queue của mọi broker.
+In Spring Modulith, events to externalize can be marked with `@Externalized`. The target in the annotation expresses the logical externalization destination; integration adapters and environment configuration map that target to an actual destination. The target name is not automatically a topic or queue name across every broker.
 
-Ví dụ khai báo hai integration event có target riêng:
+Example declaring two integration events with separate targets:
 
 ~~~java
 import java.time.Instant;
@@ -140,15 +140,15 @@ public record PaymentCapturedIntegrationEvent(
 }
 ~~~
 
-Event `OrderConfirmedIntegrationEvent` được gửi theo target `orders`; event `PaymentCapturedIntegrationEvent` được gửi theo target `payments`. Cấu hình adapter của ứng dụng quyết định hai target này tương ứng với destination cụ thể nào.
+`OrderConfirmedIntegrationEvent` is sent to target `orders`; `PaymentCapturedIntegrationEvent` is sent to target `payments`. The application's adapter configuration determines which concrete destinations these two targets correspond to.
 
-Chỉ thêm `@Externalized` chưa đủ để gửi message. Ứng dụng cần có integration tương thích, cấu hình destination, kết nối broker, serialization và quyền publish phù hợp.
+Merely adding `@Externalized` is not enough to send messages. The application needs a compatible integration, destination configuration, broker connectivity, serialization, and publish permissions.
 
-## 5. Chuyển application event thành integration event
+## 5. Translating application events into integration events
 
-Application event nội bộ thường phản ánh mô hình và nhu cầu của các module trong cùng ứng dụng. Integration event là hợp đồng công bố cho hệ thống khác, nên cần ổn định và độc lập hơn với implementation nội bộ.
+Internal application events typically reflect the model and needs of modules within the same application. Integration events are contracts published to external systems, so they must be more stable and independent of internal implementations.
 
-Một cách tổ chức là tạo application event và integration event trong cùng use case nghiệp vụ. Cả hai được publish khi transaction vẫn đang mở; cơ chế externalization xử lý publication theo cấu hình transaction của Spring Modulith:
+One way to organize this is creating both the application event and integration event within the same business use case. Both are published while the transaction is still open; the externalization mechanism handles publications according to Spring Modulith's transaction configuration:
 
 ~~~java
 import java.time.Instant;
@@ -186,57 +186,57 @@ class OrderApplicationService {
 }
 ~~~
 
-Ví dụ này minh họa ranh giới giữa event nội bộ và hợp đồng bên ngoài. Hai event được publish trong cùng transaction với thay đổi đơn hàng, vì vậy transaction rollback sẽ không để lại một publication thành công cho thay đổi chưa commit khi cơ chế persistence được cấu hình đúng. Trong ứng dụng thực tế, hãy chọn nguồn định danh và thời điểm phát sinh phù hợp với nghiệp vụ; `eventId` được tạo khi xây dựng integration event và phải được giữ nguyên qua các lần retry của chính publication đó.
+This example illustrates the boundary between internal events and external contracts. Both events are published inside the same transaction as the order change, so a transaction rollback will not leave a successful publication for an uncommitted change when persistence is properly configured. In real applications, pick identifier sources and timestamps appropriate to the domain; `eventId` is generated when constructing the integration event and must remain unchanged across retries of that same publication.
 
-Event Publication Registry hỗ trợ theo dõi publication tới listener và phục hồi publication chưa hoàn tất khi persistence được cấu hình phù hợp. Cần phân biệt thời điểm listener externalization hoàn tất với thời điểm consumer cuối cùng hoàn thành nghiệp vụ: đó là hai chặng giao nhận riêng biệt.
+The Event Publication Registry supports tracking listener publications and recovering incomplete publications when persistence is appropriately configured. Distinguish when the externalization listener completes from when the final consumer finishes business processing: those are two separate delivery stages.
 
-## 6. Định tuyến theo thuộc tính và routing key
+## 6. Attribute-based routing and routing keys
 
-Loại event thường xác định destination logic, còn thuộc tính của event có thể được dùng để chọn partition hoặc routing key. Ví dụ, mọi event liên quan tới cùng một đơn hàng có thể dùng `orderId` làm partition key để broker giữ chúng trong cùng partition. Việc này hỗ trợ thứ tự trong phạm vi key nếu broker và consumer được cấu hình tương ứng.
+Event type usually determines the logical destination, while attributes of the event can be used to choose a partition or routing key. For instance, all events related to the same order can use `orderId` as the partition key so the broker keeps them in the same partition. This supports per-key ordering when the broker and consumers are configured accordingly.
 
-Không nên tạo destination mới cho từng entity hoặc từng người dùng nếu không có nhu cầu vận hành rõ ràng. Cách làm đó có thể tạo quá nhiều topic hoặc queue, khiến quản lý subscription, retention và quyền truy cập phức tạp.
+Avoid creating a new destination per entity or per user unless there is a clear operational need. Doing so can proliferate topics or queues, complicating subscription management, retention, and access control.
 
-Phân biệt ba quyết định:
+Distinguish three decisions:
 
-- **Event type:** sự kiện thuộc hợp đồng nào, ví dụ `OrderConfirmed`.
-- **Destination:** hệ thống nhận thông điệp từ kênh nào, ví dụ destination dành cho order events.
-- **Routing/partition key:** thông điệp được định tuyến hoặc phân vùng theo khóa nào, ví dụ `orderId`.
+- **Event type:** which contract the event belongs to, e.g., `OrderConfirmed`.
+- **Destination:** which channel receiving systems consume messages from, e.g., the destination for order events.
+- **Routing/partition key:** which key routes or partitions the message, e.g., `orderId`.
 
-Khả năng dùng routing key, partition key hay biểu thức target phụ thuộc vào broker và integration adapter. Hãy cấu hình theo cơ chế được adapter hỗ trợ; không giả định mọi integration xử lý target giống nhau.
+Support for routing keys, partition keys, or target expressions depends on the broker and integration adapter. Configure according to what the adapter supports; do not assume every integration treats targets identically.
 
-## 7. Tránh định tuyến mơ hồ và xử lý trùng
+## 7. Avoiding ambiguous routing and duplicate handling
 
-Định tuyến rõ ràng cần một số quy ước:
+Clear routing relies on several conventions:
 
-- Một event type đại diện cho một sự thật nghiệp vụ cụ thể.
-- Listener chỉ đăng ký kiểu event mà nó thực sự có trách nhiệm xử lý.
-- Không để nhiều listener cùng thực hiện một side effect giống nhau nếu chưa có cơ chế phối hợp.
-- Tách integration event khỏi object nội bộ khi hợp đồng bên ngoài cần ổn định.
-- Đặt tên target và destination theo miền nghiệp vụ, có quy ước nhất quán giữa các module.
+- One event type represents one concrete business fact.
+- Listeners only subscribe to event types they are genuinely responsible for handling.
+- Do not let multiple listeners perform the same side effect without a coordination mechanism.
+- Separate integration events from internal objects when external contracts need stability.
+- Name targets and destinations after the business domain with consistent conventions across modules.
 
-Một event có thể được giao nhiều lần do retry hoặc sự cố giữa lúc gửi và lúc ghi nhận hoàn tất. Listener và consumer cần idempotent. Có thể dùng `eventId` để lưu dấu event đã xử lý trong cùng transaction với thay đổi nghiệp vụ; khi nhận lại cùng ID, consumer không áp dụng side effect lần thứ hai.
+An event can be delivered more than once due to retries or failures between sending and marking completion. Listeners and consumers must be idempotent. You can use `eventId` to record processed events in the same transaction as business changes; when receiving the same ID again, the consumer skips applying the side effect a second time.
 
-Nếu thứ tự event quan trọng, hãy dùng khóa phân vùng ổn định và kiểm tra version hoặc sequence của aggregate ở consumer. Định tuyến đúng destination không tự bảo đảm thứ tự xử lý hay giao đúng một lần.
+If event ordering matters, use a stable partitioning key and validate aggregate versions or sequences at the consumer. Routing to the right destination alone does not guarantee processing order or once-only delivery.
 
-## 8. Kiểm thử định tuyến
+## 8. Testing routing
 
-Kiểm thử nên chứng minh rằng event tới đúng nhóm listener và không kích hoạt nhầm luồng:
+Tests should prove that events reach the right set of listeners and do not trigger unintended flows:
 
-1. Publish `OrderConfirmed` và xác minh các listener có trách nhiệm với đơn hàng được gọi.
-2. Publish `PaymentCaptured` và xác minh listener chỉ dành cho thanh toán được gọi.
-3. Xác minh một event có nhiều listener được xử lý bởi tất cả listener dự kiến.
-4. Xác minh event type không liên quan không làm phát sinh side effect.
-5. Kiểm tra application event được ánh xạ sang đúng integration event và target.
-6. Kiểm tra retry, event trùng, lỗi broker và khả năng phục hồi publication.
+1. Publish `OrderConfirmed` and verify listeners responsible for orders are invoked.
+2. Publish `PaymentCaptured` and verify only payment-specific listeners are invoked.
+3. Verify an event with multiple listeners is processed by all expected listeners.
+4. Verify unrelated event types cause no side effects.
+5. Verify application events map to the right integration events and targets.
+6. Test retries, duplicate events, broker failures, and publication recovery.
 
-Với externalization, kiểm thử adapter hoặc broker test environment để xác minh target được ánh xạ tới destination đúng, payload được serialize đúng và consumer nhận được hợp đồng mong đợi. Kiểm thử unit của listener không thay thế được kiểm thử cấu hình tích hợp.
+For externalization, test the adapter or broker test environment to confirm targets map to the right destinations, payloads serialize properly, and consumers receive the expected contract. Unit testing listeners does not substitute for testing integration configuration.
 
-## 9. Quan sát định tuyến trong vận hành
+## 9. Observing routing in production
 
-Khi một event không tới đúng nơi, cần lần theo được toàn bộ đường đi. Ghi nhận event type, event ID, target, destination, correlation ID và thời điểm publish/gửi/nhận ở những nơi phù hợp. Tránh ghi toàn bộ payload nếu nó chứa dữ liệu nhạy cảm.
+When an event does not reach the right place, you need to trace its entire path. Record event type, event ID, target, destination, correlation ID, and publish/send/receive timestamps at appropriate points. Avoid logging full payloads if they contain sensitive data.
 
-Theo dõi số publication đang chờ, tuổi publication lâu nhất, lỗi theo listener hoặc target, số lần retry, độ trễ từ publish tới gửi và số thông điệp bị chuyển sang dead-letter. Nếu một target ngừng nhận message, các chỉ số này giúp xác định sự cố nằm ở publisher, publication tracking, adapter, broker hay consumer.
+Monitor pending publication counts, age of the oldest publication, errors per listener or target, retry counts, latency from publish to send, and counts of messages moved to dead-letter queues. If a target stops receiving messages, these metrics pinpoint whether the fault lies in the publisher, publication tracking, adapter, broker, or consumer.
 
-## Kết luận
+## Conclusion
 
-Định tuyến theo loại event bắt đầu từ việc thiết kế event type rõ nghĩa và để listener khai báo đúng kiểu mà nó xử lý. Khi đưa event ra ngoài ứng dụng, hãy tách application event khỏi integration event, gán target phù hợp và cấu hình adapter ánh xạ target tới destination. Kết hợp định tuyến rõ ràng với routing key hợp lý, transaction, publication tracking, retry, idempotency và quan sát sẽ giúp giao sự kiện đáng tin cậy khi hệ thống phát triển.
+Routing by event type starts with designing meaningful event types and letting listeners declare the exact types they process. When sending events outside the application, separate application events from integration events, assign clear targets, and configure adapters to map targets to destinations. Combining explicit routing with sound routing keys, transactions, publication tracking, retries, idempotency, and observability ensures reliable event delivery as the system evolves.

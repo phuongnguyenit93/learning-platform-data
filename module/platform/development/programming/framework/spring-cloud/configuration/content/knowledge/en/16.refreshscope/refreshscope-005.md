@@ -1,79 +1,79 @@
-# Đóng tài nguyên cũ khi bean được tạo lại
+# Closing Old Resources When a Bean Is Recreated
 
-Một bean thuộc **@RefreshScope** có thể được tạo lại sau khi cấu hình thay đổi. Nếu bean sở hữu connection pool, HTTP client, file handle, scheduler hoặc tài nguyên có vòng đời riêng, việc tạo target mới cần đi kèm việc giải phóng target cũ. Nếu không đóng tài nguyên, ứng dụng có thể tích lũy connection, thread, socket hoặc file handle qua nhiều lần refresh.
+A bean in **@RefreshScope** can be recreated after configuration changes. If the bean owns a connection pool, HTTP client, file handle, scheduler, or any resource with its own lifecycle, creating a new target must be accompanied by releasing the old target. Without closing resources, the application can accumulate connections, threads, sockets, or file handles across multiple refreshes.
 
-Spring Cloud RefreshScope quản lý cache target và gọi destruction callback đã đăng ký khi target bị loại khỏi scope. Vì vậy, bean cần khai báo rõ cách đóng tài nguyên mà nó sở hữu, chẳng hạn **@PreDestroy**, **DisposableBean.destroy()** hoặc destroy method của bean. RefreshScope không tự đoán cách đóng mọi tài nguyên được tạo bên trong object.
+Spring Cloud RefreshScope manages the target cache and invokes registered destruction callbacks when a target is evicted from the scope. Therefore, the bean must explicitly declare how to close the resources it owns—such as **@PreDestroy**, **DisposableBean.destroy()**, or a bean destroy method. RefreshScope cannot guess how to close every resource created inside an object.
 
-Bài học này giải thích vòng đời của target trong RefreshScope, cách khai báo callback đóng tài nguyên, cách tránh đóng nhầm hoặc đóng hai lần và những giới hạn cần tính đến khi refresh trong lúc ứng dụng đang xử lý request.
+This lesson explains the target lifecycle in RefreshScope, how to declare resource-closing callbacks, how to avoid accidental or double closing, and the limitations to account for when refreshing while the application is handling requests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả điều gì xảy ra với target cũ khi RefreshScope được làm mới.
-- Khai báo callback giải phóng tài nguyên bằng **@PreDestroy**, **DisposableBean** hoặc **@Bean(destroyMethod=...)**.
-- Thiết kế bean refresh-scoped sở hữu connection pool hoặc HTTP client có thể đóng đúng cách.
-- Phân biệt proxy còn tồn tại với target cũ đã bị hủy và target mới được tạo.
-- Xử lý an toàn khi có request đang sử dụng tài nguyên trong lúc refresh.
-- Kiểm thử số lần tạo, đóng và tái tạo tài nguyên để phát hiện rò rỉ.
+- Describe what happens to the old target when RefreshScope is refreshed.
+- Declare resource-release callbacks using **@PreDestroy**, **DisposableBean**, or **@Bean(destroyMethod=...)**.
+- Design refresh-scoped beans that own connection pools or HTTP clients capable of closing properly.
+- Distinguish the persistent proxy from the destroyed old target and the newly created target.
+- Safely handle requests currently using resources during a refresh.
+- Test creation, closing, and recreation counts to detect leaks.
 
-## 1. Vòng đời target trong RefreshScope
+## 1. Target Lifecycle in RefreshScope
 
-Bean có **@RefreshScope** được truy cập thông qua scoped proxy. Proxy là đối tượng mà các thành phần khác inject; target thực tế được tạo và lưu trong cache của scope khi cần sử dụng.
+A bean with **@RefreshScope** is accessed through a scoped proxy. The proxy is the object injected by other components; the actual target is created and stored in the scope's cache when needed.
 
-Khi Config Client nhận sự kiện refresh, RefreshScope loại target đang được cache khỏi scope. Trong quá trình loại bỏ, scope gọi destruction callback đã đăng ký cho target. Lần gọi tiếp theo qua proxy sẽ tạo một target mới và lưu target mới vào cache.
+When Config Client receives a refresh event, RefreshScope evicts the cached target from the scope. During eviction, the scope invokes the destruction callback registered for the target. The next call through the proxy creates a new target and stores it in the cache.
 
 ~~~mermaid
 sequenceDiagram
-    participant Caller as Bean tiêu thụ
+    participant Caller as Consuming bean
     participant Proxy as Refresh-scope proxy
     participant Scope as RefreshScope
-    participant Old as Target cũ
-    participant New as Target mới
+    participant Old as Old target
+    participant New as New target
 
-    Caller->>Proxy: Gọi phương thức
-    Proxy->>Scope: Lấy target hiện tại
-    Scope-->>Proxy: Target cũ
-    Proxy->>Old: Thực thi
-    Note over Scope,Old: Target cũ đang nằm trong cache
+    Caller->>Proxy: Invoke method
+    Proxy->>Scope: Get current target
+    Scope-->>Proxy: Old target
+    Proxy->>Old: Execute
+    Note over Scope,Old: Old target is in cache
 
-    Note over Scope,Old: RefreshScope được refresh
-    Scope->>Scope: Loại wrapper của target cũ khỏi cache
-    Scope->>Old: Gọi destruction callback
-    Old->>Old: Đóng tài nguyên đang sở hữu
+    Note over Scope,Old: RefreshScope is refreshed
+    Scope->>Scope: Evict old target wrapper from cache
+    Scope->>Old: Invoke destruction callback
+    Old->>Old: Close owned resources
 
-    Caller->>Proxy: Gọi phương thức lần tiếp theo
-    Proxy->>Scope: Lấy target hiện tại
-    Scope->>New: Tạo target mới
-    New->>New: Khởi tạo tài nguyên mới
-    Scope-->>Proxy: Target mới
-    Proxy->>New: Thực thi
+    Caller->>Proxy: Invoke method next time
+    Proxy->>Scope: Get current target
+    Scope->>New: Create new target
+    New->>New: Initialize new resources
+    Scope-->>Proxy: New target
+    Proxy->>New: Execute
 ~~~
 
-Có ba đối tượng cần phân biệt:
+There are three objects to distinguish:
 
-- **Scoped proxy:** thường vẫn là cùng một object được các bean khác giữ qua dependency injection.
-- **Target cũ:** object đã được tạo trước refresh; khi bị loại khỏi cache, destruction callback của nó được gọi.
-- **Target mới:** được tạo khi có lời gọi tiếp theo qua proxy; constructor và quá trình inject cấu hình chạy lại.
+- **Scoped proxy:** typically remains the same object held by other beans via dependency injection.
+- **Old target:** the object created before refresh; when evicted from cache, its destruction callback is invoked.
+- **New target:** created on the next call through the proxy; the constructor and configuration injection run again.
 
-RefreshScope không nhất thiết tạo target mới ngay trong lúc nhận refresh event. Việc tạo mới thường diễn ra lazy ở lần truy cập tiếp theo. Vì vậy, lỗi cấu hình hoặc lỗi mở tài nguyên có thể chỉ xuất hiện khi ứng dụng gọi bean sau refresh.
+RefreshScope does not necessarily create the new target immediately upon receiving a refresh event. Recreation typically occurs lazily on the next access. Consequently, configuration errors or resource-opening failures may only appear when the application calls the bean after refresh.
 
-## 2. RefreshScope gọi destruction callback như thế nào?
+## 2. How Does RefreshScope Invoke Destruction Callbacks?
 
-Spring quản lý vòng đời bean thông qua các callback hủy. Khi bean được tạo bởi Spring và scope loại bean đó khỏi cache, callback đã đăng ký sẽ được thực thi.
+Spring manages bean lifecycles through destruction callbacks. When a bean is created by Spring and the scope evicts that bean from cache, the registered callback is executed.
 
-Các cách khai báo phổ biến:
+Common declaration mechanisms:
 
-| Cơ chế | Cách dùng | Khi phù hợp |
+| Mechanism | Usage | When Appropriate |
 |---|---|---|
-| **@PreDestroy** | Đánh dấu phương thức đóng tài nguyên trên bean | Bean cần gom nhiều thao tác dọn dẹp |
-| **DisposableBean** | Implement phương thức **destroy()** | Bean cần tham gia rõ ràng vào lifecycle contract của Spring |
-| **@Bean(destroyMethod="close")** | Chỉ định phương thức đóng trên object được tạo bởi factory method | Bean trả về resource có phương thức close/shutdown |
-| **AutoCloseable / Closeable** | Dùng cùng destroy callback hoặc destroy method được cấu hình | Tài nguyên có API đóng chuẩn của Java |
+| **@PreDestroy** | Annotate a resource-closing method on the bean | Bean needs to group multiple cleanup steps |
+| **DisposableBean** | Implement the **destroy()** method | Bean needs to participate explicitly in Spring's lifecycle contract |
+| **@Bean(destroyMethod="close")** | Specify the close method on the object produced by a factory method | Bean returns a resource with a close/shutdown method |
+| **AutoCloseable / Closeable** | Used alongside a destroy callback or configured destroy method | Resource has a standard Java closing API |
 
-Spring gọi callback đã đăng ký khi target bị scope hủy. Không cần tự gọi phương thức đóng từ controller hoặc từ bean tiêu thụ.
+Spring invokes the registered callback when the scope destroys the target. There is no need to manually call the close method from a controller or consuming bean.
 
-### Dùng @PreDestroy
+### Using @PreDestroy
 
-Với Spring Boot 3 và Spring Framework 6, dùng **jakarta.annotation.PreDestroy**. Ví dụ bean sở hữu một HTTP client có thể đóng:
+With Spring Boot 3 and Spring Framework 6, use **jakarta.annotation.PreDestroy**. Example of a bean owning a closeable HTTP client:
 
 ~~~java
 import java.io.IOException;
@@ -115,15 +115,15 @@ public class PartnerApiClient {
 }
 ~~~
 
-Khi target cũ bị loại khỏi RefreshScope, Spring gọi **closeResources()**. Phương thức đóng HTTP client do target sở hữu. Khi target mới được tạo, constructor mở một HTTP client mới với cấu hình hiện tại.
+When the old target is evicted from RefreshScope, Spring calls **closeResources()**. The method closes the HTTP client owned by the target. When the new target is created, the constructor opens a new HTTP client with the current configuration.
 
-Ví dụ rút gọn này minh họa ownership và lifecycle. Trong ứng dụng thực tế, nên giữ HTTP client ở phạm vi bean, cung cấp các phương thức nghiệp vụ cần thiết và tránh trả resource nội bộ ra ngoài nếu caller có thể giữ lại reference sau refresh.
+This simplified example illustrates ownership and lifecycle. In real applications, keep the HTTP client scoped inside the bean, expose only the required business methods, and avoid returning internal resources if callers could retain references across a refresh.
 
-Với Spring Boot 2.x, dự án cũ có thể dùng **javax.annotation.PreDestroy** tùy phiên bản dependency. Không trộn namespace javax và jakarta trong cùng một ứng dụng; dùng annotation phù hợp với phiên bản Spring Framework.
+With Spring Boot 2.x, older projects may use **javax.annotation.PreDestroy** depending on dependency versions. Do not mix javax and jakarta namespaces in the same application; use the annotation matching your Spring Framework version.
 
-### Implement DisposableBean
+### Implementing DisposableBean
 
-Có thể khai báo callback bằng interface của Spring:
+You can declare the callback using Spring's interface:
 
 ~~~java
 import org.springframework.beans.factory.DisposableBean;
@@ -147,11 +147,11 @@ public class ManagedWorker implements DisposableBean {
 }
 ~~~
 
-Spring gọi **destroy()** khi target bị hủy. Cách này rõ ràng nhưng gắn lớp trực tiếp với Spring API. Nếu muốn lớp nghiệp vụ ít phụ thuộc Spring hơn, có thể dùng **@PreDestroy** hoặc khai báo destroy method ở cấu hình bean.
+Spring calls **destroy()** when the target is destroyed. This approach is explicit, though it couples the class directly to the Spring API. If you want business classes to depend less on Spring, use **@PreDestroy** or declare a destroy method in bean configuration.
 
-### Dùng @Bean(destroyMethod="close")
+### Using @Bean(destroyMethod="close")
 
-Với tài nguyên được tạo trong một phương thức **@Bean**, khai báo destroy method rõ ràng:
+For resources created in a **@Bean** method, explicitly declare the destroy method:
 
 ~~~java
 import com.zaxxer.hikari.HikariConfig;
@@ -181,82 +181,82 @@ public class ReportingDataSourceConfiguration {
 }
 ~~~
 
-Khi target DataSource cũ bị hủy, Spring gọi **close()** trên HikariDataSource để đóng pool. Target mới được tạo ở lần truy cập tiếp theo và mở pool mới với thông tin cấu hình mới.
+When the old DataSource target is destroyed, Spring invokes **close()** on HikariDataSource to shut down the pool. The new target is created on the next access and opens a new pool with the new configuration details.
 
-Chỉ dùng một cơ chế destroy phù hợp cho mỗi resource. Nếu vừa tự đóng trong **@PreDestroy**, vừa cấu hình destroy method gọi cùng thao tác, cần bảo đảm không phát sinh đóng lặp hoặc thiết kế phương thức đóng có tính idempotent.
+Use only one appropriate destroy mechanism per resource. If you both close manually in **@PreDestroy** and configure a destroy method that performs the same action, ensure duplicate closes do not occur or design the close method to be idempotent.
 
-## 3. Bean phải sở hữu tài nguyên mà nó đóng
+## 3. A Bean Must Own the Resources It Closes
 
-Nguyên tắc quan trọng là đóng đúng tài nguyên do target sở hữu. Không đóng một resource chỉ vì bean có reference đến nó.
+A critical principle is closing only the resources owned by the target. Do not close a resource merely because the bean holds a reference to it.
 
-Ví dụ:
+Examples:
 
-- Bean tự tạo HTTP client trong constructor thì bean có trách nhiệm đóng client đó.
-- Bean nhận một client dùng chung từ một singleton khác thì thường không được tự đóng client dùng chung.
-- Bean nhận một pool được quản lý bởi container hoặc một bean khác thì cần xác định rõ owner trước khi khai báo destroy callback.
-- Resource tạo bằng **new** bên ngoài Spring và không được đăng ký lifecycle sẽ không tự nhận callback của RefreshScope.
+- A bean that creates an HTTP client in its constructor is responsible for closing that client.
+- A bean that receives a shared client from another singleton generally must not close the shared client itself.
+- A bean that receives a pool managed by the container or another bean must clearly establish ownership before declaring a destroy callback.
+- Resources created with **new** outside Spring and not registered with a lifecycle do not automatically receive RefreshScope callbacks.
 
-Nếu nhiều bean cùng giữ một resource, cần có một owner duy nhất hoặc một cơ chế chia sẻ có quản lý vòng đời. Nếu mỗi bean tự gọi close trên cùng object, một lần refresh có thể làm hỏng tài nguyên mà bean khác vẫn đang sử dụng.
+If multiple beans share a resource, establish a single owner or a lifecycle-managed sharing mechanism. If every bean calls close on the same object, a single refresh can break a resource that other beans are still using.
 
-Một cách phân định ownership:
+One way to define ownership:
 
-| Resource | Owner phù hợp | Hành động khi target bị hủy |
+| Resource | Appropriate Owner | Action When Target Is Destroyed |
 |---|---|---|
-| HTTP client được tạo trong target | Target đó | Đóng client |
-| Hikari connection pool do target tạo | Target đó | Đóng pool |
-| Executor service do target tạo | Target đó | Dừng nhận task mới và shutdown theo chính sách |
-| File handle do target mở | Target đó | Flush dữ liệu cần thiết rồi đóng file |
-| Shared Redis connection do singleton quản lý | Singleton sở hữu connection | Target tiêu thụ không tự đóng |
-| Client được inject từ bean khác | Bean tạo và quản lý client | Chỉ giải phóng nếu hợp đồng ownership quy định rõ |
+| HTTP client created inside target | That target | Close the client |
+| Hikari connection pool created by target | That target | Close the pool |
+| Executor service created by target | That target | Stop accepting new tasks and shut down per policy |
+| File handle opened by target | That target | Flush required data then close file |
+| Shared Redis connection managed by singleton | Singleton owning the connection | Consuming target does not close it |
+| Client injected from another bean | Bean creating and managing the client | Release only if explicitly defined by the ownership contract |
 
-Không dùng garbage collection làm cơ chế giải phóng connection, socket, file hoặc thread. Garbage collection không thay thế callback đóng tài nguyên và thời điểm chạy không được bảo đảm.
+Do not rely on garbage collection as a mechanism to release connections, sockets, files, or threads. Garbage collection does not replace resource-closing callbacks and its timing is not guaranteed.
 
-## 4. Hủy target cũ và tạo target mới
+## 4. Destroying the Old Target and Creating the New Target
 
-Với một target refresh-scoped, trình tự thường là:
+For a refresh-scoped target, the typical sequence is:
 
-1. Client nhận refresh event.
-2. RefreshScope tìm target đang cache.
-3. Scope loại wrapper của target cũ khỏi cache.
-4. Scope gọi destruction callback của target cũ.
-5. Target cũ giải phóng tài nguyên.
-6. Khi proxy được gọi tiếp, scope tạo target mới.
-7. Constructor và dependency injection của target mới chạy với Environment hiện tại.
-8. Target mới mở tài nguyên mới và được lưu trong cache.
+1. Client receives a refresh event.
+2. RefreshScope locates the cached target.
+3. Scope evicts the old target's wrapper from cache.
+4. Scope invokes the old target's destruction callback.
+5. Old target releases its resources.
+6. When the proxy is called next, the scope creates a new target.
+7. Constructor and dependency injection of the new target run with the current Environment.
+8. New target opens new resources and is stored in cache.
 
-Điều này có nghĩa refresh không phải thao tác thay đổi field bên trong object cũ. Target cũ được hủy theo lifecycle; lần truy cập tiếp theo qua proxy sẽ tạo target mới. Trong luồng tuần tự, callback đóng target cũ được thực hiện trong lúc scope hủy target. Nếu có request đồng thời, không nên giả định việc đóng resource cũ và khởi tạo resource mới luôn tách biệt hoàn toàn về thời gian; hãy thiết kế và kiểm thử chính sách drain/synchronization theo loại tài nguyên.
+This means refresh is not an operation that mutates fields inside the old object. The old target is destroyed according to lifecycle; the next access through the proxy creates a new target. In a sequential flow, closing the old target happens while the scope destroys the target. Under concurrent requests, do not assume closing old resources and initializing new ones are completely separated in time; design and test drain/synchronization policies per resource type.
 
-Nếu constructor của target mới thất bại, ví dụ URL sai, credentials không hợp lệ hoặc pool không kết nối được, lỗi xuất hiện khi target mới được yêu cầu. Không nên giả định refresh endpoint đã trả thành công đồng nghĩa tài nguyên mới đã mở thành công. Hãy có health check hoặc kiểm tra chủ động sau refresh để xác nhận target mới hoạt động.
+If the new target's constructor fails—such as invalid URL, bad credentials, or an unreachable pool—the error surfaces when the new target is requested. Do not assume that a successful refresh endpoint response means new resources opened successfully. Implement health checks or proactive post-refresh verification to confirm the new target works.
 
-## 5. Xử lý request đang dùng target cũ
+## 5. Handling Requests Currently Using the Old Target
 
-RefreshScope quản lý việc loại target khỏi cache và gọi destruction callback. Nó không thay thế một giao thức drain request chung cho mọi loại tài nguyên.
+RefreshScope manages evicting targets from cache and invoking destruction callbacks. It does not replace a general request-draining protocol for every resource type.
 
-Nếu một request đang sử dụng HTTP client, connection hoặc stream trong lúc target bị hủy, việc đóng resource có thể làm thao tác đó thất bại. Mức độ ảnh hưởng phụ thuộc resource, thư viện và cách ứng dụng đồng bộ việc sử dụng.
+If a request is actively using an HTTP client, connection, or stream when the target is destroyed, closing the resource can cause that operation to fail. The impact depends on the resource, library, and how the application synchronizes usage.
 
-Với tác vụ ngắn, có thể chấp nhận một cửa sổ gián đoạn nhỏ nếu hệ thống có retry an toàn. Với tác vụ dài, transaction hoặc stream, cần thiết kế thêm:
+For short operations, a brief disruption window may be acceptable if the system has safe retries. For long-running tasks, transactions, or streams, additional design is needed:
 
-- Ngừng nhận tác vụ mới trước khi đóng resource nếu nghiệp vụ yêu cầu.
-- Chờ các tác vụ đang chạy hoàn tất bằng cơ chế drain hoặc giới hạn thời gian.
-- Dùng timeout cho quá trình shutdown để tránh treo vô hạn.
-- Đảm bảo close có thể gọi lặp mà không làm hỏng trạng thái.
-- Phân biệt lỗi do refresh với lỗi nghiệp vụ và chỉ retry thao tác có tính an toàn.
-- Kiểm thử refresh đồng thời với request thật, transaction và tải cao.
+- Stop accepting new tasks before closing resources if business rules require it.
+- Wait for running tasks to complete via draining or bounded time limits.
+- Use shutdown timeouts to avoid hanging indefinitely.
+- Ensure close can be called repeatedly without corrupting state.
+- Distinguish refresh-induced errors from business errors and retry only safe operations.
+- Test refresh concurrently with real requests, transactions, and high load.
 
-Không giữ lock toàn cục quanh mọi request chỉ để tránh refresh. Hãy chọn cơ chế đồng bộ phù hợp với resource và yêu cầu độ sẵn sàng. Nếu thư viện connection pool đã hỗ trợ đóng mềm hoặc chờ connection đang dùng, hãy dùng đúng tính năng và kiểm tra timeout của nó.
+Do not hold a global lock around every request just to avoid refresh. Choose synchronization appropriate for the resource and availability requirements. If a connection pool library already supports graceful shutdown or waiting for active connections, use that feature and check its timeouts.
 
-## 6. Thiết kế phương thức close an toàn
+## 6. Designing Safe Close Methods
 
-Phương thức đóng tài nguyên nên có các đặc điểm:
+A resource-closing method should have the following characteristics:
 
-1. **Có thể gọi lặp an toàn:** nếu callback hoặc quá trình shutdown được kích hoạt nhiều lần, lần gọi sau không làm hỏng ứng dụng.
-2. **Có giới hạn thời gian:** không để shutdown chờ vô hạn khi resource không phản hồi.
-3. **Đóng theo thứ tự phụ thuộc:** đóng các thành phần sử dụng resource trước, rồi đóng resource nền tảng.
-4. **Giữ lại lỗi cần thiết:** ghi nhận lỗi đóng để vận hành điều tra, nhưng không ghi credentials hoặc payload nhạy cảm.
-5. **Không tạo tài nguyên mới:** destruction callback chỉ dọn dẹp resource cũ, không khởi tạo lại target.
-6. **Không đóng resource không thuộc ownership:** tránh đóng shared dependency do bean khác quản lý.
+1. **Idempotent (safe to call repeatedly):** if the callback or shutdown runs multiple times, subsequent calls do not break the application.
+2. **Time-bounded:** never let shutdown wait indefinitely when a resource stops responding.
+3. **Close in dependency order:** close components using the resource first, then close the underlying resource.
+4. **Preserve necessary errors:** log closing errors for operational investigation, without logging credentials or sensitive payloads.
+5. **Do not create new resources:** destruction callbacks only clean up old resources; they do not reinitialize targets.
+6. **Do not close unowned resources:** avoid closing shared dependencies managed by another bean.
 
-Ví dụ với một bean quản lý nhiều tài nguyên:
+Example with a bean managing multiple resources:
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -280,7 +280,7 @@ public class ReportEngine {
         executor.generate();
     }
 
-    // Getter này chỉ phục vụ ví dụ truy cập resource không an toàn bên dưới.
+    // This getter is solely for the unsafe resource access example below.
     public ReportFileStore fileStore() {
         return fileStore;
     }
@@ -296,13 +296,13 @@ public class ReportEngine {
 }
 ~~~
 
-Ví dụ giả định **ReportExecutor** sử dụng **ReportFileStore**, vì vậy executor được dừng trước rồi file store mới được đóng. Trong mã thực tế, cần xử lý exception riêng cho từng bước để lỗi ở bước đầu không ngăn bước sau được dọn dẹp. Nếu executor có thể không dừng trong thời gian giới hạn, cần có chính sách timeout và báo lỗi phù hợp.
+This example assumes **ReportExecutor** uses **ReportFileStore**, so the executor is stopped first and then the file store is closed. In production code, handle exceptions per step so an error in the first step does not prevent cleaning up subsequent steps. If the executor might not stop within the time limit, establish an appropriate timeout and error-reporting policy.
 
-## 7. Tránh giữ resource cũ bên ngoài proxy
+## 7. Avoid Holding Old Resources Outside the Proxy
 
-Một bean singleton có thể inject scoped proxy và gọi nó mỗi lần cần resource. Nhưng nếu nó lấy resource nội bộ từ target rồi lưu vào field, reference đó có thể trỏ đến resource đã bị đóng sau refresh.
+A singleton bean can inject a scoped proxy and call it whenever a resource is needed. However, if it extracts an internal resource from the target and saves it into a field, that reference can point to a closed resource after a refresh.
 
-Ví dụ không an toàn dưới đây cố ý expose resource nội bộ để cho thấy caller có thể giữ reference đã bị đóng. Không thiết kế getter này trong API production:
+The unsafe example below intentionally exposes an internal resource to show how callers can retain a closed reference. Do not design such a getter in production APIs:
 
 ~~~java
 @Component
@@ -320,9 +320,9 @@ public class ReportService {
 }
 ~~~
 
-Nếu **ReportEngine** là refresh-scoped và **fileStore** là resource do target tạo, **ReportService** đã giữ trực tiếp resource của target cũ. Khi scope hủy target, file store bị đóng nhưng ReportService vẫn giữ reference cũ.
+If **ReportEngine** is refresh-scoped and **fileStore** is a resource created by the target, **ReportService** directly captured the old target's resource. When the scope destroys the target, the file store is closed while ReportService still holds the old reference.
 
-Thiết kế tốt hơn là giữ proxy và gọi phương thức nghiệp vụ qua proxy:
+A better design is keeping the proxy and invoking business methods through the proxy:
 
 ~~~java
 @Component
@@ -340,30 +340,30 @@ public class ReportService {
 }
 ~~~
 
-Như vậy, mỗi lần gọi đi qua proxy để lấy target hiện tại. Không expose resource nội bộ nếu caller không cần quyền sở hữu hoặc quyền đóng resource đó.
+This way, each call goes through the proxy to reach the current target. Do not expose internal resources unless callers need ownership or permission to close them.
 
-## 8. Refresh qua Actuator và Spring Cloud Bus
+## 8. Refresh via Actuator and Spring Cloud Bus
 
-Khi endpoint **POST /actuator/refresh** được gọi trên Config Client, client nạp lại cấu hình và làm mới các bean thuộc RefreshScope. Destruction callback của từng target bị loại khỏi scope được gọi trên instance đó.
+When **POST /actuator/refresh** is called on a Config Client, the client reloads configuration and refreshes RefreshScope beans. Destruction callbacks for each evicted target are invoked on that instance.
 
-Với nhiều instance, Spring Cloud Bus có thể phân phối refresh event đến các client. Mỗi instance nhận event sẽ làm mới scope cục bộ và đóng các target cũ mà nó đang quản lý. Vì event có thể đến các instance ở thời điểm khác nhau, quá trình đóng tài nguyên cũng diễn ra phân tán, không phải một thao tác nguyên tử trên toàn cụm.
+With multiple instances, Spring Cloud Bus can distribute refresh events to clients. Each instance receiving the event refreshes its local scope and closes old targets it manages. Because events may reach instances at different times, resource closing also occurs in a distributed manner, not as a cluster-wide atomic operation.
 
-Trình tự vận hành nên có:
+Recommended operational sequence:
 
-1. Xác nhận Config Server đã trả revision cấu hình mới.
-2. Phát refresh event đến client hoặc qua Bus.
-3. Theo dõi từng instance đã nhận event và hoàn tất callback đóng.
-4. Gửi request kiểm tra để buộc target mới được tạo nếu cần.
-5. Xác nhận target mới mở resource thành công và health check đạt.
-6. Theo dõi số connection, thread, file handle và lỗi request sau refresh.
+1. Confirm Config Server serves the new configuration revision.
+2. Send the refresh event to the client or via Bus.
+3. Monitor each instance receiving the event and completing close callbacks.
+4. Send a probe request to force creation of the new target if needed.
+5. Confirm the new target opens resources successfully and health checks pass.
+6. Monitor connection counts, threads, file handles, and request errors after refresh.
 
-Endpoint refresh và bus refresh cần được expose có chọn lọc, xác thực và phân quyền. Không mở endpoint quản trị công khai.
+Refresh and bus-refresh endpoints should be selectively exposed, authenticated, and authorized. Never open management endpoints publicly.
 
-## 9. Kiểm thử việc đóng và tạo lại tài nguyên
+## 9. Testing Resource Closing and Recreation
 
-Không chỉ kiểm tra giá trị cấu hình sau refresh. Cần chứng minh resource cũ đã được đóng và resource mới đã được tạo.
+Do not check only configuration values after refresh. You must prove the old resource was closed and the new resource was created.
 
-Có thể dùng một resource giả trong unit hoặc integration test để đếm số lần mở và đóng:
+You can use a fake resource in unit or integration tests to count opens and closes:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -391,62 +391,61 @@ public final class TrackedResource implements AutoCloseable {
 }
 ~~~
 
-Trong test, tạo bean refresh-scoped sở hữu **TrackedResource** và đăng ký callback đóng. Kịch bản kiểm tra:
+In tests, create a refresh-scoped bean owning **TrackedResource** and register a close callback. Test scenario:
 
-| Bước | Điều cần xác minh |
+| Step | What to Verify |
 |---|---|
-| Lần gọi đầu tiên qua proxy | Target thứ nhất được tạo, resource thứ nhất mở |
-| Gọi refresh scope | Callback target thứ nhất chạy, resource thứ nhất đóng đúng một lần |
-| Gọi proxy lần tiếp theo | Target thứ hai được tạo, resource thứ hai mở |
-| Refresh lần nữa | Resource thứ hai đóng đúng một lần |
-| Đóng ApplicationContext | Target đang tồn tại được cleanup khi context shutdown |
+| First call through proxy | First target is created, first resource opens |
+| Trigger refresh scope | First target's callback runs, first resource closes exactly once |
+| Next call to proxy | Second target is created, second resource opens |
+| Refresh again | Second resource closes exactly once |
+| Close ApplicationContext | Active target is cleaned up on context shutdown |
 
-Đảm bảo test phân biệt số lần target được tạo và số lần resource được đóng. Nếu test chỉ kiểm tra constructor chạy lại mà không kiểm tra close, nó không phát hiện được resource leak.
+Ensure tests distinguish how many times targets are created from how many times resources are closed. If a test only checks that the constructor re-runs without checking close, it will miss resource leaks.
 
-Với connection pool hoặc HTTP client thật, nên có integration test kiểm tra metric connection, thread và khả năng request tiếp tục hoạt động sau refresh. Kiểm thử thêm trường hợp target mới không khởi tạo được và trường hợp refresh xảy ra khi request đang chạy.
+For real connection pools or HTTP clients, write integration tests verifying connection metrics, threads, and that requests continue working after refresh. Also test cases where the new target fails to initialize and where refresh occurs during active requests.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 |---|---|---|
-| Số connection hoặc thread tăng sau nhiều lần refresh | Target cũ không có destruction callback đóng resource | Thêm **@PreDestroy**, **destroy()** hoặc destroy method |
-| Callback không được gọi | Resource không thuộc bean do Spring quản lý hoặc target không được tạo trong scope | Kiểm tra bean definition và cách tạo resource |
-| Resource bị đóng hai lần | Nhiều callback cùng gọi close trên một resource | Chọn một cơ chế destroy hoặc làm close idempotent |
-| Request đang chạy lỗi ngay khi refresh | Target cũ bị đóng trong lúc request còn sử dụng resource | Thiết kế drain, timeout và retry an toàn |
-| Target mới tạo nhưng request lỗi | Constructor hoặc mở resource thất bại | Kiểm tra cấu hình mới, credentials, endpoint và health |
-| Singleton vẫn dùng resource cũ | Caller giữ trực tiếp resource thay vì gọi qua scoped proxy | Giữ proxy và không copy resource nội bộ ra ngoài |
-| Đóng resource dùng chung làm bean khác lỗi | Ownership không rõ ràng | Chỉ owner đóng resource; thống nhất lifecycle contract |
-| Refresh endpoint thành công nhưng resource mới chưa mở | Target được tạo lazy ở lần truy cập sau | Thực hiện smoke test qua proxy sau refresh |
+| Connections or threads grow across refreshes | Old target lacks a destruction callback to close resources | Add **@PreDestroy**, **destroy()**, or a destroy method |
+| Callback is not invoked | Resource is not in a Spring-managed bean or target was not created in scope | Check bean definition and resource creation |
+| Resource is closed twice | Multiple callbacks call close on the same resource | Pick one destroy mechanism or make close idempotent |
+| In-flight requests fail immediately on refresh | Old target is closed while requests are still using the resource | Design drain, timeouts, and safe retries |
+| New target is created, but requests fail | Constructor or resource opening failed | Check new configuration, credentials, endpoint, and health |
+| Singleton still uses old resource | Caller held the resource directly instead of calling via scoped proxy | Keep the proxy and do not copy internal resources outward |
+| Closing shared resource breaks another bean | Ownership is unclear | Only the owner closes the resource; align on a lifecycle contract |
+| Refresh endpoint succeeds, yet new resource is not open | Target is lazily created on next access | Perform a smoke test through the proxy after refresh |
 
-## 11. Checklist trước khi đưa RefreshScope vào production
+## 11. Checklist Before Using RefreshScope in Production
 
-- Xác định resource nào do target sở hữu và resource nào được chia sẻ.
-- Mỗi resource do target tạo có một đường đóng rõ ràng.
-- Callback đóng được gọi khi target bị loại khỏi RefreshScope.
-- Phương thức close có thể gọi lặp và có timeout phù hợp.
-- Không để bean khác giữ reference trực tiếp đến resource của target cũ.
-- Có chính sách cho request, transaction hoặc stream đang chạy trong lúc refresh.
-- Kiểm tra target mới tạo và mở resource thành công sau refresh.
-- Theo dõi số connection, thread, socket và file handle qua nhiều lần refresh.
-- Thử rollback khi cấu hình mới khiến target mới không khởi tạo được.
-- Bảo vệ endpoint refresh và refresh qua Bus.
+- Identify which resources are owned by the target and which are shared.
+- Every resource created by the target has a clear closing path.
+- Close callbacks are invoked when the target is evicted from RefreshScope.
+- Close methods are idempotent and have appropriate timeouts.
+- Do not allow other beans to hold direct references to old target resources.
+- Have a policy for requests, transactions, or streams active during refresh.
+- Verify the new target is created and opens resources successfully after refresh.
+- Monitor connections, threads, sockets, and file handles across multiple refreshes.
+- Test rollback when new configuration prevents the new target from initializing.
+- Secure the refresh endpoint and Bus refresh.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Khi RefreshScope loại một target khỏi cache, điều gì xảy ra với destruction callback của target đó?
-2. **@PreDestroy** khác gì với **DisposableBean.destroy()** và **@Bean(destroyMethod="close")**?
-3. Vì sao RefreshScope không tự biết cách đóng mọi connection, socket hoặc executor được tạo trong bean?
-4. Vì sao bean tiêu thụ nên giữ scoped proxy thay vì giữ trực tiếp resource nội bộ của target?
-5. Điều gì có thể xảy ra nếu refresh đóng connection pool trong lúc request đang sử dụng connection?
-6. Vì sao close nên có tính idempotent và timeout?
-7. Làm thế nào kiểm thử chứng minh mỗi resource cũ đã được đóng đúng một lần?
-8. Vì sao refresh event qua Bus không làm quá trình đóng resource trên toàn cụm trở thành nguyên tử?
+1. When RefreshScope evicts a target from cache, what happens to that target's destruction callback?
+2. How does **@PreDestroy** differ from **DisposableBean.destroy()** and **@Bean(destroyMethod="close")**?
+3. Why doesn't RefreshScope automatically know how to close every connection, socket, or executor created inside a bean?
+4. Why should a consuming bean hold the scoped proxy instead of directly holding the target's internal resource?
+5. What can happen if a refresh closes a connection pool while a request is actively using a connection?
+6. Why should close be idempotent and bounded by a timeout?
+7. How can tests prove each old resource was closed exactly once?
+8. Why does a refresh event via Bus not make cluster-wide resource closing atomic?
 
-Hãy tạo một bean **@RefreshScope** sở hữu một resource có phương thức close. Ghi nhận số lần tạo và đóng resource. Khởi động client, gọi bean để tạo target, sau đó refresh cấu hình và gọi proxy lần nữa. Xác minh callback của target cũ đã chạy trước khi resource của target mới được sử dụng. Lặp lại nhiều lần và theo dõi số resource còn mở. Cuối cùng, mô phỏng một request kéo dài trong lúc refresh để kiểm tra chính sách drain hoặc retry của ứng dụng.
+Create a **@RefreshScope** bean owning a resource with a close method. Track resource creation and closing counts. Start the client, invoke the bean to create a target, then refresh configuration and call the proxy again. Verify the old target's callback ran before the new target's resource was used. Repeat multiple times and monitor open resource counts. Finally, simulate a long-running request during refresh to test the application's drain or retry policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Commons — Refresh Scope and Refreshing the Configuration](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 - [Spring Framework — Bean Lifecycle and Destruction Callbacks](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
 - [Spring Framework — Using @Bean and Destroy Methods](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html)
-

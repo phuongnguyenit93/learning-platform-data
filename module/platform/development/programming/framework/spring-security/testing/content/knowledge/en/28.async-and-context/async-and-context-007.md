@@ -1,29 +1,29 @@
-# MockMvc async dispatch và các lần xử lý tiếp theo
+# MockMvc Async Dispatch and Subsequent Dispatches
 
-Trong chương **Bất đồng bộ và ngữ cảnh** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test`. Ở ứng dụng Servlet, `MockMvc` và `SecurityContext` hỗ trợ kiểm thử những request được phép hoặc bị từ chối; ở ứng dụng Reactive, `WebTestClient` và Reactor context phục vụ mục tiêu tương ứng. Khi controller Spring MVC trả về một kết quả **bất đồng bộ** như `Callable` hoặc `DeferredResult`, bài kiểm thử phải xử lý **hai giai đoạn**: request ban đầu bắt đầu xử lý async và request được **dispatch trở lại** để Spring MVC hoàn tất response.
+In the **Asynchronous Execution and Context** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and practical HTTP protection using `spring-security-test`. In Servlet applications, `MockMvc` and `SecurityContext` support testing allowed and denied requests; in Reactive applications, `WebTestClient` and Reactor context serve the corresponding role. When a Spring MVC controller returns an **asynchronous** result such as `Callable` or `DeferredResult`, the test must handle **two phases**: the initial request starts async processing, and the request is **dispatched back** so Spring MVC can complete the response.
 
-Đây là một khác biệt quan trọng so với controller trả dữ liệu đồng bộ. Nếu chỉ gọi `mockMvc.perform(...)` rồi assert `200` hoặc response body ngay, test có thể quan sát trạng thái *chưa hoàn tất*. Nếu chỉ kiểm tra phần body sau dispatch mà bỏ qua authentication/authorization ở request đầu, ta cũng dễ bỏ sót lỗi bảo mật. Bài này minh họa `request().asyncStarted()`, `request().asyncResult()`, `asyncDispatch(...)`, cách xác minh `SecurityContext` trong `Callable`, nhánh `DeferredResult` hoàn tất từ bên ngoài và những lần xử lý tiếp theo của filter/interceptor.
+This is a major difference from controllers returning synchronous data. If you only call `mockMvc.perform(...)` and assert `200` or the response body right away, the test may observe an *incomplete* state. Likewise, checking only the post-dispatch body while overlooking authentication/authorization on the initial request makes it easy to miss security bugs. This lesson demonstrates `request().asyncStarted()`, `request().asyncResult()`, `asyncDispatch(...)`, verifying `SecurityContext` inside `Callable`, externally completed `DeferredResult` branches, and subsequent filter/interceptor invocations.
 
-## 1. Bản chất của một request MVC bất đồng bộ
+## 1. Nature of an Asynchronous MVC Request
 
-Với controller thông thường, servlet thread nhận request, controller xử lý và response hoàn tất trong một lượt. Với Spring MVC async, controller có thể trả một **đại diện cho kết quả tương lai**, để Servlet request tạm rời khỏi thread xử lý ban đầu. Khi kết quả sẵn sàng, Spring MVC thực hiện **async dispatch**, khôi phục quá trình xử lý MVC nhằm ghi response.
+With a regular controller, a servlet thread receives the request, the controller processes it, and the response finishes in a single pass. With Spring MVC async, the controller can return a **handle for a future result**, allowing the Servlet request to release the initial processing thread temporarily. Once the result is ready, Spring MVC performs an **async dispatch**, resuming MVC processing to write the response.
 
 ```mermaid
 sequenceDiagram
-    participant T as Test MockMvc
+    participant T as MockMvc Test
     participant F as SecurityFilterChain
     participant M as Spring MVC
     participant W as Async worker / completion
     T->>F: perform(GET /api/async/callable)
-    F->>M: Request đã xác thực/đủ quyền
-    M-->>T: MvcResult với asyncStarted = true
-    M->>W: Thực thi Callable hoặc đợi DeferredResult
-    W-->>M: Kết quả hoặc exception
+    F->>M: Request authenticated/authorized
+    M-->>T: MvcResult with asyncStarted = true
+    M->>W: Execute Callable or wait for DeferredResult
+    W-->>M: Result or exception
     T->>M: perform(asyncDispatch(mvcResult))
-    M-->>T: Response cuối cùng (status/body/headers)
+    M-->>T: Final response (status/body/headers)
 ```
 
-Hai bước test tương ứng:
+Two corresponding test steps:
 
 ```java
 MvcResult first = mockMvc.perform(get("/api/async/callable"))
@@ -35,58 +35,58 @@ mockMvc.perform(asyncDispatch(first))
         .andExpect(content().string("done"));
 ```
 
-Đây là **mẫu quy trình**, chưa đầy đủ authentication của endpoint bảo vệ. Các ca chạy được trong ví dụ sau sẽ dùng `httpBasic(...)` để lọc request qua Spring Security thật.
+This is a **workflow skeleton**, not yet complete with authentication for a protected endpoint. The runnable cases in the later examples use `httpBasic(...)` to send requests through real Spring Security filters.
 
-| Giai đoạn | API kiểm thử | Câu hỏi cần trả lời |
+| Phase | Testing API | Question to answer |
 | --- | --- | --- |
-| Request ban đầu | `mockMvc.perform(...)` | Authentication và authorization có cho request tới controller không? |
-| Bắt đầu async | `request().asyncStarted()` | Handler có thực sự chuyển request sang async? |
-| Kết quả tác vụ | `request().asyncResult(...)` hoặc `MvcResult#getAsyncResult(...)` | Công việc async đã trả đúng giá trị hay exception chưa? |
-| Dispatch tiếp theo | `mockMvc.perform(asyncDispatch(first))` | Spring MVC có hoàn tất status/body/header và xử lý kết quả đúng không? |
-| Sau dispatch | `status()`, `content()`, `jsonPath()`, `header()` | Response cuối cùng có tuân thủ hợp đồng HTTP? |
+| Initial request | `mockMvc.perform(...)` | Do authentication and authorization allow the request to reach the controller? |
+| Async start | `request().asyncStarted()` | Did the handler actually transition the request to async? |
+| Task result | `request().asyncResult(...)` or `MvcResult#getAsyncResult(...)` | Did the async work return the expected value or exception? |
+| Subsequent dispatch | `mockMvc.perform(asyncDispatch(first))` | Does Spring MVC finalize status/body/headers and handle the result properly? |
+| Post-dispatch | `status()`, `content()`, `jsonPath()`, `header()` | Does the final response satisfy the HTTP contract? |
 
-**Đừng nhầm:** `asyncDispatch` là bước giả lập servlet async dispatch trên **cùng request**, không phải gửi một request HTTP mới từ client. Do đó không tự tạo một authentication khác, không thay token hoặc username giữa hai pha để “thử lại” phân quyền. Muốn kiểm thử một người dùng khác, hãy tạo **request ban đầu mới** với credential của người ấy.
+**Do not misunderstand:** `asyncDispatch` simulates a servlet async dispatch on **the same request**, not a brand-new HTTP request from the client. Therefore, do not attach a different authentication or swap tokens/usernames between the two phases to "re-try" authorization. To test another user, issue a **new initial request** with that user's credentials.
 
-## 2. `Callable` và `DeferredResult` khác nhau thế nào?
+## 2. How Do `Callable` and `DeferredResult` Differ?
 
-Hai kiểu kết quả async thường gặp:
+Two common async return types:
 
-| Kiểu | Ai quyết định lúc chạy công việc? | Cách test chủ động kiểm soát |
+| Type | Who decides when the work runs? | How the test explicitly controls it |
 | --- | --- | --- |
-| `Callable<T>` | Spring MVC đăng ký tác vụ với async executor, rồi nhận giá trị trả về | Đợi kết quả async bằng công cụ MockMvc; assert principal trong tác vụ và response sau dispatch |
-| `WebAsyncTask<T>` | Giống Callable nhưng có thể cấu hình executor, timeout và callback | Kiểm tra luồng thành công, timeout/callback theo hợp đồng |
-| `DeferredResult<T>` | Ứng dụng hoặc callback bên ngoài quyết định lúc gọi `setResult(...)` hoặc `setErrorResult(...)` | Giữ reference tới `DeferredResult` và **chủ động hoàn thành từ test** |
-| `CompletableFuture<T>` / `CompletionStage<T>` | Do executor hoặc nguồn hoàn thành future điều phối | Hoàn thành future một cách xác định, không ngủ chờ |
+| `Callable<T>` | Spring MVC registers the task with an async executor and receives the return value | Wait for the async result via MockMvc utilities; assert principal inside the task and post-dispatch response |
+| `WebAsyncTask<T>` | Like Callable, but allows configuring executor, timeout, and callbacks | Test success flow, timeout, and callbacks per contract |
+| `DeferredResult<T>` | The application or an external callback decides when to call `setResult(...)` or `setErrorResult(...)` | Hold a reference to `DeferredResult` and **complete it explicitly from the test** |
+| `CompletableFuture<T>` / `CompletionStage<T>` | Coordinated by an executor or whatever source completes the future | Complete the future deterministically without sleeping |
 
-Với `Callable`, request ban đầu tạo cơ hội cho Spring Security gắn context vào xử lý async. Với `DeferredResult`, công việc hoàn tất trên một thread khác có thể do chính ứng dụng quản lý; **không được giả định mọi thread tùy ý đều tự nhận `SecurityContext`**.
+With `Callable`, the initial request gives Spring Security a chance to bind context into async processing. With `DeferredResult`, completion happens on another thread potentially managed by the application itself; **you must not assume every arbitrary thread automatically receives `SecurityContext`**.
 
-## 3. Spring Security hoạt động ở những thời điểm nào?
+## 3. When Does Spring Security Act?
 
-Trong Servlet, `SecurityContextHolder` thường dùng `ThreadLocal` để lưu authentication cho thread đang xử lý request. Nhưng async task có thể chạy trên thread khác, và thread servlet ban đầu được trả về pool ngay sau khi bắt đầu async. Spring Security có cơ chế tích hợp với Spring MVC async, đặc biệt `WebAsyncManagerIntegrationFilter`, để hỗ trợ truyền `SecurityContext` khi xử lý `Callable`.
+In Servlet applications, `SecurityContextHolder` normally uses `ThreadLocal` to store authentication for the request-handling thread. However, an async task can run on another thread, and the initial servlet thread is returned to the pool as soon as async starts. Spring Security integrates with Spring MVC async—specifically `WebAsyncManagerIntegrationFilter`—to assist propagating `SecurityContext` when processing `Callable`.
 
 ```mermaid
 flowchart LR
-    A["Request thread"] --> B["SecurityContext có alice"]
+    A["Request thread"] --> B["SecurityContext holds alice"]
     B --> C["WebAsyncManager / Callable"]
-    C --> D["Worker thread có SecurityContext thích hợp"]
-    D --> E["Tính kết quả"]
+    C --> D["Worker thread has appropriate SecurityContext"]
+    D --> E["Compute result"]
     E --> F["ASYNC dispatch"]
-    F --> G["Response hoàn tất"]
+    F --> G["Response completes"]
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-- `Callable` được Spring MVC quản lý có thể nhận security context đã được Spring Security tích hợp vào lúc bắt đầu tác vụ; đây là hành vi nên chứng minh bằng một test HTTP thật.
-- `DeferredResult` không tự đồng nghĩa với “copy context sang mọi callback/thread hoàn tất”. Một callback tùy ý trên scheduler hoặc executor khác cần được thiết kế truyền context hoặc nhận dữ liệu identity một cách tường minh.
-- `@Async`, `CompletableFuture.supplyAsync(...)` và thread tự tạo không mặc nhiên có cùng `SecurityContext` với servlet thread. Khi cần truyền context, có thể dùng `DelegatingSecurityContextExecutor` hoặc công cụ tương đương, và phải quản lý vòng đời executor.
-- Một filter dựa trên `OncePerRequestFilter` có thể bỏ qua async dispatch theo cấu hình/default của chính nó. Không suy rằng tất cả custom filters chắc chắn chạy lại ở pha dispatch.
-- Một số servlet filter còn phụ thuộc `DispatcherType.ASYNC` có nằm trong tập dispatcher types mà container/test đăng ký hay không. Phải kiểm tra hành vi của **filter chain ứng dụng thực tế**, không chỉ đọc tên `asyncDispatch` rồi kết luận mọi filter chạy lại.
+- A `Callable` managed by Spring MVC can receive the security context integrated by Spring Security when the task starts; this is behavior worth proving with a real HTTP test.
+- `DeferredResult` does not automatically mean "copy context to every completion callback/thread". An arbitrary callback on another scheduler or executor must be designed to propagate context or receive identity data explicitly.
+- `@Async`, `CompletableFuture.supplyAsync(...)`, and self-created threads do not automatically share the servlet thread's `SecurityContext`. When context propagation is needed, use `DelegatingSecurityContextExecutor` or an equivalent tool, and manage the executor lifecycle.
+- A filter extending `OncePerRequestFilter` may skip async dispatches depending on its configuration/defaults. Do not assume every custom filter re-runs during the dispatch phase.
+- Some servlet filters also depend on whether `DispatcherType.ASYNC` is included in the dispatcher types registered by the container/test. Check the behavior of the **actual application filter chain**, rather than reading the name `asyncDispatch` and concluding all filters re-run.
 
-**Chốt phạm vi:** truyền context phục vụ tác vụ async không thay thế việc kiểm tra authorization. Chỉ vì `Callable` đọc được tên `alice` không có nghĩa `alice` được phép truy cập mọi dữ liệu. Các rule `hasRole`, `hasAuthority`, tenant và chủ sở hữu tài nguyên vẫn cần test riêng.
+**Scope reminder:** propagating context for an async task does not replace authorization checks. Just because `Callable` can read the name `alice` does not mean `alice` is allowed to access every piece of data. `hasRole`, `hasAuthority`, tenant, and resource-ownership rules still need dedicated tests.
 
-## 4. Ví dụ đầy đủ: controller Callable, DeferredResult và exception async
+## 4. Complete Example: Callable, DeferredResult, and Async Exception Controller
 
-Để test rõ cả hai pha, ta dựng một Spring MVC application nhỏ. Đường dẫn `/api/async/**` yêu cầu `ROLE_READER` với HTTP Basic. Người dùng `alice` có role đó, `bob` thì không. Controller có ba tình huống: trả tên principal từ `Callable`, nhận kết quả bên ngoài bằng `DeferredResult` và ném lỗi từ `Callable`.
+To test both phases clearly, we build a small Spring MVC application. The `/api/async/**` path requires `ROLE_READER` via HTTP Basic. User `alice` has that role, while `bob` does not. The controller covers three cases: returning the principal name from `Callable`, receiving an external result with `DeferredResult`, and throwing an error from `Callable`.
 
 ```java
 import java.util.concurrent.Callable;
@@ -150,11 +150,11 @@ class AsyncReportController {
 }
 ```
 
-`AtomicReference` trong ví dụ giúp test hoàn tất `DeferredResult` **không dùng `Thread.sleep(...)`**. Đây là thiết bị kiểm thử đơn giản, không phải mẫu lưu trạng thái request production cho nhiều người dùng: nếu hai request cùng chờ, một reference duy nhất có thể ghi đè kết quả của request trước. Hệ thống thật nên dùng cơ chế tương quan theo request ID, hàng đợi, map an toàn hoặc event publisher phù hợp; trong test không chạy song song, một reference đủ minh họa.
+`AtomicReference` in the example lets tests complete `DeferredResult` **without using `Thread.sleep(...)`**. This is a simple test harness device, not a multi-user production request-state pattern: if two requests wait concurrently, a single reference can overwrite the earlier request's result. Real systems should use request-ID correlation, queues, thread-safe maps, or suitable event publishers; in non-parallel tests, one reference suffices for illustration.
 
-Không cần thêm `@Async` vào các method controller trên. Spring MVC tự nhận diện `Callable` và `DeferredResult` rồi kích hoạt quy trình asynchronous request handling.
+There is no need to add `@Async` to the controller methods above. Spring MVC natively recognizes `Callable` and `DeferredResult` and triggers asynchronous request handling.
 
-### Cấu hình SecurityFilterChain và tài khoản test
+### SecurityFilterChain and Test Account Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -196,13 +196,13 @@ class AsyncSecurityConfig {
 }
 ```
 
-`securityMatcher("/api/async/**")` giới hạn phạm vi áp dụng của chain minh họa. Ứng dụng thật cần bảo vệ các đường dẫn khác bằng chain tương ứng hoặc fallback chain. Trong bài test, chỉ dùng endpoint thuộc `/api/async/**` để tránh hiểu nhầm rằng mọi đường dẫn ngoài matcher cũng được bảo vệ.
+`securityMatcher("/api/async/**")` scopes the illustrative chain. Real applications must protect other paths with corresponding chains or a fallback chain. In tests, hit only endpoints under `/api/async/**` to avoid mistakenly thinking paths outside the matcher are protected too.
 
-Các ví dụ trên dùng Spring Boot 3.x / Spring Security 6.x với Servlet Jakarta, HTTP Basic và mật khẩu `{noop}` **chỉ dành cho test**. Không sử dụng no-op password encoder hoặc tài khoản mẫu trong production.
+The examples above use Spring Boot 3.x / Spring Security 6.x with Jakarta Servlet, HTTP Basic, and `{noop}` passwords **strictly for testing**. Never use a no-op password encoder or sample accounts in production.
 
-## 5. Tạo MockMvc có Spring Security filters thật
+## 5. Creating MockMvc with Real Spring Security Filters
 
-Đối với bài kiểm thử tích hợp, có thể dùng `@SpringBootTest` và `@AutoConfigureMockMvc`. Để ví dụ không phụ thuộc vào component scan của dự án khác, ta khai báo một test application tối thiểu và import controller/security configuration ở mục 4:
+For integration tests, you can use `@SpringBootTest` and `@AutoConfigureMockMvc`. To keep the example independent of other projects' component scans, declare a minimal test application and import the controller/security configuration from section 4:
 
 ```java
 import org.springframework.boot.SpringBootConfiguration;
@@ -220,11 +220,11 @@ class AsyncDispatchSecurityTest {
     @Import({AsyncReportController.class, AsyncSecurityConfig.class})
     static class TestApp {}
 
-    // Các trường và test method đặt ở mục kế tiếp.
+    // Fields and test methods go in the next section.
 }
 ```
 
-Trong Spring Boot test, `@AutoConfigureMockMvc` tích hợp Servlet filters theo cấu hình test mặc định để request đi qua `springSecurityFilterChain`. Nếu tự dựng `MockMvc`, cần áp dụng Spring Security:
+In Spring Boot tests, `@AutoConfigureMockMvc` integrates Servlet filters under default test configuration so requests pass through `springSecurityFilterChain`. If building `MockMvc` manually, apply Spring Security:
 
 ```java
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
@@ -232,11 +232,11 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
         .build();
 ```
 
-Đoạn này cần `WebApplicationContext` tên `context` cùng import `MockMvcBuilders` và `SecurityMockMvcConfigurers`. **Không** dùng `MockMvcBuilders.standaloneSetup(controller)` rồi khẳng định đã test security nếu chưa cấu hình Spring Security filters cho nó.
+This snippet requires a `WebApplicationContext` named `context` along with `MockMvcBuilders` and `SecurityMockMvcConfigurers` imports. **Never** use `MockMvcBuilders.standaloneSetup(controller)` and claim security was tested if you have not configured Spring Security filters on it.
 
-## 6. Các bài test hoàn chỉnh: hai pha async và các nhánh 200/401/403/500
+## 6. Complete Tests: Two Async Phases and 200/401/403/500 Branches
 
-Phần dưới là nội dung cần đặt **bên trong** class `AsyncDispatchSecurityTest` ở mục 5 (cùng với các import). Test gửi credential HTTP Basic thật qua security filter, không dựng sẵn `Authentication` cho controller.
+The code below goes **inside** the `AsyncDispatchSecurityTest` class from section 5 (along with its imports). Tests send real HTTP Basic credentials through the security filter rather than pre-building an `Authentication` for the controller.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -326,21 +326,21 @@ void callableNemLoi_exceptionDuocXuLyKhiDispatch()
 }
 ```
 
-Các test chứng minh năm điểm:
+The tests establish five points:
 
-1. HTTP Basic xác thực `alice`; `Callable` đọc lại `SecurityContext` trên thread xử lý async và trả tên đúng. **Giá trị async** và **HTTP response cuối** đều được kiểm tra.
-2. Với `DeferredResult`, test hoàn thành tác vụ bằng `setResult(...)` rồi dispatch. Không cần đợi scheduler hoặc đặt một thời gian ngủ giả.
-3. Request chưa đăng nhập bị chặn `401` **ngay ở pha ban đầu**, nên không được khởi động async.
-4. `bob` đăng nhập hợp lệ nhưng thiếu `ROLE_READER`, bị `403` trước khi vào controller.
-5. Exception phát sinh trong `Callable` chỉ trở thành response `500` sau khi MVC xử lý kết quả/exception ở pha dispatch.
+1. HTTP Basic authenticates `alice`; `Callable` reads `SecurityContext` on the async-processing thread and returns the right name. Both **the async value** and **the final HTTP response** are verified.
+2. For `DeferredResult`, the test completes the task with `setResult(...)` and dispatches. No scheduler wait or fake sleep is needed.
+3. Unauthenticated requests are rejected with `401` **right in the initial phase**, so async is never started.
+4. `bob` logs in validly yet lacks `ROLE_READER`, receiving `403` before reaching the controller.
+5. An exception thrown inside `Callable` becomes a `500` response only after MVC handles the result/exception during the dispatch phase.
 
-Giả định `AsyncReportController` được Spring tạo như bean để có thể inject vào test. Các phép kiểm thử dùng một request đang chờ cho `DeferredResult` và không chạy song song; nếu bật parallel test execution, cần cô lập `pending` theo từng request/test.
+This assumes `AsyncReportController` is created by Spring as a bean so it can be injected into the test. The tests use a single pending request for `DeferredResult` and do not run in parallel; if parallel test execution is enabled, isolate `pending` per request/test.
 
-**Rất quan trọng:** `request().asyncStarted()` phải được assert ở lần `perform` đầu. Sau khi `asyncDispatch(...)` hoàn tất theo một chu kỳ async thông thường, response sẽ sẵn sàng cho `status()`, `content()` hoặc `jsonPath()`. Không chỉ assert status `200` ở lần perform đầu rồi bỏ qua dispatch.
+**Crucial:** `request().asyncStarted()` must be asserted on the first `perform`. Once `asyncDispatch(...)` completes a standard async cycle, the response is ready for `status()`, `content()`, or `jsonPath()`. Do not assert status `200` on the first `perform` and skip dispatching.
 
-## 7. `asyncResult(...)` và `getAsyncResult(...)` dùng lúc nào?
+## 7. When to Use `asyncResult(...)` and `getAsyncResult(...)`?
 
-`request().asyncResult(...)` phù hợp khi biết trước giá trị `Callable`/`DeferredResult` phải tạo ra:
+`request().asyncResult(...)` fits when the exact value `Callable`/`DeferredResult` should produce is known upfront:
 
 ```java
 MvcResult initial = mockMvc.perform(
@@ -350,7 +350,7 @@ MvcResult initial = mockMvc.perform(
     .andReturn();
 ```
 
-Khi cần tự kiểm tra kiểu dữ liệu hoặc predicate phức tạp, có thể lấy result rồi đọc kết quả async:
+When you need to inspect types or complex predicates yourself, retrieve the result and read the async value:
 
 ```java
 MvcResult initial = mockMvc.perform(
@@ -365,19 +365,19 @@ mockMvc.perform(asyncDispatch(initial))
     .andExpect(status().isOk());
 ```
 
-`getAsyncResult(5000)` chờ tối đa **5.000 mili giây trong test**, không phải TTL của login session hoặc timeout mặc định của endpoint production. Cần import `org.junit.jupiter.api.Assertions.assertEquals`. Với task chạy lỗi, async result có thể mang exception; nên kiểm tra exception hoặc xử lý `asyncDispatch(...)` và assert HTTP response từ exception handler tùy mục tiêu.
+`getAsyncResult(5000)` waits at most **5,000 milliseconds in the test**, not a login session TTL or a production endpoint's default timeout. Import `org.junit.jupiter.api.Assertions.assertEquals`. For failing tasks, the async result may contain an exception; inspect the exception or run `asyncDispatch(...)` and assert the HTTP response from the exception handler depending on your goal.
 
-Nếu ứng dụng định nghĩa `WebAsyncTask` với timeout, các callback timeout/error hoặc `DeferredResult#setErrorResult(...)`, hãy tách test thành từng nhánh. Không giả định chỉ tăng timeout trong `getAsyncResult(...)` là đã kích hoạt cơ chế timeout Servlet của ứng dụng: đây là hai loại timeout khác nhau.
+If the application defines a `WebAsyncTask` with a timeout, timeout/error callbacks, or `DeferredResult#setErrorResult(...)`, separate those branches into distinct tests. Do not assume raising the timeout in `getAsyncResult(...)` triggers the application's Servlet timeout mechanism: those are two different timeouts.
 
-## 8. Các lần xử lý tiếp theo: interceptor và DispatcherType.ASYNC
+## 8. Subsequent Dispatches: Interceptors and DispatcherType.ASYNC
 
-Sau khi controller bắt đầu async, MVC sẽ tiếp tục công việc trên một lần dispatch sau đó. Điều này ảnh hưởng đến `HandlerInterceptor`:
+After the controller starts async, MVC resumes work on a subsequent dispatch. This affects `HandlerInterceptor`:
 
-- `preHandle(...)` thường chạy ở request ban đầu và có thể chạy lại khi async dispatch tiếp tục xử lý MVC.
-- Với `AsyncHandlerInterceptor`, `afterConcurrentHandlingStarted(...)` được gọi khi request chuyển sang xử lý bất đồng bộ.
-- `postHandle(...)` và `afterCompletion(...)` thông thường không chạy như request đồng bộ ngay trong lượt đầu mà được thực thi khi kết quả async đã được dispatch và hoàn tất (tùy nhánh lỗi/handler).
+- `preHandle(...)` normally runs on the initial request and may run again when async dispatch resumes MVC processing.
+- With `AsyncHandlerInterceptor`, `afterConcurrentHandlingStarted(...)` is invoked when the request switches to asynchronous handling.
+- `postHandle(...)` and `afterCompletion(...)` normally do not run immediately as in a synchronous request during the first pass, but execute once the async result is dispatched and completed (depending on error/handler paths).
 
-Ví dụ interceptor chỉ ghi lại các mốc lifecycle vào request attribute:
+Example interceptor that merely records lifecycle milestones into a request attribute:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -438,13 +438,13 @@ final class AsyncTraceInterceptor implements AsyncHandlerInterceptor {
 }
 ```
 
-Để áp dụng interceptor, đăng ký nó với `WebMvcConfigurer#addInterceptors(...)` trong test context. Khi test `Callable` thành công, có thể assert trace gồm mốc request ban đầu, `async-started`, mốc dispatch tiếp theo, `post` và `completed`. Kiểm tra theo **thứ tự tương đối** thay vì hardcode mọi callback/dispatcher type của tất cả servlet container, đặc biệt khi ứng dụng còn có error handling hoặc custom interceptors.
+To apply the interceptor, register it with `WebMvcConfigurer#addInterceptors(...)` in the test context. When testing a successful `Callable`, you can assert the trace includes the initial request milestone, `async-started`, the subsequent dispatch milestone, `post`, and `completed`. Assert **relative ordering** rather than hardcoding every callback/dispatcher type across all servlet containers, especially when the app also has error handling or custom interceptors.
 
-`AsyncHandlerInterceptor` không phải Servlet filter. Lời gọi vào MVC interceptor trên async dispatch và việc Servlet `Filter` chạy lại phụ thuộc vào **hai cơ chế riêng**. Muốn khẳng định custom filter chạy ở `DispatcherType.ASYNC`, phải kiểm tra dispatcher types khi đăng ký filter và các nhánh `shouldNotFilterAsyncDispatch()` nếu dùng `OncePerRequestFilter`.
+`AsyncHandlerInterceptor` is not a Servlet filter. Invoking an MVC interceptor on async dispatch and re-running a Servlet `Filter` depend on **two separate mechanisms**. To verify a custom filter runs on `DispatcherType.ASYNC`, check the dispatcher types configured when registering the filter and `shouldNotFilterAsyncDispatch()` branches if using `OncePerRequestFilter`.
 
-## 9. SecurityContext trên worker thread: đừng suy rộng từ Callable
+## 9. SecurityContext on Worker Threads: Do Not Overgeneralize from Callable
 
-Ví dụ `Callable` ở mục 6 kiểm tra rằng Spring Security đã giúp truyền context trong đường xử lý async do Spring MVC quản lý. Nhưng một executor tự quản lý không nhất thiết có cơ chế đó.
+The `Callable` example in section 6 verifies that Spring Security assists context propagation in Spring MVC-managed async flows. However, a self-managed executor does not automatically have that mechanism.
 
 ```java
 CompletableFuture.supplyAsync(() -> {
@@ -454,32 +454,32 @@ CompletableFuture.supplyAsync(() -> {
 });
 ```
 
-Đoạn này chạy trên executor mặc định của `CompletableFuture`, **không nên giả định** nó có cùng authentication với request hiện tại. Dùng `DelegatingSecurityContextExecutor` khi tác vụ cần context và bạn kiểm soát executor:
+This snippet runs on `CompletableFuture`'s default executor and **should not be assumed** to carry the current request's authentication. Use `DelegatingSecurityContextExecutor` when a task needs context and you control the executor:
 
 ```java
 import java.util.concurrent.Executor;
 import org.springframework.security.concurrent.DelegatingSecurityContextExecutor;
 
-Executor delegate = applicationExecutor; // Executor do ứng dụng quản lý
+Executor delegate = applicationExecutor; // Application-managed executor
 Executor contextAware =
         new DelegatingSecurityContextExecutor(delegate);
 
 contextAware.execute(() -> {
     Authentication authentication =
             SecurityContextHolder.getContext().getAuthentication();
-    // Thực hiện công việc với context thích hợp.
+    // Perform work with the appropriate context.
 });
 ```
 
-`DelegatingSecurityContextExecutor` giúp gắn SecurityContext cho runnable và dọn context sau đó theo cơ chế thư viện; bạn vẫn phải quản lý executor nền, lifecycle, cancellation và xử lý exception. Tránh lưu `SecurityContext` của người dùng vào singleton hoặc cache dùng chung, vì có thể làm rò danh tính giữa các request.
+`DelegatingSecurityContextExecutor` attaches `SecurityContext` for the runnable and cleans up afterward per the library's contract; you must still manage the underlying executor, its lifecycle, cancellation, and exception handling. Avoid storing a user's `SecurityContext` in a singleton or shared cache, as that can leak identities across requests.
 
-Với `DeferredResult` hoàn tất qua callback bên ngoài, cách bền vững thường là **truyền định danh nghiệp vụ đã được xác minh ở request ban đầu** (chẳng hạn user ID, tenant ID) cho công việc cần thiết, thay vì mặc nhiên lấy một thread-local không được bảo đảm. Nếu công việc thực sự cần quyền thực thi hiện tại, hãy có chính sách truyền context rõ ràng và test cả tình huống không có context.
+With a `DeferredResult` completed via an external callback, a resilient approach is typically to **pass business identifiers verified on the initial request** (such as user ID, tenant ID) to the work needing them, rather than relying on an unguaranteed thread-local. If the work genuinely needs current execution permissions, establish an explicit context-propagation policy and also test the no-context case.
 
-## 10. Async dispatch nhiều chu kỳ và các request kế tiếp
+## 10. Multi-Cycle Async Dispatch and Subsequent Requests
 
-Thông thường một lần `Callable` hoặc `DeferredResult` tạo **một** lượt bắt đầu async và **một** lượt dispatch để hoàn tất response. `asyncDispatch(initial)` chỉ hợp lệ khi `MvcResult` ban đầu đã bắt đầu async và kết quả cần thiết sẵn sàng.
+Normally a `Callable` or `DeferredResult` triggers **one** async start and **one** dispatch to complete the response. `asyncDispatch(initial)` is only valid when the initial `MvcResult` actually started async processing and the needed result is ready.
 
-Nếu thiết kế handler hoặc interceptor thực sự khởi động một chu kỳ async tiếp theo, hãy kiểm tra từng lượt:
+If a handler or interceptor design genuinely initiates another async cycle, test each round explicitly:
 
 ```java
 MvcResult first = mockMvc.perform(get("/api/work")
@@ -490,72 +490,72 @@ MvcResult first = mockMvc.perform(get("/api/work")
 MvcResult next = mockMvc.perform(asyncDispatch(first))
     .andReturn();
 
-// Chỉ thực hiện thêm asyncDispatch(next) NẾU lượt kế tiếp
-// thực sự đã bắt đầu async lần nữa theo thiết kế của handler.
+// Only perform an additional asyncDispatch(next) IF the next
+// round actually started async again by handler design.
 ```
 
-Đoạn trên là **khung điều khiển**, không phải ví dụ endpoint có thật. Đừng gọi lặp `asyncDispatch` vô điều kiện trên một response đã hoàn tất; cũng đừng gửi request mới chỉ để “dispatch tiếp” cho kết quả cũ. Với ứng dụng có streaming hoặc long polling, mô hình xử lý và kiểm thử có thể khác `Callable` đơn giản; cần chọn API test đúng loại response.
+The snippet above is a **control skeleton**, not a real endpoint example. Never call `asyncDispatch` unconditionally in a loop on an already-completed response, and never send a new request just to "continue dispatching" an old result. For applications with streaming or long polling, processing and test models differ from a simple `Callable`; pick the test API matching the response type.
 
-Mỗi request HTTP kế tiếp (ví dụ lần gọi sau khi async response đã xong) là một **request mới** với authentication và điều kiện authorization của chính nó. SecurityContext của `alice` không được phép “rò” sang request anonymous được gửi sau đó. Một regression test hữu ích là:
+Every subsequent HTTP request (such as a call issued after an async response completes) is a **new request** with its own authentication and authorization conditions. `alice`'s `SecurityContext` must never "leak" into an anonymous request sent afterward. A useful regression test is:
 
 ```java
-// Sau khi asyncDispatch của alice hoàn tất...
+// After alice's asyncDispatch completes...
 mockMvc.perform(get("/api/async/callable"))
     .andExpect(status().isUnauthorized())
     .andExpect(request().asyncNotStarted());
 ```
 
-Test này không chứng minh mọi thứ về lifecycle thread, nhưng giúp phát hiện lỗi cấu hình dẫn tới giữ identity giữa các request nếu hiện tượng đó xảy ra trong test context.
+This test does not prove everything about thread lifecycles, yet it catches misconfigurations that retain identity across requests if that bug occurs in the test context.
 
-## 11. Ma trận kiểm thử tối thiểu
+## 11. Minimum Test Matrix
 
-Với `AsyncSecurityConfig` và controller của ví dụ:
+For the example's `AsyncSecurityConfig` and controller:
 
-| Request / tình huống | Pha ban đầu | Pha async dispatch | Kết quả cần chứng minh |
+| Request / scenario | Initial phase | Async dispatch phase | What must be proven |
 | --- | --- | --- | --- |
-| `alice` có `ROLE_READER`, `Callable` thành công | `asyncStarted=true` | `200` và body `user=alice` | SecurityContext hợp lệ trong Callable và MVC hoàn tất response |
-| `alice`, `DeferredResult` chờ kết quả | `asyncStarted=true` | `200` và body do test đặt | Có thể hoàn tất bất đồng bộ mà không `sleep` |
-| Anonymous gọi `Callable` | `401`, `asyncNotStarted` | Không dispatch | Bị chặn trước controller |
-| `bob` chỉ có `ROLE_GUEST` | `403`, `asyncNotStarted` | Không dispatch | Đã xác thực nhưng thiếu quyền |
-| `alice`, `Callable` ném exception | `asyncStarted=true` | `500` và body lỗi | Exception async được map thành response khi dispatch |
-| `alice`, test sau đó gửi request anonymous | `401` ở request mới | Không dispatch | Không giả định danh tính request trước còn hiệu lực |
+| `alice` with `ROLE_READER`, `Callable` succeeds | `asyncStarted=true` | `200` and body `user=alice` | Valid SecurityContext inside Callable and MVC completes response |
+| `alice`, `DeferredResult` awaiting result | `asyncStarted=true` | `200` and test-supplied body | Can complete asynchronously without `sleep` |
+| Anonymous calls `Callable` | `401`, `asyncNotStarted` | No dispatch | Blocked before controller |
+| `bob` with only `ROLE_GUEST` | `403`, `asyncNotStarted` | No dispatch | Authenticated yet lacks permission |
+| `alice`, `Callable` throws exception | `asyncStarted=true` | `500` and error body | Async exception is mapped to response on dispatch |
+| `alice`, then test sends anonymous request | `401` on new request | No dispatch | Does not assume prior request's identity stays active |
 
-Với endpoint có JWT/OAuth2, có thể thay HTTP Basic bằng `Authorization: Bearer <token>` để kiểm thử decoder/introspector thật; `.with(jwt())` hoặc `.with(user(...))` phù hợp khi mục tiêu là kiểm tra logic authorization với authentication giả lập, **không** chứng minh filter Bearer hoặc bước xác minh token đã chạy.
+For endpoints using JWT/OAuth2, you can replace HTTP Basic with `Authorization: Bearer <token>` to test a real decoder/introspector; `.with(jwt())` or `.with(user(...))` fits when the goal is testing authorization logic with mocked authentication, **not** proving the Bearer filter or token-verification step ran.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Quên `asyncDispatch(...)`.** Test chỉ thấy request async được bắt đầu, chưa assert được status/body cuối. Phải gọi dispatch rồi kiểm tra HTTP response.
+**Forgetting `asyncDispatch(...)`.** The test only sees that the async request started and never asserts the final status/body. Always dispatch and check the HTTP response.
 
-**Assert status `200` ngay ở request ban đầu.** Trong nhiều tình huống response ban đầu chưa được hoàn tất; test có thể đi qua sai giai đoạn. Dùng `request().asyncStarted()` và `request().asyncResult(...)` trước khi assert status sau dispatch.
+**Asserting status `200` on the initial request.** In many setups the initial response is not finalized yet; the test may check the wrong phase. Use `request().asyncStarted()` and `request().asyncResult(...)` before asserting post-dispatch status.
 
-**Thử `asyncDispatch` trên request bị chặn `401/403`.** Authorization có thể từ chối **trước khi controller khởi động async**. Kiểm tra `request().asyncNotStarted()`; không dispatch một request không async.
+**Attempting `asyncDispatch` on a request blocked with `401/403`.** Authorization may reject the request **before the controller starts async**. Assert `request().asyncNotStarted()`; do not dispatch a non-async request.
 
-**Dùng `@WithMockUser` rồi khẳng định HTTP Basic hoạt động.** `@WithMockUser` hoặc `.with(user(...))` cấp authentication giả; nó có ích để kiểm tra rule và một số trường hợp truyền context, nhưng không chạy xác thực mật khẩu thật. Dùng `httpBasic(...)` khi cần kiểm tra đường Basic authentication.
+**Using `@WithMockUser` and claiming HTTP Basic works.** `@WithMockUser` or `.with(user(...))` supplies mock authentication; it is useful for testing rules and certain context-propagation cases, yet does not run real password verification. Use `httpBasic(...)` when testing Basic authentication paths.
 
-**Cho rằng mọi async thread đều có SecurityContext.** `Callable` do Spring MVC quản lý được tích hợp với Spring Security khác với `CompletableFuture`/scheduler tùy ý. Cần truyền context có kiểm soát hoặc truyền dữ liệu danh tính theo hợp đồng.
+**Assuming every async thread has SecurityContext.** A Spring MVC-managed `Callable` integrates with Spring Security differently from arbitrary `CompletableFuture`/schedulers. Propagate context intentionally or pass identity data per contract.
 
-**Dùng `Thread.sleep(...)` để đợi `DeferredResult`.** Test trở nên chậm và dễ lỗi trên CI. Giữ reference/future trong fixture, hoàn tất theo sự kiện và dùng `getAsyncResult(timeout)` khi cần.
+**Using `Thread.sleep(...)` to wait for `DeferredResult`.** Tests become slow and flaky in CI. Hold the reference/future in a fixture, complete it deterministically, and use `getAsyncResult(timeout)` when needed.
 
-**Không kiểm tra lần dispatch tiếp theo của filter/interceptor.** Request qua pha ban đầu nhưng lỗi có thể xảy ra khi Spring MVC map body, chọn exception handler hoặc khi custom interceptor hoàn tất. Có thể bổ sung trace theo `DispatcherType` và test response cuối.
+**Skipping verification of filter/interceptor behavior on subsequent dispatches.** A request may pass the initial phase yet fail when Spring MVC maps the body, picks an exception handler, or runs custom interceptors on completion. Add `DispatcherType` tracing and test the final response.
 
-**Giả định mọi Servlet filter chạy lại ở ASYNC dispatch.** Tùy dispatcher registration và `OncePerRequestFilter`, điều này có thể sai. Test điều kiện thực và không hardcode cách container xử lý nếu policy không yêu cầu.
+**Assuming every Servlet filter re-runs on ASYNC dispatch.** Depending on dispatcher registration and `OncePerRequestFilter`, that can be false. Test the actual configuration and avoid hardcoding container-specific behavior unless policy requires it.
 
-**Dùng chung fixture `DeferredResult` khi test chạy song song.** Một `AtomicReference` toàn cục có thể bị request khác ghi đè. Cô lập theo request hoặc tắt parallel execution cho fixture minh họa.
+**Sharing a `DeferredResult` fixture in parallel tests.** A global `AtomicReference` can be overwritten by another request. Isolate per request or disable parallel execution for illustrative fixtures.
 
-**Nhầm async Servlet với Reactive.** `MockMvc` và `asyncDispatch` áp dụng cho Spring MVC Servlet. Với `Mono`, `Flux`, `WebTestClient` và `ReactiveSecurityContextHolder` trong WebFlux, quy trình kiểm thử khác và không sử dụng `asyncDispatch` của MockMvc để “đẩy tiếp” Reactor pipeline.
+**Confusing Servlet async with Reactive.** `MockMvc` and `asyncDispatch` apply to Spring MVC Servlet. For `Mono`, `Flux`, `WebTestClient`, and `ReactiveSecurityContextHolder` in WebFlux, the testing model is different and you never use MockMvc's `asyncDispatch` to "drive" a Reactor pipeline.
 
-## 13. Checklist trước khi hoàn thành
+## 13. Pre-Completion Checklist
 
-- Endpoint trả một loại kết quả async thực sự (`Callable`, `DeferredResult`, `WebAsyncTask` hoặc kiểu được MVC hỗ trợ).
-- `MockMvc` đã tích hợp đúng Spring Security Servlet filters của ứng dụng.
-- Request ban đầu được assert `request().asyncStarted()` khi có quyền hoặc `asyncNotStarted()` khi bị chặn trước controller.
-- Kết quả async được chờ/hoàn tất có kiểm soát, không dùng thời gian ngủ tùy tiện.
-- `asyncDispatch(mvcResult)` được gọi để kiểm tra response HTTP cuối cùng: status, body, headers, lỗi.
-- Có ca `200` với quyền hợp lệ, `401` chưa xác thực, `403` thiếu quyền và nhánh exception async nếu contract yêu cầu.
-- Nếu test `Callable` đọc authentication, đã xác minh context trong tác vụ thực sự thuộc đúng principal.
-- Không suy diễn context của `Callable` được truyền sang mọi executor hoặc callback của `DeferredResult`.
-- Filter/interceptor cần quan sát async dispatch được kiểm tra theo dispatcher type/lifecycle thực tế.
-- Một request mới sau response async không kế thừa danh tính của request trước.
-- Phân biệt cơ chế async Servlet của `MockMvc` với Reactor context/WebFlux của `WebTestClient`.
+- The endpoint returns a real async result type (`Callable`, `DeferredResult`, `WebAsyncTask`, or an MVC-supported type).
+- `MockMvc` properly integrates the application's Spring Security Servlet filters.
+- The initial request asserts `request().asyncStarted()` when authorized, or `asyncNotStarted()` when blocked before the controller.
+- Async results are awaited/completed deterministically without arbitrary sleep intervals.
+- `asyncDispatch(mvcResult)` is called to assert the final HTTP response: status, body, headers, errors.
+- Cases cover `200` with valid permissions, `401` unauthenticated, `403` missing permissions, and async exception paths if required by contract.
+- If testing a `Callable` that reads authentication, verified that context inside the task actually belongs to the right principal.
+- Did not extrapolate `Callable` context propagation to arbitrary executors or `DeferredResult` callbacks.
+- Filters/interceptors needing visibility on async dispatch are tested against real dispatcher types and lifecycles.
+- A new request after an async response does not inherit the previous request's identity.
+- Distinguished `MockMvc`'s Servlet async mechanism from `WebTestClient`'s Reactor context/WebFlux.
 
-**Điểm cốt lõi:** kiểm thử controller Servlet bất đồng bộ với Spring Security không kết thúc ở `request().asyncStarted()`. Hãy tách rõ **kiểm tra pha bắt đầu**, **kiểm tra kết quả tác vụ**, rồi **async dispatch để kiểm tra HTTP response cuối cùng**. Đồng thời kiểm chứng rằng request bị chặn trước khi bắt đầu async, và rằng `SecurityContext` chỉ được truyền tới tác vụ phù hợp theo cơ chế đã cấu hình, không rò rỉ sang các request hoặc thread khác.
+**Core takeaway:** testing asynchronous Servlet controllers with Spring Security does not stop at `request().asyncStarted()`. Clearly separate **verifying the start phase**, **verifying the task result**, and **async dispatching to verify the final HTTP response**. At the same time, verify that unauthorized requests are blocked before starting async, and that `SecurityContext` is propagated only to the intended tasks under the configured mechanism without leaking to other requests or threads.

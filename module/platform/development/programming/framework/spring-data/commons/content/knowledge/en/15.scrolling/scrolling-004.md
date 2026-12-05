@@ -1,57 +1,57 @@
-# KeysetScrollPosition và bộ khóa tiếp tục truy vấn
+# KeysetScrollPosition and Query Continuation Keysets
 
-Khi cuộn qua một tập dữ liệu lớn, ứng dụng không nhất thiết phải nói “bỏ qua 100.000 bản ghi rồi lấy tiếp”. Với keyset scrolling, ứng dụng mô tả một ranh giới bằng các giá trị đã thấy, chẳng hạn: “tiếp tục sau đơn hàng có thời điểm tạo và id này, theo đúng thứ tự đã chọn”.
+When scrolling through a large dataset, an application does not necessarily have to say "skip 100,000 records and then fetch more". With keyset scrolling, the application describes a boundary using already-seen values, such as: "continue after the order with this creation timestamp and id, in the exact selected order".
 
-`KeysetScrollPosition` thuộc Spring Data Commons biểu diễn loại vị trí đó. Nó mang bộ giá trị khóa và hướng cuộn. Module của store phải có khả năng chuyển vị trí này thành điều kiện truy vấn phù hợp.
+`KeysetScrollPosition` in Spring Data Commons represents that kind of position. It carries a set of key values and a scroll direction. The store module must be able to translate this position into an appropriate query condition.
 
-Một vị trí không tự là một truy vấn hoàn chỉnh: nó không thay thế bộ lọc, quyền truy cập, thứ tự, mapping hay cấu hình nguồn dữ liệu.
+A position is not a complete query on its own: it does not replace filters, access control, ordering, mapping, or data source configuration.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Giải thích bộ khóa tiếp tục và quan hệ của nó với thứ tự truy vấn.
-- Phân biệt keyset position, offset và giới hạn một lần lấy.
-- Đọc điều kiện so sánh nhiều khóa theo thứ tự từ điển.
-- Tiếp tục từ `Window.positionAt(...)` mà không lặp hoặc bỏ qua ranh giới do lỗi sử dụng API.
-- Thiết kế projection và token khôi phục giữ đúng tên, kiểu và độ chính xác của khóa.
-- Nhận ra giới hạn về null, index, cập nhật dữ liệu và checkpoint.
+- Explain a continuation keyset and its relationship to query ordering.
+- Distinguish keyset position, offset, and per-fetch limit.
+- Read multi-key comparison conditions in lexicographical order.
+- Continue from `Window.positionAt(...)` without duplicating or skipping boundaries due to API misuse.
+- Design projections and restoration tokens that preserve exact key names, types, and precision.
+- Recognize limitations regarding nulls, indexes, data updates, and checkpoints.
 
-## 1. Keyset position biểu diễn ranh giới, không phải số trang
+## 1. Keyset position represents a boundary, not a page number
 
-So sánh hai cách mô tả việc lấy tiếp:
+Compare two ways of describing how to fetch the next chunk:
 
-| Cách tiếp cận | Thông tin tiếp tục | Ý nghĩa |
+| Approach | Continuation info | Meaning |
 |---|---|---|
-| Offset | Một số lượng phần tử cần bỏ qua | Bắt đầu sau một vị trí đếm trong tập kết quả |
-| Keyset | Giá trị của các thuộc tính sắp xếp tại ranh giới | Tìm những phần tử đứng sau ranh giới theo thứ tự đã xác định |
+| Offset | A number of elements to skip | Start after a counted position in the result set |
+| Keyset | Values of the sort properties at the boundary | Find elements that come after the boundary in the defined order |
 
-Ví dụ với thứ tự:
+For example, with the ordering:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-một bộ khóa có thể mang:
+a keyset might carry:
 
 ```text
 createdAt = 2026-04-10T11:00:00Z
 id        = 503
 ```
 
-Nó không có nghĩa “phần tử thứ 503” và cũng không có nghĩa offset bằng 503.
+It does not mean "the 503rd element", nor does it mean an offset equal to 503.
 
-Id có thể có khoảng trống, được cấp theo cơ chế khác hoặc chỉ là một thành phần của định danh. Ý nghĩa tiếp tục đến từ toàn bộ thứ tự, không từ việc id có trông giống một số thứ tự hay không.
+IDs may have gaps, be assigned by another mechanism, or be only one component of an identifier. Continuation semantics come from the full ordering, not from whether an id looks like a sequence number.
 
-### 1.1. Ba thông tin cần phân biệt
+### 1.1. Three pieces of information to distinguish
 
-- **Bộ lọc:** xác định những đối tượng thuộc tập cần duyệt.
-- **Sort:** xác định quan hệ đứng trước/đứng sau.
-- **Keyset position:** xác định ranh giới hiện tại trong quan hệ thứ tự đó.
+- **Filter:** determines which objects belong to the set being traversed.
+- **Sort:** determines the before/after ordering relationship.
+- **Keyset position:** determines the current boundary within that ordering relationship.
 
-Giới hạn mỗi lần lấy lại là thông tin khác, chẳng hạn 3 hoặc 100 phần tử. Position không phải một `PageRequest` và không cung cấp tổng số phần tử/số trang.
+The per-fetch limit is yet another piece of information, such as 3 or 100 elements. Position is not a `PageRequest` and does not provide total element counts or page counts.
 
-### 1.2. Vị trí ban đầu không phải một khóa giả
+### 1.2. The initial position is not a fake key
 
-Dùng factory của Commons:
+Use the Commons factory:
 
 ```java
 import org.springframework.data.domain.KeysetScrollPosition;
@@ -60,19 +60,19 @@ import org.springframework.data.domain.ScrollPosition;
 KeysetScrollPosition initial = ScrollPosition.keyset();
 ```
 
-Vị trí ban đầu chưa có bộ giá trị của một bản ghi đã thấy. Nó biểu diễn bắt đầu cuộn, không phải “sau id 0”, “sau timestamp nhỏ nhất” hoặc một hàng đặc biệt.
+The initial position does not yet hold the values of a seen record. It represents starting the scroll, not "after id 0", "after the smallest timestamp", or a special row.
 
-Không tự tạo khóa giả nếu dữ liệu thực tế có thể nằm ngoài giả định đó.
+Do not invent a synthetic key yourself if real data could fall outside that assumption.
 
-## 2. Vì sao cần một thứ tự xác định và đủ phân xử?
+## 2. Why is a deterministic, tie-breaking order needed?
 
-Giả sử các đơn hàng thuộc cùng tenant và trạng thái, được sắp:
+Suppose orders belong to the same tenant and status, sorted by:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-Dữ liệu:
+Data:
 
 | id | createdAt |
 |---:|---|
@@ -84,48 +84,48 @@ Dữ liệu:
 | 500 | 10:58 |
 | 499 | 10:58 |
 
-Một lần lấy tối đa 3 phần tử trả:
+A single fetch of at most 3 elements returns:
 
 ```text
 [505, 504, 503]
 ```
 
-Bộ khóa cuối là `(11:00, 503)`. Lần tiếp theo cần nhận:
+The last keyset is `(11:00, 503)`. The next fetch needs to receive:
 
 ```text
 [502, 501, 500]
 ```
 
-Nếu chỉ lưu `createdAt = 11:00` rồi yêu cầu `createdAt < 11:00`, đơn 502 bị bỏ qua. Nếu dùng `createdAt <= 11:00`, các đơn đã đọc có thể xuất hiện lại.
+If only `createdAt = 11:00` is stored and you request `createdAt < 11:00`, order 502 is skipped. If you use `createdAt <= 11:00`, already-read orders may appear again.
 
-Khóa id làm rõ vị trí bên trong nhóm có cùng thời điểm.
+The id key clarifies position within the group sharing the same timestamp.
 
-### 2.1. Khóa sắp xếp và định danh không phải lúc nào cũng trùng nhau
+### 2.1. Sort keys and identifiers are not always the same
 
-Bộ khóa tiếp tục có thể gồm:
+A continuation keyset may consist of:
 
-- Thuộc tính nghiệp vụ dùng để sắp xếp, như `createdAt`, `priority`, `score`.
-- Những thành phần định danh cần để phân xử duy nhất.
+- Business properties used for sorting, such as `createdAt`, `priority`, `score`.
+- Identifier components needed for unique tie-breaking.
 
-Trong các module hỗ trợ keyset filtering, framework có thể bổ sung định danh vào sort để bảo đảm tính duy nhất. Ví dụ trong bài vẫn khai báo id tường minh để hợp đồng dễ đọc.
+In modules supporting keyset filtering, the framework may append the identifier to the sort to guarantee uniqueness. Examples in this lesson still declare id explicitly to keep the contract easy to read.
 
-Nếu domain dùng composite id, có thể cần nhiều thành phần định danh. Không mặc định mọi bộ khóa chỉ là `Map.of("id", ...)`.
+If the domain uses a composite id, multiple identifier components may be required. Do not assume every keyset is simply `Map.of("id", ...)`.
 
-### 2.2. Các giá trị phải đi cùng đúng Sort
+### 2.2. Values must travel with the right Sort
 
-Map khóa không tự nói thuộc tính nào là tiêu chí đầu hoặc tiêu chí nào giảm dần. Thứ tự các key trong một JSON object hay vòng lặp map không thay thế mô tả sort.
+A key map does not by itself state which property is the primary criterion or which criterion is descending. Key order in a JSON object or map iteration does not replace a sort specification.
 
-Cùng bộ giá trị `createdAt` và `id`, nhưng đổi từ `createdAt DESC, id DESC` sang `id ASC` là đổi quan hệ thứ tự. Không dùng lại position rồi mong framework suy ra ý nghĩa cũ.
+With the same `createdAt` and `id` values, changing from `createdAt DESC, id DESC` to `id ASC` changes the ordering relation. Do not reuse the position and expect the framework to infer the old meaning.
 
-## 3. Điều kiện tiếp tục là so sánh theo thứ tự từ điển
+## 3. Continuation condition is a lexicographical comparison
 
-Với sort:
+With sort:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-và ranh giới `(lastCreatedAt, lastId)`, điều kiện đi tiếp về phía sau của thứ tự này là:
+and boundary `(lastCreatedAt, lastId)`, the condition to move forward in this order is:
 
 ```text
 createdAt < lastCreatedAt
@@ -133,11 +133,11 @@ OR
 (createdAt = lastCreatedAt AND id < lastId)
 ```
 
-Tiêu chí đầu được xét trước. Chỉ khi bằng nhau mới so tiêu chí tiếp theo.
+The first criterion is evaluated first. Only on equality is the next criterion compared.
 
-### 3.1. Minh họa bằng SQL quan hệ
+### 3.1. Illustration with relational SQL
 
-Đây là SQL giải thích ý nghĩa trong một hệ quản trị hỗ trợ cú pháp tương ứng; không phải ngôn ngữ truy vấn chung của Commons:
+This SQL illustrates the meaning in a database system supporting the corresponding syntax; it is not a generic Commons query language:
 
 ```sql
 SELECT id, tenant_id, status, created_at
@@ -155,21 +155,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT :batchSize
 ```
 
-Nhóm điều kiện keyset phải được đặt trong đúng ngoặc để cả hai nhánh đều nằm trong tenant/status đã chọn.
+The keyset condition group must be wrapped in proper parentheses so that both branches remain within the chosen tenant/status.
 
-Một lỗi đặt ngoặc có thể làm nhánh `OR` thoát khỏi bộ lọc. Keyset position không tự bảo vệ phạm vi dữ liệu khi ứng dụng viết query tùy chỉnh sai.
+A misplaced parenthesis can allow the `OR` branch to escape the filter. A keyset position does not protect data scope on its own when an application writes an incorrect custom query.
 
-Ở lần đầu chưa có ranh giới, query bắt đầu từ đầu tập đã lọc theo sort. Không cần gán một timestamp/id giả vào điều kiện trên.
+On the first call when no boundary exists yet, the query starts from the beginning of the filtered set according to the sort. There is no need to plug a fake timestamp/id into the condition above.
 
-### 3.2. Nhiều tiêu chí có hướng khác nhau
+### 3.2. Multiple criteria with different directions
 
-Giả sử sort:
+Suppose the sort is:
 
 ```text
 priority DESC, createdAt ASC, id ASC
 ```
 
-Đi tiếp theo thứ tự đó có dạng logic:
+Continuing in that order has the logical form:
 
 ```text
 priority < lastPriority
@@ -186,31 +186,31 @@ OR (
 )
 ```
 
-Không thể thay bằng một điều kiện đơn `id > lastId` khi id không phải tiêu chí chính.
+You cannot replace this with a single condition `id > lastId` when id is not the primary criterion.
 
-Cũng không dùng cùng một dấu so sánh cho mọi khóa: chiều ASC/DESC của từng thuộc tính quyết định cách so sánh của nó.
+Nor can you use the same comparison operator for all keys: each property's ASC/DESC direction determines its comparison.
 
-### 3.3. Hướng cuộn khác hướng của từng thuộc tính
+### 3.3. Scroll direction differs from individual property sort directions
 
-`KeysetScrollPosition` còn có hướng cuộn, chẳng hạn đi tới hoặc đi lùi tương đối với thứ tự truy vấn.
+`KeysetScrollPosition` also has a scroll direction, such as moving forward or backward relative to the query ordering.
 
-- Sort `DESC` không có nghĩa position phải có hướng backward.
-- Đi forward theo `createdAt DESC` sẽ đi về các thời điểm nhỏ hơn.
-- Đi backward là tìm về phía trước ranh giới trong quan hệ thứ tự đã chọn.
+- A `DESC` sort does not mean the position must have a backward direction.
+- Moving forward along `createdAt DESC` progresses toward smaller timestamps.
+- Moving backward searches ahead of the boundary within the chosen ordering relation.
 
-Đi lùi còn cần chọn đúng ranh giới, thường liên quan phần tử đầu của cửa sổ hiện tại. Không chỉ đổi một dấu so sánh trong query nhiều khóa rồi giữ mọi xử lý khác như cũ.
+Moving backward also requires choosing the right boundary, usually involving the first element of the current window. Do not just flip one comparison operator in a multi-key query and keep all other logic unchanged.
 
-Khả năng đi lùi và cách trình bày thứ tự cửa sổ cần được kiểm chứng trên module sử dụng. Các ví dụ thực thi dưới đây tập trung vào cuộn forward.
+Backward traversal capability and how window ordering is presented must be verified on the module in use. The execution examples below focus on forward scrolling.
 
-## 4. Ví dụ repository trả Window trong phạm vi hỗ trợ
+## 4. Repository example returning Window within supported scope
 
-Ví dụ đặt trong Spring Data JPA với derived query và keyset scrolling được module/phiên bản sử dụng hỗ trợ. Giả sử entity `PurchaseOrder` có:
+The example is set in Spring Data JPA with derived queries and keyset scrolling supported by the module/version in use. Assume the `PurchaseOrder` entity has:
 
-- `id`: định danh kiểu `Long`, duy nhất và không null.
-- `tenantId`, `status`: thuộc tính dùng để lọc.
-- `createdAt`: thời điểm tạo kiểu `Instant`, không null.
+- `id`: `Long` identifier, unique and non-null.
+- `tenantId`, `status`: properties used for filtering.
+- `createdAt`: `Instant` creation timestamp, non-null.
 
-Mapping, kết nối và repository scanning đã được cấu hình.
+Mapping, connectivity, and repository scanning are already configured.
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -229,17 +229,17 @@ public interface OrderScrollRepository
 }
 ```
 
-Trong chữ ký:
+In the signature:
 
-- `First3` giới hạn kích thước cửa sổ theo cơ chế module hỗ trợ.
-- Tenant và status xác định tập cần đọc.
-- `OrderByCreatedAtDescIdDesc` xác định thứ tự.
-- `ScrollPosition` là tham số điều khiển tiếp tục.
-- `Window` mang nội dung, thông tin còn cửa sổ sau và khả năng lấy position tại phần tử.
+- `First3` limits the window size according to the mechanism supported by the module.
+- Tenant and status define the set to read.
+- `OrderByCreatedAtDescIdDesc` defines the ordering.
+- `ScrollPosition` is the parameter controlling continuation.
+- `Window` carries the content, whether a next window exists, and the ability to obtain a position at an element.
 
-Ví dụ dùng kiểu tham số `ScrollPosition` chung, nhưng phiên duyệt bên dưới luôn bắt đầu và tiếp tục bằng keyset position. Không đổi loại position giữa phiên mà không thiết kế lại hợp đồng.
+The example uses the general `ScrollPosition` parameter type, yet the underlying traversal session always starts and continues with a keyset position. Do not switch position types mid-session without redesigning the contract.
 
-### 4.1. Lấy cửa sổ đầu tiên
+### 4.1. Fetching the first window
 
 ```java
 ScrollPosition position = ScrollPosition.keyset();
@@ -253,11 +253,11 @@ Window<PurchaseOrder> window =
         );
 ```
 
-Với dữ liệu đầu bài, nội dung đầu là `[505, 504, 503]`.
+With the data from the beginning of the lesson, the initial content is `[505, 504, 503]`.
 
-Vị trí ban đầu không thêm một ranh giới khóa đã xử lý. Query vẫn có tenant, status, sort và giới hạn.
+The initial position does not add an already-processed key boundary. The query still includes tenant, status, sort, and limit.
 
-### 4.2. Lấy position từ phần tử cuối hợp lệ
+### 4.2. Obtaining a position from a valid last element
 
 ```java
 if (!window.isEmpty() && window.hasNext()) {
@@ -274,11 +274,11 @@ if (!window.isEmpty() && window.hasNext()) {
 }
 ```
 
-Position lấy tại phần tử cuối mô tả ranh giới để tiếp tục sau phần tử đó. Nếu tiếp tục đi forward đúng hợp đồng, phần tử ranh giới không được trả lại như phần tử đầu của cửa sổ kế.
+The position taken at the last element describes the boundary to continue after that element. When continuing forward according to the contract, the boundary element is not returned again as the first element of the next window.
 
-Index hợp lệ thuộc nội dung cửa sổ. Không dùng `window.size()` làm index và không gọi `positionAt(-1)` khi cửa sổ rỗng.
+Valid indices belong to the window's content. Do not use `window.size()` as an index and do not call `positionAt(-1)` when the window is empty.
 
-### 4.3. Vòng lặp forward
+### 4.3. Forward loop
 
 ```java
 ScrollPosition position = ScrollPosition.keyset();
@@ -308,21 +308,21 @@ while (true) {
 }
 ```
 
-`process(order)` là công việc nghiệp vụ của ứng dụng, không phải một phương thức do Commons tự cung cấp.
+`process(order)` is the application's business work, not a method provided by Commons.
 
-Vòng lặp này giữ nguyên bộ lọc và sort. Nó chỉ đổi ranh giới sau khi đã xử lý nội dung cửa sổ hiện tại.
+This loop keeps the filter and sort unchanged. It only updates the boundary after the current window's content has been processed.
 
-Không cần gọi một query đếm để biết tổng số trang trước khi duyệt. Đồng thời, `Window` không cung cấp một tổng chính xác chỉ vì ứng dụng đã duyệt được một vài cửa sổ.
+There is no need to run a count query to learn total pages before traversing. Likewise, `Window` does not provide an exact total merely because the application has traversed several windows.
 
-### 4.4. HasNext là metadata của cửa sổ
+### 4.4. HasNext is window metadata
 
-Module có thể cần lấy thêm dữ liệu để xác định còn cửa sổ sau theo cơ chế của nó. Caller nên sử dụng `window.hasNext()` thay vì tự suy rằng “có đúng 3 phần tử thì chắc chắn còn”.
+The module may need to fetch extra data to determine whether a next window exists under its mechanism. Callers should use `window.hasNext()` instead of guessing "there are exactly 3 elements so there must be more".
 
-Một cửa sổ cuối vẫn có thể đầy đúng kích thước. Chỉ nhìn độ dài content chưa đủ để biết đã hết.
+A final window can still be completely full. Looking at content length alone is not enough to know the end has been reached.
 
-## 5. Quan sát bộ khóa từ KeysetScrollPosition
+## 5. Inspecting the keyset from KeysetScrollPosition
 
-Với một cửa sổ không rỗng:
+For a non-empty window:
 
 ```java
 import java.util.Map;
@@ -341,50 +341,50 @@ if (continuation instanceof KeysetScrollPosition keyset) {
 }
 ```
 
-Các ví dụ pattern matching trong bài giả định Java 17 trở lên.
+Pattern matching examples in this lesson assume Java 17 or newer.
 
-Ý nghĩa:
+Meaning:
 
-| Thông tin | Vai trò |
+| Info | Role |
 |---|---|
-| `getKeys()` | Các giá trị thuộc tính cần cho ranh giới keyset |
-| `getDirection()` | Hướng cuộn tương đối với sort |
-| `isInitial()` | Chưa có ranh giới từ dữ liệu hay đã có |
+| `getKeys()` | Property values needed for the keyset boundary |
+| `getDirection()` | Scroll direction relative to the sort |
+| `isInitial()` | Whether there is no data-derived boundary yet or one exists |
 
-Với mô hình phẳng đã nêu, position sau đơn 503 có thể chứa các entry cho `createdAt` và `id`.
+With the flat model stated above, the position after order 503 can contain entries for `createdAt` and `id`.
 
-Tên key cần khớp với cách module mô tả thuộc tính. Không lấy tên cột SQL rồi tự thay tên key chỉ vì cột lưu dưới dạng `created_at`.
+Key names must match how the module describes the properties. Do not take a SQL column name and rename the key yourself just because the column is stored as `created_at`.
 
-### 5.1. Bộ khóa không chỉ là một giá trị id
+### 5.1. The keyset is not just an id value
 
-Khi sort có `createdAt` trước id, chỉ lưu id sẽ làm mất dữ liệu để tạo điều kiện so sánh theo thời gian.
+When the sort has `createdAt` before id, storing only id loses the data needed to build the time-based comparison condition.
 
-Ngược lại, lưu mỗi thời điểm làm mất vị trí trong nhóm cùng thời điểm. Cần giữ đầy đủ những giá trị mà quá trình keyset của module yêu cầu.
+Conversely, storing only the timestamp loses the position within the same-timestamp group. You must retain all values required by the module's keyset process.
 
-Với sort, projection hoặc composite id khác, bộ key có thể khác ví dụ. Ưu tiên lấy position từ kết quả do module cung cấp thay vì tự đoán tên và số thành phần.
+With different sorts, projections, or composite ids, the keyset may differ from the example. Prefer obtaining the position from the result provided by the module instead of guessing key names and component counts.
 
-### 5.2. Position không giữ toàn bộ ngữ cảnh truy vấn
+### 5.2. Position does not hold the entire query context
 
-Bộ khóa không tự bảo đảm:
+The keyset does not automatically guarantee:
 
-- Tenant hiện tại còn giống tenant lúc tạo position.
-- Bộ lọc status không thay đổi.
-- Caller vẫn có cùng quyền truy cập.
-- Sort vẫn có cùng thứ tự và hướng.
-- Mapping hoặc quy tắc collation vẫn tương thích.
-- Nội dung được đọc ở cùng snapshot.
+- Current tenant still matches the tenant when the position was created.
+- Status filter has not changed.
+- Caller still has the same access permissions.
+- Sort still has the same order and direction.
+- Mapping or collation rules remain compatible.
+- Content is read at the same snapshot.
 
-Ứng dụng phải giữ hoặc kiểm tra những điều kiện đó khi khôi phục phiên duyệt.
+The application must preserve or verify those conditions when restoring a traversal session.
 
-### 5.3. Không dùng thứ tự của Map làm thứ tự so sánh
+### 5.3. Do not use Map order as comparison order
 
-Ngay cả khi một lần in map cho thấy id đứng trước createdAt, sort của query vẫn là nguồn xác định thứ tự so sánh.
+Even if printing a map shows id before createdAt, the query's sort remains the source determining comparison order.
 
-JSON parser, kiểu map hoặc cách serialize có thể thay thứ tự entry. Đừng xây lại sort bằng cách lặp các entry rồi lấy thứ tự xuất hiện làm hợp đồng.
+JSON parsers, map implementations, or serialization methods can change entry order. Do not reconstruct a sort by iterating over entries and treating encounter order as the contract.
 
-## 6. Khôi phục một position đã biết khóa
+## 6. Restoring a position with known keys
 
-Factory của `ScrollPosition` có thể tạo position với bộ khóa và hướng tương ứng. Ví dụ forward cho đúng mô hình đang học:
+Factories on `ScrollPosition` can create a position with the corresponding keyset and direction. Forward example matching the model under study:
 
 ```java
 import java.time.Instant;
@@ -403,51 +403,51 @@ KeysetScrollPosition restored =
     ScrollPosition.forward(keys);
 ```
 
-Đối tượng này chỉ mang metadata. Tạo được nó không chứng minh key đủ, kiểu đúng hay query hiện tại tương thích.
+This object only carries metadata. Being able to construct it does not prove the keys are sufficient, the types are right, or the current query is compatible.
 
-Trước khi gọi repository, ứng dụng phải xác định rằng:
+Before calling the repository, the application must verify that:
 
-- Bộ khóa thực sự thuộc sort/query được cho phép.
-- Giá trị có đúng kiểu domain.
-- Direction được API cho phép.
-- Ngữ cảnh tenant và bộ lọc vẫn phù hợp.
+- The keyset genuinely belongs to an allowed sort/query.
+- Values have the right domain types.
+- Direction is allowed by the API.
+- Tenant and filter context still match.
 
-Factory backward biểu diễn một hướng khác; nó không tự biến token forward thành một thao tác “trang trước” đầy đủ mà không chọn đúng ranh giới.
+The backward factory expresses a different direction; it does not turn a forward token into a full "previous page" operation without choosing the right boundary.
 
-### 6.1. Không cần tải lại bản ghi ranh giới chỉ để biết các khóa
+### 6.1. No need to reload the boundary record just to know the keys
 
-Nếu đã giữ đủ giá trị, điều kiện tiếp tục có thể được tạo từ chúng ngay cả khi bản ghi ranh giới đã bị xóa.
+If sufficient values have already been retained, the continuation condition can be built from them even if the boundary record has been deleted.
 
-Chỉ lưu id rồi phụ thuộc vào việc tìm lại bản ghi để lấy createdAt tạo thêm một phụ thuộc: bản ghi đó có thể không còn hoặc thuộc tính đã bị sửa.
+Storing only id and relying on looking up the record again to read createdAt introduces an extra dependency: that record might no longer exist or its property may have been modified.
 
-Điều này không làm keyset trở thành snapshot. Nó chỉ cho thấy vì sao cần giữ bộ giá trị của ranh giới, thay vì coi position là một lời nhắc “đi tìm lại entity cũ”.
+This does not make keyset a snapshot. It simply shows why you should retain the boundary's value set rather than treating a position as a reminder to "go re-fetch the old entity".
 
-## 7. Điều kiện để keyset filtering hoạt động đúng
+## 7. Conditions for keyset filtering to work properly
 
-### 7.1. Các thuộc tính khóa cần không null
+### 7.1. Key properties need to be non-null
 
-Keyset filtering dựa trên các phép so sánh lớn hơn/nhỏ hơn và bằng nhau. Null không tham gia những phép so sánh đó như một giá trị thông thường.
+Keyset filtering relies on greater-than/less-than and equality comparisons. Null does not participate in those comparisons as an ordinary value.
 
-Trong cơ chế keyset filtering của Spring Data đang xét, các thuộc tính tham gia bộ khóa cần không null. Không giả định thêm một hint `nullsLast()` là đã giải quyết khả năng tiếp tục qua các hàng null.
+In the Spring Data keyset filtering mechanism under consideration, properties participating in the keyset need to be non-null. Do not assume adding a `nullsLast()` hint solves continuing past null rows.
 
-Cần xem cả:
+You must check all of:
 
-- Ràng buộc domain.
-- Mapping và schema thực tế.
-- Dữ liệu đã tồn tại.
-- Kết quả projection có thật sự cung cấp giá trị không null không.
+- Domain constraints.
+- Actual mapping and schema.
+- Existing data.
+- Whether projection results actually supply non-null values.
 
-Một annotation non-null trên API chưa chứng minh database không có null.
+A non-null annotation on the API does not prove the database contains no nulls.
 
-Nếu use case có giá trị thiếu, cần chọn cách biểu diễn hoặc mô hình truy vấn phù hợp mà store/module hỗ trợ. Đừng tự đặt một giá trị thay thế khác nghĩa trong token rồi áp lại lên cột gốc.
+If the use case has missing values, choose an appropriate representation or query model supported by the store/module. Do not invent a substitute sentinel value in the token and reapply it against the original column.
 
-### 7.2. Phải lấy được đầy đủ khóa từ kết quả
+### 7.2. All keys must be extractable from the result
 
-Muốn tạo position tại một phần tử, hạ tầng phải đọc được các giá trị cần thiết của phần tử đó.
+To construct a position at an element, the infrastructure must be able to read the required values of that element.
 
-Ví dụ, nếu query chỉ trả một DTO chứa `total` mà sort cần `createdAt` và id, module không có đủ dữ liệu để trích xuất ranh giới theo hợp đồng keyset.
+For example, if a query returns only a DTO containing `total` while the sort needs `createdAt` and id, the module does not have enough data to extract the boundary under the keyset contract.
 
-Một projection nội bộ phù hợp cho mô hình này có thể gồm:
+A suitable internal projection for this model might include:
 
 ```java
 import java.time.Instant;
@@ -459,77 +459,77 @@ public interface OrderCursorView {
 }
 ```
 
-Projection thực tế còn có thể mang các trường nghiệp vụ khác. Những thuộc tính dùng để sort và phân xử cần có trong kết quả theo cơ chế module yêu cầu.
+Actual projections may also carry other business fields. Properties used for sorting and tie-breaking need to be present in the result as required by the module's mechanism.
 
-Đây là yêu cầu tại lớp truy vấn/projection. Không chỉ sửa JSON response để thêm một field rỗng rồi coi dữ liệu khóa đã tồn tại.
+This is a query/projection-layer requirement. Do not merely edit the JSON response to add an empty field and treat the key data as present.
 
-### 7.3. DTO công khai có thể khác kết quả nội bộ
+### 7.3. Public DTOs can differ from internal results
 
-Ứng dụng có thể:
+The application can:
 
 ```text
-Lấy Window có đủ khóa
+Fetch Window containing complete keys
       ↓
-Trích xuất position từ nội dung hợp lệ
+Extract position from valid content
       ↓
-Chuyển nội dung sang DTO công khai
+Transform content to public DTO
       ↓
-Trả DTO cùng next cursor đã thiết kế
+Return DTO together with designed next cursor
 ```
 
-Nhờ vậy API không nhất thiết công khai mọi trường phục vụ cuộn dưới dạng thuộc tính hiển thị.
+Thus the API does not have to expose every field used for scrolling as a visible display property.
 
-Điều quan trọng là không bỏ khóa trước thời điểm hạ tầng cần trích xuất. Query trả projection thiếu khóa khác với việc service đã lấy đủ dữ liệu rồi chủ động chọn DTO nhỏ hơn.
+What matters is not discarding keys before the point where the infrastructure needs to extract them. A query returning a projection missing keys is different from a service fetching complete data and intentionally selecting a smaller DTO afterwards.
 
-### 7.4. Store phải hỗ trợ đường truy vấn đó
+### 7.4. The store must support that query path
 
-Commons cung cấp kiểu vị trí. Bộ query creator của module thực hiện việc diễn giải.
+Commons provides the position types. The module's query creator performs the interpretation.
 
-Không suy từ ví dụ JPA rằng:
+Do not infer from the JPA example that:
 
-- Mọi module đều hỗ trợ keyset scrolling.
-- Query khai báo bằng chuỗi hoặc native query đều có cùng hỗ trợ.
-- Có thể dùng cùng cơ chế với mọi join, group, projection hay biểu thức sort.
-- Một engine có toán tử so sánh là đủ để repository tự cung cấp toàn bộ contract.
+- Every module supports keyset scrolling.
+- String-declared queries or native queries have the same support.
+- The same mechanism can be used with arbitrary joins, groups, projections, or sort expressions.
+- An engine having comparison operators is enough for the repository to provide the full contract automatically.
 
-Cần đối chiếu module, phiên bản, loại query và mapping thực tế. Nếu triển khai fragment riêng, ứng dụng phải chịu trách nhiệm toàn bộ logic ranh giới và metadata trả về.
+You must check the actual module, version, query type, and mapping. If implementing a custom fragment, the application bears full responsibility for boundary logic and returned metadata.
 
-## 8. Index và chi phí truy vấn
+## 8. Indexes and query cost
 
-Keyset có thể tránh chi phí bỏ qua một offset lớn khi store có đường truy cập phù hợp. Tuy nhiên, nó không bảo đảm mọi query sẽ nhanh hoặc có chi phí hằng số.
+Keyset can avoid the cost of skipping a large offset when the store has a suitable access path. However, it does not guarantee every query will be fast or constant-cost.
 
-Với ví dụ quan hệ:
+With the relational example:
 
 ```text
 filter: tenantId, status
 sort:   createdAt DESC, id DESC
 ```
 
-thiết kế index cần xem cả điều kiện lọc và thứ tự. Chi tiết phụ thuộc hệ quản trị, dữ liệu và kế hoạch thực thi.
+index design must consider both filter conditions and ordering. Details depend on the database system, data, and execution plan.
 
-Cần quan sát:
+You need to observe:
 
-- Store có thể tìm tới vùng ranh giới bằng index không.
-- Có phải đọc nhiều hàng rồi lọc bỏ mới lấy đủ cửa sổ không.
-- Sort còn phải xử lý một tập trung gian lớn không.
-- Join hoặc biểu thức tính toán có làm thay đổi chi phí không.
-- Projection có làm tăng lượng dữ liệu phải đọc/truyền không.
+- Can the store seek to the boundary region using an index?
+- Does it have to read many rows and filter them out before filling a window?
+- Does sorting still have to process a large intermediate set?
+- Do joins or computed expressions alter the cost?
+- Does the projection increase the amount of data that must be read/transferred?
 
-Không tạo một bộ khóa bằng tay rồi coi đó là bằng chứng query đã dùng index.
+Do not construct a keyset by hand and treat that as proof the query already uses an index.
 
-### 8.1. Batch size là giới hạn công việc, không phải position
+### 8.1. Batch size is a work limit, not a position
 
-Batch size ảnh hưởng lượng dữ liệu mỗi lần đọc, bộ nhớ và thời gian xử lý. Nó không phải một thành phần khóa so sánh chỉ vì được dùng cùng position.
+Batch size affects data volume per read, memory, and processing time. It is not a comparison key component merely because it is used alongside position.
 
-Có thể thiết kế API cho phép đổi kích thước cửa sổ trong giới hạn cho phép mà vẫn giữ cùng ranh giới, nếu hợp đồng và module hỗ trợ. Không nhầm yêu cầu giữ nguyên sort/filter với một quy tắc bắt buộc mọi lần phải có cùng batch size.
+You can design an API that allows changing the window size within permitted bounds while keeping the same boundary, if supported by the contract and module. Do not confuse the requirement to preserve sort/filter with a rule forcing every call to have the exact same batch size.
 
-Trong ví dụ `First3`, kích thước đã được cố định bởi phương thức để việc học đơn giản hơn.
+In the `First3` example, the size was fixed on the method to keep learning simpler.
 
-## 9. Thiết kế token tiếp tục cho API
+## 9. Designing continuation tokens for APIs
 
-`KeysetScrollPosition` là kiểu nội bộ Java. Không nên coi một cách serialize tùy ý của object đó là giao thức API ổn định.
+`KeysetScrollPosition` is an internal Java type. An arbitrary serialization of that object should not be treated as a stable API protocol.
 
-Một schema token do ứng dụng quản lý có thể biểu diễn:
+An application-managed token schema might represent:
 
 ```json
 {
@@ -544,37 +544,37 @@ Một schema token do ứng dụng quản lý có thể biểu diễn:
 }
 ```
 
-Đây là cấu trúc minh họa, không phải định dạng bắt buộc của Commons. Trong API thực tế, payload có thể được mã hóa thành token opaque hoặc lưu trạng thái phía server.
+This is an illustrative structure, not a mandatory Commons format. In a real API, the payload may be encoded into an opaque token or stored as server-side state.
 
-### 9.1. Vì sao cần query/version?
+### 9.1. Why are query/version needed?
 
-Nếu API đổi sort từ `createdAt DESC, id DESC` sang `total DESC, id DESC`, token cũ không còn đủ khóa hoặc đúng ý nghĩa.
+If the API changes the sort from `createdAt DESC, id DESC` to `total DESC, id DESC`, old tokens no longer have enough keys or the right meaning.
 
-Version/query identifier giúp nhận diện một hợp đồng đã biết thay vì để client tự quyết định:
+Version/query identifiers help identify a known contract instead of letting the client dictate:
 
-- Danh sách thuộc tính.
-- Thứ tự tiêu chí.
-- Hướng ASC/DESC.
-- Bộ lọc cố định.
-- Cách chuyển đổi kiểu.
+- Property list.
+- Criterion order.
+- ASC/DESC direction.
+- Fixed filters.
+- Type conversion rules.
 
-Khi hợp đồng đổi không tương thích, cần từ chối hoặc chuyển đổi token theo một chính sách rõ, không áp lại các key cũ vào query mới một cách im lặng.
+When the contract changes incompatibly, reject or migrate tokens under an explicit policy; do not silently reapply old keys to a new query.
 
-### 9.2. Giữ đúng kiểu và độ chính xác
+### 9.2. Preserving types and precision
 
-Các điểm thường gây lỗi:
+Common error-prone areas:
 
-| Loại khóa | Rủi ro khi serialize/restore |
+| Key type | Risk during serialization/restoration |
 |---|---|
-| `Instant`/timestamp | Làm tròn mất phần giây hoặc đổi múi giờ/cách diễn giải |
-| `Long` | Đi qua kiểu số không giữ chính xác mọi giá trị lớn |
-| `BigDecimal` | Đổi sang số thực làm mất độ chính xác so sánh |
-| UUID/enum | Khôi phục thành một chuỗi không khớp kiểu domain/converter |
-| Composite id | Làm mất một thành phần hoặc đổi tên key |
+| `Instant`/timestamp | Rounding away fractional seconds or changing time zone/interpretation |
+| `Long` | Passing through a numeric type that does not preserve all large values accurately |
+| `BigDecimal` | Converting to floating-point loses comparison precision |
+| UUID/enum | Restoring as a string that does not match the domain/converter type |
+| Composite id | Dropping a component or renaming a key |
 
-Trong schema minh họa, id được viết thành chuỗi để ứng dụng có thể giữ chính xác giá trị khi đi qua những client có giới hạn số nguyên. Phía Java vẫn phải parse lại thành đúng kiểu `Long`.
+In the illustrative schema, id is written as a string so the application can preserve exact values when passing through clients with integer precision limits. The Java side still has to parse it back into the proper `Long` type.
 
-Ví dụ khôi phục các giá trị đã được kiểm tra:
+Example restoring validated values:
 
 ```java
 Instant createdAt = Instant.parse(cursorCreatedAt);
@@ -588,211 +588,211 @@ KeysetScrollPosition restored = ScrollPosition.forward(
 );
 ```
 
-Không truyền nguyên `Map<String, Object>` từ JSON vào factory rồi kỳ vọng mọi kiểu được sửa đúng. Converter của một store có thể hỗ trợ một số chuyển đổi, nhưng protocol của API vẫn cần hợp đồng rõ.
+Do not pass a raw `Map<String, Object>` from JSON into the factory and expect every type to be fixed automatically. A store's converter may support some conversions, yet the API protocol still needs a clear contract.
 
-### 9.3. Không làm tròn timestamp của ranh giới
+### 9.3. Do not round boundary timestamps
 
-Nếu khóa thực tế là:
+If the actual key is:
 
 ```text
 2026-04-10T11:00:00.123456Z
 ```
 
-nhưng token chỉ giữ:
+but the token only keeps:
 
 ```text
 2026-04-10T11:00:00Z
 ```
 
-điều kiện tiếp tục đã dùng một ranh giới khác. Một nhóm bản ghi có thể bị lặp hoặc bỏ qua.
+the continuation condition uses a different boundary. A group of records may be duplicated or skipped.
 
-Cần giữ giá trị theo độ chính xác mà query/mapping thực tế sử dụng. Không lấy chuỗi thời gian đã định dạng để hiển thị làm khóa nếu nó đã mất thông tin.
+You must keep values at the precision actually used by the query/mapping. Do not take a display-formatted timestamp string as a key if it has already lost information.
 
-### 9.4. Token không phải bằng chứng quyền truy cập
+### 9.4. A token is not proof of access rights
 
-Khi nhận cursor, server cần xác định tenant/phạm vi từ ngữ cảnh đã được xác thực và kiểm tra token tương thích. Field `scope` trong payload không tự cấp quyền đọc tenant đó.
+When receiving a cursor, the server must determine the tenant/scope from the authenticated context and verify token compatibility. The `scope` field in the payload does not grant permission to read that tenant on its own.
 
-Cũng không nhận tên thuộc tính sort tùy ý từ map token rồi đưa trực tiếp vào query. Dùng một hợp đồng query đã biết và các tên khóa cho phép.
+Also do not accept arbitrary sort property names from a token map and feed them directly into a query. Use a known query contract and permitted key names.
 
-Nếu client có thể sửa token, ứng dụng có thể dùng cơ chế bảo vệ tính toàn vẹn hoặc một token tham chiếu tới trạng thái phía server. Base64 chỉ thay cách biểu diễn, không bảo vệ payload khỏi bị thay đổi.
+If clients can tamper with tokens, the application can use integrity protection or a token referencing server-side state. Base64 only changes representation; it does not protect the payload from modification.
 
-Bộ khóa có thể chứa dữ liệu không muốn công khai, chẳng hạn tên hoặc email nếu chúng tham gia sort. Khi đó cần chọn cách biểu diễn token phù hợp, không chỉ cân nhắc khả năng parse.
+The keyset may contain data you do not want to expose publicly, such as names or emails if they participate in sorting. In such cases, choose an appropriate token representation rather than considering parseability alone.
 
-### 9.5. Bắt đầu và kết thúc phiên
+### 9.5. Starting and ending a session
 
-Một API có thể quy ước:
+An API may define the convention:
 
-- Không có cursor đầu vào: dùng `ScrollPosition.keyset()`.
-- Có cursor hợp lệ: khôi phục bộ khóa và hướng theo contract.
-- `hasNext = false`: không trả một next cursor như thể còn dữ liệu.
+- No input cursor: use `ScrollPosition.keyset()`.
+- Valid input cursor: restore keyset and direction per the contract.
+- `hasNext = false`: do not return a next cursor as if more data remained.
 
-Với job nội bộ cần checkpoint, có thể vẫn lưu vị trí phần tử đã xử lý cuối cùng cùng trạng thái hoàn tất. Checkpoint của job và next cursor công khai có mục đích khác nhau.
+For internal jobs needing checkpoints, you may still save the position of the last processed element along with completion status. Job checkpoints and public next cursors serve different purposes.
 
-## 10. Checkpoint và thay đổi dữ liệu trong lúc cuộn
+## 10. Checkpoints and data mutations during scrolling
 
-### 10.1. Lưu position sau phần việc đã xử lý thành công
+### 10.1. Save the position after successfully processed work
 
-Một job đọc theo cửa sổ có thể cần lưu checkpoint. Không nên lưu ranh giới cuối cửa sổ trước khi các phần tử tương ứng đã được xử lý thành công.
+A windowed job may need to save checkpoints. Do not save the end-of-window boundary before the corresponding elements have been successfully processed.
 
-Nếu job đọc 3 phần tử, xử lý được 1 rồi lỗi nhưng đã lưu position của phần tử thứ 3, lần chạy lại có thể bỏ qua 2 phần tử chưa xử lý.
+If a job reads 3 elements, processes 1, and fails, yet already saved the 3rd element's position, a rerun may skip 2 unprocessed elements.
 
-Nếu cần checkpoint theo từng phần tử, position tại index đã xử lý có thể cung cấp ranh giới tương ứng. Tuy nhiên, cách lưu checkpoint và tác động nghiệp vụ còn phải được thiết kế cùng nhau.
+If per-element checkpointing is needed, the position at the processed index can provide the corresponding boundary. Still, checkpoint persistence and business side effects must be designed together.
 
-### 10.2. Keyset không cung cấp exactly-once cho công việc
+### 10.2. Keyset does not provide exactly-once for work
 
-Có thể xảy ra:
+What can happen:
 
 ```text
-Xử lý nghiệp vụ thành công
+Business processing succeeds
       ↓
-Tiến trình dừng trước khi ghi checkpoint
+Process stops before writing checkpoint
       ↓
-Chạy lại từ checkpoint cũ
+Re-run from old checkpoint
       ↓
-Một phần công việc được thực hiện lại
+Part of the work is executed again
 ```
 
-Việc điều kiện keyset không trả lại phần tử ranh giới không giải quyết sự cố giữa xử lý và lưu trạng thái. Job có thể cần idempotency hoặc cơ chế transaction phù hợp.
+The fact that keyset conditions do not re-return the boundary element does not solve failures between processing and saving state. The job may need idempotency or an appropriate transaction mechanism.
 
-Đừng gộp “không lặp bản ghi do điều kiện tiếp tục” với “không bao giờ thực hiện lại tác động nghiệp vụ”.
+Do not conflate "not repeating records due to continuation condition" with "never re-executing business side effects".
 
-### 10.3. Keyset không cố định tập dữ liệu
+### 10.3. Keyset does not freeze the dataset
 
-Trong một phiên duyệt, có thể xảy ra:
+During a traversal session, the following can occur:
 
-- Bản ghi mới được thêm ở phía trước ranh giới, nên phiên forward hiện tại không đọc nó.
-- Một bản ghi chưa đọc bị sửa khóa sort và chuyển về phía đã đi qua, nên có thể bị bỏ lỡ.
-- Một bản ghi đã đọc bị sửa khóa sort và chuyển về phía chưa đi qua, nên có thể xuất hiện lại.
-- Bản ghi bị xóa làm số phần tử còn lại giảm.
+- New records are inserted ahead of the boundary, so the current forward session does not read them.
+- An unread record has its sort key modified and moves behind the already-traversed boundary, so it may be missed.
+- An already-read record has its sort key modified and moves ahead into the unread side, so it may appear again.
+- Deleted records reduce the number of remaining elements.
 
-Nếu `createdAt` là một giá trị bất biến và id ổn định, một số rủi ro dịch chuyển giảm đi. Nhưng điều đó vẫn chưa tạo snapshot cho toàn bộ filter hoặc dữ liệu nghiệp vụ.
+If `createdAt` is an immutable value and id is stable, some drift risks decrease. Yet that still does not create a snapshot for the entire filter or business data.
 
-### 10.4. Watermark cần hợp đồng riêng
+### 10.4. Watermarks require their own contract
 
-Một job có thể thêm điều kiện như “chỉ đọc dữ liệu thuộc phạm vi đã xác định lúc bắt đầu” bằng một watermark hoặc phiên bản dữ liệu. Điều kiện đó phải được giữ trong các lần tiếp tục.
+A job can add a condition such as "only read data belonging to the range established at start time" using a watermark or data version. That condition must be maintained across continuations.
 
-Một mốc thời gian đơn lẻ không tự đóng băng mọi cập nhật, xóa hoặc bản ghi được nhập với thời điểm lùi về quá khứ. Nếu cần một tập chính xác tại một thời điểm, hãy chọn cơ chế snapshot/versioning/nhất quán mà nguồn hỗ trợ.
+A single timestamp does not automatically freeze all updates, deletions, or backdated record imports. If you need an exact point-in-time set, choose a snapshot/versioning/consistency mechanism supported by the source.
 
-Keyset position chỉ là một phần của giao thức đọc, không thay thế toàn bộ thiết kế tính nhất quán.
+A keyset position is only one part of the read protocol, not a replacement for overall consistency design.
 
-## 11. Chẩn đoán những lỗi điển hình
+## 11. Diagnosing typical errors
 
-| Hiện tượng | Nguyên nhân có thể có | Điều cần kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Bỏ qua một số bản ghi cùng thời điểm | Chỉ giữ createdAt, thiếu khóa phân xử | Toàn bộ bộ khóa và sort |
-| Bản ghi ranh giới xuất hiện lại | Điều kiện không loại trừ ranh giới trong query tùy chỉnh | Phép so sánh và nhánh bằng nhau |
-| Các cửa sổ chồng lặp nhiều | Tiếp tục từ phần tử đầu thay vì phần tử cuối đã xử lý | Index truyền vào `positionAt` |
-| Lỗi khi lấy position | Cửa sổ rỗng hoặc index bằng size | Kiểm tra nội dung và index hợp lệ |
-| Không trích xuất được keyset | Projection thiếu thuộc tính hoặc khóa null | Dữ liệu kết quả và mapping |
-| Token parse được nhưng query lỗi | Kiểu khóa hoặc tên thuộc tính sai | Chuyển đổi từ protocol sang kiểu domain |
-| Dữ liệu sau token đổi thứ tự | Sort/query version đã thay đổi | Hợp đồng gắn với cursor |
-| Có dữ liệu ngoài phạm vi mong muốn | Bộ lọc bị đổi hoặc nhánh OR thoát scope | Ngữ cảnh và nhóm điều kiện |
-| Cuộn vẫn chậm ở dữ liệu lớn | Index/đường truy cập chưa phù hợp | Query thực tế và kế hoạch thực thi |
-| Job chạy lại làm lặp tác động | Checkpoint không nguyên tử với công việc | Idempotency và thiết kế xử lý |
-| Dữ liệu bị lặp/mất khi đang cập nhật | Khóa sort hoặc tập lọc thay đổi | Yêu cầu snapshot và tính bất biến |
+| Skipping some records with the same timestamp | Keeping only createdAt, missing tie-breaker key | Complete keyset and sort |
+| Boundary record appears again | Condition does not exclude boundary in custom query | Comparison operators and equality branch |
+| Windows overlap heavily | Continuing from the first element instead of the last processed element | Index passed to `positionAt` |
+| Error when obtaining position | Empty window or index equal to size | Content check and valid index |
+| Cannot extract keyset | Projection missing property or key is null | Result data and mapping |
+| Token parses but query fails | Wrong key type or property name | Conversion from protocol to domain type |
+| Data after token changes order | Sort/query version changed | Contract bound to the cursor |
+| Data outside expected scope appears | Filter changed or OR branch escaped scope | Context and condition grouping |
+| Scrolling remains slow on large data | Unsuitable index/access path | Actual query and execution plan |
+| Job rerun repeats side effects | Checkpoint not atomic with work | Idempotency and processing design |
+| Data duplicated/lost during updates | Sort keys or filtered set changing | Snapshot and immutability requirements |
 
-### 11.1. Lỗi dựng position khác lỗi thực thi
+### 11.1. Position construction errors differ from execution errors
 
-`ScrollPosition.forward(keys)` tạo được object không chứng minh:
+`ScrollPosition.forward(keys)` constructing an object does not prove:
 
-- Repository hỗ trợ keyset.
-- Tên key có trong domain.
-- Projection có thể tạo position tương ứng cho cửa sổ sau.
-- Sort đã đầy đủ phân xử.
-- Index có thể phục vụ query.
+- The repository supports keyset.
+- Key names exist in the domain.
+- The projection can produce a corresponding position for the next window.
+- The sort has full tie-breaking.
+- An index can serve the query.
 
-Cần quan sát kết quả và truy vấn thực tế của module trong dự án.
+You must observe actual results and queries produced by the module in the project.
 
-### 11.2. Không dùng vị trí làm số thứ tự hiển thị tuyệt đối
+### 11.2. Do not use position as an absolute display ordinal
 
-Đếm “đã đọc 3 cửa sổ” có thể hữu ích cho tiến độ nội bộ, nhưng keyset không tự cung cấp thứ hạng tuyệt đối hoặc khả năng nhảy tới “trang 100” khi chưa biết ranh giới ở đó.
+Counting "read 3 windows" can be useful for internal progress, yet keyset does not inherently provide absolute rank or the ability to jump to "page 100" when the boundary there is unknown.
 
-Nếu giao diện cần tổng số trang và nhảy ngẫu nhiên theo số trang, cần đánh giá một hợp đồng phân trang khác hoặc một thiết kế lưu ranh giới phù hợp.
+If the UI requires total page counts and random jumping by page number, evaluate a different pagination contract or a suitable boundary-caching design.
 
-## 12. Kỳ vọng kiểm chứng với dữ liệu mẫu
+## 12. Verification expectations with sample data
 
-Với sort và dữ liệu đã nêu, kích thước cửa sổ là 3:
+With the stated sort and data, and window size 3:
 
-| Lần đọc | Position đầu vào | Nội dung mong đợi | Has next |
+| Read | Input position | Expected content | Has next |
 |---|---|---|---|
 | 1 | Initial keyset | 505, 504, 503 | true |
-| 2 | Sau `(11:00, 503)` | 502, 501, 500 | true |
-| 3 | Sau `(10:58, 500)` | 499 | false |
+| 2 | After `(11:00, 503)` | 502, 501, 500 | true |
+| 3 | After `(10:58, 500)` | 499 | false |
 
-Những tình huống cần kiểm chứng thêm trong dự án thực tế:
+Additional scenarios to verify in a real project:
 
-1. Tập dữ liệu rỗng: không gọi positionAt trên nội dung rỗng.
-2. Tổng số phần tử đúng bằng kích thước cửa sổ: không suy hasNext chỉ từ độ dài.
-3. Nhiều hơn một cửa sổ có cùng giá trị sort chính: không bỏ các phần tử cùng thời điểm.
-4. Khôi phục token giữ đúng kiểu và độ chính xác.
-5. Bản ghi ranh giới bị xóa nhưng bộ khóa còn đầy đủ.
-6. Projection thiếu một khóa: nhận diện lỗi thay vì tạo token sai.
-7. Khóa null trong dữ liệu: xác định vi phạm điều kiện sử dụng.
-8. Token thuộc sort/filter/tenant khác: được xử lý theo chính sách từ chối phù hợp.
-9. Cập nhật khóa sort trong lúc duyệt: đánh giá hành vi theo yêu cầu nhất quán.
-10. Job dừng giữa xử lý và lưu checkpoint: xác định khả năng chạy lại.
+1. Empty dataset: do not call positionAt on empty content.
+2. Total elements equal to window size: do not infer hasNext from length alone.
+3. More than one window sharing the same primary sort value: do not drop elements with the same timestamp.
+4. Restoring tokens preserves exact types and precision.
+5. Boundary record deleted while full keyset remains intact.
+6. Projection missing a key: detect the error rather than producing a wrong token.
+7. Null key in data: identify violation of usage preconditions.
+8. Token belonging to a different sort/filter/tenant: handled under an appropriate rejection policy.
+9. Updating sort keys during traversal: evaluate behavior against consistency requirements.
+10. Job stops mid-processing and saves checkpoint: verify rerun capability.
 
-Một mock repository trả sẵn `Window` không chứng minh query creator tạo đúng điều kiện keyset. Nó có thể hữu ích cho logic vòng lặp, nhưng việc lọc theo khóa phải được kiểm chứng với hạ tầng tương ứng.
+A mock repository returning pre-built `Window` instances does not prove the query creator builds the right keyset condition. It can be helpful for loop logic, yet key-based filtering must be verified against the corresponding infrastructure.
 
-Không cần chạy query đếm để xác nhận kiểu vị trí. Những phép kiểm chứng về tổng và những phép kiểm chứng về ranh giới là hai mục tiêu khác nhau.
+There is no need to run a count query to confirm position types. Verifications for totals and verifications for boundaries are two separate goals.
 
-## 13. Bài tập vận dụng
+## 13. Applied exercises
 
-### Bài tập 1: Bộ khóa chỉ có thời điểm
+### Exercise 1: Keyset with timestamp only
 
-Cửa sổ đầu có id 505, 504, 503, cùng createdAt bằng 11:00. Vẫn còn id 502 ở cùng thời điểm. Vì sao chỉ dùng `createdAt < 11:00` là sai?
+The first window has ids 505, 504, 503, all with createdAt equal to 11:00. Id 502 still exists at the same timestamp. Why is using only `createdAt < 11:00` wrong?
 
-**Gợi ý lời giải:** Điều kiện bỏ qua id 502. Cần bộ khóa có tiêu chí phân xử và nhánh bằng createdAt rồi so id theo hướng tương ứng.
+**Solution hint:** That condition skips id 502. You need a keyset with a tie-breaker criterion and an equality branch on createdAt followed by comparing id in the corresponding direction.
 
-### Bài tập 2: Không thay so sánh từ điển bằng AND đơn giản
+### Exercise 2: Do not replace lexicographical comparison with a simple AND
 
-Một người viết:
+Someone writes:
 
 ```text
 createdAt < lastCreatedAt AND id < lastId
 ```
 
-Vì sao không tương đương điều kiện tiếp tục theo `createdAt DESC, id DESC`?
+Why is this not equivalent to continuing along `createdAt DESC, id DESC`?
 
-**Gợi ý lời giải:** Khi createdAt đã nhỏ hơn, bản ghi đứng sau ranh giới bất kể id lớn hay nhỏ hơn lastId. Điều kiện AND loại nhầm những bản ghi có thời điểm cũ hơn nhưng id lớn hơn. Cần so tiêu chí đầu trước, chỉ xét id khi thời điểm bằng nhau.
+**Solution hint:** Once createdAt is already smaller, the record comes after the boundary regardless of whether id is greater or smaller than lastId. The AND condition mistakenly excludes records with older timestamps but larger ids. You must compare the first criterion first, and only check id when timestamps are equal.
 
-### Bài tập 3: Chọn index của position
+### Exercise 3: Choosing the index for position
 
-Một cửa sổ có 3 phần tử. Muốn tiếp tục sau tất cả phần tử đã xử lý, dùng index 0, 2 hay 3?
+A window has 3 elements. To continue after all processed elements, should you use index 0, 2, or 3?
 
-**Gợi ý lời giải:** Dùng 2, tức `size() - 1`. Index 0 tiếp tục sau phần tử đầu và có thể đọc lại phần còn lại đã xử lý; index 3 nằm ngoài nội dung.
+**Solution hint:** Use 2, i.e., `size() - 1`. Index 0 continues after the first element and may re-read the remaining already-processed items; index 3 is out of bounds.
 
-### Bài tập 4: DESC có phải backward không?
+### Exercise 4: Is DESC backward?
 
-Query sắp `createdAt DESC`. Ứng dụng muốn đọc từ mới tới cũ theo đúng thứ tự query. Có bắt buộc tạo backward position không?
+The query sorts `createdAt DESC`. The application wants to read from newest to oldest in the exact query order. Is it mandatory to create a backward position?
 
-**Gợi ý lời giải:** Không. Đó là forward theo một sort giảm dần. Direction của position khác hướng ASC/DESC của thuộc tính.
+**Solution hint:** No. That is forward along a descending sort. Position direction is distinct from a property's ASC/DESC direction.
 
-### Bài tập 5: Đổi kiểu khóa khi khôi phục
+### Exercise 5: Converting key types on restore
 
-Token có id dạng chuỗi `"503"` và createdAt dạng ISO timestamp. Có nên đưa nguyên map JSON vào query mà không kiểm tra không?
+A token has id as the string `"503"` and createdAt as an ISO timestamp. Should the raw JSON map be passed into the query without validation?
 
-**Gợi ý lời giải:** Không. Cần khôi phục đúng kiểu domain, kiểm tra tên khóa theo query đã biết, giữ độ chính xác và xác nhận token thuộc đúng ngữ cảnh.
+**Solution hint:** No. You must restore proper domain types, validate key names against the known query, preserve precision, and verify the token belongs to the right context.
 
-### Bài tập 6: Bản ghi ranh giới bị xóa
+### Exercise 6: Boundary record deleted
 
-Đã giữ đầy đủ `createdAt` và id của bản ghi cuối. Bản ghi đó bị xóa trước lần đọc tiếp. Có bắt buộc tải lại bản ghi để tiếp tục không?
+You retained the full `createdAt` and id of the last record. That record is deleted before the next read. Is it mandatory to reload the record to continue?
 
-**Gợi ý lời giải:** Không chỉ để biết bộ giá trị ranh giới, vì đã giữ chúng. Query có thể so sánh từ các giá trị đó. Tuy nhiên, dữ liệu toàn tập vẫn có thể thay đổi và không có snapshot chỉ nhờ keyset.
+**Solution hint:** Not merely to learn the boundary values, since you already retained them. The query can compare from those values. However, the overall dataset can still change and there is no snapshot from keyset alone.
 
-### Bài tập 7: Projection chỉ có tổng tiền
+### Exercise 7: Projection with only total amount
 
-Sort cần createdAt và id, nhưng query projection chỉ chứa total. Có thể tạo position đúng chỉ từ projection đó không?
+The sort needs createdAt and id, but the query projection only contains total. Can a valid position be created from that projection alone?
 
-**Gợi ý lời giải:** Thiếu các giá trị cần thiết để hạ tầng trích xuất bộ khóa. Query/projection nội bộ phải cung cấp đầy đủ thuộc tính theo yêu cầu module; DTO công khai có thể được tạo sau khi position đã được lấy đúng.
+**Solution hint:** It lacks the values needed for the infrastructure to extract the keyset. The internal query/projection must supply all required properties per module requirements; public DTOs can be built after the position has been properly obtained.
 
-## 14. Những điều cần ghi nhớ
+## 14. Key takeaways
 
-- `KeysetScrollPosition` biểu diễn bộ giá trị ranh giới và hướng, không phải offset hay số trang.
-- Query cần sort xác định, đủ phân xử; bộ khóa phải bao quát các thành phần cần cho thứ tự đó.
-- Tiếp tục nhiều khóa là so sánh theo thứ tự từ điển, có nhánh bằng nhau cho các tiêu chí trước.
-- Dùng position do `Window` cung cấp tại phần tử hợp lệ; kiểm tra rỗng và hasNext.
-- Hướng forward/backward không đồng nghĩa hướng ASC/DESC.
-- Khóa cần không null và phải lấy được từ kết quả/projection trong phạm vi module hỗ trợ.
-- Token phải giữ đúng kiểu, độ chính xác và ngữ cảnh query; metadata không tự cấp quyền truy cập.
-- Keyset không tạo snapshot và không bảo đảm exactly-once; checkpoint và tính nhất quán cần thiết kế riêng.
+- `KeysetScrollPosition` represents a boundary value set and direction, not an offset or page number.
+- Queries need deterministic, tie-breaking sorts; the keyset must cover the components needed for that ordering.
+- Multi-key continuation is lexicographical comparison, with equality branches for preceding criteria.
+- Use the position provided by `Window` at a valid element; check for empty and hasNext.
+- Forward/backward direction is not synonymous with ASC/DESC direction.
+- Keys must be non-null and extractable from the result/projection within module-supported scope.
+- Tokens must preserve exact types, precision, and query context; metadata does not grant access rights on its own.
+- Keyset does not create a snapshot and does not guarantee exactly-once; checkpoints and consistency require separate design.

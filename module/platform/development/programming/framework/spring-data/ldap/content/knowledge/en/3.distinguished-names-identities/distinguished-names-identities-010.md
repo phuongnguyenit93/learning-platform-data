@@ -1,70 +1,70 @@
-# Phân biệt DN có thể thay đổi với định danh ổn định như entryUUID hoặc objectGUID
+# Distinguishing Mutable DNs from Stable Identifiers Like entryUUID or objectGUID
 
-Một nhân viên có DN `uid=lan,ou=people,dc=example,dc=org`. Khi tổ chức chuyển người này sang OU `engineering`, DN có thể đổi thành `uid=lan,ou=engineering,dc=example,dc=org`. Nếu hệ thống bên ngoài chỉ lưu DN cũ làm khóa tham chiếu, lần tra cứu tiếp theo có thể thất bại. Tệ hơn, sau khi entry cũ bị xóa, một entry mới có thể được tạo lại đúng DN đó; chuỗi DN vẫn giống nhau nhưng đây là một object khác.
+An employee has the DN `uid=lan,ou=people,dc=example,dc=org`. When the organization moves this person to OU `engineering`, the DN can change to `uid=lan,ou=engineering,dc=example,dc=org`. If an external system only stores the old DN as a reference key, the next lookup can fail. Worse, after the old entry is deleted, a new entry can be recreated at that exact same DN; the DN string stays identical, yet it represents a completely different object.
 
-Vì vậy cần tách hai khái niệm:
+Therefore, two concepts must be separated:
 
-- **DN (Distinguished Name)** cho biết entry đang nằm ở đâu trong cây directory.
-- **Định danh ổn định của entry** giúp nhận diện cùng một object qua việc đổi tên hoặc di chuyển, nếu directory hỗ trợ và giữ nguyên thuộc tính đó.
+- **DN (Distinguished Name)** indicates where the entry currently resides in the directory tree.
+- **Stable entry identifier** identifies the same object across renames or moves, provided the directory supports and preserves that attribute.
 
-Trong LDAP, một lựa chọn phổ biến là operational attribute `entryUUID` được định nghĩa trong RFC 4530. Với Microsoft Active Directory, thuộc tính tương ứng thường dùng là `objectGUID`. Hai thuộc tính này không phải một chuẩn chung: `entryUUID` là thuộc tính UUID theo RFC; `objectGUID` là GUID nhị phân theo schema Active Directory. Cả hai đều khác DN về mục đích và cách truy xuất. [RFC 4530](https://www.rfc-editor.org/rfc/rfc4530) · [Microsoft: Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities).
+In LDAP, a common choice is the operational attribute `entryUUID` defined in RFC 4530. In Microsoft Active Directory, the commonly used counterpart is `objectGUID`. These two attributes are not one shared standard: `entryUUID` is an RFC-defined UUID attribute; `objectGUID` is a binary GUID defined by Active Directory's schema. Both differ from a DN in purpose and retrieval method. [RFC 4530](https://www.rfc-editor.org/rfc/rfc4530) · [Microsoft: Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities).
 
-Bài thuộc chương **DN và định danh** của module `SPRING_DATA_LDAP`. Module học cách truy cập directory LDAP qua Spring Data LDAP repository và ánh xạ entry phân cấp sang Java object, bao gồm DN, `objectClass`, schema, repository, `LdapTemplate`, CRUD, filter an toàn, bảo mật kết nối và kiểm thử. Bài này tập trung vào việc chọn đúng định danh, duy trì tham chiếu khi DN thay đổi và tránh nhầm một địa chỉ trong cây với identity lâu dài của object.
+This lesson belongs to the **Distinguished Names and Identities** chapter of the `SPRING_DATA_LDAP` module. The module covers accessing an LDAP directory via Spring Data LDAP repositories and mapping hierarchical entries to Java objects, including DN, `objectClass`, schemas, repositories, `LdapTemplate`, CRUD, safe filters, connection security, and testing. This lesson focuses on choosing the right identifier, maintaining references when DNs change, and avoiding confusion between a tree address and an object's long-lived identity.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao DN có thể đổi khi entry rename hoặc move.
-- Phân biệt DN, RDN, `entryUUID`, `objectGUID`, `objectSid` và các thuộc tính nghiệp vụ như `uid`/email.
-- Mô tả `entryUUID` theo RFC 4530: operational attribute, server-assigned, single-valued, không cho client sửa và immutable trong vòng đời entry.
-- Hiểu `objectGUID` là thuộc tính binary 16 byte riêng của Active Directory, ổn định qua rename/move.
-- Nhận biết vì sao xóa rồi tạo lại entry cùng DN không tạo lại identity cũ.
-- Đọc `entryUUID` tường minh qua `LdapTemplate` vì operational attributes không được trả mặc định.
-- Đọc `objectGUID` dưới dạng `byte[]` và chuyển đổi sang UUID đúng byte order.
-- Thiết kế model lưu cả stable identifier và current DN.
-- Cập nhật cache, database reference và quan hệ LDAP khi entry di chuyển.
-- Xử lý khác biệt giữa LDAP server, Active Directory, replication và migration.
-- Kiểm thử rename, move, delete/recreate và lỗi truy xuất identifier.
-- Bảo vệ stable identifier trong log, API và dữ liệu đồng bộ.
+- Explain why a DN can change when an entry is renamed or moved.
+- Distinguish DN, RDN, `entryUUID`, `objectGUID`, `objectSid`, and business attributes such as `uid`/email.
+- Describe `entryUUID` per RFC 4530: operational attribute, server-assigned, single-valued, not client-modifiable, and immutable over the entry's lifetime.
+- Understand `objectGUID` as an Active Directory-specific 16-byte binary attribute, stable across renames/moves.
+- Recognize why deleting and recreating an entry at the same DN does not restore the old identity.
+- Read `entryUUID` explicitly via `LdapTemplate` because operational attributes are not returned by default.
+- Read `objectGUID` as a `byte[]` and convert it to a UUID with the proper byte order.
+- Design a model that stores both the stable identifier and the current DN.
+- Update caches, database references, and LDAP relationships when an entry moves.
+- Handle differences across LDAP servers, Active Directory, replication, and migrations.
+- Test rename, move, delete/recreate, and identifier retrieval failures.
+- Protect stable identifiers in logs, APIs, and synchronization data.
 
-## 2. DN là địa chỉ trong cây directory, không phải khóa bất biến
+## 2. A DN Is a Directory Tree Address, Not an Immutable Key
 
-DN ghép RDN của entry với các RDN của ancestor đến naming context. Ví dụ:
+A DN combines the entry's RDN with its ancestors' RDNs up to the naming context. Example:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-DN cho biết entry có RDN `uid=lan`, nằm trong `ou=people`, thuộc naming context `dc=example,dc=org`.
+The DN indicates that the entry has RDN `uid=lan`, resides under `ou=people`, and belongs to the naming context `dc=example,dc=org`.
 
-Khi entry được đổi tên hoặc di chuyển:
+When the entry is renamed or moved:
 
 ~~~text
-Trước:
+Before:
 uid=lan,ou=people,dc=example,dc=org
 
-Sau:
+After:
 uid=lan,ou=engineering,dc=example,dc=org
 ~~~
 
-Object có thể vẫn là cùng một người trong nghiệp vụ, nhưng DN đã thay đổi. DN cũ không còn là địa chỉ hiện tại của entry.
+The object may still represent the same person in business terms, yet its DN has changed. The old DN is no longer the entry's current address.
 
-RFC 4530 nêu rõ DN không phải stable identifier: một object mới có thể được nhận diện bằng DN từng thuộc về object khác đã bị rename hoặc delete. Đây là lý do client có thể cần một UUID do directory server gán để phân biệt object. [RFC 4530, Background and Intended Use](https://www.rfc-editor.org/rfc/rfc4530#section-1).
+RFC 4530 explicitly notes that a DN is not a stable identifier: a new object may be identified by a DN that previously belonged to another object that was renamed or deleted. This is why clients may need a directory-server-assigned UUID to distinguish objects. [RFC 4530, Background and Intended Use](https://www.rfc-editor.org/rfc/rfc4530#section-1).
 
-### 2.1. Ba tình huống cần phân biệt
+### 2.1. Three Scenarios to Distinguish
 
-| Tình huống | DN | Identity ổn định |
+| Scenario | DN | Stable Identity |
 |---|---|---|
-| Rename hoặc move cùng object | Thay đổi | Thường giữ nguyên nếu server hỗ trợ thuộc tính identity và operation giữ nguyên object |
-| Delete entry | Không còn DN hiện hành | Identity đó không còn gắn với entry đang tồn tại |
-| Add entry mới dùng lại DN cũ | Có thể giống DN cũ | Là identity mới, server cấp identifier mới |
+| Rename or move the same object | Changes | Typically preserved if the server supports the identity attribute and the operation keeps the same object |
+| Delete entry | No current DN | That identity is no longer attached to an existing entry |
+| Add a new entry reusing the old DN | May match the old DN | It is a new identity; the server assigns a new identifier |
 
-Không được suy luận rằng “DN giống nhau thì object giống nhau”. DN định danh entry hiện tại trong cây; nó có thể được tái sử dụng sau khi entry trước bị xóa.
+Never assume that "same DN means same object." A DN identifies the current entry at that path in the tree; it can be reused after a prior entry is deleted.
 
-### 2.2. Ví dụ lỗi khi dùng DN làm foreign key
+### 2.2. Example Bug When Using DN as a Foreign Key
 
-Giả sử một hệ thống ứng dụng lưu:
+Suppose an application system stores:
 
 ~~~text
 employee_directory_ref
@@ -73,11 +73,11 @@ employee_id | ldap_dn
 1001        | uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Sau khi directory move entry sang OU `engineering`, bản ghi ứng dụng vẫn giữ DN cũ. Một tác vụ đồng bộ theo DN không tìm thấy entry.
+After the directory moves the entry to OU `engineering`, the application record still holds the old DN. A sync job querying by DN fails to find the entry.
 
-Nếu một entry mới được tạo với DN cũ, tác vụ đồng bộ có thể gắn nhầm nhân viên 1001 với object mới. Đây là lỗi identity nghiêm trọng hơn lỗi “không tìm thấy”.
+If a new entry is later created at the old DN, the sync job may mistakenly link employee 1001 to the new object. This is a more severe identity bug than a simple "not found" error.
 
-Mô hình an toàn hơn lưu stable identifier làm khóa tham chiếu, đồng thời cập nhật DN hiện tại như một thuộc tính định vị:
+A safer model stores the stable identifier as the reference key while updating the current DN as a locator attribute:
 
 ~~~text
 employee_directory_ref
@@ -86,25 +86,25 @@ employee_id | directory_id | current_dn
 1001        | UUID-...     | uid=lan,ou=engineering,...
 ~~~
 
-`directory_id` là khóa tham chiếu bền vững trong phạm vi directory đã xác định; `current_dn` là địa chỉ cần dùng khi gọi LDAP.
+`directory_id` is a durable reference key within the defined directory scope; `current_dn` is the address to use when calling LDAP.
 
-## 3. entryUUID theo RFC 4530
+## 3. entryUUID Under RFC 4530
 
-RFC 4530 định nghĩa thuộc tính `entryUUID` để cung cấp UUID do directory server gán cho entry. Đặc điểm chính:
+RFC 4530 defines the `entryUUID` attribute to provide a directory-server-assigned UUID for an entry. Key properties:
 
-- Server tạo và gán UUID khi entry được thêm vào directory.
-- UUID là 128 bit (16 octet).
-- Server phải bảo đảm UUID được cấp là duy nhất theo không gian và thời gian, theo yêu cầu của RFC 4530.
-- Giá trị được biểu diễn trong LDAP bằng chuỗi UUID ASCII dạng `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
-- Attribute là single-valued.
-- Attribute có `NO-USER-MODIFICATION`.
-- Attribute có `USAGE directoryOperation`, tức là operational attribute.
-- UUID của entry là immutable theo RFC 4530.
-- Client có thể dùng giá trị này để phân biệt object theo DN hoặc tìm object sau khi rename.
+- The server generates and assigns the UUID when the entry is added to the directory.
+- The UUID is 128 bits (16 octets).
+- The server must ensure the assigned UUID is unique across space and time, as required by RFC 4530.
+- The value is represented in LDAP as an ASCII UUID string of the form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+- The attribute is single-valued.
+- The attribute has `NO-USER-MODIFICATION`.
+- The attribute has `USAGE directoryOperation`, meaning it is an operational attribute.
+- An entry's UUID is immutable per RFC 4530.
+- Clients can use this value to distinguish objects sharing a DN over time or locate an object after a rename.
 
-[RFC 4530, `2.4 entryUUID](https://www.rfc-editor.org/rfc/rfc4530#section-2.4).
+[RFC 4530, 2.4 entryUUID](https://www.rfc-editor.org/rfc/rfc4530#section-2.4).
 
-Ví dụ:
+Example:
 
 ~~~text
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -113,51 +113,51 @@ cn: Lan Nguyen
 entryUUID: 597ae2f6-16a6-1027-98f4-d28b5365dc14
 ~~~
 
-Giá trị trên chỉ là ví dụ định dạng. Không tự tạo `entryUUID` hoặc cố ghi giá trị này bằng `modifyAttributes`; server quản lý operational attribute.
+The value above is only a formatting example. Never generate `entryUUID` yourself or try to write it via `modifyAttributes`; the server manages operational attributes.
 
-### 3.1. entryUUID không phải thuộc tính user thông thường
+### 3.1. entryUUID Is Not an Ordinary User Attribute
 
-Vì `entryUUID` là operational attribute, LDAP server thường không trả nó khi client chỉ yêu cầu user attributes hoặc gọi lookup không chỉ rõ attribute.
+Because `entryUUID` is an operational attribute, LDAP servers usually omit it when a client requests only user attributes or calls a lookup without explicitly specifying attributes.
 
-Spring LDAP FAQ giải thích `DirContextAdapter` mặc định chỉ đọc visible attributes; operational attributes phải được yêu cầu tường minh. Có thể dùng overload của `LdapTemplate.lookup` hoặc search nhận danh sách attribute cần trả. [Spring LDAP FAQ — Operational Attributes](https://docs.spring.io/spring-ldap/reference/faq.html).
+The Spring LDAP FAQ explains that `DirContextAdapter` reads only visible attributes by default; operational attributes must be requested explicitly. You can use `LdapTemplate.lookup` or search overloads that accept a list of attributes to return. [Spring LDAP FAQ — Operational Attributes](https://docs.spring.io/spring-ldap/reference/faq.html).
 
-Do đó, code sau có thể không thấy `entryUUID`:
+Consequently, the following code may not see `entryUUID`:
 
 ~~~java
 Attributes attributes = ldapTemplate.lookupContext(dn).getAttributes();
-Attribute id = attributes.get("entryUUID"); // Có thể null
+Attribute id = attributes.get("entryUUID"); // May be null
 ~~~
 
-Muốn đọc identity, yêu cầu rõ attribute:
+To read the identity, request the attribute explicitly:
 
 ~~~java
 String[] requested = {"uid", "cn", "entryUUID"};
 ~~~
 
-Server vẫn có thể từ chối hoặc không hỗ trợ attribute này; cần xử lý trường hợp không có kết quả.
+The server may still deny access or not support this attribute; handle missing results gracefully.
 
-### 3.2. entryUUID có được giữ khi rename/move không?
+### 3.2. Is entryUUID Preserved on Rename/Move?
 
-Theo RFC, UUID là immutable trong vòng đời entry. Khi entry được rename hoặc move mà vẫn là cùng entry trong directory, UUID tiếp tục nhận diện object đó.
+Per the RFC, the UUID is immutable during the entry's lifetime. When an entry is renamed or moved while remaining the same entry in the directory, the UUID continues to identify that object.
 
-Tuy nhiên, nếu entry bị xóa rồi tạo mới, server phải cấp UUID mới cho entry mới. Nếu dữ liệu được export/import sang một directory khác, không giả định server đích sẽ bảo toàn `entryUUID`; theo RFC, server gán UUID khi entry được add vào directory của nó.
+However, if an entry is deleted and recreated, the server must assign a new UUID to the new entry. If data is exported/imported to another directory, do not assume the target server preserves `entryUUID`; per the RFC, a server assigns UUIDs when entries are added to its own directory.
 
-Vì vậy, khi migration giữa directory server, cần một mapping/correlation ID do hệ thống migration quản lý nếu cần liên kết identity xuyên môi trường.
+Therefore, when migrating between directory servers, you need a migration-managed mapping/correlation ID to link identities across environments.
 
-## 4. objectGUID trong Microsoft Active Directory
+## 4. objectGUID in Microsoft Active Directory
 
-Active Directory có thuộc tính `objectGUID`, là GUID 128 bit được gán cho object khi object được tạo. Microsoft mô tả `objectGUID` là giá trị không thay đổi khi object được rename hoặc move trong directory. Đây là thuộc tính riêng của Active Directory, không phải tên khác của RFC 4530 `entryUUID`. [Microsoft: Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities).
+Active Directory provides the `objectGUID` attribute, a 128-bit GUID assigned to an object when it is created. Microsoft documents `objectGUID` as an attribute that does not change when an object is renamed or moved within the directory. This is an Active Directory-specific attribute, not an alias for RFC 4530 `entryUUID`. [Microsoft: Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities).
 
-Đặc điểm:
+Characteristics:
 
-- Là attribute đơn trị.
-- Có kiểu dữ liệu nhị phân 16 byte khi đọc qua LDAP/JNDI.
-- Được Active Directory tạo và quản lý; client không được sửa.
-- Giữ nguyên khi object được rename/move theo semantics của AD.
-- Có thể dùng để tìm object sau khi DN thay đổi.
-- Không nên nhầm với `objectSid`, là security identifier có semantics bảo mật riêng.
+- Single-valued attribute.
+- Has a 16-byte binary data type when read via LDAP/JNDI.
+- Generated and managed by Active Directory; clients cannot modify it.
+- Remains unchanged when the object is renamed or moved per AD semantics.
+- Can be used to find the object after its DN changes.
+- Must not be confused with `objectSid`, which is a security identifier with separate security semantics.
 
-Ví dụ entry AD có thể hiển thị trong công cụ quản trị như sau:
+An AD entry may appear in administration tools as:
 
 ~~~text
 dn: CN=Lan Nguyen,OU=People,DC=example,DC=com
@@ -165,38 +165,38 @@ objectGUID: <16 binary octets>
 objectSid: <binary security identifier>
 ~~~
 
-Không thể biểu diễn đầy đủ 16 byte `objectGUID` bằng text thường trong LDIF minh họa. Công cụ LDAP có thể render giá trị này ở dạng hex hoặc chuỗi GUID đã chuyển đổi.
+The 16 binary bytes of `objectGUID` cannot be directly displayed as plain text in an illustrative LDIF. LDAP tools may render it in hex or as a formatted GUID string.
 
-### 4.1. objectGUID khác entryUUID ở đâu?
+### 4.1. How Does objectGUID Differ from entryUUID?
 
-| Đặc điểm | `entryUUID` | `objectGUID` |
+| Characteristic | `entryUUID` | `objectGUID` |
 |---|---|---|
-| Nguồn | RFC 4530 | Microsoft Active Directory |
-| Phạm vi | LDAP server hỗ trợ RFC/schema attribute | Active Directory |
-| Dạng LDAP | UUID ASCII string theo RFC | Binary 16 octet |
-| Phân loại | Operational attribute, directoryOperation | Attribute đặc thù AD, system-managed/read-only |
-| Client được sửa? | Không | Không |
-| Giữ identity qua rename/move? | Immutable trong vòng đời entry theo RFC | Không đổi qua rename/move theo AD |
-| Dùng ở server LDAP bất kỳ? | Chỉ khi server hỗ trợ | Không |
-| Có thể dùng làm khóa tham chiếu ứng dụng? | Có, trong phạm vi directory đã xác định | Có, trong phạm vi AD/forest và policy ứng dụng |
+| Origin | RFC 4530 | Microsoft Active Directory |
+| Scope | LDAP servers supporting the RFC/schema attribute | Active Directory |
+| LDAP representation | ASCII UUID string per RFC | Binary 16 octets |
+| Classification | Operational attribute, directoryOperation | AD-specific attribute, system-managed/read-only |
+| Client-modifiable? | No | No |
+| Preserved across rename/move? | Immutable for entry lifetime per RFC | Unchanged across rename/move per AD |
+| Available on any LDAP server? | Only if server supports it | No |
+| Usable as application reference key? | Yes, within the defined directory scope | Yes, within the AD/forest scope and application policy |
 
-Đừng viết một adapter tổng quát giả định mọi LDAP server đều có `entryUUID` hoặc mọi server đều có `objectGUID`. Hãy xác định capability của directory khi cấu hình kết nối.
+Do not write a generic adapter assuming every LDAP server has `entryUUID` or every server has `objectGUID`. Determine directory capabilities when configuring connections.
 
-## 5. objectGUID không phải objectSid
+## 5. objectGUID Is Not objectSid
 
-Trong Active Directory, ba giá trị thường bị nhầm:
+In Active Directory, three values are commonly confused:
 
-- `objectGUID`: nhận diện object instance trong AD, giữ nguyên qua rename/move.
-- `objectSid`: security identifier của security principal, được dùng trong Windows security và group membership.
-- DN: vị trí/địa chỉ của object trong cây directory.
+- `objectGUID`: identifies the object instance in AD, preserved across renames/moves.
+- `objectSid`: security identifier of a security principal, used in Windows security and group membership.
+- DN: location/address of the object in the directory tree.
 
-Một object có thể giữ `objectGUID` nhưng `objectSid` có semantics khác khi chuyển domain hoặc xử lý migration. Không thay thế SID bằng GUID trong access token, ACL hoặc kiểm tra quyền. Cũng không dùng DN thay cho SID nếu nghiệp vụ cần Windows security identity.
+An object may retain its `objectGUID` while `objectSid` has different semantics during domain transfers or migrations. Do not substitute GUID for SID in access tokens, ACLs, or permission checks. Likewise, do not use a DN in place of a SID when business logic requires a Windows security identity.
 
-Microsoft mô tả SID và GUID là các giá trị khác nhau; GUID được gán cho mọi object AD, còn SID gắn với các security principal như user/group/computer. [Microsoft: Security Identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers).
+Microsoft describes SIDs and GUIDs as distinct values: a GUID is assigned to every AD object, whereas a SID is associated with security principals such as users, groups, and computers. [Microsoft: Security Identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers).
 
-## 6. Xóa rồi tạo lại cùng DN không khôi phục identity cũ
+## 6. Deleting and Recreating at the Same DN Does Not Restore the Old Identity
 
-Giả sử ban đầu:
+Suppose initially:
 
 ~~~text
 DN:
@@ -206,7 +206,7 @@ entryUUID:
 11111111-2222-3333-4444-555555555555
 ~~~
 
-Entry bị xóa. Sau đó, một job tạo lại entry với cùng DN:
+The entry is deleted. Later, a job recreates an entry with the same DN:
 
 ~~~text
 DN:
@@ -216,23 +216,23 @@ entryUUID:
 aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
 ~~~
 
-DN giống nhau nhưng `entryUUID` khác nhau vì đây là một entry mới. Với Active Directory, `objectGUID` của object mới cũng là GUID mới.
+The DN is identical, yet `entryUUID` differs because this is a brand-new entry. In Active Directory, the new object's `objectGUID` is also a new GUID.
 
-Điều này ảnh hưởng tới:
+This affects:
 
-- Cache key và cache invalidation.
-- Foreign key trong database ứng dụng.
-- Event consumer xử lý đồng bộ.
+- Cache keys and cache invalidation.
+- Foreign keys in application databases.
+- Sync event consumers.
 - Audit history.
-- Authorization mapping.
-- Group membership và các tham chiếu DN-valued.
-- Job phục hồi sau sự cố.
+- Authorization mappings.
+- Group memberships and DN-valued references.
+- Recovery jobs after incidents.
 
-Không tự động “nối lại” lịch sử của object cũ với object mới chỉ vì DN, UID hoặc email giống nhau. Nếu nghiệp vụ muốn coi object mới là cùng một người, phải có quy trình identity reconciliation riêng dựa trên nguồn dữ liệu có thẩm quyền.
+Never automatically "stitch together" the old object's history with the new object merely because the DN, UID, or email matches. If business rules want to treat the new object as the same person, run an explicit identity reconciliation process backed by an authoritative data source.
 
-## 7. Đọc entryUUID bằng Spring LDAP LdapTemplate
+## 7. Reading entryUUID with Spring LDAP LdapTemplate
 
-Ta dùng DTO chứa cả DN và stable identifier:
+We use a DTO containing both the DN and the stable identifier:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -246,7 +246,7 @@ public record DirectoryIdentity(
 ) {}
 ~~~
 
-Vì `entryUUID` là chuỗi UUID theo RFC 4530, có thể parse bằng `UUID.fromString`.
+Because `entryUUID` is a UUID string per RFC 4530, it can be parsed with `UUID.fromString`.
 
 ~~~java
 import java.util.UUID;
@@ -302,19 +302,19 @@ public class DirectoryIdentityReader {
 }
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-1. Overload `lookup(Name, String[], AttributesMapper)` yêu cầu các attribute được trả về một cách tường minh.
-2. `entryUUID` có thể không được server hỗ trợ hoặc không được bind identity phép đọc.
-3. `UUID.fromString` chỉ parse format; nó không xác minh UUID có thuộc entry đang tồn tại hay không.
-4. DN truyền vào phải theo base DN convention của `ContextSource` đã cấu hình.
-5. Không log password hoặc toàn bộ attribute nhạy cảm khi đọc identity.
+1. The `lookup(Name, String[], AttributesMapper)` overload explicitly requests which attributes to return.
+2. `entryUUID` might not be supported by the server or readable by the bind identity.
+3. `UUID.fromString` only parses format; it does not verify whether the UUID belongs to an existing entry.
+4. The passed DN must follow the base DN convention of the configured `ContextSource`.
+5. Never log passwords or sensitive attributes when reading identities.
 
-`LdapTemplate` cung cấp các overload lookup/search nhận danh sách attribute cần trả về và mapper. [Spring LDAP LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
+`LdapTemplate` provides lookup/search overloads that accept a list of requested attributes and a mapper. [Spring LDAP LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
 
-### 7.1. Tìm entry bằng entryUUID sau khi DN thay đổi
+### 7.1. Finding an Entry by entryUUID After Its DN Changes
 
-Nếu server hỗ trợ equality matching cho `entryUUID`, có thể search trong naming context bằng UUID:
+If the server supports equality matching on `entryUUID`, you can search within the naming context by UUID:
 
 ~~~java
 import java.util.List;
@@ -355,38 +355,38 @@ public List<DirectoryIdentity> findByEntryUuid(
 }
 ~~~
 
-Ví dụ giả định base rỗng có nghĩa là search root phù hợp với `ContextSource` đang dùng và account có quyền tìm trong naming context đó. Trong production, ưu tiên một base hẹp hơn nếu biết các OU hợp lệ; tránh subtree search toàn directory chỉ để tìm một ID nếu server có thể định vị bằng index hoặc base phù hợp.
+The example assumes an empty base maps to the search root appropriate for the active `ContextSource` and the account has search permissions in that naming context. In production, prefer a narrower base when valid OUs are known; avoid directory-wide subtree searches just to locate one ID if the server can resolve it via an index or narrower base.
 
-Kết quả có thể là rỗng nếu entry đã bị xóa, caller thiếu quyền hoặc server không hỗ trợ attribute. Nếu kết quả có nhiều hơn một entry, cần xem đó là vi phạm giả định uniqueness hoặc khác biệt triển khai; không chọn phần tử đầu tiên tùy tiện.
+The result may be empty if the entry was deleted, the caller lacks permissions, or the server does not support the attribute. If more than one entry is returned, treat it as a uniqueness violation or implementation discrepancy; never pick the first element arbitrarily.
 
-### 7.2. Operational attribute phải được yêu cầu tường minh
+### 7.2. Operational Attributes Must Be Requested Explicitly
 
-Trong search, projection `.attributes("entryUUID", "uid", "cn")` là điểm quan trọng. Nếu chỉ yêu cầu user attributes, `entryUUID` có thể không xuất hiện.
+In the search, the projection `.attributes("entryUUID", "uid", "cn")` is essential. If only user attributes are requested, `entryUUID` may be omitted.
 
-RFC 3673 định nghĩa lựa chọn `+` để yêu cầu toàn bộ operational attributes trên server hỗ trợ feature này, nhưng không cần dùng `+` cho bài toán này. Nêu rõ `entryUUID` giúp giới hạn dữ liệu trả về và tránh phụ thuộc feature hỗ trợ thêm. [RFC 3673](https://www.rfc-editor.org/rfc/rfc3673).
+RFC 3673 defines `+` to request all operational attributes on servers supporting that feature, though `+` is unnecessary for this task. Naming `entryUUID` explicitly limits returned data and avoids depending on extra server features. [RFC 3673](https://www.rfc-editor.org/rfc/rfc3673).
 
-## 8. Đọc objectGUID dạng byte[] trong Java
+## 8. Reading objectGUID as byte[] in Java
 
-Khi đọc `objectGUID` qua JNDI, giá trị thường là `byte[]` có 16 byte. Không dùng:
+When reading `objectGUID` via JNDI, the value is typically a 16-byte `byte[]`. Do not use:
 
 ~~~java
 UUID uuid = UUID.nameUUIDFromBytes(objectGuidBytes);
 ~~~
 
-`nameUUIDFromBytes` tạo một UUID mới theo thuật toán name-based; nó không chuyển đổi GUID đang lưu trong AD.
+`nameUUIDFromBytes` generates a new name-based UUID; it does not decode the GUID stored in AD.
 
-Cũng không nên gọi `new UUID(...)` trực tiếp trên hai long được đọc tuần tự từ byte array mà chưa xử lý byte order.
+Nor should you call `new UUID(...)` directly on two longs read sequentially from the byte array without adjusting byte order.
 
-### 8.1. Quy tắc byte order của GUID Windows
+### 8.1. Windows GUID Byte-Order Rules
 
-Microsoft GUID có cấu trúc:
+A Microsoft GUID has the structure:
 
-- `Data1`: 4 byte, little-endian trong packet representation.
-- `Data2`: 2 byte, little-endian.
-- `Data3`: 2 byte, little-endian.
-- `Data4`: 8 byte còn lại theo thứ tự byte của trường.
+- `Data1`: 4 bytes, little-endian in packet representation.
+- `Data2`: 2 bytes, little-endian.
+- `Data3`: 2 bytes, little-endian.
+- `Data4`: remaining 8 bytes in field byte order.
 
-Vì Java `UUID` dùng thứ tự octet chuẩn để biểu diễn hai phần 64-bit, cần đảo thứ tự byte trong ba trường đầu trước khi tạo UUID. [Microsoft GUID packet representation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/001eec5a-7f8b-4293-9e21-ca349392db40).
+Because Java's `UUID` uses standard octet order to represent its two 64-bit halves, you must reverse the byte order of the first three fields before constructing `UUID`. [Microsoft GUID packet representation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/001eec5a-7f8b-4293-9e21-ca349392db40).
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -439,9 +439,9 @@ public final class ActiveDirectoryGuid {
 }
 ~~~
 
-### 8.2. Đọc objectGUID qua LdapTemplate
+### 8.2. Reading objectGUID via LdapTemplate
 
-Đây là method đặt trong một service/reader Spring bean đã inject `LdapTemplate`; phần xử lý tập trung vào projection và chuyển đổi giá trị binary.
+This method belongs in a Spring service/reader bean injected with `LdapTemplate`; the logic focuses on attribute projection and binary value conversion.
 
 ~~~java
 import java.util.UUID;
@@ -484,13 +484,13 @@ public UUID readObjectGuid(
 }
 ~~~
 
-Ví dụ này dành cho Active Directory và giả định JNDI provider trả binary attribute dưới dạng `byte[]`, như thông thường với `objectGUID`. Không áp dụng converter này cho `entryUUID`, vốn được RFC 4530 biểu diễn dưới dạng chuỗi UUID ASCII trong LDAP.
+This example targets Active Directory and assumes the JNDI provider returns binary attributes as `byte[]`, which is standard for `objectGUID`. Do not apply this converter to `entryUUID`, which RFC 4530 represents as an ASCII UUID string in LDAP.
 
-### 8.3. Kiểm tra converter bằng known vector
+### 8.3. Testing the Converter with a Known Vector
 
-Một phép chuyển đổi GUID nên có test với known vector đã biết cả byte array LDAP lẫn chuỗi GUID chuẩn. Không tự tạo expected value bằng chính converter đang kiểm thử.
+A GUID conversion should have a test with a known vector containing both the LDAP byte array and the standard GUID string. Never generate expected values using the converter under test itself.
 
-Ví dụ test minh họa:
+Illustrative test example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -519,11 +519,11 @@ class ActiveDirectoryGuidTest {
 }
 ~~~
 
-Vector này minh họa GUID chuẩn `6B29FC40-CA47-1067-B31D-00DD010662DA`; ba trường đầu có byte order khác với chuỗi hiển thị. Trong integration test, nên lấy một `objectGUID` thật từ AD test directory và đối chiếu với công cụ quản trị có thẩm quyền.
+This vector illustrates the standard GUID `6B29FC40-CA47-1067-B31D-00DD010662DA`; the first three fields have a different byte order than the displayed string. In integration tests, retrieve an actual `objectGUID` from an AD test directory and cross-check it with an authoritative AD admin tool.
 
-## 9. Model ứng dụng nên giữ cả identity và location
+## 9. Application Models Should Keep Both Identity and Location
 
-Một DTO hoặc domain model có thể tách hai trường:
+A DTO or domain model can separate the two fields:
 
 ~~~java
 public record DirectoryPersonReference(
@@ -534,18 +534,18 @@ public record DirectoryPersonReference(
 ) {}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `directoryKey`: định danh cấu hình của directory/forest mà ứng dụng kết nối.
-- `stableId`: `entryUUID` hoặc `objectGUID` đã chuyển sang representation chuẩn.
-- `currentDn`: DN hiện tại để thực hiện lookup/modify.
-- `uid`: thuộc tính nghiệp vụ có thể thay đổi, không nên mặc định bất biến.
+- `directoryKey`: configuration identifier of the directory/forest the application connects to.
+- `stableId`: `entryUUID` or `objectGUID` converted to standard representation.
+- `currentDn`: current DN used for lookup/modify operations.
+- `uid`: mutable business attribute, should not be assumed immutable.
 
-Vì UUID chỉ duy nhất theo miền mà server bảo đảm, không dùng một UUID đơn lẻ làm khóa toàn hệ thống nếu ứng dụng kết nối nhiều directory độc lập. Khóa tổng hợp `(directoryKey, stableId)` an toàn hơn.
+Because a UUID is only unique within the scope guaranteed by its server, do not use a bare UUID as a system-wide key if the application connects to multiple independent directories. A composite key `(directoryKey, stableId)` is safer.
 
-### 9.1. Không thay @Id của Spring Data LDAP bằng UUID tùy ý
+### 9.1. Do Not Arbitrarily Replace Spring Data LDAP's @Id with a UUID
 
-Trong Spring Data LDAP ODM, `@Id` đại diện cho DN/Name của entry để repository định vị object trong directory. Ví dụ:
+In Spring Data LDAP ODM, `@Id` represents the entry's DN/`Name` so the repository can locate the object in the directory. Example:
 
 ~~~java
 import javax.naming.Name;
@@ -571,20 +571,20 @@ public class PersonEntry {
 }
 ~~~
 
-`LdapRepository.findById(...)` dùng identity theo DN của mô hình ODM. Không đổi field `@Id` thành `UUID` rồi kỳ vọng repository tự tìm theo `entryUUID` hoặc `objectGUID`.
+`LdapRepository.findById(...)` uses DN identity per the ODM contract. Do not change the `@Id` field to `UUID` expecting the repository to automatically look up entries by `entryUUID` or `objectGUID`.
 
-Nếu cần stable identifier:
+When a stable identifier is needed:
 
-- Giữ `@Id Name dn` cho DN theo contract ODM.
-- Đọc `entryUUID`/`objectGUID` bằng query/lookup tường minh.
-- Lưu stable ID trong domain model hoặc bảng mapping ứng dụng.
-- Nếu repository query theo thuộc tính operational, xác minh mapping/projection và khả năng server trước khi dựa vào nó.
+- Keep `@Id Name dn` for the DN per the ODM contract.
+- Read `entryUUID`/`objectGUID` via an explicit query or lookup.
+- Store the stable ID in a domain model or application mapping table.
+- If querying repositories by operational attributes, verify mapping/projection and server capabilities before relying on it.
 
-Đừng ép một trường DN và một stable ID vào cùng một property chỉ để thuận tiện serialize.
+Do not force a DN field and a stable ID into a single property solely for serialization convenience.
 
-## 10. Duy trì mapping DN hiện tại
+## 10. Maintaining the Current DN Mapping
 
-Một bảng mapping có thể được tổ chức như sau:
+A mapping table can be structured as follows:
 
 ~~~sql
 CREATE TABLE directory_object_ref (
@@ -598,154 +598,154 @@ CREATE TABLE directory_object_ref (
 );
 ~~~
 
-Đây là schema minh họa. Cần cân nhắc độ dài DN thực tế, collation của database, encoding, index size và việc DN equality không tương đương so sánh chuỗi database mặc định.
+This is an illustrative schema. Consider actual DN lengths, database collation, encoding, index sizes, and the fact that DN equality is not equivalent to default database string comparison.
 
-Khi phát hiện entry được move/rename:
+When an entry move/rename is detected:
 
-1. Tìm entry bằng stable ID hoặc nhận event đáng tin cậy.
-2. Đọc DN hiện tại từ directory.
-3. Xác minh stable ID trên entry vừa tìm được.
-4. Cập nhật `current_dn` trong mapping.
-5. Invalidate cache theo cả DN cũ và mới.
-6. Ghi audit event có correlation ID.
+1. Find the entry by stable ID or receive a trusted event.
+2. Read the current DN from the directory.
+3. Verify the stable ID on the retrieved entry.
+4. Update `current_dn` in the mapping.
+5. Invalidate caches under both old and new DNs.
+6. Write an audit event with a correlation ID.
 
-Không cập nhật mapping chỉ dựa vào một thông báo rename chưa được xác minh hoặc một DN mới do client gửi lên.
+Do not update the mapping based solely on an unverified rename notification or a client-supplied new DN.
 
-### 10.1. Cache nên key theo stable ID
+### 10.1. Caches Should Be Keyed by Stable ID
 
-Mô hình cache gợi ý:
+Recommended cache model:
 
 ~~~text
 (directoryKey, stableId) -> PersonSnapshot
 (directoryKey, currentDn) -> stableId
 ~~~
 
-Stable ID là key chính để truy cập object snapshot. DN index là reverse lookup phục vụ thao tác LDAP.
+The stable ID is the primary key for accessing the object snapshot. The DN index acts as a reverse lookup for LDAP operations.
 
-Khi rename:
+On rename:
 
-- Giữ nguyên key `(directoryKey, stableId)`.
-- Cập nhật DN trong snapshot.
-- Xóa mapping DN cũ.
-- Thêm mapping DN mới.
-- Cập nhật TTL/invalidation để tránh request dùng DN cũ.
+- Keep the `(directoryKey, stableId)` key unchanged.
+- Update the DN inside the snapshot.
+- Remove the old DN mapping.
+- Insert the new DN mapping.
+- Refresh TTL/invalidation to prevent requests from using the stale DN.
 
-Nếu chỉ key cache bằng DN, rename có thể tạo cache entry mới cho cùng object và để lại stale data ở key cũ.
+If caches are keyed solely by DN, a rename can create a new cache entry for the same object while leaving stale data under the old key.
 
-## 11. Xử lý DN-valued references như member và manager
+## 11. Handling DN-Valued References Like member and manager
 
-Nhiều schema LDAP lưu tham chiếu tới entry dưới dạng DN:
+Many LDAP schemas store references to entries as DNs:
 
 - `manager`
 - `member`
 - `uniqueMember`
-- Các thuộc tính custom có DN syntax
+- Custom attributes with DN syntax
 
-Khi entry được rename/move, tham chiếu tới nó có thể cần cập nhật. Hành vi tự cập nhật tham chiếu phụ thuộc directory server, schema, linked attributes và cách server triển khai. Active Directory có linked attribute semantics cho một số quan hệ; không được giả định mọi LDAP server đều tự duy trì mọi thuộc tính DN-valued.
+When an entry is renamed or moved, references pointing to it may need updating. Automatic reference updates depend on the directory server, schema, linked attributes, and server implementation. Active Directory supports linked attribute semantics for certain relationships; do not assume every LDAP server automatically maintains all DN-valued attributes.
 
-Một quy trình ứng dụng cần:
+An application workflow should:
 
-1. Xác định các attribute nào chứa DN reference.
-2. Xác minh schema syntax và server behavior.
-3. Kiểm thử rename/move trên directory test.
-4. Đọc lại các entry tham chiếu sau operation.
-5. Nếu server không tự cập nhật, chạy quy trình đồng bộ reference có kiểm soát.
-6. Không thay thế DN reference bằng UUID nếu schema attribute yêu cầu DN syntax.
+1. Identify which attributes store DN references.
+2. Verify schema syntax and server behavior.
+3. Test rename/move on a test directory.
+4. Re-read referencing entries after the operation.
+5. If the server does not auto-update them, run a controlled reference-sync workflow.
+6. Never replace a DN reference with a UUID when the schema attribute requires DN syntax.
 
-Stable ID giúp tìm đúng object; nó không tự thay đổi các thuộc tính LDAP có giá trị DN.
+A stable ID helps locate the right object; it does not automatically update DN-valued LDAP attributes.
 
-## 12. Phân biệt rename, move, delete và migration
+## 12. Distinguishing Rename, Move, Delete, and Migration
 
-| Sự kiện | DN hiện tại | `entryUUID` | AD `objectGUID` |
+| Event | Current DN | `entryUUID` | AD `objectGUID` |
 |---|---|---|---|
-| Rename cùng entry | Thay đổi | Giữ nguyên theo vòng đời entry | Giữ nguyên |
-| Move cùng directory/forest theo operation được server hỗ trợ | Thay đổi | Giữ nguyên theo vòng đời entry | Giữ nguyên theo AD object identity |
-| Delete entry | Không còn entry hiện hành | Không còn identity của entry đang tồn tại | Object bị xóa; tombstone có thể giữ metadata theo AD lifecycle |
-| Add entry mới dùng lại DN | Có thể trùng DN cũ | UUID mới | GUID mới |
-| Export/import sang server khác | Có thể giữ DN hoặc được remap | Không đảm bảo giữ; server đích cấp UUID khi Add | Phụ thuộc migration/AD tooling, không giả định được giữ |
-| Restore từ backup | Tùy cơ chế server | Phụ thuộc backup/restore semantics | Phụ thuộc AD restore semantics |
+| Rename same entry | Changes | Preserved for entry lifetime | Preserved |
+| Move within same directory/forest via server-supported operation | Changes | Preserved for entry lifetime | Preserved per AD object identity |
+| Delete entry | No active entry | No longer belongs to an existing entry | Object deleted; tombstone may retain metadata per AD lifecycle |
+| Add new entry reusing DN | May match old DN | New UUID | New GUID |
+| Export/import to another server | May keep DN or be remapped | Not guaranteed preserved; target server assigns UUID on Add | Depends on migration/AD tooling; do not assume preserved |
+| Restore from backup | Depends on server mechanism | Depends on backup/restore semantics | Depends on AD restore semantics |
 
-Bảng này nêu nguyên tắc thiết kế, không thay thế tài liệu của từng server cho backup, tombstone, recycle bin hoặc cross-domain migration. Đặc biệt, không coi delete và restore là cùng một thao tác với rename.
+This table outlines design principles and does not replace vendor documentation for backups, tombstones, recycle bins, or cross-domain migrations. In particular, never treat delete-and-restore as equivalent to a rename.
 
-## 13. Tìm object theo objectGUID trong Active Directory
+## 13. Finding Objects by objectGUID in Active Directory
 
-Với AD, có thể search theo `objectGUID`, nhưng assertion LDAP phải dùng đúng dạng binary của attribute. Chuỗi GUID hiển thị không phải lúc nào cũng là assertion value binary mà server mong đợi.
+In AD, you can search by `objectGUID`, but the LDAP assertion must use the exact binary form of the attribute. The displayed GUID string is not always the binary assertion value expected by the server.
 
-Có hai ý cần tách:
+Keep two points separate:
 
-- `objectGUID` được trả về dưới dạng 16 byte binary.
-- Filter equality trên binary attribute phải encode từng octet theo cú pháp LDAP filter. Với known vector ở mục 8.3, byte array LDAP bắt đầu bằng `40 FC 29 6B`; filter assertion tương ứng phải dùng từng octet, không dùng chuỗi GUID hiển thị:
+- `objectGUID` is returned as 16 binary bytes.
+- Equality filters on binary attributes must encode each octet per LDAP filter syntax. With the known vector in Section 8.3, the LDAP byte array begins with `40 FC 29 6B`; the corresponding filter assertion must encode each octet rather than using the displayed GUID string:
 
 ~~~text
 (objectGUID=\40\fc\29\6b\47\ca\67\10\b3\1d\00\dd\01\06\62\da)
 ~~~
 
-Ví dụ này chỉ minh họa cú pháp RFC 4515 cho đúng byte array của known vector; hãy tạo assertion từ 16 byte thực tế của object cần tìm.
+This example only illustrates RFC 4515 syntax for the known vector's byte array; construct the assertion from the actual 16 bytes of the target object.
 
-Nếu dùng thư viện LDAP/AD chuyên biệt, ưu tiên API có hỗ trợ GUID assertion và chuyển đổi byte order rõ ràng. Với Spring LDAP/JNDI thuần, cần viết encoder binary filter theo RFC 4515 và test trên AD test forest; không dùng `UUID.toString()` như byte representation.
+When using specialized LDAP/AD libraries, prefer APIs that support GUID assertions and explicit byte-order conversion. With plain Spring LDAP/JNDI, write a binary filter encoder following RFC 4515 and test against an AD test forest; do not use `UUID.toString()` as a byte representation.
 
-Microsoft cũng mô tả AD LDAP provider có cách bind theo GUID trong một số API (`<GUID=...>`), nhưng đó là provider-specific binding syntax, không phải DN LDAP chuẩn áp dụng cho mọi server. [Microsoft: Using objectGUID to Bind to an Object](https://learn.microsoft.com/en-us/windows/win32/ad/using-objectguid-to-bind-to-an-object).
+Microsoft also documents that the AD LDAP provider supports binding by GUID in certain APIs (`<GUID=...>`), though that is a provider-specific binding syntax rather than a standard LDAP DN applicable across all servers. [Microsoft: Using objectGUID to Bind to an Object](https://learn.microsoft.com/en-us/windows/win32/ad/using-objectguid-to-bind-to-an-object).
 
-## 14. Migration giữa directory: cần một correlation strategy
+## 14. Cross-Directory Migration: Need a Correlation Strategy
 
-Khi di chuyển dữ liệu từ OpenLDAP sang Active Directory hoặc giữa hai LDAP server độc lập, stable identifier phía nguồn có thể không được bảo toàn.
+When migrating data from OpenLDAP to Active Directory or between two independent LDAP servers, source-side stable identifiers may not be preserved.
 
-Một chiến lược migration nên:
+A migration strategy should:
 
-1. Export stable ID nguồn và các thuộc tính nghiệp vụ được phép dùng để đối chiếu.
-2. Tạo entry ở directory đích.
-3. Đọc stable ID mới do directory đích cấp.
-4. Lưu mapping `(sourceDirectory, sourceStableId) -> (targetDirectory, targetStableId)`.
-5. Kiểm tra duplicate/ambiguous match trước khi chuyển reference.
-6. Chỉ chuyển traffic sau khi đối chiếu đủ dữ liệu.
-7. Giữ audit mapping để rollback migration hoặc điều tra.
+1. Export source stable IDs and authorized business attributes used for matching.
+2. Create entries in the target directory.
+3. Read the new stable IDs assigned by the target directory.
+4. Store the mapping `(sourceDirectory, sourceStableId) -> (targetDirectory, targetStableId)`.
+5. Check for duplicate/ambiguous matches before switching references.
+6. Cut over traffic only after full data reconciliation.
+7. Keep an audit mapping for migration rollback or investigation.
 
-Không dùng DN làm correlation key duy nhất nếu DN có thể được chuẩn hóa, đổi OU hoặc đổi naming convention trong quá trình migration.
+Do not use DN as the sole correlation key if DNs may be normalized, moved across OUs, or given new naming conventions during migration.
 
-Nếu có một employee ID do HR hoặc hệ thống chủ quản cấp, có thể dùng nó làm business identity, nhưng phải xác minh uniqueness, lifecycle và policy của hệ thống đó. `entryUUID`/`objectGUID` định danh object trong directory; employee ID định danh thực thể theo nghiệp vụ. Hai loại identity có thể cùng tồn tại.
+If an employee ID is issued by HR or a system of record, you can use it as the business identity, provided you verify its uniqueness, lifecycle, and policies. `entryUUID`/`objectGUID` identifies the directory object; employee ID identifies the business entity. Both types of identity can coexist.
 
-## 15. Bảo mật và quyền đọc stable identifier
+## 15. Security and Permissions for Reading Stable Identifiers
 
-Stable identifier không phải password, token hoặc bằng chứng authorization. Biết `entryUUID` hay `objectGUID` không tự cho phép đọc hoặc sửa entry.
+A stable identifier is not a password, token, or proof of authorization. Knowing an `entryUUID` or `objectGUID` does not grant permission to read or modify an entry.
 
-Dù UUID không chứa thông tin mô tả như tên hoặc email, RFC 4530 vẫn có phần security considerations. Một UUID ổn định có thể liên kết các bản ghi về cùng một object qua nhiều hệ thống, vì vậy nó vẫn là dữ liệu có thể định danh và cần kiểm soát truy cập.
+Even though a UUID does not contain descriptive fields like name or email, RFC 4530 includes security considerations. A stable UUID can correlate records about the same object across systems, so it remains identifying data requiring access control.
 
-Thực hành:
+Best practices:
 
-- Dùng service account có quyền đọc đúng operational attribute cần thiết.
-- Không cấp quyền admin chỉ để lấy UUID.
-- Không đưa stable ID vào URL công khai nếu không cần.
-- Không dùng UUID làm bearer token.
-- Không log raw DN/UUID nếu correlation ID nội bộ đã đủ.
-- Giới hạn quyền đọc bảng mapping DN ↔ stable ID.
-- Mã hóa backup và recovery journal nếu chứa định danh nhạy cảm.
-- Không cho client tự chỉ định `directoryKey` hoặc stable ID rồi bỏ qua authorization.
-- Khi dùng AD, không nhầm `objectGUID` với `objectSid` trong kiểm tra access token hoặc ACL.
+- Use a service account with read permission limited to the necessary operational attributes.
+- Do not grant admin privileges solely to read UUIDs.
+- Do not expose stable IDs in public URLs unnecessarily.
+- Do not use UUIDs as bearer tokens.
+- Do not log raw DNs/UUIDs when an internal correlation ID suffices.
+- Restrict read access to the DN ↔ stable ID mapping table.
+- Encrypt backups and recovery journals if they contain sensitive identifiers.
+- Never allow clients to supply `directoryKey` or stable ID to bypass authorization.
+- In AD, never confuse `objectGUID` with `objectSid` in access token or ACL checks.
 
-## 16. Xử lý khi stable identifier không đọc được
+## 16. Handling Unreadable Stable Identifiers
 
-Có nhiều nguyên nhân khiến ứng dụng không lấy được stable ID:
+There are several reasons an application might fail to retrieve a stable ID:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `entryUUID` không có trong Attributes | Không request operational attribute | Thêm `entryUUID` vào projection |
-| `entryUUID` vẫn null | Server không hỗ trợ RFC 4530 hoặc ACL ẩn attribute | Kiểm tra schema/capability và bind permissions |
-| `objectGUID` không có | Kết nối server không phải AD hoặc attribute không được trả | Kiểm tra directory type và projection |
-| `objectGUID` không phải `byte[]` | Provider/mapping trả kiểu khác | Kiểm tra JNDI provider và inspect raw value an toàn |
-| UUID parse lỗi | Giá trị chuỗi sai format hoặc có whitespace/representation khác | Validate dữ liệu; không tự cắt chuỗi tùy tiện |
-| Tìm theo UUID trả nhiều entry | Directory scope/replication/schema không như giả định | Xác minh uniqueness, base, server và filter |
-| Tìm theo DN cũ không thấy | Entry đã rename/move hoặc bị xóa | Tìm theo stable ID nếu có |
-| DN mới trỏ object khác | DN đã được tái sử dụng | Đọc stable ID và so sánh với mapping |
+| `entryUUID` missing from Attributes | Operational attribute not requested | Add `entryUUID` to projection |
+| `entryUUID` still null | Server does not support RFC 4530 or ACL hides it | Check schema/capabilities and bind permissions |
+| `objectGUID` missing | Connected server is not AD or attribute not returned | Check directory type and projection |
+| `objectGUID` is not `byte[]` | Provider/mapping returns another type | Check JNDI provider and inspect raw value safely |
+| UUID parse error | String value malformed or has unexpected whitespace/representation | Validate data; avoid arbitrary string slicing |
+| Search by UUID returns multiple entries | Directory scope/replication/schema differs from assumptions | Verify uniqueness, base, server, and filter |
+| Lookup by old DN fails | Entry was renamed/moved or deleted | Search by stable ID if available |
+| New DN points to a different object | DN was reused | Read stable ID and compare against mapping |
 
-Nếu stable ID chưa đọc được, không tự sinh một UUID thay thế rồi ghi nó vào field có tên `entryUUID` hoặc `objectGUID`. Có thể dùng một application ID riêng trong database, nhưng phải phân biệt rõ nguồn cấp và phạm vi uniqueness.
+If a stable ID cannot be read, never generate a fallback UUID and store it in a field named `entryUUID` or `objectGUID`. You may maintain a separate application ID in your database, while clearly distinguishing its issuer and uniqueness scope.
 
-## 17. Kiểm thử rename/move và identity lifecycle
+## 17. Testing Rename/Move and Identity Lifecycle
 
-Một test tốt phải chứng minh cả hai phía: DN đổi và stable identifier giữ nguyên.
+A solid test must prove both sides: the DN changes while the stable identifier remains intact.
 
-### 17.1. Test rename cùng entry
+### 17.1. Testing Rename of the Same Entry
 
-Pseudo-code integration test:
+Integration test pseudo-code:
 
 ~~~java
 @Test
@@ -768,9 +768,9 @@ void stableIdentifierSurvivesRename() {
 }
 ~~~
 
-`DirectoryPerson` và `directory` là abstraction của test. Cần chạy trên server hỗ trợ thuộc tính identity đang kiểm thử.
+`DirectoryPerson` and `directory` are test abstractions. Run against a server supporting the identity attribute under test.
 
-### 17.2. Test delete rồi add lại cùng DN
+### 17.2. Testing Delete Followed by Re-Add at the Same DN
 
 ~~~java
 @Test
@@ -787,33 +787,33 @@ void recreatedEntryHasANewStableIdentifier() {
 }
 ~~~
 
-Test này kiểm tra trường hợp nguy hiểm: cùng DN nhưng object instance mới. Với directory có tombstone/recycle bin, cần phân biệt thao tác restore object cũ với add object mới; fixture phải bảo đảm thực sự xóa rồi tạo lại.
+This test covers the dangerous case: same DN, new object instance. In directories with tombstones or recycle bins, distinguish restoring an old object from adding a new object; fixtures must ensure a true delete followed by re-creation.
 
-### 17.3. Test operational attribute được request
+### 17.3. Testing Explicit Operational Attribute Request
 
-Tạo hai test lookup:
+Create two lookup tests:
 
-- Lookup chỉ yêu cầu `uid`, `cn`; xác nhận không dựa vào việc server tự trả `entryUUID`.
-- Lookup yêu cầu `uid`, `cn`, `entryUUID`; xác nhận mapper đọc được khi server hỗ trợ và ACL cho phép.
+- Lookup requesting only `uid`, `cn`; verify the code does not rely on the server returning `entryUUID` automatically.
+- Lookup requesting `uid`, `cn`, `entryUUID`; verify the mapper reads it when the server supports it and ACLs allow it.
 
-Đây là test quan trọng vì operational attribute không được mặc định trả trong mọi API path.
+This test is important because operational attributes are not returned by default on every API path.
 
-### 17.4. Test objectGUID conversion
+### 17.4. Testing objectGUID Conversion
 
-Ngoài unit test known vector, integration test trên AD test forest cần:
+Beyond known-vector unit tests, integration tests against an AD test forest should:
 
-1. Đọc `objectGUID` raw byte array.
-2. Chuyển đổi bằng converter.
-3. Đối chiếu với GUID hiển thị trong công cụ quản trị AD.
-4. Rename/move entry.
-5. Đọc lại và xác nhận GUID chuẩn không đổi.
+1. Read the raw `objectGUID` byte array.
+2. Convert it using the converter.
+3. Cross-check against the GUID shown in AD administration tools.
+4. Rename/move the entry.
+5. Re-read and verify the standard GUID remains unchanged.
 
-Không dùng một fixture mock tự tạo byte array làm bằng chứng converter tương thích với AD nếu chưa có known vector độc lập.
+Do not rely on a self-authored mock byte array fixture as proof of AD compatibility without an independent known vector.
 
 
-## 18. Thiết kế event đồng bộ khi DN thay đổi
+## 18. Designing Sync Events When DNs Change
 
-Một event rename/move có thể có payload:
+A rename/move event payload might look like:
 
 ~~~json
 {
@@ -825,58 +825,58 @@ Một event rename/move có thể có payload:
 }
 ~~~
 
-Đây là event contract minh họa, không phải event chuẩn LDAP tự phát ra bởi mọi server. LDAP không mặc định cung cấp một event bus đồng bộ rename cho ứng dụng. Event có thể đến từ audit log, directory change tracking, sync agent hoặc workflow của ứng dụng.
+This is an illustrative event contract, not a standard LDAP event emitted automatically by every server. LDAP does not natively provide a rename-sync event bus for applications. Events may originate from audit logs, directory change tracking, sync agents, or application workflows.
 
-Consumer nên:
+Consumers should:
 
-1. Dùng `directoryKey + stableId` để định danh target.
-2. Lookup entry theo stable ID hoặc xác minh DN mới.
-3. So sánh DN hiện tại với `newDn`.
-4. Cập nhật mapping nếu cùng object.
-5. Nếu DN hiện tại khác cả `oldDn` và `newDn`, kiểm tra event cũ/out-of-order hoặc có thêm lần rename.
-6. Làm idempotent theo event ID/sequence.
-7. Không ghi đè mapping khi event chưa xác minh.
+1. Use `directoryKey + stableId` to identify the target.
+2. Look up the entry by stable ID or verify the new DN.
+3. Compare the current DN against `newDn`.
+4. Update the mapping if it is the same object.
+5. If the current DN differs from both `oldDn` and `newDn`, check for stale/out-of-order events or subsequent renames.
+6. Ensure idempotency by event ID/sequence.
+7. Never overwrite mappings based on unverified events.
 
-Không tin `oldDn`/`newDn` từ message ngoài hệ thống nếu message chưa xác thực và không đối chiếu với directory.
+Do not trust `oldDn`/`newDn` from external messages if the message is unauthenticated and unverified against the directory.
 
-### 18.1. Xử lý event đến trễ hoặc lặp
+### 18.1. Handling Delayed or Duplicate Events
 
-Giả sử entry được move hai lần:
+Suppose an entry is moved twice:
 
 ~~~text
 People -> Engineering -> Contractors
 ~~~
 
-Event thứ nhất có thể đến sau event thứ hai. Nếu consumer cứ ghi `newDn` từ event mà không đọc lại directory, mapping có thể quay về DN cũ.
+The first event may arrive after the second event. If a consumer blindly writes `newDn` from the event without re-reading the directory, the mapping can revert to an old DN.
 
-Cách xử lý:
+How to handle:
 
-- Dùng event sequence/version nếu nguồn phát cung cấp.
-- Lưu event ID đã xử lý để chống lặp.
-- Khi event đến trễ hoặc sequence không rõ, đọc DN hiện tại theo stable ID.
-- Chỉ cập nhật mapping từ trạng thái được xác minh.
-- Ghi audit record về event bị bỏ qua hoặc đã được reconcile.
+- Use event sequence/version numbers if provided by the source.
+- Store processed event IDs for deduplication.
+- When events arrive late or order is unclear, read the current DN by stable ID.
+- Only update mappings from verified state.
+- Record audit logs for skipped or reconciled events.
 
-Nếu không có stable ID, việc đối chiếu event chỉ bằng old DN/new DN yếu hơn và cần thêm nguồn định danh nghiệp vụ.
+Without a stable ID, reconciling events solely from old DN / new DN is brittle and requires an additional business identity source.
 
-## 19. Troubleshooting identity mapping
+## 19. Troubleshooting Identity Mapping
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Lookup theo DN cũ thất bại | Entry đã rename/move | Tìm theo stable ID và đọc DN hiện tại |
-| DN cũ vẫn lookup được nhưng identity khác | DN đã được tái sử dụng | Đọc stable ID trước khi gắn mapping |
-| Không đọc được entryUUID | Không request operational attribute, ACL hoặc server không hỗ trợ | Projection tường minh, kiểm tra schema/capability và quyền |
-| UUID nguồn không tìm thấy sau migration | Directory đích cấp identity mới | Dùng source-to-target mapping |
-| objectGUID hiển thị khác chuỗi dự kiến | Chuyển byte order chưa đúng | Dùng converter theo GUID field layout và known vector |
-| UUID cache bị stale | Rename event đến trễ hoặc invalidation thiếu | Reconcile theo stable ID, cập nhật reverse index |
-| Một stable ID tìm thấy nhiều entry | Sai directory scope, replica/topology hoặc lỗi mapping | Xác minh uniqueness và endpoint; không chọn ngẫu nhiên |
-| Entry có DN mới nhưng group member vẫn chứa DN cũ | Server không tự cập nhật DN-valued references hoặc sync chưa xong | Kiểm tra schema/server behavior và đồng bộ quan hệ |
-| Không thể đọc objectGUID | Không kết nối AD hoặc thiếu quyền/projection | Kiểm tra endpoint, projection và ACL |
-| Delete/recreate bị nhận nhầm là cùng object | Ứng dụng chỉ so DN/uid/email | So sánh stable ID và chạy identity reconciliation |
+| Lookup by old DN fails | Entry was renamed/moved | Search by stable ID and read current DN |
+| Old DN still resolves, but identity differs | DN was reused | Read stable ID before attaching mapping |
+| Unable to read `entryUUID` | Operational attribute not requested, ACL, or unsupported by server | Explicit projection; verify schema/capabilities and permissions |
+| Source UUID not found after migration | Target directory assigned a new identity | Use source-to-target mapping |
+| `objectGUID` displays differently than expected | Incorrect byte-order conversion | Use converter following GUID field layout and known vector |
+| UUID cache is stale | Delayed rename event or missing invalidation | Reconcile by stable ID and update reverse index |
+| One stable ID finds multiple entries | Wrong directory scope, replica/topology, or mapping bug | Verify uniqueness and endpoint; do not pick arbitrarily |
+| Entry has new DN, but group `member` still holds old DN | Server does not auto-update DN-valued refs or sync incomplete | Check schema/server behavior and sync relationships |
+| Unable to read `objectGUID` | Not connected to AD or missing permission/projection | Check endpoint, projection, and ACLs |
+| Delete/recreate mistaken for same object | Application compares only DN/uid/email | Compare stable IDs and run identity reconciliation |
 
-### 19.1. Kiểm tra bằng ldapsearch
+### 19.1. Inspecting with ldapsearch
 
-Với server hỗ trợ `entryUUID`, có thể yêu cầu rõ operational attribute:
+On servers supporting `entryUUID`, explicitly request the operational attribute:
 
 ~~~bash
 ldapsearch -x \
@@ -889,7 +889,7 @@ ldapsearch -x \
   uid cn entryUUID
 ~~~
 
-Với Active Directory, yêu cầu `objectGUID` cùng các thuộc tính cần thiết:
+With Active Directory, request `objectGUID` alongside required attributes:
 
 ~~~bash
 ldapsearch -x \
@@ -902,82 +902,82 @@ ldapsearch -x \
   distinguishedName objectGUID objectSid
 ~~~
 
-Output của công cụ có thể hiển thị binary attribute ở dạng base64 hoặc hex tùy phiên bản và option. Đừng so sánh trực tiếp output text của công cụ với `UUID.toString()` trước khi xác định encoding và byte order.
+Tool output may display binary attributes in base64 or hex depending on version and flags. Do not compare tool text output directly against `UUID.toString()` without checking encoding and byte order.
 
-Không đặt password trực tiếp trong command bằng `-w`; dùng prompt `-W` hoặc secret mechanism của môi trường. Chỉ chạy truy vấn trên directory và account được phép sử dụng.
+Never place passwords directly on the command line with `-w`; use the `-W` prompt or your environment's secret mechanism. Only run queries against authorized directories and accounts.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài 1 — Phân biệt DN và stable ID
+### Exercise 1 — Distinguishing DN and Stable ID
 
-Một entry chuyển từ `ou=people` sang `ou=engineering`. DN thay đổi. Giải thích vì sao cache key chỉ dựa trên DN có thể tạo stale entry và thiết kế key mới.
+An entry moves from `ou=people` to `ou=engineering`. Its DN changes. Explain why a cache key based solely on DN can produce stale entries and design a new key.
 
-### Bài 2 — Delete/recreate
+### Exercise 2 — Delete/Recreate
 
-Một DN bị xóa rồi được dùng lại cho object mới. Điều gì xảy ra với `entryUUID` và `objectGUID`? Tại sao không thể gắn lịch sử object cũ cho object mới chỉ vì DN giống nhau?
+A DN is deleted and then reused for a new object. What happens to `entryUUID` and `objectGUID`? Why can't the old object's history be attached to the new object solely because the DN matches?
 
-### Bài 3 — Operational attribute
+### Exercise 3 — Operational Attributes
 
-Viết `LdapTemplate.lookup` lấy `uid`, `cn`, `entryUUID`. Giải thích vì sao lookup không yêu cầu attribute có thể không trả `entryUUID`.
+Write an `LdapTemplate.lookup` call fetching `uid`, `cn`, and `entryUUID`. Explain why a lookup without requesting attributes explicitly might omit `entryUUID`.
 
-### Bài 4 — AD binary GUID
+### Exercise 4 — AD Binary GUID
 
-Một `objectGUID` được trả dưới dạng 16 byte. Vì sao không dùng `UUID.nameUUIDFromBytes()`? Mô tả byte order của Data1, Data2, Data3 và Data4.
+An `objectGUID` is returned as 16 bytes. Why shouldn't you use `UUID.nameUUIDFromBytes()`? Describe the byte order of `Data1`, `Data2`, `Data3`, and `Data4`.
 
-### Bài 5 — Repository ID
+### Exercise 5 — Repository ID
 
-Entity ODM có `@Id Name dn`. Vì sao không thay field này bằng UUID nếu repository cần định vị entry theo DN? Thiết kế thêm stable ID mà không phá contract repository.
+An ODM entity has `@Id Name dn`. Why shouldn't you replace this field with a `UUID` if the repository needs to locate entries by DN? Design adding a stable ID without breaking the repository contract.
 
-### Bài 6 — Directory migration
+### Exercise 6 — Directory Migration
 
-Di chuyển entry từ directory A sang B. Vì sao không giả định `entryUUID` nguồn sẽ được giữ? Đề xuất mapping source ID và target ID.
+Moving entries from directory A to B. Why shouldn't you assume source `entryUUID` values will be preserved? Propose a source ID and target ID mapping.
 
-### Bài 7 — AD objectGUID và objectSid
+### Exercise 7 — AD objectGUID and objectSid
 
-Một user được chuyển domain. Phân biệt mục đích của `objectGUID` và `objectSid`; vì sao không dùng GUID thay SID trong ACL/token?
+A user is migrated across domains. Distinguish the purposes of `objectGUID` and `objectSid`; why must you never substitute GUID for SID in ACLs or tokens?
 
-### Bài 8 — DN-valued reference
+### Exercise 8 — DN-Valued References
 
-Entry được rename nhưng group có thuộc tính `member` chứa DN của entry. Những khác biệt server nào cần kiểm tra? Viết integration test xác minh tham chiếu sau rename.
+An entry is renamed, while a group's `member` attribute holds the entry's DN. Which server differences must be checked? Write an integration test verifying references after a rename.
 
-### Bài 9 — Cache invalidation
+### Exercise 9 — Cache Invalidation
 
-Thiết kế cache hai chiều stable ID ↔ current DN. Mô tả cách xử lý event rename đến trễ hoặc lặp lại.
+Design a bidirectional cache mapping `stable ID ↔ current DN`. Describe how to handle delayed or duplicate rename events.
 
-### Bài 10 — Identity reconciliation
+### Exercise 10 — Identity Reconciliation
 
-Một bản ghi mapping chỉ có DN cũ, không có stable ID. DN đó hiện trỏ tới object khác. Đề xuất cách xử lý an toàn và thông tin cần dùng từ hệ thống chủ quản để đối chiếu.
+A mapping record only has an old DN and no stable ID. That DN now points to a different object. Propose a safe recovery workflow and what information from the system of record is needed to reconcile.
 
-## 21. Checklist production
+## 21. Production Checklist
 
-| Câu hỏi | Tiêu chí |
+| Question | Criterion |
 |---|---|
-| Có đang dùng DN như khóa bất biến? | Phân biệt DN location và stable identity |
-| Directory có hỗ trợ `entryUUID`? | Xác minh RFC 4530/schema và quyền đọc |
-| Có dùng AD? | Dùng `objectGUID` đúng byte representation |
-| Operational attribute có được request? | Projection nêu rõ attribute cần lấy |
-| Stable ID có scope directory? | Khóa mapping gồm directory/forest key |
-| Có phân biệt delete/recreate? | DN giống không đồng nghĩa object giống |
-| Có migration mapping? | Source ID và target ID được liên kết có audit |
-| Repository ODM có giữ `@Id Name`? | Không nhầm DN ID của repository với stable ID |
-| Cache có xử lý rename? | Cập nhật DN cũ/mới theo stable ID |
-| DN-valued attributes có được kiểm thử? | Xác minh server tự cập nhật hay ứng dụng phải xử lý |
-| `objectGUID` có chuyển byte order đúng? | Unit test known vector và AD integration test |
-| UUID có bị dùng làm credential? | Không |
-| Logs/API có lộ identity? | Mask/limit theo policy |
-| ACL cho operational attributes đúng? | Service account chỉ có quyền cần thiết |
-| Có test rename/move/delete/recreate? | Kiểm tra cả DN và stable ID |
-| Có reconciliation cho event lỗi/thứ tự sai? | Consumer idempotent và xác minh state từ directory |
+| Is DN being used as an immutable key? | Distinguish DN location from stable identity |
+| Does the directory support `entryUUID`? | Verify RFC 4530/schema and read permissions |
+| Is AD being used? | Use `objectGUID` with proper byte representation |
+| Are operational attributes requested? | Projection explicitly lists required attributes |
+| Is the stable ID directory-scoped? | Mapping key includes directory/forest key |
+| Are delete/recreate scenarios distinguished? | Identical DN does not mean identical object |
+| Is there a migration mapping? | Source ID and target ID linked with audit trail |
+| Does the ODM repository keep `@Id Name`? | Do not confuse repository DN ID with stable ID |
+| Does caching handle renames? | Update old/new DN by stable ID |
+| Are DN-valued attributes tested? | Verify whether server auto-updates or application must sync |
+| Does `objectGUID` convert byte order properly? | Known-vector unit tests and AD integration tests |
+| Are UUIDs used as credentials? | Never |
+| Do logs/APIs expose identities? | Mask/limit per policy |
+| Are ACLs for operational attributes minimal? | Service account has only required permissions |
+| Are rename/move/delete/recreate tested? | Verify both DN and stable ID |
+| Is reconciliation in place for failed/out-of-order events? | Idempotent consumers verifying state from directory |
 
-## 22. Kết luận và tài liệu tham khảo
+## 22. Conclusion and References
 
-DN là địa chỉ của entry trong cây LDAP và có thể thay đổi khi rename hoặc move. Một DN cũ còn có thể được dùng lại sau khi entry bị xóa, vì vậy không nên dùng chuỗi DN làm identity bất biến trong database hoặc cache dài hạn.
+A DN is an entry's address in the LDAP tree and can change on rename or move. An old DN can also be reused after an entry is deleted, so DN strings should not be used as immutable identities in databases or long-lived caches.
 
-`entryUUID` theo RFC 4530 và `objectGUID` trong Active Directory cung cấp định danh ổn định của object trong vòng đời directory tương ứng. `entryUUID` là operational attribute dạng UUID text và phải được yêu cầu tường minh. `objectGUID` là binary 16 byte và cần chuyển đổi theo byte order GUID của Windows. Hai thuộc tính không thay thế lẫn nhau, không phải bearer credential và không tự giải quyết authorization.
+`entryUUID` under RFC 4530 and `objectGUID` in Active Directory provide stable object identifiers over the lifetime of their respective directories. `entryUUID` is a text-UUID operational attribute that must be requested explicitly. `objectGUID` is a 16-byte binary value requiring conversion according to Windows GUID byte order. Neither replaces the other, neither is a bearer credential, and neither solves authorization on its own.
 
-Trong ứng dụng Spring Data LDAP, giữ DN cho `@Id`/thao tác ODM và lưu stable ID riêng trong domain mapping. Khi rename/move, xác minh object bằng stable ID rồi cập nhật DN hiện tại, cache và các tham chiếu liên quan. Khi delete/recreate hoặc migration, cần identity reconciliation thay vì suy đoán từ DN.
+In Spring Data LDAP applications, keep the DN for `@Id`/ODM operations and store the stable ID separately in domain mappings. On rename/move, verify the object by stable ID and update the current DN, caches, and related references. On delete/recreate or migration, perform identity reconciliation instead of guessing from DNs.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530)
 - [RFC 3673 — LDAPv3: All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673)

@@ -1,72 +1,72 @@
-# Metric số lượng event
+# Event count metrics
 
-*Đo lường lưu lượng, kết quả xử lý và backlog của application event trong Spring Modulith*
+*Measuring throughput, processing outcomes, and backlogs of application events in Spring Modulith*
 
-Khi nhiều module giao tiếp qua application event, nhóm vận hành cần biết mỗi luồng đang phát bao nhiêu event, listener xử lý được bao nhiêu, có bao nhiêu lần retry và publication nào đang bị tồn đọng. **Metric số lượng event** cung cấp số liệu tổng hợp để quan sát lưu lượng và phát hiện bất thường trước khi người dùng nhận thấy dữ liệu chậm hoặc quy trình nghiệp vụ bị đình trệ.
+When multiple modules communicate via application events, operations teams need to know how many events each flow emits, how many listeners process, how many retries occur, and which publications are piling up. **Event count metrics** provide aggregated measurements to observe traffic and detect anomalies before users notice stale data or stalled business workflows.
 
-Một con số “số event” có thể mang nhiều ý nghĩa. Một event nghiệp vụ được phát một lần có thể được giao cho nhiều listener; một listener có thể nhận lại cùng event nhiều lần; một lần xử lý có thể thất bại rồi retry. Vì vậy, cần định nghĩa rõ đang đếm event được tạo, publication được gửi, lần giao, lần xử lý hay event duy nhất đã hoàn tất. Nếu không tách các khái niệm này, dashboard có thể tăng số liệu dù không có thêm giao dịch nghiệp vụ mới.
+A single "event count" figure can carry multiple meanings. A business event published once may be delivered to multiple listeners; a listener may receive the same event multiple times; a processing attempt may fail and be retried. Therefore, you must clearly define whether you are counting events created, publications dispatched, delivery attempts, processing executions, or unique events completed. Without separating these concepts, dashboards can show rising numbers even when no new business transactions occurred.
 
-## 1. Xác định chính xác thứ cần đếm
+## 1. Defining exactly what to count
 
-Một luồng event trong ứng dụng thường có nhiều điểm quan sát:
+An application event flow typically has multiple observation points:
 
-1. **Created / published:** module nguồn tạo và phát application event.
-2. **Publication:** registry ghi nhận việc giao event đến một listener hoặc externalization target.
-3. **Delivery attempt:** listener hoặc adapter bắt đầu một lần xử lý/gửi.
-4. **Processed:** một lần xử lý hoàn tất thành công.
-5. **Failed:** một lần xử lý kết thúc với lỗi.
-6. **Retried / redelivered:** event được giao lại sau một lần lỗi hoặc trạng thái chưa hoàn tất.
-7. **Duplicate skipped:** handler nhận event đã được áp dụng và bỏ qua nhờ idempotency.
-8. **Dead-lettered:** message được chuyển sang luồng cần điều tra hoặc xử lý thủ công.
+1. **Created / published:** the source module creates and publishes the application event.
+2. **Publication:** the registry records delivery of the event to a listener or externalization target.
+3. **Delivery attempt:** the listener or adapter starts an execution/dispatch attempt.
+4. **Processed:** a processing attempt finishes successfully.
+5. **Failed:** a processing attempt ends with an error.
+6. **Retried / redelivered:** the event is redelivered after a failure or incomplete state.
+7. **Duplicate skipped:** the handler receives an already-applied event and skips it via idempotency.
+8. **Dead-lettered:** the message is moved to a stream requiring investigation or manual handling.
 
-Các số liệu này không thể thay thế lẫn nhau. Ví dụ, một `OrderCompleted` có thể tạo một event nhưng ba publication cho ba listener. Nếu listener thông báo retry hai lần rồi thành công, hệ thống có một event nghiệp vụ, một số publication theo listener, nhiều delivery attempt và một lần xử lý thành công cuối cùng cho listener đó.
+These metrics are not interchangeable. For example, one `OrderCompleted` may produce one event but three publications for three listeners. If the notification listener retries twice before succeeding, the system has one business event, one set of publications per listener, multiple delivery attempts, and one final successful processing outcome for that listener.
 
-| Tên số liệu | Đơn vị đếm | Câu hỏi trả lời |
+| Metric name | Unit counted | Question answered |
 |---|---|---|
-| Event created | Lần phát event ở module nguồn | Module đang tạo bao nhiêu event? |
-| Publication created | Publication theo listener/target | Có bao nhiêu công việc giao được registry ghi nhận? |
-| Delivery attempts | Số lần listener/adapter được gọi | Hệ thống đang phải thử bao nhiêu lần? |
-| Processing successes | Số lần xử lý thành công | Consumer hoàn tất được bao nhiêu lần xử lý? |
-| Processing failures | Số lần xử lý thất bại | Có bao nhiêu lần xử lý gặp lỗi? |
-| Duplicate skipped | Số lần nhận trùng được bỏ qua | Retry/redelivery tạo ra bao nhiêu lần trùng? |
-| Incomplete publications | Số publication hiện còn chưa hoàn tất | Backlog hiện tại là bao nhiêu? |
+| Event created | Event publications at the source module | How many events is the module producing? |
+| Publication created | Publications per listener/target | How many delivery tasks did the registry record? |
+| Delivery attempts | Number of times listeners/adapters are invoked | How many attempts is the system having to make? |
+| Processing successes | Number of successful executions | How many executions did consumers complete? |
+| Processing failures | Number of failed executions | How many executions encountered errors? |
+| Duplicate skipped | Number of duplicate deliveries skipped | How many duplicates are retries/redeliveries generating? |
+| Incomplete publications | Number of currently incomplete publications | What is the current backlog? |
 
-Hãy ghi định nghĩa và điểm tăng metric trong tài liệu vận hành. Ví dụ, `processed` có thể được định nghĩa là một lần listener hoàn tất thành công, không phải số event ID duy nhất trong toàn hệ thống.
+Document metric definitions and increment points in operational documentation. For instance, `processed` may be defined as one successful listener completion rather than the count of unique event IDs across the whole system.
 
-## 2. Counter, gauge và timer
+## 2. Counter, gauge, and timer
 
-Micrometer cung cấp các loại meter phù hợp với những câu hỏi khác nhau:
+Micrometer provides meter types suited to different questions:
 
-- **Counter:** số lần một sự kiện đo lường xảy ra. Giá trị tăng đơn điệu trong vòng đời meter; thường dùng cho event created, delivery attempts, success, failure, retry và duplicate.
-- **Gauge:** giá trị hiện tại có thể tăng hoặc giảm. Dùng cho số publication chưa hoàn tất, queue depth, số worker đang hoạt động hoặc số event đang ở trạng thái `PROCESSING`.
-- **Timer:** đo thời gian của một thao tác và đồng thời ghi số lần quan sát. Dùng cho thời gian listener xử lý, độ trễ giao event hoặc thời gian chờ publication.
-- **Distribution summary:** phân bố một đại lượng không phải thời gian, ví dụ kích thước payload nếu cần quan sát giới hạn message.
+- **Counter:** the number of times a measured event occurs. Its value increases monotonically over the meter's lifetime; commonly used for events created, delivery attempts, successes, failures, retries, and duplicates.
+- **Gauge:** a current value that can go up or down. Used for incomplete publications, queue depth, active workers, or events currently in `PROCESSING` state.
+- **Timer:** measures the duration of an operation while also recording observation counts. Used for listener processing time, event delivery latency, or publication wait time.
+- **Distribution summary:** distribution of a non-time quantity, such as payload size when monitoring message limits.
 
-Counter phù hợp với tổng số lần xử lý trong một khoảng thời gian; gauge phù hợp với backlog tại thời điểm hiện tại. Không dùng counter để biểu diễn số publication đang chờ vì giá trị đó cần giảm khi publication hoàn tất. Không dùng gauge cho tổng số lần event đã phát vì nó không biểu diễn lịch sử tích lũy.
+A Counter fits total execution counts over a time window; a Gauge fits current backlog at a point in time. Do not use a Counter to represent pending publications because that number needs to decrease when publications complete. Do not use a Gauge for total events published because it does not represent cumulative history.
 
-Timer đã có số lần ghi nhận thông qua `count`. Nếu mục tiêu chỉ là đếm số lần xử lý và đo thời gian, không cần tạo thêm một counter trùng ý nghĩa mà không có lý do rõ ràng. Hãy tránh tạo nhiều metric khác tên nhưng cùng một định nghĩa khiến dashboard khó đối chiếu.
+A Timer already tracks invocation counts via `count`. If the goal is simply to count executions and measure duration, do not add a redundant Counter with the same meaning without a clear reason. Avoid creating multiple differently named metrics with the same definition that make dashboards hard to reconcile.
 
-## 3. Bộ metric cơ bản cho event flow
+## 3. Baseline metric set for an event flow
 
-Một bộ metric thực dụng có thể bắt đầu với các nhóm sau:
+A practical metric set can start with the following groups:
 
-| Metric logic | Loại | Tag gợi ý | Ý nghĩa |
+| Logical metric | Type | Suggested tags | Meaning |
 |---|---|---|---|
-| `application.events.created` | Counter | `event_type`, `module` | Event được module nguồn phát |
-| `application.events.delivery.attempts` | Counter | `event_type`, `listener`, `target` | Số lần listener hoặc adapter được gọi |
-| `application.events.processing` | Timer | `event_type`, `listener`, `outcome` | Số lần và thời gian xử lý |
-| `application.events.processing.failures` | Counter | `event_type`, `listener`, `error_category` | Số lần xử lý thất bại theo nhóm lỗi |
-| `application.events.retries` | Counter | `event_type`, `listener`, `retry_reason` | Số lần thử lại |
-| `application.events.duplicates` | Counter | `event_type`, `consumer` | Số lần handler bỏ qua event đã xử lý |
-| `application.events.publications.incomplete` | Gauge | `listener` hoặc `target` | Số publication hiện chưa hoàn tất |
-| `application.events.publication.oldest.age` | Gauge hoặc Timer-derived | `listener` hoặc `target` | Tuổi publication chưa hoàn tất lâu nhất |
-| `application.events.dead.lettered` | Counter | `event_type`, `destination` | Số message chuyển sang dead-letter |
+| `application.events.created` | Counter | `event_type`, `module` | Events emitted by the source module |
+| `application.events.delivery.attempts` | Counter | `event_type`, `listener`, `target` | Number of times a listener or adapter is invoked |
+| `application.events.processing` | Timer | `event_type`, `listener`, `outcome` | Execution count and duration |
+| `application.events.processing.failures` | Counter | `event_type`, `listener`, `error_category` | Processing failures by error category |
+| `application.events.retries` | Counter | `event_type`, `listener`, `retry_reason` | Number of retries |
+| `application.events.duplicates` | Counter | `event_type`, `consumer` | Number of already-processed events skipped by handlers |
+| `application.events.publications.incomplete` | Gauge | `listener` or `target` | Current number of incomplete publications |
+| `application.events.publication.oldest.age` | Gauge or Timer-derived | `listener` or `target` | Age of the oldest incomplete publication |
+| `application.events.dead.lettered` | Counter | `event_type`, `destination` | Number of messages routed to dead-letter |
 
-Đây là tên metric logic để thống nhất trong ứng dụng. Micrometer và registry xuất metric có thể chuẩn hóa tên khác nhau theo backend; hãy kiểm tra tên thực tế trên endpoint scrape hoặc hệ thống giám sát. Không cần triển khai toàn bộ ngay từ đầu. Chọn metric giúp trả lời câu hỏi vận hành quan trọng nhất rồi mở rộng khi có nhu cầu.
+These are logical metric names to standardize across the application. Micrometer and the exporting registry may normalize names differently per backend; check the actual names exposed on the scrape endpoint or monitoring system. You do not need to implement all of them from day one. Pick metrics that answer the most critical operational questions and expand as needed.
 
-## 4. Đếm event được phát ở module nguồn
+## 4. Counting events published at the source module
 
-Event created nên tăng tại một điểm có định nghĩa rõ ràng trong module nguồn. Ví dụ, sau khi use case quyết định phát event, ứng dụng ghi nhận metric theo event type và module. Metric này cho biết lưu lượng nghiệp vụ đi vào event flow, nhưng không chứng minh listener đã nhận hoặc xử lý event.
+Event created should be incremented at a clearly defined point in the source module. For example, once a use case decides to emit an event, the application records the metric by event type and module. This metric shows business traffic entering the event flow, but it does not prove that listeners received or processed the event.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -93,13 +93,13 @@ class ApplicationEventMetrics {
 }
 ```
 
-Trong ứng dụng thực tế, `eventType` và `module` nên đến từ danh sách tên đã kiểm soát, chẳng hạn tên event contract và tên module cố định. Không lấy tên class được tạo động, tên tenant hoặc dữ liệu request làm tag nếu tập giá trị có thể tăng không giới hạn.
+In a real application, `eventType` and `module` should come from a controlled list of names, such as fixed event contract names and module names. Do not use dynamically generated class names, tenant names, or request data as tags if the set of values can grow without bound.
 
-Metric được cập nhật trong bộ nhớ không tham gia transaction cơ sở dữ liệu. Nếu transaction rollback sau khi counter tăng, số đo có thể vẫn ghi nhận lần phát đã thử nhưng nghiệp vụ không commit. Vì vậy, cần đặt tên và định nghĩa đúng điểm đo, ví dụ `events.publish.requested` nếu đo trước commit hoặc `events.created` tại điểm đã xác nhận nghiệp vụ commit. Nếu cần số liệu kiểm toán chính xác, hãy lấy từ dữ liệu bền vững như event store, outbox hoặc bảng nghiệp vụ; metric phục vụ quan sát tổng hợp.
+In-memory metrics do not participate in database transactions. If a transaction rolls back after the counter increments, the measurement may still record an attempted publish even though the business change did not commit. Therefore, name and define the measurement point accurately—for example, `events.publish.requested` if measured before commit, or `events.created` at a point where business commit is confirmed. If exact audit figures are required, query durable data such as an event store, outbox, or business tables; metrics serve aggregated observability.
 
-## 5. Đếm lần giao và kết quả xử lý của listener
+## 5. Counting listener deliveries and outcomes
 
-Một event có thể được gửi đến nhiều listener. Nên đếm delivery attempt và outcome theo listener để phát hiện module nào đang chậm hoặc lỗi. Counter attempt tăng khi listener bắt đầu một lần xử lý; counter success hoặc failure tăng khi đã biết kết quả của lần đó.
+One event may be dispatched to multiple listeners. Count delivery attempts and outcomes per listener to detect which module is slowing down or failing. The attempt counter increments when a listener begins an execution; the success or failure counter increments once the outcome of that execution is known.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -136,13 +136,13 @@ class ListenerMetrics {
 }
 ```
 
-`outcome` cần là tập giá trị hữu hạn như `success`, `failure`, `duplicate` hoặc `rejected`. Đoạn code minh họa API Micrometer; trong ứng dụng nên bọc instrumentation ở thành phần dùng chung hoặc observation convention để mọi listener ghi metric nhất quán. Nếu đặt metric trong listener, hãy tăng `success` sau khi logic xử lý hoàn tất thành công. Khi exception được ném ra, ghi nhận `failure` ở lớp bao quanh có thể quan sát kết quả cuối cùng.
+`outcome` should belong to a finite set of values such as `success`, `failure`, `duplicate`, or `rejected`. This snippet illustrates the Micrometer API; in an application, wrap instrumentation in a shared component or observation convention so all listeners record metrics consistently. If placing metrics inside a listener, increment `success` after the business logic finishes successfully. When an exception is thrown, record `failure` in a surrounding layer that can observe the final result.
 
-Với `@ApplicationModuleListener`, có thể dùng wrapper/interceptor hoặc thành phần instrumentation phù hợp với cơ chế listener của phiên bản Spring Modulith đang dùng. Tránh sao chép logic metric thủ công khác nhau ở mọi listener vì dễ bỏ sót một nhánh hoặc đếm một lần xử lý hai lần.
+With `@ApplicationModuleListener`, you can use a wrapper/interceptor or an instrumentation component compatible with the listener mechanism of your Spring Modulith version. Avoid copying slightly different manual metric logic across every listener, which makes it easy to miss a branch or double-count one execution.
 
-## 6. Đo thời gian xử lý và số lần qua Timer
+## 6. Measuring processing duration and counts via Timer
 
-Số lượng event cho biết lưu lượng; thời gian xử lý cho biết consumer có theo kịp hay không. Timer ghi cả số lần quan sát và phân bố thời gian:
+Event counts show traffic volume; processing duration shows whether consumers are keeping up. A Timer records both observation count and duration distribution:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -172,13 +172,13 @@ class EventProcessingTimer {
 }
 ```
 
-Từ Timer có thể quan sát count, tổng thời gian và các percentile/histogram nếu cấu hình hỗ trợ. Percentile cần được cấu hình có chủ đích vì histogram tạo thêm chuỗi thời gian và chi phí lưu trữ. Dùng p50, p95 hoặc p99 khi cần phát hiện đuôi phân bố chậm; trung bình đơn thuần có thể che giấu một nhóm nhỏ event xử lý rất lâu.
+From a Timer, you can observe count, total time, and percentiles/histograms if configured. Percentiles should be configured deliberately because histograms create additional time series and storage overhead. Use p50, p95, or p99 when you need to catch slow distribution tails; averages alone can hide a small group of events taking very long to process.
 
-Định nghĩa rõ khoảng thời gian được đo: từ lúc listener bắt đầu đến khi handler hoàn tất, hay từ lúc event được tạo đến lúc consumer xử lý xong. Hai khoảng này khác nhau. Nếu cần đo end-to-end latency, phải có timestamp nguồn và timestamp xử lý với đồng hồ được đồng bộ; Timer cục bộ chỉ đo thời gian trong tiến trình.
+Define the measured interval clearly: from when the listener starts to when the handler finishes, or from when the event was created to when the consumer finished processing. These two intervals differ. If you need to measure end-to-end latency, you must have source and processing timestamps from synchronized clocks; a local Timer only measures in-process duration.
 
-## 7. Đo backlog bằng Gauge
+## 7. Measuring backlog with Gauge
 
-Backlog là số publication hoặc message đang chờ xử lý tại thời điểm đo. Có thể biểu diễn bằng gauge:
+Backlog is the number of publications or messages waiting to be processed at measurement time. It can be represented with a Gauge:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -206,95 +206,95 @@ class PublicationBacklogMetrics {
 }
 ```
 
-`updateSnapshot` cần được gọi từ cơ chế cập nhật trạng thái hoặc tác vụ lấy snapshot phù hợp. Giữ tham chiếu đến đối tượng được gauge quan sát trong suốt vòng đời bean; nếu đối tượng bị thu gom, gauge có thể không còn giá trị. Không chạy truy vấn database nặng mỗi lần scrape metric. Có thể cập nhật snapshot định kỳ hoặc khi trạng thái publication thay đổi, tùy lưu lượng và chi phí truy vấn.
+`updateSnapshot` should be called from an appropriate state-update mechanism or snapshot task. Keep a strong reference to the object observed by the gauge throughout the bean's lifecycle; if the object is garbage-collected, the gauge may stop reporting values. Do not run heavy database queries on every metric scrape. You can update the snapshot periodically or when publication state changes, depending on traffic and query cost.
 
-Với Spring Modulith, event publication registry cung cấp trạng thái publication chưa hoàn tất. Cách truy vấn hoặc tích hợp trạng thái đó thành gauge phụ thuộc phiên bản và persistence implementation. Hãy dùng API/repository được hỗ trợ trong ứng dụng và đo theo listener hoặc externalization target; không giả định có sẵn một metric built-in với tên cố định ở mọi phiên bản.
+With Spring Modulith, the event publication registry exposes the state of incomplete publications. How you query or integrate that state into a gauge depends on the version and persistence implementation. Use the supported API/repository in your application and measure by listener or externalization target; do not assume a built-in metric with a fixed name exists across all versions.
 
-Backlog count nên đi kèm tuổi publication lâu nhất. Một backlog nhỏ nhưng tồn tại nhiều giờ có thể nghiêm trọng hơn backlog lớn đang được xử lý nhanh. Nếu dùng broker như Kafka hoặc RabbitMQ, kết hợp gauge của publication registry với consumer lag, queue depth hoặc unacknowledged messages của broker để thấy toàn bộ đường đi.
+Backlog count should be paired with the age of the oldest publication. A small backlog that has persisted for hours can be more severe than a large backlog that is draining quickly. If using a broker like Kafka or RabbitMQ, combine publication registry gauges with broker consumer lag, queue depth, or unacknowledged messages to see the entire pipeline.
 
-## 8. Chọn tag có cardinality thấp
+## 8. Choosing low-cardinality tags
 
-Mỗi tổ hợp tag tạo một time series riêng. Nếu tag có quá nhiều giá trị, số chuỗi thời gian tăng nhanh, làm tốn bộ nhớ, dung lượng lưu trữ và chi phí truy vấn. Đây là vấn đề cardinality.
+Every tag combination creates a separate time series. If a tag has too many values, the number of time series grows rapidly, consuming memory, storage, and query cost. This is the cardinality problem.
 
-Tag thường phù hợp:
+Typically appropriate tags:
 
-- `module`: tên module cố định như `orders`, `billing`, `reporting`.
-- `event_type`: tên event contract thuộc danh sách hữu hạn.
-- `listener`: tên listener cố định trong ứng dụng.
-- `outcome`: tập trạng thái nhỏ như `success`, `failure`, `duplicate`.
-- `error_category`: nhóm lỗi chuẩn hóa như `timeout`, `connection`, `serialization`, `business`.
-- `destination`: tên topic/queue/target được cấu hình trước.
+- `module`: fixed module names such as `orders`, `billing`, `reporting`.
+- `event_type`: event contract names from a finite list.
+- `listener`: fixed listener names in the application.
+- `outcome`: a small status set such as `success`, `failure`, `duplicate`.
+- `error_category`: normalized error groups such as `timeout`, `connection`, `serialization`, `business`.
+- `destination`: preconfigured topic/queue/target names.
 
-Không dùng các giá trị sau làm tag metric:
+Do not use the following values as metric tags:
 
-- `eventId`, `aggregateId`, `orderId`, `customerId` hoặc `correlationId`.
-- URL đầy đủ, exception message hoặc stack trace.
-- Timestamp, request ID, email, tenant ID có tập giá trị lớn.
-- Payload hoặc giá trị do người dùng gửi lên.
+- `eventId`, `aggregateId`, `orderId`, `customerId`, or `correlationId`.
+- Full URLs, exception messages, or stack traces.
+- Timestamps, request IDs, emails, or tenant IDs with large value sets.
+- Payloads or user-submitted values.
 
-Các định danh cụ thể nên nằm trong log hoặc trace có kiểm soát, không nằm trong label metric. Khi cần điều tra một event, dùng event ID trong log và liên kết trace; metric chỉ cho biết xu hướng tổng hợp.
+Specific identifiers belong in controlled logs or traces, not in metric labels. When investigating an event, use the event ID in logs and trace links; metrics only show aggregated trends.
 
-## 9. Tính đúng của số đếm khi retry và duplicate
+## 9. Accuracy of counts during retries and duplicates
 
-Counter đo số lần instrumentation được gọi, không tự biết một event ID có duy nhất hay không. Nếu listener được gọi ba lần và hai lần đầu thất bại, `delivery.attempts` tăng ba; `processing.successes` tăng một; `processing.failures` tăng hai. Nếu lần cuối handler phát hiện event đã được áp dụng và bỏ qua, có thể tăng `duplicates` theo định nghĩa riêng.
+Counters measure how many times instrumentation is invoked; they do not inherently know whether an event ID is unique. If a listener is invoked three times and the first two fail, `delivery.attempts` increases by three; `processing.successes` increases by one; `processing.failures` increases by two. If on the last attempt the handler detects that the event was already applied and skips it, `duplicates` can be incremented per your definition.
 
-Không cộng `success + retry + failure` rồi gọi đó là số event duy nhất. Retry là một lần thử, không phải một event mới. Một event có thể tạo nhiều publication cho nhiều listener, nên tổng delivery attempts cũng không bằng số event được phát ở module nguồn.
+Do not sum `success + retry + failure` and call it the number of unique events. A retry is an attempt, not a new event. One event can produce multiple publications for multiple listeners, so total delivery attempts does not equal the number of events published in the source module either.
 
-Counter trong tiến trình cũng có thể mất giá trị khi ứng dụng restart. Backend giám sát thường xử lý counter reset khi tính rate, nhưng số liệu không phải sổ cái bền vững. Nếu cần biết chính xác có bao nhiêu event nghiệp vụ duy nhất đã commit trong một kỳ, hãy truy vấn nguồn dữ liệu bền vững có event ID và quy tắc loại trùng.
+In-process counters can also lose values when the application restarts. Monitoring backends typically handle counter resets when computing rates, yet metrics are not a durable ledger. If you need to know accurately how many unique business events committed in a period, query a durable data source with event IDs and deduplication rules.
 
-## 10. Tính rate, error ratio và throughput
+## 10. Computing rates, error ratios, and throughput
 
-Số đếm tích lũy hữu ích cho tổng quan, nhưng vận hành thường cần tốc độ thay đổi theo thời gian. Với counter, có thể tính:
+Cumulative counts are useful for overviews, but operations typically need rates of change over time. With counters, you can compute:
 
-- **Event rate:** số lần event được phát hoặc xử lý mỗi giây/phút.
-- **Failure rate:** số lần xử lý thất bại trong một đơn vị thời gian.
-- **Retry rate:** số lần retry trong một đơn vị thời gian.
-- **Success ratio:** số lần thành công chia cho tổng số lần xử lý có kết quả trong cùng cửa sổ.
-- **Duplicate ratio:** số lần duplicate bị bỏ qua chia cho tổng số delivery attempt.
+- **Event rate:** number of events published or processed per second/minute.
+- **Failure rate:** number of failed executions per unit of time.
+- **Retry rate:** number of retries per unit of time.
+- **Success ratio:** successful executions divided by total executions with an outcome in the same window.
+- **Duplicate ratio:** duplicates skipped divided by total delivery attempts.
 
-Ví dụ truy vấn Prometheus minh họa:
+Illustrative Prometheus query example:
 
 ```promql
 sum(rate(application_events_delivery_attempts_total[5m]))
 ```
 
-Tốc độ thất bại có thể được tính tương tự trên counter failure. Error ratio cần dùng cùng phạm vi label và cùng cửa sổ thời gian ở tử số/mẫu số. Nếu không có attempt hoặc outcome trong cửa sổ, kết quả có thể không xác định; dashboard cần xử lý trường hợp không có dữ liệu thay vì hiển thị 0% như thể hệ thống khỏe.
+Failure rate can be computed similarly on the failure counter. Error ratio must use the same label scope and the same time window in both numerator and denominator. If there are no attempts or outcomes in the window, the result may be undefined; dashboards should handle missing data rather than displaying 0% as if the system were healthy.
 
-Tên metric thực tế do Micrometer registry và backend chuẩn hóa. Ví dụ PromQL chỉ minh họa cách tính trên counter được export dưới tên tương ứng; hãy kiểm tra endpoint metrics của ứng dụng trước khi dùng trong dashboard.
+Actual metric names are normalized by the Micrometer registry and backend. The PromQL example only illustrates calculations on a counter exported under the corresponding name; check the application's metrics endpoint before using it in dashboards.
 
-## 11. Kết hợp metric với Event Publication Registry
+## 11. Combining metrics with the Event Publication Registry
 
-Event publication registry theo dõi trạng thái giao event đến transactional listener hoặc externalization target. Có thể dùng dữ liệu này để xây dựng các metric về publication:
+The event publication registry tracks delivery status of events to transactional listeners or externalization targets. This data can be used to build publication metrics:
 
-- Số publication được tạo trong khoảng thời gian.
-- Số publication hiện chưa hoàn tất.
-- Số publication hoàn tất và số publication bị đánh dấu thất bại theo cơ chế ứng dụng.
-- Tuổi publication chưa hoàn tất lâu nhất.
-- Số lần resubmit hoặc số publication hoàn tất sau resubmit nếu ứng dụng ghi nhận được.
+- Number of publications created in a time window.
+- Number of currently incomplete publications.
+- Number of completed publications and publications marked failed per application mechanisms.
+- Age of the oldest incomplete publication.
+- Number of resubmissions or publications completed after resubmission if tracked by the application.
 
-Các metric cần phản ánh đúng lifecycle của registry. Không coi một publication chưa hoàn tất là một event nghiệp vụ mới. Một event có nhiều listener có thể có nhiều publication; trạng thái hoàn tất của từng listener độc lập.
+Metrics must accurately reflect the registry's lifecycle. Do not treat an incomplete publication as a new business event. An event with multiple listeners can have multiple publications; each listener's completion state is independent.
 
-Spring Modulith và persistence implementation có thể thay đổi API truy cập hoặc cách cấu hình registry theo phiên bản. Hãy tạo adapter metrics dựa trên API được hỗ trợ trong phiên bản dự án. Không đọc trực tiếp bảng nội bộ hoặc phụ thuộc vào tên cột của implementation nếu không có hợp đồng ổn định.
+Spring Modulith and persistence implementations may change registry access APIs or configuration across versions. Build a metrics adapter on top of the API supported by your project's version. Do not query internal tables directly or depend on implementation column names without a stable contract.
 
-Metric registry cũng không thay thế dữ liệu chi tiết phục vụ điều tra. Khi gauge backlog tăng, dùng log, trace và thông tin publication có định danh để tìm listener hoặc event gây nghẽn. Không thêm event ID vào tag chỉ để drill-down.
+Registry metrics also do not replace detailed investigation data. When a backlog gauge rises, use logs, traces, and publication records with identifiers to locate the bottlenecked listener or event. Do not add event ID to tags just to drill down.
 
-## 12. Dashboard và alert từ metric số lượng
+## 12. Dashboards and alerts from count metrics
 
-Dashboard nên sắp xếp số liệu theo câu hỏi vận hành:
+Dashboards should organize metrics around operational questions:
 
-1. **Lưu lượng:** event created, delivery attempts và processed theo module/event type.
-2. **Kết quả:** success, failure, retry, duplicate và dead-letter theo listener.
-3. **Tồn đọng:** incomplete publications, queue depth, consumer lag và tuổi publication lâu nhất.
-4. **Hiệu năng:** processing duration p50/p95/p99 và end-to-end latency nếu đo được.
-5. **So sánh:** tốc độ phát so với tốc độ xử lý để biết consumer có theo kịp producer không.
+1. **Throughput:** events created, delivery attempts, and processed counts by module/event type.
+2. **Outcomes:** success, failure, retry, duplicate, and dead-letter counts by listener.
+3. **Backlog:** incomplete publications, queue depth, consumer lag, and oldest publication age.
+4. **Performance:** processing duration p50/p95/p99 and end-to-end latency if measurable.
+5. **Comparison:** publish rate versus processing rate to see whether consumers are keeping up with producers.
 
-Alert có thể kích hoạt khi backlog tăng liên tục, tuổi publication vượt SLO, failure ratio cao trong nhiều cửa sổ hoặc dead-letter xuất hiện ở luồng trọng yếu. Đừng alert chỉ vì counter failure tăng một đơn vị; cần xét tỷ lệ, độ kéo dài và tác động nghiệp vụ.
+Alerts can trigger when backlog climbs continuously, publication age exceeds SLOs, failure ratio stays high across multiple windows, or dead-letters appear on critical flows. Do not alert merely because a failure counter increments by one; consider rate, duration, and business impact.
 
-Một luồng có thể phát ít event theo mùa hoặc không có traffic vào ban đêm. Alert “không có event” chỉ hợp lý khi có kỳ vọng lưu lượng rõ ràng, chẳng hạn batch bắt buộc phải chạy mỗi giờ. Với luồng không có lịch cố định, absence of traffic không đồng nghĩa lỗi.
+A flow may emit few events seasonally or receive zero traffic at night. "No events" alerts only make sense when there is a clear traffic expectation, such as a batch job that must run every hour. For unscheduled flows, absence of traffic does not mean an error.
 
-## 13. Kiểm thử metric
+## 13. Testing metrics
 
-Kiểm thử instrumentation giúp tránh đếm thiếu, đếm trùng hoặc tạo tag không kiểm soát. Với Micrometer có thể dùng `SimpleMeterRegistry` trong unit test:
+Testing instrumentation helps prevent undercounting, double-counting, or creating uncontrolled tags. With Micrometer, `SimpleMeterRegistry` can be used in unit tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -323,34 +323,34 @@ class ApplicationEventMetricsTest {
 }
 ```
 
-Các test nên xác nhận:
+Tests should verify:
 
-- Counter tăng đúng tại điểm event created, attempt, success, failure, retry và duplicate.
-- Retry làm tăng attempt nhưng không bị tính thành event created mới.
-- Timer ghi nhận count và duration đúng outcome.
-- Gauge phản ánh số publication hiện tại và giảm khi publication hoàn tất.
-- Tag chỉ dùng tập giá trị được kiểm soát; event ID không xuất hiện trong tag.
-- Một listener không ghi metric hai lần cho cùng một outcome do instrumentation bị đặt ở nhiều lớp.
-- Metric export có tên và tag đúng trên registry/backend đang dùng.
+- Counters increment accurately at event created, attempt, success, failure, retry, and duplicate points.
+- Retries increment attempts without being counted as newly created events.
+- Timers record counts and durations under the right outcome.
+- Gauges reflect the current number of publications and decrease when publications complete.
+- Tags only use controlled value sets; event IDs do not appear in tags.
+- A listener does not record metrics twice for the same outcome due to instrumentation placed at multiple layers.
+- Exported metrics have the expected names and tags on the target registry/backend.
 
-Unit test với `SimpleMeterRegistry` kiểm tra logic instrumentation. Integration test nên xác nhận metric được export trong cấu hình Spring Boot Actuator/registry thực tế và các dashboard query dùng đúng tên đã chuẩn hóa.
+Unit tests with `SimpleMeterRegistry` verify instrumentation logic. Integration tests should confirm metrics are exported under the real Spring Boot Actuator/registry configuration and that dashboard queries use the standardized names.
 
-## 14. Quy trình triển khai và vận hành
+## 14. Implementation and operations workflow
 
-Khi bổ sung metric cho một event flow, hãy bắt đầu bằng việc thống nhất định nghĩa số đếm với nhóm sở hữu module và nhóm vận hành. Chọn một vài metric cốt lõi như created, delivery attempts, processing outcomes và incomplete publications. Đặt tag có cardinality thấp, sau đó xác nhận số liệu trên dashboard bằng một kịch bản phát event có kiểm soát.
+When adding metrics to an event flow, begin by aligning count definitions with the module-owning team and the operations team. Select a few core metrics such as created, delivery attempts, processing outcomes, and incomplete publications. Set low-cardinality tags, then validate the numbers on dashboards with a controlled event-publishing scenario.
 
-Khi thấy delivery attempts tăng nhưng success không tăng tương ứng, kiểm tra listener failure và retry. Khi event created ổn định nhưng backlog tăng, consumer có thể chậm hoặc dependency đang lỗi. Khi failure giảm nhưng backlog vẫn cao, cần xem tốc độ xử lý hiện tại có đủ để bắt kịp producer hay không. Khi duplicate tăng, kiểm tra retry/redelivery và idempotency; duplicate được bỏ qua đúng cách có thể là hành vi an toàn, nhưng mức tăng bất thường có thể báo hiệu broker hoặc consumer đang chập chờn.
+When delivery attempts rise without a matching rise in successes, inspect listener failures and retries. When events created remain steady while backlog climbs, consumers may be slow or a dependency may be failing. When failures drop yet backlog stays high, check whether current processing throughput is enough to catch up with producers. When duplicates increase, check retries/redeliveries and idempotency; properly skipped duplicates may represent safe behavior, though an unusual spike can signal broker or consumer instability.
 
-Không dùng metric để tự động xóa publication hoặc bỏ qua event. Metric chỉ cung cấp tín hiệu; mọi hành động retry, resubmit, replay hoặc sửa trạng thái phải theo quy trình vận hành có kiểm soát và giữ dấu vết phục vụ đối soát.
+Do not use metrics to automatically delete publications or skip events. Metrics only provide signals; any retry, resubmit, replay, or state-correction action must follow a controlled operational procedure with an audit trail for reconciliation.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- Phân biệt event created, publication, delivery attempt, processing outcome, retry, duplicate và backlog trước khi đặt tên metric.
-- Counter đo số lần xảy ra; gauge đo giá trị hiện tại; timer đo thời gian và cũng cung cấp count.
-- Đo số lần listener xử lý theo event type và listener để tìm luồng nghẽn.
-- Dùng gauge cho publication chưa hoàn tất, queue depth và consumer lag; theo dõi thêm tuổi backlog.
-- Giữ tag cardinality thấp; không đưa event ID, aggregate ID, correlation ID hoặc payload vào tag.
-- Counter phục vụ quan sát tổng hợp, không phải sổ cái chính xác cho số event nghiệp vụ duy nhất.
-- Kết hợp metric với Event Publication Registry, log và trace để theo dõi và điều tra event flow.
+- Distinguish event created, publication, delivery attempt, processing outcome, retry, duplicate, and backlog before naming metrics.
+- Counters measure occurrence counts; gauges measure current values; timers measure durations and also provide counts.
+- Measure listener processing counts by event type and listener to pinpoint bottlenecks.
+- Use gauges for incomplete publications, queue depth, and consumer lag; also track backlog age.
+- Keep tag cardinality low; do not put event ID, aggregate ID, correlation ID, or payloads into tags.
+- Counters serve aggregated observability, not an exact ledger for unique business event counts.
+- Combine metrics with the Event Publication Registry, logs, and traces to monitor and investigate event flows.
 
-Khi định nghĩa rõ từng loại số đếm, đặt instrumentation ở đúng điểm xử lý và giữ tag có cardinality thấp, metric giúp nhóm vận hành hiểu lưu lượng event, nhận ra consumer tụt lại và phát hiện retry bất thường. Kết hợp Counter, Gauge, Timer với trạng thái publication của Spring Modulith tạo nền tảng quan sát đáng tin cậy cho giao tiếp giữa các module.
+When every count type is clearly defined, instrumentation is placed at the right processing points, and tag cardinality stays low, metrics help operations teams understand event throughput, spot lagging consumers, and detect abnormal retries. Combining Counters, Gauges, and Timers with Spring Modulith publication state builds a reliable observability foundation for inter-module communication.

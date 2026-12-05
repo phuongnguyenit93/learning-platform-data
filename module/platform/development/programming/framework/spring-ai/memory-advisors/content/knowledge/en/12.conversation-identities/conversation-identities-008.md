@@ -1,206 +1,206 @@
-# Quản lý vòng đời hội thoại khi đăng xuất hoặc hết thời hạn lưu
+# Managing Conversation Lifecycle on Logout or Retention Expiration
 
-> **Chương:** Định danh hội thoại  
-> **Phạm vi:** Spring AI Memory Advisors — tổ chức vòng đời của một `conversationId` được `ChatMemory`, `ChatMemoryRepository` và memory Advisor sử dụng trong `ChatClient`; quyết định khi nào được tiếp tục, đóng, hết hạn, xóa và xử lý các bản sao dữ liệu liên quan. Nội dung cũng xem xét bộ nhớ ngữ nghĩa trong `VectorStore`, quyền riêng tư, chi phí và tính nhất quán.
+> **Chapter:** Conversation Identities  
+> **Scope:** Spring AI Memory Advisors — managing the lifecycle of a `conversationId` used by `ChatMemory`, `ChatMemoryRepository`, and memory Advisors inside `ChatClient`; deciding when to resume, close, expire, delete, and clean up related data copies. This also covers semantic memory in `VectorStore`, privacy, cost, and consistency.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi người dùng nhấn **Đăng xuất**, ứng dụng có cần xóa mọi message đã lưu không? Nếu cuộc hội thoại không hoạt động sau 30 ngày, chuyện gì xảy ra với `ChatMemoryRepository`, tài liệu được đưa vào `VectorStore` và file ảnh người dùng tải lên? Nếu một lời gọi LLM còn đang chạy trong lúc hội thoại bị xóa, nó có thể ghi lại dữ liệu vừa xóa không?
+When a user clicks **Log out**, should the application delete all saved messages? If a conversation sits inactive for 30 days, what happens to `ChatMemoryRepository`, documents indexed in `VectorStore`, and image files uploaded by the user? If an LLM call is still running when a conversation is deleted, can it write back the freshly deleted data?
 
-Không có một câu trả lời mặc định đúng cho tất cả sản phẩm. Bài này giúp bạn xây dựng **chính sách vòng đời có thể giải thích, thực thi và kiểm thử**:
+No single default answer fits every product. This lesson helps you design **an explainable, enforceable, and testable lifecycle policy**:
 
-1. Phân biệt **phiên xác thực**, **người dùng**, **cuộc hội thoại** và **lượt xử lý**.
-2. Quyết định tác động của đăng xuất đối với hội thoại của tài khoản và cuộc hội thoại khách/ẩn danh.
-3. Thiết kế trạng thái `ACTIVE`, `CLOSED`, `DELETING`, `DELETED` và điều kiện chuyển trạng thái phù hợp.
-4. Phân biệt thời hạn không hoạt động, TTL của backend, chính sách retention và yêu cầu xóa chủ động.
-5. Tích hợp kiểm tra quyền và trạng thái conversation trước khi dùng memory Advisor.
-6. Thiết kế xóa theo nhiều kho, xử lý lỗi một phần và ngăn request đang chạy làm tái xuất hiện memory.
-7. Xây kiểm thử cho logout, hết hạn, retry, đồng thời, restart, vector memory và xóa dữ liệu.
+1. Distinguish **authentication session**, **user**, **conversation**, and **processing turn**.
+2. Decide the impact of logout on account-bound conversations vs. guest/anonymous conversations.
+3. Design `ACTIVE`, `CLOSED`, `DELETING`, and `DELETED` states along with proper state-transition rules.
+4. Separate inactivity deadlines, backend TTLs, retention policies, and explicit deletion requests.
+5. Integrate permission and conversation-status checks before invoking memory Advisors.
+6. Design multi-store deletion, partial-failure handling, and safeguards against in-flight requests resurrecting memory.
+7. Build tests for logout, expiration, retries, concurrency, restarts, vector memory, and data erasure.
 
-## 1. Bốn loại định danh không được trộn lẫn
+## 1. Four Identifiers That Must Never Be Conflated
 
-Một ứng dụng hội thoại thường có ít nhất bốn loại định danh:
+A conversational application typically involves at least four identifier types:
 
-| Định danh | Đại diện cho | Vòng đời thông thường | Có dùng trực tiếp làm conversation ID không? |
+| Identifier | Represents | Typical Lifecycle | Use Directly as Conversation ID? |
 | --- | --- | --- | --- |
-| `userId` | Một danh tính người dùng đã xác thực | Có thể tồn tại qua nhiều lần đăng nhập | **Không nên** dùng thay cho từng conversation |
-| `sessionId` | Một phiên đăng nhập hoặc phiên trình duyệt | Kết thúc khi đăng xuất/hết hạn session | Không nên đồng nhất với một cuộc hội thoại bền vững |
-| `conversationId` | Một mạch hội thoại cụ thể | Có thể tồn tại qua nhiều session hoặc bị xóa theo chính sách | **Có**, là khóa chọn history của `ChatMemory` |
-| `turnId` / `requestId` | Một lần xử lý logic hoặc request | Ngắn, dùng để theo dõi và chống retry trùng | Không; có thể liên kết với một conversation |
+| `userId` | An authenticated user identity | Persists across many logins | **Should not** stand in for each conversation |
+| `sessionId` | A login or browser session | Ends on logout or session expiration | Should not be equated with a persistent conversation |
+| `conversationId` | One specific conversation thread | May span multiple sessions or be deleted per policy | **Yes**, it is `ChatMemory`'s history selection key |
+| `turnId` / `requestId` | One logical processing turn or request | Short-lived, used for tracing and retry deduplication | No; may be associated with a conversation |
 
-**Ví dụ:** người dùng A có hai cuộc hội thoại: “Học Spring AI” và “Soạn email”. A đăng nhập trên điện thoại, sau đó trên laptop. Một `userId` tương ứng nhiều `sessionId`; cả hai session có thể được phép truy cập hai `conversationId` nếu sản phẩm cho phép.
+**Example:** user A has two conversations: "Learning Spring AI" and "Drafting an email." A logs in on a phone, then later on a laptop. One `userId` corresponds to multiple `sessionId`s; both sessions can be authorized to access both `conversationId`s if the product permits.
 
-Nếu dùng `userId` làm `conversationId` duy nhất, hai chủ đề có thể bị trộn thành một history. Nếu dùng `sessionId` làm `conversationId` cho cuộc trò chuyện cần lưu dài hạn, người dùng đăng nhập lại có thể không tìm thấy mạch hội thoại cũ. Hãy xác định **phạm vi cuộc hội thoại theo mục tiêu sản phẩm**, rồi cấp ID riêng, khó đoán và có bản ghi quyền sở hữu.
+Using `userId` as a single `conversationId` merges both topics into one history. Using `sessionId` as `conversationId` for long-lived chats prevents users from finding old threads when logging back in. Define **conversation scope based on product goals**, then issue separate, unguessable IDs backed by ownership records.
 
-### 1.1. Conversation ID là khóa, không phải bằng chứng được truy cập
+### 1.1. Conversation ID Is a Key, Not Proof of Access
 
-Khi gọi memory Advisor, một mẫu thường dùng là:
+When calling a memory Advisor, a common pattern is:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Hãy tiếp tục ví dụ Java từ lượt trước.")
+    .user("Please continue the Java example from the previous turn.")
     .advisors(spec -> spec.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ```
 
-Đoạn code truyền ID để Advisor chọn history. **Nó không tự xác minh** người đang gọi có quyền với `conversationId` đó. Backend phải kiểm tra danh tính đã xác thực, quyền sở hữu/ủy quyền và trạng thái cuộc hội thoại **trước khi** truy xuất memory hay chạy model.
+This passes the ID so the Advisor selects history. **It does not verify** that the caller is authorized for that `conversationId`. The backend must check authenticated identity, ownership/authorization, and conversation status **before** accessing memory or running the model.
 
-Không đặt một giá trị `ChatMemory.CONVERSATION_ID` chung cho mọi người dùng. Không tin `userId` hoặc `tenantId` mà client tự đưa vào metadata để quyết định quyền.
+Never configure a shared `ChatMemory.CONVERSATION_ID` across all users. Never trust a `userId` or `tenantId` injected by the client into metadata to make authorization decisions.
 
-## 2. Đăng xuất không đồng nghĩa xóa toàn bộ hội thoại
+## 2. Logout Does Not Automatically Mean Deleting All Conversations
 
-Đăng xuất chủ yếu kết thúc hoặc vô hiệu hóa **phiên xác thực**. Xóa hội thoại là một quyết định về **vòng đời dữ liệu**. Hai việc có thể diễn ra cùng nhau nhưng cần được quy định rõ.
+Logout primarily terminates or invalidates an **authentication session**. Deleting a conversation is a **data-lifecycle** decision. The two can happen together, yet they must be specified explicitly.
 
-| Trường hợp | Đăng xuất nên ảnh hưởng gì? | Điều không nên mặc định |
+| Scenario | What Should Logout Affect? | What Should Not Be Assumed by Default? |
 | --- | --- | --- |
-| Tài khoản có lịch sử được lưu để dùng lại | Kết thúc session và thu hồi quyền truy cập phiên đó; hội thoại có thể tiếp tục tồn tại | Xóa toàn bộ history chỉ vì logout |
-| Chế độ khách dùng hội thoại tạm theo session | Kết thúc session; có thể đánh dấu hội thoại cần xóa, theo cam kết với người dùng | Tiếp tục truy cập lịch sử khách từ một session mới không có quyền |
-| Chế độ riêng tư/không lưu | Xóa dữ liệu tác nghiệp được phép xóa khi phiên kết thúc, theo chính sách đã công bố | Coi việc hết cookie là đã xóa memory trong database |
-| Người dùng chọn **Xóa hội thoại** | Khởi tạo quy trình xóa đúng cuộc hội thoại được chọn | Xóa tất cả conversation khác của tài khoản |
-| Người dùng chọn **Xóa tài khoản** | Khởi tạo quy trình xử lý mọi dữ liệu thuộc phạm vi yêu cầu và nghĩa vụ liên quan | Chỉ xóa `ChatMemory` của ID hiện tại là đủ |
+| Account with persisted history for reuse | Ends the session and revokes that session's access; conversations may remain | Deleting all history solely due to logout |
+| Guest mode with ephemeral session chats | Ends the session; may mark the conversation for deletion per user disclosure | Continuing to access guest history from a new unauthorized session |
+| Privacy / non-persistent mode | Purges permitted operational data when the session ends per published policy | Assuming cookie expiration equals deleting database memory |
+| User clicks **Delete conversation** | Triggers deletion workflow for the selected conversation | Deleting all other conversations on the account |
+| User clicks **Delete account** | Triggers cleanup across all in-scope data and legal obligations | Assuming clearing `ChatMemory` for the current ID suffices |
 
-**Nguyên tắc sản phẩm:** đăng xuất, đóng tab, kết thúc session, hết hạn inactivity và yêu cầu xóa dữ liệu là những **sự kiện khác nhau**. Đừng gộp thành một callback `clear()` cho mọi tình huống mà không xét mục đích lưu và kỳ vọng của người dùng.
+**Product principle:** logging out, closing a tab, ending a session, inactivity expiration, and data deletion requests are **distinct events**. Never collapse them into a single blanket `clear()` callback without considering retention intent and user expectations.
 
-### 2.1. Kịch bản A — Hội thoại gắn với tài khoản
+### 2.1. Scenario A — Account-Bound Conversations
 
-Người dùng đang học Spring AI trên máy A, đăng xuất rồi đăng nhập trên máy B. Nếu sản phẩm cam kết tiếp tục lịch sử, hội thoại còn trong kho theo `conversationId` và phải được backend cấp quyền sau khi A xác thực lại.
+A user studies Spring AI on machine A, logs out, and logs in on machine B. If the product promises persistent history, the conversation remains stored under `conversationId` and must be authorized by the backend once A re-authenticates.
 
-Luồng đúng:
+Correct flow:
 
 ```text
-Đăng nhập A -> có session S1 -> mở conversation C42
-Gửi các lượt -> memory của C42 được cập nhật
-Đăng xuất -> S1 không còn hợp lệ
-Đăng nhập A trên thiết bị khác -> session S2 mới
-Kiểm tra S2 thuộc A và A có quyền với C42 -> được tiếp tục C42
+Login A -> gets session S1 -> opens conversation C42
+Sends turns -> C42's memory is updated
+Logout -> S1 is invalidated
+Login A on another device -> new session S2
+Verify S2 belongs to A and A is authorized for C42 -> C42 resumes
 ```
 
-Điều cần tránh là để session S1 đã đăng xuất tiếp tục dùng API vì server chỉ kiểm tra `conversationId` mà không kiểm tra phiên/danh tính.
+Avoid letting logged-out session S1 keep calling the API because the server checked only `conversationId` without checking the session/identity.
 
-### 2.2. Kịch bản B — Hội thoại của khách
+### 2.2. Scenario B — Guest Conversations
 
-Một trang cho khách chat không cần đăng nhập. Hội thoại khách có thể tồn tại theo cookie/session hoặc token truy cập giới hạn quyền. Nếu người dùng bấm **Kết thúc phiên**, ứng dụng có thể đóng và xóa memory của phiên ấy, miễn là đó là chính sách của sản phẩm.
+A site lets guests chat without logging in. Guest conversations may live under a cookie/session or scoped access token. If the user clicks **End session**, the application can close and clear that session's memory if that matches product policy.
 
-Với khách ẩn danh, không có `userId` bền vững để xác định chủ sở hữu. Ứng dụng phải có một **cơ chế ràng buộc phiên với conversation**, chứ không cho client đưa một ID tùy ý rồi đọc history. Nếu người dùng mất phiên, cơ chế phục hồi cần được thiết kế riêng; không được tự cấp quyền bằng việc “đoán đúng ID”.
+For anonymous guests, there is no durable `userId` establishing ownership. The application must enforce a **session-to-conversation binding mechanism**, never allowing clients to supply an arbitrary ID to read history. If a user loses their session, design recovery explicitly; never grant access merely for "guessing the right ID."
 
-### 2.3. Kịch bản C — Chỉ đóng UI
+### 2.3. Scenario C — Closing Only the UI
 
-Đóng tab hoặc mất mạng không nhất thiết là đăng xuất. Nếu sản phẩm lưu hội thoại, history có thể vẫn còn. Nếu sản phẩm dùng hội thoại tạm, có thể dựa trên **inactivity timeout** thay vì một sự kiện đóng tab vốn không đáng tin cậy. Không lấy sự kiện JavaScript của trình duyệt làm nguồn duy nhất quyết định xóa dữ liệu.
+Closing a tab or losing network connectivity is not necessarily logging out. If the product persists conversations, history remains. If the product uses ephemeral chats, rely on an **inactivity timeout** rather than an unreliable tab-close event. Never rely on browser JavaScript events as the sole trigger for data deletion.
 
-## 3. Mô hình trạng thái vòng đời hội thoại
+## 3. Conversation Lifecycle State Model
 
-Một cuộc hội thoại nên có bản ghi nghiệp vụ riêng ở tầng ứng dụng. Ví dụ:
+Each conversation should have its own business record at the application layer. For example:
 
-| Trạng thái | Ý nghĩa | Hành động được phép |
+| State | Meaning | Permitted Actions |
 | --- | --- | --- |
-| `ACTIVE` | Được phép đọc và thêm lượt mới nếu đã xác minh quyền | Đọc history, dùng memory Advisor, ghi lượt mới |
-| `CLOSED` | Đã kết thúc tương tác, nhưng chưa nhất thiết bị xóa | Có thể đọc theo quyền; không nhận lượt mới trừ khi có hành động mở lại |
-| `DELETING` | Đã nhận yêu cầu xóa, đang xử lý các kho liên quan | Chặn mọi lượt mới và truy xuất thông thường; tiến hành cleanup/retry |
-| `DELETED` | Đã hoàn thành phạm vi xóa theo chính sách và xác nhận | Không cho đọc/ghi history; giữ tối thiểu dấu vết cần thiết nếu hợp pháp |
+| `ACTIVE` | Permitted to read and append turns once permissions are verified | Read history, invoke memory Advisor, write new turns |
+| `CLOSED` | Interaction has ended, not necessarily deleted yet | May allow authorized reads; rejects new turns unless reopened |
+| `DELETING` | Deletion requested; cleanup running across related stores | Blocks all new turns and normal reads; executes cleanup/retries |
+| `DELETED` | Required deletion scope completed and confirmed | Blocks history reads/writes; retains minimal lawful audit traces if required |
 
-Các trạng thái trên là **thiết kế minh họa của ứng dụng**, không phải enum có sẵn của Spring AI.
+These states are an **illustrative application design**, not a built-in Spring AI enum.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Tạo conversation và cấp quyền
-    ACTIVE --> CLOSED: Kết thúc hoặc hết hoạt động
-    CLOSED --> ACTIVE: Mở lại nếu chính sách cho phép
-    ACTIVE --> DELETING: Yêu cầu xóa / retention hết hạn
-    CLOSED --> DELETING: Yêu cầu xóa / retention hết hạn
-    DELETING --> DELETED: Hoàn tất cleanup cần thiết
-    DELETING --> DELETING: Retry bước cleanup thất bại
+    [*] --> ACTIVE: Create conversation and grant permissions
+    ACTIVE --> CLOSED: End or inactivity timeout
+    CLOSED --> ACTIVE: Reopen if policy permits
+    ACTIVE --> DELETING: Delete requested / retention expired
+    CLOSED --> DELETING: Delete requested / retention expired
+    DELETING --> DELETED: Required cleanup completed
+    DELETING --> DELETING: Retry failed cleanup step
     DELETED --> [*]
 ```
 
-**Tại sao cần `DELETING`?** Việc xóa có thể bao gồm nhiều kho khác nhau: message JDBC/NoSQL, transcript nghiệp vụ, media, embedding và cache. Một `clear()` thành công không chứng minh mọi hệ thống đã xóa. Trạng thái trung gian cho phép chặn lượt mới và retry phần cleanup còn thiếu.
+**Why is `DELETING` needed?** Deletion can span multiple stores: JDBC/NoSQL messages, business transcripts, media, embeddings, and caches. A successful `clear()` does not prove every system finished deleting. The intermediate state blocks new turns and enables retrying incomplete cleanup steps.
 
-### 3.1. Bảng chuyển trạng thái
+### 3.1. State Transition Table
 
-| Sự kiện | Từ trạng thái | Sang trạng thái | Điều kiện |
+| Event | From State | To State | Condition |
 | --- | --- | --- | --- |
-| Gửi câu hỏi | `ACTIVE` | `ACTIVE` | Người gọi có quyền, phiên còn hợp lệ, lượt được chấp nhận |
-| Đóng hội thoại | `ACTIVE` | `CLOSED` | Chủ sở hữu hoặc quy tắc nghiệp vụ cho phép |
-| Mở lại | `CLOSED` | `ACTIVE` | Chưa hết hạn/xóa và chính sách cho phép |
-| Hết hạn lưu | `ACTIVE/CLOSED` | `DELETING` | Đã đến thời điểm xóa theo retention |
-| Yêu cầu xóa | `ACTIVE/CLOSED` | `DELETING` | Chủ thể có quyền yêu cầu xóa |
-| Cleanup thành công | `DELETING` | `DELETED` | Từng nguồn thuộc phạm vi đã được xử lý/xác nhận |
-| Gửi câu hỏi | `DELETING/DELETED` | Không đổi | Từ chối; không tạo message mới |
+| Send question | `ACTIVE` | `ACTIVE` | Caller authorized, session valid, turn accepted |
+| Close conversation | `ACTIVE` | `CLOSED` | Owner or business rule permits |
+| Reopen | `CLOSED` | `ACTIVE` | Not expired/deleted and policy permits |
+| Retention expired | `ACTIVE/CLOSED` | `DELETING` | Retention deletion deadline reached |
+| Delete requested | `ACTIVE/CLOSED` | `DELETING` | Authorized principal requests deletion |
+| Cleanup succeeded | `DELETING` | `DELETED` | Every in-scope store processed/confirmed |
+| Send question | `DELETING/DELETED` | Unchanged | Rejected; no new messages created |
 
-Không cho một tác vụ chạy chậm **tự chuyển `DELETING` về `ACTIVE`**. Nếu muốn khôi phục một hội thoại đã đóng, cần thao tác được kiểm soát với quyền và chính sách phù hợp; không được tự khôi phục từ một request retry.
+Never allow a slow background task to **automatically revert `DELETING` back to `ACTIVE`**. Reopening a closed conversation requires a controlled, authorized action under explicit policy, never a side effect of a request retry.
 
-## 4. Tách thời hạn phiên, inactivity, TTL và retention
+## 4. Separating Session Timeouts, Inactivity, TTL, and Retention
 
-Các mốc thời gian sau dễ bị nhầm:
+These time concepts are easily confused:
 
-| Cơ chế | Nó đo gì? | Khi hết hạn thường dẫn tới gì? |
+| Mechanism | What Does It Measure? | What Usually Happens on Expiration? |
 | --- | --- | --- |
-| **Authentication session timeout** | Thời gian phiên xác thực không còn hợp lệ | Cần xác thực lại; không nhất thiết xóa conversation |
-| **Inactivity timeout của conversation** | Thời gian kể từ tương tác cuối được xác nhận | Đóng/khóa hội thoại hoặc kích hoạt quy trình theo policy |
-| **TTL của backend** | Thời gian sống của key/document/record theo cơ chế kho dữ liệu | Dữ liệu có thể tự hết hạn; không có nghĩa các bản sao khác đã xóa |
-| **Retention deadline** | Thời điểm cuối cùng dữ liệu được phép/cần lưu theo chính sách | Kích hoạt xóa hoặc chuyển trạng thái theo nghĩa vụ được xác định |
-| **Memory window** | Số lượng message gần nhất cần giữ | Cắt bớt message; **không phải một đồng hồ thời gian** |
+| **Authentication session timeout** | Duration before the login session becomes invalid | Requires re-authentication; does not necessarily delete conversations |
+| **Conversation inactivity timeout** | Time since the last confirmed interaction | Closes/locks the conversation or triggers a policy workflow |
+| **Backend TTL** | Lifetime of a key/document/record in the underlying store | Data may auto-expire; does not imply other copies were deleted |
+| **Retention deadline** | Latest time data is allowed/required to be stored per policy | Triggers deletion or state transition per defined obligations |
+| **Memory window** | Count of recent messages to retain | Evicts excess messages; **not a wall-clock timer** |
 
-Ví dụ một sản phẩm có các quyết định độc lập:
+Example of a product with independent settings:
 
 ```text
-Phiên đăng nhập: hết hạn sau 30 phút không hoạt động.
-Conversation: có thể mở lại trong vòng 14 ngày.
-Memory window: tối đa 12 message gần nhất.
-Xóa lịch sử: theo yêu cầu hoặc khi hết thời hạn lưu đã công bố.
-Media/embedding: có chính sách xóa đồng bộ với conversation.
+Login session: expires after 30 minutes of inactivity.
+Conversation: reopenable within 14 days.
+Memory window: up to 12 most recent messages.
+History deletion: on demand or when published retention expires.
+Media/embeddings: deletion policy synchronized with the conversation.
 ```
 
-Các thời lượng này **chỉ là ví dụ thiết kế**, không phải mặc định Spring AI hay khuyến nghị pháp lý. Sản phẩm cần quy định dựa trên mục đích sử dụng, cam kết với người dùng và luật/chính sách áp dụng.
+These durations are **design examples only**, not Spring AI defaults or legal advice. Products must define them based on purpose, user commitments, and applicable laws/policies.
 
-### 4.1. Sliding expiration và absolute expiration
+### 4.1. Sliding Expiration vs. Absolute Expiration
 
-- **Sliding expiration:** gia hạn thời điểm hết hoạt động khi có tương tác hợp lệ; phù hợp với phiên đang dùng, nhưng có thể kéo dài lưu trữ vô hạn nếu không có giới hạn khác.
-- **Absolute expiration:** giới hạn tối đa tính từ thời điểm tạo hoặc thời điểm đã quy định; hoạt động mới không tự gia hạn.
+- **Sliding expiration:** extends the inactivity deadline upon valid interaction; suitable for active sessions, yet can prolong storage indefinitely without an upper bound.
+- **Absolute expiration:** caps lifetime from creation or a fixed milestone; new activity does not extend it automatically.
 
-Một chính sách có thể kết hợp hai giới hạn:
+A policy can combine both limits:
 
 ```text
 expiresAt = min(lastActivityAt + inactivityLimit, createdAt + absoluteLimit)
 ```
 
-Đây là công thức nghiệp vụ minh họa. Cần phân biệt `lastActivityAt` được tính từ **request nhận** hay **lượt xử lý đã hoàn tất**; lựa chọn ảnh hưởng tới expiry khi model chạy lâu hoặc request lỗi.
+This is an illustrative business formula. Decide whether `lastActivityAt` is measured from **request receipt** or **turn completion**; that choice affects expiry when models run slowly or requests fail.
 
-**Cảnh báo:** không dùng đồng hồ từ trình duyệt để xác định retention. Nên sử dụng thời gian do backend kiểm soát, lưu dưới một quy ước nhất quán (thường là UTC) và kiểm thử khác biệt múi giờ/clock skew.
+**Warning:** never use the browser's clock to determine retention. Use server-controlled timestamps stored consistently (typically UTC) and test timezone/clock-skew edge cases.
 
-### 4.2. Xóa do TTL không đồng nghĩa xóa đúng phạm vi
+### 4.2. TTL Expiration Does Not Guarantee Scope-Complete Deletion
 
-Redis có thể hết hạn key; một NoSQL store khác có thể TTL các document; JDBC thường cần cơ chế cleanup theo ứng dụng/job. Nhưng `ChatMemoryRepository` có thể chỉ là **một nguồn dữ liệu**.
+Redis can expire keys; a NoSQL store can TTL documents; JDBC usually needs an application/job cleanup mechanism. Yet `ChatMemoryRepository` may be only **one data source**.
 
-Nếu TTL xóa message mà vector index vẫn còn embedding của chúng, truy xuất ngữ nghĩa có thể tiếp tục trả dữ liệu cũ. Nếu object store còn ảnh, dữ liệu gốc vẫn tồn tại. Do vậy, cần có **nguồn sự thật về trạng thái xóa** ở tầng ứng dụng để điều phối và xác minh các kho.
+If TTL deletes messages while a vector index still retains their embeddings, semantic retrieval can continue surfacing old facts. If an object store keeps uploaded images, source data persists. Therefore, maintain an **application-level source of truth for deletion state** to coordinate and verify every store.
 
-## 5. Chọn chính sách khi đăng xuất bằng bảng quyết định
+## 5. Choosing a Logout Policy with a Decision Table
 
-Trước khi viết callback logout, hãy quyết định hành vi sản phẩm:
+Before writing a logout callback, decide product behavior:
 
-| Câu hỏi | Ví dụ câu trả lời | Hệ quả kỹ thuật |
+| Question | Example Answer | Technical Consequence |
 | --- | --- | --- |
-| Hội thoại gắn với tài khoản hay phiên khách? | Tài khoản | Không xóa message theo mọi lần logout; kiểm tra quyền khi đăng nhập lại |
-| Người dùng có thể tiếp tục trên thiết bị khác không? | Có | `conversationId` độc lập với `sessionId` |
-| Có chế độ riêng tư không lưu lâu dài không? | Có | Tạo namespace và policy riêng, dọn sau khi kết thúc phiên |
-| Logout có xóa history không? | Chỉ với cuộc trò chuyện khách tạm | Chỉ xóa các conversation thuộc phiên đó, không toàn bộ tài khoản |
-| Thời hạn retention là bao lâu? | Do sản phẩm công bố | Lưu `expiresAt`/chính sách ở metadata nghiệp vụ, triển khai sweeper |
-| Có media, vector memory hoặc audit không? | Có | Cần quy trình cleanup nhiều nguồn, không chỉ `ChatMemory.clear` |
-| Có nghĩa vụ giữ tối thiểu một số bản ghi không? | Tùy loại dữ liệu và luật áp dụng | Tách dữ liệu không thể xóa ngay theo nghĩa vụ, quản lý quyền và thời hạn riêng |
+| Is the conversation tied to an account or guest session? | Account | Do not delete messages on every logout; check permissions on re-login |
+| Can the user continue on another device? | Yes | Keep `conversationId` independent of `sessionId` |
+| Is there an ephemeral privacy mode? | Yes | Use a dedicated namespace and policy; purge when the session ends |
+| Does logout clear history? | Only for temporary guest chats | Delete only conversations bound to that session, not the whole account |
+| How long is retention? | As published by product | Store `expiresAt`/policy in business metadata and run a sweeper |
+| Are media, vector memory, or audits present? | Yes | Run a multi-store cleanup workflow, not just `ChatMemory.clear` |
+| Must some records be retained? | Depends on data type and law | Isolate records that cannot be immediately deleted with separate access and retention controls |
 
-**Điểm an toàn:** người dùng phải được biết hệ thống thực sự làm gì. Nếu UI nói “Đăng xuất” nhưng sản phẩm vẫn giữ lịch sử để lần đăng nhập sau mở lại, đây có thể là hành vi đúng. Ngược lại, UI nói “Xóa vĩnh viễn” nhưng backend chỉ xóa cookie là không đúng kỳ vọng.
+**Safety point:** users must know what the system actually does. If the UI says "Log out" and the product keeps history for the next login, that is expected behavior. Conversely, if the UI says "Permanently delete" while the backend clears only a cookie, expectations are violated.
 
-## 6. Lưu owner và trạng thái ở tầng ứng dụng
+## 6. Storing Ownership and State at the Application Layer
 
-`ChatMemoryRepository` được thiết kế để lưu message hội thoại. Không nên giả định nó có sẵn bảng quyền, trạng thái business, deadline retention hoặc cơ chế xóa xuyên nhiều kho.
+`ChatMemoryRepository` is built to store conversation messages. Do not assume it includes permission tables, business state, retention deadlines, or cross-store deletion orchestration.
 
-Một record tự thiết kế có thể như sau:
+An application-defined record might look like:
 
 ```java
 import java.time.Instant;
 
-// DTO nghiệp vụ minh họa, KHÔNG phải class có sẵn của Spring AI.
+// Illustrative business DTO, NOT a built-in Spring AI class.
 record ConversationRecord(
     String conversationId,
     String tenantId,
@@ -213,36 +213,36 @@ record ConversationRecord(
 ) {}
 ```
 
-Thiết kế thực tế cần xác định:
+A real design should specify:
 
-- `ownerUserId` cho tài khoản đã xác thực; `guestSessionId` chỉ dùng nếu sản phẩm có hội thoại khách.
-- `tenantId` hoặc namespace cho môi trường multi-tenant; định danh này phải được backend kiểm chứng.
-- `status` phải có trạng thái chuyển hợp lệ, không để client tự sửa.
-- `expiresAt` phải được tính theo chính sách và thời gian phía server.
-- Có thể cần `version` để dùng optimistic locking hoặc một định danh `deletionJobId` để retry cleanup an toàn.
+- `ownerUserId` for authenticated accounts; `guestSessionId` only if the product supports guest chats.
+- `tenantId` or namespace for multi-tenant environments, verified by the backend.
+- `status` with valid state transitions, never modifiable directly by clients.
+- `expiresAt` computed from policy and server time.
+- Potentially `version` for optimistic locking or a `deletionJobId` for safe cleanup retries.
 
-**Không đưa toàn bộ record này vào prompt.** Các trường về owner, session, retention và trạng thái xóa là dữ liệu điều phối/phân quyền, không phải thông tin cần cho mô hình biết để trả lời.
+**Do not inject this entire record into the prompt.** Owner, session, retention, and deletion fields are orchestration/authorization metadata, not information the model needs to answer questions.
 
-### 6.1. Truy cập memory luôn phải qua bước kiểm tra
+### 6.1. Memory Access Must Always Pass Validation
 
 ```mermaid
 flowchart TD
-    R["Request: question + conversationId"] --> S["Backend: xác thực danh tính"]
-    S --> A{"Có quyền với conversationId?"}
-    A -->|Không| F["Từ chối truy cập"]
-    A -->|Có| E{"ACTIVE và chưa hết hạn?"}
-    E -->|Không| G["Không dùng history: đóng hoặc khởi tạo xóa"]
-    E -->|Có| L["ChatClient + Memory Advisor"]
+    R["Request: question + conversationId"] --> S["Backend: authenticate identity"]
+    S --> A{"Authorized for conversationId?"}
+    A -->|No| F["Deny access"]
+    A -->|Yes| E{"ACTIVE and not expired?"}
+    E -->|No| G["Skip history: close or initiate deletion"]
+    E -->|Yes| L["ChatClient + Memory Advisor"]
     L <--> M["ChatMemory"]
     M <--> DB[("ChatMemoryRepository")]
-    L --> O["Trả lời / cập nhật lượt theo chính sách"]
+    L --> O["Reply / update turn per policy"]
 ```
 
-Kiểm tra ở backend trước khi gọi Advisor ngăn người dùng cung cấp ID khác để đọc memory. Tuy nhiên, **chỉ kiểm tra lúc bắt đầu chưa đủ để ngăn mọi race**: nếu hội thoại chuyển sang `DELETING` trong khi model xử lý, vẫn phải ngăn phần ghi cuối hoặc có quy trình xử lý dữ liệu mới sinh đúng trạng thái.
+Backend checks before calling the Advisor prevent a user from supplying someone else's ID to read memory. However, **checking only at the start is insufficient to stop all races**: if the conversation transitions to `DELETING` while the model is running, you must still block the final write or handle newly produced data per state rules.
 
-## 7. Ví dụ Java: kiểm tra quyền trước khi dùng Memory Advisor
+## 7. Java Example: Verifying Permissions Before Using Memory Advisor
 
-Ví dụ cấu hình `ChatMemory` và `ChatClient`:
+Configuring `ChatMemory` and `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -272,9 +272,9 @@ class MemoryConfiguration {
 }
 ```
 
-Ví dụ giả định đã có bean `ChatMemoryRepository` phù hợp. Repository có thể dùng RAM để học hoặc backend bền vững để phục hồi qua restart; khả năng persistence và API builder phụ thuộc phiên bản Spring AI và starter được cấu hình.
+This assumes a suitable `ChatMemoryRepository` bean exists. The repository may be in-memory for learning or backed by a persistent store to survive restarts; persistence capabilities and builder APIs depend on the Spring AI version and starter configured.
 
-Một service nên yêu cầu **danh tính đã xác thực** và kiểm tra trạng thái:
+A service should require **an authenticated identity** and verify state:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -307,57 +307,57 @@ class ConversationChatService {
     }
 }
 
-// Contract do ứng dụng thiết kế, KHÔNG phải interface Spring AI.
+// Application-designed contract, NOT a Spring AI interface.
 interface ConversationRegistry {
     void requireWritableByOwner(String userId, String conversationId);
 }
 ```
 
-`requireWritableByOwner(...)` phải xác minh owner/tenant, trạng thái `ACTIVE` và deadline theo bản ghi đáng tin cậy. `authenticatedUserId` không nên là tham số client tùy ý; controller lấy nó từ danh tính do server đã xác thực. Với hội thoại khách, phải có cơ chế cấp quyền riêng dựa trên phiên/token đã được server ràng buộc với conversation.
+`requireWritableByOwner(...)` must verify owner/tenant, `ACTIVE` state, and deadline against a trusted record. `authenticatedUserId` must never be an arbitrary client parameter; controllers obtain it from the server-verified identity. For guest conversations, enforce a separate authorization mechanism tied to a server-bound session/token.
 
-**Ranh giới của ví dụ:** service kiểm tra trước khi gọi model, nhưng chưa tự xử lý tình huống xóa xảy ra *trong lúc* model đang chạy. Phần xử lý đồng thời được trình bày ở mục 10.
+**Scope of this example:** the service verifies before calling the model, but does not yet handle deletions occurring *while* the model runs. Concurrency handling is covered in section 10.
 
-## 8. Xóa một hội thoại có kiểm soát
+## 8. Controlled Conversation Deletion
 
-`ChatMemory.clear(conversationId)` là thao tác xóa memory theo ID. Nó hữu ích, nhưng **chỉ phản ánh phạm vi của memory/repository**. Ứng dụng có thể còn:
+`ChatMemory.clear(conversationId)` deletes memory by ID. It is useful, yet **reflects only the scope of memory/repository**. The application may also hold:
 
-| Nơi chứa dữ liệu | Nội dung | Cleanup tương ứng |
+| Data Location | Contents | Corresponding Cleanup |
 | --- | --- | --- |
-| `ChatMemoryRepository` | Message còn nằm trong memory | `ChatMemory.clear(id)` |
-| Kho transcript nghiệp vụ | Các lượt lưu riêng để tra cứu/audit | Xóa hoặc xử lý theo retention/quy định áp dụng |
-| `VectorStore` | Embedding, text/chunk và metadata theo hội thoại | Xóa theo định danh/metadata đã quản lý và quyền phù hợp |
-| Object storage | Ảnh, audio, video, file đã upload | Xóa object hoặc thu hồi quyền và áp dụng vòng đời dữ liệu |
-| Cache/Redis | Các bản sao context/session tạm | Vô hiệu hóa hoặc xóa key tương ứng |
-| Log/trace/backup | Dấu vết vận hành hoặc bản sao | Giảm dữ liệu từ đầu; áp dụng retention và quy trình xử lý theo khả năng hệ thống |
+| `ChatMemoryRepository` | Messages currently in memory | `ChatMemory.clear(id)` |
+| Business transcript store | Turns saved separately for history/auditing | Delete or handle per retention/applicable rules |
+| `VectorStore` | Embeddings, chunks, and conversation metadata | Delete by managed ID/metadata and proper permissions |
+| Object storage | Uploaded images, audio, video, files | Delete objects or revoke access and apply data lifecycle |
+| Cache/Redis | Temporary context/session copies | Invalidate or delete matching keys |
+| Logs/traces/backups | Operational traces or snapshots | Minimize upfront; apply retention and system capabilities |
 
-Nếu có nghĩa vụ bảo quản một số dữ liệu theo chính sách hoặc pháp luật, phải quản lý mục đích, quyền truy cập và thời hạn riêng, tránh hứa “xóa ngay tất cả” trong khi vẫn có bản sao bắt buộc giữ.
+If policies or laws mandate retaining certain data, manage purpose, access control, and expiration separately—never promise "immediate erasure of everything" while mandatory copies remain.
 
-### 8.1. Quy trình xóa theo trạng thái
+### 8.1. State-Driven Deletion Workflow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant App as Backend
     participant Registry as Conversation Registry
     participant Memory as ChatMemory
     participant Other as Vector/Media/Transcript
 
-    U->>App: Yêu cầu xóa conversation C42
-    App->>Registry: Xác thực owner + chuyển ACTIVE/CLOSED -> DELETING
-    Registry-->>App: Đã nhận xóa
+    U->>App: Request delete conversation C42
+    App->>Registry: Verify owner + transition ACTIVE/CLOSED -> DELETING
+    Registry-->>App: Deletion claimed
     App->>Memory: clear(C42)
-    App->>Other: Xóa dữ liệu liên quan theo chính sách
-    alt Tất cả bước cần thiết hoàn tất
-        App->>Registry: Đánh dấu DELETED
-    else Có bước thất bại
-        App->>Registry: Giữ DELETING, ghi trạng thái cần retry
+    App->>Other: Delete related data per policy
+    alt All required steps succeed
+        App->>Registry: Mark DELETED
+    else Any step fails
+        App->>Registry: Keep DELETING, record retry needed
     end
-    App-->>U: Trả trạng thái xử lý phù hợp
+    App-->>U: Return appropriate processing status
 ```
 
-Đây là luồng logic. Tùy mức độ nhạy cảm và khả năng hạ tầng, việc xóa có thể không hoàn tất trong một HTTP request. API cần phản ánh chính xác trạng thái **đã nhận yêu cầu xóa** so với **đã hoàn tất toàn bộ bước xóa**.
+This is the logical flow. Depending on sensitivity and infrastructure capabilities, deletion may not finish within a single HTTP request. APIs should accurately distinguish **deletion accepted** from **all deletion steps completed**.
 
-### 8.2. Ví dụ Java cho thao tác xóa
+### 8.2. Java Example for Deletion
 
 ```java
 import java.time.Clock;
@@ -382,25 +382,25 @@ class ConversationDeletionService {
     }
 
     void requestDeletion(String authenticatedUserId, String conversationId) {
-        // Tầng registry phải kiểm tra quyền và chuyển trạng thái nguyên tử.
+        // Registry layer must check permissions and transition state atomically.
         boolean claimed = registry.claimDeletionForOwner(
             authenticatedUserId, conversationId, clock.instant());
 
         if (!claimed) {
-            // Registry phải phân biệt không có quyền, đã xóa,
-            // và yêu cầu đã được tiếp nhận để trả trạng thái phù hợp.
+            // Registry must distinguish unauthorized, already deleted,
+            // and in-progress requests to return the right status.
             return;
         }
 
-        // Ví dụ đơn giản: quy trình chạy tuần tự, không phải distributed TX.
-        // Nếu bước nào lỗi, giữ DELETING để retry có kiểm soát.
+        // Simplified example: sequential execution, not a distributed TX.
+        // If any step fails, remain DELETING for controlled retries.
         chatMemory.clear(conversationId);
         externalData.deleteAssociatedData(conversationId);
         registry.markDeleted(conversationId, clock.instant());
     }
 }
 
-// Các contract dưới đây do ỨNG DỤNG thiết kế, không phải Spring AI API.
+// Contracts below are APPLICATION-designed, not Spring AI APIs.
 interface ConversationDeletionRegistry {
     boolean claimDeletionForOwner(
         String ownerId, String conversationId, java.time.Instant now);
@@ -412,19 +412,19 @@ interface ExternalConversationData {
 }
 ```
 
-Hãy đọc ví dụ như **skeleton để thấy trách nhiệm**, không phải dịch vụ xóa production hoàn chỉnh:
+Treat this example as a **responsibility skeleton**, not a complete production deletion service:
 
-- `claimDeletionForOwner(...)` cần là chuyển trạng thái có điều kiện và phân quyền thật, không phải chỉ `SELECT` rồi `UPDATE` thiếu kiểm soát.
-- `deleteAssociatedData(...)` cần quản lý từng kho liên quan, có thể theo dạng bước idempotent và trạng thái riêng.
-- Nếu quy trình lỗi giữa chừng, hệ thống phải có đường tiếp tục từ `DELETING`; không chỉ gọi lại `requestDeletion(...)` rồi trả về vì `claimed=false`.
-- Không gắn một `@Transactional` JDBC và coi như nó bao phủ `ChatMemory`, vector store, object storage hay lời gọi model ở ngoài transaction đó.
-- Nếu dùng job/queue xử lý xóa, cần outbox hoặc cơ chế giao việc bền vững để trạng thái `DELETING` không bị bỏ quên khi ứng dụng restart.
+- `claimDeletionForOwner(...)` must execute a conditional, authorized state transition—never an unchecked `SELECT` followed by `UPDATE`.
+- `deleteAssociatedData(...)` must manage each related store, ideally via idempotent steps and explicit tracking state.
+- If execution fails mid-way, the system needs a path to resume from `DELETING`, rather than merely re-calling `requestDeletion(...)` and exiting because `claimed=false`.
+- Never attach a JDBC `@Transactional` annotation and assume it covers `ChatMemory`, vector stores, object storage, or model calls outside that transaction.
+- When using background jobs/queues for deletion, use an outbox or durable scheduling so `DELETING` records are never orphaned if the app restarts.
 
-## 9. Xử lý sự kiện logout trong ứng dụng Spring Security
+## 9. Handling Logout Events in Spring Security Applications
 
-Đối với ứng dụng có tài khoản bền vững, **logout handler thường không gọi `chatMemory.clear` cho mọi conversation**. Nó tập trung kết thúc session/token và thu hồi quyền phiên; những conversation còn được phép giữ tiếp tục tồn tại theo retention.
+For apps with persistent accounts, **logout handlers usually do not call `chatMemory.clear` for all conversations**. They focus on terminating sessions/tokens and revoking session access; conversations eligible for retention persist per policy.
 
-Với **hội thoại khách tạm** có chính sách xóa khi logout, có thể nối một handler vào luồng logout để **đánh dấu/xếp lịch xóa các conversation do phiên khách sở hữu**:
+For **temporary guest conversations** configured to delete on logout, hook a handler into the logout flow to **mark/schedule deletion for conversations owned by that guest session**:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -432,7 +432,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.logout.LogoutHandler;
 
-// Ví dụ tích hợp Spring Security, dùng contract của ứng dụng.
+// Spring Security integration example using application contracts.
 final class GuestConversationLogoutHandler implements LogoutHandler {
     private final GuestConversationLifecycle lifecycle;
 
@@ -446,246 +446,246 @@ final class GuestConversationLogoutHandler implements LogoutHandler {
                        Authentication authentication) {
         var session = request.getSession(false);
         if (session != null) {
-            // Lifecycle chỉ thao tác với ID đã được backend gắn cho phiên.
+            // Lifecycle acts only on IDs bound to the session by the backend.
             lifecycle.closeGuestConversationsForSession(session.getId());
         }
     }
 }
 
-// Contract do ứng dụng định nghĩa, không phải Spring Security API.
+// Application-defined contract, not a Spring Security API.
 interface GuestConversationLifecycle {
     void closeGuestConversationsForSession(String serverSessionId);
 }
 ```
 
-Trong Spring Security, đăng ký handler theo cách hỗ trợ của phiên bản sử dụng, ví dụ cấu hình `http.logout(logout -> logout.addLogoutHandler(handler))`. Đoạn trên giả định phiên HTTP là khóa để backend tìm các hội thoại khách đã ràng buộc, **không dùng một conversation ID do client gửi vào request logout**.
+In Spring Security, register the handler as supported by your version, such as `http.logout(logout -> logout.addLogoutHandler(handler))`. The snippet assumes the HTTP session serves as the backend lookup key for bound guest chats—**never trust a conversation ID sent by the client in a logout request**.
 
-Lưu ý triển khai:
+Implementation notes:
 
-1. Luồng logout phải thực sự thu hồi/vô hiệu hóa phiên theo cấu hình bảo mật; handler trên không thay thế toàn bộ chức năng logout của Spring Security.
-2. Handler nên đánh dấu hoặc enqueue cleanup bền vững thay vì giữ HTTP request chờ xóa nhiều kho từ xa.
-3. Nếu sử dụng JWT, SSO hoặc session phân tán, khái niệm logout và thu hồi token có thể khác HTTP session; áp dụng đúng cơ chế authentication đang dùng.
-4. Kết thúc phiên đăng nhập của **một thiết bị** không nhất thiết được phép xóa conversation đang hoạt động ở **thiết bị khác**.
-5. Không gọi một handler dọn sạch memory theo tài khoản nếu chính sách giữ hội thoại sau logout.
+1. The logout flow must genuinely invalidate/revoke the session per security configuration; this handler does not replace Spring Security's logout mechanics.
+2. The handler should mark or enqueue durable cleanup rather than blocking the HTTP request waiting on remote stores.
+3. With JWTs, SSO, or distributed sessions, logout and token revocation differ from HTTP sessions; apply the matching authentication mechanism.
+4. Ending a login session on **one device** must not necessarily delete conversations active on **another device**.
+5. Never attach an account-wide memory-wiping handler if policy keeps conversations after logout.
 
-## 10. Race condition: xóa xong rồi history lại xuất hiện
+## 10. Race Condition: Deleted History Reappears
 
-Đây là lỗi quan trọng của hệ thống dùng memory Advisor. Xét hai thao tác chạy song song:
+This is a critical bug in memory-Advisor systems. Consider two parallel operations:
 
 ```text
-T1 - Request chat:
-  1. Kiểm tra C42 là ACTIVE.
-  2. Advisor đọc ChatMemory(C42).
-  3. Model đang xử lý trong vài giây.
+T1 - Chat request:
+  1. Checks C42 is ACTIVE.
+  2. Advisor reads ChatMemory(C42).
+  3. Model processes for several seconds.
 
-T2 - Xóa hội thoại:
-  4. Chuyển C42 sang DELETING.
-  5. ChatMemory.clear(C42) thành công.
-  6. Xóa media / vector liên quan.
+T2 - Delete conversation:
+  4. Transitions C42 to DELETING.
+  5. ChatMemory.clear(C42) succeeds.
+  6. Deletes related media / vectors.
 
-T1 tiếp tục:
-  7. Model trả lời.
-  8. Advisor ghi U/A mới vào ChatMemory(C42).
+T1 continues:
+  7. Model responds.
+  8. Advisor writes new U/A to ChatMemory(C42).
 
-Kết quả: C42 đã bị yêu cầu xóa nhưng lại có message mới.
+Result: C42 was requested to be deleted, yet contains new messages.
 ```
 
-Đây là **race giữa trạng thái nghiệp vụ và đường ghi memory**. Chỉ kiểm tra quyền/trạng thái ở đầu request không ngăn được bước 8. `ChatMemoryRepository` đơn thuần không biết hội thoại đã `DELETING` nếu bạn không thiết kế sự phối hợp.
+This is a **race between business state and the memory write path**. Checking permissions/status only at request start cannot prevent step 8. `ChatMemoryRepository` alone does not know the conversation is `DELETING` unless you explicitly coordinate them.
 
-### 10.1. Hướng xử lý
+### 10.1. Remediation Strategies
 
-Tùy cam kết sản phẩm và topology:
+Depending on product guarantees and topology:
 
-- **Tuần tự hóa theo conversation:** mọi lượt chat và xóa cùng đi qua cơ chế đồng bộ/key-based queue phù hợp, để quá trình xóa không chen vào lúc một lượt đang commit.
-- **Chặn ghi theo trạng thái:** kiểm tra state/version ở điểm commit và đảm bảo dữ liệu không thể được ghi khi `DELETING/DELETED`. Với Advisor có đường ghi tự động, phải dùng hook/policy hoặc wrapper thiết kế phù hợp; không mặc định một check ở controller là đủ.
-- **Hủy/từ chối lượt đang chạy:** khi bắt đầu xóa, dừng chấp nhận request mới và xác định xử lý thế nào với request đang thực thi.
-- **Cleanup sau các lượt còn chạy:** đợi/drain in-flight requests, khóa phạm vi ID hoặc tổ chức bước xóa cuối có cơ chế đối soát để không còn bản ghi mới.
-- **Tombstone và kiểm tra khi đọc:** đánh dấu deleted ở registry để API không đọc/hiển thị dữ liệu còn sót, nhưng vẫn phải xóa dữ liệu vật lý đúng chính sách, không coi việc ẩn là đã xóa.
+- **Serialize per conversation:** route chat turns and deletions through matching synchronization or key-based queues so deletion cannot interleave with a committing turn.
+- **Guard writes by state:** check state/version at the commit point so data cannot be written when `DELETING/DELETED`. Because Advisors write automatically, use an appropriate hook/policy or wrapper rather than assuming a controller check suffices.
+- **Cancel/reject in-flight turns:** once deletion starts, stop accepting new requests and define how running requests are handled.
+- **Post-drain cleanup:** wait for/drain in-flight requests, lock the ID scope, or run a final reconciled cleanup pass leaving zero new records.
+- **Tombstone and read checks:** mark deleted in the registry so APIs never read or show remnants, while still physically purging stores per policy—never equate hiding with deletion.
 
-Nếu ứng dụng chạy nhiều instance, khóa trong một JVM không đủ; cần cơ chế hoạt động xuyên instance và xử lý trường hợp process chết giữa chừng.
+In multi-instance deployments, a single-JVM lock is insufficient; use a cross-instance mechanism that handles mid-operation process crashes.
 
-### 10.2. Retry của API xóa
+### 10.2. Deletion API Retries
 
-Yêu cầu xóa có thể đến hai lần do client timeout. Một API tốt cần idempotent ở mức nghiệp vụ:
+Delete requests may arrive twice due to client timeouts. A solid API is business-idempotent:
 
-- Lần đầu: chuyển `ACTIVE` sang `DELETING`, tạo công việc cleanup.
-- Lần tiếp theo: trả trạng thái đã được tiếp nhận hoặc đang xử lý, **không tạo xóa lặp gây hỏng dữ liệu khác**.
-- Sau khi hoàn tất: báo đã hoàn tất đúng phạm vi.
-- Nếu một bước cleanup lỗi: tiếp tục từ trạng thái chưa hoàn tất, không “bỏ qua vì đã DELETING”.
+- First call: transitions `ACTIVE` to `DELETING` and schedules cleanup.
+- Subsequent calls: return accepted or in-progress status, **without triggering overlapping deletions that corrupt other data**.
+- Once finished: report completion matching scope.
+- If a cleanup step fails: resume from the incomplete state rather than skipping because state is already `DELETING`.
 
-Các kho dữ liệu thường có hành vi riêng khi xóa đối tượng không còn tồn tại; phải thiết kế retry sao cho xóa lặp không gây rủi ro.
+Data stores vary in how they behave when deleting missing entries; design retries so repeated deletions are harmless.
 
-## 11. Hết thời hạn lưu: không chỉ cần một cron xóa
+## 11. Retention Expiration: A Deletion Cron Alone Is Not Enough
 
-Một triển khai retention nghiêm túc cần hai đường:
+A rigorous retention implementation requires two paths:
 
-1. **Đường truy cập trực tiếp (read/write path):** trước khi đọc/ghi, từ chối conversation đã hết hạn dù job dọn dẹp chưa chạy.
-2. **Đường cleanup (sweeper/worker):** định kỳ phát hiện conversation đến hạn, chuyển trạng thái và xóa dữ liệu theo chính sách.
+1. **Direct access path (read/write):** before reading or writing, reject expired conversations even if the cleanup job has not run yet.
+2. **Cleanup path (sweeper/worker):** periodically find expired conversations, transition state, and delete data per policy.
 
-Tại sao cần cả hai? Scheduler có thể chạy chậm, tạm dừng, mất kết nối hoặc restart. Nếu chỉ dựa vào job, một hội thoại hết hạn vẫn có thể được đọc trong khoảng giữa deadline và lần quét tiếp theo.
+Why both? Schedulers can lag, pause, lose connectivity, or restart. Relying solely on a job allows expired conversations to be read between the deadline and the next sweep.
 
 ```mermaid
 flowchart TD
-    REQ["Request tới conversation C42"] --> CHECK{"Backend: còn hạn, đúng chủ sở hữu, ACTIVE?"}
-    CHECK -->|Có| CHAT["Dùng ChatClient + Advisor"]
-    CHECK -->|Không| DENY["Từ chối/đóng theo policy"]
-    SCHED["Retention sweeper"] --> FIND["Tìm conversation đã hết hạn"]
-    FIND --> MARK["Claim trạng thái DELETING có điều kiện"]
-    MARK --> CLEAN["Cleanup memory, media, vector, cache, transcript"]
-    CLEAN --> DONE{"Các bước cần thiết hoàn tất?"}
-    DONE -->|Có| DELETED["Đánh dấu DELETED"]
-    DONE -->|Không| RETRY["Ghi lỗi và retry an toàn"]
+    REQ["Request to conversation C42"] --> CHECK{"Backend: unexpired, right owner, ACTIVE?"}
+    CHECK -->|Yes| CHAT["Use ChatClient + Advisor"]
+    CHECK -->|No| DENY["Reject/close per policy"]
+    SCHED["Retention sweeper"] --> FIND["Find expired conversations"]
+    FIND --> MARK["Conditionally claim DELETING state"]
+    MARK --> CLEAN["Clean up memory, media, vectors, cache, transcript"]
+    CLEAN --> DONE{"All required steps complete?"}
+    DONE -->|Yes| DELETED["Mark DELETED"]
+    DONE -->|No| RETRY["Log error and safely retry"]
     RETRY --> CLEAN
 ```
 
-### 11.1. Dữ liệu cần theo dõi
+### 11.1. Fields to Track
 
-| Trường nghiệp vụ | Công dụng |
+| Business Field | Purpose |
 | --- | --- |
-| `createdAt` | Điểm bắt đầu của absolute expiration nếu có |
-| `lastActivityAt` | Tính inactivity deadline nếu policy dùng |
-| `expiresAt` | Thời điểm hội thoại không còn được tiếp tục/đọc theo chính sách |
-| `retentionPolicyId` / version | Biết chính sách nào đã được áp dụng |
-| `status` | Chặn truy cập và điều phối cleanup |
-| `deletionRequestedAt` | Theo dõi yêu cầu xóa và thời điểm cần xử lý |
-| `cleanupProgress` | Tránh bỏ sót các kho khi có lỗi một phần |
+| `createdAt` | Starting timestamp for absolute expiration if applicable |
+| `lastActivityAt` | Computes inactivity deadline if policy uses one |
+| `expiresAt` | Timestamp when the conversation may no longer be resumed/read per policy |
+| `retentionPolicyId` / version | Identifies which policy was applied |
+| `status` | Blocks access and coordinates cleanup |
+| `deletionRequestedAt` | Tracks delete requests and processing SLAs |
+| `cleanupProgress` | Prevents skipping stores after partial failures |
 
-Các tên trường này là gợi ý cho **metadata nghiệp vụ của ứng dụng**. Spring AI `ChatMemoryRepository` không được mặc định cung cấp các cột hay API tương ứng.
+These field names are suggestions for **application business metadata**. Spring AI `ChatMemoryRepository` does not provide corresponding columns or APIs by default.
 
-### 11.2. Tuyệt đối không dùng maxMessages làm retention
+### 11.2. Never Use `maxMessages` as Retention
 
-`MessageWindowChatMemory.maxMessages(12)` chỉ giới hạn số message của chính sách memory. Nó không bảo đảm dữ liệu hết hạn sau 12 ngày và cũng không đảm bảo repository giữ toàn bộ lịch sử khác. Cần thiết kế retention riêng, kể cả khi sử dụng database có TTL.
+`MessageWindowChatMemory.maxMessages(12)` only caps message count under the memory policy. It neither guarantees data expires after 12 days nor guarantees the repository retains other history. Design retention separately, even when using a database with TTL support.
 
-## 12. Khi có Vector Store và dữ liệu đa phương thức
+## 12. When Vector Stores and Multimodal Data Are Involved
 
-Một cuộc hội thoại có thể tạo ra thêm các bản ghi không nằm trong memory repository:
+A conversation can produce extra records outside the memory repository:
 
 ```text
 conversation C42
   ├── ChatMemoryRepository: user/assistant messages
-  ├── VectorStore: ghi chú hoặc đoạn thông tin được embedding
-  ├── Object store: ảnh, file âm thanh và tài liệu tải lên
-  ├── Transcript/audit: bản ghi nghiệp vụ được phép lưu
-  └── Cache/session: tham chiếu hoặc summary tạm
+  ├── VectorStore: embedded notes or snippets
+  ├── Object store: uploaded images, audio, and documents
+  ├── Transcript/audit: authorized business records
+  └── Cache/session: temporary references or summaries
 ```
 
-**Vector memory:** nếu ứng dụng lưu sở thích của người dùng vào `VectorStore`, cần mang theo owner/tenant và provenance để xóa/cập nhật chính xác. Xóa một conversation không nhất thiết có nghĩa xóa **mọi** sở thích của tài khoản; hãy xác định ký ức nào chỉ thuộc C42 và ký ức nào đã được người dùng đồng ý giữ độc lập.
+**Vector memory:** if the app saves user preferences to `VectorStore`, attach owner/tenant and provenance for accurate deletion/updates. Deleting one conversation does not necessarily mean deleting **all** account preferences; distinguish memories scoped solely to C42 from memories the user consented to keep independently.
 
-**Media:** một `UserMessage` có ảnh có thể chỉ lưu metadata hoặc tham chiếu. `ChatMemory.clear(C42)` không chứng minh byte ảnh trong object store đã bị xóa. Quy trình phải kiểm tra quyền sở hữu object và không xóa nhầm file còn được các đối tượng hợp lệ khác tham chiếu.
+**Media:** a `UserMessage` containing an image may store only metadata or a reference. `ChatMemory.clear(C42)` does not prove image bytes in object storage were removed. The workflow must check object ownership and avoid deleting files still referenced by other valid objects.
 
-**Tool events:** một tool call có thể tạo tác dụng phụ (ví dụ gửi email hay tạo đơn hàng). Xóa conversation không có nghĩa tự động hoàn tác hành động nghiệp vụ đã xảy ra. Các dữ liệu cần giữ theo nghĩa vụ pháp lý hoặc quy trình vận hành phải được quản trị riêng, với quyền truy cập và thời hạn phù hợp.
+**Tool events:** a tool call may trigger side effects (e.g., sending an email or placing an order). Deleting a conversation does not undo executed business actions. Records retained for legal or operational compliance must be governed separately with appropriate access controls and expiration.
 
-### 12.1. Chặn rò rỉ trước khi xóa vật lý hoàn tất
+### 12.1. Block Leaks Before Physical Deletion Completes
 
-Khi trạng thái `DELETING` được xác nhận:
+Once `DELETING` is confirmed:
 
-- Ngừng cấp lịch sử cho các lời gọi LLM mới.
-- Ngừng trả kết quả truy xuất vector thuộc conversation đã bị yêu cầu xóa.
-- Thu hồi quyền truy cập media, URL đã ký nếu có thể và kết nối session không hợp lệ.
-- Thực hiện cleanup vật lý theo từng hệ thống và theo dõi tiến độ.
+- Stop supplying history to new LLM calls.
+- Stop returning vector retrieval results tied to the conversation marked for deletion.
+- Revoke media access, signed URLs where possible, and invalid session links.
+- Execute physical cleanup per system and track progress.
 
-Ẩn dữ liệu khỏi API là biện pháp bảo vệ trong quá trình xóa; nó **không thay thế** việc xóa khỏi các kho theo chính sách.
+Hiding data from APIs is a safeguard during deletion; it **does not replace** purging data from stores per policy.
 
-## 13. Quyền riêng tư, chi phí và vận hành
+## 13. Privacy, Cost, and Operations
 
-### 13.1. Quyền riêng tư
+### 13.1. Privacy
 
-Lịch sử hội thoại có thể chứa dữ liệu cá nhân, thông tin nội bộ, mã truy cập hoặc tệp nhạy cảm. Một chính sách đúng cần:
+Conversation history can contain personal data, internal information, access tokens, or sensitive files. A sound policy requires:
 
-1. Chỉ lưu dữ liệu có mục đích rõ ràng và thời hạn phù hợp.
-2. Kiểm tra quyền ở backend trước mọi thao tác `get/add/clear` hoặc sử dụng Advisor.
-3. Có cơ chế xóa cả các bản sao liên quan theo phạm vi hợp lệ.
-4. Che hoặc hạn chế prompt/history trong log và trace; không tạo bản sao nhạy cảm chỉ để debug.
-5. Dùng dữ liệu ít nhạy cảm nhất khi kiểm thử; không dùng conversation thật để thử xóa/đồng thời.
-6. Phân biệt “xóa một cuộc hội thoại”, “xóa mọi dữ liệu của tài khoản” và “đăng xuất”; mỗi thao tác có phạm vi riêng.
+1. Storing data only with a clear purpose and appropriate retention period.
+2. Enforcing backend permissions before every `get`/`add`/`clear` or Advisor invocation.
+3. Purging related copies within the authorized scope.
+4. Redacting or minimizing prompts/history in logs and traces; never creating sensitive copies just for debugging.
+5. Using minimal-sensitivity synthetic data in tests; never testing deletion/concurrency on real conversations.
+6. Separating "delete one conversation," "delete all account data," and "log out"; each has a distinct scope.
 
-### 13.2. Chi phí
+### 13.2. Cost
 
-- **Giữ quá lâu** tăng chi phí database, index, object storage, backup và diện tích rủi ro.
-- **Giữ quá ít** làm người dùng mất ngữ cảnh cần thiết, có thể phải hỏi lại và tăng lượt gọi model.
-- **Cửa sổ dài** làm tăng token khi memory Advisor chèn history vào prompt; không liên quan trực tiếp đến hạn retention.
-- **Cleanup nhiều kho** có chi phí vận hành, băng thông và truy vấn; nên xử lý theo batch, giới hạn tải và có theo dõi.
-- **Embeddings và bản trích xuất** cũng cần chính sách vòng đời; xóa message gốc mà còn vector index là chi phí và rủi ro không cần thiết.
+- **Keeping data too long** inflates database, index, object storage, backup costs, and breach surface.
+- **Keeping too little** strips necessary context, forcing users to repeat questions and increasing model calls.
+- **Long windows** inflate tokens when memory Advisors prepend history to prompts; unrelated directly to retention deadlines.
+- **Multi-store cleanup** consumes operations, bandwidth, and queries; batch work, rate-limit load, and monitor progress.
+- **Embeddings and derived extracts** also require lifecycle policies; deleting source messages while leaving vector indexes creates unnecessary cost and risk.
 
-Mục tiêu không phải luôn xóa sớm nhất hay lưu lâu nhất, mà là **đúng cam kết với người dùng, nhu cầu nghiệp vụ và các giới hạn áp dụng**.
+The goal is neither always deleting earliest nor keeping longest, but **honoring user commitments, business needs, and applicable limits**.
 
-### 13.3. Chỉ số nên theo dõi
+### 13.3. Metrics to Monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số conversation `ACTIVE/CLOSED/DELETING` | Theo dõi backlog và sức khỏe quy trình |
-| Thời gian từ deadline/yêu cầu xóa đến khi hoàn tất | Kiểm tra SLO về retention/xóa |
-| Số tác vụ cleanup lỗi và số lần retry | Phát hiện kho không đồng bộ |
-| Số lần truy cập bị chặn vì hết hạn/sai quyền | Kiểm soát ranh giới dữ liệu |
-| Số message còn sau thao tác `clear` trong test | Xác minh memory layer |
-| Dung lượng/tỷ lệ tăng của media và vector index | Kiểm soát chi phí và bản sao tồn dư |
-| Số lượt in-flight tại thời điểm xóa | Đánh giá nguy cơ ghi lại sau cleanup |
+| Count of `ACTIVE/CLOSED/DELETING` conversations | Tracks backlog and workflow health |
+| Time from deadline/delete request to completion | Checks retention/deletion SLOs |
+| Failed cleanup tasks and retry counts | Detects out-of-sync stores |
+| Requests blocked for expiration/unauthorized access | Monitors data boundaries |
+| Messages remaining after `clear` in tests | Verifies memory layer |
+| Growth/size of media and vector indexes | Controls cost and leftover copies |
+| In-flight turns at deletion time | Evaluates post-cleanup rewrite risk |
 
-Ưu tiên metric không chứa nội dung nhạy cảm; nếu ghi ID để tracing, áp dụng cơ chế bảo vệ và thời hạn phù hợp.
+Prefer metrics free of sensitive payloads; if logging IDs for tracing, apply proper protection and retention limits.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Logout khiến người dùng mất mọi lịch sử đã lưu | Đồng nhất session với conversation hoặc gọi `clear` bừa bãi | Tách chính sách logout khỏi retention của conversation |
-| Đăng nhập lại nhưng chat không nhớ | Dùng session ID làm conversation ID hoặc repository chỉ lưu RAM | Dùng ID hội thoại bền vững theo owner; kiểm tra repository |
-| Người dùng B đọc được history A | Backend không kiểm tra owner/tenant, dùng ID chung | ACL trước Advisor và memory; kiểm thử truy cập chéo |
-| Hội thoại hết hạn vẫn truy cập được | Chỉ có cron cleanup, chưa chặn read/write path | Kiểm tra `expiresAt` và status ở mỗi request |
-| `clear` thành công nhưng dữ liệu vẫn xuất hiện trong RAG | Vector index chưa được xóa/thu hồi quyền | Đồng bộ cleanup và filter truy xuất |
-| Xóa ảnh mà vẫn còn URL có thể truy cập | Object lifecycle/quyền truy cập chưa xử lý | Thu hồi quyền và xóa object theo policy |
-| Xóa xong lại xuất hiện message | Request LLM đang chạy ghi sau `clear` | Ngăn ghi bằng state/version, phối hợp in-flight và cleanup |
-| Hai request xóa tạo lỗi hoặc xóa nhầm | Không có idempotency, trạng thái delete thiếu bảo vệ | Claim DELETING nguyên tử, retry các bước idempotent |
-| Conversation bị “đóng” nhưng vẫn có lượt mới | Chỉ đổi trạng thái UI, server không kiểm tra | Bảo vệ `ACTIVE` ở backend và đường commit |
-| TTL xóa dữ liệu sớm hơn cam kết | TTL backend không khớp retention | Tách timeout, TTL, retention và kiểm thử failover |
-| Hết thời hạn nhưng backup còn tồn tại | Quy trình backup/restore có retention riêng | Công bố và vận hành vòng đời bản sao đúng yêu cầu |
-| Xóa một conversation làm mất sở thích dùng chung | Không phân định ký ức theo nguồn/owner | Gắn provenance và phạm vi xóa cho vector memory |
+| Logout wipes all saved user history | Equating session with conversation or calling `clear` indiscriminately | Decouple logout policy from conversation retention |
+| Re-login fails to remember chat | Using session ID as conversation ID or RAM-only repository | Use durable owner-scoped conversation IDs; verify repository |
+| User B reads A's history | Backend skips owner/tenant checks or uses shared ID | Enforce ACLs before Advisor and memory; test cross-account access |
+| Expired conversations remain accessible | Relying only on cron cleanup without blocking read/write paths | Verify `expiresAt` and status on every request |
+| `clear` succeeds, yet data still surfaces in RAG | Vector index not purged or permissions not revoked | Synchronize cleanup and retrieval filters |
+| Image deleted, yet URL remains accessible | Unmanaged object lifecycle/permissions | Revoke access and delete objects per policy |
+| Messages reappear right after deletion | In-flight LLM request writes back after `clear` | Block writes via state/version; coordinate in-flight turns and cleanup |
+| Two delete requests error or delete wrong items | Missing idempotency or unguarded delete state | Atomically claim `DELETING`; make cleanup steps idempotent |
+| "Closed" conversation still accepts new turns | Changed only UI state without server enforcement | Enforce `ACTIVE` on backend and commit path |
+| TTL purges data earlier than promised | Backend TTL misaligned with retention | Separate timeouts, TTLs, and retention; test failover |
+| Backups retain data past expiration | Backup/restore lifecycle has separate retention | Disclose and operate backup lifecycles accurately |
+| Deleting one conversation wipes shared preferences | Missing provenance/owner scoping on memories | Tag provenance and deletion scope on vector memories |
 
-## 15. Năm bài thực hành
+## 15. Five Hands-On Labs
 
-### Bài A — Phân biệt session và conversation
+### Lab A — Separating Sessions from Conversations
 
-Tạo tài khoản A có hai cuộc hội thoại C1/C2. A đăng nhập ở S1, gửi một số lượt vào C1, đăng xuất rồi đăng nhập bằng S2. Kiểm tra S1 không được tiếp tục gọi API, S2 vẫn được truy cập C1/C2 theo policy. Sau đó tạo tài khoản B cố dùng C1 để đọc history.
+Create account A with two conversations C1/C2. Log A in on session S1, send several turns to C1, log out, then log in on S2. Verify S1 can no longer call the API, while S2 accesses C1/C2 per policy. Then have account B attempt to read C1's history.
 
-**Đạt khi:** quyền phiên đăng nhập tách khỏi vòng đời hội thoại và B bị từ chối trước khi truy xuất memory.
+**Passing criteria:** login session rights are decoupled from conversation lifecycle, and B is rejected before accessing memory.
 
-### Bài B — Chính sách khách và logout
+### Lab B — Guest Policy and Logout
 
-Tạo một conversation khách gắn với session backend. Khi logout, đánh dấu conversation là `CLOSED` hoặc `DELETING` theo policy đã định. Thử mở lại bằng session mới không có quyền.
+Create a guest conversation bound to a backend session. Upon logout, mark the conversation `CLOSED` or `DELETING` per policy. Attempt to reopen it from a new unauthorized session.
 
-**Đạt khi:** không có đường rò rỉ history từ một phiên khách đã kết thúc; quy trình cleanup có thể chạy tiếp khi hệ thống restart.
+**Passing criteria:** zero history leaks from an ended guest session; cleanup resumes reliably after a system restart.
 
-### Bài C — Inactivity và retention
+### Lab C — Inactivity and Retention
 
-Giả lập đồng hồ bằng `Clock` được tiêm vào service. Tạo `createdAt`, `lastActivityAt`, `expiresAt` cho hai conversation: một còn hạn và một đã quá hạn. Tắt scheduler rồi thử đọc/ghi trực tiếp bằng API.
+Inject a mock `Clock` into the service. Set `createdAt`, `lastActivityAt`, and `expiresAt` for two conversations: one valid and one expired. Disable the scheduler and attempt direct reads/writes via the API.
 
-**Đạt khi:** conversation đã hết hạn bị chặn ngay cả khi cleanup job chưa chạy. Bật job, kiểm tra nó chuyển trạng thái và xóa dữ liệu theo đúng phạm vi.
+**Passing criteria:** the expired conversation is blocked even before the cleanup job runs. Enable the job and verify it transitions state and cleans up the exact scope.
 
-### Bài D — Race giữa chat và xóa
+### Lab D — Race Between Chat and Deletion
 
-Trong môi trường kiểm thử, dùng một fake ChatModel có thể chờ để giữ T1 đang xử lý; cho T2 yêu cầu xóa conversation cùng ID. Sau khi T2 bắt đầu xóa, cho T1 hoàn tất và kiểm tra `ChatMemory.get(id)` cùng trạng thái trong registry.
+In a test environment, use a fake `ChatModel` that pauses to keep T1 in flight; have T2 request deletion on the same conversation ID. Once T2 begins deletion, let T1 finish and inspect `ChatMemory.get(id)` plus registry state.
 
-**Đạt khi:** không có message mới được phép xuất hiện sau khi quy trình xóa đã hoàn tất, và mọi request mới với ID đã xóa đều bị chặn. Nếu hệ thống chưa đảm bảo, trình bày cơ chế khóa/phiên bản hoặc drain in-flight để sửa.
+**Passing criteria:** no new messages appear after deletion finishes, and any new request for the deleted ID is blocked. If the setup does not guarantee this yet, implement locking/versioning or in-flight draining to fix it.
 
-### Bài E — Xóa xuyên memory, vector và media
+### Lab E — Deleting Across Memory, Vectors, and Media
 
-Tạo conversation có message, một embedding có nguồn từ C1 và một ảnh mẫu trong object store. Yêu cầu xóa C1 rồi giả lập lỗi ở bước xóa vector. Kiểm tra C1 vẫn `DELETING`, bị chặn truy cập, tác vụ cleanup có thể retry và cuối cùng mới chuyển `DELETED`.
+Create a conversation with messages, an embedding sourced from C1, and a sample image in object storage. Request deletion of C1 and simulate a failure during vector deletion. Verify C1 stays `DELETING`, blocks access, retries cleanup, and only then transitions to `DELETED`.
 
-**Đạt khi:** có thể xác minh trạng thái ở từng kho, xử lý lỗi một phần và không xóa nhầm nội dung thuộc conversation khác.
+**Passing criteria:** state is verifiable per store, partial failures recover cleanly, and content from other conversations is untouched.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-1. Vì sao `userId`, `sessionId` và `conversationId` không nên là cùng một giá trị?
-2. Trong trường hợp nào logout nên giữ lại hội thoại và trong trường hợp nào cần khởi tạo xóa?
-3. Vì sao conversation ID khó đoán vẫn chưa phải một cơ chế phân quyền?
-4. `CLOSED` khác `DELETING` ở đâu, và vì sao không nên cho phép lượt chat mới ở `DELETING`?
-5. Session timeout, inactivity timeout, TTL, retention và `maxMessages` khác nhau như thế nào?
-6. Vì sao scheduler chưa chạy không được phép trở thành lý do để đọc conversation đã hết hạn?
-7. `ChatMemory.clear(id)` đã đủ để xóa ảnh và ký ức trong `VectorStore` chưa?
-8. Làm sao một request LLM đang chạy có thể tái tạo message sau khi `clear`?
-9. Khi xóa nhiều kho và một bước lỗi, trạng thái nào giúp retry mà không mở lại quyền truy cập?
-10. Với logout trên một thiết bị, tại sao không nhất thiết phải xóa conversation vẫn dùng được ở thiết bị khác?
-11. Vì sao việc xóa một conversation không nhất thiết phải xóa mọi sở thích lâu dài của người dùng?
-12. Cần kiểm tra gì khi chuyển repository từ RAM sang JDBC/NoSQL để giữ lịch sử sau restart?
-13. Làm thế nào đo thời gian hoàn tất yêu cầu xóa mà không đưa nội dung chat nhạy cảm vào log?
+1. Why should `userId`, `sessionId`, and `conversationId` not share the same value?
+2. Under what circumstances should logout preserve conversations, and when should it trigger deletion?
+3. Why is an unguessable conversation ID not an authorization mechanism?
+4. How does `CLOSED` differ from `DELETING`, and why must new chat turns be rejected in `DELETING`?
+5. How do session timeout, inactivity timeout, TTL, retention, and `maxMessages` differ?
+6. Why must a delayed scheduler never permit reading an expired conversation?
+7. Is `ChatMemory.clear(id)` sufficient to delete uploaded images and `VectorStore` memories?
+8. How can an in-flight LLM request recreate messages after `clear`?
+9. When multi-store deletion partially fails, which state enables safe retries without reopening access?
+10. Why should logging out on one device not necessarily delete conversations actively used on another device?
+11. Why does deleting one conversation not necessarily erase all long-term user preferences?
+12. What must be verified when migrating a repository from RAM to JDBC/NoSQL to retain history across restarts?
+13. How do you measure deletion completion times without logging sensitive chat content?
 
-**Ghi nhớ:** **đăng xuất là sự kiện xác thực**, còn **đóng, hết hạn và xóa hội thoại là chính sách vòng đời dữ liệu**. Với Spring AI, `conversationId` chọn history cho `ChatMemory` và Advisor, nhưng quyền truy cập và trạng thái của nó phải do backend kiểm soát. Hãy tách session khỏi conversation, từ chối truy xuất ngay khi hết hạn/đang xóa, xử lý request đang chạy, dùng quy trình xóa có thể retry qua `ChatMemoryRepository`, `VectorStore` và media store, đồng thời thực thi retention và đo chi phí theo đúng cam kết của sản phẩm.
+**Remember:** **logout is an authentication event**, whereas **closing, expiring, and deleting a conversation are data-lifecycle policies**. With Spring AI, `conversationId` selects history for `ChatMemory` and Advisors, while its access rights and state must be controlled by the backend. Separate sessions from conversations, reject reads immediately upon expiration or deletion, coordinate in-flight requests, use retryable deletion workflows across `ChatMemoryRepository`, `VectorStore`, and media stores, and enforce retention and cost tracking aligned with product commitments.

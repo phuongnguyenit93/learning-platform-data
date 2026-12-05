@@ -1,22 +1,22 @@
-# Lọc dịch vụ bằng label và điều kiện biểu thức được hỗ trợ
+# Filtering Services by Labels and Supported Expressions
 
-Trong chương **Khám phá dịch vụ** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn giới hạn các Kubernetes Service mà ứng dụng cần khám phá. Hai công cụ chính là bộ lọc label qua `spring.cloud.kubernetes.discovery.service-labels` và biểu thức Spring Expression Language (SpEL) qua `spring.cloud.kubernetes.discovery.filter`.
+In the **Service Discovery** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson explains how to narrow down which Kubernetes Services an application should discover. The two primary tools are label filtering via `spring.cloud.kubernetes.discovery.service-labels` and Spring Expression Language (SpEL) expressions via `spring.cloud.kubernetes.discovery.filter`.
 
-Một namespace có thể chứa API nghiệp vụ, cơ sở dữ liệu, thành phần giám sát và các Service phục vụ vận hành. Nếu ứng dụng chỉ cần gọi nhóm API thương mại, việc đưa mọi Service vào kết quả khám phá gây nhiễu và tăng khả năng chọn sai đích. Bộ lọc giúp mô tả rõ tập Service liên quan đến ứng dụng, đồng thời hỗ trợ sử dụng DiscoveryClient và Spring Cloud LoadBalancer có chủ đích.
+A namespace may contain business APIs, databases, monitoring components, and operational Services. If an application only needs to call the commerce API group, including every Service in discovery results introduces noise and increases the risk of picking the wrong target. Filters clearly define the set of Services relevant to the application, while also supporting intentional use of DiscoveryClient and Spring Cloud LoadBalancer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt label trên Service với label trên Pod và selector của Service.
-- Viết bộ lọc nhiều label có quan hệ AND.
-- Dùng biểu thức SpEL trả về boolean để lọc theo tên hoặc metadata của Service.
-- Kết hợp hai loại bộ lọc và dự đoán kết quả bằng bảng ví dụ.
-- Kiểm tra cấu hình có hiệu lực, kết quả DiscoveryClient và các trường hợp dịch vụ biến mất ngoài ý muốn.
+- Distinguish labels on a Service from labels on a Pod and a Service's selector.
+- Write multi-label filters with an AND relationship.
+- Use boolean-returning SpEL expressions to filter by Service name or metadata.
+- Combine both filter types and predict outcomes using example tables.
+- Verify the active configuration, DiscoveryClient output, and cases where services disappear unexpectedly.
 
-Các ví dụ cấu hình dưới đây dành cho ứng dụng dùng Kubernetes DiscoveryClient trực tiếp với Kubernetes API. Chọn implementation và dependency tương thích với phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes của dự án. Nếu dùng mô hình DiscoveryServer qua HTTP, cần xác định cấu hình lọc thuộc thành phần thực sự truy vấn Kubernetes; không mặc định việc đặt các thuộc tính này ở HTTP client sẽ thay đổi danh sách Service trên server.
+The configuration examples below are for applications using Kubernetes DiscoveryClient directly against the Kubernetes API. Choose an implementation and dependencies compatible with your project's Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions. If using the DiscoveryServer model over HTTP, determine which component actually queries Kubernetes and owns the filter configuration; do not assume setting these properties on the HTTP client will alter the Service list on the server.
 
-## 1. Đối tượng được lọc là Kubernetes Service
+## 1. The filtered target is the Kubernetes Service
 
-Một Service Kubernetes có metadata riêng và có thể chọn các Pod thông qua `spec.selector`:
+A Kubernetes Service has its own metadata and can select Pods via `spec.selector`:
 
 ```yaml
 apiVersion: v1
@@ -37,54 +37,54 @@ spec:
       targetPort: 8080
 ```
 
-Ba vị trí thường bị nhầm có vai trò khác nhau:
+Three commonly confused locations serve different roles:
 
-| Vị trí | Ví dụ | Vai trò |
+| Location | Example | Role |
 | --- | --- | --- |
-| `Service.metadata.labels` | `tier: api` | Gắn metadata cho Service; bộ lọc khám phá theo label xét tại đây. |
-| `Service.spec.selector` | `app: catalog` | Chọn các Pod mà Service hướng lưu lượng tới. |
-| `Pod.metadata.labels` | `app: catalog` | Metadata của Pod; có thể được selector của Service sử dụng. |
+| `Service.metadata.labels` | `tier: api` | Attaches metadata to the Service; label-based discovery filters inspect this. |
+| `Service.spec.selector` | `app: catalog` | Selects the Pods to which the Service directs traffic. |
+| `Pod.metadata.labels` | `app: catalog` | Pod metadata; can be matched by a Service's selector. |
 
-Nếu chỉ gắn `discovery.example.com/enabled: "true"` vào Pod, Service không tự động có label đó. Vì vậy, bộ lọc yêu cầu label này trên Service vẫn có thể loại Service khỏi kết quả khám phá, dù Service đang trỏ đúng tới các Pod khỏe mạnh.
+If you only put `discovery.example.com/enabled: "true"` on a Pod, the Service does not automatically inherit that label. Therefore, a filter requiring this label on the Service will still exclude the Service from discovery results, even if the Service points to healthy Pods.
 
-Nếu triển khai qua Deployment, label ở `Deployment.spec.template.metadata.labels` sẽ được gắn cho Pod được tạo ra. Nó cũng không tự sao chép sang `Service.metadata.labels`. Với Helm hoặc công cụ sinh manifest, kiểm tra đối tượng Service sau khi render để bảo đảm label xuất hiện đúng chỗ.
+When deploying via a Deployment, labels under `Deployment.spec.template.metadata.labels` are applied to the created Pods. They are not automatically copied to `Service.metadata.labels`. With Helm or manifest generators, inspect the rendered Service object to ensure labels appear in the right place.
 
-Khám phá được Service và gọi được ứng dụng là hai điều kiện riêng. Một Service có thể khớp mọi điều kiện lọc nhưng chưa có endpoint sẵn sàng, chọn sai Pod hoặc khai báo cổng không phù hợp. Bộ lọc metadata không thay thế kiểm tra sức khỏe và cấu hình định tuyến.
+Discovering a Service and successfully calling the application are two separate conditions. A Service may match every filter criterion yet have no ready endpoints, select the wrong Pods, or declare an unsuitable port. Metadata filters do not replace health checks and routing configuration.
 
-## 2. Tập Service kết quả được hình thành như thế nào?
+## 2. How is the resulting Service set formed?
 
-Có thể hiểu tập Service được chấp nhận theo mô hình:
+You can reason about the accepted Service set using this model:
 
 ```text
-Service trong phạm vi namespace và quyền đọc của DiscoveryClient
-    -> khớp tất cả label yêu cầu
-    -> thỏa biểu thức SpEL, nếu có
-    -> thuộc tập Service được bộ lọc chấp nhận
+Service within DiscoveryClient's namespace scope and read permissions
+    -> matches all required labels
+    -> satisfies SpEL expression, if any
+    -> belongs to the filter-accepted Service set
 ```
 
-Đây là mô hình logic để suy luận điều kiện chấp nhận. Nó không cam kết mọi implementation đều gửi cùng một truy vấn API hoặc thực thi các bước ở cùng một nơi.
+This is a logical model for reasoning about acceptance criteria. It does not guarantee every implementation issues the exact same API query or executes steps in the exact same place.
 
-Đối với một Service `s`, điều kiện kết hợp có thể viết thành:
+For a Service `s`, the combined condition can be written as:
 
 ```text
 accepted(s) = inScope(s) AND labelsMatch(s) AND expressionMatch(s)
 ```
 
-Trong đó:
+Where:
 
-- `inScope(s)` phụ thuộc namespace đang khám phá, cấu hình phạm vi và RBAC.
-- `labelsMatch(s)` đúng khi Service có đủ các cặp key–value được cấu hình.
-- `expressionMatch(s)` đúng khi biểu thức được cấu hình đánh giá thành `true` trên Service.
+- `inScope(s)` depends on the discovered namespaces, scope configuration, and RBAC.
+- `labelsMatch(s)` is true when the Service contains all configured key–value pairs.
+- `expressionMatch(s)` is true when the configured expression evaluates to `true` on the Service.
 
-Khi không cấu hình một loại bộ lọc, loại đó không bổ sung điều kiện loại trừ. Một biểu thức rộng không thể đưa Service nằm ngoài namespace được truy vấn vào kết quả, cũng không thể cấp thêm quyền đọc Kubernetes API.
+When one filter type is not configured, it adds no exclusion condition. A broad expression cannot bring a Service outside the queried namespaces into the results, nor can it grant additional Kubernetes API read permissions.
 
-Trong phạm vi module, ConfigMap hoặc Secret có thể tham gia cung cấp cấu hình cho ứng dụng; Spring Cloud LoadBalancer có thể sử dụng các instance được khám phá. Tuy nhiên, việc lọc Service là trách nhiệm của luồng khám phá. Không cần thêm Configuration Watcher chỉ để tạo một điều kiện lọc tĩnh.
+Within the module's scope, ConfigMaps or Secrets may participate in supplying application configuration; Spring Cloud LoadBalancer can consume discovered instances. However, Service filtering is the responsibility of the discovery flow. You do not need Configuration Watcher just to enforce a static filter condition.
 
-## 3. Lọc theo một hoặc nhiều label
+## 3. Filtering by one or more labels
 
-### 3.1. Một label: chỉ nhận Service được công bố cho khám phá
+### 3.1. Single label: accept only Services published for discovery
 
-Cấu hình trong `application.yml` của ứng dụng gọi dịch vụ:
+Configuration in `application.yml` of the calling application:
 
 ```yaml
 spring:
@@ -97,15 +97,15 @@ spring:
           "[discovery.example.com/enabled]": "true"
 ```
 
-Ý nghĩa: chỉ chấp nhận Service có `metadata.labels['discovery.example.com/enabled']` bằng chuỗi `true`.
+Meaning: only accept Services whose `metadata.labels['discovery.example.com/enabled']` equals the string `true`.
 
-Label Kubernetes có giá trị kiểu chuỗi. Đặt `"true"`, `"false"` hoặc các giá trị giống số trong dấu nháy giúp tránh nhầm với boolean hoặc số trong YAML. Dấu chấm và dấu gạch chéo trong key là một phần của key label; không tách key thành nhiều thuộc tính.
+Kubernetes labels have string values. Wrapping `"true"`, `"false"`, or numeric-looking values in quotes avoids YAML misinterpreting them as booleans or numbers. Dots and slashes in the key are part of the label key; do not split the key into nested properties.
 
-Trong map cấu hình Spring Boot, key được viết là `"[discovery.example.com/enabled]"`: cặp ngoặc vuông yêu cầu bộ bind cấu hình giữ nguyên key chứa ký tự `/`, còn dấu nháy giúp YAML đọc key đó đúng cách. Key label thực trên Kubernetes vẫn là `discovery.example.com/enabled`, không có ngoặc vuông. Vì vậy, manifest Service ở mục 1 dùng tên label nguyên bản, còn ví dụ `service-labels` dùng cú pháp key trong ngoặc vuông. Chỉ quote key chứa `/` mà bỏ ngoặc vuông có thể làm mất ký tự khi bind map và khiến điều kiện không khớp.
+In a Spring Boot configuration map, the key is written as `"[discovery.example.com/enabled]"`: the square brackets tell the configuration binder to preserve the key containing `/`, while the quotes ensure YAML parses the key properly. The actual label key in Kubernetes remains `discovery.example.com/enabled`, without brackets. Thus, the Service manifest in section 1 uses the raw label name, while the `service-labels` example uses bracketed key syntax. Quoting a key containing `/` without brackets can strip characters during map binding and cause the condition to fail to match.
 
-`discovery.example.com/enabled` là quy ước minh họa do hệ thống tự đặt. Spring Cloud Kubernetes không yêu cầu key cụ thể này. Trong môi trường thật, nhóm vận hành nên chọn prefix thuộc phạm vi quản lý của mình và dùng thống nhất giữa manifest và cấu hình ứng dụng.
+`discovery.example.com/enabled` is an illustrative convention chosen for the system. Spring Cloud Kubernetes does not require this specific key. In a real environment, the operations team should choose a prefix under its own domain and use it consistently across manifests and application configuration.
 
-### 3.2. Nhiều label: mọi cặp đều phải khớp
+### 3.2. Multiple labels: every pair must match
 
 ```yaml
 spring:
@@ -117,32 +117,32 @@ spring:
           "[discovery.example.com/enabled]": "true"
 ```
 
-Cấu hình trên tương đương điều kiện:
+This configuration corresponds to the condition:
 
 ```text
 part-of == "commerce" AND enabled == "true"
 ```
 
-Một Service có thêm các label khác vẫn được chấp nhận. Bộ lọc yêu cầu các cặp đã chỉ định tồn tại và khớp giá trị, không yêu cầu toàn bộ map label phải giống hệt map cấu hình.
+A Service carrying additional labels is still accepted. The filter requires the specified pairs to exist and match their values, not that the entire label map be identical to the configuration map.
 
-| `part-of` trên Service | `enabled` trên Service | Kết quả bộ lọc label |
+| `part-of` on Service | `enabled` on Service | Label filter result |
 | --- | --- | --- |
-| `commerce` | `true` | Chấp nhận |
-| `commerce` | `false` | Loại |
-| `analytics` | `true` | Loại |
-| `commerce` | Không có key | Loại |
-| Không có key | `true` | Loại |
+| `commerce` | `true` | Accepted |
+| `commerce` | `false` | Excluded |
+| `analytics` | `true` | Excluded |
+| `commerce` | Missing key | Excluded |
+| Missing key | `true` | Excluded |
 
-Các key rút gọn trong bảng lần lượt là `app.kubernetes.io/part-of` và `discovery.example.com/enabled`.
+The shortened keys in the table refer to `app.kubernetes.io/part-of` and `discovery.example.com/enabled`, respectively.
 
-### 3.3. Không đặt cú pháp selector tùy ý vào map label
+### 3.3. Do not put arbitrary selector syntax into the label map
 
-`service-labels` là map key–value để diễn đạt yêu cầu khớp label. Không dùng nó như nơi chứa nguyên văn biểu thức Kubernetes label selector.
+`service-labels` is a key–value map for expressing exact label-match requirements. Do not treat it as a literal container for Kubernetes label selector expressions.
 
-Ví dụ sau không diễn đạt phép OR:
+The following example does not express an OR operation:
 
 ```yaml
-# Không dùng để biểu diễn tier là api hoặc worker.
+# Do not use this to express tier as api or worker.
 spring:
   cloud:
     kubernetes:
@@ -151,17 +151,17 @@ spring:
           tier: "api,worker"
 ```
 
-Chuỗi `api,worker` không được hiểu thành hai giá trị lựa chọn. Tương tự, không đặt `in (...)`, `notin (...)`, `!=` hoặc chuỗi regex vào giá trị map rồi kỳ vọng hệ thống diễn giải thành toán tử.
+The string `api,worker` is not interpreted as two alternative values. Similarly, do not place `in (...)`, `notin (...)`, `!=`, or regex strings into map values expecting the system to interpret them as operators.
 
-Nếu cần OR, điều kiện thiếu key hoặc kết hợp tên Service với label, dùng biểu thức được hỗ trợ qua thuộc tính `filter`. Cú pháp selector của `kubectl` ở phần thực hành là một giao diện khác, không phải bằng chứng rằng `service-labels` nhận toàn bộ cú pháp đó.
+If you need OR logic, missing-key checks, or combinations of Service name and labels, use a supported expression via the `filter` property. The `kubectl` selector syntax shown in the lab section is a different interface, not proof that `service-labels` accepts that entire syntax.
 
-## 4. Lọc bằng biểu thức SpEL
+## 4. Filtering with SpEL expressions
 
-### 4.1. Ngữ cảnh đánh giá và kiểu kết quả
+### 4.1. Evaluation context and return type
 
-Thuộc tính `spring.cloud.kubernetes.discovery.filter` nhận biểu thức SpEL. Trong ngữ cảnh lọc Service, `#root` đại diện cho đối tượng Kubernetes Service mà implementation đang đánh giá.
+The `spring.cloud.kubernetes.discovery.filter` property takes a SpEL expression. In the Service-filtering context, `#root` represents the Kubernetes Service object being evaluated by the implementation.
 
-Những ví dụ trong bài truy cập các thuộc tính metadata cơ bản:
+The examples in this lesson access basic metadata properties:
 
 ```text
 #root.metadata.name
@@ -169,15 +169,15 @@ Những ví dụ trong bài truy cập các thuộc tính metadata cơ bản:
 #root.metadata.labels['tier']
 ```
 
-Đối tượng gốc là Service của Kubernetes client đang được implementation sử dụng, không phải `ServiceInstance` của Spring Cloud. Vì thế, không viết biểu thức dựa trên giả định có `#root.host`, `#root.port` hoặc `#root.isSecure()` trong ngữ cảnh này.
+The root object is the Kubernetes client's Service model used by the implementation, not Spring Cloud's `ServiceInstance`. Therefore, do not write expressions assuming `#root.host`, `#root.port`, or `#root.isSecure()` exist in this context.
 
-Biểu thức phải biểu đạt một điều kiện trả về boolean. Với implementation dựa trên client Kubernetes khác nhau, các chi tiết của kiểu đối tượng gốc có thể khác nhau. Ưu tiên các thuộc tính metadata rõ ràng, đồng thời đối chiếu hỗ trợ với phiên bản dependency đã chọn khi áp dụng vào dự án.
+The expression must evaluate to a boolean condition. Across implementations using different Kubernetes clients, details of the root object type may vary. Prefer clear metadata properties and verify support against your chosen dependency version when applying to a project.
 
-Đừng đưa một chuỗi JSONPath, JSON Patch, CEL hoặc lệnh shell vào `filter`. Đây cũng không phải nơi gửi nguyên văn Kubernetes label selector. Một regex đứng riêng không tự trở thành biểu thức lọc Service; cần dùng nó cùng toán tử như `matches`.
+Do not pass a JSONPath, JSON Patch, CEL, or shell command string into `filter`. Nor is this the place for a literal Kubernetes label selector. A standalone regex does not become a Service filter expression on its own; pair it with an operator such as `matches`.
 
-### 4.2. Lọc tên bằng regex
+### 4.2. Filtering names with regex
 
-Ví dụ chỉ nhận các Service có tên kết thúc bằng `-api`:
+Example accepting only Services whose name ends with `-api`:
 
 ```yaml
 spring:
@@ -187,17 +187,17 @@ spring:
         filter: "#root.metadata.name matches '^.+-api$'"
 ```
 
-Trong biểu thức này:
+In this expression:
 
-- `#root.metadata.name` lấy tên Service.
-- `matches` là toán tử so khớp regex của SpEL.
-- `'^.+-api$'` yêu cầu có phần tên phía trước và kết thúc bằng `-api`.
+- `#root.metadata.name` reads the Service name.
+- `matches` is SpEL's regex matching operator.
+- `'^.+-api$'` requires a preceding name portion and an `-api` suffix.
 
-`catalog-api` và `checkout-api` khớp; `catalog-worker` và `api` không khớp. Hậu tố `-api` chỉ là quy ước đặt tên, không chứng minh Service thực sự cung cấp HTTP API hoặc đang khỏe mạnh.
+`catalog-api` and `checkout-api` match; `catalog-worker` and `api` do not. The `-api` suffix is only a naming convention; it does not prove the Service actually serves an HTTP API or is healthy.
 
-Dấu `#` có ý nghĩa chú thích trong YAML ở các ngữ cảnh không được quote. Vì vậy, luôn đặt biểu thức trong dấu nháy hoặc dùng block scalar. Các ví dụ dùng dấu nháy kép bao toàn biểu thức, còn chuỗi bên trong SpEL dùng dấu nháy đơn để dễ đọc.
+`#` starts a comment in YAML in unquoted contexts. Always wrap the expression in quotes or use a block scalar. The examples wrap the whole expression in double quotes, while strings inside SpEL use single quotes for readability.
 
-### 4.3. Lọc giá trị label bằng điều kiện an toàn khi thiếu metadata label
+### 4.3. Filtering label values safely when label metadata is absent
 
 ```yaml
 spring:
@@ -209,21 +209,21 @@ spring:
           and #root.metadata.labels['tier'] == 'api'
 ```
 
-`>-` là cách viết YAML nhiều dòng rồi gộp thành một chuỗi. Dòng bắt đầu bằng `#root` trong block này là nội dung biểu thức, không phải chú thích YAML.
+`>-` is YAML's folded block scalar style that joins multiple lines into a single string. The line starting with `#root` inside this block is part of the expression, not a YAML comment.
 
-Điều kiện đầu kiểm tra map label tồn tại. Toán tử `and` đánh giá ngắn mạch: khi vế trái sai, vế phải không cần được đánh giá. Nhờ đó, việc đọc key trong một map null được tránh. Với map tồn tại nhưng thiếu key `tier`, phép lấy giá trị cho key trả về null và so sánh với `'api'` không khớp.
+The first check ensures the label map exists. The `and` operator short-circuits: when the left-hand side is false, the right-hand side is not evaluated. This prevents indexing into a null map. When the map exists but lacks the `tier` key, looking up the key returns null, and comparing with `'api'` does not match.
 
-Có thể đọc label chứa dấu chấm hoặc dấu gạch chéo bằng cú pháp map:
+Labels containing dots or slashes can be read with map syntax:
 
 ```text
 #root.metadata.labels['app.kubernetes.io/part-of'] == 'commerce'
 ```
 
-Không đổi đoạn trong ngoặc vuông thành một chuỗi truy cập thuộc tính như `labels.app.kubernetes.io/part-of`; đó không còn là cách đọc nguyên một key label.
+Do not turn the bracketed lookup into property-access chaining such as `labels.app.kubernetes.io/part-of`; that no longer reads a single label key verbatim.
 
-### 4.4. OR và nhóm điều kiện
+### 4.4. OR and grouping conditions
 
-Giả sử muốn nhận Service có `tier` là `api` hoặc `worker`:
+Suppose you want to accept Services whose `tier` is `api` or `worker`:
 
 ```yaml
 spring:
@@ -236,15 +236,15 @@ spring:
           or #root.metadata.labels['tier'] == 'worker')
 ```
 
-Dấu ngoặc làm rõ hai giá trị thay thế thuộc cùng một nhóm. Nếu kết hợp thêm điều kiện về tên, tiếp tục dùng dấu ngoặc để tránh người đọc phải suy đoán độ ưu tiên toán tử.
+Parentheses clarify that the two alternatives belong to the same group. If combining with an additional name condition, continue using parentheses so readers do not have to guess operator precedence.
 
-Các điều kiện đơn giản, dễ giải thích và có thể dự đoán bằng bảng dữ liệu thường thích hợp hơn biểu thức dài. Chỉ dùng khả năng truy cập dữ liệu và toán tử mà phiên bản đang triển khai hỗ trợ; không giả định có bean tùy ý, hàm tùy biến hoặc toàn bộ năng lực của một ngữ cảnh SpEL khác.
+Simple, explainable conditions that can be predicted with a truth table are generally preferable to long expressions. Rely only on data accessors and operators supported by the deployed version; do not assume arbitrary beans, custom functions, or the full capabilities of a different SpEL context.
 
-Giữ biểu thức trong cấu hình do nhóm triển khai quản lý. Không ghép dữ liệu từ request người dùng thành một biểu thức để đánh giá.
+Keep expressions in configuration managed by the deployment team. Never assemble expressions from user request input for evaluation.
 
-## 5. Kết hợp label và biểu thức trong một cấu hình
+## 5. Combining labels and expressions in one configuration
 
-Ứng dụng `storefront` chỉ cần khám phá API thuộc hệ thống thương mại, đã được công bố cho khám phá và có hậu tố `-api`:
+The `storefront` application only needs to discover APIs belonging to the commerce system, published for discovery, and ending with `-api`:
 
 ```yaml
 spring:
@@ -259,28 +259,28 @@ spring:
         filter: "#root.metadata.name matches '^.+-api$'"
 ```
 
-Bộ lọc label xác định nhóm nghiệp vụ và trạng thái công bố. Biểu thức bổ sung điều kiện về tên. Service phải thỏa cả hai, không phải chỉ cần thỏa một trong hai.
+The label filter specifies the business group and publication status. The expression adds the name requirement. A Service must satisfy both, not just one or the other.
 
-Giả sử tất cả Service sau cùng nằm trong namespace đang được khám phá và DiscoveryClient có đủ quyền đọc:
+Assuming all the following Services reside in the discovered namespace and DiscoveryClient has sufficient read permissions:
 
-| Tên Service | `part-of` | `enabled` | Khớp label | Khớp tên | Được chấp nhận |
+| Service Name | `part-of` | `enabled` | Labels match | Name matches | Accepted |
 | --- | --- | --- | --- | --- | --- |
-| `catalog-api` | `commerce` | `true` | Có | Có | Có |
-| `checkout-api` | `commerce` | `true` | Có | Có | Có |
-| `catalog-worker` | `commerce` | `true` | Có | Không | Không |
-| `payment-api` | `commerce` | `false` | Không | Có | Không |
-| `metrics-api` | `observability` | `true` | Không | Có | Không |
-| `legacy-api` | `commerce` | Thiếu key | Không | Có | Không |
+| `catalog-api` | `commerce` | `true` | Yes | Yes | Yes |
+| `checkout-api` | `commerce` | `true` | Yes | Yes | Yes |
+| `catalog-worker` | `commerce` | `true` | Yes | No | No |
+| `payment-api` | `commerce` | `false` | No | Yes | No |
+| `metrics-api` | `observability` | `true` | No | Yes | No |
+| `legacy-api` | `commerce` | Missing key | No | Yes | No |
 
-Bảng dùng tên key rút gọn như phần trước. Chỉ `catalog-api` và `checkout-api` thỏa toàn bộ điều kiện. Việc chúng xuất hiện trong kết quả liệt kê không bảo đảm mỗi Service đều có instance sử dụng được ở thời điểm gọi.
+The table uses the shortened key names from earlier. Only `catalog-api` and `checkout-api` satisfy every condition. Appearing in the listing does not guarantee each Service has usable instances at call time.
 
-Nếu chỉ bật biểu thức `name matches ...`, `metrics-api` cũng có thể khớp tên. Nếu chỉ bật bộ lọc label, `catalog-worker` có thể được chấp nhận. Điều kiện kết hợp cần được thiết kế từ yêu cầu nghiệp vụ thay vì thêm dần mà không biết mỗi điều kiện loại đối tượng nào.
+If only `name matches ...` were enabled, `metrics-api` would also match by name. If only the label filter were enabled, `catalog-worker` would be accepted. Combined conditions should be designed from business requirements rather than piled on incrementally without knowing what each condition excludes.
 
-## 6. Kiểm tra bằng Kubernetes API và DiscoveryClient
+## 6. Verifying with the Kubernetes API and DiscoveryClient
 
-### 6.1. Quan sát dữ liệu Service trước
+### 6.1. Inspect Service data first
 
-Các lệnh sau là ví dụ để thực hành trong cluster của bạn:
+The following commands are examples to practice in your cluster:
 
 ```bash
 kubectl -n commerce get services --show-labels
@@ -291,15 +291,15 @@ kubectl -n commerce get services \
 kubectl -n commerce get service catalog-api -o yaml
 ```
 
-Dấu phẩy trong selector của lệnh `kubectl` thể hiện quan hệ AND giữa hai yêu cầu label. Lệnh này giúp kiểm tra phần điều kiện label trên dữ liệu thực tế; nó không chạy biểu thức SpEL của Spring.
+The comma in the `kubectl` selector expresses an AND relationship between the two label requirements. This command helps verify the label condition against live data; it does not evaluate Spring's SpEL expression.
 
-Cú pháp xuống dòng bằng `\` trong ví dụ dành cho shell kiểu Bash. Khi dùng PowerShell hoặc terminal khác, có thể viết mỗi lệnh trên một dòng để tránh khác biệt ký tự nối dòng.
+Line continuation with `\` in the example is for Bash-style shells. When using PowerShell or another terminal, you can write each command on one line to avoid line-continuation differences.
 
-Nếu `kubectl` thấy Service nhưng ứng dụng không thấy, chưa thể kết luận bộ lọc sai: tài khoản của người chạy `kubectl` có thể khác ServiceAccount của Pod. Kiểm tra đúng namespace và quyền truy cập được cấp cho ứng dụng.
+If `kubectl` sees the Service while the application does not, do not jump to the conclusion that the filter is wrong: the account running `kubectl` may differ from the Pod's ServiceAccount. Verify the exact namespace and permissions granted to the application.
 
-### 6.2. Đọc kết quả thực tế của DiscoveryClient
+### 6.2. Reading live output from DiscoveryClient
 
-Trong môi trường phát triển, thêm một probe nhỏ vào ứng dụng đã có Kubernetes DiscoveryClient được cấu hình:
+In a development environment, add a small probe to an application that already has Kubernetes DiscoveryClient configured:
 
 ```java
 import java.util.List;
@@ -333,39 +333,39 @@ public class DiscoveryProbeConfiguration {
 }
 ```
 
-Probe minh họa hai quan sát khác nhau:
+The probe demonstrates two distinct observations:
 
-1. `getServices()` cho biết những service ID mà client liệt kê.
-2. `getInstances("catalog-api")` cho biết các instance client trả về cho một service ID cụ thể.
+1. `getServices()` shows which service IDs the client lists.
+2. `getInstances("catalog-api")` shows the instances the client returns for a specific service ID.
 
-Probe này chỉ in trạng thái tại thời điểm ứng dụng chạy đoạn khởi tạo. Nó không theo dõi thay đổi liên tục và không gửi HTTP request tới các instance. Không in toàn bộ metadata hoặc Secret chỉ để kiểm tra một điều kiện lọc.
+This probe only prints the state at the moment the application runs startup initialization. It does not continuously watch changes and does not send HTTP requests to instances. Do not print full metadata or Secrets just to verify a filter condition.
 
-Trong ứng dụng có nhiều DiscoveryClient hoặc CompositeDiscoveryClient, xác định bean nào đang phục vụ lời gọi. Nếu một client khác vẫn trả về service ID cùng tên, kết quả tổng hợp có thể gây hiểu nhầm về hiệu lực bộ lọc Kubernetes.
+In an application with multiple DiscoveryClients or a CompositeDiscoveryClient, check which bean is serving the call. If another client still returns a service ID with the same name, the aggregated output can mislead you about whether the Kubernetes filter is taking effect.
 
-### 6.3. Kiểm tra cả hành vi liệt kê và tra cứu trực tiếp
+### 6.3. Check both listing and direct lookup behavior
 
-Không dùng bộ lọc như lời hứa rằng mọi API khám phá hoặc mọi implementation đều xử lý tên bị loại giống nhau. Với phiên bản và đường đi thực tế của dự án, kiểm tra tối thiểu:
+Do not treat a filter as a promise that every discovery API or every implementation handles excluded names identically. For your project's version and actual call path, check at minimum:
 
-| Quan sát | Điều cần xác nhận |
+| Observation | What to confirm |
 | --- | --- |
-| `getServices()` | Các tên được liệt kê có đúng tập dự kiến không? |
-| `getInstances("catalog-api")` | Service được chấp nhận có instance đúng host và port không? |
-| `getInstances("catalog-worker")` | Tra cứu trực tiếp một tên bị loại có hành vi gì trong implementation đang dùng? |
-| Lời gọi qua LoadBalancer | Đường gọi thực tế có dùng đúng DiscoveryClient và chính sách dự kiến không? |
+| `getServices()` | Do the listed names match the expected set? |
+| `getInstances("catalog-api")` | Does an accepted Service have instances with the right host and port? |
+| `getInstances("catalog-worker")` | How does the active implementation behave on a direct lookup of an excluded name? |
+| Calls via LoadBalancer | Does the actual call path use the intended DiscoveryClient and policy? |
 
-Phạm vi áp dụng bộ lọc trên đường liệt kê, cache và tra cứu tên cụ thể cần được kiểm tra ở implementation đang dùng. Kết quả rỗng từ `getInstances()` còn có thể do không có endpoint phù hợp hoặc điều kiện readiness; không quy mọi kết quả rỗng cho SpEL.
+How broadly filters apply across listing, caching, and specific-name lookups should be verified in the active implementation. Empty results from `getInstances()` can also come from missing endpoints or readiness conditions; do not attribute every empty result to SpEL.
 
-Nếu yêu cầu là ngăn một workload truy cập một dịch vụ, phải có chính sách truy cập phù hợp. Việc tên Service không xuất hiện trong `getServices()` không chặn một ứng dụng gọi trực tiếp địa chỉ DNS của Service.
+If the goal is to prevent a workload from accessing a service, appropriate access controls are required. Omitting a Service name from `getServices()` does not stop an application from calling the Service's DNS address directly.
 
-## 7. RBAC, namespace và vòng đời cập nhật
+## 7. RBAC, namespaces, and update lifecycle
 
-### 7.1. Bộ lọc không cấp quyền đọc tài nguyên
+### 7.1. Filters do not grant resource read permissions
 
-DiscoveryClient cần quyền Kubernetes API phù hợp với implementation và tính năng được bật. Việc đọc Service, Endpoints hoặc EndpointSlice có thể đòi hỏi các tài nguyên và thao tác khác nhau. Cấu hình lọc không thay thế Role, ClusterRole hoặc RoleBinding.
+DiscoveryClient needs Kubernetes API permissions matching the implementation and enabled features. Reading Services, Endpoints, or EndpointSlices may require different resources and verbs. Filter configuration does not replace a Role, ClusterRole, or RoleBinding.
 
-Kubernetes RBAC thông thường không phải cơ chế cấp quyền đọc dựa trên việc Service có một label cụ thể. Nếu ServiceAccount có quyền liệt kê Service trong namespace, thêm bộ lọc label ở ứng dụng không tự làm quyền đó hẹp hơn. Phân biệt rõ phạm vi dữ liệu ứng dụng chọn dùng với quyền dữ liệu mà API server cấp.
+Standard Kubernetes RBAC is not a mechanism for granting read access based on whether a Service carries a particular label. If a ServiceAccount can list Services in a namespace, adding a label filter in the application does not narrow that API permission. Keep a clear distinction between the subset of data the application chooses to consume and the data permissions granted by the API server.
 
-Nếu cần xác minh quyền, người có quyền impersonation phù hợp có thể kiểm tra:
+To verify permissions, someone with appropriate impersonation rights can run:
 
 ```bash
 kubectl auth can-i list services \
@@ -373,97 +373,97 @@ kubectl auth can-i list services \
   -n commerce
 ```
 
-Đây chỉ là ví dụ kiểm tra quyền `list` đối với Service. Tài khoản `storefront`, namespace và các tài nguyên cần kiểm tra phải khớp triển khai thật; kết quả này không chứng minh toàn bộ cơ chế khám phá đã được cấp đủ quyền.
+This is only an example checking `list` permission for Services. The `storefront` account, namespace, and resources checked must match your actual deployment; this result does not prove the entire discovery mechanism has sufficient permissions.
 
-### 7.2. Thay label của Service và thay biểu thức là hai loại thay đổi
+### 7.2. Changing Service labels and changing expressions are two kinds of changes
 
-- **Thay label trên Service:** dữ liệu tài nguyên Kubernetes thay đổi. Thời điểm DiscoveryClient phản ánh phụ thuộc cơ chế watch, informer, cache hoặc lần truy vấn tiếp theo của implementation.
-- **Thay cấu hình `service-labels` hoặc `filter`:** cấu hình ứng dụng thay đổi. Việc chỉnh nguồn ConfigMap không tự bảo đảm bean DiscoveryClient đang chạy sẽ nhận điều kiện mới.
+- **Changing labels on a Service:** Kubernetes resource data changes. When DiscoveryClient reflects it depends on the implementation's watch, informer, cache, or next query cycle.
+- **Changing `service-labels` or `filter` configuration:** application configuration changes. Editing a source ConfigMap does not guarantee the running DiscoveryClient bean picks up the new condition.
 
-Với cấu hình ứng dụng, cách dễ dự đoán trong bài thực hành là cập nhật cấu hình rồi rollout ứng dụng theo quy trình triển khai hiện có. Nếu dự án sử dụng refresh cấu hình, cần xác minh chính thuộc tính và bean liên quan hỗ trợ vòng đời đó. Configuration Watcher có thể tham gia thông báo thay đổi cấu hình khi được thiết lập phù hợp, nhưng không nên suy ra rằng nó tự tái tạo mọi thành phần khám phá.
+For application configuration, the most predictable practice in labs is to update configuration and roll out the application through the existing deployment workflow. If the project uses configuration refresh, verify that the specific properties and beans involved support that lifecycle. Configuration Watcher can help notify configuration changes when set up appropriately, but do not assume it automatically recreates all discovery components.
 
-Ngoài cache của lớp khám phá, luồng dùng Spring Cloud LoadBalancer cũng có thể có cache riêng. Vì vậy, không kỳ vọng mọi lời gọi chuyển đích ngay lập tức sau một lần chỉnh label. Quan sát cả kết quả khám phá lẫn đường gọi thực tế và thời gian hội tụ của hệ thống.
+In addition to the discovery layer's cache, paths using Spring Cloud LoadBalancer may maintain their own cache. Therefore, do not expect every call to shift targets immediately after a label edit. Observe both discovery output and live call paths along with the system's convergence time.
 
-## 8. Chẩn đoán lỗi theo dấu hiệu
+## 8. Diagnosing errors by symptom
 
-| Dấu hiệu | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 | --- | --- | --- |
-| Service mong muốn không được liệt kê | Label đặt trên Pod, thiếu label trên Service hoặc giá trị không khớp | Đọc `Service.metadata.labels` và so sánh từng key–value. |
-| Tất cả Service biến mất | Nhiều label tạo điều kiện AND quá chặt, sai namespace hoặc thiếu quyền đọc | Kiểm tra phạm vi và quyền trước, sau đó đối chiếu từng điều kiện. |
-| Điều kiện OR không hoạt động | Đặt chuỗi `api,worker` trong map `service-labels` | Dùng SpEL với hai phép so sánh nối bằng `or`. |
-| Biểu thức gây lỗi khi gặp Service không có label | Truy cập map null hoặc giả định key luôn tồn tại | Thêm điều kiện kiểm tra null và làm rõ chính sách cho key bị thiếu. |
-| Ứng dụng báo lỗi parse hoặc evaluate expression | Sai dấu nháy, sai cú pháp SpEL, truy cập thuộc tính không tồn tại hoặc kết quả không phải boolean | Rút biểu thức về phép so sánh đơn giản, kiểm tra lỗi gốc và kiểu Service. |
-| Đổi ConfigMap nhưng điều kiện lọc chưa đổi | Cấu hình chưa được nạp lại hoặc bean không được tạo lại | Xác minh cơ chế cập nhật; rollout theo quy trình khi cần. |
-| `getServices()` đúng nhưng gọi vẫn thất bại | Không có endpoint sẵn sàng, sai port, lỗi mạng hoặc cache chưa hội tụ | Kiểm tra instance, readiness, cổng và đường gọi. |
-| Một tên bị loại vẫn xuất hiện | Có client khác trong kết quả tổng hợp hoặc cấu hình đặt sai thành phần | Xác định DiscoveryClient và môi trường cấu hình đang có hiệu lực. |
+| Desired Service is not listed | Label placed on Pod, label missing on Service, or mismatched value | Inspect `Service.metadata.labels` and compare each key–value pair. |
+| All Services disappear | Multiple labels form an overly strict AND condition, wrong namespace, or missing read permissions | Verify scope and permissions first, then evaluate each condition one by one. |
+| OR condition does not work | Put string `api,worker` in the `service-labels` map | Use SpEL with two comparisons joined by `or`. |
+| Expression throws errors on Services without labels | Accessing a null map or assuming the key always exists | Add a null check and clarify policy for missing keys. |
+| Application logs expression parse or evaluation errors | Bad quotes, invalid SpEL syntax, nonexistent property access, or non-boolean result | Simplify the expression to a basic comparison, inspect the root error and Service type. |
+| ConfigMap changed but filter condition did not | Configuration has not been reloaded or bean was not recreated | Verify the refresh mechanism; roll out through standard workflow if needed. |
+| `getServices()` looks right but calls fail | No ready endpoints, wrong port, network issue, or cache not converged | Check instances, readiness, ports, and network path. |
+| An excluded name still appears | Another client in aggregated results or config applied to the wrong component | Identify which DiscoveryClient and configuration environment are active. |
 
-Một biểu thức hợp lệ trả về `false` chỉ có nghĩa Service không thỏa điều kiện. Biểu thức không hợp lệ hoặc gây lỗi đánh giá là lỗi cấu hình cần xử lý; không thiết kế hệ thống dựa vào giả định rằng mọi lỗi biểu thức đều được âm thầm chuyển thành `false`.
+A valid expression returning `false` simply means the Service did not satisfy the condition. An invalid expression or one that fails evaluation is a configuration bug to fix; never design a system assuming all expression errors are silently coerced to `false`.
 
-Khi điều tra, bắt đầu với một Service cụ thể và một điều kiện đơn giản. Sau khi xác nhận namespace, quyền đọc và dữ liệu metadata, mới ghép đủ điều kiện. Điều này giúp phân biệt lỗi phạm vi dữ liệu với lỗi cú pháp hoặc logic của biểu thức.
+When investigating, start with a single concrete Service and a single simple condition. Only after confirming namespace, read permissions, and metadata values should you combine full conditions. This separates data-scope problems from expression syntax or logic bugs.
 
-## 9. Quy ước thiết kế bộ lọc dễ vận hành
+## 9. Conventions for maintainable filter design
 
-### 9.1. Dùng label cho ý nghĩa nghiệp vụ ổn định
+### 9.1. Use labels for stable business meaning
 
-Các label như `app.kubernetes.io/part-of` hoặc một key công bố nội bộ giúp thể hiện ý định rõ hơn việc suy luận mọi thứ từ tên Service. Nhóm triển khai phải bảo đảm các Service mới được gắn label theo quy ước; nếu không, chính sách yêu cầu label sẽ chủ động loại các Service thiếu metadata.
+Labels such as `app.kubernetes.io/part-of` or an internal publication key express intent far more clearly than inferring everything from Service names. The deployment team must ensure new Services carry the agreed labels; otherwise, label-requiring policies will deliberately exclude Services missing that metadata.
 
-Lọc theo tên hữu ích khi có quy ước đặt tên ổn định, nhưng đổi tên Service có thể làm nó mất khỏi tập khám phá. Khi đổi quy ước, rà soát cả biểu thức và các nơi gọi service ID.
+Filtering by name works well when naming conventions are stable, though renaming a Service can drop it from the discovered set. When changing naming conventions, audit both expressions and service ID call sites.
 
-### 9.2. Giữ biểu thức nhỏ và có dữ liệu ví dụ
+### 9.2. Keep expressions small and backed by example data
 
-Với mỗi điều kiện, lưu trong tài liệu triển khai một ví dụ được nhận và một ví dụ bị loại. Khi thêm OR, ngoặc hoặc kiểm tra thiếu key, cập nhật bảng dự kiến trước khi rollout.
+For each condition, document one accepted example and one excluded example in deployment notes. Whenever adding OR clauses, parentheses, or missing-key checks, update the expected truth table before rollout.
 
-Nếu một biểu thức dài đang mô phỏng danh mục nhóm dịch vụ phức tạp, cân nhắc chuẩn hóa label để có thể diễn đạt phần lớn yêu cầu bằng các cặp key–value. Cách này giảm phụ thuộc vào chi tiết cấu trúc đối tượng của Kubernetes client.
+If a long expression is mimicking a complex service-group catalog, consider standardizing labels so most requirements can be expressed as key–value pairs. This reduces coupling to internal Kubernetes client object structures.
 
-### 9.3. Dùng đúng công cụ cho từng yêu cầu
+### 9.3. Use the right tool for each requirement
 
-| Yêu cầu | Thành phần phù hợp |
+| Requirement | Appropriate component |
 | --- | --- |
-| Chỉ khám phá nhóm Service liên quan | Bộ lọc label và SpEL của DiscoveryClient |
-| Chọn Pod đích phía sau Service | `Service.spec.selector` và endpoint do Kubernetes quản lý |
-| Chọn instance cho lời gọi của ứng dụng | Spring Cloud LoadBalancer với nguồn instance phù hợp |
-| Giới hạn quyền đọc Kubernetes API | RBAC theo tài nguyên và phạm vi cần thiết |
-| Kiểm soát lưu lượng giữa workload | NetworkPolicy khi hạ tầng mạng hỗ trợ, cùng các cơ chế xác thực và phân quyền cần thiết |
-| Phát hiện và xử lý thay đổi cấu hình | Cơ chế cấu hình, rollout hoặc refresh đã được dự án xác minh |
+| Discover only relevant Services | DiscoveryClient label and SpEL filters |
+| Select target Pods behind a Service | `Service.spec.selector` and Kubernetes-managed endpoints |
+| Select an instance for an application call | Spring Cloud LoadBalancer with an appropriate instance supplier |
+| Restrict Kubernetes API read permissions | RBAC scoped to necessary resources and namespaces |
+| Control traffic between workloads | NetworkPolicy where supported, plus required authentication and authorization |
+| Detect and apply configuration changes | Configuration, rollout, or refresh mechanism verified by the project |
 
-Bộ lọc chỉ cần thiết khi ứng dụng thực sự dùng khám phá qua Kubernetes API và cần thu hẹp tập dữ liệu. Một ứng dụng chỉ gọi tên DNS Service cố định có thể không cần bật DiscoveryClient, LoadBalancer hay Configuration Watcher cho yêu cầu đó.
+Filters are only needed when an application genuinely uses Kubernetes API discovery and needs to narrow the dataset. An application that only calls a fixed Service DNS name may not need DiscoveryClient, LoadBalancer, or Configuration Watcher enabled for that requirement.
 
-## 10. Bài thực hành tổng hợp
+## 10. End-to-end lab exercise
 
-Thực hành trong namespace thử nghiệm với ứng dụng đã cấu hình Kubernetes DiscoveryClient và quyền đọc cần thiết. Các bước dưới đây là nội dung hướng dẫn cho người học, không phải kết quả chạy trên một cluster cụ thể.
+Practice in a test namespace with an application that already has Kubernetes DiscoveryClient configured and the required read permissions. The steps below are guidance for learners, not live output from a specific cluster.
 
-1. Tạo hoặc chọn ba Service thử nghiệm: `catalog-api`, `checkout-api` và `catalog-worker`. Mỗi Service có selector và cổng phù hợp với workload thử nghiệm của bạn.
-2. Gắn trên cả ba Service hai label: `app.kubernetes.io/part-of=commerce` và `discovery.example.com/enabled=true`.
-3. Áp dụng cấu hình kết hợp ở mục 5 rồi triển khai lại ứng dụng gọi.
-4. Chạy probe DiscoveryClient. Với phần liệt kê qua bộ lọc, tập dự kiến gồm `catalog-api` và `checkout-api`; `catalog-worker` bị loại bởi tên.
-5. Đổi `discovery.example.com/enabled` của `checkout-api` thành `false`. Quan sát thời điểm thay đổi dữ liệu được phản ánh; sau khi hệ thống hội tụ, Service này không còn thỏa bộ lọc label.
-6. Đặt lại label thành `true`, sau đó xóa key này khỏi `checkout-api`. Kiểm tra rằng thiếu key cũng không thỏa yêu cầu label.
-7. Trong cấu hình thử nghiệm riêng, thay điều kiện hậu tố bằng biểu thức OR theo `tier` ở mục 4.4; gắn label tương ứng rồi xác minh hai nhánh OR và trường hợp thiếu `tier`.
-8. Kiểm tra riêng việc gọi `getInstances()` bằng tên bị loại và lời gọi qua LoadBalancer nếu ứng dụng dùng nó. Ghi nhận hành vi của phiên bản đang triển khai.
-9. Khôi phục cấu hình và label của môi trường thử nghiệm theo quy trình của nhóm.
+1. Create or select three test Services: `catalog-api`, `checkout-api`, and `catalog-worker`. Each Service has selectors and ports matching your test workloads.
+2. Apply two labels to all three Services: `app.kubernetes.io/part-of=commerce` and `discovery.example.com/enabled=true`.
+3. Apply the combined configuration from section 5 and redeploy the calling application.
+4. Run the DiscoveryClient probe. For filtered listing, the expected set consists of `catalog-api` and `checkout-api`; `catalog-worker` is excluded by name.
+5. Change `discovery.example.com/enabled` on `checkout-api` to `false`. Observe when the data change is reflected; once the system converges, this Service no longer satisfies the label filter.
+6. Reset the label to `true`, then remove this key from `checkout-api`. Verify that a missing key also fails the label requirement.
+7. In a separate test configuration, replace the suffix condition with the `tier` OR expression from section 4.4; apply matching labels and verify both OR branches as well as a missing `tier` case.
+8. Separately verify calling `getInstances()` with an excluded name and calls through LoadBalancer if your application uses it. Record the behavior of the deployed version.
+9. Restore the test environment's configuration and labels according to your team's procedure.
 
-Khi ghi kết quả, tách bốn loại quan sát: dữ liệu Service, cấu hình ứng dụng đang có hiệu lực, danh sách service ID và danh sách instance. Một kết quả HTTP thành công hoặc thất bại duy nhất không đủ chứng minh toàn bộ chính sách lọc đúng.
+When recording results, separate four observations: Service data, active application configuration, the service ID list, and the instance list. A single passing or failing HTTP call is not enough to prove the entire filtering policy is correct.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge check
 
-**Vì sao Service không được khám phá dù Pod có label yêu cầu?**
+**Why is a Service not discovered even though the Pod has the required label?**
 
-Bộ lọc xét label của Service. Label Pod chỉ tham gia chọn Pod khi selector của Service sử dụng nó; label không tự sao chép giữa hai loại tài nguyên.
+The filter evaluates labels on the Service. Pod labels only participate in selecting Pods when the Service's selector matches them; labels are not automatically copied between the two resource types.
 
-**Hai key trong `service-labels` có tạo phép OR không?**
+**Do two keys in `service-labels` form an OR condition?**
 
-Không. Các cặp key–value là các điều kiện đồng thời. Muốn có lựa chọn `tier=api` hoặc `tier=worker`, dùng biểu thức boolean hỗ trợ `or` và nhóm điều kiện rõ ràng.
+No. Key–value pairs act as simultaneous (AND) conditions. To choose `tier=api` or `tier=worker`, use a boolean expression supporting `or` with explicit grouping.
 
-**Vì sao biểu thức cần kiểm tra `metadata.labels != null`?**
+**Why does an expression need to check `metadata.labels != null`?**
 
-Service không nhất thiết có label. Kiểm tra null với `and` giúp tránh truy cập map không tồn tại, đồng thời nêu rõ rằng Service thiếu metadata yêu cầu sẽ bị loại.
+A Service does not necessarily have any labels. A null check combined with `and` prevents accessing a nonexistent map and clearly expresses that Services missing required metadata are excluded.
 
-**Ẩn tên Service khỏi kết quả khám phá có chặn gọi DNS trực tiếp không?**
+**Does hiding a Service name from discovery results block direct DNS calls?**
 
-Không. Bộ lọc khám phá không thay thế kiểm soát mạng, xác thực hoặc phân quyền. Cần kiểm tra cả đường tra cứu trực tiếp của client và đường gọi thực tế khi thiết kế hệ thống.
+No. Discovery filters do not replace network controls, authentication, or authorization. Verify both the client's direct lookup paths and actual call paths during system design.
 
-**Có cần Configuration Watcher để dùng bộ lọc không?**
+**Is Configuration Watcher required to use filters?**
 
-Không cần cho cấu hình lọc tĩnh. Chỉ bổ sung cơ chế theo dõi hoặc refresh khi có yêu cầu cập nhật lúc chạy và đã xác minh cách các thành phần liên quan nhận cấu hình mới.
+Not for static filter configuration. Only add watch or refresh mechanisms when runtime updates are required and you have verified how the relevant components pick up new configuration.
 
-Khi hoàn thành bài, bạn cần giải thích được vì sao từng Service được nhận hoặc bị loại bằng dữ liệu cụ thể: phạm vi khám phá, từng label bắt buộc và kết quả boolean của biểu thức. Đây là cơ sở để triển khai chính sách khám phá rõ ràng và chẩn đoán thay đổi khi ứng dụng chạy trên Kubernetes.
+By the end of this lesson, you should be able to explain why each Service is accepted or excluded using concrete facts: discovery scope, each required label, and the expression's boolean outcome. This forms the foundation for enforcing clear discovery policies and diagnosing changes when applications run on Kubernetes.

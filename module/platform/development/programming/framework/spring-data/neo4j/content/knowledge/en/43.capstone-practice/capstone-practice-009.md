@@ -1,18 +1,18 @@
-# Kiểm thử bằng Testcontainers và đo truy vấn bằng PROFILE
+# Testing with Testcontainers and Profiling Queries with PROFILE
 
-Một ứng dụng Spring Data Neo4j (SDN) có thể chạy đúng trên máy phát triển nhưng thất bại khi triển khai vì query Cypher, schema, phiên bản Neo4j, transaction hoặc cách ánh xạ graph khác với môi trường thật. Kiểm thử bằng database giả lập không phát hiện đầy đủ các lỗi này. Một bài capstone hoàn chỉnh cần khởi chạy Neo4j thật trong Testcontainers, chạy repository và mapping qua SDN, sau đó đo execution plan bằng `PROFILE` trên dữ liệu có quy mô đủ lớn.
+A Spring Data Neo4j (SDN) application can pass on a developer's machine and fail in deployment because Cypher queries, schema, Neo4j version, transactions, or graph mapping differ from a real environment. Testing against mocked databases misses many of these issues. A complete capstone must spin up a real Neo4j instance in Testcontainers, exercise repositories and mapping through SDN, and then measure execution plans with `PROFILE` on a sufficiently large dataset.
 
-Trong bài thực hành này, bạn xây dựng một lát cắt ứng dụng quản lý nhân viên và phòng ban. Mỗi `Person` làm việc tại một `Department` thông qua relationship `WORKS_IN`. Bạn sẽ kiểm thử custom repository query, xác minh relationship mapping, tạo dữ liệu thử nghiệm có kiểm soát, so sánh plan trước và sau khi tạo index, rồi ghi lại bằng chứng hiệu năng.
+In this lab, you build an employee-and-department management slice. Each `Person` works in a `Department` via a `WORKS_IN` relationship. You will test custom repository queries, verify relationship mapping, generate controlled test data, compare plans before and after index creation, and document performance evidence.
 
-Kết quả cần có là một bộ integration test chạy trên Neo4j container, một truy vấn có PROFILE đo được và một báo cáo ngắn giải thích vì sao plan thay đổi.
+The expected deliverables are an integration test suite running against a Neo4j container, a profiled query with measured metrics, and a short report explaining why the plan changed.
 
-## Kiến trúc capstone
+## Capstone Architecture
 
-Lát cắt nghiệp vụ gồm ba thành phần chính:
+The business slice consists of three main components:
 
-- `Person`: nhân viên, có mã nhân viên và email.
-- `Department`: phòng ban, có mã và tên.
-- `WORKS_IN`: relationship từ nhân viên tới phòng ban.
+- `Person`: employee, with an employee code and email.
+- `Department`: department, with a code and name.
+- `WORKS_IN`: relationship from employee to department.
 
 ~~~mermaid
 flowchart LR
@@ -21,23 +21,23 @@ flowchart LR
     S --> C["Neo4jClient"]
     R --> N["Neo4j Driver"]
     C --> N
-    N --> TC["Neo4j trong Testcontainers"]
+    N --> TC["Neo4j in Testcontainers"]
     TC --> G["Person - WORKS_IN - Department"]
     G --> P["Cypher PROFILE"]
 ~~~
 
-Bài thực hành sử dụng hai kiểu kiểm tra khác nhau:
+The lab uses two distinct verification approaches:
 
-| Kiểu kiểm tra | Công cụ | Mục đích |
+| Check type | Tool | Purpose |
 |---|---|---|
-| Integration test | `@DataNeo4jTest` + Testcontainers | Xác minh query, transaction, entity và relationship mapping trên Neo4j thật |
-| Query profiling | Cypher `PROFILE` qua Neo4j Browser hoặc Java Driver | Xem operator, số hàng thực tế, DB Hits và chi phí truy vấn |
+| Integration test | `@DataNeo4jTest` + Testcontainers | Verify queries, transactions, entities, and relationship mapping against real Neo4j |
+| Query profiling | Cypher `PROFILE` via Neo4j Browser or Java Driver | Inspect operators, actual row counts, DB Hits, and query cost |
 
-Testcontainers tạo một Neo4j DBMS dùng riêng cho test. Spring Boot kết nối tới Bolt endpoint động do container cung cấp. Khi test kết thúc, container được dừng và xóa theo lifecycle của JUnit.
+Testcontainers provisions a dedicated Neo4j DBMS for tests. Spring Boot connects to the dynamic Bolt endpoint exposed by the container. When tests finish, the container is stopped and removed according to the JUnit lifecycle.
 
-## Chuẩn bị dependency
+## Preparing Dependencies
 
-Ứng dụng cần dependency SDN ở phạm vi chính, thường được quản lý qua Spring Boot:
+The application needs SDN dependencies in main scope, typically managed by Spring Boot:
 
 ~~~xml
 <dependencyManagement>
@@ -75,15 +75,15 @@ Testcontainers tạo một Neo4j DBMS dùng riêng cho test. Spring Boot kết n
 </dependencies>
 ~~~
 
-Ví dụ dùng Testcontainers 2.x và BOM để đồng bộ phiên bản giữa core, Neo4j module và JUnit Jupiter integration. Nếu dự án đang dùng Testcontainers 1.x, hãy theo đúng artifact và package của major version đó; không trộn API 1.x với dependency 2.x.
+The example uses Testcontainers 2.x and its BOM to align versions across core, the Neo4j module, and JUnit Jupiter integration. If your project uses Testcontainers 1.x, follow the artifacts and packages for that major version; do not mix 1.x APIs with 2.x dependencies.
 
-Container cần một Docker API-compatible runtime như Docker Desktop, Docker Engine hoặc Testcontainers Cloud. CI cũng phải cung cấp container runtime hoạt động. Không cấu hình test kết nối tới một Neo4j cài sẵn trên máy lập trình viên.
+Containers require a Docker API-compatible runtime such as Docker Desktop, Docker Engine, or Testcontainers Cloud. CI must also provide a working container runtime. Never configure tests to connect to a Neo4j instance pre-installed on a developer's machine.
 
-Pin image Neo4j theo phiên bản tương thích với môi trường triển khai. Ví dụ dưới đây dùng `neo4j:5.26-community`; hãy thay bằng đúng phiên bản server mà ứng dụng hỗ trợ. Tránh dùng tag `latest` vì một lần pull image mới có thể âm thầm thay đổi hành vi test.
+Pin the Neo4j image to a version compatible with your deployment environment. The example below uses `neo4j:5.26-community`; replace it with the exact server version your application supports. Avoid the `latest` tag because a fresh image pull can silently alter test behavior.
 
-## Khai báo domain model
+## Declaring the Domain Model
 
-Entity `Department`:
+`Department` entity:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -119,7 +119,7 @@ public class Department {
 }
 ~~~
 
-Entity `Person` có một relationship hướng ra ngoài tới phòng ban:
+`Person` entity with an outgoing relationship to department:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -170,7 +170,7 @@ public class Person {
 }
 ~~~
 
-Trong ví dụ này, `employeeCode` và `departmentCode` là business ID được lưu trên node. Vì các ID này được gán sẵn, hai entity có `@Version Long` để SDN phân biệt entity mới với entity đã lưu và áp dụng optimistic locking khi cập nhật. Fixture đặt `version: 0` cho node đã tồn tại. Khi dùng business ID làm `@Id`, dữ liệu cần có uniqueness constraint tương ứng. Ở bài capstone, schema có thể được tạo trước bằng migration:
+In this example, `employeeCode` and `departmentCode` are business IDs stored on nodes. Because these IDs are pre-assigned, both entities declare `@Version Long` so SDN distinguishes new entities from persisted ones and enforces optimistic locking on updates. The fixture sets `version: 0` for existing nodes. When using business IDs as `@Id`, the database needs corresponding uniqueness constraints. In the capstone, schemas can be pre-created via migrations:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_unique
@@ -186,13 +186,13 @@ FOR (d:Department)
 REQUIRE d.departmentCode IS UNIQUE;
 ~~~
 
-Đưa từng lệnh schema vào migration tương ứng. Không đặt nhiều statement độc lập trong một lời gọi `Neo4jClient.query()` nếu client/server chỉ nhận một statement.
+Place each schema statement in its corresponding migration. Do not put multiple standalone statements in a single `Neo4jClient.query()` call if the client/server accepts only one statement per call.
 
-Trong ứng dụng thực tế, chạy cùng bộ migration trên Testcontainers trước khi kiểm thử để schema trong test khớp môi trường triển khai. Riêng bài đo index bên dưới cố ý bắt đầu với database chưa có index trên `Person.email`; nếu migration đã tạo index này, baseline phải dùng database/schema riêng hoặc bỏ bước so sánh scan ban đầu.
+In a real application, run the same migration suite on Testcontainers before testing so the test schema matches deployment. Note that the index measurement exercise below intentionally starts with a database lacking an index on `Person.email`; if migrations already create that index, the baseline must use a separate database/schema or skip the initial scan comparison.
 
-## Viết repository query trả đầy đủ graph
+## Writing a Repository Query That Returns the Full Graph
 
-Repository tìm các nhân viên thuộc một phòng ban:
+Repository finding employees belonging to a department:
 
 ~~~java
 import java.util.List;
@@ -214,13 +214,13 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Custom query trả `p`, `r` và `d` để SDN có đủ node và relationship dựng aggregate `Person`. Nếu chỉ trả `p`, phần `department` trong entity có thể không được hydrate từ kết quả. Một entity đọc thiếu graph có thể không phù hợp để dùng làm aggregate ghi lại.
+The custom query returns `p`, `r`, and `d` so SDN has all nodes and relationships required to assemble the `Person` aggregate. Returning only `p` can leave `department` unhydrated in the resulting entity. An entity read with an incomplete graph may be unsuitable for saving back as an aggregate.
 
-`ORDER BY p.employeeCode` tạo thứ tự ổn định cho kết quả và giúp test không phụ thuộc vào thứ tự mặc định của database. Cypher không đảm bảo thứ tự hàng nếu query không có `ORDER BY`.
+`ORDER BY p.employeeCode` guarantees deterministic result ordering and prevents tests from relying on default database order. Cypher makes no row-order guarantees without `ORDER BY`.
 
-## Cấu hình Neo4j Testcontainer
+## Configuring the Neo4j Testcontainer
 
-Tạo integration test slice và kết nối Spring Boot với container:
+Create the integration test slice and connect Spring Boot to the container:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -265,15 +265,15 @@ class PersonRepositoryIntegrationTest {
 }
 ~~~
 
-`@DynamicPropertySource` đăng ký URI và thông tin xác thực sau khi container được khởi động. Không hard-code cổng Bolt vì Testcontainers ánh xạ cổng động. `@DataNeo4jTest` cung cấp repository, transaction manager, client và template của SDN; nó không tự khởi chạy database, vì vậy container phải được cấu hình riêng.
+`@DynamicPropertySource` registers the URI and credentials after the container starts. Never hard-code the Bolt port because Testcontainers maps ports dynamically. `@DataNeo4jTest` supplies SDN repositories, transaction manager, client, and template; it does not start a database by itself, so the container must be configured explicitly.
 
-`@DataNeo4jTest` còn thêm một imperative `@Transactional` ngầm định cho mỗi test. Các thay đổi dữ liệu trong test thường được rollback khi kết thúc. Với reactive test, transaction ngầm định của Spring test không tự chuyển thành reactive transaction; dùng `TransactionalOperator` hoặc service có reactive transaction phù hợp.
+`@DataNeo4jTest` also applies an implicit imperative `@Transactional` to each test. Data modifications in a test normally roll back on completion. For reactive tests, Spring test's implicit transaction does not automatically translate into a reactive transaction; use `TransactionalOperator` or a service with reactive transactions.
 
-Container khai báo bằng field `static` và `@Container` được chia sẻ giữa các method trong cùng test class. JUnit Jupiter extension của Testcontainers hiện được kiểm thử cho chạy tuần tự; không bật parallel execution cho các test đang chia sẻ container và database này nếu chưa thiết kế cách cô lập dữ liệu. Khi Spring context được cache qua nhiều test class, cần quản lý vòng đời container phù hợp để context không trỏ tới container đã dừng.
+A container declared on a `static` field with `@Container` is shared across methods in the same test class. Testcontainers' JUnit Jupiter extension is tested for sequential execution; do not enable parallel execution for tests sharing this container and database without designing data isolation. When Spring contexts are cached across multiple test classes, manage container lifecycles properly so a cached context never points to a stopped container.
 
-## Tạo fixture có thể lặp lại
+## Creating a Repeatable Fixture
 
-Trong cùng test class, thêm phương thức tạo dữ liệu:
+Inside the same test class, add a fixture seeding helper:
 
 ~~~java
 import java.util.List;
@@ -341,13 +341,13 @@ private void createFixture() {
 }
 ~~~
 
-Fixture có hai phòng ban, ba nhân viên ở Platform và một nhân viên ở Operations. Có cả nhân viên inactive để kiểm tra các predicate trạng thái ở những phần mở rộng sau này.
+The fixture has two departments, three employees in Platform, and one employee in Operations. It includes an inactive employee to test status predicates in later extensions.
 
-Gọi `createFixture()` trực tiếp trong từng test nghiệp vụ. Vì `@DataNeo4jTest` chạy test trong transaction imperative, fixture và thao tác repository trong cùng test được rollback sau test. Không cần xóa toàn bộ graph bằng `MATCH (n) DETACH DELETE n` ở đầu từng test khi đang dùng cơ chế rollback này. Test profiling có `NOT_SUPPORTED` nên tự seed và cleanup dữ liệu riêng.
+Call `createFixture()` directly in each functional test. Because `@DataNeo4jTest` executes tests inside an imperative transaction, both the fixture and repository operations roll back after each test. There is no need to wipe the whole graph with `MATCH (n) DETACH DELETE n` at the start of each test when relying on rollback. Profiling tests marked `NOT_SUPPORTED` should seed and clean up their own data explicitly.
 
-## Kiểm thử repository và relationship mapping
+## Testing Repositories and Relationship Mapping
 
-Test query theo phòng ban:
+Test querying by department:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -374,7 +374,7 @@ void queryReturnsPeopleAndHydratesDepartment() {
 }
 ~~~
 
-Test tham số không khớp:
+Test non-matching parameter:
 
 ~~~java
 @Test
@@ -386,7 +386,7 @@ void queryReturnsEmptyListForUnknownDepartment() {
 }
 ~~~
 
-Test kiểm tra thứ tự kết quả vì query cam kết `ORDER BY p.employeeCode`:
+Test result ordering since the query promises `ORDER BY p.employeeCode`:
 
 ~~~java
 @Test
@@ -402,22 +402,22 @@ void queryUsesStableEmployeeCodeOrdering() {
 }
 ~~~
 
-Những assertion này kiểm tra đồng thời Cypher, bind parameter, dữ liệu trả về và mapping relationship. Nếu query chỉ trả Person mà thiếu relationship, test đầu sẽ phát hiện `department` null hoặc không đúng phòng ban.
+These assertions simultaneously verify Cypher, parameter binding, returned values, and relationship mapping. If the query returned only Person without the relationship, the first test would fail with a null or mismatched `department`.
 
-Không chỉ kiểm tra số lượng kết quả. Hai query có thể cùng trả ba Person nhưng một query trả sai phòng ban hoặc thiếu relationship. Integration test cần xác minh cả property và graph structure mà use case yêu cầu.
+Do not assert only result counts. Two queries can both return three Persons while one returns the wrong department or omits the relationship. Integration tests must verify both properties and the graph structure required by the use case.
 
-## Tách test nghiệp vụ khỏi test đo hiệu năng
+## Separating Functional Tests from Profiling Tests
 
-Một bộ integration test nên có hai nhóm:
+An integration test suite should contain two groups:
 
-1. **Test nghiệp vụ:** dùng fixture nhỏ, chạy nhanh, xác minh query và mapping. Các test này phù hợp với transaction rollback của `@DataNeo4jTest`.
-2. **Test profiling:** tạo graph đủ lớn, tạo index, chạy `PROFILE` và thu thập execution plan. Test này cần chủ động quản lý transaction và dữ liệu vì PROFILE thực thi query thật.
+1. **Functional tests:** small fixtures, fast execution, verifying queries and mapping. These fit `@DataNeo4jTest` transaction rollback well.
+2. **Profiling tests:** create a sufficiently large graph, create indexes, run `PROFILE`, and collect execution plans. These must manage transactions and data explicitly because `PROFILE` executes real queries.
 
-Không dùng kết quả của một fixture bốn nhân viên để kết luận index có cải thiện hiệu năng trên graph lớn. Query plan được chọn dựa trên schema, statistics, cardinality và phân bố dữ liệu; dữ liệu quá nhỏ có thể khiến planner chọn scan dù index tồn tại.
+Do not use results from a four-employee fixture to conclude whether an index improves performance on a large graph. Query plans are chosen based on schema, statistics, cardinality, and data distribution; tiny datasets can cause the planner to pick a scan even when an index exists.
 
-## Tạo dữ liệu lớn cho bài đo
+## Generating a Large Dataset for Profiling
 
-Trong profiling test, dùng `Driver` để tạo dữ liệu qua session riêng. Ví dụ tạo 100 phòng ban và 10.000 nhân viên:
+In the profiling test, use `Driver` to seed data via a dedicated session. For example, creating 100 departments and 10,000 employees:
 
 ~~~java
 private void seedPerformanceDataset(Session session) {
@@ -455,17 +455,17 @@ private void seedPerformanceDataset(Session session) {
 }
 ~~~
 
-`UNWIND` sinh dữ liệu theo dãy số, còn phép modulo phân bổ nhân viên đều vào các phòng ban. Dữ liệu có email duy nhất, thuận tiện để đo truy vấn tìm một nhân viên theo email.
+`UNWIND` generates sequential records, and modulo distributes employees evenly across departments. Emails are unique, making it straightforward to measure looking up one employee by email.
 
-Với dataset lớn hơn, chia dữ liệu thành các batch nhỏ và commit từng batch thay vì tạo một transaction rất dài. Dùng dữ liệu tổng hợp có phân bố gần workload thực tế: độ lệch số nhân viên giữa phòng ban, tỷ lệ active, độ trùng email/business key và số relationship trên mỗi node đều có thể ảnh hưởng execution plan.
+For larger datasets, split seeding into smaller batches and commit per batch instead of opening one huge transaction. Use synthetic data whose distribution approximates production workloads: department size skew, active ratios, email/business-key uniqueness, and relationships per node all influence execution plans.
 
-## Đo query plan bằng EXPLAIN và PROFILE
+## Inspecting Query Plans with EXPLAIN and PROFILE
 
-`EXPLAIN` lập execution plan nhưng không thực thi query. Kết quả cho biết operator và số hàng ước lượng.
+`EXPLAIN` builds an execution plan without executing the query. Its output shows operators and estimated row counts.
 
-`PROFILE` thực thi query và trả execution plan cùng số liệu thực tế như Rows, DB Hits và memory. PROFILE có thể thực thi cả thao tác ghi nếu câu Cypher là query ghi; chỉ dùng trên database test hoặc với query đã được xác nhận là an toàn.
+`PROFILE` executes the query and returns the execution plan alongside actual metrics such as Rows, DB Hits, and memory. `PROFILE` executes write operations if the Cypher query is a write query; run it only on test databases or queries verified to be safe.
 
-Query dùng để đo:
+Query to profile:
 
 ~~~cypher
 MATCH (p:Person {email: $email})-[:WORKS_IN]->(d:Department)
@@ -473,7 +473,7 @@ RETURN p.employeeCode AS employeeCode,
        d.departmentCode AS departmentCode;
 ~~~
 
-Trước khi tạo index, có thể chạy trong Neo4j Browser hoặc Cypher Shell:
+Before creating the index, run in Neo4j Browser or Cypher Shell:
 
 ~~~cypher
 EXPLAIN
@@ -482,7 +482,7 @@ RETURN p.employeeCode AS employeeCode,
        d.departmentCode AS departmentCode;
 ~~~
 
-Sau đó đo thực tế:
+Then measure actual execution:
 
 ~~~cypher
 PROFILE
@@ -491,17 +491,17 @@ RETURN p.employeeCode AS employeeCode,
        d.departmentCode AS departmentCode;
 ~~~
 
-Trong Neo4j Browser, khai báo parameter trước khi chạy:
+In Neo4j Browser, bind the parameter before running:
 
 ~~~cypher
 :param email => "person9000@example.test";
 ~~~
 
-Không so sánh thời gian của một lần chạy lạnh với một lần chạy nóng. Lần đầu có thể phải nạp dữ liệu vào page cache, trong khi lần sau đọc nhiều dữ liệu từ cache. Hãy chạy nhiều lần, ghi rõ trạng thái cache và so sánh DB Hits/Rows cùng execution plan.
+Never compare the timing of a cold run against a warm run. The first run may populate the page cache, whereas subsequent runs read heavily from cache. Run multiple times, document cache state, and compare DB Hits, Rows, and execution plan structure.
 
-## So sánh scan và index seek
+## Comparing Scan vs. Index Seek
 
-Với dataset capstone, tạo range index cho email:
+On the capstone dataset, create a range index on email:
 
 ~~~cypher
 CREATE RANGE INDEX person_email_range
@@ -510,15 +510,15 @@ FOR (p:Person)
 ON (p.email);
 ~~~
 
-Chờ index population hoàn tất trước khi đo:
+Wait for index population to finish before measuring:
 
 ~~~cypher
 CALL db.awaitIndexes(60);
 ~~~
 
-Chạy lại `EXPLAIN` và `PROFILE` với cùng query và parameter.
+Re-run `EXPLAIN` and `PROFILE` with the exact same query and parameter.
 
-Kế hoạch trước khi có index thường có dạng:
+The plan before indexing typically looks like:
 
 ~~~text
 NodeByLabelScan
@@ -527,7 +527,7 @@ NodeByLabelScan
   -> ProduceResults
 ~~~
 
-Kế hoạch sau khi có index có thể có dạng:
+The plan after indexing may look like:
 
 ~~~text
 NodeIndexSeek
@@ -535,23 +535,23 @@ NodeIndexSeek
   -> ProduceResults
 ~~~
 
-Tên operator và cách planner tổ chức plan có thể thay đổi theo phiên bản Neo4j, runtime và thống kê. Điều cần quan sát là điểm bắt đầu có dùng index seek không, số hàng trung gian có giảm không và DB Hits có giảm không.
+Operator names and plan layout can vary across Neo4j versions, runtimes, and statistics. What matters is observing whether the anchor uses an index seek, whether intermediate rows shrink, and whether DB Hits decrease.
 
-| Chỉ số | Trước index | Sau index |
+| Metric | Before index | After index |
 |---|---|---|
-| Điểm bắt đầu | Có thể quét toàn bộ label Person | Tìm Person bằng email index |
-| Rows tại anchor | Có thể kiểm tra nhiều node | Thường chỉ còn node phù hợp |
-| DB Hits | Thường cao hơn khi label lớn | Thường giảm với predicate chọn lọc |
-| Relationship expansion | Bắt đầu sau khi lọc scan | Bắt đầu từ node được seek |
-| Chi phí ghi | Không có index email cần duy trì | Ghi Person phải cập nhật index |
+| Starting point | May scan the entire Person label | Looks up Person via email index |
+| Rows at anchor | May inspect many nodes | Typically only matching nodes |
+| DB Hits | Usually higher on large labels | Usually drops for selective predicates |
+| Relationship expansion | Starts after filtering the scan | Starts from the sought node |
+| Write overhead | No email index to maintain | Person writes must update the index |
 
-Index không làm cho mọi query nhanh hơn. Nếu predicate chọn ra phần lớn node, label scan có thể rẻ hơn index seek rồi truy cập từng record. Luôn so sánh plan trên dữ liệu và tham số đại diện.
+Indexes do not speed up every query. When a predicate matches most nodes, a label scan can be cheaper than an index seek followed by record lookups. Always compare plans using representative data and parameters.
 
-## Thu thập PROFILE qua Neo4j Java Driver
+## Collecting PROFILE via the Neo4j Java Driver
 
-Có thể tự động hóa việc lấy plan trong integration test bằng Driver. `ResultSummary.queryProfile()` trả profiling information sau khi kết quả đã được tiêu thụ.
+You can automate plan capture in integration tests using the Driver. `ResultSummary.queryProfile()` returns profiling information once results are consumed.
 
-Ví dụ helper chạy query và lấy phần biểu diễn plan:
+Example helper running a query and extracting the plan representation:
 
 ~~~java
 import java.util.Map;
@@ -597,9 +597,9 @@ private long totalDbHits(QueryProfile profile) {
 }
 ~~~
 
-`ResultSummary` chỉ sẵn sàng sau khi stream record được tiêu thụ. `list()` giữ các record trong bộ nhớ; với query trả nhiều hàng, cân nhắc chỉ tiêu thụ nếu không cần giữ toàn bộ kết quả. Trong ví dụ, query được giới hạn bởi email duy nhất nên chỉ có một hàng.
+`ResultSummary` becomes available only after the record stream is consumed. `list()` buffers records in memory; for queries returning many rows, consume without buffering if full rows are unneeded. Here, the unique email limits the query to one row.
 
-Helper `totalDbHits` cộng DB Hits của từng operator trong cây plan. Neo4j hiển thị tổng DB Hits ở footer; việc cộng đệ quy giúp lưu cùng một số tổng trong báo cáo tự động:
+The `totalDbHits` helper sums DB Hits across every operator in the plan tree. Neo4j prints the total DB Hits in the footer; summing recursively records that same total in automated reports:
 
 ~~~java
 ProfileSnapshot snapshot = profileQuery(session, "person9000@example.test");
@@ -608,11 +608,11 @@ System.out.println("Rows=" + snapshot.rows());
 System.out.println("DB Hits=" + snapshot.dbHits());
 ~~~
 
-Với Java Driver 6.2 trở lên, dùng `queryProfile()` và `QueryProfile`. Các API `profile()` và `ProfiledPlan` cũ đã được thay thế trong Driver hiện hành.
+With Java Driver 6.2 and later, use `queryProfile()` and `QueryProfile`. Legacy `profile()` and `ProfiledPlan` APIs have been superseded in the current Driver.
 
-## Tích hợp profiling test với Testcontainers
+## Integrating Profiling Tests with Testcontainers
 
-Thêm `Driver` vào test class:
+Inject `Driver` into the test class:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -627,7 +627,7 @@ import org.springframework.transaction.annotation.Transactional;
 Driver driver;
 ~~~
 
-Test profiling cần transaction độc lập vì nó seed dữ liệu, tạo index và chạy nhiều auto-commit statement qua Driver. Tắt imperative test transaction cho method này:
+The profiling test needs independent transactions because it seeds data, creates an index, and executes multiple auto-commit statements via the Driver. Disable the imperative test transaction for this method:
 
 ~~~java
 @Test
@@ -668,66 +668,66 @@ void profileLookupBeforeAndAfterIndex() {
 }
 ~~~
 
-Test trên giả định container là Neo4j mới, chưa có index email và phiên bản server cố định có các operator tương ứng. Nếu database đã được khởi tạo bằng migration có index, kết quả baseline sẽ khác. Hãy chạy baseline trước khi tạo index và bảo đảm fixture test không dùng chung database đã có schema từ test khác.
+The test above assumes a fresh Neo4j container without an email index and a pinned server version emitting the corresponding operators. If the database was initialized by migrations that already created the index, baseline results will differ. Run the baseline before creating the index and ensure tests do not share a database carrying schema leftover from other tests.
 
-Trong code hoàn chỉnh, có thể đưa cleanup vào khối `finally` để graph vẫn được xóa nếu assertion thất bại. Container sẽ bị hủy khi test class kết thúc, nhưng cleanup giúp test dễ chạy lại nếu lifecycle container được tái sử dụng.
+In complete test code, putting cleanup in a `finally` block ensures the graph is wiped even if an assertion fails. The container is destroyed when the test class completes, yet cleanup keeps tests re-runnable if the container lifecycle is shared.
 
-Không để test profiling phụ thuộc vào `@BeforeEach` fixture đang chạy trong transaction rollback rồi lại dùng một Driver session độc lập; hai session không tự chia sẻ transaction. Tạo dataset trực tiếp qua session như ví dụ hoặc chuyển toàn bộ thao tác fixture sang cùng cơ chế transaction mà test đang dùng.
+Do not let a profiling test depend on a `@BeforeEach` fixture running inside a rolled-back transaction while using an independent Driver session; two sessions do not automatically share a transaction. Seed the dataset directly through the session as shown, or keep all fixture operations in the same transaction mechanism used by the test.
 
-## Đọc các chỉ số trong PROFILE
+## Reading PROFILE Metrics
 
-Một query plan có nhiều operator. Khi đọc plan, xem từ operator đầu vào tới operator trả kết quả và xác định bước nào tạo nhiều công việc nhất.
+A query plan consists of multiple operators. Read the plan from leaf/input operators to the result-producing operator and pinpoint which stage does the most work.
 
-| Cột/chỉ số | Ý nghĩa | Cách sử dụng |
+| Column/metric | Meaning | How to use |
 |---|---|---|
-| Estimated Rows | Số hàng planner dự đoán | So với Rows để phát hiện estimate sai |
-| Rows | Số hàng operator thực sự tạo ra | Tìm nơi số hàng tăng đột biến |
-| DB Hits | Số lần truy cập storage/index theo đơn vị đo của Neo4j | Đánh giá khối lượng công việc database |
-| Memory (Bytes) | Peak memory của operator | Tìm sort/aggregation cần nhiều bộ nhớ |
-| Page Cache Hits/Misses | Số lần truy cập page cache | Đánh giá warm/cold cache; có thể phụ thuộc edition |
-| Time (ms) | Thời gian pipeline/operator theo runtime | Dùng làm tín hiệu phụ, không phải benchmark duy nhất |
+| Estimated Rows | Planner's row estimate | Compare against Rows to spot estimation errors |
+| Rows | Actual rows produced by the operator | Spot where row counts spike |
+| DB Hits | Storage/index access work units reported by Neo4j | Evaluate database workload |
+| Memory (Bytes) | Peak operator memory | Spot memory-heavy sorts/aggregations |
+| Page Cache Hits/Misses | Page cache accesses | Assess warm vs. cold cache; may depend on edition |
+| Time (ms) | Pipeline/operator runtime | Secondary signal, not the sole benchmark |
 
-Một số operator thường gặp:
+Common operators:
 
-| Operator | Dấu hiệu |
+| Operator | Indication |
 |---|---|
-| `NodeByLabelScan` | Quét node theo label |
-| `AllNodesScan` | Quét toàn bộ node |
-| `NodeIndexSeek` | Tìm node qua index |
-| `NodeUniqueIndexSeek` | Tìm node bằng unique index/constraint |
-| `Filter` | Lọc hàng sau operator trước |
-| `Expand(All)` | Mở rộng relationship từ node đầu vào |
-| `Sort` | Sắp xếp kết quả |
-| `EagerAggregation` | Materialize dữ liệu trước khi tổng hợp |
+| `NodeByLabelScan` | Scans all nodes of a label |
+| `AllNodesScan` | Scans every node in the database |
+| `NodeIndexSeek` | Looks up nodes using an index |
+| `NodeUniqueIndexSeek` | Looks up nodes via a unique index/constraint |
+| `Filter` | Filters rows produced by the prior operator |
+| `Expand(All)` | Expands relationships from input nodes |
+| `Sort` | Sorts results |
+| `EagerAggregation` | Materializes rows before aggregating |
 
-DB Hits không phải số hàng trả về và cũng không phải số câu lệnh SQL. Đây là đơn vị công việc truy cập storage do Neo4j báo cáo. Một query chỉ trả một hàng vẫn có thể có DB Hits lớn nếu phải quét nhiều node hoặc mở rộng nhiều relationship.
+DB Hits is neither the number of returned rows nor the count of SQL statements. It is Neo4j's unit of storage/index work. A query returning a single row can still incur high DB Hits if it scans many nodes or traverses many relationships.
 
-Page cache statistics có thể không được cung cấp ở một số edition/cấu hình. Không coi thiếu page cache metrics là lỗi của query. Không so sánh số liệu page cache giữa lần chạy cold và warm.
+Page cache statistics may not be reported in certain editions or configurations. Do not treat missing page cache metrics as a query error. Never compare page cache metrics between a cold run and a warm run.
 
-## Cải thiện query sau khi đọc PROFILE
+## Improving Queries After Reading PROFILE
 
-Nếu plan bắt đầu bằng `NodeByLabelScan` trên label lớn và sau đó `Filter` giữ lại một hàng, hãy kiểm tra predicate có thể được index hay không. Ví dụ, email là thuộc tính tìm kiếm chính xác và có tính chọn lọc cao, vì vậy range index phù hợp.
+If the plan starts with `NodeByLabelScan` on a large label followed by `Filter` keeping one row, check whether the predicate can be indexed. For example, email is an exact-match lookup property with high selectivity, making a range index appropriate.
 
-Nếu plan đã dùng `NodeIndexSeek` nhưng DB Hits vẫn lớn, hãy xem bước relationship traversal. Một node có thể có rất nhiều relationship; index chỉ giúp tìm anchor, không làm cho việc mở rộng graph miễn phí.
+If the plan already uses `NodeIndexSeek` yet DB Hits remains high, inspect relationship traversal. One node can have a very high relationship degree; an index only accelerates finding the anchor, it does not make graph expansion free.
 
-Các bước điều chỉnh phổ biến:
+Common tuning steps:
 
-1. Chọn anchor node có predicate chọn lọc.
-2. Tạo index cho predicate thường xuyên dùng.
-3. Dùng relationship type và hướng cụ thể.
-4. Giới hạn độ sâu traversal nếu nghiệp vụ không cần đường đi không giới hạn.
-5. Trả về các property cần thiết thay vì toàn bộ graph.
-6. Tránh `DISTINCT`, `ORDER BY` hoặc aggregation trên tập hàng lớn nếu không cần.
-7. So sánh lại cùng query và parameter sau mỗi thay đổi.
+1. Pick an anchor node with a selective predicate.
+2. Create indexes for frequently filtered predicates.
+3. Specify concrete relationship types and directions.
+4. Bound traversal depth when business logic does not need unbounded paths.
+5. Return only required properties instead of entire subgraphs.
+6. Avoid unnecessary `DISTINCT`, `ORDER BY`, or aggregation over large row sets.
+7. Re-compare the same query and parameters after each change.
 
-Ví dụ query chọn lọc:
+Example selective query:
 
 ~~~cypher
 MATCH (p:Person {email: $email})-[:WORKS_IN]->(d:Department)
 RETURN p.employeeCode, d.departmentCode;
 ~~~
 
-Ví dụ query mở rộng quá rộng:
+Example overly broad expansion query:
 
 ~~~cypher
 MATCH (p:Person)-[*1..5]-(connected)
@@ -735,102 +735,102 @@ WHERE p.email = $email
 RETURN DISTINCT connected;
 ~~~
 
-Nếu use case chỉ cần phòng ban của nhân viên, traversal nhiều bước và không giới hạn relationship type là thừa. Hãy mô tả chính xác đường graph nghiệp vụ cần đọc.
+If the use case only needs an employee's department, multi-hop traversal with untyped relationships is wasteful. Express the exact business graph path required.
 
-## Đo trước và sau một cách công bằng
+## Conducting Fair Before-and-After Measurements
 
-Báo cáo hiệu năng phải giữ các điều kiện so sánh giống nhau:
+Performance reports must hold comparison conditions constant:
 
-- Cùng phiên bản Neo4j, Java Driver và schema.
-- Cùng số node, relationship và phân bố property.
-- Cùng query text và parameter.
-- Cùng trạng thái index population.
-- Cùng trạng thái page cache hoặc ghi rõ warm/cold.
-- Cùng mức concurrency.
-- Chạy nhiều lần và ghi lại p50/p95 nếu đo latency ở tầng ứng dụng.
+- Same Neo4j version, Java Driver version, and schema.
+- Same node counts, relationship counts, and property distributions.
+- Same query text and parameters.
+- Same index population state.
+- Same page cache state, or explicitly record warm vs. cold.
+- Same concurrency level.
+- Multiple runs with p50/p95 recorded when measuring application-level latency.
 
-Không lấy một lần chạy `PROFILE` làm kết luận production. PROFILE bổ sung instrumentation nên có overhead; thời gian của operator có thể phụ thuộc runtime và pipeline fusion. Dùng DB Hits, Rows và cấu trúc plan để tìm bottleneck; dùng load test hoặc metrics ứng dụng để đo latency thực tế.
+Never treat a single `PROFILE` run as a production benchmark. `PROFILE` adds instrumentation overhead; operator timings also vary by runtime and pipeline fusion. Use DB Hits, Rows, and plan structure to diagnose bottlenecks; use load tests or application metrics to measure real-world latency.
 
-Nếu query đã được gọi thường xuyên trong ứng dụng, hãy ghi nhận thêm thời gian end-to-end từ service, số lần gọi repository, độ trễ connection pool và chi phí mapping graph. Query plan chỉ mô tả phần thực thi ở database.
+When a query runs frequently in production, also record end-to-end service latency, repository call counts, connection pool wait times, and graph mapping overhead. A query plan describes only the database execution portion.
 
-## Quy trình hoàn thành capstone
+## Capstone Completion Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo entity và relationship"] --> B["Tạo PersonRepository @Query"]
-    B --> C["Khởi chạy Neo4j Testcontainer"]
-    C --> D["Kết nối Spring bằng DynamicPropertySource"]
-    D --> E["Seed fixture nhỏ và kiểm thử mapping"]
-    E --> F["Seed graph lớn cho profiling"]
-    F --> G["PROFILE trước index"]
-    G --> H["Tạo range index và awaitIndexes"]
-    H --> I["PROFILE sau index"]
-    I --> J["Đọc Rows, DB Hits và operator"]
-    J --> K["Viết báo cáo và kết luận"]
+    A["Declare entities and relationships"] --> B["Create PersonRepository @Query"]
+    B --> C["Start Neo4j Testcontainer"]
+    C --> D["Connect Spring via DynamicPropertySource"]
+    D --> E["Seed small fixture and test mapping"]
+    E --> F["Seed large graph for profiling"]
+    F --> G["PROFILE before index"]
+    G --> H["Create range index and awaitIndexes"]
+    H --> I["PROFILE after index"]
+    I --> J["Inspect Rows, DB Hits, and operators"]
+    J --> K["Write report and conclusions"]
 ~~~
 
-Các deliverable phải có:
+Required deliverables:
 
-1. Entity `Person` và `Department` với relationship `WORKS_IN`.
-2. Repository có custom `@Query` trả graph đầy đủ.
-3. Testcontainers config với image Neo4j được pin version.
-4. Integration test kiểm tra parameter, kết quả, thứ tự và relationship mapping.
-5. Profiling test tạo graph đủ lớn, chạy `PROFILE` trước và sau index.
-6. Báo cáo operator, Rows, DB Hits và index được sử dụng.
-7. Giải thích giới hạn của số liệu và đề xuất tối ưu tiếp theo.
+1. `Person` and `Department` entities with the `WORKS_IN` relationship.
+2. Repository with a custom `@Query` returning the full graph.
+3. Testcontainers configuration with a version-pinned Neo4j image.
+4. Integration tests verifying parameters, results, ordering, and relationship mapping.
+5. Profiling test seeding a sizable graph and running `PROFILE` before and after indexing.
+6. Report documenting operators, Rows, DB Hits, and index usage.
+7. Explanation of metric limitations and proposed next optimizations.
 
-## Checklist đánh giá
+## Evaluation Checklist
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing condition |
 |---|---|
-| Container lifecycle | Test tự khởi chạy và hủy Neo4j container |
-| Version alignment | Image Neo4j tương thích với phiên bản triển khai |
-| Dynamic connection | URI/credentials lấy từ container, không hard-code port |
-| Test isolation | Fixture độc lập và không phụ thuộc thứ tự chạy |
-| Query correctness | Kết quả và relationship đúng với fixture |
-| Mapping | SDN hydrate được Department từ graph trả về |
-| Dataset | Có đủ dữ liệu để planner lựa chọn index seek |
-| Baseline | Lưu plan trước khi tạo index |
-| Indexed plan | Xác minh index online và plan sau thay đổi |
-| Metrics | Ghi Rows, DB Hits, memory và page cache nếu có |
-| Interpretation | Giải thích operator và bước tốn chi phí |
-| Repeatability | Có thể chạy lại test trên môi trường CI có container runtime |
+| Container lifecycle | Tests start and tear down the Neo4j container automatically |
+| Version alignment | Neo4j image matches the deployment-supported server version |
+| Dynamic connection | URI/credentials come from the container, no hard-coded ports |
+| Test isolation | Fixtures are independent and order-agnostic |
+| Query correctness | Results and relationships match the fixture |
+| Mapping | SDN hydrates `Department` from the returned graph |
+| Dataset | Large enough for the planner to choose index seek |
+| Baseline | Plan captured before creating the index |
+| Indexed plan | Verified index online and captured post-change plan |
+| Metrics | Recorded Rows, DB Hits, memory, and page cache if available |
+| Interpretation | Explained operators and expensive stages |
+| Repeatability | Tests re-run cleanly in CI with a container runtime |
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Kết nối test tới Neo4j cài trên máy | Kết quả phụ thuộc môi trường và dữ liệu cũ | Dùng Testcontainers |
-| Dùng tag `latest` | Test thay đổi khi image được cập nhật | Pin phiên bản Neo4j |
-| Hard-code cổng Bolt | Test lỗi trong CI hoặc khi chạy song song | Dùng `getBoltUrl()` |
-| Quên JUnit Jupiter integration | Annotation container không được xử lý | Thêm `testcontainers-junit-jupiter` |
-| Dùng chung container khi chạy song song | Test có thể đọc/xóa dữ liệu của nhau | Tắt parallel hoặc cô lập database/fixture |
-| Chỉ assert số lượng kết quả | Bỏ sót mapping relationship sai | Assert property và endpoint |
-| Query không trả relationship/node cần ánh xạ | Aggregate bị thiếu dữ liệu | Trả đầy đủ graph trong custom query |
-| Fixture quá nhỏ | Planner có thể chọn scan dù index có mặt | Dùng dataset profiling riêng |
-| Không chờ index online | Query profile trước khi index sẵn sàng | Dùng `CALL db.awaitIndexes(...)` |
-| Chỉ nhìn thời gian một lần chạy | Kết luận bị ảnh hưởng bởi cache và nhiễu | Lặp lại và ghi điều kiện đo |
-| Cho rằng PROFILE chỉ đọc | Query ghi có thể thay đổi graph | Chỉ profile query đã xác nhận an toàn trên test DB |
-| Coi DB Hits là số record | Đánh giá sai lượng công việc | Đọc Rows và DB Hits riêng biệt |
-| Dùng `@DataNeo4jTest` transaction cho session Driver độc lập | Fixture và query profile có thể không nhìn thấy cùng dữ liệu | Dùng cùng transaction hoặc `Propagation.NOT_SUPPORTED` và quản lý session riêng |
-| Cleanup toàn bộ graph dùng chung | Làm hỏng dữ liệu test khác | Cleanup theo scope hoặc dùng container/database riêng |
-| Chỉ profile query, không đo tầng ứng dụng | Bỏ qua connection, mapping và service overhead | Kết hợp profiling với metrics/load test |
+| Connecting tests to locally installed Neo4j | Results depend on local state and stale data | Use Testcontainers |
+| Using the `latest` tag | Tests break silently when the image updates | Pin the Neo4j version |
+| Hard-coding the Bolt port | Tests fail in CI or parallel runs | Use `getBoltUrl()` |
+| Forgetting JUnit Jupiter integration | Container annotations are ignored | Add `testcontainers-junit-jupiter` |
+| Sharing a container in parallel runs | Tests read or delete each other's data | Disable parallelism or isolate databases/fixtures |
+| Asserting only result counts | Misses broken relationship mapping | Assert properties and endpoints |
+| Query omits needed relationships/nodes | Aggregate is partially hydrated | Return the full subgraph in custom queries |
+| Fixture too small | Planner chooses scan even with an index | Use a dedicated profiling dataset |
+| Not waiting for index online | Query profiles before index is ready | Call `CALL db.awaitIndexes(...)` |
+| Looking at a single run's timing | Conclusions skewed by cache and noise | Repeat runs and record measurement conditions |
+| Assuming PROFILE is read-only | Write queries still mutate the graph | Profile only verified safe queries on test DBs |
+| Treating DB Hits as record count | Misjudges actual database work | Read Rows and DB Hits separately |
+| Mixing `@DataNeo4jTest` transaction with standalone Driver session | Fixture and profiled query do not see the same data | Share one transaction or use `Propagation.NOT_SUPPORTED` and manage the session explicitly |
+| Wiping a shared graph during cleanup | Corrupts other tests' data | Clean up by scope or use dedicated containers/databases |
+| Profiling only queries without app-layer metrics | Misses connection, mapping, and service overhead | Combine profiling with app metrics/load tests |
 
-## Bài tập mở rộng
+## Extension Exercises
 
-Sau khi hoàn thành lát cắt cơ bản, tiếp tục:
+After completing the core slice, continue with:
 
-1. Tạo composite index cho truy vấn lọc nhân viên theo `active` và `departmentCode`; so sánh với range index email.
-2. Thêm property `since` vào relationship `WORKS_IN` và profile truy vấn lọc theo thời gian bắt đầu.
-3. Thêm query lấy danh sách nhân viên có phân trang, đo ảnh hưởng của `ORDER BY` và `SKIP` lớn.
-4. Thử một Department có degree cao hơn nhiều phòng ban khác để quan sát chi phí `Expand(All)`.
-5. So sánh trả toàn bộ entity graph với DTO chỉ chứa `employeeCode` và `departmentCode`.
-6. Chạy profiling với nhiều parameter có cardinality khác nhau và giải thích vì sao plan/Rows có thể thay đổi.
-7. Viết báo cáo ngắn đề xuất index và query shape phù hợp cho workload đọc/ghi của ứng dụng.
+1. Create a composite index for queries filtering employees by `active` and `departmentCode`; compare against the email range index.
+2. Add a `since` property to the `WORKS_IN` relationship and profile a query filtering by start date.
+3. Add a paginated employee listing query and measure the impact of `ORDER BY` and large `SKIP` values.
+4. Give one Department a much higher degree than others to observe `Expand(All)` cost.
+5. Compare returning full entity graphs against a DTO containing only `employeeCode` and `departmentCode`.
+6. Run profiling across parameters with varying selectivity/cardinality and explain why plans and Rows change.
+7. Write a short proposal recommending indexes and query shapes tailored to your application's read/write workload.
 
-Khi hoàn thành capstone, bạn đã kiểm chứng được cả hai mặt của tầng dữ liệu SDN: repository và mapping hoạt động đúng trên Neo4j thật, đồng thời query plan được đo trên dữ liệu có quy mô thay vì suy đoán từ thời gian chạy một lần. Testcontainers giúp kiểm thử lặp lại trên database đúng phiên bản; `PROFILE` cung cấp bằng chứng về operator và khối lượng công việc database; các kết quả đó là cơ sở để chọn index, anchor và graph traversal phù hợp.
+Upon completing this capstone, you have verified both sides of the SDN data layer: repositories and mapping work accurately against real Neo4j, and query plans are measured on scaled data rather than guessed from single-run timings. Testcontainers enables repeatable testing on the exact database version; `PROFILE` supplies concrete evidence of operators and database work; together they guide choosing the right indexes, anchors, and graph traversals.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Spring Data Neo4j - Testing with Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Testcontainers for Java - Neo4j module](https://java.testcontainers.org/modules/databases/neo4j/)
@@ -839,4 +839,3 @@ Tài liệu tham khảo chính thức:
 - [Neo4j Cypher Manual - Understanding query plans and PROFILE](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/)
 - [Neo4j Java Driver Manual - Query execution summary and QueryProfile](https://neo4j.com/docs/java-manual/current/result-summary/)
 - [Neo4j Java Driver API - QueryProfile](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/summary/QueryProfile.html)
-

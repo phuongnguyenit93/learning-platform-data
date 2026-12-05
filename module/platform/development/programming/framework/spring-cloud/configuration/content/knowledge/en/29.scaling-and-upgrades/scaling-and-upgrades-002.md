@@ -1,27 +1,27 @@
-# Triển khai findOne và ánh xạ Environment cùng PropertySource
+# Implementing findOne and Mapping Environment and PropertySource
 
-Spring Cloud Config Server nhận yêu cầu cấu hình theo ba thông tin chính: application, profile và label. Backend được truy vấn thông qua hợp đồng <code>EnvironmentRepository.findOne(application, profile, label)</code>. Kết quả không phải một YAML file đơn lẻ mà là một đối tượng <code>Environment</code> chứa metadata và danh sách <code>PropertySource</code> theo thứ tự ưu tiên.
+Spring Cloud Config Server receives configuration requests based on three main pieces of information: application, profile, and label. The backend is queried through the <code>EnvironmentRepository.findOne(application, profile, label)</code> contract. The result is not a single YAML file, but an <code>Environment</code> object containing metadata and a list of <code>PropertySource</code> entries ordered by priority.
 
-Khi xây dựng repository tùy chỉnh hoặc tích hợp backend mới, phần quan trọng là ánh xạ đúng ba đầu vào của <code>findOne</code> sang dữ liệu cấu hình, sau đó tạo Environment nhất quán để Config Server trả cho client. Mỗi PropertySource cần có tên nhận diện rõ ràng, map thuộc tính đúng kiểu và vị trí phù hợp trong danh sách ưu tiên. Sai thứ tự có thể khiến client nhận response hợp lệ nhưng dùng nhầm giá trị.
+When building a custom repository or integrating a new backend, the critical part is mapping the three inputs of <code>findOne</code> accurately to configuration data, and then constructing a consistent Environment for Config Server to return to the client. Each PropertySource needs a clear identifying name, properly typed property maps, and the right position in the priority list. Incorrect ordering can cause the client to receive a valid response yet apply the wrong values.
 
-Bài học này đi từ contract của <code>EnvironmentRepository</code>, cách phân giải application/profile/label, tạo <code>Environment</code>, chuyển dữ liệu thành <code>PropertySource</code>, kiểm soát precedence và origin, xử lý lỗi, kiểm thử endpoint, rồi tối ưu khi repository phải phục vụ nhiều client hoặc nâng cấp Spring Cloud.
+This lesson walks through the <code>EnvironmentRepository</code> contract, resolving application/profile/label, creating <code>Environment</code>, converting data into <code>PropertySource</code>, controlling precedence and origin, handling errors, testing the endpoint, and optimizing when the repository must serve many clients or upgrade Spring Cloud.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của <code>EnvironmentRepository.findOne</code>.
-- Phân tích ý nghĩa application, profile và label trong request.
-- Tạo <code>Environment</code> với name, profiles, label, version và state phù hợp.
-- Ánh xạ nhiều tài liệu cấu hình thành nhiều <code>PropertySource</code>.
-- Đặt thứ tự property source theo quy tắc precedence rõ ràng.
-- Phân biệt <code>org.springframework.cloud.config.environment.PropertySource</code> với property source của Spring Environment.
-- Bảo toàn kiểu dữ liệu, origin và revision khi chuyển dữ liệu.
-- Xử lý trường hợp thiếu application, profile hoặc label.
-- Viết unit test và integration test cho repository.
-- Thiết kế repository thread-safe, có cache và khả năng nâng cấp.
+- Explain the role of <code>EnvironmentRepository.findOne</code>.
+- Analyze the meaning of application, profile, and label in a request.
+- Construct an <code>Environment</code> with appropriate name, profiles, label, version, and state.
+- Map multiple configuration documents into multiple <code>PropertySource</code> entries.
+- Order property sources according to explicit precedence rules.
+- Distinguish <code>org.springframework.cloud.config.environment.PropertySource</code> from Spring Environment's property source.
+- Preserve data types, origin, and revision during data conversion.
+- Handle missing application, profile, or label cases.
+- Write unit tests and integration tests for the repository.
+- Design a thread-safe repository with caching and upgradability.
 
-## 1. Vị trí của findOne trong luồng Config Server
+## 1. Where findOne Sits in the Config Server Flow
 
-Config Server cung cấp HTTP endpoint cho client. Controller nhận application, profile và label từ URL, sau đó gọi repository để lấy Environment. Repository chịu trách nhiệm truy xuất và chuyển dữ liệu backend sang mô hình Environment của Spring Cloud Config.
+Config Server exposes HTTP endpoints for clients. The controller receives application, profile, and label from the URL, then invokes the repository to retrieve the Environment. The repository is responsible for fetching and translating backend data into Spring Cloud Config's Environment model.
 
 ~~~mermaid
 sequenceDiagram
@@ -37,60 +37,60 @@ sequenceDiagram
     Controller-->>Client: Environment JSON
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| EnvironmentController | Nhận HTTP request, giải mã path và gọi repository |
-| EnvironmentRepository | Trả Environment cho một application/profile/label |
-| Backend store | Đọc Git, database, Consul, Vault hoặc nguồn riêng |
-| Environment | Mô tả cấu hình tổng thể được trả về |
-| PropertySource | Chứa tên nguồn và map các property |
-| Config Client | Đưa property sources từ response vào Spring Environment |
+| EnvironmentController | Receives HTTP requests, decodes paths, and invokes the repository |
+| EnvironmentRepository | Returns Environment for an application/profile/label |
+| Backend store | Reads Git, database, Consul, Vault, or a custom source |
+| Environment | Describes the overall configuration returned |
+| PropertySource | Holds the source name and property map |
+| Config Client | Inserts property sources from the response into the Spring Environment |
 
-Khi chỉ cần thay backend, thông thường không cần tự viết controller mới. Cung cấp một bean <code>EnvironmentRepository</code> để Config Server gọi qua contract hiện có. Chỉ xây controller riêng khi cần API khác với giao thức Config Server.
+When you only need to swap the backend, you typically do not need to write a new controller. Provide an <code>EnvironmentRepository</code> bean for Config Server to invoke through the existing contract. Only build a custom controller when you need an API different from the Config Server protocol.
 
-## 2. Contract EnvironmentRepository.findOne
+## 2. The EnvironmentRepository.findOne Contract
 
-Interface nằm trong package:
+The interface resides in package:
 
 ~~~java
 org.springframework.cloud.config.server.environment.EnvironmentRepository
 ~~~
 
-Method cốt lõi có dạng:
+The core method has the signature:
 
 ~~~java
 Environment findOne(String application, String profile, String label);
 ~~~
 
-Ý nghĩa từng tham số:
+Meaning of each parameter:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| <code>application</code> | Tên ứng dụng đang yêu cầu cấu hình | <code>orders-service</code> |
-| <code>profile</code> | Một hoặc nhiều profile được yêu cầu | <code>prod</code> hoặc <code>prod,cloud</code> |
-| <code>label</code> | Nhãn/version backend cần đọc | Git branch, tag hoặc commit |
-| Giá trị trả về | Environment gồm metadata và property sources | <code>Environment</code> |
+| <code>application</code> | Name of the application requesting configuration | <code>orders-service</code> |
+| <code>profile</code> | One or more requested profiles | <code>prod</code> or <code>prod,cloud</code> |
+| <code>label</code> | Backend label/version to read | Git branch, tag, or commit |
+| Return value | Environment containing metadata and property sources | <code>Environment</code> |
 
-<code>findOne</code> là ranh giới giữa giao thức Config Server và cách lưu trữ thực tế. Backend có thể là Git, database, Consul, Vault hoặc một hệ thống nội bộ; client vẫn nhận cùng mô hình Environment.
+<code>findOne</code> is the boundary between the Config Server protocol and actual storage. The backend can be Git, a database, Consul, Vault, or an internal system; the client still receives the same Environment model.
 
-### Không nhầm Environment của Config Server với Spring Environment
+### Do Not Confuse Config Server Environment with Spring Environment
 
-Có hai loại thường dễ nhầm tên:
+There are two types whose names are easily confused:
 
-- <code>org.springframework.cloud.config.environment.Environment</code>: DTO của Spring Cloud Config, được serialize thành response API.
-- <code>org.springframework.core.env.Environment</code>: abstraction trong Spring Framework dùng để tra cứu property trong process.
+- <code>org.springframework.cloud.config.environment.Environment</code>: Spring Cloud Config's DTO, serialized into the API response.
+- <code>org.springframework.core.env.Environment</code>: Spring Framework's abstraction used to look up properties in-process.
 
-<code>findOne</code> phải trả về DTO của Spring Cloud Config. Không trả <code>ConfigurableEnvironment</code> hoặc <code>StandardEnvironment</code> của ứng dụng server.
+<code>findOne</code> must return the Spring Cloud Config DTO. Do not return the server application's <code>ConfigurableEnvironment</code> or <code>StandardEnvironment</code>.
 
-Tương tự, class <code>org.springframework.cloud.config.environment.PropertySource</code> dùng trong response khác với <code>org.springframework.core.env.PropertySource</code> mà Spring Framework sử dụng nội bộ. Khi import trong code, dùng đúng package để tránh lỗi compile hoặc chuyển đổi sai.
+Similarly, <code>org.springframework.cloud.config.environment.PropertySource</code> used in the response differs from <code>org.springframework.core.env.PropertySource</code> used internally by Spring Framework. When importing in code, use the exact package to avoid compile errors or incorrect conversions.
 
-## 3. Application, profile và label cần được chuẩn hóa
+## 3. Application, Profile, and Label Must Be Normalized
 
-<code>findOne</code> nhận các giá trị đã được controller phân tích từ request. Repository cần hiểu và giữ đúng ngữ nghĩa của chúng.
+<code>findOne</code> receives values already parsed from the request by the controller. The repository must understand and preserve their exact semantics.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders-service/prod/release-1
@@ -100,56 +100,56 @@ GET /orders-service/prod/release-1
 - Profile: <code>prod</code>.
 - Label: <code>release-1</code>.
 
-Nếu profile có nhiều giá trị:
+If the profile has multiple values:
 
 ~~~http
 GET /orders-service/prod,cloud/release-1
 ~~~
 
-repository cần bảo toàn danh sách profile và thứ tự mà client yêu cầu. Không nên tùy tiện đổi <code>prod,cloud</code> thành <code>cloud,prod</code>, vì thứ tự profile có thể ảnh hưởng việc ghép property source.
+the repository must preserve the profile list and the exact order requested by the client. Do not arbitrarily reorder <code>prod,cloud</code> to <code>cloud,prod</code>, because profile order can affect property source merging.
 
-### Label không nhất thiết là Git branch
+### Label Is Not Necessarily a Git Branch
 
-Với Git backend, label thường đại diện branch, tag hoặc commit. Với database hoặc backend riêng, label có thể là release ID hoặc revision. Repository cần định nghĩa rõ cách phân giải label:
+With a Git backend, label typically represents a branch, tag, or commit. With a database or custom backend, label can be a release ID or revision. The repository must clearly define how labels are resolved:
 
-- Label cụ thể: đọc đúng revision được yêu cầu.
-- Label không truyền hoặc rỗng: dùng default label theo chính sách backend.
-- Label không tồn tại: trả lỗi có ý nghĩa, không âm thầm chuyển sang revision khác.
-- Label có ký tự đặc biệt: xử lý đúng quy tắc path và encoding của endpoint.
+- Specific label: read the exact requested revision.
+- Missing or empty label: use the default label per backend policy.
+- Non-existent label: return a meaningful error; do not silently fall back to another revision.
+- Label with special characters: handle according to endpoint path and encoding rules.
 
-Không tự đặt label mặc định là <code>main</code> trong custom repository nếu hệ thống có default branch khác. Nên để một thành phần duy nhất chịu trách nhiệm phân giải default label.
+Do not hardcode a default label of <code>main</code> inside a custom repository if the system has a different default branch. Leave default label resolution to a single responsible component.
 
-### Application name là một định danh, không phải đường dẫn tùy ý
+### Application Name Is an Identifier, Not an Arbitrary Path
 
-Không ghép trực tiếp application/profile/label thành filesystem path mà không kiểm tra. Nếu backend là filesystem hoặc database:
+Do not concatenate application/profile/label directly into a filesystem path without validation. If the backend is a filesystem or database:
 
-- Kiểm tra application thuộc danh sách được phép.
-- Chuẩn hóa profile và label theo quy tắc đã định.
-- Dùng parameterized query khi truy vấn database.
-- Ngăn path traversal và truy cập chéo tenant.
-- Không đưa input thô vào tên file hoặc lệnh shell.
+- Verify that application belongs to an allowed list.
+- Normalize profile and label according to defined rules.
+- Use parameterized queries when querying a database.
+- Prevent path traversal and cross-tenant access.
+- Do not pass raw input into filenames or shell commands.
 
-## 4. Mô hình Environment và PropertySource
+## 4. The Environment and PropertySource Model
 
-Một Environment thường chứa các trường:
+An Environment typically contains these fields:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| <code>name</code> | Application name được yêu cầu |
-| <code>profiles</code> | Danh sách profile được áp dụng |
-| <code>label</code> | Label đã phân giải |
-| <code>version</code> | Revision/version nếu backend có thể cung cấp |
-| <code>state</code> | Metadata trạng thái nếu backend sử dụng |
-| <code>propertySources</code> | Danh sách nguồn thuộc tính theo thứ tự ưu tiên |
+| <code>name</code> | Requested application name |
+| <code>profiles</code> | List of applied profiles |
+| <code>label</code> | Resolved label |
+| <code>version</code> | Revision/version if the backend can provide it |
+| <code>state</code> | State metadata if used by the backend |
+| <code>propertySources</code> | Ordered list of property sources by priority |
 
-Một PropertySource chứa:
+A PropertySource contains:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| <code>name</code> | Tên nguồn để nhận diện trong response |
-| <code>source</code> | Map property key sang value |
+| <code>name</code> | Source name for identification in the response |
+| <code>source</code> | Map from property keys to values |
 
-Ví dụ JSON rút gọn:
+Abbreviated JSON example:
 
 ~~~json
 {
@@ -176,11 +176,11 @@ Ví dụ JSON rút gọn:
 }
 ~~~
 
-Trong ví dụ, <code>orders-service-prod.yml</code> là nguồn cụ thể hơn và được đặt trước nguồn dùng chung. Client nhận cả hai nguồn, sau đó áp dụng precedence của Spring Environment.
+In the example, <code>orders-service-prod.yml</code> is the more specific source and is placed before the shared source. The client receives both sources, then applies Spring Environment precedence.
 
-## 5. Ánh xạ backend document thành PropertySource
+## 5. Mapping Backend Documents to PropertySource
 
-Một backend có thể lưu cấu hình dưới dạng nhiều document. Ví dụ database trả về:
+A backend may store configuration as multiple documents. For example, a database returns:
 
 | Document | Priority | Property |
 |---|---:|---|
@@ -189,9 +189,9 @@ Một backend có thể lưu cấu hình dưới dạng nhiều document. Ví d�
 | <code>orders-service.yml</code> | 30 | <code>orders.timeout=3s</code> |
 | <code>orders-service-prod.yml</code> | 40 | <code>orders.timeout=2s</code> |
 
-Mỗi document nên trở thành một PropertySource riêng. Không nên gộp toàn bộ document vào một map duy nhất nếu cần giữ lại nguồn gốc và khả năng truy vết precedence.
+Each document should become its own PropertySource. Do not merge all documents into a single map if you need to preserve origin and precedence traceability.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<String, Object> values = new LinkedHashMap<>();
@@ -202,18 +202,18 @@ PropertySource propertySource =
     new PropertySource("orders-service-prod.yml", values);
 ~~~
 
-Một PropertySource tốt có các đặc điểm:
+A well-formed PropertySource has these characteristics:
 
-- <code>name</code> ổn định, duy nhất trong Environment và dễ nhận diện.
-- <code>source</code> chỉ chứa property của document đó.
-- Key được chuẩn hóa nhất quán, thường là dotted property name.
-- Value giữ kiểu dữ liệu phù hợp như String, Boolean, Number, List hoặc Map.
-- Không đưa credential hoặc metadata nhạy cảm vào tên source.
-- Map không bị dùng chung mutable giữa các request.
+- <code>name</code> is stable, unique within the Environment, and easily identifiable.
+- <code>source</code> contains only that document's properties.
+- Keys are normalized consistently, typically as dotted property names.
+- Values preserve appropriate data types such as String, Boolean, Number, List, or Map.
+- Do not include credentials or sensitive metadata in the source name.
+- Maps are not mutably shared across requests.
 
-### Flatten key và nested data
+### Flattening Keys and Nested Data
 
-Với YAML:
+Given YAML:
 
 ~~~yaml
 orders:
@@ -222,7 +222,7 @@ orders:
     enabled: true
 ~~~
 
-Một map đã chuẩn hóa có thể là:
+A normalized map could be:
 
 ~~~java
 Map<String, Object> source = new LinkedHashMap<>();
@@ -230,22 +230,22 @@ source.put("orders.retry.max-attempts", 3);
 source.put("orders.retry.enabled", true);
 ~~~
 
-Dạng key phẳng giúp property lookup nhất quán và tương thích với cách Spring Boot bind cấu hình. Nếu backend giữ nested map, hãy dùng parser/binder đã được kiểm thử để chuyển đổi; không tự viết thuật toán flatten đơn giản có thể làm hỏng list, map lồng nhau hoặc key chứa dấu chấm.
+Flattened keys ensure consistent property lookup and compatibility with how Spring Boot binds configuration. If the backend holds nested maps, use a tested parser/binder to convert them; do not write a naive flattening algorithm that could break lists, nested maps, or keys containing dots.
 
-Không stringify mọi value. Ví dụ <code>3</code> nên được giữ là Number và <code>true</code> là Boolean nếu parser/backend cung cấp đúng kiểu. Việc chuyển mọi giá trị thành chuỗi có thể làm mất kiểu dữ liệu và khiến conversion phụ thuộc vào client.
+Do not stringify every value. For instance, <code>3</code> should remain a Number and <code>true</code> a Boolean if the parser/backend supplies the proper types. Converting every value to a string loses type information and makes conversion dependent on the client.
 
-## 6. Thứ tự PropertySource quyết định giá trị thắng
+## 6. PropertySource Order Determines the Winning Value
 
-Trong Environment response, property source đứng trước có precedence cao hơn property source đứng sau. Khi nhiều nguồn có cùng key, client sẽ chọn giá trị từ nguồn có độ ưu tiên cao hơn.
+In an Environment response, a property source listed earlier has higher precedence than one listed later. When multiple sources contain the same key, the client picks the value from the higher-priority source.
 
-Ví dụ mong muốn:
+Desired example:
 
-1. <code>orders-service-prod.yml</code> — cao nhất.
+1. <code>orders-service-prod.yml</code> — highest.
 2. <code>orders-service.yml</code>.
 3. <code>application-prod.yml</code>.
-4. <code>application.yml</code> — thấp nhất.
+4. <code>application.yml</code> — lowest.
 
-Nếu model backend có priority tăng dần theo độ cụ thể, có thể sort giảm dần trước khi thêm vào Environment:
+If the backend model has priorities increasing with specificity, you can sort in descending order before adding them to the Environment:
 
 ~~~java
 List<ConfigDocument> ordered = documents.stream()
@@ -260,21 +260,21 @@ for (ConfigDocument document : ordered) {
 }
 ~~~
 
-Đoạn code giả định số priority lớn hơn có nghĩa là độ ưu tiên cao hơn và <code>Environment.add</code> thêm nguồn vào cuối danh sách. Hãy xác minh thứ tự cuối cùng bằng unit test và response JSON của endpoint.
+This snippet assumes a higher priority number means higher precedence and that <code>Environment.add</code> appends the source to the end of the list. Verify the final order with unit tests and the endpoint's JSON response.
 
-Nếu dùng API thêm nguồn vào đầu danh sách như <code>addFirst</code>, cần đảo cách duyệt tương ứng. Không kết hợp sort và addFirst mà không kiểm tra, vì rất dễ đảo ngược precedence.
+If using an API that prepends to the front of the list such as <code>addFirst</code>, reverse the iteration order accordingly. Do not combine sorting and `addFirst` without verifying, as it is very easy to invert precedence.
 
-### Không trộn precedence server với precedence toàn ứng dụng
+### Do Not Mix Server Precedence with Application-Wide Precedence
 
-<code>findOne</code> chỉ xây dựng property sources của Config Server. Client còn có các nguồn khác như command-line argument, system property, environment variable và local config file. Thứ tự tổng thể của các nguồn này được Spring Boot quyết định theo cấu hình và phiên bản.
+<code>findOne</code> only builds Config Server's property sources. Clients also have other sources such as command-line arguments, system properties, environment variables, and local config files. The overall ordering among all these sources is determined by Spring Boot according to its configuration and version.
 
-Custom repository không nên cố gắng mô phỏng toàn bộ precedence của mọi nguồn phía client. Nó chỉ cần trả các remote property sources theo đúng thứ tự đã định nghĩa.
+A custom repository should not attempt to simulate the full precedence of every client-side source. It only needs to return the remote property sources in their defined order.
 
-## 7. Triển khai một EnvironmentRepository tùy chỉnh
+## 7. Implementing a Custom EnvironmentRepository
 
-Ví dụ dưới đây minh họa repository đọc các document đã được chuẩn hóa từ một store. Store là abstraction của backend; có thể triển khai bằng JDBC, API nội bộ hoặc một dịch vụ cấu hình khác.
+The example below illustrates a repository reading normalized documents from a store. Store is a backend abstraction; it can be implemented with JDBC, an internal API, or another configuration service.
 
-Model document:
+Document model:
 
 ~~~java
 public record ConfigDocument(
@@ -285,7 +285,7 @@ public record ConfigDocument(
 ) {}
 ~~~
 
-Contract của store:
+Store contract:
 
 ~~~java
 public interface ConfigDocumentStore {
@@ -395,16 +395,16 @@ public class DatabaseEnvironmentRepository implements EnvironmentRepository {
             );
         }
 
-        // Áp dụng allowlist/tenant policy của hệ thống tại đây.
+        // Apply the system's allowlist/tenant policy here.
     }
 }
 ~~~
 
-Đây là một khung triển khai. Cần bổ sung <code>ConfigDocumentStore</code>, chính sách label, xác thực application, xử lý lỗi và cấu hình bean phù hợp với backend thực tế.
+This is an implementation skeleton. You will need to add <code>ConfigDocumentStore</code>, label policy, application validation, error handling, and bean configuration suited to the actual backend.
 
-### Đăng ký repository trong Config Server
+### Registering the Repository in Config Server
 
-Ứng dụng Config Server vẫn dùng cấu hình bật server thông thường:
+The Config Server application still uses standard server-enabling configuration:
 
 ~~~java
 @SpringBootApplication
@@ -416,66 +416,66 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Đảm bảo package chứa <code>DatabaseEnvironmentRepository</code> nằm trong component scan hoặc được đăng ký qua một <code>@Bean</code>. Nếu dự án có nhiều <code>EnvironmentRepository</code>, xác định rõ Config Server đang dùng composite repository hay repository được chọn theo cấu hình. Tránh đăng ký custom repository rồi vẫn vô tình để một cấu hình khác phục vụ request.
+Ensure the package containing <code>DatabaseEnvironmentRepository</code> is within component scan or registered via a <code>@Bean</code>. If the project has multiple <code>EnvironmentRepository</code> beans, clearly verify whether Config Server uses a composite repository or a configuration-selected repository. Avoid registering a custom repository while accidentally leaving another configuration serving requests.
 
-### Vì sao tạo Environment mới cho mỗi lần gọi?
+### Why Create a New Environment on Every Call?
 
-Không giữ một Environment mutable làm field dùng chung trong singleton repository. Nhiều request có thể đồng thời gọi <code>findOne</code> cho application, profile và label khác nhau. Nếu dùng chung object, property source của request này có thể lọt sang request khác.
+Do not hold a mutable Environment as a shared field inside a singleton repository. Multiple requests may invoke <code>findOne</code> concurrently for different applications, profiles, and labels. If the object is shared, property sources from one request can leak into another request.
 
-Mỗi lần gọi cần tạo Environment mới, map mới hoặc snapshot immutable. Repository singleton có thể an toàn đa luồng khi dependency store và cache bên dưới cũng thread-safe.
+Each call must create a new Environment, new maps, or immutable snapshots. A singleton repository can be multi-thread safe when its underlying store dependency and cache are also thread-safe.
 
-## 8. Quyết định cách xử lý khi không có document
+## 8. Deciding How to Handle Missing Documents
 
-Không có dữ liệu có thể có nhiều ý nghĩa:
+Missing data can have several meanings:
 
-- Application chưa được đăng ký.
-- Label không tồn tại.
-- Profile không có override riêng nhưng vẫn có cấu hình dùng chung.
-- Backend tạm thời không truy cập được.
-- Người gọi không có quyền đọc tenant/application.
+- The application is not registered yet.
+- The label does not exist.
+- The profile has no specific override, though shared configuration exists.
+- The backend is temporarily unreachable.
+- The caller lacks permission to read the tenant/application.
 
-Không gộp tất cả thành một Environment rỗng mà không có quy ước. Một Environment rỗng có thể khiến Config Server trả response thành công nhưng client chạy với default ngoài dự kiến.
+Do not collapse all cases into an empty Environment without a convention. An empty Environment can cause Config Server to return a successful response while the client runs with unexpected defaults.
 
-Chính sách cần xác định:
+Policies to define:
 
-| Trường hợp | Cách xử lý nên chọn |
+| Case | Recommended Handling |
 |---|---|
-| Application hợp lệ, chỉ có cấu hình dùng chung | Trả các nguồn dùng chung |
-| Profile hợp lệ nhưng không có document riêng | Tiếp tục với nguồn thấp hơn nếu policy cho phép |
-| Label không tồn tại | Báo lỗi rõ ràng, không tự chuyển label |
-| Application không tồn tại | Empty Environment hoặc 404 theo <code>accept-empty</code> và policy server |
-| Backend timeout | Trả lỗi backend, không giả vờ là không có cấu hình |
-| Không đủ quyền | Từ chối truy cập, không tiết lộ dữ liệu tenant khác |
+| Valid application, only shared configuration exists | Return the shared sources |
+| Valid profile but no dedicated document | Proceed with lower-precedence sources if policy permits |
+| Label does not exist | Report a clear error; do not fall back to another label |
+| Application does not exist | Empty Environment or 404 per <code>accept-empty</code> and server policy |
+| Backend timeout | Return a backend error; do not pretend no configuration exists |
+| Insufficient permissions | Deny access; do not expose another tenant's data |
 
-Config Server có chính sách <code>accept-empty</code> để quyết định hành vi khi Environment không có property source trong một số phiên bản. Hãy kiểm tra cấu hình và contract của release đang dùng. Nếu repository tự ném exception, cần xác minh exception được ánh xạ thành HTTP status phù hợp thay vì thành 500 chung chung.
+Config Server has an <code>accept-empty</code> policy to govern behavior when an Environment has no property sources in some versions. Check the configuration and contract of the release in use. If the repository throws exceptions directly, verify they map to appropriate HTTP statuses rather than generic 500 errors.
 
-Không trả thông báo lỗi chứa SQL, filesystem path nội bộ, token hoặc secret.
+Do not return error messages containing SQL, internal filesystem paths, tokens, or secrets.
 
-## 9. Ánh xạ label, version và state
+## 9. Mapping label, version, and state
 
-Ba trường metadata này giúp client và operator xác định nguồn cấu hình đang dùng.
+These three metadata fields help clients and operators identify which configuration source is active.
 
 ### Label
 
-Label là giá trị được yêu cầu hoặc đã phân giải. Nếu client gửi null/blank và backend có default label, Environment nên phản ánh label thực tế được dùng theo chính sách backend.
+Label is the requested or resolved value. If the client sends null/blank and the backend has a default label, Environment should reflect the actual label used per backend policy.
 
 ### Version
 
-Với Git, version thường có thể là commit ID. Với database, có thể là revision ID hoặc version của release. Giá trị cần đủ để tái lập nội dung đã trả.
+With Git, version can typically be the commit ID. With a database, it can be a revision ID or release version. The value must be sufficient to reproduce the returned contents.
 
-Nếu một Environment ghép nhiều backend có revision độc lập, không gán tùy tiện version của một backend cho toàn bộ response. Có thể:
+If an Environment combines multiple backends with independent revisions, do not arbitrarily assign one backend's version to the entire response. You can:
 
-- Chỉ set <code>Environment.version</code> khi có một revision chung có ý nghĩa.
-- Ghi revision từng nguồn trong log hoặc metadata mở rộng được thiết kế rõ.
-- Dùng một release manifest tổng hợp nếu hệ thống có version cấu hình thống nhất.
+- Set <code>Environment.version</code> only when a meaningful unified revision exists.
+- Record each source's revision in logs or explicitly designed extended metadata.
+- Use an aggregate release manifest if the system has a unified configuration version.
 
 ### State
 
-<code>state</code> có thể mang metadata trạng thái do repository/backend cung cấp. Chỉ dùng nếu có ngữ nghĩa cụ thể; không dùng làm nơi nhét thông tin tùy ý hoặc secret. Nếu backend không có state hữu ích, để trống.
+<code>state</code> can carry status metadata supplied by the repository/backend. Use it only when it has specific semantics; do not use it as a dumping ground for arbitrary info or secrets. If the backend has no useful state, leave it empty.
 
-## 10. Giữ nguồn gốc thuộc tính để hỗ trợ chẩn đoán
+## 10. Preserving Property Origin to Aid Diagnostics
 
-Khi một property có nhiều bản khai báo, người vận hành cần biết nó đến từ document nào. Tên <code>PropertySource</code> là thông tin tối thiểu:
+When a property has multiple declarations, operators need to know which document it came from. The <code>PropertySource</code> name is the minimum information:
 
 ~~~text
 orders-service-prod.yml
@@ -484,17 +484,17 @@ application-prod.yml
 application.yml
 ~~~
 
-Nếu backend hỗ trợ origin theo từng property, hãy giữ metadata đó khi phiên bản Spring Cloud Config đang dùng hỗ trợ. Một số API/release có overload liên quan tới <code>includeOrigin</code>; kiểm tra interface của đúng release train trước khi implement thêm method này.
+If the backend supports per-property origin, preserve that metadata when your Spring Cloud Config version supports it. Some APIs/releases have an overload related to <code>includeOrigin</code>; check the interface for your exact release train before implementing that method.
 
-Không đưa <code>origin</code> thành một property giả trong map <code>source</code>, ví dụ <code>__origin.orders.timeout</code>, vì client có thể hiểu đó là cấu hình nghiệp vụ thật. Metadata nguồn cần được biểu diễn qua cơ chế origin mà framework hỗ trợ hoặc ghi log/tracing riêng.
+Do not insert <code>origin</code> as a fake property inside the <code>source</code> map, such as <code>__origin.orders.timeout</code>, because clients may interpret it as real business configuration. Source metadata should be represented via framework-supported origin mechanisms or separate logging/tracing.
 
-Origin nên chỉ ra vị trí an toàn như file và dòng, key trong store hoặc revision. Không chứa giá trị bí mật hoặc đường dẫn nội bộ nhạy cảm.
+Origin should point to a safe location such as file and line, store key, or revision. Do not include secret values or sensitive internal paths.
 
-## 11. Xử lý profile nhiều giá trị và cấu hình phân tầng
+## 11. Handling Multi-Value Profiles and Layered Configuration
 
-Profile truyền vào <code>findOne</code> có thể là chuỗi nhiều profile. Repository cần phân giải đúng thứ tự và quy tắc fallback.
+The profile passed to <code>findOne</code> can be a multi-profile string. The repository must resolve the exact order and fallback rules.
 
-Ví dụ request:
+Example request:
 
 ~~~text
 application = orders-service
@@ -502,7 +502,7 @@ profile = prod,cloud
 label = release-1
 ~~~
 
-Một cây cấu hình minh họa:
+An illustrative configuration tree:
 
 ~~~text
 application.yml
@@ -513,38 +513,38 @@ orders-service-prod.yml
 orders-service-cloud.yml
 ~~~
 
-Không phải backend nào cũng dùng đúng quy tắc file giống Git repository mặc định. Custom repository phải định nghĩa:
+Not every backend uses the exact same file rules as the default Git repository. A custom repository must define:
 
-- Profile nào được truy vấn.
-- Có đọc từng profile riêng hay kết hợp thành một context.
-- Thứ tự profile ảnh hưởng precedence thế nào.
-- Có cho phép fallback về cấu hình dùng chung không.
-- Profile không tồn tại có phải lỗi không.
+- Which profiles are queried.
+- Whether each profile is read individually or combined into one context.
+- How profile ordering affects precedence.
+- Whether fallback to shared configuration is allowed.
+- Whether a non-existent profile is an error.
 
-Giữ quy tắc này nhất quán với cách Config Server client yêu cầu profile. Việc tự bỏ qua profile không tồn tại hoặc sắp xếp lại profile có thể làm response khác với ý định của client.
+Keep these rules consistent with how Config Server clients request profiles. Silently skipping a non-existent profile or reordering profiles can make the response differ from the client's intent.
 
-## 12. Composite repository và thứ tự nguồn
+## 12. Composite Repositories and Source Ordering
 
-Một Config Server có thể kết hợp nhiều repository, ví dụ Git và Vault hoặc Git và backend tùy chỉnh. Có hai cách tiếp cận:
+A Config Server can combine multiple repositories, such as Git and Vault or Git and a custom backend. There are two approaches:
 
-1. Mỗi repository trả Environment riêng và Config Server ghép chúng theo cơ chế composite đã cấu hình.
-2. Một custom repository đóng vai trò aggregator, tự đọc nhiều backend và tạo một Environment hoàn chỉnh.
+1. Each repository returns its own Environment and Config Server merges them according to the configured composite mechanism.
+2. One custom repository acts as an aggregator, reading multiple backends itself and building a complete Environment.
 
-Không nên vô tình dùng cả hai cách cùng lúc, vì property source có thể bị lặp hoặc thứ tự precedence khó dự đoán.
+Avoid accidentally using both approaches at once, as property sources may be duplicated or precedence ordering may become unpredictable.
 
-Nếu custom repository là aggregator:
+If a custom repository serves as an aggregator:
 
-- Xác định rõ backend nào có ưu tiên cao.
-- Đặt tên property source có backend/source identity.
-- Giữ revision từng backend nếu có.
-- Xử lý lỗi backend bắt buộc và tùy chọn riêng.
-- Không để một backend rỗng âm thầm che lỗi backend bắt buộc.
+- Explicitly define which backend has higher priority.
+- Name property sources with backend/source identity.
+- Preserve per-backend revisions if available.
+- Handle required and optional backend failures separately.
+- Do not let an empty backend silently mask a required backend failure.
 
-Nếu dùng composite repository có sẵn, đọc cấu hình thứ tự repository của đúng phiên bản Spring Cloud. Xác minh thứ tự cuối bằng endpoint response; không chỉ dựa vào thứ tự bean được tạo trong Spring context.
+If using the built-in composite repository, read the repository ordering configuration for your exact Spring Cloud version. Verify the final ordering via the endpoint response; do not rely solely on bean creation order in the Spring context.
 
-## 13. Kiểm thử precedence của findOne
+## 13. Testing findOne Precedence
 
-Unit test cần xác minh cả metadata và thứ tự property source. Ví dụ với JUnit và Mockito:
+Unit tests must verify both metadata and property source ordering. Example using JUnit and Mockito:
 
 ~~~java
 @Test
@@ -603,167 +603,166 @@ void returnsPropertySourcesInDescendingPriorityOrder() {
 }
 ~~~
 
-Test này giả định <code>priority</code> càng lớn thì precedence càng cao và repository thêm các nguồn theo thứ tự đã sort. Nếu đổi cách sắp xếp hoặc dùng <code>addFirst</code>, test phải phát hiện sự đảo thứ tự.
+This test assumes higher <code>priority</code> means higher precedence and the repository appends sources in sorted order. If sorting changes or <code>addFirst</code> is used, the test should catch the inverted order.
 
-Các test khác nên bao gồm:
+Other tests should cover:
 
-- Profile có nhiều giá trị và khoảng trắng.
-- Label null/blank được phân giải đúng default.
-- Label không tồn tại.
-- Application không hợp lệ hoặc không được phép.
-- Không có document.
+- Profiles with multiple values and whitespace.
+- Null/blank labels resolved to the proper default.
+- Non-existent label.
+- Invalid or unauthorized application.
+- No documents found.
 - Backend timeout.
-- Hai nguồn trùng key.
-- Giá trị Boolean, Number, List và Map.
-- Không rò dữ liệu giữa hai request đồng thời.
-- Revision nhất quán khi có nhiều document.
+- Two sources with overlapping keys.
+- Boolean, Number, List, and Map values.
+- No data leakage between concurrent requests.
+- Consistent revision across multiple documents.
 
-## 14. Integration test qua HTTP endpoint
+## 14. Integration Testing via the HTTP Endpoint
 
-Unit test xác nhận logic <code>findOne</code>, nhưng integration test cần xác minh Config Server controller serialize Environment đúng.
+Unit tests verify <code>findOne</code> logic, while integration tests must verify that the Config Server controller serializes Environment properly.
 
-Ví dụ request:
+Example request:
 
 ~~~bash
 curl --fail --silent --show-error \
   "http://localhost:8888/orders-service/prod/release-1"
 ~~~
 
-Kiểm tra response:
+Verify the response:
 
-- HTTP status đúng với policy.
-- <code>name</code>, <code>profiles</code> và <code>label</code> đúng.
-- <code>version</code> có giá trị khi backend cung cấp.
-- <code>propertySources</code> xuất hiện theo đúng thứ tự.
-- Mỗi source có <code>name</code> ổn định và <code>source</code> chứa key/value đúng.
-- Property trùng key cho kết quả theo precedence đã kiểm thử.
-- Không có internal field hoặc secret ngoài dự kiến.
+- HTTP status matches policy.
+- <code>name</code>, <code>profiles</code>, and <code>label</code> are correct.
+- <code>version</code> has a value when provided by the backend.
+- <code>propertySources</code> appear in the right order.
+- Each source has a stable <code>name</code> and <code>source</code> contains the right keys/values.
+- Overlapping properties resolve according to tested precedence.
+- No unexpected internal fields or secrets are present.
 
-Nên có test cho nhiều request liên tiếp với application/profile/label khác nhau. Điều này phát hiện lỗi repository giữ Environment hoặc Map mutable dùng chung.
+Write tests for consecutive requests with different applications/profiles/labels. This catches bugs where the repository holds a shared mutable Environment or Map.
 
-Integration test cũng cần kiểm tra authentication và authorization nếu Config Server bảo vệ endpoint. Một repository đúng không có nghĩa mọi client được phép đọc mọi application.
+Integration tests should also verify authentication and authorization if Config Server protects endpoints. A working repository does not mean every client is permitted to read every application.
 
-## 15. Tối ưu findOne khi số client và request tăng
+## 15. Optimizing findOne as Clients and Requests Grow
 
-Trong môi trường nhiều ứng dụng, <code>findOne</code> có thể được gọi đồng thời bởi nhiều client khi startup hoặc refresh. Một implementation chậm hoặc có N+1 query sẽ làm Config Server thành nút thắt.
+In a multi-application environment, <code>findOne</code> may be called concurrently by many clients during startup or refresh. A slow implementation or one with N+1 queries will turn Config Server into a bottleneck.
 
-### Tránh N+1 query
+### Avoiding N+1 Queries
 
-Thay vì truy vấn từng property hoặc từng file bằng một round trip riêng, backend nên tải một nhóm document cần thiết trong một lần hoặc một số ít truy vấn batch.
+Instead of querying each property or file in a separate round trip, the backend should load the needed set of documents in a single query or a small number of batch queries.
 
-Không thiết kế <code>findOne</code> gọi backend một lần cho mỗi property. Contract trả toàn bộ Environment cho request; hãy tận dụng để đọc cấu hình theo batch.
+Do not design <code>findOne</code> to call the backend once per property. The contract returns the entire Environment for a request; leverage that to batch-load configuration.
 
-### Cache theo khóa đầy đủ
+### Caching by Full Key
 
-Nếu dùng cache, key tối thiểu cần phân biệt:
+If using a cache, keys must minimally distinguish:
 
 - Application.
-- Danh sách profile theo đúng thứ tự.
+- Profile list in exact order.
 - Resolved label/revision.
-- Tenant hoặc namespace nếu có.
-- Các tùy chọn ảnh hưởng kết quả như include-origin.
+- Tenant or namespace if applicable.
+- Options affecting output such as include-origin.
 
-Không cache chỉ theo application vì có thể trả nhầm cấu hình profile hoặc tenant. Cache nên có TTL, giới hạn kích thước và cơ chế invalidation khi revision thay đổi.
+Do not cache by application alone, as it can serve the wrong profile or tenant configuration. Caches should have a TTL, size limit, and invalidation mechanism when revisions change.
 
-### Không chia sẻ object mutable
+### Do Not Share Mutable Objects
 
-Có thể cache immutable snapshot của document hoặc serialized representation. Khi trả response, tạo Environment mới và PropertySource/map mới hoặc dùng cấu trúc immutable an toàn.
+You can cache immutable snapshots of documents or serialized representations. When returning a response, construct a new Environment and new PropertySource/maps or use safe immutable structures.
 
-Không trả cùng một Environment object mutable cho nhiều request. Một thao tác thêm PropertySource hoặc sửa map có thể làm request khác nhận dữ liệu không nhất quán.
+Do not return the same mutable Environment object across multiple requests. Adding a PropertySource or modifying a map can cause another request to receive inconsistent data.
 
-### Timeout và bulkhead
+### Timeouts and Bulkheads
 
-- Đặt timeout cho database/Git/Vault/API backend.
-- Giới hạn số truy vấn đồng thời.
-- Dùng connection pool phù hợp.
-- Tách lỗi backend chậm khỏi lỗi không tìm thấy cấu hình.
-- Có metric cho thời gian và lỗi riêng của <code>findOne</code>.
+- Set timeouts for database/Git/Vault/API backends.
+- Limit concurrent queries.
+- Use appropriate connection pools.
+- Separate slow backend errors from configuration-not-found outcomes.
+- Add dedicated metrics for <code>findOne</code> latency and errors.
 
-Không để thread HTTP của Config Server chờ backend vô hạn. Retry nên có giới hạn và không nhân bản tải khi backend đang quá tải.
+Do not let Config Server HTTP threads wait indefinitely on the backend. Retries should be bounded and not amplify load when the backend is overloaded.
 
-## 16. Nâng cấp Spring Cloud mà không phá contract
+## 16. Upgrading Spring Cloud Without Breaking Contracts
 
-Các class <code>Environment</code>, <code>PropertySource</code> và interface <code>EnvironmentRepository</code> là API của Spring Cloud Config. Khi nâng cấp Spring Boot hoặc Spring Cloud release train:
+<code>Environment</code>, <code>PropertySource</code>, and the <code>EnvironmentRepository</code> interface are Config Server APIs. When upgrading Spring Boot or the Spring Cloud release train:
 
-1. Nâng dependency theo Spring Cloud BOM tương thích.
-2. Compile custom repository với API mới.
-3. Kiểm tra method signature của <code>EnvironmentRepository</code>, gồm overload hoặc default method nếu release có bổ sung.
-4. Kiểm tra constructor và metadata của <code>Environment</code>/<code>PropertySource</code>.
-5. Kiểm tra origin support và serialization.
-6. Chạy unit test precedence và profile.
-7. Chạy integration test Environment endpoint.
-8. Kiểm tra behavior khi label không tồn tại và Environment rỗng.
-9. Kiểm tra security và response không lộ dữ liệu.
-10. Chạy canary Config Server trước khi thay toàn bộ replica.
+1. Upgrade dependencies according to a compatible Spring Cloud BOM.
+2. Compile the custom repository against the new APIs.
+3. Check method signatures on <code>EnvironmentRepository</code>, including overloads or default methods added in the release.
+4. Check constructors and metadata on <code>Environment</code>/<code>PropertySource</code>.
+5. Check origin support and serialization.
+6. Run precedence and profile unit tests.
+7. Run Environment endpoint integration tests.
+8. Verify behavior for non-existent labels and empty Environments.
+9. Verify security and ensure responses do not leak data.
+10. Run a canary Config Server before replacing all replicas.
 
-Không phụ thuộc vào class nội bộ của <code>EnvironmentController</code> nếu chỉ cần cung cấp repository. Internal implementation có thể thay đổi giữa các release trong khi contract repository được giữ ổn định hơn.
+Do not depend on internal classes of <code>EnvironmentController</code> if you only need to provide a repository. Internal implementations can change between releases while repository contracts remain more stable.
 
-Nếu API mới thêm overload, không tự suy đoán ý nghĩa. Đọc Javadoc của dependency đang dùng và xác định có cần hỗ trợ <code>includeOrigin</code> hoặc metadata mới không. Giữ logic backend độc lập với DTO thông qua một mapper nhỏ để giảm phạm vi phải sửa khi nâng cấp.
+If a new API adds an overload, do not guess its semantics. Read the Javadoc of the dependency in use and check whether <code>includeOrigin</code> or new metadata needs to be supported. Keep backend logic decoupled from DTOs via a small mapper to limit the scope of changes during upgrades.
 
-## 17. Log, metric và truy vết cho findOne
+## 17. Logging, Metrics, and Tracing for findOne
 
-Mỗi lần <code>findOne</code> nên có thể được quan sát mà không log nội dung cấu hình.
+Every <code>findOne</code> call should be observable without logging configuration contents.
 
-Metadata hữu ích:
+Useful metadata:
 
 - Application.
 - Profiles.
-- Label đã phân giải.
+- Resolved label.
 - Backend.
-- Số PropertySource được trả.
+- Number of returned PropertySource entries.
 - Revision/version.
 - Duration.
-- Outcome hoặc error category.
+- Outcome or error category.
 - Correlation/trace ID.
 
-Metric có thể gồm:
+Metrics may include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| <code>config.server.environment.find</code> | Thời gian xử lý findOne |
-| <code>config.server.environment.find.errors</code> | Số lần findOne thất bại |
-| <code>config.server.environment.property-sources</code> | Số PropertySource được trả |
-| <code>config.server.backend.lookup</code> | Thời gian truy vấn backend |
-| <code>config.server.backend.errors</code> | Lỗi backend |
+| <code>config.server.environment.find</code> | Processing duration of findOne |
+| <code>config.server.environment.find.errors</code> | Number of failed findOne calls |
+| <code>config.server.environment.property-sources</code> | Number of PropertySource entries returned |
+| <code>config.server.backend.lookup</code> | Backend query duration |
+| <code>config.server.backend.errors</code> | Backend errors |
 
-Đây là metric tùy chỉnh minh họa. Không dùng application tùy ý, label commit hoặc property key làm tag có cardinality cao nếu danh sách giá trị không được giới hạn. Không log map <code>source</code>, token hoặc secret đã giải mã.
+These are illustrative custom metrics. Do not use arbitrary application names, commit labels, or property keys as high-cardinality tags if the value set is unbounded. Do not log the <code>source</code> map, tokens, or decrypted secrets.
 
-## 18. Các lỗi triển khai thường gặp
+## 18. Common Implementation Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách kiểm tra |
+| Symptom | Cause | How to Check |
 |---|---|---|
-| Client nhận sai giá trị trùng key | PropertySource order bị đảo | Kiểm tra thứ tự JSON và test precedence |
-| Environment không có profile | Không parse profile hoặc tạo sai constructor | Kiểm tra <code>getProfiles()</code> |
-| Label response khác yêu cầu | Tự thay label không tồn tại bằng default | Kiểm tra label resolver |
-| Client không bind được property | Map key hoặc kiểu value không đúng | Kiểm tra source map và binder |
-| Request khác application nhận dữ liệu cũ | Dùng chung Environment mutable hoặc cache key thiếu application | Kiểm tra thread safety và cache key |
-| Endpoint trả 200 nhưng cấu hình rỗng | Empty Environment được trả mà không có policy | Kiểm tra <code>accept-empty</code> và store lookup |
-| Nguồn Git/Vault ghi đè khó hiểu | Composite repository order chưa rõ | Kiểm tra propertySources và backend priority |
-| Origin không hiển thị | Mapper bỏ metadata hoặc API version không hỗ trợ | Kiểm tra include-origin support |
-| Config Server chậm khi startup đồng loạt | N+1 query hoặc backend không giới hạn concurrency | Đo findOne/backend duration |
-| Nâng cấp làm custom repository không compile | API signature hoặc DTO constructor thay đổi | Compile theo BOM mới và cập nhật adapter |
+| Client receives wrong value for overlapping key | PropertySource order is inverted | Inspect JSON order and precedence tests |
+| Environment has no profiles | Profiles not parsed or wrong constructor used | Check <code>getProfiles()</code> |
+| Response label differs from requested | Non-existent label silently replaced with default | Check label resolver |
+| Client cannot bind property | Wrong map key or value type | Inspect source map and binder |
+| Request for another application gets stale data | Shared mutable Environment or cache key missing application | Check thread safety and cache key |
+| Endpoint returns 200 but configuration is empty | Empty Environment returned without policy | Check <code>accept-empty</code> and store lookup |
+| Git/Vault override behavior is confusing | Unclear composite repository ordering | Inspect propertySources and backend priority |
+| Origin does not appear | Mapper drops metadata or API version lacks support | Check include-origin support |
+| Config Server slows down during simultaneous startups | N+1 queries or unbounded backend concurrency | Measure findOne/backend duration |
+| Upgrade breaks custom repository compilation | API signature or DTO constructor changed | Compile against new BOM and update adapter |
 
-## 19. Checklist hoàn thiện EnvironmentRepository
+## 19. EnvironmentRepository Completion Checklist
 
-- [ ] <code>findOne</code> nhận và giữ đúng application, profile, label.
-- [ ] Profile nhiều giá trị được parse và giữ thứ tự.
-- [ ] Default label được phân giải tại một nơi thống nhất.
-- [ ] Environment mới được tạo cho mỗi request.
-- [ ] <code>name</code>, <code>profiles</code>, <code>label</code>, <code>version</code> và <code>state</code> được điền đúng ngữ nghĩa.
-- [ ] Mỗi document được ánh xạ thành PropertySource riêng khi cần giữ precedence.
-- [ ] <code>PropertySource.name</code> ổn định và có thể truy vết.
-- [ ] Map source giữ kiểu String, Number, Boolean, List và Map phù hợp.
-- [ ] PropertySource được sắp xếp theo precedence và có test xác nhận.
-- [ ] Không nhầm DTO PropertySource của Config Server với Spring Framework PropertySource.
-- [ ] Missing application/label, empty config và backend failure có semantics rõ.
-- [ ] Origin metadata được giữ nếu API/release hỗ trợ.
-- [ ] Composite backend có thứ tự rõ ràng và không ghép lặp.
-- [ ] Repository thread-safe, không chia sẻ mutable Environment.
-- [ ] Cache key bao gồm application, profiles, label/revision và tenant cần thiết.
-- [ ] Có timeout, batch lookup và metric cho backend.
-- [ ] Unit test và HTTP integration test xác minh response.
-- [ ] Nâng cấp được kiểm tra bằng BOM tương thích và canary.
-- [ ] Log/metric không chứa property values, token hoặc secret.
+- [ ] <code>findOne</code> accepts and preserves application, profile, and label accurately.
+- [ ] Multi-value profiles are parsed and preserve ordering.
+- [ ] Default label is resolved in a single consistent place.
+- [ ] A new Environment is created per request.
+- [ ] <code>name</code>, <code>profiles</code>, <code>label</code>, <code>version</code>, and <code>state</code> are populated with accurate semantics.
+- [ ] Each document is mapped to a separate PropertySource when precedence must be preserved.
+- [ ] <code>PropertySource.name</code> is stable and traceable.
+- [ ] Source maps preserve appropriate String, Number, Boolean, List, and Map types.
+- [ ] PropertySources are ordered by precedence and verified by tests.
+- [ ] Config Server PropertySource DTO is not confused with Spring Framework PropertySource.
+- [ ] Missing application/label, empty config, and backend failures have clear semantics.
+- [ ] Origin metadata is preserved if supported by API/release.
+- [ ] Composite backends have explicit ordering without duplicate merging.
+- [ ] Repository is thread-safe and does not share mutable Environments.
+- [ ] Cache keys include application, profiles, label/revision, and tenant as needed.
+- [ ] Timeouts, batch lookups, and metrics are configured for the backend.
+- [ ] Unit tests and HTTP integration tests verify the response.
+- [ ] Upgrades are verified with a compatible BOM and canary.
+- [ ] Logs/metrics do not contain property values, tokens, or secrets.
 
-<code>findOne</code> là điểm chuyển đổi từ yêu cầu application/profile/label thành Environment mà Config Server trả cho client. Một implementation tốt tạo Environment mới, ánh xạ từng tài liệu thành PropertySource có tên rõ ràng, giữ kiểu dữ liệu và sắp xếp nguồn theo precedence đã định. Kết hợp contract rõ, xử lý label/missing data nhất quán, test ở cả repository lẫn HTTP endpoint và tối ưu truy vấn/cache giúp custom Config Server phục vụ nhiều ứng dụng ổn định qua các lần mở rộng và nâng cấp.
-
+<code>findOne</code> is the translation point from an application/profile/label request into the Environment that Config Server returns to clients. A solid implementation creates a fresh Environment, maps each document into a clearly named PropertySource, preserves data types, and orders sources according to defined precedence. Combining clear contracts, consistent label/missing-data handling, testing at both repository and HTTP endpoint levels, and query/cache optimizations allows a custom Config Server to serve many applications reliably across scaling and upgrades.

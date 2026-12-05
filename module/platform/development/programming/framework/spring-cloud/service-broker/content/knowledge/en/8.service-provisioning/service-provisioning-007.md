@@ -1,16 +1,16 @@
-# Lựa chọn hoàn tất đồng bộ hoặc trả về thao tác bất đồng bộ
+# Choosing Synchronous Completion vs. Returning an Asynchronous Operation
 
-Khi platform yêu cầu tạo một service instance, service broker có thể hoàn tất việc cấp phát ngay trong HTTP request hoặc tiếp nhận yêu cầu rồi xử lý ở nền. Lựa chọn này ảnh hưởng trực tiếp đến thời gian phản hồi, cách platform theo dõi trạng thái, cách broker phục hồi sau sự cố và khả năng xử lý request gửi lại.
+When a platform requests creation of a service instance, the service broker can either finish provisioning within the HTTP request or accept the request and process it in the background. This choice directly affects response latency, how the platform tracks status, how the broker recovers from failures, and how retried requests are handled.
 
-Với Spring Cloud Service Broker, quyết định đồng bộ hay bất đồng bộ phải phản ánh thời gian thực tế của thao tác provision và khả năng của hạ tầng phía sau. Một thao tác nhanh, có giới hạn thời gian rõ ràng có thể hoàn tất đồng bộ. Một thao tác phải chờ Kubernetes scheduler, tạo database, cấu hình replication, cấp DNS hoặc gọi nhiều control plane thường phù hợp với mô hình bất đồng bộ. Open Service Broker API (OSB API) định nghĩa query parameter `accepts_incomplete` và endpoint `last_operation` để hai phía phối hợp theo mô hình này.
+With Spring Cloud Service Broker, the synchronous vs. asynchronous decision must reflect the actual duration of the provisioning operation and the capabilities of the backing infrastructure. A fast operation with a clear time bound can complete synchronously. An operation that must wait for the Kubernetes scheduler, create a database, configure replication, allocate DNS, or call multiple control planes typically fits an asynchronous model. The Open Service Broker API (OSB API) defines the `accepts_incomplete` query parameter and the `last_operation` endpoint so both sides coordinate around this model.
 
-## 1. Hai cách hoàn tất một yêu cầu provision
+## 1. Two Ways to Complete a Provision Request
 
-### 1.1. Provision đồng bộ
+### 1.1. Synchronous Provisioning
 
-Trong mô hình đồng bộ, broker thực hiện toàn bộ công việc trước khi trả response cuối cùng. Ví dụ, broker có thể tạo một tài nguyên nhỏ trong một hệ thống có API phản hồi nhanh, ghi nhận trạng thái sẵn sàng và trả kết quả trong vài giây.
+In the synchronous model, the broker performs all work before returning the final response. For example, the broker might create a small resource in a system with a fast-responding API, record the ready state, and return the result within a few seconds.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
@@ -18,17 +18,17 @@ sequenceDiagram
     participant B as Service Broker
     participant I as Infrastructure
     P->>B: PUT service instance
-    B->>I: Tạo tài nguyên
-    I-->>B: Tài nguyên sẵn sàng
-    B->>B: Lưu trạng thái SUCCEEDED
+    B->>I: Create resource
+    I-->>B: Resource ready
+    B->>B: Save SUCCEEDED state
     B-->>P: 201 Created
 ```
 
-Ưu điểm của cách này là đơn giản: platform nhận kết quả ngay và không cần polling. Tuy nhiên, HTTP request phải tồn tại trong suốt thời gian cấp phát. Nếu công việc kéo dài, kết nối có thể timeout ở load balancer, gateway, HTTP client hoặc server. Khi platform không nhận được response, platform có thể gửi lại request trong khi broker chưa biết lần gọi trước đã tạo tài nguyên đến đâu.
+The advantage of this approach is simplicity: the platform receives the result immediately and does not need to poll. However, the HTTP request must stay open for the entire provisioning duration. If the work drags on, the connection may time out at a load balancer, gateway, HTTP client, or server. When the platform receives no response, it may resend the request while the broker does not know how far the previous call progressed.
 
-### 1.2. Provision bất đồng bộ
+### 1.2. Asynchronous Provisioning
 
-Trong mô hình bất đồng bộ, broker xác thực request, lưu ý định cấp phát cùng một operation bền vững, đưa công việc vào hàng đợi rồi trả response chấp nhận xử lý. Worker thực hiện việc cấp phát sau đó. Platform truy vấn endpoint `last_operation` để biết công việc còn chạy, đã thành công hay thất bại.
+In the asynchronous model, the broker validates the request, persists the provisioning intent along with a durable operation, enqueues the work, and returns an accepted response. A worker executes the provisioning afterward. The platform queries the `last_operation` endpoint to learn whether the work is still running, succeeded, or failed.
 
 ```mermaid
 sequenceDiagram
@@ -40,40 +40,40 @@ sequenceDiagram
     participant I as Infrastructure
 
     P->>B: PUT instance?accepts_incomplete=true
-    B->>DB: Lưu instance và operation
-    B->>Q: Phát lệnh provision
+    B->>DB: Save instance and operation
+    B->>Q: Enqueue provision command
     B-->>P: 202 Accepted + operation
-    Q->>W: Giao công việc
-    W->>DB: Đọc operation
-    W->>I: Cấp phát tài nguyên
-    I-->>W: Tài nguyên sẵn sàng
-    W->>DB: Đánh dấu SUCCEEDED
+    Q->>W: Deliver job
+    W->>DB: Read operation
+    W->>I: Provision resource
+    I-->>W: Resource ready
+    W->>DB: Mark SUCCEEDED
     P->>B: GET last_operation
-    B->>DB: Đọc trạng thái operation
+    B->>DB: Read operation state
     B-->>P: state=succeeded
 ```
 
-Platform không phải giữ kết nối HTTP trong suốt quá trình cấp phát. Broker có thể retry công việc, giới hạn số worker và theo dõi tiến độ độc lập với vòng đời request ban đầu. Đổi lại, broker phải lưu trạng thái operation, quản lý queue, hỗ trợ polling và xử lý các tình huống worker dừng giữa chừng.
+The platform does not have to hold an HTTP connection open throughout provisioning. The broker can retry work, throttle worker concurrency, and track progress independently of the initial request lifecycle. In return, the broker must persist operation state, manage queues, support polling, and handle scenarios where a worker stops mid-flight.
 
-## 2. Quy tắc `accepts_incomplete` trong OSB API
+## 2. `accepts_incomplete` Rules in the OSB API
 
-OSB API cho phép platform thể hiện khả năng chấp nhận thao tác bất đồng bộ qua query parameter `accepts_incomplete` trên các endpoint hỗ trợ async, ví dụ provision, update, deprovision và binding/unbinding:
+The OSB API lets the platform express its ability to accept asynchronous operations via the `accepts_incomplete` query parameter on endpoints that support async, such as provision, update, deprovision, and binding/unbinding:
 
 ```http
 PUT /v2/service_instances/db-prod-17?accepts_incomplete=true HTTP/1.1
 ```
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- `accepts_incomplete` không có hoặc có giá trị `false` nghĩa là platform không chấp nhận broker trả về một thao tác đang chạy bất đồng bộ cho request đó.
-- Khi platform gửi `accepts_incomplete=true`, platform cho phép broker tiếp nhận thao tác bất đồng bộ. Broker vẫn có thể hoàn tất đồng bộ nếu công việc thực tế kết thúc nhanh.
-- Nếu broker không thể hoàn tất đồng bộ và platform không chấp nhận async, broker phải từ chối bằng lỗi `422 Unprocessable Entity` với mã lỗi `AsyncRequired` theo hợp đồng OSB API.
-- Nếu broker chấp nhận thực hiện bất đồng bộ, broker trả `202 Accepted`. Response có thể chứa trường `operation` để platform dùng khi polling nếu broker cần một định danh operation riêng.
-- Nếu hoàn tất đồng bộ, broker trả mã thành công đồng bộ tương ứng với thao tác, dù request có `accepts_incomplete=true`.
+- `accepts_incomplete` absent or set to `false` means the platform does not accept the broker returning an in-progress asynchronous operation for that request.
+- When the platform sends `accepts_incomplete=true`, it permits the broker to accept an asynchronous operation. The broker may still complete synchronously if the actual work finishes quickly.
+- If the broker cannot complete synchronously and the platform does not accept async, the broker must reject with `422 Unprocessable Entity` and error code `AsyncRequired` per the OSB API contract.
+- If the broker accepts asynchronous execution, it returns `202 Accepted`. The response may contain an `operation` field for the platform to use when polling if the broker requires a distinct operation identifier.
+- If completed synchronously, the broker returns the synchronous success status code corresponding to the operation, even if the request included `accepts_incomplete=true`.
 
-`accepts_incomplete=true` là sự cho phép của platform cho một request cụ thể, không phải yêu cầu broker bắt buộc phải chạy nền. Broker quyết định cách xử lý dựa trên khả năng thực tế và chính sách vận hành.
+`accepts_incomplete=true` is permission from the platform for a specific request, not a mandate that the broker must run in the background. The broker decides how to execute based on actual capability and operational policy.
 
-Ví dụ platform không chấp nhận async:
+Example where the platform does not accept async:
 
 ```http
 PUT /v2/service_instances/db-prod-17 HTTP/1.1
@@ -86,7 +86,7 @@ X-Broker-API-Version: 2.17
 }
 ```
 
-Nếu broker biết việc tạo database cần nhiều phút và không thể hoàn tất trong request, broker trả lỗi dạng:
+If the broker knows creating the database takes several minutes and cannot finish within the request, it returns an error like:
 
 ```http
 HTTP/1.1 422 Unprocessable Entity
@@ -98,30 +98,30 @@ Content-Type: application/json
 }
 ```
 
-Platform có thể gửi lại request với `accepts_incomplete=true` nếu hỗ trợ luồng async. Broker không nên âm thầm trả `202` khi platform không cho phép bất đồng bộ.
+The platform can resend the request with `accepts_incomplete=true` if it supports the async flow. The broker should not silently return `202` when the platform has not allowed asynchronous execution.
 
-## 3. Chọn đồng bộ hay bất đồng bộ theo tiêu chí nào?
+## 3. What Criteria Guide Choosing Synchronous vs. Asynchronous?
 
-Quyết định không nên dựa vào một ngưỡng thời gian cố định cho mọi dịch vụ. Cần xem thời gian thực tế, độ biến động và khả năng kiểm soát của các hệ thống phụ thuộc.
+The decision should not rely on a single fixed time threshold for every service. Consider actual duration, variance, and controllability of dependent systems.
 
-| Tiêu chí | Nghiêng về đồng bộ | Nghiêng về bất đồng bộ |
+| Criterion | Favors synchronous | Favors asynchronous |
 |---|---|---|
-| Thời gian thực thi | Ngắn và ổn định | Dài hoặc biến động lớn |
-| Hệ thống phụ thuộc | Một API nhanh, có timeout thấp | Nhiều API hoặc control plane độc lập |
-| Tài nguyên | Tạo cấu hình nhẹ, không chờ scheduler | Tạo database, cluster, volume, replica hoặc DNS |
-| Khả năng phục hồi | Có thể retry trong request mà không gây tác dụng phụ | Cần retry bền vững sau khi request đã kết thúc |
-| Theo dõi tiến độ | Không cần trạng thái trung gian | Cần `last_operation` để platform polling |
-| Timeout HTTP | Có đủ dư địa trong toàn bộ chuỗi proxy/client/server | Có nguy cơ vượt timeout của một thành phần trung gian |
+| Execution time | Short and consistent | Long or highly variable |
+| Dependent systems | Single fast API with low timeout | Multiple APIs or independent control planes |
+| Resources | Lightweight config creation, no scheduler wait | Creating databases, clusters, volumes, replicas, or DNS |
+| Recoverability | Can safely retry within the request without side effects | Requires durable retries after the request has ended |
+| Progress tracking | No intermediate state needed | Needs `last_operation` for platform polling |
+| HTTP timeouts | Plenty of headroom across the proxy/client/server chain | Risks exceeding an intermediary component's timeout |
 
-Ví dụ đồng bộ: tạo một bản ghi cấu hình và cấp một credential đã được tạo sẵn trong hệ thống có SLA phản hồi ngắn. Ví dụ bất đồng bộ: yêu cầu Kubernetes tạo StatefulSet, PersistentVolumeClaim, chờ Pod sẵn sàng, cấu hình database và chạy kiểm tra kết nối.
+Synchronous example: creating a config record and issuing a pre-created credential in a system with a short response SLA. Asynchronous example: asking Kubernetes to create a StatefulSet, PersistentVolumeClaim, wait for Pods to become ready, configure the database, and run connectivity checks.
 
-Một broker có thể kết hợp cả hai. Nếu thao tác hoàn tất trong thời gian ngắn, trả kết quả đồng bộ. Nếu vượt ngưỡng nội bộ hoặc phát hiện phải chờ một dependency, broker có thể chuyển sang async khi platform đã cho phép. Tuy nhiên, việc chuyển trạng thái phải được thiết kế ngay từ đầu để không tạo hai luồng cấp phát song song hoặc mất dấu tài nguyên đã tạo dở.
+A broker can combine both. If the operation finishes quickly, return a synchronous result. If it exceeds an internal threshold or detects that it must wait on a dependency, the broker can transition to async when the platform allowed it. However, this state transition must be designed upfront so it neither spawns two parallel provisioning flows nor loses track of partially created resources.
 
-## 4. HTTP response và polling `last_operation`
+## 4. HTTP Responses and `last_operation` Polling
 
-### 4.1. Response khi hoàn tất đồng bộ
+### 4.1. Response on Synchronous Completion
 
-Với provision hoàn tất thành công ngay, broker trả `201 Created`. Response có thể chứa thông tin theo hợp đồng OSB API, chẳng hạn `dashboard_url` nếu dịch vụ hỗ trợ dashboard:
+For provisioning that completes successfully right away, the broker returns `201 Created`. The response may include fields per the OSB API contract, such as `dashboard_url` if the service supports a dashboard:
 
 ```http
 HTTP/1.1 201 Created
@@ -132,11 +132,11 @@ Content-Type: application/json
 }
 ```
 
-Không cần tạo operation đang chạy chỉ để phục vụ polling nếu thao tác đã hoàn tất. Platform có thể tiếp tục sử dụng service instance theo quy trình bình thường.
+There is no need to create a running operation purely for polling if the work is already complete. The platform can proceed to use the service instance normally.
 
-### 4.2. Response khi chấp nhận xử lý bất đồng bộ
+### 4.2. Response When Accepting Asynchronous Processing
 
-Khi broker chấp nhận một thao tác provision đang chạy, broker trả `202 Accepted`. Nếu broker cần phân biệt operation, response chứa `operation`:
+When the broker accepts an in-progress provision operation, it returns `202 Accepted`. If the broker needs to distinguish the operation, the response includes `operation`:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -148,104 +148,104 @@ Retry-After: 5
 }
 ```
 
-Giá trị `operation` là chuỗi do broker quản lý, không phải service instance ID. Broker phải lưu nó và có thể dùng nó để tra cứu operation tương ứng. `Retry-After` có thể được dùng để gợi ý khoảng thời gian trước lần polling tiếp theo; platform nên tuân thủ header này nếu broker gửi.
+The `operation` value is a broker-managed string, not the service instance ID. The broker must store it and be able to use it to look up the corresponding operation. `Retry-After` can be used to suggest the interval before the next poll; the platform should respect this header if sent by the broker.
 
-### 4.3. Platform polling trạng thái
+### 4.3. Platform Status Polling
 
-Platform gọi endpoint `last_operation`:
+The platform calls the `last_operation` endpoint:
 
 ```http
 GET /v2/service_instances/db-prod-17/last_operation?service_id=postgresql-service-v1&plan_id=postgresql-standard-v1&operation=provision-2026-000891 HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Broker trả `200 OK` với trạng thái operation:
+The broker returns `200 OK` with the operation status:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang chờ database sẵn sàng"
+  "description": "Waiting for database to become ready"
 }
 ```
 
-Các giá trị `state` mà platform hiểu gồm:
+The `state` values understood by the platform include:
 
-| State | Ý nghĩa | Hành động tiếp theo |
+| State | Meaning | Next action |
 |---|---|---|
-| `in progress` | Thao tác vẫn đang thực hiện | Tiếp tục polling theo khoảng thời gian phù hợp |
-| `succeeded` | Thao tác đã hoàn tất thành công | Dừng polling và sử dụng service instance |
-| `failed` | Thao tác đã thất bại | Dừng polling và xử lý lỗi theo thông tin trả về |
+| `in progress` | The operation is still executing | Continue polling at an appropriate interval |
+| `succeeded` | The operation completed successfully | Stop polling and use the service instance |
+| `failed` | The operation failed | Stop polling and handle the error per returned info |
 
-Khi hoàn tất, response có thể là:
+Upon completion, the response may be:
 
 ```json
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng và vượt qua kiểm tra kết nối"
+  "description": "Database is ready and passed connectivity checks"
 }
 ```
 
-Broker nên trả `Retry-After` khi muốn điều khiển nhịp polling. Không nên yêu cầu platform polling liên tục với khoảng thời gian quá ngắn; điều đó tạo tải lên broker và database trạng thái mà không làm công việc hoàn tất nhanh hơn.
+The broker should return `Retry-After` when it wants to pace polling. Avoid telling the platform to poll continuously at overly short intervals; that adds load to the broker and state database without making the work finish any faster.
 
-## 5. Thiết kế operation store
+## 5. Designing the Operation Store
 
-Một operation bất đồng bộ phải tồn tại độc lập với HTTP request ban đầu. Broker cần ghi nhận operation vào kho dữ liệu bền vững trước khi trả `202 Accepted`.
+An asynchronous operation must exist independently of the initial HTTP request. The broker must record the operation in durable storage before returning `202 Accepted`.
 
-Một bản ghi operation có thể gồm:
+An operation record may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `operation_id` | ID duy nhất của operation do broker tạo |
-| `platform_instance_id` | Platform instance gửi request |
-| `service_instance_id` | Service instance đang được xử lý |
-| `service_id`, `plan_id` | Service và plan được yêu cầu |
-| `type` | `PROVISION`, `UPDATE`, `DEPROVISION`, `BIND` hoặc `UNBIND` |
-| `state` | Trạng thái nội bộ của công việc |
-| `request_payload` | Các trường nghiệp vụ cần để tiếp tục xử lý, đã lọc dữ liệu nhạy cảm |
-| `result` | Tham chiếu đến kết quả hoặc resource đã tạo |
-| `error_code`, `error_description` | Thông tin lỗi đã chuẩn hóa |
-| `attempt` | Số lần worker đã thử |
-| `created_at`, `updated_at` | Mốc thời gian |
-| `lease_until` | Thời điểm hết hạn quyền xử lý của worker hiện tại |
+| `operation_id` | Unique operation ID generated by the broker |
+| `platform_instance_id` | Platform instance that sent the request |
+| `service_instance_id` | Service instance being processed |
+| `service_id`, `plan_id` | Requested service and plan |
+| `type` | `PROVISION`, `UPDATE`, `DEPROVISION`, `BIND`, or `UNBIND` |
+| `state` | Internal job state |
+| `request_payload` | Business fields needed to continue processing, stripped of sensitive data |
+| `result` | Reference to the result or created resource |
+| `error_code`, `error_description` | Normalized error information |
+| `attempt` | Number of worker attempts |
+| `created_at`, `updated_at` | Timestamps |
+| `lease_until` | Expiration time of the current worker's processing lease |
 
-Trạng thái nội bộ có thể chi tiết hơn trạng thái OSB API:
+Internal states can be more detailed than OSB API states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACCEPTED
     ACCEPTED --> QUEUED
     QUEUED --> RUNNING
-    RUNNING --> RETRY_WAIT: dependency tạm thời lỗi
+    RUNNING --> RETRY_WAIT: transient dependency failure
     RETRY_WAIT --> QUEUED
     RUNNING --> SUCCEEDED
     RUNNING --> FAILED
-    RUNNING --> COMPENSATING: cần rollback
+    RUNNING --> COMPENSATING: rollback needed
     COMPENSATING --> FAILED
     SUCCEEDED --> [*]
     FAILED --> [*]
 ```
 
-Khi chuyển sang response OSB, broker ánh xạ trạng thái nội bộ sang `in progress`, `succeeded` hoặc `failed`. Các trạng thái như `QUEUED`, `RETRY_WAIT` hoặc `COMPENSATING` đều có thể được hiển thị là `in progress` cho platform.
+When converting to the OSB response, the broker maps internal states to `in progress`, `succeeded`, or `failed`. States like `QUEUED`, `RETRY_WAIT`, or `COMPENSATING` can all be exposed as `in progress` to the platform.
 
-### 5.1. Ghi operation và phát queue an toàn
+### 5.1. Safely Persisting Operations and Publishing to the Queue
 
-Một lỗi phổ biến là lưu operation trong database rồi gửi message sang queue bằng hai thao tác độc lập. Nếu database commit thành công nhưng gửi message thất bại, platform nhận `202` nhưng không có worker xử lý. Nếu message gửi thành công trước khi transaction commit và transaction rollback, worker có thể nhận một operation không tồn tại.
+A common bug is saving the operation in the database and then publishing a message to the queue in two independent steps. If the database commits successfully but publishing fails, the platform receives `202` while no worker ever processes it. If the message publishes before commit and the transaction rolls back, a worker may receive a nonexistent operation.
 
-Có thể dùng Transactional Outbox:
+You can use a Transactional Outbox:
 
-1. Trong cùng một transaction, ghi service instance, operation và outbox event.
-2. Commit transaction.
-3. Một publisher đọc outbox chưa gửi và phát message sang queue.
-4. Sau khi publish thành công, đánh dấu outbox event đã gửi.
-5. Worker nhận message, đọc operation từ database và thực hiện công việc.
+1. Within a single transaction, write the service instance, operation, and outbox event.
+2. Commit the transaction.
+3. A publisher reads unsent outbox records and publishes messages to the queue.
+4. After publishing succeeds, mark the outbox event as sent.
+5. A worker receives the message, reads the operation from the database, and executes the job.
 
-Nhờ vậy, operation và sự kiện cần xử lý được lưu nhất quán. Publisher hoặc queue có thể gửi trùng, nên worker vẫn phải xử lý message theo cách idempotent.
+This keeps the operation and the work event consistent. The publisher or queue may deliver duplicates, so workers must still process messages idempotently.
 
-## 6. Triển khai trong Spring Cloud Service Broker
+## 6. Implementing in Spring Cloud Service Broker
 
-Trong ứng dụng Spring, nên tách lớp tiếp nhận OSB request khỏi lớp điều phối provision và worker thực hiện tác vụ. Controller hoặc adapter theo framework chịu trách nhiệm giải mã request/response OSB. Service nghiệp vụ quyết định đồng bộ hay bất đồng bộ; OperationService lưu trạng thái; worker giao tiếp với hạ tầng.
+In a Spring application, separate the layer receiving OSB requests from the provisioning coordinator and the worker executing tasks. The framework controller or adapter handles decoding OSB requests/responses. The business service decides synchronous vs. asynchronous; `OperationService` persists state; the worker communicates with infrastructure.
 
-Một giao diện nội bộ minh họa kết quả xử lý:
+An illustrative internal interface for the processing outcome:
 
 ```java
 public sealed interface ProvisionOutcome {
@@ -254,7 +254,7 @@ public sealed interface ProvisionOutcome {
 }
 ```
 
-Điều phối có thể được mô hình hóa như sau:
+Coordination can be modeled as follows:
 
 ```java
 @Service
@@ -294,11 +294,11 @@ public class ProvisioningCoordinator {
 }
 ```
 
-Đây là mô hình domain minh họa, không phải chữ ký API cố định của Spring Cloud Open Service Broker. Trong ứng dụng thực tế, hãy dùng request/response model và extension point của đúng phiên bản thư viện để chuyển `Completed` thành response đồng bộ, `Accepted` thành `202` cùng operation, và `AsyncRequiredException` thành lỗi OSB `422 AsyncRequired`.
+This is an illustrative domain model, not a fixed API signature of Spring Cloud Open Service Broker. In a real application, use the request/response models and extension points of the exact library version to map `Completed` to a synchronous response, `Accepted` to `202` with operation, and `AsyncRequiredException` to the OSB `422 AsyncRequired` error.
 
-### 6.1. Worker xử lý operation
+### 6.1. Worker Processing Operations
 
-Worker cần chiếm quyền xử lý operation một cách an toàn. Có thể dùng optimistic locking, lease hoặc cơ chế khóa phân tán có thời hạn. Sau khi nhận operation, worker kiểm tra trạng thái và điều kiện retry trước khi gọi hạ tầng.
+The worker must claim ownership of the operation safely. You can use optimistic locking, leases, or timed distributed locks. After claiming the operation, the worker checks state and retry conditions before calling infrastructure.
 
 ```java
 @Component
@@ -317,7 +317,7 @@ public class ProvisioningWorker {
     public void handle(String operationId) {
         Operation operation = operationService.claim(operationId);
         if (operation == null) {
-            return; // đã hoàn tất hoặc worker khác đang giữ lease
+            return; // already completed or another worker holds the lease
         }
 
         try {
@@ -332,11 +332,11 @@ public class ProvisioningWorker {
 }
 ```
 
-Ví dụ lược bỏ chi tiết transaction, heartbeat và lease renewal. Trong thực tế, worker phải xử lý trường hợp tiến trình dừng sau khi hạ tầng đã tạo tài nguyên nhưng trước khi database ghi `SUCCEEDED`. Cần có cách tra cứu resource theo khóa idempotency hoặc external resource ID để lần chạy lại không tạo thêm tài nguyên.
+The example omits transaction, heartbeat, and lease renewal details. In practice, the worker must handle the case where the process stops after infrastructure created the resource but before the database records `SUCCEEDED`. There must be a way to look up the resource by idempotency key or external resource ID so a re-run does not create an extra resource.
 
-### 6.2. Cung cấp trạng thái cho `last_operation`
+### 6.2. Providing Status for `last_operation`
 
-Service xử lý `last_operation` cần xác thực platform scope, tìm đúng instance và operation, rồi ánh xạ trạng thái nội bộ:
+The service handling `last_operation` must validate the platform scope, find the right instance and operation, and map the internal state:
 
 ```java
 LastOperationResponse toOsbResponse(Operation operation) {
@@ -351,74 +351,74 @@ LastOperationResponse toOsbResponse(Operation operation) {
 }
 ```
 
-Đoạn mã minh họa mapping, không phải model class bắt buộc của framework. Không để lộ stack trace, SQL, token hoặc thông tin hạ tầng nhạy cảm trong `description` trả về platform. Chi tiết kỹ thuật nên nằm trong log nội bộ và được liên kết bằng operation ID.
+This snippet illustrates the mapping, not a mandatory framework model class. Never expose stack traces, SQL, tokens, or sensitive infrastructure details in the `description` returned to the platform. Technical details belong in internal logs linked by operation ID.
 
-## 7. Idempotency, timeout và phục hồi
+## 7. Idempotency, Timeouts, and Recovery
 
-Platform có thể retry request vì mất kết nối, timeout hoặc không nhận được response. Queue cũng có thể giao lại message. Do đó, cả request handler và worker đều phải an toàn khi chạy lặp.
+The platform may retry a request due to dropped connections, timeouts, or missed responses. The queue may also redeliver messages. Consequently, both the request handler and worker must be safe under repeated execution.
 
-Với provision, broker nên kiểm tra khóa phạm vi tài nguyên, thường gồm `platform_instance_id` và `service_instance_id`. Nếu instance đã được provision với cùng service, plan và parameters tương thích, broker có thể trả trạng thái/kết quả đã lưu theo quy tắc OSB API. Nếu request lặp có dữ liệu mâu thuẫn với instance đã tồn tại, broker cần xử lý theo hợp đồng lỗi và không tạo tài nguyên thứ hai.
+For provisioning, the broker should check the resource scope key, typically combining `platform_instance_id` and `service_instance_id`. If the instance was already provisioned with the same service, plan, and compatible parameters, the broker can return the stored state/result per OSB API rules. If the repeated request conflicts with the existing instance's data, the broker must handle it per the error contract and not create a second resource.
 
-Một số nguyên tắc:
+Several principles:
 
-- Ghi operation và trạng thái instance trước khi trả `202`.
-- Dùng unique constraint hoặc khóa nghiệp vụ để ngăn tạo hai operation provision cạnh tranh cho cùng instance.
-- Gửi idempotency key hoặc operation ID đến hạ tầng nếu API đích hỗ trợ.
-- Lưu external resource ID ngay khi có thể, để worker tiếp tục hoặc cleanup sau crash.
-- Phân biệt lỗi tạm thời như timeout, rate limit, service unavailable với lỗi vĩnh viễn như plan không hợp lệ hoặc thiếu quyền.
-- Retry có exponential backoff và jitter; đặt giới hạn số lần thử và thời gian tổng thể.
-- Khi worker giữ lease bị dừng, lease hết hạn cho phép worker khác tiếp quản sau khi kiểm tra trạng thái hạ tầng.
-- Dùng compensation khi một phần tài nguyên đã tạo nhưng bước tiếp theo thất bại; ghi nhận kết quả rollback.
+- Persist the operation and instance state before returning `202`.
+- Use a unique constraint or business lock to prevent creating two competing provision operations for the same instance.
+- Send an idempotency key or operation ID to infrastructure if the target API supports it.
+- Save the external resource ID as soon as possible so a worker can resume or clean up after a crash.
+- Distinguish transient errors such as timeouts, rate limits, and service unavailability from permanent errors such as an invalid plan or missing permissions.
+- Retry with exponential backoff and jitter; enforce limits on attempt count and total duration.
+- When a worker holding a lease stops, lease expiration allows another worker to take over after checking infrastructure status.
+- Use compensation when part of the resource was created before a subsequent step failed; record the rollback outcome.
 
-Timeout của HTTP request và timeout của operation là hai khái niệm khác nhau. HTTP timeout chỉ giới hạn thời gian platform chờ response ban đầu. Operation timeout giới hạn thời gian broker cho phép công việc chạy ở nền. Broker nên có deadline cho từng bước hạ tầng, tổng thời gian operation và chính sách cleanup khi vượt deadline.
+HTTP request timeout and operation timeout are two distinct concepts. The HTTP timeout limits only how long the platform waits for the initial response. The operation timeout limits how long the broker allows background work to run. The broker should set deadlines for each infrastructure step, overall operation duration, and cleanup policy when deadlines are exceeded.
 
-## 8. Bảo mật và quan sát vận hành
+## 8. Security and Operational Observability
 
-Request provision có thể chứa parameters nhạy cảm. Broker cần xác thực caller, kiểm tra service/plan, validate parameters và xác minh platform instance trước khi tạo operation. Chỉ lưu những dữ liệu cần cho worker; secret nên được mã hóa hoặc đưa vào secret manager, không ghi vào log hoặc message payload dạng rõ.
+A provision request may contain sensitive parameters. The broker must authenticate the caller, verify the service/plan, validate parameters, and confirm the platform instance before creating an operation. Persist only the data the worker needs; secrets should be encrypted or stored in a secret manager, never logged or placed in message payloads in plaintext.
 
-Operation endpoint cũng cần kiểm tra quyền sở hữu. Không chỉ dựa vào `service_instance_id` hoặc `operation` do client gửi; broker phải xác minh operation thuộc đúng platform instance và service instance đang truy cập. Nếu dùng operation ID ngẫu nhiên, nó vẫn không phải credential và không thay thế authorization.
+The operation endpoint also needs ownership checks. Do not rely solely on `service_instance_id` or `operation` sent by the client; the broker must verify that the operation belongs to the exact platform instance and service instance being accessed. Even if random operation IDs are used, they are not credentials and do not replace authorization.
 
-Các trường quan sát hữu ích gồm:
+Useful observability fields include:
 
-- `operation_id`, `operation_type`, `state` và số lần retry.
+- `operation_id`, `operation_type`, `state`, and retry count.
 - `platform_instance_id`, `service_instance_id`, `service_id`, `plan_id`.
-- Thời điểm tiếp nhận, bắt đầu, hoàn tất và thời gian chờ dependency.
-- Mã lỗi đã chuẩn hóa và external resource ID nếu không nhạy cảm.
-- Request identity hoặc trace context để liên kết log của request ban đầu với worker nền.
+- Accepted, started, and completed timestamps, and dependency wait duration.
+- Normalized error code and external resource ID if non-sensitive.
+- Request identity or trace context to correlate initial request logs with background workers.
 
-Không đưa operation ID riêng lẻ hoặc service instance ID có cardinality cao thành label metric nếu làm tăng số chuỗi thời gian quá lớn. Dùng log/trace cho định danh cụ thể và metric tổng hợp theo loại thao tác, trạng thái, loại platform hoặc dependency.
+Do not turn individual high-cardinality operation IDs or service instance IDs into metric labels if doing so blows up time-series cardinality. Use logs/traces for specific identifiers and aggregated metrics by operation type, state, platform type, or dependency.
 
-## 9. Kiểm thử luồng đồng bộ và bất đồng bộ
+## 9. Testing Synchronous and Asynchronous Flows
 
-Các kiểm thử cần xác nhận cả hợp đồng HTTP và trạng thái hạ tầng:
+Tests must verify both the HTTP contract and infrastructure state:
 
-1. Provision hoàn tất nhanh trả response đồng bộ và không tạo operation đang chạy.
-2. Provision chậm với `accepts_incomplete=true` trả `202 Accepted` sau khi operation và outbox đã được lưu bền vững.
-3. Provision chậm khi thiếu `accepts_incomplete=true` trả `422 AsyncRequired` và không để lại tài nguyên hoặc operation mồ côi.
-4. Platform polling `last_operation` nhận lần lượt `in progress`, `succeeded` hoặc `failed` theo trạng thái thực tế.
-5. Broker trả `Retry-After` phù hợp nếu muốn điều khiển nhịp polling.
-6. Worker nhận message trùng không tạo tài nguyên trùng.
-7. Worker bị dừng sau khi hạ tầng tạo tài nguyên nhưng trước khi ghi kết quả; lần chạy lại nhận diện tài nguyên cũ và hoàn tất an toàn.
-8. Database commit thành công nhưng queue tạm thời lỗi; outbox publisher gửi lại message sau đó.
-9. Hai request provision cùng `service_instance_id` đến đồng thời; chỉ một luồng được tạo tài nguyên.
-10. Request polling bằng sai platform scope không đọc được trạng thái operation của platform khác.
-11. Lỗi vĩnh viễn chuyển operation sang `failed`; lỗi tạm thời đi qua retry policy và cuối cùng thành công hoặc thất bại theo deadline.
-12. Parameters nhạy cảm không xuất hiện trong log, exception response hoặc message queue dạng rõ.
+1. Fast-completing provision returns a synchronous response and creates no running operation.
+2. Slow provision with `accepts_incomplete=true` returns `202 Accepted` after operation and outbox records are durably saved.
+3. Slow provision without `accepts_incomplete=true` returns `422 AsyncRequired` and leaves no orphaned resource or operation.
+4. Platform polling `last_operation` receives `in progress`, `succeeded`, or `failed` matching actual status.
+5. Broker returns an appropriate `Retry-After` if it wants to control polling cadence.
+6. Worker receiving duplicate messages does not create duplicate resources.
+7. Worker stops after infrastructure creates the resource but before recording the result; retry recognizes the existing resource and finishes safely.
+8. Database commits successfully while queue is temporarily down; outbox publisher delivers the message afterward.
+9. Two provision requests with the same `service_instance_id` arrive concurrently; only one flow creates the resource.
+10. Polling request with the wrong platform scope cannot read another platform's operation status.
+11. Permanent errors move the operation to `failed`; transient errors go through the retry policy and eventually succeed or fail by the deadline.
+12. Sensitive parameters do not appear in logs, exception responses, or plaintext message queues.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Errors and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Error | Consequence | Fix |
 |---|---|---|
-| Trả `202` trước khi lưu operation bền vững | Platform polling nhưng broker không tìm thấy công việc | Commit operation và outbox trước response |
-| Chạy async khi platform không chấp nhận | Vi phạm hợp đồng OSB API | Trả `422 AsyncRequired` khi cần async mà thiếu chấp thuận |
-| Giữ HTTP request mở cho công việc kéo dài | Gateway hoặc client timeout | Chuyển sang operation nền khi platform cho phép |
-| Trả `202` nhưng không có worker nhận việc | Operation treo mãi ở trạng thái queued | Dùng outbox, queue monitoring và xử lý message retry |
-| Chỉ lưu trạng thái trong bộ nhớ | Mất trạng thái sau restart | Dùng operation store bền vững |
-| Worker chạy lặp tạo nhiều database | Tài nguyên trùng lặp và tăng chi phí | Idempotency, unique key và tra cứu external resource |
-| Đánh dấu thành công trước khi tài nguyên sẵn sàng | Platform sử dụng instance chưa hoạt động | Chỉ commit `succeeded` sau readiness check |
-| Không có timeout tổng thể | Operation chạy vô hạn | Deadline, retry budget và compensation |
-| Lộ exception hoặc parameters trong `last_operation` | Rò rỉ thông tin nội bộ | Trả mô tả an toàn, giữ chi tiết trong log bảo vệ |
+| Returning `202` before persisting the operation durably | Platform polls, but broker cannot find the job | Commit operation and outbox before responding |
+| Running async when platform did not accept it | Violates OSB API contract | Return `422 AsyncRequired` when async is needed without acceptance |
+| Keeping HTTP request open for long-running work | Gateway or client timeout | Switch to background operation when the platform allows it |
+| Returning `202` with no worker picking up the job | Operation hangs forever in queued state | Use outbox, queue monitoring, and message retry handling |
+| Storing state only in memory | State lost after restart | Use a durable operation store |
+| Re-running worker creates multiple databases | Duplicate resources and extra cost | Idempotency, unique keys, and external resource lookup |
+| Marking success before resource is ready | Platform uses an instance that is not yet operational | Commit `succeeded` only after readiness checks |
+| No overall timeout | Operation runs indefinitely | Deadlines, retry budgets, and compensation |
+| Exposing exceptions or parameters in `last_operation` | Internal information leakage | Return safe descriptions; keep details in protected logs |
 
-## 11. Kết luận
+## 11. Conclusion
 
-Provision đồng bộ phù hợp với thao tác nhanh và có thời gian thực thi ổn định. Provision bất đồng bộ phù hợp khi phải chờ hạ tầng hoặc nhiều dependency và platform đã gửi `accepts_incomplete=true`. Với async, broker trả `202 Accepted` sau khi lưu operation bền vững, platform theo dõi bằng `last_operation`, còn worker xử lý queue với idempotency, retry, deadline và phục hồi sau sự cố. Khi tích hợp Spring Cloud Service Broker, hãy tách request adapter, operation store và worker; ánh xạ trạng thái nội bộ sang ba trạng thái OSB `in progress`, `succeeded`, `failed`; đồng thời bảo đảm mọi request được xử lý trong đúng phạm vi platform và service instance.
+Synchronous provisioning fits fast operations with predictable execution times. Asynchronous provisioning fits cases that must wait on infrastructure or multiple dependencies when the platform sent `accepts_incomplete=true`. With async, the broker returns `202 Accepted` after durably storing the operation, the platform tracks via `last_operation`, and workers process the queue with idempotency, retries, deadlines, and crash recovery. When integrating Spring Cloud Service Broker, separate the request adapter, operation store, and worker; map internal states to the three OSB states `in progress`, `succeeded`, and `failed`; and ensure every request is processed within the proper platform and service instance scope.

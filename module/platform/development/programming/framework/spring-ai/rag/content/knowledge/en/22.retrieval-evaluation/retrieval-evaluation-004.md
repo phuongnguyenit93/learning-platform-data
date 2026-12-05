@@ -1,186 +1,186 @@
-# Đánh giá thứ hạng bằng MRR hoặc nDCG khi dữ liệu phù hợp
+# Evaluating Ranking with MRR or nDCG When Data Fits
 
-Một retriever RAG có thể trả về đúng chủ đề nhưng đặt đoạn bằng chứng quan trọng ở vị trí quá thấp. Khi context chỉ lấy `topK` tài liệu đầu tiên, thứ hạng ảnh hưởng trực tiếp đến việc mô hình có nhìn thấy bằng chứng cần thiết hay không. Vì vậy, đánh giá retrieval không chỉ hỏi “có tìm thấy tài liệu liên quan không?” mà còn hỏi “tài liệu liên quan xuất hiện ở vị trí nào?”.
+A RAG retriever may return documents on the right topic yet place the critical evidence passage too low in the ranking. When the context only takes the first `topK` documents, ranking directly affects whether the model sees the required evidence. Therefore, evaluating retrieval is not just asking “were relevant documents found?” but also “at which positions do relevant documents appear?”.
 
-Hai metric thường dùng để đánh giá thứ hạng là **Mean Reciprocal Rank (MRR)** và **Normalized Discounted Cumulative Gain (nDCG)**. MRR phù hợp khi điều quan trọng nhất là kết quả liên quan đầu tiên xuất hiện sớm. nDCG phù hợp khi có nhiều tài liệu liên quan và mức độ liên quan khác nhau, đồng thời vị trí của từng tài liệu đều quan trọng. Không nên chọn metric chỉ vì nó phổ biến; phải dựa vào cách người dùng cần bằng chứng và cách hệ thống RAG tiêu thụ danh sách retrieval.
+Two commonly used ranking metrics are **Mean Reciprocal Rank (MRR)** and **Normalized Discounted Cumulative Gain (nDCG)**. MRR fits when what matters most is that the first relevant result appears early. nDCG fits when there are multiple relevant documents with varying degrees of relevance, and the position of each document matters. Do not pick a metric just because it is popular; base your choice on how users need evidence and how the RAG system consumes the retrieval list.
 
-## 1. Từ kết quả retrieval đến bộ đánh giá thứ hạng
+## 1. From Retrieval Results to a Ranking Evaluation Suite
 
-Một lượt retrieval có thể trả danh sách tài liệu theo điểm similarity hoặc thứ hạng đã hợp nhất. Để đánh giá, cần có một bộ câu hỏi chuẩn và nhãn liên quan cho các tài liệu có thể trả về. Nhãn này thường được gọi là *relevance judgment* hoặc *qrels* (query relevance judgments).
+A retrieval run can return a list of documents ordered by similarity score or fused rank. To evaluate it, you need a standard set of questions and relevance labels for retrievable documents. These labels are commonly called *relevance judgments* or *qrels* (query relevance judgments).
 
-Một bộ đánh giá tối thiểu gồm:
+A minimal evaluation suite includes:
 
-| Thành phần | Nội dung | Ví dụ |
+| Component | Content | Example |
 |---|---|---|
-| Query set | Các câu hỏi đại diện cho người dùng | “Điều kiện nào phải đạt trước khi triển khai?” |
-| Corpus/index snapshot | Tập tài liệu và phiên bản được truy xuất | `deployment-guide@v4`, `security-policy@v7` |
-| Qrels | Mức độ liên quan của từng tài liệu với từng query | Tài liệu A có grade 3, tài liệu B có grade 1 |
-| Run output | Danh sách tài liệu thực tế theo thứ hạng | A, C, B, D |
-| Cutoff `k` | Số vị trí đầu được đánh giá | MRR@5, nDCG@10 |
+| Query set | Questions representative of users | “Which conditions must be met before deployment?” |
+| Corpus/index snapshot | Document set and versions being retrieved | `deployment-guide@v4`, `security-policy@v7` |
+| Qrels | Relevance degree of each document per query | Document A has grade 3, document B has grade 1 |
+| Run output | Actual ranked list of documents | A, C, B, D |
+| Cutoff `k` | Number of top positions evaluated | MRR@5, nDCG@10 |
 
-Qrels phải được xây dựng độc lập với kết quả của model đang đánh giá. Nếu nhóm chỉ gắn nhãn các tài liệu mà một retriever hiện tại tìm thấy, những tài liệu liên quan mà retriever bỏ sót sẽ không được biết đến; điểm số có thể cao giả tạo.
+Qrels must be built independently of the model being evaluated. If a team only labels documents found by a single current retriever, relevant documents missed by that retriever remain unknown; scores can become artificially inflated.
 
-## 2. Chọn đơn vị đánh giá: tài liệu hay chunk?
+## 2. Choosing the Evaluation Unit: Document or Chunk?
 
-RAG thường truy xuất chunk, trong khi người dùng và chuyên gia đánh giá có thể suy nghĩ theo tài liệu hoặc nguồn. Trước khi tính MRR/nDCG, cần xác định đơn vị xếp hạng và đơn vị trong qrels có khớp nhau hay không.
+RAG usually retrieves chunks, while users and evaluators may think in terms of documents or sources. Before computing MRR/nDCG, verify whether the ranked unit matches the unit in qrels.
 
-| Đơn vị | Khi phù hợp | Lưu ý |
+| Unit | When Appropriate | Note |
 |---|---|---|
-| Source/document | Người dùng cần mở đúng tài liệu hoặc câu trả lời chỉ cần một nguồn | Nhiều chunk của cùng tài liệu có thể phải gộp thành một kết quả |
-| Chunk/evidence span | Mô hình cần đoạn bằng chứng cụ thể để trả lời chính xác | Qrels phải chỉ rõ chunk hoặc span hỗ trợ claim |
-| Passage/section | Bằng chứng được đánh giá ở cấp mục, trang hoặc đoạn dài | Cần quy tắc ánh xạ chunk về passage ổn định |
+| Source/document | Users need to open the right document or the answer needs only one source | Multiple chunks from the same document may need collapsing into one result |
+| Chunk/evidence span | Model needs a specific evidence passage to answer accurately | Qrels must pinpoint the chunk or span supporting the claim |
+| Passage/section | Evidence is evaluated at section, page, or long-paragraph level | Requires a rule mapping chunks to stable passages |
 
-Ví dụ, nếu `deployment-guide@v4` có năm chunk cùng liên quan, đánh giá ở cấp tài liệu không nên tính năm chunk đó như năm tài liệu độc lập. Có thể deduplicate theo `source_id + source_version` trước khi tính metric. Nếu đánh giá ở cấp chunk, phải dùng chunk ID ổn định và qrels gắn nhãn riêng cho từng chunk.
+For example, if `deployment-guide@v4` has five relevant chunks, document-level evaluation should not count those five chunks as five independent documents. You can deduplicate by `source_id + source_version` before computing metrics. If evaluating at the chunk level, use stable chunk IDs and qrels labeled per chunk.
 
-Không trộn qrels cấp tài liệu với ranking cấp chunk mà không có quy tắc chuyển đổi. Một chunk có nội dung trùng lặp cũng không nên tạo thêm nhiều vị trí có lợi cho retriever. Deduplication và ánh xạ đơn vị cần được cố định trước khi so sánh các hệ thống.
+Do not mix document-level qrels with chunk-level rankings without a conversion rule. A chunk with duplicate content should also not grant multiple favorable slots to a retriever. Deduplication and unit mapping must be fixed before comparing systems.
 
-## 3. Xây dựng relevance judgments
+## 3. Building Relevance Judgments
 
-Có thể dùng nhãn nhị phân hoặc nhãn nhiều mức (*graded relevance*).
+You can use binary labels or multi-level labels (*graded relevance*).
 
-### Nhãn nhị phân
+### Binary labels
 
-- `1`: tài liệu/đoạn có bằng chứng đủ liên quan để hỗ trợ câu hỏi.
-- `0`: không liên quan hoặc không hỗ trợ câu hỏi.
+- `1`: document/passage contains sufficiently relevant evidence to support the question.
+- `0`: irrelevant or does not support the question.
 
-Nhãn nhị phân dễ gán và phù hợp với câu hỏi có một nguồn chính cần tìm. Tuy nhiên, nó không phân biệt một đoạn chỉ nhắc cùng chủ đề với một đoạn chứa trực tiếp điều kiện hoặc quy trình cần thiết.
+Binary labels are easy to assign and suit questions with one primary source to locate. However, they do not distinguish a passage merely mentioning the topic from a passage directly stating required conditions or procedures.
 
-### Nhãn nhiều mức
+### Multi-level labels
 
-Một thang điểm ví dụ cho RAG:
+An example rating scale for RAG:
 
-| Grade | Ý nghĩa | Ví dụ |
+| Grade | Meaning | Example |
 |---:|---|---|
-| 3 | Rất liên quan: chứa trực tiếp bằng chứng trả lời câu hỏi | Nêu rõ điều kiện readiness phải đạt trước khi nhận traffic |
-| 2 | Có ích: hỗ trợ một phần hoặc cung cấp điều kiện quan trọng | Giải thích readiness probe nhưng không nêu đầy đủ điều kiện |
-| 1 | Liên quan yếu: cùng chủ đề nhưng không đủ để trả lời | Mô tả health check tổng quát |
-| 0 | Không liên quan hoặc không hỗ trợ câu hỏi | Hướng dẫn đối soát hóa đơn |
+| 3 | Highly relevant: directly contains evidence answering the question | Clearly states readiness conditions required before receiving traffic |
+| 2 | Useful: partially supports or provides an important condition | Explains readiness probes without stating full conditions |
+| 1 | Weakly relevant: same topic but insufficient to answer | Describes general health checks |
+| 0 | Irrelevant or does not support the question | Invoice reconciliation guide |
 
-Thang điểm này chỉ là quy ước ví dụ. Nhóm cần viết hướng dẫn gán nhãn cụ thể và dùng cùng một quy tắc cho mọi retriever. Grade 1 không nên chỉ có nghĩa “có từ khóa giống nhau”; nó phải phản ánh mức hỗ trợ thực tế đối với câu hỏi.
+This scale is an illustrative convention only. The team must write specific labeling instructions and apply the exact same rule across all retrievers. Grade 1 should not merely mean “shares keywords”; it must reflect actual support toward the question.
 
-Với câu hỏi cần nhiều bằng chứng, có thể cần qrels ở cấp evidence span hoặc một tập các tài liệu bắt buộc. Một tài liệu đơn lẻ có thể chỉ hỗ trợ một phần câu trả lời. Khi đó, ngoài nDCG/MRR, cần thêm Evidence Recall hoặc coverage để kiểm tra hệ thống đã tìm đủ các mảnh bằng chứng hay chưa.
+For questions requiring multiple pieces of evidence, you may need qrels at the evidence-span level or a set of mandatory documents. A single document may support only part of the answer. In that case, beyond nDCG/MRR, add Evidence Recall or coverage to verify whether the system gathered all necessary pieces of evidence.
 
 ## 4. Mean Reciprocal Rank (MRR)
 
-MRR đo vị trí của kết quả liên quan đầu tiên. Với một query (q), Reciprocal Rank (RR) là nghịch đảo vị trí của tài liệu liên quan đầu tiên:
+MRR measures the position of the first relevant result. For a query (q), Reciprocal Rank (RR) is the inverse of the position of the first relevant document:
 
 \[
 RR(q) = \frac{1}{rank_{first}(q)}
 \]
 
-Nếu không có kết quả liên quan trong danh sách được xét, RR được quy ước bằng 0. MRR là trung bình RR trên tập query:
+If no relevant result appears in the evaluated list, RR is defined as 0 by convention. MRR is the mean RR across the query set:
 
 \[
 MRR = \frac{1}{|Q|}\sum_{q \in Q} RR(q)
 \]
 
-Ví dụ:
+Example:
 
-| Query | Ranking | Vị trí kết quả liên quan đầu tiên | RR |
+| Query | Ranking | First Relevant Position | RR |
 |---|---|---:|---:|
 | Q1 | A(0), B(1), C(1) | 2 | 0.5 |
 | Q2 | D(0), E(0), F(1) | 3 | 0.333 |
 | Q3 | G(1), H(0), I(1) | 1 | 1.0 |
 
-Trong bảng, số trong ngoặc là relevance nhị phân. Khi đó:
+In the table, numbers in parentheses are binary relevance labels. Then:
 
 \[
 MRR = \frac{0.5 + 0.333 + 1.0}{3} \approx 0.611
 \]
 
-MRR càng gần 1 càng tốt. Nếu kết quả liên quan đầu tiên luôn đứng ở vị trí 1, MRR bằng 1. Nếu thường phải cuộn xuống nhiều vị trí mới thấy bằng chứng, MRR giảm.
+Closer to 1 is better for MRR. If the first relevant result always appears at position 1, MRR equals 1. If users frequently have to scroll down several positions to spot evidence, MRR drops.
 
 ### MRR@k
 
-Trong RAG, context thường chỉ lấy `k` kết quả đầu. MRR@k chỉ xét các vị trí từ 1 đến `k`; nếu không có tài liệu liên quan trong top-k thì RR@k bằng 0:
+In RAG, context typically takes only the first `k` results. MRR@k considers only positions 1 through `k`; if no relevant document appears in top-k, RR@k is 0:
 
 \[
 RR@k(q) =
 \begin{cases}
-1/r, & \text{nếu kết quả liên quan đầu tiên ở vị trí } r \le k \\
-0, & \text{nếu không có kết quả liên quan trong top-}k
+1/r, & \text{if the first relevant result is at position } r \le k \\
+0, & \text{if there is no relevant result in top-}k
 \end{cases}
 \]
 
-`MRR@5` trả lời câu hỏi: trung bình hệ thống đưa được kết quả liên quan đầu tiên lên gần đầu đến mức nào trong năm vị trí mà ứng dụng có thể đưa vào context. Khi báo cáo, luôn ghi rõ cutoff; MRR không có cutoff và MRR@5 không phải cùng một phép đánh giá.
+`MRR@5` answers the question: on average, how close to the top does the system place the first relevant result within the five slots the application can inject into context? When reporting, always specify the cutoff; unbounded MRR and MRR@5 are not the same measurement.
 
-### Khi nào MRR phù hợp?
+### When is MRR appropriate?
 
-MRR hữu ích khi:
+MRR is useful when:
 
-- Người dùng thường chỉ cần một tài liệu hoặc một đoạn bằng chứng chính.
-- Có một kết quả “đáp án” rõ ràng cho mỗi câu hỏi.
-- Kết quả đầu tiên có ảnh hưởng lớn nhất đến trải nghiệm.
-- Nhóm muốn đo hệ thống có nhanh chóng tìm ra một bằng chứng đủ dùng hay không.
+- Users typically need only one primary document or evidence passage.
+- There is a clear single “answer” result per question.
+- The top result has the greatest impact on user experience.
+- The team wants to measure whether the system quickly surfaces one sufficient piece of evidence.
 
-MRR không phản ánh đầy đủ chất lượng của các kết quả liên quan ở vị trí sau. Nếu một query cần ba tài liệu để trả lời, MRR có thể đạt 1 ngay cả khi hai tài liệu còn lại bị xếp cuối hoặc bị bỏ sót. Nó cũng không phân biệt grade 1 với grade 3 nếu cả hai đều được xem là “relevant”.
+MRR does not fully reflect the quality of relevant results at later positions. If a query needs three documents to answer, MRR can still hit 1 even when the remaining two documents are ranked last or missed. It also does not distinguish grade 1 from grade 3 if both are treated as “relevant”.
 
 ## 5. Discounted Cumulative Gain (DCG)
 
-DCG đánh giá chất lượng của toàn bộ danh sách xếp hạng, đồng thời giảm trọng số của tài liệu ở vị trí thấp hơn. Với graded relevance, một dạng gain thường dùng là:
+DCG evaluates the quality of the entire ranked list while discounting documents at lower positions. With graded relevance, a commonly used gain form is:
 
 \[
 gain(rel_i) = 2^{rel_i} - 1
 \]
 
-DCG tại cutoff (k):
+DCG at cutoff (k):
 
 \[
 DCG@k = \sum_{i=1}^{k}
 \frac{2^{rel_i}-1}{\log_2(i+1)}
 \]
 
-Trong đó:
+Where:
 
-- `rel_i` là grade của tài liệu ở vị trí `i`.
-- `2^rel_i - 1` làm tài liệu có grade cao đóng góp lớn hơn.
-- `log2(i+1)` giảm đóng góp của tài liệu ở vị trí thấp.
+- `rel_i` is the grade of the document at position `i`.
+- `2^rel_i - 1` makes higher-grade documents contribute more heavily.
+- `log2(i+1)` discounts contributions of documents at lower positions.
 
-Có biến thể dùng gain tuyến tính `rel_i` thay cho `2^rel_i - 1`. Cần chọn một công thức và giữ nhất quán khi so sánh hệ thống. Với grade nhị phân 0/1, gain theo công thức trên tương đương 0/1.
+There is a variant using linear gain `rel_i` instead of `2^rel_i - 1`. Pick one formula and keep it consistent when comparing systems. With binary 0/1 grades, gain under the formula above equals 0/1.
 
-DCG là điểm tích lũy chưa chuẩn hóa. Giá trị của nó phụ thuộc số tài liệu liên quan và phân bố grade trong query, nên không tiện so sánh trực tiếp giữa các query khác nhau.
+DCG is an unnormalized cumulative score. Its value depends on the number of relevant documents and grade distribution in a query, making direct comparisons across different queries inconvenient.
 
 ## 6. Normalized Discounted Cumulative Gain (nDCG)
 
-nDCG chuẩn hóa DCG bằng điểm DCG lý tưởng (IDCG), tức thứ hạng tốt nhất có thể đạt được nếu sắp xếp các tài liệu theo grade giảm dần:
+nDCG normalizes DCG by the ideal DCG score (IDCG), which is the best possible ranking achieved by sorting documents in descending order of grade:
 
 \[
 nDCG@k = \frac{DCG@k}{IDCG@k}
 \]
 
-IDCG được tính bằng cách sắp xếp các grade liên quan theo thứ tự giảm dần, lấy tối đa `k` grade rồi áp dụng cùng công thức DCG. Với query có ít hơn `k` tài liệu liên quan, phần vị trí còn lại đóng góp 0.
+IDCG is computed by sorting relevant grades in descending order, taking at most `k` grades, and applying the same DCG formula. For queries with fewer than `k` relevant documents, the remaining positions contribute 0.
 
-Với gain và discount không âm, nDCG@k thường nằm trong `[0,1]`:
+With non-negative gains and discounts, nDCG@k typically lies in `[0,1]`:
 
-- `1.0`: danh sách đạt thứ hạng lý tưởng trong cutoff.
-- Gần `1.0`: các tài liệu quan trọng nằm gần đầu danh sách.
-- Gần `0`: bằng chứng quan trọng bị xếp thấp hoặc không xuất hiện.
+- `1.0`: the list achieves the ideal ranking within the cutoff.
+- Near `1.0`: important documents sit near the top of the list.
+- Near `0`: important evidence is ranked low or missing.
 
-Nếu query không có tài liệu liên quan, `IDCG@k = 0` và nDCG không xác định. Hãy đánh dấu query đó là *unanswerable* hoặc thiếu judgment và báo cáo riêng. Không âm thầm chia cho 0 hoặc gán 1.0. Có thể quy ước gán 0 trong một hệ thống báo cáo cụ thể, nhưng phải công bố quy ước và không trộn với query có bằng chứng.
+If a query has no relevant documents, `IDCG@k = 0` and nDCG is undefined. Mark such queries as *unanswerable* or lacking judgment and report them separately. Never silently divide by 0 or assign 1.0. You may establish a convention of assigning 0 in a specific reporting system, but you must publish that convention and avoid mixing them with queries that have evidence.
 
-## 7. Ví dụ tính MRR và nDCG
+## 7. Example Calculation of MRR and nDCG
 
-Giả sử một query có bốn tài liệu được gán grade:
+Suppose a query has four documents assigned grades:
 
-| Tài liệu | Grade | Ý nghĩa |
+| Document | Grade | Meaning |
 |---|---:|---|
-| A | 3 | Bằng chứng trực tiếp |
-| B | 2 | Hỗ trợ đáng kể |
-| C | 1 | Liên quan yếu |
-| D | 0 | Không liên quan |
+| A | 3 | Direct evidence |
+| B | 2 | Substantial support |
+| C | 1 | Weakly relevant |
+| D | 0 | Irrelevant |
 
-Ranking lý tưởng là `A, B, C, D`. Xét hai retriever:
+The ideal ranking is `A, B, C, D`. Consider two retrievers:
 
-| Vị trí | Retriever X | Grade X | Retriever Y | Grade Y |
+| Position | Retriever X | Grade X | Retriever Y | Grade Y |
 |---:|---|---:|---|---:|
 | 1 | A | 3 | D | 0 |
 | 2 | D | 0 | A | 3 |
 | 3 | B | 2 | B | 2 |
 | 4 | C | 1 | C | 1 |
 
-Với MRR, Retriever X có kết quả liên quan đầu tiên ở vị trí 1 nên `RR = 1`. Retriever Y có kết quả liên quan đầu tiên ở vị trí 2 nên `RR = 0.5`. MRR ưu tiên X.
+With MRR, Retriever X has its first relevant result at position 1 so `RR = 1`. Retriever Y has its first relevant result at position 2 so `RR = 0.5`. MRR favors X.
 
-Với nDCG@4, dùng gain (2^{rel}-1):
+With nDCG@4, using gain (2^{rel}-1):
 
 \[
 IDCG@4 = 7 + \frac{3}{\log_2 3} + \frac{1}{\log_2 4}
@@ -212,87 +212,87 @@ DCG_Y@4 = 0 + \frac{7}{\log_2 3}
 nDCG_Y@4 \approx 6.347/9.393 = 0.676
 \]
 
-Hai metric đều xếp X cao hơn Y trong ví dụ này, nhưng chúng trả lời hai góc nhìn khác nhau. MRR chỉ quan tâm tài liệu liên quan đầu tiên; nDCG còn xét mức độ liên quan và vị trí của B, C. Nếu X đưa A lên đầu nhưng bỏ B và C khỏi top-k, MRR vẫn có thể đạt 1 trong khi nDCG giảm.
+Both metrics rank X higher than Y in this example, but they answer two different perspectives. MRR only cares about the first relevant document; nDCG also considers the relevance levels and positions of B and C. If X puts A first but drops B and C from top-k, MRR can still hit 1 while nDCG drops.
 
-## 8. Chọn MRR hay nDCG theo kiểu câu hỏi
+## 8. Choosing MRR or nDCG by Question Type
 
-| Đặc điểm bài toán | MRR | nDCG |
+| Problem Characteristic | MRR | nDCG |
 |---|---|---|
-| Một tài liệu chính đủ trả lời | Rất phù hợp | Có thể dùng nhưng có thể phức tạp hơn cần thiết |
-| Có nhiều tài liệu cùng hỗ trợ | Không đo đủ các tài liệu sau kết quả đầu tiên | Phù hợp hơn |
-| Có mức độ liên quan khác nhau | Thường quy về relevant/not relevant | Hỗ trợ graded relevance |
-| Vị trí top đầu rất quan trọng | Nhấn mạnh vị trí kết quả relevant đầu tiên | Giảm trọng số dần theo vị trí |
-| Cần đủ nhiều bằng chứng cho câu trả lời | Cần metric bổ sung | Có thể phản ánh nhiều tài liệu, nhưng vẫn nên thêm evidence coverage |
-| Có query không có tài liệu liên quan | Có thể quy ước RR = 0 hoặc tách nhóm | IDCG = 0, cần xử lý riêng |
+| One primary document suffices to answer | Very suitable | Usable but may be more complex than needed |
+| Multiple documents jointly support | Fails to measure documents after the first hit | Better suited |
+| Varying degrees of relevance | Usually collapsed to relevant/not relevant | Supports graded relevance |
+| Topmost positions are critical | Emphasizes position of first relevant result | Gradually discounts by position |
+| Sufficient evidence pieces needed for answer | Needs complementary metrics | Can reflect multiple docs, but still add evidence coverage |
+| Queries exist with no relevant docs | Can define convention RR = 0 or separate group | IDCG = 0, requires separate handling |
 
-Một cách chọn thực tế:
+A practical selection approach:
 
-- Dùng MRR@k nếu người dùng cần tìm một tài liệu hoặc đoạn trả lời chính nhanh nhất.
-- Dùng nDCG@k nếu nhiều kết quả có ích và có thể gán grade đáng tin cậy.
-- Dùng cả hai khi muốn biết kết quả đầu tiên có xuất hiện sớm không và toàn bộ danh sách top-k có được sắp xếp tốt không.
-- Bổ sung Recall@k hoặc Evidence Recall@k nếu câu trả lời cần thu thập đủ nhiều đoạn bằng chứng.
+- Use MRR@k when users need to find a primary document or main answer passage as fast as possible.
+- Use nDCG@k when multiple results are useful and reliable grades can be assigned.
+- Use both when you want to know whether the first result appears early and whether the entire top-k list is well ordered.
+- Add Recall@k or Evidence Recall@k when the answer requires gathering multiple evidence passages.
 
-Không dùng MRR hoặc nDCG làm thước đo duy nhất cho chất lượng câu trả lời cuối. Chúng đo thứ hạng retrieval; chúng không xác nhận mô hình đã diễn giải đúng bằng chứng, không bịa dữ kiện hoặc dẫn citation chính xác.
+Never use MRR or nDCG as the sole measure of final answer quality. They measure retrieval ranking; they do not confirm the model interpreted evidence correctly, avoided fabricating facts, or cited sources accurately.
 
-## 9. Tạo qrels có chất lượng
+## 9. Creating High-Quality Qrels
 
-Qrels là nền tảng của metric. Nhãn thiếu, lệch hoặc không nhất quán có thể khiến việc tối ưu retriever đi sai hướng.
+Qrels are the foundation of metrics. Missing, skewed, or inconsistent labels can steer retriever optimization in the wrong direction.
 
-Một quy trình gán nhãn có thể gồm:
+A labeling workflow can include:
 
-1. Lấy query đại diện từ log đã được làm sạch hoặc từ bộ câu hỏi do chuyên gia xây dựng.
-2. Xác định đơn vị đánh giá là document, chunk hay evidence span.
-3. Tập hợp ứng viên từ nhiều retriever, tìm kiếm thủ công và nguồn chuẩn.
-4. Ẩn tên hệ thống và thứ hạng khi người đánh giá chấm relevance để giảm thiên lệch.
-5. Dùng rubric thống nhất cho grade 0, 1, 2, 3.
-6. Cho ít nhất hai người đánh giá một phần dữ liệu quan trọng; giải quyết bất đồng bằng adjudication.
-7. Lưu lý do gán nhãn hoặc evidence span cho các grade cao.
-8. Phiên bản hóa qrels cùng query set và corpus snapshot.
+1. Extract representative queries from sanitized logs or from expert-crafted question sets.
+2. Define the evaluation unit as document, chunk, or evidence span.
+3. Gather candidates from multiple retrievers, manual searches, and authoritative sources.
+4. Hide system names and ranks while annotators score relevance to reduce bias.
+5. Use a consistent rubric for grades 0, 1, 2, 3.
+6. Have at least two people label an important subset; resolve disagreements via adjudication.
+7. Save labeling rationales or evidence spans for high grades.
+8. Version qrels alongside the query set and corpus snapshot.
 
-Khi có nhiều người gán nhãn, có thể đo mức độ đồng thuận bằng weighted Cohen's kappa hoặc Krippendorff's alpha phù hợp với nhãn thứ bậc. Điểm đồng thuận thấp thường báo hiệu rubric chưa rõ, query mơ hồ hoặc tài liệu không đủ ngữ cảnh; cần giải quyết trước khi dùng qrels để chọn mô hình.
+When multiple annotators label data, you can measure agreement using weighted Cohen's kappa or Krippendorff's alpha suited for ordinal labels. Low agreement scores typically signal an unclear rubric, ambiguous queries, or insufficient document context; resolve these before using qrels for model selection.
 
-### Tránh pooling bias
+### Avoiding pooling bias
 
-Nếu chỉ lấy top 10 của retriever hiện tại để gán nhãn, các hệ thống mới có thể tìm được tài liệu liên quan nằm ngoài pool mà qrels chưa biết. Khi đó, tài liệu tốt bị xem như grade 0 hoặc không được đánh giá.
+If you only label the top 10 of a current retriever, new systems may discover relevant documents outside the pool unknown to qrels. Those good documents would then be treated as grade 0 or remain unjudged.
 
-Để giảm pooling bias:
+To reduce pooling bias:
 
-- Kết hợp top-k của nhiều hệ thống có cách tìm kiếm khác nhau.
-- Bổ sung tài liệu được chuyên gia tìm thủ công và các nguồn chuẩn đã biết.
-- Gán nhãn lại các kết quả mới xuất hiện khi thêm retriever.
-- Đánh dấu tài liệu chưa được đánh giá là `unjudged`, không mặc định chúng chắc chắn không liên quan trong phân tích sâu.
+- Combine top-k outputs from multiple systems using different search methods.
+- Add documents found manually by experts and known authoritative sources.
+- Label newly surfaced results whenever adding new retrievers.
+- Mark unreviewed documents as `unjudged`, and do not assume they are definitely irrelevant during deep analysis.
 
-## 10. Xử lý query không có đáp án và query mơ hồ
+## 10. Handling Unanswerable and Ambiguous Queries
 
-Không phải mọi câu hỏi đều có bằng chứng trong corpus. Cần phân biệt:
+Not every question has evidence in the corpus. Distinguish:
 
-| Trạng thái query | Ý nghĩa | Cách đánh giá |
+| Query Status | Meaning | How to Evaluate |
 |---|---|---|
-| Answerable | Có ít nhất một tài liệu/evidence hỗ trợ | Tính MRR/nDCG theo qrels |
-| Unanswerable | Corpus không có bằng chứng phù hợp | Đánh giá khả năng nhận biết không có bằng chứng, không xem nDCG là 1 |
-| Unjudged/incomplete | Chưa đủ thông tin để kết luận tài liệu nào liên quan | Bổ sung judgment; không coi phần chưa gán nhãn là chắc chắn irrelevant |
-| Ambiguous | Câu hỏi có nhiều cách hiểu hợp lý | Tách thành query rõ hơn hoặc gán nhiều nhóm evidence hợp lệ |
+| Answerable | At least one supporting document/evidence exists | Compute MRR/nDCG against qrels |
+| Unanswerable | Corpus lacks appropriate evidence | Evaluate ability to recognize missing evidence, do not treat nDCG as 1 |
+| Unjudged/incomplete | Insufficient info to conclude which documents are relevant | Add judgments; do not treat unlabeled items as definitely irrelevant |
+| Ambiguous | Question has multiple plausible interpretations | Split into clearer queries or assign multiple valid evidence groups |
 
-Với unanswerable query, đánh giá retrieval ranking có thể gây hiểu nhầm vì không có tài liệu liên quan để xếp hạng. Nên đo riêng tỷ lệ hệ thống trả về tài liệu không phù hợp, khả năng abstain và chất lượng câu hỏi làm rõ. Nếu vẫn đưa nhóm này vào MRR với RR bằng 0, phải báo cáo riêng số lượng và tỷ lệ query unanswerable.
+For unanswerable queries, evaluating retrieval ranking can be misleading because there are no relevant documents to rank. Measure separately the rate of returning inappropriate documents, abstention capability, and clarification question quality. If you still include this group in MRR with RR = 0, report the count and percentage of unanswerable queries separately.
 
-## 11. Đo MRR và nDCG trong pipeline RAG
+## 11. Measuring MRR and nDCG in a RAG Pipeline
 
-Đánh giá nên chạy trên output retriever trước khi context bị cắt, prompt được tạo hoặc mô hình sinh câu trả lời. Cần cố định:
+Evaluation should run on retriever output before context is truncated, prompts are assembled, or the model generates an answer. Fix:
 
-- Query set và qrels version.
-- Corpus/index snapshot, embedding model và preprocessing version.
-- Retriever, filter, query transformation, topK và similarity threshold.
-- Quy tắc deduplication và tie-break.
-- Đơn vị ranking và cutoff `k`.
-- Gain function, discount function và cách xử lý query không có qrels.
+- Query set and qrels version.
+- Corpus/index snapshot, embedding model, and preprocessing version.
+- Retriever, filters, query transformation, `topK`, and similarity threshold.
+- Deduplication rules and tie-breaking.
+- Ranking unit and cutoff `k`.
+- Gain function, discount function, and handling of queries without qrels.
 
-Nếu thay query transformation, hãy đánh giá cả query gốc lẫn query sau transformation trên cùng qrels. Nếu thay reranker, giữ nguyên candidate pool khi muốn đo tác động riêng của reranker; sau đó có thể chạy thêm phép đánh giá end-to-end của toàn pipeline.
+If you change query transformation, evaluate both original queries and transformed queries against the same qrels. If you change the reranker, keep the candidate pool fixed when isolating the reranker's impact; afterward, run end-to-end pipeline evaluation.
 
-Nên báo cáo metric theo nhiều cutoff, chẳng hạn MRR@5, nDCG@5 và nDCG@10, nếu các giá trị này phản ánh số tài liệu thực tế được đưa vào context. Không chọn cutoff chỉ vì nó làm kết quả trông đẹp; cutoff phải gắn với giới hạn token, topK và trải nghiệm sản phẩm.
+Report metrics across multiple cutoffs, such as MRR@5, nDCG@5, and nDCG@10, when those values reflect the actual number of documents placed into context. Do not pick a cutoff just because it makes numbers look good; cutoffs must align with token limits, `topK`, and product experience.
 
-## 12. Java implementation tham khảo
+## 12. Reference Java Implementation
 
-Đoạn mã sau tính MRR@k và nDCG@k từ danh sách đã xếp hạng và qrels dạng `documentId -> relevanceGrade`. Danh sách `ranked` phải được sắp xếp đúng thứ tự retrieval trước khi truyền vào.
+The code snippet below computes MRR@k and nDCG@k from a ranked list and qrels shaped as `documentId -> relevanceGrade`. The `ranked` list must already be sorted in retrieval order before being passed in.
 
 ```java
 import java.util.Comparator;
@@ -345,7 +345,7 @@ final class RankingMetrics {
             idcg += gain(idealGrades.get(i)) / log2(i + 2);
         }
 
-        // Query không có tài liệu liên quan: nDCG không xác định.
+        // Query has no relevant documents: nDCG is undefined.
         if (idcg == 0.0) {
             return Double.NaN;
         }
@@ -383,7 +383,7 @@ final class RankingMetrics {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 List<RankedHit> ranked = List.of(
@@ -404,79 +404,79 @@ double mrr = RankingMetrics.mrrAtK(ranked, qrels, 4);
 double ndcg = RankingMetrics.ndcgAtK(ranked, qrels, 4);
 ```
 
-Đây là implementation tham khảo cho một query. Danh sách qrels phải có grade tường minh cho mọi document được trả về: grade `0` nghĩa là đã đánh giá và không liên quan; thiếu key nghĩa là `unjudged` và code chủ động báo lỗi thay vì âm thầm coi là irrelevant. Khi đánh giá cả tập, tính metric riêng cho từng query rồi lấy trung bình theo chính sách đã định nghĩa. Với nDCG, bỏ các query có `NaN` khỏi mẫu số và báo cáo riêng số query không có qrels liên quan; không để `NaN` bị chuyển âm thầm thành 0 hoặc bị bỏ qua mà không thống kê.
+This is a reference implementation for a single query. The qrels map must have an explicit grade for every returned document: grade `0` means evaluated and irrelevant; a missing key means `unjudged`, and the code intentionally throws an error rather than silently treating it as irrelevant. When evaluating an entire dataset, calculate metrics per query and average according to the defined policy. For nDCG, exclude `NaN` queries from the denominator and report the count of queries without relevant qrels separately; never let `NaN` silently turn into 0 or get dropped without reporting.
 
-Trước khi tính metric, hãy deduplicate kết quả theo đơn vị đánh giá. Nếu cùng `documentId` xuất hiện nhiều lần, giữ vị trí tốt nhất theo quy tắc cố định. Không để một tài liệu được tính nhiều lần chỉ vì nó được trả về từ cả vector và keyword retriever.
+Before computing metrics, deduplicate results by the evaluation unit. If the same `documentId` appears multiple times, keep its best rank per a fixed rule. Do not allow one document to be counted multiple times simply because it was returned by both vector and keyword retrievers.
 
-## 13. Tổng hợp metric trên nhiều query
+## 13. Aggregating Metrics Across Multiple Queries
 
-MRR và nDCG ở cấp tập dữ liệu thường là trung bình macro: mỗi query đóng góp một giá trị, sau đó lấy trung bình. Điều này giúp query dài hoặc có nhiều tài liệu liên quan không tự động có trọng số lớn hơn.
+Dataset-level MRR and nDCG are typically macro averages: each query contributes one value, and then the mean is taken. This prevents long queries or queries with many relevant documents from automatically carrying greater weight.
 
 \[
 MeanMetric = \frac{1}{|Q_{evaluated}|}
 \sum_{q \in Q_{evaluated}} Metric(q)
 \]
 
-Với nDCG, `Q_evaluated` cần loại hoặc xử lý theo policy các query có `IDCG=0`. Báo cáo nên ghi:
+For nDCG, `Q_evaluated` must exclude or handle per policy queries where `IDCG=0`. Reports should state:
 
-- Tổng số query trong dataset.
-- Số query answerable có qrels hợp lệ.
-- Số query unanswerable.
-- Số query chưa được đánh giá đầy đủ.
-- Số query được đưa vào mẫu số MRR/nDCG.
-- Cutoff, gain function và cách xử lý query rỗng.
+- Total number of queries in the dataset.
+- Number of answerable queries with valid qrels.
+- Number of unanswerable queries.
+- Number of queries not yet fully judged.
+- Number of queries included in the MRR/nDCG denominator.
+- Cutoffs, gain function, and empty-query handling.
 
-Có thể báo cáo metric theo nhóm truy vấn như câu hỏi định nghĩa, troubleshooting, câu hỏi có mã lỗi, câu hỏi nhiều nguồn, câu hỏi đa ngôn ngữ và câu hỏi follow-up. Điểm trung bình toàn bộ có thể che giấu một nhóm query quan trọng đang suy giảm.
+You can report metrics by query slice such as definitional questions, troubleshooting, error-code questions, multi-source questions, multilingual questions, and follow-up questions. An overall average can mask an important query group that is regressing.
 
-Khi so sánh hai retriever, nên tính chênh lệch theo từng query trên cùng tập test. Có thể dùng paired bootstrap để ước lượng khoảng tin cậy của chênh lệch MRR/nDCG. Nếu khoảng tin cậy rộng hoặc chênh lệch nhỏ, không nên kết luận hệ thống mới tốt hơn chỉ từ một lần chạy.
+When comparing two retrievers, compute per-query differences on the same test set. You can use paired bootstrap to estimate confidence intervals for the MRR/nDCG difference. If the confidence interval is wide or the difference is small, do not conclude the new system is better from a single run.
 
-## 14. Những sai lầm khi dùng MRR và nDCG
+## 14. Mistakes When Using MRR and nDCG
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Dùng MRR cho câu hỏi cần nhiều evidence | Điểm cao dù nhiều tài liệu cần thiết bị bỏ sót | Dùng nDCG và Evidence Recall@k |
-| Dùng nDCG nhưng chỉ có nhãn nhị phân không đáng tin | Không tận dụng được mức độ liên quan, kết quả khó giải thích | Xây rubric graded relevance hoặc dùng metric nhị phân phù hợp |
-| Gán mọi tài liệu cùng chủ đề là relevant | Metric khuyến khích kết quả topical nhưng không có bằng chứng | Chấm theo khả năng hỗ trợ câu hỏi/claim |
-| Qrels chỉ lấy từ một retriever | Pooling bias làm hệ thống khác bị đánh giá thấp | Kết hợp nhiều nguồn candidate và bổ sung judgment |
-| Đổi cutoff giữa các lần so sánh | Không còn phép so sánh tương đương | Cố định cutoff theo ứng dụng |
-| Không deduplicate chunk/document | Một nguồn lặp chiếm nhiều vị trí và làm sai metric | Cố định đơn vị và quy tắc dedup trước đánh giá |
-| Coi unjudged là irrelevant | Phạt nhầm tài liệu chưa được đánh giá | Phân biệt grade 0 với unjudged |
-| Đưa query unanswerable vào nDCG mà không xử lý | IDCG bằng 0, phép chia không xác định | Tách nhóm và báo cáo chính sách rõ ràng |
-| Chỉ báo cáo một điểm trung bình | Che giấu nhóm truy vấn kém | Báo cáo theo slice và confidence interval |
-| Dùng MRR/nDCG để kết luận câu trả lời đúng | Nhầm retrieval ranking với generation quality | Đánh giá groundedness, correctness và citation riêng |
+| Using MRR for questions requiring multiple pieces of evidence | High score even though many required docs are missed | Use nDCG and Evidence Recall@k |
+| Using nDCG with unreliable binary labels | Fails to leverage relevance levels, results hard to interpret | Build a graded relevance rubric or use appropriate binary metrics |
+| Labeling every document on the same topic as relevant | Metric rewards topical results without evidence | Score by ability to support the question/claim |
+| Building qrels from a single retriever | Pooling bias undervalues other systems | Combine multiple candidate sources and add judgments |
+| Changing cutoffs between comparisons | No longer an equivalent comparison | Fix cutoffs per application |
+| Skipping chunk/document deduplication | One repeated source occupies multiple slots and skews metrics | Fix evaluation unit and dedup rules before evaluation |
+| Treating unjudged as irrelevant | Unfairly penalizes unreviewed documents | Distinguish grade 0 from unjudged |
+| Including unanswerable queries in nDCG without handling | IDCG is 0, division undefined | Separate groups and report policy clearly |
+| Reporting only a single average score | Masks poorly performing query groups | Report by slice and confidence interval |
+| Using MRR/nDCG to conclude answers are correct | Confuses retrieval ranking with generation quality | Evaluate groundedness, correctness, and citations separately |
 
-## 15. Kết hợp với các metric retrieval và generation khác
+## 15. Combining with Other Retrieval and Generation Metrics
 
-MRR và nDCG trả lời câu hỏi về thứ hạng. Một hệ thống RAG cần nhiều góc nhìn hơn:
+MRR and nDCG answer questions about ranking. A RAG system needs more perspectives:
 
-| Metric | Đo điều gì? | Bổ sung cho MRR/nDCG ở điểm nào? |
+| Metric | What Does It Measure? | How Does It Complement MRR/nDCG? |
 |---|---|---|
-| Recall@k | Có tìm được các tài liệu/evidence liên quan trong top-k không? | Đo độ bao phủ, không chỉ vị trí |
-| Precision@k | Bao nhiêu kết quả top-k là liên quan? | Đo mức nhiễu trong context |
-| Evidence Recall@k | Có đủ các đoạn bằng chứng cần thiết không? | Phù hợp câu hỏi cần nhiều mảnh evidence |
-| Hit Rate@k | Có ít nhất một kết quả liên quan trong top-k không? | Đo khả năng tìm thấy tối thiểu một kết quả |
-| Faithfulness/Groundedness | Câu trả lời có được context hỗ trợ không? | Đánh giá generation sau retrieval |
-| Answer correctness | Câu trả lời có đúng với đáp án chuẩn không? | Đo kết quả cuối đối với người dùng |
-| Citation precision/coverage | Citation có hợp lệ và hỗ trợ claim không? | Đo khả năng kiểm chứng nguồn |
+| Recall@k | Are relevant documents/evidence found in top-k? | Measures coverage, not just position |
+| Precision@k | How many top-k results are relevant? | Measures noise level in context |
+| Evidence Recall@k | Are all required evidence passages present? | Suits questions needing multiple pieces of evidence |
+| Hit Rate@k | Is there at least one relevant result in top-k? | Measures ability to find at least one result |
+| Faithfulness/Groundedness | Is the answer supported by the context? | Evaluates generation after retrieval |
+| Answer correctness | Does the answer match the gold answer? | Measures final outcome for the user |
+| Citation precision/coverage | Are citations valid and supporting claims? | Measures source verifiability |
 
-Ví dụ, một retriever có MRR@5 cao nhưng Recall@5 thấp có thể tìm đúng một tài liệu đầu tiên nhưng bỏ lỡ các evidence còn lại. Một retriever có nDCG tốt nhưng context builder cắt bỏ tài liệu quan trọng vẫn có thể tạo câu trả lời sai. Vì vậy, cần đo cả output retriever và context thực tế được gửi cho mô hình.
+For example, a retriever with high MRR@5 but low Recall@5 may find the first document accurately while missing the remaining evidence. A retriever with strong nDCG where the context builder drops an important document can still produce a wrong answer. Therefore, measure both retriever output and the actual context sent to the model.
 
-## 16. Quy trình triển khai đánh giá thứ hạng
+## 16. Workflow for Implementing Ranking Evaluation
 
-1. Chọn các loại câu hỏi đại diện cho mục tiêu của RAG.
-2. Xác định đơn vị đánh giá: document, chunk hay evidence span.
-3. Tạo qrels với nhãn nhị phân hoặc graded relevance và rubric rõ ràng.
-4. Đánh dấu answerable, unanswerable, ambiguous và unjudged riêng biệt.
-5. Chốt corpus/index snapshot, query transformation, filter, topK và quy tắc dedup.
-6. Chạy retriever và lưu ranking có thứ tự cùng score, source và version.
-7. Tính MRR@k khi kết quả liên quan đầu tiên là trọng tâm; tính nDCG@k khi thứ hạng nhiều kết quả và graded relevance quan trọng.
-8. Tổng hợp macro average, báo cáo số query hợp lệ và phân tích theo nhóm.
-9. So sánh các hệ thống trên cùng qrels và dùng paired analysis khi cần.
-10. Đo thêm Recall/Evidence Recall, groundedness, answer correctness và citation quality trước khi kết luận chất lượng RAG.
+1. Select question types representative of RAG goals.
+2. Define the evaluation unit: document, chunk, or evidence span.
+3. Create qrels with binary or graded relevance and a clear rubric.
+4. Mark answerable, unanswerable, ambiguous, and unjudged separately.
+5. Lock the corpus/index snapshot, query transformation, filters, `topK`, and dedup rules.
+6. Run the retriever and save ordered rankings along with scores, sources, and versions.
+7. Compute MRR@k when the first relevant result is the focus; compute nDCG@k when multi-result ordering and graded relevance matter.
+8. Aggregate macro averages, report valid query counts, and break down by group.
+9. Compare systems on the exact same qrels and use paired analysis when needed.
+10. Also measure Recall/Evidence Recall, groundedness, answer correctness, and citation quality before concluding on RAG quality.
 
-MRR và nDCG giúp biến nhận xét “retriever có vẻ tìm đúng” thành phép đo có thể lặp lại. MRR cho biết kết quả liên quan đầu tiên xuất hiện sớm đến đâu; nDCG cho biết danh sách top-k được sắp xếp tốt thế nào khi có nhiều mức relevance. Chọn đúng metric, xây qrels đáng tin và giữ cố định quy trình đánh giá sẽ giúp nhóm cải thiện retrieval dựa trên bằng chứng thay vì chỉ tối ưu một con số.
+MRR and nDCG turn the impression “the retriever seems to find the right things” into repeatable measurements. MRR tells you how early the first relevant result appears; nDCG tells you how well the top-k list is ordered across multiple relevance levels. Choosing the right metric, building trustworthy qrels, and holding the evaluation workflow constant help teams improve retrieval based on evidence rather than optimizing a single number blindly.
 
-## Tài liệu tham khảo
+## References
 
 - [Introduction to Information Retrieval — Evaluation in information retrieval](https://nlp.stanford.edu/IR-book/html/htmledition/evaluation-in-information-retrieval-1.html)
 - [NIST — Text REtrieval Conference (TREC)](https://trec.nist.gov/)

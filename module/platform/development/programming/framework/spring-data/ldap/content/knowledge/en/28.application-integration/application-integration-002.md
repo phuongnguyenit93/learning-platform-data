@@ -1,83 +1,83 @@
-# Tách DTO đầu vào khỏi thực thể LDAP
+# Separating Input DTOs from LDAP Entities
 
-Trong một ứng dụng dùng **Spring Data LDAP**, HTTP client thường gửi JSON để tạo hoặc cập nhật hồ sơ người dùng. Dữ liệu JSON đó nằm ngoài phạm vi tin cậy của server, trong khi **LDAP entity** chứa cả thông tin nghiệp vụ lẫn các chi tiết kỹ thuật của directory như DN, `objectClass` và thuộc tính do schema kiểm soát. Vì vậy, ứng dụng nên **tách DTO đầu vào khỏi thực thể LDAP** và chuyển đổi giữa chúng bằng mã có chủ đích.
+In an application using **Spring Data LDAP**, HTTP clients typically send JSON to create or update user profiles. That JSON data sits outside the server's trust boundary, whereas an **LDAP entity** contains both business data and directory technical details such as the DN, `objectClass`, and schema-controlled attributes. Therefore, the application should **separate input DTOs from LDAP entities** and convert between them using intentional mapping code.
 
-Bài học thuộc chương **Tích hợp ứng dụng** của mô-đun `SPRING_DATA_LDAP`. Nội dung kết nối mô hình entry phân cấp, DN, `objectClass`, schema, truy vấn repository/`LdapTemplate`, CRUD, filter an toàn và bảo mật kết nối với thiết kế API Java thực tế.
+This lesson belongs to the **Application Integration** chapter of the `SPRING_DATA_LDAP` module. It connects hierarchical entry models, DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, and connection security to practical Java API design.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **request DTO**, **LDAP entity** và **response DTO**, biết dữ liệu nào nên đi qua từng ranh giới.
-- Giải thích nguy cơ khi deserialize trực tiếp JSON vào entity LDAP, đặc biệt với DN, `objectClass`, thuộc tính quyền và thông tin xác thực.
-- Thiết kế DTO tạo/cập nhật người dùng chỉ cho phép thay đổi thuộc tính nghiệp vụ đã chọn.
-- Ánh xạ DTO sang entry `inetOrgPerson` bằng Spring Data LDAP, xây DN bằng API chuyên dụng và lưu qua repository.
-- Phân biệt kiểm tra đầu vào, ràng buộc schema, ACL của directory và escaping filter/DN.
-- Xây REST API, xử lý lỗi, kiểm thử trường hợp thành công và trường hợp client cố gắng sửa dữ liệu không được phép.
+- Distinguish **request DTOs**, **LDAP entities**, and **response DTOs**, and know what data should cross each boundary.
+- Explain the risks of deserializing JSON directly into an LDAP entity, especially regarding DNs, `objectClass`, permission attributes, and credentials.
+- Design create/update user DTOs that only allow modifying selected business attributes.
+- Map DTOs to `inetOrgPerson` entries with Spring Data LDAP, build DNs using dedicated APIs, and persist via a repository.
+- Distinguish input validation, schema constraints, directory ACLs, and filter/DN escaping.
+- Build a REST API, handle errors, and test both happy paths and attempts by clients to modify disallowed fields.
 
-## 2. Vì sao không nhận trực tiếp LDAP entity từ HTTP?
+## 2. Why Not Accept LDAP Entities Directly from HTTP?
 
-Giả sử có endpoint:
+Suppose we have an endpoint:
 
 ~~~http
 POST /api/v1/people
 Content-Type: application/json
 ~~~
 
-Một cách viết dễ mắc lỗi là:
+An error-prone way to write it is:
 
 ~~~java
-// Ví dụ KHÔNG NÊN dùng:
+// Example NOT recommended:
 @PostMapping
 public DirectoryPerson create(@RequestBody DirectoryPerson person) {
     return repository.save(person);
 }
 ~~~
 
-Nếu entity có các trường như `dn`, `objectClasses`, `userPassword`, `employeeNumber` hoặc thuộc tính quản trị, client có thể thử gửi các trường đó. Khi các trường được bind tự động và ứng dụng lưu nguyên entity, client có nguy cơ sửa dữ liệu nằm ngoài quyền hạn nghiệp vụ. Đây là dạng rủi ro **mass assignment / over-posting**.
+If the entity has fields such as `dn`, `objectClasses`, `userPassword`, `employeeNumber`, or administrative attributes, a client can try sending those fields. When fields are bound automatically and the application saves the entity as-is, the client risks modifying data outside business authorization. This is a form of **mass assignment / over-posting** vulnerability.
 
-Ngay cả khi Spring/Jackson không bind được mọi loại thuộc tính, dùng entity trực tiếp vẫn tạo ra sự phụ thuộc không cần thiết giữa JSON bên ngoài và mô hình lưu trữ LDAP. Thêm một trường vào entity trong tương lai có thể vô tình mở rộng bề mặt API.
+Even when Spring/Jackson cannot bind every attribute type, using the entity directly still creates unnecessary coupling between external JSON and the LDAP storage model. Adding a field to the entity in the future can accidentally widen the API surface.
 
-Với LDAP, rủi ro này càng đáng chú ý vì:
+With LDAP, this risk is especially notable because:
 
-| Thành phần | Vì sao server phải kiểm soát |
+| Component | Why the Server Must Control It |
 | --- | --- |
-| `dn` | Quy định entry được tạo/sửa ở nhánh nào; có thể chứa RDN được tạo từ đầu vào. |
-| `objectClass` | Quy định cấu trúc entry và thuộc tính được phép theo schema. |
-| `uid` | Có thể dùng làm RDN, định danh nghiệp vụ; thường không được tùy tiện thay đổi sau khi tạo. |
-| `userPassword` | Thuộc tính liên quan xác thực; không được gắn vào API quản lý hồ sơ thông thường. |
-| `memberOf`, nhóm và quyền | Thường được xác định từ entry nhóm hoặc cơ chế directory riêng; không cho client tự quyết qua JSON hồ sơ. |
-| Thuộc tính nội bộ | Ví dụ mã nhân viên, trạng thái tài khoản, mã tổ chức có thể do hệ thống khác quản lý. |
+| `dn` | Determines which branch the entry is created/edited in; may contain an RDN built from input. |
+| `objectClass` | Governs entry structure and permitted attributes according to the schema. |
+| `uid` | May serve as the RDN and business identifier; typically must not be arbitrarily changed after creation. |
+| `userPassword` | Authentication-related attribute; must not be attached to an ordinary profile management API. |
+| `memberOf`, groups, and permissions | Usually derived from group entries or dedicated directory mechanisms; clients must not set them via profile JSON. |
+| Internal attributes | For example, employee ID, account status, or organization code may be managed by another system. |
 
-**Nguyên tắc thiết kế:** client chỉ nói **muốn thay đổi thông tin nghiệp vụ nào**; service quyết định **entry nào được phép thay đổi**, cách xây DN, các thuộc tính LDAP được ghi và tài khoản directory nào thực hiện thao tác.
+**Design principle:** the client only states **which business fields it wants to change**; the service decides **which entry may be modified**, how to construct the DN, which LDAP attributes are written, and which directory account executes the operation.
 
-## 3. Ba mô hình dữ liệu và luồng chuyển đổi
+## 3. Three Data Models and Conversion Flow
 
 ~~~mermaid
 flowchart LR
-    A["HTTP JSON<br/>Không tin cậy"] --> B["CreatePersonRequest<br/>hoặc UpdatePersonRequest"]
-    B --> C["Bean Validation<br/>+ kiểm tra nghiệp vụ"]
-    C --> D["PersonDirectoryService<br/>ánh xạ có chủ đích"]
+    A["HTTP JSON<br/>Untrusted"] --> B["CreatePersonRequest<br/>or UpdatePersonRequest"]
+    B --> C["Bean Validation<br/>+ business checks"]
+    C --> D["PersonDirectoryService<br/>intentional mapping"]
     D --> E["DirectoryPerson<br/>@Entry, @Id, @Attribute"]
     E --> F["LdapRepository / LdapTemplate"]
     F --> G["LDAP server<br/>schema + ACL"]
     G --> F
-    F --> H["PersonResponse<br/>trường công khai"]
-    H --> I["HTTP JSON phản hồi"]
+    F --> H["PersonResponse<br/>public fields"]
+    H --> I["HTTP JSON response"]
 ~~~
 
-| Lớp | Nguồn và mục đích | Có nên chứa DN/`objectClass`? |
+| Layer | Source and Purpose | Should It Contain DN / `objectClass`? |
 | --- | --- | --- |
-| **Create request DTO** | Dữ liệu client được phép cung cấp khi tạo hồ sơ. | Không. |
-| **Update request DTO** | Các thuộc tính client được phép thay đổi trong hồ sơ đã tồn tại. | Không. |
-| **LDAP entity** | Ánh xạ entry directory, phục vụ repository/`LdapTemplate` và schema. | Có thể chứa DN; `objectClass` thường được khai báo qua metadata mapping. |
-| **Response DTO** | Phần dữ liệu đã được chọn để công bố ra API. | Thông thường không; chỉ thêm khi hợp đồng API thực sự yêu cầu. |
+| **Create request DTO** | Data the client is allowed to supply when creating a profile. | No. |
+| **Update request DTO** | Attributes the client is allowed to change on an existing profile. | No. |
+| **LDAP entity** | Maps a directory entry for repository/`LdapTemplate` and schema integration. | May hold DN; `objectClass` is usually declared via mapping metadata. |
+| **Response DTO** | Selected subset of data exposed to the API. | Normally no; only include if the API contract explicitly requires it. |
 
-Việc tách DTO là một **ranh giới kiến trúc**, không thay thế validation hoặc phân quyền. Vẫn cần kiểm tra danh tính người gọi HTTP, quyền thao tác của service account và quy tắc schema LDAP.
+Separating DTOs is an **architectural boundary**, not a replacement for validation or authorization. You still must verify the HTTP caller's identity, the service account's permissions, and LDAP schema rules.
 
-## 4. Thiết kế directory và entry sẽ lưu
+## 4. Designing the Directory and the Entry to Store
 
-Giả sử LDAP directory có cây:
+Suppose the LDAP directory has the following tree:
 
 ~~~text
 dc=example,dc=org
@@ -88,7 +88,7 @@ dc=example,dc=org
     └── cn=svc-directory-api
 ~~~
 
-Entry `uid=lan,ou=people,dc=example,dc=org` có cấu trúc LDIF như sau:
+The entry `uid=lan,ou=people,dc=example,dc=org` has the following LDIF structure:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -104,26 +104,26 @@ title: Backend Developer
 employeeNumber: E1042
 ~~~
 
-Trong đó:
+Where:
 
-- `uid=lan` là **RDN**; toàn bộ đường dẫn là **DN**.
-- `inetOrgPerson` kế thừa `organizationalPerson` và `person`; schema bắt buộc `cn`, `sn`.
-- `uid`, `mail`, `title` và `employeeNumber` có thể xuất hiện theo schema phù hợp, nhưng mỗi thuộc tính có chính sách nghiệp vụ khác nhau.
-- `employeeNumber` được hệ thống nhân sự cấp, **không nằm trong request DTO** của bài này.
-- Việc một thuộc tính được schema cho phép (**MAY**) không có nghĩa người gọi HTTP được phép viết thuộc tính đó.
+- `uid=lan` is the **RDN**; the full path is the **DN**.
+- `inetOrgPerson` inherits from `organizationalPerson` and `person`; the schema requires `cn` and `sn`.
+- `uid`, `mail`, `title`, and `employeeNumber` may appear under the appropriate schema, but each attribute has a different business policy.
+- `employeeNumber` is assigned by the HR system and is **not included in the request DTO** in this lesson.
+- The fact that an attribute is allowed by the schema (**MAY**) does not mean an HTTP caller is permitted to write that attribute.
 
-Tài khoản `cn=svc-directory-api,ou=service,dc=example,dc=org` được giả định có quyền **đọc và tạo/cập nhật những thuộc tính được phép trong `ou=people`**. Trong triển khai thật, ACL nên giới hạn tối đa phạm vi và quyền thao tác; service account không cần quyền quản trị toàn directory.
+The account `cn=svc-directory-api,ou=service,dc=example,dc=org` is assumed to have permission to **read and create/update allowed attributes under `ou=people`**. In a real deployment, ACLs should tightly restrict scope and operations; the service account does not need administrative privileges over the entire directory.
 
-## 5. Thiết kế hợp đồng HTTP độc lập với LDAP schema
+## 5. Designing an HTTP Contract Independent of LDAP Schema
 
-Một API quản lý hồ sơ nhân viên có thể cho phép:
+An employee profile management API might allow:
 
-- **Tạo mới:** client gửi `uid`, họ tên, họ, email và chức danh.
-- **Xem hồ sơ:** client nhận những trường công khai.
-- **Sửa hồ sơ:** client chỉ sửa họ tên, họ, email, chức danh; không thay `uid`/DN.
-- **Quản trị nhóm/quyền hoặc đổi định danh:** sử dụng luồng riêng có phân quyền và quy tắc rõ ràng.
+- **Create:** the client sends `uid`, full name, family name, email, and job title.
+- **View profile:** the client receives public fields.
+- **Edit profile:** the client only modifies full name, family name, email, and job title; it cannot change `uid`/DN.
+- **Group/permission administration or identifier changes:** use separate workflows with explicit authorization and rules.
 
-Ví dụ JSON tạo người dùng:
+Example JSON to create a user:
 
 ~~~json
 {
@@ -135,7 +135,7 @@ Ví dụ JSON tạo người dùng:
 }
 ~~~
 
-Client **không** được quyết định:
+The client **must not** decide:
 
 ~~~json
 {
@@ -147,11 +147,11 @@ Client **không** được quyết định:
 }
 ~~~
 
-Khối thứ hai minh họa **những trường không có trong hợp đồng request**, không phải lệnh hợp lệ để tạo hồ sơ. Cách xử lý tốt là từ chối trường ngoài DTO theo cấu hình JSON nghiêm ngặt và tiếp tục thực thi kiểm tra phân quyền ở service/directory.
+The second block illustrates **fields not present in the request contract**, not a valid profile creation command. Good practice is to reject fields outside the DTO using strict JSON settings and continue enforcing authorization checks in the service/directory.
 
-### 5.1. DTO tạo mới
+### 5.1. Create DTO
 
-Dùng Java record và Jakarta Bean Validation (Spring Boot 3+):
+Using a Java record and Jakarta Bean Validation (Spring Boot 3+):
 
 `api/CreatePersonRequest.java`:
 
@@ -185,13 +185,13 @@ public record CreatePersonRequest(
 ) {}
 ~~~
 
-Trong bài lab, `uid` phải bắt đầu bằng chữ thường ASCII, dài 3–32 ký tự; các ký tự còn lại có thể là chữ thường, số, dấu chấm, gạch dưới và gạch nối. Đây là **quy ước định danh của ứng dụng**, không phải quy tắc mặc định của mọi LDAP server.
+In this lab, `uid` must start with a lowercase ASCII letter and be 3–32 characters long; remaining characters may be lowercase letters, digits, dots, underscores, and hyphens. This is an **application identifier convention**, not a universal default rule for all LDAP servers.
 
-`@NotBlank` và `@Size` kiểm tra dữ liệu cơ bản; `@Email` kiểm tra cú pháp ở mức thư viện, **không bảo đảm địa chỉ email tồn tại**. Cơ sở dữ liệu và schema vẫn phải được kiểm chứng ở các bước tiếp theo.
+`@NotBlank` and `@Size` validate basic data constraints; `@Email` checks syntax at the library level and **does not guarantee the email address exists**. Data rules and schema still must be verified in subsequent steps.
 
-### 5.2. DTO cập nhật khác DTO tạo mới
+### 5.2. Update DTO Differs from Create DTO
 
-Một người dùng đã tồn tại không nên có quyền tự đổi `uid` hoặc DN qua API sửa hồ sơ. Dùng request riêng cho `PATCH`:
+An existing user should not be able to change their own `uid` or DN through the profile edit API. Use a separate request for `PATCH`:
 
 `api/UpdatePersonRequest.java`:
 
@@ -209,9 +209,9 @@ public record UpdatePersonRequest(
 ) {}
 ~~~
 
-Các trường `null` được hiểu là **không cập nhật** trong ví dụ này. Trường có giá trị phải qua kiểm tra ở service trước khi ghi. API đơn giản này **chưa hỗ trợ xóa một thuộc tính bằng JSON null**; để xóa `mail` hoặc `title`, cần định nghĩa thao tác rõ ràng khác và dùng cơ chế modify/remove LDAP phù hợp.
+Fields that are `null` mean **do not update** in this example. Non-null fields must pass service validation before being written. This simple API **does not yet support deleting an attribute using JSON null**; to remove `mail` or `title`, define a separate explicit operation and use the appropriate LDAP modify/remove mechanism.
 
-Không nên tái sử dụng một DTO quá rộng cho cả create, update, admin và authentication: mỗi thao tác có tập thuộc tính được phép khác nhau.
+Avoid reusing one overly broad DTO for create, update, admin, and authentication: each operation has a different set of allowed attributes.
 
 ### 5.3. Response DTO
 
@@ -229,11 +229,11 @@ public record PersonResponse(
 ) {}
 ~~~
 
-Trả về `PersonResponse` giúp ngăn Jackson vô tình serialize DN, mật khẩu, metadata LDAP hoặc thuộc tính nội bộ nếu entity được mở rộng trong tương lai.
+Returning `PersonResponse` prevents Jackson from accidentally serializing the DN, password, LDAP metadata, or internal attributes if the entity is expanded in the future.
 
-## 6. Ánh xạ entry LDAP bằng Spring Data LDAP ODM
+## 6. Mapping LDAP Entries with Spring Data LDAP ODM
 
-Spring Data LDAP sử dụng annotation trong Spring LDAP để ánh xạ LDAP entry sang Java object.
+Spring Data LDAP uses annotations from Spring LDAP to map LDAP entries to Java objects.
 
 `model/DirectoryPerson.java`:
 
@@ -306,18 +306,18 @@ public class DirectoryPerson {
 }
 ~~~
 
-Khác DTO đầu vào, entity này giữ `dn` và `employeeNumber` vì ứng dụng có thể cần **đọc** những dữ liệu đó từ directory; service quản lý hồ sơ không cho client sửa `employeeNumber`.
+Unlike the input DTOs, this entity keeps `dn` and `employeeNumber` because the application may need to **read** those fields from the directory; the profile service does not let clients modify `employeeNumber`.
 
-Việc tồn tại setter Java không đồng nghĩa thuộc tính được phép nhận từ API. Quy tắc an toàn nằm ở **ánh xạ thủ công theo danh sách trường cho phép**, kiểm tra nghiệp vụ và ACL. Nếu hệ thống có các thao tác ghi không được phép ảnh hưởng `employeeNumber`, cần bảo đảm chiến lược ODM update giữ nguyên thuộc tính này và kiểm thử trên server; không nên giả định mọi phương thức `save` sẽ tự hiểu ý định bảo toàn các trường khác.
+Having a Java setter does not mean an attribute is allowed from the API. Safety lies in **manual mapping from an allowlist of fields**, business checks, and ACLs. If the system has write operations that must not affect `employeeNumber`, verify that the ODM update strategy preserves this attribute and test it against the server; do not assume every `save` method automatically understands your intent to preserve other fields.
 
-Ở cấp lưu trữ:
+At the storage level:
 
-- `@Id` gắn DN của entry, không phải khóa số tự tăng.
-- `@Entry(base="ou=people")` giới hạn ánh xạ trong nhánh của directory, phối hợp với base của `ContextSource`.
-- `@Attribute` xác định tên thuộc tính LDAP; ví dụ `fullName` trong API ánh xạ sang `cn`.
-- Nhiều thuộc tính LDAP có thể chứa nhiều giá trị. Kiểu `String` ở ví dụ phù hợp khi quy ước dữ liệu chỉ sử dụng một giá trị; nếu cần nhiều giá trị, hãy thiết kế và kiểm thử kiểu collection tương ứng.
+- `@Id` binds to the entry's DN, not an auto-increment numeric key.
+- `@Entry(base="ou=people")` scopes mapping to a branch of the directory, combined with the `ContextSource` base.
+- `@Attribute` specifies the LDAP attribute name; for example, `fullName` in the API maps to `cn`.
+- Many LDAP attributes can hold multiple values. A `String` type in this example fits when data conventions only use a single value; if multiple values are needed, design and test the corresponding collection type.
 
-## 7. Repository và cấu hình kết nối
+## 7. Repository and Connection Configuration
 
 `repository/DirectoryPersonRepository.java`:
 
@@ -332,9 +332,9 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-`LdapRepository` cung cấp những thao tác CRUD phù hợp để đọc/ghi entry qua đối tượng đã ánh xạ. `LdapTemplate` là lựa chọn thích hợp khi cần kiểm soát Search, Modify, Rename hoặc các thao tác LDAP chi tiết hơn.
+`LdapRepository` provides convenient CRUD operations to read/write entries via mapped objects. `LdapTemplate` is the right choice when you need finer-grained control over Search, Modify, Rename, or low-level LDAP operations.
 
-Với Spring Boot, cấu hình ví dụ:
+With Spring Boot, example configuration:
 
 `application.yml`:
 
@@ -351,43 +351,43 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Đặt mật khẩu service account qua biến môi trường `LDAP_BIND_PASSWORD` và cấu hình truststore của JVM để xác minh chứng chỉ/tên máy chủ. Nếu dùng `ldap://` thì phải thiết lập **StartTLS thành công trước Bind**; không gửi Simple Bind có mật khẩu qua đường truyền không mã hóa.
+Supply the service account password via the `LDAP_BIND_PASSWORD` environment variable and configure the JVM truststore to verify certificates and hostnames. If using `ldap://`, you must enforce **StartTLS before Bind**; never send a Simple Bind with a password over an unencrypted channel.
 
-Thiết lập `fail-on-unknown-properties` khiến JSON chứa thuộc tính ngoài request DTO bị từ chối thay vì âm thầm bỏ qua. Đây là cơ chế làm rõ hợp đồng API, **không thay thế** bước ánh xạ an toàn hoặc phân quyền. Kiểm chứng cấu hình này trong phiên bản Spring Boot/Jackson đang dùng.
+Setting `fail-on-unknown-properties` causes JSON containing properties outside the request DTO to be rejected instead of silently ignored. This clarifies the API contract, **not replaces** safe mapping or authorization. Verify this configuration in your Spring Boot/Jackson version.
 
-Dependency tối thiểu cho ví dụ: `spring-boot-starter-data-ldap`, `spring-boot-starter-web` và `spring-boot-starter-validation` (cùng starter test khi kiểm thử). Giữ các phiên bản Spring tương thích theo hệ quản lý dependency của dự án.
+Minimal dependencies for this example: `spring-boot-starter-data-ldap`, `spring-boot-starter-web`, and `spring-boot-starter-validation` (plus starter test for testing). Keep Spring versions compatible via your project's dependency management.
 
-## 8. Xây DN trên server, không nhận DN từ client
+## 8. Building the DN on the Server, Never Accepting DN from the Client
 
-Tại thời điểm tạo mới, service chỉ nhận `uid` từ DTO rồi tự xây DN:
+At creation time, the service only takes `uid` from the DTO and builds the DN itself:
 
 ~~~java
 import javax.naming.Name;
 import org.springframework.ldap.support.LdapNameBuilder;
 
 private Name dnFor(String uid) {
-    // uid đã được kiểm tra theo quy tắc nghiệp vụ.
+    // uid has been validated according to business rules.
     return LdapNameBuilder.newInstance("ou=people")
             .add("uid", uid)
             .build();
 }
 ~~~
 
-Với `spring.ldap.base=dc=example,dc=org`, tên `uid=lan,ou=people` được hiểu tương đối với base trên và trỏ đến entry có DN đầy đủ `uid=lan,ou=people,dc=example,dc=org`. Hãy kiểm thử cách repository/context source xử lý DN tương đối trong dự án thật, đặc biệt khi dùng nhiều base hoặc đổi phiên bản framework.
+With `spring.ldap.base=dc=example,dc=org`, the name `uid=lan,ou=people` is interpreted relative to that base and points to the entry with full DN `uid=lan,ou=people,dc=example,dc=org`. Test how repository/`ContextSource` handles relative DNs in your actual project, especially when using multiple bases or upgrading framework versions.
 
-Sử dụng `LdapNameBuilder` (hoặc API DN như `LdapName` và `Rdn`) giúp xử lý escaping trong DN. **DN escaping khác LDAP filter escaping**; không nên nối chuỗi `"uid=" + uid + ",ou=people"` từ đầu vào HTTP.
+Using `LdapNameBuilder` (or DN APIs like `LdapName` and `Rdn`) handles DN escaping. **DN escaping differs from LDAP filter escaping**; never concatenate `"uid=" + uid + ",ou=people"` from HTTP input.
 
-### Quy tắc nghiệp vụ khi tạo DN
+### Business Rules When Creating a DN
 
-- Chỉ cho tạo entry dưới nhánh `ou=people` do ứng dụng kiểm soát.
-- Dùng thuộc tính `uid` hợp lệ làm RDN và đồng thời gán `uid` trong entry.
-- Không cho create API tự chọn `ou=admins` hoặc `dc` khác.
-- Không nhận `objectClass` từ JSON; metadata entity và schema directory xác định class được ghi.
-- Kiểm tra xung đột DN và chính sách duy nhất của `uid`. Directory chặn DN trùng, nhưng chưa chắc chặn cùng `uid` ở những DN khác nhau.
+- Only allow creating entries under the application-controlled `ou=people` branch.
+- Use the validated `uid` attribute as the RDN and simultaneously set `uid` inside the entry.
+- Do not let the create API pick `ou=admins` or a different `dc`.
+- Do not accept `objectClass` from JSON; entity metadata and the directory schema define the classes written.
+- Check DN conflicts and `uid` uniqueness policy. The directory blocks duplicate DNs, but does not necessarily block the same `uid` under different DNs.
 
-## 9. Service ánh xạ có chủ đích và thực hiện CRUD
+## 9. Service with Intentional Mapping and CRUD
 
-Đây là ranh giới trung tâm của bài học: mọi dữ liệu được phép ghi vào LDAP được nêu rõ bằng mã. Ví dụ sau dùng repository để tạo, tìm và cập nhật các trường hồ sơ; các thao tác cấp quyền, nhóm và mật khẩu phải có dịch vụ riêng.
+This is the core boundary of the lesson: every piece of data allowed to be written to LDAP is explicitly stated in code. The following example uses the repository to create, retrieve, and update profile fields; permissions, groups, and passwords must belong to separate services.
 
 `service/PersonDirectoryService.java`:
 
@@ -429,14 +429,14 @@ public class PersonDirectoryService {
         entity.setDn(dn);
         entity.setUid(request.uid());
 
-        // Chỉ các trường trong hợp đồng create được ghi:
+        // Only fields in the create contract are written:
         entity.setCommonName(required(request.fullName()));
         entity.setSurname(required(request.familyName()));
         entity.setEmail(optional(request.email()));
         entity.setJobTitle(optional(request.jobTitle()));
 
-        // Không nhận objectClass, userPassword, employeeNumber,
-        // DN hoặc membership từ payload HTTP.
+        // Do not accept objectClass, userPassword, employeeNumber,
+        // DN, or membership from the HTTP payload.
         DirectoryPerson saved = repository.save(entity);
         return toResponse(saved);
     }
@@ -457,7 +457,7 @@ public class PersonDirectoryService {
 
         DirectoryPerson entity = load(uid);
 
-        // PATCH: trường bị bỏ qua/null không thay đổi.
+        // PATCH: omitted/null fields remain unchanged.
         if (request.fullName() != null) {
             entity.setCommonName(required(request.fullName()));
         }
@@ -471,9 +471,9 @@ public class PersonDirectoryService {
             entity.setJobTitle(required(request.jobTitle()));
         }
 
-        // Không cập nhật uid, dn, employeeNumber và các thuộc tính
-        // xác thực/quyền. LDAP schema và ACL vẫn quyết định
-        // liệu thay đổi được phép hay không.
+        // Do not update uid, dn, employeeNumber, or authentication/permission
+        // attributes. LDAP schema and ACLs still determine
+        // whether the change is allowed.
         DirectoryPerson saved = repository.save(entity);
         return toResponse(saved);
     }
@@ -525,20 +525,20 @@ public class PersonDirectoryService {
 }
 ~~~
 
-### Các điểm quan trọng trong service
+### Key Points in the Service
 
-1. **DN được tạo ở server:** client chỉ gửi `uid`, không chọn nhánh directory.
-2. **Create chỉ gán trường đã được phép:** `employeeNumber` và thuộc tính quyền hoàn toàn không đọc từ DTO.
-3. **Update tải entry đã tồn tại:** các trường không nằm trong `UpdatePersonRequest` vẫn giữ nguyên trong entity trước khi gọi lưu.
-4. **Không đổi UID/RDN qua endpoint profile:** nếu cần rename, xây một use case riêng dùng Modify DN và rà soát tham chiếu nhóm.
-5. **Không coi `existsById` là khóa đồng bộ:** hai request tạo đồng thời vẫn có thể cùng thấy “chưa có”; server sẽ xử lý xung đột DN. Ứng dụng cần chuyển lỗi entry đã tồn tại thành HTTP 409 phù hợp.
-6. **Không bảo đảm atomicity cho quy trình nhiều bước:** một LDAP Modify riêng lẻ có ngữ nghĩa khác với chuỗi đọc-sửa-ghi. Nếu cần chống mất cập nhật khi nhiều người chỉnh cùng hồ sơ, hãy thiết kế cơ chế điều phối/điều kiện cập nhật phù hợp.
+1. **DN is built on the server:** the client only sends `uid` and cannot choose the directory branch.
+2. **Create only sets permitted fields:** `employeeNumber` and permission attributes are never read from the DTO.
+3. **Update loads the existing entry:** fields not in `UpdatePersonRequest` remain untouched on the entity before saving.
+4. **Do not change UID/RDN via the profile endpoint:** if renaming is needed, build a separate use case using Modify DN and review group references.
+5. **Do not treat `existsById` as a synchronization lock:** two concurrent create requests can both observe "does not exist"; the server will enforce DN conflicts. The application should translate entry-already-exists errors into an appropriate HTTP 409.
+6. **No atomicity guarantee for multi-step flows:** a single LDAP Modify has different semantics than a read-modify-save sequence. If lost updates must be prevented when multiple callers edit the same profile, design appropriate coordination or conditional update mechanisms.
 
-Với đoạn `updateProfile`, hãy **kiểm thử thực tế** rằng phương thức repository `save` và cấu hình ODM không ghi đè các thuộc tính không thuộc phạm vi quản lý của API, nhất là trên server có operational attributes hoặc ứng dụng khác cùng sửa. Khi chỉ được cập nhật một tập thuộc tính xác định, có thể dùng `LdapTemplate.modifyAttributes(...)` với các `ModificationItem` cho đúng thuộc tính cần sửa thay vì lưu toàn entity.
+For `updateProfile`, **test in practice** that the repository `save` method and ODM configuration do not overwrite attributes outside the API's management scope, especially on servers with operational attributes or other applications writing concurrently. When updating only a fixed set of attributes, you can use `LdapTemplate.modifyAttributes(...)` with `ModificationItem` entries for the exact target attributes instead of saving the entire entity.
 
-**Giới hạn PATCH trong ví dụ:** `null` được hiểu là “bỏ qua”. Để hỗ trợ “xóa email”, thiết kế request/operation riêng (ví dụ `DELETE /people/{uid}/email` hoặc PATCH có biểu diễn rõ việc xóa), xác thực quyền xóa và dùng LDAP modify remove. Không gộp lẫn “không gửi trường” và “muốn xóa trường” một cách mơ hồ.
+**PATCH limitation in this example:** `null` means "skip". To support "remove email", design a dedicated request/operation (for instance `DELETE /people/{uid}/email` or a PATCH with explicit removal semantics), verify delete permissions, and use LDAP modify remove. Do not ambiguously conflate "field omitted" with "delete field".
 
-## 10. Tạo controller chỉ nhận DTO
+## 10. Creating a Controller That Only Accepts DTOs
 
 `web/PeopleController.java`:
 
@@ -590,25 +590,25 @@ public class PeopleController {
 }
 ~~~
 
-Dùng `@Valid` kích hoạt Bean Validation trên các request DTO (khi đã thêm starter validation). Với JSON sai cú pháp, thiếu thuộc tính bắt buộc hoặc giá trị không hợp lệ, Spring MVC sẽ tạo lỗi request; hệ thống nên chuyển thành response 400 với thông báo dễ hiểu, không lộ thông tin nhạy cảm.
+Using `@Valid` triggers Bean Validation on request DTOs (once starter validation is added). For malformed JSON, missing required fields, or invalid values, Spring MVC raises a request error; the system should translate this into a 400 response with a clear message that leaks no sensitive details.
 
-### Phản hồi lỗi nghiệp vụ
+### Business Error Responses
 
-| Trường hợp | HTTP gợi ý | Ý nghĩa |
+| Case | Suggested HTTP Status | Meaning |
 | --- | --- | --- |
-| DTO thiếu `fullName`/`familyName` khi tạo | 400 Bad Request | Vi phạm validation. |
-| `uid` sai quy tắc | 400 Bad Request | Không được dùng giá trị đó để tạo/truy xuất DN. |
-| Request chứa trường ngoài DTO | 400 Bad Request | Khi đã bật chế độ từ chối unknown properties. |
-| Không tìm thấy người cần sửa | 404 Not Found | Entry tương ứng không tồn tại. |
-| Tạo trùng DN/`uid` theo quy ước | 409 Conflict | Yêu cầu xung đột dữ liệu hiện tại. |
-| Không đủ quyền LDAP/ACL | 403 hoặc lỗi nghiệp vụ phù hợp | Chỉ trả thông tin tối thiểu; log nội bộ an toàn. |
-| Directory bị lỗi/TLS lỗi/timeout | 503 Service Unavailable | Không coi lỗi hạ tầng là hồ sơ không tồn tại. |
+| DTO missing `fullName`/`familyName` on create | 400 Bad Request | Validation failure. |
+| `uid` fails format rules | 400 Bad Request | Value must not be used to construct/lookup a DN. |
+| Request includes fields outside DTO | 400 Bad Request | When unknown-property rejection is enabled. |
+| Person to edit not found | 404 Not Found | Corresponding entry does not exist. |
+| Duplicate DN/`uid` per conventions | 409 Conflict | Request conflicts with existing data. |
+| Insufficient LDAP/ACL permissions | 403 or appropriate business error | Return minimal info; log safely internally. |
+| Directory failure/TLS failure/timeout | 503 Service Unavailable | Do not treat infrastructure errors as a missing profile. |
 
-Có thể ánh xạ `PersonNotFound` và `PersonAlreadyExists` qua `@RestControllerAdvice`. Cần ánh xạ **lỗi LDAP cụ thể** theo loại: xung đột entry, thiếu quyền, lỗi schema, lỗi timeout và lỗi kết nối không nên bị gom thành “sai dữ liệu”. Các thông báo API không được tiết lộ mật khẩu, DN tài khoản dịch vụ hay stack trace nội bộ.
+`PersonNotFound` and `PersonAlreadyExists` can be mapped via `@RestControllerAdvice`. Map **specific LDAP errors** by category: entry conflicts, insufficient permissions, schema violations, timeouts, and connection failures should not all be lumped into "bad request". API messages must never expose passwords, service account DNs, or internal stack traces.
 
-## 11. Ví dụ request/response theo luồng đầy đủ
+## 11. End-to-End Request/Response Examples
 
-### 11.1. Tạo người dùng
+### 11.1. Creating a User
 
 ~~~http
 POST /api/v1/people HTTP/1.1
@@ -623,7 +623,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu hợp lệ và directory chấp nhận, phản hồi:
+If valid and accepted by the directory, response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -639,9 +639,9 @@ Content-Type: application/json
 }
 ~~~
 
-Entry thật nằm dưới `ou=people` theo DN do service xây, có bộ `objectClass` được entity mapping khai báo. Server kiểm tra schema, quyền tạo entry và tính duy nhất của DN.
+The actual entry lives under `ou=people` at the DN built by the service, with the `objectClass` set declared in the entity mapping. The server validates schema, create permissions, and DN uniqueness.
 
-### 11.2. Cập nhật phần hồ sơ được phép
+### 11.2. Updating Allowed Profile Fields
 
 ~~~http
 PATCH /api/v1/people/lan HTTP/1.1
@@ -653,9 +653,9 @@ Content-Type: application/json
 }
 ~~~
 
-Service tải entry hiện có và thay đổi hai trường `title`/`mail`. Các trường `uid`, `cn`, `sn`, `employeeNumber` không bị sửa **theo ý định của application mapping**.
+The service loads the existing entry and updates the two attributes `title`/`mail`. The fields `uid`, `cn`, `sn`, and `employeeNumber` are left untouched **according to the application mapping's intent**.
 
-### 11.3. Client cố thay đổi DN hoặc quyền
+### 11.3. Client Attempting to Alter DN or Permissions
 
 ~~~http
 PATCH /api/v1/people/lan HTTP/1.1
@@ -667,53 +667,53 @@ Content-Type: application/json
 }
 ~~~
 
-Các trường này không tồn tại trong `UpdatePersonRequest`. Với cấu hình từ chối unknown properties, framework trả **400** trước khi service thực thi cập nhật. Ngay cả khi cấu hình JSON chỉ bỏ qua trường lạ, service vẫn không đọc các thuộc tính đó; cần duy trì ACL LDAP để hạn chế ảnh hưởng của mã có lỗi hoặc thao tác khác ngoài controller.
+These fields do not exist in `UpdatePersonRequest`. With unknown-property rejection enabled, the framework returns **400** before the service executes an update. Even if JSON settings merely ignore unknown fields, the service still does not read those attributes; maintain LDAP ACLs to limit blast radius from buggy code or operations outside the controller.
 
-## 12. DTO tách biệt với validation, ACL và xác thực
+## 12. DTOs Separated from Validation, ACLs, and Authentication
 
-Tách DTO là bước cần thiết nhưng chưa đủ để bảo vệ directory.
+Separating DTOs is necessary, yet not sufficient on its own to protect the directory.
 
-### 12.1. Kiểm tra ở các tầng
+### 12.1. Layered Checks
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Đã xác thực người gọi?"}
-    B -->|"Không"| Z["401 Unauthorized"]
-    B -->|"Có"| C{"Có quyền thao tác?"}
-    C -->|"Không"| Y["403 Forbidden"]
-    C -->|"Có"| D{"DTO hợp lệ?"}
-    D -->|"Không"| X["400 Bad Request"]
-    D -->|"Có"| E["Service áp quy tắc nghiệp vụ<br/>+ mapping trường cho phép"]
-    E --> F["LDAP Bind service account qua TLS"]
-    F --> G{"Schema + ACL directory chấp nhận?"}
-    G -->|"Có"| H["Lưu/read entry và trả response DTO"]
-    G -->|"Không"| I["Xử lý lỗi có kiểm soát"]
+    A["HTTP request"] --> B{"Caller authenticated?"}
+    B -->|"No"| Z["401 Unauthorized"]
+    B -->|"Yes"| C{"Authorized to act?"}
+    C -->|"No"| Y["403 Forbidden"]
+    C -->|"Yes"| D{"Valid DTO?"}
+    D -->|"No"| X["400 Bad Request"]
+    D -->|"Yes"| E["Service enforces business rules<br/>+ allowed-field mapping"]
+    E --> F["LDAP Bind service account over TLS"]
+    F --> G{"Directory schema + ACL allow?"}
+    G -->|"Yes"| H["Save/read entry and return response DTO"]
+    G -->|"No"| I["Controlled error handling"]
 ~~~
 
-- **HTTP authentication** xác định ai đang gọi API (ví dụ bằng Spring Security, session hoặc token).
-- **HTTP authorization** xác định người đó có quyền tạo/sửa hồ sơ cụ thể hay không.
-- **Bean Validation** kiểm tra hình dạng/định dạng giá trị của request.
-- **Business rules** kiểm tra định danh, vùng tổ chức, tính duy nhất và trường được phép.
-- **LDAP schema và ACL** tiếp tục kiểm soát entry/thuộc tính trong directory.
+- **HTTP authentication** identifies who is calling the API (e.g., via Spring Security, session, or token).
+- **HTTP authorization** verifies whether that caller is allowed to create or edit the specific profile.
+- **Bean Validation** checks the shape and value formats of the request.
+- **Business rules** verify identifiers, organizational scope, uniqueness, and permitted fields.
+- **LDAP schema and ACLs** enforce entry and attribute controls inside the directory.
 
-Bind thành công bằng tài khoản dịch vụ LDAP **không chứng minh người gọi REST API đã đăng nhập**, cũng không cấp cho người gọi HTTP mọi quyền của tài khoản dịch vụ.
+A successful Bind using the LDAP service account **does not prove the REST API caller is logged in**, nor does it grant the HTTP caller all privileges of the service account.
 
-### 12.2. Bảo vệ kết nối và secret
+### 12.2. Securing Connections and Secrets
 
-Simple Bind qua LDAP không mã hóa có thể làm lộ mật khẩu; hãy dùng **LDAPS** hoặc **StartTLS trước Bind**, kiểm tra chứng chỉ và hostname. Không ghi mật khẩu trong mã nguồn, log hoặc payload API. Hạn chế quyền service account trong `ou=people` và chia tách tài khoản đọc/ghi nếu yêu cầu vận hành.
+Simple Bind over unencrypted LDAP can expose passwords; use **LDAPS** or **StartTLS before Bind**, verifying certificates and hostnames. Never write passwords in source code, logs, or API payloads. Restrict service account privileges to `ou=people` and separate read/write accounts if operational requirements dictate.
 
-LDAP `userPassword` không phải trường hồ sơ công khai, không được tự thêm vào create/update DTO chỉ vì muốn “tạo tài khoản”. Xác lập hoặc đổi thông tin đăng nhập cần một luồng riêng có kiểm tra danh tính, cơ chế lưu mật khẩu theo chính sách directory và phân quyền tương ứng.
+LDAP `userPassword` is not a public profile field and must not be added to create/update DTOs just because you want to "create an account". Setting or changing login credentials requires a separate flow with identity verification, password storage conforming to directory policy, and appropriate authorization.
 
-### 12.3. Truy vấn theo thuộc tính bằng filter an toàn
+### 12.3. Querying Attributes with Safe Filters
 
-Nếu cần tìm người trước khi cập nhật, đừng ghép filter từ input:
+If you need to look up a person before updating, do not concatenate filters from input:
 
 ~~~java
-// KHÔNG an toàn:
+// UNSAFE:
 String rawFilter = "(uid=" + requestUid + ")";
 ~~~
 
-Dùng API xây filter:
+Use the filter-building API:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -725,51 +725,51 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("uid").is(requestUid);
 ~~~
 
-`LdapQueryBuilder` giúp escape **giá trị filter**; kiểm tra input theo quy tắc nghiệp vụ vẫn cần thiết. **DN escaping** dùng quy tắc khác và phải thông qua `LdapNameBuilder` hay API tương đương. Với request search công khai, cần thêm base/scope, giới hạn số kết quả, timeout và kiểm soát quyền đọc.
+`LdapQueryBuilder` escapes **filter values**; validating input against business rules is still required. **DN escaping** follows different rules and must go through `LdapNameBuilder` or an equivalent API. For public search requests, also add base/scope restrictions, result limits, timeouts, and read access controls.
 
-## 13. Những lỗi tích hợp thường gặp
+## 13. Common Integration Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| `@RequestBody DirectoryPerson` | Client có thể tác động đến các trường nội bộ khi entity mở rộng. | Dùng request DTO với danh sách trường cho phép. |
-| Trả trực tiếp entity cho HTTP response | Có thể lộ DN, attribute nội bộ hoặc metadata LDAP. | Tạo response DTO riêng. |
-| Nhận DN, `objectClass` từ request | Cho client chọn nhánh hoặc cấu trúc entry không phù hợp. | Service tự xây DN và định nghĩa object class theo metadata. |
-| Một DTO cho create/update/admin | Tập quyền của các use case bị trộn lẫn. | Tạo DTO riêng theo thao tác. |
-| Chỉ dựa vào `@Valid` | Không xác thực quyền người gọi hoặc phạm vi LDAP. | Kết hợp authn/authz, business rules, schema và ACL. |
-| Ghép chuỗi DN/filter | DN sai hoặc LDAP injection. | Dùng `LdapNameBuilder` và `LdapQueryBuilder`. |
-| Cho phép update `uid` như sửa `mail` | RDN/DN và các tham chiếu nhóm có thể không còn khớp. | Xây use case Rename/Modify DN riêng. |
-| Coi JSON `null` là yêu cầu xóa thuộc tính trong mọi tình huống | Có thể xóa dữ liệu ngoài ý muốn. | Định nghĩa rõ PATCH/PUT và semantics của absence/null. |
-| Đọc-sửa-save mà không xét cạnh tranh | Có thể ghi đè thay đổi của request khác. | Kiểm thử cạnh tranh; dùng update thuộc tính cụ thể/điều phối thích hợp. |
-| Tin rằng repository tự bảo đảm mọi thuộc tính khác bất biến | Cấu hình ODM có thể xử lý trường null/đa giá trị khác kỳ vọng. | Kiểm thử readback với server thật; dùng LDAP Modify theo danh sách khi cần. |
-| Kiểm tra trùng bằng Search rồi cho rằng an toàn tuyệt đối | Có race condition; `uid` khác DN có thể trùng. | Xử lý xung đột tại server và áp chính sách duy nhất. |
+| `@RequestBody DirectoryPerson` | Clients can affect internal fields as the entity evolves. | Use request DTOs with an allowlist of fields. |
+| Returning the entity directly in HTTP responses | Can leak DNs, internal attributes, or LDAP metadata. | Create a dedicated response DTO. |
+| Accepting DN or `objectClass` from requests | Lets clients choose branches or improper entry structures. | Have the service build the DN and define object classes in metadata. |
+| One DTO for create/update/admin | Operation permission sets get mixed together. | Create separate DTOs per operation. |
+| Relying solely on `@Valid` | Does not authenticate callers or enforce LDAP scope. | Combine authn/authz, business rules, schema, and ACLs. |
+| Concatenating DN/filter strings | Malformed DNs or LDAP injection. | Use `LdapNameBuilder` and `LdapQueryBuilder`. |
+| Allowing `uid` updates like editing `mail` | RDN/DN and group references can fall out of sync. | Build a dedicated Rename/Modify DN use case. |
+| Treating JSON `null` as delete-attribute everywhere | Can unintentionally wipe data. | Explicitly define PATCH/PUT and absence vs. null semantics. |
+| Read-modify-save without concurrency considerations | Can overwrite changes from another request. | Test concurrency; use attribute-specific updates or suitable coordination. |
+| Assuming repository automatically keeps all other fields immutable | ODM configuration may handle null/multi-valued fields unexpectedly. | Run readback tests against a real server; use targeted LDAP Modify when needed. |
+| Checking duplicates with Search and assuming total safety | Race condition; identical `uid` under different DNs can still collide. | Handle conflicts at the server and enforce uniqueness policy. |
 
-## 14. Kiểm thử luồng DTO → entity → directory
+## 14. Testing the DTO → Entity → Directory Flow
 
-Nên dùng một directory dành riêng cho kiểm thử tích hợp, có schema `inetOrgPerson` và ACL giả lập. Khởi tạo dữ liệu bằng LDIF, dùng Spring Boot test và làm sạch fixture sau khi chạy.
+Use a dedicated directory for integration testing with the `inetOrgPerson` schema and simulated ACLs. Seed data via LDIF, run Spring Boot tests, and clean up fixtures afterward.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Tạo hồ sơ hợp lệ | HTTP 201; entry xuất hiện đúng dưới `ou=people` với `uid`, `cn`, `sn`, `mail` và `title` phù hợp. |
-| Tạo thiếu `familyName` | HTTP 400 trước khi gọi repository; không sinh entry lỗi schema. |
-| Tạo `uid` sai định dạng | HTTP 400; không phát sinh DN mới. |
-| Tạo `uid` đã tồn tại | HTTP 409; không ghi đè entry cũ. |
-| Tạo hai request cùng `uid` đồng thời | Một request có thể thành công, request kia nhận xung đột; không tạo hai entry cùng DN. |
-| Gửi thêm `dn`/`objectClass` vào create DTO | HTTP 400 khi bật strict JSON; không thay đổi nhánh/object class theo client. |
-| Gửi `memberOf`/`userPassword` vào update DTO | HTTP 400 với strict JSON; directory không bị sửa thuộc tính trái phép. |
-| PATCH chỉ gửi `jobTitle` | Chỉ chức danh thay đổi; `uid`, DN, `employeeNumber` và các trường khác giữ nguyên. |
-| PATCH gửi tên rỗng | HTTP 400; bảo toàn `cn`/`sn` bắt buộc. |
-| PATCH gửi JSON rỗng | HTTP 400 vì không có trường nào để cập nhật. |
-| PATCH gửi `email: null` | Theo hợp đồng ví dụ: không thay đổi email hiện có. |
-| Truy xuất người dùng không tồn tại | HTTP 404; không trả thông tin nội bộ directory. |
-| Tài khoản LDAP thiếu quyền sửa | Thao tác thất bại có kiểm soát, entry được bảo vệ. |
-| TLS/cert lỗi | Không hạ cấp kết nối về plaintext. |
-| Response JSON sau khi tạo/đọc | Chỉ có năm trường `uid`, `fullName`, `familyName`, `email`, `jobTitle`; không lộ DN/`employeeNumber`. |
+| Create valid profile | HTTP 201; entry appears under `ou=people` with matching `uid`, `cn`, `sn`, `mail`, and `title`. |
+| Create missing `familyName` | HTTP 400 before reaching the repository; no schema-error entry created. |
+| Create with invalid `uid` format | HTTP 400; no new DN generated. |
+| Create with existing `uid` | HTTP 409; existing entry is not overwritten. |
+| Concurrent create requests with same `uid` | One may succeed, the other receives a conflict; no duplicate DN entries created. |
+| Extra `dn`/`objectClass` sent in create DTO | HTTP 400 when strict JSON is enabled; branch/object class not altered by client. |
+| `memberOf`/`userPassword` sent in update DTO | HTTP 400 with strict JSON; unauthorized attributes in directory untouched. |
+| PATCH sending only `jobTitle` | Only job title changes; `uid`, DN, `employeeNumber`, and other fields stay unchanged. |
+| PATCH sending blank name | HTTP 400; mandatory `cn`/`sn` preserved. |
+| PATCH sending empty JSON | HTTP 400 because there are no fields to update. |
+| PATCH sending `email: null` | Per the example contract: existing email remains unchanged. |
+| Fetch non-existent user | HTTP 404; no internal directory info returned. |
+| LDAP account lacks edit permission | Operation fails cleanly, entry protected. |
+| TLS/cert error | Connection does not downgrade to plaintext. |
+| Response JSON after create/read | Contains only the five fields `uid`, `fullName`, `familyName`, `email`, `jobTitle`; no DN/`employeeNumber` leaked. |
 
-### 14.2. Kiểm tra thuộc tính mà client không được sửa
+### 14.2. Verifying Attributes Clients Must Not Modify
 
-Một test tích hợp quan trọng là thiết lập `employeeNumber=E1042` cho `uid=lan`, gọi PATCH thay `jobTitle`, rồi đọc lại trực tiếp từ LDAP bằng tài khoản kiểm thử:
+An important integration test is setting `employeeNumber=E1042` on `uid=lan`, issuing a PATCH to change `jobTitle`, and then reading directly from LDAP using a test account:
 
 ~~~bash
 ldapsearch -x \
@@ -780,11 +780,11 @@ ldapsearch -x \
   dn objectClass uid cn sn mail title employeeNumber
 ~~~
 
-Kỳ vọng `title` nhận giá trị mới và `employeeNumber` vẫn bằng `E1042`. Nếu không, cần điều chỉnh phương thức cập nhật (ví dụ dùng LDAP Modify chỉ trên `title`) thay vì nghĩ rằng “không có trường trong DTO” tự bảo đảm mọi cách lưu sẽ bảo toàn trạng thái.
+Expect `title` to receive the new value while `employeeNumber` remains `E1042`. Otherwise, adjust the update strategy (for example, using LDAP Modify solely on `title`) rather than assuming "omitting a field from the DTO" automatically guarantees every save strategy preserves state.
 
-### 14.3. Kiểm tra filter/DN injection
+### 14.3. Testing Filter/DN Injection
 
-Dù `uid` trong bài lab bị giới hạn bằng regex, nên thử các request như:
+Even though `uid` in this lab is constrained by regex, test inputs such as:
 
 ~~~text
 uid=lan,ou=admins
@@ -793,52 +793,52 @@ uid=lan)(|(uid=*))
 uid=lan\2a
 ~~~
 
-Tất cả đều không phù hợp regex `uid` và phải bị chặn trước khi xây DN. Nếu sau này quy tắc username thay đổi, vẫn phải sử dụng API DN và filter encoding đúng chuẩn.
+All fail the `uid` regex and must be blocked before constructing a DN. If username rules change later, continue using proper DN and filter encoding APIs.
 
-### 14.4. Kiểm thử mapper tách biệt
+### 14.4. Testing the Mapper in Isolation
 
-Ngoài test tích hợp, có thể viết unit test trên service với repository giả lập để xác minh:
+In addition to integration tests, write service unit tests with a mocked repository to verify:
 
 - Mapping `fullName → cn`, `familyName → sn`, `jobTitle → title`.
-- Trường `employeeNumber` không nhận dữ liệu từ request.
-- `uid` chỉ được đặt khi tạo; khi cập nhật lấy theo path và DN cũ.
-- `PersonResponse` không serialize metadata LDAP.
-- Mọi trường được sửa trong PATCH đều nằm trong danh sách cho phép.
+- `employeeNumber` receives no data from the request.
+- `uid` is only set on creation; updates derive from the path and existing DN.
+- `PersonResponse` does not serialize LDAP metadata.
+- Every field modified in PATCH belongs to the allowlist.
 
-Unit test phát hiện lỗi ánh xạ; kiểm thử directory thật/nhúng phát hiện lỗi schema, DN, ACL và hành vi update của Spring LDAP.
+Unit tests catch mapping mistakes; tests against a real/embedded directory catch schema, DN, ACL, and Spring LDAP update behavior issues.
 
-## 15. Bài tập mở rộng
+## 15. Extended Exercises
 
-**Bài 1 — Thuộc tính chỉ đọc:** thêm `employeeNumber` vào `PersonResponse` để hiển thị, nhưng không thêm vào Create/Update DTO. Viết test chứng minh client không thể chỉnh nó qua endpoint hồ sơ.
+**Exercise 1 — Read-only attribute:** add `employeeNumber` to `PersonResponse` for display, without adding it to Create/Update DTOs. Write a test proving clients cannot alter it via the profile endpoint.
 
-**Bài 2 — Thao tác xóa email:** thiết kế endpoint có ý nghĩa rõ ràng để xóa thuộc tính `mail`, kiểm tra quyền, gọi LDAP Modify phù hợp và trả kết quả khi thuộc tính vốn không tồn tại. Không dùng chung semantics “trường vắng mặt” và “xóa”.
+**Exercise 2 — Delete email operation:** design an explicit endpoint to remove the `mail` attribute, check permissions, invoke the appropriate LDAP Modify, and handle the case where the attribute does not exist. Do not merge "field absent" and "delete" semantics.
 
-**Bài 3 — Quy trình đổi username:** giải thích vì sao đổi `uid` có thể yêu cầu Modify DN, đồng thời cập nhật tham chiếu từ nhóm `groupOfNames` hoặc hệ thống bên ngoài đang lưu DN. Thiết kế một API riêng cho quản trị, giới hạn quyền.
+**Exercise 3 — Username change workflow:** explain why changing `uid` may require Modify DN while updating references from `groupOfNames` groups or external systems storing DNs. Design a separate, restricted admin API.
 
-**Bài 4 — Truy vấn repository và LdapTemplate:** bổ sung chức năng tìm người theo email bằng `LdapQueryBuilder`, giới hạn base `ou=people` và số kết quả. API tìm kiếm chỉ trả response DTO, không trả entity thô.
+**Exercise 4 — Repository and LdapTemplate queries:** add a feature to search people by email using `LdapQueryBuilder`, restricting base to `ou=people` and capping result count. The search API must return only response DTOs, never raw entities.
 
-**Bài 5 — Thử dữ liệu cạnh tranh:** cho hai request PATCH cập nhật hai thuộc tính khác nhau cùng lúc. Quan sát hành vi repository/save và thử chiến lược LDAP Modify thuộc tính cụ thể để tránh ghi đè dữ liệu ngoài phạm vi thay đổi.
+**Exercise 5 — Concurrent data updates:** send two concurrent PATCH requests updating two different attributes. Observe repository/save behavior and test an attribute-specific LDAP Modify strategy to avoid overwriting changes outside the target scope.
 
-## 16. Câu hỏi tự ôn tập
+## 16. Self-Review Questions
 
-1. Vì sao `@RequestBody DirectoryPerson` tạo rủi ro dù entity đang chưa có trường nhạy cảm?
-2. Một thuộc tính được schema `inetOrgPerson` cho phép có đồng nghĩa client được sửa nó qua API không?
-3. Vì sao Create DTO chứa `uid` còn Update DTO của hồ sơ thông thường không chứa `uid`?
-4. Ai quyết định DN và `objectClass` của entry khi tạo người dùng?
-5. `@Valid` giúp giải quyết phần nào, và phần nào vẫn phải do authorization/ACL xử lý?
-6. Vì sao nên tách `PersonResponse` dù request DTO đã được thiết kế an toàn?
-7. Điều gì khác nhau giữa JSON field không xuất hiện và JSON field có `null` khi làm PATCH?
-8. Khi `save` một entity đã tải, cần kiểm thử điều gì để bảo đảm thuộc tính do hệ thống khác quản lý không bị mất?
-9. Vì sao phải phân biệt escaping giá trị LDAP filter với escaping DN?
-10. Làm sao xác định việc HTTP request hợp lệ vẫn có thể bị LDAP server từ chối vì schema hoặc ACL?
+1. Why does `@RequestBody DirectoryPerson` create risk even if the entity currently has no sensitive fields?
+2. Does an attribute allowed by the `inetOrgPerson` schema mean a client may edit it through the API?
+3. Why does the Create DTO contain `uid` while a regular profile Update DTO does not?
+4. Who decides the DN and `objectClass` of an entry when creating a user?
+5. What does `@Valid` solve, and what still must be handled by authorization/ACLs?
+6. Why should `PersonResponse` be separated even if the request DTO is already designed safely?
+7. What is the difference between a missing JSON field and a JSON field set to `null` in a PATCH request?
+8. When calling `save` on a loaded entity, what must be tested to ensure attributes managed by other systems are not lost?
+9. Why must LDAP filter value escaping be distinguished from DN escaping?
+10. How do you explain why a valid HTTP request can still be rejected by the LDAP server due to schema or ACLs?
 
-**Ghi nhớ:** **Request DTO là hợp đồng dữ liệu được phép nhận**, **LDAP entity là mô hình lưu trữ theo schema**, còn **Response DTO là dữ liệu được phép công bố**. Mọi chuyển đổi giữa chúng phải có chủ đích: server xác định DN, object class, trường ghi và quyền thao tác. Spring Data LDAP giúp ánh xạ/repository thuận tiện, nhưng validation, ACL, TLS và kiểm thử tích hợp vẫn là trách nhiệm của ứng dụng.
+**Takeaway:** **Request DTOs are the contract of allowed incoming data**, **LDAP entities are schema-aligned storage models**, and **Response DTOs are the data permitted for disclosure**. Every conversion among them must be intentional: the server determines DNs, object classes, writable fields, and operation permissions. Spring Data LDAP makes mapping and repositories convenient, while validation, ACLs, TLS, and integration testing remain the application's responsibility.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, object mapping và truy cập entry.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, ODM, DN builder và thao tác LDAP.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, DN, object class và schema.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn/escaping DN.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp/escaping filter.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): xác thực và bảo mật kết nối.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, object mapping, and entry access.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, ODM, DN builders, and LDAP operations.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, DNs, object classes, and schemas.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): authentication and connection security.

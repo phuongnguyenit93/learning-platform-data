@@ -1,22 +1,22 @@
-# Filter chạy theo dispatcher hoặc nhiều lần trên một request
+# Filters executing per dispatcher or multiple times on one request
 
-Trong chương **Filter và cơ chế tùy biến** của module **SPRING_SECURITY_TESTING**, một ca kiểm thử dễ bị bỏ sót là **filter được thực thi nhiều lần trong quá trình xử lý cùng một HTTP request**. Trên Servlet, request có thể đi qua nhiều lần *dispatch* như `REQUEST`, `ASYNC`, `ERROR`, `FORWARD` và `INCLUDE`. Ngoài ra, cùng một filter có thể vô tình được đăng ký ở **hai vị trí**: vừa là servlet filter của container, vừa được thêm vào `SecurityFilterChain` của Spring Security. Một bài test chỉ kiểm tra endpoint trả `200 OK` chưa đủ để xác định filter đã chạy bao nhiêu lần, ở dispatcher nào và có tạo tác dụng phụ ngoài ý muốn hay không.
+In the **Custom Filters and Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module, an easily missed test scenario is **a filter executing multiple times while processing a single HTTP request**. On Servlet, a request can undergo multiple *dispatches* such as `REQUEST`, `ASYNC`, `ERROR`, `FORWARD`, and `INCLUDE`. In addition, the exact same filter can accidentally be registered in **two places**: both as a container servlet filter and added to Spring Security's `SecurityFilterChain`. A test that merely checks whether an endpoint returns `200 OK` is not enough to determine how many times the filter ran, on which dispatcher, or whether it caused unintended side effects.
 
-Bài học hướng dẫn cách quan sát và kiểm chứng số lần thực thi filter bằng `spring-security-test`, `MockMvc` và các ca HTTP được phép/bị từ chối. Phần cuối phân biệt Servlet `Filter` với Reactive `WebFilter`/`WebTestClient`, phù hợp mục tiêu của **SPRING_SECURITY_TESTING**: kiểm chứng bảo vệ HTTP thực tế trên Servlet và Reactive với `@WithMockUser`, `SecurityContext` và các danh tính JWT/OAuth2/OIDC giả lập.
+This lesson shows how to observe and verify filter execution counts using `spring-security-test`, `MockMvc`, and allowed/denied HTTP cases. The final section distinguishes Servlet `Filter` from Reactive `WebFilter`/`WebTestClient`, aligned with **SPRING_SECURITY_TESTING**'s goal: verifying real HTTP protection on Servlet and Reactive with `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC identities.
 
-## 1. Phân biệt request, dispatch và filter invocation
+## 1. Distinguishing request, dispatch, and filter invocation
 
-Trong Servlet, **một HTTP request từ client** có thể dẫn đến nhiều lượt servlet container điều phối (*dispatch*) tới ứng dụng. Mỗi lượt có một `DispatcherType`. Một filter chỉ tham gia lượt đó nếu đăng ký của nó cho phép dispatcher tương ứng và các điều kiện mapping đều khớp.
+In Servlet applications, **a single client HTTP request** can cause multiple servlet-container *dispatches* into the application. Each pass has a `DispatcherType`. A filter only participates in a pass if its registration permits the corresponding dispatcher and all mapping conditions match.
 
-| `DispatcherType` | Khi nào xảy ra | Điều cần kiểm chứng |
+| `DispatcherType` | When it happens | What to verify |
 | --- | --- | --- |
-| `REQUEST` | Lượt xử lý HTTP ban đầu từ client | Authentication và authorization áp dụng trước khi controller xử lý |
-| `ASYNC` | Request bắt đầu xử lý bất đồng bộ rồi được dispatch lại để hoàn tất | Filter có được gọi lại hay chủ động bỏ qua? Security context có được duy trì đúng? |
-| `ERROR` | Container dispatch sang error handling theo cấu hình Servlet | Có chạy filter trên đường lỗi? Có gây vòng lặp hoặc ghi audit hai lần? |
-| `FORWARD` | Server chuyển request nội bộ sang tài nguyên khác | Filter có tham gia lượt forward nếu dispatcher mapping cho phép? |
-| `INCLUDE` | Server include nội dung từ tài nguyên khác | Filter có tham gia lượt include nếu dispatcher mapping cho phép? |
+| `REQUEST` | Initial HTTP pass from the client | Authentication and authorization apply before the controller runs |
+| `ASYNC` | Request begins asynchronous processing and is re-dispatched to complete | Is the filter re-invoked or intentionally skipped? Is security context preserved properly? |
+| `ERROR` | Container dispatches to error handling per Servlet config | Does the filter run on error paths? Could it cause loops or double audit writes? |
+| `FORWARD` | Server internally forwards the request to another resource | Does the filter participate on forward passes if dispatcher mapping allows? |
+| `INCLUDE` | Server includes content from another resource | Does the filter participate on include passes if dispatcher mapping allows? |
 
-Sơ đồ ví dụ cho một HTTP request dùng `Callable` và sau đó hoàn tất qua `ASYNC`:
+Sequence diagram for an HTTP request returning a `Callable` and completing via `ASYNC`:
 
 ```mermaid
 sequenceDiagram
@@ -26,21 +26,21 @@ sequenceDiagram
     participant MVC as Spring MVC
     Client->>Container: GET /api/reports/slow
     Container->>Filter: REQUEST dispatch
-    Filter->>MVC: doFilter -> controller trả Callable
-    MVC-->>Container: Bắt đầu async processing
-    Note over Container,MVC: Callable chạy và tạo kết quả
-    Container->>Filter: ASYNC dispatch (nếu mapping cho phép)
-    Filter->>MVC: Hoàn tất xử lý async
+    Filter->>MVC: doFilter -> controller returns Callable
+    MVC-->>Container: Start async processing
+    Note over Container,MVC: Callable runs and produces result
+    Container->>Filter: ASYNC dispatch (if mapping permits)
+    Filter->>MVC: Complete async processing
     MVC-->>Client: HTTP response
 ```
 
-Một filter được cấu hình tham gia `REQUEST` và `ASYNC` **có thể được gọi ở cả hai lượt**, dù phía client chỉ gửi **một** request. Nhưng lời gọi `Filter.doFilter(...)` và việc chạy thân xử lý trong `OncePerRequestFilter.doFilterInternal(...)` cũng là **hai sự kiện khác nhau**: `OncePerRequestFilter` có thể nhận một lượt gọi rồi chủ động bỏ qua phần xử lý nội bộ.
+A filter configured to participate in `REQUEST` and `ASYNC` **can be invoked on both passes**, even though the client sent only **one** request. Yet a `Filter.doFilter(...)` call and running the body of `OncePerRequestFilter.doFilterInternal(...)` are also **two distinct events**: `OncePerRequestFilter` may receive a call and intentionally skip its internal processing.
 
-Khi điều tra “filter chạy hai lần”, nên ghi nhận tối thiểu: tên/filter bean, dispatcher type, URI, thời điểm vào/ra `doFilterInternal`, nhánh `shouldNotFilter`, và việc có chạy controller hay không. Không ghi nguyên access token, cookie, password hoặc header `Authorization` vào log kiểm thử.
+When investigating "filter ran twice", record at minimum: filter/bean name, dispatcher type, URI, entry/exit timestamps for `doFilterInternal`, `shouldNotFilter` branch, and whether the controller ran. Never log raw access tokens, cookies, passwords, or `Authorization` headers in test logs.
 
-## 2. Hai lớp đăng ký filter: Servlet container và Spring Security
+## 2. Two filter registration layers: Servlet container and Spring Security
 
-Trong ứng dụng Servlet dùng Spring Security, request thường đi qua:
+In a Servlet app using Spring Security, requests typically traverse:
 
 ```text
 HTTP request
@@ -48,24 +48,24 @@ HTTP request
     v
 Servlet container filter chain
     |
-    +--> Các Filter được container đăng ký (nếu mapping khớp)
+    +--> Container-registered Filters (if mapping matches)
     |
     +--> DelegatingFilterProxy("springSecurityFilterChain")
               |
               v
          FilterChainProxy
               |
-              +--> Chọn SecurityFilterChain phù hợp request
-              +--> Các filter authentication / authorization
-              +--> Filter tùy chỉnh thêm bằng addFilterBefore/After/At
+              +--> Selects matching SecurityFilterChain for the request
+              +--> Authentication / authorization filters
+              +--> Custom filters added via addFilterBefore/After/At
     |
     v
 DispatcherServlet --> Controller
 ```
 
-`DelegatingFilterProxy` là cầu nối từ servlet filter chain của container tới bean `springSecurityFilterChain`. `FilterChainProxy` chọn **một security chain phù hợp** theo matcher và thứ tự đã cấu hình. Filter bên trong `SecurityFilterChain` không đồng nghĩa với một filter riêng được container đăng ký trực tiếp.
+`DelegatingFilterProxy` bridges the container's servlet filter chain to the `springSecurityFilterChain` bean. `FilterChainProxy` selects **one matching security chain** according to matchers and configured order. A filter inside `SecurityFilterChain` is not equivalent to a separate filter registered directly with the container.
 
-Đây là nguồn gây **đăng ký trùng** phổ biến:
+Here is a common source of **duplicate registration**:
 
 ```java
 @Component
@@ -83,9 +83,9 @@ SecurityFilterChain security(HttpSecurity http, RequestAuditFilter audit)
 }
 ```
 
-Với cấu hình tự động đăng ký `Filter` bean của Spring Boot, `RequestAuditFilter` **có thể được đăng ký như servlet filter của container**, trong khi chính instance đó lại được đưa vào `SecurityFilterChain`. Tùy cách đăng ký, dispatcher, tên filter và cơ chế đánh dấu đã lọc, hậu quả có thể là lặp logic, sai thứ tự, hoặc khó hiểu vì `doFilter` chạy nhưng `doFilterInternal` chỉ chạy một lần. **Không kết luận luôn có đúng hai lượt gọi nội bộ** chỉ từ việc thấy hai đường đăng ký; phải kiểm tra cấu hình và hành vi thật.
+With Spring Boot's auto-registration of `Filter` beans, `RequestAuditFilter` **can be registered as a container servlet filter** while the exact same instance is also placed inside `SecurityFilterChain`. Depending on registration, dispatchers, filter name, and the already-filtered marker, consequences can include duplicated logic, wrong ordering, or confusion because `doFilter` runs twice while `doFilterInternal` runs once. **Do not automatically conclude there are always two internal runs** just from seeing two registration paths; inspect the real configuration and behavior.
 
-Nếu filter chỉ thuộc Spring Security, có thể tắt đăng ký trực tiếp ở servlet container bằng `FilterRegistrationBean`:
+If a filter belongs exclusively to Spring Security, disable direct servlet-container registration with `FilterRegistrationBean`:
 
 ```java
 @Bean
@@ -116,21 +116,21 @@ SecurityFilterChain apiSecurity(HttpSecurity http, RequestAuditFilter filter)
 }
 ```
 
-Trong ví dụ trên, `RequestAuditFilter` được đặt **bên trong security chain**; `FilterRegistrationBean` có `setEnabled(false)` ngăn Spring Boot đăng ký cùng filter trực tiếp ở container. `AuthorizationFilter` ở đây là `org.springframework.security.web.access.intercept.AuthorizationFilter`. Nếu cố ý cần một servlet filter ở ngoài Spring Security, hãy cấu hình **đăng ký container** của nó thay vì thêm lại vào `SecurityFilterChain`.
+In this example, `RequestAuditFilter` is placed **inside the security chain**; `FilterRegistrationBean` with `setEnabled(false)` stops Spring Boot from registering the same filter directly in the container. `AuthorizationFilter` here is `org.springframework.security.web.access.intercept.AuthorizationFilter`. If you intentionally need a servlet filter outside Spring Security, configure its **container registration** rather than adding it again to `SecurityFilterChain`.
 
-**Thứ tự cũng là một phần của hành vi:** `addFilterBefore`, `addFilterAfter` và `addFilterAt` xác định vị trí trong Spring Security, trong khi `@Order`/`FilterRegistrationBean#setOrder` kiểm soát đăng ký ở container. Đổi `@Order` của một `@Component` không thay thế được việc xác định đúng vị trí trong `SecurityFilterChain`.
+**Order is also part of behavior:** `addFilterBefore`, `addFilterAfter`, and `addFilterAt` determine position inside Spring Security, whereas `@Order`/`FilterRegistrationBean#setOrder` control container registration. Changing `@Order` on a `@Component` is no substitute for specifying its exact position inside `SecurityFilterChain`.
 
-## 3. `OncePerRequestFilter` bảo đảm điều gì?
+## 3. What does `OncePerRequestFilter` guarantee?
 
-`OncePerRequestFilter` là lớp cơ sở của Spring Framework dành cho Servlet filter muốn tránh thực thi thân xử lý nội bộ lặp lại **trong một request dispatch**. Nó sử dụng một request attribute đánh dấu *already filtered* và áp dụng các quy tắc bỏ qua theo dispatcher type. Cần hiểu đúng phạm vi của bảo đảm này:
+`OncePerRequestFilter` is Spring Framework's base class for Servlet filters that want to avoid repeating their internal logic **within a single request dispatch**. It uses a request attribute marking *already filtered* and applies skip rules by dispatcher type. Understand the exact scope of this guarantee:
 
-- Lớp này không bảo đảm mã của bạn chỉ chạy đúng **một lần duy nhất cho toàn bộ vòng đời HTTP request**, bất kể bao nhiêu lần dispatch và thread.
-- Các dispatcher khác nhau có thể tạo **những lượt thực thi riêng**. Đặc biệt, `ASYNC` có thể chạy trên thread khác và `ERROR` có thể có vòng dispatch riêng.
-- Theo mặc định, `shouldNotFilterAsyncDispatch()` và `shouldNotFilterErrorDispatch()` của `OncePerRequestFilter` trả `true`: filter thường **bỏ qua** xử lý nội bộ trên `ASYNC` và `ERROR` dispatch.
-- Có thể override hai phương thức trên để tham gia các dispatcher đó. Tuy nhiên, servlet container/`DelegatingFilterProxy` vẫn phải được **mapping** cho dispatcher tương ứng; override không tự mở rộng mapping container.
-- Khi `ERROR` dispatch xảy ra **lồng bên trong** request đang được lọc, marker *already filtered* có thể vẫn còn; `doFilterNestedErrorDispatch(...)` là hook cần cân nhắc với filter phụ thuộc request/response wrapper. Không được mặc định mọi error dispatch có cùng hình thức.
+- It does not guarantee your code executes strictly **once across the entire HTTP request lifecycle**, regardless of dispatches and threads.
+- Different dispatchers can trigger **separate executions**. Specifically, `ASYNC` can run on another thread and `ERROR` can have its own dispatch pass.
+- By default, `OncePerRequestFilter`'s `shouldNotFilterAsyncDispatch()` and `shouldNotFilterErrorDispatch()` return `true`: the filter normally **skips** internal processing on `ASYNC` and `ERROR` dispatches.
+- You can override those two methods to participate in those dispatches. However, the servlet container/`DelegatingFilterProxy` must still be **mapped** for the corresponding dispatcher; overriding does not expand container mappings automatically.
+- When an `ERROR` dispatch occurs **nested inside** a request currently being filtered, the *already filtered* marker may still be present; `doFilterNestedErrorDispatch(...)` is a hook to consider for filters relying on request/response wrappers. Do not assume all error dispatches look identical.
 
-Ví dụ filter dùng để quan sát các lượt thực thi nội bộ:
+Example filter observing internal executions:
 
 ```java
 final class RequestAuditFilter extends OncePerRequestFilter {
@@ -153,9 +153,9 @@ final class RequestAuditFilter extends OncePerRequestFilter {
 }
 ```
 
-`AtomicInteger` chỉ là thiết bị quan sát trong fixture test. Header `X-Test-Filter-Dispatcher` giúp xác định dispatch đã đi qua `doFilterInternal` **trên response đang xét**; nếu nhiều dispatch cùng đặt header, lần cuối có thể ghi đè giá trị trước. Vì vậy không dùng riêng header đó để suy luận số lần chạy. Ở test cần dùng bộ đếm hoặc dữ liệu ghi nhận theo dispatch để xác minh.
+`AtomicInteger` is solely an observation probe in the test fixture. The `X-Test-Filter-Dispatcher` header helps identify which dispatch passed through `doFilterInternal` **on the observed response**; if multiple dispatches set the header, the last one overwrites earlier values. Therefore, never use that header alone to deduce execution count. In tests, use counters or per-dispatch records to verify.
 
-### Khi muốn xử lý cả `ASYNC` dispatch
+### When wanting to handle `ASYNC` dispatches too
 
 ```java
 class AsyncAwareAuditFilter extends OncePerRequestFilter {
@@ -164,7 +164,7 @@ class AsyncAwareAuditFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilterAsyncDispatch() {
-        return false; // Cho phép doFilterInternal ở ASYNC dispatch.
+        return false; // Allow doFilterInternal on ASYNC dispatch.
     }
 
     @Override
@@ -181,9 +181,9 @@ class AsyncAwareAuditFilter extends OncePerRequestFilter {
 }
 ```
 
-Nếu container map chain tới cả `REQUEST` và `ASYNC`, filter trên có thể tăng bộ đếm **hai lần cho một HTTP request có async redispatch**. Điều đó có thể đúng khi filter cần khởi tạo context cho từng thread/dispatch. Nhưng **ghi một bản ghi thanh toán, gửi email hoặc tạo audit event chỉ một lần** thì không thể chỉ dựa vào tên `OncePerRequestFilter`: cần thiết kế idempotency theo request/business event và kiểm thử side effect riêng.
+If the container maps the chain to both `REQUEST` and `ASYNC`, this filter can increment its counter **twice for one HTTP request with an async redispatch**. That can be right when a filter must initialize context per thread/dispatch. However, **writing a payment record, sending an email, or emitting an audit event only once** cannot rely on the name `OncePerRequestFilter` alone: design idempotency per request/business event and test side effects separately.
 
-### Khi muốn xử lý `ERROR` dispatch
+### When wanting to handle `ERROR` dispatches
 
 ```java
 @Override
@@ -192,11 +192,11 @@ protected boolean shouldNotFilterErrorDispatch() {
 }
 ```
 
-Override trên chỉ nói rằng lớp filter **không chủ động bỏ qua** error dispatch; việc container có dispatch kiểu `ERROR` đến filter hay không còn phụ thuộc dispatcher mapping. Nếu lỗi xảy ra lồng trong `REQUEST`, Spring Framework có cơ chế `doFilterNestedErrorDispatch(...)`; khi cần wrap request/response trên error dispatch, phải xem xét hook này theo phiên bản và mục tiêu của filter.
+This override only states that the filter class **does not actively opt out** of error dispatches; whether the container dispatches `ERROR` to the filter still depends on dispatcher mappings. When an error occurs nested inside `REQUEST`, Spring Framework provides `doFilterNestedErrorDispatch(...)`; if wrapping requests/responses during error dispatches, inspect that hook for your version and filter goals.
 
-## 4. Dispatcher mapping và hành vi chạy lại
+## 4. Dispatcher mapping and re-execution behavior
 
-Servlet filter được container đăng ký với một tập `DispatcherType`. Với `FilterRegistrationBean` dành cho **filter container thuần**, có thể cấu hình rõ:
+Container-registered servlet filters carry a set of `DispatcherType` values. With `FilterRegistrationBean` for a **pure container filter**, you can configure explicitly:
 
 ```java
 @Bean
@@ -212,24 +212,24 @@ FilterRegistrationBean<TracingServletFilter> tracingRegistration(
 }
 ```
 
-Ví dụ này dành cho `TracingServletFilter` **không đồng thời được thêm vào security chain**. `setDispatcherTypes` nói container gọi filter với những dispatcher nào; `setAsyncSupported` thể hiện khả năng tham gia async processing của filter registration và phải phù hợp các filter/servlet trong chuỗi. Nó không tự ép `OncePerRequestFilter` chạy `doFilterInternal` khi lớp đó vẫn bỏ qua `ASYNC` theo mặc định.
+This example is for a `TracingServletFilter` **not simultaneously added to the security chain**. `setDispatcherTypes` tells the container which dispatchers invoke the filter; `setAsyncSupported` declares async participation for the filter registration and must align with other filters/servlets in the chain. It does not force `OncePerRequestFilter` to run `doFilterInternal` if that class still skips `ASYNC` by default.
 
-Với filter được thêm vào **Spring Security chain**, dispatcher mapping quan trọng là mapping của **`DelegatingFilterProxy`** đại diện `springSecurityFilterChain`. Trong ứng dụng Spring Boot, property thường dùng để cấu hình là:
+For filters added inside the **Spring Security chain**, the crucial dispatcher mapping is that of **`DelegatingFilterProxy`** backing `springSecurityFilterChain`. In Spring Boot applications, a commonly used configuration property is:
 
 ```properties
-# Ví dụ cho test cần kiểm tra REQUEST, ASYNC và ERROR dispatch:
+# Example for tests that need to verify REQUEST, ASYNC, and ERROR dispatches:
 spring.security.filter.dispatcher-types=request,async,error
 ```
 
-Chỉ cấu hình property theo yêu cầu thực tế và phiên bản Spring Boot đang dùng. Giá trị mặc định/mapping có thể thay đổi theo cách đăng ký security filter hoặc container, vì vậy test cần kiểm tra **cấu hình được áp dụng và hành vi request thực tế**. Ngay cả khi container đã map `ASYNC`, `OncePerRequestFilter` vẫn có thể bỏ qua xử lý nội bộ nếu `shouldNotFilterAsyncDispatch()` là `true`.
+Only configure properties according to actual requirements and your Spring Boot version. Defaults and mappings can vary by security filter registration or container, so tests should verify **both the applied configuration and actual request behavior**. Even when the container maps `ASYNC`, `OncePerRequestFilter` still skips internal handling if `shouldNotFilterAsyncDispatch()` returns `true`.
 
-Không mở rộng bừa dispatcher types hoặc cấp `permitAll` cho mọi `ERROR`/`FORWARD` chỉ để test thành công. Nếu ứng dụng cần cho error page chạy sau lỗi authorization, phải thiết kế `dispatcherTypeMatchers(...)` cho đúng endpoint/dispatcher và vẫn bảo vệ yêu cầu `REQUEST` ban đầu.
+Do not blindly broaden dispatcher types or grant `permitAll` to every `ERROR`/`FORWARD` just to make tests pass. If an application needs error pages to render after authorization errors, configure `dispatcherTypeMatchers(...)` for the exact endpoint/dispatcher while still protecting the initial `REQUEST`.
 
-## 5. Kiểm thử request thông thường bằng `MockMvc`
+## 5. Testing ordinary requests with `MockMvc`
 
-Với `MockMvc`, nên dùng `@SpringBootTest` kết hợp `@AutoConfigureMockMvc` hoặc một `@WebMvcTest` **có import đúng `SecurityFilterChain`**. Các filter phải thực sự được tích hợp trong client. Khi tự dựng `MockMvcBuilders`, dùng `.apply(springSecurity())` theo hợp đồng của Spring Security Test. Một test gọi controller trực tiếp không thể chứng minh filter đã chạy.
+With `MockMvc`, use `@SpringBootTest` with `@AutoConfigureMockMvc` or a `@WebMvcTest` **importing the real `SecurityFilterChain`**. Filters must actually be wired into the client. When building with `MockMvcBuilders`, apply `.apply(springSecurity())` per Spring Security Test's contract. A test invoking a controller directly cannot prove the filter ran.
 
-Ví dụ các endpoint minh họa:
+Illustrative endpoints:
 
 ```java
 @RestController
@@ -247,7 +247,7 @@ class ReportController {
 }
 ```
 
-Cấu hình `apiSecurity(...)` ở mục 2 yêu cầu `ROLE_ADMIN` cho `/api/admin/**` và yêu cầu đăng nhập với `/api/**`. Dùng cùng bean `RequestAuditFilter` đã nạp trong context. Một bài test minh họa:
+The `apiSecurity(...)` config from Section 2 requires `ROLE_ADMIN` for `/api/admin/**` and authentication for `/api/**`. It uses the same `RequestAuditFilter` bean loaded in the context. An illustrative test:
 
 ```java
 @SpringBootTest
@@ -295,15 +295,15 @@ class RequestAuditSecurityTest {
 }
 ```
 
-Các đoạn code giả định bean `RequestAuditFilter` chỉ được đăng ký trong security chain như mục 2 và HTTP Basic tạo challenge 401. Import static `user` từ `SecurityMockMvcRequestPostProcessors`, `get` từ `MockMvcRequestBuilders`, `status`/`content` từ `MockMvcResultMatchers` và `assertEquals` từ JUnit. Nếu dùng authentication khác HTTP Basic, anonymous có thể trả redirect hoặc mã khác; cần điều chỉnh expectation theo **chính sách thực**.
+These snippets assume the `RequestAuditFilter` bean is registered only in the security chain as in Section 2 and HTTP Basic generates a 401 challenge. Static-import `user` from `SecurityMockMvcRequestPostProcessors`, `get` from `MockMvcRequestBuilders`, `status`/`content` from `MockMvcResultMatchers`, and `assertEquals` from JUnit. When using an authentication mechanism other than HTTP Basic, anonymous requests may receive a redirect or another status; adjust expectations to **real policy**.
 
-Các assertion đếm lượt chỉ có ý nghĩa khi test được cô lập, không có request song song dùng chung `AtomicInteger`. Với test suite chạy song song, nên dùng bộ đếm **theo request ID** hoặc spy có tương quan thay vì chênh lệch của một bộ đếm global.
+Assertions counting invocations are meaningful only when tests are isolated without parallel requests sharing the same `AtomicInteger`. For parallel test suites, use **per-request-ID** counters or correlated spies rather than deltas on a global counter.
 
-Một ca 200 không chứng minh filter chạy. Các test 401/403 kèm đếm invocation giúp phát hiện khi `MockMvc` thiếu security chain hoặc rule bị bỏ qua. Tuy nhiên, chỉ đếm `doFilterInternal` chưa chứng minh filter container đã chạy đúng trên mọi dispatcher; cần các ca tiếp theo.
+A single 200 case does not prove the filter ran. Combining 401/403 tests with invocation counts catches cases where `MockMvc` lacks the security chain or rules were bypassed. Still, counting `doFilterInternal` alone does not prove container filters ran properly across all dispatchers; follow-up cases are needed.
 
-## 6. `MockMvc` với xử lý bất đồng bộ và `asyncDispatch()`
+## 6. `MockMvc` with asynchronous processing and `asyncDispatch()`
 
-Spring MVC có thể xử lý bất đồng bộ khi controller trả `Callable`, `DeferredResult`, `WebAsyncTask` hoặc kiểu async được hỗ trợ. `MockMvc` cung cấp `asyncDispatch(MvcResult)` để mô phỏng vòng dispatch hoàn tất kết quả:
+Spring MVC handles asynchronous execution when controllers return `Callable`, `DeferredResult`, `WebAsyncTask`, or other supported async types. `MockMvc` provides `asyncDispatch(MvcResult)` to simulate the redispatch completing the result:
 
 ```java
 @Test
@@ -319,18 +319,18 @@ void asyncRequestCompletesThroughRedispatch() throws Exception {
 }
 ```
 
-`asyncDispatch` thuộc `MockMvcRequestBuilders`, còn `request().asyncStarted()` thuộc `MockMvcResultMatchers`. Test xác minh endpoint có xử lý async và kết thúc thành công. Để xác minh số lần xử lý của **filter**, cần kết hợp cấu hình mapping và bộ đếm:
+`asyncDispatch` comes from `MockMvcRequestBuilders`, and `request().asyncStarted()` comes from `MockMvcResultMatchers`. The test verifies that the endpoint runs asynchronously and completes cleanly. To verify **filter** execution counts, combine mapping configuration with counters:
 
-- Với `RequestAuditFilter` dùng mặc định `shouldNotFilterAsyncDispatch() == true`, `doFilterInternal` thường chỉ chạy ở `REQUEST`, dù test có lượt `ASYNC` dispatch.
-- Với `AsyncAwareAuditFilter` override `shouldNotFilterAsyncDispatch()` thành `false`, nếu security/container filter thực sự được áp dụng cho cả `REQUEST` và `ASYNC` và marker không còn giữ qua hai lượt, `doFilterInternal` có thể chạy hai lần.
-- Nếu bộ đếm luôn bằng 1 trong khi mong 2, kiểm tra **filter mapping** trước, sau đó kiểm tra phương thức `shouldNotFilterAsyncDispatch()` và cách `MockMvc`/container mô phỏng redispatch.
-- Nếu bộ đếm vượt quá 2, kiểm tra việc filter đăng ký trùng, các lượt dispatch bổ sung hoặc test chạy song song.
+- With `RequestAuditFilter` keeping default `shouldNotFilterAsyncDispatch() == true`, `doFilterInternal` normally runs only on `REQUEST`, even when the test performs `asyncDispatch`.
+- With `AsyncAwareAuditFilter` overriding `shouldNotFilterAsyncDispatch()` to `false`, if security/container filters apply to both `REQUEST` and `ASYNC` and the marker does not carry across passes, `doFilterInternal` can run twice.
+- If the count stays 1 when expecting 2, check **filter mapping** first, then `shouldNotFilterAsyncDispatch()`, and how `MockMvc`/container simulates redispatch.
+- If the count exceeds 2, check for duplicate filter registration, extra dispatches, or parallel test execution.
 
-Không hard-code “filter phải chạy 2 lần” cho mọi ứng dụng. **Kỳ vọng phụ thuộc vào mục đích filter**. Filter đặt correlation ID một lần có thể chỉ cần chạy ở `REQUEST`; filter gắn context thread-local cho quá trình hoàn tất async có thể cần chạy cả `ASYNC`.
+Do not hardcode "the filter must run twice" for every application. **Expectations depend on the filter's purpose**. A filter setting a correlation ID once may only need `REQUEST`; a filter binding thread-local context for async completion may need `ASYNC` as well.
 
-### Test riêng cho tác dụng phụ chỉ được phép một lần
+### Dedicated tests for side effects allowed only once
 
-Giả sử filter phát một audit event cho mỗi request nghiệp vụ. Dù `doFilterInternal` chạy nhiều lần theo dispatch, việc phát event phải idempotent:
+Suppose a filter emits one audit event per business request. Even if `doFilterInternal` runs across multiple dispatches, emitting the event must be idempotent:
 
 ```java
 static final String AUDIT_EVENT_WRITTEN =
@@ -344,20 +344,20 @@ void writeAuditOnce(HttpServletRequest request, AuditSink sink) {
 }
 ```
 
-Đây là **đoạn minh họa cơ chế đánh dấu trên cùng request**, chưa đủ cho xử lý đồng thời trên nhiều thread. Nếu có các dispatch/thread cùng truy cập request attributes, cần thiết kế đồng bộ và xác minh tính nguyên tử phù hợp; nếu yêu cầu idempotency xuyên nhiều HTTP request hoặc sau retry, cần khóa nghiệp vụ/idempotency key ở nơi lưu trạng thái bền vững. Việc test filter chạy 1 lần không thay thế kiểm tra event chỉ được ghi một lần.
+This is an **illustration of marking on the same request**, insufficient by itself for concurrent multi-thread access. If concurrent dispatches or threads access request attributes, design appropriate synchronization and atomicity; if idempotency is required across multiple HTTP requests or retries, store a business key/idempotency key in durable state. Testing that a filter runs once is no substitute for testing that the event is written only once.
 
-## 7. Kiểm thử `ERROR`, `FORWARD` và `INCLUDE` đúng tầng
+## 7. Testing `ERROR`, `FORWARD`, and `INCLUDE` at the right layer
 
-Với `ERROR` dispatch, cần phân biệt **controller báo lỗi** và **container tạo lượt ERROR dispatch**. `MockMvc` chủ yếu mô phỏng Spring MVC, không tự thực thi toàn bộ cơ chế error page của servlet container khi bạn gọi `sendError()` hoặc khi exception được xử lý. Do đó:
+For `ERROR` dispatches, distinguish **a controller reporting an error** from **the container generating an `ERROR` dispatch**. `MockMvc` primarily simulates Spring MVC and does not automatically execute full servlet-container error page dispatching when you call `sendError()` or throw an exception. Therefore:
 
-| Mục tiêu | Cách kiểm thử phù hợp |
+| Goal | Appropriate testing approach |
 | --- | --- |
-| Filter tự chọn có bỏ qua `DispatcherType.ERROR` hay không | Unit test filter với `MockHttpServletRequest`, gắn dispatcher type và `MockFilterChain` |
-| Security chain/registration có chạy trong error dispatch của container hay không | Test tích hợp với embedded servlet container qua `@SpringBootTest(webEnvironment = RANDOM_PORT)` |
-| `FORWARD`/`INCLUDE` đã đăng ký đúng dispatcher mapping hay chưa | Test container thật với servlet/controller tạo forward/include, ghi nhận dispatcher type |
-| Chính sách bảo vệ HTTP trả đúng status và view lỗi | Test HTTP end-to-end kết hợp positive/negative request, không chỉ assert số lần filter |
+| Whether a filter opts out of `DispatcherType.ERROR` itself | Filter unit test with `MockHttpServletRequest`, setting dispatcher type and `MockFilterChain` |
+| Whether security chain/registration runs on container error dispatches | Integration test with embedded servlet container via `@SpringBootTest(webEnvironment = RANDOM_PORT)` |
+| Whether `FORWARD`/`INCLUDE` are registered on dispatcher mappings | Real container test with a servlet/controller performing forward/include, recording dispatcher type |
+| Whether HTTP protection policy returns the right status and error view | End-to-end HTTP test with positive/negative requests, not just filter call counts |
 
-Ví dụ test đơn vị kiểm tra một `OncePerRequestFilter` **có override xử lý ERROR dispatch**:
+Example unit test verifying a `OncePerRequestFilter` **that overrides `ERROR` dispatch handling**:
 
 ```java
 @Test
@@ -380,9 +380,9 @@ void errorDispatchCanBeObservedWhenEnabled() throws Exception {
 }
 ```
 
-Đoạn code này chỉ kiểm tra **logic bên trong một filter khi nhận dispatcher type `ERROR`**. Nó không chứng minh container đã đăng ký filter cho `ERROR` và không kiểm tra error page thực. Nếu muốn thử `FORWARD` hoặc `INCLUDE` theo cách tương tự, có thể thay `request.setDispatcherType(...)`, nhưng test mapping thật vẫn phải đi qua servlet container.
+This snippet tests only **logic inside the filter when receiving `DispatcherType.ERROR`**. It does not prove the container registered the filter for `ERROR` and does not test real error pages. You can similarly test `FORWARD` or `INCLUDE` by changing `request.setDispatcherType(...)`, yet real mapping tests must still run through a servlet container.
 
-Với Spring Security, cấu hình authorization có thể cần xử lý `DispatcherType.ERROR` và `FORWARD` để trang lỗi hoặc forward được render hợp lệ. Ví dụ minh họa khi ứng dụng chủ động cho phép các lượt dispatch này:
+With Spring Security, authorization configuration may need to handle `DispatcherType.ERROR` and `FORWARD` so error pages or forwards render properly. Illustrative example when an app intentionally permits these dispatches:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -392,43 +392,43 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated());
 ```
 
-Đây là **lựa chọn chính sách** cần đánh giá riêng: cho phép `ERROR`/`FORWARD` không có nghĩa request `REQUEST` ban đầu có quyền đi vào API được bảo vệ. Đồng thời, không dùng `permitAll` ở dispatcher để che giấu việc route ban đầu bị mở nhầm hoặc làm bypass endpoint nhạy cảm. Hãy kiểm thử quyền trên `REQUEST` và hành vi trang lỗi/forward như hai mục tiêu riêng biệt.
+This is a **policy choice** requiring separate evaluation: permitting `ERROR`/`FORWARD` does not mean the initial `REQUEST` gains access to protected APIs. At the same time, do not use dispatcher `permitAll` to mask misconfigured initial routes or create a bypass around sensitive endpoints. Test permissions on `REQUEST` and error-page/forward behavior as two distinct goals.
 
-## 8. Filter có thể chạy nhiều lần do cấu hình bảo mật khác nhau
+## 8. Filters can run multiple times due to different security configurations
 
-Không phải mọi lần gọi lặp lại đều do `ASYNC` hay `ERROR`. Các nguyên nhân hay gặp:
+Not every repeated call comes from `ASYNC` or `ERROR`. Common causes include:
 
-1. **Đăng ký trùng:** một bean implement `Filter` được container auto-register và lại được thêm vào `SecurityFilterChain`.
-2. **Hai instance khác nhau:** hai filter cùng logic nhưng tên bean/marker khác nhau; `OncePerRequestFilter` của instance thứ nhất không ngăn instance thứ hai.
-3. **Dispatcher khác nhau:** Servlet container phát sinh thêm `ASYNC`, `ERROR`, `FORWARD`, `INCLUDE`, và mapping cho phép filter được gọi lại.
-4. **Nhiều request thật:** browser/client retry, redirect hoặc polling tạo những HTTP request mới; đây không phải “một request chạy hai lần”.
-5. **Test dựng chain khác production:** `MockMvcBuilders.standaloneSetup(...)` tự thêm filter hoặc bỏ sót Spring Security; `@WebMvcTest` chỉ nạp một phần context, kết quả khác container thật.
-6. **Filter phụ thuộc thứ tự:** filter chạy trước hoặc sau authentication/authorization khiến một nhánh xảy ra nhiều lần/khác kỳ vọng; cùng một response status không chứng minh cùng một pipeline.
+1. **Duplicate registration:** a `Filter` bean is auto-registered by the container and also added to `SecurityFilterChain`.
+2. **Two distinct instances:** two filters with the same logic but different bean/marker names; the first instance's `OncePerRequestFilter` marker does not block the second instance.
+3. **Different dispatchers:** Servlet container fires `ASYNC`, `ERROR`, `FORWARD`, or `INCLUDE`, and mappings allow the filter to be invoked again.
+4. **Multiple real requests:** browser/client retries, redirects, or polling issue new HTTP requests; this is not "one request running twice".
+5. **Test wiring differing from production:** `MockMvcBuilders.standaloneSetup(...)` adds filters manually or omits Spring Security; `@WebMvcTest` loads only a partial context, differing from a real container.
+6. **Order-dependent filters:** a filter running before or after authentication/authorization makes a branch occur multiple times or differently than expected; identical response statuses do not prove identical pipelines.
 
-Khi điều tra, thực hiện lần lượt: xác định **đếm `doFilter` hay `doFilterInternal`**, ghi `DispatcherType`, đọc đường đăng ký container/security, xác định filter instance và tên bean, kiểm tra async/error mapping, rồi đối chiếu với test request thực tế. Không sửa bằng cách thêm một biến `static boolean` “đã chạy” trên toàn ứng dụng: biến đó sẽ khiến các request của người dùng khác bỏ qua filter và tạo lỗi bảo mật nghiêm trọng.
+When investigating, proceed step by step: determine whether you are counting **`doFilter` or `doFilterInternal`**, record `DispatcherType`, inspect container/security registrations, identify filter instances and bean names, check async/error mappings, and compare against real request tests. Never "fix" it by adding an application-wide `static boolean` "already ran" flag: that would let other users' requests skip the filter and introduce severe security flaws.
 
-## 9. Xác minh kiểm tra xác thực và phân quyền vẫn hoạt động
+## 9. Verifying authentication and authorization still hold
 
-Chủ đề nhiều lượt filter không tách rời việc bảo vệ HTTP. Khi thay đổi mapping/thứ tự filter, cần chạy lại ma trận xác thực và phân quyền:
+Multi-pass filter behavior is inseparable from HTTP protection. Whenever changing filter mappings or order, re-run the authentication and authorization matrix:
 
-| Kịch bản | Fixture | Kỳ vọng với cấu hình HTTP Basic ở mục 2 |
+| Scenario | Fixture | Expected with Section 2 HTTP Basic config |
 | --- | --- | --- |
-| Anonymous vào `/api/admin/report` | Không có principal | 401; không thực thi controller bảo vệ |
-| User đã xác thực thiếu role | `user("fixture-reader").roles("USER")` | 403; không tiết lộ nội dung quản trị |
-| User có role ADMIN | `user("fixture-admin").roles("ADMIN")` | 200 và body đúng |
-| Request async hợp lệ | User có quyền, endpoint trả `Callable` | Có `asyncStarted`, redispatch hoàn tất 2xx; filter count theo chính sách |
-| ERROR dispatch | Error endpoint/container test | Không vòng lặp, không mở route nhạy cảm, status theo handler |
-| Filter được đăng ký trùng | Dựng cấu hình test cố ý trùng | Bài test quan sát được số lần/mốc thực thi không mong muốn |
+| Anonymous to `/api/admin/report` | No principal | 401; protected controller never runs |
+| Authenticated user lacking role | `user("fixture-reader").roles("USER")` | 403; no admin content exposed |
+| User with `ADMIN` role | `user("fixture-admin").roles("ADMIN")` | 200 and expected body |
+| Valid async request | Authorized user, endpoint returns `Callable` | `asyncStarted`, redispatch finishes 2xx; filter count matches policy |
+| `ERROR` dispatch | Error endpoint / container test | No loop, no sensitive route opened, status matches handler |
+| Duplicate-registered filter | Intentionally duplicated test config | Test observes unexpected execution counts/milestones |
 
-`@WithMockUser` và `.with(user(...))` cung cấp một `SecurityContext` giả để kiểm tra authorization; chúng **không kiểm chứng cơ chế HTTP Basic/password, JWT decoder hay OAuth2/OIDC Login thật**. Nếu filter tùy chỉnh tự phân tích header, token hoặc API key, nên có ca gửi **HTTP header fixture thật** qua MockMvc hoặc server test, vì mock principal có thể bỏ qua đường parser/filter mà bạn muốn kiểm tra.
+`@WithMockUser` and `.with(user(...))` supply a fake `SecurityContext` to test authorization; they **do not verify real HTTP Basic/password mechanisms, JWT decoders, or OAuth2/OIDC logins**. If a custom filter parses headers, tokens, or API keys itself, include tests sending **real fixture HTTP headers** via MockMvc or a test server, because mocked principals can bypass the parser/filter path you want to test.
 
-Ví dụ nếu filter đọc `X-Api-Key`, test gắn `@WithMockUser` không làm header đó tồn tại. Cần thử cả thiếu key, key sai và key fixture hợp lệ; nếu filter tạo `Authentication`, kiểm tra authentication được đặt trong `SecurityContext` đúng lúc và quyền được áp dụng cho request. Đừng bao giờ chấp nhận giá trị header tùy ý như một user đáng tin chỉ vì test đã có `@WithMockUser`.
+For instance, if a filter reads `X-Api-Key`, a test with `@WithMockUser` does not make that header exist. Test missing keys, invalid keys, and valid fixture keys; if the filter creates an `Authentication`, verify it is placed into `SecurityContext` at the right time and permissions are enforced on the request. Never accept arbitrary header values as a trusted user simply because the test already used `@WithMockUser`.
 
-## 10. Khác biệt quan trọng với Reactive `WebFilter`
+## 10. Key differences with Reactive `WebFilter`
 
-**WebFlux không sử dụng Servlet `DispatcherType`**. Một `org.springframework.web.server.WebFilter` tham gia **chuỗi WebFilter** của Spring WebFlux, còn Spring Security Reactive dùng `SecurityWebFilterChain`/`WebFilterChainProxy` tương ứng. Vì vậy các hook `shouldNotFilterAsyncDispatch()` và `doFilterNestedErrorDispatch(...)` của `OncePerRequestFilter` **không áp dụng** cho Reactive WebFilter.
+**WebFlux does not use Servlet `DispatcherType`.** An `org.springframework.web.server.WebFilter` participates in Spring WebFlux's **WebFilter chain**, while Spring Security Reactive uses `SecurityWebFilterChain`/`WebFilterChainProxy`. Thus `OncePerRequestFilter` hooks like `shouldNotFilterAsyncDispatch()` and `doFilterNestedErrorDispatch(...)` **do not apply** to Reactive WebFilters.
 
-Trên Reactive, cần kiểm tra xem request đi qua đúng WebFilter chain, và có bị *subscribe* lại hoặc tạo request mới do retry hay không. `WebFilter` có thể thực thi lại theo cách pipeline được dựng, nhưng đó không phải `ASYNC` Servlet dispatch. Ví dụ filter đơn giản ghi nhận số lần gọi:
+In Reactive, verify that requests pass through the right WebFilter chain and check whether publishers are re-*subscribed* or retried into new requests. A `WebFilter` may re-execute depending on pipeline construction, yet that is not a Servlet `ASYNC` dispatch. Example simple filter counting invocations:
 
 ```java
 @Component
@@ -450,7 +450,7 @@ class ReactiveTraceWebFilter implements WebFilter {
 }
 ```
 
-Trong bài test WebFlux đã tích hợp Spring Security, `WebTestClient` có thể gửi request anonymous và user có quyền/thiếu quyền để kiểm tra các WebFilter bảo mật:
+In WebFlux tests integrated with Spring Security, `WebTestClient` can send anonymous, unauthorized, and authorized requests to verify security WebFilters:
 
 ```java
 webTestClient.get().uri("/api/admin/report")
@@ -468,33 +468,33 @@ webTestClient.mutateWith(mockUser("fixture-admin").roles("ADMIN"))
     .expectStatus().isOk();
 ```
 
-Đoạn trên giả định **ứng dụng WebFlux tương ứng** có `SecurityWebFilterChain` với HTTP Basic và rule cần `ROLE_ADMIN`. Với client bind vào application context, áp dụng `.apply(springSecurity())` và nạp đúng chain. Nếu dùng `bindToServer()` gửi HTTP thật, `mockUser()` phía client không tự tạo authentication ở server; phải dùng fixture đăng nhập/token được truyền qua HTTP. Trong Reactor, tránh tạo side effect nhạy cảm trên mỗi subscription nếu publisher có thể được retry hoặc subscribe lại.
+This snippet assumes the **corresponding WebFlux app** has a `SecurityWebFilterChain` with HTTP Basic and a rule requiring `ROLE_ADMIN`. For clients bound to an application context, apply `.apply(springSecurity())` and load the right chain. When using `bindToServer()` over real HTTP, client-side `mockUser()` does not establish authentication on the server; send login/token fixtures over HTTP. In Reactor, avoid sensitive side effects per subscription if a publisher can be retried or resubscribed.
 
-Từ góc độ `SPRING_SECURITY_TESTING`, hai nhóm công cụ bổ sung nhau: **MockMvc** giúp phát hiện lỗi Servlet dispatcher/filter registration, còn **WebTestClient** giúp xác nhận đường WebFilter/Reactive security và request HTTP đúng quyền. Không áp dụng giả định về `DispatcherType` của Servlet sang WebFlux.
+From the **SPRING_SECURITY_TESTING** perspective, the two toolsets complement each other: **MockMvc** helps uncover Servlet dispatcher and filter-registration bugs, whereas **WebTestClient** verifies Reactive `WebFilter`/security pipelines and authorized HTTP requests. Do not apply Servlet `DispatcherType` assumptions to WebFlux.
 
-## 11. Bài thực hành: tìm nguyên nhân filter chạy hai lần
+## 11. Practice exercise: finding why a filter ran twice
 
-Cho ứng dụng Spring MVC có `RequestAuditFilter`, một endpoint `GET /api/admin/report`, một endpoint `GET /api/reports/slow` trả `Callable`, và security configuration yêu cầu `ROLE_ADMIN` cho admin path. Bài thực hành chia thành các vòng kiểm tra:
+Given a Spring MVC app with `RequestAuditFilter`, a `GET /api/admin/report` endpoint, a `GET /api/reports/slow` endpoint returning `Callable`, and security config requiring `ROLE_ADMIN` for admin paths, divide testing into rounds:
 
-1. **Baseline:** chỉ gắn filter một lần trong `SecurityFilterChain` và tắt servlet registration trực tiếp. Với request GET thường, ghi nhận `DispatcherType.REQUEST`, xác minh `doFilterInternal` chạy đúng một lần, sau đó kiểm tra anonymous 401, thiếu role 403, ADMIN 200.
-2. **Đăng ký trùng:** cố ý thử cấu hình thêm filter tại container và trong security chain ở một test fixture cô lập. Quan sát sự khác biệt giữa lượt vào `doFilter`, `doFilterInternal`, dispatcher type và thứ tự thực thi; giải thích khi nào marker *already filtered* khiến không đếm được hai lượt nội bộ.
-3. **Async mặc định:** gọi `/api/reports/slow`, dùng `request().asyncStarted()` rồi `asyncDispatch(...)`. Với `OncePerRequestFilter` mặc định, kiểm tra phần xử lý `ASYNC` có bị bỏ qua không.
-4. **Async có chủ đích:** đổi filter test thành `shouldNotFilterAsyncDispatch() == false` và cấu hình dispatcher mapping phù hợp. Xác minh filter có thể xử lý riêng các lượt `REQUEST`/`ASYNC`, đồng thời audit event nghiệp vụ chỉ phát một lần.
-5. **Error dispatch:** tạo một endpoint lỗi trong embedded servlet container, bật/tắt `shouldNotFilterErrorDispatch` và mapper `ERROR`. Kiểm tra filter và trang lỗi thực sự chạy theo chính sách, không tạo loop hoặc bypass authorization.
-6. **Forward/include:** nếu ứng dụng có chuyển nội bộ, kiểm tra mapping dispatcher tương ứng ở container và ghi nhận filter có/không chạy tại lượt đó.
-7. **Reactive đối chiếu:** viết WebFlux `WebFilter` có bộ đếm và ba ca `WebTestClient` anonymous/USER/ADMIN. Giải thích tại sao số lần subscribe hoặc retry khác hoàn toàn `ASYNC` dispatch của Servlet.
+1. **Baseline:** wire the filter once in `SecurityFilterChain` and disable direct servlet registration. For a normal GET request, observe `DispatcherType.REQUEST`, verify `doFilterInternal` runs exactly once, then test anonymous 401, missing role 403, and ADMIN 200.
+2. **Duplicate registration:** intentionally configure the filter in both the container and security chain in an isolated test fixture. Observe differences between `doFilter` calls, `doFilterInternal` runs, dispatcher types, and execution order; explain when the *already filtered* marker hides the second internal run.
+3. **Default async:** call `/api/reports/slow`, using `request().asyncStarted()` and `asyncDispatch(...)`. With default `OncePerRequestFilter`, verify that `ASYNC` processing is skipped.
+4. **Intentional async:** change the test filter to `shouldNotFilterAsyncDispatch() == false` and configure matching dispatcher mappings. Verify the filter can handle `REQUEST` and `ASYNC` separately while the business audit event emits only once.
+5. **Error dispatch:** build an error endpoint in an embedded servlet container, toggling `shouldNotFilterErrorDispatch` and `ERROR` mappings. Verify the filter and error page follow policy without looping or bypassing authorization.
+6. **Forward/include:** if the app performs internal dispatches, inspect corresponding container dispatcher mappings and record whether the filter runs on those passes.
+7. **Reactive comparison:** write a WebFlux `WebFilter` with a counter and three `WebTestClient` cases (anonymous/USER/ADMIN). Explain why subscription counts and retries differ completely from Servlet `ASYNC` dispatches.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required evidence |
 | --- | --- |
-| Hiểu các loại dispatch | Giải thích được `REQUEST`, `ASYNC`, `ERROR`, `FORWARD`, `INCLUDE` và mối liên hệ với filter mapping |
-| Phân biệt hai đường đăng ký | Xác minh filter được đặt ở container hay trong Spring Security, không vô tình đăng ký trùng |
-| Hiểu giới hạn `OncePerRequestFilter` | Có test `shouldNotFilterAsyncDispatch`, `shouldNotFilterErrorDispatch` và nhận diện `doFilter` khác `doFilterInternal` |
-| Không có side effect lặp trái phép | Có assertion audit/event/ghi dữ liệu chỉ một lần theo chính sách nghiệp vụ |
-| HTTP security vẫn đúng | 401/403/200 và nội dung response khớp quyền, không để thiếu filter làm test xanh giả |
-| Phân biệt Servlet và Reactive | Không dùng `DispatcherType` cho WebFlux; test WebFilter bằng WebTestClient và security chain thật |
+| Understand dispatch types | Can explain `REQUEST`, `ASYNC`, `ERROR`, `FORWARD`, `INCLUDE` and their link to filter mappings |
+| Distinguish the two registration paths | Verified whether the filter lives in the container or Spring Security without accidental duplication |
+| Understand `OncePerRequestFilter` limits | Has tests for `shouldNotFilterAsyncDispatch`, `shouldNotFilterErrorDispatch`, and distinguishes `doFilter` from `doFilterInternal` |
+| No unauthorized duplicate side effects | Assertions prove audit/event/data writes happen once per business policy |
+| HTTP security remains intact | 401/403/200 and response bodies match permissions, without missing filters causing false passes |
+| Separate Servlet and Reactive | Does not assume `DispatcherType` for WebFlux; tests `WebFilter` with `WebTestClient` and real security chains |
 
-## Ghi nhớ
+## Takeaways
 
-Một HTTP request Servlet có thể trải qua nhiều `DispatcherType`, và một filter có thể được container gọi nhiều lần theo mapping hoặc bị đăng ký ở cả container lẫn `SecurityFilterChain`. **`OncePerRequestFilter` không bảo đảm chỉ xử lý một lần tuyệt đối trong toàn bộ vòng đời request**: cần hiểu cách nó đánh dấu *already filtered* và xử lý `ASYNC`/`ERROR`. Với `MockMvc`, kiểm tra cả số lần thực thi filter và HTTP 401/403/200; dùng test có servlet container thực khi cần xác minh mapping/error dispatch. Với WebFlux, dùng `WebTestClient` và `WebFilter` theo mô hình Reactive riêng. Mục tiêu cuối cùng là chứng minh bảo vệ HTTP vẫn đúng và mã nghiệp vụ không phát sinh tác dụng phụ lặp ngoài ý muốn.
+A Servlet HTTP request can go through multiple `DispatcherType` passes, and a filter can be invoked multiple times by container mappings or registered in both the container and `SecurityFilterChain`. **`OncePerRequestFilter` does not guarantee strictly one execution across the entire request lifecycle**: understand its *already filtered* marker and how it handles `ASYNC`/`ERROR`. With `MockMvc`, test both filter execution counts and HTTP 401/403/200; use tests with a real servlet container when verifying container mappings or error dispatches. With WebFlux, use `WebTestClient` and `WebFilter` according to the Reactive model. The ultimate goal is proving HTTP protection holds and business code produces no unintended duplicate side effects.

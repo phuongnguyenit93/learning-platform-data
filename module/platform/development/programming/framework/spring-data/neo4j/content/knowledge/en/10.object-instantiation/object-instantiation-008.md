@@ -1,22 +1,22 @@
-# Ảnh hưởng của Lombok và collection đến định danh đối tượng
+# How Lombok and Collections Affect Object Identity
 
-Lombok giúp giảm mã getter, setter, constructor, builder và các phương thức `equals`/`hashCode`. Collection như `List` và `Set` giúp biểu diễn các giá trị hoặc relationship giữa các node. Nhưng khi kết hợp hai cơ chế này trong entity Spring Data Neo4j, cách sinh constructor và cách xác định equality có thể ảnh hưởng trực tiếp đến việc framework khởi tạo đối tượng, theo dõi entity và giữ phần tử trong collection.
+Lombok helps reduce boilerplate for getters, setters, constructors, builders, and `equals`/`hashCode` methods. Collections such as `List` and `Set` represent multi-valued properties or relationships between nodes. However, when combining these two mechanisms in Spring Data Neo4j entities, how constructors are generated and how equality is defined can directly affect how the framework instantiates objects, tracks entities, and retains elements in collections.
 
-Với `SPRING_DATA_NEO4J`, cần phân biệt định danh persistence do `@Id` quản lý với equality của object Java. Một entity có thể được Neo4j nhận diện bằng ID nhưng vẫn có `equals`/`hashCode` không phù hợp cho `HashSet`. Bài học dùng ví dụ `Student` có tập `Course` để giải thích các rủi ro và cách thiết kế an toàn.
+With `SPRING_DATA_NEO4J`, you must distinguish persistence identity managed by `@Id` from Java object equality. An entity can be identified in Neo4j by its ID yet still have `equals`/`hashCode` implementations unsuitable for `HashSet`. This lesson uses a `Student` with a set of `Course`s to explain the risks and safe design practices.
 
-## 1. Ba cơ chế cần phân biệt
+## 1. Three Mechanisms to Distinguish
 
-Khi một entity được lưu hoặc đọc, có ba cơ chế cùng tham gia nhưng giải quyết những vấn đề khác nhau:
+When an entity is saved or loaded, three mechanisms participate together while solving different problems:
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Example |
 |---|---|---|
-| Persistence identity | Nhận diện node hoặc relationship trong Neo4j và ánh xạ về entity | `@Id`, `@GeneratedValue` |
-| Object equality | Quyết định hai object Java có được xem là bằng nhau hay không | `equals()` và `hashCode()` |
-| Collection semantics | Quyết định cách collection lưu, tìm và loại phần tử trùng | `List`, `Set`, `HashSet` |
+| Persistence identity | Identifies a node or relationship in Neo4j and maps it to an entity | `@Id`, `@GeneratedValue` |
+| Object equality | Determines whether two Java objects are considered equal | `equals()` and `hashCode()` |
+| Collection semantics | Determines how a collection stores, searches, and deduplicates elements | `List`, `Set`, `HashSet` |
 
-`@Id` không tự động quy định cách `equals()` hoạt động. Tương tự, khai báo một trường là `Set<Course>` không khiến Neo4j tạo ràng buộc duy nhất cho các node `Course`. Spring Data Neo4j dùng annotation và kiểu dữ liệu để ánh xạ graph; Java collection dùng quy tắc riêng của nó để quản lý object trong bộ nhớ.
+`@Id` does not automatically dictate how `equals()` works. Likewise, declaring a field as `Set<Course>` does not make Neo4j create a uniqueness constraint on `Course` nodes. Spring Data Neo4j uses annotations and data types for graph mapping; Java collections use their own rules to manage objects in memory.
 
-Ví dụ, một `Student` có nhiều khóa học:
+For example, a `Student` enrolled in multiple courses:
 
 ```mermaid
 flowchart LR
@@ -24,13 +24,13 @@ flowchart LR
     S -->|ENROLLED_IN| C2[Course B]
 ```
 
-Collection `courses` trong entity có thể là `Set<Course>`. Khi thêm một khóa học, `HashSet` gọi `hashCode()` để xác định vị trí lưu và dùng `equals()` để kiểm tra phần tử trùng. Nếu các giá trị tham gia hai phương thức này thay đổi sau khi phần tử đã được thêm vào Set, collection có thể không còn tìm thấy phần tử ở vị trí cũ.
+The `courses` collection in the entity can be `Set<Course>`. When adding a course, `HashSet` calls `hashCode()` to determine the storage bucket and uses `equals()` to check for duplicates. If the values participating in these two methods change after an element has been added to the Set, the collection may no longer locate the element at its original position.
 
-## 2. Lombok sinh equals và hashCode như thế nào?
+## 2. How Does Lombok Generate equals and hashCode?
 
-Annotation `@Data` của Lombok gộp nhiều tính năng: getter cho các trường, setter cho trường không phải `final`, `toString()`, `equals()`, `hashCode()` và constructor cho các trường bắt buộc. Mặc định, `equals()` và `hashCode()` được sinh dựa trên các trường instance phù hợp của lớp, bao gồm cả những trường có thể thay đổi như tên hoặc collection relationship.
+Lombok's `@Data` annotation bundles several features: getters for fields, setters for non-`final` fields, `toString()`, `equals()`, `hashCode()`, and a constructor for required fields. By default, `equals()` and `hashCode()` are generated from all eligible instance fields of the class, including mutable ones like names or relationship collections.
 
-Ví dụ sau có vẻ ngắn gọn:
+The following example looks concise:
 
 ```java
 import lombok.Data;
@@ -55,20 +55,20 @@ public class Student {
 }
 ```
 
-Nhưng `@Data` có thể tạo ra các vấn đề:
+However, `@Data` can introduce several problems:
 
-1. **Hash code thay đổi:** `name`, `id` hoặc `courses` thay đổi thì hash code có thể đổi theo. Nếu object đã nằm trong `HashSet`, nó vẫn nằm ở bucket cũ.
-2. **Quan hệ tham gia equality:** hai `Student` được so sánh bằng cả collection khóa học. Một thay đổi relationship có thể làm kết quả `equals()` thay đổi.
-3. **Đệ quy giữa quan hệ hai chiều:** nếu `Student` chứa `Course`, còn `Course` lại chứa `students`, `equals()`, `hashCode()` hoặc `toString()` có thể đi qua lại giữa hai object và gây đệ quy sâu hoặc `StackOverflowError`.
-4. **Setter quá rộng:** `@Data` sinh setter cho `id` và collection. Mã ứng dụng có thể vô tình đổi định danh hoặc thay collection ngoài các phương thức nghiệp vụ được kiểm soát.
+1. **Mutating hash codes:** if `name`, `id`, or `courses` changes, the hash code can change too. If the object is already in a `HashSet`, it remains stuck in the old bucket.
+2. **Relationships participating in equality:** two `Student`s are compared using their entire course collection. Any relationship change can alter `equals()` outcomes.
+3. **Recursion across bidirectional relations:** if `Student` holds `Course` and `Course` holds `students`, `equals()`, `hashCode()`, or `toString()` can bounce back and forth between the two objects, causing deep recursion or a `StackOverflowError`.
+4. **Overly broad setters:** `@Data` generates setters for `id` and collections. Application code can accidentally overwrite the identifier or replace the collection outside controlled business methods.
 
-Vì vậy, không nên dùng `@Data` như lựa chọn mặc định cho mọi node entity có relationship. Hãy chọn từng annotation theo nhu cầu của entity.
+Therefore, do not use `@Data` as the default choice for node entities with relationships. Choose individual annotations tailored to the entity's needs.
 
-## 3. Vì sao định danh thay đổi làm hỏng Set?
+## 3. Why Changing Identity Breaks a Set
 
-`HashSet` dựa vào `hashCode()` để đặt phần tử vào một bucket. Khi kiểm tra `contains()` hoặc `remove()`, nó tính hash code hiện tại để tìm bucket tương ứng.
+`HashSet` relies on `hashCode()` to place elements into buckets. When calling `contains()` or `remove()`, it computes the current hash code to locate the corresponding bucket.
 
-Xem ví dụ:
+Consider this example:
 
 ```java
 Set<Student> students = new HashSet<>();
@@ -82,25 +82,25 @@ student.setName("An Nguyen");
 boolean found = students.contains(student);
 ```
 
-Nếu Lombok đã đưa `name` vào `hashCode()`, việc đổi tên sau khi thêm object có thể khiến `contains()` trả về `false`, dù chính object đó vẫn đang nằm trong Set. Việc `remove()` cũng có thể thất bại vì hash code hiện tại trỏ đến bucket khác.
+If Lombok included `name` in `hashCode()`, changing the name after adding the object can cause `contains()` to return `false`, even though the exact same object is still inside the Set. Calling `remove()` can also fail because the current hash code points to a different bucket.
 
-Một trường hợp khác xuất hiện với ID do database sinh. Entity mới có thể có `id == null`; sau khi `save()`, Spring Data Neo4j gán ID nội bộ hoặc `elementId` theo cấu hình. Nếu `hashCode()` dựa trên trường ID này, hash code thay đổi sau khi lưu. Thêm entity vào `HashSet` trước khi lưu rồi cập nhật ID có thể làm hỏng tra cứu collection.
+Another case arises with database-generated IDs. A new entity may have `id == null`; after `save()`, Spring Data Neo4j assigns the internal ID or `elementId` as configured. If `hashCode()` depends on this ID field, the hash code changes after saving. Adding the entity to a `HashSet` before saving and then updating the ID can break collection lookups.
 
 ```java
 Set<Student> students = new HashSet<>();
 
-Student student = new Student(); // id còn null
+Student student = new Student(); // id is still null
 students.add(student);
 
-studentRepository.save(student); // ID được gán vào entity
-students.contains(student); // Có thể không tìm thấy nếu hashCode dựa trên ID
+studentRepository.save(student); // ID is assigned to the entity
+students.contains(student); // May not be found if hashCode depends on ID
 ```
 
-Không phải mọi entity đều gặp lỗi này; lỗi xuất hiện khi trường tham gia `hashCode()` thay đổi trong lúc object đang nằm trong hash-based collection. Vì thế, equality phải được thiết kế cùng vòng đời cấp ID và cách collection được cập nhật.
+Not every entity hits this bug; it happens when fields participating in `hashCode()` change while the object sits inside a hash-based collection. Therefore, equality must be designed alongside the ID assignment lifecycle and how collections are updated.
 
-## 4. Thiết kế equality ổn định cho entity
+## 4. Designing Stable Equality for Entities
 
-Một cách thực hành phù hợp khi ứng dụng có ID nghiệp vụ được cấp trước là chỉ đưa ID ổn định vào `equals()` và `hashCode()`. Không đưa các relationship hoặc trường có thể thay đổi vào equality.
+A solid practice when the application assigns a business ID upfront is to include only that stable ID in `equals()` and `hashCode()`. Exclude relationships and mutable fields from equality.
 
 ```java
 import lombok.EqualsAndHashCode;
@@ -143,36 +143,36 @@ public class Student {
 }
 ```
 
-Ví dụ giả định `id` là ID do ứng dụng cấp và không đổi sau khi tạo entity. `onlyExplicitlyIncluded = true` khiến Lombok chỉ đưa các trường được đánh dấu `@EqualsAndHashCode.Include` vào equality; `courses` được loại khỏi equality. Constructor nghiệp vụ buộc caller cung cấp ID ngay từ đầu, trong khi constructor không tham số có phạm vi `protected` phục vụ cơ chế mapping khi cần.
+This example assumes `id` is application-assigned and immutable after creating the entity. `onlyExplicitlyIncluded = true` tells Lombok to include only fields marked with `@EqualsAndHashCode.Include` in equality; `courses` is excluded from equality. The business constructor requires the caller to provide the ID upfront, while the `protected` no-arg constructor supports mapping mechanisms when needed.
 
-Nếu dùng ID nội bộ do Neo4j cấp và chỉ có sau khi lưu, không nên áp dụng máy móc ví dụ trên. Khi ID còn `null`, nhiều entity mới có thể bị xem là bằng nhau nếu equality chỉ so sánh ID; khi ID được gán, hash code lại thay đổi. Có thể giữ equality theo identity mặc định của Java nếu không có yêu cầu domain equality, hoặc dùng một khóa bất biến do ứng dụng cấp trước khi object được đưa vào Set.
+If using a Neo4j-assigned internal ID available only after saving, do not blindly copy the example above. While `id` is `null`, multiple new entities could be treated as equal if equality only checks ID; once the ID is assigned, the hash code mutates. You can keep Java's default identity-based equality if domain equality is not required, or use an immutable application-assigned key before placing objects into a Set.
 
-Nếu cần equality theo ID cho các entity được tải ở những thời điểm khác nhau, phải xác định rõ hành vi khi ID chưa có. Không coi hai entity mới với ID `null` là cùng một thực thể chỉ vì cùng chưa được lưu.
+If ID-based equality is needed for entities loaded at different times, clearly define behavior when the ID is not yet assigned. Do not treat two new entities with `null` IDs as the same entity just because neither has been saved yet.
 
-## 5. Collection relationship và lựa chọn List hay Set
+## 5. Relationship Collections and Choosing List vs. Set
 
-Trong Spring Data Neo4j, collection relationship thường được khai báo bằng `@Relationship` trên một trường chứa entity hoặc relationship properties:
+In Spring Data Neo4j, relationship collections are typically declared with `@Relationship` on a field holding entities or relationship properties:
 
 ```java
 @Relationship(type = "ENROLLED_IN")
 private Set<Course> courses = new HashSet<>();
 ```
 
-Việc chọn collection phụ thuộc ngữ nghĩa:
+Choosing the collection depends on semantics:
 
-| Collection | Đặc điểm | Khi nên dùng |
+| Collection | Characteristics | When to Use |
 |---|---|---|
-| `Set<Course>` | Không giữ các phần tử được xem là bằng nhau theo `equals()`/`hashCode()` | Khi nghiệp vụ coi mỗi khóa học chỉ xuất hiện một lần trong tập quan hệ của sinh viên |
-| `List<Course>` | Giữ thứ tự và cho phép phần tử trùng | Khi thứ tự có ý nghĩa hoặc cần biểu diễn nhiều lần tham gia |
-| `Collection<Course>` | Trừu tượng hóa kiểu collection, nhưng cần xác định implementation khi khởi tạo | Khi API entity muốn ít phụ thuộc vào loại collection cụ thể |
+| `Set<Course>` | Does not retain elements considered equal by `equals()`/`hashCode()` | When the domain treats each course as appearing at most once in a student's relationships |
+| `List<Course>` | Preserves order and allows duplicate elements | When order matters or multiple occurrences need representation |
+| `Collection<Course>` | Abstracts the collection type, though an implementation must be chosen at initialization | When the entity API prefers minimal coupling to a concrete collection type |
 
-`Set` không tạo unique constraint trong Neo4j. Nó chỉ loại trùng theo equality của object trong bộ nhớ Java. Nếu cần ràng buộc dữ liệu duy nhất ở database, phải thiết kế ID, constraint hoặc pattern truy vấn tương ứng.
+`Set` does not create a unique constraint in Neo4j. It only deduplicates by Java object equality in JVM memory. If data uniqueness needs to be enforced in the database, design appropriate IDs, constraints, or query patterns.
 
-Một điểm quan trọng: nếu cùng hai node có thể được nối bởi nhiều relationship cùng loại nhưng khác ngữ cảnh, `Set<Course>` có thể làm mất thông tin về các lần quan hệ ở tầng Java. Khi mỗi relationship có thuộc tính riêng, hãy cân nhắc `Set<EnrollmentDetails>` hoặc `List<EnrollmentDetails>` với `@RelationshipProperties`; nếu mỗi lần có ID và vòng đời nghiệp vụ độc lập, hãy dùng node trung gian `Enrollment`.
+An important point: if the same two nodes can be connected by multiple relationships of the same type with different contexts, `Set<Course>` can lose information about individual relations at the Java layer. When each relationship carries its own properties, consider `Set<EnrollmentDetails>` or `List<EnrollmentDetails>` with `@RelationshipProperties`; if each enrollment has its own ID and independent business lifecycle, model an intermediate `Enrollment` node.
 
-## 6. Khởi tạo collection với Lombok Builder
+## 6. Initializing Collections with Lombok Builder
 
-Một entity có collection nên có trạng thái ban đầu xác định. Nếu trường được khởi tạo bằng `new HashSet<>()` nhưng dùng `@Builder` ở cấp lớp, builder mặc định có thể gán `null` khi caller không truyền giá trị cho trường đó. Lombok cung cấp `@Builder.Default` để giữ giá trị khởi tạo khi builder không thiết lập field:
+An entity holding a collection should start in a well-defined initial state. If a field is initialized with `new HashSet<>()` while `@Builder` is placed at the class level, the generated builder defaults to `null` when callers omit that field. Lombok provides `@Builder.Default` to preserve the initializer when the builder does not set the field:
 
 ```java
 @Builder
@@ -190,9 +190,9 @@ public class Student {
 }
 ```
 
-Trong dự án thực tế, nếu cần chỉ định constructor cho Spring Data Neo4j, hãy kết hợp builder với constructor mapping rõ ràng thay vì dựa vào constructor do nhiều annotation sinh ra. Đoạn trên minh họa riêng ý nghĩa `@Builder.Default`; không nên thêm đồng thời nhiều annotation constructor mà chưa kiểm tra constructor thực tế được Lombok tạo ra.
+In real projects, when you need to designate a constructor for Spring Data Neo4j, combine the builder with an explicit constructor mapping rather than relying on constructors synthesized by multiple annotations. The snippet above solely illustrates `@Builder.Default`; do not stack multiple constructor-generating annotations without checking what constructors Lombok actually emits.
 
-Nếu đặt `@Builder` trên một constructor thay vì trên lớp, constructor đó chịu trách nhiệm chuẩn hóa collection:
+If `@Builder` is placed on a constructor instead of the class, that constructor takes responsibility for normalizing the collection:
 
 ```java
 @Builder
@@ -205,27 +205,27 @@ public Student(String id, String name, Set<Course> courses) {
 }
 ```
 
-Sao chép collection đầu vào giúp entity có một collection mutable do chính nó quản lý, tránh việc builder hoặc caller truyền vào một collection bất biến rồi entity không thể thêm relationship.
+Copying the input collection gives the entity a mutable collection it owns and manages, preventing a builder or caller from passing an unmodifiable collection that blocks the entity from adding relationships later.
 
-`@Singular` có thể tạo builder method tiện dụng như `course(course)` và `courses(...)`. Tuy nhiên, collection được tạo từ builder có thể là collection không sửa đổi được. Nếu entity cần thêm hoặc xóa relationship sau khi build, hãy tạo bản sao mutable trong constructor hoặc phương thức factory.
+`@Singular` can generate convenient builder methods such as `course(course)` and `courses(...)`. However, the collection built by such a builder may be unmodifiable. If the entity needs to add or remove relationships after building, create a mutable copy in the constructor or factory method.
 
-## 7. Constructor Lombok và quá trình khởi tạo entity
+## 7. Lombok Constructors and Entity Instantiation
 
-Spring Data Neo4j phải tạo instance Java khi đọc node và relationship từ database. Framework dùng constructor mapping và metadata để truyền giá trị property vào constructor hoặc khởi tạo instance rồi gán field/property tùy mô hình.
+Spring Data Neo4j must instantiate Java objects when reading nodes and relationships from the database. The framework uses constructor mapping and metadata to pass property values into a constructor or instantiate an object and populate fields/properties afterward depending on the model.
 
-Các annotation Lombok có thể thay đổi constructor hiện diện trong bytecode:
+Lombok annotations can alter which constructors exist in bytecode:
 
-| Annotation Lombok | Ảnh hưởng |
+| Lombok Annotation | Effect |
 |---|---|
-| `@NoArgsConstructor` | Sinh constructor không tham số; có thể dùng cho kiểu entity mutable cần framework tạo instance rồi gán property |
-| `@RequiredArgsConstructor` | Sinh constructor cho trường `final` và trường `@NonNull` chưa được khởi tạo |
-| `@AllArgsConstructor` | Sinh constructor nhận tất cả trường; có thể trở thành một ứng viên constructor mapping |
-| `@Builder` trên lớp | Sinh builder dựa trên các trường và có thể sinh constructor all-args tương ứng |
-| `@Builder` trên constructor | Sinh builder gọi đúng constructor được đánh dấu |
+| `@NoArgsConstructor` | Generates a no-arg constructor; useful for mutable entities where the framework creates the instance then populates properties |
+| `@RequiredArgsConstructor` | Generates a constructor for `final` fields and uninitialized `@NonNull` fields |
+| `@AllArgsConstructor` | Generates a constructor accepting all fields; can become a constructor mapping candidate |
+| `@Builder` on class | Generates a builder based on fields and may generate a corresponding all-args constructor |
+| `@Builder` on constructor | Generates a builder targeting the annotated constructor |
 
-Nếu entity có nhiều constructor, hãy chỉ rõ constructor dành cho persistence bằng `@PersistenceCreator` của Spring Data. Các tham số constructor cần khớp với property được ánh xạ; tên tham số phải được giữ để framework xác định đúng property. Khi dùng Lombok, hãy kiểm tra constructor thực tế mà annotation sinh ra thay vì chỉ đọc phần source ngắn.
+If an entity has multiple constructors, explicitly designate the persistence constructor using Spring Data's `@PersistenceCreator`. Constructor parameters must match mapped properties; parameter names must be retained so the framework identifies each property accurately. When using Lombok, inspect the actual constructors emitted by annotations rather than reading only the concise source code.
 
-Ví dụ chỉ định constructor persistence:
+Example specifying the persistence constructor:
 
 ```java
 import lombok.Getter;
@@ -261,13 +261,13 @@ public class Student {
 }
 ```
 
-Ví dụ này cho thấy constructor mapping có thể chuẩn hóa collection ngay khi framework dựng entity. Khi chọn mô hình immutable, constructor có thể nhận toàn bộ property và trả về object mới; khi chọn mô hình mutable, constructor không tham số cùng setter hoặc field access có thể phù hợp hơn. Hãy chọn một chiến lược nhất quán với cách entity được tạo trong ứng dụng.
+This example shows how constructor mapping can normalize collections as the framework builds the entity. When choosing an immutable model, the constructor can receive all properties and return new objects on change; when choosing a mutable model, a no-arg constructor with setters or field access may fit better. Choose one strategy consistent with how entities are constructed across the application.
 
-## 8. toString và quan hệ hai chiều
+## 8. toString and Bidirectional Relationships
 
-Lombok `@Data` hoặc `@ToString` mặc định có thể đưa collection relationship vào chuỗi mô tả object. Nếu các entity tham chiếu lẫn nhau, ví dụ `Student.courses` và `Course.students`, việc tạo chuỗi có thể đi vòng lặp giữa hai object.
+Lombok `@Data` or default `@ToString` can include relationship collections in the object's string description. If entities reference each other—such as `Student.courses` and `Course.students`—string generation can loop endlessly between the two objects.
 
-Có thể loại collection khỏi `toString()`:
+You can exclude collections from `toString()`:
 
 ```java
 @Getter
@@ -285,29 +285,29 @@ public class Student {
 }
 ```
 
-Chỉ đưa các trường ngắn, ổn định và an toàn vào log. Tránh ghi toàn bộ graph hoặc dữ liệu nhạy cảm chỉ để debug. Với entity có relationship hai chiều, việc loại collection khỏi `toString()` và khỏi `equals()`/`hashCode()` giúp giảm nguy cơ đệ quy và tránh tính equality phụ thuộc vào toàn bộ graph.
+Include only short, stable, log-safe fields. Avoid printing the entire graph or sensitive data just for debugging. On entities with bidirectional relationships, excluding collections from `toString()` as well as from `equals()`/`hashCode()` reduces recursion risks and keeps equality independent of the whole graph.
 
-## 9. Quy tắc thực hành
+## 9. Best Practices
 
-1. **Không dùng `@Data` mặc định cho entity graph phức tạp.** Ưu tiên `@Getter`, setter có chọn lọc và `@EqualsAndHashCode` với field được chỉ định rõ.
-2. **Không đưa collection relationship vào `equals()`/`hashCode()`.** Quan hệ có thể thay đổi sau khi object đã được thêm vào Set.
-3. **Chọn ID ổn định nếu equality dựa trên ID.** ID phải có trước khi object được thêm vào hash-based collection và không thay đổi trong vòng đời object.
-4. **Không so sánh mọi entity mới bằng ID `null`.** Nếu ID chỉ được cấp khi lưu, hãy xác định chiến lược equality riêng hoặc giữ identity mặc định của Java.
-5. **Khởi tạo collection rõ ràng.** Dùng constructor, factory hoặc `@Builder.Default` đúng phạm vi để collection không bị `null` ngoài ý muốn.
-6. **Sao chép collection đầu vào khi cần mutable state.** Điều này giúp entity kiểm soát các thao tác thêm/xóa relationship.
-7. **Chọn `List` hay `Set` theo nghiệp vụ.** Set loại trùng theo equality Java; List giữ thứ tự và cho phép lặp.
-8. **Kiểm soát constructor mapping.** Khi Lombok sinh nhiều constructor, đánh dấu constructor persistence bằng `@PersistenceCreator`.
-9. **Loại relationship khỏi `toString()`.** Tránh đệ quy khi graph có tham chiếu hai chiều.
-10. **Dùng constraint Neo4j cho tính duy nhất ở database.** `Set` chỉ là quy tắc collection trong JVM.
+1. **Avoid default `@Data` on complex graph entities.** Prefer `@Getter`, selective setters, and `@EqualsAndHashCode` with explicitly specified fields.
+2. **Exclude relationship collections from `equals()`/`hashCode()`.** Relationships can change after an object has been added to a Set.
+3. **Choose a stable ID if equality depends on ID.** The ID must exist before adding the object to hash-based collections and must not change during the object's lifecycle.
+4. **Do not treat all new entities with `null` IDs as equal.** If IDs are assigned only on save, define a separate equality strategy or preserve Java's default identity.
+5. **Initialize collections explicitly.** Use constructors, factories, or `@Builder.Default` within the proper scope so collections do not unexpectedly become `null`.
+6. **Copy input collections when mutable state is needed.** This lets the entity control adding and removing relationships.
+7. **Pick `List` or `Set` according to domain rules.** Sets deduplicate via Java equality; Lists preserve order and allow duplicates.
+8. **Control constructor mapping.** When Lombok generates multiple constructors, mark the persistence constructor with `@PersistenceCreator`.
+9. **Exclude relationships from `toString()`.** Avoid recursion when the graph has bidirectional references.
+10. **Use Neo4j constraints for database-level uniqueness.** `Set` is strictly a collection rule inside the JVM.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao `@Data` có thể làm `hashCode()` của entity thay đổi khi collection relationship được cập nhật?
-2. Điều gì có thể xảy ra nếu entity có ID `null` được thêm vào `HashSet` rồi mới được Spring Data Neo4j cấp ID?
-3. Khi nào nên dùng `@EqualsAndHashCode(onlyExplicitlyIncluded = true)`?
-4. `Set<Course>` có tạo unique constraint cho relationship trong Neo4j không?
-5. Khác biệt giữa `@Builder.Default` và việc khởi tạo collection trong constructor là gì?
-6. Khi entity có nhiều constructor do Lombok sinh ra, `@PersistenceCreator` giúp giải quyết vấn đề nào?
-7. Vì sao cần loại collection relationship khỏi `toString()` và equality khi mô hình có quan hệ hai chiều?
+1. Why can `@Data` cause an entity's `hashCode()` to change when a relationship collection is updated?
+2. What can happen if an entity with a `null` ID is added to a `HashSet` and only later receives an ID from Spring Data Neo4j?
+3. When should `@EqualsAndHashCode(onlyExplicitlyIncluded = true)` be used?
+4. Does `Set<Course>` create a uniqueness constraint on relationships in Neo4j?
+5. What is the difference between `@Builder.Default` and initializing a collection inside a constructor?
+6. When an entity has multiple constructors generated by Lombok, what problem does `@PersistenceCreator` solve?
+7. Why should relationship collections be excluded from `toString()` and equality when the model has bidirectional relationships?
 
-Lombok và collection giúp entity Spring Data Neo4j ngắn gọn, dễ thao tác, nhưng chúng không thay thế việc thiết kế định danh và vòng đời object. Hãy để persistence identity do `@Id` quản lý, chọn equality dựa trên khóa ổn định phù hợp, và chỉ dùng `Set` khi quy tắc loại trùng của Java đúng với nghiệp vụ. Constructor và builder cũng cần tạo collection ở trạng thái hợp lệ để quá trình mapping và cập nhật relationship hoạt động nhất quán.
+Lombok and collections make Spring Data Neo4j entities concise and convenient to work with, but they do not replace careful identity and lifecycle design. Let `@Id` manage persistence identity, base equality on an appropriate stable key, and use `Set` only when Java's deduplication rules align with business semantics. Constructors and builders should also initialize collections in a valid state so mapping and relationship updates behave consistently.

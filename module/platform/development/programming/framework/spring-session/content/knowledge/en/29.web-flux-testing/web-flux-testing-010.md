@@ -1,46 +1,46 @@
-# Kiểm tra mốc thời gian logic và TTL backend theo các cơ chế khác nhau
+# Testing Logical Expiration Timestamps and Backend TTL Across Different Mechanisms
 
-Trong ứng dụng Spring WebFlux dùng Spring Session, cần phân biệt thời điểm một session hết hạn theo logic của framework với thời điểm dữ liệu session bị xóa vật lý khỏi Redis hoặc database. Hai thời điểm này có liên quan nhưng không nhất thiết trùng nhau. Một session có thể đã hết hạn về logic trong khi key Redis hoặc row database vẫn còn; ngược lại, dữ liệu có thể bị xóa sớm do thao tác quản trị hoặc lỗi lưu trữ dù thời gian logic chưa tới hạn.
+In a Spring WebFlux application using Spring Session, you must distinguish between when a session expires according to framework logic and when session data is physically removed from Redis or a database. These two moments are related but do not necessarily coincide. A session can already be logically expired while its Redis key or database row still remains; conversely, data can be removed early by administrative action or a storage failure before its logical time has elapsed.
 
-Kiểm thử đúng phải xác minh cả hai lớp: repository không khôi phục session đã hết hạn, và backend thực hiện TTL/cleanup theo chính sách đã cấu hình. Với WebFlux, cần dùng reactive repository và kiểm thử qua WebTestClient/StepVerifier. Không dùng thời gian ảo của Reactor để kết luận Redis server đã chạy hết TTL: virtual scheduler không tự thay đổi clock của JVM hoặc đồng hồ của datastore.
+Proper tests must verify both layers: the repository does not restore an expired session, and the backend enforces TTL/cleanup according to the configured policy. With WebFlux, use a reactive repository and test via `WebTestClient`/`StepVerifier`. Never use Reactor virtual time to conclude that a Redis server's TTL has elapsed: the virtual scheduler does not advance the JVM clock or the datastore's clock.
 
-## 1. Hai khái niệm: logical expiration và physical TTL
+## 1. Two Concepts: Logical Expiration and Physical TTL
 
-Logical expiration là quy tắc xác định session không còn hợp lệ để khôi phục. Với idle timeout, thời điểm hết hạn thường được tính từ lần truy cập gần nhất:
+Logical expiration is the rule determining that a session is no longer valid for restoration. With an idle timeout, the expiration timestamp is usually computed from the most recent access:
 
 ~~~text
 expiresAt = lastAccessTime + maxIdleTime
 expired   = now >= expiresAt
 ~~~
 
-Physical TTL/cleanup là cơ chế của backend để xóa dữ liệu đã hết hạn hoặc làm cho key/row không còn được tìm thấy. Redis có TTL trên key; database có thể lưu expiresAt và chạy cleanup theo batch; in-memory store có thể chỉ kiểm tra timestamp khi đọc mà không có TTL engine riêng.
+Physical TTL/cleanup is the backend mechanism for deleting expired data or making keys/rows no longer discoverable. Redis applies TTLs on keys; a database may store `expiresAt` and run batch cleanup; an in-memory store may check timestamps only on read without a separate TTL engine.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Logical expiration | Request này còn được khôi phục session không? | Session hết hạn thì repository không trả session |
-| Backend TTL | Dữ liệu còn tồn tại vật lý trong store bao lâu? | Redis key hết TTL; job database xóa row đã hết hạn |
-| HTTP/WebFlux lifecycle | Khi nào client nhận cookie/định danh mới hoặc bị từ chối? | WebSession được lưu khi response hoàn tất; session cũ không được khôi phục |
+| Logical expiration | Can this request still restore the session? | If expired, the repository does not return the session |
+| Backend TTL | How long does data physically remain in the store? | Redis key TTL expires; database job deletes expired rows |
+| HTTP/WebFlux lifecycle | When does the client receive a new cookie/identifier or get rejected? | `WebSession` is saved on response completion; old session is not restored |
 
-Không dùng việc key đã biến mất để thay thế kiểm tra logical expiration. Cũng không coi việc row còn tồn tại là bằng chứng session còn hợp lệ.
+Do not use key disappearance as a substitute for verifying logical expiration. Likewise, do not treat a row still existing as proof the session is still valid.
 
-## 2. Idle timeout khác absolute lifetime
+## 2. Idle Timeout Differs from Absolute Lifetime
 
-Spring Session thường quản lý thời gian không hoạt động thông qua max inactive interval/max idle time. Mỗi lần session được truy cập hợp lệ, last access time có thể được cập nhật theo lifecycle của WebSession. Nếu người dùng tiếp tục hoạt động, idle timeout được tính lại từ lần truy cập mới nhất.
+Spring Session typically manages inactivity through max inactive interval / max idle time. Each time a valid session is accessed, last access time can be updated according to the `WebSession` lifecycle. If the user remains active, the idle timeout is recalculated from the latest access.
 
-Absolute lifetime là giới hạn tổng thời gian từ khi session được tạo hoặc xác thực, kể cả khi người dùng hoạt động liên tục. Đây là chính sách bổ sung ở tầng ứng dụng nếu nghiệp vụ yêu cầu; không suy ra absolute lifetime từ idle timeout.
+Absolute lifetime is a limit on total duration since the session was created or authenticated, even when the user stays continuously active. This is an additional application-layer policy when business rules require it; do not infer absolute lifetime from idle timeout.
 
-Ví dụ:
+Example:
 
-- Session được tạo lúc 09:00, idle timeout 30 phút.
-- Request hợp lệ lúc 09:20 làm mới last access time.
-- Nếu không có hoạt động tiếp theo, session hết hạn logic khoảng 09:50.
-- Nếu hệ thống còn giới hạn absolute lifetime 8 giờ, session vẫn phải kết thúc lúc 17:00 dù người dùng liên tục gửi request.
+- Session is created at 09:00, idle timeout is 30 minutes.
+- A valid request at 09:20 refreshes last access time.
+- With no further activity, the session logically expires around 09:50.
+- If the system also enforces an 8-hour absolute lifetime, the session must still end at 17:00 even if the user keeps sending requests.
 
-Khi test, phải xác định đang kiểm tra idle timeout hay absolute lifetime. Một bài test chỉ chờ quá max idle time không chứng minh absolute lifetime được áp dụng.
+When testing, specify whether you are testing idle timeout or absolute lifetime. A test that merely waits past max idle time does not prove an absolute lifetime is enforced.
 
-## 3. WebSession và ReactiveSessionRepository
+## 3. WebSession and ReactiveSessionRepository
 
-Trong WebFlux, controller và filter làm việc với WebSession thay vì Servlet HttpSession. Có thể lấy session qua ServerWebExchange:
+In WebFlux, controllers and filters work with `WebSession` instead of Servlet `HttpSession`. You can obtain the session via `ServerWebExchange`:
 
 ~~~java
 @RestController
@@ -64,37 +64,37 @@ class SessionProbeController {
 }
 ~~~
 
-Ví dụ minh họa các thuộc tính WebSession; ứng dụng thực tế cần import và xử lý lỗi theo phiên bản Spring Framework đang dùng. Không trả session ID ra response body hoặc log. Việc sửa attributes làm session được đánh dấu cần lưu; WebFlux session lifecycle sẽ lưu theo cơ chế WebSessionStore/repository khi response được hoàn tất.
+This snippet illustrates `WebSession` properties; real applications need imports and error handling matching the Spring Framework version in use. Never return session IDs in response bodies or logs. Modifying attributes marks the session as needing saving; the WebFlux session lifecycle persists it via `WebSessionStore`/repository when the response finishes.
 
-Ở tầng Spring Session reactive, ReactiveSessionRepository cung cấp các thao tác reactive như tạo, lưu, tìm và xóa session. Khi tìm ID không tồn tại hoặc session đã hết hạn, repository cần phát Mono.empty() theo contract tương ứng thay vì phát một session không hợp lệ. Lỗi kết nối hoặc deserialize phải phát lỗi reactive, không được biến thành Mono.empty() giả.
+At the reactive Spring Session layer, `ReactiveSessionRepository` provides reactive operations such as creating, saving, finding, and deleting sessions. When looking up a missing ID or an expired session, the repository must emit `Mono.empty()` per contract rather than returning an invalid session. Connection or deserialization errors must emit reactive errors, never be turned into a fake `Mono.empty()`.
 
-ReactiveSessionRepository và Servlet SessionRepository là hai contract khác nhau. Không lấy một repository blocking rồi gọi trực tiếp trên event-loop của WebFlux. Nếu dùng backend không có reactive implementation, cần đánh giá adapter phù hợp hoặc chuyển thao tác blocking sang scheduler chuyên dụng; không để JDBC blocking chiếm event-loop.
+`ReactiveSessionRepository` and Servlet `SessionRepository` are two different contracts. Do not take a blocking repository and invoke it directly on WebFlux's event loop. If using a backend without a reactive implementation, evaluate an appropriate adapter or offload blocking operations to a dedicated scheduler; never let blocking JDBC occupy the event loop.
 
-## 4. Các mốc thời gian cần quan sát
+## 4. Timestamps to Observe
 
-Một test TTL nên quan sát các giá trị sau:
+A TTL test should observe the following values:
 
-- creation time: thời điểm session được tạo.
-- last access time: lần truy cập gần nhất được ghi nhận.
-- max idle time: khoảng không hoạt động tối đa.
-- logical expiresAt: thời điểm suy ra từ last access và max idle time.
-- backend TTL còn lại: thời gian backend dự kiến giữ key/record trước khi xóa.
-- cleanup time: thời điểm dữ liệu thực sự được dọn khỏi backend.
+- creation time: when the session was created.
+- last access time: the latest recorded access timestamp.
+- max idle time: the maximum inactivity duration.
+- logical `expiresAt`: timestamp derived from last access and max idle time.
+- remaining backend TTL: how long the backend expects to keep the key/record before deletion.
+- cleanup time: when data is actually purged from the backend.
 
-Không phải repository nào cũng lưu riêng expiresAt hoặc trả backend TTL qua API Spring Session. Một số giá trị phải được suy ra trong test hoặc quan sát qua công cụ của backend. Hãy tách dữ liệu đo được từ API công khai với dữ liệu nội bộ phụ thuộc implementation.
+Not every repository stores a separate `expiresAt` or exposes backend TTL through Spring Session APIs. Some values must be derived in tests or observed via backend tools. Separate data measurable from public APIs from implementation-dependent internal data.
 
-| Thời điểm | lastAccessTime | maxIdleTime | Logical expiry | Backend TTL |
+| Point in time | `lastAccessTime` | `maxIdleTime` | Logical expiry | Backend TTL |
 | --- | --- | --- | --- | --- |
-| Tạo session | 10:00:00 | 5 phút | 10:05:00 | khoảng 300 giây |
-| Request tiếp theo | 10:02:00 | 5 phút | 10:07:00 | được refresh theo repository |
-| Sau 10:07:00 | 10:02:00 | 5 phút | Đã hết hạn | Có thể vẫn còn trong một khoảng ngắn |
-| Sau cleanup | 10:02:00 | 5 phút | Đã hết hạn | Key/row đã bị xóa |
+| Session created | 10:00:00 | 5 minutes | 10:05:00 | roughly 300 seconds |
+| Next request | 10:02:00 | 5 minutes | 10:07:00 | refreshed per repository |
+| After 10:07:00 | 10:02:00 | 5 minutes | Expired | May still exist briefly |
+| After cleanup | 10:02:00 | 5 minutes | Expired | Key/row deleted |
 
-Các mốc chỉ minh họa. Thời điểm lưu, làm mới TTL, độ chính xác timer và cleanup phụ thuộc repository, backend và phiên bản.
+These timestamps are illustrative only. Save timing, TTL refresh, timer precision, and cleanup depend on the repository, backend, and version.
 
-## 5. Cấu hình timeout cho WebFlux session
+## 5. Configuring Timeouts for WebFlux Sessions
 
-Với Spring Boot, timeout session thường được cấu hình bằng property Spring Session phù hợp với phiên bản:
+With Spring Boot, session timeout is usually configured with Spring Session properties appropriate to the version:
 
 ~~~yaml
 spring:
@@ -104,17 +104,17 @@ spring:
       namespace: webflux:test-sessions
 ~~~
 
-Ví dụ dùng timeout ngắn trong test profile để giảm thời gian kiểm thử. Kiểm tra property metadata của phiên bản Spring Boot đang dùng; không đồng thời bật nhiều cấu hình repository trái ngược nhau.
+This example uses a short timeout in a test profile to reduce test execution time. Check property metadata for your Spring Boot version; do not enable multiple conflicting repository configurations simultaneously.
 
-Với reactive Redis session, ứng dụng cần dùng cấu hình Redis phù hợp và repository reactive do Spring Session hỗ trợ. Nếu dùng annotation cấu hình Redis WebSession ở phiên bản tương ứng, xác minh bean repository và WebSessionStore thực tế trong application context. Không chỉ nhìn property file rồi kết luận repository đã được kích hoạt.
+With reactive Redis sessions, the application must use the appropriate Redis configuration and a Spring Session-supported reactive repository. If using the Redis `WebSession` configuration annotation for your version, verify the actual repository and `WebSessionStore` beans in the application context. Do not look only at the property file and assume the repository is active.
 
-Trong test, nên cấu hình timeout ngắn nhưng đủ lớn để request đầu tiên hoàn tất trước khi bắt đầu đo expiry. Ví dụ 2–5 giây có thể phù hợp cho integration test; test logic có thể dùng timestamp điều khiển để không phải chờ thời gian thật.
+In tests, configure a timeout that is short yet long enough for the first request to complete before expiry measurement begins. For example, 2–5 seconds may fit integration tests; logic tests can use controllable timestamps so they do not have to wait in real time.
 
-## 6. Kiểm tra logical expiration mà không chờ TTL thật
+## 6. Testing Logical Expiration Without Waiting for Real TTL
 
-Logical expiration nên được test độc lập với cơ chế xóa vật lý. Với custom reactive repository, có thể inject Clock để test điều khiển thời gian. Repository tính isExpired theo Clock được cung cấp, lưu session metadata và trả Mono.empty() khi session hết hạn.
+Logical expiration should be tested independently of physical deletion mechanisms. With a custom reactive repository, you can inject a `Clock` so tests control time. The repository computes `isExpired` against the supplied `Clock`, stores session metadata, and returns `Mono.empty()` when the session has expired.
 
-Ví dụ ý tưởng kiểm thử:
+Conceptual test example:
 
 ~~~java
 StepVerifier.create(repository.findById(sessionId))
@@ -122,46 +122,46 @@ StepVerifier.create(repository.findById(sessionId))
         .verifyComplete();
 ~~~
 
-Trước assertion, test phải tạo hoặc lưu session có lastAccessTime nằm trước thời điểm hiện tại một khoảng lớn hơn maxInactiveInterval. Test cũng nên có trường hợp session còn hạn để chứng minh repository không trả empty quá sớm.
+Before the assertion, the test must create or save a session whose `lastAccessTime` precedes the current time by more than `maxInactiveInterval`. The test should also include an active-session case to prove the repository does not return empty prematurely.
 
-Với implementation dùng trực tiếp thời gian hệ thống, có thể tạo session fixture có timestamp cũ hoặc dùng test hook phù hợp. Không giả định mọi implementation Spring Session đều cho thay Clock. Nếu không thể inject clock, tránh sửa private field hoặc phụ thuộc reflection vào internals; dùng timestamp session được hỗ trợ hoặc kiểm thử qua thời gian thật có giới hạn.
+For implementations using system time directly, you can build a session fixture with an older timestamp or use an appropriate test hook. Do not assume every Spring Session implementation allows injecting a `Clock`. If clock injection is unavailable, avoid mutating private fields or relying on reflection into internals; use supported session timestamps or bounded real-time tests.
 
-Khi dùng StepVerifier.withVirtualTime, chỉ các tác vụ dùng Reactor scheduler ảo mới được điều khiển. Instant.now(), Clock.systemUTC(), timer nội bộ của Redis và TTL trên Redis server không tự nhảy theo virtual time. Vì vậy, virtual time phù hợp để test retry/delay reactive, nhưng không đủ để chứng minh backend key đã hết TTL.
+When using `StepVerifier.withVirtualTime`, only tasks scheduled on Reactor's virtual scheduler are controlled. `Instant.now()`, `Clock.systemUTC()`, Redis internal timers, and TTLs on a Redis server do not advance with virtual time. Therefore, virtual time suits testing reactive retries/delays, but is insufficient to prove a backend key's TTL has expired.
 
-## 7. Kiểm tra Redis TTL thật
+## 7. Testing Real Redis TTL
 
-Redis có expiration cho key. Khi session được lưu, repository thiết lập TTL tương ứng với thời hạn còn lại; khi session được làm mới, TTL có thể được cập nhật theo lifecycle của repository. Khi TTL về 0, Redis có thể làm key không còn truy cập được, nhưng việc xóa vật lý không nhất thiết xảy ra đúng tại một millisecond cố định vì cơ chế expiration của Redis kết hợp truy cập và kiểm tra nền.
+Redis supports expiration on keys. When a session is saved, the repository sets a TTL corresponding to remaining lifetime; when a session is refreshed, TTL can be updated per repository lifecycle. Once TTL reaches 0, Redis makes the key inaccessible, though physical deletion does not necessarily occur at an exact millisecond because Redis expiration combines lazy access checks and background sampling.
 
-Các cách kiểm tra:
+Ways to test:
 
-1. Dùng repository API để xác minh session không còn được khôi phục sau logical expiry.
-2. Trong test chuyên biệt, quan sát TTL/remaining TTL của key do đúng phiên bản repository tạo ra.
-3. Poll trạng thái key hoặc repository với deadline thay vì assert đúng một thời điểm tuyệt đối.
-4. Xác minh TTL được refresh sau một request hợp lệ nếu repository semantics yêu cầu.
-5. Xác minh session đã logout không được khôi phục ngay cả khi client còn giữ cookie cũ.
+1. Use the repository API to verify the session is no longer restored after logical expiry.
+2. In dedicated tests, inspect the TTL/remaining TTL of keys created by the exact repository version.
+3. Poll key or repository state with a deadline instead of asserting at a single exact instant.
+4. Confirm TTL refreshes after a valid request if repository semantics require it.
+5. Confirm a logged-out session is not restored even if the client still holds the old cookie.
 
-Redis cung cấp TTL theo giây và PTTL theo millisecond. Giá trị âm có thể biểu thị key không tồn tại hoặc key không có expiration, tùy giá trị trả về. Phải phân biệt các trường hợp đó khi viết test. Không giả định TTL chính xác bằng maxIdleTime tại mọi thời điểm vì thời gian đã trôi qua, thời điểm flush và các key phụ có thể làm con số khác nhau.
+Redis provides `TTL` in seconds and `PTTL` in milliseconds. Negative values can indicate either a missing key or a key with no expiration, depending on the return value. Distinguish those cases when writing tests. Do not assume TTL equals `maxIdleTime` to the exact second at every moment because elapsed time, flush timing, and auxiliary keys can alter the number.
 
-Không hard-code cấu trúc key nội bộ của Spring Session vào code nghiệp vụ. Nếu test cần quan sát PTTL, hãy cô lập việc truy vấn key theo đúng implementation/version đang kiểm tra và ghi rõ đó là integration test phụ thuộc backend. Assertion chính vẫn nên dùng ReactiveSessionRepository/WebSession API.
+Do not hard-code Spring Session's internal key structures in business code. If a test must inspect `PTTL`, isolate key queries to the exact implementation/version under test and document it as a backend-dependent integration test. Primary assertions should still rely on `ReactiveSessionRepository`/`WebSession` APIs.
 
-## 8. Kiểm tra cleanup trong backend có cơ chế quét
+## 8. Testing Cleanup in Backends with Scanning Mechanisms
 
-Không phải backend nào cũng có TTL engine giống Redis. Một repository dùng relational database có thể lưu expiresAt trong row và chạy cleanup theo lịch. Một custom repository có thể chỉ kiểm tra expiration khi findById rồi xóa theo batch. In-memory repository có thể không dọn ngay khi hết hạn mà chỉ từ chối khôi phục.
+Not every backend has a TTL engine like Redis. A relational-database repository may store `expiresAt` in a row and run scheduled cleanup. A custom repository may check expiration only during `findById` and delete in batches. An in-memory repository may not purge immediately on expiration and instead only refuse restoration.
 
-Vì vậy, tách hai assertion:
+Therefore, separate two assertions:
 
-- Không khôi phục: findById hoặc WebSession retrieval không trả session sau logical expiry.
-- Đã dọn vật lý: record/key đã bị xóa sau TTL hoặc cleanup.
+- Not restored: `findById` or `WebSession` retrieval returns no session after logical expiry.
+- Physically cleaned up: the record/key has been deleted after TTL or cleanup.
 
-Với database, cleanup có thể chạy mỗi phút hoặc theo batch; row vẫn còn sau khi hết hạn không có nghĩa repository được phép trả session. Kiểm tra query/contract tìm session phải loại row hết hạn ngay cả khi job cleanup chưa chạy.
+With databases, cleanup may run every minute or in batches; a row still remaining after expiry does not mean the repository is allowed to return the session. Check that lookup queries/contracts filter out expired rows even before the cleanup job runs.
 
-Với WebFlux, không mặc định Spring Session JDBC blocking repository là một reactive backend. Nếu dùng R2DBC/custom reactive store, kiểm tra riêng cách lưu expiresAt, query expiry và cleanup scheduler. Nếu phải gọi JDBC, không chạy blocking call trực tiếp trên event-loop.
+With WebFlux, do not assume the blocking Spring Session JDBC repository is a reactive backend. If using R2DBC/a custom reactive store, test `expiresAt` storage, expiry queries, and the cleanup scheduler separately. If JDBC must be called, never run blocking calls directly on the event loop.
 
-## 9. Kiểm thử HTTP cookie round-trip bằng WebTestClient
+## 9. Testing HTTP Cookie Round-Trip with WebTestClient
 
-Để test qua toàn bộ WebFlux session lifecycle, dùng WebTestClient gửi request tạo session, lấy cookie từ response rồi gửi cookie đó trong request tiếp theo. Nên cấu hình tên cookie rõ ràng trong test để tránh phụ thuộc mặc định.
+To test across the entire WebFlux session lifecycle, use `WebTestClient` to send a session-creating request, capture the cookie from the response, and resend that cookie on the next request. Configure an explicit cookie name in tests to avoid relying on defaults.
 
-Ví dụ resolver cookie của WebFlux:
+WebFlux cookie resolver example:
 
 ~~~java
 @Bean
@@ -172,7 +172,7 @@ WebSessionIdResolver webSessionIdResolver() {
 }
 ~~~
 
-Ví dụ test khái quát:
+Conceptual test example:
 
 ~~~java
 EntityExchangeResult<Map> created = webTestClient.post()
@@ -196,131 +196,131 @@ webTestClient.get()
         .jsonPath("$.sessionPresent").isEqualTo(true);
 ~~~
 
-Đây là ví dụ minh họa; endpoint và response DTO tùy ứng dụng. Không in cookie value ra log. Nếu resolver hoặc client test tự động quản lý cookie jar, xác minh rõ cookie có được gửi lại hay không; tránh test pass chỉ vì client giữ state ngầm mà test không biết.
+This is an illustrative example; endpoints and response DTOs depend on the application. Never print cookie values to logs. If a resolver or test client manages a cookie jar automatically, explicitly verify whether the cookie was resent; avoid tests passing only because a client holds hidden state unbeknownst to the test.
 
-## 10. Kiểm thử lastAccessTime và việc refresh TTL
+## 10. Testing lastAccessTime and TTL Refresh
 
-Một session có thể được truy cập nhưng chưa chắc backend đã ghi lại thời điểm mới ngay ở thời điểm controller gọi getSession(). Việc lưu có thể diễn ra ở bước hoàn tất response hoặc theo flush mode/repository. Test nên chờ request hoàn tất rồi mới đọc lại session từ repository hoặc gửi request tiếp theo.
+A session may be accessed without the backend immediately recording the new timestamp at the moment the controller calls `getSession()`. Saving may occur at response completion or according to flush mode/repository behavior. Tests should wait for the request to complete before reading the session back from the repository or sending the next request.
 
-Kịch bản:
+Scenario:
 
-1. Tạo session với max idle time ngắn.
-2. Lưu lastAccessTime ban đầu.
-3. Gửi request hợp lệ dùng session trước khi hết hạn.
-4. Đợi response hoàn tất.
-5. Đọc session từ repository và xác minh lastAccessTime/expiration đã được cập nhật theo semantics.
-6. Không gửi request tiếp theo và chờ vượt idle timeout mới.
-7. Xác minh session không còn được khôi phục.
+1. Create a session with a short max idle time.
+2. Record the initial `lastAccessTime`.
+3. Send a valid request using the session before it expires.
+4. Wait for the response to complete.
+5. Read the session from the repository and confirm `lastAccessTime`/expiration updated per semantics.
+6. Send no further requests and wait past the new idle timeout.
+7. Confirm the session is no longer restored.
 
-Không dùng request health check hoặc background polling để giữ session sống nếu mục tiêu là kiểm thử idle timeout. Một request chỉ đọc session cũng có thể được tính là activity theo integration; hãy kiểm soát mọi request mang session cookie trong test.
+Do not use health-check requests or background polling to keep a session alive when the goal is testing idle timeout. Even a read-only session request may count as activity depending on integration; control every request carrying a session cookie in tests.
 
-## 11. Kiểm thử TTL refresh khác nhau theo backend
+## 11. TTL Refresh Tests Differ by Backend
 
-Các backend có thể triển khai TTL theo cách khác:
+Backends can implement TTL differently:
 
-| Backend | Logical check | Physical expiration/cleanup | Điều cần kiểm thử |
+| Backend | Logical check | Physical expiration/cleanup | What to test |
 | --- | --- | --- | --- |
-| Reactive Redis repository | Kiểm tra metadata session và trạng thái hết hạn | Redis key TTL/expiration; có thể có key phụ và event | TTL được đặt/refresh, session không được trả sau expiry, key cuối cùng biến mất |
-| Custom reactive relational repository | Query expiresAt/maxInactiveInterval trước khi phát session | Scheduled delete hoặc database TTL feature nếu có | Query loại row hết hạn ngay, cleanup batch chạy đúng và không xóa nhầm row vừa refresh |
-| In-memory reactive test store | Kiểm tra timestamp trong object | Có thể không có physical TTL engine | Repository từ chối session hết hạn; không khẳng định có physical deletion |
-| Custom distributed cache | Theo metadata và version | TTL cache hoặc cleanup riêng | Độ trễ TTL, stale replica, invalidation và race giữa refresh/delete |
+| Reactive Redis repository | Checks session metadata and expiration state | Redis key TTL/expiration; may include auxiliary keys and events | TTL is set/refreshed, session is not returned after expiry, key eventually disappears |
+| Custom reactive relational repository | Queries `expiresAt`/`maxInactiveInterval` before emitting session | Scheduled delete or database TTL feature if present | Query filters out expired rows immediately, cleanup batch runs properly and does not delete recently refreshed rows |
+| In-memory reactive test store | Checks timestamp in object | May have no physical TTL engine | Repository rejects expired sessions; do not assert physical deletion |
+| Custom distributed cache | Based on metadata and version | Cache TTL or custom cleanup | TTL lag, stale replicas, invalidation, and races between refresh/delete |
 
-Không nên so sánh số giây TTL giữa các backend như một contract tuyệt đối. Điều quan trọng là semantics: không trả session hết hạn, refresh khi có activity hợp lệ, và eventual cleanup trong giới hạn đã thiết kế.
+Do not compare raw TTL seconds across backends as a rigid contract. What matters are the semantics: never return expired sessions, refresh on valid activity, and achieve eventual cleanup within designed bounds.
 
-## 12. Thời gian ảo, Clock và scheduler
+## 12. Virtual Time, Clock, and Schedulers
 
-Có ba nguồn thời gian thường bị nhầm:
+Three time sources are commonly confused:
 
-- Clock của JVM, ví dụ Instant.now() hoặc Clock.systemUTC().
-- Scheduler của Reactor, có thể được thay bằng virtual scheduler trong test.
-- Clock/expiration engine của backend, ví dụ Redis server TTL hoặc database CURRENT_TIMESTAMP.
+- The JVM clock, such as `Instant.now()` or `Clock.systemUTC()`.
+- Reactor's scheduler, which can be swapped for a virtual scheduler in tests.
+- The backend's clock/expiration engine, such as Redis server TTL or database `CURRENT_TIMESTAMP`.
 
-Điều khiển một nguồn không tự điều khiển hai nguồn còn lại. Nếu custom repository nhận Clock qua constructor, unit test có thể tiến clock để kiểm tra logical expiration mà không chờ thật. Nhưng nếu repository ghi TTL vào Redis, Redis server vẫn đếm thời gian thực. Nếu test dùng virtual scheduler để chạy cleanup job, scheduler có thể kích hoạt job sớm nhưng Redis TTL vẫn chưa hết.
+Controlling one source does not automatically control the other two. If a custom repository accepts a `Clock` via its constructor, unit tests can advance the clock to test logical expiration without waiting in real time. Yet if the repository writes a TTL to Redis, the Redis server still counts real time. If a test uses a virtual scheduler to run a cleanup job, the scheduler may trigger the job early while Redis TTL has not elapsed yet.
 
-Thiết kế test tốt:
+Good test design:
 
-- Unit test logic expiry với Clock giả có thể điều khiển.
-- Reactor test dùng virtual time cho timeout/retry/backoff của pipeline.
-- Integration test dùng Redis/database thật để đo TTL và cleanup thực.
-- Dùng deadline và polling có giới hạn cho eventual behavior.
-- Không dùng một test duy nhất để khẳng định cả logical clock và backend TTL.
+- Unit-test expiry logic with a controllable fake `Clock`.
+- Use Reactor virtual time for pipeline timeouts/retries/backoffs.
+- Use real Redis/database in integration tests to measure real TTL and cleanup.
+- Use deadlines and bounded polling for eventual behavior.
+- Do not use a single test to assert both logical clock and backend TTL.
 
-## 13. Xác định biên thời gian và sai số
+## 13. Defining Time Boundaries and Margins
 
-TTL backend thường có độ phân giải và lịch cleanup riêng. Nếu session timeout là 2 giây, test không nên khẳng định ở đúng 2000 ms key đã biến mất. Có thể có sai số do:
+Backend TTLs usually have their own resolution and cleanup schedules. If the session timeout is 2 seconds, a test should not assert that at exactly 2000 ms the key has vanished. Variance can arise from:
 
-- Thời điểm session được lưu muộn hơn thời điểm controller tạo session.
-- Độ phân giải TTL của backend.
-- Network round-trip giữa app và datastore.
-- Clock skew giữa JVM và backend.
-- Event loop scheduling và thời gian commit response.
-- Redis expiration cycle hoặc database cleanup interval.
+- Session save occurring later than when the controller created the session.
+- Backend TTL granularity.
+- Network round-trip between app and datastore.
+- Clock skew between JVM and backend.
+- Event-loop scheduling and response commit timing.
+- Redis expiration cycles or database cleanup intervals.
 
-Hãy kiểm tra logical expiry tại mốc đã xác định, sau đó kiểm tra physical deletion trong một cửa sổ cho phép, ví dụ trong vòng vài giây sau thời điểm hết hạn. Cửa sổ cụ thể phải phù hợp với backend và cấu hình, không lấy một con số chung áp dụng mọi hệ thống.
+Verify logical expiry at the defined boundary, then verify physical deletion within an allowable window—such as within a few seconds past expiration. The exact window must fit the backend and configuration rather than applying one universal number to all systems.
 
-## 14. Kiểm thử logout và xóa session trước TTL
+## 14. Testing Logout and Session Deletion Before TTL
 
-Logout là một đường xóa tường minh, không phải chờ TTL. Khi session bị invalidate, repository cần xóa hoặc đánh dấu session không còn hợp lệ; request tiếp theo dùng cookie cũ không được khôi phục phiên đó.
+Logout is an explicit deletion path, not waiting for TTL. When a session is invalidated, the repository must delete it or mark it invalid; subsequent requests using the old cookie must not restore that session.
 
-Test nên:
+Tests should:
 
-1. Tạo session và giữ cookie.
-2. Gửi logout qua WebFlux endpoint/security handler.
-3. Xác minh response xử lý cookie theo resolver.
-4. Gửi request tiếp theo bằng cookie cũ.
-5. Xác minh session không còn được khôi phục.
-6. Nếu backend có TTL/key phụ, xác minh chúng được cleanup theo semantics của repository.
+1. Create a session and keep the cookie.
+2. Send logout through the WebFlux endpoint/security handler.
+3. Verify the response handles the cookie per resolver policy.
+4. Send a subsequent request with the old cookie.
+5. Verify the session is no longer restored.
+6. If the backend has TTL/auxiliary keys, verify they are cleaned up per repository semantics.
 
-Không chỉ assert cookie bị xóa ở client. Browser có thể tiếp tục gửi cookie cũ từ tab khác hoặc test client; server-side invalidation phải làm ID cũ không còn hợp lệ. Với custom store, delete cần idempotent và xử lý race với request đang save.
+Do not assert only that the client cookie was cleared. A browser might still send an old cookie from another tab or test client; server-side invalidation must render the old ID invalid. With custom stores, deletion must be idempotent and handle races with concurrent saves.
 
-## 15. Phân biệt lỗi datastore với session hết hạn
+## 15. Distinguishing Datastore Errors from Expired Sessions
 
-Nếu Redis hoặc database không truy cập được, repository không thể kết luận session đã hết hạn hay không tồn tại. Trong reactive flow, lỗi nên được phát dưới dạng onError, không đổi thành Mono.empty() một cách tùy tiện.
+If Redis or the database is unreachable, the repository cannot conclude whether a session expired or does not exist. In reactive flows, errors should be emitted as `onError`, never arbitrarily converted to `Mono.empty()`.
 
-| Tình huống | Kết quả repository |
+| Scenario | Repository result |
 | --- | --- |
-| Session hợp lệ | Mono phát session |
-| ID không tồn tại | Mono.empty() |
-| Session đã hết hạn | Mono.empty() |
-| Redis timeout/connection failure | Mono phát lỗi |
-| Database unavailable | Mono phát lỗi |
-| Payload deserialize lỗi | Mono phát lỗi dữ liệu theo policy |
+| Valid session | `Mono` emits session |
+| Non-existent ID | `Mono.empty()` |
+| Expired session | `Mono.empty()` |
+| Redis timeout/connection failure | `Mono` emits error |
+| Database unavailable | `Mono` emits error |
+| Payload deserialization error | `Mono` emits data error per policy |
 
-Nếu onErrorResume(error -> Mono.empty()) được dùng quá rộng, ứng dụng sẽ biến sự cố hạ tầng thành hàng loạt session miss. Điều đó có thể làm người dùng bị coi là anonymous và che giấu outage. Chỉ fallback khi lỗi đã được phân loại và policy cho phép.
+If `onErrorResume(error -> Mono.empty())` is used too broadly, the application turns infrastructure failures into mass session misses. That treats users as anonymous and masks outages. Fall back only when the error is classified and policy permits it.
 
-## 16. Kiểm thử expiration event và cleanup event
+## 16. Testing Expiration Events and Cleanup Events
 
-Một số backend phát event khi key hết hạn hoặc bị xóa. Event hữu ích để cập nhật index, đóng tài nguyên phụ hoặc quan sát lifecycle, nhưng không nên là cơ chế duy nhất bảo đảm session hết hạn không được khôi phục.
+Some backends emit events when keys expire or are deleted. Events are helpful for updating indexes, closing auxiliary resources, or observing the lifecycle, yet they should not be the sole mechanism ensuring expired sessions are not restored.
 
-Redis keyspace notification là Pub/Sub và có thể bị bỏ lỡ khi subscriber mất kết nối. Test cần phân biệt:
+Redis keyspace notifications rely on Pub/Sub and can be missed when a subscriber disconnects. Tests must distinguish:
 
-- Repository lookup trả empty sau logical expiry.
-- Event được phát và consumer nhận được trong điều kiện bình thường.
-- Subscriber reconnect sau outage.
-- Cleanup/đối soát vẫn hoàn tất nếu event bị mất.
+- Repository lookups returning empty after logical expiry.
+- Events being emitted and received by consumers under normal conditions.
+- Subscriber reconnection after an outage.
+- Cleanup/reconciliation still completing if an event is missed.
 
-Với database cleanup theo lịch, event có thể do ứng dụng phát sau khi job xóa row; semantics khác Redis keyspace notification. Không giả định mọi backend phát event cùng thời điểm hoặc đúng một lần.
+With scheduled database cleanup, events may be emitted by the application after a job deletes rows; semantics differ from Redis keyspace notifications. Do not assume every backend emits events at the exact same moment or exactly once.
 
-## 17. Test matrix đề xuất
+## 17. Recommended Test Matrix
 
-| Test | Đồng hồ điều khiển | Backend | Assertion |
+| Test | Controlled clock | Backend | Assertion |
 | --- | --- | --- | --- |
-| Session còn hạn | Clock giả hoặc timestamp hiện tại | In-memory/custom repo | findById phát session |
-| Session logic hết hạn | Clock giả | In-memory/custom repo | findById empty |
-| ID không tồn tại | Không cần thời gian | Mọi repo | findById empty |
-| Backend TTL Redis | Thời gian thật | Redis Testcontainers | Key/session cuối cùng không còn trong deadline |
-| TTL refresh | Thời gian thật và request HTTP | Redis | Activity hợp lệ cập nhật last access/TTL theo semantics |
-| DB expiry query | Timestamp cố định | Reactive relational store | Query loại row hết hạn trước cleanup |
-| DB cleanup job | Scheduler/job test | Reactive relational store | Row được xóa theo batch |
-| Logout trước TTL | Không cần đợi TTL | Redis/DB | Cookie cũ không khôi phục session |
-| Store outage | Fault injection | Redis/DB | onError, không giả Mono.empty |
-| Expiry event | Event listener | Backend hỗ trợ | Event quan sát được; lookup vẫn đúng nếu event trễ |
+| Active session | Fake clock or current timestamp | In-memory/custom repo | `findById` emits session |
+| Logically expired session | Fake clock | In-memory/custom repo | `findById` empty |
+| Non-existent ID | No time control needed | Any repo | `findById` empty |
+| Redis backend TTL | Real time | Redis Testcontainers | Key/session eventually disappears within deadline |
+| TTL refresh | Real time and HTTP request | Redis | Valid activity updates last access/TTL per semantics |
+| DB expiry query | Fixed timestamp | Reactive relational store | Query excludes expired rows before cleanup |
+| DB cleanup job | Scheduler/job test | Reactive relational store | Rows deleted in batches |
+| Logout before TTL | No need to wait for TTL | Redis/DB | Old cookie does not restore session |
+| Store outage | Fault injection | Redis/DB | `onError`, not fake `Mono.empty` |
+| Expiry event | Event listener | Supporting backend | Event observed; lookup still right if event lags |
 
-Mỗi test nên có một mục tiêu chính. Không dùng một integration test dài vừa đo TTL, kiểm tra login, CORS, failover và serialization vì khi lỗi sẽ khó xác định nguyên nhân.
+Each test should have one primary goal. Do not pack TTL measurement, login, CORS, failover, and serialization into one long integration test, as failures become hard to diagnose.
 
-## 18. Ví dụ kiểm thử reactive repository bằng StepVerifier
+## 18. Example Testing a Reactive Repository with StepVerifier
 
-Với một reactive repository có sẵn test fixture, StepVerifier kiểm tra tín hiệu Mono:
+Given a reactive repository test fixture, `StepVerifier` asserts `Mono` signals:
 
 ~~~java
 @Test
@@ -337,82 +337,82 @@ void storeFailureIsNotConvertedToEmpty() {
 }
 ~~~
 
-Ví dụ đầu xác minh ID không tồn tại tạo Mono.empty(). Ví dụ thứ hai cần test double hoặc datastore fault injection được cấu hình để phát lỗi; không thể kỳ vọng lỗi nếu repository vẫn hoạt động bình thường. Dùng expectErrorSatisfies nếu cần xác minh exception class cụ thể.
+The first example verifies a non-existent ID produces `Mono.empty()`. The second requires a test double or datastore fault injection configured to emit an error; you cannot expect an error if the repository is operating normally. Use `expectErrorSatisfies` when verifying a concrete exception class.
 
-Với session hết hạn, tạo fixture có lastAccessTime và maxInactiveInterval sao cho đã vượt ngưỡng theo clock của repository, lưu fixture rồi kiểm tra findById hoàn tất empty. Nếu repository chỉ xác định expiry trong WebSession adapter, hãy kiểm thử qua WebSessionStore/WebTestClient thay vì giả định direct repository có cùng wrapper semantics.
+For expired sessions, create a fixture with `lastAccessTime` and `maxInactiveInterval` past the threshold relative to the repository's clock, save the fixture, and verify `findById` completes empty. If the repository checks expiry only inside the `WebSession` adapter, test via `WebSessionStore`/`WebTestClient` rather than assuming the direct repository has identical wrapper semantics.
 
-## 19. Tránh flaky test
+## 19. Avoiding Flaky Tests
 
-Các lỗi phổ biến:
+Common pitfalls:
 
-- Dùng timeout 100 ms nhưng CI máy chậm làm request chưa kịp lưu trước khi session hết hạn.
-- Dùng Thread.sleep cố định rồi assert key phải biến mất đúng lúc.
-- Dùng StepVerifier.withVirtualTime nhưng mong Redis TTL thay đổi.
-- Gửi request nền vô tình refresh lastAccessTime.
-- Dùng cookie jar tự động khiến test không biết request nào mang cookie.
-- Đọc backend replica thay vì primary rồi kết luận TTL chưa refresh.
-- Test song song dùng chung Redis namespace và xóa session của nhau.
+- Using a 100 ms timeout while slow CI machines prevent saving before the session expires.
+- Using a fixed `Thread.sleep` and asserting keys must disappear at that exact instant.
+- Using `StepVerifier.withVirtualTime` while expecting Redis TTL to advance.
+- Sending background requests that accidentally refresh `lastAccessTime`.
+- Using an automatic cookie jar so the test loses track of which request carries cookies.
+- Reading a backend replica instead of primary and concluding TTL did not refresh.
+- Parallel tests sharing a Redis namespace and deleting each other's sessions.
 
-Giải pháp:
+Solutions:
 
-- Dùng namespace riêng cho từng test run hoặc test class.
-- Đặt timeout đủ dài cho phần setup, chỉ dùng clock giả cho logic.
-- Dùng polling có deadline cho physical expiration.
-- Tắt background poller không liên quan trong test profile.
-- Dùng test ID/correlation ID riêng, không log session ID thật.
-- Dọn test data bằng API repository sau test.
-- Phân biệt lỗi setup, logical expiry, backend TTL và event delivery.
+- Use a separate namespace per test run or test class.
+- Set setup timeouts wide enough; use fake clocks only for logic.
+- Use bounded-deadline polling for physical expiration.
+- Disable unrelated background pollers in the test profile.
+- Use dedicated test IDs/correlation IDs; never log real session IDs.
+- Clean up test data via repository APIs after tests.
+- Distinguish setup errors, logical expiry, backend TTL, and event delivery.
 
-## 20. Quan sát production
+## 20. Observing Production
 
-Theo dõi riêng logical session lifecycle và backend storage:
+Monitor logical session lifecycle and backend storage separately:
 
 **WebFlux/Spring Session**
 
-- Số session tạo mới, khôi phục, miss và hết hạn.
-- Latency của create/save/find/delete reactive operations.
-- Tỷ lệ request tạo session mới bất thường sau khi session miss.
-- Lỗi serialize/deserialize và lỗi WebSessionStore.
-- Tỷ lệ logout thành công và lỗi repository.
+- Counts of created, restored, missed, and expired sessions.
+- Latency of reactive create/save/find/delete operations.
+- Unusual spikes in new session creation after session misses.
+- Serialization/deserialization errors and `WebSessionStore` errors.
+- Logout success rate and repository errors.
 
 **Backend**
 
-- Redis key TTL/expired key rate, memory, eviction, replication lag và event listener health.
-- Database số row hết hạn, cleanup batch duration, index/query latency và connection pool.
-- Độ trễ từ logical expiry tới physical cleanup.
-- Số lỗi datastore được phân biệt với session miss.
+- Redis key TTL/expired key rate, memory, evictions, replication lag, and event listener health.
+- Database expired row counts, cleanup batch duration, index/query latency, and connection pool health.
+- Lag between logical expiry and physical cleanup.
+- Datastore errors tracked separately from session misses.
 
-Không đưa session ID hoặc cookie vào metric label. Dùng repository type, node ID, error class và correlation ID đã được bảo vệ.
+Never put session IDs or cookies into metric labels. Use repository type, node ID, error class, and protected correlation IDs.
 
-## 21. Quy trình kiểm thử từ logic tới backend
+## 21. Testing Workflow from Logic to Backend
 
-1. Xác định timeout đang kiểm tra là idle timeout hay absolute lifetime.
-2. Xác định WebFlux đang dùng WebSessionStore và ReactiveSessionRepository nào.
-3. Viết unit test logical expiry với timestamp/Clock có thể điều khiển.
-4. Xác minh findById trả Mono.empty() cho ID không tồn tại và session hết hạn.
-5. Xác minh datastore failure phát onError, không biến thành miss.
-6. Dùng WebTestClient tạo session, lấy cookie và gửi lại request để xác minh round-trip.
-7. Dùng Redis thật hoặc reactive backend thật để kiểm tra TTL/cleanup.
-8. Poll physical deletion trong deadline, không assert thời điểm chính xác tuyệt đối.
-9. Test refresh lastAccessTime, logout và cookie cũ.
-10. Kiểm tra expiry event riêng với lookup contract.
-11. Chạy test dưới tải và quan sát clock skew, lag, retry, event delay.
+1. Determine whether the timeout under test is idle timeout or absolute lifetime.
+2. Identify which `WebSessionStore` and `ReactiveSessionRepository` WebFlux uses.
+3. Write unit tests for logical expiry using controllable timestamps/`Clock`.
+4. Verify `findById` returns `Mono.empty()` for non-existent IDs and expired sessions.
+5. Verify datastore failures emit `onError` instead of turning into misses.
+6. Use `WebTestClient` to create a session, capture the cookie, and resend requests to verify round-trip behavior.
+7. Use real Redis or a real reactive backend to verify TTL/cleanup.
+8. Poll physical deletion within a deadline instead of asserting an exact absolute instant.
+9. Test `lastAccessTime` refresh, logout, and stale cookies.
+10. Test expiry events separately from the lookup contract.
+11. Run tests under load and watch for clock skew, lag, retries, and event delays.
 
 ## 22. Checklist
 
-- [ ] Phân biệt logical expiration với physical TTL/cleanup.
-- [ ] Xác định idle timeout và absolute lifetime riêng biệt.
-- [ ] Dùng WebSession/ReactiveSessionRepository đúng reactive stack.
-- [ ] Không chạy blocking JDBC trực tiếp trên WebFlux event-loop.
-- [ ] Kiểm tra lastAccessTime, maxIdleTime và thời điểm hết hạn.
-- [ ] Logical expired/missing trả empty; datastore failure phát lỗi.
-- [ ] Không phụ thuộc hoàn toàn vào TTL vật lý hoặc cleanup job.
-- [ ] Không dùng Reactor virtual time để kết luận Redis/database clock đã chạy.
-- [ ] Redis TTL được kiểm tra bằng backend thật và deadline có sai số.
-- [ ] Database query loại row hết hạn ngay cả khi cleanup chưa chạy.
-- [ ] Refresh và cleanup không xóa nhầm session mới được cập nhật.
-- [ ] Logout làm cookie/session ID cũ không thể khôi phục.
-- [ ] Expiration event được kiểm thử riêng và có phương án khi event bị bỏ lỡ.
-- [ ] Test cô lập namespace và không log session credential.
+- [ ] Distinguish logical expiration from physical TTL/cleanup.
+- [ ] Define idle timeout and absolute lifetime separately.
+- [ ] Use `WebSession`/`ReactiveSessionRepository` matching the reactive stack.
+- [ ] Never run blocking JDBC directly on the WebFlux event loop.
+- [ ] Verify `lastAccessTime`, `maxIdleTime`, and expiration timestamps.
+- [ ] Logically expired/missing sessions return empty; datastore failures emit errors.
+- [ ] Do not rely solely on physical TTL or cleanup jobs.
+- [ ] Never use Reactor virtual time to conclude Redis/database clocks advanced.
+- [ ] Test Redis TTL against a real backend with a margin-aware deadline.
+- [ ] Database queries filter out expired rows even before cleanup runs.
+- [ ] Refresh and cleanup never mistakenly delete newly updated sessions.
+- [ ] Logout prevents old cookies/session IDs from restoring sessions.
+- [ ] Expiration events are tested separately with fallback plans for missed events.
+- [ ] Tests isolate namespaces and never log session credentials.
 
-Kiểm thử mốc thời gian logic và TTL backend cần hai lớp assertion độc lập. Logical expiration quyết định repository có được phép trả session hay không; physical TTL/cleanup quyết định dữ liệu còn nằm trong backend bao lâu. Với WebFlux, dùng Clock/timestamp điều khiển và StepVerifier cho logic reactive, WebTestClient cho cookie/session round-trip, rồi dùng Redis hoặc reactive store thật để kiểm tra TTL vật lý. Tách các lớp này giúp test chính xác, tránh flaky timing và phát hiện trường hợp dữ liệu đã hết hạn nhưng vẫn bị khôi phục hoặc backend không dọn dữ liệu theo kỳ vọng.
+Testing logical expiration timestamps and backend TTL requires two independent assertion layers. Logical expiration decides whether the repository may return a session; physical TTL/cleanup decides how long data remains in the backend. With WebFlux, use a controllable `Clock`/timestamps and `StepVerifier` for reactive logic, `WebTestClient` for cookie/session round-trips, and real Redis or a reactive store to test physical TTL. Separating these layers keeps tests accurate, avoids timing flakiness, and catches cases where expired data is still restored or the backend fails to purge data as expected.

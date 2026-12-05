@@ -1,68 +1,68 @@
-# Phân biệt collection mặc định và collection do ứng dụng tạo trong Couchbase
+# Distinguishing Between the Default Collection and Application-Created Collections in Couchbase
 
-Khi bắt đầu dùng **Spring Data Couchbase**, chúng ta thường cấu hình tên bucket, khai báo một entity `@Document` và lưu dữ liệu qua `CouchbaseRepository`. Cách làm này có thể hoạt động mà không cần chỉ rõ scope hoặc collection. Tuy nhiên, khi hệ thống có nhiều loại dữ liệu hoặc nhiều dịch vụ cùng sử dụng một bucket, cần phân biệt rõ **collection mặc định** với **collection do ứng dụng tạo** để tránh ghi dữ liệu sai nơi, truy vấn sai tập tài liệu hoặc cấp quyền quá rộng.
+When getting started with **Spring Data Couchbase**, we typically configure a bucket name, declare a `@Document` entity, and persist data via `CouchbaseRepository`. This approach works without specifying a scope or collection. However, when a system has multiple data types or multiple services sharing a bucket, it is essential to clearly distinguish the **default collection** from **application-created collections** to avoid writing data to the wrong place, querying the wrong set of documents, or granting overly broad permissions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vị trí của collection mặc định trong cấu trúc bucket–scope–collection.
-- Xác định đường dẫn thực tế của document khi dùng Couchbase Java SDK hoặc Spring Data Couchbase.
-- Chọn collection phù hợp, tạo chỉ mục và truy vấn SQL++ đúng phạm vi.
-- Nhận diện những lưu ý về phân quyền, TTL, CAS và chuyển đổi dữ liệu giữa các collection.
+- Explain the position of the default collection in the bucket–scope–collection hierarchy.
+- Determine the actual path of a document when using the Couchbase Java SDK or Spring Data Couchbase.
+- Choose the appropriate collection, create indexes, and write SQL++ queries within the right scope.
+- Identify considerations regarding permissions, TTL, CAS, and migrating data between collections.
 
-## 1. Nhìn đúng cấu trúc bucket, scope và collection
+## 1. Understanding the Bucket, Scope, and Collection Hierarchy
 
-Trong Couchbase, dữ liệu được tổ chức theo ba tầng:
+In Couchbase, data is organized into three levels:
 
-| Tầng | Vai trò | Ví dụ |
+| Level | Role | Example |
 | --- | --- | --- |
-| **Bucket** | Không gian lưu trữ cấp cao; là nơi cấu hình tài nguyên và nhiều chính sách lưu trữ. | `shop` |
-| **Scope** | Nhóm các collection có liên quan trong một bucket. | `_default`, `commerce` |
-| **Collection** | Tập document mà ứng dụng đọc/ghi; document được nhận diện bởi key trong phạm vi collection đó. | `_default`, `orders`, `customers` |
+| **Bucket** | Top-level storage space; where resources and many storage policies are configured. | `shop` |
+| **Scope** | A group of related collections within a bucket. | `_default`, `commerce` |
+| **Collection** | A set of documents that an application reads/writes; a document is identified by its key within that collection. | `_default`, `orders`, `customers` |
 
-Ví dụ một bucket phục vụ hệ thống bán hàng:
+Example of a bucket serving an e-commerce system:
 
 ```text
 bucket: shop
 ├── scope: _default
-│   ├── collection: _default     ← collection mặc định của bucket
-│   └── collection: audit        ← collection do ứng dụng/người quản trị tạo
-└── scope: commerce              ← scope do ứng dụng/người quản trị tạo
-    ├── collection: orders       ← collection do ứng dụng/người quản trị tạo
-    └── collection: customers    ← collection do ứng dụng/người quản trị tạo
+│   ├── collection: _default     ← default collection of the bucket
+│   └── collection: audit        ← application/administrator-created collection
+└── scope: commerce              ← application/administrator-created scope
+    ├── collection: orders       ← application/administrator-created collection
+    └── collection: customers    ← application/administrator-created collection
 ```
 
-Mỗi bucket có scope tên **`_default`** và collection mặc định **`_default`** nằm trong scope đó. Vì vậy, tên đầy đủ của collection mặc định trong ví dụ là **`shop`.`_default`.`_default`**. Hai thành phần `_default` khác nhau: thành phần đầu là *scope*, thành phần sau là *collection*.
+Every bucket has a scope named **`_default`** and a default collection **`_default`** inside that scope. Therefore, the fully qualified name of the default collection in this example is **`shop`.`_default`.`_default`**. The two `_default` components are different: the first is the *scope*, and the second is the *collection*.
 
-**Điểm dễ nhầm:** Một collection do ứng dụng tạo vẫn có thể nằm trong scope `_default` (ví dụ `shop._default.audit`). Nó **không** trở thành collection mặc định chỉ vì nằm trong scope mặc định. Collection mặc định là collection đặc biệt có tên `_default` trong scope `_default`.
+**Common misconception:** An application-created collection can still reside in the `_default` scope (for example, `shop._default.audit`). It does **not** become the default collection simply because it resides in the default scope. The default collection is specifically the collection named `_default` inside the `_default` scope.
 
-## 2. Khác nhau ở đâu?
+## 2. Where Do They Differ?
 
-| Tiêu chí | Collection mặc định | Collection do ứng dụng tạo |
+| Criterion | Default Collection | Application-Created Collection |
 | --- | --- | --- |
-| **Cách hình thành** | Có sẵn cùng bucket để hỗ trợ cách truy cập bucket truyền thống. | Phải được tạo rõ ràng qua giao diện quản trị, CLI, API hoặc SDK quản trị. |
-| **Đường dẫn** | Luôn là `<bucket>._default._default`. | Là `<bucket>.<scope>.<collection>` tùy thiết kế. |
-| **Tên gọi** | Sử dụng tên dành riêng `_default`. | Sử dụng tên nghiệp vụ như `orders`, `customers`, `sessions` theo quy tắc đặt tên Couchbase. |
-| **Truy cập bằng Java SDK** | `bucket.defaultCollection()`. | `bucket.scope("commerce").collection("orders")`. |
-| **Truy cập bằng Spring Data** | Có thể là đích mặc định khi ứng dụng không khai báo scope/collection riêng, tùy cấu hình. | Khai báo rõ đích bằng `@Scope`, `@Collection` hoặc cơ chế chọn scope/collection tương ứng của phiên bản đang dùng. |
-| **Truy vấn SQL++** | Truy vấn tới `bucket._default._default`; có thể dùng cú pháp rút gọn tên bucket khi ngữ cảnh cho phép. | Nên dùng đường dẫn đầy đủ `bucket.scope.collection`. |
-| **Chỉ mục** | Chỉ mục tạo trên collection mặc định. | Cần chỉ mục phù hợp trên **chính collection mới**; không kế thừa chỉ mục collection mặc định. |
-| **Phân quyền** | Có thể cấp quyền theo bucket, scope hoặc collection tùy vai trò. | Có thể giới hạn quyền tới collection nghiệp vụ cụ thể. |
-| **Mục đích thực tế** | Ứng dụng cũ, thử nghiệm, khởi đầu đơn giản. | Phân tách miền dữ liệu, dịch vụ và chính sách vận hành rõ ràng. |
+| **How it is created** | Created automatically with the bucket to support traditional bucket access. | Must be explicitly created via the admin UI, CLI, API, or management SDK. |
+| **Path** | Always `<bucket>._default._default`. | `<bucket>.<scope>.<collection>` based on design. |
+| **Naming** | Uses the reserved name `_default`. | Uses domain names like `orders`, `customers`, `sessions` following Couchbase naming rules. |
+| **Access via Java SDK** | `bucket.defaultCollection()`. | `bucket.scope("commerce").collection("orders")`. |
+| **Access via Spring Data** | Can be the default target when the application does not declare a separate scope/collection, depending on configuration. | Explicitly declare the target using `@Scope`, `@Collection`, or the corresponding scope/collection selection mechanism for your version. |
+| **SQL++ queries** | Queries `bucket._default._default`; may use shorthand bucket name syntax where context allows. | Should use the full path `bucket.scope.collection`. |
+| **Indexes** | Indexes are created on the default collection. | Requires appropriate indexes on the **new collection itself**; does not inherit default collection indexes. |
+| **Permissions** | Permissions can be granted at the bucket, scope, or collection level depending on roles. | Permissions can be restricted to a specific domain collection. |
+| **Practical purpose** | Legacy applications, experimentation, simple starting points. | Separating data domains, services, and explicit operational policies. |
 
-Hai loại collection vẫn cùng tuân theo mô hình document/key-value của Couchbase. Việc lưu trong collection tự tạo **không làm document tự động có schema cố định**, cũng không làm mỗi collection biến thành một bucket độc lập với dung lượng riêng.
+Both types of collections still follow Couchbase's document/key-value model. Storing data in a custom collection **does not automatically enforce a fixed schema on documents**, nor does it turn each collection into an independent bucket with its own dedicated capacity.
 
-## 3. Ví dụ: cùng một key, hai collection khác nhau
+## 3. Example: Same Key, Two Different Collections
 
-Giả sử hệ thống có bucket `shop`. Ứng dụng cũ ghi đơn hàng vào collection mặc định; phiên bản mới được thiết kế ghi vào collection `commerce.orders`.
+Suppose the system has a bucket named `shop`. The legacy application writes orders to the default collection; the new version is designed to write to the `commerce.orders` collection.
 
-Với **Couchbase Java SDK**, hai đường truy cập khác nhau:
+With the **Couchbase Java SDK**, the two access paths are different:
 
 ```java
 import com.couchbase.client.java.Bucket;
 import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.json.JsonObject;
 
-// cluster là Cluster đã kết nối tới Couchbase.
+// cluster is a Cluster already connected to Couchbase.
 Bucket bucket = cluster.bucket("shop");
 
 Collection legacy = bucket.defaultCollection();
@@ -77,21 +77,21 @@ orders.upsert("order::1001", JsonObject.create()
     .put("customerId", "C001"));
 ```
 
-Mặc dù cùng key `order::1001`, đây là **hai document độc lập** vì key chỉ xác định duy nhất document **bên trong một collection**. Lệnh `legacy.get("order::1001")` và `orders.get("order::1001")` sẽ trả về nội dung ở hai nơi khác nhau.
+Despite having the same key `order::1001`, these are **two independent documents** because a key uniquely identifies a document **only within a single collection**. Calling `legacy.get("order::1001")` and `orders.get("order::1001")` will return content from two different locations.
 
-Ví dụ này giả định bucket, scope và collection đã tồn tại và tài khoản được cấp quyền tương ứng. **Gọi `bucket.scope(...).collection(...)` chỉ lấy đối tượng truy cập; không tự tạo scope hoặc collection trên server.**
+This example assumes the bucket, scope, and collection already exist and the account has been granted the corresponding permissions. **Calling `bucket.scope(...).collection(...)` only obtains the accessor object; it does not automatically create the scope or collection on the server.**
 
-### Hệ quả quan trọng
+### Important Consequences
 
-- Nếu ứng dụng chuyển từ collection mặc định sang `commerce.orders` mà chưa di chuyển dữ liệu, đọc key cũ tại collection mới có thể nhận lỗi *document not found*.
-- Việc ghi cùng key ở hai collection không phải cập nhật cùng một document và không có cơ chế tự đồng bộ dữ liệu.
-- Muốn tra cứu `order::1001`, cần xác định **đúng bucket, scope, collection và key**. Chỉ biết key là chưa đủ.
+- If an application switches from the default collection to `commerce.orders` without migrating data, reading old keys from the new collection may result in a *document not found* error.
+- Writing the same key in two collections does not update the same document, and there is no automatic data synchronization mechanism between them.
+- To look up `order::1001`, you must specify **the exact bucket, scope, collection, and key**. Knowing the key alone is not enough.
 
-## 4. Mapping collection trong Spring Data Couchbase
+## 4. Mapping Collections in Spring Data Couchbase
 
-Trong Spring Data Couchbase, entity thể hiện kiểu document; repository cung cấp API lưu, lấy và truy vấn document. Tên bucket thường được cấu hình ở mức ứng dụng, còn scope và collection có thể được chỉ rõ ở mức entity.
+In Spring Data Couchbase, an entity represents a document type, and a repository provides the API to save, retrieve, and query documents. The bucket name is usually configured at the application level, while the scope and collection can be specified at the entity level.
 
-Ví dụ entity cho collection do ứng dụng tạo:
+Example of an entity for an application-created collection:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -109,11 +109,11 @@ public class OrderDocument {
     private String customerId;
     private String status;
 
-    // Constructor và getter/setter được lược bỏ để tập trung vào mapping.
+    // Constructors and getters/setters omitted to focus on mapping.
 }
 ```
 
-Repository tương ứng:
+The corresponding repository:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -123,9 +123,9 @@ public interface OrderRepository
 }
 ```
 
-Khi ứng dụng dùng phiên bản Spring Data Couchbase hỗ trợ hai annotation này và không có cấu hình ghi đè vị trí, các thao tác của `OrderRepository` được định tuyến tới `shop.commerce.orders` (với bucket ứng dụng là `shop`).
+When an application uses a Spring Data Couchbase version that supports these two annotations and has no location override configuration, operations on `OrderRepository` are routed to `shop.commerce.orders` (assuming the application bucket is `shop`).
 
-Ngược lại, entity đơn giản sau **không yêu cầu collection nghiệp vụ riêng**:
+Conversely, the following simple entity **does not require a separate domain collection**:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -138,19 +138,19 @@ public class LegacyOrderDocument {
 }
 ```
 
-Nếu ứng dụng giữ cấu hình scope/collection mặc định, entity này dùng collection `_default` trong scope `_default`. Cần kiểm tra cấu hình, phiên bản Spring Data Couchbase và mọi cơ chế chọn collection đang áp dụng: **không nên suy ra đích lưu chỉ từ việc thiếu annotation** trong một dự án đã tùy biến cấu hình.
+If the application retains the default scope/collection configuration, this entity uses the `_default` collection in the `_default` scope. You should verify your configuration, Spring Data Couchbase version, and any active collection-selection mechanisms: **you should not infer the storage target solely from the absence of annotations** in a project with customized configuration.
 
-### Những điều annotation không thực hiện
+### What the Annotations Do Not Do
 
-`@Scope("commerce")` và `@Collection("orders")` là khai báo **ánh xạ vị trí lưu trữ**, không phải lệnh tạo tài nguyên Couchbase. Trước khi chạy ứng dụng, người vận hành hoặc quy trình triển khai cần tạo `commerce` và `orders`, cấp quyền thích hợp, đồng thời chuẩn bị chỉ mục cho các truy vấn. Cách tạo có thể qua Couchbase Web Console hoặc API/SDK quản trị.
+`@Scope("commerce")` and `@Collection("orders")` are **storage location mapping** declarations, not commands to create Couchbase resources. Before running the application, operators or the deployment pipeline must create `commerce` and `orders`, grant appropriate permissions, and prepare indexes for queries. Creation can be done via the Couchbase Web Console or the management API/SDK.
 
-Tương tự, một repository reactive (`ReactiveCouchbaseRepository`) không tự thay đổi đích lưu: chọn reactive ảnh hưởng cách xử lý bất đồng bộ và luồng dữ liệu, còn **scope/collection vẫn phải được ánh xạ đúng**.
+Similarly, a reactive repository (`ReactiveCouchbaseRepository`) does not automatically change the storage target: choosing reactive affects asynchronous processing and data streams, while the **scope/collection must still be properly mapped**.
 
-## 5. Truy vấn SQL++ phải chỉ rõ collection
+## 5. SQL++ Queries Must Explicitly Specify the Collection
 
-SQL++ (trước đây thường được gọi là N1QL) sử dụng *keyspace* để xác định nơi lấy document. Dùng dấu backtick để bao tên bucket, scope và collection khi cần, đặc biệt nếu tên có dấu gạch nối hoặc ký tự cần escape.
+SQL++ (formerly commonly known as N1QL) uses a *keyspace* to determine where to fetch documents. Use backticks to wrap bucket, scope, and collection names when needed, especially if names contain hyphens or characters requiring escaping.
 
-Truy vấn trên collection mặc định:
+Querying the default collection:
 
 ```sql
 SELECT META(d).id AS documentId, d.status
@@ -158,7 +158,7 @@ FROM `shop`.`_default`.`_default` AS d
 WHERE d.customerId = "C001";
 ```
 
-Truy vấn trên collection nghiệp vụ:
+Querying a domain collection:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -166,95 +166,95 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.customerId = "C001";
 ```
 
-Hai câu truy vấn có điều kiện giống nhau nhưng **không đọc cùng tập document**. Đối với collection mặc định, một số câu lệnh/ngữ cảnh cho phép viết rút gọn bằng cách chỉ nêu tên bucket `shop` trong mệnh đề `FROM`; khi dạy, đọc log hoặc xử lý lỗi, dùng đường dẫn đầy đủ thường dễ kiểm chứng hơn.
+Both queries have identical filter conditions, yet they **do not read the same set of documents**. For the default collection, some statements/contexts allow a shorthand syntax by specifying only the bucket name `shop` in the `FROM` clause; however, when teaching, reading logs, or troubleshooting errors, using the full path is usually easier to verify.
 
-Với truy vấn có điều kiện, cần tạo chỉ mục trên collection được truy vấn; ví dụ:
+For conditional queries, you need to create an index on the collection being queried; for example:
 
 ```sql
 CREATE INDEX ix_orders_customer
 ON `shop`.`commerce`.`orders`(customerId);
 ```
 
-Chỉ mục trên `shop._default._default` **không phục vụ thay cho** chỉ mục trên `shop.commerce.orders`. Thiết kế chỉ mục thực tế phải xem thêm điều kiện lọc, sắp xếp, kiểu truy vấn do repository sinh ra và cấu hình phân biệt loại document của Spring Data. Truy cập trực tiếp bằng KV API (`get`, `upsert`) qua key không đòi hỏi chỉ mục SQL++ thứ cấp.
+An index on `shop._default._default` **cannot serve as a substitute for** an index on `shop.commerce.orders`. Actual index design must also account for filter conditions, sorting, repository-generated query shapes, and Spring Data's document type discrimination configuration. Direct access via the KV API (`get`, `upsert`) by key does not require secondary SQL++ indexes.
 
-## 6. Lợi ích và giới hạn của collection do ứng dụng tạo
+## 6. Benefits and Limitations of Application-Created Collections
 
-### Tách miền dữ liệu rõ ràng
+### Clear Separation of Data Domains
 
-Thay vì đưa toàn bộ `orders`, `customers`, `sessions` và `audit` vào một collection, có thể tách các tập document theo nghiệp vụ. Điều này giúp đặt tên rõ ràng, giảm nhầm lẫn khi tìm dữ liệu và dễ tổ chức index, quyền truy cập hoặc vòng đời document theo từng collection.
+Instead of putting all `orders`, `customers`, `sessions`, and `audit` into a single collection, you can separate document sets by business domain. This provides clearer naming, reduces confusion when locating data, and makes it easier to organize indexes, access permissions, or document lifecycles per collection.
 
-Tuy nhiên, collection không tự bảo đảm rằng mọi document có cùng cấu trúc. Ứng dụng vẫn cần quy ước schema, versioning và kiểm tra dữ liệu khi cần.
+However, a collection does not automatically guarantee that all documents share the same structure. The application still needs schema conventions, versioning, and data validation where necessary.
 
-### Phân quyền có phạm vi hẹp
+### Fine-Grained Permissions
 
-Couchbase hỗ trợ cấp quyền ở những phạm vi thích hợp với vai trò và phiên bản đang sử dụng. Ví dụ, dịch vụ quản lý đơn hàng có thể được cấp quyền cho `commerce.orders` mà không được truy cập `commerce.customers`. Điều này thuận lợi cho phân quyền theo trách nhiệm của từng dịch vụ.
+Couchbase supports granting permissions at granularities appropriate for the roles and version in use. For example, an order management service can be granted permissions on `commerce.orders` without being able to access `commerce.customers`. This aligns well with least-privilege access according to each service's responsibilities.
 
-Tách collection **không tự động tạo ranh giới bảo mật**: nếu tài khoản ứng dụng vẫn có vai trò quá rộng ở cấp bucket thì tài khoản đó vẫn có thể truy cập các collection khác theo quyền đã được cấp.
+Separating collections **does not automatically create a security boundary**: if an application account still holds overly broad bucket-level roles, that account can still access other collections under its granted privileges.
 
-### Chính sách TTL và nhất quán
+### TTL and Consistency Policies
 
-Document ở cả hai loại collection có thể dùng TTL/expiry và CAS (*Compare-And-Swap*) theo các API, khả năng của phiên bản Couchbase đang dùng. Với collection tạo riêng, chính sách tuổi thọ tối đa có thể được cấu hình ở cấp collection khi hệ thống hỗ trợ; cần kiểm tra thêm chính sách kế thừa hoặc giới hạn ở cấp bucket.
+Documents in both types of collections can use TTL/expiry and CAS (*Compare-And-Swap*) according to the APIs and capabilities of your Couchbase version. For custom collections, a maximum lifetime (MaxTTL) policy can be configured at the collection level when supported by the system; you should also check inheritance or limit policies at the bucket level.
 
-- **TTL/expiry** điều khiển khi nào document hết hạn; việc chuyển document giữa các collection không tự bảo toàn expiry nếu quy trình sao chép không xử lý thuộc tính này đúng cách.
-- **CAS** dùng để phát hiện xung đột khi cập nhật một document; CAS không hợp nhất hai document cùng key nằm ở hai collection khác nhau.
-- **Giao dịch** cần được thiết kế bằng tính năng transaction và điều kiện hỗ trợ của Couchbase/Spring Data; chỉ tách thành các collection không tự mang lại tính nguyên tử cho nhiều thao tác.
+- **TTL/expiry** controls when a document expires; moving documents between collections does not automatically preserve expiry unless the copy process handles this attribute properly.
+- **CAS** is used to detect conflicts when updating a single document; CAS does not merge or link two documents with the same key residing in different collections.
+- **Transactions** must be designed using Couchbase/Spring Data transaction features and their supported conditions; merely splitting data into collections does not automatically provide atomicity across multiple operations.
 
-### Giới hạn vận hành cần nhớ
+### Operational Limitations to Keep in Mind
 
-Các collection trong cùng bucket vẫn chia sẻ hạ tầng và phần lớn tài nguyên cấp bucket. Một collection mới không đương nhiên có quota lưu trữ, tài nguyên cluster, replication hay backup độc lập như một bucket riêng. Chọn tạo collection hay bucket mới cần dựa trên yêu cầu cô lập tài nguyên và vận hành, không chỉ dựa vào tên miền dữ liệu.
+Collections within the same bucket still share the underlying infrastructure and most bucket-level resources. A new collection does not inherently have an independent storage quota, cluster resources, replication, or backup schedule like a separate bucket. Choosing between creating a new collection or a new bucket should be based on resource and operational isolation requirements, not solely on data domain names.
 
-## 7. Chọn collection nào cho dự án?
+## 7. Which Collection Should You Choose for Your Project?
 
-| Tình huống | Gợi ý |
+| Scenario | Recommendation |
 | --- | --- |
-| Học API CRUD cơ bản hoặc chạy thử nhanh với một loại document. | Collection mặc định đủ để khởi đầu, miễn là người học biết chính xác document đang nằm ở đâu. |
-| Dự án có nhiều loại document với truy vấn và chỉ mục khác nhau. | Tạo collection riêng theo nhóm nghiệp vụ, ví dụ `commerce.orders` và `commerce.customers`. |
-| Nhiều dịch vụ sử dụng chung bucket nhưng cần giới hạn quyền. | Chọn scope/collection rõ ràng và cấp quyền đúng phạm vi cần dùng. |
-| Cần quy tắc hết hạn khác nhau cho dữ liệu phiên, giỏ hàng và đơn hàng. | Xem xét collection riêng và xác minh khả năng/cấu hình TTL ở bản Couchbase sử dụng. |
-| Dữ liệu cũ đã nằm trong `_default._default` và đang đổi kiến trúc. | Lập kế hoạch di chuyển dữ liệu và đổi mapping một cách có kiểm chứng; không chỉ thêm annotation. |
+| Learning basic CRUD APIs or running a quick prototype with one document type. | The default collection is sufficient to start, provided you know exactly where the documents are stored. |
+| A project has multiple document types with different queries and indexes. | Create separate collections by domain group, such as `commerce.orders` and `commerce.customers`. |
+| Multiple services share a bucket but require restricted permissions. | Choose explicit scopes/collections and grant permissions scoped strictly to what is needed. |
+| Different expiration rules are needed for session, cart, and order data. | Consider separate collections and verify TTL capabilities/configuration in your Couchbase version. |
+| Legacy data already sits in `_default._default` and the architecture is changing. | Plan a verifiable data migration and mapping change; do not just add annotations. |
 
-Không có quy tắc “mỗi entity bắt buộc một collection”. Có thể lưu nhiều loại document trong một collection nếu truy vấn, chỉ mục, phân quyền và vòng đời dữ liệu tương đồng. Ngược lại, nếu cần ranh giới vận hành rõ, tách collection sớm thường giúp thiết kế dễ hiểu hơn.
+There is no rule stating "every entity must have its own collection." You can store multiple document types in a single collection if their queries, indexes, permissions, and data lifecycles are similar. Conversely, if clear operational boundaries are needed, separating collections early often makes the design easier to understand.
 
-## 8. Chuyển từ collection mặc định sang collection tự tạo
+## 8. Migrating from the Default Collection to a Custom Collection
 
-Giả sử `OrderDocument` trước đây được ghi vào `shop._default._default`, sau đó nhóm phát triển quyết định dùng `shop.commerce.orders`. Một trình tự triển khai có thể là:
+Suppose `OrderDocument` was previously written to `shop._default._default`, and the team later decides to use `shop.commerce.orders`. A sound rollout sequence could be:
 
-1. **Kiểm kê:** xác định các document đơn hàng đang nằm ở đâu, key, cấu trúc, expiry và các luồng đang đọc/ghi chúng.
-2. **Chuẩn bị đích:** tạo scope `commerce`, collection `orders`; cấp quyền và tạo các chỉ mục phục vụ truy vấn trên collection mới.
-3. **Di chuyển có kiểm chứng:** sao chép hoặc chuyển document bằng công cụ/quy trình thích hợp, bảo toàn key và các thuộc tính quan trọng khi cần; kiểm tra số lượng, nội dung và tính nhất quán.
-4. **Đổi mapping/đường truy cập:** cập nhật `@Scope`, `@Collection`, các thao tác SDK, câu SQL++ và cấu hình liên quan; lên kế hoạch xử lý ghi phát sinh trong giai đoạn chuyển đổi.
-5. **Kiểm thử trước khi dọn nguồn:** xác minh CRUD theo key, query theo index, phân quyền, TTL và các luồng lỗi; chỉ xóa dữ liệu cũ khi đã có phương án quay lại và chắc chắn không còn phụ thuộc.
+1. **Inventory:** Identify where order documents currently live, their keys, structures, expiry values, and the flows reading/writing them.
+2. **Prepare the target:** Create the `commerce` scope and `orders` collection; grant permissions and create indexes to serve queries on the new collection.
+3. **Verifiable migration:** Copy or move documents using an appropriate tool/process, preserving keys and critical attributes as needed; verify counts, contents, and consistency.
+4. **Update mappings/access paths:** Update `@Scope`, `@Collection`, SDK operations, SQL++ queries, and related configurations; plan how to handle ongoing writes during the transition window.
+5. **Verify before cleaning up the source:** Test key-based CRUD, indexed queries, permissions, TTL, and error flows; delete old data only when a rollback plan is in place and you are certain no dependencies remain.
 
-Đặc biệt, **đổi `@Collection` không phải lệnh migrate**. Nếu vừa đổi mapping vừa chuyển dữ liệu trong hệ thống vẫn phát sinh ghi, cần xử lý bài toán đồng bộ/gián đoạn theo yêu cầu nghiệp vụ; nếu bỏ qua, đơn hàng mới và cũ có thể nằm rải rác ở hai collection.
+In particular, **changing `@Collection` is not a migration command**. If you switch mappings while migrating data in a live system that continues to receive writes, you must handle synchronization or downtime according to business requirements; otherwise, new and old orders may end up scattered across two collections.
 
-## 9. Lỗi thường gặp và cách nhận diện
+## 9. Common Errors and How to Identify Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `get(id)` không thấy document dù Console hiển thị document cùng key. | Ứng dụng đang truy cập collection khác. | So sánh đủ `bucket.scope.collection` ở Console và trong SDK/mapping. |
-| Ứng dụng không truy cập được `commerce.orders`. | Scope/collection chưa tồn tại hoặc quyền tài khoản chưa đủ. | Kiểm tra tài nguyên trên server và các role được cấp. |
-| KV `get` hoạt động, nhưng truy vấn repository/SQL++ thất bại. | Chưa có chỉ mục phù hợp trên collection đích hoặc truy vấn được sinh ra cần điều kiện/index khác. | Kiểm tra câu SQL++, thông báo lỗi truy vấn và index trên đúng keyspace. |
-| Dữ liệu mới nằm trong `orders`, dữ liệu cũ vẫn trong `_default`. | Đổi mapping mà chưa migrate. | Kiểm tra tồn tại của key và số lượng document ở cả hai nơi. |
-| Dịch vụ đọc được dữ liệu từ collection ngoài phạm vi mong muốn. | Role được cấp ở phạm vi quá rộng. | Rà soát quyền bucket/scope/collection của tài khoản dịch vụ. |
+| `get(id)` does not find the document even though the Console shows a document with the same key. | The application is accessing a different collection. | Compare the full `bucket.scope.collection` in the Console against the SDK/mapping. |
+| The application cannot access `commerce.orders`. | The scope/collection does not exist yet or account permissions are insufficient. | Check the resources on the server and the granted roles. |
+| KV `get` works, but repository/SQL++ queries fail. | No suitable index exists on the target collection, or the generated query requires different conditions/indexes. | Check the SQL++ query, query error message, and indexes on the exact keyspace. |
+| New data goes into `orders`, while old data remains in `_default`. | Mapping was changed without migrating existing data. | Check key existence and document counts in both locations. |
+| A service can read data from a collection outside its intended scope. | Roles were granted at too broad a level. | Review the bucket/scope/collection permissions of the service account. |
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Check
 
-**Tình huống 1.** Bucket `shop` có `shop._default._default` và `shop._default.audit`. Collection nào là collection mặc định?
+**Scenario 1.** Bucket `shop` has `shop._default._default` and `shop._default.audit`. Which collection is the default collection?
 
-**Đáp án:** Chỉ `shop._default._default`. `audit` là collection do ứng dụng tạo, dù nằm trong scope `_default`.
+**Answer:** Only `shop._default._default`. `audit` is an application-created collection, even though it resides in the `_default` scope.
 
-**Tình huống 2.** Hai collection `shop._default._default` và `shop.commerce.orders` đều có document key `order::1001`. Đây có phải một document không?
+**Scenario 2.** Both `shop._default._default` and `shop.commerce.orders` have a document with key `order::1001`. Are they the same document?
 
-**Đáp án:** Không. Key chỉ là duy nhất trong từng collection; mỗi collection chứa document độc lập.
+**Answer:** No. A key is unique only within each collection; each collection holds an independent document.
 
-**Tình huống 3.** Thêm `@Scope("commerce")` và `@Collection("orders")` vào entity có tự tạo collection và di chuyển dữ liệu cũ không?
+**Scenario 3.** Does adding `@Scope("commerce")` and `@Collection("orders")` to an entity automatically create the collection and migrate old data?
 
-**Đáp án:** Không. Cần tạo tài nguyên ở Couchbase và thực hiện di chuyển dữ liệu bằng quy trình riêng.
+**Answer:** No. You must create the resources in Couchbase and perform data migration through a separate process.
 
-**Tình huống 4.** Index `customerId` đã có trên collection mặc định. Truy vấn `commerce.orders` theo `customerId` có tự dùng index đó không?
+**Scenario 4.** An index on `customerId` already exists on the default collection. Will querying `commerce.orders` by `customerId` automatically use that index?
 
-**Đáp án:** Không. Chỉ mục gắn với collection được tạo. Cần chỉ mục thích hợp trên `commerce.orders` nếu truy vấn yêu cầu.
+**Answer:** No. Indexes are bound to the collection on which they are created. An appropriate index on `commerce.orders` is required if the query needs one.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Collection mặc định** là `<bucket>._default._default`, thuận tiện cho cách sử dụng đơn giản và tương thích với ứng dụng cũ. **Collection do ứng dụng tạo** là tập document có tên và vị trí được lựa chọn rõ ràng, giúp tổ chức dữ liệu, chỉ mục, phân quyền và chính sách vận hành theo nghiệp vụ. Trong Spring Data Couchbase, điều quan trọng nhất là xác minh entity/repository thực sự đang thao tác với **collection nào**, bởi cùng một key trong hai collection là hai document khác nhau.
+The **default collection** is `<bucket>._default._default`, convenient for simple usage and legacy application compatibility. An **application-created collection** is a set of documents with an explicitly chosen name and location, helping organize data, indexes, permissions, and operational policies by domain. In Spring Data Couchbase, the most important thing is to verify **which collection** an entity/repository is actually operating on, because the same key in two collections represents two different documents.

@@ -1,31 +1,31 @@
-# Link first và last
+# First and Last Links
 
-Khi API trả về một tập dữ liệu phân trang, client thường cần đi sang trang liền trước hoặc liền sau. Tuy nhiên, giao diện cũng có thể cần quay thẳng về trang đầu hoặc nhảy tới trang cuối. Spring HATEOAS biểu diễn hai điểm điều hướng này bằng các quan hệ liên kết `first` và `last` trong `PagedModel`.
+When an API returns a paginated dataset, clients often need to move to the immediately preceding or following page. However, the UI may also need to jump directly back to the first page or forward to the last page. Spring HATEOAS represents these two navigation anchors using the `first` and `last` link relations in `PagedModel`.
 
-`first` trỏ tới trang đầu tiên của tập kết quả hiện tại; `last` trỏ tới trang cuối cùng. Client đọc `href` từ các quan hệ này để điều hướng, không cần tự tính URI hoặc tự ghép tham số `page`. Với Spring Data, `PagedResourcesAssembler` có thể tạo các liên kết phân trang dựa trên `Page<T>` và request hiện tại. Bài học này thuộc chương **PagedModel** của module **SPRING_HATEOAS**, tập trung vào ý nghĩa, cách sinh, cấu hình và kiểm thử `first` cùng `last`.
+`first` points to the first page of the current result set; `last` points to the final page. Clients read `href` from these relations to navigate, without needing to compute URIs or manually assemble the `page` parameter. With Spring Data, `PagedResourcesAssembler` can generate pagination links based on `Page<T>` and the current request. This lesson belongs to the **PagedModel** chapter of the **SPRING_HATEOAS** module, focusing on the meaning, generation, configuration, and testing of `first` and `last`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `first` và `last` với `prev`, `next` và `self`.
-- Hiểu quan hệ giữa chỉ số trang, kích thước trang và trang cuối.
-- Dùng `PagedResourcesAssembler` để tạo liên kết điều hướng.
-- Điều chỉnh việc luôn xuất `first` và `last` bằng `setForceFirstAndLastRels`.
-- Giữ lại tham số lọc, sắp xếp và kích thước trang trong các liên kết.
-- Kiểm thử link biên trang và xử lý tập dữ liệu rỗng hoặc không biết tổng số trang.
+- Distinguish `first` and `last` from `prev`, `next`, and `self`.
+- Understand the relationship between page index, page size, and the last page.
+- Use `PagedResourcesAssembler` to generate navigation links.
+- Control always emitting `first` and `last` via `setForceFirstAndLastRels`.
+- Preserve filter, sort, and page size parameters in links.
+- Test boundary page links and handle empty datasets or datasets with unknown total page counts.
 
-## 1. Ý nghĩa của first và last
+## 1. Meaning of first and last
 
-Một `PagedModel` biểu diễn nội dung của trang hiện tại, metadata phân trang và các liên kết điều hướng. Các quan hệ thường gặp có ý nghĩa như sau:
+A `PagedModel` represents the content of the current page, pagination metadata, and navigation links. Common relations have the following meanings:
 
-| Relation | Ý nghĩa | Hành vi client thường thực hiện |
+| Relation | Meaning | Typical client behavior |
 |---|---|---|
-| `self` | Trang hiện tại | Làm mới hoặc chia sẻ URL của trang đang xem. |
-| `first` | Trang đầu tiên | Quay về điểm bắt đầu của tập kết quả. |
-| `prev` | Trang liền trước | Lùi một trang. |
-| `next` | Trang liền sau | Tiến một trang. |
-| `last` | Trang cuối cùng | Nhảy tới điểm kết thúc của tập kết quả. |
+| `self` | Current page | Refresh or share the URL of the currently viewed page. |
+| `first` | First page | Return to the start of the result set. |
+| `prev` | Immediately preceding page | Move back one page. |
+| `next` | Immediately following page | Advance one page. |
+| `last` | Last page | Jump to the end of the result set. |
 
-Ví dụ, client đang ở trang thứ ba trong tập có năm trang. Phản hồi có thể cung cấp:
+For example, a client is on the third page of a five-page set. The response may provide:
 
 ```json
 {
@@ -45,46 +45,46 @@ Ví dụ, client đang ở trang thứ ba trong tập có năm trang. Phản h�
 }
 ```
 
-Trong ví dụ, `number` là `2`, vì Spring Data đánh số trang từ `0` theo mặc định. Client không cần tự suy ra rằng trang cuối là `4`; nó chỉ theo liên kết `last`.
+In the example, `number` is `2`, because Spring Data numbers pages starting from `0` by default. The client does not need to deduce that the last page is `4`; it simply follows the `last` link.
 
-`first` và `last` hữu ích khi client có điều khiển “Trang đầu” hoặc “Trang cuối”, khi cần bỏ qua nhiều trang trung gian, hoặc khi người dùng muốn trở lại một điểm ổn định của kết quả tìm kiếm. Hai relation này cũng giúp client không phụ thuộc vào cách server tổ chức URL.
+`first` and `last` are useful when the client provides "First Page" or "Last Page" controls, when skipping multiple intermediate pages, or when users want to return to a stable anchor of search results. These two relations also decouple clients from how the server structures its URLs.
 
-## 2. Cách tính trang đầu và trang cuối
+## 2. How to calculate the first and last pages
 
-Với phân trang dựa trên số trang (`Page<T>`), các giá trị cơ bản là:
+With page-number-based pagination (`Page<T>`), the fundamental values are:
 
-- `page`: chỉ số trang, bắt đầu từ `0` theo cấu hình mặc định.
-- `size`: số phần tử tối đa trong một trang.
-- `totalElements`: tổng số phần tử phù hợp với truy vấn.
-- `totalPages`: tổng số trang cần để chứa các phần tử.
+- `page`: page index, starting from `0` in the default configuration.
+- `size`: maximum number of elements in a page.
+- `totalElements`: total number of elements matching the query.
+- `totalPages`: total number of pages needed to hold the elements.
 
-Khi `size` lớn hơn `0`, số trang thường được tính theo công thức:
+When `size` is greater than `0`, the page count is typically calculated as:
 
 \[
 totalPages = \left\lceil \frac{totalElements}{size} \right\rceil
 \]
 
-Nếu có ít nhất một trang, chỉ số của trang cuối là:
+If there is at least one page, the index of the last page is:
 
 \[
 lastPage = totalPages - 1
 \]
 
-Ví dụ với `totalElements = 47` và `size = 10`, có năm trang mang chỉ số `0`, `1`, `2`, `3`, `4`. Trang đầu là `0`, trang cuối là `4`.
+For example, with `totalElements = 47` and `size = 10`, there are five pages indexed `0`, `1`, `2`, `3`, `4`. The first page is `0`, and the last page is `4`.
 
-| Trang hiện tại | `first` | `prev` | `next` | `last` |
+| Current page | `first` | `prev` | `next` | `last` |
 |---:|---:|---:|---:|---:|
-| 0 | 0 | Không có | 1 | 4 |
+| 0 | 0 | Absent | 1 | 4 |
 | 1 | 0 | 0 | 2 | 4 |
 | 2 | 0 | 1 | 3 | 4 |
 | 3 | 0 | 2 | 4 | 4 |
-| 4 | 0 | 3 | Không có | 4 |
+| 4 | 0 | 3 | Absent | 4 |
 
-Bảng mô tả đích đến của từng relation khi tập kết quả có năm trang. Một relation có thể được lược khỏi phản hồi tùy cấu hình của assembler; client nên kiểm tra sự hiện diện của relation trước khi dùng.
+The table describes the target of each relation when the result set has five pages. A relation may be omitted from the response depending on assembler configuration; clients should check for the presence of a relation before using it.
 
-## 3. Để PagedResourcesAssembler tạo first và last
+## 3. Letting PagedResourcesAssembler generate first and last
 
-Khi dùng Spring Data, cách thông dụng là để repository trả `Page<T>` rồi chuyển thành `PagedModel` qua `PagedResourcesAssembler`. Assembler sử dụng request hiện tại và cấu hình `Pageable` để dựng các link phân trang.
+When using Spring Data, the standard approach is to have the repository return `Page<T>` and convert it into `PagedModel` via `PagedResourcesAssembler`. The assembler uses the current request and `Pageable` configuration to build pagination links.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -121,13 +121,13 @@ public class OrderController {
 }
 ```
 
-`OrderModelAssembler` là `RepresentationModelAssembler<Order, EntityModel<OrderResponse>>`, chịu trách nhiệm chuyển từng đơn hàng thành biểu diễn có link riêng. `PagedResourcesAssembler` chịu trách nhiệm tạo `PagedModel`, metadata trang và các liên kết điều hướng cấp collection. Hai assembler này giải quyết hai cấp khác nhau: một phần tử và toàn bộ trang.
+`OrderModelAssembler` is a `RepresentationModelAssembler<Order, EntityModel<OrderResponse>>`, responsible for converting each order into a representation with its own links. `PagedResourcesAssembler` is responsible for creating `PagedModel`, page metadata, and collection-level navigation links. These two assemblers handle two different levels: a single element and an entire page.
 
-Với cấu hình mặc định, `PagedResourcesAssembler` không nhất thiết luôn xuất `first` và `last`. Theo API của Spring Data, mặc định `setForceFirstAndLastRels` là `false`; các relation này chỉ được thêm cùng nhóm liên kết điều hướng `prev` và `next`. Điều này có nghĩa client không nên mặc định hai link luôn xuất hiện ở mọi trang.
+With the default configuration, `PagedResourcesAssembler` does not necessarily always emit `first` and `last`. According to the Spring Data API, `setForceFirstAndLastRels` defaults to `false`; these relations are only added alongside the `prev` and `next` navigation links group. This means clients should not assume both links always appear on every page.
 
-## 4. Luôn xuất first và last
+## 4. Always emitting first and last
 
-Nếu hợp đồng API yêu cầu `first` và `last` luôn có mặt, kể cả khi client đang ở trang đầu hoặc trang cuối, có thể bật cờ `forceFirstAndLastRels` trước khi gọi `toModel`:
+If the API contract requires `first` and `last` to always be present, even when the client is on the first or last page, you can enable the `forceFirstAndLastRels` flag before calling `toModel`:
 
 ```java
 @GetMapping
@@ -142,26 +142,26 @@ public PagedModel<EntityModel<OrderResponse>> all(
 }
 ```
 
-`setForceFirstAndLastRels(true)` yêu cầu assembler luôn thêm relation `first` và `last` vào `PagedModel` được tạo. Phương thức này có từ Spring Data Commons 1.11. Khi bật tùy chọn, client có thể dựa vào hai relation này như một phần ổn định của hợp đồng, kể cả ở trang đầu hoặc trang cuối.
+`setForceFirstAndLastRels(true)` instructs the assembler to always add the `first` and `last` relations to the generated `PagedModel`. This method has been available since Spring Data Commons 1.11. When this option is enabled, clients can rely on these two relations as a stable part of the contract, even on the first or last page.
 
-Chỉ bật tùy chọn khi giao diện hoặc client thực sự cần hai link luôn hiện diện. Nếu API muốn phản ánh các bước điều hướng khả dụng một cách tối giản, cấu hình mặc định có thể phù hợp hơn. Dù chọn cách nào, tài liệu API và kiểm thử cần thể hiện rõ quy tắc xuất link.
+Only enable this option when the UI or client genuinely needs both links to always be present. If the API aims to reflect available navigation steps minimally, the default configuration may be more appropriate. Whichever option you choose, the API documentation and tests must clearly state the link-emission rules.
 
-## 5. Giữ nguyên bộ lọc, sắp xếp và page size
+## 5. Preserving filters, sorting, and page size
 
-Liên kết `first` và `last` cần dẫn tới cùng tập kết quả mà client đang duyệt. Ví dụ client lọc đơn hàng theo trạng thái và sắp xếp theo ngày tạo:
+The `first` and `last` links must lead to the same result set the client is browsing. For example, a client filters orders by status and sorts by creation date:
 
 ```http
 GET /orders?status=PAID&page=2&size=10&sort=createdAt,desc
 ```
 
-Liên kết đầu và cuối cần giữ các điều kiện lọc, sắp xếp và kích thước trang, chỉ thay đổi giá trị `page`:
+The first and last links must preserve filtering, sorting, and page size criteria, changing only the `page` value:
 
 ```text
 first -> /orders?status=PAID&page=0&size=10&sort=createdAt,desc
 last  -> /orders?status=PAID&page=4&size=10&sort=createdAt,desc
 ```
 
-Khi dùng `PagedResourcesAssembler` với request hiện tại, assembler phối hợp với `HateoasPageableHandlerMethodArgumentResolver` để xây dựng liên kết trang. Nếu endpoint dùng tham số tùy chỉnh hoặc URI gốc khác, hãy cấu hình resolver phù hợp và truyền self link rõ ràng cho overload `toModel`:
+When using `PagedResourcesAssembler` with the current request, the assembler collaborates with `HateoasPageableHandlerMethodArgumentResolver` to construct page links. If an endpoint uses custom parameters or a different base URI, configure the resolver appropriately and pass an explicit self link to the `toModel` overload:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -172,13 +172,13 @@ Link collectionLink = Link.of("https://api.example.com/orders?status=PAID")
 return pagedAssembler.toModel(page, orderAssembler, collectionLink);
 ```
 
-Đây là ví dụ về overload nhận link gốc tùy chỉnh; trong ứng dụng thực tế, hãy tạo link theo route và cấu hình triển khai thay vì cố định host. Không truyền một URL đã mất bộ lọc hoặc tham số sắp xếp, vì các link được dựng dựa trên link gốc đó.
+This is an example of the overload accepting a custom base link; in a real application, generate the link from the route and deployment configuration instead of hardcoding the host. Do not pass a URL that has lost filters or sort parameters, because page links are constructed based on that base link.
 
-Trong thực tế, không nên tự ghép chuỗi query parameter bằng tay. Dùng resolver và link builder để tránh lỗi mã hóa giá trị, mất tham số lặp, sai tên tham số tùy chỉnh hoặc sai base path khi triển khai sau reverse proxy.
+In practice, do not manually concatenate query parameter strings. Use resolvers and link builders to avoid value encoding bugs, loss of repeated parameters, incorrect custom parameter names, or wrong base paths when deployed behind a reverse proxy.
 
-## 6. Khi tự tạo PagedModel
+## 6. Creating PagedModel manually
 
-`PagedModel` là kiểu biểu diễn chứa các phần tử, `PageMetadata` và các link được ứng dụng cung cấp. Khi tự tạo `PagedModel` mà không dùng `PagedResourcesAssembler`, bạn phải tạo link `first` và `last` rồi thêm chúng vào mô hình. Metadata trang tự nó không tự sinh ra các URI điều hướng.
+`PagedModel` is a representation type containing elements, `PageMetadata`, and application-provided links. When constructing `PagedModel` manually without `PagedResourcesAssembler`, you must build the `first` and `last` links yourself and add them to the model. Page metadata by itself does not automatically generate navigation URIs.
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -204,26 +204,26 @@ if (page.getTotalPages() > 0) {
 }
 ```
 
-Trong ví dụ, `firstUri` và `lastUri` là URI đã được tạo từ route của collection, giữ các bộ lọc và sort hiện tại, với chỉ số trang lần lượt là `0` và `page.getTotalPages() - 1`. Ví dụ không tự tạo các URI đó để tránh che khuất phần xử lý base path, query parameter và mã hóa. Trong ứng dụng Spring MVC, có thể dùng `WebMvcLinkBuilder` cùng cấu hình pageable resolver để xây các URI này.
+In this example, `firstUri` and `lastUri` are URIs generated from the collection route, preserving current filters and sorting, with page indices `0` and `page.getTotalPages() - 1` respectively. The example omits generating those URIs directly to avoid obscuring base path, query parameter, and encoding handling. In a Spring MVC application, you can use `WebMvcLinkBuilder` alongside the pageable resolver configuration to build these URIs.
 
-Điều kiện `totalPages > 0` ngăn việc tính trang cuối thành `-1` khi kết quả rỗng. Với trang rỗng, hãy xác định rõ hợp đồng mong muốn: có xuất `first` trỏ tới trang truy vấn rỗng hay bỏ cả `first` và `last`. Nếu dùng `PagedResourcesAssembler`, kiểm thử hành vi thực tế theo phiên bản và cấu hình của ứng dụng.
+The `totalPages > 0` condition prevents computing a last page index of `-1` when results are empty. For empty pages, clearly define the intended contract: whether to emit `first` pointing to the empty query page or omit both `first` and `last`. If using `PagedResourcesAssembler`, test the actual behavior under your application's version and configuration.
 
-## 7. Phân biệt Page và Slice khi cần last
+## 7. Distinguishing Page and Slice when last is needed
 
-`first` và `last` có mức độ phụ thuộc dữ liệu khác nhau:
+`first` and `last` have different levels of data dependency:
 
-- Trang đầu có thể được xác định bằng chỉ số `0` mà không cần biết tổng số bản ghi.
-- Trang cuối cần biết tổng số trang hoặc một quy tắc khác để xác định điểm kết thúc.
+- The first page can be determined by index `0` without knowing the total record count.
+- The last page requires knowing the total page count or another rule to determine the end boundary.
 
-`Page<T>` cung cấp tổng số phần tử và tổng số trang, vì vậy có thể xác định đích của `last`. Tùy loại repository, thông tin tổng số có thể yêu cầu một truy vấn đếm bổ sung.
+`Page<T>` provides total elements and total pages, so the target of `last` can be determined. Depending on the repository type, total count information may require an additional count query.
 
-`Slice<T>` chỉ cho biết lát dữ liệu hiện tại và có trang tiếp theo hay không. Nó không công bố tổng số phần tử hoặc tổng số trang. Vì thế, với `Slice<T>`, ứng dụng có thể cung cấp `next` hoặc `prev` dựa trên trạng thái đã biết, nhưng không thể tạo một `last` chính xác nếu không truy vấn thêm thông tin tổng hoặc tự xác định trang cuối bằng cách khác.
+`Slice<T>` only indicates the current slice of data and whether a next page exists. It does not expose total elements or total pages. Thus, with `Slice<T>`, the application can provide `next` or `prev` based on known state, but cannot build an accurate `last` link without querying total information or determining the last page by other means.
 
-Nếu API chỉ cần cuộn từng đoạn dữ liệu và không cần nhảy tới cuối, `Slice` có thể hiệu quả hơn. Nếu giao diện cần nút “Trang cuối” hoặc số trang tổng cộng, `Page` thường phù hợp hơn.
+If the API only needs to scroll through chunks of data without jumping to the end, `Slice` can be more efficient. If the UI requires a "Last Page" button or total page count, `Page` is usually more suitable.
 
-## 8. Kiểm thử first và last
+## 8. Testing first and last
 
-Kiểm thử nên dùng tập dữ liệu có nhiều hơn một trang để xác nhận cả hai relation và URI đích. Ví dụ dưới đây giả định có ít nhất năm đơn hàng và page size bằng hai; controller bật `setForceFirstAndLastRels(true)`:
+Tests should use a dataset with more than one page to verify both relations and target URIs. The example below assumes at least five orders and a page size of two; the controller enables `setForceFirstAndLastRels(true)`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -263,50 +263,50 @@ class OrderPaginationTest {
 }
 ```
 
-Với năm phần tử và page size hai, có ba trang đánh số `0`, `1`, `2`; vì vậy `last` phải trỏ tới `page=2`. Dữ liệu fixture cần bảo đảm thứ tự ổn định và không thay đổi trong lúc kiểm thử.
+With five elements and page size two, there are three pages numbered `0`, `1`, `2`; therefore `last` must point to `page=2`. Test fixtures must ensure a stable order that does not change during the test.
 
-Nên bổ sung kiểm thử ở các biên:
+Boundary tests should also be added:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Trang đầu, nhiều trang | `first` trỏ trang `0`; `last` trỏ trang cuối theo metadata. |
-| Trang giữa | `first` và `last` giữ nguyên filter, sort và size. |
-| Trang cuối | `last` trỏ chính trang cuối; không có `next`. |
-| Chỉ có một trang | Kiểm tra quy tắc cấu hình: có thể luôn xuất first/last khi bật force. |
-| Không có kết quả | Không tạo chỉ số trang cuối âm; phản hồi theo hợp đồng trang rỗng. |
-| Filter trả về số trang khác | `last` được tính theo tập đã lọc, không theo toàn bộ bảng. |
+| First page, multiple pages | `first` points to page `0`; `last` points to the final page per metadata. |
+| Middle page | `first` and `last` preserve filters, sorting, and size. |
+| Last page | `last` points to the final page itself; no `next`. |
+| Single page only | Verify configuration rule: first/last may always be emitted when force is enabled. |
+| No results | Does not produce a negative last page index; responds per the empty-page contract. |
+| Filter returns a different page count | `last` is computed over the filtered set, not the entire table. |
 
-Ngoài JSONPath, có thể đọc URI của link trong test và phân tích query parameter để xác nhận tất cả điều kiện tìm kiếm được giữ nguyên. Tránh so sánh toàn bộ URL tuyệt đối nếu host hoặc context path thay đổi theo môi trường.
+Beyond JSONPath, tests can extract the link URI and parse query parameters to confirm all search criteria are preserved. Avoid comparing full absolute URLs if the host or context path changes across environments.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Giả định `first` và `last` luôn xuất hiện | Client lỗi khi relation bị lược theo cấu hình mặc định. | Kiểm tra link tồn tại hoặc bật `setForceFirstAndLastRels(true)`. |
-| Tự tính trang cuối từ số phần tử hiện tại | Trang cuối sai khi trang hiện tại không phải trang cuối hoặc trang cuối không đầy. | Dùng `totalPages - 1` từ `Page` hoặc theo link do assembler sinh. |
-| Quên giữ bộ lọc và sort | Nhảy về tập kết quả khác với tập client đang duyệt. | Dùng assembler/resolver hoặc tạo URI từ đầy đủ query hiện tại. |
-| Dùng `Slice` nhưng vẫn công bố `last` | Client nhận một đích đến không thể xác định chính xác. | Dùng `Page` hoặc bổ sung cơ chế xác định tổng số/trang cuối. |
-| Tính `totalPages - 1` khi không có kết quả | Có thể tạo page index `-1`. | Kiểm tra `totalPages > 0` trước khi tạo link cuối. |
-| Dựa vào trường `page.number` thay cho relation | Client phải tự dựng URL và phụ thuộc cách đánh số trang. | Theo `href` của `first` hoặc `last`. |
-| Không kiểm thử cấu hình force | Thay đổi cấu hình assembler làm hợp đồng link đổi mà test không phát hiện. | Kiểm thử trang đầu, giữa, cuối và trang đơn theo cấu hình thực tế. |
+| Assuming `first` and `last` always appear | Client fails when relations are omitted under default config. | Check link existence or enable `setForceFirstAndLastRels(true)`. |
+| Calculating last page from current element count | Wrong last page when current page isn't last or last page isn't full. | Use `totalPages - 1` from `Page` or follow assembler-generated links. |
+| Forgetting to preserve filters and sorting | Jumps to a different result set than the client is browsing. | Use assembler/resolver or build URIs from all current query parameters. |
+| Using `Slice` while still advertising `last` | Client receives a target that cannot be accurately determined. | Use `Page` or add a mechanism to determine total count/last page. |
+| Computing `totalPages - 1` when there are no results | Can produce a `-1` page index. | Check `totalPages > 0` before creating the last link. |
+| Relying on `page.number` instead of relations | Client must build URLs itself and depends on page numbering. | Follow `href` of `first` or `last`. |
+| Not testing the force configuration | Assembler config changes alter the link contract undetected. | Test first, middle, last, and single pages under actual configuration. |
 
-## 10. Quy trình triển khai
+## 10. Implementation workflow
 
-Khi cần công bố link `first` và `last` cho một API phân trang, thực hiện theo trình tự:
+When exposing `first` and `last` links for a paginated API, follow this sequence:
 
-1. Xác định API dùng `Page` hay `Slice`; chỉ công bố `last` khi có thể xác định đích đến.
-2. Dùng `PagedResourcesAssembler` để chuyển `Page` thành `PagedModel` và tạo các link điều hướng.
-3. Quyết định `first` và `last` có phải xuất hiện ở mọi trang hay chỉ theo hành vi mặc định của assembler.
-4. Nếu cần luôn có hai relation, bật `setForceFirstAndLastRels(true)` trước khi gọi `toModel`.
-5. Bảo đảm link giữ nguyên filter, sort, page size và các tham số định tuyến của endpoint.
-6. Kiểm thử URI của trang đầu và trang cuối với tập dữ liệu nhiều trang, một trang và rỗng.
-7. Hướng dẫn client đọc relation và theo `href`, không tự ghép tham số trang.
+1. Determine whether the API uses `Page` or `Slice`; only advertise `last` when the target can be determined.
+2. Use `PagedResourcesAssembler` to convert `Page` into `PagedModel` and generate navigation links.
+3. Decide whether `first` and `last` must appear on every page or follow the assembler's default behavior.
+4. If both relations must always be present, enable `setForceFirstAndLastRels(true)` before calling `toModel`.
+5. Ensure links preserve filters, sorting, page size, and endpoint routing parameters.
+6. Test first and last page URIs with multi-page, single-page, and empty datasets.
+7. Guide clients to read relations and follow `href`, rather than manually appending page parameters.
 
-`first` và `last` biến hai điểm biên của tập dữ liệu thành các quan hệ hypermedia mà client có thể khám phá. Khi được tạo từ metadata phân trang đúng và giữ nguyên điều kiện truy vấn, chúng giúp client điều hướng tới đầu hoặc cuối tập kết quả mà không cần biết cách server xây dựng URI.
+`first` and `last` turn the two boundary points of a dataset into discoverable hypermedia relations. When built from accurate pagination metadata and preserving query criteria, they let clients jump to the beginning or end of a result set without knowing how the server constructs URIs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons – PagedResourcesAssembler API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedResourcesAssembler.html)
-- [Spring Data Commons – Pageable và Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html)
-- [Spring HATEOAS – PagedModel và representation models](https://docs.spring.io/spring-hateoas/reference/server/representation-models.html)
+- [Spring Data Commons – Pageable and Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html)
+- [Spring HATEOAS – PagedModel and representation models](https://docs.spring.io/spring-hateoas/reference/server/representation-models.html)
 - [IANA – Link Relation Types](https://www.iana.org/assignments/link-relations/link-relations.xhtml)

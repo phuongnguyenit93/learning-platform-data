@@ -1,34 +1,34 @@
-# Parent và nested module trong graph
+# Parent and Nested Modules in the Graph
 
-> **Chương:** Module graph  
-> **Module học tập:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
-> **Định hướng:** Dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Học module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+> **Chapter:** Module graph  
+> **Learning Module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
+> **Direction:** Use Spring Modulith to generate documentation of application module boundaries and observe interactions between parts of a Spring Boot application. Learn module graphs, Actuator, event metrics, tracing, and context propagation to verify modular architecture while the system is running.
 
-## 1. Parent và nested module giải quyết vấn đề gì?
+## 1. What Problem Do Parent and Nested Modules Solve?
 
-Một ứng dụng Spring Boot phát triển lâu dài thường có những phần nghiệp vụ quá lớn để biểu diễn bằng một application module duy nhất. Ví dụ, module `sales` có các quy trình riêng như `checkout`, `billing` và quản lý chính sách bán hàng. Nếu chỉ vẽ một ô `sales`, đội phát triển khó xác định phần nào phụ thuộc phần nào. Ngược lại, nếu xem mọi package như các module ngang hàng, sơ đồ đánh mất cấu trúc phân cấp nghiệp vụ.
+A long-lived Spring Boot application often has business areas too large to represent as a single application module. For example, a `sales` module has distinct workflows such as `checkout`, `billing`, and sales policy management. If you only draw one `sales` box, the team struggles to see which part depends on which. Conversely, if you treat every package as a peer module, the diagram loses the business hierarchy.
 
-Spring Modulith cho phép mô hình hóa **application module nằm trong application module khác**. Trong quan hệ này:
+Spring Modulith allows modeling **application modules inside another application module**. In this relationship:
 
-- **Parent module** (module cha): module chứa các nested module trong mô hình phân cấp. Ví dụ `sales` là parent của `sales.checkout` và `sales.billing`.
-- **Nested module** (module lồng): application module được khai báo bên dưới package của parent; nó vẫn có ranh giới và API module để các quy tắc kiến trúc có thể kiểm tra.
-- **Root application module**: module ở cấp cao nhất dưới package gốc ứng dụng, ví dụ `sales`, `catalog` hoặc `notification`.
+- **Parent module**: a module that contains nested modules in the hierarchy. For example, `sales` is the parent of `sales.checkout` and `sales.billing`.
+- **Nested module**: an application module declared underneath the parent's package; it still has module boundaries and APIs that architectural rules can verify.
+- **Root application module**: a top-level module underneath the application root package, such as `sales`, `catalog`, or `notification`.
 
-Đặc điểm quan trọng nhất: **quan hệ parent–nested là quan hệ phân cấp/bao chứa (containment), không phải bằng chứng có lời gọi hoặc phụ thuộc mã giữa hai module**.
+The most important characteristic: **a parent–nested relationship is a containment/hierarchy relationship, not evidence of code calls or dependencies between the two modules**.
 
-### Kết quả cần đạt
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt root, parent và nested application module với Java package thông thường.
-2. Đọc module graph mà không nhầm đường phân cấp với các cạnh dependency.
-3. Khai báo một nested module bằng `package-info.java` và `@ApplicationModule` trong dự án hỗ trợ tính năng này.
-4. Đọc đúng ý nghĩa của đồ thị khi các nested module được hiển thị riêng hoặc được gom vào parent.
-5. Kết hợp `ApplicationModules.verify()`, `Documenter` và Actuator để kiểm tra cấu trúc; dùng metrics/tracing khi cần bằng chứng tương tác thực tế.
+1. Distinguish root, parent, and nested application modules from ordinary Java packages.
+2. Read a module graph without confusing hierarchy lines with dependency edges.
+3. Declare a nested module using `package-info.java` and `@ApplicationModule` in projects supporting this feature.
+4. Correctly interpret graphs when nested modules are shown separately or collapsed into their parent.
+5. Combine `ApplicationModules.verify()`, `Documenter`, and Actuator to inspect structure; use metrics/tracing when evidence of actual runtime interaction is needed.
 
-## 2. Cấu trúc ví dụ: sales chứa checkout và billing
+## 2. Example Structure: `sales` Containing `checkout` and `billing`
 
-Giả sử hệ thống bán hàng có cấu trúc package:
+Suppose an e-commerce system has the package structure:
 
 ~~~text
 com.acme.shop
@@ -38,18 +38,18 @@ com.acme.shop
 │   └── internal
 │       └── CatalogRepositoryAdapter.java
 ├── sales
-│   ├── SalesFacade.java                     # API ở cấp parent sales
+│   ├── SalesFacade.java                     # API at parent sales level
 │   ├── internal
 │   │   └── SalesPolicy.java
 │   ├── checkout
-│   │   ├── package-info.java                # Khai báo nested module
-│   │   ├── CheckoutOperations.java          # API của sales.checkout
-│   │   ├── CheckoutCompleted.java           # Event API của sales.checkout
+│   │   ├── package-info.java                # Declares nested module
+│   │   ├── CheckoutOperations.java          # API of sales.checkout
+│   │   ├── CheckoutCompleted.java           # Event API of sales.checkout
 │   │   └── internal
 │   │       └── CheckoutService.java
 │   └── billing
-│       ├── package-info.java                # Khai báo nested module
-│       ├── BillingOperations.java           # API của sales.billing
+│       ├── package-info.java                # Declares nested module
+│       ├── BillingOperations.java           # API of sales.billing
 │       └── internal
 │           └── CheckoutCompletedListener.java
 └── notification
@@ -58,13 +58,13 @@ com.acme.shop
         └── EmailSender.java
 ~~~
 
-Đặt `ShopApplication` ở package gốc `com.acme.shop` giúp Spring Modulith nhận diện các package con trực tiếp như `catalog`, `sales` và `notification` thành **root application modules** theo chiến lược phát hiện module mặc định phù hợp. Riêng `sales.checkout` và `sales.billing` được khai báo là **nested application modules**, không đơn thuần là package con phụ trợ.
+Placing `ShopApplication` at the root package `com.acme.shop` enables Spring Modulith to recognize direct subpackages such as `catalog`, `sales`, and `notification` as **root application modules** under the appropriate default module detection strategy. Specifically, `sales.checkout` and `sales.billing` are declared as **nested application modules**, not merely auxiliary subpackages.
 
-Mô hình phân cấp mong đợi ở mức khái niệm:
+Expected conceptual hierarchy model:
 
 ~~~mermaid
 flowchart TB
-    App["Ứng dụng Shop"]
+    App["Shop Application"]
     App --- Sales["sales (root, parent)"]
     App --- Catalog["catalog (root)"]
     App --- Notification["notification (root)"]
@@ -73,25 +73,25 @@ flowchart TB
     linkStyle default stroke-dasharray: 5 5
 ~~~
 
-**Trong sơ đồ trên, tất cả nét nối đứt biểu thị quan hệ phân cấp**, không biểu thị Java dependency, event publication hay call graph. Đây là **sơ đồ tư duy để giải thích containment**, không phải cam kết về hình thức sơ đồ do một phiên bản `Documenter` nhất định sinh ra.
+**In the diagram above, all dashed lines represent hierarchy relationships**, not Java dependencies, event publications, or call graphs. This is a **mental-model diagram to explain containment**, not a guarantee of the visual format generated by a particular `Documenter` version.
 
-### Ba câu hỏi khác nhau
+### Three distinct questions
 
-| Câu hỏi | Câu trả lời trong ví dụ | Loại thông tin |
+| Question | Answer in the example | Type of information |
 |---|---|---|
-| `checkout` nằm trong phạm vi nghiệp vụ nào? | `sales` | Parent/nested hierarchy |
-| `billing` có dùng API của `checkout` không? | Phải phân tích dependency thực tế trong mã | Static dependency |
-| Khi checkout thành công, listener billing có chạy không? | Phải xem trace/event publication/runtime logs | Runtime execution |
+| Which business scope does `checkout` belong to? | `sales` | Parent/nested hierarchy |
+| Does `billing` use `checkout`'s API? | Must analyze actual dependencies in code | Static dependency |
+| When checkout succeeds, does the billing listener run? | Must check traces/event publication/runtime logs | Runtime execution |
 
-Một package như `sales.internal` chỉ là package con thuộc phần triển khai nội bộ của `sales` nếu không được khai báo/nhận diện như nested module. **Không phải mọi dấu chấm trong tên package đều tương ứng một cạnh parent–nested của application module graph.**
+A package like `sales.internal` is only a subpackage belonging to `sales`'s internal implementation if it is not declared/recognized as a nested module. **Not every dot in a package name corresponds to a parent–nested edge in the application module graph.**
 
-## 3. Cách khai báo nested module
+## 3. How to Declare a Nested Module
 
-### 3.1. Parent module ở cấp gốc
+### 3.1. Parent module at the root level
 
-Với chiến lược phát hiện module mặc định, `sales` đã là root application module vì nó là package con trực tiếp của root package ứng dụng. Thông thường không cần tự thêm annotation vào package `sales` chỉ để biến nó thành root module.
+With the default module detection strategy, `sales` is already a root application module because it is a direct subpackage of the application's root package. Usually there is no need to add an annotation to the `sales` package solely to make it a root module.
 
-Ví dụ class khởi động:
+Example startup class:
 
 ~~~java
 package com.acme.shop;
@@ -108,11 +108,11 @@ public class ShopApplication {
 }
 ~~~
 
-Phạm vi root package này ảnh hưởng đến module detection. Nếu chuyển `ShopApplication` sang package khác, sử dụng kiểu phát hiện module tùy chỉnh hoặc cấu hình vùng scan khác, kết quả graph có thể thay đổi.
+This root package scope affects module detection. Moving `ShopApplication` to another package, using a custom module detection strategy, or configuring a different scan scope can change the resulting graph.
 
-### 3.2. Đánh dấu package của nested module
+### 3.2. Marking a nested module package
 
-Trong các phiên bản Spring Modulith hỗ trợ nested application modules, có thể dùng `@ApplicationModule` trên `package-info.java` tại package muốn tách thành module:
+In Spring Modulith versions that support nested application modules, you can use `@ApplicationModule` on `package-info.java` in the package you want to separate into a module:
 
 ~~~java
 // src/main/java/com/acme/shop/sales/checkout/package-info.java
@@ -128,29 +128,29 @@ package com.acme.shop.sales.checkout;
 package com.acme.shop.sales.billing;
 ~~~
 
-Hai khai báo trên thể hiện ý định đưa `checkout` và `billing` thành application module riêng nằm trong `sales`. Đường dẫn `package-info.java` và mệnh đề `package` phải khớp chính xác; annotation đặt vào file ngẫu nhiên hoặc package khác không đạt mục đích đó.
+These two declarations express the intent to make `checkout` and `billing` separate application modules nested inside `sales`. The path of `package-info.java` and its `package` clause must match exactly; placing the annotation in an arbitrary file or another package will not achieve this.
 
-**Lưu ý phiên bản:** Cơ chế phát hiện, cấu hình nested module và khả năng hiển thị phân cấp phụ thuộc phiên bản Spring Modulith. Kiểm tra API `@ApplicationModule` và kết quả `ApplicationModules` của version mà dự án đang sử dụng. Ví dụ trong bài giả định phiên bản đã hỗ trợ khai báo module lồng theo cách này.
+**Version note:** Detection mechanisms, nested module configuration, and hierarchy rendering depend on the Spring Modulith version. Check the `@ApplicationModule` API and `ApplicationModules` output for your project's version. Examples in this lesson assume a version that supports declaring nested modules in this way.
 
-### 3.3. Ranh giới API của nested module
+### 3.3. API boundary of a nested module
 
-Trong ví dụ:
+In the example:
 
-- `com.acme.shop.sales.checkout.CheckoutOperations` là một kiểu đặt ở base package của nested module `sales.checkout`, có thể được thiết kế làm API.
-- `com.acme.shop.sales.checkout.internal.CheckoutService` nằm dưới package nội bộ của nested module; việc đánh dấu lớp là Java `public` **không mặc nhiên khiến nó trở thành API được phép dùng từ các module khác**.
-- `com.acme.shop.sales.billing.CheckoutCompletedListener` là lớp triển khai thuộc nested module `sales.billing`; nó có thể tham chiếu kiểu sự kiện đã công bố trong API `sales.checkout`.
+- `com.acme.shop.sales.checkout.CheckoutOperations` is a type placed in the base package of the `sales.checkout` nested module and can be designed as part of its API.
+- `com.acme.shop.sales.checkout.internal.CheckoutService` sits under the nested module's internal package; marking the class Java `public` **does not automatically make it an API allowed for use by other modules**.
+- `com.acme.shop.sales.billing.CheckoutCompletedListener` is an implementation class belonging to the `sales.billing` nested module; it can reference the event type published in `sales.checkout`'s API.
 
-Dù cùng nằm bên dưới `com.acme.shop.sales`, `checkout` và `billing` không nên được xem là một khối mã hoàn toàn không có ranh giới. Chính việc phân chia thành nested modules cho phép kiểm tra phụ thuộc và che giấu implementation rõ hơn.
+Even though both sit under `com.acme.shop.sales`, `checkout` and `billing` should not be treated as a single boundaryless block of code. Splitting them into nested modules allows finer dependency verification and better implementation hiding.
 
-**Không suy diễn quyền truy cập chỉ từ cây package.** Mọi ngoại lệ, named interface, allowed dependencies hoặc quy tắc áp dụng cho parent và nested phải được kiểm tra theo cấu hình module thực tế và `verify()`. Quan hệ cha–con tự nó không phải cơ chế phân quyền, Spring Bean scope hay transaction scope.
+**Do not infer access rights solely from the package tree.** Any exceptions, named interfaces, allowed dependencies, or rules applying to parent and nested modules must be checked against the actual module configuration and `verify()`. A parent–child relationship by itself is not an authorization mechanism, Spring bean scope, or transaction scope.
 
-## 4. Phân biệt cạnh phân cấp với cạnh dependency
+## 4. Distinguishing Hierarchy Edges from Dependency Edges
 
-Giả sử `sales.checkout` dùng API của `catalog` để đọc giá sản phẩm; `sales.billing` dùng kiểu `CheckoutCompleted` do `sales.checkout` công bố.
+Suppose `sales.checkout` uses `catalog`'s API to read product prices; `sales.billing` uses the `CheckoutCompleted` type published by `sales.checkout`.
 
-Có hai tập quan hệ tách biệt:
+There are two separate sets of relationships:
 
-**Quan hệ containment:**
+**Containment relationship:**
 
 ~~~text
 sales
@@ -158,48 +158,48 @@ sales
 └── sales.billing
 ~~~
 
-**Quan hệ dependency tĩnh:**
+**Static dependency relationships:**
 
 ~~~text
 sales.checkout ──uses component/API──> catalog
 sales.billing  ──uses event type─────> sales.checkout
 ~~~
 
-Khi trình bày chung:
+When displayed together:
 
 ~~~mermaid
 flowchart LR
-    subgraph Sales["sales — parent / ranh giới phân cấp"]
+    subgraph Sales["sales — parent / hierarchy boundary"]
         direction TB
         Checkout["sales.checkout"]
         Billing["sales.billing"]
     end
     Catalog["catalog"]
-    Checkout -->|"USES_COMPONENT / phụ thuộc API"| Catalog
-    Billing -->|"EVENT_LISTENER / tham chiếu event"| Checkout
+    Checkout -->|"USES_COMPONENT / API dependency"| Catalog
+    Billing -->|"EVENT_LISTENER / references event"| Checkout
 ~~~
 
-Khung `Sales` có nghĩa hai nested module **thuộc parent `sales`**. Mũi tên liền từ `sales.checkout` đến `catalog` là **dependency giữa hai module**. Mũi tên từ `sales.billing` đến `sales.checkout` là **dependency của listener vào kiểu event/API**; không được tự diễn giải nó thành chiều sự kiện chạy.
+The `Sales` frame means the two nested modules **belong to the `sales` parent**. The solid arrow from `sales.checkout` to `catalog` is a **dependency between two modules**. The arrow from `sales.billing` to `sales.checkout` is the **listener's dependency on the event/API type**; do not interpret it as the direction events flow at runtime.
 
-### Phân loại chính xác các quan hệ
+### Accurately classifying relationships
 
-| Quan hệ | Ví dụ | Nguồn thông tin | Ý nghĩa |
+| Relationship | Example | Source of information | Meaning |
 |---|---|---|---|
-| Parent–nested | `sales` chứa `sales.checkout` | Cấu trúc module đã được nhận diện | Phân cấp module |
-| Dependency dùng component | `sales.checkout → catalog` | Phân tích tham chiếu Java/Spring của module | Code checkout phụ thuộc API của catalog |
-| Dependency kiểu event listener | `sales.billing → sales.checkout` | Phân tích listener/kiểu event | Code billing tham chiếu event của checkout |
-| Runtime event flow | `checkout → billing` | Trace, event publication, logs | Một event đi từ publisher đến consumer trong lần chạy được ghi nhận |
-| Runtime method invocation | `checkout → catalog` | Span/trace đã instrument | Lời gọi thực sự xảy ra trong một execution cụ thể |
+| Parent–nested | `sales` contains `sales.checkout` | Detected module structure | Module hierarchy |
+| Component-usage dependency | `sales.checkout → catalog` | Analysis of Java/Spring references of the module | Checkout code depends on catalog's API |
+| Event listener dependency | `sales.billing → sales.checkout` | Analysis of listener/event types | Billing code references checkout's event |
+| Runtime event flow | `checkout → billing` | Traces, event publication, logs | An event flows from publisher to consumer in an observed run |
+| Runtime method invocation | `checkout → catalog` | Instrumented spans/traces | A call actually occurred in a specific execution |
 
-**Hai cạnh đối hướng có thể cùng đúng:** nếu listener trong billing tham chiếu `CheckoutCompleted` từ checkout, dependency tĩnh có thể là `billing → checkout`; nhưng sự kiện runtime được phát từ checkout sang billing. Graph tĩnh và luồng runtime đang biểu diễn hai khái niệm khác nhau.
+**Opposing edges can both be true:** if a listener in billing references `CheckoutCompleted` from checkout, the static dependency can be `billing → checkout`, while the runtime event is published from checkout to billing. The static graph and runtime flow represent two different concepts.
 
-## 5. Đọc graph khi có nhiều cấp module
+## 5. Reading Graphs with Multiple Module Levels
 
-### 5.1. Biểu diễn phân cấp và biểu diễn phẳng
+### 5.1. Hierarchical vs. flat representations
 
-Cùng một kiến trúc có thể được trình bày dưới dạng cây hoặc graph phẳng.
+The same architecture can be presented as a tree or as a flat graph.
 
-**Dạng cây** giúp trả lời module nào thuộc parent nào:
+**Tree form** answers which module belongs to which parent:
 
 ~~~text
 Shop
@@ -210,7 +210,7 @@ Shop
 └── notification
 ~~~
 
-**Dạng graph phẳng** giúp tập trung vào các cạnh dependency của những module được hiển thị:
+**Flat graph form** focuses on dependency edges among displayed modules:
 
 ~~~mermaid
 flowchart LR
@@ -219,32 +219,32 @@ flowchart LR
     Notification["notification"]
 ~~~
 
-Trong graph phẳng, định danh dạng `sales.checkout` giúp nhận biết module thuộc parent nào nếu công cụ xuất đủ định danh. Tuy nhiên, định dạng tên hiển thị có thể khác theo cấu hình/phiên bản; không nên viết parser giả định mọi tên module đều luôn là `parent.child`.
+In a flat graph, identifiers like `sales.checkout` help recognize which parent a module belongs to if the tool outputs full identifiers. However, display name formatting can vary by configuration/version; do not write parsers assuming every module name always follows `parent.child`.
 
-Graph phẳng không nhất thiết hiển thị riêng parent nếu chế độ xuất sơ đồ chỉ chọn những module/phụ thuộc cần thiết. **Module không xuất hiện trong một hình vẽ không mặc nhiên có nghĩa nó vắng mặt trong mô hình**: hãy kiểm tra chế độ lọc, phạm vi tài liệu và metadata do công cụ thực sự trả về.
+A flat graph does not necessarily show the parent separately if the export mode selects only the needed modules/dependencies. **A module absent from a drawing does not automatically mean it is absent from the model**: check filter settings, documentation scope, and metadata actually returned by the tool.
 
-### 5.2. “Thu gọn” parent sẽ làm mất chi tiết nào?
+### 5.2. What details are lost when “collapsing” the parent?
 
-Giả sử cả hai nested module của `sales` đều phụ thuộc `catalog`:
+Suppose both nested modules of `sales` depend on `catalog`:
 
 ~~~text
 sales.checkout → catalog
 sales.billing  → catalog
 ~~~
 
-Một sơ đồ tổng quan **được thu gọn theo parent** có thể chỉ vẽ:
+An overview diagram **collapsed by parent** might only draw:
 
 ~~~text
 sales → catalog
 ~~~
 
-Cạnh `sales → catalog` trong bản thu gọn là **tóm tắt các phụ thuộc bên trong phạm vi `sales`**, không đủ bằng chứng rằng code thuộc base package trực tiếp của parent `sales` phụ thuộc `catalog`.
+The edge `sales → catalog` in the collapsed view is an **aggregation of dependencies within `sales`'s scope**, not proof that code directly in the base package of parent `sales` depends on `catalog`.
 
-Ngược lại, nếu bản tổng quan không hiển thị `sales.billing`, không được kết luận `billing` hoàn toàn không có dependency. Muốn đánh giá chi tiết, hãy mở rộng nested module, xem graph của từng module và danh sách dependency đầy đủ.
+Conversely, if the overview does not show `sales.billing`, you cannot conclude `billing` has zero dependencies. To evaluate details, expand the nested modules and inspect per-module graphs and the full dependency list.
 
-### 5.3. Nested sâu hơn một cấp
+### 5.3. Nesting deeper than one level
 
-Về mặt khái niệm, một mô hình có thể chứa nhiều tầng:
+Conceptually, a model can contain multiple levels:
 
 ~~~text
 sales
@@ -252,11 +252,11 @@ sales
     └── payment
 ~~~
 
-Tuy vậy, việc khai báo và phát hiện **nhiều tầng nested module** còn phụ thuộc phiên bản cùng chiến lược module detection. Không suy ra rằng cứ thêm package `sales.checkout.payment` thì công cụ sẽ tự tạo module ở tầng thứ ba. Cần xác minh bằng `ApplicationModules` trước khi đưa mô hình đó vào tài liệu chính thức.
+However, declaring and detecting **multi-level nested modules** depends on the version and module detection strategy. Do not assume that simply adding package `sales.checkout.payment` will make the tool create a third-level module automatically. Verify with `ApplicationModules` before putting such a model into official documentation.
 
-## 6. Nhận diện API và dependency trong từng ranh giới
+## 6. Identifying APIs and Dependencies Within Each Boundary
 
-Xét kiểu event công khai của checkout:
+Consider checkout's public event type:
 
 ~~~java
 // src/main/java/com/acme/shop/sales/checkout/CheckoutCompleted.java
@@ -268,7 +268,7 @@ import java.util.UUID;
 public record CheckoutCompleted(UUID checkoutId) {}
 ~~~
 
-Và listener thuộc billing:
+And a listener belonging to billing:
 
 ~~~java
 // src/main/java/com/acme/shop/sales/billing/internal/CheckoutCompletedListener.java
@@ -284,30 +284,30 @@ class CheckoutCompletedListener {
 
     @ApplicationModuleListener
     void on(CheckoutCompleted event) {
-        // Gửi yêu cầu nghiệp vụ đến BillingOperations hoặc service trong billing.
-        // Phần hiện thực xử lý thanh toán được lược bỏ.
+        // Forward business request to BillingOperations or a service inside billing.
+        // Payment handling implementation is omitted.
     }
 }
 ~~~
 
-Vì mã của billing **tham chiếu kiểu `CheckoutCompleted`**, công cụ có căn cứ nhận diện phụ thuộc tĩnh từ `sales.billing` đến `sales.checkout`. Listener này là ví dụ về **tương tác giữa hai nested modules cùng parent**, nhưng vẫn là tương tác qua ranh giới module.
+Because billing's code **references the `CheckoutCompleted` type**, the tool has grounds to detect a static dependency from `sales.billing` to `sales.checkout`. This listener is an example of **interaction between two nested modules under the same parent**, yet it is still an interaction across module boundaries.
 
-Ngược lại, cách viết dưới đây là **tình huống cần tránh**:
+Conversely, the following style is a **situation to avoid**:
 
 ~~~java
-// Ví dụ phản diện: code thuộc billing cố tham chiếu triển khai internal.
+// Anti-pattern example: code in billing tries to reference internal implementation.
 import com.acme.shop.sales.checkout.internal.CheckoutService;
 ~~~
 
-Ngay cả nếu `CheckoutService` được khai báo Java `public`, nó thuộc package triển khai nội bộ của `sales.checkout`. Spring Modulith có thể đánh dấu việc truy cập này là vi phạm ranh giới module khi chạy kiểm tra cấu trúc theo quy tắc tương ứng.
+Even if `CheckoutService` is declared Java `public`, it belongs to `sales.checkout`'s internal implementation package. Spring Modulith can flag this access as a module boundary violation when running structural checks under the corresponding rules.
 
-Điều cần quan sát là **module phát sinh dependency, module đích và vị trí API/internal của kiểu được tham chiếu**; không chỉ xem hai lớp nằm bên dưới cùng chuỗi `sales`.
+What needs to be observed is **the source module of the dependency, the target module, and the API/internal location of the referenced type**; do not merely look at whether both classes lie beneath the same `sales` prefix.
 
-## 7. Xây module graph và kiểm tra phân cấp
+## 7. Building the Module Graph and Checking Hierarchy
 
-### 7.1. Tạo mô hình trong test
+### 7.1. Creating the model in tests
 
-Sử dụng `ApplicationModules` để nhận diện module từ root Spring Boot application:
+Use `ApplicationModules` to detect modules from the root Spring Boot application:
 
 ~~~java
 package com.acme.shop;
@@ -327,13 +327,13 @@ class ModuleStructureTests {
 }
 ~~~
 
-`verify()` kiểm tra các bất biến kiến trúc được Spring Modulith hỗ trợ, ví dụ những vòng phụ thuộc giữa module, truy cập implementation nội bộ từ module khác và khai báo dependency được phép nếu có.
+`verify()` checks architectural invariants supported by Spring Modulith, such as dependency cycles between modules, accessing internal implementations of other modules, and declared allowed dependencies if present.
 
-Một test thành công có nghĩa là **không phát hiện vi phạm theo các quy tắc và mô hình đang kiểm tra**. Nó không chứng minh checkout/billing đã hoạt động đúng về mặt nghiệp vụ, đã truyền sự kiện thành công hoặc có thể quan sát qua tracing.
+A passing test means **no violations were detected against the rules and model under verification**. It does not prove that checkout/billing works functionally, delivered events successfully, or is observable via tracing.
 
-### 7.2. Sinh tài liệu module graph
+### 7.2. Generating module graph documentation
 
-Dùng `Documenter` của Spring Modulith:
+Use Spring Modulith's `Documenter`:
 
 ~~~java
 package com.acme.shop;
@@ -359,20 +359,20 @@ class ModuleGraphDocumentationTests {
 }
 ~~~
 
-Ví dụ giả định dự án đã có dependency test cho `spring-modulith-docs`, chẳng hạn qua `spring-modulith-starter-test`. Tùy phiên bản và tùy chọn, `Documenter` có thể cung cấp các kiểu biểu diễn và khả năng lọc module/dependency khác nhau.
+The example assumes the project has the test dependency for `spring-modulith-docs`, such as via `spring-modulith-starter-test`. Depending on the version and options, `Documenter` can offer different representations and module/dependency filtering capabilities.
 
-**Cách đọc tài liệu sinh ra:**
+**How to read generated documentation:**
 
-1. Tìm root module `sales` và xác định các nested modules `checkout`/`billing` có được nhận diện riêng hay không.
-2. Kiểm tra sơ đồ hoặc canvas ở mức chi tiết để hiểu dependency của từng nested module.
-3. Nếu hình vẽ chỉ hiển thị parent hoặc bỏ qua nested module, kiểm tra cấu hình/filter của `Documenter` và model discovery trước khi kết luận.
-4. Ghi lại version Spring Modulith, commit/build ID và lựa chọn render để đối chiếu các bản tài liệu về sau.
+1. Locate the `sales` root module and determine whether the `checkout`/`billing` nested modules are recognized individually.
+2. Inspect detailed diagrams or canvases to understand the dependencies of each nested module.
+3. If the drawing only shows the parent or omits nested modules, check `Documenter` configuration/filters and model discovery before drawing conclusions.
+4. Record the Spring Modulith version, commit/build ID, and render options for comparing future documentation runs.
 
-Không nên coi một kiểu render PlantUML/C4 là chuẩn JSON cố định cho mọi phiên bản. **Mô hình module được phát hiện là nguồn cần kiểm tra; hình vẽ là một cách trình bày mô hình ấy.**
+Do not treat a particular PlantUML/C4 rendering style as a fixed JSON contract across all versions. **The detected module model is the source to verify; the drawing is one presentation of that model.**
 
-### 7.3. Đọc kết quả từ Actuator của bản triển khai
+### 7.3. Reading results from Actuator of a deployed instance
 
-Với Spring Boot Actuator và Spring Modulith Actuator có trên runtime classpath (ví dụ thông qua Insight starter), expose endpoint `modulith` ở môi trường thử nghiệm:
+With Spring Boot Actuator and Spring Modulith Actuator on the runtime classpath (e.g., via the Insight starter), expose the `modulith` endpoint in a test environment:
 
 ~~~yaml
 management:
@@ -382,53 +382,53 @@ management:
         include: "health,info,modulith,metrics"
 ~~~
 
-Nếu ứng dụng web chạy cổng `8080`, base path Actuator mặc định và quyền truy cập cho phép:
+Assuming the web application runs on port `8080`, default Actuator base path, and access is permitted:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Endpoint trả **metadata application module của bản đang chạy**. Hãy tìm trong dữ liệu module, tên/định danh, base package, quan hệ phụ thuộc và **thông tin phân cấp parent/nested nếu định dạng ở phiên bản đang dùng cung cấp**. Tên trường cụ thể, cấu trúc nested và cách thể hiện dependency có thể thay đổi theo phiên bản; không nên viết công cụ phân tích dựa vào JSON giả định chưa đối chiếu với payload thực tế.
+The endpoint returns **application module metadata of the running instance**. Look inside the data for modules, names/identifiers, base packages, dependencies, and **parent/nested hierarchy information if provided by the format in your version**. Exact field names, nested structure, and dependency representation can vary by version; do not write parsers relying on assumed JSON without checking against the actual payload.
 
-Đặc biệt, `/actuator/modulith` **không phải đồ thị các method call xảy ra trong production**. Nó giúp đối chiếu kiến trúc của artifact triển khai, kể cả khi ứng dụng chưa hề phục vụ một request nghiệp vụ nào.
+In particular, `/actuator/modulith` **is not a graph of method calls happening in production**. It helps reconcile the architecture of the deployed artifact, even if the application has not served a single business request yet.
 
-### 7.4. Đối chiếu CI với bản triển khai
+### 7.4. Reconciling CI with the deployed instance
 
-Để tránh hai sơ đồ nhìn khác nhau vì deploy sai phiên bản:
+To avoid two diagrams looking different because the wrong version was deployed:
 
-| Bước | Chứng cứ | Câu hỏi |
+| Step | Evidence | Question |
 |---|---|---|
-| Build/CI | `ApplicationModules` + `Documenter` | Graph trong commit hiện tại nhận diện nested modules nào? |
-| Build/CI | `modules.verify()` | Có vi phạm ranh giới hoặc dependency ngoài ý muốn không? |
-| Deploy | Build ID/commit/version | Ứng dụng đang chạy là artifact nào? |
-| Deploy | `GET /actuator/modulith` | Mô hình module ở runtime có khớp với artifact cần kiểm tra không? |
-| Thực thi kịch bản | Metrics/tracing/event registry/logs | Một tương tác cụ thể giữa nested modules có thực sự xảy ra và hoàn thành không? |
+| Build/CI | `ApplicationModules` + `Documenter` | Which nested modules does the graph recognize in the current commit? |
+| Build/CI | `modules.verify()` | Are there any boundary violations or unintended dependencies? |
+| Deploy | Build ID/commit/version | Which artifact is the running application? |
+| Deploy | `GET /actuator/modulith` | Does the runtime module model match the artifact under check? |
+| Scenario execution | Metrics/tracing/event registry/logs | Did a specific interaction between nested modules actually occur and complete? |
 
-Chỉ so sánh sơ đồ khi chắc chắn **đúng artifact**, cùng chiến lược module detection và cùng cách lọc/hiển thị.
+Only compare diagrams when certain of the **same artifact**, the same module detection strategy, and the same filtering/display options.
 
-## 8. Case study: đọc sai graph khiến điều tra lỗi lệch hướng
+## 8. Case Study: Misreading the Graph Misdirects Debugging
 
-Nhóm phát triển có `sales` gồm `checkout` và `billing`. Sau khi thanh toán, một số giao dịch không phát hành hóa đơn.
+A development team has `sales` containing `checkout` and `billing`. After payment, some transactions fail to issue invoices.
 
-Tài liệu tổng quan cho thấy:
+The overview documentation shows:
 
 ~~~text
 sales → catalog
 ~~~
 
-Một kỹ sư kết luận: “`billing` không có đường nối tới `checkout`, nên chức năng phát hành hóa đơn chưa được tích hợp.” Kết luận này thiếu cơ sở vì sơ đồ tổng quan có thể **đang thu gọn parent** hoặc chỉ hiện một tập dependency.
+An engineer concludes: “`billing` has no link to `checkout`, so invoice issuance hasn't been integrated yet.” This conclusion is unfounded because the overview diagram might be **collapsing the parent** or showing only a subset of dependencies.
 
-Quy trình đúng:
+Correct workflow:
 
-1. **Xác định phạm vi của graph:** hình vẽ này hiển thị root modules hay có mở rộng nested modules?
-2. **Kiểm tra mô hình module:** `sales.checkout` và `sales.billing` có thực sự được nhận diện là nested modules không? Có bị khai báo thiếu `package-info.java`?
-3. **Mở graph chi tiết:** có cạnh dependency tĩnh `sales.billing → sales.checkout` do listener dùng kiểu `CheckoutCompleted` không?
-4. **Kiểm tra quy tắc:** `verify()` có phát hiện access vào package `checkout.internal` hoặc cycle bất hợp lệ không?
-5. **Nếu nghi ngờ luồng chạy:** xem publication state, trace/span, event metrics và log của giao dịch đó, rồi kiểm tra kết quả phát hành hóa đơn.
+1. **Determine the scope of the graph:** does this drawing show root modules or expand nested modules?
+2. **Inspect the module model:** are `sales.checkout` and `sales.billing` actually recognized as nested modules? Was `package-info.java` omitted?
+3. **Open the detailed graph:** is there a static dependency edge `sales.billing → sales.checkout` because the listener uses the `CheckoutCompleted` type?
+4. **Check rules:** did `verify()` find access into `checkout.internal` or an invalid cycle?
+5. **If runtime flow is suspected:** inspect publication state, traces/spans, event metrics, and logs for that transaction, then verify invoice issuance results.
 
-Ở bước 3, phát hiện cạnh dependency chứng minh **có liên hệ mã ở cấp kiến trúc**, vẫn chưa chứng minh listener đã nhận hay xử lý event. Nếu metric phát event tăng mà listener thất bại, vấn đề nằm ở **runtime behavior**, không nhất thiết ở cấu trúc parent–nested.
+In step 3, finding a dependency edge proves **a code-level architectural link exists**, not that the listener actually received or processed the event. If the event-published metric rises while the listener fails, the issue lies in **runtime behavior**, not necessarily in the parent–nested structure.
 
-### Cạnh dependency và chiều giao sự kiện khác nhau
+### Dependency edge and event delivery direction differ
 
 ~~~mermaid
 flowchart TB
@@ -436,114 +436,113 @@ flowchart TB
         Checkout["sales.checkout"]
         Billing["sales.billing"]
     end
-    Billing -->|"dependency: kiểu CheckoutCompleted"| Checkout
-    Checkout -.->|"runtime: event được phát/nhận nếu thực thi"| Billing
+    Billing -->|"dependency: CheckoutCompleted type"| Checkout
+    Checkout -.->|"runtime: event published/received if executed"| Billing
 ~~~
 
-Sơ đồ có hai mũi tên trái chiều nhưng không mâu thuẫn: mỗi mũi tên có **ngữ nghĩa riêng**. Cạnh chứa hai module trong cùng parent là một chuyện thứ ba.
+The diagram has two arrows pointing in opposite directions without contradiction: each arrow carries **its own semantics**. The containment of both modules under the same parent is a third, separate matter.
 
-## 9. Khi nào nên tách nested module?
+## 9. When Should You Split Out a Nested Module?
 
-Nested module hữu ích khi một root module đã quá rộng nhưng các phần con vẫn thuộc chung miền nghiệp vụ lớn.
+Nested modules are useful when a root module has grown too large while its subparts still belong to a shared larger business domain.
 
-**Dấu hiệu nên cân nhắc:**
+**Signs to consider splitting:**
 
-- `sales` có các nhóm chức năng tương đối độc lập: đặt hàng, thanh toán, xuất hóa đơn.
-- Các nhóm cần có API rõ ràng và giới hạn truy cập implementation của nhau.
-- Đồ thị parent ở cấp root đang che mất những phụ thuộc nội bộ quan trọng.
-- Cần review/verify kiến trúc chi tiết mà vẫn giữ cây nghiệp vụ ở cấp cao dễ đọc.
+- `sales` has relatively independent functional groups: checkout, payment, invoicing.
+- Those groups need clear APIs and restrictions on accessing each other's implementation.
+- The root-level parent graph obscures important internal dependencies.
+- Detailed architectural review/verification is needed while keeping the high-level business tree readable.
 
-**Dấu hiệu chưa cần tách:**
+**Signs it is not yet necessary to split:**
 
-- Package con chỉ là nhóm kỹ thuật rất nhỏ như `config`, `internal`, `repository` mà không có hợp đồng nghiệp vụ riêng.
-- Việc chia nested module làm API phình to, tăng số cạnh dependency hoặc tạo chu trình khó giải quyết.
-- Nhóm muốn dùng nested module để thay cho service riêng, transaction boundary hoặc cơ chế cách ly dữ liệu dù yêu cầu đó chưa được thiết kế.
+- Subpackages are only tiny technical groupings like `config`, `internal`, or `repository` without separate business contracts.
+- Splitting nested modules bloats APIs, increases dependency edges, or creates hard-to-resolve cycles.
+- The team wants to use nested modules as a substitute for separate services, transaction boundaries, or data isolation mechanisms when those requirements have not been designed.
 
-Một nested module vẫn chạy **trong cùng ứng dụng Spring Boot** và có thể cùng JVM, dependency injection container, database hoặc transaction infrastructure. Cách tổ chức module **không tự sinh ra tiến trình độc lập**. Trước khi tách, hãy xác định hợp đồng API, nơi phát event, owner của dữ liệu và cách kiểm chứng dependency.
+A nested module still runs **inside the same Spring Boot application** and can share the same JVM, dependency injection container, database, or transaction infrastructure. Module organization **does not automatically create independent processes**. Before splitting, define the API contract, where events are published, data ownership, and how dependencies will be verified.
 
-### Đặt tên và phân cấp ổn định
+### Stable naming and hierarchy
 
-Nên chọn parent theo miền nghiệp vụ (`sales`), nested theo năng lực nghiệp vụ (`checkout`, `billing`). Hạn chế tạo các tầng lồng quá sâu chỉ để phản ánh cơ cấu nhóm hoặc thư mục kỹ thuật; nhiều tầng khiến đồ thị khó đọc và dễ bị hiểu sai khi collapse.
+Choose parents by business domain (`sales`) and nested modules by business capability (`checkout`, `billing`). Avoid creating overly deep nesting levels merely to mirror team org charts or technical folders; many levels make graphs hard to read and easy to misinterpret when collapsed.
 
-Khi thay đổi tên/nơi đặt package, cần cập nhật code import, package-info, tài liệu và kiểm thử module. **Một refactor package có thể làm thay đổi module detection ngay cả khi luồng nghiệp vụ không đổi.**
+When renaming or moving packages, update code imports, `package-info`, documentation, and module tests. **A package refactor can alter module detection even when the business flow stays unchanged.**
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| “Bất kỳ package con nào cũng là nested module.” | Package con có thể chỉ là implementation; nested application module phải được công cụ nhận diện theo quy tắc/cấu hình phiên bản. |
-| “Parent chứa nested nên chắc chắn parent gọi nested.” | Parent–nested là quan hệ phân cấp, không phải một dependency hay runtime call. |
-| “Hai nested module cùng parent thì tự do gọi mọi lớp của nhau.” | Cần tôn trọng API/named interface và quy tắc ranh giới module; dùng `verify()` để xác nhận. |
-| “Từ `sales → catalog` suy ra chính `SalesFacade` sử dụng catalog.” | Graph thu gọn có thể tổng hợp dependency từ nested module; phải xem chi tiết. |
-| “Graph phẳng không có `sales`, tức không tồn tại parent.” | Phụ thuộc chế độ hiển thị; cần đối chiếu mô hình module và metadata. |
-| “`billing → checkout` nghĩa checkout đã gọi billing thành công.” | Đây có thể là static dependency của event listener vào kiểu event; runtime event flow có chiều khác. |
-| “`verify()` pass nghĩa listener billing đã xuất hóa đơn thành công.” | Verify kiểm tra kiến trúc; thành công nghiệp vụ cần test và dữ liệu runtime. |
-| “Actuator công bố module graph giống trace request.” | `/actuator/modulith` công bố metadata cấu trúc của deploy; trace ghi nhận execution được instrument. |
-| “Chỉ thêm nested module là tự có distributed tracing.” | Cần cấu hình hạ tầng observability, tracer/exporter, sampling và context propagation khi cần. |
+| “Any subpackage is a nested module.” | A subpackage can just be internal implementation; a nested application module must be recognized by the tool according to version rules/configuration. |
+| “Parent contains nested, so parent definitely calls nested.” | Parent–nested is a hierarchy relationship, not a dependency or runtime call. |
+| “Two nested modules under the same parent can freely call each other's classes.” | Module APIs/named interfaces and boundary rules must still be respected; use `verify()` to confirm. |
+| “From `sales → catalog`, `SalesFacade` itself uses catalog.” | A collapsed graph may aggregate dependencies from nested modules; inspect the detailed view. |
+| “A flat graph without `sales` means the parent doesn't exist.” | Depends on display mode; check the module model and metadata. |
+| “`billing → checkout` means checkout successfully called billing.” | This may be a static dependency of an event listener on an event type; runtime event flow goes the other way. |
+| “`verify()` passing means the billing listener issued invoices properly.” | Verification checks architecture; business correctness requires functional tests and runtime data. |
+| “Actuator exposes a module graph identical to a request trace.” | `/actuator/modulith` exposes structural metadata of the deployment; traces record instrumented executions. |
+| “Adding nested modules automatically gives distributed tracing.” | You still need to configure observability infrastructure, tracer/exporter, sampling, and context propagation when needed. |
 
-## 11. Bài thực hành kiểm chứng parent–nested
+## 11. Practice Exercise to Verify Parent–Nested
 
-Chuẩn bị ứng dụng mẫu cùng bố cục `sales.checkout`, `sales.billing` và `catalog` ở trên. Thực hiện trong môi trường phát triển:
+Prepare a sample application with the `sales.checkout`, `sales.billing`, and `catalog` layout above. Perform in a development environment:
 
-1. Chạy test dựng `ApplicationModules.of(ShopApplication.class)` và gọi `verify()`.
-2. Sinh PlantUML/module canvases bằng `Documenter`. Xác định root `sales` và hai nested modules trong mô hình được hỗ trợ bởi phiên bản dự án.
-3. Cho `CheckoutOperations` gọi một API công khai của `CatalogApi`; quan sát dependency `sales.checkout → catalog` ở graph chi tiết.
-4. Cho `CheckoutCompletedListener` tham chiếu event API của `sales.checkout`; quan sát dependency tĩnh `sales.billing → sales.checkout`.
-5. Thử tham chiếu một kiểu Java `public` ở `sales.checkout.internal` từ billing. Chạy `verify()` và ghi nhận quy tắc ranh giới nào phát hiện vi phạm (nếu mô hình/cấu hình áp dụng ràng buộc đó).
-6. Mở graph ở mức parent (nếu công cụ có tùy chọn phù hợp) và ở mức nested để chỉ ra thông tin bị thu gọn.
-7. Nếu có Actuator, kiểm tra mô hình trên `/actuator/modulith` của đúng build.
-8. Nếu có observability, thực thi checkout thành công và đối chiếu metric/trace/event registry với graph tĩnh. Ghi nhận rõ khoảng thời gian, ID sự kiện và sampling để tránh kết luận từ trace thiếu.
+1. Run a test that builds `ApplicationModules.of(ShopApplication.class)` and calls `verify()`.
+2. Generate PlantUML/module canvases with `Documenter`. Identify the `sales` root and the two nested modules in the model supported by your project version.
+3. Have `CheckoutOperations` call a public API of `CatalogApi`; observe the `sales.checkout → catalog` dependency in the detailed graph.
+4. Have `CheckoutCompletedListener` reference `sales.checkout`'s event API; observe the static dependency `sales.billing → sales.checkout`.
+5. Try referencing a Java `public` type in `sales.checkout.internal` from billing. Run `verify()` and record which boundary rule flags the violation (if the model/configuration enforces that constraint).
+6. View the graph at the parent level (if the tool has a suitable option) and at the nested level to point out what information gets collapsed.
+7. If Actuator is available, inspect the model on `/actuator/modulith` for the exact same build.
+8. If observability is enabled, execute a successful checkout and reconcile metrics/traces/event registry with the static graph. Clearly record time range, event ID, and sampling to avoid drawing conclusions from incomplete traces.
 
-### Bảng ghi kết quả gợi ý
+### Suggested results recording table
 
-| Mục kiểm tra | Kỳ vọng | Bằng chứng tự thu thập |
+| Verification item | Expectation | Self-collected evidence |
 |---|---|---|
-| Nhận diện root | `sales`, `catalog`... | Danh sách module hoặc tài liệu sinh ra |
-| Nhận diện nested | `sales.checkout`, `sales.billing` | Thông tin phân cấp/module ID phù hợp version |
-| Cạnh API | `sales.checkout → catalog` | Graph chi tiết |
-| Cạnh event type | `sales.billing → sales.checkout` | Graph chi tiết/canvas |
-| Quy tắc internal | Không được sử dụng tùy tiện `checkout.internal` | Kết quả `verify()` |
-| Runtime event | Có/không có xử lý event trong lần thử | Trace, logs, registry và trạng thái nghiệp vụ |
+| Root detection | `sales`, `catalog`... | Module list or generated documentation |
+| Nested detection | `sales.checkout`, `sales.billing` | Hierarchy info / version-appropriate module ID |
+| API edge | `sales.checkout → catalog` | Detailed graph |
+| Event-type edge | `sales.billing → sales.checkout` | Detailed graph / canvas |
+| Internal rule | Arbitrary use of `checkout.internal` disallowed | `verify()` output |
+| Runtime event | Event processing present/absent in test run | Traces, logs, registry, and business state |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Trong code có package `com.acme.shop.sales.internal`. Package này có mặc nhiên là nested application module của `sales` không?
+**Question 1.** The code contains package `com.acme.shop.sales.internal`. Is this package automatically a nested application module of `sales`?
 
-**Đáp án:** Không. Package con là chi tiết tổ chức Java; cần được nhận diện thành application module theo chiến lược phát hiện và cấu hình thực tế mới trở thành nested module.
+**Answer:** No. A subpackage is a Java organizational detail; it only becomes a nested module if recognized as an application module by the detection strategy and actual configuration.
 
-**Câu 2.** Sơ đồ có khung `sales` bao quanh `checkout` và `billing`. Có thể kết luận `billing` phụ thuộc `checkout` không?
+**Question 2.** A diagram has a `sales` frame surrounding `checkout` and `billing`. Can we conclude `billing` depends on `checkout`?
 
-**Đáp án:** Chưa thể. Khung bao chỉ mô tả hierarchy. Cần xem cạnh dependency tĩnh thực sự được phát hiện giữa các module.
+**Answer:** Not yet. The enclosing frame only describes hierarchy. You must inspect the static dependency edges actually detected between modules.
 
-**Câu 3.** Vì sao graph tổng quan `sales → catalog` có thể không đủ để truy lỗi thanh toán?
+**Question 3.** Why might an overview graph `sales → catalog` be insufficient for troubleshooting a billing bug?
 
-**Đáp án:** Graph có thể đang gom các phụ thuộc của nested modules vào parent. Phải xem graph chi tiết mới biết `checkout` hay `billing` phụ thuộc `catalog`.
+**Answer:** The graph may be aggregating dependencies of nested modules onto the parent. You must view the detailed graph to know whether `checkout` or `billing` depends on `catalog`.
 
-**Câu 4.** Listener ở `billing` sử dụng kiểu `CheckoutCompleted` trong API `checkout`. Vì sao graph có thể hiển thị `billing → checkout` dù event chạy từ checkout sang billing?
+**Question 4.** A listener in `billing` uses the `CheckoutCompleted` type from `checkout`'s API. Why can the graph show `billing → checkout` even though the event travels from checkout to billing?
 
-**Đáp án:** Mũi tên tĩnh chỉ chiều phụ thuộc mã. Event flow trong runtime có chiều publisher → consumer; hai biểu diễn khác ngữ nghĩa.
+**Answer:** The static arrow shows the direction of code dependency. Runtime event flow goes publisher → consumer; the two representations have different semantics.
 
-**Câu 5.** Sau khi tách `sales.billing` thành nested module, bài test `verify()` thành công. Có thể kết luận mọi hóa đơn được phát hành đúng không?
+**Question 5.** After extracting `sales.billing` into a nested module, the `verify()` test passes. Can we conclude all invoices are issued properly?
 
-**Đáp án:** Không. Kiểm tra cấu trúc không thay thế kiểm thử nghiệp vụ, giao dịch, xử lý lại event và bằng chứng runtime.
+**Answer:** No. Structural verification does not replace business testing, transactions, event retries, and runtime evidence.
 
-**Câu 6.** Khi tài liệu CI không thấy `sales.checkout` nhưng Actuator của deploy hiển thị nó, cần kiểm tra điều gì trước?
+**Question 6.** When CI documentation does not show `sales.checkout` while the deployed Actuator endpoint does, what should be checked first?
 
-**Đáp án:** Xác nhận commit/build/version và cấu hình module detection, sau đó kiểm tra bộ lọc/chế độ hiển thị của tài liệu CI; không vội kết luận một nguồn sai.
+**Answer:** Confirm the commit/build/version and module detection configuration, then check filters/display modes of CI documentation; do not rush to conclude one source is broken.
 
-## 13. Tổng kết
+## 13. Summary
 
-- **Parent–nested** mô tả **quan hệ phân cấp** của application modules: `sales` chứa `sales.checkout` và `sales.billing`.
-- **Dependency edges** mô tả những phụ thuộc được phân tích từ mã, ví dụ `billing → checkout` hoặc `checkout → catalog`; chúng **không phát sinh chỉ vì quan hệ parent–nested**.
-- **Graph tổng quan** có thể thu gọn nested module; muốn tìm nguyên nhân của một phụ thuộc, cần đọc graph chi tiết và API module tương ứng.
-- Dùng `@ApplicationModule`, `ApplicationModules.verify()` và `Documenter` theo phiên bản Spring Modulith dự án để **định nghĩa, xác minh và trình bày** ranh giới.
-- Dùng `/actuator/modulith` để **đối chiếu metadata cấu trúc của bản triển khai**. Dùng metrics, tracing, event registry và kiểm chứng dữ liệu khi cần trả lời **điều gì đã xảy ra trong runtime**.
+- **Parent–nested** describes the **hierarchical relationship** of application modules: `sales` contains `sales.checkout` and `sales.billing`.
+- **Dependency edges** describe dependencies analyzed from code, such as `billing → checkout` or `checkout → catalog`; they **do not arise merely from a parent–nested relationship**.
+- **Overview graphs** can collapse nested modules; to find the cause of a dependency, read the detailed graph and corresponding module APIs.
+- Use `@ApplicationModule`, `ApplicationModules.verify()`, and `Documenter` according to your project's Spring Modulith version to **define, verify, and present** boundaries.
+- Use `/actuator/modulith` to **reconcile structural metadata of the deployed instance**. Use metrics, tracing, event registry, and data verification when answering **what happened at runtime**.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith Reference – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html) — Quy ước phát hiện application modules, API và nested modules.
-2. [Spring Modulith Reference – Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html) — `Documenter`, module graph và module canvas.
-3. [Spring Modulith Reference – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html) — Các ràng buộc và quy tắc kiểm tra dependency.
-4. [Spring Modulith Reference – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Actuator, observability, module invocations và event metrics.
-5. [Spring Modulith Reference – Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — Event publication và listener.
-
+1. [Spring Modulith Reference – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html) — Application module detection conventions, APIs, and nested modules.
+2. [Spring Modulith Reference – Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html) — `Documenter`, module graphs, and module canvases.
+3. [Spring Modulith Reference – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html) — Dependency verification constraints and rules.
+4. [Spring Modulith Reference – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Actuator, observability, module invocations, and event metrics.
+5. [Spring Modulith Reference – Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — Event publication and listeners.

@@ -1,53 +1,53 @@
-# Tags cho architectural, module và integration test trong JUnit Jupiter và Spring Modulith
+# Tags for Architectural, Module, and Integration Tests in JUnit Jupiter and Spring Modulith
 
-## 1. Vì sao phân loại test bằng tags là một quyết định kiến trúc CI?
+## 1. Why Is Tagging Tests a CI Architecture Decision?
 
-Một ứng dụng **Spring Modulith** có thể chứa hàng nghìn bài kiểm thử. Có bài chỉ cần phân tích mã nguồn để bảo đảm module không phụ thuộc sai; có bài phải khởi động một application module bằng Spring TestContext; có bài cần **implementation thật của module khác**, database hoặc message broker. Nếu tất cả bài kiểm thử luôn chạy như nhau, CI có thể quá chậm. Nếu chỉ chạy một nhóm nhanh mà bỏ sót kiểm chứng kiến trúc, dự án có thể merge một phụ thuộc sai dù nghiệp vụ vẫn chạy xanh.
+A **Spring Modulith** application can contain thousands of tests. Some only analyze source code to ensure modules do not have illegal dependencies; some must start a single application module with Spring TestContext; others require **real implementations of other modules** or infrastructure such as databases and message brokers. If every test always runs identically, CI can become too slow. If you only run a fast subset and omit architectural checks, the project might merge an invalid dependency even while business tests stay green.
 
-JUnit Jupiter cung cấp `@Tag` để **đánh dấu** lớp hoặc phương thức test. JUnit Platform, Gradle, Maven Surefire/Failsafe và IDE có thể sử dụng các tags để **lọc tập test được phát hiện và thực thi**.
+JUnit Jupiter provides `@Tag` to **mark** test classes or methods. JUnit Platform, Gradle, Maven Surefire/Failsafe, and IDEs can use tags to **filter which tests are discovered and executed**.
 
-Ví dụ ba tầng cơ bản:
+A basic three-tier example:
 
-- `architecture`: xác minh ranh giới kiến trúc bằng `ApplicationModules.verify()`; thường **không cần khởi động Spring context**.
-- `module`: kiểm thử hành vi của một application module, thường với `@ApplicationModuleTest` và mock/fake ở các API ngoài module.
-- `integration`: kiểm thử sự phối hợp **implementation thật** của nhiều module hoặc hạ tầng như JPA, broker và toàn ứng dụng.
+- `architecture`: verifies architectural boundaries via `ApplicationModules.verify()`; typically **requires no Spring context startup**.
+- `module`: tests the behavior of a single application module, usually with `@ApplicationModuleTest` and mocks/fakes on out-of-module APIs.
+- `integration`: tests collaboration across **real implementations** of multiple modules or infrastructure such as JPA, brokers, and the full application.
 
-**Cảnh báo quan trọng:** Đây là các **quy ước đặt tên tag do nhóm phát triển chọn**, không phải ba annotations đặc biệt do Spring Modulith tự cung cấp. `@Tag("architecture")` **không** tự gọi `ApplicationModules.verify()`; `@Tag("module")` **không** tự khởi động `@ApplicationModuleTest`; `@Tag("integration")` **không** tự tạo Testcontainers, datasource hay broker. Chỉ các annotation/configuration và assertion thật mới tạo bằng chứng kiểm thử.
+**Important warning:** These are **tag naming conventions chosen by the development team**, not three special annotations provided by Spring Modulith itself. `@Tag("architecture")` does **not** automatically invoke `ApplicationModules.verify()`; `@Tag("module")` does **not** automatically start `@ApplicationModuleTest`; `@Tag("integration")` does **not** automatically spin up Testcontainers, datasources, or brokers. Only real annotations/configurations and real assertions produce test evidence.
 
-Bài này thuộc chương **JUnit integration** trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu xuyên suốt là rèn kỹ năng kiểm chứng ranh giới bằng `ApplicationModules` và các quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, rồi đưa **quality gate** vào CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **JUnit integration** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** module. The overarching goal is to build skills in verifying boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, testing events, databases, and integrations, and introducing **quality gates** into CI to prevent invalid dependencies and regressions.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế một **tag taxonomy** tách loại test, module/chức năng và yêu cầu hạ tầng.
-- Dùng `@Tag` ở cấp class/method, gắn nhiều tag và hiểu tác động của kế thừa.
-- Viết **tag expressions** với `!`, `&`, `|`, dấu ngoặc và `any()`/`none()`.
-- Phân loại một architecture test `ApplicationModules.verify()`, module test `@ApplicationModuleTest` và integration test với dependency thật.
-- Cấu hình lọc tag cho **Gradle Kotlin DSL** và **Maven Surefire/Failsafe**, tránh lọt test do naming convention và filter.
-- Tổ chức pipeline CI có architecture gate bắt buộc, test module nhanh và integration test chọn lọc mà không đánh đồng tag với độ phủ.
+- Design a **tag taxonomy** separating test type, target module/feature, and infrastructure requirements.
+- Use `@Tag` at class/method level, apply multiple tags, and understand inheritance effects.
+- Write **tag expressions** with `!`, `&`, `|`, parentheses, and `any()`/`none()`.
+- Classify an `ApplicationModules.verify()` architecture test, an `@ApplicationModuleTest` module test, and an integration test with real dependencies.
+- Configure tag filtering for **Gradle Kotlin DSL** and **Maven Surefire/Failsafe**, avoiding missed tests due to naming conventions and filters.
+- Organize a CI pipeline with a mandatory architecture gate, fast module tests, and selective integration tests without equating tags with coverage.
 
-## 2. Thiết kế bộ tag theo **ba chiều**, không coi chúng là cấp bậc tự động
+## 2. Design Tags Along **Three Dimensions**, Not as an Automatic Hierarchy
 
-Một quy ước nhất quán nên trả lời ba câu hỏi:
+A consistent convention should answer three questions:
 
-1. **Loại bằng chứng:** Test kiểm tra luật kiến trúc, hành vi một module hay tích hợp thực?
-2. **Module/feature mục tiêu:** Test đang chứng minh hợp đồng của `order`, `inventory`, `payment` hay `notification`?
-3. **Hạ tầng/chi phí:** Test cần database, broker, network, hoặc thường chậm?
+1. **Kind of evidence:** Does the test check architectural rules, single-module behavior, or real integration?
+2. **Target module/feature:** Is the test proving contracts for `order`, `inventory`, `payment`, or `notification`?
+3. **Infrastructure/cost:** Does the test need a database, broker, network, or is it known to be slow?
 
-| Chiều | Tag đề xuất | Ý nghĩa chính xác |
+| Dimension | Suggested Tag | Exact Meaning |
 | --- | --- | --- |
-| Loại bằng chứng | `architecture` | Chạy **assertion kiểm chứng cấu trúc** (Modulith, ArchUnit hoặc rule phù hợp) |
-| Loại bằng chứng | `module` | Tập trung vào **hành vi/ràng buộc của một application module** |
-| Loại bằng chứng | `integration` | Dùng **dependency thật** hoặc hạ tầng tích hợp; có thể đồng thời là module test |
-| Module/feature | `order`, `inventory`, `notification` | Module/feature **chính** được kiểm chứng, không nhất thiết toàn bộ module được khởi động |
-| Phạm vi | `application` | Test toàn ứng dụng hoặc phối hợp ở cấp ứng dụng |
-| Hạ tầng/kịch bản | `db`, `event`, `broker`, `web` | Khía cạnh thực sự được assertion bao phủ |
-| Chi phí | `slow` | Đã xác nhận chi phí cao hoặc được nhóm thống nhất xếp chậm |
+| Kind of evidence | `architecture` | Runs **structural verification assertions** (Modulith, ArchUnit, or equivalent rules) |
+| Kind of evidence | `module` | Focuses on **behavior/constraints of one application module** |
+| Kind of evidence | `integration` | Uses **real dependencies** or integration infrastructure; may also be a module test |
+| Module/feature | `order`, `inventory`, `notification` | **Primary** module/feature under verification, not necessarily every module bootstrapped |
+| Scope | `application` | Whole-application test or application-level wiring |
+| Infra/scenario | `db`, `event`, `broker`, `web` | Aspects genuinely covered by assertions |
+| Cost | `slow` | Measured high cost or team-agreed slow classification |
 
-Tag **không mang nghĩa phân cấp**. Gắn `@Tag("integration")` không tự tạo thêm `module`; gắn `@Tag("event")` không có nghĩa đang dùng broker thật. Mỗi tag cần một định nghĩa nhóm có thể kiểm tra lại khi review.
+Tags **do not imply automatic hierarchy**. Adding `@Tag("integration")` does not implicitly add `module`; adding `@Tag("event")` does not mean a real broker is used. Every tag needs a team definition that can be checked during code review.
 
-### Ví dụ cùng một test mang nhiều tag
+### Example of One Test Carrying Multiple Tags
 
 ```java
 @Tag("module")
@@ -57,26 +57,26 @@ Tag **không mang nghĩa phân cấp**. Gắn `@Tag("integration")` không tự 
     mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES
 )
 class OrderInventoryIT {
-    // Các @Test thật sẽ dùng OrderService và InventoryService.
+    // Real @Test methods will use OrderService and InventoryService.
 }
 ```
 
-Khối trên chỉ minh họa **bộ annotation**, chưa phải testcase chạy độc lập. Bộ tag có nghĩa: “Đây là integration test của luồng thuộc module `order`, và nó cũng là một module-oriented test.” Nó không mâu thuẫn: **một test có thể thuộc nhiều tập lọc**.
+The block above only illustrates the **annotation set**, not a standalone runnable test case. The tag combination means: "This is an integration test for flows belonging to the `order` module, and it is also a module-oriented test." There is no contradiction: **one test can belong to multiple filter sets**.
 
-| Tag expression | Chọn test trên? | Vì sao? |
+| Tag Expression | Matches Test Above? | Why? |
 | --- | --- | --- |
-| `module` | Có | Test có tag module |
-| `integration` | Có | Test có tag integration |
-| `module & integration` | Có | Test thỏa đồng thời hai tag |
-| `module & !integration` | Không | Test đã được đánh dấu integration |
-| `architecture` | Không | Test không kiểm tra luật kiến trúc riêng |
-| `order & integration` | Có | Test thuộc feature order và integration |
+| `module` | Yes | Test has the `module` tag |
+| `integration` | Yes | Test has the `integration` tag |
+| `module & integration` | Yes | Test satisfies both tags simultaneously |
+| `module & !integration` | No | Test is also tagged `integration` |
+| `architecture` | No | Test does not check dedicated architectural rules |
+| `order & integration` | Yes | Test belongs to feature `order` and `integration` |
 
-**Đề xuất thực tế:** Dùng những tên ngắn, ổn định, chữ thường và không có khoảng trắng. Tránh tạo các biến thể như `integration-test`, `integrationTest`, `Integration` cho cùng một mục đích, trừ khi đã thiết kế quy tắc rõ ràng.
+**Practical recommendation:** Use short, stable, lowercase names without spaces. Avoid creating variants like `integration-test`, `integrationTest`, `Integration` for the same purpose unless an explicit rule dictates it.
 
-## 3. API JUnit Jupiter: `@Tag` làm gì và không làm gì?
+## 3. JUnit Jupiter API: What Does `@Tag` Do and Not Do?
 
-`@Tag` nằm ở `org.junit.jupiter.api.Tag`, có thể gắn trên **class** hoặc **method**. Nó là annotation *repeatable*, nên một class/method có thể mang nhiều tag:
+`@Tag` lives in `org.junit.jupiter.api.Tag` and can be placed on a **class** or **method**. It is a *repeatable* annotation, so a class/method can carry multiple tags:
 
 ```java
 package com.example.shop.testing;
@@ -90,54 +90,54 @@ class TaggingExamples {
 
     @Test
     void checksInputValidation() {
-        // Assertion thật được bổ sung trong bài module test.
+        // Real assertions are added in the module test lesson.
     }
 
     @Test
     @Tag("event")
     void checksEventPublication() {
-        // Khi thực thi với Spring Modulith, cần PublishedEvents assertion.
+        // When running with Spring Modulith, add PublishedEvents assertions.
     }
 }
 ```
 
-Các method trên là **ví dụ cú pháp, chưa có assertion**, không phải bộ test sẵn sàng đưa vào CI. Điểm cần đọc:
+These methods are **syntax examples without assertions**, not a suite ready for CI. Key points:
 
-- `checksInputValidation()` có tags `module` và `order` từ cấp class.
-- `checksEventPublication()` có thêm tag `event` tại cấp method; tag method **bổ sung**, không xóa tags class.
-- Một `@Nested` JUnit class có thể tạo nhóm scenario bên trong class mang tag. Các tags của container bao ngoài tham gia tập tags hiệu dụng cho các test bên trong; cần phân biệt việc đó với cách Java thừa kế một superclass.
-- `@Tag` ở cấp class có tính kế thừa; không nên suy rằng tag trên một test method tự được truyền cho method khác.
+- `checksInputValidation()` inherits `module` and `order` from the class level.
+- `checksEventPublication()` adds `event` at the method level; method tags **append to**, rather than replace, class tags.
+- A JUnit `@Nested` class can group scenarios inside a tagged outer class. The enclosing container's tags contribute to the effective tag set of tests inside; distinguish that from Java superclass inheritance.
+- Class-level `@Tag` is inherited; do not assume a tag on one test method propagates to another method.
 
-**Không nhầm** `@Tag` với `@DisplayName` hoặc `@Disabled`:
+**Do not confuse** `@Tag` with `@DisplayName` or `@Disabled`:
 
-| Annotation | Chức năng |
+| Annotation | Function |
 | --- | --- |
-| `@Tag("architecture")` | Phân loại để **lọc** test ở JUnit Platform |
-| `@DisplayName("Các module không có chu trình")` | Đặt tên hiển thị trong IDE/report |
-| `@Disabled("...")` | Vô hiệu hóa test theo cơ chế JUnit; không phải phân loại |
-| `@ApplicationModuleTest` | Khởi tạo Spring context theo phạm vi application module |
-| `@SpringBootTest` | Khởi tạo Spring Boot test context theo cấu hình được chọn |
-| `@Test` | Đánh dấu phương thức có logic kiểm chứng được JUnit gọi |
+| `@Tag("architecture")` | Categorizes tests for **filtering** on JUnit Platform |
+| `@DisplayName("Modules contain no cycles")` | Sets human-readable display name in IDEs/reports |
+| `@Disabled("...")` | Disables tests via JUnit mechanics; not categorization |
+| `@ApplicationModuleTest` | Bootstraps Spring context scoped to application modules |
+| `@SpringBootTest` | Bootstraps Spring Boot test context per selected configuration |
+| `@Test` | Marks a method containing verification logic for JUnit to invoke |
 
-Tag filter thường ảnh hưởng **test discovery/selection**. Một test bị lọc khỏi kế hoạch chạy không nhất thiết xuất hiện trong báo cáo như một test “skipped” do `@Disabled`. Vì vậy **đừng dùng số skipped bằng 0** để kết luận pipeline đã chạy đủ mọi loại test.
+Tag filters normally affect **test discovery/selection**. A test filtered out of an execution plan does not necessarily show up in reports as a "skipped" test like `@Disabled` does. Therefore, **never use `skipped == 0`** to conclude that a pipeline ran every test category.
 
-## 4. Cú pháp tag hợp lệ và tag expressions
+## 4. Valid Tag Syntax and Tag Expressions
 
-JUnit Platform kiểm tra cú pháp của **tên tag**. Sau khi trim, tên không được rỗng, không chứa khoảng trắng, ISO control characters hoặc các ký tự dành riêng `,` `(` `)` `&` `|` `!`.
+JUnit Platform validates the syntax of **tag names**. After trimming, a name must be non-empty and must not contain whitespace, ISO control characters, or reserved characters `,` `(` `)` `&` `|` `!`.
 
-| Tag | Hợp lệ? | Nhận xét |
+| Tag | Valid? | Remarks |
 | --- | --- | --- |
-| `architecture` | Có | Tên ngắn, rõ nghĩa |
-| `module` | Có | Chọn nhóm module tests |
-| `integration` | Có | Chọn nhóm tích hợp |
-| `module-order` | Có | Dấu gạch nối được chấp nhận; không tự tạo quan hệ với `module` |
-| `db-postgres` | Có | Tag mô tả hạ tầng |
-| `integration test` | **Không** | Chứa khoảng trắng |
-| `module&integration` | **Không** | `&` dành cho **tag expression**, không thuộc tên tag |
-| `order,inventory` | **Không** | Dấu phẩy là ký tự dành riêng |
-| `!slow` | **Không** | Phủ định thuộc **expression**, không phải tên tag |
+| `architecture` | Yes | Short, clear name |
+| `module` | Yes | Selects module test group |
+| `integration` | Yes | Selects integration group |
+| `module-order` | Yes | Hyphens are allowed; creates no automatic link to `module` |
+| `db-postgres` | Yes | Infrastructure-descriptive tag |
+| `integration test` | **No** | Contains whitespace |
+| `module&integration` | **No** | `&` is for **tag expressions**, not tag names |
+| `order,inventory` | **No** | Comma is a reserved character |
+| `!slow` | **No** | Negation belongs in **expressions**, not tag names |
 
-Tag expression là **biểu thức Boolean** dùng trong cấu hình lọc, không đặt bên trong `@Tag`:
+Tag expressions are **Boolean expressions** used in filter configuration, not placed inside `@Tag`:
 
 ```text
 architecture
@@ -149,39 +149,39 @@ any()
 none()
 ```
 
-Thứ tự ưu tiên toán tử JUnit Platform từ cao xuống thấp:
+JUnit Platform operator precedence from highest to lowest:
 
-1. `!` — phủ định.
-2. `&` — giao.
-3. `|` — hợp.
+1. `!` — negation.
+2. `&` — intersection (AND).
+3. `|` — union (OR).
 
-Dấu ngoặc cho phép diễn đạt nhóm rõ ràng. Vì `&` ưu tiên cao hơn `|`, biểu thức `architecture | module & !integration` tương đương `architecture | (module & !integration)`; nên **viết ngoặc tường minh** trong CI để code review không phải suy đoán.
+Parentheses express grouping clearly. Because `&` binds tighter than `|`, `architecture | module & !integration` equals `architecture | (module & !integration)`; **write explicit parentheses** in CI so code reviewers do not have to guess.
 
-### Hai biểu thức đặc biệt
+### Two Special Expressions
 
-- `any()`: chọn những test có **ít nhất một tag**.
-- `none()`: chọn những test **không có tag nào**.
+- `any()`: selects tests that have **at least one tag**.
+- `none()`: selects tests that have **no tags at all**.
 
-Đây là **biểu thức lọc**, không phải giá trị hợp lệ cho `@Tag("any()")`. Việc `none()` có thể chọn unit tests không tag là hữu ích khi kiểm tra các bài cũ chưa được phân loại; nhưng không nên coi mọi test không tag là unit test theo mặc định.
+These are **filter expressions**, not valid values for `@Tag("any()")`. Using `none()` to select untagged unit tests can help audit legacy untagged tests; however, never assume every untagged test is automatically a unit test.
 
-### Một số biểu thức lọc thực tế
+### Practical Filter Expressions
 
-| Mục tiêu | Biểu thức | Những gì sẽ không chạy |
+| Goal | Expression | What Will Not Run |
 | --- | --- | --- |
-| Architecture gate | `architecture` | Test không mang tag architecture |
-| Chỉ module test không tích hợp nặng | `module & !integration` | Module integration, architecture không tagged module |
-| Module integration | `module & integration` | Standalone module test |
-| Mọi test tích hợp | `integration` | Unit, architecture, module không tagged integration |
-| Chỉ tích hợp thuộc `order` | `integration & order` | Integration của feature khác |
-| PR fast gate gồm architecture + module nhẹ | `architecture | (module & !integration)` | Full integration, các unit tests không có tag |
-| Đã phân loại, trừ test slow | `any() & !slow` | Test không tag và test slow |
-| Tìm test chưa phân loại | `none()` | Mọi test đã gắn ít nhất một tag |
+| Architecture gate | `architecture` | Tests lacking the `architecture` tag |
+| Light module tests without heavy integration | `module & !integration` | Module integration tests, architecture tests not tagged `module` |
+| Module integration | `module & integration` | Standalone module tests |
+| All integration tests | `integration` | Unit, architecture, and module tests not tagged `integration` |
+| Only `order` integration | `integration & order` | Integration tests for other features |
+| Fast PR gate with architecture + light modules | `architecture | (module & !integration)` | Full integration tests and untagged unit tests |
+| Categorized tests, excluding slow | `any() & !slow` | Untagged tests and slow tests |
+| Find uncategorized tests | `none()` | All tests carrying at least one tag |
 
-**Cạm bẫy:** Nếu CI chỉ chạy `module & !integration`, architecture tests **không tự được chọn**. Không có giả định nào trong JUnit nói rằng `architecture` là một dạng con của `module`.
+**Pitfall:** If CI runs only `module & !integration`, architecture tests are **not automatically selected**. Nothing in JUnit considers `architecture` to be a subtype of `module`.
 
-## 5. Chuẩn bị ứng dụng mẫu ba nhóm test
+## 5. Preparing the Three-Group Sample Application
 
-Bài thực hành sử dụng **Java 17+, Spring Boot 3.5, Spring Framework 6.2, Spring Modulith 1.4 và JUnit Jupiter 5** theo các BOM tương thích. Nếu dùng Spring Boot 4 hoặc Spring Modulith 2.x, hãy điều chỉnh dependency/import theo phiên bản; nguyên tắc phân loại bằng JUnit tags vẫn giữ nguyên.
+This walkthrough uses **Java 17+, Spring Boot 3.5, Spring Framework 6.2, Spring Modulith 1.4, and JUnit Jupiter 5** with compatible BOMs. If using Spring Boot 4 or Spring Modulith 2.x, adjust dependencies/imports for your version; the principles of categorizing with JUnit tags remain the same.
 
 ```text
 src/
@@ -201,11 +201,11 @@ src/
         └── OrderInventoryIT.java
 ```
 
-Theo nhận diện module mặc định, `inventory` và `order` là hai application module. `order` phụ thuộc **API công khai** của `inventory`; không import implementation thuộc package `internal` của module khác.
+Under default module detection, `inventory` and `order` are two application modules. `order` depends on the **public API** of `inventory` and never imports implementations from another module's `internal` package.
 
-### Dependency Maven
+### Maven Dependencies
 
-Trong một dự án Maven đã khai báo Spring Boot parent/plugin và Spring Modulith BOM tương thích, các dependency chính:
+In a Maven project already declaring compatible Spring Boot parent/plugins and Spring Modulith BOM, the core dependencies are:
 
 ```xml
 <dependency>
@@ -224,9 +224,9 @@ Trong một dự án Maven đã khai báo Spring Boot parent/plugin và Spring M
 </dependency>
 ```
 
-Đây là đoạn dependency, **không phải toàn bộ `pom.xml`**. `spring-boot-starter-test` cung cấp JUnit Jupiter, AssertJ, Mockito và Spring Test; Modulith test starter cung cấp `@ApplicationModuleTest` và `PublishedEvents`. Với Spring Framework 6.2+, `@MockitoBean` được import từ `org.springframework.test.context.bean.override.mockito`. Các test minh họa lõi không cần database hoặc HTTP server.
+This is a dependency excerpt, **not a complete `pom.xml`**. `spring-boot-starter-test` supplies JUnit Jupiter, AssertJ, Mockito, and Spring Test; the Modulith test starter supplies `@ApplicationModuleTest` and `PublishedEvents`. With Spring Framework 6.2+, `@MockitoBean` is imported from `org.springframework.test.context.bean.override.mockito`. Core illustrative tests need neither a database nor an HTTP server.
 
-### Lớp ứng dụng gốc
+### Root Application Class
 
 File `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -245,7 +245,7 @@ public class ShopApplication {
 }
 ```
 
-### API công khai của module `inventory`
+### Public API of the `inventory` Module
 
 File `src/main/java/com/example/shop/inventory/InventoryAvailability.java`:
 
@@ -257,7 +257,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Implementation thật trong cùng module:
+Real implementation in the same module:
 
 ```java
 package com.example.shop.inventory;
@@ -274,7 +274,7 @@ public class InventoryService implements InventoryAvailability {
 }
 ```
 
-### Event của module `order`
+### Event of the `order` Module
 
 File `src/main/java/com/example/shop/order/OrderPlaced.java`:
 
@@ -286,7 +286,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-### Use case của module `order`
+### Use Case of the `order` Module
 
 File `src/main/java/com/example/shop/order/OrderService.java`:
 
@@ -327,9 +327,9 @@ public class OrderService {
 }
 ```
 
-Logic đơn giản nhưng đủ để phân biệt ba loại bằng chứng: ranh giới mã nguồn `order → inventory`, hành vi `order` với phản hồi kho được mock và tích hợp thật với `InventoryService`. Phần tiếp theo gắn tags vào đúng **bài kiểm chứng**, thay vì gắn chỉ để tạo tên nhóm.
+The logic is simple yet sufficient to distinguish three kinds of evidence: the `order → inventory` source boundary, `order` behavior with mocked stock responses, and real integration with `InventoryService`. Next sections attach tags to the actual **verification tests**, rather than tagging just for group labels.
 
-## 6. Architectural test: gắn `architecture` vào một kiểm chứng thật
+## 6. Architectural Test: Attaching `architecture` to a Real Verification
 
 File `src/test/java/com/example/shop/ShopArchitectureTests.java`:
 
@@ -342,28 +342,28 @@ import org.junit.jupiter.api.Test;
 import org.springframework.modulith.core.ApplicationModules;
 
 @Tag("architecture")
-@DisplayName("Ranh giới kiến trúc giữa các application module")
+@DisplayName("Architectural boundaries between application modules")
 class ShopArchitectureTests {
 
     @Test
-    @DisplayName("Các module tuân thủ quy tắc phụ thuộc của Spring Modulith")
+    @DisplayName("Modules obey Spring Modulith dependency rules")
     void applicationModulesRespectDeclaredBoundaries() {
         ApplicationModules.of(ShopApplication.class).verify();
     }
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class).verify()` kiểm chứng mô hình module ở cấp mã nguồn, **không cần khởi tạo Spring `ApplicationContext`** cho testcase này. Theo Spring Modulith, các luật cấu trúc cơ bản bao gồm:
+`ApplicationModules.of(ShopApplication.class).verify()` verifies the module model at the source/bytecode level, **without starting a Spring `ApplicationContext`** for this test case. Per Spring Modulith, core structural rules include:
 
-1. **Không có chu trình phụ thuộc ở cấp application module**.
-2. **Không phụ thuộc trái quy tắc vào phần API nội bộ** của module khác; các biến thể `Open Application Module` có quy tắc riêng.
-3. **Tôn trọng `allowedDependencies`** nếu module chủ động khai báo giới hạn phụ thuộc.
+1. **No dependency cycles at the application module level**.
+2. **No illegal dependencies on internal APIs** of other modules; `Open Application Module` variants follow their own rules.
+3. **Respecting `allowedDependencies`** when a module explicitly declares dependency restrictions.
 
-Một giới hạn quan trọng: `verify()` thực thi những quy tắc mà Spring Modulith có thể suy ra hoặc đã được cấu hình, **không tự biết** mọi luật kiến trúc riêng như “mọi controller không được gọi repository trực tiếp”. Với luật riêng, bổ sung ArchUnit hoặc test tương đương có assertion thực tế, đồng thời gắn `architecture` để CI chọn chạy.
+An important limitation: `verify()` enforces rules that Spring Modulith can infer or that were configured; it **does not automatically know** custom architectural rules like "controllers must never call repositories directly." For custom rules, add ArchUnit or equivalent tests with real assertions, and tag them `architecture` so CI selects them.
 
-### Một luật cho phép phụ thuộc tường minh
+### An Explicit Allowed-Dependencies Rule
 
-Nếu muốn `order` chỉ phụ thuộc ứng dụng vào module `inventory`, có thể bổ sung file `src/main/java/com/example/shop/order/package-info.java` trong dự án thực:
+If `order` should only depend on the `inventory` module at the application level, you can add `src/main/java/com/example/shop/order/package-info.java` in a real project:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -372,22 +372,22 @@ Nếu muốn `order` chỉ phụ thuộc ứng dụng vào module `inventory`, c
 package com.example.shop.order;
 ```
 
-Đây là **cấu hình kiến trúc tùy chọn** minh họa trong tài liệu, không phải file cần tạo cho bài học STEP 4. Nếu thêm dependency sang một module khác, `verify()` sẽ có ràng buộc được khai báo để so sánh. Không nên đặt tên test như thể dự án đã khai báo `allowedDependencies` khi thực tế chưa có.
+This is an **optional architectural configuration** illustrated in documentation, not a required file for this sample project. If a dependency to another module is added, `verify()` now has a declared constraint to check against. Do not name tests as if the project already declared `allowedDependencies` when none is present.
 
-### Vì sao architecture gate nên là một test riêng?
+### Why Should the Architecture Gate Be a Separate Test?
 
-`@ApplicationModuleTest` hiện có cơ chế kiểm chứng cấu trúc tự động (ví dụ `verifyAutomatically` theo phiên bản), nhưng CI có thể chạy **chọn lọc** module tests bằng tags. Nếu các bài module test bị lọc ra, không nên để việc kiểm chứng kiến trúc vô tình biến mất cùng với chúng.
+`@ApplicationModuleTest` currently includes automatic structural verification (e.g., `verifyAutomatically` depending on version), yet CI may run module tests **selectively** using tags. If module tests are filtered out, architectural verification must not accidentally disappear along with them.
 
-Một test `@Tag("architecture")` riêng:
+A dedicated `@Tag("architecture")` test:
 
-- Khởi động nhanh hơn các test có Spring context.
-- Cho tên và lỗi kiến trúc dễ tìm trong báo cáo CI.
-- Dễ được đưa vào **stage bắt buộc**, bất kể có bao nhiêu integration tests được chọn.
-- Không phụ thuộc vào việc các test khác có chạy trước để tải `ApplicationContext` hay không.
+- Starts faster than tests that boot a Spring context.
+- Gives clear architectural names and failure messages in CI reports.
+- Fits cleanly into a **mandatory stage**, regardless of how many integration tests are selected.
+- Does not depend on other tests running first to load an `ApplicationContext`.
 
-**Cảnh báo:** Gắn `@Tag("architecture")` lên một phương thức `@Test` rỗng **không tạo quality gate**. Chính phép gọi `verify()` hoặc các assertion kiến trúc khác mới phát hiện lỗi.
+**Warning:** Putting `@Tag("architecture")` on an empty `@Test` method **does not create a quality gate**. The actual `verify()` call or other structural assertions are what catch violations.
 
-## 7. Module test: `@Tag("module")` đi cùng `@ApplicationModuleTest`
+## 7. Module Test: `@Tag("module")` Paired with `@ApplicationModuleTest`
 
 File `src/test/java/com/example/shop/order/OrderModuleTests.java`:
 
@@ -411,7 +411,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @Tag("module")
 @Tag("order")
-@DisplayName("Order — hành vi trong ranh giới module")
+@DisplayName("Order — behavior within module boundaries")
 @ApplicationModuleTest
 class OrderModuleTests {
 
@@ -421,7 +421,7 @@ class OrderModuleTests {
 
     @Test
     @Tag("event")
-    @DisplayName("Đủ hàng → phát OrderPlaced đúng orderId")
+    @DisplayName("In stock → publishes OrderPlaced with matching orderId")
     void publishesOrderPlaced_whenInventoryApproves(
             PublishedEvents publishedEvents) {
 
@@ -439,7 +439,7 @@ class OrderModuleTests {
     @Test
     @Tag("validation")
     @Tag("event")
-    @DisplayName("SKU trống → từ chối, không hỏi kho, không phát sự kiện")
+    @DisplayName("Blank SKU → rejects without calling inventory or publishing event")
     void rejectsBlankSku_withoutEventOrInventoryCall(
             PublishedEvents publishedEvents) {
 
@@ -453,22 +453,22 @@ class OrderModuleTests {
 }
 ```
 
-Ý nghĩa của lớp:
+Meaning of this class:
 
-1. `@ApplicationModuleTest` **khởi động thật** application module `order` theo cơ chế Spring Modulith; mặc định `BootstrapMode.STANDALONE`.
-2. `@MockitoBean InventoryAvailability` cung cấp mock ở API công khai của module `inventory`, nên không cần tạo `InventoryService` thật.
-3. `@Tag("module")` dùng để **chọn nhóm kiểm thử** trong JUnit Platform, hoàn toàn không thay đổi cách bootstrap.
-4. `@Tag("order")` cho biết feature/module đích; `@Tag("event")` trên method nêu rõ assertion có kiểm chứng event.
-5. `PublishedEvents` chỉ xác nhận **event được publish** trong testcase; không chứng minh consumer module khác đã xử lý.
-6. Cả hai test sử dụng `OrderService` thật, nhưng **không kiểm chứng implementation của `InventoryService`**. Vì vậy không nên gắn `integration` chỉ vì có một Spring context, nếu quy ước nhóm dành tag đó cho dependency/hạ tầng thật.
+1. `@ApplicationModuleTest` **really bootstraps** the `order` application module via Spring Modulith, defaulting to `BootstrapMode.STANDALONE`.
+2. `@MockitoBean InventoryAvailability` supplies a mock on the `inventory` module's public API, avoiding instantiation of the real `InventoryService`.
+3. `@Tag("module")` is for **selecting the test group** on JUnit Platform and does not change how bootstrapping works.
+4. `@Tag("order")` identifies the target feature/module; `@Tag("event")` on methods highlights that assertions verify events.
+5. `PublishedEvents` only confirms **the event was published** in this test case; it does not prove a consumer module processed it.
+6. Both tests use the real `OrderService`, yet **do not verify the `InventoryService` implementation**. Thus, do not attach `integration` merely because a Spring context exists if your team convention reserves that tag for real dependencies/infrastructure.
 
-Trong JUnit, những methods trên đều mang `module` và `order` do tag class. Phương thức phát event có thêm `event`; phương thức validation có thêm `validation` và `event`. Do đó `module & event` có thể chọn hai testcase về sự kiện, còn `module & validation` chỉ chọn testcase validation.
+In JUnit, both methods carry `module` and `order` from the class tags. The event-publishing method adds `event`; the validation method adds `validation` and `event`. Hence `module & event` selects both event-related test cases, whereas `module & validation` selects only the validation test case.
 
-**Giới hạn naming:** `@Tag("order")` mô tả **module chịu trách nhiệm về hợp đồng đang kiểm thử**. Nó không ngầm suy ra mọi dependency được nạp. Trong module test `STANDALONE`, `inventory` chỉ hiện diện qua một mock API, không phải implementation thật.
+**Naming limitation:** `@Tag("order")` describes **the module owning the contract under test**. It does not imply every dependency is loaded. In a `STANDALONE` module test, `inventory` is present only through a mocked API, not its real implementation.
 
-## 8. Cross-module integration test: gắn **cả** `module` và `integration`
+## 8. Cross-Module Integration Test: Applying **Both** `module` and `integration`
 
-Khi muốn kiểm tra `order` gọi được implementation `InventoryService` thật, bài test phải thay đổi **bootstrap mode**, không chỉ gắn thêm tag.
+When verifying that `order` works with the real `InventoryService` implementation, the test must change its **bootstrap mode**, not just add tags.
 
 File `src/test/java/com/example/shop/order/OrderInventoryIT.java`:
 
@@ -491,7 +491,7 @@ import org.springframework.modulith.test.PublishedEvents;
 @Tag("module")
 @Tag("integration")
 @Tag("order")
-@DisplayName("Order ↔ Inventory — tích hợp dependency thật")
+@DisplayName("Order ↔ Inventory — real dependency integration")
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrderInventoryIT {
 
@@ -500,7 +500,7 @@ class OrderInventoryIT {
 
     @Test
     @Tag("event")
-    @DisplayName("Kho thật xác nhận SKU → OrderPlaced được phát")
+    @DisplayName("Real inventory approves SKU → OrderPlaced is published")
     void placesOrder_usingRealInventoryService(PublishedEvents events) {
 
         assertThat(inventory.available("SKU-READY", 2)).isTrue();
@@ -513,7 +513,7 @@ class OrderInventoryIT {
     }
 
     @Test
-    @DisplayName("Kho thật từ chối SKU → OrderService không chấp nhận đơn")
+    @DisplayName("Real inventory rejects SKU → OrderService rejects order")
     void rejectsOrder_usingRealInventoryService() {
         assertThatThrownBy(() -> orders.place("SKU-OUT", 1))
                 .isInstanceOf(IllegalStateException.class)
@@ -522,26 +522,26 @@ class OrderInventoryIT {
 }
 ```
 
-Test thứ hai gọi `OrderService.place(...)` thật và kiểm tra exception khi `InventoryService` trả `false` cho `SKU-OUT`. Như vậy cả **tên test lẫn assertion** đều mô tả cùng một hợp đồng tích hợp; không chỉ kiểm tra API kho riêng lẻ.
+The second test invokes real `OrderService.place(...)` and verifies the exception when `InventoryService` returns `false` for `SKU-OUT`. Thus both **test name and assertions** describe the same integration contract, rather than testing the inventory API in isolation.
 
-Tại đây:
+Here:
 
-- `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` quyết định **scope module**.
-- `@Tag("integration")` quyết định **tập lọc CI**.
-- `@Tag("module")` diễn tả test vẫn tập trung vào **một module mục tiêu**, nhưng chạy cùng dependency thật.
-- Tên file `*IT.java` hỗ trợ **Maven Failsafe** tự phát hiện integration test theo convention, bên cạnh tag.
+- `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` determines **module scope**.
+- `@Tag("integration")` determines the **CI filter group**.
+- `@Tag("module")` expresses that the test still targets **one primary module**, running alongside real dependencies.
+- The `*IT.java` filename supports **Maven Failsafe** discovering integration tests by convention alongside tags.
 
-Việc gắn hai tag không có gì sai. Nhưng nếu CI dùng `includeTags("module")` mà không loại `integration`, bài kiểm thử này **vẫn chạy trong job module nhanh**; đó có thể không phải điều nhóm muốn. Lọc chính xác bằng `module & !integration` nếu mục tiêu là module tests nhẹ.
+Applying both tags is completely fine. Still, if CI uses `includeTags("module")` without excluding `integration`, this test **will still run in the fast module job**, which may not be what the team intends. Filter explicitly with `module & !integration` when the goal is lightweight module tests.
 
-### Vì sao không chỉ dùng `@Tag("integration")`?
+### Why Not Use Only `@Tag("integration")`?
 
-Tag `integration` chỉ nói **loại bằng chứng hoặc hạ tầng**. Tag `module` nói **mục tiêu ranh giới**. Một bài kiểm thử tích hợp cross-module có thể cần cả hai chiều. Nhờ đó có thể chọn `integration & order` để chỉ chạy test tích hợp của `order`, hoặc `module & integration` để kiểm tra các ranh giới giữa module.
+The `integration` tag describes **kind of evidence or infrastructure**. The `module` tag describes **boundary focus**. A cross-module integration test can need both dimensions. That lets you run `integration & order` for `order` integration tests only, or `module & integration` to verify inter-module collaborations.
 
-### Không gắn `db` nếu không có database
+### Do Not Add `db` Without a Database
 
-`InventoryService` ở ví dụ dùng logic in-memory cố định, **không truy cập DB thật**. Vì vậy test mang `integration` là có cơ sở (dependency giữa hai module là bean thật), nhưng gắn `db` sẽ gây hiểu nhầm. Nếu muốn test DB, cần datasource, schema, repository và assertion persistence riêng.
+`InventoryService` in this example uses fixed in-memory logic and **does not access a real DB**. So tagging it `integration` is justified (the cross-module dependency is a real bean), while adding `db` would be misleading. To test a DB, you need a datasource, schema, repository, and persistence assertions.
 
-## 9. Full-application integration test: `integration` mà không cần `module`
+## 9. Full-Application Integration Test: `integration` Without `module`
 
 File `src/test/java/com/example/shop/FullApplicationIT.java`:
 
@@ -561,7 +561,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 @Tag("integration")
 @Tag("application")
-@DisplayName("Toàn ứng dụng — startup và phối hợp bean thật")
+@DisplayName("Full application — startup and real bean wiring")
 @SpringBootTest(
     classes = ShopApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.NONE
@@ -582,28 +582,28 @@ class FullApplicationIT {
 }
 ```
 
-Đây là **full Spring Boot application test** trong ứng dụng mẫu tối giản; nó không áp dụng module slicing của `@ApplicationModuleTest`. Tag `integration` phù hợp vì test sử dụng bean thật của cả hai module. Tag `application` phân biệt nó với bài module integration `OrderInventoryIT`.
+This is a **full Spring Boot application test** in our minimal sample app; it does not apply `@ApplicationModuleTest`'s module slicing. The `integration` tag fits because it uses real beans from both modules. The `application` tag distinguishes it from the module integration test `OrderInventoryIT`.
 
-**Không khẳng định quá mức:** `FullApplicationIT` trên kiểm tra startup context và một đường gọi giữa hai bean; nó **không** chứng minh đã kiểm tra HTTP, database, message broker hoặc giao dịch thực. Tên “full application” nói về **bootstrap scope**, không có nghĩa end-to-end trên hạ tầng sản xuất.
+**Do not overclaim:** `FullApplicationIT` above checks context startup and one call path between two beans; it does **not** prove HTTP, databases, message brokers, or real transactions were tested. "Full application" refers to **bootstrap scope**, not end-to-end production infrastructure.
 
-### So sánh ba loại test chính
+### Comparing the Main Test Categories
 
-| Test | Tag hiệu dụng | Bootstrap / assertion | Tốc độ tương đối |
+| Test | Effective Tags | Bootstrap / Assertion | Relative Speed |
 | --- | --- | --- | --- |
-| `ShopArchitectureTests` | `architecture` | `ApplicationModules.verify()`, không cần context | Thường nhanh |
-| `OrderModuleTests` | `module, order`; method thêm `event/validation` | `STANDALONE`, mock `inventory`, service thật | Thường nhẹ hơn full app |
-| `OrderInventoryIT` | `module, integration, order`; một method thêm `event` | `DIRECT_DEPENDENCIES`, `inventory` thật | Phụ thuộc số bean/hạ tầng |
-| `FullApplicationIT` | `integration, application` | Full `@SpringBootTest`, bean thật toàn ứng dụng | Có thể nặng hơn module test |
+| `ShopArchitectureTests` | `architecture` | `ApplicationModules.verify()`, no context needed | Typically fast |
+| `OrderModuleTests` | `module, order`; methods add `event/validation` | `STANDALONE`, mocked `inventory`, real service | Typically lighter than full app |
+| `OrderInventoryIT` | `module, integration, order`; one method adds `event` | `DIRECT_DEPENDENCIES`, real `inventory` | Depends on bean/infra count |
+| `FullApplicationIT` | `integration, application` | Full `@SpringBootTest`, real beans app-wide | Can be heavier than module tests |
 
-Thời gian ở cột cuối chỉ là **xu hướng**, không phải metric đo được. Một module test có Testcontainers hoặc nhiều auto-configuration có thể nặng hơn một full application smoke test tối giản. Dùng số liệu CI thực tế khi quyết định có gắn thêm `slow` hay không.
+The last column indicates a **general trend**, not a guaranteed measurement. A module test with Testcontainers or heavy auto-configuration can be slower than a minimal full-application smoke test. Use real CI timings when deciding whether to add `slow`.
 
-## 10. Tags cho database, event và web integration
+## 10. Tags for Database, Event, and Web Integration
 
-Ba tag `architecture`, `module` và `integration` là **trục phân loại chính**, nhưng nhiều test cần thêm nhãn diễn tả **loại hạ tầng hoặc hợp đồng được quan sát**.
+The three tags `architecture`, `module`, and `integration` form the **primary classification axis**, yet many tests benefit from extra labels describing **the infrastructure or contract observed**.
 
-### 10.1. Database integration
+### 10.1. Database Integration
 
-Một bài test thực sự kiểm tra JPA repository với PostgreSQL Testcontainers có thể mang:
+A test genuinely verifying a JPA repository with PostgreSQL Testcontainers might carry:
 
 ```java
 @Tag("module")
@@ -617,19 +617,19 @@ class OrderRepositoryIT {
     @Test
     @Transactional
     void storesAndReadsOrderInTestTransaction() {
-        // Cần OrderRepository/entity, datasource, schema thật;
-        // tạo ID riêng, save, flush, find và assertions cụ thể.
+        // Requires real OrderRepository/entity, datasource, and schema;
+        // generate unique ID, save, flush, find, and write concrete assertions.
     }
 }
 ```
 
-Đây là **mẫu phân loại**, không phải file có thể biên dịch độc lập với ứng dụng ở phần 5: ví dụ nền chưa khai báo `OrderRepository`, entity, JDBC/JPA starter, database hoặc transaction manager. Trước khi dùng tag `db`, phải bổ sung **assertion persistence thật**, không chỉ mock `repository.save(...)`.
+This is a **classification template**, not a standalone compilable file with Section 5's app: the base example lacks `OrderRepository`, entities, JDBC/JPA starters, a database, or a transaction manager. Before using the `db` tag, add **real persistence assertions**, not just a mocked `repository.save(...)`.
 
-`@Transactional` trong Spring Test thường rollback **test-managed transaction** sau testcase; nó **không tự tạo DB**, và không tự rollback dữ liệu được commit trong transaction/thread khác. Vì thế “có tag `db`” chưa đủ chứng minh bộ test sạch dữ liệu.
+`@Transactional` in Spring Test normally rolls back the **test-managed transaction** after the test case; it **does not create a DB** and does not roll back data committed in another transaction/thread. Therefore, "having the `db` tag" is not proof that the suite keeps data clean.
 
-### 10.2. Event flow: publish event khác consumer xử lý
+### 10.2. Event Flow: Publishing an Event vs. Consumer Handling
 
-Trong phần 7, `PublishedEvents` kiểm tra **event nguồn** `OrderPlaced`. Nếu muốn kiểm tra consumer `notification` xử lý xong event, cần listener thật, transaction manager và một điểm quan sát kết quả. Một skeleton dùng Spring Modulith `Scenario`:
+In Section 7, `PublishedEvents` verifies the **source event** `OrderPlaced`. If you want to verify that the `notification` consumer finished processing the event, you need a real listener, a transaction manager, and an observation point. A skeleton using Spring Modulith `Scenario`:
 
 ```java
 @Tag("module")
@@ -653,33 +653,33 @@ class OrderNotificationIT {
 }
 ```
 
-**Đây là mã khung minh họa API và tags**, không phải lớp chạy được trong ứng dụng mẫu: cần định nghĩa module `notification`, event `NotificationHandled`, listener xử lý `OrderPlaced`, transaction manager, imports và các dependency hạ tầng phù hợp. Nếu `OrderService` vẫn yêu cầu `InventoryAvailability` khi context khởi tạo, còn cần mock/fake nó hoặc chọn bootstrap mode khác.
+**This is skeleton code illustrating API and tags**, not runnable directly in the sample app: it requires defining the `notification` module, `NotificationHandled` event, listener for `OrderPlaced`, transaction manager, imports, and appropriate infrastructure dependencies. If `OrderService` still requires `InventoryAvailability` during context initialization, mock/fake it or choose a suitable bootstrap mode.
 
-Chú ý `Scenario.publish(...)` ở đây **phát event trực tiếp**, không đi qua `OrderService.place(...)`. Vì vậy test này không khẳng định validation của `order` đã chạy. Mục tiêu là kiểm thử **consumer event flow** với correlation ID chính xác; tag `integration, event` phản ánh đúng điều đó.
+Note that `Scenario.publish(...)` here **publishes the event directly**, bypassing `OrderService.place(...)`. Thus this test does not assert that `order` validation ran. The goal is testing the **consumer event flow** with a matching correlation ID; the tags `integration, event` reflect that accurately.
 
-### 10.3. Web integration
+### 10.3. Web Integration
 
-Một REST adapter test có thể sử dụng `@ApplicationModuleTest` cùng Spring MVC `MockMvc`, rồi đặt `@Tag("module")`, `@Tag("web")`. Nếu test cần port mạng thật, datasource hoặc xác thực qua HTTP, có thể thêm `integration` theo quy ước nhóm.
+A REST adapter test can use `@ApplicationModuleTest` with Spring MVC `MockMvc`, tagged `@Tag("module")`, `@Tag("web")`. When the test requires a real network port, datasource, or HTTP authentication, add `integration` per team convention.
 
-**Không bắt buộc mọi web test là `integration`.** Một `@WebMvcTest` với service mock kiểm tra tầng adapter không tương đương một end-to-end test có server thật và database. Hãy phân loại theo **độ trung thực của hạ tầng/assertion**, không chỉ sự xuất hiện của Spring Test.
+**Not every web test has to be `integration`.** A `@WebMvcTest` with mocked services testing the adapter layer is not equivalent to an end-to-end test with a real server and database. Classify by **fidelity of infrastructure/assertions**, not merely the presence of Spring Test.
 
-### 10.4. Tag hạ tầng không tự bật hạ tầng
+### 10.4. Infrastructure Tags Do Not Start Infrastructure
 
-| Tag bổ sung | Điều cần có trước khi tuyên bố đạt mục tiêu |
+| Additional Tag | Prerequisites Before Claiming Coverage |
 | --- | --- |
-| `db` | Datasource/schema/repository thật và assertion kiểm tra dữ liệu |
-| `broker` | Broker test hoặc môi trường tương đương, xác minh transport/serialization khi cần |
-| `event` | Assertion event nguồn hoặc event/state kết quả với correlation phù hợp |
-| `web` | Controller/HTTP contract được kiểm chứng bằng client hoặc MockMvc |
-| `slow` | Lý do đo được hoặc thống nhất về budget, không phải tag để bỏ qua test lỗi |
+| `db` | Real datasource/schema/repository and data assertions |
+| `broker` | Test broker or equivalent environment verifying transport/serialization as needed |
+| `event` | Source event assertions or resulting event/state assertions with proper correlation |
+| `web` | Controller/HTTP contract verified via client or MockMvc |
+| `slow` | Measured cost or agreed budget, never a dumping ground to skip failing tests |
 
-Nếu một test có nhiều nhánh (ví dụ vừa kiểm tra event nguồn vừa DB), việc gắn nhiều tag chỉ nên diễn ra khi **assertions thực sự bao phủ** những khía cạnh đó.
+If a test covers multiple branches (e.g., verifying both outbound events and DB persistence), apply multiple tags only when **assertions genuinely cover** each dimension.
 
-## 11. `@Tag` cấp method, `@Nested` và annotation kết hợp
+## 11. Method-Level `@Tag`, `@Nested`, and Composed Annotations
 
-### 11.1. Một class có nhiều nhóm scenario
+### 11.1. One Class with Multiple Scenario Groups
 
-JUnit Jupiter `@Nested` có thể chia bối cảnh trong một lớp `@ApplicationModuleTest`:
+JUnit Jupiter's `@Nested` can split contexts within an `@ApplicationModuleTest` class:
 
 ```java
 @Tag("module")
@@ -694,7 +694,7 @@ class NestedOrderModuleTests {
         @Test
         @Tag("validation")
         void rejectsInvalidQuantity() {
-            // Tự thiết lập fixture và assertion thật.
+            // Set up own fixture and real assertions.
         }
     }
 
@@ -705,19 +705,19 @@ class NestedOrderModuleTests {
         @Test
         @Tag("event")
         void publishesOrderPlaced() {
-            // Kiểm tra event đúng ID trong cùng test.
+            // Verify event with matching ID inside this test.
         }
     }
 }
 ```
 
-Khối trên chỉ là **mẫu phân cấp tag**, chưa phải test nghiệp vụ hoàn chỉnh. Outer class mang `module, order`; các method bên trong được bổ sung `validation` hoặc `event` theo scenario. **Không nên** gắn `integration` lên một nested group chỉ để “đổi” `BootstrapMode` của outer `@ApplicationModuleTest`: tags không tác động cách bootstrap và các nhóm có thể đang dùng chung Spring context.
+The block above is only a **tag-hierarchy template**, not a complete business test. The outer class carries `module, order`; inner methods receive `validation` or `event` depending on the scenario. **Do not** add `integration` onto a nested group trying to "switch" the outer `@ApplicationModuleTest`'s `BootstrapMode`: tags do not affect bootstrapping, and the groups may share the same Spring context.
 
-Nếu một nhóm cần `DIRECT_DEPENDENCIES`/database thật còn nhóm khác cần `STANDALONE` + mock, tách **hai top-level test classes** như phần 7–8 thường rõ hơn.
+When one group needs `DIRECT_DEPENDENCIES`/a real database and another needs `STANDALONE` + mocks, separating into **two top-level test classes** as in Sections 7–8 is far clearer.
 
-### 11.2. Dùng composed annotation cho taxonomy ổn định
+### 11.2. Using Composed Annotations for a Stable Taxonomy
 
-JUnit Jupiter hỗ trợ *meta-annotations*. Khi tag `architecture` được dùng ở nhiều chỗ, có thể tạo một annotation dùng lại:
+JUnit Jupiter supports *meta-annotations*. When the `architecture` tag appears in many places, you can create a reusable annotation:
 
 ```java
 package com.example.shop.testing;
@@ -737,7 +737,7 @@ public @interface ArchitectureCheck {
 }
 ```
 
-Một test khác dùng:
+Another test uses it:
 
 ```java
 @ArchitectureCheck
@@ -750,19 +750,19 @@ class CatalogArchitectureTests {
 }
 ```
 
-Đây là **hai file Java minh họa**; class thứ hai cần import `ArchitectureCheck`, `Test`, `ApplicationModules` và `ShopApplication` theo package. Annotation kết hợp giúp thống nhất tên tag, nhưng **chính test method** vẫn phải triển khai assertion thật. Tạo annotation `@ArchitectureCheck` không tự gọi `verify()`.
+These are **two illustrative Java files**; the second class needs imports for `ArchitectureCheck`, `Test`, `ApplicationModules`, and `ShopApplication` in the appropriate packages. Composed annotations standardize tag names, yet **the test method itself** must still implement real assertions. Creating `@ArchitectureCheck` does not automatically invoke `verify()`.
 
-**Giới hạn:** Trong bài học này, ta chỉ kết hợp **tag**, không cố tạo annotation gộp `@Tag` với một số `@SpringBootTest`/`@ApplicationModuleTest` có thuộc tính bootstrap động. Với những annotation khởi tạo context, việc meta-annotation và aliasing cần được thiết kế đúng cho phiên bản Spring Test; cách đơn giản và minh bạch vẫn là đặt `@Tag` cạnh annotation test thật.
+**Limitation:** In this lesson we compose only **tags**, rather than trying to merge `@Tag` with `@SpringBootTest`/`@ApplicationModuleTest` and their dynamic bootstrap attributes. For context-bootstrapping annotations, meta-annotations and aliasing must be designed carefully for your Spring Test version; the simple, transparent style is placing `@Tag` next to the real test annotation.
 
-## 12. Cấu hình Gradle Kotlin DSL: ba task với ba mục tiêu rõ ràng
+## 12. Gradle Kotlin DSL Configuration: Three Tasks with Three Clear Goals
 
-Gradle hỗ trợ JUnit Platform thông qua `Test.useJUnitPlatform`. Một dự án dùng plugin `java`/Spring Boot có thể phân chia:
+Gradle supports JUnit Platform via `Test.useJUnitPlatform`. A project using the `java`/Spring Boot plugin can split tasks:
 
-- `test`: unit tests không tag và module tests nhẹ; **loại** `architecture` và `integration` để tránh chạy trùng.
-- `architectureTest`: chỉ `architecture`; là **quality gate bắt buộc**.
-- `integrationTest`: chỉ `integration`, không chạy lại architecture tests; có thể cần hạ tầng DB/broker.
+- `test`: untagged unit tests and light module tests; **excludes** `architecture` and `integration` to avoid duplicate runs.
+- `architectureTest`: only `architecture`; a **mandatory quality gate**.
+- `integrationTest`: only `integration`, without re-running architecture tests; may require DB/broker infrastructure.
 
-Ví dụ đặt trong `build.gradle.kts` của dự án Gradle Java đã có các dependencies/JUnit Platform phù hợp:
+Example placed in `build.gradle.kts` of a Gradle Java project already configured with appropriate dependencies/JUnit Platform:
 
 ```kotlin
 import org.gradle.api.tasks.testing.Test
@@ -803,31 +803,31 @@ tasks.named("check") {
 }
 ```
 
-**Điều kiện áp dụng:** Dự án phải dùng plugin Java/JVM để có `sourceSets["test"]` và task `check`, có JUnit Platform launcher/engine và các dependency test. Đây là **đoạn cấu hình tích hợp**, không phải toàn bộ `build.gradle.kts`. Nếu một dự án đã có task `integrationTest` hay custom JVM test suite, hãy điều chỉnh để không tạo hai task trùng tên.
+**Applicability conditions:** The project must use the Java/JVM plugin so `sourceSets["test"]` and `check` exist, with the JUnit Platform launcher/engine and test dependencies present. This is an **integration configuration snippet**, not a complete `build.gradle.kts`. If a project already has an `integrationTest` task or custom JVM test suite, adapt it so you do not declare duplicate task names.
 
-### Thực thi từ Gradle
+### Executing from Gradle
 
 ```bash
-# Chạy duy nhất architecture gate
+# Run only the architecture gate
 ./gradlew architectureTest
 
-# Unit + module tests nhẹ; bỏ qua architecture và integration
+# Unit + light module tests; skip architecture and integration
 ./gradlew test
 
-# Integration theo tag (kể cả module & integration)
+# Tagged integration tests (including module & integration)
 ./gradlew integrationTest
 
-# Verify đầy đủ qua Gradle check của plugin Java
+# Full verification via Java plugin's Gradle check
 ./gradlew check
 ```
 
-Ở cấu hình trên, `architectureTest` và `integrationTest` dùng chung **test source set** nên không cần sao chép lớp Java. `check` đã có quan hệ với task `test` từ Java plugin và được bổ sung hai task còn lại bằng `dependsOn`.
+In this setup, `architectureTest` and `integrationTest` share the **test source set**, avoiding duplicate Java source folders. `check` already depends on `test` via the Java plugin and adds the other two tasks via `dependsOn`.
 
-`mustRunAfter` chỉ quy định **thứ tự khi cả hai task đều được lên lịch**; bản thân nó **không tạo dependency bắt buộc**. Quality gate có mặt trong `check` là nhờ `dependsOn`. Nếu CI chỉ chạy `./gradlew test`, sẽ **không chạy** `architectureTest` hoặc `integrationTest` ở ví dụ này.
+`mustRunAfter` only specifies **execution order when both tasks are scheduled**; it does **not create a mandatory dependency**. Quality gates are included in `check` because of `dependsOn`. If CI only runs `./gradlew test`, it will **not run** `architectureTest` or `integrationTest` in this example.
 
-### Một cách lọc tag expression trực tiếp
+### Direct Tag-Expression Filtering Approach
 
-Đối với một task muốn chọn kiến trúc cùng module test nhẹ:
+For a task intended to select architecture tests alongside light module tests:
 
 ```kotlin
 useJUnitPlatform {
@@ -835,9 +835,9 @@ useJUnitPlatform {
 }
 ```
 
-Đây là cấu hình **thay thế** trong một task test phù hợp, **không chèn đồng thời** vào task `test` bên trên để tránh thay đổi ý nghĩa tập test. Nó chọn đúng biểu thức, nhưng **không chọn unit tests không tag**. Nếu mục tiêu là chạy cả unit tests chưa gắn tag, đừng dùng include-only expression mà không tính tới nhóm `none()`.
+This is an **alternative configuration** for an appropriate test task; **do not merge it simultaneously** into the `test` task above or it will alter the intended test set. It selects that exact expression, yet **does not select untagged unit tests**. If your goal is also running untagged unit tests, do not use an include-only expression without accounting for `none()`.
 
-Ví dụ:
+For example:
 
 ```kotlin
 useJUnitPlatform {
@@ -845,24 +845,24 @@ useJUnitPlatform {
 }
 ```
 
-Đoạn trên có thể chọn test không tag ngoài những loại bạn nghĩ là unit; vì vậy cần có **chính sách phân loại** và thống kê test count trước khi áp dụng trên CI.
+The snippet above can select untagged tests beyond what you assume are unit tests; therefore, establish a **classification policy** and audit test counts before applying it in CI.
 
-### Một giới hạn của task Gradle
+### A Gradle Task Limitation
 
-Test được lọc theo tag chỉ là **các test mà Gradle/JUnit Platform đã phát hiện trong source set/classpath của task đó**. Nếu test được đặt ở một source set khác hoặc không có JUnit engine phù hợp, `includeTags("integration")` không tự tìm test nằm ngoài `testClassesDirs`. Hãy kiểm tra task classpath và report, nhất là khi chuyển sang test suites riêng.
+Tests filtered by tags are only **tests that Gradle/JUnit Platform discovered in that task's source set/classpath**. If a test sits in another source set or lacks the right JUnit engine, `includeTags("integration")` will not find tests outside `testClassesDirs`. Inspect task classpaths and reports, especially when adopting dedicated test suites.
 
-## 13. Maven Surefire và Failsafe: tags **và** tên lớp đều quan trọng
+## 13. Maven Surefire and Failsafe: Both Tags **and** Class Names Matter
 
-Với Maven, cần phân biệt:
+With Maven, distinguish:
 
-- **Maven Surefire Plugin** thường chạy test ở phase `test`, ví dụ `ShopArchitectureTests` và `OrderModuleTests`.
-- **Maven Failsafe Plugin** dành cho integration tests, chạy ở các phase `integration-test` và `verify`, ví dụ `OrderInventoryIT` và `FullApplicationIT`.
+- **Maven Surefire Plugin** normally runs tests in the `test` phase, such as `ShopArchitectureTests` and `OrderModuleTests`.
+- **Maven Failsafe Plugin** targets integration tests, running in the `integration-test` and `verify` phases, such as `OrderInventoryIT` and `FullApplicationIT`.
 
-Cả hai plugin đều có thể lọc JUnit 5 tests bằng `groups` (bao gồm) và `excludedGroups` (loại trừ). Nhưng **phát hiện lớp test theo tên** diễn ra trước hoặc cùng quá trình áp dụng tag filter: một class không được plugin nhận diện không thể được “cứu” chỉ bằng `@Tag("integration")`.
+Both plugins can filter JUnit 5 tests using `groups` (include) and `excludedGroups` (exclude). However, **test-class discovery by filename** happens before or alongside tag filtering: a class that the plugin never discovers cannot be "rescued" by `@Tag("integration")` alone.
 
-### 13.1. Cấu hình ví dụ
+### 13.1. Example Configuration
 
-Trong phần `<build><plugins>` của `pom.xml`, với Maven Surefire/Failsafe 3.6.1:
+In `<build><plugins>` of `pom.xml`, with Maven Surefire/Failsafe 3.6.1:
 
 ```xml
 <build>
@@ -872,7 +872,7 @@ Trong phần `<build><plugins>` của `pom.xml`, với Maven Surefire/Failsafe 3
             <artifactId>maven-surefire-plugin</artifactId>
             <version>3.6.1</version>
             <configuration>
-                <!-- Unit tests, architecture tests, module tests nhẹ -->
+                <!-- Unit tests, architecture tests, light module tests -->
                 <excludedGroups>integration</excludedGroups>
             </configuration>
         </plugin>
@@ -890,7 +890,7 @@ Trong phần `<build><plugins>` của `pom.xml`, với Maven Surefire/Failsafe 3
                 </execution>
             </executions>
             <configuration>
-                <!-- Chỉ những integration tests được gắn tag -->
+                <!-- Only integration-tagged tests -->
                 <groups>integration</groups>
             </configuration>
         </plugin>
@@ -898,177 +898,177 @@ Trong phần `<build><plugins>` của `pom.xml`, với Maven Surefire/Failsafe 3
 </build>
 ```
 
-Đoạn này là **cấu hình plugin cần tích hợp vào POM hiện có**, không thay thế BOM/dependencies của phần 5. Phần Failsafe được gắn mục tiêu `integration-test` và `verify` để kiểm tra kết quả sau quá trình integration test; nếu ứng dụng cần bước dựng/hạ hạ tầng ngoài, có thể dùng lifecycle `pre-integration-test` và `post-integration-test`.
+This is a **plugin configuration snippet to integrate into an existing POM**, not a replacement for Section 5's BOM/dependencies. Failsafe binds `integration-test` and `verify` goals to verify integration results afterward; if your application needs external infrastructure setup/teardown, use the `pre-integration-test` and `post-integration-test` lifecycle phases.
 
-### 13.2. Quy tắc tên lớp mặc định
+### 13.2. Default Class-Naming Rules
 
-| Plugin | Một số pattern mặc định | Lớp ví dụ được chọn |
+| Plugin | Some Default Patterns | Example Classes Selected |
 | --- | --- | --- |
 | **Surefire** | `Test*.java`, `*Test.java`, `*Tests.java`, `*TestCase.java` | `ShopArchitectureTests`, `OrderModuleTests` |
 | **Failsafe** | `IT*.java`, `*IT.java`, `*ITCase.java` | `OrderInventoryIT`, `FullApplicationIT` |
 
-Các pattern trên là **mặc định** và có thể được thay đổi qua `includes`/`excludes` của từng plugin. Những top-level JUnit test classes như `OrderModuleTests` và `FullApplicationIT` được đặt tên có chủ đích để phù hợp với cách tách plugin này.
+The patterns above are **defaults** and can be customized via each plugin's `includes`/`excludes`. Top-level JUnit test classes like `OrderModuleTests` and `FullApplicationIT` are named intentionally to fit this plugin split.
 
-**Bẫy thường gặp:**
+**Common trap:**
 
 ```java
 @Tag("integration")
 class OrderDatabaseTests {
     @Test
     void testsRealDatabase() {
-        // Giả định có assertion DB thật.
+        // Assumes real DB assertions exist.
     }
 }
 ```
 
-Trong POM mẫu:
+In the sample POM:
 
-1. Surefire nhận tên `OrderDatabaseTests`, nhưng **loại** nó vì tag `integration`.
-2. Failsafe **không nhận** `OrderDatabaseTests` theo pattern `*IT` mặc định.
-3. Kết quả: test **có thể hoàn toàn không được chạy** dù nó mang tag đúng.
+1. Surefire discovers `OrderDatabaseTests`, then **excludes** it because of the `integration` tag.
+2. Failsafe **does not discover** `OrderDatabaseTests` under its default `*IT` pattern.
+3. Result: the test **may not run at all** even though it carries the right tag.
 
-Hãy đổi thành `OrderDatabaseIT` hoặc cấu hình `includes` của Failsafe; đồng thời bảo đảm nó có datasource và assertion DB thật. **Tên class và tag là hai điều kiện lọc khác nhau**, phải kiểm tra cả hai.
+Rename it to `OrderDatabaseIT` or configure Failsafe `includes`; at the same time ensure it has a real datasource and DB assertions. **Class name and tag are two separate filter conditions** — check both.
 
-### 13.3. Các lệnh Maven tương ứng
+### 13.3. Corresponding Maven Commands
 
 ```bash
-# Surefire chạy unit/architecture/module (không có integration)
+# Surefire runs unit/architecture/module (excluding integration)
 ./mvnw test
 
-# Surefire chỉ chọn các bài mang tag architecture
+# Surefire selects only tests tagged architecture
 ./mvnw -Dgroups=architecture test
 
-# Maven lifecycle chạy cả Surefire và Failsafe
+# Maven lifecycle runs both Surefire and Failsafe
 ./mvnw verify
 ```
 
-`-Dgroups=architecture` là user property của Surefire để chọn nhóm JUnit tags cho một lượt chạy. Với POM mẫu trên, architecture test có tên `*Tests` và không mang tag `integration`, nên được chọn bởi Surefire. `./mvnw verify` chạy toàn bộ chuỗi Maven lifecycle từ đầu đến `verify`, bao gồm phần `test` và phần integration mà Failsafe được cấu hình.
+`-Dgroups=architecture` is Surefire's user property to select a JUnit tag group for one run. With the sample POM above, the architecture test is named `*Tests` and lacks the `integration` tag, so Surefire picks it up. `./mvnw verify` executes the full Maven lifecycle up through `verify`, including both the `test` phase and the Failsafe integration phase.
 
-**Nếu tổ chức một job architecture riêng và sau đó chạy `verify` toàn bộ**, architecture test có thể được chạy lại. Đây là lựa chọn pipeline: giảm thời gian fail sớm để chặn pull request sai kiến trúc, hay tối ưu không lặp test bằng cách bố trí riêng test selection/job. Đừng để tránh trùng mà bỏ hẳn architecture gate ở bản build cuối cùng.
+**If you set up a dedicated architecture job and then run full `verify`**, the architecture test may run again. That is a pipeline trade-off: fail fast early to block architecturally broken PRs, vs. optimizing out duplicate runs via dedicated test selection/jobs. Never omit the architecture gate from the final build just to avoid duplication.
 
-### 13.4. Tag expression trong XML cần escape ký tự `&`
+### 13.4. Tag Expressions in XML Must Escape `&`
 
-Để Surefire chỉ chạy **module tests không phải integration**, có thể cấu hình:
+To have Surefire run only **non-integration module tests**, you can configure:
 
 ```xml
 <groups>module &amp; !integration</groups>
 ```
 
-`&amp;` là cách biểu diễn ký tự `&` trong XML; JUnit Platform cuối cùng nhận expression `module & !integration`. Không copy `&` trực tiếp vào giá trị XML nếu nó khiến tài liệu XML không hợp lệ.
+`&amp;` is how XML encodes the `&` character; JUnit Platform ultimately receives the expression `module & !integration`. Never paste a raw `&` into XML values if it makes the XML document invalid.
 
-**Hệ quả:** Filter đó loại luôn `architecture` và unit tests không tag. Nó **chỉ phù hợp cho một task/job chọn lọc**, không phù hợp làm lựa chọn duy nhất của CI nếu kiến trúc và unit tests chưa có stage riêng.
+**Consequence:** That filter also excludes `architecture` and untagged unit tests. It is **only appropriate for a selective task/job**, never as the sole CI test filter unless architecture and unit tests already have their own stages.
 
-## 14. Thiết kế CI để architecture gate **không thể bị lọc mất**
+## 14. Designing CI So the Architecture Gate **Cannot Be Filtered Out**
 
-Một pipeline cân bằng có thể có ba luồng, dựa trên **mức bằng chứng** chứ không chỉ tốc độ:
+A balanced pipeline can have multiple streams based on **level of evidence**, not just speed:
 
 ```mermaid
 flowchart TD
     P[Pull request] --> A[Architecture gate: architecture]
     A --> U[Unit + module fast tests]
-    U --> I[Integration: module thật, DB, broker]
+    U --> I[Integration: real modules, DB, broker]
     I --> F[Full application smoke / release checks]
-    A -. Fail .-> R[Chặn merge và sửa module dependency]
-    U -. Fail .-> S[Sửa hành vi hoặc test fixture]
-    I -. Fail .-> T[Sửa phối hợp/hạ tầng/transaction]
+    A -. Fails .-> R[Block merge and fix module dependency]
+    U -. Fails .-> S[Fix behavior or test fixture]
+    I -. Fails .-> T[Fix wiring / infrastructure / transaction]
 ```
 
-### Chính sách gợi ý
+### Suggested Policy
 
-| Stage | Tag selection | Điều kiện bắt buộc |
+| Stage | Tag Selection | Mandatory Condition |
 | --- | --- | --- |
-| Architecture | `architecture` | **Luôn chạy**, kể cả PR chỉ sửa một module |
-| Unit + module nhanh | Unit không tag theo policy, hoặc `module & !integration` | Không làm mất các bài unit chưa phân loại |
-| Module integration | `module & integration` | Có thật dependency/module liên quan được bootstrap |
-| Database/message integration | `integration & (db | broker | event)` nếu quy ước đủ rõ | Hạ tầng test sẵn sàng, assertion/cleanup đúng |
-| Full app smoke | `integration & application` | Kiểm chứng startup/các luồng tích hợp quan trọng |
-| Release full regression | Toàn bộ loại test cần thiết | Không coi thay đổi nhỏ là lý do bỏ kiểm chứng cấu trúc |
+| Architecture | `architecture` | **Always runs**, even if a PR touches only one module |
+| Unit + fast module | Untagged unit per policy, or `module & !integration` | Never drop uncategorized unit tests |
+| Module integration | `module & integration` | Real dependent modules are bootstrapped |
+| Database/message integration | `integration & (db | broker | event)` if convention is clear | Test infrastructure ready; proper assertions/cleanup |
+| Full app smoke | `integration & application` | Verifies startup and critical integrated flows |
+| Release full regression | All required test categories | Never treat a small change as a reason to skip structural checks |
 
-Nếu dùng **Gradle** theo cấu hình phần 12, pipeline có thể chạy `architectureTest` rồi `test`, sau đó `integrationTest`. Nếu dùng **Maven** theo phần 13, `./mvnw test` sẽ gồm architecture + module/unit tests, còn `./mvnw verify` thêm integration phase.
+If using **Gradle** per Section 12, the pipeline can run `architectureTest`, then `test`, then `integrationTest`. If using **Maven** per Section 13, `./mvnw test` includes architecture + module/unit tests, while `./mvnw verify` adds the integration phase.
 
-### 14.1. Architecture gate phải có assertion và có test count
+### 14.1. An Architecture Gate Must Have Assertions and a Non-Zero Test Count
 
-Để gọi một stage là “quality gate”, không chỉ cần tên job đẹp:
+To call a stage a "quality gate," a nice job name is not enough:
 
-1. Có ít nhất một bài `@Tag("architecture")` mà assertion thực sự gọi `ApplicationModules.verify()` hoặc rule cấu trúc tương đương.
-2. Runner phát hiện được class và phương thức `@Test`.
-3. Tag filter của job **bao gồm architecture**; không bị `excludedGroups` hoặc `excludeTags` loại.
-4. Report hiển thị **test count kỳ vọng**. Nếu job đột nhiên chọn **0 test**, pipeline phải coi đó là vấn đề cấu hình chứ không báo một lần kiểm chứng kiến trúc thành công.
-5. Nếu phát hiện vi phạm dependency, job thất bại và chặn merge, không được soft-fail một cách im lặng.
+1. There is at least one `@Tag("architecture")` test whose assertions actually call `ApplicationModules.verify()` or an equivalent structural rule.
+2. The runner discovers the class and `@Test` methods.
+3. The job's tag filter **includes `architecture`**; it is not dropped by `excludedGroups` or `excludeTags`.
+4. Reports show the **expected test count**. If a job suddenly selects **0 tests**, the pipeline must treat that as a configuration error rather than reporting architectural verification succeeded.
+5. When a dependency violation is detected, the job fails and blocks merging — never silently soft-failing.
 
-Một build báo “BUILD SUCCESS” với **không có architecture testcase nào được chạy** không phải bằng chứng cho tính hợp lệ của kiến trúc.
+A build reporting "BUILD SUCCESS" with **zero architecture test cases executed** is no proof of architectural validity.
 
-### 14.2. Tránh lạm dụng tag `slow` để che lỗi
+### 14.2. Avoid Abusing the `slow` Tag to Mask Failures
 
-`slow` chỉ mô tả chi phí test đã được quan sát hoặc phân loại theo chính sách dự án. Nó không phải “danh sách test flaky” để bỏ qua vĩnh viễn. Nếu một test `integration` hay `architecture` thường xuyên đỏ, hãy điều tra wiring, event timing, data isolation, transaction và runner; việc chuyển nó sang `slow` rồi exclude mãi khỏi CI có thể tạo lỗ hổng kiểm chứng.
+`slow` only describes measured test cost or team policy categorization. It is not a "flaky test list" to exclude permanently. If an `integration` or `architecture` test fails intermittently, investigate wiring, event timing, data isolation, transactions, and the runner; moving it to `slow` and excluding it forever from CI creates a verification blind spot.
 
-### 14.3. Tối ưu chọn lọc theo module: không thay architecture gate
+### 14.3. Module-Selective Optimization Does Not Replace the Architecture Gate
 
-Spring Modulith có khả năng **change-aware test execution** ở các phiên bản hỗ trợ qua artifact tùy chọn `spring-modulith-junit`. Việc tối ưu dựa vào thay đổi project/dependency graph khác với JUnit `@Tag`:
+Spring Modulith supports **change-aware test execution** in supported versions via the optional `spring-modulith-junit` artifact. Optimization based on project changes and the dependency graph differs from JUnit `@Tag`:
 
-- **Tags**: nhóm phát triển tự gắn để chọn test theo *loại bằng chứng/feature*.
-- **Change-aware execution**: framework có thể bỏ qua một số test không bị thay đổi ảnh hưởng theo graph và cấu hình.
-- **Architecture verification**: kiểm chứng toàn bộ ranh giới không bị phá, nên cần một gate rõ ràng trong chính sách CI.
+- **Tags**: added by developers to select tests by *evidence type/feature*.
+- **Change-aware execution**: the framework may skip tests unaffected by changes according to the graph and configuration.
+- **Architecture verification**: checks that whole-application boundaries remain intact, requiring an explicit gate in CI policy.
 
-Nếu dùng cơ chế change-aware, cần hiểu tài liệu về **trường hợp bỏ tối ưu, reference commit, classpath/build file changes**, không giả định nó tương đương `module & !integration`. Việc chọn test theo diff không được khiến những vi phạm kiến trúc toàn cục bị bỏ qua.
+When using change-aware execution, understand the documentation on **optimization opt-out cases, reference commits, and classpath/build file changes** rather than assuming it equals `module & !integration`. Diff-based test selection must never allow global architectural violations to slip past.
 
-## 15. Chẩn đoán các lỗi thường gặp khi phân loại và lọc test
+## 15. Diagnosing Common Classification and Filtering Errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra / sửa |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| Architecture gate báo xanh nhưng không chạy test nào | Tag filter bỏ `architecture`, class không được discover, runner thiếu JUnit | Kiểm tra JUnit reports và expected test count |
-| `@Tag("architecture")` không bắt lỗi dependency | Không có `ApplicationModules.verify()` hoặc rule thực | Bổ sung assertion kiến trúc thật |
-| Test `OrderInventoryIT` chạy trong job module nhanh | Nó mang cả `module` và `integration` | Lọc `module & !integration` hoặc `excludeTags("integration")` |
-| Maven `*Tests` mang `integration` không chạy ở phase nào | Surefire loại tag, Failsafe không discover tên | Đổi sang `*IT` hoặc cấu hình Failsafe includes |
-| Gradle `includeTags("integration")` chọn 0 test | Test source set/classpath không chứa test, tags sai hoặc không có engine | Kiểm tra task `testClassesDirs` và reports |
-| Một test `@Tag("db")` luôn thất bại vì thiếu datasource | Tag không khởi động hạ tầng | Cấu hình datasource/Testcontainers, schema/transaction |
-| CI lọc `module` và không chạy architecture | Tags không phân cấp tự động | Stage riêng `architecture` bắt buộc |
-| Lọc `module & !integration` bỏ unit tests | Unit không mang `module` | Chạy unit task khác hoặc bao gồm `none()` có kiểm soát |
-| Lọc tag `module integration` không hợp lệ | Tên tag chứa khoảng trắng | Đặt hai `@Tag` riêng |
-| Maven XML báo lỗi parse vì `&` | Chưa escape trong tag expression | Dùng `&amp;` trong XML |
-| Test trong IDE chạy nhưng CI không thấy | IDE chạy class trực tiếp, build tool có naming convention | Kiểm tra Surefire/Failsafe patterns, Gradle sources |
-| Tag `event` nhưng không có assertion consumer | Chỉ dùng `PublishedEvents`, listener thật không nạp | Đặt nghĩa `event` phù hợp; nếu tuyên bố processing cần `Scenario` |
-| Test `db` xanh nhờ mock repository | Không kiểm thử persistence thật | Bỏ `db` hoặc dùng repository/datasource thật |
-| Tag trên method không xuất hiện như kỳ vọng | Method không được JUnit phát hiện, annotation sai import hoặc class bị lọc | Kiểm tra `org.junit.jupiter.api.Tag`, `@Test`, runner/engine |
-| Test bị chọn hai lần trong hai stage | Overlap biểu thức và tasks/classpath | Chủ động cho phép overlap hoặc phân vùng tag chính xác |
-| Một stage integration hết hạ tầng ở CI | Thiếu container/network/credentials/port | Cấp hạ tầng test trước, dùng fixture an toàn, cleanup rõ |
-| Test count thay đổi sau refactor | Đổi tên lớp `*IT`/`*Tests` hoặc sửa annotation | Giữ naming/tag policy trong code review |
+| Architecture gate passes yet ran zero tests | Tag filter excludes `architecture`, class undiscovered, or runner lacks JUnit | Inspect JUnit reports and expected test counts |
+| `@Tag("architecture")` misses dependency violations | Missing `ApplicationModules.verify()` or real rule | Add genuine architectural assertions |
+| `OrderInventoryIT` runs inside fast module job | Carries both `module` and `integration` | Filter `module & !integration` or `excludeTags("integration")` |
+| Maven `*Tests` with `integration` runs in no phase | Surefire excludes tag; Failsafe does not discover filename | Rename to `*IT` or configure Failsafe `includes` |
+| Gradle `includeTags("integration")` selects 0 tests | Test source set/classpath lacks tests, wrong tags, or missing engine | Check `testClassesDirs` and task reports |
+| A `@Tag("db")` test always fails due to missing datasource | Tags do not start infrastructure | Configure datasource/Testcontainers, schema, and transactions |
+| CI filters `module` and skips architecture | Tags do not form automatic hierarchies | Mandatory separate `architecture` stage |
+| Filter `module & !integration` drops unit tests | Unit tests lack the `module` tag | Run a separate unit task or carefully include `none()` |
+| Filter tag `module integration` is invalid | Tag name contains whitespace | Use two separate `@Tag` annotations |
+| Maven XML fails to parse due to `&` | Unescaped ampersand in tag expression | Use `&amp;` in XML |
+| Test runs in IDE but CI misses it | IDE runs class directly; build tool enforces naming conventions | Check Surefire/Failsafe patterns and Gradle sources |
+| Tagged `event` yet lacks consumer assertions | Only uses `PublishedEvents`; real listener not loaded | Define `event` accurately; use `Scenario` when claiming consumer processing |
+| `db` test passes using a mock repository | Not testing real persistence | Remove `db` or use a real repository/datasource |
+| Method tag does not take effect as expected | Method undiscovered by JUnit, wrong import, or class filtered out | Check `org.junit.jupiter.api.Tag`, `@Test`, and runner/engine |
+| Test runs twice across two stages | Overlapping expressions and task classpaths | Intentionally allow overlap or partition tags cleanly |
+| An integration stage lacks infra in CI | Missing container/network/credentials/ports | Provision test infra first; use safe fixtures and clear cleanup |
+| Test count shifts after refactoring | Renamed `*IT`/`*Tests` or edited annotations | Enforce naming/tag policy in code review |
 
-### Quy trình tìm nguyên nhân khi test “biến mất”
+### Root-Cause Checklist When Tests "Disappear"
 
-1. **Source:** Method có `@Test`, `@ParameterizedTest` hoặc annotation test hợp lệ? Class có bị `abstract`/disabled không?
-2. **Tên lớp:** Với Maven, nó khớp pattern Surefire hay Failsafe nào?
-3. **Classpath:** Test engine và dependencies có mặt trong task chạy không?
-4. **Tags hiệu dụng:** Class, superclass, enclosing/nested class và method có tags nào?
-5. **Filter:** Include/exclude expression có điều kiện phủ định hoặc giao làm test bị loại không?
-6. **Runner:** CI đang chạy `test`, `architectureTest`, `integrationTest` hay phase Maven nào?
-7. **Report:** Thực sự chạy bao nhiêu test trong từng stage, và các lỗi có được coi là build failure không?
+1. **Source:** Does the method have `@Test`, `@ParameterizedTest`, or a valid test annotation? Is the class `abstract`/disabled?
+2. **Class name:** With Maven, does it match Surefire or Failsafe patterns?
+3. **Classpath:** Are the test engine and dependencies present on the running task's classpath?
+4. **Effective tags:** Which tags exist on the class, superclass, enclosing/nested classes, and method?
+5. **Filter:** Do include/exclude expressions contain negations or intersections that drop the test?
+6. **Runner:** Is CI running `test`, `architectureTest`, `integrationTest`, or which Maven phase?
+7. **Report:** How many tests actually ran in each stage, and do errors fail the build?
 
-Đừng kết luận “tag không hoạt động” trước khi kiểm tra **cả quá trình discovery, selection và execution**. Phần lớn trường hợp test biến mất đến từ một filter hoặc convention chưa khớp mục tiêu.
+Never conclude "tags don't work" before checking **discovery, selection, and execution**. Most "missing tests" trace back to a mismatched filter or naming convention.
 
-## 16. Bài tập thực hành: xây taxonomy và kiểm chứng đường đi CI
+## 16. Practice Exercises: Building a Taxonomy and Verifying CI Paths
 
-Thực hiện trong một dự án Spring Modulith có ít nhất hai module `order` và `inventory`, dùng các ví dụ Java ở phần 5–9 làm điểm bắt đầu.
+Perform these in a Spring Modulith project with at least `order` and `inventory` modules, starting from the Java examples in Sections 5–9.
 
-### Bài tập 1 — Phân loại đúng bằng chứng
+### Exercise 1 — Classify Evidence Accurately
 
-Với mỗi testcase sau, chọn tags và giải thích **assertion thật** cần có:
+For each test case below, select tags and explain the **real assertions** required:
 
-| Kịch bản | Nhóm cần suy nghĩ |
+| Scenario | Dimensions to Consider |
 | --- | --- |
-| Kiểm tra đồ thị module không có cycle | Architecture, không nhất thiết Spring context |
-| OrderService từ chối số lượng âm với InventoryAvailability mock | Module behavior, validation |
-| OrderService phát `OrderPlaced` với mock inventory | Module behavior, event |
-| OrderService nhận phản hồi từ InventoryService bean thật | Module integration |
-| JPA repository lưu và đọc entity qua PostgreSQL Testcontainers | Integration, database |
-| Listener `notification` phát event kết quả sau khi nhận `OrderPlaced` | Integration, event, transaction |
-| Full `@SpringBootTest` xác nhận ứng dụng khởi động | Integration, application |
+| Verify module graph has no cycles | Architecture, no Spring context needed |
+| `OrderService` rejects negative quantity with mocked `InventoryAvailability` | Module behavior, validation |
+| `OrderService` publishes `OrderPlaced` with mocked inventory | Module behavior, event |
+| `OrderService` receives response from real `InventoryService` bean | Module integration |
+| JPA repository saves and reads entities via PostgreSQL Testcontainers | Integration, database |
+| `notification` listener emits resulting event after receiving `OrderPlaced` | Integration, event, transaction |
+| Full `@SpringBootTest` confirms application startup | Integration, application |
 
-Đừng gắn `architecture` chỉ vì test nằm trong package `architecture`; cũng đừng gắn `db` vì mock repository có tên `OrderRepository`. **Tag mô tả phạm vi bằng chứng, không mô tả tên lớp production.**
+Do not tag `architecture` just because a test lives in an `architecture` package; nor tag `db` because a mocked repository is named `OrderRepository`. **Tags describe the scope of evidence, not production class names.**
 
-### Bài tập 2 — Sửa test rỗng mang tag kiến trúc
+### Exercise 2 — Fix an Empty Test Tagged Architecture
 
-Ban đầu:
+Initial code:
 
 ```java
 @Tag("architecture")
@@ -1078,116 +1078,116 @@ class ArchitectureTests {
 }
 ```
 
-Hãy thêm phép kiểm chứng `ApplicationModules.of(ShopApplication.class).verify()` và chạy thử khi cố tình cho `order` import một class ở package `inventory.internal`. Giải thích vì sao một testcase rỗng vẫn có thể xuất hiện là “passed” nhưng không tạo quality gate.
+Add `ApplicationModules.of(ShopApplication.class).verify()` and test it after deliberately making `order` import a class from `inventory.internal`. Explain why an empty test case can still show up as "passed" without providing any quality gate.
 
-### Bài tập 3 — Dự đoán bộ test được chọn
+### Exercise 3 — Predict Which Tests Get Selected
 
-Với bốn lớp ở phần 6–9, hãy dự đoán:
+Given the four classes in Sections 6–9, predict:
 
-1. Filter `architecture` sẽ chọn bao nhiêu lớp?
-2. Filter `module & !integration` có chọn `OrderInventoryIT` không?
-3. Filter `integration & order` có chọn `FullApplicationIT` không?
-4. Filter `integration & application` sẽ chọn lớp nào?
-5. Filter `event` có chọn mọi method của `OrderModuleTests` không?
-6. Filter `none()` có chọn một unit test không tag không?
+1. How many classes will filter `architecture` select?
+2. Will filter `module & !integration` select `OrderInventoryIT`?
+3. Will filter `integration & order` select `FullApplicationIT`?
+4. Which class will filter `integration & application` select?
+5. Will filter `event` select every method in `OrderModuleTests`?
+6. Will filter `none()` select an untagged unit test?
 
-Sau đó đối chiếu với test report thật. Đếm **method/invocation** thay vì chỉ đếm class khi các lớp có `@ParameterizedTest` hoặc nhiều phương thức với tags khác nhau.
+Then compare against real test reports. Count **methods/invocations** rather than only classes when classes contain `@ParameterizedTest` or multiple methods with distinct tags.
 
-### Bài tập 4 — Thực hành Gradle
+### Exercise 4 — Gradle Practice
 
-Áp dụng ba tasks `test`, `architectureTest` và `integrationTest` ở phần 12. Chạy lần lượt từng task và ghi bảng:
+Apply the three tasks `test`, `architectureTest`, and `integrationTest` from Section 12. Run each task in turn and record a table:
 
 ```text
-Task               Test classes được chạy   Số tests   Kết quả
-architectureTest    ...                       ...        ...
-test                ...                       ...        ...
-integrationTest     ...                       ...        ...
-check               ...                       ...        ...
+Task               Test classes run          Test count  Result
+architectureTest    ...                       ...         ...
+test                ...                       ...         ...
+integrationTest     ...                       ...         ...
+check               ...                       ...         ...
 ```
 
-Cố tình đổi filter của `test` thành `includeTags("module")`, quan sát architecture test không còn thuộc task này, rồi khôi phục architecture gate bắt buộc qua `architectureTest`.
+Intentionally change `test`'s filter to `includeTags("module")`, observe the architecture test disappearing from that task, then restore the mandatory architecture gate via `architectureTest`.
 
-### Bài tập 5 — Thực hành Maven
+### Exercise 5 — Maven Practice
 
-Cấu hình Surefire/Failsafe như phần 13. Đổi tên `OrderInventoryIT` thành `OrderInventoryTests` nhưng **giữ nguyên** `@Tag("integration")`. Hãy xác minh vì sao test có thể không xuất hiện trong cả báo cáo Surefire và Failsafe, rồi sửa bằng một trong hai cách:
+Configure Surefire/Failsafe as in Section 13. Rename `OrderInventoryIT` to `OrderInventoryTests` while **keeping** `@Tag("integration")`. Verify why the test can vanish from both Surefire and Failsafe reports, then fix it in one of two ways:
 
-- Đặt lại tên `*IT` theo convention Failsafe.
-- Hoặc cấu hình `includes` của Failsafe có chủ đích để nhận tên mới.
+- Rename back to `*IT` per Failsafe convention.
+- Or explicitly configure Failsafe `includes` to match the new name.
 
-Đây là bài tập phát hiện lỗi **test discovery**, không phải lỗi của `@Tag`.
+This exercise highlights a **test discovery** bug, not a bug in `@Tag`.
 
-### Bài tập 6 — Tag expression và XML
+### Exercise 6 — Tag Expressions and XML
 
-Viết biểu thức chọn **architecture hoặc module không integration**. Dùng:
+Write an expression selecting **architecture or non-integration module tests**. Use:
 
 ```text
 architecture | (module & !integration)
 ```
 
-Sau đó viết lại trong Maven XML bằng `&amp;` và trong Gradle Kotlin DSL bằng `includeTags("...")`. Giải thích vì sao hai cách khác nhau về cú pháp **escape**, nhưng cùng mang một logic lọc JUnit Platform.
+Then rewrite it in Maven XML using `&amp;` and in Gradle Kotlin DSL using `includeTags("...")`. Explain why the two syntaxes differ in **escaping**, while carrying the exact same JUnit Platform filter logic.
 
-### Bài tập 7 — Multi-tag một module integration test
+### Exercise 7 — Multi-Tagging a Module Integration Test
 
-Gắn `@Tag("module")` và `@Tag("integration")` vào một lớp `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`. Kiểm tra:
+Apply `@Tag("module")` and `@Tag("integration")` to an `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` class. Check:
 
-- `module` có chọn nó không?
-- `module & integration` có chọn nó không?
-- `module & !integration` có loại nó không?
-- Khi đổi `mode` sang `STANDALONE` mà không có mock, lỗi gì xuất hiện?
+- Does `module` select it?
+- Does `module & integration` select it?
+- Does `module & !integration` exclude it?
+- When changing `mode` to `STANDALONE` without a mock, what error appears?
 
-Bài tập nhằm tách **lọc test bằng tags** khỏi **cấu hình bean/module scope**.
+This exercise separates **filtering tests by tags** from **configuring bean/module scope**.
 
-### Bài tập 8 — Hệ thống event có consumer thật
+### Exercise 8 — Event System with a Real Consumer
 
-Thêm module `notification` với listener `OrderPlaced` và event kết quả riêng. Tạo một test tích hợp kiểm tra event kết quả bằng `Scenario` và correlation ID, gắn `@Tag("module")`, `@Tag("integration")`, `@Tag("event")`. Vì sao chỉ `PublishedEvents` của event nguồn chưa đủ khẳng định consumer đã xử lý?
+Add a `notification` module with an `OrderPlaced` listener and its own resulting event. Create an integration test checking the resulting event with `Scenario` and correlation ID, tagged `@Tag("module")`, `@Tag("integration")`, `@Tag("event")`. Why is `PublishedEvents` of the source event alone insufficient to prove the consumer handled it?
 
-### Bài tập 9 — Database lifecycle và tags
+### Exercise 9 — Database Lifecycle and Tags
 
-Tạo repository thật ở `order`, datasource test cùng transaction manager, rồi viết test có `@Tag("db")` và `@Tag("integration")`. Thực hiện một test có rollback đồng bộ và một test chủ động commit. Xác minh dữ liệu test không ảnh hưởng lần chạy khác trước khi đưa nhóm này vào CI.
+Create a real repository in `order`, a test datasource, and a transaction manager, then write tests tagged `@Tag("db")` and `@Tag("integration")`. Implement one synchronously rolled-back test and one explicitly committed test. Verify test data does not affect subsequent runs before putting this group into CI.
 
-### Bài tập 10 — Ngăn “zero-test gate”
+### Exercise 10 — Preventing a "Zero-Test Gate"
 
-Đổi sai tên hoặc filter của architecture task để nó chạy **0 test**, sau đó cấu hình CI phát hiện điều đó bằng report/test-count assertion hoặc chính sách build phù hợp. Đừng kết luận build xanh là đã có kiểm chứng kiến trúc khi không có method `verify()` nào được thực thi.
+Misconfigure the name or filter of the architecture task so it runs **0 tests**, then configure CI to detect that via report/test-count assertions or an appropriate build policy. Never conclude a green build verified architecture when zero `verify()` methods actually ran.
 
-### Bài tập 11 — Tối ưu tốc độ không che hồi quy
+### Exercise 11 — Speed Optimization Without Hiding Regressions
 
-Đo thời gian các nhóm `architecture`, `module & !integration`, `module & integration` và `integration & application`. Từ kết quả thực tế, quyết định liệu tag `slow` có ích hay không. Nếu một test `slow` quan trọng vẫn cần chạy trước merge hoặc release, hãy xác định stage rõ ràng thay vì loại bỏ vô thời hạn.
+Measure runtimes for `architecture`, `module & !integration`, `module & integration`, and `integration & application`. From actual measurements, decide whether a `slow` tag is helpful. If an important `slow` test still must run before merge or release, assign it a clear stage instead of excluding it indefinitely.
 
-### Bài tập 12 — Review một pull request
+### Exercise 12 — Reviewing a Pull Request
 
-Giả sử PR:
+Suppose a PR:
 
-- Chuyển một class ở `inventory` từ API công khai sang `internal`.
-- Thay đổi logic phát `OrderPlaced` ở `order`.
-- Sửa mapping JPA cho entity order.
+- Moves a class in `inventory` from public API to `internal`.
+- Changes `OrderPlaced` publishing logic in `order`.
+- Modifies JPA mappings for the order entity.
 
-Hãy chỉ ra các tags/stages cần chạy để bảo vệ cả **kiến trúc, hành vi module, event và database**. Nêu rõ vì sao chạy chỉ `module & !integration` là thiếu; đồng thời tránh chạy full app test không có assertion DB mà tuyên bố đã kiểm tra mapping.
+Identify the tags/stages needed to protect **architecture, module behavior, events, and database**. Explain why running only `module & !integration` is insufficient, while avoiding running a full-app test with no DB assertions and claiming mappings were checked.
 
-## 17. Checklist cuối bài và tài liệu tham khảo
+## 17. Final Checklist and References
 
-### Checklist trước khi merge
+### Pre-Merge Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Tag `architecture` có assertion thật? | `ApplicationModules.verify()` hoặc rule cấu trúc tương đương chạy và có thể fail |
-| Tag `module` có context/behavior đúng? | `@ApplicationModuleTest` và assertion thực tế phù hợp mục tiêu |
-| Tag `integration` có cơ sở? | Có implementation/hạ tầng thật, không chỉ mock |
-| Tag module/feature có nghĩa rõ? | `order` chỉ module/feature đích, không ngầm mô tả toàn graph bootstrap |
-| Method tags có bổ sung chứ không bị hiểu là thay tag class? | Tập tags hiệu dụng được giải thích đúng |
-| Tên tag hợp lệ? | Không có whitespace hoặc ký tự biểu thức dành riêng |
-| Tag expression có dấu ngoặc rõ? | `architecture | (module & !integration)` được hiểu thống nhất |
-| Gradle tasks dùng đúng classpath và source set? | `testClassesDirs`, launcher và test engine đúng |
-| Maven Surefire/Failsafe nhận đúng tên lớp? | `*Tests` và `*IT` theo cấu hình plugin, không lọt test |
-| Stage architecture có bắt buộc? | Chạy ngay cả khi module/integration tests bị lọc |
-| Có phát hiện stage chạy 0 test? | Theo dõi test report/count và xem zero-test là lỗi cấu hình |
-| Có hạ tầng thật cho tags `db`, `broker`, `web`? | Tag khớp assertion thực và môi trường chạy |
-| Event test có correlation ID và cleanup? | Không nhận nhầm event hoặc rò trạng thái testcase khác |
-| Unit tests không tag có bị bỏ sót? | Nếu dùng include-only filter, có stage phù hợp cho unit |
-| CI full regression có đủ các tầng? | Bảo vệ cả kiến trúc, module behavior và integration |
+| Does the `architecture` tag have real assertions? | `ApplicationModules.verify()` or equivalent structural rules run and can fail |
+| Does the `module` tag have the right context/behavior? | `@ApplicationModuleTest` and real assertions match the goal |
+| Is the `integration` tag justified? | Uses real implementations/infrastructure, not mocks alone |
+| Are module/feature tags clear? | `order` denotes target module/feature, not implicitly the whole bootstrap graph |
+| Do method tags append rather than overwrite class tags? | Effective tag sets are understood accurately |
+| Are tag names valid? | No whitespace or reserved expression characters |
+| Are tag expressions cleanly parenthesized? | `architecture | (module & !integration)` is unambiguous |
+| Do Gradle tasks use the right classpath and source set? | `testClassesDirs`, launcher, and test engine are aligned |
+| Do Maven Surefire/Failsafe match class names? | `*Tests` and `*IT` align with plugin configuration; no dropped tests |
+| Is the `architecture` stage mandatory? | Runs even when module/integration tests are filtered |
+| Are zero-test stages caught? | Monitor test reports/counts and treat zero tests as a config failure |
+| Is real infra present for `db`, `broker`, `web` tags? | Tags match actual assertions and runtime environment |
+| Do event tests have correlation IDs and cleanup? | No cross-test event mismatches or state leaks |
+| Are untagged unit tests safeguarded? | When using include-only filters, unit tests still have a dedicated stage |
+| Does full CI regression cover all layers? | Protects architecture, module behavior, and integration together |
 
-**Ghi nhớ:** JUnit `@Tag` là **ngôn ngữ phân loại và lọc test**, không phải cơ chế thực thi hay kiểm chứng kiến trúc. `architecture` phải đi cùng `ApplicationModules.verify()`; `module` phải có module behavior assertion trong phạm vi `@ApplicationModuleTest` khi phù hợp; `integration` phải phản ánh dependency hoặc hạ tầng thật. Một test có thể mang nhiều tag, nhưng Gradle/Maven và JUnit Platform chỉ thực thi những test **được phát hiện và thỏa filter**. Vì vậy hãy kiểm tra cả annotation, tag expression, naming convention, build task, **số test thực sự chạy** và assertion. Một quality gate CI đáng tin cậy là gate **không thể âm thầm bị lọc ra**.
+**Key takeaway:** JUnit `@Tag` is a **classification and filtering language**, not an execution engine or architectural verification mechanism. `architecture` must pair with `ApplicationModules.verify()`; `module` should have module behavior assertions within `@ApplicationModuleTest` where appropriate; `integration` must reflect real dependencies or infrastructure. A test can carry multiple tags, yet Gradle/Maven and JUnit Platform only run tests that are **discovered and match the filter**. Therefore, inspect annotations, tag expressions, naming conventions, build tasks, **actual executed test counts**, and assertions alike. A trustworthy CI quality gate is one that **cannot be silently filtered out**.
 
-### Tài liệu tham khảo
+### References
 
 - [JUnit 5.14.4 User Guide — Tagging and Filtering](https://docs.junit.org/5.14.4/writing-tests/tagging-and-filtering.html)
 - [JUnit 5.14.4 User Guide — Tags and Tag Expressions](https://docs.junit.org/5.14.4/running-tests/tags.html)

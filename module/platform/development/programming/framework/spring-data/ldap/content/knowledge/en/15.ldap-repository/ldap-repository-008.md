@@ -1,45 +1,45 @@
-# Thao tác nhiều entry và số yêu cầu LDAP phát sinh
+# Multi-Entry Operations and Resulting LDAP Request Count
 
-> **Chương:** LDAP Repository  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP, ánh xạ entry phân cấp sang đối tượng Java, truy vấn qua repository/LdapTemplate và thực hiện CRUD an toàn.
+> **Chapter:** LDAP Repository  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory service via Spring Data LDAP, mapping hierarchical entries to Java objects, querying via repository/LdapTemplate, and performing safe CRUD.
 
-Khi ứng dụng xử lý một danh sách vài trăm hoặc vài nghìn người dùng, câu hỏi không chỉ là repository có phương thức `saveAll()` hay `findAllById()` không, mà còn là **mỗi lời gọi tạo ra bao nhiêu LDAP request**, server trả bao nhiêu entry, có phát sinh thêm truy vấn cho từng entry hay không, và số lượt trao đổi ảnh hưởng thế nào tới latency.
+When an application processes a list of a few hundred or several thousand users, the question is not just whether the repository has a `saveAll()` or `findAllById()` method, but **how many LDAP requests each call generates**, how many entries the server returns, whether extra lookups are triggered per entry, and how the number of round trips affects latency.
 
-LDAP là giao thức client–server. Một SearchRequest có thể trả về nhiều entry trong cùng một lượt tìm kiếm; ngược lại, Add, Modify và Delete thông thường tác động tới **một entry được chỉ định**. Vì vậy, đọc nhiều entry có thể gộp điều kiện thành một SearchRequest, trong khi ghi hoặc xóa nhiều entry thường cần nhiều LDAP operation riêng.
+LDAP is a client–server protocol. A single SearchRequest can return multiple entries in one search; conversely, Add, Modify, and Delete normally act on **a single specified entry**. Thus, reading multiple entries can combine conditions into one SearchRequest, whereas writing or deleting multiple entries typically requires multiple separate LDAP operations.
 
-Spring Data LDAP cung cấp abstraction repository để thao tác entity, nhưng **tên phương thức tiện lợi không tự đồng nghĩa với một lệnh bulk ở tầng giao thức**. Cần hiểu request/response, kiểm tra implementation theo phiên bản Spring Data LDAP đang dùng và đo trên directory thực tế.
+Spring Data LDAP provides repository abstractions for operating on entities, yet **a convenient method name does not automatically mean a bulk command at the protocol layer**. You must understand requests/responses, inspect the implementation for your Spring Data LDAP version, and measure against a real directory.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt số lần gọi Java repository, số LDAP request, số response message và số entry kết quả.
-2. Ước lượng request count cho `findById`, `findAll`, `findAllById`, `saveAll` và `deleteAll`.
-3. Nhận biết N+1 LDAP operations khi đọc danh sách rồi lookup từng entry.
-4. Dùng một SearchRequest với filter kết hợp để lấy nhiều entry theo danh sách khóa.
-5. Phân trang kết quả bằng LDAP paged results control khi server hỗ trợ.
-6. Hiểu vì sao nhiều thao tác ghi/xóa trên nhiều DN vẫn thường là nhiều LDAP requests.
-7. Chọn `LdapRepository` hay `LdapTemplate` theo yêu cầu và giới hạn số request.
-8. Thiết kế giới hạn kích thước batch, timeout, retry, idempotency và concurrency.
-9. Kiểm thử và quan sát request count ở tầng LDAP, không chỉ đếm số lần gọi method Java.
+1. Distinguish Java repository call count, LDAP request count, response message count, and returned entry count.
+2. Estimate request counts for `findById`, `findAll`, `findAllById`, `saveAll`, and `deleteAll`.
+3. Recognize N+1 LDAP operations when reading a list and then looking up each entry individually.
+4. Use a single SearchRequest with a combined filter to retrieve multiple entries by key list.
+5. Paginate results using the LDAP paged results control when supported by the server.
+6. Understand why writing/deleting across multiple DNs typically remains multiple LDAP requests.
+7. Choose between `LdapRepository` and `LdapTemplate` based on requirements and request-count limits.
+8. Design batch size limits, timeouts, retries, idempotency, and concurrency.
+9. Test and observe request counts at the LDAP layer rather than merely counting Java method calls.
 
-## 2. Phân biệt các loại “số lượng”
+## 2. Distinguishing Different Kinds of "Counts"
 
-Một API Java có thể chỉ được gọi một lần nhưng tạo ra nhiều LDAP requests; một LDAP SearchRequest lại có thể trả về hàng trăm entry.
+A Java API may be invoked only once yet generate many LDAP requests; conversely, a single LDAP SearchRequest can return hundreds of entries.
 
-| Khái niệm | Ví dụ | Cách hiểu |
+| Concept | Example | How to Interpret |
 |---|---|---|
-| Java method call | `repository.findAll()` | Một lần gọi phương thức ứng dụng |
-| LDAP request operation | SearchRequest, AddRequest, ModifyRequest, DeleteRequest | Một yêu cầu giao thức gửi tới directory |
-| LDAP response message | SearchResultEntry, SearchResultDone, SearchResultReference | Các phản hồi cho một search hoặc operation |
-| Entry returned | 500 nhân viên từ một search | Số đối tượng dữ liệu, không phải số request |
-| Network round trip | Client gửi request và nhận phản hồi | Phụ thuộc connection, latency và cách trao đổi |
-| TCP connection | Kết nối LDAP được mở hoặc tái sử dụng | Không bằng số LDAP operations |
+| Java method call | `repository.findAll()` | One application method invocation |
+| LDAP request operation | SearchRequest, AddRequest, ModifyRequest, DeleteRequest | One protocol request sent to the directory |
+| LDAP response message | SearchResultEntry, SearchResultDone, SearchResultReference | Responses for a search or operation |
+| Entry returned | 500 employees from one search | Number of data objects, not request count |
+| Network round trip | Client sends request and receives reply | Depends on connection, latency, and exchange pattern |
+| TCP connection | Opened or reused LDAP connection | Not equal to LDAP operation count |
 
-Ví dụ:
+Example:
 
 ~~~text
-Ứng dụng gọi một lần:
+Application calls once:
   ldapTemplate.search(...)
 
 LDAP protocol:
@@ -48,56 +48,56 @@ LDAP protocol:
   1 SearchResultDone
 ~~~
 
-Đây vẫn là **một SearchRequest**, dù server trả về nhiều response messages và nhiều entry. Nếu bật phân trang, một truy vấn logic có thể cần nhiều SearchRequest, mỗi request lấy một trang.
+This is still **one SearchRequest**, even though the server returns many response messages and entries. When paging is enabled, a single logical query can require multiple SearchRequests, one per page.
 
-Một điểm quan trọng khác: LDAP protocol không có operation chuẩn tên `LookupRequest`. Khi ứng dụng gọi `LdapTemplate.lookup(...)`, JNDI provider thực hiện ngữ nghĩa đọc entry qua các thao tác LDAP phù hợp, thường là search scope `baseObject`; cần đo trên provider thực tế thay vì giả định số request chỉ từ tên method.
+Another key point: the LDAP protocol has no standard operation named `LookupRequest`. When an application calls `LdapTemplate.lookup(...)`, the JNDI provider implements entry-read semantics using appropriate LDAP operations, typically a `baseObject`-scope search; measure on your actual provider instead of guessing request counts from method names.
 
-## 3. LDAP operation tác động tới một hay nhiều entry?
+## 3. Does an LDAP Operation Affect One or Multiple Entries?
 
-Các operation cơ bản có phạm vi khác nhau:
+Basic operations have different scopes:
 
-| LDAP operation | Phạm vi thông thường | Có thể trả nhiều entry? |
+| LDAP Operation | Typical Scope | Can Return Multiple Entries? |
 |---|---|---|
-| Search | Một base, scope và filter | **Có**, trả nhiều entry phù hợp |
-| Add | Một DN mới | Không |
-| Modify | Một DN | Không; có thể chứa nhiều ModificationItem cho cùng entry |
-| Delete | Một DN | Không |
-| ModifyDN | Một entry được đổi RDN/vị trí | Không |
-| Compare | Một DN và một assertion | Không |
+| Search | One base, scope, and filter | **Yes**, returns multiple matching entries |
+| Add | One new DN | No |
+| Modify | One DN | No; may contain multiple ModificationItems for that same entry |
+| Delete | One DN | No |
+| ModifyDN | One entry whose RDN/location changes | No |
+| Compare | One DN and one assertion | No |
 
-Vì vậy:
+Therefore:
 
-- Một SearchRequest có thể đọc nhiều người dùng nếu filter và scope phù hợp.
-- Một ModifyRequest có thể cập nhật nhiều attribute trên **cùng một entry**.
-- Sửa email cho 100 DN khác nhau thường cần 100 ModifyRequests.
-- Xóa 100 entry khác nhau thường cần 100 DeleteRequests.
-- LDAP không cung cấp một bulk CRUD request tổng quát để gửi danh sách 100 DN trong một operation chuẩn.
+- One SearchRequest can read multiple users if filter and scope fit.
+- One ModifyRequest can update multiple attributes on **the same entry**.
+- Updating email on 100 different DNs typically requires 100 ModifyRequests.
+- Deleting 100 different entries typically requires 100 DeleteRequests.
+- LDAP does not provide a general bulk CRUD request to submit a list of 100 DNs in a single standard operation.
 
-Có các extension hoặc tính năng riêng của một số directory, nhưng không được mặc định rằng `LdapRepository`/`LdapTemplate` tự sử dụng chúng. Đặc biệt, atomicity của nhiều thay đổi trong **một ModifyRequest** không phải transaction cho nhiều entry.
+Some directories offer vendor extensions or specialized features, but never assume `LdapRepository`/`LdapTemplate` uses them automatically. Specifically, the atomicity of multiple changes inside **one ModifyRequest** is not a transaction across multiple entries.
 
-## 4. Ước lượng request count cho các thao tác repository
+## 4. Estimating Request Counts for Repository Operations
 
-Bảng sau mô tả **mô hình thường gặp để lập kế hoạch**, không thay thế việc kiểm tra source/trace của đúng phiên bản Spring Data LDAP đang chạy.
+The table below describes a **typical model for planning**, not a replacement for inspecting source/traces of the exact Spring Data LDAP version you run.
 
-| Phương thức/luồng | Mô hình LDAP thường gặp | Ước lượng ban đầu |
+| Method / Flow | Common LDAP Pattern | Initial Estimate |
 |---|---|---:|
-| `findByUid(uid)` | Một SearchRequest theo filter UID | 1 search |
-| `findAll()` | Một SearchRequest cho phạm vi repository | 1 search nếu không phân trang/tiếp tục |
-| `findById(id)` | Đọc entry theo DN, thường là base-scope read/search | Khoảng 1 read |
-| Gọi `findById` trong vòng lặp N ID | Một lần đọc cho mỗi ID | Khoảng N reads |
-| `findAllById(ids)` | Có thể lặp từng ID tùy implementation | Kiểm tra phiên bản; có thể N reads |
-| `save(entity)` | Add hoặc thao tác ghi theo semantics repository/ODM | Ít nhất một write operation cho entry trong luồng ghi |
-| `saveAll(entities)` | Thường xử lý từng entity; không có bulk Add chuẩn | Có thể N writes |
-| `deleteById(id)` | Xóa một DN | 1 DeleteRequest |
-| Xóa N ID riêng lẻ | Một DeleteRequest cho mỗi DN | N deletes |
-| `deleteAll(entities)` | Thường lặp thao tác xóa từng entity | Có thể N deletes |
-| Search rồi lookup chi tiết từng kết quả | Một search cộng N lần đọc | 1 + N reads |
+| `findByUid(uid)` | One SearchRequest with UID filter | 1 search |
+| `findAll()` | One SearchRequest for repository scope | 1 search if unpaged/no continuation |
+| `findById(id)` | Read entry by DN, typically base-scope read/search | About 1 read |
+| Calling `findById` in a loop of N IDs | One read per ID | About N reads |
+| `findAllById(ids)` | May iterate per ID depending on implementation | Check version; possibly N reads |
+| `save(entity)` | Add or write operation per repository/ODM semantics | At least one write operation for the entry on write path |
+| `saveAll(entities)` | Usually processes per entity; no standard bulk Add | Possibly N writes |
+| `deleteById(id)` | Deletes one DN | 1 DeleteRequest |
+| Deleting N IDs individually | One DeleteRequest per DN | N deletes |
+| `deleteAll(entities)` | Usually iterates delete per entity | Possibly N deletes |
+| Search then look up details per result | One search plus N reads | 1 + N reads |
 
-**Vì sao chỉ ghi “ước lượng”?** Spring Data LDAP có thể thay đổi implementation giữa phiên bản; repository base class, mapping entity, kiểm tra tồn tại, exception handling, referrals và connection provider đều có thể làm số operation thực tế khác nhau. Tài liệu API của một method không nhất thiết cam kết số LDAP requests. Khi hiệu năng quan trọng, đo bằng LDAP server logs/protocol trace hoặc instrumentation ở client.
+**Why only "estimates"?** Spring Data LDAP can change implementations between versions; base repository classes, entity mapping, existence checks, exception handling, referrals, and connection providers can all alter actual operation counts. A method's API docs do not necessarily promise a fixed LDAP request count. When performance matters, measure using LDAP server logs/protocol traces or client instrumentation.
 
-## 5. Một SearchRequest trả nhiều entry: cách đọc hiệu quả
+## 5. One SearchRequest Returning Multiple Entries: Reading Efficiently
 
-Giả sử cần lấy hồ sơ 3 nhân viên theo UID:
+Suppose you need profiles for 3 employees by UID:
 
 ~~~text
 lan
@@ -105,7 +105,7 @@ binh
 minh
 ~~~
 
-Cách đơn giản nhưng tốn request:
+Simple but request-heavy approach:
 
 ~~~java
 List<PersonSummary> people = new ArrayList<>();
@@ -115,9 +115,9 @@ for (String uid : uids) {
 }
 ~~~
 
-Nếu mỗi finder tạo một search, ba UID sẽ tạo ba SearchRequests. Với N UID, request count tăng theo N.
+If each finder creates one search, three UIDs produce three SearchRequests. For N UIDs, request count scales with N.
 
-Nếu cần tìm nhiều UID trong cùng OU, có thể xây một filter OR:
+If searching multiple UIDs within the same OU, you can build an OR filter:
 
 ~~~text
 (&
@@ -126,7 +126,7 @@ Nếu cần tìm nhiều UID trong cùng OU, có thể xây một filter OR:
 )
 ~~~
 
-Một SearchRequest có thể trả tất cả entry phù hợp. Khi dùng `OrFilter` và `EqualsFilter` của Spring LDAP, giá trị assertion được encode theo cú pháp filter:
+A single SearchRequest can return all matching entries. Using Spring LDAP's `OrFilter` and `EqualsFilter`, assertion values are encoded per filter syntax:
 
 ~~~java
 import java.util.List;
@@ -190,25 +190,25 @@ public record PersonSummary(String uid, String cn, String sn) {
 }
 ~~~
 
-Trong ví dụ, `EqualsFilter` và `OrFilter` xây biểu diễn filter thay vì nối chuỗi từ dữ liệu người dùng. Search base `ou=people` là DN tương đối với base đã cấu hình trong `ContextSource`.
+In this example, `EqualsFilter` and `OrFilter` construct the filter representation instead of concatenating strings from user data. Search base `ou=people` is the DN relative to the base configured on `ContextSource`.
 
-**Request count:** với danh sách UID nhỏ và không phân trang, đây thường là một SearchRequest, thay vì N search. Server vẫn trả một response entry cho mỗi người và một kết thúc search. Nếu UID không duy nhất trong search base, kết quả có thể có nhiều entry cho một UID; ứng dụng cần xử lý rõ điều đó.
+**Request count:** for a small UID list without paging, this is typically one SearchRequest instead of N searches. The server still returns one response entry per person and one search-done message. If UID is not unique within the search base, results may contain multiple entries for one UID; the application must handle that explicitly.
 
-### Khi nào không nên dùng một OR filter quá lớn?
+### When Should You Avoid a Huge OR Filter?
 
-Một filter có hàng nghìn nhánh OR có thể:
+A filter with thousands of OR branches can:
 
-- Vượt giới hạn kích thước filter/request của server hoặc proxy.
-- Làm query planning/index kém hiệu quả.
-- Tăng CPU và bộ nhớ của directory.
-- Tạo response quá lớn.
-- Khó retry hoặc phân tích khi một phần dữ liệu không như mong đợi.
+- Exceed server or proxy filter/request size limits.
+- Degrade query planning/index efficiency.
+- Increase directory CPU and memory usage.
+- Produce an oversized response.
+- Complicate retries or diagnostics when part of the data behaves unexpectedly.
 
-Hãy chia danh sách thành **chunk có kích thước giới hạn**, đo thời gian từng search và chọn chunk size theo server. Chia 1.000 UID thành 10 nhóm có thể tạo 10 SearchRequests; đây vẫn thường ít hơn 1.000 lần đọc riêng lẻ.
+Split lists into **bounded chunks**, time each search, and tune chunk size to the server. Splitting 1,000 UIDs into 10 chunks may produce 10 SearchRequests — still far fewer than 1,000 individual reads.
 
-## 6. Search scope, projection và giới hạn kết quả
+## 6. Search Scope, Projection, and Result Limits
 
-Một truy vấn tốt không chỉ giảm số request mà còn giảm lượng dữ liệu server phải xử lý/trả về.
+A good query not only reduces request count, but also limits the volume of data the server must process and return.
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -225,23 +225,23 @@ LdapQuery peopleQuery = query()
         .where("objectClass").is("inetOrgPerson");
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `base("ou=people")`: giới hạn nhánh tìm kiếm.
-- `searchScope(...)`: chọn OBJECT, ONELEVEL hoặc SUBTREE theo cấu trúc DIT.
-- `attributes(...)`: chỉ yêu cầu những attribute cần thiết.
-- `countLimit(500)`: giới hạn số entry trả theo cấu hình truy vấn.
-- `timeLimit(2000)`: giới hạn thời gian tìm kiếm theo đơn vị millisecond trong API Spring LDAP tương ứng.
+- `base("ou=people")`: restricts the search branch.
+- `searchScope(...)`: selects OBJECT, ONELEVEL, or SUBTREE per DIT structure.
+- `attributes(...)`: requests only required attributes.
+- `countLimit(500)`: caps returned entries per query configuration.
+- `timeLimit(2000)`: caps search duration in milliseconds in the corresponding Spring LDAP API.
 
-Tên method và cách áp dụng limit cần được kiểm tra với phiên bản Spring LDAP của dự án. Directory server cũng có thể có giới hạn riêng thấp hơn. **Count limit không phải phân trang**: nó giới hạn kết quả; muốn duyệt hết tập dữ liệu lớn cần paging hoặc chiến lược chia truy vấn.
+Verify method names and limit enforcement with your project's Spring LDAP version. The directory server may also impose stricter limits of its own. **Count limit is not pagination**: it truncates results; iterating an entire large dataset requires paging or a query-partitioning strategy.
 
-Nếu ứng dụng cần 3 thuộc tính nhưng lại lấy toàn bộ entry có thể tăng băng thông và lộ dữ liệu nhạy cảm. Projection tối thiểu giúp giảm payload và làm rõ hợp đồng DTO.
+If an application only needs 3 attributes yet fetches full entries, it wastes bandwidth and risks exposing sensitive attributes. Minimal projection reduces payload size and clarifies the DTO contract.
 
-## 7. Phân trang: một truy vấn logic có thể thành nhiều SearchRequests
+## 7. Paging: One Logical Query Can Become Multiple SearchRequests
 
-Với hàng chục nghìn entry, không nên mặc định tải toàn bộ vào một lần. LDAP Paged Results Control cho phép yêu cầu từng trang khi server hỗ trợ control này.
+With tens of thousands of entries, never load everything at once by default. The LDAP Paged Results Control lets you request one page at a time when the server supports that control.
 
-Spring LDAP có `PagedResultsDirContextProcessor`. Ví dụ minh họa:
+Spring LDAP provides `PagedResultsDirContextProcessor`. Illustrative example:
 
 ~~~java
 import java.util.ArrayList;
@@ -279,22 +279,22 @@ public List<PersonSummary> findAllPaged(
 }
 ~~~
 
-Giả sử có 1.000 entry và page size là 200, có thể cần khoảng 5 SearchRequests (mỗi trang một request), tùy cách server trả cookie và kết quả thực tế. Đây là **một luồng duyệt có phân trang**, không phải một request trả 1.000 entry.
+Assuming 1,000 entries and a page size of 200, this may take around 5 SearchRequests (one per page), depending on how the server issues cookies and actual results. This is a **paged traversal flow**, not a single request returning 1,000 entries.
 
-Điều kiện và giới hạn:
+Conditions and limitations:
 
-- Server phải hỗ trợ Paged Results Control (RFC 2696) và cho phép sử dụng.
-- Cookie trang phải được giữ và gửi lại đúng cách qua các lần tiếp tục.
-- Cần xử lý trường hợp cookie hết hạn, server restart, context đổi hoặc truy vấn bị hủy.
-- Kết quả giữa các trang có thể thay đổi nếu dữ liệu được ghi đồng thời; paging không tự tạo snapshot nhất quán trên toàn bộ directory.
-- Không giả định offset paging kiểu SQL; LDAP paging thường dùng cookie continuation.
-- Giới hạn page size và tổng thời gian duyệt để không tạo tải kéo dài.
+- The server must support Paged Results Control (RFC 2696) and permit its use.
+- The page cookie must be preserved and resent properly across continuations.
+- Handle expired cookies, server restarts, context changes, or aborted queries.
+- Results between pages can shift under concurrent writes; paging does not create a directory-wide consistent snapshot.
+- Do not assume SQL-style offset paging; LDAP paging typically uses continuation cookies.
+- Bound page size and total traversal time to avoid sustained load.
 
-Nếu query được gọi qua load balancer, phải xác minh server/pool xử lý cookie có tương thích với việc chuyển node hay không. Một số cơ chế paging yêu cầu cookie được gửi về đúng server/session phù hợp.
+If queries go through a load balancer, verify whether servers/pools handle cookies across node switches. Some paging implementations require cookies to return to the same server/session.
 
-## 8. N+1 LDAP requests: dấu hiệu và cách loại bỏ
+## 8. N+1 LDAP Requests: Symptoms and Elimination
 
-N+1 xuất hiện khi ứng dụng lấy danh sách bằng một SearchRequest rồi phát sinh thêm một request cho mỗi entry để lấy thông tin bổ sung.
+N+1 occurs when an application fetches a list with one SearchRequest and then triggers an additional request per entry to fetch extra details.
 
 ~~~java
 List<PersonSummary> people = ldapTemplate.search(
@@ -303,22 +303,22 @@ List<PersonSummary> people = ldapTemplate.search(
 List<PersonDetail> details = new ArrayList<>();
 
 for (PersonSummary person : people) {
-    // Mỗi lần có thể phát sinh thêm một LDAP read.
+    // Each iteration may trigger another LDAP read.
     details.add(directoryService.findDetail(person.uid()));
 }
 ~~~
 
-Nếu Search trả N entry và mỗi `findDetail` tạo một lookup/search, tổng số lần đọc xấp xỉ:
+If the Search returns N entries and each `findDetail` issues a lookup/search, total reads are approximately:
 
 \[
 Q = 1 + N
 \]
 
-Với 500 người, đó có thể là 501 lượt LDAP read thay vì một truy vấn lấy đủ trường.
+For 500 people, that could mean 501 LDAP reads instead of one query fetching all fields.
 
-### Cách 1: lấy đủ attribute trong projection ban đầu
+### Approach 1: Fetch All Needed Attributes in the Initial Projection
 
-Nếu dữ liệu cần thiết nằm trong cùng entry, thêm các attribute vào query:
+If the required data lives on the same entry, add the attributes to the query:
 
 ~~~java
 LdapQuery detailQuery = query()
@@ -328,25 +328,25 @@ LdapQuery detailQuery = query()
         .where("objectClass").is("inetOrgPerson");
 ~~~
 
-Mapper tạo DTO đầy đủ từ một kết quả search. Không cần lookup lại từng DN.
+The mapper builds the full DTO from a single search result. No per-DN follow-up lookups are needed.
 
-### Cách 2: gộp điều kiện theo nhóm
+### Approach 2: Batch Conditions by Group
 
-Nếu dữ liệu cần lấy từ cùng loại entry và có khóa tìm kiếm, dùng OR filter hoặc điều kiện kết hợp. Chia chunk khi filter quá lớn.
+If data comes from entries of the same type and has a search key, use an OR filter or combined condition. Split into chunks if the filter grows too large.
 
-### Cách 3: xác định có thật sự cần lookup riêng không
+### Approach 3: Verify Whether Separate Lookups Are Truly Necessary
 
-Một số attribute có thể chỉ được đọc bởi service account khác hoặc có ACL khác. Nếu buộc phải truy cập bằng nhiều context source, request count tăng là hệ quả của ranh giới bảo mật; không nên gộp quyền chỉ để giảm request.
+Some attributes may only be readable by a different service account or have distinct ACLs. If security boundaries force using multiple context sources, higher request count is a consequence of security isolation; do not merge privileges solely to reduce requests.
 
-**Không phải mọi N+1 đều có thể loại bỏ bằng một filter.** Nếu dữ liệu nằm ở nhiều entry khác nhau, LDAP không cung cấp join tùy ý như SQL. Ứng dụng phải lựa chọn giữa nhiều search, cache có kiểm soát, materialized attribute hoặc một cấu trúc directory phù hợp.
+**Not every N+1 can be eliminated with one filter.** If data spans different entries, LDAP does not offer arbitrary SQL-style joins. Applications must choose among multiple searches, controlled caching, materialized attributes, or an appropriate directory design.
 
-## 9. findAllById và tìm nhiều khóa
+## 9. `findAllById` and Multi-Key Lookups
 
-`findAllById(ids)` là API tiện lợi trong `CrudRepository`, nhưng không nên suy luận nó luôn biến danh sách ID thành một OR filter. Hành vi cụ thể phụ thuộc implementation repository và phiên bản.
+`findAllById(ids)` is a convenient `CrudRepository` API, but do not assume it always converts an ID list into a single OR filter. Exact behavior depends on the repository implementation and version.
 
-Có hai chiến lược phổ biến:
+Two common strategies exist:
 
-**Chiến lược A — đọc từng ID:**
+**Strategy A — read each ID individually:**
 
 ~~~java
 List<DirectoryPerson> found = new ArrayList<>();
@@ -356,29 +356,29 @@ for (Name id : ids) {
 }
 ~~~
 
-Nếu mỗi lần `findById` là một read, N ID tạo N reads. Ưu điểm là đơn giản, dễ xử lý từng lỗi và không cần tạo filter lớn.
+If each `findById` issues one read, N IDs produce N reads. Pros: simple, straightforward per-item error handling, and no oversized filter.
 
-**Chiến lược B — search theo nhiều khóa:**
+**Strategy B — search by multiple keys:**
 
-Dùng OR filter trên một attribute có thể tìm kiếm, ví dụ `uid`, như mục 5. Với N UID và một chunk đủ nhỏ, có thể dùng một SearchRequest cho chunk đó.
+Use an OR filter on a searchable attribute such as `uid`, as in Section 5. With N UIDs and a suitably small chunk, one SearchRequest can cover that chunk.
 
-| Tiêu chí | Đọc từng ID | OR search |
+| Criterion | Per-ID Reads | OR Search |
 |---|---|---|
-| Request count | Thường tăng theo N | Thường một search mỗi chunk |
-| Filter size | Nhỏ | Tăng theo số ID |
-| Kết quả không tồn tại | Dễ nhận biết theo từng ID | Phải so sánh tập ID yêu cầu và tập trả về |
-| DN phức tạp | Có thể đọc trực tiếp theo DN | Cần attribute search phù hợp |
-| Trùng UID | Mỗi DN cụ thể rõ ràng | Có thể trả nhiều entry nếu UID không unique |
-| ACL/search base | Có thể theo từng DN | Search base và quyền ảnh hưởng toàn bộ |
-| Tối ưu cho số lượng lớn | Nhiều round trips | Thường hiệu quả hơn nếu filter và index phù hợp |
+| Request count | Usually scales with N | Usually one search per chunk |
+| Filter size | Small | Grows with number of IDs |
+| Missing entries | Easy to identify per ID | Must diff requested IDs against returned results |
+| Complex DNs | Can read directly by DN | Requires an appropriate searchable attribute |
+| Duplicate UIDs | Each specific DN is unambiguous | May return multiple entries if UID is non-unique |
+| ACLs / search base | Can vary per DN | Search base and permissions affect the whole query |
+| Efficiency at scale | Many round trips | Often more efficient if filters and indexes fit |
 
-Nếu ID của repository là full DN, đừng tự chuyển DN thành chuỗi filter không an toàn. Dùng API parse/build DN; nếu muốn gộp theo attribute, xác định rõ attribute business key và uniqueness trước.
+If repository IDs are full DNs, never turn DNs into unsafe filter strings yourself. Use DN parse/build APIs; if batching by attribute, confirm the business key attribute and its uniqueness beforehand.
 
-## 10. saveAll: nhiều entity không đồng nghĩa một bulk Add/Modify
+## 10. `saveAll`: Multiple Entities Do Not Mean a Single Bulk Add/Modify
 
-`saveAll(entities)` giúp caller gửi một iterable entity và nhận lại kết quả. Nhưng LDAP protocol không có một AddRequest hoặc ModifyRequest chuẩn mang danh sách nhiều DN.
+`saveAll(entities)` lets callers pass an iterable of entities and receive results. However, the LDAP protocol has no standard AddRequest or ModifyRequest carrying a list of multiple DNs.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<DirectoryPerson> people = loadPeopleToCreate();
@@ -386,7 +386,7 @@ List<DirectoryPerson> people = loadPeopleToCreate();
 List<DirectoryPerson> saved = repository.saveAll(people);
 ~~~
 
-Không nên mặc định đây là một LDAP request. Implementation có thể xử lý từng entity và gọi operation tương ứng. Trong trường hợp N entry cần tạo, mô hình wire-level thường gần với:
+Do not assume this is one LDAP request. The implementation may process each entity individually and issue the corresponding operation. When N entries need creation, the wire-level pattern usually resembles:
 
 ~~~text
 AddRequest DN-1
@@ -396,9 +396,9 @@ AddRequest DN-3
 AddRequest DN-N
 ~~~
 
-Nếu repository cần kiểm tra tồn tại, mapping hoặc xử lý khác trước/sau thao tác, số request có thể cao hơn. Vì vậy hãy đo đúng phiên bản thư viện.
+If the repository performs existence checks, mapping, or pre/post processing, the request count can be even higher. Always measure on your exact library version.
 
-### Tạo nhiều entry tường minh bằng LdapTemplate
+### Explicit Multi-Entry Creation with `LdapTemplate`
 
 ~~~java
 for (CreatePersonRequest request : requests) {
@@ -422,13 +422,13 @@ for (CreatePersonRequest request : requests) {
 }
 ~~~
 
-Mỗi `bind` tạo một thao tác Add cho một DN. Đoạn code minh họa cấu trúc, cần kiểm tra validation, parent OU, duplicate DN và ACL trước khi chạy. Nếu request thứ 5 thất bại, bốn entry trước có thể đã được tạo; vòng lặp không tự rollback.
+Each `bind` performs an Add operation for one DN. This code shows the structure; validate inputs, parent OU, duplicate DNs, and ACLs before running. If the 5th request fails, the first four entries may already be created; the loop does not roll back automatically.
 
-**Một lệnh ghi lỗi không có nghĩa toàn batch đã thất bại.** Hãy xác định chính sách partial success, ghi nhận từng DN thành công/thất bại và cho phép chạy tiếp an toàn.
+**One write failure does not mean the whole batch failed.** Define a partial-success policy, record per-DN successes/failures, and support safe continuation.
 
-## 11. Sửa nhiều entry: N ModifyRequests, nhưng có thể gộp nhiều thay đổi trên một entry
+## 11. Updating Multiple Entries: N ModifyRequests, Yet Multiple Changes on One Entry Can Be Grouped
 
-Giả sử cập nhật email của ba nhân viên:
+Suppose you update email addresses for three employees:
 
 ~~~text
 uid=lan,ou=people,...
@@ -436,7 +436,7 @@ uid=binh,ou=people,...
 uid=minh,ou=people,...
 ~~~
 
-Có thể dùng vòng lặp:
+You can loop:
 
 ~~~java
 for (MailUpdate update : updates) {
@@ -454,7 +454,7 @@ for (MailUpdate update : updates) {
 }
 ~~~
 
-Với N entry, đây là khoảng N ModifyRequests. Nhưng nếu cùng một entry cần sửa nhiều thuộc tính, gom các thay đổi vào **một mảng ModificationItem**:
+For N entries, this is roughly N ModifyRequests. However, if the same entry needs multiple attribute updates, bundle all changes into **one `ModificationItem` array**:
 
 ~~~java
 ModificationItem[] changes = {
@@ -472,15 +472,15 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(personDn, changes);
 ~~~
 
-Đây là một ModifyRequest cho một DN chứa ba thay đổi attribute. Theo LDAP Modify semantics, các modification trong cùng request được xử lý như một thao tác nguyên tử trên entry đó. Điều này không mở rộng thành transaction trên nhiều DN.
+This is one ModifyRequest for one DN containing three attribute modifications. Per LDAP Modify semantics, modifications in the same request are applied atomically on that entry. This does not extend to a transaction across multiple DNs.
 
-### Không đọc rồi ghi lại toàn bộ entry nếu chỉ cần sửa một trường
+### Do Not Read and Re-Write Entire Entries Just to Edit One Field
 
-Nếu tải 500 entry rồi thay một field và gọi `repository.save(...)` từng entry, ứng dụng vừa tạo nhiều request vừa có nguy cơ ghi lại dữ liệu không cần thiết. Với cập nhật có chủ đích, `LdapTemplate.modifyAttributes(...)` giúp gửi đúng những attribute cần đổi.
+Loading 500 entries, changing one field, and calling `repository.save(...)` per entry both generates extra requests and risks overwriting fields unnecessarily. For targeted updates, `LdapTemplate.modifyAttributes(...)` sends only the attributes that need changing.
 
-## 12. Xóa nhiều entry và rủi ro partial completion
+## 12. Deleting Multiple Entries and Partial Completion Risks
 
-Xóa N entry thường cần N DeleteRequests:
+Deleting N entries typically requires N DeleteRequests:
 
 ~~~java
 for (String uid : uids) {
@@ -492,20 +492,20 @@ for (String uid : uids) {
 }
 ~~~
 
-Một vòng lặp có thể dừng giữa chừng nếu DN không tồn tại, ACL từ chối hoặc entry còn child. Khi đó:
+A loop can abort partway if a DN is missing, ACLs deny deletion, or an entry has children. In that case:
 
-- Một số entry trước đã xóa thành công.
-- Entry hiện tại có thể thất bại.
-- Các entry sau có thể chưa được xử lý.
-- Không có rollback tự động cho các DeleteRequests trước đó.
+- Some earlier entries were already deleted.
+- The current entry failed.
+- Subsequent entries have not been processed.
+- There is no automatic rollback of prior DeleteRequests.
 
-Với thao tác xóa số lượng lớn, nên có **dry-run**, danh sách DN được phê duyệt, batch size nhỏ, audit và kết quả từng entry. Không dùng `deleteAll()` trên repository nếu chưa xác định chính xác phạm vi và semantics của implementation; tránh nhầm “xóa toàn bộ iterable” với “xóa toàn bộ directory”.
+For large-scale deletions, require a **dry-run**, an approved DN list, small batch sizes, auditing, and per-entry outcomes. Never call `deleteAll()` on a repository without verifying the exact scope and implementation semantics; avoid confusing "delete all in an iterable" with "delete the whole directory".
 
-Nếu cần xóa entry còn child, LDAP Delete chuẩn thường không xóa đệ quy subtree. Phải xác định chính sách xử lý cây con riêng; không biến batch delete thành cascade không được phê duyệt.
+If an entry with children needs deletion, standard LDAP Delete will not recursively delete subtrees. Define a separate subtree-handling policy; never turn batch deletion into an unapproved cascade.
 
-## 13. Batch loop không phải transaction
+## 13. A Batch Loop Is Not a Transaction
 
-Ví dụ:
+Example:
 
 ~~~java
 for (MailUpdate update : updates) {
@@ -515,23 +515,23 @@ for (MailUpdate update : updates) {
 }
 ~~~
 
-Nếu thao tác thứ 4 lỗi, ba thao tác trước có thể đã được commit. Vòng lặp Java không tạo transaction LDAP.
+If the 4th operation fails, the first three may already be committed. A Java loop does not create an LDAP transaction.
 
-| Cơ chế | Phạm vi đảm bảo |
+| Mechanism | Guarantee Scope |
 |---|---|
-| Một ModifyRequest có nhiều ModificationItem | Một entry, một thao tác Modify |
-| N ModifyRequests trong vòng lặp | N entry; có thể thành công một phần |
-| `saveAll(...)` | API tiện lợi; không mặc định transaction/bulk protocol |
-| Transaction extension riêng của LDAP server | Chỉ khi server/client hỗ trợ và ứng dụng sử dụng đúng extension |
-| Saga/compensation do ứng dụng thiết kế | Điều phối nhiều bước, cần logic hoàn tác và xử lý trạng thái |
+| One ModifyRequest with multiple ModificationItems | One entry, one Modify operation |
+| N ModifyRequests in a loop | N entries; may partially succeed |
+| `saveAll(...)` | Convenience API; no default transaction/bulk protocol |
+| Server-specific LDAP transaction extension | Only when server/client support it and the app uses that extension explicitly |
+| Application-designed saga/compensation | Multi-step orchestration; requires undo logic and state tracking |
 
-Không mặc định `@Transactional` của Spring tạo transaction ACID trên nhiều LDAP entry. Spring transaction manager dùng cho relational database không tự biến một tập LDAP operations thành transaction.
+Do not assume Spring's `@Transactional` creates ACID transactions across multiple LDAP entries. A Spring transaction manager built for relational databases does not magically turn a set of LDAP operations into a transaction.
 
-Nếu cần all-or-nothing trên nhiều entry, phải khảo sát transaction extension cụ thể của directory và client hoặc thiết kế quy trình điều phối/compensation. Đa số ứng dụng LDAP nên chấp nhận **partial success có kiểm soát** và có thể resume.
+If all-or-nothing across multiple entries is required, investigate your directory and client's specific transaction extensions or design orchestration/compensation workflows. Most LDAP applications should embrace **controlled partial success** with resumability.
 
-## 14. Giới hạn batch size và chia chunk
+## 14. Batch Size Limits and Chunking
 
-Một batch quá lớn có thể tạo filter khổng lồ, response lớn, tăng memory và làm directory quá tải. Chia chunk giúp kiểm soát:
+An oversized batch can produce huge filters, massive responses, memory spikes, and directory overload. Chunking keeps this under control:
 
 ~~~java
 public static <T> List<List<T>> chunks(List<T> input, int size) {
@@ -548,7 +548,7 @@ public static <T> List<List<T>> chunks(List<T> input, int size) {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 for (List<String> uidChunk : chunks(uids, 50)) {
@@ -558,112 +558,112 @@ for (List<String> uidChunk : chunks(uids, 50)) {
 }
 ~~~
 
-Nếu có 1.000 UID và chunk size 50, sẽ có khoảng 20 SearchRequests nếu mỗi chunk được xử lý bằng một OR search và không cần paging bổ sung.
+With 1,000 UIDs and a chunk size of 50, there are roughly 20 SearchRequests if each chunk executes as one OR search without extra paging.
 
-Chọn chunk size theo:
+Choose chunk size based on:
 
-- Giới hạn filter/request size của directory hoặc proxy.
-- Số lượng kết quả trung bình mỗi filter.
-- Độ phức tạp matching/index.
-- Latency và throughput quan sát được.
-- Giới hạn memory của ứng dụng.
-- Timeout của LDAP connection và HTTP/job.
-- Khả năng retry từng chunk.
+- Directory or proxy filter/request size limits.
+- Average number of results per filter.
+- Matching/indexing complexity.
+- Observed latency and throughput.
+- Application memory limits.
+- LDAP connection and HTTP/job timeouts.
+- Per-chunk retryability.
 
-Không có một chunk size tối ưu cho mọi directory. Hãy bắt đầu nhỏ, đo, tăng dần và đặt trần cấu hình.
+There is no single optimal chunk size for every directory. Start small, measure, increase gradually, and enforce a configurable ceiling.
 
-## 15. Concurrency: song song không làm giảm request count
+## 15. Concurrency: Parallelism Does Not Reduce Request Count
 
-Có thể chạy 100 ModifyRequests tuần tự hoặc chạy một số request song song. Nếu vẫn sửa 100 DN, tổng số ModifyRequests vẫn xấp xỉ 100; concurrency chỉ thay đổi cách phân bố thời gian và tải.
+You can run 100 ModifyRequests sequentially or run some requests in parallel. If modifying 100 DNs, total ModifyRequests remains roughly 100; concurrency only redistributes timing and load.
 
-| Cách thực hiện | Request count | Ảnh hưởng |
-|---|---:|---|
-| Tuần tự 100 Modify | 100 | Dễ kiểm soát, latency tổng có thể cao |
-| 5 worker song song, mỗi worker 20 Modify | 100 | Có thể giảm wall-clock time, tăng tải đồng thời |
-| 100 worker đồng thời | 100 | Có nguy cơ cạn connection pool, quá tải server |
-| Một Modify với 100 attribute changes trên cùng DN | 1 ModifyRequest | Chỉ phù hợp khi mọi thay đổi thuộc cùng entry |
-
-Nếu cần concurrency, dùng giới hạn rõ ràng (ví dụ 4–8 worker để bắt đầu thử nghiệm, không phải mặc định production), connection pool đủ capacity, timeout, backpressure và dừng khi tỷ lệ lỗi tăng.
-
-**Không chạy song song vô hạn** bằng cách tạo một future/thread cho mỗi entry. LDAP server có giới hạn connection, worker, request queue và tài nguyên xử lý. Nhiều request đồng thời còn làm tăng nguy cơ conflict nếu cùng entry bị cập nhật bởi nhiều luồng.
-
-## 16. Idempotency và retry cho batch
-
-Một batch có thể bị gián đoạn sau khi đã xử lý một phần. Khi chạy lại, cần xác định thao tác nào an toàn để retry:
-
-| Operation | Retry có thể gặp | Chính sách |
+| Execution Strategy | Request Count | Impact |
 |---|---|---|
-| Add entry | DN đã tồn tại (68) | Đọc/đối soát identity; không tự coi mọi duplicate là thành công |
-| Replace một attribute bằng cùng value | Thường có hiệu quả mong muốn lặp lại giống nhau | Kiểm tra tác nhân khác và nghiệp vụ |
-| Add một value vào multi-valued attribute | Value đã tồn tại (20) | Xử lý duplicate theo idempotency contract |
-| Remove một value | Value không còn (16) | Phân biệt đã hoàn tất với trạng thái bất thường |
-| Delete entry | Entry không còn (32) | Có thể xem như đã đạt trạng thái đích theo hợp đồng |
-| ModifyDN | Source không còn hoặc destination tồn tại (68/32) | Đọc lại source/destination và xác minh identity |
+| Sequential 100 Modifies | 100 | Easy to control; total latency can be high |
+| 5 parallel workers, 20 Modifies each | 100 | Can reduce wall-clock time; increases concurrent load |
+| 100 concurrent workers | 100 | Risks exhausting connection pool and overloading server |
+| One Modify with 100 attribute changes on same DN | 1 ModifyRequest | Valid only when all changes target the same entry |
 
-Khi timeout xảy ra sau khi gửi write request, client có thể **không biết thao tác đã được server thực hiện hay chưa**. Đó là unknown outcome; không thể chỉ nhìn exception rồi khẳng định chưa ghi.
+When concurrency is needed, enforce strict bounds (for example 4–8 workers as a starting benchmark, not a blind production default), size the connection pool adequately, set timeouts and backpressure, and halt when error rates rise.
 
-Một batch job bền vững nên lưu:
+**Never run unbounded parallelism** by spawning one future/thread per entry. LDAP servers have finite connections, worker threads, request queues, and processing capacity. Concurrent requests also raise conflict risk if multiple threads update the same entry.
 
-- Batch ID và thời điểm bắt đầu.
-- Stable business ID của entry, DN tại thời điểm thao tác.
-- Trạng thái từng entry: pending/success/failed/skipped.
-- Operation và dữ liệu thay đổi đã được kiểm soát.
-- Mã lỗi phân loại, số lần thử và thời điểm retry.
-- Checkpoint để tiếp tục sau khi tiến trình dừng.
+## 16. Idempotency and Retries for Batches
 
-Không log password, toàn bộ entry nhạy cảm hoặc giá trị attribute không cần thiết trong ledger.
+A batch may be interrupted mid-way after processing part of its items. On rerun, determine which operations are safe to retry:
 
-## 17. Giới hạn tìm kiếm và paging ảnh hưởng tới số request
+| Operation | Possible Retry Symptom | Policy |
+|---|---|---|
+| Add entry | DN already exists (68) | Read/reconcile identity; do not blindly treat every duplicate as success |
+| Replace attribute with same value | Usually repeats the same desired effect | Check for other actors and business semantics |
+| Add value to multi-valued attribute | Value already exists (20) | Handle duplicate per idempotency contract |
+| Remove value | Value no longer present (16) | Distinguish already-complete from abnormal state |
+| Delete entry | Entry no longer exists (32) | May be treated as reaching target state per contract |
+| ModifyDN | Source missing or destination exists (68/32) | Re-read source/destination and verify identity |
 
-Một SearchRequest có thể trả nhiều entry, nhưng server có thể áp dụng:
+When a timeout occurs after sending a write request, the client may **not know whether the server executed the operation**. That is an unknown outcome; never assume the write did not happen merely by looking at the exception.
 
-- **Size limit:** giới hạn số entry trả về.
-- **Time limit:** giới hạn thời gian xử lý.
-- **Administrative limit:** giới hạn do cấu hình quản trị.
-- **Referral:** trả thông tin chuyển hướng tới naming context/server khác.
-- **Paged Results Control:** trả từng trang khi client tiếp tục bằng cookie.
-- **Access control:** chỉ trả các entry/attribute mà bind identity được phép đọc.
+A resilient batch job should persist:
 
-Do đó, nếu `findAll()` chỉ trả 500 trong khi có 2.000 entry, đừng lập tức cho rằng repository bị lỗi. Có thể server đã áp dụng size limit, search scope chưa bao phủ toàn bộ hoặc caller không có quyền đọc một phần dữ liệu.
+- Batch ID and start timestamp.
+- Entry's stable business ID and DN at operation time.
+- Per-entry status: pending/success/failed/skipped.
+- Operation type and validated change payload.
+- Classified error code, attempt count, and retry timestamp.
+- Checkpoints to resume after process interruption.
 
-Một lần gọi `findAll()` không nhất thiết duyệt hết directory. Kiểm tra API, limit và paging behavior theo phiên bản thư viện. Nếu phải đọc hết dữ liệu lớn, hãy dùng paging có kiểm soát thay vì tăng limit vô hạn.
+Do not log passwords, entire sensitive entries, or unnecessary attribute values in the ledger.
 
-## 18. Ước lượng tổng request cho một workflow
+## 17. Search Limits and Paging Affect Request Count
 
-Giả sử một job cần:
+A SearchRequest can return multiple entries, yet the server may enforce:
 
-1. Tìm 1.000 nhân viên theo trạng thái.
-2. Cập nhật thuộc tính `description` của mỗi nhân viên.
-3. Thêm một thuộc tính cho 50 người thuộc nhóm đặc biệt.
-4. Xóa 10 entry đã hết hiệu lực.
+- **Size limit:** caps returned entries.
+- **Time limit:** caps processing time.
+- **Administrative limit:** caps imposed by admin policy.
+- **Referral:** returns redirection to another naming context/server.
+- **Paged Results Control:** returns pages as the client continues with a cookie.
+- **Access control:** returns only entries/attributes the bind identity may read.
 
-Một ước lượng với page size 200:
+Consequently, if `findAll()` returns only 500 entries out of 2,000, do not immediately assume the repository is buggy. The server may have hit a size limit, the search scope may not cover all branches, or the caller may lack read permissions for part of the data.
 
-| Bước | Thiết kế | LDAP request ước tính |
+A single `findAll()` call does not necessarily traverse the entire directory. Check API, limit, and paging behavior for your library version. When reading large datasets, use controlled paging rather than raising limits indefinitely.
+
+## 18. Estimating Total Requests for a Workflow
+
+Suppose a job must:
+
+1. Find 1,000 employees by status.
+2. Update each employee's `description` attribute.
+3. Add an attribute for 50 members of a special group.
+4. Delete 10 expired entries.
+
+An estimate using page size 200:
+
+| Step | Design | Estimated LDAP Requests |
 |---|---|---:|
-| Đọc 1.000 nhân viên | Paged Search, 200 entry/trang | 5 SearchRequests |
-| Cập nhật 1.000 entry | Một ModifyRequest/entry | 1.000 ModifyRequests |
-| Cập nhật 50 người đặc biệt | Một ModifyRequest/entry | 50 ModifyRequests |
-| Xóa 10 entry | Một DeleteRequest/entry | 10 DeleteRequests |
-| **Tổng** | Chưa tính retry/referral/health check | **1.065 requests** |
+| Read 1,000 employees | Paged Search, 200 entries/page | 5 SearchRequests |
+| Update 1,000 entries | One ModifyRequest/entry | 1,000 ModifyRequests |
+| Update 50 special members | One ModifyRequest/entry | 50 ModifyRequests |
+| Delete 10 entries | One DeleteRequest/entry | 10 DeleteRequests |
+| **Total** | Excluding retries/referrals/health checks | **1,065 requests** |
 
-Nếu bước 1 dùng một SearchRequest không phân trang và server cho phép trả 1.000 entry, request count có thể giảm xuống 1 cho search; nhưng response lớn hơn và có thể chạm size/time limit. Nếu bước cập nhật từng entry có thêm lookup để kiểm tra trước khi Modify, số request tăng thêm tới 1.000 reads.
+If Step 1 uses an unpaged SearchRequest and the server permits returning 1,000 entries, the search count drops to 1; however, the response is larger and risks hitting size/time limits. If each per-entry update performs an extra pre-read lookup before Modify, total requests increase by up to 1,000 reads.
 
-Mục tiêu tối ưu không phải lúc nào cũng là số request nhỏ nhất. Cần cân bằng **tải server, kích thước response, tính an toàn, ACL, khả năng resume và consistency**.
+The optimization goal is not always the absolute minimum request count. Balance **server load, response size, safety, ACLs, resumability, and consistency**.
 
-## 19. Quan sát request count ở tầng nào?
+## 19. At Which Layer Should You Observe Request Counts?
 
-Đếm `repository.saveAll()` một lần không đủ để biết server nhận bao nhiêu request. Nên kết hợp nhiều nguồn:
+Counting `repository.saveAll()` once is not enough to know how many requests the server received. Combine multiple signals:
 
-| Nguồn đo | Quan sát được | Giới hạn |
+| Measurement Source | What It Observes | Limitations |
 |---|---|---|
-| Application metrics | Số lần gọi service/repository, thời gian method | Không luôn phản ánh số LDAP operations bên dưới |
-| Spring LDAP instrumentation/wrapper | Các lần gọi `LdapOperations` | Một method có thể tạo nhiều thao tác JNDI |
-| JNDI/provider debug hoặc protocol trace | Hoạt động ở client/protocol | Có thể nhiều dữ liệu, cần giới hạn và bảo vệ log |
-| LDAP server access log | Operation server nhận, DN/base, result code tùy cấu hình | Cần cấu hình server và quyền vận hành |
-| Network capture trên môi trường test | LDAPMessage và round-trip | TLS mã hóa nội dung; phân tích chi tiết cần công cụ/điểm giải mã phù hợp |
+| Application metrics | Service/repository call counts, method latency | Does not always reflect underlying LDAP operations |
+| Spring LDAP instrumentation/wrappers | `LdapOperations` invocations | One method can trigger multiple JNDI actions |
+| JNDI/provider debug or protocol trace | Client/protocol activity | Very verbose; must be bounded and log-protected |
+| LDAP server access logs | Operations received by server, DN/base, result codes per config | Requires server setup and ops access |
+| Network capture in test environments | LDAPMessages and round trips | TLS encrypts payloads; deep inspection requires proper decryption setup |
 
-Các metric ứng dụng có thể tự định nghĩa:
+Application metrics you can define yourself:
 
 - `ldap_operations_total{operation="search|add|modify|delete"}`.
 - `ldap_operation_duration`.
@@ -673,112 +673,112 @@ Các metric ứng dụng có thể tự định nghĩa:
 - `ldap_page_count`.
 - `ldap_connection_wait_duration`.
 
-Tên trên là **metric gợi ý**, không khẳng định Spring Data LDAP tự tạo sẵn mọi metric này. Không dùng UID, email hoặc DN cá nhân làm label cardinality cao. Có thể log batch ID, operation type, thời gian, endpoint đã ẩn thông tin nhạy cảm và result code.
+These are **suggested metric names**, not claims that Spring Data LDAP emits all of them out of the box. Never use personal UIDs, emails, or DNs as high-cardinality metric labels. Log batch IDs, operation types, durations, sanitized endpoints, and result codes.
 
-### Một nguyên tắc đo
+### A Measurement Principle
 
-Đo cùng một workload theo các phương án:
+Benchmark the same workload across alternatives:
 
-- N lần `findByUid`.
-- Một OR search.
-- `findAll` với projection đầy đủ.
-- `findAll` rồi lookup từng entry.
-- `saveAll` so với loop `save` hoặc `LdapTemplate.bind`.
-- Loop Modify tuần tự so với concurrency giới hạn.
+- N calls to `findByUid`.
+- One OR search.
+- `findAll` with full projection.
+- `findAll` followed by per-entry lookups.
+- `saveAll` vs. `save` loop vs. `LdapTemplate.bind`.
+- Sequential Modify loop vs. bounded concurrency.
 
-Ghi lại **số LDAP requests, tổng entries, số lỗi, p50/p95 latency và tải server**. Một phương án giảm request nhưng làm server search chậm hơn hoặc trả quá nhiều dữ liệu có thể không phải lựa chọn tốt hơn.
+Record **LDAP request count, total entries, error count, p50/p95 latency, and server load**. An approach that reduces request count yet slows down server search or returns excessive payloads may not be a better choice.
 
-## 20. Kiểm thử batch và request count
+## 20. Testing Batches and Request Counts
 
-Có ba lớp kiểm thử hữu ích:
+Three layers of testing are useful:
 
-| Test | Mục tiêu | Có LDAP thật? |
+| Test | Purpose | Real LDAP? |
 |---|---|---|
-| Unit test service | Kiểm tra chia chunk, filter, validation, retry và kết quả từng item | Không |
-| Integration test LDAP | Xác minh schema, Add/Modify/Delete/Search, ACL | Có, một directory test |
-| Protocol/count test | Đếm operation thực tế, kiểm tra search paging và N writes | Nên có server logs/trace; nhiều node nếu cần |
+| Service unit test | Verify chunking, filters, validation, retries, per-item results | No |
+| LDAP integration test | Verify schema, Add/Modify/Delete/Search, ACLs | Yes, a test directory |
+| Protocol/count test | Count actual operations, verify paged search and N writes | Preferably server logs/traces; multiple nodes if needed |
 
-### Test chức năng batch
+### Batch Functional Tests
 
-Kiểm tra các trường hợp:
+Test these cases:
 
-- Danh sách rỗng: không gửi LDAP request.
-- Một ID: kết quả đúng.
-- N ID hợp lệ: kết quả đầy đủ.
-- Một số ID không tồn tại: hợp đồng trả kết quả thiếu được xác định rõ.
-- UID trùng hoặc filter trả nhiều entry: không chọn tùy tiện.
-- Một entry bị ACL từ chối: các item khác xử lý theo chính sách partial success.
-- DN đích đã tồn tại: Add trả duplicate; không ghi đè ngoài ý muốn.
-- Entry còn child: Delete bị từ chối theo quy tắc server.
-- Search vượt count/time limit: báo rõ kết quả không đầy đủ.
-- Paging cookie hết hạn: job dừng/resume có kiểm soát.
+- Empty list: zero LDAP requests sent.
+- Single ID: accurate result.
+- N valid IDs: complete results.
+- Some non-existent IDs: missing-result contract is clearly defined.
+- Duplicate UIDs or filters returning multiple entries: no arbitrary selection.
+- One entry rejected by ACL: remaining items handled per partial-success policy.
+- Target DN already exists: Add reports duplicate; no unintended overwrite.
+- Entry has children: Delete rejected per server rules.
+- Search exceeds count/time limit: incomplete results clearly surfaced.
+- Expired paging cookie: job stops/resumes cleanly.
 
-### Đo số request bằng server log
+### Measuring Request Count via Server Logs
 
-Trên LDAP test, bật access log theo cách phù hợp sản phẩm. Chạy cùng batch ID và cùng dataset cho mỗi phương án. So sánh số Search/Add/Modify/Delete thực tế, không suy ra từ số dòng Java.
+On your test LDAP server, enable access logging per product guidelines. Run the same batch ID and dataset for each strategy. Compare actual Search/Add/Modify/Delete counts instead of inferring them from Java line counts.
 
-Nếu dùng mock `LdapTemplate`, mock có thể chứng minh service gọi method bao nhiêu lần nhưng **không chứng minh chính xác số LDAP protocol messages** do một method có thể thực hiện nhiều bước nội bộ. Hãy phân biệt hai cấp test này.
+If mocking `LdapTemplate`, mocks prove how many times the service invoked methods, **not the exact number of LDAP protocol messages**, because a single method can perform multiple internal steps. Keep these two test tiers distinct.
 
-## 21. Các lỗi thường gặp
+## 21. Common Errors
 
-| Lỗi/hiện tượng | Nguyên nhân | Cách xử lý |
+| Error / Symptom | Cause | Resolution |
 |---|---|---|
-| `saveAll()` chậm hơn mong đợi | N thao tác ghi riêng, có thể thêm read/lookup | Đo protocol, giới hạn batch, giảm bước thừa |
-| `findAllById()` tạo nhiều request | Implementation đọc từng ID | Dùng OR search theo attribute phù hợp nếu an toàn |
-| `findAll()` chỉ trả một phần | Size limit, scope, ACL hoặc chưa paging | Kiểm tra result code/limit và paged control |
-| Search một lần nhưng payload quá lớn | Projection quá rộng | Chỉ yêu cầu attribute cần thiết |
-| Search + lookup từng entry | N+1 operations | Lấy đủ attributes trong search ban đầu |
-| OR filter thất bại | Filter quá dài hoặc assertion không hợp lệ | Chia chunk, dùng filter builder |
-| Delete batch dừng giữa chừng | Một DN lỗi, ACL hoặc entry có child | Ghi nhận per-entry outcome và resume |
-| Add batch tạo một phần | Không có transaction nhiều entry | Partial-success ledger và reconciliation |
-| Retry tạo duplicate | Unknown outcome sau timeout | Đối soát DN trước retry |
-| Chạy song song làm directory quá tải | Concurrency vượt pool/server capacity | Giới hạn worker, backpressure |
-| Mock test cho số request sai | Mock đếm method call, không đếm protocol | Kiểm tra server logs/trace |
-| Gọi `@Transactional` nhưng vẫn partial | Không có transaction manager LDAP tương ứng | Thiết kế semantics nhiều entry rõ ràng |
+| `saveAll()` slower than expected | N separate write operations, possibly extra reads/lookups | Trace protocol, bound batches, eliminate redundant steps |
+| `findAllById()` generates many requests | Implementation reads one ID at a time | Use an attribute-based OR search when safe |
+| `findAll()` returns partial results | Size limit, scope, ACLs, or missing paging | Check result codes/limits and paged control |
+| Single search returns oversized payload | Overly broad projection | Request only required attributes |
+| Search + per-entry lookup | N+1 operations | Fetch all needed attributes in initial Search |
+| OR filter fails | Filter too long or invalid assertion | Chunk lists and use filter builders |
+| Batch delete halts midway | Error on one DN, ACL, or non-leaf entry | Record per-entry outcomes and resume |
+| Batch add partially creates entries | No multi-entry transaction | Maintain partial-success ledger and reconcile |
+| Retries create duplicates | Unknown outcome after timeout | Reconcile DN before retrying |
+| Parallelism overloads directory | Concurrency exceeds pool/server capacity | Bound workers, apply backpressure |
+| Mock tests give wrong request count | Mocks count method calls, not protocol messages | Inspect server logs/traces |
+| `@Transactional` still yields partial writes | No corresponding LDAP transaction manager | Design explicit multi-entry semantics |
 
-## 22. Bài tập thực hành
+## 22. Hands-On Exercise
 
-**Bối cảnh:** hệ thống nhân sự dùng Spring Data LDAP có 5.000 entry dưới `ou=people`. Một job cần tìm nhân viên theo danh sách UID, cập nhật một thuộc tính và xóa một nhóm entry hết hiệu lực. Directory có giới hạn search và connection pool.
+**Scenario:** an HR system using Spring Data LDAP has 5,000 entries under `ou=people`. A job needs to look up employees from a UID list, update one attribute, and delete a batch of expired entries. The directory enforces search limits and connection pool bounds.
 
-Thực hiện trên directory test độc lập:
+Perform on an isolated test directory:
 
-1. Tạo dataset ít nhất 500 entry `inetOrgPerson` có `uid`, `cn`, `sn`, `mail`.
-2. Viết job gọi `findByUid` trong vòng lặp cho 100 UID; ghi số lần gọi Java và số SearchRequests thực tế.
-3. Viết OR filter bằng `OrFilter` + `EqualsFilter` để tìm cùng 100 UID; so sánh request count và latency.
-4. Thử tăng lên 1.000 UID; xác định giới hạn filter và chọn chunk size.
-5. So sánh một search lấy projection tối thiểu với search lấy toàn bộ attributes.
-6. Viết `findAll` có paging, đặt page size 100 và đếm số SearchRequests.
-7. So sánh `findAllById` của phiên bản Spring Data LDAP đang dùng với OR search; ghi rõ implementation thực tế.
-8. Thực hiện `saveAll` cho 100 entry mới và đo số Add/Modify requests; không giả định API method count là protocol count.
-9. Cập nhật 100 entry, so sánh một ModifyRequest/entry với nhiều ModificationItem trên cùng một entry.
-10. Xóa 50 entry, cố tình làm một item thất bại và ghi nhận partial completion.
-11. Chạy batch tuần tự rồi concurrency giới hạn; so sánh p50/p95, lỗi và tải server.
-12. Ngắt job giữa batch, khởi động lại và kiểm tra idempotency/checkpoint.
-13. Tạo test N+1: search danh sách rồi lookup từng entry; sửa thành projection đủ trường.
-14. Viết báo cáo gồm request count, entries returned, response size, latency và lỗi cho từng phương án.
+1. Seed a dataset of at least 500 `inetOrgPerson` entries with `uid`, `cn`, `sn`, and `mail`.
+2. Write a job calling `findByUid` in a loop for 100 UIDs; record Java call counts and actual SearchRequest counts.
+3. Write an OR filter using `OrFilter` + `EqualsFilter` for the same 100 UIDs; compare request count and latency.
+4. Scale up to 1,000 UIDs; determine filter limits and choose a chunk size.
+5. Compare a minimal-projection search against a full-attribute search.
+6. Implement paged `findAll` with page size 100 and count the SearchRequests.
+7. Compare `findAllById` in your Spring Data LDAP version against OR search; document the actual implementation behavior.
+8. Execute `saveAll` for 100 new entries and measure Add/Modify request counts; never assume API call count equals protocol count.
+9. Update 100 entries, comparing one ModifyRequest per entry against multiple ModificationItems on the same entry.
+10. Delete 50 entries, intentionally fail one item, and observe partial completion.
+11. Run the batch sequentially and then with bounded concurrency; compare p50/p95, errors, and server load.
+12. Interrupt the job mid-batch, restart it, and verify idempotency/checkpointing.
+13. Create an N+1 test: search a list then look up each entry; fix it with full-attribute projection.
+14. Write a report detailing request count, entries returned, response size, latency, and errors for each approach.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao một SearchRequest có thể trả nhiều entry nhưng nhiều Add/Modify/Delete thường cần nhiều operation; biết cách gộp truy vấn đọc, phân trang, tránh N+1, đo request count thật và xử lý partial success khi batch ghi.
+**Completion criteria:** learners can explain why one SearchRequest can return multiple entries while multiple Adds/Modifies/Deletes generally require multiple operations; know how to combine read queries, paginate, avoid N+1, measure actual request counts, and handle partial success in write batches.
 
-## 23. Tổng kết và tài liệu tham khảo
+## 23. Summary and References
 
-Khi làm việc với nhiều entry, hãy phân biệt **một lần gọi repository**, **một LDAP request**, **nhiều response entry** và **nhiều lần round trip**. Một SearchRequest có thể trả nhiều entry; một thao tác ghi/xóa LDAP chuẩn thường chỉ tác động tới một DN. `saveAll`, `findAllById` hay `deleteAll` là API ở tầng repository, không phải lời hứa rằng directory sẽ nhận một bulk protocol request.
+When working with multiple entries, distinguish **one repository call**, **one LDAP request**, **multiple response entries**, and **multiple round trips**. One SearchRequest can return many entries; a standard LDAP write/delete operation generally affects only one DN. `saveAll`, `findAllById`, and `deleteAll` are repository-layer APIs, not promises that the directory receives a single bulk protocol request.
 
-Để giảm request hợp lý:
+To reduce requests responsibly:
 
-- Gộp điều kiện đọc bằng filter OR an toàn khi schema/search base cho phép.
-- Chỉ lấy các attribute cần thiết và dùng search scope nhỏ nhất.
-- Phân trang khi tập dữ liệu lớn.
-- Tránh N+1 bằng cách projection đủ dữ liệu trong Search.
-- Gom nhiều ModificationItem cho cùng một entry, không nhầm với batch nhiều DN.
-- Chia chunk, giới hạn concurrency, timeout và retry.
-- Theo dõi từng item để xử lý partial success/resume.
-- Đo ở LDAP server/protocol khi cần số request chính xác.
+- Combine read conditions with safe OR filters when schema/search base allow.
+- Fetch only needed attributes and use the narrowest search scope.
+- Paginate large datasets.
+- Avoid N+1 via complete attribute projection in Search.
+- Bundle multiple ModificationItems for the same entry without confusing that with a multi-DN batch.
+- Chunk lists, bound concurrency, and configure timeouts and retries.
+- Track per-item status to handle partial success/resumption.
+- Measure at the LDAP server/protocol layer when exact request counts matter.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): LdapRepository, ODM và truy vấn repository.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): LdapTemplate, LdapQueryBuilder, mapping, paging và thao tác LDAP.
-- [Spring Data Commons — CrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html): hợp đồng findAll, findAllById, saveAll, deleteAll.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify, Delete, ModifyDN và cấu trúc request/response.
-- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): paged results control và cookie tiếp tục truy vấn.
-- [RFC 4515 — LDAP Search Filter](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter và escaping.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): LdapRepository, ODM, and repository queries.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): LdapTemplate, LdapQueryBuilder, mapping, paging, and LDAP operations.
+- [Spring Data Commons — CrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html): contracts for findAll, findAllById, saveAll, deleteAll.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify, Delete, ModifyDN, and request/response structures.
+- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): paged results control and continuation cookies.
+- [RFC 4515 — LDAP Search Filter](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.

@@ -1,59 +1,59 @@
-# BatchingStrategy và TokenCountBatchingStrategy trong bước tạo embeddings
+# BatchingStrategy and TokenCountBatchingStrategy in Embedding Generation
 
-Khi một tài liệu đã được đọc và chia thành các `Document` nhỏ, ứng dụng cần chuyển nội dung của chúng thành vector embedding. Nếu gửi hàng nghìn document trong một request, tổng số token có thể vượt giới hạn của embedding provider. Nếu gửi từng document một, ứng dụng lại tạo nhiều request nhỏ, tăng overhead và khó tận dụng khả năng xử lý theo lô của API.
+Once documents have been read and split into smaller `Document` instances, the application must convert their content into embedding vectors. Sending thousands of documents in a single request can exceed the embedding provider's total token limit. Sending one document at a time creates many small requests, increases overhead, and fails to leverage the API's batch processing capabilities.
 
-Spring AI giải quyết bước này bằng `BatchingStrategy`. Chiến lược nhận danh sách `Document` và chia thành các nhóm con để `EmbeddingModel` xử lý lần lượt. `TokenCountBatchingStrategy` là implementation có sẵn, gom document theo ngân sách token ước lượng. Các vector store được Spring AI hỗ trợ sử dụng chiến lược này mặc định khi gọi `VectorStore.add(...)`.
+Spring AI addresses this step with `BatchingStrategy`. The strategy takes a list of `Document` instances and splits them into sub-groups for `EmbeddingModel` to process sequentially. `TokenCountBatchingStrategy` is the built-in implementation, grouping documents according to an estimated token budget. Spring AI-supported vector stores use this strategy by default when calling `VectorStore.add(...)`.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần hiểu rõ batching ở tầng embedding để tránh nhầm nó với chunking tài liệu, giới hạn số request mỗi phút hoặc xử lý song song. Batching kiểm soát kích thước từng lô document được gửi tới embedding model; nó là một phần của ingestion pipeline và ảnh hưởng đến độ ổn định, throughput cũng như chi phí vận hành.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, it is important to understand batching at the embedding layer to avoid confusing it with document chunking, requests-per-minute rate limits, or parallel processing. Batching controls the size of each document batch sent to the embedding model; it is part of the ingestion pipeline and affects stability, throughput, and operating cost.
 
-## 1. Batching giải quyết vấn đề gì?
+## 1. What Problem Does Batching Solve?
 
-Giả sử một tài liệu đã được chia thành 1.000 chunk. Mỗi chunk có độ dài khác nhau: có chunk chỉ vài chục token, có chunk gần một nghìn token. Nếu ứng dụng gửi tất cả 1.000 chunk trong một lần gọi embedding API, tổng token của request có thể vượt giới hạn provider. Nếu gửi từng chunk riêng lẻ, ứng dụng phải tạo tới 1.000 request, tăng overhead mạng và có thể sử dụng API kém hiệu quả.
+Suppose a document has been split into 1,000 chunks. Each chunk varies in length: some have only a few dozen tokens, while others have nearly a thousand. If the application sends all 1,000 chunks in a single embedding API call, the request's total tokens may exceed provider limits. If it sends each chunk individually, the application issues up to 1,000 requests, increasing network overhead and using the API inefficiently.
 
-Batching gom nhiều document vào một request nhưng vẫn giữ tổng token trong ngân sách cấu hình:
+Batching groups multiple documents into a single request while keeping total tokens within a configured budget:
 
 ```mermaid
 flowchart TD
-    A[Danh sách Document sau chunking] --> B[BatchingStrategy]
-    B --> C[Batch 1: tổng token trong giới hạn]
-    B --> D[Batch 2: tổng token trong giới hạn]
-    B --> E[Batch 3: tổng token trong giới hạn]
+    A[Document list after chunking] --> B[BatchingStrategy]
+    B --> C[Batch 1: total tokens within limit]
+    B --> D[Batch 2: total tokens within limit]
+    B --> E[Batch 3: total tokens within limit]
     C --> F[EmbeddingModel]
     D --> F
     E --> F
-    F --> G[Danh sách vector theo thứ tự Document]
-    G --> H[VectorStore lưu vector và metadata]
+    F --> G[Vector list in Document order]
+    G --> H[VectorStore saves vectors and metadata]
 ```
 
-Ví dụ, có 6 document với số token ước lượng lần lượt là 1.200, 2.000, 900, 1.500, 2.100 và 700. Với ngân sách 4.000 token, chiến lược có thể tạo các nhóm như sau:
+For example, given 6 documents with estimated token counts of 1,200, 2,000, 900, 1,500, 2,100, and 700, with a budget of 4,000 tokens, the strategy can produce groups like:
 
-| Batch | Document | Tổng token ước lượng |
+| Batch | Documents | Estimated Total Tokens |
 |---|---|---:|
-| 1 | D1, D2 | 3.200 |
-| 2 | D3, D4 | 2.400 |
-| 3 | D5, D6 | 2.800 |
+| 1 | D1, D2 | 3,200 |
+| 2 | D3, D4 | 2,400 |
+| 3 | D5, D6 | 2,800 |
 
-Các nhóm cụ thể phụ thuộc thuật toán và thứ tự đầu vào. Mục tiêu là giữ tổng token mỗi batch dưới ngưỡng, không phải làm cho mọi batch có số document bằng nhau.
+The exact groupings depend on the algorithm and input order. The goal is keeping each batch's total tokens below the threshold, not making every batch have an equal number of documents.
 
-## 2. Phân biệt chunking, batching và concurrency
+## 2. Distinguishing Chunking, Batching, and Concurrency
 
-Ba khái niệm này giải quyết ba bài toán khác nhau:
+These three concepts solve three different problems:
 
-| Khái niệm | Đơn vị xử lý | Mục tiêu | Ví dụ |
+| Concept | Processing Unit | Goal | Example |
 |---|---|---|---|
-| Chunking | Nội dung của một tài liệu | Tạo đoạn có ý nghĩa để embedding và truy xuất | Chia PDF dài thành chunk 700 token |
-| Batching | Nhiều `Document` đã có | Gom document vào request không vượt ngân sách token | Gom 4 chunk có tổng 3.500 token vào một request |
-| Concurrency | Nhiều request hoặc tác vụ | Xử lý đồng thời để tăng throughput | Gửi tối đa 3 request embedding cùng lúc |
+| Chunking | Content of a single document | Create meaningful segments for embedding and retrieval | Split a long PDF into 700-token chunks |
+| Batching | Multiple existing `Document`s | Group documents into requests without exceeding token budgets | Group 4 chunks totaling 3,500 tokens into one request |
+| Concurrency | Multiple requests or tasks | Process simultaneously to increase throughput | Send at most 3 embedding requests concurrently |
 
-Chunking thay đổi ranh giới nội dung. Batching chỉ thay đổi cách nhóm các document đã tồn tại để gọi model. Concurrency điều khiển số tác vụ chạy cùng thời điểm.
+Chunking alters content boundaries. Batching only changes how existing documents are grouped when calling the model. Concurrency controls how many tasks execute at the same time.
 
-Không nên dùng batching để thay thế chunking. Nếu một document đơn lẻ vượt giới hạn model, chiến lược batching không thể tự chia nội dung đó thành các đoạn ngữ nghĩa; `TokenCountBatchingStrategy` sẽ báo lỗi khi document vượt ngưỡng cấu hình. Cần xử lý tài liệu quá dài bằng splitter trước khi tạo batch.
+Do not use batching as a substitute for chunking. If a single document exceeds the model limit, a batching strategy cannot split that content into semantic segments; `TokenCountBatchingStrategy` will throw an error when a document exceeds the configured threshold. Overly long documents must be processed with a splitter before batching.
 
-Batching cũng không phải rate limiter. Một batch nằm trong giới hạn token vẫn có thể vượt giới hạn số input mỗi request, số request mỗi phút, token mỗi phút hoặc concurrency của provider. Các giới hạn đó cần được quản lý riêng bằng cấu hình model, rate limiter, queue hoặc cơ chế retry phù hợp.
+Nor is batching a rate limiter. A batch within the token limit can still violate provider limits on inputs per request, requests per minute, tokens per minute, or concurrency. Those limits must be managed separately using model configuration, rate limiters, queues, or appropriate retry mechanisms.
 
-## 3. BatchingStrategy trong Spring AI
+## 3. BatchingStrategy in Spring AI
 
-`BatchingStrategy` nằm trong package `org.springframework.ai.embedding`. Đây là interface nhỏ với một phương thức:
+`BatchingStrategy` lives in the `org.springframework.ai.embedding` package. It is a small interface with a single method:
 
 ```java
 package org.springframework.ai.embedding;
@@ -67,92 +67,92 @@ public interface BatchingStrategy {
 }
 ```
 
-Đầu vào là danh sách document cần embedding. Đầu ra là danh sách các batch, mỗi batch lại là một danh sách document. `EmbeddingModel` dùng kết quả này để gọi provider theo từng nhóm.
+The input is the list of documents to embed. The output is a list of batches, each of which is a list of documents. `EmbeddingModel` uses this result to call the provider group by group.
 
-### Yêu cầu quan trọng: giữ nguyên thứ tự
+### Key Requirement: Preserve Order
 
-Thứ tự document phải được bảo toàn trong toàn bộ các batch. Spring AI ánh xạ vector trả về theo thứ tự document đầu vào. Nếu một chiến lược tùy chỉnh sắp xếp lại, loại bỏ hoặc nhân đôi document, vector có thể bị ghép nhầm với nội dung hoặc metadata nguồn.
+Document order must be preserved across all batches. Spring AI maps returned vectors back according to the input document order. If a custom strategy reorders, drops, or duplicates documents, vectors can become mismatched with source content or metadata.
 
-Ví dụ, đầu vào là `[D1, D2, D3, D4]`, chiến lược có thể trả về `[[D1, D2], [D3], [D4]]`. Khi ghép kết quả, thứ tự vector phải tương ứng `[V1, V2, V3, V4]`. Chiến lược không nên trả `[[D3, D1], [D2, D4]]` trừ khi tầng gọi có cơ chế định danh và khôi phục thứ tự rõ ràng.
+For example, given input `[D1, D2, D3, D4]`, a strategy may return `[[D1, D2], [D3], [D4]]`. When reassembling results, vector order must correspond to `[V1, V2, V3, V4]`. A strategy should not return `[[D3, D1], [D2, D4]]` unless the calling layer has an explicit mechanism to identify and restore order.
 
-`BatchingStrategy` chỉ định cách phân nhóm. Nó không tự gọi provider, không tạo embedding, không lưu vector và không quyết định cách chia một tài liệu dài thành chunk.
+`BatchingStrategy` specifies only how to group items. It does not call providers itself, generate embeddings, store vectors, or decide how to split a long document into chunks.
 
-## 4. TokenCountBatchingStrategy hoạt động như thế nào?
+## 4. How TokenCountBatchingStrategy Works
 
-`TokenCountBatchingStrategy` là implementation mặc định dựa trên số token ước lượng. Chiến lược dùng một `TokenCountEstimator` để ước lượng nội dung của từng `Document`, sau đó gom document theo tổng token của batch.
+`TokenCountBatchingStrategy` is the default implementation based on estimated token counts. It uses a `TokenCountEstimator` to estimate the content of each `Document`, then groups documents according to the batch's total token budget.
 
-Quy trình khái quát:
+General flow:
 
-1. Nhận danh sách `Document` theo thứ tự ban đầu.
-2. Xác định nội dung sẽ được tính token và ước lượng số token cho từng document.
-3. Tính ngân sách token thực tế từ giới hạn đầu vào và tỷ lệ dự phòng.
-4. Duyệt lần lượt các document. Nếu thêm document tiếp theo khiến tổng token vượt ngân sách, đóng batch hiện tại và bắt đầu batch mới.
-5. Nếu một document riêng lẻ vượt giới hạn được cấu hình, ném `IllegalArgumentException` vì không thể đặt document đó vào batch hợp lệ.
-6. Trả về danh sách batch theo đúng thứ tự đầu vào.
+1. Receive the list of `Document` instances in their original order.
+2. Determine the content to tokenize and estimate token counts for each document.
+3. Compute the effective token budget from the input limit and reserve percentage.
+4. Iterate through documents sequentially. If adding the next document causes total tokens to exceed the budget, close the current batch and start a new one.
+5. If an individual document exceeds the configured limit, throw `IllegalArgumentException` because it cannot fit into any valid batch.
+6. Return the list of batches in the original input order.
 
-Điều này có nghĩa một batch có thể chứa nhiều document ngắn, trong khi batch khác chỉ có một hoặc hai document dài. Chiến lược quan tâm đến tổng token, không cân bằng số lượng document giữa các batch.
+This means one batch can hold many short documents while another holds only one or two long documents. The strategy tracks total tokens rather than balancing document counts across batches.
 
-## 5. Giới hạn token và tỷ lệ dự phòng
+## 5. Token Limits and Reserve Percentage
 
-Tài liệu Spring AI hiện mô tả cấu hình mặc định của `TokenCountBatchingStrategy` dựa trên giới hạn input 8.191 token của nhóm OpenAI embedding model và dành 10% làm phần dự phòng.
+Current Spring AI documentation describes the default configuration of `TokenCountBatchingStrategy` based on the 8,191-token input limit of OpenAI embedding models, reserving 10% as headroom.
 
-Công thức tính ngân sách thực tế:
+Formula for computing the effective budget:
 
 \[
 T_{batch}=T_{max}\times(1-r)
 \]
 
-Trong đó:
+Where:
 
-- `T_max` là `maxInputTokenCount` được cấu hình.
-- `r` là `reservePercentage`, biểu diễn dưới dạng tỷ lệ từ 0 đến 1.
-- `T_batch` là ngân sách token mà chiến lược dùng để gom document.
+- `T_max` is the configured `maxInputTokenCount`.
+- `r` is `reservePercentage`, expressed as a ratio from 0 to 1.
+- `T_batch` is the token budget the strategy uses to group documents.
 
-Với cấu hình mặc định được tài liệu hóa:
+With the documented default configuration:
 
 \[
 8191\times(1-0.1)=7371.9\approx7371\text{ tokens}
 \]
 
-Khoảng 10% dự phòng giúp giảm nguy cơ request vượt giới hạn do sai khác trong ước lượng token, formatter hoặc overhead không được tính đầy đủ. Con số 8.191 và 7.371 là cấu hình tham khảo gắn với OpenAI, không phải giới hạn chung cho mọi embedding provider.
+The 10% reserve reduces the risk of requests exceeding limits due to discrepancies in token estimation, formatters, or unaccounted overhead. The numbers 8,191 and 7,371 are reference defaults tied to OpenAI, not universal limits for all embedding providers.
 
-Nếu provider đang dùng chỉ cho phép 2.048 token trên mỗi input hoặc có tổng token mỗi request thấp hơn, cần cấu hình theo giới hạn thực tế của provider. Đồng thời, kiểm tra giới hạn số phần tử trong một request; token budget không thay thế giới hạn số input.
+If your provider allows only 2,048 tokens per input or has a lower total-token limit per request, configure it according to your provider's actual limits. Also check the maximum number of items per request; a token budget does not replace an input-count limit.
 
-### Phân biệt giới hạn một document và giới hạn toàn batch
+### Distinguishing Per-Document Limits from Batch-Wide Limits
 
-Hai trường hợp cần được xử lý riêng:
+Two cases must be handled separately:
 
-- **Một document quá dài:** bản thân document vượt ngân sách cho phép. `TokenCountBatchingStrategy` có thể ném `IllegalArgumentException`. Cần chia nhỏ document trước bằng `TokenTextSplitter` hoặc một chiến lược chunking phù hợp.
-- **Nhiều document cộng lại quá dài:** từng document riêng lẻ vẫn hợp lệ nhưng tổng token vượt ngân sách. Chiến lược đóng batch hiện tại và bắt đầu batch mới.
+- **A single document is too long:** the document itself exceeds the allowed budget. `TokenCountBatchingStrategy` can throw `IllegalArgumentException`. Split the document beforehand with `TokenTextSplitter` or an appropriate chunking strategy.
+- **Multiple documents together are too long:** each individual document is valid, but their combined tokens exceed the budget. The strategy closes the current batch and starts a new batch.
 
-Ví dụ với ngân sách 7.000 token:
+Example with a 7,000-token budget:
 
-| Document | Token ước lượng | Kết quả |
+| Document | Estimated Tokens | Outcome |
 |---|---:|---|
-| D1 | 2.000 | Có thể thêm vào batch hiện tại |
-| D2 | 2.500 | Tổng 4.500, vẫn hợp lệ |
-| D3 | 2.800 | Tổng 7.300, phải chuyển sang batch mới |
-| D4 | 7.500 | Vượt ngân sách một mình, cần chunk lại hoặc xử lý theo chính sách riêng |
+| D1 | 2,000 | Can be added to current batch |
+| D2 | 2,500 | Total 4,500, still valid |
+| D3 | 2,800 | Total 7,300, must move to a new batch |
+| D4 | 7,500 | Exceeds budget on its own; must be re-chunked or handled per policy |
 
-## 6. Token estimator và encoding
+## 6. Token Estimator and Encoding
 
-Token count phụ thuộc tokenizer. Cùng một đoạn văn có thể được chia thành số token khác nhau giữa các model hoặc encoding. `TokenCountBatchingStrategy` có constructor nhận `EncodingType` và dùng `JTokkitTokenCountEstimator` để ước lượng token.
+Token counts depend on the tokenizer. The same passage can be tokenized into different token counts across models or encodings. `TokenCountBatchingStrategy` provides a constructor accepting `EncodingType` and uses `JTokkitTokenCountEstimator` to estimate tokens.
 
-Một số encoding thường gặp trong JTokkit là `CL100K_BASE`, `P50K_BASE` và `O200K_BASE`. Chọn encoding gần với tokenizer của embedding model. Nếu provider dùng tokenizer khác hoặc giới hạn được tính theo cách riêng, có thể truyền implementation `TokenCountEstimator` tùy chỉnh.
+Common encodings in JTokkit include `CL100K_BASE`, `P50K_BASE`, and `O200K_BASE`. Choose an encoding close to your embedding model's tokenizer. If the provider uses a different tokenizer or counts limits differently, you can pass a custom `TokenCountEstimator` implementation.
 
-Không nên dùng số ký tự hoặc số từ làm đại diện cho token count. Tiếng Việt có dấu, URL, mã nguồn, số liệu, ký hiệu và từ ghép có thể được tokenizer tách thành số token khác nhau. Ước lượng không đúng có thể khiến batch vượt giới hạn dù cấu hình trông có vẻ an toàn.
+Do not use character counts or word counts as a proxy for token counts. Accented Vietnamese text, URLs, source code, numbers, symbols, and compound words can be split into varying numbers of tokens by a tokenizer. Inaccurate estimation can cause batches to exceed limits even when configuration appears safe.
 
-### Metadata và nội dung được tính token
+### Metadata and Tokenized Content
 
-`TokenCountBatchingStrategy` hỗ trợ các tham số `ContentFormatter` và `MetadataMode` trong constructor đầy đủ. Chúng quyết định cách định dạng nội dung và cách xử lý metadata khi ước lượng token. Constructor ba tham số dùng formatter mặc định của `Document` và `MetadataMode.NONE`.
+`TokenCountBatchingStrategy` supports `ContentFormatter` and `MetadataMode` parameters in its full constructor. They determine how content is formatted and how metadata is handled during token estimation. The three-argument constructor uses the default `Document` formatter and `MetadataMode.NONE`.
 
-Điểm cần kiểm tra là nội dung được chiến lược đếm token phải gần với nội dung mà embedding adapter thực sự gửi đến provider. Nếu ứng dụng đưa metadata vào embedding text, nhưng batching chỉ đếm phần text, ngân sách ước lượng có thể thấp hơn payload thực. Hãy cấu hình formatter/mode tương ứng và xác minh hành vi của adapter theo phiên bản Spring AI đang dùng. Việc đặt `MetadataMode` trong batching strategy chỉ điều chỉnh cách đếm; bản thân nó không bảo đảm metadata sẽ được gửi đến provider nếu embedding model không thực hiện điều đó.
+An important check is that the content counted by the batching strategy closely matches the content the embedding adapter actually sends to the provider. If the application includes metadata in the embedded text while batching counts only the body text, the estimated budget may undercount the actual payload. Configure the matching formatter/mode and verify adapter behavior for your Spring AI version. Setting `MetadataMode` in the batching strategy only adjusts counting; by itself it does not guarantee metadata will be sent to the provider if the embedding model does not do so.
 
-## 7. Cấu hình TokenCountBatchingStrategy trong Spring Boot
+## 7. Configuring TokenCountBatchingStrategy in Spring Boot
 
-Trong ứng dụng Spring Boot dùng auto-configuration, các vector store được Spring AI hỗ trợ sử dụng `TokenCountBatchingStrategy` mặc định. Có thể cung cấp một bean `BatchingStrategy` để thay thế cấu hình mặc định.
+In a Spring Boot application using auto-configuration, Spring AI-supported vector stores use `TokenCountBatchingStrategy` by default. You can provide a `BatchingStrategy` bean to override the default configuration.
 
-Ví dụ sau đặt giới hạn gốc 8.000 token, dự phòng 10% và dùng encoding `CL100K_BASE`:
+The following example sets a base limit of 8,000 tokens, a 10% reserve, and uses `CL100K_BASE` encoding:
 
 ```java
 import com.knuddels.jtokkit.api.EncodingType;
@@ -175,13 +175,13 @@ public class EmbeddingBatchingConfiguration {
 }
 ```
 
-Ngân sách thực tế của ví dụ là khoảng 7.200 token. Giá trị này chỉ phù hợp nếu model và endpoint đang dùng hỗ trợ giới hạn tương ứng. Nếu model có giới hạn thấp hơn, hãy giảm `maxInputTokenCount`.
+The effective budget in this example is roughly 7,200 tokens. This value is only suitable if the model and endpoint in use support corresponding limits. If the model has a lower limit, reduce `maxInputTokenCount`.
 
-Khi bean này xuất hiện trong Spring context, auto-configuration của vector store sẽ dùng chiến lược tùy chỉnh thay cho chiến lược mặc định. Theo tài liệu Spring AI, bean dùng chung này được áp dụng cho các vector store auto-configured trong application context. Nếu ứng dụng có nhiều vector store sử dụng các model với giới hạn khác nhau, không nên dùng một ngân sách chung thiếu phân biệt; hãy cấu hình từng vector store thủ công.
+When this bean is present in the Spring context, vector store auto-configuration uses the custom strategy instead of the default one. Per Spring AI documentation, this shared bean applies to auto-configured vector stores in the application context. If the application has multiple vector stores using models with different limits, avoid sharing a single undifferentiated budget; configure each vector store manually.
 
-## 8. Gắn batching strategy khi tự tạo VectorStore
+## 8. Attaching a Batching Strategy When Manually Building VectorStore
 
-Nếu ứng dụng tự tạo `PgVectorStore`, có thể truyền chiến lược trực tiếp vào builder:
+If the application builds `PgVectorStore` manually, you can pass the strategy directly into the builder:
 
 ```java
 import javax.sql.DataSource;
@@ -212,13 +212,13 @@ public class PgVectorStoreConfiguration {
 }
 ```
 
-Builder của các vector store hỗ trợ phương thức `batchingStrategy(...)`. Cách này hữu ích khi muốn đặt chiến lược riêng cho một store hoặc khi không dùng auto-configuration. Cần tránh đồng thời tạo nhiều bean `VectorStore` và `BatchingStrategy` không có qualifier rõ ràng, vì Spring có thể không xác định được bean phù hợp.
+Vector store builders support the `batchingStrategy(...)` method. This is useful when specifying a dedicated strategy for one store or when not using auto-configuration. Avoid declaring multiple `VectorStore` and `BatchingStrategy` beans without explicit qualifiers, as Spring may be unable to resolve the right bean.
 
-Nếu các vector store sử dụng embedding model khác nhau, hãy tạo mỗi store cùng một chiến lược tương ứng ngay trong cấu hình của nó. Giới hạn token của model A không nên được dùng mặc định cho model B chỉ vì cả hai cùng triển khai `EmbeddingModel`.
+If vector stores use different embedding models, construct each store with its matching strategy directly inside its configuration. Model A's token limit should not be used by default for Model B simply because both implement `EmbeddingModel`.
 
-## 9. Tự kiểm tra cách chia batch
+## 9. Verifying Batch Partitioning Locally
 
-Có thể gọi trực tiếp `batch(...)` để kiểm tra cách chiến lược phân nhóm trước khi kết nối với provider:
+You can invoke `batch(...)` directly to inspect how the strategy groups documents before connecting to a provider:
 
 ```java
 import java.util.List;
@@ -239,9 +239,9 @@ public class BatchingPreview {
             );
 
         List<Document> documents = List.of(
-            new Document("Nội dung tài liệu thứ nhất", Map.of("id", "D1")),
-            new Document("Nội dung tài liệu thứ hai", Map.of("id", "D2")),
-            new Document("Nội dung tài liệu thứ ba", Map.of("id", "D3"))
+            new Document("Content of the first document", Map.of("id", "D1")),
+            new Document("Content of the second document", Map.of("id", "D2")),
+            new Document("Content of the third document", Map.of("id", "D3"))
         );
 
         List<List<Document>> batches = strategy.batch(documents);
@@ -257,19 +257,19 @@ public class BatchingPreview {
 }
 ```
 
-Các document trong ví dụ ngắn nên có thể cùng nằm trong một batch. Để kiểm tra ngưỡng, hãy tạo dữ liệu mẫu với độ dài token khác nhau bằng tokenizer phù hợp, sau đó xác minh:
+The documents in this example are short and can fit together in one batch. To test thresholds, generate sample data with varying token lengths using the appropriate tokenizer, then verify:
 
-- Tổng token ước lượng của mỗi batch không vượt ngân sách.
-- Một document riêng lẻ vượt ngưỡng tạo lỗi rõ ràng.
-- Không có document nào bị bỏ hoặc lặp lại.
-- Thứ tự document sau khi ghép các batch giống thứ tự đầu vào.
-- Kết quả vẫn đúng khi metadata được bật/tắt trong nội dung embedding.
+- Estimated total tokens per batch do not exceed the budget.
+- An individual document exceeding the threshold throws a clear error.
+- No documents are dropped or duplicated.
+- Document order after flattening batches matches input order.
+- Results remain valid when metadata is enabled/disabled in embedded content.
 
-Không nên kiểm tra chỉ bằng `String.length()`, vì số ký tự không tương đương số token.
+Do not test using only `String.length()`, because character counts do not equal token counts.
 
-## 10. Khi nào cần TokenCountEstimator tùy chỉnh?
+## 10. When Do You Need a Custom TokenCountEstimator?
 
-Encoding có sẵn phù hợp khi tokenizer của model tương ứng với một encoding mà JTokkit hỗ trợ. Nếu provider sử dụng tokenizer riêng, một cách đếm token khác hoặc formatter đặc thù, có thể triển khai `TokenCountEstimator` rồi truyền vào constructor đầy đủ:
+Built-in encodings are suitable when the model's tokenizer matches an encoding supported by JTokkit. If a provider uses a proprietary tokenizer, a different token counting method, or a custom formatter, you can implement `TokenCountEstimator` and pass it to the full constructor:
 
 ```java
 import org.springframework.ai.document.Document;
@@ -288,83 +288,83 @@ TokenCountBatchingStrategy strategy = new TokenCountBatchingStrategy(
 );
 ```
 
-`ProviderTokenCountEstimator` trong ví dụ là implementation do ứng dụng cung cấp, không phải class có sẵn của Spring AI. Implementation này cần đếm đúng nội dung mà model nhận được. Với provider có API đếm token từ xa, không nên gọi endpoint đếm token cho từng document nếu điều đó làm tăng độ trễ hoặc chi phí đáng kể; cân nhắc tokenizer local, cache kết quả hoặc quy tắc ước lượng có khoảng dự phòng.
+`ProviderTokenCountEstimator` in this example is an application-provided implementation, not a built-in Spring AI class. This implementation must accurately count the content received by the model. For providers with a remote token-counting API, avoid calling that endpoint per document if doing so adds significant latency or cost; consider a local tokenizer, result caching, or an estimation rule with headroom.
 
-Một `BatchingStrategy` tùy chỉnh cũng có thể áp dụng thêm giới hạn số document mỗi batch, nhóm theo model hoặc xử lý các quy tắc nghiệp vụ riêng. Dù chọn cách nào, cần giữ thứ tự đầu vào và bảo đảm mọi document được trả về đúng một lần.
+A custom `BatchingStrategy` can also enforce a maximum document count per batch, group by model, or handle custom business rules. Whatever approach you choose, preserve input order and guarantee every document is returned exactly once.
 
-## 11. Auto-truncation và trường hợp ngoại lệ
+## 11. Auto-Truncation and Edge Cases
 
-Một số embedding provider hỗ trợ tự cắt nội dung vượt giới hạn, ví dụ `autoTruncate`. Khi bật, provider có thể cắt phần văn bản vượt giới hạn rồi vẫn trả embedding. Trong trường hợp đó, `TokenCountBatchingStrategy` vẫn có thể chặn document trước khi provider nhận request nếu giới hạn của batching strategy thấp hơn độ dài document.
+Some embedding providers support automatically truncating content that exceeds limits, such as `autoTruncate`. When enabled, the provider may cut off excess text and still return an embedding. In that scenario, `TokenCountBatchingStrategy` might still reject the document before the provider receives the request if the batching strategy's limit is lower than the document length.
 
-Tài liệu Spring AI mô tả một cách cấu hình đặc biệt: khi chủ động dùng auto-truncation, đặt `maxInputTokenCount` của batching strategy cao hơn nhiều so với giới hạn model để chiến lược không từ chối document trước, rồi để provider tự cắt. Đây là cấu hình ngoại lệ và chỉ nên dùng khi đã chấp nhận việc nội dung bị mất.
+Spring AI documentation describes a special configuration for this case: when intentionally using auto-truncation, set `TokenCountBatchingStrategy`'s `maxInputTokenCount` much higher than the model limit so the strategy does not reject the document upfront, letting the provider truncate it. This is an exceptional configuration and should only be used when content loss is acceptable.
 
-Ví dụ minh họa của tài liệu Spring AI dùng giới hạn batching 132.900 token cho model Vertex AI có giới hạn thực tế 20.000 token khi `autoTruncate(true)` được bật. Không sao chép các con số này sang provider khác. Cần kiểm tra chính xác giới hạn model và khả năng truncation của adapter đang dùng.
+The Spring AI documentation's illustrative example uses a batching limit of 132,900 tokens for a Vertex AI model with an actual limit of 20,000 tokens when `autoTruncate(true)` is enabled. Do not copy these numbers to other providers. Verify the exact model limits and truncation capabilities of the adapter in use.
 
-Auto-truncation có thể làm mất phần cuối của tài liệu mà không tạo lỗi rõ ràng. Với RAG cần bảo toàn bằng chứng, nên chunk tài liệu trước khi embedding. Nếu vẫn dùng truncation, hãy theo dõi cảnh báo, đánh giá nội dung bị cắt và ghi rõ chính sách trong cấu hình vận hành.
+Auto-truncation can silently drop the end of a document without raising a clear error. For RAG workloads that must preserve evidence, chunk documents before embedding. If truncation is still used, monitor warnings, evaluate truncated content, and document the policy in operational configuration.
 
-## 12. Những điều BatchingStrategy không giải quyết
+## 12. What BatchingStrategy Does Not Solve
 
-`BatchingStrategy` là một thành phần nhỏ trong pipeline. Nó không thay thế các cơ chế sau:
+`BatchingStrategy` is a small component in the pipeline. It does not replace the following mechanisms:
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate Mechanism |
 |---|---|
-| Tài liệu dài vượt giới hạn một input | `TokenTextSplitter` hoặc chunker theo cấu trúc/ngữ nghĩa |
-| Giới hạn số request mỗi phút | Rate limiter hoặc quota controller |
-| Giới hạn số request chạy đồng thời | Concurrency limiter, worker pool hoặc queue |
-| Retry khi timeout hoặc rate limit tạm thời | Retry policy với backoff và jitter |
-| Tránh embedding lại cùng nội dung | Checksum, cache hoặc idempotent ingestion |
-| Cập nhật/xóa vector theo phiên bản tài liệu | Quản lý ID, metadata filter và lifecycle index |
-| Đánh giá chất lượng embedding và retrieval | Bộ dữ liệu truy vấn, Recall@K, Precision@K và kiểm tra citation |
+| Long documents exceeding a single-input limit | `TokenTextSplitter` or a structural/semantic chunker |
+| Limiting requests per minute | Rate limiter or quota controller |
+| Limiting concurrent requests | Concurrency limiter, worker pool, or queue |
+| Retrying on transient timeouts or rate limits | Retry policy with backoff and jitter |
+| Avoiding re-embedding identical content | Checksum, cache, or idempotent ingestion |
+| Updating/deleting vectors by document version | ID management, metadata filters, and index lifecycle |
+| Evaluating embedding and retrieval quality | Query evaluation datasets, Recall@K, Precision@K, and citation checks |
 
-Không nên tăng ngân sách token của batch chỉ để giảm số lần gọi API nếu điều đó vượt giới hạn provider. Batch lớn có thể giảm overhead, nhưng cũng làm tăng kích thước request, thời gian chờ, rủi ro lỗi và số document bị ảnh hưởng khi request thất bại.
+Never inflate a batch's token budget just to cut API call counts if doing so exceeds provider limits. Large batches reduce overhead, but they also increase request size, wait time, error risk, and the number of documents impacted when a request fails.
 
-## 13. Xử lý lỗi và quan sát vận hành
+## 13. Error Handling and Operational Observability
 
-Các lỗi thường gặp:
+Common issues:
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Mitigation |
 |---|---|---|
-| `IllegalArgumentException` khi chia batch | Một document vượt ngân sách token | Kiểm tra token count và chia document trước khi batching |
-| Provider báo request quá lớn | Tokenizer ước lượng không khớp, metadata không được tính hoặc provider có giới hạn khác | Dùng tokenizer phù hợp, giảm ngân sách và xác nhận payload thực tế |
-| HTTP 429 / rate limit | Tốc độ hoặc số request vượt quota | Thêm rate limiter, queue và retry có backoff; giảm concurrency |
-| Timeout ở batch lớn | Request chứa nhiều document hoặc provider phản hồi chậm | Giảm ngân sách, theo dõi latency và điều chỉnh concurrency |
-| Vector bị ghép sai document | Custom strategy đổi thứ tự hoặc loại document | Bảo toàn thứ tự, kiểm tra ID và mapping sau từng batch |
-| Embedding thiếu nội dung metadata | Nội dung đếm token khác nội dung model thực sự nhận | Kiểm tra `ContentFormatter`, `MetadataMode` và hành vi adapter |
-| Một batch thất bại làm ingestion dừng | Không có cơ chế ghi nhận trạng thái theo batch | Lưu batch ID, document ID và trạng thái để có thể tiếp tục an toàn |
+| `IllegalArgumentException` during batching | A single document exceeds the token budget | Check token counts and chunk documents before batching |
+| Provider reports request too large | Tokenizer estimate mismatch, uncounted metadata, or different provider limit | Use a matching tokenizer, lower the budget, and verify actual payload |
+| HTTP 429 / rate limit | Request rate or volume exceeds quota | Add rate limiter, queue, and retry with backoff; reduce concurrency |
+| Timeout on large batches | Request contains too many documents or provider responds slowly | Lower budget, monitor latency, and tune concurrency |
+| Vectors mismatched to documents | Custom strategy altered order or dropped documents | Preserve order; verify IDs and mappings after every batch |
+| Embeddings missing metadata content | Content counted for tokens differs from what the model actually receives | Check `ContentFormatter`, `MetadataMode`, and adapter behavior |
+| One failed batch halts ingestion | No per-batch status tracking mechanism | Persist batch ID, document IDs, and status to resume safely |
 
-Nên ghi nhận các chỉ số sau trong ingestion:
+Track the following metrics during ingestion:
 
-- Số document đầu vào và số document được phân vào batch.
-- Số batch tạo ra và số document trong mỗi batch.
-- Token ước lượng mỗi document và tổng token mỗi batch.
-- Thời gian xử lý, số lần retry, loại lỗi và mã request của provider nếu có.
-- Token usage thực tế do provider trả về, nếu adapter cung cấp.
-- Số document thành công, thất bại và đang chờ xử lý lại.
+- Input document count and count assigned to batches.
+- Number of batches created and document count per batch.
+- Estimated tokens per document and total tokens per batch.
+- Processing duration, retry count, error types, and provider request IDs if available.
+- Actual token usage returned by the provider, if exposed by the adapter.
+- Counts of succeeded, failed, and pending-retry documents.
 
-Không ghi API key hoặc toàn bộ nội dung tài liệu nhạy cảm vào log. Dùng document ID, chunk ID và batch ID để truy vết.
+Never log API keys or full sensitive document contents. Use document IDs, chunk IDs, and batch IDs for tracing.
 
-## 14. Checklist chọn và triển khai batching strategy
+## 14. Checklist for Choosing and Implementing a Batching Strategy
 
-- [ ] Đã xác định model/provider và giới hạn token thực tế.
-- [ ] Đã phân biệt giới hạn token mỗi input, tổng token mỗi request và số input mỗi request.
-- [ ] Đã chọn tokenizer hoặc `TokenCountEstimator` phù hợp.
-- [ ] Đã đặt `maxInputTokenCount` thấp hơn hoặc bằng giới hạn model, có khoảng dự phòng.
-- [ ] Đã kiểm tra nội dung được tính token có khớp với nội dung gửi đến provider hay không.
-- [ ] Đã xác nhận document quá dài được chunk trước khi batching.
-- [ ] Custom strategy giữ nguyên thứ tự và không bỏ/lặp document.
-- [ ] Đã kiểm thử batch bằng dữ liệu có độ dài token khác nhau.
-- [ ] Đã cấu hình riêng nếu nhiều vector store dùng các model có giới hạn khác nhau.
-- [ ] Đã tách batching khỏi rate limit, concurrency và retry policy.
-- [ ] Đã có log/metrics để theo dõi batch size, token, latency, lỗi và token usage.
-- [ ] Đã đánh giá chi phí, throughput và tỷ lệ thất bại trên dữ liệu ingestion thực tế.
+- [ ] Identified the model/provider and actual token limits.
+- [ ] Distinguished per-input token limit, total tokens per request, and inputs per request.
+- [ ] Selected an appropriate tokenizer or `TokenCountEstimator`.
+- [ ] Set `maxInputTokenCount` less than or equal to the model limit, with headroom.
+- [ ] Verified that tokenized content counted matches the content sent to the provider.
+- [ ] Confirmed overly long documents are chunked before batching.
+- [ ] Custom strategies preserve order and neither drop nor duplicate documents.
+- [ ] Tested batching with data of varying token lengths.
+- [ ] Configured separate strategies if multiple vector stores use models with different limits.
+- [ ] Separated batching from rate limits, concurrency, and retry policies.
+- [ ] Added logs/metrics for batch size, tokens, latency, errors, and token usage.
+- [ ] Evaluated cost, throughput, and failure rate on realistic ingestion data.
 
-`BatchingStrategy` cung cấp điểm mở rộng để Spring AI chia danh sách document thành các nhóm phù hợp trước khi gọi embedding model. `TokenCountBatchingStrategy` là lựa chọn mặc định hữu ích khi tokenizer và giới hạn model tương thích với cấu hình của nó. Hãy điều chỉnh ngân sách token theo provider, giữ thứ tự document, xử lý riêng document quá dài và theo dõi giới hạn request/rate/concurrency để ingestion pipeline ổn định.
+`BatchingStrategy` provides an extension point for Spring AI to partition document lists into suitable groups before calling the embedding model. `TokenCountBatchingStrategy` is a useful default when the tokenizer and model limits align with its configuration. Tune the token budget per provider, preserve document order, handle oversized documents separately, and monitor request/rate/concurrency limits to keep the ingestion pipeline stable.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AI — Vector Databases: Batching Strategy](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): cơ chế batching, cấu hình mặc định, tùy chỉnh, auto-truncation và tích hợp với vector store.
-- [Spring AI — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` và `EmbeddingResponse`.
-- [Spring AI — BatchingStrategy API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/BatchingStrategy.html): hợp đồng `batch(List<Document>)` và yêu cầu giữ thứ tự.
-- [Spring AI — TokenCountBatchingStrategy API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/embedding/TokenCountBatchingStrategy.html): constructor, token estimator, giới hạn và tỷ lệ dự phòng.
-- [Spring AI — VectorStore.Builder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.Builder.html): cấu hình `batchingStrategy(...)` khi tự tạo vector store.
-- [Spring AI — Embedding Model implementations](https://docs.spring.io/spring-ai/reference/api/embeddings.html#_available_implementations): các provider có thể dùng với `EmbeddingModel`.
+- [Spring AI — Vector Databases: Batching Strategy](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): batching mechanism, default configuration, customization, auto-truncation, and vector store integration.
+- [Spring AI — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `embed(List<Document>, EmbeddingOptions, BatchingStrategy)`, and `EmbeddingResponse`.
+- [Spring AI — BatchingStrategy API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/BatchingStrategy.html): `batch(List<Document>)` contract and ordering requirements.
+- [Spring AI — TokenCountBatchingStrategy API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/embedding/TokenCountBatchingStrategy.html): constructors, token estimator, limits, and reserve percentage.
+- [Spring AI — VectorStore.Builder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.Builder.html): configuring `batchingStrategy(...)` when manually constructing a vector store.
+- [Spring AI — Embedding Model implementations](https://docs.spring.io/spring-ai/reference/api/embeddings.html#_available_implementations): providers usable with `EmbeddingModel`.

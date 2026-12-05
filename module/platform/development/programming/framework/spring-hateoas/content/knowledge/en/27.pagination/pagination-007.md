@@ -1,104 +1,104 @@
-# Tham số sort trong Spring Data và Spring HATEOAS
+# The sort Parameter in Spring Data and Spring HATEOAS
 
-Phân trang xác định một lát dữ liệu được trả về; tham số **sort** xác định thứ tự các phần tử trong lát dữ liệu đó. Với Spring Data, máy khách gửi sort criteria trong query string, Spring MVC chuyển chúng thành đối tượng `Sort` bên trong `Pageable`, rồi repository áp dụng các tiêu chí này khi truy vấn. Khi kết hợp Spring HATEOAS, `PagedResourcesAssembler` tạo các link điều hướng trang và giữ ngữ cảnh sắp xếp để máy khách tiếp tục duyệt cùng một thứ tự.
+Pagination determines the slice of data returned; the **sort** parameter determines the ordering of elements within that slice. With Spring Data, clients send sort criteria in the query string, Spring MVC turns them into a `Sort` object inside `Pageable`, and the repository applies those criteria when querying. When combined with Spring HATEOAS, `PagedResourcesAssembler` generates page navigation links and preserves the sort context so clients keep traversing in the same order.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?page=0&size=20&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Request này lấy trang đầu gồm tối đa 20 đơn hàng, sắp xếp theo `createdAt` giảm dần; nếu nhiều đơn có cùng thời điểm tạo, `id` tăng dần được dùng làm tiêu chí phụ.
+This request fetches the first page of up to 20 orders, sorted by `createdAt` descending; if multiple orders share the same creation timestamp, `id` ascending acts as the secondary criterion.
 
-## 1. Sort giải quyết vấn đề gì khi phân trang?
+## 1. What Problem Does Sort Solve in Pagination?
 
-Giả sử collection có các đơn hàng:
+Suppose a collection contains these orders:
 
-| ID | Thời điểm tạo |
+| ID | Created At |
 |---:|---|
 | 101 | 10:15 |
 | 102 | 09:20 |
 | 103 | 11:05 |
 | 104 | 10:15 |
 
-Nếu API chỉ dùng `page=0&size=2` mà không xác định thứ tự, database không bảo đảm các phần tử luôn xuất hiện theo cùng một thứ tự. Trang đầu có thể thay đổi giữa các lần truy vấn, đặc biệt khi dữ liệu được thêm hoặc cập nhật.
+If the API only uses `page=0&size=2` without defining an ordering, the database does not guarantee elements always appear in the same order. The first page can change between queries, especially when data is inserted or updated.
 
-Sort làm cho thứ tự trở nên rõ ràng:
+Sort makes the ordering explicit:
 
 ~~~http
 GET /orders?page=0&size=2&sort=createdAt,desc
 ~~~
 
-Kết quả được sắp xếp theo thời điểm tạo giảm dần trước khi chia trang. Tuy nhiên, hai đơn hàng có cùng `createdAt` vẫn có thể đổi chỗ nếu không có tiêu chí phụ.
+Results are sorted by creation time descending before slicing into pages. However, two orders with the same `createdAt` can still swap positions without a secondary criterion.
 
-Vì vậy, với dữ liệu được phân trang, nên xác định thứ tự có tính phân biệt đủ mạnh, thường bằng cách thêm khóa duy nhất như `id`:
+Therefore, for paginated data, you should define a sufficiently discriminating sort order, usually by appending a unique key such as `id`:
 
 ~~~http
 GET /orders?page=0&size=2&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Thứ tự ổn định giúp hạn chế bản ghi bị lặp hoặc bỏ sót do các hàng có cùng giá trị sort. Nó không tạo snapshot nhất quán khi dữ liệu liên tục thay đổi giữa các request; với use case cần duyệt tập dữ liệu biến động lớn, có thể cần keyset/cursor pagination.
+A stable order helps limit duplicate or skipped records caused by rows sharing identical sort values. It does not create a consistent snapshot when data mutates continuously between requests; for use cases traversing highly volatile datasets, keyset/cursor pagination may be needed.
 
-## 2. Cú pháp query parameter sort
+## 2. Syntax of the sort Query Parameter
 
-Spring Data Web mặc định dùng query parameter `sort`. Mỗi giá trị có thể chứa tên thuộc tính và hướng sắp xếp:
+Spring Data Web uses the `sort` query parameter by default. Each value can contain a property name and a sort direction:
 
 ~~~text
 sort=property,direction
 ~~~
 
-Trong đó:
+Where:
 
-- `property` là thuộc tính mà repository có thể sắp xếp.
-- `direction` là `asc` hoặc `desc`.
-- Nếu bỏ direction, hướng mặc định là tăng dần (`ASC`).
+- `property` is a property the repository can sort by.
+- `direction` is `asc` or `desc`.
+- If direction is omitted, the default direction is ascending (`ASC`).
 
-Ví dụ:
+Examples:
 
-| Query parameter | Ý nghĩa |
+| Query parameter | Meaning |
 |---|---|
-| `sort=createdAt` | `createdAt` tăng dần |
-| `sort=createdAt,asc` | `createdAt` tăng dần |
-| `sort=createdAt,desc` | `createdAt` giảm dần |
-| `sort=total,desc` | `total` giảm dần |
-| `sort=status,asc` | `status` tăng dần |
+| `sort=createdAt` | `createdAt` ascending |
+| `sort=createdAt,asc` | `createdAt` ascending |
+| `sort=createdAt,desc` | `createdAt` descending |
+| `sort=total,desc` | `total` descending |
+| `sort=status,asc` | `status` ascending |
 
-Tên thuộc tính thường là property của domain model hoặc property path mà repository hiểu, không nhất thiết là tên trường JSON mà DTO công bố.
+The property name is usually a domain model property or a property path understood by the repository, not necessarily the JSON field name exposed by the DTO.
 
-Ví dụ DTO có trường `created` nhưng entity dùng `createdAt`. Nếu repository nhận `Pageable` trực tiếp, sort key có thể cần là `createdAt`; muốn public API dùng `created`, ứng dụng nên ánh xạ alias đó sang property nội bộ.
+For example, a DTO might have a `created` field while the entity uses `createdAt`. If the repository accepts `Pageable` directly, the sort key may need to be `createdAt`; if the public API should use `created`, the application should map that alias to the internal property.
 
-## 3. Sắp xếp theo nhiều tiêu chí
+## 3. Sorting by Multiple Criteria
 
-Có thể lặp lại query parameter `sort`. Mỗi giá trị tạo một tiêu chí sort riêng, theo đúng thứ tự xuất hiện:
+The `sort` query parameter can be repeated. Each occurrence creates a separate sort criterion in the exact order it appears:
 
 ~~~http
 GET /orders?page=0&size=20&sort=status,asc&sort=createdAt,desc
 ~~~
 
-Thứ tự được áp dụng như sau:
+The ordering is applied as follows:
 
-1. Sắp xếp theo `status` tăng dần.
-2. Nếu nhiều đơn có cùng `status`, sắp xếp tiếp theo `createdAt` giảm dần.
+1. Sort by `status` ascending.
+2. When multiple orders share the same `status`, sort further by `createdAt` descending.
 
-Có thể thêm khóa duy nhất làm tiêu chí cuối:
+You can append a unique key as the final criterion:
 
 ~~~http
 GET /orders?page=0&size=20&sort=status,asc&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Một số client gửi cùng tên query parameter nhiều lần. Vì vậy, khi tự xây request URL, hãy bảo đảm thư viện HTTP giữ được các giá trị `sort` lặp lại, không ghi đè giá trị trước bằng giá trị sau.
+Some clients send the same query parameter name multiple times. Therefore, when constructing request URLs manually, ensure your HTTP library preserves repeated `sort` values instead of overwriting earlier values with later ones.
 
-Không nên gộp nhiều tiêu chí thành một chuỗi tùy ý nếu cú pháp resolver của ứng dụng không hỗ trợ. Cách phổ biến và dễ đọc là một `sort` parameter cho mỗi tiêu chí.
+Do not combine multiple criteria into an arbitrary single string unless your application's resolver syntax supports it. The standard, readable approach is one `sort` parameter per criterion.
 
-## 4. Từ sort parameter đến Sort và Pageable
+## 4. From sort Parameter to Sort and Pageable
 
-Spring Data Web phân tích query parameters rồi cung cấp đối tượng `Pageable` cho controller. `Pageable` chứa:
+Spring Data Web parses query parameters and supplies a `Pageable` object to the controller. `Pageable` contains:
 
-- Số trang hiện tại, bắt đầu từ 0 theo mặc định.
-- Kích thước trang.
-- Đối tượng `Sort` chứa danh sách tiêu chí.
+- The current page number, zero-based by default.
+- The page size.
+- A `Sort` object holding the list of criteria.
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 @GetMapping
@@ -113,7 +113,7 @@ Request:
 GET /orders?page=1&size=10&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Spring chuyển thành một Pageable tương đương về ý nghĩa với:
+Spring converts it into a `Pageable` semantically equivalent to:
 
 ~~~java
 PageRequest.of(
@@ -126,13 +126,13 @@ PageRequest.of(
 );
 ~~~
 
-Controller không cần tự đọc từng tham số `page`, `size` và `sort`. Resolver của Spring Data thực hiện việc phân tích và binding.
+The controller does not need to manually read individual `page`, `size`, and `sort` parameters. Spring Data's resolver handles parsing and binding.
 
-`Pageable` có thể được truyền xuống service và repository. Repository Spring Data hỗ trợ các phương thức nhận `Pageable`, ví dụ `findAll(Pageable pageable)` hoặc query method có thêm tham số `Pageable`.
+`Pageable` can be passed down to services and repositories. Spring Data repositories support methods accepting `Pageable`, such as `findAll(Pageable pageable)` or derived query methods with a `Pageable` parameter.
 
-## 5. Tạo Sort bằng Java
+## 5. Creating Sort in Java
 
-Khi cần tạo thứ tự mặc định hoặc xây dựng truy vấn trong service, có thể dùng `Sort` và `Sort.Order`.
+When defining a default order or building queries in a service, you can use `Sort` and `Sort.Order`.
 
 ~~~java
 Sort sort = Sort.by(
@@ -145,20 +145,20 @@ Pageable pageable = PageRequest.of(0, 20, sort);
 Page<Order> page = orderRepository.findAll(pageable);
 ~~~
 
-`Sort.Order` biểu diễn một tiêu chí sắp xếp. Các factory method thường dùng:
+`Sort.Order` represents a single sort criterion. Common factory methods:
 
 ~~~java
 Sort.Order.asc("name");
 Sort.Order.desc("createdAt");
 ~~~
 
-Có thể tạo `Sort` từ một property và direction:
+You can create a `Sort` from a property and direction:
 
 ~~~java
 Sort sort = Sort.by(Sort.Direction.DESC, "createdAt");
 ~~~
 
-Hoặc kết hợp các tiêu chí:
+Or chain criteria together:
 
 ~~~java
 Sort sort = Sort.by("status")
@@ -166,11 +166,11 @@ Sort sort = Sort.by("status")
     .and(Sort.by("createdAt").descending());
 ~~~
 
-Dùng `Sort.unsorted()` khi truy vấn không yêu cầu thứ tự cụ thể. Với API phân trang công khai, thường nên có thứ tự mặc định rõ ràng để response không phụ thuộc vào thứ tự tự nhiên của database.
+Use `Sort.unsorted()` when a query requires no specific ordering. For public paginated APIs, it is generally best to have an explicit default order so responses do not depend on natural database ordering.
 
-## 6. Default sort bằng @PageableDefault
+## 6. Default Sort with @PageableDefault
 
-Nếu client không gửi `sort`, controller có thể áp dụng thứ tự mặc định bằng `@PageableDefault`.
+If the client omits `sort`, the controller can apply a default ordering with `@PageableDefault`.
 
 ~~~java
 @GetMapping
@@ -185,23 +185,23 @@ public Page<Order> findAll(
 }
 ~~~
 
-Request không có sort:
+A request without sort:
 
 ~~~http
 GET /orders
 ~~~
 
-sẽ dùng page size 20 và sort theo `createdAt` giảm dần.
+will use page size 20 and sort by `createdAt` descending.
 
-Nếu client gửi sort tường minh, các tiêu chí trong request sẽ được dùng thay cho sort mặc định của annotation. Ví dụ:
+If the client sends an explicit sort, the criteria in the request replace the annotation's default sort. For example:
 
 ~~~http
 GET /orders?sort=total,asc
 ~~~
 
-sẽ sắp xếp theo `total` tăng dần, trong khi page size mặc định vẫn là 20.
+will sort by `total` ascending, while the default page size remains 20.
 
-Có thể khai báo nhiều tiêu chí mặc định bằng `@PageableDefault`:
+Multiple default criteria can be declared with `@PageableDefault`:
 
 ~~~java
 @PageableDefault(
@@ -212,11 +212,11 @@ Có thể khai báo nhiều tiêu chí mặc định bằng `@PageableDefault`:
 Pageable pageable
 ~~~
 
-Cách khai báo này áp dụng cùng direction cho các property trong mảng. Nếu cần direction khác nhau cho từng property, hãy tạo `Sort` rõ ràng trong cấu hình mặc định hoặc dùng `@SortDefault` với các order riêng.
+This syntax applies the same direction to every property in the array. If you need different directions per property, construct an explicit `Sort` in default configuration or use `@SortDefault` with separate orders.
 
-## 7. Dùng @SortDefault cho nhiều hướng khác nhau
+## 7. Using @SortDefault for Multiple Directions
 
-`@SortDefault` cho phép mô tả default sort riêng cho từng property. Khi cần nhiều order với direction khác nhau, có thể kết hợp `@SortDefault.SortDefaults`.
+`@SortDefault` lets you specify a separate default sort for each property. When multiple orders with different directions are needed, combine them with `@SortDefault.SortDefaults`.
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -240,15 +240,15 @@ public Page<Order> findAll(
 }
 ~~~
 
-Khi client không truyền `sort`, thứ tự mặc định là `createdAt DESC`, sau đó `id ASC`. Nếu client gửi sort parameter, resolver dùng tiêu chí do client yêu cầu theo quy tắc của Pageable argument resolver.
+When the client omits `sort`, the default order is `createdAt DESC`, followed by `id ASC`. If the client sends a sort parameter, the resolver uses the client-requested criteria according to the Pageable argument resolver rules.
 
-Chọn `@PageableDefault` cho trường hợp đơn giản. Dùng `@SortDefault` khi cần nhiều tiêu chí mặc định với hướng khác nhau hoặc muốn tách cấu hình sort khỏi page size.
+Choose `@PageableDefault` for simple cases. Use `@SortDefault` when you need multiple default criteria with different directions or want to separate sort configuration from page size.
 
-## 8. Thuộc tính nào có thể sort?
+## 8. Which Properties Can Be Sorted?
 
-Sort property phải tương ứng với thuộc tính mà tầng truy vấn có thể xử lý. Với Spring Data JPA, các property path hợp lệ có thể bao gồm thuộc tính của entity và một số đường dẫn qua quan hệ, tùy query được tạo.
+A sort property must correspond to a property the query layer can handle. With Spring Data JPA, valid property paths can include entity properties and certain relationship paths, depending on the generated query.
 
-Ví dụ:
+Examples:
 
 ~~~http
 GET /orders?sort=createdAt,desc
@@ -256,25 +256,25 @@ GET /orders?sort=customer.name,asc
 GET /orders?sort=totalAmount,desc
 ~~~
 
-Sort theo `customer.name` có thể khiến truy vấn cần join tới customer. Điều đó ảnh hưởng hiệu năng và có thể không phù hợp với mọi query hoặc projection.
+Sorting by `customer.name` may require the query to join to the customer table. That impacts performance and may not work with every query or projection.
 
-Cần phân biệt ba tên:
+Distinguish three names:
 
-| Tầng | Ví dụ |
+| Layer | Example |
 |---|---|
 | JSON field | `created` |
 | Domain/entity property | `createdAt` |
 | Database column | `created_at` |
 
-Spring Data thường nhận property của domain/entity, không phải tên cột database. Không nên đưa tên cột SQL trực tiếp vào sort parameter trừ khi repository được thiết kế rõ ràng để nhận alias đó.
+Spring Data normally accepts domain/entity properties, not database column names. Do not pass SQL column names directly in the sort parameter unless the repository is explicitly designed to accept that alias.
 
-Với projection hoặc custom query, khả năng sort còn phụ thuộc query definition. Hãy kiểm thử truy vấn thực tế thay vì giả định mọi property đều có thể sort.
+With projections or custom queries, sortability also depends on the query definition. Test actual queries rather than assuming every property is sortable.
 
-## 9. Giới hạn sort key được phép từ client
+## 9. Restricting Allowed Sort Keys from Clients
 
-Không nên cho client tùy ý yêu cầu sắp xếp theo mọi thuộc tính nội bộ. Một sort key có thể gây join tốn kém, làm lộ cấu trúc domain hoặc tạo thứ tự không phù hợp với contract công khai.
+Do not allow clients to arbitrarily request sorting by every internal property. A sort key could trigger expensive joins, leak domain structure, or produce ordering inconsistent with the public contract.
 
-Hãy định nghĩa allow-list cho các sort key mà API hỗ trợ:
+Define an allow-list for the sort keys supported by the API:
 
 ~~~java
 private static final Set<String> ALLOWED_SORTS = Set.of(
@@ -296,7 +296,7 @@ private void validateSort(Pageable pageable) {
 }
 ~~~
 
-Sau đó kiểm tra trước khi gọi repository:
+Then validate before calling the repository:
 
 ~~~java
 @GetMapping
@@ -306,13 +306,13 @@ public Page<Order> findAll(Pageable pageable) {
 }
 ~~~
 
-Allow-list tạo ra contract rõ ràng: máy khách chỉ sort theo những field API công bố. Khi cần tên công khai khác với tên entity, có thể ánh xạ alias sang property nội bộ trong service trước khi truy vấn.
+An allow-list creates an explicit contract: clients can only sort by fields published by the API. When the public name needs to differ from the entity property name, map the alias to the internal property in the service before querying.
 
-Không nên dùng `JpaSort.unsafe(...)` với giá trị lấy trực tiếp từ query parameter. API unsafe dành cho biểu thức sort được kiểm soát trong code, không phải để chuyển chuỗi tùy ý từ client thành SQL fragment.
+Do not use `JpaSort.unsafe(...)` with values taken directly from query parameters. The unsafe API is meant for controlled sort expressions in code, not for turning arbitrary client strings into SQL fragments.
 
-## 10. Sort theo chữ hoa/chữ thường và giá trị null
+## 10. Case Sensitivity and Null Handling in Sort
 
-`Sort.Order` cung cấp một số tùy chọn bổ sung:
+`Sort.Order` provides several additional options:
 
 ~~~java
 Sort.Order nameOrder = Sort.Order.asc("name")
@@ -322,11 +322,11 @@ Sort.Order newestFirst = Sort.Order.desc("createdAt")
     .nullsLast();
 ~~~
 
-- `ignoreCase()` yêu cầu sắp xếp chuỗi không phân biệt chữ hoa/chữ thường nếu datastore/query hỗ trợ.
-- `nullsFirst()` hoặc `nullsLast()` yêu cầu vị trí của giá trị null.
-- `nullsNative()` để datastore quyết định cách xử lý null theo mặc định.
+- `ignoreCase()` requests case-insensitive string sorting if supported by the datastore/query.
+- `nullsFirst()` or `nullsLast()` specifies the placement of null values.
+- `nullsNative()` lets the datastore decide null handling by default.
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~java
 Sort sort = Sort.by(
@@ -336,11 +336,11 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Không phải database hoặc query engine nào cũng xử lý mọi tùy chọn giống nhau. Với JPA, khả năng thực tế còn phụ thuộc provider và dialect. Nếu thứ tự null là một phần quan trọng của API, hãy kiểm thử trên database mà ứng dụng sử dụng trong production.
+Not every database or query engine handles all options identically. With JPA, actual support also depends on the provider and dialect. If null ordering is an important part of the API, test against the database used in production.
 
-## 11. Kết hợp sort với filter và pagination
+## 11. Combining Sort with Filters and Pagination
 
-Một endpoint thường nhận filter, sort và pagination cùng lúc:
+An endpoint frequently accepts filters, sorting, and pagination together:
 
 ~~~http
 GET /orders?status=PAID&from=2026-01-01&page=0&size=20&sort=createdAt,desc&sort=id,asc
@@ -361,15 +361,15 @@ public Page<Order> search(
 }
 ~~~
 
-Repository hoặc service chịu trách nhiệm áp dụng filter và Pageable trong cùng truy vấn. Sort chỉ quyết định thứ tự của tập kết quả sau khi điều kiện filter được áp dụng.
+The repository or service is responsible for applying filters and `Pageable` within the same query. Sorting only determines the order of the result set after filter conditions are applied.
 
-Không nên tải toàn bộ dữ liệu về Java rồi mới lọc và sort nếu repository có thể thực hiện các thao tác đó ở database. Cách làm ở database thường tiết kiệm bộ nhớ và chỉ lấy các hàng cần cho trang hiện tại.
+Do not load all data into Java and then filter and sort in memory if the repository can perform those operations in the database. Database-level execution generally saves memory and fetches only the rows needed for the current page.
 
-## 12. Sort và link phân trang trong Spring HATEOAS
+## 12. Sort and Pagination Links in Spring HATEOAS
 
-Khi controller trả `PagedModel`, `PagedResourcesAssembler` có thể tạo link `self`, `first`, `prev`, `next` và `last` dựa trên request hiện tại và metadata của `Page`.
+When a controller returns `PagedModel`, `PagedResourcesAssembler` can generate `self`, `first`, `prev`, `next`, and `last` links based on the current request and `Page` metadata.
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping
@@ -396,7 +396,7 @@ Request:
 GET /orders?status=PAID&page=0&size=20&sort=createdAt,desc&sort=id,asc
 ~~~
 
-Link `next` được tạo có thể giữ các tham số truy vấn cần thiết:
+The generated `next` link can preserve the necessary query parameters:
 
 ~~~json
 {
@@ -411,13 +411,13 @@ Link `next` được tạo có thể giữ các tham số truy vấn cần thi�
 }
 ~~~
 
-Ví dụ chỉ minh họa các link chính. URI thực tế phụ thuộc request mapping, cấu hình resolver, context path và cách link cơ sở được tạo.
+This example illustrates only the primary links. Actual URIs depend on request mapping, resolver configuration, context path, and how the base link is constructed.
 
-Máy khách nên theo link `next` mà server trả về thay vì tự tăng page và ghép lại query string. Như vậy, client giữ nguyên sort và filter mà server đã công bố.
+Clients should follow the `next` link returned by the server instead of incrementing `page` and reassembling the query string themselves. That way, clients preserve the sort order and filters published by the server.
 
-## 13. Khi tạo custom base link cho PagedResourcesAssembler
+## 13. Passing a Custom Base Link to PagedResourcesAssembler
 
-Trong trường hợp cần truyền base link tùy chỉnh vào `toModel`, phải bảo đảm link đó giữ các tham số có ảnh hưởng tới tập kết quả, gồm filter và sort.
+When you need to pass a custom base link into `toModel`, ensure that link retains all parameters affecting the result set, including filters and sorting.
 
 ~~~java
 Link baseLink = linkTo(
@@ -431,35 +431,35 @@ Link baseLink = linkTo(
 return pagedAssembler.toModel(page, orderModelAssembler, baseLink);
 ~~~
 
-Đây là ví dụ khái quát; chữ ký `search` và thứ tự tham số trong `methodOn` phải khớp controller thực tế. Nếu custom base link bỏ `sort` hoặc filter, các link điều hướng có thể không còn đại diện cho cùng tập kết quả.
+This is a conceptual example; the `search` signature and parameter order inside `methodOn` must match the actual controller. If the custom base link drops `sort` or filters, navigation links may no longer represent the same result set.
 
-Khi không có yêu cầu đặc biệt, để `PagedResourcesAssembler` sử dụng request hiện tại thường đơn giản và ít lỗi hơn.
+When there are no special requirements, letting `PagedResourcesAssembler` use the current request is simpler and less error-prone.
 
-## 14. Sort ổn định và vấn đề dữ liệu thay đổi
+## 14. Stable Sorting and Changing Data
 
-Một thứ tự sort không có khóa phân biệt có thể gây kết quả không ổn định. Ví dụ nhiều đơn hàng cùng `createdAt`:
+A sort order without a discriminating key can produce unstable results. For example, multiple orders sharing the same `createdAt`:
 
 ~~~http
 GET /orders?page=0&size=2&sort=createdAt,desc
 ~~~
 
-Nếu bản ghi ở ranh giới trang có cùng giá trị sort, database không bắt buộc phải giữ thứ tự giữa chúng. Thêm `id` làm tie-breaker:
+If records at a page boundary have the same sort value, the database is not required to keep a fixed order between them. Adding `id` as a tie-breaker:
 
 ~~~http
 GET /orders?page=0&size=2&sort=createdAt,desc&sort=id,asc
 ~~~
 
-giúp xác định thứ tự duy nhất hơn.
+makes the ordering more deterministic.
 
-Tuy nhiên, offset pagination vẫn có thể dịch chuyển khi có dữ liệu mới được chèn hoặc bản ghi hiện tại bị cập nhật giữa hai request. Ví dụ client tải trang 0, sau đó có đơn hàng mới được chèn ở đầu danh sách; khi client tải trang 1, một đơn hàng có thể xuất hiện lặp lại hoặc bị bỏ qua.
+However, offset pagination can still shift when new data is inserted or existing records are updated between two requests. For example, a client loads page 0, and then a new order is inserted at the top of the list; when the client loads page 1, an order may appear twice or be skipped.
 
-Với tập dữ liệu lớn hoặc cập nhật liên tục, cân nhắc keyset pagination/cursor pagination. Cursor thường dựa trên giá trị sort cuối cùng đã đọc, ví dụ `(createdAt, id)`, để truy vấn phần tiếp theo sau vị trí đó. Cách này cần contract riêng và không đồng nghĩa với việc chỉ thêm `sort` vào Pageable.
+For large or continuously updated datasets, consider keyset/cursor pagination. Cursors typically rely on the last read sort values, such as `(createdAt, id)`, to query the next slice after that position. This requires its own contract and is not equivalent to simply adding `sort` to `Pageable`.
 
-## 15. Giới hạn với native query và custom repository
+## 15. Limitations with Native Queries and Custom Repositories
 
-Spring Data có thể áp dụng sort động thuận tiện cho query method và JPQL trong nhiều trường hợp. Với native SQL hoặc custom repository, việc thêm `ORDER BY` không phải lúc nào cũng tự động được hỗ trợ theo cùng cách.
+Spring Data can apply dynamic sorting conveniently to derived query methods and JPQL in many cases. With native SQL or custom repositories, appending `ORDER BY` is not always automatically supported in the same way.
 
-Ví dụ native query đã chứa thứ tự cố định:
+For example, a native query with a fixed order:
 
 ~~~sql
 SELECT *
@@ -468,35 +468,35 @@ WHERE status = :status
 ORDER BY created_at DESC
 ~~~
 
-Nếu API nhận thêm `sort=totalAmount,asc`, query có thể không áp dụng sort đó như mong muốn. Cách xử lý phụ thuộc repository implementation và phiên bản Spring Data.
+If the API also accepts `sort=totalAmount,asc`, the query may not apply that sort as expected. Behavior depends on the repository implementation and Spring Data version.
 
-Hãy chọn một trong các hướng:
+Choose one of these approaches:
 
-- Dùng query method hoặc JPQL hỗ trợ Pageable/Sort.
-- Xây query động bằng các sort key đã allow-list.
-- Dùng custom repository để ánh xạ sort key sang biểu thức query đã kiểm soát.
-- Từ chối sort parameter không được hỗ trợ thay vì âm thầm bỏ qua.
+- Use derived query methods or JPQL that support `Pageable`/`Sort`.
+- Build dynamic queries using allow-listed sort keys.
+- Use a custom repository to map sort keys to controlled query expressions.
+- Reject unsupported sort parameters rather than silently ignoring them.
 
-Không nối trực tiếp giá trị query parameter vào chuỗi SQL `ORDER BY`.
+Never concatenate query parameter values directly into an SQL `ORDER BY` string.
 
-## 16. Đổi tên tham số sort và resolver
+## 16. Renaming the sort Parameter and Resolver Configuration
 
-Mặc định Spring Data Web dùng `sort` làm tên query parameter. Ứng dụng có thể cấu hình resolver nếu contract yêu cầu tên khác, chẳng hạn `orderBy`.
+By default, Spring Data Web uses `sort` as the query parameter name. The application can configure the resolver if the contract requires another name, such as `orderBy`.
 
-Khi tùy chỉnh resolver, cần bảo đảm mọi endpoint phân trang dùng cùng quy ước và các link do Spring HATEOAS tạo ra phản ánh đúng tên parameter. Nếu client gửi `orderBy` nhưng page links lại phát ra `sort`, contract sẽ khó sử dụng.
+When customizing the resolver, ensure every paginated endpoint uses the same convention and links generated by Spring HATEOAS reflect the configured parameter name. If the client sends `orderBy` while page links emit `sort`, the contract becomes hard to use.
 
-Việc đổi tên tham số cần được kiểm thử ở hai chiều:
+Renaming the parameter should be tested in both directions:
 
-1. Resolver đọc đúng query parameter do client gửi.
-2. Link `self`, `next`, `prev` được tạo ra chứa đúng query parameter đã cấu hình.
+1. The resolver reads the query parameter sent by the client accurately.
+2. Generated `self`, `next`, and `prev` links include the configured query parameter.
 
-Nếu không có yêu cầu tương thích cụ thể, giữ tên mặc định `sort` giúp API phù hợp với quy ước Spring Data Web.
+Without a specific compatibility requirement, keeping the default name `sort` keeps the API aligned with Spring Data Web conventions.
 
-## 17. Kiểm thử sort và page links bằng MockMvc
+## 17. Testing sort and Page Links with MockMvc
 
-Kiểm thử nên xác nhận dữ liệu được trả theo thứ tự, query được truyền xuống repository và các link điều hướng giữ sort parameter.
+Tests should verify that data is returned in order, the query is passed down to the repository, and navigation links preserve the sort parameters.
 
-Ví dụ kiểm tra response HAL:
+Example checking the HAL response:
 
 ~~~java
 mockMvc.perform(
@@ -522,7 +522,7 @@ mockMvc.perform(
     ));
 ~~~
 
-Ngoài kiểm tra JSON, có thể verify service/repository nhận `Pageable` với đúng `Sort.Order`:
+Besides checking JSON, you can verify that the service/repository receives `Pageable` with the expected `Sort.Order` instances:
 
 ~~~java
 ArgumentCaptor<Pageable> pageableCaptor =
@@ -542,53 +542,53 @@ assertThat(pageable.getSort().getOrderFor("id").getDirection())
     .isEqualTo(Sort.Direction.ASC);
 ~~~
 
-Nên có thêm các trường hợp:
+You should also include test cases for:
 
-- Không truyền sort thì dùng default sort.
-- Truyền một sort key và direction.
-- Truyền nhiều sort parameter để xác nhận thứ tự ưu tiên.
-- Truyền direction không hợp lệ.
-- Truyền property không nằm trong allow-list.
-- Sort theo nested property nếu API công bố hỗ trợ.
-- Link next/prev giữ sort và filter.
-- Trang đầu không có `prev`; trang cuối không có `next`.
-- Custom base link không làm mất sort criteria.
+- Omitting `sort` applies the default sort.
+- Passing a single sort key and direction.
+- Passing multiple `sort` parameters verifies precedence order.
+- Passing an invalid direction.
+- Passing a property not in the allow-list.
+- Sorting by a nested property if the API claims to support it.
+- `next`/`prev` links preserve sorting and filters.
+- First page has no `prev`; last page has no `next`.
+- Custom base link does not drop sort criteria.
 
-## 18. Lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không khai báo sort khi phân trang | Thứ tự có thể không ổn định | Dùng default sort rõ ràng |
-| Gửi tên JSON field thay cho entity property | Repository không tìm thấy property | Ánh xạ public sort key sang domain property |
-| Gộp nhiều sort criteria sai cú pháp | Resolver không phân tích đúng thứ tự | Lặp query parameter `sort` |
-| Không có tie-breaker | Các bản ghi bằng giá trị sort có thể đổi chỗ | Thêm khóa duy nhất như `id` |
-| Cho phép mọi property nội bộ | Query nặng hoặc contract bị lộ cấu trúc | Dùng allow-list |
-| Dùng `JpaSort.unsafe` với input client | Rủi ro query injection | Chỉ dùng biểu thức được kiểm soát trong code |
-| Tự ghép link next | Có thể mất filter hoặc sort | Theo link từ PagedResourcesAssembler |
-| Custom base link thiếu sort | Trang kế tiếp đổi thứ tự | Giữ toàn bộ query context |
-| Native query bỏ qua sort động | Kết quả không theo yêu cầu client | Ánh xạ sort vào query có kiểm soát hoặc từ chối |
-| Nghĩ sort ổn định bảo đảm snapshot | Dữ liệu mới vẫn làm offset page dịch chuyển | Cân nhắc cursor/keyset pagination |
+| Omitting sort when paginating | Ordering can be unstable | Define an explicit default sort |
+| Sending JSON field name instead of entity property | Repository cannot find the property | Map public sort keys to domain properties |
+| Combining multiple sort criteria with wrong syntax | Resolver fails to parse ordering properly | Repeat the `sort` query parameter |
+| Missing a tie-breaker | Records with equal sort values can swap places | Add a unique key such as `id` |
+| Allowing every internal property | Expensive queries or leaked domain structure | Use an allow-list |
+| Using `JpaSort.unsafe` with client input | Query injection risk | Only use controlled expressions in code |
+| Manually assembling next links | May drop filters or sorting | Follow links from `PagedResourcesAssembler` |
+| Custom base link missing sort | Next page changes ordering | Preserve the entire query context |
+| Native query ignoring dynamic sort | Results do not match client request | Map sort to controlled queries or reject |
+| Thinking stable sort guarantees a snapshot | New data still shifts offset pages | Consider cursor/keyset pagination |
 
-## 19. Quy trình thiết kế sort cho API phân trang
+## 19. Workflow for Designing sort in a Paginated API
 
-Khi công bố tham số sort trong Spring Data và Spring HATEOAS, hãy thực hiện theo trình tự:
+When exposing the `sort` parameter in Spring Data and Spring HATEOAS, follow these steps:
 
-1. Chọn các sort key công khai mà API muốn hỗ trợ.
-2. Xác định ánh xạ từ sort key sang property của domain/query.
-3. Chọn default sort và thêm tie-breaker duy nhất khi phù hợp.
-4. Nhận `Pageable` trong controller thay vì tự parse query string.
-5. Validate sort property và direction trước khi truy vấn.
-6. Truyền `Pageable` xuống service/repository để database thực hiện sort và pagination.
-7. Dùng `PagedResourcesAssembler` tạo `PagedModel` và page links.
-8. Bảo đảm link điều hướng giữ sort, filter và page size.
-9. Kiểm thử thứ tự dữ liệu, sort mặc định, sort nhiều tiêu chí và page links.
-10. Cân nhắc keyset/cursor pagination nếu dữ liệu thay đổi liên tục hoặc offset pagination không còn phù hợp.
+1. Select the public sort keys the API intends to support.
+2. Define the mapping from sort keys to domain/query properties.
+3. Choose a default sort and add a unique tie-breaker when appropriate.
+4. Accept `Pageable` in the controller rather than manually parsing query strings.
+5. Validate sort properties and directions before querying.
+6. Pass `Pageable` down to the service/repository so the database performs sorting and pagination.
+7. Use `PagedResourcesAssembler` to generate `PagedModel` and page links.
+8. Ensure navigation links preserve sorting, filters, and page size.
+9. Test data ordering, default sorting, multi-criteria sorting, and page links.
+10. Consider keyset/cursor pagination if data changes continuously or offset pagination no longer fits.
 
-Tham số `sort` cho phép máy khách kiểm soát thứ tự dữ liệu mà API trả về. Spring Data chuyển query parameter thành `Sort` bên trong `Pageable`, còn Spring HATEOAS có thể duy trì ngữ cảnh sort trong các link phân trang. Khi giới hạn sort key, dùng thứ tự mặc định ổn định và kiểm thử các page links, API sẽ dễ dự đoán và an toàn hơn khi dữ liệu tăng lên.
+The `sort` parameter lets clients control the order of data returned by the API. Spring Data converts query parameters into `Sort` inside `Pageable`, while Spring HATEOAS can maintain sort context across pagination links. By restricting sort keys, choosing a stable default order, and testing page links, your API remains predictable and safe as data grows.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Commons — Web support và Pageable](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
-- [Spring Data Commons — Sort và Pageable API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.html)
+- [Spring Data Commons — Web support and Pageable](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+- [Spring Data Commons — Sort and Pageable API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.html)
 - [Spring Data Web — PageableDefault API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableDefault.html)
 - [Spring HATEOAS Reference — Paging](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.paging)

@@ -1,106 +1,106 @@
-# Phân biệt tài liệu, API hiện hành và API của phiên bản đang dùng
+# Distinguishing Documentation, the Current API, and the API of Your Active Version
 
-## 1. Vì sao một ví dụ đúng vẫn có thể không dùng được?
+## 1. Why Might a Valid Example Still Fail to Work?
 
-Bạn tìm thấy một ví dụ Spring Data, chép đúng import và chữ ký phương thức, nhưng IDE vẫn báo không tồn tại lớp hoặc phương thức. Trong một tình huống khác, code biên dịch thành công nhưng ứng dụng gặp lỗi khi chạy.
+You find a Spring Data example, copy the exact imports and method signatures, yet the IDE reports that a class or method does not exist. In another situation, the code compiles cleanly yet the application fails at runtime.
 
-Nguyên nhân có thể nằm ở việc đang đối chiếu những phiên bản khác nhau:
+The cause may lie in comparing different versions:
 
-- Tài liệu được viết cho một phiên bản hoặc một dòng phát hành nhất định.
-- Trang được gắn nhãn `current` hay `latest` có thể trỏ tới phiên bản khác với dự án.
-- Dependency thực tế được chọn khi build có thể khác version ghi ở một nơi trong cấu hình.
-- Thư viện xuất hiện khi chạy có thể khác thư viện mà IDE hoặc compiler đã sử dụng.
+- Documentation is written for a specific version or release line.
+- Pages labeled `current` or `latest` may point to a version different from your project's.
+- The dependency actually selected at build time may differ from a version written elsewhere in configuration.
+- The library present at runtime may differ from the library seen by the IDE or compiler.
 
-Với **SPRING_DATA_COMMONS**, sự khác biệt này ảnh hưởng trực tiếp đến repository, CRUD, phân trang, sắp xếp, projection, Query by Example, metadata và auditing. Cùng một tên abstraction không có nghĩa hợp đồng và cách sử dụng của nó bất biến qua mọi dòng phiên bản.
+With **SPRING_DATA_COMMONS**, this divergence directly affects repositories, CRUD, pagination, sorting, projections, Query by Example, metadata, and auditing. Sharing the same abstraction name does not mean its contract and usage remain immutable across every release line.
 
-Mục tiêu của bài là hình thành một quy trình đối chiếu: xác định thư viện thực tế, chọn tài liệu tương ứng, kiểm tra hợp đồng API, rồi xác minh khả năng của store module.
+The goal of this lesson is to build a cross-checking workflow: identify the actual library, pick the corresponding documentation, verify the API contract, and then verify store module capabilities.
 
-## 2. Phân biệt ba đối tượng thường bị gọi chung là “API”
+## 2. Distinguishing Three Things Often Collectively Called "the API"
 
-### 2.1. Tài liệu là phần mô tả có phạm vi phiên bản
+### 2.1. Documentation Is a Version-Scoped Description
 
-“Tài liệu Spring Data” có thể chỉ nhiều loại nội dung:
+"Spring Data documentation" can refer to several kinds of content:
 
-| Loại tài liệu | Câu hỏi nó thường trả lời tốt |
+| Documentation type | Questions it usually answers well |
 | --- | --- |
-| Reference documentation | Tính năng hoạt động theo mô hình nào, cấu hình và giới hạn ra sao? |
-| API documentation, thường là Javadoc | Kiểu, phương thức, generic, tham số và hợp đồng cụ thể là gì? |
-| Release notes | Phiên bản bổ sung, thay đổi hoặc sửa điều gì? |
-| Migration guide | Cần điều chỉnh những gì khi chuyển từ dòng cũ sang dòng mới? |
-| Source code và source JAR | Implementation của đúng bản thư viện thực hiện như thế nào? |
-| Bài hướng dẫn hoặc ví dụ | Làm một tình huống cụ thể bằng tập dependency mà ví dụ lựa chọn |
+| Reference documentation | Under what model does a feature work, and what are its configuration and limits? |
+| API documentation, usually Javadoc | What are the exact types, methods, generics, parameters, and contracts? |
+| Release notes | What did a version add, change, or fix? |
+| Migration guide | What adjustments are needed when moving from an older line to a newer line? |
+| Source code and source JARs | How is that exact library version implemented internally? |
+| Tutorials or examples | Completing a specific scenario with the dependency set chosen by the example |
 
-Không có loại nào thay thế hoàn toàn các loại còn lại. Một reference guide có thể chủ ý bỏ qua import và chi tiết generic; Javadoc có thể không trình bày toàn bộ cấu hình store; source code của một nhánh phát triển có thể chưa tương ứng với artifact đã phát hành.
+None of these replaces the others completely. A reference guide may intentionally omit imports and generic details; Javadoc may not present full store configuration; source code on a development branch may not yet match a released artifact.
 
-Trước khi làm theo một trang, cần biết ít nhất **module** và **version** mà trang đó mô tả.
+Before following a page, know at least the **module** and **version** that the page describes.
 
-### 2.2. API hiện hành là một mốc tham chiếu có thể dịch chuyển
+### 2.2. The "Current API" Is a Moving Reference Point
 
-Trong hội thoại, “API hiện hành” thường chỉ API của phiên bản đang được công bố hoặc được trang tài liệu mặc định chọn. Nó không tự mang nghĩa “API mà dự án của bạn đang sử dụng”.
+In conversation, "the current API" usually refers to the API of the latest released version or whichever version the documentation site selects by default. It does not automatically mean "the API your project is currently using."
 
-Các nhãn `current`, `latest`, `stable` hoặc `snapshot` cần được đọc cùng thông tin phiên bản cụ thể:
+Labels such as `current`, `latest`, `stable`, or `snapshot` must be read alongside concrete version information:
 
-- `current` và `latest` là nhãn có thể đổi đích theo thời gian.
-- `stable` cho biết trạng thái phát hành theo cách tổ chức của nguồn tài liệu; vẫn cần xem số phiên bản.
-- `snapshot` mô tả bản phát triển, có thể thay đổi trước khi phát hành.
-- Một số phiên bản cụ thể vẫn có thể là trang cập nhật theo cả dòng bảo trì, thay vì cố định từng bản vá.
+- `current` and `latest` are labels whose targets can shift over time.
+- `stable` indicates release status per the documentation host's organization; you still must check the version number.
+- `snapshot` describes a development build, subject to change before release.
+- Some versioned pages may still update across an entire maintenance line rather than staying fixed to a single patch release.
 
-Lưu một liên kết có chữ “current” chưa đủ để tái hiện chính xác kiến thức tại thời điểm đã đọc.
+Bookmarking a link containing the word "current" is not enough to reproduce the exact knowledge seen at the time of reading.
 
-Bài này không cần chốt một con số là “mới nhất”. Các mốc phiên bản nêu trong ví dụ là mốc lịch sử để minh họa cách đọc thay đổi API.
+This lesson does not need to pin a single number as "latest." Version milestones cited in examples serve as historical benchmarks to illustrate how to read API changes.
 
-### 2.3. API của phiên bản đang dùng là hợp đồng từ dependency thực tế
+### 2.3. The API of Your Active Version Is the Contract from Actual Dependencies
 
-Đối với việc biên dịch, API có thể sử dụng được xác định bởi các artifact trên compile classpath hoặc module path của dự án.
+For compilation, the usable API is defined by the artifacts on the project's compile classpath or module path.
 
-Đối với việc thực thi, các kiểu và phương thức được nạp phải tương thích với thư viện trên runtime classpath hoặc module path.
+For execution, loaded types and methods must be compatible with the libraries on the runtime classpath or module path.
 
-Vì vậy, có hai câu hỏi tách biệt:
+Thus, there are two separate questions:
 
-1. Compiler nhìn thấy phiên bản nào?
-2. Tiến trình chạy ứng dụng thực sự nạp phiên bản nào?
+1. Which version does the compiler see?
+2. Which version does the running application process actually load?
 
-Trong một build được quản lý nhất quán, hai phần này thường tương thích. Nhưng cấu hình đóng gói, môi trường triển khai, dependency exclusion hoặc việc đưa JAR thủ công có thể làm chúng lệch nhau.
+In a consistently managed build, these two are usually compatible. However, packaging configuration, deployment environments, dependency exclusions, or manual JAR placement can cause them to diverge.
 
-Tài liệu không thay đổi bytecode mà ứng dụng đang có. Việc một phương thức xuất hiện trên trang mới không làm nó xuất hiện trong một JAR cũ.
+Documentation does not change the bytecode your application holds. A method appearing on a newer docs page does not put it inside an older JAR.
 
-## 3. Xác định đúng phạm vi trước khi tra cứu
+## 3. Establish the Right Scope Before Looking Anything Up
 
-### 3.1. Tên hệ sinh thái chưa đủ để định danh API
+### 3.1. An Ecosystem Name Is Not Enough to Identify an API
 
-Một ứng dụng có thể đồng thời sử dụng:
+An application may simultaneously use:
 
-| Thành phần | Ví dụ định danh | Vai trò trong việc đối chiếu |
+| Component | Example identifier | Role in cross-checking |
 | --- | --- | --- |
-| Spring Boot | Parent hoặc BOM của Boot | Có thể quản lý tập phiên bản dependency |
-| Spring Data BOM | `org.springframework.data:spring-data-bom` | Quản lý các phiên bản module Spring Data |
-| Spring Data Commons | `org.springframework.data:spring-data-commons` | Hợp đồng và hạ tầng dùng chung |
-| Store module | `spring-data-jpa`, `spring-data-mongodb` | API và khả năng thực thi dành cho store |
-| Spring Framework | Các artifact `spring-*` tương ứng | Hạ tầng mà các thành phần dựa vào |
-| Java | JDK dùng để biên dịch và môi trường chạy | API ngôn ngữ, thư viện chuẩn và yêu cầu nền tảng |
+| Spring Boot | Boot parent or BOM | May manage the dependency version set |
+| Spring Data BOM | `org.springframework.data:spring-data-bom` | Manages Spring Data module versions |
+| Spring Data Commons | `org.springframework.data:spring-data-commons` | Shared contracts and infrastructure |
+| Store module | `spring-data-jpa`, `spring-data-mongodb` | Store-specific APIs and execution capabilities |
+| Spring Framework | Corresponding `spring-*` artifacts | Underlying infrastructure relied upon by components |
+| Java | Compilation JDK and runtime environment | Language APIs, standard library, and platform requirements |
 
-Không suy số phiên bản Commons trực tiếp từ số phiên bản Boot. Cũng không mặc định số phiên bản của BOM chính là số phiên bản mọi artifact được BOM quản lý.
+Do not infer the Commons version number directly from the Boot version number. Nor assume the BOM's version number equals the version number of every artifact managed by that BOM.
 
-Dependency management giúp phối hợp một tập phiên bản; nó không khiến tất cả thư viện có cùng số version.
+Dependency management coordinates a version set; it does not make every library share the same version number.
 
-### 3.2. Package cho biết nên bắt đầu ở đâu
+### 3.2. Packages Tell You Where to Look First
 
-| Kiểu hoặc API | Nguồn cần xem trước |
+| Type or API | Source to check first |
 | --- | --- |
 | `CrudRepository`, `Pageable`, `ExampleMatcher` | Spring Data Commons |
 | `JpaRepository`, `JpaSpecificationExecutor` | Spring Data JPA |
 | `MongoRepository`, `MongoTemplate` | Spring Data MongoDB |
-| `EntityManager`, `@Entity` | API Jakarta Persistence hoặc API tương ứng với dòng đang dùng |
-| `@Transactional` của Spring | Spring Framework |
-| `Optional`, `UUID`, `BigDecimal` | API Java của JDK tương ứng |
+| `EntityManager`, `@Entity` | Jakarta Persistence API or the API matching your active line |
+| Spring's `@Transactional` | Spring Framework |
+| `Optional`, `UUID`, `BigDecimal` | Java API of the corresponding JDK |
 
-Một phương thức được thấy khi sử dụng `JpaRepository` có thể là phương thức kế thừa từ interface của Commons. Vì vậy, cần xem cả cây kế thừa, không chỉ trang Javadoc của interface cuối cùng.
+A method seen when using `JpaRepository` may be inherited from a Commons interface. Therefore, inspect the entire inheritance hierarchy, not just the Javadoc page of the leaf interface.
 
-Ngược lại, một tính năng có trong Spring Data JPA không tự trở thành tính năng của mọi repository Commons hoặc mọi store khác.
+Conversely, a feature present in Spring Data JPA does not automatically become a feature of every Commons repository or every other store.
 
-### 3.3. Phân biệt version khai báo và version được chọn
+### 3.3. Distinguishing Declared Version from Selected Version
 
-Trong dự án dùng Boot, dependency có thể không ghi version trực tiếp:
+In a Boot-based project, a dependency may omit an explicit version:
 
 ```xml
 <dependency>
@@ -109,81 +109,81 @@ Trong dự án dùng Boot, dependency có thể không ghi version trực tiếp
 </dependency>
 ```
 
-Đoạn XML này giả định dự án đã có dependency management phù hợp. Nó không cho biết ngay số phiên bản của Commons.
+This XML snippet assumes the project already has appropriate dependency management. It does not immediately reveal the Commons version number.
 
-Commons có thể đi vào dự án qua dependency bắc cầu của store module. Version được chọn còn chịu ảnh hưởng của parent, BOM, khai báo trực tiếp, profile và cơ chế giải quyết dependency của công cụ build.
+Commons may enter the project transitively via the store module. The selected version is further shaped by the parent, BOMs, direct declarations, profiles, and the build tool's dependency resolution rules.
 
-Các nguồn bằng chứng hữu ích:
+Useful sources of evidence:
 
-- Dependency graph đã resolve.
-- Effective configuration của build.
-- Thông tin artifact mà IDE gắn cho lớp đang mở.
-- Dependency và JAR trong gói ứng dụng thực tế.
-- Thông tin lớp được nạp khi cần điều tra lệch runtime.
+- The resolved dependency graph.
+- Effective build configuration.
+- Artifact metadata the IDE attaches to the opened class.
+- Dependencies and JARs inside the actual packaged application.
+- Loaded class origin details when investigating runtime skew.
 
-Với một dự án Maven, có thể dùng:
+For a Maven project, you can run:
 
 ```shell
 mvn dependency:tree "-Dincludes=org.springframework.data"
 ```
 
-Lệnh giúp nhìn thấy các dependency Spring Data trong cây đã giải quyết. Khi nghi có xung đột, xem thêm thông tin dependency bị loại hoặc được thay thế bằng tùy chọn phù hợp của plugin đang dùng; không chỉ đọc một dòng khai báo trong POM.
+This command displays Spring Data dependencies in the resolved tree. When suspecting a conflict, also inspect omitted or superseded dependencies using the appropriate plugin options rather than reading only a single line in the POM.
 
-Effective POM giúp hiểu cấu hình đã hợp nhất, còn dependency tree giúp hiểu artifact được chọn. Hai cách nhìn này bổ sung cho nhau.
+The effective POM explains merged configuration, while the dependency tree explains selected artifacts. These two views complement each other.
 
-Không cần ghi đè version Commons chỉ để làm cho tên trong tài liệu xuất hiện. Trước hết phải biết dự án đang dùng tập dependency nào.
+Do not override the Commons version merely to make a name from the documentation appear. First determine which dependency set the project is using.
 
-## 4. Chọn đúng tài liệu cho một câu hỏi cụ thể
+## 4. Choosing the Right Documentation for a Specific Question
 
-### 4.1. Dùng reference guide để hiểu hành vi
+### 4.1. Use the Reference Guide to Understand Behavior
 
-Ví dụ bạn muốn hiểu khác nhau giữa `Page<T>` và `Slice<T>`. Reference guide của đúng dòng Spring Data giúp giải thích mục đích, cách phân trang và chi phí có thể phát sinh.
+Suppose you want to understand the difference between `Page<T>` and `Slice<T>`. The reference guide for your exact Spring Data line explains the intent, pagination mechanics, and potential costs.
 
-Sau đó xem tài liệu store để biết truy vấn đang dùng có hỗ trợ kiểu trả về đó và có giới hạn gì.
+Then consult the store documentation to see whether your query supports that return type and what limitations apply.
 
-Một reference guide của Commons mô tả abstraction chung; phần mô tả đó chưa chứng minh mọi loại truy vấn của mọi store đều hỗ trợ mọi cách kết hợp.
+A Commons reference guide describes the shared abstraction; that description does not prove every query type in every store supports every combination.
 
-### 4.2. Dùng Javadoc để chốt hợp đồng chính xác
+### 4.2. Use Javadoc to Pin Down the Exact Contract
 
-Khi cần viết code, kiểm tra:
+When writing code, check:
 
 1. Fully qualified class name.
-2. Interface hoặc superclass mà kiểu đó kế thừa.
-3. Chữ ký đầy đủ của phương thức.
-4. Kiểu generic và kiểu trả về.
-5. Tham số bắt buộc, khả năng nhận null và exception được mô tả.
-6. Các ghi chú như `Since`, deprecated hoặc liên kết đến API thay thế.
+2. Interfaces or superclasses the type extends.
+3. Exact method signature.
+4. Generic types and return type.
+5. Required parameters, nullability, and documented exceptions.
+6. Annotations/tags such as `Since`, deprecated notices, or links to replacement APIs.
 
-`Since` giúp nhận diện thời điểm một API được bổ sung, nhưng không phải mọi phần tài liệu đều có ghi chú này. Việc không thấy `Since` không chứng minh API tồn tại từ mọi phiên bản trước đó.
+`Since` helps identify when an API was introduced, though not every doc section carries this tag. Not seeing `Since` does not prove the API existed in all prior versions.
 
-Cũng cần chú ý overload: hai phương thức cùng tên có thể nhận tham số và mang hợp đồng khác nhau. Không chỉ tìm chuỗi tên phương thức rồi dừng lại.
+Also pay attention to overloads: two methods with the same name can take different parameters and carry different contracts. Do not stop after searching just the method name string.
 
-### 4.3. Dùng migration guide khi đổi dòng phiên bản
+### 4.3. Use the Migration Guide When Crossing Release Lines
 
-Một thay đổi có thể không nằm ở việc thêm hoặc xóa method. Nó có thể nằm ở:
+A change might not be adding or removing a method. It may lie in:
 
-- Quan hệ kế thừa giữa các interface.
-- Gói annotation hoặc kiểu nền tảng.
-- Yêu cầu về Java hay Spring Framework.
-- Mặc định cấu hình.
-- Cơ chế phát hiện repository.
-- Hành vi chuyển đổi, nullability hoặc truy vấn.
+- Inheritance relationships between interfaces.
+- Annotation packages or underlying types.
+- Java or Spring Framework requirements.
+- Configuration defaults.
+- Repository detection mechanisms.
+- Conversion, nullability, or query behavior.
 
-Release notes cho biết điều đã thay đổi; migration guide giúp xác định việc cần làm trong dự án. Khi nâng qua nhiều dòng, cần xem các thay đổi liên quan trên toàn bộ chặng nâng cấp, thay vì chỉ so trang đầu và trang cuối.
+Release notes state what changed; migration guides help identify what action the project must take. When upgrading across multiple release lines, inspect relevant changes across every intermediate step instead of comparing only the start and end pages.
 
-### 4.4. Dùng source đúng bản phát hành
+### 4.4. Use Source Matching the Exact Release
 
-Source trên nhánh `main` mô tả trạng thái phát triển của nhánh đó. Nó có thể khác JAR đã phát hành và khác dependency của dự án.
+Source on the `main` branch reflects the development state of that branch. It can differ from released JARs and from your project's dependencies.
 
-Nếu cần xem implementation, ưu tiên source JAR gắn với artifact đang sử dụng hoặc source ở tag/commit tương ứng với bản phát hành. Sau đó mới so sánh với phiên bản khác để hiểu thay đổi.
+When checking implementation details, prefer the source JAR attached to your active artifact or source at the tag/commit matching that release. Only then compare against another version to understand changes.
 
-Implementation là bằng chứng về cách một bản thư viện thực hiện công việc. Những chi tiết nội bộ không được cam kết trong hợp đồng công khai có thể thay đổi; không nên xây logic ứng dụng dựa vào một chi tiết tình cờ quan sát được.
+Implementation code is evidence of how a given library release performs work. Internal details not promised in the public contract can change; do not build application logic around an accidentally observed internal detail.
 
-## 5. Ví dụ 1: tài liệu có ListCrudRepository, dự án chưa có
+## 5. Example 1: Docs Have `ListCrudRepository`, Project Does Not
 
-### 5.1. Tình huống
+### 5.1. Scenario
 
-Một ví dụ sử dụng:
+An example uses:
 
 ```java
 import java.util.UUID;
@@ -195,15 +195,15 @@ public interface ProductRepository
 }
 ```
 
-Nhưng dependency thực tế của dự án thuộc dòng Commons 2.7. IDE báo không tìm được `ListCrudRepository`.
+Yet the project's actual dependency belongs to the Commons 2.7 line. The IDE reports `ListCrudRepository` cannot be found.
 
-Đây là một khác biệt phiên bản có thể giải thích được: `ListCrudRepository` được bổ sung từ dòng 3.0. Một tài liệu mô tả API có interface này không phải bằng chứng rằng JAR 2.7 chứa nó.
+This is an explainable version difference: `ListCrudRepository` was introduced in the 3.0 line. A documentation page showing this interface is not proof that a 2.7 JAR contains it.
 
-Các số 2.7 và 3.0 ở đây phục vụ so sánh một thay đổi lịch sử, không phải khuyến nghị chọn một trong hai làm nền tảng mới.
+The numbers 2.7 and 3.0 here serve to illustrate a historical change, not a recommendation to adopt either as a new baseline.
 
-### 5.2. Nếu mục tiêu là giữ dòng dependency hiện tại
+### 5.2. If the Goal Is to Keep the Current Dependency Line
 
-Sử dụng hợp đồng có trong phiên bản đang dùng:
+Use the contract available in the active version:
 
 ```java
 import java.util.UUID;
@@ -215,7 +215,7 @@ public interface ProductRepository
 }
 ```
 
-Với `CrudRepository`, `findAll()` trả `Iterable<Product>`. Nếu người gọi cần `List`, có thể chuyển đổi tường minh:
+With `CrudRepository`, `findAll()` returns `Iterable<Product>`. If the caller needs a `List`, convert it explicitly:
 
 ```java
 import java.util.ArrayList;
@@ -225,29 +225,29 @@ List<Product> result = new ArrayList<>();
 products.findAll().forEach(result::add);
 ```
 
-Đoạn code giả định `products` là repository bean được cấu hình cho một store. Không ép kiểu `Iterable` thành `List` vì implementation có thể không trả về một `List`.
+This snippet assumes `products` is a repository bean configured for a store. Do not cast `Iterable` to `List`, because the implementation might not return a `List`.
 
-Phép chuyển đổi này tải toàn bộ kết quả vào danh sách. Nó không thay thế phân trang khi tập dữ liệu lớn.
+This conversion loads all results into a list. It does not replace pagination when datasets are large.
 
-### 5.3. Nếu mục tiêu là dùng API mới
+### 5.3. If the Goal Is to Use the New API
 
-Đánh giá nâng cấp cả tập dependency và nền tảng có liên quan:
+Evaluate upgrading the entire related dependency set and platform:
 
-- Dòng Spring Boot, nếu dự án dùng Boot.
-- Spring Data BOM và store module.
+- Spring Boot release line, if the project uses Boot.
+- Spring Data BOM and store modules.
 - Spring Framework.
-- Java, persistence API, driver hoặc provider tương ứng.
-- Những thay đổi được migration guide yêu cầu.
+- Corresponding Java version, persistence API, drivers, or providers.
+- Changes required by migration guides.
 
-Không coi việc thêm một version Commons mới trực tiếp vào POM là toàn bộ quá trình nâng cấp. Nó có thể giải quyết lỗi “không tìm thấy interface” nhưng tạo ra tập thư viện không tương thích.
+Do not treat adding a new Commons version directly into the POM as the whole upgrade process. Doing so may silence the "interface not found" error while creating an incompatible library set.
 
-Quyết định cần dựa trên nhu cầu dự án: giữ hợp đồng cũ có thể đủ; dùng tính năng mới có thể cần một lần nâng cấp có phạm vi rõ ràng.
+The decision should rest on project needs: keeping the old contract may suffice; adopting new features may warrant a clearly scoped upgrade.
 
-## 6. Ví dụ 2: cùng tên interface, quan hệ kế thừa thay đổi
+## 6. Example 2: Same Interface Name, Changed Inheritance Hierarchy
 
-### 6.1. Giả định ngầm trong code cũ
+### 6.1. Implicit Assumption in Older Code
 
-Một repository chỉ khai báo:
+A repository declares only:
 
 ```java
 import java.util.UUID;
@@ -259,21 +259,21 @@ public interface ProductRepository
 }
 ```
 
-Trong dòng 2.7, `PagingAndSortingRepository` kế thừa `CrudRepository`. Người gọi vì vậy có thể sử dụng cả nhóm CRUD qua hợp đồng này.
+In the 2.7 line, `PagingAndSortingRepository` extended `CrudRepository`. Callers could therefore use the CRUD group through this contract as well.
 
-Từ dòng 3.0, các interface sắp xếp tương ứng không còn tự kế thừa nhóm CRUD theo cách đó. Nếu chỉ nhìn tên interface, bạn có thể tưởng code vẫn có toàn bộ phương thức cũ.
+Starting in the 3.0 line, the corresponding sorting interfaces no longer automatically extend the CRUD group in that manner. Looking only at the interface name, you might assume the code still has all the old methods.
 
-Ví dụ, lời gọi:
+For example, the call:
 
 ```java
 products.findById(productId);
 ```
 
-có thể không còn biên dịch với khai báo repository chỉ mở rộng interface sắp xếp trong dòng API mới.
+may no longer compile when the repository declaration extends only the sorting interface in the newer API line.
 
-### 6.2. Khai báo rõ các năng lực cần dùng
+### 6.2. Explicitly Declare Needed Capabilities
 
-Nếu repository cần cả CRUD và phân trang/sắp xếp:
+If the repository needs both CRUD and pagination/sorting:
 
 ```java
 import java.util.UUID;
@@ -287,284 +287,283 @@ public interface ProductRepository
 }
 ```
 
-Cách đọc hợp đồng trở nên rõ ràng:
+Reading the contract becomes explicit:
 
-- `CrudRepository` cung cấp nhóm thao tác CRUD.
-- `PagingAndSortingRepository` cung cấp các thao tác phân trang và sắp xếp tương ứng.
+- `CrudRepository` provides the CRUD operation group.
+- `PagingAndSortingRepository` provides the corresponding pagination and sorting operations.
 
-Trong dòng có các biến thể trả về danh sách, có thể cân nhắc `ListCrudRepository` và `ListPagingAndSortingRepository` khi đúng nhu cầu và được phiên bản hỗ trợ. Cần xem chữ ký của từng phương thức, không chỉ thay tên interface hàng loạt.
+In lines offering list-returning variants, you can consider `ListCrudRepository` and `ListPagingAndSortingRepository` when appropriate and supported by the version. Inspect individual method signatures rather than batch-renaming interfaces blindly.
 
-### 6.3. Bài học về đọc Javadoc
+### 6.3. Lesson on Reading Javadoc
 
-Một phương thức không nằm trong danh sách method khai báo trực tiếp có thể xuất hiện qua kế thừa. Ngược lại, khi quan hệ kế thừa thay đổi, method từng có qua interface cha có thể không còn thuộc hợp đồng hiện tại.
+A method missing from a type's directly declared method list may appear via inheritance. Conversely, when inheritance relationships change, a method previously available via a parent interface may no longer belong to the current contract.
 
-Do đó, khi kiểm tra một lời gọi, hãy lần theo:
+Therefore, when checking a call, trace:
 
 ```text
-Kiểu khai báo của biến repository
+Declared type of the repository variable
         |
         v
-Interface repository của ứng dụng
+Application repository interface
         |
         v
-Các interface cha trong đúng phiên bản
+Parent interfaces in that exact version
         |
         v
-Chữ ký phương thức thực sự khả dụng
+Method signatures actually available
 ```
 
-Đừng kết luận rằng Commons “xóa CRUD” chỉ vì một interface sắp xếp không còn chứa CRUD qua quan hệ kế thừa cũ.
+Do not conclude that Commons "deleted CRUD" just because a sorting interface no longer includes CRUD through its legacy inheritance hierarchy.
 
-## 7. Ví dụ 3: khác kiểu trả về do đọc nhầm hợp đồng
+## 7. Example 3: Return Type Mismatch from Misreading the Contract
 
-Giả sử repository của ứng dụng mở rộng `CrudRepository<Product, UUID>`, nhưng người viết đã xem ví dụ của một interface trả về danh sách:
+Suppose the application's repository extends `CrudRepository<Product, UUID>`, yet the author looked at an example of a list-returning interface:
 
 ```java
 List<Product> all = products.findAll();
 ```
 
-Lỗi có thể xuất hiện vì kiểu trả về của `CrudRepository.findAll()` là `Iterable<Product>`, không phải `List<Product>`.
+An error occurs because the return type of `CrudRepository.findAll()` is `Iterable<Product>`, not `List<Product>`.
 
-Cần kiểm tra:
+Check:
 
-1. `products` được khai báo với kiểu nào?
-2. `findAll()` được kế thừa từ interface nào trong phiên bản đó?
-3. Interface ứng dụng có khai báo lại phương thức với kiểu trả về hợp lệ hay không?
-4. Ví dụ đang đọc dùng Commons trực tiếp hay dùng một interface của store có hợp đồng khác?
+1. With what type is `products` declared?
+2. From which interface is `findAll()` inherited in that version?
+3. Does the application interface redeclare the method with a valid return type?
+4. Does the example being read use Commons directly, or a store interface with a different contract?
 
-Hai đoạn code cùng gọi `findAll()` chưa chắc có cùng kiểu trả về ở cấp biên dịch.
+Two pieces of code both calling `findAll()` do not necessarily share the same return type at compile time.
 
-Không sửa lỗi này bằng một phép cast chưa được bảo đảm. Hãy chọn đúng kiểu nhận kết quả, chuyển đổi tường minh hoặc chọn hợp đồng repository phù hợp với phiên bản và store.
+Do not fix this error with an unwarranted cast. Choose the right receiving type, convert explicitly, or select a repository contract suited to your version and store.
 
-## 8. Tồn tại trong Commons chưa đồng nghĩa store hỗ trợ mọi cách dùng
+## 8. Existing in Commons Does Not Mean the Store Supports Every Usage
 
-Sau khi xác minh class và method có trong JAR, vẫn còn một tầng đối chiếu.
+After verifying the class and method exist in the JAR, another cross-check layer remains.
 
-### 8.1. Ba mức kiểm tra
+### 8.1. Three Levels of Verification
 
-| Mức | Câu hỏi | Ví dụ |
+| Level | Question | Example |
 | --- | --- | --- |
-| API | Kiểu và phương thức có tồn tại không? | Có `ExampleMatcher`, `Pageable`, projection interface |
-| Tích hợp | Store hỗ trợ cách dùng cụ thể không? | Loại truy vấn đó có dùng QBE hoặc kiểu projection này được không? |
-| Hành vi | Kết quả và chi phí thực tế có đúng yêu cầu không? | Có truy vấn đếm, tải thêm dữ liệu, phụ thuộc callback auditing không? |
+| API | Do the type and method exist? | `ExampleMatcher`, `Pageable`, projection interfaces exist |
+| Integration | Does the store support that specific usage? | Can that query type use QBE or this projection style? |
+| Behavior | Do actual results and cost meet requirements? | Does it issue count queries, fetch extra data, or depend on auditing callbacks? |
 
-Ví dụ:
+For example:
 
-- `Pageable` biểu đạt yêu cầu phân trang; nó không tự bảo đảm mọi loại truy vấn đều thực hiện phân trang theo cùng cách.
-- Hạ tầng projection không bảo đảm mọi store đều chỉ đọc đúng những trường xuất hiện trong interface projection.
-- `ExampleMatcher` không làm mọi phép lọc phức tạp trở thành Query by Example.
-- `@CreatedDate` cần cơ chế auditing theo store được kích hoạt và áp dụng trên đường ghi thực tế.
-- Metadata chung không thay thế toàn bộ mapping và quy tắc chuyển đổi của store.
+- `Pageable` expresses a pagination request; it does not guarantee every query kind executes pagination identically.
+- Projection infrastructure does not guarantee every store reads only the fields appearing in the projection interface.
+- `ExampleMatcher` does not turn arbitrary complex filtering into Query by Example.
+- `@CreatedDate` requires store-specific auditing to be enabled and applied along the actual write path.
+- Shared metadata does not replace all store-specific mappings and conversion rules.
 
-### 8.2. Ví dụ với Query by Example
+### 8.2. Example with Query by Example
 
-Bạn tìm được cách tạo matcher trong tài liệu Commons của đúng phiên bản. Code tạo `Example<Product>` biên dịch thành công.
+You find how to build a matcher in the Commons docs for the right version. The code constructing `Example<Product>` compiles cleanly.
 
-Trước khi kết luận tính năng đã sử dụng đúng, cần tiếp tục kiểm tra:
+Before concluding the feature is used correctly, also check:
 
-- Store module có hỗ trợ Query by Example hay không.
-- Kiểu thuộc tính và kiểu so khớp được hỗ trợ.
-- Repository có ghép hợp đồng thực thi tương ứng.
-- Probe có vô tình mang giá trị mặc định làm điều kiện lọc hay không.
-- Hành vi chuỗi có phụ thuộc khả năng và cấu hình kho dữ liệu hay không.
+- Whether the store module supports Query by Example.
+- Supported property types and matching modes.
+- Whether the repository includes the corresponding executor contract.
+- Whether the probe accidentally carries default values acting as filter criteria.
+- Whether string-matching behavior depends on datastore capabilities and configuration.
 
-Tài liệu đúng phiên bản giải quyết được câu hỏi về hợp đồng. Nó vẫn phải được đọc cùng tài liệu store và dữ liệu thực tế để đánh giá hành vi.
+Version-accurate documentation resolves questions about the contract. It must still be read alongside store documentation and real data to assess behavior.
 
-## 9. Phân biệt tương thích nguồn, tương thích nhị phân và hành vi
+## 9. Distinguishing Source, Binary, and Behavioral Compatibility
 
-### 9.1. Tương thích nguồn
+### 9.1. Source Compatibility
 
-Code nguồn có tiếp tục biên dịch với tập thư viện mới không?
+Does source code continue to compile against the new library set?
 
-Ví dụ quan hệ kế thừa của `PagingAndSortingRepository` cho thấy thay đổi API có thể khiến lời gọi từng hợp lệ không còn nằm trong hợp đồng mà biến repository đang sử dụng.
+The `PagingAndSortingRepository` inheritance example shows how an API change can remove a previously valid call from the contract exposed by a repository variable.
 
-Các thay đổi về generic, overload hoặc kiểu trả về cũng có thể làm compiler chọn cách hiểu khác hoặc từ chối code.
+Changes to generics, overloads, or return types can also cause the compiler to resolve things differently or reject code.
 
-### 9.2. Tương thích nhị phân
+### 9.2. Binary Compatibility
 
-Bytecode đã biên dịch có liên kết được với các class và method ở runtime không?
+Does compiled bytecode link cleanly against classes and methods at runtime?
 
-Một ứng dụng có thể đã biên dịch với method của thư viện mới nhưng được triển khai cùng một JAR không chứa chữ ký đó. Khi JVM thực hiện liên kết, lỗi như `NoSuchMethodError` có thể xuất hiện.
+An application may compile against a method in a newer library yet be deployed with a JAR lacking that signature. When the JVM performs linkage, errors such as `NoSuchMethodError` can occur.
 
-`NoClassDefFoundError` có thể liên quan tới class không có ở runtime; nó cũng có nguyên nhân khác, chẳng hạn lỗi khởi tạo class trước đó. Phải đọc nguyên nhân gốc thay vì mặc định mọi lỗi kiểu này đều do version Commons.
+`NoClassDefFoundError` can relate to a class missing at runtime; it also has other causes, such as a prior class-initialization failure. Read the root cause instead of assuming every such error stems from the Commons version.
 
-`AbstractMethodError` cũng có thể là dấu hiệu các thành phần không còn khớp hợp đồng nhị phân. Tên lỗi gợi hướng điều tra, không thay thế việc kiểm tra dependency và stack trace.
+`AbstractMethodError` can also signal that components no longer match a binary contract. The error name suggests an investigation direction; it does not replace checking dependencies and stack traces.
 
-### 9.3. Tương thích hành vi
+### 9.3. Behavioral Compatibility
 
-Code biên dịch và chạy được có tiếp tục đáp ứng nghiệp vụ không?
+Does code that compiles and runs continue to satisfy business requirements?
 
-Những thay đổi cần quan sát có thể gồm:
+Changes worth watching may include:
 
-- Cách xác định đối tượng mới.
-- Cách xử lý null hoặc dữ liệu không hợp lệ.
-- Cơ chế truy vấn, chuyển đổi và mapping.
-- Cách áp dụng auditing.
-- Chi phí truy vấn hoặc việc tải dữ liệu liên quan.
+- How new entities/objects are detected.
+- How nulls or invalid data are handled.
+- Query, conversion, and mapping mechanisms.
+- How auditing is applied.
+- Query cost or fetching of related data.
 
-Không khẳng định tất cả mục trên thay đổi trong mọi lần nâng cấp. Chúng là các điểm cần kiểm tra khi release notes, migration guide hoặc hành vi ứng dụng chỉ ra có liên quan.
+Do not claim all items above change in every upgrade. They are checkpoints to inspect whenever release notes, migration guides, or application behavior indicate relevance.
 
-Ba mức tương thích là ba loại bằng chứng khác nhau. Build thành công là cần thiết, nhưng chưa chứng minh toàn bộ hành vi và runtime đều đúng.
+These three compatibility levels represent three different kinds of evidence. A successful build is necessary, yet does not prove all runtime linkage and behavior are sound.
 
-## 10. Quy trình đối chiếu khi tài liệu và dự án không khớp
+## 10. Cross-Checking Workflow When Docs and Project Disagree
 
-### Bước 1: mô tả chính xác điều đang thất bại
+### Step 1: Describe Precisely What Is Failing
 
-Ghi rõ:
+Record:
 
-- Tên kiểu đầy đủ hoặc import.
-- Chữ ký phương thức muốn dùng.
-- Kiểu khai báo của biến nhận lời gọi.
-- Lỗi xảy ra ở IDE, lúc biên dịch, khi khởi tạo context hay khi chạy truy vấn.
-- Ví dụ được lấy từ module và phiên bản tài liệu nào.
+- Full type name or import.
+- Desired method signature.
+- Declared type of the variable receiving the call.
+- Whether the error happens in the IDE, at compile time, during context startup, or when running a query.
+- Which module and documentation version the example came from.
 
-“Repository không chạy” chưa đủ để phân biệt thiếu dependency, thiếu bean, sai tên thuộc tính hoặc lỗi liên kết API.
+"Repository doesn't work" is not enough to distinguish a missing dependency, missing bean, misspelled property, or API linkage failure.
 
-### Bước 2: xác định dependency đã resolve
+### Step 2: Identify Resolved Dependencies
 
-Đối chiếu ít nhất Commons và store module. Nếu có Boot hoặc BOM, xác định chúng đang quản lý tập phiên bản nào.
+Cross-check at least Commons and the store module. If Boot or a BOM is present, determine which version set they manage.
 
-Khi nghi ngờ runtime, kiểm tra cả gói ứng dụng được triển khai và môi trường nạp thư viện. Một dependency tree ở máy phát triển không tự chứng minh môi trường chạy đang dùng đúng JAR đó.
+When suspecting runtime issues, check both the deployed application package and the library-loading environment. A dependency tree on a dev machine does not prove the runtime environment loads the same JARs.
 
-Chưa thay version ở bước này. Mục đích là biết trạng thái hiện tại để mọi thay đổi sau đó có cơ sở.
+Do not change versions in this step. The purpose is to establish the current state so later changes have solid evidence.
 
-### Bước 3: mở tài liệu đúng module và dòng phiên bản
+### Step 3: Open Documentation for the Exact Module and Version Line
 
-Chuyển version selector hoặc tìm bộ tài liệu phát hành phù hợp. Kiểm tra số phiên bản hiển thị trên chính trang đang đọc, thay vì chỉ dựa vào tiêu đề tab hoặc kết quả tìm kiếm.
+Use the version selector or locate the matching published docs. Verify the version number displayed on the page itself rather than relying solely on browser tab titles or search snippets.
 
-Nếu nguồn chỉ có tài liệu theo dòng minor hoặc dòng bảo trì, ghi nhận phạm vi đó. Khi lỗi có thể liên quan đến bản vá, xem release notes và source của artifact cụ thể.
+If a source publishes docs per minor or maintenance line, note that scope. When a bug might relate to a patch release, check release notes and source for the specific artifact.
 
-Nếu trang đã chuyển hướng, kiểm tra đích cuối cùng. Một liên kết cũ có thể đưa tới tài liệu khác với điều người chia sẻ ban đầu muốn chỉ.
+If a page redirected, verify the final destination. An old link may land on docs different from what the original sharer intended.
 
-### Bước 4: kiểm tra API và quan hệ kế thừa
+### Step 4: Verify APIs and Inheritance Relationships
 
-Xác minh class, method, tham số, kiểu trả về và interface cha.
+Verify the class, method, parameters, return type, and parent interfaces.
 
-Đối chiếu API của Commons với API của store nếu phương thức được kế thừa. Chú ý đúng overload, tránh lấy chữ ký của ví dụ khác chỉ vì tên method giống nhau.
+Cross-check Commons APIs with store APIs if the method is inherited. Pay attention to the exact overload, avoiding copying a signature from another example solely because the method names match.
 
-Nếu Javadoc chưa rõ, xem source JAR hoặc class mà IDE đang gắn với artifact đã resolve.
+If Javadoc is unclear, inspect the source JAR or class attached by the IDE to the resolved artifact.
 
-### Bước 5: kiểm tra hỗ trợ của store và cấu hình
+### Step 5: Verify Store Support and Configuration
 
-Nếu API tồn tại nhưng thao tác thất bại, xem:
+If the API exists yet the operation fails, inspect:
 
-- Khả năng truy vấn và kiểu trả về của store.
-- Mapping của domain.
-- Đăng ký repository và phạm vi quét.
-- Cấu hình auditing, transaction hoặc callback có liên quan.
-- Những điều kiện nền tảng được tài liệu yêu cầu.
+- Store query capabilities and supported return types.
+- Domain mapping.
+- Repository registration and scan scope.
+- Relevant auditing, transaction, or callback configuration.
+- Platform prerequisites documented as required.
 
-Lỗi thuộc bước này không nhất thiết được giải quyết bằng cách nâng Commons.
+Failures in this step are not necessarily solved by upgrading Commons.
 
-### Bước 6: chọn một hướng xử lý có mục tiêu
+### Step 6: Choose One Targeted Remediation Path
 
-Có ba hướng thường gặp:
+Three common paths exist:
 
-| Hướng | Khi nào phù hợp | Việc phải làm rõ |
+| Path | When appropriate | What must be clarified |
 | --- | --- | --- |
-| Điều chỉnh code theo API đang có | Chức năng hiện tại đáp ứng đủ nhu cầu | Dùng đúng hợp đồng, không dựa vào API chưa có |
-| Dùng cách khác được store hỗ trợ | API chung không bao phủ nhu cầu cụ thể | Đặt implementation đúng tầng, chấp nhận phụ thuộc store |
-| Nâng cấp tập dependency | Cần tính năng mới hoặc có lý do bảo trì cụ thể | Phối hợp phiên bản, đọc migration guide, kiểm tra thay đổi |
+| Adjust code to the available API | Current functionality meets requirements | Use the actual contract; do not rely on unavailable APIs |
+| Use a store-supported alternative | Shared API does not cover the specific need | Place implementation in the right layer; accept store coupling |
+| Upgrade the dependency set | New features or maintenance policies require it | Coordinate versions, read migration guides, verify changes |
 
-Không đồng thời đổi Commons, store, driver và code truy vấn mà không biết mục tiêu của từng thay đổi. Khi có một lần nâng cấp toàn bộ nền tảng đã được lựa chọn, ghi rõ đó là một thay đổi có phạm vi tương ứng.
+Do not simultaneously change Commons, the store module, the driver, and query code without knowing the goal of each edit. When a full platform upgrade is chosen, record it clearly as a correspondingly scoped change.
 
-### Bước 7: xác minh ở mức cần thiết
+### Step 7: Verify at the Required Level
 
-Sau khi điều chỉnh:
+After making adjustments:
 
-1. Biên dịch bằng cấu hình build thực tế.
-2. Khởi tạo context với repository cần dùng.
-3. Thực hiện thao tác liên quan trên dữ liệu kiểm soát được.
-4. Kiểm tra tập dependency đóng gói nếu lỗi từng xuất hiện ở runtime.
-5. Quan sát hành vi và chi phí truy vấn nếu thay đổi có thể ảnh hưởng chúng.
+1. Compile using the actual build configuration.
+2. Start the context with the target repository.
+3. Run the relevant operation against controlled data.
+4. Inspect the packaged dependency set if the failure occurred at runtime.
+5. Observe query behavior and cost if changes could affect them.
 
-Không cần kiểm tra lại mọi tính năng chỉ vì sửa một cách nhận `Iterable`. Phạm vi xác minh phải phù hợp với thay đổi và dấu hiệu lỗi đang điều tra.
+You do not need to re-test every feature just because you changed how `Iterable` is consumed. Verification scope should match the change and symptoms under investigation.
 
-## 11. Bảng triệu chứng và bằng chứng cần tìm
+## 11. Table of Symptoms and Evidence to Gather
 
-| Triệu chứng | Các khả năng cần phân biệt | Bằng chứng nên lấy |
+| Symptom | Possibilities to distinguish | Evidence to collect |
 | --- | --- | --- |
-| IDE không tìm thấy class | Thiếu dependency, sai import hoặc API chưa có ở version hiện tại | Artifact đã resolve và Javadoc đúng version |
-| Compiler không tìm thấy method | Sai kiểu biến, sai overload hoặc quan hệ kế thừa khác | Chữ ký và cây interface của đúng bản |
-| Không gán được `Iterable` cho `List` | Đọc nhầm hợp đồng trả về | Interface thực sự cung cấp method |
-| `NoSuchMethodError` khi chạy | Compile và runtime không tương thích | JAR nạp ở runtime so với JAR dùng khi build |
-| Repository không được tạo | Cấu hình, quét repository, binding store hoặc lỗi truy vấn khi khởi tạo | Nguyên nhân gốc trong log và cấu hình liên quan |
-| Derived query báo sai thuộc tính | Tên method không khớp domain hoặc mapping được hiểu sai | Thuộc tính Java và đường dẫn mà parser nhận diện |
-| Có annotation auditing nhưng trường vẫn rỗng | Chưa bật auditing hoặc đường ghi bỏ qua cơ chế tương ứng | Cấu hình store và thao tác ghi thực tế |
-| Chỉ lỗi trên môi trường triển khai | Khác artifact, runtime hoặc cấu hình | Gói ứng dụng thực tế và thông tin môi trường |
+| IDE cannot find class | Missing dependency, wrong import, or API absent in current version | Resolved artifact and version-matched Javadoc |
+| Compiler cannot find method | Wrong variable type, wrong overload, or different inheritance hierarchy | Method signature and interface hierarchy for that exact version |
+| Cannot assign `Iterable` to `List` | Misread return contract | Interface actually providing the method |
+| `NoSuchMethodError` at runtime | Compile and runtime mismatch | JAR loaded at runtime vs. JAR used at build time |
+| Repository fails to create | Config, repository scanning, store binding, or startup query error | Root cause in logs and related configuration |
+| Derived query reports invalid property | Method name mismatches domain or mapping interpreted differently | Java properties and path recognized by the parser |
+| Auditing annotations present yet fields stay null | Auditing not enabled or write path bypasses auditing | Store configuration and actual write operation |
+| Fails only in deployment environment | Different artifact, runtime, or configuration | Actual packaged application and environment info |
 
-Bảng này giúp tách lỗi API phiên bản khỏi lỗi cấu hình và dữ liệu. Một triệu chứng có thể có nhiều nguyên nhân; luôn theo nguyên nhân gốc thay vì gán mọi vấn đề cho “tài liệu cũ”.
+This table helps separate version-API issues from configuration and data issues. One symptom can have multiple causes; always follow root causes rather than blaming everything on "outdated docs."
 
-## 12. Đọc deprecated và API thay thế
+## 12. Reading Deprecations and Replacement APIs
 
-Một API được đánh dấu deprecated vẫn có thể tồn tại và hoạt động trong phiên bản đang dùng. Dấu này thể hiện định hướng sử dụng mà tác giả thư viện muốn truyền đạt, không tự chứng minh phương thức đã bị xóa.
+An API marked deprecated may still exist and work in your active version. This marker communicates guidance the library authors want to convey; it does not prove the method has already been removed.
 
-Khi gặp deprecated:
+When encountering a deprecation:
 
-1. Đọc lý do và liên kết thay thế.
-2. Xem API thay thế có tồn tại trong phiên bản hiện tại không.
-3. Đối chiếu khác biệt về tham số, kết quả và hành vi.
-4. Xem migration guide nếu thay đổi gắn với một lần nâng dòng.
-5. Chuyển đổi và kiểm tra đúng phạm vi bị ảnh hưởng.
+1. Read the rationale and replacement link.
+2. Check whether the replacement API exists in your current version.
+3. Compare differences in parameters, results, and behavior.
+4. Consult the migration guide if the change ties into a release-line upgrade.
+5. Migrate and test the affected scope.
 
-Nếu có thông tin như `forRemoval = true`, nó thể hiện ý định loại bỏ nhưng không tự cam kết API chắc chắn mất ở ngay bản phát hành kế tiếp.
+Metadata such as `forRemoval = true` expresses intent to remove, yet does not guarantee the API disappears in the very next release.
 
-Không thay một API deprecated bằng một đoạn ví dụ mới chỉ vì tên có vẻ tương đương. API thay thế có thể yêu cầu xử lý trạng thái, dữ liệu hoặc cấu hình khác.
+Do not swap a deprecated API for a new snippet simply because the names look similar. The replacement API may require different state handling, data, or configuration.
 
-## 13. Ghi nhận phiên bản để người khác tái hiện được
+## 13. Recording Versions So Others Can Reproduce
 
-Khi chia sẻ một ví dụ hoặc kết luận kỹ thuật, ghi lại những thông tin có liên quan:
+When sharing an example or technical conclusion, record relevant details:
 
-| Mục | Nội dung cần ghi |
+| Item | Information to record |
 | --- | --- |
-| Công việc đang xét | CRUD, phân trang, projection, QBE, auditing hoặc fragment |
-| Nền tảng quản lý dependency | Dòng và version Boot/BOM nếu có |
-| Dependency thực tế | Version Commons và store module đã resolve |
-| Java | JDK biên dịch và Java runtime khi có khác biệt |
-| Tài liệu | Tên module, version hiển thị và trang cụ thể |
-| API | Tên đầy đủ của kiểu, chữ ký method, interface cha cần thiết |
-| Kết quả | Biên dịch, khởi tạo repository và hành vi đã quan sát |
-| Phạm vi kết luận | Điều đã xác minh và giới hạn chưa được kiểm chứng |
+| Task under examination | CRUD, pagination, projection, QBE, auditing, or fragments |
+| Dependency management platform | Boot/BOM release line and version, if applicable |
+| Actual dependencies | Resolved Commons and store module versions |
+| Java | Compilation JDK and runtime Java when they differ |
+| Documentation | Module name, displayed version, and specific page |
+| API | Fully qualified type names, method signatures, required parent interfaces |
+| Outcome | Observed compilation, repository initialization, and behavior |
+| Conclusion scope | What was verified and untested boundaries |
 
-Có thể viết một ghi nhận ngắn như:
+You can write a concise note such as:
 
-> Ví dụ dùng repository mở rộng CrudRepository và PagingAndSortingRepository. Kết quả đã được đối chiếu với Javadoc của Commons đúng dòng dependency đã resolve, sau đó thực hiện truy vấn phân trang qua store đang dùng.
+> Example uses a repository extending CrudRepository and PagingAndSortingRepository. Results were cross-checked against Commons Javadoc for the exact resolved dependency line, then a paginated query was executed through the active store.
 
-Trong một ghi nhận thực tế, điền số phiên bản cụ thể thay vì chỉ ghi “Spring Data mới” hoặc “tài liệu hiện tại”.
+In a real record, fill in concrete version numbers instead of writing only "latest Spring Data" or "current docs."
 
-Nếu sử dụng tài liệu của phiên bản khác để so sánh, ghi rõ phiên bản đang dùng và phiên bản được đối chiếu. Điều đó giúp người đọc phân biệt mô tả hiện trạng với đề xuất nâng cấp.
+If comparing against documentation from another version, state both your active version and the compared version. That helps readers distinguish current-state description from upgrade proposals.
 
-## 14. Bài tập tự đối chiếu
+## 14. Self-Check Exercises
 
-### Tình huống A: không có ListCrudRepository
+### Scenario A: `ListCrudRepository` Is Missing
 
-Dự án resolve Commons 2.7. Một bài hướng dẫn dùng `ListCrudRepository`.
+The project resolves Commons 2.7. A tutorial uses `ListCrudRepository`.
 
-**Cần kết luận:** ví dụ yêu cầu một API được bổ sung từ 3.0, trong khi JAR hiện tại chưa có. Chọn `CrudRepository` và xử lý kiểu trả về phù hợp, hoặc đánh giá nâng cấp tập dependency. Không sửa bằng import một class có tên gần giống ở thư viện khác.
+**Conclusion to draw:** the example requires an API added in 3.0, while the current JAR does not contain it. Choose `CrudRepository` and handle the return type appropriately, or evaluate upgrading the dependency set. Do not fix it by importing a similarly named class from another library.
 
-### Tình huống B: không gọi được findById sau khi đổi dòng
+### Scenario B: Cannot Call `findById` After Switching Release Lines
 
-Repository chỉ mở rộng `PagingAndSortingRepository`. Sau khi chuyển sang dòng API từ 3.0, code gọi `findById` không biên dịch.
+The repository extends only `PagingAndSortingRepository`. After moving to the 3.0+ API line, code calling `findById` fails to compile.
 
-**Cần kết luận:** kiểm tra thay đổi quan hệ kế thừa. Nếu cần cả hai nhóm chức năng, khai báo thêm hợp đồng CRUD phù hợp. Không coi đây là bằng chứng mọi repository của Spring Data đều mất khả năng đọc theo ID.
+**Conclusion to draw:** check inheritance changes. If both capability groups are needed, explicitly add the appropriate CRUD contract. Do not treat this as evidence that all Spring Data repositories lost ID-lookup capability.
 
-### Tình huống C: build thành công, runtime báo NoSuchMethodError
+### Scenario C: Build Succeeds, Runtime Throws `NoSuchMethodError`
 
-Máy phát triển biên dịch được, nhưng gói triển khai dùng một JAR khác với bản compiler đã thấy.
+The dev machine compiles cleanly, yet the deployment package uses a JAR different from the one seen by the compiler.
 
-**Cần kết luận:** kiểm tra chữ ký method và nguồn JAR thực sự được nạp. Giải quyết sự lệch dependency hoặc đóng gói trước khi thay đổi logic nghiệp vụ.
+**Conclusion to draw:** check the method signature and the actual JAR source loaded. Resolve the dependency or packaging skew before changing business logic.
 
-### Tình huống D: API có nhưng truy vấn không được hỗ trợ
+### Scenario D: API Exists, Yet Query Is Unsupported
 
-Commons có kiểu biểu đạt yêu cầu mà code sử dụng, nhưng store không hỗ trợ cách kết hợp đó.
+Commons provides the type expressing the request used by the code, yet the store does not support that combination.
 
-**Cần kết luận:** tài liệu API đúng chưa đủ. Phải xem khả năng của store và chọn hợp đồng hoặc implementation phù hợp. Không mặc định chuyển sang Javadoc mới hơn sẽ làm kho dữ liệu có thêm khả năng.
+**Conclusion to draw:** matching API documentation is not enough. Check the store's capabilities and choose an appropriate contract or implementation. Do not assume switching to newer Javadoc gives the datastore new capabilities.
 
-## 15. Thói quen cần giữ khi học các bài tiếp theo
+## 15. Habits to Keep for Upcoming Lessons
 
-Trước một ví dụ về repository, phân trang, projection, Query by Example, metadata hoặc auditing, hãy xác định ba mốc: **tài liệu của phiên bản nào, dependency thực tế là phiên bản nào, store nào thực hiện thao tác**.
+Before following an example of repositories, pagination, projections, Query by Example, metadata, or auditing, identify three anchors: **which documentation version, which actual dependency version, and which store executes the operation**.
 
-Dùng reference guide để hiểu mô hình, Javadoc để chốt hợp đồng, migration guide để xử lý thay đổi và dependency graph để xác định thư viện thực tế. Khi cần điều tra implementation, xem source tương ứng với đúng artifact.
+Use the reference guide to understand the model, Javadoc to pin down the contract, the migration guide to handle changes, and the dependency graph to identify actual libraries. When inspecting implementations, read the source matching the exact artifact.
 
-Cách đọc đó giúp bạn học được API hiện hành, áp dụng được kiến thức vào phiên bản dự án đang dùng và biết rõ phần nào cần thay đổi trước khi nâng cấp.
-
+This reading habit lets you learn the current API, apply knowledge accurately to your project's active version, and know clearly what needs changing before an upgrade.

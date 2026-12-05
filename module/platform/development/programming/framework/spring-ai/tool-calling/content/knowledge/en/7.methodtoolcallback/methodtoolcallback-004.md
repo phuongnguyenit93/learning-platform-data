@@ -1,23 +1,23 @@
-# Chuyển JSON đối số sang tham số Java
+# Converting JSON Arguments to Java Parameters
 
-`MethodToolCallback` là implementation của `ToolCallback` dùng để biến một phương thức Java thành tool. Khi mô hình chọn tool, nó gửi một chuỗi JSON chứa các đối số. Callback parse chuỗi đó, chuyển từng giá trị thành kiểu Java tương ứng, gọi phương thức bằng reflection và chuyển kết quả thành chuỗi để trả về cho vòng tool calling.
+`MethodToolCallback` is a `ToolCallback` implementation used to turn a Java method into a tool. When the model selects a tool, it sends a JSON string containing arguments. The callback parses that string, converts each value into the corresponding Java type, invokes the method via reflection, and converts the result into a string to return to the tool calling loop.
 
-Điểm cốt lõi là **liên kết giữa tên thuộc tính JSON và tên tham số Java**. JSON object không dựa vào thứ tự trường; callback tìm giá trị theo tên tham số rồi đặt giá trị vào đúng vị trí khi gọi method. Vì vậy, schema, tên tham số được giữ trong bytecode và chữ ký phương thức phải nhất quán.
+The core mechanism is **matching JSON property names to Java parameter names**. A JSON object does not rely on field order; the callback looks up values by parameter name and places them at the right positions when invoking the method. Therefore, the schema, parameter names retained in bytecode, and method signature must stay consistent.
 
-## 1. Luồng chuyển đổi tổng quát
+## 1. Overall Conversion Flow
 
-Giả sử ứng dụng cung cấp tool tra cứu tồn kho:
+Suppose the application exposes an inventory lookup tool:
 
 ~~~java
 public StockView lookupInventory(
         String sku,
         WarehouseCode warehouse,
         Integer minimumQuantity) {
-    // Gọi dịch vụ tồn kho
+    // Call inventory service
 }
 ~~~
 
-Mô hình có thể trả về arguments:
+The model might return arguments:
 
 ~~~json
 {
@@ -27,41 +27,41 @@ Mô hình có thể trả về arguments:
 }
 ~~~
 
-Đây là chuỗi JSON đầu vào của callback, chưa phải lời gọi Java. Luồng chuyển đổi diễn ra như sau:
+This is the callback's JSON input string, not a Java call yet. The conversion flow proceeds as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Model trả về tool call"] --> B["JSON arguments"]
+    A["Model returns tool call"] --> B["JSON arguments"]
     B --> C["MethodToolCallback.call(...)"]
-    C --> D["Parse JSON thành Map"]
-    D --> E["Đọc từng tham số của Method"]
-    E --> F{"Tham số là ToolContext?"}
-    F -->|Có| G["Chèn ToolContext từ ứng dụng"]
-    F -->|Không| H["Lấy giá trị theo tên tham số"]
-    H --> I["Chuyển về kiểu Java tương ứng"]
-    G --> J["Tạo Object[] theo thứ tự tham số"]
+    C --> D["Parse JSON into Map"]
+    D --> E["Read each Method parameter"]
+    E --> F{"Is parameter ToolContext?"}
+    F -->|Yes| G["Inject ToolContext from application"]
+    F -->|No| H["Get value by parameter name"]
+    H --> I["Convert to target Java type"]
+    G --> J["Build Object[] in parameter order"]
     I --> J
     J --> K["Reflection invoke method"]
     K --> L["ToolCallResultConverter"]
-    L --> M["Chuỗi tool result"]
+    L --> M["Tool result string"]
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. `ToolCallingManager` tìm callback theo tên tool và gọi `ToolCallback.call(toolInput, toolContext)`.
-2. `MethodToolCallback` parse chuỗi JSON thành map các cặp tên thuộc tính và giá trị.
-3. Callback đọc các tham số của method đã đăng ký.
-4. Với từng tham số, callback lấy giá trị theo tên tham số và chuyển sang kiểu Java tương ứng. Nếu tham số là `ToolContext`, callback nhận context do ứng dụng truyền vào.
-5. Callback tạo mảng đối số theo thứ tự khai báo trong method và gọi method bằng reflection.
-6. Kết quả method được chuyển thành chuỗi để gửi lại cho mô hình.
+1. `ToolCallingManager` looks up the callback by tool name and invokes `ToolCallback.call(toolInput, toolContext)`.
+2. `MethodToolCallback` parses the JSON string into a map of property names and values.
+3. The callback inspects the parameters of the registered method.
+4. For each parameter, the callback retrieves the value by parameter name and converts it to the corresponding Java type. If the parameter is `ToolContext`, the callback receives the context passed in by the application.
+5. The callback builds an argument array in the declaration order of the method and invokes the method via reflection.
+6. The method result is converted into a string to send back to the model.
 
-Thứ tự thuộc tính trong JSON không quyết định thứ tự tham số Java. Việc ghép dữ liệu dựa trên tên thuộc tính.
+Property order in JSON does not dictate Java parameter order. Data binding relies on property names.
 
-## 2. Tạo MethodToolCallback từ một phương thức
+## 2. Creating MethodToolCallback from a Method
 
-`MethodToolCallback` phù hợp khi muốn tạo tool theo cách lập trình, ví dụ đăng ký tool động theo cấu hình hoặc quyền của người dùng.
+`MethodToolCallback` is suitable when you want to create tools programmatically, such as registering tools dynamically based on configuration or user permissions.
 
-Ví dụ lớp nghiệp vụ:
+Example business class:
 
 ~~~java
 public enum WarehouseCode {
@@ -91,11 +91,11 @@ public class InventoryTools {
             Integer minimumQuantity) {
 
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không được để trống");
+            throw new IllegalArgumentException("SKU must not be blank");
         }
 
         if (minimumQuantity != null && minimumQuantity < 0) {
-            throw new IllegalArgumentException("Số lượng tối thiểu phải không âm");
+            throw new IllegalArgumentException("Minimum quantity must be non-negative");
         }
 
         return inventoryService.lookup(sku, warehouse, minimumQuantity);
@@ -103,7 +103,7 @@ public class InventoryTools {
 }
 ~~~
 
-Tạo callback bằng builder:
+Build the callback with the builder:
 
 ~~~java
 @Configuration
@@ -121,7 +121,7 @@ public class InventoryToolConfiguration {
         );
 
         ToolDefinition definition = ToolDefinitions.builder(method)
-            .description("Tra cứu tồn kho theo SKU, kho và số lượng tối thiểu.")
+            .description("Look up inventory by SKU, warehouse, and minimum quantity.")
             .build();
 
         return MethodToolCallback.builder()
@@ -133,31 +133,31 @@ public class InventoryToolConfiguration {
 }
 ~~~
 
-Ba thành phần quyết định callback hoạt động:
+Three components govern how the callback operates:
 
-- `toolDefinition` mô tả tên tool, nội dung hướng dẫn mô hình và input schema.
-- `toolMethod` là đối tượng phản chiếu `Method` mà callback sẽ gọi.
-- `toolObject` là instance chứa method. Với method instance, trường này là bắt buộc; với method static thì có thể bỏ qua.
+- `toolDefinition` describes the tool name, model-facing instructions, and input schema.
+- `toolMethod` is the reflected `Method` object that the callback will invoke.
+- `toolObject` is the instance containing the method. For instance methods, this field is required; for static methods, it may be omitted.
 
-Trong ví dụ, `inventoryTools` được inject từ Spring container để giữ các dependency và cấu hình mà bean đang sử dụng. Không nên tạo một instance rời bằng `new InventoryTools(...)` nếu lớp cần các service, transaction hoặc proxy do Spring quản lý.
+In the example, `inventoryTools` is injected from the Spring container to preserve the dependencies and configuration used by the bean. Do not create a detached instance via `new InventoryTools(...)` if the class needs Spring-managed services, transactions, or proxies.
 
-`ToolDefinitions.builder(method)` có thể tạo định nghĩa từ method và cho phép tùy chỉnh mô tả. Nếu tự tạo input schema, các tên thuộc tính trong schema vẫn phải khớp tên tham số mà callback dùng để lấy giá trị.
+`ToolDefinitions.builder(method)` can build a definition from the method and allows customizing the description. If creating an input schema manually, the property names in the schema must still match the parameter names the callback uses to retrieve values.
 
-Sau khi tạo callback, có thể cung cấp nó cho `ChatClient` theo từng request:
+After creating the callback, you can pass it to `ChatClient` per request:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Kiểm tra SKU-100 tại kho Hà Nội.")
+    .user("Check SKU-100 at the Hanoi warehouse.")
     .tools(lookupInventoryTool)
     .call()
     .content();
 ~~~
 
-Trong luồng này, `ChatClient` gửi tool definition cho mô hình và vòng tool calling sẽ gọi callback khi mô hình yêu cầu. Đoạn `callback.call(json)` ở các phần sau hữu ích để kiểm thử trực tiếp bước chuyển đổi JSON; ứng dụng thường để `ChatClient` và `ToolCallingAdvisor` điều phối lượt gọi.
+In this flow, `ChatClient` sends the tool definition to the model and the tool calling loop invokes the callback when requested by the model. The `callback.call(json)` snippets in later sections are useful for directly testing the JSON conversion step; applications normally let `ChatClient` and `ToolCallingAdvisor` orchestrate the turn.
 
-## 3. Parse JSON thành map đối số
+## 3. Parsing JSON into an Argument Map
 
-`ToolCallback.call` nhận `toolInput` là chuỗi JSON. Ví dụ:
+`ToolCallback.call` receives `toolInput` as a JSON string. For example:
 
 ~~~java
 String toolInput = """
@@ -169,7 +169,7 @@ String toolInput = """
     """;
 ~~~
 
-Sau khi parse, dữ liệu có cấu trúc tương đương một map:
+After parsing, the data has a structure equivalent to a map:
 
 ~~~java
 Map<String, Object> arguments = Map.of(
@@ -179,13 +179,13 @@ Map<String, Object> arguments = Map.of(
 );
 ~~~
 
-Đây là biểu diễn khái niệm. Giá trị trong map có thể là chuỗi, số, boolean, map lồng nhau, list hoặc `null` tùy JSON đầu vào.
+This is a conceptual representation. Values in the map can be strings, numbers, booleans, nested maps, lists, or `null` depending on the input JSON.
 
-JSON đầu vào phải là một object có cú pháp hợp lệ. JSON bị cắt, thiếu dấu ngoặc, gửi mảng ở cấp gốc hoặc gửi văn bản không phải JSON đều có thể khiến bước parse thất bại.
+The input JSON must be a syntactically valid object. Truncated JSON, missing braces, an array at the root level, or non-JSON text can cause the parsing step to fail.
 
-## 4. Ghép thuộc tính JSON với tham số Java
+## 4. Matching JSON Properties to Java Parameters
 
-Giả sử method có chữ ký:
+Suppose the method has the signature:
 
 ~~~java
 public StockView lookupInventory(
@@ -196,15 +196,15 @@ public StockView lookupInventory(
 }
 ~~~
 
-Callback lấy dữ liệu theo tên tham số:
+The callback retrieves data by parameter name:
 
-| Tham số Java | Khóa JSON | Giá trị mẫu | Kiểu đích |
+| Java Parameter | JSON Key | Sample Value | Target Type |
 |---|---|---|---|
 | `sku` | `sku` | `"SKU-100"` | `String` |
 | `warehouse` | `warehouse` | `"HANOI"` | `WarehouseCode` |
 | `minimumQuantity` | `minimumQuantity` | `5` | `Integer` |
 
-Sau khi chuyển đổi, callback tạo mảng đối số theo đúng thứ tự method:
+After conversion, the callback constructs an argument array in the exact order of the method:
 
 ~~~java
 Object[] methodArguments = {
@@ -214,12 +214,12 @@ Object[] methodArguments = {
 };
 ~~~
 
-Có hai quy tắc cần giữ:
+Two rules must hold:
 
-- Tên khóa JSON phải khớp tên tham số Java.
-- Vị trí phần tử trong mảng phải khớp thứ tự tham số của method.
+- The JSON key name must match the Java parameter name.
+- Each element's position in the array must match the method's parameter order.
 
-JSON object không cần sắp xếp khóa giống chữ ký Java. Ví dụ sau vẫn ánh xạ đúng:
+The JSON object does not need to order keys in the same order as the Java signature. The following example still maps correctly:
 
 ~~~json
 {
@@ -229,13 +229,13 @@ JSON object không cần sắp xếp khóa giống chữ ký Java. Ví dụ sau 
 }
 ~~~
 
-### 4.1. Giữ tên tham số khi biên dịch
+### 4.1. Retaining Parameter Names at Compile Time
 
-Java reflection chỉ đọc được tên tham số có ý nghĩa nếu class được biên dịch với thông tin tên tham số. Nếu thiếu cờ `-parameters`, `Parameter.getName()` có thể trả về tên tổng quát như `arg0`, `arg1` thay vì `sku` hoặc `warehouse`.
+Java reflection can only read meaningful parameter names if the class is compiled with parameter name metadata. Without the `-parameters` flag, `Parameter.getName()` may return generic names such as `arg0`, `arg1` instead of `sku` or `warehouse`.
 
-Khi đó schema có thể lộ ra các tên khó hiểu, và callback cũng không tìm thấy các khóa `sku`, `warehouse` trong map theo tên tham số mong đợi.
+In that case, the schema may expose obscure names, and the callback will fail to find the keys `sku` and `warehouse` in the map under the expected parameter names.
 
-Với Maven, có thể bật lưu tên tham số:
+With Maven, you can enable retaining parameter names:
 
 ~~~xml
 <plugin>
@@ -247,7 +247,7 @@ Với Maven, có thể bật lưu tên tham số:
 </plugin>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -255,17 +255,17 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Một số cấu hình Spring Boot đã bật tùy chọn này. Dù vậy, hãy kiểm tra cấu hình compiler thực tế của module và xác minh schema được sinh ra. Đừng suy đoán tên tham số chắc chắn được giữ chỉ vì source code có tên biến rõ ràng.
+Some Spring Boot configurations enable this option by default. Even so, inspect the actual compiler configuration of the module and verify the generated schema. Never assume parameter names are definitely retained just because the source code has clear variable names.
 
-`@ToolParam` dùng để mô tả tham số và khai báo tính bắt buộc; nó không cung cấp thuộc tính đổi tên tham số Java. Hãy đặt tên tham số có ý nghĩa và nhất quán với JSON key.
+`@ToolParam` is used to describe parameters and declare whether they are required; it does not provide an attribute to rename a Java parameter. Choose meaningful parameter names that are consistent with the JSON keys.
 
-## 5. Chuyển đổi giá trị sang kiểu Java
+## 5. Converting Values to Java Types
 
-Sau khi lấy được giá trị thô từ map, callback chuyển nó sang kiểu khai báo trong method. Kiểu đích được xác định từ metadata của tham số, bao gồm generic type khi có.
+After retrieving the raw value from the map, the callback converts it to the type declared in the method. The target type is determined from the parameter's metadata, including generic types when present.
 
-### 5.1. Chuỗi, số và boolean
+### 5.1. Strings, Numbers, and Booleans
 
-Ví dụ chữ ký:
+Example signature:
 
 ~~~java
 public SearchResult search(
@@ -288,18 +288,18 @@ JSON arguments:
 }
 ~~~
 
-Các giá trị JSON được chuyển sang kiểu Java tương ứng:
+JSON values are converted to the corresponding Java types:
 
-- Chuỗi JSON thành `String`.
-- Số nguyên thành kiểu số nguyên phù hợp như `Integer`.
-- Số thập phân thành kiểu số như `BigDecimal`.
-- Giá trị đúng/sai thành `Boolean`.
+- JSON string to `String`.
+- Integer to a matching integer type such as `Integer`.
+- Decimal number to a numeric type such as `BigDecimal`.
+- True/false value to `Boolean`.
 
-Không nên gửi số dưới dạng chuỗi nếu schema khai báo kiểu số. Ví dụ `"2"` khác `2`. Dữ liệu sai kiểu có thể gây lỗi chuyển đổi trước khi method được gọi.
+Do not send numbers as strings when the schema declares a numeric type. For example, `"2"` differs from `2`. Mismatched types can cause conversion errors before the method is invoked.
 
-### 5.2. Enum
+### 5.2. Enums
 
-Giả sử method nhận:
+Suppose the method accepts:
 
 ~~~java
 public StockView lookup(String sku, WarehouseCode warehouse) {
@@ -316,15 +316,15 @@ JSON:
 }
 ~~~
 
-Giá trị `"HANOI"` được chuyển thành `WarehouseCode.HANOI`. Tên enum phải khớp với hằng enum mà ứng dụng khai báo và quy tắc chuyển đổi đang dùng.
+The value `"HANOI"` is converted to `WarehouseCode.HANOI`. The enum name must match the enum constant declared by the application and the active conversion rules.
 
-Nếu mô hình gửi `"HaNoi"` hoặc `"Hanoi Warehouse"` trong khi enum chỉ có `HANOI`, việc chuyển đổi có thể thất bại. Hãy mô tả các lựa chọn rõ ràng trong input schema và xác thực dữ liệu ở backend.
+If the model sends `"HaNoi"` or `"Hanoi Warehouse"` while the enum only defines `HANOI`, conversion can fail. Clearly describe allowed choices in the input schema and validate data in the backend.
 
-### 5.3. Object và record lồng nhau
+### 5.3. Nested Objects and Records
 
-JSON object lồng nhau có thể được chuyển thành record hoặc POJO tương ứng.
+Nested JSON objects can be converted into the corresponding records or POJOs.
 
-Ví dụ kiểu Java:
+Example Java types:
 
 ~~~java
 public record QuantityRange(
@@ -357,13 +357,13 @@ JSON arguments:
 }
 ~~~
 
-Callback chuyển object `filter` thành `InventoryFilter`; object `quantity` bên trong trở thành `QuantityRange`. Các thuộc tính con được ánh xạ theo tên và kiểu tương ứng.
+The callback converts the `filter` object into `InventoryFilter`; the inner `quantity` object becomes `QuantityRange`. Nested properties are mapped by their corresponding names and types.
 
-Với record, nên giữ tên component rõ ràng và dùng cấu trúc dữ liệu có thể serialize/deserialize bằng Jackson. Với POJO, kiểm tra tên thuộc tính, constructor và cấu hình Jackson phù hợp.
+For records, keep component names clear and use data structures serializable/deserializable by Jackson. For POJOs, check property names, constructors, and appropriate Jackson configuration.
 
-### 5.4. List và generic type
+### 5.4. Lists and Generic Types
 
-Ví dụ method:
+Example method:
 
 ~~~java
 public List<StockView> lookupMany(List<String> skus) {
@@ -379,15 +379,15 @@ JSON:
 }
 ~~~
 
-Callback cần giữ thông tin generic `List<String>` để chuyển từng phần tử thành chuỗi. Nếu chỉ biết kiểu raw `List`, thông tin kiểu phần tử sẽ không đầy đủ.
+The callback needs to retain the generic type information `List<String>` to convert each element into a string. If only the raw `List` type were known, element type information would be incomplete.
 
-Spring AI sử dụng kiểu tham số tổng quát khi chuyển đổi để xử lý các cấu trúc như danh sách object hoặc map lồng nhau. Dù chuyển đổi thành công, ứng dụng vẫn phải giới hạn số phần tử, kiểm tra từng mã và kiểm soát kích thước kết quả.
+Spring AI uses generic parameter type information during conversion to handle structures such as lists of objects or nested maps. Even when conversion succeeds, the application must still bound the number of elements, validate each code, and control result size.
 
-## 6. ToolContext được chèn riêng
+## 6. ToolContext Is Injected Separately
 
-`ToolContext` không phải đối số do mô hình tạo ra. Đây là dữ liệu ngữ cảnh do ứng dụng cung cấp để method dùng nội bộ, chẳng hạn tenant ID, user ID, request metadata hoặc thông tin phiên đã xác thực.
+`ToolContext` is not an argument generated by the model. It is contextual data supplied by the application for internal method use, such as tenant ID, user ID, request metadata, or authenticated session details.
 
-Ví dụ method:
+Example method:
 
 ~~~java
 public StockView lookupInventory(
@@ -398,14 +398,14 @@ public StockView lookupInventory(
     String tenantId = (String) toolContext.getContext().get("tenantId");
 
     if (tenantId == null || tenantId.isBlank()) {
-        throw new AccessDeniedException("Thiếu tenant hợp lệ");
+        throw new AccessDeniedException("Missing valid tenant");
     }
 
     return inventoryService.lookup(tenantId, sku, warehouse);
 }
 ~~~
 
-Khi gọi callback trực tiếp, ứng dụng truyền context:
+When calling the callback directly, the application supplies the context:
 
 ~~~java
 String result = lookupInventoryTool.call(
@@ -419,24 +419,24 @@ String result = lookupInventoryTool.call(
 );
 ~~~
 
-Trong quá trình build đối số, `MethodToolCallback` nhận diện tham số có kiểu `ToolContext` và chèn context được truyền vào. Nó không tìm khóa `toolContext` trong JSON arguments.
+While building arguments, `MethodToolCallback` recognizes parameters of type `ToolContext` and injects the passed-in context. It does not look for a `toolContext` key in the JSON arguments.
 
-Do đó:
+Therefore:
 
-- `ToolContext` không xuất hiện trong input schema của mô hình.
-- Tenant ID và user ID phải lấy từ security context hoặc nguồn server-side đáng tin cậy.
-- Backend vẫn phải kiểm tra quyền trước khi truy cập dữ liệu.
-- Không đưa bí mật, token hoặc quyền hạn vào JSON arguments để mô hình tự điền.
+- `ToolContext` does not appear in the model's input schema.
+- Tenant ID and user ID must come from the security context or a trusted server-side source.
+- The backend must still enforce authorization checks before accessing data.
+- Do not place secrets, tokens, or privileges into JSON arguments for the model to populate.
 
-Nếu method có tham số `ToolContext` nhưng callback được gọi mà không có context cần thiết, quá trình thực thi có thể thất bại. Hãy bảo đảm đường gọi luôn truyền context hợp lệ khi method yêu cầu.
+If a method has a `ToolContext` parameter but the callback is invoked without the required context, execution can fail. Ensure the call path always passes valid context when the method expects it.
 
-## 7. Gọi method bằng reflection và chuyển kết quả
+## 7. Invoking the Method via Reflection and Converting the Result
 
-Sau khi tạo đủ đối số, callback dùng `Method.invoke(...)` để gọi method trên instance đã đăng ký. Với method instance, target là `toolObject`; với method static, không cần instance.
+Once all arguments are assembled, the callback uses `Method.invoke(...)` to invoke the method on the registered instance. For instance methods, the target is `toolObject`; for static methods, no instance is required.
 
-`MethodToolCallback` cần chuyển object kết quả thành chuỗi để gửi lại cho mô hình. Mặc định, `DefaultToolCallResultConverter` sử dụng Jackson để serialize kết quả.
+`MethodToolCallback` needs to convert the result object into a string to send back to the model. By default, `DefaultToolCallResultConverter` uses Jackson to serialize the result.
 
-Ví dụ kết quả:
+Example result:
 
 ~~~json
 {
@@ -446,35 +446,35 @@ Ví dụ kết quả:
 }
 ~~~
 
-Nếu ứng dụng cần định dạng kết quả khác, Spring AI cho phép cấu hình `ToolCallResultConverter` tùy chỉnh thông qua builder hoặc metadata tương ứng.
+If the application needs a different result format, Spring AI lets you configure a custom `ToolCallResultConverter` via the builder or corresponding metadata.
 
-Cần giữ kết quả gọn và có ý nghĩa nghiệp vụ. Không trả về toàn bộ entity chứa thông tin nhạy cảm hoặc quan hệ dữ liệu không cần thiết. Chỉ trả về các trường mà mô hình cần để hoàn thành yêu cầu.
+Keep results compact and semantically meaningful. Do not return full entities containing sensitive information or unnecessary data relationships. Return only the fields the model needs to fulfill the request.
 
-## 8. Các lỗi thường gặp trong quá trình chuyển đổi
+## 8. Common Errors During Conversion
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| JSON parse thất bại | Chuỗi arguments sai cú pháp hoặc không phải JSON object | Kiểm tra raw tool input, schema và model/provider |
-| Không tìm thấy giá trị theo tên | JSON key khác tên tham số Java hoặc thiếu thông tin tên tham số trong bytecode | Bật `-parameters`, kiểm tra schema và chữ ký method |
-| Sai kiểu dữ liệu | Gửi chuỗi thay cho số, object sai cấu trúc hoặc enum không hợp lệ | Sửa mô tả/schema và xác thực kiểu |
-| Tham số bắt buộc bị thiếu | Mô hình bỏ qua key hoặc schema khai báo sai required | Khai báo required đúng và kiểm tra null trước khi dùng |
-| Primitive nhận null | Tham số kiểu `int`, `boolean` không thể chứa null khi key bị bỏ qua | Dùng wrapper cho tham số có thể vắng mặt; giữ primitive cho giá trị bắt buộc |
-| Method không thể được gọi | Sai target object, method không tương thích hoặc reflection không truy cập được | Kiểm tra `toolMethod`, `toolObject` và quyền truy cập |
-| Method ném exception | Quy tắc nghiệp vụ hoặc hệ thống phụ trợ từ chối | Xử lý exception và trả lỗi đã làm sạch |
+| JSON parsing failed | Malformed arguments string or not a JSON object | Check raw tool input, schema, and model/provider |
+| Value not found by name | JSON key differs from Java parameter name or parameter names missing in bytecode | Enable `-parameters`, verify schema and method signature |
+| Wrong data type | String sent instead of number, malformed object structure, or invalid enum | Fix description/schema and validate types |
+| Required parameter missing | Model omitted key or schema incorrectly marked required | Mark required accurately and check for null before use |
+| Primitive receives null | Primitive parameter like `int`, `boolean` cannot hold null when key is omitted | Use wrapper types for optional parameters; keep primitives for required values |
+| Method cannot be invoked | Wrong target object, incompatible method, or inaccessible via reflection | Check `toolMethod`, `toolObject`, and visibility |
+| Method throws exception | Business rules or downstream system rejected the request | Handle exception and return a sanitized error |
 
-### 8.1. Thiếu tham số và primitive
+### 8.1. Missing Parameters and Primitives
 
-Nếu một key không có trong JSON, giá trị tra cứu có thể là `null`. Kiểu wrapper như `Integer` và `Boolean` có thể biểu diễn null; kiểu nguyên thủy như `int` và `boolean` thì không.
+If a key is absent from the JSON, the looked-up value may be `null`. Wrapper types like `Integer` and `Boolean` can represent null; primitive types like `int` and `boolean` cannot.
 
-Vì vậy, nếu tham số có thể bị bỏ qua, hãy dùng wrapper và đặt `required = false`:
+Therefore, if a parameter can be omitted, use a wrapper type and set `required = false`:
 
-Mặc định, Spring AI xem các tham số method là bắt buộc. Có thể khai báo tùy chọn bằng `@ToolParam(required = false)` hoặc `@Nullable`. Khai báo này ảnh hưởng input schema mà mô hình nhìn thấy; nó không thay thế việc xử lý giá trị thiếu trong method.
+By default, Spring AI treats method parameters as required. You can mark a parameter optional with `@ToolParam(required = false)` or `@Nullable`. This declaration affects the input schema seen by the model; it does not replace handling missing values inside the method.
 
 ~~~java
 public SearchResult search(
         String keyword,
         @ToolParam(
-            description = "Trang kết quả, mặc định là trang 1",
+            description = "Result page, defaults to page 1",
             required = false
         )
         Integer page) {
@@ -484,35 +484,35 @@ public SearchResult search(
 }
 ~~~
 
-Đừng chỉ dựa vào schema để bảo đảm mô hình gửi đủ trường. Backend phải xử lý trường thiếu và giá trị ngoài phạm vi.
+Do not rely solely on the schema to guarantee the model sends every field. The backend must handle missing fields and out-of-range values.
 
-### 8.2. Xử lý exception
+### 8.2. Exception Handling
 
-Khi method nghiệp vụ ném exception, lỗi từ lời gọi reflection có thể được Spring AI bọc trong `ToolExecutionException`. `ToolExecutionExceptionProcessor` quyết định đưa thông báo lỗi về cho mô hình để nó giải thích/thử bước khác hay ném lỗi lên caller.
+When a business method throws an exception, the error from the reflection call may be wrapped by Spring AI in a `ToolExecutionException`. `ToolExecutionExceptionProcessor` decides whether to send an error message back to the model so it can explain or try another step, or to throw the error to the caller.
 
-Không nên để thông báo lỗi chứa SQL, stack trace, tên máy chủ, token hoặc dữ liệu nhạy cảm được gửi vào hội thoại. Hãy ánh xạ lỗi thành mã và thông báo an toàn. Với lỗi phân quyền, không cho phép mô hình thử lại bằng cách tự thay tenant hoặc user ID.
+Do not let error messages containing SQL, stack traces, hostnames, tokens, or sensitive data enter the conversation. Map errors to safe codes and messages. For authorization errors, never allow the model to retry by substituting a different tenant or user ID on its own.
 
-Nếu cần điều khiển cách xử lý lỗi, cấu hình `ToolExecutionExceptionProcessor` phù hợp với chính sách của ứng dụng. Các lỗi xác thực, lỗi nghiệp vụ và lỗi hạ tầng có thể cần cách phản hồi khác nhau.
+If you need control over error handling, configure a `ToolExecutionExceptionProcessor` aligned with your application policy. Validation errors, business errors, and infrastructure errors may require different response strategies.
 
-## 9. Kiểm thử quá trình chuyển đổi JSON sang Java
+## 9. Testing JSON-to-Java Conversion
 
-Kiểm thử nên xác minh việc ánh xạ và thực thi, không chỉ xác minh JSON có cú pháp đúng.
+Testing should verify both mapping and execution, not merely that JSON is syntactically valid.
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Verify |
 |---|---|
-| Chuỗi hợp lệ | JSON key được ánh xạ đúng vào `String` |
-| Số nguyên | Số JSON được chuyển thành kiểu số mong đợi |
-| Enum hợp lệ | Giá trị được chuyển thành đúng enum constant |
-| Enum không hợp lệ | Callback báo lỗi và không gọi service |
-| Object lồng nhau | Record/POJO và các trường con được chuyển đổi đúng |
-| List generic | Từng phần tử có đúng kiểu |
-| JSON đảo thứ tự key | Vẫn ánh xạ đúng theo tên |
-| Key bị thiếu | Wrapper nhận null và backend xử lý theo hợp đồng |
-| ToolContext | Context được chèn riêng, không lấy từ JSON |
-| Method ném lỗi | Lỗi được chuyển qua cơ chế exception processor |
-| Result conversion | Kết quả method được serialize thành chuỗi mong muốn |
+| Valid string | JSON key maps accurately to `String` |
+| Integer | JSON number converts to the expected numeric type |
+| Valid enum | Value converts to the exact enum constant |
+| Invalid enum | Callback reports an error and does not invoke the service |
+| Nested object | Record/POJO and child fields convert accurately |
+| Generic list | Each element has the right type |
+| Reordered JSON keys | Still maps accurately by name |
+| Missing key | Wrapper receives null and backend handles per contract |
+| ToolContext | Context is injected separately, not read from JSON |
+| Method throws error | Error is routed through the exception processor mechanism |
+| Result conversion | Method result serializes to the expected string |
 
-Ví dụ unit test callback trực tiếp:
+Example unit test directly on the callback:
 
 ~~~java
 @Test
@@ -541,7 +541,7 @@ void mapsJsonArgumentsToMethodParameters() throws Exception {
 
     ToolCallback callback = MethodToolCallback.builder()
         .toolDefinition(ToolDefinitions.builder(method)
-            .description("Tra cứu tồn kho")
+            .description("Look up inventory")
             .build())
         .toolMethod(method)
         .toolObject(target)
@@ -563,29 +563,28 @@ void mapsJsonArgumentsToMethodParameters() throws Exception {
 }
 ~~~
 
-Ví dụ trên kiểm tra rằng thứ tự key JSON không ảnh hưởng kết quả ánh xạ. Khi viết test thực tế, cần dùng đúng method, target object và schema của dự án; nếu method cần `ToolContext`, hãy truyền context trong lời gọi `callback.call(json, toolContext)`.
+The example above verifies that JSON key order does not affect mapping results. When writing real tests, use your project's actual method, target object, and schema; if the method needs `ToolContext`, pass the context in the `callback.call(json, toolContext)` invocation.
 
-Ngoài unit test callback, nên có integration test với `ChatClient` và model giả lập để xác minh tool definition được gửi đi, callback được chọn đúng, arguments được chuyển đổi và tool result được đưa trở lại hội thoại.
+In addition to callback unit tests, add integration tests with `ChatClient` and a mocked model to verify the tool definition is sent, the right callback is selected, arguments are converted, and the tool result is fed back into the conversation.
 
-## 10. Giới hạn và lưu ý khi thiết kế method
+## 10. Limitations and Considerations When Designing Methods
 
-`MethodToolCallback` dành cho các method đồng bộ có tham số và kết quả có thể biểu diễn bằng schema/JSON. Một số kiểu không được hỗ trợ làm tham số hoặc kiểu trả về của method tool, gồm:
+`MethodToolCallback` is meant for synchronous methods whose parameters and results can be represented by schema/JSON. Several types are not supported as parameters or return types of tool methods, including:
 
-- `Optional`: dùng `@Nullable` hoặc `@ToolParam(required = false)` thay thế.
-- Kiểu bất đồng bộ như `CompletableFuture` hoặc `Future`.
-- Kiểu reactive như `Mono`, `Flux` hoặc `Flow`.
-- Kiểu functional như `Function`, `Supplier` hoặc `Consumer`.
+- `Optional`: use `@Nullable` or `@ToolParam(required = false)` instead.
+- Asynchronous types such as `CompletableFuture` or `Future`.
+- Reactive types such as `Mono`, `Flux`, or `Flow`.
+- Functional types such as `Function`, `Supplier`, or `Consumer`.
 
-Các kiểu này không có biểu diễn input/output phù hợp với hợp đồng JSON của method tool trong cơ chế này. Nếu cần xử lý bất đồng bộ hoặc reactive, hãy thiết kế adapter đồng bộ phù hợp hoặc dùng cơ chế tool callback chuyên biệt.
+These types lack suitable input/output representations for the JSON contract of method tools in this mechanism. If asynchronous or reactive processing is needed, design an appropriate synchronous adapter or use a specialized tool callback mechanism.
 
-Nên giữ method tool mỏng: nhận đối số, xác thực, lấy context cần thiết và gọi service nghiệp vụ. Không đưa toàn bộ logic nghiệp vụ vào reflection callback. Điều đó giúp service vẫn kiểm thử được độc lập và có thể được tái sử dụng từ REST API, job hoặc luồng khác.
+Keep tool methods thin: accept arguments, validate, retrieve required context, and call the business service. Do not embed full business logic inside reflection callbacks. This keeps the service independently testable and reusable from REST APIs, jobs, or other flows.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): ToolCallback, MethodToolCallback, input schema, ToolContext, result conversion, giới hạn kiểu và xử lý exception.
-- [Spring AI — MethodToolCallback API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/method/MethodToolCallback.html): builder và các phương thức call.
-- [Java Reflection — Parameter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Parameter.html): thông tin tên và kiểu của tham số được phản chiếu.
-- [Java Compiler — -parameters](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): tùy chọn lưu tên tham số trong file class.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): ToolCallback, MethodToolCallback, input schema, ToolContext, result conversion, type limitations, and exception handling.
+- [Spring AI — MethodToolCallback API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/method/MethodToolCallback.html): builder and call methods.
+- [Java Reflection — Parameter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Parameter.html): name and type metadata of reflected parameters.
+- [Java Compiler — -parameters](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): option to store parameter names in class files.
 
-JSON arguments là hợp đồng dữ liệu đầu vào của tool. Khi tên thuộc tính, schema, kiểu Java và context được thống nhất, MethodToolCallback có thể chuyển dữ liệu thành lời gọi method có kiểm soát; ứng dụng vẫn phải xác thực và xử lý lỗi trước khi để thao tác nghiệp vụ tác động đến hệ thống.
-
+JSON arguments serve as the tool's input data contract. When property names, schema, Java types, and context are aligned, `MethodToolCallback` can turn data into controlled method invocations; the application must still validate inputs and handle errors before allowing business operations to affect the system.

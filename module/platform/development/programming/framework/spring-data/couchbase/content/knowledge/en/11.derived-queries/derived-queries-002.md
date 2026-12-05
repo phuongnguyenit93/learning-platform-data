@@ -1,24 +1,24 @@
-# Tra cứu theo trường đơn và nhiều trường kết hợp
+# Single-Field and Multi-Field Combined Lookups
 
-Trong **SPRING_DATA_COUCHBASE**, *derived query* cho phép khai báo điều kiện tìm document ngay trong tên phương thức repository. Bài học thuộc chương **Truy vấn dẫn xuất** và tập trung vào hai nhu cầu phổ biến: **tra cứu theo một trường** và **kết hợp nhiều trường** bằng `And`, `Or`, toán tử so sánh và tập giá trị.
+In **SPRING_DATA_COUCHBASE**, *derived queries* allow you to declare document lookup conditions directly in a repository method name. This lesson belongs to the **Derived Queries** chapter and focuses on two common needs: **single-field lookups** and **multi-field combinations** using `And`, `Or`, comparison operators, and value sets.
 
-Ở Couchbase, cú pháp Java chỉ là lớp biểu diễn yêu cầu. Khi thực thi, Spring Data Couchbase dựa trên **document mapping** để ánh xạ thuộc tính Java sang trường JSON, tạo truy vấn **SQL++** chạy trên bucket/scope/collection, và sử dụng **index** để tìm dữ liệu. Vì vậy hiệu năng và độ nhất quán của kết quả còn chịu ảnh hưởng từ mô hình lưu trữ, TTL và cập nhật index. Tầng truy cập cũng có thể cần CAS, giao dịch và API reactive trong các luồng nghiệp vụ liên quan.
+In Couchbase, Java syntax is only the layer expressing the request. At runtime, Spring Data Couchbase relies on **document mapping** to map Java properties to JSON fields, builds a **SQL++** query running against a bucket/scope/collection, and uses an **index** to locate the data. Therefore, query performance and result consistency are also shaped by the storage model, TTL, and index updates. The data access layer may also need CAS, transactions, and reactive APIs in related business flows.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết `findByEmail`, `findByStatus` và giải thích điều kiện lọc trên một trường.
-2. Viết `findByStatusAndCity`, `findByStatusOrCity`, phân tích ý nghĩa logic và thứ tự tham số.
-3. Kết hợp bằng nhau với `GreaterThan`, `Between`, `In`; tra cứu theo property lồng nhau.
-4. Phân biệt truy vấn theo ID với truy vấn theo thuộc tính document.
-5. Chọn kiểu trả về, sắp xếp và phân trang phù hợp với quy mô tập kết quả.
-6. Kiểm tra index, dữ liệu `NULL`/`MISSING` và consistency khi truy vấn ngay sau khi ghi.
-7. Chọn `@Query` hoặc `CouchbaseTemplate` khi tên phương thức không thể biểu đạt rõ điều kiện.
+1. Write `findByEmail` and `findByStatus` and explain single-field filter conditions.
+2. Write `findByStatusAndCity` and `findByStatusOrCity`, and analyze their logical meaning and parameter order.
+3. Combine equality with `GreaterThan`, `Between`, and `In`; query by nested properties.
+4. Distinguish ID-based lookups from queries by document properties.
+5. Choose return types, sorting, and pagination suited to the size of the result set.
+6. Verify indexes, `NULL`/`MISSING` data, and consistency when querying right after writes.
+7. Choose `@Query` or `CouchbaseTemplate` when method names cannot express conditions clearly.
 
-## 2. Ví dụ dữ liệu và entity dùng xuyên suốt
+## 2. Example Data and Entity Used Throughout
 
-Giả sử ứng dụng CRM sử dụng bucket `app`, scope `crm` và collection `customers`. Mỗi document lưu thông tin cơ bản của khách hàng:
+Suppose a CRM application uses bucket `app`, scope `crm`, and collection `customers`. Each document stores basic customer information:
 
 ```json
 {
@@ -30,9 +30,9 @@ Giả sử ứng dụng CRM sử dụng bucket `app`, scope `crm` và collection
 }
 ```
 
-Một document có thể mang ID riêng, chẳng hạn `customer::1001`; ID là metadata khóa của document và không nhất thiết xuất hiện thành trường `id` trong nội dung JSON.
+A document can have its own ID, such as `customer::1001`; the ID is document key metadata and does not necessarily appear as an `id` field inside the JSON body.
 
-Khai báo Java:
+Java declaration:
 
 ```java
 package example.crm;
@@ -68,10 +68,10 @@ public class Customer {
     private Instant createdAt;
 
     protected Customer() {
-        // Cho cơ chế document mapping.
+        // For document mapping.
     }
 
-    // Constructor nghiệp vụ và getters/setters được lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 ```
 
@@ -113,81 +113,81 @@ public interface CustomerRepository
 }
 ```
 
-Hai phiên bản `findByStatusAndCity` hợp lệ vì khác số lượng tham số: phương thức phân trang nhận thêm `Pageable`.
+Both overloads of `findByStatusAndCity` are valid because they have different parameter counts: the paginated method takes an additional `Pageable`.
 
-**Quy tắc mapping:** Tên phương thức dùng property Java `loyaltyPoints` và `createdAt`, dù trong JSON tên là `loyalty_points` và `created_at`. Spring Data xử lý ánh xạ này. Không chèn tên trường vật lý vào tên phương thức một cách máy móc.
+**Mapping rule:** Method names use the Java properties `loyaltyPoints` and `createdAt`, even though the JSON field names are `loyalty_points` and `created_at`. Spring Data handles this mapping. Do not mechanically insert physical field names into method names.
 
-## 3. Tra cứu theo một trường
+## 3. Single-Field Lookups
 
-### 3.1. Điều kiện bằng nhau
+### 3.1. Equality Condition
 
 ```java
 List<Customer> findByStatus(String status);
 ```
 
-Lời gọi:
+The call:
 
 ```java
 List<Customer> active = repository.findByStatus("ACTIVE");
 ```
 
-được hiểu là lấy các khách hàng có `status` bằng `ACTIVE`. Có thể hình dung điều kiện SQL++:
+is interpreted as retrieving customers whose `status` equals `ACTIVE`. You can visualize the SQL++ condition as:
 
 ```sql
--- Minh họa điều kiện, không phải bản sao SQL++ framework sinh ra.
+-- Illustrates the condition, not an exact copy of the framework-generated SQL++.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`status` = $status;
 ```
 
-Spring Data Couchbase có thể bổ sung projection metadata và điều kiện phân biệt kiểu entity, tùy cấu hình/phiên bản. Dữ liệu đầu vào được binding như tham số của truy vấn; không nên tự ghép trực tiếp chuỗi do người dùng cung cấp vào SQL++.
+Spring Data Couchbase may add metadata projections and an entity-type discriminator condition depending on configuration and version. Input data is bound as query parameters; you should not concatenate user-supplied strings directly into SQL++.
 
-Các phương thức `findByEmail`, `findByCity` hoạt động theo cùng nguyên tắc lọc trường bằng giá trị tham số.
+The methods `findByEmail` and `findByCity` work by the same principle of filtering a field against a parameter value.
 
-### 3.2. Tra cứu dự kiến duy nhất với `Optional`
+### 3.2. Expected-Unique Lookups with `Optional`
 
 ```java
 Optional<Customer> maybeCustomer =
     repository.findByEmail("lan@example.test");
 ```
 
-Kết quả có thể là `Optional.empty()` (không có document) hoặc một `Customer`. Tuy nhiên, **email không mặc nhiên là khóa duy nhất**: secondary index trên `email` chỉ phục vụ tra cứu, không tự đảm bảo uniqueness. Nếu hai document cùng email, kiểu đơn trị có thể gây lỗi vì nhiều kết quả hơn kỳ vọng. Phải có quy tắc nghiệp vụ và thao tác ghi phù hợp để đảm bảo tính duy nhất nếu ứng dụng phụ thuộc vào giả định này.
+The result can be `Optional.empty()` (no document) or a single `Customer`. However, **email is not inherently a unique key**: a secondary index on `email` only supports lookup and does not enforce uniqueness by itself. If two documents share the same email, a single-value return type can throw an error because more results are returned than expected. Proper business rules and write operations must enforce uniqueness if the application relies on that assumption.
 
-### 3.3. Tìm theo ID khác với tìm theo trường
+### 3.3. Finding by ID vs. Finding by Field
 
-| Tác vụ | Phương thức | Đặc điểm |
+| Task | Method | Characteristics |
 | --- | --- | --- |
-| Tìm theo document ID | `findById("customer::1001")` | Thường dùng truy cập **key-value** theo khóa. |
-| Tìm theo email | `findByEmail("lan@example.test")` | Truy vấn theo nội dung document, thường dùng **SQL++ và index**. |
-| Tìm mọi document có status | `findByStatus("ACTIVE")` | Truy vấn theo trường nội dung, có thể trả rất nhiều document. |
+| Find by document ID | `findById("customer::1001")` | Typically uses **key-value** access by key. |
+| Find by email | `findByEmail("lan@example.test")` | Queries by document content, typically using **SQL++ and an index**. |
+| Find all documents with status | `findByStatus("ACTIVE")` | Queries by a content field; may return very many documents. |
 
-Biết document ID thì ưu tiên `findById` cho trường hợp lấy một document theo khóa. Một tên phương thức `findByEmail` vẫn là truy vấn trường ngay cả khi có document được đặt ID trùng với email.
+When you know the document ID, prefer `findById` for fetching a single document by key. A method named `findByEmail` remains a field query even if a document's ID happens to match its email.
 
-## 4. Kết hợp hai hoặc nhiều trường bằng `And`
+## 4. Combining Two or More Fields with `And`
 
-Phương thức:
+Method:
 
 ```java
 List<Customer> findByStatusAndCity(String status, String city);
 ```
 
-Lời gọi:
+Call:
 
 ```java
 List<Customer> customers =
     repository.findByStatusAndCity("ACTIVE", "HANOI");
 ```
 
-thể hiện điều kiện:
+expresses the condition:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
   AND c.`city` = "HANOI"
 ```
 
-Hai điều kiện phải **đồng thời đúng**. Thứ tự tham số Java tương ứng với thứ tự các property trong tên phương thức. Ví dụ truyền `("HANOI", "ACTIVE")` vẫn có thể hợp lệ về kiểu dữ liệu nhưng sẽ lọc nhầm `status = "HANOI"` và `city = "ACTIVE"`.
+Both conditions must hold **simultaneously**. The order of Java parameters corresponds to the order of properties in the method name. Passing `("HANOI", "ACTIVE")` may still type-check, but it will mistakenly filter for `status = "HANOI"` and `city = "ACTIVE"`.
 
-Một ví dụ kết hợp ba điều kiện:
+An example combining three conditions:
 
 ```java
 List<Customer> findByStatusAndCityAndLoyaltyPointsGreaterThan(
@@ -195,19 +195,19 @@ List<Customer> findByStatusAndCityAndLoyaltyPointsGreaterThan(
 );
 ```
 
-Đọc là: `status = ? AND city = ? AND loyalty_points > ?`.
+Read as: `status = ? AND city = ? AND loyalty_points > ?`.
 
-### 4.1. Kết hợp điều kiện bằng với so sánh
+### 4.1. Combining Equality with Comparisons
 
-| Yêu cầu | Dạng tên phương thức |
+| Requirement | Method name pattern |
 | --- | --- |
-| Khách hàng ACTIVE có trên 100 điểm | `findByStatusAndLoyaltyPointsGreaterThan` |
-| Khách hàng ACTIVE có điểm dưới ngưỡng | `findByStatusAndLoyaltyPointsLessThan` |
-| Khách hàng tại HANOI có điểm trong khoảng | `findByCityAndLoyaltyPointsBetween` |
-| Khách hàng có status thuộc tập giá trị | `findByStatusIn` |
-| Khách hàng ACTIVE thuộc một trong nhiều thành phố | `findByStatusAndCityIn` |
+| ACTIVE customers with over 100 points | `findByStatusAndLoyaltyPointsGreaterThan` |
+| ACTIVE customers with points below a threshold | `findByStatusAndLoyaltyPointsLessThan` |
+| Customers in HANOI with points in a range | `findByCityAndLoyaltyPointsBetween` |
+| Customers whose status is in a value set | `findByStatusIn` |
+| ACTIVE customers in one of several cities | `findByStatusAndCityIn` |
 
-Để minh họa cú pháp đầy đủ:
+To illustrate the full syntax:
 
 ```java
 List<Customer> findByCityAndLoyaltyPointsBetween(
@@ -219,9 +219,9 @@ List<Customer> findByStatusIn(
 );
 ```
 
-`GreaterThan` **không bao gồm** giá trị đúng bằng ngưỡng. Nếu nghiệp vụ muốn `>=`, cần sử dụng từ khóa tương đương được Spring Data Couchbase hỗ trợ trong phiên bản ứng dụng (ví dụ `GreaterThanEqual`). Một số từ khóa của Spring Data nói chung có thể khác khả năng hỗ trợ hoặc cách diễn giải trong từng data module; phải thử những biến thể ít phổ biến trên đúng phiên bản đang chạy.
+`GreaterThan` **excludes** values exactly equal to the threshold. If the business rule requires `>=`, use the equivalent keyword supported by Spring Data Couchbase in your application version (for example, `GreaterThanEqual`). Some Spring Data keywords in general can differ in support or interpretation across data modules; always test less common variants against your running version.
 
-### 4.2. `In` không phải `Or` theo nhiều trường
+### 4.2. `In` Is Not a Cross-Field `Or`
 
 ```java
 List<Customer> selected = repository.findByStatusAndCityIn(
@@ -230,18 +230,18 @@ List<Customer> selected = repository.findByStatusAndCityIn(
 );
 ```
 
-Ý nghĩa: `status = "ACTIVE" AND city IN ["HANOI", "DANANG"]`.
+Meaning: `status = "ACTIVE" AND city IN ["HANOI", "DANANG"]`.
 
-Phương thức trên chỉ dùng một điều kiện `status`, còn `city` nằm trong tập. Nếu **cả hai trường** đều phải thuộc hai tập thì tên phù hợp về ý định là `findByStatusInAndCityIn(...)`, với hai tham số kiểu collection.
+The method above applies a single `status` condition while `city` belongs to a set. If **both fields** must belong to two sets, the intent-appropriate name is `findByStatusInAndCityIn(...)`, with two collection parameters.
 
-Tại tầng service, cần xác định rõ cách xử lý tập rỗng:
+At the service layer, clearly define how an empty collection is handled:
 
-- Danh sách rỗng nghĩa là **không có giá trị nào được chọn** → có thể trả kết quả rỗng mà không cần gọi repository.
-- Danh sách rỗng nghĩa là **không áp dụng bộ lọc thành phố** → nên gọi biến thể chỉ lọc status.
+- An empty list means **no values were selected** → you can return an empty result without calling the repository.
+- An empty list means **do not apply the city filter** → call the variant that filters only by status.
 
-Không nên mặc định `IN []` hoặc collection tham số `null` sẽ luôn có một hành vi thuận tiện và giống nhau ở mọi phiên bản.
+Do not assume `IN []` or a `null` collection parameter will always have the same convenient behavior across all versions.
 
-## 5. Tra cứu bằng `Or` và nhóm điều kiện
+## 5. Lookups with `Or` and Condition Grouping
 
 ```java
 List<Customer> findByStatusOrCity(String status, String city);
@@ -252,11 +252,11 @@ List<Customer> customers =
     repository.findByStatusOrCity("ACTIVE", "HANOI");
 ```
 
-Ý nghĩa: lấy khách hàng ở trạng thái ACTIVE **hoặc** cư trú tại HANOI. Một document chỉ cần đáp ứng một trong hai điều kiện.
+Meaning: retrieve customers who have status ACTIVE **or** reside in HANOI. A document only needs to satisfy one of the two conditions.
 
-Dữ liệu ví dụ:
+Example dataset:
 
-| ID | Status | City | Điểm thưởng |
+| ID | Status | City | Loyalty Points |
 | --- | --- | --- | ---: |
 | `c1` | ACTIVE | HANOI | 120 |
 | `c2` | ACTIVE | HCM | 40 |
@@ -264,9 +264,9 @@ Dữ liệu ví dụ:
 | `c4` | SUSPENDED | DANANG | 80 |
 | `c5` | ACTIVE | DANANG | 300 |
 
-Đối chiếu:
+Comparison:
 
-| Lời gọi | Tập ID kỳ vọng |
+| Call | Expected ID set |
 | --- | --- |
 | `findByCity("HANOI")` | `{c1, c3}` |
 | `findByStatus("ACTIVE")` | `{c1, c2, c5}` |
@@ -274,11 +274,11 @@ Dữ liệu ví dụ:
 | `findByStatusOrCity("ACTIVE", "HANOI")` | `{c1, c2, c3, c5}` |
 | `findByStatusAndLoyaltyPointsGreaterThan("ACTIVE", 100)` | `{c1, c5}` |
 
-Các bảng mô tả **tập kết quả**. Không có `OrderBy` hoặc `Sort` thì không được giả định thứ tự trả về ổn định.
+The tables describe **result sets**. Without `OrderBy` or `Sort`, do not assume a stable return order.
 
-### 5.1. Kết hợp `And` với `Or`
+### 5.1. Combining `And` with `Or`
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Customer> findByStatusAndCityOrStatusAndCity(
@@ -287,7 +287,7 @@ List<Customer> findByStatusAndCityOrStatusAndCity(
 );
 ```
 
-Spring Data phân tích mỗi nhóm `And` thành một nhánh của `Or`. Cách diễn giải:
+Spring Data parses each `And` group as one branch of `Or`. Interpretation:
 
 ```text
 (status = firstStatus AND city = firstCity)
@@ -295,7 +295,7 @@ OR
 (status = secondStatus AND city = secondCity)
 ```
 
-Với lời gọi:
+With the call:
 
 ```java
 repository.findByStatusAndCityOrStatusAndCity(
@@ -303,13 +303,13 @@ repository.findByStatusAndCityOrStatusAndCity(
 );
 ```
 
-kết quả theo bảng là `{c1, c4}`.
+the result according to the table is `{c1, c4}`.
 
-Cần phân biệt yêu cầu **status = ACTIVE AND (city = HANOI OR city = DANANG)**. Trong trường hợp này, dùng `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` rõ ràng hơn. Khi biểu thức có nhiều dấu ngoặc và các nhánh phức tạp, tên phương thức không còn là phương tiện tốt để mô tả chính xác nghiệp vụ; nên viết `@Query` với SQL++ tường minh.
+Distinguish this from the requirement **status = ACTIVE AND (city = HANOI OR city = DANANG)**. In that case, using `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` is much clearer. When an expression involves multiple parentheses and complex branches, a method name is no longer a good vehicle for describing business rules accurately; write an explicit SQL++ `@Query` instead.
 
-## 6. Trường lồng nhau và mapping tên JSON
+## 6. Nested Fields and JSON Name Mapping
 
-Giả sử document có object lồng nhau:
+Suppose a document contains a nested object:
 
 ```json
 {
@@ -321,7 +321,7 @@ Giả sử document có object lồng nhau:
 }
 ```
 
-Nếu entity chứa property `address` và object đó có property `city`, đường dẫn có thể được diễn đạt trong tên phương thức bằng cơ chế phân tích property lồng nhau của Spring Data:
+If the entity has an `address` property and that object has a `city` property, the path can be expressed in the method name via Spring Data's nested property resolution mechanism:
 
 ```java
 public class Address {
@@ -345,7 +345,7 @@ public class CustomerWithAddress {
 }
 ```
 
-Repository ví dụ:
+Example repository:
 
 ```java
 List<CustomerWithAddress> findByStatusAndAddress_City(
@@ -353,21 +353,21 @@ List<CustomerWithAddress> findByStatusAndAddress_City(
 );
 ```
 
-Dấu gạch dưới `_` trong tên phương thức là **dấu tách đường dẫn property tường minh** (`address.city`), giúp tránh mơ hồ nếu entity cũng có property `addressCity`. Trong khi đó, dấu gạch dưới của `@Field("loyalty_points")` chỉ là ký tự trong tên trường JSON. Hai trường hợp không được nhầm với nhau.
+The underscore `_` in the method name is an **explicit property-path separator** (`address.city`), helping avoid ambiguity if the entity also has an `addressCity` property. By contrast, the underscore in `@Field("loyalty_points")` is just a character in the JSON field name. Do not confuse the two cases.
 
-Với truy vấn trên mảng, object sâu hoặc điều kiện SQL++ đặc thù, không nên mặc định tên phương thức luôn đủ biểu đạt. Kiểm thử mapping, SQL++ sinh ra và khả năng hỗ trợ của phiên bản Spring Data Couchbase đang dùng.
+For queries on arrays, deeply nested objects, or specialized SQL++ conditions, do not assume method names are always expressive enough. Test the mapping, generated SQL++, and feature support in your Spring Data Couchbase version.
 
-## 7. Chọn kiểu trả về và giới hạn tập kết quả
+## 7. Choosing Return Types and Limiting Result Sets
 
-| Kiểu/trạng thái | Khi thích hợp | Điểm cần chú ý |
+| Type/form | When appropriate | Watch out for |
 | --- | --- | --- |
-| `Optional<Customer>` | Kỳ vọng tối đa một document. | Nhiều kết quả có thể gây lỗi. |
-| `List<Customer>` | Trả một tập kết quả nhỏ hoặc đã được giới hạn. | Không tự an toàn với collection lớn. |
-| `long countBy...` | Chỉ cần số lượng document. | Tránh tải entity về chỉ để đếm. |
-| `boolean existsBy...` | Chỉ kiểm tra có ít nhất một kết quả. | Không bảo đảm uniqueness khi ghi. |
-| `Page<Customer>` | Màn hình cần dữ liệu từng trang và tổng số. | Có thể phát sinh thêm truy vấn count. |
+| `Optional<Customer>` | Expecting at most one document. | Multiple results can throw an error. |
+| `List<Customer>` | Returning a small or bounded result set. | Not safe by itself for large collections. |
+| `long countBy...` | Only need the document count. | Avoids loading entities just to count them. |
+| `boolean existsBy...` | Only checking whether at least one match exists. | Does not guarantee uniqueness during writes. |
+| `Page<Customer>` | Screen needs paged data and total count. | May trigger an extra count query. |
 
-Sắp xếp cố định có thể viết:
+Fixed sorting can be written as:
 
 ```java
 List<Customer> findByStatusAndCityOrderByCreatedAtDesc(
@@ -375,9 +375,9 @@ List<Customer> findByStatusAndCityOrderByCreatedAtDesc(
 );
 ```
 
-Đọc là lọc `status` và `city` trước, sắp theo `createdAt` giảm dần. Dùng property Java `createdAt` dù JSON lưu `created_at`.
+Read as filtering by `status` and `city` first, then sorting by `createdAt` descending. Use the Java property `createdAt` even though JSON stores `created_at`.
 
-Với phân trang động:
+With dynamic pagination:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -398,13 +398,13 @@ List<Customer> rows = page.getContent();
 long total = page.getTotalElements();
 ```
 
-`PageRequest` đếm từ trang **0**. Nếu nhiều document có cùng `createdAt`, các trang có thể không ổn định về thứ tự; nên có thêm khóa sắp xếp phụ phân biệt document khi yêu cầu kết quả ổn định. Offset rất sâu và truy vấn đếm trên tập lớn có chi phí đáng kể; cần đo trên dữ liệu thực tế.
+`PageRequest` starts at page **0**. If multiple documents share the same `createdAt`, page ordering can be unstable; add a secondary tie-breaker sort key to distinguish documents when stable ordering is required. Deep offsets and count queries over large datasets carry substantial cost; measure them on realistic data.
 
-## 8. Index cho tra cứu đơn và nhiều trường
+## 8. Indexes for Single-Field and Multi-Field Lookups
 
-Các truy vấn `findByEmail`, `findByStatusAndCity` thường chạy qua **Query Service**, đòi hỏi index SQL++ phù hợp để tối ưu hoặc thậm chí để lập kế hoạch truy vấn thành công.
+Queries like `findByEmail` and `findByStatusAndCity` normally run through the **Query Service**, requiring suitable SQL++ indexes for optimal performance or even for query planning to succeed.
 
-Nếu Spring Data đang thêm điều kiện loại entity qua trường `_class`, một số index **minh họa**:
+If Spring Data adds an entity-type condition via the `_class` field, some **illustrative** indexes are:
 
 ```sql
 CREATE INDEX ix_customers_type_email
@@ -417,23 +417,23 @@ CREATE INDEX ix_customers_type_status_points
 ON `app`.`crm`.`customers`(`_class`, `status`, `loyalty_points`);
 ```
 
-Đây là những ví dụ có điều kiện, **không phải lệnh bắt buộc tạo đồng loạt**. Truy vấn Spring Data thực tế có thể thay đổi điều kiện type discriminator, cách lấy metadata và tên trường. Nếu ứng dụng không dùng `_class`, index phải được thiết kế lại tương ứng.
+These are conditional examples, **not commands to create blindly all at once**. Actual Spring Data queries may vary in type-discriminator condition, metadata projection, and field names. If your application does not use `_class`, indexes must be designed accordingly.
 
-### 8.1. Index kết hợp và tiền tố
+### 8.1. Composite Indexes and Prefixes
 
-Một index theo `(_class, status, city)` có thể hiệu quả khi truy vấn lọc `_class` và `status`, có hoặc không có điều kiện `city`. Ngược lại, truy vấn **chỉ theo city** có thể không tận dụng hiệu quả index này nếu thiếu điều kiện theo `status`. Đường truy cập thường xuyên theo `city` đơn lẻ có thể cần index khác.
+An index on `(_class, status, city)` can be effective when queries filter on `_class` and `status`, with or without a `city` condition. Conversely, a query filtering **only on `city`** may not make effective use of this index if the `status` condition is absent. Frequent access paths by `city` alone may require a separate index.
 
-| Mẫu truy vấn | Hướng thiết kế index |
+| Query pattern | Index design direction |
 | --- | --- |
-| Theo email | Ưu tiên đường tra cứu theo `email` (và discriminator nếu có). |
-| Theo status và city | Composite index hỗ trợ các equality predicates tương ứng. |
-| Theo status và điểm lớn hơn ngưỡng | Equality theo status, range theo `loyalty_points`. |
-| Theo status/city và thứ tự tạo | Xem xét `created_at` cùng tiêu chí lọc/sắp xếp. |
-| Điều kiện `status OR city` | Kiểm tra từng nhánh và khả năng chọn index trong kế hoạch thực thi. |
+| By email | Prioritize lookup path by `email` (and discriminator if present). |
+| By status and city | Composite index supporting the corresponding equality predicates. |
+| By status and points above a threshold | Equality on status, range on `loyalty_points`. |
+| By status/city and creation order | Consider `created_at` alongside filter/sort criteria. |
+| `status OR city` condition | Check each branch and index selection in the execution plan. |
 
-Index mới làm tăng chi phí ghi và vận hành. Tái sử dụng index khi phù hợp; tránh tạo một index riêng cho mọi phương thức repository.
+New indexes increase write and operational overhead. Reuse indexes where appropriate; avoid creating a dedicated index for every repository method.
 
-### 8.2. Dùng `EXPLAIN`
+### 8.2. Using `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -443,13 +443,13 @@ WHERE c.`status` = "ACTIVE"
   AND c.`city` = "HANOI";
 ```
 
-Đây là câu SQL++ minh họa. Khi đánh giá thật, cần lấy câu SQL++ Spring Data sinh ra, kể cả discriminator và projection, để phân tích index có được chọn không, có bước quét rộng hay sắp xếp tốn kém không. Một `PRIMARY INDEX` có thể giúp chạy truy vấn tổng quát nhưng không phải lựa chọn tối ưu mặc định cho các đường truy cập sản xuất.
+This is an illustrative SQL++ statement. For real evaluation, capture the SQL++ generated by Spring Data—including discriminator and projections—to analyze whether the index is chosen and whether there are wide scans or expensive sorts. A `PRIMARY INDEX` can help run ad-hoc queries, but it is not the default optimal choice for production access paths.
 
-## 9. Những trường hợp dễ sai khi lọc nhiều trường
+## 9. Common Pitfalls When Filtering Multiple Fields
 
-### 9.1. `NULL` khác `MISSING`
+### 9.1. `NULL` Differs from `MISSING`
 
-Ba document sau có ý nghĩa khác nhau:
+The following three documents have different meanings:
 
 ```json
 {"city": null}
@@ -463,35 +463,35 @@ Ba document sau có ý nghĩa khác nhau:
 {"city": ""}
 ```
 
-Ở SQL++, trường có `NULL` khác với trường **không tồn tại** (`MISSING`), và chuỗi rỗng là một giá trị riêng. Một điều kiện `city = "HANOI"` sẽ không chọn các document trên.
+In SQL++, a field with `NULL` differs from a field that **does not exist** (`MISSING`), and an empty string is a distinct value. A condition `city = "HANOI"` will not match any of the documents above.
 
-Không nên mặc định từ khóa `IsNull` của derived query đồng thời tìm cả `MISSING`. Nếu nghiệp vụ cần tách biệt trạng thái thiếu trường, giá trị null và chuỗi rỗng, phải kiểm tra SQL++ sinh ra hoặc khai báo câu SQL++ có `IS NULL`/`IS MISSING` chính xác.
+Do not assume the derived query keyword `IsNull` also matches `MISSING`. If business rules must distinguish absent fields, null values, and empty strings, inspect the generated SQL++ or declare an explicit SQL++ query using exact `IS NULL`/`IS MISSING` predicates.
 
-### 9.2. Kiểu dữ liệu phải đồng nhất
+### 9.2. Data Types Must Be Consistent
 
-Nếu một document lưu `"loyalty_points": "120"` (chuỗi) thay vì số `120`, bộ lọc so sánh numeric có thể trả khác kỳ vọng. Mapper Java không thể tự sửa điều kiện mà Query Service đang thực thi trên JSON trước khi entity được ánh xạ. Chuẩn hóa dữ liệu khi ghi và kiểm thử các trường hợp sai kiểu.
+If a document stores `"loyalty_points": "120"` (a string) instead of the number `120`, numeric comparison filters may return unexpected results. The Java mapper cannot fix conditions that the Query Service evaluates on JSON before the entity is mapped. Normalize data on write and test type-mismatch cases.
 
-### 9.3. Vừa ghi xong nhưng `findBy...` chưa thấy document
+### 9.3. Document Not Seen by `findBy...` Immediately After Write
 
 ```text
-save(customer)       -> hoàn tất ghi key-value
-findById(id)         -> có thể thấy ngay theo document ID
-findByEmail(email)   -> truy vấn SQL++ qua index có thể chưa thấy ngay
+save(customer)       -> key-value write completes
+findById(id)         -> may be visible immediately by document ID
+findByEmail(email)   -> SQL++ query via index may not see it immediately
 ```
 
-Chỉ mục có quá trình cập nhật riêng. Nếu nghiệp vụ cần **read-your-own-write** khi tìm bằng trường nội dung, hãy xem xét mức query scan consistency thích hợp (chẳng hạn dạng `REQUEST_PLUS` nếu phiên bản/API cho phép), hoặc đọc lại theo ID. Mức nhất quán mạnh hơn có thể làm tăng thời gian chờ; tránh áp dụng mặc định cho mọi truy vấn.
+Indexes have their own update pipeline. If business logic requires **read-your-own-write** when querying by content fields, consider an appropriate query scan consistency level (such as `REQUEST_PLUS` if supported by your version/API), or read back by ID. Stronger consistency levels can increase latency; avoid enabling them by default for every query.
 
-### 9.4. TTL, CAS, transaction
+### 9.4. TTL, CAS, and Transactions
 
-- **TTL:** Document hết hạn có thể biến mất khỏi lần truy vấn tiếp theo dù các điều kiện `And`/`Or` không đổi.
-- **CAS/optimistic locking:** Tìm thấy document không đồng nghĩa có quyền ghi đè an toàn. Khi sửa theo kết quả tra cứu, cần cơ chế phát hiện xung đột cập nhật.
-- **Giao dịch:** Chuỗi `findBy...` rồi `save(...)` không tự trở thành giao dịch nguyên tử; cần thiết kế giao dịch theo các API được hỗ trợ nếu nghiệp vụ yêu cầu.
+- **TTL:** Expired documents can disappear from subsequent queries even when `And`/`Or` conditions remain unchanged.
+- **CAS/optimistic locking:** Finding a document does not mean overwriting it is automatically safe. When modifying based on lookup results, use a mechanism to detect concurrent update conflicts.
+- **Transactions:** A `findBy...` followed by `save(...)` sequence does not automatically become an atomic transaction; design transactions using the supported APIs if business rules require it.
 
-Các yếu tố này thuộc tầng lưu trữ và nhất quán, không phải phần mở rộng ngầm của tên phương thức.
+These concerns belong to the storage and consistency layer, not implicit extensions of method names.
 
-## 10. Truy vấn động và lúc nên dùng API khác
+## 10. Dynamic Queries and When to Use Another API
 
-Derived query phù hợp với số ít bộ lọc ổn định. Khi nhiều bộ lọc tùy chọn được kết hợp theo request, số tổ hợp tăng nhanh và tên repository sẽ quá dài. Ví dụ yêu cầu:
+Derived queries suit a small number of stable filters. When many optional filters are combined per request, the number of combinations grows rapidly and repository method names become overly long. For example, consider the requirement:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
@@ -501,13 +501,13 @@ WHERE c.`status` = "ACTIVE"
   )
 ```
 
-Đây là logic có nhóm ngoặc tường minh. Nếu không thể diễn đạt rõ bằng `In` hay một nhóm điều kiện nhỏ, ưu tiên `@Query` để kiểm soát SQL++, hoặc `CouchbaseTemplate` khi cần lắp ghép bộ lọc động. Những tình huống như `JOIN`, `UNNEST`, nhóm kết quả và projection phức tạp cũng phù hợp hơn với truy vấn tường minh.
+This is logic with explicit parenthesized grouping. If it cannot be expressed cleanly with `In` or a small condition group, prefer `@Query` for full SQL++ control, or `CouchbaseTemplate` when assembling filters dynamically. Cases such as `JOIN`, `UNNEST`, aggregations, and complex projections are also better suited to explicit queries.
 
-Trong `@Query` cần dùng cú pháp SQL++ và binding của **Spring Data Couchbase**. Không thể sao chép trực tiếp truy vấn JPQL của Spring Data JPA sang Couchbase.
+In `@Query`, use **Spring Data Couchbase** SQL++ syntax and parameter binding. You cannot copy Spring Data JPA JPQL queries directly to Couchbase.
 
-## 11. Dùng cùng điều kiện trong repository reactive
+## 11. Using the Same Conditions in a Reactive Repository
 
-Tên phương thức vẫn biểu diễn bộ lọc như nhau, nhưng API reactive dùng các kiểu Reactor:
+Method names still express filters the same way, but the reactive API uses Reactor types:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -527,29 +527,29 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`Mono<Customer>` đại diện tối đa một khách hàng, `Flux<Customer>` đại diện nhiều khách hàng. API reactive không loại bỏ yêu cầu về index hoặc độ mới của chỉ mục SQL++. Tránh gọi `block()` ngay trên chuỗi xử lý web reactive nếu không có lý do kiến trúc phù hợp.
+`Mono<Customer>` represents at most one customer, and `Flux<Customer>` represents multiple customers. The reactive API does not eliminate requirements for indexes or SQL++ index freshness. Avoid calling `block()` directly inside a reactive web processing pipeline unless there is a sound architectural reason.
 
-## 12. Bài thực hành: đọc tập kết quả trước khi viết code
+## 12. Practice Exercise: Trace Result Sets Before Writing Code
 
-Dùng dữ liệu `c1`–`c5` ở mục 5. Hãy viết phương thức cho các yêu cầu sau và đối chiếu kết quả:
+Using the `c1`–`c5` data in Section 5, write methods for the following requirements and verify the results:
 
-**Bài A.** Tìm tất cả khách hàng tại HANOI.
+**Task A.** Find all customers in HANOI.
 
 ```java
 List<Customer> findByCity(String city);
 ```
 
-Gọi `findByCity("HANOI")` → mong đợi `{c1, c3}`.
+Calling `findByCity("HANOI")` → expect `{c1, c3}`.
 
-**Bài B.** Tìm khách hàng ACTIVE tại HANOI.
+**Task B.** Find ACTIVE customers in HANOI.
 
 ```java
 List<Customer> findByStatusAndCity(String status, String city);
 ```
 
-Gọi `findByStatusAndCity("ACTIVE", "HANOI")` → mong đợi `{c1}`.
+Calling `findByStatusAndCity("ACTIVE", "HANOI")` → expect `{c1}`.
 
-**Bài C.** Tìm khách hàng ACTIVE có hơn 100 điểm tích lũy.
+**Task C.** Find ACTIVE customers with more than 100 loyalty points.
 
 ```java
 List<Customer> findByStatusAndLoyaltyPointsGreaterThan(
@@ -557,9 +557,9 @@ List<Customer> findByStatusAndLoyaltyPointsGreaterThan(
 );
 ```
 
-Gọi `findByStatusAndLoyaltyPointsGreaterThan("ACTIVE", 100)` → mong đợi `{c1, c5}`.
+Calling `findByStatusAndLoyaltyPointsGreaterThan("ACTIVE", 100)` → expect `{c1, c5}`.
 
-**Bài D.** Chỉ lấy khách hàng ACTIVE ở HANOI hoặc DANANG.
+**Task D.** Retrieve only ACTIVE customers in HANOI or DANANG.
 
 ```java
 List<Customer> findByStatusAndCityIn(
@@ -567,23 +567,23 @@ List<Customer> findByStatusAndCityIn(
 );
 ```
 
-Gọi `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` → mong đợi `{c1, c5}`. So sánh với `findByStatusOrCity("ACTIVE", "HANOI")` để thấy lý do `Or` giữa hai trường có thể trả về nhiều document hơn yêu cầu.
+Calling `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` → expect `{c1, c5}`. Compare with `findByStatusOrCity("ACTIVE", "HANOI")` to see why `Or` across two fields can return more documents than intended.
 
-**Bài kiểm thử biên:** Thêm `c6` với `status = "ACTIVE"`, `city = "HANOI"`, `loyalty_points = 100`. Kết quả `findByStatusAndCity` phải có `c6`, còn `GreaterThan("ACTIVE", 100)` phải loại `c6`. Nếu truy vấn ngay sau khi ghi, đảm bảo chính sách consistency trước khi kết luận logic lọc sai.
+**Boundary test:** Add `c6` with `status = "ACTIVE"`, `city = "HANOI"`, `loyalty_points = 100`. The result of `findByStatusAndCity` must include `c6`, whereas `GreaterThan("ACTIVE", 100)` must exclude `c6`. If querying immediately after writing, verify the consistency policy before concluding the filter logic is wrong.
 
-### Checklist kiểm thử
+### Testing Checklist
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 | --- | --- |
-| Mapping | Tên property Java đã đúng với entity và `@Field` chưa? |
-| Logic | `And`, `Or`, `In` có phản ánh đúng nhóm điều kiện không? |
-| Tham số | Thứ tự tham số đã đúng với tên phương thức chưa? |
-| Kiểu trả về | Có đảm bảo 0..1 khi dùng `Optional` không? |
-| Sắp xếp | Có `Sort`/`OrderBy` khi cần thứ tự ổn định không? |
-| Index | Có index phục vụ đường truy cập, đã kiểm tra `EXPLAIN` chưa? |
-| Dữ liệu đặc biệt | Đã thử `NULL`, `MISSING`, chuỗi rỗng, sai kiểu, tập rỗng chưa? |
-| Tính nhất quán | Sau khi ghi, có chấp nhận độ trễ index không? |
+| Mapping | Do Java property names match the entity and `@Field` annotations? |
+| Logic | Do `And`, `Or`, and `In` reflect the right condition grouping? |
+| Parameters | Does parameter order match the method name? |
+| Return type | Is 0..1 guaranteed when using `Optional`? |
+| Sorting | Are `Sort`/`OrderBy` used when stable order is required? |
+| Indexes | Is there an index serving the access path, and was `EXPLAIN` checked? |
+| Edge-case data | Have `NULL`, `MISSING`, empty strings, wrong types, and empty collections been tested? |
+| Consistency | After writes, is index lag acceptable? |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Tra cứu theo trường đơn giúp định nghĩa bộ lọc gọn bằng `findBy<Property>`; kết hợp nhiều trường bằng `And`, `Or` và các phép so sánh để biểu diễn nghiệp vụ thường gặp. Thiết kế đúng đòi hỏi **tên property Java**, **thứ tự tham số**, **cách nhóm điều kiện**, **kiểu trả về** và **index** phù hợp. Trong Spring Data Couchbase, mỗi truy vấn còn chịu ảnh hưởng của collection đích, cấu trúc document JSON và query consistency. Khi bộ lọc trở nên nhiều nhánh hoặc thay đổi động, viết SQL++ tường minh qua `@Query` hay `CouchbaseTemplate` để có logic dễ kiểm soát và kế hoạch index rõ ràng hơn.
+Single-field lookups provide concise filters via `findBy<Property>`; combining multiple fields with `And`, `Or`, and comparison operators expresses common business rules. Correct design requires the right **Java property names**, **parameter order**, **condition grouping**, **return types**, and **indexes**. In Spring Data Couchbase, every query is also affected by the target collection, JSON document structure, and query consistency. When filters become heavily branched or dynamic, write explicit SQL++ via `@Query` or `CouchbaseTemplate` for clearer logic and predictable index plans.

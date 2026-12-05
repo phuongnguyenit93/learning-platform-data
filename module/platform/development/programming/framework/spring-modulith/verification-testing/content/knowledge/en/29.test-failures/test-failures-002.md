@@ -1,85 +1,85 @@
-# BeanDefinitionException trong module test
+# BeanDefinitionException in Module Tests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, test module có thể thất bại ngay khi Spring dựng `ApplicationContext` dù chưa chạy một assertion nào. Một nhóm lỗi hay gặp liên quan đến **bean definition**: định nghĩa bean bị trùng tên, xung đột trong quá trình component scanning, nhiều ứng viên cùng kiểu, thiếu bean phù hợp hoặc không tạo được instance từ định nghĩa đã đăng ký.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, a module test can fail as soon as Spring builds the `ApplicationContext`, before even running a single assertion. A common group of errors involves **bean definitions**: duplicate bean names, conflicts during component scanning, multiple candidates of the same type, missing matching beans, or inability to instantiate an object from a registered definition.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu **BeanDefinition** là gì và phân biệt đăng ký bean, lựa chọn dependency và khởi tạo bean.
-- Nhận diện chính xác các exception như `BeanDefinitionOverrideException`, `ConflictingBeanDefinitionException`, `BeanDefinitionStoreException`, `NoSuchBeanDefinitionException`, `NoUniqueBeanDefinitionException` và `BeanCreationException`.
-- Đọc stack trace `Failed to load ApplicationContext`, tìm `Caused by` và xác định bean name, kiểu, nguồn cấu hình, module và bootstrap mode.
-- Tái hiện lỗi trùng bean name khi `@TestConfiguration` được import vào `@ApplicationModuleTest`, sau đó sửa bằng cách giữ tên khác nhau và xác định đúng bean được ưu tiên.
-- Chọn `@Primary`, `@Qualifier`, test double hoặc `BootstrapMode.DIRECT_DEPENDENCIES` theo đúng **loại xung đột** và mục tiêu kiểm thử.
-- Tránh các cách “sửa nhanh” nguy hiểm như bật bean overriding đại trà, quét toàn bộ package hoặc thay mọi module test thành `@SpringBootTest`.
-- Kết hợp test bootstrap với `ApplicationModules.verify()`, `PublishedEvents` và quality gate CI để giữ đúng cả ranh giới kiến trúc lẫn hành vi.
+- Understand what a **BeanDefinition** is and distinguish between bean registration, dependency selection, and bean instantiation.
+- Accurately recognize exceptions such as `BeanDefinitionOverrideException`, `ConflictingBeanDefinitionException`, `BeanDefinitionStoreException`, `NoSuchBeanDefinitionException`, `NoUniqueBeanDefinitionException`, and `BeanCreationException`.
+- Read a `Failed to load ApplicationContext` stack trace, locate `Caused by`, and identify the bean name, type, configuration source, module, and bootstrap mode.
+- Reproduce a duplicate bean name error when `@TestConfiguration` is imported into `@ApplicationModuleTest`, then fix it by keeping distinct names and specifying the prioritized bean.
+- Choose `@Primary`, `@Qualifier`, a test double, or `BootstrapMode.DIRECT_DEPENDENCIES` according to the exact **conflict type** and testing goal.
+- Avoid dangerous "quick fixes" such as enabling bean overriding globally, scanning all packages, or turning every module test into `@SpringBootTest`.
+- Combine bootstrap tests with `ApplicationModules.verify()`, `PublishedEvents`, and CI quality gates to preserve both architectural boundaries and behavior.
 
-## 1. “BeanDefinitionException” chỉ nhóm vấn đề nào?
+## 1. What Group of Problems Does “BeanDefinitionException” Refer To?
 
-Trong tài liệu, **BeanDefinitionException** được dùng như tên chủ đề để nói về những sự cố liên quan đến *định nghĩa bean*. Không nên giả định mọi log Spring đều ném một lớp exception duy nhất mang đúng tên `BeanDefinitionException`. Tên lớp exception **cụ thể** mới quyết định nguyên nhân và cách sửa.
+In this documentation, **BeanDefinitionException** is used as a topic label for issues related to *bean definitions*. Do not assume every Spring log throws a single exception class named literally `BeanDefinitionException`. The **specific** exception class name determines the cause and the fix.
 
-Một Spring bean có hai khái niệm:
+A Spring bean involves two concepts:
 
-**Bean definition** là metadata cho Spring biết phải tạo bean nào: tên, kiểu/class hoặc factory method, scope, qualifier, lazy/eager initialization, profile và các điều kiện cấu hình.
+**Bean definition** is metadata telling Spring which bean to create: name, type/class or factory method, scope, qualifier, lazy/eager initialization, profile, and configuration conditions.
 
-**Bean instance** là đối tượng thực sự được tạo từ định nghĩa đó. Một bean definition có thể tồn tại nhưng bean instance vẫn không khởi tạo được vì constructor ném lỗi, thiếu dependency, database không kết nối hoặc property không hợp lệ.
+**Bean instance** is the actual object created from that definition. A bean definition can exist while the bean instance still fails to initialize because a constructor throws an error, a dependency is missing, the database fails to connect, or a property is invalid.
 
 ```mermaid
 flowchart TD
-    A["Đọc @Component, @Configuration, @Bean, @Import"] --> B["Đăng ký BeanDefinition"]
-    B --> C{"Tên bean xung đột?"}
-    C -->|"Có"| D["Override/Conflicting BeanDefinition exception"]
-    C -->|"Không"| E["Giải quyết dependency theo type/qualifier"]
-    E --> F{"Có đúng bean phù hợp?"}
-    F -->|"Không có"| G["NoSuchBeanDefinitionException"]
-    F -->|"Nhiều bean không phân giải được"| H["NoUniqueBeanDefinitionException"]
-    F -->|"Có"| I["Tạo bean instance"]
-    I --> J{"Constructor, @Bean, init thành công?"}
-    J -->|"Không"| K["BeanCreationException và nguyên nhân sâu hơn"]
-    J -->|"Có"| L["ApplicationContext sẵn sàng, JUnit test chạy"]
+    A["Read @Component, @Configuration, @Bean, @Import"] --> B["Register BeanDefinition"]
+    B --> C{"Bean name conflict?"}
+    C -->|"Yes"| D["Override/Conflicting BeanDefinition exception"]
+    C -->|"No"| E["Resolve dependency by type/qualifier"]
+    E --> F{"Exact matching bean found?"}
+    F -->|"None found"| G["NoSuchBeanDefinitionException"]
+    F -->|"Multiple unresolved beans"| H["NoUniqueBeanDefinitionException"]
+    F -->|"Yes"| I["Create bean instance"]
+    I --> J{"Constructor, @Bean, init succeeded?"}
+    J -->|"No"| K["BeanCreationException and deeper cause"]
+    J -->|"Yes"| L["ApplicationContext ready, JUnit test runs"]
 ```
 
-Điểm then chốt: **trùng tên bean**, **nhiều bean cùng type** và **thiếu bean** là ba tình trạng khác nhau. Việc thêm `@Primary` có thể chọn một trong nhiều bean cùng kiểu, nhưng **không sửa được hai bean definition đang tranh cùng tên** trong registry.
+Key takeaway: **duplicate bean names**, **multiple beans of the same type**, and **missing beans** are three distinct conditions. Adding `@Primary` can choose one among multiple beans of the same type, but **cannot fix two bean definitions competing for the same name** in the registry.
 
-## 2. Bảng phân loại exception thường gặp
+## 2. Classification Table of Common Exceptions
 
-| Exception hoặc dấu hiệu | Vấn đề chính | Hướng điều tra đầu tiên |
+| Exception or symptom | Primary issue | First line of investigation |
 | --- | --- | --- |
-| `BeanDefinitionOverrideException` | Một bean name được đăng ký thêm trong khi đã có definition và overriding bị cấm | Tên bean, nguồn definition cũ/mới, `@TestConfiguration`, auto-configuration |
-| `ConflictingBeanDefinitionException` | Component scanning phát hiện các definition không tương thích có cùng bean name | Class, component scan scope và tên bean mặc định/`@Component("...")` |
-| `BeanDefinitionStoreException` | Không đọc hoặc không đăng ký được bean definition theo cách framework yêu cầu | Metadata/config source, parsing, classpath và exception sâu hơn |
-| `BeanDefinitionValidationException` | Bean definition không hợp lệ theo validation của Spring | Cấu hình definition/factory method được nhắc trong log |
-| `NoSuchBeanDefinitionException` | Không có bean phù hợp với type/name/qualifier cần inject | Module scope, component scan, profile, conditional, test double |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean cùng kiểu và Spring không chọn được ứng viên duy nhất | `@Primary`, `@Qualifier`, bean names, constructor |
-| `BeanCreationException` | Definition đã được nhận diện nhưng tạo instance thất bại | Đọc `Caused by`: constructor, `@Bean`, property, DB, init |
-| `UnsatisfiedDependencyException` | Dependency của bean không được đáp ứng | Constructor parameter và nguyên nhân `NoSuch/NoUnique/BeanCreation` bên trong |
+| `BeanDefinitionOverrideException` | Another bean name is registered when a definition already exists and overriding is disallowed | Bean name, old/new definition sources, `@TestConfiguration`, auto-configuration |
+| `ConflictingBeanDefinitionException` | Component scanning detects incompatible definitions sharing the same bean name | Classes, component scan scope, and default/`@Component("...")` bean name |
+| `BeanDefinitionStoreException` | Cannot read or register the bean definition as required by the framework | Metadata/config source, parsing, classpath, and deeper exception |
+| `BeanDefinitionValidationException` | Bean definition is invalid according to Spring validation | Definition/factory method configuration mentioned in the log |
+| `NoSuchBeanDefinitionException` | No bean matches the required type/name/qualifier for injection | Module scope, component scan, profile, conditional, test double |
+| `NoUniqueBeanDefinitionException` | Multiple beans of the same type exist and Spring cannot choose a single candidate | `@Primary`, `@Qualifier`, bean names, constructor |
+| `BeanCreationException` | Definition was recognized, but instance creation failed | Read `Caused by`: constructor, `@Bean`, property, DB, init |
+| `UnsatisfiedDependencyException` | A bean's dependency could not be satisfied | Constructor parameter and inner `NoSuch/NoUnique/BeanCreation` cause |
 
-Các lớp trên không nhất thiết có quan hệ kế thừa trực tiếp với nhau. Một số liên quan **giai đoạn đăng ký**, một số liên quan **lookup hoặc autowiring**, và một số liên quan **khởi tạo instance**. Khi log chỉ nói “bean definition”, hãy đọc **fully qualified exception class** và thông báo cụ thể.
+The classes above do not necessarily inherit directly from one another. Some pertain to the **registration phase**, some to **lookup or autowiring**, and some to **instance initialization**. When logs merely mention "bean definition", read the **fully qualified exception class** and the exact message.
 
-### 2.1. Hai kiểu “trùng” dễ bị nhầm
+### 2.1. Two Types of “Duplicates” Easy to Confuse
 
-**Trùng tên (same name):**
+**Duplicate name (same name):**
 
 ```text
 Bean A: name = "discountPolicy", type = StandardDiscountPolicy
 Bean B: name = "discountPolicy", type = DiscountPolicy
-=> Xung đột trong lúc đăng ký BeanDefinition
+=> Conflict during BeanDefinition registration
 ```
 
-**Trùng kiểu (same interface, khác tên):**
+**Duplicate type (same interface, different names):**
 
 ```text
 Bean A: name = "standardDiscountPolicy", type = DiscountPolicy
 Bean B: name = "testDiscountPolicy",     type = DiscountPolicy
-=> Hai BeanDefinition hợp lệ; lỗi chỉ xuất hiện nếu injection
-   cần một DiscountPolicy nhưng không có quy tắc chọn ứng viên
+=> Two valid BeanDefinitions; an error only occurs if injection
+   needs a DiscountPolicy without a rule to pick a candidate
 ```
 
-Nếu đang gặp **trùng tên**, trước tiên đổi tên hoặc loại bỏ một definition ngoài ý muốn. Nếu đang gặp **nhiều bean cùng kiểu**, cân nhắc `@Primary` hoặc `@Qualifier`. Không đánh đồng hai thao tác.
+If you are facing a **duplicate name**, first rename or remove an unintended definition. If you are facing **multiple beans of the same type**, consider `@Primary` or `@Qualifier`. Do not conflate the two actions.
 
-## 3. Đọc stack trace theo giai đoạn bootstrap
+## 3. Reading Stack Traces by Bootstrap Phase
 
-Ví dụ sau là **log rút gọn minh họa**, không phải kết quả đã chạy. Bài test của module `orders` import một test configuration định nghĩa bean trùng tên với bean production:
+The following example is an **illustrative abbreviated log**, not an actual execution result. A test in the `orders` module imports a test configuration defining a bean with the same name as a production bean:
 
 ```text
 java.lang.IllegalStateException:
@@ -97,17 +97,17 @@ Caused by: org.springframework.beans.factory.support.
   since there is already ... bound to that name
 ```
 
-Đọc log:
+Reading the log:
 
-1. `Failed to load ApplicationContext`: Spring không dựng được context, do đó phương thức `@Test` chưa chạy.
-2. `BeanDefinitionOverrideException`: lỗi xảy ra ở bước **đăng ký bean definition**, không phải trong phép tính giá hay assertion event.
-3. `name 'discountPolicy'`: khóa registry đang xung đột.
-4. `CollisionConfig` và definition đã đăng ký: hai nguồn tạo cùng tên. Có thể là test `@Bean` và production `@Service`.
-5. Bước tiếp theo: xem cấu hình nào cần tồn tại trong module test, không vội sửa service nghiệp vụ.
+1. `Failed to load ApplicationContext`: Spring could not build the context, so the `@Test` method has not run.
+2. `BeanDefinitionOverrideException`: the error occurred at the **bean definition registration** step, not in pricing calculations or event assertions.
+3. `name 'discountPolicy'`: the conflicting registry key.
+4. `CollisionConfig` and the already-registered definition: two sources created the same name. Likely a test `@Bean` and a production `@Service`.
+5. Next step: inspect which configurations should exist in the module test rather than rushing to edit the business service.
 
-### 3.1. Vì sao “Caused by” quan trọng?
+### 3.1. Why Does “Caused by” Matter?
 
-Một exception ở đầu log thường là wrapper:
+An exception at the top of the log is usually a wrapper:
 
 ```text
 IllegalStateException: Failed to load ApplicationContext
@@ -115,29 +115,29 @@ IllegalStateException: Failed to load ApplicationContext
       Cannot register bean definition 'discountPolicy' ...
 ```
 
-Ở các trường hợp khác, wrapper có thể là `BeanCreationException` rồi `UnsatisfiedDependencyException` và cuối cùng là `NoSuchBeanDefinitionException`. Cần xác định **loại sâu nhất có thông tin cụ thể**, đồng thời đọc lại những tầng phía trên để biết bean/config nào đã dẫn tới nó.
+In other cases, the wrapper might be `BeanCreationException`, then `UnsatisfiedDependencyException`, and finally `NoSuchBeanDefinitionException`. You must identify the **deepest type with specific details**, while reading back up the upper layers to see which bean/config led to it.
 
-### 3.2. Thông tin nào cần ghi lại?
+### 3.2. What Details Should You Record?
 
-| Cần ghi | Ví dụ | Tác dụng |
+| What to record | Example | Purpose |
 | --- | --- | --- |
-| Test class | `OrderPricingModuleTests` | Xác định điểm bootstrap |
-| Test annotation | `@ApplicationModuleTest` | Biết chỉ một phần ứng dụng được load |
-| Bean name | `discountPolicy` | Xác định va chạm registry |
-| Definition nguồn 1 | `@Service("discountPolicy")` | Bean production |
-| Definition nguồn 2 | `@Bean("discountPolicy")` | Bean test |
-| Exception cụ thể | `BeanDefinitionOverrideException` | Chọn hướng sửa “trùng tên” |
-| Bootstrap mode | `STANDALONE` hoặc mode khác | Kiểm tra phạm vi bean được load |
+| Test class | `OrderPricingModuleTests` | Identifies the bootstrap entry point |
+| Test annotation | `@ApplicationModuleTest` | Shows only part of the application is loaded |
+| Bean name | `discountPolicy` | Pinpoints the registry collision |
+| Definition source 1 | `@Service("discountPolicy")` | Production bean |
+| Definition source 2 | `@Bean("discountPolicy")` | Test bean |
+| Specific exception | `BeanDefinitionOverrideException` | Guides the "duplicate name" fix |
+| Bootstrap mode | `STANDALONE` or another mode | Checks the scope of loaded beans |
 
-Nếu log có `Suppressed:` hoặc thông báo failure threshold, đừng vội coi đó là nguyên nhân chính. Hãy tìm **lần context load thất bại đầu tiên** rồi đọc chuỗi `Caused by` của lần đó.
+If the log contains `Suppressed:` or a failure threshold message, do not rush to treat that as the primary cause. Find the **first failed context load** and read its `Caused by` chain.
 
-## 4. Case study: trùng bean definition trong @ApplicationModuleTest
+## 4. Case Study: Duplicate Bean Definition in @ApplicationModuleTest
 
-Ta dùng một module đơn giản báo giá đơn hàng. Service nhận `DiscountPolicy`, tính số tiền sau giảm giá rồi công bố `OrderQuoted`. Mục tiêu test chỉ là kiểm chứng **payload event và ranh giới module**, không yêu cầu database thật.
+We use a simple order pricing module. The service takes a `DiscountPolicy`, computes the discounted amount, and publishes `OrderQuoted`. The test goal is solely to verify the **event payload and module boundaries**, without requiring a real database.
 
-Giả sử project Java 17+, Spring Boot và Spring Modulith nhận diện `com.example.shop.orders` là application module `orders`. Lớp ứng dụng Spring Boot nằm tại `com.example.shop.ShopApplication`.
+Assume a Java 17+, Spring Boot, and Spring Modulith project where `com.example.shop.orders` is recognized as the `orders` application module. The Spring Boot application class lives at `com.example.shop.ShopApplication`.
 
-Phụ thuộc test Maven minh họa; phiên bản cần được quản lý qua Spring Modulith BOM tương thích với Spring Boot:
+Illustrative Maven test dependency; versions should be managed through a Spring Modulith BOM compatible with Spring Boot:
 
 ```xml
 <dependency>
@@ -147,9 +147,9 @@ Phụ thuộc test Maven minh họa; phiên bản cần được quản lý qua 
 </dependency>
 ```
 
-### 4.1. Public contract và implementation production
+### 4.1. Public Contract and Production Implementation
 
-Tệp `src/main/java/com/example/shop/orders/DiscountPolicy.java`:
+File `src/main/java/com/example/shop/orders/DiscountPolicy.java`:
 
 ```java
 package com.example.shop.orders;
@@ -163,7 +163,7 @@ public interface DiscountPolicy {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/StandardDiscountPolicy.java`:
+File `src/main/java/com/example/shop/orders/StandardDiscountPolicy.java`:
 
 ```java
 package com.example.shop.orders;
@@ -182,9 +182,9 @@ public class StandardDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Annotation `@Service("discountPolicy")` đăng ký bean với tên rõ ràng `discountPolicy`. Đây là bean production mặc định, trả về mức giảm 0 trong ví dụ.
+The `@Service("discountPolicy")` annotation registers the bean with the explicit name `discountPolicy`. This is the default production bean, returning a discount of 0 in this example.
 
-Tệp `src/main/java/com/example/shop/orders/OrderQuoted.java`:
+File `src/main/java/com/example/shop/orders/OrderQuoted.java`:
 
 ```java
 package com.example.shop.orders;
@@ -198,7 +198,7 @@ public record OrderQuoted(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/OrderPricingService.java`:
+File `src/main/java/com/example/shop/orders/OrderPricingService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -247,11 +247,11 @@ public class OrderPricingService {
 }
 ```
 
-`OrderPricingService` chỉ cần public interface `DiscountPolicy`; nó không cần biết class nào thực thi interface trong production hoặc test.
+`OrderPricingService` only needs the public `DiscountPolicy` interface; it does not need to know which class implements the interface in production or tests.
 
-### 4.2. Cấu hình test gây xung đột tên
+### 4.2. Test Configuration Causing a Name Collision
 
-Giả sử người viết test muốn giả lập mức giảm cố định 10 đơn vị và tạo:
+Suppose the test author wants to simulate a fixed discount of 10 units and creates:
 
 ```java
 package com.example.shop.orders;
@@ -270,7 +270,7 @@ class OrderPricingCollisionTests {
     @TestConfiguration(proxyBeanMethods = false)
     static class CollisionConfig {
 
-        @Bean("discountPolicy")  // Trùng tên với @Service production!
+        @Bean("discountPolicy")  // Same name as the production @Service!
         DiscountPolicy fixedDiscountPolicy() {
             return orderId -> new BigDecimal("10.00");
         }
@@ -278,12 +278,12 @@ class OrderPricingCollisionTests {
 
     @Test
     void shouldPublishQuote() {
-        // Không chạy tới đây nếu ApplicationContext fail.
+        // Will not reach here if ApplicationContext fails.
     }
 }
 ```
 
-Trong context được minh họa:
+In the illustrated context:
 
 ```text
 BeanDefinition 1:
@@ -294,18 +294,18 @@ BeanDefinition 2:
   name: discountPolicy
   source: @Bean("discountPolicy") CollisionConfig.fixedDiscountPolicy()
 
-=> Cùng một bean name trong cùng registry
+=> Same bean name in the same registry
 ```
 
-Khi bean definition overriding bị cấm, Spring có thể báo `BeanDefinitionOverrideException` trong quá trình context bootstrap. Mặc định thông thường của Spring Boot là **không cho phép overriding bean definition**, nhưng dự án có thể đổi cấu hình và phiên bản framework có thể tạo thông điệp cụ thể khác. Cốt lõi của lỗi là **hai nguồn đang cố đăng ký cùng tên**, không phải hai giá trị giảm giá cùng tồn tại.
+When bean definition overriding is disallowed, Spring may throw `BeanDefinitionOverrideException` during context bootstrap. Spring Boot's usual default is to **disallow bean definition overriding**, though projects can change this setting and framework versions may produce different wording. The core of the error is that **two sources are trying to register the same name**, not that two discount values coexist.
 
-> Đặt `@Primary` lên `@Bean("discountPolicy")` **không giải quyết trùng tên**. `@Primary` giúp chọn giữa các candidate khi autowiring, còn va chạm tên đã xảy ra **trước** bước đó.
+> Putting `@Primary` on `@Bean("discountPolicy")` **does not resolve duplicate names**. `@Primary` helps choose among candidates during autowiring, whereas the name collision already happened **before** that step.
 
-## 5. Sửa đúng: tên bean test riêng và @Primary
+## 5. Proper Fix: Distinct Test Bean Name and @Primary
 
-Nếu mục tiêu test là áp dụng một chính sách giảm giá riêng mà không đụng bean production, hãy đặt **tên khác** cho test bean và chọn nó làm ứng viên ưu tiên.
+If the test goal is to apply a custom discount policy without colliding with the production bean, give the test bean a **different name** and mark it as the preferred candidate.
 
-Tệp `src/test/java/com/example/shop/orders/OrderPricingModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderPricingModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -359,28 +359,28 @@ class OrderPricingModuleTests {
 }
 ```
 
-Sau khi sửa:
+After the fix:
 
-| Bean name | Type dùng để inject | Vai trò |
+| Bean name | Type used for injection | Role |
 | --- | --- | --- |
-| `discountPolicy` | `DiscountPolicy` | Implementation production trả 0 |
-| `testDiscountPolicy` | `DiscountPolicy` | Implementation test trả 10, có `@Primary` |
+| `discountPolicy` | `DiscountPolicy` | Production implementation returning 0 |
+| `testDiscountPolicy` | `DiscountPolicy` | Test implementation returning 10, with `@Primary` |
 
-Không còn trùng **tên**. Vì `OrderPricingService` inject theo `DiscountPolicy` mà không có qualifier, `@Primary` chọn `testDiscountPolicy` trong test context. `PublishedEvents` sau đó mới kiểm tra rằng service phát `OrderQuoted` cho đúng đơn và số tiền còn lại là 90.
+There is no longer a **name** collision. Since `OrderPricingService` injects by `DiscountPolicy` without a qualifier, `@Primary` selects `testDiscountPolicy` in the test context. `PublishedEvents` then verifies that the service publishes `OrderQuoted` for the right order with a remaining amount of 90.
 
-### 5.1. Test này chứng minh điều gì?
+### 5.1. What Does This Test Prove?
 
-Nó chứng minh:
+It proves:
 
-1. Spring dựng được module test với cả bean production và test bean có **tên khác nhau**.
-2. Dependency `DiscountPolicy` trong `OrderPricingService` chọn đúng bean test ưu tiên.
-3. Khi áp dụng mức giảm 10, event `OrderQuoted` có `payableAmount` chính xác.
+1. Spring can build the module test with both the production bean and the test bean having **distinct names**.
+2. The `DiscountPolicy` dependency in `OrderPricingService` selects the prioritized test bean.
+3. When a discount of 10 is applied, the `OrderQuoted` event has the exact `payableAmount`.
 
-Nó **không** chứng minh `StandardDiscountPolicy` production tính đúng. Để kiểm tra implementation thật, nên có unit test riêng hoặc integration test không thay bằng test bean.
+It **does not** prove that the production `StandardDiscountPolicy` computes correctly. To verify the real implementation, write a dedicated unit test or an integration test that does not replace it with a test bean.
 
-### 5.2. Khi nào nên dùng @Qualifier thay vì @Primary?
+### 5.2. When to Use @Qualifier Instead of @Primary?
 
-`@Qualifier` là lựa chọn phù hợp khi một consumer muốn **đích danh** một bean cụ thể. Ví dụ minh họa:
+`@Qualifier` is the right choice when a consumer wants a **specific** bean by name. Illustrative example:
 
 ```java
 public OrderPricingService(
@@ -391,19 +391,19 @@ public OrderPricingService(
 }
 ```
 
-Đoạn trên chỉ minh họa constructor; cần import `org.springframework.beans.factory.annotation.Qualifier` và các class thực tế. Nếu production code có qualifier `discountPolicy`, việc thêm `@Primary` vào test bean có tên `testDiscountPolicy` không tự chuyển lựa chọn sang bean test; qualifier hẹp hơn thường quyết định candidate. Khi đó hãy thiết kế **điểm thay thế dependency có chủ đích** và kiểm tra cách framework/phiên bản hỗ trợ test bean override.
+The snippet above only illustrates the constructor; you need to import `org.springframework.beans.factory.annotation.Qualifier` and the actual classes. If production code has a `discountPolicy` qualifier, adding `@Primary` to a test bean named `testDiscountPolicy` will not automatically redirect injection to the test bean; the narrower qualifier usually determines the candidate. In that case, design an **intentional dependency substitution point** and check how your framework/version supports test bean overrides.
 
-Không nên thêm qualifier vào production chỉ để test pass nếu nghiệp vụ không thật sự muốn phụ thuộc vào một tên bean cụ thể.
+Do not add a qualifier to production code solely to make tests pass if business logic does not truly intend to depend on a specific bean name.
 
-### 5.3. Khi cần thay thế bean thật hoàn toàn
+### 5.3. When You Need to Replace the Real Bean Completely
 
-Một số hệ thống có API test để **thay bean** trong context (ví dụ `@MockitoBean` trên các phiên bản Spring Framework tương ứng hoặc `@MockBean` ở những dự án Spring Boot cũ hơn). Các cơ chế này có ngữ nghĩa test override riêng, **không đồng nhất** với việc tùy tiện định nghĩa thêm `@Bean` cùng tên.
+Some stacks provide test APIs to **replace a bean** in the context (for example `@MockitoBean` in corresponding Spring Framework versions or `@MockBean` in older Spring Boot projects). These mechanisms have dedicated test override semantics, **not equivalent** to arbitrarily defining another `@Bean` with the same name.
 
-Trước khi sử dụng, kiểm tra Spring Boot/Spring Framework version, test dependency và mục tiêu test. Một mock phù hợp với boundary ngoài phạm vi bài test; không phù hợp nếu bạn đang cần kiểm chứng implementation thật của chính bean bị mock.
+Before using them, check your Spring Boot/Spring Framework version, test dependencies, and test objective. A mock is appropriate for boundaries outside the test's scope; it is inappropriate if you are trying to verify the real implementation of the mocked bean itself.
 
-## 6. NoUniqueBeanDefinitionException: cùng type, khác tên
+## 6. NoUniqueBeanDefinitionException: Same Type, Different Names
 
-Giả sử hai implementation đều được đăng ký:
+Suppose two implementations are both registered:
 
 ```java
 @Component("standardDiscount")
@@ -417,7 +417,7 @@ class VipDiscount implements DiscountPolicy {
 }
 ```
 
-Đây là **đoạn minh họa**, cần thêm các method/interface và import nếu đưa vào project thật. Hai bean definition **không trùng tên** nên registry có thể nhận cả hai. Nhưng nếu một service inject `DiscountPolicy` mà không có `@Primary`/`@Qualifier` hoặc quy tắc phân giải khác, Spring có thể báo:
+This is an **illustrative snippet**; methods/interfaces and imports must be added in a real project. The two bean definitions **do not share the same name**, so the registry can accept both. However, if a service injects `DiscountPolicy` without `@Primary`/`@Qualifier` or another disambiguation rule, Spring may report:
 
 ```text
 Caused by: org.springframework.beans.factory.NoUniqueBeanDefinitionException:
@@ -427,18 +427,18 @@ Caused by: org.springframework.beans.factory.NoUniqueBeanDefinitionException:
   standardDiscount,vipDiscount
 ```
 
-Cách sửa tùy hợp đồng:
+The fix depends on the contract:
 
-- Một implementation là mặc định cho toàn bộ module → dùng `@Primary` có chủ đích.
-- Một consumer cần chính xác chính sách `vipDiscount` → dùng `@Qualifier("vipDiscount")`.
-- Consumer thực sự cần cả hai chính sách → inject collection/map rồi có logic chọn rõ ràng.
-- Hai bean không nên cùng tồn tại trong một profile → sửa `@Profile`/`@Conditional`/cấu hình test.
+- One implementation is the default for the entire module → intentionally use `@Primary`.
+- One consumer needs specifically the `vipDiscount` policy → use `@Qualifier("vipDiscount")`.
+- A consumer actually needs both policies → inject a collection/map and write explicit selection logic.
+- Two beans should not coexist in the same profile → fix `@Profile`/`@Conditional`/test configuration.
 
-**Đừng bật `spring.main.allow-bean-definition-overriding=true` để sửa `NoUniqueBeanDefinitionException`.** Đó là cờ cho va chạm **tên definition**, không giải quyết việc nhiều bean khác tên cùng type.
+**Do not enable `spring.main.allow-bean-definition-overriding=true` to fix `NoUniqueBeanDefinitionException`.** That flag governs **definition name** collisions and does not resolve multiple differently named beans of the same type.
 
-## 7. ConflictingBeanDefinitionException: lỗi quét component
+## 7. ConflictingBeanDefinitionException: Component Scanning Errors
 
-Một trường hợp khác là hai class ở các package khác nhau có cùng tên bean được suy ra hoặc được đặt tường minh.
+Another case is when two classes in different packages share the same inferred or explicit bean name.
 
 ```java
 // Module orders
@@ -460,36 +460,36 @@ class OrderMapper {
 }
 ```
 
-Hai đoạn code là **mô tả component registration**, không phải ví dụ Java hoàn chỉnh cho một project cụ thể. Nếu cả hai package được component scan vào cùng một context và các definition không tương thích, Spring có thể ném `ConflictingBeanDefinitionException` hoặc một lỗi bean-definition liên quan.
+These two snippets are **descriptions of component registration**, not complete Java examples for a specific project. If both packages are component-scanned into the same context and the definitions are incompatible, Spring may throw `ConflictingBeanDefinitionException` or a related bean-definition error.
 
-Trong `@ApplicationModuleTest`, lỗi này có thể chỉ xuất hiện khi:
+In `@ApplicationModuleTest`, this error may only surface when:
 
-1. Test mở rộng từ `STANDALONE` sang `DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES`.
-2. Một `@ComponentScan` mới vô tình quét quá rộng.
-3. Một `@Import` nạp thêm configuration/module chứa bean trùng tên.
-4. Production và test có hai cấu hình dùng cùng bean name.
+1. A test expands from `STANDALONE` to `DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES`.
+2. A new `@ComponentScan` accidentally scans too broadly.
+3. An `@Import` brings in an extra configuration/module containing a bean with the same name.
+4. Production and test have two configurations using the same bean name.
 
-**Cách sửa tốt:** đổi bean name có ngữ nghĩa rõ ràng hoặc thiết kế phạm vi component scan phù hợp. **Không mặc định** mở chế độ overriding để chọn “bean đến sau thắng”, bởi thứ tự đăng ký không phải hợp đồng đáng tin cậy cho chức năng nghiệp vụ.
+**Better fix:** give beans distinct, meaningful names or design an appropriate component scan scope. **Do not default** to enabling overriding so "last bean wins", because registration order is not a reliable contract for business functionality.
 
-### 7.1. Tên mặc định có thể gây xung đột
+### 7.1. Default Names Can Collide
 
-Với `@Component`/`@Service` không đặt tên, Spring thường suy ra bean name từ tên lớp (ví dụ `StockGateway` → `stockGateway`). Hai class cùng tên đơn giản ở hai package vẫn có thể cùng được suy ra tên bean.
+For unnamed `@Component`/`@Service` annotations, Spring typically derives the bean name from the class name (for example `StockGateway` → `stockGateway`). Two classes with the same simple name in two packages can still derive the exact same bean name.
 
-Vì vậy khi đọc log, hãy tìm **fully qualified class name** của cả hai definition. Chỉ nhìn `orderMapper` sẽ không cho biết nó đến từ `orders` hay `billing`.
+Therefore, when reading the log, look up the **fully qualified class name** of both definitions. Looking only at `orderMapper` will not tell you whether it comes from `orders` or `billing`.
 
-## 8. NoSuchBeanDefinitionException trong module test
+## 8. NoSuchBeanDefinitionException in Module Tests
 
-Không phải mọi lỗi bean đều do **trùng**. Đặc biệt với `@ApplicationModuleTest`, **thiếu bean** có thể xuất hiện vì module test không khởi động dependency module.
+Not all bean errors are caused by **duplicates**. Especially with `@ApplicationModuleTest`, **missing beans** can occur because the module test does not start dependent modules.
 
-Giả sử:
+Suppose:
 
 ```text
 orders.OrderCheckoutService
-  └── cần inventory.StockAvailability (public interface)
-        └── implementation ở inventory.internal.DatabaseStockAvailability
+  └── needs inventory.StockAvailability (public interface)
+        └── implementation in inventory.internal.DatabaseStockAvailability
 ```
 
-Nếu test của `orders` dùng `@ApplicationModuleTest` ở chế độ `STANDALONE`, bean của module `inventory` có thể không được khởi động. Log có thể là:
+If the `orders` test uses `@ApplicationModuleTest` in `STANDALONE` mode, beans from the `inventory` module might not be started. The log might look like:
 
 ```text
 Failed to load ApplicationContext ...
@@ -501,26 +501,26 @@ Caused by: NoSuchBeanDefinitionException:
   'com.example.shop.inventory.StockAvailability' available
 ```
 
-Đây là **thiếu bean theo phạm vi bootstrap**, không phải bean definition bị override. Các hướng xử lý:
+This is a **missing bean due to bootstrap scope**, not an overridden bean definition. Ways to handle it:
 
-| Mục tiêu test | Lựa chọn | Lý do |
+| Test goal | Option | Reason |
 | --- | --- | --- |
-| Chỉ kiểm tra `orders` gọi API phụ thuộc và phát event đúng | Dùng một stub/test double cho public `StockAvailability` | Cô lập module, test nhanh |
-| Kiểm tra integration thật với `inventory` | `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` khi dependency được mô hình hóa hợp lệ | Bootstrap các module liên quan |
-| Kiểm tra toàn tuyến nhiều module | Integration test có đủ module/hạ tầng | Bao phủ wiring, data, transaction liên module |
-| Implementation đúng module nhưng vẫn thiếu | Kiểm tra `@Component`/`@Bean`/`@Profile`/`@Conditional` | Bean có thể không được đăng ký |
+| Only verify `orders` calls the dependency API and publishes the right event | Use a stub/test double for public `StockAvailability` | Isolates module, fast test |
+| Verify real integration with `inventory` | `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` when the dependency is validly modeled | Bootstraps related modules |
+| Verify end-to-end across multiple modules | Integration test with required modules/infrastructure | Covers cross-module wiring, data, transactions |
+| Implementation is in the right module yet still missing | Check `@Component`/`@Bean`/`@Profile`/`@Conditional` | The bean might not be registered |
 
-Không chọn `DIRECT_DEPENDENCIES` chỉ để “khỏi mock”, và không mock `inventory` nếu chính integration với inventory là đối tượng kiểm chứng.
+Do not pick `DIRECT_DEPENDENCIES` solely to "avoid mocking", and do not mock `inventory` if integration with inventory itself is what you are verifying.
 
-### 8.1. Quyết định bootstrap mode đúng
+### 8.1. Choosing the Right Bootstrap Mode
 
-Spring Modulith có các chế độ bootstrap được dùng với `@ApplicationModuleTest` như `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES`. Scope rộng hơn sẽ kéo theo nhiều definition hơn và do đó **có thể làm lộ lỗi trùng tên**, profile, database hoặc classpath mà test module nhỏ không gặp.
+Spring Modulith provides bootstrap modes used with `@ApplicationModuleTest` such as `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES`. A wider scope brings in more definitions and therefore **can expose duplicate name, profile, database, or classpath errors** that a small module test does not encounter.
 
-Việc mode mới làm context fail không chứng minh mode cũ “bỏ sót lỗi”: mỗi mode kiểm tra **một phạm vi khác nhau**. Chọn phạm vi theo hợp đồng, rồi sửa các xung đột thật thuộc phạm vi đó.
+A wider mode failing the context does not prove the narrower mode "missed a bug": each mode tests **a different scope**. Choose the scope according to the contract, then fix real conflicts belonging to that scope.
 
-## 9. BeanCreationException: đăng ký được nhưng không tạo được
+## 9. BeanCreationException: Registered, Yet Instantiation Fails
 
-Bean name không trùng, dependency chọn được nhưng instance có thể vẫn tạo thất bại:
+Bean names do not collide and dependencies can be selected, yet creating the instance can still fail:
 
 ```text
 Failed to load ApplicationContext ...
@@ -530,39 +530,39 @@ Caused by: org.hibernate.tool.schema.spi.SchemaManagementException:
   Schema-validation: missing table [orders]
 ```
 
-Ở đây vấn đề không phải duplicate bean definition. Spring đã đi tới bước khởi tạo infrastructure và gặp lỗi schema.
+Here the issue is not a duplicate bean definition. Spring already reached infrastructure initialization and hit a schema error.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Lỗi sâu hơn | Nguyên nhân cần kiểm tra | Tránh |
+| Deeper error | Cause to check | Avoid |
 | --- | --- | --- |
-| `Cannot load driver class` | JDBC driver thiếu/sai classpath | Không sửa bean name vô căn cứ |
-| `Connection refused` | Datasource URL/port, DB service, Testcontainers | Không mock repository khi cần integration DB |
-| `FlywayException` hoặc `LiquibaseException` | Migration sai/thứ tự bất nhất | Không tắt migration chỉ để test xanh |
-| `Could not resolve placeholder` | Test profile/property chưa có | Không thay toàn bộ context thiếu chủ đích |
-| `BeanCurrentlyInCreationException` | Phụ thuộc vòng bean, có thể qua module | Không bật circular references đại trà |
-| `Not a managed type` | Entity không được JPA quản lý | Kiểm tra `@Entity` và phạm vi entity scan |
-| `NoSuchMethodError`/`NoClassDefFoundError` | Dependency/version/classpath không tương thích | Không nhầm là lỗi @Primary |
+| `Cannot load driver class` | JDBC driver missing/wrong classpath | Do not change bean names arbitrarily |
+| `Connection refused` | Datasource URL/port, DB service, Testcontainers | Do not mock repositories when DB integration is needed |
+| `FlywayException` or `LiquibaseException` | Bad migration/inconsistent ordering | Do not disable migrations just to turn tests green |
+| `Could not resolve placeholder` | Missing test profile/property | Do not change the whole context aimlessly |
+| `BeanCurrentlyInCreationException` | Circular bean dependency, possibly across modules | Do not enable circular references globally |
+| `Not a managed type` | Entity not managed by JPA | Check `@Entity` and entity scan scope |
+| `NoSuchMethodError`/`NoClassDefFoundError` | Incompatible dependency/version/classpath | Do not confuse with `@Primary` errors |
 
-Một lỗi `BeanCreationException` có thể bọc `IllegalArgumentException` từ constructor hoặc `@PostConstruct` của chính application. Khi đó stack frame đầu tiên thuộc package dự án và thông báo exception cụ thể thường đáng xem hơn hàng chục stack frame framework.
+A `BeanCreationException` may wrap an `IllegalArgumentException` from your application's own constructor or `@PostConstruct`. In that case, the first stack frame in your project package and the specific exception message are far more informative than dozens of framework stack frames.
 
-## 10. Cấu hình test, property và profile có thể thay đổi registry
+## 10. Test Configuration, Properties, and Profiles Can Alter the Registry
 
-### 10.1. @TestConfiguration và @Import
+### 10.1. @TestConfiguration and @Import
 
-`@TestConfiguration` cho phép định nghĩa bean phục vụ test, nhưng không tự động bảo đảm bean đó không xung đột với production. Khi import cấu hình test bằng `@Import`, hãy kiểm tra:
+`@TestConfiguration` lets you define beans for tests, but does not automatically guarantee those beans will not clash with production beans. When importing a test configuration via `@Import`, check:
 
-- Bean name đã có trong context chưa?
-- Có cần **bổ sung** bean hay thực sự muốn **thay thế** bean?
-- Bean test có chạy ở đúng profile/scope không?
-- Có nhiều test config được import qua các đường khác nhau không?
-- Dự án có quy định về qualifier/primary không?
+- Does the bean name already exist in the context?
+- Do you want to **add** a bean or genuinely **replace** a bean?
+- Does the test bean run under the right profile/scope?
+- Are multiple test configs imported via different paths?
+- Does the project have conventions around qualifiers/primary beans?
 
-Nếu chỉ cần thêm fake implementation, tên riêng + `@Primary` thường rõ ràng hơn việc đăng ký `@Bean` cùng tên với production. Nếu cần thay thế thật sự, dùng cơ chế test override được framework/version hỗ trợ.
+If you just need a fake implementation, a distinct name + `@Primary` is usually clearer than registering a `@Bean` with the same name as production. If you genuinely need replacement, use a test override mechanism supported by your framework/version.
 
-### 10.2. @Profile và @Conditional
+### 10.2. @Profile and @Conditional
 
-Ví dụ:
+For example:
 
 ```java
 @Profile("prod")
@@ -572,29 +572,29 @@ class ProductionDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Nếu test chạy profile `test`, bean production có thể **không được đăng ký** và vấn đề đổi thành thiếu bean, không phải xung đột. Một số bean được điều khiển bởi `@ConditionalOnProperty` hoặc `@ConditionalOnMissingBean`; thứ tự cấu hình/điều kiện và context có thể tác động tới bean cuối cùng.
+If the test runs with the `test` profile, the production bean may **not be registered** and the problem turns into a missing bean rather than a conflict. Some beans are controlled by `@ConditionalOnProperty` or `@ConditionalOnMissingBean`; configuration/condition evaluation order and context can affect the final bean.
 
-Hãy ghi lại **active profiles** và property liên quan khi phân tích log. Không bật profile production chỉ để mang một bean vào test nếu điều đó vô tình kích hoạt gateway, database hoặc credential thật.
+Record the **active profiles** and relevant properties when analyzing logs. Do not enable the production profile just to pull a bean into a test if doing so accidentally activates real gateways, databases, or credentials.
 
-### 10.3. Vì sao bật allow-bean-definition-overriding là phương án yếu?
+### 10.3. Why Enabling allow-bean-definition-overriding Is a Weak Approach
 
-Một cấu hình thường được thử khi gặp xung đột:
+A setting commonly tried when hitting collisions:
 
 ```properties
 spring.main.allow-bean-definition-overriding=true
 ```
 
-Nó cho phép một số định nghĩa sau ghi đè định nghĩa cùng tên, tùy cơ chế đăng ký và phiên bản. Tuy nhiên, có ba rủi ro:
+It allows later definitions to overwrite earlier ones of the same name, depending on registration mechanism and version. However, there are three risks:
 
-1. **Che sự trùng tên vô ý:** một module khác hoặc test configuration có thể thay bean quan trọng.
-2. **Khó biết bean nào thực sự hoạt động:** hành vi có thể phụ thuộc thứ tự đăng ký và điều kiện auto-config.
-3. **Tạo test pass giả:** test không còn kiểm tra đúng wiring production.
+1. **Hides accidental name collisions:** another module or test configuration can silently replace a critical bean.
+2. **Makes it hard to tell which bean is active:** behavior can depend on registration order and auto-config conditions.
+3. **Creates false passes:** tests no longer verify real production wiring.
 
-Chỉ dùng bean overriding khi dự án có một chiến lược ghi đè rõ ràng, đã kiểm chứng và được giới hạn phạm vi. Với ví dụ `CollisionConfig`, cách sửa ưu tiên là **đổi tên bean và chọn đúng implementation**, không bật cờ global.
+Only use bean overriding when the project has an explicit, verified, and tightly scoped overriding strategy. In the `CollisionConfig` example, the preferred fix is to **rename the bean and select the intended implementation**, not flip a global flag.
 
-## 11. Không nhầm BeanDefinition failure với architecture verification
+## 11. Do Not Confuse BeanDefinition Failures with Architecture Verification
 
-Spring Modulith kiểm chứng **đồ thị phụ thuộc giữa các application module** bằng `ApplicationModules.verify()`. Một bài test kiến trúc có thể được viết:
+Spring Modulith verifies the **dependency graph between application modules** using `ApplicationModules.verify()`. An architecture test can be written as:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -609,34 +609,34 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là tên minh họa cho lớp Spring Boot gốc của dự án, phải dùng đúng class ứng dụng thực tế.
+`ShopApplication` is an illustrative name for the project's root Spring Boot class; you must use your actual application class.
 
-| Câu hỏi | Cách kiểm tra |
+| Question | How to verify |
 | --- | --- |
-| Hai module có phụ thuộc vòng hoặc truy cập internal package sai không? | `ApplicationModules.verify()` |
-| Context có trùng bean name không? | Spring bootstrap/bean definition registry |
-| Constructor có nhận đúng dependency theo type/qualifier không? | `@ApplicationModuleTest` hoặc integration test |
-| Service có phát event đúng payload không? | `PublishedEvents` sau khi context khởi tạo thành công |
-| Listener có xử lý hậu commit/bất đồng bộ không? | `Scenario`, transaction/integration test phù hợp |
-| Database có cập nhật thành công không? | Repository assertion sau commit |
+| Do two modules have cyclic dependencies or invalid internal package access? | `ApplicationModules.verify()` |
+| Does the context have duplicate bean names? | Spring bootstrap/bean definition registry |
+| Does the constructor receive the right dependency by type/qualifier? | `@ApplicationModuleTest` or integration test |
+| Does the service publish an event with the right payload? | `PublishedEvents` after the context initializes |
+| Does the listener handle post-commit/async work? | `Scenario`, appropriate transaction/integration test |
+| Does the database update successfully? | Repository assertions after commit |
 
-**Không có quan hệ “kiểm chứng kiến trúc pass thì mọi bean definition chắc chắn hợp lệ”.** Đồ thị module có thể đúng nhưng hai `@Bean` được import vẫn trùng tên; ngược lại Spring context có thể khởi động nhưng module consumer vẫn truy cập implementation nội bộ của module khác và bị kiến trúc gate phát hiện.
+**There is no guarantee that “passing architecture verification means all bean definitions are valid”.** The module graph can be valid while two imported `@Bean`s still collide on name; conversely, the Spring context can start while a consumer module still accesses another module's internal implementation and gets caught by the architecture gate.
 
-## 12. Quy trình debug có thể áp dụng lặp lại
+## 12. Repeatable Debugging Workflow
 
-Khi thấy một test module báo `Failed to load ApplicationContext`, làm theo các bước:
+When a module test reports `Failed to load ApplicationContext`, follow these steps:
 
-### Bước 1 — Xác định test và bootstrap mode
+### Step 1 — Identify the test and bootstrap mode
 
-Ghi test class, package, `@ApplicationModuleTest` annotation, `mode` nếu có, `@Import`, active profile và test properties. Đừng bắt đầu từ các stack frame Spring lặp đi lặp lại.
+Record the test class, package, `@ApplicationModuleTest` annotation, `mode` if set, `@Import`, active profiles, and test properties. Do not start with repetitive Spring stack frames.
 
-### Bước 2 — Tìm lỗi gốc trong lần bootstrap đầu tiên
+### Step 2 — Find the root error in the first bootstrap attempt
 
-Đọc mọi `Caused by` liên quan và xác định exception cụ thể nhất: `Override`, `Conflicting`, `NoSuch`, `NoUnique` hoặc `BeanCreation`. Nếu log có thông báo `ApplicationContext failure threshold (...) exceeded`, tìm **lần context load thất bại trước đó**; thông báo threshold thường chỉ là hậu quả của context cache.
+Read every relevant `Caused by` and identify the most specific exception: `Override`, `Conflicting`, `NoSuch`, `NoUnique`, or `BeanCreation`. If the log states `ApplicationContext failure threshold (...) exceeded`, find the **earlier failed context load**; the threshold message is usually just a consequence of context caching.
 
-### Bước 3 — Liệt kê các definition liên quan
+### Step 3 — List the involved definitions
 
-Nếu trùng tên, ghi:
+For a duplicate name, record:
 
 ```text
 bean name: discountPolicy
@@ -645,180 +645,180 @@ definition B: @Bean in CollisionConfig
 test mode: STANDALONE
 ```
 
-Nếu có nhiều ứng viên cùng kiểu, ghi danh sách candidate bean names, `@Primary`, `@Qualifier` và injection point. Nếu thiếu bean, ghi required type và module sở hữu implementation.
+If there are multiple candidates of the same type, list the candidate bean names, `@Primary`, `@Qualifier`, and the injection point. If a bean is missing, record the required type and the module owning the implementation.
 
-### Bước 4 — Xác định có phải test wiring cố ý hay lỗi production
+### Step 4 — Determine whether it is intentional test wiring or a production bug
 
-Ví dụ một test config có `@Bean("discountPolicy")` trùng tên production có thể sửa trong **test source**. Nhưng nếu hai module production đều `@Component("orderMapper")` và cùng được load trong ứng dụng đầy đủ, cần sửa **production naming/scan**, không chỉ thêm annotation trong test.
+For example, a test config having `@Bean("discountPolicy")` colliding with a production name can be fixed in **test source**. But if two production modules both use `@Component("orderMapper")` and are loaded together in the full application, fix **production naming/scanning**, not just an annotation in tests.
 
-### Bước 5 — Chọn đúng giải pháp theo loại lỗi
+### Step 5 — Choose the right fix for the error type
 
-| Loại lỗi | Thay đổi ưu tiên |
+| Error type | Preferred change |
 | --- | --- |
-| Duplicate **bean name** | Đổi tên/loại bỏ definition trùng, sửa phạm vi import/scan |
-| Nhiều bean cùng type | `@Primary`, `@Qualifier` hoặc thiết kế injection |
-| Thiếu bean do module scope | Stub public dependency hoặc bootstrap module liên quan |
-| Thiếu bean do profile/property | Cấp cấu hình test phù hợp hoặc điều chỉnh condition |
-| Không tạo được instance | Sửa nguyên nhân constructor/config/DB/JPA |
-| Vòng dependency | Sửa thiết kế bean/module, không bật circular references mặc định |
+| Duplicate **bean name** | Rename/remove the duplicate definition, fix import/scan scope |
+| Multiple beans of the same type | `@Primary`, `@Qualifier`, or injection design |
+| Missing bean due to module scope | Stub the public dependency or bootstrap the related module |
+| Missing bean due to profile/property | Provide appropriate test configuration or adjust conditions |
+| Cannot instantiate instance | Fix the constructor/config/DB/JPA cause |
+| Dependency cycle | Fix bean/module design; do not enable circular references by default |
 
-### Bước 6 — Chạy lại test nhỏ nhất
+### Step 6 — Re-run the smallest test
 
-Khi được phép thực thi trong dự án, chạy **đúng test class** trước. Các lệnh minh họa:
+When allowed to execute tests in the project, run **the exact test class** first. Illustrative commands:
 
 ```bash
 ./mvnw -Dtest=OrderPricingModuleTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.OrderPricingModuleTests" --stacktrace
 ```
 
-Các lệnh này chỉ là hướng dẫn; bài học không khẳng định đã chạy test/build. Nếu context xanh nhưng `OrderQuoted` assertion vẫn fail, hãy xem logic `DiscountPolicy` và payload — đó là **lỗi hành vi** sau bootstrap.
+These commands are merely a guide; this lesson does not claim tests/builds were executed. If the context goes green yet the `OrderQuoted` assertion still fails, inspect `DiscountPolicy` logic and the payload — that is a **behavioral failure** after bootstrap.
 
-### Bước 7 — Mở rộng sang các gate liên quan
+### Step 7 — Expand to related gates
 
-Sau khi sửa bean naming/selection, chạy test architecture, các module test liên quan và integration tests có cùng dependency khi pipeline hỗ trợ. Một thay đổi bean name có thể ảnh hưởng consumer dùng `@Qualifier` hoặc tên bean trong cấu hình.
+After fixing bean naming/selection, run architecture tests, related module tests, and integration tests sharing the dependency when supported by your pipeline. Changing a bean name can affect consumers using `@Qualifier` or referencing bean names in configuration.
 
-### Bước 8 — Lưu nguyên nhân và cách phòng tái phát
+### Step 8 — Document the root cause and prevention
 
-Trong pull request hoặc CI failure note, ghi:
+In your pull request or CI failure note, record:
 
-- Bean name/type và hai nguồn definition gây xung đột.
-- Thay đổi tối thiểu đã thực hiện và lý do.
-- Module bootstrap scope có thay đổi hay không.
-- Lý do test double phù hợp với boundary được kiểm tra.
-- Kết quả rerun test module và quality gate kiến trúc.
+- Bean name/type and the two conflicting definition sources.
+- The minimal change made and why.
+- Whether the module bootstrap scope changed.
+- Why the test double fits the boundary under test.
+- Re-run results for the module test and architectural quality gate.
 
-## 13. Cây quyết định điều tra nhanh
+## 13. Quick Investigation Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Failed to load ApplicationContext"] --> B["Đọc Caused by trong lần load đầu"]
-    B --> C{"Loại lỗi gốc?"}
-    C -->|"BeanDefinitionOverride"| D["Cùng bean name: tìm hai nguồn đăng ký"]
-    C -->|"ConflictingBeanDefinition"| E["Kiểm tra tên component + component scan"]
-    C -->|"NoUniqueBeanDefinition"| F["Nhiều ứng viên cùng type: Primary/Qualifier"]
-    C -->|"NoSuchBeanDefinition"| G["Thiếu bean: scope/profile/condition/test double"]
-    C -->|"BeanCreation"| H["Init/constructor/DB/property nguyên nhân sâu"]
-    C -->|"Khác"| I["Đọc exception cụ thể và nguồn cấu hình"]
-    D --> J["Sửa nguyên nhân, không bật overriding vô tội vạ"]
+    A["Failed to load ApplicationContext"] --> B["Read Caused by in the first load"]
+    B --> C{"Root error type?"}
+    C -->|"BeanDefinitionOverride"| D["Same bean name: find both registration sources"]
+    C -->|"ConflictingBeanDefinition"| E["Check component name + component scan"]
+    C -->|"NoUniqueBeanDefinition"| F["Multiple candidates of same type: Primary/Qualifier"]
+    C -->|"NoSuchBeanDefinition"| G["Missing bean: scope/profile/condition/test double"]
+    C -->|"BeanCreation"| H["Init/constructor/DB/property deeper cause"]
+    C -->|"Other"| I["Read specific exception and config source"]
+    D --> J["Fix the cause, do not blindly enable overriding"]
     E --> J
     F --> J
     G --> J
     H --> J
     I --> J
-    J --> K["Rerun module test"]
-    K --> L["Chạy architecture + integration gate"]
+    J --> K["Re-run module test"]
+    K --> L["Run architecture + integration gate"]
 ```
 
-Đừng dùng một nhánh xử lý cho mọi lỗi. Cụ thể, `@Primary` không xóa duplicate name, `@ComponentScan` không khắc phục migration hỏng và `@SpringBootTest` không bảo đảm module dependency graph hợp lệ.
+Do not apply one branch's remedy to every error. Specifically, `@Primary` does not remove duplicate names, `@ComponentScan` does not fix broken migrations, and `@SpringBootTest` does not guarantee a valid module dependency graph.
 
-## 14. Các anti-pattern thường gặp
+## 14. Common Anti-Patterns
 
-### 14.1. Dừng đọc ở Failed to load ApplicationContext
+### 14.1. Stopping at Failed to load ApplicationContext
 
-Thông báo bọc ngoài không phân biệt được override, thiếu bean hay lỗi database. Đọc `Caused by` và metadata bean.
+The outer wrapper message does not distinguish overriding, missing beans, or database errors. Read `Caused by` and bean metadata.
 
-### 14.2. Thêm @Primary vào hai bean trùng tên
+### 14.2. Adding @Primary to Two Beans with the Same Name
 
-`@Primary` chỉ được xét sau khi registry có những bean definition hợp lệ. Với lỗi `BeanDefinitionOverrideException`, phải xử lý việc **trùng tên**.
+`@Primary` is only evaluated after the registry holds valid bean definitions. For `BeanDefinitionOverrideException`, you must resolve the **name collision**.
 
-### 14.3. Bật overriding toàn ứng dụng để test xanh
+### 14.3. Enabling Overriding Application-Wide to Turn Tests Green
 
-Điều này có thể che lỗi naming và làm một bean khác thắng ngoài chủ đích. Nếu dùng override vì lý do đặc biệt, phải giới hạn và chứng minh bean cuối cùng đúng.
+This can mask naming mistakes and let a different bean win unintentionally. If overriding is used for a specific reason, constrain it and verify the final active bean.
 
-### 14.4. Mở @SpringBootTest cho mọi module test
+### 14.4. Switching Every Module Test to @SpringBootTest
 
-Một context rộng hơn có thể nạp thêm bean và migration; nó có thể làm test chậm hoặc tạo va chạm mới, đồng thời làm mất tính tập trung của `@ApplicationModuleTest`.
+A broader context pulls in extra beans and migrations; it can slow down tests or create new collisions while losing the focus of `@ApplicationModuleTest`.
 
-### 14.5. Mock phần đang cần kiểm tra
+### 14.5. Mocking the Very Thing Under Test
 
-Test cần xác minh logic `StandardDiscountPolicy` thì không nên thay policy bằng stub trong chính bài test đó. Test contract của `OrderPricingService` dùng một test policy là hợp lý, nhưng production policy cần test riêng.
+A test meant to verify `StandardDiscountPolicy` logic should not replace that policy with a stub inside that same test. Testing `OrderPricingService`'s contract with a test policy makes sense, while the production policy needs its own tests.
 
-### 14.6. Bỏ qua việc tên bean được suy ra tự động
+### 14.6. Ignoring Automatically Derived Bean Names
 
-Hai class đơn giản cùng tên ở hai module có thể sinh bean name giống nhau khi quét vào một context. Kiểm tra fully qualified package của cả hai.
+Two classes with the same simple name in two modules can produce identical bean names when scanned into the same context. Check the fully qualified package of both.
 
-### 14.7. Sửa logic event khi context còn chưa tạo được
+### 14.7. Editing Event Logic Before the Context Can Even Start
 
-`PublishedEvents`, `Scenario` và AssertJ assertion chưa chạy nếu ApplicationContext fail ở bootstrap. Phải đưa context đến trạng thái sẵn sàng trước, rồi mới đánh giá event contract.
+`PublishedEvents`, `Scenario`, and AssertJ assertions do not run if `ApplicationContext` fails at bootstrap. Bring the context to a healthy state first, then evaluate event contracts.
 
-## 15. Quality gate trong CI
+## 15. Quality Gates in CI
 
-Mục tiêu của **Spring Modulith Verification & Testing** là ngăn cả lỗi **wiring/runtime** lẫn lỗi **kiến trúc** và **hành vi sự kiện**. Vì vậy, một pipeline tốt nên có những lớp kiểm tra bổ sung:
+The goal of **Spring Modulith Verification & Testing** is to prevent both **wiring/runtime** errors and **architectural** and **event-behavior** errors. Therefore, a strong pipeline should include complementary verification layers:
 
-| Gate | Chứng minh điều gì? | Dấu hiệu khi fail |
+| Gate | What does it prove? | Symptom when failing |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Phụ thuộc module và ranh giới public API hợp lệ | Báo vi phạm module dependency |
-| `@ApplicationModuleTest` | Module context và dependency được dựng đúng | `BeanDefinitionOverrideException`, `NoSuchBeanDefinitionException` |
-| `PublishedEvents` assertion | Event có đúng loại, số lần và payload | `AssertionError` sau khi context đã chạy |
-| `Scenario` / async listener test | Event kết quả hoặc trạng thái sau xử lý được quan sát | Timeout/matching/transaction |
-| Persistence integration test | JPA/migration/commit/side effect thực | `BeanCreationException`/SQL/assertion DB |
+| `ApplicationModules.verify()` | Module dependencies and public API boundaries are valid | Reports module dependency violation |
+| `@ApplicationModuleTest` | Module context and dependencies wire properly | `BeanDefinitionOverrideException`, `NoSuchBeanDefinitionException` |
+| `PublishedEvents` assertions | Events have the right type, count, and payload | `AssertionError` after context starts |
+| `Scenario` / async listener tests | Resulting events or post-processing state are observed | Timeout/matching/transaction |
+| Persistence integration tests | Real JPA/migrations/commit/side effects | `BeanCreationException`/SQL/DB assertions |
 
-Trong CI:
+In CI:
 
-1. Giữ log stack trace đủ dài để thấy **lần lỗi đầu tiên**, bean name, source definition và `Caused by`.
-2. Chạy module test với scope nhỏ để lỗi bean dễ khoanh vùng; mở rộng integration test khi có lý do.
-3. Đặt bean test có tên chủ đích, không dùng overriding global như một công tắc “sửa mọi lỗi”.
-4. Dùng fixture và profile phù hợp; không kéo kết nối production thật vào test nếu không được yêu cầu.
-5. Khi thay đổi `@Import`, `@ComponentScan` hoặc bootstrap mode, chạy lại test architecture và các context test liên quan.
+1. Retain long enough stack trace logs to show the **first failure**, bean name, definition sources, and `Caused by`.
+2. Run module tests with narrow scope so bean errors are easy to isolate; expand integration tests when justified.
+3. Name test beans intentionally; never use global overriding as a "fix everything" switch.
+4. Use appropriate fixtures and profiles; avoid pulling real production connections into tests unless required.
+5. Whenever changing `@Import`, `@ComponentScan`, or bootstrap mode, re-run architecture tests and affected context tests.
 
-Một quality gate có giá trị không chỉ báo “đỏ” mà còn giúp phân biệt **definition trùng**, **dependency thiếu**, **bean không tạo được** và **assertion nghiệp vụ thất bại**.
+A valuable quality gate does more than just report "red"—it helps distinguish **duplicate definitions**, **missing dependencies**, **instantiation failures**, and **business assertion failures**.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-Hãy thử các tình huống sau dựa trên `DiscountPolicy`, `OrderPricingService` và `OrderPricingModuleTests`:
+Try the following scenarios based on `DiscountPolicy`, `OrderPricingService`, and `OrderPricingModuleTests`:
 
-1. **Tái tạo duplicate name:** dùng `CollisionConfig` với `@Bean("discountPolicy")`. Dự đoán nguyên nhân rồi đọc log `BeanDefinitionOverrideException` khi overriding bị cấm.
-2. **Sửa có chủ đích:** đổi tên thành `testDiscountPolicy` và thêm `@Primary`. Kiểm tra event `OrderQuoted` có số tiền 90.00.
-3. **Sai lầm @Primary:** giữ nguyên hai definition tên `discountPolicy` nhưng chỉ thêm `@Primary` cho test bean. Giải thích vì sao vẫn không giải quyết được va chạm đăng ký.
-4. **Nhiều bean cùng interface:** tạo hai bean `DiscountPolicy` có tên khác nhau và bỏ `@Primary`. Phân tích `NoUniqueBeanDefinitionException` và sửa bằng quy tắc lựa chọn phù hợp.
-5. **Bean thiếu theo scope:** đưa implementation policy sang một dependency module, chạy `@ApplicationModuleTest` `STANDALONE`. Chọn giữa stub public interface và `DIRECT_DEPENDENCIES` theo mục tiêu.
-6. **Component scan quá rộng:** dùng hai component khác package nhưng cùng tên bean; kiểm tra failure khi cùng được scan. Đổi tên có nghĩa thay vì bật overriding.
-7. **Profile:** giới hạn production policy bằng `@Profile("prod")`; dùng profile `test` để xem tác động tới registry. Sửa cấu hình test rõ ràng, không bật production profile tùy tiện.
-8. **Database:** đặt một repository vào dependency của service và mô phỏng lỗi datasource. Đọc `Caused by` để phân biệt lỗi DB với duplicate definition.
-9. **Architecture gate:** viết `ApplicationModules.verify()` và giải thích vì sao việc module test bootstrap pass chưa đủ để chứng minh dependency giữa các module hợp lệ.
+1. **Reproduce duplicate name:** use `CollisionConfig` with `@Bean("discountPolicy")`. Predict the cause before reading the `BeanDefinitionOverrideException` log when overriding is disallowed.
+2. **Intentional fix:** rename the bean to `testDiscountPolicy` and add `@Primary`. Verify that the `OrderQuoted` event has an amount of 90.00.
+3. **The @Primary mistake:** keep both definitions named `discountPolicy` and only add `@Primary` to the test bean. Explain why this still fails to resolve the registration collision.
+4. **Multiple beans for the same interface:** create two `DiscountPolicy` beans with different names and omit `@Primary`. Analyze `NoUniqueBeanDefinitionException` and fix it with an appropriate selection rule.
+5. **Missing bean by scope:** move the policy implementation to a dependent module and run `@ApplicationModuleTest` as `STANDALONE`. Choose between stubbing the public interface and `DIRECT_DEPENDENCIES` according to the goal.
+6. **Overly broad component scan:** place two components in different packages with the same bean name; observe the failure when both are scanned. Rename them meaningfully instead of enabling overriding.
+7. **Profiles:** restrict the production policy with `@Profile("prod")`; run with the `test` profile to see the effect on the registry. Fix the test configuration cleanly without arbitrarily enabling the production profile.
+8. **Database:** inject a repository into the service and simulate a datasource error. Read `Caused by` to distinguish the DB error from duplicate definitions.
+9. **Architecture gate:** write `ApplicationModules.verify()` and explain why passing module test bootstrap alone is insufficient to prove valid cross-module dependencies.
 
-**Tiêu chí hoàn thành:** người học gọi đúng tên exception, xác định được bean name/type và nguồn definition, áp dụng giải pháp đúng giai đoạn, không dùng `@Primary` cho xung đột tên và không tắt cảnh báo để đánh đổi ranh giới module.
+**Completion criteria:** the learner names the exact exception, identifies bean names/types and definition sources, applies the fix at the right phase, avoids using `@Primary` for name collisions, and never silences warnings at the expense of module boundaries.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Hai `@Bean` có cùng tên `discountPolicy` trong cùng context, overriding bị cấm. Nên tìm exception nào?
+**Question 1.** Two `@Bean`s share the name `discountPolicy` in the same context, with overriding disallowed. Which exception should you expect?
 
-**Trả lời:** Một lỗi đăng ký định nghĩa như `BeanDefinitionOverrideException`. Cần kiểm tra cả hai nguồn đăng ký cùng bean name.
+**Answer:** A definition registration error such as `BeanDefinitionOverrideException`. Inspect both sources registering the same bean name.
 
-**Câu 2.** Thêm `@Primary` lên bean test cùng tên có sửa được `BeanDefinitionOverrideException` không?
+**Question 2.** Does adding `@Primary` to a test bean with the same name fix `BeanDefinitionOverrideException`?
 
-**Trả lời:** Không. `@Primary` chọn candidate khi autowiring, còn lỗi trùng tên xảy ra ở registration. Cần đổi tên, loại bỏ definition trùng hoặc dùng cơ chế override có chủ đích.
+**Answer:** No. `@Primary` selects a candidate during autowiring, whereas the duplicate name error occurs during registration. You must rename, remove the duplicate definition, or use an intentional override mechanism.
 
-**Câu 3.** Có hai `DiscountPolicy` tên `standardDiscount` và `vipDiscount`, không có qualifier/primary. Đây có phải duplicate bean name không?
+**Question 3.** Two `DiscountPolicy` beans exist named `standardDiscount` and `vipDiscount`, with no qualifier/primary. Is this a duplicate bean name?
 
-**Trả lời:** Không. Hai definition có tên khác nhau; nếu Spring không chọn được ứng viên cho một injection point thì đó là bài toán `NoUniqueBeanDefinitionException`.
+**Answer:** No. The two definitions have different names; if Spring cannot select a candidate at an injection point, that is a `NoUniqueBeanDefinitionException` problem.
 
-**Câu 4.** Test `orders` dùng `@ApplicationModuleTest` thiếu bean interface công khai từ `inventory`. Có chắc cần bật `spring.main.allow-bean-definition-overriding` không?
+**Question 4.** An `orders` test using `@ApplicationModuleTest` lacks a public interface bean from `inventory`. Should you necessarily enable `spring.main.allow-bean-definition-overriding`?
 
-**Trả lời:** Không. Đây là tình huống **thiếu bean**, có thể do `STANDALONE` không bootstrap module phụ thuộc. Dùng test double hoặc mode tích hợp phù hợp.
+**Answer:** No. This is a **missing bean** scenario, likely because `STANDALONE` does not bootstrap dependent modules. Use a test double or an appropriate integration mode.
 
-**Câu 5.** `BeanCreationException` cho `entityManagerFactory` với nguyên nhân schema thiếu bảng. Đổi tên bean có giúp không?
+**Question 5.** `BeanCreationException` for `entityManagerFactory` has a cause about a missing table in the schema. Will renaming the bean help?
 
-**Trả lời:** Không. Definition đã có nhưng khởi tạo JPA infrastructure lỗi; cần sửa schema/migration hoặc cấu hình database test.
+**Answer:** No. The definition exists, but initializing JPA infrastructure failed; fix the schema/migrations or test database configuration.
 
-**Câu 6.** Vì sao `ApplicationModules.verify()` pass nhưng một `@ApplicationModuleTest` vẫn có thể fail do trùng tên bean?
+**Question 6.** Why can `ApplicationModules.verify()` pass while an `@ApplicationModuleTest` still fails due to a duplicate bean name?
 
-**Trả lời:** Kiểm tra kiến trúc tập trung vào quy tắc phụ thuộc giữa module, còn trùng tên là sự cố của registry khi context khởi tạo. Hai phép kiểm bảo vệ những khía cạnh khác nhau.
+**Answer:** Architecture verification checks inter-module dependency rules, whereas a duplicate name is a registry issue during context initialization. The two checks guard different aspects.
 
-**Câu 7.** Log cuối cùng báo `ApplicationContext failure threshold exceeded`; có nên coi đó là nguyên nhân gốc?
+**Question 7.** The end of the log states `ApplicationContext failure threshold exceeded`; should you treat that as the root cause?
 
-**Trả lời:** Không. Nó thường báo framework đã bỏ qua những lần thử lại context cùng cấu hình sau thất bại. Tìm lần load đầu tiên và chuỗi `Caused by` của lần đó.
+**Answer:** No. It usually indicates the framework skipped retrying a context configuration that already failed. Find the first load attempt and its `Caused by` chain.
 
-## Kết luận
+## Conclusion
 
-Để xử lý **BeanDefinitionException trong module test**, trước hết xác định lỗi xảy ra ở **đăng ký definition**, **phân giải dependency** hay **khởi tạo instance**. `BeanDefinitionOverrideException` thường liên quan trùng **bean name**; `NoUniqueBeanDefinitionException` liên quan nhiều ứng viên cùng **type**; `NoSuchBeanDefinitionException` liên quan dependency thiếu; `BeanCreationException` cần đọc nguyên nhân constructor, configuration hoặc database. Với Spring Modulith, hãy xem kỹ phạm vi `@ApplicationModuleTest`, nguồn `@TestConfiguration` và bootstrap mode; sửa bằng tên bean rõ ràng, `@Primary`/`@Qualifier` đúng chỗ hoặc test double phù hợp, thay vì bật overriding toàn cục. Sau khi context khởi động được, dùng `PublishedEvents`, `Scenario` và `ApplicationModules.verify()` để quality gate CI bảo vệ cả hành vi và ranh giới kiến trúc.
+To handle **`BeanDefinitionException` in module tests**, first determine whether the failure occurs during **definition registration**, **dependency resolution**, or **instance initialization**. `BeanDefinitionOverrideException` usually indicates a duplicate **bean name**; `NoUniqueBeanDefinitionException` indicates multiple candidates of the same **type**; `NoSuchBeanDefinitionException` indicates a missing dependency; `BeanCreationException` requires reading the constructor, configuration, or database cause. With Spring Modulith, carefully inspect `@ApplicationModuleTest` scope, `@TestConfiguration` sources, and bootstrap mode; fix issues with distinct bean names, targeted `@Primary`/`@Qualifier`, or proper test doubles instead of enabling global overriding. Once the context starts up, use `PublishedEvents`, `Scenario`, and `ApplicationModules.verify()` so CI quality gates protect both behavior and architectural boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

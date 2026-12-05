@@ -1,12 +1,12 @@
-# Giữ named interface ổn định khi thay implementation
+# Keeping Named Interfaces Stable When Changing Implementations
 
-Named interface là hợp đồng mà một application module công khai cho các mô-đun khác sử dụng. Khi mô-đun thay repository, framework persistence, thuật toán hoặc cấu trúc package nội bộ, các consumer vẫn nên hoạt động nếu hợp đồng công khai không thay đổi. Vì vậy, muốn thay implementation an toàn, hãy thiết kế named interface xoay quanh nhu cầu nghiệp vụ và giữ các kiểu triển khai ở bên trong mô-đun sở hữu.
+A named interface is a contract that an application module exposes for other modules to use. When a module replaces its repository, persistence framework, algorithm, or internal package structure, consumers should continue to work if the public contract does not change. Therefore, to change implementations safely, design named interfaces around business needs and keep implementation types inside the owning module.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, named interface giúp xác định API công khai và kiểm soát phụ thuộc giữa các package trong một ứng dụng Spring Boot. `ApplicationModules.verify()` có thể bảo vệ ranh giới kiến trúc, nhưng không tự bảo đảm ý nghĩa nghiệp vụ hay tính tương thích của hợp đồng. Nhóm cần kết hợp thiết kế API, kiểm thử hợp đồng và quy trình thay đổi có kiểm soát.
+Within **SPRING_MODULITH_MODULE_MODEL**, named interfaces help define public APIs and control dependencies between packages in a Spring Boot application. `ApplicationModules.verify()` can protect architectural boundaries, but it does not automatically guarantee business semantics or contract compatibility. The team needs to combine API design, contract testing, and a controlled change process.
 
-## 1. Named interface là hợp đồng công khai
+## 1. A named interface is a public contract
 
-Một application module có thể chứa package API và nhiều package triển khai. Ví dụ, `inventory` công khai các thao tác tồn kho qua named interface `api`:
+An application module can contain an API package and multiple implementation packages. For example, `inventory` exposes stock operations through the `api` named interface:
 
 ```text
 com.acme.shop.inventory
@@ -20,20 +20,20 @@ com.acme.shop.inventory
     └── InventoryEntity.java
 ```
 
-Trong `api/package-info.java`:
+In `api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Các kiểu thuộc package `api` tạo thành một bề mặt được công khai. Mô-đun khác có thể được cho phép phụ thuộc vào bề mặt này. Các kiểu trong `internal` vẫn là chi tiết triển khai của `inventory`, kể cả khi một class ở đó có modifier `public`.
+The types in the `api` package form an exposed surface. Other modules can be allowed to depend on this surface. Types in `internal` remain implementation details of `inventory`, even if a class there has the `public` modifier.
 
-Named interface là nhóm kiểu được công khai theo package; nó không nhất thiết chỉ chứa Java `interface`. Tuy vậy, các kiểu được đưa vào nhóm nên được lựa chọn có chủ đích vì mọi kiểu đó đều có thể trở thành một phần của hợp đồng mà consumer dựa vào.
+A named interface is a group of types exposed by package; it does not have to contain only Java `interface` types. Still, the types placed in the group should be chosen intentionally because any of them can become part of the contract that consumers rely on.
 
-## 2. Thiết kế hợp đồng theo nghiệp vụ, không theo công nghệ triển khai
+## 2. Design contracts around business intent, not implementation technology
 
-Giả sử `orders` cần yêu cầu `inventory` giữ một số lượng hàng. Hợp đồng công khai nên mô tả hành động nghiệp vụ và kết quả mà bên gọi cần:
+Suppose `orders` needs to ask `inventory` to reserve a quantity of stock. The public contract should describe the business action and result that the caller needs:
 
 ```java
 package com.acme.shop.inventory.api;
@@ -44,7 +44,7 @@ public interface InventoryOperations {
 }
 ```
 
-Kết quả có thể là một kiểu dữ liệu công khai đơn giản:
+The result can be a simple public data type:
 
 ```java
 package com.acme.shop.inventory.api;
@@ -56,20 +56,20 @@ public record ReservationResult(
 ) {}
 ```
 
-Hợp đồng này nói rõ consumer yêu cầu giữ hàng và nhận kết quả chấp nhận hoặc từ chối. Nó không tiết lộ mô-đun đang dùng JPA, JDBC, SQL, Redis hay một thuật toán cụ thể.
+This contract makes it clear that the consumer requests a stock reservation and receives an accepted or rejected outcome. It does not reveal whether the module uses JPA, JDBC, SQL, Redis, or a specific algorithm.
 
-Tránh đưa các kiểu sau vào API nếu chúng chỉ phục vụ triển khai:
+Avoid putting the following types into the API if they only serve the implementation:
 
-- JPA entity hoặc object ánh xạ trực tiếp tới bảng dữ liệu.
-- Spring Data repository, `EntityManager`, `JdbcTemplate` hoặc kiểu phụ thuộc framework.
-- Class cấu hình, cache, transaction adapter hoặc helper nội bộ.
-- Kiểu dữ liệu có cấu trúc phản ánh schema database thay vì nhu cầu nghiệp vụ.
+- JPA entities or objects mapped directly to database tables.
+- Spring Data repositories, `EntityManager`, `JdbcTemplate`, or framework-dependent types.
+- Configuration classes, caches, transaction adapters, or internal helpers.
+- Data types structured to mirror database schemas rather than business needs.
 
-Nếu API trả về `InventoryEntity`, consumer có thể dựa vào tên cột, quan hệ entity hoặc lazy-loading behavior. Khi thay persistence model, thay đổi nội bộ sẽ lan sang các mô-đun sử dụng API. Dùng DTO hoặc value type dành riêng cho hợp đồng giúp mô-đun sở hữu quyền thay đổi mô hình lưu trữ độc lập hơn.
+If the API returns `InventoryEntity`, consumers may come to rely on column names, entity relationships, or lazy-loading behavior. When the persistence model changes, internal changes spill over into modules using the API. Using DTOs or value types dedicated to the contract gives the owning module greater independence to evolve its storage model.
 
-## 3. Giữ implementation ở package internal
+## 3. Keep implementations in the internal package
 
-Implementation có thể dùng Spring Data JPA và entity riêng mà không làm thay đổi API:
+The implementation can use Spring Data JPA and its own entities without changing the API:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -89,8 +89,8 @@ public class InventoryOperationsImpl implements InventoryOperations {
 
     @Override
     public ReservationResult reserve(String orderId, String sku, int quantity) {
-        // Kiểm tra tồn kho và cập nhật dữ liệu bằng repository nội bộ.
-        // Chi tiết transaction và persistence nằm trong module inventory.
+        // Check stock and update data using the internal repository.
+        // Transaction and persistence details stay inside the inventory module.
         var outcome = repository.reserve(orderId, sku, quantity);
         return new ReservationResult(
             outcome.accepted(),
@@ -101,9 +101,9 @@ public class InventoryOperationsImpl implements InventoryOperations {
 }
 ```
 
-`JpaInventoryRepository` và entity được đặt trong `internal`. Chỉ implementation của `inventory` sử dụng chúng. Consumer chỉ biết `InventoryOperations` và `ReservationResult`.
+`JpaInventoryRepository` and the entity reside in `internal`. Only `inventory`'s implementation uses them. Consumers only know `InventoryOperations` and `ReservationResult`.
 
-Mô-đun `orders` khai báo phụ thuộc vào named interface:
+The `orders` module declares a dependency on the named interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -112,7 +112,7 @@ Mô-đun `orders` khai báo phụ thuộc vào named interface:
 package com.acme.shop.orders;
 ```
 
-Consumer inject hợp đồng:
+The consumer injects the contract:
 
 ```java
 package com.acme.shop.orders;
@@ -140,29 +140,29 @@ public class OrderPlacement {
 }
 ```
 
-Dependency của `orders` đi qua `inventory::api`. Nếu `inventory` thay `JpaInventoryRepository` bằng JDBC hoặc một cơ chế lưu trữ khác, consumer không cần thay đổi miễn là hợp đồng và hành vi được công bố vẫn tương thích.
+`orders`'s dependency goes through `inventory::api`. If `inventory` replaces `JpaInventoryRepository` with JDBC or another storage mechanism, the consumer does not need to change as long as the exposed contract and behavior remain compatible.
 
-## 4. Những gì cần ổn định trong một hợp đồng
+## 4. What must stay stable in a contract
 
-Một hợp đồng ổn định không chỉ là giữ nguyên tên package và tên method. Consumer còn phụ thuộc vào kiểu dữ liệu, ý nghĩa, điều kiện gọi và cách xử lý kết quả.
+A stable contract is not just about keeping package names and method names unchanged. Consumers also depend on data types, semantics, preconditions, and result handling.
 
-| Thành phần hợp đồng | Điều cần giữ ổn định |
+| Contract element | What to keep stable |
 |---|---|
-| Tên và vị trí package API | Named interface tiếp tục được nhận diện dưới cùng tên và package đã công khai |
-| Tên method và chữ ký | Không tùy tiện đổi tên, xóa method, đổi kiểu tham số hoặc kiểu trả về |
-| Ý nghĩa tham số | Đơn vị đo, định dạng ID, quy tắc null và phạm vi giá trị phải rõ ràng |
-| Ý nghĩa kết quả | Consumer hiểu nhất quán trạng thái thành công, từ chối và kết quả trung gian |
-| Exception và lỗi nghiệp vụ | Phân biệt lỗi nghiệp vụ dự kiến với lỗi hạ tầng; không âm thầm đổi cách báo lỗi |
-| Transaction semantics | Làm rõ thao tác đã commit hay chỉ được chấp nhận, và phạm vi nhất quán được cam kết |
-| Hiệu ứng phụ | Không âm thầm thay đổi hành vi như phát event, gửi thông báo hoặc cập nhật dữ liệu khác |
+| API package name and location | The named interface continues to be recognized under the same name and exposed package |
+| Method names and signatures | Do not arbitrarily rename or remove methods, or change parameter or return types |
+| Parameter semantics | Units of measurement, ID formats, nullability rules, and valid ranges must remain clear |
+| Result semantics | Consumers consistently interpret success, rejection, and intermediate outcomes |
+| Exceptions and business errors | Distinguish expected business errors from infrastructure failures; do not silently change error reporting |
+| Transaction semantics | Clarify whether an operation is already committed or only accepted, and what consistency scope is guaranteed |
+| Side effects | Do not silently alter behaviors such as emitting events, sending notifications, or updating other data |
 
-Ví dụ, method `reserve(sku, quantity)` phải có quy ước rõ về đơn vị của `quantity`, cách xử lý số lượng bằng không hoặc âm, và kết quả khi tồn kho không đủ. Nếu implementation mới diễn giải `quantity` theo đơn vị khác, chữ ký Java vẫn giống nhau nhưng hợp đồng đã bị phá vỡ về mặt ngữ nghĩa.
+For example, the `reserve(sku, quantity)` method must have clear conventions regarding the unit of `quantity`, how zero or negative quantities are handled, and the result when stock is insufficient. If a new implementation interprets `quantity` in a different unit, the Java signature remains identical, yet the contract has been semantically broken.
 
-Hãy giữ API nhỏ và thể hiện đúng những quyết định nghiệp vụ mà consumer cần. Một hợp đồng càng phơi bày nhiều chi tiết thì càng khó thay đổi mà không ảnh hưởng consumer.
+Keep the API small and express the exact business decisions that consumers need. The more details a contract exposes, the harder it becomes to change without affecting consumers.
 
-## 5. Thay implementation mà không đổi named interface
+## 5. Replacing the implementation without changing the named interface
 
-Giả sử ban đầu `inventory` dùng JPA:
+Suppose `inventory` initially uses JPA:
 
 ```text
 inventory::api
@@ -175,65 +175,65 @@ inventory::internal
     InventoryEntity
 ```
 
-Sau này nhóm chuyển sang JDBC:
+Later, the team switches to JDBC:
 
 ```text
 inventory::api
-    InventoryOperations       // giữ nguyên
-    ReservationResult         // giữ nguyên
+    InventoryOperations       // kept unchanged
+    ReservationResult         // kept unchanged
 
 inventory::internal
-    InventoryOperationsImpl   // có thể thay đổi
-    JdbcInventoryRepository   // thay cho JPA repository
-    InventoryRow              // mô hình lưu trữ mới
+    InventoryOperationsImpl   // can change
+    JdbcInventoryRepository   // replaces the JPA repository
+    InventoryRow              // new storage model
 ```
 
-Consumer vẫn gọi `InventoryOperations.reserve(...)`. Việc thay đổi repository, entity, câu SQL, mapping hoặc thuật toán nằm trong `inventory`. Đây là lợi ích chính của việc tách hợp đồng công khai khỏi implementation.
+Consumers still call `InventoryOperations.reserve(...)`. Changing repositories, entities, SQL queries, mappings, or algorithms stays inside `inventory`. This is the primary benefit of separating public contracts from implementations.
 
-Một quy trình thay đổi có thể gồm:
+A migration workflow can include:
 
-1. Xác định các kiểu công khai mà consumer đang sử dụng.
-2. Tạo implementation mới bên trong `internal` và giữ nguyên chữ ký API.
-3. Chạy unit test và integration test của mô-đun sở hữu để xác nhận hành vi mới.
-4. Kiểm tra Spring bean wiring để bảo đảm chỉ implementation dự kiến được chọn.
-5. Chạy test consumer và kiểm thử kiến trúc bằng `ApplicationModules.verify()`.
-6. Chuyển cấu hình hoặc thay bean implementation khi kết quả đã được xác nhận.
-7. Loại bỏ implementation cũ sau khi không còn được sử dụng.
+1. Identify the public types currently used by consumers.
+2. Create the new implementation inside `internal` while preserving the API signatures.
+3. Run unit and integration tests of the owning module to verify the new behavior.
+4. Check Spring bean wiring to ensure only the intended implementation is selected.
+5. Run consumer tests and architecture checks with `ApplicationModules.verify()`.
+6. Switch configuration or swap the implementation bean once results are verified.
+7. Remove the old implementation once it is no longer in use.
 
-Trong quá trình chuyển đổi, tránh đăng ký đồng thời hai bean cùng implement một hợp đồng nếu không có quy tắc lựa chọn rõ ràng như `@Primary` hoặc qualifier. Việc Spring Modulith xác nhận dependency hợp lệ không bảo đảm Spring dependency injection sẽ chọn đúng bean khi có nhiều implementation.
+During transition, avoid registering two beans simultaneously that implement the same contract without a clear selection rule such as `@Primary` or a qualifier. The fact that Spring Modulith validates module dependencies does not guarantee that Spring dependency injection will pick the intended bean when multiple implementations exist.
 
-## 6. Phân biệt thay đổi tương thích và thay đổi phá vỡ hợp đồng
+## 6. Distinguishing compatible changes from contract-breaking changes
 
-Một số thay đổi nội bộ thường không ảnh hưởng consumer:
+Some internal changes normally do not affect consumers:
 
-- Thay JPA bằng JDBC hoặc thay thư viện persistence.
-- Đổi tên class implementation hoặc repository nội bộ.
-- Tối ưu truy vấn, cache hoặc thuật toán nội bộ.
-- Tổ chức lại package `internal`.
-- Thay cấu trúc bảng nếu implementation vẫn giữ đúng hành vi và dữ liệu qua API.
+- Replacing JPA with JDBC or swapping persistence libraries.
+- Renaming internal implementation or repository classes.
+- Optimizing queries, caches, or internal algorithms.
+- Reorganizing the `internal` package.
+- Changing table schemas if the implementation preserves the same behavior and data through the API.
 
-Các thay đổi sau có thể phá vỡ hợp đồng:
+The following changes can break a contract:
 
-- Xóa hoặc đổi tên method công khai.
-- Đổi kiểu tham số hoặc kiểu trả về mà consumer đang sử dụng.
-- Chuyển một kiểu ra khỏi named interface khiến nó không còn được công khai.
-- Đổi ý nghĩa tham số, đơn vị đo, quy tắc null hoặc trạng thái trả về.
-- Thay exception nghiệp vụ bằng exception khác mà consumer không xử lý.
-- Thay đổi transaction hoặc thời điểm hiệu lực theo cách làm consumer hiểu sai kết quả.
+- Removing or renaming a public method.
+- Changing parameter or return types used by consumers.
+- Moving a type out of the named interface so it is no longer exposed.
+- Changing parameter semantics, units of measurement, nullability rules, or returned statuses.
+- Replacing a business exception with a different exception that consumers do not handle.
+- Changing transaction boundaries or effective timing in a way that causes consumers to misinterpret results.
 
-Một thay đổi có thể tương thích ở cấp biên dịch nhưng vẫn phá vỡ tương thích hành vi. Chẳng hạn, method vẫn trả `true` nhưng từ nay chỉ có nghĩa “đã nhận yêu cầu”, trong khi consumer hiểu đó là “đã giữ hàng thành công”. Vì vậy, kiểm thử cần xác nhận cả chữ ký lẫn ý nghĩa nghiệp vụ.
+A change can be compile-time compatible while still breaking behavioral compatibility. For instance, a method might still return `true`, but now mean "request received" whereas consumers interpret it as "stock successfully reserved". Therefore, tests should verify both signatures and business semantics.
 
-## 7. Khi bắt buộc phải thay đổi API
+## 7. When an API change is unavoidable
 
-Không phải mọi hợp đồng đều có thể giữ nguyên mãi. Khi nghiệp vụ đòi hỏi thay đổi phá vỡ tương thích, hãy làm rõ consumer hiện tại và cung cấp lộ trình chuyển đổi.
+Not every contract can stay unchanged forever. When business needs require a breaking change, clarify existing consumers and provide a migration path.
 
-Một cách là thêm hợp đồng mới song song trong package mới, ví dụ:
+One approach is to add a new contract in parallel in a new package, for example:
 
 ```text
 inventory
 ├── api
 │   ├── package-info.java               // Named Interface "api"
-│   ├── InventoryOperations.java       // hợp đồng cũ
+│   ├── InventoryOperations.java       // old contract
 │   └── ReservationResult.java
 ├── v2
 │   ├── package-info.java               // Named Interface "v2"
@@ -243,14 +243,14 @@ inventory
     └── InventoryOperationsImpl.java
 ```
 
-Khai báo named interface mới trong `v2/package-info.java`:
+Declare the new named interface in `v2/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("v2")
 package com.acme.shop.inventory.v2;
 ```
 
-Consumer được phép dùng hợp đồng mới có thể khai báo:
+Consumers permitted to use the new contract can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -259,18 +259,18 @@ Consumer được phép dùng hợp đồng mới có thể khai báo:
 package com.acme.shop.orders;
 ```
 
-Đây là cách tổ chức hai bề mặt API cùng tồn tại trong thời gian chuyển đổi; Spring Modulith không tự quản lý version hoặc migration của hợp đồng. Nhóm phải tự xác định consumer nào dùng phiên bản nào, thời gian hỗ trợ hợp đồng cũ và điều kiện loại bỏ nó. Chỉ tạo named interface mới khi thật sự cần duy trì hai hợp đồng khác nhau, không tạo phiên bản mới cho mọi thay đổi implementation.
+This is a way to organize two coexisting API surfaces during a transition period; Spring Modulith does not manage contract versioning or migration on its own. The team must determine which consumer uses which version, how long the old contract is supported, and the criteria for removing it. Only create a new named interface when you genuinely need to maintain two distinct contracts, not for every implementation change.
 
-Một lộ trình chuyển đổi an toàn thường là:
+A safe migration path typically looks like:
 
-1. Công bố hợp đồng mới và giữ hợp đồng cũ hoạt động.
-2. Chuyển từng consumer sang hợp đồng mới.
-3. Kiểm tra không còn consumer sử dụng hợp đồng cũ.
-4. Xóa hợp đồng cũ và cập nhật quy tắc phụ thuộc sau khi hoàn tất chuyển đổi.
+1. Publish the new contract while keeping the old contract working.
+2. Migrate consumers one by one to the new contract.
+3. Verify no consumers remain on the old contract.
+4. Remove the old contract and update dependency rules once migration is complete.
 
-## 8. Kiểm thử để bảo vệ named interface
+## 8. Tests to protect named interfaces
 
-Kiểm thử kiến trúc xác nhận các dependency giữa mô-đun vẫn tuân thủ ranh giới:
+Architecture tests confirm that dependencies between modules still obey boundaries:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -285,7 +285,7 @@ class ModularityTests {
 }
 ```
 
-Có thể thêm kiểm thử hợp đồng để xác nhận API vẫn cung cấp các kiểu quan trọng:
+You can add a contract test to confirm the API still provides the key types:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -310,26 +310,26 @@ class InventoryApiTests {
 }
 ```
 
-Kiểm thử này bảo vệ việc hai kiểu vẫn nằm trong named interface `api`. Nó không chứng minh hợp đồng còn tương thích về ngữ nghĩa. Vì vậy, cần thêm unit test cho quy tắc nghiệp vụ của implementation và consumer-level test cho cách consumer diễn giải kết quả.
+This test protects the fact that both types remain inside the `api` named interface. It does not prove that the contract remains semantically compatible. Therefore, add unit tests for the implementation's business rules and consumer-level tests for how consumers interpret results.
 
-| Kiểm thử | Điều được bảo vệ |
+| Test | What is protected |
 |---|---|
-| `ApplicationModules.verify()` | Dependency và ranh giới mô-đun theo quy tắc Spring Modulith |
-| Named interface model test | Các kiểu quan trọng vẫn thuộc API được công khai |
-| Contract/consumer test | Consumer vẫn hiểu đúng chữ ký, kết quả và lỗi |
-| Module integration test | Implementation mới thực hiện đúng hành vi qua API |
+| `ApplicationModules.verify()` | Dependencies and module boundaries according to Spring Modulith rules |
+| Named interface model test | Key types remain part of the exposed API |
+| Contract/consumer test | Consumers still understand signatures, results, and errors accurately |
+| Module integration test | The new implementation performs the expected behavior through the API |
 
-Không nên coi một test duy nhất là bằng chứng đầy đủ cho tính ổn định của API. Mỗi loại test bảo vệ một khía cạnh khác nhau của hợp đồng.
+Do not treat a single test as complete proof of API stability. Each kind of test protects a different aspect of the contract.
 
-## 9. Những ngộ nhận cần tránh
+## 9. Misconceptions to avoid
 
-- **“Giữ nguyên tên named interface là đủ.”** Consumer còn phụ thuộc vào chữ ký, kiểu dữ liệu và ngữ nghĩa của hợp đồng.
-- **“Named interface tự quản lý version.”** Đây là cơ chế công khai nhóm kiểu theo package; lộ trình tương thích và chuyển đổi vẫn do nhóm thiết kế.
-- **“Implementation class phải public để Spring Modulith nhận ra API.”** API nên được công khai có chủ đích; implementation nằm trong package nội bộ và không cần trở thành hợp đồng cho mô-đun khác.
-- **“Có thể trả entity vì consumer chỉ đọc.”** Entity vẫn phơi bày persistence model và có thể kéo theo lazy loading, quan hệ và thay đổi schema.
-- **“`verify()` chứng minh API không bị breaking change.”** `verify()` kiểm tra các quy tắc kiến trúc được mô hình hóa, không đánh giá đầy đủ ý nghĩa nghiệp vụ hoặc tương thích hành vi.
-- **“Mọi thay đổi đều cần tạo named interface mới.”** Thay implementation nội bộ thường không cần thay đổi hợp đồng hoặc tên interface.
+- **"Keeping the named interface name unchanged is enough."** Consumers also depend on signatures, data types, and contract semantics.
+- **"Named interfaces manage versioning automatically."** This is a mechanism for exposing groups of types by package; compatibility and migration paths remain the team's design responsibility.
+- **"Implementation classes must be public for Spring Modulith to recognize the API."** APIs should be exposed intentionally; implementations reside in internal packages and do not need to become contracts for other modules.
+- **"Returning entities is fine because consumers only read them."** Entities still expose the persistence model and can pull in lazy loading, relationships, and schema changes.
+- **"`verify()` proves there are no API breaking changes."** `verify()` checks modeled architectural rules, not full business semantics or behavioral compatibility.
+- **"Every change requires creating a new named interface."** Changing internal implementations usually does not require changing the contract or interface name.
 
-## Kết luận
+## Conclusion
 
-Muốn thay implementation mà không ảnh hưởng consumer, hãy giữ named interface nhỏ, ổn định và diễn đạt hợp đồng nghiệp vụ. Công khai DTO hoặc value type dành riêng cho API, giữ entity, repository và framework adapter trong package `internal`, đồng thời giới hạn dependency bằng `allowedDependencies`. Khi cần thay đổi phá vỡ tương thích, cung cấp lộ trình chuyển đổi rõ ràng cho consumer. Kết hợp kiểm thử kiến trúc, kiểm thử hợp đồng và kiểm thử hành vi để bảo vệ cả ranh giới package lẫn ý nghĩa của API.
+To replace implementations without impacting consumers, keep named interfaces small, stable, and expressive of business contracts. Expose DTOs or value types dedicated to the API, keep entities, repositories, and framework adapters in the `internal` package, and restrict dependencies with `allowedDependencies`. When a breaking change is unavoidable, provide a clear migration path for consumers. Combine architecture tests, contract tests, and behavioral tests to protect both package boundaries and API meaning.

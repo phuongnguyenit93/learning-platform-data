@@ -1,26 +1,26 @@
-# basicAck, basicNack và basicReject
+# basicAck, basicNack, and basicReject
 
-Giả sử một consumer nhận sự kiện đặt hàng từ RabbitMQ. Sau khi nhận, nó phải đọc dữ liệu, ghi database và quyết định: **xác nhận đã xử lý**, **yêu cầu giao lại**, hay **loại delivery khỏi queue để xử lý lỗi**? Trong giao thức AMQP 0-9-1, ba thao tác chủ chốt là `basicAck`, `basicNack` và `basicReject`.
+Suppose a consumer receives an order event from RabbitMQ. Upon receipt, it must read the data, write to the database, and decide: **confirm it was processed**, **request redelivery**, or **remove the delivery from the queue for error handling**? In the AMQP 0-9-1 protocol, the three key operations are `basicAck`, `basicNack`, and `basicReject`.
 
-Với **Spring AMQP**, container của `@RabbitListener` có thể ACK tự động sau khi listener thành công (`AcknowledgeMode.AUTO`), hoặc ứng dụng có thể tự gọi các lệnh trên `com.rabbitmq.client.Channel` (`MANUAL`). Lựa chọn này ảnh hưởng trực tiếp đến khả năng mất message, xử lý trùng, retry và dead-letter.
+With **Spring AMQP**, the `@RabbitListener` container can ACK automatically after the listener succeeds (`AcknowledgeMode.AUTO`), or the application can call commands directly on `com.rabbitmq.client.Channel` (`MANUAL`). This choice directly affects message loss risk, duplicate handling, retries, and dead-lettering.
 
-Bài thuộc chương **Xác nhận tiêu thụ** của module **SPRING_AMQP**. Chúng ta sẽ dùng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để thực hành, đồng thời phân biệt consumer ACK với publisher confirms, giao dịch và kết quả nghiệp vụ nhằm xây dựng xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Consumer Acknowledgments** chapter of the **SPRING_AMQP** module. We will use `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to practice, while distinguishing consumer ACK from publisher confirms, transactions, and business outcomes to build reliable asynchronous processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời một **delivery chưa được ACK (Unacked)** và ý nghĩa của `deliveryTag`.
-2. Giải thích chính xác tham số `multiple` của `basicAck`/`basicNack` và `requeue` của `basicNack`/`basicReject`.
-3. Chọn lệnh phù hợp khi listener xử lý thành công, gặp lỗi tạm thời hoặc nhận message lỗi không thể khắc phục.
-4. Phân biệt `AcknowledgeMode.AUTO`, `MANUAL` và `NONE` trong Spring AMQP.
-5. Viết một `@RabbitListener` manual ACK với ba nhánh ACK, NACK + requeue và Reject + dead-letter.
-6. Tránh ACK hai lần, ACK sai channel, vòng lặp requeue vô hạn và nhầm lẫn giữa ACK broker–producer với ACK consumer–broker.
-7. Quan sát Ready/Unacked/DLQ trong RabbitMQ Management và thiết kế retry/idempotency phù hợp.
+1. Describe the lifecycle of an **unacknowledged delivery (Unacked)** and the meaning of `deliveryTag`.
+2. Accurately explain the `multiple` parameter on `basicAck`/`basicNack` and `requeue` on `basicNack`/`basicReject`.
+3. Choose the right command when a listener succeeds, hits a transient error, or receives an unrecoverable bad message.
+4. Distinguish `AcknowledgeMode.AUTO`, `MANUAL`, and `NONE` in Spring AMQP.
+5. Write a manual-ACK `@RabbitListener` with three branches: ACK, NACK + requeue, and Reject + dead-letter.
+6. Avoid double ACKing, ACKing on the wrong channel, infinite requeue loops, and confusing broker–producer ACK with consumer–broker ACK.
+7. Observe Ready/Unacked/DLQ in RabbitMQ Management and design appropriate retry/idempotency strategies.
 
-## 2. Consumer acknowledgment tồn tại để làm gì?
+## 2. Why does consumer acknowledgment exist?
 
-Khi producer publish tới một exchange, RabbitMQ định tuyến message qua binding vào queue phù hợp. Broker giao message cho consumer; nếu sử dụng **manual acknowledgment** ở mức RabbitMQ, broker giữ delivery ở trạng thái **chưa xác nhận** cho tới khi nhận ACK, NACK/reject hoặc channel/connection liên quan không còn tồn tại.
+When a producer publishes to an exchange, RabbitMQ routes the message through a binding into the matching queue. The broker delivers the message to a consumer; when using **manual acknowledgment** at the RabbitMQ level, the broker holds the delivery in the **unacknowledged** state until it receives an ACK, NACK/reject, or the associated channel/connection ceases to exist.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,56 +30,56 @@ sequenceDiagram
     participant Q as RabbitMQ Queue
     participant L as @RabbitListener / Consumer
     P->>X: basic.publish(message)
-    X->>Q: Định tuyến vào queue
+    X->>Q: Route into queue
     Q-->>L: basic.deliver(tag=7)
-    Note over Q,L: Delivery ở trạng thái Unacked
-    L->>L: Validate và thực hiện nghiệp vụ
+    Note over Q,L: Delivery is in Unacked state
+    L->>L: Validate and execute business logic
     L-->>Q: basic.ack(tag=7)
-    Note over Q,L: Broker hoàn tất delivery sau ACK
+    Note over Q,L: Broker completes delivery after ACK
 ~~~
 
-Nếu listener **không ACK** vì đang xử lý lâu, message có thể vẫn ở trạng thái **Unacked**. Nếu channel hoặc connection đóng trong khi delivery chưa được xác nhận, broker có thể **đưa message trở lại queue và giao lại**. Vì vậy, cơ chế thông thường có thể dẫn đến **at-least-once delivery** và ứng dụng phải chuẩn bị cho trường hợp xử lý trùng.
+If the listener **does not ACK** because it is taking a long time to process, the message remains in the **Unacked** state. If the channel or connection closes while the delivery is unacknowledged, the broker can **return the message to the queue and redeliver it**. Thus, the standard mechanism leads to **at-least-once delivery**, and the application must be prepared for duplicate processing.
 
-**Consumer ACK không xác nhận giao dịch database một cách tự động.** Broker chỉ biết consumer đã gửi một lệnh xác nhận delivery. Nếu ứng dụng ACK trước rồi mới ghi database và bị crash, message có thể bị mất đối với nghiệp vụ. Thực hành an toàn thường là **xử lý, commit nghiệp vụ bền vững, rồi ACK**, kết hợp idempotency khi delivery bị giao lại.
+**Consumer ACK does not automatically confirm a database transaction.** The broker only knows the consumer sent an acknowledgment command for the delivery. If the application ACKs first, then writes to the database and crashes, the message can be lost from a business perspective. The safe practice is typically **process, commit business state durably, then ACK**, combined with idempotency when a delivery is redelivered.
 
-## 3. `deliveryTag`: ACK đúng lần giao trên đúng channel
+## 3. `deliveryTag`: ACKing the right delivery on the right channel
 
-Khi broker giao một message trên AMQP channel, nó gán một **delivery tag tăng dần trong phạm vi channel đó**. Ví dụ:
+When the broker delivers a message on an AMQP channel, it assigns an **incrementing delivery tag scoped to that channel**. For example:
 
 ~~~text
 Consumer channel A: tag 1, 2, 3, ...
 Consumer channel B: tag 1, 2, 3, ...
 ~~~
 
-`deliveryTag=1` trên channel A không có cùng ý nghĩa với `deliveryTag=1` trên channel B. Cùng một sự kiện được giao lại sau khi consumer mất kết nối có thể nhận tag khác, thậm chí bắt đầu lại từ 1 trên channel mới.
+`deliveryTag=1` on channel A does not have the same meaning as `deliveryTag=1` on channel B. The same event redelivered after a consumer loses connection can receive a different tag, or even start again from 1 on a new channel.
 
-Trong Spring AMQP:
+In Spring AMQP:
 
 ~~~java
 @RabbitListener(queues = "orders.created", ackMode = "MANUAL")
 public void receive(Message message, Channel channel) throws IOException {
     long tag = message.getMessageProperties().getDeliveryTag();
-    // Sử dụng channel của chính lần giao message này để ACK/NACK.
+    // Use the channel of this exact message delivery to ACK/NACK.
     channel.basicAck(tag, false);
 }
 ~~~
 
-Trong đoạn code trên, `Message` là `org.springframework.amqp.core.Message`, `Channel` là `com.rabbitmq.client.Channel` và `IOException` là `java.io.IOException`. Queue `orders.created` phải có sẵn hoặc được khai báo qua topology; ví dụ chỉ minh họa cách lấy tag.
+In the code above, `Message` is `org.springframework.amqp.core.Message`, `Channel` is `com.rabbitmq.client.Channel`, and `IOException` is `java.io.IOException`. The `orders.created` queue must already exist or be declared via topology; the example only illustrates retrieving the tag.
 
-### Vì sao không lưu delivery tag làm event ID?
+### Why not store delivery tag as an event ID?
 
-| Định danh | Phạm vi | Có ổn định khi giao lại/reconnect? | Công dụng |
+| Identifier | Scope | Stable across redelivery/reconnect? | Purpose |
 |---|---|---|---|
-| `deliveryTag` | **Một channel** ở phía consumer | Không | ACK/NACK đúng delivery |
-| `consumerTag` | Subscription consumer trên channel | Không nên giả định | Truy vết consumer nào nhận |
-| `messageId` | Property thường do producer đặt | Có thể giữ nguyên khi broker redeliver; không bảo đảm nếu producer phát bản sao mới | Truy vết payload/message |
-| `eventId` | Khóa nghiệp vụ do ứng dụng quy định | **Phải giữ ổn định qua retry cùng một event** | Idempotency, đối soát và log |
+| `deliveryTag` | **One channel** on consumer side | No | ACK/NACK the specific delivery |
+| `consumerTag` | Consumer subscription on channel | Should not be assumed | Trace which consumer received it |
+| `messageId` | Property typically set by producer | May stay the same on broker redelivery; not guaranteed if producer publishes a fresh copy | Trace payload/message |
+| `eventId` | Business key defined by application | **Must stay stable across retries of the same event** | Idempotency, reconciliation, and logging |
 
-**ACK bằng tag không tồn tại, đã ACK rồi hoặc thuộc channel khác** có thể làm RabbitMQ đóng channel với lỗi giao thức như `PRECONDITION_FAILED - unknown delivery tag`. Khi channel đóng, những delivery khác chưa ACK trên channel đó có thể được broker giao lại.
+**ACKing with a nonexistent tag, an already-ACKed tag, or a tag belonging to another channel** can make RabbitMQ close the channel with a protocol error such as `PRECONDITION_FAILED - unknown delivery tag`. When the channel closes, other unacknowledged deliveries on that channel can be redelivered by the broker.
 
-## 4. Ba lệnh cơ bản: cú pháp và ý nghĩa
+## 4. Three core commands: syntax and semantics
 
-Đây là API trực tiếp của RabbitMQ Java client:
+Here is the direct RabbitMQ Java client API:
 
 ~~~java
 channel.basicAck(deliveryTag, multiple);
@@ -87,143 +87,143 @@ channel.basicNack(deliveryTag, multiple, requeue);
 channel.basicReject(deliveryTag, requeue);
 ~~~
 
-| Lệnh | Ý nghĩa | Có `multiple`? | Có `requeue`? |
+| Command | Meaning | Has `multiple`? | Has `requeue`? |
 |---|---|---|---|
-| **`basicAck`** | Consumer xác nhận delivery đã hoàn tất | Có | Không |
-| **`basicNack`** | Consumer từ chối một hoặc nhiều delivery | Có | Có |
-| **`basicReject`** | Consumer từ chối một delivery | **Không** | Có |
+| **`basicAck`** | Consumer confirms delivery is complete | Yes | No |
+| **`basicNack`** | Consumer rejects one or more deliveries | Yes | Yes |
+| **`basicReject`** | Consumer rejects a single delivery | **No** | Yes |
 
-**`basicNack` là phần mở rộng của RabbitMQ cho negative acknowledgment**, hỗ trợ từ chối theo nhóm; `basicReject` tương ứng phương thức reject của AMQP 0-9-1 và chỉ áp dụng lên một delivery.
+**`basicNack` is RabbitMQ's extension for negative acknowledgment**, supporting batch rejection; `basicReject` corresponds to the AMQP 0-9-1 reject method and applies to a single delivery only.
 
 ### 4.1. `basicAck(deliveryTag, multiple)`
 
-Xác nhận rằng những delivery được chỉ định đã hoàn tất ở phía consumer.
+Confirms that the specified delivery (or deliveries) is complete on the consumer side.
 
 ~~~java
-// ACK đúng một delivery:
+// ACK exactly one delivery:
 channel.basicAck(deliveryTag, false);
 
-// ACK mọi delivery CHƯA ACK trên cùng channel có tag <= deliveryTag:
+// ACK all UNACKED deliveries on the same channel with tag <= deliveryTag:
 channel.basicAck(deliveryTag, true);
 ~~~
 
-Tham số `multiple=false` chỉ nhắm tới **một tag**. `multiple=true` nhắm tới **mọi delivery chưa ACK với tag nhỏ hơn hoặc bằng tag đã cho trên cùng channel**. Đây không phải thao tác “ACK đủ N message gần nhất” và cũng không bao giờ lan sang channel khác.
+Setting `multiple=false` targets **a single tag**. Setting `multiple=true` targets **every unacknowledged delivery with a tag less than or equal to the given tag on the same channel**. This is not an "ACK the N most recent messages" operation, and it never spans across channels.
 
-Ví dụ channel A có các delivery tag 5, 6, 7, 8 đang **Unacked**:
+For example, channel A has delivery tags 5, 6, 7, and 8 currently **Unacked**:
 
-| Lệnh gọi | Tác động trên channel A |
+| Call | Effect on channel A |
 |---|---|
-| `basicAck(7, false)` | ACK tag 7, tag 5, 6, 8 vẫn chưa ACK |
-| `basicAck(7, true)` | ACK mọi tag đang Unacked ≤ 7, tức 5, 6, 7 |
-| `basicAck(8, false)` | ACK riêng tag 8 |
+| `basicAck(7, false)` | ACKs tag 7; tags 5, 6, 8 remain unacked |
+| `basicAck(7, true)` | ACKs all Unacked tags ≤ 7, i.e., 5, 6, 7 |
+| `basicAck(8, false)` | ACKs only tag 8 |
 
-Không dùng `multiple=true` khi listener đang xử lý nhiều delivery **đồng thời nhưng chưa hoàn tất** trên cùng channel: một batch ACK có thể xác nhận nhầm những công việc vẫn đang chạy.
+Do not use `multiple=true` when a listener processes multiple deliveries **concurrently and unfinished** on the same channel: a batch ACK can mistakenly confirm work that is still running.
 
 ### 4.2. `basicNack(deliveryTag, multiple, requeue)`
 
-Thông báo consumer **không hoàn tất** một hoặc nhiều delivery, đồng thời nêu có yêu cầu đưa lại vào queue hay không.
+Notifies the broker that the consumer **did not complete** one or more deliveries, while specifying whether to place them back in the queue.
 
 ~~~java
-// Từ chối một delivery và yêu cầu giao lại:
+// Reject one delivery and request redelivery:
 channel.basicNack(deliveryTag, false, true);
 
-// Từ chối một delivery, KHÔNG đưa lại queue:
+// Reject one delivery, DO NOT return to queue:
 channel.basicNack(deliveryTag, false, false);
 
-// Từ chối mọi delivery chưa ACK tới tag này trên cùng channel:
+// Reject all unacked deliveries up to this tag on the same channel:
 channel.basicNack(deliveryTag, true, false);
 ~~~
 
-Nếu `requeue=true`, broker cố gắng đưa message trở lại queue để giao lại cho một consumer phù hợp (có thể là **chính consumer vừa NACK**). Thứ tự chính xác sau requeue phụ thuộc trạng thái queue và concurrency; đừng giả định message luôn được đặt vào cuối queue hoặc luôn tới consumer khác.
+If `requeue=true`, the broker attempts to return the message to the queue for delivery to an eligible consumer (which may be **the very same consumer that just NACKed**). Exact ordering after requeue depends on queue state and concurrency; do not assume the message is always placed at the tail of the queue or always routed to a different consumer.
 
-Nếu `requeue=false`, broker loại delivery khỏi luồng xử lý hiện tại; khi queue có **dead-letter exchange (DLX)** được cấu hình và định tuyến hợp lệ, message có thể được dead-letter; nếu không, message có thể bị loại.
+If `requeue=false`, the broker removes the delivery from the active processing path; when the queue has a **dead-letter exchange (DLX)** configured with valid routing, the message can be dead-lettered; otherwise, it may be dropped.
 
 ### 4.3. `basicReject(deliveryTag, requeue)`
 
-`basicReject` từ chối **đúng một delivery**, không có tham số `multiple`:
+`basicReject` rejects **exactly one delivery**, with no `multiple` parameter:
 
 ~~~java
-// Lỗi dữ liệu cố định: reject, không requeue.
+// Permanent data error: reject, do not requeue.
 channel.basicReject(deliveryTag, false);
 
-// Reject và yêu cầu đưa lại queue.
+// Reject and request returning to the queue.
 channel.basicReject(deliveryTag, true);
 ~~~
 
-Với một delivery và cùng giá trị `requeue`, `basicNack(tag, false, requeue)` và `basicReject(tag, requeue)` thường dẫn tới hành vi broker tương tự. Khác biệt quan trọng là **`basicNack` có thể áp dụng theo nhóm thông qua `multiple=true`**, còn `basicReject` thì không.
+For a single delivery and the same `requeue` value, `basicNack(tag, false, requeue)` and `basicReject(tag, requeue)` generally produce the same broker behavior. The key difference is that **`basicNack` can apply to a group via `multiple=true`**, whereas `basicReject` cannot.
 
-**Không phải cứ lỗi là dùng `basicReject`, cứ retry là dùng `basicNack`.** Cả NACK và Reject đều có thể yêu cầu requeue hoặc không, tùy tham số. Chọn thao tác theo số delivery cần xử lý và mục tiêu nghiệp vụ.
+**Do not think "errors always use `basicReject` and retries always use `basicNack`."** Both NACK and Reject can request requeue or not, depending on the parameter. Choose the operation based on how many deliveries need settling and your business goal.
 
-## 5. Bảng quyết định ACK/NACK/Reject
+## 5. ACK/NACK/Reject decision table
 
-| Tình huống | Lệnh gợi ý | Ý nghĩa / lưu ý |
+| Situation | Suggested command | Meaning / notes |
 |---|---|---|
-| Xử lý thành công và đã commit kết quả nghiệp vụ phù hợp | `basicAck(tag, false)` | Broker có thể hoàn tất delivery |
-| Message sai schema, thiếu trường bắt buộc, không thể xử lý | `basicReject(tag, false)` | Nếu có DLX, có thể đưa vào DLQ để điều tra |
-| Một delivery lỗi tạm thời và chiến lược cho phép requeue | `basicNack(tag, false, true)` | Có nguy cơ redelivery ngay và lặp nóng; **phải giới hạn retry** |
-| Một delivery cần chuyển sang dead-letter thay vì requeue | `basicNack(tag, false, false)` | DLX/binding phải được khai báo đúng |
-| Từ chối nhiều delivery chưa ACK trên **cùng channel** | `basicNack(tag, true, false)` | Chỉ dùng khi thực sự kiểm soát được toàn bộ phạm vi tag |
-| Xử lý từng delivery trên nhiều worker/thread | ACK/NACK từng tag với `multiple=false` | Không ACK hộ các tác vụ khác chưa hoàn tất |
-| Consumer chưa hoàn thành, kết nối đứt | Không thể đảm bảo gửi được ACK | Broker có thể giao lại; cần xử lý trùng |
+| Processing succeeded and appropriate business result committed | `basicAck(tag, false)` | Broker can finalize the delivery |
+| Message fails schema validation, missing required fields, unprocessable | `basicReject(tag, false)` | If DLX exists, routes to DLQ for investigation |
+| Single delivery hit a transient error and policy permits requeue | `basicNack(tag, false, true)` | Risks immediate redelivery and tight hot loop; **must bound retries** |
+| Single delivery should move to dead-letter instead of requeue | `basicNack(tag, false, false)` | DLX/binding must be properly declared |
+| Rejecting multiple unacked deliveries on **the same channel** | `basicNack(tag, true, false)` | Use only when you strictly control the entire tag range |
+| Processing individual deliveries across multiple workers/threads | ACK/NACK each tag with `multiple=false` | Never accidentally ACK other unfinished tasks |
+| Consumer hasn't finished and connection drops | Cannot guarantee ACK was sent | Broker can redeliver; duplicate handling required |
 
-**Lệnh ACK/NACK được gửi từ client không phải một transaction chung với database.** Nếu đường truyền đứt đúng lúc ACK, producer/consumer có thể không biết broker đã nhận tín hiệu hay chưa. Vì vậy cần thiết kế để xử lý lại một event an toàn.
+**ACK/NACK commands sent from the client do not share a transaction with the database.** If the network drops right during ACK, the producer/consumer cannot know whether the broker received the signal. Therefore, design event handling to be safely repeatable.
 
-## 6. `requeue=true`, redelivery và DLX khác nhau thế nào?
+## 6. How do `requeue=true`, redelivery, and DLX differ?
 
 ~~~mermaid
 flowchart TD
-    Q["Queue có message"] --> D["Broker deliver cho consumer"]
-    D --> H{"Kết quả xử lý?"}
-    H -->|Thành công| A["basicAck(tag, false)"]
-    H -->|Thử lại tạm thời| N["basicNack(tag, false, true)"]
-    H -->|Lỗi cố định| R["basicReject(tag, false)"]
+    Q["Queue has message"] --> D["Broker delivers to consumer"]
+    D --> H{"Processing outcome?"}
+    H -->|Success| A["basicAck(tag, false)"]
+    H -->|Temporary retry| N["basicNack(tag, false, true)"]
+    H -->|Permanent error| R["basicReject(tag, false)"]
     N --> Q
-    R --> DL{"Queue có DLX hợp lệ?"}
-    DL -->|Có| DLQ["DLX định tuyến đến DLQ"]
-    DL -->|Không| DROP["Message có thể bị loại"]
+    R --> DL{"Queue has valid DLX?"}
+    DL -->|Yes| DLQ["DLX routes to DLQ"]
+    DL -->|No| DROP["Message may be dropped"]
 ~~~
 
-### 6.1. Redelivery không đồng nghĩa “đã xử lý một lần”
+### 6.1. Redelivery does not mean "processed once"
 
-Khi broker giao lại message, metadata `redelivered` thường là `true`. Điều đó nghĩa là broker biết **message đã từng được giao**, nhưng **không chứng minh** nghiệp vụ đã chạy xong. Ví dụ: broker giao message, kết nối chết trước khi listener bắt đầu làm gì.
+When the broker redelivers a message, the `redelivered` metadata flag is typically `true`. That means the broker knows **the message was delivered before**, but **does not prove** business logic finished. For example, the broker delivered the message and the connection died before the listener even started.
 
-Ngược lại, `redelivered=false` **không chứng minh event nghiệp vụ là mới**. Producer có thể phát hai publication khác nhau mang cùng `eventId` sau khi timeout publisher confirm. Do đó, **`redelivered` không thay thế cơ chế idempotency**, cũng không phải bộ đếm retry.
+Conversely, `redelivered=false` **does not prove the business event is new**. A producer might publish two separate messages with the same `eventId` after a publisher confirm timeout. Therefore, **`redelivered` does not replace idempotency**, nor is it a retry counter.
 
-### 6.2. Requeue nóng là lỗi thiết kế phổ biến
+### 6.2. Hot requeue is a common design flaw
 
-Ví dụ listener luôn gặp lỗi truy cập DB và gọi `basicNack(tag, false, true)`. Broker có thể giao lại ngay, consumer lại NACK, tạo vòng lặp:
+Suppose a listener consistently fails reaching the DB and calls `basicNack(tag, false, true)`. The broker can redeliver immediately, the consumer NACKs again, creating a loop:
 
 ~~~text
-deliver → lỗi → NACK requeue=true
-        → deliver → lỗi → NACK requeue=true
+deliver → error → NACK requeue=true
+        → deliver → error → NACK requeue=true
         → deliver → ...
 ~~~
 
-Hậu quả là CPU, kết nối và log tăng cao, trong khi nghiệp vụ không tiến triển. Với lỗi tạm thời, nên có **retry hữu hạn và backoff**, ví dụ thông qua Spring Retry, delay queue/TTL+DLX, một worker retry được quản lý, hoặc chính sách queue phù hợp. Sau ngưỡng retry, chuyển sang DLQ/cảnh báo hoặc xử lý thủ công.
+The result is spiking CPU, connections, and logs while business work makes no progress. For transient errors, use **bounded retries with backoff**, such as via Spring Retry, delay queues/TTL+DLX, a managed retry worker, or an appropriate queue policy. After the retry threshold, move to a DLQ/alert or manual intervention.
 
-RabbitMQ **quorum queue** có các cơ chế giới hạn lượt giao và metadata đặc thù, nhưng điều đó phụ thuộc loại queue và chính sách broker; **không dựa vào cờ `redelivered` để đếm số lần thử**. Header `x-death` chủ yếu theo dõi những lần dead-letter, không phải mọi lần NACK requeue tại chỗ.
+RabbitMQ **quorum queues** have delivery-limit mechanisms and dedicated metadata, though that depends on queue type and broker policy; **do not rely on the `redelivered` flag to count attempts**. The `x-death` header mainly tracks dead-letter events, not in-place `basicNack(..., requeue=true)` attempts.
 
-### 6.3. DLX chỉ hoạt động sau khi message đã vào queue
+### 6.3. DLX only works after a message has entered a queue
 
-Khi message trong queue bị reject/NACK với `requeue=false`, hết TTL hoặc gặp điều kiện dead-letter tương ứng, queue có thể chuyển message tới **DLX**. DLX sẽ định tuyến theo routing key/binding tới DLQ nếu cấu hình phù hợp.
+When a message in a queue is rejected/NACKed with `requeue=false`, expires via TTL, or hits a matching dead-letter condition, the queue can forward the message to a **DLX**. The DLX then routes by routing key/binding to a DLQ if configured appropriately.
 
-**Publisher return khác DLX:** một producer publish tới exchange nhưng không khớp binding nào có thể nhận `basic.return` khi bật `mandatory`; message không tự “đi vào DLQ của consumer” nếu chưa tới queue nguồn.
+**Publisher return differs from DLX:** a producer publishing to an exchange that matches no bindings can receive a `basic.return` when `mandatory` is enabled; the message does not automatically "enter the consumer's DLQ" if it never reached the source queue.
 
-## 7. Spring AMQP: AUTO, MANUAL và NONE
+## 7. Spring AMQP: AUTO, MANUAL, and NONE
 
-Spring AMQP cung cấp ba chế độ `AcknowledgeMode`:
+Spring AMQP offers three `AcknowledgeMode` values:
 
-| Chế độ Spring | Hành vi | Khi nào cân nhắc |
+| Spring mode | Behavior | When to consider |
 |---|---|---|
-| **`AUTO`** | Listener container **tự ACK** khi handler hoàn tất thành công; xử lý lỗi theo error handler/requeue/reject | Phù hợp với nhiều consumer xử lý đồng bộ |
-| **`MANUAL`** | Ứng dụng tự gọi `basicAck`/`basicNack`/`basicReject` trên `Channel` được truyền vào listener | Cần chủ động quyết định ACK theo nghiệp vụ |
-| **`NONE`** | Tương đương RabbitMQ consumer `autoAck`: broker không chờ ACK thủ công | Chỉ khi chấp nhận nguy cơ mất message khi consumer lỗi |
+| **`AUTO`** | Listener container **automatically ACKs** when handler completes normally; handles errors via error handler/requeue/reject | Suitable for most synchronous consumers |
+| **`MANUAL`** | Application explicitly calls `basicAck`/`basicNack`/`basicReject` on the `Channel` passed into the listener | Need explicit control over ACK per business outcome |
+| **`NONE`** | Equivalent to RabbitMQ consumer `autoAck`: broker does not wait for manual ACK | Only when losing messages on consumer errors is acceptable |
 
-**Spring `AUTO` không giống RabbitMQ `autoAck=true`.** Chữ AUTO của Spring nghĩa là container quản lý ACK sau khi xử lý; chữ autoAck của RabbitMQ nói đến việc broker **không giữ delivery chờ consumer xác nhận**.
+**Spring `AUTO` is not RabbitMQ `autoAck=true`.** Spring's AUTO means the container manages ACK after processing; RabbitMQ's autoAck means the broker **does not hold the delivery waiting for consumer confirmation**.
 
-### 7.1. Trong Spring Boot
+### 7.1. In Spring Boot
 
-Cấu hình thường gặp:
+Common configuration:
 
 ~~~yaml
 spring:
@@ -235,51 +235,51 @@ spring:
         default-requeue-rejected: false
 ~~~
 
-Trong `AUTO`, **không tự gọi `channel.basicAck`** cho cùng delivery: container có thể ACK thêm lần nữa, gây `unknown delivery tag`. Với các lỗi handler, chính sách `default-requeue-rejected`, exception đặc biệt, error handler và retry interceptor ảnh hưởng quyết định reject/requeue; không phải mọi exception đều được xử lý giống nhau.
+In `AUTO`, **do not also call `channel.basicAck`** for the same delivery: the container may ACK a second time, causing `unknown delivery tag`. On handler errors, `default-requeue-rejected`, special exceptions, error handlers, and retry interceptors influence reject/requeue decisions; not every exception is treated identically.
 
-### 7.2. Trong `MANUAL`
+### 7.2. In `MANUAL`
 
-Chọn bằng cấu hình container factory hoặc ngay trên annotation:
+Selected via container factory configuration or directly on the annotation:
 
 ~~~java
 @RabbitListener(queues = "orders.created", ackMode = "MANUAL")
 public void receive(Message message, Channel channel) throws IOException {
     long tag = message.getMessageProperties().getDeliveryTag();
 
-    // Xử lý nghiệp vụ; khi thành công:
+    // Execute business logic; on success:
     channel.basicAck(tag, false);
 }
 ~~~
 
-Mỗi đường xử lý phải đi tới một quyết định hợp lệ. **Quên ACK/NACK** có thể khiến delivery tiếp tục ở trạng thái Unacked khi channel còn sống và cuối cùng được giao lại sau channel/connection close. Cần tránh cả lỗi ACK trước commit lẫn lỗi ACK lặp.
+Every execution path must reach a valid settlement decision. **Forgetting ACK/NACK** can leave the delivery in the Unacked state while the channel remains open, and eventually trigger redelivery after the channel/connection closes. Avoid both ACKing before commit and duplicate ACKs.
 
-### 7.3. Trong `NONE`
+### 7.3. In `NONE`
 
-Broker không chờ consumer xác nhận. Hệ thống có thể giảm chi phí ack, nhưng nếu tiến trình mất kết nối sau khi broker giao message và trước khi database commit, message đã có thể biến mất khỏi queue. Không dùng `NONE` cho nghiệp vụ quan trọng nếu không có cơ chế khác bù đắp được rủi ro.
+The broker does not wait for consumer confirmation. The system can reduce ACK overhead, yet if the process loses connection after the broker delivers the message and before the database commits, the message is already gone from the queue. Do not use `NONE` for critical business flows without another mechanism compensating for that risk.
 
-## 8. Lab hoàn chỉnh: thực hành đủ ba lệnh
+## 8. Complete lab: practicing all three commands
 
-Lab dùng **Spring Boot 3.x / Spring AMQP 3.x, Java 17+**, một direct exchange, một queue công việc và một DLQ. Listener `MANUAL` thực hiện:
+The lab uses **Spring Boot 3.x / Spring AMQP 3.x, Java 17+**, a direct exchange, a work queue, and a DLQ. The `MANUAL` listener performs:
 
-- Message bắt đầu bằng `ORD-`: mô phỏng xử lý thành công rồi **ACK**.
-- Message bắt đầu bằng `RETRY-`: **NACK + requeue đúng một lần trong bộ nhớ của demo**, lần giao sau ACK.
-- Message bắt đầu bằng `BAD-` hoặc thiếu `messageId`: **Reject không requeue**, để message được dead-letter.
+- Messages starting with `ORD-`: simulate successful processing, then **ACK**.
+- Messages starting with `RETRY-`: **NACK + requeue once in demo memory**, then ACK on redelivery.
+- Messages starting with `BAD-` or missing `messageId`: **Reject without requeue**, so the message is dead-lettered.
 
-Bộ nhớ demo chỉ để quan sát hiệu ứng giao lại; **không phải chính sách retry bền vững**. Production cần retry giới hạn được lưu/kiểm soát phù hợp và idempotency.
+In-memory state is only for observing redelivery effects; **it is not a durable retry policy**. Production requires bounded, durably tracked/controlled retries and idempotency.
 
-### 8.1. Khởi động RabbitMQ
+### 8.1. Start RabbitMQ
 
-Nếu chưa có broker tại local, dùng:
+If you don't have a local broker running, use:
 
 ~~~bash
 docker run -d --name rabbitmq-ack-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=lab -e RABBITMQ_DEFAULT_PASS=lab123456 rabbitmq:4-management
 ~~~
 
-RabbitMQ Management thường tại `http://localhost:15672`. Tài khoản `lab/lab123456` **chỉ dùng trong môi trường học tập**, không dùng mặc định cho triển khai thật. Nếu các cổng đã được sử dụng, dùng broker hiện có hoặc chỉnh port. Trong production, quản lý credentials qua secrets, giới hạn quyền vhost và bật TLS theo yêu cầu.
+RabbitMQ Management is typically at `http://localhost:15672`. The `lab/lab123456` credentials are **for learning environments only**; never use defaults in real deployments. If those ports are occupied, use an existing broker or adjust ports. In production, manage credentials via secrets, restrict vhost permissions, and enable TLS as required.
 
 ### 8.2. Maven dependencies
 
-Trong dự án Spring Boot có parent/BOM quản lý phiên bản:
+In a Spring Boot project with parent/BOM version management:
 
 ~~~xml
 <dependencies>
@@ -294,7 +294,7 @@ Trong dự án Spring Boot có parent/BOM quản lý phiên bản:
 </dependencies>
 ~~~
 
-Ứng dụng có lớp `@SpringBootApplication` trong package bao trùm các lớp `@Configuration`, `@RestController` và `@Component` ở dưới. Spring Boot tự cấu hình `RabbitTemplate` và listener container factory trong trường hợp thông thường. Không cần tạo manual `ConnectionFactory` chỉ cho lab này.
+The application has a `@SpringBootApplication` class in a package enclosing the `@Configuration`, `@RestController`, and `@Component` classes below. Spring Boot auto-configures `RabbitTemplate` and listener container factories in standard setups. There is no need to manually create a `ConnectionFactory` just for this lab.
 
 ### 8.3. `application.yml`
 
@@ -317,9 +317,9 @@ spring:
         acknowledge-mode: manual
 ~~~
 
-**`concurrency=1` và `prefetch=1`** giúp lần giao đầu, requeue và lần giao tiếp theo dễ theo dõi trong log. Trong hệ thống thật, concurrency và prefetch phải được chọn theo tải, latency, năng lực downstream và bảo đảm thứ tự; không phải mọi ứng dụng đều nên đặt 1.
+**`concurrency=1` and `prefetch=1`** make the initial delivery, requeue, and subsequent delivery easy to follow in logs. In real systems, concurrency and prefetch must be chosen based on load, latency, downstream capacity, and ordering guarantees; not every app should set them to 1.
 
-### 8.4. Exchange, queue, binding và DLQ
+### 8.4. Exchange, queue, binding, and DLQ
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -374,22 +374,22 @@ public class AckLabTopology {
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 RabbitTemplate -> demo.ack.events (direct)
                   -> [routing key = order.created]
                   -> demo.ack.work
-                       ├─ ACK                -> hoàn tất delivery
-                       ├─ NACK requeue=true  -> quay lại demo.ack.work
+                       ├─ ACK                -> delivery completes
+                       ├─ NACK requeue=true  -> returns to demo.ack.work
                        └─ REJECT requeue=false
                             -> demo.ack.dlx
                             -> demo.ack.dlq
 ~~~
 
-Spring Boot thường khai báo các bean exchange/queue/binding qua `RabbitAdmin` khi có kết nối và auto-declaration phù hợp. Nếu queue đã tồn tại với tham số DLX khác, RabbitMQ có thể báo lỗi `PRECONDITION_FAILED - inequivalent arg`; không xóa queue có dữ liệu chỉ để cho ví dụ chạy được.
+Spring Boot normally declares exchange/queue/binding beans via `RabbitAdmin` when a connection and appropriate auto-declaration are active. If the queue already exists with different DLX arguments, RabbitMQ may report `PRECONDITION_FAILED - inequivalent arg`; never delete queues containing live data just to make a sample run.
 
-### 8.5. Producer `RabbitTemplate`: đặt `messageId` ổn định
+### 8.5. `RabbitTemplate` producer: setting a stable `messageId`
 
 ~~~java
 import java.util.Map;
@@ -437,9 +437,9 @@ public class AckLabPublisher {
 }
 ~~~
 
-`eventId` và `messageId` dùng để truy vết một sự kiện nghiệp vụ; chúng **không** là `deliveryTag`. Lệnh `RabbitTemplate.convertAndSend` trả về và HTTP `202 Accepted` **không phải** publisher confirm hoặc consumer ACK. Nếu cần biết broker xác nhận đúng publication và có queue nhận, producer phải cấu hình publisher confirms/returns riêng.
+`eventId` and `messageId` trace a business event; they are **not** `deliveryTag`. `RabbitTemplate.convertAndSend` returning and HTTP `202 Accepted` are **not** publisher confirms or consumer ACKs. To know whether the broker confirmed publication and a queue accepted it, configure publisher confirms/returns separately on the producer.
 
-### 8.6. Consumer `MANUAL`: ACK, NACK, Reject
+### 8.6. `MANUAL` consumer: ACK, NACK, Reject
 
 ~~~java
 import java.io.IOException;
@@ -461,7 +461,7 @@ public class AckLabListener {
     private static final Logger log =
             LoggerFactory.getLogger(AckLabListener.class);
 
-    // CHỈ CHO LAB: mất khi restart; không làm retry store ở production.
+    // FOR LAB ONLY: lost on restart; do not use as a production retry store.
     private final Set<String> retrySeen = ConcurrentHashMap.newKeySet();
 
     @RabbitListener(queues = "demo.ack.work", ackMode = "MANUAL")
@@ -476,7 +476,7 @@ public class AckLabListener {
                 "RECEIVED eventId={} orderId={} tag={} redelivered={} consumer={}",
                 eventId, orderId, tag, p.isRedelivered(), p.getConsumerTag());
 
-        // Nhánh 1: message lỗi cố định -> không requeue, chuyển DLQ.
+        // Branch 1: permanent error message -> do not requeue, route to DLQ.
         if (eventId == null || eventId.isBlank()
                 || orderId.isBlank() || orderId.startsWith("BAD-")) {
             log.warn("REJECT eventId={}, tag={}", eventId, tag);
@@ -484,45 +484,45 @@ public class AckLabListener {
             return;
         }
 
-        // Nhánh 2: minh họa lỗi tạm thời một lần, rồi cho thử lại.
+        // Branch 2: demonstrate a one-time transient error, then allow retry.
         if (orderId.startsWith("RETRY-") && retrySeen.add(eventId)) {
             log.warn("NACK + REQUEUE eventId={}, tag={}", eventId, tag);
             channel.basicNack(tag, false, true);
             return;
         }
 
-        // Nhánh 3: mô phỏng nghiệp vụ hoàn tất.
-        // Production: xử lý idempotent + commit DB bền vững trước khi ACK.
+        // Branch 3: simulate completed business logic.
+        // Production: idempotent processing + durable DB commit before ACK.
         log.info("ACK eventId={}, tag={}", eventId, tag);
         channel.basicAck(tag, false);
     }
 }
 ~~~
 
-**Đọc kỹ các ràng buộc của ví dụ:**
+**Read the example's constraints carefully:**
 
-- `@RabbitListener(ackMode = "MANUAL")` yêu cầu **ứng dụng** quyết định ACK/NACK. Không có auto-ACK sau khi listener trả về ở nhánh bình thường.
-- `basicAck(tag, false)`, `basicNack(tag, false, true)` và `basicReject(tag, false)` dùng **tag của chính delivery đang được xử lý** và **channel được truyền vào listener**.
-- Set `retrySeen` chỉ mô phỏng **một lần requeue**. Nếu chạy nhiều JVM/consumer, restart hoặc có event trùng, logic này **không kiểm soát retry toàn hệ thống** và có thể giữ ID trong bộ nhớ vô hạn. Không tái sử dụng cơ chế này cho production.
-- Nếu gọi ACK/NACK gặp `IOException` do channel/connection hỏng, không tự đoán broker đã nhận thao tác hay chưa; tránh ACK lại trên channel khác. Delivery có thể được giao lại.
-- Code chỉ mô phỏng xử lý thành công bằng log. Đừng ACK trước khi nghiệp vụ thật được ghi nhận; nếu xử lý bên ngoài có thể ném exception, cần chính sách xử lý lỗi và xác nhận rõ ràng.
+- `@RabbitListener(ackMode = "MANUAL")` requires the **application** to decide ACK/NACK. There is no auto-ACK after the listener returns on the normal branch.
+- `basicAck(tag, false)`, `basicNack(tag, false, true)`, and `basicReject(tag, false)` use **the tag of the delivery currently being processed** and the **channel passed into the listener**.
+- The `retrySeen` set only simulates **a single requeue**. Across multiple JVMs/consumers, restarts, or duplicate events, this logic **does not control retries system-wide** and can grow unbounded in memory. Never reuse this mechanism in production.
+- If calling ACK/NACK throws `IOException` due to a broken channel/connection, do not guess whether the broker received the command; avoid re-ACKing on another channel. The delivery may be redelivered.
+- This code only simulates successful work via logs. Never ACK before real business work is recorded; if external processing can throw exceptions, enforce a clear error handling and settlement policy.
 
-## 9. Chạy thử và đối chiếu kết quả
+## 9. Running tests and comparing results
 
-### 9.1. Xử lý thành công: `basicAck`
+### 9.1. Successful processing: `basicAck`
 
 ~~~bash
 curl -X POST "http://localhost:8080/lab/ack/send?orderId=ORD-1001"
 ~~~
 
-Log dự kiến (giá trị ID/tag là minh họa):
+Expected log (ID/tag values are illustrative):
 
 ~~~text
 RECEIVED eventId=e-1 orderId=ORD-1001 tag=1 redelivered=false
 ACK eventId=e-1 tag=1
 ~~~
 
-Kết quả: queue `demo.ack.work` không giữ lại delivery đó ở trạng thái Unacked sau khi ACK được broker nhận. Không có message chuyển sang `demo.ack.dlq` vì listener không reject.
+Result: `demo.ack.work` no longer holds that delivery in Unacked once the broker receives the ACK. No message moves to `demo.ack.dlq` because the listener did not reject.
 
 ### 9.2. NACK + requeue: `basicNack`
 
@@ -530,7 +530,7 @@ Kết quả: queue `demo.ack.work` không giữ lại delivery đó ở trạng 
 curl -X POST "http://localhost:8080/lab/ack/send?orderId=RETRY-1002"
 ~~~
 
-Log tương tự:
+Similar log:
 
 ~~~text
 RECEIVED eventId=e-2 orderId=RETRY-1002 tag=2 redelivered=false
@@ -539,14 +539,14 @@ RECEIVED eventId=e-2 orderId=RETRY-1002 tag=3 redelivered=true
 ACK eventId=e-2 tag=3
 ~~~
 
-Điểm cần nhận ra:
+Key observations:
 
-1. `eventId` vẫn là một giá trị vì đây là **cùng message được giao lại**.
-2. `deliveryTag` của lần thứ hai **khác lần đầu** nếu cùng channel; nếu channel thay đổi, chuỗi tag có thể bắt đầu lại.
-3. `redelivered=true` cho biết broker đang giao lại, nhưng không phải bằng chứng dữ liệu nghiệp vụ đã ghi.
-4. Phải ACK bằng **tag của delivery hiện tại**, không dùng tag cũ của lần giao đầu.
+1. `eventId` remains the same value because this is **the same message being redelivered**.
+2. The second `deliveryTag` **differs from the first** on the same channel; if the channel changes, the tag sequence can restart.
+3. `redelivered=true` shows the broker is redelivering, though it does not prove business data was written.
+4. You must ACK with the **current delivery's tag**, not the old tag from the first delivery.
 
-### 9.3. Reject không requeue: `basicReject`
+### 9.3. Reject without requeue: `basicReject`
 
 ~~~bash
 curl -X POST "http://localhost:8080/lab/ack/send?orderId=BAD-1003"
@@ -559,26 +559,26 @@ RECEIVED eventId=e-3 orderId=BAD-1003 tag=4 redelivered=false
 REJECT eventId=e-3 tag=4
 ~~~
 
-Nếu DLX/binding hợp lệ, message sẽ được broker dead-letter vào `demo.ack.dlq`. Không tạo listener tự động consume DLQ trong lab này: nhờ đó có thể mở **RabbitMQ Management → Queues and Streams → demo.ack.dlq** để quan sát message đang chờ điều tra.
+If the DLX/binding is valid, the broker dead-letters the message into `demo.ack.dlq`. Do not attach an automatic consumer to the DLQ in this lab: that lets you open **RabbitMQ Management → Queues and Streams → demo.ack.dlq** and inspect the message waiting for investigation.
 
-### Bảng đối chiếu
+### Comparison table
 
-| Message | Lệnh ở listener | `demo.ack.work` | `demo.ack.dlq` |
+| Message | Listener command | `demo.ack.work` | `demo.ack.dlq` |
 |---|---|---|---|
-| `ORD-1001` | `basicAck(tag,false)` | Hoàn tất delivery | Không có message này |
-| `RETRY-1002`, lần 1 | `basicNack(tag,false,true)` | Được đưa lại để giao tiếp | Không vào DLQ chỉ vì NACK requeue |
-| `RETRY-1002`, lần 2 | `basicAck(tag2,false)` | Hoàn tất delivery mới | Không có message này |
-| `BAD-1003` | `basicReject(tag,false)` | Bị loại khỏi đường xử lý hiện tại | Có thể có nếu DLX/binding đúng |
+| `ORD-1001` | `basicAck(tag,false)` | Delivery completed | Does not contain this message |
+| `RETRY-1002`, attempt 1 | `basicNack(tag,false,true)` | Returned to queue for redelivery | Not sent to DLQ just by NACK requeue |
+| `RETRY-1002`, attempt 2 | `basicAck(tag2,false)` | New delivery completed | Does not contain this message |
+| `BAD-1003` | `basicReject(tag,false)` | Removed from active processing path | Appears here if DLX/binding is valid |
 
-Trong Windows PowerShell, dùng `curl.exe` thay cho alias `curl` nếu cú pháp trên không hoạt động.
+In Windows PowerShell, use `curl.exe` instead of the `curl` alias if the syntax above does not work.
 
-**Dòng log là minh họa, không phải chuỗi tag cố định.** RabbitMQ có thể sử dụng những tag lớn hơn hoặc đổi consumer/channel sau reconnect. Sau khi listener ACK rất nhanh, Management có thể hiển thị `Ready=0, Unacked=0` trước khi bạn kịp xem; log có `eventId` giúp truy vết chính xác hơn.
+**Log lines are illustrative, not fixed tag numbers.** RabbitMQ may assign higher tags or change consumer/channel after reconnects. When a listener ACKs quickly, Management might show `Ready=0, Unacked=0` before you look; logs containing `eventId` provide more reliable tracing.
 
-## 10. Tham số `multiple` và bẫy ACK hàng loạt
+## 10. The `multiple` parameter and the batch ACK trap
 
-### 10.1. Những delivery trên cùng channel
+### 10.1. Deliveries on the same channel
 
-Giả sử channel có ba delivery chưa ACK: 10, 11 và 12. Công việc cho tag 10 và 12 đã hoàn tất, nhưng tag 11 vẫn xử lý database.
+Suppose a channel has three unacknowledged deliveries: 10, 11, and 12. Work for tags 10 and 12 is complete, while tag 11 is still updating the database.
 
 ~~~text
 Channel X:
@@ -587,204 +587,204 @@ Channel X:
   tag=12 -> DONE
 ~~~
 
-Nếu gọi:
+If you call:
 
 ~~~java
 channel.basicAck(12, true);
 ~~~
 
-Broker sẽ ACK **cả các delivery chưa ACK có tag ≤ 12**, bao gồm tag 11 **dù nghiệp vụ chưa hoàn tất**. Nếu tiến trình chết ngay sau đó, message tag 11 có thể không được giao lại dù công việc chưa commit.
+The broker will ACK **all unacknowledged deliveries with tag ≤ 12**, including tag 11 **even though business processing hasn't finished**. If the process crashes immediately afterward, message tag 11 will not be redelivered despite uncommitted work.
 
-Ngược lại:
+Instead:
 
 ~~~java
 channel.basicAck(10, false);
 channel.basicAck(12, false);
-// Chỉ sau khi tag 11 thực sự xong:
+// Only after tag 11 genuinely completes:
 channel.basicAck(11, false);
 ~~~
 
-Đây là lý do dùng **`multiple=false`** là lựa chọn đơn giản/an toàn để bắt đầu, nhất là khi xử lý đồng thời hoặc cơ chế async/batch có nhiều delivery chưa hoàn thành. Chỉ dùng `multiple=true` khi bạn kiểm soát chính xác rằng **tất cả delivery chưa ACK đến tag đó đã hoàn tất** trên cùng channel.
+This is why **`multiple=false`** is the simple, safe starting choice—especially when concurrent processing or async/batch workflows leave multiple deliveries in flight. Only use `multiple=true` when you know for certain that **all unacknowledged deliveries up to that tag have finished** on the same channel.
 
-### 10.2. `basicNack` hàng loạt còn tác động mạnh hơn
+### 10.2. Batch `basicNack` has an even broader impact
 
 ~~~java
 channel.basicNack(12, true, false);
 ~~~
 
-Lệnh này từ chối **mọi delivery chưa ACK với tag ≤ 12** trên channel, và `requeue=false` có thể đưa nhiều message cùng lúc vào đường dead-letter/discard. Nếu bạn chỉ muốn từ chối tag 12:
+This rejects **every unacknowledged delivery with tag ≤ 12** on the channel, and `requeue=false` can send multiple messages at once to dead-letter/discard. If you only intend to reject tag 12:
 
 ~~~java
 channel.basicNack(12, false, false);
 ~~~
 
-`basicReject` **không** hỗ trợ tác động hàng loạt. Điều quan trọng không phải chọn lệnh ngắn hơn, mà là biết **chính xác những delivery nào bị ảnh hưởng**.
+`basicReject` does **not** support batch behavior. What matters isn't choosing a shorter call, but knowing **exactly which deliveries are affected**.
 
-## 11. Đường lỗi production: retry có giới hạn, idempotency, giao dịch
+## 11. Production failure paths: bounded retries, idempotency, transactions
 
-### 11.1. Phân loại lỗi thay vì requeue tùy tiện
+### 11.1. Classify errors instead of blindly requeuing
 
-| Loại lỗi | Ví dụ | Hướng xử lý thường phù hợp |
+| Error category | Example | Typically appropriate handling |
 |---|---|---|
-| **Lỗi dữ liệu cố định** | JSON sai định dạng, thiếu ID, version schema không hỗ trợ | Reject không requeue → DLQ/kiểm tra |
-| **Lỗi hạ tầng tạm thời** | DB timeout, dịch vụ downstream gián đoạn ngắn | Retry hữu hạn với backoff; sau ngưỡng chuyển DLQ/cảnh báo |
-| **Không rõ kết quả nghiệp vụ** | Database commit được nhưng connection consumer mất trước ACK | Redelivery có thể xảy ra; consumer phải idempotent |
-| **Lỗi topology/publish** | Exchange/binding sai làm publication không vào queue | Xử lý ở producer bằng publisher returns/confirm; không phải consumer NACK |
-| **Lỗi logic không phục hồi tự động** | Quy tắc nghiệp vụ bất khả thi | Ghi trạng thái nghiệp vụ phù hợp, reject hoặc ACK theo hợp đồng thiết kế |
+| **Permanent data error** | Malformed JSON, missing ID, unsupported schema version | Reject without requeue → DLQ/inspection |
+| **Transient infrastructure error** | DB timeout, brief downstream outage | Bounded retry with backoff; after threshold, move to DLQ/alert |
+| **Uncertain business outcome** | Database committed yet consumer connection dropped before ACK | Redelivery may occur; consumer must be idempotent |
+| **Topology/publish error** | Misconfigured exchange/binding prevented publication from reaching queue | Handle on producer via publisher returns/confirms; not consumer NACK |
+| **Unrecoverable logic error** | Impossible business rule violation | Record appropriate business state, reject or ACK per design contract |
 
-Không thể lấy một chính sách duy nhất cho mọi exception. Ví dụ, lỗi validation không nên thử vô hạn; lỗi DB tạm thời lại có thể cần thử sau một khoảng delay thay vì loại bỏ ngay.
+You cannot apply a single policy to every exception. Validation errors should not retry infinitely; transient DB errors may need a delayed retry instead of immediate rejection.
 
-### 11.2. Một mẫu xử lý nghiệp vụ theo thứ tự an toàn
+### 11.2. A safe ordered business processing pattern
 
 ~~~text
-1. Nhận delivery và đọc eventId
-2. Validate schema, version, dữ liệu bắt buộc
-3. Kiểm tra eventId đã xử lý chưa (idempotency store)
-4. Thực hiện business transaction và ghi nhận eventId bền vững
-5. Sau khi transaction hoàn tất, basicAck(tag, false)
+1. Receive delivery and read eventId
+2. Validate schema, version, required fields
+3. Check whether eventId was already processed (idempotency store)
+4. Execute business transaction and durably record eventId
+5. After transaction commits, call basicAck(tag, false)
 
-Nếu lỗi dữ liệu không phục hồi:
-  -> basicReject(tag, false), DLQ nếu có
+On unrecoverable data error:
+  -> basicReject(tag, false), DLQ if configured
 
-Nếu lỗi hạ tầng tạm thời:
-  -> retry/backoff hữu hạn theo thiết kế
-  -> chỉ NACK requeue=true khi không tạo vòng lặp nóng
+On transient infrastructure error:
+  -> bounded retry/backoff per design
+  -> only NACK requeue=true when it will not create a tight hot loop
 ~~~
 
-**Không có transaction nguyên tử mặc định giữa database và consumer ACK.** Nếu transaction đã commit nhưng ACK thất lạc, broker có thể giao lại. Khi đó cơ chế idempotency phải phát hiện `eventId` đã xử lý và ACK delivery mới mà không lặp side effect.
+**There is no automatic atomic transaction spanning the database and consumer ACK.** If the transaction commits yet the ACK is lost, the broker can redeliver. Your idempotency mechanism must detect that `eventId` was already processed and ACK the new delivery without repeating side effects.
 
-Nếu consumer còn phát sự kiện tiếp theo, cần xem xét mô hình **transactional outbox** để tránh tình huống ghi DB thành công nhưng publish event tiếp theo thất bại. `basicAck` không tự kích hoạt publisher confirms cho `RabbitTemplate`, và AMQP transaction không tự bao trùm transaction database.
+If the consumer also publishes downstream events, evaluate the **transactional outbox** pattern to avoid committing DB state while failing to publish the next event. `basicAck` does not automatically trigger publisher confirms for `RabbitTemplate`, and AMQP transactions do not automatically wrap database transactions.
 
-### 11.3. Async listener: không ACK khi công việc nền chưa xong
+### 11.3. Async listeners: never ACK while background work is unfinished
 
-Mẫu sai:
+Incorrect pattern:
 
 ~~~java
 @RabbitListener(queues = "orders.created")
 public void receive(String orderId) {
     CompletableFuture.runAsync(() -> processOrder(orderId));
-    // Listener trả về; container chế độ AUTO có thể ACK trước khi
-    // processOrder() thật sự hoàn tất.
+    // Listener returns; container in AUTO mode can ACK before
+    // processOrder() actually finishes.
 }
 ~~~
 
-Đoạn trên chỉ minh họa **anti-pattern**, không phải ví dụ nên đưa vào production. Nếu cần xử lý bất đồng bộ, chọn cơ chế async listener/acknowledgment mà phiên bản Spring AMQP hỗ trợ hoặc tự quản lý `MANUAL` một cách an toàn, theo dõi future completion, lỗi, timeout và channel lifecycle. Không giữ `Channel` rồi tùy ý ACK từ nhiều thread vì RabbitMQ Java client channel không phải đối tượng an toàn để chia sẻ không kiểm soát.
+This snippet illustrates an **anti-pattern**, not production code. If async processing is required, choose an async listener/acknowledgment mechanism supported by your Spring AMQP version or manage `MANUAL` carefully, tracking future completion, errors, timeouts, and channel lifecycle. Never hold onto a `Channel` and arbitrarily ACK from multiple threads, as RabbitMQ Java client channels are not safe for uncontrolled concurrent sharing.
 
-### 11.4. Confirm ở producer khác consumer ACK
+### 11.4. Producer confirms differ from consumer ACKs
 
-| Phía | Tín hiệu | Nó chứng minh điều gì? |
+| Side | Signal | What does it prove? |
 |---|---|---|
-| Producer → broker | Publisher confirm ACK/NACK | Broker xác nhận publication ở mức giao thức publisher confirm |
-| Broker → producer | Publisher return | Với mandatory phù hợp, publication không định tuyến tới queue nào |
-| Consumer → broker | `basicAck`/`basicNack`/`basicReject` | Consumer xác nhận/từ chối **delivery** |
-| Business service / database | Business status | Công việc nghiệp vụ hoàn tất hay cần xử lý tiếp |
+| Producer → broker | Publisher confirm ACK/NACK | Broker confirmed publication at the publisher confirm protocol level |
+| Broker → producer | Publisher return | With appropriate mandatory flag, publication routed to zero queues |
+| Consumer → broker | `basicAck`/`basicNack`/`basicReject` | Consumer confirmed/rejected **the delivery** |
+| Business service / database | Business status | Business work completed or requires follow-up |
 
-Đặc biệt, publisher có thể nhận **confirm ACK nhưng message bị return** khi không có queue đích. Điều đó khác hoàn toàn với consumer `basicNack`, vì consumer chỉ có thể NACK **delivery đã được broker giao**.
+Specifically, a publisher can receive a **confirm ACK while the message is returned** when no queue matches. That is completely different from consumer `basicNack`, because a consumer can only NACK **a delivery already handed to it by the broker**.
 
-## 12. Quan sát bằng RabbitMQ Management và log
+## 12. Observing via RabbitMQ Management and logs
 
-Trong Management (thường ở `http://localhost:15672` nếu bật plugin), mở queue `demo.ack.work` và `demo.ack.dlq`:
+In Management (usually at `http://localhost:15672` if the plugin is enabled), open `demo.ack.work` and `demo.ack.dlq`:
 
-| Thông số | Cách hiểu | Điều không nên suy diễn |
+| Metric | How to read it | What not to assume |
 |---|---|---|
-| **Ready** | Message đang chờ được giao tới consumer | Không nhất thiết là tổng công việc chưa xong |
-| **Unacked** | Delivery broker đã giao nhưng chưa nhận ACK/NACK/reject kết thúc phù hợp | Không chứng minh từng tác vụ đang chạy CPU; có thể đã đệm hoặc chờ I/O |
-| **Consumers** | Số consumer đang đăng ký trên queue | Không bảo đảm tất cả listener đều đang xử lý thành công |
-| **Deliver / Ack rate** | Tốc độ giao/ACK message | Không đo trực tiếp transaction business |
-| **Redeliver rate** | Mức độ giao lại | Không tự phân biệt lỗi mạng với retry chủ động |
-| **DLQ Ready** | Message đang chờ điều tra ở DLQ | Không thể mặc định mọi lỗi đều đến đây |
+| **Ready** | Messages waiting to be delivered to consumers | Not necessarily total unfinished work |
+| **Unacked** | Deliveries sent by broker without a final ACK/NACK/reject | Does not prove each task is running on CPU; could be buffered or waiting on I/O |
+| **Consumers** | Active consumers subscribed to the queue | Does not guarantee all listeners are succeeding |
+| **Deliver / Ack rate** | Message delivery / ACK rates | Does not directly measure business transactions |
+| **Redeliver rate** | Rate of redeliveries | Does not distinguish network drops from intentional retries |
+| **DLQ Ready** | Messages awaiting investigation in DLQ | Cannot assume every error lands here |
 
-Thêm các trường vào log ứng dụng:
+Include these fields in application logs:
 
 ~~~text
 timestamp, eventId, orderId, consumerTag, deliveryTag,
 redelivered, queue, ackAction, exceptionClass, processingLatency
 ~~~
 
-`deliveryTag` **không duy nhất trên toàn hệ thống**; nếu muốn truy vết delivery cần gắn thêm channel/connection hoặc thông tin phiên. Để theo dõi cùng sự kiện qua producer, retries và consumer, dùng `eventId` là khóa chính.
+`deliveryTag` **is not globally unique**; to trace a delivery, pair it with channel/connection or session info. To trace the same event across producer, retries, and consumers, use `eventId` as the primary key.
 
-**Kiểm tra DLQ:** message bị reject không requeue có thể mang header lịch sử dead-letter `x-death`. Header này thường ghi thông tin lý do, queue nguồn và các sự kiện dead-letter tương ứng; nó **không phải số lần `basicNack(..., requeue=true)` ở cùng queue**.
+**Inspecting the DLQ:** messages rejected without requeue may carry the dead-letter history header `x-death`. This header records reasons, source queue, and corresponding dead-letter counts; it is **not a count of `basicNack(..., requeue=true)` calls on the same queue**.
 
-### Nếu Unacked cứ tăng
+### If Unacked keeps rising
 
-Kiểm tra thứ tự:
+Check in order:
 
-1. Listener có dùng `MANUAL` nhưng quên ACK/NACK ở một nhánh exception không?
-2. Có xử lý blocking I/O hoặc database transaction bị treo không?
-3. `prefetch` và concurrency có quá cao so với downstream không?
-4. Có consumer chết/chuyển connection làm message bị redeliver không?
-5. Có sử dụng `multiple=true`/channel sai khiến channel bị đóng và tạo vòng lặp recovery không?
+1. Is a `MANUAL` listener forgetting to ACK/NACK on an exception branch?
+2. Is blocking I/O or a database transaction hung?
+3. Are `prefetch` and concurrency too high for downstream capacity?
+4. Are consumers dying or reconnecting, causing redeliveries?
+5. Is improper `multiple=true`/cross-channel access closing channels and creating a recovery loop?
 
-Tăng concurrency chưa chắc giải quyết nghẽn nếu bottleneck nằm ở database hoặc một downstream API. Đo throughput, thời gian xử lý và lỗi trước khi điều chỉnh.
+Raising concurrency will not fix congestion if the bottleneck sits in the database or a downstream API. Measure throughput, processing time, and errors before tuning.
 
-## 13. Các lỗi thường gặp
+## 13. Common issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Message nằm ở **Unacked** lâu | Quên ACK trong MANUAL; handler bị treo | Bổ sung quyết định ACK/NACK cho mọi đường; kiểm tra thread dump và timeout |
-| Channel bị đóng với `unknown delivery tag` | ACK lặp, ACK tag cũ, ACK trên channel khác, chồng AUTO+manual | Dùng tag/channel của delivery hiện tại, chỉ ACK một lần |
-| Message nhận lại nhiều lần rất nhanh | `basicNack(..., requeue=true)` liên tục hoặc error handler requeue | Retry có giới hạn và backoff, tránh hot loop |
-| Dữ liệu lỗi biến mất, DLQ trống | Reject không requeue nhưng không có DLX/binding hợp lệ | Khai báo và xác minh DLX/DLQ; theo dõi lỗi |
-| Message lỗi vẫn nằm queue thay vì DLQ | Đã NACK/Reject với `requeue=true` | Đổi thành `requeue=false` khi quyết định dead-letter |
-| Một số message mất sau listener bắt đầu | Dùng `NONE`/autoAck ở mức broker hoặc ACK trước commit | Chọn AUTO/MANUAL phù hợp và ACK sau công việc |
-| Đã ACK nhưng nghiệp vụ thực thi hai lần | Commit xong, ACK thất lạc và delivery được giao lại | Idempotency theo event ID, transaction và ràng buộc DB |
-| `multiple=true` khiến dữ liệu mất | ACK các delivery đang xử lý song song chưa hoàn tất | Ưu tiên `multiple=false` hoặc thiết kế batch ACK thật chặt |
-| Message bị lỗi sau khi publisher confirm ACK | Confirm chỉ xác nhận phía publish, consumer vẫn có thể fail | Theo dõi consumer error, queue, DLQ và business status riêng |
-| Message chưa vào queue dù `RabbitTemplate` không lỗi | Sai exchange/routing key/binding, mandatory/returns chưa bật | Kiểm tra topology, publisher returns/confirm; không sửa bằng consumer ACK |
-| ACK không thành công khi connection mất | Trạng thái broker nhận ACK có thể không biết chắc | Không ACK lại trên channel mới; hỗ trợ redelivery và idempotency |
+| Message stays **Unacked** for a long time | Forgot ACK in MANUAL; hung handler | Add ACK/NACK on every path; inspect thread dumps and timeouts |
+| Channel closed with `unknown delivery tag` | Duplicate ACK, stale tag, cross-channel ACK, mixing AUTO + manual | Use current delivery's tag/channel and ACK once |
+| Message redelivered rapidly many times | Repeated `basicNack(..., requeue=true)` or error handler requeue | Bounded retries with backoff; avoid hot loops |
+| Bad data vanishes, DLQ stays empty | Rejected without requeue when no valid DLX/binding exists | Declare and verify DLX/DLQ; monitor errors |
+| Failed message stays in main queue instead of DLQ | NACKed/Rejected with `requeue=true` | Switch to `requeue=false` when intending to dead-letter |
+| Messages lost after listener started | Using broker `NONE`/autoAck or ACKing before commit | Use AUTO/MANUAL appropriately and ACK after work finishes |
+| Message ACKed yet business logic ran twice | Committed, ACK lost, delivery redelivered | Idempotency via event ID, transactions, and DB constraints |
+| `multiple=true` caused data loss | ACKed concurrent in-flight deliveries prematurely | Prefer `multiple=false` or tightly controlled batch ACKs |
+| Message failed after publisher confirm ACK | Confirm only covers publish; consumer can still fail | Monitor consumer errors, queues, DLQ, and business state separately |
+| Message never entered queue even though `RabbitTemplate` didn't error | Wrong exchange/routing key/binding, mandatory/returns disabled | Check topology and publisher returns/confirms; do not try to fix with consumer ACK |
+| ACK failed on connection loss | Uncertain whether broker received the ACK | Do not re-ACK on a new channel; support redelivery and idempotency |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài A — So sánh ba lệnh.** Chạy lab và gửi ba event `ORD-1001`, `RETRY-1002`, `BAD-1003`. Ghi lại `eventId`, `deliveryTag`, `redelivered`, thao tác ACK/NACK/Reject và trạng thái queue/DLQ. Giải thích vì sao chỉ `BAD-1003` đi vào DLQ ở cấu hình lab.
+**Exercise A — Compare the three commands.** Run the lab and send three events: `ORD-1001`, `RETRY-1002`, and `BAD-1003`. Record `eventId`, `deliveryTag`, `redelivered`, the ACK/NACK/Reject action, and queue/DLQ states. Explain why only `BAD-1003` enters the DLQ in the lab setup.
 
-**Bài B — Phân tích `multiple`.** Giả sử một channel có tag 1, 2, 3 chưa ACK, trong đó tag 2 vẫn đang xử lý. So sánh `basicAck(3, true)` và `basicAck(3, false)`. Câu hỏi: lệnh nào có thể xác nhận nhầm tag 2? Không cần thử ACK nhầm trên một broker có dữ liệu thật.
+**Exercise B — Analyze `multiple`.** Suppose a channel has unacked tags 1, 2, and 3, where tag 2 is still processing. Compare `basicAck(3, true)` and `basicAck(3, false)`. Question: which call would mistakenly confirm tag 2? Do not test accidental ACKs on a broker holding real data.
 
-**Bài C — Không có DLX.** Trong một môi trường lab khác, tạo queue không có DLX rồi reject message với `requeue=false`. Quan sát message có còn ở queue không; nêu lý do phải thiết kế DLQ và cảnh báo phù hợp cho poison messages.
+**Exercise C — Missing DLX.** In another lab setup, create a queue with no DLX and reject a message with `requeue=false`. Observe whether the message remains in the queue; state why DLQs and alerts are necessary for poison messages.
 
-**Bài D — Requeue nóng.** Phác thảo tình huống DB luôn timeout. Điều gì sẽ xảy ra nếu mọi lần đều gọi `basicNack(tag, false, true)`? Thiết kế thay thế có retry tối đa, backoff và một lối ra DLQ rõ ràng.
+**Exercise D — Hot requeue.** Sketch a scenario where the DB always times out. What happens if every attempt calls `basicNack(tag, false, true)`? Design an alternative with max retries, backoff, and a clean DLQ exit.
 
-**Bài E — Restart sau business commit.** Cho một event được ghi DB thành công nhưng chưa ACK, rồi mô phỏng consumer mất kết nối trong lab. Khi broker giao lại, kiểm tra `eventId` đã xử lý và quyết định có cần chạy lại side effect không. Phân biệt `redelivered` và idempotency key.
+**Exercise E — Restart after business commit.** Allow an event to be written to the DB successfully without ACKing, then simulate consumer disconnection in the lab. When the broker redelivers, check the processed `eventId` and decide whether to repeat side effects. Distinguish `redelivered` from an idempotency key.
 
-**Bài F — AUTO so với MANUAL.** Chuyển một listener test độc lập sang `AUTO`, loại bỏ lời gọi ACK thủ công, rồi thử handler thành công và handler ném lỗi. Ghi lại hành vi container và thiết kế retry/DLQ. Không chạy đồng thời hai listener đối chiếu trên cùng queue nếu muốn quan sát chính xác một handler.
+**Exercise F — AUTO vs. MANUAL.** Switch an isolated test listener to `AUTO`, remove manual ACK calls, and test both a successful handler and a throwing handler. Document container behavior and design retry/DLQ. Never run two competing test listeners on the same queue if you want clean observations of one handler.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** `basicAck(deliveryTag, false)` khác `basicAck(deliveryTag, true)` thế nào?
+**Question 1.** How does `basicAck(deliveryTag, false)` differ from `basicAck(deliveryTag, true)`?
 
-**Trả lời:** `false` ACK một delivery đúng tag; `true` ACK tất cả delivery **chưa ACK** với tag nhỏ hơn hoặc bằng tag chỉ định trên **cùng channel**.
+**Answer:** `false` ACKs only the delivery with that exact tag; `true` ACKs all **unacknowledged** deliveries with a tag less than or equal to the specified tag on **the same channel**.
 
-**Câu 2.** `basicNack(tag, false, false)` và `basicReject(tag, false)` có gì giống và khác?
+**Question 2.** How are `basicNack(tag, false, false)` and `basicReject(tag, false)` similar and different?
 
-**Trả lời:** Cả hai từ chối **một delivery** và **không yêu cầu requeue**; message có thể vào DLX/DLQ nếu được cấu hình phù hợp. `basicNack` còn có tùy chọn `multiple` để từ chối theo nhóm, `basicReject` không có.
+**Answer:** Both reject **a single delivery** **without requesting requeue**; the message can go to a DLX/DLQ if properly configured. `basicNack` also offers a `multiple` option for batch rejection, whereas `basicReject` does not.
 
-**Câu 3.** Nếu chỉ muốn RabbitMQ giao lại một message, dùng gì?
+**Question 3.** To ask RabbitMQ to redeliver a single message, what do you use?
 
-**Trả lời:** `basicNack(tag, false, true)` hoặc `basicReject(tag, true)` đều có thể yêu cầu requeue một delivery. Phải kiểm soát số lần thử, vì message có thể được giao lại ngay.
+**Answer:** Both `basicNack(tag, false, true)` and `basicReject(tag, true)` can request requeuing a single delivery. You must cap attempts, as the message can be redelivered immediately.
 
-**Câu 4.** Khi listener dùng Spring `AUTO`, có cần gọi `basicAck` ở cuối phương thức không?
+**Question 4.** When a listener uses Spring `AUTO`, should you call `basicAck` at the end of the method?
 
-**Trả lời:** Không. Container quản lý ACK khi listener thành công. Tự ACK lại cùng delivery có thể gây lỗi double-ack/unknown delivery tag.
+**Answer:** No. The container manages ACK when the listener succeeds. Manually ACKing the same delivery again can cause double-ack/unknown delivery tag errors.
 
-**Câu 5.** `redelivered=true` có chứng minh lần xử lý trước đã commit database?
+**Question 5.** Does `redelivered=true` prove a previous attempt committed to the database?
 
-**Trả lời:** Không. Nó chỉ cho biết broker đang giao lại một message đã từng được giao. Cần idempotency và trạng thái nghiệp vụ bền vững để biết side effect nào đã xảy ra.
+**Answer:** No. It only indicates the broker is redelivering a message that was delivered before. You need idempotency and durable business state to know which side effects occurred.
 
-**Câu 6.** Producer đã nhận publisher confirm ACK, có nghĩa consumer nên gọi `basicAck` ngay mà chưa xử lý không?
+**Question 6.** The producer received a publisher confirm ACK—does that mean the consumer should call `basicAck` right away without processing?
 
-**Trả lời:** Không. Publisher confirm và consumer acknowledgment là hai luồng độc lập. Consumer chỉ ACK khi điều kiện hoàn tất công việc của nó đã được đáp ứng.
+**Answer:** No. Publisher confirms and consumer acknowledgments are two independent flows. The consumer only ACKs once its own completion criteria are met.
 
-**Câu 7.** Vì sao message bị `basicReject(tag, false)` đôi khi không xuất hiện ở DLQ?
+**Question 7.** Why might a message rejected via `basicReject(tag, false)` sometimes not appear in the DLQ?
 
-**Trả lời:** Queue có thể chưa cấu hình DLX, DLX không tồn tại, binding/routing key sai hoặc có lỗi quyền và cấu hình broker. `requeue=false` không tự tạo một DLQ.
+**Answer:** The queue may lack a DLX configuration, the DLX may not exist, the binding/routing key may mismatch, or there may be broker permission/policy issues. `requeue=false` does not create a DLQ by itself.
 
-**Câu 8.** Có nên lưu `deliveryTag` để một worker khác ACK vào ngày hôm sau không?
+**Question 8.** Should you save `deliveryTag` so another worker can ACK it the next day?
 
-**Trả lời:** Không. Tag chỉ hợp lệ trên channel của delivery hiện tại. Nếu cần theo dõi dài hạn, lưu `eventId`/trạng thái nghiệp vụ và dùng delivery tag mới khi message được giao lại.
+**Answer:** No. A tag is valid only on the current delivery's channel. For long-term tracking, persist `eventId`/business state and use the new delivery tag if the message is redelivered.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- **`basicAck(tag, multiple)`** xác nhận delivery; với `multiple=true`, nó ACK tất cả delivery chưa ACK có tag ≤ tag chỉ định **trên cùng channel**.
-- **`basicNack(tag, multiple, requeue)`** từ chối một hoặc nhiều delivery. **`basicReject(tag, requeue)`** từ chối đúng một delivery. `requeue=false` có thể dead-letter khi queue có DLX hợp lệ; `requeue=true` có thể giao lại.
-- **`deliveryTag` thuộc về channel của lần giao, không phải định danh message nghiệp vụ.** ACK đúng tag, đúng channel, đúng một lần; với xử lý song song, ưu tiên `multiple=false`.
-- **Spring `AUTO` khác `NONE`; `MANUAL` đòi hỏi ứng dụng quản lý ACK/NACK.** Tránh ACK trước commit, ACK hai lần và vô tình để Unacked tồn đọng.
-- **Giao nhận đáng tin cậy cần nhiều hơn ba lệnh:** exchange/queue/binding đúng, publisher confirms/returns, retry có giới hạn, DLQ, idempotency, transaction/outbox và quan sát Ready/Unacked cùng trạng thái nghiệp vụ.
+- **`basicAck(tag, multiple)`** confirms deliveries; with `multiple=true`, it ACKs every unacked delivery with tag ≤ the given tag **on the same channel**.
+- **`basicNack(tag, multiple, requeue)`** rejects one or more deliveries. **`basicReject(tag, requeue)`** rejects strictly one delivery. `requeue=false` can dead-letter when a valid DLX exists; `requeue=true` can redeliver.
+- **`deliveryTag` belongs to the delivery's channel, not the business message identity.** ACK the right tag, on the right channel, exactly once; for parallel work, prefer `multiple=false`.
+- **Spring `AUTO` differs from `NONE`; `MANUAL` requires the application to manage ACK/NACK.** Avoid ACKing before commit, double ACKing, and leaving Unacked deliveries stranded.
+- **Reliable delivery requires more than these three commands:** proper exchange/queue/binding topology, publisher confirms/returns, bounded retries, DLQ, idempotency, transaction/outbox patterns, and monitoring Ready/Unacked alongside business state.

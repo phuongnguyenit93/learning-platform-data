@@ -1,107 +1,107 @@
-# Kiểm thử trong cluster tạm thời và dọn tài nguyên sau khi chạy
+# Testing in Ephemeral Clusters and Cleaning Up Resources After Runs
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Kiểm thử tự động** của **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn kiểm tra một ứng dụng Spring bằng Kubernetes thật nhưng có vòng đời ngắn: tạo cluster, triển khai fixture, chạy kiểm thử, lưu bằng chứng và xóa tài nguyên của lượt chạy.
+In the **Automated Testing** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson explains how to test a Spring application against real yet short-lived Kubernetes: create a cluster, deploy fixtures, run tests, save evidence, and delete the run's resources.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn giữa namespace riêng và cluster riêng theo mức cô lập cần thiết.
-- Kiểm tra DiscoveryClient bằng ServiceAccount và RBAC của chính ứng dụng.
-- Xác minh ConfigMap được nạp vào Spring, Secret được cấp cho container và Pod có readiness hợp lệ.
-- Phân biệt kiểm thử cập nhật cấu hình bằng restart với kiểm thử refresh qua Configuration Watcher.
-- Dọn tài nguyên khi thành công, thất bại hoặc nhận tín hiệu hủy mà vẫn giữ mã lỗi có ý nghĩa.
-- Nhận diện phần cần kiểm tra thêm trên nền tảng triển khai thật.
+- Choose between a dedicated namespace and a dedicated cluster based on the needed isolation level.
+- Test DiscoveryClient with the application's own ServiceAccount and RBAC.
+- Verify ConfigMaps load into Spring, Secrets reach the container, and Pods report valid readiness.
+- Distinguish testing config updates via restart from testing refresh via Configuration Watcher.
+- Clean up resources on success, failure, or cancellation signals while preserving meaningful exit codes.
+- Identify areas requiring additional verification on the real deployment platform.
 
-Luồng chính sử dụng **kind**, một namespace dành riêng cho lượt chạy, một ứng dụng `sck-probe` và các Job kiểm thử chạy bên trong cluster. kind chạy các node Kubernetes bằng container, phù hợp với một bài kiểm thử tích hợp trên runner có Docker. [Tài liệu kind](https://kind.sigs.k8s.io/docs/user/quick-start/)
+The main flow uses **kind**, an isolated namespace per run, an `sck-probe` application, and test Jobs executing inside the cluster. kind runs Kubernetes nodes in containers, making it well suited for integration tests on Docker-equipped runners. [kind documentation](https://kind.sigs.k8s.io/docs/user/quick-start/)
 
-## 2. Cluster tạm thời giải quyết vấn đề gì?
+## 2. What Does an Ephemeral Cluster Solve?
 
-Một kiểm thử chỉ mock Kubernetes API có thể xác minh logic xử lý phản hồi nhưng không chứng minh được ServiceAccount đã gắn đúng, RoleBinding trỏ đúng namespace, Service chọn đúng Pod hay image thực sự khởi động được.
+A test that only mocks the Kubernetes API can verify response-handling logic, but cannot prove the ServiceAccount is attached properly, the RoleBinding targets the right namespace, the Service selects the right Pods, or the image actually starts.
 
-Ngược lại, chỉ gọi thành công `http://sck-probe:8080` mới chứng minh đường DNS và Service hoạt động. Nó chưa chứng minh Spring Cloud Kubernetes DiscoveryClient có quyền đọc tài nguyên hay trả về instance đúng.
+Conversely, merely succeeding at calling `http://sck-probe:8080` proves only that DNS and the Service route work. It does not prove Spring Cloud Kubernetes DiscoveryClient has permission to read resources or returns the right instances.
 
-Bài thực hành cần hai nhóm khẳng định độc lập:
+This lab requires two independent groups of assertions:
 
-| Nhóm | Bằng chứng cần có |
+| Group | Required Evidence |
 | --- | --- |
-| Kubernetes runtime | Deployment sẵn sàng, Service tới được ứng dụng, probe trả thành công |
-| Tích hợp Spring | Bean đọc giá trị ConfigMap; mã ứng dụng gọi DiscoveryClient và trả đúng địa chỉ Pod |
+| Kubernetes runtime | Deployment is ready, Service reaches the app, probes succeed |
+| Spring integration | Bean reads ConfigMap values; application code calls DiscoveryClient and returns exact Pod addresses |
 
-### 2.1. Chọn ranh giới cô lập
+### 2.1. Choosing the Isolation Boundary
 
-| Phương án | Phù hợp | Trách nhiệm dọn dẹp |
+| Option | Best Fit | Cleanup Responsibility |
 | --- | --- | --- |
-| Một namespace mới trên cluster dùng chung | Kiểm thử chỉ tạo tài nguyên trong namespace | Xóa namespace; theo dõi tài nguyên ngoài namespace nếu có |
-| Một cluster kind mới cho mỗi lượt chạy | Kiểm thử RBAC, discovery, cấu hình; cần chạy song song độc lập | Xóa cluster đúng tên, kubeconfig tạm và tiến trình phụ |
-| Cluster tạm trên nền tảng đám mây | Cần xác minh ingress, cloud load balancer, CSI hoặc tích hợp cloud thật | Xóa cả cluster và các tài nguyên cloud phát sinh |
+| New namespace on a shared cluster | Tests creating only namespaced resources | Delete namespace; track cluster-scoped resources if any |
+| Fresh kind cluster per run | Testing RBAC, discovery, configuration; independent parallel runs | Delete exact cluster name, temp kubeconfig, and sidecar processes |
+| Ephemeral cluster on a cloud platform | Verifying ingress, cloud load balancers, CSI, or real cloud integrations | Delete both cluster and provisioned cloud resources |
 
-Namespace chỉ bao phủ tài nguyên có namespace. ClusterRole, ClusterRoleBinding, CRD và PersistentVolume có phạm vi cluster; việc xóa namespace không phải bằng chứng các đối tượng đó đã được dọn. [Phạm vi namespace của Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)
+Namespaces cover only namespaced resources. ClusterRoles, ClusterRoleBindings, CRDs, and PersistentVolumes are cluster-scoped; deleting a namespace does not prove those objects were cleaned up. [Kubernetes Namespace Scope](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)
 
-Ví dụ dưới đây không tạo CRD, ClusterRole hay volume lưu trữ. Việc dùng cluster riêng giúp giới hạn ảnh hưởng của một lỗi cấu hình RBAC hoặc một lần chạy bị gián đoạn.
+The example below creates no CRDs, ClusterRoles, or storage volumes. Using a dedicated cluster limits the blast radius of an RBAC misconfiguration or an aborted run.
 
-### 2.2. Vòng đời cần quản lý
+### 2.2. Lifecycle to Manage
 
 ```mermaid
 flowchart TD
-    A[Tạo định danh và kubeconfig riêng] --> B[Đăng ký cleanup]
-    B --> C[Tạo cluster kind]
-    C --> D[Tạo namespace và triển khai ứng dụng]
-    D --> E[Chờ rollout và readiness]
-    E --> F[Chạy Job kiểm thử v1]
-    F --> G[Cập nhật ConfigMap]
-    G --> H[Kiểm tra trước và sau restart]
-    H --> I[Thu thập bằng chứng]
-    C -. lỗi hoặc hủy .-> I
-    D -. lỗi hoặc hủy .-> I
-    E -. lỗi hoặc hủy .-> I
-    F -. lỗi hoặc hủy .-> I
-    G -. lỗi hoặc hủy .-> I
-    I --> J[Xóa namespace rồi xóa cluster]
-    J --> K[Xác minh cluster đã mất và trả mã thoát]
+    A[Create run ID and isolated kubeconfig] --> B[Register cleanup]
+    B --> C[Create kind cluster]
+    C --> D[Create namespace and deploy app]
+    D --> E[Wait for rollout and readiness]
+    E --> F[Run test Job v1]
+    F --> G[Patch ConfigMap]
+    G --> H[Check before and after restart]
+    H --> I[Collect evidence]
+    C -. error or cancel .-> I
+    D -. error or cancel .-> I
+    E -. error or cancel .-> I
+    F -. error or cancel .-> I
+    G -. error or cancel .-> I
+    I --> J[Delete namespace then delete cluster]
+    J --> K[Verify cluster gone and return exit code]
 ```
 
-Cleanup phải được đăng ký **trước lệnh tạo cluster**. Tạo cluster có thể thất bại sau khi đã tạo một phần container node.
+Cleanup must be registered **before the cluster creation command**. Cluster creation can fail after creating part of the node containers.
 
-## 3. Chuẩn bị fixture Spring
+## 3. Preparing the Spring Fixture
 
-### 3.1. Điều kiện thực hành
+### 3.1. Practice Prerequisites
 
-Các tệp `ci/app-it.yaml`, `ci/smoke-job.yaml` và `ci/cluster-it.sh` xuất hiện dưới đây là những tệp bạn tạo trong dự án thực hành. Toàn bộ nội dung cần cho chúng được trình bày trong bài.
+The files `ci/app-it.yaml`, `ci/smoke-job.yaml`, and `ci/cluster-it.sh` below are files you create in the lab project. All required contents are provided in this lesson.
 
-Môi trường chạy script:
+Script execution environment:
 
-- Linux runner hoặc WSL có Bash; script không dùng cú pháp PowerShell.
-- Docker daemon dành cho kiểm thử, kind, kubectl, GNU `timeout`, `envsubst`, `mktemp`, `od`, `tr` và `grep`.
-- Quyền tạo và xóa cluster kind trên daemon đó.
-- Image ứng dụng đã build và một image chứa `/bin/sh` cùng `curl`, đều có sẵn trong Docker local.
-- Phiên bản Spring Boot, Spring Cloud BOM, Spring Cloud Kubernetes, kind và Kubernetes node image đã được khóa trong cấu hình CI.
+- Linux runner or WSL with Bash; the script does not use PowerShell syntax.
+- Dedicated Docker daemon for testing, `kind`, `kubectl`, GNU `timeout`, `envsubst`, `mktemp`, `od`, `tr`, and `grep`.
+- Permission to create and delete kind clusters on that daemon.
+- A built application image and an image containing `/bin/sh` and `curl`, both available in local Docker.
+- Spring Boot, Spring Cloud BOM, Spring Cloud Kubernetes, `kind`, and Kubernetes node image versions pinned in CI config.
 
-Dùng bản phát hành tương thích với dự án; không thay đồng thời tất cả dependency thành bản mới nhất. Các thuộc tính và quyền dưới đây cần được đối chiếu với tài liệu của **phiên bản đã khóa**, đặc biệt khi chuyển giữa cách đọc Endpoints và EndpointSlice.
+Use releases compatible with your project; do not upgrade all dependencies to latest simultaneously. Properties and permissions below should be cross-checked against docs for your **pinned version**, especially when switching between Endpoints and EndpointSlice reading.
 
-Ba biến bắt buộc của script:
+Three required script variables:
 
-| Biến | Nội dung |
+| Variable | Content |
 | --- | --- |
-| `APP_IMAGE` | Tên có tag riêng của image fixture đã build, ví dụ `sck-probe:it-a1b2c3` |
-| `CURL_IMAGE` | Tên có tag của image kiểm thử đã có local, chứa shell và curl |
-| `KIND_NODE_IMAGE` | Node image được phát hành cho phiên bản kind đã chọn; nên khóa cả digest |
+| `APP_IMAGE` | Dedicated tag of the built fixture image, e.g., `sck-probe:it-a1b2c3` |
+| `CURL_IMAGE` | Tag of a locally available test image with shell and curl |
+| `KIND_NODE_IMAGE` | Node image released for the chosen kind version; preferably pinned with digest |
 
-Với hai image được `kind load docker-image`, sử dụng tag local trỏ tới nội dung đã xác minh trong bước chuẩn bị image. Ghi lại image ID để truy vết; một tag dù có số phiên bản vẫn có thể bị thay đổi ở registry.
+For the two images loaded via `kind load docker-image`, use local tags pointing to content verified during image preparation. Record image IDs for traceability; even a versioned tag in a registry can be overwritten.
 
-Script sử dụng `imagePullPolicy: Never` cho fixture và test runner: image phải được nạp vào node trước khi triển khai. Cách này cũng giúp phát hiện ngay lỗi nạp image. [Nạp image vào kind](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster)
+The script uses `imagePullPolicy: Never` for both fixture and test runner: images must be loaded onto nodes before deployment. This also catches image-loading errors immediately. [Loading an Image Into kind](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster)
 
-### 3.2. Dependency và ứng dụng tối thiểu
+### 3.2. Dependencies and Minimal Application
 
-Ứng dụng cần các thành phần sau, với version do bộ dependency đã khóa quản lý:
+The app needs the following components with versions managed by your pinned dependency set:
 
-- Spring Boot web starter và Actuator.
-- `org.springframework.cloud:spring-cloud-starter-kubernetes-fabric8` cho DiscoveryClient.
-- `org.springframework.cloud:spring-cloud-starter-kubernetes-fabric8-config` cho ConfigMap PropertySource.
+- Spring Boot web starter and Actuator.
+- `org.springframework.cloud:spring-cloud-starter-kubernetes-fabric8` for DiscoveryClient.
+- `org.springframework.cloud:spring-cloud-starter-kubernetes-fabric8-config` for ConfigMap PropertySource.
 
-Không thêm đồng thời Fabric8 và Kubernetes Java Client cho cùng fixture. Bài này chọn Fabric8 và gọi trực tiếp `DiscoveryClient` từ ứng dụng; không dùng HTTP Discovery Server.
+Do not add both Fabric8 and the Kubernetes Java Client to the same fixture. This lesson selects Fabric8 and calls `DiscoveryClient` directly from the application without HTTP Discovery Server.
 
-Đặt lớp sau trong `src/main/java/example/clusterit/LabApplication.java`:
+Place the following class in `src/main/java/example/clusterit/LabApplication.java`:
 
 ```java
 package example.clusterit;
@@ -176,15 +176,15 @@ public class LabApplication {
 }
 ```
 
-Endpoint discovery thực sự gọi `getInstances("sck-probe")`. Bài kiểm thử sẽ so sánh kết quả với IP của Pod do Kubernetes cấp và cổng `8080`. Không khai báo instance tĩnh hay dùng mock DiscoveryClient trong profile này. Các starter và API discovery được mô tả tại [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+The discovery endpoint genuinely calls `getInstances("sck-probe")`. Tests compare the output against the Kubernetes-assigned Pod IP and port `8080`. Do not declare static instances or mock `DiscoveryClient` in this profile. Discovery starters and APIs are documented in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Các endpoint `/it/*` chỉ phục vụ fixture trong môi trường kiểm thử riêng. Nếu dự án đã có Spring Security, cấu hình quyền truy cập cho test runner và probe phù hợp; ví dụ đang giả định fixture không có lớp xác thực HTTP.
+The `/it/*` endpoints serve only fixtures in an isolated test environment. If the project includes Spring Security, configure access permissions for the test runner and probes accordingly; the example assumes no HTTP authentication layer on the fixture.
 
-Endpoint `/it/secret-ready` chỉ xác minh ứng dụng nhận một giá trị không rỗng. Nó không chứng minh token dùng được với hệ thống bên ngoài. Nếu yêu cầu nghiệp vụ là xác thực tới dịch vụ khác, bổ sung lời gọi tới một stub hoặc dịch vụ kiểm thử có khả năng kiểm tra credential.
+The `/it/secret-ready` endpoint only verifies the application received a non-empty value. It does not prove the token works against an external system. If business requirements involve authenticating to another service, add a call to a stub or test service capable of validating credentials.
 
-### 3.3. Profile cấu hình
+### 3.3. Configuration Profile
 
-Đặt nội dung sau vào `src/main/resources/application-cluster-it.properties`:
+Place the following in `src/main/resources/application-cluster-it.properties`:
 
 ```properties
 spring.application.name=sck-probe
@@ -206,15 +206,15 @@ management.endpoints.web.exposure.include=health
 management.endpoint.health.probes.enabled=true
 ```
 
-`spring.config.import=kubernetes:` bật đường Config Data; không thêm legacy bootstrap song song. Tên ứng dụng và tên ConfigMap được ghi rõ để tránh fixture vô tình đọc một ConfigMap khác. [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html), [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html)
+`spring.config.import=kubernetes:` enables the Config Data path; do not enable legacy bootstrap alongside it. Application name and ConfigMap name are set explicitly to avoid accidentally reading another ConfigMap. [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html), [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html)
 
-Ứng dụng đọc ConfigMap qua Kubernetes API nhưng nhận Secret qua `secretKeyRef` thành biến môi trường `LAB_TOKEN`. Vì vậy, việc tắt Secrets PropertySource không ngăn kubelet cấp giá trị Secret cho container. Nó giúp fixture không cần quyền liệt kê Secret bằng API. [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html)
+The application reads ConfigMaps through the Kubernetes API while receiving its Secret via `secretKeyRef` into environment variable `LAB_TOKEN`. Disabling Secrets PropertySource does not prevent kubelet from injecting the Secret value into the container. It spares the fixture from needing API permissions to list Secrets. [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html)
 
-Luồng chính không triển khai Configuration Watcher. Thuộc tính reload cũ được tắt rõ ràng; tính năng PropertySource Reload trong ứng dụng đã bị đánh dấu deprecated, và tài liệu Spring hướng tới Configuration Watcher khi cần cơ chế tương ứng. [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/propertysource-reload.html)
+The main flow does not deploy Configuration Watcher. Legacy reload is explicitly disabled; in-app PropertySource Reload has been marked deprecated, and Spring docs point to Configuration Watcher when dynamic reload is needed. [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/propertysource-reload.html)
 
-## 4. Manifest ứng dụng và RBAC
+## 4. Application Manifest and RBAC
 
-Lưu mẫu sau thành `ci/app-it.yaml`. Script chỉ thay hai placeholder `APP_IMAGE` và `NS` bằng `envsubst`.
+Save the following as `ci/app-it.yaml`. The script substitutes only `APP_IMAGE` and `NS` via `envsubst`.
 
 ```yaml
 apiVersion: v1
@@ -346,22 +346,22 @@ spec:
       targetPort: http
 ```
 
-Các tài nguyên không ghi `metadata.namespace` được script áp dụng bằng `-n "$NS"`. RoleBinding vẫn ghi namespace của ServiceAccount trong `subjects`.
+Resources omitting `metadata.namespace` are applied by the script with `-n "$NS"`. The RoleBinding still names the ServiceAccount's namespace in `subjects`.
 
-Những lựa chọn cần hiểu:
+Choices to understand:
 
-- Role chỉ cấp quyền đọc trong namespace kiểm thử. Ứng dụng không có quyền sửa Deployment hay liệt kê Secret.
-- Quyền EndpointSlice thuộc API group `discovery.k8s.io`, khớp với việc bật `use-endpoint-slices`. Nếu phiên bản đang dùng cần Endpoints thay cho EndpointSlice, phải đổi cả cấu hình lẫn RBAC theo cùng một lựa chọn.
-- Namespace được lấy qua Downward API rồi truyền tới Spring Cloud Kubernetes, không dựa vào namespace trên máy phát triển.
-- `Recreate` và một replica giúp fixture có đúng một instance khi so sánh kết quả discovery. Đây là lựa chọn phục vụ bài kiểm thử; chiến lược rollout cho ứng dụng thật cần được thiết kế riêng.
+- The Role grants read permissions strictly inside the test namespace. The app cannot modify Deployments or list Secrets.
+- EndpointSlice permission belongs to API group `discovery.k8s.io`, matching `use-endpoint-slices`. If your version needs Endpoints instead of EndpointSlice, switch both configuration and RBAC consistently.
+- The namespace comes from the Downward API and is passed to Spring Cloud Kubernetes rather than relying on a developer machine's namespace.
+- `Recreate` with a single replica ensures the fixture has one exact instance when comparing discovery outputs. This choice serves the test; rollout strategies for real apps must be designed separately.
 
-Các quyền đọc của client và cách tìm namespace được trình bày trong [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) và [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
+Client read permissions and namespace resolution are covered in [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html) and [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
 
-Startup probe cho phép JVM có thời gian khởi động trước khi liveness bắt đầu đánh giá. Readiness là điều kiện để Pod được đưa vào tập endpoint sẵn sàng; trạng thái Pod `Running` chưa đủ. Dùng endpoint Actuator trên cùng cổng ứng dụng giúp bài kiểm thử quan sát đúng HTTP server đang phục vụ. [Kubernetes probes trong Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes), [Cơ chế probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+The startup probe gives the JVM time to boot before liveness starts evaluating. Readiness gates inclusion of the Pod in serving endpoints; Pod `Running` phase alone is insufficient. Exposing Actuator endpoints on the same application port lets the test observe the exact HTTP server serving traffic. [Kubernetes probes in Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes), [Kubernetes probe mechanics](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 
-## 5. Job kiểm thử từ bên trong cluster
+## 5. Test Job Inside the Cluster
 
-Lưu thành `ci/smoke-job.yaml`:
+Save as `ci/smoke-job.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -433,25 +433,25 @@ spec:
               assert_value /it/pod "$EXPECTED_POD"
 ```
 
-Job này không cần gọi Kubernetes API nên không mount ServiceAccount token. Việc kiểm tra discovery diễn ra bên trong ứng dụng, bằng danh tính `sck-probe`; test runner chỉ gọi HTTP.
+This Job does not call the Kubernetes API, so it does not mount a ServiceAccount token. Discovery runs inside the application under the `sck-probe` identity; the test runner only makes HTTP calls.
 
-Các giới hạn có mục đích khác nhau:
+The limits serve distinct purposes:
 
-| Trường hoặc cơ chế | Mục đích |
+| Field or Mechanism | Purpose |
 | --- | --- |
-| `curl --max-time` | Chặn một yêu cầu HTTP treo |
-| Vòng lặp tối đa 8 lần | Cho phép chờ trạng thái hội tụ trong một khoảng hữu hạn |
-| `activeDeadlineSeconds` | Giới hạn thời gian Job hoạt động, bao gồm tình huống không chạy xong |
-| `backoffLimit: 0` | Không tạo một chuỗi Pod thử lại để che lỗi của lượt kiểm thử |
-| `ttlSecondsAfterFinished` | Dọn Job đã kết thúc sau một khoảng lưu bằng chứng |
+| `curl --max-time` | Prevents a single HTTP request from hanging |
+| Loop capped at 8 iterations | Allows bounded waiting for convergence |
+| `activeDeadlineSeconds` | Bounds total Job runtime, including stalled states |
+| `backoffLimit: 0` | Prevents spawning retry Pods that mask test failures |
+| `ttlSecondsAfterFinished` | Cleans up finished Jobs after an evidence-retention window |
 
-Kubernetes quản lý giới hạn chạy và trạng thái Job theo [tài liệu Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/). TTL chỉ bắt đầu khi Job có trạng thái kết thúc `Complete` hoặc `Failed`; nó không dọn một Job đang treo, Deployment, Service, namespace hay cluster. [TTL cho Job đã hoàn thành](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/)
+Kubernetes manages Job runtime limits and states per [Jobs documentation](https://kubernetes.io/docs/concepts/workloads/controllers/job/). TTL begins only once the Job reaches a terminal `Complete` or `Failed` state; it does not clean up hanging Jobs, Deployments, Services, namespaces, or clusters. [TTL for Finished Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/)
 
-Một HTTP `500` không bị coi là thành công vì có `curl --fail`. Việc so sánh chính xác body cũng ngăn một trang lỗi HTTP `200` bị hiểu nhầm là kết quả đúng. Các phép thử không ghi giá trị Secret vào log.
+An HTTP `500` does not count as success thanks to `curl --fail`. Exact body comparison also prevents an HTTP `200` error page from passing as valid output. None of the checks print Secret values to logs.
 
-## 6. Script điều phối vòng đời
+## 6. Lifecycle Orchestration Script
 
-Lưu thành `ci/cluster-it.sh`. Chạy từ thư mục gốc của dự án thực hành, nơi có hai manifest vừa tạo.
+Save as `ci/cluster-it.sh`. Run from the lab project root containing the two manifests created above.
 
 ```bash
 #!/usr/bin/env bash
@@ -748,25 +748,25 @@ printf 'before_uid=%s\nafter_uid=%s\n' \
 echo "All cluster integration assertions passed"
 ```
 
-### 6.1. Cách chạy
+### 6.1. How to Run
 
-Sau khi đã chuẩn bị hai image local và chọn node image tương thích với phiên bản kind:
+After preparing the two local images and selecting a node image compatible with your kind version:
 
 ```bash
 export APP_IMAGE='sck-probe:it-a1b2c3'
 
-# Thay bằng tag local của image curl đã được kiểm tra nội dung.
+# Replace with the local tag of your verified curl image.
 export CURL_IMAGE='curl-it:approved'
 
-# Điền giá trị node image thực tế đã khóa trong CI.
+# Supply the actual node image pinned in CI.
 export KIND_NODE_IMAGE="$PINNED_KIND_NODE_IMAGE"
 
 bash ci/cluster-it.sh
 ```
 
-`PINNED_KIND_NODE_IMAGE` là giá trị bạn cung cấp từ cấu hình CI, không phải một biến có sẵn của kind. Không chạy nguyên ví dụ nếu chưa gán giá trị này.
+`PINNED_KIND_NODE_IMAGE` is a value you supply from CI config, not a built-in kind variable. Do not run the example verbatim without assigning it.
 
-Cấu trúc artifact được tạo riêng cho mỗi lượt chạy:
+Artifact layout created per run:
 
 ```text
 it-artifacts/run.<random>/
@@ -786,228 +786,228 @@ it-artifacts/run.<random>/
   result.txt
 ```
 
-Một số tệp có thể không xuất hiện nếu lỗi xảy ra trước bước tương ứng. Tệp `result.txt` ghi riêng kết quả kiểm thử và cleanup.
+Some files may not appear if a failure occurs before the corresponding step. `result.txt` records test and cleanup outcomes separately.
 
-### 6.2. Vì sao script giữ an toàn cho các lượt chạy khác?
+### 6.2. Why Does the Script Keep Other Runs Safe?
 
-Mỗi lượt chạy có tên cluster, namespace, kubeconfig và thư mục artifact riêng. Script từ chối nhận một cluster trùng tên, rồi mới ghi nhận quyền sở hữu trước khi gọi `kind create`. Tên có thời gian và hậu tố ngẫu nhiên giúp các job chạy song song không dùng chung tài nguyên.
+Each run gets its own cluster name, namespace, kubeconfig, and artifact directory. The script refuses to adopt an existing cluster with the same name and claims ownership before calling `kind create`. Timestamped names with random suffixes prevent parallel jobs from sharing resources.
 
-`--kubeconfig` và `--context` được truyền rõ vào kubectl. kind cũng nhận kubeconfig riêng; script không chuyển current context trong kubeconfig cá nhân. [Cách kind sử dụng kubeconfig](https://kind.sigs.k8s.io/docs/user/quick-start/#interacting-with-your-cluster)
+`--kubeconfig` and `--context` are passed explicitly to `kubectl`. `kind` also receives its own kubeconfig; the script never switches the current context in a personal kubeconfig. [How kind uses kubeconfig](https://kind.sigs.k8s.io/docs/user/quick-start/#interacting-with-your-cluster)
 
-Trước khi yêu cầu xóa namespace, cleanup so sánh cả UID và label của lượt chạy. Nếu không xác minh được namespace, nó bỏ qua lệnh xóa namespace và chuyển sang dọn cluster riêng đã ghi nhận sở hữu. Cơ chế này không nên được sao chép nguyên trạng sang cluster dùng chung: trong môi trường đó không có bước xóa toàn cluster để thay thế.
+Before requesting namespace deletion, cleanup checks both the UID and the run's label. If ownership cannot be confirmed, it skips namespace deletion and moves on to deleting the dedicated cluster it claimed. That fallback must not be copied as-is to a shared cluster, where no whole-cluster delete exists as a backstop.
 
-Script không gọi `docker system prune`, không xóa theo prefix chung và không xóa tài nguyên trên một context mặc định.
+The script never calls `docker system prune`, never deletes by shared prefix, and never deletes resources on a default context.
 
-### 6.3. Vì sao phải chờ trạng thái thay vì ngủ cố định?
+### 6.3. Why Wait for States Instead of Fixed Sleeps?
 
-`rollout status` và `kubectl wait` quan sát điều kiện thực tế với thời hạn. Khoảng `sleep 2` trong vòng lặp Job chỉ là chu kỳ thăm dò; thành công vẫn được quyết định bởi điều kiện `Complete=True`.
+`rollout status` and `kubectl wait` observe real conditions with deadlines. The `sleep 2` inside the Job loop is merely a polling interval; success is still determined by `Complete=True`.
 
-Script kiểm tra thêm `Failed=True` để trả lỗi sớm. Nếu chỉ chờ điều kiện Complete, một Job đã thất bại vẫn có thể làm runner chờ tới hết timeout. [kubectl wait](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/)
+The script also checks `Failed=True` to fail fast. If you wait only for `Complete`, a failed Job can keep the runner waiting until timeout. [kubectl wait](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/)
 
-Không tăng số lần chạy lại toàn suite để che một lỗi ổn định. Chỉ chờ trạng thái có tính bất đồng bộ, với ngân sách thời gian đã xác định. Lỗi authorization, sai expected value hoặc thiếu image phải xuất hiện thành lỗi kiểm thử có thể điều tra.
+Never increase full-suite retries to mask a deterministic failure. Only wait for asynchronous state transitions within a defined time budget. Authorization errors, wrong expected values, or missing images must surface as investigable test failures.
 
-## 7. Đọc kết quả cập nhật cấu hình đúng cách
+## 7. Reading Configuration Update Results Correctly
 
-Luồng chính thực hiện ba lần kiểm thử:
+The main flow performs three checks:
 
-| Thời điểm | Giá trị ConfigMap trên API | Giá trị bean phải trả | Bằng chứng Pod |
+| Point in Time | ConfigMap Value in API | Value Bean Must Return | Pod Evidence |
 | --- | --- | --- | --- |
-| Sau triển khai lần đầu | `v1` | `v1` | Pod ban đầu Ready |
-| Sau patch, trước restart | `v2` | `v1` | UID vẫn là UID ban đầu |
-| Sau rollout restart | `v2` | `v2` | UID mới khác UID ban đầu |
+| After initial deploy | `v1` | `v1` | Initial Pod is Ready |
+| After patch, before restart | `v2` | `v1` | UID remains the original UID |
+| After rollout restart | `v2` | `v2` | New UID differs from original UID |
 
-Tại sao bước giữa vẫn mong đợi `v1`? Fixture đã nạp cấu hình lúc khởi động và giữ giá trị trong bean. Không có watcher hoặc thao tác refresh nào được triển khai. Kiểm thử sẽ phát hiện nếu môi trường vô tình bật một cơ chế cập nhật khác với thiết kế.
+Why does the middle step still expect `v1`? The fixture loaded configuration at startup and holds the value inside the bean. No watcher or refresh action was deployed. The test will catch if the environment accidentally enables an update mechanism outside the design.
 
-Ở bước cuối, việc Deployment rollout thành công chưa đủ: Job phải đọc được `v2` từ ứng dụng. Ngược lại, chỉ thấy `v2` cũng chưa chứng minh được restart; so sánh UID bổ sung bằng chứng rằng một Pod mới đã chạy.
+At the final step, a successful Deployment rollout is not enough: the Job must read `v2` from the app. Conversely, seeing `v2` alone does not prove restart; comparing UIDs adds proof that a new Pod ran.
 
-### 7.1. Những đường đưa cấu hình vào ứng dụng không có cùng hành vi
+### 7.1. Different Configuration Delivery Paths Do Not Behave Identically
 
-| Đường cấu hình | Khi đối tượng Kubernetes thay đổi | Điều cần kiểm thử |
+| Configuration Path | When Kubernetes Object Changes | What to Test |
 | --- | --- | --- |
-| `env` từ ConfigMap hoặc Secret | Môi trường của container đang chạy giữ giá trị đã nhận | Tạo lại Pod và xác minh hành vi ứng dụng |
-| Volume ConfigMap thông thường | Nội dung file có thể được cập nhật sau một khoảng trễ | Chờ file cập nhật rồi kiểm tra ứng dụng có đọc lại hay không |
-| ConfigMap PropertySource nạp lúc startup | Bean hiện tại không tự đổi chỉ vì API đã đổi | Xác minh restart hoặc cơ chế refresh đã chọn |
-| Configuration Watcher và bean có thể refresh | Có thêm chuỗi phát hiện, thông báo và nạp lại cấu hình | Kiểm thử toàn chuỗi và trạng thái cuối của từng instance |
+| `env` from ConfigMap or Secret | Running container environment keeps initial value | Recreate Pod and verify application behavior |
+| Regular ConfigMap volume | File content may update after propagation delay | Wait for file update, then check if app re-reads it |
+| ConfigMap PropertySource loaded at startup | Existing bean does not update just because API changed | Verify restart or chosen refresh mechanism |
+| Configuration Watcher and refreshable beans | Adds detection, notification, and reload chain | Test entire chain and final state of every instance |
 
-Kubernetes không tự cập nhật biến môi trường của container đang chạy khi ConfigMap đổi. Mount bằng `subPath` cũng không nhận cập nhật ConfigMap như một volume thông thường. [Cập nhật ConfigMap trong Pod](https://kubernetes.io/docs/concepts/configuration/configmap/)
+Kubernetes does not automatically update environment variables of running containers when a ConfigMap changes. Mounting with `subPath` also does not receive ConfigMap updates like a regular volume mount. [Updating ConfigMaps in Pods](https://kubernetes.io/docs/concepts/configuration/configmap/)
 
-Đừng thêm `LAB_REVISION=v1` vào Deployment rồi mong ConfigMap đổi được giá trị này: biến môi trường có độ ưu tiên cao hơn cấu hình được import. Kiểm thử có thể thất bại đúng vì source cấu hình bị ghi đè, dù quyền Kubernetes đều hợp lệ.
+Do not add `LAB_REVISION=v1` to the Deployment expecting a ConfigMap to override it: environment variables outrank imported configuration. Tests can fail precisely because the config source is shadowed even when Kubernetes permissions are fine.
 
-### 7.2. Nếu ứng dụng thực sự cần Configuration Watcher
+### 7.2. If the Application Genuinely Needs Configuration Watcher
 
-Hãy mở rộng fixture thành **một kịch bản khác** với kỳ vọng khác, thay vì thay assertion của luồng restart một cách âm thầm.
+Extend the fixture into **a separate scenario** with different expectations rather than silently altering the restart flow's assertions.
 
-Chuỗi cần xác minh:
+Chain to verify:
 
-1. Deploy Configuration Watcher với phiên bản tương thích, namespace theo dõi được chỉ định và ServiceAccount riêng.
-2. Cho watcher quyền quan sát những tài nguyên cần thiết của kịch bản; ứng dụng giữ quyền đọc cấu hình của chính nó.
-3. Gắn label `spring.cloud.kubernetes.config: "true"` cho ConfigMap `sck-probe`.
-4. Cho phép watcher gọi `/actuator/refresh` bằng cơ chế truy cập đã cấu hình.
-5. Đưa phần cấu hình cần thay đổi vào bean hỗ trợ refresh, chẳng hạn bean có `@RefreshScope`.
-6. Patch ConfigMap, chờ giá trị mới xuất hiện trong ứng dụng và xác minh UID Pod không đổi.
+1. Deploy Configuration Watcher at a compatible version, with target watch namespace and its own ServiceAccount.
+2. Grant watcher permissions to observe the scenario's required resources; the app keeps its own config-read permissions.
+3. Add label `spring.cloud.kubernetes.config: "true"` to ConfigMap `sck-probe`.
+4. Permit watcher to call `/actuator/refresh` via the configured access mechanism.
+5. Put the mutable configuration into a refresh-capable bean, such as one annotated with `@RefreshScope`.
+6. Patch the ConfigMap, wait for the new value to appear in the app, and verify the Pod UID stays unchanged.
 
-Trong chế độ HTTP, watcher tìm các instance rồi gửi yêu cầu refresh. Với tên ConfigMap trùng tên ứng dụng, việc chọn đích của fixture khá trực tiếp. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
+In HTTP mode, watcher discovers instances and sends refresh requests. When ConfigMap name matches application name, target selection in the fixture is straightforward. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
 
-Đối với chính `ProbeController` ở ví dụ, nếu muốn thử refresh, cần bổ sung `@RefreshScope` và import tương ứng, rồi cho phép endpoint refresh trong profile kiểm thử. Không mở rộng exposure thành `*` chỉ để chạy một bài thử. Watcher, ứng dụng và test runner có thể cần các credential HTTP khác nhau theo cấu hình bảo vệ endpoint.
+For `ProbeController` in the example itself, to test refresh you must add `@RefreshScope` and matching imports, then expose the refresh endpoint in the test profile. Do not widen exposure to `*` just to run one test. Watcher, application, and test runner may need distinct HTTP credentials depending on endpoint security.
 
-Các assertion quan trọng của kịch bản watcher:
+Key assertions for the watcher scenario:
 
-| Assertion | Lỗi có thể phát hiện |
+| Assertion | Bug It Can Catch |
 | --- | --- |
-| Giá trị đổi từ `v1` sang `v2` trong thời hạn | Watcher không quan sát đúng ConfigMap hoặc không gọi được ứng dụng |
-| UID Pod giữ nguyên | Giá trị mới xuất hiện do restart ngoài ý muốn |
-| Mỗi replica đều trả `v2` | Một instance bị bỏ sót khi gửi refresh |
-| ConfigMap không thuộc tập theo dõi không đổi hành vi ứng dụng | Phạm vi hoặc selector theo dõi quá rộng |
+| Value flips from `v1` to `v2` within deadline | Watcher missed the ConfigMap or failed to call the app |
+| Pod UID stays unchanged | New value came from an unintended restart |
+| Every replica returns `v2` | One instance was missed during refresh delivery |
+| Unwatched ConfigMap does not change app behavior | Watch scope or selector is too broad |
 
-Nếu có nhiều replica, hãy lấy danh sách Pod sẵn sàng và kiểm tra từng Pod; gọi Service nhiều lần không bảo đảm chạm tới tất cả instance.
+When multiple replicas exist, list Ready Pods and check each Pod individually; calling the Service repeatedly does not guarantee hitting every instance.
 
-Đổi Secret được đưa vào biến môi trường vẫn cần xử lý vòng đời container phù hợp. Một lần refresh Spring không biến môi trường đã có thành giá trị Secret mới. Kiểm thử rotation phải đi theo đúng đường tiêu thụ Secret mà ứng dụng sử dụng.
+Changing a Secret injected via environment variables still requires handling container lifecycles properly. A Spring refresh will not mutate an existing process environment variable to a new Secret value. Rotation tests must follow the exact Secret consumption path the application uses.
 
-### 7.3. Nếu ứng dụng dùng Spring Cloud LoadBalancer
+### 7.3. If the Application Uses Spring Cloud LoadBalancer
 
-Luồng chính chưa tạo một HTTP client có `@LoadBalanced`. Discovery trả đúng instance và gọi Service thành công chưa đủ để kết luận một client dùng Spring Cloud LoadBalancer đã chạy đúng.
+The main flow does not build an `@LoadBalanced` HTTP client. Discovery returning the right instances and calling a Service successfully are not enough to conclude a Spring Cloud LoadBalancer client works properly.
 
-Nếu ứng dụng cần cân bằng tải phía client, bổ sung fixture có ít nhất hai instance đích trả định danh Pod, rồi thực sự gọi qua HTTP client đã tích hợp LoadBalancer. Spring Cloud LoadBalancer có thể lấy danh sách instance từ một `ServiceInstanceListSupplier` dựa trên DiscoveryClient. [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html)
+If the application needs client-side load balancing, extend the fixture with at least two backend instances returning their Pod identifiers, then make real calls through the LoadBalancer-integrated HTTP client. Spring Cloud LoadBalancer can obtain instances from a `ServiceInstanceListSupplier` backed by DiscoveryClient. [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html)
 
-Kiểm thử nên kiểm tra rằng phản hồi tới từ các instance hợp lệ, quan sát sự hội tụ khi một instance mất readiness và cấu hình timeout cho caller. Không đòi phân phối chính xác 50/50 cho một số rất ít request nếu đó không phải hợp đồng của thuật toán và cấu hình đang dùng.
+Tests should assert responses arrive from valid instances, observe convergence when one instance loses readiness, and configure caller timeouts. Do not demand an exact 50/50 split across a tiny number of requests unless that is a contract of the active algorithm and configuration.
 
-Nếu ứng dụng chỉ cần gọi một tên Service ổn định, Kubernetes DNS và Service có thể đã đáp ứng yêu cầu. Chỉ thêm DiscoveryClient, LoadBalancer hoặc Watcher khi bài toán triển khai có hành vi cần chúng, rồi kiểm thử chính hành vi đó.
+If the application only needs to call one stable Service name, Kubernetes DNS and Services may already suffice. Only add DiscoveryClient, LoadBalancer, or Watcher when deployment needs require those behaviors, and then test those exact behaviors.
 
-## 8. Cleanup là một phần của kết quả kiểm thử
+## 8. Cleanup Is Part of the Test Result
 
-### 8.1. Giữ mã lỗi gốc và ghi lỗi cleanup riêng
+### 8.1. Preserve Original Exit Codes and Record Cleanup Failures Separately
 
-Hàm `finish` nhận mã thoát ngay khi trap chạy. Nó lưu mã đó trước khi thu thập log hoặc xóa tài nguyên.
+The `finish` function captures the exit code as soon as the trap fires. It saves that code before collecting logs or deleting resources.
 
-| Kết quả kiểm thử | Kết quả dọn cluster | Mã cuối của script |
+| Test Outcome | Cluster Cleanup Outcome | Final Script Exit Code |
 | --- | --- | --- |
-| Thành công | Thành công | `0` |
-| Thất bại | Thành công | Mã lỗi kiểm thử |
-| Thành công | Thất bại | Khác `0` |
-| Thất bại | Thất bại | Giữ mã lỗi kiểm thử; ghi thêm lỗi cleanup |
+| Passed | Passed | `0` |
+| Failed | Passed | Test exit code |
+| Passed | Failed | Non-`0` |
+| Failed | Failed | Preserves test exit code; also logs cleanup error |
 
-Nhờ vậy, một lệnh xóa thành công không che lỗi assertion trước đó. Nếu kiểm thử thành công nhưng cluster còn sót, pipeline cũng không được báo một lượt chạy hoàn toàn thành công.
+That way, a successful delete command never masks an earlier assertion failure. If tests passed yet the cluster remained behind, the pipeline must also not report a completely green run.
 
-Các lệnh `|| true` trong ví dụ chỉ dùng cho thu thập bằng chứng ở nhánh có thể thiếu dữ liệu. Chúng không bọc lệnh chạy kiểm thử, tạo cluster hay kiểm tra cluster đã bị xóa.
+The `|| true` guards in the example apply only to collecting diagnostics where data might be missing. They never wrap test execution, cluster creation, or verifying the cluster was deleted.
 
-`namespace_cleanup=WAIT_FAILED` không nhất thiết có nghĩa còn rò rỉ tài nguyên: script vẫn xóa toàn bộ cluster riêng. Kết quả dọn cuối được xác định thêm bằng việc kiểm tra cluster và container node không còn. Giữ trạng thái namespace riêng giúp người vận hành thấy lỗi đã xảy ra ở bước nào.
+`namespace_cleanup=WAIT_FAILED` does not automatically mean resources leaked: the script still deletes the entire dedicated cluster. Final cleanup is verified by checking that both the cluster and node containers are gone. Preserving the separate namespace status helps operators see which step failed.
 
-### 8.2. Namespace đang Terminating
+### 8.2. Namespaces Stuck in Terminating
 
-Một namespace có thể tiếp tục ở trạng thái Terminating khi đối tượng bên trong còn finalizer hoặc bộ điều khiển liên quan không hoàn tất việc dọn dẹp. Việc yêu cầu xóa thành công không có nghĩa đối tượng đã biến mất ngay.
+A namespace can remain in `Terminating` when inner objects still hold finalizers or a controller fails to finish cleanup. A successful delete request does not mean objects vanish immediately.
 
-Finalizer là cơ chế hoàn tất công việc trước khi xóa. Không xóa cưỡng bức finalizer như bước mặc định của script kiểm thử; cần tìm tài nguyên và controller đang chờ. [Finalizers trong Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
+Finalizers complete pre-deletion work. Do not force-strip finalizers as a default step in test scripts; inspect waiting resources and controllers. [Finalizers in Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
 
-Trong cluster kind riêng của bài này, timeout xóa namespace không chặn vô hạn: script chuyển sang xóa cluster. Trên cluster dùng chung, cần lưu UID, label, trạng thái đối tượng và chuyển tài nguyên còn sót cho cơ chế dọn có quyền hạn phù hợp.
+In this lesson's dedicated kind cluster, namespace deletion timeouts do not block forever: the script proceeds to delete the cluster. On shared clusters, record UIDs, labels, and object states and hand leftover resources to a suitably privileged cleanup process.
 
-Nếu bài thực hành được mở rộng với PVC hoặc dịch vụ cloud, phải xác minh tài nguyên ngoài vòng đời namespace. Ví dụ, reclaim policy của PersistentVolume có thể yêu cầu giữ lại tài nguyên lưu trữ sau khi claim bị xóa. [PersistentVolume và reclaim policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
+If the lab extends to PVCs or cloud services, verify resources outside the namespace lifecycle. For example, a PersistentVolume reclaim policy may retain storage assets after the claim is deleted. [PersistentVolumes and Reclaim Policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
 
-### 8.3. Trap không xử lý được mọi kiểu hủy
+### 8.3. Traps Cannot Handle Every Interruption Type
 
-Bash có thể chạy trap khi nhận và xử lý `INT`, `TERM` hoặc khi thoát bình thường. Nhưng `SIGKILL`, runner bị tắt, mất máy ảo hoặc mất kết nối tới Docker daemon có thể làm cleanup không hoàn tất.
+Bash runs traps on `INT`, `TERM`, or normal exit. However, `SIGKILL`, runner termination, VM loss, or losing the Docker daemon connection can prevent cleanup from completing.
 
-Cần ba lớp:
+Three layers are needed:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| Cleanup trong script | Xử lý phần lớn đường thành công, lỗi và tín hiệu hủy thông thường |
-| Bước finally/always của CI | Thử dọn tiếp khi tiến trình chính kết thúc mà runner còn hoạt động |
-| Bộ dọn tài nguyên quá hạn | Xử lý lượt chạy mồ côi khi hai lớp trên không chạy được |
+| In-script cleanup | Handles most success, failure, and normal cancellation paths |
+| CI `finally`/`always` step | Attempts cleanup after the main process ends while the runner is still alive |
+| Stale-resource reaper | Cleans orphaned runs when neither of the first two layers ran |
 
-Bước finally/always phải sử dụng **đúng tên và định danh của lượt chạy**, không một lệnh xóa theo prefix trên toàn môi trường. kind cho phép gọi xóa cluster không tồn tại mà không coi đó là lỗi, thuận tiện để thiết kế thao tác dọn lặp lại. [Xóa cluster kind](https://kind.sigs.k8s.io/docs/user/quick-start/#deleting-a-cluster)
+The `finally`/`always` step must use **the run's exact name and identifiers**, never a broad environment-wide prefix delete. `kind` allows deleting a non-existent cluster without error, making idempotent cleanup easy to design. [Deleting a kind Cluster](https://kind.sigs.k8s.io/docs/user/quick-start/#deleting-a-cluster)
 
-Bộ dọn tài nguyên quá hạn cần biết chủ sở hữu, thời điểm tạo, thời hạn tối đa và trạng thái job. Chỉ dọn tài nguyên đã quá hạn của phạm vi kiểm thử được quản lý; không dùng tuổi tài nguyên làm điều kiện duy nhất nếu một job còn hợp lệ.
+A stale-resource reaper needs owner, creation timestamp, max TTL, and job status. Clean up only expired resources within the managed test scope; never rely on age alone if a valid job is still running.
 
-Với kind, tài nguyên node nằm trên Docker daemon đã tạo cluster. Một runner mới kết nối tới daemon khác không thể dọn cluster cũ chỉ bằng tên. Cần runner dùng một lần hoặc bộ dọn hoạt động trên đúng máy/daemon lưu tài nguyên mồ côi.
+With kind, node resources live on the Docker daemon that created the cluster. A fresh runner connected to a different daemon cannot delete an old cluster by name alone. Use single-use runners or a reaper operating on the exact host/daemon holding orphaned resources.
 
-### 8.4. Ngân sách thời gian
+### 8.4. Time Budgets
 
-Timeout cần được thiết kế theo lớp:
+Timeouts must be layered:
 
-- Một lần HTTP có timeout nhỏ và số lần thăm dò hữu hạn.
-- Job có deadline lớn hơn thời gian các assertion hợp lệ.
-- Driver chờ Job đủ lâu để nhận điều kiện kết thúc.
-- Toàn bước kiểm thử phải còn thời gian cho diagnostics và cleanup.
-- CI có giới hạn cuối để ngăn một lượt chạy chiếm runner vô hạn.
+- Each HTTP call has a short timeout and bounded poll count.
+- Each Job has a deadline larger than valid assertion execution time.
+- The driver waits long enough for the Job to reach a terminal state.
+- The overall test step leaves room for diagnostics and cleanup.
+- CI has a hard outer timeout to prevent a run from tying up runners indefinitely.
 
-Trong ví dụ, mỗi assertion có tối đa khoảng 24 giây theo giới hạn HTTP và chu kỳ chờ; bốn assertion cùng kiểm tra readiness nằm trong deadline 120 giây ở điều kiện runner bình thường. Driver chờ trạng thái Job tối đa 150 giây, còn các lệnh kubectl cũng có timeout ở mức tiến trình.
+In the example, each assertion takes at most ~24 seconds given HTTP timeouts and wait intervals; four assertions plus readiness checks fit within the 120-second deadline on normal runners. The driver waits up to 150 seconds for Job status, and `kubectl` commands carry process-level timeouts as well.
 
-Đặt ngân sách CI có phần dự phòng vài phút cho thu thập log và xóa cluster; không cấu hình CI giết toàn bộ job đúng bằng tổng thời gian chạy mong đợi của assertion. Khi phải tăng timeout, dùng số đo bước chậm để điều chỉnh đúng lớp.
+Give CI budgets a few extra minutes for log collection and cluster deletion; never set the CI job timeout equal to expected assertion runtime alone. When you must increase timeouts, use step-level timings to tune the exact slow layer.
 
-## 9. Bằng chứng cần lưu và cách chẩn đoán
+## 9. Evidence to Retain and How to Diagnose
 
-Lưu ít nhưng đủ để tái hiện:
+Store minimal yet reproducible evidence:
 
-- Định danh lượt chạy, tên cluster, namespace, phiên bản công cụ và image ID hoặc digest đã dùng.
-- Log test của từng Job ngay khi Job kết thúc.
-- Tình trạng Deployment, Pod, Service, EndpointSlice và events.
-- Log ứng dụng, kể cả log container trước đó nếu có restart.
-- UID Pod trước và sau thao tác cập nhật.
-- Mã kết quả kiểm thử và kết quả cleanup.
+- Run ID, cluster name, namespace, tool versions, and image IDs or digests used.
+- Test logs of each Job as soon as the Job finishes.
+- Status of Deployment, Pod, Service, EndpointSlice, and events.
+- Application logs, including previous container logs on restarts.
+- Pod UIDs before and after update operations.
+- Test exit code and cleanup results.
 
-Script đã lưu phần lớn bằng chứng này. Khi tích hợp CI, bổ sung thông tin version công cụ và bộ dependency đã khóa vào metadata của build.
+The script already saves most of this evidence. When integrating into CI, add tool versions and pinned dependency set info to build metadata.
 
-Không đóng gói kubeconfig tạm vào artifact. Tránh dump toàn bộ Secret, môi trường container hay toàn namespace; base64 trong Secret không làm dữ liệu an toàn để công khai. Log ứng dụng và events cũng cần tuân theo chính sách che thông tin nhạy cảm của dự án.
+Never bundle temporary kubeconfigs into artifacts. Avoid dumping entire Secrets, container environments, or whole namespaces; base64 inside a Secret does not make it safe to publish. Application logs and events must also follow project sensitive-data masking policies.
 
-| Triệu chứng | Kiểm tra trước | Cách xử lý phù hợp |
+| Symptom | Check First | Appropriate Fix |
 | --- | --- | --- |
-| Pod báo `ErrImageNeverPull` | Image ID local, tên tag trong manifest và bước kind load | Nạp đúng image vào đúng cluster |
-| Pod `Running` nhưng chưa Ready | Events và phản hồi readiness | Sửa cấu hình probe hoặc nguyên nhân ứng dụng chưa sẵn sàng |
-| Ứng dụng lỗi `403 Forbidden` | ServiceAccount thực tế, RoleBinding và API group | Sửa quyền đúng tài nguyên, không cấp cluster-admin cho ứng dụng |
-| Gọi Service được nhưng discovery rỗng | Cấu hình client, namespace, EndpointSlice và readiness | Kiểm tra đường discovery riêng với đường DNS |
-| API có `v2` nhưng ứng dụng vẫn `v1` | Đường nạp cấu hình và bước restart/refresh | Thực hiện đúng cơ chế cập nhật đã chọn |
-| Watcher gọi refresh nhưng bean không đổi | Bean có hỗ trợ refresh, nguồn cấu hình có bị env ghi đè | Sửa cách quản lý bean hoặc precedence |
-| Job ở Pending | Scheduling, tài nguyên node, image và quota | Điều tra lỗi hạ tầng; không chỉ tăng retry của HTTP |
-| Namespace không mất sau delete | Finalizer và controller liên quan | Thu thập bằng chứng, dùng bước dọn theo ranh giới sở hữu |
-| Có lỗi nhưng CI vẫn xanh | Exit code, pipeline shell và bước finally | Truyền đúng mã lỗi; không để cleanup ghi đè kết quả |
-| Cluster còn sau lần hủy cứng | Trạng thái runner và Docker daemon gốc | Dùng bộ dọn quá hạn hoặc hủy runner dùng một lần |
+| Pod reports `ErrImageNeverPull` | Local image IDs, manifest tags, and `kind load` step | Load the right image into the right cluster |
+| Pod `Running` yet not Ready | Events and readiness endpoint response | Fix probe config or why the app is not ready |
+| App fails with `403 Forbidden` | Actual ServiceAccount, RoleBinding, and API group | Grant exact resource permissions; never give app `cluster-admin` |
+| Service reachable yet discovery empty | Client config, namespace, EndpointSlice, and readiness | Debug discovery path separately from DNS path |
+| API has `v2` yet app stays `v1` | Config loading path and restart/refresh step | Execute the chosen update mechanism properly |
+| Watcher calls refresh yet bean unchanged | Bean supports refresh, config source shadowed by env | Fix bean lifecycle or precedence |
+| Job stays `Pending` | Scheduling, node resources, image, and quotas | Debug infrastructure failure; do not just bump HTTP retries |
+| Namespace remains after delete | Finalizers and involved controllers | Capture evidence; use ownership-scoped cleanup |
+| Error occurred yet CI is green | Exit codes, pipeline shell, and `finally` step | Propagate exit code; never let cleanup overwrite test result |
+| Cluster lingers after hard cancel | Runner state and host Docker daemon | Use stale-resource reaper or destroy ephemeral runner |
 
-Probe thành công không chứng minh toàn bộ nghiệp vụ hay mọi dependency bên ngoài đều hoạt động. Các assertion của bài này cũng không chủ động làm readiness thất bại để kiểm tra việc rút endpoint; đó là một kịch bản bổ sung nếu ứng dụng phụ thuộc hành vi này.
+Successful probes do not prove all business logic or external dependencies work. The assertions in this lesson also do not intentionally fail readiness to verify endpoint removal; add that scenario if your application relies on that behavior.
 
-## 10. Bài tập và tiêu chí hoàn thành
+## 10. Exercises and Completion Criteria
 
-### 10.1. Thử các nhánh lỗi có kiểm soát
+### 10.1. Testing Controlled Failure Branches
 
-Chỉ thực hiện trên cluster riêng của lượt thực hành:
+Execute only on the run's dedicated cluster:
 
-1. Đổi expected revision đầu tiên thành một giá trị sai. Xác minh Job thất bại, log được lưu và cluster vẫn được dọn.
-2. Bỏ quyền đọc EndpointSlice. Xác minh kiểm tra RBAC hoặc đường discovery báo lỗi; quyền của runner không che quyền thiếu của ứng dụng.
-3. Dùng một tag ứng dụng chưa có local. Xác minh preflight dừng mà không để lại cluster.
-4. Chạy hai lượt đồng thời với các image đã chuẩn bị. Xác minh tên cluster, namespace, kubeconfig và thư mục artifact khác nhau.
-5. Gửi `TERM` cho lượt đang chạy trên runner thử nghiệm. Quan sát mã lỗi và kiểm tra cluster không còn khi trap hoàn tất.
-6. Trên môi trường kiểm thử việc dọn mồ côi, dừng cứng runner rồi kiểm tra lớp finally hoặc bộ dọn quá hạn xử lý phần còn lại.
-7. Với fixture watcher bổ sung, kiểm tra cấu hình đổi mà UID Pod giữ nguyên; sau đó thử trường hợp ConfigMap không có label theo dõi.
+1. Change the first expected revision to an incorrect value. Confirm the Job fails, logs are saved, and the cluster is still deleted.
+2. Remove EndpointSlice read permission. Confirm RBAC checks or discovery fail; runner privileges must not mask missing app permissions.
+3. Specify a non-existent local app tag. Confirm preflight stops without leaving a cluster behind.
+4. Run two concurrent invocations with prepared images. Confirm cluster names, namespaces, kubeconfigs, and artifact directories stay distinct.
+5. Send `TERM` to a running test invocation on a test runner. Observe exit code and confirm the cluster is gone once the trap finishes.
+6. In an environment testing orphan cleanup, hard-kill the runner and verify the `finally` step or stale reaper cleans up leftovers.
+7. With an added watcher fixture, verify config updates while Pod UID stays unchanged; then test a ConfigMap lacking the watch label.
 
-Mỗi bài tập cần ghi cả **kết quả ứng dụng** và **kết quả tài nguyên sau khi kết thúc**. Thông báo “đã gửi lệnh delete” chưa phải bằng chứng dọn xong.
+Each exercise must record both **application outcome** and **post-run resource state**. A message saying “delete command sent” is not proof cleanup finished.
 
-### 10.2. Tự kiểm tra hiểu biết
+### 10.2. Self-Check Questions
 
-**Tại sao test runner không cần quyền list Service trong ví dụ?**  
-Nó gọi HTTP vào ứng dụng. Chính ứng dụng dùng ServiceAccount của mình để chạy DiscoveryClient.
+**Why doesn't the test runner need Service list permissions in the example?**  
+It makes HTTP calls to the application. The application itself uses its own ServiceAccount to run DiscoveryClient.
 
-**Tại sao `kubectl auth can-i` chưa thay thế lời gọi discovery thực tế?**  
-Nó xác minh quyền, còn discovery vẫn có thể sai namespace, sai cấu hình hoặc chưa có endpoint sẵn sàng.
+**Why doesn't `kubectl auth can-i` replace real discovery calls?**  
+It checks permissions, whereas discovery can still fail due to wrong namespaces, misconfiguration, or unready endpoints.
 
-**Tại sao không dùng TTL làm toàn bộ chiến lược cleanup?**  
-TTL của Job không xóa phần triển khai ứng dụng, namespace hay cluster và chỉ áp dụng sau khi Job kết thúc.
+**Why not use TTL as the entire cleanup strategy?**  
+Job TTL does not delete application deployments, namespaces, or clusters, and only starts after the Job finishes.
 
-**Tại sao phải so sánh UID ở kiểm thử refresh?**  
-Nếu Pod đã bị tạo lại, giá trị mới có thể đến từ startup chứ không phải cơ chế refresh định kiểm thử.
+**Why compare UIDs in refresh tests?**  
+If the Pod was recreated, the new value could come from startup rather than the refresh mechanism under test.
 
-**Cluster kind kiểm thử được những gì so với môi trường thật?**  
-Nó cung cấp Kubernetes API, controller, RBAC và network của môi trường kind. Kết quả cần được bổ sung bằng các kiểm thử trên hạ tầng đích nếu ứng dụng phụ thuộc CNI, NetworkPolicy enforcement, ingress, cloud load balancer, CSI hay tích hợp danh tính cloud.
+**What does a kind cluster test compared to real environments?**  
+It provides kind's Kubernetes API, controllers, RBAC, and networking. Results must be supplemented on target infrastructure if the application relies on CNI specifics, NetworkPolicy enforcement, ingress, cloud load balancers, CSI, or cloud identity integration.
 
-### 10.3. Tiêu chí hoàn thành bài thực hành
+### 10.3. Exercise Completion Criteria
 
-Một lượt thực hành đạt yêu cầu khi có đủ bằng chứng:
+A practice run passes when all of this evidence is present:
 
-- Ứng dụng dùng đúng ServiceAccount, có quyền discovery và ConfigMap trong namespace được cấp, không có quyền đọc Secret qua API.
-- Job gọi được Service và kết quả DiscoveryClient khớp IP, cổng của Pod thực tế.
-- Bean đọc `v1` ban đầu, giữ `v1` trước restart và đọc `v2` sau restart với UID mới.
-- Secret được ứng dụng nhận mà không bị ghi giá trị vào log hoặc endpoint kiểm thử.
-- Lỗi kiểm thử được giữ nguyên ý nghĩa sau diagnostics và cleanup.
-- Cluster và container node của lượt chạy không còn; kubeconfig tạm đã được xóa.
-- Trường hợp hủy cứng có lớp xử lý tài nguyên mồ côi phù hợp với runner.
-- Phạm vi chưa kiểm thử, như Configuration Watcher hoặc LoadBalancer ở fixture cơ sở, được ghi rõ trong báo cáo CI.
+- Application uses the right ServiceAccount, holds discovery and ConfigMap rights in its assigned namespace, and lacks Secret API read permissions.
+- Job calls the Service and DiscoveryClient output matches the real Pod IP and port.
+- Bean reads `v1` initially, retains `v1` before restart, and reads `v2` after restart with a new UID.
+- Application receives the Secret without writing its value to logs or test endpoints.
+- Test failure exit codes retain their meaning after diagnostics and cleanup.
+- The run's cluster and node containers are gone; the temporary kubeconfig is deleted.
+- Hard-cancellation cases have an orphan-reaping layer suited to the runner.
+- Untested scope—such as Configuration Watcher or LoadBalancer in the baseline fixture—is stated explicitly in CI reports.
 
-Những bằng chứng này cho phép dùng cluster tạm thời như một bước kiểm thử tích hợp có thể lặp lại, đồng thời kiểm soát vòng đời tài nguyên mà mỗi lượt chạy tạo ra.
+This evidence turns ephemeral clusters into a repeatable integration test step while keeping every run's resource lifecycle under control.

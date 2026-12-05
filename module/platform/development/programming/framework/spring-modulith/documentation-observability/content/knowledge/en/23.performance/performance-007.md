@@ -1,16 +1,16 @@
-# Giới hạn queue telemetry
+# Telemetry Queue Limits
 
-> **Chương:** Hiệu năng  
-> **Module học tập:** SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY  
-> **Định hướng:** Dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Học module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+> **Chapter:** Performance  
+> **Learning Module:** SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY  
+> **Focus:** Use Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application. Learn module graphs, Actuator, event metrics, tracing, and context propagation to validate modular architecture at runtime.
 
-## 1. Vì sao cần giới hạn queue telemetry?
+## 1. Why Limit Telemetry Queues?
 
-Spring Modulith có thể instrument lời gọi vào application module và event listener để tạo observations, metrics hoặc spans. Ví dụ, request hoàn tất đơn hàng đi qua module order, inventory, payment và notification. Những spans này được đưa vào tracing pipeline để export tới OpenTelemetry Collector và trace backend.
+Spring Modulith can instrument calls into application modules and event listeners to produce observations, metrics, or spans. For instance, an order completion request passes through order, inventory, payment, and notification modules. These spans enter the tracing pipeline for export to an OpenTelemetry Collector and trace backend.
 
-Khi backend chậm hoặc mất kết nối, dữ liệu telemetry vẫn tiếp tục được tạo. Nếu mọi thành phần giữ dữ liệu vô hạn trong RAM, ứng dụng hoặc Collector có thể hết bộ nhớ. Nếu queue quá nhỏ, telemetry bị drop ngay khi tốc độ tạo dữ liệu vượt tốc độ export. Vì vậy, queue cần có giới hạn và chính sách xử lý overflow rõ ràng.
+When the backend slows down or loses connectivity, telemetry continues to be produced. If every component buffered data unboundedly in RAM, the application or Collector could run out of memory. If queues are too small, telemetry is dropped as soon as creation rate exceeds export rate. Therefore, queues need clear limits and overflow handling policies.
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -28,106 +28,106 @@ flowchart LR
     Receiver --> Limit --> Batch --> Queue --> Backend
 ~~~
 
-Queue không làm backend nhanh hơn. Nó chỉ hấp thụ chênh lệch tốc độ trong một khoảng thời gian hữu hạn. Nếu tốc độ nhận luôn lớn hơn tốc độ gửi, queue cuối cùng vẫn đầy.
+Queues do not make the backend faster. They only absorb rate differences over a finite window. If arrival rate remains higher than send rate, the queue will eventually fill.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt queue trong ứng dụng với sending queue của OpenTelemetry Collector.
-2. Giải thích cách BatchSpanProcessor gom và export spans.
-3. Cấu hình giới hạn queue cho Spring Boot 4.x và 3.5.
-4. Cấu hình queue, retry và persistent storage của Collector.
-5. Ước lượng capacity theo ingest rate, export rate và thời gian backend gián đoạn.
-6. Hiểu overflow, drop, retry, backpressure và WAL.
-7. Theo dõi queue size, queue capacity, enqueue failures và memory limiter.
-8. Kiểm thử queue saturation và xác định đúng tầng gây nghẽn.
-9. Tránh tăng queue vô hạn hoặc đẩy tải quá mức sang backend.
+1. Distinguish in-application queues from the OpenTelemetry Collector sending queue.
+2. Explain how BatchSpanProcessor batches and exports spans.
+3. Configure queue limits for Spring Boot 4.x and 3.5.
+4. Configure Collector queues, retries, and persistent storage.
+5. Estimate capacity from ingest rate, export rate, and backend outage duration.
+6. Understand overflow, drops, retries, backpressure, and WAL.
+7. Monitor queue size, queue capacity, enqueue failures, and the memory limiter.
+8. Test queue saturation and pinpoint the bottlenecked layer.
+9. Avoid growing queues unboundedly or pushing excessive load onto the backend.
 
-## 2. Phân biệt các loại queue trong telemetry pipeline
+## 2. Distinguishing Queue Types in the Telemetry Pipeline
 
-Trong một hệ thống có Spring Modulith, cùng một trace có thể đi qua nhiều bộ đệm. Mỗi queue có đơn vị đo và chính sách overflow khác nhau.
+In a system using Spring Modulith, a single trace may pass through multiple buffers. Each queue has its own unit of measurement and overflow policy.
 
-| Thành phần | Dữ liệu được giữ | Đơn vị giới hạn | Khi đầy |
+| Component | Retained Data | Limit Unit | When Full |
 |---|---|---|---|
-| OpenTelemetry BatchSpanProcessor trong app | Spans đã kết thúc, đủ điều kiện export | Số spans | Drop spans mới theo chính sách SDK |
-| OpenTelemetry BatchLogRecordProcessor | Log records đã được ghi nhận | Số log records | Drop log records khi queue đầy |
-| Micrometer metrics registry | Meter state và dữ liệu theo chu kỳ export | Không dùng chung queue BSP | Export theo registry/step; phụ thuộc registry |
-| Collector exporter sending queue | Batch traces, metrics hoặc logs chờ gửi backend | Requests, items hoặc bytes tùy sizer | Reject/drop hoặc chờ nếu cấu hình overflow |
-| Collector persistent queue | Batch đang chờ gửi được ghi xuống storage | Queue capacity và dung lượng storage | Có thể đầy do capacity hoặc disk |
-| Message queue như Kafka | Messages giữa các tầng collector | Bytes, partitions và retention | Phụ thuộc quota, retention và producer policy |
+| OpenTelemetry BatchSpanProcessor in app | Completed spans eligible for export | Span count | Drops new spans per SDK policy |
+| OpenTelemetry BatchLogRecordProcessor | Recorded log records | Log record count | Drops log records when queue is full |
+| Micrometer metrics registry | Meter state and periodic export data | Does not share BSP queue | Exports per registry/step; depends on registry |
+| Collector exporter sending queue | Trace, metric, or log batches awaiting backend send | Requests, items, or bytes depending on sizer | Rejects/drops or blocks if overflow configured |
+| Collector persistent queue | Pending batches written to storage | Queue capacity and storage capacity | Can fill by capacity or disk space |
+| Message queue such as Kafka | Messages between collector tiers | Bytes, partitions, and retention | Depends on quota, retention, and producer policy |
 
-**Queue telemetry khác Event Publication Registry của Spring Modulith.** Event Publication Registry theo dõi trạng thái giao event tới transactional listener. Queue telemetry chỉ giữ dữ liệu quan sát chờ export. Không dùng counter event publication hoặc publication status để suy ra queue OTLP đang đầy.
+**Telemetry queues are not Spring Modulith's Event Publication Registry.** The Event Publication Registry tracks event delivery state to transactional listeners. Telemetry queues only hold observation data awaiting export. Never use event publication counters or publication status to infer that an OTLP queue is full.
 
-### 2.1. Queue trong ứng dụng
+### 2.1. In-Application Queue
 
-Với tracing, OpenTelemetry SDK thường dùng BatchSpanProcessor. Khi span kết thúc và được ghi nhận, processor đưa span vào queue. Worker nền lấy spans theo batch và gửi tới exporter.
+For tracing, the OpenTelemetry SDK typically uses BatchSpanProcessor. When a span ends and is recorded, the processor enqueues it. A background worker pulls spans in batches and sends them to the exporter.
 
-Queue này nằm trong process Spring Boot. Nó giúp request thread không phải chờ mỗi span được gửi đồng bộ tới backend. Nếu exporter chậm lâu hơn tốc độ tạo span, queue tăng dần.
+This queue lives inside the Spring Boot process. It prevents request threads from waiting synchronously while each span is sent to the backend. If the exporter lags behind span creation for long enough, the queue steadily grows.
 
-### 2.2. Sending queue trong Collector
+### 2.2. Sending Queue in the Collector
 
-Collector nhận dữ liệu từ ứng dụng qua OTLP. Exporter của Collector có thể dùng sending queue để tách tốc độ nhận khỏi tốc độ gửi tới backend. Khi backend chậm hoặc tạm dừng, Collector giữ batch và retry.
+The Collector receives data from applications via OTLP. A Collector exporter can use a sending queue to decouple receiving rate from backend send rate. When the backend is slow or paused, the Collector retains batches and retries.
 
-Queue của Collector thường đo theo request/batch thay vì số span. Nếu đổi sizer sang items hoặc bytes, đơn vị capacity cũng thay đổi. Đọc cấu hình exporter cụ thể và metric của Collector đang chạy trước khi tính toán.
+Collector queues typically measure in requests/batches rather than individual spans. Changing the sizer to items or bytes changes the capacity unit. Read your exact exporter configuration and running Collector metrics before calculating.
 
-### 2.3. Queue không phải durable storage mặc định
+### 2.3. Queues Are Not Durable Storage by Default
 
-Queue trong RAM mất nội dung khi process crash hoặc restart. Queue có persistent storage ghi batch xuống disk/WAL, giúp khôi phục dữ liệu sau restart trong giới hạn storage và retry policy.
+In-memory queues lose their contents if the process crashes or restarts. A persistent queue writes batches to disk/WAL, enabling recovery after restarts within storage and retry policy limits.
 
-Persistent queue vẫn có capacity hữu hạn. Nó không bảo đảm lưu vô hạn và cũng không thay thế hệ thống message queue chuyên dụng khi cần durability cao qua nhiều network boundary.
+Persistent queues still have finite capacity. They do not guarantee unbounded retention and do not replace dedicated message queues when high durability across multiple network boundaries is needed.
 
-## 3. BatchSpanProcessor hoạt động như thế nào?
+## 3. How Does BatchSpanProcessor Work?
 
-BatchSpanProcessor nhận spans đã kết thúc, giữ chúng trong queue và export theo một trong các điều kiện:
+BatchSpanProcessor accepts finished spans, holds them in a queue, and exports under any of these conditions:
 
-- Đã đến thời gian chờ export tiếp theo (schedule delay).
-- Queue đã có đủ số spans để tạo batch (max batch size).
-- Ứng dụng gọi force flush hoặc shutdown.
+- The next export interval arrives (schedule delay).
+- The queue holds enough spans to form a batch (max batch size).
+- The application triggers force flush or shutdown.
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa | Giá trị mặc định phổ biến |
+| Parameter | Meaning | Common Default |
 |---|---|---:|
-| max-queue-size | Số spans tối đa được giữ trong queue | 2048 |
-| max-batch-size | Số spans tối đa trong một lần export | 512 |
-| schedule-delay | Khoảng chờ tối đa giữa hai lần export | 5 giây |
-| timeout | Thời gian tối đa cho một lần export trước khi bị hủy | 30 giây |
+| max-queue-size | Maximum spans held in the queue | 2048 |
+| max-batch-size | Maximum spans in a single export | 512 |
+| schedule-delay | Maximum wait between two exports | 5 seconds |
+| timeout | Maximum time for one export before cancellation | 30 seconds |
 
-Max batch size phải nhỏ hơn hoặc bằng max queue size.
+Max batch size must be less than or equal to max queue size.
 
-### 3.1. Điều gì xảy ra khi queue đầy?
+### 3.1. What Happens When the Queue Is Full?
 
-Khi queue đạt capacity, BatchSpanProcessor không thể giữ thêm spans. Với hành vi chuẩn của processor, span mới bị drop thay vì làm request nghiệp vụ chờ vô thời hạn.
+When the queue reaches capacity, BatchSpanProcessor cannot store additional spans. Under standard processor behavior, new spans are dropped instead of blocking business requests indefinitely.
 
-Điều đó có nghĩa:
+That means:
 
-- Request đặt hàng vẫn có thể thành công.
-- Trace có thể thiếu một số spans.
-- Backend có thể nhận được trace không đầy đủ.
-- Ứng dụng không nhất thiết ghi nhận lỗi nghiệp vụ chỉ vì telemetry queue overflow.
+- Order placement requests can still succeed.
+- Traces may miss some spans.
+- The backend may receive incomplete traces.
+- The application does not necessarily fail business requests just because a telemetry queue overflows.
 
-Đây là một lựa chọn bảo vệ ứng dụng. Observability không nên khiến mọi request bị block chỉ vì trace backend tạm thời mất kết nối.
+This is an application-protection design choice. Observability should not block every user request simply because the trace backend temporarily loses connectivity.
 
-### 3.2. Vai trò của batch size
+### 3.2. Role of Batch Size
 
-Batch lớn giảm số lần gọi exporter và có thể cải thiện throughput, nhưng tăng memory footprint của mỗi lần export và độ trễ chờ đủ batch.
+Large batches reduce exporter calls and can improve throughput, at the cost of a larger memory footprint per export and longer delay waiting to fill a batch.
 
-Batch nhỏ gửi dữ liệu thường xuyên hơn nhưng có thể tăng overhead mạng, CPU và số request tới Collector.
+Small batches ship data more frequently, but can increase network overhead, CPU usage, and request volume to the Collector.
 
-Không đặt batch size bằng queue size theo thói quen. Hãy giữ một phần capacity cho spans tiếp tục đến trong khi batch hiện tại đang được export.
+Do not habitually set batch size equal to queue size. Leave headroom in the queue for incoming spans arriving while the current batch is being exported.
 
-### 3.3. Vai trò của schedule delay và timeout
+### 3.3. Role of Schedule Delay and Timeout
 
-Giảm schedule delay có thể làm trace xuất hiện sớm hơn trong backend, nhưng cũng làm tăng tần suất export khi tải thấp. Tăng timeout không làm exporter nhanh hơn; nó chỉ cho một lần export thêm thời gian hoàn thành.
+Reducing schedule delay can make traces appear sooner in the backend, while increasing export frequency under low load. Increasing timeout does not make the exporter faster; it only grants a single export more time to complete.
 
-Timeout của BatchSpanProcessor và timeout của OTLP exporter là hai giới hạn ở hai tầng. Nên cấu hình timeout của HTTP/gRPC exporter phù hợp với timeout tổng của processor, để một request mạng không giữ worker lâu hơn thời gian processor cho phép.
+BatchSpanProcessor timeout and OTLP exporter timeout are two limits at two layers. Configure HTTP/gRPC exporter timeout compatibly with the processor's overall timeout so a single network call does not hold the worker longer than the processor allows.
 
-## 4. Cấu hình queue trong Spring Boot 4.x
+## 4. Configuring Queues in Spring Boot 4.x
 
-Với Spring Boot 4.x, OpenTelemetry tracing được cấu hình qua namespace management.opentelemetry.tracing.export.*.
+In Spring Boot 4.x, OpenTelemetry tracing is configured under the management.opentelemetry.tracing.export.* namespace.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -152,26 +152,26 @@ management:
           timeout: 10s
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- max-queue-size: 4096 cho phép giữ tối đa 4096 spans trong BatchSpanProcessor queue.
-- max-batch-size: 512 giới hạn mỗi lần export tối đa 512 spans.
-- schedule-delay: 5s export theo lịch nếu batch chưa đầy.
-- timeout: 30s giới hạn thời gian của một lần export ở processor.
-- otlp.timeout: 10s giới hạn call tới Collector ở tầng OTLP exporter.
-- sampling.probability: 0.1 chỉ lấy mẫu khoảng 10% trace theo policy hiện hành; queue sẽ nhận số spans đã được sampling, không phải toàn bộ spans được tạo.
+- max-queue-size: 4096 allows holding up to 4,096 spans in the BatchSpanProcessor queue.
+- max-batch-size: 512 caps each export at 512 spans.
+- schedule-delay: 5s triggers scheduled exports if the batch is not full.
+- timeout: 30s caps a single export operation at the processor layer.
+- otlp.timeout: 10s caps the call to the Collector at the OTLP exporter layer.
+- sampling.probability: 0.1 samples roughly 10% of traces under current policy; the queue receives sampled spans, not all generated spans.
 
-Các giá trị trên chỉ là điểm bắt đầu để thử nghiệm. Hãy điều chỉnh theo throughput, độ lớn span và khả năng export của Collector.
+These values are starting points for experimentation. Tune them based on throughput, span size, and Collector export capacity.
 
-### 4.1. Tên property không giống OpenTelemetry SDK trực tiếp
+### 4.1. Property Names Differ from Raw OpenTelemetry SDK
 
-Spring Boot 4.x ánh xạ các biến môi trường OpenTelemetry như OTEL_BSP_MAX_QUEUE_SIZE sang property Spring Boot tương ứng. Khi dùng Spring Boot auto-configuration, ưu tiên property được Spring Boot tài liệu hóa.
+Spring Boot 4.x maps OpenTelemetry environment variables such as OTEL_BSP_MAX_QUEUE_SIZE to the corresponding Spring Boot properties. When using Spring Boot auto-configuration, prefer Spring Boot's documented properties.
 
-Nếu tự tạo OpenTelemetry bean hoặc thay SDK auto-configuration, hành vi mapping và tích hợp observability của Spring Boot có thể thay đổi. Không trộn nhiều cơ chế cấu hình SDK nếu chưa xác định bean nào đang sở hữu TracerProvider.
+If you manually define OpenTelemetry beans or replace SDK auto-configuration, mapping behavior and Spring Boot observability integration may change. Do not mix multiple SDK configuration mechanisms without knowing which bean owns the TracerProvider.
 
-## 5. Cấu hình queue trong Spring Boot 3.5
+## 5. Configuring Queues in Spring Boot 3.5
 
-Spring Boot 3.5 dùng namespace khác cho BatchSpanProcessor:
+Spring Boot 3.5 uses a different namespace for BatchSpanProcessor:
 
 ~~~yaml
 spring:
@@ -196,32 +196,32 @@ management:
       timeout: 10s
 ~~~
 
-Bảng đối chiếu:
+Comparison table:
 
-| Nội dung | Spring Boot 4.x | Spring Boot 3.5 |
+| Setting | Spring Boot 4.x | Spring Boot 3.5 |
 |---|---|---|
-| Queue spans | management.opentelemetry.tracing.export.max-queue-size | management.tracing.opentelemetry.export.max-queue-size |
+| Span queue | management.opentelemetry.tracing.export.max-queue-size | management.tracing.opentelemetry.export.max-queue-size |
 | Batch size | management.opentelemetry.tracing.export.max-batch-size | management.tracing.opentelemetry.export.max-batch-size |
 | Schedule delay | management.opentelemetry.tracing.export.schedule-delay | management.tracing.opentelemetry.export.schedule-delay |
 | Processor timeout | management.opentelemetry.tracing.export.timeout | management.tracing.opentelemetry.export.timeout |
 | OTLP endpoint | management.opentelemetry.tracing.export.otlp.endpoint | management.otlp.tracing.endpoint |
 | OTLP call timeout | management.opentelemetry.tracing.export.otlp.timeout | management.otlp.tracing.timeout |
 
-Không sao chép nguyên namespace của Boot 3.5 sang Boot 4.x hoặc ngược lại.
+Do not copy the Boot 3.5 namespace verbatim into Boot 4.x or vice versa.
 
-### 5.1. Kiểm tra giá trị đã bind
+### 5.1. Verifying Bound Values
 
-Khi thay đổi queue capacity, cần xác nhận ứng dụng thực sự bind property mong muốn. Có thể kiểm tra configuration metadata, startup configuration report hoặc Actuator config properties trong môi trường nội bộ đã được bảo vệ.
+When changing queue capacity, confirm the application actually bound your intended property. Check configuration metadata, the startup configuration report, or Actuator config properties in a secured internal environment.
 
-Không expose toàn bộ /actuator/configprops ra public network vì endpoint có thể tiết lộ cấu hình nhạy cảm.
+Never expose `/actuator/configprops` completely to a public network because it can reveal sensitive configuration.
 
-## 6. Logs và metrics có queue riêng
+## 6. Logs and Metrics Have Separate Queues
 
-Queue max-queue-size của BatchSpanProcessor chỉ giới hạn spans. Không áp dụng nó cho tất cả telemetry signal.
+BatchSpanProcessor's max-queue-size only bounds spans. It does not govern all telemetry signals.
 
-### 6.1. OpenTelemetry logs trong Boot 4.x
+### 6.1. OpenTelemetry Logs in Boot 4.x
 
-Nếu ứng dụng sử dụng OpenTelemetry logging pipeline trong Spring Boot 4.x, BatchLogRecordProcessor có cấu hình riêng:
+If the application uses the OpenTelemetry logging pipeline in Spring Boot 4.x, BatchLogRecordProcessor has its own configuration:
 
 ~~~yaml
 management:
@@ -234,13 +234,13 @@ management:
         timeout: 30s
 ~~~
 
-BatchLogRecordProcessor mặc định phổ biến có queue 2048 log records, batch 512 và schedule delay 1 giây. Cần kiểm tra phiên bản Spring Boot và logging integration đang dùng trước khi áp dụng.
+BatchLogRecordProcessor commonly defaults to a 2,048 log record queue, batch size 512, and 1-second schedule delay. Verify your Spring Boot version and logging integration before applying.
 
-### 6.2. Micrometer metrics không dùng BatchSpanProcessor
+### 6.2. Micrometer Metrics Do Not Use BatchSpanProcessor
 
-Spring Boot dùng Micrometer làm API metrics. Khi export Micrometer meters qua OTLP, management.otlp.metrics.export.step là chu kỳ export của registry. Đây không phải max-queue-size của BatchSpanProcessor.
+Spring Boot uses Micrometer as its metrics API. When exporting Micrometer meters via OTLP, management.otlp.metrics.export.step sets the registry's export interval. It is not BatchSpanProcessor's max-queue-size.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 management:
@@ -251,13 +251,13 @@ management:
         step: 30s
 ~~~
 
-Metric data sau đó vẫn có thể đi qua sending queue của Collector. Vì vậy cần phân biệt chu kỳ export của registry với queue ở Collector.
+Metric data may still pass through the Collector's sending queue afterward. Therefore, distinguish the registry's export step from Collector-side queuing.
 
-## 7. Cấu hình sending queue cho OpenTelemetry Collector
+## 7. Configuring the OpenTelemetry Collector Sending Queue
 
-Collector exporter thường có sending queue và retry. Với exporter sử dụng exporter helper mặc định, queue thường có capacity khoảng 1000 requests/batches, nhưng từng exporter hoặc distribution có thể ghi đè mặc định. Luôn kiểm tra tài liệu đúng component và phiên bản đang triển khai.
+Collector exporters commonly include a sending queue and retry support. For exporters using the default exporter helper, queue capacity is commonly around 1,000 requests/batches, though individual exporters or distributions can override defaults. Always consult documentation for the exact component and version deployed.
 
-Ví dụ cấu hình Collector dùng OTLP receiver, memory limiter, batch processor và persistent sending queue:
+Example Collector configuration using an OTLP receiver, memory limiter, batch processor, and persistent sending queue:
 
 ~~~yaml
 extensions:
@@ -306,208 +306,208 @@ service:
       exporters: [otlp/backend]
 ~~~
 
-Các điểm cần hiểu:
+Key points:
 
-- file_storage là storage extension ghi queue xuống disk/WAL.
-- sending_queue.storage tham chiếu extension để bật persistent queue.
-- queue_size giới hạn số đơn vị queue theo sizer; mặc định exporter helper thường dùng request/batch.
-- num_consumers điều khiển số worker lấy batch khỏi queue để export.
-- retry_on_failure cấu hình exponential backoff và thời gian retry tối đa.
-- max_elapsed_time: 10m cho phép retry tối đa 10 phút trong ví dụ.
-- memory_limiter nên đứng đầu danh sách processor để giới hạn memory trước khi các processor phía sau giữ thêm dữ liệu.
-- batch processor gom dữ liệu trước khi chuyển đến exporter.
+- file_storage is the storage extension persisting the queue to disk/WAL.
+- sending_queue.storage references the extension to enable a persistent queue.
+- queue_size limits queue units according to the sizer; the default exporter helper commonly uses requests/batches.
+- num_consumers controls how many workers pull batches from the queue for export.
+- retry_on_failure configures exponential backoff and maximum retry elapsed time.
+- max_elapsed_time: 10m allows retries for up to 10 minutes in this example.
+- memory_limiter should appear first in the processor list to bound memory before downstream processors buffer more data.
+- batch processor groups data before passing it to the exporter.
 
-Đường dẫn /var/lib/otelcol/storage phải nằm trên volume bền vững, có dung lượng và quyền ghi phù hợp. Nếu Collector chạy trong Kubernetes, dùng PersistentVolume/PersistentVolumeClaim phù hợp với topology triển khai.
+The `/var/lib/otelcol/storage` path must reside on a persistent volume with adequate capacity and write permissions. When running the Collector in Kubernetes, use a PersistentVolume/PersistentVolumeClaim matched to your deployment topology.
 
-### 7.1. Queue size không nhất thiết là số spans
+### 7.1. Queue Size Does Not Necessarily Mean Span Count
 
-Với sizer requests, queue_size 5000 có nghĩa tối đa khoảng 5000 request/batch, không phải 5000 spans. Một batch có thể chứa hàng trăm hoặc hàng nghìn spans.
+With a requests sizer, queue_size 5000 means at most roughly 5,000 requests/batches, not 5,000 spans. A single batch can hold hundreds or thousands of spans.
 
-Nếu dùng sizer items, queue tính theo số phần tử nhỏ nhất của signal, ví dụ spans, metric points hoặc log records. Nếu dùng sizer bytes, queue được giới hạn theo kích thước dữ liệu đã serialize/ước lượng theo implementation.
+With an items sizer, the queue counts individual signal elements such as spans, metric points, or log records. With a bytes sizer, the queue is bounded by serialized/estimated data size per implementation.
 
-Không so sánh queue_size cấu hình trực tiếp với số spans mà không quy đổi đơn vị.
+Never compare a configured queue_size directly to span counts without converting units.
 
-### 7.2. Cẩn thận khi dùng batch ở nhiều tầng
+### 7.2. Be Careful When Batching at Multiple Tiers
 
-Ứng dụng đã batch spans trước khi gửi. Collector có thể tiếp tục batch trước khi export. Một số exporter cũng hỗ trợ batching bên trong sending queue.
+The application already batches spans before sending. The Collector can batch again before exporting. Some exporters also support batching inside the sending queue.
 
-Nhiều tầng batching có thể tăng latency và memory mà không tăng throughput. Chọn một điểm batching phù hợp với pipeline, đo kích thước batch thực tế và tránh cấu hình batch lồng nhau chỉ để tăng số lượng buffer.
+Multi-tier batching can increase latency and memory without improving throughput. Pick a batching point suited to your pipeline, measure actual batch sizes, and avoid nested batch configs that merely add extra buffers.
 
-## 8. Memory limiter và backpressure
+## 8. Memory Limiter and Backpressure
 
-Queue hữu hạn cần đi cùng giới hạn bộ nhớ. Nếu chỉ tăng queue size, Collector có thể giữ quá nhiều batch khi backend chậm.
+Bounded queues must be paired with memory limits. Increasing queue size alone can let the Collector hold too many batches when the backend slows down.
 
-Memory limiter sử dụng hard limit và soft limit:
+Memory limiter uses a hard limit and a soft limit:
 
-- limit_percentage hoặc limit_mib đặt giới hạn bộ nhớ cứng.
-- spike_limit_percentage hoặc spike_limit_mib tạo khoảng an toàn cho memory spike.
-- Khi vượt soft limit, processor bắt đầu từ chối dữ liệu để giảm áp lực.
-- Khi vượt hard limit, processor có thể buộc garbage collection theo cấu hình.
+- limit_percentage or limit_mib sets the hard memory limit.
+- spike_limit_percentage or spike_limit_mib creates a safety margin for memory spikes.
+- When crossing the soft limit, the processor starts refusing data to relieve pressure.
+- When crossing the hard limit, the processor can force garbage collection per configuration.
 
-Memory limiter không bảo đảm không mất dữ liệu. Receiver hoặc upstream phải có khả năng retry khi nhận lỗi; nếu upstream không retry hoặc retry hết hạn, dữ liệu vẫn có thể mất.
+Memory limiter does not guarantee zero data loss. Receivers or upstream callers must retry on refused responses; if upstream does not retry or exhausts retries, data can still be lost.
 
-### 8.1. Vì sao memory_limiter phải đứng đầu?
+### 8.1. Why Must memory_limiter Come First?
 
-Nếu processor biến đổi hoặc batch dữ liệu trước memory limiter, dữ liệu có thể đã chiếm thêm memory trước khi bị giới hạn. Đặt memory limiter đầu tiên giúp Collector trả backpressure sớm hơn cho receiver có hỗ trợ retry.
+If processors transform or batch data before memory_limiter, that data may already consume extra memory before being checked. Placing memory_limiter first lets the Collector return backpressure earlier to receivers that support retries.
 
-Thứ tự thường dùng:
+Typical order:
 
 1. memory_limiter
-2. Sampling/filtering để loại dữ liệu không cần thiết sớm.
-3. Processor enrich hoặc transform.
+2. Sampling/filtering to drop unnecessary data early.
+3. Enrichment or transformation processors.
 4. batch
 5. Exporter sending queue.
 
-Thứ tự thực tế còn phụ thuộc processor cần đọc request context và semantics của pipeline.
+Actual order also depends on processors that inspect request context and pipeline semantics.
 
-### 8.2. block_on_overflow có thể làm tăng latency
+### 8.2. block_on_overflow Can Increase Latency
 
-Với exporter hỗ trợ, block_on_overflow: true có thể khiến caller chờ khi queue đầy cho tới khi có chỗ trống hoặc request timeout. Đây là một dạng backpressure, nhưng có thể làm tăng latency và gây timeout ngược về receiver hoặc service gửi dữ liệu.
+When supported by an exporter, block_on_overflow: true makes callers wait when the queue is full until space frees up or the request times out. This is a form of backpressure, though it can increase latency and propagate timeouts back to receivers or sending services.
 
-Mặc định thường là không block và trả lỗi enqueue khi queue đầy. Chỉ bật block khi đã kiểm thử tác động lên receiver, network timeout và ứng dụng upstream.
+The default is typically non-blocking, returning an enqueue error when the queue is full. Enable blocking only after testing its effect on receivers, network timeouts, and upstream applications.
 
-## 9. Persistent queue và retry không phải bảo đảm vô hạn
+## 9. Persistent Queues and Retries Are Not Infinite Guarantees
 
-In-memory queue mất nội dung khi Collector process bị crash hoặc restart. Persistent queue dùng WAL để lưu batch trên disk và phục hồi sau khi Collector khởi động lại.
+In-memory queues lose contents on Collector crashes or restarts. Persistent queues use a WAL to store batches on disk and recover after Collector restarts.
 
-Persistent queue phù hợp khi:
+Persistent queues fit well when:
 
-- Collector Gateway nhận telemetry quan trọng từ nhiều service.
-- Backend có thể bảo trì hoặc restart trong thời gian ngắn.
-- Restart Collector không nên làm mất ngay toàn bộ dữ liệu đang chờ.
-- Có volume bền vững và runbook quản lý dung lượng disk.
+- A Collector Gateway ingests critical telemetry from many services.
+- The backend undergoes brief maintenance or restarts.
+- A Collector restart should not immediately discard all buffered telemetry.
+- Durable volumes and disk capacity runbooks are in place.
 
-Persistent queue vẫn có thể mất dữ liệu khi:
+Persistent queues can still lose data when:
 
-- Disk đầy, lỗi filesystem hoặc volume không truy cập được.
-- Queue đạt capacity.
-- Retry vượt max_elapsed_time.
-- Backend không phục hồi trong thời gian retention cho phép.
-- Storage bị xóa hoặc volume bị thay thế không đúng quy trình.
+- Disk fills up, filesystem errors occur, or the volume becomes unavailable.
+- The queue reaches capacity.
+- Retries exceed max_elapsed_time.
+- The backend does not recover within the allowed retention window.
+- Storage is wiped or a volume is replaced improperly.
 
-Nếu yêu cầu durability rất cao qua nhiều network boundary, có thể dùng message queue chuyên dụng như Kafka giữa Agent và Gateway. Điều này tăng độ bền nhưng cũng tăng chi phí vận hành, partitioning, retention và quản lý consumer lag.
+When very high durability across multiple network boundaries is required, you can place a dedicated message queue like Kafka between Agents and Gateways. That improves durability while adding operational cost, partitioning, retention, and consumer lag management.
 
-### 9.1. Retry và queue capacity phải được tính cùng nhau
+### 9.1. Retries and Queue Capacity Must Be Sized Together
 
-Tăng max_elapsed_time mà không tăng queue capacity có thể khiến queue đầy trước khi hết thời gian retry. Ngược lại, queue lớn nhưng retry quá ngắn vẫn có thể drop dữ liệu cũ khi backend outage kéo dài.
+Raising max_elapsed_time without raising queue capacity can fill the queue before the retry window expires. Conversely, a huge queue with a short retry window still drops older batches during prolonged backend outages.
 
-Cần thiết kế đồng thời:
+Design together:
 
-- Tốc độ ingest.
-- Tốc độ export khi backend hoạt động.
-- Thời gian outage chấp nhận được.
-- Queue capacity và đơn vị queue.
+- Ingest rate.
+- Export rate when the backend is healthy.
+- Acceptable outage window.
+- Queue capacity and queue unit.
 - Retry duration.
-- Dung lượng disk nếu dùng persistent queue.
-- Khả năng phục hồi và tốc độ drain backlog sau outage.
+- Disk space if using a persistent queue.
+- Recovery headroom and backlog drain rate after an outage.
 
-## 10. Ước lượng queue capacity
+## 10. Estimating Queue Capacity
 
-Một mô hình đơn giản giúp ước lượng số phần tử cần buffer:
+A simple model estimates how many elements must be buffered:
 
 \[
 Q \geq (\lambda - \mu) \times T
 \]
 
-Trong đó:
+Where:
 
-- \(\lambda\): tốc độ telemetry đến queue (items/giây).
-- \(\mu\): tốc độ queue được export thành công (items/giây).
-- \(T\): thời gian cần hấp thụ sự cố (giây).
-- \(Q\): số items cần giữ.
+- \(\lambda\): telemetry arrival rate into the queue (items/second).
+- \(\mu\): successful export rate from the queue (items/second).
+- \(T\): outage duration to absorb (seconds).
+- \(Q\): number of items to retain.
 
-Khi backend hoàn toàn không nhận dữ liệu, \(\mu \approx 0\), do đó:
+When the backend accepts zero data, \(\mu \approx 0\), so:
 
 \[
 Q \geq \lambda \times T
 \]
 
-### 10.1. Ví dụ tính queue cho spans
+### 10.1. Span Queue Sizing Example
 
-Giả sử một service tạo 400 sampled spans/giây và muốn giữ telemetry trong 120 giây backend outage:
+Suppose a service generates 400 sampled spans/second and wants to buffer telemetry through a 120-second backend outage:
 
 \[
 Q \geq 400 \times 120 = 48\,000\ \text{spans}
 \]
 
-Queue mặc định 2048 spans chỉ giữ được khoảng:
+The default 2,048-span queue only holds roughly:
 
 \[
-2048 / 400 \approx 5.12\ \text{giây}
+2048 / 400 \approx 5.12\ \text{seconds}
 \]
 
-Nếu muốn giữ 2 phút, cần capacity lớn hơn nhiều. Tuy nhiên, không nên tăng queue lên 48.000 mà chưa đo memory footprint của span, vì queue có thể tiêu thụ đáng kể heap của ứng dụng.
+Surviving 2 minutes requires much higher capacity. However, do not raise the queue to 48,000 without measuring span memory footprint, as that queue could consume substantial application heap.
 
-### 10.2. Quy đổi sang queue của Collector
+### 10.2. Converting to the Collector Queue
 
-Giả sử Collector nhận trung bình 500 spans mỗi request/batch. Nếu cần giữ 48.000 spans:
+Suppose the Collector receives an average of 500 spans per request/batch. To hold 48,000 spans:
 
 \[
 Q_{requests} \approx 48\,000 / 500 = 96\ \text{requests}
 \]
 
-Thực tế batch size biến động theo traffic, timeout và exporter. Dùng phân phối batch size quan sát được, không lấy một giá trị trung bình duy nhất nếu traffic có burst lớn.
+In practice, batch sizes vary with traffic, timeouts, and exporters. Use the observed batch size distribution rather than a single average if traffic has large bursts.
 
-### 10.3. Ước lượng memory
+### 10.3. Estimating Memory
 
-Có thể dùng công thức gần đúng:
+You can use the rough approximation:
 
 \[
 M_{queue} \approx Q \times S_{avg} \times H
 \]
 
-Trong đó:
+Where:
 
-- \(Q\): số items.
-- \(S_{avg}\): kích thước trung bình mỗi item trong bộ nhớ.
-- \(H\): hệ số headroom cho object overhead, batch, retry và biến động tải.
+- \(Q\): item count.
+- \(S_{avg}\): average in-memory size per item.
+- \(H\): headroom factor for object overhead, batching, retries, and load variance.
 
-Không lấy kích thước OTLP payload đã nén làm kích thước object trong heap. Đo memory trong load test để hiệu chỉnh \(S_{avg}\) và \(H\).
+Do not use compressed OTLP wire payload size as in-heap object size. Measure memory during a load test to calibrate \(S_{avg}\) and \(H\).
 
-### 10.4. Chọn headroom
+### 10.4. Choosing Headroom
 
-Capacity thực tế nên lớn hơn lượng tính toán lý thuyết để hấp thụ burst và sai số đo. Tuy nhiên, headroom không thể thay thế việc sửa một backend có throughput thấp hơn ingest trong thời gian dài.
+Real capacity should exceed theoretical estimates to absorb bursts and measurement error. However, headroom cannot compensate for a backend whose sustained throughput stays below ingest.
 
-Nếu queue luôn tăng sau mỗi đợt tải, vấn đề là mất cân bằng throughput. Tăng capacity chỉ kéo dài thời gian trước khi overflow.
+If the queue climbs steadily after every load wave, the root issue is sustained throughput imbalance. Adding capacity only delays overflow.
 
-## 11. Sampling và filtering ảnh hưởng tới queue
+## 11. How Sampling and Filtering Affect Queues
 
-Queue chỉ nhận dữ liệu được gửi tới tầng đó.
+A queue only sees data that reaches its layer.
 
-Với head sampling ở ứng dụng, spans bị loại trước khi vào BatchSpanProcessor queue, nên giảm trực tiếp số spans cần buffer. Ví dụ sampling 10% có thể làm giảm đáng kể queue load khi trace phân bố tương đối đồng đều.
+With head sampling in the application, spans are discarded before entering the BatchSpanProcessor queue, directly reducing buffering load. For example, 10% sampling can substantially reduce queue pressure when traces are relatively uniform.
 
-Với tail sampling ở Collector, ứng dụng vẫn gửi các spans cần thiết tới Collector để Collector quyết định giữ hay drop cả trace. Queue phía trước tail sampler vẫn phải chịu tải từ dữ liệu đến; không tính queue capacity theo tỷ lệ giữ cuối cùng.
+With tail sampling in the Collector, applications still send spans to the Collector so the Collector can decide whether to keep or drop the full trace. Queues upstream of the tail sampler still bear incoming traffic load; do not size them based on the final post-tail-sampling retention ratio.
 
-Các cách giảm telemetry load:
+Ways to reduce telemetry load:
 
-- Điều chỉnh sampling probability theo môi trường và lưu lượng.
-- Loại spans không có giá trị vận hành bằng filter có kiểm soát.
-- Giới hạn số attributes/events trên mỗi span.
-- Tránh ghi payload lớn hoặc dữ liệu nhạy cảm vào span.
-- Không tạo custom span cho mọi method nhỏ nếu instrumentation hiện tại đã đủ.
-- Chọn trace retention và sampling theo nhu cầu điều tra.
+- Tune sampling probability by environment and traffic.
+- Drop spans without operational value using controlled filters.
+- Cap attribute/event counts per span.
+- Avoid putting large payloads or sensitive data into spans.
+- Avoid creating custom spans for every tiny method when existing instrumentation suffices.
+- Align trace retention and sampling with investigative needs.
 
-Không giảm sampling chỉ để che một backend đang quá tải mà không xem xét tác động tới khả năng điều tra production.
+Do not slash sampling merely to mask an overloaded backend without evaluating the impact on production debugging capability.
 
-## 12. Theo dõi queue và cảnh báo saturation
+## 12. Monitoring Queues and Alerting on Saturation
 
-Collector cung cấp internal metrics để giám sát queue và luồng dữ liệu.
+The Collector exposes internal metrics to monitor queues and data flow.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| otelcol_exporter_queue_size | Số đơn vị hiện đang nằm trong sending queue |
-| otelcol_exporter_queue_capacity | Capacity của sending queue |
-| otelcol_exporter_enqueue_failed_spans | Số spans không thể đưa vào queue |
-| otelcol_exporter_send_failed_spans | Số spans gặp lỗi khi gửi tới backend |
-| otelcol_exporter_sent_spans | Số spans export thành công |
-| otelcol_receiver_refused_spans | Số spans receiver từ chối |
-| otelcol_processor_refused_spans | Số spans bị processor từ chối, ví dụ memory limiter |
+| otelcol_exporter_queue_size | Units currently waiting in the sending queue |
+| otelcol_exporter_queue_capacity | Capacity of the sending queue |
+| otelcol_exporter_enqueue_failed_spans | Spans that failed to enqueue |
+| otelcol_exporter_send_failed_spans | Spans that encountered errors sending to backend |
+| otelcol_exporter_sent_spans | Spans exported successfully |
+| otelcol_receiver_refused_spans | Spans refused by the receiver |
+| otelcol_processor_refused_spans | Spans refused by a processor, e.g., memory limiter |
 
-Tên metric Prometheus có thể thay đổi suffix hoặc cách chuẩn hóa theo Collector version và cấu hình Prometheus reader. Hãy kiểm tra endpoint internal metrics thực tế trước khi viết alert.
+Prometheus metric suffixes or normalization can vary by Collector version and Prometheus reader setup. Inspect the actual internal metrics endpoint before writing alerts.
 
-### 12.1. Tỷ lệ queue utilization
+### 12.1. Queue Utilization Ratio
 
-Nếu queue size và capacity có cùng đơn vị:
+When queue size and capacity share the same unit:
 
 ~~~promql
 otelcol_exporter_queue_size
@@ -515,9 +515,9 @@ otelcol_exporter_queue_size
 clamp_min(otelcol_exporter_queue_capacity, 1)
 ~~~
 
-OpenTelemetry Collector scaling guide gợi ý xem xét scale khi queue thường xuyên đạt khoảng 60–70% capacity. Đây là tín hiệu vận hành để điều tra, không phải ngưỡng bắt buộc cho mọi hệ thống.
+The OpenTelemetry Collector scaling guide suggests considering scaling when queues consistently reach roughly 60–70% capacity. This is an operational signal to investigate, not a strict mandate for every system.
 
-### 12.2. Cảnh báo queue gần đầy
+### 12.2. Alerting on Near-Full Queues
 
 ~~~promql
 (
@@ -527,7 +527,7 @@ OpenTelemetry Collector scaling guide gợi ý xem xét scale khi queue thườn
 ) > 0.7
 ~~~
 
-Có thể yêu cầu điều kiện duy trì vài phút để tránh alert khi có burst ngắn:
+Require the condition to hold for several minutes to avoid alerting on short bursts:
 
 ~~~yaml
 - alert: OTelExporterQueueNearCapacity
@@ -541,224 +541,223 @@ Có thể yêu cầu điều kiện duy trì vài phút để tránh alert khi c
   labels:
     severity: warning
   annotations:
-    summary: "OpenTelemetry exporter queue đang gần đầy"
-    description: "Queue utilization đã vượt 70% trong 5 phút."
+    summary: "OpenTelemetry exporter queue is nearing capacity"
+    description: "Queue utilization has exceeded 70% for 5 minutes."
 ~~~
 
-Ví dụ trên cần thêm label phân biệt exporter/service nếu Prometheus scrape nhiều Collector hoặc nhiều exporter. Hãy giữ các label có ích để tìm đúng pipeline.
+This example needs extra labels distinguishing exporter/service if Prometheus scrapes multiple Collectors or exporters. Keep helpful labels to locate the exact pipeline.
 
-### 12.3. Cảnh báo enqueue failures
+### 12.3. Alerting on Enqueue Failures
 
 ~~~promql
 increase(otelcol_exporter_enqueue_failed_spans[5m]) > 0
 ~~~
 
-Enqueue failure cho thấy dữ liệu không vào được sending queue. Điều tra queue capacity, memory/disk, tốc độ ingest và khả năng export.
+Enqueue failures indicate data could not enter the sending queue. Investigate queue capacity, memory/disk, ingest rate, and export capacity.
 
-### 12.4. Cảnh báo send failures
+### 12.4. Alerting on Send Failures
 
 ~~~promql
 rate(otelcol_exporter_send_failed_spans[5m]) > 0
 ~~~
 
-Send failure có thể được retry; nó không tự chứng minh dữ liệu đã mất. Kết hợp với queue size, enqueue failures, retry duration và Collector logs để đánh giá.
+Send failures may be retried; they do not by themselves prove data loss. Correlate with queue size, enqueue failures, retry duration, and Collector logs to assess impact.
 
-### 12.5. Theo dõi queue ở SDK ứng dụng
+### 12.5. Monitoring the Application SDK Queue
 
-OpenTelemetry SDK có semantic conventions cho các metric như:
+The OpenTelemetry SDK defines semantic conventions for metrics such as:
 
 - otel.sdk.processor.span.queue.size
 - otel.sdk.processor.span.queue.capacity
 - otel.sdk.processor.span.processed
 
-Các metric SDK này có mức ổn định còn đang phát triển và mức hỗ trợ phụ thuộc SDK/version/exporter. Chỉ dùng khi ứng dụng thực sự export các internal metrics đó. Không giả định chúng luôn xuất hiện trong mọi cấu hình Spring Boot.
+These SDK metrics have evolving stability levels and support depends on SDK/version/exporter. Use them only if your application actually exports those internal metrics. Do not assume they appear automatically in every Spring Boot setup.
 
-## 13. Phân biệt queue đầy với backend chậm
+## 13. Distinguishing Full Queues from a Slow Backend
 
-Queue tăng là triệu chứng, cần tìm nguyên nhân phía sau:
+Queue growth is a symptom; find the underlying cause:
 
-| Dấu hiệu | Khả năng | Việc cần kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| Queue tăng, send failures tăng | Backend hoặc network lỗi | DNS, TLS, auth, endpoint và backend health |
-| Queue tăng, send failures thấp, sent rate thấp | Backend xử lý chậm hoặc ít consumer | Export latency, consumer count, backend throughput |
-| Queue đầy, enqueue failures tăng | Capacity không đủ hoặc outage kéo dài | Queue size, retry window và storage |
-| Memory limiter refused tăng | Collector thiếu memory | Memory limit, batch size, queue footprint và replica |
-| Receiver refused tăng | Collector không nhận thêm được dữ liệu | Pipeline pressure, memory limiter, receiver và upstream retry |
-| Queue size giảm nhưng backend thiếu trace | Có thể đã drop hoặc filter | Enqueue failures, retry timeout, sampling và backend query |
-| Queue luôn gần đầy sau khi tăng capacity | Throughput mất cân bằng lâu dài | Backend capacity, network và ingest rate |
+| Queue grows, send failures rise | Backend or network failure | DNS, TLS, auth, endpoint, and backend health |
+| Queue grows, send failures low, sent rate low | Slow backend processing or too few consumers | Export latency, consumer count, backend throughput |
+| Queue full, enqueue failures rise | Insufficient capacity or prolonged outage | Queue size, retry window, and storage |
+| Memory limiter refusals rise | Collector short on memory | Memory limit, batch size, queue footprint, and replicas |
+| Receiver refusals rise | Collector cannot accept more data | Pipeline pressure, memory limiter, receiver, and upstream retries |
+| Queue drops yet backend misses traces | Data may have been dropped or filtered | Enqueue failures, retry timeout, sampling, and backend queries |
+| Queue stays near full after raising capacity | Chronic throughput imbalance | Backend capacity, network, and ingest rate |
 
-Không scale Collector một cách tự động khi backend đã là bottleneck. Thêm Collector hoặc exporter consumers có thể làm backend nhận tải lớn hơn và khiến sự cố nặng hơn.
+Do not auto-scale the Collector when the backend is already the bottleneck. Adding Collectors or exporter consumers can push even more load onto the backend and worsen the incident.
 
-## 14. Kiểm thử queue saturation
+## 14. Testing Queue Saturation
 
-Một bài kiểm thử hữu ích cần mô phỏng tốc độ ingest, tốc độ export và thời gian gián đoạn.
+A useful test simulates ingest rate, export rate, and outage duration.
 
-### Phần A — Baseline
+### Part A — Baseline
 
-1. Chạy ứng dụng Spring Boot có Spring Modulith observability.
-2. Gửi request tạo tương tác qua nhiều application modules.
-3. Xác nhận spans xuất hiện trong Collector và backend.
-4. Ghi nhận spans/giây, queue size, queue capacity, memory và export latency.
-5. Đo baseline trong một khoảng thời gian đủ ổn định.
+1. Run the Spring Boot application with Spring Modulith observability.
+2. Send requests exercising interactions across multiple application modules.
+3. Confirm spans appear in the Collector and backend.
+4. Record spans/second, queue size, queue capacity, memory, and export latency.
+5. Measure the baseline over a stable window.
 
-### Phần B — Tăng tải
+### Part B — Ramping Load
 
-1. Tăng request rate theo từng mức có kiểm soát.
-2. Theo dõi số spans được tạo sau sampling.
-3. Quan sát queue SDK và Collector nếu có metrics.
-4. Ghi nhận thời điểm queue vượt 60%, 70%, 90% và thời điểm có enqueue failures.
-5. So sánh throughput gửi thành công với throughput nhận vào.
+1. Increase request rate in controlled steps.
+2. Track post-sampling span creation rate.
+3. Observe SDK and Collector queues if metrics are available.
+4. Note when queues cross 60%, 70%, 90%, and when enqueue failures begin.
+5. Compare successful export throughput against incoming throughput.
 
-### Phần C — Mô phỏng backend outage
+### Part C — Simulating Backend Outage
 
-1. Dùng môi trường test để tạm dừng hoặc chặn kết nối từ Collector tới backend.
-2. Tiếp tục gửi request ở tốc độ đã xác định.
-3. Quan sát queue tăng và retry hoạt động.
-4. Xác nhận queue đạt capacity có hành vi overflow đúng cấu hình.
-5. Kiểm tra Collector memory không vượt resource limit.
-6. Khôi phục backend và quan sát tốc độ drain queue.
-7. Kiểm tra trace có thể truy vấn ở backend sau khi export hoàn tất.
+1. In a test environment, pause or block connectivity from the Collector to the backend.
+2. Continue sending requests at a fixed rate.
+3. Observe queue growth and retry activity.
+4. Confirm queue saturation triggers the configured overflow behavior.
+5. Verify Collector memory stays within resource limits.
+6. Restore the backend and observe queue drain rate.
+7. Verify traces become queryable in the backend once export finishes.
 
-### Phần D — Kiểm tra restart Collector
+### Part D — Testing Collector Restart
 
-1. Bật persistent queue trên volume thử nghiệm.
-2. Tạo backlog khi backend không khả dụng.
-3. Restart Collector trong môi trường test.
-4. Xác nhận queue được phục hồi từ storage.
-5. Khôi phục backend và kiểm tra batch được gửi tiếp.
-6. Thử disk gần đầy để xác định cảnh báo và hành vi lỗi.
+1. Enable a persistent queue on a test volume.
+2. Build up a backlog while the backend is unavailable.
+3. Restart the Collector in the test environment.
+4. Confirm the queue recovers from storage.
+5. Restore the backend and verify queued batches resume exporting.
+6. Test near-full disk to verify alerts and failure behavior.
 
-### Bảng kết quả mong đợi
+### Expected Results Table
 
-| Tình huống | SDK queue | Collector queue | Kết quả cần xác nhận |
+| Scenario | SDK Queue | Collector Queue | Result to Verify |
 |---|---|---|---|
-| Backend hoạt động bình thường | Thấp/ổn định | Thấp/ổn định | Export rate theo kịp ingest |
-| Backend chậm | Có thể tăng | Tăng | Queue chưa đầy, latency tăng |
-| Backend outage ngắn | Tăng tới giới hạn | Tăng tới giới hạn | Retry và buffer hấp thụ gián đoạn |
-| SDK queue đầy | Drop spans mới | Có thể không nhận đủ dữ liệu | Ứng dụng vẫn xử lý request, telemetry thiếu |
-| Collector queue đầy | App có thể nhận lỗi export hoặc retry | Enqueue failures tăng | Có nguy cơ mất batch |
-| Collector restart với RAM queue | Không liên quan | Queue RAM mất | Dữ liệu đang chờ có thể mất |
-| Collector restart với WAL | Không liên quan | Queue được khôi phục nếu storage còn tốt | Batch tiếp tục export |
-| Backend phục hồi | Queue giảm | Queue drain dần | Trace mới xuất hiện, backlog trở về bình thường |
+| Backend healthy | Low/stable | Low/stable | Export rate keeps up with ingest |
+| Slow backend | May rise | Rising | Queue not yet full, latency climbs |
+| Brief backend outage | Rises toward limit | Rises toward limit | Retries and buffers absorb disruption |
+| SDK queue full | Drops new spans | May receive incomplete data | App still processes requests, telemetry incomplete |
+| Collector queue full | App may see export errors or retries | Enqueue failures rise | Risk of batch loss |
+| Collector restart with RAM queue | Unrelated | RAM queue lost | Pending data may be lost |
+| Collector restart with WAL | Unrelated | Queue recovered if storage intact | Batches resume exporting |
+| Backend recovers | Queue drops | Queue drains steadily | New traces appear, backlog normalizes |
 
-Đây là kết quả kỳ vọng của bài thực hành, không phải báo cáo một cluster hoặc backend đã được chạy trong repository.
+These are expected lab outcomes, not test results from a cluster or backend already run inside this repository.
 
-## 15. Runbook khi queue telemetry tăng cao
+## 15. Runbook When Telemetry Queues Grow High
 
-Khi queue vượt ngưỡng, xử lý theo thứ tự:
+When queues cross thresholds, proceed in order:
 
-### Bước 1 — Xác định queue nào đang đầy
+### Step 1 — Identify Which Queue Is Filling
 
-- Queue của BatchSpanProcessor trong ứng dụng?
-- Sending queue của exporter Collector?
-- Queue persistent đang đầy disk?
-- Queue của log hoặc metrics pipeline?
+- BatchSpanProcessor queue in the application?
+- Collector exporter sending queue?
+- Persistent queue filling disk?
+- Log or metrics pipeline queue?
 
-Không tăng mọi queue cùng lúc.
+Do not enlarge every queue at once.
 
-### Bước 2 — Xác định ingest và drain rate
+### Step 2 — Determine Ingest and Drain Rates
 
-Đo dữ liệu đến và dữ liệu gửi thành công. Nếu ingest lớn hơn drain trong thời gian dài, queue sẽ tiếp tục tăng.
+Measure incoming data vs. successfully exported data. If ingest exceeds drain over a sustained window, the queue will keep climbing.
 
-### Bước 3 — Kiểm tra downstream
+### Step 3 — Inspect Downstream
 
-Kiểm tra backend latency, error rate, network, TLS, authentication, quota và ingest capacity. Nếu backend đã quá tải, thêm consumers có thể làm tình hình xấu hơn.
+Check backend latency, error rates, network, TLS, authentication, quotas, and ingest capacity. If the backend is already overloaded, adding consumers can make matters worse.
 
-### Bước 4 — Giảm lượng telemetry không cần thiết
+### Step 4 — Trim Unnecessary Telemetry
 
-Xem sampling, filter, span attributes, event count và log volume. Giảm dữ liệu không cần thiết thường hiệu quả hơn việc tăng queue liên tục.
+Review sampling, filters, span attributes, event counts, and log volume. Cutting unneeded data is generally more effective than endlessly growing queues.
 
-### Bước 5 — Điều chỉnh queue và retry
+### Step 5 — Tune Queue and Retries
 
-Nếu outage ngắn và resource còn đủ, tăng capacity có kiểm soát. Nếu cần chịu restart Collector, dùng persistent queue với volume bền vững. Điều chỉnh max_elapsed_time cùng queue capacity để phù hợp thời gian outage chấp nhận được.
+If outages are brief and resources permit, raise capacity deliberately. To survive Collector restarts, use a persistent queue on durable storage. Tune max_elapsed_time alongside queue capacity to match your acceptable outage window.
 
-### Bước 6 — Kiểm tra backpressure
+### Step 6 — Check Backpressure
 
-Nếu bật block_on_overflow, đo latency ở receiver và upstream. Đảm bảo request timeout và retry policy không tạo ra vòng retry kéo dài.
+If block_on_overflow is enabled, measure latency at receivers and upstream callers. Ensure request timeouts and retry policies do not trigger cascading retry storms.
 
-### Bước 7 — Xác nhận khôi phục
+### Step 7 — Verify Recovery
 
-Queue phải giảm dần, enqueue failures ngừng tăng, send failures trở về mức bình thường và backend truy vấn được telemetry mới. Ghi lại thời gian backlog được drain và lượng dữ liệu có thể đã bị drop.
+Queues should drain steadily, enqueue failures should stop increasing, send failures should return to baseline, and new telemetry should be queryable in the backend. Document how long backlog drain took and how much data may have been dropped.
 
-## 16. Những lỗi cấu hình thường gặp
+## 16. Common Configuration Mistakes
 
-### 16.1. Tăng queue mà không đo memory
+### 16.1. Raising Queues Without Measuring Memory
 
-Queue lớn giữ nhiều object hơn trong RAM. Với SDK, điều này làm tăng heap của ứng dụng; với Collector, nó làm tăng memory footprint của process. Tính capacity cùng kích thước item và headroom.
+Larger queues hold more objects in RAM. In the SDK, that raises application heap; in the Collector, it increases process memory footprint. Calculate capacity alongside item size and headroom.
 
-### 16.2. Nhầm queue capacity với batch size
+### 16.2. Confusing Queue Capacity with Batch Size
 
-Queue capacity là tổng lượng dữ liệu đang chờ; batch size là lượng dữ liệu gửi trong một lần. Chúng có đơn vị khác nhau ở các tầng và không thể thay thế cho nhau.
+Queue capacity is total buffered data; batch size is data sent per export call. They operate at different layers with different semantics and cannot substitute for one another.
 
-### 16.3. Nhầm schedule delay với retry interval
+### 16.3. Confusing Schedule Delay with Retry Interval
 
-Schedule delay quyết định thời điểm BSP bắt đầu export batch. Retry interval quyết định khoảng chờ giữa các lần thử lại khi export thất bại. Chúng điều khiển hai giai đoạn khác nhau.
+Schedule delay governs when BSP initiates a batch export. Retry interval governs the wait between retry attempts after a failed export. They control two separate stages.
 
-### 16.4. Để retry vô hạn nhưng không có storage
+### 16.4. Infinite Retries Without Persistent Storage
 
-Retry không giới hạn với in-memory queue có thể giữ dữ liệu trong RAM cho đến khi process bị OOM hoặc queue đầy. Cần giới hạn queue và quyết định rõ thời gian retry.
+Unbounded retries with an in-memory queue can pin data in RAM until the process OOMs or the queue fills. Bound the queue and define explicit retry limits.
 
-### 16.5. Dùng persistent queue nhưng không cấp persistent volume
+### 16.5. Using Persistent Queues Without Persistent Volumes
 
-Nếu storage nằm trên filesystem tạm thời của container, restart hoặc reschedule có thể làm mất WAL. Persistent queue chỉ có tác dụng khi storage thật sự bền vững.
+If storage sits on an ephemeral container filesystem, restarts or rescheduling can wipe the WAL. Persistent queues only protect across restarts when backed by truly durable storage.
 
-### 16.6. Đặt memory_limiter sau batch
+### 16.6. Placing memory_limiter After batch
 
-Batch processor có thể giữ dữ liệu trước khi memory limiter kiểm tra. Đặt memory limiter đầu tiên trong pipeline để giảm áp lực sớm.
+The batch processor can buffer data before the memory limiter inspects it. Place memory_limiter first in the pipeline to apply backpressure early.
 
-### 16.7. Thêm exporter consumers mà không kiểm tra backend
+### 16.7. Adding Exporter Consumers Without Checking the Backend
 
-Nhiều consumers hơn có thể tăng tốc export nếu Collector thiếu worker. Nhưng nếu backend đã quá tải, thêm consumers chỉ tăng áp lực. Theo dõi latency và send failures trước khi điều chỉnh.
+More consumers can speed up export if the Collector lacks workers. However, if the backend is already saturated, more consumers just add pressure. Inspect latency and send failures before tuning.
 
-### 16.8. Không giám sát enqueue failures
+### 16.8. Failing to Monitor Enqueue Failures
 
-Queue size có thể dao động hoặc giảm sau khi drop dữ liệu. Chỉ nhìn queue size có thể bỏ lỡ sự cố. Theo dõi enqueue failures và refused metrics song song.
+Queue size can fluctuate or drop after discarding data. Watching queue size alone can miss incidents. Monitor enqueue failures and refused metrics in parallel.
 
-### 16.9. Dùng queue telemetry thay cho event durability
+### 16.9. Substituting Telemetry Queues for Event Durability
 
-Trace và metrics exporter có thể sampling, drop hoặc hết retry. Nếu event nghiệp vụ cần bảo đảm giao nhận, dùng Event Publication Registry, transactional outbox hoặc message broker phù hợp. Không coi telemetry queue là hàng đợi nghiệp vụ.
+Trace and metric exporters can sample, drop, or exhaust retries. When business events require guaranteed delivery, use Spring Modulith's Event Publication Registry, a transactional outbox, or an appropriate message broker. Never treat telemetry queues as business queues.
 
-## 17. Checklist triển khai production
+## 17. Production Deployment Checklist
 
-- [ ] Đã phân biệt queue của SDK, Collector và metrics registry.
-- [ ] Queue size và batch size có đơn vị rõ ràng.
-- [ ] Max batch size không lớn hơn max queue size.
-- [ ] Đã cấu hình đúng namespace theo Spring Boot version.
-- [ ] Export timeout và OTLP request timeout được phối hợp hợp lý.
-- [ ] Đã đo sampled spans/giây và export throughput thực tế.
-- [ ] Queue capacity đủ cho outage window đã chọn và có headroom.
-- [ ] Memory budget tính cả queue, batch và retry.
-- [ ] Collector exporter có sending queue và retry policy phù hợp.
-- [ ] Persistent queue dùng volume bền vững và có disk alert.
-- [ ] memory_limiter đứng đầu pipeline.
-- [ ] Đã quyết định có bật block_on_overflow sau khi kiểm thử backpressure.
-- [ ] Có dashboard queue size/capacity, enqueue failures, send failures và memory.
-- [ ] Có cảnh báo queue utilization và enqueue failures.
-- [ ] Đã kiểm thử backend outage, Collector restart và queue saturation.
-- [ ] Có runbook xác định queue nào đầy và cách drain backlog.
-- [ ] Không dùng telemetry queue thay thế event delivery hoặc audit durability.
+- [ ] Distinguished SDK, Collector, and metrics registry queues.
+- [ ] Queue size and batch size units clearly defined.
+- [ ] Max batch size is not larger than max queue size.
+- [ ] Correct namespace configured for the Spring Boot version.
+- [ ] Export timeout and OTLP request timeout aligned properly.
+- [ ] Measured sampled spans/second and real export throughput.
+- [ ] Queue capacity sized for chosen outage window with headroom.
+- [ ] Memory budget accounts for queues, batches, and retries.
+- [ ] Collector exporter configured with appropriate sending queue and retry policy.
+- [ ] Persistent queue uses durable volume with disk alerts.
+- [ ] memory_limiter placed first in the pipeline.
+- [ ] Decided on block_on_overflow only after backpressure testing.
+- [ ] Dashboards cover queue size/capacity, enqueue failures, send failures, and memory.
+- [ ] Alerts configured for queue utilization and enqueue failures.
+- [ ] Tested backend outages, Collector restarts, and queue saturation.
+- [ ] Runbook exists for identifying which queue is full and draining backlogs.
+- [ ] Telemetry queues are not used in place of event delivery or audit durability.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- Queue chỉ hấp thụ chênh lệch tốc độ trong một khoảng thời gian hữu hạn; nó không làm backend nhanh hơn.
-- BatchSpanProcessor giữ spans trong app process; queue đầy có thể làm drop spans mà không chặn request nghiệp vụ.
-- Spring Boot 4.x và 3.5 dùng namespace cấu hình queue tracing khác nhau.
-- Collector exporter sending queue có thể giữ batch trong RAM hoặc persistent storage; capacity phụ thuộc sizer và exporter component.
-- Retry duration, queue capacity, memory limit và backend throughput phải được thiết kế cùng nhau.
-- memory_limiter nên đứng đầu Collector pipeline; queue saturation cần được theo dõi bằng queue size, capacity và enqueue failures.
-- Persistent queue giúp phục hồi sau Collector restart nhưng vẫn bị giới hạn bởi disk, capacity và retry policy.
-- Khi queue liên tục tăng, phải xử lý mất cân bằng ingest/drain hoặc backend bottleneck thay vì chỉ tăng buffer.
+- Queues only absorb rate mismatches over a finite window; they do not make the backend faster.
+- BatchSpanProcessor buffers spans in the application process; a full queue drops spans without blocking business requests.
+- Spring Boot 4.x and 3.5 use different tracing queue property namespaces.
+- Collector exporter sending queues can buffer batches in RAM or persistent storage; capacity depends on the sizer and exporter component.
+- Retry duration, queue capacity, memory limits, and backend throughput must be designed together.
+- memory_limiter should come first in Collector pipelines; queue saturation must be monitored via queue size, capacity, and enqueue failures.
+- Persistent queues help survive Collector restarts, yet remain bounded by disk space, capacity, and retry policies.
+- When queues grow continuously, fix the ingest/drain imbalance or backend bottleneck rather than endlessly enlarging buffers.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot 4.x — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Mapping OpenTelemetry SDK batch processor settings sang Spring Boot properties.
-2. [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html) — Queue, batch size, schedule delay và timeout của Micrometer Tracing OpenTelemetry.
+1. [Spring Boot 4.x — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Mapping OpenTelemetry SDK batch processor settings to Spring Boot properties.
+2. [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html) — Queue, batch size, schedule delay, and timeout properties for Micrometer Tracing OpenTelemetry.
 3. [Spring Boot 4.x — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — OpenTelemetry/OTLP tracing auto-configuration.
-4. [OpenTelemetry — BatchSpanProcessor Specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/) — Queue size, batch size, schedule delay và export timeout.
-5. [OpenTelemetry Java — Configure the SDK](https://opentelemetry.io/docs/languages/java/configuration/) — BatchSpanProcessor settings và giá trị mặc định.
-6. [OpenTelemetry Collector — Resiliency](https://opentelemetry.io/docs/collector/resiliency/) — Sending queue, retry, persistent storage/WAL và tình huống mất dữ liệu.
-7. [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/) — Queue size/capacity, enqueue failures, send failures và receive metrics.
-8. [OpenTelemetry Collector — Scaling](https://opentelemetry.io/docs/collector/scaling/) — Queue utilization, memory limiter và hướng dẫn scale Collector.
-9. [OpenTelemetry Collector — Memory Limiter Processor](https://github.com/open-telemetry/opentelemetry-collector/tree/main/processor/memorylimiterprocessor) — Soft/hard memory limit và thứ tự processor.
-10. [OpenTelemetry — SDK Metrics Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/) — Metrics theo dõi queue của SDK span processor.
-
+4. [OpenTelemetry — BatchSpanProcessor Specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/) — Queue size, batch size, schedule delay, and export timeout.
+5. [OpenTelemetry Java — Configure the SDK](https://opentelemetry.io/docs/languages/java/configuration/) — BatchSpanProcessor settings and defaults.
+6. [OpenTelemetry Collector — Resiliency](https://opentelemetry.io/docs/collector/resiliency/) — Sending queues, retries, persistent storage/WAL, and data-loss scenarios.
+7. [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/) — Queue size/capacity, enqueue failures, send failures, and receive metrics.
+8. [OpenTelemetry Collector — Scaling](https://opentelemetry.io/docs/collector/scaling/) — Queue utilization, memory limiter, and Collector scaling guidance.
+9. [OpenTelemetry Collector — Memory Limiter Processor](https://github.com/open-telemetry/opentelemetry-collector/tree/main/processor/memorylimiterprocessor) — Soft/hard memory limits and processor ordering.
+10. [OpenTelemetry — SDK Metrics Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/) — Metrics for monitoring SDK span processor queues.

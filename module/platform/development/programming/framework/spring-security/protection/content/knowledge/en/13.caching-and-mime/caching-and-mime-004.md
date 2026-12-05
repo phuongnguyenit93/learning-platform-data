@@ -1,24 +1,24 @@
-# CacheControlHeadersWriter và header do ứng dụng đã đặt
+# CacheControlHeadersWriter and Application-Set Headers
 
-## Bối cảnh: Spring Security có ghi đè chính sách cache của ứng dụng không?
+## Context: Does Spring Security Override Application Cache Policies?
 
-Một API trong Spring Security có thể trả hồ sơ cá nhân qua `GET /api/me`. Trong khi đó, cùng ứng dụng phục vụ tệp `/assets/app.1a2b.js`, có thể cache lâu vì tên tệp đã gắn dấu vân tay nội dung. Nếu áp một chính sách HTTP cache cho mọi URL, hoặc để nhiều lớp tự thay đổi header, kết quả có thể vừa làm giảm hiệu năng vừa tạo nguy cơ lưu và phát lại dữ liệu nhạy cảm.
+An API in Spring Security may return a personal profile via `GET /api/me`. Meanwhile, the same application serves `/assets/app.1a2b.js`, which can be cached long-term because the filename includes a content fingerprint. Applying a single HTTP cache policy to every URL, or letting multiple layers modify headers independently, can both hurt performance and create the risk of storing and replaying sensitive data.
 
-Spring Security mặc định bổ sung bộ header chống cache nhằm bảo vệ nội dung người dùng. Tuy nhiên, **ứng dụng được phép chủ động đặt chính sách cache của chính mình**. Trong Servlet, thành phần đảm nhiệm quy tắc này là `CacheControlHeadersWriter`; trong Reactive, thành phần tương ứng là `CacheControlServerHttpHeadersWriter`.
+By default, Spring Security adds a set of anti-cache headers to protect user content. However, **the application is allowed to proactively set its own cache policy**. In Servlet, the component enforcing this rule is `CacheControlHeadersWriter`; in Reactive, the corresponding component is `CacheControlServerHttpHeadersWriter`.
 
-Bài thuộc chương **Bộ nhớ đệm và MIME** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**, nơi người học cấu hình phòng vệ HTTP và trình duyệt cho cả Servlet/WebFlux, kiểm thử các đường truy cập và chẩn đoán xung đột khi triển khai. Trọng tâm ở đây là **quyền ưu tiên giữa header mặc định của Spring Security và header response đã có**, không phải thay thế các lớp bảo vệ CSRF, CORS, CSP, HSTS, firewall, session hoặc kiểm tra MIME.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, where learners configure HTTP and browser defenses for both Servlet/WebFlux, test access paths, and diagnose deployment conflicts. The focus here is **precedence between Spring Security's default headers and existing response headers**, not replacing CSRF, CORS, CSP, HSTS, firewall, session, or MIME protection layers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chức năng của `CacheControlHeadersWriter` và bộ header mà Spring Security cung cấp mặc định.
-- Xác định chính xác khi nào **Servlet writer thêm header** và khi nào **bỏ qua toàn bộ bộ header cache**.
-- Hiểu hậu quả của việc ứng dụng chỉ đặt `Cache-Control`, `Pragma` hoặc `Expires`.
-- Chọn chính sách phù hợp cho response nhạy cảm, nội dung cá nhân hóa và tài nguyên công khai; không nhầm cache policy với authorization.
-- Cấu hình Servlet/WebFlux, kiểm thử bằng MockMvc/WebTestClient và đo lại header qua CDN/gateway.
+- Explain the role of `CacheControlHeadersWriter` and the header set Spring Security supplies by default.
+- Determine exactly when the **Servlet writer adds headers** and when it **skips the entire cache header set**.
+- Understand the consequences when an application sets only `Cache-Control`, `Pragma`, or `Expires`.
+- Choose appropriate policies for sensitive responses, personalized content, and public resources; avoid confusing cache policy with authorization.
+- Configure Servlet/WebFlux, test with MockMvc/WebTestClient, and re-measure headers through CDN/gateway.
 
-## 1. Bộ header mặc định của Spring Security
+## 1. Spring Security's Default Header Set
 
-Khi tính năng HTTP security headers mặc định được bật và response chưa có chính sách cache do ứng dụng đặt, Spring Security cung cấp:
+When default HTTP security headers are enabled and the response has no application-set cache policy yet, Spring Security provides:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -26,88 +26,88 @@ Pragma: no-cache
 Expires: 0
 ```
 
-| Header/chỉ thị | Ý nghĩa chính | Giới hạn |
+| Header/directive | Primary meaning | Limitations |
 | --- | --- | --- |
-| `Cache-Control: no-store` | HTTP cache tuân thủ chuẩn không được lưu response. | Không tự xóa state JavaScript, `localStorage`, PWA `CacheStorage` hoặc mọi bản sao trước đây. |
-| `Cache-Control: no-cache` | Nếu được phép lưu, phải revalidate trước khi dùng lại bản đã lưu. | **Không đồng nghĩa** với cấm lưu. |
-| `max-age=0` | Không cho khoảng freshness dương. | Response vẫn có thể được lưu nếu không bị `no-store` cấm. |
-| `must-revalidate` | Khi bản lưu stale, phải xác thực lại thành công trước khi tái sử dụng. | Không thay thế `no-store`. |
-| `Pragma: no-cache` | Tương thích với hành vi cache cũ. | Ngữ nghĩa chuẩn trong RFC 9111 chủ yếu áp dụng cho **request**; response `Pragma` không phải cơ chế chống lưu chính. |
-| `Expires: 0` | Giá trị ngày không hợp lệ được xử lý như thời điểm quá khứ, khiến bản lưu stale. | Không tự cấm lưu body. |
+| `Cache-Control: no-store` | Compliant HTTP caches must not store the response. | Does not automatically clear JavaScript state, `localStorage`, PWA `CacheStorage`, or any prior copies. |
+| `Cache-Control: no-cache` | If allowed to be stored, must revalidate before reusing a stored copy. | **Not synonymous** with do not store. |
+| `max-age=0` | Grants no positive freshness interval. | Response can still be stored unless forbidden by `no-store`. |
+| `must-revalidate` | Once stale, must successfully revalidate before reuse. | Does not replace `no-store`. |
+| `Pragma: no-cache` | Compatibility with legacy cache behavior. | Standard semantics in RFC 9111 apply primarily to **requests**; response `Pragma` is not a primary anti-storage mechanism. |
+| `Expires: 0` | Invalid date value is treated as a time in the past, marking the entry stale. | Does not itself forbid storing the body. |
 
-Mục tiêu là tránh một phản hồi nhạy cảm bị browser cache giữ lại và hiển thị khi người khác dùng lại máy sau khi người đầu tiên đăng xuất. Các header này không loại bỏ nhu cầu xác thực, phân quyền, hủy session và xử lý trạng thái ở client.
+The goal is to prevent a sensitive response from remaining in the browser cache and appearing when someone else uses the machine after the first user logs out. These headers do not eliminate the need for authentication, authorization, session invalidation, and client-side state cleanup.
 
-**Lưu ý:** Các header bảo vệ khác (`X-Content-Type-Options`, HSTS, `X-Frame-Options`...) là những writer riêng. Việc tùy chỉnh **cache writer** không đồng nghĩa vô hiệu hóa mọi HTTP security header.
+**Note:** Other protective headers (`X-Content-Type-Options`, HSTS, `X-Frame-Options`, etc.) are separate writers. Customizing the **cache writer** does not disable all HTTP security headers.
 
-## 2. `CacheControlHeadersWriter` nằm ở đâu trong Servlet?
+## 2. Where Does `CacheControlHeadersWriter` Sit in Servlet?
 
-Tên đầy đủ của class:
+Full class name:
 
 ```java
 org.springframework.security.web.header.writers.CacheControlHeadersWriter
 ```
 
-Nó thực thi giao diện `HeaderWriter` và được cấu hình trong cơ chế security header của `HttpSecurity`, thường qua `HeadersWriterFilter`. Về mặt thiết kế, response từ servlet/controller có thể đặt header trước; Spring Security xem phản hồi tại thời điểm header writer hoạt động và chỉ bổ sung bộ mặc định nếu chưa có dấu hiệu ứng dụng tự quản lý cache.
+It implements the `HeaderWriter` interface and is configured within `HttpSecurity`'s security headers mechanism, typically via `HeadersWriterFilter`. By design, a servlet/controller can set headers on the response first; Spring Security inspects the response when the header writer runs and adds the default set only if there is no sign that the application is managing caching itself.
 
 ```mermaid
 flowchart TD
-    A["Request vào SecurityFilterChain"] --> B["Xác thực / phân quyền và xử lý request"]
-    B --> C["Ứng dụng tạo response và header"]
+    A["Request enters SecurityFilterChain"] --> B["Authenticate / authorize and process request"]
+    B --> C["Application builds response and headers"]
     C --> D{"Status 304?"}
-    D -- "Có" --> E["Bỏ qua bộ cache headers mặc định"]
-    D -- "Không" --> F{"Đã có Cache-Control, Expires hoặc Pragma?"}
-    F -- "Có" --> E
-    F -- "Không" --> G["Thêm cả Cache-Control, Pragma, Expires mặc định"]
-    E --> H["Response gửi về client"]
+    D -- "Yes" --> E["Skip default cache headers set"]
+    D -- "No" --> F{"Already has Cache-Control, Expires, or Pragma?"}
+    F -- "Yes" --> E
+    F -- "No" --> G["Add default Cache-Control, Pragma, Expires"]
+    E --> H["Response sent to client"]
     G --> H
 ```
 
-Sơ đồ mô tả **điều kiện quyết định** của `CacheControlHeadersWriter` (Servlet), không khẳng định mọi filter hay handler luôn chạy theo một trình tự tuyến tính. Trên thực tế, servlet response có thể được commit ở nhiều vị trí, nên thứ tự filter và thời điểm ghi header vẫn cần xem xét.
+The diagram depicts the **decision conditions** of `CacheControlHeadersWriter` (Servlet), and does not imply every filter or handler always executes in a strictly linear order. In reality, a servlet response can be committed at multiple points, so filter ordering and header write timing must still be considered.
 
-### 2.1. Điểm dễ bỏ sót: chỉ cần **một** trong ba header đã có
+### 2.1. An Easily Missed Detail: Having **Just One** of the Three Headers
 
-Ở mã nguồn `CacheControlHeadersWriter` của Spring Security hiện hành, writer sẽ **bỏ qua** việc chèn toàn bộ bộ header mặc định nếu **bất kỳ** điều kiện nào đúng:
+In current Spring Security's `CacheControlHeadersWriter` source code, the writer **skips** inserting the entire default header set if **any** of the following conditions hold:
 
-- Response đã có `Cache-Control`.
-- Response đã có `Expires`.
-- Response đã có `Pragma`.
-- Status response là `304 Not Modified`.
+- The response already has `Cache-Control`.
+- The response already has `Expires`.
+- The response already has `Pragma`.
+- The response status is `304 Not Modified`.
 
-Đây là kiểm tra **sự hiện diện của header**, không phải kiểm tra header đó có **an toàn** hoặc **đầy đủ** hay không. Writer không xem `Cache-Control: public` là “nguy hiểm” rồi tự thay bằng `no-store`; ứng dụng đã đặt gì thì chính sách đó cần được ứng dụng chịu trách nhiệm.
+This is a check for **header presence**, not a check for whether that header is **safe** or **complete**. The writer does not treat `Cache-Control: public` as "dangerous" and replace it with `no-store`; whatever policy the application sets, the application must take responsibility for it.
 
-Có thể hình dung logic Servlet ở dạng mã giả độc lập:
+You can picture the Servlet logic in standalone pseudocode:
 
 ```java
-// Minh họa quyết định, không phải mã sao chép từ thư viện:
+// Decision illustration, not code copied from the library:
 if (status == 304 || has("Cache-Control")
         || has("Expires") || has("Pragma")) {
-    return; // Không thêm cả bộ mặc định
+    return; // Do not add the default set
 }
 writeDefaultCacheControlPragmaExpires();
 ```
 
-Kết quả trong các trường hợp điển hình:
+Outcomes in typical cases:
 
-| Response **trước khi** cache writer xử lý | Cache writer Servlet làm gì? | Điều cần chú ý |
+| Response **before** the cache writer runs | What does the Servlet cache writer do? | What to watch out for |
 | --- | --- | --- |
-| `200`, không có `Cache-Control`/`Expires`/`Pragma` | Thêm đủ **ba header mặc định**. | Dữ liệu được bảo vệ bằng `no-store` nếu không có tầng sau ghi đè. |
-| `200`, đã có `Cache-Control: no-store` | Không thêm `Pragma` hay `Expires`. | `no-store` đủ cho HTTP cache hiện đại; muốn tương thích legacy thì tự đặt đủ header có chủ đích. |
-| `200`, đã có `Cache-Control: public, max-age=3600` | Không thêm bộ chống cache. | Chỉ phù hợp với nội dung công khai, không dùng cho dữ liệu theo tài khoản. |
-| `200`, chỉ có `Pragma: no-cache` | Không thêm `Cache-Control` hay `Expires`. | **Nguy cơ cấu hình thiếu:** response `Pragma` không có ngữ nghĩa cấm lưu chuẩn. |
-| `200`, chỉ có `Expires: 0` | Không thêm `Cache-Control` hay `Pragma`. | Bản lưu có thể stale nhưng vẫn được lưu. |
-| `200`, chỉ có `ETag` hoặc `Last-Modified` | Có thể thêm bộ cache mặc định. | Validator đơn lẻ **không** báo rằng ứng dụng đã đặt chính sách cache. |
-| `304 Not Modified`, không có cả ba header | Không thêm bộ mặc định. | Kiểm tra chính sách của bản đã lưu và header trên luồng `200`/`304` tương ứng. |
-| `200`, chỉ có `Content-Type`, `CSP` hoặc HSTS | Thêm bộ cache mặc định. | Các header khác không ảnh hưởng điều kiện này. |
+| `200`, no `Cache-Control`/`Expires`/`Pragma` | Adds all **three default headers**. | Data is protected with `no-store` unless a later layer overrides it. |
+| `200`, already has `Cache-Control: no-store` | Does not add `Pragma` or `Expires`. | `no-store` suffices for modern HTTP caches; for legacy compatibility, explicitly set the full header set. |
+| `200`, already has `Cache-Control: public, max-age=3600` | Does not add anti-cache headers. | Appropriate only for public content, never for account-specific data. |
+| `200`, only `Pragma: no-cache` | Does not add `Cache-Control` or `Expires`. | **Risk of under-configuration:** response `Pragma` has no standard no-store semantics. |
+| `200`, only `Expires: 0` | Does not add `Cache-Control` or `Pragma`. | Cached entry may be stale yet still stored. |
+| `200`, only `ETag` or `Last-Modified` | May add the default cache set. | A validator alone does **not** signal that the application set a cache policy. |
+| `304 Not Modified`, none of the three headers | Does not add the default set. | Verify the policy of the stored entry and headers on the corresponding `200`/`304` flows. |
+| `200`, only `Content-Type`, `CSP`, or HSTS | Adds the default cache set. | Other headers do not affect this condition. |
 
-Một hiểu lầm thường gặp là “Spring Security thấy `Expires: 0` sẽ chỉ bổ sung `Cache-Control` còn thiếu”. Với Servlet writer nêu trên, **nó bỏ qua cả bộ**, vì coi response đã do ứng dụng chủ động quản lý cache. Vì vậy, kiểm thử chỉ sự hiện diện của `Pragma` hoặc `Expires` là không đủ.
+A common misconception is "if Spring Security sees `Expires: 0`, it will just fill in the missing `Cache-Control`." With the Servlet writer above, **it skips the entire set** because it assumes the application is already managing caching on that response. Therefore, testing only for the presence of `Pragma` or `Expires` is insufficient.
 
-### 2.2. `304` là trường hợp đặc biệt
+### 2.2. `304` Is a Special Case
 
-Với response `304 Not Modified`, `CacheControlHeadersWriter` của Servlet không tự thêm bộ chống cache mặc định. Điều này phù hợp với mục tiêu cho phép cơ chế **conditional GET** được thiết kế đúng phát huy tác dụng.
+For a `304 Not Modified` response, Servlet's `CacheControlHeadersWriter` does not automatically insert the default anti-cache headers. This aligns with allowing properly designed **conditional GET** flows to work.
 
-Nhưng **bỏ qua header writer không có nghĩa xóa các header đã tồn tại**: nếu ứng dụng đã đặt `Cache-Control` thì policy đó vẫn phải được xem xét. `304` không có body; một cache có thể dùng lại **body đã lưu trước đây** sau khi revalidation thành công. Với nội dung theo người dùng, origin phải **xác thực và phân quyền người gọi hiện tại trước khi trả `304`**, đồng thời giữ metadata cache hợp lệ cho biểu diễn tương ứng.
+However, **skipping the header writer does not remove existing headers**: if the application already set `Cache-Control`, that policy must still be evaluated. `304` carries no body; a cache may reuse **a previously stored body** after successful revalidation. For user-specific content, the origin must **authenticate and authorize the current caller before returning `304`**, while maintaining valid cache metadata for the corresponding representation.
 
-Ví dụ luồng hợp lệ cho tùy chọn giao diện ít nhạy cảm:
+Example valid flow for low-sensitivity UI preferences:
 
 ```http
 HTTP/1.1 200 OK
@@ -118,7 +118,7 @@ Content-Type: application/json
 {"theme":"dark"}
 ```
 
-Ở lượt tiếp theo, nếu vẫn có quyền và dữ liệu không đổi:
+On the next request, if still authorized and data is unchanged:
 
 ```http
 GET /api/preferences HTTP/1.1
@@ -132,37 +132,37 @@ Cache-Control: private, no-cache
 ETag: "prefs-17"
 ```
 
-Thực tế `304` có thêm các header được RFC 9110 quy định khi thích hợp. Không được trả `304` chỉ vì ETag trùng nếu session đã hết hạn, tài khoản đổi hoặc quyền xem đã bị thu hồi. Với dữ liệu bí mật dùng `no-store`, đừng dựa vào việc tái sử dụng bản lưu bằng ETag.
+In practice, `304` includes additional headers required by RFC 9110 where applicable. Never return `304` solely because the ETag matches if the session has expired, the account changed, or view permission was revoked. For confidential data using `no-store`, do not rely on ETag-based cache reuse.
 
-## 3. Header do ứng dụng đặt: `setHeader`, `addHeader` và `ResponseEntity`
+## 3. Application-Set Headers: `setHeader`, `addHeader`, and `ResponseEntity`
 
-### 3.1. Đặt chính sách cho một response
+### 3.1. Setting a Policy for a Response
 
-Trong Servlet, ứng dụng có thể dùng:
+In Servlet, the application can use:
 
 ```java
 response.setHeader("Cache-Control", "no-store");
 ```
 
-Nếu câu lệnh này chạy trước lúc cache writer quyết định, writer nhận thấy response đã có `Cache-Control` và **không thêm** bộ mặc định. Sau đó response thường chỉ còn `Cache-Control: no-store` trong nhóm ba header cache, trừ khi lớp khác đã thêm chúng.
+If this statement executes before the cache writer decides, the writer sees `Cache-Control` is already present and **does not add** the default set. Afterward, the response usually contains only `Cache-Control: no-store` among the three cache headers, unless another layer added the others.
 
-Tương tự, khi controller Spring MVC trả `ResponseEntity`:
+Similarly, when a Spring MVC controller returns `ResponseEntity`:
 
 ```java
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 
-// Tại controller đã được bảo vệ bằng authentication/authorization:
+// In a controller already protected by authentication/authorization:
 return ResponseEntity.ok()
     .cacheControl(CacheControl.noStore())
     .body(accountDto);
 ```
 
-`CacheControl.noStore()` tạo `Cache-Control: no-store`. Đây là cách chọn chính sách rõ ràng cho response nhạy cảm, không cần tắt cơ chế security headers mặc định. Đối với endpoint phục vụ file tĩnh, `CacheControl.maxAge(...)` có thể chỉ định cache công khai có thời hạn.
+`CacheControl.noStore()` emits `Cache-Control: no-store`. This is a clean way to set an explicit policy for sensitive responses without disabling the default security headers mechanism. For endpoints serving static files, `CacheControl.maxAge(...)` can specify time-bounded public caching.
 
-### 3.2. Đặt đủ bộ header nếu hệ thống cần tương thích cũ
+### 3.2. Setting the Full Header Set When Legacy Compatibility Is Needed
 
-Khi vẫn phải hỗ trợ proxy/client cũ và muốn cung cấp cả ba header, ứng dụng có thể chủ động phát:
+When older proxies/clients must still be supported and you want to emit all three headers, the application can explicitly send:
 
 ```java
 return ResponseEntity.ok()
@@ -173,57 +173,57 @@ return ResponseEntity.ok()
     .body(accountDto);
 ```
 
-`HttpHeaders` ở đây là `org.springframework.http.HttpHeaders`. Cách viết này minh họa chính sách đầy đủ; nếu Spring Security đã làm đúng việc và ứng dụng không ghi đè, không cần lặp lại ở mọi controller. Hãy dùng chính sách nhất quán và tập trung để tránh hai nguồn cùng quản lý header.
+`HttpHeaders` here is `org.springframework.http.HttpHeaders`. This style illustrates the full policy; if Spring Security already handles it properly and the application is not overriding it, there is no need to repeat it in every controller. Use a consistent, centralized policy to avoid two sources managing headers simultaneously.
 
-### 3.3. Không dùng `addHeader` để chồng chính sách mâu thuẫn
+### 3.3. Do Not Use `addHeader` to Stack Conflicting Policies
 
-Hai phương thức servlet response khác nhau:
+Two distinct servlet response methods:
 
 ```java
 response.setHeader("Cache-Control", "no-store");
 response.addHeader("Cache-Control", "public, max-age=600");
 ```
 
-`setHeader` **thay** những giá trị trước của header cùng tên; `addHeader` **bổ sung** giá trị. Kết quả có thể tạo nhiều giá trị `Cache-Control` mâu thuẫn. Các cache và proxy có thể kết hợp hoặc diễn giải các giá trị theo quy tắc riêng; đừng coi việc có chữ `no-store` trong một giá trị đồng nghĩa cấu hình cuối chắc chắn an toàn.
+`setHeader` **replaces** previous values of the same header name; `addHeader` **appends** a value. The result can produce multiple conflicting `Cache-Control` values. Caches and proxies may combine or interpret values according to their own rules; never assume that having `no-store` in one value means the final configuration is guaranteed safe.
 
-Nếu cần đổi policy do một filter khác đặt, phải xác định **thành phần sở hữu header cuối cùng** và dùng cơ chế thay thế nhất quán. Không viết filter “vá” bằng cách thêm `public` vào response đã có `no-store`. Cũng không viết filter “vá” bằng cách thêm `Pragma: no-cache` rồi tin writer sẽ tự điền phần còn lại.
+If you need to change a policy set by another filter, identify **which component owns the final header** and use a consistent replacement mechanism. Do not write a "patch" filter that appends `public` to a response already carrying `no-store`. Nor should you write a "patch" filter that adds `Pragma: no-cache` assuming the writer will fill in the rest.
 
-### 3.4. Header ở application và header sau reverse proxy
+### 3.4. Application Headers vs. Post-Reverse-Proxy Headers
 
-Một response ở origin có thể là:
+A response at the origin may be:
 
 ```http
 Cache-Control: no-store
 ```
 
-nhưng ở CDN lại thành:
+yet at the CDN become:
 
 ```http
 Cache-Control: public, max-age=600
 ```
 
-Bộ header của Spring Security không bảo vệ response nếu một gateway/edge **sửa** header sau khi ứng dụng đã trả, hoặc tự buộc cache dữ liệu riêng theo URL. Luôn so sánh tại origin và đường truy cập ngoài Internet/corporate network, nhất là với `/api/me`, bảng lương, hóa đơn, token và HTML trang đăng nhập.
+Spring Security's header set cannot protect a response if a gateway/edge **rewrites** headers after the application responds, or forces caching of private data by URL. Always compare at the origin and over the external Internet/corporate network path, especially for `/api/me`, payroll tables, invoices, tokens, and login HTML pages.
 
-## 4. Quy tắc sở hữu header nên thiết kế thế nào?
+## 4. How Should Header Ownership Rules Be Designed?
 
-Một chính sách phù hợp bắt đầu từ độ nhạy của dữ liệu và đối tượng được phép xem:
+A sound policy starts from data sensitivity and authorized audience:
 
-| Nhóm tài nguyên | `Cache-Control` gợi ý | Ai nên sở hữu chính sách? |
+| Resource group | Recommended `Cache-Control` | Who should own the policy? |
 | --- | --- | --- |
-| Hồ sơ, số dư, hóa đơn, trang tài khoản, response có token | `no-store` | Controller/filter chính sách chung; giữ mặc định Spring Security khi không cần ngoại lệ. |
-| Tùy chọn giao diện riêng ít nhạy cảm, cho phép browser lưu | `private, no-cache` | Handler/service rõ ràng; revalidation phải đi sau kiểm tra quyền. |
-| Cấu hình cá nhân ít nhạy cảm, chấp nhận cũ trong thời gian ngắn | `private, max-age=60` *(ví dụ)* | Nhóm API chịu trách nhiệm chấp nhận độ trễ sau thay đổi quyền. |
-| CSS/JS/ảnh tĩnh có tên hash nội dung | `public, max-age=31536000` | Static resource handler hoặc gateway, không áp dụng cho HTML có đăng nhập. |
-| API danh mục công khai | `public, max-age=300` *(ví dụ)* | Endpoint công khai và CDN có quy tắc tương ứng. |
-| `304` của tài nguyên được phép cache | Theo policy `200` tương ứng | Controller/lớp xử lý conditional request, sau kiểm tra quyền. |
+| Profiles, balances, invoices, account pages, responses with tokens | `no-store` | Controller or shared policy filter; keep Spring Security defaults when no exception is needed. |
+| Low-sensitivity private UI preferences, browser storage permitted | `private, no-cache` | Explicit handler/service; revalidation must follow permission checks. |
+| Low-sensitivity personal config tolerating short-term staleness | `private, max-age=60` *(example)* | API team accountable for staleness window after permission changes. |
+| Content-hashed static CSS/JS/images | `public, max-age=31536000` | Static resource handler or gateway, never applied to authenticated HTML. |
+| Public catalog APIs | `public, max-age=300` *(example)* | Public endpoint and CDN with matching rules. |
+| `304` for cacheable resources | Matches corresponding `200` policy | Controller/conditional request handler, after authorization checks. |
 
-**Nguyên tắc bảo mật:** `Cache-Control` điều khiển khả năng lưu và dùng lại HTTP response. Nó **không** là authorization. Với shared cache, hãy bảo đảm proxy/CDN không trả một bản cache cá nhân hóa của người A cho người B. `Vary: Cookie` có thể phân biệt biến thể nhưng không thay `no-store`, `private` hay phân quyền. `Pragma: no-cache` và `Expires: 0` cũng không thay cho `no-store`.
+**Security principle:** `Cache-Control` controls HTTP response storage and reuse. It is **not** authorization. With shared caches, ensure proxies/CDNs never serve Person A's cached personalized copy to Person B. `Vary: Cookie` can distinguish variants but does not replace `no-store`, `private`, or authorization. `Pragma: no-cache` and `Expires: 0` likewise do not replace `no-store`.
 
-## 5. Ví dụ đầy đủ trong Spring MVC (Servlet)
+## 5. Complete Example in Spring MVC (Servlet)
 
-Một ứng dụng đơn giản cần chặn `/api/me` nếu chưa đăng nhập; controller đặt `no-store`. Tệp tĩnh đã hash được phép cache dài hạn.
+A simple application needs to block `/api/me` if unauthenticated; the controller sets `no-store`. Hashed static files are permitted long-term caching.
 
-### 5.1. Giữ cache writer mặc định
+### 5.1. Keeping the Default Cache Writer
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -240,15 +240,15 @@ class ServletSecurityConfig {
             .requestMatchers("/api/me").authenticated()
             .anyRequest().permitAll());
 
-        // Không disable cacheControl; giữ security headers mặc định.
+        // Do not disable cacheControl; keep default security headers.
         return http.build();
     }
 }
 ```
 
-Đây là cấu hình cho Spring Security sử dụng DSL `SecurityFilterChain` hiện đại. Trong ứng dụng thật, xác thực, CSRF, session, CORS và các chính sách khác phải được cấu hình theo nhu cầu. Bảo vệ URL là điều kiện bắt buộc trước khi controller sử dụng thông tin tài khoản.
+This is a Spring Security configuration using the modern `SecurityFilterChain` DSL. In a real application, authentication, CSRF, session, CORS, and other policies must be configured as required. Securing the URL is mandatory before the controller accesses account details.
 
-### 5.2. Ghi `no-store` từ controller
+### 5.2. Writing `no-store` from the Controller
 
 ```java
 import java.util.Map;
@@ -271,9 +271,9 @@ class AccountServletController {
 }
 ```
 
-Response thành công có `Cache-Control: no-store`. Đây là giá trị ứng dụng đã đặt, nên **không giả định** Spring Security còn thêm `Pragma`/`Expires`. Nếu controller không đặt nhóm header cache, bộ mặc định của Spring Security thường xuất hiện với đầy đủ ba header.
+Successful responses carry `Cache-Control: no-store`. Since this value is set by the application, **do not assume** Spring Security also adds `Pragma`/`Expires`. If a controller does not set cache headers, Spring Security's default trio typically appears.
 
-### 5.3. Cache có chủ đích cho tài nguyên tĩnh
+### 5.3. Intentional Caching for Static Resources
 
 ```java
 import java.time.Duration;
@@ -296,36 +296,36 @@ class AssetsConfig implements WebMvcConfigurer {
 }
 ```
 
-Chỉ dùng quy tắc dài hạn nếu **tên tệp thay đổi khi nội dung thay đổi** (ví dụ `app.82ad14.js`). Đừng cho phép file chứa thông tin cá nhân được phục vụ từ đường dẫn này. Mã trên đặt `Cache-Control` cho resource handler; nó **không tự bảo đảm** các gateway downstream tôn trọng policy và cũng không tự cấp mọi header tương thích HTTP cũ.
+Use the long-lived rule only if **filenames change whenever content changes** (e.g. `app.82ad14.js`). Never allow files containing personal data to be served from this path. The code above sets `Cache-Control` for the resource handler; it **does not automatically guarantee** downstream gateways honor the policy, nor does it emit every legacy HTTP compatibility header.
 
-### 5.4. Khi nào cần disable `CacheControlHeadersWriter`?
+### 5.4. When Should You Disable `CacheControlHeadersWriter`?
 
-Nếu một hệ thống chủ động quản lý **tất cả** chính sách cache bằng filter hoặc gateway đáng tin cậy, có thể tắt riêng writer của Spring Security:
+If a system actively manages **all** cache policies through a trusted filter or gateway, you can disable only Spring Security's cache writer:
 
 ```java
 http.headers(headers -> headers
     .cacheControl(cache -> cache.disable()));
 ```
 
-Điều này **khác** với:
+This is **different** from:
 
 ```java
 http.headers(headers -> headers.disable());
 ```
 
-Dòng đầu tắt riêng writer cache mặc định. Dòng thứ hai tắt **toàn bộ cơ chế security headers qua config đó**, có thể ảnh hưởng các phòng vệ khác như `nosniff` hoặc HSTS. Không tắt toàn bộ chỉ để cache CSS/JS. Khi tắt riêng writer cache, phải chủ động bao phủ response thành công, lỗi, redirect và các route không đi qua controller thông thường.
+The first snippet disables only the default cache writer. The second disables **all security headers configured via that block**, which can affect other defenses such as `nosniff` or HSTS. Never disable all security headers just to cache CSS/JS. When disabling only the cache writer, you must proactively cover success responses, errors, redirects, and routes bypassing normal controllers.
 
-## 6. Tương ứng trong Spring WebFlux (Reactive)
+## 6. Corresponding Approach in Spring WebFlux (Reactive)
 
-Ở Reactive, Spring Security sử dụng class:
+In Reactive, Spring Security uses the class:
 
 ```java
 org.springframework.security.web.server.header.CacheControlServerHttpHeadersWriter
 ```
 
-Class này thực thi `ServerHttpHeadersWriter` và cung cấp cùng **bộ header chống cache mặc định**. Tài liệu Spring Security cũng cho phép ứng dụng chủ động gắn header vào `ServerHttpResponse` để quản lý việc cache, chẳng hạn cho CSS/JS. Logic cụ thể khi phát hiện header có trước và thời điểm response commit nên được kiểm tra theo **phiên bản Spring Security đang triển khai**. Bảng điều kiện `Pragma`/`Expires`/`304` ở mục 2 là chi tiết đã xác nhận từ **Servlet** `CacheControlHeadersWriter`, không tự suy rộng nguyên xi cho mọi phiên bản WebFlux.
+This class implements `ServerHttpHeadersWriter` and supplies the same **default anti-cache header set**. Spring Security documentation also notes that applications can attach headers to `ServerHttpResponse` to manage caching, such as for CSS/JS. Exact logic for detecting pre-existing headers and response commit timing should be verified against the **Spring Security version in use**. The `Pragma`/`Expires`/`304` condition table in Section 2 reflects verified details from **Servlet** `CacheControlHeadersWriter`, and should not be assumed verbatim across all WebFlux versions without verification.
 
-### 6.1. Giữ security header mặc định trong WebFlux
+### 6.1. Keeping Default Security Headers in WebFlux
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -348,7 +348,7 @@ class ReactiveSecurityConfig {
 }
 ```
 
-### 6.2. Ứng dụng tự đặt Cache-Control trên reactive response
+### 6.2. Application Setting Cache-Control on a Reactive Response
 
 ```java
 import java.security.Principal;
@@ -373,20 +373,20 @@ class AccountReactiveController {
 }
 ```
 
-Ví dụ này **thay thế** controller Servlet ở mục 5, không sử dụng đồng thời cả hai controller cho cùng endpoint. Với WebFlux, cũng có thể đặt header trên `ServerResponse` (functional endpoint) hoặc `ServerHttpResponse`; phải làm trước khi response commit. Đặt `CacheControl.noStore()` qua `ResponseEntity` giúp giữ cú pháp nhất quán giữa hai stack.
+This example **replaces** the Servlet controller in Section 5; do not use both controllers for the same endpoint simultaneously. In WebFlux, you can also set headers on `ServerResponse` (functional endpoints) or `ServerHttpResponse`; this must happen before the response commits. Setting `CacheControl.noStore()` via `ResponseEntity` keeps syntax consistent across both stacks.
 
-Để tắt **riêng** cache writer Reactive khi thật sự cần:
+To disable **only** the Reactive cache writer when truly needed:
 
 ```java
 http.headers(headers -> headers
     .cache(cache -> cache.disable()));
 ```
 
-Đừng nhầm DSL: Servlet dùng `cacheControl(...)`, Reactive dùng `cache(...)`.
+Do not confuse the DSLs: Servlet uses `cacheControl(...)`, Reactive uses `cache(...)`.
 
-## 7. Kiểm thử trực tiếp `CacheControlHeadersWriter` (Servlet)
+## 7. Testing `CacheControlHeadersWriter` Directly (Servlet)
 
-Kiểm thử nhỏ với `MockHttpServletResponse` giúp xác nhận **chính cơ chế writer**, không phụ thuộc controller, CDN hay cấu hình Spring Boot. Đoạn sau minh họa JUnit 5 và Spring Test:
+A small test using `MockHttpServletResponse` verifies **the writer mechanism itself**, independent of controllers, CDNs, or Spring Boot configuration. The snippet below demonstrates JUnit 5 and Spring Test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -469,15 +469,15 @@ class CacheControlHeadersWriterTest {
 }
 ```
 
-Đây là unit test cho hành vi của `CacheControlHeadersWriter` đã nêu; khi nâng cấp thư viện, có thể dùng nó như **kiểm thử hồi quy** cho ứng dụng phụ thuộc vào điều kiện bỏ qua. Test không xác nhận rằng browser/CDN có lưu dữ liệu hay không và không thay thế kiểm thử tích hợp filter chain.
+This is a unit test for the documented `CacheControlHeadersWriter` behavior; when upgrading libraries, it can serve as a **regression test** for applications relying on skip conditions. The test does not verify whether browsers/CDNs store data and does not replace filter chain integration testing.
 
-Nếu dùng version khác và test không còn đúng, cần kiểm tra tài liệu/source code của **version đang chạy**, sau đó sửa chính sách ứng dụng theo hành vi thực tế; không vội tắt toàn bộ security headers để làm test xanh.
+If using another version and a test no longer holds, check the documentation/source code of the **running version**, then adjust the application policy to match actual behavior; do not hastily disable all security headers just to make tests pass.
 
-## 8. Kiểm thử tích hợp Servlet và Reactive
+## 8. Servlet and Reactive Integration Testing
 
-### 8.1. MockMvc: xác nhận header cuối của endpoint
+### 8.1. MockMvc: Verifying Final Endpoint Headers
 
-Ví dụ trích đoạn trong test có `MockMvc` đã gắn Spring Security test support:
+Example snippet inside a test with `MockMvc` configured with Spring Security test support:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -490,7 +490,7 @@ import static org.springframework.test.web.servlet.result
 
 import org.springframework.http.HttpHeaders;
 
-// Test /api/me được xác thực bằng mock user.
+// Test /api/me authenticated with mock user.
 mvc.perform(get("/api/me").with(user("alice")))
     .andExpect(status().isOk())
     .andExpect(header().string(
@@ -498,14 +498,14 @@ mvc.perform(get("/api/me").with(user("alice")))
     .andExpect(jsonPath("$.user").value("alice"));
 ```
 
-Trên application có endpoint mặc định **không tự đặt header cache**, có thể bổ sung test kỳ vọng đủ ba header `Cache-Control`, `Pragma`, `Expires`; nếu endpoint **đã đặt** `Cache-Control` riêng thì test phải phản ánh chính sách đó, tránh kỳ vọng cả ba header một cách vô điều kiện.
+In an application whose default endpoints **do not set cache headers themselves**, you can add tests expecting all three headers (`Cache-Control`, `Pragma`, `Expires`); if an endpoint **sets** its own `Cache-Control`, the test must reflect that policy instead of unconditionally expecting all three headers.
 
-### 8.2. WebTestClient: kiểm tra response WebFlux
+### 8.2. WebTestClient: Inspecting WebFlux Responses
 
-Với test client đã bind application context và áp dụng `springSecurity()` từ `spring-security-test`:
+With a test client bound to the application context and `springSecurity()` applied from `spring-security-test`:
 
 ```java
-// mockUser import từ:
+// mockUser imported from:
 // SecurityMockServerConfigurers.mockUser
 
 client.mutateWith(mockUser("alice"))
@@ -517,11 +517,11 @@ client.mutateWith(mockUser("alice"))
     .expectBody().jsonPath("$.user").isEqualTo("alice");
 ```
 
-Test phản ánh policy do controller/WebFlux security pipeline cuối cùng trả, thay vì giả định chi tiết Servlet writer. Cần thiết lập `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()` hoặc cơ chế tương ứng với stack đang dùng.
+The test reflects the policy ultimately returned by the controller/WebFlux security pipeline rather than assuming Servlet writer specifics. You must set up `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()` or the equivalent for your stack.
 
-### 8.3. Kiểm thử HTTP thực qua proxy/CDN
+### 8.3. Real HTTP Testing Through Proxy/CDN
 
-Dùng credential của môi trường thử nghiệm và yêu cầu GET thật:
+Use test environment credentials and an actual GET request:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -529,69 +529,69 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/api/me'
 ```
 
-Xem `Cache-Control`, `Pragma`, `Expires`, `Age` và các header của proxy/CDN như `Via`, `X-Cache` nếu được cung cấp. So sánh **cùng request** ở origin và ở edge. `curl` không tự mô phỏng đầy đủ browser cache.
+Inspect `Cache-Control`, `Pragma`, `Expires`, `Age`, and proxy/CDN headers such as `Via` or `X-Cache` if provided. Compare the **same request** at the origin and at the edge. `curl` alone does not fully simulate a browser cache.
 
-Các kiểm thử nên bao gồm:
+Recommended checks include:
 
-1. Alice gọi `GET /api/me` rồi Bob gọi **cùng URL** qua CDN: tuyệt đối không thấy dữ liệu Alice ở response của Bob.
-2. Đăng xuất, đổi tài khoản, Back/Forward, mở tab khác và thử lại trên cùng thiết bị.
-3. Tạo response có **chỉ `Pragma`** hoặc **chỉ `Expires`** ở môi trường kiểm thử để phát hiện ứng dụng vô tình bỏ qua `Cache-Control` an toàn.
-4. Kiểm tra endpoint cho cache công khai có `Cache-Control: public, max-age=...` sau security filter và gateway.
-5. Với endpoint dùng ETag, thử `304` sau khi quyền truy cập bị thu hồi; server phải áp dụng xác thực/phân quyền trước khi chấp thuận dùng bản lưu.
+1. Alice calls `GET /api/me`, then Bob calls the **same URL** through the CDN: Alice's data must never appear in Bob's response.
+2. Log out, switch accounts, test Back/Forward, open another tab, and retry on the same device.
+3. Produce responses with **only `Pragma`** or **only `Expires`** in a test environment to detect whether the application accidentally drops safe `Cache-Control`.
+4. Verify public-cacheable endpoints emit `Cache-Control: public, max-age=...` after security filters and gateway.
+5. For endpoints using ETags, test `304` after access is revoked; the server must enforce authentication/authorization before permitting reuse of a stored copy.
 
-Chỉ khi đo trên đường đi thật mới có cơ sở xác nhận cấu hình edge không làm mất tác dụng của chính sách tại origin.
+Only by measuring along the real delivery path can you verify that edge configuration does not nullify origin policies.
 
-## 9. Chẩn đoán lỗi thực tế
+## 9. Diagnosing Real-World Failures
 
-| Triệu chứng | Lý do có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Chỉ thấy `Pragma: no-cache`, không có `Cache-Control` | Ứng dụng hoặc filter đã đặt `Pragma`, Servlet writer bỏ qua cả bộ. | Đặt `Cache-Control: no-store` cho endpoint nhạy cảm, sửa nơi phát `Pragma` đơn lẻ. |
-| Chỉ thấy `Expires: 0`, không có `no-store` | `Expires` có sẵn khiến Servlet writer bỏ qua mặc định. | Cấu hình bộ header đúng từ nguồn sở hữu chính sách. |
-| Header `Cache-Control: public` tồn tại trên API riêng | Controller, resource handler hoặc proxy đã phát policy không phù hợp. | Chuyển API riêng về `no-store`; kiểm tra edge bypass. |
-| Thấy `Cache-Control: no-store` nhưng thiếu `Pragma`/`Expires` | Ứng dụng đặt một header riêng, writer không thêm phần còn lại. | Không phải lỗi với HTTP cache hiện đại; chỉ thêm legacy headers nếu thật sự cần và có chính sách rõ. |
-| Tài nguyên tĩnh không được cache dù đã cấu hình MVC | Resource handler chưa thực sự xử lý URL, filter/gateway ghi đè hoặc asset bị trả từ nhánh khác. | Kiểm tra handler mapping, header tại origin/edge và đường dẫn tài nguyên. |
-| Response có nhiều giá trị `Cache-Control` mâu thuẫn | Nhiều tầng dùng `addHeader` hoặc thêm header trùng. | Xác định tầng sở hữu; thay thế policy một lần, tránh chồng giá trị. |
-| `304` không có bộ header chống cache mặc định | Servlet writer chủ động bỏ qua status `304`. | Đọc luồng `200` và `304` cùng tài nguyên, kiểm tra validator và phân quyền. |
-| Header khi test MockMvc khác browser | Security filter chưa được gắn trong test hoặc reverse proxy đổi header ở production. | Test với Spring Security filter chain, sau đó so origin và edge. |
-| Chỉ disable cache writer nhưng response vẫn có `Cache-Control` | Controller, resource handler hoặc proxy tự đặt. | Tìm nguồn phát header còn lại; disable writer không xóa header đã có. |
-| Sau logout vẫn xem được dữ liệu cũ qua Back | HTTP cache cũ, bfcache, state SPA, service worker hoặc lỗi hủy session. | Kiểm tra quyền, xóa state nhạy cảm, áp dụng `no-store` và kiểm thử trình duyệt thực. |
+| Only `Pragma: no-cache` appears, no `Cache-Control` | App or filter set `Pragma`, causing Servlet writer to skip the whole set. | Set `Cache-Control: no-store` on sensitive endpoints; fix whatever emits `Pragma` alone. |
+| Only `Expires: 0` appears, no `no-store` | Pre-existing `Expires` caused Servlet writer to skip defaults. | Configure the proper header set from the policy-owning source. |
+| `Cache-Control: public` appears on a private API | Controller, resource handler, or proxy emitted an inappropriate policy. | Switch private API to `no-store`; check edge bypass rules. |
+| `Cache-Control: no-store` present, but `Pragma`/`Expires` missing | Application set a single header, so writer did not add the rest. | Not a bug for modern HTTP caches; add legacy headers only if truly needed with a clear policy. |
+| Static resources are not cached despite MVC config | Resource handler is not actually handling the URL, filter/gateway overrides, or asset served via another branch. | Check handler mapping, origin/edge headers, and asset paths. |
+| Response has multiple conflicting `Cache-Control` values | Multiple layers used `addHeader` or appended duplicate headers. | Establish one owner; replace the policy once rather than stacking values. |
+| `304` lacks default anti-cache headers | Servlet writer intentionally skips status `304`. | Inspect both `200` and `304` flows for the resource; verify validators and authorization. |
+| MockMvc test headers differ from browser | Security filters not attached in test, or reverse proxy rewrites headers in production. | Test with the Spring Security filter chain, then compare origin vs. edge. |
+| Disabled only cache writer, yet `Cache-Control` still appears | Controller, resource handler, or proxy set it explicitly. | Find the remaining header source; disabling the writer does not delete existing headers. |
+| Old data still visible via Back after logout | Old HTTP cache, bfcache, SPA state, service worker, or broken session invalidation. | Verify permissions, clear sensitive state, apply `no-store`, and test in real browsers. |
 
-Một cách điều tra thực dụng là theo dõi một response từ **controller → Spring Security writer → gateway → CDN → browser**. Ghi lại status, các header cache, danh tính thử nghiệm và response body phù hợp. Khi hai điểm khác nhau, truy ngược cấu hình filter, interceptor hoặc edge rule được áp dụng tại điểm đó.
+A practical investigation method is tracing one response from **controller → Spring Security writer → gateway → CDN → browser**. Record status, cache headers, test identity, and relevant response body. Where two hops diverge, trace back the filter, interceptor, or edge rule applied at that hop. Never record real tokens or cookies in investigation notes.
 
-## 10. Bài thực hành
+## 10. Hands-on Exercise
 
-Ứng dụng Spring Security đang có ba endpoint:
+A Spring Security application exposes three endpoints:
 
-- `GET /api/account/me` trả hồ sơ theo người dùng.
-- `GET /api/preferences` trả giao diện ưa thích, không chứa dữ liệu nhạy cảm, chấp nhận lưu ở private cache.
-- `GET /assets/main.28af3d.js` trả JS công khai có tên hash.
+- `GET /api/account/me` returns the per-user profile.
+- `GET /api/preferences` returns UI preferences, non-sensitive, acceptable to store in private cache.
+- `GET /assets/main.28af3d.js` returns public JS with a hashed filename.
 
-Một filter cũ đã viết:
+A legacy filter wrote:
 
 ```java
 response.setHeader("Pragma", "no-cache");
 ```
 
-trên mọi response. Nhóm phát triển cho rằng Spring Security sẽ tự bổ sung `Cache-Control: no-store` vào các response còn lại.
+on every response. The development team assumes Spring Security will automatically fill in `Cache-Control: no-store` on the remaining responses.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Dựa vào điều kiện của `CacheControlHeadersWriter` Servlet, giải thích giả định trên đúng hay sai và vì sao.
-2. Đề xuất chính sách cho cả ba endpoint, làm rõ endpoint nào cần `no-store`, endpoint nào có thể `private, no-cache`, endpoint nào có thể `public, max-age`.
-3. Viết hoặc sửa MockMvc test để xác nhận trường hợp **chỉ có `Pragma`** khiến writer bỏ qua cả bộ mặc định.
-4. Kiểm tra response `304` của `/api/preferences` có validator đúng biểu diễn và việc kiểm tra quyền được thực hiện trước khi tái sử dụng nội dung đã lưu.
-5. Thực hiện GET với hai tài khoản qua CDN; so sánh header/body với origin và xác định điểm ghi đè nếu có.
+1. Based on the Servlet `CacheControlHeadersWriter` conditions, explain whether this assumption is true or false and why.
+2. Propose policies for all three endpoints, clarifying which need `no-store`, which can use `private, no-cache`, and which can use `public, max-age`.
+3. Write or update a MockMvc test confirming that having **only `Pragma`** causes the writer to skip the entire default header set.
+4. Verify that `/api/preferences` `304` responses use a representation-accurate validator and perform authorization checks before reusing stored content.
+5. Execute GETs with two accounts through the CDN; compare headers/bodies against the origin and identify any override points.
 
-**Định hướng đáp án:** Giả định sai vì sự hiện diện của `Pragma` cũng khiến Servlet writer bỏ qua. Hồ sơ dùng `Cache-Control: no-store`; preferences có thể dùng `private, no-cache` nếu phù hợp rủi ro và luôn xác thực lại trước khi dùng; JS có hash dùng `public` với thời gian cache dài. Loại filter legacy hoặc sửa nó thành nơi phát policy hoàn chỉnh theo loại tài nguyên, đồng thời bảo đảm header của endpoint cá nhân hóa không bị gateway/CDN ghi đè. Kiểm thử unit writer xác định hành vi code; kiểm thử end-to-end xác định dữ liệu không bị phát lại sang tài khoản khác.
+**Solution guide:** The assumption is false because the presence of `Pragma` alone causes the Servlet writer to skip adding defaults. Profiles use `Cache-Control: no-store`; preferences can use `private, no-cache` if risk-appropriate and always revalidated before use; hashed JS uses `public` with a long cache lifetime. Remove the legacy filter or turn it into a complete policy emitter per resource type, while ensuring personalized endpoint headers are never overridden by gateway/CDN. Writer unit tests verify code behavior; end-to-end tests verify data is never replayed to another account.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): bộ cache headers mặc định, nguyên tắc ưu tiên header do ứng dụng đặt.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): sử dụng `HttpServletResponse.setHeader` và tùy chỉnh `cacheControl`.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): writer tương ứng và cấu hình `cache` trong `ServerHttpSecurity`.
-- [Javadoc — CacheControlHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/CacheControlHeadersWriter.html): class, giao diện `HeaderWriter`, bộ header được thêm.
-- [Mã nguồn CacheControlHeadersWriter — Spring Security](https://github.com/spring-projects/spring-security/blob/main/web/src/main/java/org/springframework/security/web/header/writers/CacheControlHeadersWriter.java): điều kiện kiểm tra `Cache-Control`, `Expires`, `Pragma` và status `304` (xác minh thêm với phiên bản đang sử dụng).
-- [Javadoc — CacheControlServerHttpHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/CacheControlServerHttpHeadersWriter.html): writer cache cho Reactive.
-- [Spring Framework — HTTP Caching in MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): `CacheControl`, `ResponseEntity`, ETag và tài nguyên tĩnh.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cơ chế store/reuse, `no-store`, `no-cache`, shared/private cache.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): `304 Not Modified` và validator.
+- [Spring Security — HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): default cache header set and precedence of application-set headers.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): using `HttpServletResponse.setHeader` and customizing `cacheControl`.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): corresponding writer and `cache` configuration in `ServerHttpSecurity`.
+- [Javadoc — CacheControlHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/CacheControlHeadersWriter.html): class, `HeaderWriter` interface, added header set.
+- [CacheControlHeadersWriter Source — Spring Security](https://github.com/spring-projects/spring-security/blob/main/web/src/main/java/org/springframework/security/web/header/writers/CacheControlHeadersWriter.java): check conditions for `Cache-Control`, `Expires`, `Pragma`, and `304` status (verify against your exact version).
+- [Javadoc — CacheControlServerHttpHeadersWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/CacheControlServerHttpHeadersWriter.html): cache writer for Reactive.
+- [Spring Framework — HTTP Caching in MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): `CacheControl`, `ResponseEntity`, ETag, and static resources.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): store/reuse mechanics, `no-store`, `no-cache`, shared/private caches.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): `304 Not Modified` and validators.

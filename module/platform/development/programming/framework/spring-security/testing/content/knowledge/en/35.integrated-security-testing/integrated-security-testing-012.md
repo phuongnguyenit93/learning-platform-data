@@ -1,110 +1,110 @@
-# Đưa vào một cấu hình sai có chủ ý để xác nhận bộ test phát hiện được
+# Introducing an Intentional Misconfiguration to Confirm the Test Suite Catches It
 
-Một bộ kiểm thử bảo mật có thể báo **100% xanh** trong khi ứng dụng đã vô tình cho phép người dùng thường truy cập trang quản trị. Nguyên nhân có thể rất đơn giản: test chỉ kiểm tra rằng quản trị viên truy cập được, nhưng không kiểm tra người dùng thường **phải bị từ chối**.
+A security test suite can report **100% green** while the application has accidentally opened an admin page to regular users. The reason can be remarkably simple: tests check that administrators succeed, yet never check that regular users **must be denied**.
 
-Trong chương **Thực hành tổng hợp** của module `SPRING_SECURITY_TESTING`, chúng ta thực hiện một thí nghiệm có kiểm soát: **cố ý làm sai một cấu hình Spring Security trên môi trường thử nghiệm, quan sát bài test nào chuyển từ xanh sang đỏ, sau đó khôi phục cấu hình đúng và kiểm tra tất cả trở lại xanh**.
+In the **Integrated Practice** chapter of the `SPRING_SECURITY_TESTING` module, we run a controlled experiment: **intentionally break one Spring Security configuration in a test environment, observe which test turns from green to red, then restore the proper configuration and verify everything returns to green**.
 
-Cách làm này gần với *mutation testing* hoặc *fault injection*. Ta không hỏi “test có chạy được không?” mà hỏi: **“Nếu quy tắc bảo mật bị phá vỡ theo một cách có khả năng xảy ra trong thực tế, bộ test có phát hiện đúng lỗi đó không?”**
+This technique resembles *mutation testing* or *fault injection*. Instead of asking "do the tests run?", we ask: **"If a security rule breaks in a realistic way, does the suite catch that exact regression?"**
 
-Bài sẽ kết hợp `MockMvc`, `@WithMockUser`, `SecurityMockMvcRequestPostProcessors`, Spring Security filter chain, `WebTestClient` trên Reactive WebFlux, CSRF, JWT/OAuth2/OIDC và các ranh giới xác thực. Mục tiêu là xác nhận năng lực phát hiện **cho phép sai, từ chối sai và bỏ qua xác thực**, chứ không chỉ tạo thêm nhiều assertions.
+This lesson combines `MockMvc`, `@WithMockUser`, `SecurityMockMvcRequestPostProcessors`, the Spring Security filter chain, `WebTestClient` on Reactive WebFlux, CSRF, JWT/OAuth2/OIDC, and authentication boundaries. The goal is to confirm the suite catches **over-permissioning, false denials, and bypassed authentication**, not merely piling on more assertions.
 
-> **Giới hạn bắt buộc:** Chỉ tiêm lỗi trong nhánh, fixture hoặc môi trường kiểm thử cô lập. Không triển khai cấu hình sai lên production, không đẩy bản lỗi vào nhánh phát hành và không dùng credentials/tokens thật. Sau mỗi thử nghiệm phải hoàn nguyên cấu hình và chạy lại test ở trạng thái đúng.
+> **Mandatory boundary:** Inject faults strictly inside an isolated branch, fixture, or test environment. Never deploy broken configs to production, never push faults to release branches, and never use real credentials or tokens. After every trial, revert the configuration and re-run tests in the valid state.
 
-## 1. Tư duy kiểm thử bằng cách cố ý phá một quy tắc
+## 1. Testing Mindset: Intentionally Breaking a Rule
 
-Đối với một API quản trị, có ba kết quả quan trọng:
+For an administrative API, three outcomes matter:
 
-- **ALLOW đúng:** User có `ROLE_ADMIN` gọi API và nhận 200.
-- **DENY đúng:** User chỉ có `ROLE_USER` gọi API và nhận 403.
-- **DENY khi chưa đăng nhập:** Request không có authentication nhận 401 hoặc redirect đến login tùy entry point.
+- **Proper ALLOW:** A user with `ROLE_ADMIN` calls the API and receives 200.
+- **Proper DENY:** A user with only `ROLE_USER` calls the API and receives 403.
+- **Unauthenticated DENY:** A request without authentication receives 401 or a login redirect depending on the entry point.
 
-Giả sử chính sách ban đầu là:
+Suppose the baseline policy is:
 
 ```java
 .requestMatchers("/api/admin/**").hasRole("ADMIN")
 ```
 
-Một lỗi cấu hình rất dễ xảy ra:
+An easy mistake to introduce:
 
 ```java
-// CỐ Ý SAI — chỉ dùng trong thí nghiệm đã cô lập:
+// INTENTIONALLY WRONG — use only in an isolated experiment:
 .requestMatchers("/api/admin/**").authenticated()
 ```
 
-Khi đó, **ADMIN vẫn được phép**, nhưng **USER thường cũng được phép**. Nếu suite chỉ có test “admin returns 200”, nó sẽ không báo lỗi.
+Now **ADMIN is still allowed**, yet **ordinary USERs are allowed too**. If the suite only tests "admin returns 200", it stays silent.
 
-Đây là ý tưởng cốt lõi của thí nghiệm:
+This is the core loop of the experiment:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình bảo mật đúng"] --> B["Chạy bộ regression: GREEN"]
-    B --> C["Tiêm đúng một cấu hình sai có chủ ý"]
-    C --> D["Chạy lại chính các test bảo vệ policy"]
-    D --> E{"Có test liên quan thất bại đúng lý do?"}
-    E -->|Có| F["Mutant bị phát hiện: test phát huy tác dụng"]
-    E -->|Không| G["Mutant sống sót: thiếu coverage hoặc sai ranh giới"]
-    F --> H["Hoàn nguyên cấu hình chuẩn"]
+    A["Valid security configuration"] --> B["Run regression suite: GREEN"]
+    B --> C["Inject one intentional misconfiguration"]
+    C --> D["Re-run tests guarding the policy"]
+    D --> E{"Did relevant test fail for the right reason?"}
+    E -->|Yes| F["Mutant killed: test works as intended"]
+    E -->|No| G["Mutant survived: coverage gap or wrong boundary"]
+    F --> H["Revert to baseline configuration"]
     G --> H
-    H --> I["Chạy regression lần cuối: GREEN"]
-    I --> J["Chỉ giữ test/ghi chép hữu ích, không giữ mutation"]
+    H --> I["Re-run final regression: GREEN"]
+    I --> J["Keep only useful tests/notes, never the mutation"]
 ```
 
-Trong mutation testing, một cấu hình sai được gọi là **mutant**. Mutant được **killed** khi có test thất bại vì khác biệt hành vi do mutation tạo ra. Mutant **survived** nếu test vẫn xanh dù hành vi đã bị phá. Muốn kết luận đúng, phải kiểm tra rằng bài test *thực sự chạy đến assertion bảo mật*, không chỉ thất bại vì code không biên dịch hoặc vì test infrastructure không lên.
+In mutation testing, a broken configuration is called a **mutant**. A mutant is **killed** when a test fails because of the behavioral difference introduced by the mutation. A mutant **survives** when tests remain green despite the broken behavior. To draw sound conclusions, confirm the test *actually reached the security assertion* rather than failing due to compilation errors or broken test startup.
 
-## 2. Xác định chính sách và kịch bản trước khi thay code
+## 2. Define Policies and Scenarios Before Changing Code
 
-Thử nghiệm chỉ có ý nghĩa nếu có **trạng thái đúng làm chuẩn**. Ta dùng ba actor:
+An experiment is meaningful only against a **known-good baseline**. We use three actors:
 
 | Actor | Authentication | Authorities |
 | --- | --- | --- |
-| ANONYMOUS | Chưa xác thực | Không có `ROLE_USER` hoặc `ROLE_ADMIN` |
-| USER | Đã xác thực | `ROLE_USER` |
-| ADMIN | Đã xác thực | `ROLE_ADMIN` |
+| ANONYMOUS | Unauthenticated | No `ROLE_USER` or `ROLE_ADMIN` |
+| USER | Authenticated | `ROLE_USER` |
+| ADMIN | Authenticated | `ROLE_ADMIN` |
 
-Tài nguyên minh họa:
+Illustrative resources:
 
-| Chính sách | Request | Quy tắc đúng | ANONYMOUS | USER | ADMIN |
+| Policy | Request | Right Rule | ANONYMOUS | USER | ADMIN |
 | --- | --- | --- | --- | --- | --- |
 | `SEC-01` | `GET /api/public` | `permitAll()` | 200 | 200 | 200 |
 | `SEC-02` | `GET /api/profile` | `authenticated()` | 401 | 200 | 200 |
 | `SEC-03` | `GET /api/admin/report` | `hasRole("ADMIN")` | 401 | 403 | 200 |
-| `SEC-04` | `POST /api/admin/reports` có CSRF hợp lệ | `hasRole("ADMIN")` và CSRF | 401 | 403 | 201 |
-| `SEC-05` | `POST /api/admin/reports` thiếu CSRF | CSRF chặn | 403 | 403 | 403 |
+| `SEC-04` | `POST /api/admin/reports` with valid CSRF | `hasRole("ADMIN")` and CSRF | 401 | 403 | 201 |
+| `SEC-05` | `POST /api/admin/reports` missing CSRF | Blocked by CSRF | 403 | 403 | 403 |
 
-Các trạng thái này áp dụng cho **fixture HTTP Basic + CSRF mặc định** sẽ cấu hình trong bài. Với form login, request anonymous có thể nhận redirect 302; nếu API hoàn toàn stateless và không dùng cookie xác thực, CSRF policy có thể khác. Đừng dùng status cố định mà không xem cấu hình thực tế.
+These statuses apply to the **HTTP Basic + default CSRF fixture** configured in this lesson. With form login, anonymous requests may get a 302 redirect; if an API is purely stateless without auth cookies, CSRF policy may differ. Never assume fixed statuses without checking the actual configuration.
 
-### 2.1. Ý nghĩa của negative tests
+### 2.1. Value of Negative Tests
 
-Test `ADMIN → /api/admin/report → 200` chỉ chứng minh admin không bị chặn nhầm. Nó không phân biệt được:
+The test `ADMIN → /api/admin/report → 200` proves only that admins are not blocked by mistake. It cannot distinguish between:
 
 ```java
-.hasRole("ADMIN")  // Đúng
-.authenticated()   // Sai: mọi user đăng nhập đều được phép
-.permitAll()       // Sai: anonymous cũng được phép
+.hasRole("ADMIN")  // Valid
+.authenticated()   // Wrong: any signed-in user is allowed
+.permitAll()       // Wrong: anonymous is also allowed
 ```
 
-Ngược lại, test `USER → /api/admin/report → 403` sẽ phát hiện mutation `hasRole → authenticated`, còn test `ANONYMOUS → /api/admin/report → 401` có thể phát hiện thêm mutation `hasRole → permitAll`.
+Conversely, `USER → /api/admin/report → 403` catches the `hasRole → authenticated` mutation, while `ANONYMOUS → /api/admin/report → 401` also catches `hasRole → permitAll`.
 
-Một suite tốt cần **cặp allow/deny** để phát hiện cả việc mở quyền quá rộng lẫn khóa nhầm người hợp lệ.
+A solid suite requires **allow/deny pairs** to catch both over-broad permissions and accidental lockouts of valid users.
 
-### 2.2. Xác định phạm vi kiểm tra
+### 2.2. Clarifying the Scope Under Test
 
-Trước khi viết mutation, ghi rõ tầng nào được kiểm tra:
+Before mutating anything, record which layer is being exercised:
 
-| Tầng | Công cụ | Câu trả lời có thể chứng minh |
+| Layer | Tooling | Questions It Can Prove |
 | --- | --- | --- |
-| Rule/handler | `@WithMockUser`, `MockMvc.with(user())` | Authority đã cấp có được phép truy cập không? |
-| Servlet filter integration | `MockMvc` với filter chain thực | URL matcher, authorization, CSRF và entry point có hoạt động? |
-| HTTP credential integration | `httpBasic()` hoặc Bearer header thực | Credentials có đi qua authentication filter/provider/decoder? |
-| Reactive filter integration | `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` | WebFlux SecurityWebFilterChain có thực thi rule? |
-| Live server | `WebTestClient.bindToServer()` + RANDOM_PORT | Headers/cookies có được gửi qua HTTP đến server thật? |
-| External protocol | IdP hoặc local stub/JWK/introspection | Redirect, token exchange, issuer/signature/introspection có được kiểm tra? |
+| Rule/handler | `@WithMockUser`, `MockMvc.with(user())` | Is the granted authority permitted access? |
+| Servlet filter integration | `MockMvc` with real filter chain | Do URL matchers, authorization, CSRF, and entry point work? |
+| HTTP credential integration | `httpBasic()` or real Bearer header | Do credentials pass through auth filters/providers/decoders? |
+| Reactive filter integration | `WebTestClient.bindToApplicationContext(...).apply(springSecurity())` | Does WebFlux `SecurityWebFilterChain` enforce rules? |
+| Live server | `WebTestClient.bindToServer()` + RANDOM_PORT | Are headers/cookies sent over HTTP to a real server? |
+| External protocol | IdP or local stub/JWK/introspection | Are redirects, token exchanges, issuer/signatures/introspection checked? |
 
-Test ở tầng thấp không tự chứng minh tầng cao. Ví dụ `with(jwt())` cấp sẵn JWT authentication; khi mutation làm JWT decoder chấp nhận chữ ký giả, test dùng helper đó **không đủ khả năng phát hiện** vì decoder chưa được gọi.
+Tests at a lower boundary do not automatically prove higher ones. For instance, `with(jwt())` pre-populates JWT authentication; if a mutation makes the JWT decoder accept forged signatures, a helper test **cannot detect it** because the decoder was never called.
 
-## 3. Xây một ứng dụng Servlet nhỏ để kiểm tra
+## 3. Building a Small Servlet Application to Test
 
-Ví dụ dùng Java 17+, Spring Boot 3.x và Spring Security 6.x theo kiểu cấu hình Bean. Các import, tên annotation và dependency cần được đối chiếu với phiên bản đang dùng nếu dự án nằm ở release line khác. Bài này không chạy build; các đoạn code là ví dụ giảng dạy cần được kiểm tra ở vòng QA chuyên môn.
+Examples use Java 17+, Spring Boot 3.x, and Spring Security 6.x Bean configuration style. Align imports, annotations, and dependencies with your target release line if different. This lesson does not run builds; code snippets are instructional examples for QA verification.
 
 ### 3.1. Dependencies
 
@@ -118,9 +118,9 @@ dependencies {
 }
 ```
 
-Để phiên bản `spring-security-test` được quản lý cùng Spring Security runtime bằng BOM/dependency management của Spring Boot; tránh pin artifact test khác release line với `spring-security-web/config/core`.
+Let Spring Boot's BOM/dependency management align `spring-security-test` with the Spring Security runtime; avoid pinning test artifacts from a different release line than `spring-security-web/config/core`.
 
-### 3.2. SecurityFilterChain chuẩn — chưa tiêm lỗi
+### 3.2. Baseline SecurityFilterChain — No Faults Injected Yet
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -156,18 +156,18 @@ class DemoSecurityConfiguration {
 }
 ```
 
-Bản này cố ý dùng matchers cụ thể theo HTTP method. Việc thêm một rule quá rộng hoặc đổi thứ tự có thể tạo ra mutation khác ở phần sau.
+This baseline intentionally uses explicit HTTP-method matchers. Adding an overly broad rule or reordering matchers forms later mutations.
 
-- `hasRole("ADMIN")` thường kiểm tra authority `ROLE_ADMIN`.
-- `authenticated()` chỉ yêu cầu request đã được xác thực, không kiểm tra admin role.
-- `permitAll()` cho phép request không đăng nhập.
-- `anyRequest().denyAll()` chặn những request chưa có policy explicit.
-- `httpBasic()` giúp kịch bản API anonymous nhận 401 trong fixture.
-- CSRF đang bật cho POST.
+- `hasRole("ADMIN")` checks the `ROLE_ADMIN` authority.
+- `authenticated()` requires only authentication, without checking the admin role.
+- `permitAll()` allows unauthenticated requests.
+- `anyRequest().denyAll()` blocks requests lacking an explicit policy.
+- `httpBasic()` makes anonymous API calls return 401 in this fixture.
+- CSRF remains enabled for POST.
 
-**Không tắt CSRF trong bản baseline**. Ta cần có một chính sách độc lập để kiểm tra liệu mutation vô hiệu hóa CSRF có bị phát hiện hay không.
+**Do not disable CSRF in the baseline.** We need an independent policy to test whether a mutation disabling CSRF is caught.
 
-### 3.3. Controller trả trạng thái rõ ràng
+### 3.3. Controller Returning Clear Outcomes
 
 ```java
 import java.util.Map;
@@ -206,11 +206,11 @@ class DemoApiController {
 }
 ```
 
-Không cài quyền trực tiếp bằng `if (username.equals("admin"))` trong controller; policy thuộc SecurityFilterChain. Giá trị trả về cố tình không chứa credentials hoặc SecurityContext vì bài test không cần quan sát dữ liệu nhạy cảm.
+Do not hardcode `if (username.equals("admin"))` inside the controller; policy belongs in `SecurityFilterChain`. Return values intentionally omit credentials or `SecurityContext` details because tests should not inspect sensitive data.
 
-## 4. Viết bộ kiểm thử chuẩn trước khi cố ý phá cấu hình
+## 4. Writing the Baseline Test Suite Before Breaking Config
 
-Ta cần baseline test **GREEN** trước khi tiêm lỗi. Những bài test này phải đi qua Spring Security filter chain, vì mutation tác động ở đó.
+We need a **GREEN** baseline before injecting faults. These tests must traverse the Spring Security filter chain since our mutations live there.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -311,52 +311,52 @@ class AdminAccessPolicyTest {
 }
 ```
 
-**Mỗi assertion có mục đích riêng:**
+**Each assertion has a distinct purpose:**
 
-- `anonymousCannotReadAdminReport` chứng minh URL không công khai.
-- `ordinaryUserCannotReadAdminReport` chứng minh “đã đăng nhập” **không đủ** để vào khu vực admin.
-- `adminCanReadAdminReport` chứng minh admin không bị chặn nhầm.
-- `adminWithoutCsrfIsForbidden` và `adminWithInvalidCsrfIsForbidden` kiểm tra CSRF độc lập với role.
-- `ordinaryUserWithCsrfStillCannotPost` cho thấy CSRF hợp lệ không cấp quyền admin.
+- `anonymousCannotReadAdminReport` proves the URL is not public.
+- `ordinaryUserCannotReadAdminReport` proves "signed in" is **insufficient** for admin areas.
+- `adminCanReadAdminReport` proves admins are not wrongly blocked.
+- `adminWithoutCsrfIsForbidden` and `adminWithInvalidCsrfIsForbidden` test CSRF independently of role.
+- `ordinaryUserWithCsrfStillCannotPost` proves valid CSRF does not grant admin permission.
 
-Để test có ý nghĩa, **không** dùng `@AutoConfigureMockMvc(addFilters = false)`. Nếu tự dựng `MockMvc` bằng `MockMvcBuilders.webAppContextSetup(...)`, phải áp dụng `SecurityMockMvcConfigurers.springSecurity()`.
+For meaningful results, **never** use `@AutoConfigureMockMvc(addFilters = false)`. When building `MockMvc` via `MockMvcBuilders.webAppContextSetup(...)`, always apply `SecurityMockMvcConfigurers.springSecurity()`.
 
-Những test trên dùng `with(user(...))` nên chúng **không xác minh mật khẩu**. Chúng được thiết kế để kiểm tra authorization và CSRF, là ranh giới phù hợp cho mutation cấu hình URL/role.
+Because these tests use `with(user(...))`, they **do not verify passwords**. They target authorization and CSRF—the right boundary for URL/role config mutations.
 
-## 5. Mutation A — đổi hasRole thành authenticated
+## 5. Mutation A — Changing hasRole to authenticated
 
-Đây là một trong những lỗi phân quyền nghiêm trọng nhưng dễ bị bỏ qua nhất.
+This is one of the most severe yet easily overlooked authorization bugs.
 
-### 5.1. Trạng thái đúng
+### 5.1. Valid State
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/admin/report")
     .hasRole("ADMIN")
 ```
 
-### 5.2. Trạng thái cố ý sai
+### 5.2. Intentionally Broken State
 
 ```java
-// MUTATION A — CỐ Ý SAI; KHÔNG ĐƯỢC GIỮ TRONG BẢN CHÍNH
+// MUTATION A — INTENTIONALLY WRONG; DO NOT KEEP ON MAIN
 .requestMatchers(HttpMethod.GET, "/api/admin/report")
     .authenticated()
 ```
 
-Bây giờ mọi user đã xác thực, kể cả Linh chỉ có `ROLE_USER`, có thể đọc báo cáo admin.
+Now any authenticated user—including Linh holding only `ROLE_USER`—can read the admin report.
 
-| Test | Baseline | Sau mutation A | Mutation có bị phát hiện? |
+| Test | Baseline | After Mutation A | Caught Mutation? |
 | --- | --- | --- | --- |
-| `adminCanReadAdminReport` | 200 | 200 | **Không** |
-| `anonymousCannotReadAdminReport` | 401 | 401 | **Không** |
-| `ordinaryUserCannotReadAdminReport` | 403 | **200** | **Có** |
-| `anonymousCanReadPublicEndpoint` | 200 | 200 | Không liên quan |
-| `adminWithoutCsrfIsForbidden` | 403 | 403 | Không liên quan |
+| `adminCanReadAdminReport` | 200 | 200 | **No** |
+| `anonymousCannotReadAdminReport` | 401 | 401 | **No** |
+| `ordinaryUserCannotReadAdminReport` | 403 | **200** | **Yes** |
+| `anonymousCanReadPublicEndpoint` | 200 | 200 | Unrelated |
+| `adminWithoutCsrfIsForbidden` | 403 | 403 | Unrelated |
 
-Điều cần quan sát trong kết quả test là **assertion mismatch** ở đúng negative case: **expected 403, actual 200**. Nếu test fail vì context không khởi động hay class không compile, chưa thể coi mutation đã bị phát hiện bởi policy test.
+Look specifically for the **assertion mismatch** in the exact negative test: **expected 403, actual 200**. If a test fails because the context failed to start or the class failed to compile, the policy test did not catch the mutation.
 
-### 5.3. Bằng chứng cần ghi lại
+### 5.3. Evidence to Record
 
-Một biên bản ngắn cho mutation này:
+A brief log for this mutation:
 
 ```text
 Mutation ID: AUTHZ-ADMIN-01
@@ -370,94 +370,94 @@ Restored baseline: yes
 Rerun baseline: green
 ```
 
-Đây là **ví dụ kết quả mong muốn**, không phải log đã được chạy. Nếu test vẫn xanh sau mutation, hãy kiểm tra xem filter chain thực có chạy không, URL có match rule vừa sửa không, test có cấp nhầm `ROLE_ADMIN` cho USER không hoặc rule khác vẫn chặn request.
+This is an **example expected report**, not an actual run log. If tests still pass after mutating, check whether the real filter chain ran, whether the URL matched the edited rule, whether the test accidentally gave `ROLE_ADMIN` to USER, or whether another rule blocked the request.
 
-## 6. Mutation B — đổi hasRole thành permitAll
+## 6. Mutation B — Changing hasRole to permitAll
 
-Thay rule admin bằng:
+Replace the admin rule with:
 
 ```java
-// MUTATION B — CỐ Ý SAI; CHỈ THỬ NGHIỆM CÔ LẬP
+// MUTATION B — INTENTIONALLY WRONG; ISOLATED EXPERIMENT ONLY
 .requestMatchers(HttpMethod.GET, "/api/admin/report")
     .permitAll()
 ```
 
-Mutation này mở rộng quyền hơn mutation A: **anonymous cũng có thể đọc báo cáo admin**.
+This mutation widens access further than Mutation A: **anonymous callers can also read the admin report**.
 
-| Test | Baseline | Sau mutation B |
+| Test | Baseline | After Mutation B |
 | --- | --- | --- |
-| Anonymous đọc admin | 401 | **200** → test phải đỏ |
-| USER đọc admin | 403 | **200** → test phải đỏ |
-| ADMIN đọc admin | 200 | 200 → test vẫn xanh |
+| Anonymous reads admin | 401 | **200** → test must fail |
+| USER reads admin | 403 | **200** → test must fail |
+| ADMIN reads admin | 200 | 200 → test stays green |
 
-Mutation này cho thấy lý do phải có ít nhất **hai negative cases**:
+This mutation shows why at least **two negative cases** are essential:
 
-- Nếu chỉ kiểm tra anonymous, bạn có thể phát hiện `permitAll()` nhưng **không** phát hiện việc đổi `hasRole` thành `authenticated()`.
-- Nếu chỉ kiểm tra USER thường, bạn có thể phát hiện cả hai trong fixture này, nhưng vẫn cần case anonymous để làm rõ đường HTTP entry point và tránh cấu hình công khai sai cho API khác.
+- Checking only anonymous catches `permitAll()` yet **misses** changing `hasRole` to `authenticated()`.
+- Checking only regular USER catches both in this fixture, yet you still need the anonymous case to clarify the HTTP entry point and prevent accidental public exposure on other APIs.
 
-Một test case không đủ cho mọi kiểu lỗi. Chọn negative cases theo **cách policy có thể bị phá**.
+One test case cannot cover every fault mode. Choose negative cases matching **all ways a policy can break**.
 
-## 7. Mutation C — đổi hasRole thành denyAll
+## 7. Mutation C — Changing hasRole to denyAll
 
-Không phải mọi sai cấu hình đều làm lộ dữ liệu. Một rule quá chặt cũng là regression:
+Not every misconfiguration exposes data. An overly restrictive rule is also a regression:
 
 ```java
-// MUTATION C — CỐ Ý SAI
+// MUTATION C — INTENTIONALLY WRONG
 .requestMatchers(HttpMethod.GET, "/api/admin/report")
     .denyAll()
 ```
 
-Lúc này:
+Now:
 
-- ANONYMOUS vẫn bị từ chối.
-- USER vẫn bị từ chối.
-- **ADMIN hợp lệ cũng bị từ chối**, thường trả 403.
+- ANONYMOUS is still denied.
+- USER is still denied.
+- **Valid ADMIN is also denied**, typically receiving 403.
 
-Test `adminCanReadAdminReport` là **killer** của mutation này: expected 200, actual 403.
+`adminCanReadAdminReport` is the **killer** for this mutation: expected 200, actual 403.
 
-Nếu suite chỉ tập trung vào từ chối, nó có thể xanh trong khi tất cả người dùng hợp lệ bị khóa khỏi chức năng. Vì thế bộ test cần cả **positive** và **negative** assertions.
+A suite focusing solely on denials can stay green while locking out every legitimate user. That is why the suite needs both **positive** and **negative** assertions.
 
-## 8. Mutation D — vô hiệu hóa CSRF để thấy test có phát hiện
+## 8. Mutation D — Disabling CSRF to Confirm Detection
 
-CSRF bảo vệ một nhóm request thay đổi trạng thái trong kiến trúc dùng browser credentials có thể tự được gửi kèm (ví dụ session cookies). Đối với fixture bài này, CSRF đang bật cho POST.
+CSRF protects state-changing requests in architectures where browser credentials may be sent automatically (e.g., session cookies). In this lesson's fixture, CSRF is enabled for POST.
 
-### 8.1. Trạng thái đúng
+### 8.1. Valid State
 
 ```java
 .csrf(Customizer.withDefaults())
 ```
 
-### 8.2. Mutation cố ý sai
+### 8.2. Intentionally Broken Mutation
 
 ```java
-// MUTATION D — CỐ Ý SAI trên fixture có CSRF policy
+// MUTATION D — INTENTIONALLY WRONG on a fixture with a CSRF policy
 .csrf(csrf -> csrf.disable())
 ```
 
-Khi admin đã có `ROLE_ADMIN`, `POST /api/admin/reports` mà **không có CSRF token** có thể được xử lý và trả **201 Created**, thay vì 403 như policy ban đầu.
+Once an admin holds `ROLE_ADMIN`, `POST /api/admin/reports` **without a CSRF token** succeeds with **201 Created** instead of 403 as originally specified.
 
-| Test | Baseline | Sau mutation D |
+| Test | Baseline | After Mutation D |
 | --- | --- | --- |
-| Admin POST có CSRF hợp lệ | 201 | 201 → không phát hiện |
-| Admin POST thiếu CSRF | 403 | **201** → phát hiện |
-| Admin POST CSRF sai | 403 | **201** → phát hiện |
-| USER POST có CSRF hợp lệ | 403 | 403 → không phát hiện |
+| Admin POST with valid CSRF | 201 | 201 → not detected |
+| Admin POST missing CSRF | 403 | **201** → detected |
+| Admin POST invalid CSRF | 403 | **201** → detected |
+| USER POST with valid CSRF | 403 | 403 → not detected |
 
-Điều rút ra: nếu **mọi** POST test đều gắn `with(csrf())`, suite có thể không phát hiện ai đó tắt CSRF. Phải có ca gửi token thiếu/sai khi policy yêu cầu CSRF.
+Takeaway: if **every** POST test includes `with(csrf())`, the suite cannot notice if someone disables CSRF. Include missing-token and invalid-token cases whenever policy requires CSRF.
 
-**Lưu ý bối cảnh:** Một API chỉ nhận Bearer token qua Authorization header và không dựa vào cookie browser có thể có quyết định CSRF khác. Mutation “tắt CSRF” chỉ được xem là bug nếu **threat model và policy đã yêu cầu CSRF bảo vệ**. Mutation test không thay thế việc đánh giá kiến trúc.
+**Context note:** An API accepting only Bearer tokens in the `Authorization` header without browser cookies may have a different CSRF policy. "Disabling CSRF" counts as a bug only when the **threat model and policy require CSRF protection**. Mutation testing does not replace architectural review.
 
-### 8.3. Đừng hiểu nhầm 403 do CSRF với 403 do role
+### 8.3. Do Not Confuse CSRF 403 with Role 403
 
-Trước khi kết luận test `USER → POST → 403` đã chứng minh role, phải gửi token CSRF **hợp lệ**. Nếu không, request có thể bị từ chối bởi `CsrfFilter` trước khi authorization kiểm tra role.
+Before claiming `USER → POST → 403` proves the role rule, send a **valid** CSRF token. Otherwise, `CsrfFilter` rejects the request before authorization checks roles.
 
-Đó là lý do `ordinaryUserWithCsrfStillCannotPost` luôn gọi `.with(csrf())`, còn `adminWithoutCsrfIsForbidden` chủ đích không gọi helper ấy.
+That is why `ordinaryUserWithCsrfStillCannotPost` always calls `.with(csrf())`, while `adminWithoutCsrfIsForbidden` intentionally omits it.
 
-## 9. Mutation E — làm sai thứ tự requestMatcher
+## 9. Mutation E — Breaking requestMatcher Ordering
 
-Spring Security xét các matcher theo thứ tự khai báo trong `authorizeHttpRequests(...)`. Một matcher quá rộng đứng trước rule nhạy cảm có thể bắt request trước.
+Spring Security evaluates matchers in declaration order inside `authorizeHttpRequests(...)`. Placing an overly broad matcher ahead of a sensitive rule intercepts requests early.
 
-### 9.1. Thứ tự đúng
+### 9.1. Valid Ordering
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -467,10 +467,10 @@ Spring Security xét các matcher theo thứ tự khai báo trong `authorizeHttp
 )
 ```
 
-### 9.2. Thứ tự cố ý sai
+### 9.2. Intentionally Broken Ordering
 
 ```java
-// MUTATION E — CỐ Ý SAI: matcher rộng đứng trước matcher admin
+// MUTATION E — INTENTIONALLY WRONG: broad matcher precedes admin matcher
 .authorizeHttpRequests(auth -> auth
     .requestMatchers("/api/**").authenticated()
     .requestMatchers("/api/admin/**").hasRole("ADMIN")
@@ -478,73 +478,73 @@ Spring Security xét các matcher theo thứ tự khai báo trong `authorizeHttp
 )
 ```
 
-Trong mutation này, `GET /api/admin/report` bị rule `/api/**` bắt trước, nên USER đã đăng nhập có thể vào được. Test `ordinaryUserCannotReadAdminReport` phải đỏ.
+In this mutation, `GET /api/admin/report` matches `/api/**` first, allowing any signed-in USER access. `ordinaryUserCannotReadAdminReport` must fail.
 
-**Lưu ý:** Mục này là một **biến thể độc lập** của cấu hình theo pattern matching ở mục 3, không phải chèn cả hai đoạn vào cùng một chain. Hãy áp dụng chỉ một mutation tại một thời điểm.
+**Note:** This section is an **independent variant** of pattern-matching configuration from section 3—do not paste both blocks into the same chain. Apply only one mutation at a time.
 
-### 9.3. Mutation chain matcher có thể bỏ lọt cả filter chain
+### 9.3. Chain-Matcher Mutations Can Bypass an Entire Filter Chain
 
-Nếu ứng dụng có nhiều `SecurityFilterChain` với `@Order` hoặc `securityMatcher(...)`, một mutation có thể khiến endpoint admin không còn thuộc chain bảo vệ mong muốn.
+When an app defines multiple `SecurityFilterChain` beans using `@Order` or `securityMatcher(...)`, a mutation can drop the admin endpoint out of the intended chain entirely.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ```java
-// Đúng: chain xử lý tất cả /api/**
+// Valid: chain handles all /api/**
 http.securityMatcher("/api/**");
 
-// Sai: chỉ xử lý /api/internal/**;
-// /api/admin/** có thể rơi sang chain khác hoặc không bị Security chain bảo vệ.
+// Wrong: handles only /api/internal/**;
+// /api/admin/** may fall into another chain or go unprotected by Security.
 http.securityMatcher("/api/internal/**");
 ```
 
-Kết quả HTTP thực phụ thuộc các chain còn lại. Không tự mặc định `/api/admin/**` sẽ trả 200; nó có thể bị chain fallback chặn. Vì vậy một test integration phải gửi đúng URL rồi kiểm tra kết quả, thay vì suy từ việc bean SecurityFilterChain tồn tại.
+The actual HTTP result depends on the remaining chains. Never assume `/api/admin/**` will return 200; a fallback chain might block it. Always issue integration tests against the actual URLs and check outcomes rather than assuming a `SecurityFilterChain` bean's existence suffices.
 
-## 10. Mutation F — thay đổi role/authority theo cách tưởng tương đương
+## 10. Mutation F — Swapping Role/Authority in Ways That Look Equivalent
 
-Với prefix mặc định:
+With default prefixes:
 
 ```java
-// Đúng nếu principal chứa ROLE_ADMIN:
+// Valid if principal contains ROLE_ADMIN:
 .hasRole("ADMIN")
 ```
 
-Một thay đổi sai thường gặp:
+A common broken edit:
 
 ```java
-// MUTATION F — CỐ Ý SAI nếu dữ liệu đang dùng ROLE_ADMIN
+// MUTATION F — INTENTIONALLY WRONG if data uses ROLE_ADMIN
 .hasAuthority("ADMIN")
 ```
 
-Hai biểu thức không tương đương. `hasAuthority("ADMIN")` chỉ chấp nhận authority đúng chuỗi `ADMIN`, còn principal của test `roles("ADMIN")` có `ROLE_ADMIN`.
+The two expressions are not equivalent. `hasAuthority("ADMIN")` accepts only the exact string `ADMIN`, while test principals from `roles("ADMIN")` hold `ROLE_ADMIN`.
 
-**Kết quả:** ADMIN thật có thể nhận 403 — test positive admin phát hiện sự cố. Nhưng negative case USER vẫn trả 403, nên negative test không phát hiện mutation kiểu khóa nhầm người có quyền.
+**Outcome:** Real ADMINs receive 403—the positive admin test catches the breakage. However, the negative USER case still returns 403, so negative tests alone miss this accidental-lockout mutation.
 
-Một mutation khác là xóa nhầm prefix khi ánh xạ từ database/IdP:
+Another common mutation is double-prefixing when mapping from a database or IdP:
 
 ```java
 String storedRole = "ROLE_ADMIN";
 
-// Sai nếu domain đã lưu full authority:
+// Wrong if domain already stores full authority:
 new SimpleGrantedAuthority("ROLE_" + storedRole);
 // -> ROLE_ROLE_ADMIN
 ```
 
-Đối với lỗi này, cần **thêm unit test cho mapper** và integration test dùng credentials thật, không chỉ MockMvc với `with(user("root").roles("ADMIN"))`. Mock user được cấp sẵn quyền đúng nên có thể tiếp tục xanh dù mapper production tạo `ROLE_ROLE_ADMIN`.
+To catch this flaw, **add unit tests for the mapper** and integration tests using real credentials rather than only MockMvc `with(user("root").roles("ADMIN"))`. Mock users receive pre-built authorities and keep passing even when the production mapper emits `ROLE_ROLE_ADMIN`.
 
-## 11. Mutation G — tắt Spring Security filters trong test
+## 11. Mutation G — Disabling Spring Security Filters in Tests
 
-Một trong những kiểu “bộ test xanh giả” nguy hiểm nhất là test không còn chạy qua security filters.
+One of the most dangerous "false green" suites occurs when tests stop traversing security filters.
 
 ```java
-// MUTATION G — CỐ Ý SAI nếu class được gọi là security integration test:
+// MUTATION G — INTENTIONALLY WRONG if class claims to be a security integration test:
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-Khi đó, controller có thể trả 200 cho anonymous ở endpoint `/api/admin/report`, vì rule authorization không được áp dụng.
+With filters disabled, controllers can return 200 to anonymous callers on `/api/admin/report` because authorization rules never execute.
 
-Bài test `anonymousCannotReadAdminReport` có vai trò **canary**: nếu anonymous bỗng nhận 200, hãy kiểm tra filter registration trước khi đổ lỗi cho `@WithMockUser`.
+`anonymousCannotReadAdminReport` acts as a **canary**: if anonymous suddenly gets 200, inspect filter registration before blaming `@WithMockUser`.
 
-Tương tự, code:
+Similarly:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -552,7 +552,7 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-không tự dùng SecurityFilterChain của ứng dụng. Nó phù hợp cho controller unit test nhưng không chứng minh bảo vệ HTTP. Để tích hợp Spring Security khi tự dựng MockMvc từ web application context:
+does not attach the application's `SecurityFilterChain`. It suits controller unit tests, not proving HTTP security. To include Spring Security when building MockMvc manually from a web application context:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -561,28 +561,28 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-Trong snippet này, `springSecurity()` là `SecurityMockMvcConfigurers.springSecurity()`. Đừng gọi một controller-only test là “security regression test” khi không có security chain.
+Here `springSecurity()` is `SecurityMockMvcConfigurers.springSecurity()`. Never label a controller-only test a "security regression test" without a real security chain.
 
-## 12. Tổ chức thí nghiệm an toàn: GREEN → RED → GREEN
+## 12. Organizing a Safe Experiment: GREEN → RED → GREEN
 
-Một mutation experiment đáng tin cần ba điểm kiểm soát.
+A trustworthy mutation experiment requires three checkpoints.
 
-### 12.1. Bước 1 — GREEN trước mutation
+### 12.1. Step 1 — GREEN Before Mutation
 
-Chạy bộ policy test trên cấu hình đúng. Kết quả cần:
+Run the policy test suite on the valid configuration. Verify:
 
-- Test compile và khởi tạo context thành công.
-- Tất cả ca allow/deny đang xanh.
-- Không có test bị skip ngoài dự kiến.
-- Không có annotation/fixture thay thế filter chain vô tình.
+- Tests compile and start the context cleanly.
+- All allow and deny cases pass.
+- No tests are unexpectedly skipped.
+- No annotation or fixture bypasses the filter chain.
 
-**Nếu baseline đỏ, không tiêm mutation.** Trước tiên sửa hoặc phân loại lỗi nền để có chuẩn so sánh.
+**If the baseline is red, do not inject mutations.** Fix or triage baseline failures first so you have a valid reference.
 
-### 12.2. Bước 2 — RED sau khi áp dụng đúng một mutation
+### 12.2. Step 2 — RED After Applying Exactly One Mutation
 
-Trong một nhánh/worktree **cô lập và có thể bỏ đi**, chỉ thay đúng một rule. Chạy lại test nhắm vào policy bị ảnh hưởng.
+In an **isolated, disposable** branch or worktree, change exactly one rule. Re-run tests covering the affected policy.
 
-Ví dụ với mutation A:
+Example for Mutation A:
 
 ```text
 POLICY   : GET /api/admin/report requires ROLE_ADMIN
@@ -593,36 +593,36 @@ ACTUAL   : 200
 RESULT   : KILLED
 ```
 
-Nếu test fail vì `ApplicationContext` không load, dependency không resolve hoặc port bị chiếm, kết quả là **INVALID/INCONCLUSIVE**, chưa phải `KILLED`. Cần kiểm tra **assertion cụ thể** chứng minh policy đổi hành vi.
+If tests fail because `ApplicationContext` failed to load, dependencies failed to resolve, or a port was bound, the result is **INVALID/INCONCLUSIVE**, not `KILLED`. Check the **exact assertion** proving the policy changed behavior.
 
-Nếu tất cả test vẫn xanh, mutation là **SURVIVED**. Nó có thể chỉ ra test thiếu negative case, mutation không áp dụng vào chain thực, endpoint không được hit, hoặc kết quả mutation tương đương với cấu hình cũ trong ngữ cảnh được thử.
+If all tests stay green, the mutation **SURVIVED**. That indicates missing negative cases, the mutation not hitting the active chain, an untested endpoint, or an equivalent configuration in the tested context.
 
-### 12.3. Bước 3 — GREEN sau khi hoàn nguyên
+### 12.3. Step 3 — GREEN After Reverting
 
-Khôi phục đúng rule trước mutation, kiểm tra diff không còn chứa cấu hình sai, chạy lại bộ test. Chỉ giữ các **bài test bổ sung** hoặc biên bản hữu ích, không giữ source có mutation.
+Restore the exact baseline rule, check the diff to confirm zero leftover faults, and re-run the suite. Keep only useful **additional tests** or notes, never mutated source code.
 
-Ví dụ thứ tự lệnh tham khảo (không phải các lệnh đã chạy trong bài này):
+Example command sequence for reference (not executed during this lesson):
 
 ```bash
-# 1. Trên cấu hình đúng: baseline cần xanh.
+# 1. On valid configuration: baseline must be green.
 ./gradlew test --tests '*AdminAccessPolicyTest'
 
-# 2. Trong worktree/nhánh riêng, sửa đúng một rule theo mutation plan.
-# 3. Chạy lại cùng test class; mong đợi assertion security liên quan đỏ.
+# 2. In a separate worktree/branch, edit one rule per mutation plan.
+# 3. Re-run the same test class; expect the matching security assertion to fail.
 ./gradlew test --tests '*AdminAccessPolicyTest'
 
-# 4. Hoàn nguyên mutation bằng cách khôi phục thay đổi đã ghi nhận.
-# 5. Chạy lại test trên cấu hình đúng; yêu cầu xanh.
+# 4. Revert the mutation by restoring the recorded change.
+# 5. Re-run tests on the valid configuration; must pass green.
 ./gradlew test --tests '*AdminAccessPolicyTest'
 ```
 
-Đừng coi việc lệnh ở bước 3 trả exit code khác 0 là tự động “killed”: lỗi compiler hoặc timeout cũng trả non-zero. Kiểm tra JUnit report để xác nhận **đúng method và đúng expected/actual**.
+Never treat a non-zero exit code in step 3 as automatically "killed": compiler errors or timeouts also return non-zero. Inspect JUnit reports to verify **the expected method ran and failed on the expected/actual mismatch**.
 
-**Không chạy thí nghiệm trực tiếp trong nhánh production/release, không commit mutation vào artifact phân phối và không sử dụng hệ thống IdP production.** Nếu tự động hóa, mỗi mutant phải có môi trường sạch riêng, có cơ chế hoàn nguyên kể cả khi job bị lỗi.
+**Never run experiments directly on production/release branches, never commit mutations into shippable artifacts, and never hit production IdPs.** If automated, every mutant must run in a clean disposable workspace with guaranteed cleanup even on failure.
 
-## 13. Dùng JUnit parameterized test để nhiều policy được bảo vệ
+## 13. Using JUnit Parameterized Tests to Protect Many Policies
 
-Khi hệ thống có nhiều endpoint, ta có thể khai báo actor–URL–status trong bảng thay vì viết lặp từng method. Một suite dữ liệu rõ ràng giúp reviewer nhìn thấy những negative cases có thiếu hay không.
+When a system has many endpoints, declare actor–URL–status rows in a table instead of copying methods. A clear data-driven table lets reviewers spot missing negative cases immediately.
 
 ```java
 import java.util.stream.Stream;
@@ -673,31 +673,31 @@ void adminPolicyMustMatchMatrix(PolicyCase c) throws Exception {
 }
 ```
 
-Đặt `enum`, `record` và methods này bên trong một class test có trường `MockMvc mvc` được inject như mục 4. Vì vậy snippet chỉ là phần bổ sung, không phải tệp Java hoàn chỉnh. Với mutation A, riêng hàng USER sẽ báo expected 403/actual 200, còn các hàng khác vẫn xanh.
+Place this `enum`, `record`, and these methods inside a test class with an injected `MockMvc mvc` field as in section 4; the snippet is an addition rather than a standalone Java file. Under Mutation A, only the USER row fails with expected 403/actual 200 while the other rows remain green.
 
-### 13.1. Không giả lập admin ở cấp class
+### 13.1. Do Not Mock Admin at the Class Level
 
-Nếu gắn `@WithMockUser(roles = "ADMIN")` ở **cấp class**, các hàng ANONYMOUS có thể không còn thực sự anonymous. Hãy để từng case thiết lập principal riêng và kiểm tra request không có `with(user(...))` thật sự bị từ chối.
+If `@WithMockUser(roles = "ADMIN")` is placed at the **class level**, ANONYMOUS rows are no longer truly anonymous. Let each case attach its own principal so requests omitting `with(user(...))` are genuinely tested unauthenticated.
 
-### 13.2. Không làm yếu assertions để mutation biến mất
+### 13.2. Never Weaken Assertions to Make Mutations Disappear
 
-Khi mutation làm test đỏ, không “sửa” theo kiểu:
+When a mutation breaks a test, never "fix" it like this:
 
 ```java
-// SAI: chấp nhận mọi kết quả chỉ để test xanh.
+// WRONG: accepts any status just to keep tests green.
 .andExpect(result -> {
     int status = result.getResponse().getStatus();
     assertThat(status).isBetween(200, 403);
 });
 ```
 
-Nó khiến test không còn chứng minh policy. Expected status phải xuất phát từ hợp đồng ALLOW/DENY. Nếu sản phẩm thực sự đổi policy, cần cập nhật policy spec và kiểm thử sau review, không chỉ nới assertion.
+That strips the test of policy verification. Expected statuses must come from the ALLOW/DENY contract. If the product intentionally changes a policy, update the specification and tests after review rather than loosening assertions.
 
-## 14. Thử mutation với Reactive WebFlux và WebTestClient
+## 14. Testing Mutations with Reactive WebFlux and WebTestClient
 
-Đối với ứng dụng Reactive, ý tưởng giữ nguyên nhưng ranh giới thực thi dùng `SecurityWebFilterChain` và `WebTestClient`.
+For Reactive applications, the concept stays identical while execution uses `SecurityWebFilterChain` and `WebTestClient`.
 
-### 14.1. Cấu hình Reactive đúng
+### 14.1. Valid Reactive Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -726,7 +726,7 @@ class ReactiveDemoSecurityConfiguration {
 }
 ```
 
-Ví dụ cần có WebFlux handler cho `GET /api/admin/report`, chẳng hạn:
+The example needs a WebFlux handler for `GET /api/admin/report`, such as:
 
 ```java
 @RestController
@@ -738,9 +738,9 @@ class ReactiveReportController {
 }
 ```
 
-Các imports `RestController`, `GetMapping` và `Mono` tương ứng là Spring WebFlux/Project Reactor. Đây là fixture **riêng** của ứng dụng Reactive, không nên nhúng đồng thời Servlet và Reactive security configurations rồi giả định Spring Boot khởi tạo cả hai.
+Imports `RestController`, `GetMapping`, and `Mono` belong to Spring WebFlux / Project Reactor. This is a **separate** Reactive app fixture; never load Servlet and Reactive security configs together assuming Spring Boot activates both.
 
-### 14.2. Test WebFlux bao gồm negative case
+### 14.2. WebFlux Tests Including Negative Cases
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -801,42 +801,42 @@ class ReactiveAdminPolicyTest {
 }
 ```
 
-Nếu ta cố ý đổi:
+If we intentionally change:
 
 ```java
-// MUTATION REACTIVE — CỐ Ý SAI:
+// REACTIVE MUTATION — INTENTIONALLY WRONG:
 .pathMatchers("/api/admin/**").authenticated()
 ```
 
-test `ordinaryReactiveUserCannotReadAdminReport` phải chuyển từ xanh sang đỏ: expected 403, actual 200. Admin test vẫn xanh; anonymous vẫn có thể nhận 401. Đây là cùng một ý tưởng mutation nhưng trên **Reactive authorization manager**.
+`ordinaryReactiveUserCannotReadAdminReport` must turn from green to red: expected 403, actual 200. Admin stays green; anonymous still receives 401. This is the exact same mutation concept applied to the **Reactive authorization manager**.
 
-**Giới hạn:** `mockUser()` đặt sẵn authentication vào reactive security context test; nó không kiểm tra Basic password qua `ReactiveAuthenticationManager`. Muốn mutation liên quan provider được kiểm tra, cần test gửi HTTP Basic/Bearer header thật với WebFilterChain.
+**Limitation:** `mockUser()` injects authentication into the test reactive security context without checking Basic passwords via `ReactiveAuthenticationManager`. To catch provider-related mutations, send real HTTP Basic/Bearer headers through the `WebFilterChain`.
 
-## 15. JWT Resource Server: một mutation có thể sống sót qua mọi test mockJwt
+## 15. JWT Resource Server: A Mutation Can Survive Every mockJwt Test
 
-Với JWT, cần phân biệt hai câu hỏi:
+With JWTs, separate two questions:
 
-1. **Authorization:** Một `JwtAuthenticationToken` có `SCOPE_reports.read` hoặc `ROLE_ADMIN` được phép làm gì?
-2. **Authentication/validation:** Một compact JWT ký sai, hết hạn hoặc issuer không tin cậy có bị từ chối trước khi cấp authorities không?
+1. **Authorization:** What may a `JwtAuthenticationToken` holding `SCOPE_reports.read` or `ROLE_ADMIN` access?
+2. **Authentication/validation:** Are badly signed, expired, or untrusted-issuer compact JWTs rejected before authorities are granted?
 
-Helper `with(jwt())` của MockMvc và `mockJwt()` của WebFlux thường tạo sẵn JWT authentication. Nó phù hợp cho câu hỏi 1, **không** đủ để chứng minh câu hỏi 2.
+MockMvc's `with(jwt())` and WebFlux's `mockJwt()` inject pre-built JWT authentications. They answer question 1, **not** question 2.
 
-### 15.1. Mutation authorization về JWT scope
+### 15.1. JWT Scope Authorization Mutation
 
-Nếu API thực yêu cầu:
+If the real API requires:
 
 ```java
 .requestMatchers("/api/reports").hasAuthority("SCOPE_reports.read")
 ```
 
-một cấu hình sai:
+a broken edit:
 
 ```java
-// CỐ Ý SAI
+// INTENTIONALLY WRONG
 .requestMatchers("/api/reports").authenticated()
 ```
 
-sẽ cho phép JWT đã được xác thực nhưng **thiếu scope**. Một test hữu ích:
+permits authenticated JWTs **lacking the scope**. A useful test:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -845,11 +845,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-Test này có thể **kill** mutation authorization, vì nó cố tình dùng authentication có quyền không phù hợp. Nhưng đừng gọi nó là test chữ ký JWT.
+This test **kills** the authorization mutation because it supplies an authentication holding the wrong permission. Just do not call it a JWT signature test.
 
-### 15.2. Mutation validator: mockJwt không thể phát hiện decoder sai
+### 15.2. Validator Mutation: mockJwt Cannot Detect a Broken Decoder
 
-Giả sử do lỗi cấu hình, hệ thống bỏ kiểm tra issuer hoặc thay một `JwtDecoder` kiểm tra chữ ký thật bằng implementation chấp nhận token không đáng tin. Các bài test chỉ dùng:
+Suppose a misconfiguration drops issuer checks or swaps a signature-verifying `JwtDecoder` for an implementation accepting untrusted tokens. Tests using only:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -858,15 +858,15 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-**có thể vẫn xanh**: test helper đã bypass decoder. Một bộ kiểm thử có khả năng phát hiện loại mutation này phải:
+**stay green**: the test helper bypassed the decoder. A suite capable of catching validator mutations must:
 
-- Tạo JWT được ký bằng test signing key hợp lệ, gửi qua HTTP `Authorization: Bearer <signed-token>` và xác nhận 200.
-- Tạo JWT với signature bị sửa hoặc ký bằng key không tin cậy và xác nhận 401.
-- Tạo JWT expired / wrong issuer, xác nhận 401 theo validators thật sự được cấu hình.
-- Tạo JWT có chữ ký hợp lệ nhưng thiếu scope, xác nhận 403.
-- Không thay decoder bằng Mockito mock trong chính những ca kiểm tra decoder.
+- Mint a JWT signed with a valid test signing key, send `Authorization: Bearer <signed-token>`, and assert 200.
+- Mint a JWT with a tampered signature or untrusted key and assert 401.
+- Mint expired / wrong-issuer JWTs and assert 401 per configured validators.
+- Mint a validly signed JWT lacking the scope and assert 403.
+- Never replace the decoder with a Mockito mock in the very tests meant to verify the decoder.
 
-Ví dụ hình thức request MockMvc:
+Illustrative MockMvc request skeleton:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -882,108 +882,108 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isUnauthorized());
 ```
 
-Các biến `validSignedToken` và `tokenWithTamperedSignature` phải đến từ fixture tạo JWT đã ký/key test; Spring Resource Server phải dùng `JwtDecoder` thực. Đây là snippet thể hiện **hợp đồng test**, không phải đoạn tự đủ để sinh khóa/issuer/claims. Không sử dụng token production trong môi trường mutation.
+`validSignedToken` and `tokenWithTamperedSignature` must come from a test-key JWT signing fixture while the Resource Server runs the real `JwtDecoder`. This snippet shows the **test contract**, not a self-contained key/issuer/claims generator. Never use production tokens in mutation environments.
 
-**Kết luận:** Nếu mutation JWT validator **survives** dù suite MockMvc jwt() đều xanh, đó là dấu hiệu suite thiếu ranh giới xác thực/token validation, không phải bằng chứng decoder an toàn.
+**Conclusion:** If a JWT validator mutation **survives** while the MockMvc `jwt()` suite passes, the suite is missing the authentication/token-validation boundary—it is not proof the decoder is secure.
 
-## 16. OAuth2/OIDC: mutation ở callback cần test giao thức
+## 16. OAuth2/OIDC: Callback Mutations Require Protocol Tests
 
-Tương tự JWT, helper `oauth2Login()`, `oidcLogin()` hay `mockOidcLogin()` phục vụ downstream authorization với principal đã tạo sẵn. Chúng không thực hiện toàn bộ redirect/callback, trao đổi authorization code, xác minh `state` hoặc chữ ký ID token.
+Like JWTs, `oauth2Login()`, `oidcLogin()`, and `mockOidcLogin()` serve downstream authorization with a pre-built principal. They do not run redirects/callbacks, authorization code exchanges, `state` verification, or ID token signature checks.
 
-Ví dụ mutation khái niệm:
+Conceptual mutations:
 
-- Bỏ kiểm tra `state` khi xử lý callback.
-- Không yêu cầu PKCE trong flow vốn cần PKCE.
-- Chấp nhận ID token có issuer/audience không phù hợp.
-- Đánh đồng ID token với access token cho Resource Server.
-- Mapping nhầm claim nhóm người dùng thành `ROLE_ADMIN`.
+- Skipping `state` verification on callback.
+- Omitting PKCE in flows requiring PKCE.
+- Accepting ID tokens with invalid issuer or audience.
+- Treating an ID token as a Resource Server access token.
+- Mis-mapping a user group claim to `ROLE_ADMIN`.
 
-**Chỉ những test đi qua ranh giới bị thay đổi mới có cơ hội phát hiện mutation**:
+**Only tests crossing the mutated boundary can catch the mutation**:
 
-| Loại mutation | Test phù hợp | Helper không đủ để chứng minh |
+| Mutation Type | Appropriate Test | Helper Insufficient to Prove |
 | --- | --- | --- |
-| Xóa kiểm tra callback state | Khởi động authorization request, gửi callback state sai, assert login failure | `oidcLogin()` |
-| Bỏ PKCE verifier | Quan sát request token exchange tại local IdP stub, xác nhận `code_verifier` | `oauth2Login()` |
-| Bỏ ID token validation | Dùng JWT ký bằng test key sai/issuer sai, callback OIDC thật, assert bị từ chối | `mockOidcLogin()` |
-| Mapping admin quá rộng | Unit mapper + integration qua user-info/ID token fixture | Gắn sẵn `ROLE_ADMIN` trong mock principal |
-| Chấp nhận opaque token inactive | Resource Server gọi local introspection stub và nhận `active=false` | `opaqueToken()` |
+| Removed callback `state` check | Start authorization request, send wrong callback `state`, assert login failure | `oidcLogin()` |
+| Dropped PKCE verifier | Inspect token exchange request at local IdP stub, verify `code_verifier` | `oauth2Login()` |
+| Dropped ID token validation | Sign JWT with wrong test key/issuer, run real OIDC callback, assert rejection | `mockOidcLogin()` |
+| Over-broad admin mapping | Unit test mapper + integration test with user-info/ID token fixture | Hardcoding `ROLE_ADMIN` on mock principal |
+| Accepted inactive opaque token | Resource Server calls local introspection stub returning `active=false` | `opaqueToken()` |
 
-Không cần cố ý triển khai một callback không kiểm tra `state` chỉ để viết bài tập cơ bản. Có thể thử các tình huống **sai input** trên cấu hình đúng trước; nếu áp dụng code mutation ở cơ chế protocol, chỉ thực hiện trong môi trường chuyên dụng với khả năng rollback và không có secrets thật.
+There is no need to implement an insecure callback lacking `state` checks just for a basic exercise. Test **invalid inputs** against the valid config first; if mutating protocol internals, do so only in a dedicated environment with clean rollback and zero real secrets.
 
-## 17. Phân biệt mutation “killed”, “survived”, “invalid” và “equivalent”
+## 17. Distinguishing "Killed", "Survived", "Invalid", and "Equivalent" Mutants
 
-Không phải mọi mutation còn xanh đều chứng minh suite yếu; cũng không phải mọi build đỏ đều chứng minh suite mạnh.
+Not every green mutation proves a weak suite, and not every red build proves a strong suite.
 
-| Kết quả | Định nghĩa | Hành động tiếp theo |
+| Outcome | Definition | Next Step |
 | --- | --- | --- |
-| **KILLED** | Test liên quan thất bại vì hành vi bảo mật khác so với policy | Ghi nhận test, nguyên nhân và expected/actual |
-| **SURVIVED** | Cấu hình đã thay nhưng các test vẫn xanh; khác biệt hành vi thực sự có tồn tại | Bổ sung hoặc sửa test, kiểm tra đúng filter chain |
-| **INVALID / INCONCLUSIVE** | Build lỗi, context không lên, test không chạy/timeout, hoặc mutation không được áp dụng | Sửa thí nghiệm, chưa tính thành công |
-| **EQUIVALENT** | Thay code nhưng trong phạm vi và policy xét đến không đổi hành vi | Chứng minh vì sao tương đương; không vội coi là coverage gap |
-| **NOT REACHED** | Test không hit rule/chain/method vừa sửa | Thêm đường test đi qua đúng ranh giới |
+| **KILLED** | Relevant test failed because security behavior diverged from policy | Record test, cause, and expected/actual |
+| **SURVIVED** | Config changed yet tests stayed green despite real behavioral divergence | Add or fix tests; verify right filter chain ran |
+| **INVALID / INCONCLUSIVE** | Build failed, context failed to start, tests skipped/timed out, or mutant unapplied | Fix experiment setup; do not count as killed |
+| **EQUIVALENT** | Code changed without altering observable behavior within the target policy | Document equivalence; do not treat as a coverage gap |
+| **NOT REACHED** | Tests never hit the edited rule, chain, or method | Add tests traversing that boundary |
 
-Ví dụ mutation `hasRole("ADMIN") → hasAuthority("ROLE_ADMIN")` có thể **tương đương** với prefix mặc định và cùng dữ liệu. Nếu bộ test vẫn xanh trong trường hợp này, không nhất thiết là thiếu coverage. Đừng ép mọi mutant phải đỏ bằng cách tạo assertions không phù hợp.
+For example, mutating `hasRole("ADMIN") → hasAuthority("ROLE_ADMIN")` can be **equivalent** under the default prefix and matching data. If tests remain green there, it is not necessarily a coverage gap. Never force every mutant red using nonsensical assertions.
 
-Ngược lại, mutation `hasRole("ADMIN") → authenticated()` rõ ràng mở rộng quyền cho USER; nếu vẫn xanh, đó là tín hiệu cần điều tra.
+Conversely, `hasRole("ADMIN") → authenticated()` clearly expands access to USERs; if it stays green, investigate immediately.
 
-### 17.1. Mutation score chỉ là chỉ số bổ sung
+### 17.1. Mutation Score Is Only a Supporting Metric
 
-Một công thức đơn giản:
+A simple formula:
 
 ```text
 Mutation detection rate =
-    số mutant không tương đương bị KILLED
+    number of non-equivalent mutants KILLED
     -------------------------------------------------
-    số mutant hợp lệ, không tương đương đã thử
+    number of valid, non-equivalent mutants attempted
 ```
 
-Công thức chỉ hữu ích nếu **đã loại** các mutation invalid/equivalent và đã kiểm tra đúng nguyên nhân của failure. Một bộ test nhiều dòng không đồng nghĩa có mutation score cao; ngược lại, score cao ở vài mutation dễ không chứng minh các giao thức OAuth2/JWT đều được kiểm tra.
+This ratio is useful only after **excluding** invalid/equivalent mutations and verifying each failure's root cause. Large test line counts do not guarantee high mutation scores, nor does killing a few easy mutants prove OAuth2/JWT protocols are covered.
 
-## 18. Tránh thất bại giả trong một thí nghiệm mutation
+## 18. Avoiding False Failures in a Mutation Experiment
 
-### 18.1. Test đỏ vì status khác nhưng không liên quan rule
+### 18.1. Test Fails on an Unrelated Status or Rule
 
-Ví dụ POST thiếu CSRF nhận 403 cả trước và sau mutation `hasRole → authenticated`. Test này không phát hiện mutation authorization, vì request đã bị CsrfFilter chặn sớm.
+For example, a POST without CSRF returns 403 both before and after `hasRole → authenticated`. That test never catches the authorization mutation because `CsrfFilter` blocked the request early.
 
-**Cách sửa test:** Với ca đo role trên POST, gắn `with(csrf())` hợp lệ; giữ một test riêng không có token để đo CSRF.
+**Fix:** For POST tests measuring roles, attach valid `with(csrf())`; keep a separate tokenless test to measure CSRF.
 
-### 18.2. Test không chạy vào SecurityFilterChain
+### 18.2. Tests Bypass SecurityFilterChain
 
-Một class dùng `@AutoConfigureMockMvc(addFilters = false)` hoặc controller-only `standaloneSetup(...)` có thể trả 200 bất kể rule. Phải xác minh setup đã tích hợp Spring Security và có negative case anonymous.
+A class with `@AutoConfigureMockMvc(addFilters = false)` or controller-only `standaloneSetup(...)` can return 200 regardless of rules. Verify Spring Security integration and include an anonymous negative test.
 
-### 18.3. Test bị @WithMockUser cấp quyền rộng hơn yêu cầu
+### 18.3. Test Receives Broad Privileges from Class-Level @WithMockUser
 
-Nếu `@WithMockUser(roles="ADMIN")` đặt ở class level, test “ordinary user” có thể vô tình mang admin authority. Với test matrix, cấp principal ở từng request để actor được cô lập.
+If `@WithMockUser(roles="ADMIN")` sits at the class level, an "ordinary user" test can silently inherit admin authority. In matrix tests, supply principals per request so actors stay isolated.
 
-### 18.4. Rule bị sửa không phải rule hiệu lực
+### 18.4. Edited Rule Is Not the Active Rule
 
-Ứng dụng có thể có nhiều SecurityFilterChains. Một rule thuộc chain không match URL hoặc bị rule phía trước bắt mất thì mutation không thay đổi behavior. Kiểm tra thứ tự/chain matching, không chỉ diff của source.
+An app may have multiple `SecurityFilterChain` beans. A rule in a non-matching chain or shadowed by an earlier rule changes nothing when mutated. Verify chain ordering and matching rather than trusting source diffs alone.
 
-### 18.5. Mutation làm hỏng application startup
+### 18.5. Mutation Breaks Application Startup
 
-Nếu sửa config khiến Spring context không khởi động, JUnit có thể đỏ hàng loạt nhưng không có assertion nào về 403/200 được thực thi. Đó là **invalid/inconclusive**, không phải bằng chứng suite đã phát hiện access-control regression.
+If a config edit prevents the Spring context from booting, JUnit fails across the board without running any 403/200 assertions. That is **invalid/inconclusive**, not proof the suite catches access-control regressions.
 
-### 18.6. Test chạy trên server hoặc context cũ
+### 18.6. Tests Hit a Stale Server or Context
 
-Với test live server, build cache/hot reload hoặc một instance đang chạy từ trước có thể khiến test gọi code chưa được mutate. Dùng instance/port test mới, kiểm tra test context và dependency version. Không thay source rồi gửi request tới một server production hoặc development dùng chung.
+In live server tests, build caches, hot reload, or an already-running instance can serve unmutated code. Use a fresh test instance/port and check contexts and dependency versions. Never edit source and test against a shared development or production server.
 
-### 18.7. Lệ thuộc thứ tự, state hoặc người dùng dùng chung
+### 18.7. Order, State, or Shared-User Coupling
 
-Session Alice có thể bị tái sử dụng ở case Bob nếu suite giữ cookies chung. Một singleton lưu current principal có thể khiến test pass/fail không ổn định. Cô lập request/session/test data và dùng fixture riêng cho từng actor.
+Alice's session can leak into Bob's case if a suite shares cookies. A mutable singleton storing the current principal makes tests flake across runs. Isolate requests, sessions, and test data per actor.
 
-### 18.8. Coi mọi non-zero exit code là “killed”
+### 18.8. Treating Any Non-Zero Exit Code as "Killed"
 
-Một script automation kiểu `if command fails then success` quá rộng: test compile lỗi hoặc Gradle daemon crash cũng trở thành “mutation killed”. Hãy đọc JUnit results và chỉ chấp nhận mutation khi **test được mong đợi đã chạy và thất bại ở assertion liên quan**.
+An automation script checking `if command fails then success` is too crude: compilation failures or Gradle daemon crashes also count as "mutation killed". Parse JUnit results and mark a mutant killed only when **the target test ran and failed on the relevant assertion**.
 
-## 19. Thiết kế automation cho mutation security mà không làm hỏng CI
+## 19. Designing Security Mutation Automation Without Breaking CI
 
-Có hai cách phù hợp:
+Two sensible approaches:
 
-**Cách A — Thí nghiệm thủ công có ghi nhận:** Trong nhánh tạm, chạy baseline, áp dụng đúng một mutation, chạy test liên quan, ghi expected/actual, hoàn nguyên, chạy lại baseline. Đây là cách minh họa an toàn nhất khi mới học.
+**Option A — Documented manual trial:** On a temporary branch, run the baseline, apply one mutation, run targeted tests, record expected/actual, revert, and re-run baseline. Safest when learning.
 
-**Cách B — Chạy mutation trong job cô lập:** CI tạo một working copy tạm, thử một danh sách mutation được review, chạy test riêng cho từng mutant rồi loại bỏ working copy. Main branch/production artifacts chỉ dùng code đúng.
+**Option B — Isolated CI job:** CI creates a disposable working copy, tests a curated list of reviewed mutations one by one, and discards the working copy. Main branches and production artifacts retain only valid code.
 
-Quy trình tự động ở mức khái niệm:
+Conceptual automation workflow:
 
 ```text
 for each approved mutation:
@@ -1004,19 +1004,19 @@ end
 require the original unmutated code to pass full regression
 ```
 
-Các tool mutation testing cho Java (ví dụ PIT) có thể thực hiện một số loại bytecode mutation tự động, nhưng **không được giả định** chúng hỗ trợ mọi biến đổi Spring Security DSL như `hasRole → authenticated` hoặc đổi thứ tự requestMatcher. Đối với policy mutations, có thể cần operator/source transformation chuyên dụng và cơ chế xác minh baseline rõ ràng.
+Java bytecode mutation tools (such as PIT) automate certain bytecode mutations, yet **do not assume** they cover every Spring Security DSL mutation like `hasRole → authenticated` or `requestMatcher` reordering. Policy mutations often require dedicated source transforms and explicit baseline verification.
 
-### 19.1. CI gate nên thất bại khi nào?
+### 19.1. When Should the CI Gate Fail?
 
-- **Baseline fail:** không chấp nhận mutation experiment; cần sửa code/test nền.
-- **Mutant hợp lệ sống sót:** báo lỗ hổng coverage; có thể đưa vào quality gate sau khi team thống nhất policy.
-- **Mutation test timeout/inconclusive:** báo trạng thái điều tra, không gán thành success.
-- **Code đúng sau rollback fail:** chặn merge vì không chứng minh được trạng thái cuối sạch.
-- **Mutated code còn trong diff/commit:** chặn đưa bản lỗi vào nhánh chính.
+- **Baseline fails:** do not accept mutation experiments; fix baseline code/tests first.
+- **Valid non-equivalent mutant survives:** reports a coverage gap; can gate merges once the team agrees on policy.
+- **Mutation run times out / inconclusive:** flag for investigation rather than reporting success.
+- **Post-rollback clean code fails:** block merge since final state is unverified.
+- **Mutated code remains in diff/commit:** block broken config from reaching main.
 
-**Không** giữ CI ở trạng thái đỏ có chủ ý trên nhánh sản phẩm. Công việc của mutation runner là nhận ra test phải thất bại trong working copy sai, sau đó bỏ mutant và xác nhận code chuẩn vẫn xanh.
+**Never** leave CI intentionally red on product branches. A mutation runner's job is to verify tests fail in a faulty disposable copy, then discard the mutant and confirm clean code stays green.
 
-### 19.2. Các thông tin nên ghi trong mutation report
+### 19.2. Fields to Record in a Mutation Report
 
 ```text
 Policy ID      : SEC-03
@@ -1033,81 +1033,80 @@ Rollback       : verified
 Final baseline : GREEN
 ```
 
-Khi chưa chạy thật, ghi `Observed: NOT_RUN` thay vì bịa status hoặc kết luận killed. Trong STEP 4 này, các outputs là **ví dụ học tập**, không phải log từ một thí nghiệm đã thực thi.
+When not actually executed, record `Observed: NOT_RUN` rather than inventing statuses or claiming killed. In this lesson, outputs are **illustrative learning examples**, not logs from an executed run.
 
-## 20. Bảng kế hoạch các mutation có chủ ý
+## 20. Intentional Mutation Plan Table
 
-| Mutation ID | Thay đổi cố ý | Test bắt lỗi quan trọng nhất | Kết quả kỳ vọng khi mutate |
+| Mutation ID | Intentional Change | Primary Killer Test | Expected Outcome When Mutated |
 | --- | --- | --- | --- |
-| `AUTHZ-01` | `hasRole("ADMIN") → authenticated()` | USER GET admin phải 403 | USER nhận 200, test đỏ |
-| `AUTHZ-02` | `hasRole("ADMIN") → permitAll()` | ANONYMOUS GET admin phải 401 | Anonymous nhận 200 |
-| `AUTHZ-03` | `hasRole("ADMIN") → denyAll()` | ADMIN GET admin phải 200 | ADMIN nhận 403 |
-| `CSRF-01` | Tắt CSRF ở fixture session/browser | ADMIN POST thiếu token phải 403 | POST được 201 |
-| `MATCH-01` | `/api/** authenticated` đứng trước `/api/admin/** hasRole` | USER GET admin phải 403 | USER nhận 200 |
-| `CHAIN-01` | Chain matcher không bao phủ admin | ANONYMOUS/USER GET admin phải bị chặn | Tùy chain fallback: xác minh HTTP thực |
-| `ROLE-01` | `hasRole("ADMIN") → hasAuthority("ADMIN")` | ADMIN GET admin phải 200 | ADMIN nhận 403 nếu authority là `ROLE_ADMIN` |
-| `ROLE-02` | Mapper tạo `ROLE_ROLE_ADMIN` | Unit mapper + Basic credential admin | Mapper test fail hoặc request bị 403 |
-| `TEST-01` | Tắt MockMvc filters | ANONYMOUS GET admin phải 401 | Controller có thể trả 200 |
-| `JWT-01` | Scope rule → chỉ cần authenticated | JWT thiếu scope phải 403 | Có thể nhận 200 |
-| `JWT-02` | Decoder không còn từ chối chữ ký giả | Bearer JWT sai signature phải 401 | Test decoder thật phải phát hiện |
-| `OIDC-01` | Callback không còn kiểm state | Callback state sai phải fail | Cần protocol integration, không phải mockOidc |
-| `REACTIVE-01` | WebFlux admin hasRole → authenticated | Reactive USER phải 403 | USER nhận 200 |
+| `AUTHZ-01` | `hasRole("ADMIN") → authenticated()` | USER GET admin must return 403 | USER receives 200; test fails |
+| `AUTHZ-02` | `hasRole("ADMIN") → permitAll()` | ANONYMOUS GET admin must return 401 | Anonymous receives 200 |
+| `AUTHZ-03` | `hasRole("ADMIN") → denyAll()` | ADMIN GET admin must return 200 | ADMIN receives 403 |
+| `CSRF-01` | Disable CSRF on session/browser fixture | ADMIN POST missing token must return 403 | POST returns 201 |
+| `MATCH-01` | `/api/** authenticated` placed before `/api/admin/** hasRole` | USER GET admin must return 403 | USER receives 200 |
+| `CHAIN-01` | Chain matcher omits admin | ANONYMOUS/USER GET admin must be denied | Depends on fallback chain: verify real HTTP |
+| `ROLE-01` | `hasRole("ADMIN") → hasAuthority("ADMIN")` | ADMIN GET admin must return 200 | ADMIN receives 403 when authority is `ROLE_ADMIN` |
+| `ROLE-02` | Mapper emits `ROLE_ROLE_ADMIN` | Mapper unit test + Basic admin credentials | Mapper test fails or request returns 403 |
+| `TEST-01` | Disable MockMvc filters | ANONYMOUS GET admin must return 401 | Controller may return 200 |
+| `JWT-01` | Scope rule → `authenticated()` only | JWT missing scope must return 403 | May return 200 |
+| `JWT-02` | Decoder stops rejecting forged signatures | Bad-signature Bearer JWT must return 401 | Real decoder test must catch |
+| `OIDC-01` | Callback drops `state` check | Wrong callback `state` must fail | Requires protocol integration, not `mockOidc` |
+| `REACTIVE-01` | WebFlux admin `hasRole → authenticated` | Reactive USER must return 403 | USER receives 200 |
 
-Các trường hợp có **“tùy chain fallback”** không được gán expected status duy nhất. Hãy xác định ranh giới đã chạy và policy mục tiêu trước khi phân loại mutant.
+Entries marked **"Depends on fallback chain"** must not be assigned a single guessed status. Identify the active boundary and target policy before classifying the mutant.
 
-## 21. Bài thực hành theo nhóm
+## 21. Group Hands-On Exercise
 
-Hãy thực hiện trong một nhánh làm việc thử nghiệm có khả năng khôi phục.
+Perform this exercise inside a reversible test branch.
 
-### Phần A — Dựng baseline
+### Part A — Establish Baseline
 
-1. Tạo Servlet SecurityFilterChain và controller ở mục 3.
-2. Viết những test ở mục 4; xác nhận GREEN khi dùng cấu hình đúng.
-3. Ghi rõ ba actor ANONYMOUS/USER/ADMIN và các expected statuses 200/201/401/403.
-4. Bảo đảm `MockMvc` có Spring Security filters, không có `@WithMockUser` ở class level làm sai actor.
+1. Create the Servlet `SecurityFilterChain` and controller from section 3.
+2. Write the tests from section 4 and confirm GREEN on the valid configuration.
+3. Document all three actors ANONYMOUS/USER/ADMIN and expected statuses 200/201/401/403.
+4. Ensure `MockMvc` runs Spring Security filters without class-level `@WithMockUser` corrupting actors.
 
-### Phần B — Tiêm và giết ba mutation authorization
+### Part B — Inject and Kill Three Authorization Mutations
 
-1. Chọn mutation A: đổi `hasRole("ADMIN")` thành `authenticated()`.
-2. Chạy test liên quan và xác minh `ordinaryUserCannotReadAdminReport` đỏ do **403 → 200**.
-3. Hoàn nguyên và xác nhận GREEN.
-4. Thử mutation B: `permitAll()`. Kiểm tra cả anonymous và USER.
-5. Thử mutation C: `denyAll()`. Kiểm tra admin positive case.
-6. Với mỗi mutation, ghi ID, affected policy, killer test và kết quả.
+1. Apply Mutation A: change `hasRole("ADMIN")` to `authenticated()`.
+2. Run relevant tests and verify `ordinaryUserCannotReadAdminReport` fails with **403 → 200**.
+3. Revert and confirm GREEN.
+4. Test Mutation B: `permitAll()`. Check both anonymous and USER.
+5. Test Mutation C: `denyAll()`. Check the admin positive case.
+6. For each mutation, record ID, affected policy, killer test, and outcome.
 
-### Phần C — Thử mutation CSRF và matcher
+### Part C — Test CSRF and Matcher Mutations
 
-1. Giữ POST có `.with(csrf())` hợp lệ khi cần kiểm role.
-2. Tạm tắt CSRF theo mutation D; bài test admin POST **thiếu token** phải chuyển đỏ.
-3. Hoàn nguyên, xác nhận GREEN.
-4. Thử đổi thứ tự matcher để rule `/api/**` đứng trước admin; negative case USER phải phát hiện nếu mutation có tác dụng.
-5. Nếu test vẫn xanh, điều tra chain/rule được thực thi thay vì đổi status expectation.
+1. Keep valid `.with(csrf())` on POST tests measuring roles.
+2. Temporarily disable CSRF per Mutation D; the **tokenless** admin POST test must turn red.
+3. Revert and confirm GREEN.
+4. Reorder matchers so `/api/**` precedes admin; the USER negative test must catch it if the mutation took effect.
+5. If tests stay green, inspect which chain/rule executed rather than changing expected statuses.
 
-### Phần D — Mở rộng xác thực thật và Reactive
+### Part D — Extend to Real Authentication and Reactive
 
-1. Thêm một test Basic credentials nếu app có `UserDetailsService` và `AuthenticationManager`. Test phải gửi credentials chứ không chỉ `with(user())`.
-2. Nếu dùng JWT, phân biệt mutation scope authorization với mutation decoder; tạo ít nhất một test Bearer ký thật để bắt lỗi chữ ký.
-3. Nếu dùng WebFlux, chạy `WebTestClient` với mockUser USER/ADMIN và thử mutation `hasRole → authenticated` ở Reactive chain.
-4. Nếu có OAuth2/OIDC, thiết kế ca callback state sai với IdP stub; không xem `oidcLogin()` là bằng chứng kiểm tra callback.
+1. Add a Basic credentials test if the app uses `UserDetailsService` and `AuthenticationManager`. Send real credentials rather than only `with(user())`.
+2. If using JWT, distinguish scope-authorization mutations from decoder mutations; include at least one real signed Bearer test to catch signature errors.
+3. If using WebFlux, run `WebTestClient` with `mockUser` USER/ADMIN and try mutating `hasRole → authenticated` on the Reactive chain.
+4. If using OAuth2/OIDC, test wrong callback `state` against an IdP stub; never treat `oidcLogin()` as callback verification.
 
-### Phần E — Hoàn nguyên và nghiệm thu
+### Part E — Revert and Sign Off
 
-1. Xóa **toàn bộ** cấu hình cố ý sai; kiểm tra diff/working copy.
-2. Chạy lại regression ở cấu hình chuẩn và yêu cầu xanh.
-3. Không commit code có mutation vào nhánh phát hành.
-4. Lưu bảng kết quả **KILLED / SURVIVED / INVALID / EQUIVALENT** với bằng chứng.
-5. Với mutant sống sót mà thực sự mở rộng quyền, bổ sung test phù hợp rồi thử lại trên working copy cô lập.
+1. Remove **all** intentional faults and inspect diffs/working tree.
+2. Re-run regression on the clean baseline and require green.
+3. Never commit mutated code to release branches.
+4. Archive the **KILLED / SURVIVED / INVALID / EQUIVALENT** table with evidence.
+5. For any surviving mutant that genuinely widens access, add the missing tests and re-verify in an isolated working copy.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Tại sao test ADMIN nhận 200 không phát hiện được mutation `hasRole("ADMIN") → authenticated()`?
-2. Vì sao cần vừa có test USER nhận 403 vừa có test ANONYMOUS nhận 401 ở endpoint quản trị?
-3. Với POST bị 403 do thiếu CSRF, ta đã chứng minh được `hasRole("ADMIN")` chưa? Cần thay đổi test như thế nào?
-4. Vì sao mutation `hasRole("ADMIN") → denyAll()` đòi hỏi một **positive test**?
-5. Một test dùng `with(jwt())` có phát hiện được decoder bỏ kiểm chữ ký JWT không? Nếu không, cần thêm ranh giới nào?
-6. Nếu mutation khiến Spring context không khởi động, có được gọi là KILLED hay không?
-7. Vì sao mutation đổi `hasRole("ADMIN")` thành `hasAuthority("ROLE_ADMIN")` có thể là tương đương?
-8. Sau khi thí nghiệm hoàn tất, những gì được phép giữ lại và những gì phải hoàn nguyên?
+1. Why does an ADMIN 200 test fail to catch `hasRole("ADMIN") → authenticated()`?
+2. Why do admin endpoints need both USER 403 and ANONYMOUS 401 tests?
+3. If a POST returns 403 due to missing CSRF, does that prove `hasRole("ADMIN")` works? How should the test change?
+4. Why does `hasRole("ADMIN") → denyAll()` require a **positive test**?
+5. Can a test using `with(jwt())` detect a decoder that skips JWT signature verification? If not, what boundary must be added?
+6. If a mutation prevents the Spring context from booting, should it be classified as KILLED?
+7. Why might mutating `hasRole("ADMIN")` to `hasAuthority("ROLE_ADMIN")` be an equivalent mutant?
+8. Once the experiment finishes, what should be kept and what must be reverted?
 
-**Tiêu chí hoàn thành:** Người học có thể định nghĩa một security policy cụ thể, chứng minh baseline GREEN, cố ý đưa vào **một cấu hình sai có tác dụng**, quan sát ít nhất một **negative hoặc positive test thất bại đúng nguyên nhân**, rồi **hoàn nguyên** và xác nhận GREEN trở lại. Người học phân biệt được mutation bị phát hiện với lỗi build không liên quan, biết vì sao mock principal không thể kiểm JWT/OAuth2 protocol và không bao giờ coi cấu hình sai được giữ trong production là một kết quả kiểm thử thành công.
-
+**Completion criteria:** Learners can specify a concrete security policy, verify a GREEN baseline, introduce **one active fault intentionally**, observe at least one **negative or positive test fail for the exact right reason**, then **revert** and confirm GREEN again. Learners can separate killed mutants from unrelated build errors, understand why mock principals cannot verify JWT/OAuth2 protocols, and never treat a faulty configuration left in production as a passing test outcome.

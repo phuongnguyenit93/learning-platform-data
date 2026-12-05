@@ -1,16 +1,16 @@
-# Cấu hình chế độ tương tác tường minh theo mặc định của phiên bản
+# Configuring Interactive Mode Explicitly Based on Version Defaults
 
-Spring Shell có thể chạy như một terminal tương tác, nơi người dùng nhập nhiều command trong cùng một phiên, hoặc tham gia vào một lần chạy tự động để xử lý command được truyền khi khởi động. Hai cách chạy này phục vụ những tình huống khác nhau. Terminal dành cho người vận hành cần prompt, trợ giúp và khả năng tiếp tục nhập lệnh; tiến trình chạy trong CI, container hoặc script thường cần xử lý đầu vào đã biết rồi kết thúc mà không chờ người dùng.
+Spring Shell can run as an interactive terminal where users enter multiple commands in a single session, or participate in an automated run to execute commands passed at startup. These two execution styles serve different situations. A terminal for operators needs a prompt, help, and the ability to keep entering commands; a process running in CI, a container, or a script usually needs to process known input and exit without waiting for a user.
 
-Khi khởi tạo ứng dụng, hãy xác định rõ chế độ chạy mong muốn và cấu hình theo đúng phiên bản Spring Shell đang dùng. Không nên dựa vào một giá trị mặc định mà nhóm chưa xác minh, vì hành vi mặc định và cách cấu hình có thể thay đổi giữa các dòng phiên bản. Cấu hình tường minh giúp ý định của ứng dụng dễ hiểu, dễ kiểm thử và ít bị ảnh hưởng khi nâng cấp dependency.
+When initializing an application, explicitly determine the desired execution mode and configure it according to the exact Spring Shell version in use. Do not rely on a default value that the team has not verified, because default behavior and configuration options can change across release lines. Explicit configuration makes the application's intent easy to understand, easy to test, and less fragile when upgrading dependencies.
 
-## Hiểu hai cách vận hành
+## Understanding the Two Operating Modes
 
-### Chế độ tương tác
+### Interactive Mode
 
-Trong chế độ tương tác, ứng dụng khởi động một vòng lặp nhận lệnh từ terminal. Người dùng có thể thực hiện nhiều thao tác liên tiếp mà không cần khởi chạy lại tiến trình cho từng command.
+In interactive mode, the application starts a loop reading commands from the terminal. Users can perform multiple operations consecutively without restarting the process for each command.
 
-Ví dụ một phiên làm việc:
+Example session:
 
 ```text
 shell:> help
@@ -19,62 +19,44 @@ shell:> customer show --id 42
 shell:> exit
 ```
 
-Chế độ này phù hợp với công cụ quản trị, CLI dành cho nhân viên vận hành, môi trường phát triển và những thao tác cần khám phá command thông qua trợ giúp. Prompt, lịch sử nhập lệnh, tự hoàn thành và cách thoát phiên là các phần của trải nghiệm tương tác; khả năng cụ thể phụ thuộc cấu hình và phiên bản.
+This mode suits administrative tools, CLIs for operations staff, development environments, and workflows that require discovering commands via help. The prompt, command history, auto-completion, and session exit behavior are part of the interactive experience; exact capabilities depend on configuration and version.
 
-### Chế độ không tương tác
+### Non-Interactive Mode
 
-Trong chế độ không tương tác, tiến trình không mở vòng lặp chờ người dùng nhập thêm lệnh. Một command hoặc kịch bản được cung cấp theo cách khởi chạy của phiên bản Spring Shell sẽ được thực thi, sau đó tiến trình trả kết quả và kết thúc.
+In non-interactive mode, the process does not open a loop waiting for the user to enter further commands. A command or script supplied according to your Spring Shell version's startup mechanism is executed, after which the process returns output and exits.
 
-Ví dụ về ý định gọi một command từ script:
+Example of invoking a single command from a script:
 
 ```text
 java -jar customer-cli.jar customer show --id 42
 ```
 
-Kiểu chạy này phù hợp với pipeline CI/CD, cron job, container job và script vận hành. Nó cần có đầu vào rõ ràng, kết quả có thể xử lý bằng máy và mã thoát phản ánh thành công hoặc thất bại. Nếu ứng dụng rơi vào vòng lặp tương tác trong một pipeline không có terminal, tiến trình có thể chờ vô hạn hoặc làm job bị treo.
+This execution style fits CI/CD pipelines, cron jobs, container jobs, and operational scripts. It requires explicit inputs, machine-processable output, and exit codes reflecting success or failure. If an application enters an interactive loop inside a pipeline without a terminal, the process may wait indefinitely or cause the job to hang.
 
-Hai chế độ mô tả cách ứng dụng nhận và xử lý lệnh. Chúng không quyết định command nào được đăng ký, command có quyền làm gì hay quy tắc nghiệp vụ được thực thi ra sao.
+The two modes describe how the application receives and processes commands. They do not determine which commands are registered, what commands are allowed to do, or how business rules are executed.
 
-## Xác định thuộc tính theo phiên bản
+## Identifying Properties by Version
 
-Ở các phiên bản Spring Shell có hỗ trợ thuộc tính cấu hình chế độ tương tác, khóa thường dùng là:
+In Spring Shell versions that support a configuration property for interactive mode, the commonly used key is:
 
 ```properties
 spring.shell.interactive.enabled=true
 ```
 
-Giá trị `true` biểu thị ứng dụng được phép khởi chạy vòng lặp tương tác; `false` tắt chế độ đó. Trước khi sử dụng, cần kiểm tra khóa này có được phiên bản thực tế của dự án hỗ trợ hay không. Không nên giả định mọi phiên bản Spring Shell đều có cùng khóa, cùng giá trị mặc định hoặc cùng cách xử lý tham số command line.
+A value of `true` indicates the application is allowed to start an interactive loop; `false` disables that mode. Before using it, check whether this key is supported by your project's actual version. Do not assume every Spring Shell version shares the same key, the same default value, or the same command-line argument handling.
 
-Hãy xác minh phiên bản theo thứ tự sau:
+Verify the version in the following order:
 
-1. Kiểm tra dependency đã được resolve, kể cả phiên bản Spring Shell được quản lý gián tiếp qua Spring Boot BOM hoặc dependency management.
-2. Mở tài liệu cấu hình của đúng release Spring Shell đó và tìm phần interactive mode hoặc application properties.
-3. Kiểm tra metadata cấu hình mà dependency cung cấp, chẳng hạn `META-INF/spring-configuration-metadata.json`, hoặc dùng gợi ý cấu hình của IDE.
-4. Chạy ứng dụng với cấu hình dự kiến để xác nhận prompt có xuất hiện hay không và tiến trình có chờ nhập lệnh hay không.
+1. Check the resolved dependencies, including Spring Shell versions managed indirectly via the Spring Boot BOM or dependency management.
+2. Open the configuration documentation for that exact Spring Shell release and look up the interactive mode or application properties section.
+3. Inspect the configuration metadata provided by the dependency, such as `META-INF/spring-configuration-metadata.json`, or use your IDE's configuration suggestions.
+4. Run the application with the intended configuration to confirm whether a prompt appears and whether the process waits for command input.
 
-Một thuộc tính viết đúng cú pháp trong `application.yml` vẫn có thể không tạo ra hiệu lực nếu phiên bản hiện tại không hỗ trợ khóa đó. Vì vậy, việc ứng dụng khởi động thành công chưa đủ để chứng minh chế độ đã được cấu hình đúng.
+A syntactically valid property in `application.yml` can still have no effect if the current version does not support that key. Therefore, the application starting without errors is not enough to prove the mode is configured properly.
 
-## Khai báo rõ chế độ trong cấu hình ứng dụng
+## Declaring the Mode Explicitly in Application Configuration
 
-Với phiên bản hỗ trợ `spring.shell.interactive.enabled`, có thể khai báo chế độ tương tác trong `application.yml`:
-
-```yaml
-spring:
-  shell:
-    interactive:
-      enabled: true
-```
-
-Cấu hình này thể hiện ứng dụng được dùng như một terminal tương tác. Khi chạy trong môi trường tự động, có thể tắt chế độ tương tác bằng cấu hình riêng:
-
-```yaml
-spring:
-  shell:
-    interactive:
-      enabled: false
-```
-
-Nếu dự án cần cả hai kiểu chạy, hãy đặt cấu hình theo profile để mỗi môi trường có một lựa chọn dễ nhận biết. Ví dụ, `application.yml` dành cho phát triển tương tác:
+For versions supporting `spring.shell.interactive.enabled`, you can declare interactive mode in `application.yml`:
 
 ```yaml
 spring:
@@ -83,7 +65,7 @@ spring:
       enabled: true
 ```
 
-Và `application-automation.yml` dành cho tiến trình tự động:
+This configuration signals that the application is used as an interactive terminal. When running in an automated environment, you can disable interactive mode with a separate configuration:
 
 ```yaml
 spring:
@@ -92,65 +74,83 @@ spring:
       enabled: false
 ```
 
-Kích hoạt profile tương ứng khi khởi chạy:
+If the project requires both execution styles, organize configuration by profiles so each environment has a clearly identifiable option. For example, `application.yml` for interactive development:
+
+```yaml
+spring:
+  shell:
+    interactive:
+      enabled: true
+```
+
+And `application-automation.yml` for automated processes:
+
+```yaml
+spring:
+  shell:
+    interactive:
+      enabled: false
+```
+
+Activate the corresponding profile at launch time:
 
 ```bash
-# Chạy phiên terminal tương tác theo cấu hình mặc định
+# Run an interactive terminal session using the default configuration
 java -jar customer-cli.jar
 
-# Chạy với cấu hình dành cho tự động hóa
+# Run with the configuration for automation
 java -jar customer-cli.jar --spring.profiles.active=automation
 ```
 
-Profile chỉ chọn nguồn cấu hình. Với chế độ không tương tác, cách truyền command hoặc script vẫn phải tuân theo cơ chế khởi chạy mà phiên bản Spring Shell đang hỗ trợ.
+Profiles only select the configuration source. For non-interactive mode, how commands or scripts are passed must still follow the launch mechanism supported by your Spring Shell version.
 
-## Ghi đè cấu hình theo môi trường
+## Overriding Configuration per Environment
 
-Spring Boot cho phép truyền thuộc tính cấu hình qua nhiều nguồn. Điều này hữu ích khi cùng một artifact được chạy ở máy phát triển và pipeline mà không cần đóng gói hai bản ứng dụng.
+Spring Boot allows passing configuration properties from multiple sources. This is useful when the same artifact runs on developer workstations and in pipelines without packaging two separate builds.
 
-Có thể ghi đè thuộc tính khi khởi chạy:
+You can override properties at launch time:
 
 ```bash
 java -jar customer-cli.jar --spring.shell.interactive.enabled=false
 ```
 
-Hoặc dùng biến môi trường trong container hay pipeline:
+Or use environment variables in a container or pipeline:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false
 ```
 
-Trong PowerShell, có thể đặt biến môi trường cho tiến trình hiện tại trước khi chạy ứng dụng:
+In PowerShell, you can set an environment variable for the current process before running the application:
 
 ```powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
 java -jar customer-cli.jar
 ```
 
-Thông thường, thuộc tính dòng lệnh có độ ưu tiên cao hơn cấu hình trong file; biến môi trường cũng có thể ghi đè cấu hình file theo cơ chế property source của Spring Boot. Khi điều tra một ứng dụng có nhiều nguồn cấu hình, hãy kiểm tra profile đang hoạt động và giá trị cuối cùng được bind thay vì chỉ nhìn một file `application.yml`.
+Normally, command-line properties take precedence over file configuration; environment variables can also override file configuration under Spring Boot's property source mechanism. When investigating an application with multiple configuration sources, check the active profile and the final bound value instead of looking only at a single `application.yml` file.
 
-Không nên đặt giá trị trái ngược ở nhiều nguồn mà không có chủ ý. Chẳng hạn, file cấu hình bật interactive nhưng biến môi trường của container lại tắt có thể khiến người vận hành hiểu nhầm khi chạy trực tiếp trên máy. Hãy ghi rõ nguồn nào quyết định chế độ ở từng môi trường.
+Avoid setting conflicting values across multiple sources unintentionally. For instance, having a configuration file enable interactive mode while a container environment variable disables it can confuse operators running directly on a workstation. Document clearly which source governs the mode in each environment.
 
-## Chọn chế độ phù hợp với cách khởi chạy
+## Choosing the Mode Matching the Invocation Style
 
-| Tình huống | Chế độ thường phù hợp | Điều cần xác nhận |
+| Scenario | Typically Appropriate Mode | What to Confirm |
 | --- | --- | --- |
-| Nhân viên mở terminal và nhập nhiều lệnh | Tương tác | Prompt, trợ giúp, tự hoàn thành và cách thoát phiên |
-| Nhà phát triển thử command thủ công | Tương tác | Cấu hình môi trường phát triển có bật chế độ tương tác |
-| Pipeline gọi một command rồi thu kết quả | Không tương tác | Command được truyền đúng cú pháp và tiến trình kết thúc |
-| Cron hoặc container job chạy định kỳ | Không tương tác | Không chờ TTY, log có thể đọc và mã thoát chính xác |
-| Script thực hiện nhiều thao tác liên tiếp | Theo cơ chế script của phiên bản | Script được bật và xử lý lỗi theo đúng tài liệu release |
+| Staff open a terminal and enter multiple commands | Interactive | Prompt, help, auto-completion, and session exit behavior |
+| Developers test commands manually | Interactive | Development environment configuration enables interactive mode |
+| Pipeline invokes one command and collects results | Non-interactive | Command is passed with valid syntax and process terminates |
+| Cron or container job running periodically | Non-interactive | Does not wait for a TTY, logs are readable, and exit code is accurate |
+| Script executes multiple sequential operations | Follows the version's script mechanism | Script support is enabled and errors follow the release documentation |
 
-Đặc biệt, không đồng nhất chế độ tương tác với khả năng chạy script. Một ứng dụng có thể tắt prompt nhưng vẫn cần cơ chế script được hỗ trợ riêng. Tương tự, bật chế độ tương tác không tự động làm cho mọi command có trợ giúp hoặc tự hoàn thành; những khả năng đó còn phụ thuộc khai báo command và cấu hình liên quan.
+In particular, do not equate interactive mode with script execution capability. An application can disable the prompt yet still require a separately supported script mechanism. Similarly, enabling interactive mode does not automatically give every command help or auto-completion; those capabilities also depend on command declarations and related configuration.
 
-## Ví dụ tổ chức cấu hình cho hai môi trường
+## Example Configuration Organization for Two Environments
 
-Giả sử `customer-cli` được dùng bởi nhân viên hỗ trợ và một pipeline triển khai. Hai môi trường có yêu cầu khác nhau:
+Suppose `customer-cli` is used by support staff and by a deployment pipeline. The two environments have different requirements:
 
-- Nhân viên hỗ trợ chạy ứng dụng tại máy làm việc, nhập `customer list`, sau đó nhập `customer show` và nhiều command khác. Ứng dụng cần giữ phiên terminal mở.
-- Pipeline gọi command kiểm tra khách hàng sau khi triển khai. Job cần nhận kết quả, kiểm tra mã thoát và kết thúc để pipeline chuyển sang bước kế tiếp.
+- Support staff run the application on their workstations, enter `customer list`, then `customer show`, and other commands. The application must keep the terminal session open.
+- The pipeline runs a customer check command after deployment. The job needs to receive output, check the exit code, and terminate so the pipeline can advance to the next step.
 
-Có thể tổ chức cấu hình theo profile như sau:
+You can organize configuration with profiles as follows:
 
 ```text
 src/main/resources/
@@ -176,45 +176,45 @@ spring:
       enabled: false
 ```
 
-Nhân viên chạy artifact với cấu hình mặc định. Pipeline kích hoạt profile `automation` và truyền command theo cách gọi không tương tác của phiên bản dự án. Khi xem log, cả hai môi trường nên thể hiện rõ cấu hình đã chọn để người vận hành dễ xác định vì sao ứng dụng hiển thị prompt hoặc kết thúc sau một lần thực thi.
+Support staff run the artifact with the default configuration. The pipeline activates the `automation` profile and passes commands using the project version's non-interactive invocation style. When reviewing logs, both environments should clearly indicate the selected configuration so operators can easily tell why the application displays a prompt or exits after a single execution.
 
-Trong triển khai thực tế, tránh ghi thông tin nhạy cảm vào command line hoặc log. Cấu hình chế độ tương tác không phải nơi lưu credential; thông tin xác thực nên được cấp qua cơ chế quản lý secret phù hợp với môi trường.
+In real deployments, avoid placing sensitive data on the command line or in logs. Interactive mode configuration is not the place to store credentials; authentication secrets should be supplied via a secret management mechanism appropriate to the environment.
 
-## Kiểm thử hành vi khởi chạy
+## Testing Startup Behavior
 
-Kiểm tra giá trị cấu hình trong ApplicationContext là cần thiết nhưng chưa đủ. Cần xác minh hành vi của tiến trình ở cả hai chế độ, vì mục tiêu là kiểm soát việc ứng dụng có mở vòng lặp chờ nhập lệnh hay không.
+Checking configuration values inside the ApplicationContext is necessary but insufficient. You must verify process behavior in both modes, because the goal is controlling whether the application opens a loop waiting for command input.
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
+| Test Case | How to Test | Expected Result |
 | --- | --- | --- |
-| Bật tương tác | Khởi chạy trong terminal có TTY | Prompt xuất hiện và nhận được nhiều command trong cùng phiên |
-| Tắt tương tác | Khởi chạy với thuộc tính false | Không mở vòng lặp prompt tương tác |
-| Gọi command tự động | Truyền command theo cú pháp của phiên bản | Command được thực thi và tiến trình kết thúc |
-| Thiếu đầu vào cần thiết | Gọi command với option bắt buộc bị thiếu | Lỗi được báo rõ và mã thoát phản ánh thất bại |
-| Môi trường không có TTY | Chạy trong pipeline hoặc terminal giả lập | Tiến trình không chờ nhập liệu ngoài dự kiến |
-| Ghi đè cấu hình | Đặt thuộc tính qua profile, biến môi trường hoặc dòng lệnh | Giá trị cuối cùng đúng theo nguồn cấu hình có ưu tiên cao hơn |
+| Interactive enabled | Launch in a terminal with a TTY | Prompt appears and accepts multiple commands in the same session |
+| Interactive disabled | Launch with property set to false | Does not open an interactive prompt loop |
+| Automated command call | Pass command according to version syntax | Command executes and process terminates |
+| Missing required input | Invoke command with a required option omitted | Error is reported clearly and exit code reflects failure |
+| Environment without TTY | Run in a pipeline or pseudo-terminal | Process does not unexpectedly wait for input |
+| Configuration override | Set property via profile, env var, or CLI flag | Final value matches the higher-precedence configuration source |
 
-Khi kiểm thử tự động, nên chạy ứng dụng như một tiến trình con với timeout. Nếu cấu hình vô tình bật prompt trong môi trường không tương tác, timeout giúp phát hiện job bị treo thay vì để bộ kiểm thử chờ vô hạn. Với kiểm thử tương tác, cấp đầu vào terminal giả lập hoặc TTY phù hợp để xác minh vòng lặp nhận lệnh và cách thoát.
+In automated testing, run the application as a child process with a timeout. If configuration accidentally enables a prompt in a non-interactive environment, the timeout catches the hung job instead of letting the test suite wait indefinitely. For interactive tests, provide a pseudo-terminal or suitable TTY input to verify the command loop and exit behavior.
 
-Hãy kiểm tra cả mã thoát. Một command in thông báo lỗi nhưng kết thúc với mã `0` có thể khiến pipeline đánh dấu thành công. Ngược lại, một command thành công cần trả mã thoát thành công để script có thể tiếp tục đúng luồng.
+Check exit codes as well. A command that prints an error message yet exits with code `0` can cause a pipeline to mark the step as successful. Conversely, a succeeding command must return a success exit code so scripts can proceed along the happy path.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Hệ quả | Cách xử lý |
+| Misconception | Consequence | Resolution |
 | --- | --- | --- |
-| Cho rằng giá trị mặc định giống nhau ở mọi phiên bản | Nâng cấp dependency có thể làm thay đổi hành vi khởi chạy | Tra cứu tài liệu đúng release và khai báo tường minh |
-| Thêm thuộc tính nhưng không xác minh phiên bản hỗ trợ | Cấu hình có thể không có hiệu lực | Kiểm tra configuration metadata và hành vi thực tế |
-| Dùng cấu hình interactive cho mục đích bật/tắt script | Script có thể vẫn không được hỗ trợ như mong đợi | Kiểm tra cấu hình script riêng của phiên bản |
-| Chạy ứng dụng tương tác trong CI không có TTY | Job có thể chờ nhập lệnh | Tắt interactive trong profile tự động hóa |
-| Chỉ kiểm tra file YAML mà không kiểm tra nguồn ghi đè | Giá trị lúc chạy khác điều người phát triển dự đoán | Kiểm tra profile, biến môi trường và tham số dòng lệnh |
-| Chỉ kiểm tra prompt mà bỏ qua mã thoát | Pipeline không phát hiện command thất bại | Kiểm thử kết quả và mã thoát của tiến trình |
+| Assuming defaults are identical across versions | Upgrading dependencies can change startup behavior | Consult the documentation for the exact release and declare explicitly |
+| Adding a property without checking version support | Configuration may have no effect | Check configuration metadata and actual runtime behavior |
+| Using interactive config to enable/disable scripts | Scripts may still not be supported as expected | Check the version's dedicated script configuration |
+| Running interactive app in CI without a TTY | Job may hang waiting for command input | Disable interactive mode in the automation profile |
+| Checking only the YAML file without checking overrides | Runtime value differs from developer expectations | Inspect active profiles, environment variables, and CLI arguments |
+| Checking only the prompt and ignoring exit codes | Pipeline fails to detect failed commands | Test both output and process exit codes |
 
-## Quy trình cấu hình trước khi phát hành
+## Pre-Release Configuration Workflow
 
-1. Xác định ứng dụng được dùng chủ yếu như terminal tương tác, command một lần hay cả hai.
-2. Xác nhận phiên bản Spring Shell thực tế và thuộc tính tương ứng trong tài liệu của release đó.
-3. Khai báo rõ chế độ trong file cấu hình hoặc profile của từng môi trường.
-4. Xác định cách truyền command hoặc script cho chế độ không tương tác theo phiên bản.
-5. Kiểm thử prompt, khả năng nhận command, hành vi kết thúc và mã thoát.
-6. Ghi lại nguồn cấu hình có quyền ghi đè để người vận hành có thể chẩn đoán khi hành vi khởi chạy khác dự kiến.
+1. Determine whether the application is primarily used as an interactive terminal, a single-run command, or both.
+2. Confirm the actual Spring Shell version and corresponding property in that release's documentation.
+3. Explicitly declare the mode in the configuration file or profile for each environment.
+4. Define how commands or scripts are passed in non-interactive mode for that version.
+5. Test the prompt, command acceptance, termination behavior, and exit codes.
+6. Document which configuration sources have override precedence so operators can diagnose unexpected startup behavior.
 
-Cấu hình chế độ tương tác một cách tường minh giúp ứng dụng Spring Shell khởi chạy đúng với môi trường sử dụng. Khi giá trị mặc định của framework thay đổi theo phiên bản, cấu hình và kiểm thử rõ ràng giữ cho trải nghiệm terminal cũng như quy trình tự động hóa có thể dự đoán được.
+Configuring interactive mode explicitly ensures a Spring Shell application launches appropriately for its execution environment. As framework defaults evolve across versions, clear configuration and testing keep both the terminal experience and automated workflows predictable.

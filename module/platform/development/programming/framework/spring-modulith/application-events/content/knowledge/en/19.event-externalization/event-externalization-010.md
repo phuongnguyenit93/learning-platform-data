@@ -1,12 +1,12 @@
-# Tắt hoặc thay đổi externalization
+# Disabling or Changing Externalization
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events cho phép các module trao đổi thông tin qua hợp đồng sự kiện. Khi một sự kiện cần được chuyển ra ngoài ứng dụng, Spring Modulith hỗ trợ đánh dấu sự kiện bằng metadata externalization, chẳng hạn annotation **@Externalized**, rồi giao việc chuyển tiếp cho cơ chế externalization và integration tương ứng.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow modules to exchange information through event contracts. When an event needs to cross outside the application, Spring Modulith supports marking the event with externalization metadata—such as the **@Externalized** annotation—and delegating forwarding to the corresponding externalization mechanism and integration.
 
-Externalization tạo ra một ranh giới giữa event nội bộ và thông điệp mà hệ thống bên ngoài nhận được. Ranh giới này có thể cần thay đổi khi một consumer ngừng sử dụng dữ liệu, một môi trường cần tạm dừng outbound, destination được di chuyển, broker được thay thế hoặc hợp đồng event cần nâng version. Mỗi thay đổi phải giữ được khả năng theo dõi publication và tránh làm mất hoặc nhân đôi hiệu ứng nghiệp vụ.
+Externalization creates a boundary between internal events and the messages external systems receive. That boundary may need to change when a consumer stops using data, an environment needs outbound paused, a destination is moved, a broker is replaced, or an event contract needs a version bump. Every change must preserve publication tracking and avoid losing or duplicating business effects.
 
-## 1. Hiểu đúng phạm vi của externalization
+## 1. Understanding the scope of externalization properly
 
-Một application event có thể phục vụ listener bên trong ứng dụng, đồng thời được externalize để chuyển tới hệ thống khác. Ví dụ:
+An application event can serve listeners inside the application while simultaneously being externalized to another system. For example:
 
 ~~~java
 import java.time.Instant;
@@ -23,9 +23,9 @@ public record StockReserved(
 ) {}
 ~~~
 
-Giá trị trong **@Externalized** biểu thị target logic mà cơ chế externalization sử dụng để định tuyến sự kiện. Destination vật lý như topic, queue hoặc endpoint còn phụ thuộc vào integration và cấu hình của ứng dụng. Giữ target logic ổn định giúp event contract ít phụ thuộc vào chi tiết hạ tầng.
+The value in **@Externalized** expresses the logical target used by the externalization mechanism to route the event. Physical destinations such as topics, queues, or endpoints also depend on the integration and application configuration. Keeping logical targets stable keeps event contracts less coupled to infrastructure details.
 
-Một listener nội bộ vẫn có thể xử lý cùng application event:
+An internal listener can still handle the same application event:
 
 ~~~java
 @Component
@@ -33,39 +33,39 @@ class ReservationProjectionListener {
 
     @ApplicationModuleListener
     void on(StockReserved event) {
-        // Cập nhật projection nội bộ.
+        // Update internal projection.
     }
 }
 ~~~
 
-Vì vậy, cần phân biệt các hành động sau:
+Therefore, distinguish the following actions:
 
-| Hành động | Phạm vi ảnh hưởng |
+| Action | Impact scope |
 |---|---|
-| Bỏ metadata externalization khỏi một loại event | Ngăn các publication mới của loại event đó được externalize; listener nội bộ vẫn có thể nhận event |
-| Tạm dừng outbound adapter | Giữ event ở phía ứng dụng trong thời gian tạm dừng nếu cơ chế lưu và retry được thiết kế đúng |
-| Đổi target logic | Chuyển publication mới sang logical destination khác |
-| Đổi destination vật lý | Thay đổi mapping từ target logic sang topic, queue hoặc endpoint |
-| Đổi broker hoặc giao thức | Thay integration vận chuyển, đồng thời phải giữ hợp đồng event tương thích |
-| Ngừng consumer bên ngoài | Consumer ngừng nhận hoặc xử lý; việc producer vẫn gửi event có thể tiếp tục tạo backlog |
+| Remove externalization metadata from an event type | Stops new publications of that event type from being externalized; internal listeners can still receive the event |
+| Pause outbound adapter | Keeps events on the application side during the pause if storage and retry mechanisms are designed properly |
+| Change logical target | Routes new publications to a different logical destination |
+| Change physical destination | Updates the mapping from logical target to topic, queue, or endpoint |
+| Change broker or protocol | Swaps transport integration while keeping event contracts compatible |
+| Shut down external consumer | Consumer stops receiving or processing; the producer continuing to emit events can still build backlog |
 
-Tắt consumer không đồng nghĩa đã tắt externalization ở producer. Tương tự, bỏ annotation khỏi một event type không tự giải quyết các publication đã được ghi nhận trước thời điểm thay đổi.
+Turning off a consumer does not mean disabling externalization on the producer. Similarly, removing the annotation from an event type does not automatically resolve publications already recorded prior to the change.
 
-## 2. Chọn đúng cách tắt
+## 2. Choosing the right way to disable
 
-Trước khi thay đổi, xác định rõ phạm vi cần tắt:
+Before making changes, clearly identify the scope to disable:
 
-- Một event type không còn cần gửi ra ngoài.
-- Một target hoặc consumer cụ thể cần dừng nhận.
-- Một môi trường như local hoặc test không cần outbound thật.
-- Toàn bộ outbound cần tạm dừng trong thời gian bảo trì.
-- Một destination cũ cần ngừng sau khi chuyển sang destination mới.
+- One event type no longer needs to be sent externally.
+- One specific target or consumer needs to stop receiving.
+- One environment such as local or test does not need real outbound delivery.
+- All outbound traffic needs a temporary pause during maintenance.
+- An old destination needs decommissioning after migrating to a new destination.
 
-Phạm vi càng hẹp thì ảnh hưởng tới các consumer khác càng dễ kiểm soát.
+The narrower the scope, the easier it is to control impact on other consumers.
 
-### Tắt vĩnh viễn một event type
+### Permanently disabling one event type
 
-Nếu event không còn là hợp đồng tích hợp với hệ thống ngoài, có thể bỏ **@Externalized** khỏi event type:
+If an event is no longer an integration contract with external systems, you can remove **@Externalized** from the event type:
 
 ~~~java
 import java.time.Instant;
@@ -79,17 +79,17 @@ public record StockReserved(
 ) {}
 ~~~
 
-Event vẫn là application event. Các listener nội bộ tiếp tục nhận event theo cơ chế publish và listener hiện có. Chỉ metadata yêu cầu externalization được loại bỏ cho những publication mới sau khi phiên bản ứng dụng chứa thay đổi được triển khai.
+The event remains an application event. Internal listeners continue receiving the event through existing publishing and listener mechanisms. Only the metadata requesting externalization is removed for new publications once the application version containing the change is deployed.
 
-Trước khi bỏ annotation, xác nhận consumer bên ngoài đã ngừng phụ thuộc vào event, hoặc đã có kế hoạch chuyển consumer sang hợp đồng khác. Nếu event được dùng bởi nhiều consumer, kiểm tra từng consumer thay vì suy ra rằng một consumer ngừng dùng đồng nghĩa mọi consumer đều không còn cần event.
+Before removing the annotation, confirm external consumers have stopped depending on the event, or have a migration plan to another contract. If the event is used by multiple consumers, check each consumer rather than assuming one consumer stopping means no consumer needs the event anymore.
 
-Các publication đã được tạo trước khi triển khai thay đổi có thể vẫn còn trong Event Publication Registry. Cần xử lý chúng theo quyết định cutover: gửi hết tới target cũ, chuyển tiếp có kiểm soát hoặc đưa vào quy trình xử lý thủ công. Không xóa bản ghi incomplete chỉ để làm sạch trạng thái.
+Publications created before deploying the change may still sit in the Event Publication Registry. Handle them according to the cutover decision: finish delivering to the old target, forward under control, or route to a manual handling workflow. Never delete incomplete records merely to clear status.
 
-### Tạm dừng outbound
+### Pausing outbound delivery
 
-Tạm dừng phù hợp khi bảo trì broker, thay đổi credential, điều tra sự cố hoặc kiểm soát lưu lượng. Đây là trạng thái vận hành có thời hạn, vì vậy cần giữ khả năng tiếp tục giao event sau khi hệ thống sẵn sàng.
+Pausing fits broker maintenance, credential rotation, incident investigation, or traffic throttling. This is a time-bounded operational state, so preserve the ability to resume delivery once systems are ready.
 
-Có thể khai báo một cấu hình do ứng dụng sở hữu:
+You can declare an application-owned configuration property:
 
 ~~~yaml
 app:
@@ -98,11 +98,11 @@ app:
       enabled: true
 ~~~
 
-Tên **app.events.externalization.enabled** trong ví dụ là property của ứng dụng, không phải một property mặc định mà Spring Modulith tự động hiểu. Ứng dụng phải nối property này vào đúng outbound adapter hoặc listener thực hiện việc gửi external event.
+The name **app.events.externalization.enabled** in this example is an application property, not a built-in property automatically understood by Spring Modulith. The application must wire this property into the outbound adapter or listener performing external event delivery.
 
-Nếu publication đang được Event Publication Registry theo dõi, đường đi khi tạm dừng cần bảo đảm publication không bị đánh dấu hoàn tất trong khi thông điệp chưa được gửi. Một cách thiết kế là để outbound listener báo lỗi tạm dừng có chủ đích, giữ publication ở trạng thái incomplete và cấu hình retry coordinator không resubmit liên tục trong thời gian cờ đang tắt. Khi bật lại, coordinator mới gửi các publication đến hạn.
+If publications are tracked by the Event Publication Registry, the pause path must ensure publications are not marked complete while messages have not been sent. One design approach is having the outbound listener signal an intentional pause error, keeping publications in an incomplete state and configuring the retry coordinator not to resubmit continuously while the flag is off. Once re-enabled, the coordinator dispatches due publications.
 
-Ví dụ về cổng kiểm tra trong một adapter do ứng dụng quản lý:
+Example of a gate check inside an application-managed adapter:
 
 ~~~java
 @Component
@@ -130,24 +130,24 @@ class ExternalEventSender {
 }
 ~~~
 
-**ExternalizationProperties**, **MessageTransport** và **ExternalizationPausedException** là abstraction của ứng dụng trong ví dụ, không phải tên API cấu hình mặc định của Spring Modulith. Nếu lời gọi gửi event nằm trong listener được registry theo dõi, exception phải được truyền ra ngoài listener để publication không bị đánh dấu thành công. Retry coordinator cần nhận biết trạng thái tạm dừng và không liên tục thử lại trong lúc outbound vẫn bị khóa.
+**ExternalizationProperties**, **MessageTransport**, and **ExternalizationPausedException** are application abstractions in the example, not default Spring Modulith configuration API names. If the send call occurs inside a registry-tracked listener, the exception must propagate out of the listener so the publication is not marked successful. The retry coordinator must recognize the paused state and avoid hammering retries while outbound remains locked.
 
-Không dùng một implementation no-op trả về thành công khi cờ tắt. Cách đó khiến registry có thể đánh dấu publication hoàn tất dù message chưa tới hệ thống ngoài, dẫn đến mất thông điệp mà không có dấu vết phục hồi.
+Never use a no-op implementation that returns success when the flag is off. Doing so can cause the registry to mark publications complete even though messages never reached external systems, leading to message loss without a recovery trail.
 
-Cũng cần phân biệt property chỉ đọc lúc ứng dụng khởi động và cờ có thể thay đổi lúc runtime. Với cấu hình Spring Boot thông thường, thay đổi file cấu hình thường cần restart hoặc cơ chế refresh được ứng dụng hỗ trợ. Không giả định thay đổi YAML sẽ tự động cập nhật bean đang chạy.
+Also distinguish properties read only at application startup from flags changeable at runtime. With standard Spring Boot configuration, editing config files typically requires a restart or a refresh mechanism supported by the application. Do not assume changing YAML automatically updates running beans.
 
-## 3. Đổi target mà không làm hỏng hợp đồng
+## 3. Changing targets without breaking contracts
 
-Target xác định nơi một loại event được chuyển đến ở mức logic. Khi đổi target, hãy xác định lý do:
+The target identifies where an event type is routed logically. When changing a target, clarify why:
 
-- Consumer được chuyển sang một nhóm xử lý mới.
-- Destination cũ cần đổi tên hoặc tách theo domain.
-- Hệ thống ngoài có phiên bản contract mới.
-- Nhiều môi trường cần mapping khác nhau tới cùng một logical target.
+- Consumers are migrating to a new processing group.
+- The old destination needs renaming or splitting by domain.
+- External systems have a new contract version.
+- Multiple environments need different mappings for the same logical target.
 
-Nếu chỉ thay đổi topic hoặc queue vật lý, nên giữ target logic của event ổn định và thay mapping trong integration configuration. Cách này giúp domain event không chứa tên broker, cluster hoặc môi trường.
+If only the physical topic or queue changes, keep the event's logical target stable and update the mapping in integration configuration. This keeps domain events free of broker, cluster, or environment names.
 
-Nếu hợp đồng với consumer thực sự thay đổi, có thể dùng target có version mới:
+If the consumer contract genuinely changes, you can introduce a newly versioned target:
 
 ~~~java
 @Externalized("inventory.stock-reserved.v2")
@@ -160,15 +160,15 @@ public record StockReservedV2(
 ) {}
 ~~~
 
-Việc đổi từ **inventory.stock-reserved.v1** sang **inventory.stock-reserved.v2** là thay đổi hợp đồng. Consumer của v1 không tự hiểu payload v2. Cần triển khai consumer tương thích trước hoặc đồng thời theo kế hoạch rollout đã thống nhất.
+Changing from **inventory.stock-reserved.v1** to **inventory.stock-reserved.v2** is a contract change. Consumers on v1 will not automatically understand v2 payloads. Deploy compatible consumers beforehand or concurrently according to an agreed rollout plan.
 
-Với thay đổi tương thích ngược, ưu tiên thêm trường tùy chọn có default hoặc quy tắc xử lý rõ ràng. Tránh đổi ý nghĩa trường hiện có, đổi đơn vị đo, đổi timezone hoặc đổi cách diễn giải trạng thái mà không version hóa. Một payload vẫn parse được về mặt cú pháp nhưng thay đổi ý nghĩa nghiệp vụ vẫn có thể gây lỗi nghiêm trọng.
+For backward-compatible changes, prefer adding optional fields with clear defaults or handling rules. Avoid changing meanings of existing fields, units of measure, timezones, or state interpretations without versioning. A payload that still parses syntactically yet shifts business meaning can still cause severe defects.
 
-Không tạo event ID mới chỉ vì target thay đổi. Nếu cùng một sự kiện nghiệp vụ được chuyển qua hai destination trong giai đoạn migration, giữ định danh ổn định để consumer có thể deduplicate. Đồng thời ghi rõ destination nào là nguồn chính để tránh xử lý hai lần ở hai pipeline.
+Do not generate new event IDs merely because the target changed. If the same business event is sent across two destinations during a migration window, keep identifiers stable so consumers can deduplicate. Also explicitly document which destination is authoritative to avoid double processing across two pipelines.
 
-## 4. Đổi destination vật lý hoặc broker
+## 4. Changing physical destinations or brokers
 
-Logical target và destination vật lý nên được xem là hai lớp riêng:
+Logical targets and physical destinations should be treated as two separate layers:
 
 ~~~text
 Application event
@@ -186,140 +186,139 @@ Integration mapping
     |
     +--> HTTP endpoint
     |
-    +--> Hệ thống nhận sự kiện khác
+    +--> Other event-receiving system
 ~~~
 
-Ví dụ, event vẫn khai báo target **inventory.stock-reserved**, trong khi cấu hình integration ánh xạ target này tới topic của môi trường hiện tại. Mỗi môi trường có thể dùng destination khác nhau mà không phải thay đổi event type.
+For example, the event continues declaring target **inventory.stock-reserved**, while integration configuration maps this target to the current environment's topic. Each environment can use a different destination without altering the event type.
 
-Khi chuyển broker hoặc transport, kiểm tra các yếu tố:
+When switching brokers or transports, verify these factors:
 
-| Thành phần | Cần xác minh |
+| Component | What to verify |
 |---|---|
-| Serialization | Payload mới có giữ tên trường, kiểu dữ liệu và quy tắc tương thích không |
-| Headers | Event ID, correlation ID, content type và metadata định tuyến có được chuyển đủ không |
-| Ordering | Consumer có yêu cầu thứ tự theo aggregate hoặc partition key không |
-| Delivery semantics | Broker mới có thay đổi cách xác nhận, retry hoặc redelivery không |
-| Security | Credential, TLS, ACL và quyền publish đã được cấp cho ứng dụng chưa |
-| Retry | Lỗi kết nối, timeout và throttling được phân loại và retry ra sao |
-| Monitoring | Có metric, log và cảnh báo cho destination mới không |
+| Serialization | Does the new payload preserve field names, data types, and compatibility rules |
+| Headers | Are event ID, correlation ID, content type, and routing metadata forwarded intact |
+| Ordering | Do consumers require ordering by aggregate or partition key |
+| Delivery semantics | Does the new broker alter acknowledgements, retries, or redelivery behavior |
+| Security | Are credentials, TLS, ACLs, and publish permissions provisioned for the application |
+| Retries | How are connection errors, timeouts, and throttling classified and retried |
+| Monitoring | Are metrics, logs, and alerts configured for the new destination |
 
-Nếu thay broker nhưng vẫn giữ target logic và external event contract, consumer có thể được chuyển theo từng bước. Tuy nhiên, không nên coi hai broker là tương đương về thứ tự, xác nhận giao hàng hoặc semantics của message. Các đặc tính đó phải được xác minh theo integration thực tế.
+If you switch brokers while preserving the logical target and external event contract, consumers can migrate in phases. However, never treat two brokers as identical in ordering, delivery acknowledgements, or message semantics. Those properties must be verified against the actual integration.
 
-## 5. Quy trình chuyển destination an toàn
+## 5. Safe destination migration workflow
 
-Một lần chuyển destination thường có các bước sau:
+A destination migration typically includes these steps:
 
-1. **Kiểm kê hợp đồng:** liệt kê event type, target logic, destination hiện tại, consumer, owner và chính sách lưu giữ.
-2. **Chuẩn bị destination mới:** tạo topic hoặc queue, cấp quyền publish/consume, cấu hình schema và dashboard.
-3. **Chuẩn bị consumer:** triển khai consumer có thể đọc contract hiện tại và deduplicate theo event ID.
-4. **Chọn chiến lược cutover:** chuyển thẳng khi có thể dừng và drain an toàn, hoặc dual-publish trong giai đoạn chuyển tiếp nếu yêu cầu không gián đoạn.
-5. **Chuyển producer:** cập nhật mapping hoặc target theo đúng chiến lược đã chọn.
-6. **Theo dõi backlog:** kiểm tra publication incomplete, số message ở destination cũ và mới, tỷ lệ lỗi cùng độ trễ.
-7. **Drain destination cũ:** chỉ dừng consumer hoặc xóa hạ tầng cũ sau khi xác nhận không còn message cần xử lý.
-8. **Kết thúc migration:** ghi lại target và destination mới, cập nhật runbook và quyền vận hành.
+1. **Contract inventory:** list event types, logical targets, current destinations, consumers, owners, and retention policies.
+2. **Prepare new destination:** create topics or queues, grant publish/consume permissions, configure schemas and dashboards.
+3. **Prepare consumers:** deploy consumers capable of reading the current contract and deduplicating by event ID.
+4. **Choose cutover strategy:** switch directly when safe stop-and-drain is feasible, or dual-publish during transition when zero downtime is required.
+5. **Switch producer:** update mapping or target per the chosen strategy.
+6. **Monitor backlog:** watch incomplete publications, message counts on old and new destinations, error rates, and latency.
+7. **Drain old destination:** stop consumers or tear down old infrastructure only after confirming zero remaining messages require processing.
+8. **Finalize migration:** document the new target and destination, updating runbooks and operational permissions.
 
-Trong giai đoạn dual-publish, cùng một event có thể xuất hiện ở cả hai destination. Consumer cần dùng event ID hoặc idempotency key để ngăn hiệu ứng nghiệp vụ bị áp dụng hai lần. Nếu có nhiều consumer độc lập, mỗi consumer nên có namespace deduplication riêng để một consumer không vô tình chặn consumer khác.
+During dual-publish, the same event may appear on both destinations. Consumers must use event IDs or idempotency keys to prevent business effects from applying twice. If there are multiple independent consumers, each consumer should have its own deduplication namespace so one consumer does not inadvertently block another.
 
-Không nên đổi target và xóa destination cũ trong cùng một thao tác không có bước quan sát. Một số publication đã được tạo trước cutover có thể vẫn mang thông tin định tuyến cũ hoặc đang chờ retry. Cần xem xét chúng trước khi quyết định resubmit, drain hoặc chuyển thủ công.
+Never change a target and delete the old destination in one unmonitored step. Publications created before cutover may still carry old routing info or await retry. Inspect them before deciding to resubmit, drain, or migrate manually.
 
-## 6. Xử lý publication đang chờ khi thay đổi
+## 6. Handling pending publications during changes
 
-Event Publication Registry theo dõi trạng thái publication để ứng dụng có thể nhận biết publication đã hoàn tất hay còn incomplete. Đây là phần quan trọng khi tắt hoặc đổi externalization, vì thay đổi mã nguồn chỉ tác động đến các publication mới theo phiên bản mới; nó không tự giải quyết mọi publication đã tồn tại.
+The Event Publication Registry tracks publication status so the application knows whether a publication is complete or still incomplete. This matters when disabling or changing externalization, because code changes only affect new publications under the new version; they do not automatically resolve all pre-existing publications.
 
-Trước cutover, phân loại publication đang chờ:
+Before cutover, classify pending publications:
 
-| Trạng thái | Hướng xử lý |
+| Status | Handling approach |
 |---|---|
-| Chưa gửi tới destination cũ | Gửi theo target cũ hoặc chuyển hướng có kiểm soát |
-| Đã gửi nhưng chưa xác nhận hoàn tất | Kiểm tra khả năng consumer đã nhận; dùng event ID để deduplicate trước khi gửi lại |
-| Thất bại do destination tạm thời không sẵn sàng | Giữ incomplete và retry sau khi destination phục hồi |
-| Destination cũ đã ngừng hoạt động | Chuyển sang quy trình migration/replay có kiểm soát |
-| Event không còn được consumer sử dụng | Đánh giá chính sách bỏ qua hoặc xử lý thủ công; lưu dấu vết quyết định |
+| Not yet sent to old destination | Send via old target or reroute under control |
+| Sent but completion unconfirmed | Check whether consumer may have received it; rely on event ID deduplication before resending |
+| Failed due to temporarily unavailable destination | Keep incomplete and retry once destination recovers |
+| Old destination decommissioned | Route through controlled migration/replay procedure |
+| Event no longer used by consumers | Evaluate skip policy or manual handling; leave an audit trail of the decision |
 
-Không tự sửa trạng thái registry bằng SQL hoặc xóa hàng loạt bản ghi incomplete. Những thao tác đó có thể làm mất khả năng phục hồi hoặc khiến hệ thống không còn biết event nào đã được giao. Dùng API phục hồi được cung cấp bởi phiên bản Spring Modulith đang triển khai và quy trình vận hành của ứng dụng.
+Never manually alter registry status via SQL or bulk-delete incomplete records. Those actions can destroy recovery capability or leave the system unaware of which events were delivered. Use recovery APIs provided by your deployed Spring Modulith version and the application's operational runbooks.
 
-Khi chuyển target, không mặc định rằng publication cũ sẽ tự động dùng mapping mới. Hãy xác định target được ghi nhận ở thời điểm nào trong integration đang dùng và kiểm tra hành vi của publication đã lưu. Nếu không chắc, xử lý một publication mẫu trong môi trường kiểm thử tích hợp trước khi migration hàng loạt.
+When changing targets, do not assume older publications automatically pick up new mappings. Determine when targets are captured in your integration and test the behavior of persisted publications. If uncertain, run a sample publication through an integration test environment before migrating in bulk.
 
-## 7. Phân biệt tắt externalization với tắt event nội bộ
+## 7. Distinguishing disabling externalization from disabling internal events
 
-Một lỗi cấu hình thường gặp là tắt quá rộng. Ví dụ, loại bỏ toàn bộ cơ chế xử lý application events để ngừng gửi ra broker có thể đồng thời làm ngừng listener nội bộ, projection hoặc các bước nghiệp vụ sau commit.
+A common configuration mistake is disabling too broadly. For instance, removing the entire application event processing mechanism to stop sending to a broker can simultaneously halt internal listeners, projections, or post-commit business steps.
 
-Giữ rõ các lớp:
+Keep these layers distinct:
 
-- **Event producer** tạo application event sau khi nghiệp vụ thay đổi.
-- **Internal listener** xử lý event bên trong ranh giới ứng dụng hoặc module.
-- **Externalization listener/adapter** chuyển event đã đánh dấu ra hệ thống ngoài.
-- **Transport** gửi message tới broker hoặc endpoint.
-- **External consumer** nhận và xử lý message.
+- **Event producer** creates application events after business state changes.
+- **Internal listener** processes events inside the application or module boundary.
+- **Externalization listener/adapter** forwards marked events to external systems.
+- **Transport** delivers messages to a broker or endpoint.
+- **External consumer** receives and processes messages.
 
-Nếu mục tiêu chỉ là dừng outbound, thay đổi nên nằm ở externalization listener, adapter hoặc mapping tương ứng. Giữ producer và internal listener hoạt động để các module trong ứng dụng không mất luồng nghiệp vụ của chúng.
+If the goal is solely stopping outbound delivery, changes belong in the corresponding externalization listener, adapter, or mapping. Keep producers and internal listeners active so modules within the application do not lose their business flows.
 
-Nếu muốn ngừng hẳn một event, cần đánh giá cả producer lẫn internal listener. Đó là một thay đổi nghiệp vụ rộng hơn và cần được triển khai theo kế hoạch riêng.
+If you intend to retire an event completely, evaluate both the producer and internal listeners. That is a broader business change and requires a separate rollout plan.
 
-## 8. Retry, idempotency và compensation trong thời gian tạm dừng
+## 8. Retries, idempotency, and compensation during pauses
 
-Khi outbound bị tạm dừng, publication có thể tích lũy. Sau khi bật lại, không nên gửi toàn bộ backlog cùng lúc nếu broker hoặc consumer có năng lực xử lý giới hạn.
+While outbound is paused, publications can accumulate. Once re-enabled, avoid dumping the entire backlog at once if the broker or consumers have bounded processing capacity.
 
-Một kế hoạch phục hồi cần:
+A recovery plan needs to:
 
-- Giới hạn số publication resubmit trong mỗi lượt.
-- Dùng backoff cho lỗi tạm thời và jitter khi nhiều instance cùng retry.
-- Tôn trọng giới hạn tốc độ hoặc thời điểm retry do dịch vụ đích yêu cầu.
-- Theo dõi tuổi publication lâu nhất và thời gian backlog dự kiến được drain.
-- Giữ event ID ổn định để consumer xử lý lặp an toàn.
-- Chuyển publication hết ngân sách retry sang xử lý thủ công có cảnh báo.
+- Limit the number of publications resubmitted per batch.
+- Use backoff for transient errors and jitter when multiple instances retry concurrently.
+- Respect rate limits or retry windows requested by target services.
+- Monitor oldest publication age and estimated backlog drain time.
+- Keep event IDs stable so consumers handle duplicate deliveries safely.
+- Escalate publications exhausting retry budgets to manual handling with alerts.
 
-Externalization thường phải chấp nhận khả năng message được giao lại. Consumer cần idempotent: lưu event ID đã xử lý cùng cập nhật nghiệp vụ trong một transaction phù hợp, hoặc dùng idempotency key mà hệ thống đích hỗ trợ. Không giả định một lần publish thành công có nghĩa consumer đã hoàn tất nghiệp vụ.
+Externalization typically must tolerate duplicate message delivery. Consumers must be idempotent: persist processed event IDs alongside business updates in an appropriate transaction, or use idempotency keys supported by target systems. Never assume a successful publish means the consumer completed business processing.
 
-Compensation cũng không phải cách mặc định để xử lý backlog. Chỉ chạy compensation khi trạng thái nghiệp vụ yêu cầu một hành động bù trừ. Nếu message bị trễ nhưng nghiệp vụ vẫn hợp lệ, tiếp tục giao event thường phù hợp hơn. Nếu thao tác ngoài đã thành công nhưng phản hồi bị mất, cần đối soát theo event ID trước khi thử lại hoặc bù trừ.
+Compensation is likewise not the default answer to backlog handling. Only trigger compensation when business state requires a compensating action. If a message is merely delayed while business state remains valid, continuing event delivery is usually right. If an external operation succeeded but the response was lost, reconcile by event ID before retrying or compensating.
 
-## 9. Kiểm thử thay đổi externalization
+## 9. Testing externalization changes
 
-Kiểm thử nên xác nhận cả hành vi nội bộ và hành vi outbound. Một bộ kiểm thử hữu ích bao gồm:
+Tests should verify both internal behavior and outbound behavior. A useful test suite covers:
 
-1. **Tắt một event type:** event vẫn được publish nội bộ và internal listener vẫn chạy; không phát sinh external publication mới cho event type đã bỏ metadata.
-2. **Tạm dừng outbound:** listener/adapter không gửi message; publication không bị đánh dấu hoàn tất giả; trạng thái incomplete có thể phục hồi.
-3. **Bật lại outbound:** publication đến hạn được gửi lại và hoàn tất khi listener thực sự xử lý thành công.
-4. **Đổi target:** publication mới dùng target đã chọn; consumer cũ và mới xử lý đúng contract trong giai đoạn chuyển tiếp.
-5. **Đổi destination:** message có đủ payload, headers và event ID; quyền truy cập và serialization hoạt động.
-6. **Publication cũ:** publication được tạo trước cutover được xử lý theo chính sách migration, không bị gửi nhầm hoặc mất.
-7. **Redelivery:** gửi lại cùng event không tạo hiệu ứng nghiệp vụ trùng lặp.
-8. **Restart:** publication incomplete vẫn có thể được phục hồi sau khi ứng dụng khởi động lại nếu registry được cấu hình với kho lưu trữ bền vững.
-9. **Rollback:** có thể khôi phục mapping cũ hoặc tiếp tục drain destination cũ mà không phá hủy dấu vết publication.
+1. **Disabling an event type:** the event is still published internally and internal listeners run; no new external publication occurs for the event type whose metadata was removed.
+2. **Pausing outbound:** the listener/adapter sends no messages; publications are not falsely marked complete; incomplete state remains recoverable.
+3. **Resuming outbound:** due publications resend and complete once the listener genuinely succeeds.
+4. **Changing target:** new publications use the selected target; old and new consumers honor contracts during transition.
+5. **Changing destination:** messages carry complete payload, headers, and event IDs; permissions and serialization work.
+6. **Pre-existing publications:** publications created prior to cutover follow migration policy without misrouting or loss.
+7. **Redelivery:** resending the same event produces no duplicate business effects.
+8. **Restart:** incomplete publications remain recoverable after application restart when the registry is configured with durable storage.
+9. **Rollback:** old mappings can be restored or old destinations drained without destroying publication trails.
 
-Trong kiểm thử tích hợp, dùng transport test hoặc broker test phù hợp để xác nhận message thực sự tới destination. Chỉ kiểm tra rằng method gửi message được gọi là chưa đủ nếu lỗi có thể xảy ra ở serialization, kết nối, xác nhận giao hàng hoặc consumer.
+In integration tests, use an appropriate test transport or test broker to confirm messages actually reach the destination. Merely asserting that a send method was called is insufficient when failures can happen in serialization, connectivity, delivery acknowledgements, or consumers.
 
-## 10. Quan sát và điều hành thay đổi
+## 10. Observing and governing changes
 
-Trước và sau khi thay đổi, theo dõi ít nhất các chỉ số:
+Before and after changes, monitor at least these metrics:
 
-| Chỉ số | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 |---|---|
-| External publication count | Số publication được tạo hoặc gửi theo target |
-| Incomplete publication count | Khối lượng outbound chưa hoàn tất |
-| Oldest incomplete age | Thời gian publication bị chờ lâu nhất |
-| Retry count by target | Target hoặc destination có lỗi lặp lại |
-| Delivery latency | Thời gian từ lúc event được tạo đến lúc gửi thành công |
-| Consumer lag | Khoảng cách giữa message đã publish và message đã xử lý |
-| Exhausted/manual-review count | Publication cần con người can thiệp |
+| External publication count | Number of publications created or sent by target |
+| Incomplete publication count | Volume of unfinished outbound work |
+| Oldest incomplete age | Longest wait duration of any pending publication |
+| Retry count by target | Targets or destinations experiencing recurring errors |
+| Delivery latency | Time from event creation to successful send |
+| Consumer lag | Gap between published messages and processed messages |
+| Exhausted/manual-review count | Publications requiring human intervention |
 
-Log nên có event ID, publication ID, logical target, destination, listener, attempt, correlation ID và mã lỗi. Không ghi credential, token hoặc payload nhạy cảm. Khi migration, thêm một mã change/cutover để có thể truy vấn log của cùng đợt triển khai.
+Logs should include event ID, publication ID, logical target, destination, listener, attempt number, correlation ID, and error code. Never log credentials, tokens, or sensitive payloads. During migrations, attach a change/cutover tag so logs from the same rollout can be queried together.
 
-Cảnh báo nên dựa trên tuổi publication và xu hướng backlog, không chỉ dựa vào một lần gửi thất bại. Một lỗi đơn lẻ có thể tự phục hồi; backlog tăng liên tục hoặc publication cũ vượt SLA mới là dấu hiệu cần hành động.
+Alerts should trigger on publication age and backlog trends rather than a single send error. An isolated failure may recover automatically; growing backlogs or aging publications breaching SLAs signal the need for action.
 
-## 11. Checklist trước khi tắt hoặc thay đổi
+## 11. Checklist before disabling or changing
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, confirm:
 
-- Phạm vi thay đổi là một event type, một target, một destination, một môi trường hay toàn bộ outbound.
-- Consumer nào đang phụ thuộc vào event và ai chịu trách nhiệm cho mỗi consumer.
-- Publication incomplete hiện tại được xử lý theo cách nào.
-- Event ID và idempotency key có đủ để chống redelivery không.
-- Target logic và destination vật lý có đang bị ghép cứng trong event contract không.
-- Thay đổi có làm dừng internal listener hoặc luồng nghiệp vụ sau commit không.
-- Retry coordinator có biết trạng thái tạm dừng và tránh retry liên tục không.
-- Có metric, cảnh báo, runbook và phương án rollback không.
-- Điều kiện để kết thúc migration và dừng destination cũ đã rõ ràng chưa.
+- Whether the change scope is one event type, one target, one destination, one environment, or all outbound.
+- Which consumers depend on the event and who owns each consumer.
+- How existing incomplete publications will be handled.
+- Whether event IDs and idempotency keys suffice to guard against redelivery.
+- Whether logical targets and physical destinations are hardcoded inside the event contract.
+- Whether the change halts internal listeners or post-commit business workflows.
+- Whether the retry coordinator recognizes the paused state and avoids tight retry loops.
+- Whether metrics, alerts, runbooks, and a rollback plan exist.
+- Whether criteria for completing migration and retiring the old destination are clear.
 
-Tắt hoặc thay đổi externalization là thay đổi ở ranh giới tích hợp. Khi giữ event nội bộ ổn định, quản lý target và destination có chủ đích, bảo toàn publication chưa hoàn tất và yêu cầu consumer xử lý lặp an toàn, ứng dụng có thể thay đổi hệ thống nhận event mà vẫn duy trì tính nhất quán và khả năng phục hồi của giao tiếp giữa các module Spring Modulith.
-
+Disabling or changing externalization is an integration boundary change. By keeping internal events stable, managing targets and destinations intentionally, preserving incomplete publications, and requiring consumers to handle duplicates safely, an application can change its event receivers while maintaining consistency and resilience across Spring Modulith module communication.

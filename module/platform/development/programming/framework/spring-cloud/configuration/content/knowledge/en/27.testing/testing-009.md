@@ -1,47 +1,47 @@
-# Gây lỗi timeout, mất quyền, label thiếu và ciphertext không hợp lệ
+# Injecting Timeout, Permission Denied, Missing Label, and Invalid Ciphertext Errors
 
-Kiểm thử Spring Cloud Config không chỉ xác nhận trường hợp Config Server trả cấu hình đúng. Một hệ thống cấu hình tập trung còn phải có hành vi an toàn khi mạng bị gián đoạn, thông tin xác thực sai, Git label không tồn tại hoặc Config Server không giải mã được secret.
+Testing Spring Cloud Config is not only about confirming Config Server returns valid configuration. A centralized configuration system must also behave safely when the network drops, credentials are wrong, a Git label does not exist, or Config Server fails to decrypt a secret.
 
-Bài thực hành này tạo bốn nhóm lỗi có chủ đích trong môi trường cô lập. Với mỗi nhóm, cần ghi nhận request, response, log ở đúng thành phần và trạng thái cuối của Config Client. Mục tiêu là xác nhận ứng dụng **thất bại đúng cách**, không dùng cấu hình cũ hoặc ciphertext như thể đó là secret hợp lệ.
+This hands-on lab intentionally creates four failure groups in an isolated environment. For each group, record the request, response, logs on the exact component, and the final state of Config Client. The goal is to confirm the application **fails properly**, without falling back to stale configuration or treating ciphertext as if it were a valid secret.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Objectives and Testing Scope
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Tái hiện lỗi connect timeout và read timeout giữa Config Client với Config Server.
-- Phân biệt lỗi client không kết nối được Config Server với lỗi Config Server không truy cập được Git backend.
-- Kiểm tra 401/403 khi client thiếu quyền hoặc dùng credential sai.
-- Kiểm tra lỗi quyền đọc repository ở phía Config Server.
-- Gọi một label không tồn tại và nhận diện hành vi default-label/fallback.
-- Tạo ciphertext không giải mã được và xác minh response có `invalid.<property>`.
-- Đặt tiêu chí fail-fast, retry, fallback và kiểm tra secret bắt buộc.
-- Viết ma trận kiểm thử âm có thể chạy lại trong CI/staging.
+- Reproduce connect timeout and read timeout errors between Config Client and Config Server.
+- Distinguish client connectivity failures to Config Server from Config Server failures reaching the Git backend.
+- Test 401/403 responses when a client lacks permissions or uses wrong credentials.
+- Test repository read permission failures on the Config Server side.
+- Request a non-existent label and identify `default-label`/fallback behavior.
+- Create undecryptable ciphertext and verify the response contains `invalid.<property>`.
+- Establish criteria for fail-fast, retries, fallbacks, and required secret checks.
+- Write a repeatable negative test matrix for CI/staging.
 
 ```mermaid
 flowchart TD
     C[Config Client] -->|1. Timeout / 401 / 403| S[Config Server]
     S -->|2. Git credentials / network| G[(Git backend)]
-    S -->|3. application/profile/label| R[Git ref và property files]
+    S -->|3. application/profile/label| R[Git ref and property files]
     R -->|4. {cipher} value| D[Server-side decrypt]
-    D -->|Thành công| E[Environment response]
-    D -->|Thất bại| I[invalid.property = <n/a>]
+    D -->|Success| E[Environment response]
+    D -->|Failure| I[invalid.property = <n/a>]
     E --> C
     I --> C
 ```
 
-## 2. Chuẩn bị môi trường thử nghiệm an toàn
+## 2. Preparing a Safe Test Environment
 
-Dùng một Config Server và Config Client dành riêng cho lab. Repository cấu hình chỉ chứa giá trị giả, không dùng password database, token, private key hoặc credential thật.
+Use a Config Server and Config Client dedicated to the lab. The configuration repository must contain only dummy values — never real database passwords, tokens, private keys, or credentials.
 
-Các thành phần cần có:
+Required components:
 
-- Git repository kiểm thử có branch `main` và một branch/tag được tạo có chủ đích.
-- Spring Cloud Config Server trỏ tới repository lab.
-- Một Config Client dùng `spring-cloud-starter-config`.
-- Một lớp tạo độ trễ hoặc ngắt kết nối, ví dụ WireMock, Toxiproxy hoặc firewall rule trong network namespace kiểm thử.
-- Một bộ khóa mã hóa dành riêng cho lab để Config Server giải mã giá trị `{cipher}`.
+- A test Git repository with a `main` branch and an intentionally created branch/tag.
+- A Spring Cloud Config Server pointing to the lab repository.
+- A Config Client using `spring-cloud-starter-config`.
+- A layer to introduce latency or drop connections, such as WireMock, Toxiproxy, or firewall rules in a test network namespace.
+- A lab-only encryption key for Config Server to decrypt `{cipher}` values.
 
-Ví dụ cấu hình Git backend phía Config Server:
+Example Git backend configuration on Config Server:
 
 ```yaml
 server:
@@ -62,9 +62,9 @@ encrypt:
   key: ${CONFIG_LAB_ENCRYPT_KEY}
 ```
 
-`try-master-branch: false` giúp bài lab không vô tình chuyển sang branch `master` khi label mặc định `main` không tồn tại. `clone-on-start: true` khiến lỗi repository có thể được phát hiện ngay khi Config Server khởi động. Trong một số bài test backend authorization, có thể tắt clone-on-start để quan sát lỗi ở request đầu tiên.
+`try-master-branch: false` prevents the lab from accidentally switching to a `master` branch when the default label `main` does not exist. `clone-on-start: true` surfaces repository errors right when Config Server starts. In some backend authorization tests, you can disable `clone-on-start` to observe the failure on the first request.
 
-Tạo một file cấu hình dùng chung:
+Create a shared configuration file:
 
 ```yaml
 # application.yml
@@ -73,7 +73,7 @@ lab:
   required-secret-name: payment.api-key
 ```
 
-Tạo file theo application và profile:
+Create an application- and profile-specific file:
 
 ```yaml
 # order-service-production.yml
@@ -83,18 +83,18 @@ payment:
   api-key: '{cipher}VALID_LAB_CIPHERTEXT'
 ```
 
-Giá trị `VALID_LAB_CIPHERTEXT` chỉ là placeholder minh họa. Khi thực hành kiểm thử giải mã, thay bằng ciphertext được tạo bằng khóa lab, hoặc bằng một chuỗi cố ý không hợp lệ ở bước tương ứng.
+The value `VALID_LAB_CIPHERTEXT` is only an illustrative placeholder. When practicing decryption tests, replace it with ciphertext generated using the lab key, or with an intentionally invalid string at the corresponding step.
 
-## 3. Kiểm thử timeout giữa Config Client và Config Server
+## 3. Testing Timeouts Between Config Client and Config Server
 
-Có hai loại timeout khác nhau:
+There are two distinct types of timeouts:
 
-- **Connect timeout:** thời gian tối đa client chờ thiết lập kết nối TCP tới Config Server.
-- **Read timeout:** thời gian tối đa client chờ dữ liệu response sau khi kết nối đã được thiết lập.
+- **Connect timeout:** maximum time the client waits to establish a TCP connection to Config Server.
+- **Read timeout:** maximum time the client waits for response data after the connection is established.
 
-Spring Cloud Config Client cấu hình chúng bằng `spring.cloud.config.request-connect-timeout` và `spring.cloud.config.request-read-timeout`. Giá trị số được tính bằng mili giây.
+Spring Cloud Config Client configures them with `spring.cloud.config.request-connect-timeout` and `spring.cloud.config.request-read-timeout`. Numeric values are in milliseconds.
 
-Ví dụ cấu hình client với timeout ngắn để kiểm thử:
+Example client configuration with short timeouts for testing:
 
 ```yaml
 spring:
@@ -115,29 +115,29 @@ spring:
         multiplier: 1.5
 ```
 
-Với Spring Cloud Config 5.1, retry cần `fail-fast: true` và `spring.cloud.config.retry.enabled: true`. `max-attempts` tính cả lần gọi đầu tiên; `3` nghĩa là tối đa ba lần gọi, gồm một lần đầu và hai lần retry. Các khoảng backoff ở ví dụ là mili giây.
+With Spring Cloud Config 5.1, retries require `fail-fast: true` and `spring.cloud.config.retry.enabled: true`. `max-attempts` includes the initial attempt; `3` means at most three calls, consisting of one initial attempt and two retries. Backoff intervals in the example are in milliseconds.
 
-Nếu dùng phiên bản Spring Cloud Config cũ hơn 5.1, cơ chế retry có thể yêu cầu Spring Retry trên classpath. Hãy đối chiếu release train của dự án trước khi áp dụng dependency hoặc cấu hình retry.
+If using a Spring Cloud Config version older than 5.1, retries may require Spring Retry on the classpath. Check your project's release train before applying retry dependencies or configuration.
 
-### 3.1. Tái hiện connect timeout
+### 3.1. Reproducing Connect Timeout
 
-Một cổng không có process lắng nghe thường trả lỗi `Connection refused` rất nhanh; đó không phải lúc nào cũng là timeout. Để kiểm thử connect timeout thực sự, cần mô phỏng gói tin bị drop hoặc một đường mạng không hoàn tất bắt tay TCP. Có thể dùng Toxiproxy hoặc network policy trong môi trường lab.
+A port with no listening process typically returns `Connection refused` very quickly; that is not always a timeout. To test a true connect timeout, simulate dropped packets or a network path that never completes the TCP handshake. You can use Toxiproxy or network policies in a lab environment.
 
-Quy trình:
+Procedure:
 
-1. Cho client gọi Config Server qua proxy kiểm thử.
-2. Cấu hình proxy drop kết nối hoặc không phản hồi SYN/ACK.
-3. Khởi động client với `request-connect-timeout: 1000`.
-4. Ghi thời gian từ lúc khởi động tới khi client báo lỗi.
-5. Xác minh client không chờ vô hạn và không nhận một bộ cấu hình không đầy đủ.
+1. Point the client to Config Server through the test proxy.
+2. Configure the proxy to drop connections or ignore SYN/ACK.
+3. Start the client with `request-connect-timeout: 1000`.
+4. Measure the time from startup until the client reports an error.
+5. Verify the client does not wait indefinitely and does not receive a partial configuration set.
 
-Kết quả mong đợi là lỗi kết nối/timeout xuất hiện gần ngưỡng đã cấu hình, có thể dài hơn một chút do scheduler và retry. Nếu retry bật, tổng thời gian khởi động còn phụ thuộc số lần thử và backoff.
+The expected result is a connection/timeout failure near the configured threshold, possibly slightly longer due to scheduling and retries. If retries are enabled, total startup time also depends on attempt count and backoff.
 
-### 3.2. Tái hiện read timeout
+### 3.2. Reproducing Read Timeout
 
-Read timeout xảy ra khi TCP đã kết nối nhưng Config Server không gửi response trong khoảng thời gian cho phép. Dùng WireMock hoặc một HTTP stub để trả response sau một độ trễ lớn hơn `request-read-timeout`.
+A read timeout occurs when TCP connects but Config Server fails to send a response within the allowed window. Use WireMock or an HTTP stub to return a response after a delay longer than `request-read-timeout`.
 
-Ví dụ WireMock mapping cho một endpoint cấu hình:
+Example WireMock mapping for a config endpoint:
 
 ```json
 {
@@ -162,11 +162,11 @@ Ví dụ WireMock mapping cho một endpoint cấu hình:
 }
 ```
 
-Cho client gọi WireMock qua cổng thử nghiệm, đặt read timeout 1.500 ms và fixed delay 4.000 ms. Client phải timeout trước khi stub trả response.
+Have the client call WireMock on the test port with a 1,500 ms read timeout and a 4,000 ms fixed delay. The client must time out before the stub returns the response.
 
-### 3.3. Kiểm tra fail-fast và optional import
+### 3.3. Testing Fail-Fast and Optional Imports
 
-Với Config Data import:
+With Config Data import:
 
 ```yaml
 spring:
@@ -174,9 +174,9 @@ spring:
     import: "configserver:http://localhost:8888"
 ```
 
-Import không có tiền tố `optional:` là bắt buộc. Nếu Config Server không truy cập được và các lần retry thất bại, ứng dụng phải dừng khởi động.
+An import without the `optional:` prefix is mandatory. If Config Server is unreachable and retries fail, the application must abort startup.
 
-Nếu viết:
+If written as:
 
 ```yaml
 spring:
@@ -184,9 +184,9 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-ứng dụng có thể tiếp tục bằng các nguồn cấu hình còn lại khi Config Server không sẵn sàng. Chỉ dùng cách này nếu fallback local đã được thiết kế an toàn và các secret bắt buộc vẫn được kiểm tra trước khi nhận traffic.
+the application can continue with the remaining configuration sources when Config Server is unavailable. Only use this approach if local fallbacks are safely designed and mandatory secrets are still validated before accepting traffic.
 
-Nếu `spring.config.import` được đặt trong file profile-specific, các tham số retry có thể được đặt ngay trên URL import:
+If `spring.config.import` is placed in a profile-specific file, retry parameters can be specified directly on the import URL:
 
 ```yaml
 spring:
@@ -194,13 +194,13 @@ spring:
     import: "configserver:http://localhost:8888?fail-fast=true&max-attempts=3&initial-interval=250&max-interval=500&multiplier=1.5"
 ```
 
-Với import profile-specific, dùng query parameters theo cú pháp tài liệu Config Data thay vì giả định retry properties trong một file khác đã được nạp trước location đó.
+For profile-specific imports, use query parameters per Config Data documentation syntax instead of assuming retry properties in another file were already loaded prior to that location.
 
-### 3.4. Phân biệt lỗi client–server với lỗi server–Git
+### 3.4. Distinguishing Client–Server Errors from Server–Git Errors
 
-Config Client có thể kết nối Config Server thành công, nhưng Config Server lại không thể đọc Git backend. Đây là một chặng mạng khác và có timeout riêng.
+Config Client may connect to Config Server successfully, yet Config Server cannot read the Git backend. This is a different network hop with its own timeout.
 
-Ví dụ Git backend:
+Example Git backend:
 
 ```yaml
 spring:
@@ -213,22 +213,22 @@ spring:
           clone-on-start: true
 ```
 
-`spring.cloud.config.server.git.timeout` được tính bằng giây và điều khiển thời gian chờ kết nối HTTP/SSH tới Git server. Nó không thay thế `request-connect-timeout` hoặc `request-read-timeout` ở Config Client.
+`spring.cloud.config.server.git.timeout` is in seconds and controls the HTTP/SSH connection timeout to the Git server. It does not replace `request-connect-timeout` or `request-read-timeout` on Config Client.
 
-Một chi tiết quan trọng khi kiểm thử: sau khi Config Server clone repository thành công, nó giữ working copy cục bộ. Nếu Git server mất kết nối sau đó, Config Server có thể tiếp tục phục vụ cấu hình từ bản local đã có. Để kiểm thử lỗi clone/permission một cách xác định, dùng một Config Server lab mới hoặc một repository/cache chưa từng clone; đừng chỉ chặn Git server sau khi clone thành công rồi kỳ vọng mọi request đều thất bại.
+An important testing detail: once Config Server successfully clones a repository, it keeps a local working copy. If the Git server loses connectivity afterward, Config Server can keep serving configuration from the existing local copy. To test clone/permission errors deterministically, use a fresh lab Config Server or an uncloned repository/cache; do not just block the Git server after a successful clone and expect every request to fail.
 
-## 4. Kiểm thử mất quyền truy cập Config Server
+## 4. Testing Denied Access to Config Server
 
-Mất quyền có thể xảy ra ở hai vị trí độc lập:
+Permission loss can happen at two independent points:
 
-1. Config Client không được phép gọi Config Server.
-2. Config Server không được phép đọc Git repository.
+1. Config Client is not authorized to call Config Server.
+2. Config Server is not authorized to read the Git repository.
 
-Không gộp hai tình huống thành một bài test vì thành phần phát sinh lỗi và cách khắc phục khác nhau.
+Do not merge both scenarios into a single test because the failing component and remediation differ.
 
-### 4.1. Client thiếu hoặc sai credential
+### 4.1. Client Missing or Using Wrong Credentials
 
-Nếu Config Server dùng HTTP Basic, client có thể cấu hình username/password qua environment variables:
+If Config Server uses HTTP Basic, the client can configure username/password via environment variables:
 
 ```yaml
 spring:
@@ -238,22 +238,22 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ```
 
-Kiểm thử ba trường hợp:
+Test three cases:
 
-| Trường hợp | Cách thực hiện | Kết quả HTTP mong đợi |
+| Case | How to Execute | Expected HTTP Result |
 |---|---|---|
-| Không gửi credential | Gọi endpoint mà không có Authorization header | `401 Unauthorized` nếu server yêu cầu xác thực Basic |
-| Credential sai | Gửi username/password không hợp lệ | `401 Unauthorized` |
-| Đã xác thực nhưng thiếu role | Dùng tài khoản hợp lệ nhưng không có quyền đọc cấu hình | `403 Forbidden` theo security policy |
+| No credentials sent | Call endpoint without an Authorization header | `401 Unauthorized` if server requires Basic auth |
+| Wrong credentials | Send invalid username/password | `401 Unauthorized` |
+| Authenticated but missing role | Use a valid account lacking permission to read configuration | `403 Forbidden` per security policy |
 
-Ví dụ gọi endpoint không có credential:
+Example calling endpoint without credentials:
 
 ```bash
 curl --include \
   http://localhost:8888/order-service/production/main
 ```
 
-Ví dụ gọi với credential được cấp từ môi trường:
+Example calling with credentials provided from the environment:
 
 ```bash
 curl --include \
@@ -261,13 +261,13 @@ curl --include \
   http://localhost:8888/order-service/production/main
 ```
 
-Không đặt password thật trực tiếp trong command line hoặc commit vào YAML. Một số shell lưu lệnh trong history; process inspection hoặc log proxy cũng có thể làm lộ credential. Dùng biến môi trường của phiên kiểm thử hoặc secret injection và xóa chúng sau lab.
+Never place real passwords directly on the command line or commit them into YAML. Some shells record commands in history; process inspection or proxy logs can also expose credentials. Use test-session environment variables or secret injection and clear them after the lab.
 
-Khi dùng `spring.cloud.config.multiple-uri-strategy: connection-timeout-only`, lỗi 401/403 không được xem là lỗi kết nối để chuyển sang URI dự phòng. Với chiến lược `always`, client có thể thử URL kế tiếp khi request thất bại; cần kiểm tra chính sách phiên bản đang dùng và tránh để failover che giấu lỗi phân quyền chung.
+When using `spring.cloud.config.multiple-uri-strategy: connection-timeout-only`, 401/403 errors are not treated as connection failures to fail over to a backup URI. With the `always` strategy, the client may try the next URL when a request fails; verify the policy of the version in use and avoid letting failover mask shared authorization bugs.
 
-### 4.2. Config Server mất quyền đọc Git
+### 4.2. Config Server Loses Permission to Read Git
 
-Đặt credential Git trong cấu hình Config Server bằng secret injection:
+Provide Git credentials in Config Server configuration using secret injection:
 
 ```yaml
 spring:
@@ -281,40 +281,40 @@ spring:
           clone-on-start: true
 ```
 
-Tái hiện lỗi bằng tài khoản Git không có quyền đọc repository hoặc token đã bị thu hồi. Chạy một Config Server lab mới để tránh sử dụng working copy đã clone trước đó.
+Reproduce the failure using a Git account without repository read access or a revoked token. Run a fresh lab Config Server to avoid hitting a previously cloned working copy.
 
-Kết quả cần quan sát:
+Expected observations:
 
-- Nếu `clone-on-start: true`, Config Server có thể thất bại ngay trong quá trình khởi động vì không clone được repository.
-- Nếu clone-on-start tắt, lỗi có thể chỉ xuất hiện ở request đầu tiên cần đọc repository.
-- Log server phải cho biết lỗi authentication/authorization ở Git backend, nhưng không được ghi password/token.
-- HTTP status mà client nhận phụ thuộc exception và xử lý lỗi của phiên bản/backend; cần kiểm tra response cùng server log thay vì giả định mọi lỗi Git đều là 401/403 từ Config Server.
+- If `clone-on-start: true`, Config Server may fail right during startup because it cannot clone the repository.
+- If `clone-on-start` is disabled, the error may surface only on the first request needing to read the repository.
+- Server logs must indicate a Git backend authentication/authorization failure without logging passwords/tokens.
+- The HTTP status received by the client depends on the exception and error handling of the version/backend; inspect both the response and server logs rather than assuming every Git error produces 401/403 from Config Server.
 
-### 4.3. Phân biệt hai đường quyền truy cập
+### 4.3. Distinguishing the Two Access Paths
 
-| Đường đi | Danh tính cần có quyền | Nơi kiểm tra |
+| Path | Identity Requiring Permission | Where It Is Checked |
 |---|---|---|
-| Client → Config Server | Service account/client identity | Spring Security, gateway, OAuth2 hoặc mTLS của Config Server |
-| Config Server → Git | Credential/SSH key của Config Server | Git provider, repository permission, deploy key/token |
+| Client → Config Server | Service account/client identity | Config Server's Spring Security, gateway, OAuth2, or mTLS |
+| Config Server → Git | Config Server's credentials/SSH key | Git provider, repository permissions, deploy key/token |
 
-Một client có quyền gọi Config Server không có nghĩa Config Server có quyền đọc Git. Ngược lại, Config Server đọc được Git cũng không có nghĩa mọi client đều được phép lấy mọi application/profile.
+A client permitted to call Config Server does not imply Config Server has permission to read Git. Conversely, Config Server being able to read Git does not imply every client is permitted to fetch every application/profile.
 
-## 5. Kiểm thử label không tồn tại
+## 5. Testing Non-Existent Labels
 
-Config Server Git backend ánh xạ `{label}` thành branch, tag hoặc commit ID. Gọi trực tiếp endpoint với label cố ý không tồn tại:
+The Config Server Git backend maps `{label}` to a branch, tag, or commit ID. Call the endpoint directly with an intentionally non-existent label:
 
 ```bash
 curl --include \
   http://localhost:8888/order-service/production/no-such-label
 ```
 
-Nếu `no-such-label` không phải branch, tag hoặc commit trong repository, Config Server sẽ báo lỗi không tìm thấy label. Tùy phiên bản và cách backend ánh xạ exception, HTTP status/response body có thể khác nhau; kiểm tra log để xác nhận nguyên nhân `NoSuchLabelException` hoặc ref không thể resolve.
+If `no-such-label` is not a branch, tag, or commit in the repository, Config Server reports that the label cannot be found. Depending on the version and how the backend maps exceptions, the HTTP status/response body may vary; inspect logs to confirm `NoSuchLabelException` or an unresolvable ref as the cause.
 
-### 5.1. Kiểm tra default label và fallback `main`/`master`
+### 5.1. Testing Default Label and `main`/`master` Fallback
 
-Config Server Git backend hiện dùng `main` làm default label. Nếu không khai báo `default-label`, branch `main` không tồn tại và `try-master-branch` được bật, server có thể thử branch `master`.
+The Config Server Git backend currently uses `main` as the default label. If `default-label` is not declared, branch `main` does not exist, and `try-master-branch` is enabled, the server may try branch `master`.
 
-Để test thiếu label một cách xác định, khai báo:
+To test missing labels deterministically, declare:
 
 ```yaml
 spring:
@@ -326,38 +326,38 @@ spring:
           try-master-branch: false
 ```
 
-Sau đó:
+Then:
 
-1. Tạo repository lab chỉ có branch `main`.
-2. Gọi `/order-service/production/main` và xác nhận request thành công.
-3. Gọi `/order-service/production/no-such-label` và xác nhận request lỗi.
-4. Đổi `default-label` thành một label không tồn tại trong một Config Server lab mới.
-5. Xác nhận server không tự chuyển sang `master` khi `try-master-branch: false`.
+1. Create a lab repository containing only the `main` branch.
+2. Call `/order-service/production/main` and confirm the request succeeds.
+3. Call `/order-service/production/no-such-label` and confirm the request fails.
+4. Change `default-label` to a non-existent label in a fresh lab Config Server.
+5. Confirm the server does not silently fall back to `master` when `try-master-branch: false`.
 
-Không dùng fallback `master` để che lỗi đặt sai tên branch release. Nếu quy trình yêu cầu một label cụ thể, hãy cấu hình tường minh và kiểm tra label trước khi rollout.
+Do not use `master` fallback to mask misnamed release branches. If a workflow requires a specific label, configure it explicitly and validate the label before rollout.
 
-### 5.2. Kiểm tra label có dấu `/`
+### 5.2. Testing Labels Containing `/`
 
-Nếu branch hoặc tag chứa dấu `/`, ví dụ `release/2026.11`, URL Config Server cần thay dấu `/` trong label bằng chuỗi đặc biệt `(_)` để tránh nhầm với segment URL:
+If a branch or tag contains `/`, such as `release/2026.11`, Config Server URLs must replace `/` in the label with the special sequence `(_)` to avoid confusion with URL path segments:
 
 ```bash
 curl --include \
   'http://localhost:8888/order-service/production/release(_)2026.11'
 ```
 
-Trong bài test, trước hết thử label đơn giản như `main` để tách lỗi thiếu ref khỏi lỗi URL encoding. Sau đó mới kiểm tra branch có dấu `/`.
+In tests, try a simple label like `main` first to separate missing-ref errors from URL encoding errors. Only then test branches containing `/`.
 
-### 5.3. Cẩn thận với danh sách nhiều label
+### 5.3. Caution with Comma-Separated Multiple Labels
 
-Config Client có thể được cấu hình danh sách label phân tách bằng dấu phẩy. Hành vi nhiều label phụ thuộc phiên bản Config Client/Server và thuộc tính `spring.cloud.config.send-all-labels`. Với Config Server Git backend, nếu request chứa nhiều label và một label không resolve được, mặc định server có thể trả lỗi thay vì tự bỏ qua label đó. Có thể cấu hình `spring.cloud.config.server.git.continue-on-multiple-label-failure: true` nếu muốn server tiếp tục thử các label còn lại.
+Config Client can be configured with a comma-separated list of labels. Multi-label behavior depends on the Config Client/Server version and `spring.cloud.config.send-all-labels`. With the Config Server Git backend, if a request includes multiple labels and one fails to resolve, the server may return an error by default rather than skipping it. You can configure `spring.cloud.config.server.git.continue-on-multiple-label-failure: true` if you want the server to keep trying remaining labels.
 
-Để kiểm thử một label thiếu, chỉ gửi đúng một label. Không dùng danh sách fallback trong bài test cơ bản vì sẽ khó xác định request thành công nhờ label nào.
+To test a missing label, send only a single label. Do not use a fallback list in basic tests because it becomes harder to tell which label made the request succeed.
 
-## 6. Kiểm thử ciphertext không hợp lệ
+## 6. Testing Invalid Ciphertext
 
-Khi Config Server nhận một property có tiền tố `{cipher}`, server cố giải mã bằng key/encryptor đã cấu hình. Nếu giải mã thất bại, server loại property gốc khỏi property source và thêm key có tiền tố `invalid`, thường có giá trị `<n/a>`.
+When Config Server encounters a property prefixed with `{cipher}`, it attempts to decrypt it using the configured key/encryptor. If decryption fails, the server removes the original property from the property source and adds a key prefixed with `invalid`, typically with value `<n/a>`.
 
-Tạo một file trong repository lab:
+Create a file in the lab repository:
 
 ```yaml
 # order-service-production.yml
@@ -366,16 +366,16 @@ payment:
   api-key: '{cipher}not-a-valid-ciphertext'
 ```
 
-Đảm bảo Config Server có khóa lab được cấu hình để việc test thực sự đi qua bước decrypt. Nếu server không có encryptor/key hoặc cấu hình sai, đó cũng là một tình huống lỗi giải mã cần ghi nhận riêng. Chuỗi giả ở ví dụ không phải ciphertext hợp lệ và không chứa secret thật.
+Ensure Config Server has the lab key configured so the test genuinely exercises the decryption step. If the server lacks an encryptor/key or is misconfigured, that is also a decryption failure scenario to document separately. The dummy string in the example is not valid ciphertext and contains no real secret.
 
-Gọi Environment endpoint:
+Query the Environment endpoint:
 
 ```bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/production/main
 ```
 
-Trong `propertySources`, tìm key tương tự:
+In `propertySources`, look for a key like:
 
 ```json
 {
@@ -386,69 +386,69 @@ Trong `propertySources`, tìm key tương tự:
 }
 ```
 
-Kết quả mong đợi là `invalid.payment.api-key` xuất hiện và `payment.api-key` của source bị lỗi không còn được trả dưới tên gốc.
+The expected result is that `invalid.payment.api-key` appears and `payment.api-key` from the failing source is no longer returned under its original name.
 
-### 6.1. Kiểm tra nguy cơ fallback
+### 6.1. Checking Fallback Risk
 
-Giả sử một property source thấp hơn có giá trị `payment.api-key`. Khi source profile-specific không giải mã được và key bị đổi thành `invalid.payment.api-key`, client có thể phân giải `payment.api-key` từ source thấp hơn.
+Suppose a lower-priority property source contains a value for `payment.api-key`. When the profile-specific source fails decryption and the key is renamed to `invalid.payment.api-key`, the client can resolve `payment.api-key` from the lower-priority source.
 
-Để nhìn thấy tình huống này trong lab, có thể tạm thêm một sentinel không nhạy cảm vào `application.yml`:
+To observe this scenario in the lab, you can temporarily add a non-sensitive sentinel to `application.yml`:
 
 ```yaml
 payment:
   api-key: DO_NOT_USE_FALLBACK
 ```
 
-Khi truy vấn profile production có ciphertext lỗi, kiểm tra response có cả `invalid.payment.api-key` ở source profile-specific và `payment.api-key` ở source dùng chung. Ứng dụng kiểm thử phải từ chối sentinel `DO_NOT_USE_FALLBACK`. Đây chỉ là dữ liệu minh họa trong repository lab, tuyệt đối không dùng fallback plaintext cho secret thật.
+When querying the `production` profile with broken ciphertext, verify the response contains both `invalid.payment.api-key` in the profile-specific source and `payment.api-key` in the shared source. The test application must reject the `DO_NOT_USE_FALLBACK` sentinel. This is strictly illustrative data in a lab repository — never use plaintext fallbacks for real secrets.
 
-Đây là lý do không nên có fallback plaintext yếu cho secret bắt buộc. Bài test cần xác minh:
+This is why required secrets must never have weak plaintext fallbacks. Tests must verify:
 
-- Response có `invalid.payment.api-key`.
-- Ứng dụng không âm thầm dùng secret mặc định không đúng môi trường.
-- Startup validation hoặc readiness check từ chối nhận traffic khi secret bắt buộc thiếu.
-- Log chỉ ghi tên property và trạng thái lỗi, không ghi ciphertext, plaintext hoặc key mã hóa.
+- The response contains `invalid.payment.api-key`.
+- The application does not silently adopt an environment-inappropriate default secret.
+- Startup validation or readiness checks refuse traffic when a required secret is missing.
+- Logs record only the property name and failure status, never ciphertext, plaintext, or encryption keys.
 
-Không kiểm tra secret bằng cách in toàn bộ Environment hoặc `/actuator/env` ra log. Dùng một assertion boolean hoặc health indicator chỉ trả trạng thái “present/valid”.
+Do not verify secrets by printing the full Environment or `/actuator/env` to logs. Use a boolean assertion or health indicator that only reports a "present/valid" status.
 
-### 6.2. Không tắt dấu `invalid` để bài test xanh giả
+### 6.2. Do Not Disable the `invalid` Prefix to Fake Green Tests
 
-`spring.cloud.config.server.encrypt.prefix-invalid-properties` mặc định bật. Nếu đặt thành `false`, Config Server giữ ciphertext dưới tên key gốc trong response. Khi đó client có thể nhận chuỗi ciphertext như giá trị của password/API key.
+`spring.cloud.config.server.encrypt.prefix-invalid-properties` is enabled by default. Setting it to `false` causes Config Server to retain the ciphertext under the original key name in the response. Clients may then receive the ciphertext string as the password/API key value.
 
-Trong bài kiểm thử, hãy giữ mặc định bật và xác nhận key `invalid.*`. Có thể chạy một test phụ với prefix bị tắt để minh họa rủi ro, nhưng không dùng cấu hình đó trong production.
+In tests, keep the default enabled and assert the `invalid.*` key. You can run an auxiliary test with the prefix disabled to demonstrate the risk, but never use that setting in production.
 
-### 6.3. Cú pháp YAML và properties
+### 6.3. YAML and Properties Syntax
 
-Với YAML, đặt giá trị `{cipher}` trong dấu nháy:
+With YAML, wrap `{cipher}` values in quotes:
 
 ```yaml
 payment:
   api-key: '{cipher}INVALID_TEST_VALUE'
 ```
 
-Với `.properties`, không bọc encrypted value trong dấu nháy:
+With `.properties`, do not wrap encrypted values in quotes:
 
 ```properties
 payment.api-key={cipher}INVALID_TEST_VALUE
 ```
 
-Nếu `.properties` bọc ciphertext trong quotes, Config Server có thể không nhận diện và giải mã như mong đợi. Khi kiểm thử, xác minh đúng format trước khi kết luận khóa giải mã sai.
+If `.properties` wraps ciphertext in quotes, Config Server may fail to recognize and decrypt it as expected. When testing, verify the format before concluding the decryption key is wrong.
 
-## 7. Ma trận kiểm thử lỗi
+## 7. Error Testing Matrix
 
-| Nhóm lỗi | Cách gây lỗi | Bằng chứng phía server/client | Kết quả an toàn mong đợi |
+| Error Group | How to Inject Error | Server/Client Evidence | Expected Safe Outcome |
 |---|---|---|---|
-| Connect timeout | Drop TCP handshake qua proxy/firewall lab | Client log có connect timeout; request không tới Config Server | Client fail theo fail-fast/retry policy; không chờ vô hạn |
-| Read timeout | Server/stub chấp nhận kết nối nhưng trì hoãn response | Client log có read timeout; server có thể ghi nhận request | Client dừng theo timeout/retry budget; không dùng response một phần |
-| Config Server 401 | Thiếu hoặc sai credential | HTTP 401, security log có danh tính/đường dẫn nhưng không có password | Client không nhận cấu hình; không fallback sang local secret yếu |
-| Config Server 403 | Đã xác thực nhưng thiếu quyền | HTTP 403 và authorization log | Request bị từ chối; không cấp quyền rộng để vượt test |
-| Git backend access denied | Config Server dùng token/deploy key không có quyền | Git clone/fetch log báo authorization; lỗi có thể xuất hiện lúc startup hoặc request đầu | Server không phục vụ dữ liệu mới như thể fetch thành công; alert rõ nguồn lỗi |
-| Label không tồn tại | Request branch/tag/commit không có trong repo | Config Server báo ref/label không resolve | Request lỗi; không âm thầm dùng branch khác ngoài fallback đã định nghĩa |
-| Ciphertext không hợp lệ | Giá trị `{cipher}` bị cố ý làm sai | Response chứa `invalid.<key>`; server có decrypt error log | Secret bắt buộc bị coi là không hợp lệ; ứng dụng fail closed |
-| Key giải mã thiếu/sai | Không mount key lab hoặc dùng key khác | Nhiều property mã hóa có thể cùng xuất hiện `invalid.*` | Phân biệt lỗi key/config server với lỗi riêng một ciphertext |
+| Connect timeout | Drop TCP handshake via lab proxy/firewall | Client logs show connect timeout; request never reaches Config Server | Client fails per fail-fast/retry policy; does not hang indefinitely |
+| Read timeout | Server/stub accepts connection but delays response | Client logs show read timeout; server may record request | Client stops per timeout/retry budget; does not use partial responses |
+| Config Server 401 | Missing or invalid credentials | HTTP 401; security logs show identity/path without password | Client receives no config; does not fall back to weak local secrets |
+| Config Server 403 | Authenticated but lacks permission | HTTP 403 and authorization log | Request rejected; do not grant broad permissions to bypass test |
+| Git backend access denied | Config Server uses token/deploy key lacking permissions | Git clone/fetch log reports authorization failure; may appear at startup or first request | Server does not serve stale data as if fetch succeeded; alerts clearly identify source |
+| Non-existent label | Request branch/tag/commit absent from repo | Config Server reports unresolvable ref/label | Request fails; does not silently switch to another branch outside defined fallback |
+| Invalid ciphertext | Intentionally malformed `{cipher}` value | Response contains `invalid.<key>`; server logs decryption error | Required secret treated as invalid; application fails closed |
+| Missing/wrong decryption key | Lab key unmounted or mismatched key used | Multiple encrypted properties show `invalid.*` together | Distinguish key/config server issue from a single bad ciphertext |
 
-## 8. Kiểm thử bằng curl và assertion tự động
+## 8. Testing with curl and Automated Assertions
 
-Với mỗi kịch bản, lưu HTTP status và response metadata, nhưng không lưu secret. Ví dụ kiểm tra một label thiếu:
+For each scenario, save HTTP status and response metadata, without saving secrets. Example checking a missing label:
 
 ```bash
 status=$(curl --silent --output label-error.json \
@@ -458,9 +458,9 @@ status=$(curl --silent --output label-error.json \
 printf 'HTTP status: %s\n' "$status"
 ```
 
-Kiểm tra status theo phiên bản Config Server và backend đang chạy. Không hard-code cùng một mã HTTP cho mọi exception của Git backend nếu chưa xác nhận.
+Check status codes against the running Config Server version and backend. Do not hardcode the same HTTP code for every Git backend exception without verifying first.
 
-Với ciphertext lỗi, chỉ kiểm tra tên key và sentinel:
+For invalid ciphertext, inspect only the key name and sentinel:
 
 ```bash
 curl --fail --silent --show-error \
@@ -468,9 +468,9 @@ curl --fail --silent --show-error \
   | jq -e 'any(.propertySources[]; .source["invalid.payment.api-key"] == "<n/a>")'
 ```
 
-Lệnh trên xác minh sentinel mà không cần in giá trị secret. Nếu property source có thể thay đổi tên hoặc có nhiều nguồn, điều chỉnh JSON path theo response thực tế của phiên bản đang dùng.
+The command above verifies the sentinel without printing any secret value. If property source names vary or multiple sources exist, adjust the JSON path to match the actual response of the version in use.
 
-Với kiểm thử 401/403:
+For 401/403 testing:
 
 ```bash
 curl --silent --output auth-error.json \
@@ -478,82 +478,82 @@ curl --silent --output auth-error.json \
   http://localhost:8888/order-service/production/main
 ```
 
-Không đưa response body chứa stack trace, repository URL nội bộ hoặc thông tin xác thực vào artifact công khai. Nếu cần lưu bằng chứng, lọc response và log trước khi đính kèm vào test report.
+Never upload response bodies containing stack traces, internal repository URLs, or authentication details as public CI artifacts. If evidence must be preserved, sanitize responses and logs before attaching them to test reports.
 
-## 9. Đưa các bài test vào CI
+## 9. Bringing Tests into CI
 
-Chia test theo phạm vi để tránh suite chậm và khó chẩn đoán:
+Split tests by scope to avoid slow, hard-to-diagnose suites:
 
-| Nhóm test | Cách chạy | Tần suất phù hợp |
+| Test Group | How to Run | Appropriate Frequency |
 |---|---|---|
-| Label thiếu, ciphertext sai | Integration test với Config Server và repository lab | Mỗi pull request hoặc nightly |
-| 401/403 | Integration test với Spring Security test account | Mỗi pull request |
-| Read timeout | WireMock fixed delay hoặc proxy fault | Nightly hoặc resilience pipeline |
-| Connect timeout | Toxiproxy/network fault injection | Nightly hoặc trước release |
-| Git backend permission | Repository test credential/deploy key riêng | Nightly hoặc trước release |
-| Git backend outage sau clone | Tắt kết nối Git sau khi Config Server đã clone | Resilience pipeline |
+| Missing label, invalid ciphertext | Integration test with Config Server and lab repository | Every pull request or nightly |
+| 401/403 | Integration test with Spring Security test account | Every pull request |
+| Read timeout | WireMock fixed delay or proxy fault | Nightly or resilience pipeline |
+| Connect timeout | Toxiproxy/network fault injection | Nightly or pre-release |
+| Git backend permission | Dedicated test repository credentials/deploy key | Nightly or pre-release |
+| Git backend outage after clone | Cut Git connectivity after Config Server has cloned | Resilience pipeline |
 
-Không chạy fault injection lên Config Server production hoặc repository cấu hình thật. Mỗi job cần namespace, credential và dữ liệu riêng; khi job kết thúc, thu hồi token lab và xóa repository tạm.
+Never run fault injection against a production Config Server or real configuration repository. Each job needs its own namespace, credentials, and data; when the job finishes, revoke lab tokens and delete temporary repositories.
 
-## 10. Tiêu chí pass/fail cho từng tình huống
+## 10. Pass/Fail Criteria per Scenario
 
-Một test chỉ pass khi chứng minh được cả lỗi dự kiến và hành vi an toàn:
+A test passes only when it proves both the expected failure and safe behavior:
 
-- **Timeout:** request kết thúc trong ngân sách thời gian đã định; retry không vượt quá số lần; ứng dụng không nhận cấu hình thiếu.
-- **401/403:** request bị từ chối; không có property source được áp dụng từ request không có quyền; credential không xuất hiện trong log.
-- **Git permission:** Config Server không báo đã đồng bộ cấu hình mới khi clone/fetch bị từ chối; lỗi được quan sát ở server log/health.
-- **Missing label:** request label không tồn tại thất bại rõ ràng; không âm thầm chuyển sang ref khác ngoài fallback được cấu hình có chủ đích.
-- **Invalid ciphertext:** response có `invalid.<key>`; secret bắt buộc không được thay bằng fallback yếu; ứng dụng không nhận traffic khi validation thất bại.
+- **Timeout:** request finishes within the defined time budget; retries do not exceed limits; application does not start with incomplete configuration.
+- **401/403:** request is rejected; no property sources are applied from an unauthorized request; credentials never appear in logs.
+- **Git permission:** Config Server does not report syncing new configuration when clone/fetch is denied; failures are observable in server logs/health.
+- **Missing label:** requests for non-existent labels fail explicitly; never silently switch to another ref outside intentionally configured fallbacks.
+- **Invalid ciphertext:** response contains `invalid.<key>`; required secrets are not replaced with weak fallbacks; the application does not accept traffic when validation fails.
 
-Không dùng tiêu chí “ứng dụng vẫn khởi động” làm chuẩn duy nhất. Trong hệ thống có secret bắt buộc, khởi động thành công với credential cũ hoặc ciphertext có thể nguy hiểm hơn việc dừng khởi động có kiểm soát.
+Do not use "the application still starts" as the sole criterion. In systems with required secrets, starting up with stale credentials or raw ciphertext can be more dangerous than a controlled startup failure.
 
-## 11. Troubleshooting theo dấu hiệu
+## 11. Symptom-Based Troubleshooting
 
-| Dấu hiệu | Kiểm tra trước | Không nên kết luận vội |
+| Symptom | Check First | Avoid Jumping to Conclusions |
 |---|---|---|
-| Client timeout nhưng Config Server không có access log | DNS, TCP, proxy, connect timeout và route | Không kết luận Git backend lỗi nếu request chưa tới server |
-| Config Server nhận request nhưng client read timeout | Server log, Git fetch, decrypt và response latency | Không kết luận client credential sai |
-| HTTP 401 | Authorization header, credential source và security chain | Không tăng timeout hoặc retry để sửa lỗi credential |
-| HTTP 403 | Role/authority và rule theo application/profile | Không cấp quyền admin rộng chỉ để làm test pass |
-| Config Server startup fail khi bật clone-on-start | Git URI, token, deploy key, host key và quyền repository | Không nhầm lỗi này với Config Client không gọi được Config Server |
-| Label lỗi dù branch tồn tại trên Git provider | Config Server local clone/cache, ref đã fetch, URL encoding và `refresh-rate` | Không kết luận branch không tồn tại chỉ dựa trên giao diện Git |
-| Có `invalid.*` cho nhiều key | Encrypt key/keystore/alias và cấu hình replica | Không mã hóa lại tất cả secret trước khi xác định lỗi key |
-| Client dùng fallback sau lỗi decrypt | Thứ tự property source và validation secret bắt buộc | Không xem ứng dụng kết nối thành công là bằng chứng decrypt thành công |
+| Client times out but Config Server has no access logs | DNS, TCP, proxy, connect timeout, and routing | Do not blame the Git backend if requests never reached the server |
+| Config Server receives request but client gets read timeout | Server logs, Git fetch, decrypt, and response latency | Do not assume client credentials are wrong |
+| HTTP 401 | Authorization header, credential source, and security chain | Do not increase timeouts or retries to fix credential errors |
+| HTTP 403 | Roles/authorities and rules per application/profile | Do not grant broad admin permissions just to make tests pass |
+| Config Server startup fails with `clone-on-start` enabled | Git URI, token, deploy key, host key, and repo permissions | Do not confuse this with Config Client failing to reach Config Server |
+| Label fails even though branch exists on Git provider | Config Server local clone/cache, fetched refs, URL encoding, and `refresh-rate` | Do not assume the branch is missing solely by looking at the Git UI |
+| `invalid.*` appears for multiple keys | Encrypt key/keystore/alias and replica configuration | Do not re-encrypt all secrets before diagnosing key configuration |
+| Client uses fallback after decryption failure | Property source ordering and required secret validation | Do not treat successful application startup as proof decryption succeeded |
 
-## 12. Checklist hoàn thành bài lab
+## 12. Lab Completion Checklist
 
-- [ ] Dùng Config Server, Config Client và Git repository riêng cho lab.
-- [ ] Đã đặt connect timeout và read timeout ngắn để tái hiện lỗi.
-- [ ] Đã phân biệt connection refused, connect timeout và read timeout.
-- [ ] Đã thử fail-fast, optional import và retry budget.
-- [ ] Đã kiểm thử timeout riêng trên chặng Config Server tới Git backend.
-- [ ] Đã thử thiếu credential, credential sai và authenticated user thiếu role.
-- [ ] Đã thử Git credential không có quyền trên một Config Server lab sạch.
-- [ ] Đã gọi label không tồn tại và xác minh server log/ref resolution.
-- [ ] Đã tắt `try-master-branch` để kiểm tra default label một cách xác định.
-- [ ] Đã đưa ciphertext không hợp lệ vào repository lab.
-- [ ] Đã xác minh response có `invalid.<key>` và sentinel `<n/a>`.
-- [ ] Đã kiểm tra nguy cơ fallback từ property source thấp hơn.
-- [ ] Đã xác nhận ứng dụng fail closed khi secret bắt buộc không hợp lệ.
-- [ ] Log/test report không chứa plaintext, ciphertext nhạy cảm hoặc credential.
-- [ ] Đã thu hồi credential lab và dọn dữ liệu thử nghiệm sau kiểm thử.
+- [ ] Used a dedicated Config Server, Config Client, and Git repository for the lab.
+- [ ] Configured short connect and read timeouts to reproduce failures.
+- [ ] Distinguished connection refused, connect timeout, and read timeout.
+- [ ] Tested fail-fast, optional imports, and retry budgets.
+- [ ] Tested timeouts separately on the Config Server-to-Git backend hop.
+- [ ] Tested missing credentials, wrong credentials, and authenticated users lacking roles.
+- [ ] Tested unauthorized Git credentials on a clean lab Config Server.
+- [ ] Queried a non-existent label and verified server logs/ref resolution.
+- [ ] Disabled `try-master-branch` to test default labels deterministically.
+- [ ] Placed invalid ciphertext into the lab repository.
+- [ ] Verified the response includes `invalid.<key>` and the `<n/a>` sentinel.
+- [ ] Checked fallback risk from lower-priority property sources.
+- [ ] Confirmed the application fails closed when required secrets are invalid.
+- [ ] Logs/test reports contain no plaintext, sensitive ciphertext, or credentials.
+- [ ] Revoked lab credentials and cleaned up test data after testing.
 
-## 13. Mục tiêu cần đạt sau bài học
+## 13. Learning Outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Thiết kế test tái hiện connect timeout và read timeout ở đúng chặng mạng.
-- Cấu hình và kiểm tra fail-fast, optional import, retry và timeout budget.
-- Phân biệt quyền truy cập Config Server với quyền truy cập Git backend.
-- Kiểm thử 401/403 và giải thích vì sao retry không sửa được lỗi authorization.
-- Tái hiện label không tồn tại, hiểu default-label và fallback `main`/`master`.
-- Nhận diện `invalid.<property>` khi ciphertext không giải mã được.
-- Ngăn fallback không an toàn khi secret bắt buộc bị thiếu hoặc giải mã thất bại.
-- Tổ chức fault-injection tests an toàn trong CI/staging và ghi nhận bằng chứng không lộ secret.
+- Design tests that reproduce connect timeouts and read timeouts on the exact network hop.
+- Configure and test fail-fast, optional imports, retries, and timeout budgets.
+- Distinguish Config Server access permissions from Git backend access permissions.
+- Test 401/403 responses and explain why retries do not fix authorization errors.
+- Reproduce missing labels and understand `default-label` and `main`/`master` fallback.
+- Identify `invalid.<property>` when ciphertext fails decryption.
+- Prevent unsafe fallbacks when required secrets are missing or fail decryption.
+- Organize fault-injection tests safely in CI/staging and record evidence without leaking secrets.
 
-**Tự kiểm tra:** Trong staging, Config Client kết nối được Config Server nhưng nhận lỗi khi đọc cấu hình; log Config Server cho thấy Git token bị từ chối. Một test khác trả `invalid.payment.api-key`, trong khi `application.yml` có giá trị mặc định. Hãy phân tích hai lỗi thuộc hai chặng nào, cách tạo lại từng lỗi, bằng chứng cần thu thập và vì sao không được để ứng dụng dùng mặc định khi secret production không giải mã được.
+**Self-check:** In staging, Config Client connects to Config Server but receives an error when reading configuration; Config Server logs show the Git token was rejected. Another test returns `invalid.payment.api-key`, while `application.yml` contains a default value. Analyze which two hops these errors belong to, how to reproduce each error, what evidence to collect, and why the application must not use defaults when a production secret fails decryption.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config Client — Fail Fast, Retry, Timeouts and Security](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Cloud Config Server — Git Backend and Clone Behavior](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)

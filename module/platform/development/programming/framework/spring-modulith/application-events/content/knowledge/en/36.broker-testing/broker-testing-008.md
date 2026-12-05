@@ -1,55 +1,55 @@
-# Dọn dữ liệu sau test
+# Post-Test Data Cleanup
 
-Kiểm thử tích hợp với message broker thường tạo ra nhiều tài nguyên nằm ngoài transaction của test: topic, queue, exchange, consumer group, offset, message, dead-letter queue, schema và dữ liệu phụ trợ trong database. Nếu không dọn đúng cách, dữ liệu của lần chạy trước có thể ảnh hưởng lần chạy sau, làm test chập chờn hoặc khiến môi trường test tích lũy tài nguyên không cần thiết.
+Integration tests against a message broker often create many resources outside the test's database transaction: topics, queues, exchanges, consumer groups, offsets, messages, dead-letter queues, schemas, and supporting database records. If not cleaned up properly, data from an earlier run can affect later runs, making tests flaky or accumulating unnecessary resources in the test environment.
 
-Dọn dữ liệu sau test là một phần của thiết kế test broker. Mỗi test cần biết tài nguyên nào do nó tạo, thời điểm consumer đã xử lý xong, cách xóa an toàn và cách bảo đảm một test không xóa dữ liệu của test khác. Với Spring Modulith, cần chú ý thêm application event có thể được xử lý sau commit, publication registry có trạng thái riêng và listener bất đồng bộ có thể vẫn đang chạy khi phương thức test kết thúc.
+Post-test data cleanup is part of broker test design. Every test must know which resources it owns, when consumers have finished processing, how to delete safely, and how to guarantee one test does not delete another test's data. With Spring Modulith, you also need to account for application events processed after commit, the publication registry's own state, and asynchronous listeners that may still be running when the test method exits.
 
-## 1. Vì sao cần cleanup sau test?
+## 1. Why is post-test cleanup needed?
 
-Một test gửi `OrderPlaced` vào Kafka có thể tạo ra các tác động sau:
+A test that sends `OrderPlaced` to Kafka can produce the following side effects:
 
-- Record được ghi vào topic.
-- Consumer group đọc record và commit offset.
-- Listener cập nhật database hoặc projection.
-- Listener phát event tiếp theo vào topic khác.
-- Lỗi xử lý có thể đưa record sang retry topic hoặc dead-letter topic (DLT).
-- Schema Registry có thể lưu schema version mới.
-- Event Publication Registry có thể ghi trạng thái publication của listener nội bộ.
+- A record is written to the topic.
+- A consumer group reads the record and commits offsets.
+- A listener updates the database or a projection.
+- A listener publishes follow-up events to another topic.
+- Processing errors can move records to a retry topic or dead-letter topic (DLT).
+- Schema Registry may store a new schema version.
+- Event Publication Registry may record publication status for internal listeners.
 
-Transaction rollback của test chỉ có thể rollback những thay đổi thuộc transaction database đó. Nó không tự xóa record đã gửi tới broker, không xóa offset đã commit và không hoàn tác lời gọi HTTP tới hệ thống ngoài. Listener chạy sau commit còn có thể dùng transaction riêng, độc lập với transaction test.
+A test's transaction rollback can only roll back changes belonging to that database transaction. It does not automatically delete records sent to the broker, delete committed offsets, or undo HTTP calls to external systems. Listeners running after commit may also use their own separate transactions independent of the test transaction.
 
-Nếu dữ liệu không được cô lập hoặc cleanup, các vấn đề thường gặp gồm:
+If data is not isolated or cleaned up, common problems include:
 
-- Test sau đọc lại message cũ và nhận kết quả sai.
-- Consumer group giữ offset từ lần chạy trước khiến test bỏ qua record cần kiểm tra.
-- DLT chứa message lỗi cũ làm test hiện tại thất bại ngoài dự kiến.
-- Queue/exchange/topic dùng chung bị xóa trong khi test khác vẫn đang chạy.
-- Consumer vẫn xử lý bất đồng bộ sau khi cleanup đã xóa dữ liệu, tạo ra trạng thái không xác định.
-- Broker container hoặc database test tích lũy tài nguyên qua nhiều lần chạy.
+- Later tests read old messages and get wrong results.
+- Consumer groups retain offsets from prior runs, causing tests to skip records under verification.
+- The DLT contains old failed messages, causing the current test to fail unexpectedly.
+- Shared queues/exchanges/topics are deleted while other tests are still running.
+- Consumers continue processing asynchronously after cleanup removed data, creating indeterminate states.
+- Broker containers or test databases accumulate resources across many runs.
 
-Cleanup đáng tin cậy bắt đầu từ việc xác định ownership của tài nguyên và hoàn tất công việc bất đồng bộ trước khi xóa chúng.
+Reliable cleanup starts by defining resource ownership and completing asynchronous work before deleting anything.
 
-## 2. Lập danh sách tài nguyên do test sở hữu
+## 2. Inventorying test-owned resources
 
-Trước khi viết `@AfterEach`, hãy liệt kê tài nguyên test tạo ra và cách xóa tương ứng. Không phải mọi test đều cần xóa toàn bộ broker hoặc database.
+Before writing `@AfterEach`, list the resources the test creates and how each should be removed. Not every test needs to wipe the entire broker or database.
 
-| Tài nguyên | Ví dụ | Cách cleanup thường dùng |
+| Resource | Example | Common cleanup approach |
 | --- | --- | --- |
-| Topic | `it-orders-<test-id>` | Xóa topic do test tạo hoặc hủy broker/container dùng riêng. |
-| Queue | `it-order-events-<test-id>` | Purge message hoặc xóa queue riêng sau khi consumer dừng. |
-| Exchange và binding | Exchange test và binding tới queue | Xóa binding/exchange nếu test sở hữu chúng. |
-| Consumer group | `it-inventory-<test-id>` | Dùng group ID riêng; xóa group khi không còn member hoạt động nếu cần. |
-| Offset | Offset theo group và partition | Xóa cùng group test hoặc tạo group mới cho lần chạy mới. |
-| Retry/DLT | `it-orders-retry-<test-id>` | Dọn cùng topic/queue gốc hoặc giữ lại khi test đang xác minh DLT. |
-| Schema | Subject và version test | Dùng subject riêng; xóa theo chính sách registry nếu được phép. |
-| Database test data | Order, projection, inbox/outbox | Xóa theo schema/test ID hoặc rollback transaction phù hợp. |
-| Container | Kafka/RabbitMQ Testcontainer | Để lifecycle quản lý dừng và xóa container. |
+| Topic | `it-orders-<test-id>` | Delete test-created topic or tear down dedicated broker/container. |
+| Queue | `it-order-events-<test-id>` | Purge messages or delete dedicated queue after consumers stop. |
+| Exchange and binding | Test exchange and queue binding | Delete bindings/exchange if owned by the test. |
+| Consumer group | `it-inventory-<test-id>` | Use dedicated group ID; delete group once no active members remain if needed. |
+| Offset | Offsets per group and partition | Delete along with the test group or generate a fresh group for each run. |
+| Retry/DLT | `it-orders-retry-<test-id>` | Clean up alongside source topic/queue, or retain while asserting the DLT. |
+| Schema | Test subject and version | Use a dedicated subject; delete per registry policy if permitted. |
+| Database test data | Orders, projections, inbox/outbox | Delete by schema/test ID or roll back the appropriate transaction. |
+| Container | Kafka/RabbitMQ Testcontainer | Let lifecycle management stop and remove the container. |
 
-Một tài nguyên chỉ nên được cleanup bởi test hoặc fixture đã tạo và sở hữu nó. Nếu topic, queue hoặc schema được nhiều test dùng chung, cần một lifecycle chung do suite quản lý; từng test không được tự ý xóa tài nguyên đó.
+A resource should only be cleaned up by the test or fixture that created and owns it. If a topic, queue, or schema is shared across multiple tests, use a shared lifecycle managed at the suite level; individual tests must not delete that resource unilaterally.
 
-## 3. Ưu tiên tài nguyên riêng cho mỗi test
+## 3. Preferring dedicated resources per test
 
-Chiến lược dễ cô lập nhất là tạo tên tài nguyên có namespace riêng theo test hoặc test class. Ví dụ:
+The easiest isolation strategy is naming resources with a dedicated namespace per test or test class. For example:
 
 ```text
 it-orders-<run-id>-<test-id>
@@ -57,33 +57,33 @@ it-inventory-<run-id>-<test-id>
 it-orders-dlt-<run-id>-<test-id>
 ```
 
-Consumer group cũng cần ID riêng. Nếu nhiều test dùng cùng một group ID, offset commit từ test trước có thể làm test sau bắt đầu ở vị trí khác. Một group ID mới giúp broker quản lý tiến độ đọc độc lập.
+Consumer groups also need unique IDs. If multiple tests share the same group ID, offsets committed by an earlier test can cause the next test to start at a different position. A fresh group ID lets the broker manage read progress independently.
 
-Có thể tạo ID từ tên test kết hợp UUID hoặc một ID của lần chạy CI. Tên phải tuân theo giới hạn ký tự và độ dài của broker. Không dùng dữ liệu người dùng hoặc thông tin bí mật làm tên tài nguyên.
+IDs can be generated from the test name combined with a UUID or CI run ID. Names must obey the broker's character and length constraints. Never use user data or secrets as resource names.
 
-Lợi ích của namespace riêng:
+Benefits of dedicated namespaces:
 
-- Test có thể chạy song song mà không đọc hoặc xóa message của nhau.
-- Cleanup chỉ tác động tới tài nguyên thuộc test hiện tại.
-- Khi test thất bại, operator dễ tìm topic/queue còn sót lại theo prefix.
-- Không cần purge một topic dùng chung rồi hy vọng consumer khác không bị ảnh hưởng.
+- Tests can run in parallel without reading or deleting each other's messages.
+- Cleanup only affects resources belonging to the current test.
+- When a test fails, operators can easily locate leftover topics/queues by prefix.
+- No need to purge a shared topic and hope other consumers are unaffected.
 
-Nếu chi phí tạo topic/queue riêng quá cao, có thể dùng một broker dùng chung nhưng phải phân vùng dữ liệu theo key, group ID, schema subject và quy ước cleanup rõ ràng. Khi đó cần test isolation mạnh hơn vì một thao tác cleanup sai có thể ảnh hưởng nhiều test.
+If the cost of creating dedicated topics/queues is too high, you can use a shared broker while partitioning data by key, group ID, schema subject, and strict cleanup conventions. That requires stronger test isolation discipline because one faulty cleanup operation can affect many tests.
 
-## 4. Dọn dữ liệu Kafka
+## 4. Cleaning up Kafka data
 
-Với Kafka, dữ liệu test thường nằm trong topic và tiến độ đọc được lưu theo consumer group. Xóa message theo từng record không phải lúc nào cũng là cách cleanup phù hợp. Với integration test, tạo topic riêng cho test rồi xóa topic sau khi consumer đã dừng thường đơn giản và rõ ownership hơn.
+With Kafka, test data typically lives in topics and read progress is tracked per consumer group. Deleting messages record by record is not usually the right cleanup method. For integration tests, creating a dedicated topic per test and deleting it after consumers stop is usually simpler and gives clearer ownership.
 
-Một quy trình cleanup Kafka có thể gồm:
+A Kafka cleanup sequence can look like:
 
-1. Chờ listener đã xử lý xong record cần kiểm tra.
-2. Dừng hoặc đóng consumer/listener container thuộc test.
-3. Đóng producer hoặc client không còn được sử dụng.
-4. Xóa consumer group riêng nếu broker cho phép và group không còn member hoạt động.
-5. Xóa topic test, retry topic và DLT do test tạo.
-6. Chờ thao tác quản trị hoàn tất và metadata broker ổn định trước khi test khác dùng lại tên tài nguyên.
+1. Wait until listeners have finished processing the records under verification.
+2. Stop or close test-owned consumer/listener containers.
+3. Close producers or clients no longer in use.
+4. Delete the dedicated consumer group if the broker permits it and no active members remain.
+5. Delete test-created topics, retry topics, and DLTs.
+6. Wait for admin operations to complete and broker metadata to stabilize before another test reuses resource names.
 
-Ví dụ xóa topic bằng Kafka `AdminClient`:
+Example deleting a topic using Kafka `AdminClient`:
 
 ```java
 import java.time.Duration;
@@ -99,89 +99,89 @@ void deleteTestTopic(AdminClient admin, String topicName) throws Exception {
 }
 ```
 
-Đây là ví dụ minh họa. Trong test thực tế, `AdminClient` cần được đóng đúng lifecycle và topic phải là topic do test sở hữu. Thời gian chờ cần phù hợp với broker và môi trường CI; timeout hữu hạn giúp test báo lỗi rõ khi broker không hoàn tất thao tác.
+This is an illustrative example. In real tests, `AdminClient` must be closed cleanly per lifecycle and the topic must be owned by the test. Wait times should fit the broker and CI environment; finite timeouts ensure tests report clear errors when the broker fails to complete the operation.
 
-Xóa consumer group cần chú ý group không còn consumer member hoạt động. Nếu listener container chưa dừng, broker có thể từ chối xóa group hoặc group được tạo lại khi consumer kết nối. Hãy dừng container trước, sau đó mới xóa group nếu cần. Khi mỗi test dùng group ID mới, thường không cần tái sử dụng offset cũ.
+When deleting a consumer group, make sure no active consumer members remain. If the listener container has not stopped yet, the broker may reject group deletion or recreate the group when a consumer reconnects. Stop the container first, then delete the group if needed. When each test uses a fresh group ID, you rarely need to reuse old offsets.
 
-### Xóa topic hay chỉ reset offset?
+### Delete the topic or just reset offsets?
 
-Hai thao tác có ý nghĩa khác nhau:
+The two operations mean different things:
 
-- Xóa topic loại bỏ tài nguyên chứa record và metadata của topic theo cơ chế broker.
-- Reset offset thay đổi vị trí consumer group đọc tiếp; nó không xóa record.
+- Deleting a topic removes the resource holding the topic's records and metadata per broker mechanics.
+- Resetting offsets moves where a consumer group reads next; it does not delete records.
 
-Không reset offset của group dùng chung để “làm sạch test”. Thao tác đó có thể làm thay đổi tiến độ consumer của ứng dụng hoặc test khác. Nếu cần kiểm tra replay, hãy tạo group riêng và đặt offset theo kịch bản test.
+Do not reset offsets of a shared group to "clean up a test." That can alter the read progress of application consumers or other tests. If you need to test replay, create a dedicated group and position offsets according to the test scenario.
 
-## 5. Dọn queue, exchange và binding của RabbitMQ
+## 5. Cleaning up RabbitMQ queues, exchanges, and bindings
 
-Với RabbitMQ, test thường tạo exchange, queue và binding. Message nằm trong queue; consumer ack message sẽ loại message khỏi queue theo semantics của broker. Nếu test cần xác minh message còn trong queue hoặc kiểm tra dead-letter routing, không purge trước khi assertion hoàn tất.
+With RabbitMQ, tests typically create exchanges, queues, and bindings. Messages sit in queues; consumer ACKs remove messages from queues according to broker semantics. If a test needs to verify a message stays in a queue or inspect dead-letter routing, do not purge before assertions complete.
 
-Một thứ tự cleanup phổ biến:
+A common cleanup order:
 
-1. Dừng consumer và chờ các delivery đang xử lý hoàn tất hoặc được trả lại theo chính sách test.
-2. Xóa binding do test tạo.
-3. Xóa queue test, bao gồm queue retry/DLQ riêng nếu có.
-4. Xóa exchange riêng do test tạo sau khi không còn binding phụ thuộc.
-5. Đóng connection/channel được test sở hữu.
+1. Stop consumers and wait for in-flight deliveries to finish or be returned per test policy.
+2. Delete test-created bindings.
+3. Delete test queues, including dedicated retry/DLQs if present.
+4. Delete dedicated test exchanges once no dependent bindings remain.
+5. Close test-owned connections/channels.
 
-Nếu chỉ cần xóa message nhưng giữ queue, có thể purge queue test sau khi assertion. Purge xóa message đang chờ trong queue; nó không thay thế việc dừng consumer đang hoạt động và không thể thu hồi message mà consumer đã nhận.
+If you only need to clear messages while keeping the queue, you can purge the test queue after assertions. Purging deletes waiting messages in the queue; it does not replace stopping active consumers and cannot recall messages a consumer has already received.
 
-Không purge queue dùng chung với ứng dụng hoặc test khác. Với queue có tên được tạo tự động, hãy lưu lại tên thực tế để cleanup đúng queue. Queue exclusive hoặc auto-delete có thể được broker xóa khi connection/channel sở hữu đóng; cần hiểu ownership trước khi thêm lệnh delete thủ công.
+Do not purge queues shared with the application or other tests. For auto-generated queue names, record the actual name so cleanup deletes the right queue. Exclusive or auto-delete queues may be removed automatically by the broker when the owning connection/channel closes; understand ownership before adding manual delete calls.
 
-## 6. Dọn retry topic và dead-letter queue
+## 6. Cleaning up retry topics and dead-letter queues
 
-Retry topic và DLT thường chứa message có giá trị chẩn đoán. Không nên xóa chúng trước khi test xác minh nội dung, header, số lần retry hoặc nguyên nhân thất bại.
+Retry topics and DLTs often hold messages valuable for diagnostics. Do not delete them before tests verify content, headers, retry counts, or failure causes.
 
-Với test xác minh dead-letter routing:
+For a test verifying dead-letter routing:
 
-1. Gửi message gây lỗi có định danh riêng.
-2. Chờ consumer xử lý và chuyển message sang DLT.
-3. Đọc DLT và xác minh payload/header/error metadata.
-4. Dừng consumer liên quan.
-5. Cleanup topic/queue retry và DLT riêng của test.
+1. Send a failing message with a unique identifier.
+2. Wait for the consumer to process it and route the message to the DLT.
+3. Read the DLT and verify payload/headers/error metadata.
+4. Stop the relevant consumers.
+5. Clean up the test's dedicated retry topics/queues and DLT.
 
-Nếu test thất bại trước assertion, vẫn cần cleanup tài nguyên test trong `finally` hoặc callback lifecycle. Tuy nhiên, khi cần giữ bằng chứng để debug, có thể cấu hình chế độ giữ tài nguyên khi test fail trong môi trường local/CI có kiểm soát. Cần có TTL hoặc job dọn rác cho các tài nguyên được giữ lại.
+If a test fails before assertions, test resources still need cleanup inside `finally` or lifecycle callbacks. However, when keeping evidence for debugging is needed, you can support a retain-on-failure mode in controlled local/CI environments. Put a TTL or garbage-collection job on retained resources.
 
-Không dùng DLT production làm nơi thử nghiệm cleanup. Test phải dùng broker/container hoặc namespace test riêng.
+Do not use production DLTs to experiment with cleanup. Tests must use dedicated brokers/containers or test namespaces.
 
-## 7. Dọn database và Event Publication Registry
+## 7. Cleaning up databases and the Event Publication Registry
 
-Broker cleanup không xóa dữ liệu trong database. Một listener có thể đã tạo projection, inbox record, audit row hoặc dữ liệu nghiệp vụ. Nếu test dùng database chung cho nhiều test, cần cleanup đúng các bản ghi do test tạo.
+Broker cleanup does not erase database records. A listener may have written projections, inbox records, audit rows, or business data. If tests share a database across multiple tests, clean up records created by the test properly.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- Transaction rollback cho dữ liệu đồng bộ nằm trong cùng transaction test.
-- Xóa theo ID test hoặc business key riêng.
-- Dùng schema/database riêng cho mỗi test class hoặc suite.
-- Dùng database Testcontainer riêng và để container lifecycle xóa toàn bộ dữ liệu sau suite.
+- Transaction rollback for synchronous data inside the test's own transaction.
+- Deleting by test ID or unique business key.
+- Using a separate schema/database per test class or suite.
+- Using a dedicated Testcontainers database and letting container lifecycle discard all data after the suite.
 
-Với Spring Modulith, listener `@ApplicationModuleListener` chạy sau commit và trong transaction riêng. Transaction của listener không nhất thiết thuộc transaction test. Vì vậy, rollback transaction test không đảm bảo xóa dữ liệu listener đã commit. Hãy chờ listener hoàn tất rồi cleanup dữ liệu do listener tạo theo ID test.
+With Spring Modulith, `@ApplicationModuleListener` listeners run after commit and in their own transactions. A listener's transaction is not necessarily part of the test transaction. Therefore, rolling back the test transaction does not guarantee removal of data committed by the listener. Wait for listeners to finish and then clean up listener-created data by test ID.
 
-Event Publication Registry theo dõi publication tới transactional listener. Không xóa trực tiếp bảng nội bộ của registry bằng SQL để dọn test hoặc đánh dấu publication hoàn tất. Nếu test cần xác minh registry, dùng API công khai hoặc cấu hình database/schema riêng để lifecycle của database dọn toàn bộ. Không biến cleanup thành thao tác sửa trạng thái framework bằng tay.
+The Event Publication Registry tracks publications to transactional listeners. Do not delete directly from internal registry tables via SQL to clean up tests or mark publications complete. If a test needs to verify the registry, use public APIs or configure a separate database/schema so the database lifecycle clears everything. Do not turn cleanup into manual framework-state tampering.
 
-Nếu test dùng relational registry, dữ liệu publication có thể nằm trong cùng database nhưng có vòng đời do framework quản lý. Hãy phân biệt bảng nghiệp vụ của test với bảng hạ tầng của registry và chỉ cleanup theo cách được hỗ trợ.
+If tests use a relational registry, publication data may live in the same database while its lifecycle is managed by the framework. Distinguish the test's business tables from the registry's infrastructure tables and clean up only through supported mechanisms.
 
-## 8. Dọn schema và subject trong Schema Registry
+## 8. Cleaning up schemas and subjects in Schema Registry
 
-Nếu test broker dùng Avro, Protobuf hoặc JSON Schema cùng Schema Registry, test có thể đăng ký subject và version. Subject dùng chung có thể ảnh hưởng compatibility check của test khác hoặc để lại schema rác.
+If broker tests use Avro, Protobuf, or JSON Schema with Schema Registry, tests may register subjects and versions. Shared subjects can interfere with other tests' compatibility checks or leave junk schemas behind.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng subject riêng cho test nếu registry hỗ trợ quy ước subject theo topic hoặc tên subject tùy chỉnh.
-- Không đăng ký schema test vào subject production.
-- Chỉ xóa subject do test sở hữu và theo đúng quyền/API của registry.
-- Hiểu soft delete, hard delete và compatibility policy trước khi xóa version.
-- Không xóa schema dùng chung trong khi test khác hoặc ứng dụng còn tham chiếu.
+- Use dedicated test subjects if the registry supports topic-scoped subject naming or custom subject names.
+- Never register test schemas under production subjects.
+- Only delete subjects owned by the test and via proper registry permissions/APIs.
+- Understand soft delete, hard delete, and compatibility policies before deleting versions.
+- Never delete a shared schema while another test or application still references it.
 
-Một số registry yêu cầu xóa subject theo hai bước hoặc có chính sách hạn chế hard delete. Vì vậy, cleanup cần dùng API quản trị chính thức của registry thay vì thao tác trực tiếp vào database nội bộ.
+Some registries require two-step subject deletion or enforce policies restricting hard deletes. Therefore, cleanup should use the registry's official admin API rather than manipulating its internal database directly.
 
-Nếu không cần kiểm thử hành vi xóa schema, có thể dùng subject namespace riêng và để registry test/container bị hủy sau suite. Cách này giảm nguy cơ xóa nhầm schema dùng chung.
+If you do not need to test schema deletion behavior, use a dedicated subject namespace and let the test registry/container be destroyed after the suite. This reduces the risk of accidentally deleting shared schemas.
 
-## 9. Dùng Testcontainers để quản lý vòng đời broker
+## 9. Using Testcontainers to manage broker lifecycle
 
-Testcontainers giúp khởi chạy broker trong container phục vụ integration test và dừng container theo lifecycle của test suite. Khi mỗi suite có broker riêng, cleanup toàn bộ dữ liệu broker thường đơn giản hơn việc xóa từng topic sau mỗi test.
+Testcontainers lets you run brokers inside containers for integration tests and stop containers with the test suite lifecycle. When each suite gets its own broker, wiping all broker data is often simpler than deleting individual topics after every test.
 
-Ví dụ khởi tạo Kafka container:
+Example initializing a Kafka container:
 
 ```java
 import org.junit.jupiter.api.AfterAll;
@@ -206,22 +206,22 @@ class BrokerIntegrationTests {
 }
 ```
 
-Ví dụ minh họa lifecycle; image, class Testcontainers và cách khai báo container cần khớp phiên bản dependency của dự án. Trong dự án dùng `@Container` với JUnit 5 extension hoặc container bean được quản lý bởi Spring, để extension/context chịu trách nhiệm start/stop. Không vừa để extension tự quản lý vừa gọi stop thủ công nếu điều đó làm lifecycle khó dự đoán.
+This example illustrates lifecycle; image, Testcontainers class, and container declaration must match your project's dependency versions. In projects using `@Container` with the JUnit 5 extension or Spring-managed container beans, let the extension/context manage start/stop. Do not both let the extension manage lifecycle and call `stop` manually if that makes lifecycle unpredictable.
 
-Container dùng chung ở cấp class/suite tiết kiệm thời gian khởi động, nhưng các test vẫn cần topic, queue và group ID riêng nếu chạy song song. Dừng container chỉ nên diễn ra sau khi tất cả test sử dụng broker đã hoàn tất.
+Sharing a container at the class/suite level saves startup time, but tests still need dedicated topics, queues, and group IDs if they run in parallel. Stopping the container must happen only after all tests using the broker have finished.
 
-Tránh dùng container reuse giữa các lần chạy CI nếu không có chiến lược cleanup và namespace rõ ràng. Reuse có thể giữ message, offset và schema từ lần chạy trước, khiến kết quả không còn độc lập.
+Avoid container reuse across CI runs without an explicit cleanup and namespacing strategy. Reuse can preserve messages, offsets, and schemas from prior runs, making results non-independent.
 
-## 10. Cleanup theo JUnit lifecycle
+## 10. Cleanup with the JUnit lifecycle
 
-JUnit cung cấp `@AfterEach` và `@AfterAll` để cleanup theo phạm vi test hoặc class. Hãy đặt cleanup ở đúng cấp ownership:
+JUnit provides `@AfterEach` and `@AfterAll` for test-scoped or class-scoped cleanup. Place cleanup at the proper ownership level:
 
-- `@AfterEach`: tài nguyên riêng của một test method.
-- `@AfterAll`: tài nguyên dùng chung cho toàn bộ test class.
-- Testcontainers/JUnit extension: container được quản lý theo lifecycle đã cấu hình.
-- Suite-level fixture: broker hoặc schema registry dùng chung cho nhiều class.
+- `@AfterEach`: resources dedicated to a single test method.
+- `@AfterAll`: resources shared across an entire test class.
+- Testcontainers/JUnit extension: containers managed according to configured lifecycle.
+- Suite-level fixture: broker or schema registry shared across multiple classes.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```java
 class OrderBrokerTests {
@@ -233,37 +233,37 @@ class OrderBrokerTests {
     void createTestResources() {
         topicName = TestResourceNames.topicForCurrentTest();
         groupId = TestResourceNames.groupForCurrentTest();
-        // Tạo topic và cấu hình consumer group riêng.
+        // Create dedicated topic and configure consumer group.
     }
 
     @AfterEach
     void cleanTestResources() throws Exception {
-        // Dừng listener/consumer trước.
-        // Đóng producer/admin client do test sở hữu.
-        // Xóa group và topic test sau khi không còn consumer hoạt động.
+        // Stop the listener/consumer first.
+        // Close test-owned producer/admin clients.
+        // Delete the test group and topic once no consumers remain active.
     }
 }
 ```
 
-Đây là skeleton minh họa, không phải implementation đầy đủ cho mọi broker. Cleanup cần chạy cả khi assertion thất bại. JUnit vẫn gọi lifecycle callback khi test method ném assertion error, nhưng bản thân cleanup cũng có thể lỗi; hãy ghi nhận lỗi cleanup mà không che mất nguyên nhân thất bại ban đầu.
+This is an illustrative skeleton, not a complete implementation for every broker. Cleanup must still run when assertions fail. JUnit still invokes lifecycle callbacks when a test method throws an assertion error, though cleanup itself can also fail; log cleanup failures without masking the original test failure reason.
 
-Nếu cleanup gồm nhiều thao tác, dùng `try/finally` hoặc helper có thứ tự rõ ràng để một bước lỗi không khiến các bước độc lập còn lại bị bỏ qua. Không bắt exception rồi bỏ qua hoàn toàn; cần log tài nguyên nào chưa được xóa để suite hoặc job dọn rác xử lý.
+If cleanup involves multiple steps, use `try/finally` or an explicitly ordered helper so one failing step does not skip remaining independent steps. Do not catch and silently ignore exceptions; log any uncleaned resources so the suite or a garbage-collection job can handle them.
 
-## 11. Chờ consumer hoàn tất trước khi cleanup
+## 11. Waiting for consumers to finish before cleanup
 
-Đây là nguyên tắc quan trọng nhất với event bất đồng bộ: không dọn topic, queue hoặc database trong khi listener vẫn có thể đang xử lý message của test.
+This is the golden rule for asynchronous events: do not clean up topics, queues, or databases while listeners may still be processing the test's messages.
 
-Trình tự đúng về mặt lifecycle:
+Proper lifecycle sequence:
 
-1. Gửi event/message.
-2. Chờ điều kiện xử lý mong đợi bằng assertion hoặc probe có timeout.
-3. Xác minh kết quả trong database, output topic hoặc DLT.
-4. Dừng listener container/consumer thuộc test.
-5. Cleanup dữ liệu database và broker.
+1. Send the event/message.
+2. Wait for the expected processing condition using an assertion or timeout-bounded probe.
+3. Verify outcomes in the database, output topic, or DLT.
+4. Stop test-owned listener containers/consumers.
+5. Clean up database and broker data.
 
-Không dùng `Thread.sleep` cố định để đoán consumer đã xử lý xong. Dùng Awaitility, latch, future hoặc cơ chế chờ của framework để chờ điều kiện cụ thể với timeout hữu hạn.
+Do not use fixed `Thread.sleep` calls to guess that a consumer has finished. Use Awaitility, latches, futures, or framework wait primitives to wait for specific conditions with finite timeouts.
 
-Ví dụ với Awaitility:
+Example with Awaitility:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -276,82 +276,82 @@ await()
                 assertThat(orderProjection.findById(orderId)).isPresent());
 ```
 
-Đoạn code minh họa chờ projection được cập nhật. Điều kiện cần phù hợp với test; nếu projection có thể tồn tại từ dữ liệu cũ, hãy kiểm tra event ID hoặc version của chính test hiện tại. Sau khi xác nhận hoàn tất, mới dừng consumer và cleanup.
+This snippet waits for a projection to be updated. The condition must fit the test; if a projection could exist from stale data, check the current test's exact event ID or version. Only after confirming completion should you stop consumers and clean up.
 
-## 12. Chạy test song song mà không xóa nhầm dữ liệu
+## 12. Running tests in parallel without deleting the wrong data
 
-Test song song làm lộ các vấn đề ownership. Hai test dùng cùng topic hoặc queue có thể đọc message của nhau; một test xóa queue trong khi test kia đang dùng sẽ gây lỗi khó tái hiện.
+Parallel tests expose ownership bugs. Two tests sharing a topic or queue can read each other's messages; one test deleting a queue while another is using it causes hard-to-reproduce failures.
 
-Để hỗ trợ parallel execution:
+To support parallel execution:
 
-- Dùng namespace riêng theo test ID cho topic, queue, exchange và DLT.
-- Dùng consumer group ID riêng cho từng test.
-- Dùng business ID/event ID duy nhất cho mỗi test.
-- Không dùng một static cleanup job xóa mọi tài nguyên theo prefix quá rộng khi test khác còn chạy.
-- Chia database schema hoặc dùng test ID trong dữ liệu để cleanup chính xác.
-- Chỉ dừng broker/container ở cấp suite sau khi mọi test phụ thuộc đã kết thúc.
+- Namespace topics, queues, exchanges, and DLTs by test ID.
+- Use a dedicated consumer group ID per test.
+- Use unique business IDs/event IDs per test.
+- Do not run a static cleanup job deleting overly broad prefixes while other tests are still running.
+- Separate database schemas or tag rows with a test ID for precise cleanup.
+- Only stop suite-level brokers/containers after all dependent tests finish.
 
-Nếu không thể tạo tài nguyên riêng, có thể tắt parallel execution cho nhóm test dùng tài nguyên chia sẻ. Đây là một quyết định rõ ràng hơn việc để test tranh chấp rồi thêm delay để tránh lỗi.
+If dedicated resources cannot be created, disable parallel execution for the group of tests sharing resources. That is a much cleaner decision than letting tests contend and adding delays to mask failures.
 
-## 13. Cleanup khi test thất bại hoặc tiến trình bị dừng
+## 13. Cleanup when tests fail or processes terminate
 
-`@AfterEach` không thể bảo đảm chạy trong mọi trường hợp, chẳng hạn JVM bị kill, máy CI mất điện hoặc container runtime dừng đột ngột. Vì vậy, môi trường test dùng broker lâu dài cần cơ chế dọn tài nguyên mồ côi.
+`@AfterEach` cannot be guaranteed to run in every situation—such as a killed JVM, CI node power loss, or abrupt container runtime shutdown. Long-lived shared broker test environments therefore need an orphan-resource cleanup mechanism.
 
-Một cách làm an toàn:
+A safe approach:
 
-- Gắn prefix test rõ ràng và metadata về run ID.
-- Đặt TTL/retention cho tài nguyên test nếu broker hỗ trợ.
-- Tạo job cleanup chỉ xóa tài nguyên thuộc namespace test đã hết hạn.
-- Lưu log khi tạo tài nguyên để có thể truy vết ownership.
-- Dùng broker/container ephemeral cho CI khi có thể.
-- Có chế độ giữ tài nguyên khi test thất bại để debug local, nhưng không bật mặc định trên môi trường dùng chung.
+- Attach clear test prefixes and run ID metadata.
+- Set TTL/retention on test resources if the broker supports it.
+- Create a cleanup job that only deletes expired resources in test namespaces.
+- Log resource creation so ownership can be traced.
+- Use ephemeral brokers/containers for CI whenever possible.
+- Provide a retain-on-failure mode for local debugging, disabled by default in shared environments.
 
-Job dọn rác cần kiểm tra tuổi tài nguyên, run ID và trạng thái suite trước khi xóa. Không dùng quy tắc như “xóa mọi topic bắt đầu bằng `it-`” trên broker dùng chung nếu các suite khác vẫn đang chạy.
+Garbage-collection jobs must check resource age, run ID, and suite status before deleting. Never use rules like "delete every topic starting with `it-`" on a shared broker while other suites may still be running.
 
-## 14. Phân biệt cleanup dữ liệu và reset môi trường
+## 14. Distinguishing data cleanup from environment reset
 
-Cleanup từng test và reset toàn bộ broker là hai phạm vi khác nhau:
+Per-test cleanup and full broker resets operate at two different scopes:
 
-| Phạm vi | Ví dụ | Thời điểm phù hợp |
+| Scope | Example | Appropriate timing |
 | --- | --- | --- |
-| Per-test cleanup | Xóa topic/queue/group riêng của test. | Sau mỗi test method. |
-| Per-class cleanup | Xóa tài nguyên dùng chung trong một test class. | Sau khi tất cả test method trong class kết thúc. |
-| Per-suite cleanup | Dừng broker/schema registry container. | Sau khi toàn bộ suite dùng hạ tầng kết thúc. |
-| Environment reset | Xóa namespace test hoặc tái tạo broker test. | Trước/sau một pipeline độc lập hoặc môi trường test riêng. |
+| Per-test cleanup | Delete test-owned topic/queue/group. | After each test method. |
+| Per-class cleanup | Delete resources shared within one test class. | After all test methods in the class complete. |
+| Per-suite cleanup | Stop broker/schema registry containers. | After the entire suite using that infrastructure finishes. |
+| Environment reset | Delete test namespace or recreate test broker. | Before/after an isolated pipeline or dedicated test environment. |
 
-Không reset broker dùng chung sau từng test nếu test khác đang chạy. Cũng không nên giữ mọi tài nguyên tới cuối suite nếu chúng chiếm dung lượng lớn và có thể xóa an toàn sau mỗi test.
+Do not reset a shared broker after each test while other tests are running. Likewise, do not keep all resources until the end of the suite if they consume significant space and can be safely deleted after each test.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- Nghĩ transaction rollback sẽ xóa message đã gửi vào broker.
-- Dùng chung topic hoặc consumer group giữa nhiều test mà không cô lập offset.
-- Purge queue trước khi assertion kiểm tra message hoặc DLT.
-- Xóa topic khi consumer vẫn đang chạy.
-- Xóa group khi member vẫn còn hoạt động.
-- Dùng `@AfterEach` để dừng container dùng chung cho cả suite.
-- Xóa schema subject dùng chung hoặc thao tác trực tiếp database nội bộ của Schema Registry.
-- Xóa trực tiếp bảng Event Publication Registry bằng SQL.
-- Dùng `Thread.sleep` để chờ consumer rồi cleanup.
-- Dùng job cleanup xóa prefix quá rộng trên broker dùng chung.
-- Bỏ qua lỗi cleanup khiến tài nguyên mồ côi tích lũy qua nhiều lần chạy.
-- Giả định `@DirtiesContext` tự xóa topic, queue hoặc record của broker.
+- Thinking transaction rollback will delete messages already sent to the broker.
+- Sharing topics or consumer groups across multiple tests without isolating offsets.
+- Purging queues before assertions check messages or the DLT.
+- Deleting a topic while consumers are still running.
+- Deleting a group while members remain active.
+- Using `@AfterEach` to stop a container shared by the entire suite.
+- Deleting shared schema subjects or modifying Schema Registry's internal database directly.
+- Deleting directly from Event Publication Registry tables via SQL.
+- Using `Thread.sleep` to wait for consumers before cleanup.
+- Running cleanup jobs with overly broad prefix deletion on shared brokers.
+- Ignoring cleanup errors so orphaned resources pile up across runs.
+- Assuming `@DirtiesContext` automatically deletes broker topics, queues, or records.
 
-`@DirtiesContext` làm Spring test context bị loại khỏi cache và đóng theo lifecycle của Spring. Nó không tự động xóa tài nguyên đã tạo ở broker bên ngoài context, trừ khi chính bean/container được quản lý có lifecycle cleanup tương ứng.
+`@DirtiesContext` evicts the Spring test context from cache and closes it according to Spring's lifecycle. It does not automatically delete resources created in an external broker outside the context unless a managed bean/container specifically performs corresponding lifecycle cleanup.
 
-## 16. Checklist dọn dữ liệu sau test
+## 16. Post-test data cleanup checklist
 
-- [ ] Đã liệt kê tài nguyên broker/database/schema do test tạo và xác định owner.
-- [ ] Topic, queue, exchange, group ID và DLT có namespace riêng khi cần chạy song song.
-- [ ] Đã chờ consumer/listener xử lý xong trước khi cleanup.
-- [ ] Đã xác minh message, offset, DLT hoặc projection trước khi xóa dữ liệu cần assertion.
-- [ ] Consumer/listener container được dừng trước khi xóa group hoặc queue.
-- [ ] Producer, AdminClient, channel và connection do test tạo được đóng đúng lifecycle.
-- [ ] Topic/queue/group chỉ bị xóa nếu test sở hữu chúng.
-- [ ] Schema Registry subject được cleanup qua API chính thức và đúng ownership.
-- [ ] Dữ liệu listener commit trong database được cleanup riêng; không dựa vào rollback transaction test.
-- [ ] Không sửa/xóa trực tiếp bảng nội bộ của Event Publication Registry.
-- [ ] Cleanup chạy khi test thất bại và báo rõ tài nguyên chưa dọn được.
-- [ ] Có cơ chế xử lý tài nguyên mồ côi nếu tiến trình bị dừng đột ngột.
-- [ ] Broker/container dùng chung chỉ được dừng ở cấp suite sau khi mọi test hoàn tất.
+- [ ] Listed broker/database/schema resources created by tests and identified owners.
+- [ ] Topics, queues, exchanges, group IDs, and DLTs are namespaced when parallel execution is needed.
+- [ ] Waited for consumers/listeners to finish processing before cleanup.
+- [ ] Verified messages, offsets, DLT, or projections before deleting assertion data.
+- [ ] Stopped consumer/listener containers before deleting groups or queues.
+- [ ] Closed test-created producers, `AdminClient`, channels, and connections properly per lifecycle.
+- [ ] Only deleted topics/queues/groups owned by the test.
+- [ ] Cleaned up Schema Registry subjects via official APIs respecting ownership.
+- [ ] Cleaned up listener-committed database data separately rather than relying on test transaction rollback.
+- [ ] Did not directly modify or delete internal Event Publication Registry tables.
+- [ ] Cleanup runs even when tests fail and clearly reports uncleaned resources.
+- [ ] Mechanism exists to handle orphaned resources if a process stops abruptly.
+- [ ] Shared brokers/containers are stopped only at suite scope after all tests complete.
 
-Dọn dữ liệu sau test giúp mỗi lần kiểm thử bắt đầu từ trạng thái có thể dự đoán và không làm ảnh hưởng các test khác. Khi tài nguyên được cô lập theo ownership, consumer được chờ hoàn tất trước cleanup và broker/database được dọn theo đúng lifecycle, các bài kiểm thử Spring Modulith tích hợp broker sẽ ổn định hơn và dễ điều tra khi thất bại.
+Post-test cleanup ensures every test run starts from a predictable state without interfering with other tests. When resources are isolated by ownership, consumers are awaited before cleanup, and brokers/databases are cleaned up in proper lifecycle order, Spring Modulith broker integration tests become more stable and easier to investigate when they fail.

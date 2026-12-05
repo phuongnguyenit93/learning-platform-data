@@ -1,29 +1,29 @@
-# Đối chiếu trợ giúp, lịch sử, stacktrace và completion tích hợp
+# Comparing Built-in Help, History, Stacktrace, and Completion
 
-Khi nâng một ứng dụng Spring Shell từ 3.x lên 4.x, các command hỗ trợ người vận hành cũng thay đổi. `help` vẫn là nơi khám phá command và option; `history` phụ thuộc vào JLine; `stacktrace` được thay bằng debug mode; còn built-in command `completion bash` bị loại bỏ trong khi khả năng gợi ý bằng phím Tab vẫn được duy trì trong JLine shell.
+When upgrading a Spring Shell application from 3.x to 4.x, operator-facing built-in commands also change. `help` remains the place to discover commands and options; `history` depends on JLine; `stacktrace` is replaced by debug mode; and the built-in `completion bash` command is removed while Tab completion in the JLine shell is retained.
 
-Điểm dễ nhầm nhất là có hai loại completion: gợi ý ngay trong REPL khi người dùng nhấn Tab và tạo script để shell bên ngoài như Bash tự hoàn thành command. Spring Shell 4 vẫn hỗ trợ loại thứ nhất thông qua `CompletionProvider`, nhưng không còn built-in command `completion` để tạo script Bash như 3.x. Tương tự, việc không thấy `history` trong `help` có thể do ứng dụng không dùng JLine, chứ không nhất thiết do toàn bộ chức năng history đã bị xóa.
+The most common point of confusion is that there are two kinds of completion: interactive suggestions in the REPL when the user presses Tab, and generating scripts for external shells like Bash to autocomplete commands. Spring Shell 4 continues to support the first via `CompletionProvider`, but no longer includes the built-in `completion` command for generating Bash scripts like 3.x did. Similarly, not seeing `history` in `help` may be because the application does not include JLine, rather than the entire history feature having been deleted.
 
-Bài viết đối chiếu Spring Shell 3.4.x và 4.0.x, tập trung vào bốn tính năng tích hợp: trợ giúp, lịch sử command, chẩn đoán stack trace và hoàn thành lệnh/giá trị.
+This article compares Spring Shell 3.4.x and 4.0.x, focusing on four built-in capabilities: help, command history, stack trace diagnostics, and command/value completion.
 
-## Bảng đối chiếu nhanh giữa 3.4.x và 4.0.x
+## Quick Comparison Between 3.4.x and 4.0.x
 
-| Tính năng | Spring Shell 3.4.x | Spring Shell 4.0.x |
+| Feature | Spring Shell 3.4.x | Spring Shell 4.0.x |
 | --- | --- | --- |
-| `help` | Liệt kê command, kể cả command unavailable; `help <command>` hiển thị chi tiết; hỗ trợ template tùy chỉnh | Vẫn có `help`; `help <command>` hiển thị chi tiết; command hỗ trợ `-h`/`--help` |
-| History | Built-in `history` hiển thị/xuất lịch sử; JLine history được lưu vào file theo cấu hình | History command thuộc module JLine; cần `spring-shell-jline`; không có trong core-only `SystemShellRunner` |
-| Stack trace | Lỗi hiển thị thông báo ngắn; `stacktrace` in chi tiết exception gần nhất | Built-in `stacktrace` bị loại bỏ; bật `spring.shell.debug.enabled=true` để in stack trace ngay khi lỗi xảy ra trong interactive shell |
-| Completion trong REPL | Tab completion qua `CompletionResolver`/`ValueProvider` và JLine | Tab completion vẫn có trong JLine; dùng `CompletionProvider` ở cấp command |
-| Tạo completion cho Bash | Built-in `completion bash` tạo script completion | Built-in command `completion` bị loại bỏ; cấu hình completion cho shell bên ngoài theo công cụ triển khai |
-| Phụ thuộc JLine | Thường được kéo qua starter/cấu hình 3.x | `spring-shell-core` không phụ thuộc JLine; thêm `spring-shell-jline` khi cần line editing, history và Tab completion |
+| `help` | Lists commands, including unavailable ones; `help <command>` shows details; supports custom templates | Still has `help`; `help <command>` shows details; commands support `-h`/`--help` |
+| History | Built-in `history` displays/exports history; JLine history saved to file per config | History command lives in JLine module; requires `spring-shell-jline`; absent in core-only `SystemShellRunner` |
+| Stack trace | Errors show a short message; `stacktrace` prints details of the last exception | Built-in `stacktrace` removed; enable `spring.shell.debug.enabled=true` to print stack traces immediately when errors occur in interactive shell |
+| REPL completion | Tab completion via `CompletionResolver`/`ValueProvider` and JLine | Tab completion still available in JLine; uses command-level `CompletionProvider` |
+| Bash completion generation | Built-in `completion bash` generates completion script | Built-in `completion` command removed; manage external shell completion scripts via deployment tooling |
+| JLine dependency | Usually pulled in by 3.x starter/config | `spring-shell-core` does not depend on JLine; add `spring-shell-jline` when line editing, history, and Tab completion are needed |
 
-Đây là khác biệt về API và module, không chỉ là đổi tên command. Khi migration, hãy kiểm tra dependency thực tế, loại shell runner đang dùng và danh sách command từ `help` trong artifact đã build.
+These are API and module differences, not just command renames. During migration, inspect the actual dependencies, active shell runner type, and command list from `help` in the built artifact.
 
-## `help`: khám phá command và cú pháp
+## `help`: Discovering Commands and Syntax
 
 ### Spring Shell 3.4.x
 
-Gõ `help` để liệt kê các command đã đăng ký. Danh sách bao gồm cả command hiện không khả dụng, cùng mô tả ngắn để người dùng biết command tồn tại và điều kiện nào đang chặn nó.
+Type `help` to list registered commands. The list includes currently unavailable commands along with short descriptions so users know the command exists and what condition is blocking it.
 
 ```text
 shell:> help
@@ -42,9 +42,9 @@ Artifact Commands
     artifact publish: Publish an artifact
 ```
 
-Nội dung trên chỉ minh họa cách nhóm command. Danh sách thật phụ thuộc vào bean, module và property enable trong ứng dụng.
+The output above only illustrates command grouping. The actual list depends on the beans, modules, and enable properties in your application.
 
-Để xem cú pháp một command:
+To view a command's syntax:
 
 ```text
 shell:> help artifact publish
@@ -64,9 +64,9 @@ OPTIONS
         [Mandatory]
 ```
 
-`help <command>` cung cấp tên command, synopsis, kiểu tham số, tham số bắt buộc/tùy chọn và mô tả. Đây là cách kiểm tra nhanh contract CLI sau khi thêm hoặc đổi option.
+`help <command>` provides the command name, synopsis, parameter types, required/optional flags, and descriptions. It is a quick way to check the CLI contract after adding or modifying options.
 
-Trong 3.4.x, output help được dựng từ template. Các cấu hình thường dùng nằm dưới `spring.shell.command.help`:
+In 3.4.x, help output is built from templates. Common settings reside under `spring.shell.command.help`:
 
 ```yaml
 spring:
@@ -79,16 +79,16 @@ spring:
         command-template: classpath:template/help-command.stg
 ```
 
-- `enabled` bật/tắt built-in command `help`.
-- `grouping-mode` chọn cách nhóm command; `flat` hiển thị danh sách phẳng thay vì nhóm.
-- `commands-template` tùy chỉnh output của danh sách command.
-- `command-template` tùy chỉnh output chi tiết của một command.
+- `enabled` enables/disables the built-in `help` command.
+- `grouping-mode` selects how commands are grouped; `flat` renders a flat list instead of grouped sections.
+- `commands-template` customizes the command list output.
+- `command-template` customizes the detailed single-command output.
 
-Hai template nhận model khác nhau: danh sách command dùng `GroupsInfoModel`, còn help chi tiết dùng `CommandInfoModel`. Model chứa tên, alias, mô tả, parameters, default value và trạng thái availability. Khi viết template riêng, cần giữ lại thông tin về command unavailable để người vận hành hiểu vì sao lệnh chưa thể chạy.
+The two templates receive different models: the command list uses `GroupsInfoModel`, while detailed help uses `CommandInfoModel`. The models hold names, aliases, descriptions, parameters, default values, and availability status. When writing custom templates, preserve unavailable command info so operators understand why a command cannot run yet.
 
 ### Spring Shell 4.0.x
 
-`help` vẫn liệt kê command và mô tả ngắn. Có thể yêu cầu trợ giúp theo hai cách:
+`help` still lists commands and short descriptions. Help can be requested in two ways:
 
 ```text
 shell:> help artifact publish
@@ -96,9 +96,9 @@ shell:> artifact publish --help
 shell:> artifact publish -h
 ```
 
-`help <command>` hiển thị nội dung chi tiết. Tùy command implementation, `-h`/`--help` được xử lý như yêu cầu trợ giúp và bỏ qua việc thực thi nghiệp vụ. Từ Spring Shell 4.0.4, `CommandHelpRenderer` dùng cùng một nội dung cho `help <command>` và option trợ giúp ngầm định của command, giúp hai đường truy cập có kết quả nhất quán.
+`help <command>` shows detailed content. Depending on the command implementation, `-h`/`--help` is handled as a help request and skips business execution. Starting in Spring Shell 4.0.4, `CommandHelpRenderer` uses the same content for `help <command>` and the implicit command help option, keeping both access paths consistent.
 
-Trong mô hình command mới, nên khai báo mô tả ngắn và phần help dài ngay trên command:
+In the new command model, declare both a short description and longer help text directly on the command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -121,15 +121,15 @@ public class ArtifactCommands {
 }
 ```
 
-`description` là dòng ngắn dùng trong danh sách command; `help` dành cho phần giải thích dài hơn. Mô tả option giúp người dùng hiểu dữ liệu cần truyền khi xem trợ giúp.
+`description` is the short line used in the command list; `help` is for the longer explanation. Option descriptions help users understand what data to pass when viewing help.
 
-Ở 4.x, property enable command help vẫn nằm dưới `spring.shell.command.help.enabled`. Tuy nhiên, không nên mặc định rằng các hook template `commands-template`/`command-template` của 3.x còn giữ nguyên. Help 4.x dùng command model và renderer mới; hãy kiểm tra API của đúng bản 4.x trước khi chuyển một template tùy chỉnh từ 3.x. Nếu chỉ cần hướng dẫn theo command, khai báo `description` và `help` ngay trên command là cách đơn giản và ổn định hơn.
+In 4.x, the property enabling the help command remains `spring.shell.command.help.enabled`. However, do not assume the 3.x `commands-template`/`command-template` hooks remain unchanged. 4.x help uses the new command model and renderer; check the API of the exact 4.x version before migrating a custom 3.x template. If you only need per-command guidance, declaring `description` and `help` directly on the command is simpler and more stable.
 
-## `history`: xem và lưu lịch sử command
+## `history`: Viewing and Persisting Command History
 
 ### Spring Shell 3.4.x
 
-Built-in command `history` hiển thị các command đã chạy. Có thể truyền file để lưu danh sách command ra một file có thể dùng lại với `script`:
+The built-in `history` command displays previously executed commands. You can pass a file to save the command list into a file reusable with `script`:
 
 ```text
 shell:> history
@@ -140,7 +140,7 @@ shell:> history
 shell:> history --file ./session.shell
 ```
 
-History được lưu vào file theo mặc định. Các thuộc tính chính:
+History is persisted to a file by default. Key properties:
 
 ```yaml
 spring:
@@ -154,25 +154,25 @@ spring:
       location: "{userconfig}/inventory-shell"
 ```
 
-| Thuộc tính | Tác dụng |
+| Property | Effect |
 | --- | --- |
-| `spring.shell.history.enabled` | Bật/tắt lưu lịch sử xuống file |
-| `spring.shell.history.name` | Tên file history; mặc định suy ra từ `spring.application.name`, hoặc `spring-shell.log` |
-| `spring.shell.config.location` | Thư mục cấu hình/history; mặc định là working directory và hỗ trợ placeholder `{userconfig}` |
-| `spring.shell.command.history.enabled` | Bật/tắt built-in command `history` |
+| `spring.shell.history.enabled` | Enables/disables saving history to file |
+| `spring.shell.history.name` | History filename; defaults based on `spring.application.name`, or `spring-shell.log` |
+| `spring.shell.config.location` | Config/history directory; defaults to working directory and supports the `{userconfig}` placeholder |
+| `spring.shell.command.history.enabled` | Enables/disables the built-in `history` command |
 
-Hai thuộc tính `history.enabled` và `command.history.enabled` có mục đích khác nhau. Tắt command `history` không nhất thiết tắt cơ chế lưu lịch sử; ngược lại, giữ command nhưng tắt persistence có thể khiến lệnh xem lịch sử chỉ phản ánh dữ liệu còn trong phiên hiện tại.
+The two properties `history.enabled` and `command.history.enabled` serve different purposes. Disabling the `history` command does not necessarily disable history persistence; conversely, keeping the command while disabling persistence may cause the history command to show only data from the current session.
 
 ### Spring Shell 4.0.x
 
-Spring Shell 4 tách JLine khỏi `spring-shell-core`. `history` là command thuộc module `spring-shell-jline`, với implementation `org.springframework.shell.jline.command.History`. `JLineShellAutoConfiguration` đăng ký history command khi classpath có JLine và `spring.shell.command.history.enabled` không bị tắt.
+Spring Shell 4 separates JLine out of `spring-shell-core`. `history` is a command in the `spring-shell-jline` module, implemented by `org.springframework.shell.jline.command.History`. `JLineShellAutoConfiguration` registers the history command when JLine is on the classpath and `spring.shell.command.history.enabled` is not disabled.
 
-Điều này tạo ra hai trường hợp:
+This produces two scenarios:
 
-- **JLine shell:** có line editing, Tab completion và history command; JLine `History` bean có thể ghi lịch sử ra file để dùng lại ở lần chạy sau.
-- **System shell/core-only:** dùng `java.io.Console`; không có JLine history command, không có line editing nâng cao và không có Tab completion.
+- **JLine shell:** provides line editing, Tab completion, and the history command; the JLine `History` bean can persist history to a file across runs.
+- **System shell/core-only:** uses `java.io.Console`; has no JLine history command, no advanced line editing, and no Tab completion.
 
-Nếu cần history trong 4.x, thêm dependency JLine tương ứng, thường thông qua starter JLine hoặc `spring-shell-jline`:
+If history is needed in 4.x, add the corresponding JLine dependency, usually through a JLine starter or `spring-shell-jline`:
 
 ```xml
 <dependency>
@@ -181,7 +181,7 @@ Nếu cần history trong 4.x, thêm dependency JLine tương ứng, thường t
 </dependency>
 ```
 
-Các thuộc tính history vẫn được biểu diễn trong `SpringShellProperties.History`, gồm `enabled` và `name`; command có cấu hình riêng `spring.shell.command.history.enabled`. Ví dụ:
+History properties are still represented in `SpringShellProperties.History`, including `enabled` and `name`; the command has its own configuration `spring.shell.command.history.enabled`. Example:
 
 ```yaml
 spring:
@@ -194,11 +194,11 @@ spring:
         enabled: true
 ```
 
-Nếu không thấy `history` trong `help` sau khi nâng cấp, kiểm tra `spring-shell-jline` có nằm trong runtime classpath hay không trước khi kết luận command đã bị xóa. Cũng kiểm tra property command có bị đặt `false` và user chạy ứng dụng có quyền ghi vào thư mục cấu hình hay không.
+If `history` does not appear in `help` after upgrading, check whether `spring-shell-jline` is on the runtime classpath before concluding the command was removed. Also check whether the command property was set to `false` and whether the user running the application has write permissions to the config directory.
 
-### Lịch sử và dữ liệu nhạy cảm
+### History and Sensitive Data
 
-History có thể chứa toàn bộ dòng command, bao gồm tên người dùng, đường dẫn, mã định danh và option. Không truyền password, access token, private key hoặc secret trực tiếp trên command line nếu shell lưu history. Nên dùng cơ chế nhập bí mật phù hợp hoặc secret provider; nếu môi trường không được phép lưu command, tắt persistence:
+History can record entire command lines, including usernames, paths, identifiers, and options. Never pass passwords, access tokens, private keys, or secrets directly on the command line if the shell saves history. Use an appropriate secret prompt mechanism or secret provider; if an environment forbids saving commands, disable persistence:
 
 ```yaml
 spring:
@@ -207,13 +207,13 @@ spring:
       enabled: false
 ```
 
-Tắt persistence không tự xóa file history cũ. Khi cần xóa lịch sử đã lưu, xử lý file theo chính sách vận hành và quyền truy cập của người dùng hệ điều hành.
+Disabling persistence does not automatically delete old history files. When saved history must be removed, handle the file according to operational policy and OS user permissions.
 
-## `stacktrace`: chẩn đoán lỗi trong 3.x và 4.x
+## `stacktrace`: Error Diagnostics in 3.x and 4.x
 
-### Cách hoạt động trong Spring Shell 3.4.x
+### How It Works in Spring Shell 3.4.x
 
-Khi command ném exception, shell thường hiển thị một thông báo ngắn để tránh tràn terminal. Spring Shell giữ exception gần nhất; người dùng có thể chạy:
+When a command throws an exception, the shell usually displays a short message to avoid flooding the terminal. Spring Shell retains the most recent exception; users can run:
 
 ```text
 shell:> artifact publish --name duplicate
@@ -226,9 +226,9 @@ org.example.ArtifactAlreadyExistsException: Artifact already exists
     ...
 ```
 
-`stacktrace` in chi tiết exception và nested cause của lỗi gần nhất. Nó hữu ích khi người vận hành cần xem lỗi mà không phải khởi động lại shell với log framework ở mức DEBUG.
+`stacktrace` prints exception details and nested causes of the last error. It is useful when an operator needs to inspect an error without restarting the shell with DEBUG framework logging.
 
-Có thể tắt built-in command bằng property:
+You can disable the built-in command with a property:
 
 ```yaml
 spring:
@@ -238,9 +238,9 @@ spring:
         enabled: false
 ```
 
-### Cách thay thế trong Spring Shell 4.0.x
+### The Replacement in Spring Shell 4.0.x
 
-Spring Shell 4 loại bỏ built-in command `stacktrace`. Lý do được migration guide nêu là command cũ phải giữ global mutable state để nhớ exception gần nhất. Thay vào đó, bật debug mode để stack trace được in ngay khi lỗi xảy ra:
+Spring Shell 4 removes the built-in `stacktrace` command. The migration guide states the reason: the old command had to maintain global mutable state to remember the last exception. Instead, enable debug mode so stack traces print immediately when an error occurs:
 
 ```yaml
 spring:
@@ -249,38 +249,38 @@ spring:
       enabled: true
 ```
 
-Hoặc truyền property lúc khởi động:
+Or pass the property at startup:
 
 ```bash
 java -jar app.jar --spring.shell.debug.enabled=true
 ```
 
-Trong 4.x, debug mode giúp nhìn thấy stack trace của từng lỗi tại thời điểm phát sinh, thay vì chạy thêm `stacktrace` sau đó. Điều này phù hợp khi điều tra lỗi trong một phiên tương tác. Trong môi trường production, chỉ bật khi cần và kiểm soát log vì stack trace có thể chứa tên class, đường dẫn, cấu trúc nội bộ hoặc dữ liệu trong exception message.
+In 4.x, debug mode lets you see each error's stack trace at the moment it occurs, rather than running `stacktrace` afterward. This suits troubleshooting in an interactive session. In production environments, enable it only when needed and control log output because stack traces can reveal class names, paths, internal structure, or data inside exception messages.
 
-Không nhầm `spring.shell.debug.enabled` với `--debug` của Spring Boot hoặc `logging.level.org.springframework.shell=DEBUG`:
+Do not confuse `spring.shell.debug.enabled` with Spring Boot's `--debug` or `logging.level.org.springframework.shell=DEBUG`:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 | --- | --- |
-| `spring.shell.debug.enabled=true` | Spring Shell 4 in stack trace lỗi command ngay khi lỗi xảy ra trong interactive shell |
-| `logging.level.org.springframework.shell=DEBUG` | Bật log DEBUG cho logger Spring Shell |
-| `--debug` của Spring Boot | Bật một tập logger lõi và condition evaluation report của Boot; không tự đồng nghĩa với debug mode của Spring Shell |
+| `spring.shell.debug.enabled=true` | Spring Shell 4 prints command error stack traces immediately when an error occurs in the interactive shell |
+| `logging.level.org.springframework.shell=DEBUG` | Enables DEBUG logging for Spring Shell loggers |
+| Spring Boot `--debug` | Enables a core set of loggers and Boot's condition evaluation report; does not automatically enable Spring Shell's debug mode |
 
-Trong 3.4.x, dùng `stacktrace` để xem exception gần nhất; trong 4.x, bật debug mode trước khi tái hiện lỗi. Nếu cần log framework ở cả hai thế hệ, cấu hình logger riêng.
+In 3.4.x, use `stacktrace` to inspect the latest exception; in 4.x, enable debug mode before reproducing the error. If framework logging is needed in both generations, configure loggers separately.
 
-## Completion: phân biệt Tab completion và built-in `completion bash`
+## Completion: Distinguishing Tab Completion from Built-in `completion bash`
 
-Completion có hai mục đích:
+Completion serves two purposes:
 
-1. Gợi ý command, option hoặc giá trị khi người dùng đang nhập trong REPL và nhấn Tab.
-2. Tạo script tích hợp với shell hệ điều hành như Bash để hoàn thành command khi người dùng chạy ứng dụng từ command line.
+1. Suggesting commands, options, or values while the user types in the REPL and presses Tab.
+2. Generating integration scripts for OS shells such as Bash to complete commands when users invoke the application from the command line.
 
-Hai mục đích này có API và vòng đời khác nhau. Việc bỏ built-in command `completion` trong 4.x không có nghĩa Tab completion đã bị loại bỏ.
+These two purposes have different APIs and lifecycles. Removing the built-in `completion` command in 4.x does not mean Tab completion was removed.
 
-### Spring Shell 3.4.x: completion trong REPL
+### Spring Shell 3.4.x: Completion in the REPL
 
-Với interactive shell, Spring Shell sử dụng `CompletionContext` để biết vị trí con trỏ, command và option đang nhập. Resolver trả về danh sách `CompletionProposal` để shell hiển thị các gợi ý.
+For interactive shells, Spring Shell uses `CompletionContext` to know cursor position, command, and option being typed. Resolvers return a list of `CompletionProposal` items for the shell to display as suggestions.
 
-Trong mô hình annotation legacy, có thể cung cấp `ValueProvider` cho một option:
+In the legacy annotation model, you could supply a `ValueProvider` for an option:
 
 ```java
 import java.util.List;
@@ -317,35 +317,35 @@ public class DeployCommands {
 }
 ```
 
-`ValueProvider` cần được Spring đăng ký như bean theo quy tắc của annotation model đang dùng. Với command khai báo bằng `CommandRegistration.Builder`, completion có thể được gắn trực tiếp vào option bằng `.completion(...)`. Cả hai cách đều cung cấp gợi ý cho phiên interactive; chúng không phải script completion cho Bash.
+`ValueProvider` must be registered as a Spring bean according to the active annotation model's rules. For commands declared with `CommandRegistration.Builder`, completion could be attached directly to an option with `.completion(...)`. Both mechanisms supply interactive session suggestions; neither generates Bash completion scripts.
 
-### Spring Shell 3.4.x: built-in command tạo Bash completion
+### Spring Shell 3.4.x: Built-in Command to Generate Bash Completion
 
-Trong 3.4.x, built-in command:
+In 3.4.x, the built-in command:
 
 ```text
 shell:> completion bash
 ```
 
-tạo script có thể được nạp vào Bash để hoàn thành command khi gọi ứng dụng từ OS shell. Tài liệu 3.4.x mô tả Bash là implementation được hỗ trợ cho command này. Đây là tiện ích phục vụ command-line completion bên ngoài REPL, đặc biệt hữu ích khi ứng dụng thường chạy non-interactive.
+generates a script that can be loaded into Bash to complete commands when invoking the application from the OS shell. 3.4.x documentation describes Bash as the supported implementation for this command. It is a utility for command-line completion outside the REPL, especially helpful when the application typically runs non-interactively.
 
-Việc tạo script chỉ là một phần quy trình. Người dùng vẫn cần cài hoặc source script theo cơ chế completion của Bash trên máy của họ. Nếu script được sinh từ một phiên bản CLI, hãy tạo lại sau khi command, alias hoặc option thay đổi.
+Generating the script is only one part of the workflow. Users still need to install or source the script using their machine's Bash completion mechanism. If a script was generated from one CLI version, regenerate it after commands, aliases, or options change.
 
 ### Spring Shell 4.0.x: `CompletionProvider`
 
-Trong 4.x, built-in command `completion` đã bị loại bỏ. Completion trong REPL vẫn được hỗ trợ bởi JLine shell và được cấu hình tập trung ở cấp command bằng `CompletionProvider`.
+In 4.x, the built-in `completion` command has been removed. REPL completion remains supported by the JLine shell and is configured centrally at the command level using `CompletionProvider`.
 
-Các provider có sẵn:
+Available providers:
 
-| Provider | Gợi ý |
+| Provider | Suggestions |
 | --- | --- |
-| `DefaultCompletionProvider` | Command option và giá trị enum theo ngữ cảnh |
-| `EnumCompletionProvider` | Các giá trị của một enum |
-| `FileNameCompletionProvider` | Tên file và thư mục |
-| `CompositeCompletionProvider` | Kết hợp nhiều provider |
-| `CompletionProvider` tự viết | Gợi ý dựa trên command, option và nội dung đã nhập |
+| `DefaultCompletionProvider` | Command options and enum values based on context |
+| `EnumCompletionProvider` | Values of an enum |
+| `FileNameCompletionProvider` | File and directory names |
+| `CompositeCompletionProvider` | Combines multiple providers |
+| Custom `CompletionProvider` | Suggestions based on command, options, and entered content |
 
-Ví dụ gắn provider vào command mới:
+Example attaching a provider to a new command:
 
 ```java
 import java.util.List;
@@ -390,33 +390,33 @@ public class DeployCommands {
 }
 ```
 
-Provider được khai báo thành bean và tham chiếu bằng tên trong `@Command`. Với cách đăng ký programmatic, có thể đặt provider bằng `Command.Builder.completionProvider(...)`.
+The provider is declared as a bean and referenced by name in `@Command`. With programmatic registration, the provider can be set via `Command.Builder.completionProvider(...)`.
 
-Khi cần gợi ý phụ thuộc vào option đã nhập trước đó, provider có thể đọc `CompletionContext` để biết command option hiện tại và các từ trong buffer. Ví dụ, danh sách service có thể thay đổi theo `--environment`. Đây là điểm cải tiến so với cách completion tách riêng theo từng option của 3.x: provider cấp command có thể xem ngữ cảnh nhiều option để tạo gợi ý liên quan.
+When suggestions depend on a previously entered option, the provider can read `CompletionContext` to inspect the current command option and buffer words. For example, the list of services can vary depending on `--environment`. This improves over 3.x's isolated per-option completion: a command-level provider can inspect multi-option context to produce correlated suggestions.
 
-### JLine là điều kiện cho Tab completion
+### JLine Is Required for Tab Completion
 
-Tab completion trong Spring Shell phụ thuộc JLine-based shell. `SystemShellRunner` dùng Java Console và chỉ cung cấp chức năng terminal cơ bản; nó không hỗ trợ Tab completion, history và rich text như JLine. Trong Spring Shell 4, `spring-shell-core` không tự kéo JLine vào. Nếu cần completion tương tác, thêm `spring-shell-jline` hoặc starter có tích hợp JLine và chọn JLine runner.
+Tab completion in Spring Shell depends on a JLine-based shell. `SystemShellRunner` uses Java Console and provides only basic terminal capabilities; it does not support Tab completion, history, and rich text like JLine. In Spring Shell 4, `spring-shell-core` does not pull in JLine automatically. If interactive completion is required, add `spring-shell-jline` or a starter integrating JLine and select the JLine runner.
 
-Với non-interactive command, không có phiên REPL để người dùng nhấn Tab. Muốn completion tại Bash/Zsh, phải dùng tích hợp shell bên ngoài. Spring Shell 4 không cung cấp built-in command `completion bash` như 3.x; cần quản lý script completion theo công cụ và quy trình phân phối của ứng dụng.
+For non-interactive commands, there is no REPL session for users to press Tab. To get completion in Bash/Zsh, external shell integration must be used. Spring Shell 4 does not provide the built-in `completion bash` command like 3.x did; manage completion scripts using your application's tooling and distribution process.
 
-## Những thay đổi API completion khi nâng cấp
+## Completion API Changes When Upgrading
 
 | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- |
-| `CompletionResolver`/`ValueProvider` trong các mô hình command 3.x | `CompletionProvider` ở cấp command |
-| `@ShellOption(valueProvider = ...)` trong legacy annotation model | `@Command(completionProvider = "beanName")` |
-| Completion gắn riêng theo option | Provider tập trung có thể xem ngữ cảnh nhiều option |
-| `@OptionValues` không phải API chung của 3.4 | `@OptionValues` đã bị loại bỏ; dùng `CompletionProvider` |
-| Built-in `completion bash` tạo Bash script | Built-in command bị loại bỏ; tích hợp shell bên ngoài do ứng dụng quản lý |
+| `CompletionResolver`/`ValueProvider` across 3.x command models | Command-level `CompletionProvider` |
+| `@ShellOption(valueProvider = ...)` in legacy annotation model | `@Command(completionProvider = "beanName")` |
+| Per-option completion attachments | Centralized provider able to inspect multi-option context |
+| `@OptionValues` not a general 3.4 API | `@OptionValues` removed; use `CompletionProvider` |
+| Built-in `completion bash` generating Bash scripts | Built-in command removed; external shell integration managed by app |
 
-Khi nâng cấp, chuyển logic gợi ý từ từng option sang provider cấp command. Không chỉ đổi tên class: cần kiểm tra cách provider đọc `CompletionContext`, cách trả `CompletionProposal` và cách đăng ký bean. Nếu ứng dụng không dùng JLine runner, provider sẽ không tạo ra trải nghiệm Tab completion trong terminal.
+When upgrading, migrate suggestion logic from individual options to a command-level provider. Do not just rename classes: check how the provider reads `CompletionContext`, how it returns `CompletionProposal`, and how the bean is registered. If the application does not use the JLine runner, the provider will not deliver Tab completion in the terminal.
 
-## Cấu hình enable/disable và thay thế built-in command
+## Enable/Disable Configuration and Replacing Built-in Commands
 
-Built-in command có property enable riêng. Trong cả hai thế hệ, có thể tắt command help/history theo property tương ứng; tuy nhiên, tên và module chứa command thay đổi giữa 3.x và 4.x.
+Built-in commands have their own enable properties. In both generations, help/history commands can be disabled via corresponding properties; however, command names and containing modules changed between 3.x and 4.x.
 
-Ví dụ tắt một số command trong 3.4.x:
+Example disabling some commands in 3.4.x:
 
 ```yaml
 spring:
@@ -432,7 +432,7 @@ spring:
         enabled: true
 ```
 
-Trong 4.x, command `stacktrace` và `completion` không còn để bật lại. `history` chỉ có khi JLine được đưa vào runtime classpath; có thể tắt command bằng:
+In 4.x, the `stacktrace` and `completion` commands no longer exist to be re-enabled. `history` is only present when JLine is on the runtime classpath; the command can be disabled with:
 
 ```yaml
 spring:
@@ -444,58 +444,58 @@ spring:
         enabled: false
 ```
 
-Nếu muốn thay built-in command bằng implementation riêng, đăng ký command/bean theo cơ chế của major version đang dùng và kiểm tra `help` để tránh trùng tên. Với 4.x, command mới dùng `@Command` hoặc `Command` bean; các annotation legacy `@ShellComponent`/`@ShellMethod` đã bị loại bỏ.
+If you want to replace a built-in command with a custom implementation, register the command/bean using the active major version's mechanism and check `help` to avoid name collisions. In 4.x, new commands use `@Command` or `Command` beans; legacy `@ShellComponent`/`@ShellMethod` annotations have been removed.
 
-## Kiểm thử bốn tính năng sau migration
+## Testing the Four Features After Migration
 
-Không chỉ kiểm tra code biên dịch. Hãy xác minh command có mặt trong runtime và hành vi thực tế tương ứng với runner/dependency.
+Do not only verify compilation. Confirm the commands exist at runtime and behave as expected for your runner and dependencies.
 
-| Kiểm thử | Spring Shell 3.4.x | Spring Shell 4.0.x |
+| Test | Spring Shell 3.4.x | Spring Shell 4.0.x |
 | --- | --- | --- |
-| Danh sách help | `help` liệt kê built-in và command nghiệp vụ | `help` liệt kê command có trong runtime; xác minh history tùy JLine |
-| Help chi tiết | `help artifact publish` | `help artifact publish` và `artifact publish --help` |
-| Availability | Command unavailable vẫn được hiển thị với lý do | Kiểm tra trạng thái theo command model mới |
-| History command | `history` hiển thị và xuất file | Có `spring-shell-jline`; sau đó kiểm tra `history` |
-| History persistence | Kiểm tra file theo `spring.shell.history.*` | Kiểm tra JLine history, quyền ghi và `spring.shell.history.*` |
-| Stack trace | Gây lỗi rồi chạy `stacktrace` | Bật `spring.shell.debug.enabled=true`, gây lỗi và kiểm tra stack trace xuất hiện ngay |
-| Tab completion | Dùng JLine, nhấn Tab ở command/option/value | Dùng JLine, nhấn Tab; kiểm tra `CompletionProvider` |
-| Bash completion | `completion bash` tạo script | Không còn command này; kiểm tra script completion do ứng dụng phân phối |
-| Core-only/System shell | Không áp dụng cho cấu hình JLine cũ | Xác nhận không kỳ vọng history/Tab completion khi không có JLine |
+| Help list | `help` lists built-in and business commands | `help` lists commands in runtime; verify history based on JLine |
+| Detailed help | `help artifact publish` | `help artifact publish` and `artifact publish --help` |
+| Availability | Unavailable commands still display with reason | Verify status under the new command model |
+| History command | `history` displays and exports file | Include `spring-shell-jline`; then verify `history` |
+| History persistence | Check file per `spring.shell.history.*` | Check JLine history, write permissions, and `spring.shell.history.*` |
+| Stack trace | Trigger error then run `stacktrace` | Enable `spring.shell.debug.enabled=true`, trigger error, and check immediate stack trace |
+| Tab completion | With JLine, press Tab on command/option/value | With JLine, press Tab; verify `CompletionProvider` |
+| Bash completion | `completion bash` generates script | Command no longer exists; verify completion script distributed by app |
+| Core-only/System shell | Not applicable to old JLine config | Confirm history/Tab completion are not expected without JLine |
 
-Các bài test nên xác minh cả output và side effect. Ví dụ, sau khi tắt `history` command, `help` không nên liệt kê nó; sau khi tắt persistence, file history không nên được cập nhật. Với completion, kiểm tra danh sách proposal trả về từ provider bằng unit test và kiểm tra Tab trong JLine integration test.
+Tests should verify both output and side effects. For example, after disabling the `history` command, `help` should no longer list it; after disabling persistence, the history file should not be updated. For completion, verify the proposal list returned by the provider in unit tests and test Tab behavior in JLine integration tests.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `help` không hiển thị command nghiệp vụ | Command chưa được đăng ký hoặc bị ẩn | Kiểm tra component scan, registration và thuộc tính hidden |
-| Command unavailable vẫn xuất hiện trong help 3.4 | Help chủ động liệt kê command chưa khả dụng | Đọc lý do availability thay vì coi đó là lỗi đăng ký |
-| `help <command>` khác với `--help` sau nâng cấp | Renderer hoặc metadata command thay đổi | Kiểm tra `description`, `help`, option metadata và API 4.0.4 |
-| Template help cũ không còn tác dụng | Help rendering của 4.x đã thay đổi | Rà soát cấu hình/template; khai báo help trên command hoặc viết command trợ giúp riêng |
-| Không có `history` trong 4.x | Thiếu `spring-shell-jline` hoặc command bị disable | Thêm JLine module và kiểm tra `spring.shell.command.history.enabled` |
-| `history` command có nhưng không ghi file | Persistence bị tắt hoặc thư mục cấu hình không ghi được | Kiểm tra `spring.shell.history.enabled`, `name` và quyền thư mục |
-| Không tìm thấy `stacktrace` trong 4.x | Command đã bị loại bỏ | Bật `spring.shell.debug.enabled=true` khi cần stack trace |
-| Bật `logging.level...DEBUG` nhưng không thấy stack trace command | Nhầm logger DEBUG với debug mode của shell | Dùng `spring.shell.debug.enabled` trong 4.x |
-| `completion bash` không tồn tại trong 4.x | Built-in command đã bị loại bỏ | Quản lý Bash/Zsh completion script bên ngoài |
-| Nhấn Tab không có gợi ý trong 4.x | Đang dùng `SystemShellRunner` hoặc thiếu JLine | Thêm `spring-shell-jline` và chọn JLine shell |
-| Completion provider không được gọi | Bean name trong `@Command` sai hoặc bean chưa đăng ký | Kiểm tra `completionProvider` và Spring context |
-| Provider trả gợi ý sai option | Không xét `CompletionContext` | Dựa vào command option và buffer để chọn proposal |
-| History lưu cả secret | Người dùng truyền bí mật trên command line | Không nhập secret qua argument; tắt history nếu cần |
+| `help` does not show business commands | Commands not registered or marked hidden | Check component scan, registration, and hidden attribute |
+| Unavailable commands still appear in 3.4 help | Help intentionally lists unavailable commands | Read availability reason rather than treating it as a registration bug |
+| `help <command>` differs from `--help` after upgrade | Renderer or command metadata changed | Check `description`, `help`, option metadata, and 4.0.4 API |
+| Old help templates have no effect | 4.x help rendering changed | Review config/templates; declare help on commands or write custom help command |
+| No `history` in 4.x | Missing `spring-shell-jline` or command disabled | Add JLine module and check `spring.shell.command.history.enabled` |
+| `history` command exists but does not write file | Persistence disabled or config directory not writable | Check `spring.shell.history.enabled`, `name`, and directory permissions |
+| `stacktrace` not found in 4.x | Command was removed | Enable `spring.shell.debug.enabled=true` when stack traces are needed |
+| Enabled `logging.level...DEBUG` without seeing command stack trace | Confused DEBUG logger with shell debug mode | Use `spring.shell.debug.enabled` in 4.x |
+| `completion bash` does not exist in 4.x | Built-in command was removed | Manage Bash/Zsh completion scripts externally |
+| Pressing Tab gives no suggestions in 4.x | Using `SystemShellRunner` or missing JLine | Add `spring-shell-jline` and select JLine shell |
+| Completion provider is not called | Wrong bean name in `@Command` or bean not registered | Check `completionProvider` and Spring context |
+| Provider returns suggestions for wrong option | Not inspecting `CompletionContext` | Inspect command options and buffer to choose proposals |
+| History stores secrets | Users passed secrets on the command line | Never pass secrets via arguments; disable history if needed |
 
-## Quy trình migration trợ giúp, history, stacktrace và completion
+## Migration Workflow for Help, History, Stacktrace, and Completion
 
-1. Xác định phiên bản Spring Shell và runtime classpath; kiểm tra có `spring-shell-jline` hay không.
-2. Ghi lại các built-in command hiện được sử dụng bằng `help` trong bản 3.4.x.
-3. Rà soát template help tùy chỉnh và chuyển nội dung hướng dẫn sang metadata command mới.
-4. Xác minh history có được yêu cầu hay không; nếu có, thêm JLine module và kiểm tra path/persistence.
-5. Thay quy trình `stacktrace` bằng debug mode trong 4.x; chỉ bật khi điều tra lỗi.
-6. Phân loại completion đang dùng: Tab trong REPL hay script completion cho Bash.
-7. Chuyển `ValueProvider`/completion resolver sang `CompletionProvider` cấp command.
-8. Thay built-in `completion bash` bằng quy trình tạo/cài script completion bên ngoài nếu cần.
-9. Chạy smoke test `help`, history, lỗi có stack trace và Tab completion trên đúng JLine runner.
-10. Kiểm tra lại `help` và dependency tree trên artifact phát hành.
+1. Identify the Spring Shell version and runtime classpath; check whether `spring-shell-jline` is present.
+2. Record built-in commands currently used by checking `help` in 3.4.x.
+3. Audit custom help templates and move guidance into new command metadata.
+4. Confirm whether history is required; if so, add the JLine module and verify path/persistence.
+5. Replace the `stacktrace` workflow with debug mode in 4.x; enable only during troubleshooting.
+6. Classify completion usage: Tab in REPL vs. completion scripts for Bash.
+7. Migrate `ValueProvider`/completion resolvers to command-level `CompletionProvider`.
+8. Replace built-in `completion bash` with an external completion script generation/installation process if needed.
+9. Smoke-test `help`, history, errors with stack traces, and Tab completion on the real JLine runner.
+10. Re-check `help` and the dependency tree on the release artifact.
 
-## Tài liệu tham khảo
+## References
 
 - [Help – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/help.html)
 - [History – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/history.html)

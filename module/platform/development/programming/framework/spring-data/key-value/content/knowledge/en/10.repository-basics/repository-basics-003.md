@@ -1,32 +1,32 @@
-# Vai trò của các giao diện CRUD và phân trang theo phiên bản
+# Role of CRUD and Paging Interfaces by Version
 
-Spring Data Repository cung cấp các giao diện để ứng dụng thao tác với entity qua một hợp đồng thống nhất. **CrudRepository** định nghĩa các thao tác tạo, đọc, cập nhật và xóa cơ bản. **PagingAndSortingRepository** bổ sung khả năng đọc dữ liệu theo trang và sắp xếp. Từ Spring Data 3.0, hai giao diện này được tách độc lập: nếu repository cần cả CRUD lẫn phân trang, hãy kế thừa cả hai.
+Spring Data Repository provides interfaces for applications to work with entities through a unified contract. **CrudRepository** defines basic create, read, update, and delete operations. **PagingAndSortingRepository** adds the ability to read data by pages and sort results. Starting in Spring Data 3.0, these two interfaces were decoupled: if a repository needs both CRUD and paging, extend both.
 
-Khi dùng Spring Data KeyValue với Map adapter, repository giúp service làm việc qua interface thay vì gọi trực tiếp KeyValueTemplate. Tuy nhiên, các khả năng truy vấn và hiệu năng phân trang thực tế còn phụ thuộc vào adapter đang sử dụng.
+When using Spring Data KeyValue with the Map adapter, repositories let services work through interfaces instead of calling `KeyValueTemplate` directly. However, actual querying capabilities and paging performance still depend on the adapter in use.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Repository, CrudRepository và PagingAndSortingRepository.
-- Sử dụng các thao tác CRUD cơ bản qua repository.
-- Hiểu thay đổi quan hệ kế thừa giữa CRUD và paging từ Spring Data 3.0.
-- Chọn interface phù hợp theo phiên bản Spring Data.
-- Đọc kết quả Page và xây dựng yêu cầu phân trang, sắp xếp.
-- Nhận biết giới hạn của phân trang khi dùng adapter lưu trữ trong bộ nhớ.
+- Distinguish between `Repository`, `CrudRepository`, and `PagingAndSortingRepository`.
+- Use basic CRUD operations through a repository.
+- Understand the inheritance change between CRUD and paging starting from Spring Data 3.0.
+- Choose the appropriate interface according to your Spring Data version.
+- Read `Page` results and build paging and sorting requests.
+- Recognize paging limitations when using an in-memory storage adapter.
 
-## 1. Repository là hợp đồng truy cập dữ liệu
+## 1. Repository as a Data Access Contract
 
-Spring Data cung cấp các interface ở nhiều mức trừu tượng:
+Spring Data provides interfaces at multiple levels of abstraction:
 
-| Interface | Vai trò |
+| Interface | Role |
 |---|---|
-| `Repository<T, ID>` | Interface gốc dùng để nhận diện repository và gắn kiểu entity cùng kiểu ID. |
-| `CrudRepository<T, ID>` | Cung cấp các thao tác CRUD cơ bản. |
-| `PagingAndSortingRepository<T, ID>` | Cung cấp thao tác đọc theo trang và sắp xếp. |
-| `ListCrudRepository<T, ID>` | Biến thể CRUD trả về List thay cho Iterable ở các phương thức tập hợp, có từ Spring Data 3.0. |
+| `Repository<T, ID>` | Root marker interface used to identify a repository and bind the entity type and ID type. |
+| `CrudRepository<T, ID>` | Provides basic CRUD operations. |
+| `PagingAndSortingRepository<T, ID>` | Provides paged read and sorting operations. |
+| `ListCrudRepository<T, ID>` | CRUD variant returning `List` instead of `Iterable` for collection methods, available since Spring Data 3.0. |
 
-`T` là kiểu entity mà repository quản lý; `ID` là kiểu của thuộc tính định danh. Ví dụ Product dùng ID kiểu String:
+`T` is the entity type managed by the repository; `ID` is the type of the identifier property. Example of `Product` using a `String` ID:
 
 ~~~java
 public interface ProductRepository
@@ -34,9 +34,9 @@ public interface ProductRepository
 }
 ~~~
 
-Interface này mô tả hợp đồng thao tác. Spring Data tạo implementation lúc khởi tạo application context thông qua repository infrastructure đã cấu hình.
+This interface describes the operational contract. Spring Data creates the implementation during application context startup through the configured repository infrastructure.
 
-Với Spring Data KeyValue dùng Map adapter, ứng dụng cần đăng ký Map repository scanning và cung cấp KeyValueTemplate tương ứng. Ví dụ cấu hình cơ bản:
+With Spring Data KeyValue using the Map adapter, the application needs to register Map repository scanning and provide the corresponding `KeyValueTemplate`. Example basic configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -56,26 +56,26 @@ public class MapRepositoryConfiguration {
 }
 ~~~
 
-Tên package trong `basePackages` cần trỏ tới package chứa repository của ứng dụng. Entity vẫn cần metadata phù hợp, chẳng hạn `@Id` và `@KeySpace`, để KeyValue infrastructure xác định keyspace và ID.
+The package name in `basePackages` should point to the package containing the application's repositories. Entities still need appropriate metadata, such as `@Id` and `@KeySpace`, so the KeyValue infrastructure can determine the keyspace and ID.
 
-## 2. Các thao tác trong CrudRepository
+## 2. Operations in CrudRepository
 
-`CrudRepository<T, ID>` cung cấp hợp đồng CRUD phổ biến:
+`CrudRepository<T, ID>` provides the standard CRUD contract:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `save(entity)` | Lưu entity; implementation xác định cách chèn hoặc cập nhật theo trạng thái entity. |
-| `saveAll(entities)` | Lưu một tập entity. |
-| `findById(id)` | Tìm một entity theo ID, trả về Optional. |
-| `existsById(id)` | Kiểm tra entity có tồn tại theo ID. |
-| `findAll()` | Đọc toàn bộ entity. |
-| `findAllById(ids)` | Đọc các entity có ID thuộc tập được truyền vào. |
-| `count()` | Đếm entity. |
-| `deleteById(id)` | Xóa theo ID. |
-| `delete(entity)` | Xóa entity được chỉ định. |
-| `deleteAll()` | Xóa tất cả entity thuộc repository. |
+| `save(entity)` | Saves an entity; the implementation decides how to insert or update based on entity state. |
+| `saveAll(entities)` | Saves a collection of entities. |
+| `findById(id)` | Finds a single entity by ID, returning `Optional`. |
+| `existsById(id)` | Checks whether an entity exists for the given ID. |
+| `findAll()` | Reads all entities. |
+| `findAllById(ids)` | Reads entities whose IDs are in the provided collection. |
+| `count()` | Counts entities. |
+| `deleteById(id)` | Deletes by ID. |
+| `delete(entity)` | Deletes the specified entity. |
+| `deleteAll()` | Deletes all entities belonging to the repository. |
 
-Ví dụ repository:
+Example repository:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -85,7 +85,7 @@ public interface ProductRepository
 }
 ~~~
 
-Service sử dụng repository:
+Service using the repository:
 
 ~~~java
 import java.util.Optional;
@@ -119,22 +119,22 @@ public class ProductService {
 }
 ~~~
 
-Service phụ thuộc vào interface repository. Việc tạo implementation, gọi KeyValueTemplate và ủy quyền tới adapter do Spring Data quản lý.
+The service depends on the repository interface. Creating the implementation, invoking `KeyValueTemplate`, and delegating to the adapter are managed by Spring Data.
 
-### save khác insert như thế nào?
+### How Does save Differ from insert?
 
-`CrudRepository.save` là hợp đồng lưu entity. Implementation repository có thể quyết định dùng thao tác chèn hay cập nhật dựa trên cơ chế xác định entity mới (`isNew`). Vì vậy, không nên xem `save` là tên khác của `insert`.
+`CrudRepository.save` is the entity persistence contract. The repository implementation may decide to use an insert or update operation based on its new-entity detection mechanism (`isNew`). Therefore, you should not treat `save` as an alias for `insert`.
 
-Trong KeyValueTemplate, `insert` dành cho việc tạo bản ghi mới và có thể phát sinh lỗi nếu key đã tồn tại. `update` dành cho việc cập nhật bản ghi theo hợp đồng adapter. Khi dùng repository, hãy hiểu cách implementation nhận biết entity mới và lựa chọn thao tác lưu tương ứng.
+In `KeyValueTemplate`, `insert` is meant for creating a new record and may throw an error if the key already exists. `update` is meant for updating a record according to the adapter contract. When using a repository, understand how the implementation detects new entities and chooses the corresponding save operation.
 
-## 3. PagingAndSortingRepository bổ sung điều gì?
+## 3. What Does PagingAndSortingRepository Add?
 
-Khi tập dữ liệu lớn, trả toàn bộ entity bằng `findAll()` có thể tốn bộ nhớ và thời gian. `PagingAndSortingRepository<T, ID>` bổ sung hai dạng truy cập:
+When a dataset is large, returning all entities with `findAll()` can consume excessive memory and time. `PagingAndSortingRepository<T, ID>` adds two access forms:
 
-- `findAll(Sort sort)`: lấy dữ liệu theo thứ tự sắp xếp.
-- `findAll(Pageable pageable)`: lấy một trang dữ liệu.
+- `findAll(Sort sort)`: retrieves data in sorted order.
+- `findAll(Pageable pageable)`: retrieves a single page of data.
 
-Ví dụ khai báo repository có phân trang:
+Example repository declaration with paging:
 
 ~~~java
 import org.springframework.data.repository.PagingAndSortingRepository;
@@ -144,11 +144,11 @@ public interface ProductPagingRepository
 }
 ~~~
 
-Trong ứng dụng thực tế, interface này có thể được kết hợp với CrudRepository để có cả hai nhóm chức năng, tùy phiên bản Spring Data.
+In practice, this interface can be combined with `CrudRepository` to get both sets of capabilities, depending on the Spring Data version.
 
-### Tạo yêu cầu phân trang
+### Creating a Paging Request
 
-`PageRequest` là một implementation của `Pageable`. Số trang bắt đầu từ 0:
+`PageRequest` is an implementation of `Pageable`. Page numbers are zero-based:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -165,16 +165,16 @@ Pageable pageable = PageRequest.of(
 Page<Product> page = repository.findAll(pageable);
 ~~~
 
-Ví dụ trên yêu cầu trang đầu tiên, tối đa 20 sản phẩm, sắp xếp theo thuộc tính `name` tăng dần.
+The example above requests the first page, up to 20 products, sorted by the `name` property in ascending order.
 
-- Trang đầu có index `0`.
-- Trang tiếp theo có index `1`.
-- Kích thước trang là `20`.
-- Sort chỉ định thuộc tính và hướng sắp xếp.
+- The first page has index `0`.
+- The next page has index `1`.
+- The page size is `20`.
+- `Sort` specifies the property and sort direction.
 
-### Đọc kết quả Page
+### Reading Page Results
 
-`Page<T>` chứa nội dung của trang cùng thông tin về toàn bộ kết quả:
+`Page<T>` contains the page content along with metadata about the entire result set:
 
 ~~~java
 List<Product> content = page.getContent();
@@ -187,26 +187,26 @@ int pageSize = page.getSize();
 boolean hasNext = page.hasNext();
 ~~~
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getContent()` | Danh sách entity của trang hiện tại. |
-| `getTotalElements()` | Tổng số entity phù hợp với truy vấn. |
-| `getTotalPages()` | Tổng số trang. |
-| `getNumber()` | Index trang hiện tại, bắt đầu từ 0. |
-| `getSize()` | Kích thước trang được yêu cầu. |
-| `getNumberOfElements()` | Số phần tử thực tế trong trang hiện tại. |
-| `hasNext()` | Còn trang tiếp theo hay không. |
-| `hasPrevious()` | Có trang trước hay không. |
+| `getContent()` | List of entities in the current page. |
+| `getTotalElements()` | Total number of entities matching the query. |
+| `getTotalPages()` | Total number of pages. |
+| `getNumber()` | Current page index, starting from 0. |
+| `getSize()` | Requested page size. |
+| `getNumberOfElements()` | Actual number of elements in the current page. |
+| `hasNext()` | Whether there is a next page. |
+| `hasPrevious()` | Whether there is a previous page. |
 
-Nếu không có dữ liệu, `getContent()` là danh sách rỗng. Không nên giả định trang đầu luôn có đủ số phần tử bằng page size.
+If there is no data, `getContent()` returns an empty list. Do not assume the first page always contains a full page size of elements.
 
-## 4. Thay đổi quan trọng từ Spring Data 3.0
+## 4. Key Change Starting in Spring Data 3.0
 
-Một thay đổi cần chú ý khi nâng cấp là quan hệ kế thừa giữa `PagingAndSortingRepository` và `CrudRepository`.
+An important change to note when upgrading is the inheritance relationship between `PagingAndSortingRepository` and `CrudRepository`.
 
-### Trước Spring Data 3.0 (ví dụ Spring Data 2.x)
+### Before Spring Data 3.0 (e.g., Spring Data 2.x)
 
-`PagingAndSortingRepository` kế thừa `CrudRepository`. Vì vậy, chỉ cần kế thừa PagingAndSortingRepository là repository có cả CRUD và paging/sorting.
+`PagingAndSortingRepository` extended `CrudRepository`. Therefore, extending `PagingAndSortingRepository` alone gave a repository both CRUD and paging/sorting.
 
 ~~~java
 // Spring Data 2.x
@@ -215,11 +215,11 @@ public interface ProductRepository
 }
 ~~~
 
-### Từ Spring Data 3.0 trở đi
+### From Spring Data 3.0 Onward
 
-`PagingAndSortingRepository` không còn kế thừa `CrudRepository`. Hai interface độc lập để ứng dụng có thể chọn đúng năng lực cần dùng.
+`PagingAndSortingRepository` no longer extends `CrudRepository`. The two interfaces are independent so applications can opt into only the capabilities they need.
 
-Nếu cần cả CRUD và paging/sorting, khai báo cả hai:
+If both CRUD and paging/sorting are required, declare both:
 
 ~~~java
 // Spring Data 3.x+
@@ -232,11 +232,11 @@ public interface ProductRepository
 }
 ~~~
 
-Nếu chỉ cần paging và sorting, có thể chỉ kế thừa `PagingAndSortingRepository`. Nếu chỉ cần CRUD, chỉ kế thừa `CrudRepository`.
+If you only need paging and sorting, you can extend just `PagingAndSortingRepository`. If you only need CRUD, extend just `CrudRepository`.
 
-### ListCrudRepository trong Spring Data 3.0+
+### ListCrudRepository in Spring Data 3.0+
 
-Spring Data 3.0 bổ sung `ListCrudRepository` cho ứng dụng muốn các phương thức trả về tập hợp dưới dạng `List` thay vì `Iterable`.
+Spring Data 3.0 added `ListCrudRepository` for applications that want collection-returning methods to return `List` instead of `Iterable`.
 
 ~~~java
 import org.springframework.data.repository.ListCrudRepository;
@@ -248,22 +248,22 @@ public interface ProductRepository
 }
 ~~~
 
-`ListCrudRepository` cung cấp CRUD với kiểu trả về List cho các thao tác tập hợp. `PagingAndSortingRepository` vẫn cung cấp phương thức nhận `Pageable` và `Sort`. Việc kết hợp này tránh phải chuyển đổi Iterable sang List thủ công ở các phương thức CRUD tương ứng.
+`ListCrudRepository` provides CRUD with a `List` return type for collection operations. `PagingAndSortingRepository` still provides methods accepting `Pageable` and `Sort`. Combining them avoids manually converting `Iterable` to `List` for those CRUD methods.
 
-### Bảng chọn interface theo phiên bản
+### Interface Selection Table by Version
 
-| Nhu cầu | Spring Data 2.x | Spring Data 3.x trở lên |
+| Need | Spring Data 2.x | Spring Data 3.x and Later |
 |---|---|---|
-| Chỉ CRUD | `CrudRepository` | `CrudRepository` hoặc `ListCrudRepository` |
-| Chỉ paging/sorting | `PagingAndSortingRepository` | `PagingAndSortingRepository` |
-| CRUD + paging/sorting | `PagingAndSortingRepository` | Kế thừa cả `CrudRepository` và `PagingAndSortingRepository` |
-| CRUD trả List + paging/sorting | Tự chuyển đổi từ Iterable nếu cần | `ListCrudRepository` + `PagingAndSortingRepository` |
+| CRUD only | `CrudRepository` | `CrudRepository` or `ListCrudRepository` |
+| Paging/sorting only | `PagingAndSortingRepository` | `PagingAndSortingRepository` |
+| CRUD + paging/sorting | `PagingAndSortingRepository` | Extend both `CrudRepository` and `PagingAndSortingRepository` |
+| CRUD returning List + paging/sorting | Convert from `Iterable` manually if needed | `ListCrudRepository` + `PagingAndSortingRepository` |
 
-Hãy xem phiên bản Spring Data Commons thực tế trong dependency tree hoặc dependency management của dự án. Không nên suy ra chính xác API chỉ từ phiên bản Java hoặc tên Spring Framework.
+Check the actual Spring Data Commons version in your project's dependency tree or dependency management. Do not infer exact APIs solely from the Java version or Spring Framework name.
 
-## 5. Sắp xếp dữ liệu với Sort
+## 5. Sorting Data with Sort
 
-`Sort` biểu diễn thứ tự kết quả. Có thể sắp xếp tăng dần hoặc giảm dần:
+`Sort` represents result ordering. You can sort ascending or descending:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -280,31 +280,31 @@ Sort byPriceThenName = Sort.by(
 );
 ~~~
 
-Có thể truyền Sort vào repository:
+You can pass `Sort` into the repository:
 
 ~~~java
 Iterable<Product> productsByName =
     repository.findAll(Sort.by(Sort.Direction.ASC, "name"));
 ~~~
 
-Tên thuộc tính trong Sort cần khớp với thuộc tính entity mà mapping/repository có thể truy cập. Ví dụ, `name` là thuộc tính của Product; `product_name` chỉ hợp lệ nếu đó thực sự là tên thuộc tính được ánh xạ mà repository hỗ trợ.
+Property names in `Sort` must match entity properties accessible by the mapping/repository. For example, `name` is a property on `Product`; `product_name` is only valid if it is actually a mapped property supported by the repository.
 
-Nếu sắp xếp theo nhiều thuộc tính, thứ tự khai báo Sort quyết định thứ tự ưu tiên: trước tiên theo thuộc tính thứ nhất, khi bằng nhau mới xét thuộc tính tiếp theo.
+When sorting by multiple properties, the declaration order in `Sort` determines precedence: first by the primary property, and on ties by the subsequent property.
 
-## 6. Phân trang và sắp xếp với Map adapter
+## 6. Paging and Sorting with the Map Adapter
 
-MapKeyValueAdapter lưu dữ liệu trong bộ nhớ. Repository abstraction có thể cung cấp API phân trang và sắp xếp, nhưng không nên mặc định rằng mọi adapter đều thực hiện truy vấn theo cùng cách hoặc có cùng hiệu năng.
+`MapKeyValueAdapter` stores data in memory. The repository abstraction can expose paging and sorting APIs, but you should not assume every adapter executes queries the same way or has the same performance.
 
-Với một kho trong bộ nhớ, implementation có thể phải duyệt tập dữ liệu, sắp xếp rồi lấy phần tử của trang. Vì vậy:
+With an in-memory store, the implementation may have to scan the dataset, sort it, and then slice out the page elements. Therefore:
 
-- Page size nhỏ không có nghĩa adapter chỉ phải đọc đúng số phần tử đó.
-- Sort có thể cần so sánh nhiều value trước khi tạo trang.
-- Việc tạo Page có thể cần biết tổng số phần tử phù hợp.
-- Chi phí phụ thuộc kích thước dữ liệu, cách adapter thực thi truy vấn và comparator/mapping.
+- A small page size does not mean the adapter only reads that many elements.
+- `Sort` may need to compare many values before producing the page.
+- Creating a `Page` may require knowing the total count of matching elements.
+- Cost depends on dataset size, how the adapter executes queries, and comparators/mapping.
 
-Trong kho dữ liệu chuyên dụng, adapter có thể đẩy việc sort và paging xuống hệ thống lưu trữ. Với Map adapter, hãy xem đây là cách thực hành API và kiểm tra hành vi thực tế, không phải bảo đảm hiệu năng như database có index.
+In dedicated data stores, an adapter may push sorting and paging down to the storage engine. With the Map adapter, treat this as a way to practice the API and verify actual behavior, not as a guarantee of indexed-database performance.
 
-### Ví dụ service trả Page
+### Example Service Returning Page
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -326,37 +326,36 @@ public class ProductQueryService {
 }
 ~~~
 
-Controller hoặc lớp gọi service có thể tạo Pageable từ tham số page, size và sort. Nên giới hạn page size ở ranh giới API để tránh yêu cầu một trang quá lớn.
+A controller or calling layer can construct a `Pageable` from `page`, `size`, and `sort` parameters. You should cap page size at the API boundary to prevent requests for overly large pages.
 
-## 7. Lỗi thường gặp khi dùng repository
+## 7. Common Mistakes When Using Repositories
 
-**Giả định PagingAndSortingRepository luôn có CRUD.** Điều này đúng với quan hệ kế thừa cũ nhưng không còn đúng từ Spring Data 3.0. Khi nâng cấp, hãy khai báo thêm CrudRepository hoặc ListCrudRepository nếu cần.
+**Assuming PagingAndSortingRepository always includes CRUD.** That was true under the old inheritance hierarchy, but is no longer true starting in Spring Data 3.0. When upgrading, add `CrudRepository` or `ListCrudRepository` if needed.
 
-**Nhầm Iterable và List.** CrudRepository trả Iterable cho một số thao tác tập hợp. Nếu code cần List, dùng ListCrudRepository trong phiên bản hỗ trợ hoặc chuyển đổi tường minh.
+**Confusing Iterable and List.** `CrudRepository` returns `Iterable` for several collection operations. If code needs `List`, use `ListCrudRepository` in supported versions or convert explicitly.
 
-**Dùng page index bắt đầu từ 1.** PageRequest sử dụng index bắt đầu từ 0. Nếu API nhận số trang bắt đầu từ 1, hãy chuyển đổi tại boundary và kiểm tra giá trị âm hoặc bằng 0.
+**Using a 1-based page index.** `PageRequest` uses a 0-based index. If an API accepts 1-based page numbers, convert at the boundary and validate against zero or negative values.
 
-**Không giới hạn page size.** Client có thể yêu cầu page size rất lớn, làm tăng bộ nhớ và thời gian xử lý. Hãy xác thực và đặt giới hạn tối đa.
+**Not limiting page size.** Clients can request very large page sizes, increasing memory and processing time. Validate and enforce a maximum limit.
 
-**Sort theo tên thuộc tính không tồn tại.** Kiểm tra tên property trong entity và các quy tắc mapping của adapter.
+**Sorting by a non-existent property name.** Check entity property names and the adapter's mapping rules.
 
-**Giả định paging luôn hiệu quả.** Adapter Map có thể phải duyệt hoặc sắp xếp dữ liệu trong bộ nhớ. Cần đo đạc với kích thước dữ liệu dự kiến.
+**Assuming paging is always efficient.** The Map adapter may have to scan or sort data in memory. Benchmark with the expected dataset size.
 
-**Dùng CRUD save mà không hiểu entity newness.** Repository implementation quyết định insert hay update dựa trên cơ chế xác định entity mới. Hãy bảo đảm ID và quy tắc `isNew` phù hợp với lifecycle của entity.
+**Using CRUD save without understanding entity newness.** The repository implementation decides between insert and update based on new-entity detection. Ensure the ID and `isNew` rules align with your entity lifecycle.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. `CrudRepository<T, ID>` cung cấp những nhóm thao tác nào?
-2. `PagingAndSortingRepository` bổ sung hai khả năng nào?
-3. Tại sao từ Spring Data 3.0 cần kế thừa cả CrudRepository và PagingAndSortingRepository nếu muốn dùng cả CRUD lẫn paging?
-4. PageRequest bắt đầu đếm trang từ 0 hay 1?
-5. `Page.getTotalElements()` khác `Page.getNumberOfElements()` như thế nào?
-6. ListCrudRepository giúp gì so với CrudRepository?
-7. Vì sao không nên giả định MapKeyValueAdapter phân trang với chi phí tương đương database có index?
+1. Which groups of operations does `CrudRepository<T, ID>` provide?
+2. Which two capabilities does `PagingAndSortingRepository` add?
+3. Why must you extend both `CrudRepository` and `PagingAndSortingRepository` starting in Spring Data 3.0 if you want both CRUD and paging?
+4. Does `PageRequest` start counting pages at 0 or 1?
+5. How does `Page.getTotalElements()` differ from `Page.getNumberOfElements()`?
+6. How does `ListCrudRepository` help compared to `CrudRepository`?
+7. Why should you not assume `MapKeyValueAdapter` paginates at a cost comparable to an indexed database?
 
-**Gợi ý trả lời:** CRUD gồm tạo/đọc/cập nhật/xóa; paging và sorting là năng lực bổ sung; từ 3.0 hai interface độc lập; page index bắt đầu từ 0; totalElements là tổng kết quả còn numberOfElements là số phần tử trang hiện tại; ListCrudRepository trả List cho các thao tác tập hợp; adapter Map có thể phải duyệt và sắp xếp dữ liệu trong bộ nhớ.
+**Answer Hints:** CRUD includes create/read/update/delete; paging and sorting are the added capabilities; from 3.0 onward the two interfaces are independent; page indexes start at 0; `totalElements` is the total matching result count whereas `numberOfElements` is the element count on the current page; `ListCrudRepository` returns `List` for collection operations; the Map adapter may have to scan and sort data in memory.
 
-## Kết luận
+## Conclusion
 
-`CrudRepository` cung cấp hợp đồng CRUD cơ bản, còn `PagingAndSortingRepository` bổ sung phân trang và sắp xếp. Trước Spring Data 3.0, paging repository kế thừa CRUD; từ 3.0, hai interface độc lập nên cần kết hợp cả hai khi ứng dụng cần toàn bộ chức năng. `ListCrudRepository` là lựa chọn trả List cho các thao tác tập hợp trong phiên bản mới. Với Spring Data KeyValue, hãy cấu hình repository infrastructure đúng adapter và đánh giá khả năng paging/sorting theo implementation lưu trữ đang dùng.
-
+`CrudRepository` provides the foundational CRUD contract, while `PagingAndSortingRepository` adds paging and sorting. Before Spring Data 3.0, the paging repository extended CRUD; from 3.0 onward, the two interfaces are independent, so both must be combined when an application needs the full feature set. `ListCrudRepository` is an option that returns `List` for collection operations in newer versions. With Spring Data KeyValue, configure the repository infrastructure with the proper adapter and evaluate paging/sorting capabilities based on the storage implementation in use.

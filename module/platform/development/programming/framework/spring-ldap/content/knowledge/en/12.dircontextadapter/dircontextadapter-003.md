@@ -1,12 +1,12 @@
-# `getStringAttributes` và đọc giá trị đa trị với `DirContextAdapter`
+# `getStringAttributes` and Reading Multi-Valued Attributes with `DirContextAdapter`
 
-Khi ứng dụng Java làm việc với LDAP qua **Spring LDAP**, một thuộc tính của entry không nhất thiết chỉ chứa một giá trị. Ví dụ, một nhóm có thể chứa nhiều thành viên trong thuộc tính `member`; một người dùng có thể có nhiều số điện thoại nếu schema cho phép. `DirContextAdapter` giúp đọc những thuộc tính đó bằng phương thức `getStringAttributes(String name)`, không cần tự duyệt `NamingEnumeration` của JNDI.
+When a Java application works with LDAP via **Spring LDAP**, an entry's attribute does not necessarily hold just one value. For instance, a group can contain multiple members in the `member` attribute; a user can have multiple phone numbers if the schema permits. `DirContextAdapter` lets you read such attributes using `getStringAttributes(String name)` without manually iterating over a JNDI `NamingEnumeration`.
 
-Sau bài này, bạn có thể phân biệt thuộc tính đơn trị và đa trị, đọc đủ các giá trị văn bản từ một entry bằng `LdapTemplate`, xử lý trường hợp thuộc tính vắng mặt, đồng thời tránh những giả định sai về thứ tự và kiểu dữ liệu.
+After this lesson, you will be able to distinguish single-valued from multi-valued attributes, read all text values from an entry using `LdapTemplate`, handle missing attributes, and avoid false assumptions about ordering and data types.
 
-## 1. Vì sao cần đọc thuộc tính đa trị?
+## 1. Why Do We Need to Read Multi-Valued Attributes?
 
-Xét một entry LDAP mô tả nhóm `app-readers`:
+Consider an LDAP entry describing the `app-readers` group:
 
 ```ldif
 dn: cn=app-readers,ou=groups,dc=example,dc=org
@@ -17,43 +17,43 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: uid=minh,ou=people,dc=example,dc=org
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `cn` mang một giá trị: `app-readers`.
-- `member` mang **hai giá trị** dưới cùng tên thuộc tính, mỗi giá trị là DN của một thành viên.
-- `objectClass` cũng mang nhiều giá trị (`top`, `groupOfNames`).
+- `cn` holds a single value: `app-readers`.
+- `member` holds **two values** under the same attribute name, each being a member's DN.
+- `objectClass` also holds multiple values (`top`, `groupOfNames`).
 
-Đây là cách LDAP biểu diễn một thuộc tính đa trị; không phải hai thuộc tính `member` khác nhau. Việc thuộc tính có được phép mang nhiều giá trị hay không do **schema LDAP** quyết định. Một số môi trường cũng cung cấp `memberOf` trên entry người dùng để thể hiện nhóm mà người dùng tham gia, nhưng sự hiện diện và cách cập nhật thuộc tính này phụ thuộc máy chủ.
+This is how LDAP represents a multi-valued attribute—not two separate `member` attributes. Whether an attribute is allowed to hold multiple values is determined by the **LDAP schema**. Some environments also provide `memberOf` on user entries to indicate the groups a user belongs to, though its presence and update behavior depend on the server.
 
-Nếu dùng `getStringAttribute("member")`, ứng dụng chỉ nhận **một giá trị đầu tiên do adapter trả về** và có thể bỏ sót thành viên. Để đọc cả tập giá trị, sử dụng `getStringAttributes("member")`.
+If you use `getStringAttribute("member")`, the application only receives **the first value returned by the adapter** and may miss members. To read the entire value set, use `getStringAttributes("member")`.
 
-## 2. Các phương thức đọc thuộc tính trong `DirContextAdapter`
+## 2. Attribute-Reading Methods in `DirContextAdapter`
 
-`DirContextAdapter` triển khai `DirContextOperations`; bạn thường nhận một instance qua `LdapTemplate.lookupContext(...)` hoặc từ `ContextMapper` khi tìm kiếm LDAP. Với các thuộc tính văn bản, hai phương thức cần phân biệt là:
+`DirContextAdapter` implements `DirContextOperations`; you typically receive an instance via `LdapTemplate.lookupContext(...)` or from a `ContextMapper` during an LDAP search. For text attributes, two methods to distinguish are:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return type | Meaning |
 | --- | --- | --- |
-| `getStringAttribute("cn")` | `String` | Lấy một giá trị; nếu có nhiều giá trị thì chỉ lấy giá trị đầu, nếu thiếu hoặc không có giá trị thì nhận `null`. |
-| `getStringAttributes("member")` | `String[]` | Lấy **tất cả giá trị được trả về** của thuộc tính dưới dạng chuỗi. |
-| `attributeExists("member")` | `boolean` | Kiểm tra thuộc tính có hiện diện trong dữ liệu của adapter hay không, kể cả khi chưa có giá trị. |
-| `getObjectAttributes("jpegPhoto")` | `Object[]` | Lấy các giá trị ở dạng đối tượng, phù hợp hơn khi dữ liệu không phải chuỗi. |
-| `getAttributeSortedStringSet("member")` | `SortedSet<String>` | Lấy các chuỗi dưới dạng tập hợp đã sắp xếp, khi cần biểu diễn theo thứ tự nhất quán. |
+| `getStringAttribute("cn")` | `String` | Gets one value; if multiple values exist, returns only the first; if missing or empty, returns `null`. |
+| `getStringAttributes("member")` | `String[]` | Gets **all returned values** of the attribute as strings. |
+| `attributeExists("member")` | `boolean` | Checks whether the attribute is present in the adapter's data, even if it has no values yet. |
+| `getObjectAttributes("jpegPhoto")` | `Object[]` | Gets values as objects, more appropriate when data is not string-based. |
+| `getAttributeSortedStringSet("member")` | `SortedSet<String>` | Gets strings as a sorted set when a consistent order representation is needed. |
 
-Hợp đồng trả về của `getStringAttributes` là điểm dễ nhầm:
+The return contract of `getStringAttributes` is easy to misunderstand:
 
-| Tình trạng của thuộc tính trong adapter | `getStringAttributes("member")` |
+| State of attribute in adapter | `getStringAttributes("member")` |
 | --- | --- |
-| Có hai giá trị `uid=lan,...` và `uid=minh,...` | Mảng `String[]` gồm hai phần tử. |
-| Có thuộc tính, nhưng không chứa giá trị | Mảng rỗng `new String[0]` (có thể xảy ra ở mức API; server/schema có thể không cho phép trạng thái này). |
-| Không có thuộc tính `member` trong dữ liệu nhận được | `null`. |
+| Has two values `uid=lan,...` and `uid=minh,...` | `String[]` array with two elements. |
+| Attribute present, but contains no values | Empty array `new String[0]` (possible at the API level; server/schema might disallow this state). |
+| No `member` attribute in received data | `null`. |
 
-Như vậy, **`null` không đồng nghĩa với mảng rỗng**. Cũng cần nhớ rằng thuộc tính không xuất hiện trong adapter có thể do truy vấn không yêu cầu trả về thuộc tính đó, do quyền đọc hoặc do máy chủ không cung cấp; không thể chỉ dựa vào `null` để kết luận thuộc tính thực sự không tồn tại trên server.
+Thus, **`null` is not synonymous with an empty array**. Also remember that an attribute missing from the adapter may be because the query did not request it, due to read permissions, or because the server did not supply it; you cannot rely solely on `null` to conclude the attribute truly does not exist on the server.
 
-> **Lưu ý về thứ tự:** Thuộc tính LDAP đa trị thông thường không có thứ tự mang ý nghĩa nghiệp vụ. Không dựa vào `values[0]` để xác định “thành viên chính” và không so sánh hai danh sách chỉ bằng thứ tự phần tử.
+> **Note on ordering:** Typical multi-valued LDAP attributes have no business-meaningful order. Do not rely on `values[0]` to identify a "primary member" and do not compare two lists purely by element order.
 
-## 3. Đọc tất cả `member` bằng `LdapTemplate`
+## 3. Reading All `member` Values with `LdapTemplate`
 
-Giả sử `ContextSource` đã cấu hình base DN `dc=example,dc=org`, `LdapTemplate` đã kết nối đến máy chủ và entry nhóm trong ví dụ đang tồn tại. Mã sau đọc DN các thành viên:
+Assume `ContextSource` is configured with base DN `dc=example,dc=org`, `LdapTemplate` is connected to the server, and the group entry in the example exists. The code below reads the member DNs:
 
 ```java
 import java.util.ArrayList;
@@ -74,7 +74,7 @@ public class GroupReader {
     }
 
     public List<String> findMemberDns(String groupCn) {
-        // DN tương đối với base DN đã cấu hình.
+        // DN relative to the configured base DN.
         Name groupDn = LdapNameBuilder.newInstance()
                 .add("ou", "groups")
                 .add("cn", groupCn)
@@ -87,27 +87,27 @@ public class GroupReader {
             return Collections.emptyList();
         }
 
-        // Sao chép khỏi mảng trả về trước khi đưa cho tầng ứng dụng.
+        // Copy out of the returned array before passing to the application layer.
         return Collections.unmodifiableList(
                 new ArrayList<>(Arrays.asList(members)));
     }
 }
 ```
 
-Gọi `findMemberDns("app-readers")` với dữ liệu LDIF ở trên sẽ nhận danh sách chứa hai DN `uid=lan,ou=people,dc=example,dc=org` và `uid=minh,ou=people,dc=example,dc=org`. **Không dựa vào thứ tự** hai phần tử đó.
+Calling `findMemberDns("app-readers")` with the LDIF data above returns a list containing the two DNs `uid=lan,ou=people,dc=example,dc=org` and `uid=minh,ou=people,dc=example,dc=org`. **Do not rely on the order** of those two elements.
 
-Điểm chính trong ví dụ:
+Key points in the example:
 
-1. `LdapNameBuilder` xây DN từ các thành phần `ou` và `cn`, xử lý ký tự đặc biệt trong giá trị `groupCn` an toàn hơn việc nối chuỗi DN bằng tay.
-2. `lookupContext` lấy một entry theo DN và trả về `DirContextOperations`, giao diện có `getStringAttributes`.
-3. `getStringAttributes("member")` đọc các giá trị văn bản hiện có trong adapter.
-4. Kiểm tra `null` trước khi xử lý mảng; danh sách rỗng ở tầng ứng dụng có thể dùng để biểu diễn “không có giá trị khả dụng”.
+1. `LdapNameBuilder` constructs the DN from `ou` and `cn` components, handling special characters in `groupCn` more safely than manual DN string concatenation.
+2. `lookupContext` retrieves an entry by DN and returns `DirContextOperations`, the interface exposing `getStringAttributes`.
+3. `getStringAttributes("member")` reads the text values present in the adapter.
+4. Check for `null` before processing the array; an empty list at the application layer can represent "no available values."
 
-Trong một nghiệp vụ cần phân biệt “thuộc tính chưa được trả về” với “thuộc tính đã trả về nhưng rỗng”, **không nên gộp ngay cả hai thành danh sách rỗng**. Khi đó hãy lưu thêm trạng thái hiện diện của thuộc tính hoặc áp dụng chính sách xử lý lỗi rõ ràng.
+In business logic that must distinguish "attribute was not returned" from "attribute was returned but empty," **do not collapse both into an empty list immediately**. Instead, preserve the attribute's presence state or apply an explicit error-handling policy.
 
-### Chỉ yêu cầu các thuộc tính cần đọc
+### Requesting Only the Attributes You Need
 
-Khi entry chứa nhiều dữ liệu, có thể yêu cầu LDAP trả về riêng `cn` và `member`. Trong một phương thức của lớp `GroupReader` đã có trường `ldapTemplate` ở ví dụ trên, bạn có thể dùng overload `lookup(Name, String[], ContextMapper<T>)`:
+When an entry holds a lot of data, you can ask LDAP to return only `cn` and `member`. In a method of the `GroupReader` class that already has the `ldapTemplate` field from the example above, you can use the `lookup(Name, String[], ContextMapper<T>)` overload:
 
 ```java
 import java.util.Arrays;
@@ -131,11 +131,11 @@ List<String> members = ldapTemplate.lookup(
         groupDn, new String[] {"cn", "member"}, mapper);
 ```
 
-`ContextMapper` nhận context của entry, còn `getStringAttributes` chuyển thuộc tính đa trị sang `String[]`. Nếu truy vấn yêu cầu duy nhất `cn`, lệnh `getStringAttributes("member")` ở mapper thường nhận `null` dù `member` có thể đang tồn tại trên máy chủ. Ví dụ dùng `List.of` và `List.copyOf` (Java 10+).
+`ContextMapper` receives the entry's context, and `getStringAttributes` converts the multi-valued attribute into `String[]`. If the query requests only `cn`, calling `getStringAttributes("member")` inside the mapper will typically receive `null` even though `member` exists on the server. The example uses `List.of` and `List.copyOf` (Java 10+).
 
-## 4. Khi nào dùng `getObjectAttributes`?
+## 4. When to Use `getObjectAttributes`?
 
-`getStringAttributes` phù hợp khi giá trị của thuộc tính là **văn bản**, chẳng hạn `cn`, `objectClass`, `member`, `telephoneNumber`. Đối với thuộc tính nhị phân như `jpegPhoto`, hãy giữ nguyên kiểu gốc (giả sử `entry` là `DirContextOperations` đã lấy được từ LDAP):
+`getStringAttributes` is suitable when the attribute values are **text**, such as `cn`, `objectClass`, `member`, or `telephoneNumber`. For binary attributes like `jpegPhoto`, preserve the original type (assuming `entry` is a `DirContextOperations` obtained from LDAP):
 
 ```java
 Object[] photos = entry.getObjectAttributes("jpegPhoto");
@@ -143,17 +143,17 @@ if (photos != null) {
     for (Object value : photos) {
         if (value instanceof byte[]) {
             byte[] imageBytes = (byte[]) value;
-            // Xử lý dữ liệu nhị phân bằng API thích hợp.
+            // Process binary data using the appropriate API.
         }
     }
 }
 ```
 
-Không tự ép `byte[]` thành `String` để đọc ảnh hoặc chứng chỉ: kết quả có thể bị hỏng hoặc phụ thuộc bảng mã. Nếu cần đọc toàn bộ `Attributes` theo JNDI, phương thức `entry.getAttributes()` vẫn có sẵn, nhưng với dữ liệu chuỗi đa trị thì `getStringAttributes` thường ngắn gọn hơn.
+Do not cast `byte[]` to `String` to read images or certificates: the result may be corrupted or charset-dependent. If you need to read the full JNDI `Attributes`, `entry.getAttributes()` is still available, though for multi-valued string data `getStringAttributes` is usually more concise.
 
-## 5. Thực hành tại chỗ không cần LDAP server
+## 5. Local Practice Without an LDAP Server
 
-Ta có thể tạo `DirContextAdapter` từ `Attributes` của JNDI để quan sát kết quả đọc. Đoạn mã sau là ví dụ Java độc lập có phương thức `main`, không phát sinh truy vấn mạng:
+You can construct a `DirContextAdapter` from JNDI `Attributes` to observe the read results. The code below is a standalone Java example with a `main` method and makes no network queries:
 
 ```java
 import java.util.Arrays;
@@ -182,37 +182,37 @@ public class AdapterValuesDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
-- Dòng đầu là `app-readers`.
-- Dòng thứ hai chứa **đủ hai DN** thành viên (thứ tự có thể khác nhau).
-- Dòng cuối là `true` vì `description` không được đưa vào adapter.
+- The first line is `app-readers`.
+- The second line contains **both member DNs** (order may vary).
+- The last line is `true` because `description` was not added to the adapter.
 
-Thử thay `getStringAttributes("member")` bằng `getStringAttribute("member")` và nhận xét vì sao cách đọc đơn trị không phù hợp để ánh xạ danh sách thành viên. Sau đó xóa `attrs.put(member)` và quan sát giá trị `null`.
+Try replacing `getStringAttributes("member")` with `getStringAttribute("member")` and observe why single-value reading is unsuitable for mapping a member list. Then remove `attrs.put(member)` and observe the `null` value.
 
-## 6. Các tình huống cần chú ý khi dùng trong ứng dụng
+## 6. Edge Cases to Watch in Applications
 
-| Tình huống | Nguyên nhân hoặc cách xử lý |
+| Situation | Cause or how to handle |
 | --- | --- |
-| Chỉ đọc được một thành viên | Kiểm tra xem có đang gọi `getStringAttribute` thay vì `getStringAttributes` hay không. |
-| `getStringAttributes` trả `null` | Kiểm tra tên thuộc tính, danh sách thuộc tính được yêu cầu khi lookup/search, schema và quyền truy cập của tài khoản LDAP. |
-| Danh sách giống nhau nhưng thứ tự khác | LDAP không bảo đảm thứ tự thông thường; so sánh theo ngữ nghĩa tập hợp. Nếu giá trị là DN, nên phân tích bằng `LdapName`/`Name` khi cần so sánh DN. |
-| Nhầm DN với tên người dùng | `member` của `groupOfNames` thường chứa **DN**, không phải username; cần tra cứu entry người dùng nếu muốn lấy `uid` hay `cn`. |
-| Đọc nhóm lớn trên Active Directory bị thiếu thành viên | AD có thể trả từng khoảng giá trị (`member;range=...`). Cần cơ chế **incremental/ranged retrieval** tương ứng, chẳng hạn tiện ích `DefaultIncrementalAttributesMapper` của Spring LDAP; một lần `getStringAttributes("member")` không thay thế cơ chế này. |
-| Có dữ liệu nhị phân | Dùng `getObjectAttributes` để tránh xử lý sai kiểu dữ liệu. |
+| Only one member is read | Check whether `getStringAttribute` is being called instead of `getStringAttributes`. |
+| `getStringAttributes` returns `null` | Check attribute name, list of requested attributes in lookup/search, schema, and LDAP account permissions. |
+| Same list but different order | LDAP does not guarantee general ordering; compare with set semantics. If values are DNs, parse with `LdapName`/`Name` when comparing DNs. |
+| Confusing DN with username | `groupOfNames`'s `member` typically holds **DNs**, not usernames; look up the user entry if you need `uid` or `cn`. |
+| Reading a large group on Active Directory misses members | AD may return value ranges (`member;range=...`). Requires an **incremental/ranged retrieval** mechanism such as Spring LDAP's `DefaultIncrementalAttributesMapper`; a single `getStringAttributes("member")` does not replace it. |
+| Binary data present | Use `getObjectAttributes` to avoid mishandling data types. |
 
-Ngoài ra, nếu không tìm thấy chính **entry** theo DN, `lookupContext` sẽ phát sinh ngoại lệ truy cập LDAP phù hợp; đó là tình huống khác với việc tìm thấy entry nhưng thiếu một thuộc tính. Với dữ liệu nhóm và quyền truy cập, cần tuân thủ ACL của directory, sử dụng kênh kết nối bảo mật theo cấu hình hệ thống và tránh ghi toàn bộ DN/thành viên nhạy cảm vào log.
+Additionally, if the **entry itself** is not found by DN, `lookupContext` throws an appropriate LDAP access exception; that differs from finding the entry but missing an attribute. For group and permission data, respect directory ACLs, use a secure connection channel per system configuration, and avoid logging entire DNs or sensitive members.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-1. Với `member` có ba DN, `getStringAttribute("member")` và `getStringAttributes("member")` khác nhau ở điểm nào?
-2. Tại sao `getStringAttributes("member") == null` chưa đủ để khẳng định nhóm không có thành viên?
-3. Khi ánh xạ `member` sang `List<String>`, lúc nào nên giữ lại thông tin “thuộc tính vắng mặt” thay vì chuyển mọi trường hợp thành `List.of()`?
-4. Nếu nhận được `member;range=0-1499` từ Active Directory, vì sao việc đọc `member` một lần có thể chưa đủ?
+1. When `member` has three DNs, how do `getStringAttribute("member")` and `getStringAttributes("member")` differ?
+2. Why is `getStringAttributes("member") == null` insufficient to conclude that a group has no members?
+3. When mapping `member` to `List<String>`, when should you preserve the "attribute absent" state instead of converting every case to `List.of()`?
+4. If you receive `member;range=0-1499` from Active Directory, why might reading `member` once not be enough?
 
-**Ghi nhớ:** Đọc thuộc tính đa trị với `DirContextAdapter` bằng `getStringAttributes(name)`; xử lý `null`, chọn kiểu dữ liệu phù hợp và không dựa vào thứ tự giá trị. Trường hợp dữ liệu LDAP được trả theo từng khoảng cần cơ chế truy xuất bổ sung.
+**Takeaway:** Read multi-valued attributes with `DirContextAdapter` using `getStringAttributes(name)`; handle `null`, choose the right data type, and do not rely on value order. When LDAP data is returned in ranges, use an incremental retrieval mechanism.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html)
 - [Spring LDAP Javadoc — DirContextAdapter](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextAdapter.html)

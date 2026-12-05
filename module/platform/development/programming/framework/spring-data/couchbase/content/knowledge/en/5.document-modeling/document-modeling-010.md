@@ -1,57 +1,57 @@
-# Phân biệt trường thiếu, giá trị null và giá trị mặc định trong Spring Data Couchbase
+# Distinguishing Missing Fields, Null Values, and Default Values in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **field không tồn tại (MISSING)**, **field có giá trị JSON `null` (NULL)**, **giá trị rỗng hợp lệ** và **giá trị mặc định do ứng dụng áp dụng**.
-2. Viết SQL++ kiểm tra `IS MISSING`, `IS NULL`, `IS VALUED`; sử dụng `IFMISSING` và `IFMISSINGORNULL` đúng mục đích.
-3. Hiểu giới hạn của các kiểu Java nguyên thủy, wrapper, constructor, record và `@Field` khi dữ liệu Couchbase không đồng nhất schema.
-4. Thiết kế quy tắc mặc định ở **tầng đọc, tầng nghiệp vụ hoặc tầng migration**, không đánh đồng ba nơi.
-5. Xây dựng PATCH có ngữ nghĩa rõ ràng: giữ nguyên, gán giá trị, gán `null` hoặc xóa field.
-6. Kiểm thử dữ liệu cũ, truy vấn chỉ mục, cập nhật đồng thời qua CAS, TTL và các luồng repository/`CouchbaseTemplate`/reactive.
+1. Distinguish a **non-existent field (MISSING)**, a **field with JSON `null` (NULL)**, a **valid empty value**, and an **application-supplied default value**.
+2. Write SQL++ checking `IS MISSING`, `IS NULL`, and `IS VALUED`; use `IFMISSING` and `IFMISSINGORNULL` purposefully.
+3. Understand limits of Java primitives, wrappers, constructors, records, and `@Field` when Couchbase data has heterogeneous schemas.
+4. Design default rules at the **read layer, business layer, or migration layer**, without conflating the three.
+5. Build PATCH operations with clear semantics: keep unchanged, set value, set `null`, or remove field.
+6. Test legacy data, index queries, concurrent CAS updates, TTL, and repository/`CouchbaseTemplate`/reactive flows.
 
-Đây là bài thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**. Module xây dựng tầng truy cập Couchbase qua document mapping, repository, `CouchbaseTemplate`, SQL++ và thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, transaction, reactive API. Một nguồn lỗi quan trọng trong hệ thống JSON linh hoạt là **Java có thể không giữ được mọi trạng thái mà Couchbase đang lưu**.
+This lesson belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module. The module builds the Couchbase access layer via document mapping, repositories, `CouchbaseTemplate`, SQL++, and bucket/scope/collection, index, TTL, CAS, transaction, and reactive API design. A major source of bugs in flexible JSON systems is that **Java may not preserve every state stored by Couchbase**.
 
-## 1. Bốn document trông giống nhau trong Java nhưng khác nhau ở JSON
+## 1. Four Documents That Look Similar in Java Yet Differ in JSON
 
-Giả sử collection `shop.catalog.products` đang có bốn document sản phẩm, đều chứa tên và trạng thái kho:
+Suppose collection `shop.catalog.products` has four product documents, each containing a name and stock state:
 
-| Document key | JSON body rút gọn | Ý nghĩa có thể có |
+| Document Key | Compact JSON Body | Possible Meaning |
 | --- | --- | --- |
-| `product::a` | `{"name":"A"}` | Chưa từng có trường `stock_quantity` |
-| `product::b` | `{"name":"B","stock_quantity":null}` | Trường tồn tại, giá trị chưa biết/đang chờ xác nhận |
-| `product::c` | `{"name":"C","stock_quantity":0}` | Đã biết số lượng tồn là **0** |
-| `product::d` | `{"name":"D","stock_quantity":12}` | Đã biết số lượng tồn là **12** |
+| `product::a` | `{"name":"A"}` | Never had a `stock_quantity` field |
+| `product::b` | `{"name":"B","stock_quantity":null}` | Field exists; value unknown/pending confirmation |
+| `product::c` | `{"name":"C","stock_quantity":0}` | Stock quantity is known to be **0** |
+| `product::d` | `{"name":"D","stock_quantity":12}` | Stock quantity is known to be **12** |
 
-Bốn trường hợp **không tương đương**:
+These four cases are **not equivalent**:
 
-- `MISSING`: khóa `stock_quantity` **không tồn tại** trong JSON object.
-- `NULL`: khóa tồn tại và giá trị bằng JSON literal `null`.
-- `0`: một **số hợp lệ**, có thể mang nghĩa hết hàng.
-- `12`: một số hợp lệ khác.
+- `MISSING`: the `stock_quantity` key **does not exist** in the JSON object.
+- `NULL`: the key exists and its value is the JSON literal `null`.
+- `0`: a **valid number**, which may mean out of stock.
+- `12`: another valid number.
 
-Trong miền nghiệp vụ, mặc định `0` khi thiếu dữ liệu kho có thể là sai: “chưa biết tồn kho” không đồng nghĩa “hết hàng”. Ngược lại, trường `visibility` bị thiếu ở dữ liệu cũ có thể được quy định là `"DRAFT"` sau khi đội nghiệp vụ chấp thuận. **Giá trị mặc định là quyết định của ứng dụng, không phải đặc tính tự phát của JSON.**
+In the business domain, defaulting missing stock data to `0` can be wrong: "unknown stock" is not synonymous with "out of stock." Conversely, a missing `visibility` field in legacy documents might legitimately mean `"DRAFT"` once approved by the business team. **Default values are an application decision, not an inherent property of JSON.**
 
 ~~~mermaid
 flowchart LR
-    J["JSON field stock_quantity"] --> A{"Có key không?"}
-    A -->|"Không"| M["MISSING"]
-    A -->|"Có"| B{"Giá trị có phải null?"}
-    B -->|"Có"| N["NULL"]
-    B -->|"Không"| V["VALUE: 0, 12, ..."]
-    M --> P["Chính sách xử lý"]
+    J["JSON field stock_quantity"] --> A{"Does key exist?"}
+    A -->|"No"| M["MISSING"]
+    A -->|"Yes"| B{"Is value null?"}
+    B -->|"Yes"| N["NULL"]
+    B -->|"No"| V["VALUE: 0, 12, ..."]
+    M --> P["Handling policy"]
     N --> P
     V --> P
 ~~~
 
-**Lưu ý:** SQL++ có giá trị đặc biệt `MISSING` trong biểu thức truy vấn, nhưng **JSON chuẩn không có literal `missing`**. Trong body JSON, muốn biểu diễn field thiếu thì **bỏ hẳn key**; viết `"stock_quantity": missing` không phải JSON hợp lệ.
+**Note:** SQL++ has a special `MISSING` value in query expressions, yet **standard JSON has no `missing` literal**. In a JSON body, representing a missing field means **omitting the key altogether**; writing `"stock_quantity": missing` is invalid JSON.
 
-## 2. Cách SQL++ hiểu MISSING, NULL, VALUE
+## 2. How SQL++ Interprets MISSING, NULL, and VALUE
 
-Couchbase SQL++ phân biệt `MISSING` và `NULL` để truy vấn document không bắt buộc có schema đồng nhất.
+Couchbase SQL++ distinguishes `MISSING` from `NULL` to query documents without enforcing uniform schemas.
 
-| Biểu thức SQL++ | Field thiếu | Field bằng `null` | Field bằng `0` hoặc `false` |
+| SQL++ Expression | Missing Field | Field Equals `null` | Field Equals `0` or `false` |
 | --- | :---: | :---: | :---: |
 | `x IS MISSING` | TRUE | FALSE | FALSE |
 | `x IS NOT MISSING` | FALSE | TRUE | TRUE |
@@ -60,32 +60,32 @@ Couchbase SQL++ phân biệt `MISSING` và `NULL` để truy vấn document khô
 | `x IS VALUED` | FALSE | FALSE | TRUE |
 | `x IS NOT VALUED` | TRUE | TRUE | FALSE |
 
-Dòng dễ gây hiểu lầm nhất là **`IS NOT NULL`**: trong SQL++ của Couchbase Server, biểu thức này kiểm tra field **không phải NULL**, do đó **field MISSING vẫn thỏa**. Nếu thực sự cần giá trị tồn tại và khác null, dùng **`IS VALUED`**.
+The easiest row to misread is **`IS NOT NULL`**: in Couchbase Server SQL++, this expression checks whether the field is **not NULL**, so a **MISSING field still satisfies it**. If you genuinely need a field that exists and is non-null, use **`IS VALUED`**.
 
-Ví dụ SQL++:
+SQL++ examples:
 
 ~~~sql
--- Field chưa từng xuất hiện trong JSON:
+-- Field has never appeared in JSON:
 SELECT META(p).id AS productKey
 FROM `shop`.`catalog`.`products` AS p
 WHERE p.stock_quantity IS MISSING;
 
--- Key đã tồn tại, nhưng giá trị JSON là null:
+-- Key exists, yet JSON value is null:
 SELECT META(p).id AS productKey
 FROM `shop`.`catalog`.`products` AS p
 WHERE p.stock_quantity IS NULL;
 
--- Có giá trị khác NULL và MISSING, kể cả 0:
+-- Has a value other than NULL and MISSING, including 0:
 SELECT META(p).id AS productKey
 FROM `shop`.`catalog`.`products` AS p
 WHERE p.stock_quantity IS VALUED;
 ~~~
 
-`IS VALUED` chỉ nói rằng giá trị tồn tại, **không bảo đảm hợp lệ về nghiệp vụ**. Ví dụ `stock_quantity: -5`, `stock_quantity: ""` hoặc `stock_quantity: []` đều không phải `NULL`/`MISSING`, nhưng cần bị từ chối bởi quy tắc dữ liệu kho.
+`IS VALUED` only states that a value exists; it **does not guarantee business validity**. For example, `stock_quantity: -5`, `stock_quantity: ""`, and `stock_quantity: []` are neither `NULL` nor `MISSING`, yet must be rejected by inventory rules.
 
-### 2.1. MISSING trong kết quả SELECT
+### 2.1. MISSING in SELECT Results
 
-Xét:
+Consider:
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -94,7 +94,7 @@ FROM `shop`.`catalog`.`products` AS p
 USE KEYS ["product::a", "product::b", "product::c"];
 ~~~
 
-Kết quả dạng minh họa:
+Illustrative output:
 
 ~~~json
 [
@@ -104,11 +104,11 @@ Kết quả dạng minh họa:
 ]
 ~~~
 
-Khi biểu thức chọn ra `MISSING`, thuộc tính tương ứng có thể **bị lược khỏi object kết quả**. Khi là `NULL`, thuộc tính thường có mặt với giá trị `null`. Vì vậy một DTO JSON tạo từ projection có thể có hình dạng khác nhau, dù cùng một câu truy vấn.
+When an expression evaluates to `MISSING`, the corresponding attribute may **be omitted from the result object**. When it is `NULL`, the attribute typically appears with value `null`. Hence a JSON DTO created from projections can vary in shape across rows of the same query.
 
-Không nên viết test kiểu “ba dòng query luôn có đủ key `stockQuantity`”. Hãy kiểm tra cả **sự tồn tại của field** và giá trị khi có mặt.
+Do not write tests assuming "all three query rows always contain the `stockQuantity` key." Check both **field presence** and the value when present.
 
-### 2.2. NULL, rỗng và mặc định là các trạng thái khác
+### 2.2. NULL, Empty, and Default Are Distinct States
 
 ~~~json
 {
@@ -120,27 +120,27 @@ Không nên viết test kiểu “ba dòng query luôn có đủ key `stockQuant
 }
 ~~~
 
-Tất cả các key trên đều **tồn tại** và có giá trị hợp lệ về mặt JSON:
+All keys above **exist** and hold valid JSON values:
 
-- `0` là number, không phải null.
-- `false` là boolean, không phải null.
-- `""` là string rỗng, không phải null.
-- `[]` là array rỗng.
-- `{}` là object rỗng.
+- `0` is a number, not null.
+- `false` is a boolean, not null.
+- `""` is an empty string, not null.
+- `[]` is an empty array.
+- `{}` is an empty object.
 
-Một field `tags: []` có thể nghĩa “đã xác nhận không có nhãn”; trong khi thiếu `tags` có thể nghĩa “document từ schema cũ chưa hỗ trợ nhãn”. Chỉ gộp hai trạng thái khi **quy tắc miền cho phép**.
+A `tags: []` field can mean "confirmed to have no tags," whereas missing `tags` can mean "document from an old schema before tags existed." Merge the two states only when **domain rules permit**.
 
-## 3. Ba hàm chọn giá trị thay thế trong SQL++
+## 3. Three Fallback Functions in SQL++
 
-Couchbase có các hàm giúp áp dụng giá trị thay thế khi truy vấn.
+Couchbase provides functions to apply fallback values during queries.
 
-| Hàm | Bỏ qua điều gì? | Kết quả khi đối số đầu là `MISSING` | Khi đối số đầu là `NULL` |
+| Function | Ignores What? | Result When First Arg Is `MISSING` | When First Arg Is `NULL` |
 | --- | --- | --- | --- |
-| `IFMISSING(x, fallback)` | Chỉ `MISSING` | `fallback` | Giữ `NULL` |
-| `IFNULL(x, fallback)` | Chỉ `NULL` | Giữ `MISSING` | `fallback` |
-| `IFMISSINGORNULL(x, fallback)` | Cả hai | `fallback` | `fallback` |
+| `IFMISSING(x, fallback)` | `MISSING` only | `fallback` | Keeps `NULL` |
+| `IFNULL(x, fallback)` | `NULL` only | Keeps `MISSING` | `fallback` |
+| `IFMISSINGORNULL(x, fallback)` | Both | `fallback` | `fallback` |
 
-`COALESCE(...)` là alias tương đương với `IFMISSINGORNULL(...)` trong SQL++ Server.
+`COALESCE(...)` is an equivalent alias for `IFMISSINGORNULL(...)` in SQL++ Server.
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -151,17 +151,17 @@ FROM `shop`.`catalog`.`products` AS p
 USE KEYS ["product::a", "product::b", "product::c"];
 ~~~
 
-Với dữ liệu đầu bài, kết quả logic:
+Given the earlier data, logical output is:
 
 | Document | `missingOnly` | `nullOnly` | `missingOrNull` |
 | --- | --- | --- | --- |
-| `product::a` (MISSING) | `-1` | Thuộc tính có thể bị lược (MISSING) | `-3` |
+| `product::a` (MISSING) | `-1` | Property may be omitted (MISSING) | `-3` |
 | `product::b` (NULL) | `null` | `-2` | `-3` |
 | `product::c` (0) | `0` | `0` | `0` |
 
-Các số `-1`, `-2`, `-3` chỉ là **sentinel minh họa** để nhìn rõ hành vi, không nên dùng làm số lượng tồn kho thực tế. Khi xuất dữ liệu cho API, tốt hơn dùng cấu trúc có trạng thái rõ ràng hoặc `null` với hợp đồng đã công bố.
+Values `-1`, `-2`, and `-3` are merely **illustrative sentinels** to show behavior clearly, not values to use as actual stock counts. When exposing data via APIs, prefer explicit status structures or `null` under a documented contract.
 
-Ví dụ một quy tắc nghiệp vụ đã được xác nhận: sản phẩm chưa có field `visibility` trong **schema cũ** được coi là `DRAFT`, nhưng field có `null` nghĩa “chưa quyết định” và không được ép về `DRAFT`.
+For an approved business rule: products lacking `visibility` in the **old schema** are treated as `DRAFT`, whereas an explicit `null` means "undecided" and must not be coerced to `DRAFT`:
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -169,47 +169,47 @@ SELECT META(p).id AS productKey,
 FROM `shop`.`catalog`.`products` AS p;
 ~~~
 
-Nếu muốn cả `NULL` và `MISSING` trở thành `DRAFT`, phải chọn `IFMISSINGORNULL` một cách **có chủ đích**, không đổi hàm chỉ để truy vấn nhìn đẹp hơn.
+If both `NULL` and `MISSING` should become `DRAFT`, choose `IFMISSINGORNULL` **intentionally**—never swap functions just to make a query look cleaner.
 
-## 4. Trường lồng nhau, danh sách và đối tượng rỗng
+## 4. Nested Fields, Lists, and Empty Objects
 
-Với document:
+Given the document:
 
 ~~~json
 {
   "shipping_address": {
-    "city": "Hồ Chí Minh"
+    "city": "Ho Chi Minh City"
   },
   "items": [],
   "notes": null
 }
 ~~~
 
-Các trường hợp:
+Cases:
 
-| Đường dẫn SQL++ | Trạng thái | Giải thích |
+| SQL++ Path | State | Explanation |
 | --- | --- | --- |
-| `p.shipping_address` | Object có giá trị | Object tồn tại |
-| `p.shipping_address.city` | String có giá trị | Field con hiện diện |
-| `p.shipping_address.postal_code` | MISSING | Field con không có trong object |
-| `p.items` | Array rỗng | Không phải NULL/MISSING |
-| `p.notes` | NULL | Key `notes` tồn tại với JSON null |
-| `p.discount_code` | MISSING | Top-level key chưa tồn tại |
+| `p.shipping_address` | Valued object | Object exists |
+| `p.shipping_address.city` | Valued string | Child field present |
+| `p.shipping_address.postal_code` | MISSING | Child field absent from object |
+| `p.items` | Empty array | Not NULL/MISSING |
+| `p.notes` | NULL | Key `notes` exists with JSON null |
+| `p.discount_code` | MISSING | Top-level key does not exist |
 
-Đường dẫn nhiều cấp cần xem cả trạng thái **parent object**. Nếu `shipping_address` bị thiếu, `shipping_address.city` không thể có giá trị như một object bình thường. Nếu parent là `null`, biểu thức đường dẫn cũng không thể được hiểu như một object hoàn chỉnh. Đừng chỉ kiểm tra leaf property rồi xem mọi trường hợp là “không có địa chỉ”.
+Multi-level paths must consider the **parent object** state. If `shipping_address` is missing, `shipping_address.city` cannot hold a normal value. If the parent is `null`, the path expression likewise cannot resolve as a full object. Do not inspect only the leaf property and treat every case as "no address."
 
-Trong Java, phân biệt:
+In Java, distinguish:
 
 ~~~java
-List<String> tags = List.of();  // Đã có list, hiện rỗng.
-List<String> unknownTags = null; // Chưa có giá trị được ánh xạ.
+List<String> tags = List.of();  // List exists, currently empty.
+List<String> unknownTags = null; // No mapped value yet.
 ~~~
 
-Nhưng một `null` Java **không tự nói lên** JSON đã lưu `"tags": null` hay JSON không có key `tags`. Cần đọc JSON gốc hoặc truy vấn phân loại trước khi chuyển đổi nếu sự phân biệt quan trọng.
+Yet a Java `null` **does not by itself reveal** whether JSON stored `"tags": null` or omitted the `tags` key. Inspect the raw JSON or run a classification query before conversion when that distinction matters.
 
-## 5. Mapping entity Spring Data Couchbase: nơi thông tin dễ bị mất
+## 5. Spring Data Couchbase Entity Mapping: Where Information Is Easily Lost
 
-Với entity POJO thông thường:
+With a standard POJO entity:
 
 ~~~java
 package com.example.shop.catalog;
@@ -251,7 +251,7 @@ public class Product {
     private List<String> tags = new ArrayList<>();
 
     protected Product() {
-        // Constructor dùng cho quá trình materialize.
+        // Constructor used for materialization.
     }
 
     public Product(String id, String displayName) {
@@ -270,39 +270,39 @@ public class Product {
 
     public void setStockQuantity(Integer stockQuantity) {
         if (stockQuantity != null && stockQuantity < 0) {
-            throw new IllegalArgumentException("Tồn kho không thể âm");
+            throw new IllegalArgumentException("Stock quantity cannot be negative");
         }
         this.stockQuantity = stockQuantity;
     }
 }
 ~~~
 
-Đây là **một ví dụ thiết kế**, không phải cam kết rằng Java null được converter ghi ra JSON null trong mọi phiên bản/cấu hình.
+This is an **illustrative design**, not a guarantee that Java nulls are written as JSON nulls by converters in every version/configuration.
 
-Điểm mấu chốt:
+Key takeaways:
 
-- `@Id` là **document key** của Couchbase, không phải field JSON `id`.
-- `@Version` giữ **CAS metadata**, không phải `schema_version`.
-- `@Field("stock_quantity")` ánh xạ property Java `stockQuantity` sang tên JSON `stock_quantity`.
-- `Integer stockQuantity` nhận được `null` ở Java, nhưng giá trị này **có thể đại diện cả MISSING lẫn NULL** sau khi materialize. Không khẳng định trạng thái JSON gốc chỉ dựa trên `getStockQuantity() == null`.
-- `boolean active` mặc định của Java là `false`. Một document thiếu `active` có thể trông giống document có `active:false` trong code; mất phân biệt có thể gây lỗi nghiệp vụ. Khi “chưa biết” quan trọng, cân nhắc `Boolean`.
-- `tags = new ArrayList<>()` là khởi tạo mặc định của lớp Java. Không nên dựa vào việc initializer chắc chắn được giữ hay bị thay bằng null trong **mọi** con đường materialization: constructor, converter và dữ liệu hiện tại phải được kiểm thử trên phiên bản Spring Data đang chạy.
-- `reviewNote == null` không chứng minh rằng JSON đã lưu `review_note:null`.
+- `@Id` is the Couchbase **document key**, not a JSON `id` field.
+- `@Version` holds **CAS metadata**, not `schema_version`.
+- `@Field("stock_quantity")` maps the Java property `stockQuantity` to JSON name `stock_quantity`.
+- `Integer stockQuantity` receives `null` in Java, which **can represent either MISSING or NULL** after materialization. Never conclude the raw JSON state from `getStockQuantity() == null` alone.
+- Java's `boolean active` defaults to `false`. A document missing `active` can look identical to one with `active: false` in code; losing that distinction can cause business bugs. When "unknown" matters, consider `Boolean`.
+- `tags = new ArrayList<>()` is a Java field initializer. Do not assume initializers are always preserved or always overwritten with null across **every** materialization path: test constructors, converters, and existing data on your active Spring Data version.
+- `reviewNote == null` does not prove JSON stored `review_note: null`.
 
-### 5.1. Chọn primitive hay wrapper?
+### 5.1. Choosing Primitives vs. Wrappers
 
-| Yêu cầu | Kiểu Java gợi ý | Vì sao |
+| Requirement | Suggested Java Type | Why |
 | --- | --- | --- |
-| Giá trị bắt buộc luôn có, đã được validate trước khi đọc | `int`, `long`, `boolean` | Tránh null trong logic sau khi dữ liệu hợp lệ |
-| Cần biểu diễn **chưa có giá trị** | `Integer`, `Long`, `Boolean` | Có trạng thái Java `null`, nhưng chưa phân biệt JSON missing/null |
-| Cần phân biệt **MISSING**, **NULL** và **VALUE** | DTO/trạng thái tường minh hoặc xử lý JSON gốc | Một wrapper `Integer` không có đủ ba trạng thái |
-| Danh sách luôn hợp lệ và có thể rỗng | `List<T>` với canonical normalization | Cần quy định riêng dữ liệu cũ thiếu/null |
+| Required value always present, validated before reading | `int`, `long`, `boolean` | Avoids null checks after valid data |
+| Need to represent **no value yet** | `Integer`, `Long`, `Boolean` | Provides Java `null` state, though still collapses JSON missing/null |
+| Need to distinguish **MISSING**, **NULL**, and **VALUE** | Explicit DTO/state or raw JSON inspection | A single `Integer` wrapper lacks three distinct states |
+| List always valid and may be empty | `List<T>` with canonical normalization | Define separate rules for legacy missing/null data |
 
-**Không dùng `Optional<T>` như giải pháp mặc định cho mọi field entity.** `Optional` thường phù hợp với API trả về; cách persistence converter xử lý `Optional` như property phụ thuộc phiên bản/configuration và phải kiểm thử. Nếu cần diễn đạt ba trạng thái, một kiểu miền tường minh rõ nghĩa hơn.
+**Do not use `Optional<T>` as a blanket solution for every entity field.** `Optional` fits return APIs well; how persistence converters treat `Optional` properties depends on version/configuration and must be tested. To express three states, an explicit domain type is clearer.
 
-## 6. Constructor, record và giá trị mặc định khi đọc lại
+## 6. Constructors, Records, and Default Values on Readback
 
-Giả sử dùng Java record:
+Suppose we use a Java record:
 
 ~~~java
 import java.util.List;
@@ -326,14 +326,14 @@ public record CatalogItem(
 }
 ~~~
 
-Record dùng canonical constructor để materialize. Khi `tags` bị thiếu hoặc được mapper đọc thành Java `null`, quy tắc `tags == null ? List.of() : ...` có thể tạo danh sách rỗng. Đây là **một chính sách mặc định ở tầng Java**, không sửa JSON gốc. Sau khi object được tạo, bạn không còn biết `tags` ban đầu là MISSING hay NULL chỉ qua `item.tags()`.
+A record uses its canonical constructor for materialization. When `tags` is missing or mapped to Java `null`, `tags == null ? List.of() : ...` produces an empty list. This is a **Java-layer default policy** that leaves the underlying JSON untouched. Once instantiated, you can no longer tell from `item.tags()` whether `tags` was originally MISSING or NULL.
 
-Tương tự, nếu constructor bắt buộc `stockQuantity != null` nhưng dữ liệu cũ không có `stock_quantity`, quá trình đọc có thể **thất bại**. Đây không phải lý do để lặng lẽ đổi thành `0`. Hãy quyết định trước ý nghĩa thật sự của dữ liệu cũ.
+Likewise, if the constructor enforces `stockQuantity != null` while legacy data lacks `stock_quantity`, reading will **fail**. That is no reason to silently turn missing stock into `0`. Decide upfront what legacy data actually means.
 
-### 6.1. Không sinh dữ liệu lịch sử trong persistence constructor
+### 6.1. Do Not Generate Historical Data Inside Persistence Constructors
 
 ~~~java
-// Sai nếu constructor này cũng được dùng để đọc tài liệu cũ:
+// Wrong if this constructor is also used to load legacy documents:
 public Order(String id, String status) {
     this.id = id;
     this.status = status;
@@ -341,45 +341,45 @@ public Order(String id, String status) {
 }
 ~~~
 
-Nếu `createdAt` MISSING trong dữ liệu cũ, việc dùng `Instant.now()` sẽ khiến mỗi lần đọc “sản sinh” thời gian tạo mới. Đối với thời gian lịch sử, nên có migration hoặc factory riêng cho **lúc tạo mới**, còn constructor persistence khôi phục giá trị đã lưu.
+If `createdAt` is MISSING in legacy data, using `Instant.now()` "invents" a new creation timestamp on every read. For historical timestamps, run a migration or use a separate factory **for creation**, while the persistence constructor restores persisted values.
 
-### 6.2. Giá trị mặc định không đồng nghĩa field đã được lưu
+### 6.2. A Default Value Does Not Mean the Field Was Saved
 
-Ví dụ API trả ra `"visibility":"DRAFT"` dù document cũ thiếu `visibility`; nếu DTO/service tự gán mặc định, **document trong Couchbase vẫn có thể không có key đó**.
+Suppose an API returns `"visibility": "DRAFT"` even when an old document lacks `visibility`; if the DTO/service fills in the default, **the document in Couchbase still lacks that key**.
 
-Điều này ảnh hưởng:
+Consequences:
 
-- SQL++ query `WHERE visibility = "DRAFT"` có thể không tìm các document cũ, dù API đang hiển thị `DRAFT`.
-- Index theo `visibility` không tự coi MISSING như `DRAFT`.
-- Service khác đọc trực tiếp SDK vẫn thấy MISSING.
-- Lần `save` đầy đủ về sau có thể ghi field mới, khiến document trộn schema nếu không có migration có kiểm soát.
+- A SQL++ query `WHERE visibility = "DRAFT"` will miss old documents even though the API displays `DRAFT`.
+- An index on `visibility` does not treat MISSING as `DRAFT` automatically.
+- Another service reading via raw SDK still sees MISSING.
+- A later full `save` writes the new field, mixing schemas unless migration is controlled.
 
-Vì vậy hãy ghi rõ mặc định là **giá trị hiển thị**, **giá trị miền khi xử lý** hay **giá trị vật lý cần lưu**.
+Therefore, state explicitly whether a default is a **display value**, a **processing-time domain value**, or a **persisted storage value**.
 
-## 7. Ba tầng áp dụng default và hậu quả
+## 7. Three Layers for Applying Defaults and Their Trade-offs
 
-| Tầng | Ví dụ | Ưu điểm | Rủi ro |
+| Layer | Example | Pros | Risks |
 | --- | --- | --- | --- |
-| **Read fallback** trong DTO/query | `IFMISSING(p.visibility, "DRAFT")` | Không sửa dữ liệu; dễ triển khai tương thích | JSON gốc vẫn MISSING; filter/index khác có thể cho kết quả khác |
-| **Domain default** trong factory/constructor mới | `Product.create(...)` đặt `visibility=DRAFT` | Đảm bảo document mới nhất quán | Document cũ và writer khác vẫn có thể thiếu |
-| **Data migration** | `UPDATE ... SET visibility="DRAFT" WHERE ... IS MISSING` | Đồng nhất dữ liệu lưu trữ; dễ query | Cần backup, CAS/ghi đồng thời, đánh giá index và rollback |
+| **Read fallback** in DTO/query | `IFMISSING(p.visibility, "DRAFT")` | Modifies no data; easy compatibility rollout | Underlying JSON stays MISSING; other filters/indexes may behave differently |
+| **Domain default** in creation factory/constructor | `Product.create(...)` sets `visibility=DRAFT` | Ensures new documents are consistent | Legacy documents and other writers may still omit it |
+| **Data migration** | `UPDATE ... SET visibility="DRAFT" WHERE ... IS MISSING` | Unifies stored data; simplifies queries | Needs backups, CAS/concurrent write handling, index checks, and rollback |
 
-Mặc định chỉ hợp lý nếu đáp ứng **quy tắc nghiệp vụ có căn cứ**. Với tồn kho, số tiền, consent, quyền truy cập hoặc trạng thái thanh toán, ép `MISSING`/`NULL` về số hay boolean có thể làm hệ thống đưa ra quyết định sai. Đối với quyền truy cập, nên **fail closed** nếu thông tin thiếu: không tự cấp quyền từ mặc định.
+Defaults are valid only when backed by **justified business rules**. For stock counts, monetary amounts, consent flags, access permissions, or payment statuses, coercing `MISSING`/`NULL` to a number or boolean can cause wrong system decisions. For permissions, **fail closed** when information is missing: never grant access via a default.
 
-Để lựa chọn có thể kiểm chứng, viết hợp đồng bằng bảng:
+To make choices verifiable, document the contract as a table:
 
-| Field | MISSING nghĩa là | NULL nghĩa là | Giá trị hợp lệ |
+| Field | MISSING Means | NULL Means | Valid Values |
 | --- | --- | --- | --- |
-| `visibility` | Document schema cũ, chính sách đọc tạm `DRAFT` | Chưa hoàn tất gán trạng thái; cần xử lý | `DRAFT`, `PUBLIC`, `ARCHIVED` |
-| `stock_quantity` | Chưa có dữ liệu kho | Đang chờ kiểm kê | Số nguyên không âm |
-| `review_note` | Chưa từng có ghi chú | Ghi chú đã được xóa/không biết, tùy hợp đồng | Chuỗi, kể cả `""` nếu cho phép |
-| `tags` | Chưa được migration | Chưa xác nhận | Array, kể cả `[]` |
+| `visibility` | Old schema doc; read policy temporarily assumes `DRAFT` | Status assignment incomplete; needs handling | `DRAFT`, `PUBLIC`, `ARCHIVED` |
+| `stock_quantity` | No stock data yet | Pending inventory count | Non-negative integer |
+| `review_note` | Never had a note | Note cleared/unknown per contract | String, including `""` if permitted |
+| `tags` | Not yet migrated | Unconfirmed | Array, including `[]` |
 
-Đây chỉ là **quy ước mẫu**. Hệ thống khác có thể chọn `NULL` là xóa ghi chú và MISSING là giữ nguyên schema cũ; quan trọng là mọi writer/reader thống nhất, không suy từ cú pháp.
+This is purely a **sample contract**. Another system may treat `NULL` as clearing a note and `MISSING` as keeping old schema semantics; what matters is that all writers and readers agree rather than guessing from syntax.
 
-## 8. HTTP PATCH: thiếu field không phải yêu cầu đặt null
+## 8. HTTP PATCH: An Omitted Field Is Not a Request to Set Null
 
-Một HTTP PATCH có thể có ba payload:
+An HTTP PATCH endpoint may receive three payloads:
 
 ~~~json
 {}
@@ -393,77 +393,77 @@ Một HTTP PATCH có thể có ba payload:
 {"reviewNote": ""}
 ~~~
 
-Theo hợp đồng PATCH bạn thiết kế, chúng có thể mang ý nghĩa:
+Per your PATCH contract, they can mean:
 
-- `{}`: **giữ nguyên** `reviewNote`.
-- `{"reviewNote":null}`: **xóa giá trị**, có thể bằng cách lưu JSON null hoặc loại key; phải công bố lựa chọn.
-- `{"reviewNote":""}`: **đặt chuỗi rỗng**, nếu nghiệp vụ cho phép.
+- `{}`: **keep** `reviewNote` unchanged.
+- `{"reviewNote":null}`: **clear the value**, either by saving JSON `null` or removing the key; document the chosen behavior.
+- `{"reviewNote":""}`: **set empty string**, if business rules allow it.
 
-Không thể dùng DTO:
+You cannot use a DTO like:
 
 ~~~java
 public record ProductPatch(String reviewNote) {}
 ~~~
 
-rồi dựa vào `patch.reviewNote() == null` để phân biệt “client không gửi field” và “client chủ động gửi null”. Cả hai có thể thành Java null ở lớp DTO.
+and rely on `patch.reviewNote() == null` to distinguish "client omitted the field" from "client explicitly sent null." Both collapse to Java `null` in the DTO.
 
-### 8.1. Dùng JsonNode để giữ thông tin field có mặt hay không
+### 8.1. Using JsonNode to Preserve Field Presence
 
-Ví dụ ở tầng controller/service (đã parse request JSON bằng Jackson):
+Example at the controller/service layer (request JSON parsed via Jackson):
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
 
 public void inspectPatch(JsonNode payload) {
     if (!payload.has("reviewNote")) {
-        // KEEP: client không đưa field này vào request.
+        // KEEP: client did not include this field in the request.
         return;
     }
 
     JsonNode node = payload.get("reviewNote");
     if (node.isNull()) {
-        // CLEAR: client gửi null tường minh.
+        // CLEAR: client explicitly sent null.
         return;
     }
 
     if (!node.isTextual()) {
-        throw new IllegalArgumentException("reviewNote phải là chuỗi hoặc null");
+        throw new IllegalArgumentException("reviewNote must be a string or null");
     }
 
-    String nextValue = node.textValue(); // Có thể là "".
-    // SET_VALUE: chạy validation và cập nhật có CAS.
+    String nextValue = node.textValue(); // May be "".
+    // SET_VALUE: run validation and update with CAS.
 }
 ~~~
 
-`JsonNode.has(...)` khác với một phép kiểm tra chỉ xem giá trị Java null. Logic còn phải giới hạn field nào được PATCH, kích thước input, quyền truy cập và cách xử lý trường không biết.
+`JsonNode.has(...)` differs from checking Java `null`. Production logic must also restrict which fields are patchable, enforce input size limits, check permissions, and handle unknown fields.
 
-### 8.2. Thiết kế thao tác lưu 4 trạng thái
+### 8.2. Designing a Four-State Persistence Operation
 
-Khi cập nhật JSON ở Couchbase, nên tách **ý định cập nhật** khỏi **giá trị cuối**:
+When updating JSON in Couchbase, separate **update intent** from **final value**:
 
-| Ý định | Ý nghĩa | Cách triển khai phù hợp |
+| Intent | Meaning | Suitable Implementation |
 | --- | --- | --- |
-| KEEP | Không thay đổi field | Không tạo mutation cho đường dẫn đó |
-| SET_VALUE | Gán `"text"`, `0`, `false`, `[]`... | Ghi field với đúng kiểu |
-| SET_NULL | Key tồn tại với JSON literal `null` | SQL++ `SET field = NULL` hoặc SDK sub-document phù hợp |
-| REMOVE | Key biến mất, trở thành MISSING | SQL++ `UNSET field` hoặc SDK sub-document remove |
+| KEEP | Leave field untouched | Emit no mutation for that path |
+| SET_VALUE | Set `"text"`, `0`, `false`, `[]`, ... | Write field with exact type |
+| SET_NULL | Key exists with JSON literal `null` | SQL++ `SET field = NULL` or appropriate SDK sub-document op |
+| REMOVE | Key disappears, becoming MISSING | SQL++ `UNSET field` or SDK sub-document remove |
 
-`@Field`/POJO setter không tự cung cấp giao diện 4 trạng thái này. Nếu API cần **xóa key** chứ không phải lưu JSON null, đừng chỉ gọi `setReviewNote(null)` rồi tin mọi converter sẽ ghi như mong đợi. Chọn cập nhật sub-document/SQL++ có chủ đích, hoặc mô hình hóa thao tác cập nhật rõ ràng qua service.
+`@Field`/POJO setters do not natively expose this four-state interface. If the API must **remove the key** rather than store JSON `null`, do not simply call `setReviewNote(null)` assuming every converter writes what you want. Use explicit sub-document/SQL++ mutations or model update operations explicitly in the service.
 
-Cẩn thận với **JSON Merge Patch (RFC 7396)**: trong chuẩn đó, null thường mang nghĩa **xóa member**, không phải “lưu literal null”. Nếu API của bạn tuân chuẩn Merge Patch thì không được tự định nghĩa null là SET_NULL mà không ghi rõ sự khác biệt. Cần phân biệt HTTP JSON, cấu trúc update ở service và JSON body trong Couchbase.
+Watch out for **JSON Merge Patch (RFC 7396)**: in that standard, `null` means **delete member**, not "store literal null." If your API follows Merge Patch, do not redefine `null` as `SET_NULL` without documenting the deviation. Keep HTTP JSON, service update commands, and Couchbase JSON bodies cleanly separated.
 
-## 9. SET NULL và UNSET trong SQL++ khác nhau
+## 9. SET NULL and UNSET Differ in SQL++
 
-Với một document Product:
+Given a `Product` document:
 
 ~~~json
 {
-  "name": "Cà phê",
-  "review_note": "Đang kiểm tra"
+  "name": "Coffee",
+  "review_note": "Under review"
 }
 ~~~
 
-Để giữ key nhưng thay giá trị bằng JSON null:
+To keep the key while setting its value to JSON null:
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -471,16 +471,16 @@ USE KEYS "product::coffee250"
 SET p.review_note = NULL;
 ~~~
 
-Kết quả body theo ý định:
+Intended body result:
 
 ~~~json
 {
-  "name": "Cà phê",
+  "name": "Coffee",
   "review_note": null
 }
 ~~~
 
-Để loại hẳn key khỏi body:
+To remove the key completely from the body:
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -488,42 +488,42 @@ USE KEYS "product::coffee250"
 UNSET p.review_note;
 ~~~
 
-Kết quả body theo ý định:
+Intended body result:
 
 ~~~json
 {
-  "name": "Cà phê"
+  "name": "Coffee"
 }
 ~~~
 
-Sau thao tác đầu, `review_note IS NULL` đúng; sau thao tác thứ hai, `review_note IS MISSING` đúng. Cả hai đều làm document được mutation, vì vậy **CAS thay đổi**. Nếu ứng dụng đã đọc trước bằng Spring Data `@Version`, một lần `save` với CAS cũ có thể báo xung đột.
+After the first operation, `review_note IS NULL` is true; after the second, `review_note IS MISSING` is true. Both mutate the document, so **CAS changes**. If the application already loaded the entity with Spring Data `@Version`, a `save` with the old CAS will report a conflict.
 
-**Không dùng `SET p.review_note = NULL` và `UNSET p.review_note` thay thế lẫn nhau**. Hệ thống logging, audit, data export, index và business logic có thể phân biệt hai trạng thái.
+**Never treat `SET p.review_note = NULL` and `UNSET p.review_note` as interchangeable.** Logging, auditing, data exports, indexes, and business logic can distinguish the two states.
 
-## 10. Migration document cũ: chỉ đặt default khi đủ bằng chứng
+## 10. Migrating Legacy Documents: Apply Defaults Only with Sufficient Evidence
 
-Giả sử trước đây Product chưa có field `visibility`, nhưng từ phiên bản mới mỗi Product phải có `visibility`. Quy tắc được đồng ý: **chỉ document thiếu field mới nhận `"DRAFT"`**, không động đến `visibility:null` vì đó là trạng thái cần xử lý thủ công.
+Suppose `Product` previously lacked `visibility`, while the new version requires every `Product` to have `visibility`. Agreed rule: **only documents missing the field receive `"DRAFT"`**; leave `visibility: null` untouched because it requires manual review.
 
-Quy trình:
+Workflow:
 
-1. Đếm document `visibility IS MISSING`, `IS NULL`, `IS VALUED` theo loại document và collection.
-2. Kiểm tra sample JSON để bảo đảm không vô tình áp default cho dữ liệu không phải Product.
-3. Bảo đảm writer mới luôn ghi `visibility` hợp lệ trước khi/đồng thời với migration.
-4. Backup và lập phương án rollback hoặc sửa có điều kiện/idempotency.
-5. Chạy batch nhỏ, theo dõi lỗi CAS, index lag và tác động lên truy vấn.
-6. Đối chiếu tỷ lệ MISSING/NULL/VALUE sau mỗi batch; chỉ mở rộng khi kết quả đúng.
+1. Count documents with `visibility IS MISSING`, `IS NULL`, and `IS VALUED` per document type and collection.
+2. Inspect sample JSON to make sure defaults are not accidentally applied to non-Product documents.
+3. Ensure new writers always write valid `visibility` before or alongside migration.
+4. Back up data and prepare rollback or conditional/idempotent fixes.
+5. Run small batches, monitoring CAS errors, index lag, and query impact.
+6. Reconcile MISSING/NULL/VALUE ratios after each batch; scale out only when verified.
 
-Ví dụ SQL++ giả định body có `entity_kind: "PRODUCT"`:
+Example SQL++ assuming bodies contain `entity_kind: "PRODUCT"`:
 
 ~~~sql
--- Xác định số document cũ cần migration:
+-- Determine how many legacy documents need migration:
 SELECT COUNT(1) AS missingCount
 FROM `shop`.`catalog`.`products` AS p
 WHERE p.entity_kind = "PRODUCT"
   AND p.visibility IS MISSING;
 ~~~
 
-Chỉ sau khi thống nhất business default:
+Only after agreeing on the business default:
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -532,19 +532,19 @@ WHERE p.entity_kind = "PRODUCT"
   AND p.visibility IS MISSING;
 ~~~
 
-Nếu JSON thực tế không có `entity_kind`, hãy dùng điều kiện phân loại **thực sự tồn tại** (ví dụ một `_class` đã xác minh), hoặc một quy trình theo document key được xác nhận. **Không tự phát minh một field type filter rồi chạy UPDATE**.
+If actual JSON lacks `entity_kind`, use a discriminator predicate that **genuinely exists** (such as a verified `_class`) or a verified document-key list. **Never invent a type-filter field and run UPDATE.**
 
-Quan trọng:
+Important:
 
-- Lệnh chỉ cập nhật **MISSING**. Document có `visibility:null` không bị chuyển thành `DRAFT`.
-- Các writer đang hoạt động có thể ghi đồng thời; SQL++ UPDATE không tự bảo đảm không xảy ra conflict nghiệp vụ với service.
-- Một batch mutation có thể làm secondary index phải cập nhật; cần đo chi phí và scan consistency.
-- Đảm bảo chính sách **preserve expiry** nếu dữ liệu có TTL. Không suy rằng mọi đường cập nhật đều giữ hoặc đặt lại expiry giống nhau; kiểm tra API/options/server version.
-- Nếu toàn bộ bộ dữ liệu lớn, cần chia batch có kiểm soát, backup và xác nhận tỷ lệ sai lệch, không chạy UPDATE diện rộng không giám sát.
+- The statement updates only **MISSING**. Documents with `visibility: null` are not converted to `"DRAFT"`.
+- Active writers may write concurrently; a SQL++ `UPDATE` does not automatically prevent business conflicts with services.
+- Batch mutations trigger secondary index updates; measure overhead and scan consistency.
+- Ensure a **preserve expiry** policy if documents carry TTL. Do not assume every update path preserves or resets expiry identically; check APIs, options, and server version.
+- For large datasets, run controlled batches with backups and mismatch audits rather than unmonitored cluster-wide `UPDATE`s.
 
-### 10.1. Không nên tự chuyển NULL thành MISSING
+### 10.1. Do Not Blindly Convert NULL to MISSING
 
-Có thể có yêu cầu xóa trường `review_note:null` khỏi các document để tiết kiệm và thống nhất schema:
+Someone might ask to strip `review_note: null` fields to save space and unify schemas:
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -552,20 +552,20 @@ UNSET p.review_note
 WHERE p.review_note IS NULL;
 ~~~
 
-Đây là **thay đổi ý nghĩa dữ liệu** nếu client trước đây phân biệt “người dùng đã xóa ghi chú” (NULL) với “chưa từng có field ghi chú” (MISSING). Chỉ áp dụng khi mọi reader, API contract và yêu cầu audit chấp nhận gộp hai trạng thái.
+This **changes data semantics** if clients previously distinguished "user cleared the note" (NULL) from "note field never existed" (MISSING). Apply only when all readers, API contracts, and audit rules agree to merge the two states.
 
-## 11. Index và truy vấn dữ liệu chất lượng kém
+## 11. Indexes and Querying Low-Quality Data
 
-Một index thông thường được xây dựng dựa trên các giá trị/biểu thức của document. Với field MISSING, **quy tắc index bao gồm hoặc loại document**, nhất là ở leading index key, có thể ảnh hưởng cách optimizer dùng index. Không giả định chỉ cần:
+A standard index is built from document values/expressions. For MISSING fields, **index inclusion/exclusion rules**, especially on the leading index key, affect whether and how the optimizer uses an index. Never assume that merely creating:
 
 ~~~sql
 CREATE INDEX ix_products_visibility
 ON `shop`.`catalog`.`products`(visibility);
 ~~~
 
-là mọi truy vấn `visibility IS MISSING` hay `IFMISSING(visibility, ...)` đều sử dụng index tối ưu.
+makes every `visibility IS MISSING` or `IFMISSING(visibility, ...)` query use the index optimally.
 
-Cần thử:
+Test with:
 
 ~~~sql
 EXPLAIN
@@ -574,7 +574,7 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.visibility IS MISSING;
 ~~~
 
-và so với:
+and compare with:
 
 ~~~sql
 EXPLAIN
@@ -583,25 +583,25 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.visibility = "DRAFT";
 ~~~
 
-Nếu nghiệp vụ dùng truy vấn `IFMISSING(p.visibility, "DRAFT")`, hãy kiểm tra xem optimizer có dùng index nào, khi nào cần expression index hoặc nên migration field để có schema thống nhất. Không tạo index theo suy đoán; đo `EXPLAIN`, latency và tác động ghi.
+If business logic queries `IFMISSING(p.visibility, "DRAFT")`, inspect whether the optimizer picks an index, when an expression index is needed, or whether migrating the field for uniform schema is better. Never create indexes on guesswork; check `EXPLAIN`, latency, and write impact.
 
-### 11.1. Nhận biết schema sai kiểu dù field có giá trị
+### 11.1. Detecting Wrong Types Even When a Field Is Valued
 
-`IS VALUED` không kiểm tra dữ liệu có đúng kiểu. Ví dụ:
+`IS VALUED` does not check data type. For example:
 
 ~~~json
 {"stock_quantity": "12"}
 ~~~
 
-khác về kiểu với:
+differs in type from:
 
 ~~~json
 {"stock_quantity": 12}
 ~~~
 
-Một document chứa string `"12"` có thể vượt kiểm tra `IS VALUED`, nhưng mapper Java `Integer` hoặc biểu thức số học có thể xử lý khác nhau tùy converter. Tách kiểm tra **sự tồn tại** khỏi kiểm tra **kiểu và miền giá trị**.
+A document containing string `"12"` passes `IS VALUED`, yet a Java `Integer` mapper or arithmetic expression may handle it differently depending on the converter. Separate **presence** checks from **type and range** checks.
 
-SQL++ hỗ trợ các hàm kiểm tra kiểu như `ISNUMBER(...)` theo ngữ cảnh phiên bản; ví dụ:
+SQL++ supports type-checking functions such as `ISNUMBER(...)` depending on version context; for example:
 
 ~~~sql
 SELECT META(p).id AS productKey
@@ -610,11 +610,11 @@ WHERE p.stock_quantity IS VALUED
   AND NOT ISNUMBER(p.stock_quantity);
 ~~~
 
-Kiểm tra tính tương thích của hàm trên đúng phiên bản Couchbase Server và phân biệt dữ liệu kiểu sai với dữ liệu âm. Khi tính tiền, tồn kho và trạng thái bảo mật, nên **từ chối/đưa vào luồng sửa dữ liệu** thay vì ép kiểu ngầm không kiểm soát.
+Verify function compatibility on your target Couchbase Server version and distinguish wrong-type data from negative numbers. For money, inventory, and security state, **reject or route to data remediation** rather than performing uncontrolled implicit casts.
 
-## 12. Repository, CouchbaseTemplate và SDK: chọn nơi kiểm tra trạng thái
+## 12. Repositories, CouchbaseTemplate, and SDK: Choosing Where to Inspect State
 
-Repository nhận một entity có các kiểu Java đã ánh xạ:
+Repositories receive an entity with mapped Java types:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -630,12 +630,12 @@ Product product = productRepository
 
 Integer stock = product.getStockQuantity();
 if (stock == null) {
-    // Chưa có số lượng tin cậy trong mô hình Java đã materialize.
-    // Không kết luận JSON gốc là MISSING hay NULL chỉ từ dòng này.
+    // No reliable quantity in the materialized Java model.
+    // Do not conclude whether raw JSON was MISSING or NULL from this line alone.
 }
 ~~~
 
-Đây thường là đường **Key-Value theo document key**, không cần secondary index. `CouchbaseTemplate` cũng dùng thông tin entity mapping:
+This typically uses the **Key-Value path by document key**, needing no secondary index. `CouchbaseTemplate` uses the same entity mapping metadata:
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -645,7 +645,7 @@ public Product load(CouchbaseTemplate template, String key) {
 }
 ~~~
 
-Nếu cần **phân biệt chính xác MISSING và NULL từ JSON gốc**, hãy đọc phần body qua Couchbase Java SDK hoặc query SQL++ có biểu thức `IS MISSING`/`IS NULL` trước khi converter biến thành property Java:
+If you must **accurately distinguish MISSING from NULL in raw JSON**, read the body via the Couchbase Java SDK or query SQL++ with `IS MISSING`/`IS NULL` before converters collapse them into Java properties:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -663,49 +663,49 @@ boolean hasStockField = body.containsKey("stock_quantity");
 Object rawStock = hasStockField ? body.get("stock_quantity") : null;
 
 if (!hasStockField) {
-    // MISSING: JSON không có key stock_quantity.
+    // MISSING: JSON lacks the stock_quantity key.
 } else if (rawStock == null) {
-    // NULL: key tồn tại nhưng JSON value là null.
+    // NULL: key exists but JSON value is null.
 } else {
-    // VALUE: phải kiểm tra kiểu và ràng buộc trước khi sử dụng.
+    // VALUE: must validate type and constraints before using.
 }
 ~~~
 
-Cách kiểm tra này giữ thông tin tồn tại của **key trong body**, thay vì chỉ đọc một `Integer`. Khi dữ liệu cần tính nhất quán, đọc body một lần và xử lý trên cùng snapshot; đừng gọi repository, sau đó gọi SDK riêng rồi giả định document không thể đổi giữa hai lần đọc.
+This check preserves **key presence in the body** instead of reading only an `Integer`. When consistency matters, read the body once and inspect that same snapshot; never call the repository and then call the SDK separately assuming the document could not change in between.
 
-Bên cạnh đó, kết quả `GetResult` còn có CAS metadata. Nếu cần cập nhật có điều kiện, phối hợp thao tác mutation theo CAS để chống ghi đè đồng thời.
+In addition, `GetResult` provides CAS metadata. When conditional updates are needed, coordinate mutations with CAS to prevent concurrent overwrites.
 
-## 13. CAS, transaction, TTL và reactive không loại bỏ sự khác biệt
+## 13. CAS, Transactions, TTL, and Reactive Do Not Erase These Distinctions
 
-| Cơ chế | Liên quan đến MISSING/NULL/default như thế nào? |
+| Mechanism | How It Relates to MISSING/NULL/Defaults |
 | --- | --- |
-| **CAS / `@Version`** | Hai request cùng đọc rồi cập nhật field có thể xung đột; khi retry phải đọc lại và tính lại policy cho giá trị hiện hành |
-| **Transaction** | Khi nhiều document phải cùng được migration/ghi theo bất biến nghiệp vụ, xem xét transaction đa document; một lệnh `save` mỗi document riêng không tự tạo transaction |
-| **TTL / expiry** | Metadata hết hạn nằm ngoài JSON body; field JSON `expires_at:null` không tự đặt/xóa TTL |
-| **SQL++ index** | Truy vấn MISSING/NULL có hành vi index riêng; `EXPLAIN` và index consistency quan trọng |
-| **Reactive API** | `Mono<Product>`/`Flux<Product>` không tự giữ được trạng thái JSON đã mất khi ánh xạ thành `Integer null`; cần DTO/SDK/SQL++ nếu phải phân biệt |
-| **Collection** | Cùng tên field có thể có hợp đồng khác nhau ở collections khác; áp dụng migration đúng keyspace và loại entity |
+| **CAS / `@Version`** | Concurrent requests reading and updating a field can conflict; retries must re-read and re-evaluate policies on the current value |
+| **Transactions** | When multiple documents must be migrated/written together under business invariants, consider multi-doc transactions; separate `save` calls do not form a transaction |
+| **TTL / expiry** | Expiration metadata lives outside the JSON body; a JSON field `expires_at: null` does not set or clear TTL |
+| **SQL++ indexes** | Queries on MISSING/NULL have distinct index behavior; `EXPLAIN` and index consistency matter |
+| **Reactive API** | `Mono<Product>`/`Flux<Product>` cannot recover JSON state lost once mapped to `Integer null`; use DTOs/SDK/SQL++ if distinction is required |
+| **Collections** | The same field name can have different contracts across collections; target migrations to the exact keyspace and entity type |
 
-Giả sử service A viết `review_note:null` qua SQL++, còn service B đã đọc Product trước đó với CAS cũ. Lần `save` của B có thể bị từ chối do CAS mismatch. B không nên retry bằng cách ghi lại snapshot cũ: làm vậy có thể **khôi phục ghi chú đã được xóa**. Đọc lại dữ liệu và áp dụng lại ý định PATCH là yêu cầu quan trọng.
+Suppose service A sets `review_note: null` via SQL++, while service B previously loaded `Product` with an older CAS. B's `save` is rejected due to CAS mismatch. B must never retry by blindly re-saving the stale snapshot: doing so would **resurrect the cleared note**. Re-reading data and re-applying the PATCH intent is essential.
 
-Reactive chỉ thay đổi cách điều phối I/O; nó không tạo ràng buộc schema hay quy tắc default mới. Nếu cần đọc document và PATCH với concurrency cao, vẫn phải kiểm tra CAS, giới hạn retry và side effects.
+Reactive APIs only alter I/O scheduling; they do not enforce schema constraints or add default rules. High-concurrency document PATCHes still require CAS checks, bounded retries, and idempotency around side effects.
 
-## 14. Test matrix: phân biệt đủ trạng thái trên Couchbase thật
+## 14. Test Matrix: Verifying Every State Against Real Couchbase
 
-Một bộ test tốt tạo fixture với **đúng JSON body**, rồi đọc/ghi qua các đường ứng dụng dùng thực tế.
+A strong test suite creates fixtures with **exact JSON bodies**, then reads and writes through the paths the application actually uses.
 
-| Fixture | JSON | Điều cần xác nhận |
+| Fixture | JSON | What to Verify |
 | --- | --- | --- |
-| A | `{"name":"A"}` | SQL++ `IS MISSING` đúng; entity nhận gì khi materialize? |
-| B | `{"name":"B","stock_quantity":null}` | SQL++ `IS NULL` đúng; Java wrapper có null không? |
-| C | `{"name":"C","stock_quantity":0}` | SQL++ `IS VALUED` đúng; Java giữ số 0 |
-| D | `{"name":"D","stock_quantity":12}` | Java giữ số 12 |
-| E | `{"name":"E","tags":[]}` | List rỗng, không bị coi là thiếu |
-| F | `{"name":"F","tags":null}` | Xử lý null có chủ đích |
-| G | `{"name":"G","stock_quantity":"12"}` | Sai kiểu; phải phát hiện/chính sách converter rõ |
-| H | `{"name":"H","visibility":"DRAFT"}` | Giá trị mặc định đã persist, query/index thấy được |
+| A | `{"name":"A"}` | SQL++ `IS MISSING` is true; what does the entity receive on materialization? |
+| B | `{"name":"B","stock_quantity":null}` | SQL++ `IS NULL` is true; is the Java wrapper null? |
+| C | `{"name":"C","stock_quantity":0}` | SQL++ `IS VALUED` is true; Java preserves `0` |
+| D | `{"name":"D","stock_quantity":12}` | Java preserves `12` |
+| E | `{"name":"E","tags":[]}` | Empty list, not treated as missing |
+| F | `{"name":"F","tags":null}` | Intentional null handling |
+| G | `{"name":"G","stock_quantity":"12"}` | Type mismatch; detected or handled by explicit converter policy |
+| H | `{"name":"H","visibility":"DRAFT"}` | Persisted default visible to queries and indexes |
 
-### 14.1. SQL++ kiểm chứng ba trạng thái
+### 14.1. SQL++ Verifying All Three States
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -718,52 +718,52 @@ FROM `shop`.`catalog`.`products` AS p
 USE KEYS ["product::a", "product::b", "product::c", "product::d"];
 ~~~
 
-Bài test cần so **field presence** trong kết quả, không chỉ so giá trị string. Nếu dùng DTO record mà mọi field đều bắt buộc, phải tính đến projection `MISSING` có thể làm thiếu component.
+Tests should assert **field presence** in results, not just stringified values. When using DTO records where every component is required, account for `MISSING` projections omitting keys.
 
-### 14.2. Kiểm tra idempotency của migration
+### 14.2. Testing Migration Idempotency
 
-Sau migration `visibility IS MISSING` → `DRAFT`, chạy lại migration trên cùng tập dữ liệu:
+After migrating `visibility IS MISSING` → `DRAFT`, re-run the migration on the same dataset:
 
-- Không có document nào bị cập nhật lần hai nếu `visibility` đã có.
-- Document `visibility:null` vẫn giữ nguyên theo chính sách.
-- Document `visibility:"PUBLIC"` không đổi.
-- Writer khác có thể tạo document thiếu mới nếu chưa sửa code; phải kiểm tra luồng ghi đồng thời.
-- Cần đo biến động CAS/expiry và index, không chỉ đếm số document.
+- Zero documents are updated a second time if `visibility` is already present.
+- Documents with `visibility: null` remain unchanged per policy.
+- Documents with `visibility: "PUBLIC"` remain unchanged.
+- Other writers running old code might create new documents missing the field; verify concurrent write paths.
+- Monitor CAS/expiry changes and index updates, not just document counts.
 
-### 14.3. Kiểm thử PATCH
+### 14.3. Testing PATCH
 
-Đối với `reviewNote`, tạo bốn request: field vắng mặt, `null`, `""`, chuỗi thật. Sau mỗi request, đọc **body JSON gốc** và xác nhận đúng ý nghĩa KEEP, SET_NULL, REMOVE hoặc SET_VALUE theo hợp đồng API. Nếu thay đổi được xác định là REMOVE, field phải **không còn key**, chứ không chỉ có Java `null`.
+For `reviewNote`, send four requests: field omitted, `null`, `""`, and a real string. After each request, inspect the **raw JSON body** and confirm exact `KEEP`, `SET_NULL`, `REMOVE`, or `SET_VALUE` semantics per the API contract. If the contract specifies `REMOVE`, the key must be **absent**, not merely Java `null`.
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Java `int stockQuantity` bằng 0 dù dữ liệu cũ chưa có field | Primitive không giữ được trạng thái “chưa biết” | Dùng wrapper/trạng thái miền và kiểm tra dữ liệu cũ |
-| API trả `DRAFT` nhưng SQL++ lọc DRAFT không thấy document | Default chỉ được áp dụng khi đọc, JSON vẫn MISSING | Đồng bộ query fallback hoặc migration có chủ đích |
-| `IS NOT NULL` trả cả document thiếu field | Hiểu sai semantics SQL++ | Dùng `IS VALUED` để loại cả NULL và MISSING |
-| `IFMISSING` không thay `null` | Hàm chỉ xử lý MISSING | Dùng `IFMISSINGORNULL` nếu hợp đồng cho phép gộp |
-| PATCH không gửi field nhưng service lại xóa giá trị | DTO không theo dõi field presence | Kiểm tra JsonNode/presence, phân tách KEEP |
-| PATCH gửi `null` nhưng DB vẫn không đổi | Mapper/patch handler bỏ qua null | Xác định SET_NULL hay REMOVE và dùng mutation rõ ràng |
-| Java `tags` rỗng nhưng Couchbase không có field | Giá trị khởi tạo/constructor che mất MISSING | Kiểm tra JSON gốc và test materialization |
-| Document cũ khiến record constructor ném lỗi | Field mới bắt buộc mà JSON cũ thiếu hoặc null | Reader tương thích hoặc migration có kiểm chứng |
-| `IS VALUED` vẫn chấp nhận `stock_quantity:"12"` | `VALUED` không kiểm tra kiểu | Kiểm tra kiểu và miền giá trị riêng |
-| `SET field=NULL` bị coi là xóa field | Nhầm NULL với MISSING | Dùng `UNSET` khi thực sự cần xóa key |
-| Migration làm mất dữ liệu mới hơn | Ghi cạnh tranh, điều kiện WHERE không đủ | Dùng CAS/transaction hoặc batch có điều kiện và đối chiếu |
-| Query MISSING chậm dù có index | Index không bao phủ MISSING/biểu thức fallback | Kiểm tra `EXPLAIN`, đổi index/query hoặc chuẩn hóa dữ liệu |
-| TTL thay đổi sau migration | Tùy chọn expiry/preserve expiry chưa được thiết kế | Xác minh cách mutation xử lý expiry |
-| API HTTP và JSON body Couchbase khác nhau | Jackson/DTO, mapper Couchbase là hai cơ chế | Phân biệt hợp đồng HTTP và persistence |
+| Java `int stockQuantity` reads as `0` despite old doc lacking field | Primitives cannot represent "unknown" | Use wrappers/domain states and audit legacy data |
+| API returns `DRAFT` yet SQL++ filtering `DRAFT` misses documents | Default applied only on read; JSON remains MISSING | Align query fallbacks or run an intentional migration |
+| `IS NOT NULL` returns documents missing the field | Misunderstood SQL++ semantics | Use `IS VALUED` to exclude both NULL and MISSING |
+| `IFMISSING` does not replace `null` | Function handles MISSING only | Use `IFMISSINGORNULL` if contract permits merging |
+| PATCH omits field yet service clears value | DTO does not track field presence | Inspect `JsonNode`/presence; separate KEEP |
+| PATCH sends `null` yet DB stays unchanged | Mapper/patch handler skips nulls | Decide between SET_NULL and REMOVE and emit explicit mutation |
+| Java `tags` is empty yet Couchbase lacks the field | Initializer/constructor masks MISSING | Inspect raw JSON and test materialization |
+| Legacy doc makes record constructor throw | Newly required field is missing/null in old JSON | Compatible reader or verified migration |
+| `IS VALUED` accepts `stock_quantity: "12"` | `VALUED` does not check types | Validate types and value ranges separately |
+| `SET field=NULL` assumed to delete the field | Confused NULL with MISSING | Use `UNSET` when the key must be removed |
+| Migration overwrites newer data | Concurrent writes or overly broad WHERE clause | Use CAS/transactions or conditional batches with reconciliation |
+| MISSING query is slow despite an index | Index does not cover MISSING/fallback expressions | Check `EXPLAIN`, adjust index/query, or normalize data |
+| TTL resets after migration | Expiry/preserve-expiry options overlooked | Verify how mutations handle expiry |
+| HTTP API and Couchbase JSON differ | Jackson/DTO and Couchbase mapper are separate layers | Keep HTTP and persistence contracts distinct |
 
-## 16. Bài thực hành: dữ liệu Order có trường giảm giá mới
+## 16. Practice Exercise: Order Data with a New Discount Field
 
-**Đề bài:** hệ thống có `Order` trong `shop.sales.orders`. Field `discount_percent` mới được thêm ở schema phiên bản 2, nhưng document cũ của schema 1 chưa có. Quy tắc được đội nghiệp vụ xác nhận:
+**Prompt:** a system has `Order` in `shop.sales.orders`. Field `discount_percent` was added in schema version 2, while legacy schema version 1 documents lack it. Approved business rules:
 
-- **MISSING:** đơn schema cũ không có giảm giá; khi hiển thị có thể coi là `0` và migration sang `0`.
-- **NULL:** giảm giá đang chờ kiểm duyệt; **không** tự đổi thành `0`.
-- **Số `0`:** không có giảm giá và đã xác nhận.
-- **Số dương `1..100`:** phần trăm giảm giá hợp lệ.
-- **Số âm hoặc kiểu string:** dữ liệu sai cần đưa vào quy trình sửa.
+- **MISSING:** legacy schema orders had no discount; display as `0` and migrate to `0`.
+- **NULL:** discount is pending review; **do not** auto-convert to `0`.
+- **Number `0`:** confirmed no discount.
+- **Positive `1..100`:** valid discount percentage.
+- **Negative or string type:** corrupted data requiring remediation.
 
-Document mẫu:
+Sample documents:
 
 ~~~json
 {"schema_version":1,"status":"CONFIRMED"}
@@ -777,7 +777,7 @@ Document mẫu:
 {"schema_version":2,"discount_percent":0,"status":"CONFIRMED"}
 ~~~
 
-### 16.1. Query hiển thị nhưng giữ NULL
+### 16.1. Display Query Preserving NULL
 
 ~~~sql
 SELECT META(o).id AS orderKey,
@@ -787,9 +787,9 @@ SELECT META(o).id AS orderKey,
 FROM `shop`.`sales`.`orders` AS o;
 ~~~
 
-`effectiveDiscount` nhận `0` nếu MISSING, nhưng giữ `null` nếu đang REVIEW. UI phải hiểu `pendingReview` thay vì luôn in `0%`.
+`effectiveDiscount` receives `0` when MISSING, yet stays `null` during REVIEW. The UI must check `pendingReview` instead of printing `0%` unconditionally.
 
-### 16.2. Migration chỉ dành cho schema cũ
+### 16.2. Migration Targeting Old Schema Only
 
 ~~~sql
 UPDATE `shop`.`sales`.`orders` AS o
@@ -799,62 +799,62 @@ WHERE o.schema_version = 1
   AND o.discount_percent IS MISSING;
 ~~~
 
-Chỉ dùng truy vấn này sau khi backup, kiểm tra schema cũ và writer đồng thời. Khi field `discount_percent` có NULL, lệnh này **không đổi** nó, bất kể version là 1 hay 2. Những document thiếu `schema_version` phải được phân loại riêng.
+Run this query only after backups, old-schema audits, and concurrent-writer checks. When `discount_percent` is NULL, this statement **leaves it untouched**, regardless of version 1 or 2. Documents missing `schema_version` must be classified separately.
 
-### 16.3. Java code đọc dữ liệu đã ánh xạ
+### 16.3. Java Code Reading Mapped Data
 
 ~~~java
 public String discountLabel(Integer discountPercent) {
     if (discountPercent == null) {
-        return "Chưa có kết quả giảm giá";
+        return "Discount not yet determined";
     }
     if (discountPercent < 0 || discountPercent > 100) {
-        throw new IllegalArgumentException("Giảm giá không hợp lệ");
+        throw new IllegalArgumentException("Invalid discount");
     }
     return discountPercent + "%";
 }
 ~~~
 
-Sau mapping, `Integer == null` **không đủ** để phân biệt MISSING với NULL, vì vậy logic áp `0` cho schema 1 phải dựa trên **đặc điểm schema nguồn hoặc giá trị đã được migration**, không tự chọn một trong hai khi chỉ còn `Integer`.
+After mapping, `Integer == null` is **not enough** to distinguish MISSING from NULL, so applying `0` for schema 1 must rely on **source schema attributes or migrated values**, never guessing between the two from a bare `Integer`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`{"x":null}` và `{}` có giống nhau không?** Không. Một cái là NULL, một cái là MISSING.
-2. **`x IS NOT NULL` có loại MISSING trong SQL++ không?** Không; phải dùng `IS VALUED` nếu cần loại cả hai.
-3. **`IFMISSING(x,0)` biến `null` thành 0 không?** Không.
-4. **`IFMISSINGORNULL(x,0)` có biến `null` thành 0 không?** Có; chỉ dùng khi nghiệp vụ cho phép.
-5. **Giá trị `false`, `0`, `""`, `[]` có phải MISSING?** Không; chúng là các giá trị JSON có mặt.
-6. **`Integer` null có chứng minh JSON gốc có `"x":null` không?** Không; có thể là field MISSING.
-7. **Thêm default vào constructor có sửa document cũ không?** Không, trừ khi sau đó ghi lại document hoặc chạy migration.
-8. **`SET x=NULL` khác `UNSET x` thế nào?** SET tạo/giữ key với null; UNSET xóa key.
-9. **PATCH `{}` có nên xóa một field không được gửi?** Không, nếu hợp đồng dùng thiếu field là KEEP.
-10. **Có cần secondary index để `findById(key)` không?** Không, đó là KV theo document key.
-11. **Reactive repository có giữ được MISSING/NULL nếu map cùng thành Java null không?** Không; I/O không chặn không tự giữ thông tin đã mất.
-12. **CAS có đổi khi mutation field từ MISSING thành NULL không?** Có nếu document được ghi thành công; CAS thuộc metadata mutation.
+1. **Are `{"x":null}` and `{}` identical?** No. One is NULL; the other is MISSING.
+2. **Does `x IS NOT NULL` exclude MISSING in SQL++?** No; use `IS VALUED` to exclude both.
+3. **Does `IFMISSING(x,0)` turn `null` into `0`?** No.
+4. **Does `IFMISSINGORNULL(x,0)` turn `null` into `0`?** Yes; use only when business rules allow it.
+5. **Are `false`, `0`, `""`, `[]` considered MISSING?** No; they are present JSON values.
+6. **Does a null `Integer` prove the raw JSON had `"x":null`?** No; the field could be MISSING.
+7. **Does adding a default in a constructor fix legacy documents?** No, unless the document is subsequently saved or migrated.
+8. **How does `SET x=NULL` differ from `UNSET x`?** `SET` creates/keeps the key with null; `UNSET` deletes the key.
+9. **Should PATCH `{}` delete an omitted field?** No, if the contract defines omitted fields as KEEP.
+10. **Is a secondary index needed for `findById(key)`?** No, that is a key-based KV lookup.
+11. **Can a reactive repository preserve MISSING/NULL if both map to Java null?** No; non-blocking I/O does not recover discarded distinction.
+12. **Does CAS change when mutating a field from MISSING to NULL?** Yes, if the document write succeeds; CAS tracks document mutations.
 
-## 17. Checklist áp dụng
+## 17. Application Checklist
 
-- [ ] Viết hợp đồng nghiệp vụ rõ cho từng field: MISSING, NULL, VALUE và default.
-- [ ] Không coi `0`, `false`, `""`, `[]`, `{}` là “không có giá trị”.
-- [ ] Dùng `IS MISSING`, `IS NULL`, `IS VALUED` thay vì suy đoán theo so sánh với NULL.
-- [ ] Chọn `IFMISSING` hoặc `IFMISSINGORNULL` theo đúng ý nghĩa muốn giữ/bỏ.
-- [ ] Khi dùng `Integer`/`Boolean`/record, ghi rõ giới hạn thông tin mất sau mapping.
-- [ ] Mọi default phải được đặt ở một tầng cụ thể: read fallback, factory nghiệp vụ hoặc migration.
-- [ ] Không dùng constructor persistence để tự tạo dữ liệu lịch sử mới.
-- [ ] Định nghĩa rõ hợp đồng PATCH: KEEP, SET_VALUE, SET_NULL, REMOVE.
-- [ ] Dùng `UNSET` để xóa key, `SET NULL` để ghi literal null.
-- [ ] Trước migration, thống kê MISSING/NULL/VALUE, sai kiểu và schema version cũ.
-- [ ] Bảo vệ CAS, expiry và writer đồng thời khi cập nhật document.
-- [ ] Kiểm tra `EXPLAIN` nếu truy vấn MISSING/NULL/fallback theo nhiều document.
-- [ ] Xác minh hành vi converter với JSON thật, không chỉ unit test một Java constructor.
-- [ ] Dùng DTO và policy rõ ràng khi HTTP JSON khác JSON được Spring Data lưu.
+- [ ] Write an explicit domain contract per field: MISSING, NULL, VALUE, and defaults.
+- [ ] Never treat `0`, `false`, `""`, `[]`, or `{}` as "no value."
+- [ ] Use `IS MISSING`, `IS NULL`, and `IS VALUED` instead of guessing from NULL comparisons.
+- [ ] Choose `IFMISSING` vs. `IFMISSINGORNULL` per exact preserve/coalesce semantics.
+- [ ] When using `Integer`/`Boolean`/records, document what distinctions are lost after mapping.
+- [ ] Place every default at one explicit layer: read fallback, business factory, or migration.
+- [ ] Never use persistence constructors to fabricate fresh historical timestamps or IDs.
+- [ ] Define clear PATCH contracts: KEEP, SET_VALUE, SET_NULL, REMOVE.
+- [ ] Use `UNSET` to remove keys and `SET NULL` to write literal null.
+- [ ] Before migrating, audit MISSING/NULL/VALUE distributions, wrong types, and legacy schema versions.
+- [ ] Protect CAS, expiry, and concurrent writers when updating documents.
+- [ ] Inspect `EXPLAIN` when querying MISSING/NULL/fallbacks across collections.
+- [ ] Verify converter behavior against real JSON rather than unit-testing Java constructors alone.
+- [ ] Use explicit DTOs and policies when HTTP JSON differs from Spring Data persistence JSON.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): phân biệt MISSING và NULL trong mô hình dữ liệu SQL++.
-- [Couchbase Server — Comparison Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS MISSING`, `IS NULL`, `IS VALUED` và toán tử so sánh.
-- [Couchbase Server — Conditional Functions for Unknowns](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/condfununknown.html): `IFMISSING`, `IFNULL`, `IFMISSINGORNULL` và `COALESCE`.
-- [Couchbase Server — UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): `SET`, `UNSET`, điều kiện UPDATE và xử lý các field trong JSON.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Field`, object creation, constructor, `@Id`/`@Version` và mapping.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy cập KV theo key, SQL++ query.
-- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor, record và property population khi dữ liệu có thể thiếu.
+- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html): distinguishing MISSING and NULL in the SQL++ data model.
+- [Couchbase Server — Comparison Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS MISSING`, `IS NULL`, `IS VALUED`, and comparison operators.
+- [Couchbase Server — Conditional Functions for Unknowns](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/condfununknown.html): `IFMISSING`, `IFNULL`, `IFMISSINGORNULL`, and `COALESCE`.
+- [Couchbase Server — UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): `SET`, `UNSET`, UPDATE predicates, and manipulating JSON fields.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Field`, object creation, constructors, `@Id`/`@Version`, and mapping.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): key-based KV access and SQL++ queries.
+- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructors, records, and property population when data may be missing.

@@ -1,71 +1,71 @@
-# Xóa các đoạn đã mất khỏi nguồn và đối chiếu dữ liệu tồn dư
+# Deleting Removed Source Passages and Reconciling Residual Data
 
-Khi tài liệu nguồn bị sửa, thay thế hoặc xóa, các chunk đã tạo từ phiên bản cũ có thể vẫn nằm trong vector store. Người dùng tiếp tục tìm thấy nội dung đã bị gỡ khỏi nguồn, nội dung lỗi thời hoặc một đoạn trích không còn được phép sử dụng. Đây là dữ liệu tồn dư (orphan hoặc stale data), và nó làm sai lệch cả chất lượng retrieval lẫn chính sách lưu trữ.
+When a source document is modified, replaced, or deleted, chunks generated from the old version may remain in the vector store. Users continue finding content removed from the source, outdated information, or passages no longer permitted for use. This is residual data (orphan or stale data), and it degrades both retrieval quality and retention compliance.
 
-Để xử lý đúng, ingestion pipeline cần biết mỗi chunk đến từ nguồn nào, thuộc phiên bản nào và đang được quản lý bởi manifest nào. Sau mỗi lần đồng bộ hoàn chỉnh, hệ thống so sánh tập chunk mong đợi với tập chunk đã lưu, xóa các ID không còn hợp lệ và kiểm tra ngược để phát hiện vector không có bản ghi quản lý. Với yêu cầu xóa toàn bộ tài liệu, cần có quy trình tombstone, chặn retrieval ngay, xóa theo ID, xác minh backend và theo dõi các bản sao trong cache, index phụ, replica và backup.
+To handle this properly, the ingestion pipeline must know which source each chunk came from, which version it belongs to, and which manifest manages it. After each complete sync, the system compares the expected chunk set against stored chunks, deletes invalid IDs, and reverse-checks to detect vectors lacking management records. When deleting an entire document, you need a tombstone workflow, immediate retrieval blocking, deletion by ID, backend verification, and tracking of copies across caches, secondary indexes, replicas, and backups.
 
-Spring AI cung cấp các thao tác xóa trong VectorStore, nhưng không tự quản lý vòng đời của nguồn dữ liệu. Ứng dụng phải xây dựng manifest, quy tắc định danh, đồng bộ, retry và kiểm chứng theo đặc tính của backend. Bài học tập trung vào hệ thống Spring AI embeddings/vector store, nơi nội dung, embedding và metadata đều là dữ liệu dẫn xuất cần được quản lý nhất quán.
+Spring AI provides deletion operations in VectorStore, but does not automatically manage the lifecycle of data sources. The application must build manifests, identification rules, synchronization, retries, and verification tailored to backend characteristics. This lesson focuses on Spring AI embeddings/vector store systems, where content, embeddings, and metadata are all derived data that must be managed consistently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện chunk cũ và vector mồ côi sau khi nguồn thay đổi hoặc bị xóa.
-- Thiết kế manifest để đối chiếu nguồn, phiên bản, chunk và vector ID.
-- Dùng stable ID và content hash để phát hiện thay đổi chính xác.
-- Xây dựng quy trình reconcile có thể chạy lặp lại an toàn.
-- Xóa chunk đã mất bằng ID và xác minh dữ liệu tồn dư.
-- Dùng tombstone để chặn retrieval trong lúc chờ xóa vật lý.
-- Xử lý đồng bộ toàn phần, đồng bộ tăng dần và event đến sai thứ tự.
-- Bảo vệ dữ liệu khi ingestion lỗi giữa chừng hoặc backend có eventual consistency.
-- Theo dõi xóa trong index phụ, cache, replica, backup và log.
+- Identify stale chunks and orphan vectors after a source changes or is deleted.
+- Design a manifest to reconcile sources, versions, chunks, and vector IDs.
+- Use stable IDs and content hashes to accurately detect changes.
+- Build a reconciliation workflow that can be re-run safely.
+- Delete removed chunks by ID and verify residual data.
+- Use tombstones to block retrieval while awaiting physical deletion.
+- Handle full syncs, incremental syncs, and out-of-order events.
+- Protect data when ingestion fails mid-way or the backend has eventual consistency.
+- Track deletions across secondary indexes, caches, replicas, backups, and logs.
 
-## 1. Vì sao chunk cũ vẫn còn sau khi nguồn thay đổi?
+## 1. Why Do Old Chunks Remain After a Source Changes?
 
-Giả sử tài liệu policy-v4 có 12 chunk. Một lần cập nhật làm tài liệu còn 9 chunk vì ba đoạn đã bị xóa. Nếu pipeline chỉ gọi add cho 9 chunk mới mà không đối chiếu manifest cũ, ba chunk cũ vẫn tồn tại trong vector store. Similarity search vẫn có thể trả về các đoạn đó.
+Suppose document policy-v4 has 12 chunks. An update reduces the document to 9 chunks because three passages were removed. If the pipeline only calls add for the 9 new chunks without reconciling against the old manifest, the three old chunks remain in the vector store. Similarity search can still return those passages.
 
-Tương tự, nếu một file bị xóa khỏi kho nguồn nhưng pipeline chỉ xử lý các file còn lại, vector của file đã mất vẫn nằm trong index. Đây là lỗi phổ biến khi ingestion chỉ có chiều thêm/cập nhật mà thiếu bước reconcile và delete.
+Similarly, if a file is removed from the source repository while the pipeline only processes remaining files, vectors of the missing file stay in the index. This is a common bug when ingestion only has an add/update path without reconciliation and deletion steps.
 
-| Thay đổi ở nguồn | Trạng thái dữ liệu dẫn xuất | Việc cần làm |
+| Source Change | Derived Data State | Required Action |
 |---|---|---|
-| Nội dung không đổi | Chunk và embedding còn hợp lệ | Giữ nguyên, tránh embed lại |
-| Một đoạn thay đổi | Chunk cũ có thể không còn hợp lệ | Ghi chunk mới và xóa ID cũ |
-| Chunking thay đổi | Ranh giới và số lượng chunk thay đổi | Đối chiếu toàn bộ ID của document |
-| Tài liệu bị xóa | Tất cả chunk thuộc document trở thành stale | Tombstone và xóa toàn bộ chunk |
-| Nguồn bị thu hồi quyền | Người dùng không còn được xem nội dung | Chặn retrieval ngay, sau đó xóa theo policy |
-| Nguồn tạm thời không truy cập được | Chưa biết nguồn có bị xóa hay không | Không được coi lỗi truy cập là tín hiệu xóa |
-| Đồng bộ chỉ đọc được một phần | Inventory chưa đầy đủ | Không chạy mark-and-sweep trên snapshot lỗi |
+| Content unchanged | Chunks and embeddings remain valid | Keep as-is, avoid re-embedding |
+| A passage changed | Old chunk may no longer be valid | Write new chunk and delete old ID |
+| Chunking changed | Chunk boundaries and count changed | Reconcile all IDs of the document |
+| Document deleted | All chunks belonging to the document become stale | Tombstone and delete all chunks |
+| Source access revoked | Users must no longer see content | Block retrieval immediately, then delete per policy |
+| Source temporarily unreachable | Unknown whether source was deleted | Do not treat access errors as deletion signals |
+| Sync only read partially | Inventory is incomplete | Do not run mark-and-sweep on a failed snapshot |
 
-Phải phân biệt “nguồn không còn tồn tại” với “không đọc được nguồn trong lần chạy này”. Timeout, lỗi phân trang, lỗi quyền hoặc API nguồn tạm ngừng không phải bằng chứng rằng tài liệu đã bị xóa.
+You must distinguish "source no longer exists" from "could not read source in this run." Timeouts, pagination errors, permission errors, or temporary source API outages are not proof that a document was deleted.
 
-## 2. Xác định nguồn sự thật và đơn vị cần đối chiếu
+## 2. Identifying the Source of Truth and Reconciliation Units
 
-Trước khi xóa, cần xác định hệ thống nào là nguồn sự thật (source of truth). Đó có thể là object storage, CMS, Git repository, database nghiệp vụ hoặc một hệ thống quản lý tài liệu.
+Before deleting, determine which system is the source of truth. That could be object storage, a CMS, a Git repository, a business database, or a document management system.
 
-Một mô hình dữ liệu nên phân biệt:
+A data model should distinguish:
 
-| Định danh | Phạm vi | Ví dụ |
+| Identifier | Scope | Example |
 |---|---|---|
-| source_id | Nguồn logic ổn định qua các phiên bản | handbook/security-policy |
-| source_version | Phiên bản hoặc revision của nguồn | revision 42 |
-| document_id | Tài liệu trong một phiên bản | handbook/security-policy@42 |
-| chunk_id | Một đoạn đã chunk | handbook/security-policy@42#chunk-07 |
-| content_hash | Fingerprint nội dung đã chuẩn hóa | SHA-256 |
-| ingestion_run_id | Một lần xử lý nguồn | run-2026-11-29-001 |
-| tenant_id | Phạm vi dữ liệu | tenant-42 |
+| source_id | Logical source stable across versions | handbook/security-policy |
+| source_version | Version or revision of the source | revision 42 |
+| document_id | Document within a version | handbook/security-policy@42 |
+| chunk_id | A chunked passage | handbook/security-policy@42#chunk-07 |
+| content_hash | Fingerprint of normalized content | SHA-256 |
+| ingestion_run_id | A single source processing run | run-2026-11-29-001 |
+| tenant_id | Data scope | tenant-42 |
 
-Không dùng vector ID ngẫu nhiên mà không lưu mapping ngược về source_id và document_id. Nếu không biết một vector thuộc nguồn nào, việc xóa chính xác và kiểm toán sẽ khó hoặc không thể thực hiện.
+Do not use random vector IDs without storing a reverse mapping back to source_id and document_id. Without knowing which source a vector belongs to, precise deletion and auditing become difficult or impossible.
 
-### 2.1. Manifest là sổ quản lý dữ liệu dẫn xuất
+### 2.1. Manifest as the Derived Data Ledger
 
-Manifest ghi nhận những chunk mà pipeline dự kiến đang được lưu. Nó giúp trả lời:
+The manifest records the chunks the pipeline expects to be stored. It answers:
 
-- Nguồn nào đã được ingest?
-- Phiên bản nào đã được xử lý thành công?
-- Chunk ID nào thuộc phiên bản đó?
-- Hash nào đã được embed?
-- Chunk nào đang active, pending delete hoặc đã deleted?
-- Lần reconcile cuối cùng đã kiểm tra backend nào?
+- Which sources have been ingested?
+- Which version was processed successfully?
+- Which chunk IDs belong to that version?
+- Which hashes have been embedded?
+- Which chunks are active, pending delete, or deleted?
+- Which backend did the last reconciliation verify?
 
-Ví dụ cấu trúc manifest quan hệ:
+Example relational manifest structure:
 
 ~~~sql
 CREATE TABLE ingestion_source (
@@ -96,11 +96,11 @@ CREATE INDEX ingestion_chunk_source_idx
     ON ingestion_chunk (tenant_id, source_id, lifecycle_state);
 ~~~
 
-Đây là schema minh họa. Có thể dùng database khác hoặc manifest dạng object, nhưng cần bảo đảm truy vấn ngược từ source_id sang toàn bộ chunk_id nhanh và chính xác.
+This is an illustrative schema. You can use a different database or an object-based manifest, but ensure reverse lookup from source_id to all chunk_id values is fast and accurate.
 
-### 2.2. Metadata trong Document
+### 2.2. Metadata in Document
 
-Mỗi Document lưu vào VectorStore nên mang metadata đủ để truy vết và xóa:
+Every Document saved to VectorStore should carry sufficient metadata for tracing and deletion:
 
 ~~~java
 Document document = Document.builder()
@@ -116,87 +116,87 @@ Document document = Document.builder()
     .build();
 ~~~
 
-Không phải mọi metadata field đều cần được trả cho người dùng. Hãy lưu các field phục vụ filter, audit và reconciliation trong payload/metadata của backend, nhưng giới hạn việc trả chúng về tầng hiển thị.
+Not every metadata field needs to be returned to users. Store fields needed for filtering, auditing, and reconciliation in the backend payload/metadata, while restricting exposure back to the presentation layer.
 
-Manifest là sổ quản lý chính xác; metadata trong vector store là bản sao phục vụ truy vấn và đối chiếu. Không nên chỉ dựa vào metadata của vector store để quyết định một nguồn đã bị xóa, vì chính dữ liệu cần xóa có thể đã bị lỗi hoặc thiếu metadata.
+The manifest is the authoritative ledger; metadata in the vector store is a copy serving queries and reconciliation. Do not rely solely on vector store metadata to decide whether a source was deleted, because the very data needing deletion may be corrupted or missing metadata.
 
-## 3. Chọn chiến lược định danh chunk
+## 3. Choosing a Chunk Identification Strategy
 
-ID ổn định giúp xác định chính xác dữ liệu cần cập nhật hoặc xóa.
+Stable IDs help identify the exact data needing updates or deletion.
 
-### 3.1. ID theo vị trí chunk
+### 3.1. ID by Chunk Position
 
-Ví dụ:
+Example:
 
     chunk_id = source_id + document_id + chunk_index
 
-Ưu điểm:
+Pros:
 
-- Dễ tạo và tra cứu.
-- Cùng vị trí thường giữ nguyên ID qua các lần ingest.
-- Dễ upsert nội dung mới vào cùng ID.
+- Easy to generate and look up.
+- Same position usually keeps the same ID across ingestion runs.
+- Easy to upsert new content into the same ID.
 
-Nhược điểm:
+Cons:
 
-- Khi chèn một đoạn ở đầu tài liệu, mọi chunk phía sau có thể đổi vị trí.
-- ID không cho biết nội dung có thay đổi hay không.
-- Chunking strategy thay đổi có thể làm nhiều ID cũ không còn tương ứng.
+- Inserting a passage at the start of a document can shift positions of all subsequent chunks.
+- The ID does not indicate whether content changed.
+- Changing chunking strategy can cause many old IDs to no longer correspond.
 
-Nếu dùng ID theo vị trí, vẫn phải lưu content_hash và so sánh manifest để biết chunk nào thực sự thay đổi.
+If using position-based IDs, you still must store content_hash and compare manifests to know which chunks actually changed.
 
-### 3.2. ID theo content hash
+### 3.2. ID by Content Hash
 
-Ví dụ:
+Example:
 
     chunk_id = hash(source_id + normalized_chunk_content)
 
-Ưu điểm:
+Pros:
 
-- Nội dung giống nhau có thể tạo cùng ID trong cùng source scope.
-- Thay đổi nội dung tạo ID mới.
-- Có thể tránh embed lại đoạn không đổi.
+- Identical content can produce the same ID within the same source scope.
+- Content changes generate a new ID.
+- Can avoid re-embedding unchanged passages.
 
-Nhược điểm:
+Cons:
 
-- Nội dung giống nhau ở hai vị trí khác nhau có thể bị gộp ngoài ý muốn.
-- Thay đổi normalization làm ID thay đổi.
-- Không thể chỉ dựa vào hash để biểu diễn thứ tự hoặc vị trí.
+- Identical content in two different locations can be unintentionally merged.
+- Changing normalization alters IDs.
+- Hash alone cannot represent order or position.
 
-Có thể kết hợp source_id, document_id, section path, chunk index và content hash để tạo định danh phù hợp. Không dùng hash nội dung toàn cục làm ID nếu hai nguồn độc lập cần có lifecycle riêng.
+You can combine source_id, document_id, section path, chunk index, and content hash to form a suitable identifier. Do not use a global content hash as the ID if two independent sources need separate lifecycles.
 
-### 3.3. Lưu cả identity và fingerprint
+### 3.3. Storing Both Identity and Fingerprint
 
-Một mô hình thực tế thường dùng:
+A practical model typically uses:
 
-- chunk_id: định danh logic ổn định của chunk trong source.
-- content_hash: xác định nội dung chunk có đổi không.
-- source_version: xác định revision của nguồn.
-- chunking_version: xác định phiên bản thuật toán chia đoạn.
-- embedding_model_version: xác định vector space.
+- chunk_id: stable logical identifier of the chunk within the source.
+- content_hash: determines whether chunk content changed.
+- source_version: identifies the source revision.
+- chunking_version: identifies the splitting algorithm version.
+- embedding_model_version: identifies the vector space.
 
-Khi chunking strategy hoặc embedding model thay đổi, pipeline phải coi đó là một lần tái tạo dữ liệu dẫn xuất có version, không âm thầm trộn vector cũ và mới.
+When the chunking strategy or embedding model changes, the pipeline must treat it as a versioned regeneration of derived data rather than silently mixing old and new vectors.
 
-## 4. Reconcile bằng phép so sánh tập hợp
+## 4. Reconciling via Set Comparison
 
-Với một lần ingest hoàn chỉnh của một nguồn, có thể biểu diễn:
+For a complete ingestion of a source, you can express:
 
-- Expected: tập chunk ID được tạo từ snapshot nguồn hiện tại.
-- Existing: tập chunk ID trong manifest đang được đánh dấu active.
-- Missing: ID có trong Expected nhưng chưa có trong manifest/backend.
-- Stale: ID có trong Existing nhưng không còn trong Expected.
-- Unchanged: ID có ở cả hai tập và content_hash không đổi.
-- Changed: ID có ở cả hai tập nhưng content_hash khác.
+- Expected: set of chunk IDs produced from the current source snapshot.
+- Existing: set of chunk IDs marked active in the manifest.
+- Missing: IDs present in Expected but not yet in the manifest/backend.
+- Stale: IDs present in Existing but no longer in Expected.
+- Unchanged: IDs present in both sets with unchanged content_hash.
+- Changed: IDs present in both sets with differing content_hash.
 
-| Nhóm | Điều kiện | Hành động |
+| Group | Condition | Action |
 |---|---|---|
-| Unchanged | Cùng ID và cùng hash | Giữ vector, không embed lại |
-| New | Chỉ có trong Expected | Embed và ghi mới |
-| Changed | Cùng ID, hash khác | Upsert vector mới hoặc tạo version mới |
-| Stale | Chỉ có trong Existing | Xóa vector cũ sau khi snapshot hợp lệ |
-| Missing in backend | Manifest nói active nhưng backend không có | Ghi lại hoặc đánh dấu lỗi để retry |
-| Orphan in backend | Backend có vector nhưng manifest không biết | Cô lập, điều tra rồi xóa theo policy |
+| Unchanged | Same ID and same hash | Keep vector, do not re-embed |
+| New | Only in Expected | Embed and write new |
+| Changed | Same ID, different hash | Upsert new vector or create new version |
+| Stale | Only in Existing | Delete old vector after snapshot is validated |
+| Missing in backend | Manifest says active but missing in backend | Rewrite or flag error for retry |
+| Orphan in backend | Backend has vector unknown to manifest | Quarantine, investigate, then delete per policy |
 
-Ví dụ:
+Example:
 
 ~~~text
 Existing = {c1, c2, c3, c4, c5}
@@ -207,63 +207,63 @@ Stale     = {c3, c5}
 New       = {c6}
 ~~~
 
-Trong ví dụ này, c3 và c5 phải được loại khỏi kết quả sau khi xác nhận snapshot mới đã hoàn chỉnh. c6 cần được ghi vào store. Không cần tạo lại embedding cho c1, c2 và c4 nếu hash và embedding profile đều không đổi.
+In this example, c3 and c5 must be excluded from results after confirming the new snapshot is complete. c6 must be written to the store. There is no need to regenerate embeddings for c1, c2, and c4 if both hashes and embedding profile are unchanged.
 
-### 4.1. Quy trình reconcile một nguồn
+### 4.1. Single-Source Reconciliation Workflow
 
-1. Lấy lock hoặc lease cho tenant_id + source_id để tránh hai job xử lý cùng nguồn đồng thời.
-2. Đọc một snapshot nhất quán của nguồn và lấy source_version.
-3. Kiểm tra snapshot hoàn chỉnh: pagination đủ, parser không lỗi, file không bị cắt và mọi phần bắt buộc đã đọc.
-4. Chunk nội dung bằng một chunking_version xác định.
-5. Tạo tập Expected cùng content_hash.
-6. Đọc manifest Existing cho source_id.
-7. Tính Unchanged, New, Changed và Stale.
-8. Ghi New/Changed vào VectorStore theo batch có giới hạn.
-9. Xác minh các ID mới đã được backend chấp nhận và có thể truy vấn theo consistency model của store.
-10. Cập nhật manifest và chuyển trạng thái dữ liệu theo chính sách publish.
-11. Xóa Stale theo ID hoặc chuyển sang tombstone trước khi xóa vật lý.
-12. Đối chiếu lại manifest với backend, ghi reconciliation result và giải phóng lease.
+1. Acquire a lock or lease for tenant_id + source_id to prevent two jobs from processing the same source concurrently.
+2. Read a consistent snapshot of the source and retrieve source_version.
+3. Verify snapshot completeness: full pagination, no parser errors, unclipped file, and all required sections read.
+4. Chunk content using an explicit chunking_version.
+5. Build the Expected set along with content_hash.
+6. Read the Existing manifest for source_id.
+7. Compute Unchanged, New, Changed, and Stale.
+8. Write New/Changed to VectorStore in bounded batches.
+9. Verify new IDs were accepted by the backend and are queryable per the store's consistency model.
+10. Update the manifest and transition data state per the publishing policy.
+11. Delete Stale by ID or move to tombstone prior to physical deletion.
+12. Reconcile the manifest against the backend again, record the reconciliation result, and release the lease.
 
-Không xóa Stale trước khi biết snapshot mới hoàn chỉnh. Nếu parser dừng giữa tài liệu và chỉ tạo được 4 trong 10 chunk, việc coi 6 chunk còn lại là stale sẽ làm mất dữ liệu hợp lệ.
+Do not delete Stale before knowing the new snapshot is complete. If the parser halts mid-document and only produces 4 out of 10 chunks, treating the remaining 6 chunks as stale will erase valid data.
 
-### 4.2. Chỉ đánh dấu run hoàn tất sau khi đủ điều kiện
+### 4.2. Mark a Run Complete Only After Conditions Are Met
 
-Một ingestion run chỉ được coi là complete khi:
+An ingestion run is considered complete only when:
 
-- Nguồn đã được đọc hết theo snapshot/version xác định.
-- Tất cả page, object hoặc record bắt buộc đã được duyệt.
-- Parsing và chunking hoàn tất.
-- Mọi batch upsert cần thiết đã thành công hoặc có trạng thái lỗi được xử lý.
-- Manifest có thể xác định chính xác tập Expected.
-- Có thể tiếp tục hoặc rollback nếu một bước sau đó thất bại.
+- The source was fully read at a defined snapshot/version.
+- All required pages, objects, or records were traversed.
+- Parsing and chunking completed.
+- All required upsert batches succeeded or had their error states handled.
+- The manifest can accurately determine the Expected set.
+- Execution can resume or roll back if a subsequent step fails.
 
-Ghi run status như STARTED, SNAPSHOT_COMPLETE, INDEXED, RECONCILING, COMPLETED hoặc FAILED. Chỉ run đủ điều kiện mới được phép kích hoạt bước xóa Stale.
+Record run statuses such as STARTED, SNAPSHOT_COMPLETE, INDEXED, RECONCILING, COMPLETED, or FAILED. Only a qualifying run may trigger the Stale deletion step.
 
-## 5. Hai chiều đối chiếu: manifest sang vector store và ngược lại
+## 5. Bidirectional Reconciliation: Manifest to Vector Store and Back
 
-Chỉ so sánh Expected với manifest chưa đủ. Manifest có thể ghi thành công nhưng request ghi vector thất bại, hoặc vector có thể được tạo nhưng tiến trình chết trước khi cập nhật manifest.
+Comparing Expected against the manifest alone is insufficient. The manifest write may succeed while the vector write fails, or vectors may be created before the process crashes prior to updating the manifest.
 
-Cần kiểm tra hai chiều:
+Verify in both directions:
 
 **Manifest → VectorStore**
 
-- Mỗi chunk ACTIVE trong manifest có tồn tại trong backend không?
-- Metadata source_id, document_id, version và hash có khớp không?
-- Vector dimension và embedding profile có đúng không?
-- Có chunk nào bị mất do lỗi ghi, compaction hoặc thao tác thủ công không?
+- Does every ACTIVE chunk in the manifest exist in the backend?
+- Do source_id, document_id, version, and hash metadata match?
+- Are vector dimensions and embedding profile correct?
+- Were any chunks lost due to write errors, compaction, or manual intervention?
 
 **VectorStore → Manifest**
 
-- Có vector nào không có chunk_id trong manifest không?
-- Có vector nào thuộc source đã TOMBSTONED hoặc DELETED không?
-- Có nhiều bản ghi cùng logical chunk ID hoặc cùng content hash không?
-- Có vector thuộc ingestion run cũ không còn active không?
+- Are there vectors whose chunk_id is absent from the manifest?
+- Are there vectors belonging to a TOMBSTONED or DELETED source?
+- Are there multiple records with the same logical chunk ID or same content hash?
+- Are there vectors from old ingestion runs that are no longer active?
 
-Nếu backend không hỗ trợ scan toàn bộ dữ liệu hiệu quả, hãy duy trì inventory/manifest đủ mạnh và dùng native client hoặc export/administrative API cho tác vụ audit định kỳ. Không giả định similarity search có thể tìm ra mọi orphan; vector không liên quan đến query có thể không bao giờ xuất hiện trong topK.
+If the backend does not support efficient full-data scans, maintain a strong inventory/manifest and use a native client or export/administrative API for periodic audit tasks. Do not assume similarity search can uncover all orphans; a vector unrelated to a query may never appear in topK.
 
-## 6. Xóa chunk stale bằng Spring AI VectorStore
+## 6. Deleting Stale Chunks with Spring AI VectorStore
 
-Spring AI VectorStore có thao tác xóa theo ID. Khi manifest đã biết danh sách chunk_id, xóa theo ID là cách rõ ràng và giới hạn phạm vi:
+Spring AI VectorStore provides delete-by-ID operations. When the manifest already knows the list of chunk_id values, deleting by ID is explicit and tightly scoped:
 
 ~~~java
 import java.util.List;
@@ -288,25 +288,25 @@ public class StaleChunkDeleter {
 }
 ~~~
 
-Với danh sách lớn, chia thành batch theo giới hạn backend và client. Ghi nhận batch ID, số ID gửi đi, số lỗi và retry state. Không gửi một danh sách khổng lồ làm tăng nguy cơ timeout hoặc vượt giới hạn request.
+For large lists, split into batches respecting backend and client limits. Record batch ID, count of IDs sent, error count, and retry state. Do not send a huge list that increases timeout risk or exceeds request limits.
 
-Một số implementation cũng hỗ trợ xóa bằng metadata Filter.Expression. Cách này hữu ích khi cần xóa theo source_id, tenant_id hoặc version, nhưng phải xác minh integration và backend có triển khai đúng biểu thức đó. Nếu manifest đã có ID cụ thể, delete-by-ID thường dễ kiểm toán hơn.
+Some implementations also support deleting with a metadata Filter.Expression. This is useful when deleting by source_id, tenant_id, or version, but you must verify the integration and backend implement that expression properly. When the manifest already has concrete IDs, delete-by-ID is usually easier to audit.
 
-Không dùng vector similarity để chọn dữ liệu cần xóa. Một query gần nghĩa không phải bằng chứng rằng những vector có điểm thấp hoặc cao thuộc cùng nguồn. Xóa theo điều kiện không đủ chặt có thể làm mất dữ liệu của nguồn khác.
+Do not use vector similarity to select data for deletion. A semantically close query is not proof that low- or high-scoring vectors belong to the same source. Deleting with loose conditions can wipe another source's data.
 
-### 6.1. Batch delete có thể chạy lặp lại
+### 6.1. Repeatable Batch Deletes
 
-Một lệnh delete có thể bị timeout sau khi backend đã xử lý một phần. Vì vậy, retry phải an toàn:
+A delete command can time out after the backend has already processed part of it. Therefore, retries must be safe:
 
-- Gửi lại cùng danh sách ID không được tạo dữ liệu mới.
-- ID đã bị xóa phải được xem là trạng thái mong muốn đã đạt.
-- Nếu backend trả “not found”, xử lý theo semantics của SDK thay vì coi mọi trường hợp là lỗi không thể phục hồi.
-- Lưu trạng thái từng batch để tiếp tục sau restart.
-- Không đánh dấu toàn source DELETED nếu còn batch chưa xác minh.
+- Resending the same ID list must not create new data.
+- Already-deleted IDs must be treated as having reached the desired state.
+- If the backend returns "not found," handle according to SDK semantics instead of treating every case as an unrecoverable error.
+- Persist per-batch state to resume after restarts.
+- Do not mark the entire source DELETED if any batch remains unverified.
 
-### 6.2. Xóa theo filter cần giới hạn phạm vi
+### 6.2. Filter-Based Deletion Requires Strict Scoping
 
-Ví dụ logic filter xóa một nguồn:
+Example filter logic to delete a source:
 
 ~~~text
 tenant_id = tenant-42
@@ -314,192 +314,192 @@ AND source_id = handbook/security-policy
 AND source_version = revision-42
 ~~~
 
-Phải luôn gắn tenant hoặc phạm vi ownership phù hợp. Trước khi gọi native delete-by-filter, kiểm tra filter bằng truy vấn đếm hoặc dry-run nếu backend hỗ trợ. Lưu lại điều kiện xóa đã được tạo từ manifest, không nhận raw filter từ người dùng.
+Always bind the tenant or appropriate ownership scope. Before calling native delete-by-filter, test the filter with a count query or dry-run if the backend supports it. Persist the deletion criteria generated from the manifest; never accept raw filters from users.
 
-## 7. Xóa toàn bộ nguồn: tombstone trước, purge sau
+## 7. Deleting an Entire Source: Tombstone First, Purge Later
 
-Khi nguồn bị xóa hoặc bị thu hồi quyền, có hai mục tiêu khác nhau:
+When a source is deleted or has access revoked, there are two distinct goals:
 
-1. Ngăn dữ liệu xuất hiện trong retrieval ngay lập tức.
-2. Xóa vật lý dữ liệu dẫn xuất theo thời hạn và chính sách.
+1. Prevent the data from appearing in retrieval immediately.
+2. Physically delete derived data according to timelines and policies.
 
-Tombstone giải quyết khoảng thời gian giữa hai mục tiêu này. Nó là bản ghi trạng thái cho biết source/document không còn được phép phục vụ, kể cả khi vector vẫn chưa bị xóa khỏi backend.
+A tombstone bridges the gap between these two goals. It is a state record indicating the source/document is no longer allowed to be served, even while vectors have not yet been removed from the backend.
 
-### 7.1. Trạng thái lifecycle gợi ý
+### 7.1. Suggested Lifecycle States
 
-| Trạng thái | Ý nghĩa | Retrieval |
+| State | Meaning | Retrieval |
 |---|---|---|
-| ACTIVE | Nguồn và chunk được phép sử dụng | Được phép nếu người dùng có quyền |
-| UPDATE_PENDING | Đang tạo phiên bản mới | Dùng phiên bản active cũ hoặc chặn theo policy |
-| DELETE_PENDING | Đã yêu cầu xóa, đang chờ purge | Bị chặn ngay |
-| PURGING | Đang xóa vector và bản sao liên quan | Bị chặn |
-| DELETED | Đã xác minh backend chính không còn dữ liệu | Bị chặn |
-| RETAINED | Có legal hold hoặc retention exception | Bị chặn khỏi retrieval nếu policy yêu cầu, giữ theo phạm vi lưu trữ được phép |
+| ACTIVE | Source and chunks are permitted for use | Allowed if user has permission |
+| UPDATE_PENDING | Building a new version | Serve old active version or block per policy |
+| DELETE_PENDING | Deletion requested, awaiting purge | Blocked immediately |
+| PURGING | Deleting vectors and associated copies | Blocked |
+| DELETED | Verified primary backend no longer contains data | Blocked |
+| RETAINED | Subject to legal hold or retention exception | Blocked from retrieval if policy requires, retained within permitted storage scope |
 
-Tombstone nên lưu tenant_id, source_id, source_version cuối, deletion event ID, lý do/mã policy, requested_at, purge deadline, trạng thái và kết quả kiểm chứng. Tránh lưu lại nội dung nhạy cảm trong tombstone.
+A tombstone should store tenant_id, source_id, last source_version, deletion event ID, reason/policy code, requested_at, purge deadline, status, and verification results. Avoid storing sensitive content inside tombstones.
 
-### 7.2. Luồng xóa
+### 7.2. Deletion Flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận source deletion event] --> B[Kiểm tra tenant, source và event version]
-    B --> C[Đặt tombstone / DELETE_PENDING]
-    C --> D[Chặn retrieval và ingestion cũ]
-    D --> E[Đọc chunk IDs từ manifest]
-    E --> F[Batch delete trong VectorStore]
-    F --> G[Xác minh vector và metadata]
-    G --> H[Xóa cache, lexical index và bản sao dẫn xuất]
-    H --> I{Còn dữ liệu cần purge?}
-    I -->|Có| J[Retry hoặc tạo remediation task]
+    A[Receive source deletion event] --> B[Verify tenant, source, and event version]
+    B --> C[Set tombstone / DELETE_PENDING]
+    C --> D[Block retrieval and old ingestions]
+    D --> E[Read chunk IDs from manifest]
+    E --> F[Batch delete in VectorStore]
+    F --> G[Verify vectors and metadata]
+    G --> H[Clean caches, lexical index, and derived copies]
+    H --> I{Remaining data to purge?}
+    I -->|Yes| J[Retry or create remediation task]
     J --> F
-    I -->|Không| K[Đánh dấu DELETED và lưu audit]
+    I -->|No| K[Mark DELETED and save audit]
 ~~~
 
-Tombstone phải được ghi trước khi bắt đầu purge. Nếu xóa vector trước rồi mới ghi tombstone, một request retrieval đồng thời có thể trả dữ liệu trong khoảng chuyển tiếp.
+The tombstone must be written before starting the purge. If vectors are deleted first and the tombstone is written afterward, a concurrent retrieval request could return data during the transition window.
 
-### 7.3. Không xóa tombstone quá sớm
+### 7.3. Do Not Delete Tombstones Too Early
 
-Tombstone giúp ngăn event cũ hoặc job retry ghi lại nguồn đã bị xóa. Giữ tombstone tối thiểu qua khoảng thời gian có thể xuất hiện:
+Tombstones prevent stale events or job retries from re-writing a deleted source. Retain tombstones at least across the window where any of these can occur:
 
-- Event delivery trễ hoặc retry.
-- Job ingestion đang chạy.
-- Queue chưa xử lý hết.
-- Replica hoặc index chưa hội tụ.
-- Backup/restore có thể phục hồi dữ liệu cũ.
+- Delayed or retried event delivery.
+- In-flight ingestion jobs.
+- Unprocessed queue backlogs.
+- Replicas or indexes that have not converged yet.
+- Backups/restores that could reintroduce old data.
 
-Chỉ loại bỏ tombstone theo retention policy đã xác định và sau khi các hệ thống downstream có cơ chế ngăn dữ liệu cũ tái xuất hiện.
+Remove tombstones only according to a defined retention policy and after downstream systems have mechanisms preventing old data from reappearing.
 
-## 8. Tránh race condition giữa update và delete
+## 8. Avoiding Race Conditions Between Updates and Deletes
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
-1. Job A đọc nguồn version 10 và bắt đầu embed.
-2. Người dùng xóa nguồn; job B ghi tombstone version 11 và xóa vector.
-3. Job A hoàn tất chậm và upsert vector của version 10 sau khi purge.
+1. Job A reads source version 10 and begins embedding.
+2. User deletes the source; job B writes a tombstone for version 11 and deletes vectors.
+3. Job A finishes slowly and upserts vectors for version 10 after the purge.
 
-Kết quả là dữ liệu đã xóa xuất hiện trở lại. Cần version fencing:
+The result is resurrected deleted data. Version fencing is required:
 
-- Mỗi source có revision hoặc sequence tăng đơn điệu.
-- Job giữ source lease hoặc lock khi reconcile.
-- Trước khi publish/upsert và trước khi xóa, kiểm tra event version vẫn là version hiện hành.
-- Tombstone có version lớn hơn mọi ingestion run cũ.
-- Upsert của version thấp hơn tombstone/current version bị từ chối.
+- Every source has a monotonically increasing revision or sequence.
+- Jobs hold a source lease or lock while reconciling.
+- Before publishing/upserting and before deleting, verify the event version is still the current version.
+- Tombstones have a version higher than all prior ingestion runs.
+- Upserts from a version lower than the tombstone/current version are rejected.
 
-Ví dụ logic:
+Logic example:
 
 ~~~java
 if (event.sourceVersion() < sourceState.latestVersion()) {
-    return; // Bỏ qua event đến muộn
+    return; // Ignore late-arriving event
 }
 
 if (sourceState.lifecycleState().equals("DELETE_PENDING")
         || sourceState.lifecycleState().equals("DELETED")) {
-    return; // Không cho ingestion cũ hồi sinh nguồn
+    return; // Prevent stale ingestion from resurrecting the source
 }
 
-// Tiếp tục ingest và publish nếu version vẫn hợp lệ.
+// Continue ingesting and publishing if the version is still valid.
 ~~~
 
-Đây là pseudocode; phép kiểm tra và cập nhật state phải được thực hiện nguyên tử trong manifest database, chẳng hạn bằng transaction và optimistic locking. Kiểm tra ở bộ nhớ trước khi gọi VectorStore không đủ để chống hai worker chạy đồng thời.
+This is pseudocode; state checks and updates must execute atomically in the manifest database, such as via transactions and optimistic locking. In-memory checks before calling VectorStore are insufficient to guard against two concurrent workers.
 
-### 8.1. Dùng outbox hoặc event log
+### 8.1. Using an Outbox or Event Log
 
-Nếu source database và vector store là hai hệ thống độc lập, không có distributed transaction chung. Có thể dùng transactional outbox:
+If the source database and vector store are two independent systems, there is no shared distributed transaction. You can use a transactional outbox:
 
-1. Trong transaction nguồn, cập nhật source state và ghi deletion/update event vào outbox.
-2. Worker đọc outbox và xử lý vector store.
-3. Ghi tiến độ hoặc kết quả vào manifest.
-4. Retry event chưa hoàn tất.
-5. Đánh dấu event complete khi purge/reconcile đã được xác minh.
+1. Within the source transaction, update source state and write the deletion/update event to the outbox.
+2. A worker reads the outbox and updates the vector store.
+3. Record progress or results in the manifest.
+4. Retry incomplete events.
+5. Mark the event complete once purge/reconcile is verified.
 
-Event cần idempotency key và source version. Outbox tránh trường hợp transaction nguồn commit nhưng event không được gửi, hoặc event được gửi trước khi transaction nguồn commit.
+Events require an idempotency key and source version. An outbox prevents scenarios where the source transaction commits without sending the event, or an event is emitted before the source transaction commits.
 
-## 9. Đồng bộ toàn phần và mark-and-sweep
+## 9. Full Synchronization and Mark-and-Sweep
 
-Khi nguồn không cung cấp deletion event đáng tin cậy, có thể chạy full inventory:
+When a source does not emit reliable deletion events, you can run a full inventory:
 
-- Mark: ghi nhận mọi source/document được nhìn thấy trong snapshot hoàn chỉnh.
-- Sweep: tìm manifest active không xuất hiện trong snapshot và đánh dấu nghi stale.
-- Verify: xác nhận snapshot đầy đủ và áp dụng grace period hoặc kiểm tra lần hai.
-- Delete: tombstone và purge các source thực sự không còn tồn tại.
+- Mark: record every source/document seen in a complete snapshot.
+- Sweep: find active manifest entries absent from the snapshot and flag them as suspected stale.
+- Verify: confirm snapshot completeness and apply a grace period or second check.
+- Delete: tombstone and purge sources that truly no longer exist.
 
-Không chạy sweep dựa trên một trang kết quả hoặc một lần scan thất bại. Với API phân trang, chỉ đánh dấu inventory complete khi đã đọc hết cursor/page và kiểm tra checkpoint.
+Never run sweep based on a single page of results or a failed scan. For paginated APIs, mark inventory complete only after reading all cursors/pages and verifying checkpoints.
 
-### 9.1. Grace period và hai lần xác nhận
+### 9.1. Grace Period and Two-Pass Confirmation
 
-Với nguồn có thể tạm thời biến mất do lỗi đồng bộ, có thể yêu cầu:
+For sources that may temporarily disappear due to sync glitches, you can require:
 
-- Source không xuất hiện trong một full snapshot thành công.
-- Chờ grace period.
-- Kiểm tra lại ở snapshot tiếp theo.
-- Chỉ sau đó mới tạo tombstone hoặc purge.
+- Source is absent from one successful full snapshot.
+- Wait for a grace period.
+- Re-check in the next snapshot.
+- Only then create a tombstone or purge.
 
-Grace period không phù hợp nếu có yêu cầu xóa ngay do thu hồi quyền, pháp lý hoặc sự cố bảo mật. Khi có deletion event có thẩm quyền, phải chặn retrieval ngay; không chờ full scan tiếp theo.
+A grace period is inappropriate when immediate deletion is required due to access revocation, legal mandates, or security incidents. When an authoritative deletion event arrives, block retrieval immediately rather than waiting for the next full scan.
 
-### 9.2. Không đánh dấu xóa khi source connector thiếu quyền
+### 9.2. Do Not Mark Deleted When a Source Connector Lacks Permissions
 
-Nếu connector mất quyền đọc một folder, folder có thể biến mất khỏi inventory dù tài liệu vẫn tồn tại. Full scan cần báo completeness theo từng scope. Nếu một scope không thể đọc, đánh dấu run FAILED hoặc INCOMPLETE và không sweep scope đó.
+If a connector loses permission to read a folder, that folder may disappear from inventory even though the documents still exist. Full scans should report completeness per scope. If a scope cannot be read, mark the run FAILED or INCOMPLETE and do not sweep that scope.
 
-## 10. Cập nhật nội dung an toàn bằng generation
+## 10. Safe Content Updates Using Generations
 
-Với tài liệu lớn hoặc quy trình chunking thay đổi, có thể xây generation mới thay vì cập nhật từng chunk active ngay lập tức:
+For large documents or when chunking changes, you can build a new generation rather than updating active chunks immediately:
 
-1. Tạo generation mới với generation_id riêng.
-2. Chunk và ghi toàn bộ generation mới.
-3. Kiểm tra count, ID, metadata, embedding profile và khả năng truy vấn.
-4. Cập nhật active generation trong manifest.
-5. Retrieval chỉ chọn generation active.
-6. Xóa generation cũ sau khi publish thành công.
+1. Create a new generation with its own generation_id.
+2. Chunk and write the entire new generation.
+3. Verify count, IDs, metadata, embedding profile, and queryability.
+4. Update the active generation in the manifest.
+5. Retrieval selects only the active generation.
+6. Delete the old generation after publishing succeeds.
 
-Đây là cách tránh để người dùng thấy một tập chunk nửa cũ nửa mới. Tuy nhiên, VectorStore chung không có thao tác atomic swap generation. Việc publish có thể cần manifest database, filter theo generation hoặc native alias/namespace của backend.
+This avoids exposing users to a half-old, half-new set of chunks. However, the generic VectorStore does not have an atomic swap-generation operation. Publishing may require a manifest database, generation filtering, or native backend aliases/namespaces.
 
-Nếu retrieval chỉ dùng filter metadata, phải bảo đảm trạng thái active được áp dụng nhất quán. Một flag active được cập nhật từng vector có thể có khoảng thời gian không đồng nhất; khi yêu cầu tính nguyên tử cao, dùng active-generation pointer ở manifest hoặc native alias/swap mechanism.
+If retrieval relies solely on metadata filters, ensure the active status is applied consistently. An active flag updated per vector can leave an inconsistent window; when strong atomicity is required, use an active-generation pointer in the manifest or a native alias/swap mechanism.
 
-Không xóa generation cũ trước khi generation mới được xác minh và active pointer đã commit. Nếu ghi generation mới thất bại, giữ generation cũ để phục vụ.
+Do not delete the old generation before the new generation is verified and the active pointer has committed. If writing the new generation fails, keep serving the old generation.
 
-## 11. Đối chiếu dữ liệu tồn dư ở các lớp khác
+## 11. Reconciling Residual Data Across Other Layers
 
-Xóa vector khỏi VectorStore chưa chắc đã xóa mọi bản sao dẫn xuất.
+Deleting vectors from VectorStore does not guarantee all derived copies are removed.
 
-| Thành phần | Dữ liệu có thể còn lại | Cách kiểm tra/xử lý |
+| Component | Data That May Remain | How to Check/Handle |
 |---|---|---|
-| Vector table/collection | Embedding, content, metadata | Delete theo ID/source và xác minh count |
-| ANN index | Entry hoặc segment chờ compaction | Theo consistency và compaction semantics của backend |
-| Full-text/BM25 index | Nội dung đã index riêng | Xóa document khỏi search index |
-| Cache | Retrieved Document, embedding hoặc query result | Invalidate theo source/document/version |
-| Object storage | File đã parse, normalized text, intermediate chunk | Xóa object theo manifest và lifecycle |
-| Manifest | Mapping chunk và trạng thái | Giữ tombstone/audit, xóa mapping theo retention |
-| Queue/retry store | Event hoặc payload cũ | Hủy hoặc đánh dấu event đã bị supersede |
-| Replica | Bản sao chưa đồng bộ | Theo dõi replication lag và consistency |
-| Backup/snapshot | Bản lưu trước khi xóa | Áp dụng retention, encryption và restore-time tombstone replay |
-| Logs/traces | Query, content snippet hoặc metadata | Redaction, retention và quy trình xóa theo policy |
+| Vector table/collection | Embeddings, content, metadata | Delete by ID/source and verify counts |
+| ANN index | Entries or segments awaiting compaction | Follow backend consistency and compaction semantics |
+| Full-text/BM25 index | Separately indexed content | Delete document from search index |
+| Cache | Retrieved Documents, embeddings, or query results | Invalidate by source/document/version |
+| Object storage | Parsed files, normalized text, intermediate chunks | Delete objects per manifest and lifecycle |
+| Manifest | Chunk mappings and states | Retain tombstone/audit, purge mappings per retention |
+| Queue/retry store | Old events or payloads | Cancel or mark events superseded |
+| Replica | Unsynchronized copies | Monitor replication lag and consistency |
+| Backup/snapshot | Snapshots taken prior to deletion | Apply retention, encryption, and restore-time tombstone replay |
+| Logs/traces | Queries, content snippets, or metadata | Redaction, retention, and policy-driven deletion workflows |
 
-Backup là trường hợp cần phân biệt. Một số tổ chức không xóa từng record khỏi backup bất biến; thay vào đó, backup được mã hóa, giới hạn truy cập và hết hạn theo retention, còn tombstone được replay sau restore để dữ liệu đã xóa không quay lại phục vụ. Quy trình phải phù hợp yêu cầu pháp lý và chính sách tổ chức.
+Backups are a special case to distinguish. Some organizations do not delete individual records from immutable backups; instead, backups are encrypted, access-restricted, and expired per retention, while tombstones are replayed after restore so deleted data does not return to service. Procedures must align with legal requirements and organizational policies.
 
-Không tuyên bố “đã xóa hoàn toàn” chỉ vì lệnh delete VectorStore trả về thành công. Báo cáo phải nêu rõ phạm vi đã xác minh: primary store, index, cache, replica, backup và log.
+Do not claim "completely deleted" solely because a VectorStore delete call returned success. Reporting must state the verified scope: primary store, index, caches, replicas, backups, and logs.
 
-## 12. Khác biệt backend khi xóa và kiểm chứng
+## 12. Backend Differences on Deletion and Verification
 
-VectorStore.delete(ids) là abstraction hữu ích, nhưng thời điểm dữ liệu biến mất khỏi mọi query phụ thuộc backend.
+VectorStore.delete(ids) is a useful abstraction, but when data disappears from all queries depends on the backend.
 
-| Backend | Điểm cần kiểm tra |
+| Backend | Points to Verify |
 |---|---|
-| PGvector | Delete SQL, transaction commit, index visibility, connection/replica và bảng phụ |
-| Redis | Xóa key/hash hoặc JSON point, cập nhật Search index và xác minh bằng truy vấn ID/payload |
-| Qdrant | Delete point theo ID/filter, wait/ordering và consistency của replica |
-| Milvus | Delete expression/primary key, consistency level, delete visibility và compaction |
-| Elasticsearch/OpenSearch | Delete document, refresh/search visibility, alias và index rollover |
-| MongoDB Atlas | Delete document, vector index visibility và collection/index phụ |
-| Pinecone/Weaviate | Delete theo ID/namespace/tenant và trạng thái hội tụ của dịch vụ managed |
-| Chroma | Delete theo ID/where và xác minh collection sau thao tác |
+| PGvector | SQL delete, transaction commit, index visibility, connections/replicas, and auxiliary tables |
+| Redis | Delete key/hash or JSON point, update Search index, and verify via ID/payload lookup |
+| Qdrant | Delete points by ID/filter, wait/ordering, and replica consistency |
+| Milvus | Delete expression/primary key, consistency level, delete visibility, and compaction |
+| Elasticsearch/OpenSearch | Delete document, refresh/search visibility, aliases, and index rollover |
+| MongoDB Atlas | Delete document, vector index visibility, and secondary collections/indexes |
+| Pinecone/Weaviate | Delete by ID/namespace/tenant and managed service convergence state |
+| Chroma | Delete by ID/where and verify collection after operation |
 
-Các chi tiết trên phụ thuộc phiên bản và cấu hình. Đọc tài liệu backend để xác định delete acknowledgement có nghĩa là request đã được nhận, transaction đã commit hay dữ liệu đã biến mất khỏi mọi truy vấn.
+These details depend on version and configuration. Read backend documentation to determine whether delete acknowledgement means the request was accepted, the transaction committed, or data has disappeared from all queries.
 
-Khi cần bảo đảm mạnh, dùng native client để kiểm tra count/ID hoặc trạng thái operation sau khi VectorStore đã thực hiện xóa. Native verification phải nằm trong adapter riêng và dùng cùng tenant/source scope.
+When strong guarantees are required, use a native client to check count/IDs or operation status after VectorStore executes the deletion. Native verification should live in a dedicated adapter and use the same tenant/source scope.
 
-## 13. Mẫu triển khai reconcile bằng Spring AI
+## 13. Reconciliation Implementation Pattern with Spring AI
 
-Ví dụ sau minh họa phần set difference và delete-by-ID. Manifest repository là thành phần ứng dụng tự xây dựng; không phải API có sẵn của Spring AI.
+The following example illustrates set difference and delete-by-ID. The manifest repository is an application-built component, not a built-in Spring AI API.
 
 ~~~java
 import java.util.ArrayList;
@@ -530,7 +530,7 @@ public class SourceReconciler {
             String completedRunId,
             List<ExpectedChunk> expectedChunks) {
 
-        // Caller phải giữ lease/lock và xác nhận snapshot complete.
+        // Caller must hold lease/lock and verify snapshot completeness.
         List<ManifestChunk> existing =
             manifestRepository.findActive(tenantId, sourceId);
 
@@ -570,149 +570,149 @@ public class SourceReconciler {
 }
 ~~~
 
-Đây là skeleton để thể hiện tập stale và thao tác xóa. Một triển khai production phải xử lý các điểm sau trước khi đánh dấu run hoàn tất:
+This is a skeleton demonstrating the stale set and deletion operation. A production implementation must handle the following before marking a run complete:
 
-- So sánh content_hash để xác định chunk unchanged/changed, không chỉ so ID.
-- Upsert New/Changed và xác minh chúng đã được ghi trước khi xóa Stale.
-- Cập nhật manifest trong transaction có version check.
-- Lưu trạng thái từng batch delete để retry khi một batch lỗi.
-- Xác minh vector đã biến mất theo consistency model của backend.
-- Không gọi completeReconcile nếu còn lỗi ghi, xóa hoặc kiểm chứng.
-- Kiểm tra source state/tombstone lần cuối để job cũ không hồi sinh dữ liệu.
+- Compare content_hash to identify unchanged/changed chunks, not IDs alone.
+- Upsert New/Changed and verify they are written before deleting Stale.
+- Update the manifest inside a transaction with version checking.
+- Persist per-batch delete state to retry when a batch fails.
+- Verify vectors are gone according to the backend's consistency model.
+- Do not call completeReconcile if write, delete, or verification errors remain.
+- Perform a final check of source state/tombstone so old jobs do not resurrect data.
 
-Các kiểu ExpectedChunk, ManifestChunk, ChunkManifestRepository, VectorPresenceVerifier và ReconcileResult là DTO/interface do ứng dụng định nghĩa. VectorPresenceVerifier phải kiểm tra theo consistency guarantee của backend; không chỉ kiểm tra rằng lệnh delete đã trả về. Ví dụ không giả định các kiểu này có sẵn trong Spring AI.
+ExpectedChunk, ManifestChunk, ChunkManifestRepository, VectorPresenceVerifier, and ReconcileResult are application-defined DTOs/interfaces. VectorPresenceVerifier must check according to backend consistency guarantees, not merely check that the delete call returned. The example does not assume these types exist in Spring AI.
 
-### 13.1. Trình tự ghi và xóa
+### 13.1. Write and Delete Sequence
 
-Với một update thông thường:
+For a standard update:
 
-1. Đọc snapshot version mới.
-2. Tạo Expected manifest.
+1. Read the new snapshot version.
+2. Build the Expected manifest.
 3. Upsert New/Changed.
-4. Xác minh New/Changed.
-5. Publish version mới theo policy.
-6. Tombstone Stale để retrieval bỏ qua.
-7. Xóa Stale theo batch.
-8. Xác minh không còn ID stale.
-9. Đánh dấu run complete.
+4. Verify New/Changed.
+5. Publish the new version per policy.
+6. Tombstone Stale so retrieval skips them.
+7. Delete Stale in batches.
+8. Verify no stale IDs remain.
+9. Mark the run complete.
 
-Nếu không có generation/publish mechanism, có thể update trực tiếp nhưng phải chấp nhận một cửa sổ dữ liệu hỗn hợp. Ghi rõ consistency guarantee cho người dùng và chọn backend operation phù hợp.
+Without a generation/publish mechanism, you can update directly while accepting a mixed-data window. Explicitly document consistency guarantees for users and select appropriate backend operations.
 
-## 14. Retry, phục hồi và idempotency
+## 14. Retries, Recovery, and Idempotency
 
-Reconciliation có thể bị gián đoạn bởi timeout, restart, throttling hoặc backend outage. Thiết kế để cùng một run có thể chạy lại:
+Reconciliation can be interrupted by timeouts, restarts, throttling, or backend outages. Design so the same run can be re-executed:
 
-- Mỗi run có ID ổn định và source version rõ ràng.
-- Mỗi batch có trạng thái PENDING, RUNNING, SUCCEEDED hoặc FAILED.
-- Upsert dùng stable ID để không tạo duplicate.
-- Delete lặp lại cùng ID là an toàn theo semantics backend.
-- Manifest không chuyển sang DELETED chỉ dựa trên việc đã gửi request.
-- Retry có backoff, giới hạn số lần và dead-letter/remediation queue.
-- Job mới không ghi đè trạng thái của source version mới hơn.
+- Every run has a stable ID and explicit source version.
+- Every batch has a state: PENDING, RUNNING, SUCCEEDED, or FAILED.
+- Upserts use stable IDs to avoid creating duplicates.
+- Repeating delete on the same IDs is safe under backend semantics.
+- Manifest does not transition to DELETED solely upon sending the request.
+- Retries use backoff, attempt limits, and a dead-letter/remediation queue.
+- Newer jobs never have their state overwritten by older source versions.
 
-Nếu xóa thất bại, tombstone vẫn phải chặn retrieval. Nếu upsert generation mới thất bại, generation cũ vẫn được phục vụ theo policy. Hai tình huống cần trạng thái và retry khác nhau.
+If deletion fails, the tombstone must still block retrieval. If upserting a new generation fails, the old generation remains served per policy. Both cases require distinct states and retry handling.
 
-## 15. Quan sát và kiểm toán data lifecycle
+## 15. Observing and Auditing the Data Lifecycle
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| source_reconcile_total | Số lần reconcile theo trạng thái |
-| source_snapshot_incomplete_total | Snapshot không đầy đủ, bị chặn sweep |
-| chunks_expected | Số chunk dự kiến từ snapshot |
-| chunks_active_manifest | Số chunk active trong manifest |
-| vectors_backend_count | Số vector backend báo cáo trong scope |
-| stale_chunks_detected | Số chunk không còn trong Expected |
-| orphan_vectors_detected | Số vector không có manifest |
-| missing_vectors_detected | Manifest active nhưng backend thiếu vector |
-| delete_batch_success/failure | Kết quả từng batch xóa |
-| delete_visibility_lag | Thời gian từ delete request đến khi query không còn thấy |
-| tombstone_age | Thời gian tombstone còn ở trạng thái pending |
-| restore_replay_pending | Số tombstone cần replay sau restore |
+| source_reconcile_total | Reconciliation count by status |
+| source_snapshot_incomplete_total | Incomplete snapshots where sweep was blocked |
+| chunks_expected | Expected chunk count from snapshot |
+| chunks_active_manifest | Active chunk count in manifest |
+| vectors_backend_count | Vector count reported by backend within scope |
+| stale_chunks_detected | Chunks no longer present in Expected |
+| orphan_vectors_detected | Vectors without manifest entries |
+| missing_vectors_detected | Active in manifest but missing in backend |
+| delete_batch_success/failure | Outcome of each delete batch |
+| delete_visibility_lag | Time from delete request until queries no longer see data |
+| tombstone_age | Duration a tombstone stays in pending state |
+| restore_replay_pending | Tombstones awaiting replay after restore |
 
-Audit record nên lưu:
+Audit records should store:
 
-- Tenant/source/document ID đã giả danh hóa nếu cần.
-- Source version và ingestion run ID.
-- Số chunk trước/sau.
-- Danh sách ID hoặc tham chiếu manifest được xóa.
-- Actor/event đã yêu cầu xóa.
-- Thời điểm request, backend acknowledgement và verification.
-- Lỗi, retry và remediation ticket.
+- Pseudonymized tenant/source/document IDs if required.
+- Source version and ingestion run ID.
+- Before/after chunk counts.
+- List of deleted IDs or manifest references.
+- Actor/event that requested deletion.
+- Timestamps for request, backend acknowledgement, and verification.
+- Errors, retries, and remediation tickets.
 
-Không lưu nội dung tài liệu nhạy cảm vào audit log. Có thể lưu hash và ID để kiểm tra mà không tạo thêm bản sao nội dung.
+Do not store sensitive document content in audit logs. Store hashes and IDs for verification without creating extra content copies.
 
-## 16. Kiểm thử tình huống stale và orphan
+## 16. Testing Stale and Orphan Scenarios
 
-Tạo bộ kiểm thử với các trường hợp:
+Build a test suite covering these scenarios:
 
-1. Nguồn giảm từ 12 chunk xuống 9 chunk.
-2. Một chunk thay đổi nội dung nhưng giữ vị trí.
-3. Chèn đoạn ở đầu làm dịch chunk index.
-4. Thay chunking_version và tái tạo toàn bộ chunk.
-5. Xóa hoàn toàn một document.
-6. Full inventory bị timeout giữa pagination.
-7. Source connector mất quyền đọc một folder.
-8. Delete batch timeout sau khi backend đã xử lý.
-9. Manifest cập nhật thành công nhưng vector upsert thất bại.
-10. Vector upsert thành công nhưng process chết trước khi ghi manifest.
-11. Delete event version 12 đến trước update event version 11.
-12. Job ingestion cũ hoàn tất sau khi tombstone được ghi.
-13. Backend có eventual consistency và vector còn xuất hiện trong thời gian ngắn.
-14. Restore backup làm vector cũ xuất hiện lại.
-15. Tenant A yêu cầu xóa nhưng không được ảnh hưởng dữ liệu tenant B.
+1. Source shrinks from 12 chunks to 9 chunks.
+2. One chunk changes content while keeping its position.
+3. Inserting a paragraph at the start shifts chunk indices.
+4. Changing chunking_version regenerates all chunks.
+5. Deleting an entire document.
+6. Full inventory times out mid-pagination.
+7. Source connector loses read permission on a folder.
+8. Delete batch times out after the backend already processed it.
+9. Manifest update succeeds while vector upsert fails.
+10. Vector upsert succeeds while process crashes before updating manifest.
+11. Delete event version 12 arrives before update event version 11.
+12. Old ingestion job finishes after a tombstone was written.
+13. Backend has eventual consistency and vectors remain visible briefly.
+14. Backup restore causes old vectors to reappear.
+15. Tenant A requests deletion without affecting tenant B's data.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Không xóa dữ liệu chỉ vì snapshot không đầy đủ.
-- Không trả chunk stale sau khi tombstone có hiệu lực.
-- Retry không tạo duplicate hoặc hồi sinh nguồn đã xóa.
-- Stale IDs cuối cùng không còn trong backend theo consistency guarantee đã chọn.
-- Orphan vector được phát hiện và xử lý có audit.
-- Dữ liệu tenant khác không bị ảnh hưởng.
-- Manifest phản ánh đúng trạng thái thực tế hoặc ghi rõ reconciliation chưa hoàn tất.
+- No data is deleted merely because a snapshot was incomplete.
+- No stale chunks are returned after a tombstone takes effect.
+- Retries do not create duplicates or resurrect deleted sources.
+- Stale IDs eventually disappear from the backend per the chosen consistency guarantee.
+- Orphan vectors are detected and handled with an audit trail.
+- Other tenants' data is unaffected.
+- Manifest reflects actual state or explicitly records incomplete reconciliation.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ gọi add khi nguồn thay đổi | Chunk cũ vẫn tồn tại | Reconcile manifest và xóa Stale |
-| Coi lỗi đọc nguồn là tài liệu đã xóa | Xóa nhầm dữ liệu hợp lệ | Chỉ sweep snapshot complete |
-| Xóa theo similarity score | Xóa nhầm nguồn khác hoặc bỏ sót stale | Xóa theo ID/source scope |
-| Không lưu source_id/document_id | Không tìm được toàn bộ chunk của nguồn | Lưu metadata và manifest mapping |
-| Xóa vector trước khi ghi tombstone | Retrieval có thể trả dữ liệu trong lúc purge | Chặn retrieval trước, purge sau |
-| Đánh dấu DELETED ngay sau delete request | Backend có thể vẫn trả dữ liệu | Verify theo consistency model |
-| Job cũ upsert sau deletion | Dữ liệu bị hồi sinh | Source version fencing và tombstone |
-| Dùng chunk index làm identity duy nhất | Chèn đoạn làm lệch mapping | Kết hợp stable ID, hash và version |
-| Xóa mọi vector trùng content hash toàn cục | Mất bản sao thuộc source khác | Scope hash theo source/tenant |
-| Bỏ qua cache và lexical index | Người dùng vẫn tìm thấy nội dung cũ | Purge mọi derived store |
-| Xóa tombstone ngay sau purge | Backup/event trễ có thể hồi sinh dữ liệu | Giữ tombstone qua retry/restore window |
-| Không đối chiếu ngược backend → manifest | Vector mồ côi không được phát hiện | Chạy orphan audit định kỳ |
-| Chạy mark-and-sweep trên inventory phân trang dở | Xóa hàng loạt ngoài ý muốn | Snapshot checkpoint và completeness gate |
+| Only calling add when source changes | Old chunks remain | Reconcile manifest and delete Stale |
+| Treating source read errors as document deletion | Accidentally deletes valid data | Sweep only complete snapshots |
+| Deleting by similarity score | Deletes wrong sources or misses stale chunks | Delete by ID/source scope |
+| Not storing source_id/document_id | Unable to locate all chunks of a source | Store metadata and manifest mapping |
+| Deleting vectors before writing tombstone | Retrieval may return data during purge | Block retrieval first, purge afterward |
+| Marking DELETED immediately after delete request | Backend may still return data | Verify per consistency model |
+| Old job upserts after deletion | Data is resurrected | Source version fencing and tombstones |
+| Using chunk index as the sole identity | Inserting paragraphs shifts mappings | Combine stable IDs, hashes, and versions |
+| Deleting all vectors matching global content hash | Loses copies belonging to other sources | Scope hashes by source/tenant |
+| Ignoring caches and lexical indexes | Users still find old content | Purge all derived stores |
+| Deleting tombstones immediately after purge | Delayed backups/events can resurrect data | Keep tombstones through retry/restore windows |
+| Not reverse-checking backend → manifest | Orphan vectors go undetected | Run periodic orphan audits |
+| Running mark-and-sweep on partially paginated inventory | Unintended mass deletion | Snapshot checkpoints and completeness gates |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Vector store không tự biết một chunk đã biến mất khỏi nguồn; ingestion pipeline phải quản lý vòng đời.
-- Manifest cần ánh xạ tenant, source, document, version, chunk ID và content hash.
-- Reconcile so sánh Expected với Existing để tìm New, Changed, Unchanged và Stale.
-- Chỉ chạy xóa khi snapshot nguồn hoàn chỉnh; lỗi đọc hoặc thiếu quyền không phải tín hiệu xóa.
-- Spring AI VectorStore hỗ trợ delete theo ID; filter delete chỉ dùng khi integration xác nhận hỗ trợ và phạm vi được giới hạn.
-- Ghi New/Changed và xác minh trước khi loại Stale.
-- Tombstone chặn retrieval ngay, còn purge xóa vật lý dữ liệu sau đó.
-- Source version, lease/lock và idempotency ngăn job cũ ghi lại dữ liệu đã xóa.
-- Đối chiếu hai chiều manifest ↔ backend để tìm cả missing vector và orphan vector.
-- Xóa phải xét cả ANN index, full-text index, cache, object storage, replica, backup và log.
-- Chỉ báo DELETED khi phạm vi kiểm chứng đã hoàn tất; nêu rõ các bản sao được quản lý theo retention.
+- The vector store does not automatically know when a chunk disappeared from a source; the ingestion pipeline must manage lifecycle.
+- The manifest must map tenant, source, document, version, chunk ID, and content hash.
+- Reconciliation compares Expected against Existing to find New, Changed, Unchanged, and Stale.
+- Only execute deletion when the source snapshot is complete; read errors or missing permissions are not deletion signals.
+- Spring AI VectorStore supports delete by ID; use filter delete only when the integration confirms support and scope is strictly bounded.
+- Write New/Changed and verify before removing Stale.
+- Tombstones block retrieval immediately, while purging physically removes data afterward.
+- Source versions, leases/locks, and idempotency prevent old jobs from re-writing deleted data.
+- Reconcile bidirectionally manifest ↔ backend to find both missing vectors and orphan vectors.
+- Deletion must consider ANN indexes, full-text indexes, caches, object storage, replicas, backups, and logs.
+- Report DELETED only after verification scope completes; explicitly note copies managed under retention.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, Document, metadata filter và thao tác delete.
-- [Spring AI – PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): cấu hình PGVectorStore và database schema.
-- [PostgreSQL – DELETE](https://www.postgresql.org/docs/current/sql-delete.html): xóa row và transaction semantics.
-- [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): snapshot, concurrent transaction và tính nhất quán.
-- [Qdrant – Points](https://qdrant.tech/documentation/manage-data/points/): upsert, delete point, payload và consistency options.
-- [Milvus – Delete Entities](https://milvus.io/docs/delete-entities.md): delete theo primary key hoặc expression và visibility.
-- [Elasticsearch – Delete a document](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-delete.html): delete API và refresh visibility.
-- [OWASP – Secure Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): giới hạn dữ liệu nhạy cảm trong log và audit.
-- [AWS – Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html): đồng bộ sự kiện tin cậy giữa transaction và downstream worker.
+- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, Document, metadata filters, and delete operations.
+- [Spring AI – PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): PGVectorStore configuration and database schema.
+- [PostgreSQL – DELETE](https://www.postgresql.org/docs/current/sql-delete.html): row deletion and transaction semantics.
+- [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): snapshots, concurrent transactions, and consistency.
+- [Qdrant – Points](https://qdrant.tech/documentation/manage-data/points/): upserts, point deletion, payloads, and consistency options.
+- [Milvus – Delete Entities](https://milvus.io/docs/delete-entities.md): delete by primary key or expression and visibility.
+- [Elasticsearch – Delete a document](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-delete.html): delete API and refresh visibility.
+- [OWASP – Secure Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): limiting sensitive data in logs and audits.
+- [AWS – Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html): reliable event synchronization between transactions and downstream workers.

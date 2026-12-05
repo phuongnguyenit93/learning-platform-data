@@ -1,29 +1,29 @@
-# IN, CONTAINS và phạm vi từ khóa được hỗ trợ
+# IN, CONTAINS, and Supported Keyword Scope
 
-Trong **Spring Data Cassandra**, ta có thể khai báo các method như `findByKeyTenantIdAndKeyEventDay(...)` trên interface repository, sau đó để Spring Data **phân tích tên method** và xây câu truy vấn CQL tương ứng. Cơ chế này gọi là **derived queries** (truy vấn dẫn xuất). Những từ khóa như **`In`**, **`Contains`** và **`ContainsKey`** rất tiện, nhưng có một ranh giới quan trọng: **việc Spring Data nhận ra từ khóa không có nghĩa Apache Cassandra sẽ thực thi được hoặc thực thi hiệu quả câu CQL đó**.
+In **Spring Data Cassandra**, you can declare methods like `findByKeyTenantIdAndKeyEventDay(...)` on a repository interface, and let Spring Data **parse the method name** to build the corresponding CQL query. This mechanism is called **derived queries**. Keywords such as **`In`**, **`Contains`**, and **`ContainsKey`** are convenient, yet there is an important boundary: **the fact that Spring Data recognizes a keyword does not mean Apache Cassandra can execute that CQL statement or execute it efficiently**.
 
-Bài học thuộc chương **Truy vấn dẫn xuất** của module **SPRING_DATA_CASSANDRA**. Ta sẽ phân biệt cú pháp method với toán tử CQL, minh họa `IN` trên clustering column, `CONTAINS` trên set/list/map, `CONTAINS KEY` trên map, các giới hạn về partition key và index, rồi xác định khi nào nên chuyển sang `@Query`, `CassandraTemplate` hoặc thiết kế bảng khác. Ví dụ dùng Spring Data Cassandra và Java Driver tương thích với Spring Boot 3.x; danh sách từ khóa và cách ánh xạ chính xác cần được đối chiếu với phiên bản thư viện đang dùng.
+This lesson belongs to the **Derived Queries** chapter of the **SPRING_DATA_CASSANDRA** module. You will distinguish method syntax from CQL operators, see examples of `IN` on a clustering column, `CONTAINS` on sets/lists/maps, and `CONTAINS KEY` on maps, learn partition key and index constraints, and decide when to switch to `@Query`, `CassandraTemplate`, or a different table design. Examples use Spring Data Cassandra and Java Driver compatible with Spring Boot 3.x; exact supported keywords and mapping behavior must be verified against your library version.
 
-## 1. Derived query hoạt động như thế nào?
+## 1. How Do Derived Queries Work?
 
-Ví dụ:
+Example:
 
 ~~~java
 List<EventRow> findByKeyTenantIdAndKeyEventDay(
         UUID tenantId, LocalDate eventDay);
 ~~~
 
-Tên method được phân tích thành:
+The method name is parsed into:
 
 ~~~text
 findBy | TenantId | And | EventDay
   |        |                |
-  |        +--- property ---+----> điều kiện lọc theo property
+  |        +--- property ---+----> property filter condition
   |
-  +--> yêu cầu truy vấn tìm bản ghi
+  +--> lookup records request
 ~~~
 
-Với entity mapping phù hợp, ý định CQL là:
+With proper entity mapping, the intended CQL is:
 
 ~~~sql
 SELECT *
@@ -32,16 +32,16 @@ WHERE tenant_id = ?
   AND event_day = ?;
 ~~~
 
-Lợi ích: giảm việc viết CQL lặp lại, giữ method ngắn và dễ đọc với các truy vấn đơn giản. Tuy nhiên có **hai lớp kiểm tra khác nhau**:
+Benefits: reduces repetitive CQL, keeps methods short and readable for simple queries. However, there are **two distinct verification layers**:
 
-1. **Spring Data parsing/mapping:** tên method có dùng keyword và property hợp lệ không; các tham số có phù hợp với cơ chế chuyển đổi và binding của phiên bản hiện tại không?
-2. **Cassandra query validation/execution:** câu CQL được tạo có hợp lệ theo partition key, clustering key, index, dữ liệu và các giới hạn của cluster không?
+1. **Spring Data parsing/mapping:** does the method name use valid keywords and properties; do parameters align with conversion and binding in the current version?
+2. **Cassandra query validation/execution:** is the generated CQL valid under partition keys, clustering keys, indexes, data layout, and cluster limits?
 
-Một method có thể compile và repository khởi tạo được nhưng **chỉ lỗi khi query chạy**; hoặc query chạy được trên dữ liệu ít nhưng rất chậm khi cluster có nhiều partition. Derived query không phải trình tối ưu hóa thay thế thiết kế bảng.
+A method can compile and the repository can initialize, yet **fail only when the query runs**; or the query can succeed on tiny datasets while becoming very slow once the cluster holds many partitions. Derived queries are not an optimizer that replaces table design.
 
-## 2. Schema dùng xuyên suốt bài học
+## 2. Schema Used Throughout the Lesson
 
-Giả sử ứng dụng quản lý sự kiện của từng tenant theo ngày. Người dùng thường xem sự kiện trong một ngày và có thể lọc theo loại; một số màn hình thử nghiệm còn muốn lọc nhãn trong collection.
+Suppose an application manages events per tenant per day. Users frequently inspect events on a given day and may filter by type; some experimental screens also want to filter tags inside a collection.
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS app_ks
@@ -70,23 +70,23 @@ CREATE TABLE IF NOT EXISTS app_ks.events_by_tenant_day_type (
 );
 ~~~
 
-| Thành phần | Vai trò trong bảng |
+| Component | Role in Table |
 | --- | --- |
-| `(tenant_id, event_day)` | **Composite partition key**, xác định partition của một tenant/ngày |
-| `event_type` | Clustering column đầu tiên, nhóm sự kiện theo loại trong partition |
-| `occurred_at` | Clustering column thứ hai, sắp xếp mới nhất trước trong từng loại |
-| `event_id` | Clustering column thứ ba, giúp phân biệt sự kiện có cùng thời điểm |
-| `tags set<text>` | Tập nhãn non-frozen, có thể dùng toán tử CQL `CONTAINS` trong điều kiện được Cassandra cho phép |
-| `attributes map<text, text>` | Thuộc tính mở rộng; có thể kiểm tra key hoặc value theo các toán tử collection thích hợp |
-| `description text` | Thuộc tính thường, không hỗ trợ tìm substring bằng `CONTAINS` collection |
+| `(tenant_id, event_day)` | **Composite partition key**, identifies one tenant/day partition |
+| `event_type` | First clustering column, groups events by type inside the partition |
+| `occurred_at` | Second clustering column, sorts newest first within each type |
+| `event_id` | Third clustering column, distinguishes events sharing the same timestamp |
+| `tags set<text>` | Non-frozen set of labels, usable with CQL `CONTAINS` under conditions allowed by Cassandra |
+| `attributes map<text, text>` | Extensible attributes; can check keys or values via suitable collection operators |
+| `description text` | Regular column, does not support substring matching via collection `CONTAINS` |
 
-Ví dụ này chọn `event_type` làm clustering column **có chủ đích** để minh họa `IN`. Điều đó cũng có hệ quả: truy vấn “sự kiện mới nhất, không phân biệt loại” không tự có thứ tự thời gian tổng thể trong partition, vì `event_type` được sắp trước `occurred_at`.
+This example **intentionally** picks `event_type` as the first clustering column to illustrate `IN`. That also carries a consequence: a query for "latest events regardless of type" does not automatically have an overall chronological order inside the partition, because `event_type` is sorted ahead of `occurred_at`.
 
-Tên datacenter `dc1` và RF = 3 chỉ là giả định minh họa; cluster thực tế phải có topology và replication phù hợp. Trong production, schema cần được quản lý bằng migration CQL có kiểm soát, không mặc định tạo/sửa bảng mỗi lần khởi động.
+Datacenter name `dc1` and RF = 3 are purely illustrative assumptions; real clusters must use appropriate topology and replication. In production, schemas should be managed via controlled CQL migrations rather than auto-creating or altering tables on every startup.
 
-## 3. Entity và lớp khóa tổng hợp
+## 3. Entity and Composite Key Class
 
-Với bảng có nhiều cột tạo primary key, ví dụ sử dụng một lớp khóa `EventKey` để khớp rõ ràng giữa ID của repository và cấu trúc CQL:
+For a table with multiple primary key columns, the example uses an `EventKey` class to explicitly align the repository ID with the CQL structure:
 
 ~~~java
 import java.io.Serializable;
@@ -135,7 +135,7 @@ public class EventKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor, getters/setters, equals/hashCode cho kiểu khóa.
+    // Constructor, getters/setters, equals/hashCode for the key type.
 }
 
 @Table("events_by_tenant_day_type")
@@ -153,17 +153,17 @@ public class EventRow {
     @Column("description")
     private String description;
 
-    // Constructor, getters/setters và các thành phần mapping cần thiết.
+    // Constructor, getters/setters, and required mapping elements.
 }
 ~~~
 
-Mã Java được rút gọn để tập trung vào mapping; khi triển khai cần tách class vào các file phù hợp và bổ sung constructor/accessor. Do entity có thuộc tính `key` kiểu `EventKey`, derived method phải biểu diễn **đường dẫn property lồng nhau** (ví dụ `findByKeyTenantIdAndKeyEventDay(...)`) theo cơ chế phân tích property path của Spring Data. Nếu parser phiên bản dự án gặp tên nhập nhằng, có thể dùng dấu `_` để chỉ ranh giới đường dẫn theo quy tắc query derivation, hoặc dùng `@Query` với CQL tường minh.
+Java code is abbreviated to focus on mapping; in practice, split classes into separate files and add constructors/accessors. Because the entity has a `key` property of type `EventKey`, derived methods must express **nested property paths** (e.g., `findByKeyTenantIdAndKeyEventDay(...)`) following Spring Data's property path parsing rules. If your version's parser hits ambiguity, you can use `_` to mark path boundaries per query derivation rules, or use `@Query` with explicit CQL.
 
-Trong Java, `key.tenantId` ánh xạ tới cột CQL `tenant_id`; `key.eventDay` ánh xạ `event_day`. **Tên method dựa trên property Java**, còn CQL sử dụng tên cột sau mapping. Vì thế đừng đặt method theo thói quen dùng nguyên tên cột CQL.
+In Java, `key.tenantId` maps to CQL column `tenant_id`; `key.eventDay` maps to `event_day`. **Method names follow Java properties**, while CQL uses mapped column names. So never name methods after raw CQL column names out of habit.
 
-## 4. Từ khóa In: nhiều giá trị cho cùng một điều kiện
+## 4. The In Keyword: Multiple Values for One Condition
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 public interface EventRepository
@@ -177,9 +177,9 @@ public interface EventRepository
 }
 ~~~
 
-Ở đây `EventKey` chính là kiểu ID đã khai báo bằng `@PrimaryKeyClass`, được sử dụng nhất quán trong `CassandraRepository<EventRow, EventKey>`. Tên method có các đoạn `KeyTenantId`, `KeyEventDay`, `KeyEventType` vì chúng đi qua property `key` của entity.
+Here `EventKey` is the ID type declared with `@PrimaryKeyClass`, used consistently in `CassandraRepository<EventRow, EventKey>`. The method name contains segments `KeyTenantId`, `KeyEventDay`, and `KeyEventType` because they traverse the entity's `key` property.
 
-Tên method được hiểu là:
+The method name reads as:
 
 ~~~text
 findBy
@@ -188,7 +188,7 @@ findBy
   AND EventType IN (...)
 ~~~
 
-Ý định CQL:
+Intended CQL:
 
 ~~~sql
 SELECT *
@@ -198,32 +198,32 @@ WHERE tenant_id = ?
   AND event_type IN ?;
 ~~~
 
-Các phiên bản driver/CQL hỗ trợ bind một collection vào marker `IN ?` ở những trường hợp thích hợp. Cũng có thể gặp CQL biểu diễn dạng `IN (?, ?, ...)`, tùy API và cách query được xây dựng. **Điều quan trọng** là danh sách giá trị được bind, không phải nối thủ công thành CQL string.
+Modern driver/CQL versions support binding a collection to an `IN ?` placeholder where appropriate. You may also see CQL formatted as `IN (?, ?, ...)`, depending on the API and how the query is constructed. **What matters** is that the value list is bound, not manually concatenated into a CQL string.
 
-Vì `tenant_id` và `event_day` đã xác định **một partition**, còn `event_type` là clustering column đầu tiên, `IN` có ý nghĩa truy cập nhiều nhóm loại sự kiện **trong partition đó**.
+Because `tenant_id` and `event_day` already identify **a single partition** and `event_type` is the first clustering column, `IN` cleanly accesses multiple event-type groups **within that partition**.
 
-### Khác biệt giữa In và Equals
+### Difference Between In and Equals
 
-| Derived method | Ý định CQL | Phạm vi dữ liệu |
+| Derived Method | Intended CQL | Data Scope |
 | --- | --- | --- |
-| `findByKeyTenantIdAndKeyEventDayAndKeyEventType(...)` | `event_type = ?` | Một loại trong một partition |
-| `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn(...)` | `event_type IN ?` | Một số loại trong một partition |
-| `findByKeyEventTypeIn(...)` | `event_type IN ?`, thiếu partition key | Không phù hợp bảng đã thiết kế; có thể bị từ chối |
+| `findByKeyTenantIdAndKeyEventDayAndKeyEventType(...)` | `event_type = ?` | One type within one partition |
+| `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn(...)` | `event_type IN ?` | Several types within one partition |
+| `findByKeyEventTypeIn(...)` | `event_type IN ?`, missing partition key | Incompatible with table design; likely rejected |
 
-**Không mặc định `IN` luôn “rẻ hơn nhiều lần SELECT”.** Nếu danh sách có hàng trăm hoặc hàng nghìn giá trị, coordinator vẫn phải xử lý nhiều nhánh và nhiều kết quả; độ trễ, heap, kích thước response và paging có thể tăng. Giới hạn số phần tử đầu vào, kiểm tra empty collection và xác định khi nào nên chia nhỏ request.
+**Do not assume `IN` is always "cheaper than multiple SELECTs."** If the list contains hundreds or thousands of values, the coordinator still must handle many branches and results; latency, heap usage, response payload size, and paging can grow. Bound input collection sizes, guard against empty collections, and decide when to split requests.
 
-### IN trên partition key có đánh đổi khác
+### IN on Partition Keys Involves Different Trade-Offs
 
-Ví dụ nếu một bảng khác chỉ có `customer_id uuid PRIMARY KEY` thì điều kiện `customer_id IN (...)` có thể tìm nhiều partition. Đây là dạng **fan-out**: Cassandra phải tiếp xúc với các token/replica tương ứng, không phải một phép truy cập duy nhất đến tất cả giá trị. Với composite partition key, các quy tắc `IN` cũng bị giới hạn bởi cấu trúc khóa và phiên bản CQL.
+For instance, if another table only had `customer_id uuid PRIMARY KEY`, then `customer_id IN (...)` can touch multiple partitions. That creates **fan-out**: Cassandra must contact the corresponding tokens/replicas rather than performing a single-node lookup for all values. For composite partition keys, `IN` rules are also constrained by key structure and CQL version.
 
-Không coi mọi danh sách ID đưa vào `findByIdIn(...)` là một query hiệu quả. Khi muốn truy cập hàng loạt hàng thuộc nhiều partition, cần đặt giới hạn rõ ràng hoặc tổ chức các request theo partition/độ đồng thời phù hợp.
+Never treat any arbitrary list of IDs passed into `findByIdIn(...)` as automatically efficient. When fetching batches of rows across many partitions, enforce strict limits or fan out per-partition requests with controlled concurrency.
 
-## 5. Từ khóa Contains: phần tử trong collection, không phải substring
+## 5. The Contains Keyword: Collection Membership, Not Substrings
 
-Trong CQL, `CONTAINS` dùng cho **membership trong collection**:
+In CQL, `CONTAINS` checks **collection membership**:
 
 ~~~sql
--- Một giá trị có thuộc set tags không?
+-- Does the tags set contain a value?
 SELECT *
 FROM app_ks.events_by_tenant_day_type
 WHERE tenant_id = ?
@@ -231,7 +231,7 @@ WHERE tenant_id = ?
   AND tags CONTAINS 'important';
 ~~~
 
-Về ý định, derived method có thể được biểu diễn:
+Conceptually, a derived method can be written as:
 
 ~~~java
 List<EventRow> findByKeyTenantIdAndKeyEventDayAndTagsContains(
@@ -241,30 +241,30 @@ List<EventRow> findByKeyTenantIdAndKeyEventDayAndTagsContains(
 );
 ~~~
 
-Nó khác hoàn toàn với ý định “chuỗi `description` chứa một từ nào đó”. Cassandra không tự hiểu `Contains` trên `String` như truy vấn SQL `LIKE '%term%'`. Nếu cần tìm kiếm văn bản theo substring/full-text, thường phải chọn index/search engine hoặc data model phù hợp, không dùng `findByDescriptionContains(...)` rồi giả định sẽ có chức năng như trong JPA.
+This is completely different from "the `description` string contains a word". Cassandra does not interpret `Contains` on a `String` like SQL `LIKE '%term%'`. If you need substring or full-text search, choose a suitable index, search engine, or data model rather than writing `findByDescriptionContains(...)` and expecting JPA-like behavior.
 
-### Cassandra có chấp nhận câu CONTAINS không?
+### Will Cassandra Accept the CONTAINS Query?
 
-**Nhận diện keyword khác với khả năng thực thi.** `tags` là một cột set thông thường, không nằm trong primary key. Trong nhiều cấu hình Cassandra, truy vấn `tags CONTAINS ?` cần index phù hợp hoặc một cách lọc được phép; có đủ partition key **chưa tự bảo đảm** predicate trên collection được chấp nhận hay tối ưu.
+**Keyword recognition differs from execution capability.** `tags` is a regular set column outside the primary key. In many Cassandra setups, querying `tags CONTAINS ?` requires a suitable index or allowed filtering; having the full partition key **does not automatically guarantee** a collection predicate is accepted or optimal.
 
-Cassandra có các cơ chế index cho collection, nhưng cú pháp và năng lực phụ thuộc phiên bản (ví dụ secondary index, SAI). Hãy kiểm tra khả năng hỗ trợ của cluster, kích thước tập dữ liệu, độ chọn lọc của tag và tác động tới write path trước khi thêm index.
+Cassandra provides indexing mechanisms for collections, though syntax and capabilities depend on version (e.g., secondary indexes, SAI). Verify cluster support, dataset size, tag selectivity, and write-path overhead before adding an index.
 
-**Không nên tự gắn `ALLOW FILTERING` vào mọi derived query** để vượt lỗi. Nếu cho phép lọc với tập dữ liệu lớn, Cassandra có thể phải đọc nhiều hàng rồi loại bỏ kết quả không khớp, dẫn đến độ trễ/tombstone/IO cao. Đối với đường đọc nóng theo tag, phần tiếp theo trình bày cách tạo bảng theo truy vấn thay vì bắt Cassandra lọc cột tùy ý.
+**Never slap `ALLOW FILTERING` onto derived queries** just to bypass errors. Allowing filtering on large datasets can force Cassandra to read many rows only to discard non-matching ones, driving up latency, tombstones, and I/O. For hot tag-based reads, the next section shows how to create a query-driven table instead of forcing Cassandra to filter arbitrary columns.
 
-### Contains có thể dùng với collection nào?
+### Which Collections Work with Contains?
 
-| Kiểu CQL | Mệnh đề CQL | Ý nghĩa |
+| CQL Type | CQL Clause | Meaning |
 | --- | --- | --- |
-| `set<text>` | `tags CONTAINS 'vip'` | Set có phần tử `'vip'` |
-| `list<text>` | `labels CONTAINS 'vip'` | List có phần tử `'vip'` |
-| `map<text, text>` | `attributes CONTAINS 'mobile'` | Map có ít nhất một **value** bằng `'mobile'` |
-| `text` | Không dùng `CONTAINS` collection để tìm substring | Không phải SQL `LIKE`/full-text search |
+| `set<text>` | `tags CONTAINS 'vip'` | Set contains element `'vip'` |
+| `list<text>` | `labels CONTAINS 'vip'` | List contains element `'vip'` |
+| `map<text, text>` | `attributes CONTAINS 'mobile'` | Map has at least one **value** equal to `'mobile'` |
+| `text` | Do not use collection `CONTAINS` for substring search | Not SQL `LIKE` or full-text search |
 
-Truy vấn membership của collection phải được Cassandra hỗ trợ về index/filtering như đã lưu ý; kiểu dữ liệu chỉ cho biết **ngữ nghĩa toán tử**, không bảo đảm hiệu năng.
+Collection membership queries still depend on Cassandra's index/filtering rules as noted; column type defines **operator semantics**, not guaranteed performance.
 
-## 6. ContainsKey: kiểm tra khóa trong map
+## 6. ContainsKey: Checking Keys Inside a Map
 
-Map phân biệt **key** và **value**. Ví dụ:
+Maps distinguish **keys** from **values**. Example:
 
 ~~~text
 attributes = {
@@ -273,17 +273,17 @@ attributes = {
 }
 ~~~
 
-Hai CQL có ý nghĩa khác nhau:
+Two CQL statements carry distinct meanings:
 
 ~~~sql
--- Kiểm tra có một KEY tên "channel".
+-- Check if there is a KEY named "channel".
 SELECT *
 FROM app_ks.events_by_tenant_day_type
 WHERE tenant_id = ?
   AND event_day = ?
   AND attributes CONTAINS KEY 'channel';
 
--- Kiểm tra có một VALUE là "mobile".
+-- Check if there is a VALUE equal to "mobile".
 SELECT *
 FROM app_ks.events_by_tenant_day_type
 WHERE tenant_id = ?
@@ -291,7 +291,7 @@ WHERE tenant_id = ?
   AND attributes CONTAINS 'mobile';
 ~~~
 
-Ví dụ tên method biểu đạt ý định tương ứng:
+Corresponding illustrative method names:
 
 ~~~java
 List<EventRow> findByKeyTenantIdAndKeyEventDayAndAttributesContainsKey(
@@ -307,60 +307,60 @@ List<EventRow> findByKeyTenantIdAndKeyEventDayAndAttributesContains(
 );
 ~~~
 
-**Lưu ý phiên bản:** cơ chế phân tích `ContainsKey` và những phép toán collection đặc thù cần được kiểm tra trong **danh sách supported query keywords của Spring Data Cassandra version dự án**. Nếu phiên bản hiện tại không hỗ trợ sinh CQL đúng như mong muốn, dùng `@Query`/`CqlTemplate` với CQL tường minh; đừng đổi tên method một cách đoán mò.
+**Version note:** parsing for `ContainsKey` and specialized collection operations must be checked against the **supported query keywords list for your project's Spring Data Cassandra version**. If the current version does not generate the desired CQL, use `@Query`/`CqlTemplate` with explicit CQL rather than guessing method names.
 
-Ngoài việc hiểu đúng toán tử, cả hai truy vấn vẫn đối diện bài toán **index hoặc filtering** nếu `attributes` chỉ là cột thường. Index key và index value cho map không đồng nghĩa và phải được cấu hình riêng theo khả năng của Cassandra version.
+Beyond choosing the right operator, both queries still face **index or filtering** constraints when `attributes` is a regular column. Key indexes and value indexes on maps are not interchangeable and must be configured separately according to your Cassandra version.
 
-## 7. Phạm vi keyword: có phần chung với Spring Data, nhưng không phải JPA
+## 7. Keyword Scope: Shared Concepts with Spring Data, Not JPA
 
-Spring Data có cách phân tích query method khá thống nhất ở cấp framework, nhưng **từng datastore chỉ hỗ trợ một phần từ khóa và biểu thức**. Cassandra không hỗ trợ toàn bộ các phép lọc/sắp xếp giống SQL hoặc JPQL.
+Spring Data provides a consistent framework-level method parser, yet **each datastore supports only a subset of keywords and expressions**. Cassandra does not support all SQL or JPQL filters and sort options.
 
-Nhóm keyword thường hữu ích khi mapping sang CQL, với điều kiện truy vấn hợp lệ theo khóa và phiên bản:
+Keywords commonly useful when mapping to CQL, provided the query aligns with keys and version support:
 
-| Nhóm ý định | Ví dụ tên method | CQL dự kiến | Điều kiện quan trọng |
+| Intent Group | Example Method Name | Expected CQL | Critical Condition |
 | --- | --- | --- | --- |
-| Đẳng thức | `findByKeyTenantIdAndKeyEventDay` | `tenant_id = ? AND event_day = ?` | Cung cấp đầy đủ partition key |
-| IN | `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn` | `event_type IN ...` | `IN` phải đặt trên cột phù hợp và có danh sách được giới hạn |
-| Lớn hơn | `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeAndKeyOccurredAtGreaterThan` | `occurred_at > ?` | Range sau các phần khóa đứng trước đã được ràng buộc thích hợp |
-| Lớn hơn/bằng | `...OccurredAtGreaterThanEqual` | `occurred_at >= ?` | Dùng cùng điều kiện khóa |
-| Nhỏ hơn | `...OccurredAtLessThan` | `occurred_at < ?` | Dùng cùng điều kiện khóa |
-| Nhỏ hơn/bằng | `...OccurredAtLessThanEqual` | `occurred_at <= ?` | Dùng cùng điều kiện khóa |
-| Membership | `...TagsContains` | `tags CONTAINS ?` | Cột collection, index/filtering phù hợp |
-| Map key | `...AttributesContainsKey` | `attributes CONTAINS KEY ?` | Hỗ trợ keyword/index phụ thuộc phiên bản |
+| Equality | `findByKeyTenantIdAndKeyEventDay` | `tenant_id = ? AND event_day = ?` | Supply full partition key |
+| IN | `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn` | `event_type IN ...` | `IN` must target an appropriate column with a bounded list |
+| Greater than | `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeAndKeyOccurredAtGreaterThan` | `occurred_at > ?` | Range after preceding key columns are properly constrained |
+| Greater/equal | `...OccurredAtGreaterThanEqual` | `occurred_at >= ?` | Same key conditions apply |
+| Less than | `...OccurredAtLessThan` | `occurred_at < ?` | Same key conditions apply |
+| Less/equal | `...OccurredAtLessThanEqual` | `occurred_at <= ?` | Same key conditions apply |
+| Membership | `...TagsContains` | `tags CONTAINS ?` | Collection column, proper index/filtering |
+| Map key | `...AttributesContainsKey` | `attributes CONTAINS KEY ?` | Keyword/index support depends on version |
 
-Những tên method ở cột ví dụ rút gọn bằng dấu `...` chỉ để trình bày, **không phải cú pháp Java hợp lệ để chép nguyên**. Với các từ khóa như `Between`, `After`, `Before`, `IsNull`, `NotIn`, `Like`, `StartingWith`, `EndingWith`, `IgnoreCase`, `OrderBy` hoặc `Or`, **không được giả định** Spring Data Cassandra hỗ trợ y hệt một module Spring Data khác. Một số có thể được phân tích nhưng không ánh xạ thành truy vấn CQL hợp lệ; một số cần index/tính năng theo version; một số hoàn toàn không phù hợp mô hình bảng.
+Abbreviated method names with `...` in the example column are purely for presentation, **not valid copy-paste Java syntax**. For keywords like `Between`, `After`, `Before`, `IsNull`, `NotIn`, `Like`, `StartingWith`, `EndingWith`, `IgnoreCase`, `OrderBy`, or `Or`, **never assume** Spring Data Cassandra behaves identically to another Spring Data module. Some may parse yet fail to map to valid CQL; some require version-specific indexes/features; some violate the table model altogether.
 
-Khi nghi ngờ, thực hiện hai việc: **đối chiếu bảng supported query keywords của đúng version** và **kiểm tra câu CQL thực tế cùng kết quả trên cluster test**. Không dựa riêng vào việc tên method trông có vẻ giống tiếng Anh.
+When in doubt, do two things: **consult the supported query keywords reference for your exact version** and **inspect the actual CQL and results on a test cluster**. Never rely solely on a method name reading like natural English.
 
-## 8. Vì sao And, Or, Not, Like không thể suy ra theo SQL?
+## 8. Why And, Or, Not, and Like Cannot Be Inferred Like SQL
 
-Giả sử muốn tìm sự kiện:
+Suppose you want to find events matching:
 
 ~~~text
 tenant = A
-và (event_type = 'paid' hoặc description chứa 'refund')
+and (event_type = 'paid' or description contains 'refund')
 ~~~
 
-Trong SQL quan hệ, developer thường dùng `OR`, `LIKE` và index/optimizer để đáp ứng. Với Cassandra, điều này liên quan nhiều đường truy cập:
+In relational SQL, developers reach for `OR`, `LIKE`, and an index/optimizer. In Cassandra, that touches multiple access paths:
 
-- `tenant_id` và `event_day` chọn partition.
-- `event_type` là clustering column, có thể được lọc bằng equality/IN trong phạm vi phù hợp.
-- `description` là cột thường; substring search không phải chức năng mặc định của `CONTAINS` collection.
-- `OR` giữa các cột thuộc đường truy cập khác nhau không được mặc định thực thi như một SQL expression tùy ý.
+- `tenant_id` and `event_day` pick the partition.
+- `event_type` is a clustering column, filterable by equality/IN within valid bounds.
+- `description` is a regular column; substring search is not what collection `CONTAINS` does.
+- `OR` across columns on different access paths does not execute like an arbitrary SQL expression by default.
 
-Không nên “dịch máy” `findByEventTypeOrDescriptionContaining(...)` từ ví dụ Spring Data JPA sang repository Cassandra. Nếu có hai access patterns thực sự khác nhau, có thể cần **hai bảng đọc**, **hai query có giới hạn và merge ở tầng ứng dụng**, hoặc hệ thống tìm kiếm riêng.
+Do not mechanically translate `findByEventTypeOrDescriptionContaining(...)` from a Spring Data JPA example into a Cassandra repository. When two genuinely distinct access patterns exist, you may need **two read tables**, **two bounded queries merged at the application layer**, or a dedicated search engine.
 
-Tương tự, `Not` trên một cột thông thường thường không biến thành index lookup rẻ; nhiều truy vấn phủ định dễ dẫn tới việc đọc rất nhiều dữ liệu rồi lọc. Thiết kế theo truy vấn hữu ích hơn việc tìm một keyword trông gần với SQL.
+Likewise, `Not` on a regular column rarely becomes a cheap index lookup; negated predicates easily degrade into scanning huge volumes of data and discarding rows. Query-driven modeling beats hunting for SQL-like keywords.
 
-## 9. Khi IN ảnh hưởng ORDER BY và phân trang
+## 9. How IN Affects ORDER BY and Pagination
 
-Với bảng ví dụ:
+With our example table:
 
 ~~~sql
 PRIMARY KEY ((tenant_id, event_day), event_type, occurred_at, event_id)
 ~~~
 
-Khi ràng buộc một loại cụ thể:
+When constraining a single type:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type
@@ -371,9 +371,9 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-những hàng thuộc `'paid'` được sắp trong nhóm clustering theo `occurred_at DESC, event_id DESC`.
+rows for `'paid'` are sorted within that clustering group by `occurred_at DESC, event_id DESC`.
 
-Khi thay equality bằng:
+When replacing equality with:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type
@@ -384,17 +384,17 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-**Đừng suy ra rằng kết quả là 50 sự kiện mới nhất trên cả hai loại khi xét theo thời gian.** Clustering key bắt đầu bằng `event_type`; các loại được nhóm theo thứ tự khóa, còn thời gian được sắp **trong mỗi nhóm**. Nếu API cần một **timeline toàn cục** của tenant/ngày, hãy dùng bảng khác với `occurred_at` là clustering column đầu tiên hoặc gộp/sắp xếp từ những nguồn có giới hạn.
+**Do not assume the result contains the 50 newest events across both types ordered chronologically.** The clustering key starts with `event_type`; types are grouped in key order, and timestamps are sorted **inside each group**. If the API needs a **global timeline** for the tenant/day, use a separate table with `occurred_at` as the first clustering column, or merge/sort bounded results from separate queries.
 
-Một `LIMIT 50` cũng không đảm bảo có 50 hàng **cho mỗi** giá trị trong `IN`. Giới hạn áp dụng cho kết quả câu query, không nhân lên theo số phần tử của collection.
+A `LIMIT 50` also does not guarantee 50 rows **per** `IN` value. The limit applies to the overall query result, not multiplied by the collection size.
 
-Paging trong Cassandra dựa trên **paging state**, không có random-access offset giá rẻ. Query parameter, danh sách giá trị IN và thứ tự cần giữ ổn định khi dùng continuation token; đừng tái sử dụng paging state cho filter khác. Những cập nhật đồng thời không tạo snapshot bất biến xuyên nhiều trang.
+Pagination in Cassandra relies on **paging state**, with no cheap random-access offset. Query parameters, `IN` value lists, and ordering must remain identical when passing a continuation token; never reuse paging state across different filters. Concurrent updates do not create an immutable snapshot across pages.
 
-## 10. Khi nào CONTAINS nên được thay bằng một bảng đọc?
+## 10. When Should CONTAINS Be Replaced by a Read Table?
 
-Giả sử màn hình thường xuyên yêu cầu: **“Lấy các sự kiện có tag `urgent` của tenant A trong ngày D, sắp theo thời gian mới nhất.”**
+Suppose a screen frequently asks: **"Fetch events tagged `urgent` for tenant A on day D, sorted newest first."**
 
-Với bảng hiện tại, `tags` là cột collection, không nằm trong primary key. Nếu truy vấn này rất nóng, phải cân nhắc chi phí index và filtering. Một cách thiết kế theo truy vấn là bảng riêng:
+In our current table, `tags` is a collection column outside the primary key. If this query is hot, weigh index and filtering overhead. One query-driven design uses a dedicated table:
 
 ~~~sql
 CREATE TABLE app_ks.events_by_tenant_day_tag (
@@ -409,7 +409,7 @@ CREATE TABLE app_ks.events_by_tenant_day_tag (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ~~~
 
-Giờ câu CQL là một truy vấn dựa trên partition key:
+Now the CQL query is a pure partition-key lookup:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, description
@@ -420,35 +420,35 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Không cần `CONTAINS` cho đường đọc này. Đổi lại, mỗi sự kiện có nhiều tag có thể cần được ghi vào **nhiều partition** của bảng theo tag. Writer phải đảm bảo quy tắc tạo hàng, retry/idempotency, xóa/TTL và cập nhật khi tập tag thay đổi.
+No `CONTAINS` is needed for this read path. In exchange, an event with multiple tags must be written to **multiple partitions** in the tag table. Writers must manage row creation rules, retries/idempotency, deletes/TTL, and updates when tag sets change.
 
-**Không có lựa chọn “miễn phí”:** index làm tăng chi phí duy trì và phụ thuộc tính năng Cassandra; bảng đọc riêng tăng write amplification và yêu cầu đồng bộ; `ALLOW FILTERING` có thể làm tăng I/O. Hãy chọn bằng access pattern, cardinality, phân bố tag và số lượng truy vấn thực tế.
+**No option is "free":** indexes add maintenance cost and depend on Cassandra features; dedicated read tables raise write amplification and require synchronization; `ALLOW FILTERING` increases I/O. Choose based on access patterns, cardinality, tag distribution, and actual query volume.
 
-## 11. IN nhiều partition, hot partition và kích thước dữ liệu
+## 11. Multi-Partition IN, Hot Partitions, and Data Volume
 
-Một method chứa `In` không nói cho ta biết truy vấn thực sự đọc bao nhiêu dữ liệu. Có ba tình huống rất khác:
+A method containing `In` does not reveal how much data the query actually reads. Three very different cases exist:
 
-1. **IN trên clustering column trong một partition:** có khả năng đọc một số nhóm hàng trong partition xác định, nhưng còn tùy số giá trị và thứ tự khóa.
-2. **IN trên partition key:** có thể đọc nhiều partition ở các replica/token khác nhau; số giá trị tăng thì fan-out/latency tăng.
-3. **IN trên cột không thuộc khóa:** có thể bị từ chối nếu không có index hoặc phép lọc phù hợp; không thể biến nó thành đường truy cập tốt chỉ bằng đặt tên method.
+1. **IN on a clustering column within one partition:** can read several row groups inside a known partition, still depending on value count and key order.
+2. **IN on a partition key:** can touch multiple partitions across different tokens/replicas; as the list grows, fan-out and latency climb.
+3. **IN on a non-key column:** can be rejected without a suitable index or allowed filtering; naming a method this way does not turn it into a good access path.
 
-Nếu partition chứa hàng triệu sự kiện, derived query `findByKeyTenantIdAndKeyEventDay(...)` cũng có thể làm service sử dụng rất nhiều bộ nhớ khi trả về một `List` lớn. Giới hạn result size, dùng paging và theo dõi kích thước partition; nếu cần chia bucket giờ hoặc shard, key và repository method phải thay đổi theo.
+If a partition holds millions of events, even `findByKeyTenantIdAndKeyEventDay(...)` can spike service memory when returning a giant `List`. Cap result size, paginate, and monitor partition sizes; if hourly buckets or sharding become necessary, keys and repository methods must evolve accordingly.
 
-Một danh sách `IN` quá dài cũng có thể dẫn tới số lượng công việc lớn trên coordinator và khó kiểm soát timeout. Validation nên giới hạn số giá trị trước khi gọi repository. Đối với danh sách rỗng, xử lý ở service như trả kết quả rỗng hoặc báo input không hợp lệ; không gửi query mơ hồ rồi phụ thuộc hành vi đặc thù của version.
+An overly long `IN` list can also heap work onto the coordinator and make timeouts hard to control. Validation should cap list length before calling the repository. For empty lists, handle them in the service by returning an empty result or rejecting invalid input; never fire ambiguous queries and rely on version-specific quirks.
 
-## 12. Derived query hay @Query, CassandraTemplate, CqlTemplate?
+## 12. Derived Queries vs. @Query, CassandraTemplate, and CqlTemplate
 
-| Nhu cầu | Công cụ thường phù hợp | Nguyên tắc |
+| Need | Typically Suitable Tool | Principle |
 | --- | --- | --- |
-| Đọc theo partition key rõ ràng, điều kiện đơn giản | Derived query trong `CassandraRepository` | Tên method ngắn, mapping rõ ràng |
-| `IN` trên clustering column với điều kiện khóa phù hợp | Derived query nếu keyword được version hỗ trợ | Giới hạn số phần tử, kiểm tra CQL và paging |
-| `CONTAINS`/`CONTAINS KEY` cần kiểm soát index/lọc | `@Query` hoặc query/template rõ ràng | Không giả định keyword tự làm index |
-| CQL phức tạp hoặc phương án index theo phiên bản | `@Query`, `CqlTemplate` hoặc Java Driver | Kiểm tra cú pháp, bind, execution options |
-| Nhiều điều kiện xây dựng động | `CassandraTemplate` với `Query`/`Criteria` | Từng tổ hợp điều kiện vẫn phải hợp lệ theo schema |
-| API WebFlux | `ReactiveCassandraRepository` / `ReactiveCassandraTemplate` | Dùng `Mono`/`Flux`, nhưng cùng giới hạn CQL |
-| Cần tìm full-text hay analytics diện rộng | Bảng đọc/index/engine phù hợp | Tránh ép một bảng Cassandra phục vụ mọi truy vấn |
+| Clear partition-key reads, simple conditions | Derived query in `CassandraRepository` | Short method names, clear mappings |
+| `IN` on a clustering column with valid key bounds | Derived query if version supports keyword | Bound element count, inspect CQL and paging |
+| `CONTAINS`/`CONTAINS KEY` needing index/filter control | `@Query` or explicit query/template | Never assume keywords create indexes |
+| Complex CQL or version-specific index usage | `@Query`, `CqlTemplate`, or Java Driver | Verify syntax, bindings, execution options |
+| Multiple dynamically built conditions | `CassandraTemplate` with `Query`/`Criteria` | Every condition combination must still fit the schema |
+| WebFlux APIs | `ReactiveCassandraRepository` / `ReactiveCassandraTemplate` | Uses `Mono`/`Flux`, same CQL constraints apply |
+| Full-text search or broad analytics | Dedicated read table/index/engine | Avoid forcing one Cassandra table to serve every query |
 
-Ví dụ chuyển method `In` sang CQL tường minh khi cần kiểm soát cấu trúc:
+Example converting an `In` method to explicit CQL when structural control is needed:
 
 ~~~java
 public interface EventRepository
@@ -469,77 +469,77 @@ public interface EventRepository
 }
 ~~~
 
-Mã minh họa dùng **Java text block** (Java 15+) và giả định keyspace mặc định là `app_ks`. Khi thực thi, binding của collection với `IN ?` cần được xác minh trên phiên bản Spring Data/driver đang dùng. Nếu API không hỗ trợ binding đó theo cách mong muốn, dùng prepared statement/driver với binding phù hợp; **không nối trực tiếp danh sách do client nhập** vào câu CQL.
+The snippet uses a **Java text block** (Java 15+) and assumes default keyspace `app_ks`. At runtime, binding a collection to `IN ?` must be verified on your Spring Data/driver version. If an API does not support that binding as needed, use a prepared statement/driver with proper binding; **never concatenate client-supplied lists directly** into a CQL string.
 
-Nếu `@Query` cần `ALLOW FILTERING` để chạy, hãy xem đó là dấu hiệu phải **đo chi phí/đánh giá lại data model**. `@Query` chỉ cho phép viết CQL rõ hơn, không làm Cassandra có thêm index hoặc JOIN.
+If `@Query` needs `ALLOW FILTERING` to run, treat that as a signal to **measure cost and revisit the data model**. `@Query` only lets you write clearer CQL—it does not give Cassandra extra indexes or JOINs.
 
-## 13. Từ tên method đến CQL: kiểm thử thế nào?
+## 13. From Method Name to CQL: How to Test?
 
-Đừng chỉ kiểm thử method parser. Một kế hoạch kiểm thử nên có cả **schema, dữ liệu, query và hiệu năng**:
+Do not test only the method parser. A test plan should cover **schema, data, queries, and performance**:
 
-1. Tạo keyspace/bảng trên Cassandra test có phiên bản tương đương môi trường đích.
-2. Ghi các sự kiện có cùng tenant/ngày và khác `event_type`, tag, attributes.
-3. Gọi `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn(...)` với 1, 2 và nhiều loại; xác minh hàng được trả đúng, giới hạn input và hành vi khi danh sách rỗng.
-4. Gọi truy vấn `tags CONTAINS` và `attributes CONTAINS KEY` **trong môi trường đã chuẩn bị index/cấu hình phù hợp**; nếu không, ghi nhận rõ lỗi CQL hoặc rủi ro filtering, không coi đó là lỗi cú pháp Java đơn thuần.
-5. Đối chiếu câu CQL/bound values do repository phát ra với thiết kế partition key và clustering key.
-6. Kiểm tra paging, nhất là khi có `IN` nhiều loại và dữ liệu được ghi trong lúc đọc.
-7. Thử tải với partition lớn, tag phổ biến và danh sách IN dài để đo p95/p99 latency, CPU, tombstone, số hàng trả về và số request đến replica.
-8. Với reactive repository, kiểm tra end-to-end không có blocking không cần thiết; reactive I/O không sửa CQL sai khóa.
+1. Create the keyspace/tables on a test Cassandra instance matching the target version.
+2. Insert events sharing tenant/day with varying `event_type`, tags, and attributes.
+3. Call `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn(...)` with 1, 2, and multiple types; verify accurate rows, input bounds, and empty-list handling.
+4. Execute `tags CONTAINS` and `attributes CONTAINS KEY` queries **in an environment configured with appropriate indexes/settings**; otherwise explicitly document CQL errors or filtering risks rather than treating them as plain Java syntax errors.
+5. Compare generated CQL and bound values against your partition key and clustering key design.
+6. Test pagination, especially with multi-type `IN` and concurrent writes during reads.
+7. Load-test large partitions, popular tags, and long `IN` lists to measure p95/p99 latency, CPU, tombstones, rows returned, and replica requests.
+8. For reactive repositories, verify end-to-end non-blocking behavior; reactive I/O cannot fix CQL with wrong keys.
 
-### Ma trận test ngắn
+### Short Test Matrix
 
-| Trường hợp | Điều mong đợi |
+| Case | Expected Behavior |
 | --- | --- |
-| Equality đủ tenant/ngày | Truy vấn theo một partition |
-| IN loại sự kiện trong tenant/ngày | Truy vấn đúng các nhóm loại, không tự đảm bảo timeline toàn cục |
-| IN chỉ có loại, thiếu tenant/ngày | CQL bị từ chối hoặc không phù hợp access pattern |
-| CONTAINS trên set có hỗ trợ index/filtering | Membership đúng phần tử trong tập |
-| CONTAINS KEY trên map | Kiểm tra **key**, không nhầm với value |
-| Contains trên text description | Không mặc định là tìm substring |
-| Query với quá nhiều giá trị IN | Service kiểm tra/giới hạn, tránh fan-out không kiểm soát |
-| Truy vấn nhiều ngày hoặc nhiều shard | Có kế hoạch đọc nhiều partition và merge/paging phù hợp |
+| Equality with full tenant/day | Queries a single partition |
+| IN event types within tenant/day | Queries matching type groups; does not guarantee global timeline |
+| IN with type only, missing tenant/day | CQL rejected or incompatible with access pattern |
+| CONTAINS on set with index/filtering support | Accurate element membership check |
+| CONTAINS KEY on map | Checks **key**, not confused with value |
+| Contains on text description | Not assumed to do substring search |
+| Query with too many IN values | Service validates/caps list to prevent uncontrolled fan-out |
+| Multi-day or multi-shard query | Plans multi-partition reads and proper merge/paging |
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “Tên method compile được nghĩa là CQL hợp lệ.” | Query derivation và thực thi Cassandra là hai tầng khác nhau. | Kiểm thử trên cluster thật/đúng version. |
-| “`In` chỉ như phép so sánh đơn giá trị.” | Danh sách IN có thể tăng số nhánh và số partition được đọc. | Giới hạn danh sách và đo fan-out. |
-| “`Contains` tìm một substring trong text.” | CQL `CONTAINS` là membership cho collection. | Dùng search/index thích hợp cho text. |
-| “Map CONTAINS và CONTAINS KEY giống nhau.” | Một phép kiểm tra **value**, phép kia kiểm tra **key**. | Chọn keyword/toán tử theo dữ liệu cần tìm. |
-| “Đủ partition key là mọi điều kiện trên cột thường đều hợp lệ.” | Điều kiện non-key có thể đòi index hoặc lọc được cho phép. | Kiểm tra CQL/index và thiết kế bảng. |
-| “`ALLOW FILTERING` giải quyết tốt các lỗi query.” | Có thể phát sinh đọc/lọc nhiều dữ liệu rất tốn tài nguyên. | Ưu tiên access pattern và index được kiểm chứng. |
-| “`event_type IN (...)` trả timeline mới nhất giữa các loại.” | Clustering sắp theo event_type trước thời gian. | Thiết kế bảng khác hoặc merge có giới hạn. |
-| “Mọi keyword Spring Data JPA đều có trong Cassandra.” | Module Cassandra có tập supported keywords và CQL riêng. | Đối chiếu reference của đúng phiên bản. |
-| “`PageRequest` cho phép nhảy ngay tới trang số 1.000.” | Cassandra không có offset ngẫu nhiên rẻ. | Dùng paging state/cursor. |
-| “Reactive query sẽ sửa lỗi hiệu năng của CONTAINS.” | Reactive thay cách chờ I/O, không thay đổi đường truy cập Cassandra. | Kiểm tra partition/index/khối lượng đọc. |
+| "If the method name compiles, the CQL is valid." | Query derivation and Cassandra execution are separate layers. | Test against a real cluster on the target version. |
+| "`In` acts like a single-value comparison." | `IN` lists can multiply branches and partitions touched. | Cap list sizes and measure fan-out. |
+| "`Contains` searches a substring in text." | CQL `CONTAINS` checks collection membership. | Use an appropriate text search/index solution. |
+| "Map CONTAINS and CONTAINS KEY are the same." | One checks **values**, the other checks **keys**. | Pick the keyword/operator matching target data. |
+| "With the partition key present, any regular column filter works." | Non-key predicates can still require indexes or allowed filtering. | Verify CQL/indexes and table design. |
+| "`ALLOW FILTERING` cleanly fixes query errors." | It can cause expensive full-partition or cluster reads/filtering. | Favor verified access patterns and indexes. |
+| "`event_type IN (...)` returns a combined newest-first timeline." | Clustering sorts by `event_type` before timestamp. | Design another table or merge bounded results. |
+| "Every Spring Data JPA keyword exists in Cassandra." | The Cassandra module has its own supported keywords and CQL limits. | Check the reference docs for your exact version. |
+| "`PageRequest` lets you jump straight to page 1,000." | Cassandra lacks cheap random offsets. | Use paging state/cursors. |
+| "Reactive queries fix CONTAINS performance." | Reactive changes I/O waiting, not Cassandra's read path. | Inspect partitions, indexes, and data volume read. |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Method `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn(...)` dự kiến sinh toán tử nào và tại sao nó cần tenant/ngày?
+**Question 1.** What operator does `findByKeyTenantIdAndKeyEventDayAndKeyEventTypeIn(...)` aim to generate, and why does it require tenant/day?
 
-**Đáp án:** Toán tử `IN` trên `event_type`. `tenant_id` và `event_day` xác định partition, trong khi `event_type` là clustering column đầu tiên.
+**Answer:** The `IN` operator on `event_type`. `tenant_id` and `event_day` identify the partition, while `event_type` is the first clustering column.
 
-**Câu 2.** `findByDescriptionContains("refund")` có tự động tương đương SQL `LIKE '%refund%'` không?
+**Question 2.** Is `findByDescriptionContains("refund")` automatically equivalent to SQL `LIKE '%refund%'`?
 
-**Đáp án:** Không. `CONTAINS` trong CQL chủ yếu là membership của collection, không phải toán tử substring trên cột text.
+**Answer:** No. `CONTAINS` in CQL is primarily for collection membership, not substring matching on text columns.
 
-**Câu 3.** Với `attributes = {'channel': 'mobile'}`, `CONTAINS KEY 'channel'` và `CONTAINS 'mobile'` khác gì?
+**Question 3.** With `attributes = {'channel': 'mobile'}`, how do `CONTAINS KEY 'channel'` and `CONTAINS 'mobile'` differ?
 
-**Đáp án:** Câu đầu kiểm tra **khóa** `'channel'`; câu sau kiểm tra **giá trị** `'mobile'`.
+**Answer:** The first checks the **key** `'channel'`; the second checks the **value** `'mobile'`.
 
-**Câu 4.** Nếu Spring Data phân tích đúng `TagsContains` nhưng Cassandra từ chối query, nguyên nhân có thể là gì?
+**Question 4.** If Spring Data parses `TagsContains` cleanly yet Cassandra rejects the query, what is the likely cause?
 
-**Đáp án:** Điều kiện trên cột collection thường có thể cần index/filtering phù hợp với phiên bản và schema. Cú pháp Java đúng không đồng nghĩa CQL được phép hoặc có hiệu năng tốt.
+**Answer:** Filtering on a regular collection column may require an index or allowed filtering depending on version and schema. Valid Java syntax does not mean the CQL is permitted or performant.
 
-**Câu 5.** Nếu cần 100 sự kiện mới nhất trên mọi loại trong một tenant/ngày, có nên lấy trực tiếp kết quả `event_type IN (...)` và giả định đã sắp theo thời gian không?
+**Question 5.** If you need the 100 newest events across all types for one tenant/day, should you take the direct output of `event_type IN (...)` and assume it is sorted by time?
 
-**Đáp án:** Không. Vì `event_type` là clustering column trước `occurred_at` nên dữ liệu được nhóm theo loại trước; cần bảng timeline khác hoặc có kế hoạch merge/sort có giới hạn.
+**Answer:** No. Because `event_type` precedes `occurred_at` in the clustering key, rows are grouped by type first; you need a separate timeline table or a bounded merge/sort strategy.
 
-**Câu 6.** Khi gặp một keyword ở ví dụ Spring Data JPA nhưng không chắc có trong Cassandra, nên làm gì?
+**Question 6.** When encountering a keyword in a Spring Data JPA example and feeling unsure whether Cassandra supports it, what should you do?
 
-**Đáp án:** Đối chiếu tài liệu supported keywords của **đúng phiên bản Spring Data Cassandra**, kiểm tra câu CQL thực tế và chạy integration test trên cluster tương thích. Nếu không được hỗ trợ, dùng `@Query`/template hoặc thiết kế lại đường truy vấn.
+**Answer:** Check the supported keywords documentation for **your exact Spring Data Cassandra version**, inspect the actual CQL, and run integration tests on a matching cluster. If unsupported, use `@Query`/templates or redesign the read path.
 
 ---
 
-**Ghi nhớ:** `In`, `Contains` và `ContainsKey` giúp diễn đạt truy vấn dẫn xuất trong Spring Data Cassandra, nhưng **tên method không vượt qua được giới hạn CQL**. Hãy phân biệt membership của collection với substring của text, cung cấp đủ partition key, hiểu thứ tự clustering, giới hạn số giá trị IN và kiểm tra yêu cầu index/filtering của CONTAINS. Khi truy vấn phức tạp hoặc không phù hợp data model, dùng CQL tường minh hoặc thiết kế bảng đọc theo access pattern thay vì cố nhồi thêm keyword vào tên method.
+**Key takeaway:** `In`, `Contains`, and `ContainsKey` help express derived queries in Spring Data Cassandra, yet **method names cannot override CQL limits**. Distinguish collection membership from text substrings, supply full partition keys, understand clustering order, cap `IN` list sizes, and verify `CONTAINS` index/filtering requirements. When queries grow complex or diverge from the data model, use explicit CQL or design a query-driven read table instead of stuffing more keywords into method names.

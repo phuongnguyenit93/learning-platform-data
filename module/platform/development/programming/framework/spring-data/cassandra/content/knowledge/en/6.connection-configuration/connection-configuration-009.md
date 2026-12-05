@@ -1,37 +1,37 @@
-# Execution profile, thời gian chờ và tùy chọn truy vấn
+# Execution profiles, timeouts, and query options
 
-> **Chương:** Cấu hình kết nối  
-> **Công nghệ:** Spring Data Cassandra, Spring Boot, Apache Cassandra và Java driver cho Cassandra.  
-> **Trọng tâm:** thiết lập cấu hình mặc định, nhóm truy vấn theo execution profile, đặt timeout và các tùy chọn CQL theo đặc điểm nghiệp vụ, đồng thời kiểm chứng tác động đến tính nhất quán, phân trang và hiệu năng.
+> **Chapter:** Connection Configuration  
+> **Technologies:** Spring Data Cassandra, Spring Boot, Apache Cassandra, and the Cassandra Java Driver.  
+> **Focus:** establishing default configuration, grouping queries by execution profile, setting timeouts and CQL options around business requirements, and verifying impacts on consistency, paging, and performance.
 
-## 1. Bài toán: cùng một cluster nhưng các thao tác có yêu cầu khác nhau
+## 1. The problem: one cluster, operations with different requirements
 
-Giả sử ứng dụng nhận sự kiện từ thiết bị IoT, lưu vào Apache Cassandra và cung cấp hai API:
+Suppose an application receives events from IoT devices, persists them to Apache Cassandra, and exposes two APIs:
 
-1. `GET /devices/{id}/events?day=...`: tải 50 sự kiện gần nhất của một thiết bị trong một ngày UTC. Người dùng muốn trang đầu phản hồi nhanh, có thể tải tiếp.
-2. `POST /device-events`: nhận sự kiện và ghi dữ liệu ổn định. Với sự kiện quan trọng, hệ thống ưu tiên xác nhận từ đủ replica trước khi trả kết quả thành công.
+1. `GET /devices/{id}/events?day=...`: loads the 50 most recent events for a device on a given UTC day. Users want the first page fast and may paginate further.
+2. `POST /device-events`: ingests events and writes data durably. For critical events, the system prioritizes acknowledgment from enough replicas before returning success.
 
-Một thao tác quản trị khác, ví dụ xuất lịch sử thiết bị trong khoảng thời gian được giới hạn, có thể chấp nhận thời gian chờ dài hơn API tương tác.
+Another administrative job, such as exporting device history over a bounded time window, can tolerate longer wait times than an interactive API.
 
-Tất cả cùng dùng một `CqlSession` và cluster Cassandra, nhưng không nhất thiết có cùng:
+All three share the same `CqlSession` and Cassandra cluster, yet they do not necessarily share:
 
-- **Độ trễ mục tiêu:** màn hình tương tác và tác vụ nền có ngân sách thời gian khác nhau.
-- **Consistency level:** mức xác nhận cần thiết khi đọc hoặc ghi.
-- **Fetch page size:** số row driver lấy trong mỗi trang dữ liệu từ Cassandra.
-- **Retry và idempotency:** thao tác nào có thể chạy lại an toàn khi timeout.
-- **Phạm vi dữ liệu:** một partition đã biết hay nhiều bucket thời gian.
+- **Target latency:** interactive screens and background jobs have different time budgets.
+- **Consistency level:** required acknowledgment level for reads or writes.
+- **Fetch page size:** how many rows the driver retrieves per page from Cassandra.
+- **Retry and idempotency:** which operations can safely be re-executed on timeout.
+- **Data scope:** a single known partition versus multiple time buckets.
 
-Thay vì cài một timeout lớn cho mọi truy vấn hoặc cho phép từng nơi tùy ý thay đổi, Java driver hỗ trợ **execution profile**: một tập cấu hình được đặt tên để các statement có thể lựa chọn theo công việc.
+Instead of setting one huge timeout for every query or letting every call site override values ad hoc, the Java driver supports **execution profiles**: named configuration sets that statements can select per workload.
 
-Điều cốt lõi: execution profile điều chỉnh **cách driver thực thi yêu cầu**. Nó không thay đổi partition key, không tạo index và không làm một câu CQL quét nhiều partition trở thành truy vấn hiệu quả.
+Core principle: execution profiles adjust **how the driver executes a request**. They do not change the partition key, create indexes, or turn a multi-partition scan into an efficient query.
 
-### Sơ đồ tổng quan
+### Overview diagram
 
 ~~~mermaid
 flowchart LR
-    A["API lịch sử thiết bị"] --> B["Statement đọc"]
-    C["Luồng ingest"] --> D["Statement ghi"]
-    E["Tác vụ xuất dữ liệu"] --> F["Statement xuất"]
+    A["Device history API"] --> B["Read statement"]
+    C["Ingest flow"] --> D["Write statement"]
+    E["Data export job"] --> F["Export statement"]
     B --> P["Profile: timeline-read"]
     D --> Q["Profile: durable-write"]
     F --> R["Profile: export-read"]
@@ -41,65 +41,65 @@ flowchart LR
     S --> T["Cassandra cluster"]
 ~~~
 
-Một cấu hình tốt cần liên kết rõ **hợp đồng nghiệp vụ**, **hình dạng CQL** và **tùy chọn driver**. Cài profile theo tên “fast” hoặc “safe” mà không đo latency, replication factor và hành vi retry sẽ không đủ.
+Good configuration clearly ties together the **business contract**, **CQL shape**, and **driver options**. Naming profiles "fast" or "safe" without measuring latency, replication factor, and retry behavior is not enough.
 
-## 2. Execution profile trong Java driver là gì?
+## 2. What is an execution profile in the Java driver?
 
-Java driver 4.x của Cassandra có **default execution profile** và các **named execution profiles**. Mỗi profile chứa các giá trị cho một số tùy chọn của driver. Statement thường dùng profile mặc định; code có thể chỉ định tên profile để áp dụng bộ cấu hình khác.
+Cassandra Java Driver 4.x has a **default execution profile** and **named execution profiles**. Each profile holds values for a set of driver options. Statements use the default profile unless code specifies a profile name to apply a different option set.
 
-Các tùy chọn hay gặp trong phần này:
+Common options in this section:
 
-| Khái niệm | Cấu hình ở driver | Ý nghĩa |
+| Concept | Driver setting | Meaning |
 | --- | --- | --- |
-| Request timeout | `basic.request.timeout` | Ngân sách thời gian client dành cho một yêu cầu |
-| Consistency mặc định | `basic.request.consistency` | Mức xác nhận replica cho đọc/ghi thông thường |
-| Serial consistency | `basic.request.serial-consistency` | Dùng với thao tác điều kiện/LWT khi phù hợp |
-| Page size | `basic.request.page-size` | Kích thước fetch page, không phải `LIMIT` |
-| Execution profile | `profiles.<tên>` | Bộ tùy chọn đặt tên, có thể kế thừa giá trị mặc định |
-| Per-statement override | `setTimeout`, `setConsistencyLevel`, `setPageSize` | Ưu tiên cụ thể cho một statement |
+| Request timeout | `basic.request.timeout` | Client-side time budget for a request |
+| Default consistency | `basic.request.consistency` | Replica acknowledgment level for normal reads/writes |
+| Serial consistency | `basic.request.serial-consistency` | Used with conditional/LWT operations when appropriate |
+| Page size | `basic.request.page-size` | Fetch page size, not `LIMIT` |
+| Execution profile | `profiles.<name>` | Named option set, inheriting default values |
+| Per-statement override | `setTimeout`, `setConsistencyLevel`, `setPageSize` | Specific override for an individual statement |
 
-Tên đường dẫn HOCON ở bảng trên là tên của **Java driver**; các khóa `spring.cassandra.*` là cấu hình của **Spring Boot**. Chúng liên quan nhưng không phải hai không gian cấu hình có thể thay thế máy móc cho nhau.
+The HOCON paths above are **Java driver** keys; `spring.cassandra.*` keys are **Spring Boot** configuration. They are related, not two configuration namespaces that can be mechanically substituted for each other.
 
-Thứ tự suy nghĩ khi driver thực thi một statement:
+Order of evaluation when the driver executes a statement:
 
-1. Lấy các giá trị trong **default profile**.
-2. Nếu statement chọn **named profile**, dùng các giá trị của profile đó cho phần được khai báo; phần khác kế thừa theo cơ chế cấu hình driver.
-3. Nếu statement gán **tùy chọn trực tiếp**, tùy chọn ấy được ưu tiên cho statement tương ứng.
+1. Start from values in the **default profile**.
+2. If the statement selects a **named profile**, apply that profile's declared values; remaining options inherit per driver configuration rules.
+3. If the statement applies **direct overrides**, those options take precedence for that statement.
 
-Ví dụ, profile `timeline-read` có timeout 800 ms nhưng một statement riêng đặt timeout 2 giây thì statement đó dùng 2 giây. Không nên phân tán override không có lý do vì khi đó profile mất tác dụng như một chính sách chung.
+For example, if `timeline-read` has an 800 ms timeout while a specific statement sets a 2-second timeout, that statement uses 2 seconds. Avoid scattering unjustified overrides everywhere, or profiles lose their value as shared policies.
 
-**Named profile không đồng nghĩa một `CqlSession` mới, transaction riêng hoặc pool vật lý độc lập.** Đây trước hết là bộ tham số thực thi. Tùy chọn định tuyến/load balancing có thể liên quan đến cấu hình profile và driver version, nhưng việc tạo nhiều profile không tự mang lại cách ly tài nguyên như hai cluster khác nhau.
+**A named profile is not a new `CqlSession`, a separate transaction, or an isolated physical connection pool.** It is primarily an execution parameter bundle. Routing/load-balancing options can interact with profile settings and driver versions, yet creating multiple profiles does not provide resource isolation equivalent to separate clusters.
 
-## 3. Phân biệt bốn loại thời gian chờ
+## 3. Distinguishing four kinds of timeouts
 
-Trong sự cố thực tế, từ “timeout” có thể chỉ nhiều tầng khác nhau. Phải xác định tầng báo lỗi trước khi chỉnh giá trị.
+In real incidents, the word "timeout" can refer to multiple layers. Identify which layer reported the error before tuning numbers.
 
-| Loại timeout | Giai đoạn bị giới hạn | Điều cần hiểu |
+| Timeout type | Bounded phase | Key takeaway |
 | --- | --- | --- |
-| **Connect timeout** | Thiết lập kết nối TCP tới node | Cluster không truy cập được hoặc mạng chậm thì request timeout không cứu được kết nối |
-| **Session/initialization timeout** | Khởi tạo hoặc kiểm tra phiên, truy vấn khởi tạo | Liên quan khởi động ứng dụng; kiểm tra cấu hình và khả năng sẵn sàng của cluster |
-| **Request timeout ở driver** | Client chờ một yêu cầu CQL hoàn tất | Hết thời gian trên client không chứng minh Cassandra đã hủy thao tác |
-| **Timeout ở API/gateway** | Toàn bộ request HTTP hoặc tác vụ nghiệp vụ | Gồm xác thực, tìm dữ liệu, nhiều truy vấn, chuyển đổi và truyền mạng |
+| **Connect timeout** | Opening a TCP connection to a node | If the cluster is unreachable or the network is slow, raising request timeout will not save connections |
+| **Session/initialization timeout** | Initializing or checking the session and init queries | Affects startup; verify configuration and cluster readiness |
+| **Driver request timeout** | Client waiting for a CQL request to complete | Client timing out does not prove Cassandra aborted the operation |
+| **API/gateway timeout** | Entire HTTP request or business task | Includes auth, lookups, multiple queries, serialization, and network transfer |
 
-Ngoài ra, Cassandra server có thể trả lỗi timeout/unavailable theo điều kiện replica và consistency. Cần phân biệt **client tự hết hạn chờ** với **server/coordinator báo không đủ phản hồi**. Hai trường hợp không nhất thiết có cùng nguyên nhân hoặc cách sửa.
+In addition, the Cassandra server can return timeout/unavailable errors based on replica and consistency conditions. Distinguish **client-side wait expiration** from **server/coordinator reporting insufficient replica responses**. The two cases do not necessarily share the same cause or fix.
 
-Ví dụ một API có SLO p95 ≤ 300 ms:
+Example of an API with SLO p95 ≤ 300 ms:
 
 ~~~text
-Budget API tổng:      300 ms (mục tiêu p95, không phải hard timeout)
-Xác thực + routing:   30 ms (giả định)
-Đọc Cassandra:       180 ms (ngân sách mục tiêu)
-Serialize + network:  50 ms (giả định)
-Dự phòng:             40 ms
+Total API budget:      300 ms (p95 target, not a hard timeout)
+Auth + routing:         30 ms (assumed)
+Cassandra read:        180 ms (target budget)
+Serialize + network:    50 ms (assumed)
+Buffer:                 40 ms
 ~~~
 
-Từ phân bổ này, việc đặt `basic.request.timeout = 30 seconds` để “tránh lỗi” là không phù hợp. Nhưng cũng không nên đặt 180 ms một cách máy móc: timeout là **ngưỡng chặn**, phải tính đến phân phối tail latency và độ ổn định dưới tải; SLO p95 và hard timeout không phải một khái niệm. Cần đo p95, p99 và tỷ lệ timeout trước khi chọn.
+Given this budget, setting `basic.request.timeout = 30 seconds` to "avoid errors" is inappropriate. Yet setting 180 ms mechanically is also flawed: timeouts are **cutoff thresholds** that must account for tail latency distributions and stability under load; a p95 SLO and a hard timeout are not the same concept. Measure p95, p99, and timeout rates before deciding.
 
-**Điểm an toàn khi ghi:** client timeout không đảm bảo truy vấn ghi đã thất bại. Coordinator/replica có thể đã áp dụng mutation nhưng phản hồi không đến kịp. Khi retry, phải biết ghi đó có idempotent hay không, đặc biệt với counter, list append, batch không thích hợp hoặc các thao tác điều kiện.
+**Write safety point:** a client timeout does not guarantee the write failed. The coordinator/replicas may have applied the mutation while the response failed to arrive in time. Before retrying, know whether the write is idempotent—especially with counters, list appends, inappropriate batches, or conditional operations.
 
-## 4. Cấu hình mặc định trong Spring Boot
+## 4. Default configuration in Spring Boot
 
-Với một ứng dụng Spring Boot 3.x sử dụng starter đồng bộ:
+For a Spring Boot 3.x application using the synchronous starter:
 
 ~~~groovy
 dependencies {
@@ -107,9 +107,9 @@ dependencies {
 }
 ~~~
 
-Spring Boot thường tự cấu hình `CqlSession`, mapping, `CassandraTemplate` và phần tích hợp repository khi các dependency và thông tin kết nối hợp lệ.
+Spring Boot normally auto-configures `CqlSession`, mapping, `CassandraTemplate`, and repository integration when dependencies and connection details are valid.
 
-Ví dụ `src/main/resources/application.yml` cho môi trường phát triển:
+Example `src/main/resources/application.yml` for a development environment:
 
 ~~~yaml
 spring:
@@ -123,27 +123,27 @@ spring:
       timeout: 2s
 ~~~
 
-Giải thích:
+Explanation:
 
-- `contact-points` và `port` chỉ nơi driver bắt đầu khám phá topology.
-- `local-datacenter` phải là tên datacenter **thực** trong Cassandra cluster; không mặc định đặt `datacenter1` nếu cluster đang dùng tên khác.
-- `keyspace-name` là keyspace mặc định của session; keyspace và bảng phải tồn tại nếu chọn `schema-action: none`.
-- `request.timeout` là cấu hình timeout ở mức Spring Boot dành cho yêu cầu driver.
-- `schema-action: none` tránh để ứng dụng tùy tiện tạo/sửa schema ở thời điểm khởi động; trong môi trường thực dùng quy trình migration riêng.
+- `contact-points` and `port` specify where the driver begins discovering topology.
+- `local-datacenter` must be the **actual** datacenter name in the Cassandra cluster; do not default to `datacenter1` if the cluster uses another name.
+- `keyspace-name` is the session's default keyspace; keyspace and tables must already exist when `schema-action: none` is set.
+- `request.timeout` is the Spring Boot property configuring the driver's request timeout.
+- `schema-action: none` prevents the application from modifying schemas at startup; real environments use dedicated migration workflows.
 
-**Lưu ý:** property names và auto-configuration có thể thay đổi giữa các thế hệ Spring Boot. Mã trong bài dùng cách đặt tên của dòng Spring Boot 3.x; khi nâng version, kiểm tra configuration metadata và release notes đi kèm chính phiên bản dự án.
+**Note:** property names and auto-configuration may change across Spring Boot generations. Code here follows Spring Boot 3.x naming; when upgrading, consult the configuration metadata and release notes for your exact project version.
 
-Để cấu hình nhiều named profiles, Spring Boot có hook tùy biến trình tạo **driver config loader**. Không nhất thiết thay cả `CqlSession` chỉ để thêm một profile. Hãy dùng điểm mở rộng đúng của Boot để giữ những thuộc tính kết nối, bảo mật và lifecycle mà Boot đang quản lý.
+To configure multiple named profiles, Spring Boot provides a hook to customize the **driver config loader** builder. You do not need to replace the entire `CqlSession` just to add a profile. Use Boot's extension point so you preserve the connection, security, and lifecycle handling managed by Boot.
 
-## 5. Tạo named execution profiles bằng Spring Boot
+## 5. Creating named execution profiles in Spring Boot
 
-Trường hợp cần ba chính sách:
+Suppose you need three policies:
 
-- `timeline-read`: trang lịch sử tương tác, timeout tương đối ngắn, page size nhỏ.
-- `durable-write`: ghi sự kiện, mong muốn quorum trong datacenter hiện tại.
-- `export-read`: truy vấn từng phần cho job nền, timeout dài hơn nhưng vẫn giới hạn lượng dữ liệu.
+- `timeline-read`: interactive history page, relatively short timeout, small page size.
+- `durable-write`: event writes requiring quorum in the current datacenter.
+- `export-read`: paged queries for background jobs, longer timeout while keeping data volume bounded.
 
-Trong Spring Boot 3.x có thể đăng ký `DriverConfigLoaderBuilderCustomizer`:
+In Spring Boot 3.x you can register a `DriverConfigLoaderBuilderCustomizer`:
 
 ~~~java
 import java.time.Duration;
@@ -159,12 +159,12 @@ public class CassandraExecutionProfileConfig {
     @Bean
     DriverConfigLoaderBuilderCustomizer executionProfiles() {
         return builder -> builder
-            // Cấu hình mặc định cho yêu cầu chưa chọn profile riêng.
+            // Default configuration for requests that do not select a custom profile.
             .withDuration(DefaultDriverOption.REQUEST_TIMEOUT,
                           Duration.ofSeconds(2))
             .withInt(DefaultDriverOption.REQUEST_PAGE_SIZE, 200)
 
-            // Truy vấn tương tác: tập trung giảm dung lượng mỗi fetch.
+            // Interactive queries: focus on minimizing payload per fetch.
             .startProfile("timeline-read")
             .withDuration(DefaultDriverOption.REQUEST_TIMEOUT,
                           Duration.ofMillis(800))
@@ -172,7 +172,7 @@ public class CassandraExecutionProfileConfig {
             .withString(DefaultDriverOption.REQUEST_CONSISTENCY, "LOCAL_ONE")
             .endProfile()
 
-            // Ghi sự kiện: yêu cầu quorum tại datacenter địa phương.
+            // Event writes: require quorum in the local datacenter.
             .startProfile("durable-write")
             .withDuration(DefaultDriverOption.REQUEST_TIMEOUT,
                           Duration.ofSeconds(3))
@@ -180,7 +180,7 @@ public class CassandraExecutionProfileConfig {
                         "LOCAL_QUORUM")
             .endProfile()
 
-            // Đọc theo lô, vẫn dùng paging và giới hạn công việc.
+            // Batch reads, still using paging and bounded work.
             .startProfile("export-read")
             .withDuration(DefaultDriverOption.REQUEST_TIMEOUT,
                           Duration.ofSeconds(8))
@@ -190,13 +190,13 @@ public class CassandraExecutionProfileConfig {
 }
 ~~~
 
-`DriverConfigLoaderBuilderCustomizer` tùy biến cấu hình Java driver trong quá trình Boot dựng session. Trong dự án thật, cần kiểm tra điểm mở rộng, package và builder API theo **phiên bản Boot/driver đang được dependency management chọn**; ví dụ không chủ trương trộn thủ công một driver version khác với Spring Data Cassandra.
+`DriverConfigLoaderBuilderCustomizer` customizes Java driver configuration while Boot builds the session. In real projects, verify the extension point, package, and builder API for **the Boot/driver version selected by your dependency management**; never mix in an incompatible driver version alongside Spring Data Cassandra.
 
-Các giá trị 800 ms, 3 giây, 8 giây, 50, 200 và 500 chỉ là **tham số minh họa để luyện phân biệt chính sách**, không phải khuyến nghị mặc định cho mọi cluster. Phải đo latency và throughput trên dữ liệu đại diện rồi hiệu chỉnh.
+Values like 800 ms, 3 seconds, 8 seconds, 50, 200, and 500 are **illustrative parameters for practicing policy differentiation**, not universal defaults for every cluster. Measure latency and throughput on representative data and calibrate accordingly.
 
-### Một cách khác: file HOCON của Java driver
+### Alternative: Java driver HOCON file
 
-Nếu ứng dụng Java thuần dùng Java driver, hoặc dự án đã có cơ chế nạp driver configuration phù hợp, cú pháp HOCON tương đương có thể là:
+If a standalone Java app uses the Java driver directly, or a project already loads driver configuration from files, the equivalent HOCON syntax is:
 
 ~~~hocon
 datastax-java-driver {
@@ -231,15 +231,15 @@ datastax-java-driver {
 }
 ~~~
 
-**Không giả định một file HOCON tự động ghi đè mọi property của Spring Boot.** Nguồn config, cơ chế nạp `DriverConfigLoader` và thứ tự ưu tiên của customizer phụ thuộc phiên bản và cách ứng dụng tạo `CqlSession`. Chọn **một con đường cấu hình có chủ đích**, kiểm tra giá trị resolved ở runtime rồi mới triển khai. Nếu tự `withConfigLoader(...)` trên `CqlSessionBuilderCustomizer`, cần xác minh việc này không bỏ qua các tùy chỉnh mà Boot đã thiết lập.
+**Do not assume a HOCON file automatically overrides every Spring Boot property.** Config sources, `DriverConfigLoader` loading, and customizer precedence depend on your version and how `CqlSession` is built. Pick **one intentional configuration path** and inspect resolved runtime values before deploying. If you call `withConfigLoader(...)` directly inside a `CqlSessionBuilderCustomizer`, verify it does not discard Boot-managed settings.
 
-### Profile không phải tên quyền hạn
+### A profile is not an authorization role
 
-Các tên `timeline-read` hoặc `durable-write` là chính sách hiệu năng/consistency của **client**. Chúng không cấp quyền CQL cho người dùng. Phân quyền tenant, thiết bị và truy vấn vẫn phải được thực thi ở tầng ứng dụng và Cassandra role/keyspace/table khi phù hợp. Không nhận chuỗi profile do người dùng HTTP tự gửi rồi đưa trực tiếp vào statement.
+Names like `timeline-read` or `durable-write` are **client-side** performance/consistency policies. They do not grant CQL permissions to users. Tenant, device, and query authorization must still be enforced at the application layer and via Cassandra roles/keyspaces/tables where appropriate. Never accept a profile string sent by an HTTP client and pass it directly into statements.
 
-## 6. Áp profile vào câu CQL cụ thể bằng Java driver
+## 6. Applying a profile to a specific CQL statement with the Java driver
 
-Giả sử có bảng thiết kế theo truy vấn timeline:
+Suppose a table is designed for timeline queries:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Partition key là `(device_id, event_day)`, clustering keys là `event_time` và `event_id`. Một truy vấn chỉ định đầy đủ partition key và giới hạn dữ liệu có thể được driver thực thi theo profile riêng.
+The partition key is `(device_id, event_day)`, and clustering keys are `event_time` and `event_id`. A query specifying the full partition key and bounding data can be executed by the driver using a dedicated profile.
 
 ~~~java
 import java.time.LocalDate;
@@ -287,15 +287,15 @@ public class TimelineCqlReader {
 }
 ~~~
 
-`SimpleStatement.newInstance(...)` ở đây dùng positional bind values cho dấu `?`; không nối `deviceId`/`utcDay` vào chuỗi CQL. Trong code thật, có thể dùng prepared statement cho truy vấn lặp lại nhiều lần nhằm tái sử dụng việc chuẩn bị câu lệnh và kiểm soát kiểu dữ liệu.
+`SimpleStatement.newInstance(...)` here uses positional bind values for `?` placeholders; never concatenate `deviceId`/`utcDay` into the CQL string. In production code, prefer prepared statements for repeated queries to reuse statement preparation and enforce parameter types.
 
-Một repository hoặc template của Spring Data Cassandra có thể tiếp tục xử lý entity mapping. Chỉ nên dùng `CqlSession` trực tiếp ở nơi cần kiểm soát sâu một số tùy chọn driver mà abstraction cấp cao chưa biểu đạt thuận tiện. Chọn đường đi nhất quán cho một luồng nghiệp vụ và kiểm thử cả mapping lẫn CQL.
+Spring Data Cassandra repositories or templates can continue handling entity mapping. Use `CqlSession` directly only where you need fine-grained driver options not conveniently expressed by higher-level abstractions. Pick one consistent path per business flow and test both mapping and CQL.
 
-**Quan trọng:** `LIMIT 50` giới hạn tổng số row truy vấn được phép trả về, còn profile `page-size = 50` quy định kích thước trang driver tìm nạp. Nếu đặt `LIMIT 500` cùng `page-size = 50`, có thể phải fetch nhiều trang để lấy đủ 500 row. Đọc `ResultSet` tới hết có thể kéo thêm các trang phía sau; không biến tất cả kết quả thành `List` không giới hạn chỉ vì profile có page size nhỏ.
+**Important:** `LIMIT 50` caps the total rows the query may return, while the profile's `page-size = 50` sets the fetch page size. If you set `LIMIT 500` with `page-size = 50`, multiple page fetches may be required to retrieve 500 rows. Exhausting a `ResultSet` pulls subsequent pages automatically; do not convert every result into an unbounded `List` just because a profile uses a small page size.
 
-## 7. Override tùy chọn trên từng statement
+## 7. Overriding options on individual statements
 
-Named profile đưa ra chính sách chung, nhưng một statement đặc biệt có thể cần giới hạn nhỏ hơn hoặc consistency mạnh hơn. Ví dụ:
+Named profiles set general policies, yet a special statement may need a tighter limit or stronger consistency. Example:
 
 ~~~java
 import java.time.Duration;
@@ -322,22 +322,22 @@ public class StatementOptionsExample {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-| Tùy chọn | Profile `timeline-read` | Giá trị statement thực dùng |
+| Option | `timeline-read` profile | Value actually used by statement |
 | --- | --- | --- |
-| Timeout | 800 ms | 1 giây |
+| Timeout | 800 ms | 1 second |
 | Consistency | `LOCAL_ONE` | `LOCAL_QUORUM` |
 | Page size | 50 | 20 |
-| Idempotent | Cần xác định theo statement | `true` vì truy vấn `SELECT` ở ví dụ có thể retry theo cùng điều kiện |
+| Idempotent | Determined per statement | `true` because the sample `SELECT` can safely retry under the same conditions |
 
-Các phương thức `set...` của statement trong Java driver 4 trả về statement với tùy chọn đã cập nhật; nên dùng kết quả được trả về hoặc nối chuỗi như trong mã. Không nên giả định việc gọi `set...` mà bỏ qua giá trị trả về sẽ sửa object theo kiểu mutable.
+In Java driver 4, `set...` methods on statements return a statement with the updated option; always capture the returned instance or chain calls as shown. Do not assume calling `set...` while discarding the return value mutates the statement in place.
 
-**Nguyên tắc quản trị:** dùng profile cho nhóm yêu cầu có cùng chính sách; dùng override cho ngoại lệ có lý do kỹ thuật; đo số lượng ngoại lệ. Nếu gần như mọi statement đều override timeout và consistency, cấu trúc profile cần được thiết kế lại.
+**Governance rule:** use profiles for groups of requests sharing a policy; use overrides for technically justified exceptions; track exception counts. If nearly every statement overrides timeout and consistency, redesign your profiles.
 
-## 8. Timeout không thay thế thiết kế bảng theo truy vấn
+## 8. Timeouts do not replace query-driven table design
 
-Ví dụ đúng schema của mục 6:
+A query matching the schema in section 6:
 
 ~~~sql
 SELECT *
@@ -349,71 +349,71 @@ WHERE device_id = ?
 LIMIT 100;
 ~~~
 
-Truy vấn này định tuyến đến đúng một partition, sau đó lấy dải clustering key `event_time`.
+This query routes directly to a single partition and slices the `event_time` clustering range.
 
-Ngược lại:
+Conversely:
 
 ~~~sql
--- Đây không phải truy vấn phù hợp với primary key hiện tại:
+-- This query does not fit the current primary key:
 SELECT * FROM telemetry.events_by_device_day
 WHERE kind = 'BATTERY_LOW';
 ~~~
 
-`kind` không có trong partition key; Cassandra sẽ không tự quét hiệu quả toàn bộ cluster để trả lời câu hỏi này. Tăng timeout từ 2 giây lên 30 giây hoặc tăng page size không tạo ra partition key cần thiết. Nếu sản phẩm cần cảnh báo pin yếu theo chi nhánh, phải đánh giá bảng đọc khác, index phù hợp với phiên bản Cassandra đang dùng hoặc hệ truy vấn/phân tích chuyên biệt.
+`kind` is not part of the partition key; Cassandra cannot efficiently scan the entire cluster to answer this. Increasing the timeout from 2 seconds to 30 seconds or increasing page size will not conjure up the missing partition key. If the product needs low-battery alerts by branch, evaluate a dedicated read table, an index appropriate for your Cassandra version, or a specialized search/analytics engine.
 
-Trước khi điều chỉnh timeout, hãy trả lời:
+Before adjusting timeouts, answer:
 
-- Truy vấn có đầy đủ partition key không?
-- Partition có quá lớn hoặc tập trung lưu lượng không?
-- Có tombstone, compaction backlog hoặc cross-datacenter network latency không?
-- Consistency cần bao nhiêu replica phản hồi?
-- Query có đang quét nhiều bucket ngày không?
-- Client có đang vô tình đọc hết mọi trang kết quả không?
+- Does the query include the full partition key?
+- Is the partition oversized or absorbing concentrated traffic?
+- Are there tombstones, compaction backlogs, or cross-datacenter network latency?
+- How many replicas does the consistency level require?
+- Is the query scanning across many day buckets?
+- Is the client inadvertently iterating through every result page?
 
-Đây thường là những nguồn gốc gây chậm quan trọng hơn một giá trị timeout cụ thể.
+These are typically far more important sources of slowness than a specific timeout number.
 
-## 9. Chọn consistency theo hợp đồng đọc/ghi
+## 9. Choosing consistency around the read/write contract
 
-Consistency là lựa chọn liên quan trực tiếp đến tính nhất quán phân tán.
+Consistency directly governs distributed data freshness guarantees.
 
-| Consistency | Ý nghĩa khái quát | Tình huống cân nhắc |
+| Consistency | High-level meaning | Scenario to consider |
 | --- | --- | --- |
-| `LOCAL_ONE` | Một replica trong local datacenter phản hồi | Đọc timeline chấp nhận có lúc chưa thấy bản ghi mới nhất |
-| `LOCAL_QUORUM` | Đa số replica trong local datacenter phản hồi | Đọc/ghi cần mức xác nhận mạnh hơn trong local DC |
-| `ALL` | Tất cả replica liên quan phải phản hồi | Khả năng sẵn sàng thấp hơn khi một replica gặp sự cố; thường không chọn cho ingest liên tục |
-| `LOCAL_SERIAL` | Serial consistency của bước điều kiện LWT | Chỉ áp dụng trong ngữ cảnh LWT phù hợp, không phải thay thế trực tiếp `LOCAL_QUORUM` cho mọi query |
+| `LOCAL_ONE` | One replica in the local datacenter responds | Reading timelines where occasionally missing the latest write is acceptable |
+| `LOCAL_QUORUM` | Majority of replicas in the local datacenter respond | Reads/writes needing stronger acknowledgment within the local DC |
+| `ALL` | Every relevant replica must respond | Lower availability if any replica has an outage; rarely chosen for continuous ingest |
+| `LOCAL_SERIAL` | Serial consistency for the conditional phase of LWTs | Only for appropriate LWT contexts, not a direct drop-in for `LOCAL_QUORUM` on regular queries |
 
-Giả sử keyspace có replication factor 3 trong một datacenter, `LOCAL_QUORUM` cần 2 replica phản hồi. Khi cùng một tập replica tham gia và hệ thống vận hành bình thường, đọc và ghi cùng mức quorum có tập giao nhau; điều này có ích để đọc dữ liệu vừa ghi. Tuy nhiên, sự giao nhau **không tự cung cấp transaction ACID đa partition**, và các trường hợp ghi đồng thời, clock skew, hinted handoff, sự cố replica hoặc write timestamp vẫn cần được phân tích.
+Assuming a keyspace has replication factor 3 in one datacenter, `LOCAL_QUORUM` requires 2 replicas to respond. When the same replica set participates under normal operation, quorum reads and writes overlap—helping read recently written data. Still, overlap **does not automatically provide multi-partition ACID transactions**, and concurrent writes, clock skew, hinted handoff, replica failures, or write timestamps must still be analyzed.
 
-### Phân biệt tính nhất quán và độ mới dữ liệu của pipeline
+### Distinguishing consistency from pipeline freshness
 
-Một hệ thống có thể ghi `events_by_device_day` trước và sau đó ghi bản chiếu `alerts_by_site_day` bằng worker bất đồng bộ. Dù cả hai thao tác đều dùng `LOCAL_QUORUM`, bản chiếu thứ hai vẫn **chưa có sự kiện** khi worker chưa xử lý. Consistency level của Cassandra chỉ điều chỉnh xác nhận của từng yêu cầu với replica, không làm hai lệnh ghi khác partition tự đồng bộ như transaction.
+A system might write `events_by_device_day` first and later write a projection `alerts_by_site_day` via an asynchronous worker. Even if both writes use `LOCAL_QUORUM`, the second projection **will not contain the event** until the worker processes it. Cassandra consistency level only governs per-request replica acknowledgments, never synchronizing two writes across different partitions like a transaction.
 
-### Khi nào không dùng cùng consistency cho mọi việc?
+### When should you not use the same consistency everywhere?
 
-Ví dụ nhu cầu được chốt:
+Examples of settled requirements:
 
-- Trang timeline chỉ mang tính quan sát: có thể chọn `LOCAL_ONE` nếu chấp nhận đọc hơi cũ để ưu tiên latency/availability.
-- Ghi sự kiện quan trọng: có thể chọn `LOCAL_QUORUM` khi yêu cầu xác nhận từ đa số replica.
-- Đọc ngay sau một hành động vừa ghi và phải hiển thị trạng thái mới: cần đánh giá mức đọc phù hợp, cơ chế read-your-writes của ứng dụng, và kết quả ghi thành công.
-- Tác vụ đối soát dữ liệu: consistency có thể cần khắt khe hơn, nhưng không tự sửa lỗi nguồn dữ liệu hay pipeline.
+- Observational timeline screens: may use `LOCAL_ONE` when slight staleness is acceptable in favor of latency/availability.
+- Critical event ingestion: may use `LOCAL_QUORUM` when majority replica acknowledgment is required.
+- Reading immediately after an action that just wrote data and must display the updated state: evaluate the appropriate read level, application read-your-writes mechanisms, and write success confirmation.
+- Reconciliation jobs: may require stricter consistency, though consistency alone cannot fix upstream source or pipeline bugs.
 
-Không chọn profile chỉ bằng cảm giác “LOCAL_ONE nhanh hơn” hay “QUORUM luôn an toàn”. Hãy tính toán RF, topology, SLO, yêu cầu đọc dữ liệu mới, khả năng chịu lỗi và tỷ lệ timeout.
+Do not pick profiles by intuition such as "LOCAL_ONE is faster" or "QUORUM is always safe." Account for RF, topology, SLOs, freshness requirements, fault tolerance, and timeout rates.
 
-## 10. Retry, speculative execution và idempotency
+## 10. Retries, speculative execution, and idempotency
 
-Khi query timeout hoặc node không phản hồi, driver có thể dùng retry policy; một số cấu hình còn cho phép speculative execution để gửi request bổ sung trước khi request đầu trả về. Hai cơ chế này ảnh hưởng mạnh tới tải cluster.
+When a query times out or a node fails to respond, the driver may apply a retry policy; some setups also enable speculative execution to send an extra attempt before the first returns. Both strongly affect cluster load.
 
-| Tình huống | Câu hỏi cần trả lời trước khi retry |
+| Scenario | Questions to answer before retrying |
 | --- | --- |
-| `SELECT` chỉ đọc | Query có thể chạy lại với cùng filter/cursor mà không gây side effect không? |
-| `INSERT` cùng khóa và cùng giá trị | Retry có đổi timestamp, TTL, trạng thái cạnh tranh hoặc side effect ngoài Cassandra không? |
-| Counter update | Tăng thêm một lần có gây đếm trùng không? |
-| Append vào collection/list | Lặp lại có thêm phần tử hai lần không? |
-| Lightweight transaction `IF NOT EXISTS` | Conditional result/việc ghi đã hoàn tất chưa, cần kiểm tra lại trạng thái thế nào? |
-| Gửi sự kiện sang hệ ngoài song song | Retry có khiến HTTP/webhook hoặc message bị phát lại ngoài dự kiến không? |
+| Read-only `SELECT` | Can the query re-run with the same filter/cursor without side effects? |
+| `INSERT` with same key and values | Does retrying change timestamps, TTLs, race conditions, or external side effects? |
+| Counter update | Will running again double-count the increment? |
+| Appending to a collection/list | Will repeating add the element twice? |
+| Lightweight transaction `IF NOT EXISTS` | Did the conditional write already complete, and how should state be rechecked? |
+| Parallel external event dispatch | Will retrying re-emit an HTTP webhook or message unexpectedly? |
 
-Cách gắn idempotency ở statement:
+Marking idempotency on a statement:
 
 ~~~java
 SimpleStatement readStatement = SimpleStatement.newInstance(
@@ -424,28 +424,28 @@ SimpleStatement readStatement = SimpleStatement.newInstance(
  .setIdempotent(true);
 ~~~
 
-**Không đánh dấu mọi statement là idempotent theo thói quen.** Với một row sự kiện có khóa `(deviceId, day, eventTime, eventId)` ổn định và giá trị ghi không thay đổi, ghi lặp thường có thể được thiết kế idempotent. Nhưng nếu mỗi lần retry tạo `eventId` mới, thay thời gian, làm mới TTL hoặc phát sinh thao tác bổ sung, phải đánh giá lại.
+**Do not mark every statement idempotent out of habit.** For an event row with a deterministic key `(deviceId, day, eventTime, eventId)` and unchanged values, repeated writes can often be designed to be idempotent. But if each retry generates a new `eventId`, shifts timestamps, refreshes TTLs, or triggers side effects, re-evaluate carefully.
 
-Một hard timeout quá ngắn có thể làm tăng retry và tải đúng lúc cluster đang chậm. Đó là vòng phản hồi bất lợi: cluster chậm → timeout → retry nhiều hơn → cluster càng tải nặng. Phải giám sát tỷ lệ retry/speculative execution và đặt giới hạn phù hợp; không xem chúng như cách che truy vấn thiếu partition key.
+An overly short hard timeout can trigger retries and extra load right when the cluster is already slow. That creates a harmful feedback loop: slow cluster → timeouts → more retries → heavier cluster load. Monitor retry/speculative execution rates and cap them; never treat them as a band-aid for queries missing a partition key.
 
-## 11. Page size, LIMIT và cursor là ba khái niệm khác nhau
+## 11. Page size, LIMIT, and cursors are three distinct concepts
 
-Trong Cassandra:
+In Cassandra:
 
-- `LIMIT n`: giới hạn tổng số row query trả về theo CQL.
-- **Fetch page size**: số row mục tiêu mà driver yêu cầu lấy trong một lần fetch. Không phải tổng số row cho API.
-- **Paging state**: trạng thái tiếp tục đọc tập kết quả, gắn với cùng truy vấn, điều kiện và cách thực thi.
+- `LIMIT n`: caps the total number of rows returned by the CQL query.
+- **Fetch page size**: target number of rows the driver requests per fetch round trip—not the total rows returned by an API.
+- **Paging state**: continuation state for reading a result set, tied to the exact same query, parameters, and execution shape.
 
-Giả sử bảng có 1.000 sự kiện cho một thiết bị/ngày:
+Suppose a table has 1,000 events for one device/day:
 
-| Thiết lập | Tác động |
+| Setting | Effect |
 | --- | --- |
-| `LIMIT 50` và page size 100 | Query trả tối đa 50 row |
-| `LIMIT 500` và page size 50 | Đọc tới 500 row có thể cần nhiều lần fetch |
-| `LIMIT 500` và page size 500 | Có thể tăng khối lượng dữ liệu/chuyển mạng mỗi lần fetch |
-| Page size 50, không có `LIMIT` | Driver vẫn có thể tiếp tục lấy nhiều trang cho đến hết dữ liệu nếu ứng dụng duyệt hết |
+| `LIMIT 50` and page size 100 | Query returns at most 50 rows |
+| `LIMIT 500` and page size 50 | Reading up to 500 rows may require multiple fetches |
+| `LIMIT 500` and page size 500 | May increase data volume/network payload per fetch |
+| Page size 50, no `LIMIT` | Driver may keep fetching pages until exhausted if the app iterates all rows |
 
-Với Spring Data Cassandra, repository có thể trả `Slice<T>` cùng `CassandraPageRequest` để duyệt tiếp:
+With Spring Data Cassandra, repositories can return `Slice<T>` alongside `CassandraPageRequest` to step through pages:
 
 ~~~java
 import java.time.LocalDate;
@@ -466,9 +466,9 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Ở trên, `DeviceEvent` và `DeviceEventKey` là hai lớp entity/key được ánh xạ với bảng CQL bằng các annotation tương ứng như `@Table`, `@PrimaryKey` và `@PrimaryKeyClass`.
+Above, `DeviceEvent` and `DeviceEventKey` are entity/key classes mapped to the CQL table with annotations such as `@Table`, `@PrimaryKey`, and `@PrimaryKeyClass`.
 
-Gọi:
+Calling it:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -484,21 +484,21 @@ if (first.hasNext()) {
 }
 ~~~
 
-Không dùng offset để nhảy tùy ý đến trang thứ 1.000. Paging state tiếp tục dòng dữ liệu của truy vấn trước, không phải chỉ số trang số học. Nếu API cần gửi cursor ra ngoài, phải xác thực hoặc ký token, giới hạn thời gian sống, buộc token gắn với `deviceId`, `day`, filter và kích thước trang, đồng thời tính đến sự kiện mới/xóa xảy ra trong lúc đang phân trang.
+Never use offsets to jump arbitrarily to page 1,000. Paging state resumes the previous query stream rather than indexing by page number. If an API exposes cursors externally, authenticate or sign tokens, bound lifetimes, bind tokens to `deviceId`, `day`, filters, and page size, and account for inserts/deletes occurring while paginating.
 
-**Named profile không thay thế phân trang của Spring Data.** Trường hợp repository đã dùng `CassandraPageRequest.first(50)`, hãy kiểm tra semantics size của Spring Data và driver; đừng cộng dồn một kích thước page ngầm định khác mà không đo dữ liệu thực tế.
+**Named profiles do not replace Spring Data pagination.** When a repository already uses `CassandraPageRequest.first(50)`, verify Spring Data and driver page-size semantics rather than layering a second implicit page size without measuring real data.
 
-## 12. Kết hợp Spring Data repository, CassandraTemplate và CqlSession
+## 12. Combining Spring Data repositories, CassandraTemplate, and CqlSession
 
-Spring Data Cassandra có ba mức làm việc phổ biến:
+Spring Data Cassandra offers three common working levels:
 
-| API | Ưu điểm | Lựa chọn khi cần tùy chọn driver |
+| API | Strengths | Choice when driver options are needed |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD và các truy vấn được định nghĩa gọn theo domain | Mặc định kế thừa cấu hình driver; dùng annotation/API được hỗ trợ cho trường hợp riêng |
-| `CassandraTemplate` | Truy vấn với `Query`/`Criteria`, entity mapping, thao tác dữ liệu linh hoạt | Phù hợp logic cần tự dựng điều kiện nhưng vẫn tuân thủ partition key; tùy chọn driver cụ thể cần đối chiếu API phiên bản |
-| `CqlSession` | Kiểm soát trực tiếp CQL statement, execution profile, timeout, page size, consistency | Dùng khi truy vấn cần điều khiển chi tiết mà repository/template không biểu đạt rõ ràng |
+| `CassandraRepository` | Clean domain-oriented CRUD and declared queries | Inherits default driver config; use supported annotations/APIs for special cases |
+| `CassandraTemplate` | `Query`/`Criteria` queries, entity mapping, flexible data operations | Fits custom criteria logic respecting the partition key; check version APIs for specific driver options |
+| `CqlSession` | Direct control over CQL statements, execution profiles, timeouts, page size, consistency | Use when queries require fine-grained driver controls not cleanly expressed by repositories/templates |
 
-Ví dụ repository có yêu cầu consistency riêng:
+Repository example with a specific consistency requirement:
 
 ~~~java
 import java.time.LocalDate;
@@ -522,9 +522,9 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Annotation `@Consistency` trong ví dụ này áp dụng cho **phương thức repository được đánh dấu**, không có nghĩa mọi `save(...)` ở repository tự động chuyển sang cùng consistency. Nếu nghiệp vụ yêu cầu ghi quorum, cần xác định đường ghi và cấu hình consistency cho chính thao tác ghi.
+The `@Consistency` annotation here applies to **the annotated repository method**, meaning it does not automatically change `save(...)` calls on the repository to the same consistency. If business rules require quorum writes, verify the write path and configure consistency for the write operation itself.
 
-Ví dụ `CassandraTemplate` với truy vấn có khóa đầy đủ:
+`CassandraTemplate` example with a full-key query:
 
 ~~~java
 import java.time.LocalDate;
@@ -555,24 +555,24 @@ public class DeviceEventLookup {
 }
 ~~~
 
-`CassandraTemplate` vẫn sinh CQL phục vụ **một partition cụ thể**. Việc thay repository bằng template không giúp lọc toàn cluster theo `kind`. Khi cần custom profile/timeout cấp driver, có thể xây một repository fragment riêng sử dụng `CqlSession` để toàn ứng dụng vẫn có interface domain nhất quán.
+`CassandraTemplate` still generates CQL targeting **a specific partition**. Switching from a repository to a template will not enable cluster-wide filtering by `kind`. When driver-level custom profiles/timeouts are needed, you can implement a custom repository fragment backed by `CqlSession` so the rest of the application keeps a consistent domain interface.
 
-Không nên trộn Spring Data repository với `CqlSession` ngẫu hứng cho cùng một tác vụ: cần quy định rõ nơi áp consistency, timeout và paging, vì nếu không hai đường đọc có thể trả kết quả khác nhau khi cluster đang cập nhật.
+Do not mix Spring Data repositories and ad-hoc `CqlSession` calls inconsistently for the same task: standardize where consistency, timeouts, and paging are applied, or two read paths may return inconsistent views while the cluster is updating.
 
-## 13. Kỹ thuật kiểm chứng profile đang áp dụng
+## 13. Techniques for verifying the active profile
 
-Lỗi rất phổ biến: khai báo một profile trong config nhưng statement không thực sự chọn profile đó. Khi đó số liệu tưởng là của `timeline-read` nhưng thực ra vẫn thuộc default.
+A very common bug: a profile is declared in config, yet statements never actually select it. Metrics that appear to reflect `timeline-read` are really using the default profile.
 
-Quy trình xác minh:
+Verification steps:
 
-1. Khởi động ứng dụng với cấu hình và phiên bản driver đã chốt.
-2. Xác nhận tên profile tồn tại trong **runtime driver configuration** của `CqlSession`.
-3. Tạo statement đúng tên bằng `setExecutionProfileName("timeline-read")`.
-4. Kiểm tra timeout, consistency và page size đã resolve, không chỉ kiểm tra file cấu hình.
-5. Chạy một CQL trên partition mẫu và đo latency/response; quan sát timeout/errors/retry.
-6. So sánh với statement cùng câu CQL nhưng dùng profile khác, với cùng dữ liệu và tải thử nghiệm.
+1. Start the application with finalized configuration and driver versions.
+2. Confirm the profile name exists in the **runtime driver configuration** of `CqlSession`.
+3. Create statements with the exact name via `setExecutionProfileName("timeline-read")`.
+4. Inspect resolved timeout, consistency, and page size—not just config files on disk.
+5. Run CQL against a sample partition and measure latency/responses; watch timeouts/errors/retries.
+6. Compare against the same CQL using a different profile on identical test data and load.
 
-Có thể kiểm tra giá trị cấu hình driver tại runtime bằng API config của session:
+You can inspect driver config values at runtime via the session's config API:
 
 ~~~java
 import java.time.Duration;
@@ -592,42 +592,42 @@ public class ProfileInspector {
 }
 ~~~
 
-API đọc config dùng để kiểm tra chính sách, **không nên log username/password, token, endpoint bí mật hoặc toàn bộ config** vào môi trường production. Đặt health check và metrics để quan sát driver và cluster; chỉ log những tùy chọn cần thiết phục vụ chẩn đoán.
+Config inspection APIs are for verifying policies—**never log usernames/passwords, tokens, secret endpoints, or entire configs** in production. Use health checks and metrics to observe the driver and cluster, logging only targeted non-sensitive diagnostic options.
 
-Khi profile bị khai báo sai tên, đừng dựa vào “chạy được” để cho là đúng: cần kiểm tra lỗi cấu hình hoặc giá trị thực đang dùng. Tên profile là chuỗi có ý nghĩa chính xác; chuẩn hóa bằng hằng số hoặc enum trong mã nguồn để tránh typo.
+When a profile name is misspelled, do not assume "it ran without crashing" means it is working: inspect config errors or effective runtime values. Profile names are exact strings; centralize them as constants or enums in source code to prevent typos.
 
-## 14. Cách chọn các giá trị timeout bằng số liệu
+## 14. Choosing timeout values with data
 
-Giả sử đã có số đo cho một partition-read trong môi trường staging đại diện:
+Suppose staging measurements for a partition read yield:
 
-| Chỉ số | Quan sát giả định |
+| Metric | Hypothetical observation |
 | --- | ---: |
 | p50 | 18 ms |
 | p95 | 85 ms |
 | p99 | 230 ms |
 | p99.9 | 600 ms |
-| Timeout hiện tại | 2.000 ms |
+| Current timeout | 2,000 ms |
 | API SLO p95 | 300 ms |
-| Tỷ lệ request lỗi | 0,1% |
+| Error rate | 0.1% |
 
-Không nên suy ra rằng timeout 250 ms luôn đúng chỉ vì p99 = 230 ms. Timeout thấp có thể làm tăng lỗi trong giờ cao điểm, khi GC/compaction hoặc network congestion xảy ra. Cũng không nên lấy p99.9 làm timeout cho mọi operation khi API có hard deadline nhỏ hơn.
+Do not conclude that a 250 ms timeout is always right merely because p99 = 230 ms. Too tight a timeout spikes failures during peak load, GC/compaction pauses, or network congestion. Conversely, do not use p99.9 as the timeout for every operation when the API has a tighter hard deadline.
 
-Một quy trình điều chỉnh có kiểm soát:
+A controlled tuning workflow:
 
-1. **Đo end-to-end** ở API: phân biệt thời gian chờ Cassandra với serialization, auth và network.
-2. **Phân nhóm query**: timeline một partition, ghi ingest, xuất dữ liệu nhiều trang. Không trộn latency histogram của các nhóm khác nhau.
-3. **Xác định ngân sách**: timeout của từng query phải nằm trong ngân sách request tổng; đối với thao tác nhiều truy vấn liên tiếp, xem xét deadline chung.
-4. **Chọn ngưỡng thử nghiệm** từ phân phối độ trễ, tỷ lệ lỗi chấp nhận được và nhu cầu sẵn sàng.
-5. **Canary** trên một phần traffic; so sánh timeout rate, retry, p95/p99, CPU, pending requests và compaction.
-6. **Điều chỉnh tiếp** nếu số liệu cho thấy tăng lỗi, tăng tail latency hoặc quá tải replica.
+1. **Measure end-to-end** at the API: separate Cassandra wait time from serialization, auth, and networking.
+2. **Group queries:** single-partition timeline, ingest writes, multi-page exports. Never mix latency histograms across distinct query groups.
+3. **Budget deadlines:** each query timeout must fit within the overall request budget; for sequential multi-query flows, enforce a shared deadline.
+4. **Pick candidate thresholds** from latency distributions, acceptable error budgets, and availability goals.
+5. **Canary** on a slice of traffic; compare timeout rates, retries, p95/p99, CPU, pending requests, and compaction activity.
+6. **Iterate** if metrics reveal rising errors, worsening tail latency, or replica overload.
 
-Khi request timeout tăng nhưng latency vẫn xấu, phải quay lại kiểm tra câu CQL, partition size, tombstone, fetch page, consistency và trạng thái cluster. **Timeout là chính sách kết thúc chờ đợi, không phải cơ chế tối ưu truy vấn.**
+When request timeouts climb while latency remains poor, return to inspecting CQL, partition sizes, tombstones, fetch pages, consistency, and cluster health. **Timeouts are a policy for ending waits, not a query optimization mechanism.**
 
-## 15. Ví dụ tình huống: đọc nhanh nhưng không đánh đổi mù quáng
+## 15. Scenario example: fast reads without blind trade-offs
 
-Bài toán: dashboard hiển thị 50 sự kiện gần nhất theo `deviceId` và ngày UTC; dữ liệu được ghi với `LOCAL_QUORUM`. Product chấp nhận dashboard đôi khi chậm cập nhật một vài giây, nhưng trang cần phản hồi nhanh.
+Problem: a dashboard displays the 50 most recent events by `deviceId` and UTC day; data is written with `LOCAL_QUORUM`. Product accepts that the dashboard may occasionally lag by a couple of seconds, provided the page stays fast.
 
-Một cấu hình khả dĩ:
+One plausible configuration:
 
 ~~~text
 Profile timeline-read:
@@ -640,69 +640,69 @@ Profile durable-write:
   REQUEST_CONSISTENCY   = LOCAL_QUORUM
 ~~~
 
-Đánh đổi: đọc `LOCAL_ONE` có thể chưa thấy bản ghi vừa ghi, vì read có thể được phục vụ bởi một replica chưa nhận dữ liệu mới trong một số tình huống. Nếu UI hiển thị “đã lưu” rồi ngay lập tức gọi timeline và yêu cầu **chắc chắn thấy bản ghi**, hợp đồng này không còn phù hợp; cần thay đổi mức consistency hoặc UX/luồng xác nhận, và test các tình huống replica chậm.
+Trade-off: reading with `LOCAL_ONE` may miss a freshly written record if a replica serving the read has not received the mutation yet. If the UI displays "saved" and immediately refreshes the timeline expecting **guaranteed visibility**, this contract no longer holds; adjust consistency or UX/confirmation flows, and test delayed-replica scenarios.
 
-Việc chọn nhanh/chậm phụ thuộc hệ số nhân bản:
+Fast vs. strict choices also depend on replication factor:
 
-- RF=1 ở môi trường demo: `LOCAL_QUORUM` thực tế tương đương một replica trong local DC; không thể từ demo suy ra độ trễ của RF=3.
-- RF=3 local DC: quorum cần 2 replica; tăng xác nhận thường tăng yêu cầu sẵn sàng và có thể ảnh hưởng latency.
-- Nhiều datacenter: `LOCAL_*` nhấn mạnh datacenter cục bộ; phải kiểm tra config `local-datacenter` đúng với topology thực.
+- RF=1 in a demo environment: `LOCAL_QUORUM` effectively hits a single local-DC replica; you cannot extrapolate RF=3 latency from a demo.
+- RF=3 in a local DC: quorum needs 2 replicas; stronger acknowledgment increases availability dependencies and can affect latency.
+- Multi-datacenter: `LOCAL_*` targets the local datacenter; ensure `local-datacenter` matches real topology.
 
-Nếu người dùng xem một sự kiện vừa ghi qua một pipeline projection bất đồng bộ, không có consistency level nào trên bảng projection bảo đảm row đã có mặt trước khi projector xử lý. Cần đo cả **projection lag**.
+If users view newly written events through an asynchronous projection pipeline, no consistency level on the projection table guarantees the row exists before the projector processes it. Measure **projection lag** as well.
 
-## 16. Những lỗi cấu hình thường gặp
+## 16. Common configuration mistakes
 
-| Hiện tượng | Nguyên nhân có khả năng | Cách xử lý |
+| Symptom | Likely cause | How to resolve |
 | --- | --- | --- |
-| Profile khai báo nhưng timeout không đổi | Statement chưa chọn tên profile, bị override trực tiếp hoặc nguồn config khác ưu tiên | Đọc runtime resolved config, kiểm tra tên profile và statement |
-| Timeout ngắn gây nhiều lỗi dù query trước đây chạy được | Tail latency cao, retry/speculative tăng, áp lực replica | So sánh histogram, giảm tải, tối ưu schema và cân nhắc timeout hợp lý |
-| Tăng timeout lên 30 giây nhưng API vẫn fail sau 2 giây | Gateway/API deadline hoặc timeout tầng khác ngắn hơn | Vẽ timeline của từng tầng, điều chỉnh ngân sách thống nhất |
-| Đọc `LOCAL_ONE` không thấy sự kiện mới | Replica được đọc chưa có mutation mới nhất | Đánh giá read/write consistency và yêu cầu UX |
-| Ghi báo timeout nhưng row xuất hiện sau đó | Timeout ở client không hủy chắc chắn mutation trên server | Thiết kế idempotent retry, đối soát theo event ID |
-| Trang đầu chậm khi page size quá lớn | Fetch quá nhiều row/byte, row lớn hoặc workload vượt mục tiêu | Đo row size, giảm page size, giới hạn `LIMIT` phù hợp |
-| Màn hình báo “không có trang tiếp” sai | Đọc theo offset hoặc xử lý paging state sai | Dùng `Slice`/`CassandraPageRequest` hoặc driver paging theo đúng API |
-| Query chậm dù profile “fast” | Thiếu partition key, hot partition, tombstone/compaction | Sửa mô hình dữ liệu và pattern truy vấn |
-| Boot property không phản ánh trong driver | Có custom config loader hoặc thứ tự config ngoài dự kiến | Kiểm tra customizer, HOCON, resolved profile và dependency version |
-| Nhầm `LOCAL_SERIAL` với read consistency thông thường | Cấu hình serial consistency cho truy vấn không phải LWT | Dùng serial consistency có mục đích cho thao tác điều kiện |
+| Profile declared yet timeout unchanged | Statement omits profile name, applies direct override, or another config source wins | Read runtime resolved config, verify profile name and statement |
+| Short timeout causes frequent failures for previously working queries | Higher tail latency, retry/speculative surge, replica pressure | Compare histograms, shed/bound load, optimize schema, set realistic timeout |
+| Timeout raised to 30s yet API still fails at 2s | Gateway/API deadline or another layer's timeout is shorter | Trace per-layer timeline and align unified timeout budgets |
+| `LOCAL_ONE` reads miss new events | Queried replica has not received the latest mutation | Re-evaluate read/write consistency and UX requirements |
+| Write times out yet row appears afterward | Client timeout does not cancel server-side mutation | Design idempotent retries and reconcile by event ID |
+| First page slow with oversized page size | Fetching too many rows/bytes, wide rows, or workload exceeds capacity | Measure row sizes, reduce page size, apply appropriate `LIMIT` |
+| UI falsely reports "no next page" | Offset-based logic or mishandled paging state | Use `Slice`/`CassandraPageRequest` or driver paging APIs properly |
+| Query slow despite "fast" profile | Missing partition key, hot partition, tombstones/compaction | Fix the data model and query pattern |
+| Boot properties ignored by driver | Custom config loader or unexpected config precedence | Check customizers, HOCON, resolved profiles, and dependency versions |
+| Confusing `LOCAL_SERIAL` with normal read consistency | Serial consistency configured for non-LWT queries | Reserve serial consistency intentionally for conditional operations |
 
-## 17. Checklist đưa execution profiles vào sản xuất
+## 17. Checklist for taking execution profiles to production
 
-Trước khi rollout thay đổi cấu hình, hoàn thành bảng kiểm sau:
+Before rolling out configuration changes, complete this checklist:
 
-| Kiểm tra | Câu hỏi cụ thể |
+| Check | Specific question |
 | --- | --- |
-| Hợp đồng query | Mỗi nhóm API có partition key, giới hạn, SLO và mức độ mới dữ liệu rõ ràng chưa? |
-| Đúng profile | Statement nào chọn profile nào? Có trường hợp dùng default vô tình không? |
-| Precedence | Boot properties, profile config và statement overrides có xung đột không? |
-| Timeout budget | Timeout driver có nằm trong deadline của API/job không? |
-| RF và consistency | RF/DC có đáp ứng consistency đã chọn và SLO không? |
-| Page size | Đã đo row byte/page và dữ liệu nhiều trang chưa? |
-| Retry/idempotency | Những thao tác được retry có thật sự idempotent không? |
-| Môi trường | Contact points, local DC, TLS/auth và keyspace có đúng không? |
-| Metrics | Có p95/p99, timeout, unavailable, retry, speculative, page fetch latency không? |
-| Rollback | Có thể quay về profile cũ nhanh chóng và kiểm tra lại kết quả không? |
+| Query contract | Does each API group clearly define its partition key, bounds, SLO, and freshness requirement? |
+| Right profile | Which statements select which profile? Are any unintentionally falling back to default? |
+| Precedence | Do Boot properties, profile configs, and statement overrides conflict? |
+| Timeout budget | Do driver timeouts fit inside API/job deadlines? |
+| RF and consistency | Do RF/DC topology satisfy the chosen consistency and SLO? |
+| Page size | Have row bytes/page and multi-page behavior been measured? |
+| Retry/idempotency | Are retried operations genuinely idempotent? |
+| Environment | Are contact points, local DC, TLS/auth, and keyspace accurate? |
+| Metrics | Are p95/p99, timeouts, unavailable errors, retries, speculative executions, and page fetch latencies tracked? |
+| Rollback | Can you roll back to the previous profile quickly and verify results? |
 
-Khi áp dụng cấu hình mới, nên canary một nhóm nhỏ traffic trước; kiểm tra cả **lỗi và áp lực cluster**, không chỉ latency client. Một profile giảm thời gian chờ người dùng nhưng khiến số retry tăng gấp nhiều lần có thể làm hệ thống kém ổn định hơn.
+When introducing a new configuration, canary a small traffic slice first; inspect both **errors and cluster pressure**, not client latency alone. A profile that trims client wait time while multiplying retries can destabilize the system.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài A — Nhận diện nguồn timeout
+### Exercise A — Identifying timeout sources
 
-Một API dùng profile `timeline-read` timeout 800 ms. Người dùng thấy HTTP 504 sau 2 giây; log driver không ghi query timeout. Hãy chỉ ra những tầng có thể tạo 504, cần đo gì để phân biệt lỗi gateway/API với Cassandra driver, và vì sao tăng `REQUEST_TIMEOUT` lên 10 giây chưa chắc giải quyết được vấn đề.
+An API uses the `timeline-read` profile with an 800 ms timeout. Users receive HTTP 504 after 2 seconds; driver logs show no query timeouts. Identify which layers could produce the 504, what to measure to distinguish gateway/API timeouts from Cassandra driver timeouts, and why raising `REQUEST_TIMEOUT` to 10 seconds will likely not fix the problem.
 
-### Bài B — Thiết kế profile theo hợp đồng
+### Exercise B — Designing profiles by contract
 
-Cho ba luồng:
+Consider three flows:
 
-1. Trang lịch sử thiết bị: đọc một partition, 50 row, cho phép dữ liệu chưa mới nhất.
-2. Ghi sự kiện quan trọng: cần quorum trong local DC, có retry idempotent theo `eventId`.
-3. Xuất dữ liệu nền: đọc tối đa 7 bucket ngày, chia trang và giới hạn concurrency.
+1. Device history screen: reads one partition, 50 rows, tolerates slight staleness.
+2. Critical event write: requires local-DC quorum with idempotent retries by `eventId`.
+3. Background export: reads up to 7 day buckets, paged with bounded concurrency.
 
-Hãy đề xuất tên profile, timeout thử nghiệm, consistency và page size cho từng luồng. Với mỗi thông số, giải thích **giả định cần đo** chứ không chỉ đưa con số.
+Propose profile names, candidate timeouts, consistency levels, and page sizes for each flow. For every parameter, explain **the assumptions that must be measured** rather than picking bare numbers.
 
-### Bài C — Xác minh override
+### Exercise C — Verifying overrides
 
-Profile `timeline-read` có `timeout=800ms`, `consistency=LOCAL_ONE`, `page-size=50`. Một statement chọn profile này rồi gọi:
+Profile `timeline-read` sets `timeout=800ms`, `consistency=LOCAL_ONE`, `page-size=50`. A statement selects this profile and then calls:
 
 ~~~java
 statement = statement
@@ -711,26 +711,26 @@ statement = statement
     .setPageSize(20);
 ~~~
 
-Giá trị cuối cùng của ba tùy chọn là gì? Vì sao cần kiểm tra runtime resolved config và không nên cho phép tùy ý override ở mọi service?
+What are the final values of those three options? Why must you inspect runtime resolved config and avoid unrestricted per-service overrides?
 
-### Bài D — Đánh giá query sai partition key
+### Exercise D — Evaluating a query with the wrong partition key
 
-Bảng `events_by_device_day` có khóa `((device_id, event_day), event_time, event_id)`. Sản phẩm yêu cầu tìm mọi `BATTERY_LOW` trên toàn hệ thống trong ngày. Có nên tăng timeout/page size cho query theo `kind`? Hãy đề xuất một bảng đọc phù hợp hơn hoặc kiến trúc khác, nêu chi phí ghi thêm và ảnh hưởng tới consistency.
+Table `events_by_device_day` has key `((device_id, event_day), event_time, event_id)`. Product asks to find all `BATTERY_LOW` events system-wide for a day. Should you raise timeout/page size for the `kind` query? Propose a better read table or architecture, noting extra write costs and consistency implications.
 
-### Bài E — Timeout sau khi ghi
+### Exercise E — Timeout after writing
 
-Client gửi một `INSERT`, nhận timeout rồi thử lại. Hãy mô tả cách thiết kế primary key dựa vào `deviceId`, `eventTime` và `eventId` để tránh tạo row trùng; trường hợp nào retry không an toàn (counter, list append, ID ngẫu nhiên mới, TTL đổi)? Phân biệt “client timeout” với “Cassandra chắc chắn không ghi”.
+A client sends an `INSERT`, receives a timeout, and retries. Describe how to design the primary key using `deviceId`, `eventTime`, and `eventId` to avoid duplicate rows; which cases make retries unsafe (counters, list appends, newly generated random IDs, changing TTLs)? Distinguish "client timeout" from "Cassandra definitely did not write."
 
-### Bài F — Phân trang
+### Exercise F — Pagination
 
-Repository đọc lịch sử một thiết bị bằng `Slice<DeviceEvent>`, page size 50. Hãy viết luồng lấy hai trang bằng `CassandraPageRequest.first(50)` và `nextPageable()`, sau đó chỉ ra vì sao `page=1000` kiểu SQL offset không phù hợp; thiết kế một cursor API chỉ có hiệu lực với cùng filter và bucket.
+A repository reads device history with `Slice<DeviceEvent>` and page size 50. Write the flow to fetch two pages using `CassandraPageRequest.first(50)` and `nextPageable()`, explain why SQL-style offset `page=1000` is unsuitable, and design a cursor API valid only for the same filter and bucket.
 
-**Tiêu chí đạt:** người học giải thích được default/named profiles, thứ tự ưu tiên cấu hình, khác biệt request timeout và API deadline, cách consistency liên quan replica, cách page size khác `LIMIT`, quy tắc retry idempotent và giới hạn của profile đối với query-driven data modeling.
+**Mastery criteria:** learners can explain default/named profiles, configuration precedence, request timeout vs. API deadline, how consistency relates to replicas, how page size differs from `LIMIT`, idempotent retry rules, and why profiles cannot substitute for query-driven data modeling.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Data / NoSQL](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình Cassandra và extension points trong Boot.
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): repository, `CassandraTemplate`, entity mapping và truy vấn.
-- [Java Driver 4 — Configuration](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/configuration/): default/named execution profiles và cấu hình driver.
-- [Java Driver 4 — Query Execution](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/): tùy chọn statement, timeout, consistency và paging.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `SELECT`, partition key, `LIMIT` và replication.
+- [Spring Boot — Data / NoSQL](https://docs.spring.io/spring-boot/reference/data/nosql.html): Cassandra configuration and extension points in Boot.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): repositories, `CassandraTemplate`, entity mapping, and queries.
+- [Java Driver 4 — Configuration](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/configuration/): default/named execution profiles and driver configuration.
+- [Java Driver 4 — Query Execution](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/): statement options, timeouts, consistency, and paging.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `SELECT`, partition keys, `LIMIT`, and replication.

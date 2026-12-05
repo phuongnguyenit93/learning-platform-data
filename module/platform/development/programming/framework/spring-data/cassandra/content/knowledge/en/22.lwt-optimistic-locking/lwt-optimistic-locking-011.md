@@ -1,30 +1,30 @@
-# Thiết kế giữ chỗ hoặc đăng ký duy nhất theo khóa
+# Designing Reservations or Unique Registrations by Key
 
-Trong **Spring Data Cassandra**, việc lưu một entity bằng `repository.save(...)` hoặc `CassandraTemplate.insert(...)` không tương đương với ràng buộc `UNIQUE` của cơ sở dữ liệu quan hệ. Apache Cassandra thường có ngữ nghĩa **upsert**: khi nhiều writer ghi cùng primary key, các mutation được hòa giải bằng timestamp và quy tắc của Cassandra. Vì vậy, nếu hai khách cùng đặt một ghế hoặc hai người cùng đăng ký một tên tài khoản, thao tác ghi thường **không đủ để quyết định ai được quyền sở hữu khóa**.
+In **Spring Data Cassandra**, saving an entity via `repository.save(...)` or `CassandraTemplate.insert(...)` is not equivalent to a relational database `UNIQUE` constraint. Apache Cassandra normally uses **upsert** semantics: when multiple writers write to the same primary key, mutations are reconciled by timestamps and Cassandra's rules. Thus, if two customers reserve the same seat or two people register the same username, a regular write is **not enough to decide who owns the key**.
 
-**Lightweight transaction (LWT)** với `IF NOT EXISTS` và các điều kiện `IF ...` cho phép thực hiện một **conditional write** trên dữ liệu được định danh rõ. Đây là công cụ để xây dựng *claim* — giữ chỗ, đăng ký duy nhất, tạo mã định danh nghiệp vụ — có kiểm soát tranh chấp giữa các writer. Nhưng LWT có chi phí và phạm vi bảo đảm riêng: nó không biến Cassandra thành cơ sở dữ liệu quan hệ với giao dịch ACID tùy ý trên nhiều partition.
+**Lightweight transactions (LWT)** with `IF NOT EXISTS` and `IF ...` clauses enable a **conditional write** on explicitly identified data. This is the tool for building *claims* — reservations, unique registrations, and business identifier allocation — with contention control across writers. However, LWT has specific costs and guarantee boundaries: it does not turn Cassandra into a relational database with arbitrary multi-partition ACID transactions.
 
-Bài học thuộc chương **LWT và khóa lạc quan** của module `SPRING_DATA_CASSANDRA`. Nội dung sẽ đi từ **thiết kế canonical key** tới câu CQL `INSERT ... IF NOT EXISTS`, xử lý kết quả `[applied]`, xác nhận/giải phóng giữ chỗ, hạn sử dụng (*lease*), idempotency, nhất quán nhiều datacenter và cách đưa các thao tác đó vào ứng dụng Spring.
+This lesson belongs to the **LWT and Optimistic Locking** chapter of the `SPRING_DATA_CASSANDRA` module. It covers **canonical key design**, `INSERT ... IF NOT EXISTS`, handling `[applied]` outcomes, confirming/releasing holds, expiration (*leases*), idempotency, multi-datacenter consistency, and integrating these operations into a Spring application.
 
-## 1. Bản chất bài toán: duy nhất theo khóa nào?
+## 1. Core of the Problem: Unique by Which Key?
 
-Trước khi chọn API, phải xác định chính xác **khóa mà hai request được coi là cạnh tranh**. Một số ví dụ:
+Before picking an API, define the exact **key on which two requests are considered competing**. Examples:
 
-| Nhu cầu nghiệp vụ | Canonical key cần bảo vệ | Điều không được bỏ sót |
+| Business Need | Canonical Key to Protect | What Must Not Be Missed |
 | --- | --- | --- |
-| Hai khách không thể giữ cùng ghế trong một sự kiện | `(tenant_id, event_id, seat_id)` | Cùng ghế ở **sự kiện khác** không bị coi là trùng |
-| Một username duy nhất trong một tenant | `(tenant_id, normalized_username)` | Chuẩn hóa chữ hoa/thường, Unicode nhất quán |
-| Một mã voucher chỉ được một chủ sở hữu claim | `(campaign_id, voucher_code)` | Không lấy `owner_id` làm khóa duy nhất |
-| Một resource được đặt trong ô thời gian cố định | `(resource_id, slot_start_utc)` | Tất cả writer phải dùng cùng quy tắc chia slot |
-| Một idempotency key cho một API tạo đơn | `(tenant_id, request_key)` | Cùng khóa phải được gắn với **cùng nội dung yêu cầu** |
+| Two customers cannot hold the same seat in an event | `(tenant_id, event_id, seat_id)` | Same seat in a **different event** is not a duplicate |
+| Unique username within a tenant | `(tenant_id, normalized_username)` | Consistent casing and Unicode normalization |
+| A voucher code claimed by only one owner | `(campaign_id, voucher_code)` | Do not put `owner_id` in the uniqueness key |
+| A resource booked for a fixed time slot | `(resource_id, slot_start_utc)` | Every writer must use the same slot-bucketing rule |
+| An idempotency key for an order-creation API | `(tenant_id, request_key)` | The same key must map to **the same request payload** |
 
-**Quy tắc:** mọi writer cạnh tranh phải đi tới **cùng một full primary key** trong một bảng được chọn làm nguồn quyết định. Nếu writer A ghi `seat=07` còn writer B ghi `seat=7` nhưng nghiệp vụ coi là cùng ghế, LWT của hai khóa khác nhau **không phát hiện xung đột**.
+**Rule:** every competing writer must resolve to **the exact same full primary key** in a single designated decision table. If Writer A writes `seat=07` while Writer B writes `seat=7` when the business considers them the same seat, LWTs on two distinct keys **will not detect the conflict**.
 
-Tương tự, nếu cần duy nhất trong cả hệ thống nhưng lại đưa `tenant_id` vào khóa, bạn đã định nghĩa **duy nhất trong tenant**, không phải duy nhất toàn cầu. Phạm vi uniqueness phải được viết thành hợp đồng nghiệp vụ và phản ánh đúng trong schema.
+Similarly, if you need system-wide uniqueness yet include `tenant_id` in the key, you have defined **per-tenant uniqueness**, not global uniqueness. Uniqueness scope must be stated as a business contract and reflected accurately in the schema.
 
-## 2. Vì sao `SELECT` trước rồi `INSERT` là sai?
+## 2. Why Is `SELECT` Followed by `INSERT` Wrong?
 
-Một đoạn code trực giác:
+An intuitive snippet:
 
 ```java
 if (repository.findById(key).isEmpty()) {
@@ -32,28 +32,28 @@ if (repository.findById(key).isEmpty()) {
 }
 ```
 
-không tạo ra thao tác nguyên tử. Hai request có thể xen kẽ như sau:
+does not produce an atomic operation. Two requests can interleave like this:
 
 ```mermaid
 sequenceDiagram
-    participant A as Người A
+    participant A as User A
     participant DB as Cassandra
-    participant B as Người B
+    participant B as User B
     A->>DB: SELECT seat-12
     B->>DB: SELECT seat-12
-    DB-->>A: Không có hàng
-    DB-->>B: Không có hàng
+    DB-->>A: No row
+    DB-->>B: No row
     A->>DB: INSERT owner=A
     B->>DB: INSERT owner=B
     DB-->>A: ACK
     DB-->>B: ACK
-    Note over DB: Một giá trị có thể thắng theo write timestamp
-    Note over A,B: Cả hai có thể tưởng mình giữ ghế thành công
+    Note over DB: One value wins by write timestamp
+    Note over A,B: Both may believe they held the seat successfully
 ```
 
-Đây là **race condition giữa hai thao tác độc lập**. Việc tăng consistency của hai câu `SELECT` và `INSERT` lên `LOCAL_QUORUM` không tự nối chúng thành một transaction. Một `INSERT` thông thường cũng không có nghĩa “chỉ tạo nếu chưa tồn tại”.
+This is a **race condition between two independent operations**. Raising consistency of both `SELECT` and `INSERT` to `LOCAL_QUORUM` does not fuse them into a transaction. Nor does a regular `INSERT` mean "create only if absent."
 
-Giải pháp là đưa điều kiện vào **chính mutation cần áp dụng**:
+The fix is to place the condition directly on **the mutation being applied**:
 
 ```sql
 INSERT INTO seat_claim_by_key (...)
@@ -61,11 +61,11 @@ VALUES (...)
 IF NOT EXISTS;
 ```
 
-Với cùng khóa được bảo vệ và cơ chế LWT được sử dụng nhất quán, chỉ một claim có thể giành được trạng thái chưa tồn tại tại thời điểm được tuần tự hóa; các claim cạnh tranh sẽ nhận **`[applied] = false`** hoặc gặp lỗi cần xử lý.
+With the same protected key and LWT used consistently, only one claim can win the non-existent state at serialization time; competing claims receive **`[applied] = false`** or errors to handle.
 
-## 3. Thiết kế bảng canonical claim cho một ghế
+## 3. Designing a Canonical Claim Table for a Seat
 
-Giả sử một sự kiện có nhiều ghế cố định. Mỗi ghế chỉ được một khách giữ hoặc xác nhận tại một thời điểm.
+Suppose an event has fixed seats. Each seat may be held or confirmed by at most one customer at a time.
 
 ```sql
 CREATE TABLE seat_claim_by_key (
@@ -81,25 +81,25 @@ CREATE TABLE seat_claim_by_key (
 );
 ```
 
-Ở đây **toàn bộ bộ ba** `(tenant_id, event_id, seat_id)` là **composite partition key** và cũng là **full primary key** (không có clustering column). Các yêu cầu giữ cùng ghế trong cùng sự kiện chắc chắn cùng nhắm tới **một partition/hàng logic**, phù hợp với điều kiện `IF NOT EXISTS`.
+Here, **the entire triple** `(tenant_id, event_id, seat_id)` is the **composite partition key** and also the **full primary key** (no clustering columns). Requests to hold the same seat in the same event reliably target **one logical partition/row**, matching `IF NOT EXISTS`.
 
-Các trường khác không quyết định uniqueness:
+Other fields do not govern uniqueness:
 
-- `owner_id`: người đang giữ ghế.
-- `claim_token`: định danh riêng của **lần giữ chỗ**, hỗ trợ idempotency và chống hủy nhầm claim mới.
-- `status_code`: `HELD` hoặc `CONFIRMED`; đây là giá trị nghiệp vụ, không phải primary key.
-- `held_until`: hạn giữ chỗ do server quy định, không được lấy tùy ý từ đồng hồ client.
-- `claimed_at`: thời điểm phục vụ quan sát/audit, **không phải write timestamp Cassandra**.
+- `owner_id`: who currently holds the seat.
+- `claim_token`: unique identifier of **this reservation attempt**, supporting idempotency and preventing accidental cancellation of a newer claim.
+- `status_code`: `HELD` or `CONFIRMED`; a business state value, not part of the primary key.
+- `held_until`: server-assigned hold expiration, never taken arbitrarily from client clocks.
+- `claimed_at`: timestamp for observability/auditing, **not Cassandra's write timestamp**.
 
-Không đặt `owner_id` vào primary key của bảng quyết định ghế. Nếu khóa là `(event_id, seat_id, owner_id)`, hai khách khác nhau có **hai khóa khác nhau**, nên mỗi người có thể `INSERT IF NOT EXISTS` thành công và uniqueness thực tế bị phá.
+Never put `owner_id` into the primary key of the seat-decision table. If the key were `(event_id, seat_id, owner_id)`, two different customers have **two different keys**, allowing both `INSERT IF NOT EXISTS` calls to succeed and breaking uniqueness.
 
-### Vì sao không chỉ tạo secondary index?
+### Why Not Just Create a Secondary Index?
 
-Một index trên `seat_id` hỗ trợ một số đường **đọc** nhưng **không tự tạo constraint UNIQUE**. Điều kiện duy nhất phải được bảo vệ bằng mutation được đồng thuận trên **canonical key**, không bằng việc “đã tìm thấy/không tìm thấy” qua một truy vấn index.
+An index on `seat_id` supports certain **read** paths, but **does not enforce a UNIQUE constraint**. Uniqueness must be guarded by an agreed mutation on **the canonical key**, not by "found/not found" via an index lookup.
 
-## 4. Claim ghế bằng `INSERT IF NOT EXISTS`
+## 4. Claiming a Seat with `INSERT IF NOT EXISTS`
 
-CQL minh họa:
+Illustrative CQL:
 
 ```sql
 INSERT INTO seat_claim_by_key
@@ -109,17 +109,17 @@ VALUES (?, ?, ?, ?, ?, 'HELD', ?, ?)
 IF NOT EXISTS;
 ```
 
-Khi thực thi:
+On execution:
 
-| Kết quả | Diễn giải | Hành động phù hợp |
+| Outcome | Interpretation | Appropriate Action |
 | --- | --- | --- |
-| `[applied] = true` | Claim đã được chấp nhận trên khóa đang trống | Trả thông tin giữ chỗ thành công |
-| `[applied] = false` | Điều kiện không còn đúng; hàng đã tồn tại theo trạng thái nhìn thấy của LWT | Không chiếm quyền; cân nhắc trả `409 Conflict` hoặc kiểm tra idempotency |
-| Timeout/unavailable/error | Không xác định an toàn rằng claim đã thành công hay thất bại | Phân loại lỗi, tra cứu/đối soát bằng token và retry có kiểm soát |
+| `[applied] = true` | Claim was accepted on an available key | Return reservation success details |
+| `[applied] = false` | Condition no longer held; row already exists per LWT's observed state | Do not take ownership; consider `409 Conflict` or idempotency check |
+| Timeout / unavailable / error | Cannot safely conclude whether claim succeeded or failed | Classify error, lookup/reconcile by token, controlled retry |
 
-**Không coi tất cả lỗi là `[applied]=false`.** Khi một request hết thời gian chờ, Cassandra vẫn có thể đã hoàn thành Paxos/commit. Nếu service lập tức tạo claim khác hoặc thu tiền lại, lỗi không xác định kết quả có thể gây phát sinh hiệu ứng nghiệp vụ trùng lặp.
+**Do not treat all errors as `[applied]=false`.** When a request times out, Cassandra may still have completed Paxos/commit. If the service immediately creates another claim or charges again, uncertain outcomes can trigger duplicate business side effects.
 
-Một ví dụ CQL dạng giá trị cụ thể:
+Concrete-values CQL example:
 
 ```sql
 INSERT INTO seat_claim_by_key
@@ -136,49 +136,49 @@ VALUES (
 IF NOT EXISTS;
 ```
 
-Hai request cùng `tenant-a`, cùng `event_id` và cùng `seat_id='A-12'` cạnh tranh tại cùng canonical key. Hai request khác seat hoặc khác event không bị chặn một cách không cần thiết.
+Two requests sharing `tenant-a`, `event_id`, and `seat_id='A-12'` contend on the same canonical key. Requests for different seats or different events do not block each other unnecessarily.
 
-## 5. LWT xử lý tranh chấp bằng cơ chế gì?
+## 5. How Does LWT Handle Contention?
 
-LWT sử dụng giao thức đồng thuận dựa trên **Paxos** để điều phối một conditional mutation. Nó phải bảo đảm quyết định về điều kiện và việc áp dụng mutation được phối hợp giữa các replica tham gia phù hợp, thay vì chỉ làm một `SELECT` rồi một `INSERT` thông thường.
+LWT uses a **Paxos**-based consensus protocol to coordinate a conditional mutation. It ensures the condition decision and mutation application are coordinated across the appropriate participating replicas, rather than performing a plain `SELECT` followed by a regular `INSERT`.
 
 ```mermaid
 flowchart TD
     A["Request: claim A-12"] --> B["Coordinator / LWT Paxos"]
-    B --> C{"Có hàng tại canonical key?"}
-    C -->|Chưa có| D["Điều kiện IF NOT EXISTS đúng"]
-    D --> E["Áp dụng claim A"]
+    B --> C{"Row exists at canonical key?"}
+    C -->|No| D["IF NOT EXISTS condition holds"]
+    D --> E["Apply claim A"]
     E --> F["[applied] = true"]
-    C -->|Đã có| G["Điều kiện sai"]
+    C -->|Yes| G["Condition fails"]
     G --> H["[applied] = false"]
-    I["Request cạnh tranh cho A-12"] --> B
+    I["Competing request for A-12"] --> B
 ```
 
-LWT thường đắt hơn thao tác upsert bình thường vì có **nhiều pha/round trip liên quan đến đồng thuận**, thêm công việc replica và có thể tạo contention khi cùng key được claim dồn dập. Số pha cụ thể và tối ưu có thể khác nhau theo phiên bản Cassandra; không dùng một con số latency cố định cho mọi cluster.
+LWT is usually more expensive than regular upserts because it involves **multiple consensus phases/round trips**, extra replica work, and potential contention when the same key is claimed heavily. Exact phase counts and optimizations vary by Cassandra version; do not assume a fixed latency number across every cluster.
 
-**Phạm vi bảo đảm quan trọng:** trong thiết kế này, LWT bảo vệ **một canonical key/partition**. Nó không tạo transaction ACID xuyên mọi bảng, mọi partition hoặc một tập ghế tùy ý. Nếu hàng giữ ghế được phản chiếu sang bảng đọc theo sự kiện, thao tác ghi bảng phụ cần được thiết kế với cơ chế đối soát riêng.
+**Important guarantee scope:** in this design, LWT protects **a single canonical key/partition**. It does not create an ACID transaction across all tables, all partitions, or an arbitrary set of seats. If seat holds are mirrored to an event-scoped read table, secondary-table writes need a separate reconciliation design.
 
-## 6. `SERIAL`, `LOCAL_SERIAL` và consistency thông thường
+## 6. `SERIAL`, `LOCAL_SERIAL`, and Regular Consistency
 
-Một conditional statement có hai nhóm tùy chọn cần phân biệt:
+A conditional statement has two option groups to distinguish:
 
-1. **Serial consistency** (`SERIAL`, `LOCAL_SERIAL`): liên quan phạm vi đồng thuận/đọc trạng thái đang được quyết định của LWT.
-2. **Regular consistency** (`LOCAL_QUORUM`, `QUORUM`...): liên quan điều kiện phản hồi cho pha ghi/đọc thông thường theo topology.
+1. **Serial consistency** (`SERIAL`, `LOCAL_SERIAL`): governs the consensus/in-progress-state read scope of the LWT.
+2. **Regular consistency** (`LOCAL_QUORUM`, `QUORUM`...): governs response requirements for normal read/write phases per topology.
 
-| Tùy chọn | Ý nghĩa ở mức khái quát | Cần chú ý |
+| Option | High-Level Meaning | Things to Watch |
 | --- | --- | --- |
-| `SERIAL` | Serial consistency của LWT theo phạm vi replica áp dụng | Có thể phát sinh phụ thuộc liên DC khi keyspace nhiều DC |
-| `LOCAL_SERIAL` | Serial consistency giới hạn trong DC local trong điều kiện được hỗ trợ | Không nên giả định đủ để bảo đảm uniqueness toàn cầu qua nhiều DC với writer phân tán |
-| `LOCAL_QUORUM` | Đa số replica ở DC của coordinator trong phần regular consistency | Không tự thay thế serial consistency |
-| `LOCAL_ONE` | Một replica local cho phần regular consistency | Không giải quyết tranh chấp `IF NOT EXISTS` nếu bỏ cơ chế LWT |
+| `SERIAL` | LWT serial consistency across the applicable replica scope | May incur cross-DC dependencies in multi-DC keyspaces |
+| `LOCAL_SERIAL` | Serial consistency limited to the local DC where supported | Should not be assumed sufficient for global cross-DC uniqueness with distributed writers |
+| `LOCAL_QUORUM` | Majority of replicas in the coordinator's DC for regular consistency | Does not replace serial consistency |
+| `LOCAL_ONE` | One local replica for regular consistency | Does not resolve `IF NOT EXISTS` races without LWT |
 
-Nếu một username phải duy nhất **toàn hệ thống đa DC**, không thể tùy tiện cho mỗi DC dùng `LOCAL_SERIAL` độc lập rồi khẳng định có một tổng thứ tự chung. Thiết kế cần làm rõ **phạm vi nhất quán thực sự, DC điều phối writer và phương án SERIAL phù hợp**; kiểm thử fault scenario trên topology đa DC.
+If a username must be unique **across a multi-DC system**, you cannot arbitrarily let each DC use independent `LOCAL_SERIAL` and claim a global total order. The design must clarify **true consistency scope, writer-routing DC, and appropriate `SERIAL` policy**, and test fault scenarios on a multi-DC topology.
 
-Đối với ví dụ Java ở phần sau, giả định ứng dụng đã chọn `SERIAL` cho LWT và `LOCAL_QUORUM` cho regular consistency trên topology đã kiểm chứng. Cấu hình thực tế phải đi cùng replication factor, version, DC routing, latency và yêu cầu khả dụng.
+For the Java examples below, assume the application selected `SERIAL` for LWT and `LOCAL_QUORUM` for regular consistency on a verified topology. Actual configuration must reflect replication factor, version, DC routing, latency, and availability requirements.
 
-## 7. Java Driver 4: kiểm tra `[applied]` thay vì đoán từ ACK
+## 7. Java Driver 4: Checking `[applied]` Instead of Guessing from ACKs
 
-Trong Spring Boot, `CqlSession` thường được quản lý và chia sẻ; Java Driver 4 cung cấp `PreparedStatement` và `BoundStatement` để thực thi LWT rõ ràng.
+In Spring Boot, `CqlSession` is typically managed and shared; Java Driver 4 provides `PreparedStatement` and `BoundStatement` to execute LWT cleanly.
 
 ```java
 import java.time.Instant;
@@ -215,7 +215,7 @@ public final class SeatClaimWriter {
                 || ownerId == null || claimToken == null
                 || heldUntil == null || claimedAt == null
                 || !heldUntil.isAfter(claimedAt)) {
-            throw new IllegalArgumentException("Claim input không hợp lệ");
+            throw new IllegalArgumentException("Invalid claim input");
         }
 
         BoundStatement statement = insertIfAbsent.bind(
@@ -227,33 +227,33 @@ public final class SeatClaimWriter {
         ResultSet result = session.execute(statement);
         Row outcome = result.one();
         if (outcome == null) {
-            throw new IllegalStateException("LWT không trả kết quả áp dụng");
+            throw new IllegalStateException("LWT returned no applied outcome");
         }
         return outcome.getBoolean("[applied]");
     }
 }
 ```
 
-**Chú ý:**
+**Notes:**
 
-- `true` chỉ có nghĩa Cassandra đã **áp dụng conditional claim**, không phải ghế đã được thanh toán hay đã có ticket phát hành.
-- `false` là kết quả điều kiện; với cùng `claimToken` gửi lại, có thể hàng đã được chính request trước tạo. Service cần phân biệt **thất bại vì đối thủ** với **retry của chính claim**.
-- Khi exception xảy ra, không được suy ra `false` và cũng không được khẳng định `true`. Cần quy trình xử lý *unknown outcome*.
-- `PreparedStatement` được chuẩn bị một lần và tái sử dụng. Đừng `prepare` lại trên mỗi HTTP request.
-- Đặt `LOCAL_QUORUM`/`SERIAL` là quyết định kiến trúc, **không phải default bắt buộc** cho mọi môi trường.
+- `true` only means Cassandra **applied the conditional claim**, not that the seat was paid for or a ticket issued.
+- `false` is a conditional outcome; when retrying with the same `claimToken`, the row may have been created by the prior attempt itself. The service must distinguish **lost to a competitor** from **retry of the same claim**.
+- When an exception occurs, neither infer `false` nor assert `true`. Follow an *unknown outcome* handling workflow.
+- `PreparedStatement` is prepared once and reused. Never re-`prepare` on every HTTP request.
+- Setting `LOCAL_QUORUM`/`SERIAL` is an architectural decision, **not a mandatory default** for every environment.
 
-`[applied]` là cột đặc biệt của kết quả **conditional statement**. Tên có dấu ngoặc vuông phải được truy cập đúng; không tự xây mapper của entity thông thường để suy ra trạng thái claim.
+`[applied]` is a special result column of **conditional statements**. The bracketed name must be accessed accurately; never rely on a regular entity mapper to infer claim status.
 
-## 8. Confirm và release: kiểm tra chủ sở hữu bằng điều kiện
+## 8. Confirm and Release: Verifying Ownership Conditionally
 
-Sau khi giữ ghế thành công, hệ thống có thể cần:
+After holding a seat successfully, the system may need to:
 
-- **Confirm:** chuyển `HELD → CONFIRMED` sau khi nghiệp vụ thanh toán/đặt vé được hoàn tất.
-- **Release:** giải phóng ghế khi khách hủy giữ chỗ hoặc lease hết hạn.
+- **Confirm:** transition `HELD → CONFIRMED` after payment/booking completes.
+- **Release:** free the seat when the customer cancels the hold or the lease expires.
 
-Nếu chỉ gọi `UPDATE ... SET status_code='CONFIRMED'` mà không có `IF`, một request cũ có thể vô tình xác nhận **claim mới của người khác** nếu ghế đã được release rồi claim lại.
+If you merely run `UPDATE ... SET status_code='CONFIRMED'` without `IF`, a stale request can accidentally confirm **someone else's new claim** if the seat was released and re-claimed.
 
-### 8.1. Confirm bằng CAS trên cùng khóa
+### 8.1. Confirming via CAS on the Same Key
 
 ```sql
 UPDATE seat_claim_by_key
@@ -266,9 +266,9 @@ IF owner_id = ?
    AND status_code = 'HELD';
 ```
 
-Điều kiện kiểm tra **owner**, **token của thế hệ giữ chỗ** và **trạng thái hiện hành**. Nếu ghế đã bị trả rồi một người khác giữ, token mới khác, nên confirm cũ không được phép thắng.
+The condition verifies **owner**, **reservation-generation token**, and **current state**. If the seat was released and claimed by someone else, the new token differs, so the stale confirm cannot win.
 
-Ví dụ thực thi:
+Execution example:
 
 ```java
 PreparedStatement confirm = session.prepare(
@@ -286,11 +286,11 @@ Row outcome = session.execute(bound).one();
 boolean applied = outcome != null && outcome.getBoolean("[applied]");
 ```
 
-Đoạn code giả định `session` và các biến đầu vào đã được kiểm tra. Trong ứng dụng thật, nên giữ `PreparedStatement confirm` như một field được tái sử dụng, **không prepare lại ở mỗi confirm**.
+This snippet assumes `session` and input variables are already validated. In a real application, keep `PreparedStatement confirm` as a reusable field rather than re-preparing on every confirm.
 
-**Điều kiện CAS không tự kiểm tra thời điểm hết hạn lease.** Nếu nghiệp vụ cấm confirm sau `held_until`, service phải có quy tắc thời gian đáng tin và phối hợp với quá trình expiry; phần 9 bàn sâu hơn.
+**CAS conditions do not automatically check lease expiration time.** If business rules forbid confirming past `held_until`, the service must enforce reliable time rules and coordinate with expiry; Section 9 explores this further.
 
-### 8.2. Release đúng thế hệ giữ chỗ
+### 8.2. Releasing the Exact Reservation Generation
 
 ```sql
 DELETE FROM seat_claim_by_key
@@ -302,44 +302,44 @@ IF owner_id = ?
    AND status_code = 'HELD';
 ```
 
-Điều kiện giúp một tiến trình timeout cũ không xóa nhầm một claim mới. Đặc biệt quan trọng khi `seat_id` được **tái sử dụng** nhiều lần giữa các khách.
+This condition prevents an old timed-out process from accidentally deleting a newer claim. This is critical when `seat_id` is **reused** repeatedly across customers.
 
-**DELETE tạo tombstone**, không đồng nghĩa giải phóng dung lượng vật lý ngay lập tức. Hệ thống có tốc độ hold/cancel cao cần theo dõi write contention, tombstone, compaction và repair; nếu giữ chỗ bằng create/delete liên tục quá lớn, chính canonical key trở thành hot spot.
+**DELETE creates tombstones** rather than immediately freeing physical disk space. Systems with high hold/cancel churn must monitor write contention, tombstones, compaction, and repair; if constant create/delete churn is excessive, the canonical key itself becomes a hot spot.
 
-## 9. Lease, `held_until` và TTL: không nên đánh đồng
+## 9. Leases, `held_until`, and TTL: Do Not Equate Them
 
-Một hệ thống giữ chỗ thường có thời hạn, ví dụ **10 phút**. Có hai hướng thiết kế thường được cân nhắc:
+A reservation system typically has an expiration window, such as **10 minutes**. Two design directions are commonly weighed:
 
-### A. Hạn sử dụng do ứng dụng quản lý
+### A. Application-Managed Expiration
 
-`held_until` là một trường timestamp. Một **expiry worker** đọc claim `HELD` đã quá hạn, sau đó giải phóng bằng **conditional delete** có đầy đủ token/trạng thái và, nếu hỗ trợ trong query contract, kiểm tra cả phiên bản `held_until` đã quan sát.
+`held_until` is a timestamp column. An **expiry worker** reads overdue `HELD` claims and releases them with a **conditional delete** matching full token/status and, where supported by the query contract, the observed `held_until` value.
 
-Ưu điểm: dễ kiểm soát việc gia hạn lease, audit và chính sách release. Đánh đổi: phải có worker và **cách tìm các claim đến hạn**. Một bảng primary key theo `(tenant_id,event_id,seat_id)` **không hỗ trợ scan hiệu quả mọi lease hết hạn** bằng `WHERE held_until < ?` nếu không có read model/index phù hợp.
+Pros: easy to control lease extensions, auditing, and release policies. Trade-off: requires a worker and **a way to find due claims**. A table keyed by `(tenant_id, event_id, seat_id)` **does not support efficiently scanning all expired leases** via `WHERE held_until < ?` without a suitable read model/index.
 
-Ví dụ read model `expiring_claims_by_bucket` có thể lưu `(expiration_bucket, held_until, claim_token, canonical_key)` để expiry worker tìm được các claim đến hạn theo bucket. Dữ liệu này là **chỉ mục công việc**, không được dùng thay bảng `seat_claim_by_key` để quyết định ownership. Các bản ghi của read model có thể đến muộn hoặc trùng; expiry worker phải kiểm tra lại canonical claim bằng LWT.
+For example, a `expiring_claims_by_bucket` read model can store `(expiration_bucket, held_until, claim_token, canonical_key)` so the expiry worker finds due claims by bucket. That table is a **work index** and must never replace `seat_claim_by_key` for ownership decisions. Read-model entries can arrive late or duplicate; the expiry worker must still verify the canonical claim via LWT.
 
-### B. Dùng TTL cho dữ liệu giữ chỗ
+### B. Using TTL for Hold Data
 
-Cassandra có thể làm dữ liệu hết hạn sau TTL, nhưng TTL là **ngữ nghĩa hết hạn của cell**, không phải khóa phân tán tự động với timer chính xác từng mili giây.
+Cassandra can expire data after a TTL, but TTL is **cell-level expiration semantics**, not an automatic distributed lock with millisecond-accurate timers.
 
-Các rủi ro cần xét:
+Risks to consider:
 
-1. **TTL theo từng cell:** nếu chỉ một số cột có TTL, những cell khác còn sống có thể khiến hàng vẫn tồn tại và `IF NOT EXISTS` tiếp tục không áp dụng. Không mặc định “TTL status” nghĩa là “toàn bộ claim đã biến mất”.
-2. **Confirm:** một claim `HELD` có TTL mà sau đó chuyển `CONFIRMED` cần quy tắc rõ cho **toàn bộ dữ liệu phải được giữ lâu dài**. Update một cột mà quên TTL còn lại có thể làm mất ownership bất ngờ.
-3. **Race khi hết hạn:** TTL và một confirm đến gần deadline có thể cạnh tranh; đọc một giá trị TTL rồi mới xác nhận không tạo giao thức nguyên tử với đồng hồ.
-4. **Clock skew:** writer/coordinator lệch đồng hồ ảnh hưởng timestamp/expiration theo cơ chế và phiên bản; không lấy giờ thiết bị người dùng làm nguồn đáng tin.
-5. **Tombstone/compaction:** TTL hết hạn không có nghĩa bytes được purge ngay; dùng TTL rất ngắn trên khối lượng lớn có thể tạo tombstone pressure.
+1. **Per-cell TTL:** if only some columns carry TTL, other surviving cells keep the row alive and `IF NOT EXISTS` continues to reject new inserts. Never assume "TTL on status" means "the entire claim vanished."
+2. **Confirm:** a `HELD` claim with TTL that later transitions to `CONFIRMED` needs explicit rules for **all data that must persist long-term**. Updating one column while forgetting remaining TTLs on other columns can unexpectedly drop ownership.
+3. **Expiration races:** TTL expiration and a confirm arriving near the deadline can race; reading a TTL value before confirming does not form an atomic clock protocol.
+4. **Clock skew:** writer/coordinator clock skew affects timestamps/expirations depending on mechanism and version; never trust end-user device clocks.
+5. **Tombstones/compaction:** TTL expiration does not mean bytes are purged immediately; very short TTLs at high volume create tombstone pressure.
 
-**Lời khuyên thiết kế:** đối với ghế có giá trị cao hoặc trạng thái `CONFIRMED` cần lưu bền vững, nên xác định rõ state machine và release có điều kiện; không dựa duy nhất vào TTL như “đồng hồ giao dịch”. TTL phù hợp hơn khi semantics expiry đã được chấp thuận, dữ liệu đọc/ghi tương thích và đã kiểm thử những race quanh deadline.
+**Design advice:** for high-value seats or durable `CONFIRMED` states, define an explicit state machine and conditional release rather than relying solely on TTL as a "transaction timer." TTL fits better when expiry semantics are acceptable, read/write behavior is compatible, and deadline races have been tested.
 
-### 9.1. Không để expiry worker xóa claim đã gia hạn
+### 9.1. Prevent the Expiry Worker from Deleting an Extended Claim
 
-Giả sử worker đọc `HELD` với `held_until = 11:10`, nhưng khách gia hạn tới `11:20` trước khi worker xóa. Nếu worker chỉ so `status_code='HELD'`, nó có thể xóa nhầm claim đã gia hạn.
+Suppose a worker reads `HELD` with `held_until = 11:10`, yet the customer extends until `11:20` before the worker deletes it. If the worker checks only `status_code='HELD'`, it can mistakenly delete the extended claim.
 
-Một chiến lược là tăng **version/lease generation** khi gia hạn, và dùng CAS khi release:
+One strategy is to increment a **version/lease generation** on renewal and check it via CAS on release:
 
 ```sql
--- Ví dụ khi schema có thêm lease_version bigint.
+-- Example when schema adds lease_version bigint.
 DELETE FROM seat_claim_by_key
 WHERE tenant_id = ?
   AND event_id = ?
@@ -349,40 +349,40 @@ IF status_code = 'HELD'
    AND lease_version = ?;
 ```
 
-Worker phải dùng `lease_version` **đã quan sát khi đánh giá deadline**. Nếu khách gia hạn và version đổi, điều kiện cũ thất bại. Thêm cột/version cần migration và mọi đường gia hạn phải cập nhật nó bằng conditional write tương ứng; đây là một **mở rộng thiết kế**, không phải cột có sẵn trong DDL mục 3.
+The worker must pass the `lease_version` **observed when evaluating the deadline**. If the customer renewed and the version changed, the stale condition fails. Adding a version column requires a schema migration, and every renewal path must update it with a matching conditional write; this is a **design extension**, not a column included in Section 3's DDL.
 
-## 10. Idempotency: timeout không cho biết ai đang giữ chỗ
+## 10. Idempotency: A Timeout Does Not Tell You Who Holds the Key
 
-Trong mạng phân tán, một LWT có thể đã áp dụng nhưng **response bị mất**. Client chỉ nhận timeout, rồi retry cùng yêu cầu. Lần retry sẽ thấy hàng đã có, do đó `IF NOT EXISTS` thường trả `[applied]=false`. Nếu service luôn diễn giải `false` là “người khác giữ rồi”, nó báo sai cho chính request vừa thành công.
+In a distributed network, an LWT may have applied while **the response was lost**. The client sees only a timeout and retries the same request. The retry sees the row already exists, so `IF NOT EXISTS` typically returns `[applied]=false`. If the service always interprets `false` as "someone else already claimed it," it misreports failure to the very request that succeeded.
 
-Vì vậy nên gắn **`claim_token` ổn định cho một ý định giữ chỗ**:
+Therefore, attach a **stable `claim_token` to each reservation intent**:
 
-1. API nhận hoặc tạo idempotency key; service ánh xạ nó sang token có thể kiểm chứng.
-2. Retry **cùng ý định** phải dùng cùng `claim_token`, `owner_id`, canonical key và cùng semantics nghiệp vụ.
-3. Nếu `INSERT IF NOT EXISTS` trả `false`, truy vấn kiểm tra canonical row với consistency/cơ chế đọc được phê duyệt.
-4. Nếu row có cùng owner/token và trạng thái phù hợp, có thể trả kết quả **đã sở hữu**; nếu khác token/owner thì là xung đột.
-5. Nếu kết quả vẫn không xác định do lỗi đọc/timeout, trả trạng thái cần retry/đối soát; không thu tiền, cấp vé hoặc release ghế dựa vào suy đoán.
+1. The API accepts or derives an idempotency key; the service maps it to a verifiable token.
+2. Retries of **the same intent** must reuse the same `claim_token`, `owner_id`, canonical key, and business semantics.
+3. If `INSERT IF NOT EXISTS` returns `false`, query the canonical row using an approved consistency/read path.
+4. If the row has the matching owner/token and valid state, you can return **already held**; if token/owner differ, it is a conflict.
+5. If the outcome remains unclear due to read errors/timeouts, return a retry/reconcile-needed status; never charge, issue tickets, or release seats based on guesses.
 
 ```mermaid
 flowchart TD
-    A["Request claim + token ổn định"] --> B["INSERT IF NOT EXISTS"]
-    B --> C{"Kết quả?"}
-    C -->|applied=true| D["Claim thành công"]
-    C -->|applied=false| E["Kiểm tra owner/token của canonical row"]
-    E --> F{"Cùng token và owner?"}
-    F -->|Có| G["Retry của chính claim; trả kết quả phù hợp"]
-    F -->|Không| H["Conflict: khóa thuộc claim khác"]
-    C -->|Timeout / unknown| I["Đối soát, retry có giới hạn; không đoán"]
+    A["Claim request + stable token"] --> B["INSERT IF NOT EXISTS"]
+    B --> C{"Outcome?"}
+    C -->|applied=true| D["Claim succeeded"]
+    C -->|applied=false| E["Check owner/token of canonical row"]
+    E --> F{"Same token and owner?"}
+    F -->|Yes| G["Retry of same claim; return appropriate result"]
+    F -->|No| H["Conflict: key belongs to another claim"]
+    C -->|Timeout / unknown| I["Reconcile, bounded retry; do not guess"]
     I --> E
 ```
 
-**Không tạo token mới mỗi lần retry HTTP** nếu đó là cùng một yêu cầu nghiệp vụ. Token mới biến một request lặp thành một ý định claim khác và làm logic khôi phục khó hơn.
+**Never generate a new token on every HTTP retry** for the same business request. A new token turns a duplicate retry into a different claim intent and makes recovery much harder.
 
-Đồng thời, không được tin owner/token do người dùng tùy ý khai báo mà không đối chiếu với principal đã xác thực. Nếu `[applied]=false`, response Cassandra có thể chứa thông tin row tồn tại; **không trả dữ liệu chủ sở hữu đối thủ ra API** chỉ vì driver nhận được nó.
+At the same time, never trust arbitrary client-supplied owner/token values without verifying against the authenticated principal. When `[applied]=false`, Cassandra's response may include existing row info; **never expose a competitor's ownership data in the API** simply because the driver received it.
 
-## 11. Uniqueness theo username: một biến thể cùng nguyên lý
+## 11. Username Uniqueness: A Variant of the Same Principle
 
-Đối với đăng ký username duy nhất trong từng tenant, thiết kế một bảng **claim theo tên đã chuẩn hóa**:
+For unique username registration within each tenant, design a **claim table keyed by the normalized name**:
 
 ```sql
 CREATE TABLE username_claim_by_key (
@@ -395,7 +395,7 @@ CREATE TABLE username_claim_by_key (
 );
 ```
 
-Thao tác quyết định:
+Decision statement:
 
 ```sql
 INSERT INTO username_claim_by_key
@@ -404,56 +404,56 @@ VALUES (?, ?, ?, ?, ?)
 IF NOT EXISTS;
 ```
 
-`username_key` phải được tạo theo **một chính sách chuẩn hóa nhất quán** trước khi đến Cassandra: trim/ký tự hợp lệ, case-folding, xử lý Unicode/canonicalization, các tên dành riêng và phạm vi tenant. Ví dụ `"Alice"`, `"alice"` và các biến thể Unicode phải được phân loại theo **quy tắc sản phẩm xác định**, không chỉ gọi `toLowerCase()` tùy locale rồi hy vọng không có trùng.
+`username_key` must be derived via **a consistent normalization policy** before reaching Cassandra: trimming/allowed characters, case-folding, Unicode canonicalization, reserved names, and tenant scope. For instance, `"Alice"`, `"alice"`, and Unicode variants must normalize under **deterministic product rules**, not locale-dependent `toLowerCase()` calls hoping collisions won't happen.
 
-Khi claim thành công, có thể ghi profile vào `users_by_id` phục vụ truy vấn theo `user_id`. **LWT chỉ quyết định uniqueness trên username key**, không tạo một transaction nguyên tử giữa `username_claim_by_key` và `users_by_id`. Nếu ghi profile thất bại sau claim, cần trạng thái `PENDING`, retry idempotent, reconciliation hoặc giải phóng claim an toàn theo token.
+Once the claim succeeds, you can write the profile into `users_by_id` for lookup by `user_id`. **LWT enforces uniqueness only on the username key**, not an atomic transaction between `username_claim_by_key` and `users_by_id`. If writing the profile fails after claiming, you need a `PENDING` state, idempotent retries, reconciliation, or safe token-checked claim release.
 
-### Cẩn thận với thay đổi username
+### Be Careful with Username Changes
 
-Đổi username đụng **hai khóa khác nhau**: claim tên mới và release tên cũ. Không thể giả định một `BATCH` tùy ý tạo atomic compare-and-swap xuyên cả hai partition. Một luồng an toàn hơn có thể là:
+Changing a username touches **two different keys**: claiming the new name and releasing the old name. You cannot assume an arbitrary `BATCH` performs atomic compare-and-swap across both partitions. A safer flow might be:
 
-1. Claim tên mới bằng `IF NOT EXISTS`, có token và trạng thái chuyển đổi.
-2. Cập nhật profile theo quy tắc version/expected state.
-3. Release tên cũ chỉ khi profile đã chuyển sang tên mới và ownership của claim cũ được chứng minh.
-4. Nếu bước nào lỗi, retry/compensate có kiểm soát; không xóa bừa claim mới đã thuộc người khác.
+1. Claim the new name via `IF NOT EXISTS` with a token and transition state.
+2. Update the profile under version/expected-state rules.
+3. Release the old name only once the profile points to the new name and ownership of the old claim is verified.
+4. If any step fails, apply controlled retry/compensation; never blindly delete a new claim already owned by someone else.
 
-Trình tự cụ thể còn phụ thuộc yêu cầu “không bao giờ đồng thời có hai username” hay “có thể tạm giữ hai tên trong lúc chuyển đổi”. Cần viết rõ **invariant** và các trạng thái trung gian được phép.
+Exact ordering also depends on whether business rules require "never hold two usernames simultaneously" or allow "temporarily holding both during transition." Write down **the invariant** and permitted intermediate states clearly.
 
-## 12. Giữ nhiều ghế hoặc khoảng thời gian: giới hạn rất quan trọng
+## 12. Holding Multiple Seats or Time Intervals: Critical Limitations
 
-LWT theo **một khóa** không có nghĩa đặt một nhóm ghế được bảo đảm **all-or-nothing**.
+LWT on **one key** does not mean reserving a group of seats is **all-or-nothing**.
 
-### 12.1. Đặt ba ghế trong cùng một đơn
+### 12.1. Booking Three Seats in One Order
 
-Giả sử cần A-12, A-13, A-14, mỗi ghế có canonical key riêng. Nếu claim A-12 và A-13 thành công nhưng A-14 đang thuộc khách khác, hệ thống ở trạng thái **giữ một phần**.
+Suppose you need A-12, A-13, and A-14, each with its own canonical key. If claiming A-12 and A-13 succeeds while A-14 belongs to another customer, the system is in a **partial hold** state.
 
-Chiến lược có thể là *saga*:
+A *saga* strategy can be used:
 
-1. Tạo `reservation_id`/token ổn định và giữ ghế theo một thứ tự nhất quán.
-2. Thực hiện từng LWT với giới hạn đồng thời, timeout và retry.
-3. Nếu bất kỳ ghế nào không claim được, **compensate** bằng conditional release những ghế đã claim với đúng token.
-4. Ghi nhận và đối soát những release không thành công; không tự động báo “hoàn tất rollback” nếu chưa kiểm chứng.
-5. Chỉ chuyển reservation sang trạng thái sẵn sàng thanh toán khi tất cả claim đã xác nhận.
+1. Generate a stable `reservation_id`/token and claim seats in a consistent order.
+2. Execute each LWT with concurrency limits, timeouts, and retries.
+3. If any seat fails to claim, **compensate** by conditionally releasing already-claimed seats with the matching token.
+4. Log and reconcile failed releases; never report "rollback complete" automatically without verification.
+5. Transition the reservation to ready-for-payment only once all claims are confirmed.
 
-Đây là **quy trình nghiệp vụ nhiều bước**, không phải một transaction Cassandra nguyên tử trên nhiều partition. Nếu sản phẩm đòi bảo đảm atomic group reservation cực chặt, cần xem xét thiết kế một **canonical aggregate duy nhất** phù hợp giới hạn partition/row hoặc một hệ thống điều phối giao dịch khác, có đánh giá contention và throughput.
+This is a **multi-step business workflow**, not an atomic Cassandra transaction across partitions. If the product requires ultra-strict atomic group reservations, evaluate designing a **single canonical aggregate** within partition/row limits or a different transaction coordinator, assessing contention and throughput.
 
-### 12.2. Đặt phòng theo thời gian liên tục
+### 12.2. Booking Continuous Time Intervals
 
-Nếu hai khoảng `[10:00,11:00)` và `[10:30,11:30)` được lưu theo **hai khóa `slot_start` khác nhau**, `INSERT IF NOT EXISTS` trên từng start không phát hiện chúng **giao nhau**.
+If two intervals `[10:00, 11:00)` and `[10:30, 11:30)` are stored under **two different `slot_start` keys**, `INSERT IF NOT EXISTS` on each start time will not detect that they **overlap**.
 
-Muốn bảo vệ không chồng lịch, có thể:
+To prevent overlapping bookings, you can:
 
-- Ràng buộc thời gian thành các **slot cố định** và claim đủ mọi slot mà một đặt chỗ chiếm, xử lý partial claim/compensation; hoặc
-- Dùng **một aggregate/canonical key** để kiểm tra danh sách khoảng thời gian có điều kiện, nếu kích thước và contention cho phép; hoặc
-- Dùng bộ điều phối lịch/transaction chuyên biệt.
+- Quantize time into **fixed discrete slots** and claim every slot a booking occupies, handling partial claims/compensation; or
+- Use **one aggregate/canonical key** to conditionally check the interval list if size and contention permit; or
+- Use a dedicated scheduling/transaction coordinator.
 
-**Uniqueness theo một full key khác với kiểm tra điều kiện “hai khoảng thời gian không giao nhau”.** Cần chọn mô hình đúng trước khi viết CQL.
+**Uniqueness on a full key differs from checking "two time intervals do not overlap."** Choose the right model before writing CQL.
 
-## 13. Tích hợp Spring Data Cassandra: đâu là ranh giới của framework?
+## 13. Integrating Spring Data Cassandra: Where Are the Framework Boundaries?
 
-Spring Data Cassandra có `@Table`, `@PrimaryKeyClass`, repository và `CassandraTemplate` để ánh xạ entity và chạy truy vấn thường. Chúng giúp giảm mã boilerplate, nhưng không tự tạo constraint UNIQUE trên arbitrary column.
+Spring Data Cassandra provides `@Table`, `@PrimaryKeyClass`, repositories, and `CassandraTemplate` to map entities and run standard queries. They reduce boilerplate, but do not create `UNIQUE` constraints on arbitrary columns.
 
-Ví dụ một entity cho claim:
+Example entity for claims:
 
 ```java
 import java.io.Serializable;
@@ -477,7 +477,7 @@ public class SeatClaimKey implements Serializable {
     private String seatId;
 
     public SeatClaimKey() {}
-    // Bổ sung constructor, getters/setters, equals() và hashCode().
+    // Add constructors, getters/setters, equals(), and hashCode().
 }
 ```
 
@@ -506,109 +506,109 @@ public class SeatClaim {
     private Instant heldUntil;
 
     public SeatClaim() {}
-    // Bổ sung constructor, getters/setters và chính sách xác thực owner.
+    // Add constructors, getters/setters, and owner verification policy.
 }
 ```
 
-Các đoạn trên là **khung ánh xạ**, chưa phải toàn bộ Java source độc lập. Mapping giúp đọc/trả entity, còn thao tác **ra quyết định quyền sở hữu** nên nằm ở một service có conditional CQL/LWT và kiểm tra `[applied]`. Không dùng `repository.save(claim)` thay cho `INSERT IF NOT EXISTS` chỉ vì entity có composite key đúng.
+These snippets are **mapping skeletons**, not complete standalone Java sources. Mapping helps read/return entities, while **ownership-decision operations** belong in a service using conditional CQL/LWT and checking `[applied]`. Never substitute `repository.save(claim)` for `INSERT IF NOT EXISTS` simply because the entity has the right composite key.
 
-Nếu chọn tính năng optimistic locking của Spring Data bằng `@Version`, cần hiểu rõ hành vi và phiên bản hỗ trợ: version check giúp bảo vệ **cập nhật một entity** khỏi lost update, nhưng không tự bảo đảm duy nhất theo username/seat nếu các writer đang ghi vào **những primary key khác nhau**. Chọn canonical key và conditional claim vẫn là quyết định schema/nghiệp vụ.
+If using Spring Data's `@Version` optimistic locking, understand its behavior and supported versions: version checks protect **updating a single entity** from lost updates, but do not guarantee uniqueness across usernames/seats if writers hit **different primary keys**. Choosing canonical keys and conditional claims remains a schema/business decision.
 
-## 14. Hiệu năng, contention và vận hành
+## 14. Performance, Contention, and Operations
 
-LWT phù hợp để bảo vệ một **invariant quan trọng**, nhưng cần chừa ngân sách độ trễ và tải.
+LWT is suited for protecting a **critical invariant**, provided you budget for latency and load.
 
-### 14.1. Hot key và contention
+### 14.1. Hot Keys and Contention
 
-Một ghế nổi tiếng mở bán đồng thời cho hàng nghìn khách tạo ra **hàng nghìn LWT trên cùng canonical key**. Paxos cần điều phối tranh chấp, vì thế p95/p99 và tỷ lệ lỗi có thể tăng mạnh. Không thể tăng throughput của **một khóa duy nhất** chỉ bằng cách thêm shard vào primary key mà vẫn giữ invariant “một ghế duy nhất”: shard tạo nhiều khóa độc lập và đánh mất uniqueness.
+A popular seat going on sale to thousands of customers simultaneously produces **thousands of LWTs on the same canonical key**. Paxos must arbitrate contention, so p95/p99 latency and error rates can spike sharply. You cannot raise throughput on **one unique key** simply by adding a shard to the primary key while keeping the "one unique seat" invariant: sharding creates multiple independent keys and destroys uniqueness.
 
-Giải pháp ở tầng ứng dụng có thể gồm hàng chờ/điều phối, rate limiting, random backoff có giới hạn, cache trạng thái chỉ để **giảm tải** (không quyết định ownership), và thông báo ghế đã được giữ sau khi có kết quả LWT rõ ràng.
+Application-layer mitigations include queues/waiting rooms, rate limiting, bounded jittered backoff, status caches solely for **load shedding** (never deciding ownership), and reporting the seat as claimed once a clear LWT result arrives.
 
-### 14.2. Các chỉ số nên quan sát
+### 14.2. Metrics to Observe
 
-| Tín hiệu | Điều cần hiểu |
+| Signal | What to Understand |
 | --- | --- |
-| LWT apply rate / conflict rate | Số claim thành công so với các request cạnh tranh hợp lệ |
-| P50/P95/P99 latency của conditional statements | Paxos contention, replica/nền tảng network |
-| Timeout, unavailable, retry count | Có request **unknown outcome** hay không |
-| Số lần hold/release mỗi canonical key | Hot key, tombstone pressure |
-| Claim `HELD` quá hạn | Expiry worker hoặc workflow bị kẹt |
-| Số claim có owner/token không khớp yêu cầu | Lỗi idempotency, normalization hoặc phối hợp nhiều writer |
-| Trạng thái payment/ticket không khớp claim | Cần reconciliation cho workflow nhiều bước |
-| Replica/repair/compaction/clock offset | Bảo vệ deletion, TTL và timestamp, tránh sự cố dữ liệu sống lại |
+| LWT apply rate / conflict rate | Successful claims vs. legitimate competing requests |
+| P50/P95/P99 latency of conditional statements | Paxos contention, replicas, and network baseline |
+| Timeouts, unavailable errors, retry counts | Whether **unknown outcomes** are occurring |
+| Hold/release frequency per canonical key | Hot keys and tombstone pressure |
+| Overdue `HELD` claims | Stalled expiry workers or workflows |
+| Claims with mismatched owner/token | Idempotency, normalization, or multi-writer coordination bugs |
+| Payment/ticket state mismatch with claims | Reconciliation needed in multi-step workflows |
+| Replicas/repair/compaction/clock offset | Protects deletes, TTLs, and timestamps; prevents zombie data |
 
-Đối với request thất bại, phân biệt **`[applied]=false` do xung đột** với **unavailable/timeout**. Không nên retry vô hạn một `IF NOT EXISTS` đang bị người khác giữ ghế, cũng không nên đưa thông tin claim của đối thủ vào log công khai.
+For failed requests, separate **`[applied]=false` due to conflict** from **unavailable/timeout**. Do not infinitely retry `IF NOT EXISTS` when someone else holds the seat, and never expose a rival's claim metadata in public logs.
 
-### 14.3. Multi-DC và quy trình failover
+### 14.3. Multi-DC and Failover Procedures
 
-Một ứng dụng active-active ở nhiều DC phải xác định **DC nào được phép ra quyết định về cùng canonical key**. Cùng một key với serial consistency không được cấu hình/điều phối nhất quán có thể khiến kỳ vọng về uniqueness bị sai khi mất kết nối liên vùng. Thử các trường hợp writer ở hai DC cùng claim, lỗi mạng, coordinator failover, retry và khôi phục.
+An active-active multi-DC application must define **which DC is authorized to decide a given canonical key**. Inconsistently configured or uncoordinated serial consistency on the same key can violate uniqueness expectations during inter-region partitions. Test multi-DC concurrent writers claiming the same key, network faults, coordinator failover, retries, and recovery.
 
-Consistency level cao hơn không tự biến một workflow **LWT claim → thanh toán → ghi profile/ticket → release** thành một transaction toàn hệ. Rủi ro chính của workflow thường nằm ở các **bước phụ trợ** sau khi claim thành công; chúng cần idempotency, outbox/event log hoặc cơ chế bù trừ thích hợp.
+Higher consistency levels do not turn a **LWT claim → payment → profile/ticket write → release** workflow into a system-wide transaction. Primary workflow risks usually lie in **downstream steps** after the claim succeeds; those require idempotency, outboxes/event logs, or proper compensation.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| `SELECT` không thấy rồi `INSERT` | Race giữa nhiều writer | `INSERT IF NOT EXISTS` trên cùng canonical key |
-| Dùng `save` như một ràng buộc UNIQUE | Upsert có thể ghi đè theo timestamp | Conditional write và kiểm tra `[applied]` |
-| Khóa chứa `owner_id` cho bài toán giữ ghế | Hai owner tạo hai khóa khác nhau | Khóa phải định danh **ghế cần bảo vệ** |
-| `[applied]=false` luôn là người khác thắng | Retry của chính request bị báo sai | `claim_token` ổn định, kiểm tra owner và idempotency |
-| Timeout được coi là thất bại chắc chắn | Có thể tạo double charge hoặc retry lệch trạng thái | Unknown outcome → read/reconcile/retry an toàn |
-| Release ghế chỉ theo `seat_id` | Hủy nhầm claim thế hệ sau | CAS với owner, token, trạng thái và version khi cần |
-| Chỉ đặt TTL cho một cột của claim | Hàng khác vẫn sống, `IF NOT EXISTS` không hoạt động như kỳ vọng | Thiết kế TTL toàn bộ dữ liệu hoặc expiry worker có kiểm soát |
-| Gia hạn lease nhưng expiry worker không kiểm tra version | Xóa nhầm claim đã gia hạn | Version/lease generation và conditional release |
-| Dùng `LOCAL_SERIAL` tùy tiện ở nhiều DC | Phạm vi uniqueness có thể không như kỳ vọng | Xác định serial policy/định tuyến DC theo invariant |
-| Dùng LWT cho từng ghế rồi coi nhóm ba ghế đã atomic | Giữ một phần, cần bù trừ | Saga hoặc canonical aggregate phù hợp |
-| Dùng LWT theo `slot_start` để cấm mọi khoảng thời gian giao nhau | Khoảng khác start vẫn chồng lịch | Chuẩn hóa slot hoặc mô hình kiểm tra interval phù hợp |
-| Đánh đổi correctness bằng cache/secondary index | Quyền sở hữu không được quyết định nguyên tử | Cache chỉ giảm tải, LWT trên canonical key quyết định |
+| `SELECT` empty then `INSERT` | Race across writers | `INSERT IF NOT EXISTS` on the same canonical key |
+| Using `save` as a UNIQUE constraint | Upsert can overwrite by timestamp | Conditional write and check `[applied]` |
+| Including `owner_id` in the seat-reservation key | Two owners create two separate keys | Key must identify **the resource to protect** |
+| Treating `[applied]=false` as always meaning someone else won | Client's own retry gets misreported | Stable `claim_token`, owner check, and idempotency |
+| Treating timeout as definite failure | Risk of double charging or state drift | Unknown outcome → safe read/reconcile/retry |
+| Releasing seat by `seat_id` alone | Accidentally deletes a newer generation's claim | CAS with owner, token, status, and version if needed |
+| Setting TTL on only one column of the claim | Remaining columns keep row alive; `IF NOT EXISTS` fails | Apply TTL to all claim columns or use controlled expiry worker |
+| Renewing lease without expiry worker checking version | Accidentally deletes a renewed claim | Lease generation/version and conditional release |
+| Arbitrary `LOCAL_SERIAL` across multiple DCs | Uniqueness scope may fall short of expectations | Align serial policy / DC routing with invariant |
+| Running LWT per seat and assuming three seats are atomic | Partial holds requiring compensation | Saga or suitable canonical aggregate |
+| Using LWT on `slot_start` to forbid overlapping intervals | Intervals with different starts still overlap | Discrete fixed slots or interval-checking model |
+| Trading correctness for caches / secondary indexes | Ownership is not decided atomically | Caches shed load; LWT on canonical key decides |
 
-## 16. Checklist thiết kế trước khi triển khai
+## 16. Pre-Deployment Design Checklist
 
-1. **Định nghĩa invariant:** ghế duy nhất theo event, username theo tenant hay theo toàn hệ?
-2. **Canonicalize input:** mọi writer biến cùng đối tượng nghiệp vụ thành **cùng full primary key**.
-3. **Dùng một nguồn quyết định:** claim table định danh key rõ ràng; bảng read model chỉ là projection.
-4. **Chọn conditional write:** `IF NOT EXISTS` cho claim, `IF ...` cho confirm/release/version.
-5. **Chọn serial/regular consistency:** thiết kế theo RF, local DC và yêu cầu global/local uniqueness.
-6. **Kiểm tra `[applied]` và exception:** xung đột là kết quả nghiệp vụ, timeout là trạng thái cần đối soát.
-7. **Có idempotency token ổn định:** retry không tạo ý định mới; ownership luôn được kiểm chứng.
-8. **Định nghĩa expiration:** lease/TTL, clock, worker và race quanh deadline, không xóa nhầm claim mới.
-9. **Không mặc định multi-key atomicity:** nếu giữ nhiều ghế hoặc nhiều slot, có saga/compensation hoặc giải pháp khác.
-10. **Kiểm thử cluster thật:** cạnh tranh đồng thời, mất response, node lỗi, đa DC, retry, TTL và tombstone.
-11. **Quan sát hot keys và latency:** LWT có chi phí lớn hơn upsert và có thể bị contention.
-12. **Bảo vệ quyền/riêng tư:** chủ sở hữu xuất phát từ principal đã xác thực, không lộ metadata của claim đối thủ.
+1. **Define the invariant:** unique seat per event, username per tenant, or global?
+2. **Canonicalize inputs:** every writer maps the same business object to **the exact same full primary key**.
+3. **Use one source of decision:** a claim table clearly keyed for arbitration; read models are projections only.
+4. **Choose conditional writes:** `IF NOT EXISTS` for claims, `IF ...` for confirm/release/version.
+5. **Choose serial/regular consistency:** match RF, local DC, and global/local uniqueness requirements.
+6. **Inspect `[applied]` and exceptions:** conflicts are business outcomes; timeouts require reconciliation.
+7. **Keep stable idempotency tokens:** retries never invent new intents; ownership is always verified.
+8. **Define expiration:** leases/TTLs, clocks, workers, and deadline races without deleting fresh claims.
+9. **Never assume multi-key atomicity:** for multi-seat or multi-slot bookings, design sagas/compensation or alternatives.
+10. **Test on a real cluster:** concurrency, lost responses, node failures, multi-DC, retries, TTLs, and tombstones.
+11. **Monitor hot keys and latency:** LWT costs more than upserts and faces contention.
+12. **Protect authorization and privacy:** owners come from authenticated principals; never leak competitor claim metadata.
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-**Tình huống A — Hai khách một ghế.** Hai request đồng thời gọi `SELECT` rồi `repository.save` cho ghế A-12. Cả hai đều thấy ghế trống. Có thể cam kết chỉ một người được giữ không?
+**Scenario A — Two Customers, One Seat.** Two concurrent requests run `SELECT` then `repository.save` for seat A-12. Both see the seat empty. Can you guarantee at most one customer holds it?
 
-**Gợi ý:** Không. Đây là read-then-write race. Tạo canonical key `(tenant,event,seat)`, dùng `INSERT IF NOT EXISTS`, kiểm tra `[applied]`.
+**Hint:** No. That is a read-then-write race. Create canonical key `(tenant, event, seat)`, use `INSERT IF NOT EXISTS`, and check `[applied]`.
 
-**Tình huống B — Timeout sau claim.** `INSERT IF NOT EXISTS` timeout, client retry cùng `claim_token`, lần sau được `[applied]=false`. Có nên trả ngay `409`?
+**Scenario B — Timeout After Claim.** `INSERT IF NOT EXISTS` times out; the client retries with the same `claim_token` and receives `[applied]=false`. Should you immediately return `409`?
 
-**Gợi ý:** Chưa. Có thể request đầu đã tạo hàng. Kiểm tra claim theo token/owner và đường đọc nhất quán được phê duyệt; phân loại unknown outcome thay vì coi retry là đối thủ.
+**Hint:** Not yet. The first request may have created the row. Check the claim by token/owner via an approved consistent read path; classify unknown outcomes instead of treating retries as competitors.
 
-**Tình huống C — Hủy nhầm ghế.** Claim token T1 đã hết hạn và được release; cùng ghế được giữ lại với token T2. Một worker cũ gửi `DELETE` theo full key nhưng không kiểm tra token. Vấn đề?
+**Scenario C — Accidental Cancellation.** Claim token T1 expired and was released; the same seat was re-claimed with token T2. A stale worker sends `DELETE` by full key without checking token. What is the risk?
 
-**Gợi ý:** Nó có thể xóa T2. Phải dùng `DELETE ... IF claim_token = T1 AND status_code='HELD'` và kiểm tra kết quả.
+**Hint:** It can delete T2. Use `DELETE ... IF claim_token = T1 AND status_code='HELD'` and check the result.
 
-**Tình huống D — Đăng ký username.** `Alice` và `alice` bị coi là cùng tên theo quy định sản phẩm, nhưng hai service chuẩn hóa khác nhau và ghi vào hai partition. LWT có cứu được không?
+**Scenario D — Username Registration.** `Alice` and `alice` count as the same name under product rules, yet two services normalize differently and write to two partitions. Can LWT save you?
 
-**Gợi ý:** Không. Hai canonical keys khác nhau nên cả hai có thể claim. Phải chuẩn hóa nhất quán **trước** khi thao tác LWT.
+**Hint:** No. Two different canonical keys let both claims succeed. Normalize consistently **before** running LWT.
 
-**Tình huống E — Ba ghế cùng đơn.** A-12 và A-13 claim thành công, A-14 thất bại. Có thể mặc nhiên xem nhóm ba ghế đã rollback?
+**Scenario E — Three Seats on One Order.** A-12 and A-13 succeed, A-14 fails. Can you assume the three-seat group rolled back automatically?
 
-**Gợi ý:** Không. Các partition độc lập. Cần release có điều kiện các claim đã có, theo dõi kết quả và đối soát; hoặc thiết kế aggregate/transaction ngoài phù hợp.
+**Hint:** No. Independent partitions. Conditionally release the already-held claims, track outcomes, and reconcile—or design a suitable aggregate/external coordinator.
 
-**Tình huống F — Lease được gia hạn.** Worker đọc lease hết hạn tại 11:10. Khách gia hạn đến 11:20 nhưng worker vẫn xóa chỉ vì status `HELD`. Cách tránh?
+**Scenario F — Renewed Lease.** A worker reads an expired lease at 11:10. The customer extends until 11:20, yet the worker still deletes it merely because status is `HELD`. How do you prevent this?
 
-**Gợi ý:** Gia hạn tăng version/lease generation bằng CAS; expiry worker chỉ release nếu token, status **và version đã quan sát** còn khớp, không dựa vào kết quả đọc cũ.
+**Hint:** Lease renewal bumps version/lease generation via CAS; the expiry worker releases only if token, status, **and observed version** still match, rather than acting on stale reads.
 
-**Tình huống G — Hai datacenter.** Writer ở east và west đều có thể claim cùng username. Mỗi nơi chọn `LOCAL_SERIAL` và coi đó là bảo đảm duy nhất toàn cầu. Thiết kế có an toàn mặc định không?
+**Scenario G — Two Datacenters.** Writers in east and west can both claim the same username. Each picks `LOCAL_SERIAL` and considers it a global uniqueness guarantee. Is this design safe by default?
 
-**Gợi ý:** Không. Phải làm rõ phạm vi serial consistency và định tuyến, áp dụng chính sách đồng thuận phù hợp với global invariant, kiểm thử khi mất kết nối liên DC.
+**Hint:** No. Clarify serial consistency scope and routing, apply a consensus policy matching the global invariant, and test cross-DC network partitions.
 
-## Kết luận
+## Conclusion
 
-Để **giữ chỗ hoặc đăng ký duy nhất theo khóa** trong Cassandra, bước quan trọng nhất là xác định **canonical key mà mọi request cạnh tranh đều dùng chung**. Trên khóa đó, `INSERT IF NOT EXISTS` và các lệnh `UPDATE`/`DELETE ... IF` của **LWT** giúp quyết định claim, confirm và release có điều kiện. `[applied]` thể hiện kết quả điều kiện; **timeout không chứng minh thành công hay thất bại**.
+To **design reservations or unique registrations by key** in Cassandra, the most important step is identifying the **canonical key shared by all competing requests**. On that key, `INSERT IF NOT EXISTS` and **LWT** `UPDATE`/`DELETE ... IF` statements arbitrate conditional claims, confirmations, and releases. `[applied]` reports the condition outcome; **a timeout proves neither success nor failure**.
 
-Trong Spring Data Cassandra, repository, entity mapping và template giúp xây dựng ứng dụng, nhưng **không tự tạo uniqueness trên các cột tùy ý hoặc atomic transaction nhiều partition**. Một thiết kế bền vững cần đi theo trình tự **định nghĩa invariant → chuẩn hóa khóa → LWT trên canonical partition → serial consistency phù hợp → token/idempotency → lease và release an toàn → workflow bù trừ → kiểm thử contention/timeout/đa DC**. Khi làm đúng, hệ thống vừa tránh hai khách cùng sở hữu một khóa, vừa hiểu được chi phí và giới hạn của việc đặt chỗ trong môi trường dữ liệu phân tán.
+In Spring Data Cassandra, repositories, entity mapping, and templates help structure the application, but **do not automatically enforce uniqueness on arbitrary columns or atomic multi-partition transactions**. A resilient design follows the sequence: **define invariant → normalize key → LWT on canonical partition → appropriate serial consistency → token/idempotency → safe leases and releases → compensating workflows → testing contention/timeouts/multi-DC**. Done right, the system prevents two customers from owning the same key while accounting for the cost and boundaries of reservations in a distributed database.

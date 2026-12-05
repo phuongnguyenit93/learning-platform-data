@@ -1,55 +1,55 @@
-# Profile riêng cho local, kiểm thử và production
+# Separate Profiles for Local, Testing, and Production
 
-## 1. Chọn môi trường chạy bằng một hợp đồng rõ ràng
+## 1. Selecting the Runtime Environment Through a Clear Contract
 
-Một ứng dụng Spring có thể chạy trên máy lập trình viên, trong tiến trình kiểm thử và trong Pod production. Ba nơi này cần cùng logic nghiệp vụ nhưng khác địa chỉ phụ thuộc, dữ liệu kiểm thử, nguồn cấu hình và quyền truy cập Kubernetes.
+A Spring application can run on a developer's machine, inside a test process, and inside a production Pod. These three places need the same business logic, yet differ in dependency addresses, test data, configuration sources, and Kubernetes access permissions.
 
-Trong module `SPRING_CLOUD_KUBERNETES`, bài thuộc chương **Profile và ưu tiên**, tập trung vào cách tổ chức ba profile `local`, `test`, `prod`. Thiết kế này giúp phát triển và kiểm thử mà không phụ thuộc cluster, đồng thời yêu cầu deployment production chọn môi trường và nguồn cấu hình tường minh.
+In the `SPRING_CLOUD_KUBERNETES` module, this lesson in the **Profiles and Precedence** chapter focuses on how to organize the three profiles `local`, `test`, and `prod`. This design enables local development and testing without depending on a cluster, while requiring production deployments to explicitly select their environment and configuration sources.
 
-DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher là các tính năng độc lập cần được chọn theo nhu cầu. Profile có thể điều khiển cấu hình của chúng, nhưng bản thân tên profile không tạo RBAC, không chứng minh Pod khỏe và không tự kích hoạt một cơ chế cập nhật cấu hình hoàn chỉnh.
+DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher are independent features that must be chosen based on need. Profiles can govern their configuration, but a profile name by itself does not create RBAC, does not prove Pod health, and does not automatically enable a complete configuration refresh mechanism.
 
-Ví dụ sử dụng Java 17, Spring Boot 3.2 và Spring Cloud Kubernetes 3.1. Các dependency phải được quản lý bằng BOM tương thích của dự án. Những cấu hình, kiểm thử và đầu ra dưới đây là hướng dẫn thực hành, không phải bằng chứng đã chạy trên cluster thực tế.
+The examples use Java 17, Spring Boot 3.2, and Spring Cloud Kubernetes 3.1. Dependencies must be managed using the project's compatible BOM. The configurations, tests, and outputs below serve as hands-on guidance rather than proof of execution on a live cluster.
 
-| Profile môi trường | Mục đích | Nguồn thuộc tính của ví dụ | Điều kiện vận hành |
+| Environment profile | Purpose | Property source in the example | Operating prerequisites |
 | --- | --- | --- | --- |
-| `local` | Chạy, debug trên máy cá nhân | File local và token giả | Không cần truy cập Kubernetes API |
-| `test` | Kiểm thử Spring context trong CI/IDE | Fixture trong test resources | Không cần cluster hoặc Secret thật |
-| `prod` | Chạy bản triển khai trên Kubernetes | ConfigMap qua API và token từ Secret được inject | Có namespace, ServiceAccount và quyền phù hợp |
+| `local` | Running and debugging on a personal machine | Local files and dummy token | No Kubernetes API access required |
+| `test` | Spring context testing in CI/IDE | Fixtures in test resources | No cluster or real Secrets required |
+| `prod` | Running the deployment on Kubernetes | ConfigMap via API and token injected from Secret | Appropriate namespace, ServiceAccount, and permissions |
 
-Đây là quy ước của dự án minh họa. Spring không dành ý nghĩa đặc biệt cho chuỗi `local`, `test` hoặc `prod`; phải tự khai báo cấu hình và cách kích hoạt tương ứng.
+This is the convention of the sample project. Spring assigns no special meaning to the strings `local`, `test`, or `prod`; you must define the corresponding configuration and activation rules yourself.
 
-## 2. Phân biệt profile, nền tảng và ranh giới bảo mật
+## 2. Distinguishing Profiles, Platform Detection, and Security Boundaries
 
-### 2.1. Profile chọn phần cấu hình và bean được áp dụng
+### 2.1. Profiles Select Which Configuration and Beans Apply
 
-Profile cho phép chọn nhóm cấu hình hoặc bean theo môi trường. File `application-local.yml` được xem xét khi `local` hoạt động; một bean có `@Profile("local")` chỉ đủ điều kiện đăng ký khi điều kiện profile khớp. `@Profile` cũng hỗ trợ biểu thức như `local | test`; xem [Profile API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/context/annotation/Profile.html).
+Profiles allow selecting groups of configuration or beans per environment. The file `application-local.yml` is evaluated when `local` is active; a bean annotated with `@Profile("local")` is only eligible for registration when the profile condition matches. `@Profile` also supports expressions such as `local | test`; see [Profile API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/context/annotation/Profile.html).
 
-Việc có file cấu hình chưa kích hoạt profile. Tên thư mục chạy, namespace Kubernetes hoặc tên image cũng không tự chọn `prod` theo quy ước của bài.
+Having a configuration file does not activate the profile. Neither the working directory name, the Kubernetes namespace, nor the image name automatically selects `prod` under this lesson's convention.
 
-### 2.2. Profile `kubernetes` không đồng nghĩa với `prod`
+### 2.2. The `kubernetes` Profile Is Not Synonymous with `prod`
 
-Spring Cloud Kubernetes có thể tự thêm profile `kubernetes` khi phát hiện ứng dụng chạy trong Kubernetes. Cùng nền tảng đó có thể chứa môi trường phát triển, kiểm thử tích hợp hoặc production. Vì vậy, deployment vẫn cần chọn profile môi trường của nó, chẳng hạn `prod`.
+Spring Cloud Kubernetes can automatically add the `kubernetes` profile when it detects the application is running inside Kubernetes. That same platform can host development, integration testing, or production environments. Therefore, a deployment still needs to select its environment profile, such as `prod`.
 
-Trong dòng 3.1, nhận diện nền tảng dùng cơ chế của Spring Boot và có thể được điều khiển bởi `spring.main.cloud-platform`. Thuộc tính cũ `spring.cloud.kubernetes.enabled` đã bị loại bỏ từ dòng 3.0; không dùng nó làm công tắc cho ví dụ này. Xem [Kubernetes Ecosystem Awareness](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/kubernetes-awareness.html).
+In the 3.1 line, platform detection uses Spring Boot's mechanism and can be controlled by `spring.main.cloud-platform`. The legacy property `spring.cloud.kubernetes.enabled` was removed in 3.0; do not use it as a switch for this example. See [Kubernetes Ecosystem Awareness](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/kubernetes-awareness.html).
 
-Hai loại profile có thể cùng tồn tại:
+Both kinds of profiles can coexist:
 
 ```text
-Profile môi trường: prod
-Profile nền tảng:   kubernetes
+Environment profile: prod
+Platform profile:    kubernetes
 ```
 
-Quy tắc “chỉ một môi trường” bên dưới chỉ xét `local`, `test`, `prod`, không cấm profile nền tảng hoặc profile tính năng khác.
+The "only one environment" rule below applies solely to `local`, `test`, and `prod`, and does not forbid platform profiles or other feature profiles.
 
-### 2.3. Profile không phải cơ chế cấp quyền
+### 2.3. Profiles Are Not an Authorization Mechanism
 
-Bật `prod` không cấp quyền đọc ConfigMap. Bật `local` cũng không thu hồi quyền của kubeconfig hay ServiceAccount mà tiến trình đang có. Muốn cô lập CI với production, cần kiểm soát thông tin xác thực, mạng và quyền Kubernetes ngoài việc chọn profile.
+Enabling `prod` does not grant permission to read ConfigMaps. Enabling `local` also does not revoke any kubeconfig or ServiceAccount permissions that the process happens to possess. To isolate CI from production, you must control credentials, networking, and Kubernetes permissions outside of profile selection.
 
-Thiết kế tốt kết hợp hai lớp: cấu hình ứng dụng chỉ nạp những nguồn cần dùng, và môi trường chạy chỉ có quyền thực sự cần thiết.
+Good design combines two layers: application configuration loads only the sources it needs, and the runtime environment holds only the permissions it genuinely requires.
 
-## 3. Tổ chức file theo phần dùng chung và phần khác biệt
+## 3. Organizing Files by Shared vs. Environment-Specific Settings
 
-Giả định ứng dụng web Spring Boot đã có `spring-boot-starter-web`. Các dependency bổ sung cho ví dụ:
+Assume the Spring Boot web application already has `spring-boot-starter-web`. Additional dependencies for the example:
 
 ```xml
 <dependency>
@@ -67,9 +67,9 @@ Giả định ứng dụng web Spring Boot đã có `spring-boot-starter-web`. C
 </dependency>
 ```
 
-Ví dụ chỉ cần tích hợp cấu hình qua Fabric8. Không thêm starter DiscoveryClient hoặc LoadBalancer chỉ để chọn profile; không trộn họ client Fabric8 và Kubernetes Java Client trong cùng thiết kế này.
+The example only needs configuration integration via Fabric8. Do not add DiscoveryClient or LoadBalancer starters just for profile selection; do not mix the Fabric8 and Kubernetes Java Client families within this same design.
 
-Cấu trúc tài nguyên minh họa theo bố cục Maven thông thường:
+Sample resource layout following standard Maven structure:
 
 ```text
 src/
@@ -83,9 +83,9 @@ src/
       application-test.yml
 ```
 
-`application-test.yml` thuộc test classpath, không phải bộ cấu hình dành cho JAR production theo cách đóng gói thông thường. Nếu cần một tiến trình ứng dụng chạy trong cluster kiểm thử tích hợp, hãy thiết kế cấu hình phát hành riêng cho nhu cầu đó; không giả định JAR production sẽ chứa test resources.
+`application-test.yml` belongs on the test classpath, not in the configuration set packaged into a production JAR under standard packaging. If you need an application process running inside an integration test cluster, design dedicated release configuration for that purpose; do not assume the production JAR will include test resources.
 
-### 3.1. `application.yml`: dùng chung và chưa chọn môi trường
+### 3.1. `application.yml`: Shared and Environment-Agnostic
 
 ```yaml
 spring:
@@ -105,11 +105,11 @@ logging:
     root: INFO
 ```
 
-File dùng chung không chứa `spring.profiles.active`, import Kubernetes hoặc token mặc định. Việc thiếu profile phải được phát hiện, thay vì âm thầm dùng dữ liệu local trong một deployment bị cấu hình sai.
+The shared file contains no `spring.profiles.active`, no Kubernetes import, and no default token. A missing profile should be caught explicitly rather than silently falling back to local data in a misconfigured deployment.
 
-Các trường bắt buộc của nhóm `checkout` cũng chưa có giá trị ở đây. Mỗi môi trường phải cung cấp bộ dữ liệu của mình. Tắt các tích hợp chưa dùng giúp tránh việc thêm một dependency rồi vô tình bắt đầu đọc tài nguyên cluster.
+Required fields for the `checkout` group also have no values here. Each environment must supply its own data set. Disabling unused integrations prevents accidentally starting to read cluster resources simply because a dependency was added.
 
-### 3.2. `application-local.yml`: dữ liệu giả và phụ thuộc trên máy cá nhân
+### 3.2. `application-local.yml`: Dummy Data and Local Machine Dependencies
 
 ```yaml
 spring:
@@ -126,13 +126,13 @@ logging:
     example.checkout: DEBUG
 ```
 
-`NONE` chủ động tắt nhận diện cloud platform cho lượt chạy local. Không có import `kubernetes:`; các tích hợp cấu hình, Secret và discovery vẫn tắt theo file dùng chung.
+`NONE` explicitly disables cloud-platform detection for local runs. There is no `kubernetes:` import; Config, Secrets, and discovery integrations remain disabled per the shared file.
 
-Token này chỉ là fixture. Endpoint trỏ tới dịch vụ giả hoặc phụ thuộc do người học chuẩn bị; bài không khởi tạo HTTP server tại cổng 9095. Việc bind cấu hình thành công chưa chứng minh endpoint đã kết nối được.
+This token is purely a fixture. The endpoint points to a mock service or dependency prepared by the learner; this lesson does not start an HTTP server on port 9095. Successful configuration binding does not prove the endpoint is reachable.
 
-Chỉ bật log chi tiết cho package ứng dụng cần debug. Không tăng log toàn bộ client Kubernetes hoặc dump cấu hình chứa credential để kiểm tra profile.
+Enable detailed logging only for the application package being debugged. Do not raise log levels across the entire Kubernetes client or dump configuration containing credentials just to verify profiles.
 
-### 3.3. `application-test.yml`: dữ liệu xác định cho kiểm thử context
+### 3.3. `application-test.yml`: Deterministic Data for Context Tests
 
 ```yaml
 spring:
@@ -149,11 +149,11 @@ logging:
     root: WARN
 ```
 
-Fixture test khác local để một phép kiểm tra có thể phát hiện việc nạp nhầm file. Nó không dùng token thật, không chọn namespace production và không khai báo import từ cluster.
+The test fixture differs from `local` so a test can detect if the wrong file was loaded. It uses no real tokens, selects no production namespace, and declares no cluster imports.
 
-Endpoint trên không được gọi trong bài kiểm thử cấu hình ở phần 7. Nếu kiểm thử client HTTP, cần tạo server giả hoặc quản lý dịch vụ phụ thuộc riêng, bao gồm vòng đời và cổng của nó.
+The endpoint above is not called in the configuration test in section 7. If testing an HTTP client, create a mock server or manage a dedicated dependency service, including its lifecycle and port.
 
-### 3.4. `application-prod.yml`: nạp cấu hình bên ngoài theo chủ đích
+### 3.4. `application-prod.yml`: Intentional External Configuration Loading
 
 ```yaml
 spring:
@@ -172,41 +172,41 @@ spring:
         fail-fast: true
 ```
 
-Profile này chọn một ConfigMap có tên cố định trong namespace do deployment cung cấp. `KUBERNETES` yêu cầu tích hợp nhận diện nền tảng theo mục tiêu của profile; nó không tạo cluster, không cung cấp token API và không cấp quyền truy cập.
+This profile selects a fixed-name ConfigMap in the namespace supplied by the deployment. `KUBERNETES` instructs platform detection to match the profile's intent; it does not create a cluster, supply an API token, or grant access permissions.
 
-Import được đặt riêng trong file prod để local và test không tham gia đường nạp nguồn ngoài này. Với Spring Cloud Kubernetes 3.1, `"kubernetes:"` kích hoạt Config Data và các thuộc tính `config` chọn tài nguyên cần đọc. Không đồng thời bật bootstrap legacy; xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
+The import is placed exclusively in the prod file so `local` and `test` do not participate in this external loading path. With Spring Cloud Kubernetes 3.1, `"kubernetes:"` activates Config Data, and the `config` properties select the resource to read. Do not simultaneously enable legacy bootstrap; see [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
 
-`secrets.enabled` vẫn là `false`: token production được Kubernetes inject bằng `secretKeyRef`, không được ứng dụng đọc qua Secrets API. DiscoveryClient và LoadBalancer chưa được dùng trong ví dụ; muốn dùng thì cần dependency, cấu hình và RBAC tương ứng.
+`secrets.enabled` remains `false`: the production token is injected by Kubernetes via `secretKeyRef` rather than read by the application through the Secrets API. DiscoveryClient and LoadBalancer are not used in this example; using them requires the corresponding dependencies, configuration, and RBAC.
 
-Tắt `includeProfileSpecificSources` giúp lượt cơ sở chỉ đọc `checkout-runtime`, tránh tự tìm thêm tài nguyên theo những profile đang hoạt động. Nguồn ConfigMap có hậu tố profile là một cơ chế riêng với các file `application-local.yml` hay `application-prod.yml` trong JAR; xem [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+Disabling `includeProfileSpecificSources` ensures the baseline lookup reads only `checkout-runtime`, avoiding automatic lookups for additional resources named after active profiles. Profile-suffixed ConfigMap sources are a separate mechanism from `application-local.yml` or `application-prod.yml` inside the JAR; see [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-## 4. Kích hoạt profile từ đúng nơi
+## 4. Activating Profiles from the Right Place
 
-### 4.1. Local: chỉ rõ profile ở cấu hình chạy
+### 4.1. Local: Specify the Profile in the Run Configuration
 
-Với một JAR đã được build, có thể chạy trong PowerShell:
+With a built JAR, you can run in PowerShell:
 
 ```powershell
 java -jar .\target\checkout-service.jar --spring.profiles.active=local
 ```
 
-Đường dẫn JAR là minh họa, cần thay bằng artifact thực tế. IDE có thể truyền cùng application argument. Nếu dùng Java system property, đặt nó trước `-jar`:
+The JAR path is illustrative; replace it with the actual artifact. An IDE can pass the same application argument. If using a Java system property, place it before `-jar`:
 
 ```powershell
 java "-Dspring.profiles.active=local" -jar .\target\checkout-service.jar
 ```
 
-Chọn một cách cấu hình chủ động và kiểm tra các tham số có sẵn trong IDE/CI. Không giữ một biến môi trường cũ rồi suy rằng lần chạy mới chỉ chịu ảnh hưởng bởi file vừa chỉnh.
+Choose one explicit configuration method and inspect pre-existing arguments in your IDE/CI. Do not leave an old environment variable set and assume the new run is affected only by the file you just edited.
 
-### 4.2. Test: khai báo ở lớp kiểm thử Spring
+### 4.2. Test: Declare on the Spring Test Class
 
-`@ActiveProfiles("test")` chọn profile cho Spring TestContext. Tạo file `application-test.yml` không làm mọi bài test tự dùng profile đó. Unit test không mở Spring context thì cũng không tự được hưởng cơ chế nạp file profile.
+`@ActiveProfiles("test")` selects the profile for the Spring TestContext. Creating `application-test.yml` does not cause every test to use that profile automatically. Unit tests that do not open a Spring context also do not benefit from profile file loading.
 
-Ví dụ kiểm thử đầy đủ ở phần 7 dùng `inheritProfiles = false` để không cộng thêm profile từ lớp kiểm thử cha. Hành vi kế thừa được mô tả tại [ActiveProfiles API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/test/context/ActiveProfiles.html).
+The complete test example in section 7 uses `inheritProfiles = false` so it does not merge profiles from a parent test class. Inheritance behavior is documented in [ActiveProfiles API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/test/context/ActiveProfiles.html).
 
-### 4.3. Production: deployment chọn profile ngay khi tạo tiến trình
+### 4.3. Production: Deployment Selects the Profile at Process Creation
 
-Trong khai báo container:
+In the container specification:
 
 ```yaml
 env:
@@ -214,30 +214,30 @@ env:
     value: prod
 ```
 
-Đây là trích đoạn; manifest thực hành đầy đủ nằm ở phần 8. Kubernetes cho phép thiết lập biến môi trường ở khai báo container; xem [Define Environment Variables for a Container](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/).
+This is an excerpt; the full hands-on manifest is in section 8. Kubernetes allows setting environment variables in the container spec; see [Define Environment Variables for a Container](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/).
 
-Không chờ tới khi đọc ConfigMap production mới tìm thấy chỉ thị bật `prod`, trong khi import ConfigMap lại nằm trong file chỉ được nạp sau khi `prod` đã hoạt động. Đầu vào chọn môi trường phải có sẵn từ cấu hình khởi chạy.
+Do not wait until reading a production ConfigMap to discover the instruction enabling `prod`, while the ConfigMap import itself lives in a file loaded only after `prod` is already active. The environment selection input must be available from launch configuration.
 
-### 4.4. Không đặt lệnh tự kích hoạt trong file đã phụ thuộc profile
+### 4.4. Do Not Place Self-Activation Directives in Profile-Dependent Files
 
-Không viết cấu hình sau vào `application-prod.yml`:
+Do not write the following configuration into `application-prod.yml`:
 
 ```yaml
-# Không hợp lệ trong một file profile-specific
+# Invalid inside a profile-specific file
 spring:
   profiles:
     active: prod
 ```
 
-`spring.profiles.active` và `spring.profiles.default` thuộc tài liệu không phụ thuộc profile; không đặt chúng trong file profile-specific hoặc tài liệu đã được kích hoạt bằng `spring.config.activate.on-profile`. Cách tổ chức và các ràng buộc này có trong [Spring Boot Profiles](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.profiles).
+`spring.profiles.active` and `spring.profiles.default` belong to profile-independent documents; do not put them inside profile-specific files or documents activated via `spring.config.activate.on-profile`. This structure and its constraints are documented in [Spring Boot Profiles](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.profiles).
 
-Trong thiết kế của bài, deployment hoặc cấu hình chạy chọn profile, nên không cần một giá trị `active` cố định trong JAR.
+In this lesson's design, the deployment or run configuration chooses the profile, so no fixed `active` value is needed inside the JAR.
 
-## 5. Đăng ký kiểu cấu hình và phát hiện môi trường bị chọn sai
+## 5. Registering Typed Configuration and Detecting Misselected Environments
 
-### 5.1. Một kiểu thuộc tính dùng chung cho ba môi trường
+### 5.1. One Shared Properties Type Across All Three Environments
 
-Tạo `CheckoutProperties.java`:
+Create `CheckoutProperties.java`:
 
 ```java
 package example.checkout;
@@ -265,11 +265,11 @@ public record CheckoutProperties(
 }
 ```
 
-Cả ba môi trường có cùng hợp đồng về dữ liệu. Không cần nhân ba class chỉ vì các giá trị khác nhau. Các constraint phát hiện trường thiếu hoặc token blank; chúng chưa kiểm tra toàn bộ chính sách URL, timeout hoặc tính hợp lệ của thông tin xác thực.
+All three environments share the same data contract. There is no need to triple the classes merely because values differ. Constraints catch missing fields or blank tokens; they do not validate full URL policies, timeout bounds, or credential validity.
 
-Ghi đè `toString()` giúp tránh log cả record chứa token. Không log riêng accessor `token()` hoặc serialize toàn bộ bean qua endpoint chẩn đoán.
+Overriding `toString()` prevents logging the entire record along with the token. Do not separately log the `token()` accessor or serialize the whole bean through a diagnostic endpoint.
 
-Tạo lớp ứng dụng:
+Create the application class:
 
 ```java
 package example.checkout;
@@ -287,9 +287,9 @@ public class CheckoutApplication {
 }
 ```
 
-### 5.2. Quy tắc dự án: đúng một profile môi trường
+### 5.2. Project Rule: Exactly One Environment Profile
 
-Spring cho phép nhiều profile đồng thời. Để các môi trường của ví dụ không bị trộn, thêm `RuntimeProfilePolicy.java`:
+Spring allows multiple simultaneous profiles. To keep the example's environments from mixing, add `RuntimeProfilePolicy.java`:
 
 ```java
 package example.checkout;
@@ -324,15 +324,15 @@ public class RuntimeProfilePolicy {
 }
 ```
 
-Đây là chính sách tự bổ sung, không phải mặc định của Spring. Nó chấp nhận `prod,kubernetes` vì chỉ có một profile trong tập môi trường, nhưng từ chối `local,test` hoặc không có profile môi trường nào.
+This is a custom policy, not a Spring default. It accepts `prod,kubernetes` because only one profile belongs to the environment set, while rejecting `local,test` or having no environment profile at all.
 
-`BeanFactoryPostProcessor` được dùng ở giai đoạn xử lý bean definitions; ví dụ chỉ đọc `Environment`, không lấy các bean nghiệp vụ ra khởi tạo sớm. Vòng đời liên quan được mô tả trong [BeanFactoryPostProcessor API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/beans/factory/config/BeanFactoryPostProcessor.html).
+`BeanFactoryPostProcessor` executes during bean definition processing; the example only reads `Environment` and does not eagerly instantiate business beans. The relevant lifecycle is described in [BeanFactoryPostProcessor API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/beans/factory/config/BeanFactoryPostProcessor.html).
 
-Config Data đã được xử lý trước bước này. Nếu vô tình bật `prod` cùng `test`, import Kubernetes có thể đã được thử và báo lỗi trước khi guard chạy. Guard giúp phát hiện cấu hình không được chấp nhận, không phải hàng rào ngăn mọi yêu cầu mạng; CI vẫn phải kiểm soát profile và quyền truy cập ngay từ đầu.
+Config Data has already been processed before this step. If `prod` is accidentally enabled alongside `test`, the Kubernetes import may already be attempted and fail before the guard runs. The guard detects unacceptable configurations rather than acting as a firewall against all network requests; CI must still control profiles and access permissions upfront.
 
-### 5.3. Đọc bằng chứng cấu hình mà không in token
+### 5.3. Logging Configuration Evidence Without Printing the Token
 
-Tạo `ProfileConfigurationEvidence.java`:
+Create `ProfileConfigurationEvidence.java`:
 
 ```java
 package example.checkout;
@@ -364,19 +364,19 @@ public class ProfileConfigurationEvidence {
 }
 ```
 
-Với local và không có override bên ngoài, đầu ra kỳ vọng có phần nội dung:
+With `local` and no external overrides, the expected output includes:
 
 ```text
 PROFILE_CONFIG_READY profiles=[local] timeout=PT5S tokenConfigured=true
 ```
 
-Dòng này xác nhận profile quan sát được và một số trường sau binding, không chứng minh endpoint khỏe hay token được hệ thống đích chấp nhận. Nếu cần xác định nguồn thắng, quan sát thêm tên PropertySource/origin với dữ liệu đã che, thay vì công bố toàn bộ `Environment`.
+This line confirms the observed profile and selected post-binding fields; it does not prove the endpoint is healthy or that the token is accepted by the target system. If you need to identify the winning source, inspect PropertySource/origin names with redacted values rather than publishing the entire `Environment`.
 
-## 6. Khi nào dùng @Profile cho bean?
+## 6. When Should You Use `@Profile` for Beans?
 
-Các giá trị khác nhau thường chỉ cần file cấu hình khác nhau. `@Profile` hữu ích khi phải chọn một implementation hoặc nhóm bean riêng, chẳng hạn adapter giả trong local/test và adapter gọi hệ thống thật ở prod.
+Different values usually only require different configuration files. `@Profile` is useful when selecting a distinct implementation or group of beans, such as a mock adapter in `local`/`test` and an adapter calling a real system in `prod`.
 
-Một trích đoạn cấu hình cho chẩn đoán chỉ ở môi trường phát triển/kiểm thử:
+A configuration snippet for diagnostics enabled only in development/testing environments:
 
 ```java
 @Bean
@@ -386,15 +386,15 @@ ApplicationRunner announceNonProductionMode() {
 }
 ```
 
-Đoạn này minh họa một phương thức bên trong class `@Configuration` có logger và import phù hợp. Nó không thay thế guard profile hoặc cấu hình bảo mật của ứng dụng.
+This snippet illustrates a method inside a `@Configuration` class with an appropriate logger and imports. It does not replace a profile guard or application security configuration.
 
-Tránh `@Profile("!prod")` cho một bean giả có ảnh hưởng nghiệp vụ nếu mọi môi trường ngoài prod chưa được định nghĩa rõ. Một lỗi gõ tên profile có thể làm điều kiện phủ định vẫn đúng. Biểu thức khẳng định `local | test` thể hiện chính xác hai nơi được phép dùng implementation đó.
+Avoid `@Profile("!prod")` for a mock bean with business impact if all non-prod environments are not strictly defined. A typo in a profile name can leave the negated condition evaluating to true. The positive expression `local | test` explicitly names the two places permitted to use that implementation.
 
-Nếu hai implementation cùng một interface cùng được đăng ký do nhiều profile hoạt động, ứng dụng có thể không biết inject bean nào hoặc dùng lựa chọn không như mong muốn. Thiết kế chính sách profile trước khi dùng `@Primary` để che sự mơ hồ.
+If two implementations of the same interface get registered because multiple profiles are active, the application may fail to resolve which bean to inject or pick an unintended one. Design your profile policy before reaching for `@Primary` to mask ambiguity.
 
-## 7. Kiểm thử để chứng minh profile test thực sự độc lập
+## 7. Testing to Prove the `test` Profile Is Truly Independent
 
-Đặt lớp kiểm thử sau trong test sources, cùng package hoặc dưới package ứng dụng:
+Place the following test class in test sources, in the same package as or beneath the application package:
 
 ```java
 package example.checkout;
@@ -443,17 +443,17 @@ class TestProfileConfigurationTest {
 }
 ```
 
-Đây là một phép kiểm thử Spring context cấu hình: nó có thể phát hiện file test không được đóng gói vào test classpath, profile bị chọn sai, fixture bị ghi đè hoặc import cấu hình ngoài bị thêm ngoài ý muốn. Nó không gọi HTTP, không thử DiscoveryClient và không xác nhận RBAC production.
+This is a Spring context configuration test: it catches cases where the test file was not packaged onto the test classpath, the wrong profile was selected, fixtures were overridden, or an external config import was added unintentionally. It does not make HTTP calls, exercise DiscoveryClient, or verify production RBAC.
 
-Việc so token với hằng số ở đây chỉ áp dụng cho fixture giả. Không đưa token thật vào expected value của test, báo cáo lỗi hoặc snapshot.
+Comparing the token against a constant here applies solely to the dummy fixture. Never put real tokens into test expected values, failure reports, or snapshots.
 
-Môi trường CI vẫn có thể cung cấp các thuộc tính khác qua biến môi trường, Java system properties hoặc cấu hình chạy. Assertion của ví dụ sẽ làm các thay đổi ảnh hưởng đến fixture trở nên nhìn thấy được; muốn chứng minh tiến trình không có đường truy cập production, cần bổ sung cách ly môi trường và quyền, không chỉ kiểm tra vài thuộc tính.
+A CI environment can still supply other properties via environment variables, Java system properties, or run configurations. The example's assertions make changes affecting the fixture visible; proving a process has no path to access production requires environment and permission isolation in addition to checking a few properties.
 
-Tách rõ kiểm thử unit, kiểm thử context và kiểm thử tích hợp với cluster. Chỉ nhóm cuối cùng mới nên được cấp quyền cluster riêng, có tài nguyên và dữ liệu riêng, cùng quy trình dọn dẹp phù hợp.
+Clearly separate unit tests, context tests, and cluster integration tests. Only the last group should be granted dedicated cluster permissions, isolated resources and data, and an appropriate cleanup workflow.
 
-## 8. Thực hành profile prod trên một namespace riêng
+## 8. Hands-on `prod` Profile in an Isolated Namespace
 
-Manifest sau minh họa hình thức cung cấp cấu hình của prod bằng dữ liệu giả trong namespace `profile-lab`. Tên profile `prod` ở đây phục vụ bài thực hành, không biến namespace lab thành môi trường production thật.
+The following manifest demonstrates supplying `prod`-style configuration using dummy data inside the `profile-lab` namespace. Using the `prod` profile name here serves the hands-on exercise and does not turn the lab namespace into a real production environment.
 
 ```yaml
 apiVersion: v1
@@ -544,41 +544,41 @@ spec:
                   key: token
 ```
 
-Thay image bằng image thực tế chứa ứng dụng và các file cấu hình main resources. Endpoint `payment-api` là địa chỉ phụ thuộc minh họa, không được manifest này tạo ra; runner chỉ kiểm tra dữ liệu cấu hình nên không yêu cầu gọi nó trong bước này.
+Replace the image with a real image containing the application and the main resources configuration files. The `payment-api` endpoint is an illustrative dependency address and is not created by this manifest; the runner only checks configuration data and does not call it in this step.
 
-`APP_NAMESPACE` lấy namespace của Pod; `CHECKOUT_TOKEN` được Kubernetes lấy từ Secret và đưa vào môi trường container. Ứng dụng không cần quyền Secrets API cho đường inject này. Quyền của ứng dụng đối với ConfigMap vẫn được cấp riêng qua RoleBinding. Cách dùng `secretKeyRef` và giới hạn cập nhật biến môi trường được trình bày tại [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+`APP_NAMESPACE` obtains the Pod's namespace; `CHECKOUT_TOKEN` is retrieved by Kubernetes from the Secret and placed into the container environment. The application needs no Secrets API permissions for this injection path. The application's access to ConfigMaps is still granted separately via the RoleBinding. Using `secretKeyRef` and the limitations on updating environment variables are covered in [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-Role của bài chỉ phục vụ lần đọc ConfigMap ban đầu trong namespace lab, không cấp quyền discovery hoặc watch. Khi bổ sung tính năng khác, phải xét đúng tài nguyên và thao tác API mà tính năng đó cần, thay vì sao chép một Role rộng cho mọi môi trường.
+The Role in this lesson only supports the initial ConfigMap read in the lab namespace and grants no discovery or watch permissions. When adding other features, evaluate the exact API resources and verbs required rather than copying a broad Role across every environment.
 
-Sau khi lưu manifest thực hành, chẳng hạn `profiles-lab.yaml`:
+After saving the hands-on manifest, for example as `profiles-lab.yaml`:
 
 ```powershell
 kubectl apply -f .\profiles-lab.yaml
 kubectl -n profile-lab rollout status deployment/checkout-service --timeout=120s
 kubectl -n profile-lab get pods -l app=checkout-service -o wide
 
-$podName = 'THAY-BANG-TEN-POD-THUC'
+$podName = 'REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n profile-lab get pod $podName -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,SA:.spec.serviceAccountName,IMAGE:.spec.containers[*].image'
 kubectl -n profile-lab logs $podName -c app --tail=150
 ```
 
-Với dữ liệu này, log ứng dụng cần cho thấy `prod` trong tập profile đang hoạt động và timeout tương đương `PT1.5S`. Tập profile có thể chứa thêm `kubernetes`; không buộc thứ tự hoặc toàn bộ chuỗi profile phải đúng một hình thức trình bày cố định.
+With this data, application logs should show `prod` in the active profiles and a timeout equivalent to `PT1.5S`. The profile set may also include `kubernetes`; do not require a fixed ordering or exact formatting across the full profile string.
 
-Manifest chưa khai báo readiness probe. Rollout hoặc trạng thái Pod không thay thế bằng chứng binding, kiểm tra kết nối phụ thuộc và tiêu chí sức khỏe của một deployment hoàn chỉnh.
+The manifest does not yet declare a readiness probe. Rollout status or Pod phase does not substitute for binding evidence, dependency connectivity checks, and health criteria of a complete deployment.
 
-## 9. Quan hệ với ưu tiên và các cách mở rộng
+## 9. Relationship to Precedence and Extension Patterns
 
-### 9.1. Profile chọn dữ liệu, không khóa cứng giá trị hiệu lực
+### 9.1. Profiles Select Data, Not Locked Effective Values
 
-Với cấu hình ở cùng nhóm vị trí, file theo profile bổ sung hoặc ghi đè file dùng chung. Các nguồn khác vẫn tham gia cơ chế ưu tiên của Spring Boot. Chẳng hạn, chạy local với `--checkout.timeout=8s` có thể khiến bean nhận 8 giây thay vì giá trị 5 giây trong file local.
+Within configuration at the same location group, profile-specific files supplement or override the shared file. Other sources still participate in Spring Boot's precedence rules. For example, running locally with `--checkout.timeout=8s` can cause the bean to receive 8 seconds instead of the 5-second value in the local file.
 
-Vì vậy, khi một giá trị không đúng kỳ vọng, cần xem cả profile đang hoạt động và nguồn của thuộc tính đó. Chỉ nhìn tên `application-prod.yml` không đủ để khẳng định mọi giá trị hiệu lực đến từ file ấy. Xem [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
+Therefore, when a value differs from expectations, inspect both the active profiles and the property's origin. Looking solely at the filename `application-prod.yml` is not enough to guarantee that every effective value came from that file. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
 
-Không giải quyết môi trường bị trộn bằng cách thử hoán đổi thứ tự `local,prod` cho đến khi một giá trị có vẻ đúng. Chính sách của bài từ chối cả hai cùng hoạt động, kể cả trong trường hợp một số thuộc tính có thể được framework phân giải theo thứ tự.
+Do not resolve mixed environments by trying to swap the order of `local,prod` until a value appears right. This lesson's policy rejects having both active together, even when the framework might resolve individual properties by order.
 
-### 9.2. `on-profile` là điều kiện khớp, không phải lệnh bật profile
+### 9.2. `on-profile` Is a Match Condition, Not an Activation Command
 
-Thay cho nhiều file, có thể dùng tài liệu YAML tách bằng `---` với điều kiện `spring.config.activate.on-profile`. Ví dụ trích đoạn:
+Instead of multiple files, you can use YAML documents separated by `---` with the `spring.config.activate.on-profile` condition. Example excerpt:
 
 ```yaml
 spring:
@@ -593,15 +593,15 @@ checkout:
   timeout: 5s
 ```
 
-Tài liệu thứ hai chỉ có hiệu lực khi `local` đã hoạt động. Nó không tự kích hoạt `local` chỉ vì được đặt trong cùng file. Đoạn này minh họa cách tổ chức thay thế, chưa chứa đủ cấu hình bắt buộc của toàn bộ ứng dụng trong bài.
+The second document takes effect only when `local` is already active. It does not activate `local` merely by being placed in the same file. This snippet illustrates an alternative organization style and does not yet include all required configuration for the full application in this lesson.
 
-Chọn cách chia file hoặc nhiều tài liệu phù hợp với dự án rồi dùng nhất quán. Tránh để cùng một thuộc tính nằm ở nhiều chỗ chỉ vì tồn tại cả hai cách tổ chức.
+Choose either separate files or multi-document files to fit your project and apply it consistently. Avoid scattering the same property across multiple places simply because both styles exist.
 
-### 9.3. Profile tính năng có thể đi cùng một môi trường
+### 9.3. Feature Profiles Can Accompany an Environment
 
-Nếu cần thêm một tập cấu hình quan sát hệ thống, có thể dùng profile phụ như `observability` cùng `prod`. Với nhu cầu lặp lại, Spring Boot có profile groups; nhóm được khai báo trong tài liệu không phụ thuộc profile.
+If you need an additional set of observability configuration, you can use a secondary profile such as `observability` alongside `prod`. For recurring combinations, Spring Boot offers profile groups; groups are declared in profile-independent documents.
 
-Ví dụ thiết kế mở rộng trong file dùng chung:
+Example extension design in the shared file:
 
 ```yaml
 spring:
@@ -612,42 +612,42 @@ spring:
         - observability
 ```
 
-Kích hoạt `release` sẽ thêm các profile thành viên theo cơ chế nhóm. Guard của bài vẫn thấy đúng một môi trường là `prod`. Nội dung `observability` cần được định nghĩa riêng nếu sử dụng; đoạn minh họa không tự cài Actuator hoặc hệ thống giám sát.
+Activating `release` adds the member profiles via the group mechanism. The lesson's guard still sees exactly one environment profile, `prod`. The contents of `observability` must be defined separately if used; the snippet does not install Actuator or a monitoring system by itself.
 
-Không đưa `local` vào nhóm hoặc `spring.profiles.include` dùng chung cho mọi lượt chạy. Nếu làm vậy, một lần chạy prod vẫn có thể mang theo cấu hình local và bị chính sách môi trường từ chối.
+Do not add `local` to a shared group or `spring.profiles.include` across all runs. Doing so would allow a `prod` run to pull in local configuration and get rejected by the environment policy.
 
-## 10. Ma trận kiểm chứng và chẩn đoán
+## 10. Verification and Troubleshooting Matrix
 
-### 10.1. Các lượt thử có ý nghĩa
+### 10.1. Meaningful Test Runs
 
-Thực hiện từng lượt với cấu hình chạy và môi trường đã biết. Khi đổi profile của deployment, tạo Pod mới; không xem đó là một thay đổi thuộc tính nghiệp vụ thông thường trong cùng context.
+Execute each run with a known run configuration and environment. When changing a deployment's profile, create a new Pod; do not treat it as an ordinary business property change within the same context.
 
-| Lượt thử | Kỳ vọng | Bằng chứng cần xem |
+| Run | Expectation | Evidence to inspect |
 | --- | --- | --- |
-| Chạy JAR với `local` | Dùng fixture local, không import Kubernetes của prod | Profile đang hoạt động, timeout 5 giây và cấu hình import |
-| Chạy lớp test với `@ActiveProfiles("test")` | Fixture test và assertion đạt | Kết quả kiểm thử cùng các giá trị đã kiểm tra |
-| Không chọn `local`, `test` hoặc `prod` | Không khởi động thành công theo chính sách | Lỗi guard profile; có thể có lỗi cấu hình khác nếu môi trường bị can thiệp |
-| Chọn đồng thời `local,test` | Guard từ chối | Thông báo yêu cầu đúng một profile môi trường |
-| Chọn đồng thời `test,prod` | Tổ hợp không được chấp nhận | Có thể lỗi import trước guard; phải bỏ prod khỏi lượt test |
-| Chạy profile prod trong namespace lab hợp lệ | Bind dữ liệu từ ConfigMap và Secret được inject | UID Pod, profile có prod, timeout 1,5 giây và token không blank |
-| Bỏ Secret hoặc khóa mà `secretKeyRef` bắt buộc tham chiếu | Container có thể chưa khởi động được | Events/trạng thái Pod, không chờ log runner chưa tồn tại |
-| Token được cung cấp nhưng là chuỗi blank | Validation bean thất bại | Lỗi trường `checkout.token`, không xuất token thật |
-| Prod không đọc được ConfigMap hoặc không có các trường cần thiết | Không đạt nạp cấu hình hoặc validation | Lỗi API/quyền, nguồn đã chọn và constraint của bean |
-| Local thêm `--checkout.timeout=8s` | Timeout hiệu lực có thể thành 8 giây | Bean thực tế và nguồn ghi đè, không chỉ file local |
+| Run JAR with `local` | Uses local fixture, no prod Kubernetes import | Active profiles, 5-second timeout, and import configuration |
+| Run test class with `@ActiveProfiles("test")` | Test fixture applies and assertions pass | Test results along with verified values |
+| Omit `local`, `test`, and `prod` | Fails to start per policy | Profile guard error; possibly other config errors if environment interfered |
+| Select `local,test` simultaneously | Rejected by guard | Error message requiring exactly one environment profile |
+| Select `test,prod` simultaneously | Unacceptable combination | Possible import error before guard; remove `prod` from the test run |
+| Run `prod` profile in valid lab namespace | Binds data from ConfigMap and injected Secret | Pod UID, profiles containing `prod`, 1.5-second timeout, and non-blank token |
+| Omit the Secret or key required by `secretKeyRef` | Container may fail to start | Pod events/status, do not wait for runner logs that do not exist yet |
+| Token provided as a blank string | Bean validation fails | Field error for `checkout.token`, without printing a real token |
+| `prod` cannot read ConfigMap or lacks required fields | Config loading or validation fails | API/permission error, selected source, and bean constraints |
+| `local` adds `--checkout.timeout=8s` | Effective timeout can become 8 seconds | Actual bean and overriding source, not just the local file |
 
-### 10.2. Câu hỏi giúp khoanh vùng nhanh
+### 10.2. Questions for Rapid Isolation
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation path |
 | --- | --- |
-| Chạy test nhưng thấy dữ liệu local | Có `@ActiveProfiles` chưa, file test nằm đúng classpath không, có kế thừa profile không |
-| Test cố kết nối cluster | Import hoặc bootstrap dùng chung, profile prod bị thêm, feature được bật hoặc quyền môi trường bị dùng ngoài chủ đích |
-| Pod có profile kubernetes nhưng không có prod | Kiểm tra `SPRING_PROFILES_ACTIVE` trong khai báo container và cấu hình khởi chạy thực tế |
-| Prod báo không tìm thấy `APP_NAMESPACE` | Downward API và biến môi trường container, không điền namespace mặc định tùy tiện |
-| Có lỗi 403 khi nạp ConfigMap | Đúng ServiceAccount, namespace, RoleBinding và thao tác API bị từ chối |
-| File prod thay đổi mà Pod vẫn giữ cấu hình cũ | Image, Pod UID, thời điểm khởi động và file thực tế trong artifact |
-| Token Secret đã đổi nhưng container vẫn dùng giá trị cũ | Biến môi trường không tự cập nhật; cần kế hoạch tạo lại container/rollout |
-| Một bean giả xuất hiện ở sai môi trường | Biểu thức @Profile, nhiều profile cùng hoạt động và chính sách chọn môi trường |
+| Running tests but seeing `local` data | Is `@ActiveProfiles` present, is the test file on the classpath, are profiles inherited |
+| Tests attempt to connect to a cluster | Shared import or bootstrap, `prod` profile added, feature enabled, or unintended ambient credentials |
+| Pod has `kubernetes` profile but not `prod` | Check `SPRING_PROFILES_ACTIVE` in the container spec and actual launch arguments |
+| `prod` reports `APP_NAMESPACE` not found | Downward API and container env vars; do not arbitrarily hardcode a default namespace |
+| 403 error loading ConfigMap | Verify ServiceAccount, namespace, RoleBinding, and the denied API verb/resource |
+| `prod` file changed yet Pod keeps old config | Image, Pod UID, start time, and actual file inside the artifact |
+| Secret token changed yet container uses old value | Environment variables do not auto-update; plan container recreation/rollout |
+| Mock bean appears in the wrong environment | `@Profile` expression, multiple active profiles, and environment selection policy |
 
-Configuration Watcher không phải cơ chế chuyển một context từ local sang prod. Việc kích hoạt profile ảnh hưởng đến tập bean và cấu hình khởi tạo; với thiết kế này, thay môi trường bằng một lần khởi động mới và kiểm chứng lại dữ liệu, quyền cùng sức khỏe Pod.
+Configuration Watcher is not a mechanism for switching a context from `local` to `prod`. Profile activation affects the set of beans and startup configuration; under this design, change environments through a fresh startup and re-verify data, permissions, and Pod health.
 
-Một lượt triển khai chỉ được xem là đã kiểm chứng profile khi biết chính xác tập profile đang hoạt động, nguồn của các thuộc tính quan trọng và bean mà consumer sử dụng. Kết quả kiểm thử cấu hình, quyền truy cập cluster và sức khỏe phụ thuộc là các bằng chứng riêng cần được đánh giá đúng phạm vi.
+A deployment is only considered profile-verified when you know the exact active profile set, the origins of critical properties, and the beans consumers use. Configuration test results, cluster access permissions, and dependency health are separate pieces of evidence that must each be evaluated within their proper scope.

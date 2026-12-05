@@ -1,31 +1,31 @@
-# CSRF, SameSite và giới hạn của việc chỉ dựa vào cookie
+# CSRF, SameSite, and the Limits of Cookie-Only Protection
 
-Spring Session cho phép ứng dụng dùng cookie để mang session ID giữa trình duyệt và máy chủ, trong khi dữ liệu phiên được lưu ở Redis, JDBC hoặc repository khác. Cookie giúp trình duyệt tự gửi session ID theo các request phù hợp. Chính đặc tính tự động gửi này tạo ra rủi ro Cross-Site Request Forgery (CSRF): một trang web khác có thể khiến trình duyệt của người dùng đã đăng nhập gửi request tới ứng dụng.
+Spring Session allows applications to use cookies to carry the session ID between browser and server while storing session data in Redis, JDBC, or another repository. Cookies allow the browser to automatically send the session ID on matching requests. That very automatic-sending behavior creates Cross-Site Request Forgery (CSRF) risk: another website can cause an authenticated user's browser to send requests to the application.
 
-Thuộc tính `SameSite` giúp trình duyệt giới hạn việc gửi cookie trong một số ngữ cảnh cross-site. Đây là lớp phòng vệ hữu ích, nhưng không thay thế CSRF token và các biện pháp kiểm tra request. Cookie `HttpOnly`, `Secure` và `SameSite` giải quyết các rủi ro khác nhau; không thuộc tính nào tự chứng minh rằng người dùng có chủ ý thực hiện hành động thay đổi dữ liệu.
+The `SameSite` attribute helps browsers restrict cookie transmission in certain cross-site contexts. It is a useful defense layer, yet it does not replace CSRF tokens and request validation checks. Cookie flags `HttpOnly`, `Secure`, and `SameSite` address different risks; none of them proves on its own that the user intentionally initiated a state-changing action.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích CSRF và vì sao cookie session tạo ra cơ chế xác thực tự động.
-- Phân biệt same-origin với same-site và hiểu tác động của `SameSite`.
-- Chọn `Strict`, `Lax` hoặc `None` theo luồng điều hướng thực tế.
-- Cấu hình cookie session an toàn trong Spring Session.
-- Bật và kiểm thử CSRF protection bằng Spring Security.
-- Nhận biết giới hạn của CORS, `Origin`, `Referer`, `HttpOnly` và `Secure`.
-- Thiết kế kiểm thử cho form, SPA, SSO, iframe và API dùng cookie.
+- Explain CSRF and why session cookies create an automatic authentication mechanism.
+- Distinguish same-origin from same-site and understand the impact of `SameSite`.
+- Choose `Strict`, `Lax`, or `None` based on real navigation flows.
+- Configure secure session cookies in Spring Session.
+- Enable and test CSRF protection using Spring Security.
+- Recognize the limits of CORS, `Origin`, `Referer`, `HttpOnly`, and `Secure`.
+- Design tests for forms, SPAs, SSO, iframes, and cookie-based APIs.
 
-## 1. Cookie session được trình duyệt gửi như thế nào?
+## 1. How Browsers Send Session Cookies
 
-Sau khi ứng dụng tạo session, server thường gửi một response header `Set-Cookie` chứa session ID:
+After the application creates a session, the server typically returns a `Set-Cookie` response header containing the session ID:
 
 ~~~http
 HTTP/1.1 200 OK
 Set-Cookie: SESSION=abc123; Path=/; HttpOnly; Secure; SameSite=Lax
 ~~~
 
-Ở request tiếp theo tới phạm vi cookie, trình duyệt tự đính kèm cookie:
+On the next request within the cookie's scope, the browser automatically attaches the cookie:
 
 ~~~http
 GET /account HTTP/1.1
@@ -33,17 +33,17 @@ Host: app.example.com
 Cookie: SESSION=abc123
 ~~~
 
-Server dùng session ID để tìm phiên trong Spring Session repository. Với Redis/JDBC, session ID là khóa tham chiếu tới dữ liệu được lưu phía server; bản thân cookie không chứa toàn bộ trạng thái phiên.
+The server uses the session ID to locate the session in the Spring Session repository. With Redis/JDBC, the session ID is the lookup key referencing server-side data; the cookie itself does not hold the entire session state.
 
-Đặc điểm quan trọng là trình duyệt tự gửi cookie mà không cần JavaScript đọc giá trị hoặc thêm một header xác thực riêng. Điều này thuận tiện cho ứng dụng web, nhưng cũng có nghĩa một trang web khác có thể kích hoạt trình duyệt gửi cookie tới domain đích trong những ngữ cảnh mà chính sách cookie cho phép.
+A crucial characteristic is that the browser sends cookies automatically without JavaScript reading the value or attaching a separate authentication header. This is convenient for web applications, but also means another website can trigger the browser to send cookies to the target domain in contexts allowed by cookie policy.
 
-Cookie session thường là credential dạng bearer: ai có session ID hợp lệ và gửi được nó có thể được xem như phiên đó, trừ khi ứng dụng có thêm kiểm soát. Vì vậy cần bảo vệ cookie khỏi đánh cắp, đồng thời bảo vệ endpoint khỏi request giả mạo.
+A session cookie is typically a bearer credential: anyone who has a valid session ID and can send it may be treated as that session unless the application adds further controls. Therefore, you must protect the cookie from theft while protecting endpoints from forged requests.
 
-## 2. CSRF là gì?
+## 2. What Is CSRF?
 
-Cross-Site Request Forgery là kiểu tấn công trong đó kẻ tấn công khiến trình duyệt của người dùng đã đăng nhập gửi một request ngoài ý muốn tới ứng dụng đích. Trình duyệt có thể tự đính kèm cookie session hợp lệ, nên server nhìn thấy request đã được xác thực.
+Cross-Site Request Forgery is an attack in which an attacker tricks an authenticated user's browser into sending an unintended request to a target application. Because the browser may automatically attach a valid session cookie, the server sees an authenticated request.
 
-Ví dụ người dùng đăng nhập `bank.example.com`, sau đó mở một trang không đáng tin cậy. Trang đó có thể cố gửi form tới endpoint chuyển tiền:
+For example, suppose a user logs into `bank.example.com` and later opens an untrusted page. That page might try to submit a form to a funds-transfer endpoint:
 
 ~~~html
 <form action="https://bank.example.com/transfer" method="POST">
@@ -55,113 +55,113 @@ Ví dụ người dùng đăng nhập `bank.example.com`, sau đó mở một tr
 </script>
 ~~~
 
-Nếu trình duyệt gửi cookie phiên tới `bank.example.com` và server chỉ kiểm tra session hợp lệ, request có thể được xử lý như thao tác của người dùng. Kẻ tấn công không cần đọc được response; chỉ cần khiến hành động thay đổi trạng thái xảy ra.
+If the browser sends the session cookie to `bank.example.com` and the server only checks for a valid session, the request may be processed as a user action. The attacker does not need to read the response; causing the state-changing action to happen is enough.
 
-CSRF khác với đánh cắp session:
+CSRF differs from session theft:
 
-- CSRF lợi dụng việc trình duyệt tự gửi credential hợp lệ để tạo request trái ý muốn.
-- Session theft là lấy được session ID hoặc credential để sử dụng phiên như người dùng.
-- XSS cho phép mã độc chạy trong origin của ứng dụng; nó có thể đọc nội dung trang và thực hiện request cùng origin, làm suy yếu nhiều biện pháp chống CSRF.
+- CSRF exploits the browser's automatic transmission of valid credentials to trigger unintended requests.
+- Session theft obtains the session ID or credential to impersonate the user.
+- XSS allows malicious code to run within the application's origin; it can read page content and issue same-origin requests, undermining many CSRF defenses.
 
-Một hệ thống cần phòng vệ cho cả ba nhóm rủi ro. CSRF token không thay thế việc bảo vệ session cookie khỏi XSS hoặc đánh cắp.
+A system needs defenses against all three risk categories. CSRF tokens do not replace protecting session cookies against XSS or theft.
 
-## 3. Same-origin và same-site không giống nhau
+## 3. Same-Origin and Same-Site Are Not the Same
 
-Trình duyệt dùng hai khái niệm khác nhau:
+Browsers use two distinct concepts:
 
-| Khái niệm | Thành phần so sánh | Ví dụ |
+| Concept | Compared Components | Example |
 |---|---|---|
-| Same-origin | Scheme, host và port | `https://app.example.com` và `https://api.example.com` là khác origin |
-| Same-site | Scheme và registrable domain theo quy tắc public suffix | Hai subdomain HTTPS của `example.com` thường được xem là same-site |
+| Same-origin | Scheme, host, and port | `https://app.example.com` and `https://api.example.com` are different origins |
+| Same-site | Scheme and registrable domain per public suffix rules | Two HTTPS subdomains of `example.com` are generally considered same-site |
 
-Ví dụ:
+Examples:
 
-- `https://app.example.com` gọi `https://api.example.com`: khác origin nhưng thường same-site.
-- `https://app.example.com` gọi `https://evil.test`: khác origin và cross-site.
-- `http://app.example.com` và `https://app.example.com`: khác scheme; với schemeful same-site, chúng không cùng site.
+- `https://app.example.com` calling `https://api.example.com`: cross-origin, yet typically same-site.
+- `https://app.example.com` calling `https://evil.test`: cross-origin and cross-site.
+- `http://app.example.com` and `https://app.example.com`: different schemes; under schemeful same-site, they are not the same site.
 
-Điều này quan trọng vì `SameSite` kiểm soát cookie theo ngữ cảnh site, còn CORS kiểm soát việc JavaScript từ origin khác có được đọc response hay không. Một request cross-origin nhưng same-site có thể không bị `SameSite` chặn; ngược lại, CORS không tự ngăn mọi request gây thay đổi trạng thái.
+This matters because `SameSite` governs cookies at the site level, whereas CORS governs whether JavaScript from another origin may read responses. A cross-origin yet same-site request might not be blocked by `SameSite`; conversely, CORS does not automatically prevent all state-changing requests.
 
-Không dùng cụm “cùng domain” một cách mơ hồ. Hãy xác định rõ origin, site, subdomain, scheme và port khi thiết kế cookie, CORS và CSRF protection.
+Avoid using the phrase "same domain" vaguely. Explicitly identify origin, site, subdomain, scheme, and port when designing cookies, CORS, and CSRF protection.
 
-## 4. SameSite kiểm soát điều gì?
+## 4. What Does SameSite Control?
 
-Thuộc tính `SameSite` hướng dẫn trình duyệt khi nào gửi cookie trong các request cross-site. Ba giá trị phổ biến:
+The `SameSite` attribute instructs the browser when to send cookies on cross-site requests. Three common values exist:
 
-| Giá trị | Hành vi khái quát | Tình huống |
+| Value | General Behavior | Scenarios |
 |---|---|---|
-| `Strict` | Chỉ gửi cookie trong ngữ cảnh same-site | Ứng dụng nhạy cảm, không cần giữ đăng nhập khi người dùng đi từ liên kết ngoài |
-| `Lax` | Cho phép cookie trong same-site và một số điều hướng top-level cross-site an toàn, thường là GET | Lựa chọn cân bằng cho nhiều ứng dụng web |
-| `None` | Cho phép cookie trong cả ngữ cảnh cross-site | Tích hợp cross-site như iframe hoặc một số luồng SSO; phải dùng `Secure` trên trình duyệt hiện đại |
+| `Strict` | Sends cookies only in same-site contexts | Sensitive apps that do not need to preserve login when arriving from external links |
+| `Lax` | Allows cookies in same-site and certain safe cross-site top-level navigations, typically GET | Balanced default for many web applications |
+| `None` | Allows cookies even in cross-site contexts | Cross-site integrations like iframes or certain SSO flows; requires `Secure` in modern browsers |
 
-`Lax` thường không gửi cookie trong các request cross-site như form POST, iframe hoặc fetch cross-site. Tuy nhiên, chi tiết phụ thuộc trình duyệt và phiên bản; một số trình duyệt có cơ chế tương thích đặc biệt cho cookie không khai báo SameSite. Không dựa vào hành vi mặc định không được cấu hình tường minh.
+`Lax` generally omits cookies on cross-site requests such as form POSTs, iframes, or cross-site fetches. However, exact behavior depends on browsers and versions; some browsers apply special compatibility rules when SameSite is omitted. Do not rely on unconfigured default behavior.
 
 ### 4.1. SameSite=Strict
 
-Với `Strict`, cookie không được gửi trong các request cross-site, kể cả khi người dùng bấm một liên kết từ email hoặc trang bên ngoài để mở ứng dụng. Người dùng có thể phải tải lại hoặc đăng nhập lại theo cách ứng dụng thiết kế.
+With `Strict`, cookies are omitted on cross-site requests, even when a user clicks a link from an email or external website to open the application. The user may have to reload or sign in again depending on application design.
 
-Chọn `Strict` khi:
+Choose `Strict` when:
 
-- Ứng dụng nhạy cảm và chấp nhận trải nghiệm điều hướng chặt chẽ.
-- Không cần cookie session trong luồng quay về từ nhà cung cấp bên ngoài.
-- Đã kiểm thử các luồng deep link, đăng nhập liên kết và điều hướng từ email.
+- The application is sensitive and accepts stricter navigation ergonomics.
+- The session cookie is not needed on return flows from external providers.
+- Deep links, login links, and email-driven navigation flows have been tested.
 
-Không đặt `Strict` một cách máy móc nếu ứng dụng cần nhận callback hoặc điều hướng cross-site có session. Một số luồng đăng nhập liên kết có thể bị gián đoạn.
+Do not set `Strict` blindly if the application expects callbacks or cross-site navigations carrying a session. Some federated login flows can break.
 
 ### 4.2. SameSite=Lax
 
-`Lax` là lựa chọn thực tế cho nhiều ứng dụng web có điều hướng thông thường. Cookie thường được gửi khi người dùng điều hướng top-level tới site đích bằng phương thức an toàn như GET, nhưng không gửi trong nhiều request cross-site nền hoặc POST.
+`Lax` is a practical option for many web applications with standard navigation. Cookies are typically sent when the user performs a top-level navigation to the target site using a safe method such as GET, while withheld on many background cross-site requests or POSTs.
 
-Điều này giảm một số dạng CSRF mà vẫn cho phép người dùng bấm liên kết từ website khác để tới ứng dụng. Tuy vậy, endpoint thay đổi trạng thái không được dùng GET. Nếu endpoint có side effect qua GET, `Lax` có thể không bảo vệ được luồng điều hướng top-level.
+This mitigates several CSRF vectors while still allowing users to click links from other sites into the application. However, state-changing endpoints must never use GET. If a GET endpoint has side effects, `Lax` may not protect top-level navigation flows.
 
 ### 4.3. SameSite=None
 
-`None` cho phép cookie được gửi trong ngữ cảnh cross-site, thường cần khi ứng dụng chạy trong iframe của site khác hoặc khi một kiến trúc nhiều site cần cookie trong request cross-site.
+`None` permits cookies in cross-site contexts, often needed when an application runs inside an iframe on another site or when a multi-site architecture requires cookies on cross-site requests.
 
-Trình duyệt hiện đại yêu cầu cookie `SameSite=None` phải có `Secure`, nghĩa là chỉ gửi qua HTTPS. Một số trình duyệt hoặc chế độ riêng tư còn có thể chặn cookie bên thứ ba hoàn toàn. Do đó, `SameSite=None; Secure` không bảo đảm cookie chắc chắn hoạt động trong mọi môi trường.
+Modern browsers require `SameSite=None` cookies to carry `Secure`, meaning HTTPS only. Some browsers or privacy modes may still block third-party cookies altogether. Thus, `SameSite=None; Secure` does not guarantee cookies will work in every environment.
 
-Nếu cần cross-site authentication, hãy kiểm tra hỗ trợ cookie bên thứ ba, chính sách privacy của trình duyệt và phương án thay thế như top-level redirect, authorization code flow hoặc token exchange phù hợp. Không mở `SameSite=None` rộng hơn nhu cầu.
+If cross-site authentication is required, test third-party cookie support, browser privacy policies, and alternatives such as top-level redirects, authorization code flows, or appropriate token exchanges. Do not widen `SameSite=None` beyond actual need.
 
-## 5. SameSite là lớp phòng vệ, không phải toàn bộ CSRF protection
+## 5. SameSite Is a Defense Layer, Not Complete CSRF Protection
 
-`SameSite` giúp giảm khả năng cookie session tự động được gửi trong một số request cross-site, nhưng vẫn có giới hạn:
+`SameSite` reduces the likelihood of session cookies being sent automatically in certain cross-site requests, but it has limits:
 
-- Các subdomain cùng site có thể được xem là same-site dù khác origin. Nếu một subdomain bị chiếm quyền hoặc có nội dung không đáng tin cậy, cookie có thể vẫn được gửi.
-- Điều hướng top-level cross-site bằng GET có thể mang cookie `Lax`; vì thế GET phải an toàn và không thay đổi trạng thái.
-- Một số luồng cần `SameSite=None`, làm tăng nhu cầu CSRF token và kiểm tra request.
-- Trình duyệt, phiên bản và chế độ privacy có thể khác nhau.
-- SameSite không chống XSS cùng origin và không ngăn kẻ tấn công đã đánh cắp session cookie.
+- Subdomains under the same site can count as same-site despite being different origins. If one subdomain is compromised or hosts untrusted content, cookies may still be sent.
+- Cross-site top-level GET navigations can carry `Lax` cookies; therefore, GET must remain safe and side-effect-free.
+- Certain flows require `SameSite=None`, increasing reliance on CSRF tokens and request validation.
+- Browsers, versions, and privacy modes vary.
+- SameSite does not prevent same-origin XSS and does not stop an attacker who has already stolen the session cookie.
 
-Hãy coi `SameSite` là defense-in-depth. Ứng dụng dùng session cookie vẫn nên bật CSRF protection phù hợp với mô hình xác thực và framework.
+Treat `SameSite` as defense-in-depth. Applications using session cookies should still keep CSRF protection enabled per their authentication model and framework.
 
-## 6. CSRF token hoạt động ra sao?
+## 6. How CSRF Tokens Work
 
-CSRF token là giá trị khó đoán được server liên kết với session hoặc một ngữ cảnh người dùng. Trang hợp lệ lấy token và gửi token cùng request thay đổi trạng thái. Trang của kẻ tấn công không thể đọc token từ origin ứng dụng do same-origin policy, nên khó tạo request hợp lệ.
+A CSRF token is an unpredictable value bound by the server to a session or user context. Legitimate pages obtain the token and send it along with state-changing requests. Because of the same-origin policy, an attacker's page cannot read the token from the application's origin, making forged valid requests difficult.
 
-Với form HTML truyền thống:
+For traditional HTML forms:
 
 ~~~html
 <form method="post" action="/profile/email">
   <input type="hidden" name="_csrf" value="TOKEN_FROM_SERVER">
   <input type="email" name="email">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Server so sánh token nhận được với token mong đợi. Nếu thiếu hoặc không hợp lệ, request bị từ chối, thường bằng HTTP 403.
+The server compares the submitted token against the expected token. If missing or invalid, the request is rejected, typically with HTTP 403.
 
-CSRF token không cần thay thế session ID. Hai giá trị có vai trò khác nhau:
+CSRF tokens do not replace the session ID. The two values serve distinct roles:
 
-- Session cookie giúp server nhận diện phiên đã xác thực.
-- CSRF token chứng minh request thay đổi trạng thái có thông tin mà trang hợp lệ được cấp.
+- The session cookie identifies the authenticated session to the server.
+- The CSRF token proves the state-changing request carries information issued to a legitimate page.
 
-Không ghi CSRF token vào URL, log, analytics hoặc thông báo lỗi. URL có thể xuất hiện trong browser history, referrer và log của proxy.
+Never put CSRF tokens into URLs, logs, analytics, or error messages. URLs can appear in browser history, referrers, and proxy logs.
 
-## 7. Bật CSRF protection trong Spring Security
+## 7. Enabling CSRF Protection in Spring Security
 
-Với ứng dụng Servlet dùng Spring Security và session cookie, CSRF protection thường được bật mặc định cho các phương thức thay đổi trạng thái. Không tắt chỉ vì ứng dụng có `SameSite=Lax` hoặc `HttpOnly`.
+For Servlet applications using Spring Security and session cookies, CSRF protection is typically enabled by default for state-changing HTTP methods. Do not disable it simply because the application uses `SameSite=Lax` or `HttpOnly`.
 
-Ví dụ cấu hình mặc định với form login:
+Default configuration example with form login:
 
 ~~~java
 @Configuration
@@ -181,9 +181,9 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Với cấu hình này, không gọi `csrf.disable()`. Spring Security sử dụng CSRF token repository mặc định phù hợp cho ứng dụng Servlet. Template engine tích hợp như Thymeleaf có thể tự đưa token vào form khi sử dụng integration tương ứng; với HTML thuần, cần render token theo cách ứng dụng kiểm soát.
+In this configuration, do not call `csrf.disable()`. Spring Security uses a default CSRF token repository suited to Servlet applications. Integrated template engines such as Thymeleaf can inject tokens into forms automatically when their integration is active; with raw HTML, render the token under application control.
 
-Đối với SPA cần JavaScript đọc token từ cookie CSRF riêng, có thể cấu hình `CookieCsrfTokenRepository`:
+For SPAs where JavaScript needs to read the token from a dedicated CSRF cookie, you can configure `CookieCsrfTokenRepository`:
 
 ~~~java
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -201,18 +201,18 @@ SecurityFilterChain securityFilterChain(HttpSecurity http)
 }
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Cookie CSRF thường có tên `XSRF-TOKEN`.
-- JavaScript đọc token CSRF và gửi lại trong header `X-XSRF-TOKEN` theo cấu hình mặc định tương ứng.
-- Cookie session vẫn nên là `HttpOnly`; `withHttpOnlyFalse()` áp dụng cho cookie CSRF để SPA có thể đọc token.
-- Token CSRF không phải session ID và không được dùng để xác thực người dùng.
+- The CSRF cookie is typically named `XSRF-TOKEN`.
+- JavaScript reads the CSRF token and sends it back in the `X-XSRF-TOKEN` header per matching default configuration.
+- The session cookie should remain `HttpOnly`; `withHttpOnlyFalse()` applies to the CSRF cookie so the SPA can read the token.
+- The CSRF token is not a session ID and must not be used to authenticate users.
 
-Tên cookie, header, request handler và cách token được expose có thể thay đổi theo phiên bản Spring Security. Đặc biệt, các phiên bản mới có cơ chế deferred token và XOR encoding để giảm rủi ro BREACH. Hãy dùng tài liệu của đúng phiên bản và kiểm thử request thực tế thay vì sao chép cấu hình SPA từ một phiên bản khác.
+Cookie names, headers, request handlers, and how tokens are exposed can vary across Spring Security versions. In particular, newer releases feature deferred tokens and XOR encoding to mitigate BREACH attacks. Follow the documentation for your exact version and test real requests instead of copying SPA snippets from a different version.
 
-## 8. Cấu hình cookie session trong Spring Session
+## 8. Configuring Session Cookies in Spring Session
 
-Spring Boot cho phép cấu hình cookie session thông qua `server.servlet.session.cookie` trong các phiên bản hỗ trợ:
+Spring Boot allows configuring session cookies via `server.servlet.session.cookie` in supported versions:
 
 ~~~yaml
 server:
@@ -226,18 +226,18 @@ server:
         path: /
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Mục đích | Giới hạn |
+| Attribute | Purpose | Limitation |
 |---|---|---|
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua `document.cookie` | Không ngăn trình duyệt gửi cookie và không tự chống CSRF |
-| `Secure` | Chỉ gửi cookie qua HTTPS | Không mã hóa dữ liệu ở server hoặc bảo vệ endpoint khỏi CSRF |
-| `SameSite` | Giới hạn cookie trong một số ngữ cảnh cross-site | Không thay thế CSRF token; same-site có thể gồm nhiều origin |
-| `Path` | Giới hạn URL path được gửi cookie | Không phải ranh giới bảo mật mạnh giữa ứng dụng cùng host |
-| `Domain` | Xác định host/domain nhận cookie | Domain rộng có thể khiến nhiều subdomain cùng nhận cookie |
-| `Max-Age`/`Expires` | Điều khiển thời gian cookie tồn tại ở trình duyệt | Không quyết định duy nhất thời gian session còn hiệu lực ở server |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via `document.cookie` | Does not stop browsers from sending cookies and does not prevent CSRF |
+| `Secure` | Sends the cookie only over HTTPS | Does not encrypt server-side data or protect endpoints from CSRF |
+| `SameSite` | Restricts cookies in certain cross-site contexts | Does not replace CSRF tokens; same-site can include multiple origins |
+| `Path` | Limits URL paths receiving the cookie | Not a strong security boundary between apps on the same host |
+| `Domain` | Defines hosts/domains receiving the cookie | A broad domain exposes cookies to multiple subdomains |
+| `Max-Age`/`Expires` | Controls browser cookie persistence | Does not solely dictate server-side session lifetime |
 
-Với Spring Session Servlet, cookie resolver mặc định thường dùng tên cookie `SESSION` và có thể được tùy chỉnh bằng `CookieSerializer` hoặc cấu hình Boot tương ứng. Nếu ứng dụng tự cấu hình `DefaultCookieSerializer`, hãy đặt thuộc tính nhất quán:
+With Spring Session Servlet, the default cookie resolver typically uses the cookie name `SESSION` and can be customized via `CookieSerializer` or corresponding Boot properties. If the application configures `DefaultCookieSerializer` manually, set attributes consistently:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -262,126 +262,126 @@ public class SessionCookieConfiguration {
 }
 ~~~
 
-Chọn một cách cấu hình phù hợp với phiên bản và cơ chế auto-configuration của dự án. Tránh khai báo nhiều `CookieSerializer` cạnh tranh. Nếu ứng dụng đứng sau reverse proxy TLS termination, phải cấu hình forwarded headers và xác định chính xác scheme bên ngoài để cookie `Secure` được phát đúng. Không tắt `Secure` trong production chỉ vì kết nối nội bộ từ proxy tới ứng dụng dùng HTTP.
+Choose a single configuration style matching your project's version and auto-configuration setup. Avoid declaring multiple competing `CookieSerializer` beans. If the application sits behind a TLS-terminating reverse proxy, configure forwarded headers and detect the external scheme accurately so `Secure` cookies are emitted properly. Do not disable `Secure` in production simply because internal proxy-to-app hops use HTTP.
 
-## 9. Vì sao HttpOnly không chống CSRF?
+## 9. Why HttpOnly Does Not Prevent CSRF
 
-`HttpOnly` ngăn script đọc giá trị cookie qua API JavaScript. Nó giúp giảm khả năng đánh cắp session cookie trực tiếp trong một số kịch bản XSS.
+`HttpOnly` prevents scripts from reading the cookie value through JavaScript APIs. It helps reduce direct theft of session cookies in some XSS scenarios.
 
-Nhưng trình duyệt vẫn gửi cookie `HttpOnly` theo chính sách cookie. Một trang độc hại không cần đọc session ID; nó chỉ cần khiến trình duyệt gửi request tới ứng dụng. Server vẫn nhận cookie và có thể xác thực session.
+However, the browser still attaches `HttpOnly` cookies per cookie rules. A malicious page does not need to read the session ID; it only needs to make the browser send a request to the application. The server still receives the cookie and may authenticate the session.
 
-Vì vậy:
+Therefore:
 
-- `HttpOnly` hữu ích chống đọc cookie qua JavaScript.
-- `SameSite` hạn chế việc gửi cookie trong một số ngữ cảnh cross-site.
-- CSRF token kiểm tra request thay đổi trạng thái có token hợp lệ.
-- Content Security Policy, output encoding và input validation giúp giảm nguy cơ XSS.
+- `HttpOnly` helps prevent JavaScript from reading cookies.
+- `SameSite` restricts cookie transmission in some cross-site contexts.
+- CSRF tokens verify that state-changing requests carry a valid token.
+- Content Security Policy, output encoding, and input validation reduce XSS risk.
 
-Không dùng một thuộc tính cookie để thay thế các lớp bảo vệ khác.
+Never use one cookie attribute as a substitute for other protection layers.
 
-## 10. Vì sao Secure không chống CSRF?
+## 10. Why Secure Does Not Prevent CSRF
 
-`Secure` chỉ yêu cầu trình duyệt gửi cookie qua kết nối HTTPS. Nó bảo vệ cookie khỏi bị gửi qua HTTP không mã hóa, nhưng không chứng minh request đến từ trang hợp lệ.
+`Secure` only instructs the browser to transmit the cookie over HTTPS connections. It protects the cookie from leaking over unencrypted HTTP, but does not prove the request originated from a legitimate page.
 
-Một trang độc hại trên HTTPS vẫn có thể gửi form tới ứng dụng HTTPS. Nếu cookie được phép gửi và server không kiểm tra CSRF token hoặc nguồn request, thao tác trái ý muốn vẫn có thể xảy ra.
+A malicious site hosted on HTTPS can still submit a form to an HTTPS application. If the cookie is allowed to be sent and the server does not verify a CSRF token or request origin, unintended actions can still succeed.
 
-Hãy bật HTTPS toàn bộ, dùng cookie `Secure`, bật HSTS phù hợp, nhưng vẫn giữ CSRF protection cho các endpoint dùng cookie xác thực.
+Enable HTTPS everywhere, use `Secure` cookies, configure HSTS appropriately, and keep CSRF protection active on cookie-authenticated endpoints.
 
-## 11. CORS không phải là CSRF protection
+## 11. CORS Is Not CSRF Protection
 
-CORS chủ yếu điều khiển việc JavaScript từ origin khác có được đọc response hay thực hiện một số request preflighted hay không. CORS không ngăn mọi request cross-site được gửi.
+CORS primarily controls whether JavaScript from another origin may read responses or send certain preflighted requests. CORS does not prevent all cross-site requests from being transmitted.
 
-Ví dụ form HTML có thể gửi một số request đơn giản mà không cần preflight CORS. Trình duyệt có thể gửi request đó dù JavaScript của site ngoài không được đọc response. Nếu cookie session được gửi, server vẫn phải kiểm tra CSRF.
+For instance, HTML forms can submit certain simple requests without triggering a CORS preflight. The browser sends that request even though external JavaScript cannot read the response. If the session cookie is attached, the server must still enforce CSRF validation.
 
-Không dựa vào:
+Do not rely on:
 
-- `Access-Control-Allow-Origin` như cơ chế chống CSRF duy nhất.
-- Việc không bật CORS như bảo đảm không có cross-site request.
-- `Content-Type: application/json` như bảo vệ hoàn chỉnh; cần xem mọi endpoint, content type được chấp nhận và cách browser gửi request.
-- CORS wildcard hoặc allow-origin reflection mà không kiểm tra credentials và origin.
+- `Access-Control-Allow-Origin` as the sole anti-CSRF mechanism.
+- Leaving CORS disabled as a guarantee against cross-site requests.
+- `Content-Type: application/json` as complete protection; inspect all endpoints, accepted content types, and browser submission behaviors.
+- CORS wildcards or unvalidated allow-origin reflection without verifying credentials and origins.
 
-Nếu API cần CORS với cookie credentials, cấu hình allowlist origin cụ thể, bật credentials có kiểm soát, không dùng wildcard `*` cho credentialed response, và vẫn giữ CSRF token cho request thay đổi trạng thái dùng cookie.
+If an API requires CORS with cookie credentials, configure a specific origin allowlist, enable credentials carefully, never use wildcard `*` on credentialed responses, and keep CSRF tokens for cookie-authenticated state-changing requests.
 
-## 12. Kiểm tra Origin, Referer và Fetch Metadata
+## 12. Checking Origin, Referer, and Fetch Metadata
 
-Server có thể kiểm tra `Origin` hoặc `Referer` đối với request thay đổi trạng thái. Nếu header hiện diện và không thuộc allowlist origin hợp lệ, server từ chối request. Đây là lớp phòng vệ bổ sung, đặc biệt với endpoint nhạy cảm.
+The server can inspect `Origin` or `Referer` headers on state-changing requests. If present and not matching an allowed origin list, the server rejects the request. This serves as an additional defense layer, especially for sensitive endpoints.
 
-Tuy nhiên, không nên coi header này là cơ chế duy nhất:
+However, do not treat these headers as the sole control:
 
-- Một số client hoặc môi trường privacy có thể bỏ `Referer`.
-- Request nội bộ, proxy hoặc native client có thể có semantics khác.
-- Cần xác định chính xác public origin sau reverse proxy.
-- Allowlist phải so sánh scheme, host và port, không chỉ chuỗi con của domain.
+- Some clients or privacy configurations strip `Referer`.
+- Internal requests, proxies, or native clients may have different semantics.
+- Public origins must be resolved accurately behind reverse proxies.
+- Allowlists must compare scheme, host, and port—not substring matches on domains.
 
-Fetch Metadata như `Sec-Fetch-Site`, `Sec-Fetch-Mode` và `Sec-Fetch-Dest` có thể giúp server nhận diện ngữ cảnh request. Ví dụ, server có thể từ chối một số request `cross-site` tới endpoint nhạy cảm. Đây là defense-in-depth; không thay thế CSRF token khi ứng dụng dựa vào cookie session.
+Fetch Metadata headers such as `Sec-Fetch-Site`, `Sec-Fetch-Mode`, and `Sec-Fetch-Dest` can help the server identify request context. For example, the server can reject certain `cross-site` requests to sensitive endpoints. This is defense-in-depth; it does not replace CSRF tokens when the application relies on session cookies.
 
-## 13. GET phải an toàn, không thay đổi trạng thái
+## 13. GET Must Be Safe and Side-Effect-Free
 
-CSRF protection thường tập trung vào các phương thức thay đổi trạng thái như POST, PUT, PATCH và DELETE. Vì vậy, endpoint GET phải chỉ đọc dữ liệu:
+CSRF protection typically focuses on state-changing methods such as POST, PUT, PATCH, and DELETE. Accordingly, GET endpoints must be read-only:
 
 ~~~http
 GET /account
 GET /orders/123
 ~~~
 
-Không thiết kế endpoint thay đổi dữ liệu qua GET:
+Do not design endpoints that mutate data over GET:
 
 ~~~http
 GET /account/delete
 GET /transfer?to=attacker&amount=1000
 ~~~
 
-Một liên kết, ảnh nhúng hoặc điều hướng top-level có thể kích hoạt GET. Với `SameSite=Lax`, một số điều hướng top-level cross-site vẫn gửi cookie. Nếu GET có side effect, lớp bảo vệ SameSite có thể không ngăn được hành động.
+A link, embedded image, or top-level navigation can trigger a GET request. With `SameSite=Lax`, certain cross-site top-level navigations still send cookies. If GET produces side effects, SameSite cannot stop the action.
 
-Thao tác thay đổi trạng thái phải dùng phương thức phù hợp và yêu cầu CSRF token hoặc cơ chế xác minh tương đương. Không dùng HEAD, OPTIONS hoặc GET để thực hiện thay đổi nghiệp vụ.
+State-changing actions must use appropriate HTTP methods and require a CSRF token or equivalent verification. Never use HEAD, OPTIONS, or GET to perform business mutations.
 
-## 14. Các luồng cross-site cần thiết kế riêng
+## 14. Cross-Site Flows Requiring Special Design
 
-Một số kiến trúc cần cookie hoạt động trong ngữ cảnh cross-site:
+Some architectures require cookies to function in cross-site contexts:
 
-| Luồng | Vấn đề | Hướng xử lý |
+| Flow | Issue | Resolution |
 |---|---|---|
-| Ứng dụng trong iframe bên thứ ba | Cookie `Lax`/`Strict` có thể không được gửi | Nếu cần, cân nhắc `SameSite=None; Secure`, kiểm tra chặn third-party cookie và bổ sung CSRF protection |
-| SSO qua top-level redirect | Cookie `Strict` có thể không có trong bước quay về | Kiểm thử callback, dùng state/nonce và luồng giao thức đúng |
-| Frontend và API khác origin nhưng cùng site | CORS áp dụng dù cookie có thể same-site | Cấu hình credentialed CORS theo allowlist và CSRF token |
-| Frontend và API khác site | Cookie cần `SameSite=None; Secure` nếu xác thực bằng cookie | Kiểm tra third-party cookie policy; cân nhắc BFF hoặc token flow |
-| Subdomain không cùng mức tin cậy | Có thể cùng site và cookie domain rộng | Thu hẹp domain, tách origin và không tin cậy mọi subdomain |
+| Application inside third-party iframe | `Lax`/`Strict` cookies may not be sent | If needed, consider `SameSite=None; Secure`, test third-party cookie blocking, and add CSRF protection |
+| SSO via top-level redirect | `Strict` cookie may be missing on the return hop | Test callbacks, use state/nonce and proper protocol flows |
+| Frontend and API on different origins, same site | CORS applies even though cookies may be same-site | Configure credentialed CORS allowlists and CSRF tokens |
+| Frontend and API on different sites | Cookies need `SameSite=None; Secure` for cookie auth | Check third-party cookie policies; consider BFF or token flows |
+| Subdomains with unequal trust | May be same-site with a wide cookie domain | Narrow domains, isolate origins, and do not trust all subdomains |
 
-Với OAuth 2.0/OIDC, callback cần kiểm tra `state`, và OIDC cần kiểm tra `nonce` khi sử dụng. Không coi cookie session hoặc SameSite là thay thế cho kiểm tra state của giao thức.
+With OAuth 2.0/OIDC, callbacks must validate `state`, and OIDC must validate `nonce` when used. Never treat session cookies or SameSite as a substitute for protocol-level state validation.
 
-## 15. Session fixation và xoay session ID
+## 15. Session Fixation and Rotating Session IDs
 
-CSRF token và SameSite không xử lý session fixation. Khi người dùng đăng nhập hoặc thay đổi mức đặc quyền, session ID cần được bảo vệ khỏi việc kẻ tấn công cố định trước đó.
+CSRF tokens and SameSite do not prevent session fixation. When users log in or change privilege levels, the session ID must be protected against prior fixation by an attacker.
 
-Spring Security có cơ chế session fixation protection, thường thay đổi session ID sau khi xác thực thành công. Hãy không tắt cơ chế này nếu không có lý do rõ ràng. Kiểm thử rằng:
+Spring Security includes session fixation protection, typically rotating the session ID after successful authentication. Do not disable this protection without clear justification. Verify that:
 
-- Session ID trước và sau đăng nhập được xử lý theo chính sách bảo vệ của ứng dụng.
-- Dữ liệu cần giữ qua đăng nhập được chuyển đúng cách.
-- Logout invalidate phiên và xóa cookie phù hợp.
-- Cookie mới có lại `HttpOnly`, `Secure`, `SameSite`, `Path` và `Domain` đúng.
+- Pre-login and post-login session IDs are handled per application security policy.
+- Data that must survive login is migrated properly.
+- Logout invalidates the session and clears the appropriate cookie.
+- The newly issued cookie retains proper `HttpOnly`, `Secure`, `SameSite`, `Path`, and `Domain` attributes.
 
-Khi đổi session ID, CSRF token có thể cần được tạo lại hoặc tải lại theo cơ chế Spring Security. SPA cần biết cách lấy token mới sau login/logout.
+When the session ID rotates, the CSRF token may also need regeneration or reloading per Spring Security's mechanism. SPAs must know how to obtain a fresh token after login/logout.
 
-## 16. Kiểm thử CSRF và cookie trong trình duyệt
+## 16. Testing CSRF and Cookies in Browsers
 
-Unit test của controller không đủ để xác minh chính sách cookie của trình duyệt. Cần kiểm thử integration và browser test cho các ngữ cảnh thực tế.
+Controller unit tests cannot verify browser cookie policies. Integration and browser tests are needed for real-world scenarios.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| POST hợp lệ có session cookie và CSRF token | Request được xử lý nếu người dùng có quyền |
-| POST có session cookie nhưng thiếu token | Bị từ chối, thường là 403 |
-| POST có token sai hoặc token thuộc session khác | Bị từ chối |
-| GET từ site khác tới endpoint chỉ đọc | Có thể được gửi theo `Lax`; không thay đổi dữ liệu |
-| GET tới endpoint có side effect | Endpoint cần được thiết kế lại; không dựa vào SameSite |
-| Cross-site POST với cookie `Lax` | Trình duyệt hiện đại thường không gửi cookie trong ngữ cảnh này; vẫn kiểm tra token phía server |
-| Cookie `SameSite=None` trong iframe | Phụ thuộc third-party cookie policy; kiểm thử trình duyệt mục tiêu |
-| Cookie session | Có `HttpOnly`, `Secure` và SameSite theo chính sách |
-| Cookie CSRF của SPA | JavaScript đọc được nếu cấu hình chủ đích; session cookie vẫn HttpOnly |
-| Logout | Session bị invalidate, cookie hết hạn và token cũ không còn dùng được |
+| Valid POST with session cookie and CSRF token | Request succeeds if user is authorized |
+| POST with session cookie but missing token | Rejected, typically 403 |
+| POST with wrong token or token from another session | Rejected |
+| Cross-site GET to read-only endpoint | May send cookie under `Lax`; mutates no data |
+| GET to endpoint with side effects | Endpoint must be redesigned; do not rely on SameSite |
+| Cross-site POST with `Lax` cookie | Modern browsers typically omit cookies here; still validate token server-side |
+| `SameSite=None` cookie in iframe | Depends on third-party cookie policy; test target browsers |
+| Session cookie | Has `HttpOnly`, `Secure`, and configured SameSite |
+| SPA CSRF cookie | Readable by JavaScript if intentionally configured; session cookie stays HttpOnly |
+| Logout | Session is invalidated, cookie expired, and old token invalidated |
 
-Với Spring Security MockMvc, có thể dùng request postprocessor `csrf()` để tạo request có token hợp lệ:
+With Spring Security MockMvc, you can use the `csrf()` request post-processor to submit requests with a valid token:
 
 ~~~java
 mockMvc.perform(post("/profile/email")
@@ -390,7 +390,7 @@ mockMvc.perform(post("/profile/email")
     .andExpect(status().is3xxRedirection());
 ~~~
 
-Kiểm tra request thiếu token:
+Testing a request missing the token:
 
 ~~~java
 mockMvc.perform(post("/profile/email")
@@ -398,36 +398,36 @@ mockMvc.perform(post("/profile/email")
     .andExpect(status().isForbidden());
 ~~~
 
-Các ví dụ cần import static tương ứng từ Spring Security Test, ví dụ `SecurityMockMvcRequestPostProcessors.csrf` và `MockMvcRequestBuilders.post`. Để xác minh `SameSite`, `Secure`, cookie domain và hành vi third-party, cần kiểm tra header `Set-Cookie` và chạy browser automation trên các trình duyệt mục tiêu.
+These examples require the corresponding static imports from Spring Security Test, such as `SecurityMockMvcRequestPostProcessors.csrf` and `MockMvcRequestBuilders.post`. To verify `SameSite`, `Secure`, cookie domain, and third-party behavior, inspect the `Set-Cookie` header and run browser automation across target browsers.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Request POST từ site khác vẫn được xác thực | Cookie được gửi trong ngữ cảnh đó và server không kiểm tra token | Bật CSRF protection và kiểm tra token |
-| Đăng nhập qua SSO bị mất session | `SameSite=Strict` hoặc chính sách cookie không phù hợp callback | Kiểm thử luồng redirect; chọn chính sách cookie phù hợp và xác minh state/nonce |
-| SPA không gửi được CSRF token | Cookie token không được expose hoặc header sai tên | Kiểm tra `CookieCsrfTokenRepository`, CORS và header request |
-| Nghĩ `HttpOnly` đã ngăn CSRF | Nhầm khả năng đọc cookie với khả năng trình duyệt tự gửi cookie | Giữ CSRF token và SameSite |
-| CORS đã cấu hình nhưng request giả mạo vẫn chạy | CORS không ngăn mọi form/simple request | Bật CSRF protection cho cookie authentication |
-| Cookie không được gửi trong iframe | `SameSite=Lax/Strict` hoặc trình duyệt chặn third-party cookie | Xem xét `None; Secure`, kiểm thử privacy policy và phương án kiến trúc |
-| Cookie không có `Secure` sau reverse proxy | Ứng dụng nhận diện request nội bộ là HTTP hoặc forwarded headers sai | Cấu hình proxy headers và cookie serializer |
-| GET làm thay đổi dữ liệu | Thiết kế endpoint sai semantics HTTP | Chuyển side effect sang POST/PUT/PATCH/DELETE và yêu cầu CSRF token |
-| CSRF token cũ không hợp lệ sau login | Session ID/token được thay đổi sau xác thực | Lấy token mới theo flow của Spring Security |
+| Cross-site POST still authenticates | Cookie is sent in that context and server skips token check | Enable CSRF protection and validate tokens |
+| SSO login loses session | `SameSite=Strict` or cookie policy incompatible with callback | Test redirect flows; select appropriate cookie policy and verify state/nonce |
+| SPA fails to send CSRF token | Token cookie not exposed or header name mismatch | Check `CookieCsrfTokenRepository`, CORS, and request headers |
+| Assuming `HttpOnly` blocks CSRF | Confusing cookie readability with automatic browser sending | Keep CSRF tokens and SameSite |
+| CORS configured yet forged requests still run | CORS does not block all form/simple requests | Keep CSRF protection for cookie authentication |
+| Cookie not sent inside iframe | `SameSite=Lax/Strict` or browser blocks third-party cookies | Evaluate `None; Secure`, test privacy policies, and review architecture |
+| Cookie missing `Secure` behind reverse proxy | App sees internal request as HTTP or misconfigured forwarded headers | Configure proxy headers and cookie serializer |
+| GET mutates data | Endpoint violates HTTP semantics | Move side effects to POST/PUT/PATCH/DELETE and require CSRF tokens |
+| Old CSRF token invalid after login | Session ID/token rotated upon authentication | Fetch fresh token per Spring Security flow |
 
-## 18. Checklist bảo vệ session cookie
+## 18. Session Cookie Security Checklist
 
-- [ ] Dùng HTTPS cho toàn bộ luồng đăng nhập và phiên.
-- [ ] Cookie session có `Secure` và `HttpOnly`.
-- [ ] Chọn `SameSite` theo luồng thực tế, ưu tiên chính sách chặt nhất vẫn đáp ứng sản phẩm.
-- [ ] Thu hẹp cookie `Domain` và `Path` khi có thể.
-- [ ] Không dùng GET cho hành động thay đổi trạng thái.
-- [ ] Giữ CSRF protection của Spring Security cho xác thực dựa trên cookie.
-- [ ] Kiểm tra CSRF token trên POST, PUT, PATCH và DELETE.
-- [ ] Cấu hình CORS allowlist nếu frontend khác origin; không xem CORS là CSRF defense.
-- [ ] Kiểm tra `Origin`/`Referer` hoặc Fetch Metadata như lớp bổ sung khi phù hợp.
-- [ ] Bảo vệ chống XSS vì XSS có thể vượt qua nhiều ranh giới CSRF.
-- [ ] Kiểm thử login, session ID rotation, logout và cấp lại CSRF token.
-- [ ] Kiểm thử SameSite trên browser thật, đặc biệt iframe, SSO và third-party cookie.
-- [ ] Không ghi session ID hoặc CSRF token vào log, URL hay analytics.
+- [ ] Use HTTPS for all login and session flows.
+- [ ] Ensure session cookies have `Secure` and `HttpOnly`.
+- [ ] Choose `SameSite` based on actual flows, preferring the strictest policy that still meets product needs.
+- [ ] Narrow cookie `Domain` and `Path` whenever possible.
+- [ ] Never use GET for state-changing actions.
+- [ ] Keep Spring Security CSRF protection enabled for cookie-based authentication.
+- [ ] Validate CSRF tokens on POST, PUT, PATCH, and DELETE.
+- [ ] Configure a CORS allowlist if frontend and API differ in origin; never treat CORS as CSRF defense.
+- [ ] Check `Origin`/`Referer` or Fetch Metadata as an extra layer where appropriate.
+- [ ] Defend against XSS since XSS can bypass many CSRF boundaries.
+- [ ] Test login, session ID rotation, logout, and CSRF token re-issuance.
+- [ ] Test SameSite in real browsers, especially iframes, SSO, and third-party cookie cases.
+- [ ] Never log session IDs or CSRF tokens in logs, URLs, or analytics.
 
-Cookie là cách trình duyệt mang session ID tới server, nhưng việc cookie được gửi tự động không chứng minh request là ý định hợp lệ của người dùng. `SameSite` giảm một số request cross-site, `HttpOnly` hạn chế JavaScript đọc cookie và `Secure` yêu cầu HTTPS; mỗi thuộc tính giải quyết một vấn đề riêng. Với Spring Session dùng cookie xác thực, hãy kết hợp cấu hình cookie phù hợp, CSRF token của Spring Security, endpoint GET chỉ đọc, CORS/Origin được cấu hình đúng và kiểm thử trên trình duyệt mục tiêu.
+Cookies are how browsers carry session IDs to the server, yet automatic transmission of cookies does not prove a request reflects legitimate user intent. `SameSite` reduces certain cross-site requests, `HttpOnly` prevents JavaScript from reading cookies, and `Secure` requires HTTPS; each attribute addresses a separate threat. For Spring Session with cookie authentication, combine proper cookie configuration, Spring Security CSRF tokens, read-only GET endpoints, properly configured CORS/Origin checks, and testing across target browsers.

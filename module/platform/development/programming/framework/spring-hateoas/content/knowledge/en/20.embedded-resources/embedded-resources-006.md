@@ -1,17 +1,17 @@
-# Relation của embedded item
+# Relations of Embedded Items
 
-Trong HAL, tài nguyên liên quan có thể được nhúng ngay trong representation hiện tại dưới thuộc tính `_embedded`. Mỗi embedded resource được đặt dưới một khóa relation để client biết nội dung đó đại diện cho quan hệ nào. Với một tài nguyên đơn lẻ, relation thường dùng tên số ít như `customer`; với một tập hợp, relation thường dùng tên collection như `orderItems`.
+In HAL, related resources can be embedded directly inside the current representation under the `_embedded` property. Each embedded resource is placed under a relation key so clients know what relationship that content represents. For a single resource, the relation typically uses a singular name such as `customer`; for a collection, the relation typically uses a collection name such as `orderItems`.
 
-Spring HATEOAS cho phép định nghĩa tên relation này bằng `@Relation` hoặc một `LinkRelationProvider`. Khi cần tạo HAL document có nhiều embedded resource, `HalModelBuilder` cung cấp API `embed(...)` và `preview(...).forLink(...)`. Các API này giúp relation trong `_embedded` có ý nghĩa ổn định và có thể gắn một embedded preview với link điều hướng tương ứng.
+Spring HATEOAS lets you define these relation names using `@Relation` or a `LinkRelationProvider`. When building a HAL document with multiple embedded resources, `HalModelBuilder` provides `embed(...)` and `preview(...).forLink(...)` APIs. These APIs keep relations in `_embedded` semantically stable and can bind an embedded preview to its corresponding navigation link.
 
-## HAL dùng relation để đặt tên embedded resource
+## HAL Uses Relations to Name Embedded Resources
 
-Một HAL representation có hai vùng hypermedia thường gặp:
+A HAL representation has two common hypermedia sections:
 
-- `_links` chứa URI để client điều hướng đến tài nguyên liên quan.
-- `_embedded` chứa representation của tài nguyên liên quan được nhúng trong response hiện tại.
+- `_links` contains URIs for clients to navigate to related resources.
+- `_embedded` contains representations of related resources embedded in the current response.
 
-Ví dụ, trang chi tiết đơn hàng có thể nhúng thông tin tóm tắt khách hàng và các dòng hàng:
+For example, an order detail page can embed a customer summary and line items:
 
 ```json
 {
@@ -46,32 +46,32 @@ Ví dụ, trang chi tiết đơn hàng có thể nhúng thông tin tóm tắt kh
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `customer` là relation của một embedded customer.
-- `orderItems` là relation của collection dòng hàng.
-- `_links.customer.href` là URI để lấy tài nguyên khách hàng đầy đủ.
-- `_embedded.customer` là bản tóm tắt khách hàng đã được nhúng vào response đơn hàng.
+- `customer` is the relation for a single embedded customer.
+- `orderItems` is the relation for the line items collection.
+- `_links.customer.href` is the URI to fetch the full customer resource.
+- `_embedded.customer` is the customer summary embedded into the order response.
 
-Tên relation không phải tên class Java, tên bảng hoặc tên thuộc tính database. Đây là một phần hợp đồng hypermedia mà client dùng để tìm embedded content. Vì vậy, hãy chọn tên theo ý nghĩa nghiệp vụ và giữ ổn định khi cấu trúc nội bộ thay đổi.
+A relation name is not a Java class name, table name, or database column name. It is part of the hypermedia contract that clients use to locate embedded content. Therefore, choose names according to domain meaning and keep them stable when internal structures change.
 
-## Phân biệt embedded relation và link relation
+## Distinguishing Embedded Relations from Link Relations
 
-Một relation có thể xuất hiện trong cả `_links` và `_embedded`, nhưng hai vùng có vai trò khác nhau:
+A relation can appear in both `_links` and `_embedded`, though the two sections serve different roles:
 
-| Vị trí | Nội dung | Ví dụ |
+| Location | Content | Example |
 | --- | --- | --- |
-| `_links.customer` | Link đến tài nguyên khách hàng. | `href: /api/customers/c-17` |
-| `_embedded.customer` | Representation khách hàng được nhúng. | `{ "id": "c-17", "displayName": "..." }` |
-| `_embedded.orderItems` | Mảng representation các dòng hàng. | `[{...}, {...}]` |
+| `_links.customer` | Link to the customer resource. | `href: /api/customers/c-17` |
+| `_embedded.customer` | Embedded customer representation. | `{ "id": "c-17", "displayName": "..." }` |
+| `_embedded.orderItems` | Array of line item representations. | `[{...}, {...}]` |
 
-Link relation trả lời câu hỏi “có thể đi đến đâu và quan hệ đó là gì?”. Embedded relation trả lời câu hỏi “representation nào đã được đưa vào response và được đặt dưới quan hệ nào?”. Một embedded item không nhất thiết phải có link riêng; nếu client cần tải bản đầy đủ hoặc làm mới dữ liệu, hãy cung cấp link tương ứng.
+A link relation answers "where can I go and what is that relationship?". An embedded relation answers "which representation has been included in the response and under what relationship?". An embedded item does not necessarily have its own links; if clients need to fetch the full version or refresh data, provide a corresponding link.
 
-Trong HAL, một embedded item đơn lẻ thường dùng item relation; một collection dùng collection relation. Đây là lý do Spring HATEOAS phân biệt `itemRelation` và `collectionRelation` trong `@Relation`.
+In HAL, a single embedded item typically uses the item relation; a collection uses the collection relation. This is why Spring HATEOAS distinguishes `itemRelation` and `collectionRelation` in `@Relation`.
 
-## Khai báo relation bằng `@Relation`
+## Declaring Relations with `@Relation`
 
-`@Relation` thuộc package `org.springframework.hateoas.server.core`. Annotation này cho `LinkRelationProvider` biết tên relation của resource khi được biểu diễn như một item hoặc một collection.
+`@Relation` belongs to the `org.springframework.hateoas.server.core` package. This annotation tells `LinkRelationProvider` the relation name of a resource when represented as an item or as a collection.
 
 ```java
 import java.util.UUID;
@@ -94,21 +94,21 @@ public record OrderItemSummary(
 }
 ```
 
-Với hai kiểu trên, relation item của `CustomerSummary` là `customer`, collection relation là `customers`; relation item của `OrderItemSummary` là `orderItem`, collection relation là `orderItems`. Khi một `CustomerSummary` được nhúng riêng lẻ, relation item có thể được dùng. Khi danh sách `OrderItemSummary` được nhúng, relation collection được dùng làm khóa trong `_embedded`.
+For these two types, `CustomerSummary` has item relation `customer` and collection relation `customers`; `OrderItemSummary` has item relation `orderItem` and collection relation `orderItems`. When a single `CustomerSummary` is embedded on its own, the item relation can be used. When a list of `OrderItemSummary` is embedded, the collection relation is used as the key in `_embedded`.
 
-`@Relation` chỉ định tên relation. Nó không tự tải dữ liệu liên quan, không tự thêm embedded item và không tự tạo link. Ứng dụng vẫn phải chọn dữ liệu cần nhúng và tạo representation phù hợp.
+`@Relation` only specifies relation names. It does not automatically load related data, add embedded items, or generate links. The application still has to select the data to embed and build the appropriate representation.
 
-## Cách Spring HATEOAS tìm relation
+## How Spring HATEOAS Resolves Relations
 
-Spring HATEOAS dùng `LinkRelationProvider` để xác định relation cho một kiểu resource. Quy tắc tổng quát là:
+Spring HATEOAS uses `LinkRelationProvider` to determine relations for a resource type. The general rules are:
 
-1. Nếu kiểu có `@Relation`, sử dụng tên được khai báo trong annotation.
-2. Nếu không có annotation, provider áp dụng quy tắc mặc định dựa trên tên kiểu Java.
-3. Nếu thư viện pluralization như Evo Inflector có trên classpath, provider tương ứng có thể suy ra tên collection theo quy tắc số nhiều.
+1. If the type has `@Relation`, use the names declared in the annotation.
+2. Without the annotation, the provider applies default rules based on the Java type name.
+3. If a pluralization library such as Evo Inflector is on the classpath, the corresponding provider can infer collection names using pluralization rules.
 
-Tên suy ra từ class có thể không khớp ngôn ngữ hoặc quy ước API. Ví dụ, tên class `PersonSummary` không nhất thiết phải tạo ra relation mà client mong đợi. Với API công khai hoặc được nhiều client sử dụng, khai báo `@Relation` rõ ràng giúp tránh việc đổi tên class làm đổi relation.
+Names inferred from class names may not match API terminology or conventions. For instance, a class named `PersonSummary` may not produce the relation clients expect. For public APIs or APIs used by many clients, declaring `@Relation` explicitly prevents class renames from altering relations.
 
-Có thể dùng `LinkRelationProvider` để kiểm tra tên item và collection mà ứng dụng đang cấu hình:
+You can use `LinkRelationProvider` to verify the item and collection names configured in your application:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -140,15 +140,15 @@ class EmbeddedRelationTest {
 }
 ```
 
-Kiểm thử này xác nhận provider thực tế trả về relation mong đợi. Nếu ứng dụng đăng ký provider tùy chỉnh, test sẽ giúp phát hiện cấu hình làm thay đổi tên relation trước khi client bị ảnh hưởng.
+This test verifies that the actual provider returns the expected relations. If the application registers a custom provider, the test catches configuration changes that alter relation names before clients are affected.
 
-## Dùng HalModelBuilder để nhúng item và link preview
+## Using HalModelBuilder to Embed Items and Link Previews
 
-`HalModelBuilder` thuộc package `org.springframework.hateoas.mediatype.hal`. Đây là builder dành riêng cho HAL, hữu ích khi một representation có payload chính, nhiều embedded resource và link ở cấp ngoài cùng.
+`HalModelBuilder` resides in `org.springframework.hateoas.mediatype.hal`. It is a HAL-specific builder useful when a representation has a primary payload, multiple embedded resources, and top-level links.
 
-Giả sử service đã tải đơn hàng, thông tin tóm tắt khách hàng và danh sách dòng hàng. Ta tạo link `customer`, rồi gắn preview khách hàng với link đó:
+Suppose a service has loaded an order, customer summary information, and a list of line items. We create a `customer` link and attach the customer preview to that link:
 
-DTO đơn hàng dùng làm payload chính có thể được định nghĩa như sau:
+The order DTO used as the primary payload can be defined as follows:
 
 ```java
 import java.util.UUID;
@@ -198,22 +198,22 @@ class OrderRepresentationAssembler {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `halModelOf(orderDto)` đặt DTO đơn hàng làm payload chính.
-- `preview(customer).forLink(customerLink)` thêm link `customer` vào `_links` và đặt preview khách hàng dưới `_embedded.customer`.
-- `embed(items)` nhúng collection dòng hàng. Relation `orderItems` được xác định từ `@Relation` của `OrderItemSummary` hoặc provider đang cấu hình.
-- `link(self)` thêm self link cho representation đơn hàng ở cấp ngoài cùng.
+- `halModelOf(orderDto)` sets the order DTO as the primary payload.
+- `preview(customer).forLink(customerLink)` adds the `customer` link to `_links` and places the customer preview under `_embedded.customer`.
+- `embed(items)` embeds the line items collection. The `orderItems` relation is resolved from `@Relation` on `OrderItemSummary` or the configured provider.
+- `link(self)` adds the self link to the order representation at the outermost level.
 
-`preview(...).forLink(...)` đặc biệt hữu ích khi muốn client vừa xem dữ liệu tóm tắt, vừa có URI để mở representation đầy đủ. Relation của preview lấy từ link được truyền vào `forLink`, vì vậy hãy đặt relation của link đúng với embedded resource. `embed(...)` có thể thêm embedded resource khác không cần preview link riêng.
+`preview(...).forLink(...)` is especially useful when you want clients to both see summary data and have a URI to open the full representation. The preview's relation is taken from the link passed to `forLink`, so make sure the link's relation matches the embedded resource. `embed(...)` can add additional embedded resources that do not need a dedicated preview link.
 
-Trong ví dụ này, relation `customer` của preview được lấy từ `customerLink.withRel("customer")`. Nếu gọi `embed(customer)` trực tiếp ở nơi khác, relation item được suy ra từ `@Relation(itemRelation = "customer", ...)` trên `CustomerSummary`.
+In this example, the `customer` preview relation comes from `customerLink.withRel("customer")`. If `embed(customer)` is called directly elsewhere, the item relation is inferred from `@Relation(itemRelation = "customer", ...)` on `CustomerSummary`.
 
-`HalModelBuilder` tạo một `RepresentationModel` có các embedded entries. Khi có embedded content, builder ưu tiên media type HAL và HAL-FORMS. Nếu API cần nhiều định dạng hypermedia khác nhau, hãy cân nhắc model/assembler trung lập định dạng và để message converter phù hợp đảm nhiệm việc serialize.
+`HalModelBuilder` builds a `RepresentationModel` with embedded entries. When embedded content is present, the builder prefers HAL and HAL-FORMS media types. If the API needs multiple hypermedia formats, consider a format-neutral model/assembler and let appropriate message converters handle serialization.
 
-## Nhúng một item trực tiếp
+## Embedding a Single Item Directly
 
-Nếu chỉ cần nhúng một item và không cần preview gắn với link, dùng `embed(item)`:
+If you only need to embed an item without a link-bound preview, use `embed(item)`:
 
 ```java
 RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
@@ -222,7 +222,7 @@ RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
         .build();
 ```
 
-Relation của embedded customer được suy ra từ `LinkRelationProvider`, thường lấy từ `@Relation(itemRelation = "customer", ...)`. Có thể chỉ định relation tường minh nếu muốn ghi đè tên được suy ra:
+The embedded customer's relation is inferred from `LinkRelationProvider`, typically taken from `@Relation(itemRelation = "customer", ...)`. You can specify an explicit relation if you want to override the inferred name:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -233,11 +233,11 @@ RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
         .build();
 ```
 
-Chỉ định relation trực tiếp hữu ích khi một kiểu DTO được nhúng trong nhiều ngữ cảnh với tên khác nhau. Tuy nhiên, nếu cùng kiểu luôn đại diện cùng một loại resource, `@Relation` thường dễ duy trì hơn.
+Specifying the relation directly is useful when a DTO type is embedded in multiple contexts under different names. However, if the same type always represents the same kind of resource, `@Relation` is usually easier to maintain.
 
-## Nhúng collection và xử lý collection rỗng
+## Embedding Collections and Handling Empty Collections
 
-Với collection, `embed(collection)` dùng relation collection được suy ra từ kiểu phần tử. Ví dụ, `List<OrderItemSummary>` được đặt dưới `_embedded.orderItems` theo annotation của `OrderItemSummary`.
+For collections, `embed(collection)` uses the collection relation inferred from the element type. For example, `List<OrderItemSummary>` is placed under `_embedded.orderItems` according to `OrderItemSummary`'s annotation.
 
 ```java
 RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
@@ -246,7 +246,7 @@ RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
         .build();
 ```
 
-Một trường hợp cần chú ý là collection rỗng. Nếu chỉ gọi `embed(emptyList)`, builder không có phần tử để suy ra kiểu và relation; do đó có thể không tạo khóa trong `_embedded`. Nếu hợp đồng yêu cầu luôn thể hiện collection dù không có phần tử, hãy truyền kiểu phần tử hoặc relation rõ ràng:
+One important edge case is an empty collection. If you only call `embed(emptyList)`, the builder has no element to infer the type and relation; therefore, it may not create a key in `_embedded`. If the contract requires always exposing the collection even when it has no elements, pass the element type or an explicit relation:
 
 ```java
 import java.util.List;
@@ -257,7 +257,7 @@ RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
         .build();
 ```
 
-Khi collection rỗng, cách này vẫn cho phép tạo:
+When the collection is empty, this still produces:
 
 ```json
 {
@@ -267,17 +267,17 @@ Khi collection rỗng, cách này vẫn cho phép tạo:
 }
 ```
 
-Hoặc có thể chỉ định relation trực tiếp:
+Or you can specify the relation directly:
 
 ```java
 .embed(List.of(), LinkRelation.of("orderItems"))
 ```
 
-Hãy chọn nhất quán giữa hai cách. Việc giữ `_embedded.orderItems: []` có thể hữu ích nếu client cần phân biệt collection rỗng với quan hệ chưa được cung cấp trong response.
+Choose consistently between the two approaches. Preserving `_embedded.orderItems: []` can be helpful if clients need to distinguish an empty collection from a relationship not provided in the response.
 
-## Preview collection gắn với link
+## Link-Bound Collection Previews
 
-`HalModelBuilder` cũng hỗ trợ preview cho một collection. Điều này hữu ích khi muốn nhúng một số dữ liệu tóm tắt nhưng vẫn cung cấp link đến collection đầy đủ:
+`HalModelBuilder` also supports previews for collections. This is useful when you want to embed some summary data while still providing a link to the full collection:
 
 ```java
 Link itemsLink = linkTo(methodOn(OrderItemController.class)
@@ -290,7 +290,7 @@ RepresentationModel<?> model = HalModelBuilder.halModelOf(orderDto)
         .build();
 ```
 
-Relation `orderItems` từ link được dùng cho cả `_links.orderItems` và `_embedded.orderItems`. Với preview collection rỗng, có thể dùng overload `preview(collection, OrderItemSummary.class)` để builder biết kiểu cần dùng khi suy ra relation:
+The `orderItems` relation from the link is used for both `_links.orderItems` and `_embedded.orderItems`. For empty collection previews, use the `preview(collection, OrderItemSummary.class)` overload so the builder knows the type to use when inferring the relation:
 
 ```java
 HalModelBuilder.halModelOf(orderDto)
@@ -300,39 +300,39 @@ HalModelBuilder.halModelOf(orderDto)
         .build();
 ```
 
-Preview collection giúp client hiển thị một phần dữ liệu ngay trong trang cha. Link cho phép client tải collection đầy đủ, phân trang hoặc truy cập các thao tác dành riêng cho collection.
+Collection previews let clients display partial data immediately on the parent page. The link lets clients fetch the full collection, paginate, or access collection-specific operations.
 
-## Chọn embed hay chỉ cung cấp link
+## Choosing Embed vs. Link Only
 
-Không phải mọi quan hệ domain đều cần nhúng. Việc embed giúp giảm số request nhưng làm response lớn hơn và có thể khiến dữ liệu trong embedded preview nhanh lỗi thời.
+Not every domain relationship needs to be embedded. Embedding reduces request counts, but increases response size and can cause embedded preview data to go stale quickly.
 
-| Tình huống | Cách biểu diễn phù hợp |
+| Scenario | Appropriate Representation |
 | --- | --- |
-| Client gần như luôn cần tên khách hàng khi xem đơn hàng | Nhúng `customer` dạng summary và cung cấp link `customer` đến bản đầy đủ. |
-| Collection dòng hàng nhỏ, được hiển thị cùng đơn hàng | Nhúng `orderItems` dưới dạng collection. |
-| Collection có hàng nghìn phần tử hoặc cần phân trang độc lập | Chỉ cung cấp link `orderItems` đến endpoint collection. |
-| Dữ liệu liên quan nhạy cảm hoặc phụ thuộc quyền | Chỉ embed các trường được phép; kiểm tra quyền trước khi thêm link và payload. |
-| Client cần dữ liệu mới nhất hoặc thao tác thường xuyên | Cung cấp link để client truy cập representation hiện tại. |
+| Client almost always needs the customer name when viewing an order | Embed `customer` as a summary and provide a `customer` link to the full resource. |
+| Small line items collection displayed alongside the order | Embed `orderItems` as a collection. |
+| Collection with thousands of items or needing independent pagination | Provide only an `orderItems` link to the collection endpoint. |
+| Related data is sensitive or permission-dependent | Embed only permitted fields; check permissions before adding links and payloads. |
+| Client needs the latest data or performs frequent operations | Provide a link so clients fetch the current representation. |
 
-Không nhúng trực tiếp toàn bộ JPA entity. Hãy tạo DTO hoặc summary model với các trường cần công bố. Cách này tránh vô tình lộ trường nội bộ, lazy loading và vòng lặp serialize qua quan hệ hai chiều.
+Do not directly embed entire JPA entities. Create DTOs or summary models with only the fields intended to be public. This prevents accidentally exposing internal fields, triggering lazy loading, and causing serialization loops over bidirectional relationships.
 
-## Relation và khả năng tiến hóa hợp đồng
+## Relations and Contract Evolution
 
-Tên relation trong `_embedded` là một phần hợp đồng mà client có thể phụ thuộc. Khi đổi `customer` thành `buyer`, client đang tìm `_embedded.customer` sẽ không còn tìm thấy dữ liệu. Khi đổi `orderItems` thành `items`, client phải cập nhật cách đọc collection.
+Relation names in `_embedded` are part of the contract that clients may rely on. Changing `customer` to `buyer` breaks clients looking for `_embedded.customer`. Changing `orderItems` to `items` forces clients to update how they read the collection.
 
-Vì vậy:
+Therefore:
 
-- Chọn tên relation theo ý nghĩa nghiệp vụ mà client hiểu.
-- Dùng `@Relation` để cố định item và collection relation, tránh phụ thuộc tên class.
-- Dùng relation URI hoặc CURIE khi cần định nghĩa relation mở rộng có namespace rõ ràng.
-- Giữ relation ổn định khi đổi package, tên class hoặc cấu trúc database.
-- Kiểm thử cả `_embedded` và `_links`, không chỉ kiểm tra payload dữ liệu.
+- Choose relation names according to domain meanings that clients understand.
+- Use `@Relation` to fix item and collection relations instead of relying on class names.
+- Use relation URIs or CURIEs when defining extended relations with clear namespaces.
+- Keep relations stable when refactoring packages, class names, or database schemas.
+- Test both `_embedded` and `_links`, not just data payload fields.
 
-Nếu API có nhiều loại embedded item, tránh dùng cùng một relation cho các kiểu dữ liệu khác nghĩa. Một relation nên có ngữ nghĩa nhất quán ở mọi response.
+If an API has multiple types of embedded items, avoid reusing the same relation for data types with different meanings. Each relation should carry consistent semantics across all responses.
 
-## Kiểm thử embedded relation trong HAL
+## Testing Embedded Relations in HAL
 
-MockMvc có thể xác minh relation của embedded customer, collection dòng hàng và link điều hướng tương ứng:
+MockMvc can verify the embedded customer relation, line items collection, and corresponding navigation links:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -368,27 +368,27 @@ class OrderEmbeddedResourceTest {
 }
 ```
 
-Fixture cần chuẩn bị đơn hàng `o-42`, khách hàng `c-17` và ít nhất một dòng hàng. Nếu collection rỗng, bổ sung test xác nhận API có chủ đích trả `_embedded.orderItems: []` hoặc bỏ relation khỏi `_embedded`. Cả hai cách đều có thể có ý nghĩa khác nhau với client; hãy chọn theo hợp đồng đã công bố.
+The test fixture needs to prepare order `o-42`, customer `c-17`, and at least one line item. For empty collections, add tests verifying whether the API intentionally returns `_embedded.orderItems: []` or omits the relation from `_embedded`. Both approaches carry different meanings for clients; choose according to the published contract.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm relation embedded với tên thuộc tính DTO | Client không tìm thấy item dưới `_embedded`. | Khai báo `@Relation` hoặc relation tường minh trong `HalModelBuilder`. |
-| Nghĩ `@Relation` tự nhúng dữ liệu | Response chỉ có link hoặc payload thường, không có `_embedded`. | Dùng `HalModelBuilder.embed` hoặc `preview(...).forLink(...)` để thêm embedded content. |
-| Nhầm `itemRelation` với `collectionRelation` | Khóa `_embedded` không nhất quán giữa item và collection. | Dùng item relation cho một resource, collection relation cho tập hợp. |
-| Preview và link dùng relation khác nhau | Client khó liên hệ embedded preview với link đầy đủ. | Dùng cùng relation trong `forLink` và kiểm thử cả hai vùng. |
-| Collection rỗng làm mất khóa relation | Client không phân biệt collection rỗng với relation không được cung cấp. | Dùng `embed(collection, ItemType.class)` hoặc relation tường minh. |
-| Embed toàn bộ entity | Lộ dữ liệu, response nặng hoặc phát sinh truy vấn N+1. | Nhúng DTO tóm tắt và giới hạn kích thước. |
+| Confusing embedded relations with DTO property names | Clients cannot find the item under `_embedded`. | Declare `@Relation` or an explicit relation in `HalModelBuilder`. |
+| Thinking `@Relation` embeds data automatically | Response only has links or plain payload, with no `_embedded`. | Use `HalModelBuilder.embed` or `preview(...).forLink(...)` to add embedded content. |
+| Mixing up `itemRelation` and `collectionRelation` | `_embedded` keys are inconsistent between single items and collections. | Use item relation for a single resource, collection relation for a collection. |
+| Preview and link using different relations | Clients struggle to associate the embedded preview with the full link. | Use the same relation in `forLink` and test both sections. |
+| Empty collection losing its relation key | Clients cannot distinguish an empty collection from an unprovided relation. | Use `embed(collection, ItemType.class)` or an explicit relation. |
+| Embedding full entities | Data leakage, heavy responses, or N+1 queries. | Embed summary DTOs and bound sizes. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Dùng relation số ít cho embedded item và collection relation cho danh sách.
-- Khai báo `@Relation(itemRelation = "...", collectionRelation = "...")` trên kiểu resource cần embed.
-- Dùng `HalModelBuilder.preview(...).forLink(...)` khi embedded preview đại diện cho tài nguyên có link đầy đủ.
-- Dùng `embed(...)` cho embedded resource bổ sung; truyền type hoặc relation rõ ràng nếu collection có thể rỗng.
-- Phân biệt khóa trong `_embedded` với link relation trong `_links`.
-- Chỉ nhúng DTO/summary cần thiết; cung cấp link cho dữ liệu lớn hoặc cần làm mới.
-- Kiểm thử relation thực tế trong HAL để bảo vệ hợp đồng client.
+- Use a singular relation for embedded items and a collection relation for lists.
+- Declare `@Relation(itemRelation = "...", collectionRelation = "...")` on resource types to be embedded.
+- Use `HalModelBuilder.preview(...).forLink(...)` when an embedded preview represents a resource with a full link.
+- Use `embed(...)` for additional embedded resources; pass an explicit type or relation if the collection may be empty.
+- Distinguish keys in `_embedded` from link relations in `_links`.
+- Embed only necessary DTOs/summaries; provide links for large or frequently refreshed data.
+- Test actual HAL relations to protect the client contract.
 
-Relation của embedded item cho client biết loại tài nguyên nào đang được nhúng và cách tìm nó trong representation. Khi relation được định nghĩa ổn định, `HalModelBuilder` và `@Relation` giúp response vừa cung cấp dữ liệu cần thiết ngay lập tức, vừa giữ các link để client tiếp tục điều hướng đến tài nguyên đầy đủ.
+The relation of an embedded item tells clients what type of resource is embedded and where to find it in the representation. When relations are defined stably, `HalModelBuilder` and `@Relation` allow responses to both deliver needed data immediately and preserve links for clients to continue navigating to full resources.

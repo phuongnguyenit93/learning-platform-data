@@ -1,57 +1,57 @@
-# Lọc quyền trước và sau bước tìm công cụ
+# Filtering Permissions Before and After Tool Search
 
-Với một danh mục có hàng chục hoặc hàng trăm tool, Spring AI có thể dùng `ToolSearchToolCallingAdvisor` để chỉ đưa những tool liên quan vào prompt khi mô hình cần chúng. Nhưng **tool search là cơ chế khám phá, không phải cơ chế phân quyền**. Một tool xuất hiện trong kết quả tìm kiếm không có nghĩa người dùng hiện tại được phép gọi nó.
+With a catalog of dozens or hundreds of tools, Spring AI can use `ToolSearchToolCallingAdvisor` to inject only relevant tools into the prompt when the model needs them. However, **tool search is a discovery mechanism, not an authorization mechanism**. A tool appearing in search results does not mean the current user is permitted to invoke it.
 
-Muốn bảo vệ danh mục lớn, ứng dụng phải lọc ở nhiều ranh giới:
+To protect a large catalog, the application must filter at multiple boundaries:
 
-1. **Trước khi index:** chỉ đưa tool mà principal hiện tại được phép khám phá vào chỉ mục của session.
-2. **Sau khi search:** kiểm tra lại từng kết quả theo quyền hiện tại trước khi trả định nghĩa tool cho mô hình.
-3. **Trước khi execute:** xác thực lại quyền trên tool và tài nguyên cụ thể ngay trong callback/service.
+1. **Before indexing:** place only tools that the current principal is allowed to discover into the session index.
+2. **After searching:** re-check every result against current permissions before returning tool definitions to the model.
+3. **Before executing:** re-verify permissions on the specific tool and resource directly inside the callback/service.
 
-Ba bước này giải quyết ba rủi ro khác nhau: lộ tên/mô tả tool, kết quả tìm kiếm cũ hoặc không phù hợp với quyền hiện tại, và mô hình gọi một hành động mà principal không được phép thực hiện.
+These three steps address three distinct risks: leaking tool names/descriptions, returning stale search results or ones inconsistent with current permissions, and the model invoking an action that the principal is not authorized to perform.
 
-## 1. Tool search không phải access-control list
+## 1. Tool Search Is Not an Access-Control List
 
-`ToolSearchToolCallingAdvisor` thực hiện progressive tool disclosure:
+`ToolSearchToolCallingAdvisor` performs progressive tool disclosure:
 
-1. Đọc tool callbacks được đăng ký trong request.
-2. Index tên và mô tả tool theo session.
-3. Ban đầu chỉ gửi định nghĩa của `toolSearchTool` cho mô hình.
-4. Mô hình tìm kiếm capability bằng câu hỏi tự nhiên.
-5. Advisor thêm các tool đã tìm thấy vào request kế tiếp.
-6. Mô hình gọi tool và `ToolCallingManager` thực thi callback.
+1. Reads tool callbacks registered on the request.
+2. Indexes tool names and descriptions per session.
+3. Initially sends only the `toolSearchTool` definition to the model.
+4. The model searches capabilities using a natural-language query.
+5. The advisor adds discovered tools into the subsequent request.
+6. The model calls a tool and `ToolCallingManager` executes the callback.
 
-Index mặc định có thể dùng regex, Lucene hoặc vector search. Các chiến lược này tối ưu việc tìm tool liên quan. Chúng không biết principal có quyền gì, tenant nào đang hoạt động hoặc một quyền vừa bị thu hồi.
+The index may use regex, Lucene, or vector search by default. These strategies optimize finding relevant tools. They have no awareness of what permissions a principal holds, which tenant is active, or whether a permission was just revoked.
 
-| Cơ chế | Trả lời câu hỏi | Không đảm bảo |
+| Mechanism | Question it answers | What it does not guarantee |
 | --- | --- | --- |
-| Regex/Lucene/Vector ToolIndex | Tool nào gần với truy vấn? | Người dùng có quyền xem hoặc gọi tool không |
-| maxResults / relevance threshold | Nên trả về bao nhiêu kết quả phù hợp? | Kết quả có hợp lệ theo policy không |
-| categoryFilter | Thu hẹp tìm kiếm theo gợi ý category nào? | Category có được phép cho principal không |
-| Tool definition / schema | Mô hình cần cung cấp arguments nào? | Arguments có được phép về nghiệp vụ không |
-| Authorization policy | Principal có được thực hiện hành động này trên tài nguyên này không? | Không thay thế tìm kiếm capability |
+| Regex/Lucene/Vector `ToolIndex` | Which tools are closest to the query? | Whether the user is allowed to view or invoke the tool |
+| `maxResults` / relevance threshold | How many matching results should return? | Whether results are valid under policy |
+| `categoryFilter` | Which category hint should narrow the search? | Whether that category is permitted for the principal |
+| Tool definition / schema | Which arguments must the model provide? | Whether the arguments are allowed by business rules |
+| Authorization policy | May the principal perform this action on this resource? | Does not replace capability search |
 
-Không dùng điểm relevance, tên tool khó đoán hoặc category do mô hình đề xuất làm điều kiện phân quyền.
+Never use relevance scores, hard-to-guess tool names, or model-suggested categories as authorization checks.
 
-## 2. Ba quyền cần phân biệt
+## 2. Three Permissions to Distinguish
 
-Không nên gộp mọi quyết định vào một cờ allow/deny:
+Do not collapse every decision into a single allow/deny flag:
 
-| Quyền | Câu hỏi | Ví dụ |
+| Permission | Question | Example |
 | --- | --- | --- |
-| Discover | Người dùng có được biết tool/capability này tồn tại không? | Nhân viên hỗ trợ được thấy tool tra cứu đơn hàng |
-| Execute | Người dùng có được gọi tool này không? | Chỉ quản lý được gọi tool hoàn tiền |
-| Resource access | Người dùng có được thao tác trên tài nguyên cụ thể không? | Nhân viên chỉ được xem đơn hàng thuộc tenant của mình |
+| Discover | Is the user allowed to know this tool/capability exists? | Support staff may see the order-lookup tool |
+| Execute | Is the user allowed to invoke this tool? | Only managers may invoke the refund tool |
+| Resource access | Is the user allowed to act on this specific resource? | Staff may view only orders belonging to their own tenant |
 
-Một tool có thể được phép discover nhưng chỉ cho phép execute với một nhóm role. Ngay cả khi được execute, service vẫn phải kiểm tra quyền trên orderId, customerId, tenantId hoặc resource cụ thể.
+A tool may be discoverable while execution is restricted to specific roles. Even when execution is allowed, the service must still verify permissions on the specific `orderId`, `customerId`, `tenantId`, or target resource.
 
-Tool definition cũng là dữ liệu có thể tiết lộ khả năng nội bộ. Tên như `export_all_customers` hoặc mô tả quy trình quản trị không nên xuất hiện trong prompt của người không được phép biết chức năng đó.
+Tool definitions themselves can disclose internal capabilities. Names like `export_all_customers` or descriptions of administrative workflows should never appear in prompts for users who are not permitted to know about those capabilities.
 
-## 3. Lọc trước khi index
+## 3. Filtering Before Indexing
 
-Spring AI gọi `ToolCallingManager.resolveToolDefinitions(...)` để lấy các tool definitions từ request rồi đưa chúng vào `ToolIndex`. Chỉ mục được tạo theo session và có thể được giữ lại qua nhiều turn.
+Spring AI calls `ToolCallingManager.resolveToolDefinitions(...)` to extract tool definitions from the request and insert them into `ToolIndex`. The index is created per session and can persist across multiple turns.
 
-Vì vậy, tập callback phải được giới hạn trước khi truyền vào `ChatClient` hoặc `ToolSearchToolCallingAdvisor`. Ví dụ, tạo danh sách theo principal đã xác thực:
+Therefore, the callback set must be bounded before passing it into `ChatClient` or `ToolSearchToolCallingAdvisor`. For example, build the list for the authenticated principal:
 
 ~~~java
 public ToolCallback[] toolsFor(AuthenticatedPrincipal principal) {
@@ -63,7 +63,7 @@ public ToolCallback[] toolsFor(AuthenticatedPrincipal principal) {
 }
 ~~~
 
-Khởi tạo advisor và ChatClient một lần với ToolIndex đã bọc:
+Initialize the advisor and `ChatClient` once with the wrapped `ToolIndex`:
 
 ~~~java
 ToolSearchToolCallingAdvisor toolSearchAdvisor =
@@ -78,7 +78,7 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Ở mỗi request, resolve callback theo principal hiện tại rồi mới gửi:
+On each request, resolve callbacks for the current principal before sending:
 
 ~~~java
 ToolCallback[] permittedTools = toolAccessService.toolsFor(principal);
@@ -91,29 +91,29 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Key `toolAccessSessionId` được cấu hình đồng nhất qua `sessionIdKeyName(...)` và advisor context. Giá trị phải do server tạo hoặc phân giải sau khi xác thực quyền sở hữu conversation.
+The key `toolAccessSessionId` is configured consistently across `sessionIdKeyName(...)` and the advisor context. Its value must be generated or resolved server-side after verifying conversation ownership.
 
-Nếu dùng `defaultTools(...)` để đăng ký toàn bộ catalog, advisor sẽ index catalog đó. Đừng đưa các tool nhạy cảm vào tập mặc định dùng chung rồi kỳ vọng search tự ẩn chúng. Dùng provider hoặc callback set đã lọc theo request; chỉ giữ ở default set những tool thật sự được phép cho mọi request.
+If you use `defaultTools(...)` to register the entire catalog, the advisor will index that entire catalog. Never place sensitive tools into a shared default set and expect search to hide them automatically. Use a per-request filtered provider or callback set; keep only tools genuinely allowed for every request in the default set.
 
-### Chụp quyền tại thời điểm tạo index
+### Snapshotting Permissions When Creating the Index
 
-Ứng dụng nên tạo một access scope cho session index gồm:
+The application should construct an access scope for the session index containing:
 
-- Principal ID đã xác thực.
-- Tenant ID đã được xác minh.
-- Danh sách role/authority hoặc policy scope cần thiết.
-- Phiên bản quyền hoặc policy version.
-- Conversation/session ID đã được kiểm tra quyền sở hữu.
+- Authenticated principal ID.
+- Verified tenant ID.
+- Required role/authority list or policy scope.
+- Permission version or policy version.
+- Ownership-verified conversation/session ID.
 
-Tạo session key opaque ở server, chẳng hạn hash của conversation ID, principal ID, tenant ID và policy version. Không dùng một chuỗi do client tự gửi làm session ID nếu chưa xác minh quyền sở hữu.
+Create an opaque server-side session key, such as a hash of conversation ID, principal ID, tenant ID, and policy version. Never use a client-supplied string as a session ID without verifying ownership.
 
-Nếu hai người dùng trong cùng tenant có role khác nhau, không dùng chung một tool index chỉ vì tenant giống nhau.
+If two users in the same tenant have different roles, do not share a tool index solely because they share a tenant.
 
-## 4. Lọc cả khi ghi vào ToolIndex
+## 4. Filtering When Writing into ToolIndex
 
-Có thể bọc một ToolIndex hiện hữu để chỉ index các tool được phép discover. Interface `ToolIndex` có bốn thao tác: `indexTool`, `indexTools`, `search` và `clearIndex`.
+You can wrap an existing `ToolIndex` so only discoverable tools are indexed. The `ToolIndex` interface has four operations: `indexTool`, `indexTools`, `search`, and `clearIndex`.
 
-Ví dụ dưới đây minh họa lớp lọc trước khi ghi index:
+The example below illustrates filtering when writing to the index:
 
 ~~~java
 public final class AuthorizingToolIndex implements ToolIndex {
@@ -162,23 +162,23 @@ public final class AuthorizingToolIndex implements ToolIndex {
 }
 ~~~
 
-`ToolSessionScopeResolver` và `ToolAccessPolicy` là thành phần của ứng dụng. Resolver phải tra scope từ kho server-side; không dựng scope từ session ID hoặc categoryFilter do mô hình gửi lên.
+`ToolSessionScopeResolver` and `ToolAccessPolicy` are application components. The resolver must look up the scope from server-side storage; never derive scope from a model-submitted session ID or `categoryFilter`.
 
-Đoạn wrapper trên minh họa phần lọc lúc ghi index; trong lớp hoàn chỉnh, thay phần thân search đang delegate trực tiếp bằng bước re-check ở mục tiếp theo.
+The wrapper snippet above illustrates index-write filtering; in a complete class, replace the direct-delegating `search` body with the re-check step shown in the next section.
 
-Lọc trước khi index giúp tên và mô tả của tool bị cấm không nằm trong chỉ mục của session. Tuy nhiên, chỉ lọc ở bước này chưa đủ vì quyền có thể thay đổi sau khi index.
+Filtering prior to indexing keeps forbidden tool names and descriptions out of the session index. However, filtering here alone is insufficient because permissions can change after indexing.
 
-## 5. Lọc lại sau khi search
+## 5. Re-Filtering After Search
 
-Một chỉ mục được tạo lúc đăng nhập có thể vẫn tồn tại khi:
+An index built at login time may still exist when:
 
-- Người dùng bị thu hồi role.
-- Người dùng chuyển tenant.
-- Admin tắt một tool hoặc thu hồi quyền của nhóm.
-- Quyền truy cập một tài nguyên cụ thể thay đổi.
-- Tool được thay thế hoặc ngừng cung cấp.
+- A user has a role revoked.
+- A user switches tenants.
+- An administrator disables a tool or revokes group permissions.
+- Access rights to a specific resource change.
+- A tool is replaced or retired.
 
-Do đó, ngay sau khi delegate search trả kết quả, hãy kiểm tra lại từng ToolReference bằng quyền hiện tại trước khi trả về cho `toolSearchTool`:
+Accordingly, right after the delegate search returns results, re-check each `ToolReference` against current permissions before returning to `toolSearchTool`:
 
 ~~~java
 @Override
@@ -191,41 +191,41 @@ public ToolSearchResponse search(ToolSearchRequest request) {
             currentScope, ref.toolName()))
         .toList();
 
-    // Không giữ totalMatches hoặc metadata có thể tiết lộ số tool bị lọc.
+    // Do not retain totalMatches or metadata that could reveal how many tools were filtered out.
     return new ToolSearchResponse(permitted, permitted.size(), null);
 }
 ~~~
 
-Kết quả chỉ chứa tool được phép discover tại thời điểm search. Không trả tổng số kết quả gốc hoặc search metadata nếu các giá trị đó có thể tiết lộ sự tồn tại của tool bị cấm.
+Results contain only tools permitted for discovery at search time. Do not return the original total count or search metadata if those values could reveal the existence of restricted tools.
 
-`categoryFilter` là gợi ý thu hẹp tìm kiếm; nó do request/model cung cấp và không phải authorization rule. Policy phải chạy độc lập với query, category hoặc relevance score.
+`categoryFilter` is a search-narrowing hint; it comes from the request/model and is not an authorization rule. Policy must run independently of query, category, or relevance score.
 
-### Vì sao phải lọc cả trước và sau?
+### Why Filter Both Before and After?
 
-| Chỉ lọc ở đâu? | Rủi ro còn lại |
+| Filtering only where? | Remaining risk |
 | --- | --- |
-| Chỉ trước index | Quyền có thể bị thu hồi trong khi index vẫn được cache; kết quả cũ có thể được trả lại |
-| Chỉ sau search | Tool bị cấm vẫn nằm trong index, làm tăng rủi ro lộ metadata qua log, debug hoặc đường truy cập khác |
-| Chỉ ở callback | Model có thể nhìn thấy tên/mô tả tool mà người dùng không được phép biết |
-| Trước index + sau search + trước execute | Kiểm soát discovery, kết quả và hành động ở từng ranh giới |
+| Only before indexing | Permissions may be revoked while the index remains cached; stale results could still return |
+| Only after search | Forbidden tools remain in the index, increasing metadata leakage risk via logs, debug output, or other access paths |
+| Only at callback | The model can see tool names/descriptions the user is not allowed to know about |
+| Before index + after search + before execute | Controls discovery, results, and actions at every boundary |
 
-## 6. Cẩn thận với session index và cache
+## 6. Be Careful with Session Indexes and Caching
 
-`ToolSearchToolCallingAdvisor` index tool theo session. Advisor bỏ qua việc re-index nếu fingerprint của tool set không đổi. Fingerprint mặc định được tạo từ tên và mô tả tool; nó không đại diện cho role hoặc quyền của người dùng.
+`ToolSearchToolCallingAdvisor` indexes tools per session. The advisor skips re-indexing if the tool set’s fingerprint has not changed. The default fingerprint is computed from tool names and descriptions; it does not represent user roles or permissions.
 
-Có ba việc cần làm khi quyền thay đổi:
+Do three things when permissions change:
 
-1. **Session ID mang scope quyền:** dùng key server-side khác nhau cho principal/tenant/policy version khác nhau.
-2. **Evict khi policy đổi:** gọi `advisor.evictSession(sessionId)` hoặc dùng session key mới để index lại.
-3. **Re-check mỗi lần search và execute:** không tin index cũ là bằng chứng quyền vẫn còn.
+1. **Session ID encodes permission scope:** use distinct server-side keys for different principal/tenant/policy versions.
+2. **Evict on policy change:** call `advisor.evictSession(sessionId)` or switch to a new session key to force re-indexing.
+3. **Re-check on every search and execution:** never treat a cached index as proof that permissions still hold.
 
-Không dùng session ID chung cho mọi người dùng. Không dùng tenant ID đơn lẻ nếu người dùng trong tenant có quyền khác nhau.
+Never share a session ID across all users. Never use a bare tenant ID if users within the same tenant hold different roles.
 
-### Tool references được tích lũy qua nhiều lượt
+### Tool References Accumulated Across Turns
 
-`referenceToolNameAccumulation` mặc định là `true`. Khi bật, các tool đã được tìm thấy trong các lượt search trước có thể tiếp tục được đưa vào request sau. Nếu quyền thay đổi, tool đã discover trước đó có thể vẫn nằm trong lịch sử và được chọn lại.
+`referenceToolNameAccumulation` defaults to `true`. When enabled, tools found in earlier search turns can continue appearing in subsequent requests. If permissions change, a previously discovered tool may linger in history and be picked again.
 
-Với catalog có quyền thay đổi theo người dùng, cân nhắc:
+For catalogs with per-user changing permissions, consider:
 
 ~~~java
 ToolSearchToolCallingAdvisor advisor =
@@ -236,13 +236,13 @@ ToolSearchToolCallingAdvisor advisor =
         .build();
 ~~~
 
-Tắt accumulation giảm việc tái sử dụng kết quả search cũ qua nhiều search turn; mọi search call song song trong turn gần nhất vẫn được tính. Nó không thay thế authorization tại callback. Nếu quyền bị thu hồi giữa hai iteration của cùng một turn, lớp thực thi vẫn phải từ chối callback.
+Disabling accumulation prevents reusing stale search results across multiple search turns; parallel search calls within the latest turn are still preserved. It does not replace callback-level authorization. If permissions are revoked between two iterations of the same turn, the execution layer must still reject the callback.
 
-## 7. Lọc ngay trước khi thực thi callback
+## 7. Filtering Right Before Callback Execution
 
-Trong Spring AI, `ToolSearchToolCallingAdvisor.prepareIteration` lấy tên tool từ kết quả search đã có trong conversation, sau đó chọn callback cùng tên từ map callback đã resolve cho request. Điều đó giúp chỉ gửi những tool đã được khám phá vào model round tiếp theo.
+In Spring AI, `ToolSearchToolCallingAdvisor.prepareIteration` reads tool names from search results already in the conversation and selects matching callbacks from the map resolved for the request. That ensures only discovered tools enter the next model round.
 
-Nhưng callback có thể đã được cache từ lúc khởi tạo request, trong khi quyền hoặc quyền trên tài nguyên đã thay đổi. Bọc callback hoặc đặt authorization trong service để kiểm tra lại ngay trước khi delegate chạy:
+However, callbacks may have been cached since the start of the request while user or resource permissions changed. Wrap callbacks or enforce authorization in the service to re-verify immediately before the delegate runs:
 
 ~~~java
 public final class AuthorizingToolCallback implements ToolCallback {
@@ -295,23 +295,23 @@ public final class AuthorizingToolCallback implements ToolCallback {
 }
 ~~~
 
-Đây là decorator minh họa; parser và policy là thành phần ứng dụng. Decorator phải giữ nguyên ToolDefinition/ToolMetadata và chuyển tiếp cả hai overload call để không làm mất ToolContext.
+This is an illustrative decorator; parser and policy are application components. The decorator must preserve `ToolDefinition`/`ToolMetadata` and forward both `call` overloads so `ToolContext` is never lost.
 
-Với streaming hoặc callback chạy trên scheduler khác, không mặc định ThreadLocal security context sẽ còn tồn tại. Hãy propagate security context bằng cơ chế của ứng dụng hoặc gắn một principal reference đã xác thực vào ToolContext của request; service vẫn phải kiểm tra quyền trên tài nguyên trước khi thực hiện side effect.
+With streaming or callbacks running on a different scheduler, do not assume a `ThreadLocal` security context is still present. Propagate security context through your application’s mechanism or bind a verified principal reference to the request’s `ToolContext`; the service must still verify resource-level permissions before performing side effects.
 
-Authorization service cần kiểm tra:
+The authorization service must verify:
 
-- Principal hiện tại có authority cho loại thao tác không?
-- Tenant trong context có thuộc principal không?
-- Tài nguyên được chỉ định trong arguments có thuộc tenant đó không?
-- Trạng thái tài nguyên có cho phép hành động không?
-- Quyền có còn hiệu lực tại thời điểm thực thi không?
+- Does the current principal hold authority for this operation type?
+- Does the tenant in context belong to the principal?
+- Does the resource named in arguments belong to that tenant?
+- Does the resource’s state permit the action?
+- Is the permission still valid at execution time?
 
-Không dựa vào việc mô hình đã thấy tool definition hoặc search tool đã trả tên tool để bỏ qua bước này.
+Never skip this check just because the model saw the tool definition or search returned the tool name.
 
-## 8. Kết hợp với ToolContext
+## 8. Combining with ToolContext
 
-ToolContext có thể truyền tenant ID, user ID hoặc request scope mà mô hình không nhìn thấy. Hãy tạo context từ security context đã xác thực:
+`ToolContext` can pass `tenantId`, `userId`, or request scope invisibly to the model. Construct the context from the verified security context:
 
 ~~~java
 Map<String, Object> trustedContext = Map.of(
@@ -328,15 +328,15 @@ chatClient.prompt()
     .content();
 ~~~
 
-Không đưa tenant ID, principal ID hoặc role do mô hình tự khai báo vào ToolContext. ToolContext cũng không tự cấp quyền; callback/service vẫn phải kiểm tra identity và resource authorization.
+Never put a model-supplied tenant ID, principal ID, or role into `ToolContext`. Nor does `ToolContext` grant permissions automatically; callbacks and services must still verify identity and resource authorization.
 
-## 9. Lọc tool từ MCP server
+## 9. Filtering Tools from MCP Servers
 
-MCP client có thể kết nối nhiều server và biến tool từ xa thành ToolCallback. Không nên tự động expose mọi tool từ mọi server vào danh mục của mọi request.
+An MCP client can connect to multiple servers and turn remote tools into `ToolCallback` instances. Never automatically expose every tool from every server into every request’s catalog.
 
-### MCP legacy: McpToolFilter
+### Legacy MCP: McpToolFilter
 
-Spring AI hỗ trợ bean `McpToolFilter` để lọc tool được phát hiện dựa trên connection info và thuộc tính tool:
+Spring AI supports an `McpToolFilter` bean to filter discovered tools by connection info and tool attributes:
 
 ~~~java
 @Bean
@@ -348,11 +348,11 @@ McpToolFilter mcpToolFilter() {
 }
 ~~~
 
-`McpToolFilter` là bộ lọc ở ranh giới discovery của MCP client. Nó phù hợp để loại server hoặc tool không được phép tích hợp vào catalog. Filter này nhận thông tin kết nối và tool, không tự đại diện cho principal của từng request. Không dùng nó làm lớp phân quyền theo người dùng nếu client/connection được chia sẻ.
+`McpToolFilter` filters at the MCP client’s discovery boundary. It works well for excluding untrusted servers or disallowed tools from entering the catalog. Because it receives connection info and tool metadata—not per-request principals—do not use it as per-user authorization if the client/connection is shared.
 
-### MCP modern: McpModernToolFilter
+### Modern MCP: McpModernToolFilter
 
-Với modern Streamable HTTP connections, dùng `McpModernToolFilter`:
+For modern Streamable HTTP connections, use `McpModernToolFilter`:
 
 ~~~java
 @Bean
@@ -363,34 +363,34 @@ McpModernToolFilter modernToolFilter() {
 }
 ~~~
 
-`McpToolFilter` áp dụng cho legacy protocol; `McpModernToolFilter` áp dụng cho modern connections. Nếu ứng dụng dùng cả hai loại, cấu hình filter tương ứng cho từng loại.
+`McpToolFilter` applies to the legacy protocol; `McpModernToolFilter` applies to modern connections. If your application uses both, configure the matching filter for each.
 
-Nếu application context có `McpToolFilter` và cấu hình modern connection nhưng không có `McpModernToolFilter`, Spring AI sẽ báo lỗi khởi động thay vì âm thầm bỏ qua filter. Mỗi loại filter chỉ nên có một bean; hãy gộp nhiều rule vào một implementation.
+If the application context defines an `McpToolFilter` and configures a modern connection without an `McpModernToolFilter`, Spring AI fails startup rather than silently ignoring the filter. Register only one bean of each filter type; combine multiple rules inside a single implementation.
 
-### Identity của MCP client cũng cần đúng scope
+### MCP Client Identity Must Also Be Properly Scoped
 
-Các legacy MCP client auto-configured là singleton và MCP protocol session được chia sẻ. Việc filter danh sách tool lúc khởi tạo dưới identity của người đầu tiên không tạo ra danh sách riêng cho từng người dùng sau đó. Server MCP vẫn phải authorize từng tool call theo credential của caller.
+Auto-configured legacy MCP clients are singletons and share an MCP protocol session. Filtering the tool list at initialization under the first user’s identity does not produce distinct lists for subsequent users. The MCP server must still authorize every tool call using the caller’s credentials.
 
-Với legacy client dùng chung, nếu server cần biết người dùng cuối, ứng dụng phải truyền identity đã xác thực qua một kênh metadata per-call được bảo vệ hoặc quản lý client/session riêng theo caller. Không suy ra người dùng cuối từ clientInfo của MCP connection; giá trị đó mô tả ứng dụng MCP client, không phải principal đang chat.
+With shared legacy clients, if the server needs to know the end user, the application must pass verified identity through a protected per-call metadata channel or manage separate clients/sessions per caller. Never infer the end user from the MCP connection’s `clientInfo`; that identifies the MCP client application, not the chatting principal.
 
-Với modern connections:
+With modern connections:
 
-- `client-scope=PER_REQUEST` tạo client cho mỗi lần resolve tool; đây là mặc định.
-- `client-scope=CUSTOM` cho phép ứng dụng chọn client theo user/tenant.
-- `client-scope=SHARED` chỉ phù hợp khi mọi request dùng cùng một identity.
-- `McpClientCustomizer` có thể cung cấp transport context; `McpHttpRequestCustomizer` chuyển identity thành HTTP header.
+- `client-scope=PER_REQUEST` creates a client per tool-resolution pass; this is the default.
+- `client-scope=CUSTOM` lets the application select clients by user/tenant.
+- `client-scope=SHARED` is appropriate only when every request shares the same identity.
+- `McpClientCustomizer` can supply transport context; `McpHttpRequestCustomizer` translates identity into HTTP headers.
 
-Không dùng một shared client cho server MCP trả tool list hoặc kết quả khác nhau theo người gọi. Nếu server cần per-user authorization, truyền credential của đúng caller và để server xác thực ở mỗi request.
+Never share a single client for an MCP server whose tool list or outputs vary by caller. When the server requires per-user authorization, forward the right caller’s credentials and let the server authorize every request.
 
-Với modern MCP server trả tool list khác nhau theo người dùng, server phải đánh dấu listing là private thay vì public. Listing public có thể được dùng lại qua nhiều request; listing private không được giữ bởi scope PER_REQUEST. Nếu cần cache listing riêng cho từng người dùng, dùng CUSTOM scope với client riêng theo caller và quản lý TTL/eviction. Dù listing đã được lọc đúng, MCP server vẫn phải authorize từng tool call vì quyền có thể thay đổi sau khi listing được tạo.
+When a modern MCP server returns user-specific tool lists, the server must mark the listing as private rather than public. Public listings can be reused across requests; private listings are not retained under `PER_REQUEST` scope. If you need per-user listing caching, use `CUSTOM` scope with per-caller clients and manage TTL/eviction. Even after proper listing filtering, the MCP server must still authorize every tool call because permissions can change after the listing was created.
 
-Với modern connection dùng ASYNC client, dùng `AsyncModernMcpTransportContextProvider` để cung cấp caller khi resolve tool; nếu đặt `client-scope=CUSTOM`, dùng thêm `AsyncModernMcpClientScope` để chọn client theo caller. Provider được gọi trên thread resolve tools và context được gắn với callback, nên callback chạy sau đó trên Reactor scheduler vẫn dùng đúng caller. Không đọc thread-bound security context ở callback execution nếu identity chưa được propagate. Khi dùng `PER_REQUEST`, listing và tool callback của request giữ cùng caller context. Không re-expose các callback modern đã resolve theo service account từ một MCP server khác nếu muốn giữ identity của từng user.
+For modern connections using an ASYNC client, use `AsyncModernMcpTransportContextProvider` to provide caller identity during tool resolution; if using `client-scope=CUSTOM`, also configure `AsyncModernMcpClientScope` to pick a client per caller. The provider is invoked on the tool-resolution thread and its context is bound to the callback, so callbacks executing later on a Reactor scheduler keep the right caller. Never read a thread-bound security context during callback execution unless identity was propagated. Under `PER_REQUEST`, both listing and tool callbacks share the same caller context. Never re-expose modern callbacks resolved under a service account from another MCP server if per-user identity must be preserved.
 
-## 10. Không làm rò rỉ quyền qua MCP metadata
+## 10. Do Not Leak Permissions via MCP Metadata
 
-`ToolContextToMcpMetaConverter.defaultConverter()` loại MCP exchange key và giá trị null, nhưng chuyển tiếp các context entry khác. Nếu ToolContext có access token, secret, toàn bộ principal hoặc thông tin nội bộ, chúng có thể bị gửi sang MCP server như metadata.
+`ToolContextToMcpMetaConverter.defaultConverter()` strips the MCP exchange key and null values, yet forwards other context entries. If `ToolContext` holds access tokens, secrets, the full principal, or internal data, they could be sent to the MCP server as metadata.
 
-Hãy dùng converter allowlist:
+Use an allowlist converter:
 
 ~~~java
 @Bean
@@ -410,75 +410,75 @@ ToolContextToMcpMetaConverter safeMetaConverter() {
 }
 ~~~
 
-Chỉ gửi những metadata mà MCP server cần để thực thi và có thể bảo vệ. Không chuyển access token thô hoặc toàn bộ ToolContext sang server từ xa nếu không có thiết kế credential rõ ràng.
+Send only metadata the MCP server genuinely needs for execution and can protect. Never forward raw access tokens or the entire `ToolContext` to a remote server without an explicit credential design.
 
-## 11. Các lỗi bảo mật thường gặp
+## 11. Common Security Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách sửa |
+| Symptom | Root cause | Fix |
 | --- | --- | --- |
-| Model tìm thấy tool quản trị | Index chứa toàn bộ catalog | Lọc callback trước khi index |
-| Tool đã bị thu hồi vẫn xuất hiện | Session index hoặc tool-name accumulation còn cũ | Evict/reindex, tắt accumulation khi phù hợp và lọc lại sau search |
-| Tool không còn quyền nhưng callback vẫn chạy | Chỉ kiểm tra quyền lúc discover | Reauthorize trong callback/service trước khi thực thi |
-| Người dùng khác thấy tool đã discover | Dùng chung session ID/index | Tạo session key theo principal, tenant và policy version |
-| categoryFilter được dùng như quyền | Tin category do model chọn | Chỉ dùng category để thu hẹp relevance; authorization chạy riêng |
-| MCP tool nhạy cảm xuất hiện ở mọi request | Không cấu hình MCP tool filter | Dùng McpToolFilter/McpModernToolFilter và provider theo request |
-| MCP server dùng identity của người đầu tiên | Legacy client/session được chia sẻ | Server authorize từng call hoặc quản lý client/session riêng cho caller |
-| Secret bị gửi sang MCP server | Default ToolContext metadata converter chuyển nhiều context entry | Dùng ToolContextToMcpMetaConverter allowlist |
-| Model gọi tool không có trong danh sách đã tìm | Tool set thực thi rộng hơn tool set được discover | Chỉ truyền callback được phép và kiểm tra tên/permission ở execution gate |
+| Model discovers admin tools | Index contains the entire catalog | Filter callbacks before indexing |
+| Revoked tool still appears | Stale session index or tool-name accumulation | Evict/re-index, disable accumulation where appropriate, and re-filter after search |
+| Unauthorized tool still executes | Permissions checked only at discovery | Re-authorize in callback/service before execution |
+| Another user sees discovered tools | Shared session ID/index | Key sessions by principal, tenant, and policy version |
+| `categoryFilter` treated as authorization | Trusting model-chosen categories | Use categories only for relevance narrowing; run authorization separately |
+| Sensitive MCP tool appears on every request | Missing MCP tool filter | Configure `McpToolFilter`/`McpModernToolFilter` and per-request providers |
+| MCP server uses first caller’s identity | Shared legacy client/session | Authorize every call on the server or isolate clients/sessions per caller |
+| Secrets sent to MCP server | Default `ToolContext` metadata converter forwards too many entries | Use an allowlist `ToolContextToMcpMetaConverter` |
+| Model calls a tool absent from search results | Executable tool set is wider than discoverable set | Pass only permitted callbacks and check name/permissions at execution gate |
 
-## 12. Ma trận kiểm thử quyền
+## 12. Permission Test Matrix
 
-Kiểm thử discovery, search và execution độc lập:
+Test discovery, search, and execution independently:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Principal A có quyền đọc, không có quyền ghi | Index chỉ chứa tool đọc; tool ghi không xuất hiện |
-| Principal B có quyền quản trị | Chỉ session của B được index tool quản trị |
-| Hai principal cùng tenant, role khác nhau | Không dùng chung session index hoặc kết quả search |
-| Quyền bị thu hồi sau khi index | Search tiếp theo không trả tool cũ |
-| Quyền bị thu hồi sau search, trước execute | Callback/service từ chối thực thi |
-| Tool name bị model tự đoán | Không có callback được expose hoặc execution policy từ chối |
-| categoryFilter yêu cầu category cấm | Không thể vượt qua policy |
-| referenceToolNameAccumulation bật | Xác minh tool đã discover trước không vượt quyền sau khi policy đổi |
-| referenceToolNameAccumulation tắt | Chỉ kết quả của search turn gần nhất được xem xét |
-| MCP legacy filter | Tool từ server không tin cậy bị loại khỏi provider |
-| MCP modern filter | Tool admin bị loại theo connection policy |
-| MCP shared client nhiều user | Không dùng tool list của caller đầu tiên làm quyền của mọi caller |
-| ToolContext gửi sang MCP | Chỉ metadata allowlist được truyền |
-| Session eviction | Index cũ bị xóa sau logout hoặc permission version đổi |
+| Principal A has read access, no write access | Index contains only read tools; write tools never appear |
+| Principal B has admin access | Only B’s session indexes admin tools |
+| Two principals in same tenant, different roles | Never share session indexes or search results |
+| Permissions revoked after indexing | Subsequent search does not return old tools |
+| Permissions revoked after search, before execute | Callback/service rejects execution |
+| Model guesses a tool name directly | No callback exposed or execution policy rejects it |
+| `categoryFilter` requests a forbidden category | Cannot bypass policy |
+| `referenceToolNameAccumulation` enabled | Verify previously discovered tools cannot bypass policy changes |
+| `referenceToolNameAccumulation` disabled | Only results from the latest search turn are considered |
+| Legacy MCP filter | Tools from untrusted servers excluded from provider |
+| Modern MCP filter | Admin tools excluded per connection policy |
+| Multi-user shared MCP client | First caller’s tool list never becomes everyone’s permissions |
+| `ToolContext` forwarded to MCP | Only allowlisted metadata is transmitted |
+| Session eviction | Old index cleared on logout or permission version change |
 
-Nên mock ToolIndex để trả về tool bị cấm, mock ToolCallback để đếm số lần call và kiểm tra callback không được thực thi. Với kiểm thử MCP, dùng server giả lập có tool list khác nhau theo identity và xác minh credentials đúng được gửi cho từng caller.
+Mock `ToolIndex` to return a forbidden tool, mock `ToolCallback` to count invocations, and assert the callback is never executed. For MCP tests, use a fake server returning identity-dependent tool lists and verify each caller’s credentials are sent properly.
 
-## Bài thực hành
+## Hands-On Lab
 
-Một hệ thống hỗ trợ khách hàng có catalog gồm:
+A customer support system has a catalog containing:
 
-- lookup_order: tra cứu đơn hàng.
-- update_shipping_address: cập nhật địa chỉ giao hàng.
-- issue_refund: hoàn tiền.
-- export_customer_data: xuất dữ liệu khách hàng.
-- manage_user_roles: thay đổi quyền người dùng.
+- `lookup_order`: look up an order.
+- `update_shipping_address`: update shipping address.
+- `issue_refund`: issue a refund.
+- `export_customer_data`: export customer data.
+- `manage_user_roles`: modify user roles.
 
-Hãy thiết kế:
+Design the following:
 
-1. Nhân viên hỗ trợ chỉ discover lookup_order và update_shipping_address.
-2. Quản lý có thể discover issue_refund nhưng chỉ được execute trong hạn mức và sau confirmation.
-3. Chỉ bộ phận bảo mật được discover và execute manage_user_roles.
-4. export_customer_data chỉ xuất hiện trong workflow đã được cấp quyền riêng.
-5. Lọc callback set trước khi index.
-6. Tạo AuthorizingToolIndex lọc cả lúc index và sau search.
-7. Gắn session index với principal, tenant và policy version; evict khi quyền thay đổi.
-8. Bọc callback để reauthorize ngay trước khi execute.
-9. Nếu dùng MCP, lọc tool theo server/connection và truyền identity đúng caller; không gửi secret qua metadata converter mặc định.
-10. Viết test cho quyền bị thu hồi giữa discovery và execution.
+1. Support staff can discover only `lookup_order` and `update_shipping_address`.
+2. Managers can discover `issue_refund` but can execute it only within spending limits and after confirmation.
+3. Only the security team can discover and execute `manage_user_roles`.
+4. `export_customer_data` appears only in separately authorized workflows.
+5. Filter the callback set before indexing.
+6. Build an `AuthorizingToolIndex` filtering both at index time and after search.
+7. Bind the session index to principal, tenant, and policy version; evict on permission changes.
+8. Wrap callbacks to re-authorize immediately before execution.
+9. If using MCP, filter tools per server/connection and propagate the right caller identity; do not forward secrets via the default metadata converter.
+10. Write a test for permissions revoked between discovery and execution.
 
-Sau khi hoàn thành, hãy giải thích vì sao tool search relevance không phải authorization, vì sao cần lọc sau search và vì sao callback vẫn phải kiểm tra quyền lần cuối.
+Afterward, explain why tool search relevance is not authorization, why post-search filtering is necessary, and why callbacks must still perform a final permission check.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong danh mục tool lớn, quyền phải được kiểm tra trước khi index, sau khi search và ngay trước khi thực thi. Trước index, chỉ cung cấp callback mà principal được phép discover. Sau search, lọc lại ToolReference bằng policy hiện tại, không tin index hoặc category cũ. Trước execute, kiểm tra principal, tenant, resource và quyền hiện tại trong callback/service. Với ToolSearchToolCallingAdvisor, session index và tool-name accumulation có thể giữ kết quả cũ; hãy cô lập session theo scope quyền, evict khi policy đổi và cân nhắc tắt accumulation. Với MCP, lọc tool ở discovery, quản lý client identity đúng scope và chỉ chuyển metadata allowlist.
+In a large tool catalog, permissions must be checked before indexing, after searching, and right before execution. Before indexing, supply only callbacks the principal may discover. After searching, re-filter `ToolReference` results using current policy without trusting stale indexes or categories. Before executing, verify current principal, tenant, resource, and permissions inside the callback/service. With `ToolSearchToolCallingAdvisor`, session indexes and tool-name accumulation can retain stale entries; isolate sessions by permission scope, evict on policy changes, and consider disabling accumulation. For MCP, filter tools at discovery, scope client identities properly, and forward only allowlisted metadata.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)

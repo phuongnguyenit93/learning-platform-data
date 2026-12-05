@@ -1,35 +1,35 @@
-# Xây dựng điều kiện bằng QueryDslLdapQuery
+# Building Conditions with QueryDslLdapQuery
 
-> **Chương:** Querydsl  
-> **Module:** SPRING_DATA_LDAP — truy cập directory LDAP qua Spring Data LDAP repository và Spring LDAP, ánh xạ entry phân cấp sang Java, truy vấn theo DN, objectClass và schema một cách an toàn.
+> **Chapter:** Querydsl  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory via Spring Data LDAP repositories and Spring LDAP, mapping hierarchical entries to Java, and querying safely by DN, objectClass, and schema.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Querydsl predicate** được chuyển thành điều kiện **LDAP search filter** như thế nào, khác gì với Querydsl SQL/JPA.
-2. Sử dụng **`QuerydslLdapQuery`** để kết hợp các điều kiện `eq`, `and`, `or`, `not`, `startsWith` và kiểm soát phạm vi tìm kiếm qua `LdapQueryBuilder`.
-3. Định nghĩa entity Spring LDAP ODM có `@Entry`, `@Id` và `@Attribute`; sinh lớp `Q...` bằng `LdapAnnotationProcessor`.
-4. Xây dựng điều kiện động bằng `BooleanBuilder` và tái sử dụng `Predicate` trong `QuerydslPredicateExecutor` của Spring Data LDAP repository.
-5. Tránh LDAP filter injection, truy vấn toàn bộ directory ngoài ý muốn, kết quả không duy nhất và nhầm `countLimit` với phân trang.
-6. Chẩn đoán lỗi thiếu Q-class, sai tên API theo phiên bản, sai base DN/schema hoặc toán tử Querydsl không được LDAP translator hỗ trợ.
+1. Explain how a **Querydsl predicate** is translated into an **LDAP search filter**, and how this differs from Querydsl SQL/JPA.
+2. Use **`QuerydslLdapQuery`** to combine `eq`, `and`, `or`, `not`, and `startsWith` conditions and control search scope via `LdapQueryBuilder`.
+3. Define a Spring LDAP ODM entity with `@Entry`, `@Id`, and `@Attribute`; generate `Q...` classes using `LdapAnnotationProcessor`.
+4. Build dynamic conditions with `BooleanBuilder` and reuse `Predicate`s in `QuerydslPredicateExecutor` on a Spring Data LDAP repository.
+5. Avoid LDAP filter injection, unintended whole-directory scans, non-unique results, and confusing `countLimit` with pagination.
+6. Diagnose missing Q-classes, version-dependent API name differences, misconfigured base DNs/schemas, or Querydsl operators unsupported by the LDAP translator.
 
-## 1. Querydsl LDAP giải quyết vấn đề gì?
+## 1. What Problem Does Querydsl LDAP Solve?
 
-Giả sử ứng dụng danh bạ cần tra cứu nhân viên theo những tiêu chí tùy chọn:
+Suppose a directory application needs to look up employees by optional criteria:
 
-- Họ là `Nguyen`;
-- Tên đăng nhập (`uid`) bắt đầu bằng `linh`;
-- Có địa chỉ email;
-- Hoặc thuộc một trong hai bộ phận do ứng dụng cho phép.
+- Surname is `Nguyen`;
+- Username (`uid`) starts with `linh`;
+- Has an email address;
+- Or belongs to one of two departments permitted by the application.
 
-Nếu chỉ dùng repository method như `findBySurnameAndUid(...)`, số tổ hợp điều kiện động tăng nhanh. Nếu tự ghép LDAP filter từ chuỗi input, ứng dụng dễ bị **LDAP filter injection** và khó bảo trì khi đổi tên field Java.
+Using only repository methods like `findBySurnameAndUid(...)`, the number of dynamic condition combinations grows rapidly. Concatenating LDAP filters from raw input strings leaves the application vulnerable to **LDAP filter injection** and hard to maintain when Java field names change.
 
-**Querydsl** tạo các biểu thức có kiểu thông qua **lớp Q-model** sinh từ entity. Spring Data LDAP cung cấp lớp thực thi query để chuyển các `Predicate` này thành LDAP search. Nhờ đó, Java compiler và IDE giúp phát hiện tên property sai thay vì đợi truy vấn chạy mới thấy lỗi.
+**Querydsl** builds typed expressions through **Q-model classes** generated from entities. Spring Data LDAP provides a query executor that translates these `Predicate`s into LDAP searches. As a result, the Java compiler and IDE catch misspelled property names instead of waiting until runtime to discover errors.
 
 ```mermaid
 flowchart LR
-    A["Entity Java @Entry"] --> B["LdapAnnotationProcessor"]
+    A["Java Entity @Entry"] --> B["LdapAnnotationProcessor"]
     B --> C["QDirectoryPerson"]
     C --> D["Predicate: eq / and / or / startsWith"]
     D --> E["QuerydslLdapQuery"]
@@ -38,40 +38,40 @@ flowchart LR
     G --> H["Directory server"]
 ```
 
-**Giới hạn căn bản:** Querydsl LDAP không biến directory thành RDBMS. Nó giúp **xây dựng filter LDAP type-safe**, không cung cấp SQL JOIN, subquery quan hệ, transaction đa entry hay `OFFSET/LIMIT` kiểu SQL.
+**Fundamental limitation:** Querydsl LDAP does not turn a directory into an RDBMS. It helps **build type-safe LDAP filters**; it does not provide SQL JOINs, relational subqueries, multi-entry transactions, or SQL-style `OFFSET/LIMIT`.
 
-Tài liệu: [Spring Data LDAP — Querydsl Support](https://docs.spring.io/spring-data/ldap/reference/ldap/querydsl.html).
+Reference: [Spring Data LDAP — Querydsl Support](https://docs.spring.io/spring-data/ldap/reference/ldap/querydsl.html).
 
-## 2. Tên API: `QueryDslLdapQuery` trong tài liệu và `QuerydslLdapQuery` trong Javadoc
+## 2. API Naming: `QueryDslLdapQuery` in Docs vs. `QuerydslLdapQuery` in Javadoc
 
-Tên chủ đề **QueryDslLdapQuery** xuất hiện trong một số trang tài liệu Spring, nhưng class mà **Javadoc Spring Data LDAP 3.x/4.x hiện hành** công bố là:
+The topic title **QueryDslLdapQuery** appears on some Spring documentation pages, yet the class published in **current Spring Data LDAP 3.x/4.x Javadoc** is:
 
 ```java
 import org.springframework.data.ldap.repository.support.QuerydslLdapQuery;
 ```
 
-Lưu ý chữ **`dsl`** viết thường sau `Query` trong **`QuerydslLdapQuery`**. Java phân biệt hoa/thường, nên copy nguyên `QueryDslLdapQuery` từ phần mô tả cũ có thể gặp `cannot find symbol`.
+Notice the lowercase **`dsl`** after `Query` in **`QuerydslLdapQuery`**. Java is case-sensitive, so copying `QueryDslLdapQuery` verbatim from older prose can trigger `cannot find symbol`.
 
-Các API đã được Javadoc liệt kê:
+APIs listed in the Javadoc:
 
-| API | Tác dụng |
+| API | Purpose |
 | --- | --- |
-| `new QuerydslLdapQuery<>(ldapOperations, DirectoryPerson.class)` | Tạo query cho entity ODM bằng class |
-| `new QuerydslLdapQuery<>(ldapOperations, QDirectoryPerson.directoryPerson)` | Tạo query với `EntityPath` Querydsl |
-| `new QuerydslLdapQuery<>(ldapOperations, DirectoryPerson.class, customizer)` | Tùy chỉnh `LdapQueryBuilder` (API được Javadoc ghi **Since 2.6**) |
-| `where(Predicate...)` | Gắn điều kiện lọc vào query |
-| `list()` | Thực thi và lấy danh sách entity |
-| `uniqueResult()` | Truy xuất một kết quả duy nhất theo semantics của implementation |
+| `new QuerydslLdapQuery<>(ldapOperations, DirectoryPerson.class)` | Creates a query for an ODM entity by class |
+| `new QuerydslLdapQuery<>(ldapOperations, QDirectoryPerson.directoryPerson)` | Creates a query with a Querydsl `EntityPath` |
+| `new QuerydslLdapQuery<>(ldapOperations, DirectoryPerson.class, customizer)` | Customizes `LdapQueryBuilder` (API documented as **Since 2.6**) |
+| `where(Predicate...)` | Attaches filter conditions to the query |
+| `list()` | Executes and returns a list of entities |
+| `uniqueResult()` | Retrieves a single result according to implementation semantics |
 
-Lớp này nằm trong **`spring-data-ldap`**, package `org.springframework.data.ldap.repository.support`; nó **không** phải `JPAQuery` hay `SQLQuery` của Querydsl. Constructor nhận `LdapOperations`, mà `LdapTemplate` triển khai.
+This class lives in **`spring-data-ldap`**, package `org.springframework.data.ldap.repository.support`; it is **not** Querydsl's `JPAQuery` or `SQLQuery`. The constructor accepts `LdapOperations`, which `LdapTemplate` implements.
 
-Để tránh lỗi biên dịch khi dự án dùng phiên bản khác, kiểm tra bản đã resolve từ BOM Spring Boot và Javadoc đúng release trước khi chọn overload. Đặc biệt, constructor thứ ba chỉ có từ Spring Data LDAP 2.6.
+To avoid compile errors when a project uses a different version, check the version resolved by your Spring Boot BOM and the matching release Javadoc before choosing an overload. In particular, the third constructor has only existed since Spring Data LDAP 2.6.
 
-Nguồn Javadoc: [`QuerydslLdapQuery`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/QuerydslLdapQuery.html).
+Javadoc source: [`QuerydslLdapQuery`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/QuerydslLdapQuery.html).
 
-## 3. Dữ liệu mẫu: ánh xạ LDAP entry sang Java
+## 3. Sample Data: Mapping an LDAP Entry to Java
 
-Một entry người dùng ở directory test:
+A user entry in a test directory:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -86,12 +86,12 @@ mail: linh@example.org
 description: DevOps team
 ```
 
-- **DN** xác định entry trong cây: `uid=linh,ou=people,dc=example,dc=org`.
-- **`objectClass`** xác định schema; `inetOrgPerson` kế thừa từ `person` nên phải có `cn` và `sn`.
-- **`uid`, `mail`, `description`** có thể được tìm qua LDAP filter; các thuộc tính được phép phụ thuộc `objectClass` và schema server.
-- Tài khoản bind phải được phép đọc thuộc tính cần tìm, nếu không filter đúng cũng có thể không trả kết quả mong đợi.
+- **DN** identifies the entry in the tree: `uid=linh,ou=people,dc=example,dc=org`.
+- **`objectClass`** defines the schema; `inetOrgPerson` inherits from `person` and therefore requires `cn` and `sn`.
+- **`uid`, `mail`, `description`** can be searched via LDAP filters; allowed attributes depend on `objectClass` and the server schema.
+- The bind account must have permission to read the queried attributes; otherwise even a valid filter may fail to return expected results.
 
-Entity ODM minh họa:
+Illustrative ODM entity:
 
 ```java
 package com.example.directory.ldap;
@@ -146,44 +146,44 @@ public class DirectoryPerson {
 }
 ```
 
-Ở đây `@Id` là annotation của **Spring LDAP ODM**, không phải `jakarta.persistence.Id` hoặc `org.springframework.data.annotation.Id`. DN là kiểu `javax.naming.Name`; `@Entry.base="ou=people"` thường là base tương đối với `spring.ldap.base=dc=example,dc=org`.
+Here `@Id` is the **Spring LDAP ODM** annotation, not `jakarta.persistence.Id` or `org.springframework.data.annotation.Id`. The DN has type `javax.naming.Name`; `@Entry.base="ou=people"` is typically a base relative to `spring.ldap.base=dc=example,dc=org`.
 
-Bảng ánh xạ được sử dụng khi tạo filter:
+Mapping table used when generating filters:
 
-| Field Java / Q-model | LDAP attribute | Vai trò |
+| Java field / Q-model | LDAP attribute | Role |
 | --- | --- | --- |
-| `DirectoryPerson.uid` / `q.uid` | `uid` | Tên đăng nhập; có thể làm RDN |
-| `DirectoryPerson.commonName` / `q.commonName` | `cn` | Tên chung (`MUST` của `person`) |
-| `DirectoryPerson.surname` / `q.surname` | `sn` | Họ (`MUST` của `person`) |
-| `DirectoryPerson.email` / `q.email` | `mail` | Email tùy chọn |
-| `DirectoryPerson.dn` | DN | Định danh entry, khác attribute nghiệp vụ |
+| `DirectoryPerson.uid` / `q.uid` | `uid` | Username; can serve as RDN |
+| `DirectoryPerson.commonName` / `q.commonName` | `cn` | Common name (`MUST` on `person`) |
+| `DirectoryPerson.surname` / `q.surname` | `sn` | Surname (`MUST` on `person`) |
+| `DirectoryPerson.email` / `q.email` | `mail` | Optional email |
+| `DirectoryPerson.dn` | DN | Entry identifier, distinct from business attributes |
 
-**Quan trọng:** Dùng tên **field Java** trong Q-model như `q.surname`, không giả định sẽ có `q.sn`. Lớp translate/filter kết hợp metadata ODM để liên hệ property Java với LDAP attribute.
+**Important:** Use the **Java field** name in the Q-model such as `q.surname`; do not assume `q.sn` exists. The translation/filter layer uses ODM metadata to correlate Java properties with LDAP attributes.
 
-## 4. Cấu hình annotation processing để sinh `QDirectoryPerson`
+## 4. Configuring Annotation Processing to Generate `QDirectoryPerson`
 
-Spring Data LDAP cung cấp processor:
+Spring Data LDAP provides the processor:
 
 ```text
 org.springframework.data.ldap.repository.support.LdapAnnotationProcessor
 ```
 
-Processor nhận diện các class được chú thích bằng Spring LDAP ODM `@Entry`, rồi sinh Java Q-type. Chẳng hạn `DirectoryPerson` tạo `QDirectoryPerson` trong package tương ứng; lớp này chứa những path type-safe như `q.uid`, `q.surname` và `q.email`.
+The processor detects classes annotated with Spring LDAP ODM `@Entry` and generates Java Q-types. For instance, `DirectoryPerson` produces `QDirectoryPerson` in the corresponding package; this class contains type-safe paths like `q.uid`, `q.surname`, and `q.email`.
 
-### Dependency cần có
+### Required Dependencies
 
-Thông thường bạn cần:
+Typically you need:
 
-1. `spring-boot-starter-data-ldap` để dùng Spring Data LDAP/ODM.
-2. Querydsl **core** tại runtime cho các kiểu `Predicate`, `BooleanExpression` và `BooleanBuilder`.
-3. Querydsl **APT/codegen** trên annotation processor path.
-4. `spring-data-ldap` trên annotation processor path, vì processor `LdapAnnotationProcessor` nằm tại đây.
+1. `spring-boot-starter-data-ldap` for Spring Data LDAP/ODM.
+2. Querydsl **core** at runtime for `Predicate`, `BooleanExpression`, and `BooleanBuilder`.
+3. Querydsl **APT/codegen** on the annotation processor path.
+4. `spring-data-ldap` on the annotation processor path, since `LdapAnnotationProcessor` resides there.
 
-Đối với Gradle Groovy DSL, có thể bắt đầu như sau:
+For Gradle Groovy DSL, you can start with:
 
 ```groovy
-// Đặt querydslVersion trong gradle.properties theo version
-// đã kiểm tra tương thích với Spring Data LDAP của dự án.
+// Set querydslVersion in gradle.properties to a version
+// verified compatible with your project's Spring Data LDAP.
 def querydslVersion = project.property("querydslVersion")
 
 dependencies {
@@ -202,9 +202,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Trong `gradle.properties`, đặt `querydslVersion` bằng phiên bản phù hợp dự án và giải quyết dependency qua BOM/lockfile. **Đừng copy classifier hoặc nhóm artifact từ ví dụ Querydsl JPA/SQL một cách máy móc**: chúng dùng processor và annotation khác LDAP. Với các nhánh Spring Data hỗ trợ **fork OpenFeign** của Querydsl (`io.github.openfeign.querydsl`), kiểm tra tài liệu tương thích và chọn **một nhóm artifact nhất quán**; không pha trộn ngẫu nhiên core của fork với apt của một nhánh khác.
+In `gradle.properties`, set `querydslVersion` to a version appropriate for your project and resolve dependencies via a BOM/lockfile. **Do not blindly copy classifiers or artifact groups from Querydsl JPA/SQL examples**: they use processors and annotations different from LDAP. For Spring Data branches that support the **OpenFeign fork** of Querydsl (`io.github.openfeign.querydsl`), check compatibility docs and choose **one consistent artifact group**; never mix the fork's core with apt from another branch.
 
-Với Maven, cấu hình `maven-compiler-plugin` để annotation processor path có Spring Data LDAP và Querydsl APT, đồng thời khai báo processor tường minh:
+With Maven, configure `maven-compiler-plugin` so the annotation processor path includes Spring Data LDAP and Querydsl APT, and declare the processor explicitly:
 
 ```xml
 <annotationProcessors>
@@ -214,21 +214,21 @@ Với Maven, cấu hình `maven-compiler-plugin` để annotation processor path
 </annotationProcessors>
 ```
 
-Đoạn XML là **một phần cấu hình compiler plugin**, không phải `pom.xml` đầy đủ. Khi cần build tái lập, thêm `annotationProcessorPaths` với **version đã được quản lý/khóa** và kiểm tra plugin version; đặc biệt không dựa vào auto-discovery processor ở JDK mới. Xem hướng dẫn [Spring Data LDAP — Setting up Annotation Processing](https://docs.spring.io/spring-data/ldap/reference/repositories/core-extensions.html).
+This XML snippet is **part of the compiler plugin configuration**, not a complete `pom.xml`. For reproducible builds, add `annotationProcessorPaths` with **managed/pinned versions** and check the plugin version; specifically, do not rely on automatic processor discovery on newer JDKs. See [Spring Data LDAP — Setting up Annotation Processing](https://docs.spring.io/spring-data/ldap/reference/repositories/core-extensions.html).
 
-### Xác minh Q-class đã được sinh
+### Verifying `QDirectoryPerson` Was Generated
 
-Sau khi compile, thư mục generated sources của dự án sẽ có lớp `QDirectoryPerson`. IDE cần nhận diện thư mục này là generated source để có code completion. Ví dụ cách dùng:
+After compiling, the project's generated sources directory will contain `QDirectoryPerson`. The IDE must recognize this directory as generated sources for code completion. Example usage:
 
 ```java
 QDirectoryPerson q = QDirectoryPerson.directoryPerson;
 ```
 
-Nếu compile báo `cannot find symbol: QDirectoryPerson`, kiểm tra processor path, compiler args, package `@Entry`, tên Q-class và log annotation processing **trước khi** sửa code filter.
+If compilation reports `cannot find symbol: QDirectoryPerson`, check the processor path, compiler args, `@Entry` package, Q-class name, and annotation processing logs **before** editing filter code.
 
-## 5. Điều kiện cơ bản với `QuerydslLdapQuery`
+## 5. Basic Conditions with `QuerydslLdapQuery`
 
-Giả sử `LdapTemplate` đã được Spring Boot cấu hình dựa trên `ContextSource`:
+Assume `LdapTemplate` is configured by Spring Boot via `ContextSource`:
 
 ```yaml
 spring:
@@ -239,9 +239,9 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Đây là cấu hình cho LDAP server **test cục bộ**. Khi triển khai, dùng LDAPS/StartTLS và xác thực chứng chỉ nếu phù hợp, bảo vệ mật khẩu bind bằng secret management. `spring.ldap.base` quyết định hậu tố DN chung.
+This is a configuration for a **local test** LDAP server. In production, use LDAPS/StartTLS with certificate verification when appropriate and protect the bind password via secret management. `spring.ldap.base` sets the common DN suffix.
 
-Dùng lớp query trực tiếp:
+Using the query class directly:
 
 ```java
 package com.example.directory.ldap;
@@ -274,23 +274,23 @@ public final class PersonQueryService {
 }
 ```
 
-**Ý nghĩa từng bước:**
+**Step-by-step meaning:**
 
-1. `QDirectoryPerson` cung cấp path type-safe từ entity ODM.
-2. `q.surname.eq("Nguyen")` là điều kiện so khớp field Java `surname`; ODM map field này sang LDAP attribute `sn`.
-3. `q.uid.eq("linh")` thêm điều kiện trên attribute `uid`.
-4. `and(...)` kết hợp hai điều kiện thành một `Predicate`.
-5. `where(...)` chuyển predicate vào query, còn `list()` thực thi LDAP search và ánh xạ entry tìm được thành `DirectoryPerson`.
+1. `QDirectoryPerson` provides type-safe paths from the ODM entity.
+2. `q.surname.eq("Nguyen")` matches the Java field `surname`; ODM maps this field to the LDAP attribute `sn`.
+3. `q.uid.eq("linh")` adds a condition on attribute `uid`.
+4. `and(...)` combines both conditions into a single `Predicate`.
+5. `where(...)` passes the predicate to the query, while `list()` executes the LDAP search and maps matched entries to `DirectoryPerson`.
 
-Về **ý nghĩa**, filter mong muốn tương đương:
+Logically, the intended filter corresponds to:
 
 ```ldap
 (&(sn=Nguyen)(uid=linh))
 ```
 
-Đây là **minh họa logic** chứ không cam kết chuỗi filter LDAP server nhận được luôn y hệt từng ký tự. Implementation có thể bổ sung điều kiện `objectClass` từ entity, điều kiện base/scope hoặc chuẩn hóa biểu thức. Hãy kiểm chứng LDAP operation trong integration test.
+This is a **logical illustration**, not a promise that the filter string received by the LDAP server is character-for-character identical. The implementation may add `objectClass` criteria from the entity, base/scope constraints, or normalized expressions. Verify the LDAP operation in integration tests.
 
-### `list()` và `uniqueResult()` khác nhau
+### How `list()` Differs from `uniqueResult()`
 
 ```java
 var q = QDirectoryPerson.directoryPerson;
@@ -306,16 +306,16 @@ var one = new QuerydslLdapQuery<>(
         .uniqueResult();
 ```
 
-`list()` thích hợp khi có nhiều entry. `uniqueResult()` dành cho truy vấn **kỳ vọng nhiều nhất một kết quả**; không biến `uid` thành thuộc tính unique toàn directory. Kiểm tra semantics của bản Spring Data LDAP đang dùng đối với 0 hoặc nhiều hơn 1 match, và đảm bảo sự duy nhất bằng schema/quy tắc ứng dụng, phạm vi tìm kiếm hoặc DN khi cần.
+`list()` is suitable when multiple entries may match. `uniqueResult()` is meant for queries **expecting at most one result**; it does not make `uid` globally unique across the directory. Check the semantics of your Spring Data LDAP version for 0 or more than 1 match, and guarantee uniqueness via schema/application rules, search scope, or DN when needed.
 
-## 6. Kết hợp `AND`, `OR`, `NOT` và wildcard an toàn
+## 6. Combining `AND`, `OR`, `NOT`, and Safe Wildcards
 
-Với Q-model, bạn có thể mô tả điều kiện phức tạp mà không tự lắp chuỗi filter LDAP:
+With the Q-model, you can express complex conditions without assembling raw LDAP filter strings:
 
 ```java
 QDirectoryPerson q = QDirectoryPerson.directoryPerson;
 
-// Họ Nguyen và uid thuộc một trong hai giá trị.
+// Surname is Nguyen and uid is one of two values.
 var predicate = q.surname.eq("Nguyen")
         .and(q.uid.eq("linh").or(q.uid.eq("mai")));
 
@@ -325,39 +325,39 @@ List<DirectoryPerson> result =
                 .list();
 ```
 
-Logic tương đương:
+Logical equivalent:
 
 ```ldap
 (&(sn=Nguyen)(|(uid=linh)(uid=mai)))
 ```
 
-Một ví dụ loại trừ:
+An exclusion example:
 
 ```java
 var predicate = q.surname.eq("Nguyen")
         .and(q.uid.eq("disabled-user").not());
 ```
 
-Logic tương đương `(&(sn=Nguyen)(!(uid=disabled-user)))`. Querydsl sẽ biểu diễn `not()` thành predicate phủ định.
+Logically equivalent to `(&(sn=Nguyen)(!(uid=disabled-user)))`. Querydsl represents `not()` as a negated predicate.
 
-### `startsWith` và `contains` có phải SQL LIKE?
+### Are `startsWith` and `contains` Like SQL LIKE?
 
-Biểu thức Querydsl như:
+Querydsl expressions such as:
 
 ```java
 var startsWith = q.uid.startsWith("lin");
 var contains = q.commonName.contains("Ng");
 ```
 
-thường được backend LDAP diễn giải thành **substring filter**, ví dụ về mặt ý nghĩa `(uid=lin*)` hoặc `(cn=*Ng*)`. Nhưng LDAP substring filter, `LIKE` của SQL và so khớp chuỗi Java **không hoàn toàn tương đương**: kết quả còn phụ thuộc LDAP schema, matching rule, case handling, dấu tiếng Việt và hỗ trợ của bộ chuyển Querydsl.
+are typically interpreted by the LDAP backend as **substring filters**, logically corresponding to `(uid=lin*)` or `(cn=*Ng*)`. However, LDAP substring filters, SQL `LIKE`, and Java string matching are **not completely equivalent**: results depend on the LDAP schema, matching rules, case handling, Vietnamese diacritics, and Querydsl translator support.
 
-**Quy tắc an toàn:** dùng API predicate với **giá trị đầu vào**, không tự nối `"(uid=" + userValue + "*)"` hay chuỗi wildcard vào filter. Nếu người dùng nhập ký tự `*`, dấu ngoặc hoặc dấu gạch chéo, cần kiểm thử để đảm bảo chúng được escape như **giá trị** thay vì đổi cấu trúc filter. Không giả định mọi toán tử Querydsl (regex, math, joins) đều được translator LDAP hỗ trợ.
+**Safety rule:** pass **input values** to the predicate API; never manually concatenate `"(uid=" + userValue + "*)"` or wildcard strings into filters. If a user supplies `*`, parentheses, or backslashes, write tests to confirm they are escaped as **values** rather than altering filter structure. Do not assume all Querydsl operators (regex, math, joins) are supported by the LDAP translator.
 
-## 7. Xây điều kiện động bằng `BooleanBuilder`
+## 7. Building Dynamic Conditions with `BooleanBuilder`
 
-Một API tìm nhân viên có thể nhận ba tham số tùy chọn: `surname`, `uidPrefix` và `hasEmail`. Nếu không nhập tiêu chí nào, ứng dụng **không nên quét toàn bộ directory** vô ý.
+An employee search API might accept three optional parameters: `surname`, `uidPrefix`, and `hasEmail`. If none are supplied, the application **should not inadvertently scan the entire directory**.
 
-Ví dụ service:
+Service example:
 
 ```java
 package com.example.directory.ldap;
@@ -386,7 +386,7 @@ public final class PersonAdvancedSearch {
 
         if (noSurname && noPrefix && !hasEmail) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một điều kiện tìm kiếm");
+                "At least one search condition is required");
         }
 
         QDirectoryPerson q = QDirectoryPerson.directoryPerson;
@@ -416,20 +416,20 @@ public final class PersonAdvancedSearch {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `BooleanBuilder` hỗ trợ thêm `and(...)` theo điều kiện runtime mà vẫn giữ kiểu `Predicate`.
-- `q.email.isNotNull()` biểu đạt nhu cầu kiểm tra **có thuộc tính email**, thường chuyển về LDAP presence filter `(mail=*)`. Chưa chắc `mail` có định dạng email hợp lệ; đây là yêu cầu nghiệp vụ cần validate riêng.
-- `base("ou=people")` và `searchScope(SUBTREE_SCOPE)` giới hạn **vùng tìm** thay vì quét toàn directory.
-- `countLimit(200)` là **giới hạn số entry của một search**, không phải LDAP paging. `timeLimit(5_000)` chỉ giới hạn thời gian tìm kiếm (theo API), không bảo đảm HTTP request luôn kết thúc đúng 5 giây.
-- Từ Spring Data LDAP **2.6**, constructor có `Consumer<LdapQueryBuilder>` dùng cho việc tùy chỉnh `base`, `scope` và các search controls. Nếu dự án dùng phiên bản cũ hơn, chọn API tương thích hoặc dùng trực tiếp `LdapTemplate` với `LdapQueryBuilder`.
-- Dù có limit, server vẫn có thể trả lỗi size/time limit tùy cấu hình; kết quả bị cắt **không đồng nghĩa đã đọc toàn bộ directory**.
+- `BooleanBuilder` lets you append `and(...)` dynamically at runtime while preserving the `Predicate` type.
+- `q.email.isNotNull()` expresses checking whether the **email attribute is present**, typically translated to the LDAP presence filter `(mail=*)`. That does not ensure `mail` has a valid email format; business validation is still required separately.
+- `base("ou=people")` and `searchScope(SUBTREE_SCOPE)` constrain the **search region** instead of scanning the entire directory.
+- `countLimit(200)` is an **entry cap on a single search**, not LDAP pagination. `timeLimit(5_000)` only bounds the search time (per the API); it does not guarantee an HTTP request finishes within 5 seconds.
+- Since Spring Data LDAP **2.6**, the constructor accepts a `Consumer<LdapQueryBuilder>` for customizing `base`, `scope`, and search controls. If your project uses an older version, select a compatible API or use `LdapTemplate` directly with `LdapQueryBuilder`.
+- Even with limits set, the server can still return size/time limit errors depending on configuration; truncated results **do not mean you have read the entire directory**.
 
-Nếu API nghiệp vụ cho phép tìm nhiều điều kiện OR, có thể xây hai `BooleanExpression` rồi `or(...)`; cần đặt ngoặc logic đúng để không vô tình mở rộng điều kiện lọc ra toàn bộ OU.
+If business logic allows searching across multiple OR conditions, build two `BooleanExpression`s and combine them with `or(...)`; use proper logical grouping so you do not accidentally widen the filter to an entire OU.
 
-## 8. Hai cách khởi tạo `QuerydslLdapQuery`
+## 8. Two Ways to Instantiate `QuerydslLdapQuery`
 
-Ngoài constructor nhận `Class<K>`, Javadoc còn hỗ trợ `EntityPath<K>` — tức Q-type:
+Beyond the constructor accepting `Class<K>`, the Javadoc also supports `EntityPath<K>` — i.e., the Q-type:
 
 ```java
 QDirectoryPerson q = QDirectoryPerson.directoryPerson;
@@ -440,20 +440,20 @@ List<DirectoryPerson> result =
         .list();
 ```
 
-Lựa chọn:
+Options:
 
-| Cách khởi tạo | Khi nào dùng |
+| Instantiation style | When to use |
 | --- | --- |
-| `(ldapOperations, DirectoryPerson.class)` | Thuận tiện nếu đã có entity class |
-| `(ldapOperations, QDirectoryPerson.directoryPerson)` | Muốn truyền type-safe `EntityPath` |
-| `(ldapOperations, DirectoryPerson.class, builder -> ...)` | Cần bổ sung search base, scope, count/time limit |
-| `QuerydslPredicateExecutor` trên repository | Muốn dùng cùng `Predicate` qua repository abstraction |
+| `(ldapOperations, DirectoryPerson.class)` | Convenient when you already have the entity class |
+| `(ldapOperations, QDirectoryPerson.directoryPerson)` | When you want to pass a type-safe `EntityPath` |
+| `(ldapOperations, DirectoryPerson.class, builder -> ...)` | When you need to customize search base, scope, or count/time limits |
+| `QuerydslPredicateExecutor` on a repository | When you want to pass the same `Predicate` through the repository abstraction |
 
-Chúng là các API **LDAP-specific**, không được thay bằng `JPAQueryFactory`. `QuerydslLdapQuery` chỉ có tập method như `where`, `list`, `uniqueResult` theo Javadoc, không có chuỗi API SQL quen thuộc như `select`, `from`, `leftJoin`, `groupBy`, `offset`.
+These are **LDAP-specific** APIs; never replace them with `JPAQueryFactory`. `QuerydslLdapQuery` only exposes methods like `where`, `list`, and `uniqueResult` per its Javadoc—not SQL-style chains such as `select`, `from`, `leftJoin`, `groupBy`, or `offset`.
 
-## 9. Tái sử dụng predicate qua repository
+## 9. Reusing Predicates Through a Repository
 
-Nếu repository Spring Data LDAP được cấu hình đúng, nó có thể mở rộng `QuerydslPredicateExecutor`:
+When a Spring Data LDAP repository is properly configured, it can extend `QuerydslPredicateExecutor`:
 
 ```java
 package com.example.directory.ldap;
@@ -467,7 +467,7 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Tái sử dụng cùng biểu thức:
+Reusing the same expression:
 
 ```java
 QDirectoryPerson q = QDirectoryPerson.directoryPerson;
@@ -482,28 +482,28 @@ long count = repository.count(predicate);
 boolean exists = repository.exists(predicate);
 ```
 
-Hãy ưu tiên kế thừa **interface `QuerydslPredicateExecutor`** trên repository; lớp implementation nội bộ `QuerydslLdapPredicateExecutor` được Spring Data sử dụng để thực thi và không cần tự khởi tạo trong code nghiệp vụ.
+Prefer extending the **`QuerydslPredicateExecutor` interface** on your repository; the internal implementation class `QuerydslLdapPredicateExecutor` is used under the hood by Spring Data and does not need to be instantiated directly in business code.
 
-Tránh dùng trực tiếp lớp `QuerydslLdapRepository` trong mã mới: Javadoc đã đánh dấu **deprecated từ Spring Data LDAP 2.6**, thay bằng `QuerydslLdapPredicateExecutor` trong hạ tầng.
+Avoid using `QuerydslLdapRepository` directly in new code: the Javadoc marks it **deprecated since Spring Data LDAP 2.6**, replaced by `QuerydslLdapPredicateExecutor` in the infrastructure.
 
-**Lưu ý quan trọng:** interface `QuerydslPredicateExecutor` có thể kế thừa các method nhận `Sort` hoặc `Pageable` từ Spring Data Commons, nhưng tài liệu Spring LDAP nêu rằng **paging và sorting không được repository LDAP hỗ trợ**. Không mặc định những method đó hoạt động như repository JPA. Với LDAP paged results, cần `LdapTemplate` và RFC 2696 control khi directory hỗ trợ.
+**Important note:** `QuerydslPredicateExecutor` may inherit methods accepting `Sort` or `Pageable` from Spring Data Commons, yet Spring LDAP documentation states that **paging and sorting are not supported by LDAP repositories**. Do not assume those methods behave like JPA repositories. For LDAP paged results, use `LdapTemplate` and the RFC 2696 control when supported by the directory.
 
-## 10. Querydsl khác `LdapQueryBuilder` như thế nào?
+## 10. How Does Querydsl Differ from `LdapQueryBuilder`?
 
-Cả hai đều hướng đến tìm LDAP entry nhưng có điểm nhấn khác nhau:
+Both target searching LDAP entries, with different emphases:
 
-| Tiêu chí | `QuerydslLdapQuery` | `LdapQueryBuilder` |
+| Criterion | `QuerydslLdapQuery` | `LdapQueryBuilder` |
 | --- | --- | --- |
-| Kiểu điều kiện | `Predicate` từ Q-model sinh tự động | `where("attribute").is(...)` |
-| Gắn với entity Java | Có, dùng Q-type và ODM | Không bắt buộc; làm việc với tên LDAP attribute |
-| Động theo nhiều tiêu chí | `BooleanBuilder`, `BooleanExpression` | Fluent filter/`LdapQuery` và các helper |
-| Cấu hình base, scope, limits | Qua constructor customizer ở version phù hợp | Trực tiếp qua builder |
-| Cần annotation processing | **Có** để sinh Q-type tự động | Không |
-| Kết quả | Entity ODM khi dùng `list()` | `LdapTemplate.search/find` với mapper/ODM |
-| LDAP controls nâng cao | Không phải mục tiêu API cơ bản | `LdapTemplate`/`LdapOperations` tùy control |
-| Độ linh hoạt với operator không phổ biến | Phụ thuộc Querydsl LDAP translator | Phụ thuộc LDAP filter builder hoặc API thấp hơn |
+| Condition style | `Predicate` from auto-generated Q-model | `where("attribute").is(...)` |
+| Tied to Java entity | Yes, uses Q-types and ODM | Optional; works with LDAP attribute names |
+| Dynamic multi-criteria | `BooleanBuilder`, `BooleanExpression` | Fluent filter/`LdapQuery` and helpers |
+| Base, scope, limits config | Via constructor customizer on supported versions | Directly through the builder |
+| Requires annotation processing | **Yes**, to auto-generate Q-types | No |
+| Output | ODM entities via `list()` | `LdapTemplate.search/find` with mapper/ODM |
+| Advanced LDAP controls | Not the goal of the basic API | `LdapTemplate`/`LdapOperations` per control |
+| Flexibility for uncommon operators | Depends on the Querydsl LDAP translator | Depends on LDAP filter builder or lower-level API |
 
-Ví dụ tương đương với `LdapQueryBuilder`:
+Equivalent example using `LdapQueryBuilder`:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -517,66 +517,66 @@ List<DirectoryPerson> result = ldapTemplate.find(
 );
 ```
 
-Ở đây dùng tên **LDAP attribute** `sn`/`uid`, trong khi Querydsl dùng field Java `surname`/`uid`. Hai cách đều hợp lý; không nhất thiết dùng Querydsl cho một truy vấn đơn giản cố định.
+Here, **LDAP attribute** names `sn`/`uid` are used, whereas Querydsl uses the Java fields `surname`/`uid`. Both approaches are valid; you do not have to use Querydsl for a simple fixed query.
 
-Dù dùng API nào, hãy đặt search base/scope hợp lý và hiểu DN/objectClass của entity. Một `@Entry` không khớp schema thật hoặc sai `spring.ldap.base` làm truy vấn sai dù predicate Java biên dịch.
+Regardless of the API, set a sensible search base/scope and understand your entity's DN/objectClass. An `@Entry` misaligned with the real schema or a wrong `spring.ldap.base` causes queries to fail even when the Java predicate compiles.
 
-## 11. An toàn LDAP filter và giới hạn nghiệp vụ
+## 11. LDAP Filter Safety and Business Boundaries
 
-Querydsl giúp giảm lỗi do tự nối filter, nhưng **type-safe không đồng nghĩa toàn bộ API tự an toàn**. Cần thiết kế ở nhiều tầng.
+Querydsl reduces errors from hand-concatenating filters, yet **type-safe does not make the entire API automatically secure**. Defense in depth is still required.
 
-### 11.1. Không nội suy chuỗi filter từ input
+### 11.1. Never Interpolate Filter Strings from Input
 
-Không dùng:
+Do not write:
 
 ```java
-// Sai: userValue có thể chứa *, ), (, \ và tạo filter ngoài ý muốn.
+// Wrong: userValue may contain *, ), (, \ and inject unintended filter clauses.
 String unsafe = "(uid=" + userValue + ")";
 ```
 
-Thay vào đó, xây predicate từ giá trị input:
+Instead, build a predicate from the input value:
 
 ```java
 var predicate = QDirectoryPerson.directoryPerson.uid.eq(userValue);
 ```
 
-Và kiểm thử thực tế với input như `a*b`, `)(|(uid=*))`, ký tự backslash và Unicode để chắc rằng giá trị không làm biến đổi cấu trúc filter. Nên giới hạn độ dài và charset hợp lệ của `uid` theo policy nghiệp vụ, đồng thời không cho phép client gửi **tên attribute tùy ý** hoặc toàn bộ Predicate expression thô để server thực thi.
+And actually test with inputs like `a*b`, `)(|(uid=*))`, backslashes, and Unicode to verify values do not alter filter structure. Enforce length and character-set limits on `uid` per business policy, and never let clients send **arbitrary attribute names** or raw Predicate expressions for server execution.
 
-Nếu cần tự xây DN, dùng `LdapNameBuilder`; **DN escaping khác LDAP filter escaping** (RFC 4514 so với RFC 4515). Không copy bộ escape của DN sang filter hay ngược lại.
+If you need to construct a DN manually, use `LdapNameBuilder`; **DN escaping differs from LDAP filter escaping** (RFC 4514 vs. RFC 4515). Never reuse DN escaping logic for filters or vice versa.
 
-### 11.2. Phân quyền và dữ liệu trả về
+### 11.2. Authorization and Returned Data
 
-Một predicate chỉ làm hẹp tập kết quả; **ACL của LDAP directory** mới quyết định tài khoản bind được xem entry/attribute nào. Với tìm kiếm danh bạ, dùng service account chỉ đọc, giới hạn attributes cần trả về và không log password hoặc dữ liệu nhạy cảm.
+A predicate only narrows results; the **LDAP directory's ACLs** govern which entries and attributes the bind account can view. For directory searches, use a read-only service account, restrict returned attributes, and never log passwords or sensitive data.
 
-Đừng mặc định rằng `uid`/`mail` luôn unique trên toàn directory. LDAP matching rules tùy schema và server. Với `uniqueResult()`, cần kiểm tra rằng base DN và filter làm kết quả thật sự duy nhất; kết quả hơn một entry là sự cố dữ liệu/điều kiện cần xử lý.
+Do not assume `uid`/`mail` are always unique across the whole directory. LDAP matching rules depend on schema and server. With `uniqueResult()`, verify that the base DN and filter truly guarantee uniqueness; matching more than one entry signals a data or criteria issue that must be handled.
 
-### 11.3. Không giả định mọi biểu thức Querydsl đều dịch được
+### 11.3. Do Not Assume Every Querydsl Expression Translates
 
-LDAP filter hỗ trợ equality, presence, substring, logic AND/OR/NOT, cùng một số matching rules mở rộng tùy server. Các phép toán SQL như join, subquery, phép tính số học hay regex kiểu Querydsl JPA **không mặc nhiên có bản dịch LDAP**.
+LDAP filters support equality, presence, substring, logical AND/OR/NOT, and certain server-dependent extensible matching rules. SQL constructs like joins, subqueries, arithmetic expressions, or Querydsl JPA-style regex **do not automatically have an LDAP translation**.
 
-Khi một toán tử không được hỗ trợ, translator có thể báo lỗi hoặc có semantics khác kỳ vọng. Cần test có dữ liệu mẫu để xác nhận `startsWith`, `contains`, `isNotNull` và cách xử lý chữ hoa/thường.
+When an operator is unsupported, the translator may throw an error or exhibit unexpected semantics. Write tests with sample data to verify `startsWith`, `contains`, `isNotNull`, and case sensitivity.
 
-## 12. Những lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `cannot find symbol: QueryDslLdapQuery` | Viết tên cũ trong tài liệu; Javadoc dùng `QuerydslLdapQuery` | Import `org.springframework.data.ldap.repository.support.QuerydslLdapQuery` |
-| `cannot find symbol: QDirectoryPerson` | Chưa chạy `LdapAnnotationProcessor`, generated source chưa được IDE nhận | Bổ sung annotation processor path/`-processor` và build lại |
-| `NoClassDefFoundError: com/querydsl/...` | Thiếu `querydsl-core` runtime hoặc version không tương thích | Kiểm tra dependency tree và chọn nhóm Querydsl đồng nhất |
-| `NoSuchMethodError` với constructor customizer | Spring Data LDAP bản cũ hơn overload được giới thiệu 2.6 hoặc version conflict | Đối chiếu Javadoc của bản resolved |
-| Querydsl predicate biên dịch nhưng trả rỗng | Base DN/scope, `@Entry.objectClasses`, LDAP attribute mapping hoặc ACL sai | Test bằng `ldapsearch`, đối chiếu LDIF, DN và schema |
-| Filter theo `surname` nhưng server lưu `sn` | Entity thiếu `@Attribute(name="sn")` | Sửa ODM mapping và sinh lại Q-class |
-| `uniqueResult()` gặp nhiều match | `uid` không unique trong phạm vi tìm hoặc filter quá rộng | Làm rõ điều kiện định danh và base DN, không bỏ qua dữ liệu trùng |
-| Query trả quá nhiều dữ liệu | Không có điều kiện, base ở root, không có limit | Bắt buộc tối thiểu một predicate, giới hạn base/size/time |
-| `countLimit(100)` chỉ trả 100 entry, không có trang 2 | Count limit không phải pagination | Dùng RFC 2696 Simple Paged Results Control qua `LdapTemplate` |
-| `UnsupportedOperationException` / lỗi translator | Dùng Querydsl operator LDAP không hỗ trợ | Thay bằng predicate đơn giản hoặc `LdapQueryBuilder`/API LDAP phù hợp |
-| `NameNotFoundException` | `spring.ldap.base` và `@Entry.base` ghép sai hoặc OU chưa tồn tại | Kiểm tra DN tương đối và cây directory |
+| `cannot find symbol: QueryDslLdapQuery` | Copied older doc spelling; Javadoc uses `QuerydslLdapQuery` | Import `org.springframework.data.ldap.repository.support.QuerydslLdapQuery` |
+| `cannot find symbol: QDirectoryPerson` | `LdapAnnotationProcessor` has not run, or generated sources not recognized by IDE | Add annotation processor path/`-processor` and rebuild |
+| `NoClassDefFoundError: com/querydsl/...` | Missing `querydsl-core` at runtime or incompatible versions | Inspect dependency tree and choose a consistent Querydsl artifact group |
+| `NoSuchMethodError` on customizer constructor | Spring Data LDAP older than the 2.6 overload or version conflict | Check Javadoc for the resolved version |
+| Querydsl predicate compiles yet returns empty | Wrong base DN/scope, `@Entry.objectClasses`, LDAP attribute mapping, or ACLs | Test with `ldapsearch`, compare LDIF, DN, and schema |
+| Filtering on `surname`, but server stores `sn` | Entity missing `@Attribute(name="sn")` | Fix ODM mapping and regenerate Q-class |
+| `uniqueResult()` matches multiple entries | `uid` not unique in search scope or filter too broad | Tighten identifying criteria and base DN; do not ignore duplicates |
+| Query returns too much data | Missing conditions, base at root, or no limits | Require at least one predicate and bound base/size/time |
+| `countLimit(100)` returns only 100 entries with no page 2 | Count limit is not pagination | Use RFC 2696 Simple Paged Results Control via `LdapTemplate` |
+| `UnsupportedOperationException` / translator error | Used a Querydsl operator unsupported by LDAP | Replace with a simpler predicate or `LdapQueryBuilder`/appropriate LDAP API |
+| `NameNotFoundException` | Miscombined `spring.ldap.base` and `@Entry.base` or missing OU | Verify relative DNs and directory tree |
 
-**Đọc log có chọn lọc:** exception Java có thể là lớp bao ngoài lỗi LDAP server (`noSuchObject=32`, `insufficientAccessRights=50`). Cần kiểm tra root cause, nhưng không bật debug logging khiến password, filter chứa PII hoặc bind DN nhạy cảm bị ghi lại trong production.
+**Read logs selectively:** Java exceptions often wrap LDAP server errors (`noSuchObject=32`, `insufficientAccessRights=50`). Inspect the root cause, but avoid enabling debug logging that writes passwords, PII-laden filters, or sensitive bind DNs in production.
 
-## 13. Kiểm thử với directory test
+## 13. Testing with a Test Directory
 
-Tạo cấu trúc:
+Create the structure:
 
 ```ldif
 dn: dc=example,dc=org
@@ -619,22 +619,22 @@ cn: Lan Nguyen
 sn: Nguyen
 ```
 
-Nếu directory đã có base và OU, **không nhập lại** các entry đó. Chỉ thử tạo/đổi dữ liệu trên server dành cho test. Cần schema `inetOrgPerson`, đủ quyền và kết nối được bảo vệ phù hợp.
+If the directory already contains the base and OU, **do not re-import** those entries. Create or modify data only on a dedicated test server. Ensure the `inetOrgPerson` schema, sufficient permissions, and an appropriately secured connection are in place.
 
-### Kịch bản kiểm thử
+### Test Scenarios
 
-1. **Q-model sinh thành công:** sau compile tồn tại `QDirectoryPerson`, IDE nhận `q.surname` và `q.uid`.
-2. **AND:** `q.surname.eq("Nguyen").and(q.uid.eq("linh"))` trả đúng một người.
-3. **OR:** `q.uid.eq("linh").or(q.uid.eq("mai"))` trả đúng hai người.
-4. **Presence:** `q.email.isNotNull()` trả hai người có `mail` trong LDIF; `lan` không có email.
-5. **Dynamic filter:** tìm theo `surname=Nguyen`, `uidPrefix=la`, `hasEmail=false` trả `lan`.
-6. **No criteria:** gọi API tìm kiếm không có tiêu chí phải bị validation chặn, thay vì search toàn bộ.
-7. **Giới hạn:** `countLimit(1)` chỉ lấy tối đa một entry từ truy vấn nhiều match; kiểm tra không có cookie trang kế.
-8. **Escape input:** truyền giá trị có `*`, ngoặc và backslash; filter không bị mở rộng thành tìm mọi người.
-9. **Schema/ACL:** dùng tài khoản không được đọc `mail` (nếu server test cho phép), quan sát khác biệt với tài khoản có quyền.
-10. **Đối chiếu LDAP trực tiếp:** so sánh kết quả Querydsl với `ldapsearch` cùng base/scope/filter để phân biệt lỗi mapping với dữ liệu server.
+1. **Q-model generated successfully:** after compilation, `QDirectoryPerson` exists and the IDE recognizes `q.surname` and `q.uid`.
+2. **AND:** `q.surname.eq("Nguyen").and(q.uid.eq("linh"))` returns exactly one person.
+3. **OR:** `q.uid.eq("linh").or(q.uid.eq("mai"))` returns exactly two people.
+4. **Presence:** `q.email.isNotNull()` returns the two people who have `mail` in the LDIF; `lan` has no email.
+5. **Dynamic filter:** searching with `surname=Nguyen`, `uidPrefix=la`, `hasEmail=false` returns `lan`.
+6. **No criteria:** invoking the search API without any criterion must be rejected by validation rather than scanning everything.
+7. **Limits:** `countLimit(1)` retrieves at most one entry from a multi-match query; verify no next-page cookie is returned.
+8. **Input escaping:** pass values containing `*`, parentheses, and backslashes; the filter must not expand into matching everyone.
+9. **Schema/ACL:** use an account without read permission on `mail` (if supported by the test server) and observe the difference compared to a privileged account.
+10. **Direct LDAP cross-check:** compare Querydsl results with `ldapsearch` using the same base/scope/filter to separate mapping issues from server data.
 
-Ví dụ xác minh bằng OpenLDAP client:
+Verification example with OpenLDAP client:
 
 ```bash
 ldapsearch -x \
@@ -644,64 +644,64 @@ ldapsearch -x \
   "(&(sn=Nguyen)(uid=linh))" dn uid sn cn mail
 ```
 
-Nếu phải bind để tìm kiếm, dùng `-D "DN..." -W` trên kết nối LDAPS/StartTLS, không đưa secret trực tiếp vào command line.
+If binding is required to search, pass `-D "DN..." -W` over an LDAPS/StartTLS connection rather than putting secrets directly on the command line.
 
-## 14. Tình huống thực tế: công cụ tìm kiếm người dùng trong nội bộ
+## 14. Real-World Scenario: Internal User Lookup Tool
 
-Yêu cầu nghiệp vụ: màn hình quản trị có ba filter `Họ`, `UID bắt đầu bằng`, `Có email`. Người dùng có thể bỏ qua một hoặc nhiều filter, nhưng không được search rỗng.
+Business requirement: an admin screen has three filters: `Surname`, `UID starts with`, and `Has email`. Users may omit one or more filters, but empty searches are forbidden.
 
-Thiết kế:
+Design:
 
 ```mermaid
 flowchart TD
-    A["Nhập điều kiện từ UI"] --> B["Validate input và giới hạn độ dài"]
-    B --> C{"Có ít nhất một filter?"}
-    C -->|"Không"| D["Trả lỗi nghiệp vụ; không search"]
-    C -->|"Có"| E["Xây Predicate qua QDirectoryPerson"]
+    A["Receive criteria from UI"] --> B["Validate input and enforce length limits"]
+    B --> C{"At least one filter?"}
+    C -->|"No"| D["Return validation error; skip search"]
+    C -->|"Yes"| E["Build Predicate via QDirectoryPerson"]
     E --> F["QuerydslLdapQuery + base/scope/limit"]
     F --> G["LdapTemplate / ContextSource"]
-    G --> H["Directory server áp dụng schema + ACL"]
-    H --> I["Trả entity đã lọc; ẩn thuộc tính nhạy cảm"]
+    G --> H["Directory server applies schema + ACLs"]
+    H --> I["Return filtered entities; omit sensitive attributes"]
 ```
 
-Một phương án triển khai là đặt `PersonAdvancedSearch` ở tầng service, kiểm tra input, gọi `QuerydslLdapQuery` và chuyển thành DTO an toàn cho API. Không trả nguyên entity chứa tất cả LDAP attributes ra HTTP response. Nếu lượng dữ liệu lớn, tiếp tục thiết kế **LDAP paged results control**; đừng dùng `PageRequest` của Spring Data JPA để hy vọng query LDAP sẽ hỗ trợ phân trang offset.
+One implementation places `PersonAdvancedSearch` in the service layer, validates input, invokes `QuerydslLdapQuery`, and maps results to a safe API DTO. Never expose raw entities containing all LDAP attributes directly in HTTP responses. For large datasets, implement **LDAP paged results control**; do not pass Spring Data JPA's `PageRequest` expecting LDAP queries to support offset pagination.
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-**Câu 1.** Tên nào được Javadoc Spring Data LDAP 3.x/4.x công bố cho lớp query thực thi: `QueryDslLdapQuery` hay `QuerydslLdapQuery`?  
-**Trả lời:** `QuerydslLdapQuery` (chữ `dsl` thường), thuộc `org.springframework.data.ldap.repository.support`.
+**Question 1.** Which name is published in Spring Data LDAP 3.x/4.x Javadoc for the query execution class: `QueryDslLdapQuery` or `QuerydslLdapQuery`?  
+**Answer:** `QuerydslLdapQuery` (lowercase `dsl`), in `org.springframework.data.ldap.repository.support`.
 
-**Câu 2.** Java field `surname` ánh xạ `@Attribute(name="sn")`. Trong Q-model phải viết `q.surname.eq("Nguyen")` hay `q.sn.eq("Nguyen")`?  
-**Trả lời:** `q.surname.eq("Nguyen")`, vì Q-model sinh từ field Java; lớp mapping xử lý attribute LDAP `sn`.
+**Question 2.** Java field `surname` is annotated with `@Attribute(name="sn")`. In the Q-model, should you write `q.surname.eq("Nguyen")` or `q.sn.eq("Nguyen")`?  
+**Answer:** `q.surname.eq("Nguyen")`, because the Q-model is generated from Java fields; the mapping layer handles the LDAP attribute `sn`.
 
-**Câu 3.** Làm cách nào biểu diễn “họ Nguyen và (uid linh hoặc mai)” bằng Querydsl?  
-**Trả lời:** `q.surname.eq("Nguyen").and(q.uid.eq("linh").or(q.uid.eq("mai")))`.
+**Question 3.** How do you express "surname is Nguyen and (uid is linh or mai)" in Querydsl?  
+**Answer:** `q.surname.eq("Nguyen").and(q.uid.eq("linh").or(q.uid.eq("mai")))`.
 
-**Câu 4.** Vì sao `countLimit(50)` không tạo “trang thứ hai”?  
-**Trả lời:** Nó chỉ giới hạn số entry trả về của một LDAP search; muốn tiếp tục theo từng đợt cần RFC 2696 paged results control và cookie được server cấp.
+**Question 4.** Why does `countLimit(50)` not create a "second page"?  
+**Answer:** It only caps the number of entries returned by a single LDAP search; continuing in batches requires the RFC 2696 paged results control and server-issued cookies.
 
-**Câu 5.** Compile không thấy `QDirectoryPerson`. Hãy nêu hai nguyên nhân có thể xảy ra.  
-**Trả lời:** Chưa thêm `LdapAnnotationProcessor`/Querydsl APT vào annotation processor path hoặc chưa kích hoạt/đưa generated sources vào compile/IDE.
+**Question 5.** Compilation fails to find `QDirectoryPerson`. State two possible causes.  
+**Answer:** `LdapAnnotationProcessor`/Querydsl APT was not added to the annotation processor path, or generated sources were not enabled/included in compilation/IDE.
 
-**Câu 6.** Có thể dùng `q.surname.eq(userValue)` thay vì nối filter `"(sn=" + userValue + ")"` không?  
-**Trả lời:** Nên dùng typed predicate. Tuy nhiên, vẫn phải kiểm tra escape của translator, giới hạn input và filter scope trong integration test.
+**Question 6.** Should you use `q.surname.eq(userValue)` instead of concatenating `"(sn=" + userValue + ")"`?  
+**Answer:** Yes, use the typed predicate. Even so, verify translator escaping, input constraints, and filter scope in integration tests.
 
-## 16. Checklist áp dụng vào dự án
+## 16. Project Adoption Checklist
 
-- [ ] Dùng đúng class `QuerydslLdapQuery`/package theo Javadoc của Spring Data LDAP đang chạy.
-- [ ] Dependency `spring-data-ldap`, `querydsl-core` và APT/codegen nhất quán phiên bản; không trộn tùy tiện các fork.
-- [ ] Đã kích hoạt `LdapAnnotationProcessor` và xác minh generated `QDirectoryPerson`.
-- [ ] Entity ODM có `@Entry`, `@Id` kiểu `javax.naming.Name` và tên `@Attribute` đúng schema.
-- [ ] Dùng field **Java/Q-model** trong predicate, phân biệt với LDAP attribute.
-- [ ] Dùng `eq/and/or/not` và chỉ dùng toán tử chuỗi đã được LDAP translator/server test xác nhận.
-- [ ] Với filter động, không cho phép một truy vấn không điều kiện nếu nghiệp vụ không yêu cầu.
-- [ ] Base DN, scope và các limit được kiểm soát; không nhầm limit với paging.
-- [ ] Không tự nối LDAP filter/DN từ input; có kiểm thử special characters và Unicode.
-- [ ] Đã kiểm tra ACL, bind identity, schema, DN và thuộc tính thực sự trả về.
-- [ ] Không áp dụng SQL/JPA JOIN, offset pagination hay transaction đa entry cho Querydsl LDAP.
-- [ ] Đã đối chiếu kết quả với directory test, không dùng dữ liệu nhạy cảm thật.
+- [ ] Use the exact `QuerydslLdapQuery` class and package matching the Javadoc of your running Spring Data LDAP version.
+- [ ] Align versions of `spring-data-ldap`, `querydsl-core`, and APT/codegen; never mix forks arbitrarily.
+- [ ] Enable `LdapAnnotationProcessor` and verify `QDirectoryPerson` generation.
+- [ ] ODM entity has `@Entry`, `@Id` typed as `javax.naming.Name`, and schema-accurate `@Attribute` names.
+- [ ] Use **Java/Q-model** fields in predicates, distinct from LDAP attribute names.
+- [ ] Use `eq/and/or/not` and only string operators verified against the LDAP translator and test server.
+- [ ] For dynamic filters, disallow unconditioned queries unless explicitly required by business rules.
+- [ ] Base DN, scope, and limits are controlled; do not confuse limits with pagination.
+- [ ] Never manually concatenate LDAP filters or DNs from user input; test special characters and Unicode.
+- [ ] Verify ACLs, bind identity, schema, DNs, and actual returned attributes.
+- [ ] Do not apply SQL/JPA JOINs, offset pagination, or multi-entry transactions to Querydsl LDAP.
+- [ ] Cross-check results against a test directory without using sensitive production data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data LDAP — Querydsl Support](https://docs.spring.io/spring-data/ldap/reference/ldap/querydsl.html)
 - [Spring Data LDAP — QuerydslLdapQuery API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/QuerydslLdapQuery.html)
@@ -715,4 +715,3 @@ Một phương án triển khai là đặt `PersonAdvancedSearch` ở tầng ser
 - [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html)
 - [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html)
 - [RFC 2696 — LDAP Simple Paged Results Control](https://www.rfc-editor.org/rfc/rfc2696.html)
-

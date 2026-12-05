@@ -1,12 +1,12 @@
-# Kiểm tra tồn tại bằng existsById và đếm bằng count
+# Checking Existence with existsById and Counting with count
 
-Khi làm việc với repository trong Spring Data KeyValue, hai thao tác thường dùng để kiểm tra trạng thái dữ liệu là `existsById(id)` và `count()`. `existsById` trả lời câu hỏi một entity có tồn tại theo ID trong phạm vi repository hay không; `count` trả về số lượng entity mà repository quản lý. Cả hai là các phương thức kế thừa từ `CrudRepository`, vì vậy bạn có thể sử dụng chúng mà không cần tự khai báo lại trong interface repository.
+When working with repositories in Spring Data KeyValue, two commonly used operations for inspecting data state are `existsById(id)` and `count()`. `existsById` answers whether an entity exists for a given ID within the repository's scope; `count` returns the number of entities managed by the repository. Both are methods inherited from `CrudRepository`, so you can use them without redeclaring them in your repository interface.
 
-Hai phương thức này cung cấp thông tin tổng quát về dữ liệu. Chúng không thay thế việc đọc entity, không tự tạo ràng buộc duy nhất và không bảo đảm một kết quả vẫn đúng sau khi có thao tác ghi đồng thời. Bài này giải thích cách sử dụng, phạm vi theo entity/keyspace, cách kiểm thử và những giới hạn cần tính đến khi dùng Map adapter hoặc backend khác.
+These two methods provide summary information about the data. They do not replace reading the entity, do not enforce uniqueness constraints on their own, and do not guarantee that a result remains valid after concurrent write operations. This lesson explains how to use them, their scope by entity/keyspace, how to test them, and the limitations to consider when using the Map adapter or other backends.
 
-## 1. Repository kế thừa existsById và count từ đâu?
+## 1. Where Does the Repository Inherit existsById and count From?
 
-Một repository cơ bản có thể khai báo như sau:
+A basic repository can be declared as follows:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -16,16 +16,16 @@ public interface ProductRepository
 }
 ```
 
-`CrudRepository` cung cấp các thao tác CRUD phổ biến, trong đó có:
+`CrudRepository` provides common CRUD operations, including:
 
 ```java
 boolean existsById(String id);
 long count();
 ```
 
-Kiểu ID trong `CrudRepository<Product, String>` phải khớp với kiểu thuộc tính được đánh dấu `@Id` trong `Product`. Nếu entity dùng `UUID` làm ID, repository cần khai báo `CrudRepository<Product, UUID>`.
+The ID type in `CrudRepository<Product, String>` must match the type of the property annotated with `@Id` in `Product`. If the entity uses `UUID` as its ID, the repository must declare `CrudRepository<Product, UUID>`.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -40,51 +40,51 @@ public class Product {
     private String name;
     private int quantity;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@KeySpace("products")` xác định namespace của entity; `@Id` xác định ID của từng entry. Repository được gắn với `Product`, vì vậy các thao tác theo ID và đếm được thực hiện trong phạm vi dữ liệu mà repository này quản lý.
+`@KeySpace("products")` specifies the entity's namespace; `@Id` specifies each entry's ID. The repository is bound to `Product`, so ID-based checks and counts are performed within the data scope managed by this repository.
 
-## 2. Kiểm tra tồn tại bằng existsById
+## 2. Checking Existence with existsById
 
-`existsById(id)` trả về `true` nếu repository tìm thấy entity với ID được truyền vào và `false` nếu không tìm thấy.
+`existsById(id)` returns `true` if the repository finds an entity with the given ID, and `false` otherwise.
 
 ```java
 boolean exists = productRepository.existsById("p-42");
 
 if (exists) {
-    System.out.println("Sản phẩm đã tồn tại");
+    System.out.println("Product already exists");
 } else {
-    System.out.println("Chưa có sản phẩm này");
+    System.out.println("Product does not exist yet");
 }
 ```
 
-Kết quả là một giá trị boolean, không phải entity. Đây là lựa chọn phù hợp khi ứng dụng chỉ cần biết một ID có hiện diện hay không và không cần sử dụng nội dung của đối tượng.
+The result is a boolean value, not the entity. This is the right choice when the application only needs to know whether an ID is present and does not need the object's contents.
 
-### 2.1. existsById khác findById như thế nào?
+### 2.1. How Does existsById Differ from findById?
 
-| Phương thức | Kết quả | Dùng khi |
+| Method | Result | Use When |
 |---|---|---|
-| `existsById(id)` | `boolean` | Chỉ cần biết entity có tồn tại hay không. |
-| `findById(id)` | `Optional<Entity>` | Cần lấy entity để đọc thuộc tính hoặc xử lý nghiệp vụ. |
+| `existsById(id)` | `boolean` | You only need to know whether the entity exists. |
+| `findById(id)` | `Optional<Entity>` | You need the entity to read its properties or apply business logic. |
 
-Ví dụ:
+Example:
 
 ```java
 if (productRepository.existsById("p-42")) {
-    // Chỉ cần kiểm tra trạng thái tồn tại.
+    // Only need to check existence status.
 }
 
 Product product = productRepository.findById("p-42")
         .orElseThrow(() -> new IllegalArgumentException("Product not found"));
 ```
 
-Nếu cần dùng dữ liệu của entity, gọi `findById` trực tiếp thường hợp lý hơn việc gọi `existsById` rồi gọi tiếp `findById`, vì cách thứ hai có thể tạo hai lượt truy cập và trạng thái có thể thay đổi giữa hai lần gọi.
+If you need the entity's data, calling `findById` directly is usually better than calling `existsById` followed by `findById`, because the second approach can incur two lookups and the state might change between the two calls.
 
-### 2.2. Kiểm tra tồn tại trong phạm vi repository và keyspace
+### 2.2. Checking Existence Within Repository and Keyspace Scope
 
-ID không nhất thiết duy nhất trên toàn ứng dụng. Giả sử có hai entity:
+IDs are not necessarily unique across the entire application. Suppose there are two entities:
 
 ```java
 @KeySpace("products")
@@ -100,63 +100,63 @@ class Customer {
 }
 ```
 
-Nếu cả Product và Customer đều có ID `42`, chúng thuộc hai địa chỉ logic khác nhau:
+If both `Product` and `Customer` have ID `42`, they belong to two different logical addresses:
 
 ```text
 (products, 42)
 (customers, 42)
 ```
 
-`productRepository.existsById("42")` kiểm tra trong phạm vi repository Product; `customerRepository.existsById("42")` kiểm tra trong phạm vi repository Customer. Kết quả của một repository không đại diện cho toàn bộ keyspace của ứng dụng.
+`productRepository.existsById("42")` checks within the `Product` repository scope; `customerRepository.existsById("42")` checks within the `Customer` repository scope. The result from one repository does not represent every keyspace in the application.
 
-Điều này cũng có nghĩa cùng một giá trị ID có thể cho kết quả `true` ở nhiều repository khác nhau. Hãy xác định rõ entity type và keyspace khi diễn giải kết quả.
+This also means the same ID value can return `true` across multiple different repositories. Be clear about the entity type and keyspace when interpreting results.
 
-### 2.3. Kiểm tra ID null
+### 2.3. Null ID Handling
 
-ID truyền vào cần hợp lệ và khác `null`. Hợp đồng repository của Spring Data quy định ID không được null; truyền ID null có thể dẫn tới `IllegalArgumentException`. Nên kiểm tra dữ liệu đầu vào ở ranh giới service hoặc controller để trả lỗi phù hợp với API của ứng dụng.
+The passed ID must be valid and non-`null`. Spring Data's repository contract requires that IDs not be null; passing a `null` ID can result in an `IllegalArgumentException`. Validate input at the service or controller boundary to return an error appropriate for your application's API.
 
-Không nên chuyển ID null thành chuỗi `"null"` để né kiểm tra. Giá trị đó là một ID khác và có thể vô tình trỏ tới một entry thực sự tồn tại.
+Do not convert a `null` ID into the string `"null"` to bypass validation. That value is a distinct ID and could accidentally point to an entry that actually exists.
 
-## 3. Đếm dữ liệu bằng count
+## 3. Counting Data with count
 
-`count()` trả về tổng số entity trong phạm vi repository:
+`count()` returns the total number of entities within the repository's scope:
 
 ```java
 long totalProducts = productRepository.count();
-System.out.println("Số sản phẩm: " + totalProducts);
+System.out.println("Product count: " + totalProducts);
 ```
 
-Giá trị trả về là `long`, không phải `int`. Nên giữ kiểu `long` để phù hợp với hợp đồng API và tránh giới hạn không cần thiết khi số lượng bản ghi lớn.
+The return type is `long`, not `int`. Keep `long` to conform to the API contract and avoid unnecessary limits when record counts are large.
 
-Với một Map adapter và keyspace riêng cho Product, có thể hình dung `count()` là số entry trong vùng dữ liệu Product mà repository quản lý. Nếu ứng dụng có nhiều keyspace, `productRepository.count()` không có nghĩa là đếm tất cả entry của mọi loại entity trong toàn bộ ứng dụng.
+With a Map adapter and a dedicated keyspace for `Product`, you can think of `count()` as the number of entries in the `Product` data region managed by the repository. If the application has multiple keyspaces, `productRepository.count()` does not count all entries across every entity type in the entire application.
 
-Ví dụ:
+Example:
 
 ```java
 productRepository.save(new Product("p-1", "Coffee", 10));
 productRepository.save(new Product("p-2", "Tea", 20));
 
 long total = productRepository.count();
-// total là 2 trong kho Product của ví dụ này.
+// total is 2 in this example's Product store.
 ```
 
-Nếu lưu thêm một Customer trong keyspace `customers`, số đếm của `productRepository` không vì thế mà tăng lên.
+If you also save a `Customer` in the `customers` keyspace, `productRepository`'s count will not increase because of it.
 
-### 3.1. Đếm toàn bộ khác với đếm có điều kiện
+### 3.1. Counting All vs. Conditional Counting
 
-`count()` không nhận điều kiện lọc. Nếu cần đếm sản phẩm theo trạng thái hoặc danh mục, có thể xem xét query method như:
+`count()` takes no filtering criteria. If you need to count products by status or category, consider a query method such as:
 
 ```java
 long countByStatus(ProductStatus status);
 ```
 
-Đây là một query method cần được query engine và adapter hỗ trợ. Khả năng phân tích và thực thi điều kiện phụ thuộc hạ tầng truy vấn của backend đang dùng; không nên giả định mọi adapter hỗ trợ mọi kiểu derived query như nhau.
+This is a query method that must be supported by the query engine and adapter. The ability to parse and execute conditions depends on the active backend's query infrastructure; do not assume every adapter supports all derived query forms equally.
 
-Nếu cần đếm theo điều kiện phức tạp, hãy kiểm tra khả năng truy vấn của adapter hoặc triển khai truy vấn phù hợp với backend. Tránh tải toàn bộ entity về ứng dụng chỉ để đếm nếu backend có thể thực hiện phép đếm hiệu quả hơn.
+If you need conditional counts with complex criteria, verify the adapter's query capabilities or implement a query tailored to the backend. Avoid loading all entities into the application just to count them if the backend can count more efficiently.
 
-## 4. Kết hợp existsById và count trong service
+## 4. Combining existsById and count in a Service
 
-Một service có thể dùng `existsById` để kiểm tra trước khi thực hiện một hành động:
+A service can use `existsById` to check before performing an action:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -180,26 +180,26 @@ class ProductQueryService {
 }
 ```
 
-Service giữ quy tắc ứng dụng ở một nơi và không cần tự duyệt Map. Repository quyết định cách thực hiện thao tác theo adapter đã cấu hình.
+The service keeps application rules in one place and does not need to scan the Map itself. The repository determines how to execute the operation via the configured adapter.
 
-### 4.1. Khi chỉ cần kiểm tra tồn tại
+### 4.1. When Only an Existence Check Is Needed
 
-Ví dụ, một API chỉ trả về trạng thái có/không cho một ID. `existsById` diễn đạt đúng mục đích và tránh trả về toàn bộ entity nếu client không cần nội dung đó.
+For example, an API that only returns a present/absent status for an ID. `existsById` expresses the exact intent and avoids returning the entire entity when the client does not need its contents.
 
-### 4.2. Khi cần đọc entity sau kiểm tra
+### 4.2. When You Need to Read the Entity After Checking
 
-Nếu mục tiêu cuối cùng là sử dụng tên hoặc số lượng sản phẩm, dùng `findById` một lần thường tốt hơn:
+If the ultimate goal is to use the product's name or quantity, calling `findById` once is generally better:
 
 ```java
 Product product = products.findById(id)
         .orElseThrow(() -> new ProductNotFoundException(id));
 ```
 
-Không nên viết `if (existsById(id)) { findById(id) ... }` như một quy trình bắt buộc. Ngoài chi phí truy cập bổ sung, entity có thể bị xóa hoặc thay đổi giữa hai thao tác.
+Do not write `if (existsById(id)) { findById(id) ... }` as a mandatory pattern. Beyond the extra lookup cost, the entity could be deleted or modified between the two operations.
 
-## 5. existsById không thay thế ràng buộc duy nhất
+## 5. existsById Does Not Replace a Uniqueness Constraint
 
-Một lỗi thường gặp là dùng kiểm tra tồn tại để bảo đảm không có hai request cùng tạo một ID:
+A common mistake is using an existence check to guarantee that two requests do not create the same ID concurrently:
 
 ```java
 if (!productRepository.existsById(id)) {
@@ -207,15 +207,15 @@ if (!productRepository.existsById(id)) {
 }
 ```
 
-Đoạn mã có một khoảng thời gian giữa lần kiểm tra và lần ghi. Hai request có thể cùng nhận kết quả `false`, sau đó cùng thực hiện `save`. Đây là race condition kiểu *check-then-act*.
+There is a time gap between the check and the write. Two requests can both observe `false`, and then both execute `save`. This is a *check-then-act* race condition.
 
-`existsById` chỉ trả lời trạng thái tại thời điểm thao tác kiểm tra. Nó không khóa ID, không giữ reservation và không làm cho lần ghi tiếp theo trở thành nguyên tử.
+`existsById` only reports the state at the moment of the check operation. It does not lock the ID, hold a reservation, or make the subsequent write atomic.
 
-Nếu cần bảo đảm duy nhất, hãy dùng cơ chế của backend như unique constraint, atomic put-if-absent, compare-and-set hoặc một giao dịch phù hợp nếu backend hỗ trợ. Với Map adapter dùng cho học tập, hãy nhận diện giới hạn này và không coi một đoạn `if (!existsById) save` là bảo đảm concurrency cho production.
+If uniqueness must be guaranteed, use a backend mechanism such as a unique constraint, atomic put-if-absent, compare-and-set, or an appropriate transaction if supported by the backend. With the Map adapter used for learning, recognize this limitation and do not treat `if (!existsById) save` as a production concurrency guarantee.
 
-## 6. count không phải cơ chế an toàn để áp quota đồng thời
+## 6. count Is Not a Safe Mechanism for Enforcing Concurrent Quotas
 
-Tương tự, không nên dùng riêng `count()` để bảo đảm một giới hạn cứng khi nhiều request có thể ghi cùng lúc:
+Similarly, do not rely on `count()` alone to enforce a hard limit when multiple requests can write simultaneously:
 
 ```java
 if (productRepository.count() < 100) {
@@ -223,24 +223,24 @@ if (productRepository.count() < 100) {
 }
 ```
 
-Hai request có thể cùng đọc `count() == 99` và đều thêm sản phẩm, khiến tổng số vượt quá 100. `count()` là phép quan sát số lượng, không phải thao tác cấp chỗ nguyên tử.
+Two requests can both read `count() == 99` and both add a product, pushing the total past 100. `count()` is an observation of quantity, not an atomic slot-allocation operation.
 
-Nếu giới hạn là quy tắc bắt buộc, cần cơ chế phối hợp ghi phù hợp với backend: transaction/locking, bộ đếm nguyên tử, constraint hoặc một dịch vụ điều phối. Cách lựa chọn tùy vào khả năng thực tế của adapter và hệ thống lưu trữ.
+If the limit is a strict rule, you need write coordination suited to the backend: transactions/locking, an atomic counter, constraints, or a coordinator service. The choice depends on the actual capabilities of the adapter and storage system.
 
-## 7. Chi phí và hiệu năng phụ thuộc adapter
+## 7. Cost and Performance Depend on the Adapter
 
-Tên phương thức `existsById` và `count` mô tả kết quả mong muốn, không cam kết độ phức tạp thuật toán giống nhau trên mọi backend.
+The method names `existsById` and `count` describe the desired outcome, not a guarantee of identical algorithmic complexity across every backend.
 
-- Một adapter Map có thể kiểm tra key trực tiếp trong cấu trúc Map, nhưng chi tiết còn tùy cách triển khai và keyspace.
-- Backend có index theo ID có thể kiểm tra tồn tại hiệu quả.
-- Một adapter khác có thể cần truy vấn hoặc duyệt dữ liệu để tính số lượng.
-- `count()` trên tập dữ liệu lớn có thể tốn chi phí đáng kể nếu backend không duy trì số đếm sẵn.
+- A Map adapter may check a key directly in the Map structure, though details depend on the implementation and keyspace.
+- A backend indexed by ID can check existence efficiently.
+- Another adapter may need to query or scan data to compute the count.
+- `count()` on a large dataset can incur substantial cost if the backend does not maintain a precomputed count.
 
-Vì vậy, không nên suy ra `existsById` luôn O(1) hoặc `count()` luôn miễn phí. Hãy đo trên backend thực tế, với kích thước dữ liệu và tải gần với môi trường triển khai. Nếu số lượng cần hiển thị thường xuyên, cân nhắc cache hoặc bộ đếm được cập nhật có kiểm soát; đồng thời phải xác định cách đồng bộ và phục hồi khi có lỗi.
+Therefore, do not assume `existsById` is always O(1) or that `count()` is always free. Measure on the actual backend, with data sizes and load close to your deployment environment. If counts must be displayed frequently, consider caching or a controlled counter; at the same time, define how to synchronize and recover when errors occur.
 
-## 8. Kiểm thử existsById và count
+## 8. Testing existsById and count
 
-Với repository được cấu hình dùng Map adapter, có thể kiểm tra các trường hợp cơ bản:
+With a repository configured using the Map adapter, you can test basic scenarios:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -271,49 +271,49 @@ class ProductRepositoryTest {
 }
 ```
 
-Đây là khung test: cần khởi tạo hoặc inject `ProductRepository` từ application context đã cấu hình Map adapter. Mỗi test nên có store cô lập hoặc dọn dữ liệu để kết quả không phụ thuộc lần chạy trước.
+This is a test skeleton: `ProductRepository` must be initialized or injected from an application context configured with the Map adapter. Each test should have an isolated store or clean up data so results do not depend on prior runs.
 
-Nên bổ sung các trường hợp sau:
+The following cases should also be added:
 
-1. ID tồn tại và không tồn tại.
-2. ID null để xác minh hành vi đầu vào.
-3. Hai entity khác keyspace có cùng ID.
-4. Đếm khi repository rỗng, có một entry và có nhiều entry.
-5. Xóa một entry rồi xác nhận cả `existsById` lẫn `count` thay đổi đúng.
-6. Lưu lại cùng ID và xác minh số lượng theo semantics của adapter.
-7. Chạy hai thao tác tạo đồng thời để kiểm tra giới hạn của check-then-act.
+1. Existing and non-existing IDs.
+2. Null ID to verify input contract behavior.
+3. Two entities in different keyspaces sharing the same ID.
+4. Counting when the repository is empty, has one entry, and has multiple entries.
+5. Deleting an entry and verifying both `existsById` and `count` update properly.
+6. Saving again with the same ID and verifying the count per adapter semantics.
+7. Running two concurrent creation operations to examine the limits of check-then-act.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Misconception | Reality | How to Handle |
 |---|---|---|
-| `existsById` trả về entity | Phương thức trả về boolean | Dùng `findById` khi cần nội dung. |
-| ID là duy nhất toàn ứng dụng | Phạm vi kiểm tra gắn với repository/entity/keyspace | Xác định đúng repository khi kiểm tra. |
-| `count()` đếm mọi keyspace | Repository đếm trong phạm vi dữ liệu nó quản lý | Dùng repository tương ứng hoặc truy vấn riêng nếu cần số liệu toàn hệ thống. |
-| `existsById` bảo đảm không thể tạo trùng | Kiểm tra và ghi là hai thao tác có thể xen kẽ | Dùng constraint hoặc thao tác nguyên tử của backend. |
-| `count()` bảo đảm quota | Nhiều request có thể cùng quan sát một số đếm | Dùng cơ chế cấp chỗ hoặc bộ đếm nguyên tử. |
-| `count()` luôn rất nhanh | Chi phí tùy adapter và backend | Đo hiệu năng với dữ liệu thực tế. |
-| `existsById` rồi `findById` luôn tốt hơn | Có thể phát sinh hai lần truy cập và race condition | Gọi `findById` trực tiếp nếu cần entity. |
+| `existsById` returns the entity | The method returns a boolean | Use `findById` when you need the contents. |
+| IDs are globally unique across the application | Check scope is bound to the repository/entity/keyspace | Use the right repository when checking. |
+| `count()` counts all keyspaces | The repository counts within the data scope it manages | Use the respective repository or a separate query if system-wide totals are needed. |
+| `existsById` guarantees duplicates cannot be created | Check and write are two operations that can interleave | Use backend constraints or atomic operations. |
+| `count()` enforces quotas | Multiple requests can observe the same count simultaneously | Use a slot-reservation mechanism or atomic counter. |
+| `count()` is always very fast | Cost depends on the adapter and backend | Measure performance with realistic data. |
+| `existsById` then `findById` is always better | Can cause two lookups and a race condition | Call `findById` directly if you need the entity. |
 
-## 10. Bài tập và checklist
+## 10. Exercises and Checklist
 
-**Bài 1 — Kiểm tra tồn tại:** tạo `ProductRepository`, lưu một sản phẩm và kiểm tra `existsById` trước và sau khi lưu.
+**Exercise 1 — Checking existence:** create `ProductRepository`, save a product, and check `existsById` before and after saving.
 
-**Bài 2 — Đếm dữ liệu:** lưu ba sản phẩm, kiểm tra `count()`, xóa một sản phẩm và kiểm tra số lượng còn lại.
+**Exercise 2 — Counting data:** save three products, check `count()`, delete one product, and check the remaining count.
 
-**Bài 3 — Hai keyspace:** tạo Product và Customer cùng ID `42`; kiểm tra tồn tại qua từng repository và giải thích vì sao kết quả được xác định theo entity/keyspace.
+**Exercise 3 — Two keyspaces:** create a `Product` and a `Customer` with the same ID `42`; check existence through each repository and explain why results are scoped by entity/keyspace.
 
-**Bài 4 — Race condition:** mô phỏng hai request cùng kiểm tra `existsById` trước khi lưu. Giải thích vì sao kiểm tra trước không thay thế unique constraint hoặc thao tác ghi nguyên tử.
+**Exercise 4 — Race condition:** simulate two requests simultaneously checking `existsById` before saving. Explain why pre-checking does not replace a unique constraint or atomic write operation.
 
-**Bài 5 — Quota:** mô phỏng hai request cùng đọc `count()` khi số lượng gần giới hạn. Đề xuất cách bảo vệ quota phù hợp backend.
+**Exercise 5 — Quota:** simulate two requests simultaneously reading `count()` when the count is near the limit. Propose a backend-appropriate way to enforce the quota.
 
-- [ ] Tôi biết `existsById` trả về boolean và `count` trả về long.
-- [ ] Tôi khai báo repository với kiểu ID khớp thuộc tính `@Id`.
-- [ ] Tôi hiểu phạm vi kiểm tra và đếm gắn với entity/repository/keyspace.
-- [ ] Tôi phân biệt được `existsById` với `findById`.
-- [ ] Tôi không dùng check-then-act như một bảo đảm uniqueness nguyên tử.
-- [ ] Tôi không dùng `count()` đơn lẻ để áp quota đồng thời.
-- [ ] Tôi hiểu chi phí hai phương thức phụ thuộc adapter/backend.
-- [ ] Tôi đã kiểm thử trường hợp rỗng, tồn tại, xóa và ID trùng giữa keyspace.
+- [ ] I know `existsById` returns `boolean` and `count` returns `long`.
+- [ ] I declare repositories with an ID type matching the `@Id` property.
+- [ ] I understand that existence checks and counts are scoped to the entity/repository/keyspace.
+- [ ] I can distinguish `existsById` from `findById`.
+- [ ] I do not use check-then-act as an atomic uniqueness guarantee.
+- [ ] I do not use `count()` alone to enforce concurrent quotas.
+- [ ] I understand the cost of both methods depends on the adapter/backend.
+- [ ] I have tested empty, existing, deleted, and cross-keyspace duplicate-ID cases.
 
-Khi sử dụng `existsById` và `count`, hãy xem chúng là hai phép quan sát trạng thái repository tại thời điểm gọi. `existsById` phù hợp khi chỉ cần biết một ID có tồn tại; `count` phù hợp khi cần tổng số entity trong phạm vi repository. Các quy tắc duy nhất, giới hạn số lượng và tính đúng đắn dưới tải đồng thời vẫn cần được bảo vệ bằng cơ chế ghi phù hợp với backend.
+When using `existsById` and `count`, treat them as two observations of repository state at the time of invocation. `existsById` fits when you only need to know whether an ID exists; `count` fits when you need the total number of entities within repository scope. Uniqueness rules, quantity limits, and correctness under concurrent load still need to be protected by write mechanisms appropriate for the backend.

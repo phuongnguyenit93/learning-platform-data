@@ -1,54 +1,54 @@
-# Cấu hình database test và transaction
+# Test Database and Transaction Configuration
 
-Kiểm thử ranh giới module bằng Spring Modulith không dừng ở câu hỏi “module nào được phép gọi module nào?”. Một application module có thể tuân thủ đúng `ApplicationModules.verify()` nhưng vẫn ghi sai dữ liệu, thiếu transaction, không chạy migration, hoặc phát sự kiện tại thời điểm không đúng. Ngược lại, một bài kiểm thử database chạy xanh không bảo đảm code không phụ thuộc vào package nội bộ của module khác.
+Testing module boundaries with Spring Modulith does not stop at "which module is allowed to call which module?" An application module can pass `ApplicationModules.verify()` and still write wrong data, lack transactions, skip migrations, or publish events at the wrong moment. Conversely, a passing database test does not guarantee the code is free of dependencies on internal packages of other modules.
 
-Chương **Test configuration** của **SPRING_MODULITH_VERIFICATION_TESTING** kết hợp hai loại bảo đảm: **kiến trúc** bằng `ApplicationModules` và quy tắc phụ thuộc; **runtime** bằng `@ApplicationModuleTest`, kiểm thử repository, transaction, event và tích hợp. Bài này tập trung vào **cấu hình database dành riêng cho test**, cách hiểu commit/rollback, lựa chọn Testcontainers, cùng cách kiểm chứng sự kiện gắn với transaction trong quality gate CI.
+The **Test configuration** chapter of **SPRING_MODULITH_VERIFICATION_TESTING** combines two kinds of assurance: **architectural** via `ApplicationModules` and dependency rules; and **runtime** via `@ApplicationModuleTest`, repository testing, transactions, events, and integration. This lesson focuses on **test-dedicated database configuration**, understanding commits/rollbacks, choosing Testcontainers, and verifying transaction-bound events in CI quality gates.
 
-Ví dụ xuyên suốt là module `orders` ghi đơn vào PostgreSQL bằng Spring JDBC. Module `orders` phụ thuộc interface `StockAvailability` của module `inventory`. Khi cần kiểm tra **persistence riêng của orders**, ta giữ database/repository của `orders` thật nhưng có thể mock cổng tồn kho của `inventory`. Khi cần kiểm tra **tích hợp orders–inventory**, ta mở rộng phạm vi bootstrap và dùng phần database tương ứng của cả hai module.
+Our running example is the `orders` module persisting orders into PostgreSQL via Spring JDBC. The `orders` module depends on the `StockAvailability` interface from the `inventory` module. When testing **`orders`'s own persistence**, we keep `orders`'s database/repository real while optionally mocking `inventory`'s stock port. When testing **`orders–inventory` integration**, we widen the bootstrap scope and use the corresponding database parts of both modules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt test logic với mock repository, test database của một module, và test tích hợp nhiều application module.
-2. Chọn phạm vi `@ApplicationModuleTest` (`STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`) phù hợp với mục tiêu persistence.
-3. Cấu hình PostgreSQL Testcontainers qua `@ServiceConnection` hoặc `@DynamicPropertySource` mà không hard-code URL/cổng.
-4. Quản lý schema với Flyway/Liquibase và nạp/làm sạch dữ liệu test để chạy lặp lại.
-5. Viết module test dùng **repository và transaction manager thật**, chỉ mock dependency ngoài phạm vi.
-6. Hiểu sự khác nhau giữa transaction của **service `@Transactional`** và transaction của **test method `@Transactional`**.
-7. Kiểm tra rollback khi phát sinh lỗi, lưu ý mặc định với runtime/checked exception và vấn đề self-invocation.
-8. Kiểm thử `@TransactionalEventListener(phase = AFTER_COMMIT)` mà không suy luận sai từ test tự rollback.
-9. Tránh test xanh giả do H2 thay PostgreSQL, mock quá rộng hoặc assertion chỉ kiểm tra context khởi động.
-10. Đưa kiểm chứng module, database, transaction và event vào CI như những quality gate độc lập.
+1. Distinguish logic tests with mocked repositories, single-module database tests, and multi-module integration tests.
+2. Choose the `@ApplicationModuleTest` scope (`STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`) fitting your persistence goal.
+3. Configure PostgreSQL Testcontainers via `@ServiceConnection` or `@DynamicPropertySource` without hard-coding URLs/ports.
+4. Manage schemas with Flyway/Liquibase and seed/clean test data for repeatable runs.
+5. Write module tests using **real repositories and transaction managers**, mocking only out-of-scope dependencies.
+6. Understand the difference between a **service `@Transactional`** transaction and a **test method `@Transactional`** transaction.
+7. Verify rollbacks on errors, keeping in mind defaults for runtime/checked exceptions and self-invocation pitfalls.
+8. Test `@TransactionalEventListener(phase = AFTER_COMMIT)` without drawing false conclusions from auto-rolling-back tests.
+9. Avoid false-green tests caused by H2 substituting for PostgreSQL, overly broad mocks, or assertions checking only context startup.
+10. Include module, database, transaction, and event checks in CI as independent quality gates.
 
-## 2. Ba phạm vi phải tách bạch
+## 2. Three Scopes That Must Be Kept Distinct
 
-| Phạm vi | Câu hỏi | Công cụ phù hợp |
+| Scope | Question | Appropriate tool |
 | --- | --- | --- |
-| **Cấu trúc module** | `orders` có dùng API công khai của `inventory` không? Có cycle/vi phạm `allowedDependencies` không? | `ApplicationModules.of(...).verify()` |
-| **Spring context của module test** | Những bean của application module nào thực sự được bootstrap? | `@ApplicationModuleTest` và bootstrap mode |
-| **Database và transaction runtime** | Repository có ghi SQL đúng? Dữ liệu commit/rollback như dự kiến? | `DataSource`, JdbcTemplate/JPA, transaction manager, Testcontainers, assertions |
+| **Module structure** | Does `orders` use `inventory`'s public API? Are there cycles or `allowedDependencies` violations? | `ApplicationModules.of(...).verify()` |
+| **Module test Spring context** | Which application modules' beans are actually bootstrapped? | `@ApplicationModuleTest` and bootstrap mode |
+| **Database and runtime transactions** | Does the repository execute valid SQL? Does data commit/roll back as expected? | `DataSource`, JdbcTemplate/JPA, transaction manager, Testcontainers, assertions |
 
-Ba phạm vi này không tự suy ra lẫn nhau. Có mock repository vẫn có thể kiểm tra logic service, nhưng **không kiểm tra database**. Có PostgreSQL thật vẫn có thể vi phạm kiến trúc Spring Modulith. Có `@ApplicationModuleTest` chỉ mở context cho `orders` cũng không có nghĩa tự khởi động mọi external dependency.
+These three scopes cannot be inferred from one another. Mocking a repository can still test service logic, yet **does not test the database**. Using real PostgreSQL can still violate Spring Modulith architecture. Having `@ApplicationModuleTest` open a context only for `orders` does not automatically start every external dependency.
 
 ```mermaid
 flowchart TB
     V["ArchitectureVerificationTest<br/>ApplicationModules.verify()"]
-    M["@ApplicationModuleTest<br/>module orders"]
+    M["@ApplicationModuleTest<br/>orders module"]
     B["Spring context<br/>orders service + repository"]
-    DB[("PostgreSQL test<br/>Testcontainers")]
-    F["StockAvailability mock<br/>ngoài module"]
-    V -->|"Kiểm tra cấu trúc mã"| M
+    DB[("Test PostgreSQL<br/>Testcontainers")]
+    F["Mock StockAvailability<br/>external to module"]
+    V -->|"Verifies code structure"| M
     M --> B
     B --> DB
     B --> F
 ```
 
-Sơ đồ thể hiện **hai nhóm phép kiểm tra bổ sung cho nhau**, không phải `verify()` tự gọi JUnit module test hoặc dựng database.
+The diagram shows **two complementary test groups**, not that `verify()` invokes JUnit module tests or spins up databases itself.
 
-## 3. Mô hình ứng dụng và cấu trúc mã
+## 3. Application Model and Code Structure
 
-Ví dụ sử dụng project Spring Boot với package gốc `com.acme.shop`:
+The example uses a Spring Boot project with root package `com.acme.shop`:
 
 ```text
 src/main/java/com/acme/shop/
@@ -86,7 +86,7 @@ src/test/resources/
 └── application-integration.yml
 ```
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -99,7 +99,7 @@ public class ShopApplication {
 }
 ```
 
-Theo quy ước phát hiện mặc định, `orders`, `inventory` và `notifications` là application modules. Package `orders.internal` thuộc module `orders`; nó **không tự là module mới**.
+By default detection conventions, `orders`, `inventory`, and `notifications` are application modules. Package `orders.internal` belongs to the `orders` module; it is **not a separate module**.
 
 ```mermaid
 flowchart LR
@@ -108,11 +108,11 @@ flowchart LR
     O -->|"JDBC"| DB[("orders table")]
 ```
 
-Đường `orders → inventory` là phụ thuộc kiểu Java giữa module. Kết nối `orders → orders table` là quan hệ với hạ tầng dữ liệu. Hai đường này cần được kiểm thử bằng **hai cơ chế khác nhau**.
+The `orders → inventory` path is a Java type dependency between modules. The `orders → orders table` connection is a relationship with data infrastructure. These two paths must be tested with **two different mechanisms**.
 
-## 4. Đặt public API đúng ranh giới module
+## 4. Placing Public APIs on Exact Module Boundaries
 
-### 4.1. Cổng tồn kho thuộc inventory
+### 4.1. Inventory port belonging to inventory
 
 ```java
 // src/main/java/com/acme/shop/inventory/StockAvailability.java
@@ -123,9 +123,9 @@ public interface StockAvailability {
 }
 ```
 
-Interface ở base package `inventory` là public API mặc định của application module đóng. Repository hoặc adapter `inventory.internal.JdbcStockAvailability` là **chi tiết triển khai**, `orders` không nên import trực tiếp.
+An interface in the `inventory` base package is the default public API of the closed application module. The repository or adapter `inventory.internal.JdbcStockAvailability` is an **implementation detail** that `orders` must not import directly.
 
-### 4.2. API của orders
+### 4.2. API of orders
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderId.java
@@ -146,7 +146,7 @@ public interface OrderOperations {
 }
 ```
 
-### 4.3. Sự kiện thuộc orders
+### 4.3. Event belonging to orders
 
 ```java
 // src/main/java/com/acme/shop/orders/events/OrderPlaced.java
@@ -160,7 +160,7 @@ public record OrderPlaced(
 }
 ```
 
-Với consumer `notifications` cần import event type, ta khai báo named interface:
+With consumer `notifications` needing to import the event type, we declare a named interface:
 
 ```java
 // src/main/java/com/acme/shop/orders/events/package-info.java
@@ -168,11 +168,11 @@ Với consumer `notifications` cần import event type, ta khai báo named inter
 package com.acme.shop.orders.events;
 ```
 
-**`@NamedInterface` chỉ công khai API của module, không thay đổi transaction, schema hoặc khả năng truy cập database.**
+**`@NamedInterface` only exposes module APIs; it does not alter transactions, schemas, or database access.**
 
-## 5. Migration: schema test phải có nguồn gốc rõ
+## 5. Migrations: Test Schemas Must Have a Clear Origin
 
-Ví dụ dùng Flyway để tạo bảng lưu đơn:
+Example using Flyway to create the orders table:
 
 ```sql
 -- src/main/resources/db/migration/V1__create_orders_table.sql
@@ -184,19 +184,19 @@ CREATE TABLE orders (
 );
 ```
 
-Trong trường hợp này, bảng `orders` thuộc trách nhiệm persistence của module `orders`. File migration ở `src/main/resources` là **schema được sử dụng bởi cả môi trường phù hợp và test**, không phải schema test tự bịa một hình dạng khác.
+Here, the `orders` table is part of `orders`'s persistence responsibility. The migration file in `src/main/resources` is **the schema used by both target environments and tests**, not an invented test-only schema shape.
 
-### Ba chiến lược tạo schema
+### Three schema creation strategies
 
-| Chiến lược | Ưu điểm | Giới hạn |
+| Strategy | Advantages | Limitations |
 | --- | --- | --- |
-| **Flyway/Liquibase migration thật** | Phát hiện lỗi migration, schema gần production; phù hợp integration test | Cần quản lý version, dependency và môi trường chạy migration |
-| Hibernate `ddl-auto=create-drop` | Nhanh khi thử nghiệm JPA đơn giản | Không chứng minh migration SQL thật đúng; có thể khác production |
-| `schema.sql`/`@Sql` riêng cho test | Đơn giản cho mẫu học tập hoặc test rất hẹp | Nguy cơ schema test lệch schema triển khai |
+| **Real Flyway/Liquibase migrations** | Catches migration bugs; schema closely matches production; fits integration tests | Requires managing versions, dependencies, and migration runtime |
+| Hibernate `ddl-auto=create-drop` | Fast when prototyping simple JPA | Does not prove real SQL migrations are right; may diverge from production |
+| Separate test `schema.sql`/`@Sql` | Simple for learning samples or very narrow tests | Risk of test schema drifting from deployed schema |
 
-Nếu mục tiêu là **bắt hồi quy schema/migration**, nên dùng cùng migration tool và script phù hợp với production. Với một dự án đã có Liquibase, không tự thêm Flyway chỉ để viết test minh họa.
+If the goal is **catching schema/migration regressions**, use the same migration tool and scripts as production. On a project already using Liquibase, do not add Flyway just for illustrative tests.
 
-### Cấu hình cho profile integration
+### Configuration for the integration profile
 
 ```yaml
 # src/test/resources/application-integration.yml
@@ -208,13 +208,13 @@ spring:
       mode: never
 ```
 
-Config Data này được xét khi Spring Test context kích hoạt profile `integration`. `spring.sql.init.mode=never` giúp tránh vô tình chạy `schema.sql`/`data.sql` song song khi **Flyway chịu trách nhiệm schema**. Đây là cấu hình lựa chọn cho ví dụ, không phải bắt buộc với mọi dự án.
+This Config Data is evaluated when the Spring Test context activates the `integration` profile. `spring.sql.init.mode=never` prevents accidentally running `schema.sql`/`data.sql` in parallel when **Flyway owns the schema**. This configuration is chosen for the example, not mandatory for every project.
 
-**Không hard-code `spring.datasource.url` trỏ production vào test resources.** Kết nối PostgreSQL test sẽ được cấp từ Testcontainers ở mục sau.
+**Never hard-code a production `spring.datasource.url` into test resources.** The test PostgreSQL connection will be supplied by Testcontainers in the sections below.
 
-## 6. Repository thật của module orders
+## 6. Real Repository of the orders Module
 
-Mã production dùng `JdbcTemplate` để ghi đơn:
+Production code uses `JdbcTemplate` to insert orders:
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/JdbcOrderRepository.java
@@ -245,21 +245,21 @@ class JdbcOrderRepository {
 }
 ```
 
-Repository được đặt trong `orders.internal` vì implementation persistence không phải một phần API mặc định mà module `inventory` hoặc `notifications` cần import.
+The repository resides in `orders.internal` because persistence implementations are not part of the default API that `inventory` or `notifications` should import.
 
-`JdbcTemplate` thực thi SQL thông qua `DataSource` của Spring. Khi có transaction manager phù hợp và một transaction đang hoạt động, connection được dùng trong transaction đó để cùng commit hoặc rollback với các thao tác liên quan.
+`JdbcTemplate` executes SQL through Spring's `DataSource`. When a suitable transaction manager and active transaction exist, the connection participates in that transaction to commit or roll back alongside related operations.
 
-### Không fake repository nếu mục tiêu là database
+### Do not fake the repository when the database is the target
 
 ```java
-// Một test như thế này KHÔNG kiểm chứng SQL của JdbcOrderRepository.
+// A test like this DOES NOT verify JdbcOrderRepository's SQL.
 @MockitoBean
 JdbcOrderRepository repository;
 ```
 
-Mock có thể trả dữ liệu đã được lập trình trước nhưng không thực hiện `INSERT`, không kiểm tra unique key và không chứng minh kết nối đến PostgreSQL. Có thể mock repository khi kiểm tra **logic thuần của service**, nhưng không khi câu hỏi là “dữ liệu đã được lưu thật chưa?”.
+A mock can return preprogrammed values yet executes no `INSERT`, checks no unique keys, and proves no connectivity to PostgreSQL. You can mock repositories when testing **pure service logic**, but not when the question is "was data actually persisted?"
 
-## 7. Service có ranh giới transaction rõ
+## 7. Service with Clear Transaction Boundaries
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/DefaultOrderOperations.java
@@ -296,10 +296,10 @@ class DefaultOrderOperations implements OrderOperations {
     @Transactional
     public OrderId place(String sku, int quantity) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order");
         }
         if (!stock.available(sku, quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         UUID id = UUID.randomUUID();
@@ -312,11 +312,11 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-Đây là code production rút gọn để minh họa **transaction khi ghi database và publish sự kiện**. `@Transactional` đặt ở method public được gọi qua Spring-managed bean/proxy. Trong cấu hình bình thường, Spring transaction interceptor mở hoặc tham gia một transaction trước khi chạy logic.
+This is simplified production code illustrating **transactions during database writes and event publication**. `@Transactional` sits on a public method invoked via a Spring-managed bean/proxy. In normal configuration, the Spring transaction interceptor opens or joins a transaction before running the logic.
 
-**Quan trọng:** `publisher.publishEvent(...)` được gọi **khi method đang ở trong transaction**; điều đó không có nghĩa mọi listener đã chạy hoặc event đã được giao an toàn sang hệ thống khác. Listener `AFTER_COMMIT` chỉ thực hiện khi transaction thực sự commit; listener đồng bộ thông thường có thể được gọi ngay trong transaction.
+**Important:** `publisher.publishEvent(...)` is called **while the method is inside the transaction**; that does not mean all listeners have finished or the event has been safely delivered to external systems. An `AFTER_COMMIT` listener executes only if the transaction actually commits; regular synchronous listeners may run immediately inside the transaction.
 
-### Phân biệt việc “đã publish” và “đã commit”
+### Distinguishing "published" from "committed"
 
 ```mermaid
 sequenceDiagram
@@ -329,34 +329,34 @@ sequenceDiagram
     S->>D: INSERT orders
     S->>E: publish(OrderPlaced)
     S-->>D: Commit transaction
-    D-->>S: Commit thành công
-    E-->>L: Callback sau commit
+    D-->>S: Commit succeeded
+    E-->>L: Post-commit callback
     S-->>C: OrderId
 ```
 
-Sơ đồ thể hiện **ý nghĩa logic của transaction và after-commit**. Thứ tự callback cụ thể với proxy, event dispatch, listener async và event publication registry còn phụ thuộc cấu hình. Không coi sơ đồ là bảo đảm về thời gian hoàn tất của một listener bất đồng bộ.
+The diagram shows the **logical meaning of transactions and after-commit**. Exact callback ordering across proxies, event dispatch, async listeners, and the event publication registry depends on configuration. Do not treat this diagram as a guarantee on completion timing of an asynchronous listener.
 
-## 8. Chọn bootstrap mode của @ApplicationModuleTest
+## 8. Choosing @ApplicationModuleTest Bootstrap Mode
 
-Khi class test đặt tại `com.acme.shop.orders`:
+When the test class sits in `com.acme.shop.orders`:
 
-| Mode | Phạm vi bootstrap | Cách xử lý `StockAvailability` |
+| Mode | Bootstrap scope | How `StockAvailability` is handled |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | Bean thuộc `orders` | Mock/fake interface `StockAvailability`, **giữ repository orders thật** |
-| `DIRECT_DEPENDENCIES` | `orders` và module phụ thuộc trực tiếp như `inventory` | Có thể dùng implementation inventory thật; cần database/schema/fixture tương ứng |
-| `ALL_DEPENDENCIES` | `orders` cùng cây module phụ thuộc | Phạm vi rộng hơn, có thể kéo thêm broker, client, repository |
+| `STANDALONE` (default) | Beans belonging to `orders` | Mock/fake `StockAvailability` interface; **keep `orders` repository real** |
+| `DIRECT_DEPENDENCIES` | `orders` and direct dependency modules like `inventory` | Can use real `inventory` implementation; needs matching database/schema/fixtures |
+| `ALL_DEPENDENCIES` | `orders` plus full dependency tree | Broader scope; may pull in brokers, clients, repositories |
 
-**Chọn mode theo yêu cầu test**, không phải theo số bean thiếu. Nếu chỉ muốn kiểm tra `JdbcOrderRepository`, không cần boot cả `inventory`. Khi muốn chứng minh `orders` phối hợp với inventory database thật, cần một test riêng không mock đường tích hợp đó.
+**Choose the mode based on test requirements**, not on counting missing beans. If you only want to test `JdbcOrderRepository`, there is no need to boot all of `inventory`. When you want to prove `orders` integrates with the real inventory database, write a separate test without mocking that integration boundary.
 
-### @ApplicationModuleTest có tự tạo PostgreSQL không?
+### Does @ApplicationModuleTest create PostgreSQL automatically?
 
-**Không.** Annotation chọn Spring module và khởi tạo Spring Test context. Database cần được cấp bởi cấu hình test: có thể là một database nhúng, một service CI, hoặc PostgreSQL Testcontainers. Nếu JDBC/JPA configuration yêu cầu `DataSource` nhưng không có URL/driver hợp lệ, context có thể fail.
+**No.** The annotation selects Spring modules and initializes the Spring Test context. The database must be supplied by test configuration: an embedded database, a CI service, or PostgreSQL Testcontainers. If JDBC/JPA configuration requires a `DataSource` with no valid URL/driver, the context will fail.
 
-Trong bài này dùng **PostgreSQL Testcontainers** để tránh khác biệt dialect và constraint giữa H2 với PostgreSQL production.
+In this lesson, we use **PostgreSQL Testcontainers** to avoid dialect and constraint discrepancies between H2 and production PostgreSQL.
 
-## 9. Cấu hình PostgreSQL bằng @ServiceConnection
+## 9. Configuring PostgreSQL with @ServiceConnection
 
-Từ những dòng Spring Boot hỗ trợ tích hợp Testcontainers service connection, có thể gắn `@ServiceConnection` lên một `PostgreSQLContainer<?>`:
+In Spring Boot lines supporting Testcontainers service connections, you can attach `@ServiceConnection` to a `PostgreSQLContainer<?>`:
 
 ```java
 @Testcontainers
@@ -369,11 +369,11 @@ class OrdersDatabaseModuleTest {
     static PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Inject test dependencies và viết các method @Test.
+    // Inject test dependencies and write @Test methods.
 }
 ```
 
-Các annotation ở ví dụ:
+Annotations in the example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -385,21 +385,21 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 ```
 
-`@ServiceConnection` cho phép Spring Boot tạo **`ConnectionDetails`** thích hợp từ container mà nó nhận diện. Auto-configuration có thể dùng thông tin đó thay vì yêu cầu tự truyền `spring.datasource.url`.
+`@ServiceConnection` lets Spring Boot create appropriate **`ConnectionDetails`** from a recognized container. Auto-configuration can use those details instead of requiring you to pass `spring.datasource.url` manually.
 
-### Điều kiện trước khi sử dụng
+### Prerequisites before use
 
-- Dự án phải có Spring Boot version hỗ trợ `@ServiceConnection` (được giới thiệu trong dòng Boot 3.1) và dependency `spring-boot-testcontainers` phù hợp.
-- Có PostgreSQL JDBC driver và Testcontainers modules cho PostgreSQL/JUnit Jupiter.
-- Có Spring JDBC hoặc Spring Data/JPA starter theo repository thực tế.
-- Docker/container runtime có sẵn trên máy chạy test và CI.
-- Flyway hoặc Liquibase đã được cấu hình phù hợp; database mới cần nhận schema trước khi test truy vấn.
+- The project must use a Spring Boot version supporting `@ServiceConnection` (introduced in Boot 3.1) and the matching `spring-boot-testcontainers` dependency.
+- PostgreSQL JDBC driver and Testcontainers modules for PostgreSQL/JUnit Jupiter must be present.
+- Spring JDBC or Spring Data/JPA starter matching the real repository must be present.
+- Docker/container runtime must be available on developer machines and CI.
+- Flyway or Liquibase must be configured appropriately; a fresh database needs its schema before tests query it.
 
-**Không cần đồng thời gắn `@ServiceConnection` và `@DynamicPropertySource` để cấp cùng một kết nối**, trừ khi biết rõ lý do và thứ tự ưu tiên. Khi có `ConnectionDetails`, đừng chỉ nhìn `Environment.getProperty("spring.datasource.url")` rồi kết luận đó chắc chắn là endpoint được dùng.
+**Do not attach both `@ServiceConnection` and `@DynamicPropertySource` to supply the exact same connection**, unless you know the exact reason and precedence order. When `ConnectionDetails` exists, do not inspect only `Environment.getProperty("spring.datasource.url")` and conclude that is definitely the endpoint in use.
 
-## 10. Bài kiểm thử hoàn chỉnh: ghi orders thật
+## 10. Complete Test: Real Orders Persistence
 
-Ví dụ tiếp theo dùng `@ServiceConnection`; khi chạy với project đã cấu hình dependency/migration như trên, Spring Boot tạo `DataSource`, `JdbcTemplate` và transaction manager phù hợp. `@MockitoBean` tạo mock cho cổng `inventory` vốn không được nạp trong `STANDALONE`.
+The next example uses `@ServiceConnection`; when executed in a project configured with the dependencies/migrations above, Spring Boot creates the matching `DataSource`, `JdbcTemplate`, and transaction manager. `@MockitoBean` creates a mock for the `inventory` port excluded in `STANDALONE`.
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersDatabaseModuleTest.java
@@ -521,30 +521,30 @@ class OrdersDatabaseModuleTest {
 }
 ```
 
-### Test này xác nhận những gì?
+### What does this test verify?
 
-1. `OrdersDatabaseModuleTest` boot **module `orders`** và dùng `StockAvailability` mock để không kéo triển khai của `inventory` vào context.
-2. `JdbcOrderRepository` của `orders` vẫn là **bean thật**, kết nối PostgreSQL qua `JdbcTemplate`.
-3. Flyway tạo bảng theo migration; test không tự thay repository bằng Mockito.
-4. Method thành công assert trực tiếp **hàng trong bảng orders**, không chỉ assert `OrderId` trả về.
-5. `PublishedEvents` kiểm tra phía producer có publish `OrderPlaced`.
-6. Method không đủ tồn kho kiểm tra **không ghi hàng** và **không publish event**.
-7. Method constraint tạo **hai insert trùng khóa** trong cùng `TransactionTemplate`. PostgreSQL báo lỗi ở insert thứ hai; transaction rollback, nên insert thứ nhất cũng không còn.
+1. `OrdersDatabaseModuleTest` boots the **`orders` module** and uses a mocked `StockAvailability` to avoid pulling `inventory` implementations into the context.
+2. `orders`'s `JdbcOrderRepository` remains a **real bean**, connecting to PostgreSQL via `JdbcTemplate`.
+3. Flyway creates the table from the migration; the test does not replace the repository with Mockito.
+4. The success method directly asserts **the row in the `orders` table**, not merely the returned `OrderId`.
+5. `PublishedEvents` verifies the producer published `OrderPlaced`.
+6. The insufficient-stock method verifies **no row is written** and **no event is published**.
+7. The constraint method runs **two duplicate-key inserts** inside the same `TransactionTemplate`. PostgreSQL throws on the second insert; the transaction rolls back, so the first insert is also gone.
 
-### Giới hạn của bài test
+### Limitations of this test
 
-- Phép kiểm tra `TransactionTemplate` xác nhận **JDBC và transaction manager có thể rollback cả nhóm thao tác**, chưa thay cho bài test mọi nhánh rollback của service production.
-- Bài test dùng mock tồn kho, nên chưa kiểm tra SQL của `inventory`.
-- `PublishedEvents` xác nhận publication; chưa bảo đảm consumer của `notifications` xử lý event, đặc biệt nếu listener chạy bất đồng bộ hoặc sau commit.
-- Không có test kiểm tra contention/concurrency hay mức isolation production ở đây.
-- Mỗi test dùng `@BeforeEach DELETE FROM orders`. Mẫu này phù hợp với database test được cô lập; khi suite chạy song song trên cùng database/schema, cần chiến lược isolation tốt hơn.
+- The `TransactionTemplate` check confirms **JDBC and the transaction manager can roll back a group of operations**, rather than replacing tests for every rollback branch of the production service.
+- Because the test mocks stock, it does not verify `inventory`'s SQL.
+- `PublishedEvents` verifies publication; it does not guarantee `notifications`'s consumer handles the event, especially if the listener runs asynchronously or after commit.
+- No test here covers contention/concurrency or production isolation levels.
+- Each test uses `@BeforeEach DELETE FROM orders`. This pattern works for an isolated test database; when suites run in parallel on a shared database/schema, stronger isolation strategies are required.
 
-## 11. Thay thế bằng @DynamicPropertySource
+## 11. Alternative Using @DynamicPropertySource
 
-Nếu dự án chưa dùng `@ServiceConnection` hoặc cần cấp những property custom, ta có thể lấy thông tin runtime từ container qua `@DynamicPropertySource`:
+If a project does not use `@ServiceConnection` or needs custom properties, you can obtain runtime details from the container via `@DynamicPropertySource`:
 
 ```java
-// Ví dụ lựa chọn KHÁC, không gắn @ServiceConnection cùng lúc.
+// DIFFERENT option example; do not attach @ServiceConnection at the same time.
 @Testcontainers
 @ApplicationModuleTest
 @ActiveProfiles("integration")
@@ -561,109 +561,109 @@ class OrdersDynamicDatabaseTest {
         registry.add("spring.datasource.password", postgres::getPassword);
     }
 
-    // Các bean thật và assertions JDBC tương tự OrdersDatabaseModuleTest.
+    // Real beans and JDBC assertions similar to OrdersDatabaseModuleTest.
 }
 ```
 
-Những import thêm trong project:
+Additional imports in the project:
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 ```
 
-### Vì sao phải truyền Supplier?
+### Why must a Supplier be passed?
 
-`registry.add("spring.datasource.url", postgres::getJdbcUrl)` đăng ký supplier để Spring **lấy giá trị khi resolve property**. Trái lại, cách viết `registry.add("spring.datasource.url", postgres.getJdbcUrl())` không đúng chữ ký API vì tham số cần Supplier chứ không phải String.
+`registry.add("spring.datasource.url", postgres::getJdbcUrl)` registers a supplier so Spring **fetches the value when resolving properties**. By contrast, `registry.add("spring.datasource.url", postgres.getJdbcUrl())` does not match the API signature because a `Supplier` is expected, not a `String`.
 
-Lợi ích:
+Benefits:
 
-- Không hard-code cổng 5432 ngoài host; Testcontainers có thể gán mapped port động.
-- Cấu hình chạy được trên laptop/CI có container runtime, bất kể cổng trống cụ thể.
-- Có thể đăng ký URL mock HTTP server, Redis/Kafka broker, port dịch vụ test khác.
+- No hard-coded host port 5432; Testcontainers can assign dynamic mapped ports.
+- Configuration runs on any laptop/CI with a container runtime, regardless of which ports are free.
+- Can register mock HTTP server URLs, Redis/Kafka brokers, and other test service ports.
 
-**Supplier không tự khởi động container.** Khi `DataSource` resolve JDBC URL, container phải sẵn sàng. Phải phối hợp lifecycle `@Testcontainers`/`@Container` và Spring TestContext.
+**A supplier does not start the container.** When `DataSource` resolves the JDBC URL, the container must already be ready. Coordinate `@Testcontainers`/`@Container` lifecycles with Spring TestContext.
 
-### @ServiceConnection hay @DynamicPropertySource?
+### @ServiceConnection or @DynamicPropertySource?
 
-| Tiêu chí | `@ServiceConnection` | `@DynamicPropertySource` |
+| Criterion | `@ServiceConnection` | `@DynamicPropertySource` |
 | --- | --- | --- |
-| Cơ chế | Tạo `ConnectionDetails` từ container được hỗ trợ | Đăng ký Supplier vào Spring `Environment` |
-| Cần biết property key? | Thường không cho loại kết nối được hỗ trợ | **Có** |
-| Phù hợp PostgreSQL | Có khi version/dependency tương thích | Có |
-| Phù hợp custom endpoint `shop.payment.base-url` | Chỉ khi có integration/service connection phù hợp | **Linh hoạt, trực tiếp** |
-| Lỗi thường gặp | Thiếu `spring-boot-testcontainers` hoặc unsupported container | Sai key, resolve URL quá sớm, cache stale |
+| Mechanism | Creates `ConnectionDetails` from supported containers | Registers a `Supplier` into Spring `Environment` |
+| Need to know property keys? | Usually no for supported connection types | **Yes** |
+| Suitable for PostgreSQL | Yes when versions/dependencies are compatible | Yes |
+| Suitable for custom endpoint `shop.payment.base-url` | Only if a matching integration/service connection exists | **Flexible, direct** |
+| Common pitfalls | Missing `spring-boot-testcontainers` or unsupported container | Wrong key, resolving URL too early, stale cache |
 
-**Chọn một chiến lược nhất quán cho mỗi kết nối**, và kiểm tra dữ liệu `DataSource` đang sử dụng thực tế nếu có nhiều bean hoặc nhiều nguồn cấu hình.
+**Choose one consistent strategy per connection**, and inspect which `DataSource` is actually active if multiple beans or configuration sources exist.
 
-## 12. H2 có thay được PostgreSQL không?
+## 12. Can H2 Replace PostgreSQL?
 
-H2 thường giúp test khởi động nhanh, nhưng không đồng nhất với PostgreSQL. Đặc biệt với các tính năng như:
+H2 often makes tests boot faster, yet is not identical to PostgreSQL. Especially with features such as:
 
-- Kiểu `UUID`, `JSONB`, `TIMESTAMPTZ`, arrays, enums hoặc functions của PostgreSQL.
-- Locking/`SELECT ... FOR UPDATE` và các mức isolation.
-- Unique/foreign key/partial index, constraint expression.
-- Collation, case sensitivity, SQL dialect và timezone.
-- Migration DDL có cú pháp hoặc behavior PostgreSQL đặc thù.
+- PostgreSQL `UUID`, `JSONB`, `TIMESTAMPTZ`, arrays, enums, or functions.
+- Locking/`SELECT ... FOR UPDATE` and isolation levels.
+- Unique/foreign keys, partial indexes, constraint expressions.
+- Collation, case sensitivity, SQL dialects, and time zones.
+- DDL migrations using PostgreSQL-specific syntax or behavior.
 
-| Lựa chọn | Khi phù hợp | Không nên dùng để kết luận |
+| Option | When appropriate | Do not use to conclude |
 | --- | --- | --- |
-| Mockito repository | Test logic/hành vi thuần không cần SQL | Query, constraint, transaction đều đúng |
-| H2 in-memory | Test nhỏ, schema và SQL độc lập dialect | Mọi thứ giống PostgreSQL production |
-| PostgreSQL Testcontainers | Test repository, migration, transaction gần production | Tương đương hoàn toàn production về tải/replication |
-| Database test dùng chung trên CI | Test legacy/cần tài nguyên đặc biệt có quản lý | Không có interference giữa các job nếu chia sẻ schema |
+| Mockito repository | Testing pure logic/behavior without SQL | That queries, constraints, and transactions are correct |
+| In-memory H2 | Small tests, dialect-independent schemas and SQL | That everything matches production PostgreSQL |
+| PostgreSQL Testcontainers | Testing repositories, migrations, transactions near production | Full production equivalence for load/replication |
+| Shared CI test database | Legacy tests / managed special resources | Zero cross-job interference if sharing schemas |
 
-**Nếu mục tiêu là bắt lỗi của PostgreSQL, ưu tiên dùng PostgreSQL ở integration test bắt buộc.** H2 có thể là một lớp test nhanh bổ sung, không nên là bằng chứng duy nhất.
+**If the goal is catching PostgreSQL bugs, prefer real PostgreSQL in mandatory integration tests.** H2 can serve as an additional fast test layer, not the sole proof.
 
-## 13. Transaction ở service khác transaction của test method
+## 13. Service Transactions Differ from Test Method Transactions
 
-Đây là phần rất dễ gây sai trong kiểm thử Spring:
+This is a very common source of bugs in Spring testing:
 
 ```java
-// Transaction của NGHIỆP VỤ: chạy khi gọi qua Spring proxy.
+// BUSINESS transaction: runs when invoked through a Spring proxy.
 @Transactional
 public OrderId place(String sku, int quantity) {
     // INSERT, publish event, ...
 }
 ```
 
-so với:
+compared with:
 
 ```java
-// Transaction của TEST: do Spring TestContext quản lý.
+// TEST transaction: managed by Spring TestContext.
 @Test
 @Transactional
 void shouldPersistOrder() {
-    // Gọi service, assert, sau đó test transaction thường rollback.
+    // Call service, assert, then the test transaction usually rolls back.
 }
 ```
 
-Hai annotation giống tên nhưng phạm vi khác nhau:
+Both use the same annotation name, yet have different scopes:
 
-| Điểm so sánh | Transaction service | Transaction test method |
+| Comparison point | Service transaction | Test method transaction |
 | --- | --- | --- |
-| Ai quản lý? | Spring transaction interceptor trên bean/proxy | Spring TestContext `TransactionalTestExecutionListener` |
-| Khi nào bắt đầu? | Khi gọi method `@Transactional` qua proxy phù hợp | Trước test method (bao gồm những callback phù hợp như `@BeforeEach`) |
-| Mặc định kết thúc? | Commit nếu thành công; rollback khi rule rollback áp dụng | **Rollback sau test** theo mặc định |
-| Service với propagation `REQUIRED` | Có thể mở transaction mới | Thường **join transaction đang có của test** |
-| Event listener `AFTER_COMMIT` | Có thể chạy sau commit thật | Thường **không chạy** nếu test rollback |
-| Giá trị sử dụng | Kiểm tra nghiệp vụ transaction thật | Giúp cô lập dữ liệu cho test, nhưng phải hiểu giới hạn |
+| Who manages it? | Spring transaction interceptor on bean/proxy | Spring TestContext `TransactionalTestExecutionListener` |
+| When does it start? | When invoking the `@Transactional` method via an appropriate proxy | Before the test method (including matching callbacks like `@BeforeEach`) |
+| Default termination? | Commits on success; rolls back when rollback rules apply | **Rolls back after the test** by default |
+| Service with propagation `REQUIRED` | May open a new transaction | Usually **joins the active test transaction** |
+| `AFTER_COMMIT` event listener | Can run after a real commit | Usually **does not run** if the test rolls back |
+| Usage value | Verifies real transactional business behavior | Helps isolate test data, but limits must be understood |
 
-### Bẫy “service commit rồi, nhưng test lại rollback”
+### The "service committed, yet test rolled back" trap
 
-Giả sử test method có `@Transactional` và gọi `orders.place(...)`. Với propagation `REQUIRED` thông thường, transaction của service **tham gia transaction do test đã mở**, không tự commit vật lý khi service return. Khi test kết thúc, `TransactionalTestExecutionListener` thường rollback toàn bộ.
+Suppose a test method has `@Transactional` and calls `orders.place(...)`. Under standard `REQUIRED` propagation, the service transaction **joins the transaction already opened by the test**, rather than physically committing when the service returns. When the test finishes, `TransactionalTestExecutionListener` normally rolls everything back.
 
-Vì vậy:
+Therefore:
 
-- Trong method test, một truy vấn trên cùng transaction vẫn **đọc được hàng vừa insert**.
-- Nhưng điều đó không chứng minh hàng đã **commit** ra database.
-- Listener `@TransactionalEventListener(phase = AFTER_COMMIT)` có thể **không được gọi** nếu transaction test rollback.
+- Inside the test method, a query on the same transaction can still **read the row just inserted**.
+- Yet that does not prove the row **committed** to the database.
+- A `@TransactionalEventListener(phase = AFTER_COMMIT)` listener may **not be called** if the test transaction rolls back.
 
-**Không dùng “assert SELECT thấy row trong cùng test transaction” làm bằng chứng duy nhất rằng production commit đúng.**
+**Do not treat "asserting SELECT sees the row inside the same test transaction" as sole proof that production commits properly.**
 
-## 14. @Rollback, @Commit và TestTransaction
+## 14. @Rollback, @Commit, and TestTransaction
 
-Spring Test hỗ trợ các cơ chế điều khiển kết thúc transaction:
+Spring Test provides mechanisms to control transaction completion:
 
 ```java
 import org.springframework.test.annotation.Commit;
@@ -671,84 +671,84 @@ import org.springframework.test.annotation.Rollback;
 import org.springframework.test.context.transaction.TestTransaction;
 ```
 
-### Rollback theo mặc định
+### Rollback by default
 
 ```java
 @Test
 @Transactional
 void readsUncommittedDataInsideTest() {
-    // Test transaction thường rollback sau method.
+    // Test transaction normally rolls back after the method.
 }
 ```
 
-### Cố ý commit khi cần kiểm tra after-commit
+### Intentional commit when testing after-commit
 
 ```java
 @Test
 @Transactional
 @Commit
 void commitsAfterTestMethod() {
-    // Test transaction sẽ được commit khi hoàn tất method,
-    // nếu không có lỗi hoặc yếu tố khác làm rollback.
+    // Test transaction will commit when the method completes,
+    // unless an error or other factor triggers a rollback.
 }
 ```
 
-`@Commit` tương đương về ý định với `@Rollback(false)`. Tuy nhiên, nếu chỉ dùng `@Commit` rồi assert **trong chính test method**, thời điểm assert có thể vẫn **trước khi transaction commit**. Vì vậy không nên nghĩ annotation `@Commit` tự khiến listener `AFTER_COMMIT` chạy trước mọi assertion trong method.
+`@Commit` is equivalent in intent to `@Rollback(false)`. However, if you simply add `@Commit` and assert **inside the test method itself**, assertions may still run **before the transaction commits**. Therefore, do not assume `@Commit` causes `AFTER_COMMIT` listeners to run before assertions inside the method.
 
-### Kết thúc transaction ngay trong test
+### Ending the transaction immediately inside the test
 
 ```java
 @Test
 @Transactional
 void commitsBeforeCheckingAfterCommitEffects() {
-    // Gọi service và thực hiện dữ liệu test.
+    // Call service and prepare test data.
 
     TestTransaction.flagForCommit();
     TestTransaction.end();
 
-    // Tại đây transaction test vừa kết thúc bằng commit.
-    // Kiểm tra side effects sau commit tại đây.
-    // Khi cần transaction test mới:
+    // Here the test transaction just ended with a commit.
+    // Check post-commit side effects here.
+    // When a new test transaction is needed:
     // TestTransaction.start();
 }
 ```
 
-**Đây là mảnh minh họa**, phải đặt trong test class có transaction manager và tình huống business cụ thể. `TestTransaction` chỉ hoạt động khi Spring TestContext đang quản lý một test transaction. `TestTransaction.end()` có thể làm commit thật, nên cần dọn dữ liệu và tránh thao tác trên database production.
+**This is an illustrative snippet**; place it in a test class with a transaction manager and concrete business scenario. `TestTransaction` only works when Spring TestContext is managing an active test transaction. `TestTransaction.end()` can perform a real commit, so clean up data and never run against production databases.
 
-### Khi nào nên tránh @Transactional ở test?
+### When should you avoid @Transactional on tests?
 
-Nếu mục tiêu là kiểm tra **service thực hiện commit thành công và listener sau commit**, phương án thường đơn giản nhất là **không đặt `@Transactional` lên test method**. Hãy gọi bean `@Transactional` thật để service tự mở/commit transaction; sau khi method return, kiểm tra dữ liệu đã commit hoặc side effect thích hợp.
+If the goal is testing **that the service commits successfully and post-commit listeners run**, the simplest option is usually **not placing `@Transactional` on the test method**. Call the real `@Transactional` bean so the service opens and commits its own transaction; after the method returns, inspect committed data or side effects.
 
-Đừng dùng `@Rollback(false)` chỉ để “khiến test xanh” nếu bạn chưa rõ hậu quả lên dữ liệu chung giữa test classes.
+Never add `@Rollback(false)` just to "make a test pass" without understanding its impact on shared data across test classes.
 
-## 15. Rollback khi có exception
+## 15. Rollback on Exceptions
 
-Theo mặc định phổ biến của Spring transaction, một unchecked exception (`RuntimeException`) hoặc `Error` làm transaction rollback; checked exception không mặc nhiên rollback nếu không có rule riêng. Tùy phiên bản/configuration, ứng dụng có thể thiết lập rollback rules toàn cục khác.
+Under Spring's standard transaction defaults, an unchecked exception (`RuntimeException`) or `Error` triggers transaction rollback; checked exceptions do not roll back by default unless configured. Depending on version/configuration, applications may set other global rollback rules.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
 public void applyChange() {
     repository.insert(...);
-    throw new IllegalStateException("Nghiệp vụ thất bại");
+    throw new IllegalStateException("Business failure");
 }
 ```
 
-Đoạn là **pseudocode minh họa**; dấu `...` không phải Java có thể biên dịch trực tiếp. Với unchecked exception như `IllegalStateException`, một transaction được interceptor quản lý thường rollback.
+This snippet is **illustrative pseudocode**; `...` is not directly compilable Java. With an unchecked exception like `IllegalStateException`, an interceptor-managed transaction typically rolls back.
 
-Với checked exception theo quy tắc truyền thống:
+For checked exceptions under traditional rules:
 
 ```java
 @Transactional(rollbackFor = IOException.class)
 public void importFile() throws IOException {
-    // Nhiều thao tác repository, có thể ném IOException.
+    // Multiple repository operations, may throw IOException.
 }
 ```
 
-Nếu không khai báo `rollbackFor` (hoặc không có chính sách rollback toàn cục phù hợp), checked exception có thể dẫn tới commit thay vì rollback.
+Without `rollbackFor` (or an applicable global rollback policy), a checked exception can result in a commit instead of a rollback.
 
-### Lỗi phổ biến: nuốt exception
+### Common bug: swallowing exceptions
 
 ```java
 @Transactional
@@ -756,21 +756,21 @@ public void createOrder() {
     try {
         doDatabaseWork();
     } catch (Exception ex) {
-        log.warn("Bỏ qua lỗi", ex);
+        log.warn("Ignoring error", ex);
     }
 }
 ```
 
-Đây là pseudocode. Khi exception bị bắt rồi method return “thành công”, transaction interceptor có thể **không biết nghiệp vụ đã lỗi**; transaction có thể commit nếu tài nguyên chưa ở trạng thái rollback-only. Nếu muốn rollback, phải truyền lỗi theo đúng contract hoặc đánh dấu rollback phù hợp.
+This is pseudocode. When an exception is caught and the method returns "successfully," the transaction interceptor may **not know the business operation failed**; the transaction can commit if resources are not yet marked rollback-only. When rollback is desired, propagate errors per contract or mark rollback explicitly.
 
-### Lỗi self-invocation
+### Self-invocation bug
 
 ```java
 @Service
 class OrderService {
 
     void outer() {
-        inner();  // Lời gọi trong cùng object có thể bỏ qua proxy.
+        inner();  // Call within the same object can bypass the proxy.
     }
 
     @Transactional
@@ -780,38 +780,38 @@ class OrderService {
 }
 ```
 
-Trong chế độ Spring proxy AOP thông thường, gọi `this.inner()` từ cùng object **không đi qua proxy**, nên transaction advice có thể không chạy như mong đợi. Không dùng test có mock repository để kết luận transaction đã hoạt động. Cần test với bean/proxy và database thật hoặc tái cấu trúc ranh giới service.
+In standard Spring proxy AOP mode, calling `this.inner()` on the same object **does not go through the proxy**, so transaction advice may not execute as expected. Never use tests with mocked repositories to conclude transactions work. Test with real beans/proxies and a real database, or refactor service boundaries.
 
-## 16. Kiểm thử sự kiện khi transaction commit
+## 16. Testing Events When Transactions Commit
 
-Ví dụ production `DefaultOrderOperations` publish `OrderPlaced` bên trong `@Transactional`. Để chạy một callback sau commit, Spring hỗ trợ:
+In the production example, `DefaultOrderOperations` publishes `OrderPlaced` inside `@Transactional`. To run a callback after commit, Spring supports:
 
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void on(OrderPlaced event) {
-    // Chỉ xử lý theo phase sau commit nếu event được publish trong transaction.
+    // Only runs in the after-commit phase if the event was published in a transaction.
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 ```
 
-**Phân biệt:**
+**Distinction:**
 
-- `PublishedEvents` giúp xác nhận **producer đã publish** event vào Spring context trong test.
-- `@TransactionalEventListener(AFTER_COMMIT)` xác nhận **callback thuộc phase sau commit** khi event được publish trong transaction thực sự commit.
-- Nếu listener thực hiện tác vụ async, dùng công cụ chờ hoặc `Scenario` thích hợp; không suy ra hoàn tất ngay khi `orders.place(...)` return.
+- `PublishedEvents` verifies **the producer published** the event into the Spring context during the test.
+- `@TransactionalEventListener(AFTER_COMMIT)` verifies **the after-commit phase callback** when the event is published in a transaction that actually commits.
+- If the listener runs asynchronously, use appropriate waiting tools or `Scenario`; do not assume completion immediately when `orders.place(...)` returns.
 
-### Test-only probe để quan sát sau commit
+### Test-only probe to observe after-commit
 
-Một cách học dễ hiểu là tạo bean test ghi lại những ID đã tới callback:
+An easy-to-follow learning pattern is a test bean recording IDs that reached the callback:
 
 ```java
-// Mảnh ghép bên trong OrdersAfterCommitTest.
+// Fragment inside OrdersAfterCommitTest.
 @TestConfiguration(proxyBeanMethods = false)
 static class ProbeConfiguration {
 
@@ -837,9 +837,9 @@ static class AfterCommitProbe {
 }
 ```
 
-Đoạn trên cần `@TestConfiguration`, `@Bean`, `OrderPlaced`, `UUID`, `List`, `CopyOnWriteArrayList` và import event transaction tương ứng. `AfterCommitProbe` ở đây là **bean test**, không phải một consumer production.
+This snippet requires `@TestConfiguration`, `@Bean`, `OrderPlaced`, `UUID`, `List`, `CopyOnWriteArrayList`, and the corresponding transaction event imports. `AfterCommitProbe` here is a **test bean**, not a production consumer.
 
-Một test không có transaction test bao ngoài:
+A test with no outer test transaction:
 
 ```java
 @Autowired
@@ -866,19 +866,19 @@ void notifiesProbeAfterServiceCommits() {
 }
 ```
 
-Đây là các field/method bổ sung cho **một class `@ApplicationModuleTest` có `ProbeConfiguration`**, không phải một class biên dịch độc lập. Mẫu giả định listener test xử lý **đồng bộ sau commit**. Nếu event infrastructure cấu hình listener async, phải chờ đúng điều kiện thay vì assert tức thì.
+These are fields/methods to add to **an `@ApplicationModuleTest` class containing `ProbeConfiguration`**, not a standalone compilable class. The pattern assumes the test listener executes **synchronously after commit**. If event infrastructure configures async listeners, wait on the right condition instead of asserting immediately.
 
-**Chủ đích không đặt `@Transactional` lên test method**: service sẽ mở/commit transaction của nó khi được gọi qua Spring proxy. Nếu test method tự mở một transaction rồi rollback, `AFTER_COMMIT` thường không chạy trong kịch bản này.
+**Intentionally omit `@Transactional` on the test method**: the service opens and commits its own transaction when invoked via the Spring proxy. If the test method opens a transaction and rolls back, `AFTER_COMMIT` normally will not fire in this scenario.
 
-### Khi AFTER_COMMIT listener ghi database
+### When an AFTER_COMMIT listener writes to the database
 
-Một chi tiết quan trọng của Spring transaction: sau callback `AFTER_COMMIT`, tài nguyên transaction có thể vẫn còn gắn với thread trong thời gian ngắn, nhưng **không còn commit mới cho giao dịch đã kết thúc**. Nếu listener phải ghi dữ liệu mới, có thể cần một transaction riêng, ví dụ đặt logic ghi vào bean khác có `@Transactional(propagation = REQUIRES_NEW)` được gọi qua proxy.
+An important detail of Spring transactions: after an `AFTER_COMMIT` callback, transaction resources may remain briefly bound to the thread, yet **no new commits occur on the already-completed transaction**. If the listener must write new data, it may need a separate transaction, such as placing write logic in another bean with `@Transactional(propagation = REQUIRES_NEW)` invoked through a proxy.
 
-Không suy từ “listener đã được gọi” rằng một `INSERT` bên trong callback chắc chắn đã commit. Cần **assert dữ liệu được persist thật** trong integration test.
+Do not infer from "the listener was called" that an `INSERT` inside the callback definitely committed. **Assert actually persisted data** in an integration test.
 
-## 17. @Sql, dữ liệu seed và cleanup
+## 17. @Sql, Seed Data, and Cleanup
 
-`@Sql` của Spring Test hỗ trợ chạy script trước/sau test method:
+Spring Test's `@Sql` supports running scripts before/after test methods:
 
 ```java
 @Sql(
@@ -887,11 +887,11 @@ Không suy từ “listener đã được gọi” rằng một `INSERT` bên tr
 )
 @Test
 void queriesSeededOrders() {
-    // Query repository thật.
+    // Query the real repository.
 }
 ```
 
-File `orders-seed.sql` phải có trên test classpath, thường ở `src/test/resources/sql/orders-seed.sql`. Ví dụ:
+The `orders-seed.sql` file must exist on the test classpath, typically at `src/test/resources/sql/orders-seed.sql`. Example:
 
 ```sql
 INSERT INTO orders (id, sku, quantity, created_at)
@@ -903,94 +903,94 @@ VALUES (
 );
 ```
 
-**Cảnh báo:** `@Sql` tuân thủ chiến lược transaction của Spring Test và `@SqlConfig`. Nếu bạn chạy script trong test transaction vốn rollback thì seed cũng có thể bị rollback. Nếu muốn seed dữ liệu **được commit độc lập** với transaction của test, xem `@SqlConfig(transactionMode = ISOLATED)`; việc đó thay đổi isolation/cleanup và phải dùng có chủ đích.
+**Warning:** `@Sql` follows Spring Test's transaction strategy and `@SqlConfig`. If you run a script inside a test transaction that rolls back, seeded data can also be rolled back. To seed data that **commits independently** of the test transaction, see `@SqlConfig(transactionMode = ISOLATED)`; this changes isolation/cleanup and must be used deliberately.
 
-### Những lựa chọn fixture phổ biến
+### Common fixture options
 
-| Cách seed | Phù hợp | Cần lưu ý |
+| Seeding approach | Suitable for | What to watch |
 | --- | --- | --- |
-| `@BeforeEach` + `JdbcTemplate` | Ít dữ liệu, muốn nhìn rõ setup | Khi test được `@Transactional` bọc, callback có thể cùng transaction |
-| `@Sql` từ file | Dữ liệu mẫu lớn hơn, SQL rõ | Location, thứ tự chạy và `@SqlConfig` transaction mode |
-| Repository factory/test fixture | Kịch bản domain nhiều bản ghi | Không che SQL thực hoặc business rule trong setup |
-| Migration + dữ liệu seed có phiên bản | Schema/test dataset được chuẩn hóa | Không nhúng dữ liệu nhạy cảm, tránh phụ thuộc thứ tự test |
-| Container mới/schema riêng mỗi nhóm test | Cô lập tốt | Tốn chi phí bootstrap nếu dùng không hợp lý |
+| `@BeforeEach` + `JdbcTemplate` | Small datasets, keeping setup visible | When tests are wrapped in `@Transactional`, callbacks may share the transaction |
+| `@Sql` from file | Larger sample datasets, explicit SQL | Location, execution order, and `@SqlConfig` transaction mode |
+| Repository factories/test fixtures | Multi-record domain scenarios | Do not bypass real SQL or business rules during setup |
+| Migrations + versioned seed data | Standardized schemas/test datasets | Avoid embedding sensitive data or test-order dependencies |
+| Fresh container/separate schema per test group | Strong isolation | Bootstrap cost if overused |
 
-**Đừng dùng dữ liệu production thật để seed**. Hãy tạo fixture giả lập, deterministic, có cleanup và không chứa secrets hoặc thông tin cá nhân.
+**Never seed using real production data.** Create synthetic, deterministic fixtures with cleanup and zero secrets or personal information.
 
-## 18. Test database cô lập và chạy song song
+## 18. Isolated Test Databases and Parallel Execution
 
-Một PostgreSQL container có thể phục vụ nhiều test class. Spring TestContext cũng cache `ApplicationContext`. Điều này tốt cho hiệu năng nhưng có những bẫy:
+One PostgreSQL container can serve multiple test classes. Spring TestContext also caches `ApplicationContext` instances. This improves performance yet introduces pitfalls:
 
-- Test A tạo hàng và không xóa; test B giả định bảng rỗng.
-- Hai test cùng dùng `DELETE FROM orders` và chạy song song, xóa dữ liệu của nhau.
-- Một container `@Container static` bị dừng khi test class kết thúc, trong khi `ApplicationContext` còn được cache cho test class khác.
-- Mỗi container có mapped port khác nhau nhưng cache context vẫn dùng `DataSource` trỏ endpoint cũ.
-- Một test dùng `@DirtiesContext` tùy tiện khiến bootstrap database lặp lại nhiều lần.
+- Test A inserts rows without deleting them; Test B assumes an empty table.
+- Two tests both run `DELETE FROM orders` in parallel, deleting each other's rows.
+- A `@Container static` container stops when its test class finishes while the `ApplicationContext` remains cached for another test class.
+- Containers have different mapped ports yet a cached context reuses a `DataSource` pointing at the old endpoint.
+- A test uses `@DirtiesContext` casually, forcing repeated database bootstraps.
 
-### Các mức cô lập có thể chọn
+### Isolation levels you can choose
 
-1. **Rollback transaction test** khi chỉ muốn đọc/ghi tạm và **không** kiểm chứng commit hoặc listener sau commit.
-2. **Cleanup có kiểm soát** (`@Sql`, `@BeforeEach`, truncate) cho test cần commit thật và database test riêng.
-3. **Schema/database riêng** cho từng class hoặc nhóm test khi chạy song song.
-4. **Container ổn định theo suite** hoặc cơ chế lifecycle phù hợp với cache, tránh endpoint đã dừng.
-5. **Test fixtures có ID riêng** để giảm va chạm, nhưng vẫn cần cleanup và constraint assertions.
+1. **Test transaction rollback** when you only need temporary reads/writes and are **not** verifying commits or post-commit listeners.
+2. **Controlled cleanup** (`@Sql`, `@BeforeEach`, truncate) for tests requiring real commits and dedicated test databases.
+3. **Dedicated schemas/databases** per class or test group when running in parallel.
+4. **Suite-stable containers** or lifecycles aligned with caching, avoiding stopped endpoints.
+5. **Test fixtures with unique IDs** to reduce collisions, while still keeping cleanup and constraint assertions.
 
-Không có một chiến lược áp dụng tốt nhất cho mọi dự án. Hãy cân bằng tốc độ, tính cô lập và loại transaction behavior đang cần bảo vệ.
+No single strategy fits every project. Balance speed, isolation, and the exact transaction behavior you need to protect.
 
-## 19. @DataJpaTest, @DataJdbcTest hay @ApplicationModuleTest?
+## 19. @DataJpaTest, @DataJdbcTest, or @ApplicationModuleTest?
 
-Spring Boot cung cấp nhiều test slices, nhưng chúng **không đồng nghĩa** với kiểm thử ranh giới Spring Modulith:
+Spring Boot provides several test slices, yet they are **not equivalent** to verifying Spring Modulith boundaries:
 
-| Annotation | Phạm vi tiêu biểu | Thích hợp nhất |
+| Annotation | Typical scope | Best suited for |
 | --- | --- | --- |
-| `@DataJpaTest` | JPA entities, repositories và phần infrastructure JPA cần thiết | Test mapping, JPQL, repository JPA |
-| `@DataJdbcTest` | Spring Data JDBC và các thành phần liên quan | Test repository Spring Data JDBC |
-| `@JdbcTest` | JDBC-related components và test infrastructure hẹp | Test JDBC DAO/SQL |
-| `@ApplicationModuleTest` | Spring context của application module theo mode | Test use case + repository + event trong ranh giới module |
-| `@SpringBootTest` | Ứng dụng rộng hơn/full Spring Boot context | Integration các module và auto-config cần chạy cùng nhau |
+| `@DataJpaTest` | JPA entities, repositories, and needed JPA infrastructure | Testing mappings, JPQL, JPA repositories |
+| `@DataJdbcTest` | Spring Data JDBC and related components | Testing Spring Data JDBC repositories |
+| `@JdbcTest` | JDBC-related components and narrow test infrastructure | Testing JDBC DAOs/SQL |
+| `@ApplicationModuleTest` | Application module Spring context by mode | Testing use cases + repositories + events within module boundaries |
+| `@SpringBootTest` | Broader/full Spring Boot application context | Integration across modules and auto-configs that must run together |
 
-Các test slices có thể **mặc định dùng transaction rollback** hoặc **thay DataSource bằng embedded database** tùy annotation/dependencies và cấu hình. Nếu muốn PostgreSQL thật, hãy kiểm tra `@AutoConfigureTestDatabase(replace = NONE)`, `@ServiceConnection` và phiên bản Boot đang dùng, thay vì mặc định tin rằng slice kết nối đúng Testcontainers.
+Test slices may **default to transaction rollback** or **replace the DataSource with an embedded database** depending on annotations/dependencies and configuration. When you want real PostgreSQL, check `@AutoConfigureTestDatabase(replace = NONE)`, `@ServiceConnection`, and your Boot version rather than assuming a slice connects to Testcontainers automatically.
 
-### Lựa chọn cho project Spring Modulith
+### Choices for Spring Modulith projects
 
-- Repository query phức tạp: có thể dùng `@DataJpaTest`/`@JdbcTest` làm phép kiểm tra chi tiết.
-- Logic một module phải gọi repository và publish event: dùng `@ApplicationModuleTest`.
-- Luồng nhiều module có transaction hoặc tích hợp hệ ngoài: test với phạm vi module/dependencies rộng hơn hoặc `@SpringBootTest` theo mục tiêu.
-- Kiến trúc module không bị lặp phụ thuộc: luôn có một test `ApplicationModules.verify()` độc lập.
+- Complex repository queries: `@DataJpaTest`/`@JdbcTest` can serve as focused checks.
+- Single-module logic calling a repository and publishing events: use `@ApplicationModuleTest`.
+- Multi-module flows with transactions or external integrations: test with a wider module/dependency scope or `@SpringBootTest` as needed.
+- Acyclic module architecture: always keep an independent `ApplicationModules.verify()` test.
 
-**Đừng dùng test slice của Spring Data làm bằng chứng rằng Spring Modulith đã kiểm chứng ranh giới module.**
+**Do not treat a Spring Data test slice as proof that Spring Modulith verified module boundaries.**
 
-## 20. Event publication registry và transaction
+## 20. Event Publication Registry and Transactions
 
-Spring Modulith có hạ tầng **event publication registry** giúp theo dõi việc publish event cho listener phù hợp, hỗ trợ những nhu cầu như phát hiện publication chưa hoàn tất và resubmission tùy cấu hình.
+Spring Modulith includes an **event publication registry** infrastructure that tracks event publications for eligible listeners, supporting needs like detecting incomplete publications and configurable resubmission.
 
-Khi dự án dùng thêm module/starter persistence cho event publication, cần xem xét:
+When a project includes a persistence module/starter for event publication, verify:
 
-- Những bảng registry có được tạo đúng migration/script không.
-- Listener được gọi trong transaction, sau commit hay async.
-- Event được đánh dấu hoàn tất vào thời điểm nào.
-- Transaction ghi order và dữ liệu publication có bảo đảm phù hợp không.
-- Điều gì xảy ra nếu consumer lỗi sau khi order đã commit.
-- Cơ chế retry/idempotency và việc xử lý event trùng.
+- Whether registry tables are created by the proper migrations/scripts.
+- Whether listeners run in-transaction, after commit, or asynchronously.
+- When events are marked completed.
+- Whether order-writing transactions and publication records have matching guarantees.
+- What happens if a consumer fails after the order already committed.
+- Retry/idempotency mechanisms and duplicate event handling.
 
-**Không mặc định** rằng `publisher.publishEvent(...)` đồng nghĩa message đã được giao tới Kafka hoặc email đã được gửi. `PublishedEvents` kiểm chứng sự kiện được phát tại producer; event registry và consumer cần các bài kiểm thử tích hợp riêng.
+**Do not assume** `publisher.publishEvent(...)` means a message reached Kafka or an email was sent. `PublishedEvents` verifies producer-side publication; the event registry and consumers need dedicated integration tests.
 
-### Vấn đề nhất quán dữ liệu và event
+### Data and event consistency concerns
 
-Một thiết kế có thể yêu cầu: **order commit thành công thì event có thể được xử lý lại an toàn**, còn order rollback thì consumer không nhận một “đơn đã đặt” chưa tồn tại. Bài test đúng mức cần bao gồm:
+A design may require: **if the order commits, the event can be safely processed (and reprocessed); if the order rolls back, the consumer never receives a nonexistent "placed order."** Proper tests should cover:
 
-1. Kiểm tra order record được commit khi use case thành công.
-2. Kiểm tra rollback khi DB/business failure.
-3. Kiểm tra listener sau commit hoặc publication registry phù hợp.
-4. Kiểm tra consumer idempotency/retry khi có lỗi xử lý.
+1. Verifying the order record commits when the use case succeeds.
+2. Verifying rollback on DB/business failures.
+3. Verifying after-commit listeners or the publication registry appropriately.
+4. Verifying consumer idempotency/retries upon processing errors.
 
-Mock repository hay event publisher ở bài test này sẽ bỏ qua đúng rủi ro mà ta muốn bảo vệ.
+Mocking repositories or event publishers in such a test skips the exact risk you want to guard against.
 
-## 21. Kiểm chứng kiến trúc độc lập với DataSource
+## 21. Verifying Architecture Independently of DataSource
 
-Một ứng dụng có thể dùng PostgreSQL hoàn hảo nhưng vẫn sai module boundary. Ví dụ `orders` import `inventory.internal.JdbcStockAvailability` chỉ vì class đó có modifier `public` – theo mô hình module đóng của Spring Modulith, đây vẫn là phụ thuộc vào **API nội bộ**.
+An application can use PostgreSQL flawlessly and still violate module boundaries. For instance, `orders` importing `inventory.internal.JdbcStockAvailability` simply because the class is `public` — under Spring Modulith's closed module model, that remains a dependency on an **internal API**.
 
-Khai báo giới hạn dependency ở module `orders`:
+Declaring dependency constraints on `orders`:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -1000,7 +1000,7 @@ Khai báo giới hạn dependency ở module `orders`:
 package com.acme.shop.orders;
 ```
 
-Một bài JUnit xác minh:
+A JUnit verification test:
 
 ```java
 // src/test/java/com/acme/shop/ArchitectureVerificationTest.java
@@ -1030,194 +1030,194 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`verify()` kiểm tra các quy tắc cấu trúc cốt lõi:
+`verify()` checks core structural rules:
 
-1. Không có phụ thuộc vòng giữa các application module.
-2. Không dùng kiểu nội bộ của module khác trong mô hình module đóng.
-3. Không vượt `allowedDependencies` đã khai báo.
+1. No cyclic dependencies between application modules.
+2. No usage of internal types of another module in the closed module model.
+3. No violations of declared `allowedDependencies`.
 
-Bài test này **không cần Docker**, không cần `DataSource` hay transaction manager. Giữ nó độc lập giúp CI phát hiện lỗi kiến trúc sớm và dễ quy trách nhiệm.
+This test **needs no Docker**, no `DataSource`, and no transaction manager. Keeping it independent lets CI catch architectural bugs early with clear blame attribution.
 
-## 22. Chẩn đoán lỗi database và transaction
+## 22. Troubleshooting Database and Transaction Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách điều tra/xử lý |
+| Symptom | Common cause | How to investigate/fix |
 | --- | --- | --- |
-| `Failed to configure a DataSource` | Thiếu driver, URL hoặc connection details | Kiểm tra JDBC starter/driver, container và config |
-| `Connection refused` | Container chưa start, cổng cũ, context cache stale | Xem `@Container` lifecycle, mapped port, cache |
-| `relation "orders" does not exist` | Migration không chạy hoặc test trỏ sai DB/schema | Kiểm tra Flyway history, datasource và search path |
-| SQL chạy trên H2 nhưng fail PostgreSQL | Khác SQL dialect/type/constraint | Chạy integration test bằng PostgreSQL |
-| `@ApplicationModuleTest` thiếu bean inventory | `STANDALONE` không nạp module phụ thuộc | Mock API ngoài module hoặc đổi scope có chủ đích |
-| Test nhìn thấy row nhưng sau đó DB rỗng | Test method có `@Transactional` và rollback mặc định | Phân biệt read-your-writes với commit; dùng test không bọc tx hoặc `TestTransaction` |
-| `AFTER_COMMIT` listener không chạy | Test transaction rollback | Tạo commit thật; đừng chỉ `@Commit` rồi assert quá sớm |
-| Constraint lỗi nhưng hàng đầu vẫn còn | Hai insert không cùng transaction hoặc transaction không áp dụng | Kiểm tra `@Transactional`, proxy, transaction manager |
-| `@Transactional` không có hiệu lực | Self-invocation, method không gọi qua proxy, cấu hình tx thiếu | Kiểm tra điểm vào service/proxy, không mock service |
-| Checked exception không rollback | Rollback rules mặc định không bao gồm exception đó | Cấu hình `rollbackFor` hoặc policy thích hợp |
-| Test sau fail do dữ liệu từ test trước | Cleanup không đầy đủ, shared DB hoặc parallel tests | Seed/cleanup, DB isolation, test context lifecycle |
-| `@Sql` không để lại seed sau test | Script chạy trong transaction test bị rollback | Xem `@SqlConfig` và `TransactionMode.ISOLATED` |
-| Event đã publish nhưng không có side effect | Consumer không nạp, async, phase sau commit hoặc retry chưa hoàn tất | Test listener thật, commit/await phù hợp |
-| Mock repository khiến DB test xanh | Không chạy SQL/constraint thực | Giữ repository và database thật |
-| `verify()` fail dù persistence test xanh | Mã production có sai module dependency | Sửa API/package/dependency; không thay datasource để né |
+| `Failed to configure a DataSource` | Missing driver, URL, or connection details | Check JDBC starter/driver, container, and config |
+| `Connection refused` | Container not started, old port, stale context cache | Check `@Container` lifecycle, mapped port, cache |
+| `relation "orders" does not exist` | Migration did not run or test points to wrong DB/schema | Check Flyway history, datasource, and search path |
+| SQL passes on H2 yet fails on PostgreSQL | Different SQL dialect/types/constraints | Run integration tests with PostgreSQL |
+| `@ApplicationModuleTest` missing `inventory` bean | `STANDALONE` excludes dependent modules | Mock external APIs or intentionally widen scope |
+| Test sees row yet DB is empty afterward | Test method has `@Transactional` and rolls back by default | Distinguish read-your-writes from commit; use non-tx test or `TestTransaction` |
+| `AFTER_COMMIT` listener does not run | Test transaction rolled back | Create a real commit; do not rely solely on `@Commit` with early assertions |
+| Constraint fails yet first row remains | Two inserts not in same transaction, or transaction inactive | Check `@Transactional`, proxies, transaction manager |
+| `@Transactional` has no effect | Self-invocation, non-proxied call, missing tx config | Check service/proxy entry points; do not mock the service |
+| Checked exception does not roll back | Default rollback rules exclude that exception | Configure `rollbackFor` or appropriate policy |
+| Subsequent test fails due to prior test's data | Incomplete cleanup, shared DB, or parallel tests | Improve seed/cleanup, DB isolation, test context lifecycle |
+| `@Sql` leaves no seed after test | Script ran inside rolled-back test transaction | Check `@SqlConfig` and `TransactionMode.ISOLATED` |
+| Event published yet no side effects occur | Consumer not loaded, async, after-commit phase, or incomplete retry | Test real listener, commit/await appropriately |
+| Mocked repository makes DB test pass | Real SQL/constraints never ran | Keep real repository and database |
+| `verify()` fails even though persistence test passes | Production code has invalid module dependencies | Fix APIs/packages/dependencies; do not alter datasource to dodge |
 
-### Trình tự điều tra
+### Investigation sequence
 
-1. Xác định class test thuộc module nào và `@ApplicationModuleTest` dùng mode nào.
-2. Xác nhận repository cần kiểm tra là **bean thật**, không bị mock.
-3. Kiểm tra PostgreSQL container, JDBC driver, connection details/property và readiness.
-4. Kiểm tra migration/schema và dữ liệu seed.
-5. Xác định **transaction do service mở hay test mở**; có rollback mặc định không.
-6. Nếu cần `AFTER_COMMIT`, xác định có commit vật lý thật hay không.
-7. Kiểm tra cleanup/context cache/chạy song song khi lỗi chỉ xuất hiện ở full suite.
-8. Chạy `ApplicationModules.verify()` để tách lỗi architecture khỏi lỗi runtime.
+1. Identify which module the test class belongs to and which `@ApplicationModuleTest` mode it uses.
+2. Confirm the repository under test is a **real bean**, not mocked.
+3. Check the PostgreSQL container, JDBC driver, connection details/properties, and readiness.
+4. Check migrations/schema and seed data.
+5. Determine whether **the service or the test opened the transaction**, and whether default rollback applies.
+6. If `AFTER_COMMIT` is required, determine whether a real physical commit occurs.
+7. Check cleanup/context caching/parallel execution if failures only appear in the full suite.
+8. Run `ApplicationModules.verify()` to separate architectural errors from runtime errors.
 
-## 23. Quality gate CI cho database và transaction
+## 23. CI Quality Gate for Databases and Transactions
 
-Một pipeline nên phát hiện sớm lỗi cấu trúc, sau đó kiểm tra hành vi có database:
+A pipeline should catch structural bugs early, then verify database-backed behavior:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> COMPILE["Compile + unit tests"]
     COMPILE --> ARCH["ArchitectureVerificationTest<br/>ApplicationModules.verify()"]
-    ARCH --> A{"Module boundary hợp lệ?"}
-    A -->|"Không"| FAIL["Chặn merge"]
-    A -->|"Có"| FAST["Module tests nhanh<br/>mock dependency ngoài module"]
-    FAST --> F{"Logic và PublishedEvents đạt?"}
-    F -->|"Không"| FAIL
-    F -->|"Có"| POSTGRES["PostgreSQL Testcontainers<br/>Flyway migration + JDBC tests"]
-    POSTGRES --> D{"SQL, constraint, transaction đạt?"}
-    D -->|"Không"| FAIL
-    D -->|"Có"| EVENTS["Commit + event consumer/integration tests"]
-    EVENTS --> E{"Side effect và retry đúng?"}
-    E -->|"Không"| FAIL
-    E -->|"Có"| MERGE["Quality gate PASS"]
+    ARCH --> A{"Module boundaries valid?"}
+    A -->|"No"| FAIL["Block merge"]
+    A -->|"Yes"| FAST["Fast module tests<br/>mock external module deps"]
+    FAST --> F{"Logic and PublishedEvents pass?"}
+    F -->|"No"| FAIL
+    F -->|"Yes"| POSTGRES["PostgreSQL Testcontainers<br/>Flyway migrations + JDBC tests"]
+    POSTGRES --> D{"SQL, constraints, transactions pass?"}
+    D -->|"No"| FAIL
+    D -->|"Yes"| EVENTS["Commit + event consumer/integration tests"]
+    EVENTS --> E{"Side effects and retries valid?"}
+    E -->|"No"| FAIL
+    E -->|"Yes"| MERGE["Quality gate PASS"]
 ```
 
-### Cấu hình CI nên bao gồm
+### CI configuration should include
 
-- Docker/container runtime phù hợp hoặc test database tương đương có thể cấp phát an toàn.
-- Image PostgreSQL được pin phiên bản phù hợp với production.
-- JDBC driver và Flyway/Liquibase migration đúng dependency.
-- Test dữ liệu giả lập; không dùng credentials hoặc endpoint production.
-- Setup/cleanup dữ liệu nhất quán; không để test phụ thuộc thứ tự.
-- Timeout và lifecycle container được cấu hình rõ; tránh sleep tùy tiện.
-- Module tests và integration tests bắt buộc phải chạy, không bị skip ngoài ý định.
-- Test transaction sau commit/async cần điều kiện chờ đủ xác định.
-- `ArchitectureVerificationTest` và assertion module tồn tại chạy kể cả khi không có Docker.
+- A suitable Docker/container runtime or safely provisioned equivalent test database.
+- Pinned PostgreSQL image versions matching production.
+- Correct JDBC driver and Flyway/Liquibase migration dependencies.
+- Synthetic test data; never use production credentials or endpoints.
+- Consistent setup/cleanup; never let tests depend on execution order.
+- Explicit timeouts and container lifecycles; avoid arbitrary sleeps.
+- Mandatory execution of module tests and integration tests without accidental skips.
+- Deterministic waiting conditions for post-commit/async transaction tests.
+- `ArchitectureVerificationTest` and module-presence assertions running even when Docker is absent.
 
-Lệnh build mang tính minh họa:
+Illustrative build commands:
 
 ```bash
-# Maven Wrapper nếu Failsafe/integration tests được gắn vào lifecycle:
+# Maven Wrapper if Failsafe/integration tests are bound to the lifecycle:
 ./mvnw verify
 
-# Gradle Wrapper nếu test suites bắt buộc được nối vào check:
+# Gradle Wrapper if required test suites are wired to check:
 ./gradlew check
 ```
 
-**Không mặc định** `mvn verify` hoặc `gradlew check` chạy mọi integration test trong mọi dự án. Cần cấu hình plugin/task đúng. Trong bước viết bài này **không thực thi Gradle, Maven, Python, Docker hay STEP 6 QA chuyên môn**.
+**Do not assume** `mvn verify` or `gradlew check` runs all integration tests in every project. Configure plugins/tasks properly. Authoring this article **does not execute Gradle, Maven, Python, Docker, or specialized STEP 6 QA**.
 
-## 24. Bài thực hành: dự đoán dữ liệu có commit không
+## 24. Practice Exercise: Predicting Whether Data Commits
 
-Cho ứng dụng đặt vé với application modules `booking`, `seats` và `notifications`. Module `booking` dùng `BookingRepository` và gọi API `SeatAvailability` của `seats`, sau đó publish `BookingConfirmed`.
+Given a ticketing application with application modules `booking`, `seats`, and `notifications`. The `booking` module uses `BookingRepository`, calls `seats`'s `SeatAvailability` API, and publishes `BookingConfirmed`.
 
-Một `BookingService` có `@Transactional`, còn bài test có các kịch bản:
+`BookingService` has `@Transactional`, and the test has these scenarios:
 
 ```java
-// Kịch bản A: test tự bọc transaction.
+// Scenario A: test wraps itself in a transaction.
 @Test
 @Transactional
 void bookingA() {
     booking.place("SHOW-1", 2);
-    // SELECT nhìn thấy booking row.
+    // SELECT sees the booking row.
 }
 
-// Kịch bản B: test không bọc transaction.
+// Scenario B: test does not wrap itself in a transaction.
 @Test
 void bookingB() {
     booking.place("SHOW-1", 2);
-    // Kiểm tra row từ datasource sau service return.
+    // Check row from datasource after service returns.
 }
 
-// Kịch bản C: test dùng TestTransaction.
+// Scenario C: test uses TestTransaction.
 @Test
 @Transactional
 void bookingC() {
     booking.place("SHOW-1", 2);
     TestTransaction.flagForCommit();
     TestTransaction.end();
-    // Kiểm tra side effect AFTER_COMMIT.
+    // Check AFTER_COMMIT side effects.
 }
 ```
 
-Đây là **ba mảnh minh họa**, giả định có bean `booking`, dữ liệu và test configuration phù hợp; không phải lớp test hoàn chỉnh.
+These are **three illustrative snippets**, assuming a `booking` bean, test data, and appropriate configuration exist; not a complete test class.
 
-### Câu hỏi
+### Questions
 
-1. Trong kịch bản A, việc `SELECT` thấy row có chứng minh order đã commit chưa?
-2. Trong kịch bản B, nếu `booking.place(...)` gọi qua Spring proxy `@Transactional` và return bình thường, transaction của service thường kết thúc thế nào?
-3. Kịch bản A có thể khiến `@TransactionalEventListener(AFTER_COMMIT)` không chạy không? Vì sao?
-4. `@Commit` đặt trên test method có khiến listener chắc chắn chạy **trước** assertion trong cùng method không?
-5. Trong kịch bản C, `TestTransaction.end()` có tác dụng gì?
-6. Nếu repository được thay bằng Mockito mock, test có kiểm tra SQL hoặc unique constraint không?
-7. Nếu Flyway migration có lệnh `CREATE TABLE booking` sai kiểu cột, chạy H2 có chắc phát hiện được lỗi PostgreSQL không?
-8. Khi test `booking` ở `STANDALONE`, bean `SeatAvailability` thật từ `seats` có tự nạp không?
-9. Nếu muốn test tương tác thật giữa `booking` và `seats`, nên thay đổi phạm vi như thế nào?
-10. Một test `PublishedEvents` quan sát `BookingConfirmed` có chứng minh `notifications` gửi email sau commit thành công không?
-11. Nếu hai test dùng chung DB và một test `DELETE FROM booking` trong `@BeforeEach`, có an toàn khi chạy song song không?
-12. `@DynamicPropertySource` cung cấp PostgreSQL URL có tự mở transaction hay tạo schema không?
-13. `ApplicationModules.verify()` phát hiện những lỗi nào mà JDBC tests không chứng minh?
-14. Hãy đề xuất quality gate CI để bảo vệ migration, transaction, event và module boundary.
+1. In scenario A, does `SELECT` seeing the row prove the order committed?
+2. In scenario B, if `booking.place(...)` is called via a `@Transactional` Spring proxy and returns normally, how does the service transaction normally end?
+3. Can scenario A prevent `@TransactionalEventListener(AFTER_COMMIT)` from executing? Why?
+4. Does placing `@Commit` on a test method guarantee the listener runs **before** assertions inside the same method?
+5. In scenario C, what does `TestTransaction.end()` do?
+6. If the repository is replaced by a Mockito mock, does the test check SQL or unique constraints?
+7. If a Flyway migration has a `CREATE TABLE booking` statement with a bad column type, is running H2 guaranteed to catch the PostgreSQL error?
+8. When testing `booking` in `STANDALONE`, is the real `SeatAvailability` bean from `seats` automatically loaded?
+9. To test real interaction between `booking` and `seats`, how should the scope change?
+10. Does a `PublishedEvents` test observing `BookingConfirmed` prove `notifications` sent an email after a successful commit?
+11. If two tests share a DB and one runs `DELETE FROM booking` in `@BeforeEach`, is it safe under parallel execution?
+12. Does `@DynamicPropertySource` supplying a PostgreSQL URL automatically open transactions or create schemas?
+13. Which errors does `ApplicationModules.verify()` catch that JDBC tests do not prove?
+14. Propose a CI quality gate protecting migrations, transactions, events, and module boundaries.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Chưa.** Trong test transaction, đọc được dữ liệu chưa commit là bình thường; cuối test mặc định rollback.
-2. **Thường commit** khi method service `@Transactional` kết thúc thành công và không join một transaction bao ngoài khác.
-3. **Có.** Test transaction rollback thì không có commit để kích hoạt phase `AFTER_COMMIT`.
-4. **Không.** `@Commit` tác động tới kết thúc test transaction **sau method**, nên assertion trong method có thể chạy trước callback.
-5. Nó kết thúc test-managed transaction đang hoạt động; với `flagForCommit()` thì yêu cầu commit thay vì rollback.
-6. **Không.** Mock không chạy SQL hay constraint thực.
-7. **Không chắc.** H2 khác PostgreSQL về dialect, data type và migration behavior.
-8. **Không.** `STANDALONE` chỉ bootstrap module `booking`; cần fake/mock cổng hoặc mở scope.
-9. Có thể dùng `DIRECT_DEPENDENCIES` để nạp module `seats` cùng backend test phù hợp, rồi assert integration thật.
-10. **Không.** Producer publication khác consumer processing; cần test consumer/after-commit ở mức tương ứng.
-11. **Không mặc nhiên an toàn.** Hai test có thể xóa dữ liệu của nhau; cần DB/schema isolation hoặc điều phối concurrency.
-12. **Không.** Nó chỉ cấp property động; transaction manager và migration được cấu hình riêng.
-13. Cycle, truy cập API nội bộ và vi phạm `allowedDependencies` giữa application modules.
-14. `verify()` + module tests hẹp + PostgreSQL migration/repository tests + transaction commit/rollback tests + event consumer/after-commit integration tests; mọi phép kiểm tra bắt buộc trước merge.
+1. **Not yet.** Inside a test transaction, reading uncommitted data is normal; by default, the test rolls back at the end.
+2. **Normally commits** when the `@Transactional` service method completes without throwing and did not join an outer transaction.
+3. **Yes.** When the test transaction rolls back, no commit occurs to trigger the `AFTER_COMMIT` phase.
+4. **No.** `@Commit` affects how the test transaction ends **after the method**, so in-method assertions may execute before the callback.
+5. It terminates the active test-managed transaction; paired with `flagForCommit()`, it commits instead of rolling back.
+6. **No.** Mocks do not execute real SQL or constraints.
+7. **Not guaranteed.** H2 differs from PostgreSQL in dialects, data types, and migration behavior.
+8. **No.** `STANDALONE` bootstraps only `booking`; fake/mock the port or widen the scope.
+9. Use `DIRECT_DEPENDENCIES` to load the `seats` module with an appropriate test backend, then assert real integration.
+10. **No.** Producer publication differs from consumer processing; write consumer/after-commit tests at the appropriate level.
+11. **Not safe by default.** Two tests can wipe each other's rows; use DB/schema isolation or concurrency coordination.
+12. **No.** It only supplies dynamic properties; the transaction manager and migrations are configured separately.
+13. Cycles, internal API access, and `allowedDependencies` violations across application modules.
+14. `verify()` + narrow module tests + PostgreSQL migration/repository tests + transaction commit/rollback tests + consumer/after-commit event integration tests; all required before merge.
 
-### Bài nâng cao
+### Advanced Practice
 
-Viết ba test class độc lập:
+Write three independent test classes:
 
-- **A — BookingModuleTest:** `STANDALONE`, mock `SeatAvailability` nhưng giữ repository booking thật, dùng PostgreSQL Testcontainers để test lưu vé.
-- **B — BookingSeatIntegrationTest:** `DIRECT_DEPENDENCIES`, dùng implementation và database thật của `seats`, test lượng ghế và transaction liên module.
-- **C — BookingAfterCommitTest:** không dùng test-level `@Transactional`; gọi service có transaction thật và kiểm tra listener/side effect sau commit.
+- **A — BookingModuleTest:** `STANDALONE`, mock `SeatAvailability` while keeping the real booking repository, using PostgreSQL Testcontainers to test ticket persistence.
+- **B — BookingSeatIntegrationTest:** `DIRECT_DEPENDENCIES`, using real `seats` implementations and database, testing seat counts and cross-module transactions.
+- **C — BookingAfterCommitTest:** without test-level `@Transactional`; invoke the real transactional service and verify post-commit listeners/side effects.
 
-Sau đó thêm `ApplicationModules.verify()`. Giải thích **vì sao các test có phạm vi khác nhau không thể thay thế nhau**, dù cùng dùng database test.
+Then add `ApplicationModules.verify()`. Explain **why tests with different scopes cannot substitute for one another**, even when using the same test database.
 
-## 25. Checklist trước khi merge
+## 25. Pre-Merge Checklist
 
-- [ ] Đã xác định rõ mục tiêu: logic, repository, transaction, integration hay kiến trúc.
-- [ ] `@ApplicationModuleTest` nằm đúng package/module và chọn bootstrap mode phù hợp.
-- [ ] Repository/database cần kiểm tra là **bean thật**, không bị mock.
-- [ ] Database test dùng driver/dialect đủ gần production; PostgreSQL production nên có PostgreSQL integration test.
-- [ ] Testcontainers được cấp lifecycle đúng; không hard-code mapped port.
-- [ ] Chọn `@ServiceConnection` **hoặc** `@DynamicPropertySource` có chủ đích cho từng kết nối.
-- [ ] Flyway/Liquibase migration thực sự chạy và không bị schema test khác che khuất.
-- [ ] Data seed/cleanup tạo tính độc lập giữa các test; chạy song song không xóa dữ liệu lẫn nhau.
-- [ ] Test assert dữ liệu từ database, không chỉ method trả ID hoặc context startup.
-- [ ] Có test constraint và transaction rollback với nhiều thao tác trong cùng transaction.
-- [ ] Phân biệt `@Transactional` ở service với `@Transactional` của test method.
-- [ ] Không suy rằng nhìn thấy row trong test transaction đồng nghĩa row đã commit.
-- [ ] Test cần `AFTER_COMMIT` có commit thật; không chỉ dựa vào `PublishedEvents`.
-- [ ] Nếu listener ghi DB sau commit, đã kiểm tra transaction boundary thích hợp và side effect persisted.
-- [ ] Exception rollback policy, self-invocation, propagation được kiểm chứng khi có rủi ro.
-- [ ] Test event consumer/retry có kiểm tra side effects ở cấp phù hợp.
-- [ ] `ApplicationModules.verify()` và assertion tập module được CI chạy độc lập với database.
-- [ ] CI có hạ tầng test phù hợp và không sử dụng production credentials/endpoints.
+- [ ] Goal clearly identified: logic, repository, transaction, integration, or architecture.
+- [ ] `@ApplicationModuleTest` resides in the right package/module and uses an appropriate bootstrap mode.
+- [ ] Repository/database under verification is a **real bean**, not mocked.
+- [ ] Test database uses drivers/dialects close enough to production; production PostgreSQL has PostgreSQL integration tests.
+- [ ] Testcontainers lifecycles are configured properly; mapped ports are never hard-coded.
+- [ ] `@ServiceConnection` **or** `@DynamicPropertySource` is chosen intentionally per connection.
+- [ ] Flyway/Liquibase migrations actually run and are not masked by other test schemas.
+- [ ] Data seeding/cleanup isolates tests; parallel runs cannot delete each other's data.
+- [ ] Tests assert database state, not just returned IDs or context startup.
+- [ ] Constraint and multi-operation transaction rollback tests exist.
+- [ ] Service `@Transactional` is distinguished from test-method `@Transactional`.
+- [ ] Seeing rows inside a test transaction is not equated with committed rows.
+- [ ] Tests needing `AFTER_COMMIT` perform real commits rather than relying solely on `PublishedEvents`.
+- [ ] If a listener writes to the DB after commit, appropriate transaction boundaries and persisted side effects are verified.
+- [ ] Exception rollback policies, self-invocation, and propagation are verified where risky.
+- [ ] Event consumer/retry tests verify side effects at the appropriate tier.
+- [ ] `ApplicationModules.verify()` and module-set assertions run in CI independently of the database.
+- [ ] CI has proper test infrastructure and never uses production credentials/endpoints.
 
-**Ghi nhớ:** Cấu hình database test là cách tạo **hạ tầng persistence đúng mục tiêu kiểm thử**, không phải chỉ cung cấp một `DataSource` để context khởi động. `@ApplicationModuleTest` chọn phạm vi application module; Testcontainers và migrations cho phép chạy repository thật; transaction/service tests phân biệt commit và rollback; `PublishedEvents` kiểm tra publication, còn consumer sau commit cần bài test riêng. **`ApplicationModules.verify()` bảo vệ kiến trúc, các test database/transaction bảo vệ hành vi runtime.** Cần cả hai trong quality gate CI.
+**Key takeaway:** Test database configuration is about building **persistence infrastructure suited to your test objective**, not merely supplying a `DataSource` so the context starts. `@ApplicationModuleTest` selects application module scope; Testcontainers and migrations let real repositories run; transaction/service tests distinguish commits from rollbacks; `PublishedEvents` verifies publication, while post-commit consumers require separate tests. **`ApplicationModules.verify()` protects architecture; database/transaction tests protect runtime behavior.** Both belong in CI quality gates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

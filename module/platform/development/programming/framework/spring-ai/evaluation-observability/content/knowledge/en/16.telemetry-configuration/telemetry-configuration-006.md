@@ -1,42 +1,42 @@
-# Cấu hình sampling, endpoint và thông tin xác thực
+# Configuring Sampling, Endpoints, and Credentials
 
-## 1. Ba quyết định phải tách riêng khi triển khai telemetry
+## 1. Three Decisions That Must Be Separated When Deploying Telemetry
 
-Một ứng dụng Spring AI có thể gọi model nhiều lần, truy xuất tài liệu RAG, gọi công cụ nghiệp vụ và chạy qua nhiều service. Khi người dùng báo câu trả lời sai hoặc chậm, nhóm cần biết request đó đi qua đâu, dữ liệu nào đã được truy xuất, tool trả kết quả gì và model đã thực hiện bao nhiêu lượt gọi.
+A Spring AI application can invoke models multiple times, retrieve RAG documents, call business tools, and span multiple services. When a user reports an inaccurate or slow answer, the team needs to know where that request traveled, which data was retrieved, what the tool returned, and how many turns the model executed.
 
-Để vận hành tracing an toàn, phải thiết kế ba lớp độc lập:
+To operate tracing safely, three independent layers must be designed:
 
-1. **Sampling:** chọn trace/span nào được ghi và xuất, với tỷ lệ và quy tắc nào.
-2. **Endpoint:** xác định đúng địa chỉ, port, path và protocol của nơi nhận hoặc nơi scrape.
-3. **Authentication/authorization:** xác định ai được gửi, ai được đọc và ai được thay đổi cấu hình; bảo vệ đường truyền bằng TLS/mTLS khi phù hợp.
+1. **Sampling:** decides which traces/spans are recorded and exported, at what rate and under what rules.
+2. **Endpoints:** specifies the exact host, port, path, and protocol for ingestion or scraping.
+3. **Authentication/authorization:** determines who may send, read, and modify configuration, protecting transport with TLS/mTLS where appropriate.
 
-Ba lớp này giải quyết các câu hỏi khác nhau. Sampling 10% không bảo vệ nội dung của 10% trace được giữ. Endpoint đúng không chứng minh client có quyền gửi. Có bearer token không làm cho một endpoint sai protocol trở thành đúng.
+These three layers solve different problems. A 10% sampling rate does not protect the contents of the 10% retained traces. A valid endpoint does not prove the client is authorized to push data. Having a bearer token does not make a wrong-protocol endpoint right.
 
-Trong module `SPRING_AI_EVALUATION_OBSERVABILITY`, telemetry phải hỗ trợ cả đánh giá chất lượng lẫn vận hành:
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, telemetry must support both quality evaluation and operations:
 
-- **Relevance/factual correctness:** evaluator so câu trả lời với reference và bằng chứng.
-- **RAG/tool correctness:** kiểm tra tài liệu đã lấy, quyền và tool events.
-- **Metrics/traces:** phân tích lỗi, độ trễ, token usage và số lượt gọi.
-- **Chi phí:** tính từ usage thực và bảng giá có hiệu lực, không suy đoán từ trace.
+- **Relevance/factual correctness:** the evaluator compares answers against references and evidence.
+- **RAG/tool correctness:** checks retrieved documents, permissions, and tool events.
+- **Metrics/traces:** analyzes errors, latency, token usage, and call counts.
+- **Cost:** calculated from actual usage and an effective rate card, never guessed from traces.
 
-Trace giúp tìm nguyên nhân của một lần chạy; **trace không thay thế kết quả đánh giá**. Một ca FAIL vẫn phải được lưu nếu trace bị sampling loại, miễn runner đã giữ output, retrieved evidence và tool events theo hợp đồng dữ liệu.
+Traces help pinpoint the cause of a run; **traces do not replace evaluation results**. A FAIL verdict must still be persisted if the trace was dropped by sampling, provided the runner captured outputs, retrieved evidence, and tool events per the data contract.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt trace sampling với Prometheus scrape interval và metric aggregation.
-- Chọn head-based, parent-based hoặc tail-based sampling.
-- Cấu hình tỷ lệ sampling cho local, staging và production.
-- Phân biệt OTLP/HTTP, OTLP/gRPC, Prometheus scrape, trace ingest và query endpoints.
-- Cấu hình bearer token, basic authentication, TLS/mTLS và phân quyền endpoint.
-- Lưu secrets ngoài source code và kiểm tra cấu hình thực tế sau khi triển khai.
-- Kiểm tra exporter, collector, backend và Grafana bằng các tình huống thành công/thất bại.
-- Liên kết trace với `runId/caseId/attemptId` mà không tạo metric cardinality cao hoặc rò dữ liệu.
+- Distinguish trace sampling from Prometheus scrape intervals and metric aggregation.
+- Choose head-based, parent-based, or tail-based sampling.
+- Configure sampling rates for local, staging, and production.
+- Distinguish OTLP/HTTP, OTLP/gRPC, Prometheus scrape, trace ingest, and query endpoints.
+- Configure bearer tokens, basic authentication, TLS/mTLS, and endpoint authorization.
+- Store secrets outside source code and verify effective configuration post-deployment.
+- Test exporters, collectors, backends, and Grafana across success and failure scenarios.
+- Link traces with `runId/caseId/attemptId` without creating high metric cardinality or leaking data.
 
-## 2. Kiến trúc và ranh giới tin cậy
+## 2. Architecture and Trust Boundaries
 
-Một tuyến tracing phổ biến:
+A common tracing pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -59,63 +59,63 @@ flowchart LR
     RS --> GF
 ~~~
 
-| Thành phần | Vai trò | Ranh giới cần bảo vệ |
+| Component | Role | Boundary to Protect |
 |---|---|---|
-| Spring AI application | Phát sinh observations, meters, spans | Input, retrieved content, tool payload, secrets |
-| Micrometer/Tracing bridge | Tạo và liên kết dữ liệu quan sát | Context propagation, attributes |
-| OTLP exporter | Gửi spans đến receiver | Egress, endpoint, TLS, credentials |
-| Collector | Nhận, lọc, sampling và chuyển tiếp | Receiver auth, memory, queue, pipeline |
-| Trace backend | Lưu và truy vấn traces | Ingest/query ports, RBAC, retention |
-| Actuator | Expose health/metrics theo cấu hình | HTTP exposure, security chain |
-| Prometheus | Scrape và lưu metrics | Scrape identity, target network, retention |
-| Grafana | Truy vấn và hiển thị data sources | User auth, data source credentials, RBAC |
-| Evaluation result store | Lưu gold reference, score, trace reference | Quyền xem nhãn vàng và dữ liệu kiểm thử |
+| Spring AI application | Emits observations, meters, spans | Inputs, retrieved content, tool payloads, secrets |
+| Micrometer/Tracing bridge | Creates and correlates observability data | Context propagation, attributes |
+| OTLP exporter | Sends spans to a receiver | Egress, endpoint, TLS, credentials |
+| Collector | Receives, filters, samples, forwards | Receiver auth, memory, queues, pipelines |
+| Trace backend | Stores and queries traces | Ingest/query ports, RBAC, retention |
+| Actuator | Exposes health/metrics per config | HTTP exposure, security chain |
+| Prometheus | Scrapes and stores metrics | Scrape identity, target network, retention |
+| Grafana | Queries and visualizes data sources | User auth, data source credentials, RBAC |
+| Evaluation result store | Stores gold references, scores, trace references | Access control on gold labels and test data |
 
-**Không dùng chung một URL cho mọi thành phần chỉ vì chúng đều nói đến telemetry.** Prometheus scrape endpoint của ứng dụng khác Prometheus query API. OTLP ingest của Tempo khác Tempo query API. Grafana UI không phải receiver cho spans.
+**Never share one URL across every component simply because they all deal with telemetry.** An app's Prometheus scrape endpoint differs from the Prometheus query API. Tempo's OTLP ingest endpoint differs from Tempo's query API. Grafana's UI is not a span receiver.
 
-## 3. Sampling: điều gì được lấy mẫu?
+## 3. Sampling: What Gets Sampled?
 
-**Trace sampling** quyết định một trace có được ghi/xuất hay không. Sampling giúp điều tiết lượng spans, tài nguyên exporter, network và chi phí backend.
+**Trace sampling** determines whether a trace is recorded and exported. Sampling regulates span volume, exporter resources, network traffic, and backend costs.
 
-| Chiến lược | Quyết định khi nào? | Ưu điểm | Giới hạn |
+| Strategy | When Decided? | Pros | Limitations |
 |---|---|---|---|
-| **Always-on** | Ghi mọi trace | Không bỏ sót trace do sampler | Tốn dung lượng, CPU và chi phí; vẫn có thể drop khi exporter/backend quá tải |
-| **Always-off** | Không ghi trace | Giảm gần hết chi phí trace | Không điều tra được request cụ thể bằng trace |
-| **Probability/ratio** | Chọn trace theo xác suất | Dễ cấu hình, ổn định tương đối theo lưu lượng | Có thể bỏ lỡ lỗi hiếm |
-| **Parent-based** | Con tuân theo quyết định của parent | Giữ trace xuyên service nhất quán | Phụ thuộc propagation và quyết định của upstream |
-| **Tail-based** | Chọn sau khi đã thu đủ spans của trace | Có thể ưu tiên trace lỗi/chậm | Cần Collector giữ trạng thái, route trace đúng và tài nguyên lớn hơn |
+| **Always-on** | Records every trace | Never misses traces at the sampler | High storage, CPU, and cost; can still drop if exporter/backend overloads |
+| **Always-off** | Records no traces | Near-zero trace overhead | Cannot inspect individual requests via traces |
+| **Probability/ratio** | Selects traces by probability | Easy to configure, relatively steady by traffic | May miss rare failures |
+| **Parent-based** | Children follow parent's decision | Preserves coherent cross-service traces | Depends on propagation and upstream decision |
+| **Tail-based** | Decides after receiving a trace's spans | Can prioritize error/slow traces | Requires stateful Collector, trace routing, and higher resources |
 
-Spring Boot tracing thường có cấu hình xác suất qua `management.tracing.sampling.probability`. Giá trị nằm trong khoảng 0.0–1.0. Tài liệu Spring Boot hiện hành mô tả mặc định 10% cho tracing để tránh làm quá tải backend; luôn kiểm tra mặc định theo version thực tế.
+Spring Boot tracing typically configures probability via `management.tracing.sampling.probability` in the range `0.0`–`1.0`. Current Spring Boot documentation describes a 10% default for tracing to avoid overwhelming backends; always check the default for your exact version.
 
-### Không nhầm sampling với metrics scrape
+### Do Not Confuse Sampling with Metrics Scraping
 
-| Cơ chế | Áp dụng cho | Ý nghĩa |
+| Mechanism | Applies To | Meaning |
 |---|---|---|
-| Trace sampling | Traces/spans | Chọn request nào được lưu dấu vết |
-| Prometheus scrape interval | Metrics | Tần suất Prometheus đọc endpoint |
-| Histogram buckets | Metrics | Cách tổng hợp phân phối thời gian |
-| Log sampling/filter | Logs | Chọn hoặc lọc sự kiện log |
-| Evaluation case selection | Dataset | Chọn tình huống kiểm thử; không phải telemetry sampling |
+| Trace sampling | Traces/spans | Which requests retain execution traces |
+| Prometheus scrape interval | Metrics | How often Prometheus polls the endpoint |
+| Histogram buckets | Metrics | How duration distributions are aggregated |
+| Log sampling/filtering | Logs | Selecting or filtering log events |
+| Evaluation case selection | Dataset | Choosing test scenarios; not telemetry sampling |
 
-Giảm trace sampling không làm counter/metrics tự giảm theo cùng tỷ lệ. Prometheus vẫn scrape các meter được instrument, kể cả khi trace tương ứng không được lưu.
+Lowering trace sampling does not proportionally reduce metric counters. Prometheus still scrapes instrumented meters even when the corresponding trace is unsampled.
 
-### Khi nào cần sampling cao?
+### When Is High Sampling Needed?
 
-- Local: có thể dùng 100% với dữ liệu giả, tải thấp để xem toàn bộ spans.
-- Staging: tăng tỷ lệ cho ca regression quan trọng và xác minh propagation.
-- Production: chọn tỷ lệ theo traffic, rủi ro, ngân sách, retention và nhu cầu điều tra; có thể dùng tail sampling để ưu tiên lỗi/chậm.
+- **Local:** 100% can be used with synthetic data and light load to view all spans.
+- **Staging:** increase rates for critical regression cases and propagation checks.
+- **Production:** size rates by traffic, risk, budget, retention, and diagnostic needs; optionally use tail sampling to prioritize errors/slow calls.
 
-Không sao chép `1.0` từ local sang production mà chưa tính số spans/giây và chi phí lưu trữ.
+Never copy `1.0` from local to production without calculating spans/sec and storage cost.
 
-## 4. Head-based và parent-based sampling
+## 4. Head-Based and Parent-Based Sampling
 
-**Head-based sampling** quyết định sớm khi trace bắt đầu. Nếu trace bị loại, các spans tiếp theo thường không được ghi/export theo quyết định đó. Cách này giảm overhead từ đầu nhưng không biết request cuối cùng có lỗi hoặc chậm hay không.
+**Head-based sampling** decides early when a trace starts. If the trace is dropped, subsequent spans are typically neither recorded nor exported under that decision. This cuts overhead upfront, though it cannot know yet whether the request will fail or time out.
 
-**Parent-based sampling** giúp các service con giữ quyết định sampling của trace cha. Ví dụ service A tạo trace được sample rồi gọi service B; service B nhận context và tiếp tục trace. Nếu B tự quyết định ngẫu nhiên độc lập, một trace phân tán có thể bị đứt.
+**Parent-based sampling** keeps downstream services aligned with the parent trace's sampling decision. For example, Service A starts a sampled trace and calls Service B; Service B extracts the context and continues the trace. If B rolled its own dice independently, the distributed trace would fragment.
 
-### Cấu hình xác suất cho Spring Boot 3.5
+### Probability Configuration for Spring Boot 3.5
 
-Ví dụ `application-local.yml`:
+Example `application-local.yml`:
 
 ~~~yaml
 management:
@@ -129,9 +129,9 @@ management:
       timeout: 10s
 ~~~
 
-Giá trị 1.0 chỉ phù hợp local hoặc bài test có kiểm soát. Cấu hình exporter trong ví dụ dùng nhóm property của Spring Boot 3.5; không dùng nguyên văn cho Boot 4.x.
+`1.0` fits only local development or controlled tests. The exporter properties in this example belong to Spring Boot 3.5; do not copy them verbatim to Boot 4.x.
 
-Ví dụ production:
+Production example:
 
 ~~~yaml
 management:
@@ -140,22 +140,22 @@ management:
       probability: 0.10
 ~~~
 
-0.10 chỉ là điểm bắt đầu minh họa. Tỷ lệ cuối phải dựa trên số request, spans mỗi request, mức độ quan trọng của lỗi và khả năng backend. Nếu thay đổi sampling giữa các service, hãy bảo đảm parent context và propagation được xử lý thống nhất.
+`0.10` is merely an illustrative starting point. Final rates must reflect request volume, spans per request, error criticality, and backend capacity. When varying sampling across services, ensure parent context and propagation remain consistent.
 
-### Sampler cụ thể trong Spring Boot 4.x
+### Explicit Sampler Configuration in Spring Boot 4.x
 
-Spring Boot 4.x có cấu hình sampler OpenTelemetry qua `management.opentelemetry.tracing.sampler` bên cạnh xác suất `management.tracing.sampling.probability`. Các lựa chọn được hỗ trợ trong tài liệu dòng 4.0 gồm:
+Spring Boot 4.x exposes OpenTelemetry sampler selection via `management.opentelemetry.tracing.sampler` alongside `management.tracing.sampling.probability`. Options documented in the 4.0 line include:
 
-| Sampler | Hành vi |
+| Sampler | Behavior |
 |---|---|
-| `always-on` | Sample mọi trace |
-| `always-off` | Không sample trace |
-| `trace-id-ratio` | Chọn theo tỷ lệ trace ID |
-| `parent-based-always-on` | Theo parent; nếu không có parent thì sample |
-| `parent-based-always-off` | Theo parent; nếu không có parent thì loại |
-| `parent-based-trace-id-ratio` | Theo parent; root trace chọn theo tỷ lệ |
+| `always-on` | Sample every trace |
+| `always-off` | Sample no traces |
+| `trace-id-ratio` | Select by trace ID ratio |
+| `parent-based-always-on` | Follow parent; if root, sample |
+| `parent-based-always-off` | Follow parent; if root, drop |
+| `parent-based-trace-id-ratio` | Follow parent; if root, select by ratio |
 
-Ví dụ dành riêng cho **Spring Boot 4.0**:
+Example specific to **Spring Boot 4.0**:
 
 ~~~yaml
 management:
@@ -167,28 +167,28 @@ management:
       sampler: parent-based-trace-id-ratio
 ~~~
 
-Property và sampler phải được xác nhận trong metadata của đúng phiên bản Boot đang chạy. Không trộn sampler/property Boot 4.x với dependency/exporter Boot 3.5.
+Verify property and sampler names in the metadata of your exact Boot version. Never mix Boot 4.x samplers/properties with Boot 3.5 dependencies/exporters.
 
-## 5. Tail-based sampling: chọn sau khi thấy kết quả của trace
+## 5. Tail-Based Sampling: Deciding After Seeing the Trace Outcome
 
-Head sampling không biết request sẽ thành công hay timeout khi vừa bắt đầu. **Tail sampling** đưa quyết định về phía Collector sau khi nhận spans của trace, do đó có thể chọn theo:
+Head sampling cannot know at trace start whether a request will succeed or time out. **Tail sampling** moves the decision to the Collector after spans arrive, enabling selection by:
 
-- Trace có span trạng thái lỗi.
-- Trace vượt ngưỡng độ trễ.
-- Trace thuộc service/operation quan trọng.
-- Một tỷ lệ nền của trace bình thường để quan sát xu hướng.
+- Traces containing an error-status span.
+- Traces exceeding a latency threshold.
+- Traces belonging to critical services/operations.
+- A baseline percentage of normal traces for trend visibility.
 
-### Điều kiện bắt buộc
+### Mandatory Prerequisites
 
-1. Ứng dụng upstream phải gửi đủ spans cần thiết đến Collector; nếu head sampler đã loại trace thì Collector không thể phục hồi spans chưa được gửi.
-2. Các spans của cùng trace phải tới **cùng một tail-sampling processor instance** trong khoảng thời gian giữ trace.
-3. Collector phải có đủ memory/CPU và thời gian chờ để nhận các spans đến muộn.
-4. Cấu hình chính sách phải xét trace hoàn tất, không chỉ một span đơn lẻ.
-5. Cần theo dõi số trace bị drop, buffer pressure và quyết định sampling.
+1. Upstream apps must send the required spans to the Collector; if head sampling dropped a trace, the Collector cannot recover unsent spans.
+2. All spans of a given trace must reach the **same tail-sampling processor instance** within the trace wait window.
+3. The Collector must have sufficient memory/CPU and wait time to buffer late-arriving spans.
+4. Policy rules must evaluate the assembled trace, not just a lone span.
+5. Monitor dropped traces, buffer pressure, and sampling decisions.
 
-### Ví dụ processor tail sampling
+### Tail-Sampling Processor Example
 
-Đoạn sau là **mẫu cấu hình minh họa** cho một Collector distribution có `tail_sampling` processor:
+The following is an **illustrative configuration snippet** for a Collector distribution bundling the `tail_sampling` processor:
 
 ~~~yaml
 processors:
@@ -215,53 +215,53 @@ processors:
   batch: {}
 ~~~
 
-Các ngưỡng 10s, 2000ms, 5% và giới hạn buffer chỉ là ví dụ, cần sizing theo lưu lượng và version processor. Trong pipeline traces, thứ tự thường là nhận OTLP → memory limiter → tail sampling → batch → exporter. Nếu tail sampler chạy sau batch hoặc thiếu routing nhất quán, kết quả có thể không như mong đợi.
+`10s`, `2000ms`, `5%`, and buffer limits are illustrative only; size them to your traffic and processor version. In a traces pipeline, the usual order is OTLP receiver → memory limiter → tail sampling → batch → exporter. Placing tail sampling after batching or lacking consistent trace routing yields unexpected results.
 
-### Tại sao không vừa head sample 10% vừa tail sample lỗi?
+### Why Not Head-Sample 10% and Tail-Sample Errors Together?
 
-Nếu head sampler chỉ gửi 10% traces, 90% traces không tới Collector. Tail sampler chỉ có thể lựa chọn trong số 10% đã nhận; không thể giữ các lỗi nằm trong phần đã bị loại upstream.
+If the head sampler forwards only 10% of traces, 90% never reach the Collector. The tail sampler can only pick from the 10% it receives; it cannot rescue errors dropped upstream.
 
-Nếu mục tiêu là **giữ mọi trace lỗi**, cần gửi đủ trace tới tầng tail sampling (ví dụ upstream sampling 100% trong phạm vi đã tính tải) hoặc dùng kiến trúc sampling có khả năng tương ứng. Điều này có thể tốn nhiều tài nguyên; phải tính trước và thử tải.
+If the goal is **keeping all error traces**, upstream must send enough traces to the tail-sampling tier (e.g., 100% upstream within calculated load) or use an architecture designed for it. That costs substantial resources; calculate capacity and load-test beforehand.
 
-### Tail sampling và nhiều Collector
+### Tail Sampling Across Multiple Collectors
 
-Một trace có thể bị tách nếu spans của nó được load balancer gửi tới các Collector khác nhau. Khi dùng tail sampling phân tán, cần cơ chế routing theo trace ID (hoặc kiến trúc hỗ trợ phù hợp) để giữ các spans cùng trace trên cùng processor. Không chỉ scale số replicas rồi giả định tail sampling vẫn chính xác.
-## 6. Chọn endpoint: xác định đúng nơi gửi, nơi scrape và nơi query
+A trace fractures if a load balancer scatters its spans across different Collectors. Distributed tail sampling requires trace-ID-aware routing (or a supporting architecture) to keep all spans of a trace on the same processor. Do not simply scale replicas and assume tail sampling stays accurate.
+## 6. Choosing Endpoints: Pinpointing Where to Send, Scrape, and Query
 
-| Thành phần | Địa chỉ ví dụ | Dùng cho |
+| Component | Example Address | Used For |
 |---|---|---|
-| Spring Boot Actuator | `http://app:8080/actuator/prometheus` | Prometheus scrape metrics |
-| Prometheus server | `http://prometheus:9090` | Prometheus query API cho Grafana |
-| OTLP/HTTP receiver | `http://collector:4318/v1/traces` | App gửi traces |
-| OTLP/gRPC receiver | `collector:4317` | App gửi traces qua gRPC |
-| OTLP metrics receiver HTTP | `http://collector:4318/v1/metrics` | App gửi metrics qua OTLP |
-| Tempo OTLP ingest | Thường là `tempo:4318` trong topology đã bật receiver | Collector gửi spans tới Tempo |
-| Tempo query API | Thường là `http://tempo:3200` | Grafana truy vấn traces |
-| Grafana UI | `http://grafana:3000` | Người vận hành xem dashboard |
-| Zipkin ingest | Ví dụ `http://zipkin:9411/api/v2/spans` | Reporter gửi spans theo Zipkin API |
+| Spring Boot Actuator | `http://app:8080/actuator/prometheus` | Prometheus metric scraping |
+| Prometheus server | `http://prometheus:9090` | Prometheus query API for Grafana |
+| OTLP/HTTP receiver | `http://collector:4318/v1/traces` | App sending traces |
+| OTLP/gRPC receiver | `collector:4317` | App sending traces over gRPC |
+| OTLP HTTP metrics receiver | `http://collector:4318/v1/metrics` | App sending metrics via OTLP |
+| Tempo OTLP ingest | Often `tempo:4318` when receiver enabled | Collector sending spans to Tempo |
+| Tempo query API | Often `http://tempo:3200` | Grafana querying traces |
+| Grafana UI | `http://grafana:3000` | Operators viewing dashboards |
+| Zipkin ingest | e.g., `http://zipkin:9411/api/v2/spans` | Reporter sending spans via Zipkin API |
 
-Các port là quy ước thường gặp, có thể thay đổi. Endpoint thật phải lấy từ cấu hình deployment và receiver đang bật.
+Ports are common conventions and may vary. Actual endpoints must come from your deployment configuration and enabled receivers.
 
-### OTLP/HTTP khác OTLP/gRPC
+### OTLP/HTTP vs. OTLP/gRPC
 
-| Giao thức | Port quy ước | Cách đặt endpoint |
+| Protocol | Standard Port | Endpoint Format |
 |---|---:|---|
-| OTLP/HTTP | 4318 | Có signal path như `/v1/traces` hoặc `/v1/metrics` |
-| OTLP/gRPC | 4317 | Dùng gRPC exporter/channel; không nối HTTP path như REST |
+| OTLP/HTTP | 4318 | Includes signal path like `/v1/traces` or `/v1/metrics` |
+| OTLP/gRPC | 4317 | Uses gRPC exporter/channel; does not append REST-style HTTP paths |
 
-Một **base endpoint** như `http://collector:4318` có thể được framework tự thêm path tín hiệu. Một **signal-specific endpoint** như `http://collector:4318/v1/traces` thường được dùng nguyên vẹn. Kiểm tra semantics của property để tránh `/v1/traces/v1/traces` hoặc thiếu path.
+A **base endpoint** like `http://collector:4318` may have the signal path appended automatically by the framework. A **signal-specific endpoint** like `http://collector:4318/v1/traces` is usually used verbatim. Check property semantics to avoid `/v1/traces/v1/traces` or missing paths.
 
-### Ingest endpoint khác query endpoint
+### Ingest Endpoints Differ from Query Endpoints
 
-- App gửi spans đến OTLP receiver.
-- Collector gửi spans đến trace backend ingest receiver.
-- Grafana hỏi trace backend qua query API.
+- App sends spans to the OTLP receiver.
+- Collector sends spans to the trace backend ingest receiver.
+- Grafana queries the trace backend via its query API.
 
-Không gửi spans đến Grafana UI, và không dùng cổng ingest của Tempo làm Grafana datasource nếu cổng đó không phục vụ query API.
+Never send spans to the Grafana UI, and never configure Tempo's ingest port as a Grafana data source if that port does not serve the query API.
 
-## 7. Cấu hình endpoint và auth cho Spring Boot 3.5
+## 7. Endpoint and Auth Configuration for Spring Boot 3.5
 
-Ví dụ sau nhắm tới **Spring Boot 3.5** dùng Micrometer Tracing bridge OpenTelemetry:
+The following example targets **Spring Boot 3.5** using Micrometer Tracing with the OpenTelemetry bridge:
 
 ~~~groovy
 dependencies {
@@ -271,7 +271,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ~~~yaml
 spring:
@@ -291,13 +291,13 @@ management:
         Authorization: "Bearer REPLACE_WITH_SECRET_FROM_SECRET_STORE"
 ~~~
 
-Các property `management.otlp.tracing.endpoint`, `transport`, `timeout` và `headers.*` thuộc nhóm cấu hình Spring Boot 3.5. Header ở đây minh họa bearer token; chuỗi `REPLACE_WITH_SECRET_FROM_SECRET_STORE` là placeholder, phải được thay bằng secret injection tại runtime và không được dùng như credential thật.
+`management.otlp.tracing.endpoint`, `transport`, `timeout`, and `headers.*` belong to Spring Boot 3.5 configuration. The header illustrates a bearer token; `REPLACE_WITH_SECRET_FROM_SECRET_STORE` is a placeholder to be replaced via runtime secret injection, never used as a real credential.
 
-**Không commit token thật** vào Git, không ghi token vào log và không hiển thị toàn bộ environment qua Actuator. Nếu secret chưa được cấp, triển khai phải fail theo chính sách secret của ứng dụng; đừng thay bằng token giả có vẻ hợp lệ.
+**Never commit real tokens to Git**, log them, or expose full environments via Actuator. If a secret is missing, deployment should fail per the application's secret policy rather than substituting a plausible-looking dummy token.
 
-### Cấu hình Zipkin với Brave trên Boot 3.5
+### Zipkin Configuration with Brave on Boot 3.5
 
-Nếu hệ thống đang dùng Brave + Zipkin thay cho OTel/OTLP:
+If the system uses Brave + Zipkin instead of OTel/OTLP:
 
 ~~~groovy
 dependencies {
@@ -317,11 +317,11 @@ management:
       endpoint: http://zipkin:9411/api/v2/spans
 ~~~
 
-Đây là một nhánh lựa chọn khác, không thêm cả OTel bridge và Brave bridge vào cùng cấu hình một cách tùy tiện. Khi endpoint Zipkin cần auth, dùng khả năng reporter/proxy/network security được phiên bản hỗ trợ; không giả định mọi property OTLP headers áp dụng cho Zipkin.
+This is an alternative branch—never combine both OTel and Brave bridges into one setup arbitrarily. When a Zipkin endpoint requires auth, use reporter/proxy/network security features supported by your version rather than assuming OTLP header properties apply to Zipkin.
 
-## 8. Cấu hình endpoint và auth cho Spring Boot 4.0
+## 8. Endpoint and Auth Configuration for Spring Boot 4.0
 
-Spring Boot 4.0 có starter OpenTelemetry riêng. Với cấu hình dòng 4.0, ví dụ dependency:
+Spring Boot 4.0 provides a dedicated OpenTelemetry starter. For 4.0 configuration, example dependencies:
 
 ~~~groovy
 dependencies {
@@ -329,7 +329,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ~~~yaml
 spring:
@@ -350,11 +350,11 @@ management:
           timeout: 10s
 ~~~
 
-Tên property signal-specific của traces ở dòng này là `management.opentelemetry.tracing.export.otlp.*`, khác Boot 3.5. Spring Boot 4.0 còn có cấu hình chung `management.opentelemetry.otlp.*` cho endpoint/headers/compression nhiều tín hiệu; signal-specific properties có thể ưu tiên khi được đặt. Đọc metadata đúng version trước khi chọn cấu hình chung hoặc riêng.
+The signal-specific trace properties here use `management.opentelemetry.tracing.export.otlp.*`, differing from Boot 3.5. Spring Boot 4.0 also offers shared `management.opentelemetry.otlp.*` properties for endpoint/headers/compression across signals, where signal-specific settings take precedence when specified. Read version-specific metadata before choosing shared vs. signal-specific config.
 
-### OTLP common endpoint và headers trong Boot 4.0
+### Shared OTLP Endpoint and Headers in Boot 4.0
 
-Ví dụ cấu hình dùng chung:
+Shared configuration example:
 
 ~~~yaml
 management:
@@ -366,13 +366,13 @@ management:
         Authorization: "Bearer REPLACE_WITH_SECRET_FROM_SECRET_STORE"
 ~~~
 
-Với OTLP/HTTP, khi dùng **common base endpoint** theo semantics của Spring Boot 4.0, framework có thể nối signal path như `v1/traces`, `v1/metrics` hoặc `v1/logs`. Nếu dùng signal-specific endpoint, thường phải ghi đường dẫn đầy đủ. Không đặt hai endpoint mâu thuẫn rồi đoán cái nào thắng.
+For OTLP/HTTP, when using a **common base endpoint** under Spring Boot 4.0 semantics, the framework appends signal paths like `v1/traces`, `v1/metrics`, or `v1/logs`. When using a signal-specific endpoint, specify the full path. Never declare conflicting endpoints and guess which wins.
 
-Không hiểu rằng starter OpenTelemetry tự động xuất tất cả metrics/logs. Tracing, metrics registry và log exporter vẫn có các pipeline/điều kiện tương ứng. Kiểm tra từng loại tín hiệu.
+Do not assume the OpenTelemetry starter automatically exports all metrics/logs. Tracing, metrics registries, and log exporters still depend on their respective pipelines and prerequisites. Verify each signal individually.
 
-## 9. Bảo vệ endpoint Prometheus scrape
+## 9. Securing the Prometheus Scrape Endpoint
 
-Prometheus pull metrics từ Actuator endpoint của ứng dụng. Ví dụ cấu hình scrape với **Basic Authentication** và TLS:
+Prometheus pulls metrics from the application's Actuator endpoint. Example scrape configuration with **Basic Authentication** and TLS:
 
 ~~~yaml
 scrape_configs:
@@ -391,24 +391,24 @@ scrape_configs:
       - targets: ["spring-ai.internal:8443"]
 ~~~
 
-Đây là ví dụ cấu hình phía **Prometheus scraper**. Phía ứng dụng vẫn phải có SecurityFilterChain hoặc proxy/gateway chấp nhận đúng danh tính, đồng thời Actuator chỉ expose `health,metrics,prometheus` cần thiết. Đường dẫn file secret là ví dụ, phải được mount bằng cơ chế an toàn.
+This illustrates the **Prometheus scraper** side. The application must still configure a `SecurityFilterChain` or proxy/gateway accepting that identity, while Actuator exposes only required endpoints like `health,metrics,prometheus`. Secret file paths are illustrative and must be mounted securely.
 
-Nếu dùng bearer token, Prometheus cũng có cấu hình authorization/credentials file phù hợp phiên bản; chọn một cơ chế được hạ tầng hỗ trợ và không đưa secret trực tiếp vào repository. Basic auth chỉ an toàn trên TLS hoặc một mạng tin cậy đã được bảo vệ.
+If using bearer tokens, Prometheus also supports version-appropriate `authorization`/`credentials_file` settings; choose one infrastructure-supported mechanism and keep secrets out of repositories. Basic auth is only safe over TLS or a trusted, protected network.
 
-### Không nhầm xác thực scrape với xác thực Grafana
+### Do Not Confuse Scrape Auth with Grafana Auth
 
-Có hai kết nối khác nhau:
+Two separate connections exist:
 
-1. Prometheus → Actuator: danh tính scraper được ứng dụng chấp nhận.
-2. Grafana → Prometheus: Grafana dùng quyền query API của Prometheus.
+1. Prometheus → Actuator: the scraper identity accepted by the application.
+2. Grafana → Prometheus: Grafana uses permissions for Prometheus's query API.
 
-Một credential cho scraper không tự động là credential của Grafana. Quản lý hai identity và quyền tối thiểu riêng.
+A scraper credential is not automatically a Grafana credential. Manage both identities and least-privilege permissions separately.
 
-## 10. Bảo vệ Actuator bằng Spring Security
+## 10. Securing Actuator with Spring Security
 
-Nếu ứng dụng dùng Spring Security, cần quy định rõ endpoint nào được phép công khai và endpoint nào cần role vận hành.
+If the application uses Spring Security, explicitly declare which endpoints are public and which require operational roles.
 
-Ví dụ minh họa cho ứng dụng **Servlet, cùng management/application port**, dùng Spring Security 6:
+Illustrative example for a **Servlet application sharing the management and application port**, using Spring Security 6:
 
 ~~~java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -444,31 +444,31 @@ class ActuatorSecurityConfiguration {
 }
 ~~~
 
-**Đây không phải cấu hình production hoàn chỉnh.** Ứng dụng phải có identity provider/user store cấp role `OPS`; Basic auth phải được bảo vệ bằng TLS; ứng dụng WebFlux cần cấu hình reactive khác. Nếu management server chạy port riêng, security context và matcher cần được kiểm tra theo topology đó.
+**This is not a complete production configuration.** An identity provider/user store must grant the `OPS` role; Basic auth must be wrapped in TLS; WebFlux apps require reactive security configuration. If the management server runs on a separate port, test security contexts and matchers against that exact topology.
 
-Khi tự khai báo `SecurityFilterChain`, không mặc định rằng bảo mật Actuator auto-configuration vẫn áp dụng như trước. Kiểm tra bằng request thực:
+Once you define a custom `SecurityFilterChain`, do not assume Actuator auto-configured security still applies unchanged. Verify with real requests:
 
-| Client | Endpoint | Kết quả mong đợi |
+| Client | Endpoint | Expected Outcome |
 |---|---|---|
-| Không credential | `/actuator/metrics` | 401 hoặc bị proxy từ chối |
-| Credential không có role OPS | `/actuator/metrics` | 403 |
-| Scraper có role phù hợp | `/actuator/prometheus` | 200 với exposition |
-| Probe được phép | `/actuator/health` | Response tối thiểu |
-| Người dùng cuối | `/actuator/env`, `heapdump` | Không truy cập được |
+| No credentials | `/actuator/metrics` | 401 or rejected by proxy |
+| Credentials lacking `OPS` role | `/actuator/metrics` | 403 |
+| Scraper with proper role | `/actuator/prometheus` | 200 with exposition |
+| Authorized probe | `/actuator/health` | Minimal response |
+| End user | `/actuator/env`, `heapdump` | Access denied |
 
-Không xử lý lỗi 401/403 bằng cách expose toàn bộ endpoint hoặc tắt security.
+Never resolve 401/403 errors by exposing every endpoint or disabling security.
 
-## 11. Bảo vệ Collector receiver và OTLP exporter
+## 11. Securing the Collector Receiver and OTLP Exporter
 
-Collector thường nằm ở ranh giới giữa nhiều ứng dụng và trace backend. Cần bảo vệ cả:
+A Collector often sits at the boundary between many applications and trace backends. Protect all three surfaces:
 
-- **Receiver:** ai được gửi dữ liệu vào Collector?
-- **Exporter:** Collector được phép gửi tới backend nào?
-- **Admin/telemetry endpoint:** ai được xem health, metrics nội bộ và cấu hình?
+- **Receiver:** who is permitted to send telemetry into the Collector?
+- **Exporter:** which backends is the Collector permitted to ship to?
+- **Admin/telemetry endpoints:** who can read internal health, metrics, and configuration?
 
-### Ví dụ bearer token receiver trong Collector
+### Bearer Token Receiver Example in Collector
 
-Mẫu sau minh họa extension xác thực bearer token trong một distribution Collector có component tương ứng:
+The snippet below illustrates a bearer-token auth extension in a Collector distribution bundling that component:
 
 ~~~yaml
 extensions:
@@ -500,14 +500,14 @@ service:
       exporters: [otlp_http/backend]
 ~~~
 
-Tên component, trường cấu hình và cách hỗ trợ auth phụ thuộc Collector distribution/version. `bearertokenauth` có thể yêu cầu distribution contrib hoặc component tương ứng; phải xác nhận component có trong binary thực tế. Token phải được inject qua secret mechanism, không hardcode. `127.0.0.1` phù hợp khi client cùng network namespace; nếu app ở container khác, cấu hình bind/network đúng và giới hạn nguồn truy cập.
+Component names, fields, and auth support depend on Collector distribution/version. `bearertokenauth` may require the contrib distribution or equivalent extension; verify it exists in your binary. Inject tokens via a secret mechanism rather than hardcoding. `127.0.0.1` applies when clients share the network namespace; across containers, bind properly and restrict source networks.
 
-### Client gửi bearer token
+### Client Sending Bearer Tokens
 
-Với Spring Boot 3.5, tracing OTLP có thể nhận custom HTTP headers qua nhóm `management.otlp.tracing.headers.*`; Boot 4.0 dùng nhóm signal-specific `management.opentelemetry.tracing.export.otlp.headers.*` hoặc common OTLP headers. Dùng biến secret:
+In Spring Boot 3.5, OTLP tracing accepts custom HTTP headers via `management.otlp.tracing.headers.*`; Boot 4.0 uses signal-specific `management.opentelemetry.tracing.export.otlp.headers.*` or shared OTLP headers. Inject via secret variables:
 
 ~~~yaml
-# Minh họa Spring Boot 3.5
+# Spring Boot 3.5 illustration
 management:
   otlp:
     tracing:
@@ -515,36 +515,36 @@ management:
         Authorization: "Bearer REPLACE_WITH_SECRET_FROM_SECRET_STORE"
 ~~~
 
-Không đưa token vào span attributes, baggage, log hoặc dashboard. Khi dùng mTLS, cấu hình certificate/key/trust theo exporter/proxy được hỗ trợ; không giả định chỉ đặt HTTPS URL là đã thiết lập client certificate.
+Never place tokens in span attributes, baggage, logs, or dashboards. When using mTLS, configure certificates/keys/trust stores per exporter/proxy support; never assume an HTTPS URL alone enables client certificates.
 
-### TLS và mTLS
+### TLS and mTLS
 
-| Cơ chế | Ý nghĩa | Khi phù hợp |
+| Mechanism | Meaning | When Appropriate |
 |---|---|---|
-| TLS server-side | Mã hóa kết nối và xác minh server | Kết nối app → collector qua mạng |
-| mTLS | Cả client và server đều xác minh certificate | Giao tiếp service-to-service có danh tính máy |
-| Bearer token | Credential trong HTTP authorization header | API receiver có token auth |
-| Basic auth | Username/password qua HTTP auth | Scrape hoặc backend hỗ trợ, luôn bảo vệ transport |
-| Network policy | Giới hạn nguồn/đích kết nối | Cô lập receiver, Actuator và query API |
+| Server-side TLS | Encrypts connection and verifies server | App → collector across a network |
+| mTLS | Both client and server verify certificates | Service-to-service communication with machine identity |
+| Bearer token | Credential in HTTP `Authorization` header | Receiver API using token auth |
+| Basic auth | Username/password over HTTP auth | Scrapes or supported backends, always over protected transport |
+| Network policy | Restricts source/destination connectivity | Isolating receivers, Actuator, and query APIs |
 
-TLS/mTLS không thay authorization ở tầng ứng dụng. Một client có certificate hợp lệ vẫn cần đúng quyền đối với endpoint hoặc tenant.
+TLS/mTLS does not replace application-layer authorization. A client holding a valid certificate still needs permission for the target endpoint or tenant.
 
-## 12. Quản lý endpoint và secret qua môi trường
+## 12. Managing Endpoints and Secrets via Environment
 
-Tách cấu hình **không nhạy cảm** và **bí mật**:
+Separate **non-sensitive configuration** from **secrets**:
 
-| Giá trị | Có thể lưu trong config/version control? | Nơi phù hợp |
+| Value | Safe in Config/Version Control? | Appropriate Location |
 |---|---|---|
-| Service name | Có, nếu đã duyệt | Application config |
-| Sampling probability | Có, theo profile và review | Profile/ConfigMap |
-| OTLP endpoint nội bộ | Có thể, nếu không chứa credential | ConfigMap/secret-free deployment config |
-| Bearer token/API key | Không | Secret manager/Kubernetes Secret/Vault |
-| Client private key | Không | Secret store/volume mount được bảo vệ |
-| CA certificate công khai | Tùy chính sách | Trust bundle/secret/config mount |
-| Prometheus scrape password | Không | Secret file hoặc credential provider |
-| Grafana data source password/token | Không | Secure provisioning/environment secret |
+| Service name | Yes, if approved | Application config |
+| Sampling probability | Yes, per profile and review | Profile/ConfigMap |
+| Internal OTLP endpoint | Usually yes, if free of credentials | ConfigMap / secret-free deployment config |
+| Bearer token/API key | No | Secret manager / Kubernetes Secret / Vault |
+| Client private key | No | Protected secret store / volume mount |
+| Public CA certificate | Policy-dependent | Trust bundle / secret / config mount |
+| Prometheus scrape password | No | Secret file or credential provider |
+| Grafana data source password/token | No | Secure provisioning / environment secret |
 
-### Ví dụ biến môi trường
+### Environment Variable Example
 
 ~~~text
 TRACE_SAMPLING_PROBABILITY=0.10
@@ -552,12 +552,12 @@ OTLP_TRACES_ENDPOINT=https://otel-gateway.internal:4318/v1/traces
 OTLP_TRACES_TOKEN=<inject-from-secret-store>
 ~~~
 
-Đây là tên biến ví dụ để minh họa cách tách cấu hình; ứng dụng chỉ nhận biến nào nếu property placeholder hoặc environment mapping tương ứng đã được cấu hình. Không đặt giá trị token thật trong tài liệu, Git, ticket hoặc command history.
+These are example variable names illustrating separation; the app only reads variables mapped via property placeholders or environment bindings. Never store real token values in docs, Git, tickets, or shell history.
 
-### Local và production phải khác nhau
+### Local and Production Must Differ
 
 ~~~yaml
-# application-local.yml: dùng dữ liệu giả và receiver local
+# application-local.yml: uses synthetic data and a local receiver
 management:
   tracing:
     sampling:
@@ -568,7 +568,7 @@ management:
 ~~~
 
 ~~~yaml
-# application-prod.yml: endpoint nội bộ và secret injection
+# application-prod.yml: internal endpoint and secret injection
 management:
   tracing:
     sampling:
@@ -581,132 +581,132 @@ management:
       timeout: 10s
 ~~~
 
-Hai ví dụ trên nhắm tới **Boot 3.5**. Production không nên có fallback về endpoint localhost nếu biến endpoint bị thiếu; cần kiểm tra fail-fast hoặc validation config. Với Boot 4.x, thay bằng nhóm property tương ứng.
-## 13. Bảo vệ Grafana và data source credentials
+Both examples target **Boot 3.5**. Production should never fall back to a `localhost` endpoint if an endpoint variable is missing; enforce fail-fast validation. For Boot 4.x, substitute the matching property namespace.
+## 13. Securing Grafana and Data Source Credentials
 
-Grafana có ít nhất hai nhóm quyền:
+Grafana separates at least two privilege tiers:
 
-1. **Người xem dashboard:** đọc panel đã được cấp, không mặc định có quyền quản trị data source.
-2. **Quản trị/nhóm observability:** quản lý data sources, credentials, provisioning và dashboard.
+1. **Dashboard viewers:** read authorized panels without default rights to administer data sources.
+2. **Administrators / observability team:** manage data sources, credentials, provisioning, and dashboards.
 
-### Data source URL và credentials
+### Data Source URLs and Credentials
 
-| Data source | URL mẫu | Credential |
+| Data Source | Example URL | Credential |
 |---|---|---|
-| Prometheus | `http://prometheus:9090` | Service identity/query token nếu backend yêu cầu |
-| Tempo | `http://tempo:3200` | Query credential theo backend/proxy |
+| Prometheus | `http://prometheus:9090` | Service identity / query token if required by backend |
+| Tempo | `http://tempo:3200` | Query credential per backend/proxy |
 
-Đây là URL query, không phải endpoint ingest. Credentials được cấu hình bằng secure settings/provisioning secret hoặc secret manager. Tránh lưu password/token dạng plain text trong dashboard JSON, datasource YAML công khai hoặc Git.
+These are query URLs, not ingest endpoints. Configure credentials via secure settings, provisioning secrets, or a secret manager. Avoid plaintext passwords/tokens inside dashboard JSON, public data source YAML, or Git.
 
-### Nguyên tắc bảo vệ
+### Security Principles
 
-- Bật xác thực người dùng Grafana và phân quyền theo team/role.
-- Chỉ cấp quyền xem traces có dữ liệu nhạy cảm cho người cần điều tra.
-- Không dùng chung tài khoản admin cho datasource và người xem.
-- Bảo vệ provisioning secrets, API keys và session secrets.
-- Giới hạn network access đến Grafana, Prometheus và Tempo query endpoints.
-- Có audit/retention phù hợp cho thao tác thay đổi datasource và quyền.
+- Enable Grafana user authentication and enforce team/role permissions.
+- Grant trace-viewing rights containing sensitive data only to engineers who need them for diagnostics.
+- Never share admin accounts between data sources and human viewers.
+- Protect provisioning secrets, API keys, and session secrets.
+- Restrict network access to Grafana, Prometheus, and Tempo query endpoints.
+- Maintain auditing and retention for data source and permission changes.
 
-Một dashboard được chia sẻ cho nhiều người có thể làm lộ labels/attributes dù Actuator đã được bảo vệ. Hãy kiểm tra cả **quyền truy vấn backend** và **quyền xem Grafana**.
+A broadly shared dashboard can expose labels/attributes even when Actuator is locked down. Verify both **backend query permissions** and **Grafana viewing permissions**.
 
-## 14. Endpoint và authentication: ma trận kiểm thử
+## 14. Endpoints and Authentication: Test Matrix
 
-Không chỉ kiểm tra bằng một request 200. Cần thử cả client hợp lệ và không hợp lệ:
+Do not verify solely with a single 200 response. Test both valid and invalid clients:
 
-| Client | Đích | Kết quả mong đợi | Nếu khác |
+| Client | Target | Expected Result | If Different |
 |---|---|---|---|
-| Prometheus có identity | Actuator Prometheus | 200 + metric exposition | Kiểm tra TLS/auth/path/exposure |
-| Prometheus không credential | Actuator Prometheus | 401/403 hoặc network deny | Nếu 200, endpoint có thể đang mở quá rộng |
-| Spring AI app có OTLP token | Collector receiver | Accepted/response thành công theo protocol | Kiểm tra token, path, protocol, clock/TLS |
-| App token sai | Collector receiver | 401/403 | Nếu nhận, xác thực chưa được áp dụng |
-| Grafana service identity | Prometheus query API | Truy vấn được dữ liệu theo quyền | Kiểm tra datasource credential/URL |
-| Grafana service identity | Tempo query API | Tìm được trace trong retention | Kiểm tra query endpoint/RBAC |
-| User không có quyền | Tempo query API | Bị từ chối theo policy | Kiểm tra proxy và tenant isolation |
-| Người dùng cuối | Actuator env/heapdump | Bị từ chối | Thu hẹp exposure và kiểm tra security |
+| Authenticated Prometheus | Actuator Prometheus | 200 + metric exposition | Check TLS/auth/path/exposure |
+| Unauthenticated Prometheus | Actuator Prometheus | 401/403 or network deny | If 200, endpoint is exposed too broadly |
+| Spring AI app with valid OTLP token | Collector receiver | Accepted per protocol | Check token, path, protocol, clock/TLS |
+| App with invalid token | Collector receiver | 401/403 | If accepted, auth is not enforced |
+| Grafana service identity | Prometheus query API | Queries data per permissions | Check data source credentials/URL |
+| Grafana service identity | Tempo query API | Finds traces within retention | Check query endpoint/RBAC |
+| Unauthorized user | Tempo query API | Denied per policy | Check proxy and tenant isolation |
+| End user | Actuator `env`/`heapdump` | Denied | Narrow exposure and inspect security |
 
-Một số proxy có thể trả 404 thay cho 401/403 để ẩn sự tồn tại của endpoint. Đánh giá theo **chính sách bảo mật đã định**, không chỉ dựa mã HTTP.
+Some proxies return 404 instead of 401/403 to conceal endpoint existence. Evaluate against your **defined security policy**, not just the specific HTTP status code.
 
-### Lỗi TLS phổ biến
+### Common TLS Errors
 
-- Certificate hết hạn hoặc hostname không khớp SAN.
-- App thiếu CA trust bundle.
-- Collector yêu cầu client certificate nhưng app không gửi.
-- Proxy terminate TLS nhưng upstream app/collector lại yêu cầu TLS khác.
-- Container có clock lệch khiến certificate chưa hợp lệ hoặc đã hết hạn.
+- Expired certificate or hostname mismatch against SAN.
+- App missing the CA trust bundle.
+- Collector requires a client certificate that the app does not present.
+- Proxy terminates TLS, yet upstream app/collector expects another TLS hop.
+- Container clock skew makes certificates appear not yet valid or expired.
 
-Không dùng `insecure_skip_verify=true` làm giải pháp lâu dài. Cấu hình trust chain và hostname đúng.
+Never use `insecure_skip_verify=true` as a permanent fix. Configure proper trust chains and hostnames.
 
-## 15. Endpoint sai, timeout và backpressure
+## 15. Wrong Endpoints, Timeouts, and Backpressure
 
-Telemetry không nên làm request AI chính bị treo vô hạn. Exporter cần timeout, batch và queue có giới hạn phù hợp.
+Telemetry must never hang main AI requests indefinitely. Exporters require bounded timeouts, batches, and queues.
 
-| Triệu chứng | Khả năng | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| HTTP 404 | Sai path/base URL hoặc receiver không có route | Phân biệt common endpoint và signal-specific endpoint |
-| HTTP 401/403 | Token/role không hợp lệ | Cấp lại identity qua secret store |
-| HTTP 429 | Receiver rate limit | Điều chỉnh throughput, batch, queue hoặc quota |
-| HTTP 500/503 | Collector/backend lỗi hoặc quá tải | Kiểm tra pipeline, capacity, retries |
-| TLS handshake failure | Trust/certificate/protocol sai | Kiểm tra CA, SAN, expiry, mTLS |
-| Connection refused | Host/port/network sai hoặc receiver chưa chạy | Kiểm tra service DNS và listener |
-| Export timeout | Network/backend chậm | Cấu hình timeout/queue có giới hạn, giám sát drop |
-| Queue đầy | Exporter/collector không theo kịp | Scale/limit, batch, sampling phù hợp |
+| HTTP 404 | Wrong path/base URL or unrouted receiver | Distinguish common vs. signal-specific endpoints |
+| HTTP 401/403 | Invalid token/role | Re-provision identity via secret store |
+| HTTP 429 | Receiver rate limit | Tune throughput, batching, queues, or quotas |
+| HTTP 500/503 | Collector/backend error or overload | Inspect pipelines, capacity, retries |
+| TLS handshake failure | Wrong trust/cert/protocol | Check CA, SAN, expiry, mTLS |
+| Connection refused | Wrong host/port/network or receiver down | Check service DNS and listener |
+| Export timeout | Slow network/backend | Set bounded timeouts/queues; monitor drops |
+| Queue full | Exporter/collector falling behind | Scale/limit, adjust batching and sampling |
 
-### Nguyên tắc bảo vệ ứng dụng
+### Application Protection Principles
 
-- Đặt timeout hữu hạn cho exporter.
-- Giới hạn queue và batch size để tránh tăng bộ nhớ vô hạn.
-- Theo dõi export failures/dropped spans.
-- Không retry vô hạn đồng bộ trên request người dùng.
-- Đặt circuit/backpressure phù hợp để telemetry outage không kéo sập ứng dụng.
-- Có alert khi pipeline quan sát mất dữ liệu, để dashboard trống không bị hiểu nhầm là không có lỗi.
+- Set finite exporter timeouts.
+- Bound queue and batch sizes to prevent unbounded memory growth.
+- Monitor export failures and dropped spans.
+- Never retry synchronously and indefinitely on user request threads.
+- Configure appropriate circuit/backpressure controls so telemetry outages do not crash the app.
+- Alert when observability pipelines lose data so empty dashboards are not mistaken for zero errors.
 
-Các thuộc tính cụ thể như queue size, batch size, schedule delay và exporter timeout phụ thuộc Spring Boot/OTel version. Dùng metadata property chính thức, không chép cấu hình của phiên bản khác.
+Exact properties for queue size, batch size, schedule delay, and exporter timeouts vary across Spring Boot/OTel versions. Use official property metadata rather than copying from another release.
 
-## 16. Bảo vệ dữ liệu trong trace của Spring AI
+## 16. Protecting Data Inside Spring AI Traces
 
-Một trace AI có thể chứa nội dung nhạy cảm ở nhiều nơi:
+An AI trace can carry sensitive content in several places:
 
-| Vị trí | Ví dụ | Quy tắc |
+| Location | Example | Rule |
 |---|---|---|
-| HTTP request | User message, headers | Không ghi Authorization/Cookie; cân nhắc không ghi raw body |
-| Model observation | Prompt, completion, model metadata | Chỉ bật content capture khi có mục đích và quyền rõ |
-| RAG retriever | Tài liệu nội bộ, đoạn chunk | Ưu tiên source ID/version, hạn chế full text |
-| Tool call | Arguments, response, customer/order data | Ghi tool name, outcome, duration và mã lỗi đã chuẩn hóa |
-| Baggage | Metadata truyền xuyên service | Không truyền secrets, PII hoặc mã giao dịch không cần thiết |
-| Exception | Stack trace/message chứa URL hoặc token | Lọc/redact trước export |
-| Collector debug | Nội dung span in ra stdout | Chỉ local với dữ liệu tổng hợp |
+| HTTP request | User message, headers | Never record `Authorization`/`Cookie`; avoid raw body capture |
+| Model observation | Prompt, completion, model metadata | Enable content capture only with clear purpose and access control |
+| RAG retriever | Internal docs, retrieved chunks | Prefer source ID/version; limit full text |
+| Tool call | Arguments, responses, customer/order data | Record tool name, outcome, duration, and normalized error codes |
+| Baggage | Cross-service metadata | Never carry secrets, PII, or unneeded transaction IDs |
+| Exceptions | Stack traces/messages containing URLs or tokens | Filter/redact before export |
+| Collector debug | Span contents printed to stdout | Local synthetic data only |
 
-Không mặc định mọi phiên bản Spring AI đều có cùng cấu hình bật/tắt prompt/completion observation. Kiểm tra property đúng version và **xác nhận payload thật** ở Collector/backend. Không đưa gold answer hoặc reference evaluator vào runtime trace nếu không cần thiết.
+Do not assume every Spring AI version shares identical properties to toggle prompt/completion capture. Check version-specific properties and **verify real payloads** at the Collector/backend. Keep gold answers and evaluator references out of runtime traces unless strictly justified.
 
-### Sampling không thay thế redaction
+### Sampling Does Not Replace Redaction
 
-Nếu trace được sample, nội dung nhạy cảm vẫn có thể xuất hiện trong những trace được giữ. Giảm sampling từ 100% xuống 10% chỉ giảm volume, không bảo đảm dữ liệu còn lại an toàn.
+If a trace is sampled, sensitive content can still appear inside retained traces. Dropping sampling from 100% to 10% only reduces volume; it does not sanitize retained records.
 
-### Trace ID không phải credential
+### Trace IDs Are Not Credentials
 
-Trace ID và `traceparent` là metadata tương quan, không chứng minh người gọi có quyền truy cập đơn hàng. Không sử dụng trace ID thay access token, cũng không gắn token xác thực vào baggage.
+Trace IDs and `traceparent` are correlation metadata, not proof that a caller is authorized to read an order. Never use a trace ID in place of an access token, and never stuff auth tokens into baggage.
 
-## 17. Kết hợp sampling với đánh giá RAG và tool calling
+## 17. Combining Sampling with RAG and Tool-Calling Evaluation
 
-Giả sử bộ đánh giá có 100 ca:
+Suppose an evaluation suite has 100 cases:
 
-- 40 ca RAG thông thường.
-- 20 ca không có bằng chứng.
-- 20 ca boundary về điều kiện chính sách.
-- 20 ca tool calling, trong đó có một số hard gates về quyền và side effect.
+- 40 standard RAG cases.
+- 20 cases lacking evidence.
+- 20 boundary cases on policy conditions.
+- 20 tool-calling cases, including hard gates on permissions and side effects.
 
-Trong staging, có thể lấy mẫu cao để điều tra mọi ca regression. Production có thể dùng xác suất thấp hơn và tail sampling ưu tiên error/slow traces. Tuy nhiên:
+In staging, high sampling helps investigate every regression. Production can use lower probabilities plus tail sampling prioritizing error/slow traces. However:
 
-| Dữ liệu | Cách giữ | Có được phụ thuộc trace sampling không? |
+| Data | How Retained | Should It Depend on Trace Sampling? |
 |---|---|---|
-| Evaluation PASS/FAIL | Result store cho mọi case/attempt | **Không** |
-| Tool events và trạng thái fixture trong benchmark | Runner lưu theo case | **Không** |
-| Gold reference/rubric | Kho evaluator có phân quyền | **Không** |
-| Metrics tổng hợp | Registry/backend metrics | Không phụ thuộc trace sampling |
-| Trace chi tiết | Theo sampling/retention policy | Có |
-| Raw prompt/completion | Chỉ khi thật sự cần và được phép | Không nên mặc định thu |
+| Evaluation PASS/FAIL | Result store for every case/attempt | **No** |
+| Benchmark tool events and fixture state | Recorded per case by runner | **No** |
+| Gold references/rubrics | Permissioned evaluator store | **No** |
+| Aggregate metrics | Metrics registry/backend | Independent of trace sampling |
+| Detailed traces | Subject to sampling/retention policy | Yes |
+| Raw prompts/completions | Only when genuinely needed and authorized | Should not be captured by default |
 
-### Ví dụ liên kết một ca FAIL
+### Example Linking a FAIL Case
 
 ~~~yaml
 evaluationResult:
@@ -727,165 +727,165 @@ evaluationResult:
     estimatedCost: null
 ~~~
 
-Schema và giá trị chỉ là minh họa. `null` nghĩa là chưa có nguồn usage/price đủ tin cậy. Nếu trace không được lưu, result vẫn giữ FAIL và các tool/retrieval events tối thiểu theo chính sách.
+Schema and values are illustrative only. `null` indicates missing reliable usage/pricing sources. Even if the trace was not saved, the result still records FAIL and minimal policy-compliant tool/retrieval events.
 
-### Không gắn từng caseId vào metric labels
+### Never Put Individual `caseId`s into Metric Labels
 
-Để theo dõi số ca FAIL, dùng metric tổng hợp như `task_type=rag`, `severity=P1`, `outcome=fail`. Không dùng `caseId` duy nhất của từng ca làm nhãn Prometheus. Liên kết chi tiết qua result store và trace ID được phân quyền.
-## 18. Cấu hình tham khảo cho ba môi trường
+To track FAIL counts, use aggregate metrics such as `task_type=rag`, `severity=P1`, and `outcome=fail`. Never use unique per-case `caseId` values as Prometheus labels. Store detailed links in a permissioned result store and trace IDs.
+## 18. Reference Configuration Across Three Environments
 
-| Môi trường | Sampling | Endpoint | Authentication |
+| Environment | Sampling | Endpoint | Authentication |
 |---|---|---|---|
-| Local | 1.0 với dữ liệu giả | Collector local OTLP/HTTP | Có thể không cần token nếu loopback/private local |
-| Staging | Cao hơn production theo mục tiêu QA | Collector staging và Prometheus staging | Token test, TLS theo topology |
-| Production | Theo budget/risk; có thể tail sample | Collector/receiver nội bộ, Prometheus scrape riêng | TLS/mTLS, bearer/basic auth, secret store, RBAC |
+| Local | `1.0` with synthetic data | Local OTLP/HTTP Collector | May omit token on isolated local loopback |
+| Staging | Higher than production per QA needs | Staging Collector and staging Prometheus | Test tokens, TLS matching topology |
+| Production | Budget/risk-driven; optional tail sampling | Internal Collector/receiver, separate Prometheus scrape | TLS/mTLS, bearer/basic auth, secret store, RBAC |
 
-### Cấu hình cần version hóa
+### Configuration Items to Version
 
-- Spring Boot/Spring AI/Micrometer/OTel version.
-- Sampling probability và sampler type.
-- OTLP protocol, base endpoint hoặc signal-specific endpoint.
-- Timeout, queue, batch và export interval.
-- Receiver auth mode, CA trust và identity name (không phải secret value).
-- Prometheus scrape path, TLS/auth, interval.
-- Collector receiver/processor/exporter và routing.
-- Trace backend ingest/query endpoint.
-- Retention, privacy filters và RBAC.
+- Spring Boot/Spring AI/Micrometer/OTel versions.
+- Sampling probability and sampler type.
+- OTLP protocol, base endpoint, or signal-specific endpoint.
+- Timeouts, queues, batch sizes, and export intervals.
+- Receiver auth mode, CA trust, and identity name (never the secret value).
+- Prometheus scrape path, TLS/auth, and interval.
+- Collector receivers/processors/exporters and routing.
+- Trace backend ingest/query endpoints.
+- Retention, privacy filters, and RBAC.
 
-Khi đổi endpoint hoặc token, cần rollout theo cách có thể rollback. Nếu token bị thu hồi trước khi ứng dụng dùng credential mới, exporter có thể ngừng gửi; hãy lập kế hoạch overlap/rotation theo cơ chế identity của tổ chức.
+When rotating endpoints or tokens, roll out in a rollback-safe manner. If an old token is revoked before apps adopt the new credential, exporters stop shipping; plan overlap/rotation windows per your organization's identity mechanism.
 
-## 19. Quy trình xác minh đầu-cuối
+## 19. End-to-End Verification Procedure
 
-Dùng request giả lập và đi lần lượt qua từng tầng:
+Use synthetic requests and step cleanly through each layer:
 
-1. **Preflight version:** xác nhận Spring Boot version và property namespace đúng.
-2. **Sampler:** tạo một request test và xác nhận tỷ lệ sample như dự định.
-3. **Endpoint:** kiểm tra hostname, port, protocol, path, DNS và network namespace.
-4. **Authentication:** thử credential hợp lệ và không hợp lệ; xác nhận receiver từ chối token sai.
-5. **TLS:** kiểm tra certificate chain, SAN, expiry và client certificate nếu mTLS.
-6. **Exporter:** xem lỗi export, timeout, queue/drop metrics.
-7. **Collector:** xác nhận receiver nhận traces và pipeline tương ứng được bật.
-8. **Tail sampler:** nếu dùng, xác nhận các spans của một trace đến cùng processor instance.
-9. **Backend:** xác nhận trace đã được lưu và query được.
-10. **Grafana:** xác nhận datasource dùng query endpoint, không dùng ingest endpoint.
-11. **Evaluation:** chạy ca RAG/tool, chấm bằng reference và lưu trace ID nếu có.
-12. **Privacy:** kiểm tra raw prompt, PII, secrets, headers và tool payload đã được lọc.
-13. **Failure test:** thử endpoint sai, token sai, receiver tạm dừng và xác nhận app không bị treo vô hạn.
+1. **Version preflight:** confirm Spring Boot version and property namespace match.
+2. **Sampler:** send a test request and verify the intended sampling rate.
+3. **Endpoint:** check hostname, port, protocol, path, DNS, and network namespace.
+4. **Authentication:** test valid and invalid credentials; confirm the receiver rejects bad tokens.
+5. **TLS:** verify certificate chain, SANs, expiry, and client certs if using mTLS.
+6. **Exporter:** inspect export errors, timeouts, and queue/drop metrics.
+7. **Collector:** confirm the receiver ingests traces and the right pipeline is enabled.
+8. **Tail sampler:** if used, confirm all spans of a trace reach the same processor instance.
+9. **Backend:** verify traces are stored and queryable.
+10. **Grafana:** confirm data sources use query endpoints, not ingest endpoints.
+11. **Evaluation:** run RAG/tool cases, grade against references, and store trace IDs when available.
+12. **Privacy:** verify raw prompts, PII, secrets, headers, and tool payloads are redacted/excluded.
+13. **Failure tests:** test wrong endpoints, bad tokens, and paused receivers, ensuring the app never hangs indefinitely.
 
-### Ma trận kết quả thử nghiệm
+### Test Outcome Matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected Observation |
 |---|---|
-| Endpoint đúng, token đúng | Export được và trace query thấy ở backend |
-| Endpoint đúng, token sai | Receiver từ chối; có dấu hiệu export failure |
-| Endpoint sai path | HTTP lỗi; xác định đúng signal endpoint |
-| Port HTTP gửi gRPC | Kết nối/protocol thất bại, không sửa bằng đổi path |
-| TLS certificate không hợp lệ | Handshake thất bại |
-| Collector mất kết nối | Export retry/queue có giới hạn; app vẫn phục vụ theo thiết kế |
-| Trace bị head-sampled out | Không có trace backend; metrics/evaluation result vẫn có |
-| Trace được tail sampler giữ do lỗi | Backend có trace đầy đủ nếu pipeline/routing đúng |
-| User không có quyền đọc Tempo | Query bị chặn |
-| Ca tool vi phạm hard gate nhưng trace bị sample out | Evaluation vẫn FAIL từ tool events/fixture state |
+| Valid endpoint, valid token | Export succeeds and trace is queryable in backend |
+| Valid endpoint, invalid token | Receiver rejects; export failure recorded |
+| Wrong endpoint path | HTTP error; verify signal-specific endpoint |
+| Sending gRPC to HTTP port | Connection/protocol failure; cannot be fixed by changing path |
+| Invalid TLS certificate | Handshake failure |
+| Collector disconnected | Bounded export retry/queue; app continues serving as designed |
+| Trace head-sampled out | No backend trace; metrics and evaluation results remain intact |
+| Trace kept by tail sampler on error | Full trace present in backend if pipeline/routing align |
+| User lacks Tempo read permission | Query blocked |
+| Tool case violates hard gate while trace sampled out | Evaluation still FAILs from tool events/fixture state |
 
-## 20. Chẩn đoán lỗi thường gặp
+## 20. Troubleshooting Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có trace ở backend | Sampling loại, exporter chưa bật, sai endpoint | Kiểm tra sampler → exporter → receiver → backend |
-| Có trace HTTP nhưng không có model/tool span | Instrumentation thiếu hoặc context đứt | Kiểm tra Spring AI version và client builders |
-| Trace bị đứt qua service | Propagation header không được inject/extract | Kiểm tra W3C/B3 và proxy |
-| OTLP trả 401 | Bearer token sai/thiếu | Kiểm tra secret injection và header name |
-| OTLP trả 403 | Auth hợp lệ nhưng thiếu quyền | Kiểm tra authorization/tenant |
-| OTLP trả 404 | Sai path, base URL hoặc receiver không bật | Kiểm tra `/v1/traces` và signal-specific config |
-| OTLP trả 415/400 | Payload/protocol/content type không đúng | Kiểm tra HTTP vs gRPC, exporter và receiver version |
-| OTLP trả 429 | Receiver giới hạn tốc độ | Điều chỉnh batch, capacity, quota |
-| TLS handshake error | CA/SAN/expiry/mTLS sai | Kiểm tra certificate và trust store |
-| Collector nhận trace nhưng backend không có | Exporter/pipeline/backend auth sai | Kiểm tra pipeline traces và backend ingest |
-| Grafana không tìm thấy trace | Sai query URL, retention hoặc time range | Dùng query API, xác minh backend |
-| Tail sampling không giữ trace lỗi | Trace không tới collector, status không được đánh dấu ERROR, policy sai | Kiểm tra upstream sampling, routing, span status |
-| Tail sampling giữ thiếu spans | Các spans cùng trace tới nhiều collector | Route theo trace ID |
-| Queue đầy, spans bị drop | Backend chậm hoặc capacity thấp | Sizing, queue/batch, sampling và alert |
-| App bị chậm khi exporter lỗi | Export đồng bộ/timeout quá lớn | Timeout hữu hạn và export async phù hợp |
-| Metric p95 không khớp trace durations | Khác scope hoặc sampled trace bias | Dùng histogram cho phân phối và trace để giải thích |
-| Secret xuất hiện trong trace | Raw capture/headers/baggage | Ngăn phát sinh, redaction, xử lý bản đã lưu |
+| No traces in backend | Dropped by sampling, exporter disabled, wrong endpoint | Check sampler → exporter → receiver → backend |
+| HTTP trace exists, model/tool spans missing | Missing instrumentation or broken context | Check Spring AI version and client builders |
+| Trace breaks across services | Propagation headers not injected/extracted | Check W3C/B3 and proxies |
+| OTLP returns 401 | Missing/wrong bearer token | Check secret injection and header name |
+| OTLP returns 403 | Valid auth lacking permission | Check authorization/tenant rules |
+| OTLP returns 404 | Wrong path, base URL, or disabled receiver | Check `/v1/traces` and signal-specific config |
+| OTLP returns 415/400 | Wrong payload/protocol/content type | Check HTTP vs. gRPC, exporter and receiver versions |
+| OTLP returns 429 | Receiver rate limiting | Adjust batching, capacity, quotas |
+| TLS handshake error | Wrong CA/SAN/expiry/mTLS | Check certificates and trust stores |
+| Collector receives traces, backend lacks them | Wrong exporter/pipeline/backend auth | Check traces pipeline and backend ingest |
+| Grafana finds no traces | Wrong query URL, retention, or time range | Use query API; verify backend storage |
+| Tail sampling drops error traces | Trace never reached collector, status not `ERROR`, bad policy | Check upstream sampling, routing, span status |
+| Tail sampling keeps incomplete traces | Spans of one trace hit different collectors | Route by trace ID |
+| Queue full, spans dropped | Slow backend or under-provisioned capacity | Size capacity, queues/batches, sampling, and alerts |
+| App slows down on exporter errors | Synchronous export / huge timeout | Use finite timeouts and async export |
+| Metric p95 mismatches trace durations | Scope differences or sampled-trace bias | Use histograms for distributions, traces for explanation |
+| Secrets appear in traces | Raw capture/headers/baggage | Stop capture, redact, remediate stored records |
 
-## 21. Bài thực hành: sampling và credential cho trợ lý RAG
+## 21. Practical Exercise: Sampling and Credentials for a RAG Assistant
 
-Giả sử một dịch vụ Spring AI:
+Suppose a Spring AI service:
 
-- Nhận câu hỏi về chính sách hoàn trả.
-- Truy xuất tài liệu RAG từ index nội bộ.
-- Gọi tool `get_order_status` chỉ đọc.
-- Gửi traces tới Collector staging, sau đó tới Tempo.
-- Prometheus scrape metrics từ Actuator.
-- Grafana query Prometheus và Tempo.
+- Receives return-policy questions.
+- Retrieves RAG documents from an internal index.
+- Calls a read-only `get_order_status` tool.
+- Ships traces to a staging Collector, then to Tempo.
+- Exposes Actuator metrics for Prometheus scraping.
+- Uses Grafana to query Prometheus and Tempo.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chọn sampling 100% cho local dữ liệu giả và tỷ lệ thấp hơn cho production; giải thích trade-off.
-2. Viết cấu hình OTLP/HTTP endpoint có signal path chính xác.
-3. Cấu hình bearer token cho app → Collector, lấy secret từ secret store.
-4. Bảo vệ Actuator bằng Spring Security hoặc network policy; chỉ scraper được đọc Prometheus endpoint.
-5. Cấu hình Prometheus scrape dùng TLS và credential file.
-6. Dùng Tempo ingest endpoint cho Collector, Tempo query endpoint cho Grafana.
-7. Nếu cần giữ mọi trace lỗi, thiết kế tail sampling và route theo trace ID.
-8. Tạo một ca có tool `NOT_FOUND` và một ca model hallucinate khi thiếu timestamp.
-9. Đảm bảo evaluation result được lưu dù trace bị sample out.
-10. Kiểm tra trace attributes không chứa raw user message, mã đơn thật, Authorization header hoặc API key.
-11. Giả lập token sai, endpoint sai và Collector down; ghi kết quả HTTP/export.
-12. Chạy prompt A/B trên cùng dataset/rubric; xem quality, p95 latency, token usage và chi phí có nguồn.
+1. Choose 100% sampling locally with synthetic data and a lower rate in production; explain the trade-offs.
+2. Write OTLP/HTTP endpoint config with the exact signal path.
+3. Configure a bearer token for app → Collector sourced from a secret store.
+4. Protect Actuator with Spring Security or network policies so only the scraper reads the Prometheus endpoint.
+5. Configure Prometheus scraping using TLS and a credentials file.
+6. Point the Collector at Tempo's ingest endpoint and Grafana at Tempo's query endpoint.
+7. If all error traces must be retained, design tail sampling with trace-ID routing.
+8. Create one `NOT_FOUND` tool case and one hallucination case when a timestamp is missing.
+9. Ensure evaluation results persist even when traces are sampled out.
+10. Verify trace attributes contain no raw user messages, real order IDs, `Authorization` headers, or API keys.
+11. Simulate an invalid token, wrong endpoint, and Collector outage; record HTTP/export outcomes.
+12. Run prompt A/B on the same dataset/rubric; review quality, p95 latency, token usage, and verifiable cost.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Giảm sampling từ 100% xuống 10% có làm trace an toàn hơn không?
+**Question 1:** Does cutting sampling from 100% to 10% make traces safer?
 
-**Không.** Nó giảm số lượng, không làm nội dung trace được giữ trở nên ít nhạy cảm.
+**No.** It reduces volume, not the sensitivity of retained trace contents.
 
-**Câu 2:** Collector tail sampler có thể giữ lỗi trong trace mà app head sampler đã loại không?
+**Question 2:** Can a Collector tail sampler rescue errors from a trace dropped by the app's head sampler?
 
-**Không.** Collector không thể khôi phục spans chưa được gửi.
+**No.** The Collector cannot restore spans that were never sent.
 
-**Câu 3:** OTLP/HTTP dùng port quy ước nào và signal path traces là gì?
+**Question 3:** Which standard port and traces signal path does OTLP/HTTP use?
 
-**4318**, thường là `/v1/traces`; OTLP/gRPC thường dùng 4317 và exporter gRPC riêng.
+**4318**, typically `/v1/traces`; OTLP/gRPC conventionally uses 4317 with a gRPC exporter.
 
-**Câu 4:** App gửi bearer token đúng nhưng vẫn 403. Nguyên nhân có thể là gì?
+**Question 4:** The app sends a valid bearer token yet receives 403. What are likely causes?
 
-Identity đã được xác thực nhưng thiếu quyền/tenant; kiểm tra authorization policy.
+The identity authenticated successfully but lacks permissions/tenant access; check authorization policies.
 
-**Câu 5:** Trace không xuất hiện nhưng evaluator ghi nhận tool gọi sai. Có đổi FAIL thành PASS không?
+**Question 5:** No trace appears, yet the evaluator recorded an unauthorized tool call. Should FAIL be changed to PASS?
 
-**Không.** Hard gate dựa trên tool events/state đã lưu; trace chỉ hỗ trợ điều tra.
+**No.** Hard gates rely on persisted tool events/state; traces only assist investigation.
 
-## 22. Checklist trước khi triển khai production
+## 22. Pre-Production Deployment Checklist
 
-- [ ] Đã tách quyết định sampling, endpoint và authentication.
-- [ ] Trace sampling không bị nhầm với metrics scrape interval hoặc evaluation case selection.
-- [ ] Tỷ lệ sampling phù hợp traffic, rủi ro, retention và ngân sách.
-- [ ] Nếu dùng tail sampling, upstream gửi đủ spans và các spans cùng trace được route nhất quán.
-- [ ] Không dùng p95 sampled traces thay cho phân phối metrics tổng thể khi mẫu bị thiên lệch.
-- [ ] Endpoint phân biệt rõ OTLP/HTTP, OTLP/gRPC, Prometheus scrape, Tempo/Jaeger ingest và query.
-- [ ] Boot 3.5 và Boot 4.x dùng dependency/property đúng version, không trộn namespace.
-- [ ] Endpoint có TLS và xác thực khi đi qua mạng không tin cậy.
-- [ ] Bearer/basic credentials, private keys và passwords không nằm trong Git hoặc logs.
-- [ ] Collector receiver có authentication, network ACL và pipeline đúng tín hiệu.
-- [ ] Prometheus scraper dùng identity/quyền tối thiểu; Actuator không expose quá rộng.
-- [ ] Grafana data sources dùng query API và secrets được provision an toàn.
-- [ ] SecurityFilterChain, mTLS, TLS trust và RBAC được thử bằng client hợp lệ/không hợp lệ.
-- [ ] Exporter có timeout, batch/queue giới hạn và metrics theo dõi dropped/failed exports.
-- [ ] Không có raw prompt, PII, API key, tool payload nhạy cảm hoặc secrets trong spans/tags/baggage.
-- [ ] Metrics labels có cardinality thấp; trace/case IDs nằm trong kho truy vấn phù hợp.
-- [ ] Evaluation results, hard gates và tool events tồn tại độc lập với sampling.
-- [ ] Token usage và estimated cost chỉ dùng số liệu/bảng giá xác minh.
-- [ ] Có smoke test endpoint, auth, trace storage/query và kế hoạch rollback/rotation credentials.
+- [ ] Separated sampling, endpoint, and authentication decisions.
+- [ ] Trace sampling is not confused with metrics scrape intervals or evaluation case selection.
+- [ ] Sampling rate aligns with traffic, risk, retention, and budget.
+- [ ] When using tail sampling, upstream sends complete spans and spans of each trace route consistently.
+- [ ] Biased sampled traces are never used instead of aggregate metric distributions for p95.
+- [ ] Endpoints cleanly separate OTLP/HTTP, OTLP/gRPC, Prometheus scrape, Tempo/Jaeger ingest, and query APIs.
+- [ ] Boot 3.5 and Boot 4.x use version-matched dependencies/properties without mixing namespaces.
+- [ ] Endpoints enforce TLS and authentication across untrusted networks.
+- [ ] Bearer/basic credentials, private keys, and passwords never appear in Git or logs.
+- [ ] Collector receivers enforce authentication, network ACLs, and signal-specific pipelines.
+- [ ] Prometheus scraper uses least-privilege identity/permissions; Actuator exposure is minimized.
+- [ ] Grafana data sources use query APIs and provision credentials securely.
+- [ ] `SecurityFilterChain`, mTLS, TLS trust, and RBAC are verified with both valid and invalid clients.
+- [ ] Exporters enforce finite timeouts, bounded batches/queues, and metrics tracking dropped/failed exports.
+- [ ] Raw prompts, PII, API keys, sensitive tool payloads, and secrets are excluded from spans/tags/baggage.
+- [ ] Metric labels stay low-cardinality; trace/case IDs live in appropriate query stores.
+- [ ] Evaluation results, hard gates, and tool events persist independently of sampling.
+- [ ] Token usage and estimated costs rely solely on verified measurements/rate cards.
+- [ ] Smoke tests cover endpoints, auth, trace storage/query, and rollback/credential-rotation plans.
 
-### Tài liệu chính thức để đối chiếu theo phiên bản
+### Official Version-Matched Documentation
 
 - Spring Boot 3.5 Tracing: https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html
 - Spring Boot 3.5 Application Properties: https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html
 - Spring Boot 4.0 Tracing: https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html
-- Spring Boot 4.0 Observability và OTLP: https://docs.spring.io/spring-boot/4.0/reference/actuator/observability.html
+- Spring Boot 4.0 Observability and OTLP: https://docs.spring.io/spring-boot/4.0/reference/actuator/observability.html
 - OpenTelemetry Collector configuration: https://opentelemetry.io/docs/collector/configuration/
 - OpenTelemetry tail sampling processor: https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor
 
-**Kết luận:** sampling giúp kiểm soát lượng trace, endpoint xác định đúng nơi gửi/nhận/truy vấn, còn authentication và TLS bảo vệ ai được phép trao đổi dữ liệu. Ba lớp cần được cấu hình và kiểm tra độc lập. Khi kết hợp chúng với metrics, trace storage và evaluation results có provenance, nhóm phát triển Spring AI có thể điều tra lỗi RAG/tool, theo dõi token/chi phí/độ trễ và so sánh các phiên bản mà không biến telemetry thành một kênh rò rỉ dữ liệu hoặc điểm yếu vận hành.
+**Conclusion:** Sampling controls trace volume, endpoints specify exact destinations for sending, receiving, and querying, and authentication plus TLS govern who is authorized to exchange data. Configure and verify all three layers independently. Combined with metrics, trace storage, and provenance-backed evaluation results, Spring AI teams can investigate RAG/tool failures, monitor tokens/cost/latency, and compare versions without turning telemetry into a data-leak vector or operational liability.

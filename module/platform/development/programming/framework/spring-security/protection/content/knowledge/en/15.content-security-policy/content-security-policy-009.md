@@ -1,20 +1,20 @@
-# connect-src cho fetch, WebSocket và các kết nối phía client
+# connect-src for fetch, WebSocket, and Client-Side Connections
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bài toán: JavaScript được chạy nhưng có thể kết nối đi đâu?
+## 1. Problem: JavaScript Can Run, But Where Can It Connect?
 
-Một ứng dụng dashboard tải JavaScript từ chính origin của trang, sau đó thực hiện các tác vụ:
+A dashboard application loads JavaScript from the page's own origin and then performs several tasks:
 
-- Gọi REST API tại `https://api.example.com` bằng `fetch`.
-- Nhận thông báo theo thời gian thực qua `wss://events.example.com`.
-- Theo dõi tiến độ bằng `EventSource` tại endpoint phát sự kiện.
-- Gửi số liệu vận hành khi người dùng rời trang bằng `navigator.sendBeacon`.
+- Calls a REST API at `https://api.example.com` via `fetch`.
+- Receives real-time notifications over `wss://events.example.com`.
+- Tracks progress via `EventSource` at an event-stream endpoint.
+- Sends operational metrics when the user leaves the page using `navigator.sendBeacon`.
 
-Cho phép chạy script từ cùng origin chưa có nghĩa trình duyệt được phép kết nối tới mọi địa chỉ mà script yêu cầu. Trong **Content Security Policy (CSP)**, directive **`connect-src`** kiểm soát các đích kết nối thuộc nhóm này.
+Allowing scripts from the same origin does not mean the browser should be permitted to connect to any address requested by a script. In **Content Security Policy (CSP)**, the **`connect-src`** directive controls connection targets in this category.
 
-Ví dụ, trang HTML của `https://app.example.com` trả về:
+For example, the HTML page at `https://app.example.com` returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -22,110 +22,110 @@ Content-Type: text/html; charset=UTF-8
 Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://api.example.com wss://events.example.com; object-src 'none'; base-uri 'self'
 ~~~
 
-Theo chính sách đó, script cùng origin được phép tải; các kết nối thuộc phạm vi `connect-src` chỉ được tạo tới nguồn được liệt kê. Một script muốn liên lạc với `https://unknown.example/collect` sẽ bị CSP chặn nếu không có chính sách khác phù hợp.
+Under that policy, same-origin scripts are allowed to load; connections within `connect-src`'s scope can only be opened to the listed sources. A script attempting to contact `https://unknown.example/collect` will be blocked by CSP if no other permitting policy applies.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-1. Hiểu `connect-src` điều khiển những API kết nối phía client nào và không điều khiển những gì.
-2. Thiết kế allowlist chính xác cho REST API, Server-Sent Events, WebSocket và telemetry.
-3. Phân biệt `connect-src` với CORS, CSRF, Origin validation của WebSocket và các directive khác.
-4. Cấu hình chính sách trên Spring Security Servlet và Reactive/WebFlux.
-5. Kiểm thử với browser, MockMvc/WebTestClient, Report-Only và chẩn đoán lỗi tại production.
+1. Understand which client-side connection APIs `connect-src` controls and what it does not control.
+2. Design accurate allowlists for REST APIs, Server-Sent Events, WebSockets, and telemetry.
+3. Distinguish `connect-src` from CORS, CSRF, WebSocket Origin validation, and other directives.
+4. Configure the policy in Spring Security Servlet and Reactive/WebFlux.
+5. Test with browsers, MockMvc/WebTestClient, Report-Only, and diagnose production errors.
 
-## 2. connect-src nằm ở đâu trong mô hình CSP?
+## 2. Where Does connect-src Fit in the CSP Model?
 
-Một CSP header chứa nhiều directive; từng directive phụ trách một loại tài nguyên hoặc hành vi:
+A CSP header contains multiple directives; each directive governs a specific resource type or behavior:
 
-| Hành động trong trang | Directive CSP chủ yếu |
+| Action on the Page | Primary CSP Directive |
 |---|---|
-| Tải `<script src="...">` | `script-src-elem` → `script-src` → `default-src` theo fallback |
-| Tải stylesheet | `style-src-elem` → `style-src` → `default-src` |
-| Tải ảnh bằng `<img>` | `img-src` → `default-src` |
-| Gọi `fetch`/`XMLHttpRequest` | **`connect-src`** → `default-src` |
-| Mở `WebSocket` | **`connect-src`** → `default-src` |
-| Đăng ký `EventSource`/SSE | **`connect-src`** → `default-src` |
-| Gửi `navigator.sendBeacon` | **`connect-src`** → `default-src` |
-| Gửi ping từ thuộc tính `ping` của liên kết | **`connect-src`** → `default-src` |
-| Gửi một HTML form | `form-action`; **không** phải `connect-src` |
-| Nhúng trang vào `<iframe>` | `frame-src`; không phải `connect-src` |
-| Cho website khác nhúng trang hiện tại | `frame-ancestors`; không phải `connect-src` |
-| Điều hướng trực tiếp bằng link/location | Không mặc nhiên chịu `connect-src` |
+| Loading `<script src="...">` | `script-src-elem` → `script-src` → `default-src` via fallback |
+| Loading a stylesheet | `style-src-elem` → `style-src` → `default-src` |
+| Loading an image via `<img>` | `img-src` → `default-src` |
+| Calling `fetch`/`XMLHttpRequest` | **`connect-src`** → `default-src` |
+| Opening a `WebSocket` | **`connect-src`** → `default-src` |
+| Subscribing to `EventSource`/SSE | **`connect-src`** → `default-src` |
+| Sending `navigator.sendBeacon` | **`connect-src`** → `default-src` |
+| Sending pings from a link's `ping` attribute | **`connect-src`** → `default-src` |
+| Submitting an HTML form | `form-action`; **not** `connect-src` |
+| Embedding a page in `<iframe>` | `frame-src`; not `connect-src` |
+| Allowing another website to embed the current page | `frame-ancestors`; not `connect-src` |
+| Direct navigation via links/location | Not implicitly governed by `connect-src` |
 
-Các API kết nối mới (chẳng hạn một số trường hợp WebTransport) cũng có thể thuộc phạm vi fetch/connect của CSP tùy browser và đặc tả được hỗ trợ. Bảng trên tập trung vào các hành vi ứng dụng web thường dùng; hãy kiểm chứng trên phiên bản browser mục tiêu khi dùng API mới.
+Newer connection APIs (such as certain WebTransport cases) may also fall under CSP's fetch/connect scope depending on browser and spec support. The table above focuses on common web application behaviors; verify on target browser versions when adopting new APIs.
 
-### Cơ chế fallback từ default-src
+### Fallback Mechanism from default-src
 
-Khi **không khai báo** `connect-src`, trình duyệt dùng `default-src` làm nguồn dự phòng:
+When `connect-src` is **omitted**, the browser uses `default-src` as the fallback source:
 
 ~~~http
 Content-Security-Policy: default-src 'self'
 ~~~
 
-Theo fallback này, các kết nối thuộc phạm vi `connect-src` thường chỉ được phép tới nguồn cùng origin. Nếu khai báo:
+Under this fallback, connections governed by `connect-src` are generally allowed only to same-origin sources. If you declare:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src https://api.example.com
 ~~~
 
-thì danh sách dành cho kết nối là `https://api.example.com`: **`'self'` không tự động được cộng vào** `connect-src`. Một `fetch("/api/profile")` về chính origin của trang có thể bị từ chối.
+then the allowed list for connections is `https://api.example.com`: **`'self'` is not automatically added** to `connect-src`. A `fetch("/api/profile")` back to the page's own origin can be denied.
 
-Muốn cho cả hai:
+To allow both:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.com
 ~~~
 
-Một phương pháp thiết kế dễ kiểm soát là bắt đầu bằng `default-src 'none'`, rồi mở nguồn riêng cho từng nhóm mà ứng dụng thực sự cần. Chính sách này có thể làm hỏng frontend đang vận hành nếu chưa kiểm kê đầy đủ, nên nên thử qua Report-Only hoặc môi trường kiểm thử trước.
+An easy-to-audit design approach is starting with `default-src 'none'`, then opening explicit sources for each group the application genuinely needs. That policy can break a live frontend if you have not completed a full inventory, so test via Report-Only or a staging environment first.
 
-## 3. Source expression: scheme, host và port đều quan trọng
+## 3. Source Expressions: Scheme, Host, and Port All Matter
 
-Giả sử HTML được phát từ `https://app.example.com` và policy là:
+Suppose HTML is served from `https://app.example.com` and the policy is:
 
 ~~~http
 Content-Security-Policy: connect-src 'self' https://api.example.com wss://events.example.com
 ~~~
 
-Các trường hợp điển hình:
+Typical cases:
 
-| Đích kết nối | Kết quả theo policy | Lý do |
+| Connection Target | Policy Outcome | Reason |
 |---|---|---|
-| `https://app.example.com/api/me` | Được phép | Cùng origin |
-| `https://api.example.com/v1/me` | Được phép | Origin API được liệt kê |
-| `https://api.example.com:8443/v1/me` | Có thể bị chặn | Port không khớp source expression cho HTTPS mặc định |
-| `https://admin.example.com/api` | Bị chặn | Subdomain khác không tự thuộc `'self'` |
-| `https://unknown.example/collect` | Bị chặn | Host không được cho phép |
-| `wss://events.example.com/stream` | Được phép | WebSocket secure origin được liệt kê |
-| `wss://other.example.com/stream` | Bị chặn | WebSocket origin khác |
-| `ws://events.example.com/stream` | Không được phép chỉ vì có `wss://...` | Scheme khác; trên HTTPS còn có thể bị mixed content chặn |
+| `https://app.example.com/api/me` | Allowed | Same origin |
+| `https://api.example.com/v1/me` | Allowed | API origin is listed |
+| `https://api.example.com:8443/v1/me` | Can be blocked | Port does not match the source expression for default HTTPS |
+| `https://admin.example.com/api` | Blocked | A different subdomain is not automatically part of `'self'` |
+| `https://unknown.example/collect` | Blocked | Host is not allowed |
+| `wss://events.example.com/stream` | Allowed | Secure WebSocket origin is listed |
+| `wss://other.example.com/stream` | Blocked | Different WebSocket origin |
+| `ws://events.example.com/stream` | Not allowed merely because `wss://...` is listed | Different scheme; on HTTPS it can also be blocked as mixed content |
 
-Khi browser nhận URL, việc khớp source expression tuân theo quy tắc CSP cho scheme, hostname, port và đường dẫn nếu policy khai báo path. Vì vậy **origin và port phải được xem xét trong cấu hình thực tế**, đặc biệt ở môi trường local với frontend port 3000/5173 và backend port 8080.
+When the browser evaluates a URL, source expression matching follows CSP rules for scheme, hostname, port, and path if the policy specifies a path. Therefore **origin and port must be accounted for in real configurations**, especially in local setups with frontend ports 3000/5173 and backend port 8080.
 
-### 'self' với WebSocket: không nên dựa vào suy luận
+### 'self' with WebSocket: Do Not Rely on Inference
 
-Một điểm dễ mắc lỗi: `'self'` không được mọi browser diễn giải nhất quán là tự bao gồm đích `ws:`/`wss:` tương ứng. Để tránh xung đột tương thích, hãy **khai báo rõ nguồn WebSocket cần thiết**, ví dụ:
+A common pitfall: `'self'` is not interpreted uniformly across all browsers as automatically including the corresponding `ws:`/`wss:` target. To avoid compatibility conflicts, **explicitly declare required WebSocket sources**, for example:
 
 ~~~http
 Content-Security-Policy: connect-src 'self' wss://app.example.com wss://events.example.com
 ~~~
 
-Nếu ứng dụng triển khai WebSocket ở cổng không mặc định, khai báo đúng host và port. Tránh dùng `connect-src *` để sửa nhanh lỗi WebSocket.
+If the application runs WebSockets on a non-default port, declare the exact host and port. Avoid using `connect-src *` as a quick fix for WebSocket errors.
 
-### Tại sao không nên dùng https: hoặc *
+### Why Avoid https: or *
 
 ~~~http
 Content-Security-Policy: connect-src https:
 ~~~
 
-Chính sách này mở kết nối tới rất nhiều host HTTPS, không chỉ các API ứng dụng quản lý. Một script đã chạy trong trang có thể gửi dữ liệu tới nguồn ngoài rộng hơn đáng kể. `connect-src *` cũng là một allowlist quá rộng cho đa số dashboard, và còn có các chi tiết khác biệt về matching scheme.
+This policy opens connections to vast numbers of HTTPS hosts, not just APIs managed by the application. A script running on the page could send data to far broader external destinations. `connect-src *` is likewise overly broad for most dashboards, and carries scheme-matching subtleties as well.
 
-Thay vào đó, xác định từng origin cần thiết: API, dịch vụ real-time, observability, payment SDK hoặc endpoint telemetry, rồi khai báo cụ thể. Tăng khả năng review và giảm kênh truyền dữ liệu không mong muốn.
+Instead, identify each required origin—APIs, real-time services, observability, payment SDKs, or telemetry endpoints—and declare them explicitly. This improves reviewability and reduces unintended data exfiltration channels.
 
-## 4. fetch và XMLHttpRequest: CSP kiểm tra trước những bước bảo vệ khác
+## 4. fetch and XMLHttpRequest: CSP Checks Before Other Protections
 
-Trang web:
+Web page code:
 
 ~~~javascript
-// JavaScript chạy ở https://app.example.com
+// JavaScript running at https://app.example.com
 const response = await fetch("https://api.example.com/profile", {
   credentials: "include"
 });
@@ -136,15 +136,15 @@ if (!response.ok) {
 const profile = await response.json();
 ~~~
 
-Muốn request thuộc phạm vi này không bị CSP từ chối, tài liệu cần một policy phù hợp:
+To prevent requests in this scope from being refused by CSP, the document needs an appropriate policy:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://api.example.com
 ~~~
 
-Tuy nhiên, `connect-src` chỉ trả lời: **tài liệu có được tạo kết nối tới đích này theo CSP hay không?** Nó không bảo đảm API tồn tại, chấp nhận xác thực hoặc cho JavaScript đọc response cross-origin.
+However, `connect-src` only answers: **is the document allowed by CSP to open a connection to this target?** It does not guarantee the API exists, accepts authentication, or lets JavaScript read a cross-origin response.
 
-Một ví dụ tương tự bằng XHR:
+A similar example with XHR:
 
 ~~~javascript
 const xhr = new XMLHttpRequest();
@@ -154,25 +154,25 @@ xhr.onload = () => console.log(xhr.status);
 xhr.send();
 ~~~
 
-XHR và `fetch` đều chịu kiểm tra `connect-src` của tài liệu. Việc bật `credentials: "include"` hay `withCredentials` còn đặt ra yêu cầu CORS/cookie riêng khi kết nối cross-origin; CSP **không** cho phép cookie, không thay đổi `SameSite` và không tự cấp quyền đọc dữ liệu.
+Both XHR and `fetch` undergo the document's `connect-src` check. Enabling `credentials: "include"` or `withCredentials` also triggers separate CORS/cookie requirements on cross-origin connections; CSP **does not** enable cookies, alter `SameSite`, or grant data read access.
 
-### Các lỗi khác nhau khi cùng gọi một API
+### Different Errors When Calling the Same API
 
-| Browser báo gì? | Khả năng nguyên nhân | Nơi cần sửa |
+| What Does the Browser Report? | Likely Cause | Where to Fix |
 |---|---|---|
-| `Refused to connect ... violates Content Security Policy ... connect-src` | Trang không cho đích kết nối | CSP trên **response HTML** |
-| Không có `Access-Control-Allow-Origin` phù hợp | API không cấp quyền đọc cross-origin | Cấu hình **CORS ở API** |
-| Preflight `OPTIONS` thất bại | API/proxy chưa xử lý đúng CORS preflight | CORS, authentication/filter chain API |
-| `401 Unauthorized` | Thiếu/chưa đúng authentication | Security/authentication API |
-| `403 Forbidden` với POST | Có thể do CSRF, authorization hoặc nghiệp vụ | Log, CSRF/authorization server |
-| `404/500` | Route hoặc lỗi xử lý server | API/service backend |
-| `Mixed Content` | Trang HTTPS cố dùng nguồn không an toàn | URL `https:`/`wss:` và cấu hình HTTPS |
+| `Refused to connect ... violates Content Security Policy ... connect-src` | Page disallows the connection target | CSP on the **HTML response** |
+| Missing matching `Access-Control-Allow-Origin` | API does not grant cross-origin read permission | **CORS configuration on the API** |
+| `OPTIONS` preflight fails | API/proxy does not handle CORS preflight properly | CORS, API authentication/filter chain |
+| `401 Unauthorized` | Missing or invalid authentication | API security/authentication |
+| `403 Forbidden` on POST | Could be CSRF, authorization, or business logic | Logs, server CSRF/authorization |
+| `404/500` | Missing route or server processing error | Backend API/service |
+| `Mixed Content` | HTTPS page attempts to use an insecure resource | `https:`/`wss:` URLs and HTTPS configuration |
 
-Có thể xuất hiện nhiều lớp kiểm tra cùng lúc. Khi một yêu cầu bị CSP chặn sớm, browser có thể không gửi HTTP request tới API, nên không có log API. Vì vậy cần xem DevTools Console **và** Network trước khi khẳng định lỗi nằm ở Spring backend.
+Multiple check layers can interact simultaneously. When a request is blocked early by CSP, the browser may never send an HTTP request to the API, leaving zero API logs. Always inspect both DevTools Console **and** Network before blaming the Spring backend.
 
-## 5. WebSocket: connect-src không thay thế kiểm tra Origin của server
+## 5. WebSocket: connect-src Does Not Replace Server-Side Origin Validation
 
-Ứng dụng thông báo thời gian thực:
+Real-time notification application:
 
 ~~~javascript
 const socket = new WebSocket("wss://events.example.com/live");
@@ -190,38 +190,38 @@ socket.addEventListener("error", () => {
 });
 ~~~
 
-Nếu CSP không cho `wss://events.example.com` trong `connect-src`, browser có thể từ chối tạo kết nối. Policy ví dụ:
+If CSP does not allow `wss://events.example.com` in `connect-src`, the browser can refuse to establish the connection. Example policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self' wss://events.example.com
 ~~~
 
-### Hai chiều bảo vệ độc lập
+### Two Independent Directions of Protection
 
-| Cơ chế | Ai quyết định? | Phòng vệ trước điều gì? |
+| Mechanism | Who Decides? | What Does It Defend Against? |
 |---|---|---|
-| CSP `connect-src` | Trang nguồn và browser | Script của trang đó không được kết nối tùy ý tới WebSocket origin ngoài allowlist |
-| Kiểm tra `Origin` khi WebSocket handshake | WebSocket server | Từ chối kết nối phát sinh từ website không được chấp thuận |
-| Authentication/authorization của WebSocket | Server | Xác nhận danh tính và quyền dùng kênh/room/message |
-| HTTPS/WSS và cookie/session phù hợp | Browser và server | Bảo vệ đường truyền, quản lý phiên và những rủi ro liên quan |
+| CSP `connect-src` | Source page and browser | That page's scripts cannot arbitrarily connect to WebSocket origins outside the allowlist |
+| `Origin` check during WebSocket handshake | WebSocket server | Rejects connections originating from unapproved websites |
+| WebSocket authentication/authorization | Server | Verifies identity and permissions for channels/rooms/messages |
+| HTTPS/WSS and proper cookies/sessions | Browser and server | Protects transport, session handling, and related risks |
 
-CSP trong **trang của ứng dụng** không kiểm soát CSP của một website độc hại khác. Website đó có thể tự cho phép kết nối đến WebSocket server của bạn. Do đó **WebSocket server vẫn phải kiểm tra Origin** và xác thực/ủy quyền phù hợp; không được coi `connect-src` là biện pháp chống cross-site WebSocket hijacking thay thế kiểm tra phía server.
+CSP on **your application's page** does not control the CSP of another malicious website. That site can allow its own pages to connect to your WebSocket server. Therefore, **the WebSocket server must still validate Origin** and perform proper authentication/authorization; never treat `connect-src` as a substitute for server-side protection against cross-site WebSocket hijacking.
 
-Một lưu ý quan trọng: WebSocket handshake không dùng cơ chế CORS preflight theo cách `fetch` cross-origin thường dùng. Việc cấu hình CORS cho REST API **không có nghĩa** WebSocket endpoint đã được bảo vệ. Hãy cấu hình danh sách origin được phép cho WebSocket handshake và kiểm tra từng thao tác trên kênh.
+An important note: the WebSocket handshake does not use CORS preflight in the way cross-origin `fetch` usually does. Configuring CORS for REST APIs **does not mean** the WebSocket endpoint is protected. Configure allowed origins on the WebSocket handshake and authorize individual channel operations.
 
-### Lỗi triển khai thường gặp
+### Common Deployment Errors
 
-- Local chạy `ws://localhost:8080` nhưng production ở HTTPS cần `wss://...`.
-- Frontend chạy ở `https://app.example.com`, socket ở `wss://events.example.com` nhưng policy chỉ có `connect-src 'self'`.
-- Reverse proxy chuyển WebSocket upgrade sai hoặc đóng kết nối, không phải lỗi CSP.
-- Handshake thành công nhưng server từ chối kết nối do Origin/authentication; cần xem log WebSocket server.
-- Kết nối mở được nhưng message bị từ chối do authorization; `connect-src` không bảo vệ permission bên trong channel.
+- Local uses `ws://localhost:8080`, whereas HTTPS production requires `wss://...`.
+- Frontend runs at `https://app.example.com` and socket at `wss://events.example.com`, yet policy only has `connect-src 'self'`.
+- Reverse proxy misroutes the WebSocket upgrade or drops the connection—not a CSP error.
+- Handshake succeeds, then server closes the connection due to Origin/authentication; check WebSocket server logs.
+- Connection opens, yet messages are rejected due to authorization; `connect-src` does not govern in-channel permissions.
 
-## 6. EventSource, sendBeacon và ping: những kết nối dễ bỏ sót
+## 6. EventSource, sendBeacon, and ping: Easily Overlooked Connections
 
 ### 6.1. EventSource / Server-Sent Events
 
-SSE cho phép browser nhận sự kiện theo một HTTP connection kéo dài:
+SSE lets the browser receive events over a long-lived HTTP connection:
 
 ~~~javascript
 const updates = new EventSource("https://api.example.com/events", {
@@ -237,13 +237,13 @@ updates.addEventListener("error", () => {
 });
 ~~~
 
-Kết nối này chịu `connect-src`, ví dụ `connect-src 'self' https://api.example.com`. Với SSE cross-origin, còn cần xem **CORS**, credentials và cookie tương ứng. Browser có thể tự kết nối lại khi SSE mất đường truyền; mỗi lần tạo kết nối vẫn phụ thuộc các giới hạn của tài liệu.
+This connection is governed by `connect-src`, e.g., `connect-src 'self' https://api.example.com`. For cross-origin SSE, also check **CORS**, credentials, and corresponding cookies. The browser may automatically reconnect when SSE drops; every connection attempt remains subject to the document's restrictions.
 
-Ở backend WebFlux, SSE có thể được triển khai bằng `Flux<ServerSentEvent<T>>` hoặc response `text/event-stream`. Nhưng `connect-src` nằm trên **HTML frontend response**, không phải chỉ trên SSE response được trả từ API.
+In a WebFlux backend, SSE can be implemented using `Flux<ServerSentEvent<T>>` or `text/event-stream` responses. However, `connect-src` lives on the **frontend HTML response**, not solely on the SSE response returned by the API.
 
 ### 6.2. navigator.sendBeacon
 
-Browser có API gửi dữ liệu nhỏ theo kiểu *fire-and-forget*, thường dùng cho telemetry:
+Browsers offer a *fire-and-forget* API for small payloads, often used for telemetry:
 
 ~~~javascript
 const payload = JSON.stringify({
@@ -257,82 +257,82 @@ navigator.sendBeacon(
 );
 ~~~
 
-Đích của `sendBeacon` chịu `connect-src`. Nếu chỉ có `connect-src 'self' https://api.example.com`, endpoint `https://telemetry.example.com` không được cấp phép. Cần khai báo riêng nếu thực sự cần:
+The target of `sendBeacon` is governed by `connect-src`. With only `connect-src 'self' https://api.example.com`, `https://telemetry.example.com` is not permitted. Declare it explicitly if genuinely needed:
 
 ~~~http
 Content-Security-Policy: connect-src 'self' https://api.example.com https://telemetry.example.com
 ~~~
 
-Ngoài CSP, việc gửi dữ liệu cross-origin còn chịu hành vi về request mode, CORS và content type của Beacon API; payload `application/json` có thể có những yêu cầu khác payload đơn giản. Không suy rằng mở `connect-src` bảo đảm browser sẽ gửi thành công hoặc server sẽ nhận dữ liệu. Một số lời gọi `sendBeacon` trả `false` do không thể xếp hàng dữ liệu, chứ không nhất thiết do CSP; cần kiểm tra chính xác Console/Network.
+Beyond CSP, sending data cross-origin is also subject to Beacon API request mode, CORS, and content-type rules; an `application/json` payload can trigger stricter requirements than simple payloads. Never assume opening `connect-src` guarantees the browser will send successfully or the server will accept the data. Some `sendBeacon` calls return `false` because the data could not be queued, not necessarily because of CSP; inspect Console/Network carefully.
 
-**Quyền riêng tư:** telemetry có thể chứa dữ liệu người dùng hoặc URL nhạy cảm. Việc một origin được CSP cho phép không đồng nghĩa được phép gửi bất kỳ dữ liệu nào đến đó; cần kiểm soát payload, retention và quyền riêng tư trong thiết kế ứng dụng.
+**Privacy:** telemetry can include user data or sensitive URLs. Allowing an origin in CSP does not mean arbitrary data may be sent there; govern payload contents, retention, and privacy in your application design.
 
-### 6.3. Ping khi bấm liên kết
+### 6.3. Ping on Link Clicks
 
-HTML có thuộc tính `ping` trên liên kết để thông báo tới endpoint theo dõi:
+HTML supports the `ping` attribute on links to notify tracking endpoints:
 
 ~~~html
-<a href="/help" ping="https://telemetry.example.com/click">Trợ giúp</a>
+<a href="/help" ping="https://telemetry.example.com/click">Help</a>
 ~~~
 
-Đích ping thuộc nhóm kết nối chịu `connect-src`. Tuy nhiên, việc bấm link để điều hướng tới `/help` là một hành vi **khác**; `connect-src` không thay thế chính sách điều hướng hoặc `form-action`. Mức hỗ trợ thuộc tính ping và cài đặt riêng tư có thể khác nhau giữa trình duyệt.
+The ping target falls under `connect-src`. However, clicking the link to navigate to `/help` is a **different** action; `connect-src` does not replace navigation policies or `form-action`. Support for the `ping` attribute and privacy settings can vary across browsers.
 
-### 6.4. Không phải mọi kết nối mạng đều thuộc connect-src
+### 6.4. Not Every Network Connection Falls Under connect-src
 
-Ví dụ:
+Examples:
 
 ~~~html
 <img src="https://images.example.com/avatar.png" alt="Avatar">
 <form action="https://payments.example.com/checkout" method="post">
-  <button type="submit">Thanh toán</button>
+  <button type="submit">Pay</button>
 </form>
 <iframe src="https://docs.example.com/guide"></iframe>
 ~~~
 
-Ảnh chịu `img-src`, form chịu `form-action`, iframe chịu `frame-src`. Nếu chỉ siết `connect-src`, bạn chưa kiểm soát được những con đường tải hoặc truyền dữ liệu này. Đặc biệt, một dữ liệu nhạy cảm bị ghép vào URL ảnh hoặc đích form có thể bị rò qua nhóm tài nguyên khác nếu policy tương ứng quá rộng.
+Images are governed by `img-src`, forms by `form-action`, and iframes by `frame-src`. Tightening `connect-src` alone does not control those loading or data-transmission paths. In particular, sensitive data appended to an image URL or form destination can leak through another resource group if its corresponding policy is too broad.
 
-## 7. Tạo chính sách cho ứng dụng có REST API và real-time
+## 7. Building a Policy for an App with REST APIs and Real-Time Channels
 
-Giả sử kiến trúc:
+Suppose the architecture is:
 
-| Thành phần | Origin / protocol |
+| Component | Origin / protocol |
 |---|---|
-| HTML, JavaScript, CSS, ảnh, font | `https://app.example.com` |
-| REST API và SSE | `https://api.example.com` |
-| WebSocket thông báo | `wss://events.example.com` |
-| Telemetry được phê duyệt | `https://telemetry.example.com` |
-| Đích gửi HTML form | Cùng origin với trang |
-| Website được nhúng dashboard | Không trang nào |
+| HTML, JavaScript, CSS, images, fonts | `https://app.example.com` |
+| REST API and SSE | `https://api.example.com` |
+| Notification WebSocket | `wss://events.example.com` |
+| Approved telemetry | `https://telemetry.example.com` |
+| HTML form submission target | Same origin as the page |
+| Websites allowed to embed dashboard | None |
 
-Một CSP khởi đầu:
+A starting CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.example.com wss://events.example.com https://telemetry.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Chính sách trên có các giả định:
+This policy makes the following assumptions:
 
-1. JavaScript và CSS được tải từ tệp cùng origin, không có inline script/style cần nonce hoặc hash.
-2. API REST và SSE dùng HTTPS, WebSocket dùng WSS.
-3. Không cần object/embed, iframe ngoài hoặc form gửi sang bên thứ ba.
-4. Telemetry chỉ gửi tới một origin đã được phê duyệt.
-5. Ứng dụng thực sự phát HTML tại `app.example.com`; nếu frontend ở CDN khác, CSP phải được cấu hình trên response HTML tại đó.
+1. JavaScript and CSS load from same-origin files, with no inline scripts/styles requiring nonces or hashes.
+2. REST APIs and SSE use HTTPS; WebSockets use WSS.
+3. No object/embed, external iframes, or third-party form submissions are needed.
+4. Telemetry goes only to a single approved origin.
+5. The application actually serves HTML at `app.example.com`; if the frontend lives on a separate CDN, CSP must be configured on the HTML responses there.
 
-### Tạo allowlist từ nhu cầu chứ không từ lỗi Console
+### Building the Allowlist from Requirements Rather Than Console Errors
 
-Khi frontend báo một kết nối bị chặn, quy trình đúng không phải sao chép bất kỳ host xuất hiện trong thông báo vào CSP:
+When the frontend reports a blocked connection, the right process is not copying every host seen in errors into CSP:
 
-- Xác minh **tính năng nào** yêu cầu kết nối đó.
-- Xác minh **origin đích** là một dịch vụ được phép và có kiểm soát.
-- Xác minh **môi trường triển khai** (dev, staging, production), port và protocol có đúng không.
-- Cân nhắc liệu request có chứa thông tin nhạy cảm hoặc cookie/authorization header không.
-- Chỉ mở chính xác nguồn cần thiết; tạo test để tránh vô tình xóa nguồn quan trọng trong lần cập nhật tiếp theo.
+- Verify **which feature** requires that connection.
+- Verify **the destination origin** is an approved, controlled service.
+- Verify **the deployment environment** (dev, staging, production), port, and protocol are correct.
+- Consider whether the request carries sensitive data or cookies/authorization headers.
+- Open only the exact required source; write tests to prevent accidentally dropping critical sources in future updates.
 
-Khi có SDK bên thứ ba, nên kiểm kê toàn bộ các endpoint nó có thể gọi thay vì chỉ quan sát một request lúc trang mới tải. Một tính năng phụ, nhánh lỗi hoặc thao tác thanh toán có thể dùng thêm endpoint khác.
+When third-party SDKs are involved, inventory all endpoints they may call instead of observing just one request on initial page load. Secondary features, error branches, or checkout actions may contact additional endpoints.
 
-## 8. Spring Security Servlet: cấu hình connect-src
+## 8. Spring Security Servlet: Configuring connect-src
 
-Trong ứng dụng Spring MVC/Servlet, có thể cấu hình CSP qua `HttpSecurity.headers(...).contentSecurityPolicy(...)`:
+In a Spring MVC/Servlet application, CSP can be configured via `HttpSecurity.headers(...).contentSecurityPolicy(...)`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -368,11 +368,11 @@ class SecurityConfig {
 }
 ~~~
 
-Khi response của trang HTML đi qua security chain tương ứng, Spring Security ghi header `Content-Security-Policy` với chuỗi do ứng dụng cung cấp. Browser mới quyết định việc `fetch`, WebSocket hoặc SSE có bị từ chối theo CSP hay không. Spring Security không tự dò các URL mà frontend gọi để sinh `connect-src`.
+When an HTML page response passes through the matching security chain, Spring Security writes the `Content-Security-Policy` header with the application-provided string. The browser decides whether `fetch`, WebSocket, or SSE connections are rejected under CSP. Spring Security does not scan which URLs the frontend calls to generate `connect-src`.
 
-### Cấu hình CSP và CORS thuộc các bước độc lập
+### CSP and CORS Configuration Are Independent Steps
 
-Một ứng dụng có thể đồng thời:
+An application may simultaneously declare:
 
 ~~~java
 http.cors(cors -> {});
@@ -383,13 +383,13 @@ http.headers(headers -> headers
 );
 ~~~
 
-Trong ví dụ này, `http.cors(...)` yêu cầu Spring Security tích hợp cấu hình CORS của ứng dụng theo cơ chế tương ứng; bản thân lời gọi này **không tạo** một allowlist CORS đầy đủ cho API ở origin khác. Khi frontend tại `app.example.com` gọi API ở `api.example.com`, server API phải cho phép origin frontend theo CORS nếu request thuộc phạm vi CORS, còn trang HTML của frontend phải cho phép API trong `connect-src`.
+In this example, `http.cors(...)` tells Spring Security to integrate the application's CORS configuration; this call by itself **does not create** a full CORS allowlist for an API on another origin. When a frontend at `app.example.com` calls an API at `api.example.com`, the API server must allow the frontend origin via CORS if the request falls under CORS rules, while the frontend's HTML page must allow the API in `connect-src`.
 
-Chú ý **nhiều SecurityFilterChain**: chỉ cấu hình CSP trên chain dành cho `/api/**` không bảo đảm response HTML của `/dashboard` được bảo vệ nếu trang đi qua chain khác. Phải kiểm tra route và response thực nhận ở browser.
+Watch out for **multiple `SecurityFilterChain` beans**: configuring CSP only on the `/api/**` chain does not guarantee `/dashboard` HTML responses are protected if those pages traverse a different chain. Check route matching and actual responses received in the browser.
 
-## 9. Spring Security Reactive/WebFlux: cùng policy, API cấu hình khác
+## 9. Spring Security Reactive/WebFlux: Same Policy, Different Configuration API
 
-Với WebFlux, dùng `ServerHttpSecurity` và `SecurityWebFilterChain`:
+With WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -425,45 +425,45 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Ý nghĩa của `connect-src` phía browser **giống nhau** dù trang được phục vụ qua Servlet hay WebFlux. Khác biệt nằm ở API cấu hình HTTP security chain ở server.
+Browser-side semantics of `connect-src` are **identical** whether pages are served via Servlet or WebFlux. The difference lies in the server-side HTTP security chain configuration API.
 
-### Nếu WebFlux chỉ trả REST/SSE API
+### If WebFlux Only Serves REST/SSE APIs
 
-Giả sử:
+Suppose:
 
-- `https://app.example.com` trả HTML/JS từ CDN.
-- `https://api.example.com` là Spring WebFlux phục vụ REST và SSE.
+- `https://app.example.com` serves HTML/JS from a CDN.
+- `https://api.example.com` is Spring WebFlux serving REST and SSE.
 
-Đặt CSP trên response JSON hoặc `text/event-stream` của WebFlux **không tự áp dụng chính sách ấy cho trang HTML** ở `app.example.com`. CSP của tài liệu phải xuất trên **response HTML** mà browser đang render. Điều này đặc biệt quan trọng nếu code Spring Security nằm trong repository API còn frontend deploy qua một hệ thống độc lập.
+Putting CSP on WebFlux JSON or `text/event-stream` responses **does not apply that policy to the HTML page** at `app.example.com`. Document CSP must be emitted on the **HTML responses** rendered by the browser. This is especially important when Spring Security code lives in an API repository while the frontend deploys through an independent pipeline.
 
-## 10. Report-Only và quy trình triển khai connect-src
+## 10. Report-Only and the connect-src Rollout Workflow
 
-Nếu đang chuyển một ứng dụng sang CSP chặt, mở đầu với `Content-Security-Policy-Report-Only` giúp quan sát những kết nối hiện có mà chưa chặn chúng chỉ vì policy thử nghiệm:
+When migrating an application toward a strict CSP, starting with `Content-Security-Policy-Report-Only` helps observe existing connections without breaking them solely due to the experimental policy:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'none'; script-src 'self'; connect-src 'self' https://api.example.com wss://events.example.com; object-src 'none'; report-uri /_csp/report
 ~~~
 
-Nếu frontend còn gọi `https://old-api.example.net`, browser có thể báo vi phạm `connect-src` trong Console; tài nguyên vẫn có thể được gửi/nhận nếu không bị một CSP thực thi hoặc cơ chế khác chặn.
+If the frontend still calls `https://old-api.example.net`, the browser can report a `connect-src` violation in the Console; requests can still succeed if not blocked by an enforcing CSP or another mechanism.
 
-Quy trình triển khai gợi ý:
+Suggested rollout workflow:
 
-1. **Kiểm kê:** liệt kê các endpoint cho fetch/XHR, SSE, WebSocket, sendBeacon, ping và SDK bên thứ ba.
-2. **Chạy Report-Only:** thu nhận vi phạm của candidate policy trên những trang HTML và trình duyệt mục tiêu.
-3. **Phân loại:** gắn mỗi vi phạm với tính năng, môi trường, phiên bản frontend; loại bỏ endpoint cũ hoặc không được phê duyệt.
-4. **Đồng bộ backend:** kiểm tra CORS, xác thực, WebSocket Origin và TLS/WSS riêng.
-5. **Bật enforcement có kiểm soát:** thay bằng `Content-Security-Policy` trên response HTML; thử luồng chính và nhánh ít gặp.
-6. **Giám sát sau triển khai:** lưu ý request bị CSP chặn có thể không xuất hiện trong access log API; cần dữ liệu browser/report.
+1. **Inventory:** list endpoints for fetch/XHR, SSE, WebSocket, sendBeacon, ping, and third-party SDKs.
+2. **Run Report-Only:** capture candidate policy violations across target HTML pages and browsers.
+3. **Triage:** correlate each violation with feature, environment, and frontend version; retire legacy or unapproved endpoints.
+4. **Align backend:** verify CORS, authentication, WebSocket Origin, and TLS/WSS separately.
+5. **Enable controlled enforcement:** switch to `Content-Security-Policy` on HTML responses; test core flows and edge branches.
+6. **Monitor post-rollout:** keep in mind requests blocked by CSP may never show up in API access logs; rely on browser/report telemetry.
 
-Muốn nhận report tự động, cần cấu hình endpoint và cơ chế `report-uri` hoặc Reporting API `report-to` theo browser được hỗ trợ; chỉ thêm header Report-Only không tự tạo server collector. CSP report có thể chứa URL hoặc metadata nhạy cảm, vì vậy endpoint phải hạn chế dữ liệu, validate payload và quản lý lưu giữ.
+To receive automated reports, configure an endpoint and `report-uri` or Reporting API `report-to` matching supported browsers; adding a Report-Only header alone does not create a server collector. CSP reports can contain sensitive URLs or metadata, so the endpoint must minimize stored data, validate payloads, and enforce retention limits.
 
-**Không dùng mọi violation để mở quyền ngay.** Một extension, SDK bị đổi endpoint hoặc một script bị chèn cũng có thể tạo cảnh báo. Trước khi thêm nguồn, hãy xác minh nó thuộc nhu cầu sản phẩm hợp lệ.
+**Do not open permissions immediately for every violation.** Browser extensions, SDK endpoint changes, or injected scripts can also trigger alerts. Before adding a source, confirm it reflects a legitimate product requirement.
 
-## 11. Kiểm thử phía server: xác minh header CSP
+## 11. Server-Side Testing: Verifying the CSP Header
 
-### 11.1. Servlet với MockMvc
+### 11.1. Servlet with MockMvc
 
-Giả sử ứng dụng có route HTML `/dashboard` và test dùng Spring Security filters:
+Assuming the application has the `/dashboard` HTML route and tests use Spring Security filters:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -481,12 +481,12 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-Test chứng minh server trả một policy có source expression đã cấu hình. Nó **không** chứng minh browser đã tải API thành công hoặc WebSocket server đã chấp nhận handshake.
+The test proves the server emits a policy containing the configured source expressions. It **does not** prove the browser successfully calls the API or the WebSocket server accepts the handshake.
 
-### 11.2. Reactive với WebTestClient
+### 11.2. Reactive with WebTestClient
 
 ~~~java
-// Trong lớp test WebFlux đã cấu hình WebTestClient và route /dashboard.
+// Inside a WebFlux test class configured with WebTestClient and the /dashboard route.
 webTestClient.get()
     .uri("/dashboard")
     .exchange()
@@ -497,116 +497,116 @@ webTestClient.get()
     );
 ~~~
 
-Nếu request `/dashboard` bị redirect đến login, nhận 401/403 hoặc HTML cuối cùng do một server khác trả, cần kiểm tra đúng tài liệu mà browser render. Chỉ nhìn response trung gian có thể dẫn đến kết luận sai về phạm vi CSP.
+If `/dashboard` redirects to login, returns 401/403, or final HTML comes from another server, inspect the exact document the browser renders. Looking only at an intermediate response can lead to wrong conclusions about CSP coverage.
 
-### 11.3. Nếu kiểm thử Report-Only
+### 11.3. When Testing Report-Only
 
-Khi cấu hình candidate policy với header `Content-Security-Policy-Report-Only`, test phải xác nhận **đúng tên header** thay vì `Content-Security-Policy`. Một policy Report-Only không tạo hiệu lực chặn chỉ vì bản thân nó; không được dùng một unit test header để kết luận frontend đã an toàn khỏi exfiltration.
+When configuring a candidate policy with `Content-Security-Policy-Report-Only`, tests must assert **that exact header name** instead of `Content-Security-Policy`. A Report-Only policy creates no blocking enforcement on its own; never use a header unit test to conclude the frontend is safe against exfiltration.
 
-## 12. Kiểm thử browser bằng một trang demo
+## 12. Browser Testing with a Demo Page
 
-Thiết lập trang có tệp `/js/dashboard.js` cùng origin và CSP:
+Set up a page with same-origin `/js/dashboard.js` and CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://api.example.com wss://events.example.com; object-src 'none'; base-uri 'self'
 ~~~
 
-Thử từng trường hợp sau trong **môi trường do bạn kiểm soát**:
+Test each of the following cases in **an environment you control**:
 
-| Hành vi | Kết quả dự kiến về CSP | Cần xác minh thêm |
+| Behavior | Expected CSP Outcome | Additional Verification Needed |
 |---|---|---|
-| `fetch("/api/me")` | Được phép bởi `'self'` | Endpoint, auth, HTTP status |
-| `fetch("https://api.example.com/me")` | Được phép bởi source API | CORS, token/cookie, status |
-| `fetch("https://unknown.example/collect")` | Bị chặn bởi `connect-src` | Browser Console/Network |
-| `new WebSocket("wss://events.example.com/live")` | Được phép theo CSP | Origin/auth/upgrade của WebSocket server |
-| `new WebSocket("wss://other.example/live")` | Bị chặn | Policy có đúng endpoint được phê duyệt không |
-| `new EventSource("https://api.example.com/events")` | Được phép theo CSP | CORS/SSE endpoint |
-| `navigator.sendBeacon("https://telemetry.example.com/collect", ...)` | Bị chặn nếu telemetry chưa được cho phép | Cơ chế Beacon/CORS khi mở nguồn |
-| `<img src="https://unknown.example/i.png">` | Không do `connect-src` quyết định; ở policy này có thể bị chặn bởi `default-src 'none'` qua `img-src` | Kiểm tra `img-src`/fallback |
-| `<form action="https://unknown.example">` | Không do `connect-src` quyết định | `form-action`; policy mẫu chưa khai báo |
+| `fetch("/api/me")` | Allowed by `'self'` | Endpoint, auth, HTTP status |
+| `fetch("https://api.example.com/me")` | Allowed by API source | CORS, token/cookie, status |
+| `fetch("https://unknown.example/collect")` | Blocked by `connect-src` | Browser Console/Network |
+| `new WebSocket("wss://events.example.com/live")` | Allowed under CSP | WebSocket server Origin/auth/upgrade |
+| `new WebSocket("wss://other.example/live")` | Blocked | Whether policy includes the approved endpoint |
+| `new EventSource("https://api.example.com/events")` | Allowed under CSP | CORS/SSE endpoint |
+| `navigator.sendBeacon("https://telemetry.example.com/collect", ...)` | Blocked if telemetry is not yet allowed | Beacon/CORS behavior once source is opened |
+| `<img src="https://unknown.example/i.png">` | Not decided by `connect-src`; in this policy can be blocked by `default-src 'none'` via `img-src` | Check `img-src`/fallback |
+| `<form action="https://unknown.example">` | Not decided by `connect-src` | `form-action`; omitted in sample policy |
 
-**Quy trình xác minh:**
+**Verification steps:**
 
-1. Trong DevTools → Network, mở request **HTML document** và đọc toàn bộ CSP response header.
-2. Quan sát Console/Issues khi thử `fetch` hoặc WebSocket đến nguồn ngoài danh sách; tìm thông báo chứa `connect-src`.
-3. Đối chiếu Network để xem request có rời browser không. Một lỗi CSP có thể xảy ra trước khi API nhận request.
-4. Với API được cho phép, kiểm tra tiếp CORS, preflight, credentials và status; với WebSocket, kiểm tra handshake/Origin và authorization phía server.
-5. Thử `sendBeacon`/SSE trong môi trường có endpoint thật do bạn kiểm soát. Browser có thể xử lý API và báo lỗi khác nhau; ghi rõ kết quả của từng browser.
-6. Lặp lại trên staging/production khi hostname, port, HTTPS/WSS hoặc proxy khác local.
+1. In DevTools → Network, open the **HTML document** request and read the full CSP response header.
+2. Watch Console/Issues when testing `fetch` or WebSocket to an unlisted source; look for messages naming `connect-src`.
+3. Cross-check Network to see whether the request left the browser. A CSP failure can occur before the API ever receives a request.
+4. For allowed APIs, proceed to check CORS, preflight, credentials, and status; for WebSockets, verify server-side handshake/Origin and authorization.
+5. Test `sendBeacon`/SSE against real endpoints you control. Browsers can handle APIs and report errors differently; record results per browser.
+6. Repeat on staging/production when hostnames, ports, HTTPS/WSS, or proxies differ from local.
 
-**Chú ý:** mã nhập thủ công trong DevTools Console không luôn được browser xử lý hoàn toàn giống mã thực sự được tải và chạy trong trang. Để kiểm chứng CSP theo luồng ứng dụng, đặt test case trong file JavaScript cùng origin của trang demo và thử qua UI/Network.
+**Note:** code typed manually into the DevTools Console is not always handled identically by the browser to code actually loaded and executed by the page. To verify CSP along the application flow, place test cases in a same-origin JavaScript file on the demo page and test via UI/Network.
 
-## 13. Chẩn đoán lỗi trong ứng dụng thực tế
+## 13. Diagnosing Errors in Real Applications
 
-| Triệu chứng | Kiểm tra nguyên nhân | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| REST API không có log request, browser báo CSP | `connect-src` thiếu host/port/scheme | Mở đúng source expression trên response HTML |
-| API xuất CORS header nhưng fetch vẫn bị chặn | CSP của trang ngăn kết nối trước hoặc độc lập với CORS | Kiểm tra Console và `connect-src` |
-| CSP cho API nhưng browser báo CORS | API không cấp quyền origin/method/header/credentials phù hợp | Sửa cấu hình CORS ở **API**, không nới CSP |
-| WebSocket lỗi khi chuyển sang production HTTPS | Dùng `ws:` thay `wss:` hoặc policy/proxy không phù hợp | Dùng WSS, kiểm tra CSP và reverse proxy |
-| WebSocket bị từ chối dù connect-src có WSS host | Server kiểm tra Origin hoặc authentication; upgrade thất bại | Kiểm tra handshake và log WebSocket server |
-| Local chạy, staging không chạy | Port và origin khác; CSP hard-code theo môi trường | Quản lý allowlist theo môi trường được review |
-| SSE không kết nối | `connect-src`, CORS, endpoint hoặc proxy timeout | Phân lớp chẩn đoán browser/network/server |
-| Telemetry dừng sau khi bật CSP | `sendBeacon` hoặc ping gửi đến host chưa cho phép | Kiểm tra endpoint thật; mở đúng origin nếu đã phê duyệt |
-| Mở `connect-src` xong vẫn mất ảnh | Ảnh chịu `img-src`, không phải `connect-src` | Sửa directive ảnh |
-| Dùng `'self'` nhưng WSS vẫn bị chặn | Khác biệt matching WebSocket của browser | Khai báo rõ `wss://host[:port]` |
-| Có CSP ở API nhưng trang không được bảo vệ | Frontend HTML do CDN/service khác cung cấp | Đặt CSP trên **HTML response** |
-| CSP trong code đúng nhưng browser vẫn chặn | Nhiều policy thực thi từ Spring/proxy/CDN | Kiểm tra toàn bộ header và mọi policy |
-| Report-Only có violation nhưng request vẫn chạy | Report-Only không chặn | Thử enforced CSP có kiểm soát |
-| API báo 403 sau POST | Có thể do CSRF/authz hoặc nghiệp vụ, không phải CSP | Đọc response và log Spring Security |
+| No request logs on REST API, browser reports CSP | `connect-src` missing host/port/scheme | Open exact source expression on HTML response |
+| API emits CORS headers yet fetch stays blocked | Page's CSP blocks connection before or independently of CORS | Check Console and `connect-src` |
+| CSP allows API yet browser reports CORS | API does not grant matching origin/method/header/credentials | Fix **API CORS config**, do not loosen CSP |
+| WebSocket breaks when moving to HTTPS production | Using `ws:` instead of `wss:`, or policy/proxy mismatch | Use WSS, check CSP and reverse proxy |
+| WebSocket rejected even though `connect-src` lists WSS host | Server rejects Origin or authentication; upgrade fails | Inspect handshake and WebSocket server logs |
+| Works locally, fails on staging | Port and origin differ; CSP hard-coded per environment | Manage allowlists per environment under review |
+| SSE fails to connect | `connect-src`, CORS, endpoint, or proxy timeout | Diagnose across browser/network/server layers |
+| Telemetry stops after enabling CSP | `sendBeacon` or ping targets an unlisted host | Verify actual endpoint; open exact approved origin |
+| Images still missing after opening `connect-src` | Images use `img-src`, not `connect-src` | Fix the image directive |
+| Used `'self'` yet WSS is still blocked | Browser differences in WebSocket `'self'` matching | Explicitly declare `wss://host[:port]` |
+| CSP on API, yet page is unprotected | Frontend HTML served by separate CDN/service | Put CSP on **HTML responses** |
+| Code CSP looks right yet browser still blocks | Multiple enforcing policies from Spring/proxy/CDN | Inspect all headers and every policy |
+| Report-Only shows violations yet requests proceed | Report-Only does not block | Test enforced CSP in a controlled manner |
+| API returns 403 after POST | Likely CSRF/authz or business logic, not CSP | Inspect response and Spring Security logs |
 
-### Đặc biệt: nhiều Content-Security-Policy header
+### Special Case: Multiple Content-Security-Policy Headers
 
-Một response có thể chứa CSP do Spring Security thêm và CSP do reverse proxy/CDN thêm. Trình duyệt áp dụng **tất cả chính sách thực thi**. Ví dụ:
+A response can include a CSP added by Spring Security plus a CSP added by a reverse proxy/CDN. The browser applies **all enforcing policies**. For example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.com
 Content-Security-Policy: default-src 'self'; connect-src 'self'
 ~~~
 
-Trong trường hợp này, API `https://api.example.com` vẫn có thể bị chặn bởi policy thứ hai, mặc dù policy thứ nhất cho phép. Không được giả định header sau ghi đè header trước hoặc lấy một policy duy nhất trong DevTools để phân tích.
+In this situation, `https://api.example.com` can still be blocked by the second policy, even though the first policy allows it. Never assume a later header overrides an earlier one or inspect only a single policy in DevTools.
 
-### CSP không ngăn được mọi đường rò rỉ dữ liệu
+### CSP Does Not Prevent Every Data Leakage Path
 
-Giới hạn `connect-src` có ích để giảm khả năng script gửi dữ liệu tới một HTTP/WebSocket endpoint ngoài danh sách, nhưng **không đủ** để kết luận dữ liệu sẽ không rò rỉ:
+Restricting `connect-src` helps reduce the ability of scripts to send data to unlisted HTTP/WebSocket endpoints, yet it is **insufficient** to conclude data cannot leak:
 
-- `img-src` quá rộng có thể cho phép đưa dữ liệu vào URL ảnh.
-- `form-action` không được thiết lập có thể để ngỏ đích submit form.
-- Script đã được tin cậy có thể dùng endpoint API hợp lệ theo cách không mong muốn.
-- Browser extension, client không phải browser và các luồng ngoài phạm vi CSP có mô hình kiểm soát khác.
+- An overly broad `img-src` can allow encoding data into image URLs.
+- An omitted `form-action` can leave form submission targets open.
+- Already-trusted scripts can misuse legitimate API endpoints.
+- Browser extensions, non-browser clients, and flows outside CSP's scope follow different control models.
 
-Vì vậy một chính sách thực tế cần phối hợp `script-src`, `img-src`, `form-action`, `base-uri`, `object-src`, các phòng vệ server và xử lý dữ liệu an toàn. CSP **không thay thế** validation, authorization, CSRF protection, cookie/session bảo mật hoặc CORS.
+Therefore, a practical policy coordinates `script-src`, `img-src`, `form-action`, `base-uri`, `object-src`, server-side defenses, and safe data handling. CSP **does not replace** validation, authorization, CSRF protection, secure cookies/sessions, or CORS.
 
-## 14. Bài thực hành tổng hợp
+## 14. Capstone Practice Exercise
 
-**Bối cảnh:** Dashboard ở `https://app.example.com` tải JS cùng origin, gọi REST API `https://api.example.com`, mở WebSocket `wss://events.example.com` và có telemetry tại `https://telemetry.example.com`.
+**Context:** A dashboard at `https://app.example.com` loads same-origin JS, calls REST API `https://api.example.com`, opens WebSocket `wss://events.example.com`, and sends telemetry to `https://telemetry.example.com`.
 
-1. Viết CSP với `default-src 'none'`, `script-src 'self'` và `connect-src` đúng ba origin cần dùng (bao gồm `'self'` nếu frontend gọi API cùng origin).
-2. Thiết lập policy trong Spring Security Servlet, dùng MockMvc kiểm tra CSP header ở **route HTML**.
-3. Thử `fetch` tới API hợp lệ và một host không được phép; phân biệt thông báo CSP với lỗi CORS.
-4. Thiết lập endpoint WebSocket trong môi trường test; kiểm tra `wss://` trong `connect-src` và việc server xác thực Origin/authorization riêng.
-5. Dùng `EventSource` nhận SSE; ghi lại hành vi khi `connect-src` thiếu nguồn API.
-6. Dùng `navigator.sendBeacon` tới telemetry; trước tiên quan sát vi phạm khi nguồn chưa được khai báo, sau đó mở nguồn đã phê duyệt.
-7. Xóa `connect-src` khỏi policy để thử fallback về `default-src 'none'`; sau đó thêm lại `connect-src 'self' https://api.example.com ...`.
-8. Thử một HTML form và một ảnh từ host ngoài để giải thích vì sao `connect-src` không kiểm soát hai hành vi này.
-9. Lặp lại cấu hình trên WebFlux bằng `ServerHttpSecurity` và kiểm tra header với WebTestClient.
-10. Bật Report-Only để quan sát candidate policy, sau đó thực thi ở môi trường test và ghi các kết quả khác biệt.
+1. Write a CSP with `default-src 'none'`, `script-src 'self'`, and `connect-src` listing the exact three origins needed (including `'self'` if the frontend calls same-origin APIs).
+2. Configure the policy in Spring Security Servlet and use MockMvc to check the CSP header on the **HTML route**.
+3. Test `fetch` to the allowed API and to an unauthorized host; distinguish CSP messages from CORS errors.
+4. Set up a WebSocket endpoint in the test environment; verify `wss://` in `connect-src` and separate server-side Origin/authorization validation.
+5. Use `EventSource` for SSE; document behavior when `connect-src` omits the API source.
+6. Use `navigator.sendBeacon` to telemetry; first observe the violation when the source is undeclared, then open the approved source.
+7. Remove `connect-src` from the policy to test falling back to `default-src 'none'`; then restore `connect-src 'self' https://api.example.com ...`.
+8. Test an HTML form and an external-host image to explain why `connect-src` does not govern these two actions.
+9. Repeat the configuration on WebFlux using `ServerHttpSecurity` and verify headers with WebTestClient.
+10. Enable Report-Only to observe a candidate policy, then enforce it in the test environment and document the observed differences.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Khi `connect-src` không xuất hiện, directive nào có thể được dùng làm fallback?
-2. `default-src 'self'; connect-src https://api.example.com` có tự cho phép `fetch("/api/me")` không?
-3. Vì sao `connect-src 'self'` chưa đủ để bảo đảm WebSocket WSS cùng host được phép trên mọi browser?
-4. Nếu CSP đã cho phép API, tại sao browser vẫn có thể báo lỗi CORS?
-5. Vì sao WebSocket server không thể chỉ dựa vào CSP trên frontend để chống cross-site WebSocket hijacking?
-6. Những API nào ngoài `fetch` và XHR cũng nên được kiểm kê khi thiết kế `connect-src`?
-7. Vì sao `connect-src` không thay thế `form-action` và `img-src`?
-8. Một request bị CSP chặn nhưng không xuất hiện trong API access log có bất thường không?
-9. Khi frontend HTML do CDN phục vụ còn Spring chỉ trả JSON/SSE, CSP cần được xuất ở đâu?
-10. Nếu một response có hai CSP thực thi, một policy cho phép API còn policy kia không cho, điều gì xảy ra?
+1. When `connect-src` is omitted, which directive can serve as fallback?
+2. Does `default-src 'self'; connect-src https://api.example.com` automatically permit `fetch("/api/me")`?
+3. Why is `connect-src 'self'` not enough to guarantee same-host WSS WebSockets work across all browsers?
+4. If CSP already permits an API, why can the browser still report a CORS error?
+5. Why cannot a WebSocket server rely solely on frontend CSP to prevent cross-site WebSocket hijacking?
+6. Which APIs besides `fetch` and XHR should be inventoried when designing `connect-src`?
+7. Why does `connect-src` not replace `form-action` and `img-src`?
+8. Is it abnormal for a CSP-blocked request to be absent from API access logs?
+9. When frontend HTML is served by a CDN while Spring only returns JSON/SSE, where must CSP be emitted?
+10. If a response carries two enforcing CSPs—one allowing the API and the other not—what happens?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**`connect-src` giới hạn đích kết nối do tài liệu khởi tạo**, gồm `fetch`/XHR, WebSocket, EventSource/SSE, `sendBeacon` và một số cơ chế ping. Khi directive vắng mặt, `default-src` có thể đóng vai trò fallback; khi `connect-src` đã được khai báo, nguồn trong `default-src` **không tự được cộng thêm**. Hãy liệt kê chính xác scheme, hostname và port cần thiết, đặc biệt với `wss://`.
+**`connect-src` restricts connection destinations initiated by the document**, including `fetch`/XHR, WebSockets, EventSource/SSE, `sendBeacon`, and certain ping mechanisms. When the directive is absent, `default-src` can act as fallback; once `connect-src` is declared, sources from `default-src` **are not automatically appended**. List exact required schemes, hostnames, and ports, especially for `wss://`.
 
-Trong Spring Security Servlet và Reactive/WebFlux, ứng dụng cấu hình CSP header trên **response HTML**, còn browser thực thi giới hạn. CSP cho phép kết nối không đồng nghĩa API cho phép CORS, người dùng đã được xác thực hoặc WebSocket server chấp nhận Origin. Kiểm thử phải đi từ CSP trên HTML tới Network, CORS, authentication/CSRF, handshake và proxy. `connect-src` là một lớp phòng vệ quan trọng, nhưng cần phối hợp các directive CSP khác và những cơ chế HTTP/session của mô-đun `SPRING_SECURITY_HTTP_PROTECTION`.
+In Spring Security Servlet and Reactive/WebFlux, the application configures the CSP header on **HTML responses**, while the browser enforces the limits. CSP permitting a connection does not mean the API permits CORS, the user is authenticated, or the WebSocket server accepts the Origin. Testing must trace from HTML CSP to Network, CORS, authentication/CSRF, handshakes, and proxies. `connect-src` is a vital defense layer, working alongside other CSP directives and the HTTP/session protections in `SPRING_SECURITY_HTTP_PROTECTION`.

@@ -1,20 +1,20 @@
-# Bật reactive method security đúng cấu hình mục tiêu
+# Enabling Reactive Method Security with the Right Target Configuration
 
-Trong ứng dụng Spring WebFlux, bảo vệ URL bằng `SecurityWebFilterChain` chưa chắc đã bảo vệ mọi nơi gọi service. Một service có thể được gọi từ controller, message handler, scheduled task hoặc một bean khác. **Reactive method security** đặt kiểm tra authorization ngay tại phương thức service, giúp chính sách quyền được áp dụng ở ranh giới nghiệp vụ.
+In a Spring WebFlux application, protecting URLs with `SecurityWebFilterChain` does not necessarily protect every place a service is called. A service can be invoked from a controller, a message handler, a scheduled task, or another bean. **Reactive method security** places authorization checks directly on service methods, ensuring permission policies are enforced at the business boundary.
 
-Để bật cơ chế này, cấu hình ứng dụng bằng `@EnableReactiveMethodSecurity` và đặt annotation như `@PreAuthorize` trên các phương thức trả về kiểu reactive. Cấu hình này khác với `@EnableWebFluxSecurity`: một bên bảo vệ lời gọi phương thức, bên còn lại bảo vệ request HTTP. Module **Spring Security Testing** sử dụng `spring-security-test`, `@WithMockUser`, `SecurityContext`, `StepVerifier` và `WebTestClient` để kiểm tra các nhánh được phép hoặc bị từ chối trên Servlet và Reactive; bài này tập trung vào cấu hình đúng cho nhánh Reactive.
+To enable this mechanism, configure the application with `@EnableReactiveMethodSecurity` and place annotations such as `@PreAuthorize` on methods that return reactive types. This configuration differs from `@EnableWebFluxSecurity`: one protects method invocations, while the other protects HTTP requests. The **Spring Security Testing** module uses `spring-security-test`, `@WithMockUser`, `SecurityContext`, `StepVerifier`, and `WebTestClient` to test allowed or denied branches on Servlet and Reactive stacks; this lesson focuses on the right configuration for the Reactive branch.
 
-## 1. Reactive method security bảo vệ điều gì?
+## 1. What Does Reactive Method Security Protect?
 
-Reactive method security kiểm tra quyền khi một phương thức được gọi qua Spring-managed proxy và trả về một reactive publisher như `Mono` hoặc `Flux`. Thay vì chỉ hỏi “request có được vào URL không?”, nó hỏi “principal hiện tại có được thực hiện hành động nghiệp vụ này không?”.
+Reactive method security checks permissions when a method is invoked through a Spring-managed proxy and returns a reactive publisher such as `Mono` or `Flux`. Instead of only asking "is this request allowed to enter the URL?", it asks "is the current principal allowed to perform this business action?".
 
-Ví dụ:
+For example:
 
-- `GET /reports/{id}` có thể được phép ở tầng URL, nhưng service chỉ cho người có authority `report:read` đọc báo cáo.
-- `POST /reports` có thể được định tuyến tới controller, nhưng service yêu cầu `report:write`.
-- Một bean khác gọi cùng service cũng phải đi qua method security nếu lời gọi đi qua proxy và có reactive security context phù hợp.
+- `GET /reports/{id}` may be permitted at the URL layer, while the service only allows users with the `report:read` authority to read the report.
+- `POST /reports` may be routed to a controller, while the service requires `report:write`.
+- Another bean calling the same service must also go through method security if the call goes through the proxy and carries an appropriate reactive security context.
 
-Annotation thường dùng để bắt đầu là `@PreAuthorize`:
+The commonly used annotation to start with is `@PreAuthorize`:
 
 ~~~java
 @PreAuthorize("hasAuthority('report:read')")
@@ -23,11 +23,11 @@ public Mono<Report> findById(UUID id) {
 }
 ~~~
 
-Khi caller không có authority yêu cầu, publisher kết thúc bằng lỗi access denied và phần nghiệp vụ không được thực thi. Khi caller có quyền, publisher tiếp tục phát kết quả như bình thường.
+When the caller lacks the required authority, the publisher terminates with an access denied error and the business logic is not executed. When the caller has permission, the publisher continues emitting results as normal.
 
-## 2. Bật bằng @EnableReactiveMethodSecurity
+## 2. Enabling with @EnableReactiveMethodSecurity
 
-Đặt annotation trên một lớp cấu hình được Spring nạp vào application context:
+Place the annotation on a configuration class that Spring loads into the application context:
 
 ~~~java
 @Configuration
@@ -36,9 +36,9 @@ class ReactiveMethodSecurityConfiguration {
 }
 ~~~
 
-Annotation này bật các interceptor cần thiết để Spring áp dụng reactive method authorization. Chỉ khai báo annotation trong một lớp không được component scan hoặc không được import vào context thì chưa đủ; test và ứng dụng phải thực sự nạp cấu hình đó.
+This annotation enables the interceptors required for Spring to apply reactive method authorization. Merely declaring the annotation on a class that is not component-scanned or not imported into the context is not enough; both tests and the application must actually load that configuration.
 
-Trong dự án Spring Boot dùng WebFlux, các dependency nền tảng thường gồm:
+In a Spring Boot project using WebFlux, the foundational dependencies typically include:
 
 ~~~groovy
 dependencies {
@@ -50,18 +50,18 @@ dependencies {
 }
 ~~~
 
-Dùng Spring Boot dependency management hoặc Spring Security BOM để các artifact tương thích phiên bản. Không ghép tùy tiện các phiên bản Spring Security khác nhau.
+Use Spring Boot dependency management or the Spring Security BOM so that artifacts have compatible versions. Do not arbitrarily mix different Spring Security versions.
 
-### Không nhầm với @EnableWebFluxSecurity
+### Do Not Confuse with @EnableWebFluxSecurity
 
-Hai annotation có nhiệm vụ khác nhau:
+The two annotations have different responsibilities:
 
-| Cấu hình | Phạm vi bảo vệ |
+| Configuration | Protection Scope |
 | --- | --- |
-| `@EnableWebFluxSecurity` | HTTP request đi qua WebFlux security web filter chain; ví dụ path, authentication, HTTP authorization. |
-| `@EnableReactiveMethodSecurity` | Lời gọi phương thức reactive được Spring AOP proxy bảo vệ; ví dụ `@PreAuthorize` trên service. |
+| `@EnableWebFluxSecurity` | HTTP requests passing through the WebFlux security web filter chain; e.g. paths, authentication, HTTP authorization. |
+| `@EnableReactiveMethodSecurity` | Reactive method invocations protected by a Spring AOP proxy; e.g. `@PreAuthorize` on a service. |
 
-Ứng dụng WebFlux thường cần cả hai nếu muốn bảo vệ cả request HTTP lẫn ranh giới service:
+WebFlux applications often need both if they want to protect both HTTP requests and service boundaries:
 
 ~~~java
 @Configuration
@@ -81,13 +81,13 @@ class ApplicationSecurityConfiguration {
 }
 ~~~
 
-Ví dụ trên thể hiện hai lớp cấu hình cùng tồn tại. Nếu ứng dụng dùng OAuth2 Resource Server, form login hoặc cơ chế khác, thay phần HTTP authentication theo thiết kế thực tế. Không cần bật `@EnableWebFluxSecurity` chỉ để kiểm tra một service method trong test đơn vị; nhưng `@EnableReactiveMethodSecurity` phải có trong context của service đó.
+The example above shows both configuration layers coexisting. If the application uses an OAuth2 Resource Server, form login, or another mechanism, replace the HTTP authentication part according to the actual design. You do not need to enable `@EnableWebFluxSecurity` just to test a service method in a unit test; however, `@EnableReactiveMethodSecurity` must be present in that service's context.
 
-Ngược lại, `@EnableReactiveMethodSecurity` **không tự cấu hình URL security**. Nếu không có WebFlux security filter chain, annotation trên service không thay thế chính sách HTTP.
+Conversely, `@EnableReactiveMethodSecurity` **does not automatically configure URL security**. Without a WebFlux security filter chain, annotations on services do not replace HTTP security policies.
 
-## 3. Dùng @PreAuthorize trên service trả Mono hoặc Flux
+## 3. Using @PreAuthorize on Services Returning Mono or Flux
 
-Ví dụ service quản lý báo cáo:
+Example of a report management service:
 
 ~~~java
 public record Report(UUID id, String title) {
@@ -122,32 +122,32 @@ class ReportService {
 }
 ~~~
 
-Các method được bảo vệ trả `Mono` hoặc `Flux`, tức là reactive publisher. `@PreAuthorize` kiểm tra quyền trước khi publisher được phép tiếp tục xử lý. Có thể dùng role hoặc authority:
+The protected methods return `Mono` or `Flux`, which are reactive publishers. `@PreAuthorize` checks permissions before the publisher is allowed to proceed with execution. You can use either roles or authorities:
 
-- `hasRole('EDITOR')` thường kiểm tra authority `ROLE_EDITOR`.
-- `hasAuthority('report:write')` kiểm tra đúng chuỗi `report:write`.
-- `@WithMockUser(roles = "EDITOR")` tạo authority `ROLE_EDITOR`.
-- `@WithMockUser(authorities = "report:write")` tạo authority đúng như khai báo, không tự thêm `ROLE_`.
+- `hasRole('EDITOR')` typically checks for the `ROLE_EDITOR` authority.
+- `hasAuthority('report:write')` checks for the exact string `report:write`.
+- `@WithMockUser(roles = "EDITOR")` creates the `ROLE_EDITOR` authority.
+- `@WithMockUser(authorities = "report:write")` creates the authority exactly as declared, without automatically adding `ROLE_`.
 
-Chọn cách khai báo trùng với quy ước quyền của ứng dụng. Không dùng `roles` cho một authority tùy chỉnh rồi thắc mắc vì sao test bị từ chối.
+Choose the declaration style that matches your application's permission conventions. Do not use `roles` for a custom authority and then wonder why the test is denied.
 
-### Phương thức phải đi qua proxy của Spring
+### Methods Must Go Through a Spring Proxy
 
-Method security dựa trên Spring AOP. Để interceptor hoạt động:
+Method security relies on Spring AOP. For the interceptor to work:
 
-- Service phải là bean do Spring quản lý.
-- Caller phải gọi method qua proxy mà Spring tạo.
-- Không gọi method được bảo vệ bằng self-invocation như `this.findById(id)` từ một method khác trong cùng bean rồi kỳ vọng proxy chặn lời gọi nội bộ đó.
-- Cần chú ý kiểu proxy và giới hạn của method/class `final`; với proxy dựa trên interface, caller phải sử dụng interface proxy expose.
+- The service must be a Spring-managed bean.
+- The caller must invoke the method through the proxy created by Spring.
+- Do not call a protected method via self-invocation such as `this.findById(id)` from another method in the same bean and expect the proxy to intercept that internal call.
+- Pay attention to proxy types and limitations of `final` methods/classes; with interface-based proxies, callers must use the interface exposed by the proxy.
 
-Ví dụ self-invocation dễ gây hiểu nhầm:
+An example of self-invocation that easily causes confusion:
 
 ~~~java
 @Service
 class ReportService {
 
     public Mono<Report> loadForDashboard(UUID id) {
-        // Lời gọi this.* không đi qua Spring proxy.
+        // Calls via this.* do not go through the Spring proxy.
         return this.findById(id);
     }
 
@@ -158,20 +158,20 @@ class ReportService {
 }
 ~~~
 
-Nếu cần áp dụng cùng một chính sách, tách phương thức được bảo vệ sang một bean khác hoặc thiết kế lời gọi qua proxy công khai. Không dựa vào self-invocation để kiểm tra authorization.
+If you need to apply the same policy, extract the protected method into another bean or design the call to go through a public proxy. Do not rely on self-invocation to enforce authorization.
 
-## 4. SecurityContext trong Reactive nằm ở Reactor Context
+## 4. SecurityContext in Reactive Lives in the Reactor Context
 
-Trong ứng dụng imperative, nhiều cơ chế bảo mật truyền `SecurityContext` qua `ThreadLocal`. Với Reactive, một request có thể chạy qua nhiều thread và scheduler; vì vậy Spring Security lưu security context trong **Reactor Context**.
+In imperative applications, many security mechanisms propagate `SecurityContext` via `ThreadLocal`. With Reactive, a request can run across multiple threads and schedulers; therefore Spring Security stores the security context in the **Reactor Context**.
 
-Điều này ảnh hưởng trực tiếp đến cách viết service:
+This directly affects how services are written:
 
-- Dùng các cơ chế reactive-aware của Spring Security để đọc principal.
-- Không giả định `SecurityContextHolder.getContext()` luôn chứa user khi đang ở reactive pipeline.
-- Không gọi `block()` hoặc tự `subscribe()` trong service chỉ để đọc authentication.
-- Không tách publisher khỏi context rồi mong authorization tiếp tục thấy cùng principal.
+- Use Spring Security's reactive-aware mechanisms to read the principal.
+- Do not assume `SecurityContextHolder.getContext()` always holds the user when inside a reactive pipeline.
+- Do not call `block()` or manually `subscribe()` inside a service just to read authentication.
+- Do not detach a publisher from its context and expect authorization to still see the same principal.
 
-Ví dụ lấy tên người dùng hiện tại:
+Example of retrieving the current username:
 
 ~~~java
 Mono<String> currentUsername() {
@@ -180,15 +180,15 @@ Mono<String> currentUsername() {
 }
 ~~~
 
-`ReactiveSecurityContextHolder` đọc context từ subscription hiện tại. Các operator Reactor thông thường duy trì context theo quy tắc Reactor; khi tự tạo publisher hoặc chuyển sang một cơ chế bất đồng bộ khác, hãy bảo đảm security context được truyền theo cách được hỗ trợ.
+`ReactiveSecurityContextHolder` reads the context from the current subscription. Standard Reactor operators preserve context according to Reactor's rules; when creating publishers manually or bridging to another asynchronous mechanism, ensure the security context is propagated in a supported manner.
 
-`@PreAuthorize` trong reactive method security cũng sử dụng context reactive để đánh giá authentication. Nếu test method security không nhìn thấy user, kiểm tra Reactor context test support và cách publisher được subscribe.
+`@PreAuthorize` in reactive method security also uses the reactive context to evaluate authentication. If a method security test does not see the user, check the Reactor context test support and how the publisher is subscribed.
 
-## 5. Kiểm tra trực tiếp service bằng StepVerifier
+## 5. Testing Services Directly with StepVerifier
 
-Test trực tiếp service giúp tách method security khỏi routing và HTTP filter. Dùng `@SpringBootTest` để nạp cấu hình `@EnableReactiveMethodSecurity`, rồi kiểm tra publisher bằng `StepVerifier`.
+Testing the service directly isolates method security from routing and HTTP filters. Use `@SpringBootTest` to load the `@EnableReactiveMethodSecurity` configuration, then verify the publisher with `StepVerifier`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest
@@ -217,23 +217,23 @@ class ReportServiceMethodSecurityTest {
 }
 ~~~
 
-Ví dụ giả định repository trả về báo cáo có tiêu đề `Quarterly` trong test context. Có thể dùng test repository hoặc mock phù hợp; điều cần chứng minh là:
+The example assumes the repository returns a report titled `Quarterly` in the test context. You can use a test repository or an appropriate mock; what needs to be proven is:
 
-- User có `report:read` nhận được kết quả.
-- User chỉ có `report:write` không thể đọc nếu thiếu `report:read`.
-- Nhánh bị từ chối phát lỗi access denied trong publisher.
+- A user with `report:read` receives the result.
+- A user with only `report:write` cannot read if `report:read` is missing.
+- The denied branch emits an access denied error in the publisher.
 
-### Đảm bảo test listener đưa authentication vào Reactor Context
+### Ensuring Test Listeners Put Authentication into the Reactor Context
 
-Spring Security Test cung cấp `@WithMockUser` và `ReactorContextTestExecutionListener` để hỗ trợ test reactive method security. Khi dùng test execution listener mặc định của Spring, listener cần thiết được đăng ký theo cơ chế Spring Security Test. Nếu dự án khai báo `@TestExecutionListeners` tùy chỉnh và tắt listener mặc định, hãy bảo đảm `ReactorContextTestExecutionListener` vẫn được đăng ký.
+Spring Security Test provides `@WithMockUser` and `ReactorContextTestExecutionListener` to support reactive method security tests. When using Spring's default test execution listeners, the necessary listener is registered automatically by Spring Security Test. If the project declares custom `@TestExecutionListeners` and disables default listeners, make sure `ReactorContextTestExecutionListener` is still registered.
 
-Một dấu hiệu cấu hình test chưa đúng là `@WithMockUser` xuất hiện trên test method nhưng reactive publisher vẫn chạy như anonymous. Kiểm tra listener/context trước khi sửa expression hoặc nới quyền trong service.
+One sign of misconfigured tests is when `@WithMockUser` is present on a test method yet the reactive publisher still runs as anonymous. Check the listener/context before changing the expression or relaxing permissions in the service.
 
-## 6. Kiểm tra qua WebTestClient khi cần kiểm thử toàn luồng
+## 6. Testing Through WebTestClient When Full-Flow Testing Is Needed
 
-Test service trực tiếp chứng minh method interceptor. Nếu cần xác minh request WebFlux, authentication ở HTTP layer và method security cùng hoạt động, dùng `WebTestClient` đã tích hợp Spring Security.
+Direct service tests prove the method interceptor works. If you need to verify that WebFlux requests, HTTP-layer authentication, and method security all work together, use `WebTestClient` integrated with Spring Security.
 
-Ví dụ controller gọi service:
+Example controller calling the service:
 
 ~~~java
 @RestController
@@ -253,7 +253,7 @@ class ReportController {
 }
 ~~~
 
-Test qua WebTestClient:
+Testing via WebTestClient:
 
 ~~~java
 @SpringBootTest
@@ -287,13 +287,13 @@ class ReportEndpointMethodSecurityTest {
 }
 ~~~
 
-Các static import tương ứng thuộc `SecurityMockServerConfigurers.mockUser`. Cần bảo đảm WebTestClient đã được cấu hình Spring Security và application context nạp reactive method security. Với test WebFlux slice, import cấu hình method security và service cần thiết; với full integration test, nạp application context thực tế.
+The corresponding static imports belong to `SecurityMockServerConfigurers.mockUser`. Ensure `WebTestClient` is configured with Spring Security and that the application context loads reactive method security. For WebFlux slice tests, import the required method security configuration and services; for full integration tests, load the actual application context.
 
-Trong test này, request có thể vượt qua URL authorization nhưng vẫn bị service method từ chối. Đây là cách kiểm tra ranh giới nghiệp vụ mà HTTP matcher đơn thuần không thể thay thế.
+In this test, a request can pass URL authorization and still be denied by the service method. This is how you test business boundaries that simple HTTP matchers cannot replace.
 
-## 7. URL authorization và method authorization không thay thế nhau
+## 7. URL Authorization and Method Authorization Do Not Replace Each Other
 
-Một ứng dụng có thể bảo vệ cùng endpoint ở hai lớp:
+An application can protect the same endpoint at two layers:
 
 ~~~java
 http.authorizeExchange(exchanges -> exchanges
@@ -301,7 +301,7 @@ http.authorizeExchange(exchanges -> exchanges
     .anyExchange().permitAll());
 ~~~
 
-Và ở service:
+And in the service:
 
 ~~~java
 @PreAuthorize("hasAuthority('report:read')")
@@ -310,78 +310,78 @@ Mono<Report> findById(UUID id) {
 }
 ~~~
 
-Hai lớp giải quyết mục tiêu khác nhau:
+The two layers address different goals:
 
-| HTTP authorization | Reactive method authorization | Kết quả |
+| HTTP authorization | Reactive method authorization | Outcome |
 | --- | --- | --- |
-| Không đăng nhập | Bất kỳ | HTTP security từ chối trước controller. |
-| Đã đăng nhập | Thiếu `report:read` | Request qua URL rule, service từ chối. |
-| Đã đăng nhập | Có `report:read` | Cả hai lớp cho phép. |
-| `permitAll()` ở URL | Thiếu `report:read` | URL cho qua, service vẫn từ chối. |
+| Unauthenticated | Any | HTTP security denies before reaching the controller. |
+| Authenticated | Missing `report:read` | Request passes URL rule, service denies it. |
+| Authenticated | Has `report:read` | Both layers allow it. |
+| `permitAll()` on URL | Missing `report:read` | URL lets it through, service still denies it. |
 
-`permitAll()` không vô hiệu hóa `@PreAuthorize`. Tương tự, một service method được bảo vệ không tự đảm bảo mọi URL khác trong ứng dụng đều có HTTP security phù hợp.
+`permitAll()` does not disable `@PreAuthorize`. Likewise, a protected service method does not automatically guarantee that all other URLs in the application have proper HTTP security.
 
-## 8. Chọn đúng annotation và đúng kiểu ứng dụng
+## 8. Choosing the Right Annotation and Application Type
 
-| Tình huống | Cấu hình nên xem xét |
+| Scenario | Configuration to Consider |
 | --- | --- |
-| Ứng dụng WebFlux, service trả `Mono`/`Flux` | `@EnableReactiveMethodSecurity` |
-| Ứng dụng Servlet/imperative, service trả giá trị đồng bộ | `@EnableMethodSecurity` |
-| WebFlux cần bảo vệ cả URL và service | `@EnableWebFluxSecurity` cùng `@EnableReactiveMethodSecurity` |
-| Chỉ cần kiểm tra service reactive trực tiếp | Nạp `@EnableReactiveMethodSecurity` trong test context |
-| Ứng dụng hybrid có cả Servlet và Reactive context | Cấu hình từng security context đúng loại; không dùng một annotation thay thế cho context còn lại |
+| WebFlux application, service returns `Mono`/`Flux` | `@EnableReactiveMethodSecurity` |
+| Servlet/imperative application, service returns synchronous values | `@EnableMethodSecurity` |
+| WebFlux needing both URL and service protection | `@EnableWebFluxSecurity` together with `@EnableReactiveMethodSecurity` |
+| Only needing to test a reactive service directly | Load `@EnableReactiveMethodSecurity` in the test context |
+| Hybrid application with both Servlet and Reactive contexts | Configure each security context with its matching type; do not use one annotation to replace the other context |
 
-Không dùng `@EnableMethodSecurity` như lựa chọn thay thế mặc định cho reactive method security. Cơ chế imperative thường dựa trên thread-bound security context; reactive method security cần context-aware cho Reactor. Nếu service trả kiểu đồng bộ trong một ứng dụng WebFlux, đừng mặc định `@EnableReactiveMethodSecurity` sẽ bảo vệ method đó theo cách reactive; hãy xác định ranh giới và chọn cơ chế method security phù hợp.
+Do not use `@EnableMethodSecurity` as a default substitute for reactive method security. Imperative mechanisms typically rely on a thread-bound security context; reactive method security needs to be Reactor context-aware. If a service returns a synchronous type inside a WebFlux application, do not assume `@EnableReactiveMethodSecurity` will protect that method reactively; identify the boundary and choose the appropriate method security mechanism.
 
-Các annotation authorization bổ sung và cách chúng hoạt động có thể phụ thuộc phiên bản Spring Security. Khi sử dụng `@PostAuthorize`, filtering hoặc annotation JSR-250, kiểm tra tài liệu phiên bản và test đúng kiểu trả về; bài này dùng `@PreAuthorize` làm mẫu cơ bản, ổn định cho reactive service.
+Additional authorization annotations and how they behave may depend on the Spring Security version. When using `@PostAuthorize`, filtering, or JSR-250 annotations, check the version documentation and test the exact return types; this lesson uses `@PreAuthorize` as a stable baseline pattern for reactive services.
 
-## 9. Những lỗi cấu hình thường gặp
+## 9. Common Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| `@PreAuthorize` không chặn method | Chưa bật `@EnableReactiveMethodSecurity` hoặc config không được nạp | Kiểm tra application context và component scan/import. |
-| User có quyền nhưng vẫn bị từ chối | Role/authority không khớp expression | Kiểm tra `hasRole` so với `hasAuthority` và tiền tố `ROLE_`. |
-| `@WithMockUser` không có hiệu lực trong test reactive | Reactor context test listener không được đăng ký | Kiểm tra `ReactorContextTestExecutionListener` và test execution listeners. |
-| Lời gọi nội bộ bỏ qua annotation | Self-invocation không đi qua proxy | Tách method sang bean khác hoặc gọi qua proxy. |
-| Method đồng bộ không được reactive interceptor bảo vệ | Method không trả Publisher | Chọn cấu hình method security phù hợp với kiểu method. |
-| HTTP request bị từ chối trước service | WebFlux HTTP authorization hoặc authentication từ chối | Xác minh HTTP chain trước khi đánh giá method security. |
-| Service chạy nhưng context không có principal | Publisher bị tách khỏi Reactor Context hoặc tự subscribe sai cách | Duy trì reactive chain và dùng `ReactiveSecurityContextHolder`. |
-| Test chỉ chạy khi gọi `.block()` | Test không subscribe đúng cách hoặc đang dùng sai API | Dùng `StepVerifier`/`WebTestClient` và tránh block trong reactive service. |
+| `@PreAuthorize` does not block the method | `@EnableReactiveMethodSecurity` is not enabled or the config is not loaded | Check the application context and component scan/imports. |
+| User has permission but is still denied | Role/authority does not match the expression | Check `hasRole` versus `hasAuthority` and the `ROLE_` prefix. |
+| `@WithMockUser` has no effect in reactive tests | Reactor context test listener is not registered | Check `ReactorContextTestExecutionListener` and test execution listeners. |
+| Internal call bypasses annotation | Self-invocation does not go through the proxy | Move the method to another bean or invoke via the proxy. |
+| Synchronous method is not protected by the reactive interceptor | Method does not return a Publisher | Choose the method security configuration matching the method type. |
+| HTTP request is denied before reaching the service | WebFlux HTTP authorization or authentication rejects it | Verify the HTTP chain before evaluating method security. |
+| Service runs but context has no principal | Publisher is detached from the Reactor Context or subscribed improperly | Maintain the reactive chain and use `ReactiveSecurityContextHolder`. |
+| Test only works when calling `.block()` | Test is not subscribing properly or is using the wrong API | Use `StepVerifier`/`WebTestClient` and avoid blocking in reactive services. |
 
-Không sửa lỗi context bằng cách gọi `subscribe()` bên trong service hoặc lấy user từ `SecurityContextHolder` kiểu imperative. Những cách đó có thể làm mất quan hệ giữa request, publisher và security context.
+Do not fix context issues by calling `subscribe()` inside a service or fetching the user from the imperative `SecurityContextHolder`. Those approaches can break the relationship between the request, publisher, and security context.
 
-## 10. Checklist bật reactive method security
+## 10. Checklist for Enabling Reactive Method Security
 
-- [ ] Ứng dụng thực sự dùng WebFlux/reactive stack cho các method cần bảo vệ.
-- [ ] Dependency Spring Security tương thích với phiên bản Spring Boot/Spring Framework.
-- [ ] Cấu hình `@EnableReactiveMethodSecurity` được nạp vào application context.
-- [ ] HTTP security được cấu hình riêng bằng `@EnableWebFluxSecurity` khi cần bảo vệ URL.
-- [ ] Service là Spring bean và lời gọi đi qua proxy.
-- [ ] Phương thức được bảo vệ trả `Mono`, `Flux` hoặc Publisher phù hợp.
-- [ ] Expression dùng đúng role/authority của ứng dụng.
-- [ ] Code đọc principal dùng `ReactiveSecurityContextHolder` khi cần.
-- [ ] Test reactive có Reactor context test support.
-- [ ] Có test user đủ quyền, thiếu quyền và anonymous theo mục tiêu.
-- [ ] Có test trực tiếp service bằng StepVerifier và test HTTP bằng WebTestClient khi cần.
-- [ ] Không dùng `@EnableMethodSecurity` thay thế tùy tiện cho reactive method security.
+- [ ] The application actually uses the WebFlux/reactive stack for the methods that need protection.
+- [ ] Spring Security dependencies are compatible with the Spring Boot/Spring Framework version.
+- [ ] The `@EnableReactiveMethodSecurity` configuration is loaded into the application context.
+- [ ] HTTP security is configured separately with `@EnableWebFluxSecurity` when URL protection is needed.
+- [ ] The service is a Spring bean and calls go through its proxy.
+- [ ] Protected methods return `Mono`, `Flux`, or an appropriate Publisher.
+- [ ] Expressions use the application's exact roles/authorities.
+- [ ] Code reading the principal uses `ReactiveSecurityContextHolder` when needed.
+- [ ] Reactive tests have Reactor context test support.
+- [ ] Tests cover authorized, unauthorized, and anonymous users according to your target behavior.
+- [ ] Direct service tests with StepVerifier and HTTP tests with WebTestClient are present where needed.
+- [ ] `@EnableMethodSecurity` is not arbitrarily used as a substitute for reactive method security.
 
-## Bài tập thực hành
+## Practice Exercise
 
-Một service `InvoiceService` có các phương thức:
+An `InvoiceService` has the following methods:
 
-- `Mono<Invoice> findById(UUID id)` yêu cầu authority `invoice:read`.
-- `Mono<Invoice> approve(UUID id)` yêu cầu authority `invoice:approve`.
+- `Mono<Invoice> findById(UUID id)` requiring the `invoice:read` authority.
+- `Mono<Invoice> approve(UUID id)` requiring the `invoice:approve` authority.
 
-Hãy bật reactive method security và viết test:
+Enable reactive method security and write tests:
 
-1. User có `invoice:read` đọc invoice thành công.
-2. User chỉ có `invoice:approve` không được đọc invoice.
-3. User có `invoice:approve` phê duyệt invoice thành công.
-4. User chỉ có `invoice:read` không được phê duyệt invoice.
-5. Gọi endpoint WebFlux qua WebTestClient để chứng minh URL authentication và method authorization hoạt động ở hai lớp.
+1. A user with `invoice:read` reads an invoice successfully.
+2. A user with only `invoice:approve` cannot read the invoice.
+3. A user with `invoice:approve` approves an invoice successfully.
+4. A user with only `invoice:read` cannot approve the invoice.
+5. Call the WebFlux endpoint via WebTestClient to prove URL authentication and method authorization operate at two separate layers.
 
-**Tự kiểm tra:** Nếu chỉ thêm `@EnableWebFluxSecurity` mà không bật `@EnableReactiveMethodSecurity`, annotation `@PreAuthorize` trên service có được kích hoạt không? Không. HTTP security và reactive method security là hai cấu hình riêng.
+**Self-check:** If you only add `@EnableWebFluxSecurity` without enabling `@EnableReactiveMethodSecurity`, is `@PreAuthorize` on a service activated? No. HTTP security and reactive method security are two separate configurations.
 
-## Ghi nhớ
+## Key Takeaways
 
-Bật reactive method security bằng `@EnableReactiveMethodSecurity` trong application context, đặt `@PreAuthorize` trên Spring-managed service method trả `Mono`/`Flux`, và bảo đảm lời gọi đi qua proxy. Security context của Reactive nằm trong Reactor Context, vì vậy test nên dùng `StepVerifier`, `@WithMockUser` có reactive context support hoặc `WebTestClient` với mock user. `@EnableWebFluxSecurity` bảo vệ HTTP; `@EnableReactiveMethodSecurity` bảo vệ phương thức nghiệp vụ. Khi ứng dụng cần cả hai lớp, cấu hình và kiểm thử cả hai một cách riêng biệt.
+Enable reactive method security with `@EnableReactiveMethodSecurity` in the application context, place `@PreAuthorize` on Spring-managed service methods returning `Mono`/`Flux`, and ensure invocations go through the proxy. Reactive security context resides in the Reactor Context, so tests should use `StepVerifier`, `@WithMockUser` with reactive context support, or `WebTestClient` with a mock user. `@EnableWebFluxSecurity` protects HTTP; `@EnableReactiveMethodSecurity` protects business methods. When an application needs both layers, configure and test both independently.

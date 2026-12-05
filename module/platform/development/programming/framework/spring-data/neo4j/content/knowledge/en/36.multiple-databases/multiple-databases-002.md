@@ -1,12 +1,12 @@
-# DatabaseSelectionProvider và lựa chọn database theo giao dịch
+# DatabaseSelectionProvider and Per-Transaction Database Selection
 
-Neo4j 4 trở lên hỗ trợ nhiều database trong cùng một DBMS hoặc cluster. Spring Data Neo4j (SDN) có thể gửi repository, `Neo4jTemplate` và `Neo4jClient` tới một database được chỉ định. Khi ứng dụng chỉ dùng một database, có thể cấu hình tên database cố định. Với hệ thống nhiều tenant, có thể chọn database theo tenant hiện hành bằng `DatabaseSelectionProvider` ở imperative application hoặc `ReactiveDatabaseSelectionProvider` ở reactive application.
+Neo4j 4 and later support multiple databases within the same DBMS or cluster. Spring Data Neo4j (SDN) can route repositories, `Neo4jTemplate`, and `Neo4jClient` to a specified database. When an application uses only a single database, you can configure a fixed database name. In multi-tenant systems, you can select the database for the current tenant using `DatabaseSelectionProvider` in imperative applications or `ReactiveDatabaseSelectionProvider` in reactive applications.
 
-Điểm cần thiết kế cẩn thận là database được chọn phải nhất quán trong suốt một đơn vị nghiệp vụ. Một transaction Spring của Neo4j làm việc với một database đích. Nếu tenant context thay đổi giữa các thao tác, ứng dụng có thể đọc một entity từ database này rồi ghi nhầm sang database khác. SDN có cơ chế kiểm tra lựa chọn database giữa client và transaction manager, nhưng ứng dụng vẫn phải giữ tenant context ổn định và xác thực tenant trước khi truy cập dữ liệu.
+The key design requirement is that the selected database must remain consistent throughout a unit of work. A Spring Neo4j transaction operates against a single target database. If the tenant context changes between operations, the application could read an entity from one database and accidentally write it to another. SDN performs a database-selection consistency check between the client and the transaction manager, but the application must still keep the tenant context stable and authenticate the tenant before accessing data.
 
-## 1. Nhiều database trong Neo4j có nghĩa gì?
+## 1. What Multiple Databases in Neo4j Mean
 
-Một Neo4j DBMS có thể chứa nhiều database logic. Chẳng hạn một cụm Neo4j có thể quản lý:
+A Neo4j DBMS can host multiple logical databases. For example, a Neo4j cluster might manage:
 
 ```text
 Neo4j DBMS / Cluster
@@ -17,29 +17,29 @@ Neo4j DBMS / Cluster
 └── tenant_initech
 ```
 
-Mỗi database có graph, node, relationship, constraint và index riêng. Cùng một label và ID có thể xuất hiện trong hai database khác nhau mà không đại diện cho cùng một entity.
+Each database has its own graph, nodes, relationships, constraints, and indexes. The same label and ID can appear in two different databases without representing the same entity.
 
-Ví dụ, `(:Person {id: 42})` trong `tenant_acme` và `(:Person {id: 42})` trong `tenant_globex` là hai node thuộc hai graph khác nhau. ID chỉ có ý nghĩa trong phạm vi database nếu ứng dụng không tự xây dựng một khóa toàn cục.
+For example, `(:Person {id: 42})` in `tenant_acme` and `(:Person {id: 42})` in `tenant_globex` are two nodes belonging to two different graphs. An ID is only meaningful within the scope of a database unless the application explicitly constructs a global key.
 
-SDN chọn database đích cho các thao tác repository và template. Việc chọn database không tạo database mới. Database phải được provision trước, user kết nối phải có quyền truy cập và Neo4j server/edition cần hỗ trợ mô hình nhiều database mà ứng dụng sử dụng.
+SDN selects the target database for repository and template operations. Selecting a database does not create a new database. The database must be provisioned in advance, the connecting user must have access permissions, and the Neo4j server/edition must support the multi-database model the application uses.
 
-## 2. Phân biệt database selection với Driver selection
+## 2. Distinguishing Database Selection from Driver Selection
 
-`DatabaseSelectionProvider` chọn một database logic bên trong DBMS mà `Driver` đang kết nối tới. Nó không thay đổi địa chỉ server hoặc chuyển kết nối sang một Neo4j cluster khác.
+`DatabaseSelectionProvider` selects a logical database inside the DBMS that the `Driver` is connected to. It does not change the server address or switch the connection to a different Neo4j cluster.
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate Mechanism |
 |---|---|
-| Chọn `catalog` hoặc `tenant_acme` trên cùng DBMS/cluster | `DatabaseSelectionProvider` |
-| Chọn database theo tenant cho imperative SDN | `DatabaseSelectionProvider` |
-| Chọn database theo tenant cho reactive SDN | `ReactiveDatabaseSelectionProvider` |
-| Kết nối tới hai Neo4j cluster hoặc hai server độc lập | Nhiều `Driver` và bộ client/transaction manager tương ứng |
-| Tạo database hoặc cấp quyền cho database | Công cụ quản trị Neo4j, migration hoặc quy trình provisioning |
+| Select `catalog` or `tenant_acme` on the same DBMS/cluster | `DatabaseSelectionProvider` |
+| Select a database per tenant for imperative SDN | `DatabaseSelectionProvider` |
+| Select a database per tenant for reactive SDN | `ReactiveDatabaseSelectionProvider` |
+| Connect to two separate Neo4j clusters or two independent servers | Multiple `Driver` instances and corresponding client/transaction manager sets |
+| Create a database or grant database permissions | Neo4j administration tools, migrations, or provisioning workflows |
 
-Không dùng một provider để giả lập routing giữa các server vật lý. Nếu các database nằm trên những cluster khác nhau, phải định tuyến tới `Driver` phù hợp và quản lý riêng client, template cùng transaction manager của mỗi Driver.
+Do not use a provider to simulate routing between physical servers. If databases reside on different clusters, you must route to the appropriate `Driver` and manage the client, template, and transaction manager separately for each Driver.
 
-## 3. Chọn database tĩnh trong Spring Boot
+## 3. Static Database Selection in Spring Boot
 
-Nếu toàn bộ ứng dụng chỉ làm việc với một database cụ thể, cấu hình `spring.data.neo4j.database` là đủ:
+If the entire application works with only one specific database, configuring `spring.data.neo4j.database` is sufficient:
 
 ```yaml
 spring:
@@ -53,20 +53,20 @@ spring:
       database: catalog
 ```
 
-Với cấu hình này, các query do repository imperative/reactive và `Neo4jTemplate`/`ReactiveNeo4jTemplate` tạo ra sẽ sử dụng database `catalog`.
+With this configuration, queries generated by imperative/reactive repositories and `Neo4jTemplate`/`ReactiveNeo4jTemplate` will use the `catalog` database.
 
-Đây là cách phù hợp khi một application instance luôn làm việc với cùng database, ví dụ service catalog, service identity hoặc một deployment riêng cho từng tenant. Không cần tự viết provider nếu database không thay đổi theo request.
+This is appropriate when an application instance always works with the same database, such as a catalog service, an identity service, or a dedicated deployment per tenant. You do not need to write a custom provider if the database does not vary per request.
 
-## 4. DatabaseSelection và DatabaseSelectionProvider
+## 4. DatabaseSelection and DatabaseSelectionProvider
 
-SDN cung cấp hai API chính:
+SDN provides two core APIs:
 
-- `DatabaseSelection`: đối tượng mô tả database được chọn.
-- `DatabaseSelectionProvider`: thành phần trả về lựa chọn database cho imperative access.
+- `DatabaseSelection`: an object describing the selected database.
+- `DatabaseSelectionProvider`: the component that returns the database selection for imperative access.
 
-`DatabaseSelection.byName("catalog")` chọn database có tên cụ thể. `DatabaseSelection.undecided()` có nghĩa là không chỉ định tên, để Neo4j server chọn database mặc định theo cấu hình của server/user.
+`DatabaseSelection.byName("catalog")` selects the database with a specific name. `DatabaseSelection.undecided()` means no name is specified, leaving the Neo4j server to choose the default database based on server/user configuration.
 
-`DatabaseSelectionProvider` là functional interface, có thể triển khai bằng lambda:
+`DatabaseSelectionProvider` is a functional interface and can be implemented with a lambda:
 
 ```java
 import org.springframework.data.neo4j.core.DatabaseSelection;
@@ -76,27 +76,27 @@ DatabaseSelectionProvider provider =
     () -> DatabaseSelection.byName("catalog");
 ```
 
-Nếu luôn dùng database mặc định, có thể dùng:
+If you always want the default database, you can use:
 
 ```java
 DatabaseSelectionProvider provider =
     DatabaseSelectionProvider.getDefaultSelectionProvider();
 ```
 
-Hoặc tạo provider tĩnh:
+Or create a static provider:
 
 ```java
 DatabaseSelectionProvider provider =
     DatabaseSelectionProvider.createStaticDatabaseSelectionProvider("catalog");
 ```
 
-Các API `DatabaseSelectionProvider` và `DatabaseSelection` có từ SDN 6.0. Provider được hỏi trước khi repository hoặc template tương tác với server. Vì vậy, về mặt kỹ thuật có thể trả về database khác nhau ở những lần tương tác khác nhau; trong ứng dụng nghiệp vụ, chỉ nên làm vậy khi ranh giới tenant và transaction đã được kiểm soát.
+The `DatabaseSelectionProvider` and `DatabaseSelection` APIs have been available since SDN 6.0. The provider is queried before a repository or template interacts with the server. Therefore, technically it can return different databases across different interactions; in business applications, you should only do this when tenant and transaction boundaries are strictly controlled.
 
-## 5. Cấu hình imperative provider theo tenant
+## 5. Configuring an Imperative Provider per Tenant
 
-Một mô hình multi-tenant phổ biến là ánh xạ tenant đã xác thực sang tên database. Không lấy thẳng database name từ query parameter hoặc HTTP header rồi đưa vào `DatabaseSelection.byName`. Ứng dụng nên có một resolver phía server kiểm tra tenant và ánh xạ sang danh sách database được phép.
+A common multi-tenant pattern is mapping an authenticated tenant to a database name. Do not take a database name directly from a query parameter or HTTP header and pass it into `DatabaseSelection.byName`. The application should have a server-side resolver that validates the tenant and maps it to an allowed list of databases.
 
-Trước tiên, định nghĩa abstraction lấy tenant hiện tại và resolver:
+First, define an abstraction for obtaining the current tenant and a resolver:
 
 ```java
 public interface CurrentTenant {
@@ -126,9 +126,9 @@ public final class TenantDatabaseResolver {
 }
 ```
 
-`CurrentTenant` nên lấy tenant ID từ security principal hoặc một context đã được xác thực. Resolver chỉ trả về database name nằm trong cấu hình được quản lý bởi server.
+`CurrentTenant` should obtain the tenant ID from a security principal or an authenticated context. The resolver only returns database names present in server-managed configuration.
 
-Đăng ký provider:
+Register the provider:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -151,13 +151,13 @@ public class TenantNeo4jConfiguration {
 }
 ```
 
-Ví dụ giả định `CurrentTenant` và `TenantDatabaseResolver` đã được đăng ký thành bean. Khi repository hoặc template cần truy cập Neo4j, provider lấy tenant hiện tại, phân giải tên database rồi trả `DatabaseSelection` tương ứng.
+This example assumes `CurrentTenant` and `TenantDatabaseResolver` are already registered as beans. When a repository or template needs to access Neo4j, the provider retrieves the current tenant, resolves the database name, and returns the corresponding `DatabaseSelection`.
 
-Trong Spring Boot, chỉ cần cung cấp bean `DatabaseSelectionProvider` phù hợp; SDN auto-configuration sử dụng provider đó cho infrastructure Neo4j. Nếu cấu hình SDN thủ công, phải truyền cùng provider vào client và transaction manager như phần tiếp theo.
+In Spring Boot, you only need to provide the appropriate `DatabaseSelectionProvider` bean; SDN auto-configuration uses that provider for the Neo4j infrastructure. If configuring SDN manually, you must pass the same provider to both the client and the transaction manager as shown in the next section.
 
-## 6. Dùng cùng provider cho Neo4jClient và transaction manager
+## 6. Using the Same Provider for Neo4jClient and Transaction Manager
 
-Với cấu hình thủ công, `Neo4jClient` và `Neo4jTransactionManager` phải dùng cùng một instance `DatabaseSelectionProvider`:
+With manual configuration, `Neo4jClient` and `Neo4jTransactionManager` must share the same `DatabaseSelectionProvider` instance:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -193,15 +193,15 @@ public class ManualNeo4jConfiguration {
 }
 ```
 
-Trong ví dụ, Spring inject cùng bean singleton `DatabaseSelectionProvider` vào hai thành phần. Khi một query của `Neo4jClient` chạy bên trong managed transaction, SDN kiểm tra lựa chọn database của client có khớp với database mà transaction manager đã mở hay không. Nếu khác, lời gọi bị từ chối thay vì âm thầm chạy trên một database khác.
+In this example, Spring injects the same singleton `DatabaseSelectionProvider` bean into both components. When a `Neo4jClient` query runs inside a managed transaction, SDN checks whether the client's database selection matches the database opened by the transaction manager. If they differ, the call is rejected rather than silently running against a different database.
 
-Nếu dùng Spring Boot auto-configuration, không cần tự khai báo lại hai bean chỉ để thêm provider. Hãy để Boot cấu hình chúng từ provider bean. Đoạn code trên dành cho trường hợp tự quản lý client và transaction manager.
+If using Spring Boot auto-configuration, you do not need to redeclare both beans just to wire the provider. Let Boot configure them from the provider bean. The code above is for cases where you manage the client and transaction manager manually.
 
-## 7. Database selection gắn với ranh giới transaction
+## 7. Database Selection Is Tied to Transaction Boundaries
 
-Khi một service mở transaction bằng `@Transactional`, transaction manager cần chọn database đích để tạo transaction Neo4j. Những repository/template/client operation tham gia transaction đó phải dùng cùng database.
+When a service opens a transaction with `@Transactional`, the transaction manager must select the target database to create the Neo4j transaction. All repository/template/client operations participating in that transaction must use the same database.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -227,48 +227,48 @@ public class PersonService {
 }
 ```
 
-Nếu provider chọn `tenant_acme` khi transaction bắt đầu, cả hai repository operation phải tham gia transaction trên `tenant_acme`. Không được đổi tenant context giữa hai lời gọi rồi kỳ vọng lời gọi thứ hai chuyển sang `tenant_globex` trong cùng transaction.
+If the provider selects `tenant_acme` when the transaction begins, both repository operations must participate in the transaction on `tenant_acme`. You must not switch the tenant context between the two calls and expect the second call to move to `tenant_globex` within the same transaction.
 
-Một transaction Neo4j nhắm tới một database. Nếu nghiệp vụ cần cập nhật hai tenant database khác nhau, đó là hai transaction riêng. Không giả định `@Transactional` trên một method sẽ tạo atomic commit xuyên nhiều database. Nếu cần phối hợp nhiều database, phải thiết kế workflow, retry, idempotency và cơ chế bù trừ phù hợp.
+One Neo4j transaction targets one database. If business logic needs to update two different tenant databases, those are two separate transactions. Do not assume `@Transactional` on a method creates an atomic commit across multiple databases. If cross-database coordination is required, design an appropriate workflow, retry, idempotency, and compensation mechanism.
 
-## 8. Rủi ro khi tenant context thay đổi giữa các lần gọi
+## 8. Risks When Tenant Context Changes Between Calls
 
-Tài liệu SDN cảnh báo database name được yêu cầu khi bắt đầu transaction hoặc trước tương tác của repository/template. Nếu provider trả về database khác ở lần gọi sau, ứng dụng có thể gặp các tình huống:
+The SDN documentation warns that the database name is requested when starting a transaction or prior to repository/template interactions. If the provider returns a different database on a subsequent call, the application can run into the following situations:
 
-- Đọc một `Person` từ database A nhưng ghi object đó vào database B.
-- Tìm thấy ít hoặc nhiều entity hơn mong đợi vì mỗi truy vấn đi tới graph khác nhau.
-- Ghi dữ liệu vào sai tenant database.
-- Dùng ID của một tenant để cập nhật node có cùng ID ở tenant khác.
+- Reading a `Person` from database A and writing that object to database B.
+- Finding fewer or more entities than expected because each query hits a different graph.
+- Writing data into the wrong tenant database.
+- Using an ID from one tenant to update a node with the same ID in another tenant.
 
-Ví dụ luồng nguy hiểm:
+Example of a dangerous flow:
 
 ```text
-Request bắt đầu với tenant = acme
+Request starts with tenant = acme
         |
         v
 findById("P-100") -> tenant_acme
         |
         v
-Tenant context bị đổi thành globex
+Tenant context changed to globex
         |
         v
 save(person) -> tenant_globex
 ```
 
-Đây là lỗi cô lập tenant. Một entity được đọc từ database A không tự mang theo thông tin để SDN bắt buộc ghi lại vào A; việc chọn database vẫn phụ thuộc provider tại thời điểm thao tác.
+This is a tenant isolation bug. An entity read from database A does not carry metadata forcing SDN to write it back to A; database selection still depends on the provider at the time of the operation.
 
-Để tránh:
+To prevent this:
 
-1. Xác định tenant trước khi vào service nghiệp vụ.
-2. Giữ tenant context bất biến trong suốt request và transaction.
-3. Không cho phép service tự thay tenant context giữa các repository call.
-4. Không truyền entity giữa các tenant mà không có bước kiểm tra ownership.
-5. Đặt transaction ở ranh giới nghiệp vụ cần đọc/ghi nhất quán.
-6. Kiểm thử việc provider bị gọi nhiều lần và xác nhận mọi lần trong cùng transaction trả về cùng database.
+1. Determine the tenant before entering the business service.
+2. Keep the tenant context immutable throughout the request and transaction.
+3. Never allow a service to mutate the tenant context between repository calls.
+4. Never pass entities across tenants without an ownership check.
+5. Place transactions at the business boundary requiring consistent reads/writes.
+6. Test that when the provider is invoked multiple times, every call within the same transaction returns the same database.
 
 ## 9. ReactiveDatabaseSelectionProvider
 
-Ứng dụng reactive sử dụng `ReactiveDatabaseSelectionProvider` thay cho imperative provider. Interface này trả về `Mono<DatabaseSelection>`:
+Reactive applications use `ReactiveDatabaseSelectionProvider` instead of the imperative provider. This interface returns `Mono<DatabaseSelection>`:
 
 ```java
 import org.springframework.data.neo4j.core.DatabaseSelection;
@@ -279,7 +279,7 @@ ReactiveDatabaseSelectionProvider provider =
     () -> Mono.just(DatabaseSelection.byName("catalog"));
 ```
 
-Provider tĩnh có thể tạo bằng:
+A static provider can be created with:
 
 ```java
 ReactiveDatabaseSelectionProvider provider =
@@ -287,18 +287,18 @@ ReactiveDatabaseSelectionProvider provider =
         .createStaticDatabaseSelectionProvider("catalog");
 ```
 
-Hoặc dùng database mặc định:
+Or use the default database:
 
 ```java
 ReactiveDatabaseSelectionProvider provider =
     ReactiveDatabaseSelectionProvider.getDefaultSelectionProvider();
 ```
 
-`ReactiveDatabaseSelectionProvider` cũng có từ SDN 6.0. Khác biệt quan trọng là provider có thể cần đọc tenant từ Reactor Context để giữ đúng ngữ cảnh khi pipeline chuyển thread. Không dùng `ThreadLocal` hoặc `SecurityContextHolder` imperative làm nguồn duy nhất cho reactive tenant routing.
+`ReactiveDatabaseSelectionProvider` has also been available since SDN 6.0. The crucial difference is that the provider may need to read the tenant from the Reactor Context to preserve the correct context when the pipeline switches threads. Do not rely on `ThreadLocal` or imperative `SecurityContextHolder` as the sole source for reactive tenant routing.
 
-## 10. Đọc tenant từ Reactor Context
+## 10. Reading the Tenant from Reactor Context
 
-Với WebFlux, tenant có thể được xác định từ security context đã xác thực ở biên request, sau đó truyền vào Reactor Context. Provider đọc giá trị này bằng `deferContextual`:
+With WebFlux, the tenant can be determined from the authenticated security context at the request boundary and then propagated into the Reactor Context. The provider reads this value using `deferContextual`:
 
 ```java
 import org.springframework.data.neo4j.core.DatabaseSelection;
@@ -326,9 +326,9 @@ ReactiveDatabaseSelectionProvider reactiveDatabaseSelectionProvider(
 }
 ```
 
-Provider chỉ trả `Mono` khi tenant context có mặt và tenant được resolver chấp nhận. Nếu thiếu tenant, `context.get(...)` phát lỗi; với hệ thống multi-tenant, đây thường là hành vi an toàn hơn việc âm thầm dùng database mặc định.
+The provider only emits a `Mono` when the tenant context is present and the tenant is accepted by the resolver. If the tenant is missing, `context.get(...)` emits an error; in a multi-tenant system, this is usually safer than silently falling back to the default database.
 
-Ở biên ứng dụng, đặt tenant ID đã xác thực vào context của subscription:
+At the application boundary, put the authenticated tenant ID into the subscription context:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -348,7 +348,7 @@ public class ReactivePersonService {
 }
 ```
 
-Caller đặt tenant context bên ngoài publisher transactional:
+The caller sets the tenant context outside the transactional publisher:
 
 ```java
 public Flux<Person> findPeople(String authenticatedTenantId) {
@@ -360,13 +360,13 @@ public Flux<Person> findPeople(String authenticatedTenantId) {
 }
 ```
 
-`authenticatedTenantId` ở đây phải đến từ security principal hoặc tenant resolver đáng tin cậy, không phải giá trị do client tự khai báo mà chưa được kiểm tra.
+`authenticatedTenantId` here must come from a trusted security principal or tenant resolver, not an unverified client-supplied value.
 
-Với service có `@Transactional`, hãy đặt `contextWrite` ở phía caller bên ngoài publisher được proxy transaction quản lý để tenant context có mặt ngay khi transaction manager bắt đầu xử lý subscription. Không đặt tenant context muộn bên trong một publisher đã mở transaction.
+For services with `@Transactional`, place `contextWrite` on the caller side outside the transaction-proxy-managed publisher so the tenant context is present as soon as the transaction manager begins handling the subscription. Do not set the tenant context late inside a publisher that has already opened a transaction.
 
-## 11. Cấu hình reactive client và transaction manager
+## 11. Configuring the Reactive Client and Transaction Manager
 
-Khi cấu hình reactive SDN thủ công, truyền cùng một `ReactiveDatabaseSelectionProvider` vào reactive client và reactive transaction manager:
+When configuring reactive SDN manually, pass the same `ReactiveDatabaseSelectionProvider` to the reactive client and reactive transaction manager:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -402,100 +402,100 @@ public class ManualReactiveNeo4jConfiguration {
 }
 ```
 
-Runtime check giữa reactive client và transaction manager cũng xác nhận database được chọn có khớp với transaction đang quản lý hay không. Trong Spring Boot, chỉ cần cung cấp provider bean để auto-configuration sử dụng; không khai báo lại client/manager nếu không có nhu cầu thay thế infrastructure mặc định.
+The runtime check between the reactive client and the transaction manager also verifies whether the selected database matches the managed transaction. In Spring Boot, you only need to provide the provider bean for auto-configuration to use; do not redeclare the client/manager unless you need to replace the default infrastructure.
 
-## 12. Database selection không thay thế authorization
+## 12. Database Selection Does Not Replace Authorization
 
-Provider chỉ quyết định database nào được dùng. Nó không tự xác thực user có quyền truy cập tenant đó hay không. Trách nhiệm bảo mật nằm ở authentication, authorization, tenant resolver và quyền database của user kết nối Neo4j.
+The provider only decides which database is used. It does not verify on its own whether the user has permission to access that tenant. Security responsibility lies with authentication, authorization, the tenant resolver, and the Neo4j connecting user's database privileges.
 
-Các quy tắc nên áp dụng:
+Rules to apply:
 
-- Tenant ID phải được lấy từ danh tính đã xác thực hoặc membership đã kiểm tra.
-- Mapping tenant → database phải được quản lý phía server.
-- Tenant không tồn tại hoặc không được cấp database phải bị từ chối.
-- Không cho phép client truyền database name tùy ý.
-- Neo4j user chỉ có quyền cần thiết đối với các database được phép.
-- Không trả dữ liệu hoặc thông báo lỗi có thể tiết lộ tenant khác.
+- The tenant ID must be derived from an authenticated identity or verified membership.
+- The tenant -> database mapping must be managed server-side.
+- A nonexistent tenant or one without a provisioned database must be rejected.
+- Do not allow clients to pass arbitrary database names.
+- The Neo4j user should only have the necessary privileges for the permitted databases.
+- Do not return data or error messages that could leak information about other tenants.
 
-Trong mô hình dùng chung một technical Neo4j user có quyền truy cập nhiều database, provider là một phần của ranh giới cô lập ở ứng dụng. Cần kiểm thử kỹ vì một lỗi định tuyến có thể trở thành lỗi rò rỉ dữ liệu giữa tenant.
+In a model sharing a single technical Neo4j user with access to multiple databases, the provider is part of the application-level isolation boundary. Test thoroughly, because a routing bug can become a cross-tenant data leak.
 
-## 13. Database selection và health indicator
+## 13. Database Selection and Health Indicators
 
-Spring Boot Actuator Neo4j health indicator mặc định kiểm tra kết nối tới database mặc định vì `Driver` kết nối tới DBMS, còn database selection thuộc SDN. Nếu user cấu hình chỉ có quyền trên `tenant_acme` nhưng không có quyền truy cập database mặc định, health indicator mặc định có thể báo DOWN dù repository truy cập database tenant thành công.
+The default Spring Boot Actuator Neo4j health indicator checks connectivity against the default database because the `Driver` connects to the DBMS, whereas database selection belongs to SDN. If the configured user only has privileges on `tenant_acme` and lacks access to the default database, the default health indicator may report DOWN even though repositories access the tenant database successfully.
 
-Trong hệ thống multi-database, cần kiểm tra health theo đúng database selection hoặc cung cấp custom health contributor dùng cùng provider. Health check cũng phải xác định tenant/database mục tiêu; một lần kiểm tra database mặc định không chứng minh mọi tenant database đều sẵn sàng.
+In a multi-database system, you should check health according to the actual database selection or provide a custom health contributor using the same provider. Health checks must also identify the target tenant/database; checking the default database once does not prove that every tenant database is available.
 
-## 14. Kiểm thử database selection
+## 14. Testing Database Selection
 
-Nên kiểm thử ít nhất các tình huống sau:
+At a minimum, you should test the following scenarios:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Provider tĩnh chọn `catalog` | Repository và template truy cập `catalog` |
-| Tenant `acme` đã đăng ký | Provider chọn `tenant_acme` |
-| Tenant không có trong resolver | Request bị từ chối; không fallback sang database mặc định |
-| Thiếu tenant context trong reactive flow | Publisher phát lỗi trước khi truy vấn graph |
-| Hai repository call trong cùng transaction | Cùng dùng một database đã chọn |
-| Provider/client và transaction manager khác database | Runtime check báo lỗi |
-| Cùng ID tồn tại ở hai tenant database | Đọc/ghi đúng graph theo tenant hiện hành |
-| Tenant context bị đổi trong transaction | Bị ngăn chặn hoặc kiểm thử phát hiện mismatch |
-| Health indicator | Kiểm tra đúng database mà ứng dụng cần xác nhận |
+| Static provider selects `catalog` | Repositories and templates access `catalog` |
+| Registered tenant `acme` | Provider selects `tenant_acme` |
+| Tenant not found in resolver | Request is rejected; no fallback to the default database |
+| Missing tenant context in reactive flow | Publisher emits an error before querying the graph |
+| Two repository calls in the same transaction | Both use the same selected database |
+| Provider/client and transaction manager differ in database | Runtime check raises an error |
+| Same ID exists in two tenant databases | Reads/writes target the right graph for the current tenant |
+| Tenant context changed mid-transaction | Prevented or detected as a mismatch by tests |
+| Health indicator | Checks the exact database the application needs to verify |
 
-Một integration test có thể tạo hai database test với cùng label và ID nhưng dữ liệu khác nhau:
+An integration test can create two test databases with the same label and ID but different data:
 
 ```text
 tenant_acme:   (:Person {code: "P-1", name: "An"})
 tenant_globex: (:Person {code: "P-1", name: "Binh"})
 ```
 
-Gọi cùng một repository method dưới hai tenant context và xác nhận kết quả khác nhau theo database. Sau đó kiểm tra một lần ghi dưới tenant `acme` không làm thay đổi node của `globex`.
+Call the same repository method under both tenant contexts and confirm the results differ by database. Then verify that a write under tenant `acme` does not modify the node in `globex`.
 
-Với reactive provider, dùng `StepVerifier` và `contextWrite` để xác nhận subscription mang đúng tenant ID. Không chỉ gọi trực tiếp `getDatabaseSelection()` ngoài Reactor Context vì khi đó không mô phỏng đúng luồng ứng dụng.
+For a reactive provider, use `StepVerifier` and `contextWrite` to verify the subscription carries the right tenant ID. Do not only call `getDatabaseSelection()` directly outside a Reactor Context, because that does not simulate the real application flow.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Repository luôn truy cập database mặc định | Chưa cấu hình database tĩnh hoặc provider bean | Kiểm tra `spring.data.neo4j.database` hoặc provider |
-| Không tìm thấy database | Database chưa được tạo hoặc tên sai | Provision database và kiểm tra tên được resolver trả về |
-| Lỗi quyền truy cập | Neo4j user không có quyền trên database được chọn | Cấp quyền tối thiểu cần thiết cho user |
-| Entity được đọc ở tenant này nhưng ghi sang tenant khác | Tenant context thay đổi giữa các lần tương tác | Giữ tenant ổn định và dùng transaction bao quanh nghiệp vụ |
-| Runtime báo database mismatch trong transaction | Client và transaction manager dùng provider khác nhau hoặc provider trả kết quả khác | Dùng cùng provider instance và giữ context bất biến |
-| Reactive provider không tìm thấy tenant | Tenant chưa có trong Reactor Context | Đặt context ở biên subscription trước khi transaction bắt đầu |
-| Reactive routing sai sau khi đổi scheduler | Dựa vào `ThreadLocal`/imperative security context | Dùng Reactor Context và reactive security context |
-| Một provider không route tới server khác | Nhầm database selection với cluster routing | Dùng Driver/client riêng cho từng server hoặc cluster |
-| Actuator báo Neo4j DOWN | Health indicator kiểm tra database mặc định | Tạo health contributor aware database selection |
-| Hai tenant thấy cùng dữ liệu | Resolver trả cùng database hoặc code bỏ qua tenant context | Kiểm tra mapping tenant-database và integration test isolation |
+| Repository always accesses the default database | Static database or provider bean not configured | Check `spring.data.neo4j.database` or the provider |
+| Database not found | Database not created yet or wrong name | Provision the database and check the name returned by the resolver |
+| Access permission error | Neo4j user lacks privileges on the selected database | Grant the minimum required privileges to the user |
+| Entity read in one tenant but written to another | Tenant context changed between interactions | Keep the tenant stable and wrap the business unit in a transaction |
+| Runtime reports database mismatch in transaction | Client and transaction manager use different providers or provider returns different results | Use the same provider instance and keep context immutable |
+| Reactive provider cannot find tenant | Tenant not present in Reactor Context | Set context at the subscription boundary before the transaction starts |
+| Reactive routing wrong after scheduler switch | Relying on `ThreadLocal`/imperative security context | Use Reactor Context and reactive security context |
+| One provider fails to route to another server | Confusing database selection with cluster routing | Use separate Driver/client instances per server or cluster |
+| Actuator reports Neo4j DOWN | Health indicator checks the default database | Create a health contributor aware of database selection |
+| Two tenants see the same data | Resolver returns the same database or code ignores tenant context | Check tenant-database mapping and run isolation integration tests |
 
-## 16. Quy trình triển khai nhiều database
+## 16. Multi-Database Implementation Workflow
 
-1. Xác định các database nằm trong cùng DBMS/cluster hay trên nhiều server độc lập.
-2. Provision database, constraint, index và quyền truy cập trước khi ứng dụng dùng chúng.
-3. Nếu toàn bộ application dùng một database, cấu hình `spring.data.neo4j.database`.
-4. Nếu imperative multi-tenant, cung cấp `DatabaseSelectionProvider` dựa trên tenant đã xác thực.
-5. Nếu reactive multi-tenant, cung cấp `ReactiveDatabaseSelectionProvider` đọc tenant từ Reactor Context.
-6. Dùng cùng provider instance cho Neo4j client và transaction manager.
-7. Đặt transaction ở ranh giới nghiệp vụ và giữ tenant/database ổn định trong suốt transaction.
-8. Không dùng một entity được nạp từ database này như thể nó thuộc database khác.
-9. Nếu cần truy cập nhiều cluster, cấu hình nhiều Driver và bộ infrastructure riêng.
-10. Kiểm thử isolation, authorization, database mismatch và health check cho từng tenant.
+1. Determine whether databases reside in the same DBMS/cluster or on multiple independent servers.
+2. Provision databases, constraints, indexes, and access permissions before the application uses them.
+3. If the entire application uses a single database, configure `spring.data.neo4j.database`.
+4. If imperative multi-tenant, provide a `DatabaseSelectionProvider` based on the authenticated tenant.
+5. If reactive multi-tenant, provide a `ReactiveDatabaseSelectionProvider` that reads the tenant from Reactor Context.
+6. Use the same provider instance for the Neo4j client and the transaction manager.
+7. Place transactions at business boundaries and keep the tenant/database stable throughout the transaction.
+8. Never use an entity loaded from one database as if it belonged to another database.
+9. If accessing multiple clusters is required, configure multiple Drivers and separate infrastructure sets.
+10. Test isolation, authorization, database mismatch handling, and health checks for each tenant.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. `DatabaseSelectionProvider` và `DatabaseSelection` có vai trò gì?
-2. Khi nào nên dùng `spring.data.neo4j.database` thay vì dynamic provider?
-3. Vì sao `DatabaseSelection.undecided()` có thể nguy hiểm trong hệ thống multi-tenant?
-4. Vì sao không nên lấy database name trực tiếp từ request parameter?
-5. Tại sao `Neo4jClient` và `Neo4jTransactionManager` cần dùng cùng provider instance?
-6. Điều gì xảy ra nếu tenant context thay đổi giữa hai repository call trong cùng transaction?
-7. `ReactiveDatabaseSelectionProvider` khác imperative provider ở kiểu trả về và cách lấy tenant context như thế nào?
-8. Vì sao reactive tenant context nên được truyền bằng Reactor Context?
-9. Database selection khác Driver/cluster routing ở điểm nào?
-10. Một `@Transactional` có thể bảo đảm atomic commit trên hai tenant database khác nhau không?
-11. Vì sao SDN không tự tạo database khi provider trả về tên database mới?
-12. Cần kiểm thử những gì để chứng minh dữ liệu giữa các tenant được cô lập?
+1. What are the roles of `DatabaseSelectionProvider` and `DatabaseSelection`?
+2. When should you use `spring.data.neo4j.database` instead of a dynamic provider?
+3. Why can `DatabaseSelection.undecided()` be dangerous in a multi-tenant system?
+4. Why should you not take a database name directly from a request parameter?
+5. Why must `Neo4jClient` and `Neo4jTransactionManager` use the same provider instance?
+6. What happens if the tenant context changes between two repository calls inside the same transaction?
+7. How does `ReactiveDatabaseSelectionProvider` differ from the imperative provider in return type and how it obtains the tenant context?
+8. Why should the reactive tenant context be propagated via Reactor Context?
+9. How does database selection differ from Driver/cluster routing?
+10. Can a single `@Transactional` guarantee an atomic commit across two different tenant databases?
+11. Why does SDN not automatically create a database when a provider returns a new database name?
+12. What should you test to prove that data between tenants is isolated?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: Multiple databases](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — DatabaseSelection API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/DatabaseSelection.html)

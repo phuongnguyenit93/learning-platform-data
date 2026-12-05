@@ -1,12 +1,12 @@
-# Vai trò KeyValueRepositoryFactoryBean và KeyValueRepositoryFactory
+# Role of KeyValueRepositoryFactoryBean and KeyValueRepositoryFactory
 
-Trong module **SPRING_DATA_KEY_VALUE**, repository là giao diện mà service dùng để lưu, tìm và xóa entity theo keyspace và ID. Khi ứng dụng bật Spring Data Map repositories, Spring không tạo một implementation riêng cho từng interface bằng cách viết mã thủ công. Hạ tầng repository dùng `KeyValueRepositoryFactoryBean` để tích hợp với vòng đời bean của Spring, rồi dùng `KeyValueRepositoryFactory` để tạo repository runtime.
+In the **SPRING_DATA_KEY_VALUE** module, a repository is the interface that services use to store, find, and delete entities by keyspace and ID. When an application enables Spring Data Map repositories, Spring does not generate a separate implementation per interface through manual code generation. The repository infrastructure uses `KeyValueRepositoryFactoryBean` to integrate with the Spring bean lifecycle, and then uses `KeyValueRepositoryFactory` to create the runtime repository.
 
-Hai lớp có tên gần giống nhau nhưng làm hai việc khác nhau. `KeyValueRepositoryFactoryBean` là cầu nối giữa Spring IoC container và cơ chế tạo repository. `KeyValueRepositoryFactory` là factory chuyên cho Spring Data KeyValue, chịu trách nhiệm tạo đối tượng repository dựa trên metadata entity, `KeyValueOperations` và các thành phần truy vấn tương ứng.
+The two classes have similar names but perform two different jobs. `KeyValueRepositoryFactoryBean` is the bridge between the Spring IoC container and the repository creation mechanism. `KeyValueRepositoryFactory` is the specialized factory for Spring Data KeyValue, responsible for creating the repository object based on entity metadata, `KeyValueOperations`, and the corresponding query components.
 
-## 1. Bức tranh kiến trúc tổng thể
+## 1. Overall Architectural Picture
 
-Luồng tạo repository có thể hình dung như sau:
+The repository creation flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -20,68 +20,68 @@ flowchart TD
     G --> H
     H --> I[KeyValueTemplate]
     I --> J[KeyValueAdapter]
-    J --> K[Map hoặc backend khác]
+    J --> K[Map or other backend]
 ```
 
-Các bước này thể hiện vai trò từng lớp:
+These steps illustrate the role of each layer:
 
-- `@EnableMapRepositories` bật cơ chế tìm repository interface trong các package đã khai báo.
-- `KeyValueRepositoryFactoryBean` đăng ký và quản lý việc tạo repository như một bean của Spring.
-- `KeyValueRepositoryFactory` tạo repository proxy và kết nối các hành vi CRUD/query.
-- `SimpleKeyValueRepository` cung cấp implementation cơ bản cho các thao tác KeyValue.
-- `KeyValueOperations` là API thao tác kho dữ liệu; `KeyValueTemplate` là implementation thường được cấu hình với adapter.
-- `KeyValueAdapter` thực hiện các thao tác trên backend, ví dụ Map trong bộ nhớ.
+- `@EnableMapRepositories` enables discovering repository interfaces in the declared packages.
+- `KeyValueRepositoryFactoryBean` registers and manages repository creation as a Spring bean.
+- `KeyValueRepositoryFactory` creates the repository proxy and wires CRUD/query behaviors.
+- `SimpleKeyValueRepository` provides the base implementation for KeyValue operations.
+- `KeyValueOperations` is the data store operations API; `KeyValueTemplate` is the implementation typically configured with an adapter.
+- `KeyValueAdapter` performs operations on the backend, such as an in-memory Map.
 
-Tên implementation và chi tiết wiring có thể thay đổi giữa các phiên bản Spring Data. Khi cần tùy biến sâu, hãy đối chiếu API của đúng phiên bản mà dự án đang sử dụng.
+Implementation names and wiring details may vary between Spring Data versions. When deep customization is needed, verify the API of the exact version used by the project.
 
-## 2. KeyValueRepositoryFactoryBean là gì?
+## 2. What Is KeyValueRepositoryFactoryBean?
 
-`KeyValueRepositoryFactoryBean` thuộc hạ tầng repository của Spring Data KeyValue. Nó là một Spring `FactoryBean` dành cho repository KeyValue, đồng thời tham gia cơ chế chung `RepositoryFactoryBeanSupport` của Spring Data Commons.
+`KeyValueRepositoryFactoryBean` belongs to the repository infrastructure of Spring Data KeyValue. It is a Spring `FactoryBean` for KeyValue repositories, and also participates in Spring Data Commons' common `RepositoryFactoryBeanSupport` mechanism.
 
-Một `FactoryBean` là bean đặc biệt trong Spring: container quản lý factory bean, còn đối tượng mà ứng dụng inject theo tên bean thông thường là sản phẩm do factory tạo ra. Với trường hợp này, sản phẩm là repository proxy cho interface như `CustomerRepository`.
+A `FactoryBean` is a special bean in Spring: the container manages the factory bean, while the object that the application injects under the regular bean name is the product created by the factory. In this case, the product is the repository proxy for an interface such as `CustomerRepository`.
 
-Factory bean có các nhiệm vụ quan trọng:
+The factory bean has key responsibilities:
 
-1. Nhận repository interface cần tạo, ví dụ `CustomerRepository`.
-2. Nhận cấu hình truy cập kho KeyValue, thường thông qua `KeyValueOperations` được cấu hình từ template.
-3. Tham gia vòng đời khởi tạo của Spring Data repository thông qua `RepositoryFactoryBeanSupport`.
-4. Tạo `KeyValueRepositoryFactory` để thực hiện phần tạo repository cụ thể.
-5. Cung cấp repository được tạo cho Spring container để inject vào service hoặc các bean khác.
+1. Receives the repository interface to create, for example `CustomerRepository`.
+2. Receives the KeyValue store access configuration, usually through `KeyValueOperations` configured from a template.
+3. Participates in the Spring Data repository initialization lifecycle via `RepositoryFactoryBeanSupport`.
+4. Creates `KeyValueRepositoryFactory` to perform the concrete repository creation.
+5. Exposes the created repository to the Spring container for injection into services or other beans.
 
-Factory bean không phải là nơi service gọi trực tiếp để thực hiện `save` hay `findById`. Service dùng repository interface; factory bean làm việc ở giai đoạn khởi tạo ứng dụng.
+The factory bean is not where a service calls `save` or `findById` directly. The service uses the repository interface; the factory bean operates during application initialization.
 
-## 3. KeyValueRepositoryFactory là gì?
+## 3. What Is KeyValueRepositoryFactory?
 
-`KeyValueRepositoryFactory` là factory chuyên biệt cho repository KeyValue và được xây dựng trên cơ chế `RepositoryFactorySupport` của Spring Data Commons. Nó biết cách tạo repository implementation phù hợp với mô hình key-value.
+`KeyValueRepositoryFactory` is the specialized factory for KeyValue repositories and is built on Spring Data Commons' `RepositoryFactorySupport` mechanism. It knows how to create a repository implementation suited to the key-value model.
 
-Factory cần `KeyValueOperations` để repository được tạo có thể thao tác với kho dữ liệu. Từ operations này, factory có thể sử dụng mapping context để lấy metadata entity, xác định thông tin định danh và tạo implementation repository phù hợp.
+The factory needs `KeyValueOperations` so that the created repository can interact with the data store. From these operations, the factory can use the mapping context to obtain entity metadata, determine identifier information, and create the appropriate repository implementation.
 
-Các trách nhiệm chính của factory gồm:
+The factory's core responsibilities include:
 
-- Xác định implementation cơ sở cho repository KeyValue, thường là `SimpleKeyValueRepository`.
-- Tạo thông tin entity/ID từ mapping metadata để các thao tác CRUD biết kiểu domain và định danh.
-- Kết hợp implementation cơ sở với các thành phần mở rộng của Spring Data repository infrastructure.
-- Cung cấp cơ chế xử lý query method theo chiến lược truy vấn mà module KeyValue hỗ trợ.
-- Tạo proxy cuối cùng thực hiện interface repository mà ứng dụng khai báo.
+- Determining the base implementation for the KeyValue repository, typically `SimpleKeyValueRepository`.
+- Creating entity/ID information from mapping metadata so CRUD operations know the domain type and identifier.
+- Combining the base implementation with extension components from the Spring Data repository infrastructure.
+- Providing the mechanism for handling query methods according to the query strategy supported by the KeyValue module.
+- Creating the final proxy that implements the repository interface declared by the application.
 
-Factory không tự lưu dữ liệu vào Map. Nó tạo repository và kết nối repository với `KeyValueOperations`; việc lưu trữ thực tế do template và adapter đảm nhận.
+The factory does not store data into a Map itself. It creates the repository and connects it to `KeyValueOperations`; actual storage is handled by the template and adapter.
 
-## 4. Phân biệt hai lớp
+## 4. Distinguishing the Two Classes
 
-| Thành phần | `KeyValueRepositoryFactoryBean` | `KeyValueRepositoryFactory` |
+| Aspect | `KeyValueRepositoryFactoryBean` | `KeyValueRepositoryFactory` |
 |---|---|---|
-| Vai trò | Tích hợp với Spring container | Tạo repository runtime |
-| Lớp nền | Cơ chế `RepositoryFactoryBeanSupport` | Cơ chế `RepositoryFactorySupport` |
-| Đầu vào quan trọng | Repository interface và KeyValue operations/configuration | `KeyValueOperations` và repository metadata |
-| Thời điểm hoạt động | Trong quá trình đăng ký/khởi tạo bean | Khi factory bean yêu cầu tạo repository |
-| Kết quả | Expose repository như bean Spring | Repository proxy được xây dựng từ base implementation và query support |
-| Người dùng nghiệp vụ gọi trực tiếp? | Không | Không |
+| Role | Integrates with the Spring container | Creates the runtime repository |
+| Base class | `RepositoryFactoryBeanSupport` mechanism | `RepositoryFactorySupport` mechanism |
+| Key inputs | Repository interface and KeyValue operations/configuration | `KeyValueOperations` and repository metadata |
+| When active | During bean registration/initialization | When the factory bean requests repository creation |
+| Output | Exposes the repository as a Spring bean | Repository proxy built from base implementation and query support |
+| Called directly by business callers? | No | No |
 
-Có thể nhớ ngắn gọn: **FactoryBean giúp Spring quản lý sản phẩm repository; Factory xây dựng chính sản phẩm repository đó.**
+A concise way to remember: **The FactoryBean helps Spring manage the repository product; the Factory builds that repository product itself.**
 
-## 5. Repository interface mà ứng dụng khai báo
+## 5. The Repository Interface Declared by the Application
 
-Ví dụ entity và repository:
+Example entity and repository:
 
 ```java
 @KeySpace("customers")
@@ -114,13 +114,13 @@ public interface CustomerRepository
 }
 ```
 
-`CustomerRepository` chỉ là interface. Ứng dụng không viết class `CustomerRepositoryImpl` chỉ để triển khai các thao tác CRUD thông thường. Khi repository được đăng ký đúng cách, Spring Data tạo proxy để đáp ứng interface này.
+`CustomerRepository` is only an interface. The application does not write a `CustomerRepositoryImpl` class just to implement standard CRUD operations. When the repository is properly registered, Spring Data creates a proxy to fulfill this interface.
 
-Generic thứ nhất xác định entity `Customer`; generic thứ hai xác định kiểu ID `String`. Trường `@Id` của entity cần thống nhất với kiểu ID đã khai báo. `@KeySpace` cho biết namespace logic mà entity sử dụng.
+The first generic parameter specifies the `Customer` entity; the second specifies the `String` ID type. The entity's `@Id` field must match the declared ID type. `@KeySpace` indicates the logical namespace the entity uses.
 
-## 6. Repository scanning kích hoạt factory bean như thế nào?
+## 6. How Does Repository Scanning Trigger the Factory Bean?
 
-Với Map adapter, cấu hình thường dùng `@EnableMapRepositories`:
+With the Map adapter, configuration typically uses `@EnableMapRepositories`:
 
 ```java
 @Configuration
@@ -132,7 +132,7 @@ public class CustomerRepositoryConfiguration {
 }
 ```
 
-Template có thể được cấu hình với Map adapter:
+The template can be configured with a Map adapter:
 
 ```java
 @Configuration
@@ -145,21 +145,21 @@ public class KeyValueConfiguration {
 }
 ```
 
-Khi cấu hình repository được xử lý, registrar/extension của Spring Data Map quét package đã chỉ định và phát hiện các repository interface hợp lệ. Hạ tầng đăng ký bean definition dựa trên repository factory bean phù hợp, gắn interface repository với template được tham chiếu. Đến lúc Spring khởi tạo bean, factory bean tạo `KeyValueRepositoryFactory` và nhận lại repository proxy.
+When repository configuration is processed, the Spring Data Map registrar/extension scans the specified packages and detects valid repository interfaces. The infrastructure registers a bean definition based on the appropriate repository factory bean, binding the repository interface to the referenced template. When Spring instantiates the bean, the factory bean creates `KeyValueRepositoryFactory` and obtains the repository proxy.
 
-Các chi tiết đăng ký bean definition nằm trong hạ tầng Spring Data. Thông thường, ứng dụng chỉ cần bật repository scanning, cung cấp template đúng tên và đặt interface trong package được quét; không cần tự gọi constructor của factory.
+Bean definition registration details live inside the Spring Data infrastructure. Normally, the application only needs to enable repository scanning, provide a properly named template, and place interfaces in the scanned packages; there is no need to invoke the factory constructor manually.
 
-## 7. Repository proxy được tạo từ những phần nào?
+## 7. What Parts Make Up the Repository Proxy?
 
-Repository mà service nhận được thường là proxy do Spring Data tạo. Proxy kết hợp nhiều hành vi:
+The repository received by a service is usually a proxy generated by Spring Data. The proxy combines multiple behaviors:
 
-1. **Repository interface:** hợp đồng mà ứng dụng khai báo, ví dụ `CustomerRepository`.
-2. **Base repository implementation:** cung cấp các thao tác cơ bản, thường là `SimpleKeyValueRepository` trong hạ tầng KeyValue.
-3. **Query methods:** các method dẫn xuất như `findByStatus`, được phân tích và thực thi qua query infrastructure.
-4. **Repository fragments/custom implementation:** các phần mở rộng do ứng dụng hoặc framework cung cấp nếu được cấu hình.
-5. **Spring proxy infrastructure:** hỗ trợ các cơ chế như transaction interception, exception translation hoặc các advisor khác khi được cấu hình và hỗ trợ.
+1. **Repository interface:** the contract declared by the application, such as `CustomerRepository`.
+2. **Base repository implementation:** provides basic operations, typically `SimpleKeyValueRepository` in the KeyValue infrastructure.
+3. **Query methods:** derived methods such as `findByStatus`, parsed and executed via the query infrastructure.
+4. **Repository fragments/custom implementation:** extensions provided by the application or framework if configured.
+5. **Spring proxy infrastructure:** supports mechanisms such as transaction interception, exception translation, or other advisors when configured and supported.
 
-Do đó, khi gọi:
+Therefore, when calling:
 
 ```java
 customerRepository.save(customer);
@@ -167,13 +167,13 @@ customerRepository.findById("cus-1001");
 customerRepository.findByStatus("ACTIVE");
 ```
 
-proxy điều phối lời gọi tới hành vi phù hợp. CRUD được xử lý bởi base implementation; query method được xử lý bởi cơ chế truy vấn. Cả hai đi qua operations để truy cập backend.
+the proxy routes each call to the appropriate behavior. CRUD is handled by the base implementation; query methods are handled by the query mechanism. Both go through operations to access the backend.
 
-## 8. Vai trò của SimpleKeyValueRepository và KeyValueOperations
+## 8. Role of SimpleKeyValueRepository and KeyValueOperations
 
-`SimpleKeyValueRepository` là implementation cơ sở của repository KeyValue. Nó hiện thực các thao tác CRUD bằng cách sử dụng `KeyValueOperations` cùng metadata entity/ID.
+`SimpleKeyValueRepository` is the base implementation of a KeyValue repository. It implements CRUD operations using `KeyValueOperations` along with entity/ID metadata.
 
-`KeyValueOperations` là abstraction cho các thao tác trên kho key-value. Trong cấu hình thông dụng, `KeyValueTemplate` thực thi abstraction này và sử dụng `KeyValueAdapter` ở phía dưới.
+`KeyValueOperations` is the abstraction for operations on a key-value store. In common setups, `KeyValueTemplate` implements this abstraction and uses a `KeyValueAdapter` underneath.
 
 ```mermaid
 flowchart TD
@@ -184,23 +184,23 @@ flowchart TD
     E --> F[Concurrent Map in process]
 ```
 
-Lớp repository không cần biết adapter đang dùng Map hay một backend khác. Nó gọi operations; template điều phối mapping và query; adapter thực hiện thao tác theo khả năng của backend.
+The repository layer does not need to know whether the adapter uses a Map or another backend. It calls operations; the template coordinates mapping and queries; the adapter executes operations according to backend capabilities.
 
-Sự tách lớp này giúp thay adapter mà không nhất thiết phải thay đổi service hoặc repository interface. Tuy nhiên, khả năng truy vấn, đồng thời, độ bền và hiệu năng vẫn phụ thuộc backend mới.
+This layering makes it possible to swap adapters without necessarily changing services or repository interfaces. However, query capabilities, concurrency, durability, and performance still depend on the new backend.
 
-## 9. Factory lấy metadata entity và ID như thế nào?
+## 9. How Does the Factory Obtain Entity and ID Metadata?
 
-Để tạo repository đúng kiểu, Spring Data cần biết:
+To create a properly typed repository, Spring Data needs to know:
 
-- Domain type: ví dụ `Customer`.
-- ID type: ví dụ `String`.
-- Thuộc tính được đánh dấu `@Id`.
-- Keyspace của entity, khai báo bằng `@KeySpace` hoặc được xác định theo mapping convention.
-- Mapping metadata cần thiết để đọc/ghi entity.
+- Domain type: for example `Customer`.
+- ID type: for example `String`.
+- The property annotated with `@Id`.
+- The entity's keyspace, declared via `@KeySpace` or resolved by mapping convention.
+- Mapping metadata needed to read/write the entity.
 
-Mapping context cung cấp metadata cho factory và repository implementation. Nhờ đó, repository không phải nhận tên field ID hoặc keyspace trong từng lời gọi CRUD.
+The mapping context supplies metadata to the factory and repository implementation. As a result, the repository does not need to receive the ID field name or keyspace on each CRUD call.
 
-Ví dụ:
+Example:
 
 ```java
 @KeySpace("customers")
@@ -217,11 +217,11 @@ public interface CustomerRepository
 }
 ```
 
-Với khai báo này, repository có domain type `Customer`, ID type `String` và metadata định danh đến từ `@Id`. Nếu generic ID không khớp kiểu thuộc tính ID, lỗi có thể xuất hiện khi biên dịch hoặc khi mapping/tra cứu tùy cách sử dụng.
+With this declaration, the repository has domain type `Customer`, ID type `String`, and identifier metadata derived from `@Id`. If the generic ID type does not match the ID property type, errors may appear at compile time or during mapping/lookup depending on usage.
 
-## 10. Query method đi qua factory và query infrastructure
+## 10. Query Methods Go Through the Factory and Query Infrastructure
 
-Factory không chỉ tạo base CRUD repository. Spring Data repository infrastructure còn chuẩn bị cơ chế phân giải query method. Với method như:
+The factory does not only create the base CRUD repository. The Spring Data repository infrastructure also prepares the query method resolution mechanism. With a method such as:
 
 ```java
 public interface CustomerRepository
@@ -231,23 +231,23 @@ public interface CustomerRepository
 }
 ```
 
-Spring Data phân tích tên method, xác định property `status` và tham số tương ứng. Query được chuyển qua query infrastructure của module KeyValue để thực thi trên operations/adapter.
+Spring Data parses the method name, identifies the `status` property, and matches the corresponding parameter. The query is passed through the KeyValue module's query infrastructure to execute on operations/adapter.
 
-Đây là lý do tên thuộc tính trong method phải khớp entity metadata. Factory và query infrastructure cần metadata để tạo điều kiện phù hợp; adapter thực hiện truy vấn theo khả năng được hỗ trợ. Không nên giả định mọi query keyword hoặc hiệu năng đều giống nhau giữa các adapter.
+This is why property names in the method must match the entity metadata. The factory and query infrastructure need metadata to build the appropriate criteria; the adapter executes the query according to its supported capabilities. Do not assume all query keywords or performance characteristics are identical across adapters.
 
-## 11. Vòng đời tạo repository trong ứng dụng
+## 11. Repository Creation Lifecycle in an Application
 
-Có thể tóm tắt vòng đời theo trình tự:
+The lifecycle can be summarized in sequence:
 
-1. Ứng dụng khởi động và đọc cấu hình `@EnableMapRepositories`.
-2. Repository registrar quét package và nhận diện repository interface.
-3. Spring đăng ký bean definition cho factory bean của từng repository.
-4. Spring khởi tạo `KeyValueRepositoryFactoryBean` và cung cấp repository interface cùng operations cần thiết.
-5. Factory bean tạo `KeyValueRepositoryFactory`.
-6. Factory đọc metadata entity, chọn base implementation và cấu hình query support.
-7. Factory xây dựng repository proxy.
-8. Spring đưa proxy vào container; service có thể inject và sử dụng.
-9. Khi service gọi repository, proxy điều phối tới base implementation hoặc query method, sau đó thao tác qua `KeyValueOperations` và adapter.
+1. The application starts up and reads the `@EnableMapRepositories` configuration.
+2. The repository registrar scans packages and identifies repository interfaces.
+3. Spring registers a bean definition for each repository's factory bean.
+4. Spring instantiates `KeyValueRepositoryFactoryBean` and supplies the repository interface and required operations.
+5. The factory bean creates `KeyValueRepositoryFactory`.
+6. The factory reads entity metadata, selects the base implementation, and configures query support.
+7. The factory builds the repository proxy.
+8. Spring registers the proxy in the container; services can inject and use it.
+9. When a service calls the repository, the proxy dispatches to the base implementation or query method, and then executes through `KeyValueOperations` and the adapter.
 
 ```mermaid
 sequenceDiagram
@@ -270,65 +270,65 @@ sequenceDiagram
     Ops->>A: Access key-value store
 ```
 
-Factory chỉ cần tạo repository một lần trong quá trình khởi tạo bean. Các request nghiệp vụ sau đó dùng proxy đã được Spring quản lý; không tạo factory mới cho mỗi lần gọi `save` hoặc `findById`.
+The factory only needs to create the repository once during bean initialization. Subsequent business requests use the Spring-managed proxy; no new factory is created for each `save` or `findById` call.
 
-## 12. Vì sao không nên tự khởi tạo FactoryBean hoặc Factory?
+## 12. Why Should You Not Instantiate FactoryBean or Factory Manually?
 
-Trong ứng dụng thông thường, không nên tự viết:
+In a normal application, you should not manually write:
 
 ```java
-// Không phải cách cấu hình repository thông thường
+// Not the standard way to configure a repository
 KeyValueRepositoryFactory factory =
         new KeyValueRepositoryFactory(keyValueOperations);
 ```
 
-Việc tự tạo factory bỏ qua phần tích hợp mà Spring Data repository infrastructure cung cấp, chẳng hạn repository scanning, cấu hình bean, lifecycle, query lookup strategy và các thành phần proxy. Factory cũng cần metadata và cấu hình nhất quán với context đang chạy.
+Creating the factory manually bypasses the integration provided by the Spring Data repository infrastructure, such as repository scanning, bean configuration, lifecycle management, query lookup strategy, and proxy components. The factory also needs metadata and configuration consistent with the running context.
 
-Hãy để `@EnableMapRepositories` hoặc cơ chế auto-configuration phù hợp quản lý việc đăng ký repository. Chỉ tùy biến factory bean/factory khi có yêu cầu hạ tầng cụ thể và đã kiểm tra extension point của phiên bản Spring Data đang dùng.
+Let `@EnableMapRepositories` or the appropriate auto-configuration mechanism manage repository registration. Only customize the factory bean/factory when there is a specific infrastructure requirement and you have checked the extension points of the Spring Data version in use.
 
-## 13. Khi nào cần tùy biến repository factory?
+## 13. When Should You Customize the Repository Factory?
 
-Phần lớn ứng dụng chỉ cần khai báo repository interface và cấu hình template. Tùy biến factory chỉ nên cân nhắc khi cần thay đổi cách repository được tạo, ví dụ:
+Most applications only need to declare repository interfaces and configure a template. Factory customization should only be considered when you need to change how repositories are created, for example:
 
-- Dùng base repository implementation riêng cho một nhóm repository.
-- Bổ sung hành vi dùng chung mà repository fragments không đáp ứng phù hợp.
-- Thay đổi cách tạo entity information hoặc tích hợp metadata đặc thù.
-- Tích hợp một query execution strategy tùy chỉnh được framework hỗ trợ.
+- Using a custom base repository implementation for a group of repositories.
+- Adding shared behavior that repository fragments do not cleanly address.
+- Changing how entity information is created or integrating specialized metadata.
+- Integrating a custom query execution strategy supported by the framework.
 
-Nếu chỉ cần thêm một thao tác nghiệp vụ cho một repository, repository fragment hoặc custom implementation thường là hướng dễ kiểm soát hơn việc thay factory toàn cục.
+If you only need to add a business operation to one repository, a repository fragment or custom implementation is usually easier to control than replacing the global factory.
 
-Khi tùy biến, cần xác minh:
+When customizing, verify:
 
-1. Factory bean được registrar sử dụng có thể được thay thế qua extension point chính thức hay không.
-2. Constructor và phương thức factory có thay đổi giữa các phiên bản Spring Data hay không.
-3. Base implementation tùy chỉnh vẫn dùng đúng `KeyValueOperations` và mapping metadata.
-4. Query method, repository fragments và các advisor Spring vẫn hoạt động.
-5. Cấu hình nhiều template có gắn đúng repository với đúng operations hay không.
+1. Whether the factory bean used by the registrar can be replaced through an official extension point.
+2. Whether factory constructors and methods have changed across Spring Data versions.
+3. Whether the custom base implementation still properly uses `KeyValueOperations` and mapping metadata.
+4. Whether query methods, repository fragments, and Spring advisors still work.
+5. Whether multi-template setups bind each repository to the right operations.
 
-## 14. Lỗi thường gặp trong quá trình tạo Repository
+## 14. Common Errors During Repository Creation
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Không tìm thấy repository bean | Package scan sai hoặc chưa bật repository scanning | Kiểm tra `@EnableMapRepositories` và `basePackages` |
-| Factory bean không khởi tạo được | Template/operations chưa được đăng ký hoặc bean ref sai | Kiểm tra `keyValueTemplateRef` và bean `KeyValueOperations` |
-| Repository thao tác nhầm backend | Nhiều template nhưng repository gắn sai template | Kiểm tra cấu hình repository và tên template |
-| Lỗi metadata entity | Thiếu hoặc sai `@Id`, entity mapping không hợp lệ | Kiểm tra entity class, ID type và keyspace |
-| Query method không được phân giải | Property hoặc chữ ký method không hợp lệ | Đối chiếu tên property, kiểu tham số và query support |
-| Tùy biến base class không có hiệu lực | Factory bean/factory được registrar dùng không phải cấu hình mong muốn | Kiểm tra extension point và cấu hình repository thực tế |
+| Repository bean not found | Incorrect package scan or repository scanning not enabled | Check `@EnableMapRepositories` and `basePackages` |
+| Factory bean fails to initialize | Template/operations not registered or wrong bean ref | Check `keyValueTemplateRef` and the `KeyValueOperations` bean |
+| Repository operates on wrong backend | Multiple templates and repository bound to the wrong one | Check repository configuration and template name |
+| Entity metadata error | Missing or invalid `@Id`, invalid entity mapping | Check entity class, ID type, and keyspace |
+| Query method not resolved | Invalid property or method signature | Check property names, parameter types, and query support |
+| Custom base class has no effect | Factory bean/factory used by registrar is not the intended configuration | Check extension points and actual repository configuration |
 
-Khi điều tra lỗi, hãy đi theo luồng từ ngoài vào trong: repository scanning, factory bean, factory, repository proxy, operations, template và adapter. Cách này giúp xác định lỗi nằm ở khâu đăng ký bean, tạo proxy, mapping hay lưu trữ.
+When investigating errors, follow the flow from the outside in: repository scanning, factory bean, factory, repository proxy, operations, template, and adapter. This helps determine whether the fault lies in bean registration, proxy creation, mapping, or storage.
 
-## 15. Checklist hiểu và cấu hình đúng hai lớp Factory
+## 15. Checklist for Understanding and Configuring Both Factory Classes
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 |---|---|
-| Repository interface đã được quét chưa? | Đúng package và đúng annotation enable repositories |
-| Factory bean nào được đăng ký? | Hạ tầng KeyValue/Map dùng factory bean phù hợp |
-| Factory nhận operations nào? | Đúng `KeyValueOperations`/template của repository |
-| Base implementation là gì? | Repository CRUD dùng implementation KeyValue phù hợp |
-| Metadata entity có đủ không? | Domain type, ID, keyspace và mapping hợp lệ |
-| Query method được xử lý thế nào? | Query infrastructure nhận đúng property và tham số |
-| Proxy đã được inject chưa? | Service nhận repository bean do Spring quản lý |
-| Adapter đang trỏ tới đâu? | Đúng Map hoặc backend được cấu hình |
+| Has the repository interface been scanned? | Correct package and correct enable-repositories annotation |
+| Which factory bean is registered? | KeyValue/Map infrastructure uses the appropriate factory bean |
+| Which operations does the factory receive? | The repository's intended `KeyValueOperations`/template |
+| What is the base implementation? | Repository CRUD uses the appropriate KeyValue implementation |
+| Is entity metadata complete? | Valid domain type, ID, keyspace, and mapping |
+| How are query methods handled? | Query infrastructure resolves the right properties and parameters |
+| Has the proxy been injected? | Service receives the Spring-managed repository bean |
+| Where does the adapter point? | The configured Map or backend |
 
-`KeyValueRepositoryFactoryBean` và `KeyValueRepositoryFactory` là hai mắt xích trong quá trình Spring Data tạo repository. Factory bean tích hợp repository với Spring container; factory chuyên biệt xây dựng proxy dựa trên metadata entity và `KeyValueOperations`. Hiểu ranh giới này giúp lần theo luồng từ interface repository tới CRUD/query implementation và adapter, đồng thời biết nên cấu hình ở repository scanning, template hay extension point khi cần thay đổi hành vi.
+`KeyValueRepositoryFactoryBean` and `KeyValueRepositoryFactory` are two links in Spring Data's repository creation process. The factory bean integrates the repository with the Spring container; the specialized factory builds the proxy from entity metadata and `KeyValueOperations`. Understanding this boundary makes it easier to trace flows from the repository interface to the CRUD/query implementation and adapter, as well as knowing whether to configure repository scanning, the template, or an extension point when behavior needs to change.

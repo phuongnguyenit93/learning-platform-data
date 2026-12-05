@@ -1,33 +1,33 @@
-# Cấu hình thông tin xác thực, endpoint và tên mô hình
+# Configuring Credentials, Endpoints, and Model Names
 
-Một ứng dụng Spring AI chỉ có thể gửi yêu cầu đến mô hình khi biết **dùng provider nào, xác thực bằng thông tin nào, gửi request đến endpoint nào và chọn model nào**. Bốn thông tin này thường được cấu hình bằng Spring Boot properties, biến môi trường và dependency starter tương ứng.
+A Spring AI application can only send requests to a model when it knows **which provider to use, which credentials to authenticate with, which endpoint to send requests to, and which model to select**. These four details are typically configured using Spring Boot properties, environment variables, and the corresponding starter dependency.
 
-Với module Spring AI Tool Calling, cấu hình kết nối còn quyết định mô hình có hỗ trợ tool calling hay không. Khi ứng dụng gửi danh sách tool, mô hình chỉ tạo yêu cầu gọi tool; Spring AI và ứng dụng xử lý callback ở phía máy chủ. Vì vậy, cần kiểm tra cả kết nối mô hình lẫn khả năng thực thi tool sau khi cấu hình.
+For the Spring AI Tool Calling module, connection configuration also determines whether the model supports tool calling. When the application sends a list of tools, the model only generates a tool call request; Spring AI and the application handle the callback on the server side. Therefore, you must verify both the model connection and tool execution capability after configuring.
 
-Bài viết dùng OpenAI làm ví dụ chính và giới thiệu Ollama để chạy mô hình cục bộ. Các tên property bên dưới theo cấu trúc Spring AI hiện hành; những phiên bản cũ có thể dùng tên property khác.
+This article uses OpenAI as the primary example and introduces Ollama for running local models. The property names below follow the current Spring AI structure; older versions may use different property names.
 
-## 1. Những thành phần cần cấu hình
+## 1. Components to configure
 
-Khi chuẩn bị một ứng dụng Spring AI, hãy xác định các thành phần sau:
+When preparing a Spring AI application, identify the following components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Provider | Nhà cung cấp hoặc máy chủ phục vụ mô hình | OpenAI, Ollama, dịch vụ tương thích OpenAI |
-| Dependency starter | Đưa tích hợp provider vào Spring Boot | **spring-ai-starter-model-openai** |
-| Credential | Chứng minh ứng dụng được phép sử dụng dịch vụ | API key |
-| Base URL / endpoint | Địa chỉ HTTP mà client gửi request đến | **https://api.openai.com** |
-| Model name | Chọn mô hình hoặc deployment cụ thể | **gpt-4o-mini** |
-| Model options | Tham số điều khiển request | temperature, giới hạn token |
-| ChatClient | Giao diện ứng dụng dùng để gửi prompt và nhận phản hồi | **ChatClient** |
-| Tool callbacks | Những thao tác nghiệp vụ mà ứng dụng cho phép mô hình yêu cầu | **InventoryTools** |
+| Provider | Provider or server hosting the model | OpenAI, Ollama, OpenAI-compatible service |
+| Dependency starter | Brings the provider integration into Spring Boot | **spring-ai-starter-model-openai** |
+| Credential | Proves the application is authorized to use the service | API key |
+| Base URL / endpoint | HTTP address to which the client sends requests | **https://api.openai.com** |
+| Model name | Selects a specific model or deployment | **gpt-4o-mini** |
+| Model options | Parameters controlling the request | temperature, token limits |
+| ChatClient | Application interface for sending prompts and receiving responses | **ChatClient** |
+| Tool callbacks | Business operations the application allows the model to request | **InventoryTools** |
 
-Một cấu hình có thể kết nối thành công nhưng vẫn không dùng được tool calling. Nguyên nhân thường là model/provider không hỗ trợ tool calling, tool chưa được truyền vào request hoặc vòng thực thi tool chưa được bật.
+A configuration may connect successfully and still fail to perform tool calling. Common causes are that the model/provider does not support tool calling, tools were not passed into the request, or the tool execution loop was disabled.
 
-## 2. Thêm dependency Spring AI
+## 2. Adding the Spring AI dependency
 
-Spring AI cung cấp starter riêng cho từng provider. Với OpenAI, thêm dependency **spring-ai-starter-model-openai** và dùng Spring AI BOM để quản lý phiên bản đồng bộ.
+Spring AI provides a separate starter for each provider. For OpenAI, add the **spring-ai-starter-model-openai** dependency and use the Spring AI BOM to manage aligned versions.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <properties>
@@ -54,9 +54,9 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Chọn phiên bản Spring AI tương thích với phiên bản Spring Boot và Java của dự án. Không nên trộn các module Spring AI ở nhiều phiên bản khác nhau. BOM giúp các module dùng cùng một bộ phiên bản.
+Choose a Spring AI version compatible with your project's Spring Boot and Java versions. Do not mix Spring AI modules across different versions. The BOM ensures modules use the same version set.
 
-Nếu dùng Gradle, có thể import BOM theo cách tương tự:
+If using Gradle, you can import the BOM in a similar way:
 
 ~~~groovy
 dependencies {
@@ -65,21 +65,21 @@ dependencies {
 }
 ~~~
 
-Đối với Ollama, thay starter OpenAI bằng:
+For Ollama, replace the OpenAI starter with:
 
 ~~~groovy
 implementation "org.springframework.ai:spring-ai-starter-model-ollama"
 ~~~
 
-Không cần thêm cả hai starter chỉ để thử một provider. Nếu ứng dụng thực sự cần nhiều provider, hãy cấu hình rõ model bean và cơ chế lựa chọn thay vì dựa vào cấu hình mặc định không chủ ý.
+Do not add both starters just to try one provider. If the application truly needs multiple providers, explicitly configure model beans and a selection mechanism instead of relying on unintended defaults.
 
-## 3. Cấu hình thông tin xác thực
+## 3. Configuring credentials
 
-### 3.1. Dùng biến môi trường cho API key
+### 3.1. Using environment variables for the API key
 
-API key là bí mật dùng để xác thực request. Không ghi giá trị thật vào **application.yml**, source code, file cấu hình được commit hoặc prompt.
+An API key is a secret used to authenticate requests. Do not hardcode the real value in **application.yml**, source code, committed configuration files, or prompts.
 
-Tạo biến môi trường **OPENAI_API_KEY**, sau đó tham chiếu biến đó trong cấu hình Spring Boot:
+Create the **OPENAI_API_KEY** environment variable, then reference it in Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -88,70 +88,70 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ~~~
 
-Spring Boot thay **${OPENAI_API_KEY}** bằng giá trị từ môi trường khi khởi động ứng dụng. Nếu biến chưa được khai báo và không có giá trị mặc định, ứng dụng thường không thể phân giải placeholder và sẽ báo lỗi cấu hình. Đây là dấu hiệu hữu ích để phát hiện thiếu secret sớm.
+Spring Boot replaces **${OPENAI_API_KEY}** with the value from the environment when starting the application. If the variable is not declared and has no default value, the application usually fails to resolve the placeholder and reports a configuration error. This is a useful signal for detecting missing secrets early.
 
-Có hai cách phổ biến để cung cấp giá trị:
+There are two common ways to supply the value:
 
-**Cách 1: dùng tên biến riêng rồi tham chiếu trong YAML**
+**Option 1: use a custom variable name and reference it in YAML**
 
 ~~~powershell
 $env:OPENAI_API_KEY = "<API_KEY>"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-**Cách 2: dùng trực tiếp tên biến môi trường theo quy tắc relaxed binding của Spring Boot**
+**Option 2: use the environment variable name directly following Spring Boot's relaxed binding rules**
 
 ~~~powershell
 $env:SPRING_AI_OPENAI_API_KEY = "<API_KEY>"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Trong cách thứ hai, Spring Boot ánh xạ biến môi trường **SPRING_AI_OPENAI_API_KEY** thành property **spring.ai.openai.api-key**; không cần khai báo lại giá trị key trong YAML.
+In the second approach, Spring Boot maps the environment variable **SPRING_AI_OPENAI_API_KEY** to the **spring.ai.openai.api-key** property; there is no need to redeclare the key value in YAML.
 
-Với Linux hoặc macOS, có thể đặt biến trong phiên terminal:
+On Linux or macOS, you can set the variable in the terminal session:
 
 ~~~bash
 export OPENAI_API_KEY="<API_KEY>"
 ./mvnw spring-boot:run
 ~~~
 
-Các lệnh trên chỉ thiết lập biến cho tiến trình terminal hiện tại và những tiến trình con của nó. Khi chạy trong IDE, Docker, Kubernetes hoặc CI/CD, cần cấu hình biến trong môi trường chạy tương ứng.
+The commands above only set the variable for the current terminal process and its child processes. When running in an IDE, Docker, Kubernetes, or CI/CD, configure the variable in the corresponding runtime environment.
 
-### 3.2. Lưu secret theo môi trường
+### 3.2. Storing secrets by environment
 
-| Môi trường | Cách cấp credential phù hợp |
+| Environment | Appropriate way to supply credentials |
 |---|---|
-| Máy phát triển | Biến môi trường trong terminal hoặc cấu hình Run/Debug của IDE |
-| CI/CD | Secret store của nền tảng pipeline |
-| Docker Compose | Secret hoặc biến môi trường được inject khi chạy container |
-| Kubernetes | Kubernetes Secret, kết hợp RBAC và chính sách truy cập |
-| Production trên cloud | Secret manager hoặc vault của nền tảng |
+| Developer machine | Environment variable in terminal or IDE Run/Debug configuration |
+| CI/CD | Pipeline platform secret store |
+| Docker Compose | Secret or environment variable injected when running the container |
+| Kubernetes | Kubernetes Secret, combined with RBAC and access policies |
+| Cloud production | Platform secret manager or vault |
 
-Không đưa API key vào Git, ảnh chụp màn hình, log khởi động hoặc thông báo lỗi. Nếu một key đã bị commit hoặc lộ trong log, hãy thu hồi/rotate key tại provider và cập nhật secret mới trong môi trường chạy.
+Do not include API keys in Git, screenshots, startup logs, or error messages. If a key has been committed or exposed in logs, revoke/rotate the key at the provider and update the new secret in the runtime environment.
 
-Một file **.env** không tự động được Spring Boot đọc trong cấu hình mặc định. Nếu nhóm dùng file này, phải có công cụ hoặc cơ chế cấu hình riêng để nạp biến vào tiến trình. Không nên giả định rằng đặt **.env** cạnh **pom.xml** là ứng dụng đã nhận được secret.
+A **.env** file is not automatically read by Spring Boot in the default configuration. If your team uses this file, a separate tool or configuration mechanism must load its variables into the process. Do not assume that placing **.env** next to **pom.xml** means the application receives the secret.
 
-### 3.3. Phạm vi và quyền của API key
+### 3.3. Scope and permissions of the API key
 
-Một credential nên có quyền tối thiểu cần thiết cho ứng dụng. Nếu provider hỗ trợ giới hạn project, workspace, model hoặc ngân sách, hãy cấu hình giới hạn phù hợp.
+A credential should have the minimum permissions required for the application. If the provider supports limits by project, workspace, model, or budget, configure appropriate restrictions.
 
-Không truyền API key qua:
+Do not pass the API key through:
 
-- Prompt hoặc **ToolContext**.
-- Tham số do người dùng gửi đến controller.
-- JSON input schema của tool.
-- Tool result trả về mô hình.
-- Log request/response ở môi trường production.
+- Prompts or **ToolContext**.
+- Parameters sent by users to controllers.
+- JSON input schemas of tools.
+- Tool results returned to the model.
+- Request/response logs in production environments.
 
-API key phục vụ kết nối provider thuộc cấu hình hạ tầng của ứng dụng. **ToolContext** chỉ dành cho dữ liệu ngữ cảnh server-side cần truyền đến callback nghiệp vụ; không phải nơi lưu credential kết nối mô hình.
+The API key for connecting to the provider belongs to the application's infrastructure configuration. **ToolContext** is only for server-side contextual data passed to business callbacks; it is not a place to store model connection credentials.
 
-## 4. Cấu hình endpoint và base URL
+## 4. Configuring endpoints and base URL
 
-### 4.1. Phân biệt base URL với API path
+### 4.1. Distinguishing base URL from API path
 
-**base-url** xác định địa chỉ máy chủ mà client kết nối đến. API path là phần đường dẫn cho thao tác cụ thể, ví dụ endpoint chat completion.
+**base-url** specifies the server address the client connects to. The API path is the route for a specific operation, such as the chat completions endpoint.
 
-Với OpenAI, Spring AI mặc định dùng base URL **https://api.openai.com** và chat completions path **/v1/chat/completions**. Có thể cấu hình base URL dùng chung:
+For OpenAI, Spring AI defaults to base URL **https://api.openai.com** and chat completions path **/v1/chat/completions**. You can configure the shared base URL:
 
 ~~~yaml
 spring:
@@ -160,7 +160,7 @@ spring:
       base-url: https://api.openai.com
 ~~~
 
-Hoặc ghi đè riêng endpoint của chat model:
+Or override the chat model's endpoint specifically:
 
 ~~~yaml
 spring:
@@ -170,15 +170,15 @@ spring:
         base-url: ${OPENAI_CHAT_BASE_URL:https://api.openai.com}
 ~~~
 
-**spring.ai.openai.chat.base-url** có độ ưu tiên cao hơn **spring.ai.openai.base-url** đối với chat model. Cấu hình riêng hữu ích khi chat model và embedding model dùng các endpoint hoặc tài khoản khác nhau.
+**spring.ai.openai.chat.base-url** takes precedence over **spring.ai.openai.base-url** for the chat model. Separate configuration is useful when the chat model and embedding model use different endpoints or accounts.
 
-Không ghép tùy tiện cả base URL và API path. Ví dụ, nếu client đã tự nối **/v1/chat/completions** mà cấu hình base URL cũng chứa toàn bộ path này, request có thể đi đến URL sai hoặc bị lặp path. Hãy đối chiếu base URL và đường dẫn chat completions mà client/provider sử dụng trong tài liệu đúng phiên bản.
+Do not arbitrarily combine the base URL and API path. For example, if the client already appends **/v1/chat/completions** and the base URL configuration also contains that full path, requests may hit the wrong URL or duplicate the path. Verify the base URL and chat completions path used by the client/provider in the documentation for your exact version.
 
-### 4.2. Kết nối đến OpenAI-compatible endpoint
+### 4.2. Connecting to an OpenAI-compatible endpoint
 
-Một số dịch vụ tự host hoặc gateway cung cấp API tương thích giao thức OpenAI. Có thể dùng OpenAI starter nếu endpoint đó hỗ trợ đúng API mà client gửi.
+Some self-hosted services or gateways expose an API compatible with the OpenAI protocol. You can use the OpenAI starter if that endpoint supports the exact API sent by the client.
 
-Ví dụ cấu hình một endpoint nội bộ:
+Example configuring an internal endpoint:
 
 ~~~yaml
 spring:
@@ -190,21 +190,21 @@ spring:
         model: ${AI_GATEWAY_MODEL}
 ~~~
 
-Các biến trên phải được cung cấp trong môi trường chạy. Với endpoint tương thích OpenAI, cần xác minh:
+The variables above must be provided in the runtime environment. For an OpenAI-compatible endpoint, verify:
 
-- Đường dẫn chat completions mà gateway hỗ trợ.
-- Cơ chế xác thực và header bắt buộc.
-- Model ID mà gateway chấp nhận.
-- Định dạng tool call và tool result.
-- Các tham số request được gateway hỗ trợ.
+- The chat completions path supported by the gateway.
+- The authentication mechanism and required headers.
+- The model ID accepted by the gateway.
+- Tool call and tool result formats.
+- Request parameters supported by the gateway.
 
-Tương thích endpoint không có nghĩa mọi tính năng đều giống nhau. Gateway có thể hỗ trợ chat text nhưng không hỗ trợ tool calling, structured output hoặc một số model options.
+Endpoint compatibility does not mean every feature behaves identically. A gateway might support text chat without supporting tool calling, structured output, or certain model options.
 
-### 4.3. Endpoint trong Docker và môi trường mạng
+### 4.3. Endpoints in Docker and networked environments
 
-Địa chỉ **localhost** luôn được hiểu từ góc nhìn của tiến trình đang chạy. Nếu ứng dụng Spring nằm trong container, **localhost** là chính container ứng dụng đó.
+The **localhost** address is always resolved from the perspective of the running process. If the Spring application runs inside a container, **localhost** refers to that application container itself.
 
-Ví dụ, khi Spring Boot và Ollama chạy trong hai container thuộc cùng Docker Compose network, ứng dụng thường cần dùng hostname dịch vụ:
+For example, when Spring Boot and Ollama run in two containers on the same Docker Compose network, the application typically needs to use the service hostname:
 
 ~~~yaml
 spring:
@@ -213,15 +213,15 @@ spring:
       base-url: http://ollama:11434
 ~~~
 
-Trong đó **ollama** là tên service trên Docker network. Khi ứng dụng chạy trực tiếp trên máy host, **http://localhost:11434** có thể là địa chỉ phù hợp.
+Here, **ollama** is the service name on the Docker network. When the application runs directly on the host machine, **http://localhost:11434** may be the appropriate address.
 
-Khi kết nối qua proxy hoặc HTTPS nội bộ, cần cấu hình DNS, certificate và truststore đúng cách. Không tắt xác minh TLS để khắc phục tạm lỗi chứng chỉ trong môi trường production.
+When connecting through a proxy or internal HTTPS, configure DNS, certificates, and truststores properly. Do not disable TLS verification as a temporary workaround for certificate errors in production.
 
-## 5. Chọn tên mô hình
+## 5. Choosing the model name
 
-### 5.1. Model name là định danh provider hiểu
+### 5.1. The model name is an identifier understood by the provider
 
-Tên mô hình là định danh mà provider dùng để chọn model hoặc deployment xử lý request. Ví dụ:
+The model name is the identifier used by the provider to select the model or deployment handling the request. For example:
 
 ~~~yaml
 spring:
@@ -231,34 +231,34 @@ spring:
         model: gpt-4o-mini
 ~~~
 
-Giá trị này phải khớp với model ID mà tài khoản và endpoint hiện tại được phép truy cập. Với một số dịch vụ được quản lý, trường model có thể yêu cầu deployment name do người vận hành tạo thay vì tên model công khai.
+This value must match a model ID that the current account and endpoint are permitted to access. With some managed services, the model field may require an operator-created deployment name rather than the public model name.
 
-Không nên dùng tên hiển thị trong dashboard nếu API yêu cầu một định danh khác. Khi đổi provider, cần kiểm tra lại model name vì hai provider có thể đặt tên khác nhau cho model tương đương.
+Do not use a dashboard display name if the API expects a different identifier. When switching providers, re-verify the model name because two providers may assign different names to equivalent models.
 
-### 5.2. Chọn model theo khả năng cần dùng
+### 5.2. Choosing a model based on required capabilities
 
-Với module Tool Calling, model cần hỗ trợ tool calling theo giao thức của provider. Trước khi chọn, kiểm tra:
+For the Tool Calling module, the model must support tool calling according to the provider's protocol. Before selecting, check:
 
-- Có hỗ trợ tool/function calling không?
-- Có hỗ trợ nhiều tool call trong một lượt không?
-- Có thể trả về đúng định dạng đối số mà provider yêu cầu không?
-- Có giới hạn context và output phù hợp với prompt và tool result không?
-- Có hỗ trợ structured output hoặc JSON Schema nếu ứng dụng cần không?
-- Có sẵn trong tài khoản, project, khu vực và endpoint đang sử dụng không?
+- Does it support tool/function calling?
+- Does it support multiple tool calls in a single turn?
+- Can it return arguments in the exact format required by the provider?
+- Are its context and output limits sufficient for prompts and tool results?
+- Does it support structured output or JSON Schema if the application needs it?
+- Is it available in your active account, project, region, and endpoint?
 
-Model trả lời văn bản tốt chưa chắc đã hỗ trợ tool calling. Ngay cả khi provider có tính năng này, không phải model nào trong catalog cũng hỗ trợ như nhau.
+A model that produces good text responses does not necessarily support tool calling. Even when a provider offers this feature, not every model in its catalog supports it equally.
 
-### 5.3. Model options phụ thuộc provider
+### 5.3. Model options depend on the provider
 
-Các tham số như **temperature**, **max-tokens**, **max-completion-tokens**, **top-p** hoặc **response-format** có thể khác nhau theo provider và model.
+Parameters such as **temperature**, **max-tokens**, **max-completion-tokens**, **top-p**, or **response-format** can vary by provider and model.
 
-Không sao chép nguyên bộ options từ một model sang model khác. Ví dụ, một số model suy luận không chấp nhận **temperature**; một số model dùng tham số giới hạn output token khác với model hội thoại thông thường. Nếu provider trả lỗi 400, hãy kiểm tra tên option, kiểu dữ liệu và khả năng hỗ trợ của model đã chọn.
+Do not copy an entire set of options verbatim from one model to another. For example, some reasoning models do not accept **temperature**; some models use a different parameter to limit output tokens than standard conversational models. If the provider returns a 400 error, check the option name, data type, and support status for the selected model.
 
-Chỉ cấu hình các options thực sự cần thiết. Bắt đầu với cấu hình mặc định, sau đó điều chỉnh dựa trên kết quả kiểm thử và yêu cầu sản phẩm.
+Only configure the options that are genuinely needed. Start with defaults, then adjust based on test results and product requirements.
 
-## 6. Ví dụ cấu hình OpenAI hoàn chỉnh
+## 6. Complete OpenAI configuration example
 
-Một cấu hình cơ bản trong **src/main/resources/application.yml**:
+A basic configuration in **src/main/resources/application.yml**:
 
 ~~~yaml
 spring:
@@ -272,17 +272,17 @@ spring:
         model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- **spring.ai.model.chat** chọn provider chat model cho auto-configuration.
-- **spring.ai.openai.api-key** nhận credential từ biến môi trường.
-- **spring.ai.openai.base-url** cho phép đổi endpoint mà không sửa mã nguồn.
-- **spring.ai.openai.chat.model** chọn model ID.
-- Giá trị sau dấu **:** trong placeholder là giá trị mặc định nếu biến môi trường chưa có.
+- **spring.ai.model.chat** selects the chat model provider for auto-configuration.
+- **spring.ai.openai.api-key** receives the credential from an environment variable.
+- **spring.ai.openai.base-url** allows switching endpoints without modifying source code.
+- **spring.ai.openai.chat.model** selects the model ID.
+- The value after **:** in a placeholder is the default value if the environment variable is unset.
 
-Đối với OpenAI-compatible gateway, có thể dùng **spring.ai.openai.chat.base-url** và **spring.ai.openai.chat.api-key** để ghi đè riêng cấu hình chat. Chỉ dùng giá trị mặc định cho base URL khi muốn kết nối OpenAI thật.
+For an OpenAI-compatible gateway, you can use **spring.ai.openai.chat.base-url** and **spring.ai.openai.chat.api-key** to override chat-specific settings. Only use the default base URL when you intend to connect to OpenAI itself.
 
-Ví dụ chạy ứng dụng trên Windows PowerShell:
+Example running the application on Windows PowerShell:
 
 ~~~powershell
 $env:OPENAI_API_KEY = "<API_KEY>"
@@ -291,11 +291,11 @@ $env:SPRING_PROFILES_ACTIVE = "openai"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Nếu dùng profile **openai**, hãy đặt phần cấu hình provider trong **application-openai.yml**. Không cần lặp lại các giá trị secret trong cả hai file.
+If using the **openai** profile, place the provider configuration inside **application-openai.yml**. There is no need to repeat secret values across both files.
 
-## 7. Ví dụ dùng Ollama để chạy model cục bộ
+## 7. Example using Ollama to run local models
 
-Ollama cho phép chạy model trên máy cá nhân hoặc máy chủ nội bộ. Với tích hợp Ollama native, Spring AI dùng starter riêng và cấu hình riêng:
+Ollama allows running models on a personal machine or internal server. With native Ollama integration, Spring AI uses a dedicated starter and separate configuration:
 
 ~~~groovy
 dependencies {
@@ -303,7 +303,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ **application.yml**:
+Example **application.yml**:
 
 ~~~yaml
 spring:
@@ -316,22 +316,22 @@ spring:
         model: ${OLLAMA_CHAT_MODEL:qwen3}
 ~~~
 
-Trước khi chạy ứng dụng, cần cài và khởi động Ollama, đồng thời tải model đã chọn theo hướng dẫn của Ollama:
+Before running the application, install and start Ollama, and pull the selected model according to Ollama's instructions:
 
 ~~~bash
 ollama pull qwen3
 ollama serve
 ~~~
 
-Nếu Ollama chạy ở một máy khác, thay **OLLAMA_BASE_URL** bằng địa chỉ có thể truy cập từ máy chạy Spring Boot. Trong Docker network, dùng tên service hoặc hostname tương ứng thay vì mặc định **localhost**.
+If Ollama runs on another machine, replace **OLLAMA_BASE_URL** with an address reachable from the machine running Spring Boot. In a Docker network, use the corresponding service name or hostname instead of defaulting to **localhost**.
 
-Không phải mọi model cục bộ đều hỗ trợ tool calling. Hãy xác nhận model có hỗ trợ tính năng này trong phiên bản Ollama đang dùng, rồi chạy thử một tool call đơn giản. Có thể dùng OpenAI starter với OpenAI-compatible endpoint của Ollama, nhưng khi đó cần cấu hình base URL, model và credential theo chế độ tương thích đó; không trộn lẫn property của Ollama native với property của OpenAI client.
+Not every local model supports tool calling. Confirm that the model supports this feature in your Ollama version, then test a simple tool call. You can use the OpenAI starter with Ollama's OpenAI-compatible endpoint, but in that case configure base URL, model, and credentials for compatibility mode; do not mix native Ollama properties with OpenAI client properties.
 
-## 8. Tổ chức cấu hình theo môi trường
+## 8. Organizing configuration by environment
 
-Một ứng dụng thường có nhiều môi trường: local, test, staging và production. Nên giữ cấu hình không nhạy cảm trong file cấu hình, còn secret được inject từ môi trường hoặc secret manager.
+An application typically has multiple environments: local, test, staging, and production. Keep non-sensitive configuration in configuration files, while injecting secrets from the environment or a secret manager.
 
-Ví dụ **application-openai.yml**:
+Example **application-openai.yml**:
 
 ~~~yaml
 spring:
@@ -345,7 +345,7 @@ spring:
         model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
 ~~~
 
-Ví dụ **application-ollama.yml**:
+Example **application-ollama.yml**:
 
 ~~~yaml
 spring:
@@ -358,26 +358,26 @@ spring:
         model: ${OLLAMA_CHAT_MODEL:qwen3}
 ~~~
 
-Chọn profile khi chạy ứng dụng:
+Select the profile when starting the application:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "openai"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=ollama ./mvnw spring-boot:run
 ~~~
 
-Profile giúp chọn bộ cấu hình phù hợp với môi trường. Tuy nhiên, profile không phải cơ chế bảo mật; secret vẫn cần được cấp từ nguồn an toàn.
+Profiles help select the configuration set appropriate for each environment. However, profiles are not a security mechanism; secrets must still come from a secure source.
 
-Trong Spring AI hiện hành, **spring.ai.model.chat** chọn cấu hình provider chat model được auto-configure. Khi nâng cấp từ phiên bản cũ, hãy kiểm tra lại tên property. Chẳng hạn, cấu hình model OpenAI cũ có thể dùng **spring.ai.openai.chat.options.model**, trong khi cấu hình hiện hành dùng **spring.ai.openai.chat.model**. Với Ollama cũng có khác biệt tương tự giữa **chat.options.model** và **chat.model**. Không nên đổi tên property chỉ dựa trên một ví dụ tìm thấy trên mạng mà chưa đối chiếu phiên bản đang dùng.
+In current Spring AI, **spring.ai.model.chat** selects the auto-configured chat model provider configuration. When upgrading from an older version, verify property names again. For instance, older OpenAI model configurations might use **spring.ai.openai.chat.options.model**, whereas current configurations use **spring.ai.openai.chat.model**. Ollama has a similar difference between **chat.options.model** and **chat.model**. Do not rename properties solely based on an online example without checking your active version.
 
-## 9. Kết nối ChatClient với tool calling
+## 9. Connecting ChatClient with tool calling
 
-Sau khi starter và thông tin kết nối hợp lệ, Spring Boot có thể auto-configure **ChatModel** và **ChatClient.Builder**. Ứng dụng có thể tạo một **ChatClient** dùng chung:
+Once the starter and connection settings are valid, Spring Boot can auto-configure **ChatModel** and **ChatClient.Builder**. The application can create a shared **ChatClient**:
 
 ~~~java
 @Configuration
@@ -387,15 +387,15 @@ class AiClientConfiguration {
     ChatClient chatClient(ChatClient.Builder builder) {
         return builder
             .defaultSystem("""
-                Bạn là trợ lý hỗ trợ tra cứu nghiệp vụ.
-                Chỉ dùng công cụ được cung cấp khi cần dữ liệu nghiệp vụ.
+                You are an assistant that helps with business lookups.
+                Only use the provided tools when business data is needed.
                 """)
             .build();
     }
 }
 ~~~
 
-Một tool nghiệp vụ có thể được cung cấp theo từng request:
+A business tool can be supplied per request:
 
 ~~~java
 @Service
@@ -422,76 +422,76 @@ class InventoryAssistant {
 }
 ~~~
 
-**authenticatedTenantId** phải đến từ principal hoặc security context đã xác thực. Không lấy tenant ID từ câu hỏi của người dùng hoặc để mô hình tự sinh ra. Phương thức tool vẫn phải kiểm tra quyền truy cập trước khi gọi service.
+**authenticatedTenantId** must come from an authenticated principal or security context. Do not extract the tenant ID from the user's question or let the model generate it. The tool method must still check access permissions before calling the service.
 
-**ChatClient** hiện hành tự đăng ký **ToolCallingAdvisor** để xử lý tool call trong advisor chain. Có thể tắt cơ chế auto-registration bằng cấu hình **spring.ai.chat.client.tool-calling.enabled=false**; khi tắt, tool definition vẫn có thể được gửi cho model nhưng ứng dụng phải tự điều khiển việc thực thi. Nếu gọi trực tiếp **ChatModel** ở mức thấp, hãy kiểm tra API của phiên bản đang dùng: đường gọi này có thể chỉ trả về tool call để ứng dụng tự xử lý vòng lặp.
+Current **ChatClient** automatically registers **ToolCallingAdvisor** to handle tool calls in the advisor chain. You can disable auto-registration using **spring.ai.chat.client.tool-calling.enabled=false**; when disabled, tool definitions can still be sent to the model, but the application must manage execution manually. If calling the low-level **ChatModel** directly, check the API for your version: that call path may only return tool calls for the application to loop over manually.
 
-Không nên đưa tool ghi dữ liệu hoặc thao tác nhạy cảm thành default tool dùng chung cho mọi request. Chỉ cung cấp những tool mà người dùng hiện tại được phép sử dụng.
+Do not register data-writing tools or sensitive operations as default tools shared across all requests. Only supply tools that the current user is authorized to use.
 
-## 10. Kiểm tra cấu hình sau khi khởi động
+## 10. Verifying configuration after startup
 
-Không nên chỉ dựa vào việc ứng dụng khởi động thành công để kết luận kết nối mô hình đã hoạt động. Một quy trình kiểm tra ngắn giúp phát hiện lỗi sớm:
+Do not rely solely on a successful application startup to conclude that the model connection works. A short verification checklist helps catch issues early:
 
-1. Xác nhận đúng starter và phiên bản Spring AI đã được resolve.
-2. Xác nhận profile mong muốn đã được kích hoạt.
-3. Kiểm tra biến môi trường credential có sẵn trong đúng tiến trình chạy ứng dụng.
-4. Xác nhận base URL, API path, DNS, proxy và TLS.
-5. Xác nhận model ID hoặc deployment name tồn tại và được cấp quyền.
-6. Gửi một prompt đơn giản để xác minh request/response.
-7. Gửi một prompt yêu cầu sử dụng tool đọc dữ liệu thử nghiệm để xác minh tool calling.
-8. Kiểm tra log không làm lộ API key, dữ liệu cá nhân hoặc tool arguments nhạy cảm.
+1. Confirm the right starter and Spring AI version were resolved.
+2. Confirm the intended profile is active.
+3. Verify the credential environment variable is present in the exact process running the application.
+4. Confirm the base URL, API path, DNS, proxy, and TLS.
+5. Confirm the model ID or deployment name exists and is authorized.
+6. Send a simple prompt to verify request/response flow.
+7. Send a prompt requiring a read-only test tool to verify tool calling.
+8. Verify logs do not leak API keys, personal data, or sensitive tool arguments.
 
-Có thể phân loại một số lỗi thường gặp như sau:
+Common errors can be categorized as follows:
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| 401 Unauthorized | API key thiếu, sai, hết hạn hoặc bị cấu hình override bởi chat-specific key |
-| 403 Forbidden | Key không có quyền với project, model hoặc deployment |
-| 404 Not Found | Sai base URL, API path, model ID hoặc deployment name |
-| 400 Bad Request | Model không hỗ trợ option đã gửi, schema sai hoặc request không tương thích |
-| Connection refused / timeout | Sai hostname/port, service chưa chạy, DNS, firewall, proxy hoặc container dùng nhầm **localhost** |
-| 429 Too Many Requests | Hạn mức request/token, quota hoặc rate limit của provider |
-| Model trả lời nhưng không gọi tool | Model không hỗ trợ tool calling, tool chưa được truyền vào request hoặc vòng thực thi tool đã bị tắt |
+| 401 Unauthorized | Missing, invalid, or expired API key, or overridden by a chat-specific key |
+| 403 Forbidden | Key lacks permissions for the project, model, or deployment |
+| 404 Not Found | Wrong base URL, API path, model ID, or deployment name |
+| 400 Bad Request | Model does not support a sent option, invalid schema, or incompatible request |
+| Connection refused / timeout | Wrong hostname/port, service not running, DNS, firewall, proxy, or container mistakenly using **localhost** |
+| 429 Too Many Requests | Request/token quota or provider rate limit exceeded |
+| Model answers without calling tools | Model lacks tool calling support, tools were not passed in the request, or the tool execution loop was disabled |
 
-Không log toàn bộ request và response ở production nếu chúng có thể chứa secret, dữ liệu người dùng hoặc đối số nghiệp vụ. Khi cần chẩn đoán, ưu tiên log request ID, provider, model, thời gian xử lý và mã lỗi đã được làm sạch.
+Do not log full requests and responses in production if they could contain secrets, user data, or business arguments. When diagnostics are needed, prefer logging sanitized request IDs, provider, model, processing duration, and error codes.
 
-## 11. Kiểm thử mà không phụ thuộc API thật
+## 11. Testing without depending on a live API
 
-Unit test và integration test thông thường không nên gọi API thật ở mỗi lần chạy. Request thật có thể phát sinh chi phí, phụ thuộc mạng, quota và trạng thái provider.
+Ordinary unit tests and integration tests should not call a live API on every run. Live requests incur costs and depend on network, quota, and provider availability.
 
-Có thể chia kiểm thử thành ba lớp:
+Testing can be divided into three layers:
 
-| Lớp kiểm thử | Mục tiêu | Cách thực hiện |
+| Test layer | Goal | How to implement |
 |---|---|---|
-| Kiểm tra cấu hình | Property được bind, profile đúng, bean được tạo | **@SpringBootTest** với cấu hình test và credential giả |
-| Kiểm thử luồng ứng dụng | Prompt được gửi, tool được chọn và callback được gọi đúng | Mock **ChatModel** hoặc dùng model giả lập |
-| Smoke test với provider | Credential, endpoint và model ID thực sự hoạt động | Chạy riêng theo profile hoặc pipeline có secret |
+| Configuration check | Properties bind, profile is right, beans are created | **@SpringBootTest** with test configuration and dummy credentials |
+| Application flow test | Prompt is sent, tool is selected, and callback is invoked properly | Mock **ChatModel** or use a fake model |
+| Provider smoke test | Real credentials, endpoint, and model ID actually work | Run separately via a profile or pipeline that supplies secrets |
 
-Smoke test cần được kích hoạt có chủ ý, tránh chạy trong mọi unit test. Nên dùng một request nhỏ, một model phù hợp và giới hạn tần suất để kiểm soát chi phí.
+Smoke tests should be triggered intentionally rather than running in every unit test suite. Use a small request, an appropriate model, and rate limits to control cost.
 
-Khi kiểm thử tool calling, hãy xác minh cả hai phần: model trả về tool call có tên/đối số đúng và callback được thực thi với context do ứng dụng cấp. Kiểm thử thêm trường hợp thiếu quyền, sai đối số, timeout và lỗi provider.
+When testing tool calling, verify both parts: the model returns a tool call with the expected name/arguments, and the callback executes with the application-provided context. Also test missing permissions, invalid arguments, timeouts, and provider errors.
 
-## 12. Checklist trước khi tích hợp vào môi trường thật
+## 12. Pre-production integration checklist
 
-- [ ] Dependency starter khớp với provider và phiên bản Spring AI.
-- [ ] Spring AI BOM được dùng để đồng bộ phiên bản các module.
-- [ ] API key lấy từ biến môi trường hoặc secret manager.
-- [ ] Không có secret trong Git, prompt, log hoặc tool schema.
-- [ ] Base URL và API path khớp với endpoint thật.
-- [ ] Model ID hoặc deployment name đã được xác minh.
-- [ ] Model hỗ trợ tool calling và các tính năng ứng dụng cần dùng.
-- [ ] Model options tương thích với model đã chọn.
-- [ ] Profile môi trường được kích hoạt đúng.
-- [ ] **ChatClient** và vòng thực thi tool được cấu hình như mong muốn.
-- [ ] Tool chỉ được cung cấp cho request có quyền phù hợp.
-- [ ] Có timeout, retry hợp lý, logging đã làm sạch và smoke test riêng.
+- [ ] Starter dependency matches the provider and Spring AI version.
+- [ ] Spring AI BOM is used to align module versions.
+- [ ] API key comes from an environment variable or secret manager.
+- [ ] No secrets appear in Git, prompts, logs, or tool schemas.
+- [ ] Base URL and API path match the real endpoint.
+- [ ] Model ID or deployment name has been verified.
+- [ ] Model supports tool calling and the features needed by the application.
+- [ ] Model options are compatible with the selected model.
+- [ ] Environment profile is activated properly.
+- [ ] **ChatClient** and the tool execution loop are configured as intended.
+- [ ] Tools are only supplied to requests with appropriate permissions.
+- [ ] Timeouts, reasonable retries, sanitized logging, and a dedicated smoke test are in place.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): dependency starter, API key, base URL, chat model, options và tool calling.
-- [Spring AI — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html): cấu hình server Ollama, model cục bộ và OpenAI API compatibility.
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): auto-configuration của **ChatClient**, **ToolCallingAdvisor** và cách truyền tool theo request.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): định nghĩa tool, callback, **ToolContext** và thực thi công cụ.
+- [Spring AI — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): dependency starter, API key, base URL, chat model, options, and tool calling.
+- [Spring AI — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html): Ollama server configuration, local models, and OpenAI API compatibility.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): auto-configuration of **ChatClient**, **ToolCallingAdvisor**, and passing tools per request.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, callbacks, **ToolContext**, and tool execution.
 
-Tên property, starter và hành vi auto-configuration có thể thay đổi theo phiên bản. Luôn đối chiếu tài liệu cùng phiên bản Spring AI đang được quản lý trong BOM của dự án.
+Property names, starters, and auto-configuration behavior may change across versions. Always check the documentation for the exact Spring AI version managed by your project's BOM.
 

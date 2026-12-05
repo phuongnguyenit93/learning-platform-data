@@ -1,100 +1,100 @@
-# Kiểm tra kết nối và trạng thái sẵn sàng của ứng dụng
+# Checking Application Connectivity and Readiness
 
-## 1. Vấn đề: ứng dụng đã khởi động nhưng chưa thể phục vụ người dùng
+## 1. Problem: The Application Has Started but Cannot Serve Users Yet
 
-Một dịch vụ Spring Boot in dòng `Started OrdersApplication`, cổng HTTP 8080 đã mở, nhưng `GET /orders/order::1001` trả lỗi vì không truy cập được Couchbase. Một lần khác, Couchbase Key–Value (KV) hoạt động, nhưng truy vấn SQL++ `findByCustomerId(...)` bị timeout vì Query Service hoặc chỉ mục chưa sẵn sàng.
+A Spring Boot service prints `Started OrdersApplication` and HTTP port 8080 is open, yet `GET /orders/order::1001` returns an error because Couchbase is unreachable. Another time, Couchbase Key–Value (KV) works, but the SQL++ query `findByCustomerId(...)` times out because the Query Service or an index is not ready yet.
 
-Hai hiện tượng trên đặt ra câu hỏi cốt lõi của chương **Quan sát và vận hành**:
+These two symptoms raise the core question of the **Observability and Operations** chapter:
 
-> Làm thế nào kiểm tra ứng dụng còn sống, đủ điều kiện nhận traffic và có thể sử dụng các chức năng Couchbase mà nghiệp vụ thật sự cần — mà không biến endpoint kiểm tra sức khỏe thành nguồn gây quá tải hoặc restart vô ích?
+> How do you verify that an application is alive, eligible to receive traffic, and able to use the Couchbase capabilities the business actually needs — without turning health check endpoints into a source of overload or pointless restarts?
 
-Bài học nằm trong module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, Repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, index, TTL, CAS, transaction và lựa chọn API reactive để cân bằng hiệu năng, nhất quán, khả năng vận hành.
+This lesson belongs to the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with Spring Data using document mapping, Repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and choosing reactive APIs to balance performance, consistency, and operability.
 
-**Sau bài học, bạn cần:**
+**After this lesson, you should be able to:**
 
-1. Phân biệt **connectivity**, **liveness**, **readiness**, **startup** và **deep functional checks**.
-2. Biết ý nghĩa của Spring Boot Actuator `/actuator/health`, `/actuator/health/liveness` và `/actuator/health/readiness`.
-3. Cấu hình health group có hoặc không bao gồm Couchbase tùy hợp đồng nghiệp vụ và topology.
-4. Xác minh đúng bucket/scope/collection, quyền KV, Query Service, secondary index và đường mạng/TLS khi cần.
-5. Hiểu mức độ bảo đảm của một KV `exists`, SDK ping, `SELECT RAW 1` và truy vấn nghiệp vụ thực.
-6. Tạo Kubernetes startup/liveness/readiness probes không dùng database outage để quyết định restart tiến trình.
-7. Viết một `HealthIndicator` kiểm tra KV tối thiểu và kiểm thử endpoint health trong môi trường cô lập.
-8. Xây runbook điều tra lỗi kết nối, alert phù hợp, timeout và degradation an toàn.
-9. Phân biệt connectivity với CAS, durability, TTL, scan consistency, giao dịch và độ mới index.
+1. Distinguish **connectivity**, **liveness**, **readiness**, **startup**, and **deep functional checks**.
+2. Understand the meaning of Spring Boot Actuator `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness`.
+3. Configure health groups with or without Couchbase depending on business contracts and topology.
+4. Verify the right bucket/scope/collection, KV permissions, Query Service, secondary indexes, and network/TLS path when needed.
+5. Understand the assurance level of a KV `exists`, SDK ping, `SELECT RAW 1`, and a real business query.
+6. Create Kubernetes startup/liveness/readiness probes that do not use a database outage to decide to restart the process.
+7. Write a minimal KV `HealthIndicator` and test health endpoints in an isolated environment.
+8. Build a runbook for investigating connection failures, appropriate alerts, timeouts, and safe degradation.
+9. Distinguish connectivity from CAS, durability, TTL, scan consistency, transactions, and index freshness.
 
-**Nguyên tắc:** Health endpoint phải trả lời **một câu hỏi đã định nghĩa rõ**; một kết quả `UP` không phải chứng nhận rằng toàn bộ nghiệp vụ luôn thành công.
+**Principle:** A health endpoint must answer **one well-defined question**; an `UP` result is not a certification that all business operations will always succeed.
 
-## 2. Mô hình ba mặt phẳng: ứng dụng, Couchbase và tuyến nhận traffic
+## 2. Three-Plane Model: Application, Couchbase, and Traffic Routing Path
 
 ~~~mermaid
 flowchart TD
     LB["Kubernetes Service / Load Balancer"] --> WEB["Spring Boot HTTP API"]
-    WEB --> CACHE["Tùy chọn: cache / circuit breaker"]
+    WEB --> CACHE["Optional: cache / circuit breaker"]
     WEB --> REPO["Spring Data Repository / CouchbaseTemplate"]
     REPO --> SDK["Couchbase Java SDK"]
     SDK --> KV[("Data Service / KV")]
     SDK --> QUERY[("Query Service / SQL++")]
     QUERY --> INDEX[("Index Service / GSI")]
-    SDK --> OTHER["Các dịch vụ khác nếu sử dụng"]
+    SDK --> OTHER["Other services if used"]
     K8S["Kubernetes probes"] --> LIVE["Liveness / Startup"]
     K8S --> READY["Readiness"]
-    READY -. "Có thể kiểm tra phụ thuộc" .-> SDK
+    READY -. "May check dependencies" .-> SDK
 ~~~
 
-Một API có thể nhận request HTTP nhưng không xử lý được Order. Một SDK client có thể được khởi tạo thành công trong bộ nhớ nhưng chưa hoàn tất thao tác mạng cần thiết. Một KV probe có thể thành công trong khi truy vấn theo field thiếu secondary index.
+An API can accept HTTP requests yet fail to process an Order. An SDK client can be initialized successfully in memory without completing the required network operations. A KV probe can succeed while a field-based query lacks a secondary index.
 
-Phải xác định **đường đi mà ứng dụng cần thực sự kiểm tra**, thay vì chỉ hỏi “Couchbase có up không?” ở mức quá chung.
+You must identify **the path the application actually needs to verify**, rather than only asking “Is Couchbase up?” at too coarse a level.
 
-## 3. Năm khái niệm không được nhầm
+## 3. Five Concepts That Must Not Be Confused
 
-| Khái niệm | Câu hỏi | Phản ứng vận hành thường gặp |
+| Concept | Question | Common Operational Reaction |
 | --- | --- | --- |
-| **Startup** | Ứng dụng đã hoàn tất quá trình khởi tạo cần thiết để phục vụ chưa? | Chặn liveness/readiness đánh giá quá sớm khi khởi động lâu |
-| **Liveness** | Tiến trình có bị kẹt tới mức cần khởi động lại không? | Orchestrator có thể restart container khi thật sự không sống |
-| **Readiness** | Instance này có nên nhận request mới ngay lúc này không? | Loại instance tạm khỏi endpoint routing khi không sẵn sàng |
-| **Dependency health** | KV, Query Service hoặc hệ ngoài có phản hồi trong ngân sách kiểm tra không? | Tác động readiness/cảnh báo tùy criticality |
-| **Deep functional check** | Một thao tác đúng keyspace, quyền, index và logic nghiệp vụ có hoạt động? | Synthetic monitor, smoke/integration test, chẩn đoán có kiểm soát |
+| **Startup** | Has the application completed the initialization required to serve? | Prevents liveness/readiness from being evaluated too early during slow startup |
+| **Liveness** | Is the process stuck to the point where it needs to be restarted? | The orchestrator can restart the container when it is truly not alive |
+| **Readiness** | Should this instance receive new requests right now? | Temporarily removes the instance from endpoint routing when not ready |
+| **Dependency health** | Are KV, Query Service, or external systems responding within the check budget? | Affects readiness/alerting depending on criticality |
+| **Deep functional check** | Does an operation with the right keyspace, permissions, index, and business logic work? | Synthetic monitor, smoke/integration test, controlled diagnostics |
 
-### 3.1. Liveness không phải kiểm tra Couchbase
+### 3.1. Liveness Is Not a Couchbase Check
 
-Nếu Couchbase tạm thời unavailable mà JVM vẫn xử lý request, logging, retry có giới hạn và phục hồi khi kết nối trở lại, restart mọi pod Spring Boot thường **không làm Couchbase phục hồi**. Ngược lại, restart đồng loạt có thể tăng connection storm và làm outage nghiêm trọng hơn.
+If Couchbase is temporarily unavailable while the JVM still handles requests, logs, performs bounded retries, and recovers when connectivity returns, restarting every Spring Boot pod usually **does not make Couchbase recover**. On the contrary, simultaneous restarts can trigger a connection storm and worsen the outage.
 
-Liveness nên phản ánh sức khỏe **bản thân tiến trình**. Nếu cần dependency awareness, thường đặt ở readiness hoặc một endpoint chẩn đoán riêng.
+Liveness should reflect the health of **the process itself**. If dependency awareness is needed, it is usually placed in readiness or a dedicated diagnostic endpoint.
 
-### 3.2. Readiness không đơn giản là “database luôn phải UP”
+### 3.2. Readiness Is Not Simply “The Database Must Always Be UP”
 
-Nếu mọi endpoint của dịch vụ Orders đều phụ thuộc Couchbase, việc mất kết nối KV có thể khiến instance không thể phục vụ traffic hữu ích. Nhưng nếu một phần endpoint vẫn phục vụ từ cache hoặc dịch vụ vẫn có khả năng degrade có chủ đích, việc hạ readiness của **toàn bộ pod** có thể không phù hợp.
+If every endpoint of the Orders service depends on Couchbase, losing KV connectivity may render the instance unable to serve useful traffic. However, if some endpoints can still serve from cache or the service can degrade intentionally, lowering the readiness of **the entire pod** may be inappropriate.
 
-Hơn nữa, nếu nhiều pod đều phụ thuộc cùng Couchbase cluster đang lỗi, đưa tất cả pod về NotReady có thể khiến Service **không còn endpoint nhận traffic**. Đó có thể là hành vi mong muốn cho API bắt buộc data source, hoặc có thể tạo cascading outage với hệ thống lân cận. Cần quyết định từ hợp đồng phục vụ, không áp đặt một cấu hình chung.
+Moreover, if many pods depend on the same failing Couchbase cluster, marking every pod NotReady may leave the Service with **no endpoints to receive traffic**. That might be the desired behavior for an API with a strict data-source requirement, or it might trigger a cascading outage in neighboring systems. You must decide from the service contract rather than imposing a one-size-fits-all configuration.
 
-### 3.3. Health-check success không đồng nghĩa business correctness
+### 3.3. Health-Check Success Does Not Equal Business Correctness
 
-KV `exists("__probe__")` thành công chỉ chứng tỏ một request KV đã được xử lý theo ngữ cảnh/credential hiện tại. Nó không chứng minh `save` CAS thành công, transaction nhiều document commit, SQL++ có index hay Query Service đủ throughput.
+A successful KV `exists("__probe__")` only proves that a KV request was processed under the current context/credentials. It does not prove that a CAS `save` succeeds, a multi-document transaction commits, SQL++ has an index, or the Query Service has sufficient throughput.
 
-## 4. Định nghĩa hợp đồng readiness trước khi cấu hình
+## 4. Define the Readiness Contract Before Configuring
 
-Giả sử ứng dụng quản lý khách hàng và đơn hàng có những endpoint:
+Suppose an application managing customers and orders exposes these endpoints:
 
-| Endpoint | Phụ thuộc tối thiểu | Tác động khi phụ thuộc lỗi |
+| Endpoint | Minimum Dependency | Impact When Dependency Fails |
 | --- | --- | --- |
-| `GET /orders/{id}` | Active KV path, đúng collection và quyền đọc | Có thể trả lỗi nếu không có nguồn khác |
-| `POST /orders` | KV mutation, quyền ghi, idempotency | Không được báo thành công khi chưa xác nhận ghi |
-| `GET /customers/{id}/orders` | Query Service, GSI, đúng scope/collection và query plan | Có thể timeout/thiếu khả năng tìm theo field |
-| `GET /reports/orders` | SQL++ hoặc read model/báo cáo riêng | Có thể degrade tùy SLO |
-| `GET /public/config` | Có thể không cần Couchbase | Vẫn có thể phục vụ |
-| `GET /actuator/health/liveness` | Spring Boot process/availability | Không nên phụ thuộc Couchbase |
+| `GET /orders/{id}` | Active KV path, right collection and read permissions | May return an error if no alternative source exists |
+| `POST /orders` | KV mutation, write permissions, idempotency | Must not report success before write confirmation |
+| `GET /customers/{id}/orders` | Query Service, GSI, right scope/collection and query plan | May time out / lose ability to search by field |
+| `GET /reports/orders` | SQL++ or separate read model/reporting store | May degrade depending on SLO |
+| `GET /public/config` | May not need Couchbase | Can still serve |
+| `GET /actuator/health/liveness` | Spring Boot process/availability | Should not depend on Couchbase |
 
-Từ bảng này, viết rõ:
+From this table, state clearly:
 
-- **Readiness tối thiểu:** instance có thể nhận request và kết nối KV nếu phần lớn traffic bắt buộc KV.
-- **Query-path readiness:** có thể đo riêng khi SQL++ là dependency cốt lõi; không nhất thiết chạy Query Service mỗi vài giây trong liveness.
-- **Deep business probe:** kiểm tra quyền, index, kết quả mapping trong một bài synthetic hoặc smoke test định kỳ, **không phải mọi Kubernetes probe**.
+- **Minimum readiness:** the instance can accept requests and connect to KV if most traffic strictly requires KV.
+- **Query-path readiness:** can be measured separately when SQL++ is a core dependency; it is not necessary to hit the Query Service every few seconds in liveness.
+- **Deep business probe:** verifies permissions, indexes, and mapping results in a periodic synthetic or smoke test, **not on every Kubernetes probe**.
 
-Mỗi quyết định phải có **ngân sách timeout**, cách xử lý lỗi và hậu quả khi tất cả instance cùng đánh dấu NotReady.
+Every decision must have a **timeout budget**, error handling, and a clear consequence if all instances simultaneously mark themselves NotReady.
 
-## 5. Connection configuration: đúng địa chỉ chưa đủ
+## 5. Connection Configuration: The Right Address Is Not Enough
 
-Ví dụ ứng dụng Spring Boot dùng starter của Spring Data Couchbase:
+Example Spring Boot application using the Spring Data Couchbase starter:
 
 ~~~groovy
 dependencies {
@@ -104,7 +104,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spring:
@@ -117,50 +117,50 @@ spring:
       bucket-name: shop
 ~~~
 
-Các tham số thực tế phải lấy từ secret manager/environment, không commit credential thật. Với kết nối TLS phù hợp, connection string có thể dùng lược đồ `couchbases://` cùng cấu hình certificate/trust cần thiết của môi trường.
+Actual parameters must come from a secret manager/environment variables—never commit real credentials. For appropriate TLS connections, the connection string can use the `couchbases://` scheme along with the environment's required certificate/trust configuration.
 
-**Những điều cấu hình trên chưa bảo đảm:**
+**What the configuration above does not guarantee:**
 
-- Scope `sales` và collection `orders` đã tồn tại.
-- User có quyền KV read/write trên collection dự định.
-- Query Service đang khả dụng và user có quyền SQL++.
-- Secondary index phục vụ `findByCustomerId(...)` đã online.
-- TLS chain, hostname, DNS và network policy từ pod tới mọi node/dịch vụ đều hợp lệ.
-- Query đạt SLO latency trong lúc Index Service backlog.
+- Scope `sales` and collection `orders` already exist.
+- The user has KV read/write permissions on the intended collection.
+- The Query Service is available and the user has SQL++ permissions.
+- The secondary index serving `findByCustomerId(...)` is online.
+- The TLS chain, hostname, DNS, and network policy from the pod to every node/service are valid.
+- Queries meet latency SLOs during an Index Service backlog.
 
-Không xem việc Spring đọc được YAML và tạo bean `Cluster` là chứng cứ rằng mọi đường truy cập thực sự thông suốt.
+Do not treat Spring reading YAML and creating a `Cluster` bean as proof that every access path is actually clear.
 
-## 6. Kết nối mạng là một quá trình nhiều giai đoạn
+## 6. Network Connectivity Is a Multi-Stage Process
 
-Một chuỗi điều tra hợp lý:
+A sensible investigation chain:
 
 ~~~mermaid
 flowchart TD
-    A["Spring khởi tạo SDK"] --> B["Phân giải DNS / seed nodes"]
+    A["Spring initializes SDK"] --> B["DNS resolution / seed nodes"]
     B --> C["TCP / TLS handshake"]
     C --> D["Cluster bootstrap/config"]
-    D --> E["Xác thực và mở bucket"]
-    E --> F["KV request tới collection"]
-    F --> G["SQL++ query tới Query Service"]
-    G --> H["Truy cập GSI cần thiết"]
+    D --> E["Authenticate and open bucket"]
+    E --> F["KV request to collection"]
+    F --> G["SQL++ query to Query Service"]
+    G --> H["Access required GSI"]
 ~~~
 
-Ở mỗi giai đoạn có thể thất bại độc lập:
+Each stage can fail independently:
 
-1. **DNS/seed:** địa chỉ sai, DNS không phân giải, endpoint private không truy cập được.
-2. **Firewall/network policy:** TCP connect tới một hoặc nhiều dịch vụ/endpoint bị chặn.
-3. **TLS:** certificate chain, hostname verification hoặc trust configuration không đúng.
-4. **Authentication:** username/password hoặc cơ chế chứng thực không hợp lệ.
-5. **Authorization:** user đăng nhập được nhưng thiếu quyền trên bucket/scope/collection.
-6. **Bucket/collection:** tên sai, chưa tồn tại hoặc không được mở trên môi trường đang dùng.
-7. **Query/Index:** KV hoạt động nhưng SQL++ service unavailable, index offline hoặc query permission thiếu.
-8. **Timeout/capacity:** kết nối không hoàn toàn hỏng nhưng response vượt ngân sách.
+1. **DNS/seed:** wrong address, DNS fails to resolve, private endpoint unreachable.
+2. **Firewall/network policy:** TCP connect to one or more services/endpoints is blocked.
+3. **TLS:** invalid certificate chain, hostname verification, or trust configuration.
+4. **Authentication:** invalid username/password or authentication mechanism.
+5. **Authorization:** user logs in but lacks permissions on the bucket/scope/collection.
+6. **Bucket/collection:** wrong name, does not exist yet, or is not open in the current environment.
+7. **Query/Index:** KV works, but SQL++ service is unavailable, index is offline, or query permissions are missing.
+8. **Timeout/capacity:** connection is not completely broken, but responses exceed the budget.
 
-Do SDK có cơ chế bootstrap/kết nối nền tùy phiên bản, lỗi thực có thể chỉ xuất hiện khi thực hiện **thao tác I/O**, không nhất thiết ngay tại constructor hoặc lúc app in thông báo started.
+Because the SDK uses background bootstrap/connection mechanisms depending on the version, the real error may only surface when performing an **I/O operation**, not necessarily in the constructor or when the app logs its started message.
 
-## 7. Actuator health endpoints của Spring Boot
+## 7. Spring Boot Actuator Health Endpoints
 
-Khi dùng Spring Boot Actuator, endpoint health thường có dạng:
+When using Spring Boot Actuator, health endpoints typically take the form:
 
 ~~~text
 GET /actuator/health
@@ -168,7 +168,7 @@ GET /actuator/health/liveness
 GET /actuator/health/readiness
 ~~~
 
-Đường liveness/readiness cần được bật/hỗ trợ theo phiên bản và cấu hình ứng dụng. Một cấu hình cơ bản:
+Liveness/readiness paths must be enabled/supported according to the framework version and application configuration. A basic configuration:
 
 ~~~yaml
 management:
@@ -183,7 +183,7 @@ management:
         include: health,info
 ~~~
 
-Với cấu hình phù hợp, request trả payload mức khái quát như:
+With an appropriate configuration, a request returns a summary payload such as:
 
 ~~~json
 {
@@ -191,7 +191,7 @@ Với cấu hình phù hợp, request trả payload mức khái quát như:
 }
 ~~~
 
-Hoặc khi chưa sẵn sàng:
+Or when not ready:
 
 ~~~json
 {
@@ -199,13 +199,13 @@ Hoặc khi chưa sẵn sàng:
 }
 ~~~
 
-Cách ánh xạ trạng thái sang HTTP code có thể cấu hình; thông thường những trạng thái unhealthy như `DOWN` hoặc `OUT_OF_SERVICE` được trả bằng HTTP 503. **Không xây logic orchestration bằng cách parse JSON text trong khi bỏ qua HTTP status.**
+How statuses map to HTTP codes is configurable; typically unhealthy statuses like `DOWN` or `OUT_OF_SERVICE` return HTTP 503. **Do not build orchestration logic by parsing JSON text while ignoring the HTTP status.**
 
-### 7.1. Vì sao không nên phơi toàn bộ health details?
+### 7.1. Why Should You Not Expose All Health Details?
 
-Response chi tiết có thể tiết lộ tên dependency, phiên bản, host, exception hoặc topology. Endpoint probe nên trả status cần thiết; diagnostics sâu và metrics phải có xác thực/phân quyền, không công khai cho Internet.
+Detailed responses can leak dependency names, versions, hosts, exceptions, or topology. Probe endpoints should return only the needed status; deep diagnostics and metrics must be authenticated/authorized and never exposed publicly to the Internet.
 
-### 7.2. Kiểm tra khả dụng bằng lệnh đơn giản
+### 7.2. Simple Availability Checks via CLI
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -213,58 +213,58 @@ curl -i http://localhost:8080/actuator/health/liveness
 curl -i http://localhost:8080/actuator/health/readiness
 ~~~
 
-Nếu trả 404, xác minh Actuator dependency, probe configuration, context path và phiên bản. Nếu trả 401/403, xem security configuration; không tắt bảo mật toàn bộ ứng dụng chỉ để Kubernetes probe hoạt động. Nếu 503, kiểm tra health group/availability state và contributor đang báo lỗi.
+If 404 is returned, verify the Actuator dependency, probe configuration, context path, and version. If 401/403 is returned, review security configuration; do not disable security across the entire application just to let Kubernetes probes work. If 503 is returned, inspect the health group/availability state and the failing contributor.
 
-## 8. Spring Boot availability states và thời điểm nhận traffic
+## 8. Spring Boot Availability States and When to Accept Traffic
 
-Spring Boot có khái niệm availability state, trong đó:
+Spring Boot has the concept of availability states, including:
 
-- **LivenessState:** tiến trình ở trạng thái correct hoặc broken theo tín hiệu ứng dụng.
-- **ReadinessState:** tiến trình đang accepting traffic hoặc refusing traffic.
+- **LivenessState:** whether the process is in a correct or broken state according to application signals.
+- **ReadinessState:** whether the process is accepting traffic or refusing traffic.
 
-Spring Boot có thể phản ánh những state này qua health indicators `livenessState` và `readinessState`, được đưa vào các health group tương ứng khi probe support được bật.
+Spring Boot can reflect these states via the `livenessState` and `readinessState` health indicators, which are included in the corresponding health groups when probe support is enabled.
 
-Về mặt luồng khởi động, ứng dụng có thể:
+Conceptually, during startup an application may flow through:
 
 ~~~text
 JVM start
-  -> Spring context tạo bean
-  -> ứng dụng chạy các bước khởi tạo
-  -> trạng thái readiness chuyển sang ACCEPTING_TRAFFIC
-  -> Kubernetes có thể đưa pod vào Service endpoints
+  -> Spring context creates beans
+  -> application runs initialization steps
+  -> readiness state transitions to ACCEPTING_TRAFFIC
+  -> Kubernetes can add pod to Service endpoints
 ~~~
 
-Đây là mô hình khái niệm; thứ tự callback, runner và tín hiệu availability phụ thuộc vòng đời Spring Boot thực. Không tự phát tín hiệu “ready” trước khi các tài nguyên bắt buộc hoàn tất initialization.
+This is a conceptual model; the exact order of callbacks, runners, and availability signals depends on the actual Spring Boot lifecycle. Do not emit a “ready” signal before mandatory resources finish initialization.
 
-### 8.1. Ready rồi vẫn có thể mất dependency
+### 8.1. Ready Now Does Not Guarantee Dependencies Stay Up
 
-Một ứng dụng đã ready lúc 10:00 có thể mất Couchbase lúc 10:05. Health checks sau đó cần phản ánh chính sách runtime. Đừng chỉ đặt một phép kiểm tra lúc startup rồi coi trạng thái sẵn sàng được bảo đảm vĩnh viễn.
+An application that was ready at 10:00 can lose Couchbase at 10:05. Subsequent health checks must reflect runtime policy. Do not place a check only at startup and assume readiness is permanently guaranteed.
 
-### 8.2. Readiness không thay API error handling
+### 8.2. Readiness Does Not Replace API Error Handling
 
-Kubernetes cập nhật readiness theo chu kỳ; trong khoảng giữa các lần probe, một request thực vẫn có thể gặp lỗi Couchbase. Controller/service cần xử lý timeout, lỗi dependency, idempotency và response thích hợp. Health endpoint không thay lỗi runtime được phân loại đúng.
+Kubernetes polls readiness periodically; between probes, a real request can still hit a Couchbase error. Controllers/services need proper timeouts, dependency error handling, idempotency, and appropriate responses. A health endpoint does not replace properly categorized runtime error handling.
 
-## 9. Couchbase health indicator do Spring Boot cung cấp
+## 9. Couchbase Health Indicator Provided by Spring Boot
 
-Ở các dòng Spring Boot có Couchbase Actuator auto-configuration, ứng dụng có thể có health contributor cho Couchbase (thường có tên `couchbase`). Contributor này thực hiện một loại kiểm tra do phiên bản framework/SDK quy định.
+In Spring Boot versions with Couchbase Actuator auto-configuration, the application may have a Couchbase health contributor (typically named `couchbase`). This contributor performs a check defined by the framework/SDK version.
 
-**Điều cần kiểm tra trực tiếp trong môi trường đang dùng:**
+**Things to verify directly in your actual environment:**
 
-1. Starter Actuator có trên classpath.
-2. SDK/Cluster bean và autoconfiguration Couchbase có được tạo.
-3. Có health contributor `couchbase` đang đăng ký không.
-4. Check này đo connectivity kiểu nào, timeout ra sao.
-5. Nó có kiểm tra **bucket/collection/Query Service/index** mà ứng dụng cần, hay chỉ kiểm tra một phần dịch vụ?
+1. The Actuator starter is on the classpath.
+2. The SDK/`Cluster` bean and Couchbase auto-configuration are created.
+3. A `couchbase` health contributor is actually registered.
+4. What kind of connectivity this check measures and what its timeout is.
+5. Does it verify the **bucket/collection/Query Service/index** the application needs, or only part of the service?
 
-**Không suy rằng status `UP` của CouchbaseHealthIndicator đồng nghĩa mọi SQL++ repository query đều có thể chạy.** Một health contributor chung thường không chứng minh query cụ thể có index, quyền truy cập hoặc type mapping đúng.
+**Do not infer that `CouchbaseHealthIndicator` reporting `UP` means every SQL++ repository query can run.** A generic health contributor usually does not prove that a specific query has an index, access permissions, or correct type mapping.
 
-### 9.1. Tránh một cấu hình giả định health contributor luôn tồn tại
+### 9.1. Avoid Configurations That Assume a Health Contributor Always Exists
 
-Nếu project không bật Couchbase auto health hoặc dùng cấu hình rất khác, thêm tên `couchbase` vào một health group có thể khiến Spring Boot báo group không tìm thấy contributor tùy phiên bản/validation. Phải xác minh contributor trước khi đưa cấu hình vào production; không tắt validation để che cấu hình sai.
+If a project does not enable Couchbase auto health or uses a very different configuration, adding `couchbase` to a health group may cause Spring Boot to report a missing contributor in that group depending on version/validation. Always verify the contributor before deploying to production; do not disable validation to hide misconfiguration.
 
-## 10. Readiness health group: lựa chọn dependency có chủ đích
+## 10. Readiness Health Group: Choosing Dependencies Intentionally
 
-Một health group readiness tối thiểu có thể chỉ dựa trên state của ứng dụng:
+A minimal readiness health group can rely solely on application state:
 
 ~~~yaml
 management:
@@ -277,7 +277,7 @@ management:
           include: readinessState
 ~~~
 
-Nếu **hợp đồng phục vụ** yêu cầu Couchbase luôn khả dụng mới nhận traffic, ở phiên bản có contributor `couchbase`, có thể đưa nó vào readiness:
+If the **service contract** requires Couchbase to be available before accepting traffic, and your version has the `couchbase` contributor, you can include it in readiness:
 
 ~~~yaml
 management:
@@ -290,30 +290,30 @@ management:
           include: readinessState,couchbase
 ~~~
 
-Hai khối trên là **hai lựa chọn chính sách**, không phải phải gộp cả hai. Không nên copy block thứ hai nếu `couchbase` contributor không tồn tại.
+These two blocks are **two policy choices**, not blocks to be merged blindly. Do not copy the second block if the `couchbase` contributor does not exist.
 
-### 10.1. Khi nào nên include Couchbase?
+### 10.1. When Should You Include Couchbase?
 
-Cân nhắc khi phần lớn request thực sự không thể thành công nếu KV unavailable và ứng dụng không có fallback có ý nghĩa. Hạ readiness sẽ tránh tiếp tục gửi traffic tới một instance đang không đáp ứng hợp đồng.
+Consider it when most requests genuinely cannot succeed if KV is unavailable and the application has no meaningful fallback. Lowering readiness avoids continuing to route traffic to an instance that cannot fulfill its contract.
 
-### 10.2. Khi nào không nên include trực tiếp?
+### 10.2. When Should You Not Include It Directly?
 
-Cân nhắc để readiness dựa trên ứng dụng nếu:
+Consider keeping readiness based on application state if:
 
-- Mất Couchbase là lỗi **chung cho mọi pod**, việc loại mọi pod chỉ tạo tình trạng không có endpoints.
-- Ứng dụng vẫn có thể trả các API quan trọng từ nguồn khác hoặc degrade an toàn.
-- Health dependency quá chậm/flaky khiến instance dao động Ready/NotReady.
-- Mỗi probe đắt hoặc có nguy cơ góp phần làm database quá tải.
+- Losing Couchbase is a **shared failure across all pods**, so removing all pods only creates a state with zero endpoints.
+- The application can still serve critical APIs from another source or degrade safely.
+- Dependency health is too slow/flaky, causing instances to flap Ready/NotReady.
+- Each probe is expensive or risks contributing to database overload.
 
-Trong các trường hợp này cần **metrics/alert và error handling độc lập**; không có nghĩa được phép giấu outage.
+In these cases, you need **independent metrics/alerts and error handling**; this does not mean hiding outages is acceptable.
 
-### 10.3. Một endpoint có thể cần hai loại readiness
+### 10.3. One Endpoint May Need Two Kinds of Readiness
 
-Nếu cùng service chứa hai nhóm route với dependency khác nhau, một readiness boolean cho cả pod có thể quá thô. Hãy cân nhắc tách deployment/service, kiểm tra theo chức năng ở synthetic monitor, hoặc thiết kế degrade có chủ đích. Đừng cố nhét toàn bộ danh sách nghiệp vụ vào một health check nhiều giây.
+If the same service hosts two groups of routes with different dependencies, a single boolean readiness for the entire pod may be too coarse. Consider splitting deployments/services, running functional checks in a synthetic monitor, or designing intentional degradation. Do not try to cram an entire list of business workflows into a multi-second health check.
 
-## 11. Thao tác KV tối thiểu để kiểm tra collection
+## 11. Minimal KV Operation to Check a Collection
 
-Một phép kiểm tra đơn giản có thể gọi KV `exists` theo key giả định không quan trọng. Mục đích **không phải** tìm một document thật, mà là xác minh một request đến đúng collection và nhận response từ KV Service.
+A simple check can call KV `exists` on an unimportant sentinel key. The goal is **not** to find a real document, but to verify that a request reaches the right collection and receives a response from the KV Service.
 
 ~~~java
 import java.time.Duration;
@@ -339,35 +339,35 @@ public class OrdersKvProbe {
                 ExistsOptions.existsOptions()
                         .timeout(Duration.ofSeconds(1)));
 
-        // false vẫn có thể là một phản hồi KV khỏe mạnh:
-        // key sentinel không cần tồn tại.
+        // false can still be a healthy KV response:
+        // the sentinel key does not need to exist.
         boolean documentExists = response.exists();
     }
 }
 ~~~
 
-Đây là ví dụ cách dùng API SDK 3.x. `documentExists` chỉ có ý nghĩa nếu ứng dụng muốn kiểm tra sentinel data; với mục tiêu connectivity, **lệnh hoàn thành mà không lỗi** là điều quan trọng. Không coi `exists() == false` là DOWN.
+This is an example using the 3.x SDK API. `documentExists` only matters if the application wants to check sentinel data; for connectivity purposes, **completing without an error** is what counts. Do not treat `exists() == false` as DOWN.
 
-### 11.1. Ưu điểm của read-only KV probe
+### 11.1. Advantages of a Read-Only KV Probe
 
-- Không ghi/xóa dữ liệu thử mỗi vài giây.
-- Không cần Query Service hoặc secondary index.
-- Có thể đi đúng scope/collection mà Order API dùng.
-- Có thể đặt timeout ngắn, tần suất thấp và điều khiển tải.
+- Does not write/delete test data every few seconds.
+- Does not require the Query Service or secondary indexes.
+- Can target the exact scope/collection that the Orders API uses.
+- Can use a short timeout, low frequency, and controlled load.
 
-### 11.2. Giới hạn của KV exists probe
+### 11.2. Limitations of a KV Exists Probe
 
-- Không chứng minh quyền **ghi** hoặc CAS/transaction hoạt động.
-- Không chứng minh truy vấn SQL++ có index.
-- Không chứng minh cache/replica/cross-region đủ mới.
-- Một phản hồi thành công tại thời điểm T không bảo đảm request sau đó luôn thành công.
-- Nếu không có quyền KV thích hợp hoặc SDK timeout, check báo lỗi dù ứng dụng có thể vẫn phục vụ một số route khác.
+- Does not prove **write** permissions or that CAS/transactions work.
+- Does not prove SQL++ queries have indexes.
+- Does not prove caches/replicas/cross-region data are fresh enough.
+- A successful response at time T does not guarantee subsequent requests will always succeed.
+- If proper KV permissions are missing or the SDK times out, the check reports failure even if the application might still serve some other routes.
 
-Vì vậy, chỉ dùng nó trong readiness nếu KV thực sự là dependency cần thiết của instance.
+Therefore, only use it in readiness if KV is genuinely a required dependency for the instance.
 
-## 12. Viết HealthIndicator đọc-only cho Spring Boot
+## 12. Writing a Read-Only HealthIndicator for Spring Boot
 
-Một custom `HealthIndicator` phù hợp khi bạn cần kiểm tra **đúng collection** theo yêu cầu nghiệp vụ, thay vì chỉ dùng health contributor chung của Couchbase.
+A custom `HealthIndicator` is appropriate when you need to check **the exact collection** required by the business, rather than relying only on the generic Couchbase health contributor.
 
 ~~~java
 import java.time.Duration;
@@ -402,7 +402,7 @@ public class OrdersKvHealthIndicator implements HealthIndicator {
                     .withDetail("check", "orders-kv")
                     .build();
         } catch (Exception failure) {
-            // Log nội bộ đã được khử nhạy cảm ở nơi phù hợp.
+            // Internal logging is sanitized at the appropriate place.
             return Health.down()
                     .withDetail("check", "orders-kv")
                     .build();
@@ -411,11 +411,11 @@ public class OrdersKvHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Đây là bản demo **đồng bộ**. Trong hệ thống thật nên xem exception type, logging và timeout của SDK, đồng thời cân nhắc instrumentation/circuit breaker để tránh một sự cố mạng khiến health check treo hàng loạt thread.
+This is a **synchronous** demo. In a real system, examine exception types, logging, and SDK timeouts, and consider instrumentation/circuit breakers so a network incident does not hang many health-check threads.
 
-### 12.1. Include custom indicator trong readiness
+### 12.1. Including the Custom Indicator in Readiness
 
-Nếu `ordersKv` thực sự là contributor được đăng ký với ID tương ứng, và readiness bắt buộc kiểm tra collection đó:
+If `ordersKv` is indeed registered with that ID and readiness must verify that collection:
 
 ~~~yaml
 management:
@@ -428,45 +428,45 @@ management:
           include: readinessState,ordersKv
 ~~~
 
-Không cần đồng thời include `couchbase` nếu điều đó tạo kiểm tra trùng không mang thêm thông tin; phụ thuộc mức độ sâu của health contributor hiện có. Nếu muốn cả hai, phải đo chi phí và xem cấu hình thực tế.
+There is no need to also include `couchbase` if that creates duplicate checks that add no new information; it depends on how deep the existing health contributor is. If you want both, measure the cost and verify the actual configuration.
 
-### 12.2. Không nhầm HealthIndicator với application service
+### 12.2. Do Not Confuse a HealthIndicator with an Application Service
 
-Health endpoint cần đơn giản, nhanh, read-only và có ngân sách rõ. Nó không nên gọi một workflow đặt hàng thật, trừ khi đang chạy **synthetic test riêng biệt** với quyền, dữ liệu test và cleanup có kiểm soát.
+A health endpoint needs to be simple, fast, read-only, and have a clear budget. It should not invoke a real order-placement workflow unless running as a **separate synthetic test** with controlled permissions, test data, and cleanup.
 
-## 13. Tại sao không nên thực hiện INSERT trong mỗi readiness probe?
+## 13. Why Should You Not Perform an INSERT in Every Readiness Probe?
 
-Một giải pháp tưởng là “đáng tin nhất” là mỗi vài giây tạo một document, query rồi xóa. Nhưng trong Kubernetes với 50 pod và ba probes/pod, chiến lược này có thể khiến database chịu:
+A seemingly “most reliable” solution is to create a document, query it, and delete it every few seconds. Yet in Kubernetes with 50 pods and three probes/pod, this strategy can hit the database with:
 
-- Hàng nghìn mutation không cần thiết trong mỗi khoảng thời gian.
-- Chi phí duy trì secondary index.
-- Dữ liệu rác nếu write/delete timeout hoặc kết quả ambiguous.
-- Race giữa các probe và nguy cơ collision key.
-- Sự cố cascade khi database vốn đang quá tải.
-- Yêu cầu quyền write quá rộng cho endpoint health.
+- Thousands of unnecessary mutations in every interval.
+- Secondary index maintenance overhead.
+- Leftover garbage data if a write/delete times out or yields an ambiguous result.
+- Races between probes and key collision risks.
+- Cascading failures when the database is already overloaded.
+- Overly broad write permissions required for the health endpoint.
 
-**Khuyến nghị:** Readiness thường chỉ cần check tối thiểu đáp ứng hợp đồng phục vụ. Đưa end-to-end CRUD/SQL++ consistency check có mutation sang **synthetic monitor hoặc integration test** chạy tần suất thấp, namespace tách biệt và có cleanup.
+**Recommendation:** Readiness usually only needs the minimal check that satisfies the service contract. Move end-to-end CRUD/SQL++ consistency checks with mutations into a **synthetic monitor or integration test** running at low frequency, in a dedicated namespace, with cleanup.
 
-## 14. SDK ping, diagnostics và waitUntilReady có ý nghĩa gì?
+## 14. What Do SDK Ping, Diagnostics, and waitUntilReady Mean?
 
-Couchbase Java SDK có những cơ chế để kiểm tra khả năng tiếp cận dịch vụ, trạng thái endpoint và chờ tài nguyên sẵn sàng. Tùy phiên bản, người dùng có thể gặp các khái niệm:
+The Couchbase Java SDK provides mechanisms to check service reachability, endpoint status, and wait for resources to become ready. Depending on the version, you may encounter these concepts:
 
-- **Ping:** thực hiện phép kiểm tra phản hồi tới những loại dịch vụ được SDK hỗ trợ.
-- **Diagnostics:** cung cấp trạng thái/thông tin của các endpoint client đang biết tại thời điểm gọi.
-- **Wait until ready:** đợi tài nguyên/client đạt trạng thái sẵn sàng theo điều kiện/timeout của API.
+- **Ping:** sends a responsiveness check to the service types supported by the SDK.
+- **Diagnostics:** provides the state/details of endpoints the client currently knows about at call time.
+- **Wait until ready:** waits for a resource/client to reach a ready state within the API's conditions/timeout.
 
-Các cơ chế này **không đồng nghĩa**:
+These mechanisms are **not synonymous**:
 
-| Phép kiểm tra | Có thể giúp trả lời | Không tự chứng minh |
+| Check | Can Help Answer | Does Not Automatically Prove |
 | --- | --- | --- |
-| SDK ping | Dịch vụ/endpoint được chọn có phản hồi không? | Query business, index, RBAC đầy đủ |
-| SDK diagnostics | Client thấy các connection/endpoint ở trạng thái nào? | Tất cả nghiệp vụ sẽ thành công |
-| `Bucket.waitUntilReady(...)` | Bucket/client đã đạt điều kiện ready được yêu cầu trong timeout? | Mọi collection/index và transaction đều hoạt động |
-| KV `exists` | Đúng collection có thể phục vụ một KV operation? | Quyền SQL++ hoặc index đầy đủ |
-| SQL++ `SELECT RAW 1` | Query Service có thể thực thi một câu query rất nhỏ? | GSI/index theo customerId đã online |
-| Query nghiệp vụ có `EXPLAIN` và read-only SQL++ | Query/index/keyspace/permission tương ứng có thể hoạt động? | Write, transaction và các index khác |
+| SDK ping | Do the selected services/endpoints respond? | Business queries, indexes, full RBAC |
+| SDK diagnostics | What state does the client see its connections/endpoints in? | All business operations will succeed |
+| `Bucket.waitUntilReady(...)` | Did the bucket/client meet the requested ready condition within timeout? | Every collection/index and transaction works |
+| KV `exists` | Can the right collection serve a KV operation? | SQL++ permissions or sufficient indexes |
+| SQL++ `SELECT RAW 1` | Can the Query Service execute a tiny query? | The GSI/index on `customerId` is online |
+| Business query with `EXPLAIN` and read-only SQL++ | Can the corresponding query/index/keyspace/permissions work? | Writes, transactions, and other indexes |
 
-Ví dụ một bước warm-up có kiểm soát theo API SDK hiện hành:
+Example of a controlled warm-up step using the current SDK API:
 
 ~~~java
 import java.time.Duration;
@@ -475,23 +475,23 @@ var bucket = cluster.bucket("shop");
 bucket.waitUntilReady(Duration.ofSeconds(10));
 ~~~
 
-Đây là thao tác **chờ có timeout**, không phải lời hứa hoàn thành mọi connection trên mọi dịch vụ sau 10 giây. Phải đối chiếu chữ ký và điều kiện của SDK đang dùng. Không gọi `waitUntilReady` trên mỗi HTTP request hoặc mỗi health probe.
+This is a **bounded wait** operation, not a promise that every connection across every service completes after 10 seconds. Check the exact signature and conditions of your SDK version. Do not call `waitUntilReady` on every HTTP request or every health probe.
 
-### 14.1. Tại sao “new Cluster đã thành công” không đủ?
+### 14.1. Why Is “new Cluster Succeeded” Not Enough?
 
-Khởi tạo client có thể thiết lập bootstrap/connection nền. Một lần request đầu mới bộc lộ sai network, certificate hoặc quyền. Phải kiểm tra **operation thật** khi hợp đồng readiness yêu cầu, và mô tả check đã đi qua dịch vụ nào.
+Client initialization may set up bootstrap/connections in the background. Only the first real request exposes bad networking, certificates, or permissions. You must test a **real operation** when the readiness contract requires it, and document which services the check traverses.
 
-## 15. Kiểm tra Query Service không đồng nghĩa kiểm tra secondary index
+## 15. Checking the Query Service Is Not Checking Secondary Indexes
 
-Một SQL++ query tối thiểu:
+A minimal SQL++ query:
 
 ~~~sql
 SELECT RAW 1;
 ~~~
 
-Có thể thử ở môi trường test/diagnostic để kiểm tra đường tới Query Service. Tuy nhiên, nó **không buộc phải quét một index trên collection Orders**.
+Can be tried in a test/diagnostic environment to check the path to the Query Service. However, it **does not force scanning an index on the Orders collection**.
 
-Muốn kiểm tra đường query thực sự của ứng dụng, dùng câu truy vấn read-only với keyspace/field đã tạo index:
+To verify the application's actual query path, use a read-only query against the indexed keyspace/field:
 
 ~~~sql
 SELECT RAW META(o).id
@@ -500,21 +500,21 @@ WHERE o.customerId = $customerId
 LIMIT 1;
 ~~~
 
-Ví dụ `$customerId` là một ID test an toàn và có thể không có row. **Không có row không có nghĩa query không khỏe**, miễn câu query được thực thi thành công theo dự kiến. Cần:
+For example, `$customerId` is a safe test ID that may have no matching rows. **Zero rows does not mean the query is unhealthy**, as long as the query executes as expected. You need to:
 
-1. Kiểm tra index online.
-2. Dùng `EXPLAIN` để biết index nào được chọn.
-3. Xác minh user có đúng quyền Query.
-4. Ghi query timeout và error rõ.
-5. Nếu dùng `REQUEST_PLUS`, nhận thức rằng health check có thể phải **đợi index**, không phù hợp làm readiness probe cực thường xuyên.
+1. Check that the index is online.
+2. Use `EXPLAIN` to see which index is selected.
+3. Verify the user has the right Query permissions.
+4. Log the query timeout and error clearly.
+5. If using `REQUEST_PLUS`, recognize that the health check may have to **wait for the index**, making it unsuitable as a very frequent readiness probe.
 
-### 15.1. Query Service hoạt động nhưng index chưa online
+### 15.1. Query Service Works but the Index Is Not Online Yet
 
-Một startup process có thể thấy KV đã UP và `SELECT RAW 1` trả thành công, trong khi truy vấn theo `customerId` lỗi thiếu index hoặc Index Service đang phục hồi. Khi đó cần **query-path check hoặc synthetic monitor** riêng, thay vì sửa một KV health check để tuyên bố nó kiểm tra mọi thứ.
+A startup process may see KV UP and `SELECT RAW 1` succeed, while queries by `customerId` fail due to a missing index or a recovering Index Service. In that case, you need a separate **query-path check or synthetic monitor**, rather than altering a KV health check to claim it checks everything.
 
-## 16. Java SDK query probe có timeout và parameter binding
+## 16. Java SDK Query Probe with Timeout and Parameter Binding
 
-Đoạn mã minh họa một chẩn đoán SQL++ read-only, **không chạy ở mọi liveness check**:
+Code illustrating a read-only SQL++ diagnostic, **not to be run on every liveness check**:
 
 ~~~java
 import java.time.Duration;
@@ -552,36 +552,36 @@ public class OrdersQueryDiagnostic {
 }
 ~~~
 
-Dùng `NOT_BOUNDED` ở đây nhằm **kiểm tra khả năng thực thi đường Query/Index** mà không buộc probe chờ mọi mutation trước request; nó không đo độ mới index. `2s` là **giá trị minh họa**, phải điều chỉnh theo SLO và giới hạn tài nguyên.
+Using `NOT_BOUNDED` here aims to **test executability of the Query/Index path** without forcing the probe to wait for every prior mutation; it does not measure index freshness. `2s` is an **illustrative value** that must be tuned to SLOs and resource limits.
 
-Nếu yêu cầu sâu hơn là kiểm tra read-after-write, hãy làm một integration/synthetic test riêng với mutation token hoặc `REQUEST_PLUS`, fixture an toàn và cleanup.
+If the deeper requirement is verifying read-after-write, build a separate integration/synthetic test using mutation tokens or `REQUEST_PLUS`, safe fixtures, and cleanup.
 
-### 16.1. Đừng dùng kết quả không có row để đánh dấu DOWN
+### 16.1. Do Not Mark DOWN Just Because Zero Rows Returned
 
-Nếu `customerId` kiểm tra không tồn tại trong bộ dữ liệu, query có thể trả danh sách rỗng **nhưng đã chứng minh Query Service, quyền và index path thực thi được**. Trạng thái DOWN nên dựa vào lỗi/timeout không được chấp nhận; còn kiểm tra dữ liệu sentinel phải là một hợp đồng riêng có dữ liệu được quản lý.
+If the test `customerId` does not exist in the dataset, the query may return an empty list **while already proving that the Query Service, permissions, and index path execute**. A DOWN status should be based on unacceptable errors/timeouts; checking sentinel data should be a separate contract with managed data.
 
-### 16.2. Health probe và query diagnostics có SLO khác nhau
+### 16.2. Health Probes and Query Diagnostics Have Different SLOs
 
-Một readiness probe phải kết thúc nhanh để orchestrator quyết định routing. Một diagnostic SQL++ sâu có thể mất thêm thời gian hoặc tốn tài nguyên. Tách chúng để một recovery của Index Service không bị khuếch đại thành hàng trăm query nặng mỗi giây.
+A readiness probe must finish quickly so the orchestrator can make routing decisions. A deep SQL++ diagnostic may take longer or consume more resources. Separate them so an Index Service recovery is not amplified into hundreds of heavy queries per second.
 
-## 17. Chọn phạm vi health: KV, Query, Index hay end-to-end?
+## 17. Choosing Health Scope: KV, Query, Index, or End-to-End?
 
-| Nhu cầu | Kiểm tra nên đặt | Tần suất/chi phí gợi ý |
+| Need | Where to Place the Check | Suggested Frequency/Cost |
 | --- | --- | --- |
-| Pod process còn sống | Liveness state | Kubernetes probe nhẹ |
-| Instance đã hoàn tất initialization | Readiness state | Kubernetes probe nhẹ |
-| KV là dependency bắt buộc | Couchbase contributor/readonly KV check | Readiness có timeout/giới hạn |
-| Query Service phục vụ endpoint trọng yếu | Query diagnostic tách biệt hoặc readiness có kiểm soát | Cân nhắc kỹ chi phí; không lặp query nặng |
-| Index Orders đã online và dùng được | Read-only SQL++ có `EXPLAIN` lúc deploy/synthetic | Tần suất thấp, quyền phù hợp |
-| CRUD + SQL++ read-after-write đúng | Synthetic/integration test riêng | Tách dữ liệu/cluster, cleanup |
-| CAS/transaction đúng dưới cạnh tranh | Integration/concurrency test | Không phù hợp health probe |
-| Replica/Search freshness | Probe riêng theo API dịch vụ đó | Không suy từ KV/SQL++ health |
+| Pod process is alive | Liveness state | Lightweight Kubernetes probe |
+| Instance finished initialization | Readiness state | Lightweight Kubernetes probe |
+| KV is a mandatory dependency | Couchbase contributor / read-only KV check | Readiness with timeout/limit |
+| Query Service serves critical endpoints | Separate query diagnostic or controlled readiness | Weigh cost carefully; do not repeat heavy queries |
+| Orders index is online and usable | Read-only SQL++ with `EXPLAIN` at deploy/synthetic | Low frequency, appropriate permissions |
+| CRUD + SQL++ read-after-write correctness | Separate synthetic/integration test | Isolated data/cluster, cleanup |
+| CAS/transaction correctness under contention | Integration/concurrency test | Unsuitable for health probes |
+| Replica/Search freshness | Separate probe per that service's API | Do not infer from KV/SQL++ health |
 
-**Mức sâu hơn thường đắt hơn** và có thể phụ thuộc dữ liệu/traffic. Đừng biến liveness thành danh sách dài mọi API phải thành công.
+**Deeper checks are usually more expensive** and may depend on data/traffic. Do not turn liveness into a long list of every API needing to succeed.
 
-## 18. Kubernetes startup, liveness và readiness probes
+## 18. Kubernetes Startup, Liveness, and Readiness Probes
 
-Ví dụ trích từ Deployment dành cho ứng dụng phục vụ port 8080, **Actuator cũng dùng cùng port**:
+Deployment excerpt for an application serving on port 8080, where **Actuator also uses the same port**:
 
 ~~~yaml
 containers:
@@ -615,94 +615,94 @@ containers:
       failureThreshold: 2
 ~~~
 
-Các giá trị thời gian chỉ là **ví dụ**; cần chọn từ startup time, query/health budget và mức nhạy với lỗi tạm thời của hệ thống. `startupProbe` giúp bảo vệ giai đoạn khởi động lâu khỏi việc liveness restart quá sớm. Readiness quyết định **có đưa pod vào endpoints để nhận traffic hay không**, còn liveness có thể dẫn tới restart.
+These timing values are **examples only**; choose them based on startup time, query/health budget, and sensitivity to transient errors. `startupProbe` protects slow startups from premature liveness restarts. Readiness determines **whether to add the pod to endpoints to receive traffic**, whereas liveness can lead to a restart.
 
-### 18.1. Không gắn Couchbase vào liveness
+### 18.1. Do Not Bind Couchbase to Liveness
 
-Nếu Couchbase cluster outage, liveness nên vẫn phản ánh process còn hoạt động. Một readiness liên kết dependency có thể chuyển sang DOWN/OUT_OF_SERVICE tùy chính sách. Nếu đặt check Couchbase vào liveness, mất dependency có thể gây restart đồng loạt, cache warm-up/connection storm và làm tình hình xấu đi.
+During a Couchbase cluster outage, liveness should still reflect that the process is running. A dependency-linked readiness probe can transition to DOWN/OUT_OF_SERVICE according to policy. Putting a Couchbase check in liveness means losing the dependency can cause mass restarts, cache warm-up/connection storms, and worsen the situation.
 
-### 18.2. Cẩn thận nếu dùng management port riêng
+### 18.2. Be Careful When Using a Separate Management Port
 
-Nếu Actuator được phục vụ ở một **port quản trị khác port HTTP ứng dụng**, endpoint health có thể vẫn UP dù main application port bị kẹt hoặc không chấp nhận request. Khi có thể, cho probes đi qua **đường phục vụ tương tự HTTP traffic thật**, hoặc dùng tính năng bổ sung đường health lên main port của phiên bản Spring Boot đang chạy.
+If Actuator is served on a **management port different from the application HTTP port**, the health endpoint may still report UP even when the main application port is stuck or rejecting requests. When possible, route probes through **a serving path similar to real HTTP traffic**, or use your Spring Boot version's feature to expose health paths on the main port.
 
-### 18.3. Network policy và security
+### 18.3. Network Policy and Security
 
-Kubernetes kubelet phải truy cập được probe path/port, nhưng endpoint health không cần công khai toàn Internet. Sử dụng network policy, security configuration và HTTP status codes thích hợp; tránh mở tất cả Actuator endpoints.
+Kubernetes kubelet must be able to reach the probe path/port, yet health endpoints do not need to be exposed to the entire Internet. Use appropriate network policies, security configurations, and HTTP status codes; avoid exposing all Actuator endpoints.
 
-## 19. Startup check: khi nào nên đợi bucket sẵn sàng?
+## 19. Startup Check: When Should You Wait for the Bucket to Be Ready?
 
-Một ứng dụng có thể cần hoàn tất cấu hình/validation trước khi nhận traffic. Các bước được cân nhắc:
+An application may need to complete configuration/validation before accepting traffic. Steps to consider:
 
-- Kết nối tới cluster và xác minh credential.
-- Bucket đã tồn tại và có quyền cần thiết.
-- Collection quan trọng đã có sẵn.
-- Migration/index deployment đã được thực hiện bởi quy trình riêng.
-- Cache/read model bắt buộc đã nạp xong nếu ứng dụng yêu cầu.
-- Warm-up hoặc lazy init không gây timeout request đầu tiên.
+- Connect to the cluster and verify credentials.
+- Bucket exists and required permissions are present.
+- Critical collections are already available.
+- Migration/index deployment has been executed by a separate process.
+- Required caches/read models have finished loading if needed by the app.
+- Warm-up or lazy init does not cause the first request to time out.
 
-**Không nhất thiết ép Spring application fail startup mỗi khi Couchbase tạm thời unavailable.** Nếu dependency có thể phục hồi tự động, để process sống nhưng readiness từ chối traffic là một lựa chọn. Nếu thiếu schema/keyspace là lỗi cấu hình không thể phục hồi mà không deploy lại, fail-fast có thể phù hợp.
+**You should not necessarily force the Spring application to fail startup whenever Couchbase is temporarily unavailable.** If the dependency can recover automatically, keeping the process alive while readiness refuses traffic is an option. If a missing schema/keyspace is an unrecoverable configuration error without redeployment, fail-fast may be appropriate.
 
-### 19.1. Phân biệt lỗi tạm thời và lỗi cấu hình
+### 19.1. Distinguishing Transient Errors from Configuration Errors
 
-| Lỗi | Hành vi khởi động có thể phù hợp |
+| Failure | Appropriate Startup Behavior |
 | --- | --- |
-| DNS/network tạm thời unavailable | Retry giới hạn hoặc NotReady, không restart storm |
-| Username/password cấu hình sai | Cảnh báo rõ, có thể fail startup/deployment |
-| Bucket/scope/collection không tồn tại | Fail deployment validation hoặc NotReady cho đến khi provision |
-| Index chưa tạo do migration | Không tạo index âm thầm trong health; chạy migration riêng |
-| Query Service đang rebalance | Degrade/chờ theo SLO, theo dõi recovery |
-| Application không thể bind port | Liveness/startup không thành công; sửa lỗi ứng dụng |
+| Temporary DNS/network unavailability | Bounded retry or NotReady, no restart storm |
+| Misconfigured username/password | Clear alert, may fail startup/deployment |
+| Non-existent bucket/scope/collection | Fail deployment validation or stay NotReady until provisioned |
+| Index not created yet due to migration | Do not silently create indexes in health; run migration separately |
+| Query Service rebalancing | Degrade/wait per SLO, monitor recovery |
+| Application cannot bind port | Liveness/startup fails; fix application error |
 
-Không gộp tất cả exception thành `DOWN: database` mà không có thông tin nội bộ đủ để điều tra.
+Do not lump every exception into `DOWN: database` without sufficient internal details for investigation.
 
-## 20. Readiness và rủi ro cascading outage
+## 20. Readiness and Cascading Outage Risk
 
-Một tình huống:
+Consider a scenario:
 
 ~~~text
-Couchbase cluster tạm thời nghẽn
-   -> mỗi pod gọi DB health check liên tục
-   -> tất cả pod NotReady
-   -> không còn Kubernetes endpoints
-   -> client retry dữ dội / traffic dồn hệ thống khác
-   -> khi DB phục hồi, các pod đồng thời reconnect
+Couchbase cluster temporarily congested
+   -> every pod calls DB health check continuously
+   -> all pods become NotReady
+   -> zero Kubernetes endpoints remain
+   -> clients retry aggressively / traffic piles onto other systems
+   -> when DB recovers, pods simultaneously reconnect
 ~~~
 
-Không phải mọi hệ thống đều đi theo chuỗi trên, nhưng nó là **rủi ro thiết kế**.
+Not every system follows this exact chain, but it is a **design risk**.
 
-Các biện pháp:
+Mitigations:
 
-1. Giữ health check nhẹ và có timeout rõ.
-2. Dùng liveness độc lập dependency.
-3. Quy định readiness fail hay degrade theo tính quan trọng của Couchbase với request.
-4. Giới hạn tần suất, concurrent checks, retries và connection warm-up.
-5. Có alert riêng cho cluster, Query/Index Service và API error rate.
-6. Kiểm tra recovery behavior khi DB trở lại.
-7. Tránh mọi instance tự tạo index hoặc sửa schema trong health handler.
-8. Không dùng một endpoint SQL++ đắt làm probe cho hàng trăm replica.
+1. Keep health checks lightweight with clear timeouts.
+2. Keep liveness independent of dependencies.
+3. Define whether readiness fails or degrades based on how critical Couchbase is to requests.
+4. Limit frequency, concurrent checks, retries, and connection warm-up.
+5. Maintain separate alerts for the cluster, Query/Index Service, and API error rates.
+6. Test recovery behavior when the DB comes back.
+7. Avoid having every instance create indexes or alter schemas inside a health handler.
+8. Do not use an expensive SQL++ endpoint as a probe for hundreds of replicas.
 
-Cần nhớ: nếu mọi pod mất cùng một dependency, **load balancer không thể tự biến database khỏe lại** bằng cách loại những pod đó khỏi routing.
+Remember: if every pod loses the same dependency, **a load balancer cannot make the database healthy again** simply by removing those pods from routing.
 
-## 21. Quan sát bằng metrics, logs và traces
+## 21. Observing with Metrics, Logs, and Traces
 
-Health endpoint là một tín hiệu đơn giản; để chẩn đoán cần dữ liệu quan sát phong phú hơn.
+A health endpoint is a simple signal; diagnosis requires richer observability data.
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Availability state transitions | Pod chuyển Ready/NotReady khi nào? |
-| Actuator health contributor failures | Check nào đang báo lỗi? |
-| Couchbase SDK timeout/error categories | Lỗi DNS, TLS, auth, KV hay Query? |
-| KV request latency p50/p95/p99 | Data path chậm hay không? |
-| Query latency, timeout và error rate | SQL++ có hoạt động và đáp ứng SLO không? |
-| Index state, update backlog/lag | Index có bắt kịp mutation không? |
-| HTTP 5xx và latency | Người dùng thực sự bị ảnh hưởng ra sao? |
-| Connection pool/endpoint health của SDK | Client có đang phục hồi connection? |
-| Pod restart count và readiness flaps | Health policy có tạo vòng lặp restart không? |
-| Network DNS/TLS errors | Vấn đề nằm ở mạng/chứng thực? |
+| Availability state transitions | When did the pod transition Ready/NotReady? |
+| Actuator health contributor failures | Which check is reporting failure? |
+| Couchbase SDK timeout/error categories | Is the failure DNS, TLS, auth, KV, or Query? |
+| KV request latency p50/p95/p99 | Is the data path slow? |
+| Query latency, timeout, and error rate | Is SQL++ working and meeting SLOs? |
+| Index state, update backlog/lag | Is the index keeping up with mutations? |
+| HTTP 5xx and latency | How are users actually impacted? |
+| SDK connection pool/endpoint health | Is the client recovering connections? |
+| Pod restart count and readiness flaps | Is the health policy causing a restart loop? |
+| Network DNS/TLS errors | Is the problem in networking/certificates? |
 
-Tên metric chính xác phụ thuộc Spring Boot, Micrometer, SDK và Couchbase Server version; nên lấy từ dashboard/runtime thay vì bịa tên metric cố định.
+Exact metric names depend on Spring Boot, Micrometer, SDK, and Couchbase Server versions; obtain them from your dashboard/runtime rather than inventing fixed metric names.
 
-### 21.1. Một trace minh họa
+### 21.1. An Illustrative Trace
 
 ~~~text
 requestId=demo-123
@@ -715,96 +715,96 @@ http.status=503
 readiness.state=ACCEPTING_TRAFFIC
 ~~~
 
-Đây là ví dụ về trường dữ liệu log, không phải format mặc định SDK. Nó cho thấy readiness từng thời điểm có thể còn accepting traffic trong khi một request query thất bại; cần nhìn **runtime errors** chứ không chỉ health.
+This is an example of log fields, not the default SDK format. It shows that point-in-time readiness can still be accepting traffic while a query request fails; you must watch **runtime errors**, not only health.
 
-### 21.2. Không log bí mật
+### 21.2. Do Not Log Secrets
 
-Không log password, connection string chứa credential, bearer token, session ID, toàn bộ JSON khách hàng hay chi tiết thanh toán. Có thể log tên operation, keyspace đã chuẩn hóa, error category, duration, correlation ID và status sau khi che thông tin nhạy cảm.
+Do not log passwords, connection strings containing credentials, bearer tokens, session IDs, full customer JSON payloads, or payment details. You can log operation names, normalized keyspaces, error categories, duration, correlation IDs, and status after redacting sensitive information.
 
-## 22. Phân loại lỗi để xử lý đúng
+## 22. Categorizing Errors for Proper Handling
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng xác minh |
+| Symptom | Likely Cause | Verification Step |
 | --- | --- | --- |
-| `/health/liveness` trả 503 | Application liveness state broken/handler lỗi | Spring logs, JVM, startup |
-| `/health/readiness` trả 503 | Chưa accepting traffic hoặc contributor DOWN | Health group, availability events |
-| Actuator health UP, `findById` lỗi | Health không kiểm tra đúng collection/quyền, lỗi mới xảy ra | KV exists/get qua keyspace |
-| KV OK, SQL++ timeout | Query Service/index/plan/timeout | Query logs, EXPLAIN, index metrics |
-| KV OK, SQL++ báo thiếu index | Index chưa tạo/online hoặc query plan | Triển khai index, EXPLAIN |
-| Connection timeout khi bootstrap | DNS, mạng, endpoint/port | Resolver, NetworkPolicy, firewall |
-| TLS handshake lỗi | Cert chain/trust/hostname | TLS config, certificate validity |
-| Authentication lỗi | Credential/secret mismatch | Kiểm tra secret/rotation và RBAC |
-| Authorization lỗi | User thiếu quyền keyspace/Query | RBAC theo bucket/scope/collection |
-| Một pod lỗi, pod khác OK | DNS route, node network, config, stale credentials | So sánh topology/versions |
-| Tất cả pod NotReady cùng lúc | Dependency chung hoặc health policy quá nhạy | Cluster metrics, probe config |
-| Health check luôn timeout khi DB tải cao | Probe quá đắt/timeout không hợp lý | Rút nhẹ check, hạn chế tần suất |
+| `/health/liveness` returns 503 | Application liveness state broken / handler failure | Spring logs, JVM, startup |
+| `/health/readiness` returns 503 | Not accepting traffic yet or contributor DOWN | Health group, availability events |
+| Actuator health UP, `findById` fails | Health does not check the right collection/permissions, or new error | KV exists/get on keyspace |
+| KV OK, SQL++ times out | Query Service/index/plan/timeout | Query logs, EXPLAIN, index metrics |
+| KV OK, SQL++ reports missing index | Index not created/online or query plan issue | Index deployment, EXPLAIN |
+| Connection timeout at bootstrap | DNS, network, endpoint/port | Resolver, NetworkPolicy, firewall |
+| TLS handshake error | Cert chain/trust/hostname | TLS config, certificate validity |
+| Authentication error | Credential/secret mismatch | Check secret/rotation and RBAC |
+| Authorization error | User lacks keyspace/Query permissions | RBAC per bucket/scope/collection |
+| One pod fails, others OK | DNS route, node network, config, stale credentials | Compare topology/versions |
+| All pods NotReady simultaneously | Shared dependency or overly sensitive health policy | Cluster metrics, probe config |
+| Health check always times out under high DB load | Probe too expensive / unreasonable timeout | Lighten check, reduce frequency |
 
-### 22.1. Đừng sửa mọi lỗi bằng tăng timeout
+### 22.1. Do Not Fix Every Error by Increasing Timeouts
 
-Nếu user thiếu quyền hoặc bucket sai tên, tăng timeout không giúp. Nếu index chưa online, retry vô hạn làm logs nhiễu. Nếu chỉ là một spike ngắn, timeout quá thấp lại gây readiness flapping. Phải phân loại lỗi trước khi chọn chính sách retry, timeout, alert hoặc fail-fast.
+If the user lacks permissions or the bucket name is wrong, increasing timeouts does not help. If an index is not online, infinite retries only flood the logs. If there is only a brief spike, a timeout that is too low causes readiness flapping. Categorize the error before choosing retry, timeout, alerting, or fail-fast policies.
 
-## 23. Tương quan giữa SQL++ scan consistency và readiness
+## 23. Relationship Between SQL++ Scan Consistency and Readiness
 
-Trong chương nhất quán, `NOT_BOUNDED`, `REQUEST_PLUS` và mutation-based `consistentWith` diễn đạt **mốc tiến của secondary index trước khi query quét**.
+In the consistency chapter, `NOT_BOUNDED`, `REQUEST_PLUS`, and mutation-based `consistentWith` express **the progress watermark of the secondary index before a query scans**.
 
-Chúng không giống connectivity:
+They are not the same as connectivity:
 
-- KV probe thành công không nghĩa SQL++ query `REQUEST_PLUS` sẽ hoàn tất nhanh.
-- `SELECT RAW 1` thành công không nghĩa GSI đã phản ánh ghi vừa xảy ra.
-- `NOT_BOUNDED` query trả row không nghĩa index không có lag.
-- `REQUEST_PLUS` query timeout có thể do index backlog, không đồng nghĩa mọi node Data Service chết.
-- Query được bọc `@Cacheable` có thể trả cache mà không gọi Couchbase.
-- Một Query Service đang hoạt động không đảm bảo Search index, Analytics hoặc replication cross-region đã đủ mới.
+- A successful KV probe does not mean a `REQUEST_PLUS` SQL++ query will complete quickly.
+- A successful `SELECT RAW 1` does not mean GSI reflects recent writes.
+- A `NOT_BOUNDED` query returning rows does not mean the index has zero lag.
+- A `REQUEST_PLUS` query timeout may stem from index backlog, not necessarily all Data Service nodes being down.
+- A query wrapped in `@Cacheable` can return cached results without calling Couchbase.
+- A working Query Service does not guarantee Search indexes, Analytics, or cross-region replication are fresh enough.
 
-**Sự phân tầng đúng:**
+**Proper layering:**
 
 ~~~text
-Liveness           : JVM/process có thể tiếp tục vận hành?
-Readiness          : pod nên nhận traffic lúc này?
-KV dependency      : đúng collection có thể phục vụ KV?
-SQL++ dependency   : Query Service/index path thực thi được?
-Data freshness     : index đã nhìn thấy mutation cần thiết?
-Business invariant : ghi có an toàn CAS/transaction/idempotency?
+Liveness           : Can the JVM/process continue operating?
+Readiness          : Should the pod receive traffic right now?
+KV dependency      : Can the right collection serve KV?
+SQL++ dependency   : Is the Query Service/index path executable?
+Data freshness     : Has the index seen the required mutations?
+Business invariant : Are writes safe under CAS/transactions/idempotency?
 ~~~
 
-Đừng dùng một phép kiểm tra cho tất cả các câu hỏi này.
+Do not use a single check for all of these questions.
 
-## 24. TTL, CAS, transaction và durability: ngoài phạm vi health cơ bản
+## 24. TTL, CAS, Transactions, and Durability: Outside Basic Health Scope
 
 ### 24.1. CAS
 
-`@Version` ở Spring Data Couchbase có thể hỗ trợ optimistic locking theo CAS. Một KV health probe thành công không chứng minh hai nhân viên cập nhật đồng thời đã xử lý conflict đúng. Phải có integration/concurrency test ở đường ghi.
+`@Version` in Spring Data Couchbase can support optimistic locking via CAS. A successful KV health probe does not prove two staff members updating concurrently handle conflicts properly. You need integration/concurrency tests on the write path.
 
 ### 24.2. Durability
 
-Một mutation với durability cao có thể yêu cầu xác nhận bền/nhân bản theo option. Health `UP` không nói mutation sau đó chắc chắn đạt durability SLO; phải cấu hình write options và xử lý timeout/ambiguous result.
+A mutation with high durability may require persistence/replication acknowledgments per option. Health `UP` does not say subsequent mutations will definitely meet durability SLOs; you must configure write options and handle timeouts/ambiguous results.
 
-### 24.3. Transaction
+### 24.3. Transactions
 
-Một API tạo Order và trừ Inventory cần transaction hoặc workflow bù trừ/idempotency nếu hai thay đổi phải cùng thành công. Health endpoint không nên chạy transaction thật mỗi vài giây để “chứng minh hệ thống OK”.
+An API that creates an Order and deducts Inventory needs a transaction or compensation/idempotency workflow if both changes must succeed together. A health endpoint should not run real transactions every few seconds to “prove the system is OK”.
 
 ### 24.4. TTL
 
-Session có expiry metadata; document TTL không phải một JSON field `expiresAt` tự hoạt động. Health KV exists trên một sentinel key không chứng minh toàn bộ TTL/session revocation workflow đúng. Kiểm thử TTL phải tách khỏi readiness.
+Sessions have expiry metadata; document TTL is not a JSON `expiresAt` field that expires on its own. A KV exists health check on a sentinel key does not prove the entire TTL/session revocation workflow is correct. TTL testing must be separated from readiness.
 
 ### 24.5. Reactive
 
-Reactive client/Repository có thể giúp tránh blocking thread khi xử lý I/O, nhưng một query timeout/index lag vẫn tồn tại ở database. Không coi việc chuyển WebFlux là cách “chữa” trạng thái NotReady do dependency lỗi.
+A reactive client/Repository can help avoid blocking threads on I/O, but a query timeout or index lag still exists at the database. Do not treat switching to WebFlux as a “cure” for NotReady states caused by dependency failures.
 
-## 25. Reactive HealthIndicator cần tránh blocking event loop
+## 25. Reactive HealthIndicator Must Avoid Blocking the Event Loop
 
-Trong ứng dụng Spring WebFlux, một health check được xử lý trên event loop không nên gọi trực tiếp SDK blocking operation nhiều giây. Có thể:
+In a Spring WebFlux application, a health check handled on an event loop should not directly invoke multi-second blocking SDK operations. You can:
 
-- Dùng `ReactiveHealthIndicator` và API reactive thực sự của Couchbase SDK theo phiên bản.
-- Nếu phải dùng thư viện blocking, cô lập khỏi event loop bằng scheduler chuyên cho blocking với giới hạn phù hợp.
-- Đặt timeout và trả status chính xác thay vì tự `subscribe()` rồi lập tức báo UP.
-- Quan sát cancellation, exception và retry.
-- Không phát sinh hàng nghìn request nền khi dependency đang lỗi.
+- Use `ReactiveHealthIndicator` and the truly reactive API of the Couchbase SDK for your version.
+- If a blocking library must be used, isolate it off the event loop onto a dedicated bounded blocking scheduler.
+- Set a timeout and return an accurate status instead of calling `subscribe()` and immediately returning UP.
+- Observe cancellations, exceptions, and retries.
+- Avoid generating thousands of background requests while the dependency is failing.
 
-Pseudocode luồng:
+Flow pseudocode:
 
 ~~~java
-// Minh họa cấu trúc, không phải class độc lập biên dịch.
-// Reactive client và operation tùy SDK version.
+// Structural illustration, not a standalone compiling class.
+// Reactive client and operations depend on SDK version.
 Mono<Health> health() {
     return reactiveKvProbe()
             .thenReturn(Health.up().build())
@@ -813,54 +813,54 @@ Mono<Health> health() {
 }
 ~~~
 
-Một `Mono<Health>` chỉ được coi là success sau khi **I/O đã hoàn thành**; không trả UP ngay khi chỉ mới tạo Publisher. Spring Boot có ReactiveHealthIndicator và cơ chế health endpoint tương ứng khi sử dụng reactive stack. Kiểm tra signature và threading trên đúng phiên bản.
+A `Mono<Health>` should only be considered successful after **I/O has completed**; do not return UP as soon as the Publisher is created. Spring Boot provides `ReactiveHealthIndicator` and corresponding health endpoint mechanisms when using the reactive stack. Verify signatures and threading on your exact version.
 
-## 26. Timeout budget: giảm nhiễu mà không che lỗi thật
+## 26. Timeout Budget: Reducing Noise Without Hiding Real Failures
 
-Ví dụ chỉ để minh họa một ngân sách:
+Example purely to illustrate a budget:
 
 ~~~text
 Kubernetes readiness timeout: 2 s
   |
-  +-- health handler overhead: nhỏ
+  +-- health handler overhead: small
   +-- KV exists timeout: 1 s
-  +-- response serialization: nhỏ
-  +-- buffer dành cho scheduling/network
+  +-- response serialization: small
+  +-- buffer for scheduling/network
 ~~~
 
-Nếu SDK operation timeout lớn hơn Kubernetes timeout, kubelet có thể bỏ probe trước khi health handler hoàn thành. Nếu mọi probe cùng sử dụng một deadline quá thấp khi cluster đang spike, pod có thể flip Ready/NotReady liên tục.
+If the SDK operation timeout exceeds the Kubernetes timeout, kubelet may abort the probe before the health handler finishes. If every probe uses too tight a deadline during a cluster spike, the pod may continuously flap Ready/NotReady.
 
-**Không có cấu hình chuẩn duy nhất**. Cần đo p95/p99 bình thường của KV operation và mức chịu lỗi cho phép. Đồng thời:
+**There is no single standard configuration**. Measure normal p95/p99 of KV operations and acceptable fault tolerance. Also:
 
-- Health check không nên retry nhiều lần trong một probe.
-- Retry chung của SDK có thể tác động tổng duration.
-- Đặt số lần probe thất bại trước khi NotReady phù hợp.
-- Giới hạn concurrency của health checks.
-- Alert/diagnostics phân biệt spike ngắn với outage kéo dài.
+- A health check should not retry many times within a single probe.
+- General SDK retries can affect total duration.
+- Set an appropriate failure threshold before transitioning to NotReady.
+- Limit concurrency of health checks.
+- Alerts/diagnostics should distinguish brief spikes from prolonged outages.
 
-### 26.1. Readiness không phải cách duy nhất ngăn quá tải
+### 26.1. Readiness Is Not the Only Way to Prevent Overload
 
-Khi Couchbase chậm nhưng vẫn phục vụ một phần traffic, cần thêm circuit breaker, rate limiting, backpressure, timeout ở business operations và load shedding. Readiness chỉ quyết định routing ở cấp pod, không thay mọi cơ chế resiliency.
+When Couchbase is slow yet still serving some traffic, add circuit breakers, rate limiting, backpressure, timeouts on business operations, and load shedding. Readiness only governs pod-level routing and does not replace other resiliency mechanisms.
 
-## 27. Smoke test sau deploy: khác với liveness/readiness
+## 27. Post-Deploy Smoke Test: Different from Liveness/Readiness
 
-Sau khi deploy phiên bản mới hoặc tạo index mới, thực hiện một **smoke test có kiểm soát**:
+After deploying a new version or creating new indexes, run a **controlled smoke test**:
 
-1. Gọi `/actuator/health/liveness`: app process đang sống.
-2. Gọi `/actuator/health/readiness`: health policy cho phép nhận traffic.
-3. Đọc một document đã biết theo ID trong namespace test: kiểm tra mapping và KV permission.
-4. Chạy SQL++ read-only theo keyspace/index thực: kiểm tra Query Service và index.
-5. Xác minh một Repository derived query hoặc `CouchbaseTemplate` method trả entity mapping đúng.
-6. Kiểm tra `EXPLAIN`/index state khi vừa thay index definition.
-7. Nếu cần read-after-write, chạy integration/synthetic test riêng có mutation ACK và scan consistency.
-8. Xác minh log/metrics và error handling, không chỉ status code.
-9. Cleanup dữ liệu test theo thiết kế, kể cả khi write ambiguous.
+1. Call `/actuator/health/liveness`: the app process is alive.
+2. Call `/actuator/health/readiness`: health policy allows receiving traffic.
+3. Read a known document by ID in a test namespace: verify mapping and KV permissions.
+4. Run read-only SQL++ against the actual keyspace/index: verify Query Service and index.
+5. Verify a Repository derived query or `CouchbaseTemplate` method returns correct entity mapping.
+6. Check `EXPLAIN`/index state right after changing an index definition.
+7. If read-after-write is required, run a separate integration/synthetic test with mutation ACK and scan consistency.
+8. Verify logs/metrics and error handling, not only status codes.
+9. Clean up test data by design, even when a write outcome is ambiguous.
 
-Đừng trộn smoke test có ghi dữ liệu vào Kubernetes readiness probe. Smoke test nên chạy với quyền và tần suất riêng, có audit và timeout.
+Do not mix data-writing smoke tests into Kubernetes readiness probes. Smoke tests should run with separate permissions and cadence, with auditing and timeouts.
 
-## 28. Test tích hợp health endpoints trong Spring Boot
+## 28. Integration Testing Health Endpoints in Spring Boot
 
-Ví dụ JUnit/Spring Boot Test cho một ứng dụng đã cấu hình Actuator và Couchbase **test cluster**:
+Example JUnit/Spring Boot Test for an application configured with Actuator and a Couchbase **test cluster**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -889,8 +889,8 @@ class HealthEndpointIT {
 
     @Test
     void readinessIsUpWhenDependenciesAreReady() {
-        // Test fixture phải có Couchbase thật và health contributors
-        // tương thích với readiness group đang cấu hình.
+        // The test fixture must have a real Couchbase instance and health contributors
+        // compatible with the configured readiness group.
         ResponseEntity<String> response = http.getForEntity(
                 "/actuator/health/readiness", String.class);
 
@@ -899,242 +899,242 @@ class HealthEndpointIT {
 }
 ~~~
 
-Mẫu test **phụ thuộc môi trường**:
+**Environment-dependent test patterns:**
 
-- Tạo cluster/bucket/scope/collection test trước.
-- Dùng credential có quyền tối thiểu cần thiết.
-- Không dựa vào database production.
-- Health group phải được bật và Actuator HTTP path đúng.
-- Khi health contributor Couchbase timeout do hạ tầng CI không ổn định, báo rõ lỗi môi trường; không xóa assertion để “cho xanh”.
-- Nếu cần test trạng thái DOWN, dùng dependency/indicator giả lập hoặc cluster lab tách biệt; không ngắt Couchbase production.
+- Provision the test cluster/bucket/scope/collection beforehand.
+- Use credentials with the least required privilege.
+- Do not rely on a production database.
+- The health group must be enabled and the Actuator HTTP path must match.
+- When the Couchbase health contributor times out due to unstable CI infrastructure, report the environment failure clearly; do not delete assertions just to “turn it green”.
+- If you need to test the DOWN state, use a mocked dependency/indicator or an isolated lab cluster; never take down production Couchbase.
 
-### 28.1. Test trạng thái không ready
+### 28.1. Testing the Not-Ready State
 
-Trong một test context kiểm soát được availability, có thể phát sự kiện readiness từ accepting sang refusing traffic và kiểm tra endpoint chuyển trạng thái phù hợp. Nếu readiness group còn có Couchbase contributor, cần tách test availability state khỏi lỗi dependency; đừng nhập hai nguyên nhân vào cùng assertion.
+In a test context where availability can be controlled, you can publish a readiness event from accepting to refusing traffic and verify the endpoint transitions accordingly. If the readiness group also includes a Couchbase contributor, separate tests for availability state from dependency failure tests; do not conflate both causes in the same assertion.
 
-### 28.2. Test lỗi Query khác test readiness
+### 28.2. Query Failure Tests Differ from Readiness Tests
 
-Một integration test `findByCustomerId` thất bại vì index thiếu là **lỗi query/index**, không nên tự biến thành health endpoint DOWN trừ khi chính sách readiness đã quy định Query Service/index là dependency bắt buộc và check liên quan thực sự được chạy.
+An integration test where `findByCustomerId` fails because an index is missing is a **query/index error**, and should not automatically turn the health endpoint DOWN unless the readiness policy explicitly designates Query Service/indexes as mandatory dependencies and the relevant check is actually run.
 
-## 29. Kiểm thử lỗi kết nối và khôi phục theo kịch bản
+## 29. Scenario-Based Testing for Connection Failures and Recovery
 
-Nhóm vận hành có thể tổ chức các kịch bản trên **cluster lab cô lập**:
+Operations teams can run scenarios on an **isolated lab cluster**:
 
-| Kịch bản | Hành vi nên quan sát | Bằng chứng |
+| Scenario | Observable Behavior | Evidence |
 | --- | --- | --- |
-| KV unavailable tạm thời | Business API lỗi được phân loại, readiness theo policy | KV timeout, health group status |
-| Query Service unavailable | KV có thể vẫn dùng, SQL++ lỗi | Query error, index state |
-| Secret sai | Authentication failure rõ, readiness/fail-fast theo thiết kế | Log đã khử nhạy cảm |
-| Scope/collection chưa tạo | KV check/Repository phù hợp thất bại | Keyspace/RBAC diagnostics |
-| Index offline | Query cần GSI lỗi/chậm, KV còn hoạt động | EXPLAIN, index metrics |
-| Network latency tăng | Health latency, readiness flaps nếu budget kém | SDK/pod/network timings |
-| Database phục hồi | Pod/SDK phục hồi mà không restart storm | Readiness transitions, connection recovery |
-| Pod bị kill/kẹt thật | Liveness/startup có thể kích hoạt restart | Kubernetes events, restart count |
+| Temporary KV unavailability | Categorized business API errors, readiness per policy | KV timeouts, health group status |
+| Query Service unavailable | KV may still work, SQL++ fails | Query errors, index state |
+| Wrong secret | Clear authentication failure, readiness/fail-fast per design | Sanitized logs |
+| Scope/collection not created | Corresponding KV check/Repository fails | Keyspace/RBAC diagnostics |
+| Index offline | Queries needing GSI fail/slow down, KV still works | EXPLAIN, index metrics |
+| Increased network latency | Higher health latency, readiness flaps if budget is poor | SDK/pod/network timings |
+| Database recovers | Pod/SDK recovers without a restart storm | Readiness transitions, connection recovery |
+| Pod truly killed/stuck | Liveness/startup may trigger restart | Kubernetes events, restart count |
 
-Không cần chủ động phá hỏng node Couchbase đang phục vụ khách hàng. Các test failover/network partition chỉ thực hiện khi có môi trường và quyền vận hành riêng cùng kế hoạch rollback.
+Do not intentionally break Couchbase nodes serving live customers. Failover/network-partition tests should only be run with a dedicated environment, proper operational authorization, and a rollback plan.
 
-## 30. Runbook chẩn đoán “pod ready nhưng không truy cập được Couchbase”
+## 30. Runbook for Diagnosing “Pod Ready but Cannot Reach Couchbase”
 
 ~~~mermaid
 flowchart TD
-    A["API lỗi khi thao tác Couchbase"] --> B{"Health/readiness đã include dependency?"}
-    B -->|Không| C["Health UP không phủ nhận lỗi DB"]
-    B -->|Có| D["Đọc contributor/status và timeout"]
-    C --> E["Xác minh DNS, TLS, auth, network"]
+    A["API errors on Couchbase operation"] --> B{"Did health/readiness include the dependency?"}
+    B -->|No| C["Health UP does not rule out DB errors"]
+    B -->|Yes| D["Read contributor/status and timeout"]
+    C --> E["Verify DNS, TLS, auth, network"]
     D --> E
-    E --> F{"KV operation theo đúng collection thành công?"}
-    F -->|Không| G["Kiểm tra RBAC, bucket/scope/collection, SDK endpoints"]
-    F -->|Có| H{"SQL++ query đúng hoạt động?"}
-    H -->|Không| I["Query Service, index online, EXPLAIN, timeout"]
-    H -->|Có| J["Mapping, cache, CAS, transaction, business logic"]
-    G --> K["Đo request errors / latency và khôi phục"]
+    E --> F{"KV operation on the right collection succeeds?"}
+    F -->|No| G["Check RBAC, bucket/scope/collection, SDK endpoints"]
+    F -->|Yes| H{"Right SQL++ query works?"}
+    H -->|No| I["Query Service, online index, EXPLAIN, timeout"]
+    H -->|Yes| J["Mapping, cache, CAS, transaction, business logic"]
+    G --> K["Measure request errors / latency and recovery"]
     I --> K
     J --> K
 ~~~
 
-**Trình tự điều tra thực tế:**
+**Practical investigation sequence:**
 
-1. **Khoanh vùng:** một instance, một vùng mạng hay toàn cluster? endpoint KV hay SQL++?
-2. **Xác nhận deployment:** image/config/secret/version vừa đổi gì?
-3. **Xem HTTP health và availability:** liveness/readiness trả status gì, group include ai?
-4. **Đọc log SDK đã khử nhạy cảm:** DNS, TLS, auth, timeout, permission hoặc index issue?
-5. **Kiểm tra một KV operation read-only đúng keyspace.**
-6. **Kiểm tra một SQL++ query read-only và EXPLAIN** nếu API truy vấn theo field lỗi.
-7. **Đối chiếu metric Couchbase và pod:** CPU/memory, query p99, index backlog, connection recovery.
-8. **Phân loại nguyên nhân:** cấu hình sai, quyền thiếu, dependency outage, index lag hay cache stale.
-9. **Khôi phục theo nguyên nhân:** sửa secret/network/RBAC, điều chỉnh index, kiểm soát tải, rollback deploy nếu cần.
-10. **Theo dõi sau khôi phục:** readiness ổn định, error rate giảm, query đạt SLO, không có retry storm.
+1. **Scope the blast radius:** one instance, one network zone, or the whole cluster? KV or SQL++ endpoints?
+2. **Confirm recent deployments:** what image/config/secret/version just changed?
+3. **Inspect HTTP health and availability:** what status do liveness/readiness return, and who is in the group?
+4. **Read sanitized SDK logs:** DNS, TLS, auth, timeout, permission, or index issue?
+5. **Run a read-only KV operation on the exact keyspace.**
+6. **Run a read-only SQL++ query and EXPLAIN** if field-based query APIs are failing.
+7. **Correlate Couchbase and pod metrics:** CPU/memory, query p99, index backlog, connection recovery.
+8. **Classify the root cause:** misconfiguration, missing permissions, dependency outage, index lag, or stale cache.
+9. **Remediate based on root cause:** fix secrets/network/RBAC, adjust indexes, control load, or roll back deployment if needed.
+10. **Monitor post-recovery:** stable readiness, dropping error rates, queries meeting SLOs, no retry storm.
 
-Không dùng cách “restart tất cả pod” như phản xạ mặc định trước khi biết nguyên nhân.
+Do not use “restart all pods” as a default reflex before identifying the root cause.
 
-## 31. Ma trận thiết kế health theo mục tiêu nghiệp vụ
+## 31. Health Design Matrix by Business Goal
 
-| Mẫu triển khai | Liveness | Readiness | Deep diagnostics |
+| Deployment Pattern | Liveness | Readiness | Deep Diagnostics |
 | --- | --- | --- | --- |
-| Orders API phụ thuộc KV cho hầu hết route | Process state | App state + KV/Couchbase lightweight | SQL++/index/CRUD smoke riêng |
-| Service báo cáo chủ yếu đọc read model | Process state | App state; xét dependency report riêng | Query/aggregate/read model freshness |
-| Gateway có fallback khi Couchbase lỗi | Process state | App state nếu fallback vẫn đáp ứng contract | Dependency alert và degrade metrics |
-| Batch worker không nhận HTTP traffic | Process/worker state | Theo giao thức/job scheduler phù hợp | Batch source/sink checks |
-| WebFlux API dùng reactive SDK | Process state | Reactive/lightweight dependency check | Reactive SQL++ synthetic riêng |
-| Nhiều route có dependency khác nhau | Process state | Cân nhắc chia deployment/service | Endpoint-specific functional monitors |
+| Orders API depending on KV for most routes | Process state | App state + lightweight KV/Couchbase | Separate SQL++/index/CRUD smoke test |
+| Reporting service mainly reading a read model | Process state | App state; consider separate report dependency | Query/aggregate/read model freshness |
+| Gateway with fallback when Couchbase fails | Process state | App state if fallback still meets contract | Dependency alerts and degrade metrics |
+| Batch worker receiving no HTTP traffic | Process/worker state | Appropriate protocol/job scheduler check | Batch source/sink checks |
+| WebFlux API using reactive SDK | Process state | Reactive/lightweight dependency check | Separate reactive SQL++ synthetic test |
+| Multiple routes with differing dependencies | Process state | Consider splitting deployments/services | Endpoint-specific functional monitors |
 
-Không copy một mẫu cho mọi service; đọc từ đặc điểm traffic, điều kiện thất bại chấp nhận được và SLO.
+Do not copy one template for every service; derive it from traffic characteristics, acceptable failure modes, and SLOs.
 
-## 32. Những lỗi thiết kế health check thường gặp
+## 32. Common Health-Check Design Mistakes
 
-1. **Chỉ thấy `Started` nên coi đã ready:** SDK có thể chưa thực hiện I/O cần thiết.
-2. **Đưa Couchbase vào liveness:** DB outage gây restart storm.
-3. **Cho health chạy SQL++ query nặng liên tục:** chính probe làm tăng tải.
-4. **Bỏ qua keyspace thật:** kết nối cluster OK nhưng thiếu collection/quyền của ứng dụng.
-5. **`SELECT RAW 1` được coi là kiểm tra index:** câu query không cần GSI của Orders.
-6. **Health `UP` được coi là bảo đảm mọi request đều thành công:** availability thay đổi theo thời gian.
-7. **Health và HTTP app nằm ở port khác nhưng chỉ probe management port:** app port chính có thể lỗi.
-8. **Health response phơi stack trace/topology/credential:** rủi ro bảo mật.
-9. **Mỗi probe tạo và xóa một document:** tạo write load và fixture leaks.
-10. **Không đặt timeout:** probe có thể chờ quá lâu hoặc tích tụ thread.
-11. **Timeout quá ngắn:** readiness flapping dù dependency chỉ spike nhẹ.
-12. **Không có cảnh báo runtime errors:** readiness UP nhưng Query API liên tục timeout.
-13. **Đánh đồng SQL++ consistency với connectivity:** index lag khác lỗi kết nối.
-14. **Đánh đồng cache với Couchbase:** ứng dụng có thể trả cached result dù backend down.
-15. **Khi DB outage, hạ mọi pod readiness mà không xét khả năng degrade:** service có thể mất toàn bộ endpoints.
-16. **Không kiểm thử recovery:** khi dependency trở lại, ứng dụng vẫn NotReady do state stale hoặc lỗi kết nối.
-17. **Retry vô hạn trong health indicator:** nhân tải đúng lúc hệ thống yếu.
-18. **Không version-pin cấu hình:** copy property từ Spring Boot generation khác mà không xác minh.
-19. **Giữ health check đồng bộ trên event loop reactive:** chặn các request khác.
-20. **Coi lỗi permission là lỗi transient:** retry không sửa được RBAC.
+1. **Seeing `Started` and assuming it is ready:** the SDK may not have performed required I/O yet.
+2. **Putting Couchbase in liveness:** a DB outage triggers a restart storm.
+3. **Running heavy SQL++ queries continuously in health checks:** the probes themselves add load.
+4. **Skipping the real keyspace:** cluster connection works, yet the app's collection or permissions are missing.
+5. **Treating `SELECT RAW 1` as an index check:** that query does not need Orders' GSI.
+6. **Treating health `UP` as a guarantee every request will succeed:** availability changes over time.
+7. **Serving health and app HTTP on different ports but probing only the management port:** the main app port may be broken.
+8. **Exposing stack traces/topology/credentials in health responses:** a security risk.
+9. **Creating and deleting a document on every probe:** creates write load and fixture leaks.
+10. **Setting no timeout:** probes can wait too long or pile up threads.
+11. **Setting timeouts too short:** readiness flaps even on minor dependency spikes.
+12. **Lacking alerts on runtime errors:** readiness is UP while Query APIs continually time out.
+13. **Equating SQL++ consistency with connectivity:** index lag differs from connection errors.
+14. **Equating cache with Couchbase:** the app may serve cached results even when the backend is down.
+15. **Dropping readiness on all pods during a DB outage without considering degradation:** the service can lose all endpoints.
+16. **Not testing recovery:** when the dependency returns, the app stays NotReady due to stale state or connection errors.
+17. **Infinite retries inside a health indicator:** multiplies load precisely when the system is weak.
+18. **Not version-pinning configuration:** copying properties from another Spring Boot generation without verifying.
+19. **Keeping synchronous health checks on the reactive event loop:** blocks other requests.
+20. **Treating permission errors as transient:** retries cannot fix RBAC.
 
-## 33. Bài tập thực hành
+## 33. Hands-On Exercises
 
-### Bài A — Chọn liveness và readiness
+### Exercise A — Choosing Liveness and Readiness
 
-Couchbase cluster unavailable trong ba phút, JVM vẫn khỏe và có thể nhận HTTP.
+The Couchbase cluster is unavailable for three minutes, while the JVM remains healthy and able to accept HTTP.
 
-**Hỏi:** Có nên để liveness DOWN không?
+**Question:** Should liveness report DOWN?
 
-**Hướng giải:** Thông thường không. Để liveness phản ánh tiến trình; readiness quyết định theo contract dependency. Nếu DB outage ảnh hưởng mọi pod, đánh giá cascading risk và cơ chế degrade.
+**Solution guide:** Usually no. Keep liveness reflecting the process; decide readiness from the dependency contract. If a DB outage affects all pods, assess cascading risk and degradation mechanisms.
 
-### Bài B — Cluster UP nhưng Order query lỗi
+### Exercise B — Cluster UP but Order Queries Fail
 
-Actuator Couchbase contributor UP. `findByCustomerId` báo lỗi do thiếu secondary index.
+The Actuator Couchbase contributor is UP. `findByCustomerId` fails due to a missing secondary index.
 
-**Hỏi:** Health có mâu thuẫn không?
+**Question:** Is health contradicting itself?
 
-**Hướng giải:** Không. Contributor có thể chỉ kiểm tra connectivity ở mức nào đó; nó không chứng minh index/query plan. Cần Query Service/index diagnostic hoặc smoke test riêng.
+**Solution guide:** No. The contributor may only check connectivity at a basic level; it does not prove index/query plans. You need a Query Service/index diagnostic or a separate smoke test.
 
-### Bài C — Chọn phép kiểm tra KV
+### Exercise C — Choosing a KV Check
 
-Dịch vụ chỉ cần xác minh `shop.sales.orders` đọc KV được. Developer dùng `Collection.exists("__probe__")` và nhận `exists() == false`.
+A service only needs to verify that `shop.sales.orders` can perform KV reads. A developer calls `Collection.exists("__probe__")` and gets `exists() == false`.
 
-**Hỏi:** Có nên báo DOWN?
+**Question:** Should it report DOWN?
 
-**Hướng giải:** Không, nếu lệnh KV hoàn tất bình thường. Key không tồn tại là một response hợp lệ; nếu muốn test dữ liệu sentinel thì đó là hợp đồng riêng.
+**Solution guide:** No, if the KV command completed normally. A non-existent key is a valid response; testing sentinel data is a separate contract.
 
-### Bài D — Đặt SQL++ trong readiness
+### Exercise D — Putting SQL++ in Readiness
 
-Một Kubernetes deployment có 100 pod. Mỗi pod cứ 2 giây chạy một SQL++ REQUEST_PLUS phức tạp trong readiness.
+A Kubernetes deployment has 100 pods. Every 2 seconds, each pod runs a complex `REQUEST_PLUS` SQL++ query in readiness.
 
-**Hỏi:** Vấn đề?
+**Question:** What is the problem?
 
-**Hướng giải:** Check quá đắt, có thể đợi index, tăng concurrency và kéo theo timeout/flapping. Dùng lightweight probe; chuyển query-depth validation sang synthetic monitor có giới hạn.
+**Solution guide:** The check is too expensive, may wait on indexes, increases concurrency, and leads to timeouts/flapping. Use a lightweight probe; move query-depth validation to a rate-limited synthetic monitor.
 
-### Bài E — Hai tầng phụ thuộc
+### Exercise E — Two Dependency Layers
 
-KV get thành công nhưng SQL++ `SELECT RAW 1` thất bại.
+KV get succeeds, but SQL++ `SELECT RAW 1` fails.
 
-**Hỏi:** Có thể kết luận Index Service offline không?
+**Question:** Can you conclude the Index Service is offline?
 
-**Hướng giải:** Chưa. Cần kiểm tra Query Service, RBAC và network; `SELECT RAW 1` không bắt buộc dùng GSI. Chỉ khi query thật và index state được kiểm tra mới có căn cứ về Index Service.
+**Solution guide:** Not yet. Check the Query Service, RBAC, and networking; `SELECT RAW 1` does not necessarily use GSI. Only when a real query and index state are inspected do you have evidence about the Index Service.
 
-### Bài F — Actuator chạy port riêng
+### Exercise F — Actuator on a Separate Port
 
-Kubernetes chỉ probe port management; main app port bị cấu hình sai nhưng management port vẫn UP.
+Kubernetes probes only the management port; the main app port is misconfigured while the management port still reports UP.
 
-**Hỏi:** Làm sao khắc phục?
+**Question:** How do you fix this?
 
-**Hướng giải:** Cấu hình health probes trên main serving port hoặc có kiểm tra end-to-end main HTTP path theo khả năng framework/version.
+**Solution guide:** Configure health probes on the main serving port or add an end-to-end check on the main HTTP path according to your framework/version capabilities.
 
-### Bài G — Reactive health
+### Exercise G — Reactive Health
 
-Một developer viết `Mono.just(blockingSdk.get(...))` để tạo reactive health indicator.
+A developer writes `Mono.just(blockingSdk.get(...))` to build a reactive health indicator.
 
-**Hỏi:** Có non-blocking không?
+**Question:** Is this non-blocking?
 
-**Hướng giải:** Không. Lệnh blocking chạy trước khi Publisher được tạo. Dùng API SDK reactive hoặc cô lập blocking I/O khỏi event loop và giới hạn timeout/concurrency.
+**Solution guide:** No. The blocking call executes before the Publisher is created. Use the reactive SDK API or isolate blocking I/O off the event loop and bound timeout/concurrency.
 
-### Bài H — Mất secret
+### Exercise H — Broken Secret
 
-Secret Couchbase bị thay sai, pod vẫn liveness UP và readiness DOWN.
+The Couchbase secret is rotated incorrectly; pods stay liveness UP and readiness DOWN.
 
-**Hỏi:** Xử lý như thế nào?
+**Question:** How should you handle it?
 
-**Hướng giải:** Kiểm tra auth errors và rollout/secret rotation; không tăng timeout hoặc restart vô hạn. Giữ liveness process và xử lý cấu hình sai như một lỗi deployment.
+**Solution guide:** Inspect auth errors and rollout/secret rotation; do not increase timeouts or restart endlessly. Keep process liveness and treat misconfiguration as a deployment failure.
 
-### Bài I — Cải thiện quan sát
+### Exercise I — Improving Observability
 
-Ứng dụng chỉ log `DB down` khi SQL++ timeout.
+The application only logs `DB down` when SQL++ times out.
 
-**Hỏi:** Cần bổ sung gì?
+**Question:** What should be added?
 
-**Hướng giải:** Operation type, keyspace, query vs KV, error category, timeout, duration, correlation ID, cluster/index metrics và trạng thái health contributor, không log secret.
+**Solution guide:** Operation type, keyspace, query vs. KV, error category, timeout, duration, correlation ID, cluster/index metrics, and health contributor status—without logging secrets.
 
-## 34. Checklist trước khi triển khai production
+## 34. Production Deployment Checklist
 
-- [ ] Đã định nghĩa rõ liveness, readiness, startup và deep diagnostics?
-- [ ] Liveness có độc lập với Couchbase và những dependency không thuộc process?
-- [ ] Readiness policy dựa trên contract của các route thực tế?
-- [ ] Đã cân nhắc rủi ro tất cả pod NotReady khi dependency chung outage?
-- [ ] Spring Boot Actuator/probes được bật trên phiên bản phù hợp?
-- [ ] Health group include đúng contributor đang tồn tại, không giả định tên?
-- [ ] Probe hoạt động trên đường port/path mà orchestrator thực sự dùng?
-- [ ] Endpoint health chỉ phơi status cần thiết và được bảo vệ phù hợp?
-- [ ] Cấu hình Couchbase connection string, TLS, DNS và secret đúng?
-- [ ] Bucket/scope/collection và RBAC phù hợp với app path?
-- [ ] KV check đọc-only, có timeout và không yêu cầu sentinel tồn tại?
-- [ ] Query/index check được tách khỏi liveness và có tần suất phù hợp?
-- [ ] `SELECT RAW 1` không bị hiểu nhầm là kiểm tra GSI?
-- [ ] Đã kiểm tra secondary index online và `EXPLAIN` cho query trọng yếu?
-- [ ] Startup không tạo index hoặc ghi/xóa document trong health handler?
-- [ ] Có timeout budget hợp lý với Kubernetes probe timeout?
-- [ ] SDK retry/concurrency không tạo load storm khi dependency lỗi?
-- [ ] Reactive health không block event loop?
-- [ ] Health output/logging không làm lộ credential, token hay PII?
-- [ ] Đã có metrics KV latency, Query Service, index backlog và API 5xx?
-- [ ] Đã kiểm thử trạng thái dependency down/up trong cluster lab?
-- [ ] Health `UP` không bị dùng thay cho integration test CAS/TTL/transaction?
-- [ ] Có smoke test sau deploy cho Repository/Template và Query path?
-- [ ] Có runbook khi pod ready nhưng API Couchbase vẫn lỗi?
-- [ ] Đã đo readiness flapping, startup duration và recovery behavior?
+- [ ] Clearly defined liveness, readiness, startup, and deep diagnostics?
+- [ ] Is liveness independent of Couchbase and non-process dependencies?
+- [ ] Is readiness policy based on actual route contracts?
+- [ ] Have you evaluated the risk of all pods going NotReady during a shared dependency outage?
+- [ ] Are Spring Boot Actuator/probes enabled on an appropriate version?
+- [ ] Does the health group include existing contributors accurately without guessing names?
+- [ ] Do probes hit the port/path the orchestrator actually uses?
+- [ ] Do health endpoints expose only the needed status and have proper protection?
+- [ ] Are Couchbase connection string, TLS, DNS, and secrets configured correctly?
+- [ ] Do bucket/scope/collection and RBAC match the application path?
+- [ ] Is the KV check read-only, bounded by timeout, and free of requiring sentinel existence?
+- [ ] Are query/index checks separated from liveness and run at an appropriate cadence?
+- [ ] Is `SELECT RAW 1` not mistaken for a GSI check?
+- [ ] Have secondary indexes been verified online and checked with `EXPLAIN` for critical queries?
+- [ ] Does startup avoid creating indexes or writing/deleting documents in health handlers?
+- [ ] Is the timeout budget reasonable relative to Kubernetes probe timeouts?
+- [ ] Do SDK retries/concurrency avoid causing load storms when dependencies fail?
+- [ ] Does reactive health avoid blocking the event loop?
+- [ ] Do health outputs/logs avoid leaking credentials, tokens, or PII?
+- [ ] Are metrics in place for KV latency, Query Service, index backlog, and API 5xx?
+- [ ] Have dependency down/up transitions been tested in a lab cluster?
+- [ ] Is health `UP` not used as a substitute for CAS/TTL/transaction integration tests?
+- [ ] Is there a post-deploy smoke test for Repository/Template and Query paths?
+- [ ] Is there a runbook for when pods are ready yet Couchbase API calls still fail?
+- [ ] Have readiness flapping, startup duration, and recovery behavior been measured?
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**1. Liveness nên báo DOWN khi Couchbase mất kết nối không?** Thường không; dependency outage không nhất thiết làm JVM chết hoặc treo.
+**1. Should liveness report DOWN when Couchbase loses connectivity?** Usually no; a dependency outage does not necessarily mean the JVM is dead or hung.
 
-**2. Readiness nên include Couchbase ở mọi ứng dụng?** Không. Phải xét mức độ phụ thuộc của traffic, fallback và nguy cơ cascading outage.
+**2. Should readiness include Couchbase in every application?** No. You must weigh traffic dependency, fallbacks, and cascading outage risks.
 
-**3. Health contributor `couchbase` UP có nghĩa SQL++ query nào cũng thành công?** Không. Chưa chắc nó kiểm tra đúng index, quyền hoặc keyspace.
+**3. Does the `couchbase` health contributor being UP mean every SQL++ query will succeed?** No. It does not necessarily check the right index, permissions, or keyspace.
 
-**4. `Collection.exists(key)` trả false có nghĩa KV unavailable?** Không. Một request thành công với document không tồn tại vẫn là phản hồi KV hợp lệ.
+**4. Does `Collection.exists(key)` returning false mean KV is unavailable?** No. A completed request for a non-existent document is still a valid KV response.
 
-**5. `SELECT RAW 1` chứng minh điều gì?** Query Service có thể thực thi một query tối giản, không chứng minh GSI Orders online.
+**5. What does `SELECT RAW 1` prove?** That the Query Service can execute a minimal query; it does not prove the Orders GSI is online.
 
-**6. Vì sao không nên write/delete sentinel ở mọi readiness probe?** Tăng mutation/index load, tạo fixture leaks và nguy cơ race dưới outage.
+**6. Why shouldn't you write/delete a sentinel on every readiness probe?** It increases mutation/index load, causes fixture leaks, and risks races during outages.
 
-**7. Readiness và liveness khác nhau về Kubernetes action?** Readiness điều khiển routing endpoint; liveness có thể dẫn tới restart.
+**7. How do readiness and liveness differ in Kubernetes actions?** Readiness controls endpoint routing; liveness can trigger restarts.
 
-**8. SDK initialization thành công có đủ để khẳng định connection hoạt động?** Không. Cần hiểu bootstrap/lazy I/O và thực hiện phép kiểm tra phù hợp.
+**8. Is successful SDK initialization enough to confirm connectivity works?** No. You must account for background bootstrap/lazy I/O and execute an appropriate check.
 
-**9. Tại sao REQUEST_PLUS không phù hợp mặc định cho health query nặng?** Nó có thể chờ GSI bắt kịp mutation, tăng probe latency và flapping.
+**9. Why is `REQUEST_PLUS` unsuitable by default for heavy health queries?** It may wait for GSI to catch up with mutations, increasing probe latency and flapping.
 
-**10. Mất auth credential xử lý bằng tăng timeout được không?** Không. Cần sửa secret/RBAC/cấu hình.
+**10. Can missing auth credentials be fixed by increasing timeouts?** No. You need to fix secrets/RBAC/configuration.
 
-**11. Reactive health indicator có nên gọi SDK blocking ngay trong `Mono.just`?** Không. Cách đó vẫn thực hiện blocking trước khi tạo Publisher.
+**11. Should a reactive health indicator call blocking SDK methods directly inside `Mono.just`?** No. That still executes blocking work before creating the Publisher.
 
-**12. Health readiness UP có loại trừ mọi lỗi runtime trong khoảng giữa hai probes?** Không. Availability và phụ thuộc thay đổi liên tục.
+**12. Does readiness health UP rule out all runtime errors between two probes?** No. Availability and dependencies change continuously.
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Kiểm tra kết nối Couchbase và trạng thái sẵn sàng của ứng dụng là hai vấn đề liên quan nhưng không đồng nhất.** Trong Spring Data Couchbase, một instance có thể đã khởi động, còn liveness và cổng HTTP nhưng chưa dùng được KV, Query Service hoặc một index cần thiết. Ngược lại, Couchbase tạm thời outage không phải lý do tự động restart mọi tiến trình Spring Boot.
+**Checking Couchbase connectivity and application readiness are related but not identical concerns.** In Spring Data Couchbase, an instance may have started, pass liveness, and listen on its HTTP port while still unable to use KV, the Query Service, or a required index. Conversely, a temporary Couchbase outage is not a reason to automatically restart every Spring Boot process.
 
-Hãy dùng **Spring Boot Actuator availability groups** để phản ánh liveness/readiness theo hợp đồng phục vụ; đưa **KV health check read-only, ngắn, có timeout** vào readiness khi thật sự cần, và tách **SQL++/GSI/CRUD smoke test** sang kiểm tra sâu có kiểm soát. Luôn đối chiếu DNS/TLS/RBAC, đúng bucket/scope/collection, phiên bản SDK/Boot và quan sát runtime errors, tail latency, Index Service metrics bên cạnh health status. Với các bất biến nghiệp vụ như CAS, TTL, transaction, durability hay read-after-write, cần test riêng chứ không suy ra từ một kết quả `UP`.
+Use **Spring Boot Actuator availability groups** to reflect liveness/readiness according to your service contract; include a **lightweight, read-only, timeout-bounded KV health check** in readiness when truly needed, and separate **SQL++/GSI/CRUD smoke tests** into controlled deep checks. Always verify DNS/TLS/RBAC, the right bucket/scope/collection, SDK/Boot versions, and monitor runtime errors, tail latency, and Index Service metrics alongside health status. For business invariants such as CAS, TTL, transactions, durability, or read-after-write, test them explicitly rather than inferring them from an `UP` result.
 
-Một health policy tốt giúp orchestrator đưa traffic đến đúng instance **mà không gây quá tải, restart storm hoặc cảm giác an toàn giả**; đó là nền tảng vận hành đáng tin cậy cho ứng dụng **SPRING_DATA_COUCHBASE**.
+A solid health policy helps the orchestrator route traffic to the right instances **without causing overload, restart storms, or a false sense of security**; that is the foundation of reliable operations for **SPRING_DATA_COUCHBASE** applications.

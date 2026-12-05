@@ -1,60 +1,60 @@
-# Chọn cổng và giao thức cho yêu cầu cân bằng tải
+# Selecting Ports and Protocols for Load-Balanced Requests
 
-## Mục tiêu trong chương Cân bằng tải
+## Goal in the Load Balancing chapter
 
-Trong module **SPRING_CLOUD_KUBERNETES**, Spring Cloud LoadBalancer giúp ứng dụng chọn đích gọi từ thông tin dịch vụ Kubernetes. Chọn đúng dịch vụ và đúng instance vẫn chưa đủ: request còn phải dùng đúng cổng, đúng HTTP hoặc HTTPS và đúng địa chỉ để xác minh chứng thư khi có TLS.
+In the **SPRING_CLOUD_KUBERNETES** module, Spring Cloud LoadBalancer helps applications choose a call target from Kubernetes service information. Choosing the right service and the right instance is still not enough: the request must also use the right port, the right HTTP or HTTPS protocol, and the right address for certificate verification when TLS is enabled.
 
-Bài này tập trung vào cách các quyết định đó phối hợp với nhau. Sau bài học, bạn có thể:
+This lesson focuses on how those decisions work together. After this lesson, you will be able to:
 
-- Phân biệt cổng Service, cổng backend và cổng quản trị.
-- Chọn đúng cấu hình cổng cho chế độ `POD` và `SERVICE`.
-- Hiểu mối liên hệ giữa tên cổng, `isSecure()`, scheme và URI request sau resolve.
-- Kiểm chứng đích thực tế thay vì chỉ đọc URL logic trong mã nguồn.
-- Chẩn đoán lỗi do chọn sai cổng hoặc sai giao thức trước khi thay đổi thuật toán cân bằng tải.
+- Distinguish Service ports, backend ports, and management ports.
+- Choose the proper port configuration for `POD` and `SERVICE` modes.
+- Understand the relationship between port names, `isSecure()`, scheme, and the resolved request URI.
+- Verify the actual target rather than only reading the logical URL in source code.
+- Diagnose errors caused by picking the wrong port or protocol before changing the load-balancing algorithm.
 
-Các ví dụ dùng ứng dụng gọi `checkout`, Service đích `catalog`, namespace `learning` và cluster domain giả định `cluster.local`. Phạm vi chính là Service `ClusterIP` thông thường có selector và backend HTTP/HTTPS. Headless Service, `ExternalName`, gRPC hay giao thức khác cần xem xét riêng theo implementation.
+The examples use caller application `checkout`, target Service `catalog`, namespace `learning`, and an assumed cluster domain `cluster.local`. The main scope is a standard `ClusterIP` Service with a selector and an HTTP/HTTPS backend. Headless Services, `ExternalName`, gRPC, or other protocols must be examined separately per implementation.
 
-## 1. Bốn thông tin phải khớp trước khi gửi request
+## 1. Four details that must align before sending a request
 
-Một request được cân bằng tải đi qua chuỗi quyết định:
+A load-balanced request goes through a chain of decisions:
 
 ```mermaid
 flowchart LR
-    A[URL logic: serviceId và đường dẫn] --> B[Tìm các đích phù hợp]
-    B --> C[Chọn đích và cổng]
-    C --> D[Xác định scheme HTTP hoặc HTTPS]
-    D --> E[Dựng URI để gửi request]
-    E --> F[HTTP client kết nối và kiểm tra TLS nếu có]
+    A[Logical URL: serviceId and path] --> B[Find eligible targets]
+    B --> C[Select target and port]
+    C --> D[Determine HTTP or HTTPS scheme]
+    D --> E[Build URI to send request]
+    E --> F[HTTP client connects and checks TLS if enabled]
 ```
 
-Cần đối chiếu bốn thông tin:
+Four details must be cross-checked:
 
-| Thông tin | Câu hỏi cần trả lời |
-|---|---|
-| Định danh dịch vụ | Có đang gọi đúng Service và namespace không? |
-| Host | Gọi trực tiếp Pod IP hay DNS của Service? |
-| Port | Dùng cổng ở phía Service hay cổng endpoint của Pod? |
-| Scheme | Listener đích nhận HTTP hay HTTPS? |
+| Detail | Question to answer |
+| --- | --- |
+| Service identifier | Are you calling the right Service and namespace? |
+| Host | Calling Pod IP directly or Service DNS? |
+| Port | Using the Service-side port or the Pod's endpoint port? |
+| Scheme | Does the target listener accept HTTP or HTTPS? |
 
-Ví dụ URL logic:
+Example logical URL:
 
 ```text
 https://catalog/api/identity
 ```
 
-Trong một HTTP client có tích hợp LoadBalancer, `catalog` được dùng làm định danh dịch vụ. Đích vật lý sẽ được xác định sau đó. Với HTTP client thông thường không tích hợp LoadBalancer, `catalog` chỉ là hostname được đưa cho cơ chế DNS của môi trường chạy. Hai đường gọi này có thể trông giống nhau trong mã nhưng vận hành khác nhau.
+In a LoadBalancer-integrated HTTP client, `catalog` is used as the service identifier. The physical target will be determined afterward. With a regular HTTP client without LoadBalancer integration, `catalog` is merely a hostname passed to the runtime environment's DNS mechanism. Both call paths can look identical in code yet behave differently.
 
-Không dùng việc “request đã vào một Pod nào đó” làm tiêu chí duy nhất. Request vào nhầm cổng quản trị cũng có thể nhận phản hồi HTTP, trong khi endpoint nghiệp vụ cần gọi vẫn chưa được sử dụng.
+Do not use “the request reached some Pod” as the sole criterion. A request hitting the wrong management port can still receive an HTTP response while the intended business endpoint remains unused.
 
-## 2. Đọc hợp đồng cổng của Service trước
+## 2. Read the Service's port contract first
 
-Giả sử ứng dụng `catalog` đã có ba listener độc lập:
+Suppose the `catalog` application already has three independent listeners:
 
-- HTTP nghiệp vụ trên `8080`.
-- HTTPS nghiệp vụ trên `8443` với TLS thực sự được cấu hình.
-- HTTP quản trị trên `9090` với chính sách truy cập riêng.
+- Business HTTP on `8080`.
+- Business HTTPS on `8443` with TLS actually configured.
+- Management HTTP on `9090` with a separate access policy.
 
-Service minh họa:
+Illustrative Service:
 
 ```yaml
 apiVersion: v1
@@ -84,46 +84,46 @@ spec:
       targetPort: 9090
 ```
 
-Đây là một ví dụ tài nguyên, không tự tạo các listener trong ứng dụng. Nếu backend chỉ có HTTPS `8443`, không công bố thêm cổng HTTP chỉ vì muốn dùng nguyên ví dụ.
+This is a resource example; it does not create listeners inside the application by itself. If the backend only serves HTTPS on `8443`, do not expose an extra HTTP port just to copy the example verbatim.
 
-| Tên cổng Service | Cổng qua Service | Cổng backend minh họa | Mục đích |
+| Service port name | Port via Service | Illustrative backend port | Purpose |
 |---|---:|---:|---|
-| `http` | 80 | 8080 | API nghiệp vụ HTTP |
-| `https` | 443 | 8443 | API nghiệp vụ HTTPS |
-| `management` | 9090 | 9090 | Health/metrics hoặc API quản trị được cho phép |
+| `http` | 80 | 8080 | Business HTTP API |
+| `https` | 443 | 8443 | Business HTTPS API |
+| `management` | 9090 | 9090 | Health/metrics or permitted management API |
 
-`port` là cổng Service công bố, còn `targetPort` là cổng backend được chuyển tới. Kubernetes cũng cho phép `targetPort` tham chiếu tên cổng của container; khi đó phải kiểm tra giá trị đã được phân giải trong endpoint. Xem [Service và ánh xạ cổng trong Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+`port` is the port exposed by the Service, while `targetPort` is the backend port traffic is forwarded to. Kubernetes also allows `targetPort` to reference a container port name; in that case, check the resolved value in the endpoints. See [Service and port mapping in Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-`protocol: TCP` mô tả giao thức vận chuyển. Nó không quyết định request phải là HTTP hay HTTPS. Tên cổng và `appProtocol`, nếu được sử dụng, cũng không tự tạo chứng thư hoặc bật TLS listener cho Spring Boot; các thành phần tích hợp diễn giải tín hiệu đó theo cơ chế của chúng.
+`protocol: TCP` describes the transport protocol. It does not determine whether the request must be HTTP or HTTPS. Port names and `appProtocol`, if used, also do not generate certificates or enable a TLS listener for Spring Boot; integrating components interpret those signals according to their own mechanisms.
 
-## 3. Xác định đang dùng POD hay SERVICE
+## 3. Identify whether POD or SERVICE is active
 
-Spring Cloud Kubernetes LoadBalancer có hai chế độ chính. Với mô hình Service của bài:
+Spring Cloud Kubernetes LoadBalancer has two primary modes. With this lesson's Service model:
 
-| Chế độ | Đích phía ứng dụng lựa chọn | Cổng cần thấy trong đích minh họa | Đường đi |
+| Mode | Target selected on app side | Port expected in illustrative target | Path |
 |---|---|---:|---|
-| `POD` | Instance do DiscoveryClient cung cấp, thường là endpoint Pod | 8443 khi chọn HTTPS | `checkout → PodIP:8443` |
-| `SERVICE` | Địa chỉ Service | 443 khi chọn HTTPS | `checkout → ServiceDNS:443 → Pod:8443` |
+| `POD` | Instance provided by DiscoveryClient, typically Pod endpoint | 8443 when HTTPS selected | `checkout → PodIP:8443` |
+| `SERVICE` | Service address | 443 when HTTPS selected | `checkout → ServiceDNS:443 → Pod:8443` |
 
-Quy tắc chế độ và chọn cổng Service được mô tả trong [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html). Phải kiểm tra starter/auto-configuration thực tế để biết cấu hình này đang tác động đến đường gọi nào.
+Mode and Service port selection rules are described in [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html). Inspect the actual starter/auto-configuration to know which call path this configuration affects.
 
 ```mermaid
 flowchart TB
-    C[checkout] -->|POD: HTTPS đến 10.42.2.17:8443| P1[Pod catalog A]
-    C -->|SERVICE: HTTPS đến catalog...:443| S[Service catalog]
-    S -->|Chuyển tiếp đến :8443| P1
-    S -->|Chuyển tiếp đến :8443| P2[Pod catalog B]
+    C[checkout] -->|POD: HTTPS to 10.42.2.17:8443| P1[Pod catalog A]
+    C -->|SERVICE: HTTPS to catalog...:443| S[Service catalog]
+    S -->|Forwards to :8443| P1
+    S -->|Forwards to :8443| P2[Pod catalog B]
 ```
 
-Đừng lấy cổng Service `443` ghép với Pod IP rồi mặc định có listener tại đó. Cũng đừng lấy DNS Service ghép với `8443` nếu Service chỉ công bố HTTPS trên `443`.
+Do not pair Service port `443` with a Pod IP and assume a listener exists there. Nor should you pair Service DNS with `8443` when the Service only exposes HTTPS on `443`.
 
-Trong chế độ `SERVICE`, ứng dụng lựa chọn đích ở mức Service; việc đưa kết nối tới Pod còn phụ thuộc cơ chế mạng Kubernetes và hạ tầng liên quan. Kết nối HTTP được tái sử dụng có thể tiếp tục tới cùng một backend. Không kỳ vọng cứ mỗi request qua cùng một kết nối là một Pod khác phải được chọn.
+In `SERVICE` mode, the application selects the target at the Service level; routing the connection to a Pod depends on Kubernetes networking and related infrastructure. Reused HTTP connections may keep reaching the same backend. Do not expect every request over the same connection to pick a different Pod.
 
-## 4. Chọn cổng khi dùng POD
+## 4. Selecting ports when using POD
 
-### 4.1. Cấu hình hướng đến DiscoveryClient
+### 4.1. Configuration targeting DiscoveryClient
 
-Chế độ `POD` lấy instance qua DiscoveryClient. Với dịch vụ nhiều cổng, hãy khai báo ý định chọn cổng ở lớp discovery:
+`POD` mode retrieves instances via DiscoveryClient. For multi-port services, declare port-selection intent at the discovery layer:
 
 ```yaml
 spring:
@@ -137,7 +137,7 @@ spring:
         mode: POD
 ```
 
-Trong Service minh họa, label sau cũng đã diễn đạt cổng chính:
+In the illustrative Service, the following label also expresses the primary port:
 
 ```yaml
 metadata:
@@ -145,20 +145,20 @@ metadata:
     primary-port-name: https
 ```
 
-Khi có nhiều cổng, giá trị label `primary-port-name` của từng Service được ưu tiên so với thuộc tính chung `spring.cloud.kubernetes.discovery.primary-port-name`. Vì vậy, đổi thuộc tính client sang `http` nhưng để label của `catalog` là `https` không nhất thiết đổi được cổng của `catalog`.
+When multiple ports exist, the per-Service `primary-port-name` label takes precedence over the global `spring.cloud.kubernetes.discovery.primary-port-name` property. Therefore, changing the client property to `http` while leaving `catalog`'s label as `https` will not necessarily change `catalog`'s port.
 
-Tóm tắt lựa chọn đối với danh sách cổng endpoint trong implementation được tham chiếu:
+Summary of selection over endpoint port lists in the referenced implementation:
 
-1. Một cổng: dùng cổng duy nhất.
-2. Nhiều cổng: thử tên chính từ label Service, hoặc thuộc tính chung nếu không có label.
-3. Nếu chưa chọn được: thử tên `https`, rồi `http`.
-4. Cuối cùng có thể rơi về một cổng đầu tiên trong tập cổng; không nên dựa vào lựa chọn dự phòng này.
+1. One port: uses the single port.
+2. Multiple ports: tries the primary name from the Service label, or the global property if no label is present.
+3. If still unresolved: tries `https`, then `http`.
+4. Finally, it may fall back to the first port in the port set; do not rely on this fallback choice.
 
-Trường hợp không có cổng usable phải được xem là dữ liệu không đủ để gọi nghiệp vụ. Chi tiết lựa chọn và thứ tự fallback có trong [DiscoveryClientUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java); đối chiếu tag đúng phiên bản khi triển khai.
+Cases with no usable port must be treated as insufficient data for business calls. Selection details and fallback ordering are in [DiscoveryClientUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java); check the tag matching your deployed version.
 
-### 4.2. Kết quả mong đợi của ví dụ
+### 4.2. Expected outcome for the example
 
-Nếu endpoint đã phân giải đúng `https → 8443`, một instance có thể được mô tả:
+If the endpoint properly resolves `https → 8443`, an instance can be described as:
 
 ```text
 serviceId = catalog
@@ -168,17 +168,17 @@ scheme    = https
 secure    = true
 ```
 
-Đó là dữ liệu minh họa, không phải kết quả đọc từ cluster. Điểm cần kiểm chứng là tổ hợp **Pod IP + cổng endpoint + scheme**, thay vì sao chép cổng `443` từ Service.
+This is illustrative data, not output read from a cluster. What needs verification is the combination **Pod IP + endpoint port + scheme**, rather than copying port `443` from the Service.
 
-Chỉ đặt `spring.cloud.kubernetes.loadbalancer.port-name: https` rồi giữ đường `POD` không thay thế cho việc cấu hình cổng của DiscoveryClient. Hai thuộc tính nằm ở hai cơ chế lựa chọn khác nhau.
+Setting only `spring.cloud.kubernetes.loadbalancer.port-name: https` while staying on the `POD` path does not substitute for DiscoveryClient port configuration. The two properties sit in two different selection mechanisms.
 
-Nếu dùng HTTP DiscoveryClient qua Discovery Server, phần suy ra cổng từ tài nguyên Kubernetes diễn ra phía server. Cần đặt cấu hình discovery phù hợp ở thành phần tạo instance; đổi một thuộc tính chỉ ở ứng dụng tiêu thụ kết quả có thể không thay đổi dữ liệu server trả về.
+If using HTTP DiscoveryClient via Discovery Server, deriving ports from Kubernetes resources happens on the server side. Configure discovery properly on the component producing instances; changing a property solely in the consuming application may not alter the data returned by the server.
 
-## 5. Chọn cổng khi dùng SERVICE
+## 5. Selecting ports when using SERVICE
 
-### 5.1. Cấu hình tên cổng Service
+### 5.1. Configuring the Service port name
 
-Ví dụ client chọn HTTPS qua Service:
+Example client choosing HTTPS through Service:
 
 ```yaml
 spring:
@@ -193,11 +193,11 @@ spring:
         cluster-domain: cluster.local
 ```
 
-`port-name` là tên cổng, không phải số cổng. Giá trị `https` cần khớp `spec.ports[].name` trong Service.
+`port-name` is a port name, not a port number. The value `https` must match `spec.ports[].name` in the Service.
 
-Đối với chế độ này: Service không có cổng bị bỏ qua; Service một cổng dùng cổng đó; Service nhiều cổng được chọn theo `port-name` và có thể rơi về cổng đầu tiên nếu không tìm thấy tên. Tên mặc định là `http`. Đừng coi sai tên là tình huống chắc chắn làm ứng dụng dừng ngay; cần kiểm tra đích đã chọn.
+For this mode: a Service without ports is skipped; a single-port Service uses that port; a multi-port Service selects by `port-name` and may fall back to the first port if the name is not found. The default name is `http`. Do not assume a wrong name will definitely halt the application immediately; inspect the selected target.
 
-Ví dụ kỳ vọng:
+Expected example:
 
 ```text
 serviceId = catalog
@@ -206,31 +206,31 @@ port      = 443
 scheme    = https
 ```
 
-Các key `mode`, `port-name` và `cluster-domain` được liệt kê trong [phụ lục cấu hình Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Dạng `portName` trong một số ví dụ tài liệu là cách viết tương ứng qua cơ chế binding; bài này dùng `port-name` trong YAML.
+The keys `mode`, `port-name`, and `cluster-domain` are listed in the [Spring Cloud Kubernetes configuration appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). The `portName` form in some doc examples is the corresponding spelling via relaxed binding; this lesson uses `port-name` in YAML.
 
-### 5.2. Các trường hợp dễ chọn nhầm
+### 5.2. Common mis-selection scenarios
 
-| Cấu hình hoặc tài nguyên | Điều cần kiểm tra |
+| Config or resource | What to inspect |
 |---|---|
-| Service có cả `http` và `https`, client để mặc định tên cổng | Client có thể chọn `http` thay vì HTTPS mong muốn |
-| Client đặt `port-name: https`, Service đặt tên `https-api` | Tên không khớp; kiểm tra có bị chọn cổng dự phòng không |
-| Service chỉ có cổng `management` | Cơ chế một cổng có thể chọn chính cổng đó |
-| Service có label `primary-port-name: https`, client `SERVICE` chọn `http` | Label discovery không thay thế quy tắc `port-name` của chế độ Service |
-| Chuyển `POD` sang `SERVICE` nhưng giữ kỳ vọng cổng 8443 | Kiểm tra lại cổng Service; ví dụ này cần 443 |
+| Service has both `http` and `https`, client leaves default port name | Client may pick `http` instead of intended HTTPS |
+| Client sets `port-name: https`, Service names it `https-api` | Name mismatch; check whether fallback picked another port |
+| Service only has `management` port | Single-port rule may select that port |
+| Service has label `primary-port-name: https`, `SERVICE` client picks `http` | Discovery label does not replace Service mode's `port-name` rule |
+| Switched `POD` to `SERVICE` but still expecting port 8443 | Re-check Service port; this example requires 443 |
 
-Nếu nhiều dịch vụ dùng những tên cổng nghiệp vụ khác nhau, một giá trị tên cổng chung có thể không phù hợp với tất cả. Nên thống nhất hợp đồng đặt tên, tách Service theo mục đích, hoặc cấu hình lựa chọn riêng bằng cơ chế được phiên bản hỗ trợ. Không đoán một prefix cấu hình theo từng service rồi mặc định thư viện sẽ đọc nó.
+If multiple services use different business port names, a single global port name value may not fit all of them. Standardize naming contracts, split Services by purpose, or configure per-service selection via a mechanism supported by your version. Do not guess a per-service config prefix and assume the library will read it.
 
-Một Service nghiệp vụ tách riêng khỏi Service quản trị thường giúp ý định rõ hơn. Tuy nhiên, phân tách cổng hoặc Service chưa phải cơ chế phân quyền; vẫn phải thiết kế chính sách mạng và xác thực cho API quản trị.
+Separating the business Service from the management Service usually makes intent clearer. However, separating ports or Services is not an authorization mechanism; network policies and authentication must still be designed for the management API.
 
-## 6. Chọn giao thức sau khi đã xác định cổng
+## 6. Selecting the protocol after the port is determined
 
-### 6.1. Tín hiệu HTTPS
+### 6.1. HTTPS signals
 
-Cơ chế mặc định được tài liệu discovery mô tả xét label Service `secured`, annotation cùng tên khi không có label, danh sách `spring.cloud.kubernetes.discovery.known-secure-ports` mặc định `[443, 8443]`, rồi tên cổng `https`. Những giá trị bật gồm `true`, `on`, `yes`, `1`. Xem [nhận diện secure trong DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+The default mechanism described in the discovery documentation checks the Service label `secured`, the same-named annotation when the label is absent, the `spring.cloud.kubernetes.discovery.known-secure-ports` list defaulting to `[443, 8443]`, and then the port name `https`. Truthy values include `true`, `on`, `yes`, and `1`. See [secure detection in DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Điều quan trọng là tín hiệu phải áp dụng đúng **cổng đã chọn**. Một tên cổng riêng như `tls-api` không nên được mặc định có cùng ý nghĩa với tên chính xác `https` đối với mọi implementation.
+Crucially, the signal must apply to the **selected port**. A custom port name like `tls-api` should not be assumed to carry the same meaning as the exact name `https` across all implementations.
 
-Nếu toàn bộ đường gọi của một Service được thiết kế là HTTPS và cần khai báo rõ, có thể dùng label:
+If an entire Service's call path is designed for HTTPS and needs explicit declaration, a label can be used:
 
 ```yaml
 metadata:
@@ -238,33 +238,33 @@ metadata:
     secured: "true"
 ```
 
-Đừng gắn cờ này thiếu cân nhắc lên Service công bố cả HTTP, HTTPS và management. Nếu một client chọn listener HTTP nhưng vẫn nhận cờ secure ở mức Service, request có thể cố bắt tay TLS với listener không hỗ trợ TLS. Service đa cổng trong ví dụ đầu bài chủ ý không dùng cờ HTTPS chung.
+Do not attach this flag indiscriminately to a Service exposing HTTP, HTTPS, and management together. If a client chooses the HTTP listener yet still inherits a Service-level secure flag, requests may attempt a TLS handshake with a non-TLS listener. The multi-port Service in the opening example intentionally omits a blanket HTTPS flag.
 
-Với HTTPS trên cổng riêng, danh sách nhận diện có thể cần mở rộng ở thành phần xác định secure. Phải xét số cổng tương ứng với đường `POD` hoặc `SERVICE`, đồng thời giữ các giá trị vẫn cần sử dụng. Thêm một số vào danh sách nhận diện không tự bật TLS trên số cổng đó.
+For HTTPS on a custom port, the recognition list may need extending on the component determining security. Account for the port number corresponding to the `POD` or `SERVICE` path, while preserving values still needed. Adding a number to the recognition list does not automatically enable TLS on that port.
 
-### 6.2. URI logic không phải cơ chế chọn cổng
+### 6.2. The logical URI is not a port selection mechanism
 
-Trong đường dựng lại URI dùng công cụ của Spring Cloud Commons, host và cổng được lấy từ instance đã chọn; scheme có thể đến từ `ServiceInstance.getScheme()` hoặc được suy ra khi implementation không cung cấp scheme. Xem [LoadBalancerUriTools](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/LoadBalancerUriTools.java).
+On the URI reconstruction path using Spring Cloud Commons utilities, host and port are taken from the selected instance; scheme may come from `ServiceInstance.getScheme()` or be derived when the implementation supplies no scheme. See [LoadBalancerUriTools](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/LoadBalancerUriTools.java).
 
-Vì vậy, đoạn sau không phải cách đáng tin cậy để ép thuật toán chọn cổng HTTPS:
+Therefore, the following is not a reliable way to force selection of the HTTPS port:
 
 ```text
 https://catalog:8443/api/identity
 ```
 
-Nếu instance được chọn có cổng khác, cổng trong URI logic có thể bị thay trong bước reconstruction. Muốn chọn `https`, hãy cấu hình cổng tại đúng nguồn instance hoặc bộ chọn Service.
+If the selected instance carries a different port, the port in the logical URI can be replaced during the reconstruction step. To select `https`, configure the port at the actual instance source or Service selector.
 
-Tương tự, chữ `https` trong URI ban đầu không tự làm listener được chọn hỗ trợ TLS. Với implementation trả scheme rõ ràng, scheme đó còn có thể được ưu tiên khi dựng URI. Không dùng riêng chuỗi URL trong mã làm bằng chứng cho một chính sách bắt buộc HTTPS.
+Similarly, the letters `https` in the initial URI do not make the chosen listener support TLS. With an implementation returning an explicit scheme, that scheme may even take precedence during URI construction. Do not rely solely on a URL string in code as proof of an HTTPS-enforcement policy.
 
-`DefaultKubernetesServiceInstance` biểu diễn scheme và URI dựa trên trạng thái secure trong implementation được tham chiếu. Chi tiết nằm tại [DefaultKubernetesServiceInstance](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java). Cần kiểm chứng implementation đang dùng nếu có wrapper, DiscoveryServer, HTTP interface client hoặc integration khác.
+`DefaultKubernetesServiceInstance` represents scheme and URI based on secure status in the referenced implementation. Details are in [DefaultKubernetesServiceInstance](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java). Verify your active implementation if wrappers, DiscoveryServer, HTTP interface clients, or other integrations are involved.
 
-Nếu nghiệp vụ bắt buộc HTTPS, hãy có kiểm tra cấu hình/đích và quan sát ở đường gửi request thực tế. Không để một cổng dự phòng hoặc metadata cũ âm thầm làm request đi sai chính sách.
+If business rules mandate HTTPS, enforce config/target checks and observe the live outbound request path. Do not let a fallback port or stale metadata silently route requests out of policy.
 
-## 7. Ví dụ HTTP client có cân bằng tải
+## 7. Load-balanced HTTP client example
 
-Ứng dụng cần một implementation LoadBalancer và tích hợp Kubernetes phù hợp với bộ phiên bản Spring Cloud đang dùng. Hai starter Kubernetes được tài liệu mô tả là bản dựa trên Fabric8 và bản dựa trên Kubernetes Java Client. Chọn một hướng phù hợp; không thêm nhiều Kubernetes client chỉ để thử xem hướng nào hoạt động.
+The application needs a LoadBalancer implementation and a Kubernetes integration matching the Spring Cloud version suite in use. The two Kubernetes starters described in documentation are Fabric8-based and Kubernetes Java Client-based. Choose one suitable path; do not add multiple Kubernetes clients just to test which one works.
 
-Ví dụ cấu hình một `RestTemplate` có tích hợp LoadBalancer trong ứng dụng servlet đã có các dependency cần thiết:
+Example configuring a LoadBalancer-integrated `RestTemplate` in a servlet application that already has the required dependencies:
 
 ```java
 package example.checkout;
@@ -285,7 +285,7 @@ public class CatalogHttpConfiguration {
 }
 ```
 
-Đoạn sử dụng:
+Usage snippet:
 
 ```java
 package example.checkout;
@@ -311,15 +311,15 @@ public class CatalogClient {
 }
 ```
 
-Giả định `catalog` có endpoint `/api/identity` để thực hành. Chuỗi URL thể hiện ý định gọi HTTPS; các cấu hình ở phần trước vẫn phải làm cho instance được chọn thực sự có cổng và scheme tương ứng.
+Assume `catalog` has endpoint `/api/identity` for practice. The URL string expresses intent to call HTTPS; the earlier configuration must still ensure the selected instance actually has the corresponding port and scheme.
 
-Đây là ví dụ tích hợp tối thiểu. HTTP transport cần được cấu hình thêm timeout, trust material, xác thực và quan sát phù hợp với ứng dụng. `new RestTemplate()` không tự cài CA nội bộ từ một Secret vào JVM.
+This is a minimal integration example. HTTP transport still needs timeouts, trust material, authentication, and observability configured for the application. `new RestTemplate()` does not automatically install an internal CA from a Secret into the JVM.
 
-Cách dùng service name trong URI và `@LoadBalanced` được mô tả trong [Spring Cloud Commons: LoadBalancer client](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html). Nếu dùng WebClient, RestClient hay Feign, cấu hình đúng integration của loại client đó; không mặc định một annotation trên bean khác sẽ tác động đến mọi lời gọi HTTP.
+Using service names in URIs and `@LoadBalanced` is described in [Spring Cloud Commons: LoadBalancer client](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html). If using WebClient, RestClient, or Feign, configure the proper integration for that client type; do not assume an annotation on another bean affects every HTTP call.
 
-## 8. Quan sát đích đã chọn
+## 8. Observing the selected target
 
-Chỉ xem log đầu vào `https://catalog/...` chưa cho biết cổng vật lý. Với đường RestTemplate và integration hỗ trợ `LoadBalancerRequestTransformer`, có thể thêm quan sát instance trong profile thực hành:
+Looking only at input logs showing `https://catalog/...` does not tell you the physical port. On the RestTemplate path and integrations supporting `LoadBalancerRequestTransformer`, you can add instance observation in a lab profile:
 
 ```java
 package example.checkout;
@@ -357,9 +357,9 @@ public class LoadBalancerDebugConfiguration {
 }
 ```
 
-Hook này quan sát instance được lựa chọn, giữ nguyên request và không chọn lại một instance khác. Hợp đồng hook nằm tại [LoadBalancerRequestTransformer](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/LoadBalancerRequestTransformer.java).
+This hook observes the selected instance, returns the request unmodified, and does not re-select another instance. The hook contract is at [LoadBalancerRequestTransformer](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/LoadBalancerRequestTransformer.java).
 
-Kết quả minh họa ở hai lần chạy với hai chế độ khác nhau:
+Illustrative output from two runs in two different modes:
 
 ```text
 POD:
@@ -369,51 +369,51 @@ SERVICE:
 Chosen service=catalog host=catalog.learning.svc.cluster.local port=443 secure=true scheme=https
 ```
 
-Log trên không chứng minh bắt tay TLS đã thành công. Kết hợp với log/trace của HTTP transport hoặc phản hồi backend để xác nhận URI cuối cùng và kết quả gửi request. Tránh in token, toàn bộ header hoặc query chứa dữ liệu nhạy cảm khi chẩn đoán.
+The logs above do not prove the TLS handshake succeeded. Combine them with HTTP transport logs/traces or backend responses to confirm the final URI and request result. Avoid printing tokens, full headers, or queries containing sensitive data while diagnosing.
 
-Việc gọi `DiscoveryClient.getInstances("catalog")` riêng rất hữu ích trong `POD`, nhưng không luôn phản ánh đúng bộ chọn Service của đường `SERVICE`. Quan sát ngay đường LoadBalancer đang gửi request giúp tránh so sánh hai nguồn địa chỉ khác nhau.
+Calling `DiscoveryClient.getInstances("catalog")` directly is very useful in `POD`, but does not always reflect the Service selector of the `SERVICE` path. Observing the LoadBalancer path actively sending the request avoids comparing two different address sources.
 
-## 9. HTTPS phải đúng với chặng kết nối thực tế
+## 9. HTTPS must match the actual connection hop
 
-### 9.1. Khi ứng dụng trong Pod kết thúc TLS
+### 9.1. When the application in the Pod terminates TLS
 
-Nếu `catalog` nhận HTTPS tại `8443`, đường `POD` yêu cầu HTTP client xác minh chứng thư theo host thực tế của endpoint. Chứng thư chỉ chứa DNS SAN `catalog.learning.svc.cluster.local` có thể không khớp Pod IP `10.42.2.17`.
+If `catalog` accepts HTTPS on `8443`, the `POD` path requires the HTTP client to verify the certificate against the endpoint's actual host. A certificate containing only the DNS SAN `catalog.learning.svc.cluster.local` may not match Pod IP `10.42.2.17`.
 
-Đường `SERVICE` trong ví dụ dùng DNS Service và cổng `443`; tên đó có thể phù hợp với một chứng thư được cấp cho DNS Service. Tuy nhiên vẫn cần CA được tin cậy và listener backend thực sự nói TLS. Không tắt hostname verification để che việc đổi đường gọi làm tên đích không còn khớp chứng thư.
+The `SERVICE` path in the example uses Service DNS and port `443`; that name can match a certificate issued for Service DNS. Even so, a trusted CA and a backend listener actually speaking TLS are still required. Do not disable hostname verification to hide a path change that broke certificate name matching.
 
-### 9.2. Khi Ingress kết thúc TLS
+### 9.2. When Ingress terminates TLS
 
-Ví dụ URL công khai `https://catalog.example.test` đi qua Ingress, còn backend Service chuyển đến HTTP `8080`. Client nội bộ gọi thẳng Service hoặc Pod đang đi một chặng khác, không đi qua listener TLS của Ingress.
+For example, public URL `https://catalog.example.test` passes through Ingress, while the backend Service routes to HTTP `8080`. An internal client calling the Service or Pod directly takes a different hop and does not traverse the Ingress TLS listener.
 
-Không gắn `secured: "true"` lên backend HTTP chỉ vì URL công khai là HTTPS. Nếu yêu cầu bảo vệ chặng nội bộ, cần triển khai TLS hoặc cơ chế mã hóa phù hợp cho chính chặng đó rồi cập nhật cổng và tín hiệu discovery.
+Do not attach `secured: "true"` to an HTTP backend just because the public URL is HTTPS. If the internal hop requires protection, deploy TLS or an appropriate encryption mechanism for that hop itself and then update ports and discovery signals.
 
-### 9.3. Khi service mesh đảm nhiệm mTLS
+### 9.3. When a service mesh handles mTLS
 
-Nếu ứng dụng nói HTTP với proxy và các proxy nói mTLS với nhau, scheme ứng dụng cần gửi vẫn phụ thuộc vào listener mà client sử dụng. Việc hạ tầng có mTLS không tự có nghĩa mọi `ServiceInstance` phải khai báo HTTPS.
+If the application speaks HTTP to a proxy and proxies speak mTLS to each other, the scheme the application must send still depends on the listener the client talks to. Having infrastructure mTLS does not automatically mean every `ServiceInstance` must declare HTTPS.
 
-Cổng đúng, giao thức đúng, chứng thư đúng và quyền nghiệp vụ hợp lệ là những điều kiện cần kiểm tra riêng. Cờ secure là thông tin định tuyến/giao thức; nó không phải kết quả xác minh TLS hoặc bằng chứng đã được cấp quyền gọi API.
+Correct port, correct protocol, valid certificate, and valid business authorization are conditions to verify separately. The secure flag is routing/protocol metadata; it is neither TLS verification output nor proof of API authorization.
 
-## 10. Quy trình thực hành chọn cổng và giao thức
+## 10. Practice workflow for selecting ports and protocols
 
-### Bước 1: Ghi rõ đường đi mong muốn
+### Step 1: Write down the intended path
 
-Ví dụ một mục tiêu kiểm chứng:
+Example verification goal:
 
 ```text
 Caller: checkout
-Đích logic: catalog
+Logical target: catalog
 Namespace: learning
-Mục đích: HTTPS cho API nghiệp vụ
-POD: kỳ vọng endpoint Pod :8443
-SERVICE: kỳ vọng Service DNS :443
-Quản trị :9090: không dùng cho request nghiệp vụ này
+Purpose: HTTPS for business API
+POD: expects Pod endpoint :8443
+SERVICE: expects Service DNS :443
+Management :9090: unused for this business request
 ```
 
-Hai chế độ là hai lần cấu hình/thực hành riêng. Không đồng thời kỳ vọng cả hai đường đi xuất hiện từ một giá trị `mode`.
+The two modes are two separate configurations/test runs. Do not expect both paths to appear simultaneously from one `mode` value.
 
-### Bước 2: Đối chiếu tài nguyên và cấu hình có hiệu lực
+### Step 2: Cross-check resources and effective configuration
 
-Các lệnh chỉ đọc dành cho người thực hành có quyền truy cập:
+Read-only commands for practitioners with access permissions:
 
 ```bash
 kubectl get service catalog -n learning -o yaml
@@ -421,51 +421,51 @@ kubectl get endpointslices -n learning -l kubernetes.io/service-name=catalog -o 
 kubectl get pods -n learning -l app=catalog -o wide
 ```
 
-Đọc tên cổng, ánh xạ endpoint, địa chỉ backend và readiness. Nếu implementation dùng Endpoints hoặc nguồn discovery khác, kiểm tra tài nguyên tương ứng. EndpointSlice thể hiện trạng thái tài nguyên hữu ích nhưng không tự chứng minh LoadBalancer đã làm mới cache theo cùng thời điểm.
+Read port names, endpoint mappings, backend addresses, and readiness. If the implementation uses Endpoints or another discovery source, inspect the corresponding resource. EndpointSlice shows useful resource state, but does not prove LoadBalancer refreshed its cache at that exact moment.
 
-Xác nhận profile, mode, tên cổng cấu hình và label Service không mâu thuẫn. Nếu log lỗi đọc Kubernetes API do RBAC, giải quyết quyền đọc đúng tài nguyên trước; đổi tên cổng không sửa được lỗi quyền.
+Verify that profile, mode, configured port name, and Service labels do not conflict. If logs show Kubernetes API read errors due to RBAC, resolve read permissions on the proper resources first; changing port names will not fix permission errors.
 
-### Bước 3: Gọi qua chính HTTP client đã tích hợp
+### Step 3: Call through the integrated HTTP client itself
 
-Kích hoạt quan sát phù hợp, gọi `CatalogClient.identity()` và ghi nhận:
+Enable appropriate observation, call `CatalogClient.identity()`, and record:
 
-- Service ID, host, cổng và scheme đã chọn.
-- URI được HTTP transport gửi đi.
-- Kết quả TLS nếu dùng HTTPS.
-- Instance backend thực sự xử lý request khi endpoint thực hành cho biết danh tính.
+- Selected service ID, host, port, and scheme.
+- URI sent by the HTTP transport.
+- TLS outcome when using HTTPS.
+- Which backend instance actually processed the request when the lab endpoint reports identity.
 
-Một lệnh `curl https://catalog...` thông thường không đi qua interceptor của Spring. Nó có thể xác nhận DNS, Service và TLS trên đường trực tiếp, nhưng chưa chứng minh `@LoadBalanced` đã chọn đúng đích.
+A regular `curl https://catalog...` command bypasses Spring's interceptor. It can confirm DNS, Service, and TLS on a direct path, but does not prove `@LoadBalanced` chose the right target.
 
-### Bước 4: Kiểm tra toàn bộ backend liên quan
+### Step 4: Check all involved backends
 
-Nếu nhiều Pod cùng phục vụ, bảo đảm chúng có listener đúng và chứng thư hợp lệ. Một lần gọi thành công có thể chỉ đi vào Pod đã cập nhật, trong khi Pod cũ còn gây lỗi ngắt quãng.
+If multiple Pods serve traffic, ensure they all have the right listener and valid certificates. One successful call might simply have hit an updated Pod while an older Pod still causes intermittent errors.
 
-Trong quá trình đổi cổng, cần đồng bộ thứ tự triển khai listener, Service, metadata và cấu hình client để tránh một khoảng thời gian các bên diễn giải khác nhau. Readiness nên kiểm tra khả năng phục vụ phù hợp; một probe TCP hoặc health HTTP ở cổng khác chưa xác minh đường HTTPS nghiệp vụ.
+During port changes, synchronize deployment order across listeners, Services, metadata, and client configuration to prevent a window where parties interpret ports differently. Readiness should probe appropriate serving capability; a TCP probe or HTTP health check on another port does not verify the business HTTPS path.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Troubleshooting common issues
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Hành động có ích |
+| Symptom | Hypothesis to check | Useful action |
 |---|---|---|
-| Gọi Pod IP nhưng dùng cổng 443 và bị refused | Lấy nhầm cổng Service thay cho cổng endpoint | So `mode`, instance và `targetPort` |
-| Gọi DNS Service với cổng 8443 và lỗi | Service không công bố cổng 8443 | Kiểm tra `spec.ports[].port` |
-| Request rơi vào cổng management | Sai tên cổng hoặc rơi về lựa chọn dự phòng | Chọn tên cổng nghiệp vụ rõ ràng, xem log instance |
-| Đặt `port-name: https` nhưng `POD` vẫn chọn cổng khác | Đang sửa bộ chọn Service trong khi instance đến từ discovery | Kiểm tra `primary-port-name` và label của Service |
-| Đổi discovery primary-port-name nhưng `SERVICE` không đổi | Chế độ Service dùng quy tắc chọn tên riêng | Kiểm tra `loadbalancer.port-name` |
-| Lỗi bắt tay TLS hoặc thông báo kiểu wrong version | HTTPS được gửi vào listener HTTP | Kiểm tra cổng và cờ secure trước khi sửa CA |
-| Client gửi HTTP vào listener HTTPS | Scheme hoặc metadata secure sai | Đối chiếu instance và URI cuối cùng |
-| `PKIX` hoặc lỗi SAN/hostname | Sai trust material hoặc tên đích không khớp chứng thư | Kiểm tra CA và host thực tế theo từng mode |
-| Truy cập cổng đúng nhưng nhận `404` | Sai path hoặc trúng listener khác với kỳ vọng | Kiểm tra ứng dụng phục vụ và đường dẫn API |
-| Nhận `401`/`403` từ API nghiệp vụ | Có thể đã kết nối được nhưng bị từ chối quyền | Kiểm tra xác thực/ủy quyền của đúng API |
-| Một số request thành công, số khác lỗi | Backend hoặc cache chưa đồng nhất khi rollout | So từng instance, listener và thời điểm cập nhật |
+| Calls Pod IP on port 443 and gets connection refused | Used Service port instead of endpoint port | Check `mode`, instance, and `targetPort` |
+| Calls Service DNS on port 8443 and fails | Service does not expose port 8443 | Check `spec.ports[].port` |
+| Requests hit management port | Wrong port name or fell back to default selection | Set explicit business port name, inspect instance logs |
+| Set `port-name: https` yet `POD` picks another port | Editing Service selector while instances come from discovery | Check `primary-port-name` and Service labels |
+| Changed discovery `primary-port-name` yet `SERVICE` unchanged | Service mode uses its own name selection rule | Check `loadbalancer.port-name` |
+| TLS handshake error or wrong-version message | HTTPS sent to an HTTP listener | Check port and secure flag before editing CA |
+| Client sends HTTP to HTTPS listener | Wrong scheme or secure metadata | Cross-check instance and final URI |
+| `PKIX` or SAN/hostname mismatch error | Wrong trust material or target name mismatches certificate | Check CA and actual host per mode |
+| Reaches right port but gets `404` | Wrong path or hit a different listener than expected | Check serving app and API route |
+| Gets `401`/`403` from business API | Connected successfully but authorization denied | Check auth/authz for that specific API |
+| Some requests succeed, others fail | Backends or caches inconsistent during rollout | Compare individual instances, listeners, and update timestamps |
 
-Không tăng retry để sửa một cặp cổng/giao thức cố định đang sai. Lần thử lại có thể tiếp tục gọi cùng loại đích sai và làm tăng tải. Trước hết chứng minh một request đã dùng đúng tổ hợp service, host, port và scheme.
+Do not increase retries to work around a consistently wrong port/protocol pair. Retries may keep hitting the same wrong target type and amplify load. First prove one request uses the right combination of service, host, port, and scheme.
 
-## 12. Giữ cấu hình nhất quán khi vận hành
+## 12. Keeping configuration consistent in operations
 
-Cấu hình chọn cổng có thể đến từ file ứng dụng, biến môi trường hoặc ConfigMap. Khi một giá trị từ ConfigMap được đưa vào container bằng biến môi trường, cập nhật ConfigMap không đổi biến của tiến trình đang chạy. Cần cơ chế rollout hoặc nạp lại client đã được xác định.
+Port selection configuration can come from application files, environment variables, or a ConfigMap. When a value from a ConfigMap is injected into a container as an environment variable, updating the ConfigMap does not change the running process's environment. A defined rollout or client reload mechanism is required.
 
-Secret có thể cung cấp khóa/chứng thư cho TLS. Việc Secret thay đổi không bảo đảm mọi HTTP transport và connection pool đã nạp dữ liệu mới. Configuration Watcher hoặc cơ chế refresh cũng chỉ có hiệu quả khi thành phần cần cập nhật thực sự hỗ trợ vòng đời đó.
+Secrets can provide keys/certificates for TLS. Updating a Secret does not guarantee every HTTP transport and connection pool has loaded the new data. Configuration Watcher or refresh mechanisms are only effective when the component needing updates actually supports that lifecycle.
 
-Phân quyền RBAC cho discovery, quyền mạng tới cổng backend và quyền nghiệp vụ của API là những phạm vi riêng. Không mở quyền quản trị cluster để xử lý một lỗi chọn `https` thay cho `http`; cũng không mở cổng quản trị chỉ vì LoadBalancer đang vô tình chọn nó.
+RBAC permissions for discovery, network reachability to backend ports, and API business authorization are separate scopes. Do not open cluster-admin rights to fix selecting `https` instead of `http`; nor should you open the management port just because LoadBalancer accidentally chose it.
 
-Trước khi coi cấu hình đã đúng, cần có bằng chứng về mode đang chạy, tên cổng đã khớp, cổng vật lý sau resolve, scheme của request thật và kết quả tại đúng listener nghiệp vụ. Nếu chỉ cần DNS Service cùng một hợp đồng cổng ổn định, hãy cân nhắc mức độ cần thiết của cân bằng tải phía ứng dụng; sử dụng Spring Cloud Kubernetes cho những tính năng thực sự phục vụ yêu cầu triển khai.
+Before considering configuration correct, gather evidence of the active mode, matched port name, resolved physical port, actual request scheme, and response at the right business listener. If you only need Service DNS with a stable port contract, weigh whether application-side load balancing is necessary; use Spring Cloud Kubernetes for the features that genuinely serve your deployment requirements.

@@ -1,37 +1,37 @@
-# Tránh đưa token vào log, cache công khai hoặc đường dẫn
+# Avoiding Putting Tokens into Logs, Public Caches, or Paths
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **CSRF cho SPA và API** thuộc module **SPRING_SECURITY_HTTP_PROTECTION**, CSRF token là bằng chứng mà frontend chủ động gửi để backend xác minh request thay đổi trạng thái, thay vì chỉ tin cookie phiên do trình duyệt tự đính kèm. Nếu token bị ghi vào **URL, access log, analytics, APM, CDN hoặc cache công khai**, lớp phòng vệ này có thể suy yếu hoặc bị lộ sang ngữ cảnh không được phép.
+In the **CSRF for SPA and API** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, a CSRF token is evidence actively sent by the frontend so the backend can verify state-changing requests instead of trusting browser-auto-attached session cookies alone. If the token is recorded in **URLs, access logs, analytics, APM, CDNs, or public caches**, this defense layer can weaken or leak into unauthorized contexts.
 
-Bài học tập trung vào việc **giảm phát tán CSRF token** trong luồng Single-Page Application (SPA), endpoint **GET /api/csrf**, HTML form và các lớp HTTP: **Servlet, Reactive/WebFlux, proxy, gateway, CDN, browser, cookies, CORS, security headers, CSP, HSTS và bảo vệ session**.
+This lesson focuses on **minimizing CSRF token exposure** across Single-Page Application (SPA) flows, the **GET /api/csrf** endpoint, HTML forms, and HTTP layers: **Servlet, Reactive/WebFlux, proxies, gateways, CDNs, browsers, cookies, CORS, security headers, CSP, HSTS, and session protection**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân loại rủi ro khi **raw CSRF token** hoặc **XOR-masked token** bị đưa vào logs, response cache, URL, Referer và telemetry.
-2. Giải thích vì sao CSRF token cần đúng **ngữ cảnh phiên và quyền truy cập**, dù bản thân token không phải session credential.
-3. Thiết kế GET bootstrap trả token bằng **JSON body** hoặc cookie phù hợp, không đưa token vào query/path.
-4. Phân biệt **Cache-Control: no-store**, no-cache, private, max-age=0 và Vary.
-5. Triển khai endpoint CSRF có no-store trên Spring Security **Servlet** và **WebFlux**.
-6. Xây dựng **logging allowlist**, tránh thu thập request/response bodies và sensitive headers.
-7. Thiết kế kiểm thử MockMvc/WebTestClient và kiểm thử CDN/browser nhằm phát hiện token leakage.
-8. Xử lý sự cố khi token xuất hiện trong log, link, screenshot hoặc cache đã chia sẻ.
+1. Classify risks when **raw CSRF tokens** or **XOR-masked tokens** enter logs, response caches, URLs, Referer headers, and telemetry.
+2. Explain why CSRF tokens need the right **session context and access control**, even though the token itself is not a session credential.
+3. Design a bootstrap GET returning tokens via a **JSON body** or appropriate cookie without placing tokens in query strings or paths.
+4. Distinguish **Cache-Control: no-store**, no-cache, private, max-age=0, and Vary.
+5. Implement a CSRF endpoint with no-store on Spring Security **Servlet** and **WebFlux**.
+6. Build a **logging allowlist**, avoiding capturing request/response bodies and sensitive headers.
+7. Design MockMvc/WebTestClient tests and CDN/browser checks to detect token leakage.
+8. Handle incidents when tokens appear in logs, links, screenshots, or shared caches.
 
-## 1. Threat model: CSRF token không phải mật khẩu, nhưng không được công khai
+## 1. Threat Model: A CSRF Token Is Not a Password, Yet Must Not Be Public
 
-Browser có thể tự gửi cookie xác thực như JSESSIONID hoặc JWT HttpOnly trên request phù hợp. CSRF protection yêu cầu thêm một giá trị mà frontend hợp lệ lấy được và **chủ động gửi** trong header hoặc form parameter.
+Browsers can automatically send authentication cookies like JSESSIONID or HttpOnly JWTs on matching requests. CSRF protection requires an additional value that the legitimate frontend obtains and **explicitly sends** in a header or form parameter.
 
-Một site tấn công có thể khởi phát một số request tới backend nhưng thường **không đọc được CSRF token đúng phiên** do same-origin policy và các biện pháp bảo vệ liên quan.
+An attacking site can trigger certain requests to the backend, yet normally **cannot read the session-matching CSRF token** due to the same-origin policy and related defenses.
 
-**Phải hiểu đúng mức độ nguy hiểm:**
+**Understand the actual severity accurately:**
 
-- CSRF token **không phải credential đăng nhập độc lập**. Có token mà không có cookie phiên hợp lệ không tự tạo được phiên authenticated.
-- Tuy nhiên, khi token cùng phiên bị lộ cho bên có khả năng lạm dụng browser của nạn nhân hoặc khi có thêm credential leak, nó có thể góp phần vượt qua CSRF protection.
-- Khả năng khai thác phụ thuộc repository, request handler, cookie scope, session binding và cách browser gửi credential. Không khẳng định mọi token lộ đều dẫn tới chiếm tài khoản.
-- **XSS cùng origin** có thể đọc token JavaScript-readable hoặc gọi API ngay trong phiên của user; CSRF không thay chống XSS.
-- Một Bearer-only API có threat model CSRF khác, nhưng **JWT, Authorization header và refresh token lại càng không được lộ** qua log/URL/cache.
+- A CSRF token **is not a standalone login credential**. Having a token without a valid session cookie does not establish an authenticated session.
+- However, if a token for an active session leaks to an actor able to abuse the victim's browser—or alongside another credential leak—it can help bypass CSRF protection.
+- Exploitability depends on the repository, request handler, cookie scope, session binding, and how the browser sends credentials. Do not claim every token leak automatically leads to account takeover.
+- **Same-origin XSS** can read JavaScript-readable tokens or call APIs directly within the user's session; CSRF does not replace XSS defense.
+- A Bearer-only API has a different CSRF threat model, yet **JWTs, Authorization headers, and refresh tokens must never leak** into logs/URLs/caches either.
 
-### 1.1. Luồng cấp token đúng
+### 1.1. Proper Token Issuance Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -40,17 +40,17 @@ sequenceDiagram
     participant B as Browser cookie jar
     participant SEC as Spring Security
     participant API as API handler
-    SPA->>SEC: GET /api/csrf + cookie phiên
-    SEC->>SEC: Repository cung cấp expected token
+    SPA->>SEC: GET /api/csrf + session cookie
+    SEC->>SEC: Repository supplies expected token
     SEC-->>SPA: JSON token, Cache-Control no-store
-    SPA->>SPA: Giữ token trong memory
+    SPA->>SPA: Keep token in memory
     SPA->>SEC: POST /api/orders + cookie + X-CSRF-TOKEN
-    SEC->>SEC: CsrfFilter kiểm tra expected và actual
-    SEC->>API: Chỉ cho qua khi CSRF hợp lệ
-    API-->>SPA: Response nghiệp vụ
+    SEC->>SEC: CsrfFilter compares expected and actual
+    SEC->>API: Allow through only when CSRF is valid
+    API-->>SPA: Business response
 ~~~
 
-**Không gửi token bằng URL**:
+**Never transmit tokens in URLs**:
 
 ~~~http
 GET /api/csrf?token=secret-value HTTP/1.1
@@ -58,28 +58,28 @@ GET /api/action/secret-value HTTP/1.1
 POST /api/orders?_csrf=secret-value HTTP/1.1
 ~~~
 
-Những URL đó có thể bị proxy, load balancer, browser, monitoring và công cụ hỗ trợ ghi lại. Endpoint lấy token nên là **GET /api/csrf không chứa secret trong query/path**, rồi token được trả trong response body theo policy phù hợp.
+Those URLs can be recorded by proxies, load balancers, browsers, monitoring, and support tools. The token-fetching endpoint should be **GET /api/csrf with no secrets in query/path**, returning the token in the response body per policy.
 
-### 1.2. Bảng phân loại dữ liệu
+### 1.2. Data Classification Table
 
-| Dữ liệu | Có nên nằm trong log/URL thông thường? | Lý do |
+| Data | Should it appear in normal logs/URLs? | Reason |
 | --- | --- | --- |
-| Raw CSRF token | Không | Có thể là bằng chứng vượt CSRF trong đúng ngữ cảnh |
-| XOR-masked CSRF token | Không | Vẫn có thể được request handler giải và chấp nhận |
-| JSESSIONID/session cookie | Không | Credential phiên |
-| JWT access token/refresh token | Không | Credential có thể được sử dụng trực tiếp |
-| Authorization và Cookie headers | Không | Thường chứa credential hoặc CSRF token |
-| Mật khẩu, recovery code | Không | Bí mật độc lập |
-| Request correlation ID ngẫu nhiên | Có thể nếu không chứa bí mật | Dùng để truy dấu sự kiện |
-| Route template như /api/orders/{id} | Có thể khi template không chứa dữ liệu nhạy cảm | Tránh dùng raw URL/path |
+| Raw CSRF token | No | Can serve as proof to pass CSRF in matching context |
+| XOR-masked CSRF token | No | Can still be decoded and accepted by the request handler |
+| JSESSIONID / session cookie | No | Session credential |
+| JWT access token / refresh token | No | Directly usable credential |
+| Authorization and Cookie headers | No | Typically carry credentials or CSRF tokens |
+| Passwords, recovery codes | No | Standalone secrets |
+| Random request correlation ID | Yes if free of secrets | Used to trace events |
+| Route template like /api/orders/{id} | Yes when template holds no sensitive data | Avoid logging raw URLs/paths |
 
-**Ưu tiên logging allowlist**: chỉ log những trường được cho phép, thay vì log mọi thứ rồi cố gắng loại bỏ từng biến thể key nhạy cảm.
+**Prefer a logging allowlist**: log only explicitly approved fields rather than logging everything and trying to strip every sensitive key variant afterward.
 
-## 2. Token có thể rò rỉ ở những đâu?
+## 2. Where Can Tokens Leak?
 
-### 2.1. Query string, path, history và Referer
+### 2.1. Query Strings, Paths, History, and Referer
 
-Nếu token xuất hiện trong URL như:
+If a token appears in a URL such as:
 
 ~~~text
 https://api.example.com/orders?csrf=actual-token
@@ -87,37 +87,37 @@ https://app.example.com/checkout/actual-token
 https://app.example.com/profile#csrf=actual-token
 ~~~
 
-thì nguy cơ đến từ:
+risks arise from:
 
-- **Browser history, bookmarks, tab synchronization, clipboard, screenshot**.
-- **Nginx/Apache access logs**, API gateway, ingress, WAF, load balancer và CDN.
+- **Browser history, bookmarks, tab sync, clipboard, screenshots**.
+- **Nginx/Apache access logs**, API gateways, ingress, WAFs, load balancers, and CDNs.
 - **Analytics, APM, error reports, session replay, HAR exports**.
-- **Referer** trong một số luồng điều hướng/tải tài nguyên, tùy Referrer-Policy và browser.
-- **URLs được gửi qua chat/email**, copy vào ticket hỗ trợ hoặc dán vào công cụ debug.
+- **Referer** headers on certain navigations/resource loads, depending on Referrer-Policy and browser.
+- **URLs shared over chat/email**, pasted into support tickets, or copied into debug tools.
 
-Fragment sau dấu # thường không được gửi trong HTTP request, nhưng **vẫn xuất hiện trong browser history và có thể bị script, analytics hoặc screen recording thu thập**. Do đó dùng fragment **không phải cách cất CSRF token an toàn**.
+The fragment after `#` is normally not sent in HTTP requests, yet **still appears in browser history and can be captured by scripts, analytics, or screen recordings**. Hence fragments are **not a safe place to store CSRF tokens**.
 
-**Referrer-Policy: no-referrer** có thể giảm phát tán thông tin URL sang request khác, nhưng **không sửa thiết kế đã đưa token vào URL**.
+**Referrer-Policy: no-referrer** can limit URL leakage across outbound requests, yet **does not fix a design that puts tokens into URLs**.
 
-### 2.2. Application log và access log
+### 2.2. Application Logs and Access Logs
 
 ~~~java
-// ANTI-PATTERN: có thể ghi cả query string chứa token.
+// ANTI-PATTERN: may log query strings containing tokens.
 logger.info("Request URL {}?{}", request.getRequestURL(),
     request.getQueryString());
 
-// ANTI-PATTERN: request body có thể chứa _csrf và secret khác.
+// ANTI-PATTERN: request body may contain _csrf and other secrets.
 logger.debug("Request body {}", requestBody);
 
-// ANTI-PATTERN: Cookie và Authorization nằm trong headers.
+// ANTI-PATTERN: Cookie and Authorization reside in headers.
 logger.info("Incoming headers {}", headerMap);
 ~~~
 
-Dùng **request.getRequestURI()** thay URL đầy đủ vẫn chưa an toàn nếu token từng được đặt trong **path segment**. Log chỉ nên ghi **route template** đã xác minh (ví dụ /api/orders/{id}), HTTP method, status, loại lỗi và correlation ID. Không log raw path hoặc query cho các endpoint có khả năng chứa dữ liệu nhạy cảm.
+Using **request.getRequestURI()** instead of the full URL is still unsafe if tokens were ever placed in a **path segment**. Logs should only record a verified **route template** (e.g., `/api/orders/{id}`), HTTP method, status, error category, and correlation ID. Never log raw paths or query strings for endpoints that may carry sensitive data.
 
-### 2.3. Response body và APM
+### 2.3. Response Bodies and APM
 
-Một GET bootstrap thường có response:
+A bootstrap GET typically returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -127,87 +127,87 @@ Content-Type: application/json
 {"headerName":"X-CSRF-TOKEN","token":"actual-token"}
 ~~~
 
-Dù URL sạch, **response body chứa token**. Nếu middleware, APM hoặc error reporter ghi lại **toàn bộ response body**, token vẫn lọt vào telemetry. Cache-Control không tự redaction dữ liệu ở log hoặc APM; phải cấu hình riêng.
+Even with a clean URL, **the response body holds the token**. If middleware, APM, or an error reporter captures **full response bodies**, the token still enters telemetry. Cache-Control does not redact data in logs or APM; configure redaction separately.
 
-### 2.4. Logs phía frontend
+### 2.4. Frontend Logs
 
-Không đưa token vào **console.log**, breadcrumbs, session-replay recordings, analytics event, JavaScript router URL, URLSearchParams, query string hoặc crash reports. Khi SPA dùng CSRF token theo session, giữ token trong **memory** thường là mô hình phù hợp; không tự lưu bền vững token trong localStorage.
+Never put tokens into **console.log**, breadcrumbs, session-replay recordings, analytics events, JavaScript router URLs, URLSearchParams, query strings, or crash reports. When an SPA uses session-scoped CSRF tokens, holding the token in **memory** is usually appropriate; avoid persisting tokens long-term in localStorage.
 
-Với **CookieCsrfTokenRepository**, XSRF-TOKEN có thể cần HttpOnly=false để SPA đọc. Điều này **không** có nghĩa JSESSIONID cũng phải JavaScript-readable. Cookie xác thực nên HttpOnly và HTTPS/Secure; browser vẫn gửi nó theo chính sách cookie mà không cho script đọc giá trị.
+With **CookieCsrfTokenRepository**, XSRF-TOKEN may need HttpOnly=false so the SPA can read it. That does **not** mean JSESSIONID should also be JavaScript-readable. Authentication cookies should be HttpOnly and HTTPS/Secure; the browser still sends them per cookie policy without exposing values to scripts.
 
-## 3. Raw token, XOR-masked token và HTML form
+## 3. Raw Tokens, XOR-Masked Tokens, and HTML Forms
 
-Spring Security có thể lưu raw expected token trong **HttpSessionCsrfTokenRepository** hoặc **CookieCsrfTokenRepository**, trong khi **XorCsrfTokenRequestAttributeHandler** tạo masked representation cho request attribute nhằm giảm rủi ro **BREACH** khi token xuất hiện trong response nén.
+Spring Security can store the raw expected token in **HttpSessionCsrfTokenRepository** or **CookieCsrfTokenRepository**, while **XorCsrfTokenRequestAttributeHandler** generates a masked representation on the request attribute to mitigate **BREACH** risks when tokens appear in compressed responses.
 
-| Vị trí | Giá trị | Có nên log? |
+| Location | Value | Should It Be Logged? |
 | --- | --- | --- |
-| Session repository | Raw expected token | Không |
-| XSRF-TOKEN cookie | Raw token | Không |
-| HTML form hidden field lấy từ XOR handler | Token masked | Không |
-| Header SPA X-XSRF-TOKEN | Raw hoặc masked tùy contract | Không |
-| GET JSON bootstrap | Token trình bày theo handler | Không |
-| CsrfFilter | Actual/expected token được so khớp | Chỉ log loại lỗi, không log giá trị |
+| Session repository | Raw expected token | No |
+| XSRF-TOKEN cookie | Raw token | No |
+| HTML form hidden field from XOR handler | Masked token | No |
+| SPA X-XSRF-TOKEN header | Raw or masked per contract | No |
+| JSON GET bootstrap | Token formatted per handler | No |
+| CsrfFilter | Actual/expected tokens compared | Log only error category, never values |
 
-**Masked token không phải dữ liệu được phép công khai.** Đó vẫn là giá trị có thể được handler dùng để xác minh request. Không đưa nó vào URL/log chỉ vì chuỗi thay đổi ngẫu nhiên giữa các GET.
+**A masked token is not public data.** It remains a value the handler can accept to verify requests. Never place it in URLs/logs merely because the string randomizes across GETs.
 
-### 3.1. Đừng dùng CSRF token làm trace ID
+### 3.1. Never Use a CSRF Token as a Trace ID
 
-CSRF token có thể được xóa/làm mới khi login/logout, session timeout và có biểu diễn masked thay đổi theo response. Nó không ổn định và **không dành cho tracing**.
+CSRF tokens can be cleared/refreshed on login/logout or session timeout, and masked representations vary across responses. They are unstable and **not meant for tracing**.
 
-Hãy tạo correlation ID độc lập, ngẫu nhiên và không chứa credential. Log correlation ID, mã nghiệp vụ được phân loại, route template, status và loại exception. Đừng log actual hay expected token.
+Generate an independent, random correlation ID containing no credentials. Log the correlation ID, categorized business code, route template, status, and exception type. Never log actual or expected tokens.
 
-### 3.2. SSR HTML chứa token cũng cần cache policy
+### 3.2. SSR HTML Containing Tokens Also Needs a Cache Policy
 
 ~~~html
 <form method="post" action="/profile">
   <input type="hidden" name="_csrf" value="masked-token">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Với Thymeleaf/JSP hoặc template SSR, HTML chứa hidden CSRF token theo phiên **không được đặt vào shared cache theo một key dùng chung cho mọi user**. XOR masking giảm một loại side channel, **không thay Cache-Control và cơ chế phân vùng cache**.
+With Thymeleaf/JSP or SSR templates, HTML containing a session-scoped hidden CSRF token **must never enter a shared cache keyed identically across all users**. XOR masking mitigates one side channel, **not Cache-Control and cache partitioning**.
 
-Đặc biệt, không cache một fragment HTML có token của user A rồi phục vụ fragment đó cho user B. Cần loại token khỏi shared fragment cache hoặc bảo đảm các fragment chứa token không bị cache liên người dùng.
+In particular, never cache an HTML fragment holding user A's token and serve that fragment to user B. Exclude tokens from shared fragment caches or ensure token-bearing fragments are never cached across users.
 
-## 4. Cache-Control: no-store khác với no-cache, private và Vary
+## 4. Cache-Control: no-store Differs from no-cache, private, and Vary
 
-Với endpoint trả CSRF token, lựa chọn thường phù hợp là:
+For an endpoint returning CSRF tokens, the right choice is usually:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-**no-store** yêu cầu HTTP cache không lưu request/response liên quan để sử dụng lại. Nó không tự xóa dữ liệu từng lưu trước đó, không xóa browser history và không ngăn screenshots, server logs, APM hay một script đã nhận token giữ nó trong memory.
+**no-store** instructs HTTP caches not to store any part of the request/response for reuse. It does not erase previously cached entries, clear browser history, or stop screenshots, server logs, APM, or a script that already received the token from keeping it in memory.
 
-### 4.1. So sánh cache directives
+### 4.1. Comparing Cache Directives
 
-| Directive | Ý nghĩa chính | Đủ cho token theo phiên? |
+| Directive | Primary Meaning | Sufficient for Session-Scoped Tokens? |
 | --- | --- | --- |
-| **no-store** | Cache không được lưu response/request dùng lại | **Ưu tiên** cho bootstrap CSRF |
-| **no-cache** | Cache có thể lưu nhưng phải revalidate trước khi dùng | Không tương đương no-store |
-| **private** | Shared cache không được lưu, private cache vẫn có thể | Hữu ích nhưng không mạnh bằng no-store |
-| **max-age=0** | Freshness bằng 0 | Cache vẫn có thể lưu |
-| **must-revalidate** | Phải revalidate khi response stale | Không cấm lưu |
-| **Vary: Cookie** | Hướng cache phân biệt request theo Cookie | Không thay no-store và rủi ro cấu hình cache key |
-| **Vary: Origin** | Quan trọng khi CORS response khác theo Origin | Không ngăn lộ token theo session |
-| **Pragma: no-cache** | Tương thích một số HTTP cache cũ | Không thay no-store |
+| **no-store** | Caches must not store request/response for reuse | **Preferred** for CSRF bootstrap |
+| **no-cache** | Caches may store it, yet must revalidate before reuse | Not equivalent to no-store |
+| **private** | Shared caches must not store, private caches still may | Helpful, yet weaker than no-store |
+| **max-age=0** | Zero freshness lifetime | Caches may still store it |
+| **must-revalidate** | Must revalidate once stale | Does not forbid storage |
+| **Vary: Cookie** | Hints caches to key by Cookie | Does not replace no-store and risks cache-key misconfiguration |
+| **Vary: Origin** | Important when CORS responses vary by Origin | Does not prevent cross-session token leaks |
+| **Pragma: no-cache** | Compatibility for legacy HTTP caches | Does not replace no-store |
 
-**Dùng no-store cho JSON token, SSR form/HTML chứa token và các response authenticated nhạy cảm theo chính sách.** Không cần đặt no-store cho mọi tài nguyên public như CSS, JS versioned hoặc ảnh tĩnh.
+**Apply no-store to JSON tokens, token-bearing SSR forms/HTML, and sensitive authenticated responses per policy.** There is no need to put no-store on all public assets like CSS, versioned JS, or static images.
 
-### 4.2. Set-Cookie không phải chính sách cấm cache
+### 4.2. Set-Cookie Is Not a Cache-Prevention Policy
 
 ~~~text
 User A: GET /api/csrf + JSESSIONID=A
-CDN: lưu JSON token-A dưới cache key chỉ gồm URL
+CDN: caches JSON token-A under a URL-only cache key
 User B: GET /api/csrf + JSESSIONID=B
-CDN: trả lại JSON token-A cho B
+CDN: serves cached JSON token-A to B
 ~~~
 
-Token của A có thể không hợp lệ với phiên B nên POST bị 403, nhưng **dữ liệu bảo vệ đã bị phục vụ sai đối tượng**. Nếu đồng thời có session leak hoặc cơ chế CSRF dùng cookie yếu, rủi ro có thể nghiêm trọng hơn.
+A's token may fail against B's session causing 403 on POST, yet **protected per-user data was served to the wrong recipient**. Combined with a session leak or weak cookie-based CSRF scheme, the risk worsens.
 
-**Set-Cookie không tự bảo đảm mọi reverse proxy/CDN không cache body**. Các cache rules tùy chỉnh có thể override các mặc định bạn mong đợi.
+**Set-Cookie alone does not guarantee every reverse proxy/CDN skips caching the body.** Custom cache rules can override expected defaults.
 
-### 4.3. Xác minh từng tầng
+### 4.3. Verify Every Layer
 
 ~~~mermaid
 flowchart LR
@@ -221,21 +221,21 @@ flowchart LR
     B --> A
 ~~~
 
-Cần kiểm tra:
+Verify:
 
-1. Backend trả đúng **Cache-Control: no-store** khi endpoint chứa token.
-2. CDN/gateway **bypass cache** cho /api/csrf, login/logout/refresh, nội dung user-specific và SSR page chứa token.
-3. Không dùng cache key chỉ theo URL cho response phụ thuộc session cookie.
-4. Response lỗi cũng không vô tình hiển thị token và không bị ghi body vào telemetry.
-5. Không dùng **Vary: Origin/Cookie** như cách thay no-store.
-6. Việc xoá cache cũ/purge cần quy trình riêng nếu token đã bị cache trước khi sửa.
-7. Công cụ test phải xem **response từ edge thực**, không chỉ curl trực tiếp vào origin server.
+1. The backend emits **Cache-Control: no-store** whenever an endpoint returns tokens.
+2. CDNs/gateways **bypass cache** for `/api/csrf`, login/logout/refresh, user-specific content, and token-bearing SSR pages.
+3. Never use a URL-only cache key for responses that depend on session cookies.
+4. Error responses must likewise never expose tokens or dump bodies into telemetry.
+5. Never use **Vary: Origin/Cookie** as a substitute for no-store.
+6. Clearing/purging old caches requires a separate step if tokens were cached before fixing config.
+7. Testing tools must inspect **responses from the real edge**, not just curl hitting the origin server directly.
 
-## 5. Spring Security Servlet: GET JSON token với no-store
+## 5. Spring Security Servlet: JSON Token GET with no-store
 
-Ví dụ dùng **Spring Boot 3, Spring Security 6.x, Java 17+** và **HttpSessionCsrfTokenRepository**. SPA nhận token qua JSON, backend lưu expected token theo session. Đây là phương án phù hợp khi browser và API khác hostname và frontend không thể đọc cookie host-only XSRF của API.
+Example uses **Spring Boot 3, Spring Security 6.x, Java 17+** and **HttpSessionCsrfTokenRepository**. The SPA receives tokens via JSON while the backend stores expected tokens per session. This fits setups where browser and API sit on different hostnames and the frontend cannot read the API's host-only XSRF cookie.
 
-### 5.1. SecurityFilterChain giữ CSRF và cache-control
+### 5.1. SecurityFilterChain Keeping CSRF and Cache-Control
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -265,13 +265,13 @@ class BrowserSecurityConfiguration {
 }
 ~~~
 
-Spring Security **mặc định bổ sung một số cache-control security headers** để giảm việc lưu response nhạy cảm; tuy vậy, không nên chỉ dựa vào “framework chắc đã làm đúng” khi endpoint cấp token đi qua proxy/gateway hoặc có controller đặt header override.
+Spring Security **adds default cache-control security headers** to reduce caching of sensitive responses; however, never blindly assume "the framework handled it" when token endpoints traverse proxies/gateways or controllers override headers.
 
-**Đặt Cache-Control: no-store ngay trong endpoint trả token**, và kiểm tra response thực sau mọi filter/gateway. Nếu dự án cố tình tắt default security cache headers cho public static assets, phải giữ chính sách riêng trên những response chứa token và session data.
+**Set Cache-Control: no-store directly inside the token-issuing endpoint**, and verify the final response after all filters/gateways. If a project intentionally disables default security cache headers for public static assets, preserve explicit policies on responses holding tokens and session data.
 
-**permitAll GET /api/csrf không tắt CsrfFilter** cho POST/PUT/PATCH/DELETE. Nếu app có nhiều SecurityFilterChain, GET cấp token và POST được bảo vệ phải dùng repository/request handler tương thích.
+**permitAll GET /api/csrf does not disable CsrfFilter** for POST/PUT/PATCH/DELETE. If an app has multiple SecurityFilterChains, the token-issuing GET and protected POSTs must use compatible repositories/request handlers.
 
-### 5.2. Controller cấp token bằng JSON, không đưa vào URL
+### 5.2. Controller Issuing Tokens as JSON Without Placing Them in URLs
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -309,18 +309,18 @@ class ServletCsrfBootstrapController {
 }
 ~~~
 
-**Vì sao cách này phù hợp:**
+**Why this approach fits:**
 
-1. Request là **GET /api/csrf** cố định; token không có trong query string hoặc path.
-2. Controller lấy token từ **request attribute** do Spring Security chuẩn bị; không tự tạo chuỗi token song song.
-3. Truy cập **token.getToken()** hiện thực hóa deferred token khi cần.
-4. Response có **no-store**, giảm rủi ro lưu body token trong HTTP cache.
-5. JSON chỉ có **headerName và token**, không thêm session ID, JWT, mật khẩu hoặc thông tin account không cần thiết.
-6. Không log **CsrfPayload** hoặc ResponseEntity body trong controller, access log hay APM.
+1. The request is a fixed **GET /api/csrf**; no tokens appear in query strings or paths.
+2. The controller retrieves the token from the Spring Security **request attribute** rather than inventing a parallel token generator.
+3. Calling **token.getToken()** materializes deferred tokens when needed.
+4. The response carries **no-store**, mitigating HTTP cache storage of token bodies.
+5. JSON contains only **headerName and token**, omitting session IDs, JWTs, passwords, or unnecessary account data.
+6. Never log **CsrfPayload** or ResponseEntity bodies in controllers, access logs, or APM.
 
-**Lưu ý raw/XOR:** Trên Servlet Spring Security 6.x, request attribute thường được **XorCsrfTokenRequestAttributeHandler** trình bày để giảm BREACH. Token JSON có thể là **masked token**. Frontend phải gửi nguyên chuỗi JSON qua header do server chỉ định và request handler phải giải đúng định dạng. Không trộn JSON masked với một SPA handler luôn coi header là raw cookie token.
+**Raw/XOR note:** In Spring Security 6.x Servlet, request attributes are normally populated by **XorCsrfTokenRequestAttributeHandler** to mitigate BREACH. The JSON token may be a **masked token**. The frontend must return the exact JSON string in the server-specified header, and the request handler must decode that format. Never pair masked JSON with an SPA handler that treats every header as a raw cookie token.
 
-### 5.3. Response minh họa
+### 5.3. Illustrative Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -331,17 +331,17 @@ X-Content-Type-Options: nosniff
 {"headerName":"X-CSRF-TOKEN","token":"session-specific-token"}
 ~~~
 
-Nếu là GET token đầu tiên của anonymous session, Spring Security có thể tạo session cookie để lưu expected token. Cookie phiên phải **HttpOnly, Secure và SameSite** phù hợp; browser gửi nó trên GET/POST theo credentials và cookie policy.
+If this is the first token GET of an anonymous session, Spring Security may create a session cookie to store the expected token. Session cookies must have appropriate **HttpOnly, Secure, and SameSite** attributes; the browser sends them on GET/POST per credentials and cookie policies.
 
-**Đừng kiểm thử bằng việc chép nguyên token từ response vào bug report.** Khi cần chứng minh endpoint hoạt động, chỉ báo có token hợp lệ, kiểu header và cache-control; che toàn bộ giá trị token.
+**Do not test by pasting raw tokens from responses into bug reports.** When proving the endpoint works, report only that a valid token was returned, the header name, and cache-control; redact the token value entirely.
 
-### 5.4. Nếu dùng CookieCsrfTokenRepository
+### 5.4. If Using CookieCsrfTokenRepository
 
-Với một SPA cùng origin đọc raw token từ XSRF-TOKEN cookie, có thể chọn **CookieCsrfTokenRepository.withHttpOnlyFalse()** và handler nhận raw header.
+For a same-origin SPA reading raw tokens from the XSRF-TOKEN cookie, you can choose **CookieCsrfTokenRepository.withHttpOnlyFalse()** and a raw-header handler.
 
-Có thể cho GET /api/csrf trả **204 No Content** và chỉ **materialize token**, để frontend đọc cookie XSRF. Nhưng browser khác hostname không thể đọc cookie host-only của API bằng document.cookie; trường hợp đó cần thiết kế khác như JSON token và handler tương thích.
+GET /api/csrf can return **204 No Content** and merely **materialize the token**, letting the frontend read the XSRF cookie. Yet cross-hostname browsers cannot read the API's host-only cookie via document.cookie; those cases need another design such as JSON tokens and a matching handler.
 
-Ngay cả response 204 có Set-Cookie cũng nên có **Cache-Control: no-store** và proxy bypass, không ghi cookie/token vào log.
+Even a 204 response emitting Set-Cookie should carry **Cache-Control: no-store** and proxy bypass, without logging cookies or tokens.
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -371,13 +371,13 @@ class CookieCsrfBootstrapController {
 }
 ~~~
 
-Đây là **biến thể kiến trúc**; không triển khai hai endpoint giống mục đích mà không thiết kế rõ repository, request handler và frontend. Cookie repository và session repository có những ràng buộc vòng đời khác nhau.
+This is an **architectural variant**; do not deploy two endpoints serving the same purpose without clearly aligning repositories, request handlers, and frontend code. Cookie repositories and session repositories have different lifecycle constraints.
 
-## 6. Reactive/WebFlux: no-store với Mono<CsrfToken>
+## 6. Reactive/WebFlux: no-store with Mono<CsrfToken>
 
-WebFlux không dùng HttpServletRequest/HttpSecurity. Các thành phần tương ứng gồm **ServerHttpSecurity**, **SecurityWebFilterChain**, **CsrfWebFilter**, **ServerWebExchange**, **WebSession** và **Mono<CsrfToken>**.
+WebFlux does not use HttpServletRequest/HttpSecurity. Its equivalents are **ServerHttpSecurity**, **SecurityWebFilterChain**, **CsrfWebFilter**, **ServerWebExchange**, **WebSession**, and **Mono<CsrfToken>**.
 
-### 6.1. Reactive security chain
+### 6.1. Reactive Security Chain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -400,9 +400,9 @@ SecurityWebFilterChain browserReactiveChain(ServerHttpSecurity http) {
 }
 ~~~
 
-Trên các dòng Spring Security WebFlux, cấu hình **headers.cache(...)** quản lý cache-control security response headers; API chính xác có thể khác giữa các phiên bản. Điều bắt buộc cho bài này là **endpoint token đặt no-store tường minh** và kiểm tra response cuối ở gateway/browser. Nếu ứng dụng đang dùng một phiên bản API khác, đối chiếu JavaDoc của version đang resolve thay vì bỏ cấu hình cache.
+Across Spring Security WebFlux releases, **headers.cache(...)** manages cache-control security response headers; exact APIs may vary slightly by version. What is mandatory for this lesson is that **the token endpoint explicitly sets no-store** and final responses are verified at gateways/browsers. If using another API version, check the JavaDoc of your resolved version rather than dropping cache config.
 
-### 6.2. Reactive controller cấp token
+### 6.2. Reactive Controller Issuing Tokens
 
 ~~~java
 import java.util.Map;
@@ -442,19 +442,19 @@ class ReactiveCsrfBootstrapController {
 }
 ~~~
 
-**Không gọi block() trong WebFlux controller** để lấy token. Mono phải được subscribe qua response pipeline; ở đó repository có thể nạp/tạo token đúng WebSession.
+**Never call block() in a WebFlux controller** to retrieve the token. The Mono must be subscribed by the response pipeline so the repository can load/create the token for the right WebSession.
 
-**Không log toàn bộ exchange** hoặc response body vì có thể chứa cookie, JWT, CSRF token và dữ liệu cá nhân. Cũng không gọi **exchange.getRequest().getURI().toString()** để làm log tự động: URI có thể chứa query string.
+**Never log the entire exchange** or response body, as it may contain cookies, JWTs, CSRF tokens, and personal data. Also never call **exchange.getRequest().getURI().toString()** for automatic logging: URIs can hold query strings.
 
-### 6.3. Định dạng token và no-store không phụ thuộc nhau
+### 6.3. Token Format and no-store Are Independent
 
-WebFlux 6.x có thể dùng **XorServerCsrfTokenRequestAttributeHandler** để trình bày token theo cơ chế XOR/BREACH. JSON token được client gửi theo handler được chọn.
+WebFlux 6.x may use **XorServerCsrfTokenRequestAttributeHandler** to format tokens with XOR/BREACH protection. Clients submit the JSON token per the selected handler.
 
-**Cache-Control: no-store không sửa raw/XOR mismatch** và **request handler đúng không làm cache công khai trở nên an toàn**. Hai lớp phải được kiểm thử riêng.
+**Cache-Control: no-store does not fix a raw/XOR mismatch**, and **the right request handler does not make public caching safe**. Test both layers independently.
 
-## 7. Frontend: giữ token trong memory và gửi đúng header
+## 7. Frontend: Keep Tokens in Memory and Send the Right Header
 
-Một SPA khác origin nhận token qua JSON nên giữ nó trong memory theo phiên, không đưa vào URL hoặc telemetry.
+A cross-origin SPA receiving tokens via JSON should keep them in session memory, never placing them in URLs or telemetry.
 
 ~~~javascript
 const API_BASE = "https://api.example.com";
@@ -514,40 +514,40 @@ function clearCsrfAfterAuthenticationChange() {
 }
 ~~~
 
-**Đừng ghi ra console** object data, csrf, response body token hoặc headers. Một request bị 403 không có nghĩa luôn là lỗi CSRF; có thể là thiếu quyền. Không tự retry PATCH/POST nguy hiểm nếu chưa phân loại lỗi và xác minh idempotency.
+**Never print to console** the `data` object, `csrf`, response body tokens, or headers. A 403 response does not always mean CSRF; it can indicate missing permissions. Never auto-retry unsafe PATCH/POST requests without classifying the error and verifying idempotency.
 
-### 7.1. Hai tầng chống cache trong fetch và HTTP response
+### 7.1. Two Anti-Cache Layers in Fetch and HTTP Responses
 
-- **cache: "no-store"** ở fetch là yêu cầu liên quan cách browser sử dụng HTTP cache cho request.
-- **Cache-Control: no-store** ở response là chỉ thị từ server cho các HTTP cache.
-- **CDN bypass** là chính sách ở proxy/edge, cần được cấu hình và kiểm tra riêng.
-- **APM/log redaction** là chính sách thu thập dữ liệu, không thể suy ra từ ba cơ chế trên.
+- **cache: "no-store"** in fetch controls how the browser uses its own HTTP cache for the request.
+- **Cache-Control: no-store** in the response instructs HTTP caches downstream.
+- **CDN bypass** is a proxy/edge policy that must be configured and tested separately.
+- **APM/log redaction** is a telemetry collection policy that cannot be inferred from the three above.
 
-Không coi chỉ một lựa chọn trên là đủ.
+Never treat any single option above as sufficient alone.
 
-### 7.2. Login/logout cần làm mới token nhưng không log token
+### 7.2. Login/Logout Must Refresh Tokens Without Logging Them
 
-Sau login hoặc logout thành công, token cũ có thể bị xóa bởi **CsrfAuthenticationStrategy** hoặc **CsrfLogoutHandler** trong Servlet. Frontend phải làm mới token cho phiên hiện hành, ví dụ:
+After successful login or logout, the old token may be cleared by **CsrfAuthenticationStrategy** or **CsrfLogoutHandler** in Servlet. The frontend must refresh the token for the active session, for example:
 
 ~~~text
 GET /api/csrf anonymous -> token A
-POST login có token A và cookie phiên
-Backend xác thực thành công, token A có thể bị xóa
+POST login with token A and session cookie
+Backend authenticates successfully; token A may be cleared
 clearCsrfAfterAuthenticationChange()
 GET /api/csrf authenticated -> token B
-POST nghiệp vụ với token B
-POST logout với token B hiện hành
-clearCsrfAfterAuthenticationChange() sau logout thành công
-GET /api/csrf anonymous -> token C nếu cần
+Business POST with token B
+POST logout with active token B
+clearCsrfAfterAuthenticationChange() after logout succeeds
+GET /api/csrf anonymous -> token C if needed
 ~~~
 
-**Không xóa token trong memory trước POST logout** nếu logout cần CSRF token; chỉ xóa sau khi backend xác nhận logout. Với nhiều tab và GET bootstrap đến trễ, có thể dùng generation/epoch để tránh response của phiên cũ ghi đè token mới.
+**Never clear the in-memory token before POST logout** if logout requires a CSRF token; clear it only after the backend confirms logout. Across multiple tabs and late bootstrap GETs, use a generation/epoch counter to stop stale-session responses from overwriting fresh tokens.
 
-Tất cả các thao tác này vẫn không cần token xuất hiện trong URL, analytics hay log.
+Throughout all these transitions, tokens still never belong in URLs, analytics, or logs.
 
-### 7.3. CORS cho GET JSON token
+### 7.3. CORS for the JSON Token GET
 
-Nếu SPA và API khác origin, GET /api/csrf thường cần **credentials: include** và CORS response có **origin chính xác**:
+If the SPA and API are cross-origin, GET /api/csrf normally needs **credentials: include** and a CORS response with the **exact origin**:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -556,15 +556,15 @@ Vary: Origin
 Cache-Control: no-store
 ~~~
 
-**CORS wildcard hoặc phản chiếu mọi Origin kèm credentials rất nguy hiểm** với endpoint cấp token theo cookie/session. CORS không thay CsrfFilter và no-store; nó cũng không làm JavaScript ở subdomain khác đọc được host-only cookie của API.
+**Wildcard CORS or arbitrary Origin reflection with credentials is dangerous** on cookie/session-scoped token endpoints. CORS does not replace CsrfFilter or no-store, nor does it let JavaScript on another subdomain read the API's host-only cookies.
 
-## 8. Logging allowlist ở Servlet, không dump header/body
+## 8. Servlet Logging Allowlist Without Dumping Headers/Bodies
 
-Một log hỗ trợ vận hành cần trả lời: request nào, loại thao tác nào, trạng thái gì, lỗi nhóm nào. Nó **không** cần raw token.
+Operational logs need to answer: which request, what operation type, what status, and which error category. They do **not** need raw tokens.
 
-### 8.1. HandlerInterceptor chỉ log route template
+### 8.1. HandlerInterceptor Logging Only the Route Template
 
-Ví dụ với Spring MVC trên Servlet:
+Example with Spring MVC on Servlet:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -601,18 +601,18 @@ final class SafeAuditInterceptor implements HandlerInterceptor {
 }
 ~~~
 
-Đăng ký interceptor bằng **WebMvcConfigurer.addInterceptors(...)** theo cấu hình ứng dụng. Mục đích là log **route template** do MVC xác định, không raw URL/query, cookie, body hay CSRF header.
+Register the interceptor via **WebMvcConfigurer.addInterceptors(...)** per your app config. The goal is logging the MVC-resolved **route template**, never raw URLs/queries, cookies, bodies, or CSRF headers.
 
-**Giới hạn:** Request bị Spring Security chặn **trước khi đến MVC** có thể không đi qua HandlerInterceptor. Để theo dõi 403 từ CsrfFilter, bổ sung một **AccessDeniedHandler/AuthenticationEntryPoint** hoặc security audit mechanism chỉ ghi loại lỗi, status và correlation ID, **không** in exception message chứa dữ liệu không kiểm soát hoặc request dump.
+**Limitation:** Requests blocked by Spring Security **before reaching MVC** may never hit HandlerInterceptor. To audit 403s from CsrfFilter, add an **AccessDeniedHandler/AuthenticationEntryPoint** or security audit hook that logs only the error category, status, and correlation ID—**never** exception messages holding untrusted data or request dumps.
 
-### 8.2. Audit record an toàn
+### 8.2. Safe Audit Record
 
 ~~~text
 timestamp=... correlationId=... method=POST
 route=/api/orders status=403 errorType=INVALID_CSRF
 ~~~
 
-Không ghi:
+Never record:
 
 ~~~text
 cookie=JSESSIONID=...
@@ -622,65 +622,65 @@ authorization=Bearer ...
 requestBody={"_csrf":"..."}
 ~~~
 
-Thông tin đủ để chẩn đoán thường là: **CSRF missing hay invalid, chain nào xử lý request, authentication có mặt không, route template, HTTP method, status, trace ID**. Với route không resolve được, dùng tên cố định **unmapped** thay vì raw path.
+Diagnostic info that suffices is usually: **missing vs. invalid CSRF, which chain handled the request, whether authentication was present, route template, HTTP method, status, and trace ID**. For unresolved routes, log a fixed label like **unmapped** instead of raw paths.
 
-### 8.3. Exception handler cũng phải tránh tiết lộ
+### 8.3. Exception Handlers Must Also Avoid Exposure
 
-Tránh trả cho client hoặc ghi vào log một object chứa toàn bộ request, headers, session attributes hay CSRF token. Response lỗi nên có error code ổn định và trace/correlation ID:
+Avoid returning to clients or logging objects containing full requests, headers, session attributes, or CSRF tokens. Error responses should carry a stable error code and trace/correlation ID:
 
 ~~~json
 {"error":"REQUEST_FORBIDDEN","correlationId":"req-7e93"}
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải chỉ dẫn đặt token vào correlation ID. Error handler không nên tự log stack trace chứa request body ở production trừ khi đã được đánh giá/redact.
+This is **illustrative data**, not an instruction to embed tokens inside correlation IDs. Error handlers must not log stack traces containing raw request bodies in production unless scrubbed/redacted.
 
-## 9. Bảo vệ observability, proxy, APM và analytics
+## 9. Hardening Observability, Proxies, APM, and Analytics
 
-Ngay cả khi controller không log token, những tầng khác vẫn có thể ghi lại:
+Even when controllers never log tokens, other layers still might:
 
-| Tầng | Dữ liệu dễ bị thu | Cách xử lý |
+| Layer | Data Easily Captured | How to Handle |
 | --- | --- | --- |
-| **Reverse proxy access log** | Full request URL và query, headers nếu cấu hình | Log method/status + route đã chuẩn hóa, không body/secret headers |
-| **API gateway/WAF** | Cookie, Authorization, body JSON, query | Redaction và cấu hình thu thập riêng theo endpoint |
-| **APM/tracing** | Request params, headers, response body, exception metadata | Allowlist attributes, disable body capture với token endpoints |
-| **Error reporting** | Breadcrumbs, fetch URL, headers, response body | Scrub sensitive fields trước upload |
-| **Frontend analytics** | Current URL, query, event payloads | Không gửi token, filter route/query nhạy cảm |
-| **Session replay** | Network payloads, form fields | Mask token fields, tắt capture nếu cần |
-| **CDN cache/logs** | URL cache key, Set-Cookie, response body | Bypass /api/csrf, kiểm tra edge log access |
-| **Service mesh** | HTTP metadata, tracing baggage | Không truyền token trong baggage/tracing labels |
-| **Support ticket/HAR** | Raw network request/response | Redact trước chia sẻ và giới hạn quyền truy cập |
+| **Reverse proxy access logs** | Full request URL and query, headers if configured | Log method/status + normalized route; omit bodies/secret headers |
+| **API gateway/WAF** | Cookies, Authorization, JSON bodies, queries | Redact and tune per-endpoint collection rules |
+| **APM/tracing** | Request params, headers, response bodies, exception metadata | Allowlist attributes; disable body capture on token endpoints |
+| **Error reporting** | Breadcrumbs, fetch URLs, headers, response bodies | Scrub sensitive fields before upload |
+| **Frontend analytics** | Current URL, query, event payloads | Never attach tokens; filter sensitive routes/queries |
+| **Session replay** | Network payloads, form fields | Mask token fields; disable capture where needed |
+| **CDN cache/logs** | URL cache keys, Set-Cookie, response bodies | Bypass `/api/csrf`; restrict edge log access |
+| **Service mesh** | HTTP metadata, tracing baggage | Never pass tokens in baggage/tracing labels |
+| **Support tickets / HAR** | Raw network requests/responses | Redact before sharing and restrict access |
 
-**Không bảo đảm an toàn chỉ bằng thay tên field từ token thành t.** Hãy rà soát **giá trị và đường dữ liệu**; một JSON token có thể được đặt tên khác sau refactor.
+**Safety is never achieved by renaming field `token` to `t`.** Audit **values and data flows**; a JSON token might get renamed during refactoring.
 
-### 9.1. Tại sao access log mặc định cần được kiểm tra?
+### 9.1. Why Default Access Logs Must Be Audited
 
-Nhiều web server có format log chứa **request line**, bao gồm method và URI kèm query string. Nếu dùng token trong query, token có thể đã được lưu tự động ngay cả khi ứng dụng Spring không gọi logger.
+Many web servers include the **request line**—method plus URI and query string—in default log formats. If tokens ever travel in query parameters, they get persisted automatically even when Spring code logs nothing.
 
-Cần kiểm tra log format của **Nginx/Apache/Envoy/API Gateway/Ingress** do hệ thống thực tế sử dụng. **Không chỉ tắt application logger**, cũng không tự cho rằng proxy luôn được cấu hình an toàn.
+Check actual log formats on **Nginx/Apache/Envoy/API Gateway/Ingress** in your deployment. **Never just turn off application loggers**, and never assume proxies ship with safe defaults.
 
-### 9.2. Không gắn token vào tracing baggage
+### 9.2. Never Put Tokens into Tracing Baggage
 
-Tracing baggage có thể truyền qua nhiều service và được sao chép vào spans, logs hoặc telemetry backend. Đừng dùng CSRF token làm trace ID, baggage value, span attribute, label của metric hay partition key. Dùng correlation ID ngẫu nhiên và metadata đã được phân loại.
+Tracing baggage propagates across services and gets copied into spans, logs, and telemetry backends. Never use CSRF tokens as trace IDs, baggage values, span attributes, metric labels, or partition keys. Use random correlation IDs and categorized metadata.
 
-### 9.3. Không redaction muộn sau khi đã gửi ra ngoài
+### 9.3. Never Redact Late After Data Has Left the System
 
-Nếu SDK telemetry đã upload body/token lên nhà cung cấp bên ngoài rồi ứng dụng mới lọc trong log local, bí mật vẫn đã rò rỉ. **Redaction phải đặt trước điểm thu thập hoặc truyền dữ liệu**, và cần test toàn bộ pipeline.
+If a telemetry SDK already uploaded bodies/tokens to an external vendor before local logs filter them, secrets have already leaked. **Redaction must happen before collection or transmission**, and the full pipeline must be tested.
 
-## 10. Referrer-Policy, CSP, HSTS và cookie là các lớp bổ sung
+## 10. Referrer-Policy, CSP, HSTS, and Cookies Are Supplementary Layers
 
-| Cơ chế | Công dụng | Điều không giải quyết |
+| Mechanism | Purpose | What It Does Not Solve |
 | --- | --- | --- |
-| **Cache-Control: no-store** | Giảm việc HTTP caches lưu response token | Không che token trong log/APM |
-| **Referrer-Policy: no-referrer** | Hạn chế browser gửi URL nguồn qua Referer | Không xóa token đã có trong URL hoặc history |
-| **Content-Security-Policy (CSP)** | Giảm bề mặt script không mong muốn và exfiltration | Không thay CSRF và output encoding |
-| **Chống XSS** | Giảm script độc hại đọc token trong origin | Không thay authentication/authorization |
-| **HTTPS/HSTS** | Giảm rò rỉ trên đường truyền | Không ngăn ứng dụng ghi token vào log |
-| **HttpOnly session cookie** | Ngăn JS đọc trực tiếp session ID | Browser vẫn có thể tự gửi cookie |
-| **SameSite** | Giảm một số cross-site request có cookie | Không thay CSRF cho mọi hoàn cảnh |
-| **CORS allowlist** | Hạn chế origin JavaScript nào được đọc JSON token | Không thay no-store và CsrfFilter |
-| **HTTP firewall** | Chặn request HTTP bất thường | Không phát hiện token rơi vào APM |
+| **Cache-Control: no-store** | Stops HTTP caches from storing token responses | Does not scrub tokens from logs/APM |
+| **Referrer-Policy: no-referrer** | Stops browsers from sending source URLs in Referer | Does not erase tokens already in URLs or history |
+| **Content-Security-Policy (CSP)** | Reduces unwanted scripts and exfiltration paths | Does not replace CSRF or output encoding |
+| **XSS prevention** | Stops malicious scripts from reading tokens in origin | Does not replace authentication/authorization |
+| **HTTPS/HSTS** | Protects tokens in transit | Does not stop apps from logging tokens |
+| **HttpOnly session cookie** | Prevents JS from reading session IDs directly | Browser can still auto-send cookies |
+| **SameSite** | Limits certain cookie-bearing cross-site requests | Does not replace CSRF in every context |
+| **CORS allowlist** | Restricts which JS origins can read JSON tokens | Does not replace no-store or CsrfFilter |
+| **HTTP firewall** | Blocks anomalous HTTP requests | Does not detect tokens leaking into APM |
 
-Response minh họa cho trang nhạy cảm:
+Illustrative response for sensitive pages:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -691,17 +691,17 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
 Content-Security-Policy: default-src 'self'; object-src 'none'
 ~~~
 
-Đây là **minh họa**, không phải CSP universal: script nguồn ngoài, OAuth redirect, iframe và API origins có thể cần policy cụ thể. **HSTS includeSubDomains** chỉ an toàn khi mọi subdomain liên quan thực sự được triển khai HTTPS.
+This is **illustrative**, not a universal CSP: external scripts, OAuth redirects, iframes, and API origins may need tailored policies. **HSTS includeSubDomains** is only safe when every subdomain genuinely runs HTTPS.
 
-Không dùng **CSRF token làm CSP nonce, OAuth state, trace ID hoặc session identifier**. Các cơ chế có mục đích, phạm vi lộ và vòng đời khác nhau.
+Never reuse a **CSRF token as a CSP nonce, OAuth state, trace ID, or session identifier**. Each mechanism has a distinct purpose, exposure boundary, and lifecycle.
 
-Ngay cả khi đã dùng Referrer-Policy mạnh, **vẫn không đưa CSRF token vào URL**: browser history, analytics và access logs còn có thể giữ URL.
+Even with a strict Referrer-Policy, **still never put CSRF tokens in URLs**: browser history, analytics, and access logs can still retain URLs.
 
-## 11. MockMvc: kiểm thử Servlet không cache token
+## 11. MockMvc: Testing That Servlet Does Not Cache Tokens
 
-Giả định có **ServletCsrfBootstrapController** ở phần 5, SecurityFilterChain kích hoạt CSRF và thư viện **spring-security-test**.
+Assuming **ServletCsrfBootstrapController** from section 5, a SecurityFilterChain with CSRF enabled, and **spring-security-test**.
 
-### 11.1. GET bootstrap chứa no-store
+### 11.1. Bootstrap GET Contains no-store
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -738,9 +738,9 @@ class CsrfNoStoreServletTests {
 }
 ~~~
 
-Test không in giá trị token ra output. **MockMvc chỉ xác minh response của ứng dụng**, không chứng minh CDN/gateway đã tôn trọng no-store; cần test end-to-end qua edge thật.
+The test never prints token values to output. **MockMvc only verifies the application's response**, not that CDNs/gateways honored no-store; run end-to-end tests through your real edge.
 
-### 11.2. Token từ session phải được gửi trên unsafe request
+### 11.2. Session Token Must Be Sent on Unsafe Requests
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -798,18 +798,18 @@ class CsrfSessionServletTests {
 }
 ~~~
 
-**Giới hạn:** Mẫu giả định endpoint PATCH có thật, user có quyền và dữ liệu hợp lệ. **user("alice")** mô phỏng Authentication, không test login thật. Bổ sung assertion **không có thay đổi dữ liệu** khi request bị 403, test khác session và token cũ sau login/logout.
+**Limitations:** This sample assumes a real PATCH endpoint exists, the user is authorized, and input is valid. **user("alice")** mocks Authentication without testing real login. Add assertions that **no data changed** when 403 occurs, and test mismatched sessions plus stale tokens after login/logout.
 
-**Không bật MockMvc print() trong CI logs công khai** cho response chứa token. Dùng assertion cấu trúc, cache directive và status thay vì dump body.
+**Never enable MockMvc print() in public CI logs** on responses containing tokens. Assert structure, cache directives, and statuses instead of dumping bodies.
 
-## 12. WebTestClient: kiểm thử WebFlux no-store và CsrfWebFilter
+## 12. WebTestClient: Testing WebFlux no-store and CsrfWebFilter
 
-### 12.1. Reactive token bootstrap
+### 12.1. Reactive Token Bootstrap
 
 ~~~java
 import org.springframework.http.HttpHeaders;
 
-// Đoạn thân test; webTestClient phải gắn SecurityWebFilterChain thật.
+// Test body snippet; webTestClient must be wired with a real SecurityWebFilterChain.
 webTestClient.get().uri("/api/csrf")
     .exchange()
     .expectStatus().isOk()
@@ -820,15 +820,15 @@ webTestClient.get().uri("/api/csrf")
     .jsonPath("$.token").isNotEmpty();
 ~~~
 
-**valueMatches** giúp nhận ra no-store khi response có thêm các directives khác. Không ghi body JSON ra log test.
+**valueMatches** detects `no-store` even when responses include additional directives. Never print the JSON body into test logs.
 
-### 12.2. Reactive unsafe request cần token
+### 12.2. Reactive Unsafe Requests Require a Token
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 
-// Đoạn thân test; cần java.util.Map và controller PATCH thực tế.
+// Test body snippet; requires java.util.Map and a real PATCH controller.
 webTestClient.mutateWith(mockUser("alice"))
     .patch().uri("/api/profile")
     .bodyValue(Map.of("displayName", "A"))
@@ -842,170 +842,170 @@ webTestClient.mutateWith(mockUser("alice")).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ~~~
 
-**mockUser()** và **csrf()** chỉ mô phỏng security ở tầng test, không chứng minh cookie/WebSession và JSON token thực sự đồng bộ. Integration test cần GET /api/csrf, duy trì cookie/WebSession qua client, PATCH thiếu/sai/đúng token và quan sát lifecycle khi login/logout.
+**mockUser()** and **csrf()** only simulate security in test mode and do not verify cookie/WebSession and JSON token synchronization. Integration tests must GET /api/csrf, preserve cookies/WebSession across the client, PATCH with missing/invalid/valid tokens, and observe login/logout lifecycles.
 
-## 13. Kiểm thử CDN, proxy, telemetry và URL leakage
+## 13. Testing CDNs, Proxies, Telemetry, and URL Leakage
 
-### 13.1. Hai phiên khác nhau đi qua edge thật
+### 13.1. Two Separate Sessions Traversing the Real Edge
 
-Chuẩn bị **session A và B** trong môi trường được phép thử:
+Prepare **sessions A and B** in an authorized test environment:
 
-1. User A GET /api/csrf qua CDN, xác minh response no-store.
-2. User B GET cùng URL, cookie phiên khác, xác minh response no-store và không nhận body được cache của A.
-3. Kiểm tra các header **Age, X-Cache, CF-Cache-Status** nếu nhà cung cấp có; không tự suy luận chỉ từ token string.
-4. Kiểm tra CDN configuration có bypass /api/csrf hay rule override Cache-Control không.
-5. Thử SSR page chứa hidden CSRF field; đảm bảo fragment HTML/token của A không bị phục vụ cho B.
-6. Test request thiếu cookie và session timeout; endpoint không trả dữ liệu phiên khác.
-7. Dùng công cụ browser DevTools xem response từ **edge**, không chỉ curl trực tiếp origin.
-8. Không paste token thật vào ticket; chỉ báo kết quả, route, cache policy và khả năng phục vụ nhầm.
+1. User A GETs `/api/csrf` through the CDN and verifies a `no-store` response.
+2. User B GETs the same URL with a different session cookie, verifying `no-store` and that A's cached body is not served.
+3. Inspect provider headers like **Age, X-Cache, CF-Cache-Status** if present; never infer behavior solely from token strings.
+4. Verify CDN configuration bypasses `/api/csrf` and no rule overrides Cache-Control.
+5. Test SSR pages holding hidden CSRF fields; ensure user A's HTML fragment/token is never served to B.
+6. Test requests missing cookies and expired sessions; the endpoint must not return another session's data.
+7. Use browser DevTools to inspect responses from the **real edge**, not only direct curl calls to the origin server.
+8. Never paste real tokens into tickets; report only outcomes, routes, cache policies, and mis-served responses.
 
-**XOR masking có thể làm chuỗi masked token khác nhau giữa các response ngay trong cùng session.** Không dùng token A khác B làm bằng chứng duy nhất rằng cache không có leakage.
+**XOR masking can produce different masked strings across responses even within the same session.** Never rely solely on token A differing from token B as proof that caches are not leaking.
 
-### 13.2. Synthetic canary ở staging để thử redaction
+### 13.2. Synthetic Canary in Staging to Verify Redaction
 
-Dùng một chuỗi test tổng hợp, **không phải token production**:
+Use a synthetic test string, **never a production token**:
 
 ~~~text
 TEST_CSRF_CANARY_7f81
 ~~~
 
-Trong môi trường staging được kiểm soát, gửi canary tới trường/header test phù hợp rồi kiểm tra **application log, gateway log, APM, tracing, error reporting, session replay, CDN logs và CI artifacts**.
+In a controlled staging environment, send the canary in the target test field/header, then inspect **application logs, gateway logs, APM, tracing, error reporting, session replay, CDN logs, and CI artifacts**.
 
-Test mong đợi: không có chuỗi canary trong các kho thu thập nhạy cảm; metadata an toàn (method, route, status, error code, correlation ID) vẫn có.
+Expected test outcome: the canary string does not appear in sensitive telemetry stores, while safe metadata (method, route, status, error code, correlation ID) remains intact.
 
-**Không dùng canary trên production và không xuất token thật ra log trong quá trình test**. Cần kết hợp kiểm tra config vì sampling của công cụ quan sát có thể khiến một request không bị thu thập dù redaction bị cấu hình sai.
+**Never use a canary in production and never emit real tokens to logs during testing.** Also audit configs directly, since telemetry sampling may skip capturing a request even when redaction is misconfigured.
 
-### 13.3. Rà soát những đường dẫn đưa token vào URL
+### 13.3. Auditing Paths That Place Tokens into URLs
 
-Tìm trong code review/test thuộc phạm vi cho phép:
+During authorized code reviews/tests, search for:
 
-- Frontend tạo query/path/fragment bằng token, _csrf, session, auth, jwt, key.
-- Router hoặc redirect truyền token trong Location.
-- Form HTML có token trong action URL thay vì form field/header.
-- Console/debug/logger dùng request URL, request headers hay response body đầy đủ.
-- Access log có raw request line với query.
-- Tracing baggage và metrics labels dùng token làm identifier.
-- Template fragment cache/edge cache trả nội dung chứa CSRF token theo phiên.
-- Email, notification, support tickets hoặc HAR exports chứa token.
+- Frontend code building queries/paths/fragments with `token`, `_csrf`, `session`, `auth`, `jwt`, `key`.
+- Routers or redirects passing tokens in `Location`.
+- HTML forms placing tokens in `action` URLs rather than form fields/headers.
+- Console/debug/loggers recording full request URLs, request headers, or response bodies.
+- Access logs capturing raw request lines with query strings.
+- Tracing baggage and metric labels using tokens as identifiers.
+- Template fragment caches or edge caches serving session-bound CSRF tokens.
+- Emails, notifications, support tickets, or HAR exports containing tokens.
 
-**Không in token production ra terminal rồi copy kết quả tìm kiếm vào báo cáo.** Dùng cấu hình được ủy quyền, test data tổng hợp và chỉ cung cấp trạng thái phát hiện đã được redaction.
+**Never print production tokens to a terminal and paste search results into reports.** Use authorized configs, synthetic test data, and redacted findings.
 
-## 14. Ứng phó sự cố khi token đã bị rò rỉ
+## 14. Incident Response When Tokens Have Leaked
 
-Một chính sách phòng ngừa tốt cũng cần có quy trình xử lý **sự cố đã xảy ra**. Khi phát hiện CSRF token trong access log, CDN, analytics hoặc URL được chia sẻ, không nên chỉ xóa một dòng log rồi tuyên bố an toàn.
+Good prevention also needs a process for **incidents that already occurred**. When a CSRF token is discovered in access logs, CDNs, analytics, or shared URLs, never just delete one log line and declare victory.
 
-### 14.1. Phân loại và khoanh vùng
+### 14.1. Triage and Scoping
 
-Cần xác định:
+Determine:
 
-1. **Dữ liệu nào bị lộ?** Raw CSRF token, masked token, cookie session, JWT, Authorization header hay dữ liệu người dùng? Không ghi lại giá trị nguyên văn trong báo cáo.
-2. **Nguồn lộ nào?** Browser history, URL, proxy log, application log, APM, session replay, CDN cache, screenshot, HAR, email hay support ticket?
-3. **Ai có khả năng truy cập?** Chỉ nội bộ nhóm vận hành hay công khai/truyền sang bên thứ ba?
-4. **Phạm vi thời gian?** Token còn hiệu lực hay phiên đã hết hạn, có token rotation lúc login/logout chưa?
-5. **Repository nào?** HttpSessionCsrfTokenRepository, CookieCsrfTokenRepository hay custom signed token?
-6. **Có credential bị lộ cùng không?** Nếu JSESSIONID/JWT/refresh token cũng xuất hiện, mức độ nghiêm trọng cao hơn.
-7. **Có dấu hiệu request không hợp lệ được xử lý?** Kiểm tra authentication/authorization audit và side effects, không chỉ số lượng lỗi 403.
+1. **What data leaked?** Raw CSRF token, masked token, session cookie, JWT, Authorization header, or user data? Never record verbatim secret values in reports.
+2. **Where did it leak?** Browser history, URLs, proxy logs, application logs, APM, session replay, CDN cache, screenshots, HARs, emails, or support tickets?
+3. **Who could access it?** Internal ops teams only, or public / third-party systems?
+4. **Time window?** Is the token still active or did the session expire, and did login/logout token rotation occur?
+5. **Which repository?** HttpSessionCsrfTokenRepository, CookieCsrfTokenRepository, or a custom signed token?
+6. **Did credentials leak alongside it?** If JSESSIONID/JWT/refresh tokens also appeared, severity is higher.
+7. **Were unauthorized requests processed?** Check authentication/authorization audits and side effects, not just 403 counts.
 
-**Không suy đoán mức độ rủi ro chỉ từ giá trị token.** Token có thể không khai thác được nếu thiếu cookie phiên hoặc đã hết hạn, nhưng vẫn là một sự cố bí mật bị xuất ra sai nơi cần điều tra.
+**Never guess risk solely from the token string.** A token might be unexploitable without a session cookie or if expired, yet still constitutes secret exposure requiring investigation.
 
-### 14.2. Chặn nguồn rò rỉ trước
+### 14.2. Stop the Leak Source First
 
-- Loại bỏ code đưa token vào **query/path/redirect URL**.
-- Tắt logging/telemetry thu **Cookie, Authorization, X-CSRF-TOKEN, X-XSRF-TOKEN, request/response bodies** cho endpoint nhạy cảm; tốt hơn là thiết lập allowlist.
-- Đặt **Cache-Control: no-store** và **bypass CDN caching** cho endpoint token và trang chứa token.
-- Giới hạn CORS đọc token JSON vào các **origin đáng tin**, không wildcard với credentials.
-- Kiểm tra SSR fragment cache, SPA analytics và session replay.
-- Bảo đảm log mới chỉ ghi **correlation ID, route template, status, loại exception** và metadata an toàn.
+- Remove code putting tokens into **query/path/redirect URLs**.
+- Disable logging/telemetry capturing **Cookie, Authorization, X-CSRF-TOKEN, X-XSRF-TOKEN, request/response bodies** on sensitive endpoints; better yet, enforce an allowlist.
+- Set **Cache-Control: no-store** and **bypass CDN caching** on token endpoints and token-bearing pages.
+- Restrict CORS reading JSON tokens to **trusted origins**, never wildcards with credentials.
+- Audit SSR fragment caches, SPA analytics, and session replay.
+- Ensure new logs record only **correlation ID, route template, status, exception type**, and safe metadata.
 
-### 14.3. Giảm hiệu lực dữ liệu đã lộ
+### 14.3. Invalidate Exposed Data
 
-Phương án phụ thuộc repository và hệ thống xác thực:
+Actions depend on repository and authentication system:
 
-| Tình huống | Hành động cân nhắc |
+| Situation | Action to Consider |
 | --- | --- |
-| Lộ CSRF token của session còn tồn tại | Làm vô hiệu hóa token hoặc session theo cơ chế được ứng dụng hỗ trợ; cấp token mới đúng vòng đời |
-| Lộ cookie JSESSIONID hoặc refresh token | Xem xét session invalidation/revocation và xử lý credential compromise |
-| Lộ token cookie XSRF từ một miền rộng | Rà soát Domain/Path, cookie injection và việc xóa/rotation cookie |
-| CDN đã lưu JSON token theo session | Sửa rule và **purge/invalidate** dữ liệu cache theo provider |
-| Log/APM đã có secret | Giới hạn quyền truy cập, xóa/ẩn theo chính sách retention và yêu cầu bảo mật, phối hợp với owner bên thứ ba |
-| Link có token được chia sẻ | Thu hồi/rotate token tương ứng nếu còn hiệu lực; không chỉ xóa link trong một chat |
+| Active session CSRF token leaked | Invalidate the token or session per app-supported mechanisms; issue fresh tokens per lifecycle |
+| JSESSIONID cookie or refresh token leaked | Consider session invalidation/revocation and credential-compromise response |
+| Broad-domain XSRF cookie token leaked | Audit Domain/Path, cookie injection, and cookie deletion/rotation |
+| CDN cached session-bound JSON token | Fix rules and **purge/invalidate** cached entries per provider |
+| Logs/APM already captured secrets | Restrict access, delete/purge per retention and security rules, coordinate with third-party owners |
+| Shared link contains a token | Revoke/rotate the corresponding token if still active; never just delete the link in one chat |
 
-**Không có một lệnh “rotate mọi CSRF token” chung cho mọi repository.** Với session-backed token, invalidating session có thể làm token không còn hợp lệ nhưng cũng buộc user đăng nhập lại. Với cookie/custom implementation, cần xem khả năng vô hiệu hóa và ràng buộc token với phiên để không tạo cảm giác an toàn giả.
+**There is no universal "rotate all CSRF tokens" command across all repositories.** For session-backed tokens, invalidating sessions invalidates tokens too, though it forces users to log back in. For cookie/custom implementations, inspect invalidation support and session binding so you do not create a false sense of security.
 
-Tránh đăng nhập/đăng xuất hàng loạt hoặc ép user mất session khi chưa đánh giá tác động và chưa xác định biện pháp phù hợp; sự cố nghiêm trọng cần quy trình incident response của tổ chức.
+Avoid mass logouts or dropping all user sessions without evaluating impact and choosing appropriate measures; serious incidents follow your organization's incident response process.
 
-### 14.4. Xác minh sau remediation
+### 14.4. Post-Remediation Verification
 
-1. Chạy lại test GET bootstrap no-store qua origin và edge.
-2. Cấp token bằng các phiên test khác nhau, xác minh không có shared-cache replay.
-3. Kiểm tra app/proxy/APM/CI logs không còn synthetic canary.
-4. Xác minh request thiếu/sai CSRF token vẫn bị chặn và không có side effect.
-5. Test login/logout, session timeout, multi-tab và frontend token refresh.
-6. Kiểm tra CSP/Referrer-Policy/HTTPS và cookie scope tiếp tục phù hợp.
-7. Cập nhật rule review và test regression để lỗi không quay lại.
+1. Re-run `no-store` bootstrap GET tests through both origin and edge.
+2. Issue tokens across distinct test sessions and confirm zero shared-cache replay.
+3. Verify app/proxy/APM/CI logs no longer contain the synthetic canary.
+4. Confirm requests with missing/invalid CSRF tokens remain blocked with zero side effects.
+5. Test login/logout, session timeouts, multi-tab flows, and frontend token refreshes.
+6. Verify CSP/Referrer-Policy/HTTPS and cookie scopes remain accurate.
+7. Update code-review rules and regression tests so the flaw cannot return.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài tập A — URL leakage:** Trong môi trường test, tạo một request với token giả trong query rồi quan sát server/proxy access log. Sau đó sửa frontend dùng GET bootstrap body và POST header; xác minh log không còn secret.
+**Exercise A — URL leakage:** In a test environment, send a request with a dummy token in the query string and inspect server/proxy access logs. Then switch the frontend to bootstrap GET body + POST header and verify logs hold no secrets.
 
-**Bài tập B — no-cache và no-store:** Tạo endpoint trả JSON CSRF token với no-cache, sau đó đổi sang no-store. Giải thích khác biệt giữa revalidation và cấm lưu; kiểm tra Cache-Control qua MockMvc hoặc WebTestClient.
+**Exercise B — no-cache vs. no-store:** Build a JSON CSRF token endpoint with `no-cache`, then switch to `no-store`. Explain the difference between revalidation and forbidding storage; verify `Cache-Control` via MockMvc or WebTestClient.
 
-**Bài tập C — CDN bypass:** Dùng hai phiên test A/B gọi /api/csrf qua CDN. Kiểm tra Age và cache hit metadata của provider; xác minh không có shared response giữa hai session.
+**Exercise C — CDN bypass:** Call `/api/csrf` through a CDN using two test sessions A and B. Inspect `Age` and provider cache-hit metadata; confirm zero shared responses across sessions.
 
-**Bài tập D — Logging allowlist:** Tạo một HandlerInterceptor chỉ log method, route template và status; không log raw URI, query, headers, cookie hoặc response body. Test với synthetic canary.
+**Exercise D — Logging allowlist:** Write a HandlerInterceptor logging only method, route template, and status—never raw URIs, queries, headers, cookies, or response bodies. Verify with a synthetic canary.
 
-**Bài tập E — APM/session replay:** Xác định SDK có thu thập request/response bodies hoặc form hidden input không. Cấu hình mask/exclusion cho CSRF token và các credential khác, rồi kiểm tra trong staging.
+**Exercise E — APM/session replay:** Check whether your SDK captures request/response bodies or hidden form inputs. Configure masking/exclusions for CSRF tokens and other credentials, then verify in staging.
 
-**Bài tập F — SSR form:** Render một form có hidden CSRF token masked; kiểm tra template fragment cache không dùng chung token cho nhiều session và HTML response có cache policy phù hợp.
+**Exercise F — SSR forms:** Render a form with a masked hidden CSRF token; verify template fragment caches never share tokens across sessions and HTML responses carry proper cache policies.
 
-**Bài tập G — Cross-origin SPA:** Đặt SPA ở app.example.com và API ở api.example.com, cấp token JSON qua CORS allowlist với credentials include. Không mở Domain cookie rộng; test frontend không đưa token vào URL hay log.
+**Exercise G — Cross-origin SPA:** Place the SPA on app.example.com and API on api.example.com, serving JSON tokens over a CORS allowlist with credentials include. Keep cookie Domain narrow; verify the frontend never puts tokens in URLs or logs.
 
-**Bài tập H — Login/logout:** Lấy token trước login, đăng nhập thật, lấy token mới và logout với token đang hợp lệ. Không log A/B/C; test chỉ cần trạng thái request, session và side effects.
+**Exercise H — Login/logout:** Fetch a pre-login token, perform real login, fetch a fresh token, and log out with the active token. Never log A/B/C; test only request status, session, and side effects.
 
-**Bài tập I — WebFlux:** Dùng Mono<CsrfToken> trong GET bootstrap, thêm no-store, kiểm tra token bằng WebTestClient và test không có dữ liệu được ghi ở request bị CSRF từ chối.
+**Exercise I — WebFlux:** Use `Mono<CsrfToken>` in a bootstrap GET, add `no-store`, verify the token with WebTestClient, and confirm zero data writes on CSRF-rejected requests.
 
-**Bài tập J — Incident response tabletop:** Giả sử CSRF token cùng JSESSIONID bị lộ trong APM. Lập danh sách bước khóa truy cập, ngăn logging, xử lý phiên/token, purge/retention và kiểm tra lại; nêu rõ tại sao sự cố này khác chỉ lộ một masked CSRF token.
+**Exercise J — Incident response tabletop:** Assume a CSRF token leaked alongside JSESSIONID in APM. List steps for locking access, halting logging, handling sessions/tokens, purging/retention, and re-verification; explain why this differs from leaking only a masked CSRF token.
 
-## 16. Checklist triển khai và nguyên tắc cần nhớ
+## 16. Deployment Checklist and Principles to Remember
 
-### 16.1. Checklist trước production
+### 16.1. Pre-Production Checklist
 
-| Hạng mục | Câu hỏi PASS/FAIL |
+| Item | PASS/FAIL Question |
 | --- | --- |
-| **URL** | Không có CSRF/JWT/session token trong query, path, fragment, redirect Location hoặc link chia sẻ? |
-| **GET bootstrap** | GET /api/csrf trả token bằng JSON body hoặc cookie đúng contract, URL không chứa secret? |
-| **Cache-Control** | Endpoint có no-store và test response trực tiếp từ Spring? |
-| **Edge/CDN** | Các route token và HTML có token được bypass cache; không có custom rule override no-store? |
-| **Logs** | App, proxy, WAF, gateway chỉ log metadata cần thiết, không dump sensitive headers/bodies? |
-| **Telemetry** | APM, tracing, analytics, session replay và CI không thu token hoặc cookie? |
-| **Errors** | 401/403/exception response không kèm token hoặc raw request dump? |
-| **CORS** | JSON token chỉ được browser origin tin cậy đọc, không wildcard cùng credentials? |
-| **CSRF filter** | POST thiếu/sai token bị từ chối và dữ liệu không đổi? |
-| **Session** | Token/phiên được đồng bộ sau login/logout và session timeout? |
-| **Raw/XOR** | Frontend gửi token phù hợp repository/request handler, không trộn masked JSON vào raw handler? |
-| **HTTPS/HSTS/CSP** | Security headers được chọn đúng deployment, không vô tình làm lộ URL/secret? |
-| **Cookie** | Session cookie HttpOnly và Secure; XSRF cookie chỉ JS-readable nếu protocol yêu cầu? |
-| **Staging canary** | Test redaction không phát hiện synthetic token ở các hệ thống log/observability? |
-| **Incident response** | Có owner, quyền purge cache, xử lý log retention và token/session invalidation? |
+| **URL** | Are zero CSRF/JWT/session tokens placed in query strings, paths, fragments, redirect Locations, or shared links? |
+| **Bootstrap GET** | Does GET /api/csrf return tokens via JSON body or cookie per contract with zero secrets in the URL? |
+| **Cache-Control** | Does the endpoint set `no-store` and is the direct Spring response tested? |
+| **Edge/CDN** | Do token routes and token-bearing HTML pages bypass cache with no custom rule overriding `no-store`? |
+| **Logs** | Do apps, proxies, WAFs, and gateways log only essential metadata without dumping sensitive headers/bodies? |
+| **Telemetry** | Do APM, tracing, analytics, session replay, and CI avoid capturing tokens or cookies? |
+| **Errors** | Do 401/403/exception responses omit tokens and raw request dumps? |
+| **CORS** | Are JSON tokens readable only by trusted browser origins, with no wildcard + credentials? |
+| **CSRF filter** | Are POSTs with missing/invalid tokens rejected with unchanged data? |
+| **Session** | Are tokens/sessions resynced after login/logout and session timeouts? |
+| **Raw/XOR** | Does the frontend send tokens matching the repository/request handler without mixing masked JSON into raw handlers? |
+| **HTTPS/HSTS/CSP** | Are security headers configured appropriately for deployment without accidentally exposing URLs/secrets? |
+| **Cookies** | Are session cookies HttpOnly and Secure, and XSRF cookies JS-readable only if required by protocol? |
+| **Staging canary** | Do redaction tests find zero synthetic tokens in log/observability systems? |
+| **Incident response** | Are owners, cache-purge access, log retention handling, and token/session invalidation procedures defined? |
 
-### 16.2. Mười nguyên tắc cốt lõi
+### 16.2. Ten Core Principles
 
-1. **CSRF token không phải mật khẩu nhưng vẫn phải được giới hạn phạm vi tiết lộ.**
-2. **Không đưa token vào URL/path/query/fragment**; Referrer-Policy không làm URL có token trở nên an toàn.
-3. **GET /api/csrf trả token bằng response body/cookie đúng thiết kế**, không nhận token qua query.
-4. **Cache-Control: no-store** là chỉ thị ưu tiên cho response chứa token theo phiên; no-cache, private, max-age=0 và Vary không thay thế hoàn toàn.
-5. **CDN và proxy phải bypass shared caching** cho token endpoints; Set-Cookie không phải cam kết cache an toàn.
-6. **Logging dùng allowlist metadata**, không dump headers, request/response bodies hoặc URL có dữ liệu nhạy cảm.
-7. **XOR-masked token vẫn là dữ liệu nhạy cảm theo giao thức**, không được log hoặc nhét vào URL.
-8. **Servlet và WebFlux có endpoint/API khác nhau** nhưng đều cần no-store, CSRF verification và redaction ở các tầng.
-9. **CORS, CSP, HSTS, SameSite, HttpOnly và HTTP firewall là các lớp bổ sung**, không thay cơ chế giữ kín và xác minh CSRF token.
-10. **Kiểm thử cả origin, edge/CDN, browser và observability**, không chỉ nhìn một response 200 hoặc một test MockMvc thành công.
+1. **A CSRF token is not a password, yet its exposure scope must still be tightly restricted.**
+2. **Never put tokens into URLs/paths/queries/fragments**; Referrer-Policy does not make token-bearing URLs safe.
+3. **GET /api/csrf returns tokens in the response body/cookie as designed**, never accepting tokens via query parameters.
+4. **Cache-Control: no-store** is the preferred directive for session-scoped token responses; no-cache, private, max-age=0, and Vary are not full substitutes.
+5. **CDNs and proxies must bypass shared caching** for token endpoints; Set-Cookie is not a guarantee of safe caching.
+6. **Logging uses a metadata allowlist**, never dumping headers, request/response bodies, or URLs containing sensitive data.
+7. **XOR-masked tokens are still protocol-sensitive data** and must never be logged or placed in URLs.
+8. **Servlet and WebFlux have different endpoints/APIs**, yet both require `no-store`, CSRF verification, and cross-layer redaction.
+9. **CORS, CSP, HSTS, SameSite, HttpOnly, and HTTP firewalls are supplementary layers**, not replacements for keeping CSRF tokens confidential and verifying them.
+10. **Test across origin, edge/CDN, browser, and observability**, not just a single 200 response or passing MockMvc test.
 
-**Kết luận:** Trong Spring Security, thiết kế CSRF không hoàn chỉnh nếu chỉ bật CsrfFilter rồi để token xuất hiện trong URL, access log hoặc cache công khai. Hãy coi token là **giá trị theo ngữ cảnh phiên cần lưu thông có kiểm soát**: cấp qua endpoint không cache, truyền bằng header/form theo contract, không đưa vào log hoặc analytics, và kiểm tra độc lập từng tầng HTTP/observability. Khi có sự cố, cần dừng nguồn rò rỉ, xử lý token/session và xác minh bằng test hồi quy.
+**Conclusion:** In Spring Security, CSRF design is incomplete if you enable CsrfFilter while letting tokens leak into URLs, access logs, or public caches. Treat the token as **a session-context value requiring controlled circulation**: issue it from an uncached endpoint, transmit it via headers/forms per contract, exclude it from logs and analytics, and verify each HTTP/observability layer independently. When an incident occurs, stop the leak source, handle exposed tokens/sessions, and verify with regression tests.
 
-## Tài liệu tham khảo
+## Official References
 
-- [Spring Security 6.5 — Servlet CSRF, SPA và request handlers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
+- [Spring Security 6.5 — Servlet CSRF, SPAs, and request handlers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
 - [Spring Security 6.5 — Servlet Security HTTP Response Headers / Cache Control](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/headers.html)
 - [Spring Security 6.5 — Reactive CSRF](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/csrf.html)
 - [Spring Security 6.5 — Reactive Security HTTP Response Headers / Cache Control](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html)

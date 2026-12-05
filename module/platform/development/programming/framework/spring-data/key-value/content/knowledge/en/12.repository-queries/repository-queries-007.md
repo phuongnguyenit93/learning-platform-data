@@ -1,51 +1,51 @@
-# Xử lý truy vấn mong đợi một kết quả nhưng trả về nhiều đối tượng
+# Handling Queries That Expect One Result but Return Multiple Objects
 
-Trong Spring Data KeyValue, kiểu trả về của phương thức repository thể hiện số lượng kết quả mà ứng dụng chấp nhận. Nếu phương thức trả về một entity `Customer` hoặc `Optional<Customer>`, Spring Data hiểu rằng truy vấn phải trả về tối đa một entity. Khi không có kết quả, phương thức trả `null` hoặc `Optional.empty()`; khi có nhiều hơn một kết quả, Spring Data ném `IncorrectResultSizeDataAccessException`.
+In Spring Data KeyValue, a repository method's return type expresses the number of results the application accepts. If a method returns a `Customer` entity or `Optional<Customer>`, Spring Data interprets the query as expecting at most one entity. When there are no results, the method returns `null` or `Optional.empty()`; when there is more than one result, Spring Data throws `IncorrectResultSizeDataAccessException`.
 
-Lỗi này thường xuất hiện khi điều kiện truy vấn không đủ cụ thể, dữ liệu đã có bản ghi trùng, hoặc kiểu trả về không phù hợp với số lượng kết quả thực tế. Cách xử lý phụ thuộc vào ý nghĩa nghiệp vụ: nếu nhiều kết quả đều hợp lệ, đổi sang `List` hoặc kiểu tập hợp; nếu nghiệp vụ yêu cầu duy nhất, sửa dữ liệu và bảo vệ quy tắc duy nhất khi ghi; nếu chỉ cần chọn một kết quả theo tiêu chí rõ ràng, dùng `First`/`Top` kết hợp sắp xếp ổn định.
+This error commonly occurs when the query condition is not specific enough, the stored data already contains duplicate records, or the return type does not match the actual result cardinality. How to resolve it depends on business semantics: if multiple results are valid, switch to `List` or a collection type; if business rules require uniqueness, clean up the data and enforce the uniqueness rule on writes; if you only need to pick one result by clear criteria, use `First`/`Top` combined with deterministic sorting.
 
-## 1. Vì sao truy vấn một kết quả có thể thất bại?
+## 1. Why Can a Single-Result Query Fail?
 
-Giả sử repository có phương thức:
+Suppose a repository has the method:
 
 ```java
 Optional<Customer> findByEmail(String email);
 ```
 
-Phương thức này thể hiện kỳ vọng rằng một địa chỉ email khớp với tối đa một khách hàng. Nhưng dữ liệu trong store có thể chứa hai entity khác ID cùng email:
+This method expresses the expectation that an email address matches at most one customer. However, the store might contain two entities with different IDs sharing the same email:
 
-| ID | Email | Tên hiển thị |
+| ID | Email | Display Name |
 | --- | --- | --- |
 | `customer-101` | `an@example.test` | An Nguyen |
 | `customer-205` | `an@example.test` | An N. |
 
-Khi gọi:
+When calling:
 
 ```java
 Optional<Customer> customer =
         customerRepository.findByEmail("an@example.test");
 ```
 
-Spring Data không tự chọn một entity bất kỳ. Truy vấn trả về nhiều kết quả trong khi chữ ký phương thức chỉ cho phép tối đa một kết quả, vì vậy lời gọi phát sinh `IncorrectResultSizeDataAccessException`.
+Spring Data does not arbitrarily pick one entity. The query returns multiple results while the method signature allows at most one, so the call throws `IncorrectResultSizeDataAccessException`.
 
-Đây là lỗi cardinality (số lượng kết quả), không phải lỗi cú pháp tên phương thức hay lỗi chuyển đổi `Optional`. Nó cho biết hợp đồng giữa truy vấn và dữ liệu không khớp.
+This is a cardinality error (result count mismatch), not a method name syntax error or an `Optional` conversion error. It indicates a mismatch between the query contract and the data.
 
-## 2. Hiểu quy tắc theo kiểu trả về
+## 2. Understanding Rules by Return Type
 
-Spring Data dùng kiểu trả về để quyết định cách chuyển đổi tập kết quả:
+Spring Data uses the return type to decide how to transform the result set:
 
-| Kiểu trả về | Không có kết quả | Một kết quả | Nhiều kết quả |
+| Return Type | Zero Results | One Result | Multiple Results |
 | --- | --- | --- | --- |
-| `Customer` | `null` | Trả entity | Ném `IncorrectResultSizeDataAccessException` |
-| `Optional<Customer>` | `Optional.empty()` | `Optional.of(customer)` | Ném `IncorrectResultSizeDataAccessException` |
-| `List<Customer>` | Danh sách rỗng | Danh sách một phần tử | Danh sách chứa tất cả kết quả |
-| `Collection<Customer>` / `Iterable<Customer>` | Tập rỗng | Tập một phần tử | Tập chứa tất cả kết quả |
+| `Customer` | `null` | Returns the entity | Throws `IncorrectResultSizeDataAccessException` |
+| `Optional<Customer>` | `Optional.empty()` | `Optional.of(customer)` | Throws `IncorrectResultSizeDataAccessException` |
+| `List<Customer>` | Empty list | Single-element list | List containing all results |
+| `Collection<Customer>` / `Iterable<Customer>` | Empty collection | Single-element collection | Collection containing all results |
 
-`Optional<T>` có nghĩa là “không có hoặc có một kết quả”, không có nghĩa là “hãy lấy một kết quả đầu tiên nếu có nhiều”. Việc đổi `Customer` thành `Optional<Customer>` chỉ giúp biểu diễn trường hợp không tìm thấy dữ liệu an toàn hơn; nó không giải quyết trường hợp truy vấn khớp nhiều entity.
+`Optional<T>` means "zero or one result", not "take the first result if there are many". Changing `Customer` to `Optional<Customer>` only represents the not-found case more safely; it does not resolve cases where the query matches multiple entities.
 
-## 3. Tạo ví dụ repository có nguy cơ trả nhiều kết quả
+## 3. Creating a Repository Example at Risk of Returning Multiple Results
 
-Entity khách hàng được lưu trong keyspace `customers`:
+A customer entity is stored in the `customers` keyspace:
 
 ```java
 import java.time.Instant;
@@ -112,7 +112,7 @@ public class Customer {
 }
 ```
 
-Repository ban đầu khai báo một kết quả:
+The repository initially declares single-result methods:
 
 ```java
 import java.util.List;
@@ -130,11 +130,11 @@ public interface CustomerRepository extends CrudRepository<Customer, String> {
 }
 ```
 
-ID là duy nhất trong keyspace theo cách adapter lưu entry, nhưng `email` chỉ là thuộc tính thông thường. Hai entity có thể có ID khác nhau và cùng email nếu ứng dụng không kiểm soát quy tắc nghiệp vụ này. Vì vậy, truy vấn theo email có thể trả về nhiều kết quả.
+The ID is unique within the keyspace because of how the adapter stores entries, but `email` is just a regular property. Two entities can have different IDs and the same email if the application does not enforce that business rule. Therefore, querying by email can return multiple results.
 
-## 4. Cách 1: Đổi sang kiểu tập hợp khi nhiều kết quả là hợp lệ
+## 4. Approach 1: Switch to a Collection Type When Multiple Results Are Valid
 
-Nếu nghiệp vụ cho phép nhiều khách hàng dùng chung một giá trị tìm kiếm, hoặc truy vấn vốn được thiết kế để tìm nhiều entity, hãy đổi kiểu trả về sang `List<Customer>`:
+If the business domain allows multiple customers to share a search value, or the query is inherently meant to find multiple entities, change the return type to `List<Customer>`:
 
 ```java
 import java.util.List;
@@ -147,46 +147,46 @@ public interface CustomerRepository extends CrudRepository<Customer, String> {
 }
 ```
 
-Khi đó, lời gọi trả về toàn bộ khách hàng có email tương ứng:
+Then the call returns all customers with the matching email:
 
 ```java
 List<Customer> matches =
         customerRepository.findAllByEmail("an@example.test");
 
 if (matches.isEmpty()) {
-    // Không có khách hàng nào khớp.
+    // No matching customers.
 } else if (matches.size() == 1) {
-    // Có đúng một khách hàng.
+    // Exactly one customer.
 } else {
-    // Có nhiều khách hàng; xử lý theo quy tắc nghiệp vụ.
+    // Multiple customers; handle according to business rules.
 }
 ```
 
-`List` phù hợp khi cần xử lý mọi kết quả, ví dụ hiển thị danh sách, hợp nhất dữ liệu trùng hoặc chạy quy trình kiểm tra chất lượng dữ liệu. Có thể dùng `Collection`, `Iterable`, `Set` hoặc `Streamable` tùy nhu cầu và khả năng của store. Với `List`, thứ tự chỉ có ý nghĩa khi truy vấn có chỉ định sort.
+`List` fits when all results need to be processed, such as displaying a list, merging duplicate records, or running a data-quality check. You can use `Collection`, `Iterable`, `Set`, or `Streamable` depending on requirements and store capabilities. With `List`, ordering is only meaningful when the query specifies sorting.
 
-Không đổi sang `List` chỉ để che giấu lỗi dữ liệu nếu email phải duy nhất theo nghiệp vụ. Khi đó, danh sách nhiều phần tử là tín hiệu cần được xử lý như một vi phạm quy tắc dữ liệu.
+Do not switch to `List` merely to hide data corruption if email is supposed to be unique by business rules. In that case, a multi-element list is a signal that must be handled as a data-rule violation.
 
-## 5. Cách 2: Thu hẹp điều kiện để truy vấn thực sự duy nhất
+## 5. Approach 2: Narrow the Condition So the Query Is Truly Unique
 
-Nếu phương thức cần một entity duy nhất, hãy kiểm tra xem predicate có đủ điều kiện phân biệt bản ghi hay không. Ví dụ, email có thể không duy nhất trong toàn bộ dữ liệu nhưng duy nhất trong từng tenant:
+If a method requires a unique entity, check whether the predicate includes enough criteria to distinguish records. For example, an email might not be globally unique across all data, yet be unique per tenant:
 
 ```java
 Optional<Customer> findByTenantIdAndEmail(String tenantId, String email);
 ```
 
-Hoặc nếu nghiệp vụ có mã khách hàng bất biến và duy nhất, hãy tra cứu bằng mã đó:
+Or if the domain has an immutable, unique customer code, look up by that code:
 
 ```java
 Optional<Customer> findByExternalCustomerCode(String externalCustomerCode);
 ```
 
-Truy vấn theo ID nên dùng phương thức có sẵn `findById(id)`, vì ID là định danh mà repository quản lý. Cần lưu ý `findById` là phương thức dành riêng của `CrudRepository` và nhắm tới property được đánh dấu `@Id`; nó không phải derived query cho một property tình cờ có tên `id`.
+Lookups by ID should use the built-in `findById(id)` method, since ID is the identifier managed by the repository. Note that `findById` is a reserved `CrudRepository` method targeting the property annotated with `@Id`; it is not a derived query for a property that happens to be named `id`.
 
-Việc thêm điều kiện chỉ đúng khi điều kiện đó phản ánh quy tắc nghiệp vụ. Không nên thêm một điều kiện ngẫu nhiên như trạng thái hiện tại chỉ để làm số kết quả giảm xuống một, nếu ứng dụng không có lý do nghiệp vụ cho lựa chọn đó.
+Adding conditions is only valid when those conditions reflect business rules. Do not add an arbitrary condition such as current status just to shrink the result count to one if the application has no business reason for that choice.
 
-## 6. Cách 3: Dùng `First` hoặc `Top` khi thật sự muốn chọn một entity
+## 6. Approach 3: Use `First` or `Top` When You Truly Want to Pick One Entity
 
-Có những trường hợp nhiều kết quả đều hợp lệ nhưng nghiệp vụ chỉ cần một kết quả được chọn theo thứ tự cụ thể. Ví dụ, lấy khách hàng được cập nhật gần nhất trong nhóm có cùng email:
+There are cases where multiple results are valid, yet business logic needs only one selected according to a specific order. For example, retrieving the most recently updated customer among records sharing the same email:
 
 ```java
 import java.util.Optional;
@@ -197,41 +197,41 @@ public interface CustomerRepository extends CrudRepository<Customer, String> {
 }
 ```
 
-`First` giới hạn số kết quả tối đa là một. `Top` có ý nghĩa tương đương:
+`First` limits the result count to at most one. `Top` has equivalent semantics:
 
 ```java
 Optional<Customer> findTopByEmailOrderByUpdatedAtDescIdDesc(String email);
 ```
 
-Có thể thêm con số nếu muốn lấy nhiều hơn một kết quả:
+You can specify a number if you want more than one result:
 
 ```java
 List<Customer> findTop5ByEmailOrderByUpdatedAtDescIdDesc(String email);
 ```
 
-Spring Data KeyValue hỗ trợ các từ khóa `First` và `Top` trong query method derivation. Nếu không ghi số, giới hạn mặc định là một. Có thể kết hợp `Optional` với truy vấn giới hạn một kết quả.
+Spring Data KeyValue supports the `First` and `Top` keywords in query method derivation. Without a number, the default limit is one. `Optional` can be combined with a query limited to a single result.
 
-Trong ví dụ, `updatedAt` sắp xếp khách hàng mới cập nhật lên trước. `id` là tiêu chí phụ để xác định thứ tự khi nhiều entity có cùng thời điểm cập nhật. Nếu chỉ sắp xếp theo một thuộc tính có thể trùng, kết quả được chọn có thể không ổn định khi các entity có cùng giá trị thuộc tính đó.
+In the example, `updatedAt` orders the most recently updated customer first. `id` acts as a secondary criterion to break ties deterministically when multiple entities share the same update timestamp. Sorting solely by a non-unique property can yield unstable selection when entities share the same property value.
 
-`First`/`Top` thể hiện ý định chọn một phần tử từ tập kết quả. Nó không sửa dữ liệu trùng và không chứng minh thuộc tính tìm kiếm là duy nhất. Chỉ dùng khi việc chọn một kết quả theo sort là đúng với nghiệp vụ, chẳng hạn “phiên hoạt động mới nhất” hoặc “bản cập nhật mới nhất”.
+`First`/`Top` expresses the intent to select one element from a result set. It does not fix duplicate data and does not prove the searched property is unique. Use it only when selecting one sorted result aligns with business logic, such as "most recent active session" or "latest update".
 
-## 7. Sắp xếp trước khi giới hạn kết quả
+## 7. Sort Before Limiting Results
 
-Khi giới hạn kết quả xuống một entity, thứ tự cần được định nghĩa rõ. Nếu không có sort, ứng dụng đang phụ thuộc vào thứ tự mà adapter/query engine trả về. Với Map adapter, không nên xem thứ tự duyệt Map là thứ tự nghiệp vụ được bảo đảm.
+When limiting results to one entity, the order must be well-defined. Without sorting, the application depends on whatever order the adapter/query engine returns. With the Map adapter, Map iteration order must not be treated as a guaranteed business order.
 
-Ví dụ, repository có thể định nghĩa thứ tự tĩnh ngay trong tên phương thức:
+For example, the repository can define static ordering directly in the method name:
 
 ```java
 Optional<Customer> findFirstByStatusOrderByUpdatedAtDescIdDesc(String status);
 ```
 
-Hoặc nhận `Sort` để sắp xếp động nếu phương thức và adapter hỗ trợ:
+Or accept a `Sort` parameter for dynamic sorting if supported by the method and adapter:
 
 ```java
 List<Customer> findByEmail(String email, Sort sort);
 ```
 
-Sau đó service chọn phần tử đầu từ danh sách đã sắp xếp:
+Then the service picks the first element from the sorted list:
 
 ```java
 Optional<Customer> findMostRecentlyUpdatedByEmail(String email) {
@@ -247,58 +247,58 @@ Optional<Customer> findMostRecentlyUpdatedByEmail(String email) {
 }
 ```
 
-Phương thức `findFirstBy...OrderBy...` thường biểu đạt ý định trực tiếp hơn vì giới hạn được đưa vào query method. Dù dùng cách nào, hãy chọn tiêu chí sắp xếp phản ánh quyết định nghiệp vụ và có tie-breaker ổn định.
+The `findFirstBy...OrderBy...` method usually expresses intent more directly because the limit is part of the query method itself. Whichever approach you take, choose sort criteria that reflect the business decision and include a deterministic tie-breaker.
 
-## 8. Xác định nguồn gốc dữ liệu trùng
+## 8. Identifying the Root Cause of Duplicate Data
 
-Nếu nghiệp vụ yêu cầu duy nhất mà truy vấn trả về nhiều entity, trước tiên hãy kiểm tra dữ liệu và luồng ghi. Ví dụ, có thể dùng phương thức trả về danh sách để kiểm tra các bản ghi cùng email:
+If business rules require uniqueness yet a query returns multiple entities, inspect the data and write flows first. For instance, you can use a list-returning method to inspect records sharing an email:
 
 ```java
 List<Customer> duplicates =
         customerRepository.findAllByEmail("an@example.test");
 
 if (duplicates.size() > 1) {
-    // Ghi nhận vi phạm dữ liệu và chuyển sang quy trình xử lý trùng.
+    // Record the data violation and route to the duplicate-handling workflow.
 }
 ```
 
-Một quy trình xử lý dữ liệu trùng thường cần:
+A duplicate data remediation workflow typically involves:
 
-1. Xác định tiêu chí nào thực sự phải duy nhất: email, mã bên ngoài hay cặp tenant/email.
-2. Tìm tất cả entity vi phạm tiêu chí đó.
-3. Đối chiếu nguồn dữ liệu và thời điểm tạo/cập nhật để hiểu nguyên nhân.
-4. Quyết định giữ, hợp nhất hoặc loại bỏ entity theo quy tắc nghiệp vụ.
-5. Cập nhật các tham chiếu tới entity bị hợp nhất hoặc loại bỏ.
-6. Sửa luồng ghi để dữ liệu trùng không tiếp tục xuất hiện.
+1. Identifying which criterion must actually be unique: email, external code, or tenant/email pair.
+2. Finding all entities violating that criterion.
+3. Cross-checking data sources and creation/update timestamps to understand the cause.
+4. Deciding whether to keep, merge, or remove entities according to business rules.
+5. Updating references pointing to merged or removed entities.
+6. Fixing the write flow so duplicates do not continue to occur.
 
-Không tự động xóa tất cả kết quả trừ phần tử đầu tiên nếu chưa có quy tắc xác định bản ghi nào là bản chính. Hai entity có thể chứa thông tin bổ sung khác nhau; xóa tùy tiện có thể làm mất dữ liệu nghiệp vụ.
+Do not automatically delete all results except the first one without rules determining which record is canonical. Two entities may hold different complementary information; arbitrary deletion can cause business data loss.
 
-## 9. Bảo vệ quy tắc duy nhất khi ghi
+## 9. Enforcing Uniqueness Rules on Writes
 
-Đổi kiểu trả về sang `Optional` không tạo unique constraint. Tương tự, gọi `findByEmail()` trước khi `save()` cũng chưa đủ để bảo đảm duy nhất khi nhiều request ghi đồng thời:
+Changing the return type to `Optional` does not create a unique constraint. Likewise, calling `findByEmail()` before `save()` is not enough to guarantee uniqueness when multiple write requests run concurrently:
 
 ```java
-// Không đủ an toàn nếu có nhiều request chạy đồng thời.
+// Not safe enough when multiple requests run concurrently.
 if (customerRepository.findByEmail(email).isEmpty()) {
     customerRepository.save(customer);
 }
 ```
 
-Hai request có thể cùng kiểm tra khi chưa có bản ghi, cả hai đều thấy kết quả rỗng rồi cùng ghi một entity. Đây là race condition kiểu check-then-act.
+Two requests can check before any record exists, both observe an empty result, and both write an entity. This is a check-then-act race condition.
 
-Spring Data KeyValue cung cấp abstraction chung, còn khả năng bảo đảm unique constraint phụ thuộc adapter và backend cụ thể. Map adapter mặc định định danh entry bằng ID trong keyspace; nó không tự tạo unique index cho các thuộc tính phụ như email. Nếu cần bảo đảm duy nhất trong môi trường nhiều thread hoặc nhiều instance, hãy dùng cơ chế nguyên tử ở backend, unique constraint/index của kho lưu trữ nếu có, hoặc một quy trình ghi được đồng bộ hóa với phạm vi phù hợp.
+Spring Data KeyValue provides a common abstraction, while the ability to enforce unique constraints depends on the specific adapter and backend. By default, the Map adapter identifies entries by ID within the keyspace; it does not automatically create unique indexes on secondary attributes like email. If uniqueness must be guaranteed in a multi-threaded or multi-instance environment, use an atomic mechanism in the backend, a repository/store unique constraint or index if available, or a write workflow synchronized at the appropriate scope.
 
-Với Map adapter trong một tiến trình, có thể dùng khóa đồng bộ hoặc một service quản lý thao tác kiểm tra và ghi để tránh hai luồng cùng tạo dữ liệu trùng trong phạm vi tiến trình đó. Tuy nhiên, đồng bộ trong một JVM không bảo vệ được nhiều instance ứng dụng và cũng không tạo độ bền sau restart. Khi yêu cầu vượt quá phạm vi một tiến trình, cần một backend hoặc cơ chế phối hợp dùng chung.
+With the Map adapter within a single process, you can use synchronization locks or a service managing the check-and-write operation to prevent two threads from creating duplicate data within that process. However, synchronization in a single JVM does not protect multiple application instances and provides no durability across restarts. When requirements go beyond a single process, a shared backend or coordination mechanism is needed.
 
-## 10. Xử lý `IncorrectResultSizeDataAccessException`
+## 10. Handling `IncorrectResultSizeDataAccessException`
 
-Exception nằm trong package `org.springframework.dao`:
+The exception resides in the `org.springframework.dao` package:
 
 ```java
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 ```
 
-Đây là một `DataAccessException` không kiểm tra (unchecked). Khi một truy vấn đơn kết quả gặp nhiều entity, có thể để exception đi lên tầng xử lý lỗi chung để ghi nhận vi phạm dữ liệu. Nếu cần bổ sung ngữ cảnh nghiệp vụ, service có thể chuyển nó thành exception riêng:
+This is an unchecked `DataAccessException`. When a single-result query encounters multiple entities, you can let the exception propagate to a global error handler to report the data violation. If additional business context is needed, the service can translate it into a domain exception:
 
 ```java
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
@@ -324,13 +324,13 @@ public class CustomerLookupService {
 }
 ```
 
-`CustomerNotFoundException` và `DuplicateCustomerMatchException` là exception nghiệp vụ do ứng dụng định nghĩa. Khi chuyển exception, giữ exception gốc làm cause để log và chẩn đoán vẫn có thông tin về lỗi cardinality.
+`CustomerNotFoundException` and `DuplicateCustomerMatchException` are application-defined business exceptions. When translating exceptions, preserve the original exception as the cause so logs and diagnostics retain information about the cardinality failure.
 
-Không nên bắt `IncorrectResultSizeDataAccessException` rồi trả về `null`, `Optional.empty()` hoặc phần tử đầu tiên một cách âm thầm. Cách đó biến lỗi dữ liệu thành kết quả có vẻ hợp lệ và khiến nguyên nhân khó được phát hiện.
+Do not catch `IncorrectResultSizeDataAccessException` and silently return `null`, `Optional.empty()`, or the first element. That turns a data error into an apparently valid result and makes the root cause hard to detect.
 
-## 11. Kiểm thử trường hợp có nhiều kết quả
+## 11. Testing Multiple-Result Scenarios
 
-Một integration test có thể xác nhận phương thức trả `Optional` phát sinh exception khi hai entity cùng thỏa predicate:
+An integration test can verify that a method returning `Optional` throws an exception when two entities satisfy the predicate:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -371,47 +371,47 @@ class CustomerRepositoryCardinalityTest {
 }
 ```
 
-Ví dụ giả định Spring context đã bật Map repositories và dùng store được cô lập cho test. Nếu test dùng chung Map store giữa các test, cần dọn dữ liệu hoặc tạo context/store riêng để kết quả không phụ thuộc thứ tự chạy test.
+The example assumes the Spring context has Map repositories enabled and uses an isolated store for tests. If tests share a Map store across test cases, clean up data or create separate contexts/stores so results do not depend on test execution order.
 
-Nên bổ sung kiểm thử cho các trường hợp:
+Additional tests should cover these cases:
 
-- Không có kết quả: `Optional.empty()` được trả về.
-- Có đúng một kết quả: `Optional` chứa entity.
-- Có nhiều kết quả: phương thức đơn kết quả ném `IncorrectResultSizeDataAccessException`.
-- Phương thức `List` trả về đầy đủ các kết quả phù hợp.
-- Phương thức `First`/`Top` trả về entity đúng theo thứ tự đã khai báo.
-- Luồng ghi xử lý đúng khi hai request đồng thời tạo cùng khóa nghiệp vụ.
+- Zero results: `Optional.empty()` is returned.
+- Exactly one result: `Optional` contains the entity.
+- Multiple results: single-result method throws `IncorrectResultSizeDataAccessException`.
+- `List` method returns all matching results.
+- `First`/`Top` method returns the entity matching the declared ordering.
+- Write flow behaves correctly when two concurrent requests create the same business key.
 
-## 12. Chọn cách xử lý phù hợp
+## 12. Choosing the Right Approach
 
-| Ý nghĩa nghiệp vụ | Thiết kế repository |
+| Business Meaning | Repository Design |
 | --- | --- |
-| Tìm theo ID duy nhất | `Optional<Customer> findById(String id)` |
-| Thuộc tính phải duy nhất, không có bản ghi là bình thường | `Optional<Customer> findByEmail(String email)` và bảo vệ unique rule ở luồng ghi/backend |
-| Một điều kiện có thể khớp nhiều entity | `List<Customer> findAllByStatus(String status)` |
-| Cần chọn entity mới cập nhật nhất trong nhiều kết quả | `Optional<Customer> findFirstByEmailOrderByUpdatedAtDescIdDesc(String email)` |
-| Cần lấy một nhóm kết quả có giới hạn | `List<Customer> findTop10ByStatusOrderByUpdatedAtDesc(String status)` |
-| Cần xử lý toàn bộ kết quả theo lô | `List`, `Page`, `Slice` hoặc kiểu iterable phù hợp với yêu cầu |
+| Lookup by unique ID | `Optional<Customer> findById(String id)` |
+| Property must be unique; zero records is normal | `Optional<Customer> findByEmail(String email)` and enforce uniqueness in write flow/backend |
+| One condition may match multiple entities | `List<Customer> findAllByStatus(String status)` |
+| Need to pick the most recently updated entity among multiple matches | `Optional<Customer> findFirstByEmailOrderByUpdatedAtDescIdDesc(String email)` |
+| Need to fetch a bounded group of results | `List<Customer> findTop10ByStatusOrderByUpdatedAtDesc(String status)` |
+| Need to process all results in batches | `List`, `Page`, `Slice`, or an iterable type suited to requirements |
 
-Hãy trả lời ba câu hỏi trước khi đổi chữ ký phương thức:
+Answer three questions before changing a method signature:
 
-1. Nhiều kết quả có hợp lệ theo nghiệp vụ không?
-2. Nếu phải duy nhất, thuộc tính hoặc tổ hợp thuộc tính nào tạo ra quy tắc duy nhất đó và được bảo vệ ở đâu?
-3. Nếu chỉ chọn một trong nhiều kết quả, tiêu chí nào xác định entity được chọn?
+1. Are multiple results valid according to business rules?
+2. If uniqueness is required, which property or combination of properties defines that uniqueness rule and where is it enforced?
+3. If selecting only one among multiple results, which criteria determine the chosen entity?
 
-## 13. Những điều cần ghi nhớ
+## 13. Key Takeaways
 
-- `T` và `Optional<T>` biểu thị truy vấn có tối đa một kết quả; nhiều kết quả gây `IncorrectResultSizeDataAccessException`.
-- `Optional.empty()` chỉ biểu thị không tìm thấy kết quả; `Optional` không tự bảo đảm uniqueness.
-- Dùng `List`, `Collection` hoặc `Iterable` nếu nhiều kết quả là hợp lệ.
-- Dùng `First`/`Top` với sort rõ ràng nếu nghiệp vụ cần chọn một entity trong nhiều kết quả.
-- Nếu thuộc tính phải duy nhất, sửa dữ liệu trùng và bảo vệ quy tắc đó trong luồng ghi/backend.
-- Không bắt exception rồi âm thầm lấy phần tử đầu tiên hoặc trả về kết quả rỗng.
-- Kiểm thử cả trường hợp không có, một và nhiều kết quả.
+- `T` and `Optional<T>` indicate a query with at most one result; multiple results trigger `IncorrectResultSizeDataAccessException`.
+- `Optional.empty()` only indicates no result was found; `Optional` does not enforce uniqueness by itself.
+- Use `List`, `Collection`, or `Iterable` when multiple results are valid.
+- Use `First`/`Top` with explicit sorting if business logic needs to pick one entity among multiple results.
+- If a property must be unique, fix duplicate data and enforce that rule in the write flow/backend.
+- Do not catch the exception and silently take the first element or return an empty result.
+- Test zero, one, and multiple result cases.
 
-`IncorrectResultSizeDataAccessException` giúp phát hiện khi truy vấn và kiểu trả về không thống nhất về số lượng. Khi xác định đúng nghiệp vụ cần một hay nhiều entity, chọn kiểu trả về tương ứng và bảo vệ quy tắc dữ liệu ở nơi ghi, repository sẽ có hợp đồng rõ ràng và dễ kiểm thử hơn.
+`IncorrectResultSizeDataAccessException` helps detect when a query and its return type disagree on cardinality. By accurately determining whether business logic expects one or multiple entities, choosing the matching return type, and enforcing data rules on writes, the repository maintains a clear and testable contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Repository query return types](https://docs.spring.io/spring-data/keyvalue/reference/repositories/query-return-types-reference.html)
 - [Spring Data KeyValue — Defining Query Methods](https://docs.spring.io/spring-data/keyvalue/reference/repositories/query-methods-details.html)

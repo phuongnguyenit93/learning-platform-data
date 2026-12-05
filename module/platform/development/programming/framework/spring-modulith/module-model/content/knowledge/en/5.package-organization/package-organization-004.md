@@ -1,14 +1,14 @@
-# Đặt package theo capability thay vì technical layer
+# Organizing Packages by Capability Instead of Technical Layer
 
-Bài này thuộc chương **Package arrangement** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp tổ chức một ứng dụng Spring Boot thành các application module có ranh giới nghiệp vụ, API công khai và quan hệ phụ thuộc rõ ràng. Cách tổ chức package quyết định những ranh giới đó có dễ nhận ra và dễ kiểm chứng hay không.
+This lesson belongs to the **Package arrangement** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps organize a Spring Boot application into application modules with clear business boundaries, public APIs, and dependency relationships. How packages are organized determines whether those boundaries are easy to recognize and verify.
 
-Nguyên tắc trọng tâm của bài học là: **đặt package cấp cao theo capability nghiệp vụ, sau đó tổ chức các technical layer bên trong từng capability**. Nhờ vậy, mã nguồn được nhóm theo phần việc mà hệ thống thực hiện thay vì gom tất cả controller, service hoặc repository của toàn ứng dụng vào những khu vực kỹ thuật chung.
+The core principle of this lesson is: **organize top-level packages by business capability, then organize technical layers inside each capability**. That way, source code is grouped by what the system does rather than collecting every controller, service, or repository of the entire application into shared technical areas.
 
-## 1. Hai cách tổ chức package
+## 1. Two ways of organizing packages
 
-Hãy xét một ứng dụng bán hàng có các chức năng quản lý đơn hàng, kho hàng, khách hàng và thanh toán.
+Consider a sales application with order management, inventory, customer, and payment functions.
 
-Cách tổ chức theo technical layer thường có dạng:
+An organization by technical layer typically looks like this:
 
 ~~~text
 com.acme.shop
@@ -31,9 +31,9 @@ com.acme.shop
     └── CustomerEntity.java
 ~~~
 
-Cách này cho biết một lớp thuộc tầng kỹ thuật nào, nhưng để hiểu một capability phải đi qua nhiều package. Khi thay đổi quy trình đặt hàng, lập trình viên có thể phải tìm controller trong controller, service trong service, repository trong repository và entity trong entity.
+This approach shows which technical layer a class belongs to, but understanding a capability requires traversing multiple packages. When changing the order placement workflow, a developer may have to locate the controller in `controller`, the service in `service`, the repository in `repository`, and the entity in `entity`.
 
-Cách tổ chức theo capability nhóm các thành phần liên quan đến cùng một năng lực nghiệp vụ:
+An organization by capability groups components related to the same business capability:
 
 ~~~text
 com.acme.shop
@@ -71,41 +71,41 @@ com.acme.shop
         └── integration
 ~~~
 
-Ở đây, **order**, **inventory**, **customer** và **payment** là các khu vực nghiệp vụ cấp cao. Mỗi khu vực có thể có controller, application service, domain object và repository riêng. Người đọc có thể tìm hầu hết mã nguồn liên quan đến một capability trong cùng một nhánh package.
+Here, **order**, **inventory**, **customer**, and **payment** are top-level business areas. Each area can have its own controllers, application services, domain objects, and repositories. Readers can find almost all source code related to a capability within the same package branch.
 
-Hai cách tổ chức không nhất thiết loại trừ mọi yếu tố của nhau. Một capability vẫn có thể chia phần nội bộ thành các package web, application, domain và persistence. Điểm khác biệt là technical layer được đặt bên trong ranh giới capability, thay vì trở thành các package cấp cao dùng chung cho toàn ứng dụng.
+The two organizations do not necessarily exclude every element of each other. A capability can still divide its internals into web, application, domain, and persistence packages. The difference is that technical layers are placed inside capability boundaries rather than becoming top-level packages shared across the entire application.
 
-## 2. Capability là gì và chọn ranh giới ra sao?
+## 2. What is a capability and how should boundaries be chosen?
 
-Capability là một năng lực hoặc trách nhiệm nghiệp vụ mà ứng dụng cần thực hiện. Nó mô tả hệ thống làm gì cho nghiệp vụ, thay vì mô tả mã nguồn được viết bằng công nghệ nào.
+A capability is a business ability or responsibility that the application needs to fulfill. It describes what the system does for the business, rather than describing what technology the code is written with.
 
-Trong ví dụ bán hàng:
+In the sales example:
 
-- **order** chịu trách nhiệm tiếp nhận đơn, áp dụng quy tắc đặt hàng và theo dõi vòng đời đơn.
-- **inventory** chịu trách nhiệm về số lượng hàng có thể bán, giữ hàng và cập nhật tồn kho.
-- **customer** quản lý hồ sơ và thông tin khách hàng.
-- **payment** chịu trách nhiệm khởi tạo, xác nhận và theo dõi thanh toán.
+- **order** is responsible for accepting orders, applying ordering rules, and tracking the order lifecycle.
+- **inventory** is responsible for sellable stock quantities, stock reservations, and inventory updates.
+- **customer** manages customer profiles and customer information.
+- **payment** is responsible for initiating, confirming, and tracking payments.
 
-Một capability nên có phạm vi đủ rõ để nhóm có thể giải thích trách nhiệm của nó, đồng thời có quyền sở hữu đối với các quy tắc và dữ liệu liên quan. Nếu một package gom nhiều chức năng không liên quan chỉ vì chúng cùng dùng REST hoặc JPA, đó thường là dấu hiệu của tổ chức theo technical layer.
+A capability should have a clear enough scope for the team to explain its responsibility while having ownership over the associated rules and data. If a package groups unrelated features simply because they all use REST or JPA, that is usually a sign of organizing by technical layer.
 
-Không nên tạo capability chỉ từ tên một bảng dữ liệu hoặc một lớp. Ví dụ, package **repository** không phải capability vì nó mô tả cách truy cập dữ liệu. Package **order** có thể là capability nếu nó thực sự sở hữu quy trình và quy tắc nghiệp vụ của đơn hàng.
+Do not create a capability solely from the name of a database table or a class. For example, a **repository** package is not a capability because it describes how data is accessed. An **order** package can be a capability if it genuinely owns order workflows and business rules.
 
-Ranh giới capability là quyết định thiết kế dựa trên nghiệp vụ và cách hệ thống thay đổi. Spring Modulith giúp biểu diễn và kiểm tra cấu trúc đã chọn; công cụ không tự suy ra ranh giới nghiệp vụ đúng từ tên package.
+Capability boundaries are design decisions based on the business domain and how the system changes. Spring Modulith helps represent and verify the chosen structure; the tool does not automatically deduce the right business boundaries from package names.
 
-## 3. Tổ chức capability phù hợp với mô hình application module
+## 3. Organizing capabilities to fit the application module model
 
-Spring Modulith thường nhận diện các application module từ những package con trực tiếp của package gốc ứng dụng. Nếu lớp có **@SpringBootApplication** nằm trong package **com.acme.shop**, các package như **com.acme.shop.order** và **com.acme.shop.inventory** là các module cấp cao được khám phá theo quy ước mặc định.
+Spring Modulith typically identifies application modules from the direct sub-packages of the application's root package. If the class with **@SpringBootApplication** resides in the **com.acme.shop** package, packages such as **com.acme.shop.order** and **com.acme.shop.inventory** are top-level modules discovered under the default convention.
 
-Điều này tạo ra mối liên hệ trực tiếp giữa cách tổ chức capability và mô hình kiến trúc:
+This establishes a direct link between capability organization and the architectural model:
 
-- Package gốc ứng dụng là điểm bắt đầu để khám phá.
-- Mỗi package capability trực tiếp bên dưới nó có thể trở thành một application module.
-- Package gốc của từng module là giao diện mặc định mà module khác được phép sử dụng.
-- Các package con bên trong module là phần nội bộ, trừ khi được công khai có chủ đích bằng named interface.
+- The application root package is the starting point for discovery.
+- Each capability package directly beneath it can become an application module.
+- The root package of each module is the default interface that other modules are allowed to use.
+- Sub-packages inside a module are internal, unless intentionally exposed via a named interface.
 
-Vì vậy, cấu trúc như **com.acme.shop.order.internal.persistence** giữ phần lưu trữ bên trong module đơn hàng. Module khác nên gọi chức năng được công khai bởi **order**, thay vì tham chiếu trực tiếp đến repository trong package persistence.
+Therefore, a structure like **com.acme.shop.order.internal.persistence** keeps persistence inside the order module. Other modules should call functionality exposed by **order**, rather than directly referencing a repository in the persistence package.
 
-Ví dụ, API mặc định của module đơn hàng có thể cung cấp một hợp đồng:
+For example, the default API of the order module can provide a contract:
 
 ~~~java
 package com.acme.shop.order;
@@ -118,7 +118,7 @@ public interface OrderManagement {
 }
 ~~~
 
-Kiểu kết quả thuộc cùng API:
+The result type belongs to the same API:
 
 ~~~java
 package com.acme.shop.order;
@@ -129,7 +129,7 @@ public record OrderSummary(UUID id, String status) {
 }
 ~~~
 
-Phần triển khai có thể nằm trong các package con:
+The implementation can reside in sub-packages:
 
 ~~~java
 package com.acme.shop.order.internal.application;
@@ -157,23 +157,23 @@ class DefaultOrderManagement implements OrderManagement {
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc và hướng phụ thuộc. Trong ứng dụng thực tế, các lớp triển khai, adapter và cấu hình Spring cần được tổ chức sao cho component scanning và dependency injection hoạt động đúng.
+This example illustrates structure and dependency direction. In a real application, implementation classes, adapters, and Spring configuration must be arranged so that component scanning and dependency injection work properly.
 
-## 4. Đặt technical layer bên trong capability
+## 4. Placing technical layers inside a capability
 
-Tổ chức theo capability không có nghĩa phải bỏ mọi phân lớp kỹ thuật. Khi một capability đủ lớn, các package con có thể chia theo vai trò kỹ thuật để mã nguồn dễ điều hướng.
+Organizing by capability does not mean discarding all technical layering. When a capability is large enough, sub-packages can be divided by technical role so that the source code is easy to navigate.
 
-Một cách chia thường gặp:
+A common division:
 
-| Package con | Trách nhiệm |
+| Sub-package | Responsibility |
 |---|---|
-| **web** | Controller, request/response model và adapter HTTP của capability. |
-| **application** | Use case, handler và điều phối luồng nghiệp vụ. |
-| **domain** | Entity nghiệp vụ, value object, domain service và quy tắc nghiệp vụ. |
-| **persistence** | Adapter lưu trữ, repository implementation và mapping dữ liệu. |
-| **integration** | Adapter kết nối hệ thống bên ngoài hoặc giao thức tích hợp. |
+| **web** | Controllers, request/response models, and HTTP adapters of the capability. |
+| **application** | Use cases, handlers, and business workflow orchestration. |
+| **domain** | Business entities, value objects, domain services, and business rules. |
+| **persistence** | Storage adapters, repository implementations, and data mapping. |
+| **integration** | Adapters connecting external systems or integration protocols. |
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop.order
@@ -194,13 +194,13 @@ com.acme.shop.order
         └── OrderEntity.java
 ~~~
 
-Cấu trúc này vừa giữ được khả năng tìm kiếm theo kỹ thuật bên trong capability, vừa tránh việc một lớp của đơn hàng nằm cạnh lớp của thanh toán chỉ vì cả hai cùng là repository.
+This structure preserves technical searchability inside the capability while avoiding placing an order class next to a payment class merely because both are repositories.
 
-Không cần tạo đủ mọi package con ngay từ đầu. Một capability nhỏ có thể chỉ cần vài lớp trong package gốc và một package internal. Chỉ thêm web, domain, persistence hoặc integration khi quy mô và trách nhiệm thực tế khiến việc tách chúng có ích. Quá nhiều package rỗng hoặc quá sâu làm tăng chi phí điều hướng mà không tạo thêm ranh giới có ý nghĩa.
+There is no need to create every sub-package up front. A small capability may only need a few classes in its root package and one internal package. Only add web, domain, persistence, or integration when actual scale and responsibilities make splitting them worthwhile. Too many empty or overly deep packages increase navigation overhead without creating meaningful boundaries.
 
-## 5. Quan hệ phụ thuộc nên đi giữa các capability
+## 5. Dependencies should run between capabilities
 
-Khi capability được tổ chức thành application module, các phụ thuộc giữa chúng trở nên dễ nhìn hơn. Ví dụ, quy trình đặt hàng có thể cần kiểm tra khả năng cung ứng hàng và thông tin khách hàng:
+When capabilities are organized into application modules, the dependencies between them become easier to see. For example, the order placement flow may need to check stock availability and customer details:
 
 ~~~text
              ┌────────────┐
@@ -212,9 +212,9 @@ Khi capability được tổ chức thành application module, các phụ thuộ
 └─────────┘   └─────────┘   └───────────┘
 ~~~
 
-Sơ đồ chỉ minh họa một khả năng phụ thuộc trong ví dụ. Hướng phụ thuộc thực tế phải xuất phát từ hợp đồng mà capability cung cấp và quy tắc kiến trúc mà nhóm lựa chọn.
+The diagram illustrates only one possible dependency setup in the example. The actual dependency direction must come from the contracts provided by capabilities and the architectural rules chosen by the team.
 
-Chẳng hạn, module **order** có thể sử dụng một API do **inventory** công khai:
+For instance, the **order** module can use an API exposed by **inventory**:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -225,7 +225,7 @@ public interface StockAvailability {
 }
 ~~~
 
-Trong phần triển khai use case, đơn hàng phụ thuộc vào hợp đồng đó:
+In its use case implementation, order depends on that contract:
 
 ~~~java
 package com.acme.shop.order.internal.application;
@@ -246,50 +246,50 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Module đơn hàng biết hợp đồng kiểm tra tồn kho, nhưng không cần biết inventory dùng bảng dữ liệu nào hoặc repository nào. Tổ chức package theo capability giúp giữ các chi tiết đó bên trong đúng module sở hữu.
+The order module knows the stock-checking contract, but does not need to know which database tables or repositories inventory uses. Organizing packages by capability helps keep those details inside the module that owns them.
 
-Khi các capability phụ thuộc vào nhau, hãy tránh tạo vòng phụ thuộc. Nếu **order** cần gọi **inventory** và **inventory** lại cần truy cập trực tiếp vào repository nội bộ của **order**, cần xem lại quyền sở hữu nghiệp vụ và hợp đồng phối hợp. Có thể dùng một API phù hợp, một sự kiện nghiệp vụ hoặc điều chỉnh trách nhiệm để hướng phụ thuộc trở nên rõ ràng.
+When capabilities depend on each other, avoid creating dependency cycles. If **order** needs to call **inventory** and **inventory** also needs to access **order**'s internal repository directly, reconsider business ownership and coordination contracts. An appropriate API, a business event, or an adjustment of responsibilities can be used to make the dependency direction clear.
 
-## 6. Những dấu hiệu cho thấy ứng dụng đang tổ chức theo technical layer quá mức
+## 6. Signs that an application is over-organized by technical layer
 
-Một số dấu hiệu thường gặp:
+Some common signs:
 
-- Muốn sửa một capability phải tìm và thay đổi lớp ở nhiều package cấp cao khác nhau.
-- Package **service** chứa các lớp thuộc nhiều nghiệp vụ không liên quan và trở thành nơi tập trung mọi logic.
-- Package **repository** cho phép nhiều khu vực nghiệp vụ truy cập trực tiếp dữ liệu của nhau.
-- Các lớp controller biết quá nhiều về entity và repository của capability khác.
-- Không thể trả lời rõ package nào sở hữu một quy tắc nghiệp vụ hoặc một nhóm dữ liệu.
-- Thay đổi trong một capability thường gây sửa đổi dây chuyền ở nhiều package kỹ thuật chung.
+- Modifying one capability requires finding and changing classes across many different top-level packages.
+- The **service** package contains classes from many unrelated business areas and becomes a dumping ground for all logic.
+- The **repository** package allows multiple business areas to access each other's data directly.
+- Controller classes know too much about entities and repositories of other capabilities.
+- It is impossible to answer clearly which package owns a business rule or a group of data.
+- A change in one capability frequently triggers cascading edits across multiple shared technical packages.
 
-Những dấu hiệu này không chứng minh mọi package phải được chuyển đổi ngay. Hãy kiểm tra xem sự phân tán đó có làm tăng liên kết và khiến ranh giới trách nhiệm khó duy trì hay không. Với ứng dụng nhỏ, một cấu trúc đơn giản vẫn có thể phù hợp; điều quan trọng là giữ được hướng phụ thuộc và quyền sở hữu rõ ràng khi hệ thống phát triển.
+These signs do not prove that every package must be converted immediately. Check whether that dispersion increases coupling and makes responsibility boundaries hard to maintain. For a small application, a simple structure can still work well; what matters is keeping dependency direction and ownership clear as the system grows.
 
-## 7. Tránh các lỗi khi chuyển sang capability-first
+## 7. Avoiding pitfalls when moving to capability-first
 
-**Tạo một capability quá lớn.** Package **business** hoặc **core** chứa hầu hết ứng dụng không tạo ra ranh giới có ích. Hãy chia theo những năng lực có trách nhiệm và quy tắc riêng.
+**Creating an overly large capability.** A **business** or **core** package containing most of the application creates no useful boundary. Split by capabilities that have distinct responsibilities and rules.
 
-**Tạo capability cho từng lớp hoặc từng bảng.** Một package **orderRepository** hoặc **customerEntity** chỉ đổi tên technical layer thành một cấu trúc khác. Capability cần đại diện cho một trách nhiệm nghiệp vụ.
+**Creating a capability per class or per table.** An **orderRepository** or **customerEntity** package merely renames technical layers into another structure. A capability must represent a business responsibility.
 
-**Để package common trở thành nơi chia sẻ mọi thứ.** Khi các module đều đưa entity, service và helper vào một package **common**, quyền sở hữu bị mờ và phụ thuộc chéo tăng lên. Chỉ chia sẻ những hợp đồng hoặc khái niệm thực sự ổn định, có chủ sở hữu và mục đích rõ ràng.
+**Letting the common package become a place to share everything.** When modules all put entities, services, and helpers into a **common** package, ownership blurs and cross-dependencies grow. Only share contracts or concepts that are genuinely stable, with clear ownership and purpose.
 
-**Công khai quá nhiều package con.** Package nội bộ nên được giữ kín theo mặc định. Chỉ tạo named interface khi có một nhóm hợp đồng cần được module khác sử dụng ổn định.
+**Exposing too many sub-packages.** Internal packages should stay hidden by default. Only create a named interface when a group of contracts needs to be used stably by other modules.
 
-**Đưa toàn bộ cấu hình kỹ thuật vào một module nghiệp vụ.** Các cấu hình ứng dụng dùng chung có thể cần một vị trí phù hợp ở cấp ứng dụng. Tuy nhiên, adapter và quy tắc cấu hình đặc thù cho một capability nên nằm gần capability đó để quyền sở hữu không bị tách rời.
+**Putting all technical configuration into one business module.** Shared application-level configurations may need an appropriate application-level location. However, adapters and configuration rules specific to a capability should live near that capability so ownership is not fragmented.
 
-**Chia package quá sâu.** Nhiều tầng thư mục không tự động tạo ra kiến trúc tốt. Hãy chọn cấu trúc nhỏ nhất giúp thể hiện rõ trách nhiệm, API và phần nội bộ.
+**Nesting packages too deeply.** More folder levels do not automatically produce a better architecture. Choose the smallest structure that clearly expresses responsibilities, APIs, and internals.
 
-## 8. Chuyển đổi từ technical layer sang capability theo từng bước
+## 8. Incremental migration from technical layer to capability
 
-Với một ứng dụng đã có mã nguồn, có thể chuyển đổi dần để giảm rủi ro:
+For an existing codebase, you can migrate gradually to reduce risk:
 
-1. **Lập danh sách capability.** Xác định các phần nghiệp vụ như order, inventory, customer và payment dựa trên trách nhiệm thực tế.
-2. **Chọn một capability để bắt đầu.** Ưu tiên phần có ranh giới tương đối rõ và ít phụ thuộc chéo.
-3. **Nhóm lớp theo quyền sở hữu.** Di chuyển controller, use case, domain object và repository implementation về cùng nhánh capability.
-4. **Xác định API công khai.** Giữ lại những hợp đồng mà capability khác cần sử dụng ở package gốc hoặc named interface phù hợp.
-5. **Ẩn chi tiết triển khai.** Đưa repository, entity và adapter vào package con nội bộ; cập nhật các nơi đang tham chiếu trực tiếp.
-6. **Kiểm tra hướng phụ thuộc.** Loại bỏ truy cập xuyên capability vào package nội bộ và xử lý các vòng phụ thuộc.
-7. **Lặp lại với capability tiếp theo.** Giữ các thay đổi nhỏ để dễ review và dễ phát hiện vấn đề.
+1. **List the capabilities.** Identify business areas such as order, inventory, customer, and payment based on actual responsibilities.
+2. **Pick one capability to start.** Favor an area with relatively clear boundaries and few cross-dependencies.
+3. **Group classes by ownership.** Move controllers, use cases, domain objects, and repository implementations into the same capability branch.
+4. **Define the public API.** Keep contracts that other capabilities need to use in the root package or an appropriate named interface.
+5. **Hide implementation details.** Move repositories, entities, and adapters into an internal sub-package; update places that reference them directly.
+6. **Check dependency directions.** Eliminate cross-capability access into internal packages and resolve dependency cycles.
+7. **Repeat with the next capability.** Keep changes small for easier review and issue detection.
 
-Sau mỗi bước, hãy bảo đảm ứng dụng vẫn biên dịch và các bài kiểm tra hiện có vẫn chạy. Khi cấu trúc module đã rõ, có thể bổ sung kiểm tra kiến trúc:
+After each step, ensure the application still compiles and existing tests still pass. Once module structure is clear, you can add an architectural test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -304,10 +304,10 @@ class ModularityTests {
 }
 ~~~
 
-Đưa kiểm tra này vào CI giúp phát hiện những phụ thuộc làm sai lệch ranh giới module khi có thay đổi mới. Nó hỗ trợ thực thi quy tắc kiến trúc mà nhóm đã chọn, nhưng không thay thế việc đánh giá capability có phản ánh đúng nghiệp vụ hay không.
+Adding this check to CI helps detect dependencies that distort module boundaries when new changes arrive. It helps enforce the architectural rules the team chose, though it does not replace evaluating whether capabilities accurately reflect the business domain.
 
-## Ghi nhớ
+## Takeaways
 
-Đặt package theo capability giúp cấu trúc mã nguồn phản ánh các năng lực nghiệp vụ của ứng dụng. Trong Spring Modulith, các package capability trực tiếp dưới package gốc có thể trở thành application module; các technical layer như web, application, domain và persistence được tổ chức bên trong từng module để giữ chi tiết triển khai gần nơi sở hữu chúng.
+Organizing packages by capability aligns source code structure with the business capabilities of the application. In Spring Modulith, capability packages directly under the root package can become application modules; technical layers such as web, application, domain, and persistence are organized inside each module to keep implementation details close to where they are owned.
 
-Hãy bắt đầu từ câu hỏi **“Ứng dụng cần thực hiện những năng lực nghiệp vụ nào?”**, rồi xác định API công khai và phụ thuộc giữa các capability. Khi một thay đổi nghiệp vụ chủ yếu diễn ra trong một nhánh package có chủ sở hữu rõ ràng, cấu trúc đó đang hỗ trợ tốt hơn cho modular monolith.
+Start from the question **“What business capabilities does the application need to perform?”**, then define public APIs and dependencies between capabilities. When a business change occurs mainly within one package branch with clear ownership, that structure provides stronger support for a modular monolith.

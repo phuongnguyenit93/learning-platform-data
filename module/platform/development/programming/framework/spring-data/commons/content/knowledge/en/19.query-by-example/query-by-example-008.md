@@ -1,45 +1,45 @@
-# Sắp xếp, phân trang và projection trong phạm vi hỗ trợ
+# Sorting, Pagination, and Supported Projections
 
-Query by Example (QBE) xác định **bản ghi nào thỏa điều kiện** từ một đối tượng mẫu và `ExampleMatcher`. Khi hiển thị kết quả trên màn hình hoặc trả về API, ứng dụng còn cần quyết định thứ tự, kích thước trang và dữ liệu được đưa ra ngoài.
+Query by Example (QBE) determines **which records satisfy the conditions** from a sample object and an `ExampleMatcher`. When displaying results on screen or returning an API response, the application also needs to decide ordering, page size, and which data is exposed outward.
 
-Trong Spring Data Commons, các abstraction `Sort`, `Pageable`, `Page` và fluent query giúp diễn đạt những yêu cầu này. Tuy nhiên, việc một phương thức có mặt trong API dùng chung không có nghĩa mọi module Spring Data đều thực thi mọi kiểu projection hoặc mọi tùy chọn truy vấn giống nhau.
+In Spring Data Commons, the abstractions `Sort`, `Pageable`, `Page`, and fluent queries help express these requirements. However, the presence of a method in the shared API does not mean every Spring Data module executes every projection style or every query option identically.
 
-## 1. Mục tiêu và mô hình xử lý
+## 1. Objectives and Processing Model
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Kết hợp một `Example` với sắp xếp hoặc phân trang.
-- Chọn thứ tự ổn định khi nhiều bản ghi có cùng khóa sắp xếp.
-- Đọc đúng metadata của `Page` và hiểu chi phí liên quan đến tổng số kết quả.
-- Dùng fluent query để yêu cầu projection khi module và phiên bản hỗ trợ.
-- Phân biệt projection trong truy vấn với chuyển đổi kết quả bằng `Page.map`.
-- Thiết kế phương án thay thế khi kho dữ liệu không hỗ trợ khả năng cần dùng.
+- Combine an `Example` with sorting or pagination.
+- Choose a deterministic ordering when multiple records share the same sort key.
+- Read `Page` metadata accurately and understand the cost associated with total result counts.
+- Use fluent queries to request projections when supported by the module and version.
+- Distinguish query-level projections from transforming results via `Page.map`.
+- Design an alternative when the data store does not support a needed capability.
 
-Có thể tách yêu cầu tìm kiếm thành bốn câu hỏi:
+You can break a search request into four questions:
 
-| Thành phần | Câu hỏi cần trả lời | Abstraction thường dùng |
+| Component | Question to Answer | Common Abstraction |
 | --- | --- | --- |
-| Điều kiện | Bản ghi nào phù hợp? | Probe, `ExampleMatcher`, `Example<T>` |
-| Thứ tự | Bản ghi nào đứng trước? | `Sort` |
-| Phân trang | Lấy phần nào của kết quả? | `Pageable`, `PageRequest` |
-| Hình dạng kết quả | Mỗi phần tử cung cấp những thuộc tính nào? | Fluent projection hoặc DTO mapping |
+| Condition | Which records match? | Probe, `ExampleMatcher`, `Example<T>` |
+| Order | Which record comes first? | `Sort` |
+| Pagination | Which slice of results to fetch? | `Pageable`, `PageRequest` |
+| Result shape | Which properties does each element expose? | Fluent projection or DTO mapping |
 
-Sắp xếp, phân trang và projection không bổ sung khả năng diễn đạt mọi điều kiện lọc. Nếu QBE không biểu diễn được điều kiện khoảng số hay nhóm điều kiện phức tạp mà nghiệp vụ cần, việc đổi hình dạng kết quả không khắc phục giới hạn đó.
+Sorting, pagination, and projections do not add expressive power for arbitrary filter conditions. If QBE cannot express a numeric range or a complex condition group required by business logic, changing the result shape will not overcome that limit.
 
-## 2. Chuẩn bị repository và mẫu truy vấn
+## 2. Preparing the Repository and Query Example
 
-Các ví dụ sử dụng domain `Customer` có các thuộc tính:
+The examples use a `Customer` domain with the following properties:
 
-| Thuộc tính | Kiểu Java | Vai trò |
+| Property | Java Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `displayName` | `String` | Tên hiển thị |
-| `email` | `String` | Địa chỉ thư điện tử |
-| `country` | `String` | Mã quốc gia |
+| `id` | `Long` | Unique identifier |
+| `displayName` | `String` | Display name |
+| `email` | `String` | Email address |
+| `country` | `String` | Country code |
 
-Giả định domain đã có getter, setter và mapping phù hợp với module lưu trữ. Các ví dụ không gắn annotation JPA hay MongoDB để tránh đồng nhất abstraction Commons với một loại kho dữ liệu.
+Assume the domain already has getters, setters, and mapping appropriate for the storage module. The examples omit JPA or MongoDB annotations to avoid equating Commons abstractions with a single data store type.
 
-Repository khai báo khả năng truy vấn theo ví dụ:
+Repository declaring QBE query capability:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -51,9 +51,9 @@ public interface CustomerRepository
 }
 ```
 
-Đây là cách ghép interface về mặt API. Module thực tế phải hỗ trợ QBE và tạo được implementation của repository tương ứng. `Repository` là marker interface; ví dụ không tự bổ sung toàn bộ phương thức CRUD.
+This is how the interfaces are composed at the API level. The actual module must support QBE and be able to generate the corresponding repository implementation. `Repository` is a marker interface; the example does not automatically add all CRUD methods.
 
-Tạo mẫu tìm khách hàng theo quốc gia:
+Creating a sample to find customers by country:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -68,15 +68,15 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Ở đây, `id`, `displayName` và `email` đang null nên được bỏ qua. Nếu domain thực tế có thêm field nguyên thủy, field được khởi tạo sẵn hoặc giá trị mặc định khác, cần kiểm soát chúng bằng matcher để tránh thêm điều kiện ngoài ý muốn.
+Here, `id`, `displayName`, and `email` are null and therefore ignored. If the real domain has additional primitive fields, pre-initialized fields, or other default values, control them with the matcher to avoid adding unintended conditions.
 
-Các đoạn mã tiếp theo giả định đã có `customerRepository` và `example`. Cách so khớp chuỗi cụ thể, mapping và khả năng thực thi vẫn phải phù hợp với module đang sử dụng.
+The snippets below assume `customerRepository` and `example` are available. Specific string matching, mapping, and execution capabilities must still align with the module in use.
 
-## 3. Sắp xếp với Sort
+## 3. Sorting with Sort
 
-### 3.1. Áp dụng thứ tự trực tiếp khi lấy kết quả QBE
+### 3.1. Applying Ordering Directly When Fetching QBE Results
 
-`QueryByExampleExecutor` cung cấp biến thể nhận `Example` và `Sort`:
+`QueryByExampleExecutor` provides an overload accepting `Example` and `Sort`:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -90,33 +90,33 @@ Iterable<Customer> customers =
     customerRepository.findAll(example, sort);
 ```
 
-Ý nghĩa yêu cầu:
+Request meaning:
 
-1. Lọc theo `example`.
-2. Sắp xếp theo `displayName` tăng dần.
-3. Khi tên bằng nhau, sắp xếp tiếp theo `id` tăng dần.
+1. Filter by `example`.
+2. Sort by `displayName` ascending.
+3. When names are equal, break ties by `id` ascending.
 
-Ở cấp interface Commons, biến thể này trả về `Iterable<S>`. Không nên gán trực tiếp vào `List<Customer>` chỉ vì một implementation cụ thể có thể trả về một loại collection hẹp hơn.
+At the Commons interface level, this overload returns `Iterable<S>`. Do not cast directly to `List<Customer>` merely because one concrete implementation might return a narrower collection type.
 
-Tên trong `Sort` là đường dẫn thuộc tính của domain, chẳng hạn `displayName`, không phải tên cột như `display_name` hay tên getter như `getDisplayName`. Đường dẫn lồng nhau chỉ dùng được khi mapping và module hỗ trợ.
+Names in `Sort` are domain property paths, such as `displayName`, not column names like `display_name` or getter names like `getDisplayName`. Nested paths work only when both the mapping and module support them.
 
-### 3.2. Không có Sort thì không có thứ tự hiển thị được bảo đảm
+### 3.2. Without Sort, No Display Order Is Guaranteed
 
-`Sort.unsorted()` biểu diễn việc không yêu cầu thứ tự. Không nên suy ra kết quả sẽ theo thứ tự chèn, thứ tự ID hay thứ tự quan sát được trong một lần chạy.
+`Sort.unsorted()` represents requesting no ordering. Do not infer that results will follow insertion order, ID order, or an order observed in a single run.
 
-Một thứ tự ổn định đặc biệt quan trọng khi phân trang. Nếu chỉ sắp xếp theo tên và nhiều khách hàng cùng tên, thứ tự tương đối giữa họ có thể không xác định. Thêm khóa duy nhất như `id` làm tiêu chí cuối giúp xác định thứ tự cho một tập dữ liệu tại thời điểm truy vấn.
+Deterministic ordering is especially important when paginating. If you sort only by name and multiple customers share the same name, their relative order may be non-deterministic. Adding a unique key such as `id` as the final criterion makes the ordering deterministic for a dataset at query time.
 
-Khóa duy nhất không tạo ra snapshot giữa các lần đọc. Nếu dữ liệu thay đổi giữa hai yêu cầu trang, phân trang theo offset vẫn có thể lặp hoặc bỏ sót bản ghi.
+A unique tie-breaker does not create a snapshot across reads. If data changes between two page requests, offset-based pagination can still duplicate or skip records.
 
-### 3.3. Tùy chọn về chữ hoa, chữ thường và null cần được đối chiếu
+### 3.3. Case Sensitivity and Null Ordering Options Must Be Verified
 
-Các yêu cầu như bỏ qua khác biệt hoa thường khi sắp xếp, đặt null trước hoặc đặt null sau không có hành vi thực thi giống nhau ở mọi kho dữ liệu.
+Requirements such as ignoring case during sorting, placing nulls first, or placing nulls last do not behave identically across all data stores.
 
-Tương tự, collation của kho có thể ảnh hưởng thứ tự chữ có dấu. Nếu giao diện cần một quy tắc ngôn ngữ cụ thể, phải xác minh trên module và kho dữ liệu mục tiêu; không chỉ kiểm tra đối tượng `Sort` trong Java.
+Similarly, the store's collation can affect the ordering of accented letters. If the UI requires a specific linguistic rule, verify it against the target module and data store; do not inspect only the `Sort` object in Java.
 
-## 4. Phân trang với Pageable và PageRequest
+## 4. Pagination with Pageable and PageRequest
 
-### 4.1. Truy vấn một trang có thứ tự
+### 4.1. Querying an Ordered Page
 
 ```java
 import org.springframework.data.domain.Page;
@@ -129,19 +129,19 @@ Page<Customer> page =
     customerRepository.findAll(example, pageable);
 ```
 
-Các đối số của `PageRequest.of` lần lượt là:
+The arguments to `PageRequest.of` are, in order:
 
-- Chỉ số trang, bắt đầu từ `0`.
-- Số phần tử tối đa trong một trang.
-- Thứ tự áp dụng cho tập kết quả.
+- Page index, zero-based.
+- Maximum number of elements per page.
+- Ordering applied to the result set.
 
-`PageRequest.of(0, 20, sort)` yêu cầu trang đầu. `PageRequest.of(1, 20, sort)` yêu cầu trang thứ hai, tương ứng offset 20 đối với mô hình phân trang theo offset.
+`PageRequest.of(0, 20, sort)` requests the first page. `PageRequest.of(1, 20, sort)` requests the second page, corresponding to offset 20 in an offset-based pagination model.
 
-Số trang phải không âm và kích thước trang phải lớn hơn 0. Ở biên API, nên giới hạn kích thước tối đa để một request không vô tình yêu cầu tải lượng dữ liệu quá lớn.
+The page number must be non-negative and the page size must be greater than 0. At the API boundary, enforce a maximum page size so a single request cannot accidentally load an excessive amount of data.
 
-Đối với lời gọi `findAll(example, pageable)`, đặt thứ tự vào chính `Pageable`. Không cần lấy kết quả trước rồi sắp xếp từng trang trong bộ nhớ: sắp xếp sau khi đã cắt trang không tạo ra thứ tự đúng trên toàn bộ tập kết quả.
+For `findAll(example, pageable)`, place the ordering inside `Pageable` itself. Do not fetch results first and sort each page in memory: sorting after slicing a page does not produce correct ordering across the overall result set.
 
-### 4.2. Đọc nội dung và metadata
+### 4.2. Reading Content and Metadata
 
 ```java
 List<Customer> content = page.getContent();
@@ -157,40 +157,40 @@ boolean nextPageExists = page.hasNext();
 boolean firstPage = page.isFirst();
 ```
 
-Đoạn mã cần import `java.util.List`.
+This snippet requires importing `java.util.List`.
 
-Phải phân biệt ba con số:
+Distinguish these three numbers:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `getSize()` | Kích thước trang được yêu cầu |
-| `getNumberOfElements()` | Số phần tử thực tế trong trang hiện tại |
-| `getTotalElements()` | Tổng số phần tử thỏa điều kiện theo kết quả phân trang được trả về |
+| `getSize()` | Requested page size |
+| `getNumberOfElements()` | Actual number of elements on the current page |
+| `getTotalElements()` | Total number of elements matching the condition per the returned paginated result |
 
-Ví dụ, yêu cầu kích thước 20 nhưng trang cuối chỉ có 7 phần tử thì `getSize()` vẫn là 20, còn `getNumberOfElements()` là 7.
+For example, if you request size 20 and the last page only has 7 elements, `getSize()` is still 20 while `getNumberOfElements()` is 7.
 
-Một trang không có nội dung chưa đủ để kết luận toàn bộ truy vấn không có kết quả. Người dùng có thể đã yêu cầu trang vượt ra ngoài tập kết quả.
+An empty page is not enough to conclude the entire query has no matches. The user may have requested a page beyond the end of the result set.
 
-### 4.3. Page có thể cần thêm công việc để tính tổng
+### 4.3. Page May Require Extra Work to Compute Totals
 
-Để cung cấp `totalElements` và `totalPages`, implementation có thể phải thực hiện truy vấn đếm ngoài truy vấn lấy nội dung. Một số trường hợp có thể suy ra tổng hoặc tối ưu việc đếm; không nên khẳng định mọi lần gọi luôn phát ra đúng hai truy vấn.
+To populate `totalElements` and `totalPages`, the implementation may have to execute a count query in addition to the content query. Some cases can deduce the total or optimize counting; do not assert that every call always emits exactly two queries.
 
-Ngay cả khi trang chỉ chứa ít phần tử, việc đếm trên một tập dữ liệu lớn vẫn có thể tốn kém. Cần quan sát truy vấn thực tế và đặc tính của kho dữ liệu.
+Even when a page holds only a few elements, counting across a large dataset can still be expensive. Observe the actual generated queries and the data store's characteristics.
 
-`Page` mở rộng `Slice`, nhưng gán kết quả sang biến `Slice` không thay đổi cách repository đã thực thi:
+`Page` extends `Slice`, but assigning the result to a `Slice` variable does not change how the repository executed:
 
 ```java
 Slice<Customer> slice =
     customerRepository.findAll(example, pageable);
 ```
 
-Đoạn mã cần import `org.springframework.data.domain.Slice`. Lời gọi gốc vẫn là phương thức trả về `Page`; việc đổi kiểu biến nhận không tự loại bỏ công việc tính tổng.
+This snippet requires importing `org.springframework.data.domain.Slice`. The underlying call is still the method returning `Page`; changing the receiving variable type does not eliminate total-count work.
 
-Nếu giao diện chỉ cần biết còn trang tiếp theo hay không, hãy chọn một API thực sự hỗ trợ `Slice`, giới hạn kết quả hoặc cuộn dữ liệu trong module và phiên bản mục tiêu. Không mặc định rằng mọi biến thể QBE đều có sẵn những phương thức đó.
+If the UI only needs to know whether a next page exists, choose an API that genuinely supports `Slice`, result limits, or scrolling in the target module and version. Do not assume every QBE variant exposes those methods.
 
-## 5. Minh họa trên một tập dữ liệu
+## 5. Illustrating on a Sample Dataset
 
-Giả sử dữ liệu như sau:
+Assume the data is as follows:
 
 | id | displayName | country |
 | --- | --- | --- |
@@ -200,23 +200,23 @@ Giả sử dữ liệu như sau:
 | 104 | Chi | TH |
 | 105 | Dung | VN |
 
-Với điều kiện quốc gia VN, thứ tự tên tăng dần rồi ID tăng dần, và kích thước trang 2:
+With country condition VN, ascending name then ascending ID, and page size 2:
 
-| Chỉ số trang | ID trong trang | Tổng phần tử | Tổng trang |
+| Page Index | IDs on Page | Total Elements | Total Pages |
 | --- | --- | --- | --- |
 | 0 | 101, 102 | 4 | 2 |
 | 1 | 103, 105 | 4 | 2 |
-| 2 | Không có | 4 | 2 |
+| 2 | None | 4 | 2 |
 
-Bảng giả định dữ liệu không thay đổi giữa các lần đọc và kho sắp xếp các tên trong ví dụ theo thứ tự đã nêu.
+The table assumes data does not change between reads and the store sorts the example names in the stated order.
 
-Hai bản ghi tên An được phân định bằng ID. Bản ghi 104 bị loại bởi điều kiện QBE trước khi phân trang; nó không được tính vào tổng kết quả phù hợp.
+The two records named An are ordered deterministically by ID. Record 104 is excluded by the QBE condition before pagination; it is not included in the matching total.
 
-## 6. Projection qua fluent query
+## 6. Projections via Fluent Query
 
-### 6.1. Projection mô tả hình dạng phần tử trả về
+### 6.1. Projection Describes the Shape of Returned Elements
 
-Giả sử màn hình danh sách chỉ cần ID, tên và email:
+Suppose a list screen only needs ID, name, and email:
 
 ```java
 public interface CustomerSummary {
@@ -226,9 +226,9 @@ public interface CustomerSummary {
 }
 ```
 
-Đây là ví dụ projection interface đóng: các accessor tương ứng với thuộc tính của domain. Nó khác với yêu cầu tìm kiếm; projection không làm thay đổi điều kiện quốc gia trong `example`.
+This is an example of a closed interface projection: its accessors match properties on the domain. It is distinct from search criteria; the projection does not alter the country condition in `example`.
 
-Với phiên bản Commons và module hỗ trợ fluent QBE projection, có thể yêu cầu kiểu kết quả bằng `as(...)`:
+With Commons versions and modules supporting fluent QBE projections, you can request the result type using `as(...)`:
 
 ```java
 List<CustomerSummary> summaries =
@@ -241,18 +241,18 @@ List<CustomerSummary> summaries =
     );
 ```
 
-Đoạn mã cần import `java.util.List`. Các bước có ý nghĩa:
+This snippet requires importing `java.util.List`. The steps mean:
 
-1. `example` cung cấp điều kiện lọc.
-2. `as(CustomerSummary.class)` yêu cầu biểu diễn phần tử theo projection.
-3. `sortBy(sort)` cung cấp thứ tự.
-4. `all()` thực thi để lấy toàn bộ kết quả phù hợp dưới dạng danh sách.
+1. `example` supplies the filter condition.
+2. `as(CustomerSummary.class)` requests representing each element as the projection.
+3. `sortBy(sort)` supplies the ordering.
+4. `all()` executes to fetch all matching results as a list.
 
-`all()` ở đây không tự áp dụng phân trang. Nếu số bản ghi phù hợp lớn, cần dùng biến thể có giới hạn phù hợp thay vì tải hết chỉ vì mỗi phần tử có ít thuộc tính.
+`all()` here does not paginate automatically. If the number of matching records is large, use an appropriately bounded variant instead of loading everything merely because each element has fewer properties.
 
-### 6.2. Projection kết hợp phân trang
+### 6.2. Combining Projection with Pagination
 
-Có thể yêu cầu trang projection trong cùng callback nếu implementation hỗ trợ:
+You can request a page of projections in the same callback if the implementation supports it:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20, sort);
@@ -266,22 +266,22 @@ Page<CustomerSummary> summaryPage =
     );
 ```
 
-Đặt thứ tự trong `Pageable` giúp yêu cầu phân trang được trình bày đầy đủ tại một chỗ. Tránh đồng thời truyền các thứ tự khác nhau qua `sortBy` và `Pageable` nếu chưa xác định quy tắc kết hợp của API và implementation đang dùng.
+Putting the ordering in `Pageable` keeps the pagination request self-contained in one place. Avoid passing different orderings simultaneously via `sortBy` and `Pageable` unless you have verified the combination rules of the API and implementation in use.
 
-Metadata trang vẫn nói về tập kết quả thỏa `example`. Việc đổi từ `Customer` sang `CustomerSummary` không có nghĩa tổng số phần tử được tính theo số thuộc tính projection.
+Page metadata still describes the result set satisfying `example`. Switching from `Customer` to `CustomerSummary` does not mean total elements are counted by the number of projection properties.
 
-Fluent query phải được sử dụng và kết thúc trong callback. Hãy trả về kết quả như danh sách hoặc trang; không giữ hay trả lại đối tượng `query` để tiếp tục thực thi sau callback.
+The fluent query must be used and terminated inside the callback. Return the result such as a list or page; do not keep or return the `query` object to continue executing outside the callback.
 
-### 6.3. as và project có vai trò khác nhau
+### 6.3. as and project Serve Different Roles
 
-Trong fluent API, hai thao tác thường dễ bị nhầm:
+In the fluent API, two operations are often confused:
 
-| Thao tác | Vai trò |
+| Operation | Role |
 | --- | --- |
-| `as(ResultType.class)` | Yêu cầu kiểu biểu diễn kết quả |
-| `project("propertyA", "propertyB")` | Yêu cầu tập thuộc tính cần đưa vào quá trình truy vấn kết quả |
+| `as(ResultType.class)` | Requests the result representation type |
+| `project("propertyA", "propertyB")` | Requests the set of properties to include when querying results |
 
-Ví dụ minh họa khi module hỗ trợ cả hai:
+Illustrative example when the module supports both:
 
 ```java
 List<CustomerSummary> summaries =
@@ -295,23 +295,23 @@ List<CustomerSummary> summaries =
     );
 ```
 
-Các chuỗi trong `project` là tên thuộc tính domain. Chúng không phải alias tùy ý do client gửi vào. Trong ví dụ, các thuộc tính getter của projection và các khóa sắp xếp đều nằm trong tập thuộc tính được yêu cầu.
+The strings in `project` are domain property names. They are not arbitrary aliases sent by a client. In the example, both the projection getter properties and the sort keys belong to the requested property set.
 
-`project(...)` không tự tạo một DTO Java mới và không tự đổi kiểu trả về. Ngược lại, chỉ dùng `as(...)` cũng chưa đủ để khẳng định kho dữ liệu chỉ đọc đúng ba cột hoặc ba field. Cách chọn dữ liệu, tạo proxy, dựng DTO và tối ưu truy vấn thuộc implementation.
+`project(...)` does not synthesize a new Java DTO or change the return type on its own. Conversely, using `as(...)` alone is not enough to prove the data store only reads exactly three columns or three fields. How fields are selected, proxies are created, DTOs are constructed, and queries are optimized belongs to the implementation.
 
-Nếu bỏ qua một thuộc tính mà projection cần, kết quả có thể không như mong đợi. Không dựa vào giả định rằng mọi module sẽ tự bổ sung mọi thuộc tính còn thiếu.
+If you omit a property that the projection needs, results may not behave as expected. Do not rely on an assumption that every module will automatically fill in any missing properties.
 
-### 6.4. Các loại projection không có mức hỗ trợ đồng nhất
+### 6.4. Projection Types Do Not Have Uniform Support
 
-Projection interface đóng, projection mở có biểu thức, DTO theo constructor và projection lồng nhau có thể được hỗ trợ khác nhau.
+Closed interface projections, open projections with expressions, constructor-based DTOs, and nested projections may be supported differently.
 
-Ví dụ `CustomerSummary` là một yêu cầu cụ thể cần xác minh, không phải bảo đảm rằng mọi kiểu đích đều dùng được chỉ bằng cách thay đối số của `as`. Một số module hoặc phiên bản có thể từ chối một dạng projection bằng lỗi không hỗ trợ.
+The `CustomerSummary` example is a specific request to verify, not a guarantee that any target type works merely by swapping the argument to `as`. Some modules or versions may reject a projection style with an unsupported error.
 
-Projection cũng không mặc nhiên loại bỏ việc tải entity, không tự giải quyết mọi vấn đề tải quan hệ và không chứng minh dữ liệu nhạy cảm chưa từng được đọc từ kho. Muốn khẳng định hiệu quả truy vấn, phải quan sát dữ liệu và truy vấn thực tế của module.
+Nor does a projection automatically eliminate entity loading, solve all relationship-loading issues, or prove sensitive data was never read from the store. To verify query efficiency, inspect actual data and queries generated by the module.
 
-## 7. Phương án thay thế: lấy Page rồi chuyển sang DTO
+## 7. Alternative: Fetch a Page and Map to a DTO
 
-Nếu repository hỗ trợ QBE phân trang nhưng không hỗ trợ kiểu projection mong muốn, có thể lấy entity rồi chuyển nội dung trang sang DTO:
+If the repository supports paginated QBE but does not support the desired projection style, you can fetch entities and transform the page content to DTOs:
 
 ```java
 public record CustomerSummaryDto(
@@ -321,7 +321,7 @@ public record CustomerSummaryDto(
 ) {}
 ```
 
-Ví dụ dùng Java 17 trở lên; DTO class thông thường cũng có thể thay thế record.
+The example uses Java 17 or newer; a regular DTO class can also replace the record.
 
 ```java
 Page<Customer> entityPage =
@@ -335,52 +335,52 @@ Page<CustomerSummaryDto> responsePage =
     ));
 ```
 
-`Page.map` chuyển từng phần tử trong trang và giữ metadata phân trang tương ứng. Nó không chạy lại truy vấn QBE và không tự thực hiện projection tại kho dữ liệu.
+`Page.map` converts each element on the page and preserves the corresponding pagination metadata. It does not re-run the QBE query and does not perform projection at the data store.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Tiêu chí | Fluent projection được module hỗ trợ | Lấy entity rồi dùng Page.map |
+| Criterion | Module-Supported Fluent Projection | Fetch Entity Then Use Page.map |
 | --- | --- | --- |
-| Kiểu kết quả mong muốn | Được yêu cầu trong fluent query | Được tạo từ phần tử đã trả về |
-| Phụ thuộc hỗ trợ projection của module | Có | Không cần hỗ trợ projection trong truy vấn |
-| Khả năng giảm thuộc tính đọc từ kho | Có thể có, phải xác minh | Không phát sinh chỉ nhờ map |
-| Metadata trang | Do truy vấn phân trang cung cấp | Được giữ khi chuyển phần tử |
-| Công việc chuyển đổi | Implementation xử lý kiểu projection | Mã ứng dụng tạo DTO |
+| Desired result type | Requested in fluent query | Constructed from returned elements |
+| Depends on module projection support | Yes | No query-level projection support needed |
+| Potential to reduce properties read from store | Possible, must verify | Does not occur from mapping alone |
+| Page metadata | Provided by paginated query | Preserved when converting elements |
+| Conversion work | Implementation handles projection type | Application code constructs DTO |
 
-Phương án `Page.map` tạo được hợp đồng phản hồi rõ ràng, nhưng không phải bằng chứng rằng truy vấn đã nhẹ hơn. Nếu việc giảm dữ liệu đọc là yêu cầu chính, cần xem xét truy vấn chuyên biệt hoặc cơ chế projection phù hợp của module.
+The `Page.map` approach establishes a clean response contract, though it is not evidence that the query itself became lighter. If reducing read data is a primary requirement, consider a specialized query or a suitable projection mechanism in the module.
 
-## 8. Xác định đúng phạm vi hỗ trợ
+## 8. Determining the Exact Support Scope
 
-Trước khi dùng một khả năng trong mã sản phẩm, cần phân biệt ba lớp:
+Before using a capability in production code, separate three layers:
 
-1. **Hợp đồng Commons:** tên phương thức, kiểu đầu vào và kiểu trả về mà phiên bản dự án cung cấp.
-2. **Implementation của module:** khả năng module thực thi QBE, sắp xếp, phân trang và từng loại projection.
-3. **Đặc tính kho dữ liệu:** collation, index, chi phí đếm, giới hạn sắp xếp và hành vi khi dữ liệu thay đổi.
+1. **Commons contract:** method names, input types, and return types provided by the project's version.
+2. **Module implementation:** the module's ability to execute QBE, sorting, pagination, and each projection style.
+3. **Data store characteristics:** collation, indexes, count cost, sort limits, and behavior when data changes.
 
-Bảng dưới đây dùng để chọn hướng triển khai, không thay thế tài liệu của module:
+The table below helps pick an implementation direction without replacing module documentation:
 
-| Nhu cầu | Điểm bắt đầu ở Commons | Điều cần xác minh ở module |
+| Need | Starting Point in Commons | What to Verify in the Module |
 | --- | --- | --- |
-| Lấy kết quả QBE có thứ tự | `findAll(example, sort)` | Đường dẫn sắp xếp và quy tắc so sánh được hỗ trợ |
-| Lấy trang có metadata tổng | `findAll(example, pageable)` | Thực thi phân trang, đếm và chi phí thực tế |
-| Lấy projection có thứ tự | `findBy` với `as`, `sortBy`, `all` | Kiểu projection được hỗ trợ |
-| Lấy trang projection | `findBy` với `as`, `page` | Kết hợp projection và phân trang có thực thi được không |
-| Hạn chế tập thuộc tính | Fluent `project` | Thuộc tính có thực sự được giới hạn trong truy vấn hay không |
-| Chỉ cần biết còn dữ liệu | API Slice, giới hạn hoặc cuộn phù hợp | Có biến thể phù hợp trong phiên bản và module hay không |
+| Ordered QBE results | `findAll(example, sort)` | Supported sort paths and comparison rules |
+| Page with total metadata | `findAll(example, pageable)` | Pagination execution, counting, and actual cost |
+| Ordered projection | `findBy` with `as`, `sortBy`, `all` | Supported projection types |
+| Projection page | `findBy` with `as`, `page` | Whether combining projection and pagination executes |
+| Restrict property set | Fluent `project` | Whether properties are actually restricted in the query |
+| Only need to know more data exists | Appropriate Slice, limit, or scroll API | Whether a suitable variant exists in the version and module |
 
-Các ví dụ fluent sử dụng những phương thức phải có trong phiên bản Spring Data mà dự án đang dùng. Không nên thêm một lời gọi chỉ vì một tài liệu của phiên bản khác có phương thức đó.
+Fluent examples use methods that must exist in the Spring Data version your project uses. Do not add a call just because documentation for a different version lists that method.
 
-Nếu một khả năng không được hỗ trợ:
+If a capability is unsupported:
 
-- Chọn `Page.map` nếu nhu cầu chính là hình dạng dữ liệu phản hồi.
-- Dùng repository fragment hoặc truy vấn chuyên biệt của module khi cần kiểm soát rõ truy vấn và tập thuộc tính được đọc.
-- Chọn cơ chế phân trang hoặc cuộn thích hợp nếu offset lớn hay truy vấn đếm không đáp ứng yêu cầu.
+- Choose `Page.map` if the main need is response data shape.
+- Use a repository fragment or module-specific custom query when you need strict control over the query and selected properties.
+- Choose an appropriate pagination or scrolling mechanism if large offsets or count queries do not meet requirements.
 
-Không bắt mọi lỗi truy vấn rồi âm thầm bỏ projection hoặc phân trang. Lỗi mapping, lỗi kết nối và lỗi cú pháp không đồng nghĩa với thiếu hỗ trợ; phương án thay thế cần được chọn rõ ràng.
+Do not catch arbitrary query errors and silently drop projection or pagination. Mapping errors, connection errors, and syntax errors are not synonymous with missing support; the fallback strategy must be chosen explicitly.
 
-## 9. Từ yêu cầu giao diện đến một truy vấn nhất quán
+## 9. From UI Request to a Consistent Query
 
-Một API danh sách khách hàng có thể nhận:
+A customer list API might receive:
 
 ```text
 country=VN
@@ -389,14 +389,14 @@ size=20
 sort=name,asc
 ```
 
-Tên sắp xếp công khai `name` không bắt buộc trùng tên thuộc tính Java. Ứng dụng nên ánh xạ qua danh sách được cho phép:
+The public sort name `name` does not have to match the Java property name. The application should map through an allowlist:
 
 ```text
 name  -> displayName
 email -> email
 ```
 
-Sau đó, tạo thứ tự có khóa duy nhất ở cuối và xây dựng truy vấn:
+Then build an ordering with a unique tie-breaker at the end and construct the query:
 
 ```java
 Sort sort = Sort.by(
@@ -410,46 +410,46 @@ Page<Customer> entityPage =
     customerRepository.findAll(example, pageable);
 ```
 
-Trong ứng dụng thực tế:
+In a real application:
 
-- Chuẩn hóa và xác thực dữ liệu đầu vào trước khi tạo probe.
-- Chỉ cho phép các thuộc tính sắp xếp và thuộc tính phản hồi mà API chủ động hỗ trợ.
-- Dùng cùng điều kiện và cùng quy tắc sắp xếp cho các lần yêu cầu trang liên tiếp.
-- Xem xét index dựa trên mẫu lọc, sắp xếp và kho dữ liệu cụ thể.
-- Áp dụng các điều kiện quyền truy cập và phạm vi dữ liệu bắt buộc ở cơ chế thích hợp; projection không thay thế các điều kiện này.
+- Normalize and validate input data before creating the probe.
+- Allow only sort properties and response properties that the API explicitly supports.
+- Use the same conditions and same sorting rules across consecutive page requests.
+- Review indexes based on filter patterns, sorting, and the specific data store.
+- Apply mandatory access-control and data-scope conditions in the proper mechanism; projections do not replace those constraints.
 
-Nếu client muốn trang hiển thị bắt đầu từ 1, hãy chuyển đổi rõ ràng tại biên API sang chỉ số bắt đầu từ 0 của `PageRequest`. Không trộn hai quy ước trong cùng hợp đồng.
+If clients expect 1-based page display, translate explicitly at the API boundary to `PageRequest`'s 0-based index. Do not mix both conventions in the same contract.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Hệ quả | Cách xử lý |
+| Misconception | Consequence | How to Handle |
 | --- | --- | --- |
-| Chỉ đặt page và size, bỏ Sort | Thứ tự giữa các trang có thể không ổn định | Đặt thứ tự rõ ràng, thêm khóa duy nhất |
-| Sắp xếp danh sách sau khi lấy một trang | Chỉ thứ tự trong trang được sửa | Đưa Sort vào yêu cầu truy vấn |
-| Dùng tên cột lưu trữ trong Sort | Có thể không phân giải được thuộc tính | Dùng tên thuộc tính domain |
-| Gán Page sang Slice để tránh đếm | Cách thực thi không thay đổi | Chọn API thực sự phù hợp |
-| Gọi fluent all rồi tự cắt trang | Tải toàn bộ tập kết quả trước khi cắt | Dùng truy vấn phân trang được hỗ trợ |
-| Cho rằng as luôn giảm số cột đọc | Đánh giá sai chi phí truy vấn | Xác minh implementation và truy vấn thực tế |
-| Cho rằng Page.map thực hiện projection tại kho | Entity đã được truy vấn trước khi map | Phân biệt chuyển đổi ứng dụng với projection trong truy vấn |
-| Đổi kiểu projection tùy ý giữa các module | Có thể lỗi lúc chạy | Chốt loại projection được module hỗ trợ |
-| Cho rằng Sort theo ID tạo snapshot | Vẫn có thể dịch trang khi dữ liệu đổi | Chọn cơ chế nhất quán hoặc cuộn phù hợp với nghiệp vụ |
+| Setting only page and size, omitting Sort | Ordering across pages may be unstable | Specify explicit ordering, add a unique tie-breaker |
+| Sorting the list after fetching one page | Only order within that page is fixed | Put Sort into the query request |
+| Using storage column names in Sort | Property resolution may fail | Use domain property names |
+| Assigning Page to Slice to avoid counting | Execution does not change | Choose an API that genuinely fits |
+| Calling fluent all then slicing manually | Loads the full result set before slicing | Use supported paginated querying |
+| Assuming as always reduces columns read | Misjudges query cost | Verify implementation and actual query |
+| Assuming Page.map projects at the store | Entity was already queried before mapping | Distinguish application transformation from query projection |
+| Swapping projection types freely across modules | May fail at runtime | Lock down projection types supported by the module |
+| Assuming sorting by ID creates a snapshot | Pages can still shift when data changes | Pick a consistency or scroll mechanism suited to business needs |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Vì sao `Sort.by("displayName")` chưa đủ để phân định thứ tự giữa hai khách hàng cùng tên?
-2. Với kích thước trang 20, `PageRequest.of(1, 20, sort)` chỉ trang nào và tương ứng offset bao nhiêu?
-3. Kết quả có `getSize() == 20` nhưng `getNumberOfElements() == 7` có mâu thuẫn không?
-4. Nếu `findAll(example, pageable)` trả về `Page`, đổi biến nhận sang `Slice` có bảo đảm không đếm tổng không?
-5. Khi dùng `as(CustomerSummary.class)`, có thể kết luận kho dữ liệu chỉ đọc ba thuộc tính không?
-6. Khi module không hỗ trợ projection DTO trong QBE nhưng hỗ trợ phân trang entity, có thể trả về trang DTO bằng cách nào?
+1. Why is `Sort.by("displayName")` insufficient to break ties between two customers with the same name?
+2. With page size 20, which page does `PageRequest.of(1, 20, sort)` point to, and what offset does it correspond to?
+3. Is there a contradiction if a result has `getSize() == 20` yet `getNumberOfElements() == 7`?
+4. If `findAll(example, pageable)` returns `Page`, does changing the receiving variable type to `Slice` guarantee no total count runs?
+5. When using `as(CustomerSummary.class)`, can you conclude the data store reads only three properties?
+6. When a module does not support DTO projections in QBE yet supports entity pagination, how can you still return a page of DTOs?
 
-Gợi ý đáp án:
+Answer hints:
 
-1. Hai bản ghi có cùng khóa sắp xếp; cần thêm tiêu chí phân định, chẳng hạn ID duy nhất.
-2. Trang thứ hai, với offset 20 trong mô hình offset.
-3. Không. Một giá trị là kích thước yêu cầu, giá trị còn lại là số phần tử thực tế.
-4. Không. Kiểu biến không thay đổi phương thức đã được gọi.
-5. Không. Cần xác minh khả năng chọn thuộc tính và cách thực thi của module.
-6. Truy vấn `Page<Customer>` rồi dùng `Page.map` để tạo DTO, đồng thời hiểu rằng đây là chuyển đổi sau khi đọc.
+1. Two records share the same sort key; a tie-breaker such as a unique ID is needed.
+2. The second page, with offset 20 in an offset-based model.
+3. No. One value is the requested size, and the other is the actual number of elements returned.
+4. No. The variable type does not change which method was invoked.
+5. No. You must verify the module's property-selection capability and execution behavior.
+6. Query `Page<Customer>` and use `Page.map` to create DTOs, while recognizing that this is a post-read transformation.
 
-Khi áp dụng QBE, hãy diễn đạt tách bạch điều kiện, thứ tự, trang và hình dạng kết quả. Sau đó chọn đúng phần API mà module lưu trữ hỗ trợ, đồng thời đánh giá chi phí bằng hành vi truy vấn thực tế.
+When applying QBE, express condition, ordering, pagination, and result shape separately. Then choose the exact API surface supported by the storage module while evaluating cost through actual query behavior.

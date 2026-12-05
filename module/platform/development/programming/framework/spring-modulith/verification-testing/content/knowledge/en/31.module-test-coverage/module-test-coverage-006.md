@@ -1,32 +1,32 @@
-# Độ bao phủ trạng thái và đường đi nghiệp vụ
+# State and Business-Path Coverage
 
-Trong chương **Coverage theo module** của **SPRING_MODULITH_VERIFICATION_TESTING**, độ bao phủ trạng thái (*state coverage*) và đường đi nghiệp vụ (*business-path coverage*) trả lời câu hỏi sâu hơn số dòng lệnh đã chạy: **ứng dụng đi qua đúng những trạng thái, chuyển trạng thái và kết quả nghiệp vụ nào?** Với ứng dụng Spring Modulith, cần theo dấu hành vi trong từng application module, các tương tác qua API/event giữa module, trạng thái lưu trong database và tính nhất quán transaction. Kiểm chứng ranh giới bằng `ApplicationModules` và quality gate CI vẫn quan trọng; bài này tập trung vào **lựa chọn, hiện thực và đo lường kịch bản nghiệp vụ**.
+In the **Module Coverage** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, *state coverage* and *business-path coverage* answer a deeper question than how many lines ran: **which exact states, transitions, and business outcomes did the application pass through?** For a Spring Modulith application, we must trace behavior inside each application module, cross-module interactions via APIs/events, state persisted in the database, and transaction consistency. Boundary verification via `ApplicationModules` and CI quality gates remain essential; this lesson focuses on **selecting, implementing, and measuring business scenarios**.
 
-Ta dùng xuyên suốt module **orders** xử lý đơn hàng và tương tác với **inventory**; các ví dụ giả định Java 17+, Spring Boot 3, Spring Modulith và JUnit Jupiter. Quy tắc như “đơn đã xác nhận không được hủy” chỉ là hợp đồng **của ví dụ**, cần thay bằng hợp đồng thật khi áp dụng.
+Throughout the lesson we use an **orders** module processing orders and interacting with **inventory**; examples assume Java 17+, Spring Boot 3, Spring Modulith, and JUnit Jupiter. Rules such as “confirmed orders cannot be cancelled” are contracts **of the example only** and must be replaced by real contracts when applied.
 
-## 1. Phân biệt state, transition và business-path coverage
+## 1. Distinguishing State, Transition, and Business-Path Coverage
 
-Ba cấp độ được đo trên mô hình nghiệp vụ đã thống nhất, không được suy ra trực tiếp từ tỷ lệ line coverage:
+These three levels are measured against an agreed-upon business model, never inferred directly from line coverage ratios:
 
-| Loại | Đối tượng cần kiểm tra | Ví dụ với orders | Điểm mù |
+| Type | Target to Verify | Example with `orders` | Blind Spot |
 | --- | --- | --- | --- |
-| **State coverage** | Trạng thái hợp lệ nào đã được tạo và xác minh | `CREATED`, `RESERVED`, `CONFIRMED`, `CANCELLED`, `REJECTED` | Đã thấy state nhưng chưa chắc cách đi đến state đúng |
-| **Transition coverage** | Cạnh hợp lệ và chuyển trạng thái bị cấm nào được kiểm tra | `RESERVED → CANCELLED` | Đã test cạnh nhưng chưa test chuỗi lệnh, side effect |
-| **Business-path coverage** | Chuỗi bước từ khởi tạo đến kết quả, kể cả guard và hệ quả | Tạo → giữ hàng → xác nhận; giữ hàng → hủy → trả lại hàng | State cuối đúng nhưng event, tiền hoặc tồn kho sai |
+| **State coverage** | Which valid states were reached and verified | `CREATED`, `RESERVED`, `CONFIRMED`, `CANCELLED`, `REJECTED` | State observed, yet no certainty how it was reached |
+| **Transition coverage** | Which valid edges and forbidden transitions are tested | `RESERVED → CANCELLED` | Edge tested, yet command sequence and side effects untested |
+| **Business-path coverage** | Step sequences from creation to outcome, including guards and consequences | Create → reserve → confirm; reserve → cancel → release stock | Final state matches, yet events, money, or stock are wrong |
 
-Một test đi qua `CREATED → RESERVED → CONFIRMED` không kiểm tra được **hủy sau giữ hàng**. Một test khởi tạo trực tiếp đối tượng ở `CANCELLED` không chứng minh việc chuyển từ `CREATED` hoặc `RESERVED` sang trạng thái đó là hợp lệ. Hơn nữa, với retry, vòng lặp và thao tác lặp lại, tổng số đường đi có thể tăng rất lớn hoặc vô hạn; không tuyên bố “100% mọi path”. Hãy **định nghĩa tập hành trình nghiệp vụ bắt buộc và mẫu số được duyệt**.
+A test traversing `CREATED → RESERVED → CONFIRMED` does not verify **cancellation after reservation**. A test initializing an object directly in `CANCELLED` does not prove transitioning from `CREATED` or `RESERVED` into that state is valid. Moreover, with retries, loops, and repeated operations, total path counts can explode or become infinite; never claim “100% of all paths.” Instead, **define a mandatory set of business journeys and an approved denominator**.
 
-## 2. Chốt mô hình trạng thái, bất biến và điểm kết thúc
+## 2. Lock Down the State Model, Invariants, and Terminal States
 
-| Trạng thái | Ý nghĩa | Bất biến cần giữ |
+| State | Meaning | Invariant to Uphold |
 | --- | --- | --- |
-| `CREATED` | Đơn được tạo, chưa giữ hàng | Chưa được xác nhận giao hàng |
-| `RESERVED` | Đã giữ hàng thành công | Có reservation còn hiệu lực |
-| `CONFIRMED` | Đơn được chốt | Không nhận lệnh hủy trong workflow ví dụ |
-| `CANCELLED` | Đơn được hủy hợp lệ | Nếu từng giữ hàng, đã yêu cầu giải phóng đúng một lần |
-| `REJECTED` | Đơn không đủ điều kiện | Không chuyển sang xác nhận |
+| `CREATED` | Order created, stock not yet reserved | Not yet confirmed for fulfillment |
+| `RESERVED` | Stock reservation succeeded | Active reservation exists |
+| `CONFIRMED` | Order finalized | Rejects cancel commands in the sample workflow |
+| `CANCELLED` | Order validly cancelled | If stock was reserved, release was requested exactly once |
+| `REJECTED` | Order ineligible | Never transitions to confirmed |
 
-Trong mô hình này, `CONFIRMED`, `CANCELLED`, `REJECTED` là các trạng thái kết thúc:
+In this model, `CONFIRMED`, `CANCELLED`, and `REJECTED` are terminal states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -41,27 +41,27 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-**Bất biến** phải được kiểm tra tại chỗ quan sát được: với `RESERVED`, xác minh reservation trong inventory; với `CANCELLED`, xác minh reservation được giải phóng nếu đã tồn tại; với `CONFIRMED`, xác minh các tiền điều kiện. Chỉ so sánh enum trạng thái chưa đủ nếu side effect không phù hợp.
+**Invariants** must be checked at observable boundaries: for `RESERVED`, verify the reservation in `inventory`; for `CANCELLED`, verify the reservation is released if one existed; for `CONFIRMED`, verify preconditions. Comparing a status enum alone is insufficient if side effects mismatch.
 
-## 3. Lập ma trận chuyển trạng thái trước khi viết code
+## 3. Build the State-Transition Matrix Before Writing Code
 
-Thay vì tạo test theo các nhánh hiện có trong implementation, hãy lấy hợp đồng nghiệp vụ làm đầu vào. Với bốn command `RESERVE`, `CONFIRM`, `CANCEL`, `REJECT`:
+Instead of writing tests around branches already present in the implementation, take the business contract as input. Given four commands `RESERVE`, `CONFIRM`, `CANCEL`, `REJECT`:
 
-| State hiện tại | `RESERVE` | `CONFIRM` | `CANCEL` | `REJECT` |
+| Current State | `RESERVE` | `CONFIRM` | `CANCEL` | `REJECT` |
 | --- | --- | --- | --- | --- |
-| `CREATED` | `RESERVED` | **Cấm** | `CANCELLED` | `REJECTED` |
-| `RESERVED` | **Cấm** | `CONFIRMED` | `CANCELLED` | **Cấm** |
-| `CONFIRMED` | **Cấm** | **Cấm** | **Cấm** | **Cấm** |
-| `CANCELLED` | **Cấm** | **Cấm** | **Cấm** | **Cấm** |
-| `REJECTED` | **Cấm** | **Cấm** | **Cấm** | **Cấm** |
+| `CREATED` | `RESERVED` | **Forbidden** | `CANCELLED` | `REJECTED` |
+| `RESERVED` | **Forbidden** | `CONFIRMED` | `CANCELLED` | **Forbidden** |
+| `CONFIRMED` | **Forbidden** | **Forbidden** | **Forbidden** | **Forbidden** |
+| `CANCELLED` | **Forbidden** | **Forbidden** | **Forbidden** | **Forbidden** |
+| `REJECTED` | **Forbidden** | **Forbidden** | **Forbidden** | **Forbidden** |
 
-Với ma trận này có **5 trạng thái đạt được** từ `CREATED`, **5 cạnh hợp lệ** và **15 cặp state–command bị cấm** trong tổng số `5 × 4 = 20` cặp. Đây là các mẫu số có thể kiểm tra tự động. Đường đi nghiệp vụ không chỉ là một cạnh: cần danh sách kịch bản được product owner/BA xác nhận.
+This matrix yields **5 reachable states** from `CREATED`, **5 valid edges**, and **15 forbidden state–command pairs** out of `5 × 4 = 20` total pairs. These are automatically checkable denominators. A business path is more than a single edge: it requires a scenario list approved by the product owner/BA.
 
-Phân biệt **cấm theo thứ tự** (ví dụ `CONFIRM` khi chưa giữ hàng) với **không đủ điều kiện** (hết hàng nên phải `REJECT`). State machine chặn loại thứ nhất; guard/policy lựa chọn nhánh nghiệp vụ ở loại thứ hai.
+Distinguish **forbidden by ordering** (e.g., `CONFIRM` before reserving stock) from **ineligible** (out of stock, so it must `REJECT`). The state machine blocks the first category; guards/policies select the business branch in the second category.
 
-## 4. Tách quy tắc chuyển trạng thái thuần Java
+## 4. Extract Pure Java Transition Rules
 
-Một state machine không phụ thuộc DB giúp duyệt mọi cặp state–command bằng JUnit nhanh chóng:
+A DB-independent state machine lets JUnit exhaustively test every state–command pair quickly:
 
 ~~~java
 // src/main/java/com/example/shop/orders/OrderWorkflow.java
@@ -109,11 +109,11 @@ public final class OrderWorkflow {
 }
 ~~~
 
-**Điểm thiết kế:** `next(...)` nhận đủ dữ liệu để quyết định trạng thái kế tiếp; nó không tự gửi event, lưu DB hoặc gọi bean module khác. Những tác vụ đó thuộc service ứng dụng. Việc không truyền null là contract bắt buộc và đã được kiểm tra rõ ràng. Khi orders cần kiểm tra tồn kho, nó gọi API **được công bố** của inventory qua service/policy; test kiến trúc `ApplicationModules.of(...).verify()` vẫn cần chạy độc lập để phát hiện coupling qua package nội bộ.
+**Design note:** `next(...)` accepts all inputs needed to decide the next state; it does not emit events, write to the DB, or call beans in other modules. Those responsibilities belong to the application service. Disallowing nulls is an explicit contract and is tested directly. When `orders` needs to check stock, it calls the **exposed** API of `inventory` via a service/policy; the architecture test `ApplicationModules.of(...).verify()` must still run independently to detect coupling through internal packages.
 
-## 5. Dùng JUnit 5 bao phủ 5 cạnh hợp lệ và 15 cặp bị cấm
+## 5. Use JUnit 5 to Cover All 5 Legal Edges and 15 Forbidden Pairs
 
-Mỗi test dữ liệu phải assert **kết quả đích chính xác**, và mỗi cạnh cấm phải bị từ chối. Danh sách expected trong test là một hợp đồng độc lập để reviewer so sánh với ma trận:
+Each data case must assert the **exact target outcome**, and every forbidden edge must be rejected. The expected list in the test acts as an independent contract for reviewers to compare against the matrix:
 
 ~~~java
 // src/test/java/com/example/shop/orders/OrderWorkflowTests.java
@@ -184,22 +184,22 @@ class OrderWorkflowTests {
 }
 ~~~
 
-Bộ test tạo **5 case hợp lệ**, **15 case bị cấm**, **2 case null**. Khi thêm enum value, kiểm tra các cặp mới tự mở rộng, còn việc thêm cạnh hợp lệ phải cập nhật cả `allowedEdges()` và tập `allowed`. Nếu bỏ quên, test cố tình fail để yêu cầu xem xét thay đổi. Ở tầng module, các case bị cấm còn phải chứng minh **không ghi DB và không phát event**.
+The suite generates **5 legal cases**, **15 forbidden cases**, and **2 null cases**. When adding an enum value, the forbidden-pair check expands automatically, whereas adding a valid edge requires updating both `allowedEdges()` and the `allowed` set. If forgotten, the test intentionally fails to force reviewing the change. At the module layer, forbidden cases must also prove **no DB writes and no events emitted**.
 
-## 6. Kiểm thử business path bằng checkpoint ở từng bước
+## 6. Test Business Paths with Checkpoints at Every Step
 
-Ma trận kiểm tra từng cạnh chưa chứng minh thứ tự command, bất biến trung gian hoặc kết quả cuối:
+Checking individual matrix edges does not prove command ordering, intermediate invariants, or final outcomes:
 
-| Mã | Kịch bản | Chuỗi trạng thái | Side effect ở test tích hợp |
+| Code | Scenario | State Sequence | Side Effects in Integration Tests |
 | --- | --- | --- | --- |
-| `P1` | Đơn thành công | `CREATED → RESERVED → CONFIRMED` | Giữ hàng và xác nhận một lần |
-| `P2` | Hủy trước khi giữ | `CREATED → CANCELLED` | Không giữ hàng |
-| `P3` | Hủy sau khi giữ | `CREATED → RESERVED → CANCELLED` | Hoàn reservation |
-| `P4` | Bị từ chối | `CREATED → REJECTED` | Không xác nhận đơn |
-| `P5` | Xác nhận quá sớm | `CREATED → CONFIRM` bị chặn | Giữ nguyên state, không phát event |
-| `P6` | Callback xác nhận lặp | Sau `CONFIRMED` nhận lại `CONFIRM` | Chặn hoặc idempotent theo contract, không làm side effect kép |
+| `P1` | Successful order | `CREATED → RESERVED → CONFIRMED` | Stock reserved and confirmed once |
+| `P2` | Cancel before reservation | `CREATED → CANCELLED` | No stock reserved |
+| `P3` | Cancel after reservation | `CREATED → RESERVED → CANCELLED` | Reservation released |
+| `P4` | Rejected | `CREATED → REJECTED` | Order not confirmed |
+| `P5` | Premature confirmation | `CREATED → CONFIRM` blocked | State unchanged, no event emitted |
+| `P6` | Duplicate confirmation callback | Receiving `CONFIRM` again after `CONFIRMED` | Blocked or idempotent per contract, no double side effect |
 
-JUnit parameterized test cho **bốn journey hợp lệ** với assertion sau từng bước:
+JUnit parameterized test for **four valid journeys** with assertions after every step:
 
 ~~~java
 // src/test/java/com/example/shop/orders/OrderJourneyTests.java
@@ -255,11 +255,11 @@ class OrderJourneyTests {
 }
 ~~~
 
-`P5` và `P6` cần test từ chối hoặc idempotency đúng hợp đồng, **có assertion về state và side effect sau lỗi**. Journey test thuần Java chỉ chứng minh chuỗi trạng thái. Test module/tích hợp phải lặp lại các checkpoint quan trọng trên dữ liệu được lưu, event và thay đổi của module inventory.
+`P5` and `P6` require rejection or idempotency tests matching the contract, **asserting state and side effects after failure**. Pure Java journey tests only prove the state sequence. Module/integration tests must repeat critical checkpoints over persisted data, events, and changes in the `inventory` module.
 
-## 7. Guard coverage: tổ hợp điều kiện, biên và lỗi phụ thuộc
+## 7. Guard Coverage: Condition Combinations, Boundaries, and Dependency Failures
 
-Không phải cạnh hợp lệ nào cũng nên xảy ra với mọi dữ liệu. Ví dụ, giữ hàng chỉ xảy ra khi còn hàng **và** thanh toán được duyệt. Tách guard thành policy có thể test độc lập:
+Not every valid edge should fire for all inputs. For instance, stock reservation happens only when stock is available **and** payment is approved. Extract guards into independently testable policies:
 
 ~~~java
 // src/main/java/com/example/shop/orders/ReservationPolicy.java
@@ -307,11 +307,11 @@ class ReservationPolicyTests {
 }
 ~~~
 
-Hai cặp `true/true` với `false/true`, và `true/true` với `true/false` còn chứng minh từng điều kiện có ảnh hưởng độc lập đến quyết định (*MC/DC* cho biểu thức ví dụ). Trong luồng thật, boolean “còn hàng” thường đến từ inventory; phải test biên `availableQuantity == requestedQuantity`, thiếu một đơn vị, timeout, lỗi hệ thống và retry. Đạt cả true/false cho biểu thức `A && B` chưa bảo đảm đã xét đầy đủ tổ hợp `A=false, B=true` và `A=true, B=false`.
+Pairs `true/true` vs. `false/true`, and `true/true` vs. `true/false` also demonstrate that each condition independently affects the decision (*MC/DC* for the sample expression). In real flows, the “in stock” boolean typically comes from `inventory`; test boundaries such as `availableQuantity == requestedQuantity`, short by one unit, timeouts, system errors, and retries. Achieving both true/false outcomes for `A && B` does not guarantee combinations `A=false, B=true` and `A=true, B=false` were covered.
 
-## 8. Bao phủ event và đường đi qua ranh giới module
+## 8. Covering Events and Paths Across Module Boundaries
 
-Orders có thể phát event khi chuyển state để inventory hoặc module khác phản ứng. Để đo một path xuyên module, cần kiểm tra **event đúng payload, đúng số lần, gắn cùng correlation ID và tác động của consumer**. Ví dụ dưới minh họa **publication** trong một Spring test context:
+`orders` can publish events on state transitions so `inventory` or other modules react. To measure a cross-module path, verify **the exact event payload, emit count, shared correlation ID, and consumer effect**. The example below illustrates **publication** inside a Spring test context:
 
 ~~~java
 // src/main/java/com/example/shop/orders/OrderStateChanged.java
@@ -406,14 +406,14 @@ class OrderTransitionModuleTests {
 }
 ~~~
 
-`@ApplicationModuleTest` đặt ở package **orders**; `@RecordApplicationEvents` và `ApplicationEvents` thuộc Spring Test. Đoạn test chỉ chứng minh event **đã được publish trong test context**. Nó chưa bảo đảm inventory nhận và xử lý thành công, transaction commit, hoặc listener `@TransactionalEventListener(phase = AFTER_COMMIT)` đã chạy. Khi kiểm tra đường đi liên module, cần test tích hợp với transaction thực sự commit, trace cùng `orderId` từ command → event → consumer → DB. Với listener bất đồng bộ, dùng cơ chế đợi điều kiện có giới hạn thay vì giả định callback chạy tức thì.
+`@ApplicationModuleTest` resides in the **orders** package; `@RecordApplicationEvents` and `ApplicationEvents` belong to Spring Test. This test only proves the event **was published in the test context**. It does not guarantee `inventory` received and processed it successfully, that the transaction committed, or that a `@TransactionalEventListener(phase = AFTER_COMMIT)` listener ran. When testing cross-module paths, run integration tests with real transaction commits, tracing the same `orderId` from command → event → consumer → DB. For async listeners, use bounded condition waiting instead of assuming immediate callback execution.
 
-## 9. Transaction, DB và cạnh tranh trạng thái
+## 9. Transactions, Databases, and State Contention
 
-Với JPA, quy tắc về trạng thái phải đúng **sau flush/commit**, không chỉ trên entity còn trong bộ nhớ. Ví dụ một entity dùng optimistic locking để phát hiện hai transaction đồng thời:
+With JPA, state rules must hold **after flush/commit**, not only on in-memory entities. For example, an entity using optimistic locking to detect two concurrent transactions:
 
 ~~~java
-// Trích đoạn entity nằm trong module orders
+// Entity snippet residing in the orders module
 @Enumerated(EnumType.STRING)
 @Column(nullable = false)
 private OrderWorkflow.Status status = OrderWorkflow.Status.CREATED;
@@ -426,52 +426,52 @@ public void apply(OrderWorkflow.Command command) {
 }
 ~~~
 
-Ma trận test tích hợp nên bao gồm:
+The integration test matrix should include:
 
-1. **Thành công:** tạo đơn, thực hiện `RESERVE`, flush/commit, đọc lại trong persistence context mới; assert `RESERVED` cùng reservation tồn tại.
-2. **Lệnh sai:** cố `CONFIRM` khi `CREATED`; assert exception, rollback và state đọc lại vẫn `CREATED`; không có event thành công.
-3. **Hủy sau giữ hàng:** sau commit `CANCEL`, state là `CANCELLED`, reservation đã giải phóng; nếu consumer xử lý qua event thì kiểm tra kết quả consumer.
-4. **Tranh chấp:** hai transaction độc lập đọc cùng version, cùng cập nhật; một lần commit hợp lệ, giao dịch còn lại bị phát hiện conflict hoặc retry theo hợp đồng. Với JPA, conflict có thể xuất hiện khi flush/commit và được Spring chuyển thành `ObjectOptimisticLockingFailureException`.
-5. **Retry/callback trùng:** không nhân đôi giữ hàng, thanh toán hay event; dùng idempotency key và unique constraint khi cần.
+1. **Success:** create an order, execute `RESERVE`, flush/commit, reload in a fresh persistence context; assert `RESERVED` and existing reservation.
+2. **Invalid command:** attempt `CONFIRM` while `CREATED`; assert exception, rollback, and reloaded state remains `CREATED`; no success event emitted.
+3. **Cancel after reservation:** after committing `CANCEL`, state is `CANCELLED`, reservation is released; if a consumer handles it via event, verify consumer outcome.
+4. **Contention:** two independent transactions read the same version and both update; one commits validly, while the other detects a conflict or retries per contract. With JPA, conflicts surface on flush/commit and are translated by Spring to `ObjectOptimisticLockingFailureException`.
+5. **Retries/duplicate callbacks:** do not double-reserve stock, double-charge, or duplicate events; use idempotency keys and unique constraints where needed.
 
-Hai lời gọi tuần tự trong một transaction **không phải** concurrency test; phải tạo hai transaction độc lập và đồng bộ điểm đọc/ghi. `@Version` cũng không bảo đảm *exactly once* cho message broker. Khi dùng event handler `AFTER_COMMIT`, test tự động rollback sẽ không quan sát được hành vi sau commit: cần transaction boundary rõ ràng và môi trường DB đủ giống production để kiểm tra constraint/isolation/migration.
+Two sequential calls inside one transaction are **not** a concurrency test; create two independent transactions and synchronize their read/write points. Nor does `@Version` guarantee *exactly-once* semantics for a message broker. When using `AFTER_COMMIT` event handlers, auto-rolling-back tests cannot observe post-commit behavior: establish clear transaction boundaries and a DB environment close enough to production to test constraints, isolation, and migrations.
 
-## 10. Báo cáo state/path coverage và thiết kế quality gate CI
+## 10. Reporting State/Path Coverage and Designing the CI Quality Gate
 
-Hãy duy trì **ma trận test–yêu cầu** để tránh đếm các test trùng mà bỏ sót một path quan trọng:
+Maintain a **test–requirement matrix** to avoid counting redundant tests while overlooking a critical path:
 
-| Chỉ số | Mẫu số của mô hình ví dụ | Bằng chứng |
+| Metric | Denominator in Sample Model | Evidence |
 | --- | --- | --- |
-| State coverage | 5 state có thể đạt được | Journey checkpoint, DB state |
-| Legal transition coverage | 5 cạnh hợp lệ | `allowedEdges()`, test module |
-| Forbidden transition coverage | 15 cặp bị cấm | `forbiddenPairs()` |
-| Required path coverage | 6 path `P1–P6` đã được duyệt | JUnit scenario và test side effect |
-| Side-effect coverage | Các hệ quả được liệt kê trong tiêu chí chấp nhận | DB, inventory, event, transaction |
+| State coverage | 5 reachable states | Journey checkpoints, DB state |
+| Legal transition coverage | 5 valid edges | `allowedEdges()`, module tests |
+| Forbidden transition coverage | 15 forbidden pairs | `forbiddenPairs()` |
+| Required path coverage | 6 approved paths `P1–P6` | JUnit scenarios and side-effect tests |
+| Side-effect coverage | Consequences listed in acceptance criteria | DB, inventory, events, transactions |
 
-Mẫu số path **không** phải tổng số đường đi tổ hợp trên đồ thị; nó là danh sách được xác nhận theo nghiệp vụ và cập nhật mỗi lần đổi contract. Ví dụ unit test có thể đạt 5/5 cạnh, 15/15 cặp bị cấm nhưng chưa có test xác nhận inventory trả hàng sau hủy. Không cộng các chỉ số thành một “điểm chất lượng” duy nhất.
+The path denominator is **not** the combinatorial number of all graph walks; it is the business-approved list updated on every contract change. For example, unit tests can pass 5/5 edges and 15/15 forbidden pairs while missing a test verifying `inventory` releases stock after cancellation. Never sum these metrics into a single “quality score.”
 
-Trong CI, duy trì các gate riêng: **JUnit contract** kiểm tra ma trận legal/forbidden; **journey tests** kiểm tra P1–P6 cùng side effect; **ApplicationModules verification** phát hiện vi phạm phụ thuộc; **JaCoCo** phát hiện vùng code thiếu test; **integration tests** xác nhận event và database sau commit. Có thể chạy:
+In CI, maintain separate gates: **JUnit contract** verifying legal/forbidden matrices; **journey tests** verifying `P1–P6` and side effects; **ApplicationModules verification** catching dependency violations; **JaCoCo** flagging under-tested code areas; and **integration tests** confirming post-commit events and database state. You can run:
 
 ~~~yaml
 - name: Verify module boundaries, journeys and code coverage
   run: ./gradlew check jacocoTestReport
 ~~~
 
-Lệnh này chỉ bao phủ những test/task **đã gắn vào `check`**. Nếu nhóm có task riêng như `integrationTest`, phải thêm task đó vào pipeline và tổng hợp coverage liên quan; nếu chỉ chạy unit test thì chưa có bằng chứng cho path liên module. Nên đánh dấu rõ path nào **chưa có test** trong báo cáo thay vì bỏ khỏi mẫu số để tỷ lệ trông đẹp.
+This command covers only tests/tasks **bound to `check`**. If the team has a dedicated task like `integrationTest`, add that task to the pipeline and aggregate relevant coverage; running only unit tests leaves cross-module paths unproven. Explicitly flag **untested** paths in the report rather than dropping them from the denominator to make ratios look prettier.
 
-## 11. Checklist nghiệm thu và bài tập thực hành
+## 11. Acceptance Checklist and Hands-On Exercise
 
-- [ ] Danh sách state, terminal state, command và invariant được duyệt theo nghiệp vụ.
-- [ ] Ma trận legal/forbidden công khai; quy tắc xử lý command lặp được quyết định rõ.
-- [ ] JUnit assert state **đích**, exception cho cạnh bị cấm và không có thay đổi phụ.
-- [ ] Có checkpoint cho các đường đi thành công, hủy sớm, hủy sau reservation, từ chối và lỗi.
-- [ ] Guard được test với tổ hợp điều kiện, giá trị biên và lỗi từ API module phụ thuộc.
-- [ ] Event có `orderId`, kiểm tra payload/số lần phát; khi cần có test consumer và commit.
-- [ ] DB test kiểm tra flush/commit/rollback, conflict và idempotency tại ranh giới transaction.
-- [ ] Các mẫu số state, transition, path là tài liệu có thể review; JaCoCo không thay chúng.
-- [ ] `ApplicationModules.verify()` và test module/tích hợp chạy trong quality gate CI.
-- [ ] Báo cáo có thể chỉ ra path nào chưa được test hoặc đang fail cùng yêu cầu liên quan.
+- [ ] List of states, terminal states, commands, and invariants reviewed against business requirements.
+- [ ] Legal/forbidden matrix published; handling of duplicate commands explicitly decided.
+- [ ] JUnit asserts **target** state, exceptions on forbidden edges, and absence of unintended side effects.
+- [ ] Checkpoints exist for success, early cancel, cancel after reservation, rejection, and failure paths.
+- [ ] Guards tested with condition combinations, boundary values, and dependency API errors.
+- [ ] Events include `orderId`, verified for payload/emit count; consumer and commit tests added when needed.
+- [ ] DB tests verify flush/commit/rollback, contention, and idempotency at transaction boundaries.
+- [ ] State, transition, and path denominators are reviewable artifacts; JaCoCo does not replace them.
+- [ ] `ApplicationModules.verify()` and module/integration tests run in the CI quality gate.
+- [ ] Reports pinpoint which paths remain untested or are failing alongside linked requirements.
 
-**Bài tập:** mở rộng workflow cho phép `RESERVED → REJECTED` khi thanh toán bị thu hồi. Trước khi sửa code, hãy cập nhật sơ đồ, ma trận và các mẫu số; viết test legal edge mới, loại cặp này khỏi forbidden pairs; bổ sung path `CREATED → RESERVED → REJECTED` và test giải phóng reservation sau commit. Chủ động tạo lỗi “phát event hai lần” để chứng minh test side effect phát hiện được, dù trạng thái cuối vẫn đúng.
+**Exercise:** extend the workflow to allow `RESERVED → REJECTED` when payment is revoked. Before editing code, update the diagram, matrix, and denominators; write the new legal-edge test and remove the pair from forbidden pairs; add path `CREATED → RESERVED → REJECTED` and a test verifying reservation release after commit. Deliberately inject a “publish event twice” bug to prove side-effect tests catch it even when the final state looks correct.
 
-**Tiêu chí hoàn thành:** người học xác định được mẫu số coverage từ hợp đồng state machine, viết JUnit parameterized test cho transition, kiểm tra checkpoint của journey và phân biệt bằng chứng domain với bằng chứng event/DB/transaction qua ranh giới module Spring Modulith.
+**Completion criteria:** determine coverage denominators from the state-machine contract, write JUnit parameterized tests for transitions, assert journey checkpoints, and separate domain evidence from event/DB/transaction evidence across Spring Modulith module boundaries.

@@ -1,54 +1,54 @@
-# ToolResponseMessage và vị trí trong luồng gọi công cụ
+# ToolResponseMessage and Its Place in the Tool Calling Flow
 
-Khi mô hình yêu cầu ứng dụng gọi một công cụ (tool), kết quả của thao tác đó cần được gửi trở lại mô hình theo đúng vai trò và đúng lượt gọi. Trong Spring AI, `ToolResponseMessage` biểu diễn phần kết quả này trong lịch sử hội thoại. Nó cho mô hình biết công cụ đã trả về dữ liệu gì để mô hình có thể tiếp tục xử lý yêu cầu và tạo câu trả lời cuối cùng.
+When a model asks the application to invoke a tool, the result of that operation must be sent back to the model under the proper role and for the right invocation turn. In Spring AI, `ToolResponseMessage` represents this result inside the conversation history. It informs the model of the data returned by the tool so the model can continue processing the request and produce the final answer.
 
-`ToolResponseMessage` là một message trong giao thức hội thoại, không phải bản thân công cụ, không phải yêu cầu gọi công cụ và cũng không phải câu trả lời cuối cùng cho người dùng. Phân biệt được ba phần `AssistantMessage`, thao tác thực thi tool ở backend và `ToolResponseMessage` giúp xây dựng luồng tool calling đúng thứ tự, giữ được liên kết giữa yêu cầu và kết quả, đồng thời kiểm soát được quyền thực thi.
+`ToolResponseMessage` is a message in the conversation protocol, not the tool itself, not the tool call request, and not the final answer to the user. Distinguishing the three parts—`AssistantMessage`, backend tool execution, and `ToolResponseMessage`—helps build an ordered tool calling flow, maintain the link between request and result, and enforce execution permissions.
 
-Các ví dụ Java trong bài dùng API tool calling của Spring AI 1.1.x. Một số API và cách tổ chức vòng lặp tool đã thay đổi giữa các dòng 1.x và 2.x; phần cuối bài nêu rõ điểm cần kiểm tra khi nâng cấp.
+The Java examples in this lesson use the Spring AI 1.1.x tool calling API. Several APIs and the organization of the tool loop changed between the 1.x and 2.x release lines; the end of this lesson highlights what to check when upgrading.
 
-## 1. Ba loại message trong một lượt tool calling
+## 1. Three Message Types in a Tool Calling Turn
 
-Trong hội thoại thông thường, ứng dụng thường gửi `SystemMessage` và `UserMessage`, sau đó nhận `AssistantMessage`. Khi có tool calling, lịch sử có thêm một message mang kết quả công cụ.
+In a standard conversation, the application typically sends a `SystemMessage` and a `UserMessage`, then receives an `AssistantMessage`. When tool calling is involved, the history includes an additional message carrying the tool result.
 
-| Message | Ai tạo | Vai trò trong luồng |
+| Message | Created By | Role in the Flow |
 |---|---|---|
-| `UserMessage` | Ứng dụng từ nội dung người dùng | Nêu yêu cầu cần giải quyết |
-| `AssistantMessage` có tool call | Mô hình | Yêu cầu gọi một hoặc nhiều tool, kèm tên và đối số |
-| `ToolResponseMessage` | Spring AI sau khi backend thực thi tool, hoặc bộ điều phối tùy chỉnh | Trả kết quả tool về hội thoại để mô hình đọc |
-| `AssistantMessage` cuối | Mô hình | Tổng hợp kết quả và trả lời người dùng |
+| `UserMessage` | Application from user content | States the request to be solved |
+| `AssistantMessage` with tool call | Model | Requests calling one or more tools, with names and arguments |
+| `ToolResponseMessage` | Spring AI after backend executes the tool, or a custom orchestrator | Returns the tool result into the conversation for the model to read |
+| Final `AssistantMessage` | Model | Synthesizes the result and answers the user |
 
-Ví dụ người dùng hỏi: “Đơn hàng DH-2048 đang ở trạng thái nào?”. Mô hình có thể trả về yêu cầu gọi `lookupOrder` với đối số `orderId = DH-2048`. Backend xác thực quyền xem đơn hàng, truy vấn hệ thống đơn hàng và nhận kết quả `SHIPPED`. Kết quả được đóng gói thành `ToolResponseMessage`, sau đó gửi lại mô hình. Mô hình dùng kết quả này để trả lời “Đơn hàng DH-2048 đang được vận chuyển”.
+For example, a user asks: “What is the status of order DH-2048?”. The model may return a request to call `lookupOrder` with argument `orderId = DH-2048`. The backend verifies permission to view the order, queries the order system, and gets the result `SHIPPED`. The result is packaged into a `ToolResponseMessage` and sent back to the model. The model uses this result to answer “Order DH-2048 is currently shipped”.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng Spring Boot
-    participant M as Mô hình AI
+    participant U as User
+    participant A as Spring Boot Application
+    participant M as AI Model
     participant T as Tool / Backend service
-    U->>A: Hỏi trạng thái đơn hàng
+    U->>A: Asks for order status
     A->>M: UserMessage + tool definitions
-    M-->>A: AssistantMessage chứa tool call
-    A->>A: Kiểm tra tên tool, đối số và quyền truy cập
-    A->>T: Thực thi lookupOrder(DH-2048)
-    T-->>A: Kết quả SHIPPED
-    A->>M: ToolResponseMessage gắn với tool call
-    M-->>A: AssistantMessage trả lời cuối
-    A-->>U: Trạng thái đơn hàng
+    M-->>A: AssistantMessage containing tool call
+    A->>A: Validate tool name, arguments, and access permissions
+    A->>T: Execute lookupOrder(DH-2048)
+    T-->>A: Result SHIPPED
+    A->>M: ToolResponseMessage linked to tool call
+    M-->>A: Final AssistantMessage response
+    A-->>U: Order status
 ```
 
-Điểm quan trọng là mô hình chỉ đề xuất tên tool và đối số. Chính ứng dụng hoặc thành phần điều phối trong Spring AI mới thực thi phương thức Java hoặc gọi dịch vụ backend. Sau khi có kết quả, `ToolResponseMessage` cho mô hình biết yêu cầu công cụ đã được xử lý ra sao.
+The crucial point is that the model only proposes the tool name and arguments. It is the application or the orchestration component in Spring AI that actually executes the Java method or calls the backend service. Once the result is obtained, `ToolResponseMessage` informs the model how the tool request was handled.
 
-## 2. ToolResponseMessage là gì?
+## 2. What Is ToolResponseMessage?
 
-`ToolResponseMessage` nằm trong package `org.springframework.ai.chat.messages` và triển khai `Message`. Loại message của nó là `MessageType.TOOL`. Trong Spring AI 1.x, nó chứa danh sách `ToolResponseMessage.ToolResponse`; mỗi phần tử biểu diễn một kết quả tool với ba trường chính:
+`ToolResponseMessage` resides in the `org.springframework.ai.chat.messages` package and implements `Message`. Its message type is `MessageType.TOOL`. In Spring AI 1.x, it contains a list of `ToolResponseMessage.ToolResponse`; each element represents one tool result with three main fields:
 
-- `id`: mã định danh của lần gọi tool, cần khớp với ID do mô hình trả về trong tool call tương ứng.
-- `name`: tên tool đã được gọi, ví dụ `lookupOrder`.
-- `responseData`: dữ liệu kết quả đã được chuyển thành chuỗi để gửi lại mô hình, thường là văn bản hoặc JSON.
+- `id`: the identifier of the tool call, which must match the ID returned by the model in the corresponding tool call.
+- `name`: the name of the tool that was invoked, for example `lookupOrder`.
+- `responseData`: the result data serialized as a string to send back to the model, usually plain text or JSON.
 
-Một `ToolResponseMessage` có thể mang nhiều kết quả, chẳng hạn khi mô hình yêu cầu gọi nhiều tool trong cùng một lượt. Thứ tự và ID của từng kết quả cần được giữ đúng để provider có thể ghép phản hồi với các tool call ban đầu.
+A single `ToolResponseMessage` can carry multiple results, such as when the model requests multiple tools in the same turn. The order and ID of each result must be preserved accurately so the provider can match responses to the original tool calls.
 
-Ví dụ biểu diễn một message chứa kết quả truy vấn đơn hàng:
+Example representing a message containing an order lookup result:
 
 ```java
 import java.util.List;
@@ -68,31 +68,31 @@ ToolResponseMessage toolResponseMessage = ToolResponseMessage.builder()
     .build();
 ```
 
-Đây là cách tạo message minh họa cho API builder ở dòng Spring AI 1.1.x. Trong luồng thực tế, nên để `ToolCallingManager` tạo và đặt message vào lịch sử hội thoại để ID, tên tool và thứ tự kết quả được đồng bộ với yêu cầu mà mô hình đã phát ra. Không tự tạo ID mới hoặc ghép kết quả của một lần gọi vào một tool call khác.
+This demonstrates how to construct the message using the builder API in the Spring AI 1.1.x line. In real flows, you should let `ToolCallingManager` build and append the message to conversation history so that the ID, tool name, and result ordering remain synchronized with the request emitted by the model. Never invent a new ID or attach the result of one invocation to a different tool call.
 
-`ToolResponseMessage` không tự thực hiện truy vấn, không xác nhận dữ liệu là đúng và không tự gửi request đến mô hình. Nó chỉ biểu diễn kết quả đã có trong lịch sử hội thoại. Backend vẫn phải thực hiện công việc và kiểm tra kết quả trước khi đưa message vào lượt tiếp theo.
+`ToolResponseMessage` does not execute queries itself, does not validate that data is accurate, and does not send requests to the model on its own. It solely represents an already-produced result in conversation history. The backend must still perform the work and validate the result before placing the message into the next turn.
 
-## 3. ToolResponseMessage nằm ở đâu trong vòng đời gọi công cụ?
+## 3. Where Does ToolResponseMessage Fit in the Tool Calling Lifecycle?
 
-Một vòng tool calling đầy đủ thường có các bước:
+A complete tool calling cycle typically includes these steps:
 
-1. Ứng dụng gửi prompt cùng định nghĩa tool. Định nghĩa gồm tên, mô tả và schema đối số để mô hình biết khả năng nào có thể yêu cầu.
-2. Mô hình trả về `AssistantMessage` có một hoặc nhiều tool call. Mỗi tool call có ID, tên và đối số.
-3. Bộ điều phối tìm tool tương ứng và chuyển đối số thành dữ liệu đầu vào cho phương thức hoặc callback.
-4. Backend kiểm tra quyền, thực thi tool và thu kết quả.
-5. Kết quả được chuyển đổi thành định dạng phù hợp và đóng gói trong `ToolResponseMessage`.
-6. Ứng dụng gửi lịch sử có chứa cả tool call của assistant và tool response về mô hình.
-7. Mô hình đọc kết quả, có thể tiếp tục yêu cầu tool khác hoặc tạo câu trả lời cuối cùng.
+1. The application sends a prompt along with tool definitions. Definitions include names, descriptions, and argument schemas so the model knows what capabilities it can request.
+2. The model returns an `AssistantMessage` containing one or more tool calls. Each tool call has an ID, name, and arguments.
+3. The orchestrator locates the corresponding tool and converts the arguments into inputs for the method or callback.
+4. The backend checks permissions, executes the tool, and collects the result.
+5. The result is converted into an appropriate format and wrapped in a `ToolResponseMessage`.
+6. The application sends the history containing both the assistant's tool call and the tool response back to the model.
+7. The model reads the result and may request another tool or generate the final answer.
 
-`ToolResponseMessage` nằm ở bước 5 và 6. Nó nối kết quả thực thi ở backend với lượt suy luận tiếp theo của mô hình.
+`ToolResponseMessage` sits at steps 5 and 6. It bridges backend execution results with the model's next inference turn.
 
-Nếu mô hình yêu cầu nhiều tool, mỗi tool response phải khớp với một tool call tương ứng. Ứng dụng không nên chỉ giữ kết quả cuối cùng rồi bỏ những tool call còn lại, vì mô hình sẽ không có đủ lịch sử để hiểu các thao tác nào đã hoàn thành.
+If the model requests multiple tools, each tool response must match a corresponding tool call. The application should not keep only the final result and discard the remaining tool calls, as the model would lack sufficient history to understand which operations have completed.
 
-## 4. Để Spring AI quản lý vòng gọi tool bằng ChatClient
+## 4. Letting Spring AI Manage the Tool Loop with ChatClient
 
-Với đa số ứng dụng, cách đơn giản là khai báo tool và truyền tool cho `ChatClient`. Spring AI điều phối việc gửi định nghĩa, nhận tool call, gọi phương thức và gửi kết quả lại mô hình. Các message nội bộ như `ToolResponseMessage` thường không được trả trực tiếp trong kết quả `.content()`.
+For most applications, the simplest approach is to declare tools and pass them to `ChatClient`. Spring AI orchestrates sending definitions, receiving tool calls, invoking methods, and returning results to the model. Internal messages such as `ToolResponseMessage` are typically not returned directly in `.content()`.
 
-Ví dụ khai báo tool tra cứu đơn hàng:
+Example declaring an order lookup tool:
 
 ```java
 package com.example.ai.tools;
@@ -112,15 +112,15 @@ public class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra cứu trạng thái một đơn hàng mà người dùng hiện tại được phép xem")
+    @Tool(description = "Look up the status of an order that the current user is permitted to view")
     public OrderStatusView lookupOrder(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId) {
+            @ToolParam(description = "The order ID to look up") String orderId) {
         return orderService.findStatusForCurrentUser(orderId);
     }
 }
 ```
 
-Service gọi mô hình và cung cấp tool:
+Service calling the model and supplying the tool:
 
 ```java
 package com.example.ai;
@@ -143,9 +143,9 @@ public class OrderAssistant {
     public String ask(String question) {
         return chatClient.prompt()
             .system("""
-                Bạn là trợ lý đơn hàng.
-                Chỉ cung cấp thông tin đơn hàng có trong kết quả công cụ.
-                Nếu không tìm thấy hoặc người dùng không có quyền xem, hãy nói rõ.
+                You are an order assistant.
+                Only provide order information present in tool results.
+                If not found or the user is not authorized to view it, state that clearly.
                 """)
             .user(question)
             .tools(orderTools)
@@ -155,15 +155,15 @@ public class OrderAssistant {
 }
 ```
 
-Trong ví dụ, `ChatClient` quản lý chu trình gọi tool và trả về nội dung assistant cuối cùng. Ứng dụng không cần tự tạo `ToolResponseMessage`. Nếu muốn quan sát các message nội bộ, cần dùng cơ chế điều phối có kiểm soát hoặc instrumentation phù hợp thay vì giả định `.content()` chứa toàn bộ transcript.
+In this example, `ChatClient` manages the tool calling cycle and returns the final assistant content. The application does not need to instantiate `ToolResponseMessage` manually. If you need to observe internal messages, use a controlled orchestration mechanism or appropriate instrumentation instead of assuming `.content()` includes the entire transcript.
 
-Phương thức `findStatusForCurrentUser` đại diện cho một service đã áp dụng quyền truy cập. Mô hình không được tự quyết định user nào có quyền xem đơn hàng; danh tính và tenant phải được backend lấy từ security context đáng tin cậy.
+The `findStatusForCurrentUser` method represents a service that already enforces access permissions. The model must never decide which user is allowed to view an order; user identity and tenant must be obtained by the backend from a trusted security context.
 
-## 5. Kiểm soát vòng lặp thủ công bằng ToolCallingManager
+## 5. Controlling the Loop Manually with ToolCallingManager
 
-Khi cần can thiệp vào từng bước — ví dụ cần ghi audit, xin xác nhận trước khi thực thi hoặc lưu toàn bộ transcript — có thể tắt thực thi tool nội bộ và dùng `ToolCallingManager`.
+When you need to intervene at each step—for example, to write audit logs, ask for confirmation before execution, or persist the full transcript—you can disable internal tool execution and use `ToolCallingManager`.
 
-Ví dụ dưới đây theo API Spring AI 1.1.x. Ứng dụng đăng ký tool callback, nhận response từ model, thực thi tool bằng manager và dùng `conversationHistory()` để tạo prompt kế tiếp:
+The example below follows the Spring AI 1.1.x API. The application registers tool callbacks, receives a response from the model, executes tools using the manager, and uses `conversationHistory()` to construct the next prompt:
 
 ```java
 import java.util.List;
@@ -201,7 +201,7 @@ public class ManualToolConversation {
             .build();
 
         Prompt prompt = new Prompt(List.of(
-            new SystemMessage("Trả lời dựa trên dữ liệu đơn hàng được truy xuất."),
+            new SystemMessage("Answer based on retrieved order data."),
             new UserMessage(question)
         ), options);
 
@@ -212,7 +212,7 @@ public class ManualToolConversation {
                 toolCallingManager.executeToolCalls(prompt, response);
 
             if (result.returnDirect()) {
-                return "Tool đã trả kết quả trực tiếp.";
+                return "Tool returned the result directly.";
             }
 
             prompt = new Prompt(result.conversationHistory(), options);
@@ -224,13 +224,13 @@ public class ManualToolConversation {
 }
 ```
 
-`ToolCallingManager.executeToolCalls(...)` xử lý các tool call trong `ChatResponse` và trả về `ToolExecutionResult`. `conversationHistory()` chứa lịch sử đã cập nhật, bao gồm message assistant có yêu cầu tool và message phản hồi tool. Trong lịch sử đó, kết quả được biểu diễn bằng `ToolResponseMessage`.
+`ToolCallingManager.executeToolCalls(...)` processes the tool calls in `ChatResponse` and returns a `ToolExecutionResult`. `conversationHistory()` contains the updated history, including the assistant message with the tool request and the tool response message. Within that history, the result is represented as a `ToolResponseMessage`.
 
-Ví dụ trên minh họa cách điều phối. Trong ứng dụng thực tế, cần xử lý `returnDirect()` bằng cách trả kết quả tương ứng của tool theo hợp đồng API; không nên trả một chuỗi thông báo cố định như trong ví dụ rút gọn. Cũng cần xử lý trường hợp model trả response rỗng, tool lỗi, số vòng lặp vượt giới hạn và yêu cầu cần xác nhận của con người.
+The example above illustrates orchestration. In a production application, handle `returnDirect()` by returning the tool's corresponding output according to your API contract; do not return a hardcoded placeholder string as in the abbreviated example. You must also handle empty model responses, tool failures, loop iteration limits, and requests requiring human confirmation.
 
-## 6. Đọc ToolResponseMessage trong conversation history
+## 6. Reading ToolResponseMessage in Conversation History
 
-Khi dùng vòng lặp thủ công, có thể kiểm tra lịch sử để hiểu tool nào đã được gọi và dữ liệu nào đã được trả về. Ví dụ:
+When using a manual loop, you can inspect the history to see which tools were called and what data was returned. For example:
 
 ```java
 import java.util.List;
@@ -254,78 +254,78 @@ for (Message message : history) {
 }
 ```
 
-Đoạn mã này phù hợp cho kiểm tra trong môi trường phát triển. Khi ghi log production, không nên in toàn bộ `responseData` nếu nó có thể chứa dữ liệu cá nhân, thông tin đơn hàng hoặc nội dung nội bộ. Nên ghi tool ID, tên tool, trạng thái, thời gian và correlation ID; dữ liệu kết quả cần được che hoặc loại bỏ theo chính sách bảo mật.
+This snippet is suitable for inspection during development. When writing production logs, avoid printing the full `responseData` if it may contain personal data, order details, or internal content. Log the tool ID, tool name, status, duration, and correlation ID; result payloads should be masked or omitted according to security policy.
 
-Nếu lưu conversation history vào chat memory hoặc database, serializer và schema lưu trữ phải hỗ trợ message loại tool. Một số cơ chế lưu lịch sử cũ chỉ lưu user/assistant message; chúng có thể bỏ mất tool response hoặc không thể khôi phục transcript chính xác. Cần kiểm tra khả năng lưu `ToolResponseMessage` trước khi dùng nó qua nhiều lượt hội thoại.
+If conversation history is saved into chat memory or a database, the serializer and storage schema must support tool-type messages. Some legacy history mechanisms only store user/assistant messages; they can drop tool responses or fail to restore an accurate transcript. Verify `ToolResponseMessage` persistence capabilities before relying on it across multiple conversation turns.
 
-## 7. Nhiều tool call trong một lượt
+## 7. Multiple Tool Calls in a Single Turn
 
-Một response của mô hình có thể yêu cầu nhiều tool, ví dụ tra cứu trạng thái đơn hàng và kiểm tra tồn kho của một sản phẩm. Backend có thể thực thi các tool độc lập song song nếu chúng không phụ thuộc dữ liệu của nhau và chính sách hệ thống cho phép.
+A single model response may request multiple tools, such as looking up an order status and checking inventory for a product. The backend can execute independent tools in parallel if they have no data dependencies on each other and system policy permits it.
 
-Mỗi kết quả phải giữ đúng:
+Each result must preserve:
 
-- ID của tool call tương ứng.
-- Tên tool đã được thực thi.
-- Nội dung kết quả dành cho mô hình.
-- Thứ tự hoặc cấu trúc mà adapter/provider yêu cầu.
+- The ID of its corresponding tool call.
+- The name of the executed tool.
+- The result payload intended for the model.
+- The order or structure required by the adapter/provider.
 
-Không ghép hai kết quả khác tool vào một response không có định danh. Nếu một tool thất bại còn tool khác thành công, ứng dụng phải biểu diễn trạng thái lỗi cho đúng lần gọi hoặc dừng vòng lặp theo chính sách. Không tạo một kết quả giả để mô hình tiếp tục như thể thao tác đã thành công.
+Do not merge results from two different tools into a single response without identifiers. If one tool fails while another succeeds, the application must represent the error status for the specific call or halt the loop per policy. Never fabricate a fake success result so the model continues as if the operation succeeded.
 
-## 8. Xử lý lỗi và bảo mật kết quả tool
+## 8. Error Handling and Securing Tool Results
 
-Tool response là dữ liệu được đưa trở lại mô hình, vì vậy nó cần được xử lý như một ranh giới dữ liệu riêng.
+A tool response is data fed back to the model, so it must be treated as a distinct data boundary.
 
-**Xác thực và phân quyền trước khi chạy tool.** Đối số do mô hình tạo ra không phải bằng chứng về quyền truy cập. Backend cần lấy danh tính người dùng từ security context, xác minh quyền trên từng tài nguyên và giới hạn dữ liệu trả về. Không nhận `tenantId`, `userId` hoặc vai trò đặc quyền từ nội dung mà mô hình tự sinh.
+**Authenticate and authorize before running a tool.** Arguments generated by the model are not proof of access rights. The backend must obtain user identity from the security context, verify permissions on every resource, and scope returned data. Never accept `tenantId`, `userId`, or privileged roles from model-generated content.
 
-**Kiểm tra đối số.** Xác thực định dạng, độ dài, miền giá trị và quan hệ giữa các trường. Không dùng trực tiếp đối số mô hình tạo ra để ghép SQL, shell command, đường dẫn file hoặc URL mà không có kiểm tra và cơ chế an toàn phù hợp.
+**Validate arguments.** Check format, length, value ranges, and cross-field constraints. Never use model-generated arguments directly to construct SQL queries, shell commands, file paths, or URLs without proper validation and safeguards.
 
-**Giới hạn dữ liệu trả về.** Chỉ đưa các trường cần thiết cho bước tổng hợp. Không gửi password, access token, khóa API, dữ liệu thanh toán hoặc thông tin cá nhân không cần thiết vào `responseData`. Kết quả lớn cần được rút gọn hoặc phân trang.
+**Minimize returned data.** Include only fields needed for synthesis. Do not send passwords, access tokens, API keys, payment details, or unnecessary personal information in `responseData`. Large payloads should be truncated or paginated.
 
-**Xử lý lỗi có chủ đích.** Khi tool thất bại, có thể gửi một thông báo lỗi đã làm sạch cho mô hình để mô hình giải thích hoặc yêu cầu thêm thông tin. Với lỗi nghiêm trọng, lỗi quyền hoặc thao tác có tác động, ứng dụng có thể dừng vòng lặp và trả lỗi đã chuẩn hóa cho người dùng. Không gửi stack trace, truy vấn nội bộ hay secret cho mô hình.
+**Handle errors intentionally.** When a tool fails, you can send a sanitized error notice to the model so it can explain the issue or ask for more details. For critical failures, permission errors, or impactful actions, the application can stop the loop and return a standardized error to the user. Never send stack traces, internal queries, or secrets to the model.
 
-**Chống prompt injection qua dữ liệu tool.** Nội dung trả về từ database, tài liệu hoặc hệ thống bên ngoài có thể chứa văn bản giống chỉ dẫn. Hãy đánh dấu rõ đó là dữ liệu, giới hạn nguồn và không để kết quả tool tự thay đổi system instruction hoặc cấp quyền gọi tool khác.
+**Defend against prompt injection via tool data.** Content returned from databases, documents, or external systems may contain instruction-like text. Clearly mark it as data, restrict sources, and never let tool results alter system instructions or grant permission to invoke other tools.
 
-**Xác nhận trước hành động nhạy cảm.** Các tool gửi email, thanh toán, hủy đơn, xóa dữ liệu hoặc thay đổi quyền nên có bước xác nhận và kiểm tra nghiệp vụ riêng. Không coi việc mô hình phát ra tool call là sự chấp thuận của người dùng.
+**Confirm before sensitive actions.** Tools that send emails, process payments, cancel orders, delete data, or alter permissions should have dedicated confirmation and business validation steps. Never treat a model-emitted tool call as user consent.
 
-## 9. returnDirect và trường hợp không cần gọi lại mô hình
+## 9. returnDirect and Skipping Another Model Call
 
-Thông thường, tool response được gửi lại mô hình để mô hình tổng hợp câu trả lời. Tuy nhiên, có trường hợp kết quả tool đã là đầu ra mà ứng dụng cần trả về, ví dụ một truy vấn tìm kiếm trả danh sách tài liệu đã được định dạng. Spring AI hỗ trợ metadata `returnDirect` cho tool.
+Normally, a tool response is sent back to the model so the model can synthesize an answer. However, there are cases where the tool result is already the final output the application needs to return, such as a search query returning a formatted list of documents. Spring AI supports `returnDirect` metadata on tools.
 
-Khi `returnDirect = true`, bộ điều phối có thể kết thúc vòng lặp và chuyển kết quả tool trực tiếp cho caller, bỏ qua lượt gọi model tiếp theo. Với nhiều tool được gọi cùng một vòng, hành vi này phụ thuộc vào metadata của tất cả các tool trong batch. Hãy xác định rõ response contract để caller không nhầm dữ liệu thô của tool với câu trả lời ngôn ngữ tự nhiên của assistant.
+When `returnDirect = true`, the orchestrator can terminate the loop and pass the tool result directly to the caller, skipping the follow-up model call. When multiple tools are invoked in the same turn, this behavior depends on the metadata across all tools in the batch. Define the response contract clearly so callers do not confuse raw tool data with a natural-language assistant reply.
 
-## 10. Khác biệt phiên bản Spring AI cần lưu ý
+## 10. Spring AI Version Differences to Watch
 
-Tool calling đã thay đổi qua các dòng Spring AI:
+Tool calling has evolved across Spring AI release lines:
 
-| Phiên bản | Cách điều phối thường gặp |
+| Version | Typical Orchestration Approach |
 |---|---|
-| Spring AI 1.0.x–1.1.x | `ChatClient` và `ChatModel` có thể dùng cơ chế tool execution nội bộ qua `ToolCallingManager`; có thể tắt `internalToolExecutionEnabled` để điều khiển thủ công |
-| Spring AI 2.0.x | Vòng lặp thực thi tool nội bộ của `ChatModel` đã được loại bỏ; `ChatModel.call(...)` trả về tool call request để caller tự xử lý. `ChatClient` dùng `ToolCallingAdvisor` để điều phối tự động |
-| Spring AI 2.x mới hơn | `ToolResponseMessage` vẫn biểu diễn kết quả tool, nhưng nội dung message được tổ chức theo các `MessagePart`, gồm `ToolResultPart`; `getResponses()` là góc nhìn tương thích cho các kết quả dạng text |
+| Spring AI 1.0.x–1.1.x | `ChatClient` and `ChatModel` can use internal tool execution via `ToolCallingManager`; `internalToolExecutionEnabled` can be disabled for manual control |
+| Spring AI 2.0.x | `ChatModel`'s internal tool execution loop was removed; `ChatModel.call(...)` returns tool call requests for the caller to handle. `ChatClient` uses `ToolCallingAdvisor` for automatic orchestration |
+| Newer Spring AI 2.x | `ToolResponseMessage` still represents tool results, but message content is organized around `MessagePart` objects, including `ToolResultPart`; `getResponses()` acts as a compatibility view for text-based results |
 
-Do đó, khi nâng cấp major version, cần kiểm tra lại cách tạo `ChatClient`, advisor chain, `ToolCallingManager`, lưu conversation history và cách đọc các message part. Không bê nguyên vòng lặp thủ công 1.x sang 2.x mà không kiểm tra thay đổi API và trách nhiệm điều phối.
+Accordingly, when upgrading major versions, re-verify how `ChatClient`, advisor chains, `ToolCallingManager`, conversation history persistence, and message parts are handled. Do not copy a 1.x manual loop verbatim into 2.x without checking API changes and orchestration responsibilities.
 
-## 11. Kiểm thử luồng ToolResponseMessage
+## 11. Testing the ToolResponseMessage Flow
 
-Nên kiểm thử riêng các phần có thể xác định được:
+Deterministic parts should be tested independently:
 
-1. **Tool được gọi đúng:** với input hợp lệ, callback nhận đúng đối số và backend được gọi đúng một lần hoặc đúng số lần dự kiến.
-2. **Liên kết ID được giữ nguyên:** mỗi `ToolResponse` khớp với ID và tên của tool call ban đầu.
-3. **Conversation history đúng thứ tự:** có user message, assistant tool-call message, tool response và assistant message cuối.
-4. **Nhiều tool call:** mọi kết quả được ghép đúng với từng ID, kể cả khi thực thi song song.
-5. **Lỗi tool:** lỗi được chuyển thành response an toàn hoặc được ném ra caller theo chính sách đã chọn.
-6. **Quyền truy cập:** người dùng không có quyền không thể lấy dữ liệu bằng cách yêu cầu mô hình gọi tool với ID tài nguyên khác.
-7. **Dữ liệu nhạy cảm:** log và tool response không chứa secret hoặc trường dữ liệu không cần thiết.
+1. **Correct tool invocation:** given valid input, the callback receives the expected arguments and the backend is called once or the expected number of times.
+2. **ID correlation preserved:** each `ToolResponse` matches the ID and name of the original tool call.
+3. **Properly ordered conversation history:** contains the user message, assistant tool-call message, tool response, and final assistant message.
+4. **Multiple tool calls:** all results are matched to their respective IDs, even when executed concurrently.
+5. **Tool errors:** failures are converted into a safe response or thrown to the caller according to the chosen policy.
+6. **Access control:** unauthorized users cannot access data by instructing the model to call a tool with another resource's ID.
+7. **Sensitive data:** logs and tool responses contain no secrets or unnecessary fields.
 
-Trong unit test, có thể kiểm tra `ToolResponseMessage` và `ToolExecutionResult.conversationHistory()` bằng dữ liệu giả, không cần gọi provider thật. Integration test với provider cần được tách riêng vì kết quả mô hình có thể không tất định và mỗi request có thể tiêu thụ quota.
+In unit tests, you can verify `ToolResponseMessage` and `ToolExecutionResult.conversationHistory()` using mock data without calling a real provider. Integration tests against a live provider should be isolated because model outputs can be non-deterministic and every request consumes quota.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`AssistantMessage` nói cho ứng dụng biết mô hình muốn gọi tool nào và với đối số gì. Backend xác thực, thực thi tool và thu kết quả. `ToolResponseMessage` đưa kết quả đã xử lý trở lại lịch sử hội thoại theo vai trò tool, gắn với đúng lần gọi. Sau đó mô hình có thể dùng kết quả để trả lời hoặc yêu cầu một tool khác.
+`AssistantMessage` tells the application which tool the model wants to invoke and with what arguments. The backend validates permissions, executes the tool, and collects the result. `ToolResponseMessage` places the processed result back into conversation history under the `tool` role, linked to the exact invocation. The model can then use the result to answer or request another tool.
 
-Khi hiểu đúng vị trí của `ToolResponseMessage`, ứng dụng Spring AI có thể giữ transcript nhất quán, quan sát được luồng thực thi, kiểm soát lỗi và bảo vệ dữ liệu trong quá trình phối hợp giữa mô hình với các dịch vụ nghiệp vụ.
+When `ToolResponseMessage`'s place in the flow is properly understood, a Spring AI application can preserve a consistent transcript, maintain execution observability, control errors, and protect data while coordinating between the model and business services.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0.x — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.1.x API — ToolResponseMessage](https://docs.spring.io/spring-ai/docs/1.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.html)

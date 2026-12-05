@@ -1,163 +1,163 @@
-# Độ trễ cao, lỗi giới hạn tốc độ và chi phí tăng bất thường
+# High Latency, Rate-Limit Errors, and Unexpected Cost Spikes
 
-Một pipeline Retrieval-Augmented Generation (RAG) có thể chậm hoặc tốn kém dù từng thành phần vẫn báo trạng thái hoạt động. Một request thường đi qua xác thực, chuẩn bị câu hỏi, rewrite/translation, embedding, vector search, hợp nhất kết quả, rerank, dựng context và gọi chat model. Một bước retry quá nhiều có thể nhân số request; topK lớn có thể làm context dài; history không được giới hạn có thể khiến input tokens tăng dần; multi-query có thể tạo nhiều lượt embedding và retrieval; model provider có thể trả HTTP 429 khi vượt giới hạn request, token hoặc concurrency.
+A Retrieval-Augmented Generation (RAG) pipeline can be slow or expensive even while every component reports healthy status. A single request typically flows through authentication, question preparation, rewriting/translation, embedding, vector search, result merging, reranking, context assembly, and chat model invocation. One over-retrying step can multiply requests; a large `topK` can bloat context; unbounded history can make input tokens climb steadily; multi-query can trigger many embedding and retrieval calls; and a model provider can return HTTP 429 when request, token, or concurrency limits are exceeded.
 
-Với **SPRING_AI_RAG**, cần chẩn đoán theo đường đi thực tế của request và phân biệt ba vấn đề có liên quan nhưng khác nhau: **latency** là thời gian người dùng phải chờ, **rate limiting** là cơ chế giới hạn tải của provider hoặc hệ thống nội bộ, còn **cost** là tài nguyên tính phí hoặc tài nguyên hạ tầng đã tiêu thụ. Tăng retry có thể làm lỗi rate limit nặng hơn; tăng concurrency có thể giảm latency khi tải thấp nhưng làm queue và 429 tăng khi provider đã bão hòa; tăng context có thể cải thiện recall nhưng đồng thời tăng input tokens và thời gian sinh.
+For **SPRING_AI_RAG**, diagnose along the actual request path and distinguish three related yet distinct problems: **latency** is how long users wait, **rate limiting** is load throttling enforced by providers or internal systems, and **cost** is billed or infrastructure resources consumed. Increasing retries can worsen rate-limit errors; raising concurrency can lower latency at low load while driving up queueing and 429s once the provider saturates; expanding context can boost recall while inflating input tokens and generation duration.
 
-Spring AI cung cấp các abstraction như **ChatClient**, **ChatModel**, **EmbeddingModel**, **VectorStore** và tích hợp observability với Micrometer cho những thành phần được instrument. Ứng dụng cần bổ sung số liệu theo stage, giới hạn concurrency, timeout/retry budget, token budget và quy trình xử lý sự cố. Bài này là runbook để tìm nguyên nhân, giảm tác động, khôi phục dịch vụ và ngăn chi phí hoặc độ trễ tăng trở lại.
+Spring AI provides abstractions such as **ChatClient**, **ChatModel**, **EmbeddingModel**, and **VectorStore**, along with Micrometer observability integration for instrumented components. Applications must add per-stage metrics, concurrency caps, timeout/retry budgets, token budgets, and incident runbooks. This lesson serves as a runbook to pinpoint root causes, mitigate impact, restore service, and prevent latency or cost spikes from recurring.
 
-## 1. Nhận diện triệu chứng và phân loại sự cố
+## 1. Recognizing Symptoms and Classifying Incidents
 
-Các biểu hiện thường gặp:
+Common symptoms:
 
-- Người dùng chờ lâu trước khi thấy token đầu tiên.
-- Token đầu tiên xuất hiện nhanh nhưng câu trả lời hoàn tất rất chậm.
-- Latency p95/p99 tăng mạnh trong khi p50 gần như không đổi.
-- Request trả HTTP 429, 503 hoặc timeout từ model/embedding provider.
-- Một số request thành công sau nhiều lần retry nhưng tổng thời gian tăng.
-- Vector search hoặc reranker chậm khi số query variant tăng.
-- Token usage và chi phí trung bình mỗi câu hỏi tăng mà traffic không đổi.
-- Chi phí tăng đột biến sau khi đổi prompt, model, topK, history hoặc multi-query.
-- Queue backlog tăng, thread pool cạn hoặc request bị từ chối.
-- Provider usage cho thấy input/output tokens hoặc embedding tokens tăng bất thường.
+- Users wait a long time before seeing the first token.
+- The first token arrives quickly, yet the full answer finishes very slowly.
+- p95/p99 latency spikes sharply while p50 barely changes.
+- Requests receive HTTP 429, 503, or timeouts from the model/embedding provider.
+- Some requests succeed after multiple retries, yet total duration climbs.
+- Vector search or reranking slows down as query variants grow.
+- Token usage and average cost per question climb while traffic stays flat.
+- Costs spike abruptly after changing prompts, models, `topK`, history, or multi-query.
+- Queue backlogs grow, thread pools exhaust, or requests get rejected.
+- Provider usage shows abnormal spikes in input/output tokens or embedding tokens.
 
-Phân loại ban đầu:
+Initial classification:
 
-| Nhóm | Dấu hiệu | Hướng điều tra |
+| Category | Signal | Investigation Direction |
 |---|---|---|
-| Latency | Request chậm nhưng tỷ lệ thành công vẫn cao | Phân rã thời gian theo stage |
-| Rate limit | HTTP 429, quota/concurrency rejection | Kiểm tra quota, burst, token rate và retry |
-| Provider outage | HTTP 5xx, connection error, timeout hàng loạt | Provider status, circuit breaker, fallback |
-| Internal saturation | Queue, CPU, thread pool hoặc connection pool tăng | Concurrency, bulkhead, backpressure |
-| Cost anomaly | Token/request, embedding volume hoặc storage tăng | Prompt, history, fan-out, retry và model mix |
-| Quality regression | Tối ưu chi phí làm recall/faithfulness giảm | Golden evaluation và rollback cấu hình |
+| Latency | Requests are slow while success rate stays high | Break down duration by stage |
+| Rate limit | HTTP 429, quota/concurrency rejections | Check quotas, bursts, token rates, and retries |
+| Provider outage | HTTP 5xx, connection errors, widespread timeouts | Provider status, circuit breakers, fallbacks |
+| Internal saturation | Queues, CPU, thread pools, or connection pools grow | Concurrency, bulkheads, backpressure |
+| Cost anomaly | Tokens/request, embedding volume, or storage rises | Prompts, history, fan-out, retries, and model mix |
+| Quality regression | Cost optimizations degrade recall/faithfulness | Golden evaluations and config rollback |
 
-Một sự cố có thể thuộc nhiều nhóm. Ví dụ 429 gây retry, retry làm latency tăng và token usage/chi phí cũng tăng. Cần tìm nguyên nhân ban đầu thay vì chỉ xử lý biểu hiện cuối cùng.
+A single incident can span multiple categories. For instance, 429s trigger retries, retries raise latency, and token usage/cost rise too. Locate the initial trigger rather than treating only the downstream symptom.
 
-## 2. Phân rã latency theo critical path
+## 2. Breaking Down Latency Along the Critical Path
 
-Đo tổng thời gian request là chưa đủ. Cần biết người dùng đã chờ ở đâu. Một pipeline điển hình:
+Measuring total request time alone is insufficient. You need to know where the user is waiting. A typical pipeline:
 
 ~~~mermaid
 flowchart TD
-    A[API nhận request] --> B[Auth và policy]
-    B --> C[History và query preparation]
+    A[API receives request] --> B[Auth and policy]
+    B --> C[History and query preparation]
     C --> D[Rewrite / translation]
     D --> E[Query embedding]
     E --> F[Vector / keyword retrieval]
-    F --> G[Merge và rerank]
+    F --> G[Merge and rerank]
     G --> H[Context assembly]
     H --> I[Chat model]
-    I --> J[Citation validation và response]
+    I --> J[Citation validation and response]
 ~~~
 
-Đo ít nhất:
+Measure at least:
 
-- Queue wait: thời gian chờ trước khi worker bắt đầu xử lý.
-- Pre-processing: xác thực, policy, history load và query normalization.
-- Query transformation: rewrite, compression, translation hoặc expansion.
-- Embedding: thời gian gọi EmbeddingModel và thời gian chờ provider.
-- Retrieval: vector/keyword search theo từng nguồn.
-- Merge/rerank: hợp nhất, deduplicate, reranking và post-processing.
-- Context assembly: lọc, cắt theo token budget và dựng prompt.
-- Model TTFT: thời gian từ lúc gửi request chat tới token đầu tiên.
-- Model generation: thời gian sinh các token còn lại.
-- Post-processing: parse, citation validation, serialization và network write.
+- Queue wait: time spent waiting before a worker begins processing.
+- Pre-processing: authentication, policy checks, history loading, and query normalization.
+- Query transformation: rewriting, compression, translation, or expansion.
+- Embedding: time calling `EmbeddingModel` and waiting on the provider.
+- Retrieval: vector/keyword search per source.
+- Merge/rerank: merging, deduplication, reranking, and post-processing.
+- Context assembly: filtering, token-budget trimming, and prompt construction.
+- Model TTFT: time from sending the chat request until the first token arrives.
+- Model generation: time spent generating the remaining tokens.
+- Post-processing: parsing, citation validation, serialization, and network writes.
 
-Các stage chạy tuần tự cộng thời gian vào critical path. Các nhánh chạy song song chỉ đóng góp theo nhánh chậm nhất cộng overhead đồng bộ. Vì vậy, không cộng thời gian của mọi span con để suy ra latency người dùng nếu chúng chạy song song.
+Sequential stages add directly to the critical path. Parallel branches contribute only the slowest branch plus synchronization overhead. Therefore, never sum durations of child spans to infer user-perceived latency when those spans run in parallel.
 
-## 3. Phân biệt TTFT, generation time và end-to-end latency
+## 3. Distinguishing TTFT, Generation Time, and End-to-End Latency
 
-Với streaming, cần tách:
+For streaming, separate:
 
-- **Time to First Token (TTFT):** thời gian người dùng chờ token đầu tiên.
-- **Inter-token latency:** khoảng cách giữa các token tiếp theo.
-- **Generation duration:** thời gian model tạo toàn bộ output.
-- **End-to-end latency:** từ lúc API nhận request tới lúc response hoàn tất.
+- **Time to First Token (TTFT):** how long the user waits for the first token.
+- **Inter-token latency:** spacing between subsequent tokens.
+- **Generation duration:** time the model takes to emit the full output.
+- **End-to-end latency:** from when the API receives the request until the response finishes.
 
-Streaming có thể làm trải nghiệm tốt hơn vì người dùng thấy nội dung sớm, nhưng không nhất thiết giảm tổng thời gian hoàn thành hoặc chi phí. Nếu model mất lâu trước token đầu tiên, cần kiểm tra prompt input lớn, queue provider, prefill và rate limit. Nếu TTFT tốt nhưng generation kéo dài, kiểm tra output token count, model throughput và max output tokens.
+Streaming can improve perceived responsiveness because users see text early, yet it does not necessarily cut total duration or cost. If the model takes long before the first token, inspect large prompt inputs, provider queues, prefill, and rate limits. If TTFT is good while generation drags on, inspect output token counts, model throughput, and max output tokens.
 
-Không so sánh một endpoint streaming bằng thời gian hoàn tất với một endpoint non-streaming bằng TTFT. Dashboard cần dùng định nghĩa nhất quán.
+Never compare completion time of a streaming endpoint against TTFT of a non-streaming endpoint. Dashboards must apply consistent definitions.
 
-## 4. Dùng percentile thay vì chỉ nhìn trung bình
+## 4. Using Percentiles Instead of Averages Alone
 
-Latency trung bình có thể che giấu một nhóm request rất chậm. Theo dõi p50, p90, p95 và p99 theo endpoint, model, stage và loại request.
+Average latency can hide a subset of severely slow requests. Track p50, p90, p95, and p99 by endpoint, model, stage, and request type.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Chỉ số | Trước sự cố | Trong sự cố |
+| Metric | Before Incident | During Incident |
 |---|---:|---:|
-| End-to-end p50 | 1,8 s | 2,0 s |
-| End-to-end p95 | 4,5 s | 13,2 s |
-| End-to-end p99 | 7,0 s | 28,0 s |
-| 429 rate | 0,2% | 8,5% |
-| Retry attempts/request | 1,02 | 2,7 |
+| End-to-end p50 | 1.8 s | 2.0 s |
+| End-to-end p95 | 4.5 s | 13.2 s |
+| End-to-end p99 | 7.0 s | 28.0 s |
+| 429 rate | 0.2% | 8.5% |
+| Retry attempts/request | 1.02 | 2.7 |
 
-Trong ví dụ, p50 thay đổi ít nhưng p95/p99 tăng rõ. Điều này thường cho thấy một phần traffic gặp queueing, throttling hoặc retry. Các số liệu chỉ minh họa cách đọc; ngưỡng cảnh báo thực tế phải dựa trên SLO và baseline của hệ thống.
+In this example, p50 barely moves while p95/p99 climb noticeably. This typically indicates a slice of traffic is hitting queueing, throttling, or retries. These figures only illustrate how to read metrics; real alert thresholds must match your system's SLOs and baselines.
 
-Phân nhóm theo model/provider, tenant tier, query complexity và pipeline branch. Không gắn raw query, user ID hoặc document ID vào metric labels vì cardinality cao và nguy cơ lộ dữ liệu.
+Slice by model/provider, tenant tier, query complexity, and pipeline branch. Never attach raw queries, user IDs, or document IDs as metric labels due to high cardinality and data exposure risks.
 
-## 5. Chẩn đoán theo triệu chứng
+## 5. Symptom-Based Diagnosis
 
-| Triệu chứng | Kiểm tra đầu tiên | Hành động ban đầu |
+| Symptom | First Check | Initial Action |
 |---|---|---|
-| TTFT cao, model stage chậm | Input tokens, queue/provider latency, rate limit | Giảm prompt/history dư thừa; kiểm tra quota |
-| TTFT tốt, completion chậm | Output tokens, model throughput, max output | Kiểm tra giới hạn output và model capacity |
-| Retrieval chậm | Query count, vector DB latency, filter/index health | Giới hạn fan-out, kiểm tra index và connection pool |
-| Chỉ multi-query chậm | Số variants, embedding calls, retrieval fan-out | Giảm variants hoặc chạy theo điều kiện |
-| 429 tăng | RPM, TPM, concurrency, burst và retry | Bounded concurrency, token-aware admission |
-| 5xx/timeout tăng | Provider health, network, timeout và circuit breaker | Fallback có kiểm soát hoặc degrade feature |
-| Cost/request tăng | Input/output tokens, retry, model mix, context size | Tìm stage tăng usage và áp budget |
-| Queue tăng liên tục | Arrival rate, service rate, worker pool | Backpressure, load shedding và capacity plan |
+| High TTFT, slow model stage | Input tokens, queue/provider latency, rate limits | Trim redundant prompt/history; check quotas |
+| Good TTFT, slow completion | Output tokens, model throughput, max output | Check output caps and model capacity |
+| Slow retrieval | Query count, vector DB latency, filter/index health | Cap fan-out, inspect indexes and connection pools |
+| Only multi-query is slow | Variant count, embedding calls, retrieval fan-out | Reduce variants or run conditionally |
+| 429s rising | RPM, TPM, concurrency, bursts, and retries | Bounded concurrency, token-aware admission |
+| 5xx/timeouts rising | Provider health, network, timeouts, circuit breakers | Controlled fallback or feature degradation |
+| Cost/request rising | Input/output tokens, retries, model mix, context size | Locate stage driving usage and enforce budgets |
+| Queues growing continuously | Arrival rate, service rate, worker pools | Backpressure, load shedding, and capacity planning |
 
-Trước khi thay đổi cấu hình, lấy một khoảng thời gian baseline và so sánh cùng loại traffic. Không thay topK, model và retry cùng lúc vì sẽ khó xác định biện pháp nào có tác dụng.
+Before changing configuration, capture a baseline period and compare identical traffic types. Never change `topK`, model, and retries all at once, as it becomes hard to tell which measure helped.
 
-## 6. Hiểu các loại giới hạn tốc độ
+## 6. Understanding Rate-Limit Types
 
-HTTP 429 thường biểu thị request bị từ chối do giới hạn, nhưng quota cụ thể tùy provider:
+HTTP 429 typically signals rejection due to limits, yet specific quotas vary by provider:
 
-- **Requests per minute (RPM):** số request trong một khoảng thời gian.
-- **Tokens per minute (TPM):** lượng token input/output được tính vào quota theo chính sách provider.
-- **Concurrent requests:** số request đang xử lý đồng thời.
-- **Daily/monthly quota:** giới hạn tổng theo ngày hoặc chu kỳ billing.
-- **Burst limit:** giới hạn tốc độ tức thời dù tổng phút chưa vượt.
-- **Project/model/deployment quota:** quota riêng theo project, model hoặc deployment.
+- **Requests per minute (RPM):** requests allowed over a time window.
+- **Tokens per minute (TPM):** input/output tokens counted against quota per provider policy.
+- **Concurrent requests:** requests executing simultaneously.
+- **Daily/monthly quota:** aggregate limits per day or billing cycle.
+- **Burst limit:** instantaneous rate cap even when the per-minute total is not yet exceeded.
+- **Project/model/deployment quota:** quotas scoped per project, model, or deployment.
 
-Một request ngắn có thể vượt RPM nhưng chưa vượt TPM; một request có context rất dài có thể vượt TPM dù số request thấp. Một số provider tính token dự kiến hoặc reservation trước khi trả kết quả. Cần đọc response headers, error code và dashboard quota của provider đang dùng.
+A short request can breach RPM without breaching TPM; a request with a very long context can breach TPM even at low request counts. Some providers charge estimated tokens or reservations before returning results. Inspect response headers, error codes, and quota dashboards for your specific provider.
 
-Không mặc định mọi HTTP 429 đều có cùng nguyên nhân. Ghi provider, model/deployment, quota dimension, Retry-After nếu có và request ID do provider trả về.
+Never assume all HTTP 429s share the same root cause. Log provider, model/deployment, quota dimension, `Retry-After` if present, and the provider-returned request ID.
 
-## 7. Retry có thể khuếch đại rate limit
+## 7. Retries Can Amplify Rate Limits
 
-Khi provider trả 429, nhiều request đồng thời retry ngay có thể tạo một đợt tải mới đúng lúc provider đang quá tải. Đây là retry amplification.
+When a provider returns 429, many concurrent requests retrying immediately can create a fresh load wave right as the provider is overloaded. This is retry amplification.
 
-Ví dụ:
+Example:
 
-- 100 request gốc bị 429.
-- Mỗi request retry 3 lần.
-- Provider có thể nhận thêm tới 300 attempt, chưa kể request mới.
+- 100 original requests hit 429.
+- Each request retries 3 times.
+- The provider may receive up to 300 extra attempts, on top of new incoming requests.
 
-Retry không làm tăng logical user requests nhưng có thể làm tăng provider attempts, latency và chi phí nếu provider tính phí cho attempt đã xử lý. Không chỉ đếm lần thành công.
+Retries do not increase logical user requests, yet they increase provider attempts, latency, and cost if the provider bills for processed attempts. Never count only successful calls.
 
-Nguyên tắc:
+Principles:
 
-1. Tôn trọng Retry-After nếu provider cung cấp.
-2. Dùng exponential backoff có jitter.
-3. Đặt retry budget và số lần thử tối đa.
-4. Không retry vô hạn hoặc retry đồng thời trên nhiều tầng.
-5. Chỉ retry lỗi tạm thời phù hợp; lỗi validation/authentication thường cần sửa cấu hình.
-6. Dùng idempotency key nếu thao tác có side effect và provider hỗ trợ.
-7. Ghi riêng logical invocation và provider attempt.
+1. Honor `Retry-After` if provided by the provider.
+2. Use exponential backoff with jitter.
+3. Enforce a retry budget and maximum attempt cap.
+4. Never retry infinitely or retry concurrently across multiple layers.
+5. Retry only appropriate transient errors; validation/authentication errors usually require configuration fixes.
+6. Use idempotency keys when operations have side effects and the provider supports them.
+7. Track logical invocations separately from provider attempts.
 
-## 8. Exponential backoff và jitter
+## 8. Exponential Backoff and Jitter
 
-Một công thức backoff có giới hạn:
+A bounded backoff formula:
 
 \[
 delay_n = \min(cap,\ base \times 2^n) + jitter
 \]
 
-Trong đó jitter được chọn ngẫu nhiên trong khoảng nhỏ đã định để các client không retry đồng loạt. Nếu provider trả Retry-After, chính sách phải tôn trọng giá trị đó trong giới hạn deadline của request.
+Where `jitter` is chosen randomly within a small defined range so clients do not retry in lockstep. If the provider returns `Retry-After`, the policy should respect that value within the request's deadline.
 
 Pseudocode:
 
@@ -179,59 +179,59 @@ for attempt in 1..maxAttempts:
 return controlledFallback()
 ~~~
 
-Không đặt một retry policy giống nhau cho chat, embedding và vector store nếu các dependency có semantics và quota khác nhau. Cũng không để SDK retry ba lần rồi service retry thêm ba lần mà không tính tổng attempts.
+Do not apply one identical retry policy across chat, embeddings, and vector stores when dependencies differ in semantics and quotas. Nor should you let the SDK retry three times and then have the service retry three more times without counting total attempts.
 
-## 9. Giới hạn concurrency và dùng backpressure
+## 9. Limiting Concurrency and Using Backpressure
 
-Nếu tăng số request đồng thời vượt khả năng xử lý của provider, số 429 và queue wait có thể tăng nhanh. Cần giới hạn số request in-flight theo provider/model và theo loại tác vụ.
+If concurrent requests exceed what the provider can handle, 429s and queue waits can spike rapidly. Bound in-flight requests per provider/model and per task type.
 
-Các cơ chế:
+Mechanisms:
 
-- **Bulkhead:** tách pool cho chat, embedding và retrieval để một dependency không chiếm toàn bộ tài nguyên.
-- **Concurrency limiter:** giới hạn số request đang chạy tới một provider.
-- **Rate limiter:** giới hạn tốc độ bắt đầu request.
-- **Token-aware limiter:** ước lượng token để tránh vượt TPM.
-- **Bounded queue:** giới hạn số request chờ; không để queue tăng vô hạn.
-- **Backpressure:** làm chậm producer khi consumer không theo kịp.
-- **Load shedding:** từ chối hoặc bỏ qua tính năng phụ khi hệ thống bão hòa.
+- **Bulkhead:** isolate pools for chat, embeddings, and retrieval so one dependency cannot starve all resources.
+- **Concurrency limiter:** caps concurrent requests toward a provider.
+- **Rate limiter:** caps request initiation rate.
+- **Token-aware limiter:** estimates tokens to avoid breaching TPM.
+- **Bounded queue:** caps waiting requests; never allow unbounded queues.
+- **Backpressure:** slows producers when consumers fall behind.
+- **Load shedding:** rejects or skips auxiliary features under saturation.
 
-Giới hạn phải dựa trên quota thực tế, kích thước request và latency. Một limiter chỉ theo RPM không bảo vệ được TPM nếu prompt có độ dài rất khác nhau.
+Limits must reflect actual quotas, request sizes, and latencies. An RPM-only limiter cannot protect TPM if prompt lengths vary widely.
 
-## 10. Token-aware admission control
+## 10. Token-Aware Admission Control
 
-Trước khi gửi request model, ước lượng input tokens và output budget:
+Before dispatching a model request, estimate input tokens and output budget:
 
 \[
 T_{reserved} = T_{input,estimated} + T_{output,budget}
 \]
 
-Một token-aware limiter có thể giữ chỗ quota dự kiến trước khi gửi request và điều chỉnh theo usage thực tế sau response. Cách tính cụ thể phải khớp cách provider tính TPM; một số provider chỉ tính input, một số tính cả output hoặc dùng quy tắc reservation riêng.
+A token-aware limiter can reserve estimated quota before sending the request and reconcile against actual usage after the response. Exact accounting must match how the provider counts TPM; some providers count only input, while others count output too or apply dedicated reservation rules.
 
-Không dùng số ký tự làm thay thế chính xác cho token count. Tokenizer khác nhau theo model và ngôn ngữ. Với tiếng Việt, số ký tự và số token không có tỷ lệ cố định.
+Never use character counts as an exact proxy for token counts. Tokenizers vary by model and language. For Vietnamese text, character count and token count have no fixed ratio.
 
-Nếu không đủ quota dự kiến:
+When estimated quota is insufficient:
 
-- Chờ trong queue có deadline.
-- Dùng cấu hình retrieval ít tốn token hơn nếu chất lượng cho phép.
-- Từ chối sớm với thông báo có kiểm soát.
-- Chuyển sang model/deployment dự phòng đã được đánh giá.
+- Wait in a deadline-bounded queue.
+- Use a lower-token retrieval config if quality permits.
+- Fail fast with a controlled message.
+- Route to an evaluated fallback model/deployment.
 
-Không tự giảm context đến mức loại bỏ bằng chứng bắt buộc hoặc điều kiện an toàn chỉ để request vượt quota.
+Never shrink context to the point of dropping mandatory evidence or safety conditions just to squeeze past quota.
 
-## 11. Tính chi phí theo từng stage
+## 11. Calculating Cost by Stage
 
-Chi phí RAG không chỉ là chat model. Có thể gồm:
+RAG costs extend beyond the chat model alone. They can include:
 
-- Chat input tokens và output tokens.
-- Query rewrite, translation, multi-query và decomposition.
-- Embedding input tokens cho query và tài liệu ingest.
-- Reranker hoặc model-based filter.
-- Vector database storage, read/write và query units.
-- Keyword search, object storage và network egress.
-- Logging, tracing và evaluation runs.
-- Retry attempts và fallback model.
+- Chat input tokens and output tokens.
+- Query rewriting, translation, multi-query, and decomposition.
+- Embedding input tokens for queries and ingested documents.
+- Rerankers or model-based filters.
+- Vector database storage, read/write operations, and query units.
+- Keyword search, object storage, and network egress.
+- Logging, tracing, and evaluation runs.
+- Retry attempts and fallback models.
 
-Với stage model i:
+For model stage \(i\):
 
 \[
 Cost_i =
@@ -240,7 +240,7 @@ Cost_i =
 \frac{OutputTokens_i \times OutputPrice_i}{10^6}
 \]
 
-Tổng chi phí request:
+Total request cost:
 
 \[
 Cost_{request} =
@@ -248,129 +248,129 @@ Cost_{request} =
 Cost_{retrieval} + Cost_{storage} + Cost_{infra}
 \]
 
-Giá thực tế phụ thuộc provider, model, region, tier, batch và cached-token pricing. Dùng bảng giá của deployment đang vận hành; không lấy giá minh họa làm cam kết.
+Actual pricing depends on provider, model, region, tier, batching, and cached-token pricing. Use the pricing schedule for your active deployment; never treat illustrative figures as guarantees.
 
-## 12. Tìm nguyên nhân cost/request tăng
+## 12. Finding Why Cost per Request Increased
 
-Theo dõi các chỉ số chuẩn hóa theo user request:
+Track metrics normalized per user request:
 
-| Metric | Câu hỏi chẩn đoán |
+| Metric | Diagnostic Question |
 |---|---|
-| Chat input tokens/request | Prompt, history hoặc context có dài hơn không? |
-| Chat output tokens/request | Model có trả lời dài hơn hoặc thiếu giới hạn không? |
-| Rewrite/expansion calls/request | Có thêm transformer hoặc fan-out không? |
-| Embedding items/request | Số query variants có tăng không? |
-| Retrieval requests/request | Có thêm nguồn hoặc sub-query không? |
-| Retry attempts/request | Provider error hoặc timeout có tăng không? |
-| Rerank candidates/request | Candidate set có phình to không? |
-| Context tokens/request | TopK, parent expansion hoặc duplicate có tăng không? |
-| Model mix | Request có chuyển sang model đắt hơn không? |
+| Chat input tokens/request | Did prompts, history, or context grow longer? |
+| Chat output tokens/request | Are model answers longer or lacking output caps? |
+| Rewrite/expansion calls/request | Were new transformers or fan-outs added? |
+| Embedding items/request | Did query variant count increase? |
+| Retrieval requests/request | Were more sources or sub-queries added? |
+| Retry attempts/request | Did provider errors or timeouts increase? |
+| Rerank candidates/request | Did the candidate pool bloat? |
+| Context tokens/request | Did `topK`, parent expansion, or duplicates grow? |
+| Model mix | Did traffic shift to a pricier model? |
 
-So sánh theo cùng query cohort và cùng loại request. Nếu chỉ nhìn tổng hóa đơn, tăng traffic có thể bị nhầm với tăng cost/request. Ngược lại, cost/request ổn định nhưng tổng spend tăng có thể do traffic tăng hoặc một job ingest chạy lại.
+Compare within the same query cohort and request type. Looking only at total billing can mistake higher traffic for higher cost/request. Conversely, stable cost/request with rising total spend can point to higher traffic or a re-running ingestion job.
 
-Phân biệt chi phí online inference với chi phí offline ingestion. Re-embed toàn bộ corpus có thể tạo spike chi phí dù request traffic không đổi.
+Separate online inference costs from offline ingestion costs. Re-embedding the entire corpus can create a cost spike even while request traffic stays flat.
 
-## 13. Prompt và history quá dài
+## 13. Overly Long Prompts and History
 
-Input tokens tăng thường do:
+Rising input tokens typically stem from:
 
-- Gửi toàn bộ conversation history thay vì phần liên quan.
-- Summary bị nối thêm qua mỗi lượt mà không giới hạn.
-- TopK lớn hoặc chunk quá dài.
-- Parent-child expansion lấy nhiều parent trùng lặp.
-- Multi-query retrieval trả nhiều tài liệu tương tự.
-- Prompt template lặp lại hướng dẫn hoặc schema lớn.
-- Đưa metadata không cần thiết vào prompt.
+- Sending the entire conversation history instead of relevant portions.
+- Unbounded summaries accumulating across turns.
+- Large `topK` or overly long chunks.
+- Parent-child expansion pulling many duplicate parents.
+- Multi-query retrieval returning many similar documents.
+- Prompt templates repeating verbose instructions or large schemas.
+- Stuffing unnecessary metadata into prompts.
 
-Biện pháp:
+Remediation:
 
-1. Đặt token budget riêng cho system prompt, history, retrieved context và output.
-2. Giới hạn history theo relevance/recency và giữ các tham chiếu cần thiết.
-3. Deduplicate theo document/chunk/parent ID.
-4. Giảm context dư thừa bằng reranking hoặc compression đã đánh giá.
-5. Chỉ đưa metadata cần thiết cho answer generation.
-6. Đặt max output tokens theo nhiệm vụ.
-7. Theo dõi token count trước khi gửi model.
+1. Set separate token budgets for system prompt, history, retrieved context, and output.
+2. Bound history by relevance/recency while preserving essential references.
+3. Deduplicate by document/chunk/parent ID.
+4. Cut redundant context via evaluated reranking or compression.
+5. Include only metadata needed for answer generation.
+6. Set task-appropriate max output tokens.
+7. Monitor token counts before calling the model.
 
-Không cắt prompt một cách mù quáng ở cuối chuỗi. Cần giữ system instruction, câu hỏi, evidence bắt buộc và nguồn citation.
+Never blindly truncate from the end of the prompt string. Preserve system instructions, the question, mandatory evidence, and citation sources.
 
-## 14. Multi-query và query transformation làm tăng fan-out
+## 14. Multi-Query and Query Transformation Multiply Fan-Out
 
-Một lần gọi multi-query model có thể sinh nhiều query variants. Số variants không bằng số ChatModel calls, nhưng có thể làm tăng embedding items và retrieval requests.
+One multi-query model call can spawn many query variants. Variant count does not equal `ChatModel` call count, yet it multiplies embedding items and retrieval requests.
 
-Nếu có V query variants và S nguồn được truy vấn cho mỗi variant:
+With \(V\) query variants and \(S\) sources queried per variant:
 
 \[
 N_{retrieval} = V \times S
 \]
 
-Nếu mỗi variant được embed riêng, embedding requests/items cũng tăng theo cách batching của adapter. Nếu mỗi query được gửi tới ba nguồn, năm variants có thể tạo tới mười lăm lượt search operations.
+If each variant is embedded separately, embedding requests/items also scale according to adapter batching. Sending each query to three sources with five variants can trigger up to fifteen search operations.
 
-Khắc phục:
+Remediation:
 
-- Chỉ bật rewrite/expansion khi query cần.
-- Giới hạn số variants.
-- Loại duplicate trước khi embedding và retrieval.
-- Dùng batch embedding khi adapter/provider hỗ trợ.
-- Dùng bounded concurrency cho fan-out.
-- Đo marginal recall so với marginal cost.
-- Tắt nhánh phụ khi deadline hoặc quota budget không đủ.
+- Enable rewriting/expansion only when the query requires it.
+- Cap variant counts.
+- Deduplicate variants before embedding and retrieval.
+- Use batch embeddings when supported by the adapter/provider.
+- Apply bounded concurrency to fan-out.
+- Measure marginal recall against marginal cost.
+- Skip auxiliary branches when deadlines or quota budgets are tight.
 
-Không loại query gốc hoặc điều kiện quan trọng nếu việc đó làm mất evidence cần thiết. Chọn số variants bằng benchmark trên golden set.
+Do not drop the original query or key conditions if doing so loses required evidence. Choose variant counts via benchmarks on a golden set.
 
-## 15. Vector store và retrieval chậm
+## 15. Slow Vector Store and Retrieval
 
-Nếu model stage bình thường nhưng retrieval latency tăng, kiểm tra:
+If the model stage behaves normally while retrieval latency climbs, check:
 
-- Index size và số vector tăng sau ingest.
-- Index build/compaction đang chạy.
-- Metadata filter phức tạp hoặc không dùng được index.
+- Growing index size and vector count after ingestion.
+- Ongoing index builds or compaction.
+- Complex metadata filters or filters unable to leverage indexes.
 - Dimension/metric/index configuration.
-- Connection pool và network latency.
-- Query fan-out hoặc topK quá lớn.
-- Hybrid search gọi nhiều backend tuần tự.
-- Reranker nhận quá nhiều candidates.
-- Cache miss hoặc cache key thay đổi liên tục.
+- Connection pools and network latency.
+- Excessive query fan-out or `topK`.
+- Hybrid search calling multiple backends sequentially.
+- Reranker receiving too many candidates.
+- Cache misses or constantly changing cache keys.
 
-Đo latency riêng cho từng retriever và từng source. Nếu có nhiều nguồn chạy song song, ghi cả latency từng nguồn và critical path của nhóm.
+Measure latency separately per retriever and per source. When multiple sources run in parallel, log both per-source latency and the group's critical path.
 
-Không giảm topK trước khi xác định tác động tới Recall@k và answer quality. Có thể giảm candidate count trước reranker nếu benchmark chứng minh chất lượng không giảm đáng kể.
+Never reduce `topK` before assessing its impact on Recall@k and answer quality. You can lower candidate counts prior to reranking if benchmarks demonstrate negligible quality loss.
 
-## 16. Reranking và context assembly làm chậm pipeline
+## 16. Reranking and Context Assembly Slow Down the Pipeline
 
-Reranker có thể là model riêng hoặc service riêng. Khi candidate count tăng, thời gian rerank và chi phí có thể tăng. Context assembly cũng có thể chậm do deduplicate, parent lookup, ACL recheck, token counting hoặc compression.
+The reranker may be a separate model or external service. As candidate counts grow, reranking time and cost scale up. Context assembly can also drag due to deduplication, parent lookups, ACL rechecks, token counting, or compression.
 
-Kiểm tra:
+Check:
 
-- Số candidate đầu vào và số document sau rerank.
-- Latency của reranker và provider quota.
-- Số parent lookup và duplicate parent.
-- Token count trước/sau compression.
-- Số lần gọi tokenizer hoặc parse metadata.
-- Có thao tác I/O tuần tự nào có thể batch không?
+- Input candidate count and post-rerank document count.
+- Reranker latency and provider quotas.
+- Parent lookup counts and duplicate parents.
+- Token counts before/after compression.
+- Frequency of tokenizer invocations or metadata parsing.
+- Whether any sequential I/O operations can be batched.
 
-Nếu reranker dùng LLM, tính riêng model invocations và tokens. Không gộp chi phí reranker vào answer generation.
+If the reranker uses an LLM, account for its model invocations and tokens separately. Do not lump reranker costs into answer generation.
 
-Có thể đặt candidate cap, chạy reranker song song theo batch nếu hỗ trợ và giới hạn context budget. Mọi thay đổi cần chạy lại retrieval và answer evaluation.
+You can cap candidates, batch-parallelize reranking if supported, and bound context budgets. Every change requires rerunning retrieval and answer evaluations.
 
-## 17. Cấu hình timeout theo từng dependency
+## 17. Configuring Per-Dependency Timeouts
 
-Một timeout chung cho toàn pipeline thường khó chẩn đoán. Cần phân biệt:
+A single pipeline-wide timeout is hard to diagnose. Separate:
 
 - Connection timeout.
-- Read/response timeout của provider.
-- Timeout cho embedding.
-- Timeout cho vector/keyword retrieval.
-- Timeout cho reranker.
+- Provider read/response timeout.
+- Embedding timeout.
+- Vector/keyword retrieval timeout.
+- Reranker timeout.
 - Overall request deadline.
 
-Deadline tổng phải lớn hơn tổng phần critical path dự kiến nhưng vẫn nằm trong SLO. Các stage phụ cần biết thời gian còn lại; không bắt đầu một lần rewrite mới nếu không còn đủ thời gian cho retrieval và generation.
+The overall deadline must exceed expected critical-path sum while staying within SLO. Auxiliary stages should check remaining time; never start a fresh rewrite pass if insufficient time remains for retrieval and generation.
 
-Timeout quá ngắn làm tăng retry và provider attempts; timeout quá dài giữ connection/thread lâu và làm queue backlog tăng. Theo dõi timeout rate cùng latency percentile.
+Timeouts that are too short trigger extra retries and provider attempts; timeouts that are too long tie up connections/threads and inflate queue backlogs. Monitor timeout rates alongside latency percentiles.
 
-## 18. Circuit breaker và fallback có kiểm soát
+## 18. Circuit Breakers and Controlled Fallbacks
 
-Circuit breaker ngăn tiếp tục gửi request tới dependency đang lỗi. Một mô hình đơn giản:
+Circuit breakers stop sending requests to failing dependencies. A simple model:
 
 ~~~mermaid
 stateDiagram-v2
@@ -381,33 +381,33 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-Fallback có thể gồm:
+Fallbacks may include:
 
-- Bỏ query expansion và dùng original query.
-- Bỏ reranker nếu retrieval candidate đã đủ và policy cho phép.
-- Chuyển sang model dự phòng đã được đánh giá.
-- Trả kết quả retrieval có citation kèm thông báo giới hạn nếu sản phẩm hỗ trợ.
-- Từ chối có kiểm soát khi không thể bảo đảm chất lượng hoặc quyền.
+- Skipping query expansion and using the original query.
+- Skipping the reranker if retrieval candidates suffice and policy permits.
+- Switching to an evaluated backup model.
+- Returning cited retrieval results with a limitation notice if supported by the product.
+- Refusing cleanly when quality or permissions cannot be guaranteed.
 
-Không fallback sang model hoặc index khác mà không ghi manifest/version và kiểm tra tương thích. Nếu model dự phòng có context window hoặc policy khác, cần có cấu hình riêng. Circuit breaker không thay thế rate limiter; hai cơ chế giải quyết hai vấn đề khác nhau.
+Never fail over to another model or index without recording manifest/version and checking compatibility. If the backup model has a different context window or policy, maintain dedicated configuration for it. A circuit breaker does not replace a rate limiter; the two mechanisms solve different problems.
 
-## 19. Quan sát bằng Spring AI và Micrometer
+## 19. Observing with Spring AI and Micrometer
 
-Spring AI có tích hợp observability dựa trên Micrometer cho các thao tác model và vector store được hỗ trợ. Tùy phiên bản và cấu hình, observation có thể cung cấp thời gian, token usage hoặc metadata liên quan. Cần kiểm tra dependency và tài liệu đúng phiên bản của dự án; không giả định tên metric hoặc span giống nhau ở mọi release.
+Spring AI integrates Micrometer-based observability for supported model and vector store operations. Depending on version and configuration, observations can expose timings, token usage, or related metadata. Verify dependencies and documentation for your exact project version; never assume identical metric or span names across releases.
 
-Ứng dụng nên thêm metric nghiệp vụ:
+Applications should add business metrics:
 
-- Request count và end-to-end latency.
-- Stage duration: rewrite, embedding, retrieval, rerank, context, answer.
-- TTFT và generation duration.
-- 429/5xx/timeout theo provider/model/stage.
-- Logical model invocations và provider attempts.
+- Request counts and end-to-end latency.
+- Stage durations: rewrite, embedding, retrieval, rerank, context, answer.
+- TTFT and generation duration.
+- 429/5xx/timeouts by provider/model/stage.
+- Logical model invocations and provider attempts.
 - Input/output/embedding tokens.
-- Query variants, retrieval fan-out và candidate counts.
-- Retry count, queue depth, in-flight requests và limiter rejections.
-- Cost estimate theo request/cohort.
+- Query variants, retrieval fan-out, and candidate counts.
+- Retry counts, queue depth, in-flight requests, and limiter rejections.
+- Estimated cost per request/cohort.
 
-Ví dụ instrumentation bằng Micrometer:
+Example instrumentation with Micrometer:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -448,11 +448,11 @@ class RagStageMetrics {
 }
 ~~~
 
-Đây là metric do ứng dụng định nghĩa. Gọi recordAttempts tại ranh giới mỗi lần thực sự gửi request provider, không gọi một lần cho logical operation nếu bên trong có retry. Chỉ dùng tag có tập giá trị nhỏ như stage, provider family và status class. Không dùng raw query, user ID, tenant ID, request ID hoặc document ID làm metric tag.
+These are application-defined metrics. Call `recordAttempts` at the boundary of each actual provider dispatch, not once per logical operation if retries happen inside. Use only low-cardinality tags such as stage, provider family, and status class. Never use raw queries, user IDs, tenant IDs, request IDs, or document IDs as metric tags.
 
-## 20. Theo dõi cost và budget theo request
+## 20. Tracking Cost and Budgets per Request
 
-Có thể tính cost estimate sau khi nhận usage metadata:
+You can compute cost estimates upon receiving usage metadata:
 
 ~~~java
 record TokenUsage(
@@ -482,240 +482,240 @@ class CostCalculator {
 }
 ~~~
 
-Đây là mô hình tính toán minh họa. Phải điều chỉnh theo cách provider báo usage và bảng giá thực tế; không phải provider nào cũng tách cached input tokens hoặc tính output giống nhau. Ghi model revision/price version để có thể giải thích estimate lịch sử.
+This is an illustrative calculation model. Adapt it to how your provider reports usage and actual pricing tables; not every provider separates cached input tokens or counts output identically. Record model revision/price version so historical estimates remain explainable.
 
-Đặt budget theo request hoặc theo tier:
+Enforce budgets per request or tier:
 
-- Token budget tối đa cho input/output.
-- Số lần gọi model phụ.
-- Số query variants.
-- Số retrieval sources.
+- Maximum token budget for input/output.
+- Auxiliary model call cap.
+- Query variant cap.
+- Retrieval source cap.
 - Retry budget.
-- Thời gian deadline.
-- Chi phí ước lượng tối đa nếu sản phẩm có thể kiểm soát.
+- Time deadline.
+- Maximum estimated cost if controllable by the product.
 
-Nếu budget bị vượt, áp dụng policy đã định trước: bỏ bước phụ, rút gọn context an toàn, chuyển model đã phê duyệt hoặc từ chối có kiểm soát. Không âm thầm bỏ evidence bắt buộc.
+When a budget is breached, apply a predefined policy: skip auxiliary steps, safely condense context, switch to an approved model, or refuse cleanly. Never silently drop mandatory evidence.
 
-## 21. Cache để giảm latency và chi phí
+## 21. Caching to Reduce Latency and Cost
 
-Cache có thể tránh lặp lại công việc, nhưng key phải phản ánh các yếu tố ảnh hưởng kết quả:
+Caching avoids redundant work, provided keys capture all factors affecting output:
 
-| Cache | Key nên bao gồm |
+| Cache | Key Should Include |
 |---|---|
 | Query rewrite | Query, relevant history fingerprint, prompt version, model revision, language |
 | Query embedding | Canonical query, embedding model revision, preprocessing |
-| Retrieval result | Query/embedding fingerprint, tenant/ACL scope, filter policy, index generation, topK |
-| Rerank result | Candidate IDs/versions, reranker version và query |
-| Final answer | Query/history, evidence fingerprint, prompt/model version, policy và generation parameters |
+| Retrieval result | Query/embedding fingerprint, tenant/ACL scope, filter policy, index generation, `topK` |
+| Rerank result | Candidate IDs/versions, reranker version, and query |
+| Final answer | Query/history, evidence fingerprint, prompt/model version, policy, and generation parameters |
 
-Cache hit rate cần được theo dõi cùng stale-result rate và invalidation errors. Cache retrieval hoặc answer không được chia sẻ giữa tenant hay scope quyền khác nhau. Khi prompt, model, index hoặc ACL thay đổi, cần namespace mới hoặc invalidation.
+Monitor cache hit rate alongside stale-result rate and invalidation errors. Never share retrieval or answer caches across tenants or different permission scopes. Whenever prompts, models, indexes, or ACLs change, use new namespaces or invalidate.
 
-Không cache lỗi 429 như một kết quả thành công. Có thể cache negative result trong thời gian ngắn nếu semantics rõ, nhưng cần tránh giữ trạng thái provider tạm thời quá lâu.
+Never cache 429 errors as valid responses. Short-lived negative caching may be acceptable when semantics are clear, but avoid retaining transient provider states too long.
 
-## 22. Giảm chi phí embedding và ingestion
+## 22. Reducing Embedding and Ingestion Costs
 
-Chi phí embedding có thể tăng do:
+Embedding costs can climb due to:
 
-- Re-ingest toàn bộ corpus dù chỉ một phần tài liệu thay đổi.
-- Chunk count tăng do giảm chunk size hoặc tăng overlap.
-- Parser tạo duplicate chunks.
-- Retry embedding không được kiểm soát.
-- Không batch request khi provider hỗ trợ.
-- Không lưu embedding version/content hash để phát hiện nội dung không đổi.
+- Re-ingesting the whole corpus when only a subset of documents changed.
+- Increasing chunk count by shrinking chunk size or increasing overlap.
+- Parsers generating duplicate chunks.
+- Uncontrolled embedding retries.
+- Skipping request batching when supported by the provider.
+- Failing to store embedding versions/content hashes to detect unchanged text.
 
-Biện pháp:
+Remediation:
 
-1. Dùng document version và content hash để phát hiện nội dung đã thay đổi.
-2. Chỉ re-embed phần document/chunk cần cập nhật.
-3. Batch embedding theo giới hạn provider.
-4. Deduplicate trước khi gọi embedding.
-5. Giới hạn concurrency và retry budget cho ingestion.
-6. Ghi số input items, tokens và provider attempts.
-7. Version hóa chunker và embedding model để tránh trộn vector không tương thích.
+1. Use document versions and content hashes to detect modified content.
+2. Re-embed only changed documents/chunks.
+3. Batch embeddings within provider limits.
+4. Deduplicate before calling embedding APIs.
+5. Bound concurrency and retry budgets for ingestion.
+6. Log input item counts, tokens, and provider attempts.
+7. Version chunkers and embedding models to avoid mixing incompatible vectors.
 
-Khi đổi embedding model hoặc dimension, thường cần index generation tương thích mới và đánh giá retrieval trước khi chuyển traffic. Không ghi vector mới vào index cũ nếu dimension hoặc semantics không tương thích.
+When changing embedding models or dimensions, you usually need a new compatible index generation and retrieval evaluation before switching traffic. Never write new vectors into an old index when dimensions or semantics are incompatible.
 
-## 23. Khi nào dùng model nhỏ hơn hoặc fallback model?
+## 23. When to Use Smaller Models or Fallback Models
 
-Model nhỏ hơn có thể giảm latency và giá, nhưng có thể làm rewrite, rerank hoặc answer quality giảm. Phân loại stage:
+Smaller models can cut latency and price, yet can degrade rewriting, reranking, or answer quality. Classify by stage:
 
-- Query normalization đơn giản có thể dùng rule-based code.
-- Rewrite ngắn có thể thử model nhỏ hơn nếu giữ intent.
-- Reranking có thể dùng cross-encoder/reranker chuyên dụng thay vì chat model tổng quát.
-- Answer generation cần model đáp ứng yêu cầu correctness, reasoning và ngôn ngữ.
+- Simple query normalization can use rule-based code.
+- Short rewrites can try smaller models if intent holds.
+- Reranking can use dedicated cross-encoders/rerankers instead of general chat models.
+- Answer generation requires models meeting correctness, reasoning, and language requirements.
 
-Benchmark từng stage trên golden set. Đo latency, tokens, cost và quality theo từng domain. Không thay model chỉ dựa vào giá mỗi token; context window, throughput, tool support, reliability và retry rate cũng ảnh hưởng tổng chi phí.
+Benchmark each stage on a golden set. Measure latency, tokens, cost, and quality per domain. Never swap models based solely on price per token; context windows, throughput, tool support, reliability, and retry rates all affect total cost.
 
-Nếu dùng fallback model khi provider chính lỗi, trace và response phải ghi model thực sự đã tạo kết quả. Không trộn usage của hai model vào một giá trị không thể truy nguyên.
+When failing over to a backup model during primary outages, traces and responses must record which model actually produced the result. Never blend usage from two models into an untraceable total.
 
-## 24. Quy trình ứng phó sự cố 429 và provider throttling
+## 24. Incident Response Workflow for 429s and Provider Throttling
 
-Khi 429 tăng:
+When 429s spike:
 
-1. Xác định provider, model/deployment và stage đang bị throttled.
-2. Ghi response code, provider error code, Retry-After và request ID.
-3. Kiểm tra RPM, TPM, concurrency, burst và quota theo project/deployment.
-4. Đo provider attempts/request và retry amplification.
-5. Tạm giảm concurrency và tốc độ bắt đầu request.
-6. Bật bounded queue hoặc load shedding; không để backlog tăng vô hạn.
-7. Tắt tạm các bước phụ có thể bỏ qua an toàn như expansion hoặc reranking theo policy.
-8. Giữ answer generation và authorization path cần thiết.
-9. Dùng fallback deployment đã được đánh giá nếu có.
-10. Theo dõi 429 rate, p95 latency, queue depth và cost sau điều chỉnh.
-11. Tăng tải dần khi provider ổn định và quota được xác nhận.
-12. Ghi nguyên nhân, quota mới và thay đổi limiter/retry policy.
+1. Identify the throttled provider, model/deployment, and stage.
+2. Log response codes, provider error codes, `Retry-After`, and request IDs.
+3. Check RPM, TPM, concurrency, bursts, and per-project/deployment quotas.
+4. Measure provider attempts/request and retry amplification.
+5. Temporarily lower concurrency and request initiation rates.
+6. Enable bounded queues or load shedding; never let backlogs grow unbounded.
+7. Temporarily disable safely skippable auxiliary steps such as expansion or reranking per policy.
+8. Keep core answer generation and required authorization paths intact.
+9. Fail over to an evaluated backup deployment if available.
+10. Monitor 429 rate, p95 latency, queue depth, and cost after adjustments.
+11. Ramp traffic back gradually once the provider stabilizes and quotas are confirmed.
+12. Document root cause, updated quotas, and limiter/retry policy changes.
 
-Không tăng retry count khi chưa xác định quota. Không chuyển toàn bộ traffic sang một deployment dự phòng nếu chưa kiểm tra quota và khả năng của deployment đó.
+Do not raise retry counts without checking quotas. Never shift all traffic to a backup deployment without verifying its quotas and capacity.
 
-## 25. Quy trình ứng phó latency cao hoặc queue backlog
+## 25. Incident Response Workflow for High Latency or Queue Backlogs
 
-1. Xác định p50/p95/p99 và stage có thời gian tăng.
-2. Kiểm tra queue wait, in-flight requests, thread pool và connection pool.
-3. Phân biệt thời gian nội bộ với thời gian chờ provider.
-4. Kiểm tra query fan-out, context tokens và output tokens.
-5. Giảm concurrency nếu dependency đang bão hòa.
-6. Áp deadline và bounded queue; từ chối sớm request không thể hoàn thành trong SLO.
-7. Tắt các stage phụ theo degrade policy đã được đánh giá.
-8. Kiểm tra circuit breaker và fallback behavior.
-9. Chạy smoke test trên từng dependency.
-10. Mở lại tải từng bước và theo dõi percentile.
+1. Identify p50/p95/p99 and which stage saw duration rise.
+2. Inspect queue waits, in-flight requests, thread pools, and connection pools.
+3. Separate internal processing time from provider wait time.
+4. Check query fan-out, context tokens, and output tokens.
+5. Reduce concurrency if a downstream dependency is saturating.
+6. Enforce deadlines and bounded queues; reject requests early that cannot finish within SLO.
+7. Disable auxiliary stages per evaluated degradation policy.
+8. Inspect circuit breakers and fallback behavior.
+9. Run smoke tests against each dependency.
+10. Re-open load incrementally while watching percentiles.
 
-Nếu queue tăng dù CPU thấp, có thể request đang chờ network/provider hoặc semaphore. Nếu CPU cao, kiểm tra parsing, token counting, serialization, reranking cục bộ và contention. Đừng tăng worker count một cách tự động khi provider quota là nút thắt.
+If queues grow while CPU stays low, requests are likely waiting on network/providers or semaphores. If CPU is high, inspect parsing, token counting, serialization, local reranking, and lock contention. Never automatically scale up worker counts when provider quota is the bottleneck.
 
-## 26. Quy trình điều tra chi phí tăng bất thường
+## 26. Investigation Workflow for Unexpected Cost Spikes
 
-1. Xác định khoảng thời gian và dịch vụ/model có spend tăng.
-2. So sánh total spend với request volume để tính cost/request.
-3. Tách online inference và offline ingestion/evaluation.
-4. So sánh input/output tokens, embedding tokens và cached tokens.
-5. Kiểm tra prompt/history/context size và output length.
-6. Kiểm tra query variants, retrieval fan-out, rerank candidates và parent expansion.
-7. Kiểm tra retry attempts, timeout và fallback model mix.
-8. Đối chiếu model/prompt/index/pipeline version với lần release gần nhất.
-9. Xác định nhóm query hoặc tenant tier có cost tăng.
-10. Áp budget/limiter tạm thời theo policy và giữ quality gates.
-11. Chạy benchmark trước/sau để xác nhận thay đổi.
-12. Cập nhật cost dashboard và cảnh báo để phát hiện sớm.
+1. Identify the time window and services/models with rising spend.
+2. Compare total spend against request volume to compute cost/request.
+3. Separate online inference from offline ingestion/evaluation.
+4. Compare input/output tokens, embedding tokens, and cached tokens.
+5. Check prompt/history/context sizes and output lengths.
+6. Check query variants, retrieval fan-out, rerank candidates, and parent expansion.
+7. Check retry attempts, timeouts, and fallback model mix.
+8. Correlate model/prompt/index/pipeline versions against recent releases.
+9. Identify query groups or tenant tiers driving higher cost.
+10. Apply temporary budgets/limiters per policy while preserving quality gates.
+11. Run before/after benchmarks to validate changes.
+12. Update cost dashboards and alerts for early detection.
 
-Nếu tổng spend tăng nhưng cost/request ổn định, điều tra traffic hoặc ingestion volume. Nếu cost/request tăng, tìm stage có tokens hoặc attempts tăng. Nếu cost tăng do một job reindex, xác minh đó là hoạt động dự kiến và không phải vòng lặp ingest.
+If total spend rises while cost/request stays flat, investigate traffic or ingestion volume. If cost/request rises, locate the stage with rising tokens or attempts. If spend stems from a reindexing job, confirm it was intentional rather than an ingestion loop.
 
-## 27. Những tối ưu an toàn và trade-off cần đo
+## 27. Safe Optimizations and Trade-Offs to Measure
 
-| Tối ưu | Lợi ích kỳ vọng | Rủi ro cần đo |
+| Optimization | Expected Benefit | Risk to Measure |
 |---|---|---|
-| Giảm history | Input tokens và prefill giảm | Mất tham chiếu hội thoại |
-| Giảm topK | Ít retrieval/context tokens hơn | Recall giảm |
-| Giảm query variants | Ít embedding/search hơn | Recall hoặc coverage giảm |
-| Batch embedding | Giảm request overhead | Batch lớn tăng latency/timeout |
-| Cache | Giảm calls và latency | Stale data hoặc sai scope quyền |
-| Model nhỏ hơn | Giá và latency có thể giảm | Correctness/faithfulness giảm |
-| Reranker candidate cap | Giảm rerank cost | Bỏ sót evidence |
-| Context compression | Giảm input tokens | Mất điều kiện, ngoại lệ hoặc citation |
-| Streaming | Cải thiện thời gian thấy token đầu | Không nhất thiết giảm total duration |
-| Parallel retrieval | Giảm critical path | Tăng concurrency và backend load |
+| Trimming history | Lower input tokens and prefill time | Loss of conversational references |
+| Lowering `topK` | Fewer retrieval/context tokens | Lower recall |
+| Fewer query variants | Fewer embeddings/searches | Lower recall or coverage |
+| Batch embeddings | Less request overhead | Large batches raise latency/timeouts |
+| Caching | Fewer calls and lower latency | Stale data or wrong permission scope |
+| Smaller models | Lower price and latency | Lower correctness/faithfulness |
+| Reranker candidate cap | Lower rerank cost | Missed evidence |
+| Context compression | Fewer input tokens | Lost conditions, exceptions, or citations |
+| Streaming | Faster time to first visible token | Does not necessarily cut total duration |
+| Parallel retrieval | Shorter critical path | Higher concurrency and backend load |
 
-Mọi tối ưu cần chạy regression evaluation trên cùng dataset/corpus snapshot và theo dõi nhóm câu hỏi rủi ro cao. Không đánh đổi ACL, citation validity hoặc evidence bắt buộc để đạt latency/cost target.
+Every optimization must undergo regression evaluation on the same dataset/corpus snapshot while watching high-risk question groups. Never trade away ACLs, citation validity, or mandatory evidence to hit latency/cost targets.
 
-## 28. Các metric và alert nên có
+## 28. Essential Metrics and Alerts
 
-Một dashboard vận hành RAG có thể chia thành bốn nhóm:
+A RAG operations dashboard can be organized into four groups:
 
-**Latency và saturation**
+**Latency and saturation**
 
 - End-to-end p50/p95/p99.
-- Stage duration và TTFT.
-- Queue depth, queue wait và in-flight requests.
-- CPU/memory, thread pool, connection pool.
-- Vector search và reranker latency.
+- Stage durations and TTFT.
+- Queue depth, queue wait, and in-flight requests.
+- CPU/memory, thread pools, and connection pools.
+- Vector search and reranker latency.
 
-**Reliability và rate limit**
+**Reliability and rate limits**
 
-- 429/5xx/timeout rate theo provider/model/stage.
-- Retry attempts/request và retry exhaustion.
-- Circuit breaker state.
-- Limiter rejection và queue timeout.
+- 429/5xx/timeout rates by provider/model/stage.
+- Retry attempts/request and retry exhaustion.
+- Circuit breaker states.
+- Limiter rejections and queue timeouts.
 - Fallback rate.
 
-**Cost và usage**
+**Cost and usage**
 
-- Input/output/cached tokens theo model.
-- Embedding tokens/items và provider attempts.
-- Cost/request và total spend.
-- Query variants, retrieval fan-out, candidate count.
-- Context tokens và output tokens.
+- Input/output/cached tokens by model.
+- Embedding tokens/items and provider attempts.
+- Cost/request and total spend.
+- Query variants, retrieval fan-out, and candidate counts.
+- Context tokens and output tokens.
 - Ingestion/re-embedding volume.
 
 **Quality guardrails**
 
-- Recall@k, context coverage và faithfulness trên evaluation sample.
+- Recall@k, context coverage, and faithfulness on evaluation samples.
 - Citation accuracy.
 - Abstention rate.
-- User feedback và human escalation.
+- User feedback and human escalations.
 - ACL denial/anomaly events.
 
-Alert nên dùng baseline và cửa sổ thời gian phù hợp, tránh báo động vì một spike ngắn không có tác động. Các lỗi bảo mật hoặc cost budget hard limit có thể cần alert ngay; latency p95 thường cần duy trì qua một số cửa sổ trước khi paging.
+Alerts should use baselines and appropriate time windows to avoid paging on harmless brief spikes. Security faults or hard cost-budget breaches may demand immediate alerts; p95 latency usually warrants sustained breach across multiple windows before paging.
 
-## 29. Bảo vệ dữ liệu khi quan sát chi phí và latency
+## 29. Protecting Data When Observing Cost and Latency
 
-Không cần lưu nội dung người dùng để đo latency. Nên ưu tiên:
+Measuring latency does not require storing user content. Prefer:
 
-- Trace ID, stage name, duration và outcome.
-- Model/provider/deployment family và version.
-- Token counts và usage metadata.
-- Query variant count, retrieval count và context size.
+- Trace IDs, stage names, durations, and outcomes.
+- Model/provider/deployment families and versions.
+- Token counts and usage metadata.
+- Query variant counts, retrieval counts, and context sizes.
 - Opaque request/manifest references.
 
-Không đưa raw query, conversation history, full prompt, document content, access token hoặc API key vào metric/log mặc định. Nếu cần nội dung để điều tra, chỉ lưu theo case cụ thể trong kho có ACL, redaction và retention được phê duyệt.
+Never put raw queries, conversation history, full prompts, document content, access tokens, or API keys into default metrics/logs. If content is required for an investigation, store it case-by-case in a store with approved ACLs, redaction, and retention.
 
-Không dùng tenant ID hoặc user ID làm metric label. Nếu cần phân tích theo tier, dùng nhóm/tier có cardinality nhỏ và không tiết lộ danh tính.
+Never use tenant IDs or user IDs as metric labels. When analyzing by tier, use low-cardinality tier groups that do not reveal identity.
 
-## 30. Những lỗi khắc phục thường gặp
+## 30. Common Remediation Mistakes
 
-- **Tăng retry khi gặp 429:** tạo retry amplification và làm quota cạn nhanh hơn.
-- **Chỉ nhìn latency trung bình:** bỏ sót tail latency và nhóm request chậm.
-- **Chỉ đo thời gian ChatModel:** không thấy queue, embedding, retrieval hoặc reranker là bottleneck.
-- **Tăng concurrency không giới hạn:** giảm queue ban đầu nhưng gây provider throttling và saturation.
-- **Dùng một timeout chung:** stage phụ có thể tiêu hết deadline của request.
-- **Không đếm provider attempts:** đánh giá thấp chi phí và tải thực tế.
-- **Giảm topK mà không đánh giá:** latency giảm nhưng evidence bị bỏ sót.
-- **Bật cache thiếu tenant/index version:** có thể trả dữ liệu sai scope hoặc stale.
-- **Giảm output tokens quá mức:** câu trả lời thiếu điều kiện hoặc citation.
-- **Đổi model chỉ theo giá/token:** bỏ qua throughput, retry, chất lượng và context limits.
-- **Không tách ingestion cost:** nhầm re-embedding với chi phí request online.
-- **Không có budget per request:** một request phức tạp tiêu thụ tài nguyên không giới hạn.
+- **Increasing retries on 429:** creates retry amplification and drains quotas faster.
+- **Watching only average latency:** misses tail latency and slow request cohorts.
+- **Measuring only `ChatModel` duration:** misses bottlenecks in queues, embeddings, retrieval, or reranking.
+- **Raising concurrency without limits:** briefly shrinks queues then triggers provider throttling and saturation.
+- **Using one shared timeout:** auxiliary stages can burn the entire request deadline.
+- **Ignoring provider attempts:** underestimates actual cost and load.
+- **Lowering `topK` without evaluation:** drops latency at the expense of missed evidence.
+- **Enabling caches without tenant/index versions:** risks serving cross-scope or stale data.
+- **Over-restricting output tokens:** answers drop conditions or citations.
+- **Switching models purely on price/token:** ignores throughput, retries, quality, and context limits.
+- **Failing to separate ingestion costs:** confuses re-embedding jobs with online request spend.
+- **Lacking per-request budgets:** one complex request consumes unbounded resources.
 
-## 31. Quy trình áp dụng trong Spring AI RAG
+## 31. Workflow for Applying This in Spring AI RAG
 
-Khi điều tra và tối ưu độ trễ, rate limit hoặc chi phí:
+When investigating and optimizing latency, rate limits, or cost:
 
-1. Gắn request/trace ID và runtime manifest cho mỗi request.
-2. Instrument stage duration cho query preparation, transformer, embedding, retrieval, rerank, context và answer.
-3. Đo TTFT, generation duration và end-to-end latency riêng.
-4. Theo dõi p50/p95/p99, queue wait, in-flight requests và provider attempts.
-5. Ghi 429/5xx/timeout cùng provider/model/stage và Retry-After nếu có.
-6. Kiểm tra RPM, TPM, concurrency, burst và quota thực tế của deployment.
-7. Đặt bounded concurrency, token-aware limiter, bounded queue và backpressure.
-8. Dùng exponential backoff có jitter, retry budget, deadline và circuit breaker.
-9. Tính token/cost theo từng model stage; tách embedding, retrieval, storage và ingestion.
-10. Đặt token, fan-out, retry và time budget cho mỗi request.
-11. Tối ưu history, query variants, topK, deduplication, batching và cache bằng benchmark.
-12. Chỉ bật fallback/model nhỏ hơn sau khi kiểm tra chất lượng và version.
-13. Chạy regression evaluation và theo dõi quality guardrails sau rollout.
-14. Bảo vệ trace/log và không gắn dữ liệu nhạy cảm vào metric labels.
+1. Attach request/trace IDs and a runtime manifest to every request.
+2. Instrument stage durations for query preparation, transformers, embeddings, retrieval, rerank, context, and answer.
+3. Measure TTFT, generation duration, and end-to-end latency separately.
+4. Track p50/p95/p99, queue waits, in-flight requests, and provider attempts.
+5. Log 429/5xx/timeouts alongside provider/model/stage and `Retry-After` if present.
+6. Verify RPM, TPM, concurrency, burst, and actual deployment quotas.
+7. Configure bounded concurrency, token-aware limiters, bounded queues, and backpressure.
+8. Use exponential backoff with jitter, retry budgets, deadlines, and circuit breakers.
+9. Compute tokens/cost per model stage; separate embeddings, retrieval, storage, and ingestion.
+10. Enforce token, fan-out, retry, and time budgets per request.
+11. Optimize history, query variants, `topK`, deduplication, batching, and caching via benchmarks.
+12. Enable fallback/smaller models only after verifying quality and versions.
+13. Run regression evaluations and watch quality guardrails post-rollout.
+14. Protect traces/logs and exclude sensitive data from metric labels.
 
-Trong Spring AI, các observation của ChatModel, EmbeddingModel và VectorStore giúp quan sát một phần hoạt động framework; instrumentation của ứng dụng cần nối chúng với stage nghiệp vụ, quota và cost. Khi đo được critical path, giới hạn tải có kiểm soát và theo dõi token theo từng bước, nhóm vận hành có thể giảm 429, kiểm soát tail latency và giải thích chi phí của **SPRING_AI_RAG** mà vẫn giữ chất lượng retrieval, câu trả lời và citation.
+In Spring AI, observations on `ChatModel`, `EmbeddingModel`, and `VectorStore` provide visibility into framework operations; application instrumentation must link them to business stages, quotas, and costs. Once critical paths are measured, load is bounded cleanly, and tokens are tracked at every step, operations teams can cut 429s, tame tail latency, and explain **SPRING_AI_RAG** costs while preserving retrieval, answer, and citation quality.
 
-## 32. Tự kiểm tra
+## 32. Self-Check
 
-1. Vì sao cần phân biệt TTFT, generation duration và end-to-end latency?
-2. p95 tăng mạnh trong khi p50 ổn định gợi ý điều gì?
-3. RPM, TPM, concurrency và burst limit khác nhau như thế nào?
-4. Retry amplification xảy ra ra sao khi provider trả 429?
-5. Exponential backoff cần kết hợp những giới hạn nào?
-6. Bulkhead, concurrency limiter, rate limiter và backpressure giải quyết vấn đề gì?
-7. Vì sao cần token-aware admission control?
-8. Những thành phần nào tạo nên cost của một request RAG?
-9. Làm thế nào xác định cost/request tăng do prompt, fan-out, retry hay model mix?
-10. Vì sao giảm topK hoặc query variants cần regression evaluation?
-11. Spring AI observability cần được bổ sung bằng metric nghiệp vụ nào?
-12. Những thông tin nào không nên đưa vào metric labels hoặc log mặc định?
+1. Why must TTFT, generation duration, and end-to-end latency be tracked separately?
+2. What does a sharp spike in p95 while p50 stays stable suggest?
+3. How do RPM, TPM, concurrency, and burst limits differ?
+4. How does retry amplification occur when a provider returns 429?
+5. What bounds must exponential backoff be paired with?
+6. What problems do bulkheads, concurrency limiters, rate limiters, and backpressure solve?
+7. Why is token-aware admission control needed?
+8. Which components make up the cost of a RAG request?
+9. How do you determine whether rising cost/request stems from prompts, fan-out, retries, or model mix?
+10. Why do reductions in `topK` or query variants require regression evaluation?
+11. Which business metrics should complement Spring AI's built-in observability?
+12. Which data must never be placed in metric labels or default logs?

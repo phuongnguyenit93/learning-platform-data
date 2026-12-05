@@ -1,49 +1,49 @@
-# Đọc kết quả chứa văn bản hoặc dữ liệu phương tiện
+# Reading Results Containing Text or Media Data
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nội dung văn bản, metadata và dữ liệu phương tiện trong kết quả từ mô hình.
-- Đọc phần văn bản từ `ChatResponse`, `Generation` và `AssistantMessage`.
-- Nhận biết khi provider trả tham chiếu media, dữ liệu nhị phân hoặc cấu trúc đa phương thức riêng.
-- Xử lý kết quả ảnh hoặc audio qua API tương ứng của Spring AI khi provider hỗ trợ.
-- Kiểm tra MIME type, kích thước, nguồn dữ liệu và quyền sử dụng trước khi lưu hoặc hiển thị media.
-- Thiết kế xử lý response hỗn hợp và kiểm thử các trường hợp thiếu, lỗi hoặc không đúng định dạng.
+- Distinguish text content, metadata, and media data in model responses.
+- Read text content from `ChatResponse`, `Generation`, and `AssistantMessage`.
+- Recognize when a provider returns media references, binary data, or custom multimodal structures.
+- Handle image or audio outputs through the appropriate Spring AI API when supported by the provider.
+- Verify MIME type, size, data source, and usage rights before storing or displaying media.
+- Design mixed-response handling and test missing, error, or malformed cases.
 
-## 1. Kết quả đa phương thức có thể gồm những gì?
+## 1. What can a multimodal result contain?
 
-Một lần gọi mô hình có thể tạo ra nội dung văn bản, dữ liệu phương tiện hoặc metadata mô tả quá trình sinh. Cách biểu diễn phụ thuộc loại model, endpoint và adapter của provider.
+A single model call can produce text content, media data, or metadata describing the generation process. How it is represented depends on the model type, endpoint, and provider adapter.
 
-Các dạng kết quả thường gặp:
+Common result forms:
 
-| Dạng | Ví dụ | Cách ứng dụng xử lý |
+| Form | Example | How the application handles it |
 | --- | --- | --- |
-| Văn bản | Câu trả lời, mô tả ảnh, bản tóm tắt audio. | Đọc text, kiểm tra nội dung rồi hiển thị hoặc chuyển sang bước nghiệp vụ. |
-| Tham chiếu media | URL ảnh hoặc URI do provider trả về. | Kiểm tra nguồn, thời hạn, quyền truy cập và chính sách tải dữ liệu. |
-| Dữ liệu nhị phân | Bytes hoặc chuỗi Base64 của ảnh/audio. | Giải mã có giới hạn, xác minh định dạng và lưu trữ an toàn. |
-| Các phần nội dung có kiểu | Một response gồm text và một hoặc nhiều content part. | Duyệt từng phần theo kiểu, giữ thứ tự và metadata nếu API hỗ trợ. |
-| Metadata | Model ID, finish reason, token usage hoặc thông tin provider. | Theo dõi, chẩn đoán và kiểm soát vận hành; không hiển thị như nội dung trả lời. |
+| Text | An answer, image description, or audio summary. | Read text, validate content, then display or pass to the next business step. |
+| Media reference | An image URL or URI returned by the provider. | Check origin, expiration, access permissions, and download policy. |
+| Binary data | Bytes or Base64 string of an image/audio. | Decode with size limits, verify format, and store securely. |
+| Typed content parts | A response containing text and one or more content parts. | Iterate parts by type, preserving order and metadata if supported by the API. |
+| Metadata | Model ID, finish reason, token usage, or provider info. | Monitor, diagnose, and manage operations; do not display as answer text. |
 
-Không phải mọi `ChatModel` đều trả được tất cả các dạng trên. Một số API chat chỉ trả văn bản và metadata; tác vụ tạo ảnh, tạo audio hoặc chuyển giọng nói thành văn bản có thể dùng abstraction riêng như `ImageModel`, `AudioModel` hoặc API chuyên biệt của provider.
+Not every `ChatModel` can return all of the forms above. Some chat APIs return only text and metadata; image generation, audio generation, or speech-to-text tasks may use separate abstractions such as `ImageModel`, `AudioModel`, or a dedicated provider API.
 
-Vì vậy, trước khi đọc response, cần biết ứng dụng đang gọi loại model và endpoint nào. Không suy ra rằng một model nhận được ảnh đầu vào thì cũng có thể sinh ảnh đầu ra.
+Therefore, before reading a response, know which model type and endpoint the application is calling. Do not assume that a model accepting image input can also generate image output.
 
-## 2. Cấu trúc phản hồi ChatResponse
+## 2. ChatResponse structure
 
-Trong luồng chat thông thường của Spring AI, `ChatModel` trả về `ChatResponse`. Response chứa các generation do model tạo ra cùng metadata ở cấp response. Mỗi generation có output là một `AssistantMessage`.
+In a standard Spring AI chat flow, `ChatModel` returns a `ChatResponse`. The response contains generations produced by the model along with response-level metadata. Each generation's output is an `AssistantMessage`.
 
-Luồng truy cập phổ biến:
+Typical access path:
 
 ```text
 ChatResponse
     └── Generation
           └── AssistantMessage
                 ├── text/content
-                └── message metadata (nếu có)
+                └── message metadata (if present)
 ```
 
-Ví dụ đọc nội dung văn bản:
+Example reading text content:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -58,84 +58,84 @@ AssistantMessage output = generation.getOutput();
 String text = output.getText();
 ```
 
-`getResult()` thường được dùng khi ứng dụng cần generation được chọn. Nếu cần xử lý nhiều lựa chọn do provider trả về, hãy xem danh sách results/generations và semantics của model. Không giả định mọi provider đều trả nhiều generation hoặc hỗ trợ cùng một cách chọn.
+`getResult()` is typically used when the application wants the primary generation. If you need to handle multiple choices returned by a provider, inspect the list of results/generations and the model's semantics. Do not assume every provider returns multiple generations or supports the same selection behavior.
 
-`ChatResponse` cũng có metadata phục vụ theo dõi như thông tin model hoặc usage nếu adapter cung cấp. Metadata không phải phần văn bản người dùng yêu cầu. Hãy đọc nó qua API của phiên bản Spring AI đang dùng và kiểm tra trường có thể vắng mặt.
+`ChatResponse` also carries observability metadata such as model info or token usage when provided by the adapter. Metadata is not the text requested by the user. Read it via the API of your Spring AI version and check for fields that may be absent.
 
-## 3. Đọc văn bản một cách an toàn
+## 3. Reading text safely
 
-Trong một luồng chat chỉ trả text, có thể dùng `ChatClient` để lấy nội dung trực tiếp:
+In a text-only chat flow, you can use `ChatClient` to retrieve content directly:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tóm tắt nội dung sau thành ba ý chính: " + documentText)
+        .user("Summarize the following content into three main points: " + documentText)
         .call()
         .content();
 ```
 
-Nếu cần cả text và metadata, hãy lấy response thay vì chỉ lấy `.content()`:
+If you need both text and metadata, retrieve the response instead of calling only `.content()`:
 
 ```java
 ChatResponse response = chatClient.prompt()
-        .user("Giải thích ngắn gọn nội dung này.")
+        .user("Briefly explain this content.")
         .call()
         .chatResponse();
 
 String answer = response.getResult().getOutput().getText();
 ```
 
-API cụ thể để lấy `ChatResponse` có thể thay đổi theo phiên bản Spring AI. Hãy kiểm tra method chain trong Javadoc của dependency đang dùng. Trong mọi trường hợp, nên kiểm tra response, generation và text có tồn tại trước khi sử dụng.
+The exact API to retrieve `ChatResponse` may vary by Spring AI version. Check the method chain in the Javadoc of your project's dependency. In all cases, verify that response, generation, and text exist before using them.
 
-Ví dụ kiểm tra null và chuỗi rỗng:
+Example checking for null and blank strings:
 
 ```java
 if (response == null || response.getResult() == null
         || response.getResult().getOutput() == null) {
-    throw new IllegalStateException("Model không trả generation hợp lệ");
+    throw new IllegalStateException("Model did not return a valid generation");
 }
 
 String text = response.getResult().getOutput().getText();
 if (text == null || text.isBlank()) {
-    throw new IllegalStateException("Model không trả nội dung văn bản");
+    throw new IllegalStateException("Model returned no text content");
 }
 ```
 
-Đầu ra có thể chứa Markdown hoặc nội dung do model sinh. Nếu giao diện render HTML, cần encode hoặc sanitize theo ngữ cảnh; không chèn trực tiếp HTML không tin cậy vào trang.
+Output may contain Markdown or model-generated markup. If the UI renders HTML, encode or sanitize it appropriately for the context; never inject untrusted HTML directly into a page.
 
-## 4. Phân biệt text với metadata
+## 4. Distinguishing text from metadata
 
-Một response có thể chứa thông tin phục vụ vận hành bên cạnh nội dung chính:
+A response can contain operational information alongside the main content:
 
-- Model hoặc deployment thực sự xử lý request.
-- Finish reason hoặc trạng thái kết thúc generation.
-- Token usage đầu vào và đầu ra nếu provider trả.
-- Thông tin định danh request từ provider.
-- Metadata riêng do adapter ánh xạ.
+- The actual model or deployment that processed the request.
+- Finish reason or generation termination status.
+- Input and output token usage if returned by the provider.
+- Request identifiers from the provider.
+- Custom metadata mapped by the adapter.
 
-Các trường này có thể khác nhau giữa provider và phiên bản. Một số trường không có nếu endpoint không trả hoặc adapter không ánh xạ.
+These fields can differ across providers and versions. Some fields will be absent if the endpoint does not return them or the adapter does not map them.
 
-Không nối metadata vào câu trả lời người dùng. Thay vào đó, chuyển các trường cần thiết thành log hoặc metric có cấu trúc. Tránh ghi API key, authorization header, raw prompt hay media bytes vào log.
+Do not append metadata to the user's answer. Instead, emit needed fields as structured logs or metrics. Avoid logging API keys, authorization headers, raw prompts, or media bytes.
 
-## 5. Kết quả có tham chiếu media hoặc dữ liệu nhị phân
+## 5. Results containing media references or binary data
 
-Với ảnh hoặc audio được tạo ra, provider có thể trả một trong các dạng:
+For generated images or audio, a provider may return one of the following:
 
-- URL đến tài nguyên do dịch vụ lưu trữ.
-- Chuỗi Base64 chứa dữ liệu nhị phân.
-- Một object hoặc content part có kiểu mà adapter/provider định nghĩa.
-- Một mã định danh để ứng dụng lấy tài nguyên qua API khác.
+- A URL to a resource hosted by the service.
+- A Base64 string containing binary data.
+- A typed object or content part defined by the adapter/provider.
+- An identifier for the application to fetch the resource via another API.
 
-Không có một quy tắc chung rằng mọi media đều nằm trong `AssistantMessage.getText()` hoặc mọi `ChatResponse` đều có một danh sách media giống nhau. Cần xem kiểu response cụ thể mà provider integration trả về. Nếu API chat không biểu diễn media đầu ra trong abstraction chung, hãy dùng API chuyên biệt của modality đó hoặc adapter có hỗ trợ.
+There is no universal rule that all media sits inside `AssistantMessage.getText()` or that every `ChatResponse` shares the same media list. Inspect the specific response type returned by your provider integration. If the chat API does not represent output media in the shared abstraction, use that modality's dedicated API or a supporting adapter.
 
-Khi nhận URL, đừng mặc định URL là công khai, tồn tại lâu dài hoặc có thể truy cập từ trình duyệt người dùng. URL có thể hết hạn, yêu cầu credential hoặc chỉ có hiệu lực trong mạng của provider.
+When receiving a URL, do not assume it is public, long-lived, or reachable from the user's browser. A URL may expire, require credentials, or be valid only within the provider's network.
 
-Khi nhận Base64, đừng giải mã trước khi kiểm tra giới hạn kích thước. Dữ liệu lớn có thể tiêu tốn nhiều bộ nhớ và gây từ chối dịch vụ.
+When receiving Base64, do not decode it before checking size limits. Large payloads can consume excessive memory and cause denial of service.
 
-## 6. Đọc kết quả tạo ảnh qua ImageModel
+## 6. Reading image generation results via ImageModel
 
-Trong Spring AI, tác vụ tạo ảnh thường dùng `ImageModel` và các kiểu `ImagePrompt`/`ImageResponse`, thay vì giả định `ChatModel` trả bytes ảnh trong nội dung chat.
+In Spring AI, image generation tasks typically use `ImageModel` and `ImagePrompt`/`ImageResponse` types, rather than assuming `ChatModel` returns image bytes in chat content.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 import org.springframework.ai.image.Image;
@@ -149,51 +149,51 @@ public Image generate(String description) {
 
     if (response == null || response.getResult() == null
             || response.getResult().getOutput() == null) {
-        throw new IllegalStateException("Image provider không trả ảnh");
+        throw new IllegalStateException("Image provider returned no image");
     }
 
     return response.getResult().getOutput();
 }
 ```
 
-`Image` có thể cung cấp URL hoặc dữ liệu Base64 tùy provider và cấu hình. Ví dụ kiểm tra hai dạng thường gặp:
+`Image` may provide a URL or Base64 data depending on the provider and configuration. Example checking the two common formats:
 
 ```java
-Image image = generate("Một phong cảnh núi vào buổi sáng");
+Image image = generate("A mountain landscape in the morning");
 
 String imageUrl = image.getUrl();
 String imageBase64 = image.getB64Json();
 
 if (imageUrl == null && imageBase64 == null) {
-    throw new IllegalStateException("Image response không có URL hoặc Base64");
+    throw new IllegalStateException("Image response contains neither URL nor Base64");
 }
 ```
 
-API tạo ảnh và tên phương thức có thể thay đổi theo phiên bản Spring AI/provider. Hãy xác nhận output thực tế của model. Một số provider chỉ trả URL, một số trả Base64 hoặc một kiểu tham chiếu khác.
+Image generation APIs and method names may vary across Spring AI/provider versions. Verify the actual model output. Some providers return only a URL, while others return Base64 or a different reference type.
 
-Không nên trả trực tiếp URL nội bộ hoặc dữ liệu Base64 lớn cho mọi client. Có thể lưu media vào object storage do ứng dụng quản lý, sau đó cấp URL có thời hạn và quyền truy cập phù hợp.
+Do not pass internal URLs or large Base64 payloads directly to every client. Store media in application-managed object storage, then issue time-limited URLs with appropriate access controls.
 
-## 7. Xử lý audio và các modality khác
+## 7. Handling audio and other modalities
 
-Audio có thể xuất hiện dưới nhiều dạng: bản chép lời dạng text, audio bytes, URL tham chiếu hoặc response có metadata về codec, sample rate và thời lượng. Tạo audio, nhận dạng giọng nói và xử lý audio đầu vào có thể là các tác vụ khác nhau với abstraction riêng.
+Audio can appear in multiple forms: text transcripts, audio bytes, reference URLs, or responses with metadata about codec, sample rate, and duration. Audio generation, speech recognition, and audio input processing may be distinct tasks with separate abstractions.
 
-Khi nhận kết quả audio, ứng dụng cần biết:
+When receiving audio results, the application needs to know:
 
-- Định dạng container và codec, ví dụ WAV, MP3 hoặc định dạng riêng của provider.
-- Sample rate, số kênh và thời lượng nếu có.
-- Dữ liệu là bytes, Base64 hay URL.
-- Giới hạn kích thước, thời gian và quyền truy cập.
-- Nội dung có phải bản chép lời hay audio được tạo ra.
+- Container format and codec, such as WAV, MP3, or a provider-specific format.
+- Sample rate, channel count, and duration if available.
+- Whether the data is bytes, Base64, or a URL.
+- Limits on size, duration, and access permissions.
+- Whether the content is a transcript or generated audio.
 
-Không coi transcript là dữ liệu audio gốc. Transcript có thể mất ngữ điệu, âm thanh nền hoặc thông tin không được nhận dạng. Nếu nghiệp vụ cần lưu bản ghi, cần lưu audio và transcript theo chính sách dữ liệu riêng.
+Do not treat a transcript as raw audio data. A transcript can lose vocal tone, background sounds, or unrecognized details. If the business workflow needs recordings preserved, store audio and transcripts under their own data policies.
 
-Video hoặc các modality mới hơn có thể dùng danh sách frame, timestamp hoặc tham chiếu tài nguyên. Chỉ xử lý khi provider và adapter công bố schema cụ thể; không tự suy đoán cấu trúc từ một trường text.
+Video or newer modalities may use lists of frames, timestamps, or resource references. Process them only when the provider and adapter publish an explicit schema; do not infer structure from a plain text field.
 
-## 8. Xử lý response hỗn hợp gồm text và media
+## 8. Handling mixed responses containing text and media
 
-Một tác vụ đa phương thức có thể cần cả lời giải thích và một tài nguyên media. Ví dụ, ứng dụng tạo ảnh sản phẩm rồi trả thêm mô tả cho giao diện.
+A multimodal task may require both an explanation and a media asset. For example, an application generates a product image and also returns a description for the UI.
 
-Ở tầng ứng dụng, nên chuẩn hóa kết quả thành DTO có kiểu rõ ràng:
+At the application layer, normalize results into a clearly typed DTO:
 
 ```java
 public record GeneratedAssetResponse(
@@ -204,114 +204,114 @@ public record GeneratedAssetResponse(
 }
 ```
 
-Service có thể kết hợp text từ một response chat với media từ API tạo ảnh, rồi trả DTO này cho controller. DTO là hợp đồng do ứng dụng sở hữu; nó không có nghĩa provider phải trả đúng một JSON object có cùng cấu trúc.
+The service can combine text from a chat response with media from an image generation API, then return this DTO to the controller. The DTO is an application-owned contract; it does not mean the provider must return a single JSON object with that exact structure.
 
-Nếu provider trả nhiều content part trong một response, cần duyệt từng part theo kiểu và giữ thứ tự nếu thứ tự có ý nghĩa. Không ép tất cả part thành chuỗi bằng `toString()`: cách đó có thể làm mất MIME type, bytes, timestamp hoặc metadata.
+If a provider returns multiple content parts in one response, iterate each part by type and preserve order if ordering matters. Do not coerce all parts into strings with `toString()`: that can lose MIME types, bytes, timestamps, or metadata.
 
-Nếu adapter không cung cấp API chung để đọc một loại part, hãy đặt phần giải mã trong adapter/provider-specific service. Tầng nghiệp vụ nên nhận một kiểu DTO ổn định để không phụ thuộc trực tiếp vào schema của từng nhà cung cấp.
+If the adapter does not expose a shared API to read a particular part type, place the decoding logic inside an adapter/provider-specific service. The business layer should receive a stable DTO type so it does not couple directly to individual provider schemas.
 
-## 9. Kiểm tra MIME type, kích thước và nội dung
+## 9. Validating MIME type, size, and content
 
-MIME type do provider hoặc nguồn bên ngoài cung cấp chỉ là metadata khai báo. Không nên tin nó tuyệt đối. Trước khi lưu hoặc phân phối media, cần kiểm tra:
+A MIME type supplied by a provider or external source is only declared metadata. Do not trust it blindly. Before storing or distributing media, check:
 
-1. MIME type có nằm trong allowlist của ứng dụng không?
-2. Kích thước bytes có nằm dưới giới hạn không?
-3. Định dạng thực tế có khớp với loại dữ liệu được khai báo không?
-4. File có thể được giải mã bằng thư viện phù hợp không?
-5. Nội dung có vượt chính sách an toàn, quyền sử dụng hoặc bản quyền không?
-6. Có metadata hoặc payload thừa cần loại bỏ không?
+1. Is the MIME type on the application's allowlist?
+2. Is the byte size within limits?
+3. Does the actual format match the declared data type?
+4. Can the file be decoded by an appropriate library?
+5. Does the content violate safety policies, usage rights, or copyright?
+6. Is there superfluous metadata or payload that needs to be stripped?
 
-Với ảnh, nên kiểm tra signature/decoder và giới hạn chiều rộng, chiều cao, số pixel. Với audio, kiểm tra codec, thời lượng và kích thước. Không chỉ dựa vào phần mở rộng file.
+For images, verify the signature/decoder and enforce limits on width, height, and pixel count. For audio, verify codec, duration, and size. Never rely solely on the file extension.
 
-Khi lưu media, tạo tên file do ứng dụng quản lý thay vì dùng trực tiếp tên file do model hoặc người dùng cung cấp. Không cho phép payload quyết định đường dẫn ghi trên filesystem.
+When storing media, generate application-managed filenames instead of directly using filenames supplied by a model or user. Never allow the payload to dictate filesystem write paths.
 
-## 10. An toàn khi tải media từ URL
+## 10. Safety when fetching media from URLs
 
-Nếu provider trả URL và ứng dụng cần tải nội dung về, cần coi URL đó là đầu vào không đáng tin cậy. Không tải URL tùy ý mà không kiểm tra, vì có thể dẫn đến SSRF hoặc truy cập mạng nội bộ.
+If a provider returns a URL and the application needs to download the content, treat that URL as untrusted input. Never fetch arbitrary URLs without validation, as doing so can lead to SSRF or internal network access.
 
-Các biện pháp nên áp dụng:
+Recommended safeguards:
 
-- Chỉ cho phép scheme cần thiết như HTTPS.
-- Dùng allowlist host của provider nếu mô hình triển khai cho phép.
-- Chặn địa chỉ loopback, link-local, private network và địa chỉ metadata cloud.
-- Kiểm tra DNS và địa chỉ đích sau redirect; giới hạn hoặc tắt redirect.
-- Đặt timeout kết nối/đọc, giới hạn số byte và giới hạn số lần tải.
-- Không chuyển tiếp cookie hoặc credential nội bộ đến host chưa xác minh.
-- Xác minh MIME type và nội dung sau khi tải.
+- Allow only required schemes such as HTTPS.
+- Use a provider host allowlist when the deployment model permits.
+- Block loopback, link-local, private network, and cloud metadata addresses.
+- Validate DNS and destination IP after redirects; limit or disable redirects.
+- Configure connect/read timeouts, byte limits, and download attempt limits.
+- Never forward internal cookies or credentials to unverified hosts.
+- Verify MIME type and content after downloading.
 
-Nếu URL là signed URL có thời hạn, tránh ghi nó vào log hoặc chia sẻ công khai. Khi cần cho client truy cập, ưu tiên proxy qua service có kiểm soát hoặc tạo URL lưu trữ do ứng dụng quản lý.
+If the URL is an expiring signed URL, avoid logging it or sharing it publicly. When clients need access, prefer proxying through a controlled service or issuing an application-managed storage URL.
 
-## 11. Xử lý dữ liệu Base64
+## 11. Handling Base64 data
 
-Base64 là cách biểu diễn bytes dưới dạng ký tự. Nó không mã hóa bảo mật và cũng không xác nhận nội dung an toàn.
+Base64 is a character encoding of bytes. It is neither security encryption nor proof that the content is safe.
 
-Một luồng xử lý an toàn:
+A safe processing flow:
 
-1. Kiểm tra chuỗi Base64 có tồn tại và độ dài không vượt giới hạn.
-2. Giải mã bằng decoder chuẩn, xử lý lỗi ký tự không hợp lệ.
-3. Kiểm tra số byte sau giải mã.
-4. Xác định định dạng thực tế bằng signature hoặc decoder.
-5. Lưu file với tên và vị trí do ứng dụng kiểm soát.
-6. Gắn metadata về nguồn, model và thời điểm tạo nếu cần truy vết.
+1. Verify the Base64 string is present and its length is within limits.
+2. Decode with a standard decoder, handling invalid-character errors.
+3. Verify the decoded byte count.
+4. Detect the actual format via signature or decoder.
+5. Store the file using an application-controlled name and location.
+6. Attach metadata about origin, model, and creation time if traceability is needed.
 
-Không ghi toàn bộ chuỗi Base64 vào log, database text field hoặc event analytics nếu chỉ cần lưu media. Lưu bytes vào object storage hoặc kho file phù hợp và giữ metadata/URI trong database.
+Do not write full Base64 strings into logs, database text fields, or analytics events when you only need to store media. Store bytes in object storage or an appropriate file store and keep metadata/URI in the database.
 
-## 12. Lỗi thường gặp khi đọc media response
+## 12. Common errors when reading media responses
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Text rỗng nhưng request thành công | Model chỉ trả media hoặc adapter không ánh xạ nội dung thành text. | Kiểm tra response type và API modality đang gọi. |
-| Không có URL | Provider trả Base64 hoặc kiểu tham chiếu khác. | Kiểm tra các trường output được provider hỗ trợ. |
-| Base64 không giải mã được | Response bị cắt, sai encoding hoặc trường không phải Base64 thuần. | Kiểm tra schema, finish reason và giới hạn response. |
-| URL hết hạn hoặc 403 | URL có thời hạn hoặc cần quyền truy cập. | Tải trong thời gian hiệu lực theo credential hợp lệ hoặc tạo lại tài nguyên. |
-| MIME type không khớp | Provider khai báo sai, gateway biến đổi hoặc payload không đúng định dạng. | Kiểm tra signature/decoder và từ chối nếu không an toàn. |
-| Ảnh/audio quá lớn | Kích thước vượt giới hạn ứng dụng hoặc bộ nhớ. | Giới hạn bytes, kích thước, thời lượng và concurrency. |
-| Metadata thiếu | Provider không trả hoặc adapter không ánh xạ. | Coi trường tùy chọn là chưa biết; không tự tạo giá trị. |
-| Có text nhưng thiếu media | Model không hỗ trợ modality đầu ra hoặc endpoint chỉ trả text. | Xác minh capability và chọn API/model phù hợp. |
+| Empty text despite successful request | Model returned only media or adapter did not map content to text. | Check the response type and modality API being called. |
+| No URL present | Provider returned Base64 or another reference type. | Inspect output fields supported by the provider. |
+| Base64 fails to decode | Truncated response, wrong encoding, or field is not raw Base64. | Check schema, finish reason, and response limits. |
+| URL expired or returns 403 | Expiring URL or requires authentication. | Fetch within validity window with valid credentials or regenerate the asset. |
+| MIME type mismatch | Provider mislabeled it, gateway altered it, or payload is malformed. | Check signature/decoder and reject if unsafe. |
+| Image/audio too large | Size exceeds application or memory limits. | Enforce byte, dimension, duration, and concurrency limits. |
+| Missing metadata | Provider omitted it or adapter did not map it. | Treat optional fields as unknown; do not fabricate values. |
+| Text present but media missing | Model does not support output modality or endpoint returns text only. | Verify capabilities and select the right API/model. |
 
-Phân biệt lỗi provider với lỗi giải mã phía ứng dụng. Provider có thể trả response thành công nhưng ứng dụng vẫn thất bại khi tải URL, giải mã Base64 hoặc kiểm tra MIME type.
+Distinguish provider errors from application-side decoding errors. A provider can return a successful response while the application still fails when fetching the URL, decoding Base64, or verifying the MIME type.
 
-## 13. Kiểm thử response văn bản và media
+## 13. Testing text and media responses
 
-Nên có kiểm thử riêng cho từng loại output:
+Maintain dedicated tests for each output type:
 
-| Loại test | Trường hợp cần kiểm tra |
+| Test category | Cases to verify |
 | --- | --- |
-| Chat text | Response có generation, text rỗng, nhiều generation và metadata thiếu. |
-| Image response | Có URL, có Base64, thiếu cả hai, MIME type không hợp lệ và payload quá lớn. |
-| Audio response | Codec được hỗ trợ, bytes rỗng, thời lượng vượt giới hạn và transcript thiếu. |
-| Mixed response | Thứ tự part, text/media cùng tồn tại, part không hỗ trợ và metadata riêng. |
-| URL retrieval | Host không được phép, redirect, timeout, response quá lớn và MIME mismatch. |
-| Base64 | Chuỗi hợp lệ, chuỗi lỗi, dữ liệu bị cắt và vượt giới hạn bytes. |
+| Chat text | Response with generation, empty text, multiple generations, and missing metadata. |
+| Image response | URL present, Base64 present, both missing, invalid MIME type, and oversized payload. |
+| Audio response | Supported codec, empty bytes, duration exceeding limits, and missing transcript. |
+| Mixed response | Part ordering, coexisting text/media, unsupported parts, and custom metadata. |
+| URL retrieval | Disallowed host, redirect, timeout, oversized response, and MIME mismatch. |
+| Base64 | Valid string, malformed string, truncated data, and exceeding byte limits. |
 
-Unit test nên dùng response fixture hoặc mock adapter để không gọi provider thật. Integration test kiểm tra schema thực tế qua endpoint test. Với model/provider thật, chỉ chạy những test cần thiết, quản lý credential an toàn và không lưu media người dùng nếu chưa có quyền.
+Unit tests should use response fixtures or mock adapters so they do not call real providers. Integration tests verify actual schemas against test endpoints. With real models/providers, run only necessary tests, manage credentials securely, and avoid storing user media without permission.
 
-## 14. Theo dõi và quản lý vòng đời media
+## 14. Tracking and managing media lifecycle
 
-Đối với mỗi tài nguyên media, có thể lưu metadata cần thiết như:
+For each media asset, store essential metadata such as:
 
-- ID do ứng dụng tạo.
-- Provider, model và request/correlation ID.
-- MIME type đã xác minh.
-- Kích thước bytes, kích thước ảnh hoặc thời lượng audio.
-- Thời điểm tạo, thời hạn lưu trữ và quyền truy cập.
-- URI trong kho lưu trữ do ứng dụng quản lý.
+- Application-generated ID.
+- Provider, model, and request/correlation ID.
+- Verified MIME type.
+- Byte size, image dimensions, or audio duration.
+- Creation timestamp, retention deadline, and access permissions.
+- URI in application-managed storage.
 
-Không lưu signed URL đã hết hạn như định danh lâu dài. Nếu provider chỉ cung cấp URL tạm thời, hãy tải và lưu theo chính sách cho phép hoặc yêu cầu tạo lại khi cần.
+Do not store expiring signed URLs as permanent identifiers. If a provider supplies only temporary URLs, download and store the asset under permitted policy or re-generate on demand.
 
-Thiết lập retention và xóa dữ liệu phù hợp với loại media. Hình ảnh, giọng nói và video có thể chứa thông tin cá nhân hoặc dữ liệu nhạy cảm; quyền truy cập, mã hóa khi lưu và audit log cần được cân nhắc theo chính sách của hệ thống.
+Configure retention and deletion policies suited to the media type. Images, voice, and video can contain personal or sensitive data; access controls, encryption at rest, and audit logging must align with system policies.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Kết quả đa phương thức có thể gồm text, metadata, URL, Base64 hoặc content part có kiểu. Với chat thông thường, đọc text qua `ChatResponse` → `Generation` → `AssistantMessage`. Với tạo ảnh hoặc audio, dùng abstraction/API tương ứng khi provider hỗ trợ và đọc đúng kiểu response của nó.
+Multimodal results can include text, metadata, URLs, Base64, or typed content parts. For standard chat, read text via `ChatResponse` → `Generation` → `AssistantMessage`. For image or audio generation, use the corresponding abstraction/API when supported by the provider and read its specific response type.
 
-Không giả định mọi `ChatResponse` có media bytes hoặc mọi model hỗ trợ cùng modality. Hãy xác minh schema theo provider, kiểm tra MIME type và kích thước, tải URL với kiểm soát SSRF, giải mã Base64 có giới hạn và chuẩn hóa response thành DTO do ứng dụng sở hữu. Cấu trúc hợp lệ không đồng nghĩa nội dung an toàn hoặc có quyền sử dụng.
+Do not assume every `ChatResponse` carries media bytes or every model supports the same modalities. Verify the schema per provider, validate MIME types and sizes, fetch URLs with SSRF controls, decode Base64 within bounds, and normalize responses into application-owned DTOs. Valid structure does not imply safe content or usage rights.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. `ChatResponse`, `Generation` và `AssistantMessage` liên hệ với nhau như thế nào?
-2. Vì sao không thể giả định mọi media đầu ra đều nằm trong `AssistantMessage.getText()`?
-3. Khi nào nên dùng `ImageModel` thay vì `ChatModel`?
-4. Cần kiểm tra gì trước khi tải media từ URL do provider trả về?
-5. Vì sao Base64 không phải cơ chế mã hóa bảo mật?
-6. Tại sao cần phân biệt DTO của ứng dụng với schema response riêng của provider?
+1. How are `ChatResponse`, `Generation`, and `AssistantMessage` related?
+2. Why can't you assume all output media resides in `AssistantMessage.getText()`?
+3. When should you use `ImageModel` instead of `ChatModel`?
+4. What checks are needed before fetching media from a provider-returned URL?
+5. Why is Base64 not a security encryption mechanism?
+6. Why should you separate application DTOs from provider-specific response schemas?

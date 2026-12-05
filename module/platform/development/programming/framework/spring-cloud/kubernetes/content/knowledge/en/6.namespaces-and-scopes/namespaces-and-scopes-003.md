@@ -1,54 +1,54 @@
-# Khám phá dịch vụ trong một namespace
+# Service Discovery Within a Single Namespace
 
-Trong Kubernetes, một Service có tên duy nhất trong namespace của nó, không phải duy nhất trong toàn cluster. Vì vậy, catalog-api ở namespace shop và catalog-api ở namespace billing là hai dịch vụ khác nhau dù cùng tên. Khi ứng dụng Spring cần khám phá dịch vụ, namespace là một phần của danh tính đích và phải được thiết kế cùng với DNS, DiscoveryClient, RBAC và policy mạng.
+In Kubernetes, a Service has a unique name within its own namespace, not across the entire cluster. Therefore, catalog-api in the shop namespace and catalog-api in the billing namespace are two different services despite having the same name. When a Spring application needs service discovery, the namespace is part of the target identity and must be designed alongside DNS, DiscoveryClient, RBAC, and network policies.
 
-Nếu ứng dụng chỉ gọi một Service đã biết tên trong cùng namespace, DNS của Kubernetes thường đã đủ. Nếu ứng dụng cần lấy danh sách Service hoặc instance bằng abstraction Spring Cloud, DiscoveryClient có thể đọc thông tin từ Kubernetes API hoặc từ một Discovery Server. Khi đó, phạm vi namespace quyết định dữ liệu được nhìn thấy, quyền nào cần cấp và khả năng tránh nhầm dịch vụ trùng tên.
+If the application only calls a Service with a known name in the same namespace, Kubernetes DNS is usually sufficient. If the application needs to retrieve a list of Services or instances using the Spring Cloud abstraction, DiscoveryClient can read information from the Kubernetes API or from a Discovery Server. In that case, the namespace scope determines what data is visible, which permissions must be granted, and how well name collisions between identically named services are avoided.
 
-Bài học thuộc chương **Namespace và phạm vi** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là thiết kế discovery trong một namespace theo nguyên tắc tối thiểu: hiểu tên Service, selector và EndpointSlice; chọn DNS hay DiscoveryClient; giới hạn RBAC; và xử lý readiness, cache cùng lỗi namespace.
+This lesson belongs to the **Namespaces and Scopes** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to design single-namespace discovery according to the principle of least privilege: understand Service names, selectors, and EndpointSlices; choose between DNS and DiscoveryClient; constrain RBAC; and handle readiness, caching, and namespace errors.
 
-## 1. Namespace là một phần của tên dịch vụ
+## 1. Namespace is part of the service name
 
-Namespace tạo phạm vi tên và phạm vi của nhiều tài nguyên Kubernetes. Một Service có tên catalog-api trong namespace shop không trùng với Service cùng tên trong namespace billing.
+A namespace defines a naming scope and the scope of many Kubernetes resources. A Service named catalog-api in the shop namespace does not conflict with a Service of the same name in the billing namespace.
 
 ~~~text
 shop/catalog-api
 billing/catalog-api
 ~~~
 
-Hai Service có thể có:
+The two Services can have:
 
-- Selector khác nhau.
-- Tập Pod khác nhau.
-- Port khác nhau.
-- ServiceAccount và policy mạng khác nhau.
-- Owner và vòng đời release khác nhau.
+- Different selectors.
+- Different sets of Pods.
+- Different ports.
+- Different ServiceAccounts and network policies.
+- Different owners and release lifecycles.
 
-Từ Pod trong namespace shop, tên catalog-api thường được phân giải tới Service trong shop. Từ Pod ở namespace khác, tên ngắn catalog-api thường chỉ tìm trong search domain của namespace hiện tại. Muốn gọi rõ Service ở shop, dùng tên có namespace:
+From a Pod in the shop namespace, the name catalog-api usually resolves to the Service in shop. From a Pod in another namespace, the short name catalog-api usually only searches within the current namespace's search domain. To explicitly call the Service in shop, use a namespaced name:
 
 ~~~text
 http://catalog-api.shop:80/products/42
 ~~~
 
-Tên đầy đủ thường có dạng:
+The fully qualified name typically takes the form:
 
 ~~~text
 catalog-api.shop.svc.cluster.local
 ~~~
 
-Hậu tố cluster domain có thể thay đổi theo môi trường. Ứng dụng nên dùng quy ước DNS được platform công bố, không hard-code hậu tố nếu cluster có cấu hình riêng.
+The cluster domain suffix can vary by environment. Applications should follow the DNS convention published by the platform and avoid hardcoding the suffix if the cluster has a custom configuration.
 
-DNS name phân biệt được namespace nhưng không cho ứng dụng Java danh sách từng instance. DNS và DiscoveryClient giải quyết hai nhu cầu khác nhau:
+A DNS name distinguishes the namespace, but does not give a Java application a list of individual instances. DNS and DiscoveryClient solve two different needs:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Gọi một Service logic đã biết tên | DNS + HTTP client |
-| Lấy danh sách Service/instance | DiscoveryClient hoặc Discovery Server |
-| Chọn endpoint ở phía client | Discovery source + Spring Cloud LoadBalancer |
-| Giới hạn resource được đọc | Namespace và RBAC |
+| Calling a logical Service with a known name | DNS + HTTP client |
+| Retrieving a list of Services/instances | DiscoveryClient or Discovery Server |
+| Selecting an endpoint on the client side | Discovery source + Spring Cloud LoadBalancer |
+| Restricting readable resources | Namespace and RBAC |
 
-## 2. Service chọn Pod trong chính namespace của nó
+## 2. A Service selects Pods in its own namespace
 
-Service có selector thường chọn Pod cùng namespace theo nhãn. Ví dụ Service catalog-api trong shop:
+A Service with a selector normally selects Pods in the same namespace by label. For example, the catalog-api Service in shop:
 
 ~~~yaml
 apiVersion: v1
@@ -65,7 +65,7 @@ spec:
       targetPort: http
 ~~~
 
-Pod được chọn cũng phải nằm trong namespace shop và có nhãn app: catalog-api:
+Selected Pods must also reside in the shop namespace and carry the label app: catalog-api:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -91,47 +91,47 @@ spec:
               containerPort: 8080
 ~~~
 
-Service selector không tìm Pod ở namespace khác. Nếu muốn ứng dụng trong shop gọi workload ở billing, client phải gọi Service billing/catalog-api qua DNS có namespace hoặc một abstraction discovery có phạm vi cross-namespace. Không thể đổi namespace của Service chỉ bằng cách thêm namespace vào selector.
+A Service selector does not select Pods in another namespace. If an application in shop needs to call a workload in billing, the client must call the billing/catalog-api Service via namespaced DNS or a discovery abstraction with cross-namespace scope. You cannot change a Service's namespace simply by adding a namespace to its selector.
 
-Luồng chọn đích:
+Target selection flow:
 
 ~~~text
-order-api trong shop
+order-api in shop
        |
        v
 catalog-api.shop
        |
        v
-Service catalog-api trong shop
+Service catalog-api in shop
        |
        v
-EndpointSlice của Service
+EndpointSlice of the Service
        |
        v
-Pod catalog-api trong shop đủ điều kiện
+Eligible catalog-api Pods in shop
 ~~~
 
-Nếu selector không khớp, Service có thể tồn tại nhưng không có endpoint. DNS vẫn có thể phân giải tên Service; điều đó chưa chứng minh có Pod đang phục vụ.
+If the selector does not match, the Service can still exist without any endpoints. DNS may still resolve the Service name; that alone does not prove any Pods are serving traffic.
 
-## 3. Gọi trong cùng namespace bằng DNS
+## 3. Calling within the same namespace using DNS
 
-Nếu order-api và catalog-api cùng ở shop, client có thể gọi:
+If order-api and catalog-api are both in shop, the client can call:
 
 ~~~text
 http://catalog-api/products/42
 ~~~
 
-Port mặc định trong URL phải phù hợp với Service. Nếu Service công bố port 80, client có thể gọi hostname không kèm port khi dùng HTTP; nếu công bố port khác, phải dùng port tương ứng.
+The default port in the URL must match the Service. If the Service exposes port 80, the client can call the hostname without a port when using HTTP; if it exposes another port, the corresponding port must be used.
 
-Gọi qua DNS có một số đặc điểm:
+Calling via DNS has several characteristics:
 
-- Client không cần biết IP của từng Pod.
-- Kubernetes Service xử lý việc chọn endpoint theo cơ chế của cluster.
-- Ứng dụng thường không cần đọc Service hoặc EndpointSlice qua Kubernetes API chỉ để gọi HTTP.
-- ServiceAccount token không cần được mount chỉ cho đường gọi DNS.
-- Readiness ảnh hưởng đến endpoint được xem là có thể nhận traffic.
+- The client does not need to know the IP of each Pod.
+- Kubernetes Services handle endpoint selection using the cluster's mechanism.
+- The application typically does not need to read Services or EndpointSlices through the Kubernetes API just to make HTTP calls.
+- The ServiceAccount token does not need to be mounted solely for DNS-based calls.
+- Readiness affects which endpoints are considered eligible to receive traffic.
 
-Ví dụ một Pod chỉ gọi Service qua DNS có thể tắt automount token:
+For example, a Pod that only calls Services via DNS can disable token automounting:
 
 ~~~yaml
 spec:
@@ -141,15 +141,15 @@ spec:
       image: registry.example.com/shop/order-api:1.0.0
 ~~~
 
-Cấu hình này không ngăn HTTP traffic tới Service. Nó chỉ tránh đưa token Kubernetes API vào Pod khi ứng dụng không cần tự gọi API. Nếu sau đó bật DiscoveryClient đọc Service trực tiếp, phải thiết kế lại authentication và RBAC.
+This configuration does not block HTTP traffic to Services. It only avoids placing a Kubernetes API token inside the Pod when the application does not need to call the API itself. If DiscoveryClient is later enabled to read Services directly, authentication and RBAC must be redesigned.
 
-DNS không thay thế timeout, retry, circuit breaker hoặc xử lý mã HTTP. catalog-api vẫn có thể chậm, trả 500 hoặc đóng connection. Discovery chỉ giúp tìm đích; nó không sửa lỗi nghiệp vụ ở đích.
+DNS does not replace timeouts, retries, circuit breakers, or HTTP status handling. catalog-api can still be slow, return 500, or close connections. Discovery only helps locate the target; it does not fix business errors at the destination.
 
-## 4. DiscoveryClient trong phạm vi một namespace
+## 4. DiscoveryClient within a single namespace
 
-Khi ứng dụng cần abstraction Spring Cloud để truy vấn dịch vụ và instance, DiscoveryClient có thể là lựa chọn phù hợp. Trong mô hình truy cập Kubernetes API trực tiếp, client thường cần đọc resource discovery trong namespace được cấu hình.
+When an application needs the Spring Cloud abstraction to query services and instances, DiscoveryClient can be a suitable choice. In the direct Kubernetes API access model, the client typically needs to read discovery resources within the configured namespace.
 
-Một lookup có thể được mô tả:
+A lookup can be illustrated as:
 
 ~~~text
 DiscoveryClient
@@ -160,26 +160,26 @@ DiscoveryClient
 Kubernetes API
       |
       +--> Service
-      +--> EndpointSlice hoặc resource liên quan
+      +--> EndpointSlice or related resources
       v
-Danh sách instance/địa chỉ theo implementation
+List of instances/addresses per implementation
 ~~~
 
-Tên serviceId không tự chứa namespace theo mọi implementation. Cần kiểm tra cách integration chọn namespace, service label, port và loại endpoint. Không nên đoán rằng serviceId catalog-api luôn chỉ có một kết quả trên toàn cluster.
+The serviceId name does not inherently include the namespace across all implementations. You must check how the integration selects the namespace, service labels, ports, and endpoint types. Do not assume the serviceId catalog-api always has only one result cluster-wide.
 
-Nếu DiscoveryClient được giới hạn ở shop:
+If DiscoveryClient is restricted to shop:
 
-- Cache chỉ cần giữ resource trong phạm vi cần thiết.
-- RBAC có thể dùng Role thay vì ClusterRole.
-- Dữ liệu trùng tên ở billing không làm nhiễu lookup.
-- Sự cố discovery có phạm vi ảnh hưởng nhỏ hơn.
-- Audit request dễ đọc hơn.
+- The cache only needs to retain resources within the required scope.
+- RBAC can use a Role instead of a ClusterRole.
+- Same-named entries in billing do not pollute lookups.
+- Discovery incidents have a smaller blast radius.
+- Request audits are easier to read.
 
-Nếu implementation list toàn cluster dù ứng dụng chỉ cần một namespace, cần xem property và client behavior. Tên cấu hình namespace không có giá trị nếu integration thực tế vẫn dùng cluster scope do một tính năng khác yêu cầu.
+If the implementation lists cluster-wide even though the application only needs one namespace, inspect the properties and client behavior. A configured namespace name has no value if the integration still runs cluster-scoped in practice because another feature requires it.
 
-## 5. RBAC cho discovery một namespace
+## 5. RBAC for single-namespace discovery
 
-Ứng dụng discovery trực tiếp cần quyền khớp với resource và verb mà client gọi. Ví dụ một Role chỉ đọc Service trong shop:
+An application using direct discovery needs permissions matching the resources and verbs that the client calls. For example, a Role that only reads Services in shop:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -193,7 +193,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Nếu client dùng EndpointSlice:
+If the client uses EndpointSlice:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -207,7 +207,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Gắn Role với ServiceAccount của order-api:
+Bind the Role to order-api's ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -231,30 +231,30 @@ roleRef:
   name: order-discovery-reader
 ~~~
 
-Đây là ví dụ minh họa, không phải bộ quyền đúng cho mọi implementation. Một client có thể chỉ đọc Service, có thể đọc EndpointSlice, hoặc có thể cần resource khác theo release train. Hãy xác nhận request thực tế.
+This is an illustrative example, not the exact permission set for every implementation. A client might only read Services, might read EndpointSlices, or might require other resources depending on the release train. Verify the actual requests made.
 
-Không nên cấp ClusterRole chỉ vì ứng dụng chạy trong cluster. Nếu discovery chỉ cần shop, Role namespaced giúp giới hạn tác động khi credential bị lộ hoặc code bị lỗi.
+Do not grant a ClusterRole just because the application runs inside the cluster. If discovery only needs shop, a namespaced Role limits the impact if credentials are leaked or code is buggy.
 
-## 6. get, list và watch không giống nhau
+## 6. get, list, and watch are not the same
 
-Các verb có ý nghĩa khác:
+The verbs have different meanings:
 
-| Verb | Dùng cho | Rủi ro/phạm vi |
+| Verb | Used for | Risk/scope |
 | --- | --- | --- |
-| get | Đọc một resource đã biết tên | Hẹp nếu tên cố định |
-| list | Lấy danh sách resource trong scope | Có thể thấy nhiều tên và metadata |
-| watch | Nhận thay đổi liên tục | Giữ stream, cần reconnect và RBAC |
-| create/update/delete | Thay đổi cluster | Không cần cho discovery read-only |
+| get | Reading a resource with a known name | Narrow if the name is fixed |
+| list | Retrieving a list of resources in scope | Can expose many names and metadata |
+| watch | Receiving continuous changes | Holds a stream open, requires reconnect and RBAC |
+| create/update/delete | Modifying the cluster | Not needed for read-only discovery |
 
-Nếu DiscoveryClient chỉ đọc Service catalog-api bằng get, không nhất thiết cần list/watch. Nếu integration xây cache bằng list/watch, Role phải phản ánh điều đó.
+If DiscoveryClient only reads the catalog-api Service via get, list/watch are not strictly necessary. If the integration builds a cache using list/watch, the Role must reflect that.
 
-Một Role có resourceNames phù hợp với get một Service đã biết tên nhưng thường không đáp ứng list/watch. Không nên thêm resourceNames rồi suy ra mọi thao tác discovery vẫn hoạt động.
+A Role with resourceNames works for getting a known Service by name, but usually does not satisfy list/watch. Do not add resourceNames and assume all discovery operations will still work.
 
-Khi bật watch trong một namespace, hãy xem số replica và số workload. Mỗi Pod giữ một watch có thể tạo tải lên API server. Một Discovery Server hoặc cache dùng chung có thể giảm số watch trực tiếp, nhưng làm tăng phụ thuộc vận hành vào server đó.
+When enabling watch in a namespace, consider the number of replicas and workloads. Each Pod holding a watch stream can add load to the API server. A Discovery Server or shared cache can reduce direct watch streams, but increases operational dependency on that server.
 
-## 7. Headless Service và discovery từng Pod
+## 7. Headless Service and per-Pod discovery
 
-Service thông thường cung cấp một địa chỉ logic để client gọi. Headless Service với clusterIP: None có thể để DNS trả về các địa chỉ endpoint, phù hợp với một số hệ thống cần biết từng thành viên:
+A regular Service provides a single logical address for clients to call. A Headless Service with clusterIP: None lets DNS return individual endpoint addresses, which fits certain systems that need to know each member:
 
 ~~~yaml
 apiVersion: v1
@@ -272,105 +272,105 @@ spec:
       targetPort: http
 ~~~
 
-Headless Service không tự cung cấp chính sách chọn instance phía client. Ứng dụng nhận danh sách địa chỉ vẫn phải xử lý:
+A Headless Service does not automatically provide a client-side instance selection policy. An application receiving the address list still has to handle:
 
-- Endpoint readiness và terminating.
-- Địa chỉ stale khi Pod thay đổi.
-- Retry và timeout.
-- Thứ tự hoặc trọng số lựa chọn.
-- Session affinity nếu giao thức cần.
-- Tình trạng node hoặc Pod thực tế.
+- Endpoint readiness and terminating states.
+- Stale addresses when Pods change.
+- Retries and timeouts.
+- Selection ordering or weights.
+- Session affinity if the protocol requires it.
+- Actual node or Pod status.
 
-Với API stateless thông thường, Service có ClusterIP thường đơn giản hơn. Chỉ chọn headless khi client hoặc giao thức cần danh sách thành viên hoặc cần tự quản lý việc chọn đích.
+For typical stateless APIs, a Service with a ClusterIP is usually simpler. Only choose headless when the client or protocol needs a member list or needs to manage target selection itself.
 
-Spring Cloud LoadBalancer có thể chọn instance phía client nếu được tích hợp với nguồn discovery tương thích. Không nên nhầm headless DNS với LoadBalancer: DNS trả kết quả theo semantics DNS; LoadBalancer là logic chọn instance trong client.
+Spring Cloud LoadBalancer can select instances on the client side if integrated with a compatible discovery source. Do not confuse headless DNS with LoadBalancer: DNS returns results according to DNS semantics; LoadBalancer is instance-selection logic inside the client.
 
-## 8. Tên trùng giữa các namespace
+## 8. Duplicate names across namespaces
 
-Giả sử có:
+Suppose there are:
 
 ~~~text
 shop/catalog-api
 billing/catalog-api
 ~~~
 
-Ứng dụng shop có thể cần gọi catalog-api của shop, còn một batch job ở platform có thể cần gọi catalog-api của billing. Nếu dùng tên ngắn trong ứng dụng platform, kết quả phụ thuộc namespace của Pod. Đây là nguồn lỗi dễ bỏ sót khi copy manifest.
+An application in shop may need to call shop's catalog-api, while a batch job in platform may need to call billing's catalog-api. If a short name is used in the platform application, the result depends on the Pod's namespace. This is an easily overlooked source of bugs when copying manifests.
 
-Bảng lựa chọn:
+Selection table:
 
-| Caller | Đích | Hostname rõ ràng |
+| Caller | Target | Explicit hostname |
 | --- | --- | --- |
-| shop/order-api | shop/catalog-api | catalog-api hoặc catalog-api.shop |
-| billing/invoice-api | billing/catalog-api | catalog-api hoặc catalog-api.billing |
+| shop/order-api | shop/catalog-api | catalog-api or catalog-api.shop |
+| billing/invoice-api | billing/catalog-api | catalog-api or catalog-api.billing |
 | platform/job | shop/catalog-api | catalog-api.shop |
 | platform/job | billing/catalog-api | catalog-api.billing |
 
-Tên có namespace giúp tránh nhầm nhưng không cấp quyền network hoặc API. NetworkPolicy vẫn phải cho phép traffic, Service vẫn cần endpoint và ứng dụng đích vẫn phải xác thực request nếu có.
+A namespaced name prevents confusion, but does not grant network or API permissions. NetworkPolicy must still allow traffic, the Service still needs endpoints, and the target application must still authenticate requests if applicable.
 
-Nếu DiscoveryClient trả nhiều instance cùng serviceId vì scope quá rộng, hãy giới hạn namespace hoặc dùng service identity có namespace rõ. Không nên chọn instance đầu tiên trong danh sách mà không kiểm tra namespace và metadata.
+If DiscoveryClient returns multiple instances for the same serviceId because the scope is too broad, restrict the namespace or use a service identity with an explicit namespace. Do not pick the first instance in the list without checking its namespace and metadata.
 
-## 9. Cross-namespace có phải luôn là lựa chọn tốt?
+## 9. Is cross-namespace always a good choice?
 
-Cross-namespace có thể cần khi một dịch vụ nền tảng dùng chung được gọi bởi nhiều team. Nhưng nó làm tăng coupling:
+Cross-namespace access may be needed when a shared platform service is called by multiple teams. However, it increases coupling:
 
-- Caller phải biết namespace của đích.
-- NetworkPolicy phải cho phép cross-namespace.
-- RBAC discovery có thể cần đọc nhiều namespace.
-- Tên resource trùng cần được phân biệt.
-- Rollout và ownership khó theo dõi hơn.
-- Sai namespace có thể chuyển request tới workload khác.
+- The caller must know the target's namespace.
+- NetworkPolicy must allow cross-namespace traffic.
+- Discovery RBAC may need to read multiple namespaces.
+- Duplicate resource names must be disambiguated.
+- Rollouts and ownership become harder to track.
+- A wrong namespace can route requests to a different workload.
 
-Trước khi cho phép cross-namespace discovery, hãy hỏi:
+Before allowing cross-namespace discovery, ask:
 
-1. Có thể đặt caller và callee trong cùng namespace logic không?
-2. Có thể dùng một Service facade hoặc gateway rõ ràng không?
-3. Caller cần DNS ổn định hay danh sách instance?
-4. Ai sở hữu API và policy mạng?
-5. Có cần đọc Kubernetes API cross-namespace không?
-6. Dữ liệu discovery có chứa metadata của namespace khác không?
+1. Can the caller and callee be placed in the same logical namespace?
+2. Can an explicit Service facade or gateway be used?
+3. Does the caller need stable DNS or a list of instances?
+4. Who owns the API and network policies?
+5. Is reading the Kubernetes API across namespaces actually necessary?
+6. Does discovery data contain metadata from other namespaces?
 
-Nếu chỉ cần gọi Service cross-namespace, DNS có namespace thường ít quyền hơn DiscoveryClient đọc toàn cluster. Nếu cần danh sách instance cross-namespace, hãy thiết kế một platform service hoặc Discovery Server có phạm vi và authorization rõ.
+If you only need to call a Service across namespaces, namespaced DNS usually requires fewer permissions than a cluster-wide DiscoveryClient. If you need a cross-namespace instance list, design a platform service or Discovery Server with clear scope and authorization.
 
-## 10. Namespace scope của Discovery Server
+## 10. Namespace scope of Discovery Server
 
-Discovery Server triển khai riêng có thể tập trung việc đọc Kubernetes API cho nhiều ứng dụng. Một mô hình:
+A separately deployed Discovery Server can centralize reading the Kubernetes API for multiple applications. One model:
 
 ~~~text
-order-api trong shop
+order-api in shop
        |
        | HTTP discovery request
        v
 Discovery Server
        |
-       | Kubernetes API với ServiceAccount riêng
+       | Kubernetes API with dedicated ServiceAccount
        v
-Services/EndpointSlices trong phạm vi cho phép
+Services/EndpointSlices within the allowed scope
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- Ứng dụng nghiệp vụ không cần trực tiếp đọc API cho discovery.
-- Có thể tập trung cache và watch.
-- Có thể chuẩn hóa filter namespace và metadata.
-- Có thể tách quyền đọc API khỏi quyền của từng ứng dụng.
+- Business applications do not need to read the API directly for discovery.
+- Caching and watching can be centralized.
+- Namespace filtering and metadata can be standardized.
+- API read permissions can be separated from individual application permissions.
 
-Rủi ro:
+Risks:
 
-- Discovery Server trở thành dependency dùng chung.
-- Server có thể nhìn thấy nhiều namespace hơn caller cần.
-- Cần phân quyền caller ở API của server.
-- Lỗi hoặc cache stale có thể ảnh hưởng nhiều ứng dụng.
-- Network path và timeout thêm một lớp.
+- The Discovery Server becomes a shared dependency.
+- The server may have visibility into more namespaces than a caller needs.
+- Caller authorization is required at the server's API.
+- Failures or stale caches can affect multiple applications.
+- The network path and timeouts add another layer.
 
-Discovery Server không tự trở thành reverse proxy của request nghiệp vụ. Nó trả thông tin đích; caller vẫn phải gọi Service/endpoint theo đường mạng được phép.
+A Discovery Server does not automatically act as a reverse proxy for business requests. It returns target information; the caller must still invoke the Service/endpoint over an allowed network path.
 
-Nếu server phục vụ shop và billing, hãy ghi rõ namespace allowlist và chính sách caller. Không nên cho mọi application query mọi namespace chỉ vì server có ClusterRole rộng.
+If the server serves both shop and billing, explicitly define a namespace allowlist and caller policies. Do not allow every application to query every namespace just because the server has a broad ClusterRole.
 
-## 11. Readiness và tập endpoint trong namespace
+## 11. Readiness and endpoint sets in a namespace
 
-Selector khớp nhãn chưa đủ để Pod nhận traffic. Readiness quyết định Pod có được xem là sẵn sàng trong tập endpoint hay không.
+Label matching on a selector is not enough for a Pod to receive traffic. Readiness determines whether a Pod is considered ready in the endpoint set.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 readinessProbe:
@@ -381,21 +381,21 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Khi catalog-api Pod trong shop not ready:
+When a catalog-api Pod in shop is not ready:
 
-- Service vẫn có thể tồn tại.
-- DNS vẫn có thể phân giải catalog-api.shop.
-- EndpointSlice có thể đánh dấu hoặc loại endpoint theo trạng thái.
-- Client gọi Service có thể không được chuyển tới Pod đó theo semantics thông thường.
-- Discovery cache có thể cần thời gian cập nhật.
+- The Service may still exist.
+- DNS may still resolve catalog-api.shop.
+- The EndpointSlice may mark or exclude the endpoint based on status.
+- Clients calling the Service will typically not be routed to that Pod under normal semantics.
+- The discovery cache may take time to update.
 
-Nếu ứng dụng đọc endpoint trực tiếp, phải hiểu cách integration xử lý ready, serving và terminating. Không tự coi mọi địa chỉ trong response là đích tốt.
+If an application reads endpoints directly, you must understand how the integration handles ready, serving, and terminating states. Do not automatically treat every address in the response as a healthy target.
 
-Readiness cũng là một phần của namespace discovery. Khi rollout catalog-api ở shop, EndpointSlice của billing/catalog-api không nên ảnh hưởng caller shop nếu scope được cấu hình đúng. Scope rộng làm cache và chẩn đoán phức tạp hơn.
+Readiness is also part of namespace discovery. During a rollout of catalog-api in shop, EndpointSlices for billing/catalog-api should not affect callers in shop if the scope is properly configured. Broad scopes complicate caching and diagnostics.
 
-## 12. Namespace trong Spring configuration
+## 12. Namespace in Spring configuration
 
-Có thể đặt namespace bằng property, environment hoặc Downward API. Nếu workload luôn chạy trong một namespace, Downward API giúp tránh lặp giá trị trong image:
+The namespace can be set via properties, environment variables, or the Downward API. If a workload always runs in a single namespace, the Downward API helps avoid repeating the value in the image:
 
 ~~~yaml
 env:
@@ -405,9 +405,9 @@ env:
         fieldPath: metadata.namespace
 ~~~
 
-Ứng dụng hoặc client integration có thể dùng POD_NAMESPACE làm namespace mặc định nếu cơ chế hỗ trợ. Cần kiểm tra property và behavior của phiên bản Spring Cloud Kubernetes thực tế; không nên giả định mọi starter tự đọc biến tùy ý.
+The application or client integration may use POD_NAMESPACE as the default namespace if the mechanism supports it. Check the properties and behavior of the actual Spring Cloud Kubernetes version; do not assume every starter automatically reads arbitrary variables.
 
-Một cách rõ hơn là đặt property trong Deployment:
+A more explicit way is to set a property in the Deployment:
 
 ~~~yaml
 env:
@@ -415,74 +415,74 @@ env:
     value: shop
 ~~~
 
-Tên property/environment ở đây là minh họa; tên thật phải theo release train và integration đang dùng. Điều quan trọng là namespace runtime phải khớp namespace resource và RBAC.
+The property/environment names here are illustrative; actual names must match the release train and integration in use. What matters is that the runtime namespace matches the resource namespace and RBAC.
 
-Không nên lấy namespace từ tên hostname bằng cách cắt chuỗi. Nếu DNS search domain thay đổi, logic đó sẽ sai. Dùng Downward API hoặc cấu hình deployment được kiểm soát.
+Do not extract the namespace from the hostname by splitting strings. If the DNS search domain changes, that logic will break. Use the Downward API or controlled deployment configuration.
 
-## 13. Namespace và ConfigMap/Secret discovery
+## 13. Namespace and ConfigMap/Secret discovery
 
-Discovery service không đồng nghĩa discovery config. Một ứng dụng có thể:
+Service discovery does not mean config discovery. An application might:
 
-- Gọi catalog-api.shop bằng DNS.
-- Đọc ConfigMap của namespace shop qua env/volume.
-- Đọc Secret qua Kubernetes API.
-- Theo dõi Service của shop bằng watch.
-- Gọi Discovery Server để lấy instance của billing.
+- Call catalog-api.shop via DNS.
+- Read ConfigMaps in the shop namespace via env/volume.
+- Read Secrets via the Kubernetes API.
+- Watch Services in shop via watch.
+- Call a Discovery Server to retrieve billing instances.
 
-Mỗi đường có scope và RBAC riêng. Không nên cấp quyền đọc Secret chỉ vì ứng dụng cần discovery Service. Không nên cho discovery client list ConfigMap nếu nó không dùng config.
+Each path has its own scope and RBAC. Do not grant Secret read permissions just because an application needs Service discovery. Do not let a discovery client list ConfigMaps if it does not use config.
 
-Ví dụ phân tách:
+Example separation:
 
-| Thành phần | Namespace | Resource cần |
+| Component | Namespace | Required resources |
 | --- | --- | --- |
-| order-api DNS caller | shop | Không cần đọc API cho DNS |
-| order-api config reader | shop | ConfigMap cụ thể |
-| order-api discovery reader | shop | Service/EndpointSlice nếu dùng trực tiếp |
-| Watcher | shop hoặc allowlist | ConfigMap/Secret và resource định vị đích |
-| Discovery Server | Nhiều namespace được phê duyệt | Service/EndpointSlice theo scope |
+| order-api DNS caller | shop | No API read needed for DNS |
+| order-api config reader | shop | Specific ConfigMap |
+| order-api discovery reader | shop | Service/EndpointSlice if used directly |
+| Watcher | shop or allowlist | ConfigMap/Secret and target-locating resources |
+| Discovery Server | Multiple approved namespaces | Service/EndpointSlice per scope |
 
-Tách ServiceAccount theo workload giúp lỗi 403 dễ truy nguyên. Nếu watcher bị từ chối, không mở rộng Role của order-api khi order-api không phải thành phần gọi request.
+Separating ServiceAccounts per workload makes 403 errors easier to trace. If the watcher is denied, do not expand order-api's Role when order-api is not the component making that request.
 
-## 14. Cache discovery trong một namespace
+## 14. Discovery caching within a single namespace
 
-Cache namespaced có thể giảm tải API server và giới hạn dữ liệu trong memory:
+A namespaced cache can reduce API server load and bound data held in memory:
 
 ~~~text
-list Service/EndpointSlice trong shop
+list Service/EndpointSlice in shop
               |
               v
-watch thay đổi trong shop
+watch changes in shop
               |
               v
-cache catalog-api và service khác
+cache catalog-api and other services
               |
               v
-DiscoveryClient lookup theo serviceId
+DiscoveryClient lookup by serviceId
 ~~~
 
-Cần kiểm tra:
+Verify:
 
-- Cache có thực sự lọc namespace không.
-- Cache refresh khi watch mất kết nối thế nào.
-- ResourceVersion quá cũ được xử lý ra sao.
-- Endpoint stale được loại khi Pod terminating không.
-- Cache có chứa metadata nhạy cảm không.
-- Memory tăng thế nào khi số Service/Pod tăng.
+- Whether the cache actually filters by namespace.
+- How the cache refreshes when the watch connection drops.
+- How stale ResourceVersions are handled.
+- Whether stale endpoints are removed when a Pod is terminating.
+- Whether the cache stores sensitive metadata.
+- How memory grows as the number of Services/Pods increases.
 
-Cache namespaced không loại bỏ race condition. Một endpoint có thể bị xóa ngay sau lookup. Caller vẫn cần timeout và retry an toàn.
+A namespaced cache does not eliminate race conditions. An endpoint can be deleted right after a lookup. Callers still need safe timeouts and retries.
 
-Nếu serviceId không unique trong scope của cache, hãy dùng key gồm namespace và tên Service:
+If a serviceId is not unique within the cache's scope, use a key combining namespace and Service name:
 
 ~~~text
 shop/catalog-api
 billing/catalog-api
 ~~~
 
-Cách này ngăn code vô tình ghi đè dữ liệu của hai namespace vào cùng một key.
+This prevents code from accidentally overwriting data from two namespaces under the same key.
 
-## 15. NetworkPolicy và namespace discovery
+## 15. NetworkPolicy and namespace discovery
 
-RBAC kiểm soát API access; NetworkPolicy kiểm soát network traffic. Hai lớp cần phối hợp:
+RBAC controls API access; NetworkPolicy controls network traffic. The two layers must work together:
 
 ~~~text
 Discovery API request:
@@ -492,117 +492,116 @@ Business request:
 Pod -> egress policy -> Service namespace -> target Pod
 ~~~
 
-Một application có thể đọc Service trong shop qua API nhưng không gọi được catalog-api.shop vì NetworkPolicy chặn traffic. Ngược lại, application có thể gọi catalog-api.shop qua DNS nhưng không có quyền list Service để dùng DiscoveryClient.
+An application might be able to read Services in shop via the API yet fail to call catalog-api.shop because a NetworkPolicy blocks traffic. Conversely, an application might be able to call catalog-api.shop via DNS yet lack permission to list Services for DiscoveryClient.
 
-Khi thiết kế policy, hãy tách:
+When designing policies, separate:
 
-- Egress tới Kubernetes API server.
-- Egress tới Service nghiệp vụ trong namespace.
-- Ingress từ caller tới callee.
-- Traffic tới endpoint quản trị hoặc Actuator.
-- Cross-namespace traffic nếu thật sự cần.
+- Egress to the Kubernetes API server.
+- Egress to business Services in the namespace.
+- Ingress from caller to callee.
+- Traffic to management or Actuator endpoints.
+- Cross-namespace traffic if truly needed.
 
-Không mở egress toàn cluster chỉ để sửa lỗi discovery một namespace. Không dùng RBAC để giải quyết lỗi TCP. Ghi rõ namespace selector và Pod selector trong policy để tránh rule quá rộng.
+Do not open cluster-wide egress just to fix single-namespace discovery errors. Do not use RBAC to solve TCP errors. Explicitly specify namespace selectors and Pod selectors in policies to avoid overly broad rules.
 
-## 16. Chẩn đoán discovery trong một namespace
+## 16. Diagnosing discovery in a single namespace
 
-Giả sử order-api trong shop không tìm thấy catalog-api. Trình tự:
+Suppose order-api in shop cannot find catalog-api. Sequence:
 
-1. order-api đang ở namespace nào?
-2. Client dùng serviceId và namespace nào?
-3. DNS catalog-api.shop có phân giải được không?
-4. Service catalog-api có tồn tại trong shop không?
-5. Selector có khớp Pod catalog-api trong shop không?
-6. EndpointSlice có đích ready không?
-7. Nếu gọi API trực tiếp, ServiceAccount có get/list/watch đúng resource không?
-8. Nếu dùng Discovery Server, server có được phép nhìn shop không?
-9. NetworkPolicy có cho phép egress tới API server hoặc business Service không?
-10. Cache có stale hoặc watch bị ngắt không?
+1. Which namespace is order-api in?
+2. Which serviceId and namespace is the client using?
+3. Does DNS catalog-api.shop resolve?
+4. Does the catalog-api Service exist in shop?
+5. Does the selector match catalog-api Pods in shop?
+6. Does the EndpointSlice have ready targets?
+7. If calling the API directly, does the ServiceAccount have get/list/watch on the right resources?
+8. If using a Discovery Server, is the server permitted to view shop?
+9. Does NetworkPolicy allow egress to the API server or the business Service?
+10. Is the cache stale or has the watch disconnected?
 
-Bảng lỗi:
+Troubleshooting table:
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| DNS catalog-api không phân giải | Caller namespace, DNS policy, Service name |
-| DNS phân giải nhưng không có response | Service port, endpoint, NetworkPolicy, Pod |
-| Service tồn tại không có endpoint | Selector, nhãn, readiness |
+| DNS catalog-api does not resolve | Caller namespace, DNS policy, Service name |
+| DNS resolves but no response | Service port, endpoints, NetworkPolicy, Pod |
+| Service exists with no endpoints | Selector, labels, readiness |
 | DiscoveryClient 403 | ServiceAccount, Role, RoleBinding, verb/resource |
-| DiscoveryClient trả rỗng | Namespace scope, API resource, cache, endpoint |
-| Discovery Server trả dữ liệu namespace khác | Filter, tenant authorization, cache key |
-| Gọi API được nhưng gọi Service không được | NetworkPolicy, Service port, target readiness |
+| DiscoveryClient returns empty | Namespace scope, API resource, cache, endpoints |
+| Discovery Server returns data from another namespace | Filters, tenant authorization, cache keys |
+| API calls succeed but calling the Service fails | NetworkPolicy, Service port, target readiness |
 
-Không nên bắt đầu bằng việc cấp ClusterRole hoặc đổi serviceId ngẫu nhiên. Hãy ghi request context gồm namespace, resource, verb và hostname để phân biệt lớp lỗi.
+Do not start by granting a ClusterRole or randomly changing serviceId. Record the request context—including namespace, resource, verb, and hostname—to isolate the failing layer.
 
-## 17. Profile local và namespace production
+## 17. Local profile and production namespace
 
-Ứng dụng chạy local thường không có namespace Kubernetes. Profile local nên dùng URL local, mock discovery hoặc test container; profile kubernetes dùng namespace và Service DNS của cluster.
+Applications running locally usually do not have a Kubernetes namespace. The local profile should use local URLs, mock discovery, or test containers; the kubernetes profile uses the cluster's namespace and Service DNS.
 
-Không nên để local tự suy ra namespace từ tên mặc định rồi gọi cluster thật. Không nên để profile kubernetes fallback sang localhost khi resource discovery lỗi trong production.
+Do not let local automatically infer a namespace from a default name and call a real cluster. Do not let the kubernetes profile fall back to localhost when resource discovery fails in production.
 
-Bảng mô hình:
+Model table:
 
-| Môi trường | Namespace | Discovery |
+| Environment | Namespace | Discovery |
 | --- | --- | --- |
-| Local | Không có hoặc mô phỏng | Cấu hình tĩnh/mock |
-| Test | Namespace test nếu có cluster | Resource test và ServiceAccount test |
-| Staging | Namespace staging | DNS hoặc DiscoveryClient giới hạn staging |
-| Production | Namespace production/team | Scope được phê duyệt và RBAC tối thiểu |
+| Local | None or simulated | Static/mock configuration |
+| Test | Test namespace if cluster exists | Test resources and test ServiceAccount |
+| Staging | Staging namespace | DNS or DiscoveryClient restricted to staging |
+| Production | Production/team namespace | Approved scope and minimal RBAC |
 
-Profile giúp chọn namespace nhưng không thay thế kiểm tra runtime. Log nên ghi profile, namespace và discovery mode ở mức an toàn.
+Profiles help select the namespace, but do not replace runtime checks. Logs should record the profile, namespace, and discovery mode at a safe level.
 
-## 18. Thiết kế service identity
+## 18. Designing service identity
 
-Tên Service nên phản ánh identity ổn định của API, không gắn version nếu Service dùng để chuyển traffic giữa các rollout:
+A Service name should reflect the stable identity of the API rather than embedding a version if the Service is used to shift traffic between rollouts:
 
 ~~~text
 catalog-api
 ~~~
 
-Nhãn version có thể dùng để chọn nhóm canary bằng Service riêng hoặc routing policy. Không nên tạo serviceId mơ hồ như api nếu có nhiều namespace và nhiều ứng dụng.
+Version labels can be used to select canary groups via a separate Service or routing policy. Avoid ambiguous serviceIds like api when there are many namespaces and applications.
 
-Một key identity đầy đủ có thể gồm:
+A complete identity key might include:
 
 ~~~text
 cluster-context / namespace / service-name / port-name
 ~~~
 
-Application code không nhất thiết phải dùng toàn bộ key này trong URL, nhưng discovery cache và audit nên phân biệt namespace. Khi cùng tên Service xuất hiện ở nhiều namespace, log chỉ serviceId catalog-api là chưa đủ.
+Application code does not necessarily need to use this entire key in URLs, but discovery caches and audits should distinguish namespaces. When the same Service name appears in multiple namespaces, logging only the serviceId catalog-api is insufficient.
 
-## 19. Checklist discovery một namespace
+## 19. Single-namespace discovery checklist
 
-Trước khi bật discovery, hãy kiểm tra:
+Before enabling discovery, verify:
 
-- Caller và callee có cùng namespace logic không.
-- Service name, namespace và port đã rõ.
-- DNS có đủ cho nhu cầu hay cần DiscoveryClient.
-- Service selector khớp Pod template trong đúng namespace.
-- Readiness phản ánh endpoint có thể nhận traffic.
-- Nếu dùng API trực tiếp, Role giới hạn trong namespace cần thiết.
-- ServiceAccount của Pod đúng với RoleBinding.
-- Verb get/list/watch khớp implementation thật.
-- EndpointSlice/API resource được cluster serve.
-- Cache key bao gồm namespace khi scope có thể mở rộng.
-- NetworkPolicy cho API server và Service nghiệp vụ riêng biệt.
-- Cross-namespace được dùng có lý do và allowlist.
-- Discovery Server có filter và authorization cho caller.
-- Profile local không gọi cluster production.
-- Log/metric có namespace nhưng không chứa Secret.
-- Có kiểm tra selector, endpoint, RBAC và cache sau rollout.
+- Caller and callee share the same logical namespace.
+- Service name, namespace, and port are clear.
+- Whether DNS meets the need or DiscoveryClient is required.
+- Service selector matches the Pod template in the right namespace.
+- Readiness accurately reflects endpoints able to receive traffic.
+- If using the API directly, the Role is scoped to the required namespace.
+- The Pod's ServiceAccount matches the RoleBinding.
+- The get/list/watch verbs match the actual implementation.
+- EndpointSlice/API resources are served by the cluster.
+- Cache keys include the namespace if the scope may expand.
+- NetworkPolicies for the API server and business Services are separate.
+- Cross-namespace access is justified and allowlisted.
+- The Discovery Server enforces filters and caller authorization.
+- Local profile does not call the production cluster.
+- Logs/metrics include the namespace without exposing Secrets.
+- Selectors, endpoints, RBAC, and cache are checked after rollouts.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Vì sao Service name chỉ duy nhất trong namespace?
-2. Từ Pod ở namespace khác, gọi catalog-api.shop khác gì gọi catalog-api?
-3. Service selector có chọn Pod ở namespace khác không?
-4. Khi nào DNS đủ và khi nào cần DiscoveryClient?
-5. Vì sao Role namespaced thường phù hợp hơn ClusterRole cho discovery trong một namespace?
-6. Khác biệt giữa get, list và watch trong discovery là gì?
-7. Vì sao DNS phân giải được nhưng Service vẫn không có backend?
-8. Headless Service có tự cung cấp client-side load balancing không?
-9. Nếu DiscoveryClient trả 403, cần kiểm tra ServiceAccount nào?
-10. NetworkPolicy và RBAC tác động lên hai đường nào?
-11. Vì sao cache discovery nên dùng key gồm namespace và Service name?
-12. Bằng chứng nào cho thấy một Service trong namespace đã sẵn sàng nhận traffic?
+1. Why is a Service name only unique within a namespace?
+2. From a Pod in another namespace, how does calling catalog-api.shop differ from calling catalog-api?
+3. Does a Service selector match Pods in another namespace?
+4. When is DNS sufficient and when is DiscoveryClient needed?
+5. Why is a namespaced Role usually more appropriate than a ClusterRole for single-namespace discovery?
+6. What is the difference between get, list, and watch in discovery?
+7. Why can DNS resolve yet a Service still have no backends?
+8. Does a Headless Service automatically provide client-side load balancing?
+9. If DiscoveryClient returns 403, which ServiceAccount needs to be inspected?
+10. Which two paths do NetworkPolicy and RBAC control?
+11. Why should a discovery cache use a key containing both namespace and Service name?
+12. What evidence shows that a Service in a namespace is ready to receive traffic?
 
-Khám phá dịch vụ trong một namespace bắt đầu từ một identity rõ: namespace, Service name và port. Nếu DNS của Service đã đáp ứng nhu cầu, không cần thêm quyền đọc Kubernetes API. Nếu cần DiscoveryClient, hãy giới hạn resource, verb và namespace; kiểm tra selector, EndpointSlice, readiness, cache cùng NetworkPolicy. Cách thiết kế này giảm nhầm tên giữa các namespace và giữ phạm vi lỗi, dữ liệu cùng quyền truy cập ở mức có thể kiểm soát.
-
+Service discovery in a single namespace starts from a clear identity: namespace, Service name, and port. If Service DNS already satisfies the requirement, do not add Kubernetes API read permissions. If DiscoveryClient is needed, constrain resources, verbs, and namespaces; verify selectors, EndpointSlices, readiness, caching, and NetworkPolicies. This design reduces name collisions across namespaces and keeps failure domains, data, and access permissions manageable.

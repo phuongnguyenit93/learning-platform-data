@@ -1,44 +1,44 @@
-# Sample local chunking và cách kiểm thử trong Spring Batch
+# Sample Local Chunking and How to Test It in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Local Chunking** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta xây dựng một ví dụ Spring Batch đủ cụ thể để hiểu cách **đọc → xử lý → ghi → commit** và kiểm tra kết quả sau mỗi lần chạy. Đây là nền tảng cần có trước khi mở rộng workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning hoặc mô hình phân tán.
+In the **Local Chunking** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we build a concrete Spring Batch example to understand **read → process → write → commit** and verify results after each run. This forms the required foundation before scaling large workloads via multi-threaded steps, parallel steps, partitioning, or distributed models.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo một `Job` gồm một chunk-oriented `Step` chạy cục bộ, tuần tự trong JVM.
-- Viết `ItemReader`, `ItemProcessor`, `ItemWriter` với dữ liệu mẫu có thể tính trước kết quả.
-- Giải thích vai trò của `chunkSize`, transaction manager, `StepExecution` và `JobRepository`.
-- Dùng **Spring Batch Test** với JUnit 5 để chạy job và xác minh status, count, dữ liệu thực sự đã commit.
-- Thiết kế kiểm thử filter, rollback, restart, idempotency, tính ổn định đầu vào và trường hợp dữ liệu rỗng.
-- Biết cách đo baseline, phát hiện nút thắt và chỉ tăng concurrency sau khi kết quả tuần tự đã đúng.
+- Build a `Job` containing a chunk-oriented `Step` running locally and sequentially in one JVM.
+- Write `ItemReader`, `ItemProcessor`, and `ItemWriter` with sample data whose expected output can be calculated beforehand.
+- Explain the roles of `chunkSize`, transaction manager, `StepExecution`, and `JobRepository`.
+- Use **Spring Batch Test** with JUnit 5 to run the job and verify status, counts, and actual committed data.
+- Design tests for filtering, rollback, restart, idempotency, input stability, and empty input datasets.
+- Know how to measure a baseline, spot bottlenecks, and increase concurrency only after sequential outputs are proven correct.
 
-> **Phiên bản và giới hạn:** Ví dụ dùng API **Spring Batch 5.2.x**, Java 17+, Spring Boot 3.x tương thích và cơ sở dữ liệu H2 2.x cho bài test. Các ví dụ SQL `MERGE ... KEY(...)` là cú pháp **H2**, không phải SQL chuẩn cho mọi database. Với PostgreSQL có thể dùng `INSERT ... ON CONFLICT` theo nghiệp vụ. Việc triển khai thực tế cần chọn phiên bản dependency tương thích từ BOM của Spring Boot.
+> **Version and limits:** Examples use **Spring Batch 5.2.x** APIs, Java 17+, compatible Spring Boot 3.x, and H2 2.x for tests. The `MERGE ... KEY(...)` SQL statements use **H2** syntax, not portable SQL for every database. On PostgreSQL, you can use `INSERT ... ON CONFLICT` per business rules. Real deployments must pick compatible dependency versions from the Spring Boot BOM.
 
-## 1. Local chunking là gì trong ví dụ này?
+## 1. What Is Local Chunking in This Example?
 
-“Local chunking” ở đây là tên mô tả **chunk-oriented processing thực thi trong một JVM**; nó không phải một interface hoặc loại `Step` riêng của Spring Batch. Trong cấu hình mặc định không có `TaskExecutor`, một chunk được xử lý tại một thời điểm trong step.
+"Local chunking" here describes **chunk-oriented processing executing inside a single JVM**; it is not a dedicated Spring Batch interface or `Step` subclass. In the default setup without a `TaskExecutor`, one chunk is processed at a time within the step.
 
 ```mermaid
 flowchart LR
     R["JdbcPagingItemReader"] --> P["ItemProcessor"]
     P --> W["JdbcBatchItemWriter"]
     W --> C["Commit transaction"]
-    C --> N["Chunk tiếp theo"]
+    C --> N["Next chunk"]
     N --> R
 ```
 
-Với `chunk(2, transactionManager)`, framework tạo các nhóm tối đa hai input item để thực hiện chu trình xử lý trong một transaction. Trong trường hợp bình thường, mỗi chunk:
+With `chunk(2, transactionManager)`, the framework groups up to two input items to run the processing cycle in one transaction. On the normal path, each chunk:
 
-1. Đọc tối đa hai item hoặc gặp cuối dữ liệu.
-2. Chuyển đổi từng item; processor có thể trả `null` để **filter**.
-3. Ghi nhóm output còn lại bằng `ItemWriter.write(Chunk)`.
-4. Commit transaction và cập nhật metadata/checkpoint theo hợp đồng Spring Batch.
-5. Lặp lại đến khi reader trả về `null` (EOF).
+1. Reads up to two items or hits end of data.
+2. Transforms each item; the processor may return `null` to **filter** it out.
+3. Writes the remaining output group via `ItemWriter.write(Chunk)`.
+4. Commits the transaction and updates metadata/checkpoints per Spring Batch's contract.
+5. Repeats until the reader returns `null` (EOF).
 
-Chunk size là **commit interval**, không phải số thread, số partition hay kích thước một JDBC batch được đảm bảo. Các chi tiết commit tại EOF, retry/skip và update checkpoint còn phụ thuộc cấu hình và vòng đời nội bộ, vì vậy không áp một công thức cứng cho mọi chỉ số kỹ thuật.
+Chunk size is the **commit interval**, not a thread count, partition count, or guaranteed JDBC batch size. Commit details at EOF, retry/skip behavior, and checkpoint updates also depend on configuration and internal lifecycle rules, so do not apply one rigid formula to every technical counter.
 
-### Topology của bài mẫu
+### Topology of the Sample
 
 ```text
 Job: localPaymentsJob
@@ -55,39 +55,39 @@ Job: localPaymentsJob
               H2 MERGE by (business_date, payment_id)
 ```
 
-Tất cả công đoạn thuộc **một StepExecution** của step `importPayments`. Chưa có `TaskExecutor`, `Partitioner`, `PartitionHandler` hay worker process ngoài JVM.
+Everything executes inside **one `StepExecution`** of the `importPayments` step. There is no `TaskExecutor`, `Partitioner`, `PartitionHandler`, or out-of-JVM worker process yet.
 
-## 2. Định nghĩa dữ liệu đầu vào và kết quả kỳ vọng
+## 2. Defining Input Data and Expected Results
 
-Giả sử nguồn chứa sáu thanh toán của ngày nghiệp vụ `2026-11-25`; một thanh toán bị loại do `eligible=false`. Phí giả lập là 2% giá trị ban đầu; `net_amount = gross_amount × 0.98`, làm tròn đến hai chữ số thập phân bằng `HALF_EVEN`.
+Suppose the source holds six payments for business date `2026-11-25`; one payment is excluded due to `eligible=false`. The simulated fee is 2% of gross amount; `net_amount = gross_amount × 0.98`, rounded to two decimal places using `HALF_EVEN`.
 
 | ID | Currency | Gross amount | Eligible | Expected net |
 | --- | --- | ---: | --- | ---: |
 | 1 | USD | 100.00 | true | 98.00 |
 | 2 | USD | 70.00 | true | 68.60 |
-| 3 | VND | 50.00 | false | *Filter — không ghi* |
+| 3 | VND | 50.00 | false | *Filtered — not written* |
 | 4 | USD | 25.00 | true | 24.50 |
 | 5 | VND | 80.00 | true | 78.40 |
 | 6 | USD | 20.00 | true | 19.60 |
 
-**Bất biến kỳ vọng:**
+**Expected invariants:**
 
-| Kiểm tra | Giá trị |
+| Check | Value |
 | --- | ---: |
 | `StepExecution.readCount` | 6 |
 | `StepExecution.filterCount` | 1 |
 | `StepExecution.writeCount` | 5 |
-| Tổng số hàng `payment_result` của ngày này | 5 |
-| Số hàng đích với `payment_id=3` | 0 |
-| Tổng `net_amount` của 5 hàng đã ghi | 289.10 |
+| Total `payment_result` rows for this date | 5 |
+| Target rows with `payment_id=3` | 0 |
+| Sum of `net_amount` across 5 written rows | 289.10 |
 
-Những số này là kết quả của **dữ liệu và cấu hình cụ thể trong bài mẫu**, không phải công thức áp dụng chung cho mọi reader/writer. `writeCount` biểu thị số item đã được framework ghi nhận qua writer, còn số **row mới thực sự được insert** phải kiểm tra ở database, nhất là khi dùng upsert.
+These figures follow from **this sample's specific data and configuration**, not a universal formula across all readers/writers. `writeCount` represents items recorded by the framework via the writer, whereas **newly inserted rows** must be checked in the database, especially when using upserts.
 
-> **Lưu ý về tiền tệ:** Ví dụ cộng các số amount khác currency chỉ để kiểm thử cơ học của sample. Trong một hệ thống tài chính thực tế, **không cộng các đơn vị tiền tệ khác nhau để tạo một tổng có ý nghĩa nghiệp vụ**. Hãy so sánh theo từng currency, hoặc quy đổi bằng tỷ giá/snapshot đã định nghĩa. Giá trị 289.10 ở đây chỉ là checksum số học của dữ liệu mẫu.
+> **Currency note:** Summing amounts across currencies in this sample is solely for mechanical test verification. In a real financial system, **never add different currencies into one business total**. Compare per currency, or convert using a defined exchange rate/snapshot. The value 289.10 here is purely an arithmetic checksum of the fixture data.
 
-## 3. Bộ dependency tối thiểu
+## 3. Minimum Dependencies
 
-Với ứng dụng Spring Boot 3.x tương thích Spring Batch 5.2.x, các dependency thường cần là:
+For a Spring Boot 3.x application compatible with Spring Batch 5.2.x, typical dependencies are:
 
 ```xml
 <dependencies>
@@ -117,9 +117,9 @@ Với ứng dụng Spring Boot 3.x tương thích Spring Batch 5.2.x, các depen
 </dependencies>
 ```
 
-BOM/parent Spring Boot chịu trách nhiệm chọn các version tương thích; **không tự trộn Spring Batch 5.x và 6.x** vào cùng classpath. Trong project thật, còn cần dependency driver của database sản xuất và migrations cho schema Spring Batch metadata cùng bảng nghiệp vụ.
+The Spring Boot BOM/parent selects compatible versions; **never mix Spring Batch 5.x and 6.x** on the same classpath. Real projects also include the production database driver and migrations for Spring Batch metadata and business tables.
 
-Một ứng dụng tối giản:
+Minimal application entry point:
 
 ```java
 @SpringBootApplication
@@ -130,21 +130,21 @@ public class LocalChunkingApplication {
 }
 ```
 
-Đặt `LocalChunkingApplication` cùng package gốc chứa class cấu hình để Spring Boot quét được các bean. Các phương thức `@Bean` ở phần 5–8 thuộc về một class cấu hình, ví dụ:
+Place `LocalChunkingApplication` in the root package containing configuration classes so Spring Boot scans the beans. The `@Bean` methods in Sections 5–8 belong in a configuration class, for example:
 
 ```java
 @Configuration
 public class LocalPaymentJobConfig {
-    // Đặt các @Bean rawPaymentReader, paymentProcessor,
-    // paymentWriter, importPaymentsStep và localPaymentsJob vào đây.
+    // Place @Bean methods rawPaymentReader, paymentProcessor,
+    // paymentWriter, importPaymentsStep, and localPaymentsJob here.
 }
 ```
 
-Khi dựng project, thay comment bằng những phương thức `@Bean` bên dưới; không đặt hai khai báo trùng tên cho cùng bean. Các code block biểu diễn những class/record riêng (cần import Java/Spring Batch thích hợp); không chép tất cả `public` type vào một tệp Java duy nhất.
+When assembling the project, replace the comment with the `@Bean` methods below; do not declare duplicate beans with the same name. Code blocks represent separate classes/records (requiring proper Java/Spring Batch imports); do not paste all `public` types into a single Java file.
 
-## 4. Schema cho test H2
+## 4. Schema for the H2 Test
 
-Có hai bảng: một bảng nguồn và một bảng đích. H2 phù hợp chạy integration test nhanh; không dùng các đặc tính của H2 để suy ra semantics của PostgreSQL/Oracle ở production.
+There are two tables: a source table and a target table. H2 suits fast integration tests; never use H2-specific quirks to infer production PostgreSQL/Oracle semantics.
 
 ```sql
 CREATE TABLE IF NOT EXISTS raw_payment (
@@ -167,13 +167,13 @@ CREATE INDEX IF NOT EXISTS idx_payment_date
     ON raw_payment (business_date, id);
 ```
 
-Ràng buộc `PRIMARY KEY (business_date, payment_id)` cho phép kiểm tra idempotency theo ngày. Nếu một ngày nghiệp vụ có nhiều phiên bản xử lý logic được phép cùng tồn tại, khóa phải thêm `run_key` hoặc `snapshot_version` phù hợp.
+The `PRIMARY KEY (business_date, payment_id)` constraint enables testing idempotency per date. If multiple logical processing versions for the same business date are allowed to coexist, include `run_key` or `snapshot_version` in the key.
 
-Trong sample, tập nguồn được coi là **bất biến suốt một JobInstance**. Tại production, lọc bằng `business_date` không tự tạo snapshot transaction xuyên toàn bộ job: dữ liệu có thể bị thêm/sửa/xóa trong lúc paging. Cần snapshot/watermark và quy định update/delete/late-arrival rõ ràng.
+In this sample, the source dataset is treated as **immutable throughout a `JobInstance`**. In production, filtering by `business_date` does not automatically create a job-wide snapshot transaction: rows may be inserted, updated, or deleted during paging. Establish explicit snapshots/watermarks and rules for updates, deletes, and late arrivals.
 
-## 5. Mô hình Java và phép biến đổi thuần
+## 5. Java Model and Pure Transformation
 
-### 5.1. Hai DTO dạng record
+### 5.1. Two Record DTOs
 
 ```java
 public record RawPayment(
@@ -190,9 +190,9 @@ public record ReadyPayment(
         BigDecimal netAmount) {}
 ```
 
-Các component đều là immutable value trong ví dụ; processor có thể tạo output mới mà không sửa input. Khi record chứa list/entity mutable, cần kiểm tra shallow immutability và quyền sở hữu reference.
+All components are immutable values in this example; the processor creates a new output without mutating the input. When a record contains mutable lists or entities, inspect shallow immutability and reference ownership.
 
-### 5.2. Processor filter và tính phí
+### 5.2. Filtering and Fee-Calculating Processor
 
 ```java
 @Bean
@@ -201,7 +201,7 @@ ItemProcessor<RawPayment, ReadyPayment> paymentProcessor() {
 
     return item -> {
         if (!item.eligible()) {
-            return null; // Filter có chủ đích, không phải skip do exception.
+            return null; // Intentional filter, not an exception skip.
         }
 
         BigDecimal net = item.grossAmount()
@@ -217,13 +217,13 @@ ItemProcessor<RawPayment, ReadyPayment> paymentProcessor() {
 }
 ```
 
-Processor không lưu `currentPayment`, `lastAmount` hoặc `total` trong bean field. Giá trị chỉ thuộc một lần gọi `process`. Nếu chunk rollback rồi retry, cùng input sẽ cho cùng output, giảm nguy cơ side effect trùng.
+The processor stores no `currentPayment`, `lastAmount`, or `total` in bean fields. Values exist only for one `process` call. If a chunk rolls back and retries, the same input yields the same output, reducing duplicate side-effect risk.
 
-**Phân biệt filter với skip:** Processor trả `null` là filter bình thường, tăng `filterCount`. Nếu processor ném exception, step mặc định lỗi trừ khi cấu hình fault tolerance/skip/retry rõ ràng. Không dùng `try/catch` rồi im lặng trả `null` cho mọi lỗi vì như vậy biến lỗi dữ liệu/hạ tầng thành filter mà không có dấu vết.
+**Distinguish filtering from skipping:** returning `null` from a processor is normal filtering and increments `filterCount`. Throwing an exception fails the step by default unless explicit fault-tolerance/skip/retry rules apply. Never wrap errors in `try/catch` to silently return `null`, as that turns data or infrastructure failures into silent filters.
 
-## 6. Reader theo JobParameter và paging ổn định
+## 6. Parameterized Reader with Stable Paging
 
-`JdbcPagingItemReader` hỗ trợ đọc theo trang và lưu trạng thái theo `ItemStream`. Trong ví dụ, `businessDate` được truyền từ JobParameters:
+`JdbcPagingItemReader` reads page by page and tracks state via `ItemStream`. Here `businessDate` comes from `JobParameters`:
 
 ```java
 @Bean("rawPaymentReader")
@@ -254,20 +254,20 @@ JdbcPagingItemReader<RawPayment> rawPaymentReader(
 }
 ```
 
-Các điểm đáng chú ý:
+Notable points:
 
-- `@StepScope` cho phép late binding `businessDate` tại thời điểm thực thi step, không phải lúc Spring tạo ApplicationContext.
-- `name("rawPaymentReader")` giúp định danh trạng thái của reader trong `ExecutionContext`.
-- `sortKeys(Map.of("id", Order.ASCENDING))` tạo thứ tự paging theo khóa `id`; khóa sort phải đủ duy nhất để không bỏ sót/trùng khi phân trang.
-- `pageSize(2)` chỉ làm ví dụ dễ quan sát, **không** phải recommendation cho dữ liệu lớn.
-- Reader cần được Spring Batch gọi lifecycle `open/update/close` để checkpoint đúng; khai báo return type cụ thể giúp proxy `@StepScope` bộc lộ các hợp đồng `ItemStream`.
-- Dù chỉ chạy local/tuần tự, việc cố định đầu vào và chọn sort key đúng vẫn cần thiết để restart an toàn.
+- `@StepScope` enables late binding of `businessDate` when the step runs, rather than when Spring builds the `ApplicationContext`.
+- `name("rawPaymentReader")` names the reader's state key in `ExecutionContext`.
+- `sortKeys(Map.of("id", Order.ASCENDING))` orders paging by `id`; the sort key must be unique so pages never drop or duplicate rows.
+- `pageSize(2)` is purely for easy step-by-step observation—**not** a recommendation for large datasets.
+- Spring Batch must invoke the reader's `open/update/close` lifecycle for proper checkpointing; declaring the concrete return type ensures the `@StepScope` proxy exposes `ItemStream` contracts.
+- Even when running locally and sequentially, fixing the input set and choosing a proper sort key remain necessary for safe restarts.
 
-Với multi-threaded step, `@StepScope` **không tự cung cấp một reader cho mỗi thread** trong cùng `StepExecution`. Mẫu này trước hết dùng cho chunking tuần tự; không bật `TaskExecutor` cho nó khi chưa audit thread safety và checkpoint.
+In a multi-threaded step, `@StepScope` **does not give each thread its own reader** within the same `StepExecution`. This pattern targets sequential chunking first; do not attach a `TaskExecutor` to it without auditing thread safety and checkpoints.
 
-## 7. Writer idempotent bằng H2 MERGE
+## 7. Idempotent Writer via H2 `MERGE`
 
-Từng output item được upsert theo khóa `(business_date, payment_id)`:
+Each output item is upserted by `(business_date, payment_id)`:
 
 ```java
 @Bean("paymentWriter")
@@ -292,15 +292,15 @@ JdbcBatchItemWriter<ReadyPayment> paymentWriter(
 }
 ```
 
-**Vì sao dùng MERGE?** Nếu một item được ghi lại do retry/restart hoặc bài test chủ động nạp lại, đích chỉ có một hàng theo khóa. Lặp lại cùng item/same business date cho cùng dữ liệu cuối.
+**Why use `MERGE`?** If an item is written again due to retry, restart, or deliberate test replay, the target keeps only one row per key. Replaying the same item/business date produces the same final data.
 
-Đây là idempotency **ở tầng hàng DB**; nó không tự bảo đảm reader không bỏ sót item, dữ liệu nguồn bất biến, hoặc sự kiện ngoài DB (API, email, queue) đúng một lần. H2 `MERGE ... KEY` là cú pháp vendor-specific. Khi chuyển sang PostgreSQL, dùng `INSERT ... ON CONFLICT (...) DO UPDATE ...` và cân nhắc điều kiện version.
+This provides **DB row-level** idempotency; it does not automatically ensure the reader never drops items, that source data stays immutable, or that out-of-DB events (APIs, emails, queues) fire once. H2 `MERGE ... KEY` is vendor-specific syntax. When moving to PostgreSQL, use `INSERT ... ON CONFLICT (...) DO UPDATE ...` and consider version conditions.
 
-Nếu cần ghi business count thực, kiểm tra bảng đích. `StepExecution.writeCount` đếm item writer ghi nhận; với MERGE cập nhật lại một hàng đã tồn tại, writeCount không có nghĩa “số hàng mới được insert”.
+If you need real inserted-row business counts, query the target table. `StepExecution.writeCount` counts items passed through the writer; when `MERGE` updates an existing row, `writeCount` does not mean "newly inserted rows."
 
-## 8. Xây Step, Job và transaction
+## 8. Building the Step, Job, and Transaction
 
-### 8.1. Step tuần tự có commit interval 2
+### 8.1. Sequential Step with Commit Interval 2
 
 ```java
 @Bean("importPaymentsStep")
@@ -322,9 +322,9 @@ Step importPaymentsStep(
 }
 ```
 
-Cấu hình này không gọi `taskExecutor(...)`; các chunk chạy tuần tự theo cách mặc định. `chunk(2, transactionManager)` tạo các transaction chunk qua transaction manager được truyền vào. Nếu writer cùng DataSource và transaction manager phù hợp, ghi DB của chunk thất bại có thể rollback.
+This configuration omits `taskExecutor(...)`; chunks run sequentially by default. `chunk(2, transactionManager)` creates chunk transactions using the passed transaction manager. When the writer shares the `DataSource` and matching transaction manager, DB writes in a failed chunk roll back.
 
-Không cần `@JobScope` trên step. Các component cần late binding được tạo trong `@StepScope` như reader; bean `Step` là định nghĩa quá trình xử lý.
+There is no need for `@JobScope` on the step. Components needing late binding (such as the reader) use `@StepScope`; the `Step` bean defines the processing pipeline.
 
 ### 8.2. Job
 
@@ -340,11 +340,11 @@ Job localPaymentsJob(
 }
 ```
 
-Tên job và **identifying JobParameters** xác định `JobInstance`. Trong sample, dùng `businessDate` làm tham số identifying. Muốn xử lý lại cùng business date sau khi job đã COMPLETED, cần **chính sách JobInstance mới có chủ đích** (ví dụ thêm version identifying) và tách hoặc tái tạo dữ liệu đích đúng nghiệp vụ. Không chỉnh metadata tùy tiện để “chạy lại”.
+The job name and **identifying `JobParameters`** identify a `JobInstance`. Here `businessDate` is the identifying parameter. To reprocess the same business date after a job is `COMPLETED`, define an **explicit new `JobInstance` policy** (e.g., an identifying version parameter) and separate or rebuild target data per business rules. Never tamper with metadata manually just to "re-run."
 
-### 8.3. Cấu hình test runtime
+### 8.3. Test Runtime Configuration
 
-Với Spring Boot test, có thể đặt trực tiếp properties trong annotation:
+In Spring Boot tests, you can supply properties directly on the annotation:
 
 ```java
 @SpringBatchTest
@@ -357,17 +357,17 @@ Với Spring Boot test, có thể đặt trực tiếp properties trong annotati
         "spring.datasource.driver-class-name=org.h2.Driver"
     })
 class LocalChunkingIntegrationTest {
-    // Xem phần 9.
+    // See Section 9.
 }
 ```
 
-`spring.batch.job.enabled=false` tránh việc Spring Boot tự chạy job lúc khởi tạo ApplicationContext trước khi test kịp chuẩn bị fixture. `spring.batch.jdbc.initialize-schema=always` yêu cầu khởi tạo bảng metadata cho Spring Batch. Dự án cần cấu hình khác nếu đã tự quản lý migrations/batch schema.
+`spring.batch.job.enabled=false` prevents Spring Boot from auto-launching the job at `ApplicationContext` startup before tests seed fixtures. `spring.batch.jdbc.initialize-schema=always` creates the Spring Batch metadata tables. Use a different setting in projects managing migrations/batch schemas explicitly.
 
-## 9. Integration test với Spring Batch Test và JUnit 5
+## 9. Integration Testing with Spring Batch Test and JUnit 5
 
-Mục tiêu kiểm thử là xác nhận **cả metadata của framework lẫn trạng thái DB đã commit**. Không chỉ assert `JobExecution.getStatus() == COMPLETED`.
+The test goal is verifying **both framework metadata and committed DB state**—not merely asserting `JobExecution.getStatus() == COMPLETED`.
 
-### 9.1. Chuẩn bị fixture bằng JdbcTemplate
+### 9.1. Seeding Fixtures with `JdbcTemplate`
 
 ```java
 @Autowired JobLauncherTestUtils jobLauncherTestUtils;
@@ -376,7 +376,7 @@ Mục tiêu kiểm thử là xác nhận **cả metadata của framework lẫn t
 
 @BeforeEach
 void prepareData() {
-    // Chỉ chạy trên H2 test database chuyên dụng.
+    // Run only against a dedicated H2 test database.
     jobRepositoryTestUtils.removeJobExecutions();
 
     jdbc.execute("""
@@ -418,9 +418,9 @@ void prepareData() {
 }
 ```
 
-Đoạn `@BeforeEach` này nằm trong `LocalChunkingIntegrationTest` ở phần 8.3. Nó cố ý tạo schema nghiệp vụ tại chỗ để người học không phải thêm một file `schema.sql` mới. Trong project thật, nên dùng Flyway/Liquibase hoặc script fixture riêng; không chạy `removeJobExecutions()` trên repository production.
+This `@BeforeEach` lives inside `LocalChunkingIntegrationTest` from Section 8.3. It creates business tables inline so you do not need a separate `schema.sql` file. In real projects, use Flyway/Liquibase or dedicated fixture scripts; never call `removeJobExecutions()` on a production repository.
 
-### 9.2. Tạo JobParameters ổn định
+### 9.2. Creating Stable `JobParameters`
 
 ```java
 private JobParameters jobParameters() {
@@ -430,9 +430,9 @@ private JobParameters jobParameters() {
 }
 ```
 
-Tham số `businessDate` là **identifying**. Nếu cùng một JobInstance đã COMPLETED, launch lần nữa với đúng identifying parameters sẽ không tạo thêm một lần thực thi job tương tự.
+`businessDate` is **identifying**. Once that `JobInstance` is `COMPLETED`, launching again with identical identifying parameters will not start a second execution of the same instance.
 
-### 9.3. Kiểm tra JobExecution, StepExecution và dữ liệu đích
+### 9.3. Asserting `JobExecution`, `StepExecution`, and Target Data
 
 ```java
 @Test
@@ -476,9 +476,9 @@ void processesAndFiltersPayments() throws Exception {
 }
 ```
 
-Tại sao dùng `BigDecimal.compareTo` thay vì `equals`? `BigDecimal.equals` còn so cả scale; một cột `DECIMAL(18,2)` hoặc JDBC driver có thể trả giá trị với scale khác nhưng số học tương đương. `compareTo == 0` kiểm tra đúng giá trị.
+Why use `BigDecimal.compareTo` instead of `equals`? `BigDecimal.equals` compares scale too; a `DECIMAL(18,2)` column or JDBC driver might return a numerically equal value with a different scale. `compareTo == 0` checks numeric equality.
 
-**Kiểm thử nghiệp vụ nên theo từng currency:** Trong sản phẩm thật, tính riêng `USD = 210.70` và `VND = 78.40`, không cộng hai đơn vị làm số báo cáo. Ví dụ kiểm tra bổ sung:
+**Business assertions should separate currencies:** In real products, assert `USD = 210.70` and `VND = 78.40` separately rather than summing across currencies. Additional check example:
 
 ```java
 BigDecimal usd = jdbc.queryForObject("""
@@ -490,7 +490,7 @@ BigDecimal usd = jdbc.queryForObject("""
 assertEquals(0, new BigDecimal("210.70").compareTo(usd));
 ```
 
-### 9.4. Kỳ vọng JobInstance đã COMPLETED không được launch lại
+### 9.4. Expecting a `COMPLETED` `JobInstance` Cannot Re-Launch
 
 ```java
 @Test
@@ -506,9 +506,9 @@ void doesNotLaunchCompletedInstanceTwice() throws Exception {
 }
 ```
 
-Đây là **hành vi JobRepository chuẩn** khi cố launch cùng JobInstance đã hoàn tất, không phải lỗi của reader/writer. Nếu test runner đã xóa metadata trong `@BeforeEach` thì ca này bắt đầu với repository sạch. Đừng diễn giải việc đổi `run.id` tùy tiện thành “restart”; khi tham số identifying thay đổi, đó là **JobInstance khác**.
+This is **standard `JobRepository` behavior** when attempting to re-launch an already-completed `JobInstance`, not a reader/writer bug. Because `@BeforeEach` cleared metadata beforehand, this test starts with a clean repository. Never treat changing a random `run.id` as a "restart"—changing identifying parameters creates a **different `JobInstance`**.
 
-### 9.5. Trường hợp đầu vào rỗng
+### 9.5. Empty Input Case
 
 ```java
 @Test
@@ -530,24 +530,24 @@ void completesWithEmptyInput() throws Exception {
 }
 ```
 
-Tùy nghiệp vụ, input rỗng có thể hợp lệ hoặc là dấu hiệu upstream lỗi. Sample cho phép job COMPLETED; trong production, có thể cần bước validate và fail job nếu kỳ vọng tối thiểu N bản ghi.
+Depending on business rules, empty input may be valid or signal an upstream failure. The sample lets the job end `COMPLETED`; in production, you may add a validation step to fail if at least N records are expected.
 
-## 10. Kiểm thử transaction rollback và restart có chủ đích
+## 10. Deliberate Testing of Transaction Rollback and Restart
 
-Đoạn happy path chỉ chứng minh kết quả khi **không có lỗi**. Một chunk-oriented job dùng trong production phải được thử khi writer lỗi sau một hoặc nhiều chunk đã commit.
+The happy path only verifies execution when **no errors occur**. A production chunk-oriented job must be tested when the writer fails after one or more chunks have already committed.
 
-### 10.1. Kịch bản fail-once
+### 10.1. Fail-Once Scenario
 
-Với `chunk(2)`, sáu input và một item filter:
+With `chunk(2)`, six inputs, and one filtered item:
 
-1. Chunk đầu đọc item 1, 2 và commit hai hàng đích.
-2. Chunk tiếp theo đọc 3, 4; item 3 được filter.
-3. Test writer **ném lỗi một lần** khi nhìn thấy output item 4, trước khi delegate ghi chunk đó.
-4. Job lần đầu kết thúc `FAILED`; các hàng của chunk đã commit trước đó vẫn còn.
-5. Launch lại **cùng identifying JobParameters** sau khi writer không ném lỗi nữa.
-6. Spring Batch dùng `JobRepository`/reader checkpoint để tiếp tục; output cuối phải chứa đúng năm payment hợp lệ, không trùng, không thiếu.
+1. The first chunk reads items 1 and 2 and commits two target rows.
+2. The next chunk reads 3 and 4; item 3 is filtered.
+3. The test writer **throws once** upon seeing output item 4, before delegating the chunk write.
+4. The first job run finishes `FAILED`; rows from the previously committed chunk remain.
+5. Re-launch with the **same identifying `JobParameters`** once the writer no longer throws.
+6. Spring Batch uses `JobRepository`/reader checkpoints to resume; final output must hold all five valid payments with no duplicates and no missing rows.
 
-Một writer decorator dùng để mô phỏng lỗi **trong test profile**:
+A writer decorator simulating failure **in a test profile**:
 
 ```java
 final class FailOnceOnPaymentWriter
@@ -580,18 +580,18 @@ final class FailOnceOnPaymentWriter
 }
 ```
 
-Cách sử dụng trong test:
+How to use it in tests:
 
-- Tạo `AtomicBoolean(true)` trong cấu hình test có vòng đời bao trùm **hai lần launch**.
-- Bọc bean `paymentWriter` gốc bằng `FailOnceOnPaymentWriter` và inject **decorator** vào step thay cho writer gốc. Có thể dùng profile test và qualifier riêng để tránh vòng phụ thuộc bean.
-- Lần đầu writer ném lỗi ở chunk chứa item 4; lần thứ hai switch đã chuyển sang `false` nên delegate chạy bình thường.
-- Không đưa fault injector vào cấu hình production và không đặt một ngoại lệ chưa kiểm soát trong processor để mô phỏng lỗi database commit.
+- Create an `AtomicBoolean(true)` in test configuration spanning **both launches**.
+- Wrap the original `paymentWriter` bean in `FailOnceOnPaymentWriter` and inject the **decorator** into the step instead of the raw writer. Use a test profile and distinct qualifier to avoid circular bean references.
+- On the first launch, the writer throws on the chunk containing item 4; on the second launch, the flag has flipped to `false`, so the delegate proceeds normally.
+- Never include fault injectors in production config, and never throw an unhandled exception inside the processor to simulate a database commit failure.
 
-**Đây là test fixture bổ sung, chưa được wiring vào code ví dụ mặc định.** Nếu muốn chạy test này, cấu hình một bean decorator cho test một cách rõ ràng; không chỉ sao chép class rồi kỳ vọng Spring Batch tự gọi nó.
+**This is an optional test fixture, not wired into the default example config.** To run this test, declare the decorator bean explicitly for tests rather than copying the class and expecting Spring Batch to invoke it automatically.
 
-### 10.2. Assertions sau fail và restart
+### 10.2. Assertions After Failure and Restart
 
-Kịch bản assertion (khi test đã wire decorator):
+Assertion flow (once the test wires the decorator):
 
 ```java
 JobParameters parameters = jobParameters();
@@ -599,8 +599,8 @@ JobParameters parameters = jobParameters();
 JobExecution first = jobLauncherTestUtils.launchJob(parameters);
 assertEquals(BatchStatus.FAILED, first.getStatus());
 
-// Kết quả đã commit trước lỗi; kiểm tra riêng, không suy từ
-// trạng thái FAILED rằng database phải trống.
+// Results already committed before failure; check explicitly rather than
+// assuming FAILED status means the database must be empty.
 Long rowsAfterFailure = jdbc.queryForObject(
         "SELECT COUNT(*) FROM payment_result",
         Long.class);
@@ -615,31 +615,31 @@ Long rowsAfterRestart = jdbc.queryForObject(
 assertEquals(5L, rowsAfterRestart);
 ```
 
-Kết quả `2` sau lần lỗi phụ thuộc chính xác **vị trí fault injection**, commit interval và transaction wiring đã mô tả. Nếu lỗi được tiêm sau một side effect bên ngoài transaction, kiểm thử phải tính đến khả năng side effect đã xảy ra. Không hard-code kỳ vọng `2` trong các kịch bản lỗi khác.
+The count `2` after the failure depends specifically on the **fault injection point**, commit interval, and transaction wiring described. If the error is injected after an out-of-transaction side effect, tests must account for that side effect already having happened. Never hard-code `2` across different failure scenarios.
 
-### 10.3. Những điều cần xác minh ngoài JobStatus
+### 10.3. What Else to Verify Beyond `JobStatus`
 
-| Tình huống | Phải xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Writer lỗi trước commit | Những write trong chunk lỗi được rollback trên cùng transaction |
-| Lỗi sau một chunk đã commit | Dữ liệu của chunk cũ vẫn còn; restart không xóa nhầm |
-| Retry xử lý lại item | Unique key/idempotency ngăn side effect trùng |
-| Reader paging restart | Bắt đầu ở vị trí checkpoint đúng, không skip vì nguồn đổi |
-| Hai lần launch cùng JobInstance | Lần `FAILED` có thể restart; lần `COMPLETED` không được launch lại cùng identifying parameters |
-| Process bị kill thay vì ném exception | Có thể cần cơ chế phục hồi `STARTED`/`UNKNOWN`/abandoned theo quy trình vận hành phù hợp; không tự sửa metadata tùy tiện |
-| API/file/message ngoài transaction | Idempotency key/outbox hoặc compensation; rollback DB không tự hoàn tác ngoại tác |
+| Writer fails before commit | Writes in the failing chunk roll back within the same transaction |
+| Failure after an earlier committed chunk | Earlier chunk data remains; restart does not wipe it accidentally |
+| Retry re-processes items | Unique keys / idempotency prevent duplicate side effects |
+| Paging reader restart | Resumes at exact checkpoint without skipping due to source mutations |
+| Two launches of same `JobInstance` | `FAILED` run can restart; `COMPLETED` run cannot re-launch with same identifying parameters |
+| Process killed instead of throwing exception | May require operational recovery of `STARTED`/`UNKNOWN`/abandoned runs per runbook; never edit metadata recklessly |
+| Out-of-transaction API/file/message | Idempotency keys/outbox or compensation; DB rollback does not undo external side effects |
 
-## 11. Phân biệt filter, skip, retry và rollback
+## 11. Distinguishing Filter, Skip, Retry, and Rollback
 
-| Cơ chế | Cách kích hoạt | Điều muốn kiểm thử |
+| Mechanism | Trigger | What to test |
 | --- | --- | --- |
-| **Filter** | `ItemProcessor` trả `null` | `filterCount` tăng, item không được gửi tới writer |
-| **Skip** | Exception thuộc loại cấu hình `skip(...)`, trong giới hạn `skipLimit(...)` | Item lỗi được bỏ qua có kiểm soát; `read/process/writeSkipCount` phù hợp |
-| **Retry** | Exception thuộc loại cấu hình `retry(...)`, trong giới hạn `retryLimit(...)` | Transient error được thử lại; không tạo dữ liệu trùng |
-| **Rollback** | Transaction chunk bị hủy khi lỗi/rollback policy | Những thao tác DB cùng transaction không tồn tại sau rollback |
-| **Restart** | Launch lại JobInstance bị lỗi qua `JobRepository` | Reader khôi phục checkpoint, output cuối đầy đủ |
+| **Filter** | `ItemProcessor` returns `null` | `filterCount` increments; item never reaches writer |
+| **Skip** | Exception configured in `skip(...)` within `skipLimit(...)` | Failing item bypassed safely; `read/process/writeSkipCount` accurate |
+| **Retry** | Exception configured in `retry(...)` within `retryLimit(...)` | Transient error retried; no duplicated data |
+| **Rollback** | Chunk transaction aborted on error/rollback policy | Same-transaction DB writes do not persist after rollback |
+| **Restart** | Re-launching a failed `JobInstance` via `JobRepository` | Reader restores checkpoint; final output complete |
 
-**Ví dụ mở rộng** nếu muốn test fault tolerance:
+**Extension snippet** if testing fault tolerance:
 
 ```java
 new StepBuilder("importPayments", jobRepository)
@@ -655,15 +655,15 @@ new StepBuilder("importPayments", jobRepository)
         .build();
 ```
 
-Hai exception class chỉ nhằm minh họa policy: `DeadlockLoserDataAccessException` là exception của Spring DAO; `BusinessValidationException` là loại giả định do ứng dụng tự định nghĩa. Không dùng `skip(Exception.class)` hoặc retry vô hạn để che mọi lỗi. Cần bảo đảm lỗi skip/retry thực tế được ném ở tầng tương ứng và có tác dụng đúng với transaction manager.
+Both exception classes merely illustrate policy setup: `DeadlockLoserDataAccessException` is a Spring DAO exception; `BusinessValidationException` is a hypothetical application-defined exception. Never use `skip(Exception.class)` or unbounded retries to hide all failures. Ensure real skip/retry exceptions are thrown at the right layer and interact properly with the transaction manager.
 
-> Lưu ý: Chỉ thêm fault tolerance khi cần; code sample chính không khai báo skip/retry, vì vậy các lỗi unexpected sẽ khiến job fail, phù hợp để test restart.
+> Note: Add fault tolerance only when needed; the main sample omits skip/retry so unexpected errors fail the job cleanly for restart testing.
 
-## 12. Kiểm thử metadata và đối soát dữ liệu
+## 12. Checking Metadata and Reconciling Data
 
-Đôi khi `JobExecution` báo COMPLETED nhưng đầu ra vẫn sai vì query, business rule hoặc upstream dữ liệu biến đổi. Kết hợp cả hai lớp xác minh.
+Sometimes `JobExecution` reports `COMPLETED` yet outputs are still wrong due to query bugs, business logic bugs, or mutating upstream data. Combine both verification layers.
 
-### 12.1. Metadata query
+### 12.1. Metadata Query
 
 ```sql
 SELECT STEP_EXECUTION_ID,
@@ -680,11 +680,11 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Bảng này chứa số đếm và trạng thái `StepExecution`. Với sample một step và một JobExecution, bạn thường thấy một row tên `importPayments`.
+This table holds `StepExecution` counts and status. For a single-step sample and one `JobExecution`, you typically see one row named `importPayments`.
 
-Nếu job restart, cùng JobInstance có thể có **nhiều JobExecution và StepExecution**. Đừng cộng bừa `readCount` của tất cả lần chạy để suy ra số business item duy nhất; hãy lấy kết quả DB theo business key, snapshot/run key và trạng thái cuối.
+Across restarts, the same `JobInstance` can accumulate **multiple `JobExecution`s and `StepExecution`s**. Never sum `readCount` across all runs to compute unique business items; verify DB results by business key, snapshot/run key, and final state.
 
-### 12.2. Đối soát theo currency
+### 12.2. Per-Currency Reconciliation
 
 ```sql
 SELECT currency,
@@ -696,16 +696,16 @@ GROUP BY currency
 ORDER BY currency;
 ```
 
-Kỳ vọng đối với fixture:
+Expected fixture results:
 
 | Currency | Item count | Net total |
 | --- | ---: | ---: |
 | USD | 4 | 210.70 |
 | VND | 1 | 78.40 |
 
-Đây là báo cáo đúng đơn vị, khác với checksum cộng mọi currency. Trong production, thêm business dimension như tenant, exchange-rate version hoặc account khi cần.
+This reports totals cleanly by currency unit, unlike the cross-currency checksum. In production, include business dimensions such as tenant, exchange-rate version, or account as needed.
 
-### 12.3. Đối chiếu độ phủ ID
+### 12.3. ID Coverage Reconciliation
 
 ```sql
 SELECT p.id
@@ -718,80 +718,80 @@ WHERE p.business_date = '2026-11-25'
   AND r.payment_id IS NULL;
 ```
 
-Truy vấn phải trả **0 hàng** nếu mọi item hợp lệ đã được ghi. Nếu chỉ kiểm tra `COUNT(*)`, có thể bỏ sót một item nhưng ghi trùng một item khác rồi count vẫn tình cờ bằng nhau khi không có constraint phù hợp. Đối chiếu theo business key mạnh hơn.
+This query must return **0 rows** when all valid items have been written. Relying solely on `COUNT(*)` could miss one item while duplicating another so counts happen to match without constraints. Reconciling by business key is far stronger.
 
-## 13. Benchmark local chunking: từ đúng sang nhanh
+## 13. Benchmarking Local Chunking: From Correct to Fast
 
-Chỉ tối ưu hiệu năng khi test tính đúng đã pass. Local chunking tuần tự là **baseline** quan trọng để so sánh với multi-threaded step, parallel steps, local/remote partitioning.
+Optimize performance only after correctness tests pass. Sequential local chunking serves as the essential **baseline** for comparing multi-threaded steps, parallel steps, and local/remote partitioning.
 
-### Các thay đổi nên thử có kiểm soát
+### Controlled Experiments to Try
 
-| Thí nghiệm | Giữ nguyên | Quan sát |
+| Experiment | Hold constant | Observe |
 | --- | --- | --- |
-| `chunkSize` 50 → 200 → 500 | Cùng snapshot, processor, writer, index | Commit count, lock time, CPU, heap, job duration |
-| `pageSize` 100 → 500 → 1.000 | Cùng input/sort key | Số round trip DB, memory, restart |
-| Đổi JDBC batch strategy | Cùng schema và business result | DB throughput, contention, statement time |
-| Tối ưu query/index | Cùng tập item | Read latency, execution plan, pool load |
-| Tăng thread sau khi đã audit an toàn | Cùng correctness invariants | Throughput, race, restart, DB saturation |
-| Partition theo dải ID độc lập | Cùng nguồn và business key | Data skew, metadata overhead, checkpoint từng partition |
+| `chunkSize` 50 → 200 → 500 | Same snapshot, processor, writer, indexes | Commit count, lock time, CPU, heap, job duration |
+| `pageSize` 100 → 500 → 1,000 | Same input and sort key | DB round-trips, memory, restart behavior |
+| Change JDBC batch strategy | Same schema and business result | DB throughput, contention, statement time |
+| Optimize queries/indexes | Same item set | Read latency, execution plan, pool load |
+| Raise threads after safety audit | Same correctness invariants | Throughput, races, restarts, DB saturation |
+| Partition by independent ID ranges | Same source and business key | Data skew, metadata overhead, per-partition checkpoints |
 
-Không suy ra `chunkSize=1.000` là “một transaction gồm chính xác 1.000 row ghi mới”: filter, EOF, skip/retry và writer UPSERT thay đổi số lượng thực. Tăng chunk size có thể giảm commit overhead nhưng làm transaction dài, tốn memory và tăng rollback cost.
+Never interpret `chunkSize=1,000` as "a transaction containing exactly 1,000 newly inserted rows": filtering, EOF, skips/retries, and writer upserts alter actual counts. Larger chunks can lower commit overhead while prolonging transactions, increasing memory usage, and raising rollback cost.
 
-### Chỉ số cần thu
+### Metrics to Collect
 
-- End-to-end `JobExecution` duration và thời gian `importPayments`.
+- End-to-end `JobExecution` duration and `importPayments` runtime.
 - `readCount`, `filterCount`, `writeCount`, `commitCount`, `rollbackCount`, `skipCount`.
-- CPU, heap allocation/GC, DB pool active/pending, query latency, lock wait.
-- Số hàng đích thực, số business key thiếu/trùng, checksum/tổng theo currency.
-- Thời gian từ job fail tới restart thành công; lượng công việc phải làm lại.
+- CPU, heap allocation/GC, active/pending DB pool connections, query latency, lock waits.
+- Actual target row count, missing/duplicate business keys, checksums/totals per currency.
+- Recovery duration from job failure to successful restart; amount of reprocessed work.
 
-### Vì sao không bật `TaskExecutor` ngay trong sample?
+### Why Is `TaskExecutor` Not Enabled Right Away in the Sample?
 
-Multi-threaded step có thể gọi reader/writer trên nhiều thread trong **cùng StepExecution**. Reader paging có state; `@StepScope` không tự cho mỗi thread một reader. Nếu chưa chứng minh concurrency và checkpoint an toàn, chỉ gắn `.taskExecutor(executor)` có thể tạo race hoặc bỏ sót item khi chunks commit khác thứ tự.
+A multi-threaded step can invoke the reader and writer across multiple threads within **the same `StepExecution`**. Paging readers hold state; `@StepScope` does not give each thread its own reader. Without proving concurrency and checkpoint safety first, merely adding `.taskExecutor(executor)` can introduce races or drop items when chunks commit out of order.
 
-Khi workload lớn thật, đánh giá local partitioning (mỗi partition có `StepExecution` và reader state riêng), multi-threaded step (chỉ khi reader/writer có hợp đồng concurrent phù hợp), parallel steps (công đoạn nghiệp vụ độc lập), hoặc remote chunking/partitioning nếu phải phân tán qua nhiều host. Chọn theo bottleneck, không theo số thread mong muốn.
+For truly large workloads, evaluate local partitioning (each partition owns its `StepExecution` and reader state), multi-threaded steps (only when reader/writer have safe concurrent contracts), parallel steps (independent business stages), or remote chunking/partitioning across hosts. Choose based on the bottleneck, not desired thread count.
 
-## 14. Những lỗi thường gặp khi chạy sample
+## 14. Common Issues When Running the Sample
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Job đã chạy trước khi fixture được seed | Boot tự launch job khi startup | `spring.batch.job.enabled=false` trong test |
-| Lỗi không tìm thấy bảng `BATCH_JOB_INSTANCE` | Schema Spring Batch metadata chưa khởi tạo | Bật initialize-schema cho H2 hoặc chạy migrations đúng |
-| `@StepScope` reader không nhận `businessDate` | Chạy bean ngoài StepExecution context, thiếu JobParameters | Launch qua JobLauncher/TestUtils; kiểm tra tên tham số |
-| Paging reader đọc trùng hoặc thiếu | Sort key không duy nhất, nguồn thay đổi giữa các page | Dùng unique sort key, snapshot/watermark |
-| `writeCount` khác số row mới | Writer UPSERT hoặc filter/skip | Kiểm tra bảng đích theo business key |
-| Job thứ hai báo `JobInstanceAlreadyCompleteException` | Cùng identifying JobParameters với JobInstance đã COMPLETED | Tạo lần xử lý logic mới có chủ đích hoặc reset repo trong test cô lập |
-| Restart không được dữ liệu mong muốn | Source thay đổi, checkpoint sai, new JobInstance vô tình | Giữ nguồn/snapshot, tham số identifying ổn định |
-| Writer lỗi nhưng đã có row đích | Chunk trước đã commit hoặc side effect ngoài transaction | Kiểm tra transaction boundary và idempotency |
-| Query H2 chạy, PostgreSQL báo syntax error | `MERGE ... KEY(...)` dành cho H2 | Viết upsert theo dialect production |
-| Test có tổng tiền khác mong đợi | Rule rounding/filter/data fixture không khớp | So sánh per-item, per-currency và BigDecimal bằng compareTo |
-| Nhiều test dùng cùng in-memory DB gây trùng key | Metadata/fixture không được tách, test chạy song song | Test DB riêng, cleanup có kiểm soát, không parallelize cùng fixture |
+| Job ran before fixture was seeded | Boot auto-launched job at startup | Set `spring.batch.job.enabled=false` in tests |
+| Missing table `BATCH_JOB_INSTANCE` error | Spring Batch metadata schema not initialized | Enable initialize-schema for H2 or run proper migrations |
+| `@StepScope` reader misses `businessDate` | Bean invoked outside `StepExecution` context or missing `JobParameters` | Launch via `JobLauncher`/TestUtils; verify parameter name |
+| Paging reader misses or duplicates rows | Non-unique sort key or source changed mid-paging | Use unique sort key and snapshot/watermark |
+| `writeCount` differs from new row count | Writer uses UPSERT or filters/skips ran | Check target table by business key |
+| Second job throws `JobInstanceAlreadyCompleteException` | Identical identifying `JobParameters` on an already `COMPLETED` `JobInstance` | Create a deliberate new logical run or reset test repo in isolation |
+| Restart produces unexpected data | Source mutated, broken checkpoint, or accidental new `JobInstance` | Keep source/snapshot and identifying parameters stable |
+| Writer fails yet target rows exist | Earlier chunk committed or out-of-transaction side effect | Audit transaction boundaries and idempotency |
+| Query works on H2, syntax error on PostgreSQL | `MERGE ... KEY(...)` is H2-specific | Write upsert in production dialect |
+| Test total differs from expected | Rounding/filtering/fixture mismatch | Compare per item, per currency, and use `BigDecimal.compareTo` |
+| Multiple tests hit duplicate keys in same in-memory DB | Shared metadata/fixtures across parallel tests | Isolate test DBs, clean up properly, avoid parallelizing shared fixtures |
 
-## 15. Checklist hoàn thành bài mẫu
+## 15. Sample Completion Checklist
 
-- [ ] Có một `Job` với đúng một chunk-oriented `Step` tuần tự (không vô tình bật `TaskExecutor`).
-- [ ] `ItemReader` có thứ tự ổn định, dữ liệu đầu vào được xác định và reader tham gia ItemStream/checkpoint.
-- [ ] Processor stateless, dùng local variables, filter bằng `null` theo quy tắc minh bạch.
-- [ ] Writer có unique key/idempotency phù hợp với cách retry/restart.
-- [ ] `chunkSize` và transaction manager được cấu hình rõ; không nhầm commit interval với concurrency.
-- [ ] Test dùng `@SpringBatchTest`, `JobLauncherTestUtils`, repository metadata riêng và datasource H2 riêng.
-- [ ] Happy path assert `JobExecution`/`StepExecution` status, `readCount`, `filterCount`, `writeCount`.
-- [ ] Test kiểm tra dữ liệu DB cuối cùng: row count, business key, net amount theo currency.
-- [ ] Test input rỗng, repeated JobInstance, fault injection trước commit và restart cùng identifying JobParameters.
-- [ ] Không dựa vào counter trong processor hoặc singleton để kết luận bao nhiêu item đã commit.
-- [ ] Không chạy thử `removeJobExecutions()` hoặc `DELETE` fixture trên database production.
-- [ ] Đã đo baseline và có tiêu chí quyết định khi nào chuyển sang multi-threaded step/partitioning.
-- [ ] Test fault injection được giới hạn trong profile test và tắt hoàn toàn khi deploy.
+- [ ] Have a `Job` with one sequential chunk-oriented `Step` (no accidental `TaskExecutor`).
+- [ ] `ItemReader` has deterministic ordering, fixed input scope, and participates in `ItemStream`/checkpointing.
+- [ ] Processor is stateless, uses local variables, and filters with `null` per explicit rules.
+- [ ] Writer enforces unique keys / idempotency aligned with retry/restart.
+- [ ] `chunkSize` and transaction manager are clearly configured; commit interval is never confused with concurrency.
+- [ ] Tests use `@SpringBatchTest`, `JobLauncherTestUtils`, isolated repository metadata, and dedicated H2 datasource.
+- [ ] Happy path asserts `JobExecution`/`StepExecution` status, `readCount`, `filterCount`, and `writeCount`.
+- [ ] Tests verify final DB data: row counts, business keys, and per-currency net amounts.
+- [ ] Tested empty input, repeated `JobInstance`, pre-commit fault injection, and restart with identical identifying `JobParameters`.
+- [ ] Never rely on processor or singleton counters to determine how many items committed.
+- [ ] Never run `removeJobExecutions()` or fixture `DELETE` statements against production databases.
+- [ ] Measured baseline and defined criteria for switching to multi-threaded steps or partitioning.
+- [ ] Fault-injection test beans remain strictly confined to test profiles and disabled in deployments.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): chu trình reader/processor/writer và commit interval.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest`, `JobLauncherTestUtils` và kiểm thử Job/Step.
-- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html): transaction, step builder và listener.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): điều kiện chuyển từ local chunking tuần tự sang multi-threaded step/partitioning.
-- [Spring Batch 5.2 — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html): `@StepScope`, JobParameters và ExecutionContext.
-- [Spring Batch 5.2 API — JdbcPagingItemReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/database/JdbcPagingItemReader.html): paging, sort key, restart và thread safety.
-- [Spring Batch 5.2 API — JdbcBatchItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/database/JdbcBatchItemWriter.html): ghi JDBC batch.
-- [Spring Batch 5.2 API — JobRepositoryTestUtils](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/test/JobRepositoryTestUtils.html): hỗ trợ cleanup metadata của test.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): reader/processor/writer cycle and commit intervals.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest`, `JobLauncherTestUtils`, and Job/Step testing.
+- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html): transactions, step builders, and listeners.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): prerequisites for moving from sequential local chunking to multi-threaded steps or partitioning.
+- [Spring Batch 5.2 — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html): `@StepScope`, `JobParameters`, and `ExecutionContext`.
+- [Spring Batch 5.2 API — JdbcPagingItemReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/database/JdbcPagingItemReader.html): paging, sort keys, restarts, and thread safety.
+- [Spring Batch 5.2 API — JdbcBatchItemWriter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/database/JdbcBatchItemWriter.html): JDBC batch writing.
+- [Spring Batch 5.2 API — JobRepositoryTestUtils](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/test/JobRepositoryTestUtils.html): test metadata cleanup helpers.
 
-**Điều cần nhớ:** Một sample local chunking hữu ích phải **dự đoán được dữ liệu đầu ra** và có kiểm thử tự động ở cả hai lớp: metadata `Job/StepExecution` và kết quả đã commit trong database. Bắt đầu từ chunk-oriented step tuần tự, processor stateless, writer idempotent và nguồn có thứ tự/snapshot; sau đó kiểm thử filter, rollback và restart trước khi tăng concurrency. **Job COMPLETED không đủ chứng minh dữ liệu đúng** — hãy kiểm tra bằng khóa nghiệp vụ, transaction và các phép đối soát thực tế.
+**Takeaway:** A useful local chunking sample must have **predictable outputs** and automated tests across both layers: `Job/StepExecution` metadata and committed database results. Start with a sequential chunk-oriented step, stateless processor, idempotent writer, and ordered/snapshotted source; then test filtering, rollbacks, and restarts before raising concurrency. **`Job COMPLETED` alone is not proof of correct data**—verify using business keys, transactions, and real reconciliation checks.

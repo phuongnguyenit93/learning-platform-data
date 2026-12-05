@@ -1,55 +1,55 @@
-# Chọn ranh giới giao dịch cho truy vấn đọc hoặc ghi tự khai báo
+# Choosing Transaction Boundaries for Custom Read or Write Queries
 
-Khi dùng Spring Data Neo4j (SDN), ứng dụng có thể khai báo Cypher trực tiếp bằng `@Query`, thực thi truy vấn qua `Neo4jClient` hoặc dùng `Neo4jTemplate`. Các API này cho phép kiểm soát truy vấn linh hoạt, nhưng người viết phải xác định rõ truy vấn chỉ đọc hay có thay đổi graph và giao dịch cần bao trùm những thao tác nào.
+When using Spring Data Neo4j (SDN), an application can declare Cypher directly with `@Query`, execute queries via `Neo4jClient`, or use `Neo4jTemplate`. These APIs give flexible control over queries, but the author must clearly specify whether a query is read-only or modifies the graph and which operations a transaction should span.
 
-Quy tắc thực hành là đặt ranh giới transaction theo nghiệp vụ ở tầng service. Với một nghiệp vụ chỉ đọc, dùng `@Transactional(readOnly = true)`. Với nghiệp vụ ghi hoặc kết hợp đọc và ghi, dùng `@Transactional` mặc định ở chế độ read/write. Đặc biệt, đừng cho rằng SDN tự phân tích Cypher để nhận ra một `@Query` chỉ đọc: truy vấn tùy chỉnh được giả định là có thể ghi, vì `MERGE`, procedure hoặc phần truy vấn lồng có thể thay đổi dữ liệu.
+The practical rule is to place transaction boundaries according to business workflows in the service layer. For a read-only workflow, use `@Transactional(readOnly = true)`. For write workflows or combined read/write workflows, use the default `@Transactional` in read/write mode. Crucially, do not assume SDN parses Cypher to recognize that a `@Query` is read-only: custom queries are assumed potentially write-capable because `MERGE`, procedures, or nested subqueries may mutate data.
 
-## 1. Transaction có vai trò gì khi chạy Cypher tùy chỉnh?
+## 1. What Role Do Transactions Play When Running Custom Cypher?
 
-Neo4j thực thi thay đổi dữ liệu trong transaction. Một transaction nhóm một hoặc nhiều câu lệnh thành một đơn vị công việc: nếu tất cả thành công thì commit; nếu có lỗi làm transaction rollback thì các thay đổi trong transaction được hoàn tác.
+Neo4j executes data modifications inside transactions. A transaction groups one or more statements into a single unit of work: if all succeed, it commits; if an error triggers a rollback, changes made within the transaction are undone.
 
-Ví dụ nghiệp vụ xuất bản phim có thể gồm:
+For example, a movie publishing workflow might consist of:
 
-1. Tìm phim theo ID.
-2. Đổi trạng thái phim thành `PUBLISHED`.
-3. Ghi một node sự kiện kiểm toán `AuditEvent`.
-4. Trả thông tin phim đã cập nhật.
+1. Finding the movie by ID.
+2. Updating the movie status to `PUBLISHED`.
+3. Writing an `AuditEvent` node.
+4. Returning the updated movie details.
 
-Nếu bước ghi sự kiện thất bại, ứng dụng thường muốn thay đổi trạng thái phim cũng rollback. Đặt transaction ở service giúp cả hai thao tác repository hoặc Cypher tham gia cùng một đơn vị công việc.
+If writing the audit event fails, the application typically wants the movie status change to roll back as well. Placing the transaction at the service layer allows both repository or Cypher operations to participate in the same unit of work.
 
 ```mermaid
 flowchart TD
-    A["Service: publishMovie()"] --> B["Bắt đầu transaction read/write"]
-    B --> C["Chạy Cypher cập nhật Movie"]
-    C --> D["Ghi AuditEvent"]
-    D --> E{"Mọi bước thành công?"}
-    E -->|"Có"| F["COMMIT"]
-    E -->|"Không"| G["ROLLBACK"]
+    A["Service: publishMovie()"] --> B["Start read/write transaction"]
+    B --> C["Run Cypher to update Movie"]
+    C --> D["Write AuditEvent"]
+    D --> E{"All steps succeeded?"}
+    E -->|"Yes"| F["COMMIT"]
+    E -->|"No"| G["ROLLBACK"]
 ```
 
-Transaction giúp giữ tính nguyên tử cho các thao tác Neo4j tham gia cùng transaction manager. Nó không tự bao trùm lời gọi HTTP, gửi email hoặc ghi vào một hệ thống khác. Nếu nghiệp vụ có side effect ngoài Neo4j, cần thiết kế outbox, event sau commit hoặc một quy trình bù trừ phù hợp.
+Transactions maintain atomicity across Neo4j operations participating in the same transaction manager. They do not automatically cover HTTP calls, sending emails, or writing to another external system. If a workflow has side effects outside Neo4j, design an outbox, post-commit events, or an appropriate compensating process.
 
-## 2. Phân biệt truy vấn đọc và truy vấn ghi
+## 2. Distinguishing Read Queries from Write Queries
 
-Không thể chỉ nhìn tên phương thức để kết luận loại transaction. Cần đọc toàn bộ Cypher, kể cả procedure được gọi.
+You cannot judge the transaction type from the method name alone. Read the entire Cypher statement, including any procedures invoked.
 
-| Thành phần Cypher | Ý nghĩa thường gặp | Loại transaction |
+| Cypher Element | Typical Meaning | Transaction Type |
 |---|---|---|
-| `MATCH ... RETURN` | Tìm và đọc dữ liệu | Read-only |
-| `OPTIONAL MATCH ... RETURN` | Đọc dữ liệu có thể không có quan hệ khớp | Read-only |
-| `CREATE`, `MERGE` | Tạo node hoặc relationship | Read/write |
-| `SET`, `REMOVE` | Thay đổi property hoặc label | Read/write |
-| `DELETE`, `DETACH DELETE` | Xóa relationship hoặc node | Read/write |
-| `CALL` procedure | Phụ thuộc hành vi procedure | Phải kiểm tra; có thể read hoặc write |
-| `MATCH` rồi `SET` và `RETURN` | Đọc, cập nhật và trả kết quả | Read/write |
+| `MATCH ... RETURN` | Matches and reads data | Read-only |
+| `OPTIONAL MATCH ... RETURN` | Reads data that may have no matching relationships | Read-only |
+| `CREATE`, `MERGE` | Creates nodes or relationships | Read/write |
+| `SET`, `REMOVE` | Modifies properties or labels | Read/write |
+| `DELETE`, `DETACH DELETE` | Deletes relationships or nodes | Read/write |
+| `CALL` procedure | Depends on procedure behavior | Must be verified; may read or write |
+| `MATCH` followed by `SET` and `RETURN` | Reads, updates, and returns results | Read/write |
 
-Một truy vấn có `RETURN` vẫn có thể là truy vấn ghi. Ví dụ `MERGE` vừa tìm hoặc tạo node, sau đó `RETURN` node đó. Tương tự, một procedure được gọi bằng `CALL` có thể thực hiện cập nhật dù câu truy vấn bên ngoài không có `CREATE` hay `SET`.
+A query with `RETURN` can still be a write query. For instance, `MERGE` matches or creates a node and then `RETURN`s that node. Likewise, a procedure invoked via `CALL` may perform updates even when the outer query has no `CREATE` or `SET`.
 
-SDN và Neo4j Java Driver không phân tích nội dung Cypher để tự suy ra read/write. Vì vậy, các truy vấn tùy chỉnh cần được phân loại rõ ràng bằng cấu hình transaction. Một số phương thức dựng sẵn như `findById`, `findAllById`, `findAll` và các phương thức kiểm tra tồn tại được định nghĩa sẵn được SDN đánh dấu read-only; không suy rộng mặc định đó cho mọi phương thức `@Query` hoặc custom repository method.
+SDN and the Neo4j Java Driver do not inspect Cypher contents to infer read/write intent automatically. Therefore, custom queries need explicit classification through transaction configuration. Certain built-in methods such as `findById`, `findAllById`, `findAll`, and predefined existence methods are marked read-only by SDN; do not generalize that default to all `@Query` or custom repository methods.
 
-## 3. @Transactional(readOnly = true) cho truy vấn đọc
+## 3. `@Transactional(readOnly = true)` for Read Queries
 
-Khi một phương thức chỉ đọc dữ liệu, đánh dấu transaction là read-only:
+When a method only reads data, mark the transaction as read-only:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, String> {
@@ -63,9 +63,9 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-`@Transactional(readOnly = true)` khai báo rằng thao tác chỉ đọc. Điều này đặc biệt quan trọng khi ứng dụng chạy trên Neo4j cluster có primary và read replica: transaction read-only có thể được định tuyến tới máy chủ phục vụ đọc, giúp giảm tải cho primary. Nếu không đánh dấu, SDN và driver mặc định giả định thao tác có thể ghi.
+`@Transactional(readOnly = true)` declares that the operation only reads. This is especially important when running on a Neo4j cluster with primary and read-replica servers: read-only transactions can be routed to read-serving servers, reducing load on the primary. Without this marker, SDN and the driver default to treating the operation as potentially write-capable.
 
-Một service đọc nhiều nguồn dữ liệu có thể đặt một transaction read-only bao quanh tất cả lời gọi:
+A service reading multiple data sources can wrap all calls in a single read-only transaction:
 
 ```java
 @Service
@@ -92,13 +92,13 @@ public class MovieQueryService {
 }
 ```
 
-Ví dụ lược bỏ DTO và các phương thức repository phụ trợ. Cả hai thao tác đọc tham gia cùng transaction read-only ở service, thay vì tạo các ranh giới độc lập cho từng lời gọi.
+DTOs and helper repository methods are omitted in the example. Both read operations participate in the same service-level read-only transaction instead of creating separate boundaries for each call.
 
-`readOnly = true` là metadata điều khiển transaction và routing; không dùng nó thay cho quyền truy cập database. Tài khoản Neo4j vẫn cần được cấp quyền phù hợp. Nếu query có procedure hoặc nhánh logic có thể ghi, không được đánh dấu read-only chỉ vì tên phương thức bắt đầu bằng `find`.
+`readOnly = true` is metadata controlling transaction behavior and routing; do not rely on it in place of database permissions. The Neo4j account still needs appropriate privileges. If a query invokes a procedure or branch that can write, never mark it read-only merely because the method name starts with `find`.
 
-## 4. @Transactional mặc định cho truy vấn ghi
+## 4. Default `@Transactional` for Write Queries
 
-Với truy vấn có `CREATE`, `MERGE`, `SET`, `REMOVE` hoặc `DELETE`, dùng transaction read/write. Ví dụ repository khai báo một truy vấn cập nhật trạng thái phim:
+For queries containing `CREATE`, `MERGE`, `SET`, `REMOVE`, or `DELETE`, use a read/write transaction. For example, a repository declaring a query that updates movie status:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, String> {
@@ -114,7 +114,7 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-Phương thức này thay đổi graph dù có `RETURN m`. Có thể đặt transaction trực tiếp trên phương thức repository:
+This method mutates the graph even though it has `RETURN m`. A transaction can be placed directly on the repository method:
 
 ```java
 @Transactional
@@ -128,7 +128,7 @@ Optional<Movie> changeStatus(
         @Param("status") String status);
 ```
 
-Tuy nhiên, khi truy vấn là một phần của nghiệp vụ gồm nhiều thao tác, nên đặt ranh giới ở service:
+However, when the query is part of a multi-step business workflow, place the boundary in the service layer:
 
 ```java
 @Service
@@ -157,15 +157,15 @@ public class MovieCommandService {
 }
 ```
 
-Trong ví dụ, thay đổi phim và ghi sự kiện kiểm toán cùng tham gia transaction read/write. Nếu lưu `AuditEvent` thất bại và exception được truyền ra ngoài, thay đổi trạng thái phim cũng rollback. Các lớp và constructor của ví dụ được rút gọn để tập trung vào ranh giới giao dịch.
+In this example, updating the movie and writing the audit event share the same read/write transaction. If saving `AuditEvent` fails and the exception propagates out, the movie status change also rolls back. Classes and constructors are abbreviated to focus on transaction boundaries.
 
-Không đánh dấu service ghi dữ liệu là `readOnly = true`. Cũng không dựa vào việc phương thức repository có tên `change`, `update` hay `save` để tự xác định transaction; hãy khai báo rõ ràng.
+Do not mark a write service as `readOnly = true`. Likewise, do not rely on a repository method being named `change`, `update`, or `save` to determine transaction semantics implicitly; declare them explicitly.
 
-## 5. Chọn ranh giới ở service thay vì từng câu lệnh
+## 5. Choosing Service-Level Boundaries Over Statement-Level Boundaries
 
-Một service method thường là đơn vị nghiệp vụ phù hợp để định nghĩa transaction. Nếu nhiều lời gọi repository, `@Query`, `Neo4jClient` hoặc `Neo4jTemplate` dùng cùng transaction manager, chúng có thể tham gia cùng transaction đang hoạt động.
+A service method is usually the right business unit for defining a transaction. When multiple calls across repositories, `@Query`, `Neo4jClient`, or `Neo4jTemplate` share the same transaction manager, they can join the active transaction.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -177,19 +177,19 @@ public void addActorToMovie(String movieId, String actorId) {
 }
 ```
 
-Khi một bước ném exception, các thao tác Neo4j trong cùng transaction có thể rollback cùng nhau. Điều này tránh trạng thái nửa hoàn thành, chẳng hạn relationship đã được tạo nhưng sự kiện kiểm toán không được ghi.
+When one step throws an exception, all Neo4j operations within the same transaction can roll back together. This avoids half-completed states, such as creating a relationship without recording the audit event.
 
-Nếu mỗi phương thức repository tự mở một transaction độc lập, các thao tác có thể commit riêng lẻ. Khi một bước sau thất bại, các bước trước đã commit không tự động được hoàn tác. Đặt transaction ở service giúp nhóm chúng thành một unit of work.
+If each repository method opens its own independent transaction, operations commit individually. When a later step fails, previously committed steps are not automatically undone. Placing the transaction at the service layer groups them into a single unit of work.
 
-### Phạm vi transaction nên ngắn và có mục đích
+### Keep Transaction Scopes Short and Purposeful
 
-Không giữ transaction mở trong lúc chờ người dùng, gọi dịch vụ ngoài hoặc xử lý file lớn. Một transaction kéo dài có thể giữ tài nguyên và làm tăng tranh chấp. Hãy chuẩn bị dữ liệu bên ngoài trước khi mở transaction nếu có thể, thực hiện các thao tác graph cần nguyên tử trong một phạm vi ngắn, rồi phát event sau commit hoặc dùng outbox.
+Do not hold transactions open while waiting for user input, calling external services, or processing large files. Long-running transactions hold resources and increase contention. Prepare external data before opening a transaction whenever possible, perform the atomic graph operations in a tight scope, and emit events after commit or use an outbox.
 
-## 6. Neo4jClient và Neo4jTemplate tham gia Spring transaction
+## 6. `Neo4jClient` and `Neo4jTemplate` Participating in Spring Transactions
 
-`Neo4jClient` và `Neo4jTemplate` được tích hợp với transaction management của Spring. Khi service có `@Transactional`, các thao tác qua hai abstraction này có thể dùng transaction đang hoạt động.
+`Neo4jClient` and `Neo4jTemplate` integrate with Spring transaction management. When a service method is annotated with `@Transactional`, operations through both abstractions can use the active transaction.
 
-Ví dụ cập nhật trạng thái bằng `Neo4jClient`:
+Example updating status with `Neo4jClient`:
 
 ```java
 @Service
@@ -218,17 +218,17 @@ public class MovieCypherService {
 }
 ```
 
-Truy vấn trả về số node được khớp và cập nhật. Nếu không có phim phù hợp, `count(m)` trả về 0. Các giá trị được bind riêng qua tham số, không nối chuỗi đầu vào vào Cypher.
+The query returns the number of matched and updated nodes. If no matching movie exists, `count(m)` returns 0. Values are bound separately via parameters rather than concatenating input strings into Cypher.
 
-Với thao tác chỉ đọc qua `Neo4jClient`, có thể đặt `@Transactional(readOnly = true)` ở service hoặc phương thức repository fragment. `Neo4jClient` không tự quyết định truy vấn là read hay write bằng cách phân tích Cypher; transaction metadata vẫn cần được khai báo đúng.
+For read-only operations via `Neo4jClient`, place `@Transactional(readOnly = true)` on the service or repository fragment method. `Neo4jClient` does not determine whether a query is read or write by parsing Cypher; transaction metadata still needs to be declared accurately.
 
-`Neo4jTemplate` cũng tuân theo transaction Spring. Nếu một service gọi template để đọc entity, sau đó gọi repository để ghi entity khác, có thể đặt một `@Transactional` ở service để điều phối cả hai nếu chúng dùng cùng cấu hình transaction manager.
+`Neo4jTemplate` also honors Spring transactions. If a service uses the template to read an entity and then calls a repository to write another entity, placing `@Transactional` on the service coordinates both as long as they use the same transaction manager configuration.
 
-## 7. TransactionTemplate khi cần điều khiển bằng mã
+## 7. `TransactionTemplate` When Programmatic Control Is Needed
 
-`@Transactional` phù hợp với phương thức service đi qua Spring proxy. Có trường hợp cần transaction trong một đoạn mã nội bộ, private method hoặc khi muốn chọn read-only/read-write tại thời điểm chạy. Khi đó có thể dùng `TransactionTemplate`.
+`@Transactional` fits service methods invoked through a Spring proxy. Sometimes you need a transaction inside an internal code block, a private method, or when deciding read-only/read-write dynamically at runtime. In those cases, you can use `TransactionTemplate`.
 
-Ví dụ transaction đọc:
+Example read transaction:
 
 ```java
 @Service
@@ -255,13 +255,13 @@ public class MovieReportService {
 }
 ```
 
-`TransactionTemplate` bắt đầu và kết thúc transaction quanh callback. Nếu callback ném exception không được xử lý, transaction được rollback theo quy tắc của Spring. Với transaction ghi, dùng template mặc định read/write hoặc cấu hình `setReadOnly(false)`.
+`TransactionTemplate` begins and ends the transaction around the callback. If the callback throws an unhandled exception, the transaction rolls back according to Spring's rules. For write transactions, use a default read/write template or configure `setReadOnly(false)`.
 
-Không cần dùng `TransactionTemplate` chỉ vì một phương thức có một câu Cypher. Dùng nó khi cần điều khiển lập trình, khi ranh giới không phù hợp với proxy hoặc khi cần chọn đặc tính transaction động.
+Do not reach for `TransactionTemplate` just because a method runs a single Cypher statement. Use it when programmatic control is needed, when boundaries do not align with proxies, or when transaction attributes must be chosen dynamically.
 
-## 8. Lưu ý khi dùng trực tiếp Neo4j Java Driver
+## 8. Notes When Using the Neo4j Java Driver Directly
 
-`Driver` và `Session` là API mức thấp. Có thể mở transaction rõ ràng bằng `executeRead` hoặc `executeWrite`:
+`Driver` and `Session` are low-level APIs. You can open transactions explicitly via `executeRead` or `executeWrite`:
 
 ```java
 try (Session session = driver.session()) {
@@ -277,17 +277,17 @@ try (Session session = driver.session()) {
 }
 ```
 
-`executeWrite` tạo transaction do driver quản lý và có thể retry callback khi gặp lỗi tạm thời phù hợp. Callback có thể được thực thi lại, vì vậy không đặt side effect ngoài database như gửi email hoặc gọi HTTP bên trong callback nếu chưa thiết kế idempotent.
+`executeWrite` creates a driver-managed transaction and may retry the callback on appropriate transient errors. Because the callback can be re-executed, do not place non-database side effects such as sending emails or making HTTP calls inside the callback unless they are designed to be idempotent.
 
-Một điểm rất quan trọng: transaction do Java Driver tự quản lý không tự tham gia Spring transaction. Nếu một service có `@Transactional` rồi mở một `Session` mới và gọi `executeWrite`, thao tác Driver là một transaction riêng. Nếu transaction Spring rollback, transaction Driver đã commit không tự rollback theo. Khi cần một đơn vị công việc Spring thống nhất, ưu tiên `Neo4jClient` hoặc `Neo4jTemplate`. Nếu thực sự cần Driver API, hãy thiết kế và quản lý ranh giới transaction độc lập một cách tường minh.
+A critical point: transactions managed directly by the Java Driver do not automatically join Spring transactions. If a `@Transactional` service opens a new `Session` and calls `executeWrite`, the Driver operation runs in a separate transaction. If the Spring transaction rolls back, the committed Driver transaction will not roll back with it. When you want a unified Spring unit of work, prefer `Neo4jClient` or `Neo4jTemplate`. If you genuinely need the Driver API, design and manage the independent transaction boundary explicitly.
 
-Luôn đóng session bằng `try-with-resources`. Không giữ session trong field của service hoặc chia sẻ session giữa nhiều luồng.
+Always close sessions with `try-with-resources`. Never store a session in a service field or share a session across threads.
 
-## 9. Transaction lồng nhau và quy tắc outermost
+## 9. Nested Transactions and the Outermost Rule
 
-Spring mặc định dùng propagation `REQUIRED` cho `@Transactional`: nếu đã có transaction, lời gọi bên trong thường tham gia transaction hiện tại. Khi đó, cấu hình transaction của phương thức bên ngoài quyết định đặc tính thực tế.
+Spring defaults to `REQUIRED` propagation for `@Transactional`: if a transaction is already active, inner calls normally join the existing transaction. In that situation, the outer method's transaction configuration determines the effective transaction attributes.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 @Transactional(readOnly = true)
@@ -297,9 +297,9 @@ public void processRequest(String id) {
 }
 ```
 
-Phương thức ngoài đã mở transaction read-only. Một phương thức repository bên trong được đánh dấu read/write không tự động biến transaction hiện tại thành read/write. Không trộn thao tác ghi vào một service transaction được khai báo read-only.
+The outer method opened a read-only transaction. An inner repository method marked read/write does not automatically switch the existing transaction to read/write. Do not mix write operations into a service transaction declared read-only.
 
-Hãy tách rõ use case đọc và use case ghi:
+Keep read use cases and write use cases clearly separated:
 
 ```java
 @Transactional(readOnly = true)
@@ -313,15 +313,15 @@ public Movie publish(String id) {
 }
 ```
 
-Ngoài ra, `@Transactional` thường được áp dụng qua Spring proxy. Gọi một phương thức transactional từ một phương thức khác trong cùng instance (self-invocation) có thể không đi qua proxy, nên annotation bên trong không được kích hoạt như mong đợi. Đặt ranh giới ở phương thức được gọi từ bean khác hoặc dùng `TransactionTemplate` khi phù hợp.
+Additionally, `@Transactional` is typically applied via Spring proxies. Calling a transactional method from another method on the same instance (self-invocation) can bypass the proxy, so the inner annotation is not activated as expected. Place transaction boundaries on methods called from another bean, or use `TransactionTemplate` when appropriate.
 
-Theo mặc định, Spring rollback với unchecked exception (`RuntimeException`) và `Error`. Checked exception không tự động rollback trừ khi cấu hình `rollbackFor`, ví dụ `@Transactional(rollbackFor = IOException.class)`. Hãy chọn quy tắc rollback phù hợp với lỗi nghiệp vụ.
+By default, Spring rolls back on unchecked exceptions (`RuntimeException`) and `Error`. Checked exceptions do not trigger automatic rollback unless configured with `rollbackFor`, such as `@Transactional(rollbackFor = IOException.class)`. Choose rollback rules suited to your business exceptions.
 
-## 10. Reactive transaction
+## 10. Reactive Transactions
 
-Nếu ứng dụng dùng reactive repository hoặc `ReactiveNeo4jClient`, cần dùng reactive transaction manager và giữ toàn bộ thao tác trong pipeline Reactor. Transaction context reactive được truyền qua Reactor Context, không dựa vào thread-local như luồng imperative.
+If the application uses reactive repositories or `ReactiveNeo4jClient`, use the reactive transaction manager and keep all operations within the Reactor pipeline. Reactive transaction context is propagated via Reactor Context rather than relying on thread-locals like imperative flows.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -340,24 +340,24 @@ public class ReactiveMovieService {
 }
 ```
 
-Ví dụ lược bỏ repository và DTO. Với reactive application, Spring cần chọn `ReactiveNeo4jTransactionManager`; transaction imperative không điều phối pipeline reactive. Không gọi `.block()` hoặc tự `subscribe()` bên trong service reactive để thực hiện truy vấn, vì điều đó tách thao tác khỏi pipeline và transaction context.
+Repository and DTO definitions are omitted. For reactive applications, Spring must select `ReactiveNeo4jTransactionManager`; an imperative transaction manager does not coordinate reactive pipelines. Do not call `.block()` or manually `subscribe()` inside a reactive service to execute queries, as doing so detaches the operation from the pipeline and its transaction context.
 
-Nếu cần điều khiển transaction reactive bằng toán tử, có thể dùng `TransactionalOperator` để bao một `Mono` hoặc `Flux`. Không trộn một truy vấn imperative với reactive transaction trong cùng unit of work nếu chưa thiết kế cơ chế phối hợp rõ ràng.
+If you need operator-based reactive transaction control, you can use `TransactionalOperator` to wrap a `Mono` or `Flux`. Do not mix imperative queries with reactive transactions in the same unit of work without a clear coordination design.
 
-## 11. Kiểm thử ranh giới transaction
+## 11. Testing Transaction Boundaries
 
-Integration test nên xác minh cả kết quả truy vấn và hành vi commit/rollback. Có thể dùng `@DataNeo4jTest` cùng Neo4j test instance hoặc Testcontainers.
+Integration tests should verify both query outcomes and commit/rollback behavior. You can use `@DataNeo4jTest` with a Neo4j test instance or Testcontainers.
 
-Một số kịch bản cần có:
+Essential scenarios to include:
 
-1. Truy vấn đọc được đánh dấu read-only trả đúng dữ liệu và không làm thay đổi graph.
-2. Truy vấn ghi cập nhật đúng property hoặc relationship.
-3. Service thực hiện hai thao tác ghi, sau đó ném exception; xác minh cả hai thay đổi đều rollback.
-4. Service read-only không gọi nhầm truy vấn có `MERGE`, `SET`, `DELETE` hoặc procedure có side effect.
-5. Truy vấn ghi trả về đúng dữ liệu hoặc số lượng bản ghi được cập nhật.
-6. Với reactive application, xác minh rollback trong cùng reactive pipeline.
+1. Read queries marked read-only return accurate data without mutating the graph.
+2. Write queries update the intended properties or relationships.
+3. A service performs two write operations and then throws an exception; verify both changes roll back.
+4. Read-only services do not accidentally call queries with `MERGE`, `SET`, `DELETE`, or side-effecting procedures.
+5. Write queries return the expected data or count of updated records.
+6. For reactive applications, verify rollback within the same reactive pipeline.
 
-Ví dụ ý tưởng kiểm tra rollback:
+Example rollback test idea:
 
 ```java
 @Test
@@ -371,52 +371,52 @@ void rollsBackAllWritesWhenLaterStepFails() {
 }
 ```
 
-`publishThenFail` là phương thức test fixture gọi các thao tác ghi trong một service transaction rồi ném exception có chủ đích. Test cần xác nhận trạng thái sau khi transaction đã kết thúc. Khi test framework tự mở transaction cho test, hãy hiểu rõ transaction của test và transaction của service đang tham gia hay độc lập để tránh kết luận sai.
+`publishThenFail` is a test-fixture method that runs write operations within a single service transaction and then intentionally throws an exception. The test verifies state after the transaction has completed. When the test framework opens its own transaction around a test, understand whether the test transaction and the service transaction share or run independently to avoid drawing wrong conclusions.
 
-## 12. Checklist chọn ranh giới giao dịch
+## 12. Transaction Boundary Selection Checklist
 
-| Câu hỏi | Quyết định |
+| Question | Decision |
 |---|---|
-| Cypher chỉ đọc node, relationship và property? | Đánh dấu `@Transactional(readOnly = true)` cho custom query hoặc service đọc |
-| Cypher có `CREATE`, `MERGE`, `SET`, `REMOVE`, `DELETE`? | Dùng transaction read/write |
-| `CALL` procedure có thể tạo hoặc cập nhật dữ liệu? | Xem là truy vấn ghi và chọn read/write |
-| Nghiệp vụ gọi nhiều repository hoặc `Neo4jClient`? | Đặt transaction ở service để nhóm các thao tác |
-| Cần custom mapping nhưng vẫn muốn Spring transaction? | Ưu tiên `Neo4jClient` hoặc `Neo4jTemplate` |
-| Cần dùng Driver API trực tiếp? | Quản lý `Session` và `executeRead`/`executeWrite` rõ ràng; không giả định nó tham gia transaction Spring |
-| Ứng dụng chạy trên cluster có read replica? | Đánh dấu đúng thao tác đọc là read-only để hỗ trợ routing |
-| Dùng reactive repository? | Dùng reactive transaction manager và giữ pipeline không blocking |
-| Có transaction ngoài đang hoạt động? | Kiểm tra cấu hình outermost, tránh gọi write bên trong read-only transaction |
+| Does Cypher only read nodes, relationships, and properties? | Mark the custom query or read service `@Transactional(readOnly = true)` |
+| Does Cypher contain `CREATE`, `MERGE`, `SET`, `REMOVE`, or `DELETE`? | Use a read/write transaction |
+| Might a `CALL` procedure create or update data? | Treat as a write query and choose read/write |
+| Does the business flow call multiple repositories or `Neo4jClient`? | Place the transaction in the service to group operations |
+| Need custom mapping while still participating in Spring transactions? | Prefer `Neo4jClient` or `Neo4jTemplate` |
+| Need to use the Driver API directly? | Manage `Session` and `executeRead`/`executeWrite` explicitly; do not assume it joins Spring transactions |
+| Running on a cluster with read replicas? | Mark read operations read-only accurately to support routing |
+| Using reactive repositories? | Use the reactive transaction manager and keep the pipeline non-blocking |
+| Is an outer transaction already active? | Check the outermost configuration; avoid calling writes inside a read-only transaction |
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng SDN tự nhận ra `@Query` chỉ đọc | Truy vấn đọc có thể bị xử lý như write và định tuyến không phù hợp | Khai báo `@Transactional(readOnly = true)` rõ ràng |
-| Đánh dấu query có `MERGE` là read-only | Lệnh ghi có thể thất bại trên read replica hoặc sai transaction semantics | Phân loại theo side effect thực tế |
-| Đánh dấu cả service ghi là read-only | Transaction bên trong vẫn chịu cấu hình outermost | Tách service read và write |
-| Mỗi repository call commit riêng | Nghiệp vụ có thể chỉ hoàn thành một phần | Đặt `@Transactional` ở service |
-| Gọi `Driver.executeWrite` trong Spring transaction và kỳ vọng cùng rollback | Hai transaction độc lập, có thể commit lệch nhau | Dùng `Neo4jClient`/`Neo4jTemplate` hoặc quản lý Driver transaction riêng |
-| Gọi procedure mà không kiểm tra side effect | Một query tưởng là đọc có thể thay đổi graph | Kiểm tra tài liệu và hành vi procedure |
-| Dùng `@Transactional` trong self-invocation | Spring proxy có thể không áp dụng annotation | Gọi qua bean proxy hoặc dùng `TransactionTemplate` |
-| Gọi `.block()` trong reactive service | Làm đứt transaction context và chặn luồng | Dùng reactive operators |
-| Gửi event bên ngoài trước khi transaction commit | Hệ thống khác có thể nhận sự kiện cho thay đổi chưa được lưu | Dùng event sau commit hoặc transactional outbox |
+| Assuming SDN detects read-only `@Query` automatically | Read queries may be treated as writes and routed suboptimally | Declare `@Transactional(readOnly = true)` explicitly |
+| Marking a query with `MERGE` as read-only | Writes may fail on read replicas or violate transaction semantics | Classify according to actual side effects |
+| Marking an entire write service as read-only | Inner transactions still inherit the outermost configuration | Separate read and write services |
+| Letting each repository call commit separately | Business flow may complete only partially | Place `@Transactional` on the service |
+| Calling `Driver.executeWrite` inside a Spring transaction expecting shared rollback | Two independent transactions that can commit inconsistently | Use `Neo4jClient`/`Neo4jTemplate` or manage Driver transactions separately |
+| Calling procedures without checking side effects | A seemingly read-only query can mutate the graph | Check procedure documentation and behavior |
+| Using `@Transactional` in self-invocation | Spring proxy may not apply the annotation | Call through a bean proxy or use `TransactionTemplate` |
+| Calling `.block()` in a reactive service | Breaks transaction context and blocks threads | Use reactive operators |
+| Emitting external events before transaction commit | Other systems may observe events for unsaved changes | Use post-commit events or a transactional outbox |
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao SDN không thể mặc định xem mọi phương thức có tên `find...` hoặc `@Query` là read-only?
-2. Khi nào `@Transactional(readOnly = true)` có ý nghĩa đặc biệt trong Neo4j cluster?
-3. Một câu Cypher có `MERGE` và `RETURN` thuộc loại transaction nào? Vì sao?
-4. Vì sao nên đặt transaction ở service khi nghiệp vụ gọi nhiều repository hoặc `Neo4jClient`?
-5. `Neo4jClient` khác Driver API trực tiếp như thế nào về tích hợp Spring transaction?
-6. Điều gì xảy ra khi service read-only gọi một repository method được đánh dấu read/write?
-7. Vì sao self-invocation có thể làm `@Transactional` không hoạt động như mong đợi?
-8. Reactive transaction context khác imperative transaction context ở điểm nào?
-9. Làm thế nào kiểm thử rằng hai thao tác ghi cùng rollback khi bước thứ hai thất bại?
+1. Why cannot SDN assume every method named `find...` or annotated with `@Query` is read-only by default?
+2. When does `@Transactional(readOnly = true)` matter particularly in a Neo4j cluster?
+3. Which transaction type does a Cypher statement containing `MERGE` and `RETURN` belong to, and why?
+4. Why should transactions be placed at the service layer when a business flow calls multiple repositories or `Neo4jClient`?
+5. How does `Neo4jClient` differ from the direct Driver API regarding Spring transaction integration?
+6. What happens when a read-only service calls a repository method marked read/write?
+7. Why can self-invocation prevent `@Transactional` from working as expected?
+8. How does a reactive transaction context differ from an imperative transaction context?
+9. How do you test that two write operations both roll back when the second step fails?
 
-Khi chọn đúng transaction boundary, người học có thể phân loại Cypher tùy chỉnh theo side effect, định tuyến truy vấn đọc phù hợp, nhóm nhiều thao tác ghi thành một unit of work và tránh trộn lẫn transaction của Spring với transaction do Driver tự quản lý trong ứng dụng Spring Data Neo4j.
+When choosing transaction boundaries properly, you can classify custom Cypher by side effects, route read queries appropriately, group multiple write operations into a single unit of work, and avoid mixing Spring-managed transactions with manually managed Driver transactions in Spring Data Neo4j applications.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j Reference — FAQ: Read-only transactions và Neo4j cluster](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
-- [Spring Data Neo4j Reference — Custom queries và custom mappings](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j Reference — FAQ: Read-only transactions and Neo4j cluster](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j Reference — Custom queries and custom mappings](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Framework Reference — Declarative transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)

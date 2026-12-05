@@ -1,48 +1,48 @@
-# Chọn kết thúc bằng lỗi hay trả thông báo cho mô hình khi vượt giới hạn
+# Choosing Between Throwing an Error or Returning a Message to the Model on Limit Exceeded
 
-Spring AI giới hạn số lần một tool được gọi trong một lượt hội thoại để ngăn vòng lặp không kiểm soát và chi phí tăng ngoài dự kiến. Khi vượt giới hạn, ứng dụng có hai lựa chọn: **THROW** để dừng lượt xử lý bằng lỗi, hoặc **RETURN_ERROR_RESPONSE** để bỏ qua lần gọi vượt hạn và gửi một tool result báo lỗi cho mô hình.
+Spring AI limits how many times a tool is called within a conversation turn to prevent uncontrolled loops and unexpected cost growth. When a limit is exceeded, the application has two options: **THROW** to stop processing the turn with an error, or **RETURN_ERROR_RESPONSE** to skip the limit-exceeding call and send an error tool result back to the model.
 
-Chọn **THROW** khi giới hạn là ranh giới dừng cứng, chẳng hạn thao tác có tác động phụ, workflow cần người vận hành xử lý hoặc ứng dụng không muốn mô hình tự tìm cách tiếp tục. Chọn **RETURN_ERROR_RESPONSE** khi thao tác an toàn, lỗi có thể phục hồi và mô hình có thể dùng thông tin còn lại để trả lời, hỏi thêm dữ liệu hoặc chọn một hướng xử lý hợp lệ khác.
+Choose **THROW** when the limit is a hard stop boundary, such as operations with side effects, workflows requiring operator intervention, or cases where the application does not want the model to attempt continuing on its own. Choose **RETURN_ERROR_RESPONSE** when the operation is safe, the error is recoverable, and the model can use remaining data to answer, ask for more information, or select another valid approach.
 
-Hai chế độ chỉ quyết định cách `DefaultToolCallingManager` xử lý lần gọi vượt hạn. Chúng không thay đổi giá trị giới hạn, không hoàn tác tool đã chạy thành công và không thay thế kiểm tra quyền nghiệp vụ.
+These two modes only determine how `DefaultToolCallingManager` handles the call that exceeds the limit. They do not change the limit values, do not roll back tools that already ran successfully, and do not replace business authorization checks.
 
-`ToolCallLimitBehavior` và hai lựa chọn này có từ Spring AI 2.0.1.
+`ToolCallLimitBehavior` and these two options have been available since Spring AI 2.0.1.
 
-## 1. Giới hạn tool call bảo vệ điều gì?
+## 1. What do tool call limits protect?
 
-Một lượt tool calling có thể gồm nhiều vòng mô hình. Mô hình có thể gọi cùng một tool nhiều lần để phân trang, tìm kiếm bổ sung hoặc kiểm tra kết quả. Nhưng nó cũng có thể lặp lại một tool do hiểu sai trạng thái, chọn chiến lược không hiệu quả hoặc không nhận ra đã có đủ dữ liệu.
+A single tool-calling turn can span multiple model rounds. The model may call the same tool multiple times to paginate, perform follow-up searches, or verify results. However, it can also repeat a tool due to misunderstanding state, choosing an ineffective strategy, or failing to recognize it already has enough data.
 
-Spring AI cung cấp hai loại giới hạn:
+Spring AI provides two types of limits:
 
-- **Giới hạn theo tool:** số lần một tool có thể được gọi trong một lượt.
-- **Giới hạn tổng:** số tool call tối đa của tất cả tool cộng lại trong một lượt.
+- **Per-tool limit:** how many times a single tool may be called in a turn.
+- **Total limit:** the maximum total tool calls across all tools combined in a turn.
 
-Các giới hạn mặc định của `DefaultToolCallingManager` trong Spring AI 2.1:
+Default limits of `DefaultToolCallingManager` in Spring AI 2.1:
 
-| Giới hạn | Giá trị mặc định | Ý nghĩa |
+| Limit | Default value | Meaning |
 | --- | ---: | --- |
-| Mỗi tool | 40 | Mỗi tên tool có thể được gọi tối đa 40 lần trong một lượt |
-| Tổng tất cả tool | 150 | Tất cả tool cộng lại không vượt quá 150 lần trong một lượt |
-| Hành vi khi vượt hạn | `THROW` | Ném `ToolCallLimitExceededException` |
+| Per tool | 40 | Each tool name can be called at most 40 times in a turn |
+| Total across all tools | 150 | All tools combined cannot exceed 150 calls in a turn |
+| Behavior when limit exceeded | `THROW` | Throws `ToolCallLimitExceededException` |
 
-Giá trị mặc định khá rộng để hỗ trợ những tác vụ hợp lệ như phân trang hoặc nhiều bước tra cứu, đồng thời vẫn chặn vòng lặp kéo dài. Ứng dụng nên điều chỉnh theo đặc điểm nghiệp vụ, chi phí và mức độ rủi ro của từng nhóm tool.
+The default values are generous enough to support valid tasks such as pagination or multi-step lookups, while still blocking runaway loops. Applications should tune them based on business needs, cost, and risk level of each tool group.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận tool call từ mô hình] --> B[Đếm số lần gọi trong lượt]
-    B --> C{Còn trong giới hạn?}
-    C -->|Có| D[Thực thi ToolCallback]
-    C -->|Không| E{onLimitExceeded}
-    E -->|THROW| F[Ném ToolCallLimitExceededException]
-    E -->|RETURN_ERROR_RESPONSE| G[Bỏ qua callback và tạo ToolResponse lỗi]
-    D --> H[Thêm kết quả vào conversation history]
+    A[Receive tool call from model] --> B[Count calls in current turn]
+    B --> C{Within limits?}
+    C -->|Yes| D[Execute ToolCallback]
+    C -->|No| E{onLimitExceeded}
+    E -->|THROW| F[Throw ToolCallLimitExceededException]
+    E -->|RETURN_ERROR_RESPONSE| G[Skip callback and create error ToolResponse]
+    D --> H[Add result to conversation history]
     G --> H
-    H --> I[Ứng dụng hoặc advisor quyết định bước tiếp]
+    H --> I[Application or advisor decides next step]
 ~~~
 
-## 2. Cấu hình giới hạn bằng builder
+## 2. Configuring limits with the builder
 
-Có thể cấu hình trực tiếp khi tạo `ToolCallingManager`:
+You can configure limits directly when building `ToolCallingManager`:
 
 ~~~java
 import org.springframework.ai.model.tool.ToolCallLimitBehavior;
@@ -56,14 +56,14 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
     .build();
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Mỗi tool được gọi tối đa 12 lần.
-- Riêng `search_orders` được gọi tối đa 4 lần.
-- Tổng số lần gọi mọi tool trong một lượt không vượt quá 30.
-- Khi bất kỳ giới hạn nào bị vượt, manager áp dụng chính sách `THROW`.
+- Each tool can be called at most 12 times.
+- Specifically, `search_orders` can be called at most 4 times.
+- Total calls across all tools in a turn cannot exceed 30.
+- When any limit is exceeded, the manager applies the `THROW` policy.
 
-Muốn mô hình nhận thông báo lỗi để quyết định bước tiếp theo, đổi chính sách:
+If you want the model to receive an error message so it can decide the next step, change the policy:
 
 ~~~java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -74,11 +74,11 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
     .build();
 ~~~
 
-`onLimitExceeded(...)` là chính sách chung của manager. Nó áp dụng cho cả giới hạn theo tool và giới hạn tổng, không cấu hình riêng một hành vi cho từng tool. Nếu các workflow cần chính sách khác nhau, hãy dùng manager/configuration phù hợp cho từng workflow hoặc tự đặt lớp điều phối giới hạn riêng.
+`onLimitExceeded(...)` is a manager-wide policy. It applies to both per-tool and total limits; you cannot configure a separate breach behavior per tool. If different workflows require different policies, use an appropriate manager/configuration per workflow or add a custom limit-orchestration layer.
 
-## 3. Cấu hình bằng Spring Boot properties
+## 3. Configuring with Spring Boot properties
 
-Có thể đặt các giới hạn trong `application.properties`:
+You can set limits in `application.properties`:
 
 ~~~properties
 spring.ai.tools.limits.max-calls-per-tool-default=12
@@ -87,38 +87,38 @@ spring.ai.tools.limits.max-total-tool-calls=30
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ~~~
 
-Để gửi thông báo giới hạn cho mô hình:
+To return a limit message to the model:
 
 ~~~properties
 spring.ai.tools.limits.on-limit-exceeded=RETURN_ERROR_RESPONSE
 ~~~
 
-Các thuộc tính chính:
+Key properties:
 
-| Property | Ý nghĩa | Mặc định |
+| Property | Meaning | Default |
 | --- | --- | ---: |
-| `spring.ai.tools.limits.max-calls-per-tool-default` | Số lần tối đa cho mỗi tool | 40 |
-| `spring.ai.tools.limits.max-calls-per-tool.<name>` | Ghi đè giới hạn cho tool có tên cụ thể | Không có |
-| `spring.ai.tools.limits.excluded-tools` | Danh sách tool được miễn giới hạn theo tool | Rỗng |
-| `spring.ai.tools.limits.max-total-tool-calls` | Tổng số tool call tối đa trong một lượt | 150 |
-| `spring.ai.tools.limits.on-limit-exceeded` | `THROW` hoặc `RETURN_ERROR_RESPONSE` | `THROW` |
+| `spring.ai.tools.limits.max-calls-per-tool-default` | Maximum calls per tool | 40 |
+| `spring.ai.tools.limits.max-calls-per-tool.<name>` | Overrides the limit for a specific tool name | None |
+| `spring.ai.tools.limits.excluded-tools` | List of tools exempt from per-tool limits | Empty |
+| `spring.ai.tools.limits.max-total-tool-calls` | Maximum total tool calls in a turn | 150 |
+| `spring.ai.tools.limits.on-limit-exceeded` | `THROW` or `RETURN_ERROR_RESPONSE` | `THROW` |
 
-Giá trị `-1` có thể dùng để tắt giới hạn tương ứng. Ví dụ, đặt `max-calls-per-tool-default=-1` tắt giới hạn mặc định theo tool; đặt `max-total-tool-calls=-1` tắt giới hạn tổng. Với một tool cụ thể, đặt giới hạn riêng `-1` hoặc thêm tên vào `excluded-tools` để miễn giới hạn theo tool.
+A value of `-1` can be used to disable the corresponding limit. For example, setting `max-calls-per-tool-default=-1` disables the default per-tool limit; setting `max-total-tool-calls=-1` disables the total limit. For a specific tool, set its individual limit to `-1` or add its name to `excluded-tools` to exempt it from the per-tool limit.
 
-Một tool được miễn giới hạn theo tên vẫn được tính vào giới hạn tổng. Không tắt giới hạn tổng chỉ để tránh một tool bị chặn; điều đó sẽ bỏ đi lớp bảo vệ chung cho toàn lượt.
+A tool exempt from its per-name limit still counts toward the total limit. Do not disable the total limit merely to avoid blocking one tool; doing so removes the overall safeguard for the entire turn.
 
-## 4. THROW: dừng khi vượt giới hạn
+## 4. THROW: stopping when the limit is exceeded
 
-Với `ToolCallLimitBehavior.THROW`, `DefaultToolCallingManager` ném **ToolCallLimitExceededException** và dừng batch tool call tại thời điểm phát hiện vi phạm.
+With `ToolCallLimitBehavior.THROW`, `DefaultToolCallingManager` throws **ToolCallLimitExceededException** and stops the tool-call batch at the point the violation is detected.
 
-Exception cung cấp thông tin để ứng dụng ghi nhận và xử lý:
+The exception provides details for the application to log and handle:
 
-- `getToolName()`: tên tool vượt giới hạn; trả về `null` nếu vượt giới hạn tổng.
-- `getLimit()`: giá trị giới hạn bị vượt.
-- `getPartialToolExecutionResult()`: kết quả một phần của batch hiện tại, gồm các tool result đã hoàn tất và thông báo tổng hợp cho call bị chặn.
-- `buildGeneration()`: tạo một `Generation` biểu diễn việc vượt giới hạn.
+- `getToolName()`: the name of the tool that exceeded the limit; returns `null` if the total limit was exceeded.
+- `getLimit()`: the limit value that was exceeded.
+- `getPartialToolExecutionResult()`: the partial result of the current batch, including completed tool results and a summary message for the blocked call.
+- `buildGeneration()`: builds a `Generation` representing the limit breach.
 
-Ví dụ khi ứng dụng gọi `ToolCallingManager` trực tiếp:
+Example when the application calls `ToolCallingManager` directly:
 
 ~~~java
 import org.springframework.ai.model.tool.ToolCallLimitExceededException;
@@ -128,7 +128,7 @@ try {
     ToolExecutionResult result =
         toolCallingManager.executeToolCalls(prompt, chatResponse);
 
-    // Tiếp tục với conversationHistory() nếu thực thi thành công.
+    // Continue with conversationHistory() if execution succeeds.
 }
 catch (ToolCallLimitExceededException ex) {
     String toolName = ex.getToolName();
@@ -141,216 +141,216 @@ catch (ToolCallLimitExceededException ex) {
 }
 ~~~
 
-Ví dụ trên giả định ứng dụng có `auditService` và `checkpointService`. Tùy chính sách, tầng gọi có thể chuyển exception thành HTTP 429, trạng thái workflow cần can thiệp hoặc lỗi nghiệp vụ có mã riêng. Không nên trả stack trace hoặc thông tin nội bộ của callback cho người dùng cuối.
+The example above assumes the application has `auditService` and `checkpointService`. Depending on policy, the calling layer can translate the exception into HTTP 429, a workflow state requiring intervention, or a business error with a dedicated code. Do not return stack traces or internal callback details to end users.
 
-### Khi dùng ChatClient và ToolCallingAdvisor
+### When using ChatClient and ToolCallingAdvisor
 
-Trong vòng lặp tự động của `ChatClient`, `ToolCallingAdvisor` bắt `ToolCallLimitExceededException` và trả việc vượt giới hạn như response cuối. Response này chứa một `Generation` duy nhất, có finish reason `ToolCallLimitExceededException.FINISH_REASON`.
+In `ChatClient`'s automatic loop, `ToolCallingAdvisor` catches `ToolCallLimitExceededException` and returns the limit breach as the final response. This response contains a single `Generation` with the finish reason `ToolCallLimitExceededException.FINISH_REASON`.
 
-Nếu một số tool call trong cùng batch đã chạy thành công trước khi giới hạn bị chạm, các kết quả đó được giữ trong metadata `ToolCallLimitExceededException.METADATA_PARTIAL_TOOL_RESPONSES`. Chúng không bị biến thành những generation song song có thể bị hiểu nhầm là các câu trả lời thay thế.
+If some tool calls in the same batch already executed successfully before the limit was hit, those results are preserved in the `ToolCallLimitExceededException.METADATA_PARTIAL_TOOL_RESPONSES` metadata. They are not turned into parallel generations that could be mistaken for alternative answers.
 
-Vì vậy, `THROW` ở tầng manager có hai biểu hiện:
+Thus, `THROW` at the manager layer manifests in two ways:
 
-| Cách gọi | Biểu hiện |
+| Invocation style | Behavior |
 | --- | --- |
-| Gọi `ToolCallingManager.executeToolCalls(...)` trực tiếp | Exception truyền về ứng dụng để xử lý |
-| Dùng `ChatClient` với `ToolCallingAdvisor` mặc định | Advisor bắt exception và kết thúc vòng bằng response báo vượt giới hạn |
+| Calling `ToolCallingManager.executeToolCalls(...)` directly | Exception propagates to the application for handling |
+| Using `ChatClient` with the default `ToolCallingAdvisor` | Advisor catches the exception and ends the loop with a limit-exceeded response |
 
-Nếu ứng dụng tự viết vòng lặp `ChatModel`, cần tự bắt exception và quyết định dừng, lưu kết quả một phần hoặc chuyển trạng thái cho workflow. Không có advisor bên ngoài để xử lý thay ứng dụng.
+If the application writes its own `ChatModel` loop, it must catch the exception itself and decide whether to stop, persist partial results, or transition the workflow state. There is no external advisor to handle it for the application.
 
-### Khi nào nên chọn THROW?
+### When should you choose THROW?
 
-Chọn `THROW` khi vượt hạn phải kết thúc lượt hiện tại:
+Choose `THROW` when exceeding a limit must terminate the current turn:
 
-- Tool có tác động ghi, thanh toán, hoàn tiền, xóa hoặc gửi thông báo.
-- Việc tiếp tục có thể gây tác dụng phụ không thể đảo ngược.
-- Vượt hạn cho thấy workflow sai trạng thái hoặc có dấu hiệu lặp bất thường.
-- Ứng dụng cần chuyển sang hàng đợi xử lý thủ công hoặc yêu cầu người vận hành xem xét.
-- Mô hình không được tự chọn một phương án khác sau khi chạm ranh giới an toàn.
+- Tools have side effects such as writes, payments, refunds, deletions, or sending notifications.
+- Continuing could cause irreversible side effects.
+- Exceeding the limit indicates an invalid workflow state or abnormal looping.
+- The application must route to a manual processing queue or request operator review.
+- The model must not choose an alternative action on its own after hitting a safety boundary.
 
-`THROW` không tự hoàn tác những tool đã chạy trước đó. Nếu batch có nhiều tool call, một số thao tác có thể đã hoàn tất trước khi giới hạn bị phát hiện. Ứng dụng cần lưu kết quả một phần, dùng idempotency key và có quy trình bù trừ nếu nghiệp vụ yêu cầu.
+`THROW` does not automatically undo tools that already ran beforehand. If a batch contains multiple tool calls, some operations may have already completed before the limit was detected. The application must record partial results, use idempotency keys, and provide compensation processes if the business domain requires them.
 
-## 5. RETURN_ERROR_RESPONSE: cho mô hình biết đã vượt giới hạn
+## 5. RETURN_ERROR_RESPONSE: informing the model that the limit was exceeded
 
-Với `ToolCallLimitBehavior.RETURN_ERROR_RESPONSE`, manager không gọi callback vượt hạn. Thay vào đó, nó tạo một `ToolResponse` có nội dung báo rằng giới hạn đã đạt và thêm kết quả đó vào lịch sử hội thoại.
+With `ToolCallLimitBehavior.RETURN_ERROR_RESPONSE`, the manager does not invoke the limit-exceeding callback. Instead, it creates a `ToolResponse` stating that the limit has been reached and adds that result to the conversation history.
 
-Mô hình nhận được thông báo như một tool result bình thường. Nó có thể:
+The model receives this message as a normal tool result. It can:
 
-- Dừng gọi tool và trả lời dựa trên dữ liệu đã thu thập.
-- Giải thích rằng chưa thể hoàn tất vì đã đạt hạn mức.
-- Chọn một tool khác nếu giới hạn tổng vẫn còn và tool đó phù hợp.
-- Hỏi người dùng để thu hẹp yêu cầu hoặc tiếp tục trong một lượt mới theo chính sách ứng dụng.
+- Stop calling tools and answer based on the data already collected.
+- Explain that the task cannot be completed fully because the quota was reached.
+- Choose another tool if the total limit still allows and that tool is appropriate.
+- Ask the user to narrow the request or continue in a new turn according to application policy.
 
-Ví dụ với `ChatModel` và `ToolCallingManager`:
+Example with `ChatModel` and `ToolCallingManager`:
 
-Giả sử `options` là `ToolCallingChatOptions` đã gắn callback và context cho lượt hiện tại:
+Suppose `options` is a `ToolCallingChatOptions` configured with callbacks and context for the current turn:
 
 ~~~java
 ToolExecutionResult result =
     toolCallingManager.executeToolCalls(prompt, chatResponse);
 
-// Tool result báo vượt giới hạn đã nằm trong lịch sử.
+// Error tool result reporting limit breach is already in history.
 Prompt nextPrompt = new Prompt(
     result.conversationHistory(),
     options
 );
 
-// Ứng dụng gửi lịch sử có thông báo lỗi về cho mô hình.
+// Application sends history containing the error message back to the model.
 ChatResponse nextResponse = chatModel.call(nextPrompt);
 ~~~
 
-Đoạn mã giả định manager được cấu hình `RETURN_ERROR_RESPONSE`. Khi dùng `ChatClient` với `ToolCallingAdvisor`, advisor tự đưa tool result vào vòng lặp và gọi mô hình tiếp; ứng dụng không cần tự nối lịch sử.
+This snippet assumes the manager is configured with `RETURN_ERROR_RESPONSE`. When using `ChatClient` with `ToolCallingAdvisor`, the advisor automatically feeds tool results back into the loop and calls the model again; the application does not need to stitch history manually.
 
-### Khi nào nên chọn RETURN_ERROR_RESPONSE?
+### When should you choose RETURN_ERROR_RESPONSE?
 
-Chọn chế độ này khi giới hạn là một thông tin để mô hình điều chỉnh chiến lược:
+Choose this mode when the limit serves as feedback for the model to adjust its strategy:
 
-- Tool chỉ đọc dữ liệu, chẳng hạn tìm kiếm, tra cứu hoặc tổng hợp.
-- Mô hình có thể trả lời hữu ích từ những kết quả đã có.
-- Có lựa chọn thay thế hợp lệ và vẫn nằm trong ngân sách còn lại.
-- Người dùng được lợi khi nhận một câu trả lời một phần hoặc một lời giải thích thay vì kết thúc ngay.
+- Tools are read-only, such as search, lookup, or aggregation.
+- The model can still give a useful answer from the results already gathered.
+- Valid alternatives exist and remain within the remaining budget.
+- Users benefit from receiving a partial answer or an explanation instead of an immediate failure.
 
-Ví dụ: người dùng yêu cầu tìm tất cả đơn hàng trong một khoảng thời gian. Mô hình gọi `search_orders` nhiều lần để phân trang và chạm giới hạn riêng của tool. Với `RETURN_ERROR_RESPONSE`, mô hình biết rằng không thể gọi thêm trang qua tool đó; nó có thể báo cáo dữ liệu đã thu thập chưa đầy đủ hoặc tóm tắt phần kết quả hiện có.
+For example: the user asks to find all orders in a date range. The model calls `search_orders` multiple times to paginate and hits the tool's individual limit. With `RETURN_ERROR_RESPONSE`, the model knows it can no longer fetch more pages through that tool; it can report that the collected data is incomplete or summarize the results retrieved so far.
 
-Không nên kỳ vọng mô hình luôn tự phục hồi. Mô hình có thể tiếp tục yêu cầu cùng tool, chọn một tool khác không phù hợp hoặc đưa ra kết luận thiếu dữ liệu. Ứng dụng vẫn cần kiểm tra câu trả lời, giới hạn vòng mô hình và deadline tổng thể.
+Do not expect the model to always recover cleanly. The model might keep requesting the same tool, pick an inappropriate alternative tool, or draw conclusions from incomplete data. The application must still validate the answer, cap model rounds, and enforce an overall deadline.
 
-## 6. So sánh hai chính sách
+## 6. Comparing the two policies
 
-| Tiêu chí | `THROW` | `RETURN_ERROR_RESPONSE` |
+| Criterion | `THROW` | `RETURN_ERROR_RESPONSE` |
 | --- | --- | --- |
-| Callback vượt hạn | Không được thực thi | Không được thực thi |
-| Kết quả vượt hạn | `ToolCallLimitExceededException` | Tool response tổng hợp báo đạt giới hạn |
-| Mô hình có cơ hội phản hồi tiếp? | Không qua vòng hiện tại; `ToolCallingAdvisor` trả response cuối | Có; error result được gửi lại mô hình |
-| Ứng dụng gọi manager trực tiếp | Phải bắt exception | Nhận `ToolExecutionResult` và tự quyết định gọi mô hình tiếp |
-| Phù hợp với | Ranh giới dừng cứng, thao tác rủi ro, lỗi cần người xử lý | Tool đọc dữ liệu, tác vụ có thể thu hẹp hoặc trả kết quả một phần |
-| Rủi ro chính | Cần xử lý kết quả một phần và trạng thái workflow | Mô hình có thể thử lại hoặc tiếp tục chiến lược không hiệu quả |
+| Limit-exceeding callback | Not executed | Not executed |
+| Breach outcome | `ToolCallLimitExceededException` | Synthetic tool response reporting limit reached |
+| Does the model get another chance to respond? | Not in the current loop; `ToolCallingAdvisor` returns a final response | Yes; error result is sent back to the model |
+| Application calling manager directly | Must catch the exception | Receives `ToolExecutionResult` and decides whether to call the model again |
+| Best suited for | Hard stop boundaries, risky operations, errors needing human handling | Read-only tools, tasks that can be narrowed or return partial results |
+| Main risk | Need to handle partial results and workflow state | Model may retry or persist with an ineffective strategy |
 
-Điểm chung quan trọng: cả hai chế độ đều chặn callback vượt giới hạn. `RETURN_ERROR_RESPONSE` chỉ thay đổi cách thông báo và điều phối tiếp; nó không cho phép gọi vượt hạn.
+Important commonality: both modes block the limit-exceeding callback. `RETURN_ERROR_RESPONSE` only changes how the breach is reported and orchestrated next; it never permits calling past the limit.
 
-## 7. Phân biệt giới hạn tool call với lỗi khi thực thi tool
+## 7. Distinguishing tool-call limits from tool execution errors
 
-Không nhầm chính sách vượt giới hạn với chính sách xử lý exception do callback ném ra. Đây là hai cơ chế riêng:
+Do not confuse the limit-exceeded policy with the exception-handling policy for exceptions thrown by callbacks. These are two separate mechanisms:
 
-| Tình huống | Cơ chế cấu hình |
+| Situation | Configuration mechanism |
 | --- | --- |
-| Tool được gọi quá số lần cho phép | `spring.ai.tools.limits.on-limit-exceeded` |
-| Tool được phép gọi nhưng service phát sinh lỗi | `ToolExecutionExceptionProcessor` và `spring.ai.tools.throw-exception-on-error` |
+| Tool is called more times than allowed | `spring.ai.tools.limits.on-limit-exceeded` |
+| Tool is allowed to run, but the service throws an error | `ToolExecutionExceptionProcessor` and `spring.ai.tools.throw-exception-on-error` |
 
-`spring.ai.tools.throw-exception-on-error` điều khiển lỗi thực thi tool. Theo mặc định, `DefaultToolExecutionExceptionProcessor` gửi message của `RuntimeException` về mô hình; checked exception và `Error` luôn được ném lại. Property `true` yêu cầu ném lỗi tool cho caller; `false` gửi lỗi về mô hình theo processor mặc định.
+`spring.ai.tools.throw-exception-on-error` governs tool execution errors. By default, `DefaultToolExecutionExceptionProcessor` sends the message of a `RuntimeException` back to the model; checked exceptions and `Error` are always rethrown. Setting the property to `true` throws tool errors to the caller; `false` sends errors back to the model via the default processor.
 
 ~~~properties
-# Chính sách khi chạm giới hạn số lần gọi
+# Policy when call count limit is hit
 spring.ai.tools.limits.on-limit-exceeded=RETURN_ERROR_RESPONSE
 
-# Chính sách cho exception phát sinh bên trong callback
+# Policy for exceptions thrown inside a callback
 spring.ai.tools.throw-exception-on-error=false
 ~~~
 
-Hai property trên không thay thế nhau. Ví dụ, một lần gọi `search_orders` vẫn còn hạn mức nhưng database bị timeout: đó là lỗi thực thi tool. Nếu `search_orders` đã chạm giới hạn trước khi callback được gọi, đó là lỗi giới hạn tool call.
+These two properties do not replace each other. For example, a `search_orders` call that still has remaining quota but encounters a database timeout is a tool execution error. If `search_orders` had already hit its limit before the callback was invoked, that is a tool-call limit breach.
 
-## 8. Đếm giới hạn theo lượt như thế nào?
+## 8. How are limits counted per turn?
 
-Giới hạn được tính trong **lượt hiện tại**, bắt đầu từ `UserMessage` gần nhất. Manager đếm các `ToolResponseMessage` từ điểm đó trở đi, không lấy toàn bộ lịch sử các lượt cũ làm số lần gọi của lượt mới.
+Limits are counted within the **current turn**, starting from the latest `UserMessage`. The manager counts `ToolResponseMessage` instances from that point onward, without treating the entire history of previous turns as calls of the new turn.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Lịch sử cũ được `ChatMemory` nạp trước lượt mới không làm tăng bộ đếm của lượt hiện tại.
-- Manager tính lại số lần gọi từ prompt history mỗi khi thực thi; bộ đếm không nằm trong một field mutable dùng chung.
-- Có thể chia sẻ một `ToolCallingManager` giữa các request đồng thời mà không làm trộn bộ đếm nội bộ.
-- Khi khôi phục workflow, prompt phải giữ các tool response của những vòng trước trong cùng lượt. Nếu ứng dụng chỉ gửi một phần lịch sử, manager không thể đếm những response đã bị bỏ khỏi prompt.
+- Older history loaded by `ChatMemory` before the new turn does not increment the current turn's counter.
+- The manager recalculates the call count from prompt history on each execution; the counter does not live in a shared mutable field.
+- A single `ToolCallingManager` can be shared across concurrent requests without mixing internal counters.
+- When resuming a workflow, the prompt must retain tool responses from prior rounds in the same turn. If the application sends only part of the history, the manager cannot count responses omitted from the prompt.
 
-Nếu cần giới hạn theo ngày, theo người dùng, theo tenant, theo API key hoặc theo tổng chi phí của nhiều lượt, hãy bổ sung rate limiter hoặc quota service ở tầng ứng dụng. Giới hạn của `DefaultToolCallingManager` không phải quota dài hạn.
+If you need limits per day, per user, per tenant, per API key, or across the total cost of multiple turns, add a rate limiter or quota service at the application layer. `DefaultToolCallingManager`'s limits are not long-term quotas.
 
-## 9. Giới hạn tool call không thay thế giới hạn vòng mô hình
+## 9. Tool-call limits do not replace model round limits
 
-`maxCallsPerTool` và `maxTotalToolCalls` giới hạn số tool response trong một lượt. Chúng không đặt ra một ngân sách tổng quát cho mọi lần gọi mô hình.
+`maxCallsPerTool` and `maxTotalToolCalls` limit the number of tool responses in a turn. They do not impose a general budget across all model calls.
 
-Với `RETURN_ERROR_RESPONSE`, mô hình được phép nhìn thấy thông báo giới hạn và tiếp tục. Nếu nó cứ yêu cầu một tool đã chạm hạn mức, manager tiếp tục từ chối callback đó; nhưng workflow vẫn cần giới hạn số vòng mô hình, thời gian và token để bảo vệ tài nguyên.
+With `RETURN_ERROR_RESPONSE`, the model is allowed to see the limit message and continue. If it keeps requesting a tool that has hit its quota, the manager keeps rejecting that callback; however, the workflow still needs limits on model rounds, time, and tokens to protect resources.
 
-Nên kết hợp:
+You should combine:
 
-- Giới hạn theo tool và tổng tool call trong manager.
-- Số vòng gọi mô hình tối đa trong orchestrator hoặc workflow.
-- Deadline cho toàn lượt và timeout cho từng service.
-- Ngân sách token/chi phí nếu có yêu cầu.
-- Chính sách retry hữu hạn và idempotency cho thao tác ghi.
+- Per-tool and total tool-call limits in the manager.
+- Maximum model call rounds in the orchestrator or workflow.
+- A turn-wide deadline and per-service timeouts.
+- A token/cost budget if required.
+- Bounded retry policies and idempotency for write operations.
 
-Đừng tăng giới hạn hoặc tắt giới hạn chỉ để làm biến mất lỗi. Nếu workload hợp lệ cần nhiều lần gọi hơn, hãy đo số lần thực tế, tăng giới hạn có chủ đích và giữ giới hạn tổng.
+Do not raise limits or disable limits simply to make errors disappear. If a valid workload needs more calls, measure the actual counts, increase the specific limit intentionally, and keep the total limit enabled.
 
-## 10. Chọn chính sách theo loại nghiệp vụ
+## 10. Choosing a policy by business operation type
 
-| Loại tool | Chính sách thường phù hợp | Lý do |
+| Tool type | Usually suitable policy | Reason |
 | --- | --- | --- |
-| Tìm kiếm, tra cứu chỉ đọc | `RETURN_ERROR_RESPONSE` | Mô hình có thể tóm tắt dữ liệu hiện có hoặc báo chưa đầy đủ |
-| Phân trang dữ liệu | `RETURN_ERROR_RESPONSE` | Mô hình có thể dừng phân trang và giải thích phạm vi đã đọc |
-| Kiểm tra trạng thái nghiệp vụ | Tùy trường hợp | Có thể trả một phần nếu an toàn; dừng nếu vượt hạn cho thấy workflow bất thường |
-| Gửi email hoặc thông báo | `THROW` | Tránh lặp gửi và chuyển lỗi sang xử lý rõ ràng |
-| Thanh toán, hoàn tiền, đặt lệnh | `THROW` | Cần dừng workflow và kiểm tra trạng thái giao dịch |
-| Xóa hoặc thay đổi quyền truy cập | `THROW` | Không để mô hình tự chọn tiếp sau khi chạm giới hạn |
+| Read-only search and lookup | `RETURN_ERROR_RESPONSE` | The model can summarize existing data or report incompleteness |
+| Data pagination | `RETURN_ERROR_RESPONSE` | The model can stop paginating and explain the scope read so far |
+| Business status checks | Case-by-case | Can return partial info if safe; stop if breach indicates abnormal workflow |
+| Sending emails or notifications | `THROW` | Avoids duplicate sends and routes errors to explicit handling |
+| Payments, refunds, placing orders | `THROW` | Must halt the workflow and inspect transaction state |
+| Deleting or changing access permissions | `THROW` | Never let the model decide next steps on its own after hitting a limit |
 
-Đây là định hướng ban đầu. Hành vi cuối cùng phải dựa trên hậu quả của tool, khả năng đảo ngược, idempotency và chính sách nghiệp vụ của hệ thống.
+This is an initial guideline. Final behavior must be based on the tool's consequences, reversibility, idempotency, and your system's business policies.
 
-## 11. Kiểm thử hành vi vượt giới hạn
+## 11. Testing limit-exceeded behavior
 
-Nên kiểm thử cả hai chính sách với giới hạn nhỏ để không cần gọi tool hàng chục lần:
+Test both policies using small limits so you do not need to invoke tools dozens of times:
 
-| Ca kiểm thử | Cấu hình | Điều cần xác minh |
+| Test case | Configuration | What to verify |
 | --- | --- | --- |
-| Chưa chạm giới hạn theo tool | `maxCallsPerTool(2)` | Hai lần gọi hợp lệ chạy callback |
-| Chạm giới hạn theo tool | `maxCallsPerTool(1)` | Lần gọi tiếp theo không chạy callback |
-| Chạm giới hạn tổng | `maxTotalToolCalls(2)` | Tool thứ ba bị chặn dù tên khác |
-| `THROW` trực tiếp | Manager + `THROW` | Ném `ToolCallLimitExceededException` với đúng tool/limit |
-| `THROW` trong ChatClient | Advisor mặc định | Trả response cuối có finish reason vượt giới hạn |
-| Kết quả một phần | Batch có call hợp lệ trước call vượt hạn | Kết quả đã hoàn tất được giữ lại |
-| `RETURN_ERROR_RESPONSE` | Manager + `RETURN_ERROR_RESPONSE` | Không gọi callback vượt hạn; lịch sử có tool response báo lỗi |
-| Model nhận thông báo | ChatModel/ChatClient tiếp tục vòng | Mô hình được cung cấp error result và có thể kết thúc |
-| Tool bị miễn giới hạn riêng | `excludeToolFromLimit(...)` | Tool không bị giới hạn theo tên nhưng vẫn tính vào tổng |
-| Lượt hội thoại mới | Bắt đầu bằng `UserMessage` mới | Bộ đếm lượt trước không ảnh hưởng lượt mới |
-| Khôi phục từ checkpoint | History thiếu các tool response trước đó | Kiểm tra ứng dụng khôi phục đầy đủ history hoặc quota ngoài |
-| Nhiều request đồng thời | Dùng chung manager | Không trộn bộ đếm giữa request |
+| Below per-tool limit | `maxCallsPerTool(2)` | Two valid calls execute the callback |
+| At per-tool limit | `maxCallsPerTool(1)` | Next call does not execute the callback |
+| At total limit | `maxTotalToolCalls(2)` | Third tool is blocked even with a different name |
+| Direct `THROW` | Manager + `THROW` | Throws `ToolCallLimitExceededException` with the right tool/limit |
+| `THROW` in ChatClient | Default advisor | Returns final response with limit-exceeded finish reason |
+| Partial results | Batch has valid calls before breach call | Completed results are preserved |
+| `RETURN_ERROR_RESPONSE` | Manager + `RETURN_ERROR_RESPONSE` | Breach callback is not invoked; history has error tool response |
+| Model receives message | ChatModel/ChatClient continues loop | Model receives error result and can conclude |
+| Per-tool exempted tool | `excludeToolFromLimit(...)` | Tool is not limited by name but still counts toward total |
+| New conversation turn | Starts with a new `UserMessage` | Previous turn's counter does not affect new turn |
+| Resuming from checkpoint | History missing earlier tool responses | Verify app restores full history or external quota |
+| Concurrent requests | Shared manager | Counters are not mixed across requests |
 
-Với `THROW`, kiểm tra `getPartialToolExecutionResult()` để bảo đảm kết quả của tool đã chạy không bị bỏ qua. Với `RETURN_ERROR_RESPONSE`, kiểm tra `ToolResponseMessage` được thêm vào history và callback vượt hạn không được gọi.
+With `THROW`, inspect `getPartialToolExecutionResult()` to ensure results of already-executed tools are not discarded. With `RETURN_ERROR_RESPONSE`, verify that the `ToolResponseMessage` is added to history and the limit-exceeding callback is never invoked.
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-Trước khi chọn chính sách, hãy trả lời:
+Before choosing a policy, answer:
 
-- Giới hạn theo tool và giới hạn tổng đã phù hợp với workload hợp lệ chưa?
-- Tool chỉ đọc hay có tác động phụ?
-- Nếu chặn tool, mô hình còn có thể trả lời hữu ích từ dữ liệu hiện có không?
-- Nếu mô hình tiếp tục, có nguy cơ lặp lại yêu cầu hoặc tiêu tốn thêm token không?
-- Có giới hạn số vòng mô hình và deadline tổng thể không?
-- Khi dùng `THROW`, ứng dụng có lưu hoặc xử lý kết quả một phần không?
-- Khi dùng `RETURN_ERROR_RESPONSE`, mô hình có được hướng dẫn không kết luận vượt quá dữ liệu đã có không?
-- Các tool ghi có idempotency và kiểm tra quyền tại service không?
-- Quota theo người dùng/tenant/ngày có được kiểm soát ở tầng phù hợp không?
-- Log và metrics có phân biệt limit breach với tool execution error không?
+- Are per-tool and total limits appropriate for valid workloads?
+- Is the tool read-only or does it have side effects?
+- If the tool is blocked, can the model still answer usefully from existing data?
+- If the model continues, is there a risk of repeated requests or extra token consumption?
+- Are there limits on model rounds and an overall deadline?
+- When using `THROW`, does the application persist or handle partial results?
+- When using `RETURN_ERROR_RESPONSE`, is the model instructed not to draw conclusions beyond the available data?
+- Do write tools enforce idempotency and authorization in the service?
+- Are per-user/tenant/daily quotas controlled at the appropriate layer?
+- Do logs and metrics distinguish limit breaches from tool execution errors?
 
-## Bài thực hành
+## Practice exercise
 
-Một assistant hỗ trợ đơn hàng có ba tool:
+An order-support assistant has three tools:
 
-- `search_orders`: tìm đơn hàng theo bộ lọc.
-- `get_order_detail`: xem chi tiết một đơn hàng.
-- `issue_refund`: thực hiện hoàn tiền.
+- `search_orders`: searches orders by filters.
+- `get_order_detail`: retrieves details of a single order.
+- `issue_refund`: executes a refund.
 
-Hãy cấu hình:
+Configure:
 
-1. `search_orders` tối đa 3 lần mỗi lượt.
-2. `get_order_detail` tối đa 5 lần mỗi lượt.
-3. Tổng số tool call tối đa 8 lần mỗi lượt.
-4. Khi vượt giới hạn tìm kiếm, trả thông báo cho mô hình để mô hình có thể báo dữ liệu chưa đầy đủ.
-5. Khi workflow hoàn tiền vượt giới hạn, kết thúc bằng lỗi và yêu cầu người vận hành kiểm tra.
+1. `search_orders` at most 3 times per turn.
+2. `get_order_detail` at most 5 times per turn.
+3. Total tool calls at most 8 times per turn.
+4. When the search limit is exceeded, return a message to the model so it can report incomplete data.
+5. When the refund workflow exceeds its limit, terminate with an error and require operator review.
 
-Vì `onLimitExceeded` là chính sách chung của một `ToolCallingManager`, hãy thiết kế cách tách workflow hoặc lớp điều phối để hai loại nghiệp vụ có hành vi khác nhau. Viết test xác nhận callback `issue_refund` không bị thực thi ngoài giới hạn và các kết quả tra cứu đã hoàn tất vẫn được bảo toàn.
+Because `onLimitExceeded` is a shared policy on a single `ToolCallingManager`, design how to separate workflows or orchestration layers so the two business categories behave differently. Write tests confirming that the `issue_refund` callback is never executed past the limit and that completed lookup results are preserved.
 
-Sau khi hoàn thành, hãy giải thích vì sao `RETURN_ERROR_RESPONSE` không có nghĩa là tăng giới hạn, và vì sao giới hạn tool call không thay thế quota theo người dùng hoặc theo ngày.
+After finishing, explain why `RETURN_ERROR_RESPONSE` does not mean increasing the limit, and why tool-call limits do not replace per-user or daily quotas.
 
-## Ghi nhớ
+## Key takeaways
 
-`THROW` là lựa chọn dừng cứng: `DefaultToolCallingManager` ném `ToolCallLimitExceededException`, mang theo giới hạn bị vượt và kết quả thực thi một phần. Trong `ChatClient`, `ToolCallingAdvisor` chuyển exception thành response cuối; khi gọi manager trực tiếp, ứng dụng phải bắt exception. `RETURN_ERROR_RESPONSE` bỏ qua callback vượt hạn và thêm tool result báo lỗi để mô hình có cơ hội quyết định bước tiếp theo. Chọn chính sách theo mức độ rủi ro và khả năng phục hồi, đồng thời luôn đặt giới hạn vòng mô hình, deadline, quota nghiệp vụ và kiểm tra quyền ở các lớp tương ứng.
+`THROW` is the hard-stop option: `DefaultToolCallingManager` throws `ToolCallLimitExceededException`, carrying the exceeded threshold and partial execution results. In `ChatClient`, `ToolCallingAdvisor` turns the exception into a final response; when calling the manager directly, the application must catch the exception. `RETURN_ERROR_RESPONSE` skips the limit-exceeding callback and adds an error tool result so the model has a chance to decide the next step. Choose the policy according to risk level and recoverability, while always enforcing model-round limits, deadlines, business quotas, and authorization at their respective layers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Tool Calling: Tool Call Limits](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [ToolCallLimitBehavior API — Spring AI 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolCallLimitBehavior.html)

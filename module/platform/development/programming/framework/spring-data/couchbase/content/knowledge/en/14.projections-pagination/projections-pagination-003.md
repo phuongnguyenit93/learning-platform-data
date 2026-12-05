@@ -1,30 +1,30 @@
-# Bí danh trường và ánh xạ kết quả SQL++ tùy chỉnh
+# Field Aliases and Custom SQL++ Result Mapping
 
-Trong **Spring Data Couchbase**, câu SQL++ có thể trả về document đầy đủ, một tập trường, object lồng nhau, biểu thức tính toán hoặc giá trị vô hướng. Mỗi cách chọn dữ liệu tạo ra một **hình dạng JSON kết quả** khác nhau. Nếu bí danh trường (field alias) không khớp với kiểu Java được dùng để tiếp nhận kết quả, ứng dụng có thể gặp getter trả `null`, DTO mất trường, document key bị thiếu hoặc lỗi chuyển đổi kiểu.
+In **Spring Data Couchbase**, a SQL++ query can return a full document, a subset of fields, nested objects, computed expressions, or scalar values. Each selection style produces a different **JSON result shape**. If a field alias does not match the Java type used to receive the result, the application may encounter getters returning `null`, DTOs missing fields, missing document keys, or type conversion errors.
 
-Bài học thuộc chương **Chiếu và phân trang**, trong phạm vi xây dựng tầng truy cập Couchbase bằng Spring Data với entity mapping, repository, `CouchbaseTemplate` và SQL++. Trọng tâm là hiểu **SQL++ thực sự trả ra những khóa nào**, phân biệt kết quả dành cho entity với kết quả tùy chỉnh cho projection/DTO, rồi kiểm chứng quy tắc ánh xạ trên phiên bản Spring Data Couchbase đang sử dụng.
+This lesson in the **Projections and Pagination** chapter stays within building a Couchbase access layer with Spring Data using entity mapping, repositories, `CouchbaseTemplate`, and SQL++. The focus is understanding **which keys SQL++ actually returns**, distinguishing entity-oriented results from custom projection/DTO results, and verifying mapping rules on the Spring Data Couchbase version in use.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `SELECT *`, `SELECT c.*`, `SELECT field AS alias` và `SELECT RAW`.
-- Ánh xạ trường Couchbase lưu theo `snake_case` sang thuộc tính Java `camelCase` bằng alias tường minh.
-- Lấy document key qua `META()` mà không nhầm với trường `id` trong body.
-- Chọn giữa interface projection, DTO/record, kết quả vô hướng và mapper thủ công từ Couchbase Java SDK.
-- Xử lý `MISSING`, `NULL`, nested object, mảng, phép tính tổng hợp và alias trùng.
-- Kết hợp alias với phân trang, index, CAS và kiểm thử tích hợp.
+- Distinguish `SELECT *`, `SELECT c.*`, `SELECT field AS alias`, and `SELECT RAW`.
+- Map Couchbase fields stored in `snake_case` to `camelCase` Java properties using explicit aliases.
+- Retrieve the document key via `META()` without confusing it with an `id` field in the body.
+- Choose among interface projections, DTOs/records, scalar results, and manual mappers from the Couchbase Java SDK.
+- Handle `MISSING`, `NULL`, nested objects, arrays, aggregate expressions, and duplicate aliases.
+- Combine aliases with pagination, indexes, CAS, and integration tests.
 
-## 1. Ví dụ xuyên suốt
+## 1. Running example
 
-Giả sử bucket `shop`, scope `crm` và collection `customers` chứa document có key `customer::42`:
+Suppose bucket `shop`, scope `crm`, and collection `customers` contain a document with key `customer::42`:
 
 ~~~json
 {
-  "full_name": "Trần Minh",
+  "full_name": "Tran Minh",
   "email_address": "minh@example.test",
   "active": true,
   "address": {
-    "city": "Đà Nẵng",
-    "street": "Đường A"
+    "city": "Da Nang",
+    "street": "Street A"
   },
   "orders": [
     { "orderId": "O-1001", "total": 750000 }
@@ -33,9 +33,9 @@ Giả sử bucket `shop`, scope `crm` và collection `customers` chứa document
 }
 ~~~
 
-`_class` ở đây minh họa trường phân loại document mà Spring Data có thể sử dụng; giá trị thực tế tùy vào cấu hình của dự án. **Document key `customer::42` là metadata, không tự nằm trong JSON body**.
+Here `_class` illustrates the document classification field that Spring Data may use; its exact value depends on the project's configuration. **The document key `customer::42` is metadata, not automatically inside the JSON body**.
 
-Entity Spring Data có thể khai báo tên lưu trữ khác tên thuộc tính Java:
+A Spring Data entity can declare a stored field name different from the Java property name:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -56,13 +56,13 @@ public class Customer {
     private boolean active;
     private Address address;
 
-    // Constructor, accessor phục vụ cơ chế mapping của ứng dụng.
+    // Constructor and accessors for the application's mapping mechanism.
 }
 ~~~
 
-`@Field("full_name")` làm cho thuộc tính Java `fullName` được lưu dưới key JSON `full_name`. Khi viết SQL++ thủ công, ta truy cập **tên trường lưu thực tế** như `c.full_name`, rồi dùng `AS fullName` nếu muốn row có khóa `fullName`.
+`@Field("full_name")` causes the Java property `fullName` to be stored under the JSON key `full_name`. When writing SQL++ manually, you access the **actual stored field name** such as `c.full_name`, then use `AS fullName` if you want the row to have key `fullName`.
 
-Giả sử API danh sách cần record:
+Suppose the list API needs a record:
 
 ~~~java
 public record CustomerCard(
@@ -73,18 +73,18 @@ public record CustomerCard(
 ) {}
 ~~~
 
-Mục tiêu của câu query sẽ là trả một object như sau:
+The goal of the query will be to return an object like this:
 
 ~~~json
 {
   "id": "customer::42",
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
-  "city": "Đà Nẵng"
+  "city": "Da Nang"
 }
 ~~~
 
-## 2. Hai loại bí danh trong SQL++
+## 2. Two kinds of aliases in SQL++
 
 ~~~sql
 SELECT c.full_name AS fullName,
@@ -93,42 +93,42 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Có hai vai trò khác nhau:
+There are two distinct roles:
 
-1. `AS c` trong `FROM` đặt **bí danh nguồn document**, dùng để phân biệt nguồn và truy cập đường dẫn `c.field`, `c.address.city` hoặc `META(c).id`.
-2. `AS fullName`, `AS email` trong `SELECT` đặt **tên khóa đầu ra** của mỗi row JSON. Đây là tên mà code Java hoặc converter có thể cần đọc.
+1. `AS c` in `FROM` sets the **document source alias**, used to distinguish sources and traverse paths such as `c.field`, `c.address.city`, or `META(c).id`.
+2. `AS fullName` and `AS email` in `SELECT` set the **output key names** of each JSON row. These are the names Java code or converters may need to read.
 
-Kết quả:
+Result:
 
 ~~~json
 [
   {
-    "fullName": "Trần Minh",
+    "fullName": "Tran Minh",
     "email": "minh@example.test"
   }
 ]
 ~~~
 
-Alias chỉ áp dụng cho **kết quả câu query**; nó không đổi tên field đã lưu trong Couchbase. Nó cũng không tự thay đổi annotation `@Field` của entity.
+Aliases apply only to the **query result**; they do not rename the field stored in Couchbase. Nor do they automatically alter the entity's `@Field` annotations.
 
-### Alias ngầm định và alias tường minh
+### Implicit aliases and explicit aliases
 
-SQL++ thường lấy thành phần cuối của đường dẫn field làm tên ngầm định:
+SQL++ typically takes the last segment of a field path as an implicit name:
 
 ~~~sql
 SELECT c.full_name, c.address.city
 FROM `shop`.`crm`.`customers` AS c;
 ~~~
 
-Hai khóa đầu ra tương ứng là `full_name` và `city`. Nhưng biểu thức tính toán như `UPPER(c.full_name)` hoặc `COUNT(1)` có thể nhận alias tự sinh dạng `$1`. Không nên dựa vào tên tự sinh để ánh xạ DTO.
+The two output keys are `full_name` and `city`, respectively. However, computed expressions such as `UPPER(c.full_name)` or `COUNT(1)` may receive auto-generated aliases like `$1`. You should not rely on auto-generated names for DTO mapping.
 
-Hãy dùng alias tường minh khi có đổi tên trường, nested path, biểu thức tính toán, aggregate, metadata hoặc hai trường dễ trùng tên. Với tên alias chứa khoảng trắng, dấu gạch nối hay từ khóa dành riêng, SQL++ cần cú pháp định danh escape phù hợp; trong hợp đồng Java, thường nên chọn alias đơn giản và ổn định như `customerName`.
+Use explicit aliases whenever renaming fields, traversing nested paths, computing expressions, aggregating, reading metadata, or selecting two fields that could collide. For alias names containing spaces, hyphens, or reserved keywords, SQL++ requires appropriate identifier escaping syntax; in Java contracts, it is usually best to choose simple, stable aliases like `customerName`.
 
-## 3. Hình dạng kết quả: `SELECT *`, `SELECT c.*`, `SELECT` có alias và `RAW`
+## 3. Result shapes: `SELECT *`, `SELECT c.*`, aliased `SELECT`, and `RAW`
 
-Bốn truy vấn dưới đây không tương đương đối với mapper.
+The four queries below are not equivalent to a mapper.
 
-### 3.1. `SELECT *`: body được bọc bằng tên nguồn
+### 3.1. `SELECT *`: the body wrapped under the source alias
 
 ~~~sql
 SELECT *
@@ -136,24 +136,24 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE META(c).id = "customer::42";
 ~~~
 
-Result row có dạng:
+The result row has the shape:
 
 ~~~json
 {
   "c": {
-    "full_name": "Trần Minh",
+    "full_name": "Tran Minh",
     "email_address": "minh@example.test",
     "active": true,
-    "address": { "city": "Đà Nẵng", "street": "Đường A" },
+    "address": { "city": "Da Nang", "street": "Street A" },
     "orders": [],
     "_class": "com.example.Customer"
   }
 }
 ~~~
 
-Giá trị `orders` được rút gọn trong ví dụ. Nếu dùng Java SDK `rowsAsObject()`, phải truy cập `row.getObject("c")` để đọc body; `row.getString("full_name")` tại root sẽ không khớp.
+The `orders` value is abbreviated in the example. If using the Java SDK's `rowsAsObject()`, you must access `row.getObject("c")` to read the body; `row.getString("full_name")` at the root will not match.
 
-### 3.2. `SELECT c.*`: field body ở root
+### 3.2. `SELECT c.*`: body fields at the root
 
 ~~~sql
 SELECT c.*
@@ -161,22 +161,22 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE META(c).id = "customer::42";
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 {
-  "full_name": "Trần Minh",
+  "full_name": "Tran Minh",
   "email_address": "minh@example.test",
   "active": true,
-  "address": { "city": "Đà Nẵng", "street": "Đường A" },
+  "address": { "city": "Da Nang", "street": "Street A" },
   "orders": [],
   "_class": "com.example.Customer"
 }
 ~~~
 
-Các field của body được trải ra root; document key và CAS **không tự xuất hiện** thành field JSON `id`/`cas`. `SELECT c.*` vẫn lấy các trường body, chưa giải quyết yêu cầu chỉ trả một vài trường.
+The body fields are flattened to the root; the document key and CAS **do not automatically appear** as JSON fields `id`/`cas`. `SELECT c.*` still fetches all body fields and does not satisfy the requirement to return only a few fields.
 
-### 3.3. `SELECT expr AS alias`: row object do ứng dụng chủ động thiết kế
+### 3.3. `SELECT expr AS alias`: a row object designed by the application
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -192,15 +192,15 @@ Result:
 ~~~json
 {
   "id": "customer::42",
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
-  "city": "Đà Nẵng"
+  "city": "Da Nang"
 }
 ~~~
 
-Đây là hình dạng phù hợp để tự ánh xạ sang `CustomerCard`; cũng là shape cần kiểm chứng nếu dùng Spring Data interface hoặc DTO projection.
+This shape is well suited for manual mapping to `CustomerCard`; it is also the shape to verify when using Spring Data interface or DTO projections.
 
-### 3.4. `SELECT RAW`: row là giá trị, không phải object có tên khóa
+### 3.4. `SELECT RAW`: each row is a value, not a keyed object
 
 ~~~sql
 SELECT RAW c.email_address
@@ -208,7 +208,7 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE META(c).id = "customer::42";
 ~~~
 
-Kết quả ở cấp tập rows:
+Result at the row-set level:
 
 ~~~json
 [
@@ -216,21 +216,21 @@ Kết quả ở cấp tập rows:
 ]
 ~~~
 
-`RAW` (các từ khóa tương đương `ELEMENT` và `VALUE`) bỏ lớp object chứa alias và chỉ áp dụng cho **một biểu thức**. Không thể dùng nó với danh sách nhiều biểu thức hoặc `*` theo cách tương tự `SELECT field1, field2`.
+`RAW` (equivalent keywords `ELEMENT` and `VALUE`) strips the object wrapper holding aliases and applies to **a single expression**. It cannot be used with a multi-expression list or `*` in the same way as `SELECT field1, field2`.
 
-| Biểu thức SELECT | Một row tiêu biểu | Kiểu mapper hợp lý |
+| SELECT expression | Typical single row | Appropriate mapper type |
 | --- | --- | --- |
-| `SELECT * FROM ... AS c` | `{"c": {"full_name": "..."}}` | Đọc object lồng dưới khóa `c` |
-| `SELECT c.* FROM ... AS c` | `{"full_name": "..."}` | Đọc object body tại root |
-| `SELECT c.full_name AS fullName` | `{"fullName": "..."}` | Mapper object, DTO/projection |
-| `SELECT RAW c.full_name` | `"Trần Minh"` | Mapper scalar |
-| `SELECT COUNT(1) AS total` | `{"total": 42}` | Mapper object chứa giá trị số |
+| `SELECT * FROM ... AS c` | `{"c": {"full_name": "..."}}` | Read nested object under key `c` |
+| `SELECT c.* FROM ... AS c` | `{"full_name": "..."}` | Read body object at root |
+| `SELECT c.full_name AS fullName` | `{"fullName": "..."}` | Object mapper, DTO/projection |
+| `SELECT RAW c.full_name` | `"Tran Minh"` | Scalar mapper |
+| `SELECT COUNT(1) AS total` | `{"total": 42}` | Object mapper holding a numeric value |
 
-**Quy tắc:** trước khi chọn API chuyển đổi, hãy xác nhận **một row là object hay scalar** và các khóa trong object đó có tên gì.
+**Rule:** before choosing a conversion API, confirm **whether a row is an object or a scalar** and what the keys in that object are named.
 
-## 4. Alias nào khớp với thuộc tính Java?
+## 4. Which aliases match Java properties?
 
-Giả sử interface projection:
+Suppose an interface projection:
 
 ~~~java
 public interface CustomerNameView {
@@ -239,13 +239,13 @@ public interface CustomerNameView {
 }
 ~~~
 
-Và record:
+And a record:
 
 ~~~java
 public record CustomerNameDto(String fullName, String email) {}
 ~~~
 
-Truy vấn có kết quả phù hợp về tên khóa:
+A query whose result has matching key names:
 
 ~~~sql
 SELECT c.full_name AS fullName,
@@ -253,20 +253,20 @@ SELECT c.full_name AS fullName,
 FROM `shop`.`crm`.`customers` AS c;
 ~~~
 
-Ở đây cần phân biệt **bốn tên**:
+Here you need to distinguish **four names**:
 
-| Tầng | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| Tên field lưu trong JSON | `full_name` |
-| Thuộc tính Java entity | `fullName` |
-| Tên getter/record component | `getFullName()` / `fullName` |
-| Tên khóa trả bởi SQL++ | `AS fullName` tạo key `fullName` |
+| Stored field name in JSON | `full_name` |
+| Java entity property | `fullName` |
+| Getter / record component name | `getFullName()` / `fullName` |
+| Key name returned by SQL++ | `AS fullName` produces key `fullName` |
 
-Việc đặt `AS fullName` làm kết quả dễ đối chiếu với DTO. Tuy nhiên, **không có nghĩa mọi bản Spring Data Couchbase và mọi dạng repository query đều tự tạo được class/record DTO từ kết quả này**. Cách Spring Data dùng entity metadata, converter, constructor và tên alias cần được kiểm thử trên đúng phiên bản.
+Setting `AS fullName` makes the result easy to align with the DTO. However, **it does not mean every Spring Data Couchbase version and every repository query type can automatically construct a class/record DTO from this result**. How Spring Data uses entity metadata, converters, constructors, and alias names must be tested on the exact version.
 
-### Trùng tên từ nhiều biểu thức
+### Name collisions across multiple expressions
 
-Nếu một document đơn hàng có cả `customer.name` và `seller.name`:
+If an order document has both `customer.name` and `seller.name`:
 
 ~~~sql
 SELECT o.customer.name AS customerName,
@@ -274,11 +274,11 @@ SELECT o.customer.name AS customerName,
 FROM `shop`.`crm`.`orders` AS o;
 ~~~
 
-Dùng `AS` độc lập giúp tránh hai giá trị đều rơi vào tên ngầm định `name`. Đối với JOIN hoặc nhiều nguồn, bí danh nguồn như `c`, `o` càng cần rõ ràng. Quy ước tốt là **mỗi biểu thức trong một row có alias duy nhất** và mỗi thuộc tính DTO tương ứng một alias.
+Using independent `AS` aliases avoids both values collapsing onto the implicit name `name`. With JOINs or multiple sources, source aliases such as `c` and `o` are even more critical. A good convention is that **every expression in a row has a unique alias** and each DTO property corresponds to one alias.
 
-## 5. Document key, CAS, TTL và type discriminator
+## 5. Document key, CAS, TTL, and type discriminator
 
-### 5.1. Key nằm trong `META(c).id`
+### 5.1. The key is in `META(c).id`
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -287,11 +287,11 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-`c.id` chỉ đọc **field `id` của body** nếu field đó tồn tại. `META(c).id` là document key. Hai giá trị có thể khác nhau, nên không được thay thế cho nhau bằng suy đoán.
+`c.id` reads only a **body field `id`** if one exists. `META(c).id` is the document key. The two values can differ, so never substitute one for the other by assumption.
 
-### 5.2. CAS là metadata, không phải field hiển thị thông thường
+### 5.2. CAS is metadata, not an ordinary display field
 
-Couchbase dùng CAS cho cập nhật có kiểm soát đồng thời. SQL++ có thể chọn metadata:
+Couchbase uses CAS for concurrency-controlled updates. SQL++ can select metadata:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -301,21 +301,21 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Muốn sử dụng CAS cho write path, phải xác minh **kiểu biểu diễn, độ chính xác khi chuyển đổi số và quy tắc truyền lại CAS** trên Server/SDK thực tế. Không lấy một giá trị CAS đã bị làm tròn khi chuyển qua kiểu số trung gian để cập nhật dữ liệu. Khi có document key, KV get/mutation thường là đường API trực tiếp để dùng CAS.
+To use CAS on a write path, verify the **representation type, numeric conversion precision, and CAS pass-back rules** on the actual Server/SDK. Never take a CAS value that was rounded through an intermediate numeric type to perform an update. When you have the document key, KV get/mutation is usually the direct API path for using CAS.
 
-TTL/expiration cũng là metadata riêng, không tự có trong DTO chỉ vì trả ID và tên. Nếu tác vụ quản trị cần TTL, phải đọc theo API/metadata được phiên bản đang chạy hỗ trợ.
+TTL/expiration is also separate metadata and does not automatically appear in a DTO just because ID and name are returned. If an administrative task requires TTL, read it via the API/metadata supported by the running version.
 
-### 5.3. Lọc loại entity trong collection dùng chung
+### 5.3. Entity type filtering in a shared collection
 
-Spring Data có thể lưu thông tin phân loại entity, thường liên quan trường `_class`. Truy vấn repository dành cho một entity cần lọc đúng loại document để tránh nhận dữ liệu của entity khác trong cùng collection.
+Spring Data can store entity classification metadata, usually involving the `_class` field. A repository query targeting one entity must filter to the right document type to avoid receiving data belonging to other entities in the same collection.
 
-Nếu viết `@Query` tùy chỉnh với SQL++ tối thiểu, đừng mặc nhiên cho rằng điều kiện type discriminator sẽ được tự gắn vào mọi câu query. Đọc SQL++ thực tế đã gửi và bổ sung filter thích hợp cho model của dự án.
+When writing custom `@Query` with minimal SQL++, do not assume the type discriminator condition will automatically be injected into every query. Inspect the actual SQL++ sent and add the appropriate filter for your project's model.
 
-## 6. SQL++ tường minh kết hợp Couchbase Java SDK
+## 6. Explicit SQL++ combined with the Couchbase Java SDK
 
-Đây là cách dễ kiểm soát khi muốn map **bất kỳ row tùy chỉnh** nào sang DTO/record.
+This is an easy-to-control approach when you want to map **any custom row** to a DTO/record.
 
-### 6.1. Câu query có alias và tham số
+### 6.1. Query with aliases and parameters
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -328,9 +328,9 @@ ORDER BY c.full_name, META(c).id
 LIMIT $limit;
 ~~~
 
-`IFMISSINGORNULL` chỉ là lựa chọn nghiệp vụ minh họa: biến cả `MISSING` và `NULL` thành chuỗi rỗng. Nếu API cần giữ khác biệt giữa thiếu và null, không dùng fallback như vậy.
+`IFMISSINGORNULL` is just an illustrative business choice here: converting both `MISSING` and `NULL` into an empty string. If the API needs to preserve the distinction between missing and null, do not use such a fallback.
 
-### 6.2. Chuyển row sang record bằng `rowsAsObject()`
+### 6.2. Converting rows to records with `rowsAsObject()`
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -342,7 +342,7 @@ import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 public record CustomerCard(
         String id, String fullName, String email, String city) {}
 
-// Phương thức minh họa nằm trong lớp truy cập dữ liệu đã có Cluster.
+// Illustrative method inside a data access class that already holds Cluster.
 public List<CustomerCard> findActiveCards(Cluster cluster, int limit) {
     String statement = """
         SELECT META(c).id AS id,
@@ -373,51 +373,51 @@ public List<CustomerCard> findActiveCards(Cluster cluster, int limit) {
 }
 ~~~
 
-Đây là các **đoạn khai báo và phương thức minh họa**; hãy đặt record, phương thức, import vào những class/file Java phù hợp trong ứng dụng.
+These are **illustrative declarations and methods**; place the record, method, and imports in the appropriate Java classes/files in your application.
 
-Giải thích:
+Explanation:
 
-- `Cluster.query(...)` thực hiện câu SQL++; `QueryResult.rowsAsObject()` trả danh sách `JsonObject` khi row là object.
-- `row.getString("fullName")` đọc **alias đầu ra**. Gọi `row.getString("full_name")` sẽ không khớp với truy vấn này.
-- `queryOptions().parameters(...)` bind giá trị dữ liệu an toàn; không cần nối chuỗi để đưa `active` và `limit` vào câu SQL++.
-- Bucket/scope/collection và tên field là **định danh**, không nên lấy input tùy ý rồi gắn vào SQL++. Chúng phải đến từ cấu hình tin cậy với cú pháp escape phù hợp.
-- Nếu có yêu cầu field bắt buộc, kiểm tra sự hiện diện, kiểu và giá trị trước khi tạo record; đừng chỉ dựa vào việc method trả `String`.
+- `Cluster.query(...)` executes the SQL++ statement; `QueryResult.rowsAsObject()` returns a list of `JsonObject` instances when rows are objects.
+- `row.getString("fullName")` reads the **output alias**. Calling `row.getString("full_name")` will not match this query.
+- `queryOptions().parameters(...)` binds data values safely; there is no need for string concatenation to pass `active` and `limit` into SQL++.
+- Bucket/scope/collection and field names are **identifiers** and must never be spliced from arbitrary user input into SQL++. They must come from trusted configuration with proper escaping syntax.
+- If fields are required, check presence, type, and value before constructing the record; do not rely solely on a method returning `String`.
 
-Phương án này thích hợp với result row có biểu thức, alias phức tạp hoặc shape mà khả năng DTO projection trực tiếp của Spring Data Couchbase chưa được xác minh.
+This approach fits result rows with expressions, complex aliases, or shapes where Spring Data Couchbase's direct DTO projection support has not been verified.
 
-## 7. Phân biệt `MISSING` và `NULL` trong quá trình ánh xạ
+## 7. Distinguishing `MISSING` and `NULL` during mapping
 
-Document có thể:
+A document may:
 
-- Có `email_address` với một chuỗi.
-- Có `email_address: null`.
-- Không có key `email_address` (SQL++ đánh giá là `MISSING`).
+- Have `email_address` with a string value.
+- Have `email_address: null`.
+- Lack the `email_address` key entirely (evaluated as `MISSING` in SQL++).
 
-Xét query:
+Consider the query:
 
 ~~~sql
 SELECT c.email_address AS email,
-       IFMISSINGORNULL(c.email_address, "(chưa có)") AS displayEmail
+       IFMISSINGORNULL(c.email_address, "(none)") AS displayEmail
 FROM `shop`.`crm`.`customers` AS c;
 ~~~
 
-Một row có field `email` là `NULL` sẽ chứa `email: null`. Nếu nguồn là `MISSING`, key `email` có thể vắng khỏi row. Nhưng `displayEmail` sẽ có giá trị fallback trong cả hai tình huống.
+A row whose `email` field is `NULL` will contain `email: null`. If the source is `MISSING`, the `email` key may be absent from the row. Meanwhile, `displayEmail` will carry the fallback value in both scenarios.
 
-Với `JsonObject`, hãy dùng `row.containsKey("email")` để kiểm tra sự hiện diện của khóa, sau đó kiểm tra giá trị khi khóa có mặt. Nếu chỉ dùng `getString("email")` mà không kiểm tra, hai tình huống có thể bị quy về cùng giá trị Java `null`.
+With `JsonObject`, use `row.containsKey("email")` to check key presence, then inspect the value when the key is present. If you only call `getString("email")` without checking, both situations may collapse to the same Java `null`.
 
-Các hàm SQL++ phục vụ fallback khác nhau:
+SQL++ functions provide different fallback semantics:
 
-| Hàm | Xử lý `MISSING` | Xử lý `NULL` |
+| Function | Handling of `MISSING` | Handling of `NULL` |
 | --- | --- | --- |
-| `IFMISSING(expr, fallback)` | Có fallback | Giữ `NULL` |
-| `IFNULL(expr, fallback)` | Không thay `MISSING` | Có fallback |
-| `IFMISSINGORNULL(expr, fallback)` | Có fallback | Có fallback |
+| `IFMISSING(expr, fallback)` | Applies fallback | Keeps `NULL` |
+| `IFNULL(expr, fallback)` | Leaves `MISSING` untouched | Applies fallback |
+| `IFMISSINGORNULL(expr, fallback)` | Applies fallback | Applies fallback |
 
-Chọn hàm theo **hợp đồng dữ liệu**, không chỉ theo sự tiện lợi của mapper. Nếu dữ liệu gốc là số, đừng dùng fallback kiểu chuỗi làm DTO nhận sai loại JSON.
+Choose the function according to the **data contract**, not just mapper convenience. If the original data is numeric, do not use a string fallback that causes the DTO to receive the wrong JSON type.
 
-## 8. Object lồng nhau và mảng cần kiểu kết quả phù hợp
+## 8. Nested objects and arrays require matching result types
 
-### DTO phẳng từ nested path
+### Flat DTO from a nested path
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -429,12 +429,12 @@ FROM `shop`.`crm`.`customers` AS c;
 Row:
 
 ~~~json
-{"id": "customer::42", "fullName": "Trần Minh", "city": "Đà Nẵng"}
+{"id": "customer::42", "fullName": "Tran Minh", "city": "Da Nang"}
 ~~~
 
-Cấu trúc này phù hợp với `record CustomerCity(String id, String fullName, String city)`.
+This structure matches `record CustomerCity(String id, String fullName, String city)`.
 
-### DTO lồng nhau
+### Nested DTO
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -448,14 +448,14 @@ Row:
 ~~~json
 {
   "id": "customer::42",
-  "fullName": "Trần Minh",
-  "address": {"city": "Đà Nẵng"}
+  "fullName": "Tran Minh",
+  "address": {"city": "Da Nang"}
 }
 ~~~
 
-Mapper tường minh có thể dùng `row.getObject("address")` rồi đọc `city`. Nếu ứng dụng chọn interface projection lồng nhau, cần kiểm tra framework có tạo đúng proxy con và query có lấy thêm field ngoài yêu cầu hay không.
+An explicit mapper can call `row.getObject("address")` and then read `city`. If the application chooses a nested interface projection, verify that the framework creates the nested proxy properly and whether the query fetches extra unrequested fields.
 
-### Mảng kết quả
+### Array results
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -463,7 +463,7 @@ SELECT META(c).id AS id,
 FROM `shop`.`crm`.`customers` AS c;
 ~~~
 
-Row minh họa:
+Sample row:
 
 ~~~json
 {
@@ -472,11 +472,11 @@ Row minh họa:
 }
 ~~~
 
-Đây là mảng JSON; DTO nên biểu diễn bằng `List<String>` (hoặc kiểu thích hợp khác), không ép thành một chuỗi. Kiểm tra dữ liệu thiếu `orders` và độ lớn mảng để tránh trả payload quá lớn.
+This is a JSON array; the DTO should represent it as `List<String>` (or another suitable collection type), not force it into a single string. Check for missing `orders` and bound array sizes to avoid oversized payloads.
 
-## 9. Truy vấn aggregate và giá trị vô hướng
+## 9. Aggregate queries and scalar values
 
-Không phải truy vấn nào cũng phải tạo entity hoặc DTO nhiều trường.
+Not every query has to produce an entity or multi-field DTO.
 
 ~~~sql
 SELECT COUNT(1) AS total
@@ -484,7 +484,7 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 [
@@ -492,7 +492,7 @@ Kết quả:
 ]
 ~~~
 
-Đọc với SDK khi row là object:
+Reading with the SDK when the row is an object:
 
 ~~~java
 QueryResult result = cluster.query("""
@@ -504,13 +504,13 @@ QueryResult result = cluster.query("""
 long total = result.rowsAsObject().get(0).getLong("total");
 ~~~
 
-Nếu dùng `SELECT RAW COUNT(1)`, row là một số; cần API giải mã scalar thích hợp, ví dụ `result.rowsAs(Long.class)` trong Java SDK tương thích, thay vì `rowsAsObject()`.
+If using `SELECT RAW COUNT(1)`, each row is a number; use an appropriate scalar decoding API, such as `result.rowsAs(Long.class)` in a compatible Java SDK, instead of `rowsAsObject()`.
 
-Với `SUM`/`AVG`, hãy xem kiểu JSON thực tế, `NULL`, giới hạn số, độ chính xác và yêu cầu nghiệp vụ. Không nên ép số tiền sang kiểu dấu phẩy động rồi giả định chính xác tuyệt đối. Đặt alias rõ ràng như `totalAmount` thay vì phụ thuộc tên ngầm định.
+For `SUM`/`AVG`, check the actual JSON type, `NULL` behavior, numeric limits, precision, and business requirements. Do not coerce monetary amounts into floating-point types and assume exact precision. Use explicit aliases like `totalAmount` rather than relying on implicit names.
 
-## 10. Spring Data `@Query`: lúc nào trả entity, lúc nào trả view?
+## 10. Spring Data `@Query`: when to return entities, when to return views?
 
-### Truy vấn dùng để tái tạo entity
+### Queries used to reconstruct entities
 
 ~~~java
 import java.util.List;
@@ -525,13 +525,13 @@ public interface CustomerRepository
 }
 ~~~
 
-`#{#n1ql.selectEntity}` được Spring Data Couchbase thiết kế để chọn các field/metadata cần thiết cho **entity đầy đủ**, thường gồm document ID và CAS. `#{#n1ql.filter}` thêm điều kiện phân loại entity theo mapping của Spring Data.
+`#{#n1ql.selectEntity}` is designed by Spring Data Couchbase to select the fields and metadata needed for the **full entity**, typically including document ID and CAS. `#{#n1ql.filter}` adds the entity classification predicate per Spring Data's mapping.
 
-Không dùng cấu trúc `selectEntity` rồi khẳng định query chỉ tải vài trường. Ngược lại, không dùng một `SELECT` chỉ lấy ba cột mà yêu cầu framework tạo entity đầy đủ và sau đó lưu ngược, vì dễ gặp field thiếu và ghi đè dữ liệu ngoài ý muốn.
+Do not use `selectEntity` and claim the query loads only a few fields. Conversely, do not use a `SELECT` that fetches only three columns while asking the framework to build a full entity and later saving it back, as this easily leads to missing fields and unintended data overwrites.
 
-### Truy vấn tùy chỉnh trả interface hoặc DTO
+### Custom queries returning an interface or DTO
 
-Một result row có alias như:
+A result row with aliases such as:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -541,7 +541,7 @@ FROM `shop`.`crm`.`customers` AS c
 WHERE c.active = TRUE;
 ~~~
 
-có thể tương ứng interface:
+can correspond to an interface:
 
 ~~~java
 public interface CustomerListView {
@@ -551,31 +551,31 @@ public interface CustomerListView {
 }
 ~~~
 
-Tuy nhiên, khả năng `@Query` trả trực tiếp interface projection/DTO record **phụ thuộc phiên bản, đường query và converter của Spring Data Couchbase**. Spring Data Commons mô tả các dạng projection chung, nhưng không bảo đảm mọi SQL++ custom row luôn được materialize thành bất kỳ class nào.
+However, whether `@Query` can directly return an interface projection or DTO record **depends on the version, query path, and converters of Spring Data Couchbase**. Spring Data Commons describes general projection forms, but does not guarantee that every custom SQL++ row will always materialize into an arbitrary class.
 
-Trước khi dùng ở production, cần kiểm tra:
+Before using it in production, verify that:
 
-1. `getId()` nhận đúng document key qua `META(c).id AS id`.
-2. `getFullName()` đọc được trường nguồn `full_name` đã alias thành `fullName`.
-3. Dạng DTO/record được dựng đúng constructor và kiểu tham số.
-4. `NULL`, `MISSING`, nested object, mảng và biểu thức tính toán có quy tắc rõ.
-5. Custom query có lọc đúng loại document trong collection dùng chung.
-6. SQL++ thực sự gửi lên Server có đúng projection mong muốn.
-7. Cùng đường truy cập đồng bộ hoặc reactive được dùng trong ứng dụng.
+1. `getId()` receives the document key properly via `META(c).id AS id`.
+2. `getFullName()` reads the source field `full_name` aliased as `fullName`.
+3. The DTO/record shape is constructed with the right constructor and parameter types.
+4. `NULL`, `MISSING`, nested objects, arrays, and computed expressions have clear rules.
+5. The custom query filters the right document type in a shared collection.
+6. The actual SQL++ sent to the Server carries the intended projection.
+7. The same behavior holds for the synchronous or reactive access path used in the application.
 
-Nếu mapper tự động không hỗ trợ result shape, hãy dùng custom repository/SDK mapper hoặc cơ chế template đã được kiểm chứng bằng test. Khi đó code chuyển đổi rõ hơn và việc chẩn đoán lỗi đơn giản hơn.
+If the automatic mapper does not support the result shape, use a custom repository/SDK mapper or a test-verified template mechanism. Conversion code becomes clearer and error diagnosis is simpler.
 
-## 11. `CouchbaseTemplate` và reactive API không đổi nghĩa alias
+## 11. `CouchbaseTemplate` and reactive APIs do not change alias semantics
 
-`CouchbaseTemplate` quản lý nhiều thao tác truy cập và ánh xạ document qua Spring Data; `ReactiveCouchbaseTemplate` cung cấp biến thể reactive. Chúng hữu ích để dùng converter và cấu hình collection có sẵn, nhưng cần xác minh **API truy vấn nào xử lý entity, API nào cho phép tùy chỉnh row/DTO** ở phiên bản đang dùng.
+`CouchbaseTemplate` manages many access operations and document mapping via Spring Data; `ReactiveCouchbaseTemplate` provides the reactive counterpart. They are useful for reusing configured converters and collection settings, but you must verify **which query APIs handle entities and which allow custom rows/DTOs** in the version in use.
 
-Reactive repository hoặc SDK reactive không tự làm SQL++ trả ít field hơn. Việc giảm payload xuất phát từ `SELECT`, còn việc không phải đọc body document có thể liên quan đến covering index. Với WebFlux, nên giữ pipeline reactive và tránh chặn thread bằng `block()` không đúng ngữ cảnh.
+Reactive repositories or the reactive SDK do not automatically make SQL++ return fewer fields. Payload reduction comes from `SELECT`, while avoiding reading document bodies can involve covering indexes. With WebFlux, keep the pipeline reactive and avoid blocking threads with `block()` out of context.
 
-Các luồng cập nhật dựa trên CAS, TTL hay đọc ngay sau ghi cần chọn API và consistency phù hợp; một projection DTO chỉ phục vụ đọc không tự cung cấp đầy đủ metadata hay cam kết consistency.
+Flows involving CAS-based updates, TTL, or read-after-write need appropriate APIs and consistency settings; a read-only projection DTO does not automatically supply full metadata or consistency guarantees.
 
-## 12. Bí danh và phân trang
+## 12. Aliases and pagination
 
-Ví dụ API trả 20 khách hàng mỗi trang:
+Example API returning 20 customers per page:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -587,16 +587,16 @@ ORDER BY c.full_name, META(c).id
 LIMIT $pageSize OFFSET $offset;
 ~~~
 
-Các điểm cần chú ý:
+Points to note:
 
-- `ORDER BY` dùng biểu thức nguồn `c.full_name`; bí danh `fullName` dùng cho output row.
-- `META(c).id` làm tiêu chí phụ khi nhiều khách hàng trùng tên.
-- `LIMIT`/`OFFSET` có thể được bind giá trị qua SDK/query API.
-- Offset lớn có thể đắt vì Query Engine cần xử lý nhiều hàng trước khi trả trang; danh sách dài có thể dùng keyset pagination theo cặp tên và document key.
-- Dữ liệu thêm/xóa trong lúc lật trang có thể làm offset trôi. Alias không tự tạo snapshot nhất quán.
-- Tính mới của kết quả sau ghi liên quan đến query scan consistency; cần chọn theo yêu cầu ứng dụng.
+- `ORDER BY` uses the source expression `c.full_name`; the alias `fullName` is for the output row.
+- `META(c).id` serves as the secondary tiebreaker when multiple customers share a name.
+- `LIMIT`/`OFFSET` values can be bound via the SDK/query API.
+- Large offsets can be expensive because the Query Engine must process many rows before returning the page; long lists can use keyset pagination on the name and document key pair.
+- Inserts or deletes during pagination can cause offset drift. Aliases do not automatically create a consistent snapshot.
+- Result freshness after writes relates to query scan consistency and must be chosen per application requirements.
 
-## 13. Alias không đồng nghĩa với index cover
+## 13. Aliases are not synonymous with covering indexes
 
 ~~~sql
 EXPLAIN
@@ -609,93 +609,93 @@ ORDER BY c.full_name, META(c).id
 LIMIT 20;
 ~~~
 
-Query chỉ trả ít trường có thể vẫn phải `Fetch` document từ Data Service. Nếu secondary index chứa dữ liệu đủ cho filter, sort và projection, Query Engine **có thể** dùng covering index và tránh một số bước đọc document. Xem `EXPLAIN`, `covers` và `Fetch` thay vì suy luận từ tên DTO hoặc alias.
+A query returning few fields may still have to `Fetch` documents from the Data Service. If a secondary index contains enough data for filtering, sorting, and projection, the Query Engine **can** use a covering index and avoid some document reads. Inspect `EXPLAIN`, `covers`, and `Fetch` rather than inferring from DTO names or aliases.
 
-Index rộng giúp vài truy vấn nhưng làm tăng lưu trữ và chi phí ghi. Đo số bản ghi quét, response bytes, p95 latency và write overhead trước khi thay đổi index.
+Wide indexes help some queries but increase storage and write overhead. Measure scanned items, response bytes, p95 latency, and write overhead before changing indexes.
 
-| Điều muốn chứng minh | Bằng chứng |
+| Claim to prove | Evidence |
 | --- | --- |
-| API trả đúng shape | JSON row thực tế và test mapper |
-| Payload ít trường | Câu SQL++ `SELECT` thực tế, kích thước response |
-| Truy vấn có thể tránh đọc document | Kế hoạch `EXPLAIN`/profiling, `covers`/`Fetch` |
-| Truy vấn ổn định qua phân trang | Test dữ liệu trùng khóa sắp xếp và thay đổi đồng thời |
-| Đúng dữ liệu ngay sau ghi | Test consistency của query/read path |
+| API returns the right shape | Actual JSON rows and mapper tests |
+| Payload has few fields | Actual SQL++ `SELECT` statement, response size |
+| Query can avoid document reads | `EXPLAIN`/profiling plan, `covers`/`Fetch` |
+| Query stays stable across pages | Tests with duplicate sort keys and concurrent changes |
+| Accurate data right after writes | Consistency tests for the query/read path |
 
-## 14. Lỗi thường gặp và hướng khắc phục
+## 14. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `row.getString("fullName")` trả null | Query chỉ chọn `full_name` | Thêm `AS fullName`; xem raw JSON row |
-| `row.getString("id")` không có giá trị | Chỉ `SELECT c.*`, key không nằm trong body | Chọn `META(c).id AS id` |
-| Kết quả có wrapper `{"c": {...}}` | Dùng `SELECT *` với nguồn `AS c` | Chọn `c.*` hoặc danh sách biểu thức |
-| `rowsAsObject()` không phù hợp | Dùng `SELECT RAW` tạo scalar | Chọn phương thức đọc scalar |
-| Trường `city` không hiện diện | `address.city` là `MISSING` | Quy định fallback hoặc nullable |
-| Một trong hai `name` biến mất | Có thể trùng tên ngầm định từ nhiều nguồn | Đặt alias khác nhau |
-| DTO mapping lỗi | Kiểu/alias/constructor/converter không tương thích | Kiểm thử trên đúng phiên bản hoặc mapper thủ công |
-| Row khớp DTO nhưng query chậm | Không có covering index, sort/filter tốn công | `EXPLAIN` và đo workload |
-| Sai loại entity | `@Query` thiếu discriminator filter | Thêm điều kiện lọc loại phù hợp |
-| Đọc CAS thành giá trị không an toàn | Ép kiểu làm mất độ chính xác | Dùng metadata/CAS API phù hợp |
+| `row.getString("fullName")` returns null | Query selected only `full_name` | Add `AS fullName`; inspect raw JSON row |
+| `row.getString("id")` has no value | Only `SELECT c.*`, key is not in body | Select `META(c).id AS id` |
+| Result has wrapper `{"c": {...}}` | Used `SELECT *` with source `AS c` | Select `c.*` or an expression list |
+| `rowsAsObject()` fails/mismatches | Used `SELECT RAW` producing scalars | Choose a scalar reading method |
+| `city` field is absent | `address.city` is `MISSING` | Define fallback or nullable handling |
+| One of two `name` fields disappears | Likely implicit name collision from multiple sources | Assign distinct aliases |
+| DTO mapping fails | Incompatible type/alias/constructor/converter | Test on exact version or use manual mapper |
+| Row matches DTO yet query is slow | Missing covering index, costly sort/filter | Run `EXPLAIN` and measure workload |
+| Wrong entity type | `@Query` missing discriminator filter | Add appropriate type filter predicate |
+| CAS read as an unsafe value | Type coercion lost precision | Use appropriate metadata/CAS API |
 
-### Những suy luận cần tránh
+### Assumptions to avoid
 
-- **“Alias thay đổi dữ liệu lưu”** — alias trong `SELECT` chỉ đặt tên ở result row.
-- **“`SELECT *` giống `SELECT c.*`”** — một dạng bọc nguồn, một dạng trải body fields ra root.
-- **“DTO Java khớp tên là chắc chắn Spring Data map được”** — tùy phiên bản và cơ chế query, phải test.
-- **“Chỉ trả ba field nên không còn truy cập document”** — cần xem index và kế hoạch thực thi.
-- **“Projection đủ thông tin để update”** — projection thường thiếu field và metadata; không nên lưu như entity đầy đủ.
+- **"Aliases change stored data"** — aliases in `SELECT` only name keys in the result row.
+- **"`SELECT *` is the same as `SELECT c.*`"** — one wraps the source, the other flattens body fields to the root.
+- **"Matching Java DTO names guarantees Spring Data maps it"** — depends on version and query mechanism; test it.
+- **"Returning only three fields means documents are no longer accessed"** — check indexes and execution plans.
+- **"A projection has enough information to update"** — projections typically omit fields and metadata; do not save them as full entities.
 
-## 15. Quy trình áp dụng và kiểm thử
+## 15. Adoption and testing workflow
 
-1. **Định nghĩa hợp đồng đầu ra:** các tên key, kiểu dữ liệu, field bắt buộc/tùy chọn và metadata cần thiết.
-2. **Đối chiếu mapping entity:** `@Field`, `@Id`, discriminator và tên trường lưu trong document.
-3. **Thiết kế SQL++:** alias tường minh, kết quả object hay scalar, quy tắc `NULL`/`MISSING`, query parameters.
-4. **Chạy query trực tiếp:** quan sát raw JSON row và xác minh ID, nested path, alias, kiểu số.
-5. **Chọn đường mapping:** entity converter cho entity đầy đủ; projection/DTO có integration test; SDK/custom mapper cho row tùy chỉnh cần kiểm soát chính xác.
-6. **Kiểm tra dữ liệu biên:** field thiếu, `null`, sai kiểu, hai field trùng tên, ID body khác document key và mảng lớn.
-7. **Kiểm tra pagination:** sort ổn định với khóa phụ, giới hạn số hàng và consistency phù hợp.
-8. **Kiểm tra quyền:** query có thể truy cập đúng scope/collection, DTO công khai không có dữ liệu nhạy cảm.
-9. **Đánh giá index:** `EXPLAIN` và số đo từ workload thật trước khi tạo index mới.
-10. **Đóng gói test:** dùng phiên bản Server, Couchbase SDK và Spring Data Couchbase tương ứng môi trường sản xuất.
+1. **Define the output contract:** key names, data types, required/optional fields, and needed metadata.
+2. **Cross-check entity mapping:** `@Field`, `@Id`, discriminator, and stored document field names.
+3. **Design SQL++:** explicit aliases, object vs. scalar result, `NULL`/`MISSING` rules, and query parameters.
+4. **Run the query directly:** inspect raw JSON rows and verify ID, nested paths, aliases, and numeric types.
+5. **Choose the mapping path:** entity converters for full entities; integration-tested projections/DTOs; SDK/custom mappers for custom rows needing exact control.
+6. **Test edge data:** missing fields, `null`, wrong types, colliding field names, body ID differing from document key, and large arrays.
+7. **Test pagination:** stable sorting with a tiebreaker, row limits, and appropriate consistency.
+8. **Test permissions:** verify the query accesses the right scope/collection and public DTOs omit sensitive data.
+9. **Evaluate indexes:** `EXPLAIN` and measurements from real workloads before adding new indexes.
+10. **Package tests:** run against the Server, Couchbase SDK, and Spring Data Couchbase versions matching production.
 
-### Bài tập thực hành
+### Hands-on exercise
 
-Xây API `GET /customers/active` trả dữ liệu:
+Build the `GET /customers/active` API returning:
 
 ~~~json
 {
   "id": "customer::42",
-  "fullName": "Trần Minh",
+  "fullName": "Tran Minh",
   "email": "minh@example.test",
-  "city": "Đà Nẵng"
+  "city": "Da Nang"
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Document lưu `full_name`, `email_address` và `address.city`, còn key ở metadata.
-- Viết SQL++ có `META(c).id` và alias tường minh cho từng trường.
-- Tạo trường hợp document đầy đủ, thiếu `address`, và `email_address: null`.
-- Quy định rõ trường nào cần fallback; viết mapper từ `rowsAsObject()` sang `CustomerCard`.
-- Thử cùng dữ liệu với `SELECT *`, `SELECT c.*` và `SELECT RAW c.email_address` để quan sát khác biệt shape.
-- Sắp xếp tên rồi ID, giới hạn 20 hàng; xem `EXPLAIN` để biết có `Fetch` hay không.
-- Nếu thử repository trả DTO trực tiếp, ghi nhận kết quả integration test và phiên bản dependency cụ thể.
+- Documents store `full_name`, `email_address`, and `address.city`, while the key lives in metadata.
+- Write SQL++ with `META(c).id` and explicit aliases for every field.
+- Create test cases for a complete document, missing `address`, and `email_address: null`.
+- Explicitly decide which fields need fallbacks; write a mapper from `rowsAsObject()` to `CustomerCard`.
+- Run the same data with `SELECT *`, `SELECT c.*`, and `SELECT RAW c.email_address` to observe shape differences.
+- Sort by name then ID, limit to 20 rows; inspect `EXPLAIN` to see whether `Fetch` is present.
+- If trying direct repository DTO returns, record integration test results and exact dependency versions.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. `AS c` ở `FROM` và `AS fullName` ở `SELECT` có vai trò nào?
-2. Vì sao `c.id` không phải lúc nào cũng bằng document key?
-3. Khi dùng `SELECT RAW COUNT(1)`, result có còn khóa `total` không?
-4. Nếu `@Field("full_name")`, SQL++ tự viết nên chọn `c.fullName` hay `c.full_name`?
-5. Vì sao DTO mapping tự động cần integration test riêng cho Spring Data Couchbase?
-6. Tại sao `SELECT` ít trường chưa chứng minh được Query Engine không đọc document?
+1. What roles do `AS c` in `FROM` and `AS fullName` in `SELECT` play?
+2. Why is `c.id` not always equal to the document key?
+3. When using `SELECT RAW COUNT(1)`, does the result still have the `total` key?
+4. With `@Field("full_name")`, should hand-written SQL++ select `c.fullName` or `c.full_name`?
+5. Why does automatic DTO mapping need dedicated integration tests for Spring Data Couchbase?
+6. Why does selecting few fields in `SELECT` not prove that the Query Engine avoids reading documents?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official references
 
-- [Couchbase SQL++ — SELECT Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectclause.html): alias, `SELECT *`, `SELECT RAW` và tên trường kết quả.
+- [Couchbase SQL++ — SELECT Clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectclause.html): aliases, `SELECT *`, `SELECT RAW`, and result field names.
 - [Couchbase SQL++ — Conditional Functions for Unknowns](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/condfununknown.html): `IFMISSING`, `IFNULL`, `IFMISSINGORNULL`.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryResult`, `rowsAsObject()` và parameter binding.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `QueryResult`, `rowsAsObject()`, and parameter binding.
 - [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, `#n1ql.selectEntity`, `#n1ql.filter`.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, entity converter.
-- [Spring Data — Projections](https://docs.spring.io/spring-data/couchbase/reference/repositories/projections.html): cơ chế projection chung; cần đối chiếu với module và phiên bản dùng thực tế.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, entity converters.
+- [Spring Data — Projections](https://docs.spring.io/spring-data/couchbase/reference/repositories/projections.html): general projection mechanisms; cross-check against the actual module and version in use.
 
-> **Ghi nhớ:** Alias là **hợp đồng tên khóa của row SQL++**. `SELECT` quyết định shape và payload; `META()` cung cấp document key/metadata; converter hoặc mapper quyết định cách dựng đối tượng Java. Kiểm chứng ba tầng đó trước khi tối ưu hoặc dùng kết quả cho tác vụ nghiệp vụ quan trọng.
+> **Remember:** An alias is **the key-naming contract of a SQL++ row**. `SELECT` determines shape and payload; `META()` provides the document key and metadata; converters or mappers determine how Java objects are constructed. Verify all three layers before optimizing or using results for critical business operations.

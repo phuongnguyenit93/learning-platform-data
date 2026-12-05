@@ -1,61 +1,61 @@
-# Kiểm thử nhiều tab, đổi phiên và đăng xuất trên các thiết bị
+# Testing multiple tabs, session rotation, and logout across devices
 
-> **Chương:** Session và cookie  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session và cookie.  
-> **Đối tượng:** Ứng dụng Spring Security **Servlet (Spring MVC)** và **Reactive (WebFlux)** dùng session-based authentication.  
-> **Mục tiêu:** Thiết kế và kiểm thử đúng vòng đời đăng nhập ở nhiều tab, xoay session ID (session fixation protection), logout một browser context, đăng nhập trên nhiều thiết bị, giới hạn phiên đồng thời và thu hồi phiên từ xa; phân biệt kết quả kiểm thử HTTP và hành vi browser thật.
+> **Chapter:** Sessions and cookies  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions, and cookies.  
+> **Audience:** Spring Security **Servlet (Spring MVC)** and **Reactive (WebFlux)** applications using session-based authentication.  
+> **Goal:** Properly design and test login lifecycles across multiple tabs, session ID rotation (session fixation protection), single-browser-context logout, multi-device login, concurrent session limits, and remote session revocation; distinguish HTTP test assertions from real browser behavior.
 
-Một người dùng mở trang quản trị ở tab A và tab B, sau đó bấm **Đăng xuất** ở tab A. Tab B đang hiển thị một trang chứa dữ liệu nhạy cảm có mất quyền ngay không? Một laptop khác vẫn đăng nhập tài khoản đó có bị đăng xuất không? Khi user login từ session ẩn danh, cookie ID mới có thay thế ID cũ chưa? Câu trả lời phụ thuộc **cùng cookie jar hay khác cookie jar**, **cơ chế đăng xuất/thay phiên server-side**, **request đã thực sự đi qua security chain hay chưa**, và **trình duyệt có làm mới màn hình đang mở hay không**.
+A user opens the admin console in tab A and tab B, then clicks **Log out** in tab A. Does tab B—currently displaying sensitive data—lose privilege immediately? Is another laptop still signed into that account logged out? When the user logs in from an anonymous session, has a new cookie ID replaced the old one? The answers depend on **same cookie jar vs. separate cookie jar**, **server-side logout/session-replacement mechanisms**, **whether requests actually pass through the security chain**, and **whether the browser refreshes already-open views**.
 
-Điểm cốt lõi:
+Key takeaways:
 
-- **Nhiều tab cùng một browser profile thường chia sẻ một session cookie**, không phải nhiều authenticated sessions.
-- **Hai browser profiles/thiết bị độc lập** thường có cookie jars và session IDs khác nhau.
-- **Logout mặc định** thường chỉ làm mất quyền của **phiên đang đăng xuất**, không tự thu hồi mọi phiên trên mọi thiết bị.
-- **Đổi session ID sau login** là chống *session fixation*, không phải “đăng xuất tất cả thiết bị”.
-- **Quyền server-side bị thu hồi** và **giao diện tab đang mở lập tức che dữ liệu** là hai yêu cầu khác nhau; cả hai phải được kiểm thử.
+- **Multiple tabs in the same browser profile normally share one session cookie**, not multiple authenticated sessions.
+- **Two independent browser profiles/devices** typically have separate cookie jars and session IDs.
+- **Default logout** usually revokes privileges only for **the signing-out session**, not every session on every device.
+- **Changing the session ID after login** prevents *session fixation*; it is not "log out of all devices."
+- **Server-side privilege revocation** and **immediate hiding of data on open tabs** are two distinct requirements; both must be tested.
 
-## 1. Xác định phạm vi: tab, browser context, thiết bị, session
+## 1. Scoping the concepts: tab, browser context, device, session
 
-| Tình huống | Cookie jar | Session ID | Điều cần test |
+| Scenario | Cookie jar | Session ID | What to test |
 | --- | --- | --- | --- |
-| Hai tab cùng profile Chrome bình thường | Thường **chung** | Thường **chung** | Login/logout ở một tab ảnh hưởng request kế tiếp của tab kia. |
-| Hai cửa sổ cùng profile Chrome bình thường | Thường **chung** | Thường **chung** | Không đếm thành hai “thiết bị” chỉ vì có hai cửa sổ. |
-| Profile thường và Incognito/private | **Tách biệt** | Thường **khác** | Login/logout ở một profile không tự xóa cookie của profile còn lại. |
-| Chrome và Firefox | **Tách biệt** | Thường **khác** | Kiểm thử session concurrency và logout đa browser. |
-| Laptop và điện thoại | **Tách biệt** | Thường **khác** | Thu hồi phiên từ xa, TTL, session registry. |
-| Hai request AJAX đồng thời từ một tab | **Chung** | **Chung** | Race sau logout, không đếm là hai sessions. |
-| Hai subdomains dùng chung cookie Domain và session store | Có thể chia sẻ cookie nếu policy cho phép | Có thể chung | Kiểm tra kiến trúc, không giả định từ “same-site”. |
-| App RP và IdP trong OAuth2/OIDC | **Các phiên độc lập về mặt hệ thống** | ID khác nhau | Logout RP không mặc nhiên logout IdP. |
+| Two tabs in the same regular Chrome profile | Usually **shared** | Usually **shared** | Login/logout in one tab affects the other tab's next request. |
+| Two windows in the same regular Chrome profile | Usually **shared** | Usually **shared** | Do not count as two "devices" simply because two windows exist. |
+| Regular profile vs. Incognito/private window | **Isolated** | Usually **different** | Login/logout in one profile does not automatically clear cookies in the other. |
+| Chrome vs. Firefox | **Isolated** | Usually **different** | Test session concurrency and cross-browser logout. |
+| Laptop vs. phone | **Isolated** | Usually **different** | Remote revocation, TTL, session registry. |
+| Two simultaneous AJAX requests from one tab | **Shared** | **Shared** | Post-logout races; do not count as two sessions. |
+| Two subdomains sharing cookie `Domain` and session store | May share cookies if policy allows | May share ID | Verify architecture; do not assume from "same-site." |
+| RP app and IdP in OAuth2/OIDC | **Systemically independent sessions** | Different IDs | RP logout does not automatically log out the IdP. |
 
-**“Thiết bị” trong trang quản lý phiên thường là nhãn trải nghiệm**, không phải một thuộc tính có thể suy ra chính xác từ session. User-Agent có thể giả, IP thay đổi theo NAT/VPN, và một điện thoại có nhiều profiles/browsers. Nếu doanh nghiệp thực sự cần *device enrollment* hoặc *trusted-device binding*, phải có cơ chế đăng ký/xác minh thiết bị riêng.
+**"Device" on a session management page is usually a UX label**, not an attribute reliably inferred from a session. User-Agents can be spoofed, IPs change with NAT/VPN, and a single phone has multiple profiles/browsers. If the business genuinely needs *device enrollment* or *trusted-device binding*, implement dedicated device registration/verification mechanisms.
 
-### 1.1. Chọn mô hình kiểm thử phù hợp mục tiêu
+### 1.1. Choosing a test model matching the goal
 
 ```mermaid
 flowchart TD
-    A["Muốn kiểm thử gì?"] --> B{"Có chia sẻ cookie jar?"}
-    B -- "Có" --> C["Hai tab / hai pages trong cùng BrowserContext"]
-    B -- "Không" --> D["Hai BrowserContexts, hai profiles hoặc hai HTTP clients có cookie jars riêng"]
-    C --> E["Logout một tab -> request tab kia mất Authentication"]
-    D --> F{"Chính sách logout?"}
-    F -- "Local logout" --> G["Chỉ phiên được chọn bị thu hồi"]
-    F -- "Revoke all" --> H["Mọi phiên đã đăng ký bị thu hồi theo policy"]
-    D --> I["Concurrent sessions control: evict old hoặc reject new"]
+    A["What do you want to test?"] --> B{"Share the same cookie jar?"}
+    B -- "Yes" --> C["Two tabs / two pages in the same BrowserContext"]
+    B -- "No" --> D["Two BrowserContexts, two profiles, or two HTTP clients with separate cookie jars"]
+    C --> E["Log out in one tab -> other tab's request loses Authentication"]
+    D --> F{"Logout policy?"}
+    F -- "Local logout" --> G["Only the selected session is revoked"]
+    F -- "Revoke all" --> H["All registered sessions are revoked per policy"]
+    D --> I["Concurrent sessions control: evict old or reject new"]
 ```
 
-Trong Playwright, **`browser.newContext()` tạo cookie jar độc lập**. `context.newPage()` tạo tab mới **trong cùng jar**. Trong MockMvc, dùng chung `MockHttpSession` để mô phỏng cùng phiên; trong WebTestClient và HTTP integration cần **tự giữ/cấp lại cookie** của mỗi client hoặc dùng một cookie jar có chủ đích. Không dùng hai test requests cùng cookie jar để chứng minh giới hạn nhiều thiết bị.
+In Playwright, **`browser.newContext()` creates an isolated cookie jar**. `context.newPage()` creates a new tab **inside the same jar**. In `MockMvc`, reuse the same `MockHttpSession` to simulate the same session; in `WebTestClient` and HTTP integration tests, **explicitly preserve/replay cookies** per client or use dedicated cookie jars. Never use two requests in the same cookie jar to prove multi-device limits.
 
-## 2. Bốn sự kiện không được đánh đồng
+## 2. Four events that must not be equated
 
-| Sự kiện | Hệ quả mong đợi | Không đồng nghĩa |
+| Event | Expected effect | Does NOT mean |
 | --- | --- | --- |
-| **Đăng nhập (authenticate)** | Identity được xác minh, security context được lưu, session có thể được tạo. | Mọi thiết bị khác bị logout. |
-| **Đổi session ID** | ID cũ trước auth không được dùng để hưởng quyền của phiên mới; ID mới còn quyền. | Tạo thêm một phiên đăng nhập hoặc thu hồi các phiên khác. |
-| **Logout local** | Security context/session của browser context hiện tại được clear/invalidate theo cấu hình. | Tự thu hồi session của laptop/điện thoại khác. |
-| **Revoke session(s) từ xa** | Server-side store/registry từ chối session ID được chọn trên request tiếp theo. | Xóa cookie vật lý trong browser khác hoặc xóa tức thì dữ liệu đã render ở UI đó. |
+| **Login (authenticate)** | Identity verified, security context saved, session may be created. | All other devices are logged out. |
+| **Rotate session ID** | Pre-auth old ID cannot claim the new session's privileges; new ID holds privileges. | Creating a second login session or revoking other sessions. |
+| **Local logout** | Current browser context's security context/session is cleared/invalidated per config. | Automatically revoking another laptop/phone's session. |
+| **Remote session revocation** | Server-side store/registry rejects the chosen session ID on its next request. | Physically deleting cookies in another browser or erasing already-rendered UI data there instantly. |
 
-### 2.1. Timeline một người dùng có ba tab và một điện thoại
+### 2.1. Timeline of a user with three tabs and one phone
 
 ```mermaid
 sequenceDiagram
@@ -64,100 +64,100 @@ sequenceDiagram
     participant S as Spring Security
     participant DB as Session Store
     participant M as Mobile browser
-    A->>S: Login bằng cookie jar D
-    S->>DB: Lưu Authentication trong session D
-    B->>S: GET /account với cùng cookie D
+    A->>S: Login using cookie jar D
+    S->>DB: Save Authentication in session D
+    B->>S: GET /account with same cookie D
     S-->>B: 200 authenticated
-    M->>S: Login ở cookie jar M
-    S->>DB: Lưu session M độc lập
+    M->>S: Login in cookie jar M
+    S->>DB: Save independent session M
     A->>S: POST /logout + CSRF, cookie D
     S->>DB: Invalidate D
-    B->>S: GET /account, cookie D cũ
-    S-->>B: 401/redirect login (tùy response contract)
+    B->>S: GET /account, old cookie D
+    S-->>B: 401/login redirect (per response contract)
     M->>S: GET /account, cookie M
-    S-->>M: 200 nếu policy chỉ logout local
+    S-->>M: 200 if policy is local logout only
 ```
 
-**Không nhầm “Tab B còn hiển thị màn hình cũ” với “Tab B vẫn được server cấp quyền”.** Nếu B không gửi request mới, HTML/DOM trong RAM có thể vẫn hiện ra; nếu quay lại bằng Back/Forward Cache (bfcache), trang cũ có thể được phục hồi tùy browser. Cần cơ chế làm mới trạng thái giao diện và kiểm tra server-side cho mọi request nhạy cảm.
+**Do not confuse "Tab B still shows the old screen" with "Tab B is still authorized by the server."** Until B fires a new request, HTML/DOM in RAM may stay visible; navigating back via Back/Forward Cache (bfcache) may also restore stale pages depending on browser behavior. Implement UI state revalidation plus server-side checks on every sensitive request.
 
-## 3. Threat model: bốn lỗi thường gặp
+## 3. Threat model: four common mistakes
 
-**Lỗi 1 — Session fixation:** Attacker dụ user dùng một session ID đã biết trước login. Nếu server giữ nguyên ID và cấp Authentication cho ID đó, attacker có thể truy cập tài khoản. **Cách kiểm tra**: tạo session ẩn danh A, login thành công có ID B khác A (với chiến lược phù hợp), A không được hưởng quyền của B.
+**Mistake 1 — Session fixation:** An attacker tricks the user into using a pre-known session ID before login. If the server retains that ID and attaches Authentication to it, the attacker gains account access. **How to test**: create anonymous session A, log in successfully obtaining ID B distinct from A (per strategy), and confirm A does not inherit B's privileges.
 
-**Lỗi 2 — Logout chỉ xóa cookie trên client:** Browser không gửi cookie trong request sau, nhưng session server vẫn còn. Attacker/thiết bị khác có ID cũ vẫn có thể replay. **Cách kiểm tra**: sau logout, request có **ID cũ** phải bị server từ chối, không chỉ kiểm tra `document.cookie`.
+**Mistake 2 — Logout only deletes cookies on the client:** The browser stops sending cookies afterward, yet the server session stays alive. An attacker or another client holding the old ID can still replay it. **How to test**: after logout, requests carrying the **old ID** must be rejected by the server—do not check `document.cookie` alone.
 
-**Lỗi 3 — Nhầm “logout local” với “logout mọi thiết bị”:** User bấm logout trên desktop, mobile vẫn authenticated. Điều này có thể đúng nếu sản phẩm chỉ yêu cầu logout local; nếu UI ghi “Đăng xuất khỏi tất cả thiết bị” thì là lỗi policy. **Cách kiểm tra**: hai cookie jars độc lập và expected results rõ.
+**Mistake 3 — Confusing "local logout" with "log out all devices":** User clicks logout on desktop while mobile remains authenticated. That may be intentional if product only requires local logout; if UI reads "Sign out of all devices," that is a policy bug. **How to test**: two independent cookie jars and explicit expected outcomes.
 
-**Lỗi 4 — Tab khác vẫn thực hiện hành động sau logout:** Tab B còn JS state hoặc một POST đang chờ. Nếu server kiểm tra phiên mỗi request, POST mới sẽ bị chặn sau invalidate; nếu tác vụ đã được authorize trước logout, nó có thể hoàn thành. **Cách kiểm tra**: test request trước/đúng lúc/sau logout và nghiệp vụ idempotency/transaction boundary.
+**Mistake 4 — Another tab still performs actions after logout:** Tab B still has JS state or a queued POST. If the server checks the session on each request, new POSTs are blocked post-invalidation; if work was authorized prior to logout, it may still finish. **How to test**: test requests before/concurrently with/after logout along with business idempotency/transaction boundaries.
 
-### 3.1. Biện pháp phòng vệ bổ sung
+### 3.1. Complementary defenses
 
-Giới hạn phiên, logout và xoay ID đều cần phối hợp với **HTTPS/HSTS, `Secure`, `HttpOnly`, `SameSite`, CSRF, CORS, CSP/chống XSS, HTTP firewall, authorization, MFA, timeouts, audit và hạn chế rò credentials trong log**. Không một biện pháp nào trong số đó một mình ngăn mọi replay:
+Session limits, logout, and ID rotation all work alongside **HTTPS/HSTS, `Secure`, `HttpOnly`, `SameSite`, CSRF, CORS, CSP/XSS protection, HTTP firewall, authorization, MFA, timeouts, auditing, and credential log redaction**. None of these alone prevents every replay:
 
-- `HttpOnly` chặn JavaScript đọc cookie ID, **không** ngăn XSS sử dụng trình duyệt đã đăng nhập để gọi API.
-- `SameSite` giảm một số CSRF, **không** thay token/Origin checks phù hợp.
-- Session ID khác nhau sau login **không** đảm bảo phiên cũ đã bị vô hiệu trong distributed store nếu custom strategy sai.
-- `maximumSessions(1)` không phát hiện được attacker replay **chính session ID đã bị đánh cắp**, bởi registry vẫn có thể chỉ thấy một session.
+- `HttpOnly` stops JavaScript from reading the cookie ID; it does **not** stop XSS from issuing API requests inside an authenticated browser.
+- `SameSite` mitigates some CSRF; it does **not** replace proper token/Origin checks.
+- A different post-login session ID does **not** guarantee the old session is invalidated in a distributed store if custom strategies are misconfigured.
+- `maximumSessions(1)` does not detect an attacker replaying **the exact stolen session ID**, since the registry may still see only one session.
 
-## 4. Kiến trúc phiên: cookie, SecurityContext, registry, store
+## 4. Session architecture: cookie, SecurityContext, registry, store
 
-Một ứng dụng stateful thường có:
+A stateful application typically comprises:
 
 ```mermaid
 flowchart LR
     B["Browser cookie __Host-SESSION=D"] --> F["Security filter / web filter"]
-    F --> W["HttpSession hoặc WebSession"]
+    F --> W["HttpSession or WebSession"]
     W --> C["SecurityContext, Authentication"]
     W --> R["Session store (container/Redis/JDBC)"]
-    F --> G["Session registry (nếu bật concurrency)"]
-    G --> H["Principal user-42 -> session D, M"]
+    F --> G["Session registry (if concurrency enabled)"]
+    G --> H["Principal user-42 -> sessions D, M"]
     C --> A["Authorization + CSRF checks"]
 ```
 
-**Cookie ID** là bearer credential dùng tra phiên, **SecurityContext** là trạng thái xác thực được lưu/đọc theo security infrastructure, **session registry** là danh sách phiên đang theo dõi (khi bật concurrency). **Ba thứ này không phải một**. Một cookie có thể còn sau khi server session hết hạn; một registry entry có thể stale; một ID hợp lệ vẫn có thể chỉ là session ẩn danh.
+The **cookie ID** is a bearer lookup credential, **SecurityContext** is the authentication state stored/loaded by security infrastructure, and the **session registry** tracks active sessions (when concurrency control is enabled). **These three are not the same thing**. A cookie may outlive an expired server session; a registry record can go stale; a valid ID may still belong only to an anonymous session.
 
-| Thành phần | Servlet | Reactive |
+| Component | Servlet | Reactive |
 | --- | --- | --- |
 | Session API | `HttpSession` | `WebSession` |
 | Security chain | `HttpSecurity`, `SecurityFilterChain` | `ServerHttpSecurity`, `SecurityWebFilterChain` |
-| Security context repository mặc định có phiên | Thường `HttpSessionSecurityContextRepository`/`DelegatingSecurityContextRepository` tùy version | `WebSessionServerSecurityContextRepository` |
-| Session ID cookie | `JSESSIONID`, hoặc `SESSION` nếu Spring Session; tùy config | Thường `SESSION` của `CookieWebSessionIdResolver`; tùy config |
-| Fixation protection | `changeSessionId`, `migrateSession`, `newSession` | `WebSession.changeSessionId()` khi repository lưu context theo cơ chế hỗ trợ |
-| CSRF repository mặc định | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
-| Concurrent-session tracking (tùy chọn) | `SessionRegistry` | `ReactiveSessionRegistry` trên Spring Security hỗ trợ |
+| Default session-backed security context repository | Usually `HttpSessionSecurityContextRepository`/`DelegatingSecurityContextRepository` depending on version | `WebSessionServerSecurityContextRepository` |
+| Session ID cookie | `JSESSIONID`, or `SESSION` with Spring Session; configurable | Usually `SESSION` from `CookieWebSessionIdResolver`; configurable |
+| Fixation protection | `changeSessionId`, `migrateSession`, `newSession` | `WebSession.changeSessionId()` when repository persists context with supporting mechanism |
+| Default CSRF repository | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
+| Concurrent-session tracking (optional) | `SessionRegistry` | `ReactiveSessionRegistry` on supported Spring Security versions |
 | Logout lifecycle | `LogoutFilter` + `LogoutHandler` | `LogoutWebFilter` + `ServerLogoutHandler` |
 
-**Cần xác định phiên bản và kiến trúc trước khi sao chép code.** Những đoạn dùng `ReactiveSessionRegistry`/`SessionLimit` thuộc Spring Security 6.3+; đường đi Servlet khác. Cấu hình Boot cookie cho Servlet không tự áp dụng cho WebFlux và ngược lại.
+**Identify version and stack before copying code.** Snippets using `ReactiveSessionRegistry`/`SessionLimit` belong to Spring Security 6.3+; Servlet paths differ. Boot cookie settings for Servlet do not automatically apply to WebFlux and vice versa.
 
-## 5. Thiết kế test: trạng thái nào phải quan sát?
+## 5. Test design: what state must be observed?
 
-Một test đáng tin phải tách ít nhất **năm lớp assertion**:
+A trustworthy test separates at least **five assertion layers**:
 
-| Lớp | Câu hỏi | Cách kiểm chứng |
+| Layer | Question | How to verify |
 | --- | --- | --- |
-| 1. Cookie transport | Browser nhận và gửi cookie session nào? | HTTP `Set-Cookie` và browser network/cookie jars, **không log ID**. |
-| 2. Rotation / invalidation | A→B sau login? A/B cũ bị server từ chối khi logout? | Test with old-ID replay qua client độc lập, server store/registry. |
-| 3. Authentication | `/api/me` có trả đúng user không? | Kiểm tra `200`/JSON cho current user, `401`/redirect cho anonymous. |
-| 4. Authorization/CSRF | Session hợp lệ nhưng quyền/token sai có bị chặn không? | `403` cho CSRF hoặc role thiếu theo policy. |
-| 5. UI synchronization | Tab khác có cập nhật UI sau logout không? | Playwright reload, `pageshow`, visibility/focus, BroadcastChannel (chỉ UX). |
+| 1. Cookie transport | Which session cookie does the browser receive and send? | HTTP `Set-Cookie` and browser network/cookie jars, **without logging IDs**. |
+| 2. Rotation / invalidation | A->B after login? Old A/B rejected by server after logout? | Replay old ID via an independent client; inspect server store/registry. |
+| 3. Authentication | Does `/api/me` return the right user? | Check `200`/JSON for current user, `401`/redirect for anonymous. |
+| 4. Authorization/CSRF | Are valid sessions with missing role or wrong token blocked? | `403` for CSRF or insufficient authority per policy. |
+| 5. UI synchronization | Do other tabs update UI after logout? | Playwright reload, `pageshow`, visibility/focus, `BroadcastChannel` (UX only). |
 
-Các test chỉ xác nhận response `Set-Cookie` **không chứng minh browser thực đã lưu/gửi** cookie do `Secure`/`SameSite`/Domain/Path. Các test dùng `@WithMockUser`/`mockUser()` **không chứng minh login success handler, session rotation hoặc registry đã chạy**.
+Tests checking only `Set-Cookie` headers **do not prove browsers actually store/send** cookies under `Secure`/`SameSite`/Domain/Path rules. Tests relying on `@WithMockUser`/`mockUser()` **do not prove login success handlers, session rotation, or registry hooks executed**.
 
-### 5.1. Chuẩn hóa các tình huống
+### 5.1. Standardizing test states
 
-Đặt tên để test không nhầm:
+Name scenarios clearly to avoid confusion:
 
-- **D0:** Session ẩn danh trước login (có thể chưa được tạo nếu không cần).
-- **D1:** Session desktop đã xác thực sau login.
-- **D2:** Session mới trên cùng desktop nếu người dùng login lại hoặc chính sách rotate ID.
-- **M1:** Session mobile/browser context riêng.
-- **R0:** ID cũ bị thu hồi, replay bằng client test độc lập.
+- **D0:** Pre-login anonymous session (may not be created until needed).
+- **D1:** Authenticated desktop session after login.
+- **D2:** New session on the same desktop if the user re-logs in or policy rotates IDs.
+- **M1:** Mobile / separate browser-context session.
+- **R0:** Revoked old ID replayed via an independent HTTP test client.
 
-Khi báo cáo, ghi `rotated=true`, `oldSessionRejected=true`, `mobileStillAuthenticated=true/false`, không in D1/M1 raw values. Một test **đúng về mặt kỹ thuật** có thể đòi mobile tiếp tục authenticated sau desktop local logout; không phải mọi kết quả “chưa logout mobile” là một bug.
+When reporting results, record `rotated=true`, `oldSessionRejected=true`, `mobileStillAuthenticated=true/false` without printing raw D1/M1 values. A **technically accurate** test may assert mobile stays authenticated after desktop local logout; not every "mobile still logged in" outcome is a bug.
 
-## 6. Servlet: security chain mẫu để kiểm thử login, logout và session fixation
+## 6. Servlet: reference security chain to test login, logout, and session fixation
 
-Trong ứng dụng Spring MVC có form login, giữ **CSRF bật mặc định**, session fixation protection và logout chuẩn của Spring Security.
+In a Spring MVC app using form login, keep **CSRF enabled by default**, session fixation protection active, and standard Spring Security logout configured.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -190,14 +190,14 @@ class ServletSessionLifecycleSecurity {
 }
 ```
 
-**Đây là ví dụ Servlet hiện đại** với Servlet 3.1+; `changeSessionId()` thường đã là mặc định trên container tương thích, nhưng cấu hình rõ để thể hiện mục tiêu. `POST /logout` cần CSRF token khi CSRF đang bật; `GET /logout` thường hiển thị trang xác nhận chứ không được dùng để thay request đăng xuất có thay đổi trạng thái.
+**This is a modern Servlet example** on Servlet 3.1+; `changeSessionId()` is usually the default on compliant containers, configured explicitly here for clarity. `POST /logout` requires a CSRF token when CSRF is enabled; `GET /logout` normally renders a confirmation page and must not mutate state directly.
 
-**Không tự gọi `session.invalidate()` trong một controller tùy ý rồi coi logout hoàn thành:** còn `SecurityContextHolder`, `SecurityContextRepository`, remember-me/CSRF cleanup và logout handlers của Spring Security. Nên dùng `logout()` DSL; nếu bắt buộc tạo endpoint riêng, phải gọi đúng `SecurityContextLogoutHandler` và các handlers liên quan.
+**Never call `session.invalidate()` inside an arbitrary controller and treat logout as finished:** `SecurityContextHolder`, `SecurityContextRepository`, remember-me/CSRF cleanup, and Spring Security logout handlers also matter. Prefer the `logout()` DSL; if a custom endpoint is unavoidable, invoke `SecurityContextLogoutHandler` and companion handlers properly.
 
-### 6.1. Cấu hình session cookie cho môi trường HTTPS
+### 6.1. Session cookie configuration for HTTPS environments
 
 ```yaml
-# application.yml — app Servlet production HTTPS, sở hữu toàn host.
+# application.yml — production HTTPS Servlet app owning the entire host.
 server:
   servlet:
     session:
@@ -210,13 +210,13 @@ server:
       timeout: 30m
 ```
 
-Cookie `__Host-SESSION` yêu cầu HTTPS + `Secure` + `Path=/` + **không có Domain** ở browser hỗ trợ prefix. Không đặt `Domain=example.test` rồi dùng `__Host-`. Với Spring Session Redis/JDBC, serializer/session cookie writer có thể quyết định header thay Servlet container; **phải nhìn `Set-Cookie` cuối cùng qua proxy**, không chỉ dựa vào YAML.
+Cookie `__Host-SESSION` requires HTTPS + `Secure` + `Path=/` + **no `Domain`** in prefix-supporting browsers. Never set `Domain=example.test` with `__Host-`. With Spring Session Redis/JDBC, serializers/cookie writers may determine headers instead of the Servlet container; **inspect the final `Set-Cookie` through the proxy**, not just YAML.
 
-`HttpOnly` giúp JavaScript không đọc giá trị session ID; Playwright/HTTP test runner vẫn có thể thấy nó, nên không xuất raw cookie vào logs. `SameSite=Lax` là lớp hỗ trợ chống CSRF, không thay `CsrfFilter`.
+`HttpOnly` prevents JavaScript from reading the session ID value; Playwright/HTTP test runners can still observe it, so never emit raw cookies in logs. `SameSite=Lax` helps defend against CSRF without replacing `CsrfFilter`.
 
-### 6.2. Endpoint test có quyền và trạng thái đăng nhập
+### 6.2. Protected test endpoint returning login identity
 
-Một API trả **danh tính hiện tại**, không trả session ID:
+An API returning **current identity**, never the session ID:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -238,17 +238,17 @@ class ServletAccountController {
 }
 ```
 
-`/api/me` chỉ dành cho authenticated request theo `SecurityFilterChain`. Khi hết quyền:
+`/api/me` accepts authenticated requests only per `SecurityFilterChain`. Once unauthorized:
 
-- Với form login mặc định, unauthenticated request có thể được chuyển tới `/login` bằng **302**.
-- Với API dành cho SPA, có thể cấu hình một **entry point JSON `401`** cụ thể cho `/api/**`.
-- Với authenticated user nhưng thiếu role, Spring Security có thể trả **403**.
+- With default form login, unauthenticated requests may redirect to `/login` via **302**.
+- For SPA APIs, a dedicated **`401` JSON entry point** can be configured for `/api/**`.
+- For authenticated users lacking roles, Spring Security returns **403**.
 
-Đừng viết test bắt buộc tất cả ứng dụng phải trả `401` nếu security chain thực đang dùng form-login redirect. **Phải kiểm tra nội dung response**, tránh tình huống `fetch` tự theo 302 và nhận HTML login với HTTP 200 khiến frontend tưởng API thành công.
+Do not assert `401` across all apps if the chain actually uses form-login redirects. **Inspect response bodies**, avoiding scenarios where `fetch` automatically follows a `302` to `200` login HTML and tricks the frontend into treating the API call as successful.
 
-### 6.3. Endpoint cung cấp CSRF token cho nhiều tab
+### 6.3. Endpoint supplying CSRF tokens across tabs
 
-`HttpSessionCsrfTokenRepository` là mặc định trong Servlet Spring Security và lưu **expected token trong `HttpSession`**, không mặc nhiên tạo cookie `XSRF-TOKEN`. Endpoint tùy chọn:
+`HttpSessionCsrfTokenRepository` is the Servlet Spring Security default and stores the **expected token inside `HttpSession`**, rather than automatically setting an `XSRF-TOKEN` cookie. Optional endpoint:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -267,7 +267,7 @@ class ServletCsrfController {
         CsrfToken csrf = (CsrfToken)
             request.getAttribute(CsrfToken.class.getName());
         if (csrf == null) {
-            throw new IllegalStateException("CSRF filter chưa công bố token");
+            throw new IllegalStateException("CSRF filter has not published token");
         }
         return ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
@@ -277,13 +277,13 @@ class ServletCsrfController {
 }
 ```
 
-Endpoint này trả token **chỉ dùng làm CSRF proof**, không phải session ID. Theo Spring Security version, token được sinh/lấy một cách deferred; gọi `getToken()` trong view/endpoint giúp materialize token khi cần. Trong Spring Security 6+, token dùng để submit có thể được XOR-mask để chống BREACH; frontend gửi **token do handler cung cấp**, không tự suy giá trị từ session cookie.
+This endpoint returns a token **solely as CSRF proof**, not a session ID. Depending on Spring Security version, tokens are generated/loaded lazily; calling `getToken()` in a view/endpoint materializes the token when needed. In Spring Security 6+, submitted tokens may be XOR-masked for BREACH mitigation; the frontend must send **the token supplied by the handler**, never guessing values from session cookies.
 
-**Sau login/logout** token cũ có thể bị clear; một tab đã mở trước login cần lấy token mới trước POST tiếp theo. Đừng tắt CSRF hay cache `GET /csrf` qua CDN/shared cache. Với CORS cross-origin, chỉ cho phép những origins thật sự tin cậy đọc token; không dùng `Access-Control-Allow-Origin: *` cùng credentials.
+**After login/logout**, old tokens may be cleared; tabs opened pre-login must fetch a fresh token before their next POST. Never disable CSRF or cache `GET /csrf` in CDNs/shared caches. For cross-origin CORS, allow only genuinely trusted origins to read tokens; never combine `Access-Control-Allow-Origin: *` with credentials.
 
-## 7. Session fixation: kiểm thử A→B trước và sau login
+## 7. Session fixation: testing A->B before and after login
 
-Tình huống cố ý tạo một session **ẩn danh A**:
+Scenario deliberately establishing an **anonymous session A**:
 
 ```mermaid
 sequenceDiagram
@@ -291,115 +291,115 @@ sequenceDiagram
     participant S as Spring Security Servlet
     participant Store as Session Store
     B->>S: GET /csrf
-    S->>Store: Tạo/lấy session ẩn danh A và expected CSRF token
+    S->>Store: Create/get anonymous session A and expected CSRF token
     S-->>B: Cookie A + CSRF token T_A
-    B->>S: POST /login (A, T_A, credentials hợp lệ)
+    B->>S: POST /login (A, T_A, valid credentials)
     S->>Store: Authenticate, changeSessionId A->B
-    S->>Store: Lưu SecurityContext cho ID B
+    S->>Store: Store SecurityContext for ID B
     S-->>B: Cookie ID B
     B->>S: GET /api/me (B)
     S-->>B: Authenticated
-    Note over B,Store: Client độc lập replay A cũ -> không nhận Authentication của B
+    Note over B,Store: Independent client replays old A -> does not receive B's Authentication
 ```
 
-**Các assertion tối thiểu:**
+**Minimum assertions:**
 
-1. Trước login có session ẩn danh thật (đã consume token nếu cần); lấy ID A trong memory test.
-2. POST login đúng credential và CSRF token → xác thực thành công, server phát ID B.
-3. A khác B khi chính sách `changeSessionId()` được sử dụng.
-4. B vào `/api/me` thành công.
-5. A cũ **không còn nhận được Authentication của B** khi replay từ client test riêng.
-6. Đăng nhập thất bại (password sai) **không cấp quyền**, không mặc nhiên rotate thành authenticated B.
+1. Pre-login, a real anonymous session exists (after token materialization if needed); capture ID A in test memory.
+2. POST login with valid credentials and CSRF token -> succeeds and server issues ID B.
+3. A differs from B when `changeSessionId()` is active.
+4. B accesses `/api/me` successfully.
+5. Old A **no longer receives B's Authentication** when replayed from a separate test client.
+6. Failed login (wrong password) **grants no privilege** and does not rotate into an authenticated B.
 
-**Không khẳng định “đã chống fixation” chỉ bằng việc A != B.** Nếu backend giữ mapping alias A→session authenticated B, attacker biết A vẫn vào được. Cần replay A và xác minh server từ chối quyền.
+**Never claim "fixation is prevented" solely because A != B.** If the backend maintains an alias mapping A->authenticated session B, an attacker holding A still gains access. Replay A and verify the server refuses authentication.
 
-### 7.1. Các session-fixation strategies ở Servlet
+### 7.1. Session-fixation strategies in Servlet
 
-| Strategy | Điều gì thay đổi? | Điều cần test |
+| Strategy | What changes? | What to test |
 | --- | --- | --- |
-| `changeSessionId()` | Container đổi ID trên cùng `HttpSession`. | ID cũ mất hiệu lực; session attributes phù hợp có thể còn. |
-| `migrateSession()` | Tạo session mới và sao chép attributes theo strategy. | Dữ liệu giỏ hàng/CSRF/request cache không bị copy sai, ID cũ bị vô hiệu. |
-| `newSession()` | Tạo session mới với ít state được chuyển hơn (Spring Security attributes cần thiết). | Các attributes nghiệp vụ có/không còn theo yêu cầu; không mất auth. |
-| `none()` | Bỏ fixation protection. | **Không khuyến nghị** vì attacker có thể tận dụng ID trước login. |
+| `changeSessionId()` | Container changes the ID on the same `HttpSession`. | Old ID loses validity; valid session attributes can stay. |
+| `migrateSession()` | Creates a new session and copies attributes per strategy. | Cart/CSRF/request cache data not copied improperly; old ID invalidated. |
+| `newSession()` | Creates a new session transferring minimal state (essential Spring Security attributes). | Business attributes present/absent as required; auth intact. |
+| `none()` | Disables fixation protection. | **Not recommended** because an attacker can exploit a pre-login ID. |
 
-Với Servlet 3.1+ `changeSessionId()` thường là default. Một số `HttpSessionIdListener` cũng nhận sự kiện đổi ID; không xây logic tự rotate lần hai chỉ vì cả listener và `SessionFixationProtectionEvent` được phát.
+With Servlet 3.1+, `changeSessionId()` is normally the default. Some `HttpSessionIdListener` beans also observe ID-change events; do not add custom second-rotation logic merely because both listeners and `SessionFixationProtectionEvent` fire.
 
-### 7.2. Đổi ID không phải tạo phiên authenticated thứ hai
+### 7.2. Rotating ID does not create a second authenticated session
 
-Nếu trước login có ID A, sau login là B, registry của concurrent-sessions control phải theo dõi **phiên authenticated B**, không tính A và B thành hai lượt đăng nhập. Nếu custom session registration code ghi A rồi ghi B mà không dọn A, user có thể gặp “vượt số phiên” dù chỉ đăng nhập một lần.
+If pre-login has ID A and post-login has ID B, the concurrent-sessions registry must track **authenticated session B**, rather than counting A and B as two logins. If custom session registration records A then B without removing A, users hit "session limit exceeded" after logging in once.
 
-Một người dùng có **cùng account** trên điện thoại M1 là phiên độc lập khác; rotation D0→D1 trên desktop không được tự làm điện thoại M1 logout trừ khi policy concurrent-limit hoặc revoke-all quy định.
+A user logged into **the same account** on phone M1 holds a separate independent session; desktop rotation D0->D1 must not automatically log out phone M1 unless concurrent-limit or revoke-all policies mandate it.
 
-## 8. Logout local: kiểm tra server invalidation, không chỉ xóa cookie
+## 8. Local logout: verify server invalidation, not just cookie deletion
 
-Theo luồng Servlet mặc định, Spring Security xử lý `POST /logout` với CSRF token hợp lệ và:
+In the default Servlet flow, Spring Security processes `POST /logout` with a valid CSRF token and:
 
-- `SecurityContextLogoutHandler` invalidate `HttpSession` (mặc định), clear `SecurityContextHolderStrategy` và security context persistence.
-- Cleanup remember-me khi được cấu hình.
-- `CsrfLogoutHandler` có thể clear CSRF token cũ, tránh dùng lại token sau logout.
-- Phát logout event và điều hướng tới `/login?logout` theo cấu hình mặc định.
+- `SecurityContextLogoutHandler` invalidates `HttpSession` (by default) and clears `SecurityContextHolderStrategy` and security context persistence.
+- Remember-me cleanup runs if configured.
+- `CsrfLogoutHandler` clears old CSRF tokens, preventing post-logout token reuse.
+- Emits logout events and redirects to `/login?logout` by default.
 
-**Có thể** có cookie xóa/expire trên response, nhưng **đừng dùng sự hiện diện của `Set-Cookie: SESSION=; Max-Age=0` làm điều kiện duy nhất**. Một logout handler có thể invalidate session nhưng container xử lý response cookie khác nhau; điều cần xác minh là **ID D1 cũ không lấy lại được Authentication** trên server.
+**Responses may include** cookie deletion/expiration headers, but **never make `Set-Cookie: SESSION=; Max-Age=0` the sole verification check**. A logout handler may invalidate the session while containers emit differing cookie headers; what must be verified is that **old ID D1 can no longer restore Authentication** on the server.
 
-### 8.1. Khi logout một tab, tab khác nhận kết quả gì?
+### 8.1. When one tab logs out, what happens to another tab?
 
-| Trạng thái tab B | Sau khi A logout local | Kết quả bảo mật |
+| Tab B state | After A performs local logout | Security outcome |
 | --- | --- | --- |
-| B đang hiển thị HTML/DOM cũ, chưa request lại | Màn hình có thể vẫn hiển thị tạm thời. | **Không đồng nghĩa** server vẫn cấp quyền; UX cần ẩn/refresh khi thích hợp. |
-| B gọi `GET /api/me` với cookie cũ | Server không khôi phục Authentication. | `401` hoặc redirect theo entry point. |
-| B POST unsafe action với token cũ | Có thể bị CSRF/unauthenticated từ chối. | Không được thực hiện tác vụ có quyền. |
-| B mở lại trang từ bfcache | DOM có thể quay lại tùy cache/browser. | Client cần revalidate; server bảo vệ mọi API. |
-| B đang có request dài đã qua authorization trước logout | Request đó có thể hoàn tất tùy transaction boundary. | Cần thêm kiểm tra/revocation cho nghiệp vụ cực nhạy cảm. |
+| B renders stale HTML/DOM with no new request | Screen may still display content temporarily. | **Does not mean** the server still grants privilege; UX should mask/refresh appropriately. |
+| B calls `GET /api/me` with old cookie | Server does not restore Authentication. | `401` or redirect per entry point. |
+| B POSTs an unsafe action with old token | Rejected by CSRF/unauthenticated checks. | Privileged action cannot execute. |
+| B restores page from bfcache | DOM may reappear depending on cache/browser. | Client must revalidate; server protects every API. |
+| B has an in-flight long request authorized pre-logout | Request may finish depending on transaction boundaries. | Additional checks/revocation needed for ultra-sensitive operations. |
 
-Để bảo vệ tốt hơn trước “tab B trông vẫn đang đăng nhập”, phối hợp **`Cache-Control: no-store` cho dữ liệu nhạy cảm**, kiểm tra session khi tab focus/visibility/pageshow, và optional BroadcastChannel để cập nhật UI nhanh. **BroadcastChannel không thực thi thu hồi quyền**.
+To better guard against "tab B still looks logged in," combine **`Cache-Control: no-store` for sensitive data**, session checks on tab focus/visibility/pageshow, and optional `BroadcastChannel` for fast UI updates. **`BroadcastChannel` never enforces access revocation**.
 
-### 8.2. `deleteCookies` khác `invalidateHttpSession`
+### 8.2. `deleteCookies` vs. `invalidateHttpSession`
 
-`invalidateHttpSession(true)` làm mất session server-side; `deleteCookies("...")` phát cookie hết hạn theo scope phù hợp nhưng **chỉ tác động browser nhận response**. Để revoke trên thiết bị khác, phải thay đổi state **phía server** của session đó.
+`invalidateHttpSession(true)` destroys the server-side session; `deleteCookies("...")` emits an expired cookie with matching scope, **affecting only the browser receiving that response**. Revoking another device requires changing state **on the server** for that session.
 
-Nếu app dùng custom cookie name `__Host-SESSION`, đừng chỉ xóa `JSESSIONID` rồi cho rằng mọi session cookie đã biến mất. Cần kiểm tra actual cookie writer, Path/Domain/Secure và migration; cookie trùng tên khác Path có thể còn trong browser.
+If the app uses custom cookie name `__Host-SESSION`, do not delete only `JSESSIONID` assuming all session cookies vanish. Inspect the actual cookie writer, `Path`/`Domain`/`Secure`, and migrations; cookies sharing a name under different Paths may linger in browsers.
 
-### 8.3. Logout GET là anti-pattern khi CSRF đang bật
+### 8.3. GET logout is an anti-pattern when CSRF is enabled
 
-`GET /logout` mặc định thường dẫn tới trang xác nhận để người dùng gửi **POST có CSRF**. Không thiết kế `GET /logout` trực tiếp hủy session chỉ để frontend “dễ gọi”, vì website khác có thể tạo top-level GET hoặc nhúng resource để gây logout CSRF. Khi tự dựng logout endpoint, dùng method an toàn đúng nghĩa và Spring Security logout infrastructure.
+Default `GET /logout` usually displays a confirmation screen so users submit a **CSRF-protected POST**. Never turn `GET /logout` into a direct session-destroying action just for frontend convenience, because third-party sites can trigger top-level GETs or embed tags causing logout CSRF. When building custom logout flows, keep safe HTTP method semantics and Spring Security logout infrastructure.
 
-## 9. Đăng xuất trên nhiều thiết bị: ba chính sách khác nhau
+## 9. Multi-device logout: three distinct policies
 
-| Tên hành động | Phạm vi | Điều cần test |
+| Action name | Scope | What to test |
 | --- | --- | --- |
-| **Đăng xuất tại đây** | Invalidate session D1 của browser hiện tại. | Tab chung jar mất quyền; session M1 trên mobile **có thể vẫn được phép**. |
-| **Đăng xuất một thiết bị khác** | Revoke session M1 được user chọn qua UI có quyền. | M1 bị từ chối trên request tiếp theo; D1 có thể vẫn hoạt động. |
-| **Đăng xuất tất cả thiết bị** | Revoke mọi session được server quản lý cho account (theo policy có/không bao gồm D1). | D1/M1 và mọi node đều không còn Authentication; token độc lập được xử lý riêng. |
+| **Log out here** | Invalidate current browser's session D1. | Same-jar tabs lose access; mobile session M1 **may remain allowed**. |
+| **Log out another device** | Revoke user-selected session M1 via an authorized UI. | M1 rejected on next request; D1 can continue working. |
+| **Log out all devices** | Revoke every server-managed session for the account (including/excluding D1 per policy). | Neither D1/M1 nor any node retains Authentication; independent tokens handled separately. |
 
-**Spring Security logout mặc định không tự định nghĩa “logout all devices”**. Đây là một capability ứng dụng cần có registry/repository và chính sách xác thực lại/thu hồi. Không gắn nhãn “logout all” cho nút chỉ POST `/logout`.
+**Spring Security's default logout does not automatically implement "log out all devices."** That is an application capability requiring registries/repositories plus reauthentication/revocation rules. Never label a plain `POST /logout` button "Log out all devices."
 
-### 9.1. Phân biệt session local với IdP SSO và JWT
+### 9.1. Distinguishing local sessions from IdP SSO and JWTs
 
-Nếu app dùng `oauth2Login()`, có thể tồn tại:
+If an app uses `oauth2Login()`, several artifacts may exist:
 
-- RP session của `app.example.test`.
-- IdP SSO session của `login.identity.test`.
-- Sessions của các relying parties khác.
-- Access/refresh tokens trong grant store (tùy architecture).
+- RP session on `app.example.test`.
+- IdP SSO session on `login.identity.test`.
+- Sessions on other relying parties.
+- Access/refresh tokens in grant stores (depending on architecture).
 
-Logout RP/session registry **không tự logout IdP**. Nếu cần single logout, tích hợp OIDC/SAML logout/back-channel theo protocol, xác minh signed logout token/issuer/audience và chống replay. JWT stateless đã phát vẫn có thể hợp lệ tới khi hết hạn nếu không có revocation/denylist/refresh-token controls.
+RP/session-registry logout **does not automatically log out the IdP**. For single logout, implement OIDC/SAML logout/back-channel per protocol, validate signed logout tokens/issuer/audience, and prevent replay. Issued stateless JWTs remain valid until expiry without revocation/denylist/refresh-token controls.
 
-### 9.2. Remote revoke cần ownership và step-up
+### 9.2. Remote revocation needs ownership and step-up
 
-Endpoint thu hồi session khác tối thiểu phải:
+An endpoint revoking another session should at minimum:
 
-1. Yêu cầu user authenticated; dùng **CSRF token** cho unsafe cookie-authenticated request.
-2. Kiểm tra target session thuộc đúng **account ID/tenant ID** của principal hiện tại.
-3. Với revoke-all/thay đổi mật khẩu, cân nhắc **MFA/step-up** và audit theo rủi ro.
-4. Invalidate session **trong store/registry**, không chỉ tạo `Set-Cookie` cho browser hiện tại.
-5. Xử lý phiên đã hết hạn idempotently; không cho replay từ client khác phục hồi Authentication.
-6. Không đưa raw session ID vào URL/JSON/log. Dùng **opaque management handle** ngắn hạn, server-side mapping và authorization.
+1. Require an authenticated user and a **CSRF token** on unsafe cookie-authenticated requests.
+2. Verify the target session belongs to the current principal's **account ID/tenant ID**.
+3. For revoke-all or password changes, consider **MFA/step-up** and risk-based auditing.
+4. Invalidate the session **in the store/registry**, not merely emitting `Set-Cookie` to the calling browser.
+5. Handle already-expired sessions idempotently; prevent another client's replay from reviving Authentication.
+6. Never include raw session IDs in URLs/JSON/logs. Use short-lived **opaque management handles**, server-side mapping, and authorization.
 
-Không tạo endpoint `POST /sessions/revoke?username=alice` cho user bất kỳ, vì attacker có thể làm gián đoạn tài khoản khác. Không tự gửi cookie của thiết bị B trong response của A: browser A không thể xóa trực tiếp cookie jar của browser B.
+Never expose `POST /sessions/revoke?username=alice` to arbitrary users, allowing attackers to disrupt other accounts. Never attempt to emit device B's cookies in A's response: browser A cannot modify browser B's cookie jar.
 
-## 10. Servlet: kiểm thử giới hạn nhiều phiên đồng thời
+## 10. Servlet: testing concurrent session limits
 
-Chính sách **maximum sessions** là lựa chọn bổ sung, không tự bật cho mọi ứng dụng. Nếu cho phép hai thiết bị hoạt động cùng lúc, đặt `maximumSessions(2)`. Khi thiết bị thứ ba login, Spring Security theo chính sách mặc định thường **đánh dấu phiên ít được dùng gần đây nhất là expired**; có thể chọn chặn login mới với `maxSessionsPreventsLogin(true)`.
+**Maximum sessions** is an opt-in policy, not active automatically across all apps. To permit two active devices at once, configure `maximumSessions(2)`. When a third device logs in, Spring Security by default **marks the least recently used session expired**; you can reject new logins instead with `maxSessionsPreventsLogin(true)`.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -415,7 +415,7 @@ import org.springframework.security.web.session.HttpSessionEventPublisher;
 class ServletConcurrencySecurity {
     @Bean
     SessionRegistry sessionRegistry() {
-        // In-memory registry: chỉ dùng cho một node/demo.
+        // In-memory registry: use only for single-node/demo.
         return new SessionRegistryImpl();
     }
 
@@ -442,40 +442,40 @@ class ServletConcurrencySecurity {
 }
 ```
 
-**Đây là phương án thay thế** `ServletSessionLifecycleSecurity` của mục 6 (mỗi test application context chọn **một** cấu hình/chain, không đăng ký hai chains có matcher rộng). Nếu muốn chặn phiên mới, đổi đoạn:
+**This replaces** `ServletSessionLifecycleSecurity` in Section 6 (each test application context loads **one** chain/config, not two broad chains). To block new logins instead, swap in:
 
 ```java
-// Trích đoạn DSL thay thế ở mục 10, KHÔNG chạy đồng thời cả hai policy:
+// Replacement DSL snippet in Section 10; DO NOT run both policies simultaneously:
 .maximumSessions(2)
 .maxSessionsPreventsLogin(true)
 .sessionRegistry(registry)
 ```
 
-### 10.1. Ma trận với ba browser contexts
+### 10.1. Matrix with three browser contexts
 
-| Tình huống | `maximumSessions(2)` và evict cũ | `maxSessionsPreventsLogin(true)` |
+| Scenario | `maximumSessions(2)` evict old | `maxSessionsPreventsLogin(true)` |
 | --- | --- | --- |
-| A login | A authenticated | A authenticated |
-| B login cùng principal | A và B authenticated | A và B authenticated |
-| C login cùng principal | C được login; A hoặc B ít dùng hơn bị expired. | C bị từ chối login; A/B vẫn active. |
-| A và B là **hai tab cùng cookie jar** | Registry thường chỉ thấy một session. | Không trigger limit vì tab count. |
-| Logout A trước khi C login | Giải phóng slot A; C có thể login. | Giải phóng slot A; C có thể login. |
+| A logs in | A authenticated | A authenticated |
+| B logs in same principal | A and B authenticated | A and B authenticated |
+| C logs in same principal | C succeeds; less recently used of A/B expires. | C rejected; A/B stay active. |
+| A and B are **two tabs sharing one cookie jar** | Registry normally sees only one session. | Tab count does not trigger limit. |
+| A logs out before C logs in | Frees A's slot; C can log in. | Frees A's slot; C can log in. |
 
-Test dựa trên **last request timestamp**, không giả định “oldest created session” luôn bị chọn. Polling ở tab nền có thể cập nhật độ hoạt động và ảnh hưởng LRU. Phiên expired có thể chỉ bị xử lý khi có request mới; không nói mọi socket/long-running request đều bị đóng ngay lúc C login.
+Test based on **last request timestamps**, without assuming "earliest created session" is always chosen. Background tab polling updates activity and affects LRU. Expired sessions may only be processed on a new request; never claim every open socket/in-flight request aborts the instant C logs in.
 
-### 10.2. Bị đánh dấu expired khác logout local
+### 10.2. Being marked expired vs. local logout
 
-Ở Servlet, `SessionInformation.expireNow()` đánh dấu phiên trong registry là expired; `ConcurrentSessionFilter` áp strategy khi request tiếp theo đi vào chain. Một số code remote revoke chỉ gọi `expireNow()` **không đảm bảo loại bỏ vật lý record khỏi session store ngay tức thì**, hoặc đóng WebSocket đang tồn tại. Để có revocation tức thời trong cluster, phối hợp store và policy session validation.
+In Servlet, `SessionInformation.expireNow()` flags the session expired in the registry; `ConcurrentSessionFilter` runs the expiration strategy when the next request hits the chain. Remote-revoke code calling only `expireNow()` **does not guarantee instant physical deletion from the session store**, nor does it close open WebSockets. Immediate cluster-wide revocation requires coordinating the store and session validation policies.
 
-### 10.3. Principal identity và lifecycle events
+### 10.3. Principal identity and lifecycle events
 
-`SessionRegistryImpl` cần principal identity ổn định (`equals/hashCode` trên custom `UserDetails`). Nếu mỗi lần login tạo một object `UserDetails` khác nhau mà chỉ so theo object identity, cùng một tài khoản có thể bị đếm như nhiều principals.
+`SessionRegistryImpl` requires stable principal identity (`equals/hashCode` on custom `UserDetails`). Returning a fresh `UserDetails` per login using object identity equality causes one account to be counted as multiple distinct principals.
 
-`HttpSessionEventPublisher` giúp registry nhận sự kiện session destroyed/expired ở Servlet; thiếu cleanup có thể gây “quá số thiết bị” dù session thực đã timeout. Nhưng **HttpSessionEventPublisher không giải quyết registry nhiều node chỉ vì dùng Redis**; cần registry có distributed view.
+`HttpSessionEventPublisher` delivers session destroyed/expired events to the Servlet registry; missing cleanup causes phantom "too many devices" errors after sessions time out. However, **`HttpSessionEventPublisher` does not make a multi-node registry shared merely because Redis is used**; a distributed registry view is still needed.
 
-## 11. Multi-node: logout mọi thiết bị và sự thật về session store
+## 11. Multi-node: logging out all devices and the truth about session stores
 
-Giả sử app có hai pods phía sau load balancer và session state trong Redis:
+Suppose an app runs two pods behind a load balancer with session state in Redis:
 
 ```mermaid
 flowchart TB
@@ -485,23 +485,23 @@ flowchart TB
     LB --> N2["Servlet/Reactive node 2"]
     N1 --> DB["Shared Redis/JDBC session store"]
     N2 --> DB
-    N1 --> R1["Nếu in-memory registry: chỉ biết node 1"]
-    N2 --> R2["Nếu in-memory registry: chỉ biết node 2"]
-    R1 -. "Không tự đồng bộ" .- R2
+    N1 --> R1["If in-memory registry: knows node 1 only"]
+    N2 --> R2["If in-memory registry: knows node 2 only"]
+    R1 -. "Not automatically synchronized" .- R2
 ```
 
-**Shared session store không đồng nghĩa shared concurrent-session registry.** Nếu bật session concurrency hoặc cần liệt kê/revoke tất cả phiên của một account, registry cần có **chỉ mục principal** hoặc một cơ chế lookup đáng tin và nhất quán.
+**A shared session store does not equal a shared concurrent-session registry.** If concurrent session control is enabled or you must list/revoke all sessions for an account, you need a **principal index** or consistent, reliable lookup mechanism.
 
-### 11.1. Spring Session Servlet: tìm sessions theo principal
+### 11.1. Spring Session Servlet: finding sessions by principal
 
-Spring Session cung cấp `FindByIndexNameSessionRepository`, thường được các implementations Redis/JDBC hỗ trợ:
+Spring Session provides `FindByIndexNameSessionRepository`, commonly supported by Redis/JDBC implementations:
 
 ```java
 import java.util.Map;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 
-// Service trong môi trường dùng Spring Session có indexed repository.
+// Service in an environment using Spring Session with an indexed repository.
 final class AccountSessionRevocationService<S extends Session> {
     private final FindByIndexNameSessionRepository<S> repository;
 
@@ -510,8 +510,8 @@ final class AccountSessionRevocationService<S extends Session> {
         this.repository = repository;
     }
 
-    // 'principalName' PHẢI lấy từ Authentication đã xác minh,
-    // không nhận trực tiếp từ query param của client.
+    // 'principalName' MUST come from the verified Authentication,
+    // never directly from a client query param.
     int revokeOtherSessions(
             String principalName, String currentSessionId) {
         Map<String, S> sessions =
@@ -528,13 +528,13 @@ final class AccountSessionRevocationService<S extends Session> {
 }
 ```
 
-**Đây là ví dụ service-level, không phải REST endpoint hoàn chỉnh**: cần bảo vệ controller bằng Authentication/authorization, CSRF, ownership, step-up và audit. Với multi-tenant, principal name/index phải là key **tenant + account ID** hoặc tương đương, không gộp accounts cùng username. Vì đây là bản scan rồi delete, **login mới xuất hiện trong lúc scan có thể thoát khỏi lệnh thu hồi**; nếu yêu cầu “tất cả phiên kể cả những phiên đồng thời” phải thiết kế atomic/account epoch.
+**This is a service-level snippet, not a full REST endpoint**: protect controllers with Authentication/authorization, CSRF, ownership checks, step-up auth, and auditing. For multi-tenant systems, principal name/index must be a **tenant + account ID** key or equivalent, never merging accounts that share a username. Because this performs scan-then-delete, **concurrent logins occurring during the scan may escape revocation**; requiring "every session including racing logins" calls for atomic/account-epoch designs.
 
-Đối với Spring Security Servlet concurrent control, có thể dùng `SpringSessionBackedSessionRegistry` với indexed repository. Nó không hỗ trợ `getAllPrincipals()` để liệt kê toàn bộ accounts; trang quản lý thiết bị của user nên làm lookup **chỉ user hiện tại**, không truy vấn enumeration toàn hệ thống một cách tùy tiện.
+For Spring Security Servlet concurrency control, pair an indexed repository with `SpringSessionBackedSessionRegistry`. It does not support `getAllPrincipals()` to enumerate all accounts; user device management pages should look up **only the current user**, not perform arbitrary system-wide enumeration.
 
-### 11.2. Revoke một session bằng handle, không bằng raw ID
+### 11.2. Revoking a session by handle, not raw ID
 
-Một frontend không nên nhận raw `JSESSIONID`/`SESSION` để chọn thiết bị. Có thể lưu ở backend:
+A frontend should never receive raw `JSESSIONID`/`SESSION` values for device selection. Store server-side:
 
 ```text
 managementHandle = random opaque value, short TTL
@@ -544,36 +544,36 @@ POST /account/sessions/revoke
 body: {handle:"opaque-ephemeral-handle"}
 
 server checks:
- - session của caller còn authenticated?
- - CSRF token có hợp lệ?
- - caller thuộc đúng tenant/account owner?
- - step-up đã đạt nếu policy yêu cầu?
- - handle có còn hạn và chưa bị dùng?
- - tìm server session ID thật, revoke/invalidate, ghi audit?
+ - is caller's session still authenticated?
+ - is the CSRF token valid?
+ - does caller belong to the right tenant/account owner?
+ - has step-up been satisfied if policy requires it?
+ - is the handle unexpired and unused?
+ - look up real server session ID, revoke/invalidate, record audit?
 ```
 
-Ngay cả khi handle bị đoán hay bị lộ, **ownership và authorization phải được kiểm tra lại**. Không dùng query `?sessionId=raw-cookie-id` (lộ qua browser history, access logs, analytics, referrer). Nếu revoke current session, sau khi server thu hồi cần buộc client tải lại login state; nếu revoke một session khác, browser hiện tại có thể giữ đăng nhập.
+Even if a handle is guessed or leaked, **ownership and authorization must still be verified**. Never pass `?sessionId=raw-cookie-id` in queries (leaks to browser history, access logs, analytics, referrer). When revoking the current session, force client login-state reload afterward; when revoking another session, the calling browser can stay signed in.
 
-### 11.3. Revoke-all “hard guarantee” có thể cần account session version
+### 11.3. A "hard guarantee" revoke-all may require an account session version
 
-Nếu nghiệp vụ yêu cầu logout-all **ngay cả khi có một login đang diễn ra**, scan `findByPrincipalName()` rồi xóa sessions có thể có race. Một mô hình tăng cường:
+If requirements demand logout-all **even while another login is in flight**, scanning `findByPrincipalName()` and deleting sessions can race. A hardened pattern:
 
-1. Mỗi account có một **server-side session epoch/version** đang hiệu lực.
-2. Khi login, session ghi nhận account epoch hiện tại.
-3. Khi revoke-all, server **tăng epoch một cách atomic** và xóa/expire những sessions có trong registry.
-4. Những request sử dụng session có epoch cũ bị từ chối ở **security boundary**, dù session record còn hay bị tạo trong race.
+1. Each account maintains an active **server-side session epoch/version**.
+2. On login, the session records the account's current epoch.
+3. On revoke-all, the server **atomically increments the epoch** and deletes/expires registered sessions.
+4. Requests using sessions with an older epoch are rejected at the **security boundary**, even if a session record survives or was created mid-race.
 
-Đây là một **mẫu kiến trúc tùy chỉnh** chứ Spring Security không tự kích hoạt khi gọi `logout()`. Cần thiết kế cache invalidation, consistency, read latency, handling of in-flight requests và bảo vệ epoch store. Với đơn vị không có yêu cầu hard guarantee, indexed-store revocation + TTL/monitoring có thể đủ; không tự tăng phức tạp trước khi phân tích rủi ro.
+This is a **custom architectural pattern**, not something Spring Security triggers automatically on `logout()`. Design cache invalidation, consistency, read latency, in-flight handling, and epoch-store protection. Without hard-guarantee requirements, indexed-store revocation plus TTL/monitoring may suffice; avoid premature complexity before analyzing risk.
 
-### 11.4. Redis/session TTL và browser cookie expiry là hai đồng hồ
+### 11.4. Redis/session TTL and browser cookie expiry are two separate clocks
 
-`Max-Age` của cookie do browser kiểm soát, **session idle timeout/TTL** do server/store kiểm soát. Browser có thể gửi ID D1 sau khi Redis xóa session D1, nhưng server phải coi nó **không còn Authentication**. Ngược lại, browser xóa cookie không hủy session server; nếu ID bị lộ trước đó vẫn còn hợp lệ, attacker có thể replay nếu backend chưa revoke.
+Cookie `Max-Age` is governed by the browser; **session idle timeout/TTL** is governed by the server/store. A browser may still send ID D1 after Redis has evicted session D1, so the server must treat it as **unauthenticated**. Conversely, deleting the browser cookie does not cancel the server session; if the ID leaked earlier while still valid, an attacker can replay it until backend revocation occurs.
 
-Kiểm thử hết hạn phiên phải assert phía server, không chỉ kiểm tra Cookie đã biến mất trong DevTools.
+Session expiration tests must assert on the server side, not merely inspect whether a cookie vanished in DevTools.
 
-## 12. WebFlux: session fixation và logout handler thực sự
+## 12. WebFlux: real session fixation and logout handlers
 
-Với **Reactive WebFlux**, dùng `WebSession`, `ServerHttpSecurity` và `SecurityWebFilterChain`. Spring Security Reactive mặc định xử lý logout thông qua `LogoutWebFilter`; tài liệu chính thức cho biết handler mặc định **clear CSRF repository và security context**. Nếu muốn **invalidate cả `WebSession`**, hãy đăng ký `WebSessionServerLogoutHandler` rõ ràng.
+With **Reactive WebFlux**, use `WebSession`, `ServerHttpSecurity`, and `SecurityWebFilterChain`. Spring Security Reactive handles logout via `LogoutWebFilter`; official documentation notes that default handlers **clear the CSRF repository and security context**. To **also invalidate `WebSession`**, register `WebSessionServerLogoutHandler` explicitly.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -609,14 +609,14 @@ class ReactiveLocalLogoutSecurity {
 }
 ```
 
-**Quan trọng:** `DelegatingServerLogoutHandler` ở đây là **phương án để bảo đảm xóa security context và invalidate WebSession**. Nếu thay toàn bộ logout handler, hãy kiểm tra version/framework có còn xử lý CSRF logout như mong muốn và có các handlers bổ sung cần giữ; không mặc định custom handler sẽ gọi mọi thành phần trước đó.
+**Important:** `DelegatingServerLogoutHandler` here ensures **both security context removal and `WebSession` invalidation**. If replacing the entire logout handler, verify whether your framework version still performs expected CSRF logout cleanup and any additional handlers you must preserve; never assume a custom handler automatically delegates to prior defaults.
 
-`WebSessionServerSecurityContextRepository.save(...)` có cơ chế đổi ID của WebSession khi lưu SecurityContext để chống fixation trong Spring Security hiện đại. Với custom `ServerSecurityContextRepository`, test phải xác nhận session ID cũ không mang Authentication sau login. Không dùng Servlet `HttpSession` hay `HttpSecurity.sessionManagement().sessionFixation()` trong Reactive.
+`WebSessionServerSecurityContextRepository.save(...)` rotates the `WebSession` ID when saving `SecurityContext` in modern Spring Security to defend against fixation. With custom `ServerSecurityContextRepository` implementations, tests must verify the pre-login session ID holds no `Authentication` afterward. Never use Servlet `HttpSession` or `HttpSecurity.sessionManagement().sessionFixation()` in Reactive.
 
-### 12.1. Cấu hình cookie phiên WebFlux
+### 12.1. WebFlux session cookie configuration
 
 ```yaml
-# application.yml — Spring Boot Reactive hỗ trợ session-cookie properties.
+# application.yml — Spring Boot Reactive supported session-cookie properties.
 server:
   reactive:
     session:
@@ -629,7 +629,7 @@ server:
       timeout: 30m
 ```
 
-Hoặc dùng `CookieWebSessionIdResolver`:
+Or configure `CookieWebSessionIdResolver`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -653,11 +653,11 @@ class ReactiveSessionCookiePolicy {
 }
 ```
 
-**Chọn một nguồn cấu hình thực** giữa Boot properties, custom resolver và Spring Session Reactive integration. Kiểm tra HTTP `Set-Cookie` ở public HTTPS URL. Một session chưa được start hoặc chưa lưu state có thể không phát cookie sau GET; không gọi đó là lỗi browser SameSite.
+**Pick one authoritative configuration source** among Boot properties, custom resolvers, and Spring Session Reactive integration. Inspect HTTP `Set-Cookie` at the public HTTPS URL. An unstarted session without persisted state may omit cookies on GET; do not mistake that for a browser `SameSite` failure.
 
-### 12.2. CSRF token trên WebFlux và nhiều tab
+### 12.2. CSRF tokens on WebFlux across multiple tabs
 
-`CsrfWebFilter` đặt `Mono<CsrfToken>` trong `ServerWebExchange`, expected token mặc định ở `WebSessionServerCsrfTokenRepository`. Nếu frontend cần token:
+`CsrfWebFilter` places a `Mono<CsrfToken>` on `ServerWebExchange`, with expected tokens stored by default in `WebSessionServerCsrfTokenRepository`. If the frontend needs tokens:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -680,7 +680,7 @@ class ReactiveCsrfController {
             exchange.getAttribute(CsrfToken.class.getName());
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                "CSRF filter chưa công bố publisher"));
+                "CSRF filter has not published publisher"));
         }
         return publisher.map(token -> ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
@@ -691,11 +691,11 @@ class ReactiveCsrfController {
 }
 ```
 
-**Return/compose `Mono`, không `block()`/`subscribe()` thủ công** trên event loop. Token được trả qua endpoint **không phải session ID**. Sau login/logout, token cũ có thể không còn hợp lệ; refresh token khi cần.
+**Return/compose `Mono`; never call `block()` or manual `subscribe()`** on the event loop. Tokens returned here are **not session IDs**. Old tokens may become invalid after login/logout; refresh them when needed.
 
-## 13. WebFlux 6.3+: kiểm thử giới hạn nhiều phiên với ReactiveSessionRegistry
+## 13. WebFlux 6.3+: testing multi-session limits with ReactiveSessionRegistry
 
-Với Spring Security 6.3+ có API `SessionLimit` và `ReactiveSessionRegistry`:
+With Spring Security 6.3+ offering `SessionLimit` and `ReactiveSessionRegistry`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -732,26 +732,26 @@ class ReactiveConcurrentSessionsSecurity {
 }
 ```
 
-**Đây là test profile thay thế** mục 12 (không load đồng thời hai `SecurityWebFilterChain` matcher toàn app). Khi đăng nhập quá giới hạn, mặc định Spring Security Reactive xử lý phiên ít dùng nhất; có thể dùng `PreventLoginServerMaximumSessionsExceededHandler` để **từ chối login mới**. Nếu muốn **vừa concurrency vừa WebSession invalidation khi local logout**, thêm `.logout(...)` phù hợp mục 12 vào **cùng một chain** thay vì đăng ký hai chains.
+**This is an alternative test profile** to Section 12 (do not load two app-wide `SecurityWebFilterChain` beans simultaneously). When logins exceed the limit, Spring Security Reactive handles the least recently used session by default; use `PreventLoginServerMaximumSessionsExceededHandler` to **reject new logins**. If you want **both concurrency limits and `WebSession` invalidation on local logout**, add `.logout(...)` from Section 12 to the **same chain** rather than declaring two chains.
 
-`InMemoryReactiveSessionRegistry` **chỉ thấy sessions trong một instance**. Với hệ thống nhiều nodes dùng Spring Session indexed repository, dùng `SpringSessionBackedReactiveSessionRegistry` hoặc distributed implementation đúng stack; test login qua **hai pods** để phát hiện oversubscription. **Không tự assume Redis store shared nghĩa registry cũng shared**.
+`InMemoryReactiveSessionRegistry` **sees only one instance's sessions**. In multi-node setups with Spring Session indexed repositories, use `SpringSessionBackedReactiveSessionRegistry` or a stack-appropriate distributed implementation and test across **two pods** to catch oversubscription. **Never assume a shared Redis store makes the registry shared**.
 
-### 13.1. Cảnh báo custom Reactive authentication success handler
+### 13.1. Warning on custom Reactive authentication success handlers
 
-Reactive concurrent-session control hook vào success handlers của các cơ chế authentication (form login, OAuth2 Login, HTTP Basic tùy cấu hình). Nếu custom code **thay** `authenticationSuccessHandler(...)` và bỏ handlers do Spring Security thêm, registry có thể không nhận phiên mới, làm mọi test `maximumSessions` cho kết quả sai.
+Reactive concurrent-session control hooks into authentication mechanisms' success handlers (form login, OAuth2 Login, HTTP Basic depending on configuration). If custom code **replaces** `authenticationSuccessHandler(...)` and drops Spring Security's added handlers, the registry never records new sessions and every `maximumSessions` test will misbehave.
 
-Nên dùng API **bổ sung** handler vào danh sách theo version hỗ trợ hoặc phối hợp logic tương đương, và test login thật thay vì `mutateWith(mockUser())`. Với stateless bearer JWT, session registry không tự quản JWT/tokens; cần token issuance/revocation policy riêng.
+Use APIs that **append** handlers where supported by your version or compose equivalent logic, and test real logins instead of `mutateWith(mockUser())`. For stateless bearer JWTs, session registries do not manage tokens; maintain separate token issuance/revocation policies.
 
-## 14. MockMvc: tạo phiên ẩn danh, POST login thật, kiểm tra ID đổi
+## 14. MockMvc: creating an anonymous session, real POST login, verifying ID rotation
 
-Spring Security Test `formLogin()` helper tự cung cấp CSRF token hợp lệ, nhưng để **kiểm thử cụ thể phiên A trước login**, có thể gọi `GET /csrf` trước và POST login cùng `MockHttpSession`.
+Spring Security Test's `formLogin()` helper supplies valid CSRF tokens automatically, yet to **explicitly test pre-login session A**, invoke `GET /csrf` first and POST `/login` with the same `MockHttpSession`.
 
-Ví dụ sau cần:
+The example below requires:
 
-- Spring Boot test + `spring-security-test`; `@AutoConfigureMockMvc` hoặc `MockMvcBuilders.webAppContextSetup(...).apply(springSecurity())`.
-- Chỉ **một** cấu hình security chain Servlet ở mục 6 cho test này.
-- `UserDetailsService`/authentication provider thật trong test có user `alice / test-password` (password được encode theo cấu hình).
-- Controller `/csrf` và `/api/me` như mục 6.
+- Spring Boot test + `spring-security-test`; `@AutoConfigureMockMvc` or `MockMvcBuilders.webAppContextSetup(...).apply(springSecurity())`.
+- Only **one** Servlet security chain config from Section 6 active for this test.
+- Real `UserDetailsService`/authentication provider in test containing `alice / test-password` (properly encoded).
+- `/csrf` and `/api/me` controllers from Section 6.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -790,7 +790,7 @@ class ServletSessionRotationTest {
             csrfResult.getRequest().getSession(false);
         assertNotNull(session);
 
-        String anonymousId = session.getId(); // Chỉ giữ trong test memory.
+        String anonymousId = session.getId(); // Keep in test memory only.
         mvc.perform(post("/login")
                 .session(session)
                 .param("username", "alice")
@@ -809,16 +809,16 @@ class ServletSessionRotationTest {
 }
 ```
 
-**Giới hạn quan trọng:** `MockHttpSession` đổi ID **trên cùng object** khi strategy gọi `changeSessionId()`; nếu giữ tham chiếu `session`, `session.getId()` sau login đã là ID mới. Không thể “replay ID A cũ” chỉ bằng việc gọi `.session(session)` trên chính object đó. **Replay A cần HTTP integration với cookie A được lưu độc lập trước login** hoặc test session store trực tiếp; test trên chỉ chứng minh rotation và Authentication B.
+**Important limitation:** `MockHttpSession` mutates the ID **on the same object** when `changeSessionId()` runs; holding the `session` reference means `session.getId()` already returns the new ID post-login. You cannot "replay old ID A" simply by calling `.session(session)` on that object. **Replaying A requires HTTP integration with cookie A saved independently pre-login** or direct session-store tests; the test above only proves rotation and Authentication B.
 
-Nếu user chưa có session ẩn danh (ví dụ `GET /csrf` không tạo session do cấu hình tùy chỉnh), test phải tạo/consume token đúng repository trước khi đưa ra kỳ vọng có A. Không cố gắng khởi tạo session giả với ID attacker-chosen trong production.
+If no anonymous session is created automatically (for instance if `GET /csrf` avoids creating a session under custom config), the test must materialize/consume tokens per the repository before expecting session A. Never attempt to forge attacker-chosen pre-login IDs in production.
 
-### 14.1. Test logout Servlet làm session hiện tại invalid
+### 14.1. Testing Servlet logout invalidating the current session
 
-Sau login thành công, **CSRF token cũ có thể không còn hợp lệ**. Phải lấy lại token mới từ `GET /csrf` với session authenticated:
+After successful login, **the old CSRF token may no longer be valid**. Fetch a fresh token via `GET /csrf` using the authenticated session:
 
 ```java
-// Trích method thêm vào ServletSessionRotationTest (cùng field mvc, mapper).
+// Helper method snippet added to ServletSessionRotationTest (same mvc, mapper fields).
 @Test
 void logoutInvalidatesAuthenticatedSession() throws Exception {
     MvcResult before = mvc.perform(get("/csrf"))
@@ -851,9 +851,9 @@ void logoutInvalidatesAuthenticatedSession() throws Exception {
 }
 ```
 
-Đây là **test server-side invalidation trong MockMvc**, chưa kiểm tra browser có thực xóa cookie hay old ID replay có bị từ chối ở một HTTP server nhiều node không. Bổ sung bài test đó ở mục 15–17.
+This tests **server-side invalidation in MockMvc**, without verifying whether a browser clears cookies or a multi-node HTTP server rejects old-ID replays. Add those tests in Sections 15–17.
 
-### 14.2. Test POST logout thiếu CSRF
+### 14.2. Testing POST logout missing CSRF
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -861,7 +861,7 @@ import org.junit.jupiter.api.Test;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Trong class đã có mvc.
+// Inside a class that already has mvc.
 @Test
 void logoutWithoutCsrfIsRejected() throws Exception {
     mvc.perform(post("/logout"))
@@ -869,11 +869,11 @@ void logoutWithoutCsrfIsRejected() throws Exception {
 }
 ```
 
-Khi request anonymous không có token, `403` có thể đến từ CSRF trước authentication. Test mạnh hơn là POST logout **với session đã đăng nhập nhưng không có submitted token**, sau đó GET protected vẫn được authenticated; điều đó chứng minh server chưa logout nhầm. Test riêng theo security chain nếu có exception/error handling tùy chỉnh.
+When an anonymous request lacks a token, `403` may come from CSRF checks before authentication. A stronger test submits `POST /logout` **with a logged-in session and no submitted token**, followed by a protected GET still succeeding as authenticated—proving no accidental logout happened. Adapt assertions if the security chain uses custom error handling.
 
-## 15. Servlet: kiểm thử hai cookie jars và giới hạn phiên
+## 15. Servlet: testing two cookie jars and session limits
 
-Với `ServletConcurrencySecurity` ở mục 10 đặt `maximumSessions(2)`, tạo **ba phiên authenticated** bằng ba POST login thật; không truyền `MockHttpSession` của A cho B/C. Spring Security Test có builder:
+With `ServletConcurrencySecurity` from Section 10 setting `maximumSessions(2)`, establish **three authenticated sessions** via three real POST logins; never share A's `MockHttpSession` with B/C. Using Spring Security Test builders:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -907,7 +907,7 @@ class ServletThreeDevicesTest {
         MockHttpSession a = login();
         MockHttpSession b = login();
 
-        // Cố ý làm B được truy cập gần hơn A.
+        // Intentionally make B more recently accessed than A.
         mvc.perform(get("/api/me").session(b))
             .andExpect(authenticated());
 
@@ -915,26 +915,26 @@ class ServletThreeDevicesTest {
         mvc.perform(get("/api/me").session(c))
             .andExpect(authenticated());
 
-        // A là phiên cũ hơn theo last access trong fixture này,
-        // request tiếp theo phải bị xử lý expired.
+        // A is the older session by last access in this fixture,
+        // its next request must be handled as expired.
         mvc.perform(get("/api/me").session(a))
             .andExpect(unauthenticated());
     }
 }
 ```
 
-**Cần cô lập test registry** giữa các test methods, dùng account fixture riêng, hoặc reset sessions để test không flaky. Thời gian last-request có độ phân giải phụ thuộc implementation; nếu A/B gần nhau và thứ tự LRU không ổn định trong môi trường test, **không assert cứng A là phiên bị expire**. Thay vào đó kiểm tra chỉ còn tối đa hai phiên active, C đã được login, và **đúng một trong A/B** mất quyền; hoặc dùng clock/test fixture kiểm soát timestamp có chủ đích.
+**Isolate the test registry** across test methods, use separate user fixtures, or reset sessions to avoid flakiness. Last-request timestamps have implementation-dependent resolution; if A and B occur close together and LRU ordering is unstable under test timing, **do not hard-assert A specifically expired**. Instead verify at most two active sessions remain, C succeeded, and **exactly one of A/B** lost access—or control timestamps deliberately with a test clock/fixture.
 
-### 15.1. Bài test “prevent new login”
+### 15.1. "Prevent new login" test
 
-Trong **test context riêng** cấu hình `maximumSessions(2).maxSessionsPreventsLogin(true)`, xác minh:
+In a **separate test context** configuring `maximumSessions(2).maxSessionsPreventsLogin(true)`:
 
 ```java
-// Trích đoạn method trong class có mvc.
+// Method snippet inside a class with mvc.
 MockHttpSession a = login();
 MockHttpSession b = login();
 
-// Người dùng thứ ba cùng account bị từ chối login.
+// Third login for the same account is rejected.
 mvc.perform(formLogin().user("alice").password("test-password"))
     .andExpect(unauthenticated());
 
@@ -942,21 +942,21 @@ mvc.perform(get("/api/me").session(a)).andExpect(authenticated());
 mvc.perform(get("/api/me").session(b)).andExpect(authenticated());
 ```
 
-Không ghép mã test này vào cấu hình `maximumSessions(2)` mặc định **evict cũ**, vì expected result trái ngược. Test B/third login phải có CSRF valid (helper `formLogin()` hỗ trợ) và authentication provider thật.
+Do not mix this test into the default `maximumSessions(2)` **evict-old** configuration, as expectations are inverted. Third-login tests must supply valid CSRF (provided by `formLogin()`) and use a real authentication provider.
 
-### 15.2. SessionRegistry và old-session event
+### 15.2. SessionRegistry and old-session events
 
-Nếu `SessionRegistryImpl` được dùng:
+When `SessionRegistryImpl` is used:
 
-- `HttpSessionEventPublisher` giúp cập nhật session destroyed event, tránh session đã hết hạn vẫn chiếm slot.
-- Custom `UserDetails` cần `equals/hashCode` ổn định; nếu không một account có thể bị đếm thành nhiều principals.
-- Concurrency in-memory chỉ kiểm thử **single node**; cần Spring Session backed registry khi triển khai nhiều nodes.
+- `HttpSessionEventPublisher` delivers session destroyed events so expired sessions do not occupy slots forever.
+- Custom `UserDetails` needs stable `equals/hashCode`; otherwise one account can be counted as multiple principals.
+- In-memory concurrency tests **single-node** behavior only; multi-node deployments require a Spring Session backed registry.
 
-Test với `@WithMockUser`/`user()` rất hữu ích cho **authorization**, nhưng **không** chứng minh session authentication strategy đã chạy. Đối với concurrency, luôn POST login thật.
+Tests using `@WithMockUser`/`user()` are useful for **authorization**, but **never** prove session authentication strategies ran. Always use real POST logins for concurrency tests.
 
-## 16. HTTP integration: replay ID cũ và cookie sau logout
+## 16. HTTP integration: replaying old IDs and cookies after logout
 
-Để test fixation và logout **trên server thật**, chạy app với embedded Servlet/Reactive server, session store và HTTPS gateway tương tự môi trường production. Giữ **hai HTTP clients/cookie jars riêng**:
+To test fixation and logout **against a real server**, run the app with an embedded Servlet/Reactive server, session store, and HTTPS gateway resembling production. Maintain **two separate HTTP clients/cookie jars**:
 
 ```text
 Client D (desktop)                                Server
@@ -969,37 +969,37 @@ POST /login (Cookie A, T_A, username/password)
   <- login success
 
 Client D: GET /api/me (Cookie B)                 -> authenticated
-Client R: GET /api/me (Cookie A cũ)               -> NOT authenticated
+Client R: GET /api/me (old Cookie A)             -> NOT authenticated
 
-Client D: GET /csrf (Cookie B)                    -> fresh T_B
-Client D: POST /logout (Cookie B, T_B)            -> logout success
+Client D: GET /csrf (Cookie B)                   -> fresh T_B
+Client D: POST /logout (Cookie B, T_B)           -> logout success
 
-Client R: GET /api/me (Cookie B cũ)               -> NOT authenticated
-Client M: GET /api/me (Cookie M1, device khác)    -> vẫn authenticated
-                                                    nếu chỉ local logout
+Client R: GET /api/me (old Cookie B)             -> NOT authenticated
+Client M: GET /api/me (Cookie M1, other device)  -> still authenticated
+                                                    if local logout only
 ```
 
-**Cần chú ý:**
+**Watch out:**
 
-- `Client R` phải giữ bản sao **ID A trước login**; sau A→B cookie jar chính sẽ được update. Test runner chỉ giữ ID trong memory, không in log.
-- Để bảo đảm B bị revoke, dùng client R **tự gửi cookie B cũ** tới protected API; một browser có thể đã xóa cookie trên logout nên không thể tự replay.
-- Header `Set-Cookie` sau login/logout do framework/container/proxy quyết định; **không chỉ assert có hay không có `deleteCookies`**.
-- `GET /api/me` có thể trả 302 login thay vì 401; client test nên **tắt auto-follow redirects** hoặc assert final content type/URL để tránh nhận HTML login 200.
-- Token T_A có thể đã invalid sau login; phải lấy T_B mới trước POST logout.
+- `Client R` must retain a copy of **pre-login ID A**; after A->B, the primary cookie jar updates. Keep IDs only in test runner memory; never log them.
+- To prove B was revoked, have client R **explicitly replay old cookie B** against protected APIs; a browser might delete the cookie on logout and never attempt replay.
+- `Set-Cookie` headers on login/logout vary by framework/container/proxy; **do not rely solely on asserting whether `deleteCookies` emitted a header**.
+- `GET /api/me` may return a `302` login redirect rather than `401`; **disable auto-follow redirects** in test clients or assert final Content-Type/URL to avoid mistaking `200` login HTML for API success.
+- Token `T_A` may invalidate after login; fetch a fresh `T_B` before POST logout.
 
-### 16.1. Không vô tình tạo session mới rồi cho rằng A được hồi sinh
+### 16.1. Do not create a fresh anonymous session and mistake it for A surviving
 
-Một request với ID A cũ có thể được server xem là anonymous và tạo **session mới C**, ví dụ để cung cấp CSRF token mới. Điều này **không chứng minh fixation failed**. Assertion quan trọng là **Authentication của user không có trên request A**, chứ không phải “server tuyệt đối không được phát bất kỳ session cookie mới nào”.
+A request carrying old ID A may be treated as anonymous and assigned a **brand-new session C**, for example to issue a new CSRF token. That does **not mean fixation failed**. The critical assertion is that **no user `Authentication` exists on A's request**, not that "the server must never emit any new session cookie."
 
-### 16.2. Kiểm tra caching riêng với session validation
+### 16.2. Testing caching separately from session validation
 
-Với private response, kiểm tra `Cache-Control: no-store` và browser bfcache hành vi thực. Không giả định xóa browser cookie sẽ xóa nội dung lịch sử/rendered HTML, hay mọi browser sẽ cùng vô hiệu bfcache. Khi quay lại trang, frontend phải **revalidate session** và che nội dung nếu không còn Authentication.
+For private responses, inspect `Cache-Control: no-store` and actual browser bfcache behavior. Do not assume deleting browser cookies clears navigation history/rendered HTML, or that all browsers disable bfcache identically. On view re-entry, the frontend must **revalidate the session** and hide content if no longer authenticated.
 
-## 17. WebFlux + WebTestClient: luồng phiên A→B và logout
+## 17. WebFlux + WebTestClient: A->B session flow and logout
 
-Trong Reactive, `WebTestClient.mutateWith(mockUser())` dùng để kiểm tra authorization/filter logic **không** thay việc đăng nhập thật qua `POST /login`. Muốn kiểm tra rotation/logout, hãy gọi endpoint thực và giữ cookie theo từng exchange.
+In Reactive, `WebTestClient.mutateWith(mockUser())` tests authorization/filters and **does not** replace real `POST /login`. To test rotation/logout, call actual endpoints and track cookies across exchanges.
 
-### 17.1. Controller Reactive có endpoint bảo vệ
+### 17.1. Protected Reactive controller endpoint
 
 ```java
 import java.security.Principal;
@@ -1023,11 +1023,11 @@ class ReactiveAccountController {
 }
 ```
 
-Security chain ở mục 12 bảo vệ `/api/me`; method chỉ nhận Principal đã được framework xác minh, không lấy `username` từ request cookie tùy ý.
+The security chain in Section 12 protects `/api/me`; the handler injects the framework-verified `Principal`, never taking `username` from arbitrary request cookies.
 
-### 17.2. Test Reactive login với cookie A và CSRF token
+### 17.2. Testing Reactive login with cookie A and CSRF token
 
-Ví dụ cần Spring Boot test trong WebFlux application, `ReactiveLocalLogoutSecurity`, `ReactiveCsrfController` và account fixture `alice/test-password`:
+Requires Spring Boot tests in a WebFlux application, `ReactiveLocalLogoutSecurity`, `ReactiveCsrfController`, and user fixture `alice/test-password`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1058,7 +1058,7 @@ class ReactiveSessionLifecycleWebTest {
             .returnResult();
         ResponseCookie session = response.getResponseCookies()
             .getFirst("__Host-SESSION");
-        assertNotNull(session, "GET /csrf phải tạo phiên cho test này");
+        assertNotNull(session, "GET /csrf must create a session for this test");
         TokenView token = response.getResponseBody();
         assertNotNull(token);
         return new AnonymousState(session.getValue(), token);
@@ -1078,7 +1078,7 @@ class ReactiveSessionLifecycleWebTest {
 
         ResponseCookie session = response.getResponseCookies()
             .getFirst("__Host-SESSION");
-        assertNotNull(session, "Login cần phát ID phiên mới");
+        assertNotNull(session, "Login must issue a new session ID");
         return session.getValue();
     }
 
@@ -1095,7 +1095,7 @@ class ReactiveSessionLifecycleWebTest {
             .expectBody()
             .jsonPath("$.username").isEqualTo("alice");
 
-        // Replay ID trước login: không được mang Authentication của B.
+        // Replay pre-login ID: must not carry B's Authentication.
         client.get().uri("/api/me")
             .cookie("__Host-SESSION", before.sessionId())
             .exchange()
@@ -1104,13 +1104,13 @@ class ReactiveSessionLifecycleWebTest {
 }
 ```
 
-**Giới hạn môi trường:** `@AutoConfigureWebTestClient` và server random port phụ thuộc Spring Boot/WebFlux test setup; nếu app có custom login success handler trả `200` hoặc API entry point trả `401`, chỉnh expected status theo contract thật. Với prefix `__Host-`, HTTP test client có thể tự gửi cookie dù server chạy internal HTTP; chỉ **browser HTTPS E2E** xác nhận policy thực. Token `/csrf` phải được repository materialize và lưu để login kiểm tra đúng.
+**Environment caveats:** `@AutoConfigureWebTestClient` and random port depend on Spring Boot/WebFlux test setup; if the app uses a custom login success handler returning `200` or an API entry point returning `401`, adjust expected status to match the real contract. With the `__Host-` prefix, HTTP test clients may send cookies even over internal HTTP; only **browser HTTPS E2E** verifies real prefix enforcement. `/csrf` tokens must be materialized and stored by the repository so login validates them properly.
 
-**Không log** `before.sessionId()` hay `afterId` dù test fail. JUnit assert chỉ cần báo "IDs must differ"; không đưa giá trị thực vào câu thông báo.
+**Never log** `before.sessionId()` or `afterId` even on test failure. JUnit assertions should simply state "IDs must differ" without printing actual values.
 
-### 17.3. Test local logout Reactive dùng token mới
+### 17.3. Testing Reactive local logout using a fresh token
 
-Thêm method vào class trên:
+Add this method to the class above:
 
 ```java
 @Test
@@ -1118,7 +1118,7 @@ void logoutInvalidatesWebSessionAndDoesNotReauthenticateOldCookie() {
     AnonymousState before = createAnonymousSession();
     String authenticatedId = login(before);
 
-    // Authentication success có thể clear CSRF token cũ:
+    // Authentication success may clear the old CSRF token:
     var csrfResponse = client.get().uri("/csrf")
         .cookie("__Host-SESSION", authenticatedId)
         .exchange()
@@ -1134,7 +1134,7 @@ void logoutInvalidatesWebSessionAndDoesNotReauthenticateOldCookie() {
         .exchange()
         .expectStatus().is3xxRedirection();
 
-    // Tự gửi lại B cũ bằng HTTP client: server không khôi phục auth.
+    // Manually resend old B via HTTP client: server must not restore auth.
     client.get().uri("/api/me")
         .cookie("__Host-SESSION", authenticatedId)
         .exchange()
@@ -1142,17 +1142,17 @@ void logoutInvalidatesWebSessionAndDoesNotReauthenticateOldCookie() {
 }
 ```
 
-Test yêu cầu `WebSessionServerLogoutHandler` được đăng ký như mục 12 để bảo đảm invalidate `WebSession`. Nếu muốn **tách biệt** lỗi CSRF khỏi lỗi authentication, thêm test POST /logout **không có token** trước, xác minh status 403 và GET /api/me vẫn authenticated.
+This test requires registering `WebSessionServerLogoutHandler` as in Section 12 so `WebSession` is invalidated. To **distinguish** CSRF failures from auth failures, add a tokenless `POST /logout` test first verifying `403` and confirming `GET /api/me` stays authenticated.
 
-### 17.4. Kiểm thử CSRF trong WebTestClient không đồng nghĩa kiểm thử phiên
+### 17.4. Testing CSRF in WebTestClient does not equal testing session lifecycle
 
-Spring Security Test hỗ trợ:
+Spring Security Test provides:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 
-// Chỉ là ví dụ cho test một endpoint POST đã có route:
+// Illustrative snippet only for testing an already-routed POST endpoint:
 client.mutateWith(mockUser("alice"))
     .mutateWith(csrf())
     .post()
@@ -1160,11 +1160,11 @@ client.mutateWith(mockUser("alice"))
     .exchange();
 ```
 
-`mockUser` cấp Authentication giả cho **request test** và `csrf` cung cấp token giả hợp lệ; **không** chứng minh login success, session rotation, real cookies hay logout invalidation. Dùng chúng cho test authorization/CSRF riêng, giữ test lifecycle bằng login thật.
+`mockUser` injects fake Authentication onto the **test request** and `csrf` injects a valid mock token; they **do not** prove login success, session rotation, real cookies, or logout invalidation. Reserve them for isolated authorization/CSRF tests while testing lifecycles through real logins.
 
-## 18. Browser E2E: hai tab cùng cookie jar
+## 18. Browser E2E: two tabs sharing a cookie jar
 
-Đây là bài kiểm thử quan trọng nhất về UI. Giả định test app có trang `/login` với label `Username`/`Password`, nút `Sign in`, đường dẫn `/account`; trên trang account có form/nút `Log out` thực hiện **POST /logout** kèm CSRF token. Chạy trên HTTPS với account fixture test.
+This is the single most important UI test. Assume the test app has `/login` with `Username`/`Password` labels and a `Sign in` button, route `/account`, and an account page button/form `Log out` submitting **POST `/logout`** with a CSRF token. Run over HTTPS with a test account fixture.
 
 ```typescript
 import { test, expect, type Page } from "@playwright/test";
@@ -1180,17 +1180,17 @@ async function login(page: Page) {
 test("logout in tab A removes server access from tab B", async ({ browser }) => {
   const context = await browser.newContext();
   const tabA = await context.newPage();
-  const tabB = await context.newPage(); // Cùng cookie jar context.
+  const tabB = await context.newPage(); // Same cookie jar context.
 
   await login(tabA);
   await tabB.goto("https://app.example.test/account");
   await expect(tabB).toHaveURL(/\/account/);
 
-  // UI phải submit POST /logout có CSRF token, không logout qua GET.
+  // UI must submit POST /logout with CSRF token, never log out via GET.
   await tabA.getByRole("button", { name: "Log out" }).click();
   await expect(tabA).toHaveURL(/\/login/);
 
-  // Tab B có thể còn DOM cũ, nhưng request mới không còn auth.
+  // Tab B may still show stale DOM, but a new request has no auth.
   await tabB.reload();
   await expect(tabB).toHaveURL(/\/login/);
 
@@ -1198,34 +1198,34 @@ test("logout in tab A removes server access from tab B", async ({ browser }) => 
 });
 ```
 
-**Không assert tab B tự chuyển hướng tức thì nếu chưa implement thông báo cross-tab.** Đó là một yêu cầu UX bổ sung. Test `reload` xác nhận server-side session đã bị thu hồi. Nếu app dùng JSON API thay vì protected page redirect, test `GET /api/me` từ tab B và assert `401`/auth error theo contract, không chỉ URL.
+**Do not assert that tab B redirects instantaneously unless cross-tab notification is implemented.** That is an additional UX requirement. Testing `reload` verifies server-side session revocation. If the app uses a JSON API instead of protected-page redirects, call `GET /api/me` from tab B and assert `401`/contract error, not URL alone.
 
-### 18.1. Hai tab chia sẻ cookie nhưng không chia sẻ mọi state
+### 18.1. Two tabs share cookies, not all client state
 
-Browser context chia cookie jar, nhưng **JavaScript heap/state của từng tab khác nhau**. Tab B có thể còn:
+A browser context shares a cookie jar, while **each tab's JavaScript heap/state is separate**. Tab B may retain:
 
-- Một React/Vue auth flag cũ `isLoggedIn=true`.
-- Một CSRF token đã render trong form trước logout.
-- Một request POST đang chờ/hàng đợi retry.
-- Nội dung đã cache, service worker state hoặc bfcache.
+- A stale React/Vue auth flag `isLoggedIn=true`.
+- A CSRF token rendered into a form before logout.
+- An in-flight POST or retry queue.
+- Cached content, service worker state, or bfcache.
 
-**Cookie đã thay** không tự cập nhật mọi biến JS. Server phải từ chối các request mới sau logout, còn frontend cần logic ẩn state/refresh và quản lý requests đang chờ.
+**Cookie changes** do not automatically update JS variables. The server must reject post-logout requests, while the frontend must hide state, refresh views, and handle pending requests.
 
-### 18.2. Test tab đang hiển thị dữ liệu nhạy cảm khi A logout
+### 18.2. Testing a tab displaying sensitive data when A logs out
 
-Thiết kế kiểm thử UX bổ sung:
+Supplemental UX verification:
 
-1. Tab B mở một view dữ liệu nhạy cảm và để đó.
-2. Tab A logout thành công.
-3. Tab B nhận tín hiệu BroadcastChannel (nếu ứng dụng có), hoặc khi user focus tab B, gửi `GET /api/me` có `Cache-Control: no-store`.
-4. Nếu server không còn Authentication, **che nội dung nhạy cảm trước khi cho thao tác tiếp**, chuyển về login route và clear client caches.
-5. Nhấn Back/Forward để kiểm tra bfcache. Không cho một form cũ submit thành công với session đã bị thu hồi.
+1. Open a sensitive-data view in tab B and leave it idle.
+2. Log out successfully in tab A.
+3. Tab B receives a `BroadcastChannel` signal (if implemented), or on focus fires `GET /api/me` with `Cache-Control: no-store`.
+4. If the server no longer authenticates it, **hide private content before allowing further interaction**, redirect to the login route, and clear client caches.
+5. Trigger Back/Forward to inspect bfcache. Ensure an old form cannot submit successfully under a revoked session.
 
-Không tuyên bố rằng client có thể “xóa mọi pixel đã được render ở tab khác ngay lập tức” trong mọi browser/thiết bị. Đối với môi trường bảo mật cao, cân nhắc inactivity lock, screen privacy rules và yêu cầu revalidation trước mọi hành động rủi ro.
+Never claim a client can "erase every already-rendered pixel in another tab instantaneously" across all browsers and devices. In high-security environments, consider inactivity locks, privacy screens, and explicit revalidation before risky operations.
 
-## 19. Browser E2E: hai thiết bị độc lập và logout local
+## 19. Browser E2E: two independent devices and local logout
 
-Hai `BrowserContext` trong Playwright **không chia cookie jars**, tương đương hai browsers/profiles tách biệt hơn hai tabs.
+Two Playwright `BrowserContext` objects **do not share cookie jars**, representing separate browsers/profiles rather than two tabs.
 
 ```typescript
 test("local logout does not revoke a separate device by default",
@@ -1241,7 +1241,7 @@ test("local logout does not revoke a separate device by default",
     await desktopPage.getByRole("button", { name: "Log out" }).click();
     await expect(desktopPage).toHaveURL(/\/login/);
 
-    // Policy local logout: mobileLike vẫn authenticated.
+    // Local logout policy: mobileLike remains authenticated.
     await mobilePage.goto("https://app.example.test/account");
     await expect(mobilePage).toHaveURL(/\/account/);
 
@@ -1251,11 +1251,11 @@ test("local logout does not revoke a separate device by default",
 );
 ```
 
-**Chỉ áp test này** với chính sách cho phép nhiều sessions (không bật `maximumSessions(1)` evict cũ hoặc prevent-new), và logout **chỉ tại thiết bị hiện tại**. Nếu sản phẩm cấu hình revoke-all-on-logout, expected result phải thay tương ứng.
+**Only apply this test** when multi-session policies allow multiple sessions (neither `maximumSessions(1)` evict-old nor prevent-new) and logout affects **the current device only**. If the product configures revoke-all-on-logout, adapt expectations accordingly.
 
-### 19.1. E2E khi sản phẩm có nút “Đăng xuất tất cả thiết bị”
+### 19.1. E2E when the product offers "Sign out all devices"
 
-Đây là một **contract riêng do ứng dụng xây**, không phải nút có sẵn của Spring Security:
+This is a **custom application contract**, not a built-in Spring Security button:
 
 ```typescript
 test("revoke all sessions terminates both device contexts",
@@ -1268,7 +1268,7 @@ test("revoke all sessions terminates both device contexts",
     await login(pageA);
     await login(pageB);
 
-    // App phải có UX step-up/confirm + backend revoke-all đúng quyền.
+    // App must have step-up/confirm UX + properly authorized backend revoke-all.
     await pageA.getByRole("button", {
       name: "Sign out all devices"
     }).click();
@@ -1287,11 +1287,11 @@ test("revoke all sessions terminates both device contexts",
 );
 ```
 
-**Điều kiện:** test app thực sự có UI và backend revoke-all, trong đó **phiên hiện tại cũng bị thu hồi**. Nếu policy sản phẩm là “logout all other devices”, pageA vẫn authenticated và chỉ pageB bị từ chối. Test phải phản ánh policy đã chốt, không sửa code server để đạt expectation sai.
+**Condition:** the test app actually implements revoke-all UI and backend where **the current session is also revoked**. If product policy is "sign out all other devices," `pageA` stays authenticated while only `pageB` is rejected. Tests must reflect decided policy—never modify server code to satisfy a wrong test expectation.
 
-### 19.2. Session ID có thể kiểm tra qua browser test API, nhưng không in ra
+### 19.2. Session IDs can be inspected via browser test APIs, but never printed
 
-Playwright `context.cookies()` có thể đọc metadata và giá trị `HttpOnly` cookie ở phía **test runner**, mặc dù `document.cookie` trong trang không đọc được. Chỉ kiểm tra flags/name và so sánh ID **trong bộ nhớ**, không làm log/screenshot chứa session ID:
+Playwright's `context.cookies()` can read `HttpOnly` cookie metadata and values inside the **test runner**, even though in-page `document.cookie` cannot. Check only flags/names and compare IDs **in memory**, without emitting logs/screenshots containing session IDs:
 
 ```typescript
 const flags = (await desktop.cookies("https://app.example.test"))
@@ -1301,18 +1301,18 @@ const flags = (await desktop.cookies("https://app.example.test"))
 expect(flags).toEqual([{ secure: true, httpOnly: true }]);
 ```
 
-Sau logout, browser có thể xóa cookie; dù cookie vẫn còn tới khi hết `Max-Age`, **server phải từ chối ID đã revoked**. Vì thế test cookie flags là một phần, không thay server-side authorization test.
+Post-logout, browsers may clear cookies; even if a cookie lingers until `Max-Age`, **the server must reject the revoked ID**. Checking cookie flags is only half the test—it never replaces server-side authorization verification.
 
-## 20. Đồng bộ trạng thái UI giữa các tab — chỉ là UX, không phải xác thực
+## 20. Cross-tab UI state sync — UX only, not authentication
 
-**Tầng bảo mật** là server session invalidation. **Tầng trải nghiệm** là cho các tabs cùng origin biết rằng user đã logout, để sớm che dữ liệu và chuyển tới login. Có thể sử dụng `BroadcastChannel` (cùng origin và các ràng buộc storage partition hiện hành), kết hợp revalidation lúc tab focus/`pageshow`.
+The **security layer** is server session invalidation. The **UX layer** notifies same-origin tabs that the user logged out so they hide data and redirect promptly. Use `BroadcastChannel` (subject to same-origin and storage partitioning rules) combined with revalidation on focus/`pageshow`.
 
-### 20.1. Ví dụ phát sự kiện sau logout đã được xác nhận
+### 20.1. Example broadcasting events after confirmed logout
 
-Giả sử app cung cấp `POST /logout` trả `204 No Content` cho SPA (tức đã custom logout success handler phù hợp thay vì redirect mặc định):
+Assuming the app exposes `POST /logout` returning `204 No Content` for SPAs (using an appropriate custom logout success handler instead of default redirect):
 
 ```javascript
-// JavaScript chạy trong từng tab cùng origin.
+// JavaScript running inside each same-origin tab.
 const events = new BroadcastChannel("account-session");
 
 function hidePrivateData() {
@@ -1325,7 +1325,7 @@ async function fetchCsrf() {
     credentials: "same-origin",
     cache: "no-store"
   });
-  if (!response.ok) throw new Error("Không lấy được CSRF token");
+  if (!response.ok) throw new Error("Failed to obtain CSRF token");
   return response.json();
 }
 
@@ -1338,7 +1338,7 @@ async function logoutHere() {
     cache: "no-store"
   });
   if (response.status !== 204) {
-    throw new Error("Logout chưa được xác nhận");
+    throw new Error("Logout not confirmed");
   }
   hidePrivateData();
   events.postMessage({ type: "SESSION_ENDED" });
@@ -1353,14 +1353,14 @@ events.addEventListener("message", (event) => {
 });
 ```
 
-**Không đưa session ID, CSRF token hay thông tin cá nhân vào `BroadcastChannel`.** Event chỉ là một gợi ý UI; một script có quyền chạy trong origin (bao gồm XSS) có thể phát message giả, vì vậy **không** dùng message `SESSION_ENDED` để ra quyết định authorization. Nếu endpoint logout của app trả `302`, dùng navigation/form POST hoặc custom success handler cho SPA; **đừng sao chép điều kiện `204` mà không thay server contract**.
+**Never send session IDs, CSRF tokens, or personal data over `BroadcastChannel`.** Events are purely UX hints; any script executing in the origin (including XSS) can forge messages, so **never** make authorization decisions from `SESSION_ENDED`. If your logout endpoint returns `302`, use navigation/form POST or configure an SPA success handler—**never copy the `204` check without matching the server contract**.
 
-### 20.2. Revalidate sau bfcache/focus/visibility
+### 20.2. Revalidating on bfcache/focus/visibility
 
 ```javascript
 async function verifySession() {
-  // Phải có API contract trả JSON khi authenticated,
-  // 401 khi anonymous; không chỉ nhìn response.ok.
+  // Must have an API contract returning JSON when authenticated,
+  // 401 when anonymous; do not rely solely on response.ok.
   const response = await fetch("/api/me", {
     method: "GET",
     credentials: "same-origin",
@@ -1372,7 +1372,7 @@ async function verifySession() {
     location.replace("/login");
     return;
   }
-  // Chỉ hiển thị lại dữ liệu private sau khi backend xác nhận.
+  // Only re-display private data after the backend confirms.
   document.querySelectorAll("[data-private]")
     .forEach(element => element.removeAttribute("hidden"));
 }
@@ -1384,201 +1384,201 @@ document.addEventListener("visibilitychange", () => {
 });
 ```
 
-**Phần mềm thực cần chống nhiều lần revalidation trùng**, timeout, abort requests và xử lý offline theo UX; ví dụ trên chỉ minh họa boundary. Khi trả protected API cho SPA, một **JSON `401`** rõ ràng giúp phân biệt hết session; form login mặc định có thể redirect `302` rồi trả HTML `200`, vì vậy snippet kiểm tra thêm `Content-Type` để không coi HTML login là trạng thái authenticated.
+**Production software must handle deduplicating concurrent revalidations**, timeouts, aborting requests, and offline UX; the snippet above shows the boundary only. Returning an explicit **JSON `401`** from SPA APIs clearly signals session loss; default form login may redirect `302` to `200` HTML, which is why the snippet checks `Content-Type` so HTML login is not mistaken for an authenticated response.
 
-Với dữ liệu thực sự nhạy cảm, nên **ẩn private view ngay khi tab chưa được revalidate**, không chỉ ẩn sau khi một fetch trả lỗi. Trong SPA có cache service worker hoặc state management persisted, phải clear dữ liệu nhạy cảm khi logout/đổi user, tránh user B thấy dữ liệu của user A.
+For highly sensitive data, **keep private views hidden until revalidated** rather than waiting for a failed fetch. In SPAs with service-worker caches or persisted state management, wipe sensitive state on logout/user switch so user B never sees user A's data.
 
-### 20.3. BroadcastChannel không liên lạc giữa hai thiết bị
+### 20.3. BroadcastChannel does not communicate across two devices
 
-`BroadcastChannel` có phạm vi browser/context/origin và storage partition, **không phải kênh pub/sub toàn Internet**. Nó không gửi được logout event từ laptop A sang điện thoại B. Với remote revoke, backend phải **invalidate session B**; để UX B cập nhật nhanh có thể dùng websocket/push hoặc kiểm tra khi gửi request/focus, nhưng server vẫn là nguồn sự thật.
+`BroadcastChannel` is scoped to browser/context/origin and storage partitions, **not an Internet-wide pub/sub bus**. It cannot transmit logout events from laptop A to phone B. Remote revocation requires the backend to **invalidate session B**; for faster UX updates on B, use WebSocket/push or request/focus checks, keeping the server as source of truth.
 
-**Không dùng localStorage key `isLoggedIn=false` làm cơ chế thu hồi**, vì user/client có thể sửa state đó. `localStorage`/`BroadcastChannel` có thể hỗ trợ giao diện, không thay server authorization.
+**Never use a `localStorage` flag `isLoggedIn=false` as a revocation mechanism**, as users/clients can alter it. `localStorage`/`BroadcastChannel` assist UI presentation only, never replacing server authorization.
 
-## 21. Race conditions và những điểm kiểm thử ngoài HTTP thông thường
+## 21. Race conditions and non-standard HTTP test boundaries
 
-### 21.1. Request đang chạy khi tab A logout
+### 21.1. In-flight request while tab A logs out
 
 ```mermaid
 sequenceDiagram
     participant B as Tab B
     participant S as Server
     participant A as Tab A
-    B->>S: POST /payment bắt đầu (session hợp lệ)
-    S->>S: Authorization tại đầu request
+    B->>S: POST /payment starts (valid session)
+    S->>S: Authorization at start of request
     A->>S: POST /logout + CSRF
     S->>S: Invalidate session D1
-    S-->>A: Logout thành công
-    Note over S: Payment có thể đã qua authorization trước logout
-    S-->>B: Kết quả thanh toán (theo transaction policy)
+    S-->>A: Logout succeeded
+    Note over S: Payment may have passed authorization before logout
+    S-->>B: Payment result (per transaction policy)
 ```
 
-**Logout không phải thao tác đảo ngược mọi nghiệp vụ đã được phép chạy trước đó.** Với chuyển tiền, cập nhật quyền, xóa dữ liệu hoặc job chạy lâu, cần chính sách transaction boundary, re-check authorization khi cần, idempotency, cancellation/compensating action và audit. Không kết luận “session invalidated = mọi request đang chạy bị rollback”.
+**Logout does not roll back already-authorized business operations.** Transfers, privilege edits, deletions, or long jobs require transaction boundaries, authorization re-checks when needed, idempotency, cancellation/compensation, and auditing. Never assume "session invalidated = all running requests roll back."
 
-### 21.2. Hai logout cùng lúc ở hai tab
+### 21.2. Concurrent logouts in two tabs
 
-Nếu tab A và B cùng POST logout gần nhau:
+If tabs A and B submit POST logout nearly simultaneously:
 
-- Một request có thể invalidate session trước.
-- Request còn lại có thể gặp CSRF/token/session hết hiệu lực, bị redirect hoặc nhận lỗi tùy chain.
-- **Trạng thái cuối phải an toàn:** session đã logout không phục hồi Authentication.
-- UI nên xử lý lỗi “đã đăng xuất” theo cách idempotent về trải nghiệm, không gửi lỗi nghiêm trọng hoặc tự đăng nhập lại.
+- One request may invalidate the session first.
+- The other may hit an invalid CSRF/token/session, redirecting or returning an error per chain setup.
+- **Final state must remain safe:** a logged-out session must never recover Authentication.
+- UI should handle "already logged out" errors idempotently without surfacing severe failures or silently re-authenticating.
 
-Không cần tạo lại một session authenticated để “làm cho logout lần hai trả 200”.
+Never recreate an authenticated session just to "make the second logout return 200."
 
-### 21.3. Login đồng thời ở hai thiết bị và registry phân tán
+### 21.3. Concurrent logins on two devices and distributed registries
 
-Với `maximumSessions(1)`, hai requests login tới hai pods có thể race trong một implementation không có atomicity. Dù Spring Session lưu sessions ở Redis, **check count và register** có thể yêu cầu thiết kế consistency bổ sung nếu tổ chức cần *hard limit*.
+With `maximumSessions(1)`, two login requests landing on two pods can race in non-atomic implementations. Even when Spring Session persists sessions in Redis, **check-count and register** may require extra consistency guarantees if the business demands a *hard limit*.
 
 Stress test:
 
-1. Chạy hai nodes thật qua LB, dùng indexed session repository chung.
-2. Phát login từ 20 cookie jars độc lập đồng thời cho cùng test account.
-3. Sau khi hệ thống ổn định, đo số phiên **thực còn Authentication**, không chỉ số record registry.
-4. Với policy prevent-new, số phiên active không được vượt limit theo bảo đảm đã cam kết; với evict-old, kiểm tra eventual convergence và session revocation.
-5. Gây lỗi Redis/network node trong test, xem policy fail-open/closed và khả năng recovery.
+1. Run two real nodes behind an LB sharing an indexed session repository.
+2. Fire simultaneous logins from 20 independent cookie jars for the same test account.
+3. After settling, measure how many sessions **actually retain Authentication**, not merely registry records.
+4. Under prevent-new, active sessions must not exceed guaranteed bounds; under evict-old, verify eventual convergence and eviction.
+5. Inject Redis/node network failures during testing to check fail-open/closed policy and recovery.
 
-Không tự thêm một Redis lock toàn cluster không TTL hoặc dùng `KEYS *` để đếm sessions; thiết kế distributed coordination có timeout, atomic update và cơ chế tránh deadlock khi mức bảo đảm yêu cầu.
+Never add cluster-wide Redis locks without TTLs or run `KEYS *` to count sessions; use timed distributed coordination, atomic updates, and deadlock-safe design when guarantees demand it.
 
-### 21.4. WebSocket/STOMP, SSE và mobile background
+### 21.4. WebSocket/STOMP, SSE, and mobile background
 
-HTTP `ConcurrentSessionFilter`/Reactive handlers có thể xử lý session mới trên **request HTTP**, không có nghĩa **WebSocket đã nâng cấp** sẽ tự đóng ngay hoặc SSE stream bị ngắt tức thì. Nếu nghiệp vụ cho phép gửi thông điệp sau khi token bị revoke, phải kiểm tra tại message/action boundary, có server-side disconnect và test thật:
+HTTP `ConcurrentSessionFilter`/Reactive handlers inspect sessions on **HTTP requests**, which does not automatically close **already-upgraded WebSockets** or instantly cut SSE streams. If business rules prohibit post-revocation messages, enforce checks at message/action boundaries, perform server-side disconnects, and test them directly:
 
-| Kênh | Cần xác minh sau logout/revoke |
+| Channel | Verify after logout/revocation |
 | --- | --- |
-| HTTP GET/POST mới | Security chain không phục hồi Authentication cho ID cũ. |
-| WebSocket/STOMP | Không xử lý messages có quyền từ phiên đã revoke; có cleanup/disconnect. |
-| SSE/long polling | Dừng/che dữ liệu sensitive và kết nối khi policy đòi hỏi. |
-| Mobile app dùng JWT/refresh token | Revoke/rotate token riêng, không dựa vào logout browser cookie. |
-| Background task sau request | Chủ thể/action còn được cho phép tại transaction boundary phù hợp. |
+| New HTTP GET/POST | Security chain refuses to restore Authentication for the old ID. |
+| WebSocket/STOMP | Rejects privileged messages from revoked sessions; performs cleanup/disconnect. |
+| SSE/long polling | Halts/masks sensitive streams and closes connections as required by policy. |
+| Mobile apps using JWT/refresh tokens | Separate token revocation/rotation rather than browser cookie logout. |
+| Post-request background tasks | Subject/action still authorized at relevant transaction boundaries. |
 
-### 21.5. “Đóng trình duyệt” không bằng logout
+### 21.5. "Closing the browser" does not equal logout
 
-Người dùng đóng tab/browser không chắc đã gửi `POST /logout`. Cookie phiên có thể còn trong browser session restore; server session còn tới idle timeout. `beforeunload`/`unload` không đáng tin để thực hiện security logout (đặc biệt trên mobile/background). Dùng **server TTL, revocation và UI explicit logout**, không dựa vào một event của browser sẽ luôn chạy.
+Closing a tab/browser is not guaranteed to trigger `POST /logout`. Session cookies may persist in browser session restore; server sessions survive until idle timeout. `beforeunload`/`unload` events cannot be trusted for security logout (especially on mobile/background). Rely on **server TTLs, revocation, and explicit logout UI**, not on assuming a browser event will always fire.
 
-### 21.6. Lưu tab state có thể lộ dữ liệu sau đổi account
+### 21.6. Residual tab state can leak data after account switching
 
-User A logout rồi user B đăng nhập trong cùng browser context:
+User A logs out, then user B logs into the same browser context:
 
-- Session ID phải đổi phù hợp; security context là B.
-- Tab/SPA storage từ A (cache, draft, query cache, IndexedDB) không được tự gắn vào B.
-- CSRF token A có thể không còn hợp lệ, cần fetch token mới.
-- Service worker caches và browser history có thể giữ response; không cache shared những tài nguyên private.
-- `remember-me` hoặc IdP SSO có thể tự xác thực lại A nếu policy không dọn đúng.
+- Session ID must rotate cleanly; security context belongs to B.
+- Tab/SPA storage from A (caches, drafts, query caches, IndexedDB) must not bleed into B.
+- A's CSRF token may be stale; fetch a fresh token.
+- Service worker caches and browser history may hold responses; never store private resources in shared caches.
+- `remember-me` or IdP SSO may auto-authenticate A again unless policy clears them properly.
 
-Thử tình huống “logout A → login B → mở tab cũ của A → submit form/đọc dữ liệu” để tìm lỗi **cross-account data exposure**, không chỉ kiểm tra một cookie ID mới.
+Test "logout A -> login B -> reopen A's old tab -> submit form/read data" to catch **cross-account data exposure**, rather than inspecting only the new cookie ID.
 
-## 22. Ma trận hồi quy 48 trường hợp
+## 22. 48-case regression test matrix
 
-Chạy các trường hợp theo từng **policy/profile riêng**. Những case về “logout local vẫn giữ mobile” không áp dụng nguyên xi khi bật `maximumSessions(1)` hoặc revoke-all. Đối chiếu kết quả với yêu cầu sản phẩm, tránh coi mọi kịch bản có outcome khác nhau là bug.
+Run cases under their **corresponding policy/profile**. Cases asserting "local logout keeps mobile signed in" do not apply verbatim when `maximumSessions(1)` or revoke-all is enabled. Compare outcomes against product requirements instead of labeling policy differences as bugs.
 
-| ID | Tình huống | Kỳ vọng bảo mật và kiểm thử |
+| ID | Scenario | Security and testing expectation |
 | --- | --- | --- |
-| T01 | Hai tab cùng một Playwright `BrowserContext` | Chia cookie jar và session khi cùng origin/scope. |
-| T02 | Hai cửa sổ cùng browser profile | Thường dùng chung session cookie. |
-| T03 | Hai `BrowserContext` độc lập | Cookie jars tách nhau; hai authenticated sessions nếu policy cho phép. |
-| T04 | Chrome normal và Incognito | Session state không mặc định dùng chung. |
-| T05 | Hai requests AJAX đồng thời trong một tab | Không được đếm thành hai authenticated sessions. |
-| T06 | GET public chưa cần state | Có thể chưa phát session cookie; test không assert sai. |
-| T07 | GET /csrf tạo session ẩn danh A | Token/repository hoạt động, A chưa phải authenticated session. |
-| T08 | Login từ A thành công với `changeSessionId()` | ID B khác A trên Servlet container hỗ trợ. |
-| T09 | GET /api/me bằng B | Authentication chính xác, response private không cache shared. |
-| T10 | Replay A cũ từ HTTP client riêng | Không có Authentication của B. |
-| T11 | Login sai password | Không cấp Authentication, không “đăng ký” một authenticated B. |
-| T12 | Login CSRF sai | Bị từ chối; không vô tình authenticate. |
-| T13 | POST /logout của B có CSRF hợp lệ | Session/security context bị thu hồi. |
-| T14 | Replay B cũ sau logout | Không còn quyền truy cập private endpoint. |
-| T15 | POST /logout thiếu CSRF | Bị từ chối; không logout ngoài ý muốn. |
-| T16 | Hai tab cùng jar; A logout rồi B GET private | B bị từ chối/redirect trên request tiếp theo. |
-| T17 | Tab B chưa reload sau logout A | Có thể còn DOM cũ, nhưng server không cấp quyền mới. |
-| T18 | Tab B nhận BroadcastChannel `SESSION_ENDED` | Che UI/điều hướng sớm; không dựa vào event để authorize. |
-| T19 | Tab B quay lại từ bfcache | Revalidate khi `pageshow`/focus, không lộ lại dữ liệu nhạy cảm sai chính sách. |
-| T20 | A/B cùng POST logout gần đồng thời | Không khôi phục Authentication, UI xử lý đã-logout an toàn. |
-| T21 | Logout desktop D1, mobile M1 độc lập | M1 **vẫn authenticated** nếu policy chỉ local logout. |
-| T22 | Revoke session M1 từ desktop D1 | M1 bị từ chối ở request tiếp theo, D1 có thể vẫn hoạt động. |
-| T23 | Revoke-all gồm D1 và M1 | Cả hai sessions không còn authenticated. |
-| T24 | Revoke-all-other-sessions | M1 bị thu hồi, D1 còn quyền theo policy. |
-| T25 | Cố revoke session tài khoản khác bằng handle giả | Bị từ chối ownership/authorization. |
-| T26 | Revoke-all khi token CSRF sai | Không được thực hiện. |
-| T27 | Revoke-all khi chưa step-up theo policy | Không được thực hiện hành động nhạy cảm. |
-| T28 | Logout rồi user B login cùng browser A | Không lộ cache/draft/session data của user A sang B. |
-| T29 | User mở form với CSRF token cũ trước login/logout | Token cũ có thể bị từ chối; frontend lấy token mới. |
-| T30 | Servlet `maximumSessions(2)` login A/B | A và B cùng authenticated. |
-| T31 | Servlet `maximumSessions(2)` login thêm C | Chính sách evict-old: tối đa hai phiên active sau xử lý. |
-| T32 | Servlet `maxSessionsPreventsLogin(true)` khi đã đủ slot | C bị từ chối, A/B còn quyền. |
-| T33 | Session A bị đánh dấu expired nhưng chưa request | Phân biệt registry flag và request-time invalidation. |
-| T34 | Servlet session destroyed event/timeout | Registry dọn đúng, không giữ ghost slot vĩnh viễn. |
-| T35 | Custom `UserDetails` thiếu equality ổn định | Test phát hiện bypass/đếm sai principal. |
-| T36 | Reactive `WebSessionServerLogoutHandler` | Logout làm invalid WebSession khi được cấu hình. |
-| T37 | Reactive cookie A→B sau login | ID cũ không mang Authentication, theo security context repository. |
-| T38 | Reactive WebTestClient có `mockUser()` | Không dùng kết quả này để khẳng định concurrent-session lifecycle. |
-| T39 | Reactive 6.3+ `SessionLimit.of(2)` | Login 3 contexts thực áp policy tương ứng. |
-| T40 | Reactive custom success handler | Không làm mất concurrent registration handlers. |
-| T41 | Node 1 login D1, node 2 login M1 với shared store | Shared registry nhìn đủ sessions, apply limit đúng. |
-| T42 | Hai logins cùng account tới hai nodes đồng thời | Kiểm tra race, hard-limit/consistency policy. |
-| T43 | Redis/session store unavailable | Fail-open/closed theo policy và có cảnh báo. |
-| T44 | HTTP request đang xử lý lúc logout | Transaction boundary/idempotency bảo đảm nghiệp vụ đúng. |
-| T45 | WebSocket/SSE đã mở trước revoke | Không tiếp tục hành động nhạy cảm sau revoke theo policy. |
-| T46 | OAuth2 logout RP | Không giả định IdP SSO session đã bị xóa. |
-| T47 | Stateless JWT mobile login | Không coi registry session browser đã revoke JWT/refresh tokens. |
-| T48 | Cookie/session ID xuất hiện trong logs, APM, CI | Có redaction; test không lộ credentials. |
+| T01 | Two tabs in one Playwright `BrowserContext` | Share cookie jar and session under matching origin/scope. |
+| T02 | Two windows in the same browser profile | Normally share the session cookie. |
+| T03 | Two independent `BrowserContext` instances | Isolated cookie jars; two authenticated sessions if policy allows. |
+| T04 | Normal Chrome vs. Incognito | Session state is not shared by default. |
+| T05 | Two concurrent AJAX requests in one tab | Never counted as two authenticated sessions. |
+| T06 | Public GET needing no state | May not issue a session cookie; test does not false-fail. |
+| T07 | `GET /csrf` creating anonymous session A | Token/repository works; A is not yet authenticated. |
+| T08 | Login from A succeeding with `changeSessionId()` | ID B differs from A on supported Servlet containers. |
+| T09 | `GET /api/me` using B | Accurate Authentication; private response uncached in shared caches. |
+| T10 | Replay old A from separate HTTP client | Receives none of B's Authentication. |
+| T11 | Login with wrong password | Grants no Authentication; does not register an authenticated B. |
+| T12 | Login with invalid CSRF | Rejected; never accidentally authenticates. |
+| T13 | `POST /logout` for B with valid CSRF | Session/security context revoked. |
+| T14 | Replay old B post-logout | Loses access to private endpoints. |
+| T15 | `POST /logout` missing CSRF | Rejected; no unintended logout occurs. |
+| T16 | Two tabs in one jar; A logs out, B GETs private | B rejected/redirected on next request. |
+| T17 | Tab B un-reloaded after A logs out | May show stale DOM, yet server grants no new privilege. |
+| T18 | Tab B receives BroadcastChannel `SESSION_ENDED` | Masks UI/navigates early; never authorizes from the event. |
+| T19 | Tab B returns from bfcache | Revalidates on `pageshow`/focus; avoids exposing sensitive data against policy. |
+| T20 | A/B submit `POST /logout` nearly simultaneously | Neither restores Authentication; UI handles already-logged-out safely. |
+| T21 | Local logout desktop D1, independent mobile M1 | M1 **stays authenticated** when policy is local logout only. |
+| T22 | Revoke session M1 from desktop D1 | M1 rejected on next request; D1 can continue operating. |
+| T23 | Revoke-all covering D1 and M1 | Neither session remains authenticated. |
+| T24 | Revoke-all-other-sessions | M1 revoked; D1 retains privilege per policy. |
+| T25 | Attempt to revoke another account's session via forged handle | Rejected by ownership/authorization checks. |
+| T26 | Revoke-all with wrong CSRF token | Never executes. |
+| T27 | Revoke-all missing required step-up | Sensitive action rejected. |
+| T28 | User A logs out, then B logs into same browser | No cache/draft/session leakage from A to B. |
+| T29 | User keeps pre-login/logout form CSRF token | Old token may fail; frontend refreshes token. |
+| T30 | Servlet `maximumSessions(2)` A/B login | Both A and B authenticated. |
+| T31 | Servlet `maximumSessions(2)` third login C | Evict-old policy: at most two active after handling. |
+| T32 | Servlet `maxSessionsPreventsLogin(true)` when full | C rejected; A/B keep privileges. |
+| T33 | Session A marked expired with no request yet | Distinguishes registry flag vs. request-time invalidation. |
+| T34 | Servlet session destroyed event/timeout | Registry cleans up properly without permanent ghost slots. |
+| T35 | Custom `UserDetails` lacking stable equality | Test catches limit bypass / split principal counts. |
+| T36 | Reactive `WebSessionServerLogoutHandler` | Logout invalidates `WebSession` when configured. |
+| T37 | Reactive cookie A->B post-login | Old ID carries no Authentication per security context repository. |
+| T38 | Reactive `WebTestClient` with `mockUser()` | Never used to claim concurrent-session lifecycle coverage. |
+| T39 | Reactive 6.3+ `SessionLimit.of(2)` | Logging in 3 real contexts enforces policy accordingly. |
+| T40 | Reactive custom success handler | Does not strip concurrent registration handlers. |
+| T41 | Node 1 logs in D1, node 2 logs in M1 with shared store | Shared registry sees all sessions and applies limit properly. |
+| T42 | Simultaneous same-account logins to two nodes | Verifies race behavior and hard-limit/consistency policy. |
+| T43 | Redis/session store unavailable | Fail-open/closed per policy with alerts. |
+| T44 | HTTP request in flight during logout | Transaction boundaries/idempotency keep business state sound. |
+| T45 | WebSocket/SSE opened prior to revocation | Stops sensitive actions post-revocation per policy. |
+| T46 | OAuth2 RP logout | Never assumes IdP SSO session was deleted automatically. |
+| T47 | Stateless JWT mobile login | Never treats browser session registry as JWT/refresh revocation. |
+| T48 | Cookie/session IDs in logs, APM, CI | Redaction enforced; tests leak no credentials. |
 
-### 22.1. Phân tầng coverage
+### 22.1. Layered test coverage
 
-| Tầng | Công cụ | Điều có thể chứng minh | Giới hạn |
+| Layer | Tools | What it proves | Limitations |
 | --- | --- | --- | --- |
-| Unit test security/registry | JUnit, StepVerifier | API lưu/truy vấn/expire và policy nhỏ. | Không kiểm chứng browser cookies hay full login. |
-| Spring integration | MockMvc, WebTestClient | Filter chain, CSRF, Authentication, session strategy khi login thật. | Không mô phỏng đầy đủ SameSite/browser privacy. |
-| HTTP server + store | RestClient/WebClient/HTTP clients có jars độc lập | Header, old-ID replay, logout backend, Redis/JDBC state. | HTTP client thường không áp các chính sách cookie như browser. |
-| Browser E2E | Playwright Chromium/Firefox/WebKit | Cùng vs khác cookie jar, tab UI, navigation, cookie flags, bfcache. | Browser runner không tự chứng minh distributed store atomicity. |
-| Cluster/chaos | Hai nodes, shared store, fault injection | Multi-node limit, revoke, failover, race. | Không thay performance/operational monitoring dài hạn. |
+| Security/registry unit tests | JUnit, `StepVerifier` | Store/query/expire APIs and small policies. | Does not test browser cookies or full login. |
+| Spring integration | `MockMvc`, `WebTestClient` | Filter chain, CSRF, Authentication, session strategy under real login. | Does not fully model `SameSite`/browser privacy. |
+| HTTP server + store | `RestClient`/`WebClient`/HTTP clients with separate jars | Headers, old-ID replay, logout backend, Redis/JDBC state. | HTTP clients rarely enforce browser cookie policies. |
+| Browser E2E | Playwright Chromium/Firefox/WebKit | Same vs. different cookie jars, tab UI, navigation, cookie flags, bfcache. | Browser runner does not alone prove distributed store atomicity. |
+| Cluster/chaos | Two nodes, shared store, fault injection | Multi-node limits, revocation, failover, races. | Does not replace long-term performance/ops monitoring. |
 
-**Đừng kết luận PASSED chỉ vì HTTP trả `200`:** với redirect chain, HTML login page cũng có thể có HTTP `200` sau 302. Assert **đúng identity/JSON** hoặc kiểm tra intermediate redirect và status theo contract.
+**Never treat HTTP `200` alone as PASSED:** across redirect chains, a login HTML page can return `200` after a `302`. Assert **expected identity/JSON** or inspect intermediate redirects and status per contract.
 
-## 23. Chẩn đoán lỗi nhiều tab, đổi phiên và logout
+## 23. Troubleshooting multi-tab, rotation, and logout issues
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Suspected cause | Investigation / resolution |
 | --- | --- | --- |
-| Tab B vẫn hiển thị dashboard sau logout A | B chưa request lại, React state/bfcache còn dữ liệu. | Test server GET mới; thêm revalidate/BroadcastChannel cho UX. |
-| Tab B còn **thực hiện POST có quyền** sau logout | Invalidation không đúng hoặc request đã authorize trước logout. | Phân biệt POST mới và in-flight, kiểm tra session store/transaction. |
-| Desktop logout, mobile vẫn login | Logout local **đúng** theo mặc định. | Chỉ revoke-all khi policy yêu cầu và đã triển khai backend. |
-| “Logout all” chỉ logout browser hiện tại | Controller chỉ gửi `Set-Cookie` expire hoặc dùng logout() local. | Implement indexed session revocation/epoch, kiểm thử thiết bị khác. |
-| Login không đổi session ID | Chưa có session A; custom auth bypass strategy; session fixation disabled. | Tạo A có chủ đích và test A→B, review auth chain. |
-| ID khác nhưng ID cũ vẫn authenticated | Session store/alias mapping sai hoặc custom rotation giữ A. | Replay A bằng client khác, sửa persistence/invalidation. |
-| MockMvc A cũ không replay được | `MockHttpSession` đã đổi ID trong cùng object. | Dùng HTTP server thật/client giữ raw old ID trong memory. |
-| MockMvc `logout` vẫn pass nhưng browser khác chưa mất quyền | Test chỉ current mock session/local logout. | Thêm multi-device E2E/revoke-all theo policy. |
-| Logout POST bị 403 | CSRF thiếu/cũ hoặc handler sai format. | GET /csrf mới, dùng token từ repository/handler, giữ CSRF bật. |
-| Login POST 403 trước xác thực | Login CSRF protection đang chặn hoặc form token sai. | Sửa form/header, không tắt CSRF toàn app. |
-| Tab cũ giữ CSRF token trước login và POST sau login bị 403 | Authentication strategy clear token/deferred/XOR handler. | Làm mới token sau login/logout. |
-| Browser cookie biến mất nhưng backend vẫn nhận ID cũ | Chỉ xóa cookie, session server chưa invalidate. | Revoke state server và thử replay ID cũ. |
-| Browser còn cookie nhưng trả 401/redirect | Session store hết TTL, đã revoke hoặc context bị xóa. | Đây có thể đúng; xem store/authentication, không chỉ Cookie header. |
-| WebFlux logout không invalidate WebSession | Chỉ clear security/CSRF repositories mặc định. | Thêm `WebSessionServerLogoutHandler` và test replay B. |
-| WebFlux response GET không có session cookie | `WebSession` chưa start/không có state được lưu. | Consume token/tạo session trong test đúng cách. |
-| `maximumSessions(1)` không hoạt động trong custom login | SessionAuthenticationStrategy/success handlers bị bypass. | Tích hợp strategies theo stack/version, test POST login thật. |
-| Hai tabs cùng Chrome bị tính thành hai “thiết bị” | App đếm tabs/client IDs thay vì session/principal. | Định nghĩa lại policy, kiểm tra cookie jars. |
-| Cùng account nhưng registry ghi hai principals | `equals/hashCode`/tenant key không ổn định. | Dùng stable account key, test custom UserDetails. |
-| Logout rồi không giải phóng concurrent-session slot | Destroy event không tới registry, Redis index stale. | Kiểm tra event publisher/store expiry/index cleanup. |
-| Node 1 logout nhưng node 2 vẫn authenticated | Store/registry không shared, stale cache hoặc replication delay. | Test qua cả hai nodes, dùng backed registry/store và consistency controls. |
-| Sau logout tự login lại ngay | Remember-me cookie, IdP SSO, auto-login frontend. | Cleanup remember-me và thiết kế IdP logout riêng; không suy là local logout failed. |
-| `__Host-SESSION` không được browser chấp nhận | Domain có mặt, Path != /, thiếu Secure/HTTPS. | Kiểm tra browser blocked reasons, đúng scope. |
-| API sau logout trả HTML `200` thay vì `401` | Fetch tự follow form-login 302. | JSON API entry point hoặc assert response type/URL. |
-| Nhiều yêu cầu logout gây exception UI | Session đã invalidated, request song song token sai. | Idempotent UX và an toàn sau logout; không khôi phục session. |
-| User B thấy draft của user A sau A logout | Client cache/localStorage/IndexedDB/Redux giữ state. | Clear account-scoped state, backend ownership checks. |
-| Logout do attacker tạo GET từ site khác | Endpoint GET có side effect hoặc thiếu CSRF. | Dùng POST + CSRF, không biến logout GET thành bypass. |
+| Tab B still displays dashboard after A logs out | B has made no new request; React state/bfcache holds data. | Fire fresh server GET; add revalidation/`BroadcastChannel` for UX. |
+| Tab B still **executes privileged POSTs** after logout | Faulty invalidation or request passed authorization pre-logout. | Distinguish new POST vs. in-flight; check session store/transactions. |
+| Desktop logs out, mobile stays logged in | Default local logout behaves as **expected**. | Only revoke-all when policy requires and backend implements it. |
+| "Logout all" only logs out current browser | Controller only sends expired `Set-Cookie` or calls local `logout()`. | Implement indexed session revocation/epoch; test across devices. |
+| Login does not rotate session ID | No pre-login session A; custom auth bypassed strategy; session fixation disabled. | Intentionally create A and test A->B; inspect auth chain. |
+| ID changed yet old ID stays authenticated | Broken store/alias mapping or custom rotation retained A. | Replay A with separate client; fix persistence/invalidation. |
+| MockMvc old A cannot be replayed | `MockHttpSession` mutated ID inside the same object. | Use real HTTP server/client preserving raw old ID in memory. |
+| MockMvc `logout` passes while another browser keeps access | Test checked only current mock session/local logout. | Add multi-device E2E/revoke-all matching policy. |
+| Logout POST returns 403 | Missing/stale CSRF token or handler format mismatch. | Fetch fresh `GET /csrf`, send token matching repository/handler; keep CSRF enabled. |
+| Login POST returns 403 pre-auth | Login CSRF protection rejecting missing/invalid form token. | Fix form/header; do not disable CSRF app-wide. |
+| Old tab keeps pre-login CSRF token and post-login POST fails with 403 | Auth strategy clears tokens / deferred / XOR handler. | Refresh CSRF token after login/logout. |
+| Browser cookie disappeared yet backend still accepts old ID | Only cookie was deleted; server session not invalidated. | Revoke server state and test old-ID replay. |
+| Browser still holds cookie yet server returns 401/redirect | Session store TTL expired, revoked, or context cleared. | Often expected; inspect store/auth rather than `Cookie` header alone. |
+| WebFlux logout leaves `WebSession` alive | Defaults clear security/CSRF repositories only. | Register `WebSessionServerLogoutHandler` and replay B. |
+| WebFlux GET response emits no session cookie | `WebSession` unstarted / no state persisted. | Materialize token/session properly in tests. |
+| `maximumSessions(1)` fails on custom login | `SessionAuthenticationStrategy`/success handlers bypassed. | Integrate stack/version strategies; test real POST logins. |
+| Two Chrome tabs counted as two "devices" | App tracks tabs/client IDs instead of sessions/principals. | Redefine policy and inspect cookie jars. |
+| Same account recorded as two principals in registry | Unstable `equals/hashCode`/tenant key. | Use stable account key; test custom `UserDetails`. |
+| Logout fails to free concurrent-session slot | Destroy event never reaches registry; stale Redis index. | Check event publisher / store expiry / index cleanup. |
+| Node 1 logout leaves node 2 authenticated | Unshared store/registry, stale cache, or replication lag. | Test across both nodes; use backed registry/store and consistency controls. |
+| Auto-logs back in immediately post-logout | Remember-me cookie, IdP SSO, or frontend auto-login. | Clean up remember-me and design separate IdP logout; do not assume local logout failed. |
+| `__Host-SESSION` rejected by browser | `Domain` present, `Path != /`, missing `Secure`/HTTPS. | Check browser rejection reasons and fix scope. |
+| API returns HTML `200` instead of `401` post-logout | `fetch` followed form-login `302`. | Use JSON API entry point or assert response type/URL. |
+| Concurrent logout triggers UI exceptions | Session already invalidated; parallel request invalid token. | Build idempotent UX safely post-logout without reviving session. |
+| User B sees A's drafts after A logs out | Client cache/`localStorage`/IndexedDB/Redux kept data. | Clear account-scoped state and enforce backend ownership checks. |
+| Cross-site GET triggers attacker-forced logout | GET endpoint mutates state or lacks CSRF. | Use POST + CSRF; never turn logout GET into a bypass. |
 
-### 23.1. Quy trình debug 8 bước
+### 23.1. 8-step debugging workflow
 
-1. **Định nghĩa policy**: local, logout-other, logout-all, concurrent-limit? Không chẩn đoán khi chưa biết expected behavior.
-2. **Phân loại client**: cùng tab context/cookie jar hay khác device? Có IP/User-Agent dễ gây nhầm không?
-3. **Đọc `Set-Cookie` nhưng không log giá trị**: name, `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, expiry đúng không?
-4. **Xác nhận server state**: security context và session store có record? ID đã rotate A→B? Có stale alias?
-5. **Xác nhận CSRF**: login/logout POST có token hợp lệ với repository/handler không? Token cũ đã clear chưa?
-6. **Xác nhận registry và node**: principal key, timeout events, Spring Session backing/Redis/JDBC, consistency.
-7. **Kiểm tra request mới vs DOM cũ**: tab có reload/revalidate chưa? bfcache, cache API, SPA persisted state?
-8. **Đánh giá kênh ngoài HTTP**: IdP SSO, JWT, remember-me, WebSocket, SSE, in-flight transactions, mobile background.
+1. **Confirm policy**: local, logout-other, logout-all, concurrent-limit? Never diagnose without knowing expected behavior.
+2. **Classify client**: same tab context/cookie jar or distinct device? Could IP/User-Agent mislead?
+3. **Inspect `Set-Cookie` without logging values**: are name, `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and expiry correct?
+4. **Verify server state**: do security context and session store hold records? Did ID rotate A->B? Any stale aliases?
+5. **Verify CSRF**: do login/logout POSTs carry valid tokens for the repository/handler? Were old tokens cleared?
+6. **Verify registry and nodes**: principal key, timeout events, Spring Session backing/Redis/JDBC, consistency.
+7. **Compare new requests vs. stale DOM**: has the tab reloaded/revalidated? Check bfcache, cache APIs, persisted SPA state.
+8. **Check non-HTTP channels**: IdP SSO, JWT, remember-me, WebSocket, SSE, in-flight transactions, mobile background.
 
-### 23.2. Ghi log và đo lường an toàn
+### 23.2. Safe logging and metrics
 
-Chỉ lưu metadata tối thiểu:
+Log only minimal metadata:
 
 ```text
 event=SESSION_LOGOUT_SUCCESS
@@ -1592,150 +1592,150 @@ deviceContext=desktop-test
 result=SUCCESS
 ```
 
-**Không** log request `Cookie`/response `Set-Cookie`, raw session IDs, CSRF tokens, mật khẩu, OAuth `state`/authorization code, access/refresh tokens. Metric labels không dùng ID/user để tránh PII và cardinality. Có thể đo `session_revoke_attempts_total`, `session_logout_errors_total`, `session_fixation_rotation_failures_total` — đây là **gợi ý tên metric của ứng dụng**, không phải Actuator mặc định.
+**Never** log request `Cookie`/response `Set-Cookie`, raw session IDs, CSRF tokens, passwords, OAuth `state`/authorization codes, or access/refresh tokens. Never put IDs/users in metric labels to avoid PII and cardinality explosions. You may measure `session_revoke_attempts_total`, `session_logout_errors_total`, `session_fixation_rotation_failures_total`—these are **suggested application metric names**, not Actuator defaults.
 
-## 24. Bài thực hành: từ hai tab đến hai thiết bị
+## 24. Hands-on labs: from two tabs to two devices
 
-Chuẩn bị hai demo apps độc lập (Servlet và WebFlux), cơ sở dữ liệu/Redis test nếu cần, TLS test host `https://app.example.test` và một user test `alice`; **không dùng tài khoản người thật**. Mỗi app cần `/login`, `/logout`, `/csrf`, `/api/me`, `/account`. Giữ `Secure; HttpOnly; SameSite=Lax` và CSRF bật.
+Prepare two independent demo apps (Servlet and WebFlux), a test database/Redis if needed, test TLS host `https://app.example.test`, and a test user `alice`; **never use real personal accounts**. Each app exposes `/login`, `/logout`, `/csrf`, `/api/me`, `/account`. Keep `Secure; HttpOnly; SameSite=Lax` and CSRF active.
 
-### Lab A — Hai tab dùng chung session
+### Lab A — Two tabs sharing one session
 
-1. Mở `pageA` và `pageB` trong **cùng một Playwright BrowserContext**.
-2. Login tại tab A bằng UI thật.
-3. Tab B gọi `GET /api/me`: đúng user alice mà không login lần hai.
-4. Tab A POST logout có CSRF token hợp lệ.
-5. Tab B reload/request private endpoint: không authenticated.
-6. Bật `BroadcastChannel` cho cập nhật UI tức thì; thử tắt JavaScript/bfcache và đảm bảo backend vẫn từ chối.
+1. Open `pageA` and `pageB` in **the same Playwright `BrowserContext`**.
+2. Sign in on tab A using the real UI.
+3. Have tab B call `GET /api/me`: resolves to `alice` without a second login.
+4. Submit `POST /logout` from tab A with a valid CSRF token.
+5. Reload/request a private endpoint in tab B: no longer authenticated.
+6. Enable `BroadcastChannel` for instant UI updates; also disable JavaScript/test bfcache and ensure the backend still rejects.
 
-**Nghiệm thu:** tab B có thể còn DOM cũ trước refresh, nhưng **không thực hiện được request mới có quyền** sau logout.
+**Acceptance:** tab B may retain stale DOM before refreshing, yet **cannot execute any new privileged request** after logout.
 
-### Lab B — Session fixation A→B
+### Lab B — Session fixation A->B
 
-1. GET `/csrf` để tạo session ẩn danh A và CSRF token.
-2. Login thật bằng cookie A, credentials hợp lệ và token.
-3. So sánh A và ID B sau login **trong test memory**.
-4. Client D dùng B gọi `/api/me` → authenticated.
-5. Client R giữ bản sao ID A **trước login** gọi `/api/me` → anonymous.
-6. Login sai password, login CSRF sai và thử old ID từ cluster node khác.
+1. Call `GET /csrf` to establish anonymous session A and a CSRF token.
+2. Submit a real login with cookie A, valid credentials, and the token.
+3. Compare A and post-login ID B **in test memory**.
+4. Client D uses B to call `/api/me` -> authenticated.
+5. Client R retains pre-login ID A and calls `/api/me` -> anonymous.
+6. Test wrong-password login, invalid-CSRF login, and replaying the old ID against another cluster node.
 
-**Nghiệm thu:** chỉ ID mới được quyền user, không có mapping alias A được phép truy cập.
+**Acceptance:** only the new ID receives user privileges; no alias mapping leaves A authorized.
 
-### Lab C — Logout idempotent và token rotation
+### Lab C — Idempotent logout and token rotation
 
-1. Từ session B đã xác thực, gọi `GET /csrf` để lấy token mới.
-2. POST logout có token; xác nhận backend revoke B.
-3. Replay B cũ bằng client test riêng; phải anonymous.
-4. POST logout lần hai gần đồng thời từ tab khác; không được tạo lại Authentication.
-5. Thử POST logout thiếu CSRF; phải từ chối, session không logout sai.
-6. Mở trang private bằng back button và kiểm tra revalidation.
+1. From authenticated session B, call `GET /csrf` for a fresh token.
+2. Submit `POST /logout` with the token; confirm the backend revokes B.
+3. Replay old B via a separate test client -> must be anonymous.
+4. Fire a second nearly simultaneous `POST /logout` from another tab -> must not re-create `Authentication`.
+5. Submit `POST /logout` without CSRF -> must fail and leave session intact.
+6. Reopen private view via Back button and verify revalidation.
 
-**Nghiệm thu:** kết quả cuối luôn không có session authenticated sau logout hợp lệ, UI xử lý tình huống hai tab an toàn.
+**Acceptance:** final state never leaves an authenticated session after a valid logout, and UI handles two-tab concurrency safely.
 
-### Lab D — Hai thiết bị và logout local
+### Lab D — Two devices and local logout
 
-1. Tạo `contextDesktop` và `contextMobile` độc lập.
-2. Login cùng account ở hai contexts khi policy cho phép nhiều sessions.
-3. Logout local từ desktop.
-4. Desktop mất quyền; mobile vẫn có quyền.
-5. Kiểm tra UI không viết “Đăng xuất tất cả thiết bị” cho thao tác này.
+1. Create independent `contextDesktop` and `contextMobile`.
+2. Log into the same account in both contexts under a multi-session policy.
+3. Perform local logout from desktop.
+4. Desktop loses access; mobile retains access.
+5. Verify UI does not mislabel this button "Sign out of all devices."
 
-**Nghiệm thu:** hiểu và mô tả đúng scope của local logout, không nhầm mobile còn đăng nhập là lỗi server.
+**Acceptance:** accurately understand and verify local-logout scope without mistaking mobile remaining logged in for a server bug.
 
-### Lab E — Revoke một thiết bị và revoke-all
+### Lab E — Revoking one device and revoke-all
 
-1. Dùng indexed session repository quản lý sessions theo account/tenant.
-2. Xây management handle riêng **không lộ session ID**.
-3. Revoke mobile từ desktop với CSRF + ownership + step-up khi yêu cầu.
-4. Thử mobile replay ID cũ → anonymous.
-5. Revoke-all gồm current session, thử các contexts D/M.
-6. User B cố revoke session của user A bằng handle biết trước → bị từ chối.
+1. Use an indexed session repository managing sessions by account/tenant.
+2. Build dedicated management handles **that never expose raw session IDs**.
+3. Revoke mobile from desktop with CSRF + ownership + step-up when required.
+4. Replay old ID from mobile -> anonymous.
+5. Run revoke-all including current session; test both contexts D and M.
+6. User B attempts to revoke user A's session with a known handle -> rejected.
 
-**Nghiệm thu:** quyền remote revoke dựa vào Authentication server, không vào input `username` hoặc client cookie.
+**Acceptance:** remote revocation authorization comes strictly from server `Authentication`, never `username` inputs or client cookies.
 
 ### Lab F — Servlet concurrent sessions
 
-1. Cấu hình `maximumSessions(2)` trong **test profile riêng**.
-2. A và B login, C login → một phiên ít dùng bị expire theo policy.
-3. Chuyển sang `maxSessionsPreventsLogin(true)` trong profile khác; C bị chặn.
-4. Logout một phiên cũ và bảo đảm registry giải phóng slot.
-5. Kiểm tra custom `UserDetails.equals/hashCode` và `HttpSessionEventPublisher`.
+1. Configure `maximumSessions(2)` in a **dedicated test profile**.
+2. Log in A and B, then log in C -> the least used session expires per policy.
+3. Switch to `maxSessionsPreventsLogin(true)` in a separate profile -> C is blocked.
+4. Log out an old session and verify the registry frees its slot.
+5. Test custom `UserDetails.equals/hashCode` and `HttpSessionEventPublisher`.
 
-**Nghiệm thu:** không đếm tab; chỉ đếm authenticated sessions đã đăng ký đúng principal.
+**Acceptance:** never counts tabs; counts only authenticated sessions registered to the proper principal.
 
 ### Lab G — WebFlux Reactive
 
-1. Cấu hình `ReactiveLocalLogoutSecurity` với `WebSessionServerLogoutHandler`.
-2. Dùng `WebTestClient` giữ A trước login và B sau login; test old ID replay.
-3. Logout B với CSRF token đã refresh, replay B cũ.
-4. Nếu Spring Security 6.3+, bật `ReactiveSessionRegistry`/`SessionLimit.of(2)` và test C login.
-5. Dùng `StepVerifier` cho các thao tác registry/store reactive; **không `block()` trên event loop**.
+1. Configure `ReactiveLocalLogoutSecurity` with `WebSessionServerLogoutHandler`.
+2. Use `WebTestClient` tracking pre-login A and post-login B; test old-ID replay.
+3. Log out B with a refreshed CSRF token and replay old B.
+4. On Spring Security 6.3+, enable `ReactiveSessionRegistry`/`SessionLimit.of(2)` and test login C.
+5. Use `StepVerifier` for reactive registry/store actions; **never `block()` on the event loop**.
 
-**Nghiệm thu:** test có request/login thật; không dùng `mutateWith(mockUser())` để thay vòng đời session.
+**Acceptance:** tests perform real requests/logins; never substitute `mutateWith(mockUser())` for session lifecycle tests.
 
-### Lab H — Distributed session và các kênh khác
+### Lab H — Distributed sessions and non-HTTP channels
 
-1. Chạy hai replicas sau LB với Spring Session Redis/JDBC.
-2. D1 login node 1, M1 login node 2, logout/revoke từ node 1 rồi replay trên node 2.
-3. Stress hai logins đồng thời và kiểm tra giới hạn theo policy.
-4. Mô phỏng Redis unavailable/failover và quan sát fail-open/closed đã định.
-5. Đăng nhập qua OIDC: kiểm tra logout RP không tự thu hồi IdP session.
-6. Mở WebSocket trước khi revoke, thử gửi message nhạy cảm sau revoke; thêm enforcement ở message boundary nếu nghiệp vụ cần.
+1. Run two replicas behind an LB with Spring Session Redis/JDBC.
+2. D1 logs into node 1, M1 logs into node 2; log out/revoke from node 1 and replay on node 2.
+3. Stress-test two simultaneous logins and verify limits against policy.
+4. Simulate Redis unavailability/failover and observe configured fail-open/closed behavior.
+5. Log in via OIDC: verify RP logout does not automatically revoke the IdP session.
+6. Open a WebSocket pre-revocation and attempt sensitive messages post-revocation; enforce at message boundaries if required.
 
-**Nghiệm thu:** không tuyên bố “logout tất cả” nếu JWT, IdP, WebSocket hoặc in-flight jobs chưa được xử lý theo phạm vi policy.
+**Acceptance:** never claim "log out everything" unless JWTs, IdPs, WebSockets, and in-flight jobs are covered by the policy.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao hai tab cùng browser profile thường chỉ tương ứng **một** session?
-2. Vì sao hai Playwright `newPage()` cùng context khác với hai `newContext()`?
-3. Vì sao `MockHttpSession` không thể replay ID A cũ chỉ bằng giữ nguyên object sau `changeSessionId()`?
-4. Vì sao `A != B` sau login chưa đủ chứng minh đã chống session fixation?
-5. Vì sao logout local tại tab A không mặc nhiên thu hồi điện thoại M1?
-6. Vì sao tab B có thể hiện DOM cũ dù backend đã invalidate session?
-7. `BroadcastChannel` giải quyết trải nghiệm gì và **không** giải quyết quyền truy cập gì?
-8. Vì sao `HttpOnly` không cản test runner xem cookie nhưng JavaScript trên trang không được đọc?
-9. Tại sao `POST /logout` cần CSRF token và `GET /logout` không nên trực tiếp logout?
-10. Vì sao token CSRF lấy trước login có thể không dùng được sau login?
-11. Vì sao `Set-Cookie` expire không chứng minh server đã thu hồi B?
-12. Khi dùng `maximumSessions(2)`, ai bị evict và vì sao LRU không phải luôn “login sớm nhất”?
-13. Vì sao dùng Redis cho session chưa đủ nếu registry mỗi node là in-memory?
-14. Làm thế nào để revoke session trên thiết bị khác mà không gửi raw ID cho frontend?
-15. Vì sao một logout-all scan rồi delete có thể bỏ sót session mới tạo đồng thời?
-16. Sau revoke, vì sao WebSocket hoặc request in-flight vẫn có thể cần xử lý bổ sung?
-17. Vì sao logout RP không tự logout IdP SSO hoặc revoke JWT đã phát?
-18. Khi browser trả HTML login `200` sau fetch, assertion nào mới chứng minh API vẫn authenticated?
+1. Why do two tabs in the same browser profile typically correspond to **one** session?
+2. How do two Playwright `newPage()` calls in one context differ from two `newContext()` calls?
+3. Why can't `MockHttpSession` replay old ID A simply by keeping the object reference after `changeSessionId()`?
+4. Why is `A != B` after login insufficient to prove session fixation protection?
+5. Why does local logout in tab A not automatically revoke phone M1?
+6. How can tab B keep displaying stale DOM even after the backend invalidated the session?
+7. What UX problem does `BroadcastChannel` solve, and what access-control problem does it **not** solve?
+8. Why does `HttpOnly` not stop a test runner from inspecting cookies while blocking page JavaScript?
+9. Why does `POST /logout` require a CSRF token and why should `GET /logout` not directly log users out?
+10. Why might a CSRF token fetched pre-login become unusable post-login?
+11. Why does an expired `Set-Cookie` header not prove the server revoked session B?
+12. Under `maximumSessions(2)`, which session is evicted and why is LRU not always "earliest login"?
+13. Why is Redis session storage alone insufficient if each node maintains an in-memory registry?
+14. How can you revoke a session on another device without exposing raw session IDs to the frontend?
+15. Why can a scan-and-delete revoke-all miss a session created concurrently?
+16. Post-revocation, why may WebSockets or in-flight requests require extra handling?
+17. Why does RP logout not automatically end IdP SSO sessions or revoke issued JWTs?
+18. When a browser receives `200` login HTML after `fetch`, what assertion actually verifies whether the API remains authenticated?
 
-## 25. Tổng kết và tiêu chí hoàn thành
+## 25. Summary and completion criteria
 
-- **Nhiều tab thường dùng chung cookie jar và session**, còn nhiều browser contexts/thiết bị có cookie jars độc lập. Test phải chọn đúng mô hình.
-- **Session fixation** được kiểm tra bằng việc đổi ID A→B **và replay A cũ không có quyền**; chỉ so ID khác nhau chưa đủ.
-- **Logout local** phải clear SecurityContext và invalidate session server-side theo stack; trong Servlet dùng logout infrastructure, trong WebFlux có thể cần thêm `WebSessionServerLogoutHandler` để invalidate WebSession.
-- **CSRF là một phần của login/logout**: POST login/logout cần token; sau authentication/logout token cũ có thể bị clear và client phải lấy token mới.
-- **Tab khác không tự mất DOM cũ**: server từ chối request mới, còn UI dùng `no-store`, revalidation và optional BroadcastChannel để sớm che private data. Không lấy JavaScript event làm authorization boundary.
-- **Logout một thiết bị khác/revoke-all là feature ứng dụng**, không phải tác dụng mặc định của `POST /logout`. Cần indexed sessions, ownership/CSRF/step-up, server-side revocation và audit.
-- **Concurrent limits**: Servlet dùng `SessionRegistry`/`maximumSessions`; WebFlux 6.3+ dùng `ReactiveSessionRegistry`/`SessionLimit`. Registry in-memory không tự đồng bộ giữa các pods dù Redis store shared.
-- **Không quên phiên ngoài HTTP browser**: OIDC IdP SSO, JWT/refresh tokens, WebSocket/SSE và in-flight requests cần chính sách riêng khi mục tiêu là thu hồi tất cả quyền.
-- **Kiểm thử đủ tầng**: JUnit/MockMvc/WebTestClient cho filters và session lifecycle, HTTP server với hai cookie jars để replay old ID, Playwright cho tab/device UX, và cluster tests cho store/registry consistency.
-- **Không log secrets**: raw Cookie/Set-Cookie, CSRF token, session IDs, OAuth code/`state`, JWT/access/refresh tokens. Dùng kết quả boolean và mã lý do đã redaction.
+- **Multiple tabs normally share one cookie jar and session**, whereas separate browser contexts/devices use isolated cookie jars. Tests must pick the right model.
+- **Session fixation** is verified by rotating A->B **and replaying old A without privileges**; comparing IDs alone is insufficient.
+- **Local logout** must clear `SecurityContext` and invalidate the server session per stack; Servlet uses standard logout infrastructure, while WebFlux may need `WebSessionServerLogoutHandler` added to invalidate `WebSession`.
+- **CSRF is integral to login/logout**: login/logout POSTs require tokens; old tokens may clear after authentication/logout so clients must refresh them.
+- **Other tabs do not automatically lose stale DOM**: the server rejects new requests while UIs use `no-store`, revalidation, and optional `BroadcastChannel` to hide private data promptly. Never treat JS events as authorization boundaries.
+- **Logging out another device / revoke-all is an app feature**, not a default effect of `POST /logout`. It requires indexed sessions, ownership/CSRF/step-up, server-side revocation, and audit logging.
+- **Concurrent limits**: Servlet uses `SessionRegistry`/`maximumSessions`; WebFlux 6.3+ uses `ReactiveSessionRegistry`/`SessionLimit`. In-memory registries never auto-sync across pods even with shared Redis stores.
+- **Remember non-HTTP-browser sessions**: OIDC IdP SSO, JWT/refresh tokens, WebSockets/SSE, and in-flight requests need dedicated policies when full revocation is the goal.
+- **Multi-layered testing**: JUnit/`MockMvc`/`WebTestClient` for filters and session lifecycles, HTTP servers with two cookie jars for old-ID replay, Playwright for tab/device UX, and cluster tests for store/registry consistency.
+- **Never log secrets**: raw `Cookie`/`Set-Cookie`, CSRF tokens, session IDs, OAuth codes/`state`, and JWT/access/refresh tokens. Emit booleans and redacted reason codes.
 
-### Checklist release
+### Release checklist
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required evidence |
 | --- | --- |
-| Login tạo đúng Authentication và xoay ID khi có session A | Integration A→B + replay A. |
-| Logout local không còn quyền từ ID B | HTTP old-ID replay, not only cookie deletion. |
-| Tab B mất quyền server khi A logout | Playwright cùng context + reload/API check. |
-| Multi-device local logout đúng scope | Playwright hai contexts + expected results theo policy. |
-| Revoke-all thực hiện đúng nếu sản phẩm có | Device M1 bị chặn trên node khác, ownership/CSRF tests. |
-| CSRF token được refresh sau login/logout | Browser/form + GET /csrf, no-store. |
-| UI không lộ lại private data sau bfcache/account switch | pageshow/visibility tests + cache isolation. |
-| Concurrency policy được chọn và test thực | A/B/C login bằng ba cookie jars, evict/reject. |
-| Multi-node Redis/JDBC không có ghost session dễ nhận thấy | Test 2+ pods, TTL events, index, race. |
-| Kênh OAuth2/JWT/WebSocket được ghi rõ phạm vi revoke | Integration/threat model riêng. |
-| Không có credentials trong logs và CI artifacts | Redaction review, failure assertions an toàn. |
+| Login creates proper `Authentication` and rotates ID from A | A->B integration + A replay. |
+| Local logout leaves ID B without privilege | HTTP old-ID replay, not cookie deletion alone. |
+| Tab B loses server privilege when A logs out | Same-context Playwright + reload/API check. |
+| Multi-device local logout matches scope | Two-context Playwright + policy-aligned expectations. |
+| Revoke-all works accurately if offered | M1 blocked on another node; ownership/CSRF tests pass. |
+| CSRF tokens refresh across login/logout | Browser/form + `GET /csrf`, `no-store`. |
+| UI avoids exposing private data on bfcache/account switch | `pageshow`/visibility tests + cache isolation. |
+| Concurrency policy chosen and actually tested | A/B/C logins across three cookie jars, evict/reject verified. |
+| Multi-node Redis/JDBC shows no obvious ghost sessions | 2+ pod tests, TTL events, indexing, race tests. |
+| OAuth2/JWT/WebSocket revocation scope documented | Separate integration/threat models. |
+| Zero credentials in logs and CI artifacts | Redaction review and safe failure assertions. |
 
-Nếu một mục chưa có bằng chứng, kết luận đúng là **“chưa kiểm chứng”**, không phải “đã an toàn” vì security DSL có cấu hình. Vòng Content QA/refactor chuyên môn được thực hiện ở bước riêng, không nằm trong việc lưu bài STEP_4.
+If any item lacks evidence, the honest verdict is **"unverified,"** not "secure" simply because the security DSL is configured. Domain Content QA/refactoring happens in a dedicated pass outside STEP_4 article saving.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Security — Servlet: Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security — Servlet: Handling Logouts](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html)

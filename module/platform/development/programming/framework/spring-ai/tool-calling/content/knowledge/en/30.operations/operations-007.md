@@ -1,87 +1,87 @@
-# Lưu vết hành động đã thực hiện để hỗ trợ khôi phục
+# Logging Executed Actions to Support Recovery
 
-> **Mô-đun:** SPRING_AI_TOOL_CALLING · **Chương:** Vận hành · **Phiên bản tham chiếu:** Spring AI **2.1.0**. Bài này hướng dẫn thiết kế dấu vết **có thể khôi phục** cho hành động do mô hình đề xuất qua `@Tool`, `ToolCallback` và `ToolContext`. Trọng tâm là xác định **hành động nào thực sự đã xảy ra**, có được phép không, đã tạo hiệu ứng nghiệp vụ gì, và có thể tiếp tục sau sự cố ra sao.
+> **Module:** SPRING_AI_TOOL_CALLING · **Chapter:** Operations · **Reference version:** Spring AI **2.1.0**. This lesson guides designing **recoverable** audit trails for model-proposed actions via `@Tool`, `ToolCallback`, and `ToolContext`. The focus is determining **which action actually happened**, whether it was authorized, what business effect it produced, and how to resume after an incident.
 
-## 1. Một câu trả lời thành công không chứng minh hành động đã thành công
+## 1. A Successful Response Does Not Prove the Action Succeeded
 
-Giả sử trợ lý hỗ trợ vận hành đơn hàng có tool `create_shipment(orderId)`. Mô hình nhận yêu cầu “Tạo vận đơn cho OD-1042” và đề nghị gọi tool. Ứng dụng gọi dịch vụ vận chuyển; dịch vụ tạo vận đơn `SHP-881`, nhưng mạng đứt **sau khi dịch vụ xử lý và trước khi ứng dụng nhận phản hồi**. Người dùng thấy thông báo lỗi và bấm thử lại. Mô hình có thể sinh tool call mới với id mới. Nếu ứng dụng chạy lại mù quáng, cùng đơn có thể bị tạo **hai vận đơn**.
+Suppose an order-operations assistant has the `create_shipment(orderId)` tool. The model receives "Create a shipment for OD-1042" and proposes calling the tool. The application calls the shipping service; the service creates shipment `SHP-881`, but the network drops **after the service processed it and before the application received the response**. The user sees an error message and clicks retry. The model may generate a new tool call with a new ID. If the application runs it blindly again, the same order may end up with **two shipments**.
 
-Bài toán khôi phục là trả lời chính xác:
+The recovery problem is answering accurately:
 
-1. **Ai** yêu cầu và ai đã **phê duyệt** thao tác?
-2. Mô hình **đề nghị** tool nào, đối số nào; ứng dụng có **chấp nhận** và **thực thi** hay không?
-3. Dịch vụ ngoài **đã hoàn tất**, **chắc chắn chưa hoàn tất**, hay **chưa biết kết quả**?
-4. Khi người dùng/worker retry hoặc ứng dụng khởi động lại, có thể **lấy lại kết quả cũ**, **tiếp tục**, **đối soát** hay **cần xử lý thủ công**?
-5. Có thể trả lời câu hỏi trên **không cần tin lời mô hình** hoặc đọc log debug đã hết hạn?
+1. **Who** requested and who **approved** the operation?
+2. Which tool and arguments did the model **propose**; did the application **accept** and **execute** them?
+3. Did the external service **complete**, **definitely not complete**, or have an **unknown outcome**?
+4. When a user/worker retries or the application restarts, can it **return the previous result**, **resume**, **reconcile**, or **require manual review**?
+5. Can the questions above be answered **without trusting the model's claims** or reading expired debug logs?
 
-Nguyên tắc xuyên suốt: **tool call do mô hình tạo ra là một ý định; hiệu ứng nghiệp vụ chỉ được xác nhận bằng hệ thống thực thi có thẩm quyền**. `ChatClient.call().content()` có thể là văn bản hợp lý nhưng không đủ để chứng minh một hành động đã ghi thành công ở dịch vụ ngoài.
+Overarching principle: **a model-generated tool call is an intent; a business effect is only confirmed by the authoritative executing system**. `ChatClient.call().content()` may look like plausible text, yet is insufficient to prove a write action succeeded on an external service.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể thiết kế nhật ký cho một lần gọi tool, phân biệt `trace`/hội thoại/nhật ký nghiệp vụ, đặt khóa idempotency đúng chỗ, xử lý các “cửa sổ lỗi” trước và sau hiệu ứng ngoài, viết một tool Spring AI có truyền ngữ cảnh tin cậy, và xây dựng quy trình khôi phục có bằng chứng.
+After this lesson, you will be able to design logs for a tool call, distinguish traces / conversation history / business action ledgers, place idempotency keys properly, handle "failure windows" before and after external side effects, write a Spring AI tool passing trusted context, and build an evidence-backed recovery workflow.
 
-## 2. Ba loại lưu vết phục vụ ba câu hỏi khác nhau
+## 2. Three Kinds of Trails Serving Three Different Questions
 
-| Loại | Trả lời | Cơ chế phù hợp | Giới hạn |
+| Kind | Answers | Appropriate Mechanism | Limitation |
 | --- | --- | --- | --- |
-| **Observability: log, metric, trace** | Gọi tool mất bao lâu, lỗi ở span nào, trace nào nối ChatClient với dịch vụ ngoài? | Spring AI Observability, Micrometer, tracing, log có correlation ID | Có sampling, TTL, khả năng thất lạc; span hoàn tất không bảo đảm transaction bên ngoài đã commit |
-| **Lịch sử hội thoại / session** | Mô hình đã thấy những message/tool result nào và cần tiếp tục hội thoại ở đâu? | Spring AI 2.1 **Session Memory**, `SessionService`, `SessionRepository` và advisor | Event hội thoại không tự chứng minh trạng thái nghiệp vụ và không thay cơ chế chống thực thi lặp |
-| **Nhật ký hành động bền vững (action ledger)** | Hành động có được cấp quyền không, đã ghi nhận hiệu ứng nào, lần retry có được phép thực thi lại không? | Bảng action + append-only event, idempotency, outbox, trạng thái và đối soát | Ứng dụng phải tự thiết kế, bảo trì và gắn vào ranh giới nghiệp vụ |
+| **Observability: logs, metrics, traces** | How long did the tool call take, which span failed, which trace links `ChatClient` to the external service? | Spring AI Observability, Micrometer, tracing, logs with correlation IDs | Subject to sampling, TTL, possible loss; a finished span does not guarantee an external transaction committed |
+| **Conversation / session history** | Which messages/tool results has the model seen and where should the conversation resume? | Spring AI 2.1 **Session Memory**, `SessionService`, `SessionRepository`, and advisors | Conversation events do not prove business state and do not replace duplicate-execution protection |
+| **Durable action ledger** | Was the action authorized, which effect was recorded, may a retry re-execute? | Action table + append-only events, idempotency, outbox, state, and reconciliation | The application must design, maintain, and bind it at the domain boundary |
 
-Spring AI 2.1 có `spring.ai.tool` observation với `gen_ai.operation.name=execute_tool`, `spring.ai.tool.call.id` (id do mô hình cung cấp) và `spring.ai.tool.definition.name`. Thuộc tính có thể chứa đối số/kết quả được **tắt mặc định** qua `spring.ai.tools.observations.include-content=false` để giảm nguy cơ lộ thông tin. Các span giúp điều tra, nhưng **không thể thay việc ghi một sự kiện nghiệp vụ bền vững**. [1][2]
+Spring AI 2.1 provides `spring.ai.tool` observations with `gen_ai.operation.name=execute_tool`, `spring.ai.tool.call.id` (model-supplied ID), and `spring.ai.tool.definition.name`. Attributes that may contain arguments/results are **disabled by default** via `spring.ai.tools.observations.include-content=false` to reduce data-exposure risks. Spans aid investigation, but **cannot replace recording a durable business event**. [1][2]
 
-Spring AI 2.1 cũng giới thiệu **Session Memory**: log sự kiện append-only của session, hỗ trợ JDBC repository và bảo toàn các lượt hội thoại qua nhiều instance. `ChatMemory`/`MessageChatMemoryAdvisor` cũ đã deprecated ở 2.1. Lưu ý: `JdbcChatMemoryRepository` cũ không lưu được tool-call messages và `ToolResponseMessage`; nếu cần lưu đủ lịch sử tool, dùng Session Memory với JDBC session repository. Tuy vậy, **kể cả Session Memory có lưu “tool trả thành công”, hệ thống nghiệp vụ vẫn là nguồn sự thật cuối cùng**. [3][4][5]
+Spring AI 2.1 also introduces **Session Memory**: an append-only session event log supporting a JDBC repository and preserving conversation turns across multiple instances. Legacy `ChatMemory`/`MessageChatMemoryAdvisor` are deprecated in 2.1. Note: the legacy `JdbcChatMemoryRepository` could not store tool-call messages and `ToolResponseMessage`; if full tool history must be persisted, use Session Memory with the JDBC session repository. Even so, **even when Session Memory records "tool returned success", the domain system remains the ultimate source of truth**. [3][4][5]
 
-## 3. Cần lưu vết **cả ý định, quyền, nỗ lực và kết quả**
+## 3. Record **Intent, Authorization, Attempts, and Outcomes**
 
-Một hành động có thể đi qua các trạng thái sau (các tên là **thiết kế gợi ý của ứng dụng**, không phải enum Spring AI):
+An action may move through the following states (these names are an **illustrative application design**, not a Spring AI enum):
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Mô hình yêu cầu tool
-    REQUESTED --> REJECTED: Sai quyền / schema / thiếu xác nhận
-    REQUESTED --> APPROVED: Kiểm tra và xác nhận hợp lệ
-    APPROVED --> QUEUED: Ghi intent + outbox
-    QUEUED --> RUNNING: Worker nhận thao tác
-    RUNNING --> SUCCEEDED: Dịch vụ xác nhận đã commit
-    RUNNING --> FAILED_FINAL: Dịch vụ xác nhận không tạo hiệu ứng
-    RUNNING --> OUTCOME_UNKNOWN: Timeout / mất phản hồi
-    OUTCOME_UNKNOWN --> SUCCEEDED: Đối soát tìm thấy hiệu ứng
-    OUTCOME_UNKNOWN --> QUEUED: Xác minh chưa có hiệu ứng, được retry
-    OUTCOME_UNKNOWN --> MANUAL_REVIEW: Không thể xác minh an toàn
-    SUCCEEDED --> COMPENSATED: Thao tác bù riêng được xác nhận
+    [*] --> REQUESTED: Model requests tool
+    REQUESTED --> REJECTED: Invalid auth / schema / missing confirmation
+    REQUESTED --> APPROVED: Validation and confirmation succeeded
+    APPROVED --> QUEUED: Persist intent + outbox
+    QUEUED --> RUNNING: Worker claims operation
+    RUNNING --> SUCCEEDED: Service confirms commit
+    RUNNING --> FAILED_FINAL: Service confirms no effect created
+    RUNNING --> OUTCOME_UNKNOWN: Timeout / lost response
+    OUTCOME_UNKNOWN --> SUCCEEDED: Reconciliation finds effect
+    OUTCOME_UNKNOWN --> QUEUED: Verified no effect yet, retry allowed
+    OUTCOME_UNKNOWN --> MANUAL_REVIEW: Cannot verify safely
+    SUCCEEDED --> COMPENSATED: Separate compensating action confirmed
 ```
 
-**Không đánh đồng:**
+**Do not conflate:**
 
-- `REQUESTED`: mô hình trả cấu trúc tool call; chưa có quyền thực thi.
-- `APPROVED`: ứng dụng đã xác thực, phân quyền, đáp ứng bước xác nhận nếu cần; chưa tạo hiệu ứng.
-- `QUEUED`: ý định đã được lưu bền vững để worker có thể xử lý.
-- `RUNNING`: đã bắt đầu nỗ lực gọi; **không** chứng minh đã hoàn tất.
-- `SUCCEEDED`: có kết quả hoặc bằng chứng từ hệ thống có thẩm quyền (ví dụ provider reference tồn tại).
-- `FAILED_FINAL`: có bằng chứng chắc chắn không tạo hiệu ứng; khác với lỗi mạng.
-- `OUTCOME_UNKNOWN`: request có thể đã đến nơi và được xử lý, nhưng ứng dụng chưa có bằng chứng đủ chắc; **không tự chuyển thành FAILED_FINAL**.
-- `COMPENSATED`: một hành động bù đã chạy thành công; không có nghĩa lịch sử đã được xóa hoặc thế giới quay về chính xác trạng thái ban đầu.
+- `REQUESTED`: model returned a tool-call structure; not yet authorized to execute.
+- `APPROVED`: application authenticated, authorized, and satisfied confirmation steps if required; no side effect created yet.
+- `QUEUED`: intent is durably persisted so a worker can process it.
+- `RUNNING`: an execution attempt started; does **not** prove completion.
+- `SUCCEEDED`: result or proof obtained from the authoritative system (e.g., an existing provider reference).
+- `FAILED_FINAL`: conclusive proof that no side effect occurred; distinct from network errors.
+- `OUTCOME_UNKNOWN`: request may have arrived and executed, but the application lacks sufficient proof; **never transition automatically to FAILED_FINAL**.
+- `COMPENSATED`: a compensating action completed; does not mean history was erased or the world reverted to the exact prior state.
 
-Một event nên được **ghi thêm**, không sửa/xóa dòng cũ để “làm sạch” lịch sử. Bảng trạng thái hiện tại có thể cập nhật như một **projection** để truy vấn nhanh; event log bất biến theo thiết kế vẫn giữ thứ tự và lý do chuyển trạng thái.
+Events should be **appended**, never updating or deleting old rows to "clean up" history. A current-state table can be updated as a **projection** for fast reads; the immutable-by-design event log preserves sequence and transition reasons.
 
-## 4. Mã định danh: phân biệt cái do mô hình sinh và cái do ứng dụng sở hữu
+## 4. Identifiers: Distinguishing Model-Generated from Application-Owned
 
-| ID | Nguồn tạo | Dùng cho việc gì? | Có thể làm khóa chống thực thi trùng không? |
+| ID | Origin | Used For | Suitable as Duplicate-Execution Lock? |
 | --- | --- | --- | --- |
-| `session_id` / `conversation_id` | Ứng dụng | Gom các lượt hội thoại, phục hồi ngữ cảnh | **Không**; một session có nhiều hành động |
-| `turn_id` | Ứng dụng | Nhận diện một lượt yêu cầu đã được chấp nhận | **Chưa đủ** nếu lượt đó có nhiều hành động |
-| `tool_call_id` | Mô hình/provider | Liên hệ đề nghị gọi tool với `ToolResponseMessage` và span | **Không**; retry có thể sinh id khác |
-| `action_id` | **Ứng dụng**, lưu bền vững | Định danh **một ý định nghiệp vụ cụ thể**; giữ nguyên qua retry | **Có**, khi gắn với đúng ý định và unique constraint |
-| `attempt_id` | Ứng dụng/worker | Phân biệt từng lần truyền request ra dịch vụ ngoài | **Không**; mỗi retry tạo attempt mới |
-| `trace_id` / `span_id` | Hạ tầng tracing | Nối chặng ChatClient → tool → dịch vụ | **Không**; trace thường thay khi retry |
-| `provider_reference` | Dịch vụ nghiệp vụ | Bằng chứng/tọa độ đối soát kết quả (ví dụ mã vận đơn) | Dùng tra cứu đối soát, tùy hợp đồng provider |
+| `session_id` / `conversation_id` | Application | Grouping conversation turns, restoring context | **No**; one session contains many actions |
+| `turn_id` | Application | Identifying an accepted request turn | **Insufficient** if that turn triggers multiple actions |
+| `tool_call_id` | Model/provider | Correlating a tool-call proposal with `ToolResponseMessage` and spans | **No**; retries may generate different IDs |
+| `action_id` | **Application**, persisted durably | Identifying **one specific business intent**; preserved across retries | **Yes**, when bound to exact intent and a unique constraint |
+| `attempt_id` | Application/worker | Distinguishing each outbound call attempt to the external service | **No**; each retry creates a new attempt |
+| `trace_id` / `span_id` | Tracing infrastructure | Linking `ChatClient` → tool → service legs | **No**; traces usually change across retries |
+| `provider_reference` | Domain service | Evidence/coordinates for reconciling outcomes (e.g., shipment ID) | Used for reconciliation lookups, per provider contract |
 
-**Quy tắc thiết kế khóa:** `action_id` phải thuộc về **một hành động nghiệp vụ** và được phát sinh/lưu **bởi backend**, trước khi side effect xảy ra. Nếu cùng hành động bị gọi lại, dùng lại `action_id`; nếu người dùng chủ động yêu cầu hành động thứ hai thật sự, tạo `action_id` mới. Mỗi lượt hội thoại có thể có nhiều action, mỗi action có nhiều attempts. **Đừng lấy raw JSON của model hay `tool_call_id` làm nguồn duy nhất của khóa idempotency.**
+**Key design rule:** `action_id` must belong to **a single business action** and be generated/persisted **by the backend** before any side effect occurs. If the same action is retried, reuse `action_id`; if the user intentionally requests a genuine second action, generate a new `action_id`. One conversation turn can contain multiple actions, and each action can have multiple attempts. **Never use raw model JSON or `tool_call_id` as the sole source of an idempotency key.**
 
-Cần ràng buộc thêm `tenant_id`, `operation`, `logical_key` và bản tóm tắt tham số chuẩn hóa. Một `action_id` đã dùng với `orderId=OD-1042` mà bị retry với `orderId=OD-2048` phải bị từ chối vì **xung đột ý định**, không được dùng kết quả cũ rồi trả nhầm.
+Also bind `tenant_id`, `operation`, `logical_key`, and a canonicalized parameter digest. An `action_id` previously used with `orderId=OD-1042` and retried with `orderId=OD-2048` must be rejected as an **intent conflict**, never returning a cached old result by mistake.
 
-### Ví dụ bản ghi sự kiện tối thiểu
+### Minimal Event Record Example
 
 ```json
 {
@@ -101,15 +101,15 @@ Cần ràng buộc thêm `tenant_id`, `operation`, `logical_key` và bản tóm 
   "argsDigest": "sha256-of-canonical-validated-args",
   "errorCode": "UPSTREAM_READ_TIMEOUT",
   "providerReference": null,
-  "resultSummary": "Đã gửi request; chưa xác minh được hiệu ứng"
+  "resultSummary": "Request sent; effect not yet verified"
 }
 ```
 
-Các giá trị mẫu chỉ minh họa **schema audit do ứng dụng tự định nghĩa**; `argsDigest` biểu thị việc băm đối số đã chuẩn hóa, không phải cách Spring AI tự động tạo hash. Với thông tin có tập giá trị nhỏ, hash đơn giản có thể bị dò; nếu cần đối chiếu mà không lộ giá trị, cân nhắc HMAC có khóa bảo vệ.
+The sample values merely illustrate an **application-defined audit schema**; `argsDigest` denotes hashing canonicalized arguments, not an automatic hash generated by Spring AI. For low-cardinality domains, plain hashes can be brute-forced; if matching without exposing values is required, consider a keyed HMAC.
 
-## 5. Thiết kế kho hành động bền vững
+## 5. Designing a Durable Action Store
 
-Tối thiểu nên có **bản ghi định danh hành động**, **log sự kiện append-only**, và nếu xử lý bất đồng bộ thì **outbox**. Ví dụ PostgreSQL giản lược:
+At minimum, include an **action identity record**, an **append-only event log**, and if processed asynchronously, an **outbox**. Simplified PostgreSQL example:
 
 ```sql
 CREATE TABLE action_registry (
@@ -150,22 +150,22 @@ CREATE TABLE action_outbox (
 );
 ```
 
-Đây là **DDL minh họa** cho bài học, chưa bao gồm đầy đủ chỉ mục vận hành, chính sách lưu trữ, khóa ngoại tenant và cơ chế lock/lease. Ở ứng dụng thật, `action_registry` có thể có `version` (optimistic locking), `next_retry_at`, `lease_owner`, `lease_until`, `last_error_code` và thời hạn đối soát.
+This is **illustrative DDL** for the lesson, omitting full operational indexes, retention policies, tenant foreign keys, and lock/lease mechanics. In a real application, `action_registry` may add `version` (optimistic locking), `next_retry_at`, `lease_owner`, `lease_until`, `last_error_code`, and reconciliation deadlines.
 
-**Bốn bất biến dữ liệu cần giữ:**
+**Four data invariants to maintain:**
 
-1. Trong cùng tenant và cùng `logical_key`, chỉ có **một** hành động logic được tạo. DB unique constraint phải là chốt cuối, không dựa vào “check rồi insert” ở bộ nhớ.
-2. Mỗi lần đổi trạng thái phải **append sự kiện** tương ứng và cập nhật projection trong **cùng transaction DB**. Thứ tự `sequence_no` được cấp phát khi giữ khóa hoặc qua cơ chế đảm bảo không va chạm.
-3. Không ghi `SUCCEEDED` chỉ vì `HTTP 200` hoặc mô hình khẳng định thành công; kiểm tra ngữ nghĩa phản hồi và trạng thái commit phía provider.
-4. Log phải đủ để phục hồi và đối soát, nhưng không tùy tiện lưu token, nội dung prompt, mật khẩu, PII hay payload nhạy cảm nguyên văn.
+1. Within the same tenant and `logical_key`, only **one** logical action can be created. The DB unique constraint must be the final gate, never an in-memory "check-then-insert".
+2. Every state transition must **append the corresponding event** and update the projection in **the same DB transaction**. Allocate `sequence_no` while holding a lock or via a collision-free mechanism.
+3. Never record `SUCCEEDED` merely because of `HTTP 200` or the model claiming success; verify response semantics and provider-side commit status.
+4. Logs must suffice for recovery and reconciliation, yet never casually store tokens, prompt bodies, passwords, PII, or raw sensitive payloads.
 
-**Ai được thay đổi ledger?** Chỉ lớp nghiệp vụ phía server chạy bằng service identity có quyền; model chỉ được *đề nghị* công cụ qua schema. Muốn bảo vệ vết audit, thiết lập role DB hạn chế update/delete trên `action_event`, backup và chính sách chống sửa đổi, hoặc chuyển event sang kho append-only có kiểm soát thay đổi.
+**Who may modify the ledger?** Only the server-side domain layer running under an authorized service identity; the model may only *propose* tools via schema. To protect audit trails, configure DB roles restricting updates/deletes on `action_event`, backups, and tamper-resistance policies, or stream events to a change-controlled append-only store.
 
-## 6. Đưa ngữ cảnh đáng tin vào `@Tool` trong Spring AI 2.1
+## 6. Passing Trusted Context into `@Tool` in Spring AI 2.1
 
-Trong Spring AI 2.1, `ChatClient` có `ToolCallingAdvisor` tự đăng ký và dùng `ToolCallingManager` để tìm `ToolCallback`, thực thi tool, đưa kết quả về mô hình rồi lặp khi cần. `ChatModel.call()` cấp thấp **không tự thực thi** tool. Vì thế nếu dùng `ChatClient`, điểm ghi audit nghiệp vụ đáng tin cậy nhất là **ngay trong lớp thực thi tool/service**, trước và sau side effect; chỉ quan sát advisor chưa đủ để biết external commit. [1][6]
+In Spring AI 2.1, `ChatClient` auto-registers `ToolCallingAdvisor` and uses `ToolCallingManager` to resolve `ToolCallback`s, execute tools, return results to the model, and loop as needed. Low-level `ChatModel.call()` **does not auto-execute** tools. Thus when using `ChatClient`, the most reliable point to record business audits is **directly inside the tool/service execution layer**, before and after side effects; advisor observation alone cannot confirm external commits. [1][6]
 
-Bên dưới, `ShipmentActions` và `ShipmentReceipt` là **class nghiệp vụ ứng dụng tự triển khai**. Dấu vết bền vững và chống retry nằm trong `ShipmentActions.createOnce(...)`, **không được Spring AI tự cấp sẵn**.
+Below, `ShipmentActions` and `ShipmentReceipt` are **application-implemented domain classes**. Durable trail persistence and retry deduplication reside inside `ShipmentActions.createOnce(...)`, **not provided automatically by Spring AI**.
 
 ```java
 import java.util.Map;
@@ -185,10 +185,10 @@ final class ShipmentTools {
 
     @Tool(
         name = "create_shipment",
-        description = "Tạo vận đơn cho đơn hàng đã được người dùng phê duyệt"
+        description = "Create a shipment for an order approved by the user"
     )
     public ShipmentReceipt createShipment(
-        @ToolParam(description = "Mã đơn hàng cần tạo vận đơn")
+        @ToolParam(description = "Order ID requiring shipment creation")
         String orderId,
         ToolContext toolContext
     ) {
@@ -197,18 +197,18 @@ final class ShipmentTools {
         String actorId = (String) trusted.get("actorId");
         String actionId = (String) trusted.get("actionId");
 
-        // createOnce phải kiểm tra đủ 3 giá trị, quyền, approval và tham số.
+        // createOnce must validate all 3 values, permissions, approval, and parameters.
         return actions.createOnce(actionId, tenantId, actorId, orderId);
     }
 }
 ```
 
-Khi **backend đã phát hành một `actionId` và gắn nó với hành động được xác nhận**, gọi:
+Once the **backend has issued an `actionId` and bound it to the confirmed action**, invoke:
 
 ```java
-// Ví dụ: các biến này lấy từ phiên xác thực và action registry phía server.
+// Example: these variables come from the server-side auth session and action registry.
 String finalAnswer = chatClient.prompt()
-    .user("Tạo vận đơn đã được xác nhận cho đơn OD-1042.")
+    .user("Create the confirmed shipment for order OD-1042.")
     .tools(new ShipmentTools(shipmentActions))
     .toolContext(Map.of(
         "tenantId", trustedTenantId,
@@ -219,40 +219,40 @@ String finalAnswer = chatClient.prompt()
     .content();
 ```
 
-`.toolContext(...)` chuyển dữ liệu tới phía thực thi `@Tool` **mà không gửi phần context đó cho mô hình**; phù hợp với tenant, principal và `actionId` do server quản lý. **Không lấy `actionId` từ argument do mô hình tự sinh** rồi coi là đã được phép thực thi. Khi một request có thể sinh **nhiều thao tác side effect khác nhau**, không tái sử dụng cùng một `actionId` cho mọi tool call: server cần gắn từng tool call với **một action record riêng** đã được phê duyệt (chẳng hạn qua lớp điều phối thực thi/tool callback wrapper). [1]
+`.toolContext(...)` passes data to `@Tool` execution **without sending that context to the model**, making it suited for server-managed tenant, principal, and `actionId`. **Never take `actionId` from a model-generated argument** and treat it as authorized. When a single request can trigger **multiple distinct side-effecting operations**, never reuse one `actionId` across all tool calls: the server must bind each tool call to **its own approved action record** (for example via an execution-orchestrating layer or `ToolCallback` wrapper). [1]
 
-`ShipmentActions.createOnce` phải có logic kiểm soát quyền, trạng thái action và đối soát với provider. Mã ví dụ minh họa **đường thực thi đồng bộ** có idempotency và có thể trả `ShipmentReceipt` khi provider đã xác nhận. Nếu dùng **outbox bất đồng bộ** ở phần sau, tool nên trả ngay **action ID + trạng thái `QUEUED`/`PENDING`**, rồi để giao diện truy vấn trạng thái hoặc nhận thông báo khi worker hoàn thành; không trả `SUCCEEDED` sớm. Mã ví dụ không đại diện cho một hệ thống phân quyền có sẵn; nó minh họa đúng ranh giới Spring AI và code nghiệp vụ. Trong triển khai thật, thiếu bất kỳ khóa context nào phải **fail closed**; kiểm tra `tenantId` từ security principal server-side và ràng buộc `orderId` thuộc tenant.
+`ShipmentActions.createOnce` must enforce authorization, action state, and provider reconciliation. The sample illustrates a **synchronous execution path** with idempotency returning `ShipmentReceipt` once the provider confirms. When using an **asynchronous outbox** as described later, the tool should immediately return **action ID + status `QUEUED`/`PENDING`**, letting the UI poll status or receive notifications when the worker completes; never return `SUCCEEDED` prematurely. The sample does not represent an out-of-the-box authorization framework; it shows the exact boundary between Spring AI and domain code. In a real deployment, missing any context key must **fail closed**; verify `tenantId` from the server-side security principal and ensure `orderId` belongs to that tenant.
 
-### Vì sao không chỉ đặt audit trong `Advisor`?
+### Why Not Put Auditing Only Inside an `Advisor`?
 
-Một advisor có thể quan sát phản hồi mô hình, đo từng vòng và ghi “mô hình đã yêu cầu create_shipment”. Nhưng advisor không tự biết request tới provider đã commit hay chưa. Spring AI 2.1 cho phép custom advisor ở trong loop (order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER`) để quan sát từng vòng. Với thao tác thay đổi dữ liệu, vẫn phải ghi **action ledger tại transaction boundary / service adapter**. [6]
+An advisor can observe model responses, measure turns, and log "the model requested `create_shipment`". However, an advisor cannot know by itself whether the provider request committed. Spring AI 2.1 allows custom advisors inside the loop (order greater than `ToolCallingAdvisor.DEFAULT_ORDER`) to observe each round. For data-mutating operations, you must still write the **action ledger at the transaction boundary / service adapter**. [6]
 
-Nếu dùng `ToolCallback` tùy biến hoặc wrapper, đặt audit xung quanh `call(input, ToolContext)` là hợp lý cho nhiều tool; tuy vậy phải tránh ghi `SUCCEEDED` chỉ vì callback **trả về chuỗi** “OK” mà chưa xác minh hậu điều kiện nghiệp vụ.
+When using custom `ToolCallback`s or wrappers, placing auditing around `call(input, ToolContext)` works well for many tools; still, avoid recording `SUCCEEDED` just because a callback **returned the string** "OK" without verifying business postconditions.
 
-## 7. Ghi intent trước, thực thi có khóa chống trùng, đối soát sau
+## 7. Record Intent First, Execute with Duplicate Locks, Reconcile Later
 
-Kỹ thuật chủ chốt là **durable intent + idempotent execution + reconciliation**.
+The core technique is **durable intent + idempotent execution + reconciliation**.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant DB as Action ledger + Outbox
     participant W as Worker/Tool service
-    participant P as Dịch vụ vận chuyển
-    A->>DB: TX: tạo action APPROVED + outbox
-    DB-->>A: action_id bền vững
+    participant P as Shipping service
+    A->>DB: TX: create APPROVED action + outbox
+    DB-->>A: durable action_id
     W->>DB: Claim outbox; append ATTEMPT_STARTED
     W->>P: createShipment(orderId, idempotencyKey=action_id)
     P-->>W: shipmentId=SHP-881
-    W->>DB: TX: append SUCCEEDED, cập nhật projection
-    W-->>A: Lấy lại ShipmentReceipt từ ledger
-    Note over W,P: Nếu mất phản hồi: chuyển OUTCOME_UNKNOWN
-    W->>P: Tra cứu theo action_id / business key
-    P-->>W: Trạng thái có thẩm quyền
-    W->>DB: Append RECONCILED_* hoặc MANUAL_REVIEW
+    W->>DB: TX: append SUCCEEDED, update projection
+    W-->>A: Read ShipmentReceipt from ledger
+    Note over W,P: If response lost: transition to OUTCOME_UNKNOWN
+    W->>P: Query by action_id / business key
+    P-->>W: Authoritative status
+    W->>DB: Append RECONCILED_* or MANUAL_REVIEW
 ```
 
-### 7.1. Logic xử lý một action (mã giả)
+### 7.1. Processing Logic for a Single Action (Pseudocode)
 
 ```text
 createOnce(actionId, tenantId, actorId, validatedArgs):
@@ -261,9 +261,9 @@ createOnce(actionId, tenantId, actorId, validatedArgs):
     action = SELECT ... FOR UPDATE WHERE action_id = actionId
     reject if tenant/operation/argsDigest differ
     if action.state == SUCCEEDED:
-        return saved business receipt (không gọi provider)
+        return saved business receipt (do not call provider)
     if action.state == OUTCOME_UNKNOWN:
-        return REQUIRES_RECONCILIATION (không gửi lại mù quáng)
+        return REQUIRES_RECONCILIATION (do not resend blindly)
     if state is REJECTED, FAILED_FINAL or MANUAL_REVIEW:
         return domain error / operator escalation
     atomically claim action for execution and record attempt
@@ -287,79 +287,79 @@ createOnce(actionId, tenantId, actorId, validatedArgs):
   catch timeout / lost connection / uncertain 5xx:
       append OUTCOME_UNKNOWN in DB transaction
       schedule reconciliation
-      return "Đang xác minh kết quả" (không tự retry tạo mới)
+      return "Verifying outcome" (do not automatically retry creating a new one)
 ```
 
-Đây là **giả mã nghiệp vụ**, không phải API có sẵn trong `ToolCallingManager`. Một trường hợp còn khó hơn: tiến trình có thể chết ngay sau provider commit nhưng **trước khi kịp append `OUTCOME_UNKNOWN`**. Vì thế job quét `RUNNING`/lease hết hạn phải coi đây là kết quả **chưa biết** và chạy đối soát, chứ không suy ra chưa gửi request.
+This is **domain pseudocode**, not an API built into `ToolCallingManager`. A trickier case: the process may crash right after the provider commits yet **before appending `OUTCOME_UNKNOWN`**. Therefore, jobs scanning expired `RUNNING`/leases must treat them as **outcome unknown** and run reconciliation rather than assuming no request was sent.
 
-**Một lần thực thi cho một action** cần được chống tranh chấp bằng transaction, row lock/optimistic compare-and-set và lease nếu nhiều worker; không tin vào khóa trong JVM. Khi dùng idempotency key, cần kiểm tra provider có **thực sự cam kết** deduplication, phạm vi key, thời gian lưu key và cách xử lý payload khác nhau cùng key. Retry phải dùng **cùng khóa** và **cùng payload hợp lệ**.
+**Single execution per action** must be protected against races via transactions, row locks/optimistic compare-and-set, and leases across multiple workers; never trust in-JVM locks. When using idempotency keys, verify whether the provider **actually guarantees** deduplication, key scope, key retention window, and how differing payloads with the same key are handled. Retries must use the **exact same key** and **exact same valid payload**.
 
-### 7.2. Vì sao outbox quan trọng?
+### 7.2. Why Is the Outbox Important?
 
-Trường hợp local DB và hệ thống bên ngoài là hai transaction khác nhau. Nếu ghi DB `APPROVED` rồi chỉ gọi provider trực tiếp, JVM có thể crash trước khi gửi mà không còn worker biết phải tiếp tục. Nếu gọi provider trước rồi mới ghi DB, có thể tạo hiệu ứng mà không còn dấu vết durable.
+A local DB and an external system are two separate transactions. Writing `APPROVED` to the DB and only calling the provider directly lets the JVM crash before sending, with no worker knowing to resume. Calling the provider first and writing to the DB afterward can create an external effect with no durable trail.
 
-**Transactional outbox** ghi `action registry + action event + outbox message` trong **cùng một transaction DB**, rồi worker lấy outbox để dispatch. Điều này bảo đảm ý định không bị mất giữa DB commit và gửi request, **không** tự tạo ra exactly-once qua mạng. Worker có thể gửi lặp; provider cần idempotency hoặc hệ thống phải đối soát để chống hiệu ứng lặp.
+A **transactional outbox** writes `action registry + action event + outbox message` in **a single DB transaction**, and workers poll the outbox to dispatch. This guarantees intent is never lost between DB commit and request dispatch, though it does **not** magically provide exactly-once delivery over the network. Workers may redeliver; the provider must support idempotency or the system must reconcile to prevent duplicate effects.
 
-Nếu tác động nằm **trong cùng một cơ sở dữ liệu** với ledger, có thể cập nhật dữ liệu nghiệp vụ và append audit event trong **cùng transaction**, vừa commit cả hai vừa rollback cả hai. Nếu có nhiều hệ thống ngoài, cân nhắc **saga/compensating action**; hoàn tác là một hành động mới có kiểm soát, log và điều kiện phê duyệt riêng.
+If the side effect lives **in the same database** as the ledger, you can update business data and append the audit event in **the same transaction**, committing or rolling back both together. Across multiple external systems, consider a **saga/compensating action**; undoing is a new controlled action with its own logs and approval rules.
 
-## 8. Bốn “cửa sổ lỗi” cần biết cách khôi phục
+## 8. Four "Failure Windows" and How to Recover
 
-| Thời điểm lỗi | Trạng thái/bằng chứng có thể còn | Hành động khôi phục |
+| Failure Point | Remaining State / Evidence | Recovery Action |
 | --- | --- | --- |
-| Trước khi commit `APPROVED + outbox` | Chưa có action bền vững, chưa dispatch | Chỉ tái tạo intent từ yêu cầu còn hợp lệ sau khi xác thực/phê duyệt; không tự suy rằng side effect đã xảy ra |
-| Sau commit outbox, trước khi gọi provider | `QUEUED`, chưa có attempt được gửi | Worker có thể dispatch với `actionId` ổn định |
-| Sau khi provider xử lý, trước khi lưu `SUCCEEDED` | `RUNNING` hết lease hoặc `OUTCOME_UNKNOWN`; có thể đã có hiệu ứng | **Tra cứu provider theo idempotency/business key**; ghi sự kiện đối soát, không tự gọi tạo lại nếu kết quả còn mơ hồ |
-| Sau khi lưu `SUCCEEDED`, trước khi trả ChatClient/người dùng | Có `providerReference` và receipt bền vững | Trả receipt đã lưu; cập nhật hội thoại nếu cần; **không thực thi side effect lần nữa** |
+| Before committing `APPROVED + outbox` | No durable action, nothing dispatched | Recreate intent only from a still-valid request after auth/approval; never assume a side effect happened |
+| After outbox commit, before calling provider | `QUEUED`, zero attempts sent | Worker can dispatch using the stable `actionId` |
+| After provider processed, before saving `SUCCEEDED` | Expired-lease `RUNNING` or `OUTCOME_UNKNOWN`; side effect may exist | **Query provider by idempotency/business key**; record reconciliation event, never blindly recreate if ambiguous |
+| After saving `SUCCEEDED`, before returning to `ChatClient`/user | Durable `providerReference` and receipt exist | Return saved receipt; update conversation if needed; **never execute side effect again** |
 
-**Không có đối soát đáng tin?** Nếu provider không hỗ trợ idempotency và không cho tra cứu một hành động theo business key, một lỗi timeout có thể thực chất đã thành công. Đánh dấu `MANUAL_REVIEW` và yêu cầu kiểm tra bên ngoài; tuyên bố “retry an toàn” là sai về mặt kỹ thuật.
+**What if no reliable reconciliation exists?** If the provider supports neither idempotency nor querying an action by business key, a timeout might actually have succeeded. Mark `MANUAL_REVIEW` and require external verification; claiming "safe retry" is technically false.
 
-**Không có rollback toàn cục tự động:** `@Transactional` chỉ bảo vệ transaction của resource được Spring quản lý; nó không cuộn ngược HTTP request đã commit ở hệ thống ngoài. Kể cả có cơ chế bù, kết quả bù cũng có thể lỗi và cần được audit thành một action riêng.
+**No automatic global rollback:** `@Transactional` only protects Spring-managed resource transactions; it cannot roll back an HTTP request already committed on an external system. Even with compensation, compensating actions can fail and must be audited as separate actions.
 
-## 9. Quy trình khôi phục sau khi ứng dụng khởi động lại
+## 9. Recovery Workflow After Application Restart
 
-Một quy trình có thể tự động hóa theo **action ledger**, sau đó quyết định cần đưa thông tin nào vào hội thoại:
+An automated workflow can drive recovery from the **action ledger**, then decide what information belongs back in the conversation:
 
-1. **Quét** các action ở `QUEUED`, `RUNNING` quá lease, `OUTCOME_UNKNOWN`, và outbox chưa hoàn tất; lọc theo tenant và chính sách độ trễ.
-2. **Đối chiếu** projection với append-only events; cảnh báo lỗ hổng thứ tự, trạng thái bất hợp lệ, trùng logical key hoặc action không có owner.
-3. Với `QUEUED` chưa gửi, **claim lại** bằng cơ chế atomic và dispatch. Với `RUNNING` hết lease, **đừng mặc định coi là chưa tạo hiệu ứng**.
-4. Với `OUTCOME_UNKNOWN`, hỏi **hệ thống nguồn sự thật** bằng provider reference, idempotency key hoặc business key. Kết quả tìm thấy → `SUCCEEDED`; xác nhận chắc chắn không tồn tại và policy cho phép → xếp retry; không đủ thông tin → `MANUAL_REVIEW`.
-5. Với `SUCCEEDED`, đọc receipt bền vững; khi người dùng retry cùng action, trả **cùng kết quả** mà không tạo hiệu ứng mới.
-6. **Tiếp nối hội thoại** sau khi đã xử lý hiệu ứng thật. Có thể khôi phục thông điệp về trạng thái từ ledger vào session dưới dạng tool result đã xác minh; tránh phát lại `@Tool` gây thay đổi dữ liệu một lần nữa.
-7. **Kiểm tra hậu điều kiện** (ví dụ mỗi đơn chỉ có một vận đơn hiệu lực) và ghi kết quả đối soát bằng event mới. Nếu phát hiện trùng, tạo quy trình xử lý riêng có quyền và audit.
+1. **Scan** actions in `QUEUED`, expired-lease `RUNNING`, `OUTCOME_UNKNOWN`, and incomplete outbox rows; filter by tenant and age policies.
+2. **Reconcile** projections against append-only events; alert on sequence gaps, invalid states, duplicate logical keys, or ownerless actions.
+3. For unsent `QUEUED`, **re-claim** atomically and dispatch. For expired-lease `RUNNING`, **never assume no side effect occurred**.
+4. For `OUTCOME_UNKNOWN`, query the **source-of-truth system** using provider reference, idempotency key, or business key. Found → `SUCCEEDED`; confirmed nonexistent and policy permits → schedule retry; insufficient information → `MANUAL_REVIEW`.
+5. For `SUCCEEDED`, read the durable receipt; when a user retries the same action, return **the same result** without triggering a new effect.
+6. **Resume the conversation** only after real side effects are resolved. You can restore verified status messages from the ledger into the session as a verified tool result; avoid replaying a data-mutating `@Tool` again.
+7. **Check postconditions** (e.g., at most one active shipment per order) and record reconciliation outcomes as new events. If duplicates are detected, trigger a separate authorized and audited remediation workflow.
 
-Một bản ghi `SUCCEEDED` cần chứa đủ **receipt an toàn** để trả lời người dùng (như mã vận đơn, trạng thái) hoặc khóa tham chiếu để đọc lại. Nếu chỉ có dòng log “success” nhưng không biết đã tạo đối tượng nào, khả năng khôi phục bị giới hạn.
+A `SUCCEEDED` record must hold enough of a **safe receipt** to answer the user (such as shipment ID, status) or a reference key to reload it. A log line reading only "success" without knowing what object was created severely limits recovery.
 
-### Ví dụ timeline có ý nghĩa vận hành
+### Operationally Meaningful Timeline Example
 
 ```text
 08:12:30  action A1 REQUESTED, tool_call_id=call_101
 08:12:30  A1 APPROVED, actor=operator-7, orderId digest=...
-08:12:31  A1 QUEUED (transaction có outbox)
+08:12:31  A1 QUEUED (transaction with outbox)
 08:12:32  A1 ATTEMPT_STARTED, attempt=T1, trace_id=...
-08:12:33  provider tạo SHP-881
+08:12:33  provider creates SHP-881
 08:12:34  client timeout; A1 OUTCOME_UNKNOWN
-08:14:00  reconciler tra cứu provider bằng actionId A1
-08:14:01  tìm thấy SHP-881; A1 SUCCEEDED (reconciled=true)
-08:15:00  người dùng retry; model sinh call_222
-08:15:00  backend tìm lại A1 từ logical business intent
-08:15:00  trả SHP-881, external create count vẫn = 1
+08:14:00  reconciler queries provider using actionId A1
+08:14:01  found SHP-881; A1 SUCCEEDED (reconciled=true)
+08:15:00  user retries; model generates call_222
+08:15:00  backend resolves existing A1 from logical business intent
+08:15:00  returns SHP-881, external create count remains = 1
 ```
 
-Tại `08:15:00`, `tool_call_id` mới không tạo ra `actionId` mới vì nghiệp vụ xác định người dùng **retry cùng một ý định đã được phê duyệt**. Nếu người dùng cố ý tạo một vận đơn thứ hai, đó là ý định mới cần kiểm tra chính sách, không nên để bộ deduplication tự quyết sai.
+At `08:15:00`, the new `tool_call_id` does not create a new `actionId` because business logic determines the user is **retrying the same approved intent**. If the user intentionally wants a second shipment, that is a new intent requiring policy checks rather than letting deduplication silently misdecide.
 
-## 10. Lưu dấu ở đâu trong Spring AI 2.1?
+## 10. Where to Record Trails in Spring AI 2.1?
 
-### 10.1. Vòng gọi tool và nơi đặt audit
+### 10.1. Tool Loop and Audit Placement
 
-`ToolCallingAdvisor` được `DefaultChatClient` tự đăng ký, gọi `ToolCallingManager` thực thi `ToolCallback` và quay lại mô hình. Có thể dùng hook/inner advisor để quan sát từng lần model trả tool call và mỗi vòng. Tuy vậy, **thời điểm xác nhận side effect** phải được xác định trong **service adapter/callback** hoặc từ kết quả đối soát bên ngoài. [1][6]
+`ToolCallingAdvisor` is auto-registered by `DefaultChatClient`, calls `ToolCallingManager` to execute `ToolCallback`s, and returns to the model. Hooks/inner advisors can observe each model tool-call response and each turn. Still, **the point of side-effect confirmation** must be determined in the **service adapter/callback** or via external reconciliation. [1][6]
 
-Nếu chạy `ChatModel.call()` trực tiếp, ứng dụng có thể tự dùng `ToolCallingManager` và tự kiểm soát vòng gọi, nhưng lúc đó **phải tự đảm bảo các điểm ghi nhật ký và trạng thái** cho mọi nhánh (gọi thành công, lỗi, `returnDirect`, nhiều tool call, timeout). Cũng không được replay tool-result vào một lời gọi `ChatClient` mới một cách thiếu kiểm soát quyền.
+If running `ChatModel.call()` directly, the application can use `ToolCallingManager` itself and manage the loop, but then **it must enforce logging and state transitions across all branches** (success, error, `returnDirect`, multiple tool calls, timeouts). Never replay tool results into a new `ChatClient` call without authorization checks.
 
-Với hành động cần phê duyệt, `@Tool(requiresConfirmation = true)` và cơ chế confirmation của Spring AI 2.1 có thể dừng vòng tool chờ quyết định; ứng dụng vẫn phải **ghi approval có actor, thời điểm, scope và binding với actionId** để khôi phục. [1][6]
+For actions requiring approval, `@Tool(requiresConfirmation = true)` and Spring AI 2.1's confirmation mechanism can pause the tool loop pending a decision; the application must still **persist approval with actor, timestamp, scope, and binding to `actionId`** for recovery. [1][6]
 
-### 10.2. Session Memory để phục hồi ngữ cảnh hội thoại
+### 10.2. Session Memory for Conversation Context Recovery
 
-Spring AI 2.1 có `Session Memory` với event log append-only, `SessionAdvisors` và JDBC repository. Ví dụ khởi tạo từ docs:
+Spring AI 2.1 includes `Session Memory` with an append-only event log, `SessionAdvisors`, and a JDBC repository. Initialization example from docs:
 
 ```java
 @Bean
@@ -370,19 +370,19 @@ ChatClient chatClient(ChatModel chatModel, SessionService sessionService) {
 }
 
 String answer = chatClient.prompt()
-    .user("Trạng thái vận đơn vừa tạo?")
+    .user("Status of the newly created shipment?")
     .advisors(SessionAdvisors.session("session-991"))
     .call()
     .content();
 ```
 
-Để có backend JDBC, dependency là `org.springframework.ai:spring-ai-starter-model-session-jdbc`, cùng DataSource đã cấu hình; schema init ngoài môi trường embedded cần được quản lý qua migration/thuộc tính phù hợp. Lưu ý `sessionId` phải được cấp phát và ràng buộc với user/tenant ở ứng dụng, không dùng một ID chung cho mọi người. [3][5]
+For the JDBC backend, the dependency is `org.springframework.ai:spring-ai-starter-model-session-jdbc`, alongside a configured `DataSource`; schema initialization outside embedded environments must be managed via appropriate migrations/properties. Note that `sessionId` must be allocated and bound to the user/tenant in the application—never share one global ID across everyone. [3][5]
 
-**Không nhầm hai loại event:** `SessionEvent` giúp phục hồi diễn tiến hội thoại và trạng thái session; `action_event` trong bài là record nghiệp vụ do **chúng ta thiết kế**. Một session event có thể nói mô hình “đã nhận kết quả tool”, nhưng hệ thống bán hàng/vận chuyển mới xác nhận được kết quả đó có còn tồn tại hoặc đã bị hoàn tác.
+**Do not confuse the two event types:** `SessionEvent` restores conversation progression and session state; `action_event` in this lesson is a domain record **designed by us**. A session event may indicate the model "received a tool result", while the order/shipping system is what confirms whether that result still exists or was reversed.
 
-### 10.3. Correlation qua observation và tracing
+### 10.3. Correlation via Observations and Tracing
 
-Cấu hình gợi ý để giữ kín nội dung:
+Recommended configuration to keep content private:
 
 ```yaml
 spring:
@@ -400,73 +400,73 @@ spring:
         log-completion: false
 ```
 
-Các khóa quan sát Spring AI 2.1 có `spring.ai.tool.call.id`, `spring.ai.tool.definition.name` và span `execute_tool <tool-name>`. Ứng dụng nên thêm `action_id`/`attempt_id`/`tenant_id` **dưới dạng đã được kiểm soát** vào structured log và span của **service** để nối được trace và ledger. Không lấy những ID có cardinality cao làm label Prometheus metric; dùng chúng để truy vấn log/trace và dùng metric tổng hợp theo `tool_name`/`outcome`. [2][7]
+Spring AI 2.1 observation keys include `spring.ai.tool.call.id`, `spring.ai.tool.definition.name`, and the `execute_tool <tool-name>` span. The application should attach `action_id`/`attempt_id`/`tenant_id` **in controlled form** to structured logs and **service** spans so traces link to the ledger. Do not use high-cardinality IDs as Prometheus metric labels; use them to query logs/traces and use aggregate metrics by `tool_name`/`outcome`. [2][7]
 
-**Traces là công cụ tra cứu, ledger là nguồn để ra quyết định retry.** Nếu không có span vì sampling hoặc lỗi exporter nhưng `action_registry` ghi `SUCCEEDED` và provider reference được xác minh, không được coi là chưa thực thi.
+**Traces are an investigative tool; the ledger is the source for retry decisions.** If a span is missing due to sampling or exporter failure while `action_registry` shows `SUCCEEDED` and the provider reference is verified, never treat the action as unexecuted.
 
-### 10.4. Lỗi tool và kết quả bất định
+### 10.4. Tool Errors and Indeterminate Outcomes
 
-Spring AI 2.1 bọc lỗi tool bằng `ToolExecutionException`; `ToolExecutionExceptionProcessor` có thể đưa một error message lại vào mô hình hoặc ném lỗi cho caller. Mặc định, message của `RuntimeException` có thể được gửi về mô hình. Vì thế thiết kế lớp nghiệp vụ phải **ghi trạng thái thật** (kể cả `OUTCOME_UNKNOWN`) trước khi rút gọn lỗi để trả về; tránh để mô hình thấy stack trace, SQL, credential hay thông tin khách hàng. `spring.ai.tools.throw-exception-on-error=true` chuyển mọi lỗi tool cho caller quản lý, **không** tự biến lỗi thành rollback. [1]
+Spring AI 2.1 wraps tool failures in `ToolExecutionException`; `ToolExecutionExceptionProcessor` can feed an error message back to the model or throw it to the caller. By default, a `RuntimeException` message may be sent to the model. Therefore, the domain layer must **persist the true state** (including `OUTCOME_UNKNOWN`) before sanitizing an error to return; never let the model see stack traces, SQL, credentials, or customer data. `spring.ai.tools.throw-exception-on-error=true` hands all tool errors to the caller to manage, without **turning** errors into automatic rollbacks. [1]
 
-Đặc biệt, không phân loại mọi HTTP 5xx là “chưa thành công”: 500 có thể xuất hiện **sau khi** provider hoàn tất hiệu ứng, tùy hợp đồng API.
+In particular, never classify every HTTP 5xx as "not succeeded": a 500 can occur **after** the provider already committed the effect, depending on the API contract.
 
-## 11. Bảo mật, tính toàn vẹn và chi phí lưu trữ
+## 11. Security, Integrity, and Storage Cost
 
-Nhật ký khôi phục thường chứa nhiều thông tin nhạy cảm hơn log vận hành thông thường. Thiết kế thực tế nên có:
+Recovery logs often contain more sensitive information than ordinary operational logs. Practical designs should enforce:
 
-- **Ít dữ liệu nhất có ích:** lưu mã công cụ, action ID, business reference, digest/HMAC của input đã chuẩn hóa, mã lỗi, trạng thái, thời gian, chủ thể có quyền. Chỉ lưu payload nguyên văn trong kho mã hóa chuyên dụng nếu có yêu cầu điều tra rõ ràng.
-- **Ràng buộc tenant và actor:** mọi truy vấn khôi phục, xuất log, replay receipt đều kiểm tra lại tenant/user. Một `actionId` đoán được không được cấp quyền đọc hoặc thực thi.
-- **Tính toàn vẹn:** append-only events, quyền DB tối thiểu, chống sửa/xóa ngoài luồng, backup, kiểm soát người sửa, có thể dùng event hash chaining hoặc WORM storage tùy yêu cầu pháp lý.
-- **Phân quyền khôi phục:** người vận hành có thể xem sự kiện đã che nội dung; chỉ service identity được retry action; hành động bù phải qua quyền, phê duyệt và audit riêng.
-- **Thời gian lưu:** giữ ledger đủ lâu để bao phủ khoảng retry của client, retention idempotency của provider, tranh chấp nghiệp vụ và yêu cầu kiểm toán; xóa/ẩn danh dữ liệu cá nhân theo chính sách, không giữ mãi mặc định.
-- **Phân định lỗi:** lỗi validation/403 phải ghi `REJECTED`, lỗi thật chắc chắn không có hiệu ứng là `FAILED_FINAL`, còn mất kết quả hoặc network timeout là `OUTCOME_UNKNOWN`.
+- **Least useful data:** store tool code, action ID, business reference, digest/HMAC of canonicalized input, error code, state, timestamp, and authorized actor. Only store verbatim payloads in a dedicated encrypted vault when explicitly required for investigation.
+- **Tenant and actor binding:** every recovery query, log export, and receipt replay must re-verify tenant/user. Guessing an `actionId` must never grant read or execution access.
+- **Integrity:** append-only events, least-privilege DB roles, out-of-band tamper protection, backups, operator change controls, and optionally event hash chaining or WORM storage per compliance needs.
+- **Recovery authorization:** operators may view redacted events; only the service identity may retry actions; compensating actions require separate permissions, approval, and auditing.
+- **Retention:** retain the ledger long enough to cover client retry windows, provider idempotency retention, business disputes, and audit requirements; delete/anonymize personal data per policy rather than keeping it forever by default.
+- **Error classification:** validation/403 errors must record `REJECTED`, definite no-effect errors record `FAILED_FINAL`, while lost results or network timeouts record `OUTCOME_UNKNOWN`.
 
-Nếu log lưu `orderId` hoặc email dưới dạng hash thông thường, kẻ tấn công vẫn có thể thử đoán từ tập mã đơn nhỏ. HMAC với secret quản lý tốt hoặc field-level encryption phù hợp hơn khi cần đối chiếu và bảo vệ dữ liệu.
+If logs store `orderId` or email as a plain hash, attackers can still guess from small order-ID spaces. A well-managed keyed HMAC or field-level encryption is preferable when correlation and data protection are both needed.
 
-## 12. Các phép thử bắt buộc để tin vào cơ chế khôi phục
+## 12. Mandatory Tests to Trust Recovery Mechanics
 
-Thử bằng service giả có thể chủ động tạo timeout và “thành công nhưng mất response”; kiểm tra **hậu điều kiện nghiệp vụ** và event log, thay vì chỉ assert câu trả lời của mô hình.
+Test with a fake service capable of injecting timeouts and "succeeded but dropped response"; verify **business postconditions** and event logs instead of only asserting the model's answer.
 
-| Ca | Tiêm lỗi / mô phỏng | Điều kiện PASS |
+| Case | Fault Injection / Simulation | Pass Criteria |
 | --- | --- | --- |
-| A — Thông thường | Provider trả `SHP-881` và xác nhận | Có `REQUESTED→APPROVED→...→SUCCEEDED`, receipt lưu được, tạo đúng một vận đơn |
-| B — Retry trùng | Gọi cùng action 2–10 lần, kể cả tool call id khác | `provider_create_count = 1` (khi provider/idempotency hỗ trợ); trả cùng receipt |
-| C — Crash trước dispatch | Commit outbox rồi kill worker | Khởi động lại, worker xử lý tiếp và có đầy đủ event |
-| D — Crash sau provider commit | Provider tạo vận đơn rồi chặn response, kill app | Recovery xác minh bằng provider, ghi `SUCCEEDED`, không tạo lần hai |
-| E — Timeout chưa rõ | Provider không hỗ trợ tra cứu hoặc dedupe | `OUTCOME_UNKNOWN→MANUAL_REVIEW`, **không** retry mù quáng |
-| F — Sai quyền | Actor không sở hữu đơn | `REJECTED`, không có external side effect, log không lộ PII |
-| G — Sai payload với cùng actionId | Lần đầu `OD-1042`, retry `OD-2048` | Từ chối xung đột, không trả nhầm receipt |
-| H — Cạnh tranh | Hai worker cùng claim một `actionId` | Chỉ một worker sở hữu lượt xử lý; state/event không bị ghi đè |
-| I — Nhiều tool call | Mô hình gọi 2 action khác nhau trong một turn | Hai `actionId` riêng, kết quả không tráo; nếu cùng action thì dedupe đúng |
-| J — Lỗi sau lưu thành công | `SUCCEEDED` đã commit nhưng lỗi trả người dùng | Retry nhận receipt từ ledger; provider không chạy lại |
-| K — Compensation | Tạo mới thành công rồi yêu cầu hủy hợp lệ | Có action hủy riêng, sự kiện `COMPENSATED` và bằng chứng hủy |
-| L — Thay đổi model/runtime | Cùng ý định nhưng model sinh tên/id tool khác | Backend map đúng ý định và quyền; hành động cũ không bị lặp |
+| A — Happy path | Provider returns `SHP-881` and confirms | `REQUESTED→APPROVED→...→SUCCEEDED`, receipt persisted, exactly one shipment created |
+| B — Duplicate retry | Call same action 2–10 times, even with different tool call IDs | `provider_create_count = 1` (when provider/idempotency supports it); returns same receipt |
+| C — Crash before dispatch | Commit outbox then kill worker | After restart, worker resumes processing and full events exist |
+| D — Crash after provider commit | Provider creates shipment then drops response, kill app | Recovery verifies with provider, writes `SUCCEEDED`, no second creation |
+| E — Ambiguous timeout | Provider supports neither lookup nor dedupe | `OUTCOME_UNKNOWN→MANUAL_REVIEW`, **never** retries blindly |
+| F — Unauthorized | Actor does not own order | `REJECTED`, zero external side effects, logs leak no PII |
+| G — Wrong payload with same actionId | First `OD-1042`, retry `OD-2048` | Rejects conflict, never returns wrong receipt |
+| H — Contention | Two workers claim the same `actionId` | Only one worker owns execution; state/events never overwritten |
+| I — Multiple tool calls | Model invokes 2 distinct actions in one turn | Two separate `actionId`s, results not swapped; same action dedupes properly |
+| J — Failure after commit saved | `SUCCEEDED` committed but user response failed | Retry gets receipt from ledger; provider does not run again |
+| K — Compensation | Creation succeeded then valid cancellation requested | Separate cancel action, `COMPENSATED` event, and cancellation proof |
+| L — Model/runtime change | Same intent but model produces different tool name/ID | Backend maps intent and permissions properly; old action never repeats |
 
-Một test tích hợp đáng giá là cho adapter giả xử lý yêu cầu thành công **nhưng cố ý ném timeout trước khi trả phản hồi**. Nếu code đánh dấu `FAILED_FINAL` rồi tự gửi lại mà không kiểm tra idempotency, test sẽ phát hiện trùng hiệu ứng. Ngoài ra, thử cả yêu cầu streaming: Spring AI 2.1 có các `ToolCallPart` *partial* trong streaming; không cho chạy side effect chỉ dựa trên đoạn argument đang được stream dở. [1]
+A high-value integration test has the fake adapter process a request successfully **yet deliberately throw a timeout before returning the response**. If the code marks `FAILED_FINAL` and resends automatically without checking idempotency, the test catches the duplicate side effect. Also test streaming requests: Spring AI 2.1 emits *partial* `ToolCallPart`s during streaming; never trigger side effects from partially streamed argument chunks. [1]
 
-### Bài tập thực hành: lưu lại và khôi phục một lần tạo vận đơn
+### Hands-On Exercise: Recording and Recovering a Shipment Creation
 
-1. Định nghĩa `@Tool` gọi dịch vụ vận đơn giả; cấp `tenantId`, `actorId`, `actionId` từ backend qua `ToolContext`.
-2. Tạo `action_registry` + `action_event` + `action_outbox`, lưu approval và intent trong một transaction.
-3. Cho provider giả hỗ trợ `idempotencyKey=actionId`. Ghi attempt, gọi provider, lưu provider reference sau khi được xác nhận.
-4. Tiêm sự cố “provider đã tạo nhưng client timeout”; khởi động lại worker, chạy đối soát.
-5. Dùng một lượt `ChatClient` mới để hỏi trạng thái; kết quả phải là `SHP-881` đã lưu và **số vận đơn được tạo vẫn bằng 1**.
-6. Đối chiếu theo `actionId` từ audit record đến attempt log và `traceId`, bảo đảm câu trả lời không cần đọc raw prompt hoặc suy diễn từ lời mô hình.
+1. Define a `@Tool` calling a fake shipment service; pass `tenantId`, `actorId`, and `actionId` from the backend via `ToolContext`.
+2. Create `action_registry` + `action_event` + `action_outbox`, persisting approval and intent in a single transaction.
+3. Have the fake provider support `idempotencyKey=actionId`. Record attempt, call provider, persist provider reference once confirmed.
+4. Inject "provider created shipment but client timed out"; restart the worker and run reconciliation.
+5. Use a new `ChatClient` turn to ask for status; the result must be the saved `SHP-881` and **created shipment count remains 1**.
+6. Trace by `actionId` from the audit record to attempt logs and `traceId`, confirming the answer does not require reading raw prompts or inferring from model prose.
 
-**Câu hỏi tự kiểm tra:** Nếu một trace ghi “tool execute success” nhưng không có business reference trong ledger và HTTP response bị mất, có được retry tool tạo vận đơn không? **Chưa.** Trước tiên phải đối soát nguồn sự thật và hợp đồng idempotency của provider. Trace không đủ xác nhận một hiệu ứng đã hoặc chưa commit.
+**Self-check question:** If a trace shows "tool execute success" yet the ledger has no business reference and the HTTP response was lost, may the shipment creation tool be retried? **Not yet.** First reconcile against the source of truth and the provider's idempotency contract. A trace alone cannot confirm whether an effect committed or not.
 
-## 13. Tóm tắt thiết kế và tài liệu đối chiếu
+## 13. Design Summary and References
 
-Điểm mấu chốt khi vận hành tool calling là lưu **quyết định**, **nỗ lực** và **bằng chứng hiệu ứng** thành những sự kiện có thể kiểm tra. Khi có sự cố, hệ thống phải biết khi nào **được tiếp tục**, khi nào **đã xong nên chỉ trả lại kết quả**, và khi nào **cần đối soát**. `ToolContext` mang identity/khóa tin cậy từ ứng dụng, còn `ToolCallingAdvisor` điều phối hội thoại; các thành phần đó phối hợp với action ledger và idempotency để khôi phục an toàn.
+The key to operating tool calling is recording **decisions**, **attempts**, and **effect evidence** as inspectable events. During incidents, the system must know when to **resume**, when it is **already done and should return the saved result**, and when to **reconcile**. `ToolContext` carries trusted identity/keys from the application, while `ToolCallingAdvisor` orchestrates the conversation; those components work alongside the action ledger and idempotency for safe recovery.
 
-Tài liệu chính thức (đã đối chiếu theo **Spring AI 2.1.0**, ngày 27/11/2026):
+Official documentation (verified against **Spring AI 2.1.0**, Nov 27, 2026):
 
-1. **[Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)**: trách nhiệm của ứng dụng, `@Tool`, `ToolCallback`, `ToolContext`, lỗi tool, confirmation, vòng lặp.
-2. **[Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)**: span `spring.ai.tool`, `execute_tool`, `spring.ai.tool.call.id` và cờ nội dung nhạy cảm.
-3. **[Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)**: session event log append-only, `SessionAdvisors`, `SessionService` và JDBC starter.
-4. **[Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)**: deprecation từ 2.1, giới hạn `JdbcChatMemoryRepository` với tool messages.
-5. **[Spring AI — Session JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html)**: `AI_SESSION`, `AI_SESSION_EVENT` và cơ chế lưu event.
-6. **[Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)**: vòng tool, hooks/advisor, confirmation, `returnDirect`.
-7. **[Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)**: khác biệt 1.x/2.x và thay đổi trong các tên/thuộc tính quan sát tool calling.
+1. **[Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)**: application responsibilities, `@Tool`, `ToolCallback`, `ToolContext`, tool errors, confirmation, loops.
+2. **[Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)**: `spring.ai.tool` span, `execute_tool`, `spring.ai.tool.call.id`, and sensitive content flags.
+3. **[Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)**: append-only session event log, `SessionAdvisors`, `SessionService`, and JDBC starter.
+4. **[Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)**: deprecation from 2.1, `JdbcChatMemoryRepository` limitations with tool messages.
+5. **[Spring AI — Session JDBC Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html)**: `AI_SESSION`, `AI_SESSION_EVENT`, and event persistence mechanics.
+6. **[Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)**: tool loop, hooks/advisors, confirmation, `returnDirect`.
+7. **[Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)**: 1.x/2.x differences and changes in tool calling observation names/attributes.
 
-> **Phạm vi trách nhiệm:** Bảng `action_registry`/`action_event`/`action_outbox`, các trạng thái, `ShipmentActions` và toàn bộ quy trình đối soát ở đây là **thiết kế đề xuất của ứng dụng**. Spring AI không cung cấp sẵn một hệ thống “thực thi đúng một lần + hoàn tác” cho mọi dịch vụ ngoài.
+> **Scope of responsibility:** The `action_registry`/`action_event`/`action_outbox` tables, states, `ShipmentActions`, and the entire reconciliation workflow here are an **application design proposal**. Spring AI does not provide an out-of-the-box "exactly-once execution + undo" system for arbitrary external services.

@@ -1,109 +1,109 @@
-# Vault, CredHub và kho bí mật làm backend của Config Server
+# Vault, CredHub, and Secret Stores as Config Server Backends
 
-Spring Cloud Config thường dùng Git để quản lý cấu hình có lịch sử commit, nhánh và tag. Tuy nhiên, nhiều hệ thống còn cần một nơi chuyên dụng để lưu mật khẩu, token, chứng thư và các giá trị nhạy cảm. HashiCorp Vault và Cloud Foundry CredHub là hai backend có thể tích hợp với Config Server để cung cấp các thuộc tính đó theo ứng dụng và profile.
+Spring Cloud Config typically uses Git to manage configuration with commit history, branches, and tags. However, many systems also need a dedicated place to store passwords, tokens, certificates, and sensitive values. HashiCorp Vault and Cloud Foundry CredHub are two backends that can integrate with Config Server to provide these properties by application and profile.
 
-Khi Config Server dùng một kho bí mật làm backend, nó trở thành lớp trung gian giữa ứng dụng và hệ thống quản lý secret. Config Server xác thực với Vault hoặc CredHub, đọc các giá trị được phép truy cập, rồi trả chúng về Config Client như các property source. Cách này giúp client chỉ cần kết nối tới Config Server, nhưng cũng có nghĩa Config Server trở thành một thành phần được tin cậy và phải được bảo vệ tương xứng.
+When Config Server uses a secret store as a backend, it acts as an intermediary layer between applications and the secret management system. Config Server authenticates with Vault or CredHub, reads the permitted values, and returns them to Config Clients as property sources. This allows clients to connect only to Config Server, while also making Config Server a trusted component that must be protected accordingly.
 
-Bài học này trình bày vai trò của Vault và CredHub, cách tổ chức secret theo application/profile, cách cấu hình backend, xác thực và phân quyền, vòng đời secret, các giới hạn khi dùng secret store làm nguồn cấu hình và cách chọn mô hình truy cập phù hợp.
+This lesson covers the roles of Vault and CredHub, organizing secrets by application/profile, backend configuration, authentication and authorization, secret lifecycles, limitations of using a secret store as a configuration source, and choosing the right access model.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao dùng secret manager thay cho việc lưu bí mật dạng rõ trong Git.
-- Phân biệt Config Server đọc secret hộ client với ứng dụng tự truy cập Vault/CredHub.
-- Mô tả cách Vault và CredHub ánh xạ secret thành property source.
-- Cấu hình kết nối backend ở mức cơ bản và bảo vệ danh tính của Config Server.
-- Thiết kế policy, phạm vi đọc, xoay vòng và thu hồi secret.
-- Xử lý lỗi backend, kiểm tra cấu hình trả về và lựa chọn nơi lưu từng loại thuộc tính.
+- Explain why a secret manager is used instead of storing plaintext secrets in Git.
+- Distinguish between Config Server reading secrets on behalf of clients and applications accessing Vault/CredHub directly.
+- Describe how Vault and CredHub map secrets into property sources.
+- Configure basic backend connectivity and protect Config Server's identity.
+- Design policies, read scopes, rotation, and secret revocation.
+- Handle backend errors, verify returned configuration, and choose where to store each type of property.
 
-## 1. Vì sao cần backend chuyên dụng cho bí mật?
+## 1. Why Do We Need a Dedicated Backend for Secrets?
 
-Một repository Git phù hợp để lưu cấu hình có thể review và version hóa, ví dụ:
+A Git repository is well suited for storing reviewable, versioned configuration, such as:
 
-- Mức log, timeout, giới hạn xử lý và cờ tính năng.
-- Địa chỉ dịch vụ nội bộ không nhạy cảm.
-- Tên queue, topic hoặc consumer group.
-- Quy ước cấu hình chung giữa các ứng dụng.
+- Log levels, timeouts, processing limits, and feature flags.
+- Non-sensitive internal service addresses.
+- Queue, topic, or consumer group names.
+- Shared configuration conventions across applications.
 
-Những giá trị như mật khẩu database, API token, private key, khóa ký và chứng thư cần được bảo vệ chặt hơn. Nếu commit bí mật dạng rõ vào Git, người có quyền đọc repository có thể lấy được giá trị. Lịch sử Git còn giữ lại nội dung đã xóa ở commit mới hơn. Repository private cũng không tự thay thế được hệ thống quản lý secret.
+Values like database passwords, API tokens, private keys, signing keys, and certificates require stricter protection. If plaintext secrets are committed to Git, anyone with read access to the repository can retrieve them. Git history also retains content that was deleted in later commits. Even a private repository does not replace a secret management system.
 
-Secret manager cung cấp các khả năng chuyên biệt:
+Secret managers provide specialized capabilities:
 
-- Xác thực danh tính người dùng hoặc workload.
-- Cấp quyền đọc theo đường dẫn, ứng dụng hoặc nhóm.
-- Ghi audit cho thao tác truy cập.
-- Xoay vòng, thu hồi hoặc cập nhật secret.
-- Quản lý version của dữ liệu bí mật.
-- Với một số loại secret, tạo credential động có thời hạn.
+- Authenticating user or workload identities.
+- Granting read permissions by path, application, or group.
+- Recording audit logs for access operations.
+- Rotating, revoking, or updating secrets.
+- Managing versions of sensitive data.
+- For certain secret types, generating short-lived dynamic credentials.
 
-Vault và CredHub có thể làm nguồn cung cấp thuộc tính cho Config Server. Config Server lấy dữ liệu từ backend theo request, sau đó trả về cho client. Điều này giúp giữ bí mật ngoài Git, đồng thời tận dụng cơ chế phân phối cấu hình đã có.
+Vault and CredHub can serve as property sources for Config Server. Config Server retrieves data from the backend per request and returns it to clients. This keeps secrets out of Git while leveraging the existing configuration distribution mechanism.
 
-Cần nhớ rằng sau khi Config Server trả một secret cho client, giá trị đó có thể tồn tại trong bộ nhớ ứng dụng và có thể xuất hiện trong các kênh chẩn đoán nếu không được bảo vệ. Dùng secret manager không loại bỏ trách nhiệm bảo vệ dữ liệu sau khi ứng dụng nhận được.
+Remember that once Config Server returns a secret to a client, that value exists in application memory and may appear in diagnostic channels if unprotected. Using a secret manager does not remove the responsibility to protect data after the application receives it.
 
-## 2. Hai mô hình: Config Server đọc hộ hay ứng dụng tự đọc secret?
+## 2. Two Models: Config Server as Intermediary or Direct Application Access?
 
-Có hai cách tổ chức thường gặp.
+There are two common architectural patterns.
 
-### Config Server làm trung gian
+### Config Server as Intermediary
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] -->|"Request application/profile"| B["Config Server"]
-    B -->|"Xác thực bằng workload identity"| C["Vault hoặc CredHub"]
-    C -->|"Secret được phép đọc"| B
+    A["Spring Boot Application"] -->|"Request application/profile"| B["Config Server"]
+    B -->|"Authenticate via workload identity"| C["Vault or CredHub"]
+    C -->|"Permitted secrets"| B
     B -->|"Environment / property sources"| A
 ~~~
 
-Trong mô hình này:
+In this model:
 
-1. Config Server có danh tính được cấp quyền đọc một số đường dẫn trong Vault hoặc CredHub.
-2. Config Client gọi Config Server bằng cơ chế xác thực của nền tảng.
-3. Config Server xác định application/profile và truy vấn backend.
-4. Secret được chuyển thành thuộc tính và trả về client.
-5. Ứng dụng sử dụng thuộc tính như các cấu hình Spring khác.
+1. Config Server has an identity granted read access to specific paths in Vault or CredHub.
+2. Config Clients call Config Server using the platform's authentication mechanism.
+3. Config Server resolves the application/profile and queries the backend.
+4. Secrets are converted into properties and returned to the client.
+5. The application consumes the properties like any other Spring configuration.
 
-Ưu điểm là client không cần biết endpoint, token hoặc giao thức của từng secret manager. Việc tích hợp backend tập trung ở Config Server.
+The advantage is that clients do not need to know the endpoints, tokens, or protocols of each secret manager. Backend integration is centralized in Config Server.
 
-Đổi lại, Config Server có quyền đọc nhiều secret và có thể trở thành điểm tập trung rủi ro. Nếu một tài khoản hoặc tiến trình Config Server bị xâm nhập, phạm vi ảnh hưởng phụ thuộc policy mà nó được cấp. Cần giới hạn quyền đọc theo nhu cầu, bảo vệ endpoint, dùng TLS và audit truy cập.
+In exchange, Config Server holds read access to many secrets and can become a concentrated point of risk. If a Config Server account or process is compromised, the blast radius depends on the policies granted to it. Restrict read permissions to what is needed, protect endpoints, enforce TLS, and audit access.
 
-### Ứng dụng tự truy cập secret manager
+### Applications Accessing the Secret Manager Directly
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] -->|"Cấu hình thông thường"| B["Config Server / Git"]
-    A -->|"Danh tính workload riêng"| C["Vault hoặc CredHub"]
-    C -->|"Secret theo quyền của ứng dụng"| A
+    A["Spring Boot Application"] -->|"Regular configuration"| B["Config Server / Git"]
+    A -->|"Own workload identity"| C["Vault or CredHub"]
+    C -->|"Secrets scoped to application permissions"| A
 ~~~
 
-Trong mô hình này, Config Server phân phối cấu hình thông thường; từng ứng dụng dùng danh tính riêng để truy cập secret manager trực tiếp, chẳng hạn thông qua thư viện tích hợp hoặc agent của nền tảng.
+In this model, Config Server distributes regular configuration; each application uses its own identity to access the secret manager directly, such as through an integration library or platform agent.
 
-Ưu điểm:
+Advantages:
 
-- Mỗi dịch vụ có thể chỉ được cấp quyền đọc secret của chính nó.
-- Config Server không cần giữ quyền đọc toàn bộ secret của các ứng dụng.
-- Một số hệ thống có thể dùng cơ chế lease, renewal hoặc cập nhật secret trực tiếp phù hợp hơn với vòng đời credential.
+- Each service can be granted read access only to its own secrets.
+- Config Server does not need to hold read access to every application's secrets.
+- Some systems can use leases, renewals, or direct secret updates better aligned with credential lifecycles.
 
-Đổi lại, từng ứng dụng phải cấu hình danh tính, kết nối và xử lý lỗi của secret manager. Nhóm cần chuẩn hóa cách tích hợp để tránh mỗi dịch vụ tự xây dựng một cơ chế khác nhau.
+In exchange, each application must configure its secret manager identity, connectivity, and error handling. The team must standardize integration patterns so each service does not build a different mechanism.
 
-### Chọn mô hình nào?
+### Which Model Should You Choose?
 
-| Tiêu chí | Config Server làm trung gian | Ứng dụng truy cập trực tiếp |
+| Criterion | Config Server as Intermediary | Direct Application Access |
 |---|---|---|
-| Danh tính tới secret manager | Tập trung ở Config Server | Riêng từng workload |
-| Quyền đọc | Server cần quyền trên các secret được phân phối | Có thể giới hạn theo từng ứng dụng |
-| Tích hợp client | Đơn giản hơn | Mỗi ứng dụng cần tích hợp |
-| Audit | Truy cập backend chủ yếu gắn với danh tính server; cần giữ ngữ cảnh request | Có thể gắn trực tiếp với danh tính workload |
-| Credential động và renewal | Cần xác minh backend/client có hỗ trợ vòng đời mong muốn | Thường phù hợp hơn khi ứng dụng cần quản lý lease trực tiếp |
-| Phạm vi ảnh hưởng nếu server bị xâm nhập | Có thể rộng nếu policy quá lớn | Giới hạn theo quyền của từng ứng dụng |
+| Identity to secret manager | Centralized in Config Server | Separate per workload |
+| Read permissions | Server needs permissions for all distributed secrets | Can be scoped per individual application |
+| Client integration | Simpler | Each application needs integration |
+| Auditing | Backend access is mainly tied to server identity; request context must be preserved | Tied directly to the workload identity |
+| Dynamic credentials and renewal | Must verify whether backend/client supports the desired lifecycle | Often better suited when applications must manage leases directly |
+| Blast radius if server is compromised | Potentially broad if policies are overly permissive | Limited to each application's own permissions |
 
-Không có một lựa chọn bắt buộc cho mọi hệ thống. Hãy chọn dựa trên loại secret, yêu cầu xoay vòng, phạm vi quyền và khả năng vận hành. Một hệ thống cũng có thể kết hợp cả hai mô hình: Config Server phân phối cấu hình chung, còn ứng dụng lấy credential có thời hạn trực tiếp từ Vault.
+There is no single mandatory choice for every system. Choose based on secret types, rotation requirements, permission scopes, and operational capacity. A system can also combine both models: Config Server distributes general configuration, while applications fetch short-lived credentials directly from Vault.
 
-## 3. Vault backend trong Spring Cloud Config
+## 3. Vault Backend in Spring Cloud Config
 
-HashiCorp Vault là hệ thống quản lý secret có khả năng xác thực workload, kiểm soát policy, audit và cung cấp nhiều loại secret. Spring Cloud Config Server có backend tích hợp với Vault để đọc dữ liệu từ một secrets engine, thường là Key/Value (KV).
+HashiCorp Vault is a secret management system supporting workload authentication, policy enforcement, auditing, and multiple secret types. Spring Cloud Config Server includes a Vault backend to read data from a secrets engine, typically Key/Value (KV).
 
-### Cách ánh xạ application và profile
+### Mapping Application and Profile
 
-Với Vault KV, nhóm có thể tổ chức dữ liệu theo tên ứng dụng và profile. Một quy ước minh họa:
+With Vault KV, teams can organize data by application name and profile. An illustrative convention:
 
 ~~~text
 Vault KV mount: secret
@@ -117,20 +117,20 @@ secret/
 └── inventory-service,prod
 ~~~
 
-Các tên đường dẫn chính xác phụ thuộc cấu hình backend, phiên bản Spring Cloud Config và cách đặt profile separator. Ví dụ trên dùng dấu phẩy làm dấu phân cách profile để minh họa quy ước phổ biến. Có thể cấu hình dấu phân cách khác nếu phù hợp với tổ chức.
+Exact path names depend on backend configuration, Spring Cloud Config version, and how the profile separator is set. The example above uses a comma as the profile separator to illustrate a common convention. You can configure a different separator if it fits your organization.
 
-Ý nghĩa:
+Meaning:
 
-- <code>application</code>: thuộc tính dùng chung cho các ứng dụng.
-- <code>application,prod</code>: thuộc tính dùng chung cho profile production.
-- <code>orders-service</code>: secret riêng của orders ở phạm vi mặc định.
-- <code>orders-service,prod</code>: secret riêng của orders trong profile production.
+- <code>application</code>: properties shared across applications.
+- <code>application,prod</code>: shared properties for the production profile.
+- <code>orders-service</code>: secrets specific to orders in the default scope.
+- <code>orders-service,prod</code>: secrets specific to orders in the production profile.
 
-Một request tới Config Server với application <code>orders-service</code> và profile <code>prod</code> sẽ được backend dùng để tìm các đường dẫn phù hợp. Secret tìm được được chuyển thành property source cho client.
+A request to Config Server with application <code>orders-service</code> and profile <code>prod</code> is used by the backend to look up matching paths. Found secrets are converted into property sources for the client.
 
-### Cấu hình Vault backend
+### Configuring the Vault Backend
 
-Ví dụ cấu hình cơ bản cho Config Server:
+Basic configuration example for Config Server:
 
 ~~~yaml
 server:
@@ -152,38 +152,38 @@ spring:
           token: ${CONFIG_SERVER_VAULT_TOKEN}
 ~~~
 
-Các thuộc tính quan trọng:
+Important properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| <code>host</code> | Hostname của Vault |
-| <code>port</code> | Cổng Vault |
-| <code>scheme</code> | Giao thức kết nối, production nên dùng HTTPS |
-| <code>backend</code> | Tên KV mount hoặc backend được cấu hình |
-| <code>default-key</code> | Tên khóa dùng cho cấu hình mặc định chung, thường là <code>application</code> |
-| <code>profile-separator</code> | Dấu phân cách giữa application và profile trong quy ước đường dẫn |
-| <code>kv-version</code> | Phiên bản KV engine, thường là 1 hoặc 2 |
+| <code>host</code> | Vault hostname |
+| <code>port</code> | Vault port |
+| <code>scheme</code> | Connection protocol; production should use HTTPS |
+| <code>backend</code> | Configured KV mount or backend name |
+| <code>default-key</code> | Key name used for shared default configuration, usually <code>application</code> |
+| <code>profile-separator</code> | Separator between application and profile in path conventions |
+| <code>kv-version</code> | KV engine version, usually 1 or 2 |
 
-Tên thuộc tính và các tùy chọn hỗ trợ có thể thay đổi theo phiên bản Spring Cloud Config. Hãy đối chiếu với phiên bản dependency đang dùng khi triển khai thật.
+Property names and supported options may vary by Spring Cloud Config version. Cross-check against the exact dependency version used in your deployment.
 
-Trong ví dụ này, <code>CONFIG_SERVER_VAULT_TOKEN</code> là biến môi trường của chính tiến trình Config Server. Nó được đưa vào lúc triển khai và không được commit giá trị thật vào Git. Phương thức TOKEN phù hợp cho ví dụ hoặc môi trường kiểm thử; production nên ưu tiên phương thức xác thực workload mà nền tảng hỗ trợ, với policy giới hạn quyền đọc.
+In this example, <code>CONFIG_SERVER_VAULT_TOKEN</code> is an environment variable on the Config Server process itself. It is injected at deployment time and must never have its real value committed to Git. The TOKEN method is suitable for examples or test environments; production should prefer a platform-supported workload authentication method with read-only policies.
 
-### KV version 1 và version 2
+### KV Version 1 and Version 2
 
-Vault KV có hai phiên bản thường gặp:
+Vault KV has two common versions:
 
-- **KV v1:** lưu cặp key/value đơn giản, không cung cấp version history theo cách của KV v2.
-- **KV v2:** hỗ trợ version của secret, metadata và thao tác khôi phục phiên bản theo khả năng cấu hình của Vault.
+- **KV v1:** stores simple key/value pairs without version history as in KV v2.
+- **KV v2:** supports secret versions, metadata, and version restoration depending on Vault configuration.
 
-Config Server cần được cấu hình đúng phiên bản engine. Nếu mount thực tế là KV v2 nhưng backend được khai báo là KV v1, truy vấn có thể thất bại do khác cấu trúc API. Ngược lại, khai báo nhầm KV v2 cho mount KV v1 cũng dẫn tới lỗi đọc.
+Config Server must be configured with the matching engine version. If the actual mount is KV v2 but the backend is declared as KV v1, queries can fail due to API structure differences. Conversely, declaring KV v2 for a KV v1 mount also causes read errors.
 
-Không tự thêm đoạn <code>/data/</code> vào tên backend chỉ vì API nội bộ KV v2 sử dụng đường dẫn đó. Hãy khai báo mount theo cấu hình backend mà Spring Cloud Config yêu cầu; thư viện tích hợp xử lý chi tiết API tương ứng.
+Do not manually add <code>/data/</code> to the backend name just because the internal KV v2 API uses that path segment. Declare the mount as required by Spring Cloud Config's backend settings; the integration library handles the corresponding API details.
 
-### Ví dụ dữ liệu trong Vault
+### Example Data in Vault
 
-Có thể lưu một nhóm thuộc tính không nhạy cảm cùng một secret nhạy cảm trong cùng credential path nếu policy và chủ sở hữu phù hợp. Tuy nhiên, thường nên tách theo mức độ nhạy cảm và vòng đời.
+You can store non-sensitive properties alongside a sensitive secret in the same credential path if policies and ownership align. However, separating them by sensitivity level and lifecycle is usually better.
 
-Ví dụ dữ liệu cho dịch vụ orders:
+Example data for the orders service:
 
 ~~~json
 {
@@ -193,25 +193,25 @@ Ví dụ dữ liệu cho dịch vụ orders:
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải mật khẩu để sử dụng. Config Server có thể trả các cặp key/value thành thuộc tính Spring. Ứng dụng có thể bind chúng bằng <code>@ConfigurationProperties</code> như các thuộc tính khác.
+This is illustrative data, not a password for real use. Config Server can return key/value pairs as Spring properties. Applications can bind them using <code>@ConfigurationProperties</code> just like other properties.
 
-## 4. Xác thực và policy cho Vault
+## 4. Authentication and Policies for Vault
 
-Config Server cần một danh tính riêng để đọc Vault. Danh tính này không nên là token quản trị toàn quyền.
+Config Server needs a dedicated identity to read Vault. This identity should not be a full-privilege administrative token.
 
-Vault hỗ trợ nhiều phương thức xác thực, chẳng hạn token, AppRole, Kubernetes auth hoặc các phương thức gắn với nền tảng triển khai. Chọn phương thức mà môi trường có thể cấp và xoay vòng an toàn. Tên property, enum và các trường cấu hình cụ thể phụ thuộc phiên bản Spring Cloud Config/Spring Vault.
+Vault supports multiple authentication methods, such as token, AppRole, Kubernetes auth, or platform-integrated mechanisms. Choose a method that the environment can issue and rotate securely. Exact property names, enums, and configuration fields depend on the Spring Cloud Config / Spring Vault version.
 
-Một số nguyên tắc:
+Several principles:
 
-- Dùng workload identity thay vì token cá nhân của kỹ sư.
-- Chỉ cấp quyền đọc những path Config Server cần phân phối.
-- Tách policy cho môi trường dev, staging và production.
-- Không cấp quyền tạo, sửa hoặc xóa secret nếu Config Server chỉ cần đọc.
-- Đặt thời hạn và quy trình thu hồi credential rõ ràng.
-- Bật audit ở Vault để biết danh tính nào đã truy cập path nào.
-- Không ghi token hoặc giá trị secret vào log.
+- Use a workload identity instead of an engineer's personal token.
+- Grant read permissions only on paths Config Server needs to distribute.
+- Separate policies for dev, staging, and production environments.
+- Do not grant create, update, or delete permissions if Config Server only needs to read.
+- Set clear credential lifetimes and revocation procedures.
+- Enable auditing in Vault to track which identity accessed which path.
+- Do not log tokens or secret values.
 
-Ví dụ policy chỉ cho phép đọc một số path:
+Example policy permitting read access to specific paths only:
 
 ~~~hcl
 path "secret/data/application" {
@@ -231,19 +231,19 @@ path "secret/data/orders-service,prod" {
 }
 ~~~
 
-Đây là ví dụ minh họa cho KV v2 policy path. Cần điều chỉnh path theo mount, profile separator và cách tổ chức thực tế. Với production, nên giới hạn chính xác hơn theo các đường dẫn cần thiết thay vì dùng wildcard rộng.
+This is an illustrative example for a KV v2 policy path. Adjust paths to match your actual mount, profile separator, and organization. For production, scope permissions tightly to required paths rather than using broad wildcards.
 
-Nếu Config Server phục vụ nhiều nhóm ứng dụng, không nên mặc định cấp cho một token quyền đọc toàn bộ mount. Có thể tách Config Server theo trust boundary hoặc dùng nhiều danh tính/backend mapping nếu kiến trúc và phiên bản hỗ trợ.
+If Config Server serves multiple application teams, do not grant a single token read access to an entire mount by default. You can split Config Server instances along trust boundaries or use multiple identities/backend mappings if your architecture and version support it.
 
-## 5. CredHub backend trong Spring Cloud Config
+## 5. CredHub Backend in Spring Cloud Config
 
-CredHub là dịch vụ quản lý credential thường gặp trong hệ sinh thái Cloud Foundry. Nó lưu trữ và phân phối các loại credential như password, value, JSON và certificate theo mô hình quyền truy cập của nền tảng.
+CredHub is a credential management service commonly found in the Cloud Foundry ecosystem. It stores and distributes credential types such as passwords, values, JSON, and certificates under the platform's permission model.
 
-Spring Cloud Config Server có backend tích hợp với CredHub. Config Server kết nối tới CredHub, tìm credential theo tên ứng dụng/profile và chuyển dữ liệu thành property source.
+Spring Cloud Config Server has a built-in CredHub backend. Config Server connects to CredHub, looks up credentials by application/profile name, and transforms the data into property sources.
 
-### Quy ước credential name
+### Credential Naming Conventions
 
-Một quy ước minh họa là đặt credential theo application và profile:
+An illustrative convention names credentials by application and profile:
 
 ~~~text
 /application/default
@@ -253,11 +253,11 @@ Một quy ước minh họa là đặt credential theo application và profile:
 /inventory-service/prod
 ~~~
 
-Tên và cách ánh xạ chính xác cần theo backend CredHub của phiên bản Spring Cloud Config. Không nên giả định mọi khả năng của Git như branch, tag hoặc commit đều tồn tại trong CredHub. CredHub dùng tên credential và quyền truy cập thay cho mô hình lịch sử Git.
+Exact naming and mapping rules must follow the CredHub backend in your Spring Cloud Config version. Do not assume Git capabilities like branches, tags, or commits exist in CredHub. CredHub uses credential names and access permissions instead of Git's history model.
 
-### Cấu hình CredHub backend
+### Configuring the CredHub Backend
 
-Ví dụ cấu hình endpoint:
+Endpoint configuration example:
 
 ~~~yaml
 spring:
@@ -268,9 +268,9 @@ spring:
           url: https://credhub.internal
 ~~~
 
-Config Server cần được cấu hình xác thực với CredHub theo cơ chế mà nền tảng cung cấp, thường gắn với danh tính và quyền của ứng dụng trên Cloud Foundry/UAA hoặc cấu hình OAuth2 được hỗ trợ. Không lưu access token dài hạn dạng rõ trong Git.
+Config Server must be configured to authenticate with CredHub using the platform's mechanism, typically tied to application identity and permissions on Cloud Foundry/UAA or supported OAuth2 settings. Do not store long-lived plaintext access tokens in Git.
 
-CredHub credential có thể là JSON chứa nhiều thuộc tính:
+A CredHub credential can be JSON containing multiple properties:
 
 ~~~json
 {
@@ -280,195 +280,194 @@ CredHub credential có thể là JSON chứa nhiều thuộc tính:
 }
 ~~~
 
-Backend có thể đọc JSON credential và cung cấp các phần tử như property cho Config Client. Cần kiểm tra cách đặt tên credential, kiểu credential được hỗ trợ và quy tắc mapping theo phiên bản đang dùng.
+The backend can read JSON credentials and expose elements as properties to Config Clients. Verify credential naming, supported credential types, and mapping rules for the version in use.
 
-### Khi nào CredHub phù hợp?
+### When Is CredHub Suitable?
 
-CredHub thường phù hợp khi nền tảng đã vận hành Cloud Foundry và có quy trình cấp danh tính, quyền truy cập cũng như quản lý credential qua CredHub. Nếu hệ thống đang chạy Kubernetes hoặc hạ tầng khác, Vault hoặc secret manager gắn với nền tảng đó có thể tự nhiên hơn.
+CredHub is typically suitable when the platform already runs Cloud Foundry and has identity provisioning, access control, and credential management through CredHub. If the system runs on Kubernetes or another infrastructure, Vault or a secret manager native to that platform may be a more natural fit.
 
-Không nên chọn CredHub chỉ vì tên gọi tương tự Vault. Hãy cân nhắc hệ sinh thái đang triển khai, khả năng tích hợp danh tính, audit, backup, rotation và kỹ năng vận hành của nhóm.
+Do not choose CredHub simply because it sounds similar to Vault. Consider the target ecosystem, identity integration, auditing, backups, rotation, and the team's operational skills.
 
-## 6. Tổ chức cấu hình thường và secret theo nguồn
+## 6. Organizing Regular Configuration and Secrets by Source
 
-Không nhất thiết mọi thuộc tính đều phải đặt trong secret manager. Cấu hình thường và bí mật có yêu cầu vòng đời khác nhau.
+Not every property needs to be placed in a secret manager. Regular configuration and secrets have different lifecycle requirements.
 
-Một cách chia tham khảo:
+A reference split:
 
-| Dữ liệu | Nguồn thường phù hợp | Ví dụ |
+| Data | Typical Suitable Source | Examples |
 |---|---|---|
-| Cấu hình ít nhạy cảm, cần review và lịch sử | Git | Log level, timeout mặc định, feature flag |
-| Bí mật tĩnh | Vault/CredHub | DB password, API key |
-| Chứng thư và private key | Secret manager hoặc PKI | TLS certificate, signing key |
-| Credential động, có lease | Vault hoặc dịch vụ chuyên dụng | Database user tạm thời |
-| Cấu hình theo môi trường nhưng không nhạy cảm | Git profile/label | URL nội bộ, pool size |
-| Tham chiếu tới secret | Git hoặc Config Server | Tên secret path, alias |
+| Low-sensitivity config needing review and history | Git | Log levels, default timeouts, feature flags |
+| Static secrets | Vault/CredHub | DB passwords, API keys |
+| Certificates and private keys | Secret manager or PKI | TLS certificates, signing keys |
+| Dynamic, leased credentials | Vault or dedicated service | Temporary database users |
+| Environment-specific non-sensitive config | Git profiles/labels | Internal URLs, pool sizes |
+| References to secrets | Git or Config Server | Secret path names, aliases |
 
-Khi dùng nhiều nguồn, Config Server có thể hỗ trợ composite repository để ghép cấu hình từ nhiều backend trong các cấu hình phù hợp. Cần xác định thứ tự ưu tiên và hành vi khi một backend không sẵn sàng. Nếu một secret backend lỗi, không nên để server âm thầm trả cấu hình thiếu mà ứng dụng vẫn khởi động với giá trị mặc định không an toàn.
+When using multiple sources, Config Server can support a composite repository to combine configuration from multiple backends in appropriate configurations. Define precedence order and behavior when one backend is unavailable. If a secret backend fails, do not let the server silently return incomplete configuration allowing applications to start with unsafe defaults.
 
-Một nguyên tắc quan trọng là không nhân bản bí mật giữa Git và secret manager. Git có thể lưu tên tham chiếu, path hoặc metadata không nhạy cảm; giá trị thật nằm trong hệ thống được bảo vệ.
+An important rule is never to duplicate secrets between Git and a secret manager. Git may store reference names, paths, or non-sensitive metadata; real values stay inside the protected system.
 
-## 7. Secret tĩnh, secret động và vòng đời credential
+## 7. Static Secrets, Dynamic Secrets, and Credential Lifecycles
 
-Secret manager có thể cung cấp các loại dữ liệu với vòng đời khác nhau.
+Secret managers can provide data types with different lifecycles.
 
-### Secret tĩnh
+### Static Secrets
 
-Secret tĩnh là giá trị được tạo trước và lưu lại cho đến khi được cập nhật hoặc thu hồi, ví dụ API key của nhà cung cấp hoặc mật khẩu ứng dụng. Quy trình vận hành cần:
+Static secrets are pre-created values retained until updated or revoked, such as a vendor API key or application password. Operational steps should include:
 
-1. Tạo secret trong Vault/CredHub.
-2. Cấp quyền đọc cho đúng danh tính.
-3. Xác nhận Config Server hoặc ứng dụng đọc được giá trị.
-4. Phát hành hoặc refresh ứng dụng để nạp giá trị mới.
-5. Xác nhận hoạt động bằng secret mới.
-6. Thu hồi giá trị cũ sau khi các instance đã chuyển đổi.
+1. Create the secret in Vault/CredHub.
+2. Grant read permission to the proper identity.
+3. Verify that Config Server or the application can read the value.
+4. Deploy or refresh the application to load the new value.
+5. Confirm operations succeed with the new secret.
+6. Revoke the old value after all instances have transitioned.
 
-Không nên thu hồi secret cũ trước khi biết tất cả consumer đã chuyển sang secret mới, trừ khi có sự cố bảo mật cần thu hồi khẩn cấp.
+Do not revoke an old secret before confirming all consumers have switched to the new one, unless a security incident requires emergency revocation.
 
-### Secret động
+### Dynamic Secrets
 
-Một số backend như Vault có thể tạo credential động với thời hạn hoặc lease, ví dụ tài khoản database tạm thời. Secret động có thể giảm thời gian tồn tại của credential và giúp audit rõ hơn.
+Some backends like Vault can generate dynamic credentials with a time limit or lease, such as temporary database accounts. Dynamic secrets reduce credential lifetimes and improve auditability.
 
-Tuy nhiên, Config Server chỉ đọc và phân phối property source không tự động bảo đảm ứng dụng gia hạn lease, thay credential trong connection pool hoặc đóng credential cũ đúng lúc. Nếu ứng dụng cần vòng đời động, cần xác minh backend integration có hỗ trợ lease/renewal trong phiên bản cụ thể hay không. Nếu không, nên để ứng dụng hoặc agent chuyên trách quản lý lease trực tiếp.
+However, Config Server simply reading and distributing property sources does not automatically ensure applications renew leases, swap credentials inside connection pools, or close old credentials on time. If applications require a dynamic lifecycle, verify whether the backend integration supports lease/renewal in that specific version. If not, have the application or a dedicated agent manage leases directly.
 
-Không coi một secret động như chuỗi cấu hình bất biến có thể nạp một lần khi khởi động rồi dùng mãi.
+Do not treat a dynamic secret like an immutable configuration string that can be loaded once at startup and used indefinitely.
 
-### Xoay vòng và thu hồi
+### Rotation and Revocation
 
-Khi xoay vòng secret:
+When rotating a secret:
 
-- Xác định mọi dịch vụ và instance đang sử dụng secret.
-- Tạo giá trị mới hoặc cập nhật credential theo quy trình.
-- Cập nhật nguồn cung cấp và kích hoạt refresh/redeploy phù hợp.
-- Xác nhận kết nối mới thành công trên tất cả instance.
-- Thu hồi giá trị cũ.
-- Lưu dấu vết thời gian, chủ sở hữu và kết quả xác nhận.
+- Identify every service and instance using the secret.
+- Generate the new value or update the credential according to procedure.
+- Update the source and trigger appropriate refreshes/redeploys.
+- Confirm new connections succeed across all instances.
+- Revoke the old value.
+- Record timestamps, owners, and verification results.
 
-Nếu secret đã bị lộ, ưu tiên thu hồi hoặc xoay vòng theo quy trình ứng phó sự cố. Chỉ xóa secret khỏi Git hoặc khỏi một path hiện tại là chưa đủ nếu bản sao hoặc lịch sử vẫn còn.
+If a secret has been exposed, prioritize revoking or rotating it under incident response procedures. Merely deleting a secret from Git or from a current path is insufficient if copies or history remain.
 
-## 8. Bảo vệ đường truyền và Config Server
+## 8. Securing Transport and Config Server
 
-Trong mô hình Config Server làm trung gian, secret được đọc từ backend rồi gửi qua HTTP response cho client. Vì vậy cần bảo vệ cả hai chặng:
+In the intermediary Config Server model, secrets are read from the backend and sent to clients over HTTP responses. Therefore, protect both hops:
 
-1. Config Server tới Vault/CredHub.
-2. Config Client tới Config Server.
+1. Config Server to Vault/CredHub.
+2. Config Client to Config Server.
 
-Dùng HTTPS và xác minh chứng thư ở cả hai kết nối. Nếu backend yêu cầu mutual TLS, quản lý keystore/truststore và private key theo cơ chế secret của nền tảng. Không tắt kiểm tra chứng thư để xử lý lỗi tạm thời.
+Use HTTPS and certificate verification on both connections. If the backend requires mutual TLS, manage keystores/truststores and private keys through the platform's secret mechanism. Never disable certificate validation as a temporary workaround.
 
-Ở phía Config Server:
+On the Config Server side:
 
-- Bảo vệ endpoint cấu hình bằng xác thực và phân quyền.
-- Chỉ cho phép client đọc đúng phạm vi ứng dụng cần thiết.
-- Giới hạn truy cập mạng tới Config Server.
-- Bảo vệ log, heap dump, trace và endpoint Actuator.
-- Không trả secret cho client không được phép.
-- Tách danh tính đọc Vault/CredHub khỏi danh tính quản trị máy chủ.
-- Bật audit ở secret manager và lưu log truy cập Config Server.
+- Protect configuration endpoints with authentication and authorization.
+- Allow clients to read only their required application scopes.
+- Restrict network access to Config Server.
+- Protect logs, heap dumps, traces, and Actuator endpoints.
+- Never return secrets to unauthorized clients.
+- Separate the identity that reads Vault/CredHub from server administration identities.
+- Enable auditing in the secret manager and retain Config Server access logs.
 
-Ở phía client:
+On the client side:
 
-- Chỉ cấp quyền đọc cấu hình cho workload hợp lệ.
-- Không ghi secret vào log hoặc exception.
-- Giới hạn quyền truy cập process, container, debug endpoint và heap dump.
-- Không đưa giá trị bí mật vào metric label, tracing tag hoặc thông báo lỗi.
-- Xử lý cấu hình thiếu secret như lỗi khởi động nếu secret là bắt buộc.
+- Grant configuration read access only to legitimate workloads.
+- Do not write secrets into logs or exceptions.
+- Restrict access to processes, containers, debug endpoints, and heap dumps.
+- Never place secret values in metric labels, tracing tags, or error messages.
+- Treat missing required secrets as startup failures.
 
-TLS bảo vệ đường truyền, nhưng không thay thế authorization. Một client đã xác thực vẫn cần quyền chỉ đọc đúng cấu hình của nó.
+TLS protects data in transit, but it does not replace authorization. An authenticated client still needs permission limited strictly to its own configuration.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Diagnostic Steps |
 |---|---|---|
-| Config Server không kết nối được Vault | DNS, route, port, TLS hoặc Vault seal/unavailable | Kiểm tra kết nối từ chính Config Server và trạng thái Vault |
-| HTTP 403 từ Vault | Policy không cho đọc path hoặc token sai phạm vi | Xem audit log và policy của danh tính server |
-| Không tìm thấy secret | Sai backend mount, path, application/profile hoặc key | Đối chiếu quy ước tên và dữ liệu trong secret store |
-| KV v1/v2 lỗi | Cấu hình sai phiên bản engine | Xác nhận mount thực tế và thuộc tính kv-version |
-| Config Server khởi động được nhưng request thất bại | Backend chỉ được truy cập khi có request hoặc credential hết hạn | Đối chiếu log theo request ID |
-| Config Client nhận thiếu thuộc tính | Credential JSON/path thiếu khóa hoặc mapping sai | Kiểm tra property source và validation của client |
-| Secret cũ vẫn được dùng | Client chưa refresh/redeploy hoặc cache/bean giữ giá trị cũ | Xác nhận thời điểm nạp và giá trị trong từng instance |
-| Một số instance đọc được, số khác lỗi | Credential hoặc truststore không đồng nhất | So sánh cấu hình runtime của từng replica |
-| CredHub trả 401/403 | Danh tính OAuth/UAA hoặc quyền credential không hợp lệ | Kiểm tra binding, token lifecycle và permission |
-| Ứng dụng lỗi sau rotation | Secret mới chưa được cấp đồng bộ hoặc consumer chưa nạp | Kiểm tra thứ tự rotation, refresh và kết nối mới |
+| Config Server cannot connect to Vault | DNS, routing, port, TLS, or Vault sealed/unavailable | Check connectivity from Config Server itself and Vault status |
+| HTTP 403 from Vault | Policy denies path read or token has wrong scope | Check audit logs and policies for the server identity |
+| Secret not found | Wrong backend mount, path, application/profile, or key | Cross-check naming conventions and data in the secret store |
+| KV v1/v2 error | Wrong engine version configured | Confirm actual mount type and the `kv-version` property |
+| Config Server starts but requests fail | Backend accessed only on request or credentials expired | Inspect logs by request ID |
+| Config Client receives missing properties | Credential JSON/path missing keys or wrong mapping | Inspect property sources and client validation |
+| Old secret is still in use | Client has not refreshed/redeployed or cache/bean holds old value | Verify load time and effective values on each instance |
+| Some instances succeed while others fail | Inconsistent credentials or truststores | Compare runtime configuration across replicas |
+| CredHub returns 401/403 | Invalid OAuth/UAA identity or credential permission | Check bindings, token lifecycle, and permissions |
+| Application fails after rotation | New secret not propagated consistently or consumer did not reload | Check rotation order, refresh, and new connections |
 
-Quy trình điều tra nên đi theo thứ tự:
+Investigation should proceed in order:
 
-1. Xác nhận client đang yêu cầu đúng application, profile và label.
-2. Gọi endpoint Config Server và xem property source nào được trả về, tránh in secret ra màn hình chia sẻ.
-3. Xác định lỗi nằm ở Config Server hay ở backend.
-4. Kiểm tra danh tính mà Config Server sử dụng để truy cập secret store.
-5. Kiểm tra policy, path, loại engine và version.
-6. Xác nhận client đã nạp và bind giá trị mới.
-7. Sau khi khôi phục, kiểm tra tất cả replica và thu hồi credential cũ nếu cần.
+1. Confirm the client is requesting the right application, profile, and label.
+2. Call the Config Server endpoint and see which property sources are returned, avoiding printing secrets on shared screens.
+3. Determine whether the error occurs at Config Server or at the backend.
+4. Check the identity Config Server uses to access the secret store.
+5. Check policies, paths, engine type, and version.
+6. Confirm the client loaded and bound the new value.
+7. After recovery, inspect all replicas and revoke old credentials if needed.
 
-Không nên thử đọc secret bằng tài khoản quản trị cá nhân rồi kết luận service account của Config Server có quyền. Hãy kiểm tra bằng đúng danh tính runtime và ghi nhận audit.
+Do not test reading a secret with a personal admin account and conclude that Config Server's service account has access. Test using the exact runtime identity and record audit trails.
 
-## 10. Thiết kế dự phòng khi secret backend không sẵn sàng
+## 10. Designing Fallbacks When the Secret Backend Is Unavailable
 
-Secret backend có thể gặp lỗi mạng, bảo trì, hết hạn credential hoặc sự cố dịch vụ. Cần quyết định trước ứng dụng sẽ phản ứng ra sao.
+A secret backend may experience network failures, maintenance, expired credentials, or service outages. Decide in advance how applications should react.
 
-Với thuộc tính bắt buộc như DB password, signing key hoặc API token, thiếu secret nên làm ứng dụng không sẵn sàng hoặc không khởi động. Dùng một giá trị mặc định rỗng hoặc giả có thể khiến lỗi xuất hiện muộn hơn và khó chẩn đoán.
+For required properties such as DB passwords, signing keys, or API tokens, missing secrets should prevent the application from becoming ready or starting up. Using an empty or dummy default value can cause failures to surface later and become harder to diagnose.
 
-Với thuộc tính tùy chọn, có thể dùng fallback đã được phê duyệt nếu hành vi đó an toàn. Không dùng fallback để che lỗi backend khi dịch vụ cần bí mật để hoạt động.
+For optional properties, an approved fallback can be used if that behavior is safe. Never use fallbacks to mask backend errors when a service needs the secret to operate.
 
-Các điểm cần thiết kế:
+Areas to design:
 
-- Timeout và retry có giới hạn cho kết nối backend.
-- Chính sách fail-fast khi secret bắt buộc không thể lấy.
-- Health/readiness phản ánh khả năng cung cấp cấu hình cần thiết.
-- Cảnh báo khi credential gần hết hạn hoặc backend không phản hồi.
-- Kế hoạch khôi phục và rollback secret.
-- Hành vi của ứng dụng khi secret được xoay vòng trong lúc đang chạy.
+- Bounded timeouts and retries for backend connections.
+- Fail-fast policy when required secrets cannot be fetched.
+- Health/readiness reflecting the ability to provide required configuration.
+- Alerts when credentials near expiration or the backend becomes unresponsive.
+- Secret recovery and rollback plans.
+- Application behavior when secrets are rotated while running.
 
-Không mặc định rằng Config Server sẽ luôn phục vụ bản secret cũ khi backend mất kết nối. Hành vi phụ thuộc backend, cache, phiên bản và cấu hình cụ thể. Nếu cần stale-value fallback, phải thiết kế và kiểm thử rõ ràng, bao gồm giới hạn thời gian và rủi ro bảo mật.
+Do not assume Config Server will always serve cached old secrets when the backend loses connectivity. Behavior depends on the specific backend, caching, version, and configuration. If stale-value fallback is needed, design and test it explicitly, including time limits and security risks.
 
-## 11. Kiểm thử tích hợp và vận hành
+## 11. Integration and Operational Testing
 
-Trước khi đưa backend secret vào production, nên kiểm tra cả đường đọc và quyền truy cập.
+Before moving a secret backend into production, test both read paths and access controls.
 
-### Kiểm thử chức năng
+### Functional Testing
 
-- Config Server kết nối được tới đúng Vault mount hoặc CredHub endpoint.
-- Request theo application/profile trả đúng property source.
-- Cấu hình chung và cấu hình riêng được ghép theo mong đợi.
-- Secret không có quyền đọc bị từ chối.
-- Secret bắt buộc bị thiếu khiến client validation thất bại.
-- Thay đổi secret được nạp sau refresh/redeploy theo cơ chế đã chọn.
-- Client không có quyền không thể đọc cấu hình của ứng dụng khác.
+- Config Server connects to the correct Vault mount or CredHub endpoint.
+- Requests by application/profile return the expected property sources.
+- Shared and specific configurations merge as expected.
+- Unauthorized secret reads are denied.
+- Missing required secrets cause client validation to fail.
+- Secret changes are picked up after refresh/redeploy via the chosen mechanism.
+- Unauthorized clients cannot read another application's configuration.
 
-### Kiểm thử bảo mật
+### Security Testing
 
-- Config Server dùng workload identity thay vì tài khoản cá nhân.
-- Policy chỉ cho phép đọc path cần thiết.
-- TLS được xác minh ở cả hai chặng.
-- Token và secret không xuất hiện trong log.
-- Endpoint Actuator được giới hạn.
-- Audit log ghi nhận danh tính và đường dẫn truy cập.
-- Xoay vòng và thu hồi secret đã được diễn tập.
+- Config Server uses a workload identity rather than personal accounts.
+- Policies allow reading only the required paths.
+- TLS is verified on both hops.
+- Tokens and secrets do not appear in logs.
+- Actuator endpoints are restricted.
+- Audit logs record the accessing identity and paths.
+- Secret rotation and revocation have been rehearsed.
 
-### Kiểm thử khả năng phục hồi
+### Resilience Testing
 
-- Backend tạm thời không phản hồi.
-- Credential hết hạn hoặc bị thu hồi.
-- Một Config Server replica mất kết nối tới secret store.
-- Secret được xoay vòng trong khi nhiều client đang chạy.
-- Ứng dụng khởi động khi secret bắt buộc bị thiếu.
+- Backend temporarily unresponsive.
+- Expired or revoked credentials.
+- One Config Server replica loses connectivity to the secret store.
+- Secret rotated while multiple clients are running.
+- Application starts up when a required secret is missing.
 
-Kết quả kiểm thử cần thể hiện rõ ứng dụng fail-fast hay dùng fallback, thời gian phát hiện lỗi, phạm vi ảnh hưởng và cách khôi phục. Chỉ kiểm tra HTTP 200 từ Config Server là chưa đủ; phải xác nhận ứng dụng nhận đúng thuộc tính và kết nối được tới tài nguyên cần thiết.
+Test results must clearly show whether applications fail fast or fall back, time to error detection, blast radius, and recovery steps. Checking HTTP 200 from Config Server alone is insufficient; verify that applications receive the right properties and can connect to required resources.
 
-## 12. Checklist thiết kế Vault/CredHub backend
+## 12. Vault/CredHub Backend Design Checklist
 
-- [ ] Đã chọn rõ Config Server làm trung gian hay từng ứng dụng truy cập secret manager trực tiếp.
-- [ ] Đã chọn Vault hoặc CredHub phù hợp với nền tảng và khả năng vận hành.
-- [ ] Đã thống nhất quy ước path/credential name theo application và profile.
-- [ ] Đã cấu hình đúng Vault mount và KV version nếu dùng Vault.
-- [ ] Đã xác minh khả năng hỗ trợ profile, label và mapping của backend theo phiên bản.
-- [ ] Config Server dùng workload identity và policy chỉ đọc đúng secret cần thiết.
-- [ ] Client tới Config Server và Config Server tới backend đều dùng TLS.
-- [ ] Không lưu token, password hoặc private key dạng rõ trong Git.
-- [ ] Có audit, rotation, revoke và chủ sở hữu cho mỗi secret.
-- [ ] Đã xác định secret nào là tĩnh, secret nào có lease/renewal.
-- [ ] Đã kiểm thử lỗi backend, thiếu secret và hành vi fail-fast/fallback.
-- [ ] Đã xác nhận refresh/redeploy cập nhật giá trị trên mọi instance.
-- [ ] Log, Actuator, trace và heap dump không làm lộ secret.
+- [ ] Explicitly decided between Config Server as intermediary or direct secret manager access per application.
+- [ ] Selected Vault or CredHub matching the platform and operational capabilities.
+- [ ] Agreed on path/credential naming conventions by application and profile.
+- [ ] Configured the right Vault mount and KV version if using Vault.
+- [ ] Verified backend support for profiles, labels, and mappings in the target version.
+- [ ] Config Server uses a workload identity and read-only policies scoped to required secrets.
+- [ ] Both client-to-Config-Server and Config-Server-to-backend connections use TLS.
+- [ ] No plaintext tokens, passwords, or private keys stored in Git.
+- [ ] Auditing, rotation, revocation, and ownership defined for each secret.
+- [ ] Identified which secrets are static and which require leases/renewals.
+- [ ] Tested backend failures, missing secrets, and fail-fast/fallback behavior.
+- [ ] Verified that refresh/redeploy updates values across all instances.
+- [ ] Logs, Actuator, traces, and heap dumps do not leak secrets.
 
-Vault và CredHub giúp đưa bí mật ra khỏi repository cấu hình và cung cấp cơ chế xác thực, phân quyền, audit cùng vòng đời secret. Khi tích hợp chúng với Spring Cloud Config, nhóm cần xác định rõ Config Server hay ứng dụng là bên truy cập backend, giới hạn quyền theo nhu cầu và kiểm soát việc phân phối giá trị tới client. Kết hợp secret manager với validation, TLS, rotation và kiểm thử phục hồi giúp cấu hình tập trung vận hành an toàn và nhất quán.
-
+Vault and CredHub keep secrets out of configuration repositories and provide authentication, authorization, auditing, and secret lifecycle management. When integrating them with Spring Cloud Config, the team must clarify whether Config Server or applications access the backend, restrict permissions as needed, and control value distribution to clients. Combining a secret manager with validation, TLS, rotation, and resilience testing keeps centralized configuration secure and consistent in operation.

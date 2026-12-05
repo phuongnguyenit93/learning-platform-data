@@ -1,40 +1,40 @@
-# Liên kết evaluation run ID với request ID hoặc trace ID
+# Correlating Evaluation Run ID with Request ID or Trace ID
 
-## 1. Vì sao cần liên kết các ID?
+## 1. Why Do We Need to Correlate IDs?
 
-Trong ứng dụng Spring AI, một request của người dùng có thể tạo câu trả lời, truy xuất tài liệu, gọi tool và sau đó được evaluator chấm bất đồng bộ. Một evaluation run có thể chứa hàng trăm hoặc hàng nghìn evaluation jobs. Khi có lỗi, nhóm vận hành cần đi từ một verdict bất thường tới request đã sinh answer, trace của request, các model/tool operation và lần chạy evaluator tương ứng.
+In a Spring AI application, a user request may generate an answer, retrieve documents, invoke tools, and later be scored asynchronously by an evaluator. A single evaluation run can contain hundreds or thousands of evaluation jobs. When an issue occurs, the operations team needs to trace from an anomalous verdict back to the request that produced the answer, the request's trace, the model/tool operations, and the corresponding evaluator execution.
 
-Nếu chỉ lưu một ID, việc điều tra sẽ bị đứt đoạn:
+If only a single ID is stored, investigations hit dead ends:
 
-- Request ID giúp tìm request trong log/API gateway nhưng không mô tả toàn bộ quan hệ distributed tracing.
-- Trace ID giúp truy vấn một distributed trace nhưng có thể không tồn tại nếu request không được instrument hoặc trace bị unsampled.
-- Evaluation run ID gom một tập evaluation jobs theo một lần chạy, dataset hoặc thí nghiệm.
-- Evaluation job ID định danh một lần chấm cụ thể cho một answer/case/evaluator.
-- Evaluation result ID định danh record kết quả đã lưu.
+- Request ID helps locate a request in logs or the API gateway, but does not describe full distributed tracing relationships.
+- Trace ID queries a distributed trace, but may not exist if the request was not instrumented or the trace was unsampled.
+- Evaluation run ID groups a set of evaluation jobs by run, dataset, or experiment.
+- Evaluation job ID identifies a specific scoring task for an answer/case/evaluator.
+- Evaluation result ID identifies a persisted result record.
 
-Bài **“Liên kết evaluation run ID với request ID hoặc trace ID”** thuộc chương **Quan sát tùy chỉnh** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **“Correlating Evaluation Run ID with Request ID or Trace ID”** belongs to the **Custom Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. This module covers evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; as well as tracking metrics, traces, cost, and latency to pinpoint causes of quality degradation across prompt, model, and pipeline versions.
 
-Mục tiêu là thiết kế correlation xuyên suốt từ request tới evaluation result, kể cả khi evaluator chạy qua queue và worker riêng, đồng thời giữ đúng semantics của từng loại ID.
+The goal is to design end-to-end correlation from request to evaluation result—even when evaluators run via queues and separate workers—while preserving the exact semantics of each ID type.
 
-## 2. Phân biệt request ID, trace ID, evaluation run ID và job ID
+## 2. Distinguishing Request ID, Trace ID, Evaluation Run ID, and Job ID
 
-| ID | Phạm vi | Ai tạo | Dùng để |
+| ID | Scope | Created by | Used for |
 | --- | --- | --- | --- |
-| Request ID | Một request nghiệp vụ/API | API gateway hoặc application | Tra cứu log, hỗ trợ và audit request |
-| Trace ID | Một distributed trace | Tracing SDK/instrumentation | Gom các span thuộc cùng trace |
-| Span ID | Một operation trong trace | Tracing SDK | Xác định span cha/con |
-| Evaluation Run ID | Một lần chạy đánh giá gồm nhiều case/jobs | Evaluation orchestrator | Gom kết quả theo experiment/batch |
-| Evaluation Job ID | Một tác vụ chấm cụ thể | Evaluation orchestrator | Retry, lease, state và idempotency |
-| Evaluation Result ID | Một record kết quả | Result store/application | Định danh kết quả đã commit |
-| Dataset Case ID | Một case trong dataset | Dataset registry | So sánh cùng input qua các run |
+| Request ID | One business/API request | API gateway or application | Log lookup, support, and request auditing |
+| Trace ID | One distributed trace | Tracing SDK/instrumentation | Grouping spans belonging to the same trace |
+| Span ID | One operation within a trace | Tracing SDK | Identifying parent/child spans |
+| Evaluation Run ID | One evaluation execution spanning multiple cases/jobs | Evaluation orchestrator | Grouping results by experiment/batch |
+| Evaluation Job ID | One specific scoring task | Evaluation orchestrator | Retries, leases, state, and idempotency |
+| Evaluation Result ID | One result record | Result store/application | Identifying a committed result |
+| Dataset Case ID | One case in a dataset | Dataset registry | Comparing the same input across runs |
 
-Các ID không thay thế lẫn nhau. Một request có thể không tạo evaluation job; một evaluation job có thể được chạy lại trên một answer cũ; một run có thể gồm nhiều request và nhiều job. Một request cũng có thể tạo nhiều trace nếu các operation bất đồng bộ tách thành trace riêng.
+These IDs are not interchangeable. A request might not spawn an evaluation job; an evaluation job can be re-run on an older answer; a run can span many requests and many jobs. One request can also spawn multiple traces if asynchronous operations split into separate traces.
 
-Trace ID không phải business identifier. Không dùng trace ID làm khóa chính cho evaluation result hoặc idempotency key. Trace có thể không được lấy mẫu, bị thay đổi qua ranh giới hệ thống hoặc không còn được giữ theo retention.
+Trace ID is not a business identifier. Do not use trace ID as the primary key for an evaluation result or as an idempotency key. Traces may be unsampled, altered across system boundaries, or expired under retention policies.
 
-## 3. Mô hình quan hệ giữa các ID
+## 3. Relationship Model Between IDs
 
-Một mô hình phổ biến:
+A common model:
 
 ```mermaid
 flowchart TD
@@ -53,40 +53,40 @@ flowchart TD
     DS2["Dataset Case ID"] --> EJ2
 ```
 
-Trong ví dụ, run chứa hai jobs; mỗi job tham chiếu answer được tạo bởi một request. Quan hệ thực tế nên được lưu bằng foreign key/reference rõ ràng, không suy ra từ chuỗi ID hoặc timestamp gần nhau.
+In this example, a run contains multiple jobs; each job references an answer produced by a request. Actual relationships should be stored via explicit foreign keys/references, never inferred from ID substrings or nearby timestamps.
 
-Nếu một answer được đánh giá nhiều lần bằng rubric khác nhau, có thể có nhiều evaluation jobs cùng tham chiếu một generation artifact. Nếu một request tạo nhiều answer, cần thêm generation artifact ID hoặc response ID để phân biệt.
+If an answer is evaluated multiple times under different rubrics, multiple evaluation jobs can reference the same generation artifact. If a single request produces multiple answers, add a generation artifact ID or response ID to distinguish them.
 
-## 4. Chọn correlation contract trước khi triển khai
+## 4. Choosing a Correlation Contract Before Implementing
 
-Một correlation contract cần trả lời:
+A correlation contract should answer:
 
-1. Ai tạo request ID và có chấp nhận ID do client gửi không?
-2. Ai tạo trace ID và cách truyền W3C Trace Context?
-3. Evaluation run bắt đầu ở API, scheduler hay experiment orchestrator?
-4. Một job đại diện cho một case, một answer hay một evaluator?
-5. Khi retry, job ID giữ nguyên hay tạo ID mới?
-6. Khi rerun bằng rubric/model mới, run ID và job ID thay đổi ra sao?
-7. Metadata nào lưu trong database, message headers, logs và spans?
-8. ID nào được phép xuất hiện trong metric labels?
-9. Bao lâu giữ correlation metadata và trace data?
-10. Cách xử lý request không có trace hoặc trace bị unsampled?
+1. Who generates the request ID, and are client-supplied IDs accepted?
+2. Who generates the trace ID, and how is W3C Trace Context propagated?
+3. Does an evaluation run start at an API, scheduler, or experiment orchestrator?
+4. Does a job represent one case, one answer, or one evaluator?
+5. On retry, is the job ID preserved or regenerated?
+6. On rerun with a new rubric/model, how do run ID and job ID change?
+7. Which metadata lives in the database, message headers, logs, and spans?
+8. Which IDs are allowed to appear in metric labels?
+9. How long are correlation metadata and trace data retained?
+10. How are requests without a trace or with an unsampled trace handled?
 
-Nên định nghĩa contract trong code/schema và test. Nếu mỗi service tự đặt tên header hoặc ý nghĩa của evaluation ID, correlation sẽ không nhất quán.
+Define the contract in code/schemas and tests. If every service invents its own header name or evaluation ID semantics, correlation breaks down.
 
-## 5. Sinh và xác thực request ID
+## 5. Generating and Validating Request IDs
 
-Request ID thường được tạo ở gateway hoặc service đầu tiên nhận request. Nếu client gửi một ID, không nên tin tưởng vô điều kiện; cần giới hạn chiều dài, ký tự hợp lệ và loại bỏ giá trị có thể gây log injection.
+A request ID is typically created at the gateway or the first service receiving the request. If a client supplies an ID, never trust it blindly; enforce length limits, allowed character sets, and strip values that could cause log injection.
 
-Một lựa chọn là luôn tạo request ID nội bộ và lưu external correlation ID riêng. Ví dụ:
+One option is to always generate an internal request ID and store any external correlation ID separately. For example:
 
-- internal request ID: UUID do service tạo;
-- client request reference: giá trị đã validate, nếu nghiệp vụ cần giữ;
-- trace ID: lấy từ tracing context sau khi middleware xử lý traceparent.
+- internal request ID: UUID generated by the service;
+- client request reference: validated value, if required by business logic;
+- trace ID: read from the tracing context after middleware processes traceparent.
 
-Không dùng request ID làm trace ID. Hai ID có mục đích và vòng đời khác nhau.
+Do not use request ID as trace ID. The two IDs have different purposes and lifecycles.
 
-Ví dụ servlet filter tối giản tạo request ID nếu chưa có:
+Minimal servlet filter example generating an internal request ID:
 
 ```java
 import java.io.IOException;
@@ -119,11 +119,11 @@ public class RequestCorrelationFilter extends OncePerRequestFilter {
 }
 ```
 
-Ví dụ luôn tạo ID nội bộ để minh họa. Nếu hệ thống cần giữ request ID từ gateway, hãy validate và đặt giới hạn rõ; tránh để client tự đặt giá trị tùy ý rồi ghi vào log. Với WebFlux, dùng WebFilter và Reactor Context thay vì servlet filter.
+This example always generates an internal ID for illustration. If your system must preserve a gateway request ID, validate and bound it clearly; avoid letting clients inject arbitrary strings into logs. For WebFlux, use a WebFilter and Reactor Context instead of a servlet filter.
 
-## 6. Lấy trace ID từ tracing context
+## 6. Reading Trace ID from Tracing Context
 
-Trace ID được quản lý bởi tracing SDK. Với Spring Boot có Micrometer Tracing, có thể lấy current span qua Tracer khi đang ở trong request context:
+Trace IDs are managed by the tracing SDK. In Spring Boot with Micrometer Tracing, you can read the current span via Tracer while inside the request context:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -152,7 +152,7 @@ public class TraceContextReader {
 }
 ```
 
-Ví dụ record:
+Example record:
 
 ```java
 public record TraceReference(
@@ -165,41 +165,41 @@ public record TraceReference(
 }
 ```
 
-API cụ thể phụ thuộc Micrometer Tracing bridge và version Spring Boot. Nếu không có current span, trả reference rỗng/null theo schema; không tự tạo trace ID giả. Một request không được sampled vẫn có thể có trace context tùy SDK, nhưng trace backend có thể không lưu trace đó.
+Exact APIs depend on the Micrometer Tracing bridge and Spring Boot version. When no current span exists, return an empty/null reference per your schema; never fabricate a fake trace ID. An unsampled request may still carry a trace context depending on the SDK, though the trace backend might not store that trace.
 
-## 7. Tạo evaluation run và job ID
+## 7. Creating Evaluation Run and Job IDs
 
-Evaluation run ID nên được tạo bởi orchestrator khi bắt đầu một lần chạy có ý nghĩa: ví dụ chạy dataset version cụ thể bằng rubric version cụ thể. Evaluation job ID được tạo cho mỗi tác vụ độc lập trong run.
+An evaluation run ID should be generated by the orchestrator when starting a meaningful execution: for instance, running a specific dataset version against a specific rubric version. An evaluation job ID is generated for each independent task within the run.
 
-Một run manifest có thể có:
+A run manifest may contain:
 
 - run ID;
 - experiment ID;
 - dataset ID/version/checksum;
-- evaluator và rubric version;
+- evaluator and rubric version;
 - judge model profile/version;
-- generation/retrieval version nếu run đánh giá end-to-end;
-- started/completed timestamp;
+- generation/retrieval version if the run evaluates end-to-end;
+- started/completed timestamps;
 - trigger (manual, schedule, CI, release gate);
 - run status.
 
-Một job có thể có:
+A job may contain:
 
 - job ID;
 - run ID;
 - dataset case ID;
 - generation artifact/answer ID;
 - source request ID;
-- source trace ID/span ID nếu có;
+- source trace ID/span ID if available;
 - evaluator identity;
 - config snapshot/checksum;
-- attempt count, status và timestamps.
+- attempt count, status, and timestamps.
 
-Không tạo run ID mới cho mỗi retry. Retry thuộc cùng job; rerun có chủ ý là job/run mới tùy phạm vi experiment và cần liên kết với run gốc.
+Do not create a new run ID for every retry. Retries belong to the same job; an intentional rerun creates a new job or run depending on experiment scope and should link back to the original run.
 
-## 8. Thiết kế bảng correlation
+## 8. Designing Correlation Tables
 
-Một schema tham khảo có thể tách run, job và result:
+A reference schema can separate run, job, and result:
 
 ```sql
 CREATE TABLE evaluation_run (
@@ -248,17 +248,17 @@ CREATE INDEX idx_eval_job_trace
     ON evaluation_job(source_trace_id);
 ```
 
-Đây là schema minh họa, cần bổ sung index, retention, tenant boundary, access policy và migration. Trace ID có độ dài/format theo tracing system; không nên giả định mọi trace backend dùng cùng một kiểu dữ liệu nếu dữ liệu được import từ nhiều nguồn. Có thể lưu dạng string đã validate.
+This is an illustrative schema; add indexes, retention, tenant boundaries, access policies, and migrations as needed. Trace ID length and format vary by tracing system; do not assume every trace backend uses the exact same data type if importing from multiple sources. Storing validated strings is often safest.
 
-Nếu một job đánh giá nhiều answer hoặc nhiều evaluator, mô hình cần bảng liên kết riêng thay vì ép vào một source_request_id duy nhất.
+If a job evaluates multiple answers or multiple evaluators, use a separate join table instead of forcing everything onto a single source_request_id.
 
-## 9. Liên kết trong luồng đồng bộ
+## 9. Correlation in Synchronous Flows
 
-Trong request đồng bộ, trace context thường được truyền qua instrumentation của framework. Request span là parent của các operation con như retrieval và ChatModel call.
+In a synchronous request, trace context is usually propagated automatically by framework instrumentation. The request span is the parent of child operations such as retrieval and ChatModel calls.
 
-Nếu evaluator chạy ngay trong cùng request và thực sự là một operation con, có thể tiếp tục trace context hiện tại. Tuy nhiên, evaluator đồng bộ làm tăng request latency và cần được thiết kế rõ.
+If an evaluator runs inline during the same request and is genuinely a child operation, it can continue the current trace context. However, synchronous evaluators increase request latency and must be designed deliberately.
 
-Ví dụ custom Observation cho một operation evaluation đồng bộ:
+Example custom Observation for a synchronous evaluation operation:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -292,24 +292,24 @@ public class EvaluationObservation {
 }
 ```
 
-Đây là ví dụ minh họa về gắn metadata vào Observation; cần xác minh API Micrometer theo dependency đang dùng. Run ID là giá trị duy nhất/ít lặp, vì vậy chỉ đưa vào high-cardinality trace/span metadata nếu cần tìm kiếm; không dùng làm metric tag. Observation được start trước khi mở scope và luôn stop trong finally.
+This example illustrates attaching metadata to an Observation; verify the Micrometer API against your dependencies. Run ID is unique or low-repetition, so attach it only as high-cardinality trace/span metadata if searchability is needed; never use it as a metric tag. Start the Observation before opening the scope and always stop it in finally.
 
-## 10. Liên kết qua ranh giới bất đồng bộ
+## 10. Correlating Across Asynchronous Boundaries
 
-Khi request đã trả response và evaluation job được xử lý sau đó, request span có thể đã kết thúc. Worker không nên giả vờ rằng job chạy sau nhiều phút vẫn là một child span đồng bộ của request.
+When a request has already returned a response and the evaluation job runs later, the request span may already be closed. A worker should not pretend that a job executing minutes later is still a synchronous child span of that request.
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-1. **Propagate parent context:** phù hợp công việc ngắn, được dispatch trực tiếp và có quan hệ parent-child hợp lệ theo tracing model.
-2. **Start a new trace and add a span link:** phù hợp job được queue, chạy trễ hoặc có thể được gom từ nhiều nguồn; span link giữ quan hệ tới trace nguồn mà không kéo dài parent span đã kết thúc.
+1. **Propagate parent context:** suitable for short work dispatched directly where a valid parent-child relationship makes sense in the tracing model.
+2. **Start a new trace and add a span link:** suitable for queued, delayed, or fan-in jobs; a span link preserves the link back to the source trace without keeping the completed parent span open.
 
-Với evaluation worker bất đồng bộ, cách thứ hai thường rõ nghĩa hơn. Job vẫn lưu source trace ID và request ID trong business metadata; worker tạo trace mới và liên kết với trace nguồn nếu SDK hỗ trợ span links.
+For asynchronous evaluation workers, the second approach is usually cleaner semantically. The job still stores the source trace ID and request ID in business metadata; the worker starts a new trace and links to the source trace if the SDK supports span links.
 
-Không giữ thread-local span của request rồi dùng lại sau khi request kết thúc. Context propagation phải qua cơ chế được hỗ trợ như message headers, Reactor Context hoặc task decorator phù hợp.
+Never hold onto a request's thread-local span and reuse it after the request ends. Context propagation must go through supported mechanisms such as message headers, Reactor Context, or an appropriate task decorator.
 
-## 11. Truyền correlation metadata qua queue
+## 11. Propagating Correlation Metadata Through a Queue
 
-Khi enqueue job, ghi ID vào payload hoặc message headers. Ví dụ payload:
+When enqueuing a job, include the IDs in the payload or message headers. Example payload:
 
 ```json
 {
@@ -324,17 +324,17 @@ Khi enqueue job, ghi ID vào payload hoặc message headers. Ví dụ payload:
 }
 ```
 
-Trace context W3C như traceparent/tracestate nên được propagate qua message headers bằng instrumentation/broker integration. Business IDs như run/job/request nên được truyền riêng trong message metadata hoặc payload có schema version.
+W3C trace context such as traceparent/tracestate should be propagated via message headers using instrumentation/broker integrations. Business IDs such as run/job/request should be passed separately in schema-versioned message metadata or payloads.
 
-Không tự nhét evaluationRunId vào traceparent. W3C Trace Context có định dạng và semantics riêng; dùng header sai định dạng có thể làm tracing SDK bỏ context hoặc tạo trace không liên tục.
+Never stuff evaluationRunId into traceparent. W3C Trace Context has a strict format and semantics; malformed headers can cause tracing SDKs to drop context or break traces.
 
-Nếu message được retry hoặc redeliver, giữ nguyên evaluationJobId và source correlation references. Mỗi attempt có thể có attempt ID riêng nhưng không tạo job ID mới.
+If a message is retried or redelivered, keep the same evaluationJobId and source correlation references. Each attempt can have its own attempt ID without minting a new job ID.
 
-## 12. Dùng span link cho evaluation worker
+## 12. Using Span Links for Evaluation Workers
 
-Khi worker bắt đầu xử lý job, nó tạo span mới. Span có thể được link tới span nguồn nếu có cả trace ID và span ID hợp lệ.
+When a worker starts processing a job, it creates a new span. That span can be linked to the source span if both a valid trace ID and span ID are present.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
 worker_span = start_new_trace_span("evaluation.process")
@@ -348,58 +348,58 @@ worker_span.add_link(
 )
 ```
 
-Đây là pseudocode để mô tả quan hệ, không phải API Java có thể copy trực tiếp. Cách triển khai thực tế phụ thuộc OpenTelemetry API/SDK hoặc tracing bridge đang dùng. Với OpenTelemetry Java, tạo SpanContext hợp lệ và addLink trước khi start span; cần xử lý trường hợp source context thiếu hoặc invalid.
+This is pseudocode illustrating the relationship, not copy-pasteable Java API. Actual implementation depends on the OpenTelemetry API/SDK or tracing bridge in use. With OpenTelemetry Java, build a valid SpanContext and call addLink before starting the span; handle cases where the source context is missing or invalid.
 
-Span link hữu ích khi:
-- job bắt đầu sau một khoảng queue wait;
-- một batch job được tạo từ nhiều request;
-- worker xử lý độc lập với lifecycle của request;
-- không muốn giữ trace cha mở trong thời gian dài.
+Span links are useful when:
+- a job starts after a queue wait;
+- a batch job aggregates items from multiple requests;
+- a worker runs independently of the request lifecycle;
+- you do not want to keep a parent trace open for a long duration.
 
-Nếu một evaluation run tổng hợp nhiều request, có thể link run-level span tới một số trace nguồn hoặc lưu quan hệ đầy đủ trong result store. Không tạo một span có hàng nghìn links nếu backend không hỗ trợ tốt; giữ quan hệ chi tiết trong database và link một tập đại diện khi cần.
+If an evaluation run aggregates many requests, you can link a run-level span to selected source traces or store the full mapping in the result store. Do not attach thousands of links to a single span if your backend handles large link lists poorly; keep detailed relationships in the database and link a representative subset when helpful.
 
-## 13. Tương quan một evaluation run với nhiều request
+## 13. Correlating One Evaluation Run Across Many Requests
 
-Một run có thể có nhiều jobs từ nhiều request:
+A run can hold many jobs spanning many requests:
 
-- nightly evaluation run đọc golden dataset;
-- replay run lấy answer đã lưu từ các request cũ;
-- production sampling run chấm một phần traffic;
-- release gate run so sánh candidate prompt/model với baseline.
+- a nightly evaluation run reading a golden dataset;
+- a replay run scoring saved answers from past requests;
+- a production sampling run scoring a fraction of live traffic;
+- a release gate run comparing a candidate prompt/model against a baseline.
 
-Do đó, không nên gán một trace ID duy nhất cho cả run. Run ID gom công việc ở tầng nghiệp vụ; mỗi job giữ trace/request nguồn riêng.
+Therefore, never assign a single trace ID to an entire run. Run ID groups work at the business layer; each job preserves its own source trace and request ID.
 
-Nếu run không có request nguồn (ví dụ offline golden dataset), source_request_id và source_trace_id để null. Có thể có run-level orchestration trace riêng, nhưng không tạo request ID giả.
+If a run has no source request (for example, an offline golden dataset), leave source_request_id and source_trace_id null. You can create a separate run-level orchestration trace, but never invent fake request IDs.
 
-## 14. Tương quan trong streaming và reactive pipeline
+## 14. Correlation in Streaming and Reactive Pipelines
 
-Với Spring WebFlux/Reactor, thread có thể thay đổi giữa các operator. ThreadLocal không phải nơi đáng tin cậy để lưu correlation metadata trong reactive pipeline.
+In Spring WebFlux/Reactor, threads can switch between operators. ThreadLocal is not a reliable place to store correlation metadata in a reactive pipeline.
 
-Sử dụng:
-- Reactor Context để giữ request correlation metadata trong reactive chain;
-- Micrometer Context Propagation khi tích hợp ThreadLocal và reactive context;
-- instrumentation được hỗ trợ bởi Spring Boot/Micrometer để truyền observation/tracing context;
-- message headers khi vượt qua broker.
+Use:
+- Reactor Context to carry request correlation metadata across reactive chains;
+- Micrometer Context Propagation when bridging ThreadLocal and reactive contexts;
+- Spring Boot/Micrometer-supported instrumentation to propagate observation/tracing context;
+- message headers when crossing a broker.
 
-Không dùng static ThreadLocal tự tạo rồi giả định nó còn đúng sau publishOn/subscribeOn. Với cancellation, đảm bảo context và resource được dọn đúng.
+Do not build a custom static ThreadLocal and assume it survives publishOn/subscribeOn. On cancellation, make sure context and resources are cleaned up properly.
 
-Khi stream hoàn tất, tạo evaluation job từ answer hoàn chỉnh. Nếu stream bị cancel hoặc upstream error, ghi stream status PARTIAL/INTERRUPTED và policy quyết định có đánh giá partial output hay không. Job phải giữ request/trace correlation ngay cả khi không có verdict.
+When a stream completes, create the evaluation job from the finished answer. If a stream is cancelled or fails upstream, record a stream status such as PARTIAL/INTERRUPTED and let policy decide whether partial output is evaluated. The job should retain request/trace correlation even if no verdict is produced.
 
-## 15. Gắn correlation vào log có cấu trúc
+## 15. Adding Correlation to Structured Logs
 
-Structured logs nên chứa các trường có ích:
+Structured logs should include helpful fields:
 
 - timestamp;
 - service name/version;
 - environment;
 - request ID;
-- trace ID/span ID nếu có;
+- trace ID/span ID if present;
 - evaluation run ID/job ID;
 - evaluator/rubric/judge version;
 - attempt number;
 - status/error code.
 
-Ví dụ log event:
+Example log event:
 
 ```json
 {
@@ -416,107 +416,107 @@ Ví dụ log event:
 }
 ```
 
-Log example không bao gồm prompt, answer hay context. Nếu cần debug payload, dùng artifact reference có kiểm soát và redaction. Không dùng toàn bộ ID làm metric label; structured log phù hợp hơn cho exact lookup.
+The log example excludes prompts, answers, and context. If payload debugging is needed, use an access-controlled artifact reference with redaction. Do not promote full IDs to metric labels; structured logs are better suited for exact lookup.
 
-## 16. Không đưa ID duy nhất vào metric labels
+## 16. Never Put Unique IDs into Metric Labels
 
-Evaluation run ID, request ID, trace ID, span ID, job ID và case ID thường có cardinality rất cao. Nếu dùng làm Prometheus labels, mỗi giá trị mới có thể tạo time series mới và làm backend tốn memory/storage.
+Evaluation run ID, request ID, trace ID, span ID, job ID, and case ID typically have very high cardinality. Using them as Prometheus labels creates a new time series for every new value and consumes excessive backend memory and storage.
 
-| Thuộc tính | Metric label? | Trace/log/result store |
+| Attribute | Metric label? | Trace/log/result store |
 | --- | --- | --- |
-| evaluator type | Có thể, tập giá trị nhỏ | Có |
-| rubric version | Có thể nếu số version được kiểm soát | Có |
-| model profile | Có thể nếu bounded | Có |
-| outcome/status | Có | Có |
-| evaluation run ID | Không | Có |
-| evaluation job ID | Không | Có |
-| request ID | Không | Có |
-| trace ID/span ID | Không | Có |
-| dataset case ID | Không | Có |
+| evaluator type | Yes, small value set | Yes |
+| rubric version | Possibly, if version count is bounded | Yes |
+| model profile | Possibly, if bounded | Yes |
+| outcome/status | Yes | Yes |
+| evaluation run ID | No | Yes |
+| evaluation job ID | No | Yes |
+| request ID | No | Yes |
+| trace ID/span ID | No | Yes |
+| dataset case ID | No | Yes |
 
-Metric nên trả lời câu hỏi tổng hợp như số job hoàn tất theo evaluator/rubric/status. Exact lookup theo ID nên dùng trace search, log query hoặc database index.
+Metrics should answer aggregate questions such as completed jobs by evaluator, rubric, and status. Exact lookups by ID belong in trace search, log queries, or database indexes.
 
-## 17. Truy vấn từ request tới evaluation result
+## 17. Querying from Request to Evaluation Result
 
-Một quy trình điều tra có thể đi theo hai chiều:
+An investigation workflow can proceed in either direction:
 
-**Từ request tới result:**
+**From request to result:**
 
-1. Tìm request ID trong gateway/application logs.
-2. Lấy trace ID/span ID và truy vấn trace backend.
-3. Tìm evaluation jobs có source_request_id hoặc source_trace_id tương ứng.
-4. Mở evaluation run và config snapshot.
-5. Đọc attempt history, judge spans và result record.
-6. Đối chiếu rubric, judge model và dataset version.
+1. Find the request ID in gateway or application logs.
+2. Extract the trace ID/span ID and query the trace backend.
+3. Find evaluation jobs matching source_request_id or source_trace_id.
+4. Open the evaluation run and config snapshot.
+5. Inspect attempt history, judge spans, and the result record.
+6. Verify rubric, judge model, and dataset version.
 
-**Từ result về request:**
+**From result back to request:**
 
-1. Mở result ID hoặc job ID.
-2. Đọc run ID, source request ID và source trace reference.
-3. Truy vấn trace backend nếu trace còn được lưu.
-4. Kiểm tra generation/retrieval/tool spans.
-5. So sánh answer/context artifact với verdict.
+1. Open the result ID or job ID.
+2. Read the run ID, source request ID, and source trace reference.
+3. Query the trace backend if the trace is still retained.
+4. Inspect generation/retrieval/tool spans.
+5. Compare answer/context artifacts against the verdict.
 
-Trace có thể đã hết retention trong khi evaluation result vẫn còn. Vì vậy database cần lưu request ID, trace ID và version metadata đủ lâu để giữ quan hệ, ngay cả khi trace backend xóa span cũ.
+Traces may expire before evaluation results do. Therefore, the database must retain request ID, trace ID, and version metadata long enough to preserve the link even after the trace backend purges old spans.
 
-## 18. Correlation trong retry và rerun
+## 18. Correlation During Retries and Reruns
 
-Retry và rerun phải có semantics rõ:
+Retries and reruns must have clear semantics:
 
-| Trường | Retry cùng job | Rerun có chủ ý |
+| Field | Retry of same job | Intentional rerun |
 | --- | --- | --- |
-| Evaluation run ID | Giữ nguyên | Có thể giữ nếu cùng experiment run, hoặc tạo run mới nếu là experiment mới |
-| Evaluation job ID | Giữ nguyên | Tạo mới |
-| Attempt ID | Tạo mới | Tạo mới |
-| Request ID nguồn | Giữ nguyên | Giữ nguyên nếu chấm lại cùng answer |
-| Trace ID nguồn | Giữ nguyên reference nguồn | Giữ nguyên reference nguồn |
-| Worker trace ID | Mỗi attempt có thể có trace mới | Trace mới |
-| Rubric/config snapshot | Giữ nguyên | Có thể khác, phải lưu rõ |
+| Evaluation run ID | Preserved | May stay if same experiment run, or new run if new experiment |
+| Evaluation job ID | Preserved | New ID created |
+| Attempt ID | New ID created | New ID created |
+| Source request ID | Preserved | Preserved if re-scoring same answer |
+| Source trace ID | Source reference preserved | Source reference preserved |
+| Worker trace ID | Each attempt may have a new trace | New trace |
+| Rubric/config snapshot | Preserved | May differ, must be recorded explicitly |
 
-Nếu rerun trên answer cũ bằng rubric mới, giữ source request/trace references nhưng tạo job mới với config snapshot mới. Nếu generation cũng chạy lại, tạo answer ID mới và liên kết request/run tương ứng.
+When rerunning a new rubric against an old answer, preserve the source request/trace references while creating a new job with the new config snapshot. If generation is also re-run, create a new answer ID and link the corresponding request and run.
 
-Không tái sử dụng evaluation job ID cho một lần chấm có cấu hình khác vì sẽ phá vỡ idempotency và audit history.
+Never reuse an evaluation job ID for a scoring pass with a different configuration, as doing so breaks idempotency and audit history.
 
-## 19. Bảo mật và trust boundary của correlation headers
+## 19. Security and Trust Boundaries for Correlation Headers
 
-Trace context và request ID có thể đến từ client hoặc service bên ngoài. Cần xem chúng là input không đáng tin cho đến khi được xác thực/validate.
+Trace context and request IDs may arrive from clients or external services. Treat them as untrusted input until validated.
 
-- Giới hạn chiều dài và charset của request ID.
-- Không cho phép CR/LF hoặc control characters trong log fields.
-- Không đưa token, email, account number hoặc dữ liệu nhạy cảm vào baggage.
-- Xem xét bỏ qua trace headers từ public client và tạo trace context mới tại trust boundary.
-- Chỉ propagate trace context qua service nội bộ được phép.
-- Không cho phép caller tự đặt evaluation run ID để truy cập run của tenant khác.
-- Kiểm tra tenant ownership khi tra cứu job/result bằng ID.
-- Không expose trace ID hoặc job ID như credential; ID không thay thế authorization.
-- Redact payload nhạy cảm khỏi log và span attributes.
-- Áp dụng retention riêng cho business metadata và trace data.
+- Enforce length and character-set limits on request IDs.
+- Disallow CR/LF or control characters in log fields.
+- Never put tokens, emails, account numbers, or sensitive data into baggage.
+- Consider ignoring trace headers from public clients and starting a fresh trace context at the trust boundary.
+- Propagate trace context only across authorized internal services.
+- Never let callers supply an arbitrary evaluation run ID to access another tenant's run.
+- Enforce tenant ownership checks when looking up jobs/results by ID.
+- Never treat trace ID or job ID as a credential; IDs do not replace authorization.
+- Redact sensitive payloads from logs and span attributes.
+- Apply separate retention policies for business metadata and trace data.
 
-Correlation giúp tìm dữ liệu; authorization mới quyết định ai được phép đọc dữ liệu đó.
+Correlation helps locate data; authorization determines who is permitted to read it.
 
-## 20. Kiểm thử correlation contract
+## 20. Testing the Correlation Contract
 
-Cần có test ở nhiều boundary:
+Test across multiple boundaries:
 
 | Test | Assertion |
 | --- | --- |
-| HTTP request | Có request ID nội bộ và trace context nếu tracing bật |
-| Synchronous operation | Child span nằm trong trace request |
-| Queue publish | Payload chứa run/job/request references |
-| Trace propagation | W3C traceparent được inject/extract đúng qua broker |
-| Async worker | Có worker span mới và source link/reference |
-| Retry | Job ID/request reference giữ nguyên; attempt ID thay đổi |
-| Rerun | Job ID mới, source reference được giữ và config snapshot có thể đổi |
-| Unsampled request | Business correlation vẫn tồn tại dù không truy vấn được trace |
-| Missing trace | Không tạo trace ID giả; job vẫn xử lý được |
-| Tenant boundary | Không đọc được result chỉ bằng ID nếu không có quyền |
-| Metrics | Không xuất request/run/job/trace ID làm label |
+| HTTP request | Internal request ID exists, plus trace context if tracing is enabled |
+| Synchronous operation | Child span appears inside the request trace |
+| Queue publish | Payload contains run/job/request references |
+| Trace propagation | W3C traceparent is injected/extracted properly across the broker |
+| Async worker | New worker span exists with source link/reference |
+| Retry | Job ID/request reference preserved; attempt ID changes |
+| Rerun | New job ID, source reference preserved, config snapshot may change |
+| Unsampled request | Business correlation persists even if trace cannot be queried |
+| Missing trace | No fake trace ID generated; job still processes |
+| Tenant boundary | Result cannot be read by ID alone without authorization |
+| Metrics | Request/run/job/trace IDs are not emitted as labels |
 
-Integration test nên kiểm tra trace backend hoặc test exporter nhận đúng attributes/links; không chỉ kiểm tra rằng một header tồn tại.
+Integration tests should verify that the trace backend or test exporter actually receives the expected attributes and links, not merely that a header exists.
 
-## 21. Dashboard và alert theo correlation
+## 21. Dashboards and Alerts Around Correlation
 
-Dashboard tổng hợp nên tập trung vào dimension có cardinality hữu hạn:
+Aggregate dashboards should focus on bounded-cardinality dimensions:
 
 - evaluator;
 - rubric version;
@@ -526,19 +526,19 @@ Dashboard tổng hợp nên tập trung vào dimension có cardinality hữu h�
 - operation;
 - deployment version.
 
-Các panel hữu ích:
+Useful panels:
 
-- số evaluation runs đang chạy;
-- số jobs theo status;
-- completed/failed/unknown ratio;
-- queue wait và evaluation duration;
-- judge latency/error/retry;
-- result commit failure;
-- số jobs không có source request reference;
-- tỷ lệ jobs không có trace reference;
-- trace freshness và sampling coverage.
+- active evaluation runs;
+- job counts by status;
+- completed/failed/unknown ratios;
+- queue wait and evaluation duration;
+- judge latency/error/retry rates;
+- result commit failures;
+- jobs missing a source request reference;
+- rate of jobs missing a trace reference;
+- trace freshness and sampling coverage.
 
-Metric ví dụ do ứng dụng định nghĩa:
+Example application-defined metrics:
 
 ```promql
 sum by (evaluator, status) (
@@ -552,76 +552,76 @@ sum(rate(app_ai_evaluation_jobs_missing_source_trace_total[5m]))
 clamp_min(sum(rate(app_ai_evaluation_jobs_created_total[5m])), 1)
 ```
 
-Các tên metric cần được định nghĩa và đăng ký trong ứng dụng. Missing trace không nhất thiết là lỗi nếu request không được sampled hoặc run là offline; phân loại theo source type và sampling policy trước khi alert.
+Metric names must be defined and registered in the application. A missing trace is not necessarily a bug if the request was unsampled or the run was offline; segment by source type and sampling policy before alerting.
 
-## 22. Xử lý khi không tìm được trace
+## 22. Troubleshooting Missing Traces
 
-Một evaluation result có request ID nhưng không có trace có thể do:
+An evaluation result with a request ID but no trace may be caused by:
 
-- tracing không bật ở service nguồn;
-- sampler loại trace;
-- trace exporter/Collector/backend đang lỗi;
-- trace đã hết retention;
-- context không được propagate qua queue;
-- worker chỉ lưu request ID mà quên source trace reference;
-- request được tạo offline hoặc từ dataset.
+- tracing disabled on the source service;
+- sampler dropping the trace;
+- trace exporter, Collector, or backend outage;
+- trace exceeding its retention window;
+- context not propagated across the queue;
+- worker saving only the request ID and dropping the source trace reference;
+- request originating offline or from a dataset.
 
-Quy trình:
+Troubleshooting steps:
 
-1. Kiểm tra result store có source_request_id và source_trace_id không.
-2. Kiểm tra sampling policy và trace flags.
-3. Kiểm tra exporter/Collector health và freshness tại thời điểm request.
-4. Tìm request ID trong structured logs.
-5. Kiểm tra broker headers và context propagation.
-6. Xác định trace chưa từng được tạo, bị drop hay đã hết retention.
-7. Ghi nguyên nhân và cải thiện instrumentation nếu đây là lỗi contract.
+1. Check whether the result store holds source_request_id and source_trace_id.
+2. Check sampling policies and trace flags.
+3. Check exporter/Collector health and freshness at the time of the request.
+4. Search structured logs for the request ID.
+5. Inspect broker headers and context propagation.
+6. Determine whether the trace was never created, dropped, or expired.
+7. Document the root cause and fix instrumentation if it is a contract bug.
 
-Không tạo trace giả sau sự kiện chỉ để lấp chỗ trống. Có thể tạo investigation trace mới và lưu link/reference tới request/job cũ, nhưng phải ghi rõ đó là trace điều tra được tạo sau.
+Never fabricate a fake trace retroactively just to fill a gap. You can create a new investigation trace and store a link/reference to the old request/job, clearly marked as a post-hoc investigation trace.
 
-## 23. Lộ trình triển khai theo từng bước
+## 23. Step-by-Step Implementation Roadmap
 
-1. **Define identifiers:** thống nhất semantics và format của request/run/job/result/case IDs.
-2. **Update data model:** thêm correlation fields và index phù hợp vào job/result store.
-3. **Capture request context:** tạo request ID và đọc trace context tại boundary.
-4. **Create run/job:** sinh IDs ở orchestrator và lưu manifest/config snapshot.
-5. **Propagate to queue:** truyền business metadata và W3C trace headers riêng biệt.
-6. **Instrument worker:** tạo worker span, gắn run/job attributes và link tới source trace khi phù hợp.
-7. **Log correlation:** cấu hình structured logging với ID fields đã validate.
-8. **Protect cardinality:** không xuất unique IDs thành metric labels.
-9. **Build lookup path:** hỗ trợ tra cứu hai chiều request ↔ job ↔ result ↔ trace.
-10. **Test retries/reruns:** xác minh ID semantics và idempotency.
-11. **Validate security:** tenant authorization, redaction và trust boundaries.
-12. **Roll out:** deploy schema tương thích, canary và theo dõi missing correlation rate.
+1. **Define identifiers:** align on semantics and formats for request/run/job/result/case IDs.
+2. **Update data model:** add correlation fields and appropriate indexes to the job/result store.
+3. **Capture request context:** generate request IDs and read trace context at the boundary.
+4. **Create run/job:** mint IDs in the orchestrator and persist manifest/config snapshots.
+5. **Propagate to queue:** transmit business metadata and W3C trace headers separately.
+6. **Instrument worker:** create worker spans, attach run/job attributes, and link to the source trace when appropriate.
+7. **Log correlation:** configure structured logging with validated ID fields.
+8. **Protect cardinality:** never emit unique IDs as metric labels.
+9. **Build lookup path:** support two-way lookups across request ↔ job ↔ result ↔ trace.
+10. **Test retries/reruns:** verify ID semantics and idempotency.
+11. **Validate security:** enforce tenant authorization, redaction, and trust boundaries.
+12. **Roll out:** deploy backward-compatible schemas, canary, and monitor the missing-correlation rate.
 
-Nếu schema hiện tại đã có dữ liệu, thêm field nullable trước, deploy reader/writer tương thích và chỉ backfill khi có nguồn xác thực. Không suy đoán trace ID từ request ID hoặc timestamp.
+If existing tables already hold data, add nullable fields first, deploy compatible readers/writers, and backfill only from verified sources. Never guess a trace ID from a request ID or timestamp.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-1. **Identifier semantics:** một nightly run đánh giá 1.000 answers từ 1.000 requests. Có bao nhiêu run ID, job ID và request ID?
-2. **Trace lifecycle:** vì sao không nên giữ request span mở trong 20 phút chờ evaluation?
-3. **Async link:** thiết kế span link từ evaluation worker về trace nguồn.
-4. **Queue propagation:** xác định business fields và W3C trace headers cần truyền.
-5. **Retry:** retry cùng evaluation job phải giữ những ID nào?
-6. **Rerun:** chấm answer cũ bằng rubric mới cần tạo ID nào mới và giữ ID nào?
-7. **Unsampled trace:** điều tra request có request ID nhưng không có trace backend record.
-8. **Cardinality:** vì sao evaluationRunId không được dùng làm Prometheus label?
-9. **Security:** xử lý request ID do public client gửi để tránh log injection và cross-tenant lookup.
-10. **Reactive context:** giải thích vì sao ThreadLocal tự tạo có thể mất context khi dùng Reactor.
-11. **Database:** thiết kế index cho tra cứu theo run ID, request ID và trace ID.
-12. **Observability:** viết dashboard phân biệt job thiếu trace do sampling với job mất context propagation.
-13. **Partial streaming:** stream bị cancel nhưng evaluation job vẫn được tạo. Metadata/status nào cần ghi?
-14. **Trace retention:** trace đã hết hạn nhưng result còn tồn tại. Cần giữ reference nào?
-15. **Contract test:** xây test chứng minh correlation tồn tại từ HTTP request qua broker tới result store.
+1. **Identifier semantics:** a nightly run evaluates 1,000 answers from 1,000 requests. How many run IDs, job IDs, and request IDs exist?
+2. **Trace lifecycle:** why shouldn't a request span stay open for 20 minutes waiting for evaluation?
+3. **Async link:** design a span link from an evaluation worker back to the source trace.
+4. **Queue propagation:** identify the business fields and W3C trace headers that must be propagated.
+5. **Retry:** which IDs must be preserved when retrying the same evaluation job?
+6. **Rerun:** when scoring an old answer with a new rubric, which IDs should be newly created and which preserved?
+7. **Unsampled trace:** investigate a request that has a request ID but no trace backend record.
+8. **Cardinality:** why must evaluationRunId never be used as a Prometheus label?
+9. **Security:** sanitize client-supplied request IDs to prevent log injection and cross-tenant lookups.
+10. **Reactive context:** explain why a custom ThreadLocal can lose context when using Reactor.
+11. **Database:** design indexes for lookups by run ID, request ID, and trace ID.
+12. **Observability:** build a dashboard distinguishing jobs missing a trace due to sampling from jobs that lost context propagation.
+13. **Partial streaming:** a stream is cancelled, yet an evaluation job is still created. Which metadata/status should be recorded?
+14. **Trace retention:** a trace has expired while the result remains stored. Which references must still be retained?
+15. **Contract test:** write a test proving correlation survives from the HTTP request across a broker to the result store.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, metrics, tracing và context propagation.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): Tracer, Span, baggage và tracing bridge.
-- [Spring Framework – Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation API và instrumentation.
-- [OpenTelemetry – Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): truyền trace context giữa process/service.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent và tracestate format.
-- [OpenTelemetry – Span Links](https://opentelemetry.io/docs/specs/otel/trace/api/#link): liên kết span với span context khác mà không tạo quan hệ parent-child.
-- [OpenTelemetry – Messaging Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/messaging/): attributes và context propagation cho messaging.
-- [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): cardinality và label design.
+- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, metrics, tracing, and context propagation.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): Tracer, Span, baggage, and tracing bridges.
+- [Spring Framework – Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation API and instrumentation.
+- [OpenTelemetry – Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): propagating trace context across processes and services.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent and tracestate formats.
+- [OpenTelemetry – Span Links](https://opentelemetry.io/docs/specs/otel/trace/api/#link): linking a span to another span context without creating a parent-child relationship.
+- [OpenTelemetry – Messaging Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/messaging/): attributes and context propagation for messaging.
+- [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): cardinality and label design.
 
-> **Ghi chú triển khai:** Tên field, SQL schema, metric app.ai.* và code ví dụ là thiết kế minh họa. API Micrometer Tracing, Observation và span-link phụ thuộc version Spring Boot, Micrometer, OpenTelemetry bridge và broker instrumentation. Hãy xác minh theo dependency thực tế, giữ business IDs tách khỏi trace context, kiểm thử async propagation và không dùng ID duy nhất làm metric labels. Bài viết là hướng dẫn thiết kế correlation, chưa phải kết quả integration test trên hệ thống thực tế.
+> **Implementation Note:** Field names, SQL schemas, `app.ai.*` metrics, and code examples are illustrative designs. Micrometer Tracing, Observation, and span-link APIs depend on your Spring Boot, Micrometer, OpenTelemetry bridge, and broker instrumentation versions. Verify against your actual dependencies, keep business IDs separate from trace context, test async propagation, and never use unique IDs as metric labels. This article is a correlation design guide, not the output of integration tests on a live system.

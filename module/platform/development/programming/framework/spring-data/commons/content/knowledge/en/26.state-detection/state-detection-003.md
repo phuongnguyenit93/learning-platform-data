@@ -1,146 +1,146 @@
-# Vai trò của @Version trong nhận diện trạng thái mới
+# The Role of @Version in New State Detection
 
-Trong chương **Phát hiện trạng thái** của Spring Data Commons, `@Version` có một vai trò dễ bị bỏ qua: ngoài việc tham gia optimistic locking ở module có hỗ trợ, thuộc tính version còn có thể giúp Spring Data xác định một đối tượng có phải là entity mới hay không.
+In the **State Detection** chapter of Spring Data Commons, `@Version` has an easily overlooked role: in addition to participating in optimistic locking in modules that support it, the version property can also help Spring Data determine whether an object is a new entity.
 
-Điều này đặc biệt hữu ích khi ứng dụng tự gán ID trước lần lưu đầu tiên. Một đối tượng có ID không đồng nghĩa nó đã tồn tại trong kho dữ liệu. Thuộc tính version chưa được khởi tạo có thể cung cấp dấu hiệu trạng thái tốt hơn việc chỉ kiểm tra ID.
+This is especially useful when the application assigns the ID itself before the first save. An object having an ID does not mean it already exists in the datastore. An uninitialized version property can provide a better state signal than checking the ID alone.
 
-Bài học tập trung vào cơ chế phát hiện trạng thái dựa trên metadata của Spring Data Commons, đồng thời phân biệt với quy tắc riêng của từng module. Ví dụ thực hành dùng Spring Data MongoDB; phần so sánh với JPA được ghi rõ để tránh áp dụng cùng một giả định cho mọi kho dữ liệu.
+This lesson focuses on metadata-based state detection in Spring Data Commons, while distinguishing it from module-specific rules. The hands-on example uses Spring Data MongoDB; the comparison with JPA is stated explicitly to avoid applying the same assumption to every datastore.
 
-## 1. “Mới” là kết quả nhận diện trạng thái, không phải truy vấn tồn tại
+## 1. "New" Is a State Detection Result, Not an Existence Query
 
-Khi nhận một entity từ ứng dụng, repository có thể cần quyết định đi theo đường tạo mới hay đường xử lý đối tượng đã có. Thông tin thường được lấy từ trạng thái entity và metadata, thay vì mặc định chạy một truy vấn kiểm tra tồn tại cho từng lần gọi.
+When receiving an entity from the application, the repository may need to decide whether to take the creation path or the existing-object handling path. That information is usually taken from the entity's state and metadata, rather than running an existence query by default on every call.
 
-Ba câu hỏi sau khác nhau:
+The following three questions are distinct:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| Đối tượng có ID chưa? | Kiểm tra giá trị định danh hiện tại trong bộ nhớ |
-| Spring Data nhận diện đối tượng là mới không? | Kết quả của chiến lược phát hiện trạng thái đang được dùng |
-| Bản ghi tương ứng đã tồn tại trong kho dữ liệu chưa? | Sự thật tại kho dữ liệu ở một thời điểm cụ thể |
+| Does the object have an ID yet? | Checks the current identifier value in memory |
+| Does Spring Data detect the object as new? | Result of the active state detection strategy |
+| Does the corresponding record already exist in the datastore? | Truth in the datastore at a specific point in time |
 
-Ví dụ:
+Example:
 
 ```java
 String id = UUID.randomUUID().toString();
 ```
 
-Ứng dụng đã tạo được ID nhưng chưa ghi bản ghi nào. Nếu chiến lược chỉ dựa trên ID không null, nó có thể nhận diện entity này là đối tượng đã có.
+The application has generated an ID, but has not written any record yet. If the strategy only relies on a non-null ID, it may detect this entity as an existing object.
 
-Ngược lại, một đối tượng do ứng dụng dựng lại với ID cũ nhưng version bị bỏ mất có thể bị nhận diện là mới dù bản ghi vẫn tồn tại.
+Conversely, an object reconstructed by the application with an old ID whose version was dropped may be detected as new even though the record still exists.
 
-Nhận diện trạng thái là đầu vào cho hành vi lưu của module. Nó không phải bằng chứng rằng một truy vấn tồn tại đã chạy hoặc rằng bản ghi chắc chắn có hay không có trong cơ sở dữ liệu.
+State detection is an input to the module's save behavior. It is not proof that an existence query ran or that the record definitely does or does not exist in the database.
 
-## 2. Ưu tiên thuộc tính version trong chiến lược dựa trên metadata
+## 2. Version Property Precedence in Metadata-Based Strategies
 
-Khi sử dụng chiến lược phát hiện trạng thái dựa trên thuộc tính persistent của Commons, một thuộc tính version phù hợp được xét trước ID. Nếu không có thuộc tính version dùng cho chiến lược đó, việc kiểm tra quay về ID.
+When using Commons' persistent-property-based state detection strategy, a suitable version property is evaluated before the ID. If there is no version property usable for that strategy, the check falls back to the ID.
 
-Có thể diễn đạt ý tưởng bằng mã giả:
-
-```text
-Nếu có chiến lược tùy biến được chọn:
-    dùng chiến lược đó
-Ngược lại, với chiến lược metadata đang xét:
-    nếu có thuộc tính version được hỗ trợ:
-        nhận diện theo dấu hiệu mới của version
-    nếu không:
-        nhận diện theo dấu hiệu mới của ID
-```
-
-Đây là mô tả khái niệm, không phải một đoạn mã thay thế implementation của mọi module.
-
-Với thuộc tính version kiểu boxed như `Long`:
+The idea can be expressed in pseudocode:
 
 ```text
-version == null     → được xem là mới
-version != null     → được xem là đã có
+If a custom strategy is selected:
+    use that strategy
+Otherwise, with the metadata strategy under consideration:
+    if a supported version property is present:
+        detect based on the version's newness signal
+    otherwise:
+        detect based on the ID's newness signal
 ```
 
-Khi version được dùng làm dấu hiệu, Spring Data không tiếp tục dùng ID để phủ định kết quả chỉ vì ID đã có giá trị.
+This is a conceptual description, not a snippet replacing every module's implementation.
 
-Ví dụ trong phạm vi chiến lược này:
+With a boxed version property such as `Long`:
 
-| ID | `Long version` | Nhận diện |
+```text
+version == null     → treated as new
+version != null     → treated as existing
+```
+
+When version is used as the signal, Spring Data does not go on to use the ID to negate that result just because the ID already has a value.
+
+Examples within the scope of this strategy:
+
+| ID | `Long version` | Detection |
 | --- | --- | --- |
-| `null` | `null` | Mới |
-| `"product-42"` | `null` | Mới, dù ID đã được gán |
-| `"product-42"` | `0L` | Đã có |
-| `"product-42"` | `5L` | Đã có |
+| `null` | `null` | New |
+| `"product-42"` | `null` | New, even though the ID has been assigned |
+| `"product-42"` | `0L` | Existing |
+| `"product-42"` | `5L` | Existing |
 
-Bảng không khẳng định rằng mọi tổ hợp giá trị đều hợp lệ cho thao tác lưu. Nó chỉ mô tả dấu hiệu trạng thái khi version kiểu boxed là thuộc tính được chọn để kiểm tra.
+The table does not claim that every combination of values is valid for a save operation. It only describes the state signal when a boxed version is the property selected for checking.
 
-## 3. Vì sao Long thường rõ ràng hơn long
+## 3. Why Long Is Usually Clearer Than long
 
-Một version kiểu `Long` có thể biểu diễn trạng thái chưa được khởi tạo bằng `null`:
+A version of type `Long` can represent the uninitialized state using `null`:
 
 ```java
 @Version
 private Long version;
 ```
 
-Một version kiểu `long` không có trạng thái null:
+A version of type `long` has no null state:
 
 ```java
 @Version
 private long version;
 ```
 
-Trong chiến lược version của Commons có hỗ trợ version primitive dạng số, giá trị `0` là dấu hiệu entity mới. Khi dùng kiểu boxed, dấu hiệu mới là `null`, không phải mọi giá trị số bằng không.
+In a Commons version strategy that supports numeric primitive versions, the value `0` serves as the new-entity signal. When using a boxed type, the newness signal is `null`, not every numeric zero value.
 
-| Kiểu khai báo | Dấu hiệu mới trong chiến lược version tương ứng của Commons |
+| Declared Type | Newness Signal in the Corresponding Commons Version Strategy |
 | --- | --- |
 | `Long` | `null` |
 | `Integer` | `null` |
 | `long` | `0` |
 | `int` | `0` |
 
-Module sử dụng phải hỗ trợ kiểu version đó và áp dụng cơ chế tương ứng. Không dùng bảng để suy ra mọi kiểu có thể đặt cạnh annotation đều là một kiểu version hợp lệ.
+The module in use must support that version type and apply the corresponding mechanism. Do not use the table to infer that every type you can place next to the annotation is a valid version type.
 
-Khác biệt quan trọng:
+Important distinction:
 
 ```java
-Long boxedVersion = 0L;   // Không phải null.
+Long boxedVersion = 0L;   // Not null.
 long primitiveVersion = 0L;
 ```
 
-Hai giá trị đều in ra số 0, nhưng không mang cùng ý nghĩa nhận diện trong chiến lược này.
+Both values print as `0`, but they do not carry the same detection meaning in this strategy.
 
-Với `Long`, giá trị 0 có thể là version hợp lệ của một bản ghi đã được lưu. Vì thế, không tự kiểm tra entity mới bằng biểu thức `version == 0` nếu hợp đồng mô hình dùng null làm dấu hiệu chưa lưu.
+With `Long`, the value `0` can be a valid version of a persisted record. Therefore, do not manually check for a new entity using `version == 0` if the model contract uses `null` as the unsaved signal.
 
-Sử dụng kiểu boxed thường giúp diễn đạt rõ ràng hai trạng thái: chưa có version và đã có một giá trị version. Tuy nhiên, vẫn phải kiểm tra quy tắc module, đặc biệt khi làm việc với JPA.
+Using a boxed type usually helps express two states clearly: no version yet, and having a version value. However, you still must check module rules, especially when working with JPA.
 
-## 4. Annotation cùng tên không có nghĩa cùng cơ chế ở mọi module
+## 4. Same-Named Annotations Do Not Mean the Same Mechanism in Every Module
 
-Các module trực tiếp dùng metadata mapping của Spring Data thường sử dụng:
+Modules that directly use Spring Data mapping metadata typically use:
 
 ```java
 import org.springframework.data.annotation.Version;
 ```
 
-Entity JPA sử dụng annotation của Jakarta Persistence:
+JPA entities use the Jakarta Persistence annotation:
 
 ```java
 import jakarta.persistence.Version;
 ```
 
-Cần kiểm tra import trước khi phân tích hành vi. Một annotation được nhận diện bởi module này không tự làm việc tương đương trong một module khác.
+Check imports before analyzing behavior. An annotation recognized by one module does not automatically work identically in another module.
 
-| Ngữ cảnh | Annotation điển hình | Điều cần hiểu |
+| Context | Typical Annotation | What to Understand |
 | --- | --- | --- |
-| Spring Data MongoDB | `org.springframework.data.annotation.Version` | Kết hợp cơ chế version và phát hiện trạng thái của module |
-| Spring Data JDBC | `org.springframework.data.annotation.Version` | Áp dụng theo metadata aggregate và cơ chế ghi của JDBC |
-| Spring Data JPA | `jakarta.persistence.Version` | Version do JPA provider quản lý; repository có quy tắc nhận diện riêng |
+| Spring Data MongoDB | `org.springframework.data.annotation.Version` | Combines the module's version mechanism and state detection |
+| Spring Data JDBC | `org.springframework.data.annotation.Version` | Applied according to aggregate metadata and JDBC's write mechanism |
+| Spring Data JPA | `jakarta.persistence.Version` | Version managed by the JPA provider; the repository has its own detection rules |
 
-Commons cung cấp abstraction dùng chung, nhưng không làm các cơ chế ghi của MongoDB, JDBC và JPA trở thành cùng một implementation.
+Commons provides shared abstractions, but it does not turn the write mechanisms of MongoDB, JDBC, and JPA into the same implementation.
 
-## 5. Ví dụ: sản phẩm tự gán ID với version chưa được khởi tạo
+## 5. Example: Self-Assigned Product ID with Uninitialized Version
 
-### 5.1. Bối cảnh thực hành
+### 5.1. Practical Context
 
-Giả sử ứng dụng dùng Spring Data MongoDB. Mỗi sản phẩm có ID do ứng dụng tạo bằng UUID. Ta muốn phân biệt đối tượng mới với đối tượng đã được lưu mà không phải coi ID không null là bằng chứng đã tồn tại.
+Suppose an application uses Spring Data MongoDB. Each product has an application-generated UUID as its ID. We want to distinguish a new object from a persisted object without having to treat a non-null ID as proof of existence.
 
-Ví dụ giả định ứng dụng đã có cấu hình MongoDB và repository scanning phù hợp. Nó không phải entity JPA.
+The example assumes the application already has appropriate MongoDB configuration and repository scanning. This is not a JPA entity.
 
-### 5.2. Mô hình sản phẩm
+### 5.2. Product Model
 
 ```java
 package com.example.catalog;
@@ -195,9 +195,9 @@ public class Product {
 }
 ```
 
-Factory nghiệp vụ `create` tạo ID ngay nhưng giữ `version = null`. Constructor tái tạo nhận cả version để không vô tình làm mất metadata khi đọc dữ liệu.
+The business factory `create` generates the ID immediately while keeping `version = null`. The reconstruction constructor accepts the version as well so metadata is not accidentally lost when reading data.
 
-Việc giữ tên tham số constructor trong metadata biên dịch hoặc cấu hình creator phù hợp vẫn là yêu cầu của đường materialization. Annotation `@Version` không thay thế cơ chế khởi tạo và gán thuộc tính.
+Preserving constructor parameter names in compiler metadata or appropriate creator configuration remains a requirement of the materialization path. The `@Version` annotation does not replace property instantiation and population mechanisms.
 
 ### 5.3. Repository
 
@@ -211,30 +211,30 @@ public interface ProductRepository
 }
 ```
 
-### 5.4. Lần lưu đầu tiên
+### 5.4. First Save
 
-Trong một service đã được inject `ProductRepository`:
+In a service with `ProductRepository` injected:
 
 ```java
 Product draft = Product.create("Spring Data Handbook");
 
-// Trước khi lưu:
+// Before saving:
 // draft.getId() != null
 // draft.getVersion() == null
 
 Product saved = productRepository.save(draft);
 
-// Sau khi lưu thành công, sử dụng kết quả trả về:
+// After a successful save, use the returned result:
 // saved.getVersion() != null
 ```
 
-Với cơ chế version của MongoDB trong ví dụ, version null giúp entity được nhận diện là mới dù đã có ID. Module khởi tạo version khi xử lý thao tác lưu tương ứng.
+With MongoDB's version mechanism in the example, a null version allows the entity to be detected as new even though it already has an ID. The module initializes the version when handling the corresponding save operation.
 
-Không nên viết logic nghiệp vụ phụ thuộc một giá trị version khởi đầu chung cho mọi module. Điều quan trọng với `Long` trong ví dụ là chuyển từ chưa có version sang có version, không phải tự gán một số cụ thể trước khi lưu.
+Do not write business logic that depends on a single initial version value shared across all modules. What matters with `Long` in the example is transitioning from having no version to having a version, not manually assigning a specific number before saving.
 
-Luôn sử dụng đối tượng được thao tác lưu trả về. Các module và mô hình immutable có thể tạo một instance khác để biểu diễn ID hoặc version sau lưu; không xây dựng hợp đồng chung dựa trên giả định đối số luôn được cập nhật tại chỗ.
+Always use the object returned by the save operation. Modules and immutable models may create a different instance to represent the post-save ID or version; do not build a general contract assuming the argument is always mutated in place.
 
-### 5.5. Cập nhật đối tượng đã đọc
+### 5.5. Updating a Loaded Object
 
 ```java
 Product existing = productRepository.findById(saved.getId())
@@ -245,39 +245,39 @@ existing.rename("Spring Data Handbook - Revised");
 Product updated = productRepository.save(existing);
 ```
 
-Đối tượng đọc từ kho dữ liệu mang version đã lưu. Nó được nhận diện là đã có và version tham gia cơ chế kiểm tra cập nhật của module.
+The object read from the datastore carries the saved version. It is detected as existing, and the version participates in the module's update-checking mechanism.
 
-Nếu version bị bỏ mất trong quá trình ánh xạ sang một đối tượng mới ở giữa đường đọc và ghi, kết quả nhận diện có thể thay đổi. Đây là vấn đề cần chú ý ở các tầng DTO, mapper và API.
+If the version is dropped while mapping into a new object between the read and write paths, the detection result can change. This is something to watch out for at DTO, mapper, and API layers.
 
-## 6. Vòng đời version và kết quả nhận diện
+## 6. Version Lifecycle and Detection Results
 
-Có thể hình dung một vòng đời bình thường như sau:
+A normal lifecycle can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Tạo Product với ID đã gán và version null] --> B[Nhận diện là mới]
-    B --> C[Thao tác tạo mới theo module]
-    C --> D[Nhận kết quả lưu với version khác null]
-    D --> E[Đọc hoặc sửa đối tượng đã có]
-    E --> F[Nhận diện là đã có]
-    F --> G[Cập nhật có kiểm tra version theo module]
-    G --> H[Nhận kết quả với version tiếp theo]
+    A[Create Product with assigned ID and null version] --> B[Detected as new]
+    B --> C[Create operation per module]
+    C --> D[Receive save result with non-null version]
+    D --> E[Read or modify existing object]
+    E --> F[Detected as existing]
+    F --> G[Update with version check per module]
+    G --> H[Receive result with next version]
 ```
 
-Sơ đồ minh họa luồng thành công. Thao tác lưu còn có thể thất bại do ID trùng, dữ liệu không hợp lệ, xung đột version hoặc lỗi kho dữ liệu.
+The diagram illustrates the success flow. A save operation can still fail due to duplicate IDs, invalid data, version conflicts, or datastore errors.
 
-Version không phải một cờ mà ứng dụng bật tắt tùy theo thao tác muốn chạy. Nó là metadata gắn với vòng đời persistence và, ở module có hỗ trợ, với tính đúng đắn của cập nhật đồng thời.
+Version is not a flag that the application toggles on and off depending on the operation it wants to run. It is metadata tied to the persistence lifecycle and, in modules that support it, to the correctness of concurrent updates.
 
-## 7. Nhận diện mới và optimistic locking là hai vai trò khác nhau
+## 7. New Detection and Optimistic Locking Are Two Different Roles
 
-Hai vai trò thường cùng dùng thuộc tính version nhưng trả lời hai câu hỏi riêng:
+Both roles often share the version property, yet answer two separate questions:
 
-| Vai trò | Câu hỏi |
+| Role | Question |
 | --- | --- |
-| Nhận diện trạng thái mới | Nên xử lý đối tượng như mới hay đã có? |
-| Optimistic locking | Đối tượng đã có còn mang version phù hợp để cập nhật không? |
+| New state detection | Should the object be treated as new or existing? |
+| Optimistic locking | Does the existing object still carry a matching version to update? |
 
-Ví dụ cập nhật đồng thời trong MongoDB:
+Concurrent update example in MongoDB:
 
 ```java
 Product first = productRepository.findById(id).orElseThrow();
@@ -290,19 +290,19 @@ second.rename("Name from second editor");
 productRepository.save(second);
 ```
 
-Hai lần đọc ban đầu có thể mang cùng một version. Sau khi lần lưu thứ nhất thành công, version trong kho đã thay đổi. Lần lưu thứ hai dùng version cũ có thể bị từ chối bằng lỗi optimistic locking theo cơ chế của module.
+Both initial reads can carry the same version. After the first save succeeds, the version in the store has changed. The second save using the stale version can be rejected with an optimistic locking error per the module's mechanism.
 
-Tại lần lưu thứ hai, `second` vẫn là entity đã có vì version khác null. Nó không trở thành entity mới chỉ vì version đã cũ.
+At the time of the second save, `second` is still an existing entity because its version is non-null. It does not become a new entity just because its version is stale.
 
-Để quan sát lỗi optimistic locking của MongoDB đúng theo cơ chế này, thao tác ghi cần có write concern được xác nhận phù hợp. Không đánh đồng một cấu hình không kiểm tra kết quả ghi với bảo đảm phát hiện xung đột.
+To observe MongoDB's optimistic locking error under this mechanism, the write operation needs an appropriately acknowledged write concern. Do not equate a configuration that ignores write results with a conflict-detection guarantee.
 
-Một version khác null cũng không bảo đảm bản ghi tồn tại. Nếu bản ghi đã bị xóa hoặc không có bản ghi phù hợp với ID và version, thao tác cập nhật vẫn có thể thất bại. Framework không phải chuyển entity sang trạng thái mới rồi tự tạo lại theo ý ứng dụng.
+A non-null version also does not guarantee that the record exists. If the record has been deleted or no record matches the ID and version, the update operation can still fail. The framework does not switch the entity back to new state and recreate it automatically at the application's whim.
 
-## 8. Khác biệt quan trọng với Spring Data JPA
+## 8. Important Difference with Spring Data JPA
 
-Trong chiến lược nhận diện mặc định của Spring Data JPA, một thuộc tính version **không phải primitive** được kiểm tra trước. Nếu giá trị của nó là null, entity được xem là mới. Nếu không có thuộc tính version phù hợp để dùng theo cách này, JPA repository kiểm tra ID.
+In Spring Data JPA's default detection strategy, a **non-primitive** version property is checked first. If its value is null, the entity is considered new. If there is no version property suitable for use in this way, the JPA repository checks the ID.
 
-Ví dụ entity JPA có:
+Example JPA entity with:
 
 ```java
 import jakarta.persistence.Id;
@@ -315,175 +315,175 @@ private String id;
 private Long version;
 ```
 
-ID do ứng dụng gán kết hợp với `Long version = null` có thể giúp nhận diện entity mới ở đường repository JPA mặc định tương ứng.
+An application-assigned ID combined with `Long version = null` can help detect a new entity in the corresponding default JPA repository path.
 
-Đây chỉ là phần khai báo thuộc tính, không phải một entity JPA hoàn chỉnh. Entity vẫn phải đáp ứng yêu cầu constructor, mapping và vòng đời của JPA provider.
+This is only the property declaration part, not a complete JPA entity. The entity must still meet the constructor, mapping, and lifecycle requirements of the JPA provider.
 
-### 8.1. Không dùng quy tắc primitive của Commons một cách máy móc cho JPA
+### 8.1. Do Not Apply Commons' Primitive Rule Mechanically to JPA
 
-Đối với JPA, version primitive không được dùng để nhận diện entity mới theo cách kiểm tra null nói trên. Giá trị 0 có thể là version hợp lệ của entity sau khi được tạo, nên không đủ để phân biệt mới với đã có.
+For JPA, a primitive version is not used to detect a new entity via the null-check manner described above. The value `0` can be a valid version of an entity after creation, so it is not enough to distinguish new from existing.
 
-| Mô hình | Cách hiểu version primitive bằng 0 |
+| Model | Interpretation of a Primitive Version Equal to 0 |
 | --- | --- |
-| Chiến lược version primitive của Commons ở module áp dụng nó | Có thể là dấu hiệu mới |
-| Nhận diện mặc định của Spring Data JPA | Không dùng primitive version như một phép kiểm tra null; quay về chiến lược ID khi không có version phù hợp |
+| Commons primitive version strategy in modules that apply it | Can act as a newness signal |
+| Spring Data JPA default detection | Does not use primitive version like a null check; falls back to ID strategy when no suitable version is present |
 
-Vì thế, entity JPA có ID đã gán và `long version = 0` không nên được phân tích như entity MongoDB hoặc JDBC chỉ dựa vào sự giống nhau của tên annotation.
+Therefore, a JPA entity with an assigned ID and `long version = 0` should not be analyzed like a MongoDB or JDBC entity merely based on annotation name similarity.
 
-### 8.2. Lựa chọn persist và merge không phải kiểm tra tồn tại
+### 8.2. Choosing persist and merge Is Not an Existence Check
 
-Với implementation JPA thông thường, nhận diện entity mới ảnh hưởng đến lựa chọn giữa `EntityManager.persist` và `EntityManager.merge` khi gọi repository `save`.
+With typical JPA implementations, new-entity detection affects the choice between `EntityManager.persist` and `EntityManager.merge` when calling repository `save`.
 
-Không suy ra rằng nhánh `merge` luôn đồng nghĩa một câu SQL `UPDATE`, hoặc rằng framework đã chạy một phép kiểm tra tồn tại theo đúng thứ tự mong đợi. JPA provider quyết định các thao tác cụ thể theo trạng thái và mapping của entity.
+Do not infer that the `merge` branch always equals a SQL `UPDATE` statement, or that the framework ran an existence check in the exact expected order. The JPA provider determines the concrete operations based on entity state and mapping.
 
-Tương tự, một số lỗi chỉ xuất hiện ở flush hoặc commit. Kết quả nhận diện mới không thay thế việc hiểu transaction và vòng đời persistence của JPA.
+Similarly, some errors only surface at flush or commit. A newness detection result does not replace understanding JPA transactions and persistence lifecycles.
 
-## 9. Các lỗi khởi tạo version thường gặp
+## 9. Common Version Initialization Mistakes
 
-### 9.1. Gán sẵn 0 cho Long ở đối tượng mới
+### 9.1. Pre-assigning 0 to Long on a New Object
 
 ```java
 @Version
 private Long version = 0L;
 ```
 
-Nếu đang dùng null làm dấu hiệu mới, giá trị mặc định này làm mất dấu hiệu đó. Một entity có ID tự gán có thể đi vào đường xử lý đối tượng đã có ngay trong lần lưu đầu tiên.
+If `null` is being used as the newness signal, this default value removes that signal. An entity with a self-assigned ID can enter the existing-object handling path on its very first save.
 
-Không sửa bằng cách chọn một số khác như `-1`. Với chiến lược boxed đang xét, mọi giá trị khác null đều không phải dấu hiệu mới.
+Do not fix this by choosing another number such as `-1`. Under the boxed strategy under discussion, any non-null value fails to serve as the newness signal.
 
-### 9.2. Reset version về null để ép insert
+### 9.2. Resetting Version to Null to Force Insert
 
-Nếu đối tượng đã có bị đặt version thành null, nó có thể được nhận diện là mới. Nhưng bản ghi mang ID đó vẫn có thể tồn tại, dẫn đến lỗi trùng định danh thay vì một lần cập nhật hợp lệ.
+If an existing object has its version set to null, it may be detected as new. However, the record with that ID may still exist, leading to a duplicate identifier error instead of a valid update.
 
-Nếu nghiệp vụ muốn sao chép một sản phẩm thành sản phẩm mới, hãy tạo một đối tượng mới với định danh và trạng thái được thiết kế cho việc sao chép. Không dùng thao tác xóa version để thay cho một hợp đồng tạo mới rõ ràng.
+If the business logic wants to copy a product into a new product, create a new object with an identifier and state designed for copying. Do not use clearing the version as a substitute for an explicit creation contract.
 
-### 9.3. Tự tăng version trước khi lưu
+### 9.3. Manually Incrementing Version Before Saving
 
 ```java
-// Không tự làm nếu version đang do persistence infrastructure quản lý.
+// Do not do this manually if version is managed by the persistence infrastructure.
 version = version + 1;
 ```
 
-Version trên entity thường biểu thị phiên bản mà thao tác cập nhật đang dựa vào. Tự tăng trước có thể làm điều kiện kiểm tra không còn khớp với dữ liệu đã đọc.
+The version on the entity usually represents the version that the update operation is based on. Pre-incrementing can cause the check condition to no longer match the data that was read.
 
-Hãy để module quản lý việc khởi tạo và tăng version theo cơ chế của nó, trừ khi đang triển khai một API cập nhật riêng có hợp đồng version được thiết kế cụ thể.
+Let the module manage initializing and incrementing the version according to its mechanism, unless you are implementing a custom update API with a specifically designed version contract.
 
-### 9.4. Dùng timestamp kiểm toán thay cho version
+### 9.4. Using Audit Timestamps Instead of Version
 
-`@CreatedDate` và `@LastModifiedDate` phục vụ auditing. Chúng không tự trở thành thuộc tính version hoặc tạo ra kiểm tra optimistic locking chỉ vì có vẻ phản ánh lịch sử thay đổi.
+`@CreatedDate` and `@LastModifiedDate` serve auditing. They do not automatically become version properties or produce optimistic locking checks just because they appear to reflect change history.
 
-Một số đường auditing có thể sử dụng thông tin entity mới để phân biệt tạo với cập nhật. Do đó, làm sai trạng thái version còn có thể ảnh hưởng hành vi auditing tương ứng; không nên ép trạng thái mới chỉ để thay đổi timestamp.
+Some auditing paths may use new-entity information to distinguish creation from updates. Thus, corrupting version state can also affect the corresponding auditing behavior; do not force new state merely to alter timestamps.
 
-## 10. DTO và API có thể làm mất dấu hiệu trạng thái
+## 10. DTOs and APIs Can Lose State Signals
 
-Một lỗi phổ biến là dựng entity cho cập nhật theo cách:
+A common mistake is constructing an entity for an update like this:
 
 ```java
-// Giả sử đây là ID của sản phẩm đã tồn tại.
+// Assume this is the ID of an existing product.
 Product replacement = new Product(existingId, newName, null);
 productRepository.save(replacement);
 ```
 
-Đối tượng có ID đúng nhưng thiếu version. Với mô hình MongoDB trong bài, null vẫn là dấu hiệu mới. Việc đây là một HTTP request cập nhật không tự đổi chiến lược của repository.
+The object has the right ID, yet lacks the version. With the MongoDB model in this article, `null` is still the newness signal. The fact that this is an update HTTP request does not automatically change the repository's strategy.
 
-Có hai hướng thiết kế thường gặp:
+There are two common design approaches:
 
-- Service đọc entity hiện có, áp dụng thay đổi rồi lưu, giữ metadata persistence trên entity.
-- API cập nhật có hợp đồng version rõ ràng, truyền và kiểm tra version mà thao tác dựa vào.
+- The service loads the existing entity, applies changes, and saves it, preserving persistence metadata on the entity.
+- The update API has an explicit version contract, passing and checking the version the operation is based on.
 
-Nếu service đọc bản mới nhất rồi cập nhật, nó đã giữ được version cho đường repository. Tuy nhiên, nếu người dùng chỉnh sửa từ một màn hình đã cũ, yêu cầu phát hiện dữ liệu cũ từ phía client vẫn cần một expected version hoặc điều kiện tương ứng. Đọc lại bản mới nhất không tự chứng minh dữ liệu trên màn hình người dùng còn mới.
+If the service loads the latest record and updates it, it preserves the version for the repository path. However, if a user is editing from a stale screen, the requirement to detect stale client data still needs an expected version or corresponding condition. Re-reading the latest record does not by itself prove that the data on the user's screen is still fresh.
 
-Không nhận một version bất kỳ từ request rồi coi đó là bằng chứng đáng tin rằng cập nhật sẽ thành công. Version là một điều kiện cần được đối chiếu theo hợp đồng concurrency của API và module.
+Do not accept an arbitrary version from a request and treat it as reliable proof that the update will succeed. Version is a condition that must be checked against the concurrency contract of the API and module.
 
-## 11. Dữ liệu cũ khi mới bổ sung @Version
+## 11. Legacy Data When Newly Adding @Version
 
-Giả sử hệ thống đã có bản ghi trước khi bổ sung thuộc tính version. Các bản ghi đó có thể không có trường hoặc giá trị version mà mô hình mới yêu cầu.
+Suppose the system already has records before adding the version property. Those records may lack the field or version value required by the new model.
 
-Nếu đường đọc tạo entity với `Long version = null`, chiến lược đang xét có thể nhận diện nó là mới. Như vậy, một thay đổi tưởng chỉ thêm annotation có thể làm đổi nhánh lưu của dữ liệu đã tồn tại.
+If the read path constructs entities with `Long version = null`, the strategy under consideration may detect them as new. Thus, a change that looks like just adding an annotation can alter the save branch for existing data.
 
-Cần thiết kế việc chuyển đổi dữ liệu theo module:
+Data migration must be designed per module:
 
-1. Xác định biểu diễn version của bản ghi cũ.
-2. Chọn giá trị khởi đầu hợp lệ cho những bản ghi đã tồn tại.
-3. Phối hợp migration và phiên bản ứng dụng để không có các writer hiểu trạng thái khác nhau.
-4. Kiểm chứng lần cập nhật tiếp theo và tình huống có hai người sửa đồng thời.
+1. Determine the version representation of old records.
+2. Choose a valid initial value for existing records.
+3. Coordinate migration and application versions so writers do not interpret state differently.
+4. Verify subsequent updates and scenarios where two users edit concurrently.
 
-Với kiểu boxed, một giá trị không null như 0 có thể biểu thị bản ghi đã có, nhưng không được biến điều đó thành công thức migration chung cho mọi module, kiểu version hoặc cơ chế cập nhật.
+With a boxed type, a non-null value like `0` can indicate an existing record, but do not turn that into a universal migration formula across all modules, version types, or update mechanisms.
 
-Đối với schema SQL có cột version, còn phải xét ràng buộc null, dữ liệu mặc định và cách implementation ghi sử dụng cột đó. Với document store, cần xét bản ghi thiếu trường và cách converter đọc chúng.
+For a SQL schema with a version column, you must also consider null constraints, default data, and how the write implementation uses that column. With a document store, consider records missing the field and how converters read them.
 
-## 12. @Version không kiểm soát mọi đường ghi
+## 12. @Version Does Not Control Every Write Path
 
-Các kết luận trong ví dụ dựa trên đường repository và cơ chế version của module. Một thao tác ghi khác có thể có hợp đồng khác:
+The conclusions in the example are based on the repository path and the module's version mechanism. Another write operation may have a different contract:
 
-- API cập nhật trực tiếp theo điều kiện.
-- Bulk operation.
-- Native SQL hoặc driver của kho dữ liệu.
-- Một công cụ quản trị sửa bản ghi bên ngoài ứng dụng.
+- Direct conditional update APIs.
+- Bulk operations.
+- Native SQL or datastore drivers.
+- An admin tool modifying records outside the application.
 
-Một API có thể tăng version mà không diễn đạt cùng điều kiện kiểm tra như thao tác lưu entity. Một API khác có thể yêu cầu ứng dụng tự đưa version vào điều kiện cập nhật. Cần đọc đúng hợp đồng của thao tác đang dùng, không suy từ việc entity có annotation.
+One API might increment the version without expressing the same check condition as saving an entity. Another API might require the application to include the version in the update condition itself. You must read the exact contract of the operation being used, rather than inferring it from the entity having an annotation.
 
-Tương tự, gắn annotation không tự tạo version mới cho các writer bên ngoài hoặc ngăn mọi công cụ ghi đè dữ liệu.
+Similarly, adding the annotation does not automatically generate new versions for external writers or prevent every tool from overwriting data.
 
-Bài học về phát hiện trạng thái cần gắn với đường gọi cụ thể: thuộc tính nào được metadata nhận diện, chiến lược nào được chọn và API ghi nào thực sự sử dụng kết quả đó.
+Lessons about state detection must be tied to the specific call path: which property metadata detects, which strategy is chosen, and which write API actually uses that result.
 
-## 13. Khi có Persistable hoặc chiến lược tùy biến
+## 13. When Persistable or a Custom Strategy Is Present
 
-Spring Data hỗ trợ việc entity tham gia xác định trạng thái qua hợp đồng `Persistable`, và một số module cho phép tùy biến metadata hoặc entity information liên quan.
+Spring Data supports letting the entity participate in determining state via the `Persistable` contract, and some modules allow customizing related metadata or entity information.
 
-Khi một chiến lược như vậy được chọn, không còn đủ để chỉ nhìn `version == null` rồi kết luận kết quả `isNew` cuối cùng. Cần xác định chiến lược đang được dùng ở đường repository đó.
+When such a strategy is selected, it is no longer sufficient to look only at `version == null` to conclude the final `isNew` result. You must identify which strategy is being used on that repository path.
 
-Đồng thời, tách hai trách nhiệm:
+At the same time, separate the two responsibilities:
 
 ```text
-Chiến lược nhận diện mới có thể được tùy biến.
-Version vẫn có thể tham gia optimistic locking của module.
+The newness detection strategy can be customized.
+Version can still participate in the module's optimistic locking.
 ```
 
-Tùy biến `isNew` không tự vô hiệu hóa optimistic locking. Ngược lại, có version không đảm bảo một implementation `Persistable.isNew()` sai sẽ được framework tự sửa theo ý định ứng dụng.
+Customizing `isNew` does not automatically disable optimistic locking. Conversely, having a version does not guarantee that a buggy `Persistable.isNew()` implementation will be automatically corrected by the framework to match the application's intent.
 
-Không cần thêm `Persistable` chỉ để xử lý ID tự gán nếu một version kiểu boxed và cơ chế module đã diễn đạt đúng vòng đời mong muốn. Chọn chiến lược đơn giản nhất đủ đáp ứng hợp đồng thực tế.
+There is no need to add `Persistable` just to handle self-assigned IDs if a boxed version and module mechanism already express the desired lifecycle. Choose the simplest strategy that sufficiently satisfies the real contract.
 
-## 14. Cách kiểm chứng hành vi khi tích hợp
+## 14. How to Verify Behavior During Integration
 
-Không chỉ kiểm tra getter của version. Cần kiểm chứng entity đi qua repository và module lưu trữ thật sự được chọn cho ứng dụng.
+Do not only test the version getter. You need to verify the entity passing through the repository and storage module actually chosen for the application.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Entity mới có ID tự gán, `Long version = null` | Được xử lý theo đường tạo mới phù hợp |
-| Entity sau lần lưu đầu | Kết quả trả về có version hợp lệ của module |
-| Entity có `Long version = 0` đã được lưu | Không bị coi là mới chỉ vì version bằng 0 |
-| Entity đọc lại rồi sửa | Giữ version và cập nhật theo cơ chế module |
-| Hai bản đọc cùng version | Lần ghi sau dữ liệu cũ được kiểm tra theo optimistic locking |
-| ID đã tồn tại nhưng version bị reset null | Không âm thầm coi đây là cập nhật hợp lệ |
-| ID không tồn tại nhưng version khác null | Hành vi đúng với đường cập nhật và kiểm tra version của module |
-| DTO làm mất version | Phát hiện thay đổi trạng thái ngoài ý định |
-| Bản ghi cũ thiếu version | Có chính sách migration và hành vi đọc/ghi rõ ràng |
-| Entity JPA dùng primitive version | Không áp dụng máy móc quy tắc primitive của module khác |
+| New entity with self-assigned ID, `Long version = null` | Handled via the appropriate creation path |
+| Entity after first save | Returned result has a valid module version |
+| Persisted entity with `Long version = 0` | Not treated as new just because version equals 0 |
+| Entity reloaded then modified | Retains version and updates per module mechanism |
+| Two reads with the same version | Subsequent write with stale data is checked per optimistic locking |
+| Existing ID with version reset to null | Not silently treated as a valid update |
+| Non-existent ID with non-null version | Behavior aligns with the module's update path and version check |
+| DTO drops version | Unintended state change is caught |
+| Legacy record missing version | Clear migration policy and read/write behavior exist |
+| JPA entity using primitive version | Does not mechanically apply another module's primitive rule |
 
-Với một lỗi lưu, phân loại nguyên nhân trước khi sửa:
+For a save error, classify the root cause before fixing:
 
-- Nhận diện entity mới sai.
-- Mapping không nhận diện đúng annotation hoặc thuộc tính.
-- Mất version trong quá trình tạo hoặc sao chép đối tượng.
-- Version cũ do cập nhật đồng thời.
-- Bản ghi không tồn tại hoặc ID bị trùng.
-- API ghi không có cùng hợp đồng với repository `save` đang được giả định.
+- Wrong new-entity detection.
+- Mapping fails to recognize the annotation or property properly.
+- Version lost during object creation or copying.
+- Stale version due to concurrent updates.
+- Record does not exist or ID is duplicated.
+- Write API does not share the same contract assumed for repository `save`.
 
-Không sửa tất cả các lỗi trên bằng cách đổi version về null hoặc gọi thêm `existsById`. Một phép kiểm tra tồn tại tách rời vẫn có thể bị thay đổi bởi thao tác khác trước lúc ghi và không thay thế optimistic locking.
+Do not fix all of the above errors by resetting version to null or adding a call to `existsById`. A separate existence check can still be invalidated by another operation before the write and does not replace optimistic locking.
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercise
 
-Một ứng dụng MongoDB tự tạo UUID cho `CustomerProfile`. Model có `@Version Long version`, nhưng mapper nhận request cập nhật luôn tạo một đối tượng mới với ID từ request và version null.
+A MongoDB application generates UUIDs itself for `CustomerProfile`. The model has `@Version Long version`, yet the mapper handling update requests always creates a new object with the ID from the request and a null version.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao ID không null chưa đủ để kết luận đối tượng là đã có trong chiến lược đang dùng?
-2. Spring Data có thể nhận diện đối tượng được mapper tạo là gì?
-3. Vì sao gán mặc định `version = 0L` cho mọi request cũng không phải cách sửa đúng?
-4. Làm thế nào giữ version của đối tượng đã tồn tại?
-5. Nếu cần phát hiện người dùng sửa từ dữ liệu cũ, API cần biểu đạt thêm điều gì?
+1. Why is a non-null ID not enough to conclude the object is existing under the active strategy?
+2. How might Spring Data detect the object created by the mapper?
+3. Why is setting a default `version = 0L` for every request also not the right fix?
+4. How do you preserve the version of the existing object?
+5. If you need to detect when a user is editing from stale data, what else must the API express?
 
-Hướng xử lý là giữ rõ ranh giới giữa tạo mới và cập nhật. Với cập nhật, bảo toàn hoặc kiểm tra version theo hợp đồng ứng dụng, thay vì tự dựng một entity thiếu metadata. Để module quản lý version và kiểm chứng bằng đường ghi thực tế.
+The right direction is to keep a clear boundary between creation and updates. For updates, preserve or validate the version according to the application contract, instead of constructing an entity missing metadata. Let the module manage the version and verify through the actual write path.
 
-Khi phân tích một entity, hãy xác định đồng thời **kiểu version, giá trị version, chiến lược nhận diện trạng thái và module thực hiện lưu**. Chỉ nhìn ID hoặc chỉ nhìn số version đều chưa đủ để giải thích hành vi.
+When analyzing an entity, identify simultaneously **the version type, the version value, the state detection strategy, and the module executing the save**. Looking only at the ID or only at the version number is not enough to explain behavior.

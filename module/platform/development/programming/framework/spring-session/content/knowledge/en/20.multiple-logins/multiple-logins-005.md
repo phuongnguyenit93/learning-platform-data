@@ -1,41 +1,41 @@
-# Tên principal trong chỉ mục phải khớp với danh tính dùng để tra cứu
+# The Indexed Principal Name Must Match the Identity Used for Lookup
 
-Spring Session có thể lập chỉ mục session theo principal name để ứng dụng tìm tất cả phiên đang gắn với một người dùng. API `FindByIndexNameSessionRepository.findByPrincipalName(...)` tra cứu theo một giá trị chuỗi cụ thể. Vì vậy, giá trị được ghi vào chỉ mục lúc lưu session phải khớp với giá trị ứng dụng dùng khi truy vấn.
+Spring Session can index sessions by principal name so that an application can find all sessions associated with a user. The `FindByIndexNameSessionRepository.findByPrincipalName(...)` API looks up sessions by an exact string value. Therefore, the value written into the index when saving a session must match the value the application uses when querying.
 
-Trong ứng dụng Spring Security, tên này thường được lấy từ `Authentication.getName()`. Tuy nhiên, `getName()` có thể đại diện cho username, subject của nhà cung cấp danh tính hoặc một định danh do ứng dụng tự quy định. Nếu lúc đăng nhập ghi `user-42` nhưng màn hình quản lý phiên lại tìm bằng `alice@example.com`, kết quả có thể rỗng dù người dùng vẫn đang đăng nhập. Muốn tra cứu đáng tin cậy, cần chọn một định danh chuẩn, duy trì cùng quy tắc chuẩn hóa ở cả hai phía và kiểm thử qua toàn bộ luồng xác thực.
+In a Spring Security application, this name is typically taken from `Authentication.getName()`. However, `getName()` can represent a username, an identity provider subject, or an application-defined identifier. If `user-42` is written at login while the session management screen searches using `alice@example.com`, the result may be empty even though the user is still logged in. For reliable lookups, choose a canonical identifier, maintain the same normalization rule on both sides, and test across the entire authentication flow.
 
-## 1. Principal name được dùng để làm gì?
+## 1. What is the principal name used for?
 
-Một người dùng có thể có nhiều session: trình duyệt máy tính, trình duyệt điện thoại, ứng dụng di động hoặc nhiều phiên đăng nhập đồng thời. Session ID nhận từ cookie chỉ xác định một phiên cụ thể. Để tìm tất cả phiên thuộc một người dùng, repository cần một chỉ mục nối principal name với các session ID.
+A single user can have multiple sessions: desktop browser, mobile browser, mobile app, or multiple concurrent login sessions. The session ID received from a cookie only identifies one specific session. To find all sessions belonging to a user, the repository needs an index linking the principal name to the session IDs.
 
-Spring Session định nghĩa hằng số `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME` cho chỉ mục principal chuẩn và phương thức tiện ích `findByPrincipalName(principalName)` để truy vấn chỉ mục đó.
+Spring Session defines the constant `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME` for the standard principal index and the convenience method `findByPrincipalName(principalName)` to query that index.
 
 ```mermaid
 flowchart TD
-    A[Người dùng xác thực thành công] --> B[Authentication.getName]
-    B --> C[Principal name được ghi vào session/index]
-    C --> D[(Repository: session và principal index)]
-    Q[Trang quản lý phiên] --> E[Lấy Authentication hiện tại]
-    E --> F[findByPrincipalName cùng giá trị chuẩn]
+    A[User authenticates successfully] --> B[Authentication.getName]
+    B --> C[Principal name written to session/index]
+    C --> D[(Repository: sessions and principal index)]
+    Q[Session management page] --> E[Get current Authentication]
+    E --> F[findByPrincipalName with same canonical value]
     F --> D
-    D --> G[Danh sách session của principal]
+    D --> G[Principal's session list]
 ```
 
-Chỉ mục không thay thế xác thực. Nó giúp tìm các session được gắn với một tên principal; ứng dụng vẫn phải xác định ai được phép xem hoặc thu hồi các phiên đó.
+The index does not replace authentication. It helps find sessions associated with a principal name; the application must still verify who is authorized to view or revoke those sessions.
 
-## 2. API tra cứu theo principal
+## 2. Principal lookup API
 
-`FindByIndexNameSessionRepository<S extends Session>` mở rộng `SessionRepository` bằng khả năng tìm session theo tên và giá trị chỉ mục. API thường dùng:
+`FindByIndexNameSessionRepository<S extends Session>` extends `SessionRepository` with the ability to find sessions by index name and value. Commonly used APIs:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `PRINCIPAL_NAME_INDEX_NAME` | Tên chỉ mục principal chuẩn |
-| `findByIndexNameAndIndexValue(indexName, value)` | Tra cứu theo một chỉ mục và giá trị cụ thể |
-| `findByPrincipalName(principalName)` | Phương thức tiện ích tra cứu theo principal name |
+| `PRINCIPAL_NAME_INDEX_NAME` | Standard principal index name |
+| `findByIndexNameAndIndexValue(indexName, value)` | Lookup by a specific index and value |
+| `findByPrincipalName(principalName)` | Convenience method to look up by principal name |
 
-Kết quả `findByPrincipalName` là map có key là session ID và value là session tương ứng. Một principal có thể có nhiều session nên kết quả không phải một session đơn lẻ.
+The result of `findByPrincipalName` is a map whose key is the session ID and whose value is the corresponding session. A principal can have multiple sessions, so the result is not a single session.
 
-Ví dụ service nhận repository qua constructor injection:
+Example service receiving the repository via constructor injection:
 
 ```java
 import java.util.Map;
@@ -58,11 +58,11 @@ class PrincipalSessionService<S extends Session> {
 }
 ```
 
-Repository thực tế phải hỗ trợ principal index. Với Spring Session Redis, implementation được dùng phổ biến là `RedisIndexedSessionRepository`; với JDBC, cần repository và schema có hỗ trợ cột/chỉ mục principal. Không phải mọi implementation của `SessionRepository` đều hỗ trợ API này.
+The actual repository must support principal indexing. With Spring Session Redis, the commonly used implementation is `RedisIndexedSessionRepository`; with JDBC, a repository and schema supporting the principal column/index are required. Not every `SessionRepository` implementation supports this API.
 
-## 3. Nguồn principal name trong Spring Security
+## 3. Sources of principal name in Spring Security
 
-Trong luồng Spring Security, `Authentication` đại diện cho kết quả xác thực hiện tại. Phương thức `getName()` cung cấp tên principal mà Spring Security dùng cho đối tượng xác thực đó.
+In the Spring Security flow, `Authentication` represents the current authentication result. The `getName()` method provides the principal name that Spring Security uses for that authentication object.
 
 ```java
 Authentication authentication =
@@ -73,25 +73,25 @@ if (authentication != null && authentication.isAuthenticated()) {
 }
 ```
 
-Giá trị trả về phụ thuộc loại `Authentication` và principal được cấu hình:
+The returned value depends on the `Authentication` type and configured principal:
 
-| Cơ chế xác thực | Principal name thường gặp |
+| Authentication mechanism | Typical principal name |
 |---|---|
-| Username/password với `UserDetails` | Giá trị username của `UserDetails` |
-| Principal triển khai `java.security.Principal` | Giá trị `getName()` của principal |
-| OAuth2 Login | Tên lấy từ thuộc tính định danh mà `OAuth2User` sử dụng |
-| OpenID Connect Login | Thường là thuộc tính name được cấu hình, thường dựa trên `sub` |
-| Custom `Authentication` | Giá trị do implementation trả về từ `getName()` |
+| Username/password with `UserDetails` | The username value of `UserDetails` |
+| Principal implementing `java.security.Principal` | The `getName()` value of the principal |
+| OAuth2 Login | Name taken from the identifier attribute used by `OAuth2User` |
+| OpenID Connect Login | Typically the configured name attribute, often based on `sub` |
+| Custom `Authentication` | The value returned by the implementation from `getName()` |
 
-Không giả định `Authentication.getName()` luôn là email hoặc luôn là username người dùng nhập vào form. Ví dụ, một OIDC provider có thể trả `sub=00u8...` trong khi email là `alice@example.com`. Nếu session được index bằng `sub` mà trang quản lý truy vấn bằng email, hai giá trị không khớp.
+Do not assume `Authentication.getName()` is always an email or always the username entered into a login form. For example, an OIDC provider might return `sub=00u8...` while the email is `alice@example.com`. If the session is indexed by `sub` while the management page queries by email, the two values do not match.
 
-Nên chọn định danh ổn định trong hệ thống, chẳng hạn user ID nội bộ bất biến hoặc subject đã được ánh xạ thống nhất. Email và username có thể thay đổi, có thể khác chữ hoa/chữ thường hoặc có thể trùng giữa các tenant.
+Choose a stable system identifier, such as an immutable internal user ID or a consistently mapped subject. Emails and usernames can change, differ in casing, or collide across tenants.
 
-## 4. Spring Session đưa principal vào chỉ mục như thế nào?
+## 4. How Spring Session puts the principal into the index
 
-Khi tích hợp với Spring Security, Spring Session có thể lấy principal name từ `SecurityContext` được lưu trong session và dùng nó để lập chỉ mục. Repository Redis có cơ chế index resolver để nhận diện principal; các implementation khác có thể có cách lưu tương ứng.
+When integrated with Spring Security, Spring Session can retrieve the principal name from the `SecurityContext` saved in the session and use it for indexing. The Redis repository has an index resolver mechanism to recognize the principal; other implementations may have corresponding storage mechanisms.
 
-Hằng số `PRINCIPAL_NAME_INDEX_NAME` biểu diễn attribute index chuẩn. Với cơ chế xác thực tùy chỉnh mà resolver mặc định không nhận diện được, ứng dụng có thể gắn principal name rõ ràng vào session:
+The constant `PRINCIPAL_NAME_INDEX_NAME` represents the standard index attribute. With custom authentication mechanisms that the default resolver cannot recognize, the application can explicitly attach the principal name to the session:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -104,44 +104,44 @@ void associatePrincipal(HttpSession session, String canonicalPrincipalName) {
 }
 ```
 
-Giá trị `canonicalPrincipalName` phải được tạo từ danh tính đã xác thực ở phía server. Không lấy trực tiếp username tùy ý từ query parameter hoặc request body rồi ghi vào principal index. Nếu client có thể tự chọn giá trị này, họ có thể gắn session của mình với định danh người khác hoặc làm sai lệch kết quả tra cứu.
+The `canonicalPrincipalName` value must be derived from the server-side authenticated identity. Never take an arbitrary username from query parameters or a request body and write it to the principal index. If clients could choose this value themselves, they could bind their session to someone else's identity or corrupt lookup results.
 
-Khi dùng cơ chế tự động trích principal từ `SecurityContext`, không cần đặt lại attribute thủ công nếu resolver đã nhận diện đúng. Chỉ thêm attribute tường minh khi có lý do rõ ràng, ví dụ custom authentication hoặc cần ánh xạ principal bên ngoài sang user ID nội bộ. Tránh để hai nguồn định danh mâu thuẫn.
+When using automatic principal extraction from `SecurityContext`, there is no need to set the attribute manually if the resolver already identifies it properly. Only add the explicit attribute when there is a clear reason, such as custom authentication or needing to map an external principal to an internal user ID. Avoid having two conflicting identity sources.
 
-### Thời điểm ghi chỉ mục
+### When the index is written
 
-Principal index được duy trì cùng vòng đời session bởi repository. Session phải được lưu với principal information phù hợp thì truy vấn mới có thể tìm thấy nó. Nếu code xác thực đặt principal sau khi session đã được lưu và không có lần lưu tiếp theo, index có thể chưa phản ánh giá trị mới cho đến khi session được cập nhật.
+The principal index is maintained alongside the session lifecycle by the repository. The session must be saved with the appropriate principal information for queries to find it. If authentication code sets the principal after the session has already been saved and there is no subsequent save, the index may not reflect the new value until the session is updated.
 
-Trong ứng dụng Servlet, thay đổi `SecurityContext` hoặc session attribute phải đi qua cơ chế lưu session của Spring Security/Spring Session. Trong ứng dụng WebFlux, dùng đúng `WebSession` và repository reactive; không áp dụng trực tiếp ví dụ `HttpSession` ở trên.
+In Servlet applications, changes to `SecurityContext` or session attributes must pass through Spring Security/Spring Session's session-saving mechanism. In WebFlux applications, use the appropriate `WebSession` and reactive repository; do not directly apply the `HttpSession` example above.
 
-## 5. Định danh dùng để ghi và truy vấn phải giống nhau
+## 5. The identifier used to write and query must match
 
-Giả sử lúc đăng nhập ứng dụng ghi principal name là:
+Suppose at login the application writes the principal name as:
 
 ```text
 alice@example.com
 ```
 
-Nếu endpoint quản lý session truy vấn bằng:
+If the session management endpoint queries with:
 
 ```text
 Alice@example.com
 ```
 
-thì kết quả có thể khác, tùy cách repository và database so sánh chuỗi. Redis index thường đối chiếu giá trị theo chuỗi được lưu; JDBC chịu ảnh hưởng kiểu cột và collation của database. Không nên dựa vào việc một database cụ thể tình cờ so sánh không phân biệt hoa thường.
+then the results may differ depending on how the repository and database compare strings. Redis indexes typically match by the exact stored string value; JDBC is affected by column types and database collation. Do not rely on a specific database happening to perform case-insensitive comparisons.
 
-Quy tắc an toàn là tạo một canonical principal name ở ranh giới xác thực và dùng cùng giá trị đó cho:
+The safe rule is to produce a canonical principal name at the authentication boundary and use that exact same value for:
 
-1. Ghi principal vào session/index.
-2. Truy vấn bằng `findByPrincipalName`.
-3. So sánh chủ sở hữu khi hiển thị hoặc thu hồi session.
-4. Ghi log/audit dưới dạng định danh đã được bảo vệ phù hợp.
+1. Writing the principal into the session/index.
+2. Querying with `findByPrincipalName`.
+3. Comparing ownership when displaying or revoking sessions.
+4. Logging/auditing in an appropriately protected identifier form.
 
-Không tự ý lowercase tất cả username. Một hệ thống định danh có thể phân biệt hoa thường, trong khi hệ thống khác chuẩn hóa email theo quy tắc riêng. Canonicalization phải theo hợp đồng của identity provider hoặc user service, không phải một phép biến đổi tùy tiện đặt ở từng controller.
+Do not arbitrarily lowercase all usernames. One identity system may be case-sensitive, while another normalizes emails by its own rules. Canonicalization must follow the identity provider's or user service's contract, not an ad-hoc transformation placed in individual controllers.
 
-## 6. Chuẩn hóa tên principal có chủ đích
+## 6. Intentional principal name normalization
 
-Nếu hệ thống xác định username không phân biệt hoa thường, hãy chuẩn hóa tại một nơi dùng chung trước khi phát hành `Authentication` hoặc ánh xạ sang user ID nội bộ. Ví dụ, service danh tính có thể cung cấp:
+If the system treats usernames as case-insensitive, normalize in a single shared place before issuing `Authentication` or map to an internal user ID. For example, an identity service might provide:
 
 ```java
 String canonicalUserKey(UserAccount account) {
@@ -149,29 +149,29 @@ String canonicalUserKey(UserAccount account) {
 }
 ```
 
-Trong ví dụ này, user ID nội bộ là định danh chính, không phụ thuộc cách người dùng viết email hoặc username. Khi truy vấn, lấy cùng ID từ `Authentication`/principal đã được xác thực, không tự tìm theo email ở một nơi và theo ID ở nơi khác.
+In this example, the internal user ID is the primary identifier, independent of how the user types their email or username. When querying, retrieve that same ID from the authenticated `Authentication`/principal, rather than searching by email in one place and by ID in another.
 
-Nếu cần chuẩn hóa chuỗi, cần xác định rõ:
+If string normalization is required, clearly define:
 
-- Có phân biệt chữ hoa/chữ thường không?
-- Có loại bỏ khoảng trắng đầu/cuối không, hay khoảng trắng là một phần định danh hợp lệ?
-- Unicode có được chuẩn hóa về một dạng như NFC không?
-- Email có được canonicalize theo chính sách của hệ thống danh tính không?
-- Định danh có thể thay đổi trong vòng đời tài khoản không?
+- Is it case-sensitive or case-insensitive?
+- Is leading/trailing whitespace trimmed, or is whitespace part of a valid identifier?
+- Is Unicode normalized to a canonical form such as NFC?
+- Are emails canonicalized according to the identity system's policy?
+- Can the identifier change over the account's lifetime?
 
-Áp dụng cùng một hàm chuẩn hóa ở thời điểm index và thời điểm query. Không chuẩn hóa lại bằng các quy tắc khác nhau ở các service hoặc instance.
+Apply the exact same normalization function at index time and query time. Do not re-normalize with different rules across services or instances.
 
-### Không dùng giá trị hiển thị làm khóa nếu có định danh ổn định
+### Do not use display values as keys when a stable identifier exists
 
-Tên hiển thị, email hoặc số điện thoại thường có thể thay đổi. Nếu dùng chúng làm principal index, sau khi người dùng đổi email, các session cũ có thể vẫn được index dưới giá trị trước đó. Một định danh bất biến từ user database hoặc identity provider thường phù hợp hơn.
+Display names, emails, or phone numbers can often change. If used as the principal index, after a user changes their email, old sessions may still be indexed under the previous value. An immutable identifier from the user database or identity provider is usually more suitable.
 
-Với OIDC, `sub` thường ổn định trong phạm vi issuer. Nếu nhiều issuer cùng tồn tại, chỉ dùng `sub` có thể gây trùng; cần kết hợp issuer hoặc ánh xạ về user ID nội bộ duy nhất.
+With OIDC, `sub` is typically stable within the scope of an issuer. If multiple issuers coexist, using `sub` alone can cause collisions; combine it with the issuer or map to a unique internal user ID.
 
-## 7. Phân tách tenant để tránh trùng principal
+## 7. Separating tenants to prevent principal collisions
 
-Trong hệ thống multi-tenant, cùng username có thể tồn tại ở nhiều tenant. Ví dụ `sam` trong tenant `north` không nhất thiết là cùng người với `sam` trong tenant `south`.
+In multi-tenant systems, the same username can exist across multiple tenants. For example, `sam` in tenant `north` is not necessarily the same person as `sam` in tenant `south`.
 
-Nếu index chỉ dùng `sam`, truy vấn có thể gộp session của hai tài khoản. Có thể tạo principal key có phạm vi tenant:
+If the index only uses `sam`, queries can mix sessions from two accounts. You can build a tenant-scoped principal key:
 
 ```java
 String principalKey(String tenantId, String immutableUserId) {
@@ -179,20 +179,20 @@ String principalKey(String tenantId, String immutableUserId) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```text
 north:user-104
 south:user-104
 ```
 
-Khi tạo key tổng hợp, dùng delimiter hoặc encoding không gây nhập nhằng. Nếu các thành phần có thể chứa delimiter, dùng định dạng có độ dài, escaping hoặc một ID nội bộ đã được cấp phát. Không đưa dữ liệu tenant tùy ý từ client vào key mà không xác thực membership.
+When building composite keys, use an unambiguous delimiter or encoding. If components can contain the delimiter, use a length-prefixed format, escaping, or an allocated internal ID. Never put arbitrary client-supplied tenant data into the key without verifying membership.
 
-Tại thời điểm tra cứu, tenant phải lấy từ security context hoặc thông tin tenancy đã được xác thực. Không cho phép client chọn tenant bất kỳ rồi dùng principal name để truy vấn phiên ngoài phạm vi được cấp quyền.
+At lookup time, the tenant must come from the security context or verified tenancy information. Never allow a client to pick an arbitrary tenant and use a principal name to query sessions outside their authorized scope.
 
-## 8. Ví dụ truy vấn từ danh tính hiện tại
+## 8. Example querying from the current identity
 
-Endpoint người dùng thông thường nên lấy principal name từ `Authentication` thay vì nhận username tùy ý từ request:
+A regular user endpoint should get the principal name from `Authentication` instead of accepting an arbitrary username from the request:
 
 ```java
 import java.util.Map;
@@ -220,64 +220,64 @@ class MySessionController<S extends Session> {
 }
 ```
 
-Ví dụ dùng `Authentication.getName()` trực tiếp vì giả định lúc index cũng sử dụng cùng giá trị này. Nếu ứng dụng ánh xạ principal sang user ID hoặc tenant-scoped key, hãy gọi cùng một service canonicalization ở cả hai nơi thay vì dùng `getName()` trực tiếp.
+The example uses `Authentication.getName()` directly because it assumes the exact same value was used at index time. If the application maps the principal to a user ID or tenant-scoped key, call the same canonicalization service in both places instead of using `getName()` directly.
 
-Đối với chức năng quản trị xem phiên của người khác, cần quyền quản trị riêng, kiểm tra tenant và audit log. Không biến endpoint `/api/me/...` thành endpoint nhận `principalName` từ client rồi trả dữ liệu của principal bất kỳ.
+For administrative features viewing another user's sessions, require dedicated admin permissions, tenant checks, and audit logging. Never turn `/api/me/...` into an endpoint that accepts `principalName` from the client and returns arbitrary principal data.
 
-## 9. Username, email, subject và user ID: chọn giá trị nào?
+## 9. Username, email, subject, and user ID: which value to choose?
 
-| Định danh | Ưu điểm | Rủi ro khi dùng làm index |
+| Identifier | Pros | Risks when used as an index |
 |---|---|---|
-| Username | Dễ hiểu, thường có sẵn trong form login | Có thể đổi, có thể phân biệt hoa thường hoặc trùng giữa tenant |
-| Email | Dễ liên hệ với tài khoản | Có thể đổi, alias/normalization khác nhau, không phải lúc nào cũng duy nhất |
-| OIDC `sub` | Được định danh bởi issuer, thường ổn định trong phạm vi issuer | Có thể trùng giữa issuer khác nhau; cần ghép issuer hoặc ánh xạ nội bộ |
-| User ID nội bộ bất biến | Ổn định trong hệ thống và dễ kiểm soát uniqueness | Cần bảo đảm mọi luồng xác thực đều ánh xạ về cùng ID |
-| Tenant + user ID | Tách danh tính trong môi trường multi-tenant | Cần chuẩn hóa và encoding nhất quán |
+| Username | Human-readable, usually available in form login | Can change, may be case-sensitive, or collide across tenants |
+| Email | Easy to associate with an account | Can change, different aliases/normalizations, not always unique |
+| OIDC `sub` | Assigned by issuer, usually stable within an issuer | Can collide across different issuers; needs issuer prefix or internal mapping |
+| Immutable internal user ID | Stable across the system and easy to guarantee uniqueness | Must ensure every authentication flow maps to the same ID |
+| Tenant + user ID | Isolates identities in multi-tenant environments | Requires consistent normalization and encoding |
 
-Trong hệ thống có user database, user ID nội bộ bất biến thường là lựa chọn tốt. Với hệ thống liên kết nhiều identity provider, ánh xạ mọi external subject về cùng user ID nội bộ giúp tránh một người có nhiều principal name khác nhau.
+In systems with a user database, an immutable internal user ID is usually a good choice. In systems integrating multiple identity providers, mapping every external subject to the same internal user ID avoids one person having multiple distinct principal names.
 
-## 10. Đổi username hoặc liên kết danh tính
+## 10. Changing username or linking identities
 
-Khi người dùng đổi username/email hoặc liên kết thêm identity provider, session đang tồn tại có thể vẫn mang principal name cũ. Việc user profile đổi không tự động bảo đảm mọi session được index lại bằng tên mới.
+When a user changes their username/email or links an additional identity provider, existing sessions may still carry the old principal name. Updating a user profile does not automatically re-index all sessions under the new name.
 
-Có một số chiến lược:
+Several strategies exist:
 
-- Dùng user ID nội bộ bất biến làm index để việc đổi email không ảnh hưởng.
-- Khi danh tính thay đổi, cập nhật principal index của các session đang hoạt động theo cơ chế repository hỗ trợ.
-- Buộc người dùng đăng nhập lại để tạo session mới với principal key chuẩn mới.
-- Duy trì ánh xạ định danh cũ sang ID nội bộ trong giai đoạn chuyển đổi, nếu chính sách bảo mật cho phép.
+- Use an immutable internal user ID as the index so email changes have no impact.
+- When identity changes, update the principal index of active sessions via repository-supported mechanisms.
+- Force the user to log in again to create a new session with the new canonical principal key.
+- Maintain a mapping from the old identifier to the internal ID during transition, if security policy allows.
 
-Không nên truy vấn đồng thời nhiều alias tùy ý rồi gộp kết quả mà không có quy tắc sở hữu rõ ràng. Cần xác định một canonical identity duy nhất, còn alias chỉ dùng để ánh xạ sang định danh đó.
+Do not query multiple arbitrary aliases simultaneously and merge results without clear ownership rules. Define a single canonical identity, using aliases solely to map to that identifier.
 
-## 11. Tài khoản anonymous và principal chưa xác thực
+## 11. Anonymous accounts and unauthenticated principals
 
-Một request chưa đăng nhập có thể có session để lưu CSRF token, request cache hoặc trạng thái tạm. Session đó chưa chắc có principal name. Vì vậy, `findByPrincipalName` không nhất thiết trả về các session anonymous.
+An unauthenticated request may have a session to store a CSRF token, request cache, or temporary state. That session does not necessarily have a principal name. Therefore, `findByPrincipalName` will not necessarily return anonymous sessions.
 
-Không dùng chuỗi chung như `anonymousUser` để gắn tất cả session chưa xác thực vào cùng principal index. Làm vậy có thể gom các session không liên quan và tạo nhầm lẫn về chủ sở hữu. Nếu cần quản lý session anonymous, dùng ID riêng hoặc metadata khác với principal của người dùng đã xác thực.
+Do not use a shared string like `anonymousUser` to bind all unauthenticated sessions to the same principal index. Doing so groups unrelated sessions together and causes ownership confusion. If anonymous sessions must be managed, use separate IDs or metadata distinct from authenticated user principals.
 
-Khi đăng nhập từ một session anonymous, cần kiểm thử session fixation protection, thay đổi session ID và thời điểm principal index được cập nhật. Không giả định session anonymous cũ và session xác thực mới có cùng ID hoặc cùng chỉ mục.
+When logging in from an anonymous session, test session fixation protection, session ID rotation, and when the principal index is updated. Do not assume the old anonymous session and the new authenticated session share the same ID or the same index.
 
-## 12. Khác biệt Redis và JDBC khi so sánh principal name
+## 12. Differences between Redis and JDBC when comparing principal names
 
-Về mặt API, `findByPrincipalName` thể hiện cùng ý nghĩa ở các repository hỗ trợ index. Tuy nhiên, cách lưu và so sánh có thể khác:
+At the API level, `findByPrincipalName` carries the same meaning across repositories that support indexing. However, storage and comparison behavior can differ:
 
-| Khía cạnh | Redis indexed repository | JDBC repository |
+| Aspect | Redis indexed repository | JDBC repository |
 |---|---|---|
-| Nơi lưu principal | Cấu trúc index trong Redis cùng dữ liệu session | Cột `PRINCIPAL_NAME` trong bảng session |
-| So sánh | Theo giá trị key/index do implementation lưu | Theo kiểu cột, collation và query của database |
-| Độ nhạy hoa thường | Thường so khớp giá trị chuỗi chính xác | Có thể phụ thuộc collation database |
-| Giới hạn độ dài | Phụ thuộc cấu trúc và cấu hình Redis | Phụ thuộc độ dài cột trong schema |
-| Vận hành index | Cần kiểm tra cleanup/expiration và notification theo cấu hình | Cần index SQL phù hợp và theo dõi query plan |
+| Where principal is stored | Index structure in Redis alongside session data | `PRINCIPAL_NAME` column in the session table |
+| Comparison | By the key/index value stored by the implementation | By column type, collation, and database query |
+| Case sensitivity | Typically exact string value matching | May depend on database collation |
+| Length limits | Depends on Redis structure and configuration | Depends on column length in schema |
+| Index operations | Check cleanup/expiration and notifications per config | Needs appropriate SQL index and query plan monitoring |
 
-Không dựa vào collation case-insensitive của một môi trường JDBC nếu production có thể dùng database khác. Hãy chuẩn hóa ở tầng ứng dụng và dùng cùng một giá trị ở mọi môi trường.
+Do not rely on a case-insensitive collation in one JDBC environment if production may use a different database. Normalize at the application layer and use the exact same value across all environments.
 
-Với JDBC, principal name quá dài có thể vượt giới hạn cột trong schema. Với key tổng hợp tenant/user, hãy giữ giá trị gọn và kiểm tra kiểu/độ dài cột của script schema đúng phiên bản Spring Session. Không tự ý tăng/đổi cột mà không có migration và kiểm thử tương thích.
+With JDBC, an overly long principal name can exceed the column limit in the schema. With composite tenant/user keys, keep values compact and verify column types/lengths in the schema script for your exact Spring Session version. Do not arbitrarily enlarge/alter columns without migrations and compatibility testing.
 
-## 13. Kiểm thử việc index và truy vấn
+## 13. Testing indexing and querying
 
-Một test tốt cần xác nhận giá trị được ghi và giá trị được truy vấn thực sự giống nhau. Nên kiểm tra cả luồng xác thực thực tế và trường hợp custom principal.
+A good test must confirm that the value written and the value queried are truly identical. Both real authentication flows and custom principal cases should be tested.
 
-Ví dụ kiểm thử repository ở mức khái niệm:
+Conceptual repository test example:
 
 ```java
 String principalName = "user-104";
@@ -300,64 +300,64 @@ Map<String, ? extends Session> sessions =
 assertThat(sessions).hasSize(2);
 ```
 
-Ví dụ giả định repository implementation dùng principal index chuẩn và resolver nhận attribute này. Khi dùng Spring Security, cần bổ sung integration test đăng nhập thật để xác nhận resolver trích đúng tên từ `SecurityContext`; không chỉ tự đặt attribute trong test.
+This example assumes the repository implementation uses the standard principal index and the resolver picks up this attribute. When using Spring Security, add real login integration tests to verify the resolver extracts the right name from `SecurityContext`; do not only set the attribute manually in tests.
 
-Các trường hợp cần kiểm thử:
+Cases to test:
 
-1. Đăng nhập bằng username và xác nhận tên được index.
-2. Đăng nhập qua OAuth2/OIDC và xác nhận giá trị `Authentication.getName()` hoặc user ID ánh xạ được dùng nhất quán.
-3. Tra cứu bằng đúng principal name và xác nhận tất cả session được trả về.
-4. Tra cứu bằng biến thể khác chữ hoa/thường để xác nhận chính sách chuẩn hóa, không dựa vào database tình cờ.
-5. Hai tenant có cùng username nhưng phải có principal key khác nhau.
-6. Custom authentication đặt `PRINCIPAL_NAME_INDEX_NAME` và truy vấn thành công.
-7. Đổi username/email hoặc liên kết provider và xác nhận chiến lược chuyển đổi index.
-8. Xóa/hết hạn session và kiểm tra index không tiếp tục trả phiên không hợp lệ theo hành vi repository.
-9. Truy vấn từ instance khác cùng Redis/database và cùng cấu hình.
-10. Endpoint người dùng chỉ tra cứu principal của chính họ; endpoint quản trị phải kiểm tra quyền.
+1. Log in with a username and verify the name is indexed.
+2. Log in via OAuth2/OIDC and verify `Authentication.getName()` or the mapped user ID is used consistently.
+3. Query with the exact principal name and verify all sessions are returned.
+4. Query with a different casing variant to confirm the normalization policy rather than relying on database coincidence.
+5. Two tenants with the same username must have distinct principal keys.
+6. Custom authentication sets `PRINCIPAL_NAME_INDEX_NAME` and queries succeed.
+7. Change username/email or link a provider and verify the index transition strategy.
+8. Delete/expire a session and verify the index stops returning the invalid session per repository behavior.
+9. Query from another instance sharing the same Redis/database and configuration.
+10. User endpoints only look up their own principal; admin endpoints enforce authorization checks.
 
-Khi test JDBC, chạy trên cùng loại database/collation với production. Khi test Redis, dùng namespace và database test riêng. Không ghi session ID hoặc attribute nhạy cảm vào log để chẩn đoán lỗi index.
+When testing JDBC, run against the same database type/collation as production. When testing Redis, use dedicated test namespaces and databases. Do not log session IDs or sensitive attributes when diagnosing index errors.
 
-## 14. Điều tra khi truy vấn trả về rỗng
+## 14. Investigating when queries return empty
 
-Nếu người dùng đang đăng nhập nhưng `findByPrincipalName` trả map rỗng, kiểm tra theo thứ tự:
+If a user is logged in yet `findByPrincipalName` returns an empty map, check in order:
 
-1. Lấy giá trị `Authentication.getName()` ở request hiện tại và ghi nhận ở dạng đã che hoặc hash an toàn.
-2. Xác định giá trị principal thực tế được lưu trong session lúc đăng nhập.
-3. Kiểm tra resolver có nhận diện `SecurityContext` hay custom authentication cần đặt index attribute tường minh.
-4. Kiểm tra session đã được lưu sau khi principal attribute được gắn chưa.
-5. So sánh chính xác chữ hoa/thường, khoảng trắng, Unicode, issuer, tenant và kiểu định danh.
-6. Xác nhận repository implementation hỗ trợ principal index và mọi instance dùng cùng namespace/database.
-7. Với JDBC, kiểm tra `PRINCIPAL_NAME`, collation, độ dài cột và index SQL.
-8. Với Redis, kiểm tra principal index và cleanup theo implementation; không tự sửa key nội bộ bằng tay.
-9. Kiểm tra session có hết hạn hoặc bị xóa trước lúc truy vấn không.
+1. Retrieve `Authentication.getName()` on the current request and record it in masked or safely hashed form.
+2. Determine the actual principal value stored in the session at login time.
+3. Check whether the resolver recognizes `SecurityContext` or whether custom authentication needs to set the index attribute explicitly.
+4. Check whether the session was saved after the principal attribute was attached.
+5. Compare exact casing, whitespace, Unicode, issuer, tenant, and identifier type.
+6. Confirm the repository implementation supports principal indexing and every instance uses the same namespace/database.
+7. For JDBC, inspect `PRINCIPAL_NAME`, collation, column length, and SQL indexes.
+8. For Redis, inspect the principal index and cleanup per implementation; do not manually alter internal keys.
+9. Check whether the session expired or was deleted before the query.
 
-Không giải quyết vấn đề bằng cách đổi query sang email, username hoặc subject tùy tiện cho đến khi có kết quả. Trước hết xác định canonical identity của ứng dụng và bảo đảm cùng một giá trị được dùng xuyên suốt.
+Do not work around the issue by arbitrarily changing the query to email, username, or subject until something returns. First establish the application's canonical identity and ensure the exact same value is used end-to-end.
 
-## 15. Bảo mật khi tra cứu phiên
+## 15. Security when looking up sessions
 
-Principal index giúp tìm session, nhưng quyền truy cập phải được xác minh riêng:
+The principal index helps locate sessions, while access permissions must be verified separately:
 
-- Endpoint “phiên của tôi” lấy principal từ `Authentication` đã được xác thực.
-- Không tin principal name do client gửi lên.
-- Với quản trị viên, kiểm tra quyền, tenant và phạm vi tổ chức trước khi truy vấn.
-- Không trả session ID thực hoặc toàn bộ session attributes ra trình duyệt.
-- Không ghi cookie, token hoặc session ID vào log.
-- Dùng audit log có kiểm soát khi quản trị viên xem hoặc thu hồi phiên của người khác.
-- Khi thu hồi session, kiểm tra lại session còn tồn tại ở thời điểm thực hiện vì kết quả truy vấn có thể đã cũ.
+- "My sessions" endpoints take the principal from the authenticated `Authentication`.
+- Never trust a principal name sent by the client.
+- For administrators, verify permissions, tenant, and organizational scope before querying.
+- Do not return real session IDs or all session attributes to the browser.
+- Do not log cookies, tokens, or session IDs.
+- Use controlled audit logs when administrators view or revoke another user's sessions.
+- When revoking a session, re-check that the session still exists at execution time because query results may be stale.
 
-Một lỗi canonicalization có thể làm hai người bị gộp vào cùng principal key. Vì vậy, tính duy nhất của định danh là yêu cầu bảo mật, không chỉ là vấn đề tiện lợi truy vấn.
+A canonicalization bug can collapse two people into the same principal key. Therefore, identifier uniqueness is a security requirement, not merely a query convenience.
 
-## 16. Nguyên tắc thiết kế
+## 16. Design principles
 
-- Chọn một canonical principal name ổn định, duy nhất trong phạm vi hệ thống.
-- Dùng cùng giá trị khi ghi `PRINCIPAL_NAME_INDEX_NAME` và khi gọi `findByPrincipalName`.
-- Hiểu chính xác `Authentication.getName()` trả về gì với từng cơ chế xác thực.
-- Ưu tiên user ID nội bộ bất biến; nếu dùng OIDC subject, xét cả issuer.
-- Với multi-tenant, đưa tenant scope vào principal key theo định dạng không nhập nhằng.
-- Chỉ chuẩn hóa chữ hoa/thường, khoảng trắng và Unicode theo quy tắc của identity provider; không tự biến đổi ở nhiều tầng.
-- Với custom authentication, đặt principal index attribute từ danh tính đã xác thực nếu resolver mặc định không nhận diện.
-- Kiểm tra JDBC collation/độ dài cột hoặc Redis index behavior theo implementation.
-- Kiểm thử login, nhiều session, đổi danh tính, tenant, expiration và truy vấn từ nhiều instance.
-- Tách truy vấn khỏi authorization; luôn kiểm tra người gọi được phép xem các phiên được trả về.
+- Choose a canonical principal name that is stable and unique across the system.
+- Use the exact same value when writing `PRINCIPAL_NAME_INDEX_NAME` and calling `findByPrincipalName`.
+- Understand precisely what `Authentication.getName()` returns for each authentication mechanism.
+- Prefer an immutable internal user ID; if using OIDC subject, account for the issuer as well.
+- For multi-tenant systems, include tenant scope in the principal key using an unambiguous format.
+- Normalize casing, whitespace, and Unicode strictly per the identity provider's rules; avoid ad-hoc transformations across layers.
+- For custom authentication, set the principal index attribute from the authenticated identity if the default resolver does not recognize it.
+- Verify JDBC collation/column length or Redis index behavior per implementation.
+- Test login, multiple sessions, identity changes, tenants, expiration, and queries from multiple instances.
+- Separate lookup from authorization; always verify the caller is allowed to view the returned sessions.
 
-`findByPrincipalName` chỉ tìm được các session được index bằng đúng principal name mà ứng dụng truyền vào. `Authentication.getName()` là nguồn thường dùng, nhưng không mặc định là email hoặc username hiển thị. Chọn định danh chuẩn ổn định, ghi và truy vấn bằng cùng một giá trị, xử lý tenant và chuẩn hóa nhất quán sẽ giúp chức năng quản lý nhiều phiên trả kết quả chính xác và không trộn lẫn danh tính người dùng.
+`findByPrincipalName` only finds sessions indexed under the exact principal name passed by the application. `Authentication.getName()` is a common source, but it is not an email or display username by default. Choosing a stable canonical identifier, writing and querying with the same value, and handling tenancy and normalization consistently ensure that multiple-session management returns accurate results without mixing user identities.

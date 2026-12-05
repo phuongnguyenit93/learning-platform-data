@@ -1,26 +1,26 @@
-# Header và metadata
+# Headers and metadata
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi event được lưu, serialize hoặc chuyển qua một adapter tích hợp, hệ thống cần mang theo thông tin để nhận diện sự kiện, hiểu payload và liên kết nó với quy trình đã phát sinh.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate through business events, reducing direct coupling and protecting module boundaries. When an event is persisted, serialized, or sent through an integration adapter, the system needs to carry information to identify the event, interpret the payload, and link it to the workflow that originated it.
 
-**Payload** chứa dữ liệu nghiệp vụ của sự kiện. **Metadata** mô tả sự kiện và ngữ cảnh xử lý. Khi truyền qua một message transport, một phần metadata có thể được biểu diễn thành **headers**. Phân biệt ba khái niệm này giúp event dễ serialize, dễ tương thích giữa các phiên bản và dễ điều tra khi có lỗi.
+**Payload** contains the business data of the event. **Metadata** describes the event and its processing context. When transmitted over a message transport, part of the metadata may be represented as **headers**. Distinguishing these three concepts makes events easier to serialize, easier to keep compatible across versions, and easier to investigate when errors occur.
 
-## 1. Payload, metadata và header
+## 1. Payload, metadata, and headers
 
-Giả sử module Order công bố event OrderConfirmed khi một đơn hàng được xác nhận. Payload có thể chứa orderId, tổng tiền và thời điểm xác nhận. Metadata có thể chứa eventId, loại event, phiên bản schema, correlationId và causationId. Khi gửi message qua broker, adapter có thể đặt các giá trị metadata đó vào header của message.
+Suppose the Order module publishes an OrderConfirmed event when an order is confirmed. The payload might contain orderId, total amount, and confirmation time. Metadata might contain eventId, event type, schema version, correlationId, and causationId. When sending the message through a broker, the adapter can place those metadata values into message headers.
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| Payload | Sự kiện nghiệp vụ mang dữ liệu gì? | orderId, amount, currency |
-| Metadata | Đây là sự kiện nào, thuộc phiên bản nào và nằm trong quy trình nào? | eventId, eventType, schemaVersion, correlationId |
-| Header | Transport mang thông tin điều khiển hoặc mô tả message ở đâu? | content-type, event-type, correlation-id |
+| Payload | What business data does the event carry? | orderId, amount, currency |
+| Metadata | Which event is this, which version is it, and which workflow does it belong to? | eventId, eventType, schemaVersion, correlationId |
+| Header | Where does the transport carry control or descriptive message information? | content-type, event-type, correlation-id |
 
-Metadata là khái niệm về ngữ nghĩa; header là một cách biểu diễn metadata trong message transport. Metadata cũng có thể nằm trong một envelope JSON cùng payload. Không phải mọi application event của Spring đều có một header map chung.
+Metadata is a semantic concept; a header is one way to represent metadata in a message transport. Metadata can also reside inside a JSON envelope alongside the payload. Not every Spring application event automatically carries a shared header map.
 
-## 2. Application event nội bộ không tự có header map
+## 2. Internal application events do not automatically have a header map
 
-Spring cho phép publisher công bố một object thông qua ApplicationEventPublisher. Nếu event là một Java record, các field của record là dữ liệu mà listener nhận được. Spring không tự động biến mọi field thành message header.
+Spring lets a publisher emit an object through ApplicationEventPublisher. If the event is a Java record, the record fields are the data listeners receive. Spring does not automatically turn every field into a message header.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderConfirmed(
@@ -39,7 +39,7 @@ class OrderService {
 
     @Transactional
     public void confirm(UUID orderId, BigDecimal total) {
-        // Cập nhật đơn hàng trong transaction hiện tại.
+        // Update the order within the current transaction.
         events.publishEvent(
             new OrderConfirmed(orderId, total, Instant.now())
         );
@@ -47,7 +47,7 @@ class OrderService {
 }
 ~~~
 
-Listener nhận đúng object event:
+The listener receives the exact event object:
 
 ~~~java
 @Component
@@ -55,36 +55,36 @@ class OrderAuditListener {
 
     @EventListener
     void on(OrderConfirmed event) {
-        // Đọc event.orderId(), event.total() và event.confirmedAt().
+        // Read event.orderId(), event.total(), and event.confirmedAt().
     }
 }
 ~~~
 
-Trong mô hình này, các field của record là payload. Nếu listener cần eventId hoặc correlationId, ứng dụng phải đưa những giá trị đó vào một cấu trúc event/envelope hoặc cung cấp qua một cơ chế ngữ cảnh được thiết kế rõ ràng. Không nên giả định Spring tự thêm các header như Kafka hoặc Spring Messaging vào một record thông thường.
+In this model, the record fields are the payload. If the listener needs eventId or correlationId, the application must include those values in an event/envelope structure or supply them through an explicitly designed context mechanism. Do not assume Spring automatically attaches Kafka or Spring Messaging headers to a plain record.
 
-## 3. Những metadata thường cần có
+## 3. Commonly needed metadata
 
-Metadata nên nhỏ, ổn định và phục vụ một mục đích rõ ràng. Các trường phổ biến gồm:
+Metadata should be small, stable, and serve a clear purpose. Common fields include:
 
-| Trường | Mục đích | Quy tắc thiết kế |
+| Field | Purpose | Design rule |
 | --- | --- | --- |
-| eventId | Nhận diện một lần phát sinh event cụ thể. | Duy nhất và giữ nguyên khi retry cùng một event. |
-| eventType | Cho biết ý nghĩa và loại payload. | Dùng tên logic ổn định, tránh phụ thuộc tên class Java. |
-| schemaVersion | Xác định cấu trúc payload đang được dùng. | Tăng phiên bản khi có thay đổi hợp đồng cần phân biệt. |
-| occurredAt | Thời điểm sự kiện xảy ra trong nghiệp vụ. | Dùng Instant hoặc thời gian UTC có múi giờ rõ ràng. |
-| publishedAt | Thời điểm message được gửi vào transport. | Phân biệt với occurredAt; retry có thể làm thời điểm gửi thay đổi. |
-| correlationId | Liên kết nhiều thao tác trong cùng một luồng nghiệp vụ. | Giữ nhất quán qua các bước của quy trình. |
-| causationId | Chỉ ra command hoặc event trực tiếp gây ra event hiện tại. | Dùng để dựng quan hệ nguyên nhân-kết quả. |
-| contentType | Mô tả định dạng payload. | Ví dụ application/json; cần thống nhất với serializer. |
-| trace context | Nối trace giữa các thành phần. | Chỉ truyền theo chuẩn tracing đã chọn và chính sách propagation. |
+| eventId | Identifies a specific event occurrence. | Unique and unchanged across retries of the same event. |
+| eventType | Indicates payload meaning and kind. | Use a stable logical name; avoid relying on Java class names. |
+| schemaVersion | Identifies the payload structure in use. | Increment when contract changes need to be distinguished. |
+| occurredAt | Time the event occurred in business terms. | Use Instant or UTC time with an explicit timezone. |
+| publishedAt | Time the message was sent to the transport. | Distinguish from occurredAt; retries can change send time. |
+| correlationId | Links multiple operations within one business flow. | Keep consistent across steps of the workflow. |
+| causationId | Points to the command or event that directly caused the current event. | Used to construct cause-and-effect chains. |
+| contentType | Describes payload format. | E.g. application/json; must align with the serializer. |
+| trace context | Connects traces across components. | Propagate only per the chosen tracing standard and policy. |
 
-Không phải event nào cũng cần tất cả trường trên. Chọn tập metadata tối thiểu đủ hỗ trợ định tuyến, tương thích, chống xử lý trùng và quan sát. Nếu một giá trị không được dùng để quyết định, kiểm tra, tương quan hoặc điều tra, hãy cân nhắc bỏ nó.
+Not every event needs all the fields above. Choose the minimal metadata set sufficient to support routing, compatibility, deduplication, and observability. If a value is not used for decisions, validation, correlation, or investigation, consider omitting it.
 
-eventId và correlationId giải quyết hai bài toán khác nhau. eventId định danh một event cụ thể; correlationId liên kết nhiều event và command trong cùng một quy trình. Một saga có thể có nhiều eventId nhưng cùng correlationId. causationId chỉ ra nguyên nhân trực tiếp, giúp lần theo chuỗi event mà không phải suy luận từ timestamp.
+eventId and correlationId solve two distinct problems. eventId identifies one concrete event; correlationId links multiple events and commands within the same workflow. A saga can have many eventIds yet share one correlationId. causationId identifies the direct cause, enabling event-chain tracing without guessing from timestamps.
 
-## 4. Thiết kế event envelope
+## 4. Designing an event envelope
 
-Khi event cần đi qua nhiều ranh giới hoặc được lưu dưới dạng JSON, một envelope tách metadata khỏi payload giúp hợp đồng dễ đọc:
+When an event must cross multiple boundaries or be stored as JSON, an envelope separating metadata from payload makes the contract easier to read:
 
 ~~~java
 public record EventMetadata(
@@ -103,7 +103,7 @@ public record EventEnvelope<T>(
 ) {}
 ~~~
 
-Một message minh họa dưới dạng JSON:
+An illustrative message in JSON form:
 
 ~~~json
 {
@@ -124,13 +124,13 @@ Một message minh họa dưới dạng JSON:
 }
 ~~~
 
-Envelope không bắt buộc phải là một kiểu framework cụ thể. Ứng dụng có thể dùng record, class DTO hoặc một cấu trúc do adapter tích hợp tạo ra. Điều quan trọng là consumer biết rõ phần metadata nằm ở đâu, payload được diễn giải theo schema nào và trường nào bắt buộc.
+An envelope does not have to be a specific framework type. The application can use a record, a DTO class, or a structure created by an integration adapter. What matters is that consumers know clearly where metadata lives, which schema governs the payload, and which fields are required.
 
-Không đưa toàn bộ object domain hoặc entity JPA vào envelope. Entity có thể chứa quan hệ lazy, trạng thái nội bộ, dữ liệu nhạy cảm hoặc chi tiết thay đổi theo implementation. Hãy tạo event DTO có cấu trúc ổn định và chỉ chứa dữ liệu cần cho consumer.
+Do not place entire domain objects or JPA entities inside an envelope. Entities can contain lazy relationships, internal state, sensitive data, or implementation-specific details. Create event DTOs with stable structures containing only the data consumers need.
 
-## 5. Biểu diễn metadata thành Spring Message headers
+## 5. Representing metadata as Spring Message headers
 
-Trong các luồng sử dụng Spring Messaging, message có payload và MessageHeaders. MessageBuilder cho phép tạo message và gắn metadata vào header:
+In flows using Spring Messaging, a message has a payload and MessageHeaders. MessageBuilder lets you construct a message and attach metadata as headers:
 
 ~~~java
 Message<OrderConfirmedPayload> message = MessageBuilder
@@ -144,111 +144,111 @@ Message<OrderConfirmedPayload> message = MessageBuilder
     .build();
 ~~~
 
-Đây là ví dụ tạo Spring Message; nó không có nghĩa ApplicationEventPublisher tự chuyển object event thành message có header hoặc tự gửi message đến broker. Adapter hoặc integration flow phải chịu trách nhiệm gửi message, serialize payload và ánh xạ header sang định dạng mà transport hỗ trợ.
+This is an example of building a Spring Message; it does not mean ApplicationEventPublisher automatically turns an event object into a message with headers or sends it to a broker. The adapter or integration flow is responsible for sending the message, serializing the payload, and mapping headers to formats supported by the transport.
 
-Headers của message được thiết kế để đọc sau khi message được tạo; hãy xây dựng message mới khi cần thay đổi metadata. Khi chuyển qua broker, một số transport chỉ hỗ trợ kiểu header đơn giản hoặc byte array. Để tương thích đa ngôn ngữ, nên chuẩn hóa tên header, quy tắc chữ hoa/thường, kiểu giá trị và cách encode. Các giá trị chuỗi thường dễ trao đổi hơn object Java tùy biến.
+Message headers are designed to be read-only once constructed; build a new message when metadata needs changes. When passing through a broker, some transports only support primitive header types or byte arrays. For cross-language compatibility, standardize header names, casing rules, value types, and encoding. String values are usually easier to exchange than arbitrary Java objects.
 
-Không ghi đè các header dành riêng cho framework hoặc adapter. Hãy có namespace rõ ràng cho header do ứng dụng sở hữu, ví dụ event-type, schema-version và correlation-id, đồng thời tài liệu hóa quy tắc đặt tên.
+Do not overwrite headers reserved for frameworks or adapters. Maintain a clear namespace for application-owned headers, such as event-type, schema-version, and correlation-id, and document naming rules.
 
-## 6. Header hỗ trợ xử lý và quan sát như thế nào?
+## 6. How headers assist processing and observability
 
-Header có thể giúp adapter và consumer nhận diện loại event, chọn serializer, liên kết trace hoặc kiểm tra phiên bản trước khi giải mã payload. Metadata cũng giúp hệ thống ghi log nhất quán và tìm lại message khi cần điều tra.
+Headers help adapters and consumers recognize the event kind, select a serializer, link traces, or verify versions before decoding the payload. Metadata also enables consistent logging and message lookup during investigations.
 
-Ví dụ, khi consumer nhận một message, trình tự xử lý có thể là:
+For example, when a consumer receives a message, the processing sequence might be:
 
-1. Đọc event-type và schema-version.
-2. Kiểm tra content-type có nằm trong định dạng được hỗ trợ không.
-3. Chọn decoder tương ứng với event type và schema version.
-4. Giải mã payload thành event DTO.
-5. Dùng event-id để chống xử lý trùng và correlation-id để gắn log/trace.
-6. Chuyển event vào handler nghiệp vụ sau khi xác minh dữ liệu cần thiết.
+1. Read event-type and schema-version.
+2. Check whether content-type is among supported formats.
+3. Select the decoder matching the event type and schema version.
+4. Decode the payload into an event DTO.
+5. Use event-id for deduplication and correlation-id for log/trace tagging.
+6. Pass the event to the business handler after verifying required data.
 
-Không nên dùng header để thay thế validation payload. Một message có event-type hợp lệ vẫn có thể chứa orderId sai định dạng hoặc amount âm. Consumer phải xác thực dữ liệu nghiệp vụ trước khi thực hiện side effect.
+Do not use headers to replace payload validation. A message with a valid event-type can still contain a malformed orderId or a negative amount. Consumers must validate business data before performing side effects.
 
-Timestamp giúp sắp xếp và điều tra, nhưng không phải lúc nào cũng đảm bảo thứ tự nhân quả. Đồng hồ giữa các máy có thể lệch và message có thể đến trễ. Nếu nghiệp vụ yêu cầu thứ tự chặt chẽ, hãy dùng sequence/version theo aggregate hoặc partitioning key phù hợp; đừng suy ra thứ tự chỉ từ occurredAt.
+Timestamps help with sorting and investigation, yet do not always guarantee causal order. Clocks between machines can skew and messages can arrive late. If business logic requires strict ordering, use per-aggregate sequence/version numbers or an appropriate partitioning key; never infer order solely from occurredAt.
 
-## 7. Phân biệt metadata event với metadata của Publication Registry
+## 7. Distinguishing event metadata from Publication Registry metadata
 
-Spring Modulith Event Publication Registry theo dõi việc giao event đến từng transactional listener. Registry lưu trạng thái publication, thời điểm công bố/hoàn tất và thông tin listener cần thiết để ứng dụng tìm publication chưa hoàn tất và recovery khi phù hợp.
+The Spring Modulith Event Publication Registry tracks event delivery to each transactional listener. The registry stores publication status, publication/completion timestamps, and listener information needed by the application to find incomplete publications and recover them when appropriate.
 
-Đây là metadata vận hành của quá trình giao event. Nó khác với metadata nghiệp vụ như eventId, eventType, schemaVersion, correlationId hoặc causationId. Không nên đưa trạng thái completed, tên bảng registry hay thông tin retry nội bộ vào payload nghiệp vụ để consumer sử dụng như hợp đồng.
+This is operational metadata for the event delivery process. It differs from business metadata such as eventId, eventType, schemaVersion, correlationId, or causationId. Do not expose completed status, registry table names, or internal retry details inside the business payload for consumers to treat as a contract.
 
-Một event có thể có nhiều publication record, mỗi record ứng với một listener được theo dõi. Việc record của listener A hoàn tất không có nghĩa listener B đã hoàn tất. Metadata của registry phục vụ theo dõi delivery; metadata của event phục vụ nhận diện, diễn giải và liên kết sự kiện. Hai lớp có thể cùng tồn tại nhưng cần giữ đúng trách nhiệm.
+A single event can have multiple publication records, each corresponding to a tracked listener. Listener A's record completing does not mean Listener B has completed. Registry metadata serves delivery tracking; event metadata serves identification, interpretation, and event correlation. Both layers can coexist while keeping their responsibilities distinct.
 
-## 8. Header và metadata khi externalize event
+## 8. Headers and metadata when externalizing events
 
-Khi event nội bộ được chuyển ra broker hoặc hệ thống khác, adapter externalization phải xác định metadata nào nằm trong payload envelope và metadata nào được ánh xạ thành transport header. Không phải mọi header nội bộ đều tự động được chuyển qua ranh giới tích hợp.
+When an internal event is forwarded to a broker or external system, the externalization adapter must decide which metadata goes into the payload envelope and which metadata maps to transport headers. Not every internal header is automatically carried across the integration boundary.
 
-Một chính sách mapping nên xác định:
+A mapping policy should specify:
 
-- Event type và schema version có được đặt trong header để consumer chọn decoder hay không.
-- eventId, correlationId và causationId được truyền dưới dạng header, envelope hay cả hai theo một quy tắc nhất quán.
-- Content type và encoding được khai báo như thế nào.
-- Header nào được phép truyền qua biên, header nào phải loại bỏ.
-- Các giá trị có thể chứa dữ liệu cá nhân hoặc bí mật được xử lý ra sao.
+- Whether event type and schema version are placed in headers so consumers can pick a decoder.
+- Whether eventId, correlationId, and causationId are transmitted as headers, in the envelope, or both under a consistent rule.
+- How content type and encoding are declared.
+- Which headers are allowed across the boundary and which must be stripped.
+- How values that might contain personal data or secrets are handled.
 
-Với Spring Modulith event externalization, annotation và adapter cấu hình việc chuyển event ra ngoài; chi tiết mapping phụ thuộc integration được chọn và phiên bản thư viện. Hãy kiểm tra hợp đồng thực tế của adapter đang dùng và viết integration test cho message được phát ra. Không giả định mọi metadata trên object event sẽ tự trở thành broker header.
+With Spring Modulith event externalization, annotations and adapters configure sending events outward; exact mapping details depend on the chosen integration and library version. Verify the actual contract of the adapter in use and write integration tests for emitted messages. Do not assume all metadata on an event object automatically becomes broker headers.
 
-Destination, partition key và routing key là thông tin định tuyến của transport. Chúng có thể được biểu diễn bằng header hoặc thuộc tính riêng của broker, nhưng không đồng nghĩa với eventType hay correlationId. Giữ riêng ý nghĩa của từng trường để tránh consumer dùng nhầm metadata tương quan làm khóa phân vùng hoặc ngược lại.
+Destination, partition key, and routing key are transport routing details. They can be represented via headers or broker-specific properties, yet they are not synonymous with eventType or correlationId. Keep each field's meaning separate so consumers never mistake correlation metadata for a partition key or vice versa.
 
-## 9. Tương thích schema và thay đổi header
+## 9. Schema compatibility and header changes
 
-Event có thể tồn tại lâu hơn một lần triển khai ứng dụng: publication chưa hoàn tất có thể được recovery sau restart, broker có thể giữ message trong backlog và consumer có thể nâng cấp chậm hơn publisher. Vì vậy, schema version và quy tắc header phải được quản lý như hợp đồng.
+Events can outlive a single application deployment: incomplete publications may be recovered after a restart, brokers may hold messages in backlogs, and consumers may upgrade slower than publishers. Therefore, schema versions and header rules must be managed as contracts.
 
-Khi thêm một field payload tùy chọn, consumer cũ có thể bỏ qua field chưa biết nếu serializer và cấu hình cho phép. Khi đổi kiểu dữ liệu, đổi ý nghĩa field hoặc xóa field bắt buộc, cần đánh giá tương thích trước khi triển khai. Có thể hỗ trợ nhiều schema version trong thời gian chuyển tiếp hoặc phát event type/version mới.
+When adding an optional payload field, old consumers can ignore unknown fields if the serializer and configuration permit it. When changing data types, changing field semantics, or removing required fields, assess compatibility before deployment. Multiple schema versions can be supported during a transition period, or a new event type/version can be published.
 
-Không nên dùng tên class Java đầy đủ làm event type công khai. Đổi package hoặc refactor class khi đó sẽ làm thay đổi hợp đồng ngoài ý muốn. Dùng tên logic ổn định như sales.order-confirmed và quản lý schemaVersion riêng.
+Do not use full Java class names as public event types. Renaming a package or refactoring a class then alters the contract unintentionally. Use stable logical names like sales.order-confirmed and manage schemaVersion separately.
 
-Header cũng cần quy tắc tiến hóa. Consumer nên bỏ qua header tùy chọn chưa biết nếu hợp đồng cho phép; các header bắt buộc như event-type hoặc schema-version phải được kiểm tra. Không tái sử dụng tên header cũ với ý nghĩa mới. Ghi rõ kiểu dữ liệu, tính bắt buộc và giá trị mặc định trong tài liệu hợp đồng.
+Headers also require evolution rules. Consumers should ignore unknown optional headers if permitted by contract; required headers like event-type or schema-version must be validated. Never reuse old header names with new meanings. Document data types, required flags, and default values in contract documentation.
 
-## 10. Bảo mật và dữ liệu nhạy cảm
+## 10. Security and sensitive data
 
-Header thường xuất hiện trong log, broker console, tracing và công cụ quan sát. Không đưa access token, mật khẩu, session cookie, khóa bí mật hoặc toàn bộ thông tin cá nhân vào header. Header không phải nơi lưu dữ liệu bí mật.
+Headers frequently appear in logs, broker consoles, tracing, and observability tools. Never put access tokens, passwords, session cookies, secret keys, or full personal information into headers. Headers are not a place to store confidential data.
 
-Chỉ truyền thông tin định danh hoặc phân loại thật sự cần thiết. Nếu consumer cần dữ liệu cá nhân, cân nhắc truyền identifier để truy xuất qua API có xác thực thay vì sao chép dữ liệu vào mọi message. Khi có tenantId hoặc userId, consumer vẫn phải kiểm tra quyền truy cập và tính hợp lệ; không tin giá trị header như bằng chứng xác thực.
+Transmit only truly necessary identifiers or classification details. If a consumer needs personal data, consider passing an identifier to fetch via an authenticated API rather than copying sensitive data into every message. When tenantId or userId is present, consumers must still verify access permissions and validity; never trust header values as authentication proof.
 
-Danh sách header được phép truyền qua biên tích hợp nên là allowlist. Loại bỏ header nội bộ chứa thông tin hạ tầng, thông tin xác thực hoặc dữ liệu không dành cho consumer bên ngoài. Cần kiểm tra việc log header để tránh rò rỉ dữ liệu.
+The list of headers permitted across the integration boundary should be an allowlist. Strip internal headers containing infrastructure details, credentials, or data not intended for external consumers. Audit header logging to avoid data leaks.
 
-## 11. Kiểm thử serialization và metadata
+## 11. Testing serialization and metadata
 
-Kiểm thử không chỉ xác minh payload deserialize được mà còn phải xác minh metadata được giữ nguyên hoặc ánh xạ đúng theo hợp đồng. Một số trường hợp nên bao phủ:
+Tests must verify not only that payloads deserialize, but also that metadata is preserved or mapped accurately per contract. Scenarios to cover:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Serialize rồi deserialize | Payload giữ đúng giá trị và kiểu dữ liệu theo schema. |
-| Metadata bắt buộc | eventId, eventType và schemaVersion được tạo và đọc đúng. |
-| Tương quan | correlationId và causationId được giữ nguyên qua các bước. |
-| Header mapping | Adapter ánh xạ đúng tên và kiểu header sang transport. |
-| Header tùy chọn | Consumer xử lý được khi header tùy chọn vắng mặt. |
-| Header không biết | Consumer bỏ qua hoặc từ chối theo chính sách đã công bố. |
-| Schema cũ | Consumer hiện tại đọc được message cũ trong thời gian tương thích. |
-| Schema không hỗ trợ | Message bị từ chối có kiểm soát và có log/metric phù hợp. |
-| Retry | eventId không đổi khi cùng một event được gửi lại. |
-| Bảo mật | Header không chứa secret hoặc dữ liệu nhạy cảm ngoài chính sách. |
+| Serialize then deserialize | Payload preserves exact values and data types per schema. |
+| Required metadata | eventId, eventType, and schemaVersion are generated and read accurately. |
+| Correlation | correlationId and causationId remain intact across steps. |
+| Header mapping | Adapter maps header names and types accurately to the transport. |
+| Optional headers | Consumer handles messages when optional headers are absent. |
+| Unknown headers | Consumer ignores or rejects per published policy. |
+| Old schema | Current consumer reads old messages during the compatibility window. |
+| Unsupported schema | Message is rejected cleanly with appropriate logs/metrics. |
+| Retry | eventId stays unchanged when the same event is re-sent. |
+| Security | Headers do not contain secrets or sensitive data outside policy. |
 
-Nên có test dùng JSON mẫu được lưu như fixture để bảo vệ hợp đồng giữa publisher và consumer. Integration test với adapter thật hoặc test container phù hợp sẽ xác minh những khác biệt mà unit test serializer không thể phát hiện, chẳng hạn giới hạn kiểu header hoặc cách broker encode giá trị.
+Maintain tests using sample JSON fixtures to guard the contract between publisher and consumer. Integration tests with real adapters or appropriate testcontainers catch differences that unit serializer tests cannot spot, such as header type constraints or how a broker encodes values.
 
-## 12. Quan sát và xử lý message lỗi
+## 12. Observing and handling failed messages
 
-Log của publisher, adapter và consumer nên có eventId, eventType, schemaVersion, correlationId và causationId khi các trường đó tồn tại. Nhờ vậy, người vận hành có thể lần theo một sự kiện qua nhiều module và hệ thống mà không cần ghi toàn bộ payload.
+Logs across publisher, adapter, and consumer should include eventId, eventType, schemaVersion, correlationId, and causationId when present. This lets operators trace a single event across multiple modules and systems without logging full payloads.
 
-Các chỉ số hữu ích gồm số message theo eventType/schemaVersion, tỷ lệ lỗi deserialize, số message bị từ chối vì header thiếu hoặc không hợp lệ, độ trễ từ occurredAt đến lúc nhận, số lần retry và số message cần xử lý thủ công. Cần phân biệt lỗi giải mã (contract/format) với lỗi listener hoặc lỗi nghiệp vụ để chọn biện pháp khắc phục phù hợp.
+Useful metrics include message counts by eventType/schemaVersion, deserialization error rates, messages rejected for missing or invalid headers, latency from occurredAt to receipt, retry counts, and messages requiring manual intervention. Distinguish decoding errors (contract/format) from listener or business errors to choose the right remediation.
 
-Khi một message lỗi, lưu định danh và thông tin chẩn đoán đủ để điều tra; bảo vệ payload theo chính sách lưu trữ. Không sửa header hoặc payload trực tiếp trên broker để làm message chạy qua nếu chưa hiểu nguyên nhân. Sau khi sửa consumer hoặc schema compatibility, replay phải giữ eventId để cơ chế idempotency tiếp tục hoạt động.
+When a message fails, store identifiers and diagnostic information sufficient for investigation; protect payloads per retention policies. Never edit headers or payloads directly on the broker just to push a message through without understanding the root cause. After fixing consumer or schema compatibility, replays must preserve eventId so idempotency mechanisms keep working.
 
-## 13. Checklist thiết kế header và metadata
+## 13. Header and metadata design checklist
 
-- Payload chỉ chứa dữ liệu nghiệp vụ cần thiết; metadata mô tả event và ngữ cảnh.
-- Phân biệt metadata khái niệm với transport header.
-- Application event nội bộ không bị giả định có header map tự động.
-- eventId ổn định qua retry; correlationId và causationId có ý nghĩa riêng.
-- eventType dùng tên logic ổn định; schemaVersion được quản lý rõ ràng.
-- occurredAt và publishedAt được phân biệt; timestamp không thay thế cơ chế ordering.
-- Header có tên, kiểu dữ liệu và chính sách propagation thống nhất.
-- Adapter chịu trách nhiệm mapping metadata sang header; test xác minh mapping thực tế.
-- Metadata nghiệp vụ được tách khỏi metadata vận hành của Event Publication Registry.
-- Không đưa secret hoặc dữ liệu nhạy cảm vào header; áp dụng allowlist khi externalize.
-- Consumer xác thực payload và xử lý schema/header không hỗ trợ có kiểm soát.
-- Integration test bao phủ round-trip, compatibility, retry, mapping và bảo mật.
+- Payloads contain only necessary business data; metadata describes the event and context.
+- Conceptual metadata is distinguished from transport headers.
+- Internal application events are not assumed to have an automatic header map.
+- eventId is stable across retries; correlationId and causationId have distinct meanings.
+- eventType uses a stable logical name; schemaVersion is managed explicitly.
+- occurredAt and publishedAt are distinguished; timestamps do not replace ordering mechanisms.
+- Headers have standardized names, data types, and propagation policies.
+- Adapters handle metadata-to-header mapping; tests verify actual mappings.
+- Business metadata is kept separate from operational Event Publication Registry metadata.
+- No secrets or sensitive data are placed in headers; an allowlist is applied on externalization.
+- Consumers validate payloads and handle unsupported schemas/headers cleanly.
+- Integration tests cover round-trip, compatibility, retry, mapping, and security.
 
-Header và metadata giúp event mang theo ngữ cảnh cần thiết để serialize, định tuyến qua adapter, tương quan và điều tra. Khi payload giữ đúng dữ liệu nghiệp vụ, metadata có hợp đồng ổn định và transport header được ánh xạ có chủ đích, các module có thể trao đổi event đáng tin cậy mà không phụ thuộc vào chi tiết nội bộ của nhau.
+Headers and metadata let events carry the context needed for serialization, adapter routing, correlation, and investigation. When payloads stay focused on business data, metadata follows a stable contract, and transport headers are mapped intentionally, modules can exchange events reliably without depending on each other's internal details.

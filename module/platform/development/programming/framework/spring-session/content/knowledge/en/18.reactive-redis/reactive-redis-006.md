@@ -1,90 +1,90 @@
-# ReactiveFindByIndexNameSessionRepository và tra cứu theo principal
+# ReactiveFindByIndexNameSessionRepository and Principal-Based Lookup
 
-Trong ứng dụng Spring WebFlux dùng Spring Session Redis, session được lưu trong Redis và được truy cập qua API reactive. Ngoài việc tìm session bằng session ID, một số nghiệp vụ cần tìm tất cả phiên của một người dùng: hiển thị các phiên đăng nhập, giới hạn số phiên đồng thời hoặc thu hồi phiên khi người dùng đăng xuất từ xa. ReactiveFindByIndexNameSessionRepository cung cấp hợp đồng reactive để tra cứu session theo một chỉ mục, phổ biến nhất là principal name.
+In a Spring WebFlux application using Spring Session Redis, sessions are stored in Redis and accessed through a reactive API. Beyond looking up a session by session ID, some business requirements need to find all sessions belonging to a user: displaying active login sessions, limiting concurrent sessions, or revoking sessions when a user logs out remotely. ReactiveFindByIndexNameSessionRepository provides the reactive contract to look up sessions by an index, most commonly the principal name.
 
-Repository trả kết quả dưới dạng Mono<Map<String, S>>, trong đó key của map là session ID và value là session tương ứng. Vì thao tác là reactive, mã ứng dụng cần compose publisher bằng map, flatMap, flatMapMany hoặc các toán tử Reactor khác, không gọi block() trong request pipeline.
+The repository returns results as Mono<Map<String, S>>, where the map key is the session ID and the value is the corresponding session. Because the operation is reactive, application code must compose the publisher using map, flatMap, flatMapMany, or other Reactor operators rather than calling block() inside the request pipeline.
 
-## 1. Tra cứu theo session ID và tra cứu theo principal
+## 1. Lookup by Session ID vs. Lookup by Principal
 
-Tra cứu bằng session ID phù hợp khi request đã mang cookie và ứng dụng cần tải đúng một phiên:
+Lookup by session ID fits when a request already carries a cookie and the application needs to load a single specific session:
 
-- Trình duyệt gửi cookie chứa session ID.
-- WebSessionIdResolver lấy ID từ request.
-- Repository tìm session theo ID.
-- WebFlux sử dụng WebSession để đọc hoặc cập nhật thuộc tính.
+- The browser sends a cookie containing the session ID.
+- WebSessionIdResolver extracts the ID from the request.
+- The repository looks up the session by ID.
+- WebFlux uses WebSession to read or update attributes.
 
-Tra cứu theo principal giải quyết một câu hỏi khác: người dùng này đang có những session nào? Principal thường là tên định danh ổn định của người dùng đã xác thực, ví dụ username hoặc subject được hệ thống xác thực cung cấp.
+Lookup by principal answers a different question: which sessions does this user currently have? The principal is usually a stable identifier for the authenticated user, such as a username or subject provided by the authentication system.
 
-Ví dụ một người dùng đăng nhập trên laptop, điện thoại và một trình duyệt khác. Mỗi thiết bị có thể giữ session ID riêng. Tra cứu theo principal giúp backend tìm các phiên đó mà không cần biết cookie của từng thiết bị.
+For example, a user logs in on a laptop, a phone, and another browser. Each device may hold its own session ID. Lookup by principal lets the backend find all those sessions without knowing each device's cookie.
 
-| Kiểu tra cứu | Đầu vào | Kết quả thường dùng |
+| Lookup Type | Input | Typical Result |
 | --- | --- | --- |
-| Theo session ID | Một session ID từ request hoặc luồng quản trị | Một session hoặc không tìm thấy |
-| Theo principal | Tên principal đã xác thực | Tập các session đang được index cho principal đó |
+| By session ID | A session ID from a request or admin flow | One session or not found |
+| By principal | Authenticated principal name | Set of sessions currently indexed for that principal |
 
-Không nhầm principal với session ID. Principal xác định người dùng hoặc danh tính đã xác thực; session ID xác định một phiên cụ thể của người dùng đó. Một principal có thể có nhiều session ID cùng lúc.
+Do not confuse a principal with a session ID. The principal identifies the authenticated user or identity; the session ID identifies one specific session of that user. A single principal can have multiple active session IDs simultaneously.
 
-## 2. ReactiveFindByIndexNameSessionRepository là gì?
+## 2. What is ReactiveFindByIndexNameSessionRepository?
 
-ReactiveFindByIndexNameSessionRepository<S> là interface của Spring Session mở rộng khả năng của ReactiveSessionRepository. Ngoài các thao tác reactive cơ bản như tạo, tìm, lưu và xóa session, interface này cung cấp phương thức tra cứu bằng tên index và giá trị index.
+ReactiveFindByIndexNameSessionRepository<S> is a Spring Session interface that extends the capabilities of ReactiveSessionRepository. In addition to basic reactive operations like creating, finding, saving, and deleting sessions, this interface provides lookup methods by index name and index value.
 
-Các API chính:
+Core APIs:
 
-- findByIndexNameAndIndexValue(indexName, indexValue): tìm các session có giá trị của index được chỉ định.
-- findByPrincipalName(principalName): phương thức tiện ích để tìm theo chỉ mục principal name.
+- findByIndexNameAndIndexValue(indexName, indexValue): finds sessions matching the specified index value.
+- findByPrincipalName(principalName): convenience method to look up by the principal name index.
 
-Kết quả là Mono<Map<String, S>>. Map có key là session ID; value là đối tượng session. Nếu không có session phù hợp, repository phát ra map rỗng theo hợp đồng của implementation, thay vì yêu cầu ứng dụng chặn luồng để chờ kết quả.
+The return type is Mono<Map<String, S>>. The map keys are session IDs; values are session objects. When no matching sessions exist, the repository emits an empty map according to the implementation's contract, rather than requiring the application to block a thread waiting for results.
 
-Chỉ mục principal name có tên chuẩn:
+The principal name index has a standard constant name:
 
 ~~~java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ~~~
 
-Hằng số này giúp tránh gõ chuỗi index tùy ý. Khi cần tra cứu principal, ưu tiên findByPrincipalName() vì phương thức diễn đạt đúng mục đích và giảm phụ thuộc vào tên index.
+This constant prevents typing arbitrary index strings. When looking up by principal, prefer findByPrincipalName() because it states intent clearly and reduces coupling to the index name.
 
-## 3. Reactive Redis repository và chỉ mục principal
+## 3. Reactive Redis Repository and the Principal Index
 
-Spring Session Data Redis có repository reactive được thiết kế để lưu session trên Redis. Với phiên bản hỗ trợ indexed reactive repository, implementation thường được cung cấp dưới tên ReactiveRedisIndexedSessionRepository và triển khai ReactiveFindByIndexNameSessionRepository.
+Spring Session Data Redis provides a reactive repository designed to store sessions in Redis. In versions that support an indexed reactive repository, the implementation is typically provided as ReactiveRedisIndexedSessionRepository and implements ReactiveFindByIndexNameSessionRepository.
 
-Repository lưu session và duy trì dữ liệu chỉ mục để có thể tìm các phiên theo principal. Khi session được tạo, cập nhật hoặc xóa, repository cần cập nhật trạng thái index tương ứng. Cấu trúc Redis key và chi tiết lưu trữ nội bộ là implementation detail, có thể thay đổi theo phiên bản Spring Session.
+The repository stores sessions and maintains index data so sessions can be looked up by principal. When a session is created, updated, or deleted, the repository updates the corresponding index state. Redis key structures and internal storage details are implementation details that can change across Spring Session versions.
 
-Vì vậy:
+Therefore:
 
-- Dùng API repository để tra cứu; không tự ghép tên Redis key nội bộ.
-- Không dùng lệnh KEYS hoặc quét Redis thủ công để tìm phiên của một người dùng.
-- Đảm bảo mọi instance dùng cùng Redis deployment, namespace và cấu hình serializer.
-- Xác nhận repository thực tế có hỗ trợ reactive index lookup ở phiên bản dependency đang chạy.
-- Không giả định mọi ReactiveSessionRepository đều hỗ trợ tra cứu theo principal; cần đúng interface indexed.
+- Use repository APIs for lookups; do not manually construct internal Redis key names.
+- Do not use KEYS commands or manually scan Redis to find a user's sessions.
+- Ensure every instance uses the same Redis deployment, namespace, and serializer configuration.
+- Confirm the actual repository supports reactive index lookup in your running dependency version.
+- Do not assume every ReactiveSessionRepository supports principal lookup; you need the proper indexed interface.
 
-Tên class, package, cách Spring Boot auto-configure và khả năng của reactive indexed repository phụ thuộc phiên bản Spring Session. Hãy kiểm tra dependency và API của phiên bản dự án thay vì sao chép cấu hình từ một release khác.
+Class names, packages, Spring Boot auto-configuration behavior, and reactive indexed repository capabilities depend on the Spring Session version. Check the dependencies and APIs of your project's version rather than copying configuration from a different release.
 
-## 4. Principal name được đưa vào index như thế nào?
+## 4. How Is the Principal Name Indexed?
 
-Để tra cứu theo principal, repository phải biết principal nào gắn với một session. Trong ứng dụng Spring Security, thông tin xác thực thường được lưu trong SecurityContext, và security context có thể được lưu trong WebSession thông qua cơ chế lưu trữ context của Spring Security WebFlux.
+To look up by principal, the repository must know which principal belongs to a session. In Spring Security applications, authentication details are typically stored in SecurityContext, and the security context can be stored in WebSession via Spring Security WebFlux's context repository mechanism.
 
-Spring Session có thể dùng PrincipalNameIndexResolver để đọc tên principal từ thuộc tính security context đã được lưu trong session. Khi resolver xác định được tên principal, repository cập nhật chỉ mục để ánh xạ principal đó đến session ID.
+Spring Session can use PrincipalNameIndexResolver to read the principal name from the security context attribute stored in the session. Once the resolver determines the principal name, the repository updates the index to map that principal to the session ID.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng xác thực thành công"] --> B["Spring Security tạo Authentication"]
-    B --> C["SecurityContext được lưu trong WebSession"]
-    C --> D["PrincipalNameIndexResolver đọc principal"]
+    A["User authenticates successfully"] --> B["Spring Security creates Authentication"]
+    B --> C["SecurityContext is saved in WebSession"]
+    C --> D["PrincipalNameIndexResolver reads principal"]
     D --> E["Reactive Redis indexed repository"]
-    E --> F[("Redis: session và principal index")]
+    E --> F[("Redis: session and principal index")]
     G["findByPrincipalName(name)"] --> E
     E --> H["Mono<Map<sessionId, session>>"]
 ~~~
 
-Nếu ứng dụng không dùng Spring Security hoặc lưu danh tính theo một cấu trúc khác, repository có thể không tự suy ra principal. Khi đó cần cấu hình index resolver phù hợp hoặc lưu thuộc tính principal theo hợp đồng mà resolver nhận biết.
+If the application does not use Spring Security or stores identity in another structure, the repository may not infer the principal automatically. In that case, configure an appropriate index resolver or store the principal attribute under a contract the resolver recognizes.
 
-Không coi việc có thuộc tính userId bất kỳ trong session là đủ để index tự động. Resolver phải biết chính xác thuộc tính nào chứa principal và cách chuyển giá trị đó thành chuỗi index.
+Do not assume simply having an arbitrary userId attribute in the session is enough for automatic indexing. The resolver must know exactly which attribute holds the principal and how to convert that value into an index string.
 
-## 5. Tra cứu các session của principal
+## 5. Looking Up a Principal's Sessions
 
-Ví dụ một service sử dụng interface reactive để lấy session ID cho một principal:
+Example service using the reactive interface to obtain session IDs for a principal:
 
 ~~~java
 import java.util.Set;
@@ -109,9 +109,9 @@ class PrincipalSessionLookupService {
 }
 ~~~
 
-findByPrincipalName() trả về một Mono chứa map. Ví dụ trên lấy các key của map để có tập session ID nội bộ. Trong API quản trị, không nên trả session ID thô cho frontend hoặc ghi chúng vào log. Hãy dùng ID nội bộ để thực hiện thao tác backend và trả về metadata an toàn như thiết bị, thời điểm đăng nhập hoặc trạng thái phiên nếu ứng dụng có lưu các thông tin đó.
+findByPrincipalName() returns a Mono containing a map. The example above extracts the map keys to get the set of internal session IDs. In administrative APIs, do not return raw session IDs to the frontend or write them to logs. Use internal IDs to perform backend operations and return safe metadata such as device info, login time, or session status if your application stores those details.
 
-Nếu cần đọc các thuộc tính của session, có thể xử lý các value trong map:
+If you need to read session attributes, you can process the values in the map:
 
 ~~~java
 import java.time.Duration;
@@ -131,13 +131,13 @@ Mono<List<SessionSummary>> findSessions(String principalName) {
 }
 ~~~
 
-Ví dụ minh họa cách ánh xạ metadata. Kiểu session thực tế và các method thời gian cần được kiểm tra theo generic type của repository và phiên bản Spring Session đang dùng. Không đưa toàn bộ thuộc tính session vào response; chỉ trả các trường cần cho giao diện quản lý phiên.
+This example illustrates mapping metadata. The concrete session type and timestamp methods should be verified against the repository's generic type and your Spring Session version. Do not return all session attributes in the response; return only the fields needed by the session management UI.
 
-## 6. Tra cứu bằng tên index và giá trị index
+## 6. Looking Up by Index Name and Index Value
 
-findByIndexNameAndIndexValue() cho phép truy vấn theo index khác nếu repository hỗ trợ. Principal name là trường hợp phổ biến, nhưng hệ thống có thể có index tùy chỉnh, chẳng hạn tenant hoặc loại danh tính.
+findByIndexNameAndIndexValue() allows querying by other indexes if the repository supports them. Principal name is the common case, but a system might have custom indexes such as tenant or identity type.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Map;
@@ -164,13 +164,13 @@ class GenericIndexedSessionLookup<S extends Session> {
 }
 ~~~
 
-Ví dụ dùng generic S để giữ đúng kiểu session của repository được inject. Nếu đã có findByPrincipalName(), dùng phương thức đó sẽ rõ ý định hơn.
+The example uses generic S to preserve the exact session type of the injected repository. When findByPrincipalName() is available, using it expresses intent more clearly.
 
-Không tự chọn một chuỗi index bất kỳ rồi giả định Redis repository tự duy trì nó. Một index chỉ có thể được tra cứu đúng khi resolver tạo ra giá trị index và repository duy trì ánh xạ đó trong suốt vòng đời session.
+Do not invent an arbitrary index string and assume the Redis repository automatically maintains it. An index can be queried reliably only when a resolver produces the index value and the repository maintains that mapping throughout the session lifecycle.
 
-## 7. Tùy chỉnh principal index resolver
+## 7. Customizing the Principal Index Resolver
 
-Trong ứng dụng có cách lưu principal riêng, có thể cần một IndexResolver tùy chỉnh. Resolver nhận session và trả về map gồm tên index cùng giá trị index. Ví dụ minh họa:
+In applications that store the principal in a custom way, a custom IndexResolver may be needed. The resolver receives a session and returns a map of index names to index values. Illustrative example:
 
 ~~~java
 import java.util.Collections;
@@ -197,47 +197,47 @@ class ApplicationPrincipalIndexResolver implements IndexResolver<Session> {
 }
 ~~~
 
-Resolver trên giả định ứng dụng đã ghi APP_PRINCIPAL_NAME vào session. Nếu Spring Security đã dùng resolver mặc định để lấy principal từ SecurityContext, thay resolver đó bằng resolver chỉ đọc thuộc tính riêng có thể làm mất index mặc định. Khi tùy chỉnh, phải giữ hoặc kết hợp đầy đủ logic mà ứng dụng cần.
+The resolver above assumes the application wrote APP_PRINCIPAL_NAME into the session. If Spring Security already relies on the default resolver to extract the principal from SecurityContext, replacing that resolver with one that only reads a custom attribute can break default indexing. When customizing, preserve or combine all the resolution logic the application requires.
 
-Giá trị index nên:
+Index values should:
 
-- Ổn định trong suốt vòng đời session.
-- Được chuẩn hóa nhất quán giữa mọi instance.
-- Không chứa password, access token hoặc bí mật.
-- Không thay đổi theo cách viết hoa/thường nếu nghiệp vụ coi các giá trị đó là cùng một principal.
-- Có chính sách xử lý khi người dùng đổi tên đăng nhập hoặc danh tính liên kết.
+- Remain stable throughout the session lifecycle.
+- Be normalized consistently across all instances.
+- Contain no passwords, access tokens, or secrets.
+- Not vary by letter casing if business rules treat those values as the same principal.
+- Have a clear policy for when a user changes their username or linked identity.
 
-Nếu principal thay đổi, repository cần cập nhật index cũ và index mới theo API được hỗ trợ. Không chỉ sửa thuộc tính session mà bỏ qua cơ chế cập nhật index.
+If the principal changes, the repository must update the old and new indexes via supported APIs. Do not merely edit session attributes while bypassing the index update mechanism.
 
-## 8. Kết hợp với Spring Security WebFlux
+## 8. Combining with Spring Security WebFlux
 
-Trong ứng dụng Spring Security WebFlux, Authentication đại diện cho danh tính đã xác thực. Security context thường được lưu vào WebSession thông qua WebSessionServerSecurityContextRepository hoặc cơ chế security context repository đã cấu hình.
+In a Spring Security WebFlux application, Authentication represents the authenticated identity. The security context is typically saved into WebSession via WebSessionServerSecurityContextRepository or a configured security context repository.
 
-Để findByPrincipalName() hoạt động:
+For findByPrincipalName() to work:
 
-1. Request đăng nhập phải hoàn tất xác thực thành công.
-2. SecurityContext cần được lưu vào WebSession.
-3. Index resolver phải đọc được principal name từ session.
-4. Reactive Redis repository phải duy trì index cho session đó.
-5. Tra cứu phải dùng đúng principal name mà resolver đã ghi.
+1. The login request must complete authentication successfully.
+2. SecurityContext must be saved into WebSession.
+3. The index resolver must be able to read the principal name from the session.
+4. The reactive Redis repository must maintain the index for that session.
+5. Lookups must use the exact principal name written by the resolver.
 
-Nếu ứng dụng dùng custom ServerSecurityContextRepository, cần xác nhận security context có được lưu trong WebSession và resolver có thể đọc được nó. Nếu security context chỉ nằm trong một kho khác hoặc trong Reactor Context của request hiện tại mà không được lưu vào session, principal index có thể không được tạo.
+If the application uses a custom ServerSecurityContextRepository, confirm whether the security context is stored in WebSession and readable by the resolver. If the security context lives only in another store or only in the current request's Reactor Context without being persisted in the session, the principal index may never be created.
 
-Không lấy principal từ query parameter hoặc request body để tra cứu session của người khác. Giá trị principal dùng trong chức năng quản trị phải được xác định từ Authentication của người gọi và phải được kiểm tra quyền truy cập. Người dùng thông thường chỉ được xem hoặc thu hồi phiên của chính họ; thao tác quản trị trên principal khác cần quyền riêng.
+Never take a principal from query parameters or request bodies to look up another user's sessions. The principal used in management features must come from the caller's Authentication and pass authorization checks. Regular users may only view or revoke their own sessions; administrative operations on other principals require dedicated permissions.
 
-## 9. Hiển thị danh sách phiên đăng nhập
+## 9. Displaying a List of Active Login Sessions
 
-Một chức năng quản lý thiết bị có thể dùng principal lookup để lấy các phiên và hiển thị thông tin không nhạy cảm:
+A device management feature can use principal lookup to fetch sessions and display non-sensitive information:
 
-- Thời điểm tạo phiên.
-- Thời điểm truy cập gần nhất.
-- Thông tin thiết bị hoặc tên trình duyệt nếu ứng dụng đã lưu và đã kiểm soát dữ liệu đầu vào.
-- Trạng thái phiên hiện tại.
-- Một nhãn do ứng dụng gán, ví dụ “Máy tính cá nhân”.
+- Session creation time.
+- Last accessed time.
+- Device info or browser name if the application recorded it with validated input.
+- Current session status.
+- An application-assigned label, such as “Personal computer”.
 
-Không phải repository nào cũng tự lưu thông tin thiết bị. Nếu cần hiển thị, ứng dụng có thể ghi một DTO nhỏ vào session lúc đăng nhập hoặc lưu metadata phiên trong một bảng nghiệp vụ riêng. Cần tránh lưu user-agent đầy đủ nếu không có nhu cầu và chính sách lưu trữ phù hợp.
+Not every repository automatically stores device metadata. If display metadata is needed, the application can record a small DTO in the session at login or store session metadata in a dedicated business table. Avoid storing full raw user-agent strings unless required and governed by an appropriate retention policy.
 
-Ví dụ service có thể trả về summary:
+Example service returning a summary:
 
 ~~~java
 import java.time.Duration;
@@ -250,13 +250,13 @@ record SessionSummary(
 ) {}
 ~~~
 
-Tạo summary từ session values rồi trả về publisher. Không trả toàn bộ session attributes, vì chúng có thể chứa SecurityContext, thông tin nội bộ hoặc dữ liệu nhạy cảm.
+Build the summary from session values and return the publisher. Never return all session attributes, as they may include SecurityContext, internal details, or sensitive data.
 
-## 10. Thu hồi một phiên hoặc tất cả phiên của principal
+## 10. Revoking One Session or All Sessions for a Principal
 
-Sau khi tìm được các session theo principal, ứng dụng có thể thu hồi một phiên cụ thể bằng session ID hoặc xóa tất cả phiên thuộc principal. Reactive repository cung cấp các thao tác xóa session theo ID thông qua ReactiveSessionRepository.
+After finding sessions by principal, the application can revoke a specific session by session ID or delete all sessions belonging to the principal. The reactive repository provides deletion by ID via ReactiveSessionRepository.
 
-Ví dụ thu hồi tất cả phiên được tìm thấy:
+Example revoking all found sessions:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -272,63 +272,63 @@ Mono<Void> revokeAllSessions(String principalName) {
 }
 ~~~
 
-Đây là luồng minh họa. Trong mã thực tế, kiểu repository phải cung cấp deleteById() và các thao tác xóa cần được thực hiện theo API reactive của phiên bản đang dùng. flatMap có thể chạy nhiều thao tác xóa đồng thời; nếu muốn giới hạn tải Redis, dùng flatMap với concurrency phù hợp hoặc xử lý tuần tự bằng concatMap.
+This is an illustrative flow. In real code, the repository type must provide deleteById() and deletions must follow the reactive API of the version in use. flatMap may execute multiple deletions concurrently; to bound Redis load, use flatMap with an appropriate concurrency limit or process sequentially with concatMap.
 
-Thu hồi phiên cần kiểm tra quyền:
+Session revocation requires authorization checks:
 
-- Người dùng chỉ được thu hồi session thuộc principal của chính mình, trừ khi có quyền quản trị.
-- Nếu thu hồi một session cụ thể, xác nhận session ID thuộc tập kết quả của principal được phép quản lý.
-- Không nhận principal tùy ý từ client rồi xóa session mà không xác thực quyền.
-- Không trả session ID thô trong API response hoặc log.
+- Users may revoke only sessions belonging to their own principal, unless they hold administrative privileges.
+- When revoking a specific session, confirm that the session ID belongs to the result set of an authorized principal.
+- Never accept an arbitrary principal from the client and delete sessions without verifying authorization.
+- Never return raw session IDs in API responses or logs.
 
-Kết quả tra cứu là snapshot tại thời điểm đọc. Một session mới có thể được tạo sau khi truy vấn hoàn tất; do đó revokeAllSessions() ở trên không tạo bảo đảm nguyên tử rằng mọi phiên hiện tại và tương lai đều bị thu hồi. Nếu nghiệp vụ yêu cầu vô hiệu hóa mọi phiên kể cả đăng nhập đồng thời, cần thêm cơ chế như thay đổi phiên bản xác thực của người dùng, thu hồi token/session generation hoặc khóa thao tác đăng nhập trong thời gian thu hồi.
+Lookup results are a snapshot at read time. A new session could be created right after the query finishes; thus revokeAllSessions() above does not provide an atomic guarantee that all current and future sessions are revoked. If business rules require invalidating every session including concurrent logins, add mechanisms such as rotating the user's authentication version, revoking token/session generations, or locking login operations during revocation.
 
-## 11. Tính nhất quán của index và vòng đời session
+## 11. Index Consistency and Session Lifecycle
 
-Index phải được cập nhật khi session được tạo, thay đổi principal hoặc xóa. Trong hệ thống phân tán, việc đọc và cập nhật có thể chịu ảnh hưởng của độ trễ mạng, Redis failover, cấu hình serializer và phiên bản ứng dụng.
+Indexes must be updated when a session is created, changes principal, or is deleted. In distributed systems, reads and updates can be affected by network latency, Redis failover, serializer configuration, and application versions.
 
-Một số tình huống cần kiểm tra:
+Situations to verify:
 
-- Session chưa có principal index vì được tạo trước khi người dùng xác thực.
-- SecurityContext được lưu sau khi session đã được tạo, nên index chỉ xuất hiện sau thao tác lưu tiếp theo.
-- Session bị xóa hoặc hết hạn nhưng index chưa được dọn đúng lúc do lỗi hoặc độ trễ.
-- Principal name được chuẩn hóa khác nhau giữa các instance.
-- Một phiên bản ứng dụng mới thay đổi cách resolver trích xuất principal trong khi phiên bản cũ vẫn chạy.
+- A session has no principal index yet because it was created before the user authenticated.
+- SecurityContext is saved after the session was already created, so the index appears only after the subsequent save operation.
+- A session was deleted or expired, yet its index was not cleaned up promptly due to errors or delay.
+- Principal names are normalized differently across instances.
+- A new application version changes how the resolver extracts the principal while older instances are still running.
 
-Không nên tự xóa Redis key index theo mẫu nội bộ để sửa dữ liệu. Dùng repository API và quy trình đối soát được kiểm soát. Khi index có vẻ sai, xác minh session gốc và resolver trước, sau đó kiểm tra phiên bản Spring Session và cấu hình Redis.
+Do not manually delete Redis index keys by internal pattern to fix data. Use the repository API and controlled reconciliation procedures. When an index looks wrong, verify the underlying session and resolver first, then check the Spring Session version and Redis configuration.
 
-## 12. Hiệu năng và giới hạn của truy vấn
+## 12. Query Performance and Limits
 
-Tra cứu theo principal có thể trả về nhiều session nếu người dùng đăng nhập trên nhiều thiết bị hoặc hệ thống không giới hạn số phiên. Kết quả map có kích thước tăng theo số session được index cho principal đó.
+Lookup by principal can return many sessions if users log in on multiple devices or the system does not cap session counts. The resulting map grows with the number of sessions indexed for that principal.
 
-Để tránh tạo tải không cần thiết:
+To avoid unnecessary load:
 
-- Giới hạn số phiên cho mỗi principal theo yêu cầu nghiệp vụ.
-- Không gọi principal lookup trên mọi request nếu chỉ cần kiểm tra session hiện tại.
-- Chỉ truy vấn khi cần quản lý thiết bị, thu hồi phiên hoặc kiểm tra chính sách số phiên.
-- Trả metadata tối thiểu thay vì serialize toàn bộ session.
-- Giới hạn concurrency khi xóa nhiều session.
-- Đặt timeout và xử lý lỗi Redis phù hợp.
-- Theo dõi số session trả về, độ trễ lookup và số thao tác xóa.
+- Limit active sessions per principal according to business requirements.
+- Do not call principal lookup on every request when you only need to inspect the current session.
+- Query only when needed for device management, session revocation, or session-count policy checks.
+- Return minimal metadata instead of serializing entire sessions.
+- Bound concurrency when deleting multiple sessions.
+- Configure appropriate timeouts and Redis error handling.
+- Monitor returned session counts, lookup latency, and delete operation volume.
 
-Nếu một principal có số lượng session bất thường, kiểm tra nguyên nhân tạo session lặp lại, cookie không được gửi lại, timeout quá dài hoặc client liên tục tạo session mới. Không giải quyết vấn đề chỉ bằng cách tăng tài nguyên Redis mà không tìm nguyên nhân.
+If a principal accumulates an abnormally high number of sessions, investigate causes of repeated session creation, cookies not being sent back, overly long timeouts, or clients continuously creating new sessions. Do not solve the symptom solely by scaling up Redis without finding the root cause.
 
-## 13. Kiểm thử reactive principal lookup
+## 13. Testing Reactive Principal Lookup
 
-Nên kiểm thử trên repository reactive thực tế, không chỉ mock interface. Các kịch bản quan trọng:
+Test against a real reactive repository, not just a mocked interface. Key scenarios:
 
-| Kịch bản | Thao tác | Kết quả cần xác nhận |
+| Scenario | Action | Expected Verification |
 | --- | --- | --- |
-| Chưa có session | Tra cứu principal chưa từng đăng nhập | Map rỗng |
-| Một session | Xác thực một lần và lưu session | Map chứa session ID đó |
-| Nhiều session | Đăng nhập cùng principal ở nhiều client | Map chứa các session tương ứng |
-| Không có principal index | Tạo session không xác thực | Không được giả định session xuất hiện trong principal lookup |
-| Logout một session | Xóa một session ID | Phiên đó không còn trong kết quả sau khi cập nhật index |
-| Logout tất cả | Tra cứu rồi xóa mọi session trả về | Các session đã tìm được bị thu hồi |
-| Principal thay đổi | Cập nhật danh tính/index theo quy trình | Tra cứu cũ và mới phản ánh chính sách đã chọn |
-| Redis lỗi hoặc timeout | Ngắt kết nối trong test | Publisher báo lỗi; ứng dụng xử lý lỗi có kiểm soát |
+| No sessions | Look up a principal that has never logged in | Empty map |
+| Single session | Authenticate once and save session | Map contains that session ID |
+| Multiple sessions | Log in with the same principal from multiple clients | Map contains the corresponding sessions |
+| No principal index | Create an unauthenticated session | Do not assume the session appears in principal lookup |
+| Single session logout | Delete one session ID | That session disappears from results after index update |
+| Logout all | Look up and delete all returned sessions | All discovered sessions are revoked |
+| Principal changed | Update identity/index per workflow | Old and new lookups reflect the chosen policy |
+| Redis error or timeout | Disconnect Redis in test | Publisher signals error; app handles error cleanly |
 
-Với WebFlux, có thể dùng StepVerifier để kiểm tra publisher:
+In WebFlux, you can use StepVerifier to test publishers:
 
 ~~~java
 StepVerifier.create(repository.findByPrincipalName("user-42"))
@@ -338,34 +338,34 @@ StepVerifier.create(repository.findByPrincipalName("user-42"))
     .verifyComplete();
 ~~~
 
-Ví dụ cần có repository test được khởi tạo và session fixture đã được lưu trước khi chạy assertion. Nếu principal lookup không tìm thấy session, kiểm tra cả việc SecurityContext đã được lưu và index resolver đã trích xuất đúng principal hay chưa.
+The example requires an initialized test repository and a saved session fixture before running assertions. If principal lookup finds no sessions, verify both that SecurityContext was saved and that the index resolver extracted the expected principal.
 
-Kiểm thử HTTP bằng WebTestClient cũng cần xác nhận luồng đăng nhập tạo cookie, request tiếp theo dùng cookie đó và repository tìm thấy session theo principal. Mock WebSession có thể kiểm tra controller nhưng không xác nhận Redis index được ghi đúng.
+HTTP tests using WebTestClient should also confirm that the login flow issues a cookie, the next request sends that cookie back, and the repository finds the session by principal. Mocking WebSession can test controller logic, but does not verify that Redis indexes are written properly.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| findByPrincipalName() trả map rỗng | Session chưa có principal index hoặc principal name không khớp | Kiểm tra SecurityContext, resolver và cách chuẩn hóa tên |
-| Tra cứu theo ID hoạt động nhưng theo principal không có kết quả | Repository không hỗ trợ index hoặc index chưa được tạo | Dùng indexed reactive repository và kiểm tra cấu hình |
-| Chỉ tìm thấy một trong nhiều phiên | Các phiên được tạo bằng luồng xác thực khác nhau hoặc index không đồng nhất | Kiểm tra từng session và cách resolver xử lý |
-| Sau logout session vẫn xuất hiện trong danh sách | Xóa chưa hoàn tất, event/index cập nhật trễ hoặc thao tác xóa lỗi | Theo dõi publisher, repository và trạng thái Redis |
-| Gọi lookup làm event loop bị chặn | Dùng block() hoặc truy cập đồng bộ | Compose Mono/Flux và dùng reactive Redis driver |
-| Thu hồi nhầm phiên của người khác | Tin principal do client gửi mà không kiểm tra quyền | Lấy principal từ Authentication và kiểm tra authorization |
-| Lookup chậm khi principal có nhiều session | Map kết quả lớn hoặc Redis đang chịu tải | Giới hạn phiên, phân trang ở lớp nghiệp vụ nếu phù hợp và đo tải |
+| findByPrincipalName() returns an empty map | Session lacks a principal index or principal name mismatch | Check SecurityContext, resolver, and name normalization |
+| Lookup by ID works, but lookup by principal yields nothing | Repository does not support indexing or index was never created | Use an indexed reactive repository and check configuration |
+| Only one of several sessions is found | Sessions created through different auth flows or inconsistent indexing | Inspect individual sessions and resolver handling |
+| Session still appears in list after logout | Deletion incomplete, delayed event/index update, or delete error | Trace publishers, repository, and Redis state |
+| Lookup blocks the event loop | Calling block() or using synchronous access | Compose Mono/Flux and use reactive Redis driver |
+| Wrong user's session revoked | Trusted client-supplied principal without checking authorization | Derive principal from Authentication and check authorization |
+| Slow lookup when a principal has many sessions | Large result map or Redis under heavy load | Cap sessions, paginate at the business layer if appropriate, and measure load |
 
-Khi chẩn đoán, kiểm tra theo thứ tự: repository được inject có đúng interface indexed reactive không, session đã lưu hay chưa, principal có được ghi vào SecurityContext/WebSession không, resolver có trích xuất đúng tên không và index trong Redis có được duy trì không.
+When diagnosing, check in order: whether the injected repository implements the reactive indexed interface, whether the session was saved, whether the principal is recorded in SecurityContext/WebSession, whether the resolver extracts the exact name, and whether the index is maintained in Redis.
 
-## 15. Nguyên tắc sử dụng
+## 15. Usage Principles
 
-- Dùng ReactiveFindByIndexNameSessionRepository khi cần tra cứu session theo principal hoặc index.
-- Dùng findByPrincipalName() cho trường hợp phổ biến; dùng findByIndexNameAndIndexValue() khi có index khác được hỗ trợ.
-- Hiểu kết quả Mono<Map<String, S>> là map có key session ID.
-- Bảo đảm principal được lưu trong session và index resolver nhận diện được nó.
-- Với Spring Security WebFlux, xác nhận SecurityContext được lưu vào WebSession theo cách tương thích với resolver.
-- Compose reactive publisher; không gọi block() trong request pipeline.
-- Bảo vệ chức năng xem/thu hồi phiên bằng authorization ở backend.
-- Không trả hoặc log session ID và toàn bộ session attributes.
-- Kiểm thử nhiều session, logout, index cập nhật và lỗi Redis trên repository thật.
+- Use ReactiveFindByIndexNameSessionRepository when you need to look up sessions by principal or index.
+- Use findByPrincipalName() for the common case; use findByIndexNameAndIndexValue() when other supported indexes exist.
+- Treat the Mono<Map<String, S>> result as a map keyed by session ID.
+- Ensure the principal is stored in the session and recognized by the index resolver.
+- With Spring Security WebFlux, verify SecurityContext is saved into WebSession in a way compatible with the resolver.
+- Compose reactive publishers; never call block() inside the request pipeline.
+- Protect session viewing and revocation features with backend authorization.
+- Never return or log raw session IDs or full session attributes.
+- Test multiple sessions, logout, index updates, and Redis errors against a real repository.
 
-ReactiveFindByIndexNameSessionRepository bổ sung khả năng tìm các phiên theo chỉ mục trong mô hình reactive. Với principal lookup, repository trả về các session ID và session tương ứng để ứng dụng quản lý thiết bị, giới hạn phiên hoặc thu hồi phiên từ xa. Kết quả chỉ chính xác khi principal được trích xuất và index được duy trì nhất quán; do đó cần phối hợp đúng Spring Security WebFlux, resolver, Redis repository và quyền truy cập nghiệp vụ, đồng thời giữ toàn bộ luồng xử lý ở dạng reactive.
+ReactiveFindByIndexNameSessionRepository adds index-based session lookup to the reactive model. For principal lookups, the repository returns matching session IDs and sessions so applications can manage devices, enforce session limits, or revoke sessions remotely. Results are accurate only when principals are extracted and indexes are maintained consistently; therefore, coordinate Spring Security WebFlux, resolvers, the Redis repository, and business authorization properly while keeping the entire processing flow reactive.

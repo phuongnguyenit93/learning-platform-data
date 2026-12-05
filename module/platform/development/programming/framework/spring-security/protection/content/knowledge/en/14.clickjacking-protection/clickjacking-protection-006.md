@@ -1,193 +1,193 @@
-# Phân biệt frame-ancestors với frame-src
+# Distinguishing frame-ancestors from frame-src
 
-## 1. Hai câu hỏi bảo mật thường bị nhầm thành một
+## 1. Two Security Questions Often Confused as One
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, người học triển khai các lớp phòng vệ HTTP và trình duyệt của Spring Security, từ CSRF, CORS, security headers và Content Security Policy (CSP) đến việc bảo vệ session. Ở nhóm **Chống nhúng trang**, một sự nhầm lẫn hay gặp là nghĩ rằng khai báo CSP `frame-src` đã đủ để ngăn người khác nhúng trang của mình.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, learners implement Spring Security's HTTP and browser defense layers, from CSRF, CORS, security headers, and Content Security Policy (CSP) to session protection. In the **Clickjacking Protection** group, a common misconception is thinking that declaring CSP `frame-src` is enough to stop other sites from embedding your page.
 
-Hai directive **`frame-ancestors`** và **`frame-src`** điều khiển **hai chiều hoàn toàn khác nhau**:
+The two directives **`frame-ancestors`** and **`frame-src`** govern **completely opposite directions**:
 
-- **`frame-ancestors`** trên **response của trang được nhúng**: *“Những trang nào được phép chứa tôi trong iframe/frame?”*
-- **`frame-src`** trên **response của trang tạo iframe**: *“Trang của tôi được phép tải nội dung iframe từ những nguồn nào?”*
+- **`frame-ancestors`** on the **embedded page's response**: *"Which pages are allowed to contain me inside an iframe/frame?"*
+- **`frame-src`** on the **embedding page's response**: *"Which sources is my page allowed to load iframe content from?"*
 
-Ví dụ một cổng thông tin tại `https://portal.example.org/dashboard` cần nhúng báo cáo từ `https://reports.example.com/embed/summary`. Muốn iframe xuất hiện, ít nhất hai chính sách sau phải đồng thời phù hợp:
+For example, a portal at `https://portal.example.org/dashboard` needs to embed a report from `https://reports.example.com/embed/summary`. For the iframe to render, at least both of the following policies must align:
 
-**Response của portal (trang cha):**
+**Portal (parent page) response:**
 
 ```http
 Content-Security-Policy: frame-src https://reports.example.com
 ```
 
-**Response của báo cáo (trang con):**
+**Report (child page) response:**
 
 ```http
 Content-Security-Policy: frame-ancestors https://portal.example.org
 ```
 
-Nếu portal **không cho phép nguồn báo cáo** bằng `frame-src`, trình duyệt có thể chặn việc tải iframe từ phía trang cha. Nếu **báo cáo không cho phép portal** bằng `frame-ancestors`, trình duyệt từ chối nhúng báo cáo theo chính sách của trang con. Một phía cấu hình đúng không thể ghi đè quyết định của phía còn lại.
+If the portal **does not permit the report source** via `frame-src`, the browser can block loading the iframe from the parent side. If the **report does not permit the portal** via `frame-ancestors`, the browser refuses to embed the report per the child page's policy. A correct configuration on one side cannot override the decision of the other side.
 
-> **Quy tắc nhớ nhanh:** `frame-src` xét **nguồn con mà tôi muốn tải**; `frame-ancestors` xét **nguồn cha đang chứa tôi**. Việc chúng đều liên quan đến iframe không có nghĩa chúng thay thế nhau.
+> **Quick rule of thumb:** `frame-src` checks **child sources that I want to load**; `frame-ancestors` checks **parent sources that contain me**. Having both relate to iframes does not mean they substitute for each other.
 
-## 2. Hình dung hai chiều kiểm soát
+## 2. Visualizing the Two Control Directions
 
 ```mermaid
 flowchart TD
     P["Portal /dashboard<br/>https://portal.example.org"]
-    R["Báo cáo /embed/summary<br/>https://reports.example.com"]
+    R["Report /embed/summary<br/>https://reports.example.com"]
     P -->|"iframe src=reports.example.com"| R
-    C1["CSP của portal:<br/>frame-src https://reports.example.com"]
-    C2["CSP của báo cáo:<br/>frame-ancestors https://portal.example.org"]
-    C1 -. "Cho portal tải iframe từ nguồn này" .-> P
-    C2 -. "Cho báo cáo được nhúng bởi portal" .-> R
+    C1["Portal CSP:<br/>frame-src https://reports.example.com"]
+    C2["Report CSP:<br/>frame-ancestors https://portal.example.org"]
+    C1 -. "Allows portal to load iframe from this source" .-> P
+    C2 -. "Allows report to be embedded by portal" .-> R
 ```
 
-Đường đi của trình duyệt, giản lược:
+The browser's path, simplified:
 
-1. Người dùng mở trang `/dashboard`; trình duyệt nhận HTML và CSP của **portal**.
-2. HTML của portal chứa `<iframe src="https://reports.example.com/embed/summary">`.
-3. Trình duyệt kiểm tra `frame-src` (hoặc cơ chế fallback phù hợp) của portal để xác định việc tải nguồn iframe có được phép hay không.
-4. Khi nhận response của báo cáo, trình duyệt kiểm tra `frame-ancestors` của **báo cáo** đối với các trang tổ tiên hiện tại.
-5. Chỉ khi **cả hai** không ngăn chặn, cùng các chính sách khác đều cho phép, tài liệu báo cáo mới có thể hiển thị trong iframe.
+1. The user opens `/dashboard`; the browser receives the HTML and CSP of the **portal**.
+2. The portal's HTML contains `<iframe src="https://reports.example.com/embed/summary">`.
+3. The browser checks the portal's `frame-src` (or appropriate fallback mechanism) to determine whether loading that iframe source is permitted.
+4. Upon receiving the report's response, the browser checks the **report's** `frame-ancestors` against all current ancestor pages.
+5. Only when **neither** blocks it, and all other policies permit it, can the report document render inside the iframe.
 
-Kiểm tra này không mặc nhiên cấp quyền đọc DOM giữa hai origin. **Same-Origin Policy** vẫn giới hạn JavaScript của portal truy cập tài liệu báo cáo khác origin. Các chính sách CSP ở đây quyết định **quyền tải và nhúng giao diện**, không tự cấp quyền truy xuất dữ liệu.
+These checks do not implicitly grant cross-origin DOM read access. The **Same-Origin Policy** still restricts the portal's JavaScript from accessing a cross-origin report document. These CSP policies govern **UI loading and embedding permission**, not data access permission.
 
-## 3. Bảng so sánh chi tiết
+## 3. Detailed Comparison Table
 
-| Tiêu chí | CSP `frame-src` | CSP `frame-ancestors` |
+| Criterion | CSP `frame-src` | CSP `frame-ancestors` |
 | --- | --- | --- |
-| Câu hỏi | Trang này **được tải iframe từ đâu?** | Trang này **được ai nhúng?** |
-| Nơi cấu hình | HTTP response của **trang chứa iframe** | HTTP response của **trang nằm trong iframe** |
-| Hướng kiểm soát | Từ **cha xuống con** | Từ **con lên mọi ancestor** |
-| Đối tượng | Nguồn tài liệu được tải trong `<frame>` / `<iframe>` | Các nguồn tổ tiên của tài liệu được hiển thị trong `<frame>`, `<iframe>`, `<object>`, `<embed>` |
-| `'none'` | Trang hiện tại không được tải nội dung vào iframe từ bất kỳ nguồn nào. | Trang hiện tại không được nằm trong frame của bất kỳ trang nào. |
-| `'self'` | Chỉ tải iframe từ nguồn phù hợp với `'self'` của trang cha. | Chỉ cho các ancestor phù hợp với `'self'` của trang con. |
-| Nếu không khai báo | Có thể rơi về `child-src` rồi `default-src` theo quy tắc CSP. | **Không** rơi về `default-src`; không tự sinh hạn chế chống nhúng. |
-| Liên quan XFO | XFO trên **con** không được `frame-src` của cha ghi đè. | Có chức năng chống nhúng gần với XFO nhưng hỗ trợ danh sách nguồn linh hoạt hơn. |
-| CSP trong `<meta>` | Có thể bị áp dụng từ meta theo những điều kiện CSP tương ứng. | **Không được hỗ trợ trong CSP meta**; phải gửi bằng HTTP header. |
+| Question | Where may this page **load iframes from?** | Who may **embed this page?** |
+| Where configured | HTTP response of the **page containing the iframe** | HTTP response of the **page inside the iframe** |
+| Control direction | From **parent down to child** | From **child up to all ancestors** |
+| Target | Document sources loaded inside `<frame>` / `<iframe>` | Ancestor sources of a document displayed inside `<frame>`, `<iframe>`, `<object>`, `<embed>` |
+| `'none'` | The current page may not load content into iframes from any source. | The current page may not appear inside a frame of any page. |
+| `'self'` | Load iframes only from sources matching the parent page's `'self'`. | Permit only ancestors matching the child page's `'self'`. |
+| If omitted | May fall back to `child-src` then `default-src` per CSP rules. | Does **not** fall back to `default-src`; generates no automatic anti-embedding restriction. |
+| Relation to XFO | XFO on the **child** is not overridden by the parent's `frame-src`. | Serves a similar anti-embedding role as XFO, with a more flexible source list. |
+| CSP in `<meta>` | May be applied from meta under applicable CSP rules. | **Not supported in CSP meta tags**; must be sent via an HTTP header. |
 
-Nhiều ứng dụng có cả hai vai trò: một trang dashboard **vừa** tự được nhúng trong một shell **vừa** nhúng widget khác. Khi đó response dashboard có thể cần **cả `frame-ancestors` lẫn `frame-src`** với các danh sách nguồn khác nhau.
+Many applications play both roles: a dashboard page is **both** embedded inside a shell **and** embeds other widgets. In that case, the dashboard response may need **both `frame-ancestors` and `frame-src`** with different source lists.
 
-## 4. Hiểu nguồn cho phép: 'self', 'none' và origin
+## 4. Understanding Allowed Sources: 'self', 'none', and Origins
 
-### 4.1. `'none'` có nghĩa khác nhau theo chiều
+### 4.1. `'none'` Means Different Things by Direction
 
-**Portal không được tự nhúng nguồn nào:**
+**The portal may not embed any source:**
 
 ```http
 Content-Security-Policy: frame-src 'none'
 ```
 
-Nếu portal có thẻ `<iframe>`, trình duyệt từ chối tải tài liệu vào frame theo chính sách trên. Nhưng header đó **không có nghĩa người khác bị cấm nhúng chính portal**.
+If the portal contains an `<iframe>` tag, the browser refuses to load documents into that frame under this policy. However, that header **does not mean others are forbidden from embedding the portal itself**.
 
-**Báo cáo không được xuất hiện trong iframe của người khác:**
+**The report may not appear inside another page's iframe:**
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Đây mới là chính sách chặn nhúng báo cáo. Nó không tự ngăn báo cáo tạo iframe tải tài liệu khác; nếu muốn điều đó, cần `frame-src` riêng.
+This is the policy that blocks embedding the report. It does not prevent the report from creating an iframe to load another document; to restrict that, a separate `frame-src` is needed.
 
-### 4.2. `'self'` phụ thuộc response sở hữu policy
+### 4.2. `'self'` Depends on the Response Owning the Policy
 
-Với trang cha ở `https://portal.example.org`:
+For a parent page at `https://portal.example.org`:
 
 ```http
 Content-Security-Policy: frame-src 'self'
 ```
 
-Trang cha chỉ được nhúng những nguồn khớp `'self'` với **portal** theo CSP; `https://reports.example.com` khác origin và không được cho phép.
+The parent page may only embed sources matching `'self'` relative to the **portal** under CSP rules; `https://reports.example.com` is a different origin and is disallowed.
 
-Với báo cáo ở `https://reports.example.com`:
+For a report at `https://reports.example.com`:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 ```
 
-Các trang tổ tiên phải khớp `'self'` với **báo cáo**. Portal `https://portal.example.org` khác origin nên bị từ chối.
+Ancestor pages must match `'self'` relative to the **report**. The portal `https://portal.example.org` has a different origin and is therefore refused.
 
-Do đó, viết cùng một chữ `'self'` tại hai website khác nhau **không tạo ra một sự đồng ý song phương**. `'self'` được giải thích theo nguồn của tài liệu **đang sở hữu policy**.
+Thus, writing the exact same keyword `'self'` on two different websites **does not create mutual consent**. `'self'` is interpreted relative to the origin of the document **that owns the policy**.
 
-### 4.3. Phân biệt origin với tên miền liên quan
+### 4.3. Distinguishing an Origin from Related Domains
 
-Origin của URL HTTP(S) là bộ ba **scheme + host + port**. Ví dụ nguồn `https://reports.example.com` có scheme HTTPS, host `reports.example.com` và cổng mặc định 443.
+The origin of an HTTP(S) URL is the tuple **scheme + host + port**. For example, `https://reports.example.com` has scheme HTTPS, host `reports.example.com`, and default port 443.
 
-| URL so với `https://reports.example.com` | Origin thông thường |
+| URL compared to `https://reports.example.com` | Typical origin comparison |
 | --- | --- |
-| `https://reports.example.com/view` | Cùng origin |
-| `https://reports.example.com:443/view` | Cùng origin |
-| `https://reports.example.com:8443/view` | Khác port |
-| `http://reports.example.com/view` | Khác scheme |
-| `https://app.reports.example.com/view` | Khác host |
-| `https://portal.example.com/view` | Khác host |
+| `https://reports.example.com/view` | Same origin |
+| `https://reports.example.com:443/view` | Same origin |
+| `https://reports.example.com:8443/view` | Different port |
+| `http://reports.example.com/view` | Different scheme |
+| `https://app.reports.example.com/view` | Different host |
+| `https://portal.example.com/view` | Different host |
 
-CSP có thuật toán so khớp source expression riêng, bao gồm một số quy tắc nâng cấp bảo mật khi nguồn được khai báo với scheme cụ thể. Khi thiết kế allowlist đối tác, nên khai báo tường minh `https://host` và port nếu cần, sau đó kiểm thử với URL thực tế. Không nên đồng nhất khái niệm **same-site** dùng trong chính sách cookie với **same-origin** của CSP.
+CSP has its own source-expression matching algorithm, including certain security upgrade rules when sources are declared with specific schemes. When designing a partner allowlist, explicitly declare `https://host` and port if needed, then test with real URLs. Do not equate **same-site** used in cookie policies with CSP's **same-origin**.
 
-### 4.4. Hai nguồn được phép không thể suy ra từ nhau
+### 4.4. Permitted Sources in One Direction Do Not Imply the Other
 
-Một portal có thể được phép **nhúng báo cáo** mà không được phép **bị nhúng bởi báo cáo**:
+A portal may be allowed to **embed a report** while not being allowed to **be embedded by the report**:
 
 ```http
 Content-Security-Policy: frame-src https://reports.example.com; frame-ancestors 'none'
 ```
 
-Ở chiều ngược lại, báo cáo có thể cho portal **nhúng báo cáo**, nhưng không muốn báo cáo nhúng bất kỳ trang nào:
+In the reverse direction, the report may allow the portal to **embed the report**, while forbidding the report from embedding any page itself:
 
 ```http
 Content-Security-Policy: frame-ancestors https://portal.example.org; frame-src 'none'
 ```
 
-Đây là hai chính sách hợp lý, đối xứng về **nhu cầu sản phẩm** nhưng **không đối xứng về ý nghĩa directive**.
+These are two sensible policies—symmetric in **product intent** yet **asymmetric in directive semantics**.
 
-## 5. Quy tắc fallback: điểm phân biệt thường bị bỏ sót
+## 5. Fallback Rules: A Frequently Overlooked Distinction
 
-Một trong những khác biệt quan trọng nhất là **khi directive vắng mặt**, trình duyệt xử lý thế nào.
+One of the most important differences is **what the browser does when a directive is absent**.
 
-### 5.1. `frame-src` có fallback
+### 5.1. `frame-src` Has Fallbacks
 
-Đối với chính sách CSP hiện đại, khi không có `frame-src`, trình duyệt xem xét `child-src`; nếu `child-src` cũng vắng mặt, có thể sử dụng `default-src` theo quy tắc fallback của CSP.
+Under modern CSP, when `frame-src` is absent, the browser consults `child-src`; if `child-src` is also absent, `default-src` may be used according to CSP fallback rules.
 
-Ví dụ:
+For example:
 
 ```http
 Content-Security-Policy: default-src 'none'
 ```
 
-Trang sở hữu policy **không được tải iframe từ nguồn nào** theo fallback của `frame-src`, nếu không có directive phù hợp khác ghi đè.
+The page owning this policy **cannot load iframes from any source** via the fallback for `frame-src`, unless another applicable directive overrides it.
 
-Thêm `frame-src` có thể tạo ngoại lệ rõ ràng:
+Adding `frame-src` creates an explicit exception:
 
 ```http
 Content-Security-Policy: default-src 'none'; frame-src https://reports.example.com
 ```
 
-Khi đó về phần iframe, portal được tải tài liệu từ `https://reports.example.com` dù các fetch directive khác vẫn bị hạn chế bởi `default-src 'none'` hoặc directive cụ thể của chúng. Một ứng dụng thực tế cần khai báo thêm script, style, image, connect... theo tài nguyên đang dùng; ví dụ này chỉ minh họa fallback của iframe.
+Then for iframes, the portal may load documents from `https://reports.example.com`, even though other fetch directives remain constrained by `default-src 'none'` or their own directives. A real application still needs to declare scripts, styles, images, connect sources, etc., based on the resources it uses; this example only illustrates iframe fallback.
 
-### 5.2. `frame-ancestors` không có fallback
+### 5.2. `frame-ancestors` Has No Fallback
 
-Xét một trang báo cáo chỉ có:
+Consider a report page that only has:
 
 ```http
 Content-Security-Policy: default-src 'none'
 ```
 
-Header này **không cấm các website khác nhúng báo cáo** theo hướng `frame-ancestors`. `default-src` không tự thay thế `frame-ancestors`.
+This header **does not forbid other websites from embedding the report** along the `frame-ancestors` axis. `default-src` does not substitute for `frame-ancestors`.
 
-Muốn cấm nhúng:
+To forbid embedding:
 
 ```http
 Content-Security-Policy: default-src 'none'; frame-ancestors 'none'
 ```
 
-Muốn chỉ portal được nhúng:
+To allow only the portal to embed:
 
 ```http
 Content-Security-Policy: default-src 'none'; frame-ancestors https://portal.example.org
 ```
 
-**Lưu ý về triển khai:** `default-src 'none'` sẽ chặn tải nhiều tài nguyên của chính trang báo cáo. Không sao chép nguyên xi policy đó vào website đang dùng script/CSS/API mà chưa thiết kế CSP đầy đủ.
+**Implementation note:** `default-src 'none'` blocks loading many resources of the report page itself. Do not copy that policy verbatim into a site using scripts/CSS/APIs without designing a complete CSP.
 
-## 6. Iframe lồng nhau: một trang có thể chịu cả hai chiều chính sách
+## 6. Nested iframes: One Page Can Be Subject to Both Directions
 
-Xét ba tài liệu:
+Consider three documents:
 
 ```text
 https://shell.example.net (A)
@@ -195,16 +195,16 @@ https://shell.example.net (A)
         └── https://reports.example.com/embed/summary (C)
 ```
 
-Để chuỗi này được render, cần xét:
+For this chain to render, consider:
 
-1. **A muốn nhúng B:** `frame-src` của A (hoặc fallback) phải cho phép nguồn của B.
-2. **B chấp nhận bị nhúng bởi A:** `frame-ancestors` của B (nếu có) phải cho phép A.
-3. **B muốn nhúng C:** `frame-src` của B phải cho phép nguồn của C.
-4. **C chấp nhận bị nhúng:** `frame-ancestors` của C phải cho phép **cả A và B**, không chỉ B.
+1. **A wants to embed B:** A's `frame-src` (or fallback) must permit B's source.
+2. **B agrees to be embedded by A:** B's `frame-ancestors` (if present) must permit A.
+3. **B wants to embed C:** B's `frame-src` must permit C's source.
+4. **C agrees to be embedded:** C's `frame-ancestors` must permit **both A and B**, not just B.
 
-Ngay cả khi B được phép nhúng C và C cho phép B làm ancestor, chuỗi vẫn có thể bị chặn nếu A không nằm trong `frame-ancestors` của C. Đây là lý do kiểm tra chỉ một iframe trực tiếp không đủ để bảo đảm hệ thống nhúng nhiều tầng hoạt động.
+Even if B is allowed to embed C and C allows B as an ancestor, the chain is still blocked if A is missing from C's `frame-ancestors`. This is why testing only a single direct iframe is insufficient to guarantee a multi-level embedding system works.
 
-### Ví dụ phân tích lỗi đa cấp
+### Multi-Level Failure Analysis Example
 
 **A:**
 
@@ -224,23 +224,23 @@ Content-Security-Policy: frame-ancestors https://shell.example.net; frame-src ht
 Content-Security-Policy: frame-ancestors https://portal.example.org
 ```
 
-A có thể nhúng B; B có thể yêu cầu nhúng C; nhưng C **không hiển thị** vì ancestor A không thuộc danh sách được phép của C. Nếu nghiệp vụ thật sự tin cậy cả hai tầng, chính sách trên C có thể cần:
+A can embed B; B can request embedding C; yet C **does not display** because ancestor A is not in C's permitted list. If the business truly trusts both tiers, C's policy may need:
 
 ```http
 Content-Security-Policy: frame-ancestors https://shell.example.net https://portal.example.org
 ```
 
-Không nên thêm nguồn A chỉ vì iframe lỗi nếu chưa xác nhận ai quản lý A và vì sao A được quyền tạo chuỗi nhúng này.
+Do not add source A just because the iframe failed without first confirming who operates A and why A is authorized to initiate this embedding chain.
 
-## 7. Cấu hình Spring Security Servlet: portal và ứng dụng báo cáo
+## 7. Spring Security Servlet Configuration: Portal and Report Applications
 
-Spring Security Servlet sử dụng `HttpSecurity` và `SecurityFilterChain`. Mặc định, khi bộ HTTP security headers được bật, Spring Security phát `X-Frame-Options: DENY`. **XFO là chính sách ở response của trang bị nhúng**, vì vậy XFO mặc định của ứng dụng báo cáo cần được xử lý nếu cho portal khác origin nhúng báo cáo. Spring Security không tự thêm một CSP tổng quát theo mặc định.
+Spring Security Servlet uses `HttpSecurity` and `SecurityFilterChain`. By default, when HTTP security headers are enabled, Spring Security emits `X-Frame-Options: DENY`. **XFO is a policy on the embedded page's response**, so the report application's default XFO must be handled if a cross-origin portal is allowed to embed the report. Spring Security does not automatically add a general CSP by default.
 
-Các mẫu dưới đây là **hai ứng dụng Spring Boot độc lập**, không phải hai bean cấu hình đồng thời trong cùng một ứng dụng. Mỗi ứng dụng tiếp tục cần triển khai xác thực, phân quyền và endpoint HTML tương ứng.
+The samples below are **two independent Spring Boot applications**, not two configuration beans running simultaneously inside the same application. Each application must still implement its own authentication, authorization, and HTML endpoints.
 
-### 7.1. Ứng dụng portal tại https://portal.example.org
+### 7.1. Portal Application at https://portal.example.org
 
-Portal được phép nhúng báo cáo, nhưng bản thân portal không được nhúng:
+The portal is allowed to embed the report, while the portal itself cannot be embedded:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -268,11 +268,11 @@ public class PortalSecurityConfig {
 }
 ```
 
-Ứng dụng portal vẫn giữ `X-Frame-Options: DENY` mặc định, nhất quán với `frame-ancestors 'none'`. **Điều này không ngăn portal nhúng báo cáo**: XFO của portal điều khiển việc *portal bị trang khác nhúng*, không điều khiển nguồn iframe mà portal tải.
+The portal application keeps the default `X-Frame-Options: DENY`, consistent with `frame-ancestors 'none'`. **This does not prevent the portal from embedding the report**: the portal's XFO controls whether *other pages can embed the portal*, not which iframe sources the portal loads.
 
-### 7.2. Ứng dụng báo cáo tại https://reports.example.com
+### 7.2. Report Application at https://reports.example.com
 
-Báo cáo cho portal nhúng mình, nhưng trang báo cáo không tự nhúng nguồn khác:
+The report allows the portal to embed it, while the report page itself embeds no external sources:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -301,15 +301,15 @@ public class ReportSecurityConfig {
 }
 ```
 
-Với **một ứng dụng phục vụ cả trang báo cáo cần nhúng và các trang nhạy cảm không cần nhúng**, không được áp dụng `frameOptions.disable()` cho toàn bộ ứng dụng. Hãy tách `SecurityFilterChain` theo `securityMatcher("/embed/**")`, mở nhúng bằng `frame-ancestors` chỉ cho đường dẫn báo cáo và giữ `X-Frame-Options: DENY`/`frame-ancestors 'none'` cho trang tài khoản hoặc quản trị.
+For **a single application serving both embeddable report pages and sensitive non-embeddable pages**, do not apply `frameOptions.disable()` application-wide. Split `SecurityFilterChain` using `securityMatcher("/embed/**")`, enable embedding via `frame-ancestors` only on the report paths, and keep `X-Frame-Options: DENY`/`frame-ancestors 'none'` on account or admin pages.
 
-Các đoạn trên thiết lập CSP rất hẹp để nhấn mạnh cách phân biệt `frame-src` và `frame-ancestors`. Ứng dụng thật có thể cần bổ sung `default-src`, `script-src`, `style-src`, `img-src` và các directive liên quan; giữ nguyên ý nghĩa của hai directive frame khi mở rộng.
+The snippets above configure very narrow CSPs to highlight the distinction between `frame-src` and `frame-ancestors`. A real application may need to add `default-src`, `script-src`, `style-src`, `img-src`, and related directives; preserve the meaning of the two frame directives when expanding the policy.
 
-## 8. Cấu hình Spring Security Reactive / WebFlux
+## 8. Spring Security Reactive / WebFlux Configuration
 
-WebFlux dùng `ServerHttpSecurity` và `SecurityWebFilterChain`. Cũng có hai ứng dụng độc lập: **portal** có `frame-src` để tải báo cáo; **báo cáo** có `frame-ancestors` để quyết định ai được nhúng.
+WebFlux uses `ServerHttpSecurity` and `SecurityWebFilterChain`. Again there are two independent applications: the **portal** sets `frame-src` to load the report; the **report** sets `frame-ancestors` to decide who may embed it.
 
-### 8.1. Cấu hình portal WebFlux
+### 8.1. WebFlux Portal Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -337,9 +337,9 @@ public class ReactivePortalSecurityConfig {
 }
 ```
 
-XFO mặc định `DENY` trên response của portal được giữ nguyên.
+The default `DENY` XFO on the portal's response is preserved.
 
-### 8.2. Cấu hình báo cáo WebFlux
+### 8.2. WebFlux Report Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -368,26 +368,26 @@ public class ReactiveReportSecurityConfig {
 }
 ```
 
-Giống Servlet, khi ứng dụng báo cáo có các route không được nhúng, phải chia security chain và chỉ `disable()` XFO ở những route thực sự cần iframe từ origin ngoài. Tránh `headers(headers -> headers.disable())` vì nó sẽ làm mất các HTTP security headers khác trên chain.
+Just like in Servlet, when the report application has non-embeddable routes, split security chains and only `disable()` XFO on routes that genuinely require cross-origin iframes. Avoid `headers(headers -> headers.disable())` because it removes other HTTP security headers on the chain.
 
-### 8.3. Hai response cuối cùng cần có những gì?
+### 8.3. What Must the Two Final Responses Contain?
 
-| Ứng dụng | CSP quan trọng | XFO |
+| Application | Key CSP | XFO |
 | --- | --- | --- |
-| Portal (trang cha) | `frame-src https://reports.example.com; frame-ancestors 'none'` | `DENY` mặc định |
-| Reports (trang con) | `frame-ancestors https://portal.example.org; frame-src 'none'` | Không phát XFO từ chain cho phép nhúng ngoài origin |
+| Portal (parent page) | `frame-src https://reports.example.com; frame-ancestors 'none'` | Default `DENY` |
+| Reports (child page) | `frame-ancestors https://portal.example.org; frame-src 'none'` | No XFO emitted by the cross-origin embed chain |
 
-Nếu báo cáo vẫn nhận `X-Frame-Options: DENY` từ reverse proxy, trình duyệt cũ có thể chặn iframe dù CSP cho phép. Kiểm tra **response thực tế tới browser**, không chỉ cấu hình Java.
+If the report still receives `X-Frame-Options: DENY` from a reverse proxy, older browsers may block the iframe even when CSP allows it. Inspect the **actual response delivered to the browser**, not only the Java configuration.
 
-## 9. Thực hành phân biệt lỗi phía cha và phía con
+## 9. Hands-On Exercise: Distinguishing Parent-Side vs. Child-Side Errors
 
-Hãy thử trên các ứng dụng nội bộ do bạn kiểm soát. Quy ước:
+Test on internal applications you control. Setup:
 
-- Portal tại `http://localhost:9090`, có route `/dashboard`.
-- Báo cáo tại `http://localhost:8080`, có route `/embed/summary`.
-- Trang thử không được phép tại `http://localhost:9091`.
+- Portal at `http://localhost:9090`, with route `/dashboard`.
+- Report at `http://localhost:8080`, with route `/embed/summary`.
+- Unauthorized test page at `http://localhost:9091`.
 
-Trong môi trường thử nghiệm, thay policy của hai ứng dụng lần lượt thành:
+In the test environment, set the two applications' policies respectively to:
 
 **Portal 9090:**
 
@@ -395,72 +395,72 @@ Trong môi trường thử nghiệm, thay policy của hai ứng dụng lần l�
 Content-Security-Policy: frame-src http://localhost:8080; frame-ancestors 'none'
 ```
 
-**Báo cáo 8080:**
+**Report 8080:**
 
 ```http
 Content-Security-Policy: frame-ancestors http://localhost:9090; frame-src 'none'
 ```
 
-Trên báo cáo cần tắt XFO mặc định cho endpoint `/embed/summary` theo đúng cách cấu hình đã nêu. Dùng HTTP chỉ cho môi trường kiểm thử local; production nên dùng HTTPS.
+On the report app, disable default XFO for `/embed/summary` as shown above. Use HTTP only for local testing; production should use HTTPS.
 
-### 9.1. HTML của trang cha
+### 9.1. Parent Page HTML
 
-Trang `http://localhost:9090/dashboard`:
+Page `http://localhost:9090/dashboard`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="utf-8">
-    <title>Dashboard thử nghiệm</title>
+    <title>Test Dashboard</title>
   </head>
   <body>
-    <h1>Dashboard của portal</h1>
+    <h1>Portal Dashboard</h1>
     <iframe
       src="http://localhost:8080/embed/summary"
-      title="Báo cáo trong iframe"
+      title="Report in iframe"
       width="900"
       height="560"></iframe>
   </body>
 </html>
 ```
 
-Nếu endpoint trả HTML thành công và các kiểm soát xác thực/session khác cho phép, iframe có thể hiển thị.
+If the endpoint returns HTML successfully and authentication/session controls allow it, the iframe can render.
 
-### 9.2. Thay đổi từng chính sách để thấy chiều tác động
+### 9.2. Vary Each Policy to Observe the Control Direction
 
-| Thay đổi | Dự đoán | Cách xác minh |
+| Change | Prediction | How to verify |
 | --- | --- | --- |
-| Portal đổi `frame-src` thành `'none'`, báo cáo giữ nguyên. | Iframe không tải vì **portal cấm tải nguồn con**. | Console nêu vi phạm `frame-src` (hoặc fallback); kiểm tra CSP response portal. |
-| Portal cho phép 8080; báo cáo đổi `frame-ancestors` thành `'none'`. | Iframe bị từ chối vì **báo cáo không cho portal nhúng**. | Console nêu vi phạm `frame-ancestors`; kiểm tra CSP response báo cáo. |
-| Portal `frame-src http://localhost:8080`; báo cáo `frame-ancestors http://localhost:9090`. | Iframe có thể hiển thị. | Network kiểm tra cả hai response, sau đó xem giao diện. |
-| Trang 9091 cố nhúng báo cáo 8080. | Bị từ chối vì 9091 không thuộc `frame-ancestors` của báo cáo. | Console/Network của trang 9091. |
-| Báo cáo có `frame-src 'none'` nhưng cho phép 9090 ở `frame-ancestors`. | Báo cáo **vẫn có thể được portal nhúng**; chỉ cấm báo cáo nhúng tài liệu khác. | Không nhầm `frame-src` của con với `frame-ancestors` của con. |
-| Portal có `frame-ancestors 'none'` nhưng `frame-src` cho phép 8080. | Portal **vẫn được tải báo cáo**; chỉ cấm trang khác nhúng portal. | Mở portal trực tiếp và kiểm tra iframe. |
+| Portal changes `frame-src` to `'none'`; report unchanged. | Iframe fails to load because **portal forbids loading child sources**. | Console reports a `frame-src` (or fallback) violation; inspect portal's CSP response. |
+| Portal allows 8080; report changes `frame-ancestors` to `'none'`. | Iframe is refused because **report forbids portal from embedding it**. | Console reports a `frame-ancestors` violation; inspect report's CSP response. |
+| Portal `frame-src http://localhost:8080`; report `frame-ancestors http://localhost:9090`. | Iframe can render. | Check both responses in Network, then view the UI. |
+| Page 9091 attempts to embed report 8080. | Refused because 9091 is not in the report's `frame-ancestors`. | Console/Network on page 9091. |
+| Report has `frame-src 'none'` yet allows 9090 in `frame-ancestors`. | Report **can still be embedded by the portal**; it is only prevented from embedding other documents itself. | Do not confuse the child's `frame-src` with the child's `frame-ancestors`. |
+| Portal has `frame-ancestors 'none'` yet allows 8080 in `frame-src`. | Portal **can still load the report**; only other pages are prevented from embedding the portal. | Open the portal directly and verify the iframe. |
 
-### 9.3. Quan sát HTTP response
+### 9.3. Inspecting HTTP Responses
 
 ```bash
 curl -i http://localhost:9090/dashboard
 curl -i http://localhost:8080/embed/summary
 ```
 
-`curl` giúp đối chiếu **header mà server thực sự gửi** nhưng không đánh giá được chuỗi ancestor hoặc render của trình duyệt. Nếu hai route yêu cầu xác thực, lệnh chưa đăng nhập có thể nhận `302`/`401` hoặc trang login; cần kiểm tra response của HTML cuối sau xác thực bằng DevTools Network.
+`curl` helps verify **the headers the server actually sends**, but does not evaluate the ancestor chain or browser rendering. If either route requires authentication, an unauthenticated command may receive `302`/`401` or a login page; inspect the final HTML response after authentication using DevTools Network.
 
-Trong **DevTools**:
+In **DevTools**:
 
-1. Ở tab **Network**, xem response của `/dashboard` và `/embed/summary`, chú ý header CSP trên **cả hai**.
-2. Ở tab **Console**, phân biệt lỗi `frame-src` từ portal với lỗi `frame-ancestors` từ báo cáo.
-3. Kiểm tra URL thực tế sau redirect, scheme, host và port; nếu iframe lồng nhau, kiểm tra **toàn bộ ancestor**.
-4. Kiểm tra có XFO `DENY` hoặc CSP khác do gateway/CDN bổ sung ở trang báo cáo hay không.
+1. In the **Network** tab, inspect responses for both `/dashboard` and `/embed/summary`, paying attention to CSP headers on **both**.
+2. In the **Console** tab, distinguish `frame-src` errors from the portal versus `frame-ancestors` errors from the report.
+3. Verify the actual post-redirect URL, scheme, host, and port; if iframes are nested, verify **all ancestors**.
+4. Check whether XFO `DENY` or another CSP is injected by a gateway/CDN on the report page.
 
-Trình duyệt có thể chặn iframe vì CSP khác, session hết hạn, cookie bên thứ ba, nội dung HTTP trong trang HTTPS hoặc thuộc tính `sandbox`. Đừng chỉ nhìn vùng iframe trống rồi suy ra đúng directive gây lỗi.
+A browser can block an iframe due to another CSP, an expired session, third-party cookies, HTTP content inside an HTTPS page, or an iframe `sandbox` attribute. Never look at a blank iframe area alone and guess which directive failed.
 
-## 10. Kiểm thử tự động: xác nhận policy của từng response
+## 10. Automated Testing: Verifying Each Response's Policy
 
-Spring Security cung cấp công cụ kiểm thử header cho Servlet và Reactive. Các đoạn dưới giả định đã có controller/handler trả `200 OK`, có `spring-security-test` và tài khoản `viewer` đủ quyền. Mỗi test tương ứng với **ứng dụng riêng** mà nó kiểm tra.
+Spring Security provides header-testing utilities for Servlet and Reactive. The snippets below assume controllers/handlers returning `200 OK`, `spring-security-test`, and an authorized `viewer` account. Each test targets the **specific application** it verifies.
 
-### 10.1. Servlet — MockMvc cho portal
+### 10.1. Servlet — MockMvc for Portal
 
 ```java
 mockMvc.perform(get("/dashboard").with(user("viewer")))
@@ -471,9 +471,9 @@ mockMvc.perform(get("/dashboard").with(user("viewer")))
         "frame-src https://reports.example.com; frame-ancestors 'none'"));
 ```
 
-Test này xác nhận **portal được phép tải iframe từ reports**; nó không chứng minh báo cáo có cho phép portal làm ancestor hay không.
+This test confirms **the portal is permitted to load an iframe from reports**; it does not prove whether the report permits the portal as an ancestor.
 
-### 10.2. Servlet — MockMvc cho ứng dụng báo cáo
+### 10.2. Servlet — MockMvc for Report Application
 
 ```java
 mockMvc.perform(get("/embed/summary").with(user("viewer")))
@@ -484,13 +484,13 @@ mockMvc.perform(get("/embed/summary").with(user("viewer")))
         "frame-ancestors https://portal.example.org; frame-src 'none'"));
 ```
 
-Tính chất của test ngược với portal: nó chứng minh **báo cáo cho phép portal làm ancestor** nhưng không cấp quyền nhúng từ một website khác.
+This test's guarantee is the inverse of the portal's: it proves **the report allows the portal as an ancestor** while denying embedding from any other website.
 
-Đây là phần thân kiểm thử minh họa. Static import thường dùng: `MockMvcRequestBuilders.get`, `SecurityMockMvcRequestPostProcessors.user`, `MockMvcResultMatchers.header` và `status`. Nếu CSP production gồm nhiều directive hơn, nên so khớp directive tương ứng thay vì toàn bộ chuỗi duy nhất.
+These are illustrative test bodies. Typical static imports are `MockMvcRequestBuilders.get`, `SecurityMockMvcRequestPostProcessors.user`, `MockMvcResultMatchers.header`, and `status`. If production CSP contains additional directives, match the specific directive rather than the entire single string.
 
-### 10.3. Reactive — WebTestClient cho hai ứng dụng
+### 10.3. Reactive — WebTestClient for Both Applications
 
-**Trong test của portal:**
+**In the portal's test:**
 
 ```java
 webTestClient.mutateWith(mockUser("viewer"))
@@ -503,7 +503,7 @@ webTestClient.mutateWith(mockUser("viewer"))
         "frame-src https://reports.example.com; frame-ancestors 'none'");
 ```
 
-**Trong test của ứng dụng báo cáo:**
+**In the report application's test:**
 
 ```java
 webTestClient.mutateWith(mockUser("viewer"))
@@ -516,59 +516,59 @@ webTestClient.mutateWith(mockUser("viewer"))
         "frame-ancestors https://portal.example.org; frame-src 'none'");
 ```
 
-`mockUser` thuộc các tiện ích `SecurityMockServerConfigurers` của `spring-security-test`. Test header tự động giúp phát hiện lỗi cấu hình Spring Security, còn **kiểm thử trình duyệt** mới xác nhận hai chính sách đang phối hợp đúng qua các origin, redirect và proxy thực tế.
+`mockUser` comes from `SecurityMockServerConfigurers` in `spring-security-test`. Automated header tests catch Spring Security misconfigurations, while **browser tests** confirm both policies work together across real origins, redirects, and proxies.
 
-## 11. Chẩn đoán nhanh khi iframe không hoạt động
+## 11. Quick Diagnosis When an iframe Fails to Work
 
-### 11.1. Console báo `frame-src`
+### 11.1. Console Reports `frame-src`
 
-Kiểm tra **response trang cha**: có `frame-src 'none'`, `frame-src 'self'` hoặc không khai báo `frame-src` nhưng `child-src`/`default-src` quá chặt không? Nếu cần nhúng báo cáo, cho phép đúng nguồn báo cáo trên policy của trang cha. Không cần thay `frame-ancestors` của báo cáo nếu chính báo cáo đã cho phép portal.
+Inspect the **parent page's response**: does it have `frame-src 'none'`, `frame-src 'self'`, or omit `frame-src` while having an overly strict `child-src`/`default-src`? If embedding the report is intended, allow the report source in the parent page's policy. There is no need to change the report's `frame-ancestors` if the report already allows the portal.
 
-### 11.2. Console báo `frame-ancestors`
+### 11.2. Console Reports `frame-ancestors`
 
-Kiểm tra **response trang con**: danh sách ancestor có bao gồm portal thực tế không? Có iframe lồng khiến một trang tổ tiên khác bị thiếu không? CSP có nằm trong **HTTP response header** thay vì `<meta>` không? Có policy thứ hai chứa `frame-ancestors 'none'` không?
+Inspect the **child page's response**: does the ancestor list include the actual portal? Does nested framing omit another ancestor page? Is CSP sent in an **HTTP response header** rather than `<meta>`? Is a second policy emitting `frame-ancestors 'none'`?
 
-### 11.3. Response báo cáo còn `X-Frame-Options: DENY`
+### 11.3. Report Response Still Has `X-Frame-Options: DENY`
 
-Spring Security thường thêm `DENY` mặc định. Với báo cáo cần nhúng từ origin ngoài, bỏ XFO ở **đúng endpoint** và dùng CSP `frame-ancestors` thay thế. Các trình duyệt hiện đại ưu tiên CSP `frame-ancestors` có hiệu lực so với XFO; trình duyệt cũ có thể xử lý khác và vẫn chặn. Kiểm tra reverse proxy để tránh vô tình thêm lại `DENY`.
+Spring Security adds `DENY` by default. For a report embedded from an external origin, remove XFO on **that specific endpoint** and use CSP `frame-ancestors` instead. Modern browsers prioritize an active CSP `frame-ancestors` over XFO; older browsers may behave differently and still block. Check reverse proxies so they do not re-inject `DENY`.
 
-### 11.4. Đã thêm `default-src 'none'` nhưng vẫn bị website khác nhúng
+### 11.4. Added `default-src 'none'`, Yet Other Websites Still Embed the Page
 
-`default-src` không phải fallback cho `frame-ancestors`. Cần thêm `frame-ancestors 'none'` hoặc danh sách nguồn được phép trong **response chính trang cần được bảo vệ**. Ngược lại, `default-src 'none'` có thể chặn trang cha tải iframe khi không có `frame-src`/`child-src` phù hợp.
+`default-src` is not a fallback for `frame-ancestors`. You must add `frame-ancestors 'none'` or an allowed source list in the **response of the page being protected**. Conversely, `default-src 'none'` can block the parent page from loading iframes if no appropriate `frame-src`/`child-src` is set.
 
-### 11.5. Đã cho phép CORS nhưng iframe vẫn trắng
+### 11.5. Allowed CORS, Yet the iframe Is Still Blank
 
-CORS liên quan đến việc JavaScript truy cập tài nguyên chéo origin, không cấp phép nhúng giao diện. `Access-Control-Allow-Origin` không thay thế `frame-src` hoặc `frame-ancestors`. Hai directive CSP phải được kiểm tra đúng phía sở hữu chúng.
+CORS pertains to cross-origin JavaScript resource access, not UI embedding permission. `Access-Control-Allow-Origin` does not replace `frame-src` or `frame-ancestors`. Each CSP directive must be checked on the side that owns it.
 
-### 11.6. Chỉ gửi CSP ở `Content-Security-Policy-Report-Only`
+### 11.6. Only Sent CSP in `Content-Security-Policy-Report-Only`
 
-Policy Report-Only phục vụ theo dõi, không cưỡng chế chặn. Nếu muốn bảo vệ thật, gửi directive qua `Content-Security-Policy`. Riêng `frame-ancestors` không hỗ trợ áp dụng qua CSP `<meta>`; đặt trong meta không tạo lớp chặn clickjacking.
+Report-Only policies exist for monitoring and do not enforce blocks. For real protection, send the directive in `Content-Security-Policy`. Specifically, `frame-ancestors` is not supported in a CSP `<meta>` tag; placing it in meta creates no clickjacking barrier.
 
-### 11.7. Proxy/CDN thêm CSP thứ hai
+### 11.7. Proxy/CDN Adds a Second CSP
 
-Trình duyệt thực thi **tất cả các CSP enforced** cùng có mặt; nó không lấy hợp các allowlist. Nếu portal phát một `frame-src` cho reports nhưng proxy thêm CSP `frame-src 'none'`, việc tải iframe vẫn bị từ chối. Nếu báo cáo gửi `frame-ancestors https://portal.example.org` nhưng CDN thêm `frame-ancestors 'none'`, việc bị nhúng vẫn bị từ chối. Cần xác định **tầng tạo ra policy xung đột** và kiểm tra response cuối cùng.
+Browsers enforce **all enforced CSPs** present; they do not take the union of allowlists. If the portal emits a `frame-src` for reports while a proxy adds `frame-src 'none'`, loading the iframe is still denied. If the report sends `frame-ancestors https://portal.example.org` while a CDN adds `frame-ancestors 'none'`, embedding is still denied. Identify the **layer emitting the conflicting policy** and verify the final response.
 
-## 12. Những nguyên tắc thiết kế nên giữ
+## 12. Design Principles to Maintain
 
-1. **Chọn đúng chiều chính sách:** trang tạo iframe dùng `frame-src`; trang bị nhúng dùng `frame-ancestors`.
-2. **Cho phép theo nhu cầu cụ thể:** tránh `frame-src https:` hoặc `frame-ancestors https:` khi chỉ có một vài nguồn đối tác cần quyền. Những biểu thức nguồn quá rộng có thể làm giảm đáng kể tác dụng bảo vệ.
-3. **Mặc định cấm nhúng trang nhạy cảm:** `X-Frame-Options: DENY` và CSP `frame-ancestors 'none'` cho trang tài khoản, quản trị hoặc xác nhận giao dịch không có nhu cầu iframe.
-4. **Chỉ mở nhúng chéo origin ở endpoint được thiết kế:** dùng route matcher trong Servlet/WebFlux để cấu hình CSP và XFO phù hợp; tránh tắt toàn bộ security headers.
-5. **Bảo vệ phiên và dữ liệu riêng:** quyền được làm ancestor không phải quyền đọc DOM, quyền lấy dữ liệu hay quyền thực hiện giao dịch. Duy trì xác thực, phân quyền, CSRF, session và xử lý cookie `SameSite` đúng nghiệp vụ.
-6. **Kiểm tra mọi tầng:** route sau redirect, browser, reverse proxy, CDN và mọi CSP header thực thi đều có thể tác động kết quả.
+1. **Choose the right policy direction:** pages creating iframes use `frame-src`; embedded pages use `frame-ancestors`.
+2. **Allowlist only what is needed:** avoid `frame-src https:` or `frame-ancestors https:` when only a few partner sources need access. Overly broad source expressions can severely weaken protection.
+3. **Forbid embedding sensitive pages by default:** `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'` for account, admin, or transaction-confirmation pages with no iframe need.
+4. **Open cross-origin embedding only on designated endpoints:** use route matchers in Servlet/WebFlux to configure CSP and XFO appropriately; avoid disabling all security headers.
+5. **Protect sessions and data independently:** permission to act as an ancestor is not permission to read the DOM, fetch data, or execute transactions. Maintain authentication, authorization, CSRF, session security, and proper `SameSite` cookie handling.
+6. **Verify every tier:** post-redirect routes, browsers, reverse proxies, CDNs, and all enforced CSP headers can affect the outcome.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-**Bài A — Xác định đúng directive.** Một báo cáo tại `https://reports.example.com/view` bị nhúng bởi trang lạ. Nhóm phát triển thêm `Content-Security-Policy: frame-src 'none'` vào response của báo cáo nhưng trang lạ vẫn có thể nhúng. Hãy giải thích nguyên nhân và viết header đúng để cấm nhúng.
+**Exercise A — Identifying the right directive.** A report at `https://reports.example.com/view` is being embedded by an unknown site. The development team adds `Content-Security-Policy: frame-src 'none'` to the report's response, yet the unknown site can still embed it. Explain the cause and write the correct header to forbid embedding.
 
-**Bài B — Phối hợp hai website.** Portal tại `https://portal.example.org` cần nhúng `https://reports.example.com/view`. Hãy viết CSP phía portal và phía báo cáo, đồng thời giải thích vì sao `X-Frame-Options: DENY` trên báo cáo có thể gây lỗi tương thích với trình duyệt cũ.
+**Exercise B — Coordinating two websites.** A portal at `https://portal.example.org` needs to embed `https://reports.example.com/view`. Write the CSP for the portal side and the report side, and explain why `X-Frame-Options: DENY` on the report can cause compatibility issues with older browsers.
 
-**Bài C — Fallback không đối xứng.** Cả hai trang chỉ có `Content-Security-Policy: default-src 'none'`. Trang cha có thể tải iframe từ trang con không? Trang con có được bảo vệ chống việc bị website ngoài nhúng không? Giải thích hai kết quả.
+**Exercise C — Asymmetric fallback.** Both pages have only `Content-Security-Policy: default-src 'none'`. Can the parent page load an iframe from the child page? Is the child page protected against being embedded by an external website? Explain both answers.
 
-**Bài D — Chuỗi ba tầng.** Trang A nhúng B, B nhúng C; C chỉ cho B ở `frame-ancestors`. Hãy chỉ ra điều kiện còn thiếu để iframe C được hiển thị và giải thích chính sách nào nằm ở từng response.
+**Exercise D — Three-tier chain.** Page A embeds B, and B embeds C; C only lists B in `frame-ancestors`. Identify the missing condition for C's iframe to render and explain which policy lives on each response.
 
-**Gợi ý trả lời:** A — `frame-src` chỉ cấm báo cáo tự nhúng nguồn khác; cần `frame-ancestors 'none'` trên báo cáo. B — portal `frame-src https://reports.example.com`, báo cáo `frame-ancestors https://portal.example.org`; tránh XFO `DENY` xung đột trên báo cáo. C — `default-src` có thể chặn tải iframe của cha qua fallback, nhưng **không cấm** website khác nhúng con nếu con thiếu `frame-ancestors` và lớp phòng vệ tương đương. D — `frame-src` ở A/B phải cho phép con tương ứng; `frame-ancestors` ở C phải cho **mọi ancestor** hợp lệ, gồm A và B.
+**Answer guidance:** A — `frame-src` only prevents the report from embedding other sources itself; `frame-ancestors 'none'` is needed on the report. B — portal `frame-src https://reports.example.com`, report `frame-ancestors https://portal.example.org`; avoid conflicting XFO `DENY` on the report. C — `default-src` can block the parent from loading iframes via fallback, but **does not forbid** another website from embedding the child if the child lacks `frame-ancestors` and an equivalent defense. D — `frame-src` on A and B must permit their respective children; `frame-ancestors` on C must allow **every valid ancestor**, including both A and B.
 
-## 14. Tóm tắt kiến thức
+## 14. Knowledge Summary
 
-Sự khác biệt giữa `frame-src` và `frame-ancestors` nằm ở **ai phát policy và hướng kiểm soát**. `frame-src` của **trang cha** giới hạn nơi trang đó được tải iframe; `frame-ancestors` của **trang con** giới hạn những trang nào được nhúng trang con, bao gồm toàn bộ chuỗi tổ tiên. `frame-src` có cơ chế fallback từ `child-src`/`default-src`; `frame-ancestors` **không** có fallback từ `default-src` và phải được gửi bằng **HTTP response header**. Trong Spring Security Servlet và Reactive, cấu hình CSP trên đúng ứng dụng/endpoint, xử lý XFO mặc định một cách có giới hạn và xác minh **cả hai response** là cách tránh các lỗi nhúng trang và bảo vệ chống clickjacking khi triển khai.
+The difference between `frame-src` and `frame-ancestors` lies in **who issues the policy and the direction of control**. `frame-src` on the **parent page** restricts where that page may load iframes from; `frame-ancestors` on the **child page** restricts which pages may embed that child page, across the entire ancestor chain. `frame-src` has fallbacks from `child-src`/`default-src`; `frame-ancestors` has **no** fallback from `default-src` and must be sent via an **HTTP response header**. In Spring Security Servlet and Reactive, configuring CSP on the right application/endpoint, handling default XFO narrowly, and verifying **both responses** prevents embedding bugs and protects against clickjacking in production.

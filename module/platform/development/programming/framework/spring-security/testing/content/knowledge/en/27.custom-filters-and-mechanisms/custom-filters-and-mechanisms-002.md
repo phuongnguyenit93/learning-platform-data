@@ -1,55 +1,55 @@
-# Kiểm thử tích hợp để xác nhận vị trí filter trong SecurityFilterChain
+# Integration testing to verify filter position in SecurityFilterChain
 
-Trong chương **Filter và cơ chế tùy biến** của module **SPRING_SECURITY_TESTING**, mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test`. Người học dùng `MockMvc` trên ứng dụng Servlet và `WebTestClient` trên ứng dụng Reactive, kết hợp `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca **được phép hoặc bị từ chối**. Khi thêm một filter bảo mật tùy biến, việc test nó chạy được là chưa đủ: **filter phải nằm đúng vị trí trong chuỗi bảo mật để nhìn thấy danh tính cần thiết, xử lý request đúng lúc và không vô tình bỏ qua cơ chế bảo vệ khác**.
+In the **Custom Filters and Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module, the goal is to verify authentication, authorization, and real HTTP protection using `spring-security-test`. You use `MockMvc` in Servlet applications and `WebTestClient` in Reactive applications, combined with `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and **allowed or denied** test cases. When adding a custom security filter, merely testing that it runs is not enough: **the filter must sit in the right position in the security chain so that it sees the required identity, processes the request at the right time, and does not accidentally bypass other protection mechanisms**.
 
-Ví dụ, một filter ghi nhật ký truy cập cần đọc principal đã xác thực. Nếu nó chạy **trước** `BasicAuthenticationFilter`, lúc kiểm tra request có thể chưa có principal. Ngược lại, một filter cần tiền xử lý request trước lúc quyết định phân quyền phải chạy **trước** `AuthorizationFilter`. Nếu đặt sau `AuthorizationFilter`, filter có thể không bao giờ chạy khi request bị từ chối.
+For example, an access logging filter needs to read the authenticated principal. If it runs **before** `BasicAuthenticationFilter`, the request may not have a principal yet when inspected. Conversely, a filter that needs to preprocess a request before authorization decisions must run **before** `AuthorizationFilter`. If placed after `AuthorizationFilter`, the filter might never execute when a request is rejected.
 
-Bài này hướng dẫn viết **integration test với filter chain thật** bằng `MockMvc` để chứng minh thứ tự tương đối giữa filter tùy biến và filter của Spring Security. Cùng với test HTTP `200`/`401`/`403`, ta sẽ kiểm tra dấu vết request, thử cả nhánh bị chặn trước khi tới controller, kiểm tra cấu trúc chuỗi filter và nhận diện khác biệt với `SecurityWebFilterChain` của WebFlux.
+This lesson guides you through writing **integration tests with a real filter chain** using `MockMvc` to prove the relative order between custom filters and Spring Security filters. Alongside HTTP `200`/`401`/`403` tests, we will inspect request traces, test branches blocked before reaching the controller, inspect filter chain structure, and recognize differences with WebFlux's `SecurityWebFilterChain`.
 
-## 1. Vì sao thứ tự filter quyết định kết quả bảo mật?
+## 1. Why does filter order determine security outcomes?
 
-Trong Servlet, một request thường đi qua các thành phần theo thứ tự tương đối:
+In Servlet applications, a request typically passes through components in the following relative order:
 
 ```mermaid
 flowchart TD
     A["MockMvc / HTTP request"] --> B["FilterChainProxy (springSecurityFilterChain)"]
     B --> C["SecurityContextHolderFilter"]
     C --> D["BasicAuthenticationFilter"]
-    D --> E["Custom filter sau authentication"]
-    E --> F["AnonymousAuthenticationFilter và các filter liên quan"]
+    D --> E["Custom filter after authentication"]
+    E --> F["AnonymousAuthenticationFilter and related filters"]
     F --> G["ExceptionTranslationFilter"]
-    G --> H["Custom filter trước authorization"]
+    G --> H["Custom filter before authorization"]
     H --> I["AuthorizationFilter"]
-    I --> J["Custom filter sau authorization"]
+    I --> J["Custom filter after authorization"]
     J --> K["DispatcherServlet / Controller"]
 ```
 
-Sơ đồ tập trung vào các mốc cần thiết cho bài học; chuỗi thực còn có nhiều filter khác và có thể thay đổi theo cơ chế đăng nhập, session, CSRF, CORS, phiên bản Spring Security và cấu hình ứng dụng. Những mốc có ý nghĩa:
+The diagram focuses on the milestones needed for this lesson; the actual chain contains many other filters and varies depending on login mechanism, session, CSRF, CORS, Spring Security version, and application configuration. Meaningful milestones include:
 
-- **Sau xác thực:** filter có thể đọc `SecurityContextHolder.getContext().getAuthentication()` nếu cơ chế đăng nhập đã chạy thành công.
-- **Trước phân quyền:** filter có thể thu thập dữ liệu, kiểm tra một điều kiện nghiệp vụ hoặc ghi dấu vết *trước* quyết định của `AuthorizationFilter`.
-- **Sau phân quyền:** filter chỉ được đi tới khi các filter phía trước đã gọi tiếp `FilterChain.doFilter(...)`; nếu authorization từ chối, filter phía sau không được chạy.
-- **Phạm vi chuỗi:** một `SecurityFilterChain` chỉ áp dụng cho request khớp `RequestMatcher` của nó; filter thêm vào chuỗi đó không tự chạy ở tất cả URL.
+- **After authentication:** the filter can read `SecurityContextHolder.getContext().getAuthentication()` if the login mechanism succeeded.
+- **Before authorization:** the filter can collect data, check a business condition, or record a trace *before* `AuthorizationFilter` makes its decision.
+- **After authorization:** the filter is only reached when preceding filters call `FilterChain.doFilter(...)`; if authorization denies access, downstream filters do not run.
+- **Chain scope:** a `SecurityFilterChain` only applies to requests matching its `RequestMatcher`; a filter added to that chain does not automatically run for all URLs.
 
-Với một request bị chặn, việc thiếu dấu vết của filter phía sau có thể chính là bằng chứng của vị trí mong đợi. Test chỉ kiểm tra controller trả `403` không thể chứng minh filter của ta đã chạy trước hay sau điểm từ chối.
+For a blocked request, the absence of a downstream filter's trace can itself be evidence of the expected position. A test that only checks that the controller returns `403` cannot prove whether your filter ran before or after the rejection point.
 
-## 2. Phân biệt filter Servlet với filter trong Spring Security
+## 2. Distinguishing Servlet filters from Spring Security filters
 
-Trong hệ sinh thái Servlet có hai phạm vi dễ nhầm:
+In the Servlet ecosystem, two scopes are easily confused:
 
-| Thành phần | Đăng ký ở đâu? | Hệ quả đối với kiểm thử |
+| Component | Where is it registered? | Testing implication |
 | --- | --- | --- |
-| Servlet `Filter` được container quản lý | Qua `FilterRegistrationBean`, `@WebFilter` hoặc cơ chế đăng ký servlet | Chạy theo thứ tự filter của container, có thể nằm bên ngoài `FilterChainProxy` |
-| Spring Security `FilterChainProxy` | Bản thân là một Servlet filter tên thường gặp `springSecurityFilterChain` | Chọn `SecurityFilterChain` phù hợp với request và gọi các security filters bên trong |
-| Custom filter thêm bằng `HttpSecurity.addFilterBefore/After` | Bên trong một `SecurityFilterChain` | Thứ tự được xác lập tương đối với một loại security filter đã biết |
-| `OncePerRequestFilter` | Một kiểu nền để viết Servlet filter | Hỗ trợ tránh chạy lặp theo dispatch phù hợp, **không tự quy định thứ tự** |
-| `WebFilter` của Spring WebFlux | Bên trong cơ chế WebFlux, có thể được thêm vào `SecurityWebFilterChain` | Dùng Reactor context và `WebTestClient`, không sử dụng trực tiếp Servlet `FilterChain` |
+| Container-managed Servlet `Filter` | Via `FilterRegistrationBean`, `@WebFilter`, or servlet registration mechanisms | Runs in container filter order; may sit outside `FilterChainProxy` |
+| Spring Security `FilterChainProxy` | Itself a Servlet filter typically named `springSecurityFilterChain` | Selects the matching `SecurityFilterChain` for a request and invokes its inner security filters |
+| Custom filter added via `HttpSecurity.addFilterBefore/After` | Inside a `SecurityFilterChain` | Order is established relative to a known security filter type |
+| `OncePerRequestFilter` | A base type for writing Servlet filters | Helps prevent duplicate execution per dispatch where appropriate, **does not define ordering itself** |
+| Spring WebFlux `WebFilter` | Inside the WebFlux pipeline; can be added to `SecurityWebFilterChain` | Uses Reactor context and `WebTestClient`, not Servlet `FilterChain` directly |
 
-Một lỗi cấu hình phổ biến là biến custom `Filter` thành Spring bean được container tự đăng ký, **đồng thời** thêm cùng filter vào `HttpSecurity`. Khi đó filter có thể chạy hai lần hoặc chạy ngoài vị trí dự kiến. Nếu mục tiêu là filter thuộc chuỗi Spring Security, hãy kiểm soát đăng ký để nó chỉ được gắn đúng chỗ; nếu filter cũng là bean, cân nhắc vô hiệu hóa đăng ký Servlet tự động bằng một `FilterRegistrationBean` có `setEnabled(false)` và xác minh setup ứng dụng.
+A common configuration mistake is making a custom `Filter` a Spring bean that the container auto-registers, **while also** adding the same filter to `HttpSecurity`. The filter may then execute twice or run outside its intended position. If the goal is a filter inside Spring Security's chain, control registration so it is wired only in the right place; if the filter is also a bean, consider disabling automatic Servlet registration with a `FilterRegistrationBean` having `setEnabled(false)` and verify the application setup.
 
-## 3. Các API gắn filter và điều cần chứng minh
+## 3. Filter registration APIs and what to prove
 
-Spring Security Servlet cung cấp các điểm mở rộng thông dụng:
+Spring Security Servlet provides common extension points:
 
 ```java
 http.addFilterBefore(customFilter, BasicAuthenticationFilter.class);
@@ -57,27 +57,27 @@ http.addFilterAfter(customFilter, BasicAuthenticationFilter.class);
 http.addFilterAt(customFilter, UsernamePasswordAuthenticationFilter.class);
 ```
 
-| API | Ý nghĩa | Test nên khẳng định |
+| API | Meaning | What the test should assert |
 | --- | --- | --- |
-| `addFilterBefore(A, B.class)` | Đặt `A` trước vị trí thứ tự đăng ký cho loại `B` | `A` thực thi trước `B` đối với request đi qua cả hai |
-| `addFilterAfter(A, B.class)` | Đặt `A` sau vị trí thứ tự đăng ký cho loại `B` | `A` thấy trạng thái do `B` tạo ra, nếu `B` cho request đi tiếp |
-| `addFilterAt(A, B.class)` | Đặt `A` ở cùng vị trí thứ tự với `B` | Không dựa vào thứ tự xác định giữa nhiều filter cùng vị trí; xem xét thay cơ chế thay vì chỉ thêm cạnh nó |
-| `securityMatcher(...)` | Chọn toàn bộ `SecurityFilterChain` cho request | Đúng endpoint đi qua chain có filter; endpoint khác có thể dùng chain khác |
-| `authorizeHttpRequests(...requestMatchers(...))` | Xác định quyền **bên trong** chain đã chọn | Endpoint `permitAll` vẫn có thể đi qua custom filter nằm trong chain |
+| `addFilterBefore(A, B.class)` | Places `A` before the registered order position for type `B` | `A` executes before `B` for requests passing through both |
+| `addFilterAfter(A, B.class)` | Places `A` after the registered order position for type `B` | `A` sees state produced by `B`, provided `B` lets the request continue |
+| `addFilterAt(A, B.class)` | Places `A` at the same order position as `B` | Do not rely on deterministic ordering among multiple filters at the same position; consider replacing the mechanism rather than just placing next to it |
+| `securityMatcher(...)` | Selects the entire `SecurityFilterChain` for requests | Matching endpoints go through the chain containing the filter; other endpoints may use a different chain |
+| `authorizeHttpRequests(...requestMatchers(...))` | Defines permissions **inside** the selected chain | A `permitAll` endpoint can still pass through custom filters in the same chain |
 
-**Không lấy `@Order` trên một filter bất kỳ để suy ra vị trí của nó trong `SecurityFilterChain`.** `@Order` thường liên quan đến thứ tự của bean/container filter hoặc các chain, trong khi `HttpSecurity` quản lý thứ tự security filters nội bộ theo registry riêng. Khi ứng dụng có nhiều chain, `@Order` đặt trên các bean `SecurityFilterChain` quyết định thứ tự chúng được xét để chọn chuỗi đầu tiên khớp request.
+**Do not use `@Order` on an arbitrary filter to infer its position inside `SecurityFilterChain`.** `@Order` generally relates to bean/container filter ordering or ordering among chains, whereas `HttpSecurity` manages internal security filter ordering via its own registry. When an application has multiple chains, `@Order` on `SecurityFilterChain` beans determines the order in which they are evaluated to pick the first matching chain.
 
-## 4. Ví dụ: kiểm tra một filter ở sau HTTP Basic và hai filter quanh AuthorizationFilter
+## 4. Example: testing one filter after HTTP Basic and two filters around AuthorizationFilter
 
-Ta xây dựng tình huống Servlet có ba filter thử nghiệm:
+Let's construct a Servlet scenario with three test filters:
 
-1. `PrincipalProbeFilter` đặt **sau `BasicAuthenticationFilter`**; nó ghi tên authentication quan sát được vào request attribute `probe.principal`.
-2. `TraceFilter("before-authz")` đặt **trước `AuthorizationFilter`**; nó thêm mốc vào attribute `probe.trace`.
-3. `TraceFilter("after-authz")` đặt **sau `AuthorizationFilter`**; nó thêm mốc vào cùng attribute **nếu request được cho đi tiếp**.
+1. `PrincipalProbeFilter` placed **after `BasicAuthenticationFilter`**; it writes the observed authentication name into the request attribute `probe.principal`.
+2. `TraceFilter("before-authz")` placed **before `AuthorizationFilter`**; it appends a marker to the `probe.trace` attribute.
+3. `TraceFilter("after-authz")` placed **after `AuthorizationFilter`**; it appends a marker to the same attribute **if the request is allowed through**.
 
-Các dấu vết chỉ nằm trong request của test, không ghi credential hay token vào log. Đây là kỹ thuật quan sát dành cho ví dụ; trong production cần tránh ghi dữ liệu nhạy cảm vào response hoặc log.
+Traces stay within the test request and do not log credentials or tokens. This is an observation technique for the example; in production, avoid writing sensitive data to responses or logs.
 
-### 4.1. Filter đọc principal sau Basic Authentication
+### 4.1. Filter reading principal after Basic Authentication
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -110,9 +110,9 @@ final class PrincipalProbeFilter extends OncePerRequestFilter {
 }
 ```
 
-Khi request có HTTP Basic credential hợp lệ, `BasicAuthenticationFilter` thực hiện xác thực rồi đặt kết quả vào security context trước khi gọi filter phía sau. Vì thế filter trên dự kiến thấy tên `alice` hoặc `bob`. Với request không gửi credential, tại vị trí **ngay sau BasicAuthenticationFilter** nhưng **trước AnonymousAuthenticationFilter**, nó có thể thấy `null`. Khi thông tin Basic sai, `BasicAuthenticationFilter` có thể trực tiếp gọi authentication entry point và không gọi tiếp chuỗi; lúc ấy probe không chạy.
+When a request carries valid HTTP Basic credentials, `BasicAuthenticationFilter` authenticates and puts the result into the security context before calling downstream filters. Therefore, this filter expects to see `alice` or `bob`. For a request without credentials, positioned **right after BasicAuthenticationFilter** and **before AnonymousAuthenticationFilter**, it may see `null`. When Basic credentials are wrong, `BasicAuthenticationFilter` may invoke the authentication entry point directly without calling the rest of the chain; in that case the probe does not run.
 
-### 4.2. Filter ghi dấu vết theo đúng thứ tự chạy
+### 4.2. Filter recording execution order traces
 
 ```java
 import jakarta.servlet.Filter;
@@ -150,11 +150,11 @@ final class TraceFilter implements Filter {
 }
 ```
 
-Ta dùng `Filter` thuần cho hai `TraceFilter` vì ví dụ muốn quan sát **mỗi instance**. Nếu sử dụng hai instance cùng loại `OncePerRequestFilter` mà không phân biệt tên marker “đã lọc”, cơ chế tránh chạy lặp theo request có thể làm kết quả khó hiểu. Trong ứng dụng thực, hãy thiết kế registration và ngữ nghĩa “once per request” theo dispatcher type một cách có chủ đích.
+We use plain `Filter` for the two `TraceFilter` instances because the example wants to observe **each instance**. If we used two instances of the same `OncePerRequestFilter` subclass without distinguishing the "already filtered" marker name, duplicate-execution avoidance per request could make results confusing. In a real application, design registration and "once per request" semantics per dispatcher type intentionally.
 
-### 4.3. Cấu hình SecurityFilterChain và controller
+### 4.3. SecurityFilterChain configuration and controller
 
-Ví dụ hướng tới Spring Boot 3.x/Spring Security 6.x (Servlet Jakarta). Cấu hình tối thiểu:
+The example targets Spring Boot 3.x / Spring Security 6.x (Jakarta Servlet). Minimal configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -219,19 +219,19 @@ class ProbeController {
 }
 ```
 
-Những điểm cần hiểu:
+Key points to understand:
 
-- `securityMatcher("/api/**")` chọn các request chạy vào chain này; `/api/private` và `/api/public` đều khớp.
-- `permitAll()` cho `/api/public` **không có nghĩa là các filter phía trước bị bỏ qua**.
-- `hasRole("READER")` yêu cầu authority `ROLE_READER`. Người dùng `alice` có quyền, `bob` chỉ có `ROLE_GUEST`.
-- `httpBasic(...)` xử lý header `Authorization: Basic ...`. Test dùng **credential HTTP thật đi qua filter**, không trực tiếp nhét principal vào `SecurityContext`.
-- Bộ filter thử nghiệm được tạo **trực tiếp khi cấu hình `HttpSecurity`**, không khai báo thêm bean Servlet filter để tránh đăng ký hai lần.
+- `securityMatcher("/api/**")` selects requests entering this chain; both `/api/private` and `/api/public` match.
+- `permitAll()` on `/api/public` **does not mean earlier filters are skipped**.
+- `hasRole("READER")` requires authority `ROLE_READER`. User `alice` has it, while `bob` only has `ROLE_GUEST`.
+- `httpBasic(...)` processes the `Authorization: Basic ...` header. Tests send **real HTTP credentials through the filter**, rather than directly injecting a principal into `SecurityContext`.
+- The test filters are instantiated **directly inside `HttpSecurity` configuration** without declaring extra Servlet filter beans, avoiding double registration.
 
-Vì `/api/**` là chain duy nhất trong cấu hình minh họa, cần kiểm soát các đường dẫn ngoài phạm vi này khi dùng trong ứng dụng thật. Một hệ thống có nhiều chain thường có chain fallback bảo vệ những request chưa khớp; không mở rộng chính sách từ ví dụ sang toàn hệ thống mà bỏ qua các endpoint khác.
+Because `/api/**` is the only chain in this illustrative configuration, paths outside this scope must be controlled in a real application. A multi-chain system typically includes a fallback chain protecting unmatched requests; do not generalize this example's policy to an entire system while leaving other endpoints uncovered.
 
-## 5. Integration test MockMvc xác minh hành vi thật
+## 5. MockMvc integration tests verifying real behavior
 
-Sau khi có `ProbeSecurityConfig` và `ProbeController`, dùng `@SpringBootTest` với `@AutoConfigureMockMvc` để đảm bảo Spring Security filters được gắn vào `MockMvc`. Ví dụ dưới khai báo một Spring Boot test context tối thiểu và import chính xác hai lớp ở mục 4, tránh phụ thuộc vào component scan của ứng dụng lớn.
+Once `ProbeSecurityConfig` and `ProbeController` are in place, use `@SpringBootTest` with `@AutoConfigureMockMvc` so Spring Security filters are attached to `MockMvc`. The example below declares a minimal Spring Boot test context and imports only the two classes from Section 4, avoiding reliance on a larger application's component scan.
 
 ```java
 import static org.hamcrest.Matchers.equalTo;
@@ -315,29 +315,29 @@ class FilterPositionIntegrationTest {
 }
 ```
 
-Đây là ví dụ test tích hợp với **HTTP Basic và SecurityFilterChain thật**. Với context tối thiểu ở trên, có đúng chain và controller minh họa. Khi chuyển sang `@SpringBootTest` của ứng dụng thật, cần bảo đảm không có chain khác có `@Order` cao hơn đang bắt request `/api/**`; cơ sở dữ liệu hoặc service bên ngoài có thể cần cấu hình test riêng nếu chúng có nhiều phụ thuộc không liên quan.
+This is an integration test example using **HTTP Basic and a real SecurityFilterChain**. With the minimal context above, only the illustrative chain and controller exist. When moving to `@SpringBootTest` in a real application, ensure no higher-priority chain with `@Order` intercepts `/api/**` requests; databases or external services may need dedicated test configuration if they bring unrelated dependencies.
 
-`httpBasic("alice", "pw")` trong Spring Security Test tạo header Authorization Basic cho request; **filter xác thực thật** sẽ xử lý username/password được gửi. Khác với `.with(user("alice"))` hoặc `@WithMockUser`, cách này có khả năng phát hiện việc filter Basic không chạy hoặc thứ tự filter đọc danh tính không đúng.
+`httpBasic("alice", "pw")` in Spring Security Test generates the Authorization Basic header for the request; the **real authentication filter** processes the submitted username/password. Unlike `.with(user("alice"))` or `@WithMockUser`, this can detect if the Basic filter failed to run or if a filter reads the identity in the wrong order.
 
-## 6. Cách đọc bằng chứng từ năm ca HTTP
+## 6. Interpreting evidence from the five HTTP cases
 
-| Request | Kết quả | `probe.principal` | `probe.trace` | Kết luận |
+| Request | Result | `probe.principal` | `probe.trace` | Conclusion |
 | --- | --- | --- | --- | --- |
-| `alice` + mật khẩu đúng → `/api/private` | `200` | `alice` | `before-authz>after-authz` | Basic xác thực trước probe; Authorization cho qua |
-| `bob` + mật khẩu đúng → `/api/private` | `403` | `bob` | `before-authz` | Probe đọc principal, marker trước authorization chạy; marker sau không chạy |
-| Không gửi credential → `/api/private` | `401` | `(none)` | `before-authz` | Probe chạy sau Basic chưa có authentication; authorization từ chối anonymous |
-| `alice` + mật khẩu sai → `/api/private` | `401` | Không có attribute | Không có attribute | Basic chặn trước khi request tới các filter thử nghiệm |
-| Không gửi credential → `/api/public` | `200` | `(none)` | `before-authz>after-authz` | `permitAll` vẫn để request đi qua các filter nội bộ |
+| `alice` + valid password → `/api/private` | `200` | `alice` | `before-authz>after-authz` | Basic authenticates before probe; Authorization allows through |
+| `bob` + valid password → `/api/private` | `403` | `bob` | `before-authz` | Probe reads principal, pre-authorization marker runs; post-authorization marker does not |
+| No credentials → `/api/private` | `401` | `(none)` | `before-authz` | Probe runs after Basic with no authentication yet; authorization rejects anonymous |
+| `alice` + wrong password → `/api/private` | `401` | No attribute | No attribute | Basic short-circuits before the request reaches the test filters |
+| No credentials → `/api/public` | `200` | `(none)` | `before-authz>after-authz` | `permitAll` still lets the request pass through internal filters |
 
-**Điều được chứng minh:** từ cùng một chain, filter có thể thấy principal sau khi HTTP Basic xác thực, chạy trước quyết định authorization, và chỉ thấy filter phía sau authorization khi request được cho qua. Đây là bằng chứng hành vi bổ sung cho thứ tự khai báo trong `HttpSecurity`.
+**What is proven:** within the same chain, the filter can observe the principal after HTTP Basic authenticates, runs before the authorization decision, and only reaches the post-authorization filter when the request is allowed through. This provides behavioral evidence complementing the ordering declared in `HttpSecurity`.
 
-**Điều chưa được chứng minh chỉ bằng các test này:** vị trí tuyệt đối của mọi filter trong phiên bản Spring Security, việc token JWT được decode/introspect, khả năng chặn mọi kiểu dispatch, hay ảnh hưởng của những security chains khác. Những mục tiêu đó phải có test riêng.
+**What is not yet proven by these tests alone:** the absolute position of every filter in a Spring Security version, JWT token decoding/introspection, handling of all dispatch types, or the impact of other security chains. Those goals require separate tests.
 
-## 7. Kiểm tra thứ tự cấu trúc của FilterChainProxy
+## 7. Inspecting the structural order of FilterChainProxy
 
-Test HTTP cho thấy hiệu ứng thực thi. Để phát hiện sai vị trí ngay ở cấu hình, ta còn có thể kiểm tra **danh sách filter** do `FilterChainProxy` xây dựng sau khi Spring khởi tạo.
+HTTP tests show runtime effects. To catch misplacement directly in configuration, we can also inspect the **filter list** built by `FilterChainProxy` after Spring initializes.
 
-Ví dụ minh họa khi test context chỉ có chain `apiSecurity` của mục 4:
+Illustrative example when the test context has only the `apiSecurity` chain from Section 4:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -395,13 +395,13 @@ class FilterOrderStructureTest {
 }
 ```
 
-**Chú ý phạm vi:** `getFilterChains().get(0)` chỉ hợp lý trong ví dụ đơn chain. Với ứng dụng nhiều chain, cần tìm đúng `SecurityFilterChain` khớp URL cần test rồi mới lấy `getFilters()`; không mặc định phần tử đầu tiên luôn là API chain. Một số loại matcher phụ thuộc servlet context hoặc HandlerMapping, vì vậy nên chọn chain theo request thử nghiệm được dựng chính xác theo cấu hình ứng dụng.
+**Scope note:** `getFilterChains().get(0)` only makes sense in a single-chain example. In a multi-chain application, locate the exact `SecurityFilterChain` matching the target URL before calling `getFilters()`; do not assume the first element is always the API chain. Some matchers depend on the servlet context or `HandlerMapping`, so select the chain using a test request built accurately for the application's configuration.
 
-Kiểm tra cấu trúc cho biết thứ tự trong danh sách, nhưng tự nó **không chứng minh** filter thật sự đã được gọi, đã có principal hay request bị dừng ở đâu. Vì thế, bài test cấu trúc chỉ bổ trợ cho các ca HTTP `MockMvc` ở mục trước.
+Structural inspection shows the order in the list, but by itself **does not prove** that the filter was actually invoked, saw a principal, or where a request stopped. Therefore, the structural test only complements the `MockMvc` HTTP cases from the previous section.
 
-## 8. Phát hiện nhầm lẫn khi có nhiều SecurityFilterChain
+## 8. Detecting confusion when multiple SecurityFilterChains exist
 
-Một ứng dụng có thể có:
+An application might have:
 
 ```java
 @Bean
@@ -427,28 +427,28 @@ SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Ở đây `PrincipalProbeFilter` thuộc `apiChain` và **không** thuộc `adminChain`. `FilterChainProxy` chọn **chain đầu tiên khớp** request; nó không gộp hai chain rồi thực thi toàn bộ filter của cả hai. Do đó một test gửi `/admin/status` không thể dùng để khẳng định filter của `apiChain` chạy đúng hay sai.
+Here `PrincipalProbeFilter` belongs to `apiChain` and **does not** belong to `adminChain`. `FilterChainProxy` picks the **first matching chain** for a request; it does not merge two chains and run all filters from both. Therefore, a test sending `/admin/status` cannot be used to assert whether `apiChain`'s filter works properly or not.
 
-Ma trận kiểm tra cần xác định chain được chọn:
+The test matrix must identify which chain is selected:
 
-| URL | Chain dự kiến | Probe của API có chạy không? |
+| URL | Expected chain | Does the API probe run? |
 | --- | --- | --- |
-| `/api/reports` | `apiChain` | Có, nếu request đến vị trí probe |
-| `/admin/status` | `adminChain` | Không, trừ khi admin chain cũng thêm probe |
-| `/other` | Không khớp hai chain trên | Cần fallback chain/chính sách riêng; không tự coi là được bảo vệ |
+| `/api/reports` | `apiChain` | Yes, if the request reaches the probe's position |
+| `/admin/status` | `adminChain` | No, unless the admin chain also adds the probe |
+| `/other` | Matches neither chain above | Needs a fallback chain/dedicated policy; do not assume it is protected |
 
-Khi có chain ưu tiên cao với matcher quá rộng như `/**`, các chain sau có thể không bao giờ được chọn. Test tích hợp nên kiểm tra ít nhất một URL đại diện cho mỗi chain và một URL ngoài phạm vi dự kiến. Trong production, nên có chính sách fallback phù hợp để tránh vô tình để request không đi qua một security chain nào.
+When a high-priority chain has an overly broad matcher like `/**`, subsequent chains may never be selected. Integration tests should verify at least one representative URL per chain and one URL outside expected ranges. In production, have a proper fallback policy to avoid accidentally leaving requests outside any security chain.
 
-## 9. Vì sao @WithMockUser chưa đủ để kiểm tra vị trí sau authentication filter?
+## 9. Why @WithMockUser is not enough to test placement after an authentication filter
 
-Một test kiểu:
+A test like:
 
 ```java
 mockMvc.perform(get("/api/private").with(user("alice").roles("READER")))
     .andExpect(status().isOk());
 ```
 
-hoặc:
+or:
 
 ```java
 @WithMockUser(username = "alice", roles = "READER")
@@ -459,35 +459,35 @@ void canRead() throws Exception {
 }
 ```
 
-có thể phù hợp để kiểm tra rule `hasRole`, vì chúng tạo sẵn authentication cho test. Nhưng với principal được đặt sẵn trong test context, một filter ở **trước** `BasicAuthenticationFilter` cũng có thể nhìn thấy danh tính. Test sẽ PASS dù vị trí filter không còn như dự định.
+can be suitable for testing `hasRole` rules because they pre-populate authentication for the test. However, with a principal pre-set in the test context, a filter **before** `BasicAuthenticationFilter` can also see the identity. The test will PASS even if the filter's position is no longer what you intended.
 
-Để chứng minh **tác động của chính cơ chế HTTP Basic/JWT/OAuth2**, hãy gửi credential qua request thật và để security filter tương ứng xác thực. Trong bài ví dụ, `httpBasic(...)` giúp phân biệt rõ trạng thái **trước và sau** `BasicAuthenticationFilter`.
+To prove the **effect of the actual HTTP Basic/JWT/OAuth2 mechanism**, send credentials in a real request and let the corresponding security filter authenticate them. In the example, `httpBasic(...)` clearly distinguishes state **before and after** `BasicAuthenticationFilter`.
 
-Tương tự, `.with(jwt())` của MockMvc tạo `JwtAuthenticationToken` giả lập và thường bỏ qua bước giải mã Bearer JWT. Nếu mục tiêu là kiểm tra custom filter nằm sau Bearer authentication filter và chỉ được đọc claim **sau khi decoder xác minh token**, cần gửi `Authorization: Bearer <signed-token>` và cấu hình `JwtDecoder` test phù hợp. Không lấy kết quả `.with(jwt())` để kết luận token decoder đã chạy.
+Similarly, MockMvc's `.with(jwt())` creates a mocked `JwtAuthenticationToken` and usually bypasses Bearer JWT decoding. If the goal is to test a custom filter placed after the Bearer authentication filter that must only read claims **after the decoder verifies the token**, send `Authorization: Bearer <signed-token>` and configure an appropriate test `JwtDecoder`. Do not use `.with(jwt())` results to conclude that the token decoder executed.
 
-## 10. Các lỗi thường làm phép kiểm thử vị trí filter thiếu giá trị
+## 10. Common mistakes that make filter position tests unreliable
 
-**Chỉ assert filter đã được gọi.** Dù filter chạy ở vị trí sai, một biến đếm invocation vẫn có thể đạt kỳ vọng. Hãy kiểm tra trạng thái trước/sau authentication và dấu vết trước/sau authorization trên cả request cho phép lẫn request bị chặn.
+**Asserting only that the filter was called.** Even if the filter runs in the wrong position, an invocation counter can still pass. Verify state before/after authentication and traces before/after authorization on both allowed and blocked requests.
 
-**Dùng response header mà không kiểm tra đường bị chặn.** Một filter có thể ghi header trước khi gọi `chain.doFilter(...)`, nhưng exception handler hoặc response wrapper có thể thay đổi response. Với `MockMvc` và ví dụ này, request attribute giúp quan sát thứ tự ổn định hơn. Kiểm thử HTTP response vẫn cần khi sản phẩm thực sự yêu cầu header.
+**Using response headers without testing blocked paths.** A filter may write a header before calling `chain.doFilter(...)`, yet an exception handler or response wrapper might alter the response. With `MockMvc` and this example, request attributes observe order more reliably. HTTP response checks are still needed when the product genuinely requires a header.
 
-**Không chạy security filters trong MockMvc.** Nếu dựng `MockMvcBuilders.standaloneSetup(controller)` mà không áp dụng Spring Security, filter chain có thể không chạy. Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` với filter mặc định, hoặc `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())` và cấu hình đúng context.
+**Not running security filters in MockMvc.** Building `MockMvcBuilders.standaloneSetup(controller)` without applying Spring Security may skip the filter chain. Use `@SpringBootTest` + `@AutoConfigureMockMvc` with default filters, or `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())` with a properly configured context.
 
-**Đưa custom filter vừa vào servlet container vừa vào HttpSecurity.** Việc đăng ký kép dễ tạo hai lần gọi hoặc một lần gọi ở ngoài `FilterChainProxy`. Kiểm tra bean/`FilterRegistrationBean` và dùng readback request trace để xác nhận hành vi thật.
+**Registering a custom filter in both the servlet container and HttpSecurity.** Double registration easily causes two invocations or one invocation outside `FilterChainProxy`. Inspect beans/`FilterRegistrationBean` and use request trace readbacks to confirm actual behavior.
 
-**Đặt filter sau AuthorizationFilter rồi kỳ vọng nó chạy trên 403.** Khi authorization từ chối, filter phía sau không nhận request. Nếu filter bắt buộc phải ghi nhận cả request bị từ chối, vị trí hoặc cơ chế bắt sự kiện authorization cần được thiết kế lại.
+**Placing a filter after AuthorizationFilter and expecting it to run on 403.** When authorization denies access, downstream filters do not receive the request. If the filter must record denied requests as well, redesign its placement or use authorization event hooks.
 
-**Nhầm trạng thái chưa xác thực với thiếu quyền.** Với HTTP Basic: không có hoặc sai credential thường là `401`; đã xác thực nhưng thiếu `ROLE_READER` thường là `403`. Với form login hoặc entry point tùy chỉnh, status có thể thay đổi.
+**Confusing unauthenticated with unauthorized.** With HTTP Basic: missing or invalid credentials typically yield `401`; authenticated without `ROLE_READER` typically yields `403`. With form login or custom entry points, status codes may differ.
 
-**Quên CSRF khi thử POST.** Một request POST đủ role nhưng không có CSRF có thể bị `403` bởi `CsrfFilter` từ rất sớm. Để kiểm tra thứ tự gần `AuthorizationFilter`, dùng GET hoặc cấp CSRF hợp lệ bằng `.with(csrf())` rồi kiểm tra riêng nhánh CSRF.
+**Forgetting CSRF on POST requests.** A POST request with the right role but no CSRF token can receive `403` very early from `CsrfFilter`. To test ordering near `AuthorizationFilter`, use GET or provide a valid CSRF token via `.with(csrf())`, and test CSRF branches separately.
 
-**Giả định thứ tự trên mọi phiên bản và mọi filter.** Spring Security có các thay đổi về security context, authorization manager và cơ chế đăng nhập giữa các phiên bản. Hãy kiểm tra thứ tự tương đối của những filter phục vụ policy ứng dụng, thay vì hardcode một danh sách đầy đủ của framework.
+**Assuming fixed ordering across all versions and all filters.** Spring Security changes security context handling, authorization managers, and login mechanisms across versions. Test the relative order of filters serving your application policy rather than hardcoding a full framework filter list.
 
-**Bỏ qua dispatch bất đồng bộ/lỗi.** `OncePerRequestFilter` có các điểm mở rộng để quyết định lọc async/error dispatch. Nếu filter có trách nhiệm ở các dispatch này, cần test riêng và không suy ra từ một GET đồng bộ.
+**Ignoring async/error dispatches.** `OncePerRequestFilter` provides extension points to decide whether to filter async/error dispatches. If the filter has responsibilities during those dispatches, test them explicitly instead of inferring from a synchronous GET.
 
-## 11. Với Reactive, khái niệm tương đương là SecurityWebFilterChain
+## 11. In Reactive applications, the equivalent concept is SecurityWebFilterChain
 
-Spring WebFlux sử dụng `WebFilter`, `SecurityWebFilterChain` và `ServerHttpSecurity`, không dùng trực tiếp Servlet `FilterChain` hay `SecurityContextHolder` thread-local theo cùng cách.
+Spring WebFlux uses `WebFilter`, `SecurityWebFilterChain`, and `ServerHttpSecurity`, rather than Servlet `FilterChain` or thread-local `SecurityContextHolder` in the same way.
 
 ```java
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
@@ -510,9 +510,9 @@ SecurityWebFilterChain reactiveSecurity =
             .build();
 ```
 
-Đây là **minh họa cấu hình**: `http` là `ServerHttpSecurity` đã được framework cung cấp và `Customizer` cần import phù hợp. `SecurityWebFiltersOrder.AUTHORIZATION` là vị trí thứ tự WebFlux dành cho bước authorization; việc đặt custom filter tại **cùng order** không tự bảo đảm ai chạy trước ai. Khi cần quan hệ thứ tự chắc chắn cho một policy, hãy đánh giá cơ chế đã được Spring Security cung cấp (ví dụ `ReactiveAuthorizationManager`) và thiết kế/test vị trí cụ thể tương ứng.
+This is a **configuration illustration**: `http` is the framework-provided `ServerHttpSecurity`, and `Customizer` needs the appropriate import. `SecurityWebFiltersOrder.AUTHORIZATION` is WebFlux's order slot for the authorization step; placing a custom filter at the **same order** does not itself guarantee which runs first. When deterministic ordering is required for a policy, evaluate the mechanisms already provided by Spring Security (such as `ReactiveAuthorizationManager`) and design/test the exact placement accordingly.
 
-Kiểm thử Reactive dùng `WebTestClient` bind với application context có security chain:
+Reactive testing uses `WebTestClient` bound to an application context with the security chain:
 
 ```java
 WebTestClient client = WebTestClient.bindToApplicationContext(context)
@@ -527,20 +527,20 @@ client.get().uri("/api/private")
         .exchange().expectStatus().isUnauthorized();
 ```
 
-Nếu filter cần đọc authentication trong WebFlux, phải lấy từ `ReactiveSecurityContextHolder`/Reactor context ở **thời điểm subscription**, không giả định `SecurityContextHolder.getContext()` của Servlet có cùng dữ liệu. Tương tự Servlet, `WebTestClient.mutateWith(mockUser())` mô phỏng principal giúp kiểm tra rule, còn Bearer header/token endpoint test mới kiểm chứng đường xác thực token thật.
+If a filter needs to read authentication in WebFlux, it must retrieve it from `ReactiveSecurityContextHolder`/Reactor context at **subscription time**, without assuming Servlet's `SecurityContextHolder.getContext()` holds the same data. Just like Servlet, `WebTestClient.mutateWith(mockUser())` mocks a principal to test rules, whereas testing with a real Bearer header/token endpoint verifies the actual token authentication path.
 
-## 12. Checklist trước khi kết luận filter nằm đúng vị trí
+## 12. Checklist before concluding a filter is in the right position
 
-- Đã xác định **security chain nào** xử lý URL cần test và cơ chế xác thực nào phải chạy trước custom filter.
-- Đã gắn filter bằng `addFilterBefore`/`addFilterAfter` với loại filter mốc phù hợp; không phụ thuộc vào thứ tự của các filter cùng vị trí `addFilterAt`.
-- Test chạy **filter chain thật** qua `MockMvc` với Spring Security enabled, hoặc qua `WebTestClient` với WebFlux security.
-- Có credential đi qua **authentication filter thật** khi mục tiêu là kiểm tra vị trí sau xác thực; không chỉ dùng mock principal đặt sẵn.
-- Có ca đủ quyền (`200`), đã xác thực thiếu quyền (`403`), chưa xác thực (`401`) và sai credential (bị chặn sớm).
-- Dấu vết trước/sau authorization đúng thứ tự trên request được phép, và filter phía sau không chạy khi authorization từ chối.
-- Đã kiểm tra endpoint `permitAll` vẫn chạy qua những filter thuộc cùng chain khi chúng không chủ động bỏ qua.
-- Không đăng ký trùng filter ngoài Servlet container và bên trong Spring Security chain.
-- Khi có nhiều `SecurityFilterChain`, đã xác minh thứ tự `@Order` và matcher của từng chain, có fallback phù hợp.
-- Với POST/PUT/DELETE, đã tách lỗi CSRF khỏi lỗi authentication/authorization.
-- Chỉ dùng test danh sách filter như bằng chứng **cấu trúc**; vẫn cần ít nhất một HTTP integration test chứng minh hành vi.
+- Identified **which security chain** handles the target URL and which authentication mechanism must run before the custom filter.
+- Registered the filter using `addFilterBefore`/`addFilterAfter` against an appropriate anchor filter type; do not rely on ordering among filters at the same `addFilterAt` position.
+- Tests execute the **real filter chain** via `MockMvc` with Spring Security enabled, or via `WebTestClient` with WebFlux security.
+- Credentials flow through the **real authentication filter** when testing placement after authentication; do not rely solely on pre-populated mock principals.
+- Test cases cover authorized (`200`), authenticated but lacking permission (`403`), unauthenticated (`401`), and invalid credentials (blocked early).
+- Pre- and post-authorization traces appear in the expected order on allowed requests, and downstream filters do not run when authorization denies.
+- Verified that `permitAll` endpoints still traverse filters in the same chain unless they explicitly opt out.
+- No duplicate registration outside in the Servlet container and inside the Spring Security chain.
+- With multiple `SecurityFilterChain` beans, verified `@Order` and each chain's matcher, with an appropriate fallback.
+- For POST/PUT/DELETE, separated CSRF failures from authentication/authorization failures.
+- Treated filter-list tests only as **structural** evidence; at least one HTTP integration test still proves runtime behavior.
 
-**Kết quả mong đợi:** bộ kiểm thử không chỉ xác nhận custom filter được gọi, mà còn chứng minh nó chạy sau cơ chế xác thực cần thiết, trước hoặc sau điểm phân quyền theo thiết kế và trong đúng `SecurityFilterChain` của request. Các dấu vết `MockMvc` cùng kết quả HTTP `200`/`401`/`403` làm rõ sự khác nhau giữa **vị trí đã đăng ký** và **hành vi thật khi request được cho qua hoặc bị chặn**.
+**Expected outcome:** the test suite not only confirms that the custom filter is invoked, but proves that it runs after the required authentication mechanism, before or after the authorization point as designed, and within the right `SecurityFilterChain` for the request. `MockMvc` traces alongside HTTP `200`/`401`/`403` outcomes clarify the difference between **registered position** and **actual runtime behavior when a request is allowed or blocked**.

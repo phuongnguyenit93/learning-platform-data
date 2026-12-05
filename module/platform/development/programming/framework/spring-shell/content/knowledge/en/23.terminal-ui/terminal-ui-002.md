@@ -1,111 +1,111 @@
-# AppView và tổ chức cây view
+# AppView and View Tree Organization
 
-Một ứng dụng terminal có nhiều màn hình thường cần bố cục ổn định: thanh menu ở trên, vùng nội dung ở giữa và thanh trạng thái ở dưới. Khi số lượng thành phần tăng lên, việc vẽ mọi thứ trong một đoạn output duy nhất trở nên khó bảo trì. Spring Shell 3.x cung cấp Terminal UI framework với mô hình `View` lồng nhau; `AppView` ghép vùng nội dung chính, menu bar và status bar thành một giao diện ứng dụng.
+A terminal application with multiple screens often needs a stable layout: a menu bar at the top, a content area in the middle, and a status bar at the bottom. As the number of components grows, drawing everything in a single output block becomes hard to maintain. Spring Shell 3.x provides the Terminal UI framework with a nested `View` model; `AppView` combines the main content area, menu bar, and status bar into an application interface.
 
-Bài viết giải thích cách tổ chức cây view, vai trò của `AppView`, cách dùng `GridView` để bố trí các view con, cách điều phối vòng đời bằng `TerminalUI` và cách trao đổi sự kiện giữa các view. Ví dụ xuyên suốt là một CLI quản lý workspace có danh sách dự án, vùng chi tiết, menu thao tác và trạng thái hiện tại.
+This article explains how to organize the view tree, the role of `AppView`, how to use `GridView` to lay out child views, how `TerminalUI` coordinates the lifecycle, and how views exchange events. The running example is a workspace management CLI featuring a project list, details pane, action menu, and current status.
 
-## 1. Terminal UI được tổ chức theo cây
+## 1. Terminal UI Is Organized as a Tree
 
-Trong Spring Shell 3.x, `View` là một phần giao diện có thể hiển thị và chứa không hoặc nhiều view con. Mỗi view chịu trách nhiệm render nội dung trong vùng hình chữ nhật mà nó được cấp, đồng thời có thể xử lý focus, bàn phím, chuột và command riêng.
+In Spring Shell 3.x, a `View` is a UI element that can render itself and contain zero or more child views. Each view is responsible for rendering content within its assigned rectangular region, and it can also handle focus, keyboard input, mouse input, and its own commands.
 
-Một cây view điển hình:
+A typical view tree:
 
 ```text
 TerminalUI
 └── AppView
-    ├── MenuBarView             Thanh menu
-    ├── GridView                 Vùng nội dung chính
-    │   ├── ListView             Danh sách dự án
-    │   └── BoxView              Chi tiết dự án đang chọn
-    └── StatusBarView            Trạng thái và phím tắt
+    ├── MenuBarView             Menu bar
+    ├── GridView                Main content area
+    │   ├── ListView            Project list
+    │   └── BoxView             Selected project details
+    └── StatusBarView           Status and shortcuts
 ```
 
-Terminal UI framework phân biệt ba khái niệm:
+The Terminal UI framework distinguishes three concepts:
 
-- **Control:** đối tượng biết vùng tọa độ của mình và có thể vẽ lên `Screen`.
-- **View:** control có thể hiển thị và chứa các view con, đồng thời tham gia vào hệ thống focus và event.
-- **TerminalUI:** thành phần điều phối terminal, event loop, sự kiện bàn phím/chuột và cây view trong suốt vòng đời giao diện.
+- **Control:** an object that knows its coordinate region and can draw onto a `Screen`.
+- **View:** a control that can display and contain child views, and participate in the focus and event systems.
+- **TerminalUI:** the component that coordinates the terminal, event loop, keyboard/mouse events, and view tree throughout the UI lifecycle.
 
-`AppView` là một `View` cấp cao, kế thừa `BoxView`. Nó tạo bố cục ứng dụng có sẵn và nhận ba view: `main`, `menuBar`, `statusBar`. Vì vậy, có thể dùng `GridView`, `ListView`, `DialogView` hoặc một view tự xây dựng làm nội dung chính.
+`AppView` is a high-level `View` extending `BoxView`. It provides a built-in application layout and accepts three views: `main`, `menuBar`, and `statusBar`. Thus, you can use `GridView`, `ListView`, `DialogView`, or a custom view as the main content.
 
-## 2. Các view nền tảng thường dùng
+## 2. Commonly Used Foundational Views
 
-Spring Shell 3.x có sẵn nhiều view để ghép thành ứng dụng terminal:
+Spring Shell 3.x includes several built-in views for assembling a terminal application:
 
-| View | Vai trò |
+| View | Role |
 |---|---|
-| `BoxView` | Vùng nội dung có nền, tiêu đề và border tùy chọn |
-| `GridView` | Container bố trí các view con theo hàng, cột và breakpoint kích thước |
-| `ListView<T>` | Danh sách dọc có lựa chọn hiện tại và sự kiện thay đổi/chọn item |
-| `MenuBarView` | Thanh menu ngang, bên trong dùng `MenuView` để hiển thị menu |
-| `MenuView` | Menu dọc, hỗ trợ item thường và submenu |
-| `StatusBarView` | Thanh trạng thái ngang với các item và hành động tùy chọn |
-| `InputView` | Trường nhập văn bản trong terminal |
-| `ButtonView` | Nút có border và nội dung, phát sự kiện khi chọn |
-| `DialogView` | Cửa sổ hội thoại có nội dung và các nút |
-| `WindowView` | View xác định một vùng cửa sổ bên trong giao diện |
-| `ProgressView` | Hiển thị tiến trình và trạng thái tác vụ |
+| `BoxView` | Content area with an optional background, title, and border |
+| `GridView` | Container that arranges child views by rows, columns, and size breakpoints |
+| `ListView<T>` | Vertical list with a current selection and item change/open events |
+| `MenuBarView` | Horizontal menu bar, internally using `MenuView` to display menus |
+| `MenuView` | Vertical menu supporting regular items and submenus |
+| `StatusBarView` | Horizontal status bar with status items and optional actions |
+| `InputView` | Text input field in the terminal |
+| `ButtonView` | Button with border and content that emits an event when activated |
+| `DialogView` | Dialog window with content and buttons |
+| `WindowView` | View defining a window region inside the UI |
+| `ProgressView` | Displays task progress and status |
 
-Các view này đều triển khai `View`, vì vậy có thể được lồng vào `GridView`, đặt làm nội dung chính của `AppView`, hoặc dùng làm modal qua `TerminalUI.setModal(...)`.
+All of these views implement `View`, so they can be nested inside a `GridView`, set as the main content of an `AppView`, or displayed as a modal via `TerminalUI.setModal(...)`.
 
-## 3. AppView tạo khung ứng dụng
+## 3. AppView Builds the Application Frame
 
-Constructor của `AppView` nhận ba đối số theo thứ tự:
+The `AppView` constructor accepts three arguments in order:
 
 ```java
 new AppView(mainView, menuBarView, statusBarView)
 ```
 
-Về mặt bố cục, menu bar nằm phía trên, main view chiếm vùng trung tâm và status bar nằm phía dưới:
+In terms of layout, the menu bar sits at the top, the main view occupies the center region, and the status bar sits at the bottom:
 
 ```text
 ┌──────────────────────────────────────────────┐
 │ File   Workspace   Help                      │  MenuBarView
 ├──────────────────────────────────────────────┤
 │                                              │
-│  Danh sách       Chi tiết                    │
-│  dự án           dự án đang chọn             │  Main View
+│  Project         Selected                    │
+│  list            project details             │  Main View
 │                                              │
 ├──────────────────────────────────────────────┤
 │ Ready   Project: catalog-api   F1 Help       │  StatusBarView
 └──────────────────────────────────────────────┘
 ```
 
-`AppView` còn hỗ trợ ẩn/hiện menu bar và status bar bằng `setMenuBarVisible`, `setStatusBarVisible`, `toggleMenuBarVisibility` và `toggleStatusBarVisibility`. Nó cũng có thể nhận theme name và `ThemeResolver` để các view con dùng chung quy tắc hiển thị.
+`AppView` also supports showing/hiding the menu bar and status bar via `setMenuBarVisible`, `setStatusBarVisible`, `toggleMenuBarVisibility`, and `toggleStatusBarVisibility`. It can also accept a theme name and `ThemeResolver` so child views share styling rules.
 
-Điểm quan trọng là `AppView` chỉ tổ chức khung tổng thể. Cấu trúc chi tiết bên trong main view do ứng dụng thiết kế, thường bằng một hoặc nhiều `GridView` lồng nhau.
+Crucially, `AppView` only organizes the overall frame. The detailed structure inside the main view is designed by the application, typically using one or more nested `GridView` instances.
 
-## 4. GridView bố trí các view con
+## 4. GridView Arranges Child Views
 
-`GridView` là container không có view con ban đầu. Có thể thêm view bằng `addItem(...)`:
+`GridView` is a container that starts with no child views. Views can be added using `addItem(...)`:
 
 ```java
 grid.addItem(view, row, column, rowSpan, colSpan,
         minGridHeight, minGridWidth);
 ```
 
-Các tham số:
+Parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `view` | View được đặt vào grid |
-| `row`, `column` | Ô bắt đầu, tính từ 0 |
-| `rowSpan`, `colSpan` | Số hàng và cột mà view chiếm |
-| `minGridHeight` | Chiều cao tối thiểu của grid để vị trí này được chọn |
-| `minGridWidth` | Chiều rộng tối thiểu của grid để vị trí này được chọn |
+| `view` | View placed into the grid |
+| `row`, `column` | Starting cell, 0-based |
+| `rowSpan`, `colSpan` | Number of rows and columns the view spans |
+| `minGridHeight` | Minimum grid height required for this placement to be selected |
+| `minGridWidth` | Minimum grid width required for this placement to be selected |
 
-Nếu `rowSpan` hoặc `colSpan` bằng `0`, view sẽ không được vẽ ở vị trí đó. Có thể thêm cùng một view nhiều lần ở các vị trí khác nhau để thay đổi bố cục theo kích thước terminal.
+If `rowSpan` or `colSpan` is `0`, the view will not be drawn at that placement. You can add the same view multiple times at different positions to adapt the layout to terminal dimensions.
 
-### Phân chia chiều rộng và chiều cao
+### Dividing Width and Height
 
-`setColumnSize(int...)` và `setRowSize(int...)` quy định cách chia kích thước:
+`setColumnSize(int...)` and `setRowSize(int...)` specify how dimensions are divided:
 
-- Giá trị lớn hơn `0` biểu thị kích thước tuyệt đối theo số cột hoặc số hàng terminal.
-- Giá trị bằng `0` hoặc nhỏ hơn biểu thị phần tỷ lệ của không gian còn lại.
-- `0` được xem như `-1`; `-3` nhận phần không gian gấp ba lần một cột `-1`.
-- Nếu không gọi `setColumnSize`, các cột đang được sử dụng có chiều rộng bằng nhau.
+- Values greater than `0` represent an absolute size in terminal columns or rows.
+- Values equal to `0` or less represent a proportional share of the remaining space.
+- `0` is treated as `-1`; `-3` receives three times the space of a `-1` column.
+- If `setColumnSize` is not called, active columns share the width equally.
 
-Ví dụ, chia cột trái cố định 24 ký tự và phần còn lại cho chi tiết:
+For example, allocating a fixed 24-character left column and the rest for details:
 
 ```java
 GridView main = new GridView();
@@ -114,13 +114,13 @@ main.addItem(projectList, 0, 0, 1, 1, 0, 0);
 main.addItem(projectDetails, 0, 1, 1, 1, 0, 0);
 ```
 
-Ở đây, `projectList` chiếm cột trái 24 đơn vị, `projectDetails` chiếm phần còn lại. Nếu terminal hẹp hơn tổng kích thước tối thiểu của các view, grid có thể vượt quá vùng hiển thị; cần thiết kế breakpoint hoặc bố cục thay thế cho màn hình nhỏ.
+Here, `projectList` occupies the 24-unit left column, and `projectDetails` takes the remaining space. If the terminal is narrower than the sum of the views' minimum sizes, the grid can overflow the display region; design breakpoints or an alternate layout for small screens.
 
-## 5. Tạo MenuBarView và StatusBarView
+## 5. Creating MenuBarView and StatusBarView
 
-`MenuBarView` hiển thị các mục menu theo chiều ngang. Mỗi `MenuBarItem` chứa một hoặc nhiều `MenuView.MenuItem`. Một menu item có thể gắn `Runnable` để thực hiện hành động khi người dùng chọn.
+`MenuBarView` displays menu items horizontally. Each `MenuBarItem` contains one or more `MenuView.MenuItem` entries. A menu item can attach a `Runnable` to execute an action when the user selects it.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.component.view.control.MenuBarView;
@@ -145,9 +145,9 @@ MenuBarView menuBar = MenuBarView.of(
                         aboutAction)));
 ```
 
-`MenuBarItem.setHotKey(...)` có thể gán phím tắt để mở menu. Mặc định, mũi tên trái/phải di chuyển giữa các menu và nhấn chuột trái để chọn mục. `MenuBarView` không phát `ViewEvent` riêng; hành động được thực hiện qua `Runnable` của `MenuItem`.
+`MenuBarItem.setHotKey(...)` can assign a hotkey to open a menu. By default, Left/Right arrows move between menus and a left mouse click selects an item. `MenuBarView` does not emit its own `ViewEvent`; actions are executed through the `MenuItem`'s `Runnable`.
 
-`StatusBarView` hiển thị các mục trạng thái theo chiều ngang:
+`StatusBarView` displays status items horizontally:
 
 ```java
 import java.util.List;
@@ -158,13 +158,13 @@ StatusBarView statusBar = new StatusBarView(List.of(
         StatusBarView.StatusItem.of("Workspace: default")));
 ```
 
-`StatusItem` có thể có action và hotkey. Khi trạng thái thay đổi, gọi `statusBar.setItems(...)` rồi yêu cầu `TerminalUI.redraw()` để cập nhật màn hình.
+A `StatusItem` can have an action and a hotkey. When the status changes, call `statusBar.setItems(...)` and request `TerminalUI.redraw()` to update the screen.
 
-## 6. Khởi tạo TerminalUI và chạy AppView
+## 6. Initializing TerminalUI and Running AppView
 
-`TerminalUIBuilder` là cách được khuyến nghị để tạo `TerminalUI`. Builder được Spring Shell auto-configure và gắn các dịch vụ cần thiết như terminal, theme resolver và customizer.
+`TerminalUIBuilder` is the recommended way to create `TerminalUI`. The builder is auto-configured by Spring Shell and wired with required services such as the terminal, theme resolver, and customizers.
 
-Ví dụ đầy đủ về cây view quản lý workspace:
+Complete example of a workspace management view tree:
 
 ```java
 import java.util.List;
@@ -250,56 +250,56 @@ public class WorkspaceTerminalApp {
 }
 ```
 
-Ví dụ minh họa các điểm chính:
+This example demonstrates the key points:
 
-1. `TerminalUIBuilder.build()` tạo bộ điều phối giao diện.
-2. `GridView` tổ chức danh sách dự án và vùng chi tiết.
-3. `MenuBarView` cung cấp thao tác Refresh, Quit và About.
-4. `StatusBarView` hiển thị trạng thái hiện tại.
-5. `AppView` kết hợp ba vùng thành khung ứng dụng.
-6. `ui.configure(appView)` gắn event loop, theme resolver và `ViewService` cho cây view.
-7. `ui.setRoot(appView, true)` đặt root view ở chế độ toàn màn hình.
-8. `ui.run()` bắt đầu event loop và chặn luồng gọi cho đến khi vòng lặp kết thúc.
+1. `TerminalUIBuilder.build()` creates the UI coordinator.
+2. `GridView` organizes the project list and the details area.
+3. `MenuBarView` provides Refresh, Quit, and About actions.
+4. `StatusBarView` displays the current status.
+5. `AppView` combines the three areas into the application frame.
+6. `ui.configure(appView)` attaches the event loop, theme resolver, and `ViewService` to the view tree.
+7. `ui.setRoot(appView, true)` sets the root view in full-screen mode.
+8. `ui.run()` starts the event loop and blocks the calling thread until the loop ends.
 
-`ShellMessageBuilder.ofInterrupt()` tạo thông điệp interrupt để yêu cầu event loop dừng. Trong ứng dụng thực tế, hành động Quit có thể xác nhận trước khi dispatch thông điệp này.
+`ShellMessageBuilder.ofInterrupt()` creates an interrupt message to request that the event loop stop. In a real application, the Quit action can prompt for confirmation before dispatching this message.
 
-## 7. Hiểu thứ tự xử lý focus và phím trong AppView
+## 7. Understanding Focus and Key Handling Order in AppView
 
-`AppView` có quy tắc điều phối bàn phím riêng:
+`AppView` has its own keyboard dispatch rules:
 
-- Nếu menu đang có focus, key handling được xử lý ở menu trước.
-- Sau đó, main view được hỏi để xử lý phím.
-- Cuối cùng, các phím trái/phải có thể được chuyển thành `AppViewEvent` với hướng `NEXT` hoặc `PREVIOUS`.
+- If the menu currently has focus, key handling is processed by the menu first.
+- Next, the main view is asked to handle the key.
+- Finally, Left/Right keys may be translated into an `AppViewEvent` with direction `NEXT` or `PREVIOUS`.
 
-Hotkey được kiểm tra theo thứ tự main view, menu bar rồi status bar. Điều này giúp phím tắt của nội dung chính có thể được ưu tiên trước phím tắt ở menu hoặc status.
+Hotkeys are checked in the order of main view, menu bar, and then status bar. This allows shortcuts in the main content to take precedence over menu or status shortcuts.
 
-Trong ví dụ workspace, khi người dùng điều hướng trong `ListView`, view nhận focus và xử lý phím lên/xuống. Khi focus ở menu bar, mũi tên trái/phải di chuyển giữa các menu. Không nên đăng ký cùng một phím ở nhiều view mà không xác định thứ tự ưu tiên và hành vi khi một view không xử lý được phím.
+In the workspace example, when the user navigates in `ListView`, the view receives focus and handles Up/Down keys. When focus is on the menu bar, Left/Right arrows move between menus. Avoid registering the same key in multiple views without defining priority order and fallback behavior when a view does not consume the key.
 
-`View` có các phương thức liên quan đến focus và input:
+`View` provides methods related to focus and input:
 
-- `hasFocus()` kiểm tra view có focus hay không.
-- `focus(view, boolean)` thông báo một view nhận hoặc mất focus.
-- `getKeyHandler()` và `getHotKeyHandler()` cung cấp bộ xử lý phím thường và phím tắt.
-- `getMouseHandler()` cung cấp bộ xử lý sự kiện chuột.
-- `setEventLoop(...)` và `setViewService(...)` gắn view với hạ tầng điều phối.
+- `hasFocus()` checks whether the view currently has focus.
+- `focus(view, boolean)` notifies a view that it gained or lost focus.
+- `getKeyHandler()` and `getHotKeyHandler()` provide handlers for regular keys and hotkeys.
+- `getMouseHandler()` provides the handler for mouse events.
+- `setEventLoop(...)` and `setViewService(...)` attach the view to the dispatch infrastructure.
 
-## 8. EventLoop kết nối các view trong cây
+## 8. EventLoop Connects Views in the Tree
 
-`EventLoop` là nơi điều phối sự kiện trong vòng đời Terminal UI. Nó nhận message, phát các luồng sự kiện có kiểu và phối hợp cập nhật trạng thái với việc redraw.
+`EventLoop` is the central event dispatcher in the Terminal UI lifecycle. It receives messages, emits typed event streams, and coordinates state updates with redraws.
 
-Các luồng sự kiện thường dùng:
+Commonly used event streams:
 
-| API | Dữ liệu |
+| API | Data |
 |---|---|
-| `events()` | Mọi message của event loop |
-| `keyEvents()` | Sự kiện bàn phím |
-| `mouseEvents()` | Sự kiện chuột |
-| `viewEvents(Class)` | Sự kiện view theo kiểu cụ thể |
-| `viewEvents(Class, View)` | Sự kiện của kiểu view, lọc theo một view cụ thể |
-| `systemEvents()` | Sự kiện hệ thống như redraw |
-| `signalEvents()` | Sự kiện signal |
+| `events()` | All messages in the event loop |
+| `keyEvents()` | Keyboard events |
+| `mouseEvents()` | Mouse events |
+| `viewEvents(Class)` | View events of a specific type |
+| `viewEvents(Class, View)` | View events of a type, filtered to a specific view |
+| `systemEvents()` | System events such as redraw |
+| `signalEvents()` | Signal events |
 
-Ví dụ lắng nghe item được chọn trong một `ListView`:
+Example listening for the selected item in a `ListView`:
 
 ```java
 ui.getEventLoop()
@@ -311,15 +311,15 @@ ui.getEventLoop()
         });
 ```
 
-`ListViewSelectedItemChangedEvent` chứa view phát sự kiện và `ListViewItemEventArgs`; `args().item()` trả về item mới được chọn. Sự kiện `ListViewOpenSelectedItemEvent` biểu thị người dùng yêu cầu mở item đang chọn, phù hợp để điều hướng sang màn hình chi tiết.
+`ListViewSelectedItemChangedEvent` carries the source view and `ListViewItemEventArgs`; `args().item()` returns the newly selected item. `ListViewOpenSelectedItemEvent` indicates that the user requested to open the selected item, which is suited for navigating to a details screen.
 
-Nếu subscription có vòng đời ngắn hơn toàn bộ ứng dụng, giữ `Disposable` trả về từ `subscribe()` và hủy khi view không còn dùng. `EventLoop.onDestroy(disposable)` đăng ký disposable để tự hủy khi event loop kết thúc.
+If a subscription has a shorter lifetime than the whole application, keep the `Disposable` returned by `subscribe()` and cancel it when the view is no longer used. `EventLoop.onDestroy(disposable)` registers a disposable to be automatically disposed when the event loop ends.
 
-Không chạy truy vấn mạng hoặc tác vụ dài trực tiếp trên luồng xử lý input. Hãy chuyển công việc sang service hoặc scheduler phù hợp, sau đó cập nhật state của view và yêu cầu redraw khi có kết quả.
+Do not run network queries or long-running tasks directly on the input-handling thread. Offload the work to an appropriate service or scheduler, then update the view state and request a redraw when the result arrives.
 
-## 9. Tổ chức nhiều tầng bằng GridView lồng nhau
+## 9. Multi-Level Organization with Nested GridViews
 
-Khi màn hình lớn hơn, có thể tạo nhiều grid con để giữ bố cục rõ ràng. Ví dụ:
+When a screen grows larger, you can create multiple child grids to keep the layout clear. For example:
 
 ```text
 AppView
@@ -332,58 +332,58 @@ AppView
         └── ProgressView (task progress)
 ```
 
-Mỗi grid con quản lý một vùng bố cục độc lập. Cách này giúp thay đổi kích thước hoặc nội dung của vùng chi tiết mà không phải viết lại toàn bộ main view.
+Each child grid manages an independent layout region. This makes it possible to resize or replace content in the details region without rewriting the entire main view.
 
-Không nên lồng grid quá sâu nếu một grid đơn giản đã đủ. Mỗi cấp container làm tăng độ phức tạp khi tính kích thước, focus và thứ tự điều hướng.
+Avoid nesting grids too deeply when a single simple grid suffices. Every container level adds complexity to sizing, focus management, and navigation order.
 
-## 10. Bố cục thích ứng với kích thước terminal
+## 10. Adaptive Layout for Terminal Size
 
-`GridView.addItem(...)` hỗ trợ `minGridWidth` và `minGridHeight`. Có thể thêm cùng một view ở nhiều vị trí với điều kiện kích thước khác nhau. Khi terminal đủ rộng, danh sách và chi tiết có thể nằm cạnh nhau; khi terminal hẹp, ứng dụng có thể chuyển sang bố cục một cột.
+`GridView.addItem(...)` supports `minGridWidth` and `minGridHeight`. You can add the same view at multiple positions with different size conditions. When the terminal is wide enough, the list and details can sit side by side; when the terminal is narrow, the application can switch to a single-column layout.
 
-Ví dụ về chiến lược:
+Strategy example:
 
 ```java
 GridView main = new GridView();
 
-// Bố cục một cột khi terminal hẹp.
+// Single-column layout when the terminal is narrow.
 main.addItem(projects, 0, 0, 1, 2, 0, 0);
 main.addItem(details, 1, 0, 1, 2, 0, 0);
 
-// Bố cục hai cột khi terminal đủ rộng.
+// Two-column layout when the terminal is wide enough.
 main.addItem(projects, 0, 0, 2, 1, 0, 100);
 main.addItem(details, 0, 1, 2, 1, 0, 100);
 ```
 
-Các vị trí có cùng view có thể được chọn theo kích thước tổng thể của grid. Hãy kiểm tra các ngưỡng bằng terminal thực tế, nhất là khi có border, padding và thanh menu/status.
+Placements for the same view are selected based on the overall dimensions of the grid. Test the thresholds in a real terminal, especially when borders, padding, and menu/status bars are present.
 
-Nếu bố cục cần nhiều breakpoint, hãy viết một sơ đồ vị trí rõ ràng trước khi thêm view vào grid. Cần tránh hai cấu hình cùng phù hợp nhưng có thứ tự ưu tiên không chủ đích; tài liệu API quy định vị trí được chọn theo các ngưỡng tối thiểu và thứ tự thêm khi điều kiện bằng nhau.
+If a layout needs multiple breakpoints, sketch out a clear placement diagram before adding views to the grid. Avoid having two configurations match simultaneously with unintended precedence; the API specification defines placement selection by minimum thresholds and insertion order when conditions tie.
 
-## 11. Modal và hộp thoại
+## 11. Modals and Dialogs
 
-`TerminalUI` hỗ trợ một modal view đang hoạt động tại một thời điểm. Modal được đặt trên các view còn lại và nhận input trong khi đang mở.
+`TerminalUI` supports one active modal view at a time. The modal is layered above the remaining views and receives input while open.
 
-Mở modal:
+Opening a modal:
 
 ```java
 DialogView dialog = new DialogView(dialogContent, confirmButton, cancelButton);
 ui.setModal(dialog);
 ```
 
-Đóng modal:
+Closing a modal:
 
 ```java
 ui.setModal(null);
 ```
 
-`DialogView` kế thừa `WindowView` và nhận một view nội dung cùng danh sách `ButtonView`. Có thể dùng modal cho xác nhận xóa dữ liệu, thông báo lỗi hoặc lựa chọn ngắn. Khi modal đóng, ứng dụng quay lại cây view gốc và tiếp tục xử lý input ở view đang có focus.
+`DialogView` extends `WindowView` and accepts a content view along with a list of `ButtonView` controls. Modals can be used for delete confirmations, error alerts, or short choices. When the modal closes, the application returns to the root view tree and resumes processing input on the focused view.
 
-Không tạo nhiều modal chồng lên nhau. Nếu cần nhiều bước xác nhận, hãy quản lý một trạng thái dialog và thay nội dung hoặc chuyển sang dialog tiếp theo sau khi dialog hiện tại đóng.
+Do not stack multiple modals on top of one another. If multiple confirmation steps are needed, manage dialog state and swap content or open the next dialog after the current one closes.
 
-## 12. Cập nhật dữ liệu và redraw
+## 12. Updating Data and Redrawing
 
-View hiển thị trạng thái hiện tại của ứng dụng. Khi dữ liệu thay đổi, cập nhật view tương ứng rồi yêu cầu `TerminalUI.redraw()` để vẽ lại màn hình.
+Views display the current state of the application. When data changes, update the relevant views and request `TerminalUI.redraw()` to repaint the screen.
 
-Ví dụ:
+Example:
 
 ```java
 projects.setItems(updatedProjects);
@@ -391,80 +391,80 @@ status.setItems(List.of(StatusBarView.StatusItem.of("Loaded 12 projects")));
 ui.redraw();
 ```
 
-Một số nguyên tắc:
+Guidelines:
 
-- Chỉ cập nhật view liên quan tới thay đổi dữ liệu.
-- Không dựng lại toàn bộ cây view sau mỗi phím nếu chỉ cần thay một tiêu đề hoặc danh sách.
-- Dùng `setItems(...)` khi danh sách thay đổi.
-- Gọi `redraw()` sau khi state đã được cập nhật.
-- Không gọi redraw liên tục trong vòng lặp nhanh; gom các thay đổi thành một lần cập nhật.
-- Giữ logic nghiệp vụ trong service/model, để view chỉ hiển thị và chuyển tiếp thao tác của người dùng.
+- Update only the views affected by the data change.
+- Do not rebuild the entire view tree on every keystroke if only a title or list needs updating.
+- Use `setItems(...)` when list contents change.
+- Call `redraw()` after state has been updated.
+- Do not call redraw continuously in a tight loop; batch changes into a single update.
+- Keep business logic in services/models so views only render data and forward user actions.
 
-## 13. Kiểm thử cây view và điều hướng
+## 13. Testing the View Tree and Navigation
 
-Kiểm thử Terminal UI nên bao gồm cả cấu trúc, sự kiện và hành vi trên terminal.
+Terminal UI testing should cover structure, events, and terminal behavior.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| AppView composition | Main, menu bar và status bar được gắn đúng vị trí |
-| Grid layout | Cột và hàng có kích thước đúng theo cấu hình |
-| Responsive breakpoint | Bố cục đổi đúng khi terminal hẹp/rộng |
-| Focus | View đang hoạt động nhận bàn phím |
-| Menu action | Runnable của menu thực hiện đúng hành động |
-| List selection | Event mang đúng item vừa chọn |
-| View event filter | Chỉ nhận event từ view được chỉ định |
-| Status update | Nội dung status bar thay đổi sau thao tác |
-| Modal | Modal nhận input và đóng về root view |
-| Redraw | Thay đổi state được phản ánh trên màn hình |
-| Exit | Interrupt message kết thúc vòng lặp UI |
-| Terminal nhỏ | Nội dung không bị cắt hoặc tràn ngoài dự kiến |
+| AppView composition | Main, menu bar, and status bar are attached in the proper positions |
+| Grid layout | Columns and rows are sized according to configuration |
+| Responsive breakpoint | Layout switches properly when the terminal narrows/widens |
+| Focus | Active view receives keyboard input |
+| Menu action | Menu `Runnable` executes the expected action |
+| List selection | Event carries the newly selected item |
+| View event filter | Only events from the specified view are received |
+| Status update | Status bar content updates after actions |
+| Modal | Modal receives input and closes back to the root view |
+| Redraw | State changes are reflected on screen |
+| Exit | Interrupt message terminates the UI loop |
+| Small terminal | Content is not clipped or overflowing unexpectedly |
 
-Spring Shell có `ShellTestClient` để mô phỏng phiên shell, gửi input và đọc `ShellScreen`. Với ứng dụng Terminal UI tùy chỉnh, nên kiểm thử riêng logic event handler và cấu trúc view; sau đó chạy integration test trên terminal giả lập hoặc terminal mục tiêu để kiểm tra focus, phím và kích thước thực tế.
+Spring Shell includes `ShellTestClient` to simulate a shell session, send input, and inspect `ShellScreen`. For custom Terminal UI applications, test event handler logic and view structure separately first; then run integration tests against a simulated or target terminal to verify focus, keys, and actual dimensions.
 
-## 14. Các lỗi tổ chức cây view thường gặp
+## 14. Common View Tree Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| View không nhận bàn phím | Chưa được cấu hình vào TerminalUI hoặc không có focus | Gọi `ui.configure(root)` và kiểm tra focus |
-| Không thấy menu hoặc status | Đưa sai đối số vào constructor AppView | Truyền theo thứ tự `main`, `menuBar`, `statusBar` |
-| Grid bị tràn ngang | Tổng chiều rộng cột hoặc min size vượt terminal | Thiết kế breakpoint và kiểm tra terminal nhỏ |
-| View không được vẽ | `rowSpan` hoặc `colSpan` bằng 0, hoặc breakpoint không thỏa | Kiểm tra vị trí và minGridWidth/minGridHeight |
-| Chọn item nhưng chi tiết không đổi | Chưa subscribe event hoặc quên redraw | Theo dõi `ListViewSelectedItemChangedEvent`, cập nhật state và gọi redraw |
-| Menu action không chạy | Menu item chưa gắn Runnable | Tạo `MenuItem` có action và kiểm tra key/mouse bindings |
-| UI không kết thúc | `TerminalUI.run()` đang chặn và không có interrupt | Dispatch `ShellMessageBuilder.ofInterrupt()` từ hành động thoát |
-| Modal không biến mất | Chưa gọi `setModal(null)` | Xóa modal khi xác nhận hoặc hủy |
-| Sự kiện xử lý lặp | Subscription được tạo lại mỗi lần render | Đăng ký subscription một lần trong vòng đời view/app và dispose đúng lúc |
-| Main view quá phức tạp | Tất cả nội dung nằm trong một view lớn | Tách vùng thành GridView và các view chuyên biệt |
+| View does not receive keyboard input | Not configured on TerminalUI or lacks focus | Call `ui.configure(root)` and check focus |
+| Menu or status bar not visible | Wrong arguments passed to AppView constructor | Pass arguments in order: `main`, `menuBar`, `statusBar` |
+| Grid overflows horizontally | Total column widths or min sizes exceed terminal width | Design breakpoints and test on small terminals |
+| View is not drawn | `rowSpan` or `colSpan` is 0, or breakpoint is not met | Check placement and minGridWidth/minGridHeight |
+| Selecting an item does not update details | Not subscribed to event or forgot redraw | Observe `ListViewSelectedItemChangedEvent`, update state, and call redraw |
+| Menu action does not run | Menu item has no Runnable attached | Create `MenuItem` with an action and check key/mouse bindings |
+| UI does not exit | `TerminalUI.run()` is blocking and no interrupt is sent | Dispatch `ShellMessageBuilder.ofInterrupt()` from the exit action |
+| Modal does not disappear | `setModal(null)` was not called | Clear the modal on confirm or cancel |
+| Events handled multiple times | Subscription is recreated on every render | Register subscriptions once per view/app lifecycle and dispose properly |
+| Main view is overly complex | All content lives in one large view | Split regions into GridViews and specialized views |
 
-## 15. Checklist thiết kế AppView
+## 15. AppView Design Checklist
 
-- [ ] Đã xác định rõ root view và cây view con.
-- [ ] Dùng `AppView(main, menuBar, statusBar)` đúng thứ tự.
-- [ ] Dùng `GridView` để phân chia vùng nội dung chính.
-- [ ] Đã chọn chiều rộng cột/hàng phù hợp với terminal.
-- [ ] Đã cấu hình `TerminalUI` bằng `TerminalUIBuilder`.
-- [ ] Đã gọi `ui.configure(root)` trước khi chạy.
-- [ ] Đã gọi `ui.setRoot(root, fullScreen)`.
-- [ ] Đã xác định quy tắc focus và thứ tự xử lý phím.
-- [ ] Menu item có action rõ ràng; status bar hiển thị trạng thái hữu ích.
-- [ ] EventLoop subscription được lọc theo view và quản lý vòng đời.
-- [ ] Modal được mở/đóng qua `ViewService` của TerminalUI.
-- [ ] Các thay đổi dữ liệu được phản ánh bằng `redraw()`.
-- [ ] Có bố cục fallback cho terminal nhỏ.
-- [ ] Có đường thoát rõ ràng cho vòng lặp `ui.run()`.
-- [ ] Đã kiểm thử focus, event, menu, modal và kích thước terminal.
+- [ ] Clearly defined the root view and child view tree.
+- [ ] Used `AppView(main, menuBar, statusBar)` in the right argument order.
+- [ ] Used `GridView` to divide the main content area.
+- [ ] Chosen column/row sizes appropriate for the terminal.
+- [ ] Configured `TerminalUI` with `TerminalUIBuilder`.
+- [ ] Called `ui.configure(root)` before running.
+- [ ] Called `ui.setRoot(root, fullScreen)`.
+- [ ] Defined focus rules and key-handling precedence.
+- [ ] Menu items have clear actions; status bar displays useful state.
+- [ ] EventLoop subscriptions are filtered by view and lifecycle-managed.
+- [ ] Modals are opened/closed through TerminalUI's `ViewService`.
+- [ ] Data changes are reflected with `redraw()`.
+- [ ] Fallback layout exists for small terminals.
+- [ ] Clear exit path exists for the `ui.run()` loop.
+- [ ] Tested focus, events, menus, modals, and terminal sizes.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 3.3 – AppView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/AppView.html) – constructor, key/hotkey handling, menu/status visibility và theme.
-2. [Spring Shell 3.3 – TerminalUI API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html) – configure, root view, modal, event loop, redraw và run.
-3. [Spring Shell 3.3 – TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html) – tạo và cấu hình TerminalUI.
-4. [Spring Shell 3.3 – View API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/View.html) – contract của view, focus, key/mouse handler và event loop.
-5. [Spring Shell 3.3 – GridView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/GridView.html) – addItem, row/column size và responsive layout.
-6. [Spring Shell 3.3 – MenuBarView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/MenuBarView.html) và [MenuBarItem API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/MenuBarView.MenuBarItem.html) – menu ngang, submenu và hotkey.
-7. [Spring Shell 3.3 – StatusBarView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/StatusBarView.html) – status items và action.
-8. [Spring Shell 3.3 – EventLoop API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html) – event streams, view events và dispatch.
-9. [Spring Shell 3.3 – ShellMessageBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/message/ShellMessageBuilder.html) – message redraw và interrupt.
-10. [Spring Shell 3.3 – Terminal UI AppView guide](https://docs.spring.io/spring-shell/reference/3.3/tui/views/app.html) – cấu trúc AppView và quy tắc điều phối phím.
+1. [Spring Shell 3.3 – AppView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/AppView.html) – constructor, key/hotkey handling, menu/status visibility, and theme.
+2. [Spring Shell 3.3 – TerminalUI API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html) – configure, root view, modal, event loop, redraw, and run.
+3. [Spring Shell 3.3 – TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html) – creating and configuring TerminalUI.
+4. [Spring Shell 3.3 – View API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/View.html) – view contract, focus, key/mouse handlers, and event loop.
+5. [Spring Shell 3.3 – GridView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/GridView.html) – addItem, row/column size, and responsive layout.
+6. [Spring Shell 3.3 – MenuBarView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/MenuBarView.html) and [MenuBarItem API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/MenuBarView.MenuBarItem.html) – horizontal menu, submenus, and hotkeys.
+7. [Spring Shell 3.3 – StatusBarView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/StatusBarView.html) – status items and actions.
+8. [Spring Shell 3.3 – EventLoop API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html) – event streams, view events, and dispatch.
+9. [Spring Shell 3.3 – ShellMessageBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/message/ShellMessageBuilder.html) – redraw and interrupt messages.
+10. [Spring Shell 3.3 – Terminal UI AppView guide](https://docs.spring.io/spring-shell/reference/3.3/tui/views/app.html) – AppView structure and key dispatch rules.
 
-`AppView` cung cấp khung ứng dụng terminal, còn cây `View` bên trong quyết định cách chia nội dung, điều hướng và cập nhật trạng thái. Hãy bắt đầu với một root view rõ ràng, dùng `GridView` cho bố cục, để `TerminalUI` điều phối event loop và chỉ thêm tầng lồng nhau khi nó giúp phân chia trách nhiệm hoặc thích ứng với kích thước terminal.
+`AppView` provides the terminal application frame, while the internal `View` tree determines how content is divided, navigated, and kept up to date. Start with a clear root view, use `GridView` for layout, let `TerminalUI` coordinate the event loop, and add nesting levels only when they help separate responsibilities or adapt to terminal sizes.

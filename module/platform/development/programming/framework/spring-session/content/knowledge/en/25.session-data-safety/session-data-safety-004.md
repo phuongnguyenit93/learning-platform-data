@@ -1,14 +1,14 @@
-# HTTPS, cookie bảo vệ và tránh để lộ qua URL hoặc nhật ký
+# HTTPS, Protected Cookies, and Preventing Exposure via URLs or Logs
 
-Session ID là một bearer credential: bất kỳ ai sở hữu một ID còn hợp lệ đều có thể thử dùng nó để tiếp tục phiên của người dùng. Vì vậy, Spring Session cần được triển khai cùng TLS, cookie có thuộc tính bảo vệ phù hợp và quy tắc xử lý log nghiêm ngặt. Chỉ lưu session trong Redis hoặc JDBC không làm ID an toàn nếu ID bị lộ qua URL, header log, proxy, trace hoặc trình duyệt.
+A Session ID is a bearer credential: anyone who possesses a valid ID can attempt to use it to continue a user's session. Therefore, Spring Session must be deployed alongside TLS, cookies with appropriate security attributes, and strict log-handling rules. Storing sessions in Redis or JDBC alone does not make the ID safe if it leaks through URLs, header logs, proxies, traces, or the browser.
 
-Bài này tập trung vào đường đi của session ID từ server tới browser và quay lại: HTTPS bảo vệ dữ liệu trên đường truyền; cookie Secure, HttpOnly và SameSite giới hạn cách browser gửi và truy cập cookie; cấu hình proxy giúp ứng dụng nhận biết đúng HTTPS sau khi TLS kết thúc ở ingress; còn việc loại bỏ URL rewriting và che dữ liệu log ngăn ID rò rỉ qua các kênh phụ. Các biện pháp này phải phối hợp với session fixation protection, CSRF, XSS defense và bảo vệ kho session.
+This lesson focuses on the path of the session ID from server to browser and back: HTTPS protects data in transit; Secure, HttpOnly, and SameSite cookie attributes restrict how the browser sends and accesses the cookie; proxy configuration helps the application accurately detect HTTPS after TLS termination at the ingress; and disabling URL rewriting plus masking log data prevent ID leaks via side channels. These measures must work together with session fixation protection, CSRF, XSS defense, and session store protection.
 
-## 1. Session ID là thông tin xác thực nhạy cảm
+## 1. Session ID Is Sensitive Authentication Data
 
-Sau khi người dùng đăng nhập, server thường tạo hoặc đổi session ID rồi gửi ID cho browser trong Set-Cookie. Ở các request tiếp theo, browser gửi cookie đó trong header Cookie. Spring Session dùng ID để tìm dữ liệu session trong repository như Redis hoặc JDBC.
+After a user logs in, the server typically creates or rotates a session ID and sends it to the browser in Set-Cookie. On subsequent requests, the browser sends that cookie in the Cookie header. Spring Session uses the ID to look up session data in a repository such as Redis or JDBC.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -17,47 +17,47 @@ sequenceDiagram
     participant A as Spring Application
     participant R as Spring Session Repository
     B->>P: HTTPS request
-    P->>A: Forward request tới ứng dụng
-    A->>R: Tìm hoặc lưu session
+    P->>A: Forward request to application
+    A->>R: Find or save session
     R-->>A: Session data
     A-->>P: Response + Set-Cookie
     P-->>B: HTTPS response
-    B->>P: Request sau + Cookie: SESSION
+    B->>P: Subsequent request + Cookie: SESSION
 ~~~
 
-Session ID có các đặc điểm:
+Characteristics of a session ID:
 
-- Nó thường không mang ý nghĩa nghiệp vụ để người dùng đọc, nhưng có giá trị xác thực.
-- Người sở hữu ID có thể mạo danh phiên tương ứng nếu server chấp nhận ID đó.
-- ID có thể bị sao chép từ cookie, log, URL, trace hoặc công cụ giám sát.
-- Đổi tên cookie không làm ID bớt nhạy cảm.
-- Mã hóa dữ liệu session ở Redis/JDBC không tự bảo vệ cookie đang truyền qua mạng.
+- It typically carries no human-readable business meaning, yet it holds authentication value.
+- Anyone possessing the ID can impersonate the corresponding session if the server accepts that ID.
+- The ID can be copied from cookies, logs, URLs, traces, or monitoring tools.
+- Renaming the cookie does not make the ID less sensitive.
+- Encrypting session data in Redis/JDBC does not protect cookies traveling over the network.
 
-Không ghi session ID thật vào log để debug. Không gửi ID trong JSON, URL hoặc thông báo lỗi. Hãy dùng request correlation ID riêng để liên kết log của một request mà không tiết lộ credential.
+Never write real session IDs into logs for debugging. Never send IDs in JSON payloads, URLs, or error messages. Use a dedicated request correlation ID to link logs for a request without exposing credentials.
 
-## 2. HTTPS bảo vệ cookie trên đường truyền
+## 2. HTTPS Protects Cookies in Transit
 
-TLS mã hóa request và response giữa browser với endpoint HTTPS. Khi session cookie có thuộc tính Secure, browser chỉ gửi cookie qua kết nối an toàn theo quy tắc của trình duyệt.
+TLS encrypts requests and responses between the browser and the HTTPS endpoint. When a session cookie has the Secure attribute, the browser sends the cookie only over secure connections according to browser rules.
 
-Trong production:
+In production:
 
-- Chuyển toàn bộ lưu lượng người dùng sang HTTPS.
-- Không cung cấp endpoint đăng nhập hoặc session qua HTTP không mã hóa.
-- Chuyển hướng HTTP sang HTTPS ở edge proxy hoặc ứng dụng theo một chính sách rõ ràng.
-- Bật Secure cho session cookie.
-- Dùng TLS cả trên các chặng nội bộ nếu mạng giữa proxy, ứng dụng và kho dữ liệu không hoàn toàn tin cậy.
-- Kiểm tra chứng thư, hostname, thời hạn và quy trình gia hạn.
-- Không hạ cấp về HTTP khi TLS handshake lỗi.
+- Route all user traffic over HTTPS.
+- Do not expose login or session endpoints over unencrypted HTTP.
+- Redirect HTTP to HTTPS at the edge proxy or application under a clear policy.
+- Enable Secure for session cookies.
+- Use TLS on internal hops as well if the network between proxy, application, and data store is not fully trusted.
+- Verify certificates, hostnames, expiration dates, and renewal processes.
+- Never downgrade to HTTP when a TLS handshake fails.
 
-Nếu TLS kết thúc tại load balancer hoặc ingress, browser vẫn kết nối HTTPS tới proxy nhưng proxy có thể chuyển request nội bộ bằng HTTP. Điều đó có thể chấp nhận trong một mạng nội bộ được cô lập, nhưng phải đánh giá threat model. Với môi trường có nhiều tenant, mạng dùng chung hoặc yêu cầu tuân thủ cao, nên dùng TLS/mTLS giữa proxy và ứng dụng cũng như TLS tới Redis/database.
+If TLS terminates at a load balancer or ingress, the browser still connects via HTTPS to the proxy, while the proxy may forward internal requests over HTTP. That can be acceptable inside an isolated internal network, but must be evaluated against the threat model. In multi-tenant environments, shared networks, or strict compliance regimes, use TLS/mTLS between the proxy and the application as well as TLS to Redis/database.
 
-HTTPS không ngăn XSS đọc dữ liệu mà JavaScript có quyền truy cập, không ngăn server ghi cookie sai và không bảo vệ log chứa cookie. Đây là lớp bảo vệ đường truyền, không thay thế các biện pháp còn lại.
+HTTPS does not prevent XSS from reading data accessible to JavaScript, does not prevent the server from issuing misconfigured cookies, and does not protect logs containing cookies. It is a transport-layer defense, not a replacement for the remaining controls.
 
-## 3. Cấu hình session cookie bằng Spring Session
+## 3. Configuring Session Cookies in Spring Session
 
-Spring Session Servlet thường dùng CookieHttpSessionIdResolver để đọc session ID từ request cookie và ghi ID vào response cookie. CookieSerializer quyết định tên cookie và các thuộc tính được phát hành. Có thể cung cấp một bean CookieSerializer để cấu hình rõ ràng.
+Spring Session Servlet typically uses CookieHttpSessionIdResolver to read the session ID from request cookies and write the ID into response cookies. CookieSerializer determines the cookie name and emitted attributes. You can provide a CookieSerializer bean for explicit configuration.
 
-Ví dụ production dùng cookie host-only:
+Production example using a host-only cookie:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -79,72 +79,72 @@ public class SessionCookieConfiguration {
         serializer.setUseHttpOnlyCookie(true);
         serializer.setSameSite("Lax");
 
-        // Không đặt Domain: cookie giữ phạm vi host hiện tại.
+        // Do not set Domain: the cookie stays scoped to the current host.
         return serializer;
     }
 }
 ~~~
 
-Ví dụ này dành cho ứng dụng production chỉ phục vụ qua HTTPS. Cookie có tiền tố __Host- phải thỏa các điều kiện của browser: có Secure, Path=/ và không có thuộc tính Domain. Nếu cần chia sẻ cookie giữa nhiều subdomain, không dùng tiền tố này; hãy cân nhắc lại phạm vi cookie và rủi ro tin cậy giữa các subdomain.
+This example targets a production application served exclusively over HTTPS. Cookies with the __Host- prefix must satisfy browser rules: Secure set, Path=/, and no Domain attribute. If cookies need to be shared across multiple subdomains, do not use this prefix; instead, re-evaluate cookie scope and trust boundaries across subdomains.
 
-Tên cookie mặc định và API cấu hình có thể khác theo phiên bản hoặc cấu hình dự án. Hãy xác nhận CookieSerializer thực sự được CookieHttpSessionIdResolver dùng trong ứng dụng. Nếu ứng dụng tự khai báo resolver, bảo đảm resolver đó nhận đúng serializer.
+Default cookie names and configuration APIs may vary by version or project setup. Verify that your CookieSerializer is actually used by CookieHttpSessionIdResolver in the application. If the application declares its own resolver, ensure that resolver receives the proper serializer.
 
-### Các thuộc tính quan trọng
+### Key Attributes
 
-| Thuộc tính | Mục đích | Khuyến nghị thông thường |
+| Attribute | Purpose | Typical Recommendation |
 |---|---|---|
-| Secure | Chỉ gửi cookie qua kết nối an toàn | Bật trong production HTTPS |
-| HttpOnly | Ngăn JavaScript đọc cookie qua document.cookie | Bật cho session cookie |
-| SameSite | Hạn chế cookie được gửi trong ngữ cảnh cross-site | Lax thường là điểm bắt đầu; đánh giá Strict/None theo luồng |
-| Path | Giới hạn đường dẫn request gửi cookie | Dùng / nếu session phục vụ toàn ứng dụng |
-| Domain | Xác định host/subdomain nhận cookie | Bỏ qua để dùng host-only nếu không cần chia sẻ |
-| Max-Age/Expires | Thời hạn cookie ở browser | Chỉ đặt persistent cookie nếu có yêu cầu rõ ràng |
+| Secure | Send cookie only over secure connections | Enable in HTTPS production |
+| HttpOnly | Prevent JavaScript from reading the cookie via document.cookie | Enable for session cookies |
+| SameSite | Restrict cookies sent in cross-site contexts | Lax is a common starting point; evaluate Strict/None per flow |
+| Path | Limit request paths that send the cookie | Use / if the session serves the entire application |
+| Domain | Specify hosts/subdomains receiving the cookie | Omit for host-only unless sharing is required |
+| Max-Age/Expires | Cookie lifetime in the browser | Set persistent cookies only when explicitly required |
 
-Secure, HttpOnly và SameSite không thay thế lẫn nhau. Mỗi thuộc tính giải quyết một vấn đề khác nhau.
+Secure, HttpOnly, and SameSite do not substitute for one another. Each attribute addresses a different threat.
 
-## 4. Secure và cấu hình sau reverse proxy
+## 4. Secure Cookies and Configuration Behind a Reverse Proxy
 
-Khi TLS kết thúc tại proxy, ứng dụng có thể nhận request nội bộ bằng HTTP và request.isSecure() có thể trả false nếu proxy headers chưa được xử lý. Nếu CookieSerializer tự suy ra Secure từ request, cookie có thể bị phát thiếu Secure.
+When TLS terminates at a proxy, the application may receive internal requests over HTTP, and request.isSecure() can return false if proxy headers are not processed. If CookieSerializer infers Secure from the request, cookies could be issued without Secure.
 
-Với session cookie production, cách rõ ràng là cấu hình Secure=true như ví dụ CookieSerializer ở trên. Đồng thời, cấu hình ứng dụng nhận forwarded headers đúng để tạo redirect, URL tuyệt đối và thông tin request chính xác.
+For production session cookies, the clear approach is configuring Secure=true as shown in the CookieSerializer example above. At the same time, configure the application to honor forwarded headers properly so redirects, absolute URLs, and request metadata are accurate.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 server:
   forward-headers-strategy: framework
 ~~~
 
-Giá trị cụ thể phụ thuộc Spring Boot và container. framework sử dụng cơ chế xử lý forwarded header của Spring; native giao việc cho container; none không diễn giải các header đó. Chọn một cơ chế phù hợp và tránh đăng ký nhiều bộ lọc xử lý cùng forwarded header.
+Specific values depend on Spring Boot and the container. framework uses Spring's forwarded header handling; native delegates to the container; none ignores those headers. Choose one appropriate mechanism and avoid registering multiple filters that process the same forwarded headers.
 
-### Chỉ tin forwarded header từ proxy được tin cậy
+### Trust Forwarded Headers Only from Trusted Proxies
 
-Các header như Forwarded hoặc X-Forwarded-Proto có thể bị client giả mạo nếu proxy không xóa giá trị đầu vào rồi ghi lại giá trị do chính nó xác định. Vì vậy:
+Headers such as Forwarded or X-Forwarded-Proto can be spoofed by clients if the proxy fails to strip incoming values and overwrite them with its own determined values. Therefore:
 
-- Chỉ cho phép ứng dụng nhận traffic từ proxy/load balancer đã biết.
-- Cấu hình proxy xóa forwarded headers do client gửi và đặt giá trị chính xác.
-- Không công khai cổng nội bộ của ứng dụng nếu không cần.
-- Không tin X-Forwarded-Proto từ mọi địa chỉ nguồn.
-- Kiểm tra scheme, host và port được ứng dụng nhìn thấy trong integration test.
-- Không dùng forwarded header như một bằng chứng duy nhất về danh tính client.
+- Allow the application to receive traffic only from known proxies/load balancers.
+- Configure the proxy to strip client-supplied forwarded headers and set accurate values.
+- Do not expose the application's internal port publicly if unnecessary.
+- Never trust X-Forwarded-Proto from arbitrary source addresses.
+- Verify the scheme, host, and port observed by the application in integration tests.
+- Never use forwarded headers as sole proof of client identity.
 
-Nếu dùng TLS end-to-end tới ứng dụng, request trực tiếp đã secure và ít phụ thuộc vào việc suy ra scheme. Nếu TLS terminate ở ingress, phải kiểm soát ranh giới tin cậy của ingress.
+If using end-to-end TLS all the way to the application, requests are directly secure and rely less on scheme inference. If TLS terminates at the ingress, strictly control the ingress trust boundary.
 
-## 5. HSTS và chuyển hướng HTTPS
+## 5. HSTS and HTTPS Redirects
 
-HTTP Strict Transport Security (HSTS) yêu cầu browser dùng HTTPS cho các lần truy cập tiếp theo trong thời gian được chỉ định. Header có dạng:
+HTTP Strict Transport Security (HSTS) instructs browsers to use HTTPS for subsequent visits during the specified duration. Header format:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000
 ~~~
 
-Có thể thêm includeSubDomains nếu mọi subdomain đều sẵn sàng HTTPS:
+You can append includeSubDomains if all subdomains are HTTPS-ready:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Spring Security có hỗ trợ HSTS trong cấu hình security headers. Ví dụ:
+Spring Security supports HSTS in security header configuration. Example:
 
 ~~~java
 http.headers(headers -> headers
@@ -155,87 +155,87 @@ http.headers(headers -> headers
 );
 ~~~
 
-Chỉ bật includeSubDomains khi toàn bộ subdomain liên quan đã được chuyển sang HTTPS và duy trì được chứng thư hợp lệ. HSTS preload có thêm điều kiện và ảnh hưởng lâu dài; không bật chỉ vì muốn có một header mạnh hơn.
+Enable includeSubDomains only when every relevant subdomain has migrated to HTTPS and maintains valid certificates. HSTS preload carries additional requirements and long-term impact; do not enable it merely for a stronger-looking header.
 
-HSTS chỉ có ý nghĩa khi response được gửi qua HTTPS. Không dựa vào HSTS để bảo vệ lần truy cập HTTP đầu tiên trước khi browser nhận được policy, trừ khi domain đã nằm trong preload list. Vẫn cần chuyển hướng HTTP sang HTTPS và không truyền session cookie qua HTTP.
+HSTS takes effect only when the response is delivered over HTTPS. Do not rely on HSTS to protect the very first HTTP visit before the browser receives the policy, unless the domain is already on the preload list. You still must redirect HTTP to HTTPS and never transmit session cookies over HTTP.
 
-## 6. SameSite: Lax, Strict và None
+## 6. SameSite: Lax, Strict, and None
 
-SameSite điều khiển việc browser gửi cookie trong request cross-site. Nó là một lớp giảm rủi ro CSRF nhưng cần chọn theo luồng đăng nhập, thanh toán và SSO thực tế.
+SameSite controls whether browsers send cookies on cross-site requests. It provides a layer of CSRF risk reduction, but must be chosen according to actual login, payment, and SSO flows.
 
-| Giá trị | Hành vi khái quát | Tình huống thường cân nhắc |
+| Value | General Behavior | Typical Scenarios |
 |---|---|---|
-| Strict | Hạn chế cookie trong điều hướng/request cross-site | Ứng dụng nội bộ, không cần luồng quay về từ site khác |
-| Lax | Cho phép một số điều hướng top-level an toàn; hạn chế nhiều request cross-site | Điểm bắt đầu phổ biến cho ứng dụng web |
-| None | Cho phép cookie trong ngữ cảnh cross-site theo chính sách browser | SSO/iframe/cross-site flow thực sự cần cookie |
+| Strict | Blocks cookies in cross-site navigation/requests | Internal applications needing no return flows from external sites |
+| Lax | Allows certain safe top-level navigations; blocks many cross-site requests | Common starting point for web applications |
+| None | Allows cookies in cross-site contexts per browser policy | SSO/iframe/cross-site flows that genuinely require cookies |
 
-Nếu dùng SameSite=None, browser yêu cầu Secure. Không phát SameSite=None trên cookie không Secure rồi kỳ vọng browser gửi cookie.
+If using SameSite=None, browsers require Secure. Do not issue SameSite=None on an insecure cookie and expect the browser to send it.
 
-Strict có thể làm mất session cookie khi người dùng quay lại từ nhà cung cấp danh tính hoặc website bên ngoài. Lax thường tương thích hơn với luồng điều hướng top-level, nhưng vẫn cần test callback thực tế. None có thể cần cho iframe hoặc một số luồng SSO, song làm tăng bề mặt CSRF và phụ thuộc chính sách third-party cookie của browser.
+Strict can drop the session cookie when users return from an identity provider or external website. Lax is usually more compatible with top-level navigation flows, though real callbacks still need testing. None may be required for iframes or certain SSO flows, but expands CSRF surface and depends on browser third-party cookie policies.
 
-Cấu hình trong ví dụ:
+Configuration in the example:
 
 ~~~java
 serializer.setSameSite("Lax");
 ~~~
 
-SameSite không phải là CSRF protection đầy đủ. Hãy giữ CSRF token và kiểm tra Origin/Referer phù hợp với mô hình ứng dụng. Không tắt CSRF chỉ vì session cookie dùng SameSite=Lax.
+SameSite is not complete CSRF protection. Keep CSRF tokens and Origin/Referer checks appropriate to the application model. Do not disable CSRF simply because the session cookie uses SameSite=Lax.
 
-## 7. HttpOnly giảm khả năng đọc cookie từ JavaScript
+## 7. HttpOnly Reduces Cookie Readability from JavaScript
 
-HttpOnly khiến JavaScript trong browser không thể đọc cookie qua document.cookie. Đây là thuộc tính quan trọng cho session ID:
+HttpOnly prevents browser JavaScript from reading the cookie via document.cookie. This is a vital attribute for session IDs:
 
 ~~~http
 Set-Cookie: __Host-SESSION=<redacted>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Tuy nhiên, HttpOnly không ngăn một đoạn JavaScript độc hại gửi request từ browser. Nếu trang bị XSS, script vẫn có thể thực hiện hành động bằng session cookie vì browser tự gắn cookie vào request phù hợp.
+However, HttpOnly does not stop malicious JavaScript from sending requests from the browser. If a page suffers from XSS, scripts can still perform actions using the session cookie because the browser automatically attaches cookies to matching requests.
 
-Do đó, HttpOnly cần kết hợp với:
+Therefore, HttpOnly must be combined with:
 
-- Output encoding và tránh đưa dữ liệu không tin cậy vào HTML/JavaScript.
-- Content Security Policy phù hợp.
-- Tránh inline script không cần thiết.
-- Kiểm soát dependency JavaScript và third-party script.
-- CSRF protection cho thao tác thay đổi trạng thái.
-- Phân quyền server-side cho từng endpoint.
+- Output encoding and keeping untrusted data out of HTML/JavaScript.
+- An appropriate Content Security Policy.
+- Avoiding unnecessary inline scripts.
+- Auditing JavaScript dependencies and third-party scripts.
+- CSRF protection for state-changing operations.
+- Server-side authorization checks on every endpoint.
 
-Không tắt HttpOnly để JavaScript đọc session ID rồi tự gắn vào header. Nếu frontend cần gọi API, browser tự gửi cookie theo cookie policy; JavaScript không cần biết giá trị session ID.
+Do not disable HttpOnly so JavaScript can read the session ID and manually attach it to headers. When the frontend calls APIs, the browser sends cookies automatically according to cookie policy; JavaScript has no need to know the session ID value.
 
-## 8. Domain và Path: thu hẹp phạm vi cookie
+## 8. Domain and Path: Narrowing Cookie Scope
 
-Nếu không đặt Domain, cookie thường là host-only và chỉ được gửi tới host đã phát nó. Đây thường là lựa chọn an toàn hơn so với đặt Domain rộng cho toàn bộ domain gốc.
+If Domain is omitted, the cookie is normally host-only and sent solely to the host that issued it. This is generally safer than setting a broad Domain covering the entire root domain.
 
-Ví dụ, một cookie host-only cho app.example.com không tự động được gửi tới admin.example.com. Nếu đặt Domain .example.com, nhiều subdomain có thể nhận cookie. Một subdomain yếu hoặc bị chiếm quyền có thể làm tăng rủi ro cookie bị đánh cắp hoặc bị ghi đè.
+For example, a host-only cookie for app.example.com is not automatically sent to admin.example.com. If Domain is set to .example.com, multiple subdomains can receive the cookie. One weak or compromised subdomain can increase the risk of cookie theft or overwriting.
 
-Chỉ đặt Domain khi ứng dụng thật sự cần chia sẻ session giữa subdomain và các subdomain đó có cùng mức tin cậy. Không dùng wildcard domain tùy tiện.
+Set Domain only when the application truly needs to share sessions across subdomains and those subdomains share the same trust level. Never use broad wildcard domains arbitrarily.
 
-Path giới hạn request path mà browser gửi cookie. Tuy nhiên, Path không phải ranh giới bảo mật đáng tin cậy giữa các ứng dụng cùng host. Các ứng dụng trên cùng host có thể có những tương tác phức tạp; không dựa vào Path để cô lập hoàn toàn hai ứng dụng có mức tin cậy khác nhau.
+Path limits the request paths for which the browser sends the cookie. However, Path is not a reliable security boundary between applications on the same host. Applications sharing a host can interact in complex ways; do not rely on Path to isolate two applications with different trust levels.
 
-Với cookie prefix __Host-, bắt buộc Path=/ và không có Domain. Prefix này giúp browser từ chối một số cấu hình cookie yếu, nhưng không thay thế kiểm soát quyền truy cập subdomain và TLS.
+With the __Host- cookie prefix, Path=/ and no Domain are mandatory. This prefix helps browsers reject weak cookie configurations, though it does not replace subdomain access controls and TLS.
 
-## 9. Tránh session ID trong URL và URL rewriting
+## 9. Avoiding Session IDs in URLs and URL Rewriting
 
-Không đưa session ID vào query string hoặc path. Ví dụ không an toàn:
+Never place session IDs in query strings or paths. Unsafe examples:
 
 ~~~text
 https://app.example.com/account?sessionId=abc123
 https://app.example.com/account;jsessionid=abc123
 ~~~
 
-Session ID trong URL có thể bị lộ qua:
+A session ID in a URL can be exposed via:
 
-- Browser history và bookmark.
-- Copy/paste URL vào chat hoặc email.
-- HTTP Referer khi điều hướng sang site khác.
-- Access log của reverse proxy, CDN, WAF và web server.
-- Analytics, monitoring và error tracking.
-- Cache key, screenshot hoặc công cụ hỗ trợ người dùng.
-- Link được gửi qua email hoặc lưu trong hệ thống ticket.
+- Browser history and bookmarks.
+- Copying and pasting URLs into chat or email.
+- HTTP Referer headers when navigating to other sites.
+- Access logs of reverse proxies, CDNs, WAFs, and web servers.
+- Analytics, monitoring, and error tracking.
+- Cache keys, screenshots, or user support tools.
+- Links sent by email or stored in ticketing systems.
 
-Servlet container có thể hỗ trợ URL rewriting để gắn ;jsessionid=... khi cookie không được dùng. Đối với ứng dụng sử dụng session cookie, hãy giới hạn session tracking mode ở COOKIE.
+Servlet containers may support URL rewriting to append ;jsessionid=... when cookies are unavailable. For applications using session cookies, restrict the session tracking mode to COOKIE.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 server:
@@ -244,7 +244,7 @@ server:
       tracking-modes: cookie
 ~~~
 
-Với ứng dụng Servlet tự cấu hình, có thể đặt tracking mode qua ServletContext trước khi servlet được khởi tạo:
+In manually configured Servlet applications, you can set tracking modes via ServletContext before servlet initialization:
 
 ~~~java
 servletContext.setSessionTrackingModes(
@@ -252,49 +252,49 @@ servletContext.setSessionTrackingModes(
 );
 ~~~
 
-Tên property và điểm cấu hình phụ thuộc phiên bản Spring Boot/container. Cần kiểm tra cấu hình runtime và test response để bảo đảm URL không chứa ;jsessionid.
+Exact property names and configuration hooks depend on the Spring Boot/container version. Inspect runtime configuration and test responses to confirm URLs do not contain ;jsessionid.
 
-Spring Session thường dùng CookieHttpSessionIdResolver cho Servlet session. Nếu ứng dụng dùng resolver tùy chỉnh hoặc header resolver, vẫn phải bảo đảm session ID không bị nối vào URL bởi code hoặc thư viện khác.
+Spring Session typically uses CookieHttpSessionIdResolver for Servlet sessions. If the application uses a custom resolver or header resolver, still ensure the session ID is never appended to URLs by other code or libraries.
 
-Không dùng response.encodeURL() để tạo link chứa session ID. Nếu framework/template gọi encodeURL, tracking mode COOKIE giúp ngăn container dùng URL rewriting, nhưng vẫn cần kiểm tra URL cuối cùng được render.
+Do not use response.encodeURL() to construct links containing session IDs. When frameworks/templates invoke encodeURL, tracking mode COOKIE prevents the container from performing URL rewriting, yet you should still verify the final rendered URLs.
 
-## 10. Không truyền session ID qua query, fragment hoặc redirect
+## 10. Do Not Pass Session IDs via Query, Fragment, or Redirect
 
-Query parameter thường được log và lưu trong history. Fragment không gửi tới server theo HTTP request thông thường, nhưng vẫn có thể bị JavaScript, analytics hoặc công cụ browser đọc. Không dùng fragment như một nơi lưu session credential.
+Query parameters are routinely logged and saved in history. Fragments are not sent to the server in standard HTTP requests, yet can still be read by JavaScript, analytics, or browser extensions. Never use fragments as a storage location for session credentials.
 
-Redirect cần giữ nguyên nguyên tắc:
+Redirects must uphold the same rules:
 
-- Không nối session ID vào Location header.
-- Không đưa ID vào returnUrl hoặc continue parameter.
-- Không copy toàn bộ query string từ request lỗi sang URL đăng nhập.
-- Không đưa ID vào deep link hoặc URL callback.
-- Không tạo link có ID để “giữ session” khi browser không nhận cookie.
+- Never append the session ID to the Location header.
+- Never put the ID into returnUrl or continue parameters.
+- Never copy the entire query string from a failed request into the login URL.
+- Never put the ID into deep links or callback URLs.
+- Never generate links with IDs to "preserve a session" when a browser rejects cookies.
 
-Nếu cookie không hoạt động, hãy sửa cookie policy, domain, TLS hoặc browser compatibility. Không fallback sang URL session ID.
+If cookies fail to work, fix cookie policy, domain, TLS, or browser compatibility. Never fall back to URL session IDs.
 
-## 11. Header resolver cho client không dùng browser cookie
+## 11. Header Resolvers for Clients Without Browser Cookies
 
-Spring Session có thể dùng HeaderHttpSessionIdResolver cho một số client API. Khi đó session ID được gửi trong HTTP header thay vì cookie. Đây vẫn là bearer credential.
+Spring Session can use HeaderHttpSessionIdResolver for certain API clients. In that setup, the session ID is transmitted in an HTTP header instead of a cookie. It remains a bearer credential.
 
-Nếu dùng header resolver:
+When using a header resolver:
 
-- Chỉ truyền qua HTTPS.
-- Không đặt ID trong URL.
-- Cấu hình reverse proxy, gateway và APM không log header chứa ID.
-- Không đưa header vào trace baggage hoặc error report.
-- Xác thực quyền và kiểm soát CORS phù hợp.
-- Không chia sẻ header session ID với JavaScript hoặc third-party script không cần thiết.
-- Đảm bảo client lưu và xóa ID an toàn khi logout.
+- Transmit only over HTTPS.
+- Never place the ID in URLs.
+- Configure reverse proxies, gateways, and APMs not to log the ID-bearing header.
+- Never place the header into trace baggage or error reports.
+- Enforce proper authentication and CORS controls.
+- Do not expose the session ID header to JavaScript or unnecessary third-party scripts.
+- Ensure clients store the ID securely and clear it on logout.
 
-Header không tự động an toàn hơn cookie. Cookie có các thuộc tính Secure, HttpOnly và SameSite; header tùy chỉnh cần chính sách tương đương ở client và hạ tầng.
+A header is not automatically safer than a cookie. Cookies provide Secure, HttpOnly, and SameSite flags; custom headers require equivalent safeguards on the client and infrastructure.
 
-Với REST API, cân nhắc bearer access token theo thiết kế OAuth2 thay vì dùng session ID như một token tùy chỉnh. Dù chọn cơ chế nào, không log credential.
+For REST APIs, consider OAuth2 bearer access tokens rather than repurposing session IDs as custom tokens. Regardless of mechanism, never log credentials.
 
-## 12. Session fixation và đổi ID sau xác thực
+## 12. Session Fixation and Rotating IDs After Authentication
 
-Nếu attacker biết trước session ID của một browser rồi nạn nhân đăng nhập trong cùng session, session fixation có thể cho phép attacker dùng lại ID đó. Spring Security có session fixation protection để thay đổi session ID sau khi xác thực thành công.
+If an attacker knows a browser's session ID beforehand and the victim logs into that same session, session fixation can allow the attacker to reuse that ID. Spring Security provides session fixation protection to change the session ID after successful authentication.
 
-Ví dụ cấu hình rõ ràng:
+Explicit configuration example:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -302,28 +302,28 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Chính sách mặc định và cơ chế cụ thể có thể thay đổi theo Servlet version và cấu hình Spring Security. Hãy kiểm tra hành vi của phiên bản đang dùng. Với Spring Session, thao tác đổi ID phải được phản ánh trong repository và cookie mới phải được phát cho browser.
+The default policy and exact mechanism may vary across Servlet versions and Spring Security configurations. Verify behavior for your version. With Spring Session, ID rotation must be reflected in the repository and a new cookie must be issued to the browser.
 
-Kiểm thử:
+Testing:
 
-1. Tạo session trước đăng nhập.
-2. Ghi nhận ID trong test harness, không log ra output.
-3. Đăng nhập thành công.
-4. Xác nhận ID được thay đổi.
-5. Xác nhận ID cũ không còn được chấp nhận theo chính sách.
-6. Xác nhận response phát cookie mới với cùng thuộc tính bảo vệ.
-7. Kiểm tra request tiếp theo sử dụng ID mới.
+1. Create a session before login.
+2. Record the ID inside the test harness without printing it to logs.
+3. Log in successfully.
+4. Confirm the ID changed.
+5. Confirm the old ID is no longer accepted per policy.
+6. Confirm the response issues a new cookie with the same security attributes.
+7. Verify subsequent requests use the new ID.
 
-Không tự tạo session ID bằng UUID trong controller. Để Spring Security và Spring Session quản lý việc đổi ID.
+Do not manually generate session IDs via UUID in controllers. Let Spring Security and Spring Session manage ID rotation.
 
-## 13. Logout phải xóa session phía server và cookie phía browser
+## 13. Logout Must Delete the Server Session and Browser Cookie
 
-Logout cần làm hai việc riêng:
+Logout must perform two distinct actions:
 
-- Invalidate session ở repository để ID cũ không còn trỏ tới session hợp lệ.
-- Gửi Set-Cookie hết hạn để browser ngừng gửi cookie hiện tại.
+- Invalidate the session in the repository so the old ID no longer points to a valid session.
+- Send an expired Set-Cookie so the browser stops sending the current cookie.
 
-Ví dụ:
+Example:
 
 ~~~java
 http.logout(logout -> logout
@@ -333,35 +333,35 @@ http.logout(logout -> logout
 );
 ~~~
 
-Cookie xóa phải khớp tên, Domain và Path của cookie đã phát. Với cookie __Host-SESSION, dùng Path=/ và không có Domain. Nếu serializer dùng cookie khác, cập nhật cấu hình logout tương ứng.
+The deleted cookie must match the name, Domain, and Path of the issued cookie. With __Host-SESSION, use Path=/ and no Domain. If the serializer uses a different cookie, update logout configuration accordingly.
 
-Nếu chỉ xóa cookie phía browser mà không invalidate session, bản sao cookie đã bị đánh cắp có thể vẫn hoạt động. Nếu chỉ invalidate session mà không xóa cookie, browser có thể tiếp tục gửi ID cũ, dẫn tới lookup miss và có thể tạo trải nghiệm lỗi.
+Deleting only the browser cookie without invalidating the session leaves stolen copies of the cookie active. Invalidating only the session without deleting the cookie causes the browser to keep sending the old ID, resulting in lookup misses and potential error experiences.
 
-Với CSRF protection bật, logout thường là POST và cần CSRF token. Không đổi logout thành GET chỉ để dễ dùng; GET không nên thực hiện hành động thay đổi trạng thái.
+With CSRF protection enabled, logout is typically POST and requires a CSRF token. Do not change logout to GET merely for convenience; GET requests should never trigger state-changing actions.
 
-## 14. Tránh lộ cookie trong application log
+## 14. Preventing Cookie Exposure in Application Logs
 
-Request header Cookie chứa session ID. Response header Set-Cookie cũng có thể chứa ID mới. Vì vậy, các kiểu log sau rất nguy hiểm:
+The Cookie request header contains the session ID. The Set-Cookie response header may also contain a new ID. Consequently, the following logging patterns are dangerous:
 
-- Log toàn bộ request/response headers.
-- Log đối tượng HttpServletRequest hoặc ServerHttpRequest bằng toString không kiểm soát.
-- Log exception kèm toàn bộ request.
-- Ghi access log có Cookie hoặc Authorization header.
-- Ghi Set-Cookie vào debug log.
-- Log query string khi ứng dụng từng dùng URL rewriting.
-- Gửi toàn bộ headers vào APM, distributed tracing hoặc error tracking.
+- Logging all request/response headers.
+- Logging HttpServletRequest or ServerHttpRequest objects with uncontrolled toString calls.
+- Logging exceptions bundled with the full request.
+- Writing access logs containing Cookie or Authorization headers.
+- Writing Set-Cookie into debug logs.
+- Logging query strings when the application previously used URL rewriting.
+- Forwarding all headers to APM, distributed tracing, or error tracking.
 
-Thay vào đó:
+Instead:
 
-- Chỉ log method, route template, status, latency và request correlation ID.
-- Cấu hình proxy access log loại bỏ Cookie, Set-Cookie và Authorization.
-- Redact header nhạy cảm ở gateway/APM trước khi dữ liệu rời process.
-- Không thêm session ID vào MDC.
-- Không dùng session ID làm metric label.
-- Không ghi nội dung SecurityContext hoặc thuộc tính session.
-- Kiểm tra log ở cả mức INFO, DEBUG và TRACE.
+- Log only method, route template, status, latency, and request correlation ID.
+- Configure proxy access logs to strip Cookie, Set-Cookie, and Authorization.
+- Redact sensitive headers at the gateway/APM before data leaves the process.
+- Never add session IDs to MDC.
+- Never use session IDs as metric labels.
+- Never log SecurityContext contents or session attributes.
+- Audit logs at INFO, DEBUG, and TRACE levels alike.
 
-Ví dụ log an toàn hơn:
+Safer logging example:
 
 ~~~java
 log.info(
@@ -373,179 +373,179 @@ log.info(
 );
 ~~~
 
-Tránh log raw URL nếu URL có thể chứa query string nhạy cảm. Dùng route template như /orders/{orderId} thay cho toàn bộ URL cụ thể.
+Avoid logging raw URLs if URLs can contain sensitive query strings. Use route templates such as /orders/{orderId} instead of full concrete URLs.
 
-### Có thể dùng fingerprint để tương quan không?
+### Can a Fingerprint Be Used for Correlation?
 
-Nếu có nhu cầu điều tra session qua nhiều log, tốt hơn là dùng request ID hoặc correlation ID. Trong trường hợp bắt buộc cần một fingerprint session, chỉ tạo giá trị HMAC bằng khóa giám sát được bảo vệ, giới hạn thời gian lưu và không ghi raw ID. Fingerprint vẫn là dữ liệu có thể liên kết hoạt động của một người dùng, nên cần chính sách truy cập và retention riêng. Không tạo fingerprint bằng cách hash đơn giản ID rồi coi là vô danh.
+When tracing a session across multiple logs is needed, it is better to use a request ID or correlation ID. In mandatory cases where a session fingerprint is required, generate only an HMAC value using a protected monitoring key, limit retention time, and never log the raw ID. A fingerprint can still link a user's activity, so it requires its own access and retention policy. Never create a fingerprint by simply hashing the ID and treating it as anonymous.
 
-## 15. Reverse proxy và access log
+## 15. Reverse Proxies and Access Logs
 
-Proxy, ingress, CDN và WAF thường ghi access log ở trước ứng dụng. Cần rà soát log format và quy tắc capture:
+Proxies, ingresses, CDNs, and WAFs commonly record access logs in front of the application. Review log formats and capture rules:
 
-- Không log Cookie request header.
-- Không log Set-Cookie response header.
-- Không log Authorization header.
-- Không log full query string nếu có thể chứa credential hoặc dữ liệu cá nhân.
-- Không ghi request body đăng nhập hoặc refresh token.
-- Không gửi raw header sang tracing backend.
-- Không bật chế độ debug capture toàn bộ HTTP traffic trong production.
+- Do not log the Cookie request header.
+- Do not log the Set-Cookie response header.
+- Do not log the Authorization header.
+- Do not log full query strings if they may contain credentials or personal data.
+- Do not capture login or refresh token request bodies.
+- Do not forward raw headers to tracing backends.
+- Never enable full HTTP traffic debug capture in production.
 
-Nếu cần điều tra lỗi cookie, ghi lại thuộc tính cookie như Secure, HttpOnly, SameSite, Path và Domain mà không ghi giá trị cookie. Có thể kiểm tra tên cookie và việc header tồn tại mà không xuất giá trị.
+When troubleshooting cookie issues, log cookie attributes such as Secure, HttpOnly, SameSite, Path, and Domain without logging the cookie value. You can verify the cookie name and header presence without outputting the value.
 
-Log retention, backup log và quyền truy cập log cũng cần được kiểm soát. Một session ID đã hết hạn vẫn có thể hữu ích cho kẻ tấn công nếu log bị truy cập khi session còn hiệu lực hoặc nếu có token khác bị lộ cùng log.
+Log retention, log backups, and log access permissions must also be controlled. Even an expired session ID can aid an attacker if logs are accessed while the session is still active or if other tokens leak in the same log.
 
-## 16. Cookie bảo vệ không thay thế CSRF và XSS defense
+## 16. Protected Cookies Do Not Replace CSRF and XSS Defenses
 
-Các thuộc tính cookie giải quyết các vấn đề khác nhau:
+Cookie attributes solve different problems:
 
-- Secure bảo vệ việc browser gửi cookie qua transport không an toàn.
-- HttpOnly ngăn JavaScript đọc giá trị cookie.
-- SameSite hạn chế một số request cross-site.
-- CSRF token xác nhận request thay đổi trạng thái được tạo từ một luồng hợp lệ.
-- XSS defense ngăn script không tin cậy chạy trong origin ứng dụng.
+- Secure protects against the browser sending cookies over insecure transport.
+- HttpOnly prevents JavaScript from reading the cookie value.
+- SameSite restricts certain cross-site requests.
+- CSRF tokens verify that state-changing requests originate from a legitimate flow.
+- XSS defense stops untrusted scripts from executing in the application origin.
 
-Nếu ứng dụng dùng cookie để xác thực, browser tự gửi cookie theo domain/path/samesite policy. Do đó, các request thay đổi trạng thái cần CSRF protection phù hợp. SameSite là defense-in-depth, không phải lý do mặc định để tắt CSRF.
+When an application uses cookies for authentication, the browser sends cookies automatically per domain/path/samesite rules. Thus, state-changing requests require proper CSRF protection. SameSite is defense-in-depth, not a default excuse to disable CSRF.
 
-HttpOnly cũng không ngăn XSS thực hiện thao tác thay mặt người dùng. Script độc hại có thể gọi fetch tới ứng dụng và browser tự đính kèm cookie. Vì vậy, vẫn cần output encoding, CSP, kiểm soát dependency và kiểm tra authorization server-side.
+HttpOnly also does not stop XSS from performing actions on the user's behalf. Malicious scripts can call fetch against the application and the browser attaches cookies automatically. Therefore, output encoding, CSP, dependency controls, and server-side authorization checks remain essential.
 
-CORS không thay thế CSRF. CORS chủ yếu điều khiển quyền JavaScript đọc response cross-origin; nó không ngăn mọi request cross-site được gửi.
+CORS does not replace CSRF. CORS primarily governs whether JavaScript can read cross-origin responses; it does not prevent all cross-site requests from being sent.
 
-## 17. Bảo vệ kho session và dữ liệu backup
+## 17. Protecting the Session Store and Backup Data
 
-Session ID trong cookie chỉ là một phần của dữ liệu nhạy cảm. Repository có thể lưu SecurityContext, principal, authorities và thuộc tính ứng dụng. Hãy bảo vệ cả kho dữ liệu:
+The session ID in the cookie is only part of the sensitive data. The repository may store SecurityContext, principals, authorities, and application attributes. Protect the entire store:
 
-- Chỉ cho phép ứng dụng và tài khoản quản trị được truy cập Redis/JDBC.
-- Dùng TLS tới Redis và database khi mạng có thể bị nghe lén.
-- Bật xác thực và ACL tối thiểu cho Redis.
-- Dùng tài khoản database riêng, giới hạn quyền trên bảng session.
-- Mã hóa volume, backup và snapshot theo chính sách tổ chức.
-- Không dùng Redis MONITOR hoặc query dump tùy tiện trong production.
-- Không export session payload vào ticket hoặc file hỗ trợ.
-- Đặt retention phù hợp và xác nhận cleanup session hết hạn.
-- Bảo vệ secret kết nối bằng secret manager.
-- Có quy trình rotation credential và xử lý khi nghi ngờ lộ session.
+- Allow only the application and administrative accounts to access Redis/JDBC.
+- Use TLS to Redis and the database whenever network eavesdropping is possible.
+- Enable authentication and least-privilege ACLs on Redis.
+- Use a dedicated database account with restricted permissions on session tables.
+- Encrypt volumes, backups, and snapshots per organizational policy.
+- Do not run Redis MONITOR or arbitrary query dumps in production.
+- Do not export session payloads into tickets or support files.
+- Set appropriate retention and verify cleanup of expired sessions.
+- Protect connection secrets with a secret manager.
+- Maintain credential rotation and incident response procedures for suspected session leaks.
 
-Spring Session không tự động mã hóa mọi thuộc tính session ở tầng ứng dụng chỉ vì repository là Redis hoặc JDBC. Hãy xác minh encryption at rest của hạ tầng và yêu cầu bảo vệ payload. Nếu cần mã hóa thuộc tính ở tầng ứng dụng, thiết kế key management, rotation và khả năng đọc dữ liệu cũ trước khi triển khai.
+Spring Session does not automatically encrypt all session attributes at the application layer merely because the repository is Redis or JDBC. Verify infrastructure encryption at rest and payload protection requirements. If application-layer attribute encryption is required, design key management, rotation, and backward-compatible reading before deployment.
 
-## 18. Kiểm thử cookie và HTTPS
+## 18. Testing Cookies and HTTPS
 
-Một bộ integration test nên kiểm tra header Set-Cookie thực tế, không chỉ kiểm tra bean configuration.
+An integration test suite should verify the actual Set-Cookie header, not just bean configuration.
 
-Các điều kiện cần xác nhận cho production cookie:
+Assertions to confirm for a production cookie:
 
 ~~~http
 Set-Cookie: __Host-SESSION=<redacted>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Giá trị ID phải được che trong test report và log. Các assertion nên kiểm tra:
+The ID value must be masked in test reports and logs. Assertions should verify:
 
-- Tên cookie đúng.
-- Có Secure.
-- Có HttpOnly.
-- SameSite đúng.
-- Path=/ nếu dùng prefix __Host-.
-- Không có Domain nếu dùng prefix __Host-.
-- Cookie được gửi lại trong request HTTPS tiếp theo.
-- Cookie không được browser gửi qua HTTP.
-- Logout phát cookie hết hạn với đúng tên và scope.
-- Login đổi session ID nếu session fixation protection được bật.
+- Correct cookie name.
+- Secure is present.
+- HttpOnly is present.
+- Correct SameSite value.
+- Path=/ when using the __Host- prefix.
+- No Domain attribute when using the __Host- prefix.
+- Cookie is sent back on subsequent HTTPS requests.
+- Cookie is not sent by the browser over HTTP.
+- Logout issues an expired cookie with matching name and scope.
+- Login rotates the session ID when session fixation protection is enabled.
 
-Nếu dùng __Host-SESSION, test cần xác nhận không có Domain attribute. Nếu test chạy HTTP local, browser có thể từ chối cookie Secure hoặc prefix __Host-; dùng HTTPS test server hoặc profile riêng với tên cookie development khác. Không hạ cấu hình production chỉ để test local dễ hơn.
+If using __Host-SESSION, tests must confirm there is no Domain attribute. If tests run locally over HTTP, browsers may reject Secure cookies or the __Host- prefix; use an HTTPS test server or a separate profile with a different development cookie name. Never weaken production configuration just to make local testing easier.
 
-## 19. Kiểm thử URL rewriting và rò rỉ log
+## 19. Testing URL Rewriting and Log Leaks
 
-Các ca kiểm thử:
+Test cases:
 
-| Ca kiểm thử | Hành động | Kết quả cần xác nhận |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Cookie tracking mode | Gọi endpoint có tạo session | URL/Location không có ;jsessionid |
-| Redirect | Đăng nhập và redirect về trang đích | Không có session ID trong Location |
-| Query string | Gửi request với query nhạy cảm giả lập | Log chỉ ghi route template hoặc query đã redacted |
-| Request logging | Gửi Cookie chứa giá trị test | Log không chứa giá trị cookie |
-| Response logging | Tạo session mới | Log không chứa Set-Cookie value |
-| Proxy access log | Đi qua ingress | Cookie/Authorization bị loại khỏi log |
-| Tracing | Bật instrumentation | Không capture session ID hoặc raw Cookie header |
-| Error handling | Gây lỗi có kiểm soát | Error report không chứa request headers nhạy cảm |
-| Logout | Invalidate session | Repository không còn session và cookie được hết hạn |
+| Cookie tracking mode | Call endpoint that creates a session | URL/Location contains no ;jsessionid |
+| Redirect | Log in and redirect to target page | No session ID in Location |
+| Query string | Send request with simulated sensitive query | Logs record only route template or redacted query |
+| Request logging | Send Cookie with test value | Logs do not contain the cookie value |
+| Response logging | Create new session | Logs do not contain Set-Cookie value |
+| Proxy access log | Route through ingress | Cookie/Authorization stripped from logs |
+| Tracing | Enable instrumentation | Does not capture session ID or raw Cookie header |
+| Error handling | Trigger controlled error | Error report contains no sensitive request headers |
+| Logout | Invalidate session | Repository removes session and cookie is expired |
 
-Dùng một chuỗi giả lập như test-session-secret-DO-NOT-LOG trong test để tìm kiếm log output. Không dùng session ID của người dùng thật để kiểm thử redaction.
+Use a synthetic sentinel string such as test-session-secret-DO-NOT-LOG in tests to scan log output. Never use real user session IDs to test redaction.
 
-Nếu log nằm ở nhiều hệ thống, test hoặc audit cấu hình ở từng lớp: reverse proxy, application logger, APM agent, tracing collector và error reporting. Việc che log trong ứng dụng không tự động che access log của ingress.
+When logs span multiple systems, test or audit configuration at every layer: reverse proxy, application logger, APM agent, tracing collector, and error reporting. Masking logs inside the application does not automatically scrub ingress access logs.
 
-## 20. Kiểm thử proxy headers và TLS termination
+## 20. Testing Proxy Headers and TLS Termination
 
-Trong môi trường staging, kiểm thử cả request hợp lệ và header giả mạo:
+In staging environments, test both legitimate requests and spoofed headers:
 
-1. Gửi HTTPS request qua ingress.
-2. Xác nhận ứng dụng nhìn thấy scheme/secure state đúng theo cấu hình.
-3. Xác nhận Set-Cookie có Secure.
-4. Gửi request HTTP tới endpoint công khai và xác nhận chuyển hướng/không xử lý session theo policy.
-5. Gửi X-Forwarded-Proto giả từ client trực tiếp nếu có đường truy cập test.
-6. Xác nhận proxy xóa header giả và đặt giá trị đúng.
-7. Xác nhận ứng dụng không chấp nhận forwarded header từ nguồn không tin cậy.
-8. Kiểm tra redirect không tạo URL HTTP hoặc host do client giả mạo.
+1. Send an HTTPS request through the ingress.
+2. Verify the application observes the configured scheme/secure state accurately.
+3. Verify Set-Cookie includes Secure.
+4. Send an HTTP request to a public endpoint and verify redirect/non-session behavior per policy.
+5. Send a spoofed X-Forwarded-Proto directly from a client if a test path exists.
+6. Verify the proxy strips the spoofed header and sets the true value.
+7. Verify the application rejects forwarded headers from untrusted sources.
+8. Verify redirects never generate HTTP URLs or client-spoofed hosts.
 
-Không mở cổng ứng dụng nội bộ ra Internet để test forwarded headers. Thực hiện trong mạng staging được kiểm soát.
+Never expose internal application ports to the Internet to test forwarded headers. Perform tests within a controlled staging network.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Cookie production thiếu Secure | App nhận request nội bộ HTTP và serializer suy ra từ request | Cấu hình Secure=true và kiểm tra TLS/proxy |
-| Browser không lưu cookie __Host- | Thiếu Secure, Path không phải / hoặc có Domain | Sửa cookie attributes |
-| SSO callback mất session | SameSite=Strict hoặc cookie policy không phù hợp | Kiểm thử flow và chọn SameSite phù hợp |
-| Cookie gửi tới subdomain không cần thiết | Domain đặt quá rộng | Dùng host-only cookie nếu có thể |
-| Session ID xuất hiện trong URL | URL rewriting hoặc code tự nối ID | Chỉ cho tracking mode COOKIE và bỏ code đó |
-| Logout nhưng cookie vẫn xuất hiện | Xóa cookie sai Path/Domain/name | Đồng bộ cookie deletion scope |
-| Log chứa session ID | Log toàn header hoặc raw URL | Redact ở app, proxy, APM và trace |
-| HttpOnly bật nhưng vẫn có hành động trái phép | XSS vẫn gửi request với cookie tự động | Sửa XSS, giữ CSRF và authorization |
-| SameSite=None nhưng browser bỏ cookie | Thiếu Secure hoặc browser policy | Dùng HTTPS và test browser thực |
-| Ứng dụng tin X-Forwarded-Proto giả | Proxy không xóa header đầu vào hoặc app trust mọi nguồn | Chỉ tin proxy được kiểm soát |
-| Session bị chiếm dụng sau login | Không đổi ID sau xác thực | Bật và test session fixation protection |
+| Production cookie missing Secure | App receives internal HTTP and serializer infers from request | Configure Secure=true and check TLS/proxy |
+| Browser does not store __Host- cookie | Missing Secure, Path not /, or Domain present | Fix cookie attributes |
+| SSO callback loses session | SameSite=Strict or incompatible cookie policy | Test flow and select appropriate SameSite |
+| Cookie sent to unintended subdomains | Domain set too broadly | Use host-only cookies whenever possible |
+| Session ID appears in URL | URL rewriting or custom code appending ID | Restrict tracking mode to COOKIE and remove custom code |
+| Cookie persists after logout | Deletion uses wrong Path/Domain/name | Align cookie deletion scope |
+| Logs contain session ID | Full headers or raw URLs logged | Redact across app, proxy, APM, and traces |
+| HttpOnly enabled yet unauthorized actions occur | XSS still sends requests with automatic cookies | Fix XSS, enforce CSRF and authorization |
+| SameSite=None yet browser drops cookie | Missing Secure or browser policy | Use HTTPS and test in real browsers |
+| App trusts spoofed X-Forwarded-Proto | Proxy fails to strip inbound header or app trusts any source | Trust only controlled proxies |
+| Session hijacked after login | ID not rotated after authentication | Enable and test session fixation protection |
 
-## 22. Checklist triển khai an toàn
+## 22. Secure Deployment Checklist
 
-Trước khi phát hành Spring Session:
+Before releasing Spring Session:
 
-- Toàn bộ luồng đăng nhập và session dùng HTTPS.
-- Session cookie có Secure và HttpOnly.
-- SameSite được chọn theo luồng ứng dụng; None luôn đi cùng Secure.
-- Domain được bỏ nếu không cần chia sẻ subdomain.
-- Cookie Path và tên cookie được thống nhất giữa phát hành và logout.
-- Nếu dùng __Host-, cookie có Secure, Path=/ và không có Domain.
-- Proxy chỉ đặt forwarded headers từ nguồn tin cậy.
-- TLS nội bộ và TLS tới Redis/JDBC được đánh giá theo threat model.
-- HSTS chỉ bật với max-age và includeSubDomains phù hợp.
-- Servlet tracking mode giới hạn ở COOKIE.
-- Không có session ID trong URL, query string, redirect hoặc fragment.
-- Session fixation protection được bật và kiểm thử.
-- Logout invalidate session ở repository và hết hạn cookie đúng scope.
-- CSRF vẫn được bảo vệ khi xác thực bằng cookie.
-- XSS defense không dựa riêng vào HttpOnly.
-- Cookie, Authorization và Set-Cookie được redacted ở application log, proxy, APM và tracing.
-- Metric không chứa session ID hoặc principal có định danh.
-- Redis/JDBC, backup và snapshot được phân quyền/mã hóa phù hợp.
-- Có integration test cho HTTPS, cookie flags, proxy headers, URL rewriting và log redaction.
+- All login and session flows use HTTPS.
+- Session cookies have Secure and HttpOnly.
+- SameSite is selected per application flow; None is always paired with Secure.
+- Domain is omitted unless subdomain sharing is required.
+- Cookie Path and cookie name match across issuance and logout.
+- If using __Host-, cookie has Secure, Path=/, and no Domain.
+- Proxies accept/set forwarded headers only from trusted sources.
+- Internal TLS and TLS to Redis/JDBC are evaluated against the threat model.
+- HSTS is enabled only with appropriate max-age and includeSubDomains.
+- Servlet tracking mode is restricted to COOKIE.
+- No session IDs appear in URLs, query strings, redirects, or fragments.
+- Session fixation protection is enabled and tested.
+- Logout invalidates the session in the repository and expires the cookie with matching scope.
+- CSRF remains protected when authenticating via cookies.
+- XSS defenses do not rely solely on HttpOnly.
+- Cookie, Authorization, and Set-Cookie are redacted in application logs, proxies, APM, and tracing.
+- Metrics contain no session IDs or identifying principals.
+- Redis/JDBC, backups, and snapshots have appropriate access controls and encryption.
+- Integration tests cover HTTPS, cookie flags, proxy headers, URL rewriting, and log redaction.
 
-## 23. Quy tắc xử lý khi nghi ngờ session ID bị lộ
+## 23. Protocol When Session ID Exposure Is Suspected
 
-Nếu phát hiện session ID xuất hiện trong URL, log hoặc hệ thống bên thứ ba, hãy coi đó là credential có khả năng bị lộ:
+If a session ID is discovered in URLs, logs, or third-party systems, treat it as a potentially compromised credential:
 
-1. Xác định phạm vi log, URL, trace và thời gian dữ liệu đã bị lưu.
-2. Xác định session còn hiệu lực hay đã hết hạn.
-3. Thu hồi session bị ảnh hưởng trong repository.
-4. Xóa hoặc hạn chế quyền truy cập log chứa ID theo quy trình lưu trữ.
-5. Kiểm tra truy cập bất thường và các request dùng session liên quan.
-6. Xoay credential hoặc refresh token liên quan nếu có nguy cơ bị lộ cùng session.
-7. Sửa cấu hình redaction/URL trước khi mở lại luồng.
-8. Ghi nhận incident theo quy trình bảo mật của tổ chức.
+1. Determine the scope of logs, URLs, traces, and the duration of exposure.
+2. Determine whether the affected sessions are still active or already expired.
+3. Revoke affected sessions in the repository.
+4. Purge or restrict access to logs containing IDs per retention policies.
+5. Audit for anomalous access and requests using the affected sessions.
+6. Rotate related credentials or refresh tokens if there is risk they were exposed alongside the session.
+7. Fix redaction/URL configuration before reopening the flow.
+8. Record the incident following organizational security procedures.
 
-Không chỉ đổi tên cookie hoặc xóa URL khỏi browser history rồi coi sự cố đã kết thúc. Nếu session vẫn còn hợp lệ, bản sao ID ở log hoặc hệ thống khác có thể tiếp tục được dùng.
+Do not merely rename the cookie or clear browser history and consider the incident closed. If the session remains valid, copies of the ID in logs or external systems can still be exploited.
 
-HTTPS, cookie attributes và log redaction tạo thành một chuỗi bảo vệ. TLS bảo vệ đường truyền; Secure, HttpOnly và SameSite điều khiển browser; host-only scope giảm chia sẻ không cần thiết; URL tracking mode ngăn session ID bị nối vào URL; còn redaction giữ credential khỏi log, trace và APM. Kết hợp các lớp này với CSRF, XSS defense, session fixation protection và repository access control giúp Spring Session an toàn hơn khi chạy qua proxy và nhiều instance.
+HTTPS, cookie attributes, and log redaction form a connected chain of defense. TLS protects transport; Secure, HttpOnly, and SameSite govern browser handling; host-only scoping reduces unnecessary sharing; COOKIE tracking mode stops session IDs from being appended to URLs; and redaction keeps credentials out of logs, traces, and APM. Combining these layers with CSRF, XSS defenses, session fixation protection, and repository access control makes Spring Session safer when running behind proxies and across multiple instances.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Spring Session — CookieSerializer API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/CookieSerializer.html)
@@ -555,4 +555,3 @@ HTTPS, cookie attributes và log redaction tạo thành một chuỗi bảo vệ
 - [Spring Boot — Forwarded Headers](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server)
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-

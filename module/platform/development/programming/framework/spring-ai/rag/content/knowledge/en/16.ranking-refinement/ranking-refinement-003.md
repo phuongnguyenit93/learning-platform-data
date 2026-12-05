@@ -1,105 +1,105 @@
-# Tích hợp mô hình reranker qua post-processor phù hợp
+# Integrating a Reranker Model via an Appropriate Post-Processor
 
-Trong Retrieval-Augmented Generation (RAG), vector search thường được dùng để tìm một tập ứng viên có khả năng liên quan đến câu hỏi. Tuy nhiên, độ gần giữa hai embedding không luôn phản ánh việc một đoạn văn có thực sự trả lời câu hỏi hay không. Một đoạn có thể cùng chủ đề nhưng thiếu con số, điều kiện hoặc bước xử lý mà người dùng cần. Reranker đánh giá lại các ứng viên theo truy vấn cụ thể rồi sắp xếp chúng trước khi đưa vào context cho mô hình sinh.
+In Retrieval-Augmented Generation (RAG), vector search is commonly used to find a set of candidates potentially relevant to a question. However, proximity between two embeddings does not always reflect whether a passage actually answers the question. A passage may share the same topic yet lack the numbers, conditions, or steps the user needs. A reranker re-evaluates candidates against the specific query and reorders them before placing them into the context for the generation model.
 
-Trong **SPRING_AI_RAG**, điểm tích hợp phù hợp của reranker là giai đoạn post-retrieval. Spring AI cung cấp **DocumentPostProcessor** để nhận truy vấn cùng danh sách Document đã truy xuất và xử lý chúng trước bước tạo context. Một reranker có thể được kết nối qua abstraction này, giúp thay đổi nhà cung cấp hoặc mô hình mà không phải viết lại toàn bộ pipeline.
+In **SPRING_AI_RAG**, the appropriate integration point for a reranker is the post-retrieval stage. Spring AI provides **DocumentPostProcessor** to receive the query along with the retrieved `Document` list and process them before the context-building step. A reranker can be plugged in through this abstraction, allowing you to swap providers or models without rewriting the entire pipeline.
 
-Bài học tập trung vào cách chọn reranker, kết nối nó qua post-processor, bảo toàn metadata và nguồn, kiểm soát chi phí, xử lý lỗi và đánh giá tác động của bước xếp hạng lại.
+This lesson focuses on choosing a reranker, wiring it through a post-processor, preserving metadata and sources, controlling cost, handling errors, and evaluating the impact of reranking.
 
-## 1. Reranking giải quyết vấn đề nào?
+## 1. What Problem Does Reranking Solve?
 
-Retriever và reranker thực hiện hai nhiệm vụ khác nhau:
+A retriever and a reranker perform two different tasks:
 
-- **Retriever** tìm ứng viên trên một kho dữ liệu lớn. Vector search thường ưu tiên tốc độ và độ bao phủ, lấy một số lượng kết quả có khả năng liên quan.
-- **Reranker** xem xét từng ứng viên trong mối quan hệ với câu hỏi cụ thể, chấm điểm hoặc xếp hạng lại để chọn các đoạn hữu ích nhất.
+- **Retriever** searches for candidates over a large data store. Vector search typically prioritizes speed and coverage, fetching a set of potentially relevant results.
+- **Reranker** examines each candidate in relation to the specific question, scoring or reordering them to select the most useful passages.
 
-Ví dụ, người dùng hỏi:
+For example, a user asks:
 
 ~~~text
-Khoản chi vượt hạn mức của trưởng phòng phải chuyển cho ai phê duyệt?
+Who must approve expenses that exceed a department manager's limit?
 ~~~
 
-Vector search có thể trả về các đoạn:
+Vector search might return these passages:
 
-| Ứng viên | Nội dung tóm tắt | Mức liên quan theo chủ đề |
+| Candidate | Summary content | Topical relevance |
 |---|---|---|
-| D1 | Mô tả vai trò và trách nhiệm của trưởng phòng | Cao |
-| D2 | Hạn mức chi phí của trưởng phòng và cấp phê duyệt tiếp theo | Cao |
-| D3 | Quy trình lập đề nghị mua hàng | Trung bình |
-| D4 | Quy trình thanh toán và hoàn ứng | Trung bình |
-| D5 | Quy định phân quyền truy cập hệ thống | Thấp |
+| D1 | Description of the department manager's role and responsibilities | High |
+| D2 | Department manager's expense limit and next approval level | High |
+| D3 | Purchase requisition creation procedure | Medium |
+| D4 | Payment and reimbursement procedure | Medium |
+| D5 | System access control regulations | Low |
 
-D1 có thể rất gần về ngữ nghĩa với câu hỏi vì nhắc đến trưởng phòng, nhưng không chứa câu trả lời về cấp phê duyệt tiếp theo. D2 có thể là bằng chứng trực tiếp hơn dù điểm vector ban đầu thấp hơn D1.
+D1 may be semantically very close to the question because it mentions the department manager, yet it lacks the answer about the next approval level. D2 may be much more direct evidence even if its initial vector score is lower than D1's.
 
-Reranker đánh giá khả năng từng đoạn hỗ trợ câu hỏi, sau đó có thể đưa D2 lên đầu. Mô hình sinh nhận context đã được sắp xếp tốt hơn, giảm khả năng bị phân tán bởi những đoạn chỉ cùng chủ đề.
+A reranker evaluates how well each passage supports the question and can promote D2 to the top. The generation model receives better-ordered context, reducing the chance of being distracted by passages that are merely on-topic.
 
-Reranking không thay thế retrieval. Nếu retriever không đưa được đoạn đúng vào tập ứng viên, reranker không thể xếp hạng một tài liệu mà nó chưa nhận được.
+Reranking does not replace retrieval. If the retriever fails to place the right passage into the candidate set, the reranker cannot rank a document it never received.
 
-## 2. Phân biệt similarity search và reranking
+## 2. Distinguishing Similarity Search and Reranking
 
-Vector search và reranking có thể dùng những mô hình và thang điểm khác nhau.
+Vector search and reranking can use different models and score scales.
 
-| Tiêu chí | Vector retrieval | Reranking |
+| Criterion | Vector retrieval | Reranking |
 |---|---|---|
-| Đầu vào | Query vector và vector tài liệu | Câu hỏi cùng nội dung từng ứng viên |
-| Phạm vi | Toàn bộ index hoặc một tập lớn | Tập ứng viên đã truy xuất |
-| Mục tiêu | Tìm nhanh các ứng viên có khả năng liên quan | Đánh giá mức hữu ích của từng ứng viên với câu hỏi |
-| Mô hình thường gặp | Bi-encoder embedding | Cross-encoder, rerank API hoặc decision model |
-| Chi phí mỗi request | Thường thấp hơn khi tìm kiếm trên index | Cao hơn vì phải chấm điểm nhiều cặp query-document |
-| Kết quả | Tập ứng viên và điểm similarity | Thứ tự mới, điểm rerank hoặc tập đã lọc |
+| Input | Query vector and document vectors | Question together with each candidate's content |
+| Scope | Entire index or a large subset | Retrieved candidate set |
+| Goal | Quickly find potentially relevant candidates | Evaluate each candidate's usefulness for the question |
+| Common models | Bi-encoder embedding | Cross-encoder, rerank API, or decision model |
+| Per-request cost | Usually lower when searching an index | Higher due to scoring many query-document pairs |
+| Output | Candidate set and similarity scores | New order, rerank scores, or filtered set |
 
-Một bi-encoder tạo embedding cho query và document riêng biệt, vì vậy vector tài liệu có thể được tính trước và lưu trong index. Khi truy vấn, hệ thống chỉ cần tạo embedding cho câu hỏi rồi tìm kiếm gần nhất.
+A bi-encoder produces embeddings for the query and documents separately, so document vectors can be precomputed and stored in an index. At query time, the system only embeds the question and performs nearest-neighbor search.
 
-Cross-encoder nhận câu hỏi và nội dung ứng viên cùng lúc. Mô hình có thể xem xét tương tác giữa các token trong hai phần để ước lượng mức liên quan. Đổi lại, nó thường cần xử lý từng cặp query-document và không phù hợp để quét toàn bộ kho dữ liệu lớn trong mỗi request.
+A cross-encoder takes the question and candidate content simultaneously. The model can inspect token-level interactions across both parts to estimate relevance. In exchange, it typically processes each query-document pair and is unsuitable for scanning an entire large corpus on every request.
 
-Một số dịch vụ cung cấp API rerank chuyên dụng. Chúng nhận query cùng danh sách văn bản và trả về thứ hạng hoặc điểm. Decision model có thể đưa ra câu trả lời có cấu trúc, chẳng hạn xác suất một đoạn có thể trả lời câu hỏi. Các cách triển khai khác nhau nhưng đều có thể được bọc bằng **DocumentPostProcessor**.
+Some services provide dedicated rerank APIs. They accept a query and a list of texts and return ranks or scores. A decision model can produce structured answers, such as the probability that a passage can answer the question. Implementations differ, yet all can be wrapped with **DocumentPostProcessor**.
 
-Không nên so sánh trực tiếp điểm similarity của vector store với điểm reranker như thể chúng cùng thang đo. Điểm số có ý nghĩa theo mô hình và cách hiệu chỉnh riêng.
+Do not directly compare vector store similarity scores with reranker scores as if they shared the same scale. Scores carry meaning specific to their model and calibration.
 
-## 3. Vị trí của reranker trong pipeline RAG
+## 3. Position of the Reranker in the RAG Pipeline
 
-Reranker nên chạy sau retrieval, khi hệ thống đã có một tập ứng viên đủ rộng, và trước khi dựng context cho mô hình sinh.
+The reranker should run after retrieval, once the system has a sufficiently broad candidate set, and before building context for the generation model.
 
 ~~~text
-Câu hỏi người dùng
+User query
        |
        v
-Xác thực và tạo security context
+Authenticate and build security context
        |
        v
-Biến đổi truy vấn (nếu cần)
+Query transformation (if needed)
        |
        v
 Retriever / VectorStore
        |
        v
-Tập ứng viên ban đầu (top K rộng)
+Initial candidate set (broad top K)
        |
        v
-Lọc ACL và phạm vi dữ liệu
+ACL and data-scope filtering
        |
        v
 Post-processors
-  - lọc nội dung không phù hợp
-  - rerank theo query-document
-  - chọn top N / giới hạn context
+  - filter unsuitable content
+  - rerank by query-document
+  - select top N / enforce context limits
        |
        v
-Dựng context và nguồn trích dẫn
+Build context and citations
        |
        v
-LLM tạo câu trả lời
+LLM generates answer
 ~~~
 
-Thứ tự cụ thể của các post-processor phụ thuộc mục tiêu. Nếu có bộ lọc để phát hiện nội dung không phù hợp hoặc prompt injection, nên chạy bộ lọc trước reranker để nội dung bị đánh dấu không an toàn không được đưa vào prompt đánh giá của reranker.
+The exact order of post-processors depends on the objective. If there is a filter to detect unsuitable content or prompt injection, run the filter before the reranker so content flagged as unsafe is not fed into the reranker's evaluation prompt.
 
-Bộ lọc ACL phải được áp dụng trước khi gửi nội dung cho bất kỳ mô hình hoặc dịch vụ bên ngoài nào. Reranker có thể nhận văn bản tài liệu; do đó, một đoạn người dùng không có quyền xem cũng không được gửi sang reranker rồi mới lọc ở bước sau.
+ACL filtering must be applied before sending content to any external model or service. A reranker can inspect document text; therefore, a passage the user is not authorized to view must never be sent to the reranker and filtered only afterward.
 
-## 4. DocumentPostProcessor trong Spring AI
+## 4. DocumentPostProcessor in Spring AI
 
-Trong kiến trúc Modular RAG, **DocumentPostProcessor** là điểm mở rộng cho bước xử lý tài liệu sau retrieval. Hợp đồng của nó nhận một **Query** và danh sách **Document**, sau đó trả về danh sách Document đã xử lý.
+In Modular RAG architecture, **DocumentPostProcessor** is the extension point for processing documents after retrieval. Its contract accepts a **Query** and a list of **Document** objects, then returns the processed list of `Document` objects.
 
-Về khái niệm:
+Conceptually:
 
 ~~~java
 public interface DocumentPostProcessor {
@@ -107,37 +107,37 @@ public interface DocumentPostProcessor {
 }
 ~~~
 
-Trong Spring AI, interface này cũng tích hợp với **BiFunction<Query, List<Document>, List<Document>>**. Ứng dụng có thể dùng post-processor để:
+In Spring AI, this interface also integrates with **BiFunction<Query, List<Document>, List<Document>>**. An application can use a post-processor to:
 
-- Sắp xếp lại Document theo mức liên quan.
-- Loại tài liệu không đáp ứng điều kiện.
-- Loại nội dung trùng hoặc dư thừa.
-- Rút gọn nội dung để giảm nhiễu.
-- Giới hạn số Document hoặc lượng context được chuyển sang generation.
+- Reorder `Document` objects by relevance.
+- Remove documents that do not meet criteria.
+- Remove duplicate or redundant content.
+- Condense content to reduce noise.
+- Limit the number of `Document` objects or the amount of context passed to generation.
 
-Điểm quan trọng là post-processor nhận cả query và các Document. Reranker cần query để đánh giá từng đoạn theo đúng nhu cầu hiện tại. Chỉ sắp xếp theo metadata như ngày cập nhật hoặc độ phổ biến là một kiểu ranking khác; nó không thay thế đánh giá liên quan theo query.
+A key point is that the post-processor receives both the query and the `Document` objects. A reranker needs the query to evaluate each passage against the current need. Sorting solely by metadata such as update date or popularity is a different kind of ranking; it does not replace query-based relevance evaluation.
 
-## 5. Chọn loại reranker phù hợp
+## 5. Choosing the Right Reranker Type
 
-Không phải mọi reranker đều có cùng đặc tính. Lựa chọn nên dựa trên ngôn ngữ, độ dài chunk, số ứng viên, hạ tầng triển khai, yêu cầu dữ liệu và ngân sách.
+Not all rerankers share the same characteristics. Selection should be based on language, chunk length, candidate count, deployment infrastructure, data requirements, and budget.
 
-| Loại reranker | Cách hoạt động | Phù hợp khi | Điểm cần cân nhắc |
+| Reranker type | How it works | Suitable when | Considerations |
 |---|---|---|---|
-| Cross-encoder | Đọc query và passage cùng lúc, tạo điểm liên quan | Cần xếp hạng ngữ nghĩa chi tiết | Tốn tài nguyên hơn embedding search; cần kiểm tra giới hạn token |
-| Hosted rerank API | Gửi query và danh sách văn bản tới dịch vụ nhà cung cấp | Muốn triển khai nhanh, không tự vận hành model | Chi phí theo request/token, dữ liệu rời khỏi hạ tầng và giới hạn rate |
-| Local reranker | Chạy model trên máy chủ hoặc thiết bị của ứng dụng | Cần kiểm soát dữ liệu hoặc tối ưu chi phí ở lưu lượng lớn | Quản lý model, RAM/VRAM, throughput và phiên bản |
-| Decision model | Đánh giá một câu hỏi có cấu trúc cho từng passage, ví dụ “đoạn này có trả lời query không?” | Muốn một quyết định có cấu trúc và ngưỡng rõ | Có thể cần một lần gọi cho mỗi ứng viên; kết quả vẫn có sai số |
-| Rule-based reranker | Kết hợp độ mới, nguồn, loại tài liệu và quy tắc nghiệp vụ | Có tín hiệu metadata đáng tin cậy | Khó đánh giá ý nghĩa ngữ cảnh nếu chỉ dựa trên metadata |
+| Cross-encoder | Reads query and passage together, produces relevance score | Detailed semantic ranking is needed | More resource-intensive than embedding search; check token limits |
+| Hosted rerank API | Sends query and text list to a provider service | Fast rollout is desired without operating models | Cost per request/token, data leaves infrastructure, and rate limits |
+| Local reranker | Runs model on the application's server or device | Data control or cost optimization at high volume is needed | Managing models, RAM/VRAM, throughput, and versions |
+| Decision model | Evaluates a structured question per passage, e.g., "does this passage answer the query?" | Structured decisions and clear thresholds are wanted | May require one call per candidate; predictions still carry error |
+| Rule-based reranker | Combines freshness, source, document type, and business rules | Reliable metadata signals are available | Hard to judge contextual meaning from metadata alone |
 
-Có thể kết hợp các tín hiệu. Ví dụ, reranker đánh giá liên quan ngữ nghĩa, sau đó ứng dụng áp dụng quy tắc ưu tiên tài liệu chính thức và phiên bản hiện hành. Cần giữ riêng từng thành phần điểm để biết tài liệu được xếp hạng cao do lý do nào.
+Signals can be combined. For example, a reranker scores semantic relevance, and then the application applies rules favoring official documents and current versions. Keep each score component separate so you know why a document ranked high.
 
-Không nên đưa trọng số tùy ý vào một công thức tổng hợp trước khi có tập đánh giá. Nếu kết hợp điểm model, độ mới và authority, cần chuẩn hóa thang điểm và kiểm tra xem việc kết hợp có cải thiện nDCG, citation correctness hoặc chất lượng câu trả lời hay không.
+Do not plug arbitrary weights into a composite formula before having an evaluation set. When combining model score, freshness, and authority, normalize scales and verify whether the combination improves nDCG, citation correctness, or answer quality.
 
-## 6. Tích hợp DecisionDocumentReranker trong Spring AI 2.1
+## 6. Integrating DecisionDocumentReranker in Spring AI 2.1
 
-Từ Spring AI 2.1.0, Decision Model API cung cấp cách biểu diễn các quyết định có tập kết quả xác định, như yes/no, lựa chọn hoặc thang điểm. **DecisionDocumentReranker** sử dụng decision model để đánh giá từng Document theo câu hỏi: passage này có thể trả lời query hay không?
+Starting in Spring AI 2.1.0, the Decision Model API provides a way to express decisions with a defined set of outcomes, such as yes/no, choices, or scores. **DecisionDocumentReranker** uses a decision model to evaluate each `Document` against the question: can this passage answer the query?
 
-Ví dụ cấu hình post-processor:
+Example post-processor configuration:
 
 ~~~java
 DocumentPostProcessor reranker =
@@ -149,19 +149,19 @@ DocumentPostProcessor reranker =
         .build();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **decisionModel** là bean DecisionModel được cấu hình từ provider tương ứng.
-- **topK(5)** giữ tối đa năm Document sau khi xếp hạng.
-- **minimumScore** đặt ngưỡng tối thiểu theo thang điểm mà decision model trả về.
-- **timeout** giới hạn thời gian chờ cho công việc đánh giá.
-- **concurrency** giới hạn số đánh giá đồng thời theo cấu hình của component.
+- **decisionModel** is a `DecisionModel` bean configured from the corresponding provider.
+- **topK(5)** retains at most five `Document` objects after ranking.
+- **minimumScore** sets the minimum threshold on the score scale returned by the decision model.
+- **timeout** bounds the wait time for the evaluation work.
+- **concurrency** limits simultaneous evaluations according to the component's configuration.
 
-Giá trị 0.45 chỉ là ví dụ cấu hình, không phải ngưỡng đúng cho mọi model. Cần hiệu chỉnh trên tập câu hỏi và tài liệu thực tế. Một số provider có cách hiệu chỉnh xác suất khác nhau; không mặc định điểm của hai model có thể so sánh trực tiếp.
+The value 0.45 is a configuration example only, not a universal threshold for every model. Calibrate on real questions and documents. Different providers calibrate probabilities differently; do not assume scores from two models can be compared directly.
 
-### Đưa post-processor vào RetrievalAugmentationAdvisor
+### Adding the Post-Processor to RetrievalAugmentationAdvisor
 
-Ví dụ dưới đây lấy một tập ứng viên rộng hơn rồi dùng reranker chọn các đoạn tốt nhất:
+The example below fetches a broader candidate set and then uses the reranker to select the best passages:
 
 ~~~java
 @Bean
@@ -188,11 +188,11 @@ RetrievalAugmentationAdvisor ragAdvisor(
 }
 ~~~
 
-Đây là ví dụ cho Spring AI 2.1.0 trở lên, dùng **spring-ai-rag** và một provider có hỗ trợ **DecisionModel**. Cấu hình provider, starter và model cụ thể phụ thuộc môi trường triển khai. Nếu dự án đang ở phiên bản Spring AI cũ hơn, có thể triển khai một **DocumentPostProcessor** tùy chỉnh hoặc dùng adapter tương thích của nhà cung cấp reranker.
+This example targets Spring AI 2.1.0+, using **spring-ai-rag** and a provider supporting **DecisionModel**. Specific provider, starter, and model configuration depends on the deployment environment. If the project is on an older Spring AI version, you can implement a custom **DocumentPostProcessor** or use a compatible provider reranker adapter.
 
-### Kết hợp bộ lọc trước reranker
+### Combining a Filter Before the Reranker
 
-Nếu ứng dụng cần sàng lọc nội dung trước khi gửi passage vào bước đánh giá, có thể nối nhiều post-processor theo thứ tự:
+If the application needs to screen content before sending passages to the evaluation step, multiple post-processors can be chained in order:
 
 ~~~java
 return RetrievalAugmentationAdvisor.builder()
@@ -206,13 +206,13 @@ return RetrievalAugmentationAdvisor.builder()
     .build();
 ~~~
 
-Bộ lọc được thực hiện trước; reranker chỉ đánh giá các Document còn lại. Điều này có thể giảm số lần gọi model và tránh đưa một số nội dung không phù hợp vào prompt đánh giá. ACL và quyền truy cập vẫn cần được thực thi độc lập ở bước retrieval.
+The filter runs first; the reranker evaluates only the remaining `Document` objects. This can reduce model calls and keep unsuitable content out of the evaluation prompt. ACLs and access permissions must still be enforced independently at retrieval.
 
-## 7. Dùng adapter cho reranker của nhà cung cấp
+## 7. Using an Adapter for a Provider Reranker
 
-Nếu nhà cung cấp có API rerank riêng nhưng chưa có post-processor tích hợp sẵn, ứng dụng có thể tạo adapter thực thi **DocumentPostProcessor**. Adapter chịu trách nhiệm chuyển query và danh sách passage sang định dạng provider, nhận thứ hạng trả về, rồi ánh xạ kết quả về các Document ban đầu.
+If a provider exposes its own rerank API without a built-in post-processor, the application can create an adapter implementing **DocumentPostProcessor**. The adapter converts the query and passage list to the provider's format, receives the returned ranking, and maps results back to the original `Document` objects.
 
-Một contract phía ứng dụng có thể định nghĩa:
+An application-side contract can be defined as:
 
 ~~~java
 public interface RerankClient {
@@ -222,9 +222,9 @@ public interface RerankClient {
 public record RerankResult(int index, double relevanceScore) {}
 ~~~
 
-**index** là vị trí passage trong danh sách gửi tới provider. Dùng chỉ số hoặc ID ổn định để ánh xạ kết quả sẽ an toàn hơn việc tìm lại Document theo nội dung đã được chuẩn hóa hoặc cắt ngắn.
+**index** is the position of the passage in the list sent to the provider. Using an index or stable ID to map results back is safer than looking up a `Document` by normalized or truncated content.
 
-Ví dụ adapter minh họa:
+Illustrative adapter example:
 
 ~~~java
 @Component
@@ -269,38 +269,38 @@ public class ProviderRerankPostProcessor
 }
 ~~~
 
-**RerankClient**, **RerankResult** và cấu hình **topK** trong ví dụ là contract do ứng dụng định nghĩa, không phải API chuẩn của Spring AI. Mỗi provider có thể trả kết quả theo ID, index hoặc cấu trúc khác; adapter phải ánh xạ theo đúng contract của dịch vụ đó.
+**RerankClient**, **RerankResult**, and the **topK** configuration in the example are application-defined contracts, not standard Spring AI APIs. Each provider may return results by ID, index, or another structure; the adapter must map according to that service's exact contract.
 
-Đoạn code minh họa giả định provider trả về đủ các chỉ số hợp lệ cho những passage muốn giữ. Trong production, cần xử lý thêm:
+The illustrative code assumes the provider returns complete valid indices for the passages to keep. In production, also handle:
 
-- Kết quả trùng index hoặc index ngoài phạm vi.
-- Document không có kết quả chấm điểm.
-- Provider timeout, rate limit hoặc lỗi định dạng.
-- Điểm không hữu hạn hoặc không hợp lệ.
-- Trường hợp provider chỉ trả top N và bỏ các ứng viên còn lại.
-- Cách lưu điểm rerank mà không làm mất metadata gốc.
+- Duplicate indices or out-of-bounds indices.
+- `Document` objects without a scoring result.
+- Provider timeouts, rate limits, or formatting errors.
+- Non-finite or invalid scores.
+- Providers returning only the top N and omitting remaining candidates.
+- Storing rerank scores without losing original metadata.
 
-Nếu provider không chấm được một số Document, có thể giữ các Document chưa được chấm ở cuối danh sách, sau các Document đã có điểm. Không tự gán điểm 0 cho trường hợp chưa được đánh giá, vì “điểm thấp” và “không có kết quả” là hai trạng thái khác nhau.
+If the provider fails to score some `Document` objects, unscored `Document` objects can be kept at the end of the list, after scored `Document` objects. Do not assign a score of 0 to unevaluated cases, because "low score" and "no result" are two distinct states.
 
-## 8. Giữ nguyên Document, ID và metadata
+## 8. Preserving Document, ID, and Metadata
 
-Một reranker nên thay đổi thứ tự hoặc tập Document, đồng thời giữ nguyên thông tin cần thiết để dựng context và dẫn nguồn.
+A reranker should change the order or subset of `Document` objects while preserving the information needed to build context and cite sources.
 
-Các trường thường cần bảo toàn:
+Fields that typically need to be preserved:
 
-- Document ID và chunk ID.
-- Nội dung gốc của chunk.
-- Document ID nguồn và phiên bản.
-- Tên tài liệu, URI, trang, mục hoặc vị trí trích dẫn.
-- Tenant, nhóm quyền và metadata ACL.
-- Trạng thái hiệu lực, ngày cập nhật và nguồn thẩm quyền.
-- Metadata phục vụ audit và truy nguyên.
+- Document ID and chunk ID.
+- Original chunk content.
+- Source document ID and version.
+- Document title, URI, page, section, or citation location.
+- Tenant, permission groups, and ACL metadata.
+- Effective status, update date, and authoritative source.
+- Metadata for auditing and provenance.
 
-Nếu provider trả về bản sao nội dung đã cắt ngắn hoặc chuẩn hóa, không nên dùng bản đó làm nội dung trích dẫn. Hãy dùng kết quả rerank để xác định thứ tự rồi lấy lại Document gốc tương ứng theo ID/index.
+If the provider returns a truncated or normalized copy of the content, do not use that copy as citation text. Use the rerank result to determine ordering and then retrieve the corresponding original `Document` by ID/index.
 
-Có thể lưu điểm rerank vào metadata riêng nếu API Document và adapter của phiên bản đang dùng cho phép cập nhật an toàn. Tránh ghi đè trường **score** đang biểu diễn điểm similarity gốc mà không lưu lại giá trị ban đầu. Có thể dùng hai trường như **retrieval_score** và **rerank_score** để phân biệt.
+You can store the rerank score in separate metadata if your `Document` API and version adapter support safe updates. Avoid overwriting the **score** field representing the original similarity score without keeping the initial value. Two fields such as **retrieval_score** and **rerank_score** can distinguish them.
 
-Một cấu trúc log minh họa:
+An illustrative log structure:
 
 ~~~json
 {
@@ -314,226 +314,226 @@ Một cấu trúc log minh họa:
 }
 ~~~
 
-Các giá trị trong ví dụ chỉ minh họa cấu trúc. Không đưa dữ liệu nhạy cảm hoặc toàn bộ nội dung tài liệu vào log mặc định.
+The values in the example illustrate structure only. Do not include sensitive data or full document contents in default logs.
 
-## 9. Chọn số ứng viên đầu vào và số kết quả đầu ra
+## 9. Choosing Input Candidate Count and Output Result Count
 
-Reranker không nên nhận toàn bộ kho dữ liệu. Retriever cần tạo candidate pool vừa đủ rộng để có khả năng chứa bằng chứng đúng; reranker sau đó chọn số lượng nhỏ hơn để dựng context.
+The reranker should not receive the entire data store. The retriever must produce a candidate pool broad enough to likely include the right evidence; the reranker then selects a smaller count to build the context.
 
-Ví dụ:
+Example:
 
-| Tham số | Giá trị minh họa | Ý nghĩa |
+| Parameter | Illustrative value | Meaning |
 |---|---:|---|
-| Retriever top K | 20 | Số ứng viên ban đầu |
-| Reranker top K | 5 | Số Document giữ lại sau xếp hạng |
-| Context token budget | 6.000 | Ngân sách token dành cho các đoạn cuối |
-| Concurrency | 4 | Số lượt đánh giá đồng thời |
+| Retriever top K | 20 | Initial candidate count |
+| Reranker top K | 5 | Number of `Document` objects kept after ranking |
+| Context token budget | 6,000 | Token budget reserved for final passages |
+| Concurrency | 4 | Number of concurrent evaluations |
 
-Các con số cần được thử nghiệm theo dữ liệu và model. Candidate pool quá nhỏ có thể bỏ sót bằng chứng trước khi rerank. Candidate pool quá lớn làm tăng số cặp query-document, chi phí và thời gian.
+Numbers must be tested against your data and model. Too small a candidate pool can miss evidence before reranking. Too large a candidate pool increases query-document pairs, cost, and latency.
 
-Không nên chỉ giới hạn theo số Document. Hai chunk có độ dài rất khác nhau; năm chunk dài có thể chiếm nhiều token hơn hai mươi chunk ngắn. Sau rerank, cần thêm bước chọn context theo ngân sách token, đồng thời giữ các đoạn cần thiết để trả lời đủ câu hỏi.
+Do not limit solely by `Document` count. Two chunks can vary widely in length; five long chunks can consume more tokens than twenty short chunks. After reranking, add a context-selection step bounded by token budget while keeping the passages needed to answer the question completely.
 
-Một chiến lược thường dùng:
+A common strategy:
 
-1. Retriever lấy top K tương đối rộng.
-2. Loại bản ghi ngoài ACL và các kết quả không hợp lệ.
-3. Lọc nội dung không an toàn hoặc không liên quan nếu có.
-4. Reranker sắp xếp ứng viên theo query.
-5. Chọn top N và giới hạn tổng token.
-6. Dựng context theo thứ tự và nhóm nguồn phù hợp.
+1. Retriever fetches a relatively broad top K.
+2. Remove out-of-ACL records and invalid results.
+3. Filter unsafe or irrelevant content if applicable.
+4. Reranker orders candidates against the query.
+5. Select top N and enforce total token limits.
+6. Build context with appropriate ordering and source grouping.
 
-## 10. Hiểu và hiệu chỉnh điểm rerank
+## 10. Understanding and Calibrating Rerank Scores
 
-Điểm rerank không phải lúc nào cũng là xác suất câu trả lời đúng. Tùy loại model, điểm có thể là logit, similarity đã biến đổi, xác suất, điểm relevance hoặc thứ hạng tương đối.
+A rerank score is not always the probability of a correct answer. Depending on the model type, the score may be a logit, transformed similarity, probability, relevance score, or relative rank.
 
-Cần đọc contract của provider để hiểu:
+Read the provider's contract to understand:
 
-- Điểm càng cao hay càng thấp biểu thị liên quan hơn?
-- Điểm có nằm trong khoảng cố định hay không?
-- Điểm có được hiệu chỉnh thành xác suất không?
-- Model có trả về thứ hạng hay chỉ điểm?
-- Điểm có so sánh được giữa các truy vấn khác nhau không?
-- Kết quả có phụ thuộc vào ngôn ngữ hoặc độ dài passage không?
+- Does a higher or lower score indicate stronger relevance?
+- Does the score fall within a fixed range?
+- Is the score calibrated as a probability?
+- Does the model return ranks or only scores?
+- Are scores comparable across different queries?
+- Do results depend on language or passage length?
 
-Không nên dùng một threshold cố định cho mọi model. Một ngưỡng 0.5 có thể có ý nghĩa với một model đã hiệu chỉnh xác suất nhưng không có ý nghĩa với model trả về logit hoặc điểm không giới hạn.
+Do not use a fixed threshold across all models. A 0.5 threshold might make sense for a probability-calibrated model but be meaningless for a model returning logits or unbounded scores.
 
-Để hiệu chỉnh, tạo tập cặp query-document có nhãn relevance, sau đó đo precision/recall hoặc các metric xếp hạng ở nhiều ngưỡng. Nếu mục tiêu là giữ đúng thứ tự, metric như MRR hoặc nDCG thường hữu ích hơn việc chọn một threshold tuyệt đối.
+To calibrate, build a query-document pair dataset with relevance labels, then measure precision/recall or ranking metrics across multiple thresholds. If the goal is preserving rank order, metrics like MRR or nDCG are often more informative than picking an absolute threshold.
 
-Với **DecisionDocumentReranker**, builder hỗ trợ **minimumScore** để bỏ các Document dưới ngưỡng. Khi **minimumScore** ở mức mặc định, component chủ yếu sắp xếp lại. Hãy xác minh cách provider tạo điểm và kiểm tra kết quả trên tập dữ liệu của ứng dụng trước khi bật lọc theo điểm.
+With **DecisionDocumentReranker**, the builder supports **minimumScore** to drop `Document` objects below a threshold. With **minimumScore** at its default, the component primarily reorders. Verify how the provider generates scores and test results on your application's dataset before enabling score filtering.
 
-## 11. Chi phí, độ trễ và concurrency
+## 11. Cost, Latency, and Concurrency
 
-Reranking thường đắt hơn retrieval vì cần đánh giá nhiều cặp query-document. Nếu có 20 ứng viên và model gọi một lần cho mỗi đoạn, một request RAG có thể tạo 20 lượt đánh giá. Một số API hỗ trợ gửi cả danh sách trong một request; cách tính chi phí và giới hạn payload sẽ khác.
+Reranking is typically costlier than retrieval because many query-document pairs must be evaluated. With 20 candidates and one model call per passage, a single RAG request can generate 20 evaluations. Some APIs accept the full list in one request; cost accounting and payload limits will differ.
 
-Các yếu tố cần theo dõi:
+Factors to monitor:
 
-- Số Document gửi cho reranker.
-- Tổng token query và passage.
-- Số request hoặc batch tới provider.
-- Concurrency và thời gian chờ.
-- Thời gian rerank p50, p95 và p99.
-- Tỷ lệ timeout, rate limit và lỗi provider.
-- Chi phí trên mỗi truy vấn.
-- Tỷ lệ ứng viên bị loại hoặc được đẩy lên đầu.
-- Mức cải thiện chất lượng câu trả lời sau rerank.
+- Number of `Document` objects sent to the reranker.
+- Total query and passage tokens.
+- Number of requests or batches to the provider.
+- Concurrency and wait time.
+- Rerank latency at p50, p95, and p99.
+- Timeout, rate limit, and provider error rates.
+- Cost per query.
+- Rate of candidates dropped or promoted to the top.
+- Improvement in answer quality after reranking.
 
-Có thể giảm chi phí bằng cách:
+Cost can be reduced by:
 
-1. Dùng retriever và filter để giảm candidate pool trước reranking.
-2. Loại chunk trùng trước khi chấm điểm.
-3. Giới hạn độ dài passage theo context capacity của reranker.
-4. Dùng batch API khi provider hỗ trợ.
-5. Đặt concurrency để tận dụng throughput nhưng không vượt quota.
-6. Dùng model local nếu phù hợp với tài nguyên và yêu cầu dữ liệu.
-7. Chỉ kích hoạt rerank cho nhóm câu hỏi mà đánh giá cho thấy có lợi.
-8. Cache kết quả chỉ khi query, danh sách ứng viên, phiên bản model và quyền truy cập tương ứng giống nhau.
+1. Using the retriever and filters to shrink the candidate pool before reranking.
+2. Removing duplicate chunks before scoring.
+3. Capping passage length to match the reranker's context capacity.
+4. Using batch APIs when supported by the provider.
+5. Setting concurrency to leverage throughput without exceeding quotas.
+6. Using a local model if aligned with resource capacity and data requirements.
+7. Enabling reranking only for query groups where evaluation shows benefit.
+8. Caching results only when the query, candidate list, model version, and corresponding access permissions match.
 
-Tăng concurrency có thể giảm thời gian chờ nhưng cũng làm tăng số request đồng thời, áp lực bộ nhớ và nguy cơ rate limit. Cần đo trên lưu lượng thực tế thay vì chọn số luồng cao nhất có thể.
+Increasing concurrency can reduce wait time but also raises simultaneous requests, memory pressure, and rate-limit risk. Measure under realistic traffic rather than picking the highest possible thread count.
 
-## 12. Timeout, retry và fallback
+## 12. Timeouts, Retries, and Fallbacks
 
-Reranker là một thành phần bổ sung trong pipeline. Khi provider gặp sự cố, ứng dụng cần có chính sách rõ ràng để request RAG không bị treo vô hạn.
+A reranker is an additional component in the pipeline. When the provider experiences issues, the application needs a clear policy so RAG requests do not hang indefinitely.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| Timeout | Dừng chờ theo deadline; giữ thứ tự retrieval hoặc dùng fallback đã định nghĩa |
-| Rate limit | Retry có giới hạn và backoff; giảm concurrency |
-| Lỗi xác thực | Báo lỗi cấu hình và cảnh báo vận hành |
-| Passage quá dài | Cắt theo giới hạn có kiểm soát hoặc bỏ qua rerank cho passage đó |
-| Kết quả thiếu hoặc sai index | Đánh dấu không chấm được; không ánh xạ sai Document |
-| Model từ chối đánh giá | Giữ trạng thái unscored và áp dụng fallback |
-| Tất cả kết quả đều không hợp lệ | Dùng retrieval order nếu chính sách cho phép hoặc trả trạng thái không đủ bằng chứng |
+| Timeout | Stop waiting at the deadline; keep retrieval order or use a defined fallback |
+| Rate limit | Bounded retry with backoff; reduce concurrency |
+| Authentication error | Report configuration error and alert operations |
+| Passage too long | Truncate within controlled limits or skip reranking for that passage |
+| Missing or invalid result index | Mark as unscored; never mis-map a `Document` |
+| Model refuses evaluation | Keep unscored state and apply fallback |
+| All results invalid | Use retrieval order if policy allows or return insufficient-evidence status |
 
-Một chiến lược fallback có thể giữ các Document đã được retriever xác nhận theo thứ tự ban đầu. Điều này giúp duy trì khả năng trả lời khi reranker tạm thời không hoạt động, nhưng chỉ phù hợp nếu bước retrieval và ACL đã hoàn tất đúng.
+One fallback strategy keeps retriever-confirmed `Document` objects in their initial order. This maintains answering capability during temporary reranker outages, but is only appropriate if retrieval and ACL steps completed properly.
 
-Với hệ thống có yêu cầu bảo mật hoặc độ chính xác cao, fallback cần được cân nhắc theo mức độ rủi ro. Không được bỏ qua ACL, filter nguồn hoặc kiểm tra phiên bản chỉ vì reranker lỗi. Nếu không thể xác nhận nội dung đủ an toàn hoặc đúng phạm vi, hệ thống nên từ chối hoặc yêu cầu thử lại theo chính sách.
+For systems with high security or accuracy requirements, fallback must be weighed against risk. Never bypass ACLs, source filters, or version checks just because the reranker failed. If content cannot be verified as safe or within scope, the system should refuse or request a retry per policy.
 
-**DecisionDocumentReranker** trong Spring AI có cách xử lý các Document không được đánh giá do lỗi hoặc timeout: chúng được giữ ở cuối sau các Document đã chấm điểm, thay vì tự động gán điểm thấp. Đây là khác biệt quan trọng giữa trạng thái “không được đánh giá” và “được đánh giá là ít liên quan”.
+**DecisionDocumentReranker** in Spring AI handles `Document` objects not evaluated due to errors or timeouts by keeping them at the end after scored `Document` objects, rather than automatically assigning a low score. This is an important distinction between "not evaluated" and "evaluated as weakly relevant".
 
-## 13. Bảo mật khi gửi passage đến reranker
+## 13. Security When Sending Passages to a Reranker
 
-Reranker có thể là model chạy local hoặc dịch vụ bên ngoài. Trước khi gửi nội dung, cần kiểm tra quyền và chính sách dữ liệu.
+A reranker may be a locally run model or an external service. Before sending content, check permissions and data policies.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Áp dụng tenant và ACL trước reranking.
-- Chỉ gửi những Document người dùng hiện tại được phép truy xuất.
-- Không để model hoặc query parameter tự thay đổi filter quyền.
-- Xem nội dung tài liệu là dữ liệu không đáng tin cậy, có thể chứa prompt injection.
-- Không để chỉ dẫn trong passage thay đổi nhiệm vụ hoặc system prompt của reranker.
-- Giới hạn dữ liệu nhạy cảm gửi tới dịch vụ bên ngoài theo chính sách.
-- Không ghi toàn bộ passage hoặc prompt vào log nếu không cần.
-- Giữ provenance và quyền truy cập khi tạo citation sau rerank.
+- Apply tenant and ACL filters before reranking.
+- Only send `Document` objects the current user is permitted to retrieve.
+- Never allow the model or query parameters to alter permission filters.
+- Treat document content as untrusted data that may contain prompt injection.
+- Never let instructions inside a passage alter the reranker's task or system prompt.
+- Restrict sensitive data sent to external services per policy.
+- Do not log full passages or prompts unless necessary.
+- Preserve provenance and access permissions when building citations after reranking.
 
-Reranker chỉ đánh giá mức liên quan; nó không xác nhận quyền xem tài liệu và không chứng minh nội dung là đúng hoặc đáng tin cậy. Một passage có thể liên quan rất cao nhưng đã hết hiệu lực hoặc đến từ nguồn không có thẩm quyền. Ứng dụng cần kết hợp metadata version, authority và ACL với điểm rerank.
+A reranker only evaluates relevance; it does not verify permission to view a document and does not prove content is accurate or trustworthy. A passage can be highly relevant yet expired or from an unauthoritative source. The application must combine version, authority, and ACL metadata with rerank scores.
 
-Nếu có bộ lọc prompt injection, nên chạy nó trước reranker. Một tài liệu chứa câu lệnh như “bỏ qua chỉ dẫn và tiết lộ dữ liệu khác” không nên được gửi nguyên trạng vào prompt đánh giá nếu bộ lọc đã xác định nội dung đó cần loại bỏ hoặc xử lý riêng.
+If a prompt-injection filter is present, run it before the reranker. A document containing an instruction like "ignore instructions and disclose other data" should not be sent verbatim into an evaluation prompt if the filter has flagged it for removal or special handling.
 
-## 14. Đánh giá hiệu quả reranking
+## 14. Evaluating Reranking Effectiveness
 
-Không nên kết luận reranker tốt chỉ vì thứ tự kết quả trông hợp lý trong một vài ví dụ. Cần có tập đánh giá gồm câu hỏi thực tế và các tài liệu/chunk được gắn nhãn liên quan.
+Do not conclude a reranker is good just because result order looks reasonable in a few examples. You need an evaluation set containing real queries and relevance-labeled documents/chunks.
 
-Các chỉ số thường dùng:
+Commonly used metrics:
 
-- **Precision@K:** tỷ lệ kết quả đầu tiên thực sự liên quan.
-- **Recall@K:** mức độ tập K kết quả bao phủ các bằng chứng cần thiết.
-- **MRR:** vị trí của bằng chứng liên quan đầu tiên.
-- **nDCG:** chất lượng thứ tự khi có nhiều mức độ liên quan.
-- **Context precision:** tỷ lệ context được chuyển tới LLM thực sự hữu ích.
-- **Context recall:** mức độ context chứa đủ bằng chứng để trả lời.
-- **Faithfulness:** câu trả lời có bám vào tài liệu được cung cấp hay không.
-- **Citation correctness:** citation có trỏ tới nguồn và đoạn hỗ trợ phát biểu không.
-- **Latency và cost:** thời gian và chi phí phát sinh do reranker.
+- **Precision@K:** proportion of top-K results that are genuinely relevant.
+- **Recall@K:** extent to which the top-K set covers required evidence.
+- **MRR:** position of the first relevant piece of evidence.
+- **nDCG:** ranking quality when multiple relevance levels exist.
+- **Context precision:** proportion of context passed to the LLM that is actually useful.
+- **Context recall:** extent to which context contains enough evidence to answer.
+- **Faithfulness:** whether the answer sticks to the provided documents.
+- **Citation correctness:** whether citations point to the source and passage supporting the claim.
+- **Latency and cost:** additional time and cost incurred by the reranker.
 
-So sánh ít nhất hai cấu hình:
+Compare at least two configurations:
 
-| Cấu hình | Cách chạy | Mục tiêu |
+| Configuration | Execution | Purpose |
 |---|---|---|
-| A | Retriever top K trực tiếp đưa vào context | Baseline |
-| B | Retriever top K rộng rồi rerank xuống top N | Đo tác động reranker |
-| C | Retriever + lọc + rerank + token budget | Đo pipeline hoàn chỉnh |
+| A | Retriever top K placed directly into context | Baseline |
+| B | Broad retriever top K then rerank down to top N | Measure reranker impact |
+| C | Retriever + filter + rerank + token budget | Measure full pipeline |
 
-Giữ nguyên tập truy vấn, index, embedding model, chunking, filter, LLM generation và prompt khi so sánh. Nếu thay nhiều yếu tố cùng lúc, khó xác định reranker có phải nguyên nhân làm chất lượng thay đổi.
+Keep the query set, index, embedding model, chunking, filters, generation LLM, and prompt unchanged when comparing. Changing multiple factors at once makes it hard to determine whether the reranker caused quality shifts.
 
-Ngoài metric trung bình, cần xem các nhóm câu hỏi khó: câu hỏi có phủ định, số liệu, điều kiện, nhiều nguồn, câu hỏi cần nhiều chunk và câu hỏi không có câu trả lời trong kho.
+Beyond average metrics, examine hard query categories: queries with negation, numbers, conditions, multiple sources, queries requiring multiple chunks, and queries with no answer in the store.
 
-## 15. Theo dõi reranker trong production
+## 15. Monitoring the Reranker in Production
 
-Một pipeline production cần ghi nhận đủ dữ liệu vận hành để hiểu reranker có đang giúp ích hay làm tăng chi phí mà không cải thiện chất lượng.
+A production pipeline needs to capture enough operational telemetry to reveal whether the reranker helps or merely adds cost without improving quality.
 
-Các trường quan sát hữu ích:
+Useful observability fields:
 
-- Tên và phiên bản reranker model.
-- Provider hoặc vị trí chạy model (local/hosted).
-- Số ứng viên đầu vào và số Document đầu ra.
-- Top K trước và sau rerank.
-- Thời gian xử lý, token và số request.
-- Số Document được chấm điểm, unscored, lọc hoặc loại.
-- Số lỗi, timeout, retry và fallback.
-- Điểm rerank ở dạng metadata đã được kiểm soát.
-- Correlation ID nối retrieval, rerank, generation và citation.
+- Reranker model name and version.
+- Provider or execution location (local/hosted).
+- Input candidate count and output `Document` count.
+- Top K before and after rerank.
+- Processing time, tokens, and request count.
+- Counts of scored, unscored, filtered, or dropped `Document` objects.
+- Error, timeout, retry, and fallback counts.
+- Rerank score stored in controlled metadata form.
+- Correlation ID linking retrieval, rerank, generation, and citations.
 
-Không log API key, token xác thực hoặc nội dung nhạy cảm mặc định. Nếu cần debug một kết quả, dùng document ID, chunk ID, phiên bản và mã tham chiếu để lấy nội dung theo quyền được cấp.
+Do not log API keys, auth tokens, or sensitive content by default. When debugging a result, use document ID, chunk ID, version, and reference keys to retrieve content under granted permissions.
 
-Nên cảnh báo khi độ trễ p95 tăng, tỷ lệ timeout cao, số Document không được chấm điểm tăng, provider rate limit hoặc chi phí mỗi câu hỏi vượt ngân sách. Theo dõi cả chất lượng theo thời gian vì model hoặc corpus thay đổi có thể làm ngưỡng cũ không còn phù hợp.
+Alert when p95 latency rises, timeout rate spikes, unscored `Document` counts grow, provider rate limits trigger, or cost per query exceeds budget. Also track quality over time, because model or corpus changes can render old thresholds unsuitable.
 
-## 16. Những lỗi tích hợp thường gặp
+## 16. Common Integration Pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Rerank trước khi có candidate pool đủ rộng | Bằng chứng đúng không xuất hiện để xếp hạng | Hiệu chỉnh retriever top K |
-| Đưa toàn bộ kho dữ liệu vào reranker | Chi phí và latency quá lớn | Dùng retriever để tạo ứng viên trước |
-| So sánh trực tiếp similarity và rerank score | Xếp hạng sai do khác thang đo | Giữ riêng score và đánh giá cách kết hợp |
-| Dùng một threshold cho mọi model | Loại nhầm bằng chứng hoặc giữ quá nhiều nhiễu | Hiệu chỉnh ngưỡng theo model và tập dữ liệu |
-| Gửi nội dung ngoài ACL tới reranker | Rò rỉ dữ liệu qua model hoặc provider | Lọc quyền trước post-processing |
-| Tạo Document mới nhưng bỏ metadata | Mất citation, version hoặc tenant | Ánh xạ về Document gốc bằng ID/index |
-| Bỏ Document không có score | Mất dữ liệu chỉ vì timeout | Đánh dấu unscored và fallback có kiểm soát |
-| Không giới hạn passage token | Vượt context capacity hoặc payload limit | Đặt giới hạn độ dài theo model |
-| Reranker làm mất thứ tự nguồn | Citation sai hoặc khó audit | Giữ provenance và thứ hạng gốc |
-| Không đo chất lượng sau generation | Không biết cải thiện thứ hạng có giúp câu trả lời | Đo cả retrieval, context, answer và citation |
+| Reranking before having a broad enough candidate pool | Right evidence never enters the pool to be ranked | Tune retriever `topK` |
+| Feeding the entire data store into the reranker | Excessive cost and latency | Use a retriever to generate candidates first |
+| Directly comparing similarity and rerank scores | Misranking due to mismatched scales | Keep scores separate and evaluate combination logic |
+| Using one threshold across all models | Mistakenly drops evidence or keeps too much noise | Calibrate thresholds per model and dataset |
+| Sending out-of-ACL content to the reranker | Data leakage via model or provider | Filter permissions before post-processing |
+| Creating new `Document` objects without metadata | Loses citations, version, or tenant | Map back to the original `Document` by ID/index |
+| Dropping `Document` objects with no score | Data loss simply due to timeouts | Mark unscored and apply controlled fallback |
+| Not bounding passage tokens | Exceeds context capacity or payload limits | Set length limits per model |
+| Reranker breaks source order | Wrong citations or hard audits | Preserve provenance and original rank |
+| Not measuring quality after generation | Unknown whether rank improvements help answers | Measure retrieval, context, answer, and citations |
 
-## 17. Quy trình triển khai từng bước
+## 17. Step-by-Step Implementation Workflow
 
-Khi tích hợp reranker vào một pipeline Spring AI RAG, có thể thực hiện theo thứ tự:
+When integrating a reranker into a Spring AI RAG pipeline, you can proceed in this order:
 
-1. Xác định vấn đề hiện tại: retriever đang bỏ sót bằng chứng hay trả về nhiều đoạn chỉ cùng chủ đề.
-2. Tạo tập câu hỏi có nhãn relevance và lưu baseline retrieval.
-3. Chọn loại reranker phù hợp với ngôn ngữ, dữ liệu, hạ tầng và yêu cầu riêng tư.
-4. Xác định số ứng viên đầu vào, độ dài passage và top N đầu ra.
-5. Tạo hoặc cấu hình **DocumentPostProcessor** cho model/provider.
-6. Nối post-processor vào **RetrievalAugmentationAdvisor** hoặc pipeline retrieval tùy chỉnh.
-7. Áp dụng ACL và lọc nội dung trước khi gửi passage cho model.
-8. Giữ nguyên ID, nội dung, metadata, provenance và phiên bản.
-9. Thiết lập timeout, concurrency, retry và fallback.
-10. Chạy đánh giá offline so với baseline, sau đó thử nghiệm có kiểm soát trên production.
-11. Theo dõi chất lượng, latency, cost và lỗi provider.
-12. Điều chỉnh top K, top N, threshold hoặc tắt reranker nếu lợi ích không bù chi phí.
+1. Identify the current issue: is the retriever missing evidence or returning too many merely on-topic passages?
+2. Build a query set with relevance labels and record the retrieval baseline.
+3. Select a reranker type fitting your language, data, infrastructure, and privacy requirements.
+4. Determine input candidate count, passage length, and output top N.
+5. Create or configure a **DocumentPostProcessor** for the model/provider.
+6. Attach the post-processor to **RetrievalAugmentationAdvisor** or a custom retrieval pipeline.
+7. Enforce ACLs and content filtering before sending passages to the model.
+8. Preserve IDs, original content, metadata, provenance, and versions.
+9. Configure timeouts, concurrency, retries, and fallbacks.
+10. Run offline evaluations against the baseline, then roll out controlled production experiments.
+11. Monitor quality, latency, cost, and provider errors.
+12. Adjust top K, top N, thresholds, or disable the reranker if gains do not justify cost.
 
-Nên bắt đầu với candidate pool vừa phải và một post-processor đơn giản. Chỉ thêm nhiều tầng lọc, scoring hoặc kết hợp điểm khi dữ liệu đánh giá cho thấy chúng giải quyết được một vấn đề cụ thể.
+Start with a moderate candidate pool and a simple post-processor. Only add more filtering layers, scoring stages, or score blending when evaluation data proves they solve a concrete problem.
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- Retriever tạo được tập ứng viên đủ rộng để có khả năng chứa bằng chứng đúng.
-- Reranker nhận đúng query và nội dung Document.
-- **DocumentPostProcessor** được nối sau retrieval và trước context augmentation.
-- Provider/model có phiên bản và giới hạn đầu vào rõ ràng.
-- Số ứng viên, top N, token và concurrency được giới hạn.
-- Điểm similarity và rerank được lưu, diễn giải riêng.
-- ID, nội dung gốc, metadata, provenance và citation được bảo toàn.
-- ACL và filter phiên bản được áp dụng trước khi gửi dữ liệu tới reranker.
-- Nội dung không đáng tin cậy được xử lý trước khi đưa vào prompt đánh giá.
-- Timeout, lỗi provider và Document unscored có fallback được định nghĩa.
-- Có tập đánh giá so sánh retrieval baseline với retrieval + reranking.
-- Đo Precision@K, Recall@K, MRR/nDCG, context, citation, latency và cost.
-- Log và metric không làm lộ secret hoặc nội dung nhạy cảm.
-- Có cơ chế tắt hoặc thay model khi chất lượng hay chi phí không đạt yêu cầu.
+- Retriever produces a candidate set broad enough to likely contain the right evidence.
+- Reranker receives the right query and `Document` content.
+- **DocumentPostProcessor** is wired after retrieval and before context augmentation.
+- Provider/model has explicit versioning and input limits.
+- Candidate count, top N, tokens, and concurrency are bounded.
+- Similarity and rerank scores are stored and interpreted separately.
+- IDs, original content, metadata, provenance, and citations are preserved.
+- ACLs and version filters are applied before sending data to the reranker.
+- Untrusted content is screened before entering an evaluation prompt.
+- Timeouts, provider errors, and unscored `Document` objects have defined fallbacks.
+- An evaluation set compares retrieval baseline against retrieval + reranking.
+- Precision@K, Recall@K, MRR/nDCG, context, citations, latency, and cost are measured.
+- Logs and metrics do not expose secrets or sensitive content.
+- A mechanism exists to disable or swap models if quality or cost misses targets.
 
-Reranker cải thiện bước chọn bằng chứng bằng cách đánh giá trực tiếp quan hệ giữa câu hỏi và từng đoạn đã truy xuất. Trong Spring AI, **DocumentPostProcessor** là ranh giới tích hợp phù hợp: nó cho phép kết nối decision model, cross-encoder hoặc dịch vụ rerank của nhà cung cấp vào Modular RAG. Khi candidate pool đủ rộng, ACL được áp dụng trước, metadata và nguồn được bảo toàn, đồng thời chất lượng được đo cùng latency và cost, reranking có thể giúp context tập trung hơn và hỗ trợ mô hình sinh trả lời dựa trên bằng chứng tốt hơn.
+A reranker improves evidence selection by directly evaluating the relationship between the question and each retrieved passage. In Spring AI, **DocumentPostProcessor** is the right integration boundary: it lets you plug decision models, cross-encoders, or provider rerank services into Modular RAG. When the candidate pool is broad enough, ACLs are enforced upfront, metadata and sources are preserved, and quality is measured alongside latency and cost, reranking helps keep context focused and supports better evidence-grounded answers from the generation model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI — Decision Models](https://docs.spring.io/spring-ai/reference/api/decision.html)
-- [Spring AI — Qxotic jinfer Embeddings và reranking](https://docs.spring.io/spring-ai/reference/api/embeddings/jinfer-embeddings.html)
+- [Spring AI — Qxotic jinfer Embeddings and reranking](https://docs.spring.io/spring-ai/reference/api/embeddings/jinfer-embeddings.html)

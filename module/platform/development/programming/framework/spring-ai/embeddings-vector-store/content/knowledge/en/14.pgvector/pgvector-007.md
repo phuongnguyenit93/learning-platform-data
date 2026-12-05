@@ -1,58 +1,58 @@
-# Chọn phép đo và loại chỉ mục: tìm chính xác, HNSW hoặc IVFFlat
+# Choosing Distance Metrics and Index Types: Exact Search, HNSW, or IVFFlat
 
-Khi dùng PGvector với Spring AI, hai quyết định ảnh hưởng trực tiếp đến chất lượng và hiệu năng truy xuất là **phép đo khoảng cách** và **loại chỉ mục nearest-neighbor**. Phép đo xác định thế nào là hai embedding gần nhau; chỉ mục xác định PostgreSQL tìm các vector gần nhất bằng cách quét chính xác toàn bộ dữ liệu hay dùng một cấu trúc gần đúng để giảm thời gian tìm kiếm.
+When using PGvector with Spring AI, two decisions directly affect retrieval quality and performance: the **distance metric** and the **nearest-neighbor index type**. The metric defines what makes two embeddings close to each other; the index determines whether PostgreSQL finds the nearest vectors by scanning all data exactly or by using an approximate structure to reduce search time.
 
-PGvector hỗ trợ tìm kiếm chính xác (exact nearest-neighbor search) và tìm kiếm gần đúng (approximate nearest-neighbor search). Exact search cho kết quả đúng theo metric đã chọn nhưng có thể phải so sánh với rất nhiều vector. HNSW và IVFFlat giảm lượng công việc bằng cách chỉ xét một phần không gian vector, đổi lại kết quả có thể bỏ sót một số hàng xóm thực sự gần nhất.
+PGvector supports both exact nearest-neighbor search and approximate nearest-neighbor search. Exact search returns true results according to the chosen metric but may compare against a very large number of vectors. HNSW and IVFFlat reduce work by exploring only a portion of the vector space, at the cost of potentially missing some true nearest neighbors.
 
-Trong Spring AI 2.1.0, `PgVectorStore` mặc định dùng `COSINE_DISTANCE` và `HNSW`. Đây là mặc định của tích hợp Spring AI. Ở tầng pgvector thuần, nếu không tạo ANN index thì truy vấn nearest-neighbor chạy exact search. Cần phân biệt hai mặc định này khi cấu hình hoặc tự quản lý schema.
+In Spring AI 2.1.0, `PgVectorStore` defaults to `COSINE_DISTANCE` and `HNSW`. That is the Spring AI integration default. At the raw pgvector layer, if no ANN index is created, nearest-neighbor queries run exact search. Keep these two defaults distinct when configuring or self-managing schemas.
 
-## 1. Hai quyết định độc lập: distance metric và index type
+## 1. Two independent decisions: distance metric and index type
 
-Một truy vấn vector cần xác định hai điều:
+A vector query needs two things defined:
 
-1. **Metric:** dùng cosine distance, Euclidean distance hay inner product để so sánh query embedding với document embedding.
-2. **Index type:** quét chính xác, dùng HNSW hay dùng IVFFlat để tìm ứng viên.
+1. **Metric:** whether to use cosine distance, Euclidean distance, or inner product to compare the query embedding with document embeddings.
+2. **Index type:** whether to scan exactly, use HNSW, or use IVFFlat to locate candidates.
 
-Metric quyết định thứ tự gần/xa về mặt toán học. Index type quyết định cách tìm những ứng viên theo metric đó. HNSW không phải một metric; cosine không phải một loại index.
+The metric defines mathematical proximity ordering. The index type defines how candidates are found under that metric. HNSW is not a metric; cosine is not an index type.
 
 ```mermaid
 flowchart TD
-    A[Query embedding] --> B[Chọn distance metric]
+    A[Query embedding] --> B[Choose distance metric]
     C[Document embeddings] --> B
-    B --> D{Chiến lược tìm kiếm}
-    D --> E[Exact search: quét chính xác]
-    D --> F[HNSW: đồ thị nhiều tầng]
-    D --> G[IVFFlat: phân cụm thành lists]
-    E --> H[Top K theo metric]
+    B --> D{Search strategy}
+    D --> E[Exact search: exact scan]
+    D --> F[HNSW: multi-layer graph]
+    D --> G[IVFFlat: partition into lists]
+    E --> H[Top K by metric]
     F --> H
     G --> H
 ```
 
-Không nên chọn index trước rồi mới cố điều chỉnh metric để index đó hoạt động. Hãy xác định metric phù hợp với hợp đồng của embedding model trước, sau đó tạo index có operator class tương ứng.
+Do not pick an index first and then force the metric to make that index work. Determine the metric matching the embedding model's contract first, then create an index with the corresponding operator class.
 
-## 2. Các distance metric thường dùng với embedding
+## 2. Common distance metrics for embeddings
 
-PGvector cung cấp các toán tử để tính khoảng cách hoặc tích vô hướng giữa hai vector. Với embedding dense thông thường, ba lựa chọn chính trong `PgVectorStore` là cosine distance, Euclidean distance và negative inner product.
+PGvector provides operators to compute distances or inner products between two vectors. For standard dense embeddings, the three main options in `PgVectorStore` are cosine distance, Euclidean distance, and negative inner product.
 
-| Metric | Toán tử pgvector | Operator class | Ý nghĩa |
+| Metric | pgvector operator | Operator class | Meaning |
 |---|---|---|---|
-| Euclidean / L2 | `<->` | `vector_l2_ops` | Khoảng cách hình học giữa hai điểm vector |
-| Inner product | `<#>` | `vector_ip_ops` | Tích vô hướng; pgvector trả về giá trị âm để hỗ trợ sắp xếp tăng dần |
-| Cosine distance | `<=>` | `vector_cosine_ops` | Đo mức khác nhau về hướng của hai vector |
+| Euclidean / L2 | `<->` | `vector_l2_ops` | Geometric distance between two vector points |
+| Inner product | `<#>` | `vector_ip_ops` | Dot product; pgvector returns the negative value to support ascending sorting |
+| Cosine distance | `<=>` | `vector_cosine_ops` | Measures directional difference between two vectors |
 
-Các toán tử trên trả về giá trị có quy ước riêng. Với L2 và cosine distance, giá trị nhỏ hơn biểu thị hai vector gần nhau hơn. `<#>` trả về *negative inner product*, nên giá trị càng nhỏ thường tương ứng inner product càng lớn.
+These operators return values with specific conventions. For L2 and cosine distance, smaller values mean the two vectors are closer. `<#>` returns the *negative inner product*, so smaller values generally correspond to larger inner products.
 
 ### 2.1. Cosine distance
 
-Cosine similarity so sánh góc giữa hai vector và ít nhạy với độ lớn vector. Cosine distance thường được biểu diễn bằng:
+Cosine similarity compares the angle between two vectors and is insensitive to vector magnitude. Cosine distance is commonly expressed as:
 
 \[
 d_{cos}(a,b)=1-\frac{a\cdot b}{\|a\|\,\|b\|}
 \]
 
-Nếu hai vector cùng hướng, cosine similarity gần 1 và cosine distance gần 0. Nếu hướng khác nhau nhiều, cosine distance tăng. Với embedding model phổ biến, cosine là lựa chọn khởi đầu thường gặp khi tài liệu model hoặc pipeline đánh giá dùng cosine similarity.
+When two vectors point in the same direction, cosine similarity approaches 1 and cosine distance approaches 0. When directions diverge, cosine distance increases. For common embedding models, cosine is a standard starting choice when model documentation or evaluation pipelines use cosine similarity.
 
-Trong pgvector:
+In pgvector:
 
 ```sql
 SELECT id,
@@ -62,7 +62,7 @@ ORDER BY embedding <=> '[0.12, 0.34, 0.56]'::vector
 LIMIT 5;
 ```
 
-Để tạo index cosine, dùng operator class `vector_cosine_ops`:
+To create a cosine index, use the `vector_cosine_ops` operator class:
 
 ```sql
 CREATE INDEX items_embedding_cosine_hnsw_idx
@@ -71,13 +71,13 @@ ON items USING hnsw (embedding vector_cosine_ops);
 
 ### 2.2. Euclidean distance (L2)
 
-Euclidean distance đo khoảng cách trực tiếp giữa các tọa độ:
+Euclidean distance measures straight-line distance between coordinates:
 
 \[
 d_{L2}(a,b)=\sqrt{\sum_{i=1}^{n}(a_i-b_i)^2}
 \]
 
-Metric này xét cả hướng và độ lớn của vector. Chỉ dùng L2 khi cách huấn luyện hoặc tài liệu của embedding model cho thấy metric này phù hợp, hoặc khi benchmark trên dữ liệu ứng dụng chứng minh nó tốt hơn lựa chọn khác.
+This metric considers both direction and vector magnitude. Use L2 only when the embedding model's training or documentation indicates it is appropriate, or when benchmarks on your application data prove it outperforms alternatives.
 
 ```sql
 SELECT id,
@@ -92,13 +92,13 @@ ON items USING hnsw (embedding vector_l2_ops);
 
 ### 2.3. Inner product
 
-Inner product (dot product) là:
+Inner product (dot product) is:
 
 \[
 a\cdot b=\sum_{i=1}^{n}a_i b_i
 \]
 
-Với vector đã được chuẩn hóa về độ dài 1, inner product có quan hệ trực tiếp với cosine similarity. Trong trường hợp này, tìm inner product lớn nhất có thể cho cùng thứ tự với tìm cosine similarity lớn nhất. pgvector dùng toán tử `<#>` trả về negative inner product vì PostgreSQL có thể dùng index scan theo thứ tự tăng dần.
+For vectors normalized to unit length, inner product relates directly to cosine similarity. In that case, maximizing inner product yields the same ordering as maximizing cosine similarity. pgvector provides the `<#>` operator returning the negative inner product so PostgreSQL can use an ascending index scan.
 
 ```sql
 SELECT id,
@@ -111,35 +111,35 @@ CREATE INDEX items_embedding_ip_hnsw_idx
 ON items USING hnsw (embedding vector_ip_ops);
 ```
 
-Không tự chọn inner product chỉ vì nó có thể nhanh. Nếu vector chưa được chuẩn hóa, độ lớn vector ảnh hưởng đến tích vô hướng và thứ tự có thể khác cosine. Vector tài liệu và vector truy vấn phải được xử lý nhất quán theo cấu hình của model.
+Do not choose inner product merely because it can be fast. If vectors are unnormalized, vector magnitude affects the dot product and rankings may differ from cosine. Document vectors and query vectors must be processed consistently according to the model's configuration.
 
-### 2.4. Chọn metric theo hợp đồng của embedding model
+### 2.4. Choosing a metric per the embedding model contract
 
-| Tình huống | Cách chọn ban đầu |
+| Scenario | Initial choice |
 |---|---|
-| Model hoặc bộ đánh giá quy định cosine similarity | `COSINE_DISTANCE` |
-| Model được thiết kế và đánh giá với L2 | `EUCLIDEAN_DISTANCE` |
-| Vector được chuẩn hóa và model/workload phù hợp với dot product | `NEGATIVE_INNER_PRODUCT` |
-| Chưa có bằng chứng metric nào tốt hơn | Bắt đầu với cosine, sau đó benchmark trên tập truy vấn đại diện |
+| Model or benchmark specifies cosine similarity | `COSINE_DISTANCE` |
+| Model was designed and evaluated with L2 | `EUCLIDEAN_DISTANCE` |
+| Vectors are normalized and model/workload suits dot product | `NEGATIVE_INNER_PRODUCT` |
+| No evidence yet on which metric performs best | Start with cosine, then benchmark on a representative query set |
 
-Không có metric nào tốt nhất cho mọi embedding model. Cần dùng cùng một metric ở bước đánh giá offline và truy vấn thực tế. Nếu đổi metric, phải tạo index/operator class tương ứng và đánh giá lại threshold vì khoảng cách có thang giá trị khác nhau.
+No single metric is best for every embedding model. Use the same metric during offline evaluation and live queries. If you change metrics, create the matching index/operator class and recalibrate thresholds because distance scales differ.
 
 ## 3. Exact nearest-neighbor search
 
-Nếu không có ANN index trên cột vector, pgvector có thể thực hiện exact nearest-neighbor search. PostgreSQL tính khoảng cách theo metric đã chọn và xếp hạng các hàng trong tập dữ liệu thỏa điều kiện truy vấn.
+Without an ANN index on the vector column, pgvector can perform exact nearest-neighbor search. PostgreSQL computes distances under the selected metric and ranks rows satisfying the query predicates.
 
-Ưu điểm:
+Advantages:
 
-- Trả về top K chính xác theo metric và điều kiện truy vấn.
-- Có thể dùng làm ground truth để đo recall của HNSW hoặc IVFFlat.
-- Không cần xây dựng hoặc bảo trì cấu trúc ANN riêng.
-- Phù hợp với tập dữ liệu nhỏ, yêu cầu recall tuyệt đối hoặc workload có filter rất chọn lọc.
+- Returns the exact top K for the metric and query conditions.
+- Serves as ground truth to measure recall of HNSW or IVFFlat.
+- Requires no building or maintaining a separate ANN structure.
+- Fits small datasets, strict recall requirements, or workloads with highly selective filters.
 
-Hạn chế là chi phí tính khoảng cách tăng theo số vector cần xét. Với hàng triệu vector, exact search có thể tốn CPU và độ trễ cao nếu không có điều kiện lọc đủ chọn lọc hoặc tài nguyên phù hợp.
+The limitation is that distance calculation cost scales with the number of candidate vectors examined. At millions of vectors, exact search can consume substantial CPU and incur high latency without sufficiently selective filters or adequate hardware.
 
-### Cấu hình exact search trong Spring AI
+### Configuring exact search in Spring AI
 
-Để `PgVectorStore` không tạo ANN index, đặt `index-type: NONE`:
+To prevent `PgVectorStore` from creating an ANN index, set `index-type: NONE`:
 
 ```yaml
 spring:
@@ -151,9 +151,9 @@ spring:
         dimensions: 1536
 ```
 
-`NONE` có nghĩa là không tạo index nearest-neighbor HNSW/IVFFlat cho vector. PostgreSQL vẫn có thể dùng index thông thường trên cột metadata hoặc các điều kiện lọc khác. Exact search cũng có thể tận dụng parallel query tùy execution plan và cấu hình PostgreSQL.
+`NONE` means no HNSW/IVFFlat nearest-neighbor index is created for vectors. PostgreSQL can still use regular indexes on metadata columns or other filter predicates. Exact search can also leverage parallel query execution depending on the execution plan and PostgreSQL configuration.
 
-### SQL exact search để kiểm chứng
+### Exact search SQL for verification
 
 ```sql
 SELECT id,
@@ -163,20 +163,20 @@ ORDER BY embedding <=> '[0.12, 0.34, 0.56]'::vector
 LIMIT 5;
 ```
 
-Kết quả này có thể dùng làm tập top K tham chiếu khi so sánh với ANN search. Khi benchmark, cần giữ nguyên query, filter, metric và dữ liệu giữa hai lần chạy.
+These results serve as the reference top K when comparing against ANN search. When benchmarking, keep the query, filter, metric, and dataset identical across runs.
 
-## 4. HNSW: tìm kiếm bằng đồ thị nhiều tầng
+## 4. HNSW: multi-layer graph search
 
-HNSW (Hierarchical Navigable Small World) tổ chức vector thành một đồ thị nhiều tầng. Các tầng trên có mật độ nút thấp hơn để di chuyển nhanh qua không gian; tầng dưới chứa mạng lưới chi tiết hơn để tìm các hàng xóm gần truy vấn.
+HNSW (Hierarchical Navigable Small World) organizes vectors into a multi-layer graph. Upper layers have sparser nodes for fast traversal across the space; lower layers contain denser connections to pinpoint neighbors close to the query.
 
-Đặc điểm chính:
+Key characteristics:
 
-- Không cần bước huấn luyện trước trên dữ liệu hiện có; có thể tạo index ngay cả khi bảng chưa có vector.
-- Thường cho chất lượng recall và độ trễ truy vấn tốt trong các workload ANN phổ biến.
-- Tốn bộ nhớ hơn IVFFlat và thời gian xây dựng index thường lâu hơn.
-- Có chi phí cập nhật cấu trúc đồ thị khi thêm dữ liệu.
+- Requires no prior training step on existing data; the index can be created even when the table has no vectors yet.
+- Typically delivers strong recall and query latency on common ANN workloads.
+- Uses more memory than IVFFlat and index build times are generally longer.
+- Incurs graph maintenance overhead as new data is inserted.
 
-Tạo HNSW index cho cosine:
+Creating an HNSW index for cosine:
 
 ```sql
 CREATE INDEX items_embedding_hnsw_cosine_idx
@@ -184,20 +184,20 @@ ON items USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 ```
 
-### 4.1. Tham số xây dựng HNSW
+### 4.1. HNSW build parameters
 
-| Tham số | Mặc định pgvector | Tác động khi tăng |
+| Parameter | pgvector default | Effect when increased |
 |---|---:|---|
-| `m` | 16 | Tăng số liên kết tối đa mỗi tầng; có thể cải thiện recall nhưng làm index lớn hơn và tốn công xây dựng/cập nhật hơn |
-| `ef_construction` | 64 | Tăng số ứng viên được xét khi xây đồ thị; thường cải thiện recall nhưng làm index build chậm hơn và insert tốn hơn |
+| `m` | 16 | Increases max connections per layer; can improve recall but enlarges index size and build/update cost |
+| `ef_construction` | 64 | Increases candidate count considered during graph construction; usually improves recall but slows builds and inserts |
 
-Nên bắt đầu bằng mặc định. Chỉ tăng `m` hoặc `ef_construction` khi benchmark cho thấy recall chưa đạt mục tiêu và tài nguyên cho phép. Tăng cả hai tham số một cách tùy tiện có thể làm index lớn và chậm xây dựng mà không cải thiện đáng kể chất lượng truy xuất.
+Start with defaults. Increase `m` or `ef_construction` only when benchmarks show recall falling short of targets and resources permit. Raising both parameters arbitrarily can bloat index size and slow builds without meaningfully improving retrieval quality.
 
-### 4.2. Tham số truy vấn HNSW
+### 4.2. HNSW query parameter
 
-`hnsw.ef_search` điều khiển kích thước danh sách ứng viên động khi tìm kiếm. Giá trị mặc định của pgvector là 40. Tăng giá trị này thường cải thiện recall vì truy vấn xét nhiều ứng viên hơn, đổi lại độ trễ và CPU tăng.
+`hnsw.ef_search` controls the dynamic candidate list size during search. pgvector's default is 40. Increasing this value generally improves recall because the query evaluates more candidates, at the expense of higher latency and CPU usage.
 
-Có thể đặt giá trị cho một transaction:
+You can set it for a single transaction:
 
 ```sql
 BEGIN;
@@ -211,33 +211,33 @@ LIMIT 10;
 COMMIT;
 ```
 
-`SET LOCAL` chỉ có hiệu lực trong transaction hiện tại. Khi gọi qua Spring JDBC, cần bảo đảm lệnh cấu hình và truy vấn được thực hiện trên cùng transaction/connection. Không nên đặt một giá trị rất cao cho mọi truy vấn nếu chỉ một số loại truy vấn cần recall cao.
+`SET LOCAL` applies only within the current transaction. When calling via Spring JDBC, ensure the configuration statement and the query execute on the same transaction/connection. Do not set a very high value globally for all queries if only specific query classes require high recall.
 
-## 5. IVFFlat: tìm kiếm bằng các cụm vector
+## 5. IVFFlat: cluster-based vector search
 
-IVFFlat (Inverted File with Flat quantization) phân chia tập vector thành nhiều cụm (lists). Khi truy vấn, thuật toán xác định những cụm gần query vector rồi chỉ quét một số cụm được chọn, thay vì xét toàn bộ dữ liệu.
+IVFFlat (Inverted File with Flat quantization) partitions vectors into clusters (lists). At query time, the algorithm identifies clusters closest to the query vector and scans only a selected subset of lists rather than the full dataset.
 
-Đặc điểm chính:
+Key characteristics:
 
-- Thời gian xây dựng index nhanh hơn và dùng ít bộ nhớ hơn HNSW trong nhiều workload.
-- Cần có dữ liệu đại diện trước khi xây dựng để thuật toán phân cụm có thể học các tâm cụm.
-- Chất lượng phụ thuộc số lượng `lists`, số cụm được truy vấn (`probes`) và phân bố dữ liệu.
-- Nếu dữ liệu tăng hoặc phân bố thay đổi đáng kể, cần đánh giá lại và có thể xây dựng lại index.
+- Index build times are faster and memory usage is lower than HNSW in many workloads.
+- Requires representative data before building so clustering can learn cluster centroids.
+- Quality depends on the number of `lists`, the number of clusters probed (`probes`), and data distribution.
+- If data grows or distribution shifts substantially, re-evaluate and potentially rebuild the index.
 
-Khác với HNSW, không nên tạo IVFFlat index trên bảng trống hoặc quá ít dữ liệu. Hãy nạp đủ dữ liệu đại diện trước rồi mới tạo index.
+Unlike HNSW, do not create an IVFFlat index on an empty table or with too little data. Load enough representative data first before creating the index.
 
-### 5.1. Tham số xây dựng IVFFlat
+### 5.1. IVFFlat build parameters
 
-`lists` là số cụm được tạo trong index. Hướng dẫn pgvector đưa ra điểm bắt đầu tham khảo:
+`lists` is the number of clusters created in the index. The pgvector guide suggests starting points:
 
-| Số vector trong bảng | Giá trị `lists` ban đầu để thử |
+| Vectors in table | Initial `lists` value to test |
 |---:|---:|
-| Tối đa khoảng 1 triệu | `rows / 1000` |
-| Trên khoảng 1 triệu | `sqrt(rows)` |
+| Up to ~1 million | `rows / 1000` |
+| Over ~1 million | `sqrt(rows)` |
 
-Đây chỉ là heuristic khởi đầu. Phân bố vector, kích thước dữ liệu, metric, filter và workload thực tế có thể khiến giá trị phù hợp khác đi. Cần benchmark trên dữ liệu của ứng dụng.
+These are only starting heuristics. Vector distribution, data size, metric, filters, and real workloads may shift the optimal value. Benchmark on your application's data.
 
-Ví dụ tạo IVFFlat cosine index với 100 lists:
+Example creating an IVFFlat cosine index with 100 lists:
 
 ```sql
 CREATE INDEX items_embedding_ivfflat_cosine_idx
@@ -245,11 +245,11 @@ ON items USING ivfflat (embedding vector_cosine_ops)
 WITH (lists = 100);
 ```
 
-### 5.2. Tham số truy vấn IVFFlat
+### 5.2. IVFFlat query parameter
 
-`ivfflat.probes` quy định số cụm được quét khi tìm kiếm. Mặc định là 1. Tăng `probes` giúp tìm được nhiều ứng viên hơn và thường cải thiện recall, nhưng làm truy vấn chậm hơn.
+`ivfflat.probes` specifies how many lists are scanned during search. Default is 1. Increasing `probes` inspects more candidates and typically improves recall, while increasing query latency.
 
-Một điểm bắt đầu được pgvector gợi ý là `sqrt(lists)`. Ví dụ, với 100 lists, có thể thử 10 probes rồi đo lại.
+A starting point suggested by pgvector is `sqrt(lists)`. For example, with 100 lists, test 10 probes and measure.
 
 ```sql
 BEGIN;
@@ -263,26 +263,26 @@ LIMIT 10;
 COMMIT;
 ```
 
-Nếu đặt `probes` bằng số `lists`, truy vấn có thể xét tất cả cụm và đạt kết quả exact; khi đó PostgreSQL planner sẽ không dùng IVFFlat index. Vì vậy, tăng probes không phải cách miễn phí để có recall tuyệt đối mà vẫn giữ lợi ích của ANN index.
+If `probes` equals `lists`, the query checks every cluster and produces exact results; in that case the PostgreSQL planner will not use the IVFFlat index. Raising probes is therefore not a free way to achieve exact recall while retaining ANN index benefits.
 
-## 6. So sánh NONE, HNSW và IVFFlat
+## 6. Comparing NONE, HNSW, and IVFFlat
 
-| Tiêu chí | NONE / exact | HNSW | IVFFlat |
+| Criterion | NONE / exact | HNSW | IVFFlat |
 |---|---|---|---|
-| Cách tìm | Tính khoảng cách chính xác trên tập hàng phù hợp | Duyệt đồ thị nhiều tầng | Chọn một số cụm rồi quét vector trong cụm |
-| Recall | Chính xác theo metric | Gần đúng; có thể tăng bằng `ef_search` | Gần đúng; có thể tăng bằng `probes` |
-| Tốc độ truy vấn | Có thể chậm khi tập lớn | Thường tốt ở recall mục tiêu cao | Có thể nhanh, nhưng trade-off recall phụ thuộc lists/probes |
-| Bộ nhớ index | Không có ANN index | Thường cao hơn | Thường thấp hơn HNSW |
-| Thời gian xây dựng | Không cần xây ANN index | Thường lâu hơn IVFFlat | Thường nhanh hơn HNSW |
-| Tạo khi bảng trống | Không cần index | Có thể | Không nên; cần dữ liệu để phân cụm |
-| Thêm dữ liệu | Không cần bảo trì ANN index | Cập nhật đồ thị | Gán vector vào các cụm đã học |
-| Phù hợp | Dataset nhỏ, benchmark ground truth, recall tuyệt đối | Workload truy vấn nhiều, cần recall/latency tốt | Dataset lớn tương đối ổn định, cần giảm chi phí index/build |
+| Search mechanism | Computes exact distance across matching rows | Traverses multi-layer graph | Selects nearby lists and scans vectors inside them |
+| Recall | Exact for the metric | Approximate; tunable via `ef_search` | Approximate; tunable via `probes` |
+| Query speed | Can be slow on large datasets | Generally strong at high target recall | Can be fast, though recall tradeoff depends on lists/probes |
+| Index memory | No ANN index | Typically higher | Typically lower than HNSW |
+| Build time | No ANN index to build | Typically slower than IVFFlat | Typically faster than HNSW |
+| Create on empty table | No index needed | Supported | Not recommended; needs data for clustering |
+| Adding data | No ANN index maintenance | Updates graph | Assigns vectors to existing learned clusters |
+| Best suited for | Small datasets, ground-truth benchmarks, strict recall | Query-heavy workloads needing strong recall/latency | Large, relatively stable datasets needing lower index/build cost |
 
-Không có ngưỡng số hàng cố định để quyết định chuyển từ exact sang ANN. Một bảng vài trăm nghìn vector có thể vẫn chạy exact tốt nếu filter chọn lọc và phần cứng phù hợp; một workload khác có thể cần ANN sớm hơn vì yêu cầu latency thấp. Hãy quyết định bằng đo đạc.
+There is no fixed row-count threshold for switching from exact search to ANN. A table with a few hundred thousand vectors may still run exact search well given selective filters and sufficient hardware; another workload may need ANN earlier to meet tight latency targets. Decide based on measurement.
 
-## 7. Cấu hình metric và index trong Spring AI 2.1.0
+## 7. Configuring metrics and indexes in Spring AI 2.1.0
 
-Spring AI cho phép cấu hình `PgVectorStore` bằng application properties. Ví dụ dùng cosine và HNSW:
+Spring AI lets you configure `PgVectorStore` through application properties. Example using cosine and HNSW:
 
 ```yaml
 spring:
@@ -299,20 +299,20 @@ spring:
         initialize-schema: false
 ```
 
-Các giá trị quan trọng:
+Key settings:
 
-| Property | Giá trị ví dụ | Ý nghĩa |
+| Property | Example values | Meaning |
 |---|---|---|
-| `spring.ai.vectorstore.pgvector.index-type` | `HNSW`, `IVFFLAT`, `NONE` | Chọn chiến lược nearest-neighbor |
-| `spring.ai.vectorstore.pgvector.distance-type` | `COSINE_DISTANCE`, `EUCLIDEAN_DISTANCE`, `NEGATIVE_INNER_PRODUCT` | Chọn phép đo |
-| `spring.ai.vectorstore.pgvector.dimensions` | `1536` | Số chiều phải khớp embedding model và cột vector |
-| `spring.ai.vectorstore.pgvector.initialize-schema` | `false` | Có cho phép adapter tự tạo schema/index khi khởi động hay không |
+| `spring.ai.vectorstore.pgvector.index-type` | `HNSW`, `IVFFLAT`, `NONE` | Selects nearest-neighbor strategy |
+| `spring.ai.vectorstore.pgvector.distance-type` | `COSINE_DISTANCE`, `EUCLIDEAN_DISTANCE`, `NEGATIVE_INNER_PRODUCT` | Selects distance metric |
+| `spring.ai.vectorstore.pgvector.dimensions` | `1536` | Dimensionality matching embedding model and vector column |
+| `spring.ai.vectorstore.pgvector.initialize-schema` | `false` | Whether the adapter auto-creates schema/index on startup |
 
-Trong Spring AI 2.1.0, `initialize-schema` mặc định là `false`. Nếu tự quản lý schema bằng migration, giữ giá trị false và tạo index bằng migration SQL. Nếu bật khởi tạo schema, hãy xác định rõ môi trường và quyền database vì adapter có thể tạo extension, bảng và index cần thiết.
+In Spring AI 2.1.0, `initialize-schema` defaults to `false`. If managing schemas via migrations, keep it false and create indexes via SQL migrations. If enabling schema initialization, verify the environment and database permissions since the adapter may create extensions, tables, and indexes.
 
-Với kiểu `vector` thông thường, pgvector hỗ trợ tối đa 2.000 dimensions cho HNSW và IVFFlat. Extension cũng có kiểu `halfvec` hỗ trợ tối đa 4.000 dimensions, nhưng đây là kiểu lưu trữ half precision và cần xác minh schema cùng adapter đang dùng có hỗ trợ đúng cách hay không. Không chỉ đổi `dimensions` trong YAML nếu model trả vector vượt giới hạn của kiểu cột/index hiện tại.
+With the standard `vector` type, pgvector supports up to 2,000 dimensions for HNSW and IVFFlat. The extension also provides `halfvec` supporting up to 4,000 dimensions, which uses half-precision storage and requires verifying both schema and adapter compatibility. Do not just change `dimensions` in YAML if the model outputs vectors exceeding the current column/index limits.
 
-Để thử exact search, chỉ cần đổi:
+To test exact search, simply switch:
 
 ```yaml
 spring:
@@ -323,23 +323,23 @@ spring:
         distance-type: COSINE_DISTANCE
 ```
 
-Để thử IVFFlat, đổi `index-type` thành `IVFFLAT`. Khi chuyển loại index hoặc metric trên một bảng đã tồn tại, cần kiểm tra index cũ và schema thực tế. `index-type: NONE` ngăn cấu hình Spring AI yêu cầu tạo ANN index trong quá trình khởi tạo schema; nó không tự động xóa index đã tồn tại do migration hoặc DBA tạo thủ công. Quản lý việc drop/create index bằng migration có kiểm soát.
+To test IVFFlat, change `index-type` to `IVFFLAT`. When switching index types or metrics on an existing table, check existing indexes and actual schema state. `index-type: NONE` prevents Spring AI from requesting ANN index creation during schema initialization; it does not automatically drop an existing index created manually by migrations or a DBA. Manage dropping/creating indexes through controlled migrations.
 
-## 8. Tạo index thủ công theo metric
+## 8. Creating indexes manually by metric
 
-PGvector cần operator class phù hợp với metric của câu truy vấn. Ví dụ cho cosine:
+PGvector requires an operator class matching the query metric. Example for cosine:
 
 ```sql
 CREATE INDEX items_embedding_hnsw_cosine_idx
 ON items USING hnsw (embedding vector_cosine_ops);
 
--- Hoặc dùng IVFFlat sau khi bảng đã có dữ liệu đại diện
+-- Or use IVFFlat after the table has representative data
 CREATE INDEX items_embedding_ivfflat_cosine_idx
 ON items USING ivfflat (embedding vector_cosine_ops)
 WITH (lists = 100);
 ```
 
-Ví dụ cho L2 và inner product:
+Examples for L2 and inner product:
 
 ```sql
 CREATE INDEX items_embedding_hnsw_l2_idx
@@ -349,15 +349,15 @@ CREATE INDEX items_embedding_hnsw_ip_idx
 ON items USING hnsw (embedding vector_ip_ops);
 ```
 
-PGvector yêu cầu tạo index cho từng distance operator class mà workload cần. Nếu chỉ tạo index cosine nhưng truy vấn dùng toán tử L2, planner không thể dùng index cosine để phục vụ thứ tự L2. Việc tạo nhiều index trên cùng vector column làm tăng dung lượng và chi phí ghi/cập nhật; chỉ tạo index cho metric thực sự được dùng.
+PGvector requires an index for each distance operator class the workload uses. If you only create a cosine index while queries use the L2 operator, the planner cannot use the cosine index for L2 ordering. Creating multiple indexes on the same vector column increases storage footprint and write/update overhead; create indexes only for metrics actually used.
 
-Trong môi trường production, cân nhắc `CREATE INDEX CONCURRENTLY` để giảm chặn ghi trong lúc xây index. Lệnh này có quy tắc transaction riêng của PostgreSQL; migration tool có thể cần chạy migration đó ngoài transaction. Sau khi tạo index, xác nhận planner thực sự sử dụng nó bằng `EXPLAIN`.
+In production, consider `CREATE INDEX CONCURRENTLY` to reduce write blocking during index builds. This statement follows PostgreSQL's specific transaction rules; migration tools may need to execute that migration outside a transaction block. After creating the index, confirm the planner actually uses it via `EXPLAIN`.
 
-## 9. Ảnh hưởng của metadata filter đến ANN search
+## 9. Impact of metadata filters on ANN search
 
-Trong truy vấn có `WHERE`, pgvector có thể áp dụng filter sau khi quét ANN index. Điều này quan trọng với ứng dụng nhiều tenant hoặc nhiều loại tài liệu.
+In queries with a `WHERE` clause, pgvector may apply the filter after scanning the ANN index. This is critical for multi-tenant applications or multi-category document stores.
 
-Ví dụ truy vấn:
+Example query:
 
 ```sql
 SELECT id, content
@@ -367,17 +367,17 @@ ORDER BY embedding <=> '[0.12, 0.34, 0.56]'::vector
 LIMIT 10;
 ```
 
-Giả sử filter chỉ khớp 10% dữ liệu. Với HNSW mặc định `hnsw.ef_search = 40`, số hàng còn lại sau filter có thể trung bình chỉ khoảng 4. Vì vậy, truy vấn có thể trả ít hơn `LIMIT 10` dù toàn bảng có nhiều hàng thuộc tenant A.
+Suppose the filter matches only 10% of records. With HNSW's default `hnsw.ef_search = 40`, only around 4 rows on average may remain after filtering. Consequently, the query may return fewer than `LIMIT 10` results even though the table contains plenty of rows for tenant A.
 
-Các hướng xử lý:
+Mitigations:
 
-- Tạo B-tree index cho cột filter như `tenant_id`, `category_id` hoặc trạng thái để PostgreSQL có thêm lựa chọn execution plan.
-- Điều chỉnh `hnsw.ef_search` hoặc `ivfflat.probes` để quét nhiều ứng viên hơn.
-- Với pgvector từ 0.8.0, cân nhắc iterative index scans để tiếp tục quét cho đến khi đủ kết quả hoặc chạm giới hạn scan.
-- Dùng partial index nếu filter thường xuyên chỉ nhắm đến một vài giá trị cụ thể.
-- Dùng partitioning hoặc bảng riêng nếu cần phân vùng theo tenant với cardinality lớn.
+- Create B-tree indexes on filter columns like `tenant_id`, `category_id`, or status to give PostgreSQL more execution plan options.
+- Tune `hnsw.ef_search` or `ivfflat.probes` to scan more candidates.
+- On pgvector 0.8.0+, consider iterative index scans to continue scanning until enough results are found or a scan limit is reached.
+- Use partial indexes if filters consistently target a small set of fixed values.
+- Use partitioning or separate tables when isolating tenants with high cardinality.
 
-Ví dụ bật iterative scan cho HNSW:
+Example enabling iterative scan for HNSW:
 
 ```sql
 BEGIN;
@@ -393,17 +393,17 @@ LIMIT 10;
 COMMIT;
 ```
 
-`strict_order` giữ thứ tự kết quả chính xác theo khoảng cách trong tập ứng viên được trả về. `relaxed_order` có thể cải thiện recall nhưng cho phép kết quả hơi lệch thứ tự; nếu cần thứ tự cuối cùng nghiêm ngặt, có thể sắp xếp lại ở một truy vấn ngoài theo hướng dẫn pgvector.
+`strict_order` preserves exact distance ordering among returned candidates. `relaxed_order` can improve recall while permitting slightly out-of-order results; if strict final ordering is required, re-sort in an outer query per pgvector documentation.
 
-Với workload nhiều tenant, pgvector lưu ý các vector của tenant khác trong shared approximate index có thể ảnh hưởng recall và tốc độ của tenant hiện tại. Nếu mức cô lập và chất lượng truy xuất theo tenant rất quan trọng, hãy đánh giá list partitioning hoặc tách bảng. Metadata filter vẫn cần được áp dụng như điều kiện dữ liệu và phân quyền ở tầng ứng dụng.
+For multi-tenant workloads, pgvector notes that other tenants' vectors in a shared approximate index can affect both recall and latency for the current tenant. If strict isolation and per-tenant retrieval quality are crucial, evaluate list partitioning or separate tables. Metadata filters must still be enforced as data and authorization boundaries at the application layer.
 
-## 10. Benchmark để chọn index thay vì đoán
+## 10. Benchmarking instead of guessing to choose an index
 
-Hãy tạo một tập truy vấn đại diện, mỗi truy vấn có danh sách tài liệu liên quan hoặc tập top K exact làm chuẩn. Giữ nguyên embedding model, dữ liệu, metric, filter và `topK` khi so sánh NONE, HNSW và IVFFlat.
+Build a representative query set where each query has a list of relevant documents or an exact top-K baseline. Keep the embedding model, dataset, metric, filters, and `topK` identical when comparing NONE, HNSW, and IVFFlat.
 
-### 10.1. Lấy kết quả exact làm ground truth
+### 10.1. Capturing exact results as ground truth
 
-Có thể chạy exact search bằng cấu hình `index-type: NONE` trên một bản dữ liệu benchmark. Với bảng đã có ANN index, pgvector README hướng dẫn có thể tắt index scan trong transaction để đo exact result:
+You can run exact search by configuring `index-type: NONE` on a benchmark copy of the data. For a table that already has an ANN index, the pgvector README notes you can disable index scans within a transaction to measure exact results:
 
 ```sql
 BEGIN;
@@ -417,31 +417,31 @@ LIMIT 10;
 COMMIT;
 ```
 
-Đây là cách tạo kết quả tham chiếu khi benchmark; cần xác nhận query plan thực tế là exact scan. Không dùng cách này cho truy vấn production thông thường nếu mục tiêu là tận dụng ANN index.
+This generates reference results during benchmarking; verify the actual query plan is an exact scan. Do not use this in normal production queries when your goal is to leverage an ANN index.
 
-### 10.2. Đo recall và độ trễ
+### 10.2. Measuring recall and latency
 
-Với tập kết quả exact `E_K` và tập kết quả ANN `A_K`, có thể tính:
+Given the exact result set `E_K` and the ANN result set `A_K`, compute:
 
 \[
 Recall@K=\frac{|A_K\cap E_K|}{|E_K|}
 \]
 
-Ví dụ exact search trả 10 ID, HNSW trả 9 ID trùng với exact top 10, thì Recall@10 là 0,9. Đây là phép đo mức độ ANN giữ lại các hàng xóm exact trong top K.
+For example, if exact search returns 10 IDs and HNSW returns 9 IDs matching the exact top 10, Recall@10 is 0.9. This measures how well ANN preserves exact neighbors in the top K.
 
-Ngoài recall, cần đo:
+Beyond recall, measure:
 
-- P50 và P95 latency của truy vấn.
-- Throughput dưới concurrency đại diện.
-- Kích thước index và RAM working set.
-- Thời gian tạo index và tài nguyên CPU/RAM khi build.
-- Tốc độ insert/upsert và ảnh hưởng đến workload ghi.
-- Empty-result rate hoặc số kết quả thiếu khi có metadata filter.
-- Chất lượng RAG cuối cùng, chẳng hạn citation correctness và answer groundedness.
+- P50 and P95 query latency.
+- Throughput under representative concurrency.
+- Index size and RAM working set.
+- Index build time and CPU/RAM usage during builds.
+- Insert/upsert throughput and impact on write workloads.
+- Empty-result rate or under-filled result counts when metadata filters apply.
+- End-to-end RAG quality, such as citation correctness and answer groundedness.
 
-### 10.3. Kiểm tra query plan
+### 10.3. Inspecting query plans
 
-Sử dụng:
+Use:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -451,59 +451,59 @@ ORDER BY embedding <=> '[0.12, 0.34, 0.56]'::vector
 LIMIT 10;
 ```
 
-Kiểm tra PostgreSQL có dùng index dự kiến không, số hàng được quét, buffer hit/read và thời gian thực thi. Nếu planner chọn sequential scan, điều đó không nhất thiết là lỗi: với bảng nhỏ hoặc filter chọn lọc, exact scan có thể rẻ hơn ANN index.
+Verify whether PostgreSQL uses the expected index, how many rows are scanned, buffer hits/reads, and execution time. If the planner selects a sequential scan, that is not necessarily an error: on small tables or highly selective filters, an exact scan can be cheaper than an ANN index.
 
-## 11. Cách chọn trong các tình huống thực tế
+## 11. Choosing in real-world scenarios
 
-| Tình huống | Lựa chọn nên thử trước | Lý do và điều cần đo |
+| Scenario | Option to try first | Rationale and what to measure |
 |---|---|---|
-| Prototype, dataset nhỏ, cần kết quả chuẩn | `NONE` | Đơn giản, exact recall; đo xem latency có đáp ứng không |
-| Cần ground truth để đánh giá ANN | `NONE` hoặc exact query | Làm tập kết quả tham chiếu cho Recall@K |
-| Ứng dụng truy vấn nhiều, cần latency thấp và recall cao | HNSW | Thường có trade-off tốc độ/recall tốt; đo memory và build time |
-| Dataset lớn, ít thay đổi, muốn index build nhẹ hơn | IVFFlat | Dùng ít memory/build nhanh hơn trong nhiều trường hợp; cần dữ liệu để train và tuning lists/probes |
-| Metadata filter rất chọn lọc hoặc multi-tenant | Exact + B-tree, partitioning hoặc ANN iterative scan | Tránh ANN scan quá ít ứng viên trước khi filter |
-| Workload ghi liên tục | Benchmark HNSW và IVFFlat cùng tốc độ insert/update | HNSW có chi phí cập nhật đồ thị; IVFFlat cần theo dõi phân bố cụm |
-| Recall là yêu cầu bắt buộc | Exact search hoặc ANN với recall đã được chứng minh bằng benchmark | Không dùng ANN mặc định nếu chưa định lượng mức bỏ sót chấp nhận được |
+| Prototype, small dataset, need exact results | `NONE` | Simple, exact recall; measure whether latency meets targets |
+| Need ground truth to evaluate ANN | `NONE` or exact query | Serves as reference set for Recall@K |
+| Query-heavy app needing low latency and high recall | HNSW | Often offers strong speed/recall tradeoff; measure memory and build time |
+| Large, mostly static dataset wanting lighter index builds | IVFFlat | Uses less memory and builds faster in many cases; requires training data and tuning lists/probes |
+| Highly selective metadata filters or multi-tenant | Exact + B-tree, partitioning, or ANN iterative scan | Prevents ANN from scanning too few candidates before filtering |
+| Continuous write workload | Benchmark both HNSW and IVFFlat with insert/update rates | HNSW incurs graph update overhead; IVFFlat requires monitoring cluster distribution |
+| Recall is a strict requirement | Exact search or ANN with benchmark-proven recall | Do not rely on ANN blindly without quantifying acceptable miss rates |
 
-Đây là điểm bắt đầu, không phải quy tắc chọn index theo số hàng cố định. Cấu hình tốt phụ thuộc kích thước vector, phân bố embedding, phần cứng, concurrency, filter và yêu cầu chất lượng của ứng dụng.
+These are starting guidelines, not rigid row-count rules for picking indexes. Optimal configuration depends on vector size, embedding distribution, hardware, concurrency, filters, and application quality targets.
 
-## 12. Các lỗi cấu hình thường gặp
+## 12. Common configuration mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chọn metric khác với metric dùng trong đánh giá | Top K và threshold không còn tương ứng với bộ đánh giá | Đồng bộ metric giữa offline evaluation và production |
-| Tạo index sai operator class | PostgreSQL không dùng được index cho toán tử truy vấn | Dùng `vector_cosine_ops`, `vector_l2_ops` hoặc `vector_ip_ops` tương ứng |
-| Dùng inner product với vector chưa chuẩn hóa mà nghĩ nó tương đương cosine | Thứ hạng có thể thay đổi do magnitude | Xác minh normalization và hợp đồng model |
-| Tạo IVFFlat trước khi có dữ liệu | Phân cụm không đại diện cho phân bố vector | Nạp dữ liệu đại diện rồi tạo index |
-| Chọn `lists` hoặc `probes` theo công thức mà không benchmark | Recall hoặc latency không đạt yêu cầu | Dùng heuristic làm điểm bắt đầu rồi đo |
-| Tăng `ef_search`/`probes` quá cao | Truy vấn chậm và tốn CPU | Chọn theo mức recall mục tiêu và phân vị latency |
-| Quên filter làm giảm số kết quả ANN | Truy vấn trả ít hơn `topK` | Điều chỉnh iterative scans, index filter hoặc partitioning |
-| Nghĩ Spring AI mặc định exact search | Thực tế `PgVectorStore` mặc định HNSW | Kiểm tra `index-type` và schema index thực tế |
-| Đổi dimensions nhưng giữ nguyên cột/index cũ | Lỗi khi ghi hoặc tìm kiếm vector | Tạo lại schema/index và re-embed theo dimensions mới |
-| Tạo nhiều index không cần thiết | Tốn dung lượng và tăng chi phí ghi | Chỉ tạo index cho metric và workload thực sự dùng |
+| Choosing a metric different from the evaluation metric | Top K and thresholds no longer align with benchmarks | Align metrics between offline evaluation and production |
+| Creating an index with the wrong operator class | PostgreSQL cannot use the index for the query operator | Use `vector_cosine_ops`, `vector_l2_ops`, or `vector_ip_ops` accordingly |
+| Using inner product on unnormalized vectors assuming it equals cosine | Rankings shift due to vector magnitude | Verify normalization and model contract |
+| Creating IVFFlat before data is loaded | Clusters fail to represent the true vector distribution | Load representative data first, then create the index |
+| Picking `lists` or `probes` by formula without benchmarking | Recall or latency fails requirements | Use heuristics as starting points and measure |
+| Setting `ef_search`/`probes` too high | Slow queries and high CPU usage | Tune to target recall and latency percentiles |
+| Overlooking how filters reduce ANN result counts | Queries return fewer than `topK` results | Tune iterative scans, filter indexes, or partitioning |
+| Assuming Spring AI defaults to exact search | In practice `PgVectorStore` defaults to HNSW | Verify `index-type` and actual schema indexes |
+| Changing dimensions while keeping old columns/indexes | Errors when writing or searching vectors | Recreate schema/index and re-embed for new dimensions |
+| Creating unnecessary extra indexes | Wastes storage and increases write cost | Create indexes only for metrics and workloads actually used |
 
-## 13. Checklist trước khi triển khai PGvector index
+## 13. Checklist before deploying PGvector indexes
 
-- [ ] Đã xác nhận embedding model và metric phù hợp.
-- [ ] Query embedding và document embedding dùng cùng model, dimensions và cách chuẩn hóa.
-- [ ] Đã chọn exact, HNSW hoặc IVFFlat theo yêu cầu recall/latency.
-- [ ] Operator class của index khớp với distance operator.
-- [ ] Nếu dùng IVFFlat, bảng đã có đủ dữ liệu đại diện trước khi tạo index.
-- [ ] Đã thử `m`, `ef_construction`, `ef_search` hoặc `lists`, `probes` bằng benchmark.
-- [ ] Đã kiểm tra tác động của metadata filter và tenant distribution đến recall.
-- [ ] Đã cân nhắc iterative scans, partial indexes hoặc partitioning khi filter chọn lọc.
-- [ ] Đã so sánh ANN top K với exact top K trên tập truy vấn tham chiếu.
-- [ ] Đã đo P50/P95 latency, throughput, index size, build time và write overhead.
-- [ ] Đã dùng `EXPLAIN (ANALYZE, BUFFERS)` để xác nhận query plan.
-- [ ] Đã xác định quy trình tạo lại index khi đổi metric, dimensions hoặc embedding model.
-- [ ] Đã kiểm soát migration và thời điểm tạo index trong môi trường production.
+- [ ] Confirmed the embedding model and appropriate metric.
+- [ ] Query embeddings and document embeddings share the same model, dimensions, and normalization.
+- [ ] Selected exact, HNSW, or IVFFlat based on recall/latency needs.
+- [ ] Index operator class matches the distance operator.
+- [ ] If using IVFFlat, the table has enough representative data before index creation.
+- [ ] Tuned `m`, `ef_construction`, `ef_search` or `lists`, `probes` via benchmarks.
+- [ ] Verified the impact of metadata filters and tenant distribution on recall.
+- [ ] Evaluated iterative scans, partial indexes, or partitioning for selective filters.
+- [ ] Compared ANN top K against exact top K on a reference query set.
+- [ ] Measured P50/P95 latency, throughput, index size, build time, and write overhead.
+- [ ] Verified query plans using `EXPLAIN (ANALYZE, BUFFERS)`.
+- [ ] Defined index rebuild procedures for metric, dimension, or embedding model changes.
+- [ ] Controlled migrations and index creation timing in production.
 
-Chọn phép đo đúng bảo đảm vector được xếp hạng theo quan hệ phù hợp với embedding model. Chọn index đúng giúp cân bằng recall, độ trễ, bộ nhớ và chi phí cập nhật. Với PGvector, nên giữ exact search làm chuẩn đo, bắt đầu HNSW cho workload truy vấn cần recall tốt, cân nhắc IVFFlat khi build time/bộ nhớ là ràng buộc, rồi điều chỉnh bằng dữ liệu benchmark và query plan thực tế.
+Choosing the right distance metric ensures vectors are ranked according to the embedding model's semantics. Choosing the right index balances recall, latency, memory, and write overhead. With PGvector, keep exact search as a measurement baseline, start with HNSW for query workloads needing high recall, consider IVFFlat when build time or memory is constrained, and refine using benchmark data and actual query plans.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AI 2.1.0 — PGvector Reference](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): cấu hình `index-type`, `distance-type`, dimensions, auto-configuration và builder của `PgVectorStore`.
-- [pgvector — README chính thức](https://github.com/pgvector/pgvector): exact/approximate search, toán tử khoảng cách, HNSW, IVFFlat, filtering, iterative scans và benchmark recall.
-- [pgvector — HNSW index options](https://github.com/pgvector/pgvector#hnsw): `m`, `ef_construction`, `ef_search` và trade-off khi tuning.
-- [pgvector — IVFFlat index options](https://github.com/pgvector/pgvector#ivfflat): `lists`, `probes`, yêu cầu dữ liệu trước khi tạo index và cách cải thiện recall.
-- [pgvector — Filtering và multitenancy](https://github.com/pgvector/pgvector#filtering): tác động của filter sau ANN scan, iterative scans, partial index và partitioning.
+- [Spring AI 2.1.0 — PGvector Reference](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): `index-type`, `distance-type`, dimensions, auto-configuration, and `PgVectorStore` builder.
+- [pgvector — Official README](https://github.com/pgvector/pgvector): exact/approximate search, distance operators, HNSW, IVFFlat, filtering, iterative scans, and recall benchmarking.
+- [pgvector — HNSW index options](https://github.com/pgvector/pgvector#hnsw): `m`, `ef_construction`, `ef_search`, and tuning tradeoffs.
+- [pgvector — IVFFlat index options](https://github.com/pgvector/pgvector#ivfflat): `lists`, `probes`, pre-index data requirements, and improving recall.
+- [pgvector — Filtering and multitenancy](https://github.com/pgvector/pgvector#filtering): post-ANN filter impact, iterative scans, partial indexes, and partitioning.

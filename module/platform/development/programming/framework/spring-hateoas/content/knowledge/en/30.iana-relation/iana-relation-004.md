@@ -1,27 +1,27 @@
 # Relation item
 
-Một resource có thể đại diện cho cả một collection, ví dụ danh mục sản phẩm, danh sách đơn hàng hoặc nhóm bài viết. Client thường cần khám phá từng thành viên của collection để mở trang chi tiết, đọc dữ liệu hoặc tiếp tục điều hướng. IANA định nghĩa relation `item` để diễn đạt chính xác mối quan hệ đó: khi được đặt trong representation của một collection, link `item` trỏ tới một resource là thành viên của collection ấy.
+A resource may represent an entire collection, such as a product catalog, a list of orders, or a group of articles. Clients often need to discover individual members of the collection to open detail views, read data, or continue navigating. IANA defines the `item` relation to express this exact relationship: when placed in the representation of a collection, an `item` link points to a resource that is a member of that collection.
 
-Relation đối ứng là `collection`. Khi được đặt trong representation của một thành viên, link `collection` trỏ tới resource đại diện cho collection chứa thành viên đó. Hai relation này được định nghĩa trong RFC 6573 và được đăng ký trong IANA Link Relations Registry. Spring HATEOAS cung cấp `IanaLinkRelations.ITEM` và `IanaLinkRelations.COLLECTION` để sử dụng các relation chuẩn này trong Java.
+The reciprocal relation is `collection`. When placed in the representation of a member, a `collection` link points to the resource representing the collection containing that member. Both relations are defined in RFC 6573 and registered in the IANA Link Relations Registry. Spring HATEOAS provides `IanaLinkRelations.ITEM` and `IanaLinkRelations.COLLECTION` to use these standard relations in Java.
 
-Bài học này thuộc chương **IANA relation** trong module **SPRING_HATEOAS**, tập trung vào semantics của relation `item`, cách phân biệt nó với `self`, `collection` và các relation khác, cách tạo link item trong Spring HATEOAS, cách client đọc nhiều link cùng relation và cách kiểm thử HAL representation.
+This lesson belongs to the **IANA relation** chapter in the **SPRING_HATEOAS** module, focusing on the semantics of the `item` relation, how to distinguish it from `self`, `collection`, and other relations, how to create `item` links in Spring HATEOAS, how clients read multiple links with the same relation, and how to test HAL representations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác semantics của registered relation `item` theo RFC 6573.
-- Phân biệt hướng liên kết `item` và `collection`.
-- Nhận diện trường hợp dùng `item` thay vì `self`, `related` hoặc relation tùy chỉnh.
-- Tạo link bằng `IanaLinkRelations.ITEM` trong Spring HATEOAS.
-- Hiểu cách nhiều link cùng relation được biểu diễn trong HAL.
-- Phân biệt relation `item` với tên collection trong `_embedded` và `@Relation`.
-- Xây dựng client theo relation và `href` thay vì hard-code URL.
-- Kiểm thử link item và collection bằng MockMvc/JSONPath.
+- Explain accurately the semantics of the registered `item` relation according to RFC 6573.
+- Distinguish the directions of the `item` and `collection` links.
+- Identify cases to use `item` instead of `self`, `related`, or custom relations.
+- Create links using `IanaLinkRelations.ITEM` in Spring HATEOAS.
+- Understand how multiple links sharing the same relation are represented in HAL.
+- Distinguish the `item` relation from collection names in `_embedded` and `@Relation`.
+- Build clients that follow relations and `href` values instead of hard-coding URLs.
+- Test `item` and `collection` links using MockMvc/JSONPath.
 
-## 1. Semantics của relation item
+## 1. Semantics of the item relation
 
-RFC 6573 định nghĩa `item` như sau: khi được đưa vào một resource đại diện cho collection, relation `item` xác định một target resource đại diện cho một thành viên của collection đó.
+RFC 6573 defines `item` as follows: when included in a resource representing a collection, the `item` relation identifies a target resource that represents a member of that collection.
 
-Ví dụ một danh mục sản phẩm:
+Example of a product catalog:
 
 ```text
 Catalog resource: /catalogs/7
@@ -30,69 +30,69 @@ Catalog resource: /catalogs/7
     item -> /products/44
 ```
 
-Trong representation của `/catalogs/7`, mỗi link có relation `item` trỏ tới một sản phẩm thuộc danh mục. Client có thể theo link để mở tài nguyên chi tiết mà không cần biết quy tắc tạo URL `/products/{id}`.
+In the representation of `/catalogs/7`, each link with the `item` relation points to a product belonging to the catalog. Clients can follow the link to open the detail resource without knowing the `/products/{id}` URL construction rule.
 
-Điều quan trọng là `item` mô tả quan hệ giữa context resource và target resource. Nó không phải tên endpoint, không bắt buộc target phải có path dạng `/items/{id}` và cũng không quy định HTTP method dùng để thao tác với target.
+Importantly, `item` describes the relationship between the context resource and the target resource. It is not an endpoint name, does not require the target path to look like `/items/{id}`, and does not prescribe the HTTP method used to interact with the target.
 
-Một collection resource có thể công bố một hoặc nhiều link `item`. RFC 6573 không yêu cầu phải công bố mọi thành viên trong cùng một representation. Ví dụ một trang kết quả có thể chỉ chứa link tới các thành viên thuộc trang hiện tại; các trang tiếp theo được khám phá qua relation pagination như `next`.
+A collection resource can advertise one or more `item` links. RFC 6573 does not require advertising every member in a single representation. For example, a page of results may contain only links to members on the current page; subsequent pages are discovered through pagination relations such as `next`.
 
-## 2. Quan hệ đối ứng collection
+## 2. The reciprocal collection relation
 
-`collection` là relation đối ứng với `item`. Khi context resource đại diện cho một thành viên, link `collection` xác định target resource đại diện cho collection mà thành viên đó thuộc về.
+`collection` is the reciprocal relation to `item`. When the context resource represents a member, a `collection` link identifies a target resource representing the collection to which that member belongs.
 
-Ví dụ representation của một sản phẩm:
+Example representation of a product:
 
 ```json
 {
   "id": 42,
   "sku": "KB-042",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "_links": {
     "self": {
       "href": "https://api.example.com/products/42"
     },
     "collection": {
       "href": "https://api.example.com/catalogs/7",
-      "title": "Thiết bị ngoại vi"
+      "title": "Peripherals"
     }
   }
 }
 ```
 
-Ở đây resource hiện tại là sản phẩm số 42. Link `self` trỏ tới chính sản phẩm; link `collection` trỏ tới danh mục chứa sản phẩm.
+Here, the current resource is product 42. The `self` link points to the product itself; the `collection` link points to the catalog containing the product.
 
-Một resource có thể thuộc nhiều collection. Ví dụ một sản phẩm vừa thuộc danh mục “Thiết bị ngoại vi”, vừa thuộc danh mục “Sản phẩm đang giảm giá”. Khi đó representation của sản phẩm có thể chứa nhiều link cùng relation `collection`, mỗi link trỏ tới một collection khác nhau.
+A resource can belong to multiple collections. For example, a product might belong to both the "Peripherals" catalog and the "On Sale" catalog. In that case, the product representation can contain multiple links with the `collection` relation, each pointing to a different collection.
 
-Target của `collection` không bắt buộc phải là một danh sách có thể duyệt trực tiếp. RFC 6573 cho phép target là tài liệu cung cấp thông tin về collection mà context resource thuộc về.
+The target of `collection` does not have to be a directly iterable list. RFC 6573 allows the target to be a document providing information about the collection that the context resource belongs to.
 
-Hai chiều có thể tóm tắt như sau:
+Both directions can be summarized as follows:
 
 | Context resource | Relation | Target resource |
 |---|---|---|
-| Collection `/catalogs/7` | `item` | Thành viên `/products/42` |
-| Thành viên `/products/42` | `collection` | Collection `/catalogs/7` |
+| Collection `/catalogs/7` | `item` | Member `/products/42` |
+| Member `/products/42` | `collection` | Collection `/catalogs/7` |
 
-Không phải collection nào cũng cần link ngược từ mọi item. Chỉ công bố `collection` khi quan hệ đó có ý nghĩa và client cần điều hướng trở lại collection.
+Not every collection needs a backlink from every item. Only advertise `collection` when that relationship is meaningful and clients need to navigate back to the collection.
 
-## 3. Phân biệt item, self và related
+## 3. Distinguishing item, self, and related
 
-Các relation có thể cùng xuất hiện trong một representation nhưng diễn đạt ý nghĩa khác nhau:
+These relations can appear together in a single representation while expressing different meanings:
 
-| Relation | Ngữ nghĩa | Ví dụ |
+| Relation | Semantics | Example |
 |---|---|---|
-| `self` | URI của chính resource đang được biểu diễn. | Representation danh mục trỏ tới `/catalogs/7`. |
-| `item` | Target là một thành viên của collection context. | Danh mục trỏ tới `/products/42`. |
-| `collection` | Target là collection mà context member thuộc về. | Sản phẩm trỏ về `/catalogs/7`. |
-| `related` | Target là resource có liên quan, không khẳng định quan hệ thành viên collection. | Đơn hàng trỏ tới hồ sơ hỗ trợ liên quan. |
+| `self` | URI of the resource currently being represented. | Catalog representation points to `/catalogs/7`. |
+| `item` | Target is a member of the context collection. | Catalog points to `/products/42`. |
+| `collection` | Target is the collection that the context member belongs to. | Product points back to `/catalogs/7`. |
+| `related` | Target is a related resource, without asserting collection membership. | Order points to a related support ticket. |
 
-Không dùng `item` chỉ vì target là một object hoặc một record. Nếu resource hiện tại không đại diện cho collection, semantics `item` có thể không phù hợp. Tương tự, không dùng `related` khi quan hệ thành viên collection đã được xác định rõ và relation chuẩn `item` diễn đạt chính xác hơn.
+Do not use `item` merely because the target is an object or a record. If the current resource does not represent a collection, `item` semantics may be inappropriate. Similarly, do not use `related` when collection membership is clearly defined and the standard `item` relation expresses it more accurately.
 
-Ví dụ representation danh mục:
+Example catalog representation:
 
 ```json
 {
   "id": 7,
-  "name": "Thiết bị ngoại vi",
+  "name": "Peripherals",
   "_links": {
     "self": {
       "href": "https://api.example.com/catalogs/7"
@@ -108,13 +108,13 @@ Ví dụ representation danh mục:
 }
 ```
 
-Hai link `item` trỏ tới các thành viên của danh mục. Link `related` trỏ tới một tài nguyên có liên quan nhưng không phải thành viên của danh mục.
+The two `item` links point to members of the catalog. The `related` link points to a related resource that is not a member of the catalog.
 
-## 4. item là relation chuẩn, không phải extension relation
+## 4. item is a standard relation, not an extension relation
 
-`item` đã được đăng ký trong IANA Link Relations Registry theo RFC 6573. Vì vậy, khi semantics phù hợp, nên dùng relation chuẩn thay vì tự định nghĩa một relation như `product`, `catalogEntry` hoặc `member` cho cùng ý nghĩa.
+`item` is registered in the IANA Link Relations Registry under RFC 6573. Therefore, when the semantics fit, use the standard relation rather than inventing custom relations such as `product`, `catalogEntry`, or `member` for the same meaning.
 
-Trong Spring HATEOAS, dùng hằng `IanaLinkRelations.ITEM`:
+In Spring HATEOAS, use the `IanaLinkRelations.ITEM` constant:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -123,19 +123,19 @@ import org.springframework.hateoas.Link;
 Link itemLink = Link.of("/products/42", IanaLinkRelations.ITEM);
 ```
 
-Relation đối ứng cũng có hằng tương ứng:
+The reciprocal relation also has a corresponding constant:
 
 ```java
 Link collectionLink = Link.of("/catalogs/7", IanaLinkRelations.COLLECTION);
 ```
 
-Sử dụng constant giúp tránh lỗi chính tả và thể hiện rõ đây là relation chuẩn. `LinkRelation.of("item")` cũng có thể tạo một giá trị relation, nhưng `IanaLinkRelations.ITEM` diễn đạt ý định sử dụng registered relation rõ hơn.
+Using constants avoids typos and makes it explicit that this is a standard relation. `LinkRelation.of("item")` can also create a relation value, but `IanaLinkRelations.ITEM` expresses the intent to use a registered relation more clearly.
 
-Relation chuẩn không làm URI đích trở thành một endpoint đặc biệt. Server vẫn kiểm soát route, representation và quyền truy cập của target resource.
+A standard relation does not turn the target URI into a special endpoint. The server still controls routing, representation, and access permissions for the target resource.
 
-## 5. Tạo link item trong Spring HATEOAS
+## 5. Creating item links in Spring HATEOAS
 
-Giả sử ứng dụng có controller cho danh mục và sản phẩm:
+Suppose the application has controllers for catalogs and products:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -162,7 +162,7 @@ class ProductController {
 }
 ```
 
-Để tạo link item dựa trên mapping controller, dùng `WebMvcLinkBuilder`:
+To create an `item` link from the controller mapping, use `WebMvcLinkBuilder`:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -175,11 +175,11 @@ Link item = linkTo(methodOn(ProductController.class).one(42L))
         .withRel(IanaLinkRelations.ITEM);
 ```
 
-`methodOn` mô tả method đích để Spring HATEOAS phân tích mapping; nó không thực thi logic truy vấn sản phẩm. `withRel(IanaLinkRelations.ITEM)` gắn semantics `item` cho link.
+`methodOn` describes the target method so Spring HATEOAS can inspect the mapping; it does not execute product query logic. `withRel(IanaLinkRelations.ITEM)` attaches the `item` semantics to the link.
 
-## 6. Thêm nhiều item link vào collection representation
+## 6. Adding multiple item links to a collection representation
 
-Một resource đại diện cho collection có thể công bố nhiều link `item`. Ví dụ một danh mục hiển thị các sản phẩm thuộc trang hiện tại:
+A resource representing a collection can advertise multiple `item` links. For example, a catalog displaying the products on the current page:
 
 ```java
 import java.util.List;
@@ -208,13 +208,13 @@ catalog.add(
 );
 ```
 
-Ví dụ giả định `CatalogController.one(7L)` trả representation của danh mục và `ProductController.one(id)` trả representation của sản phẩm. `CollectionModel` chứa các representation được nhúng; các link `item` được thêm ở cấp collection để công bố rõ các URI thành viên.
+This example assumes `CatalogController.one(7L)` returns the catalog representation and `ProductController.one(id)` returns the product representation. `CollectionModel` contains the embedded representations; the `item` links are added at the collection level to explicitly advertise the member URIs.
 
-Nếu mỗi embedded `EntityModel` đã có `self` link, client cũng có thể khám phá URI từng sản phẩm từ `_embedded`. Việc thêm `item` link riêng có thể hữu ích khi API muốn công bố quan hệ thành viên một cách tường minh hoặc khi không nhúng toàn bộ item representation. Tránh tạo hai nguồn link không nhất quán; cả embedded item và item link phải trỏ tới cùng tài nguyên.
+If each embedded `EntityModel` already has a `self` link, clients can also discover each product's URI from `_embedded`. Adding separate `item` links can be useful when the API wants to advertise membership explicitly or when full item representations are not embedded. Avoid creating two inconsistent link sources; both embedded items and `item` links must point to the same resources.
 
-## 7. HAL biểu diễn nhiều link item như thế nào?
+## 7. How does HAL represent multiple item links?
 
-Trong HAL, tên relation trở thành key bên dưới `_links`. Khi một collection công bố nhiều link cùng relation `item`, giá trị relation được biểu diễn thành mảng link object:
+In HAL, the relation name becomes a key under `_links`. When a collection advertises multiple links with the `item` relation, the relation value is represented as an array of link objects:
 
 ```json
 {
@@ -225,24 +225,24 @@ Trong HAL, tên relation trở thành key bên dưới `_links`. Khi một colle
     "item": [
       {
         "href": "https://api.example.com/products/42",
-        "title": "Bàn phím cơ"
+        "title": "Mechanical Keyboard"
       },
       {
         "href": "https://api.example.com/products/43",
-        "title": "Chuột không dây"
+        "title": "Wireless Mouse"
       }
     ]
   }
 }
 ```
 
-Nếu chỉ có một link `item`, Spring HATEOAS mặc định tuần tự hóa relation đó thành một link object đơn. Khi có nhiều link cùng relation, serializer dùng array. Vì vậy, client tổng quát nên xử lý cả hai dạng.
+If there is only a single `item` link, Spring HATEOAS serializes that relation as a single link object by default. When there are multiple links with the same relation, the serializer uses an array. Therefore, generic clients should handle both shapes.
 
-Nếu ứng dụng cần luôn biểu diễn link đơn dưới dạng array, có thể cấu hình `HalConfiguration` với `RenderSingleLinks.AS_ARRAY`. Đây là chính sách serialization của HAL, không thay đổi semantics của relation `item`. Chỉ thay đổi chính sách khi client có hợp đồng rõ ràng và đã được kiểm thử.
+If the application needs a single link to always be represented as an array, `HalConfiguration` can be configured with `RenderSingleLinks.AS_ARRAY`. This is a HAL serialization policy and does not change the semantics of the `item` relation. Only change this policy when clients have an explicit, tested contract for it.
 
-## 8. Đọc item link ở phía client
+## 8. Reading item links on the client
 
-Client nên tìm relation `item` trong `_links`, chuẩn hóa giá trị thành danh sách rồi theo từng `href`:
+The client should look up the `item` relation in `_links`, normalize the value to a list, and follow each `href`:
 
 ```javascript
 function getLinksByRelation(document, relation) {
@@ -261,7 +261,7 @@ async function loadCatalogItems(catalogDocument) {
     });
 
     if (!response.ok) {
-      throw new Error(`Không tải được item: HTTP ${response.status}`);
+      throw new Error(`Failed to load item: HTTP ${response.status}`);
     }
 
     return response.json();
@@ -269,45 +269,45 @@ async function loadCatalogItems(catalogDocument) {
 }
 ```
 
-Client không cần biết target resource được lưu trong bảng nào hoặc URL được tạo từ ID ra sao. Nó chỉ cần biết `item` có nghĩa là thành viên collection và dùng `href` do server công bố.
+The client does not need to know which table the target resource is stored in or how URLs are generated from IDs. It only needs to know that `item` means a collection member and use the `href` advertised by the server.
 
-Nếu collection đã nhúng representation trong `_embedded`, client có thể dùng embedded data ngay và chỉ theo item link khi cần tải bản đầy đủ hoặc làm mới tài nguyên. Tránh tải lại toàn bộ item nếu dữ liệu đã có và còn đủ mới cho use case.
+If the collection already embeds representations in `_embedded`, the client can use the embedded data directly and follow `item` links only when it needs to fetch the full representation or refresh a resource. Avoid refetching every item if the data is already present and fresh enough for the use case.
 
-## 9. item không có nghĩa là toàn bộ thành viên collection
+## 9. item does not mean all collection members
 
-Một collection representation có thể chỉ công bố một tập con link `item`. Ví dụ:
+A collection representation may advertise only a subset of `item` links. For example:
 
-- Trang hiện tại có 20 sản phẩm trong collection lớn.
-- Danh mục chỉ hiển thị các sản phẩm nổi bật.
-- Client chưa có quyền xem một số thành viên.
-- Server chỉ công bố các item phù hợp với filter hiện tại.
+- The current page has 20 products out of a large collection.
+- The catalog shows only featured products.
+- The client lacks permission to view certain members.
+- The server only advertises items matching the current filter.
 
-Do đó, client không nên suy luận rằng danh sách link `item` trong một response luôn là toàn bộ thành viên của collection. Nếu collection được phân trang, client cần theo các relation pagination như `next`, `prev`, `first`, `last`. Nếu API có filter hoặc search, hãy sử dụng affordance/link được công bố cho truy vấn tương ứng.
+Therefore, clients should not infer that the list of `item` links in a single response always represents every member of the collection. If the collection is paginated, the client needs to follow pagination relations such as `next`, `prev`, `first`, and `last`. If the API supports filtering or searching, use the advertised affordances/links for those queries.
 
-Relation `item` cũng không xác định thứ tự sắp xếp. Nếu thứ tự có ý nghĩa, representation cần thể hiện thứ tự trong embedded collection hoặc thông qua metadata/contract phù hợp. Client không nên sắp xếp lại item chỉ dựa vào URI.
+The `item` relation also does not define sort order. If ordering matters, the representation should convey order in the embedded collection or via appropriate metadata/contract. Clients should not re-sort items based solely on their URIs.
 
-## 10. item và collection có thể xuất hiện nhiều lần
+## 10. item and collection can appear multiple times
 
-Một collection có thể có nhiều item link. Ngược lại, một item có thể thuộc nhiều collection, nên representation của item có thể có nhiều link `collection`.
+A collection can have multiple `item` links. Conversely, an item can belong to multiple collections, so the item's representation can have multiple `collection` links.
 
-RFC 6573 cũng cho phép một target link có đồng thời relation `item` và `collection` nếu target vừa là thành viên của collection context, vừa tự đại diện cho một collection. Ví dụ một danh mục con là một item của danh mục cha, đồng thời có các item riêng:
+RFC 6573 also allows a single target link to carry both the `item` and `collection` relations if the target is both a member of the context collection and itself represents a collection. For example, a subcatalog that is an item of a parent catalog while having its own items:
 
 ```http
 Link: </catalogs/7/subcatalogs/3>; rel="item collection"
 ```
 
-Điều này không có nghĩa hai relation luôn phải đi cùng nhau. Chỉ công bố nhiều relation trên cùng link khi tất cả semantics đều đúng với context và target resource.
+This does not mean the two relations must always appear together. Only advertise multiple relations on the same link when all semantics hold true for the context and target resource.
 
-Trong HAL, relation có thể được biểu diễn thành các key riêng hoặc nhiều giá trị relation theo cách serializer hỗ trợ. Khi cần công bố hai relation cho cùng target, hãy kiểm tra JSON output thực tế và bảo đảm client có thể nhận diện đúng cả hai ý nghĩa.
+In HAL, relations can be represented as separate keys or multiple relation values depending on serializer support. When advertising two relations for the same target, inspect the actual JSON output and ensure clients can recognize both meanings properly.
 
-## 11. Phân biệt item link với embedded relation trong HAL
+## 11. Distinguishing item links from embedded relations in HAL
 
-HAL có hai cơ chế thường bị nhầm lẫn:
+HAL has two mechanisms that are often confused:
 
-- `_links.item`: relation chuẩn IANA, link tới một resource là thành viên của collection.
-- `_embedded.products`: một hoặc nhiều representation được nhúng dưới relation `products`.
+- `_links.item`: standard IANA relation, linking to a resource that is a member of the collection.
+- `_embedded.products`: one or more representations embedded under the `products` relation.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -320,18 +320,18 @@ Ví dụ:
   },
   "_embedded": {
     "products": [
-      { "id": 42, "name": "Bàn phím cơ" },
-      { "id": 43, "name": "Chuột không dây" }
+      { "id": 42, "name": "Mechanical Keyboard" },
+      { "id": 43, "name": "Wireless Mouse" }
     ]
   }
 }
 ```
 
-`item` mô tả quan hệ giữa collection và từng target URI. `products` dưới `_embedded` là tên relation được dùng để nhóm các representation nhúng. Hai cơ chế có thể cùng xuất hiện nhưng không đồng nghĩa và không bắt buộc phải dùng cùng tên.
+`item` describes the relationship between the collection and each target URI. `products` under `_embedded` is the relation name used to group the embedded representations. Both mechanisms can appear together, but they are not synonymous and do not have to share the same name.
 
-## 12. `@Relation` không khai báo IANA item link
+## 12. `@Relation` does not declare an IANA item link
 
-Spring HATEOAS có annotation `@Relation` để tùy chỉnh tên relation của resource khi nhúng vào HAL. Ví dụ:
+Spring HATEOAS provides the `@Relation` annotation to customize a resource's relation name when embedded in HAL. Example:
 
 ```java
 import org.springframework.hateoas.server.core.Relation;
@@ -341,28 +341,28 @@ public record ProductResponse(Long id, String name) {
 }
 ```
 
-`itemRelation = "product"` và `collectionRelation = "products"` điều khiển tên dùng cho representation đơn và collection trong ngữ cảnh `_embedded`. Chúng không tự động tạo link có relation IANA `item` trong `_links`.
+`itemRelation = "product"` and `collectionRelation = "products"` control the names used for single and collection representations in the `_embedded` context. They do not automatically create links with the IANA `item` relation in `_links`.
 
-Nếu cần link tới một thành viên collection, hãy thêm `Link` với `IanaLinkRelations.ITEM`. Nếu cần đổi tên embedded relation, dùng `@Relation` hoặc `LinkRelationProvider`. Hai cấu hình phục vụ hai mục đích khác nhau.
+If you need a link to a collection member, add a `Link` with `IanaLinkRelations.ITEM`. If you need to rename an embedded relation, use `@Relation` or `LinkRelationProvider`. These two configurations serve two different purposes.
 
-## 13. Link header và các media type khác
+## 13. Link headers and other media types
 
-Relation `item` không chỉ dành cho HAL. RFC 6573 định nghĩa relation này như một Web Link Relation có thể sử dụng trong nhiều media type. HTTP Link header có thể công bố item link:
+The `item` relation is not specific to HAL. RFC 6573 defines it as a Web Link Relation usable across multiple media types. An HTTP `Link` header can advertise `item` links:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
-Link: </products/42>; rel="item"; title="Bàn phím cơ"
-Link: </products/43>; rel="item"; title="Chuột không dây"
+Link: </products/42>; rel="item"; title="Mechanical Keyboard"
+Link: </products/43>; rel="item"; title="Wireless Mouse"
 ```
 
-Trong HAL, cùng semantics được biểu diễn bên trong `_links`. Trong HTML, relation có thể xuất hiện trên anchor như `rel="item"`. Cú pháp khác nhau nhưng ý nghĩa relation vẫn là target resource là thành viên của collection context.
+In HAL, the same semantics are expressed inside `_links`. In HTML, the relation can appear on an anchor as `rel="item"`. The syntax differs, but the relation's meaning remains that the target resource is a member of the context collection.
 
-Điều này cho phép client hiểu semantics `item` xuyên qua nhiều định dạng, miễn là client có hỗ trợ cách biểu diễn link của media type đang dùng.
+This lets clients understand `item` semantics across multiple formats, provided the client supports the link representation of the media type in use.
 
-## 14. Kiểm thử item relation bằng MockMvc
+## 14. Testing the item relation with MockMvc
 
-Kiểm thử nên xác nhận relation xuất hiện ở đúng resource, đúng target và đúng media type. Ví dụ:
+Tests should verify that the relation appears on the right resource, with the right target, and with the right media type. Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -410,9 +410,9 @@ class ItemRelationTest {
 }
 ```
 
-Ví dụ giả định fixture danh mục `7` có ít nhất hai sản phẩm `42` và `43`, đồng thời sản phẩm `42` công bố link về danh mục `7`. Nếu response chỉ có một item link, Spring HATEOAS mặc định có thể serialize `$._links.item` thành object thay vì array; khi đó assertion cần đọc object hoặc chuẩn hóa object/array trong test client.
+This example assumes the fixture for catalog `7` contains at least two products `42` and `43`, and product `42` advertises a link back to catalog `7`. If the response contains only one `item` link, Spring HATEOAS may by default serialize `$._links.item` as an object instead of an array; in that case, the assertion must read an object or normalize object/array in the test client.
 
-Trong unit test phía server, có thể kiểm tra số link cùng relation trực tiếp trên model:
+In server-side unit tests, you can check the number of links with the same relation directly on the model:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -420,57 +420,57 @@ import static org.assertj.core.api.Assertions.assertThat;
 assertThat(catalog.getLinks(IanaLinkRelations.ITEM)).hasSize(2);
 ```
 
-`getLinks(relation)` trả về tất cả link có relation đó; `getLink(relation)` chỉ phù hợp khi code mong đợi tối đa một link.
+`getLinks(relation)` returns all links with that relation; `getLink(relation)` is only appropriate when the code expects at most one link.
 
-Nên bổ sung kiểm thử cho:
+Additional test cases to consider:
 
-- Collection không có item link.
-- Collection có đúng một item link.
-- Collection có nhiều item link.
-- Một item thuộc nhiều collection và có nhiều link `collection`.
-- Relation item cùng target URI với self link của embedded resource.
-- HAL response có đúng `Content-Type`.
-- Người dùng không có quyền truy cập item target.
+- A collection with no `item` links.
+- A collection with exactly one `item` link.
+- A collection with multiple `item` links.
+- An item belonging to multiple collections with multiple `collection` links.
+- An `item` relation whose target URI matches the `self` link of the embedded resource.
+- HAL response having the proper `Content-Type`.
+- A user lacking permission to access the item target.
 
-## 15. Bảo mật và khả năng truy cập item
+## 15. Security and item accessibility
 
-Một item link giúp client khám phá URI thành viên nhưng không cấp quyền truy cập. Server vẫn phải xác thực và phân quyền tại endpoint target. Không nên công bố link tới resource mà người dùng không được phép nhìn thấy nếu việc tiết lộ URI cũng làm lộ thông tin nhạy cảm.
+An `item` link helps clients discover member URIs, but it does not grant access permission. The server must still enforce authentication and authorization at the target endpoint. Avoid advertising links to resources the user is not allowed to see if disclosing the URI also leaks sensitive information.
 
-Khi collection có filter theo tenant hoặc quyền, danh sách item link cần phản ánh phạm vi dữ liệu được phép công bố. Endpoint item vẫn phải kiểm tra quyền độc lập vì client có thể gọi trực tiếp một URI đã biết.
+When a collection is filtered by tenant or permissions, the list of `item` links should reflect the scope of data allowed to be disclosed. The item endpoint must still check permissions independently because clients can request a known URI directly.
 
-Client cũng nên xem `href` là dữ liệu đến từ server. Nếu link có thể trỏ tới origin bên ngoài, không tự động gửi cookie hoặc bearer token của API hiện tại sang origin đó. Áp dụng chính sách origin và credential phù hợp.
+Clients should also treat `href` as data coming from the server. If a link may point to an external origin, do not automatically forward cookies or bearer tokens of the current API to that origin. Apply appropriate origin and credential policies.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
-|---|---|---|
-| Dùng `item` cho mọi liên kết tới object | Relation không phản ánh đúng semantics collection membership. | Chỉ dùng khi context là collection và target là thành viên. |
-| Nhầm `item` với `self` | Client hiểu sai URI của resource hiện tại. | `self` trỏ chính resource; `item` trỏ từ collection tới thành viên. |
-| Nhầm `collection` với `item` | Hướng điều hướng bị đảo ngược. | Collection dùng `item`; member dùng `collection`. |
-| Cho rằng item link phải có path `/items/{id}` | Client bị khóa vào cấu trúc URL. | Dùng bất kỳ URI hợp lệ nào và công bố qua `href`. |
-| Giả định `_links.item` luôn là array | Client lỗi khi chỉ có một link. | Hỗ trợ cả object và array. |
-| Coi danh sách item link là toàn bộ collection | Client bỏ sót các trang hoặc thành viên bị giới hạn. | Dùng pagination/filter links và không suy diễn tính đầy đủ. |
-| Nhầm `@Relation(itemRelation=...)` với IANA `item` | Đổi tên embedded relation nhưng không tạo item link. | Dùng `IanaLinkRelations.ITEM` để tạo link. |
-| Nghĩ link item cấp quyền truy cập | Endpoint vẫn có thể bị gọi trực tiếp. | Phân quyền tại target resource. |
-| Dùng `related` khi semantics member đã rõ | Client mất ngữ nghĩa chuẩn có thể tái sử dụng. | Ưu tiên registered relation `item`. |
+| Mistake | Consequence | Fix |
+| --- | --- | --- |
+| Using `item` for any link to an object | The relation does not reflect collection membership semantics. | Only use when the context is a collection and the target is a member. |
+| Confusing `item` with `self` | Clients misinterpret the URI of the current resource. | `self` points to the current resource; `item` points from a collection to a member. |
+| Confusing `collection` with `item` | Navigation direction is reversed. | Collections use `item`; members use `collection`. |
+| Assuming an `item` link must have path `/items/{id}` | Clients become locked into URL structure. | Use any valid URI and advertise it via `href`. |
+| Assuming `_links.item` is always an array | Client fails when there is only one link. | Support both object and array shapes. |
+| Treating the list of `item` links as the entire collection | Clients miss pages or restricted members. | Use pagination/filter links and do not infer completeness. |
+| Confusing `@Relation(itemRelation=...)` with IANA `item` | Renames the embedded relation without creating an `item` link. | Use `IanaLinkRelations.ITEM` to create the link. |
+| Assuming an `item` link grants access permission | The endpoint can still be called directly. | Enforce authorization at the target resource. |
+| Using `related` when member semantics are clear | Clients lose reusable standard semantics. | Prefer the registered `item` relation. |
 
-## 17. Quy trình áp dụng relation item
+## 17. Workflow for applying the item relation
 
-Khi thiết kế link tới các thành viên của một collection, hãy thực hiện theo trình tự:
+When designing links to the members of a collection, follow these steps in order:
 
-1. Xác định context resource có thực sự đại diện cho collection hay không.
-2. Xác định target resource có phải thành viên của collection đó hay không.
-3. Dùng relation chuẩn `item`; trong Spring HATEOAS ưu tiên `IanaLinkRelations.ITEM`.
-4. Tạo `href` từ controller mapping, `EntityLinks` hoặc link factory phù hợp.
-5. Nếu item cũng cần điều hướng ngược, công bố relation `collection` trong representation của item.
-6. Nếu một relation có nhiều target, bảo đảm client xử lý cả object và array trong HAL.
-7. Phân biệt item link trong `_links` với embedded relation trong `_embedded`.
-8. Giữ pagination/filter links nếu collection chỉ công bố một phần thành viên.
-9. Kiểm thử relation, target URI, media type và quyền truy cập.
+1. Determine whether the context resource actually represents a collection.
+2. Determine whether the target resource is a member of that collection.
+3. Use the standard `item` relation; in Spring HATEOAS, prefer `IanaLinkRelations.ITEM`.
+4. Build `href` from controller mappings, `EntityLinks`, or an appropriate link factory.
+5. If the item also needs reverse navigation, advertise the `collection` relation in the item's representation.
+6. If a relation can have multiple targets, ensure clients handle both object and array forms in HAL.
+7. Distinguish `item` links in `_links` from embedded relations in `_embedded`.
+8. Preserve pagination/filter links if the collection only advertises a subset of members.
+9. Test the relation, target URI, media type, and access control.
 
-Relation `item` giúp collection công bố các thành viên bằng một ngữ nghĩa chuẩn và có thể hiểu được xuyên qua nhiều media type. Khi dùng đúng chiều quan hệ, client có thể theo từng `href` mà không phải đoán cấu trúc endpoint, còn server vẫn tự do thay đổi URI và cách tổ chức tài nguyên.
+The `item` relation allows a collection to advertise its members with standard semantics understandable across media types. When used with the proper direction, clients can follow each `href` without guessing endpoint structures, while the server remains free to change URIs and resource organization.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 6573 – The Item and Collection Link Relations](https://www.rfc-editor.org/rfc/rfc6573.html)
 - [IANA – Link Relations Registry](https://www.iana.org/assignments/link-relations/link-relations.xhtml)

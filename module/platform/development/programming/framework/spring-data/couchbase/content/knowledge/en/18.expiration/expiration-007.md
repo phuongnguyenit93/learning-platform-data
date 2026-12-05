@@ -1,27 +1,27 @@
-# Thời hạn mặc định của bucket hoặc collection và ảnh hưởng lên tài liệu
+# Bucket or Collection Default Expiration and Its Effect on Documents
 
-## 1. Tại sao đặt TTL trong ứng dụng chưa đủ?
+## 1. Why Is Setting TTL in the Application Not Enough?
 
-Một service Spring Data Couchbase lưu document giỏ hàng với thời hạn 30 phút. Đoạn Java dùng `Duration.ofMinutes(30)` là đúng, nhưng document lại biến mất sau 10 phút. Một service khác dùng `@Document` không đặt TTL và mong dữ liệu sản phẩm tồn tại lâu dài, nhưng sau khi chuyển collection, sản phẩm lại hết hạn sau một ngày.
+A Spring Data Couchbase service saves a shopping cart document with a 30-minute lifetime. The Java code using `Duration.ofMinutes(30)` is correct, yet the document disappears after 10 minutes. Another service uses `@Document` without setting a TTL and expects product data to persist long-term, yet after switching collections, products expire after one day.
 
-Cả hai tình huống có thể bắt nguồn từ **chính sách expiration phía Couchbase Server**, đặc biệt **maximum TTL** (`maxTTL`) ở bucket hoặc collection. Chính sách này có thể đặt thời hạn mặc định cho những thao tác không yêu cầu expiry riêng và giới hạn thời hạn mà client được yêu cầu.
+Both scenarios can stem from **Couchbase Server-side expiration policies**, specifically **maximum TTL** (`maxTTL`) on a bucket or collection. This policy can set a default lifetime for operations that do not request their own expiry and cap the lifetime that clients are allowed to request.
 
-Đây là bài **“Thời hạn mặc định của bucket hoặc collection và ảnh hưởng lên tài liệu”**, thuộc chương **Thời gian hết hạn**, module **SPRING_DATA_COUCHBASE**. Phạm vi module là xây dựng tầng truy cập Couchbase thông qua document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để đáp ứng yêu cầu hiệu năng, nhất quán, vận hành.
+This is the lesson **"Bucket or Collection Default Expiration and Its Effect on Documents,"** in the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. The module covers building the Couchbase data access layer via document mapping, repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and choosing reactive APIs to meet performance, consistency, and operational requirements.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa expiry metadata trên document và chính sách `maxTTL` ở server.
-2. Phân tích tác động của cấu hình bucket hoặc collection lên thao tác ghi có TTL, không TTL hoặc TTL vượt giới hạn.
-3. Xác định điểm cần kiểm tra khi collection có chính sách riêng hoặc kế thừa từ bucket.
-4. Hiểu vì sao `@Document(expiry = ...)`, `repository.save` và SDK options không thể bỏ qua chính sách server.
-5. Kiểm thử expiry thực tế qua Couchbase Java SDK `withExpiry(true)`, phân biệt KV với SQL++/index.
-6. Thiết kế phân tách collection theo retention, thay đổi chính sách an toàn và chẩn đoán lỗi dữ liệu hết hạn ngoài dự kiến.
+1. Explain the difference between expiry metadata on a document and `maxTTL` policy on the server.
+2. Analyze the impact of bucket or collection settings on writes with a TTL, without a TTL, or with a TTL exceeding the limit.
+3. Identify what to check when a collection has its own policy or inherits from a bucket.
+4. Understand why `@Document(expiry = ...)`, `repository.save`, and SDK options cannot bypass server policies.
+5. Test actual expiry via Couchbase Java SDK `withExpiry(true)`, distinguishing KV from SQL++/indexes.
+6. Design collection separation by retention, change policies safely, and diagnose unexpected expiration issues.
 
-Ví dụ hướng tới Spring Boot 3.x, Spring Data Couchbase 5.x và Couchbase Java SDK 3.x tương thích. **Chi tiết kế thừa, quy tắc riêng của maxTTL và khả năng cấu hình cấp collection phụ thuộc Couchbase Server version/edition**. Trong production luôn đối chiếu tài liệu và cấu hình của server hiện đang chạy trước khi dựa vào một quy tắc cụ thể.
+Examples target compatible Spring Boot 3.x, Spring Data Couchbase 5.x, and Couchbase Java SDK 3.x. **Inheritance details, specific `maxTTL` rules, and collection-level configuration capabilities depend on the Couchbase Server version/edition**. In production, always check the documentation and configuration of your running server before relying on a specific rule.
 
-## 2. Ba tầng tham gia quyết định thời hạn sống
+## 2. Three Layers Participating in Lifetime Decisions
 
-Xét một document giỏ hàng:
+Consider a shopping cart document:
 
 ~~~text
 Cluster: commerce-cluster
@@ -36,76 +36,76 @@ JSON:
 
 Metadata:
   CAS: ...
-  expiry: thời điểm hết hiệu lực
+  expiry: expiration timestamp
 ~~~
 
-Có ba nơi có thể ảnh hưởng tới expiry:
+Three places can influence expiry:
 
-1. **Ứng dụng:** annotation `@Document(expiry)` hoặc một operation SDK với `expiry(Duration)`/`expiry(Instant)`.
-2. **Bucket:** cấu hình `maxTTL` hoặc chính sách expiration tương ứng trên server.
-3. **Collection:** có thể có cấu hình expiry riêng và cơ chế kế thừa/ghi đè chính sách bucket theo server version.
+1. **Application:** `@Document(expiry)` annotation or an SDK operation with `expiry(Duration)`/`expiry(Instant)`.
+2. **Bucket:** `maxTTL` configuration or corresponding expiration policy on the server.
+3. **Collection:** may have its own expiry configuration and bucket policy inheritance/override rules depending on the server version.
 
 ~~~mermaid
 flowchart TD
-    A["Spring Data entity / Repository"] --> D["Yêu cầu mutation"]
+    A["Spring Data entity / Repository"] --> D["Mutation request"]
     B["Couchbase Java SDK options"] --> D
     D --> E["Couchbase Server"]
     F["Bucket maxTTL policy"] --> E
     G["Collection maxTTL / inheritance"] --> E
-    E --> H["Expiry metadata hiệu lực trên document"]
+    E --> H["Effective expiry metadata on document"]
     H --> I["KV get / Query / lifecycle"]
 ~~~
 
-**Không phải mọi thành phần đều có quyền quyết định cuối cùng.** Annotation là ý định từ Java. Metadata expiry thực tế do server áp dụng theo request và chính sách có hiệu lực của keyspace.
+**Not every component holds final authority.** The annotation represents Java's intent. Actual expiry metadata is applied by the server based on the request and the effective keyspace policy.
 
-### 2.1. Phân biệt thuật ngữ
+### 2.1. Distinguishing Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **TTL của document** | Thời lượng hoặc mốc hết hạn dành cho một document cụ thể |
-| **Expiry metadata** | Thời điểm hết hiệu lực đã được server gắn cho document |
-| **Maximum TTL (`maxTTL`)** | Chính sách ở keyspace có thể áp thời hạn mặc định và giới hạn độ dài TTL hiệu lực |
-| **TTL tương đối** | Ví dụ 30 phút tính từ thời điểm áp expiry |
-| **Expiry tuyệt đối** | Ví dụ hết hạn tại 00:00 UTC ngày 1/12 |
-| **Không expiry ở cấp document** | Thông thường expiry 0, nhưng vẫn phải xét chính sách server |
-| **Retention** | Yêu cầu nghiệp vụ hoặc pháp lý về thời gian lưu dữ liệu, thường rộng hơn TTL |
+| **Document TTL** | Duration or expiration deadline assigned to a specific document |
+| **Expiry metadata** | Expiration timestamp attached to the document by the server |
+| **Maximum TTL (`maxTTL`)** | Keyspace-level policy that may apply a default lifetime and cap effective TTL length |
+| **Relative TTL** | E.g., 30 minutes from the time expiry is applied |
+| **Absolute expiry** | E.g., expires at 00:00 UTC on Dec 1 |
+| **No document-level expiry** | Typically expiry 0, though server policy must still be checked |
+| **Retention** | Business or legal requirement on data retention duration, usually broader than TTL |
 
-Từ “default TTL” đôi khi được dùng để mô tả tác động mặc định của `maxTTL`. **Không nên xem “default” và “maximum” là hai property độc lập chỉ vì tên gọi khác**. Cần tìm đúng cấu hình được server cung cấp cho phiên bản đang chạy.
+The term "default TTL" is sometimes used to describe the default effect of `maxTTL`. **Do not treat "default" and "maximum" as two independent properties merely because the names differ**. Locate the exact configuration exposed by your running server version.
 
-## 3. `maxTTL` hoạt động như một chính sách phía server
+## 3. `maxTTL` Operates as a Server-Side Policy
 
-Có thể hình dung:
+You can picture it as follows:
 
-- Khi document **mới** được ghi mà ứng dụng không chỉ định expiry, server có thể áp một thời hạn dựa trên `maxTTL` có hiệu lực.
-- Khi ứng dụng yêu cầu TTL **ngắn hơn** giới hạn, expiry ngắn có thể được chấp nhận.
-- Khi ứng dụng yêu cầu TTL **dài hơn** giới hạn, server có thể áp một thời hạn ngắn hơn theo policy.
-- Khi ứng dụng yêu cầu expiry bằng **0**, không được suy ra nó chắc chắn tồn tại vĩnh viễn nếu keyspace đang có `maxTTL`.
-- Với **document đã tồn tại** và các thao tác preserve/replace/touch, hiệu lực thực tế cần xét semantics của mutation và server version.
+- When a **new** document is written without the application specifying an expiry, the server may assign a lifetime based on the effective `maxTTL`.
+- When the application requests a TTL **shorter** than the limit, the shorter expiry can be accepted.
+- When the application requests a TTL **longer** than the limit, the server may enforce a shorter lifetime per policy.
+- When the application requests an expiry of **0**, do not infer the document will live forever if the keyspace has a `maxTTL`.
+- For **existing documents** and preserve/replace/touch operations, effective behavior must consider mutation semantics and server version.
 
-Bảng sau là **mô hình chẩn đoán**, không thay thế việc đọc contract của từng release:
+The table below is a **diagnostic model**, not a replacement for reading each release's contract:
 
-| Yêu cầu client | Server policy | Kết quả kỳ vọng cần kiểm chứng |
+| Client Request | Server Policy | Expected Outcome to Verify |
 | --- | --- | --- |
-| Tạo cart, không truyền TTL | Collection có `maxTTL = 30 phút` | Server có thể gắn hạn khoảng 30 phút |
-| Tạo cart, TTL 10 phút | `maxTTL = 30 phút` | TTL 10 phút thường phù hợp |
-| Tạo cart, TTL 60 phút | `maxTTL = 30 phút` | Hạn có thể bị giới hạn khoảng 30 phút |
-| Tạo product, không TTL | `maxTTL = 1 ngày` | Product có thể tự hết hạn sau khoảng 1 ngày |
-| Tạo product, không TTL | Không có chính sách buộc expiry | Product thường không tự hết hạn |
-| Cập nhật với `preserveExpiry` | Collection có `maxTTL` | Phải xác minh hạn cũ được bảo toàn thế nào |
-| TOUCH 2 giờ | `maxTTL = 30 phút` | Hạn có thể bị giới hạn |
-| Cập nhật với `expiry(Instant)` xa tương lai | Keyspace có `maxTTL` ngắn | Mốc tuyệt đối có thể không được giữ tới thời điểm yêu cầu |
+| Create cart, no TTL passed | Collection has `maxTTL = 30 min` | Server may attach ~30-minute deadline |
+| Create cart, 10-min TTL | `maxTTL = 30 min` | 10-minute TTL typically holds |
+| Create cart, 60-min TTL | `maxTTL = 30 min` | Deadline may be capped around 30 minutes |
+| Create product, no TTL | `maxTTL = 1 day` | Product may auto-expire after ~1 day |
+| Create product, no TTL | No forced expiry policy | Product typically does not auto-expire |
+| Update with `preserveExpiry` | Collection has `maxTTL` | Verify how old deadline is preserved |
+| TOUCH 2 hours | `maxTTL = 30 min` | Deadline may be capped |
+| Update with `expiry(Instant)` far in future | Keyspace has short `maxTTL` | Absolute timestamp might not hold until requested time |
 
-Không dựa vào bảng để khẳng định **tất cả thao tác** luôn có cùng luật `min(requestTTL, maxTTL)`. Các trường hợp preservation, absolute expiry, collection override và bản server khác có thể cần diễn giải riêng.
+Do not rely on the table to assert that **all operations** always follow the exact same `min(requestTTL, maxTTL)` rule. Preservation, absolute expiry, collection overrides, and different server versions may require separate verification.
 
-### 3.1. `maxTTL = 0` không phải thuộc tính của entity
+### 3.1. `maxTTL = 0` Is Not an Entity Attribute
 
-Ở mức policy bucket, giá trị `0` thường biểu thị không áp giới hạn maximum TTL mặc định. Nhưng nếu một collection có thiết lập riêng, hoặc server có quy tắc kế thừa, **chỉ xem số 0 ở bucket hoặc collection riêng lẻ chưa đủ** để suy ra effective policy.
+At the bucket policy level, `0` typically indicates no default maximum TTL limit is enforced. However, if a collection has its own setting or the server has inheritance rules, **looking at 0 on a bucket or collection in isolation is insufficient** to determine the effective policy.
 
-Ngược lại, khi bucket/collection không buộc TTL, document vẫn có thể được cấp một expiry riêng bằng SDK. `maxTTL = 0` không phải lệnh vô hiệu hóa mọi TTL của ứng dụng.
+Conversely, when the bucket/collection enforces no TTL, a document can still be assigned its own expiry via the SDK. `maxTTL = 0` does not disable all application TTLs.
 
-## 4. Chính sách bucket và collection: phải xác định phạm vi hiệu lực
+## 4. Bucket and Collection Policies: Determine Effective Scope
 
-Một bucket chứa nhiều scope và collection:
+A bucket contains multiple scopes and collections:
 
 ~~~text
 Bucket: commerce
@@ -118,77 +118,77 @@ Bucket: commerce
     └── Collection: otp_codes
 ~~~
 
-Nếu bucket có một giới hạn thời gian ngắn, những document cần lưu dài hạn có thể bị tác động — trừ khi server version và cấu hình collection cho phép thiết lập policy hiệu lực khác.
+If a bucket has a short time limit, documents meant for long-term storage can be affected—unless the server version and collection configuration allow a different effective policy.
 
-**Câu hỏi phải trả lời trước khi triển khai:**
+**Questions to answer before deployment:**
 
-1. Bucket `commerce` có `maxTTL` hay không?
-2. Collection `products` có giá trị riêng, giá trị kế thừa hay trạng thái “không buộc expiry”?
-3. Với một collection **không chỉ định** policy, server hiểu nó là **kế thừa** hay **không áp hạn**?
-4. Nếu bucket và collection đều có giá trị, policy nào có hiệu lực?
-5. Các thao tác tạo và cập nhật document có áp cùng một policy không?
-6. Đổi policy có tác động đến document đã tồn tại hay chỉ những mutation tiếp theo?
+1. Does bucket `commerce` have a `maxTTL`?
+2. Does collection `products` have its own value, an inherited value, or a "no forced expiry" state?
+3. For a collection that **omits** a policy, does the server treat it as **inherited** or **no limit**?
+4. If both bucket and collection have values, which policy takes effect?
+5. Do document creation and update operations apply the same policy?
+6. Does changing the policy affect existing documents or only subsequent mutations?
 
-Không tự trả lời các câu hỏi này bằng cách nhìn một file Spring Boot; đây là **cấu hình của server và namespace**.
+Do not try to answer these questions by looking at a Spring Boot file; this is **server and namespace configuration**.
 
-### 4.1. Ví dụ thiết kế phân tách collection
+### 4.1. Collection Separation Design Example
 
-| Collection | Dữ liệu | Nhu cầu retention | Gợi ý policy |
+| Collection | Data | Retention Need | Suggested Policy |
 | --- | --- | --- | --- |
-| `commerce.catalog.products` | Sản phẩm | Lâu dài, xóa có chủ đích | Không buộc TTL ngắn |
-| `commerce.catalog.campaigns` | Chương trình khuyến mãi | Mốc kết thúc riêng từng campaign | Cho phép expiry tuyệt đối phù hợp |
-| `commerce.checkout.carts` | Giỏ hàng | TTL tương đối theo hoạt động | `maxTTL` phù hợp giới hạn cho cart |
-| `commerce.checkout.sessions` | Phiên đăng nhập | Idle TTL và hard deadline | Policy tương thích cả hai giới hạn |
-| `commerce.checkout.otp_codes` | Mã xác minh | Vài phút từ lúc phát hành | Giới hạn ngắn, không gia hạn khi đọc |
+| `commerce.catalog.products` | Products | Long-term, intentional deletion | Do not enforce a short TTL |
+| `commerce.catalog.campaigns` | Promotional campaigns | Dedicated end time per campaign | Allow appropriate absolute expiry |
+| `commerce.checkout.carts` | Shopping carts | Activity-based relative TTL | `maxTTL` suited as upper cap for carts |
+| `commerce.checkout.sessions` | Login sessions | Idle TTL and hard deadline | Policy compatible with both limits |
+| `commerce.checkout.otp_codes` | Verification codes | Minutes from issuance | Short limit, no renewal on read |
 
-Đây là **gợi ý thiết kế**, không khẳng định mọi collection trên mọi cluster đều cho phép set policy độc lập. Đặc biệt, tránh đặt **product và OTP** chung collection có maxTTL 5 phút khi sản phẩm cần tồn tại lâu dài.
+These are **design suggestions**; they do not assert every collection on every cluster allows independent policy settings. In particular, avoid placing **products and OTPs** in the same collection with a 5-minute `maxTTL` when products must live long-term.
 
-## 5. Cách quản trị và kiểm tra `maxTTL`
+## 5. How to Administer and Inspect `maxTTL`
 
-Chính sách server nên được quản trị tập trung qua công cụ Couchbase Server phù hợp với quyền truy cập của đội vận hành. Tùy version/edition, có thể xem hoặc đặt TTL ở:
+Server policies should be managed centrally through Couchbase Server tooling with appropriate operations permissions. Depending on version/edition, TTL can be viewed or set via:
 
-- Giao diện quản trị bucket.
-- Giao diện quản lý scope/collection.
-- CLI/REST Management API được server hỗ trợ.
-- Cơ sở hạ tầng định nghĩa bằng mã (*Infrastructure as Code*) của tổ chức.
+- Bucket administration UI.
+- Scope/collection management UI.
+- Server-supported CLI/REST Management APIs.
+- Your organization's Infrastructure as Code (IaC).
 
-**Không có một property Spring Boot chung tự biến `spring.data.couchbase.bucket-name` thành thao tác tạo bucket hoặc cấu hình maxTTL.**
+**There is no generic Spring Boot property that turns `spring.data.couchbase.bucket-name` into a bucket creation or `maxTTL` configuration command.**
 
-### 5.1. Checklist kiểm kê trước khi sửa
+### 5.1. Pre-Change Inventory Checklist
 
 ~~~text
 Environment:   staging / production
-Cluster:       tên cluster thực tế
+Cluster:       actual cluster name
 Server version: [x.y.z]
 Bucket:        commerce
 Scope:         checkout
 Collection:    carts
 
-Bucket maxTTL:          giá trị thực đang đọc từ server
-Collection maxTTL:      giá trị hoặc trạng thái kế thừa thực tế
-Effective policy:       kết luận theo hợp đồng của server version
-Expected document TTL:  30 phút
-Observed document TTL:  đo từ expiry metadata
+Bucket maxTTL:          actual value read from server
+Collection maxTTL:      actual value or inheritance status
+Effective policy:       conclusion per server version contract
+Expected document TTL:  30 minutes
+Observed document TTL:  measured from expiry metadata
 ~~~
 
-Nên lưu những thông tin trên trong runbook và cấu hình quản trị; không sao chép giá trị vào nhiều file ứng dụng khác nhau rồi kỳ vọng luôn đồng bộ.
+Record this information in runbooks and infrastructure config; do not copy values across multiple application files and expect them to stay synchronized.
 
-### 5.2. Thay cấu hình có rủi ro dữ liệu
+### 5.2. Configuration Changes Carry Data Risk
 
-Tăng hoặc giảm maxTTL trên keyspace đang có traffic có thể ảnh hưởng lớn đến hành vi ghi tiếp theo. Với yêu cầu lưu trữ quan trọng:
+Increasing or decreasing `maxTTL` on an active keyspace can heavily affect subsequent writes. For critical storage requirements:
 
-1. Xem danh sách entity của keyspace và retention policy tương ứng.
-2. Kiểm tra hiện trạng trước khi đổi.
-3. Thử thay đổi trên môi trường staging có server version giống production.
-4. Kiểm chứng insert, replace, preserve expiry, touch và query.
-5. Lập kế hoạch rollback và theo dõi document-not-found.
-6. Xác định tác động tới **document cũ**; không tự suy là mọi metadata đã được ghi lại.
+1. Review the list of entities in the keyspace and their retention policies.
+2. Inspect current state before making changes.
+3. Test the change in staging running the same server version as production.
+4. Verify insert, replace, preserve expiry, touch, and queries.
+5. Prepare a rollback plan and monitor document-not-found rates.
+6. Assess impact on **existing documents**; do not assume all metadata was rewritten.
 
-Không thay maxTTL production chỉ để chạy thử TTL với một document.
+Never change production `maxTTL` just to test TTL on a single document.
 
-## 6. Ví dụ Spring Boot: property kết nối không phải policy server
+## 6. Spring Boot Example: Connection Properties Are Not Server Policy
 
-Một ứng dụng Spring Data Couchbase thường dùng starter:
+A Spring Data Couchbase application typically uses the starter:
 
 ~~~xml
 <dependency>
@@ -197,7 +197,7 @@ Một ứng dụng Spring Data Couchbase thường dùng starter:
 </dependency>
 ~~~
 
-Ví dụ cấu hình `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -210,9 +210,9 @@ spring:
       bucket-name: commerce
 ~~~
 
-Cấu hình trên minh họa **kết nối và chọn bucket mặc định**. Nó **không mô tả maxTTL của server**. Khi triển khai thật, thay chuỗi bí mật minh họa bằng secret injection, thiết lập TLS/trust theo cluster và cấp RBAC tối thiểu.
+This configuration illustrates **connecting and selecting the default bucket**. It **does not describe server `maxTTL`**. In real deployments, replace placeholder credentials with secret injection, configure cluster TLS/trust, and grant least-privilege RBAC.
 
-Nếu ứng dụng tự định nghĩa property:
+If the application defines its own properties:
 
 ~~~yaml
 app:
@@ -221,11 +221,11 @@ app:
     otp: 5m
 ~~~
 
-thì hai khóa `app.expiration.*` chỉ có tác dụng khi code đọc và dùng chúng trong mutation. Không có cơ chế mặc định tự động truyền `cart = 30m` sang maxTTL server.
+then `app.expiration.*` only takes effect when application code reads and passes them into mutations. There is no default mechanism that automatically pushes `cart = 30m` to server `maxTTL`.
 
-## 7. `@Document(expiry)` trong entity Spring Data
+## 7. `@Document(expiry)` in Spring Data Entities
 
-Ví dụ một session sống 15 phút theo mapping tĩnh:
+Example of a session living 15 minutes via static mapping:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -233,7 +233,7 @@ import org.springframework.data.couchbase.core.mapping.Collection;
 import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.core.mapping.Scope;
 
-@Document(expiry = 900)  // 900 giây trong các release hỗ trợ.
+@Document(expiry = 900)  // 900 seconds in supported releases.
 @Scope("checkout")
 @Collection("sessions")
 public class SessionDocument {
@@ -266,15 +266,15 @@ public interface SessionRepository
 }
 ~~~
 
-Khi `repository.save(session)` sử dụng Spring Data mapper và annotation expiry theo version, thao tác ghi có thể áp TTL 900 giây. **Nếu server maxTTL thấp hơn**, document có thể hết hạn sớm hơn dự kiến. Ngoài ra, mỗi lần save/update có thể thay expiry theo semantics của mapper — cần kiểm chứng trước/sau bằng SDK.
+When `repository.save(session)` uses the Spring Data mapper and version-supported annotation expiry, the write can apply a 900-second TTL. **If server `maxTTL` is lower**, the document can expire earlier than expected. Furthermore, each save/update may alter expiry per mapper semantics—verify before and after with the SDK.
 
-### 7.1. Annotation không sửa policy bucket
+### 7.1. Annotations Do Not Modify Bucket Policy
 
-`@Document(expiry = 900)` được áp cho **entity** qua mapping, không tạo collection, không set maxTTL bucket và không đảm bảo retention vượt chính sách server. Nếu `@Scope`/`@Collection` trỏ sang keyspace khác, document sẽ chịu **effective policy của keyspace mới**.
+`@Document(expiry = 900)` applies to the **entity** through mapping; it does not create collections, set bucket `maxTTL`, or guarantee retention past server policy. If `@Scope`/`@Collection` points to a different keyspace, the document becomes subject to **the new keyspace's effective policy**.
 
-### 7.2. Dữ liệu không có TTL tĩnh
+### 7.2. Data Without a Static TTL
 
-Một entity sản phẩm:
+A product entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -305,11 +305,11 @@ public class ProductDocument {
 }
 ~~~
 
-Việc không đặt expiry trên annotation là một ý định **không gán TTL tĩnh ở cấp mapper**. Nó không ngăn `maxTTL` phía server và không có nghĩa document không bao giờ bị xóa.
+Omitting expiry on the annotation signals an intent **not to assign a static TTL at the mapper level**. It does not prevent server-side `maxTTL`, nor does it mean the document can never be deleted.
 
-## 8. SDK `insert`: document mới không chỉ chịu expiry từ Java
+## 8. SDK `insert`: New Documents Are Not Governed Solely by Java Expiry
 
-Couchbase Java SDK 3.x có thể đặt TTL tương đối khi tạo document:
+Couchbase Java SDK 3.x can set a relative TTL when creating a document:
 
 ~~~java
 import java.time.Duration;
@@ -324,9 +324,9 @@ otpCodes.insert(
 );
 ~~~
 
-Yêu cầu là “TTL 5 phút kể từ khi insert”. Nhưng nếu collection `otp_codes` bị giới hạn tối đa 2 phút, **expiry hiệu lực có thể là 2 phút**. Lệnh insert thành công không đồng nghĩa deadline nghiệp vụ được giữ đủ 5 phút.
+The request asks for "5-minute TTL from insert." However, if the `otp_codes` collection is capped at 2 minutes maximum, **the effective expiry may be 2 minutes**. A successful insert does not mean the business deadline is guaranteed for the full 5 minutes.
 
-### 8.1. Insert không có expiry explicit
+### 8.1. Insert Without Explicit Expiry
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -339,13 +339,13 @@ products.insert(
 );
 ~~~
 
-Nếu keyspace `products` có maxTTL buộc 24 giờ, server có thể áp expiry mặc dù operation không chỉ định TTL. Đây là lý do cần kiểm tra policy khi một loại document được thiết kế lưu lâu dài.
+If the `products` keyspace enforces a 24-hour `maxTTL`, the server may apply an expiry even though the operation specified no TTL. That is why you must verify keyspace policies when a document type is intended for long-term storage.
 
-**Không tự chữa bằng việc gửi `expiry(Duration.ZERO)` rồi coi document bất tử**: behavior giá trị 0 phải được xem cùng maxTTL và SDK/server version.
+**Do not try to work around it by passing `expiry(Duration.ZERO)` and assuming the document becomes immortal**: zero behavior must be evaluated alongside `maxTTL` and the SDK/server version.
 
-## 9. SDK `upsert`: cập nhật có thể làm thay đổi expiry
+## 9. SDK `upsert`: Updates Can Change Expiry
 
-Ví dụ lưu giỏ hàng:
+Example saving a shopping cart:
 
 ~~~java
 import java.time.Duration;
@@ -362,11 +362,11 @@ carts.upsert(
 );
 ~~~
 
-Khi upsert lại lúc 10:20 với relative TTL 30 phút, deadline có thể được tính lại từ mutation sau. Nhưng nếu collection có maxTTL 10 phút, deadline hiệu lực có thể ngắn hơn. Nếu chính sách nghiệp vụ là “30 phút từ lần sửa giỏ”, cấu hình server 10 phút sẽ gây mâu thuẫn.
+When upserting again at 10:20 with a 30-minute relative TTL, the deadline may be recalculated from the later mutation. Yet if the collection has a 10-minute `maxTTL`, the effective deadline may be shorter. If business policy says "30 minutes from cart edit," a 10-minute server limit causes a contradiction.
 
-**Phân biệt:** `upsert` có thể tạo mới nếu key chưa có. Với session/OTP không được phép hồi sinh khi hết hạn, dùng thao tác có điều kiện và chính sách tạo mới riêng.
+**Distinction:** `upsert` can create a new document if the key is absent. For sessions/OTPs that must not be resurrected after expiring, use conditional operations and a dedicated creation policy.
 
-### 9.1. Upsert không gửi expiry
+### 9.1. Upsert Without Passing Expiry
 
 ~~~java
 carts.upsert(
@@ -375,13 +375,13 @@ carts.upsert(
 );
 ~~~
 
-Không thể kết luận lần ghi này chắc chắn **bảo toàn hạn cũ**. Với một số mutation, không truyền expiry có thể reset về giá trị mặc định hoặc bị policy server can thiệp. Đừng trộn upsert với/không có options trong cùng service mà không có test.
+You cannot conclude this write definitely **preserves the old deadline**. In some mutations, omitting expiry can reset to defaults or trigger server policy intervention. Do not mix upserts with and without options inside the same service without tests.
 
-Nếu cần giữ hạn khi sửa content, dùng một API preserve expiry được hỗ trợ thay vì dựa vào giá trị mặc định tình cờ.
+If you need to keep the deadline while modifying content, use a supported preserve-expiry API rather than relying on incidental defaults.
 
-## 10. Replace với `preserveExpiry(true)`
+## 10. Replace with `preserveExpiry(true)`
 
-Một document OTP được tạo lúc 10:00, deadline 10:05. Lúc 10:03, ứng dụng muốn tăng bộ đếm thất bại mà không làm mã sống thêm.
+An OTP document is created at 10:00 with a 10:05 deadline. At 10:03, the application needs to increment the failure counter without extending the code's life.
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -405,21 +405,21 @@ otpCodes.replace(
 );
 ~~~
 
-`preserveExpiry(true)` thể hiện ý định giữ deadline cũ, còn `cas(...)` kiểm tra phiên bản để tránh mất cập nhật. Hai thứ này **giải quyết hai bài toán riêng**.
+`preserveExpiry(true)` expresses intent to keep the old deadline, while `cas(...)` checks the version to prevent lost updates. These two **solve two separate problems**.
 
-**Cần kiểm chứng trên server có maxTTL:** preservation có thể có quy tắc riêng, không nhất thiết giống tạo mới với TTL yêu cầu. Nếu policy server thay đổi trong lúc document còn sống, đừng tự suy mốc cũ sẽ được kéo dài hay bị cắt trong mọi API/version.
+**Verify on servers with `maxTTL`:** preservation can follow specific rules and does not necessarily behave identically to creating with a requested TTL. If server policy changes while a document is alive, do not assume the old timestamp will be extended or truncated identically across all APIs/versions.
 
-### 10.1. Tại sao không thay bằng touch?
+### 10.1. Why Not Use Touch Instead?
 
-`touch(id, Duration.ofMinutes(5))` tại 10:03 sẽ chủ động đặt hạn tương đối mới khoảng 10:08 nếu policy cho phép. Nó **không** giữ deadline 10:05. Đối với OTP, đó là một lỗi nghiệp vụ.
+`touch(id, Duration.ofMinutes(5))` at 10:03 actively sets a new relative deadline around 10:08 if policy allows. It does **not** keep the 10:05 deadline. For OTPs, that is a business bug.
 
-### 10.2. CAS không giữ document sống lâu hơn
+### 10.2. CAS Does Not Keep a Document Alive Longer
 
-CAS giúp phát hiện concurrent writer. Nếu document hết hạn giữa `get` và `replace`, thao tác có thể báo không tìm thấy. Không tự dùng `upsert` để tái tạo cùng OTP sau khi đã hết hạn.
+CAS detects concurrent writers. If the document expires between `get` and `replace`, the operation can report not found. Never fall back to `upsert` to recreate the same OTP after it has expired.
 
-## 11. Touch và get-and-touch khi có maxTTL
+## 11. Touch and Get-and-Touch Under `maxTTL`
 
-Couchbase SDK hỗ trợ làm mới expiry mà không thay content:
+The Couchbase SDK supports refreshing expiry without changing content:
 
 ~~~java
 import java.time.Duration;
@@ -430,7 +430,7 @@ carts.touch(
 );
 ~~~
 
-Hoặc đọc kết hợp gia hạn:
+Or reading combined with extending:
 
 ~~~java
 var result = carts.getAndTouch(
@@ -439,17 +439,17 @@ var result = carts.getAndTouch(
 );
 ~~~
 
-Một lời gọi TOUCH là **mutation của expiry metadata**. Nó có thể khiến mốc hết hạn mới được tính theo thời gian hiện tại, rồi chịu chính sách server. Nếu maxTTL collection ngắn hơn TTL yêu cầu, hạn thực có thể ngắn hơn 30 phút.
+A TOUCH call is an **expiry metadata mutation**. It can recalculate the new expiration timestamp from the current time, subject to server policy. If collection `maxTTL` is shorter than the requested TTL, the effective lifetime can be shorter than 30 minutes.
 
-`getAndTouch` **không phải GET thuần**. Nếu một endpoint chỉ xem giỏ hàng mà gọi get-and-touch, nó có thể vô tình gia hạn. Với session có hard deadline, cứ làm mới TTL không điều kiện có thể vi phạm giới hạn bảo mật.
+`getAndTouch` **is not a plain GET**. If a view-only cart endpoint calls get-and-touch, it can extend the cart accidentally. For sessions with a hard deadline, unconditionally refreshing TTL can violate security limits.
 
-### 11.1. MaxTTL không phải hard deadline tính từ lúc document được phát hành
+### 11.1. `maxTTL` Is Not a Hard Deadline from Document Issuance
 
-Nếu session phải có absolute lifetime 8 giờ kể từ `issuedAt`, đừng tự xem maxTTL 8 giờ là tương đương. Trong các mô hình áp expiry ở mỗi mutation, hạn server có thể được tính lại; hãy lưu/kiểm tra **deadline nghiệp vụ cố định** độc lập với TTL sliding.
+If a session must have an 8-hour absolute lifetime from `issuedAt`, do not assume an 8-hour `maxTTL` is equivalent. Under models applying expiry per mutation, the server deadline can be pushed forward; store and validate a **fixed business deadline** independently of sliding TTL.
 
-## 12. Expiry tuyệt đối cũng phải chịu policy server
+## 12. Absolute Expiry Is Also Subject to Server Policy
 
-Một chiến dịch phải hết hạn lúc 00:00 UTC ngày 1 tháng 12 năm 2026:
+A campaign must expire at 00:00 UTC on December 1, 2026:
 
 ~~~java
 import java.time.Instant;
@@ -467,13 +467,13 @@ campaigns.upsert(
 );
 ~~~
 
-Dùng `Instant` giúp giữ cùng deadline khi retry hoặc khi cập nhật có chủ đích. Nhưng nếu collection `campaigns` chỉ cho maxTTL một ngày và deadline còn một tuần, **server policy có thể khiến document hết hạn trước sự kiện**.
+Using `Instant` keeps the same deadline across retries or intentional updates. Yet if the `campaigns` collection only permits a one-day `maxTTL` and the deadline is a week away, **server policy can cause the document to expire before the event**.
 
-Vì vậy đặt `Instant` cố định là điều kiện cần để tránh drift do retry, nhưng **không vượt qua maxTTL**.
+Thus, setting a fixed `Instant` is necessary to prevent retry drift, but **it does not override `maxTTL`**.
 
-### 12.1. Múi giờ địa phương
+### 12.1. Local Timezones
 
-Một chiến dịch kết thúc lúc 00:00 ngày 1/12 tại Việt Nam khác 00:00 UTC:
+A campaign ending at 00:00 on Dec 1 in Vietnam differs from 00:00 UTC:
 
 ~~~java
 import java.time.Instant;
@@ -485,53 +485,53 @@ Instant endExclusive = LocalDate.of(2026, 12, 1)
         .toInstant();
 ~~~
 
-Kết quả là `2026-11-30T17:00:00Z`. Nếu cần expiry theo lịch địa phương, hãy chuyển bằng `ZoneId` trước khi gửi SDK. TTL của server không tự hiểu lịch khuyến mãi của ứng dụng.
+The result is `2026-11-30T17:00:00Z`. When expiry follows a local calendar, convert with `ZoneId` before passing to the SDK. Server TTL does not understand your application's promotional calendar automatically.
 
-## 13. Quy tắc 30 ngày khi dùng expiry số nguyên thô
+## 13. The 30-Day Rule When Using Raw Integer Expiry
 
-Một số đường API Couchbase cấp thấp/legacy diễn giải expiration dạng **số nguyên giây** với ranh giới thường nhắc tới là 30 ngày:
+Some low-level/legacy Couchbase APIs interpret expiration as an **integer number of seconds** with a commonly cited 30-day boundary:
 
-- Khoảng thời gian nhỏ được xem như TTL tương đối.
-- Giá trị số lớn có thể được xem như Unix timestamp tuyệt đối.
-- Giá trị 0 có ngữ nghĩa riêng và có thể chịu maxTTL.
+- Small durations are treated as relative TTL.
+- Large numeric values may be treated as an absolute Unix timestamp.
+- Zero has special semantics and remains subject to `maxTTL`.
 
-Nếu tự chuyển `45 ngày` thành giây rồi truyền vào API raw không đúng contract, server có thể hiểu nó như timestamp ở quá khứ.
+If you manually convert `45 days` to seconds and pass it to a raw API with the wrong contract, the server may interpret it as a timestamp in the past.
 
-**Cách an toàn hơn:** với Couchbase Java SDK 3.x, dùng overload phân biệt `Duration` và `Instant` ở operation hỗ trợ, thay vì tự nhét một số nguyên có ý nghĩa mơ hồ.
+**Safer approach:** in Couchbase Java SDK 3.x, use the distinct `Duration` and `Instant` overloads on supported operations instead of passing an ambiguous integer.
 
-Cảnh báo 30 ngày là vấn đề **ngữ nghĩa expiry request**, khác với giới hạn `maxTTL` của server. Cả hai có thể cùng ảnh hưởng kết quả, nhưng không phải cùng một quy tắc.
+The 30-day warning concerns **expiry request semantics**, distinct from the server's `maxTTL` limit. Both can affect the outcome together, yet they are not the same rule.
 
-## 14. Spring Data repository, CouchbaseTemplate và SDK không tự đồng bộ policy
+## 14. Spring Data Repositories, `CouchbaseTemplate`, and SDK Do Not Auto-Sync Policy
 
-Một service có thể:
+A service might:
 
-1. Tạo document bằng `CouchbaseRepository.save(entity)`.
-2. Sửa nhanh một field bằng SDK `Collection.replace(...)`.
-3. Truy vấn bằng `CouchbaseTemplate` hoặc SQL++.
+1. Create a document with `CouchbaseRepository.save(entity)`.
+2. Quickly patch a field with SDK `Collection.replace(...)`.
+3. Query with `CouchbaseTemplate` or SQL++.
 
-Ba đường truy cập không tự bảo đảm cùng semantics expiry.
+These three access paths do not automatically guarantee identical expiry semantics.
 
-| Đường thao tác | Nguồn expiry cần kiểm tra |
+| Access Path | Expiry Source to Verify |
 | --- | --- |
-| Repository save | Mapping `@Document(expiry)`/expiry động, behavior update, server maxTTL |
-| `CouchbaseTemplate` entity operation | Mapping, options cụ thể, server maxTTL |
-| SDK `insert/upsert` | Operation expiry options, server maxTTL |
-| SDK `replace` | Set expiry hoặc preserve expiry, CAS, server maxTTL |
-| SDK `touch/getAndTouch` | TTL mới từ thao tác, server maxTTL |
-| SQL++ UPDATE/UPSERT | Semantics statement/version, không tự đọc annotation Java |
-| SDK GET | Không đặt expiry mới theo mặc định |
+| Repository save | `@Document(expiry)` / dynamic expiry mapping, update behavior, server `maxTTL` |
+| `CouchbaseTemplate` entity operation | Mapping, explicit options, server `maxTTL` |
+| SDK `insert`/`upsert` | Operation expiry options, server `maxTTL` |
+| SDK `replace` | Specified expiry or preserve expiry, CAS, server `maxTTL` |
+| SDK `touch`/`getAndTouch` | New TTL from operation, server `maxTTL` |
+| SQL++ UPDATE/UPSERT | Statement/version semantics; does not auto-read Java annotations |
+| SDK GET | Sets no new expiry by default |
 
-**Tình huống:** repository tạo session với TTL 15 phút nhưng một lệnh SDK upsert không truyền expiry sửa JSON rồi khiến hạn thay đổi. Dù annotation vẫn tồn tại, đường SDK **không tự đọc annotation**. Cần thống nhất policy trong service và regression test khi refactor.
+**Scenario:** a repository creates a session with a 15-minute TTL, then an SDK upsert without expiry modifies JSON and alters the deadline. Even though the annotation exists, the SDK path **does not read annotations automatically**. Standardize policy in the service and write regression tests when refactoring.
 
-### 14.1. Mapper không provisioning bucket/collection
+### 14.1. Mapper Does Not Provision Buckets or Collections
 
-`@Scope` và `@Collection` trỏ tới keyspace đã có. Chúng không tự thay maxTTL của collection.
+`@Scope` and `@Collection` point to an existing keyspace. They do not change the collection's `maxTTL`.
 
-Nếu đổi entity từ `checkout.sessions` sang `checkout.records`, một annotation expiry không thay đổi nhưng **retention thực tế có thể đổi** vì server policy ở collection mới khác.
+If an entity moves from `checkout.sessions` to `checkout.records`, the expiry annotation stays the same yet **actual retention can change** because the new collection has a different server policy.
 
-## 15. SQL++ index và dữ liệu đã hết hạn
+## 15. SQL++ Indexes and Expired Data
 
-Một query SQL++ có thể dùng index trên field JSON:
+A SQL++ query may use an index on JSON fields:
 
 ~~~sql
 SELECT p.sku, p.name
@@ -539,20 +539,20 @@ FROM `commerce`.`catalog`.`products` AS p
 WHERE p.sku = "SKU-001";
 ~~~
 
-Việc document không được trả về qua Query service có thể do:
+A document not being returned via the Query service can result from:
 
-- Document đã hết hạn logic.
-- Truy vấn trỏ nhầm bucket/scope/collection.
-- Query service hoặc secondary index có vấn đề.
-- Scan consistency khiến kết quả chưa phản ánh một mutation rất gần.
+- The document has logically expired.
+- The query targets the wrong bucket/scope/collection.
+- The Query service or secondary index has an issue.
+- Scan consistency means results do not yet reflect a very recent mutation.
 
-**Không lấy một kết quả SQL++ rỗng làm bằng chứng duy nhất rằng TTL đã hết**. Với document key đã biết, hãy kiểm tra bằng KV GET trước, rồi tiếp tục chẩn đoán index/query riêng.
+**Do not treat an empty SQL++ result as sole proof that TTL expired**. For a known document key, check via KV GET first, then diagnose indexes/queries separately.
 
-Index không đặt TTL. Tương tự, một field JSON tên `expiresAt` có thể được index để tìm dữ liệu gần deadline nhưng **không tự trở thành metadata expiry**.
+Indexes do not set TTL. Likewise, a JSON field named `expiresAt` can be indexed to query items near their deadline, yet **it does not automatically become expiry metadata**.
 
-## 16. CAS và `@Version`: không thay thế giới hạn server
+## 16. CAS and `@Version`: No Substitute for Server Limits
 
-CAS là token phiên bản để phát hiện việc document bị thay đổi bởi một writer khác. Spring Data `@Version` hỗ trợ optimistic locking ở đường mapper phù hợp.
+CAS is a version token for detecting modifications by another writer. Spring Data `@Version` supports optimistic locking on applicable mapper paths.
 
 ~~~mermaid
 sequenceDiagram
@@ -567,30 +567,30 @@ sequenceDiagram
     CB-->>A: CAS mismatch
 ~~~
 
-- CAS kiểm soát **concurrent update**.
-- Expiry kiểm soát **document lifetime**.
-- maxTTL là **ràng buộc server** đối với expiration theo policy.
-- Timeout là **giới hạn thời gian chờ thao tác**, không phải TTL.
+- CAS controls **concurrent updates**.
+- Expiry controls **document lifetime**.
+- `maxTTL` is a **server constraint** on expiration per policy.
+- Timeout is an **operation wait limit**, not TTL.
 
-Khi document hết hạn giữa GET và REPLACE, phải xử lý document-not-found; không tự fallback sang UPSERT để hồi sinh một session/OTP đã hết hạn.
+When a document expires between GET and REPLACE, handle document-not-found; never fall back to UPSERT to resurrect an expired session/OTP.
 
-## 17. Giao dịch và timeout là những cơ chế khác
+## 17. Transactions and Timeouts Are Separate Mechanisms
 
-Một transaction có thời hạn thực thi, cơ chế commit/rollback và điều kiện nhìn thấy dữ liệu riêng. `maxTTL` hay document expiry không phải transaction scheduler.
+A transaction has its own execution timeout, commit/rollback mechanics, and data visibility rules. `maxTTL` or document expiry is not a transaction scheduler.
 
-Ví dụ hệ thống đặt hàng giữ một reservation đến deadline:
+For example, an ordering system holding a reservation until a deadline:
 
-1. Document reservation có expiry phù hợp.
-2. Business logic kiểm tra `expiresAt`/trạng thái khi xử lý xác nhận.
-3. CAS/transaction được dùng để bảo vệ tính nhất quán khi có cạnh tranh.
-4. Server maxTTL phải cho phép thời gian reservation dự kiến.
-5. Deadline giao dịch và timeout KV/Query phải được cấu hình độc lập.
+1. The reservation document has an appropriate expiry.
+2. Business logic checks `expiresAt`/status when processing confirmation.
+3. CAS/transactions protect consistency under contention.
+4. Server `maxTTL` must permit the expected reservation duration.
+5. Transaction deadlines and KV/Query timeouts are configured independently.
 
-Không coi “document sẽ tự hết hạn” là bằng chứng có một lock phân tán an toàn với fencing. Các nghiệp vụ giá trị cao cần kiểm tra trạng thái trước khi xác nhận, không chỉ dựa vào việc key còn đọc được.
+Never treat "the document will auto-expire" as proof of a safe distributed lock with fencing. High-value workflows must verify state before confirming, rather than relying solely on whether a key is still readable.
 
-## 18. Reactive API vẫn chịu cùng chính sách server
+## 18. Reactive APIs Are Still Subject to the Same Server Policy
 
-Couchbase Java SDK reactive truyền operation options tương tự:
+The reactive Couchbase Java SDK passes the same operation options:
 
 ~~~java
 import java.time.Duration;
@@ -606,21 +606,21 @@ Mono<?> operation = carts.reactive().upsert(
 );
 ~~~
 
-Cần nhớ:
+Keep in mind:
 
-- Chỉ tạo `Mono` chưa có nghĩa mutation đã chạy; cần subscription.
-- Server maxTTL không thay đổi chỉ vì ứng dụng dùng reactive thay blocking.
-- Retry/resubscription có thể áp một TTL tương đối mới, làm deadline trôi.
-- `Mono.timeout(Duration.ofSeconds(2))` là timeout của pipeline, **không phải TTL document**.
-- Cancellation không bảo đảm mutation đã gửi bị rollback.
+- Creating a `Mono` does not mean the mutation ran; a subscription is required.
+- Server `maxTTL` does not change simply because the application uses reactive instead of blocking APIs.
+- Retries/resubscriptions can apply a new relative TTL, causing deadline drift.
+- `Mono.timeout(Duration.ofSeconds(2))` is a pipeline timeout, **not a document TTL**.
+- Cancellation does not guarantee an already-sent mutation is rolled back.
 
-Với mã OTP có deadline cố định, tính `Instant` một lần cho nghiệp vụ và tái sử dụng nếu retry hợp lệ; không phát hành TTL mới từ mỗi lần retry.
+For OTPs with fixed deadlines, compute `Instant` once per business flow and reuse it on valid retries; do not issue a new TTL per retry.
 
-## 19. Quan sát expiry metadata thực tế
+## 19. Observing Actual Expiry Metadata
 
-Đây là cách quan trọng nhất để chứng minh server đã áp policy nào.
+This is the most important way to prove which policy the server applied.
 
-Với Java SDK 3.x hỗ trợ trả expiry trên GET:
+With Java SDK 3.x supporting expiry on GET:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -635,35 +635,35 @@ result.expiryTime().ifPresent(expiry ->
 );
 ~~~
 
-`withExpiry(true)` yêu cầu metadata; `expiryTime()` là giá trị tùy chọn theo API SDK đang dùng. Khi không có giá trị, phải đọc Javadoc/semantics version đó thay vì tự gán deadline.
+`withExpiry(true)` requests metadata; `expiryTime()` returns an optional value per the active SDK API. When absent, consult that version's Javadoc/semantics instead of guessing a deadline.
 
-### 19.1. Kiểm chứng bằng hai mốc thời gian
+### 19.1. Verifying with Two Timestamps
 
-Giả sử:
+Suppose:
 
 ~~~text
-Trước mutation:     10:00:00 UTC
+Before mutation:    10:00:00 UTC
 Client expiry:      Duration 30m
 Server maxTTL:      10m
-Metadata sau ghi:   khoảng 10:10 UTC
+Metadata after:     ~10:10 UTC
 ~~~
 
-Kết quả này sẽ cho thấy TTL hiệu lực khác yêu cầu. Tuy nhiên để kết luận **vì maxTTL**, cần kiểm tra policy server trên **đúng collection**, vì một sai khác cũng có thể do API, keyspace hoặc mutation update.
+This result shows the effective TTL differs from the request. However, to conclude it is **due to `maxTTL`**, inspect server policy on the **exact collection**, because discrepancies can also stem from APIs, keyspaces, or update mutations.
 
-### 19.2. Cảnh báo về thời gian và độ phân giải
+### 19.2. Warnings on Time and Resolution
 
-Không so sánh expiry với một timestamp client ở chính xác từng mili giây. Cần tính tới:
+Do not compare expiry against a client timestamp to the exact millisecond. Account for:
 
-- Thời gian round trip và thời điểm server xử lý mutation.
-- Độ phân giải expiry metadata/API.
-- Đồng bộ đồng hồ giữa client/server.
-- Thao tác khác có thể đổi expiry giữa hai lần đo.
+- Round-trip time and server mutation processing moment.
+- Expiry metadata/API resolution.
+- Clock synchronization between client and server.
+- Other operations that might change expiry between measurements.
 
-Integration test nên dùng khoảng dung sai và key riêng. Đừng lấy “disk usage chưa giảm” làm bằng chứng maxTTL không hoạt động; expiry logic và thu hồi vật lý không phải một sự kiện duy nhất.
+Integration tests should use tolerance windows and isolated keys. Never use "disk usage hasn't dropped" as proof that `maxTTL` isn't working; logical expiry and physical reclamation are not one single event.
 
-## 20. Unit test cho chính sách thời hạn nghiệp vụ
+## 20. Unit Testing Business Expiration Policies
 
-Một phần logic về TTL có thể kiểm tra **không cần Couchbase Server**. Ví dụ tính deadline cố định cho session với idle TTL và absolute lifetime:
+Part of TTL logic can be tested **without Couchbase Server**. For example, computing the fixed deadline for a session with idle TTL and absolute lifetime:
 
 ~~~java
 import java.time.Duration;
@@ -716,28 +716,28 @@ class SessionDeadlinePolicyTest {
 }
 ~~~
 
-Test này chứng minh **phép tính nghiệp vụ**, không chứng minh server maxTTL. Một session có hard deadline đúng trên code vẫn có thể hết sớm do maxTTL. Vì vậy cần integration test đọc metadata.
+This test proves **business math**, not server `maxTTL`. A session with a correct hard deadline in code can still expire early due to `maxTTL`. Thus integration tests reading metadata are necessary.
 
-## 21. Integration test: lập ma trận request và policy server
+## 21. Integration Tests: Matrix of Requests and Server Policies
 
-Trước khi test, cần một cluster/collection **dành riêng cho kiểm thử** với maxTTL đã biết. Không thay đổi bucket production.
+Before testing, use a cluster/collection **dedicated to testing** with a known `maxTTL`. Never modify production buckets.
 
-Bộ kịch bản:
+Test suite matrix:
 
-| Test | Document/mutation | Policy server | Assertion cần có |
+| Test | Document/Mutation | Server Policy | Required Assertion |
 | --- | --- | --- | --- |
-| A | INSERT không expiry explicit | Không giới hạn bắt buộc | Document không có expiry mặc định nếu hợp đồng server như vậy |
-| B | INSERT không expiry explicit | maxTTL 10s | Expiry gần 10s từ lúc ghi |
-| C | INSERT TTL 5s | maxTTL 10s | Expiry theo khoảng 5s |
-| D | INSERT TTL 30s | maxTTL 10s | Expiry không vượt policy |
-| E | UPSERT lại với TTL 30s | maxTTL 10s | Kiểm tra hạn sau mutation mới |
-| F | REPLACE preserve expiry | maxTTL 10s | Kiểm chứng hạn giữ/đổi theo server contract |
-| G | TOUCH TTL 30s | maxTTL 10s | Kiểm tra hạn sau touch |
-| H | `@Document(expiry = 30)` qua repository | maxTTL 10s | Metadata server phản ánh hiệu lực |
-| I | No-TTL entity trên collection khác | Không ép TTL | Document còn hợp lệ sau thời lượng test |
-| J | `expiry(Instant)` ở tương lai | maxTTL 10s | Kiểm tra ràng buộc server |
+| A | INSERT without explicit expiry | No mandatory limit | Document has no default expiry if server contract states so |
+| B | INSERT without explicit expiry | `maxTTL` 10s | Expiry near 10s from write time |
+| C | INSERT TTL 5s | `maxTTL` 10s | Expiry around 5s |
+| D | INSERT TTL 30s | `maxTTL` 10s | Expiry does not exceed policy |
+| E | UPSERT again with TTL 30s | `maxTTL` 10s | Verify deadline after new mutation |
+| F | REPLACE preserve expiry | `maxTTL` 10s | Verify keep/change per server contract |
+| G | TOUCH TTL 30s | `maxTTL` 10s | Verify deadline after touch |
+| H | `@Document(expiry = 30)` via repository | `maxTTL` 10s | Server metadata reflects effective cap |
+| I | No-TTL entity in another collection | No forced TTL | Document remains valid after test duration |
+| J | Future `expiry(Instant)` | `maxTTL` 10s | Verify server constraint |
 
-### 21.1. Ghi dữ liệu bằng SDK
+### 21.1. Writing Data via SDK
 
 ~~~java
 import java.time.Duration;
@@ -755,122 +755,122 @@ testCollection.upsert(
 );
 ~~~
 
-Sau đó đọc metadata bằng `GetOptions.getOptions().withExpiry(true)` và so sánh với time window được chấp nhận. Một test tốt phải dùng unique key, cleanup nếu lỗi và không dựa trên dữ liệu người dùng thật.
+Then read metadata with `GetOptions.getOptions().withExpiry(true)` and compare against an acceptable time window. A good test uses unique keys, cleans up on failure, and never touches real user data.
 
-### 21.2. Kiểm tra khi document đã hết hạn
+### 21.2. Verifying After Document Expiration
 
-Có thể poll KV GET với deadline hữu hạn cho tới khi document không còn hợp lệ, thay vì `Thread.sleep(10000)` rồi assert chính xác ở một mili giây. Kiểm tra theo deadline logic, không đo dung lượng đĩa làm tiêu chí chính.
+Poll KV GET with a bounded deadline until the document is no longer valid, rather than calling `Thread.sleep(10000)` and asserting at an exact millisecond. Assert on logical deadlines, not disk usage.
 
-### 21.3. Test thay đổi policy
+### 21.3. Testing Policy Changes
 
-Nếu mục tiêu là xác minh tác động của **đổi maxTTL**, tạo document trước, thay policy ở môi trường test, rồi quan sát lại:
+If the goal is to verify the impact of **changing `maxTTL`**, create documents first, update the policy in the test environment, and observe again:
 
-- Document trước thay đổi có giữ expiry metadata cũ?
-- Mutation sau thay đổi áp policy mới ra sao?
-- Preserve expiry tương tác thế nào?
-- Query/index có đồng nhất với KV không?
-- Có race với worker đang ghi dữ liệu không?
+- Do pre-existing documents keep their old expiry metadata?
+- How do post-change mutations apply the new policy?
+- How does `preserveExpiry` interact?
+- Are Query/indexes consistent with KV?
+- Are there races with active writer workers?
 
-Test này có thể cần quyền quản trị cluster; không nên chạy tự động trên một môi trường dùng chung không kiểm soát.
+This test may require cluster admin privileges; do not run it automatically against an uncontrolled shared environment.
 
-## 22. Thay đổi maxTTL có tự rút hạn document cũ không?
+## 22. Does Changing `maxTTL` Automatically Shorten Old Documents?
 
-Không nên suy luận rằng đổi một thông số quản trị sẽ **ngay lập tức tính lại expiry metadata cho toàn bộ document đã có**. Một document có expiry được ghi trước đó là trạng thái đã lưu; việc server áp policy mới cho document cũ hay cho mutation kế tiếp phụ thuộc version/operation.
+Do not assume changing an admin setting **immediately recalculates expiry metadata for every existing document**. A previously written document's expiry is stored state; whether the server applies the new policy to old documents or only to subsequent mutations depends on server version/operation.
 
-Muốn chuyển từ retention 30 ngày xuống 7 ngày một cách chắc chắn, cần kế hoạch dữ liệu:
+To reliably transition retention from 30 days to 7 days, establish a data plan:
 
-1. Xác định collection nào chịu policy mới.
-2. Quy định document cũ phải giữ hạn cũ hay rút ngắn.
-3. Chọn migration/batch hoặc cơ chế quản trị được server hỗ trợ.
-4. Tránh cập nhật hàng loạt làm sai JSON content/CAS.
-5. Ghi nhận tiến độ, retry/idempotency và tiêu chí dừng.
-6. Quan sát document-not-found và expiry metrics sau triển khai.
+1. Identify which collections receive the new policy.
+2. Decide whether existing documents keep old deadlines or must be shortened.
+3. Choose a migration/batch job or server-supported administrative mechanism.
+4. Avoid bulk updates that corrupt JSON content/CAS.
+5. Track progress, retries/idempotency, and stopping criteria.
+6. Monitor document-not-found rates and expiry metrics post-rollout.
 
-**Không xem “thay maxTTL” tương đương một lệnh mass delete đã hoàn tất.**
+**Never equate "changing `maxTTL`" with a completed mass-delete command.**
 
-### 22.1. Thay đổi khi đang có traffic
+### 22.1. Changing Under Active Traffic
 
-Nếu hàng nghìn service instances đang ghi trên keyspace, một số mutation có thể áp policy cũ và một số mutation áp policy mới theo thời điểm rollout. Cần có giai đoạn kiểm thử và giám sát thay vì kỳ vọng mọi document đồng loạt có cùng deadline.
+If thousands of service instances are writing to a keyspace, some mutations may apply the old policy and others the new one during rollout. Plan a testing and monitoring phase instead of expecting every document to snap to the same deadline simultaneously.
 
-## 23. TTL và yêu cầu xóa dữ liệu vật lý
+## 23. TTL and Physical Data Deletion Requirements
 
-Expired document được coi là không còn hợp lệ cho truy cập thông thường, nhưng không nhất thiết được xóa vật lý khỏi mọi replica, backup, snapshot hoặc log đúng tại thời điểm đó.
+An expired document is treated as invalid for normal access, yet it is not necessarily physically erased from every replica, backup, snapshot, or log at that exact moment.
 
-Nếu tổ chức có yêu cầu “xóa dữ liệu cá nhân sau 30 ngày”:
+If an organization requires "deleting personal data after 30 days":
 
-- Xác định định nghĩa “xóa” của chính sách.
-- Đánh giá expiry, dọn dẹp server, bản sao lưu và retention của backup.
-- Phân biệt cache hết hạn với bản ghi nghiệp vụ cần lưu lâu.
-- Kiểm tra dữ liệu liên quan trong các hệ thống downstream khác.
-- Thiết kế audit/giám sát phù hợp mà không lưu thêm nội dung nhạy cảm.
+- Clarify the policy's definition of "delete."
+- Evaluate expiry, server purge, replicas, and backup retention.
+- Distinguish expired cache entries from business records requiring long-term storage.
+- Check related data in downstream systems.
+- Design proper auditing/monitoring without logging additional sensitive payloads.
 
-**maxTTL là một công cụ của quản lý vòng đời dữ liệu, không phải bằng chứng hoàn chỉnh về xóa vật lý hoặc tuân thủ pháp lý.**
+**`maxTTL` is a data-lifecycle management tool, not complete proof of physical deletion or legal compliance.**
 
-## 24. Hiệu năng và vận hành khi đặt maxTTL
+## 24. Performance and Operations When Setting `maxTTL`
 
-Thời hạn mặc định có thể giảm số document sống lâu không cần thiết, nhưng nếu thiết lập sai cũng gây:
+Default lifetimes can reduce unnecessary long-lived documents, yet misconfiguration can also cause:
 
-- Tăng tỷ lệ cache miss hoặc document-not-found.
-- Lặp tạo lại cart/session gây tải ghi.
-- Dữ liệu nghiệp vụ biến mất trước khi được xử lý.
-- Nhiều request retry do không tìm thấy key.
-- Sai lệch giữa UI và backend khi một document hết hạn sớm.
-- Khó chẩn đoán khi repository và SDK gửi các expiry khác nhau.
+- Increased cache misses or document-not-found rates.
+- Repeated cart/session recreation adding write load.
+- Business data vanishing before being processed.
+- Spikes in retry requests due to missing keys.
+- UI/backend state divergence when a document expires early.
+- Hard-to-diagnose issues when repositories and SDK send different expiries.
 
-Nên theo dõi:
+Monitor:
 
-| Tín hiệu | Mục tiêu |
+| Signal | Goal |
 | --- | --- |
-| Document-not-found theo collection | Phát hiện dữ liệu hết hạn bất thường |
-| KV read/write latency p95/p99 | Theo dõi tác động tới Data service |
-| Mutation timeout/ambiguous timeout | Không nhầm timeout với expiry |
-| Query latency, index health | Phân biệt lỗi query khỏi TTL |
-| Tần suất TOUCH/GET-AND-TOUCH | Tránh gia hạn vô ý |
-| Số lượng document và expiry/purge metrics phù hợp | Kiểm tra vòng đời và tài nguyên |
-| CAS conflict | Phát hiện cập nhật cạnh tranh |
-| So sánh expiry metadata với policy kỳ vọng | Xác minh ràng buộc server và code |
+| Document-not-found by collection | Detect abnormal data expiration |
+| KV read/write latency p95/p99 | Track Data service impact |
+| Mutation timeout / ambiguous timeout | Avoid confusing timeouts with expiry |
+| Query latency, index health | Separate query errors from TTL |
+| TOUCH / GET-AND-TOUCH frequency | Prevent unintended extensions |
+| Document counts and relevant expiry/purge metrics | Monitor lifecycle and resources |
+| CAS conflicts | Detect concurrent updates |
+| Expiry metadata vs. expected policy | Verify server and code constraints |
 
-Không log mật khẩu, access token, OTP thô hoặc JSON chứa dữ liệu nhạy cảm khi chẩn đoán TTL.
+Never log passwords, access tokens, raw OTPs, or JSON containing sensitive data when diagnosing TTL.
 
-## 25. Bảng chẩn đoán lỗi thường gặp
+## 25. Common Troubleshooting Matrix
 
-| Triệu chứng | Nguồn cần kiểm tra | Hướng giải quyết |
+| Symptom | Source to Check | Resolution |
 | --- | --- | --- |
-| Product hết hạn dù `@Document` không đặt TTL | Collection/bucket maxTTL | Xem effective policy, tách collection nếu cần |
-| Cart TTL 30m nhưng mất sau 10m | maxTTL server ngắn hơn | Điều chỉnh chính sách có kiểm soát |
-| OTP 5m bị hết sau 2m | Policy maxTTL 2m | Cân đối security/functional requirements |
-| `expiry = 0` nhưng document vẫn mất | Có maxTTL hoặc thao tác xóa khác | Kiểm tra server policy và audit |
-| Sau đổi collection, TTL thay đổi | Collection mới có effective maxTTL khác | Kiểm tra mapping/keyspace |
-| Repository đúng, SDK sai | SDK không đọc `@Document` | Đặt expiry options rõ ràng |
-| UPSERT làm mất TTL cũ | Không preserve hoặc reset mặc định | Test behavior và dùng preserve thích hợp |
-| TOUCH làm TTL khác dự kiến | maxTTL hoặc relative renewal | Xem metadata sau touch |
-| Document đã expired nhưng disk usage chưa giảm | Thu hồi vật lý theo chu trình riêng | Dùng metrics và kiểm tra KV |
-| SQL++ không thấy document | Query/index/keyspace/expiry | Kiểm tra KV theo key trước |
-| Thay maxTTL nhưng dữ liệu cũ còn | Không có migration hoặc behavior áp policy khác | Xác minh version và thiết kế migration |
-| Retry sau timeout làm gia hạn | Đặt lại relative TTL | Dùng fixed deadline khi cần |
-| CAS mismatch | Writer khác cập nhật | Đọc lại, retry hữu hạn |
-| Reactive save không có tác dụng | Publisher chưa subscribe hoặc signal lỗi | Kiểm tra subscription |
+| Product expires despite no TTL on `@Document` | Collection/bucket `maxTTL` | Inspect effective policy, separate collections if needed |
+| Cart TTL 30m yet vanishes after 10m | Shorter server `maxTTL` | Adjust policy under change control |
+| OTP 5m expires after 2m | 2m `maxTTL` policy | Align security and functional requirements |
+| `expiry = 0` yet document still vanishes | Non-zero `maxTTL` or other deletion | Check server policy and audits |
+| TTL changes after switching collections | New collection has different effective `maxTTL` | Inspect mapping/keyspace |
+| Repository works, SDK behaves wrong | SDK does not read `@Document` | Set explicit expiry options |
+| UPSERT drops old TTL | Missing preserve or default reset | Test behavior and use preserve appropriately |
+| TOUCH produces unexpected TTL | `maxTTL` or relative renewal | Inspect metadata after touch |
+| Document expired yet disk hasn't dropped | Physical reclamation runs on separate cycle | Use metrics and KV checks |
+| SQL++ does not see document | Query/index/keyspace/expiry | Check KV by key first |
+| Changed `maxTTL` yet old data remains | No migration or different policy-application behavior | Verify version and design migration |
+| Retry after timeout extends deadline | Reapplying relative TTL | Use a fixed deadline when needed |
+| CAS mismatch | Another writer updated it | Re-read, bounded retry |
+| Reactive save has no effect | Publisher not subscribed or error signal | Inspect subscription |
 
-### 25.1. Cây quyết định
+### 25.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Document hết hạn ngoài dự kiến"] --> B{"Đúng bucket/scope/collection?"}
-    B -- "Không" --> C["Sửa keyspace / mapping"]
-    B -- "Có" --> D["Đọc effective maxTTL policy"]
-    D --> E{"Mutation thực tế có expiry?"}
-    E -- "Có" --> F["Kiểm tra Duration / Instant / preserve"]
-    E -- "Không" --> G["Kiểm tra default và update semantics"]
-    F --> H["Đọc expiry metadata"]
+    A["Document expires unexpectedly"] --> B{"Correct bucket/scope/collection?"}
+    B -- "No" --> C["Fix keyspace / mapping"]
+    B -- "Yes" --> D["Read effective maxTTL policy"]
+    D --> E{"Does actual mutation specify expiry?"}
+    E -- "Yes" --> F["Check Duration / Instant / preserve"]
+    E -- "No" --> G["Check default and update semantics"]
+    F --> H["Read expiry metadata"]
     G --> H
-    H --> I{"KV theo key có tồn tại?"}
-    I -- "Không" --> J["Kiểm tra deadline / delete / race"]
-    I -- "Có" --> K["Nếu SQL++ khác, kiểm tra Query/index"]
+    H --> I{"Does KV by key still exist?"}
+    I -- "No" --> J["Check deadline / delete / race"]
+    I -- "Yes" --> K["If SQL++ differs, check Query/index"]
 ~~~
 
-## 26. Tình huống thực hành: thiết kế policy cho cửa hàng
+## 26. Practice Scenario: Designing Policies for a Store
 
-Bạn xây dựng `commerce-service` có:
+You are building `commerce-service` with:
 
 ~~~text
 Bucket: commerce
@@ -883,63 +883,62 @@ Scope checkout:
   Collection orders
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Product phải tồn tại cho đến khi bị xóa có chủ đích.
-- Cart sống 30 phút từ lần sửa cuối.
-- OTP sống đúng 5 phút từ lúc phát hành và không gia hạn khi đọc.
-- Campaign hết hạn vào ngày giờ được công bố.
-- Order phải lưu theo chính sách retention riêng, không áp TTL của session.
-- Hiện tại bucket có maxTTL 24 giờ, còn collection carts có một maxTTL khác.
-- Một số thao tác dùng `CouchbaseRepository`, số khác dùng SDK hoặc reactive.
+- Products must persist until intentionally deleted.
+- Carts live 30 minutes from the latest edit.
+- OTPs live exactly 5 minutes from issuance and are not extended on reads.
+- Campaigns expire at an announced date and time.
+- Orders must be retained per a dedicated retention policy, without session TTL.
+- Currently the bucket has a 24-hour `maxTTL`, while the `carts` collection has a different `maxTTL`.
+- Some operations use `CouchbaseRepository`, others use SDK or reactive APIs.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao maxTTL 24 giờ ở bucket có thể là vấn đề với product/order?
-2. Cần kiểm tra thông tin gì để biết `products` và `orders` thực sự có kế thừa policy bucket không?
-3. Nếu cart SDK yêu cầu TTL 30m nhưng expiry metadata gần 10m, phải kiểm tra gì trước?
-4. `@Document(expiry = 300)` có tự tạo maxTTL 5 phút phía server không?
-5. Khi OTP được cập nhật số lần thử, vì sao không dùng TOUCH 5 phút?
-6. Vì sao GET không trả document không chứng minh dữ liệu đã bị xóa vật lý?
-7. Tại sao chuyển repository sang SDK có thể làm expiry thay đổi dù entity annotation giữ nguyên?
-8. Một lần `maxTTL` đổi từ 24 giờ xuống 12 giờ có bảo đảm mọi document cũ lập tức đổi hạn không?
-9. CAS có thể giúp bảo vệ vấn đề gì, và không giải quyết gì về maxTTL?
-10. Thiết kế ít nhất 4 integration tests để chứng minh policy ở collection mới.
+1. Why can a 24-hour bucket `maxTTL` be a problem for products/orders?
+2. What must you check to know whether `products` and `orders` actually inherit the bucket policy?
+3. If the cart SDK requests a 30m TTL yet expiry metadata shows ~10m, what should you check first?
+4. Does `@Document(expiry = 300)` automatically create a 5-minute server `maxTTL`?
+5. When updating an OTP's attempt count, why shouldn't you use a 5-minute TOUCH?
+6. Why does GET returning not-found not prove physical erasure of the data?
+7. Why can switching from a repository to the SDK change expiry even when the entity annotation stays unchanged?
+8. Does changing `maxTTL` from 24 hours to 12 hours guarantee every old document immediately changes its deadline?
+9. What problem can CAS protect against, and what can it not solve regarding `maxTTL`?
+10. Design at least 4 integration tests to prove the policy on a new collection.
 
-**Hướng giải:**
+**Solution Outline:**
 
-- Phân tách collection theo nhu cầu retention.
-- Đọc policy bucket/collection và luật kế thừa của server version thực.
-- So sánh TTL yêu cầu với metadata expiry quan sát được.
-- Giữ deadline cố định cho OTP/campaign, không gia hạn do retry.
-- Kiểm thử create/update/preserve/touch theo đúng đường API.
-- Có kế hoạch migration và giám sát document cũ nếu thay maxTTL.
+- Separate collections according to retention needs.
+- Inspect bucket/collection policies and inheritance rules for the actual server version.
+- Compare requested TTL against observed expiry metadata.
+- Keep fixed deadlines for OTPs/campaigns without extending on retries.
+- Test create/update/preserve/touch across the exact API paths used.
+- Plan migrations and monitor old documents when changing `maxTTL`.
 
-## 27. Checklist production
+## 27. Production Checklist
 
-- [ ] Đã kiểm kê chính sách expiration của mọi bucket/collection liên quan.
-- [ ] Biết server version và quy tắc kế thừa/ưu tiên maxTTL.
-- [ ] Phân biệt maxTTL server với TTL trên `@Document`/SDK options.
-- [ ] Document lâu dài không vô tình nằm trong keyspace có giới hạn ngắn.
-- [ ] Từng entity có retention policy được ghi rõ.
-- [ ] Đã kiểm tra create và update trong cả repository, template, SDK.
-- [ ] Không xem `expiry = 0` là cam kết tồn tại vĩnh viễn.
-- [ ] Có chính sách dùng `preserveExpiry` và TOUCH hợp lý.
-- [ ] Fixed deadline không bị kéo dài bởi retry/refresh.
-- [ ] Có kiểm thử cả `Duration` và `Instant`, đúng đơn vị.
-- [ ] Đã đối chiếu expiry metadata thực sau mutation.
-- [ ] Khi có chuyển collection, đã kiểm tra policy keyspace mới.
-- [ ] Có test maxTTL trong môi trường độc lập, không đổi production để thử.
-- [ ] Có kế hoạch khi thay maxTTL và xem xét document cũ.
-- [ ] Không nhầm KV/Query timeout, CAS và transaction deadline với document TTL.
-- [ ] Theo dõi document-not-found và các chỉ số server phù hợp.
-- [ ] Không dùng TTL làm bằng chứng đã xóa vật lý mọi bản sao/backup.
+- [ ] Inventoried expiration policies for all relevant buckets/collections.
+- [ ] Confirmed server version and `maxTTL` inheritance/precedence rules.
+- [ ] Distinguished server `maxTTL` from `@Document`/SDK option TTLs.
+- [ ] Confirmed long-lived documents do not sit in keyspaces with short limits.
+- [ ] Documented retention policy for every entity.
+- [ ] Verified create and update across repository, template, and SDK paths.
+- [ ] Did not treat `expiry = 0` as a guarantee of eternal existence.
+- [ ] Established sound policies for `preserveExpiry` and TOUCH.
+- [ ] Protected fixed deadlines from extension via retries/refreshes.
+- [ ] Tested both `Duration` and `Instant` with proper units.
+- [ ] Verified actual expiry metadata after mutations.
+- [ ] Checked new keyspace policies whenever moving collections.
+- [ ] Tested `maxTTL` in an isolated environment rather than modifying production.
+- [ ] Planned migrations and reviewed old documents when changing `maxTTL`.
+- [ ] Kept KV/Query timeouts, CAS, and transaction deadlines distinct from document TTL.
+- [ ] Monitored document-not-found rates and appropriate server metrics.
+- [ ] Did not treat TTL as proof of physical erasure from all replicas/backups.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Thời hạn mặc định của bucket hoặc collection không phải giá trị do Spring Boot tự quyết định.** Trong Couchbase, chính sách `maxTTL` phía server có thể áp expiry cho document không yêu cầu TTL riêng và giới hạn thời hạn mà SDK/Spring Data yêu cầu. Đồng thời, hiệu lực của bucket/collection policy, thao tác preserve và thay đổi cấu hình cần đối chiếu với **server version thực tế**.
+**Bucket or collection default expiration is not a value decided by Spring Boot.** In Couchbase, server-side `maxTTL` policies can assign expiry to documents that do not specify their own TTL and cap lifetimes requested by the SDK/Spring Data. Furthermore, bucket/collection policy precedence, preserve behavior, and configuration changes must be verified against the **actual server version**.
 
-`@Document(expiry = ...)` mô tả TTL ở metadata entity; SDK `expiry(Duration/Instant)` đặt yêu cầu từ mutation; `touch` đổi expiry; `preserveExpiry` yêu cầu giữ hạn. Không cơ chế nào tự thay thế việc kiểm tra policy của keyspace và đọc **expiry metadata cuối cùng** trên server.
+`@Document(expiry = ...)` declares TTL in entity metadata; SDK `expiry(Duration/Instant)` passes a request from the mutation; `touch` modifies expiry; `preserveExpiry` asks to retain the old deadline. None of these mechanisms replace checking the keyspace policy and reading the **final expiry metadata** on the server.
 
-Thiết kế bucket/scope/collection theo retention rõ ràng, kiểm thử chính xác cả create/update và quản trị thay đổi `maxTTL` có kiểm soát sẽ giúp tầng Spring Data Couchbase vận hành ổn định cùng repository, `CouchbaseTemplate`, SQL++, CAS, giao dịch và reactive API mà không làm dữ liệu hết hạn ngoài ý muốn.
-
+Designing buckets/scopes/collections around clear retention policies, testing both create and update accurately, and managing `maxTTL` changes under control will keep your Spring Data Couchbase layer running smoothly alongside repositories, `CouchbaseTemplate`, SQL++, CAS, transactions, and reactive APIs without unexpected data expiration.

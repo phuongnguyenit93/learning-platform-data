@@ -1,163 +1,163 @@
-# Bản đồ khái niệm: entity, aggregate, repository, query method và mapping
+# Concept Map: Entity, Aggregate, Repository, Query Method, and Mapping
 
-Khi bắt đầu dùng Spring Data, ta thường thấy một lớp Java có `@Id`, một interface kế thừa `CrudRepository`, rồi một phương thức như `findByStatus`. Những thành phần này cùng xuất hiện trong một tính năng lưu dữ liệu, nhưng giải quyết các vấn đề khác nhau. Nếu xem tất cả là thao tác với bảng, ta dễ tạo repository cho từng lớp, đưa quy tắc nghiệp vụ vào truy vấn hoặc cho rằng đổi kho dữ liệu chỉ cần đổi dependency.
+When starting with Spring Data, you often see a Java class with `@Id`, an interface extending `CrudRepository`, and a method like `findByStatus`. These components appear together in a data-persistence feature, yet they solve different problems. If you treat all of them merely as table operations, it is easy to end up creating a repository for every class, pushing business rules into queries, or assuming that switching data stores only requires swapping dependencies.
 
-Trong phạm vi Spring Data Commons (`SPRING_DATA_COMMONS`), bài này xây dựng bản đồ nối năm khái niệm: **entity, aggregate, repository, query method và mapping**. Commons cung cấp nhiều abstraction và hạ tầng dùng chung; module dành cho từng kho dữ liệu hiện thực hóa chúng theo khả năng riêng. Vì vậy, ta cần phân biệt mô hình miền, hợp đồng truy cập dữ liệu và cách hợp đồng ấy được thực thi.
+Within the scope of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson builds a map connecting five concepts: **entity, aggregate, repository, query method, and mapping**. Commons provides many shared abstractions and infrastructure; store-specific modules implement them according to their own capabilities. Therefore, it is important to distinguish the domain model, the data-access contract, and how that contract is executed.
 
-Ví dụ xuyên suốt là một hệ thống đặt hàng: khách hàng tạo đơn, thêm các dòng sản phẩm, xem danh sách đơn và xác nhận đơn. Các đoạn mã minh họa từng khía cạnh, không tạo thành một ứng dụng có thể chạy độc lập; một ứng dụng thực tế còn cần module Spring Data phù hợp, cấu hình kết nối và mapping hoàn chỉnh.
+The running example is an order-placement system: customers create orders, add order lines, view order lists, and confirm orders. Code snippets illustrate individual aspects and do not form a standalone runnable application; a real application also needs an appropriate Spring Data module, connection configuration, and complete mapping.
 
-## 1. Bản đồ tổng thể
+## 1. The overall map
 
-Có thể đọc năm khái niệm bằng năm câu hỏi:
+You can read the five concepts through five key questions:
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong hệ thống đặt hàng |
+| Concept | Core Question | Example in the order system |
 | --- | --- | --- |
-| Entity | Đối tượng nào cần được nhận diện liên tục qua các thay đổi? | Đơn hàng có `orderId`; dòng hàng có thể có `lineId` nếu nghiệp vụ cần nhận diện riêng. |
-| Aggregate | Những đối tượng nào cùng chịu một ranh giới bảo vệ quy tắc nhất quán? | Đơn hàng và các dòng hàng của nó. |
-| Repository | Ứng dụng lấy và lưu aggregate hoặc đối tượng miền được quản lý qua hợp đồng nào? | `OrderRepository`. |
-| Query method | Hợp đồng tìm dữ liệu diễn đạt điều kiện, kết quả và cách phân trang ra sao? | `findByCustomerIdAndStatus(...)`. |
-| Mapping | Trạng thái đối tượng, định danh và quan hệ được biểu diễn trong kho dữ liệu thế nào? | `Order.customerId` được lưu vào cột hoặc trường `customer_id`. |
+| Entity | Which object needs continuous identity across changes? | An order has `orderId`; an order line can have `lineId` if the business needs to identify it individually. |
+| Aggregate | Which objects share a boundary protecting consistency rules? | An order and its order lines. |
+| Repository | Through which contract does the application retrieve and persist aggregates or managed domain objects? | `OrderRepository`. |
+| Query method | How does the retrieval contract express conditions, results, and pagination? | `findByCustomerIdAndStatus(...)`. |
+| Mapping | How are object state, identifiers, and relationships represented in the data store? | `Order.customerId` is stored in column or field `customer_id`. |
 
 ```mermaid
 flowchart TD
-    UC[Ca sử dụng: xác nhận đơn] --> RP[OrderRepository]
-    RP --> QM[Query method: tìm dữ liệu]
-    RP --> CRUD[Thao tác lưu và xóa]
-    QM --> IMPL[Triển khai của module kho dữ liệu]
+    UC[Use case: confirm order] --> RP[OrderRepository]
+    RP --> QM[Query method: find data]
+    RP --> CRUD[Save and delete operations]
+    QM --> IMPL[Store module implementation]
     CRUD --> IMPL
-    IMPL --> MAP[Mapping và chuyển đổi kiểu]
-    MAP --> STORE[(Kho dữ liệu)]
+    IMPL --> MAP[Mapping and type conversion]
+    MAP --> STORE[(Data store)]
     RP --> ROOT[Order: aggregate root]
-    ROOT --> LINE[OrderLine: thành phần trong aggregate]
-    ROOT --> RULE[Quy tắc và hành vi nghiệp vụ]
+    ROOT --> LINE[OrderLine: member inside aggregate]
+    ROOT --> RULE[Business rules and behavior]
 ```
 
-Sơ đồ thể hiện các trách nhiệm và quan hệ, không khẳng định mọi lệnh luôn đi qua đúng một chuỗi đối tượng nội bộ. Mapping tham gia cả khi ghi lẫn khi đọc; một số phép đếm, truy vấn vô hướng hoặc cập nhật trực tiếp không cần dựng toàn bộ aggregate.
+The diagram shows responsibilities and relationships, not a claim that every command passes through the exact same internal object chain. Mapping participates on both writes and reads; certain counts, scalar queries, or direct updates do not need to materialize the entire aggregate.
 
-Hai quan hệ cần nhớ:
+Two relationships to remember:
 
-- **Entity và aggregate thuộc cách nhìn về miền nghiệp vụ.** Một aggregate có thể gồm nhiều đối tượng, trong đó có entity và value object.
-- **Repository, query method và mapping thuộc cách đưa mô hình vào hoạt động lưu trữ.** Spring Data cung cấp abstraction cho phần này, nhưng abstraction không tự xác định aggregate đúng cho nghiệp vụ.
+- **Entity and aggregate belong to the domain-model perspective.** An aggregate can contain multiple objects, including entities and value objects.
+- **Repository, query method, and mapping belong to operationalizing the model for storage.** Spring Data provides abstractions for this part, but abstractions do not automatically determine the right aggregate boundaries for your business domain.
 
-## 2. Entity: danh tính tồn tại qua thay đổi
+## 2. Entity: identity that persists through change
 
-### 2.1. Danh tính khác trạng thái
+### 2.1. Identity is distinct from state
 
-Giả sử đơn `O-105` chuyển từ `DRAFT` sang `CONFIRMED`. Đây vẫn là cùng một đơn, dù trạng thái đã đổi. Ta nhận diện nó bằng danh tính, không bằng toàn bộ giá trị các thuộc tính.
+Suppose order `O-105` transitions from `DRAFT` to `CONFIRMED`. It is still the same order, even though its state has changed. We identify it by its identity, not by the full set of property values.
 
 ```text
-Trước: Order(id=O-105, status=DRAFT, total=350000)
-Sau:   Order(id=O-105, status=CONFIRMED, total=350000)
+Before: Order(id=O-105, status=DRAFT, total=350000)
+After:  Order(id=O-105, status=CONFIRMED, total=350000)
 
-Danh tính giữ nguyên; trạng thái đã thay đổi.
+Identity stays the same; state has changed.
 ```
 
-Một entity thường có:
+An entity typically has:
 
-- Định danh dùng để phân biệt với các entity cùng loại.
-- Trạng thái có thể thay đổi theo thời gian.
-- Hành vi hoặc quy tắc quyết định những thay đổi hợp lệ.
+- An identifier distinguishing it from other entities of the same kind.
+- State that can change over time.
+- Behavior or rules governing valid transitions.
 
-Trong Spring Data, repository cần biết kiểu miền và kiểu định danh, chẳng hạn `CrudRepository<Order, UUID>`. Điều đó giúp mô tả hợp đồng CRUD, nhưng chưa đủ để kết luận `Order` đã được mapping hợp lệ cho mọi kho dữ liệu.
+In Spring Data, a repository needs to know the domain type and identifier type, such as `CrudRepository<Order, UUID>`. That describes the CRUD contract, but it is not enough to conclude that `Order` has valid mapping for every data store.
 
-### 2.2. Entity trong mô hình miền và persistence entity
+### 2.2. Entity in the domain model vs. persistence entity
 
-Từ “entity” có hai cách dùng thường gặp:
+The word "entity" has two common usages:
 
-| Ngữ cảnh | Ý nghĩa |
+| Context | Meaning |
 | --- | --- |
-| Mô hình miền | Đối tượng được phân biệt chủ yếu bằng danh tính và có vòng đời nghiệp vụ. |
-| Jakarta Persistence/JPA | Kiểu được persistence provider quản lý theo quy tắc JPA, thường khai báo bằng `@Entity` và có mapping tương ứng. |
+| Domain modeling | An object distinguished primarily by identity and having a business lifecycle. |
+| Jakarta Persistence / JPA | A type managed by a persistence provider under JPA rules, typically declared with `@Entity` and corresponding mapping. |
 
-Một lớp có `@Entity` không tự động có thiết kế nghiệp vụ tốt. Ngược lại, entity theo nghĩa miền không bắt buộc phải dùng JPA: nó có thể được lưu qua MongoDB, JDBC hoặc cơ chế khác.
+A class annotated with `@Entity` does not automatically have a good domain design. Conversely, a domain entity does not have to use JPA: it can be persisted via MongoDB, JDBC, or another mechanism.
 
-Spring Data Commons không yêu cầu mọi kiểu miền đều gắn `jakarta.persistence.Entity`. Annotation và yêu cầu mapping phụ thuộc module lưu trữ được chọn.
+Spring Data Commons does not require every domain type to carry `jakarta.persistence.Entity`. Mapping annotations and requirements depend on the chosen storage module.
 
-### 2.3. Phân biệt entity với value object
+### 2.3. Distinguishing entities from value objects
 
-Giả sử đơn hàng có địa chỉ giao hàng. Nếu hai địa chỉ có cùng nội dung và nghiệp vụ xem chúng có thể thay thế cho nhau, địa chỉ ấy phù hợp với vai trò value object. Nếu hệ thống quản lý từng địa chỉ trong sổ địa chỉ bằng một mã riêng, đối tượng địa chỉ trong ngữ cảnh đó có thể là entity.
+Suppose an order has a shipping address. If two addresses have identical contents and the business treats them as interchangeable, the address fits the role of a value object. If the system manages each address in an address book with its own identifier, the address object in that context may be an entity.
 
 ```text
-Order                  -> entity, được nhận diện bằng orderId
-ShippingAddress        -> có thể là value object trong đơn hàng
-OrderLine              -> có thể là entity nếu cần lineId và vòng đời riêng trong đơn
-Money                  -> thường là value object gồm số tiền và đơn vị tiền tệ
+Order                  -> entity, identified by orderId
+ShippingAddress        -> may be a value object within the order
+OrderLine              -> may be an entity if it needs lineId and its own lifecycle within the order
+Money                  -> typically a value object consisting of amount and currency
 ```
 
-Vai trò phụ thuộc ngữ cảnh. Không nên thêm ID cho mọi đối tượng chỉ vì công cụ lưu trữ có thể yêu cầu một khóa kỹ thuật. Khóa kỹ thuật và danh tính có ý nghĩa nghiệp vụ cần được phân biệt khi thiết kế.
+Roles depend on context. Do not add an ID to every object solely because a storage tool might require a technical key. Technical keys and business-meaningful identities should be kept distinct during design.
 
-Một bẫy khác là xây dựng `equals` và `hashCode` từ tất cả thuộc tính thay đổi của entity. Khi thuộc tính đổi, đối tượng có thể hoạt động bất ngờ trong `HashSet` hoặc làm khóa của `HashMap`. Cách xử lý danh tính, ID chưa được cấp và đối tượng do persistence provider quản lý cần được chọn phù hợp với mô hình và công nghệ, không sao chép máy móc cách so sánh của value object.
+Another trap is building `equals` and `hashCode` from all mutable properties of an entity. When a property changes, the object can behave unexpectedly inside a `HashSet` or as a `HashMap` key. Handling identity, unassigned IDs, and persistence-provider-managed objects should be chosen to fit the model and technology rather than mechanically copying value-object equality.
 
-## 3. Aggregate: ranh giới bảo vệ quy tắc nghiệp vụ
+## 3. Aggregate: boundary protecting business rules
 
-### 3.1. Aggregate root là cửa vào của thay đổi
+### 3.1. The aggregate root is the entry point for changes
 
-Một đơn hàng có nhiều dòng hàng. Các quy tắc có thể là:
+An order has multiple order lines. Possible rules include:
 
-- Chỉ đơn ở trạng thái `DRAFT` mới được thêm hoặc sửa dòng hàng.
-- Số lượng của một dòng phải lớn hơn không.
-- Không được xác nhận đơn rỗng.
-- Tổng tiền phải tương ứng với các dòng hàng và quy tắc tính tiền đang áp dụng.
+- Lines may be added or modified only when the order is in `DRAFT` status.
+- The quantity on a line must be greater than zero.
+- An empty order cannot be confirmed.
+- The total amount must match the order lines and applicable pricing rules.
 
-Ta nhóm các đối tượng cần cùng bảo vệ những quy tắc này thành một aggregate. `Order` là **aggregate root**, đối tượng đại diện cho aggregate và cung cấp các hành vi thay đổi được phép.
+We group the objects that must jointly uphold these rules into an aggregate. `Order` is the **aggregate root**, the object representing the aggregate and exposing permitted state-changing behaviors.
 
 ```text
 Order aggregate
-├── Order: aggregate root, có orderId
-├── OrderLine: các dòng hàng thuộc đơn
-└── ShippingAddress: địa chỉ chụp lại cho đơn
+├── Order: aggregate root, with orderId
+├── OrderLine: order lines belonging to the order
+└── ShippingAddress: address snapshot captured for the order
 
 Product aggregate
-└── Product: sản phẩm trong danh mục, có productId
+└── Product: catalog product, with productId
 ```
 
-`OrderLine` có thể giữ `productId` và giá bán được chốt tại lúc đặt hàng. Việc giữ tham chiếu đến sản phẩm không có nghĩa toàn bộ `Product` nằm trong aggregate của đơn.
+`OrderLine` can hold `productId` and the unit price locked at order placement time. Holding a reference to the product does not mean the entire `Product` belongs inside the order aggregate.
 
-Ví dụ hành vi miền, được rút gọn để tập trung vào ranh giới:
+Example of domain behavior, simplified to focus on the boundary:
 
 ```java
-// Phần thân bên trong lớp Order; chưa thể hiện mapping lưu trữ.
+// Method body inside the Order class; persistence mapping not shown yet.
 public void confirm() {
     if (status != OrderStatus.DRAFT) {
-        throw new IllegalStateException("Chỉ xác nhận đơn nháp");
+        throw new IllegalStateException("Only draft orders can be confirmed");
     }
     if (lines.isEmpty()) {
-        throw new IllegalStateException("Không xác nhận đơn rỗng");
+        throw new IllegalStateException("Cannot confirm an empty order");
     }
     status = OrderStatus.CONFIRMED;
 }
 ```
 
-Nếu ứng dụng có thể lấy danh sách `lines` rồi tùy ý sửa sau khi đơn đã xác nhận, quy tắc đầu tiên vẫn có thể bị vượt qua. Thiết kế root cần kiểm soát cả những đường thay đổi đó, chẳng hạn chỉ cung cấp thao tác nghiệp vụ và trả ra collection không cho sửa trực tiếp.
+If application code could retrieve the `lines` list and freely mutate it after the order was confirmed, the first rule could still be bypassed. Designing the root requires guarding those mutation paths as well—for instance, exposing only business operations and returning an unmodifiable view of collections.
 
-### 3.2. Aggregate không đồng nghĩa một bảng hay một đối tượng Java
+### 3.2. An aggregate does not equal one table or one Java object
 
-Một aggregate có thể được lưu trên nhiều bảng, một document có cấu trúc lồng nhau hoặc những cấu trúc khác. Ranh giới lưu trữ và ranh giới nghiệp vụ có liên hệ, nhưng không phải cùng một khái niệm.
+An aggregate can be persisted across multiple tables, as a single nested document, or in other structures. Storage boundaries and business boundaries are related, but they are not the same concept.
 
-| Quyết định | Căn cứ chủ yếu |
+| Decision | Primary basis |
 | --- | --- |
-| Đối tượng nào cùng aggregate? | Quy tắc cần nhất quán và cách nghiệp vụ cho phép thay đổi. |
-| Dữ liệu nằm ở bao nhiêu bảng hoặc document? | Khả năng kho dữ liệu, mapping và yêu cầu vận hành. |
-| Có tải toàn bộ dữ liệu hay tải theo nhu cầu? | Cơ chế truy cập, hình dạng truy vấn và lựa chọn của module. |
-| Có thể ghi nhiều đối tượng nguyên tử không? | Giao dịch, cấu hình và khả năng thực tế của kho dữ liệu. |
+| Which objects belong in the same aggregate? | Rules requiring consistency and how the business allows changes. |
+| How many tables or documents hold the data? | Data-store capabilities, mapping, and operational requirements. |
+| Load everything eagerly or on demand? | Access patterns, query shapes, and module choices. |
+| Can multiple objects be written atomically? | Transactions, configuration, and actual data-store capabilities. |
 
-Một quan hệ khóa ngoại hoặc annotation quan hệ không tự động xác lập ranh giới aggregate. Chẳng hạn JPA có thể mapping quan hệ từ đơn đến khách hàng, nhưng điều đó không có nghĩa sửa đơn phải kéo toàn bộ khách hàng vào cùng aggregate.
+A foreign-key relationship or relationship annotation does not automatically establish an aggregate boundary. For example, JPA can map an association from an order to a customer, yet editing an order does not mean pulling the entire customer into the same aggregate.
 
-### 3.3. Ranh giới thiết kế chưa phải bảo đảm giao dịch
+### 3.3. A design boundary is not yet a transactional guarantee
 
-Aggregate là nơi ta dự định bảo vệ tính nhất quán. Để giữ được tính nhất quán khi nhiều yêu cầu chạy đồng thời, còn cần cơ chế lưu trữ phù hợp.
+An aggregate is where you intend to protect consistency. To preserve consistency when multiple requests run concurrently, an appropriate storage mechanism is also required.
 
-Ví dụ hai yêu cầu cùng đọc một đơn nháp rồi cùng sửa nó. Kiểm tra `status` trong bộ nhớ không phát hiện được mọi xung đột. Ứng dụng có thể cần giao dịch, kiểm soát phiên bản hoặc điều kiện cập nhật nguyên tử, tùy kho dữ liệu và tình huống.
+For instance, two requests might read the same draft order simultaneously and both modify it. Checking `status` in memory will not catch every race condition. The application may need transactions, version checking, or atomic conditional updates, depending on the data store and scenario.
 
-Không suy ra rằng một lần `save(order)` luôn mang cùng mức nguyên tử, cùng chiến lược khóa hoặc cùng thời điểm ghi trong JPA, JDBC, MongoDB và các module khác. Commons cung cấp hợp đồng dùng chung; bảo đảm cụ thể phải được hiểu ở module triển khai.
+Do not assume that a single `save(order)` call always provides the same atomicity, locking strategy, or flush timing across JPA, JDBC, MongoDB, and other modules. Commons provides shared contracts; concrete guarantees must be understood in the implementing module.
 
-## 4. Repository: hợp đồng lấy và lưu đối tượng miền
+## 4. Repository: contract for retrieving and persisting domain objects
 
-### 4.1. Hai góc nhìn bổ sung cho nhau
+### 4.1. Two complementary perspectives
 
-Trong thiết kế hướng miền, repository thường đại diện cho tập aggregate root có thể lấy và lưu. Một nguyên tắc hữu ích là cung cấp repository cho root, để các thay đổi đi qua root và giữ quy tắc nghiệp vụ.
+In domain-driven design, a repository typically represents a collection of aggregate roots that can be retrieved and stored. A useful principle is to provide repositories for roots so that changes pass through the root and preserve business invariants.
 
-Trong Spring Data, repository đồng thời là một mô hình lập trình bằng interface. Hạ tầng repository tạo proxy và nối hợp đồng ấy với triển khai dành cho kho dữ liệu. Framework không tự kiểm tra rằng kiểu `T` mà ta chọn đã là aggregate root đúng về mặt nghiệp vụ.
+In Spring Data, a repository is simultaneously an interface-based programming model. Repository infrastructure generates a proxy and connects that contract to a store-specific implementation. The framework does not verify on its own that the `T` type you chose is a business-sound aggregate root.
 
 ```java
 import java.util.UUID;
@@ -167,53 +167,53 @@ public interface OrderRepository extends CrudRepository<Order, UUID> {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Order` là kiểu miền mà repository quản lý.
-- `UUID` là kiểu định danh mà hợp đồng dùng.
-- `CrudRepository` cung cấp các thao tác như `save`, `findById`, `findAll`, `count` và `deleteById`.
-- Module kho dữ liệu cung cấp cách thực thi phù hợp; chỉ thêm Spring Data Commons không tự tạo kết nối đến một cơ sở dữ liệu.
+- `Order` is the domain type managed by the repository.
+- `UUID` is the identifier type used by the contract.
+- `CrudRepository` provides operations such as `save`, `findById`, `findAll`, `count`, and `deleteById`.
+- The data-store module provides the actual execution; adding Spring Data Commons alone does not create a connection to any database.
 
-Không phải viết lớp triển khai cho mọi phương thức CRUD. Tuy nhiên, framework vẫn cần biết repository thuộc module nào, mapping kiểu miền ra sao và phải kết nối đến đâu.
+You do not need to write an implementation class for every CRUD method. However, the framework still needs to know which module owns the repository, how the domain type is mapped, and where to connect.
 
-### 4.2. Một số abstraction thường gặp
+### 4.2. Common abstractions
 
-| Abstraction | Vai trò chính | Lưu ý khi chọn |
+| Abstraction | Primary Role | Selection Note |
 | --- | --- | --- |
-| `Repository<T, ID>` | Interface đánh dấu kiểu miền và ID. | Tự nó không khai báo đầy đủ các thao tác CRUD. |
-| `CrudRepository<T, ID>` | Hợp đồng CRUD đồng bộ. | Nhiều kết quả dạng tập được biểu diễn bằng `Iterable`. |
-| `ListCrudRepository<T, ID>` | Biến thể CRUD trả `List` ở những thao tác trả nhiều phần tử tương ứng. | Chọn theo API và phiên bản đang dùng. |
-| `PagingAndSortingRepository<T, ID>` | Hợp đồng phân trang và sắp xếp. | Không mặc định mọi phiên bản hoặc mọi interface phân trang đều kế thừa CRUD; kiểm tra quan hệ kế thừa khi ghép hợp đồng. |
-| `ReactiveCrudRepository<T, ID>` | Hợp đồng CRUD theo mô hình reactive. | Cần module và driver có hỗ trợ; không chỉ đổi kiểu trả về của repository đồng bộ. |
-| Interface chuyên biệt của module | Bổ sung thao tác cho một công nghệ cụ thể. | Ví dụ `JpaRepository` hoặc `MongoRepository`; các tính năng bổ sung không trở thành cam kết chung của Commons. |
+| `Repository<T, ID>` | Marker interface for domain and ID types. | Does not declare full CRUD operations on its own. |
+| `CrudRepository<T, ID>` | Synchronous CRUD contract. | Multi-item results are represented with `Iterable`. |
+| `ListCrudRepository<T, ID>` | CRUD variant returning `List` on corresponding multi-element operations. | Choose according to your API and version line. |
+| `PagingAndSortingRepository<T, ID>` | Pagination and sorting contract. | Do not assume every version or paging interface extends CRUD; check inheritance when composing contracts. |
+| `ReactiveCrudRepository<T, ID>` | Reactive CRUD contract. | Requires a supporting module and driver; do not simply change return types on a synchronous repository. |
+| Module-specific interfaces | Add operations for a specific technology. | For example `JpaRepository` or `MongoRepository`; added features do not become universal Commons guarantees. |
 
-Đây là bản đồ lựa chọn, không phải lời khuyên kế thừa tất cả interface. Chỉ mở các thao tác ứng dụng thực sự cần và phù hợp với module đã chọn.
+This is a map of options, not advice to extend every interface. Expose only the operations the application genuinely needs and that fit the chosen module.
 
-### 4.3. `save` có hợp đồng chung, nhưng cơ chế thực thi khác nhau
+### 4.3. `save` has a shared contract, but execution mechanisms differ
 
-Không nên hiểu `save` đơn giản là một câu SQL `INSERT` hoặc `UPDATE` có cùng hành vi ở mọi nơi. Việc xác định đối tượng mới, xử lý ID, chuyển đổi trạng thái và thời điểm tương tác với kho dữ liệu tùy triển khai.
+Do not treat `save` simply as an `INSERT` or `UPDATE` SQL statement with identical behavior everywhere. How new objects are detected, how IDs are handled, state transitions, and when interaction with the data store occurs depend on the implementation.
 
-Hợp đồng `save` trả lại đối tượng đã lưu. Khi cần tiếp tục dùng kết quả, hãy sử dụng giá trị trả về:
+The `save` contract returns the saved object. When you need to continue using the result, use the returned value:
 
 ```java
 Order saved = orderRepository.save(order);
 ```
 
-Giá trị trả về có thể chứa ID, phiên bản hoặc trạng thái đã được xử lý; một số mô hình có thể trả về một instance khác. Không mặc định tham chiếu truyền vào luôn chứa đủ kết quả sau lưu.
+The returned value may carry a generated ID, version, or updated state; some models may return a different instance. Do not assume the passed-in reference always holds the complete post-save state.
 
-Riêng trong một giao dịch JPA có persistence context, entity đang được quản lý có thể được đồng bộ bằng cơ chế theo dõi thay đổi. Không suy rộng cơ chế đó cho mọi Spring Data repository. Với từng module, cần biết đối tượng đọc ra có còn được quản lý hay chỉ là dữ liệu đã được ánh xạ thành một đối tượng Java.
+Specifically inside a JPA transaction with a persistence context, a managed entity may be synchronized via dirty tracking. Do not generalize that mechanism to every Spring Data repository. For each module, verify whether loaded objects remain managed or are simply mapped Java data objects.
 
-### 4.4. Repository cho root và truy vấn phục vụ đọc
+### 4.4. Repositories for roots vs. read queries
 
-Nếu nghiệp vụ chỉ cho phép thay đổi `OrderLine` qua `Order`, việc tạo `OrderLineRepository` rồi sửa dòng trực tiếp có thể làm hỏng ranh giới đã thiết kế.
+If business rules allow changing `OrderLine` only through `Order`, creating an `OrderLineRepository` and modifying lines directly can break the designed boundary.
 
-Tuy vậy, màn hình báo cáo có thể cần danh sách dòng hàng mà không tải đầy đủ từng đơn. Có thể thiết kế truy vấn hoặc mô hình đọc riêng cho nhu cầu ấy. Cần phân biệt quyền **đọc một lát dữ liệu** với quyền **thay đổi thành phần bên trong aggregate**.
+However, a reporting screen might need a list of order lines without loading full orders. You can design dedicated queries or read models for that need. Distinguish permission to **read a slice of data** from permission to **mutate members inside an aggregate**.
 
-## 5. Query method: mô tả truy vấn trong hợp đồng repository
+## 5. Query method: describing queries in repository contracts
 
-### 5.1. Derived query liên kết với thuộc tính của mô hình
+### 5.1. Derived queries bind to model properties
 
-Giả sử kiểu `Order` có các thuộc tính `customerId`, `status` và `createdAt`:
+Suppose `Order` has properties `customerId`, `status`, and `createdAt`:
 
 ```java
 import java.util.List;
@@ -236,67 +236,67 @@ public interface OrderRepository extends CrudRepository<Order, UUID> {
 }
 ```
 
-Tên phương thức đầu tiên diễn đạt:
+The first method name expresses:
 
 ```text
 findBy
-  CustomerId       -> điều kiện trên thuộc tính customerId
-  AndStatus        -> kết hợp thêm điều kiện trên status
-  OrderByCreatedAtDesc -> sắp xếp createdAt giảm dần
+  CustomerId       -> condition on customerId property
+  AndStatus        -> combined condition on status
+  OrderByCreatedAtDesc -> sort createdAt descending
 ```
 
-Hạ tầng Spring Data phân tích cấu trúc tên phương thức; module kho dữ liệu chuyển cấu trúc được hỗ trợ thành truy vấn cụ thể. Không phải Commons tự tạo một câu SQL phổ quát cho mọi database.
+Spring Data infrastructure parses the method-name structure; the data-store module converts supported structures into concrete queries. Commons does not generate a single universal SQL statement for every database.
 
-Các từ khóa, kiểu trả về và phép toán được hỗ trợ có thể khác giữa các module. Một tên phương thức nhìn có vẻ hợp lệ về mặt Java chưa đủ để chứng minh truy vấn chạy được trong kho dữ liệu đang dùng.
+Supported keywords, return types, and operators can vary across modules. A method name that looks valid in Java is not enough to prove the query runs on the data store in use.
 
-### 5.2. Thuộc tính Java khác tên cột hoặc tên trường lưu trữ
+### 5.2. Java properties differ from storage column or field names
 
-Giả sử:
+Suppose:
 
 ```text
-Thuộc tính Java: customerId
-Cột SQL:        customer_id
-Trường MongoDB: customer_id
+Java property:   customerId
+SQL column:      customer_id
+MongoDB field:   customer_id
 ```
 
-Derived query vẫn thường được viết theo thuộc tính mô hình:
+Derived queries are normally still written using model properties:
 
 ```java
 findByCustomerId(...)
 ```
 
-Không đổi thành tên dựa trên `customer_id` chỉ vì schema dùng snake case. Hạ tầng phân giải đường dẫn thuộc tính trước; mapping của module xử lý tên được lưu trong kho dữ liệu.
+Do not switch to names based on `customer_id` just because the schema uses snake case. Infrastructure resolves the property path first; the module's mapping handles the persisted name in the data store.
 
-Ngược lại, khi viết truy vấn khai báo trực tiếp, quy tắc tên phụ thuộc ngôn ngữ truy vấn. JPQL thường làm việc với entity và thuộc tính; SQL làm việc với bảng và cột; cú pháp truy vấn MongoDB có quy tắc riêng của module. Annotation trùng tên như `@Query` ở các module khác nhau không có nghĩa chúng nhận cùng một ngôn ngữ.
+Conversely, when writing explicitly declared queries, naming rules depend on the query language. JPQL typically works with entities and properties; SQL works with tables and columns; MongoDB query syntax follows its module's rules. Same-named annotations such as `@Query` in different modules do not mean they accept the same query language.
 
-### 5.3. Query method không chỉ là derived query
+### 5.3. Query methods are not only derived queries
 
-Có nhiều cách hiện thực hóa nhu cầu tìm dữ liệu:
+There are multiple ways to fulfill data-retrieval needs:
 
-| Cách tiếp cận | Khi thường phù hợp | Điều cần xác minh |
+| Approach | When it usually fits | What to verify |
 | --- | --- | --- |
-| Derived query | Điều kiện tương đối ngắn, dễ đọc từ tên phương thức. | Thuộc tính, từ khóa và kiểu trả về được module hỗ trợ. |
-| Truy vấn khai báo trực tiếp | Cần kiểm soát rõ truy vấn hoặc tên phương thức đã quá dài. | Annotation, ngôn ngữ và quy tắc bind tham số của module. |
-| Repository fragment tùy biến | Thuật toán truy vấn, tích hợp hoặc tối ưu không phù hợp với khai báo đơn giản. | Cách ghép fragment và triển khai truy cập dữ liệu. |
-| Query by Example | Tìm theo các giá trị trong một đối tượng mẫu và matcher. | Module có hỗ trợ executor tương ứng và giới hạn biểu đạt nào. |
+| Derived query | Relatively short conditions that read clearly from the method name. | Properties, keywords, and return types supported by the module. |
+| Explicitly declared query | Explicit query control is needed or method names have grown too long. | Module's annotation, language, and parameter-binding rules. |
+| Custom repository fragment | Query algorithm, integration, or optimization does not fit a simple declaration. | How fragments are composed and how data access is implemented. |
+| Query by Example | Matching based on values in a probe object and matcher. | Whether the module supports the executor and what expressive limits apply. |
 
-`Example`, `ExampleMatcher` và hạ tầng repository có thể là abstraction dùng chung, nhưng không biến mọi loại kho dữ liệu thành cùng một công cụ truy vấn. Một nghiệp vụ có nhiều nhánh điều kiện hoặc yêu cầu đặc thù không nhất thiết phù hợp với Query by Example.
+`Example`, `ExampleMatcher`, and repository infrastructure may be shared abstractions, but they do not turn every data store into the same query engine. Business logic with many conditional branches or specialized requirements does not necessarily suit Query by Example.
 
-### 5.4. Quy tắc nghiệp vụ không biến mất vì đã có điều kiện truy vấn
+### 5.4. Business rules do not disappear just because a query condition exists
 
-Phương thức sau có thể hữu ích để đọc những đơn đang chờ xử lý:
+The following method may be useful for reading pending orders:
 
 ```java
 List<Order> findByStatus(OrderStatus status);
 ```
 
-Nhưng việc một đơn xuất hiện trong kết quả `status = DRAFT` không bảo đảm nó vẫn là đơn nháp ở thời điểm ghi sau đó. Query method trả lời điều kiện tìm tại thời điểm truy vấn; root kiểm tra quy tắc thay đổi; cơ chế giao dịch và kiểm soát đồng thời xử lý xung đột thích hợp.
+However, the fact that an order appears in the `status = DRAFT` result does not guarantee it is still a draft at a later write time. The query method answers the search condition at query time; the root enforces state-transition rules; transaction and concurrency mechanisms handle conflicts appropriately.
 
-Ba trách nhiệm đó bổ sung cho nhau. Chỉ lọc đơn nháp trong truy vấn rồi bỏ kiểm tra trong `confirm()` sẽ tạo lỗ hổng ở những luồng gọi khác.
+These three responsibilities complement one another. Filtering for draft orders in the query and then removing the check inside `confirm()` leaves a loophole for other call paths.
 
-## 6. Phân trang, sắp xếp và hình dạng kết quả
+## 6. Pagination, sorting, and result shapes
 
-Spring Data Commons cung cấp các kiểu thường gặp như `Sort`, `Pageable`, `Page` và `Slice`. Chúng mô tả yêu cầu hoặc kết quả truy vấn, không thay thế mapping của entity.
+Spring Data Commons provides familiar types such as `Sort`, `Pageable`, `Page`, and `Slice`. They describe query requests or results; they do not replace entity mapping.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -313,36 +313,36 @@ Pageable firstPage = PageRequest.of(
 Page<Order> orders = orderRepository.findByCustomerId(customerId, firstPage);
 ```
 
-Trong ví dụ này, các thuộc tính sắp xếp là thuộc tính Java của `Order`; khả năng sắp xếp theo kiểu dữ liệu của chúng phải phù hợp với kho dữ liệu. Chỉ số trang bắt đầu từ `0`.
+In this example, the sort properties are Java properties of `Order`; sorting support for their data types must align with the data store. Page indexing starts at `0`.
 
-| Kết quả | Thông tin đi kèm | Ý nghĩa khi chọn |
+| Result | Accompanying Information | Selection Meaning |
 | --- | --- | --- |
-| `List<Order>` | Danh sách phần tử. | Không tự mang metadata tổng số trang hoặc cờ còn trang sau. |
-| `Slice<Order>` | Một lát dữ liệu và thông tin điều hướng như có lát tiếp theo hay không. | Phù hợp khi giao diện chỉ cần tiếp tục tải, không cần tổng số bản ghi. |
-| `Page<Order>` | Nội dung trang cùng thông tin tổng số phần tử và tổng số trang. | Có thể cần thêm phép đếm; chi phí tùy truy vấn và module. |
+| `List<Order>` | List of elements. | Does not carry total-page metadata or a next-page flag. |
+| `Slice<Order>` | A slice of data and navigation info such as whether a next slice exists. | Fits when the UI only needs to keep loading more, without total record counts. |
+| `Page<Order>` | Page content plus total element count and total page count. | May require an additional count operation; cost depends on the query and module. |
 
-Không khẳng định rằng mỗi lần trả `Page` luôn chạy đúng hai truy vấn: triển khai có thể suy ra hoặc tối ưu phần đếm trong một số trường hợp. Điều cần nhớ là yêu cầu biết tổng số có thể tạo thêm chi phí.
+Do not claim that returning `Page` always runs exactly two queries: implementations may infer or optimize counting in some cases. What matters is recognizing that requesting totals can add overhead.
 
-Sắp xếp ổn định cũng quan trọng. Nếu nhiều đơn cùng `createdAt`, chỉ sắp theo thời điểm có thể không đủ để xác định thứ tự giữa chúng. Có thể thêm thuộc tính phân định duy nhất như `id` nếu kho dữ liệu hỗ trợ. Dù vậy, thêm hoặc xóa dữ liệu giữa hai lần lấy trang vẫn có thể làm kết quả phân trang theo offset dịch chuyển; thứ tự ổn định không biến nhiều truy vấn thành một ảnh chụp nhất quán.
+Stable ordering also matters. If multiple orders share the same `createdAt`, sorting only by timestamp may not uniquely order them. You can add a unique tie-breaker property such as `id` if supported by the data store. Even so, inserts or deletes between two page fetches can still shift offset-based page results; stable sorting does not turn multiple queries into a consistent snapshot.
 
-## 7. Mapping: cầu nối từ mô hình đến biểu diễn lưu trữ
+## 7. Mapping: the bridge from model to storage representation
 
-### 7.1. Mapping trả lời những gì?
+### 7.1. What does mapping answer?
 
-Mapping thường cần xác định:
+Mapping typically needs to determine:
 
-- Đâu là định danh, đâu là thuộc tính dữ liệu và đâu là dữ liệu không lưu.
-- Tên bảng, collection, cột hoặc trường tương ứng.
-- Cách biểu diễn đối tượng lồng nhau và tham chiếu.
-- Cách chuyển đổi kiểu Java sang kiểu lưu trữ và chiều ngược lại.
-- Cách tạo đối tượng khi đọc, bao gồm constructor hoặc cơ chế khởi tạo được hỗ trợ.
-- Những thuộc tính đặc biệt như phiên bản và dữ liệu auditing, khi module hỗ trợ và được cấu hình.
+- Which field is the identifier, which are persisted properties, and which are transient.
+- Corresponding table, collection, column, or field names.
+- How nested objects and references are represented.
+- How Java types convert to storage types and vice versa.
+- How objects are instantiated on read, including constructors or supported instantiation mechanisms.
+- Special properties such as version and auditing data, when supported and configured in the module.
 
-Spring Data Commons có hạ tầng metadata và chuyển đổi dùng chung cho các module sử dụng nó. Điều này không có nghĩa mọi module đều dùng một bộ annotation hay cùng một chiến lược mapping. Với Spring Data JPA, JPA provider đảm nhiệm phần mapping ORM theo cơ chế JPA.
+Spring Data Commons has shared metadata and conversion infrastructure for modules that use it. That does not mean all modules share a single annotation set or mapping strategy. With Spring Data JPA, the JPA provider handles ORM mapping according to JPA mechanisms.
 
-### 7.2. Cùng mô hình khái niệm, annotation khác nhau
+### 7.2. Same conceptual model, different annotations
 
-Một phần mapping cho JPA có thể trông như sau:
+Part of a JPA mapping might look like:
 
 ```java
 import java.util.UUID;
@@ -364,11 +364,11 @@ class Order {
     protected Order() {
     }
 
-    // Các thuộc tính, hành vi và mapping còn lại được lược bỏ.
+    // Remaining properties, behavior, and mapping omitted.
 }
 ```
 
-Một phần mapping cho MongoDB, trong phương án triển khai khác, có thể là:
+Part of a MongoDB mapping, in an alternative implementation approach, might look like:
 
 ```java
 import java.util.UUID;
@@ -385,30 +385,30 @@ class Order {
     @Field("customer_id")
     private UUID customerId;
 
-    // Các thuộc tính, hành vi và cấu hình còn lại được lược bỏ.
+    // Remaining properties, behavior, and configuration omitted.
 }
 ```
 
-Đây là hai phương án riêng, không phải hai lớp cùng tên đặt chung một package. Những đoạn trích này chỉ minh họa định danh và tên lưu trữ; chưa mô tả đầy đủ cách cấp ID, biểu diễn UUID, lưu dòng hàng hoặc dựng đối tượng.
+These are two separate options, not two classes with the same name placed in the same package. These excerpts illustrate only identifiers and storage names; they do not yet fully describe ID generation, UUID representation, storing order lines, or object instantiation.
 
-Hai annotation `@Id` có tên ngắn giống nhau nhưng đến từ package khác nhau. `jakarta.persistence.Id` thuộc JPA; `org.springframework.data.annotation.Id` thuộc Spring Data và được những module phù hợp sử dụng. Import đúng là một phần của mapping đúng.
+Both `@Id` annotations share the same short name but come from different packages. `jakarta.persistence.Id` belongs to JPA; `org.springframework.data.annotation.Id` belongs to Spring Data and is used by modules that support it. Importing the right one is part of correct mapping.
 
-### 7.3. Khác biệt giữa các kho dữ liệu ảnh hưởng thiết kế
+### 7.3. Store differences influence design
 
-| Phương án | Cách nhìn hữu ích khi thiết kế | Không nên mặc định |
+| Option | Helpful design perspective | Do not assume |
 | --- | --- | --- |
-| Spring Data JPA | Mapping entity và quan hệ dựa trên JPA provider; có persistence context. | Mọi quan hệ đều cần tải ngay hoặc mọi bảng là một aggregate độc lập. |
-| Spring Data JDBC | Mô hình truy cập nhấn mạnh aggregate và mapping quan hệ của Spring Data Relational. | Có cùng cơ chế lazy loading và theo dõi thay đổi của JPA. |
-| Spring Data MongoDB | Mapping sang document, có thể nhúng dữ liệu hoặc biểu diễn tham chiếu theo thiết kế. | Mọi tham chiếu đều tự nạp hoặc mọi thay đổi qua nhiều document đều nguyên tử. |
-| Module reactive phù hợp | Truy cập theo hợp đồng reactive và khả năng driver. | Bọc repository đồng bộ trong `Mono` đã tạo ra đường truy cập không chặn. |
+| Spring Data JPA | Entity and relationship mapping based on a JPA provider; has a persistence context. | Every association must load eagerly or every table is a standalone aggregate. |
+| Spring Data JDBC | Access model emphasizing aggregates and relational mapping via Spring Data Relational. | It has the same lazy loading and dirty tracking as JPA. |
+| Spring Data MongoDB | Document mapping, allowing embedded data or references by design choice. | Every reference auto-loads or multi-document changes are automatically atomic. |
+| Appropriate reactive module | Access following reactive contracts and driver capabilities. | Wrapping a synchronous repository in `Mono` produces a non-blocking access path. |
 
-Bảng này giúp đặt câu hỏi thiết kế, không thay thế tài liệu cho từng module. Việc chọn nhúng hay tham chiếu, cách tải dữ liệu và giao dịch cần được quyết định theo nhu cầu và khả năng thực tế của công nghệ.
+This table helps frame design questions; it does not replace module documentation. Choosing between embedding and referencing, data-loading strategies, and transactions must match actual needs and technology capabilities.
 
-## 8. Projection và metadata nằm ở đâu trong bản đồ?
+## 8. Where do projections and metadata sit on the map?
 
-### 8.1. Projection thay đổi góc nhìn đọc
+### 8.1. Projections reshape the read view
 
-Màn hình danh sách đơn có thể chỉ cần mã đơn, trạng thái và thời điểm tạo. Có thể mô tả hình dạng đọc hẹp hơn:
+An order-list screen may only need the order ID, status, and creation timestamp. You can describe a narrower read shape:
 
 ```java
 import java.time.Instant;
@@ -421,7 +421,7 @@ public interface OrderSummary {
 }
 ```
 
-Repository đọc tương ứng, khi module hỗ trợ dạng projection này:
+A corresponding read repository, when the module supports this projection form:
 
 ```java
 import java.util.List;
@@ -433,30 +433,30 @@ public interface OrderReadRepository extends Repository<Order, UUID> {
 }
 ```
 
-Ở đây `Order` vẫn là kiểu miền mà repository gắn với; `OrderSummary` là hình dạng kết quả của query method. Projection không tự trở thành entity hay aggregate root mới. Nó cũng không phải lời hứa rằng truy vấn luôn chỉ lấy đúng ba trường: khả năng tối ưu phụ thuộc kiểu projection, truy vấn và module.
+Here `Order` remains the domain type bound to the repository; `OrderSummary` is the result shape of the query method. A projection does not become a new entity or aggregate root. Nor is it a guarantee that the query always fetches only those three fields: optimization capability depends on the projection type, query, and module.
 
-Khi cần xác nhận đơn, ứng dụng thường phải làm việc với trạng thái và hành vi của aggregate hoặc một cơ chế ghi có kiểm soát tương đương. Không dùng projection chỉ phục vụ hiển thị như thể nó luôn chứa đủ thông tin để kiểm tra mọi quy tắc ghi.
+When confirming an order, the application normally needs to work with the aggregate's state and behavior or an equivalent controlled write mechanism. Do not treat a display-only projection as if it always contains enough information to enforce all write rules.
 
-### 8.2. Metadata giúp hạ tầng hiểu hợp đồng và mô hình
+### 8.2. Metadata helps infrastructure understand contracts and models
 
-Có thể hình dung hai nhóm metadata:
+You can picture two groups of metadata:
 
-| Nhóm | Ví dụ | Hạ tầng dùng để làm gì? |
+| Group | Examples | What does infrastructure use it for? |
 | --- | --- | --- |
-| Metadata repository | Kiểu miền, kiểu ID, chữ ký phương thức, kiểu kết quả. | Chọn cách xử lý phương thức, tham số và kết quả. |
-| Metadata mapping | Thuộc tính ID, tên lưu trữ, converter, cách khởi tạo đối tượng. | Chuyển giữa đối tượng và biểu diễn trong kho dữ liệu. |
+| Repository metadata | Domain type, ID type, method signatures, return types. | Choosing how to handle methods, parameters, and results. |
+| Mapping metadata | ID property, storage names, converters, object instantiation strategy. | Converting between objects and data-store representations. |
 
-Một phương thức `findByCustomerId` kết nối cả hai: hợp đồng repository khai báo điều kiện và kết quả; mô hình cho biết `customerId` là thuộc tính nào; mapping quyết định nó nằm ở đâu và biểu diễn thế nào trong kho dữ liệu.
+A `findByCustomerId` method connects both: the repository contract declares the condition and result; the model identifies what `customerId` is; mapping determines where it lives and how it is represented in the data store.
 
-### 8.3. Auditing bổ sung dữ liệu lịch sử thao tác
+### 8.3. Auditing adds operation-history metadata
 
-Các thông tin như thời điểm tạo, thời điểm sửa hoặc người sửa có thể được hỗ trợ bằng auditing khi đã cấu hình đúng module và nguồn thông tin cần thiết. Auditing liên quan đến metadata và vòng đời lưu dữ liệu.
+Information such as creation time, modification time, or modifying actor can be supported via auditing when the module and required providers are properly configured. Auditing relates to metadata and the persistence lifecycle.
 
-Tuy nhiên, `createdAt` không phải danh tính; `lastModifiedAt` không tự thay thế kiểm soát đồng thời; và biết ai sửa không bảo đảm thao tác sửa tuân thủ quy tắc của aggregate. Các vai trò này cần được giữ rõ ngay cả khi nằm chung trong một lớp Java.
+However, `createdAt` is not identity; `lastModifiedAt` does not replace concurrency control; and knowing who modified an object does not ensure the change obeyed aggregate rules. Keep these roles distinct even when they live together in one Java class.
 
-## 9. Theo dõi một ca sử dụng từ đầu đến cuối
+## 9. Tracing a use case end to end
 
-Xét yêu cầu: “Khách hàng xác nhận một đơn hàng của mình”. Giả sử hệ thống dùng repository đồng bộ và đã cấu hình cơ chế giao dịch phù hợp.
+Consider the requirement: "A customer confirms one of their orders." Assume the system uses a synchronous repository and has an appropriate transaction mechanism configured.
 
 ```java
 import java.util.UUID;
@@ -471,10 +471,10 @@ public final class ConfirmOrderService {
 
     public Order confirm(UUID orderId, UUID customerId) {
         Order order = orders.findById(orderId)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn"));
+            .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
         if (!order.belongsTo(customerId)) {
-            throw new IllegalStateException("Không được xác nhận đơn này");
+            throw new IllegalStateException("Not allowed to confirm this order");
         }
 
         order.confirm();
@@ -483,67 +483,67 @@ public final class ConfirmOrderService {
 }
 ```
 
-Đây là luồng điều phối minh họa; lớp `Order` cần hiện thực `belongsTo` và `confirm`. Đoạn mã không tự cấu hình giao dịch hay xử lý đầy đủ các cuộc đua cập nhật. Trong ứng dụng thực tế, ranh giới giao dịch và chính sách xử lý xung đột phải được thiết lập bằng cơ chế của module đã chọn.
+This is an illustrative orchestration flow; the `Order` class needs to implement `belongsTo` and `confirm`. The snippet does not configure transactions itself or fully address concurrent update races. In a real application, transaction boundaries and conflict-handling policies must be set up using the chosen module's mechanisms.
 
-Có thể đọc từng bước qua năm khái niệm:
+Each step can be read through the five concepts:
 
-1. **Repository** nhận `orderId` và trả về đơn hoặc kết quả rỗng.
-2. **Mapping** dựng trạng thái đối tượng từ biểu diễn trong kho dữ liệu, theo cách tải được module hỗ trợ.
-3. **Entity** được nhận diện bằng `orderId`; việc thay đổi trạng thái không làm nó thành đơn khác.
-4. **Aggregate root** kiểm tra hành vi xác nhận và bảo vệ quy tắc của đơn.
-5. **Repository** lưu lại kết quả; mapping và triển khai kho dữ liệu quyết định cơ chế ghi cụ thể.
+1. **Repository** receives `orderId` and returns the order or an empty result.
+2. **Mapping** reconstructs object state from the data-store representation according to the loading strategy supported by the module.
+3. **Entity** is identified by `orderId`; changing status does not make it a different order.
+4. **Aggregate root** validates the confirm action and enforces order invariants.
+5. **Repository** persists the outcome; mapping and the data-store implementation determine the concrete write mechanism.
 
-Trong ví dụ, `findById` là phương thức CRUD đã có sẵn, không cần đặt tên một derived query mới. Nếu chuyển sang tìm bằng `findByIdAndCustomerId`, đó là lựa chọn diễn đạt điều kiện truy vấn; kiểm soát truy cập vẫn cần được bảo đảm nhất quán trong toàn bộ luồng ứng dụng.
+In this example, `findById` is an existing CRUD method—there is no need to invent a new derived query name. If you switch to `findByIdAndCustomerId`, that is a choice about expressing query conditions; access control still needs to be enforced consistently across the application flow.
 
-## 10. Những nhầm lẫn làm bản đồ bị lệch
+## 10. Misconceptions that skew the map
 
-| Nhầm lẫn | Hệ quả | Cách hiểu phù hợp |
+| Misconception | Consequence | Accurate understanding |
 | --- | --- | --- |
-| Mỗi bảng phải có một repository. | Có thể tạo đường sửa trực tiếp vào thành phần bên trong aggregate. | Xác định root và đường thay đổi trước; tổ chức repository ghi theo ranh giới đó. |
-| Một aggregate phải nằm trong một bảng. | Ép thiết kế nghiệp vụ theo schema hoặc chia nhỏ ranh giới sai. | Aggregate là ranh giới nhất quán; mapping quyết định biểu diễn lưu trữ. |
-| Có `@Entity` là đã thiết kế xong entity nghiệp vụ. | Lớp chỉ còn getter/setter và các quy tắc bị phân tán. | Danh tính, hành vi và bất biến vẫn cần được mô hình hóa. |
-| Derived query dùng tên cột database. | Không tìm được thuộc tính hoặc diễn đạt sai đường dẫn. | Dùng thuộc tính mô hình; để mapping xử lý tên lưu trữ. |
-| Commons hỗ trợ một abstraction thì mọi store có đủ khả năng tương ứng. | Chọn API hoặc truy vấn không chạy được với module hiện tại. | Xác minh hỗ trợ ở module và driver đang dùng. |
-| `save` có hành vi nội bộ giống nhau ở mọi repository. | Dựa nhầm vào dirty checking, thời điểm ghi hoặc nhận diện đối tượng mới. | Hiểu hợp đồng chung và cơ chế riêng của công nghệ. |
-| Projection chính là aggregate nhẹ hơn. | Dùng dữ liệu thiếu để quyết định thay đổi nghiệp vụ. | Projection là hình dạng đọc; aggregate là ranh giới quy tắc. |
-| Có trường phiên bản hoặc annotation là tự có mọi bảo đảm đồng thời. | Tưởng xung đột đã được xử lý trong mọi đường ghi. | Kiểm tra hỗ trợ thực tế, đường cập nhật và cách xử lý lỗi xung đột. |
+| Every table must have a repository. | Risks opening direct mutation paths into aggregate internals. | Identify roots and mutation paths first; organize write repositories around those boundaries. |
+| One aggregate must reside in one table. | Forces domain design into schema shape or splits boundaries poorly. | An aggregate is a consistency boundary; mapping determines storage layout. |
+| Having `@Entity` completes domain entity design. | Classes become mere getter/setter bags with scattered rules. | Identity, behavior, and invariants still need to be modeled. |
+| Derived queries use database column names. | Fails to resolve properties or expresses invalid paths. | Use model properties; let mapping handle storage names. |
+| Because Commons supports an abstraction, every store has matching capability. | Chooses APIs or queries that fail on the current module. | Verify support in the module and driver being used. |
+| `save` has identical internal behavior across all repositories. | Misplaced reliance on dirty checking, flush timing, or new-object detection. | Understand both the shared contract and technology-specific mechanics. |
+| A projection is just a lighter aggregate. | Uses incomplete data to make business mutation decisions. | A projection is a read shape; an aggregate is a rule boundary. |
+| Having a version field or annotation automatically grants full concurrency guarantees. | Assumes conflicts are handled on every write path. | Verify actual support, update paths, and conflict-error handling. |
 
-Một tên query method dài đến mức khó đọc cũng là dấu hiệu nên xem lại cách diễn đạt. Có thể tách nhu cầu đọc, dùng truy vấn khai báo hoặc fragment tùy biến, thay vì buộc toàn bộ nghiệp vụ vào một tên phương thức.
+A query method name so long that it becomes hard to read is also a sign to revisit how you express it. You can separate read needs, use explicitly declared queries, or use custom fragments instead of cramming all business logic into one method name.
 
-## 11. Bài tập nối khái niệm
+## 11. Concept-mapping exercise
 
-### Tình huống
+### Scenario
 
-Một hệ thống có các yêu cầu sau:
+A system has the following requirements:
 
-- Mỗi đơn có một mã duy nhất và nhiều dòng hàng.
-- Mỗi dòng ghi mã sản phẩm, số lượng và giá bán tại lúc đặt.
-- Đơn đã xác nhận không được sửa dòng.
-- Khách hàng cần xem danh sách đơn theo trạng thái, mỗi lần 20 đơn.
-- Giao diện danh sách chỉ cần mã đơn, trạng thái và thời điểm tạo.
-- Một công cụ hiện tại lưu dữ liệu trong SQL; nhóm đang cân nhắc dùng document cho một dịch vụ khác.
+- Each order has a unique code and multiple order lines.
+- Each line records the product ID, quantity, and selling price at order time.
+- A confirmed order cannot have its lines modified.
+- Customers need to view their order list filtered by status, 20 orders at a time.
+- The list UI only needs order code, status, and creation timestamp.
+- One current service stores data in SQL; the team is considering a document store for another service.
 
-Hãy xác định entity, aggregate root, repository, query method, projection và trách nhiệm mapping.
+Identify the entity, aggregate root, repository, query method, projection, and mapping responsibilities.
 
-### Gợi ý trả lời
+### Suggested answer
 
-1. `Order` là entity vì có danh tính qua các thay đổi. `OrderLine` cần được cân nhắc theo nghiệp vụ: nếu có thao tác nhận diện một dòng riêng qua thời gian, có thể mô hình hóa nó là entity bên trong aggregate.
-2. `Order` là aggregate root hợp lý cho các quy tắc sửa và xác nhận đơn. Các thao tác sửa dòng đi qua root, để trạng thái đã xác nhận không bị vượt qua bằng đường ghi khác.
-3. `OrderRepository` là hợp đồng lấy và lưu đơn. Không tự suy ra phải có repository ghi riêng cho từng dòng hàng.
-4. Query method có thể lọc đồng thời theo `customerId` và `status`, nhận `Pageable`. Dùng `Slice` nếu chỉ cần biết có trang tiếp; dùng `Page` nếu sản phẩm cần tổng số.
-5. `OrderSummary` là projection cho danh sách. Việc chọn projection không thay thế thiết kế aggregate cho luồng sửa hoặc xác nhận.
-6. Mapping xác định ID, tên lưu trữ, cách biểu diễn dòng hàng, tiền tệ và thời điểm. Khi đổi từ SQL sang document, phải xem lại mapping, giao dịch, truy vấn và chỉ mục; không chỉ đổi interface cha.
+1. `Order` is an entity because it keeps identity across changes. `OrderLine` should be evaluated from the business perspective: if operations identify individual lines over time, it can be modeled as an entity inside the aggregate.
+2. `Order` is the logical aggregate root for editing and confirming orders. Line-modification operations go through the root so the confirmed status cannot be bypassed via another write path.
+3. `OrderRepository` is the contract for retrieving and saving orders. Do not automatically assume a separate write repository is needed for each order line.
+4. A query method can filter by both `customerId` and `status`, accepting `Pageable`. Use `Slice` if you only need to know whether a next page exists; use `Page` if the product requires total counts.
+5. `OrderSummary` is the projection for the list view. Choosing a projection does not replace aggregate design for editing or confirmation flows.
+6. Mapping determines IDs, storage names, how order lines are represented, monetary values, and timestamps. When moving from SQL to a document store, review mapping, transactions, queries, and indexes—do not just swap the parent interface.
 
-Giá bán được chụp lại trong dòng hàng cũng cho thấy một quyết định miền: tổng tiền đơn cũ không được tự đổi chỉ vì giá hiện tại của `Product` thay đổi. Quyết định này phải được phản ánh nhất quán trong cả mô hình và dữ liệu lưu.
+Capturing the selling price on each order line also reflects a domain decision: historical order totals must not silently change just because `Product`'s current price changes. That decision must be reflected consistently in both the model and persisted data.
 
-## 12. Cách đọc một repository từ nay về sau
+## 12. How to read any repository from now on
 
-Khi gặp một interface repository mới, hãy đi theo thứ tự:
+When encountering a new repository interface, walk through this order:
 
-1. Nhìn kiểu miền và kiểu ID: đối tượng nào đang được quản lý, danh tính của nó là gì?
-2. Xác định ranh giới aggregate: đối tượng nào chịu trách nhiệm giữ quy tắc khi trạng thái đổi?
-3. Đọc hợp đồng truy cập: CRUD nào được mở, query method nào phục vụ từng ca sử dụng?
-4. Đọc hình dạng kết quả: entity, collection, `Page`, `Slice` hay projection?
-5. Đối chiếu mapping và module: dữ liệu được biểu diễn thế nào, tính năng nào thật sự được hỗ trợ, cơ chế giao dịch và đồng thời ra sao?
+1. Check the domain type and ID type: what object is being managed, and what is its identity?
+2. Identify the aggregate boundary: which object is responsible for enforcing rules when state changes?
+3. Read the access contract: which CRUD operations are exposed, and which query methods serve each use case?
+4. Read the result shape: entity, collection, `Page`, `Slice`, or projection?
+5. Cross-check mapping and module: how is data represented, which features are actually supported, and what are the transaction and concurrency semantics?
 
-Năm khái niệm ghép lại thành một đường hiểu rõ ràng: **entity cung cấp danh tính; aggregate đặt ranh giới quy tắc; repository cung cấp hợp đồng truy cập; query method diễn đạt nhu cầu tìm; mapping nối mô hình với kho dữ liệu**. Spring Data Commons giúp chia sẻ nhiều phần của hợp đồng và hạ tầng ấy, còn tính đúng đắn của mô hình và khả năng của từng store vẫn cần được xác định trong thiết kế ứng dụng.
+The five concepts fit together into a clear mental path: **entity provides identity; aggregate sets the rule boundary; repository supplies the access contract; query method expresses retrieval intent; mapping connects the model to the data store**. Spring Data Commons lets modules share much of that contract and infrastructure, while model correctness and store capabilities must still be established in your application design.

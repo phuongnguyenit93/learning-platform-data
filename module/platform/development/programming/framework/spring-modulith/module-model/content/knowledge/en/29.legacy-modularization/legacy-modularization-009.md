@@ -1,54 +1,54 @@
-# Giữ hệ thống chạy được trong từng bước
+# Keeping the System Running at Every Step
 
-Modular hóa một hệ thống legacy cần cải thiện ranh giới kiến trúc mà vẫn duy trì khả năng phục vụ nghiệp vụ. Nếu di chuyển hàng loạt package, thay đổi API, tách dữ liệu và đổi luồng xử lý trong một lần, nhóm phát triển khó xác định thay đổi nào gây lỗi và khó khôi phục khi triển khai thất bại. Cách an toàn hơn là chia quá trình thành những bước nhỏ, mỗi bước có thể kiểm thử, review, triển khai và rollback độc lập.
+Modularizing a legacy system requires improving architectural boundaries while preserving business availability. If you move packages in bulk, change APIs, split data, and alter execution flows all at once, the development team struggles to pinpoint which change caused a failure and cannot easily recover if deployment fails. The safer approach is breaking the process into small steps, where each step can be tested, reviewed, deployed, and rolled back independently.
 
-Spring Modulith hỗ trợ cách tiếp cận này bằng việc mô hình hóa các application module ngay trong một ứng dụng Spring Boot. Nhóm có thể bắt đầu từ codebase hiện tại, xác định một ranh giới có ý nghĩa nghiệp vụ, công bố API của module, chuyển từng caller sang API mới và dần bảo vệ dependency bằng kiểm tra kiến trúc. Ứng dụng vẫn chạy như một deployment unit trong khi cấu trúc bên trong được cải thiện từng bước.
+Spring Modulith supports this approach by modeling application modules directly inside a single Spring Boot application. The team can start from the current codebase, define one business-meaningful boundary, expose the module's API, migrate callers one by one to the new API, and gradually protect dependencies with architecture checks. The application keeps running as a single deployment unit while its internal structure improves step by step.
 
-Trong SPRING_MODULITH_MODULE_MODEL, mục tiêu là giữ hệ thống hoạt động xuyên suốt quá trình chuyển đổi: duy trì hợp đồng đang được sử dụng, chuyển quyền sở hữu từng capability, kiểm tra dữ liệu và hành vi ở mỗi bước, đồng thời chuẩn bị đường lui trước khi triển khai.
+In SPRING_MODULITH_MODULE_MODEL, the goal is to keep the system operational throughout the transition: maintain contracts currently in use, shift ownership one capability at a time, verify data and behavior at every step, and prepare a fallback path before deploying.
 
-## 1. Nguyên tắc chuyển đổi từng bước
+## 1. Principles of incremental migration
 
-Một bước modular hóa tốt tạo ra một thay đổi có phạm vi rõ và không để hệ thống ở trạng thái nửa hoàn tất sau khi triển khai. Mỗi bước nên trả lời được bốn câu hỏi:
+A good modularization step produces a clearly scoped change and never leaves the system in a half-finished state after deployment. Each step should answer four questions:
 
-1. **Hành vi nào thay đổi?** Xác định capability hoặc dependency đang được chuyển.
-2. **Hợp đồng nào được giữ?** Caller cũ cần tiếp tục hoạt động ra sao?
-3. **Điều gì chứng minh bước này an toàn?** Chọn test, metric và điều kiện chấp nhận.
-4. **Nếu có lỗi thì quay lại thế nào?** Xác định cách rollback code, cấu hình và dữ liệu.
+1. **What behavior changes?** Identify the capability or dependency being moved.
+2. **Which contract is preserved?** How will legacy callers continue working?
+3. **What proves this step is safe?** Select tests, metrics, and acceptance criteria.
+4. **How do we revert if something breaks?** Define how to roll back code, configuration, and data.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Chuyển một lát cắt nghiệp vụ có đầu vào và đầu ra rõ ràng thay vì di chuyển hàng trăm lớp theo package.
-- Giữ API cũ hoạt động trong thời gian caller được chuyển dần.
-- Chỉ có một nơi chịu trách nhiệm ghi dữ liệu cho một nghiệp vụ tại một thời điểm.
-- Mỗi bước phải giữ được khả năng build, test và deploy.
-- Đặt kiểm tra kiến trúc vào CI để dependency sai không quay trở lại.
-- Đo hành vi thực tế bằng log, metric và trace thay vì chỉ dựa vào việc test đã xanh.
+- Migrate a business slice with clear inputs and outputs instead of moving hundreds of classes across packages.
+- Keep legacy APIs operational while callers migrate gradually.
+- Have only one writer responsible for persisting data for a business domain at any given time.
+- Every step must remain buildable, testable, and deployable.
+- Put architecture checks in CI so invalid dependencies do not creep back in.
+- Measure actual behavior using logs, metrics, and traces instead of relying solely on green tests.
 
-## 2. Bắt đầu bằng baseline có thể quan sát
+## 2. Starting with an observable baseline
 
-Trước khi thay đổi cấu trúc, cần hiểu trạng thái hiện tại. Hệ thống legacy thường có các dependency ẩn qua static utility, shared table, event nội bộ, batch job hoặc cấu hình Spring. Chỉ đọc package tree không đủ để hiểu toàn bộ luồng nghiệp vụ.
+Before changing structure, understand the current state. Legacy systems often hide dependencies via static utilities, shared tables, internal events, batch jobs, or Spring configuration. Reading the package tree alone is not enough to understand full business flows.
 
-Hãy lập baseline cho capability được chọn:
+Establish a baseline for the selected capability:
 
-| Nội dung | Cần ghi nhận |
+| Area | What to record |
 |---|---|
-| Luồng nghiệp vụ | Request/job nào kích hoạt, các bước xử lý và kết quả cuối |
-| Caller | Controller, service, batch job, scheduler hoặc module đang gọi |
-| Dữ liệu | Bảng được đọc/ghi, transaction boundary và khóa nghiệp vụ |
-| Hợp đồng | Method, DTO, exception, event và response đang được caller sử dụng |
-| Tác động bên ngoài | Email, thanh toán, broker, file hoặc API đối tác |
-| Vận hành | Tỷ lệ lỗi, latency, throughput và log cần theo dõi |
-| Kiểm thử | Unit test, integration test, contract test và dữ liệu mẫu hiện có |
+| Business flow | Which request/job triggers it, processing steps, and final outcome |
+| Callers | Controllers, services, batch jobs, schedulers, or calling modules |
+| Data | Tables read/written, transaction boundaries, and business locks |
+| Contracts | Methods, DTOs, exceptions, events, and responses used by callers |
+| External side effects | Emails, payments, brokers, files, or partner APIs |
+| Operations | Error rates, latency, throughput, and logs to monitor |
+| Tests | Existing unit tests, integration tests, contract tests, and sample data |
 
-Nếu hệ thống thiếu test, hãy viết characterization test cho hành vi hiện tại trước khi refactor. Test này ghi lại kết quả đang được hệ thống cung cấp, kể cả những quy tắc cũ chưa được tài liệu hóa. Sau đó, nhóm có thể thay đổi cấu trúc mà vẫn biết hành vi nào phải được bảo toàn.
+If the system lacks tests, write characterization tests for current behavior before refactoring. These tests capture the results the system currently produces, including undocumented legacy rules. Afterward, the team can change internal structure while knowing which behaviors must be preserved.
 
-Không cố ghi lại toàn bộ hệ thống trước khi bắt đầu. Chỉ cần baseline đủ để kiểm soát lát cắt đang chuyển và các luồng có thể bị ảnh hưởng.
+Do not try to document the entire system before starting. Just build enough of a baseline to control the slice being moved and the flows it might affect.
 
-## 3. Chọn một lát cắt nghiệp vụ nhỏ
+## 3. Picking a small business slice
 
-Không nhất thiết bắt đầu từ module lớn nhất hoặc có nhiều class nhất. Hãy chọn một capability có ranh giới tương đối rõ, ít caller hoặc có thể tạo adapter tương thích.
+You do not have to start with the largest module or the one with the most classes. Choose a capability with relatively clear boundaries, few callers, or where a compatibility adapter is straightforward.
 
-Ví dụ một hệ thống bán hàng có các vùng:
+For example, an e-commerce system has these areas:
 
 ~~~text
 legacy application
@@ -60,32 +60,32 @@ legacy application
 └── shared
 ~~~
 
-Có thể chọn kiểm tra tồn kho trước nếu:
+You might choose inventory checks first if:
 
-- Quy tắc tồn kho có thể mô tả độc lập.
-- Các caller có thể dùng một hợp đồng nhỏ.
-- Có test xác nhận số lượng khả dụng và giữ hàng.
-- Dữ liệu tồn kho có thể được xác định chủ sở hữu.
-- Việc chuyển đổi không đòi hỏi thay đổi đồng thời toàn bộ quy trình đặt hàng.
+- Inventory rules can be described independently.
+- Callers can use a small contract.
+- Tests exist to verify available quantity and stock reservations.
+- Ownership of inventory data can be established clearly.
+- Migration does not require changing the entire order-placement workflow simultaneously.
 
-Đánh giá độ rủi ro của lát cắt:
+Assess the risk of the slice:
 
-| Yếu tố | Rủi ro thấp hơn khi |
+| Factor | Lower risk when |
 |---|---|
-| Số caller | Ít caller hoặc caller có thể chuyển lần lượt |
-| Hợp đồng | API nhỏ, đầu vào/đầu ra rõ |
-| Dữ liệu | Có thể xác định một module sở hữu việc ghi |
-| Tác động bên ngoài | Ít side effect hoặc có idempotency |
-| Rollback | Có thể quay về implementation cũ mà không mất dữ liệu |
-| Khả năng quan sát | Có metric để so sánh trước và sau |
+| Caller count | Few callers, or callers can migrate one at a time |
+| Contract | Small API with clear inputs and outputs |
+| Data | One module can be designated as the write owner |
+| External side effects | Few side effects or idempotent operations |
+| Rollback | Can revert to the legacy implementation without data loss |
+| Observability | Metrics exist to compare before and after |
 
-Chọn lát cắt nhỏ không có nghĩa là chọn một lớp bất kỳ. Đơn vị chuyển đổi nên là một capability nghiệp vụ đủ hoàn chỉnh để có thể xác nhận hành vi từ đầu tới cuối.
+Picking a small slice does not mean picking a random class. The unit of migration should be a business capability complete enough to verify end-to-end behavior.
 
-## 4. Tạo ranh giới module mà chưa cần di chuyển tất cả caller
+## 4. Creating module boundaries without moving all callers yet
 
-Khi đã chọn capability, tạo package gốc cho module và xác định API tối thiểu mà caller cần. Trong Spring Modulith, package gốc của application module là API package mặc định; package con chưa expose được giữ nội bộ khi module đóng.
+Once a capability is chosen, create the module's root package and define the minimal API callers need. In Spring Modulith, the root package of an application module is the default API package; unexposed subpackages remain internal when the module is closed.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.example.shop
@@ -100,7 +100,7 @@ com.example.shop
     └── LegacyStockService.java
 ~~~
 
-API của module:
+The module API:
 
 ~~~java
 package com.example.shop.inventory;
@@ -111,7 +111,7 @@ public interface InventoryAvailability {
 }
 ~~~
 
-Implementation:
+The implementation:
 
 ~~~java
 package com.example.shop.inventory.internal;
@@ -135,15 +135,15 @@ class DefaultInventoryAvailability implements InventoryAvailability {
 }
 ~~~
 
-Implementation có thể nằm trong package internal. Caller chỉ biết interface InventoryAvailability. Repository và cách truy vấn dữ liệu vẫn thuộc quyền kiểm soát của module inventory.
+The implementation can reside in the `internal` package. Callers only see the `InventoryAvailability` interface. The repository and data querying strategy remain under the `inventory` module's control.
 
-Không cần di chuyển mọi class liên quan ngay trong bước đầu. Có thể đặt facade và interface tại ranh giới mới, sau đó chuyển từng implementation hoặc caller trong các bước tiếp theo.
+You do not need to move every related class in the first step. You can place facades and interfaces at the new boundary, then migrate implementations or callers piece by piece in subsequent steps.
 
-## 5. Duy trì API cũ bằng facade tương thích
+## 5. Preserving legacy APIs with a compatibility facade
 
-Một trong những cách giữ hệ thống chạy liên tục là giữ entry point cũ trong thời gian chuyển đổi. Facade cũ nhận request như trước nhưng ủy quyền sang API của module mới.
+One way to keep the system running continuously is keeping old entry points alive during the transition. The legacy facade receives requests as before but delegates to the new module API.
 
-Ví dụ service cũ được nhiều caller sử dụng:
+Example of a legacy service used by many callers:
 
 ~~~java
 package com.example.shop.legacy;
@@ -166,22 +166,22 @@ public class LegacyStockService {
 }
 ~~~
 
-Các caller cũ tiếp tục gọi LegacyStockService. Caller mới có thể phụ thuộc trực tiếp vào InventoryAvailability. Nhờ đó, nhóm chuyển caller theo từng phần mà không phải đổi toàn bộ hệ thống trong cùng một release.
+Existing callers continue calling `LegacyStockService`. New callers can depend directly on `InventoryAvailability`. This lets the team migrate callers incrementally without changing the entire system in a single release.
 
-Facade tương thích cần giữ các đặc tính mà caller đang dựa vào:
+A compatibility facade must preserve the characteristics callers rely on:
 
-- Method signature và kiểu dữ liệu trả về.
-- Quy tắc validation và cách chuẩn hóa input.
-- Exception hoặc error code có ý nghĩa với caller.
-- Transaction semantics nếu caller phụ thuộc vào transaction hiện tại.
-- Quy tắc bảo mật và authorization.
-- Side effect và thứ tự xử lý đã được công bố.
+- Method signatures and return data types.
+- Validation rules and input normalization behavior.
+- Exceptions or error codes meaningful to callers.
+- Transaction semantics if callers depend on the active transaction.
+- Security and authorization rules.
+- Published side effects and execution order.
 
-Nếu API cũ trả về một kiểu legacy, facade có thể chuyển đổi giữa kiểu cũ và API mới. Hãy đặt mapping tại adapter/facade thay vì đưa kiểu legacy vào module mới nếu kiểu đó không thuộc hợp đồng nghiệp vụ ổn định.
+If the legacy API returns a legacy type, the facade can convert between the legacy type and the new API. Keep that mapping inside the adapter/facade rather than pulling legacy types into the new module if those types do not belong to the stable business contract.
 
-## 6. Chuyển caller theo từng đợt nhỏ
+## 6. Migrating callers in small batches
 
-Sau khi facade và module API hoạt động, chuyển caller từng nhóm:
+Once the facade and module API are running, migrate callers group by group:
 
 ~~~mermaid
 flowchart TD
@@ -189,28 +189,28 @@ flowchart TD
     B["Caller B"] --> L
     C["Caller C"] --> L
     L --> I["Inventory API"]
-    D["Caller mới"] --> I
-    A2["Caller A sau migration"] --> I
+    D["New caller"] --> I
+    A2["Caller A after migration"] --> I
 ~~~
 
-Một trình tự có thể áp dụng:
+A practical sequence to follow:
 
-1. Giữ tất cả caller hiện tại đi qua facade cũ.
-2. Chuyển một caller ít rủi ro sang API module mới.
-3. Chạy test và quan sát kết quả caller đó.
-4. Chuyển caller tiếp theo sau khi bước trước ổn định.
-5. Theo dõi metric để xác nhận các luồng cũ và mới cho cùng kết quả.
-6. Khi không còn caller sử dụng facade, đánh dấu deprecated và lên lịch loại bỏ.
+1. Keep all existing callers routing through the legacy facade.
+2. Migrate one low-risk caller to the new module API.
+3. Run tests and observe that caller's results.
+4. Migrate the next caller once the previous step stabilizes.
+5. Monitor metrics to confirm legacy and new flows yield identical outcomes.
+6. Once no callers use the facade, mark it deprecated and schedule removal.
 
-Không nên xóa facade ngay khi caller đầu tiên đã chuyển. Cần xác nhận không còn caller ẩn như scheduled job, batch, integration adapter hoặc test fixture phụ thuộc API cũ.
+Do not delete the facade right after migrating the first caller. Confirm no hidden callers—such as scheduled jobs, batches, integration adapters, or test fixtures—still depend on the legacy API.
 
-Nếu cần dùng feature flag để chuyển traffic, flag nên chọn một implementation duy nhất cho mỗi request. Tránh gọi cả hai implementation rồi ghi cùng một nghiệp vụ hai lần chỉ để so sánh kết quả.
+If using feature flags to shift traffic, the flag should choose a single implementation per request. Avoid calling both implementations and persisting the same business operation twice just to compare results.
 
-## 7. Chuyển quyền sở hữu dữ liệu theo nguyên tắc một writer
+## 7. Shifting data ownership under the single-writer principle
 
-Legacy monolith thường cho phép nhiều service truy cập cùng bảng. Khi modular hóa, cần xác định module nào sở hữu dữ liệu và chịu trách nhiệm bảo vệ invariant.
+Legacy monoliths often allow multiple services to access the same table. When modularizing, decide which module owns the data and is responsible for protecting invariants.
 
-Ví dụ trước refactor:
+Example before refactoring:
 
 ~~~text
 OrderService       ─┐
@@ -218,61 +218,61 @@ ReportingService   ├──> INVENTORY_STOCK table
 LegacyStockService ─┘
 ~~~
 
-Sau khi xác định inventory là owner:
+After designating `inventory` as the owner:
 
 ~~~text
 Order module      ──> Inventory API ──> Inventory repository ──> STOCK
-Reporting module  ──> Read API/projection được công bố
+Reporting module  ──> Exposed Read API/projection
 ~~~
 
-Các module khác không nên tiếp tục cập nhật trực tiếp bảng thuộc inventory. Nếu cần đọc, cung cấp API đọc hoặc projection phù hợp. Nếu cần thay đổi trạng thái, gọi capability của module sở hữu hoặc gửi command theo hợp đồng đã thống nhất.
+Other modules should stop updating tables owned by `inventory` directly. For read needs, provide an appropriate read API or projection. For state changes, invoke the owning module's capability or send a command following the agreed contract.
 
-### Tránh dual write
+### Avoiding dual writes
 
-Không để implementation cũ và mới cùng ghi một nghiệp vụ vào hai nơi mà không có cơ chế đồng bộ rõ ràng. Dual write dễ tạo trạng thái lệch khi một lần ghi thành công còn lần ghi kia thất bại.
+Do not let legacy and new implementations both write the same business operation to two places without explicit synchronization. Dual writes easily cause state drift when one write succeeds and the other fails.
 
-Nếu cần chuyển schema hoặc dữ liệu, sử dụng chiến lược expand-and-contract:
+When schema or data migration is required, use the expand-and-contract pattern:
 
-1. Mở rộng schema theo hướng tương thích ngược.
-2. Triển khai code có thể đọc schema cũ và mới trong giai đoạn chuyển tiếp nếu cần.
-3. Backfill dữ liệu bằng job có thể chạy lại an toàn.
-4. Chuyển read path sang nguồn mới và so sánh kết quả.
-5. Chuyển write ownership sang module mới tại một thời điểm kiểm soát được.
-6. Theo dõi sai lệch và giữ đường rollback trong thời gian xác nhận.
-7. Chỉ xóa cột, bảng hoặc code cũ sau khi không còn consumer cần chúng.
+1. Expand the schema in a backward-compatible way.
+2. Deploy code capable of reading both old and new schemas during the transition if needed.
+3. Backfill data using an idempotent, safely re-runnable job.
+4. Switch read paths to the new source and compare results.
+5. Transfer write ownership to the new module at a controlled cutover point.
+6. Monitor discrepancies and preserve a rollback path during the validation window.
+7. Remove old columns, tables, or legacy code only after no consumers need them.
 
-Ví dụ expand-and-contract:
+Expand-and-contract example:
 
 ~~~mermaid
 flowchart LR
-    A["Schema cũ"] --> B["Expand: thêm cấu trúc mới"]
-    B --> C["Backfill và kiểm tra dữ liệu"]
-    C --> D["Chuyển reader/writer"]
-    D --> E["Theo dõi và xác nhận"]
-    E --> F["Contract: bỏ cấu trúc cũ"]
+    A["Legacy schema"] --> B["Expand: add new structure"]
+    B --> C["Backfill and verify data"]
+    C --> D["Switch readers/writers"]
+    D --> E["Monitor and validate"]
+    E --> F["Contract: remove legacy structure"]
 ~~~
 
-Không xóa ngay schema cũ trong cùng release chuyển writer. Giữ khoảng tương thích để có thể khôi phục nếu phát hiện dữ liệu hoặc hành vi sai.
+Do not drop the legacy schema in the same release that switches the writer. Keep a compatibility window so you can revert if data or behavioral anomalies surface.
 
-## 8. Giữ transaction boundary rõ ràng
+## 8. Keeping transaction boundaries clear
 
-Một lần modular hóa có thể vô tình thay đổi transaction semantics. Ví dụ trước đây OrderService và InventoryRepository cùng tham gia một transaction; sau refactor, một module gọi API khác hoặc xử lý event bất đồng bộ. Khi đó, hành vi rollback có thể thay đổi.
+Modularization can inadvertently alter transaction semantics. For example, previously `OrderService` and `InventoryRepository` participated in the same transaction; after refactoring, one module calls another API or handles an event asynchronously. Rollback behavior may change as a result.
 
-Trước khi chuyển, hãy trả lời:
+Before migrating, answer:
 
-- Các thao tác nào phải commit hoặc rollback cùng nhau?
-- Có invariant nào cần được bảo vệ trong cùng transaction không?
-- Caller có đang dựa vào dữ liệu vừa ghi trong transaction hiện tại không?
-- Việc chuyển sang event có làm phản hồi thành eventual consistency không?
-- Nếu bước sau thất bại, trạng thái nghiệp vụ được phục hồi hoặc bù trừ ra sao?
+- Which operations must commit or roll back together?
+- Are there invariants that must be protected within the same transaction?
+- Do callers rely on data just written within the active transaction?
+- Does switching to events turn the response into eventual consistency?
+- If a downstream step fails, how is business state recovered or compensated?
 
-Nếu hai thao tác cần một kết quả đồng bộ để quyết định nghiệp vụ hiện tại, API trực tiếp trong cùng ứng dụng có thể phù hợp hơn. Không dùng event chỉ để làm mất một dependency nhìn thấy được trong sơ đồ.
+If two operations need a synchronous result to decide the current business step, a direct API call inside the same application may be more appropriate. Do not use events merely to hide a visible dependency arrow in a diagram.
 
-Nếu side effect có thể diễn ra sau commit, application event và @ApplicationModuleListener có thể tách consumer khỏi publisher. Khi đó, consumer cần xử lý lặp an toàn và nhóm cần có cơ chế theo dõi publication nếu việc phục hồi là yêu cầu nghiệp vụ.
+If side effects can happen after commit, application events and `@ApplicationModuleListener` can decouple consumers from the publisher. In that case, consumers must handle duplicate deliveries safely, and the team needs publication monitoring if recovery is a business requirement.
 
-## 9. Dùng event cho phản ứng độc lập, không thay thế command
+## 9. Using events for independent reactions, not to replace commands
 
-Event hữu ích khi một module muốn thông báo sự thật đã xảy ra và không cần biết các consumer cụ thể. Ví dụ, sau khi đơn được ghi nhận, notification có thể gửi email và analytics cập nhật số liệu.
+Events are useful when a module wants to announce a fact that happened without needing to know specific consumers. For example, after an order is recorded, `notification` can send an email and `analytics` can update metrics.
 
 ~~~java
 public record OrderSubmitted(
@@ -299,18 +299,18 @@ class OrderNotificationListener {
 
     @ApplicationModuleListener
     void on(OrderSubmitted event) {
-        // Gửi thông báo sau khi transaction publisher commit.
+        // Send notification after the publisher transaction commits.
     }
 }
 ~~~
 
-Không dùng event OrderSubmitted để yêu cầu inventory giữ hàng nếu publisher cần biết ngay giữ hàng có thành công để xác nhận đơn. Trong trường hợp đó, dùng API/command và nhận kết quả; sau khi giữ hàng thành công mới phát StockReserved.
+Do not use an `OrderSubmitted` event to ask `inventory` to reserve stock if the publisher needs immediate confirmation that stock was reserved before confirming the order. In that scenario, invoke an API/command and receive the result; only after stock reservation succeeds should `StockReserved` be published.
 
-Giữ event contract trong API package hoặc Named Interface được expose. Consumer không import event từ package internal của publisher.
+Keep event contracts in the API package or an exposed Named Interface. Consumers must not import events from the publisher's internal package.
 
-## 10. Thêm kiểm tra kiến trúc sau mỗi bước
+## 10. Adding architecture checks after each step
 
-Khi module boundary đã được mô hình hóa, thêm architecture test:
+Once a module boundary is modeled, add an architecture test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -325,164 +325,164 @@ class ModularityTests {
 }
 ~~~
 
-Chạy test này trong CI để phát hiện:
+Run this test in CI to catch:
 
-- Dependency cycle giữa các module.
-- Consumer truy cập package internal chưa được expose.
-- Dependency trực tiếp ngoài allowedDependencies.
-- Named Interface hoặc module identifier tham chiếu không đúng.
+- Dependency cycles between modules.
+- Consumers accessing unexposed internal packages.
+- Direct dependencies outside `allowedDependencies`.
+- Misreferenced Named Interfaces or module identifiers.
 
-Không đợi tới khi đã di chuyển toàn bộ hệ thống mới thêm kiểm tra. Khi một ranh giới đã được tạo, bảo vệ nó ngay để các thay đổi sau không làm ranh giới bị xói mòn.
+Do not wait until the entire system is migrated before adding verification. Once a boundary is established, protect it immediately so subsequent changes do not erode it.
 
-Nếu legacy code chưa thể tuân thủ toàn bộ quy tắc, hãy chọn phạm vi migration có thể kiểm tra được và ghi rõ ngoại lệ có thời hạn. Tránh loại trừ cả package lớn khiến test xanh nhưng không bảo vệ được phần vừa modular hóa.
+If legacy code cannot yet satisfy every rule, choose a verifiable migration scope and record explicit time-bound exceptions. Avoid excluding huge packages just to turn tests green while leaving the newly modularized portion unprotected.
 
-## 11. Kiểm thử theo từng lớp
+## 11. Testing across layers
 
-Một bước chuyển đổi chỉ nên được xem là hoàn tất khi các loại kiểm tra phù hợp đã xác nhận hành vi.
+A migration step should be considered complete only when the right layers of tests confirm behavior.
 
-| Lớp kiểm tra | Điều cần xác nhận |
+| Test layer | What to verify |
 |---|---|
-| Unit test | Quy tắc nghiệp vụ trong module mới |
-| Characterization test | Hành vi tương thích với implementation legacy |
-| Contract/API test | Signature, response, exception và validation không bị thay đổi ngoài chủ đích |
-| Repository/integration test | Query, transaction và dữ liệu được ghi đúng |
-| Architecture test | Dependency, encapsulation và module boundary hợp lệ |
-| Spring context test | Bean được đăng ký và inject sau khi chuyển package |
-| End-to-end test | Luồng người dùng hoặc quy trình nghiệp vụ hoàn chỉnh |
-| Migration/data test | Backfill, đối soát và schema transition chính xác |
+| Unit tests | Business rules inside the new module |
+| Characterization tests | Behavioral compatibility with the legacy implementation |
+| Contract/API tests | Signatures, responses, exceptions, and validations did not change unintentionally |
+| Repository/integration tests | Queries, transactions, and persisted data are accurate |
+| Architecture tests | Dependencies, encapsulation, and module boundaries are valid |
+| Spring context tests | Beans are registered and injected properly after package moves |
+| End-to-end tests | Complete user journeys or business workflows |
+| Migration/data tests | Backfills, reconciliation, and schema transitions are accurate |
 
-Không cần chạy toàn bộ test suite nặng sau mỗi thay đổi nhỏ nếu pipeline đã có tầng kiểm tra phù hợp. Tuy nhiên, trước khi phát hành một lát cắt có ảnh hưởng dữ liệu hoặc contract, cần chạy đủ các test bảo vệ luồng liên quan.
+You do not need to run an entire heavy test suite after every tiny edit if the pipeline has well-tiered test stages. However, before releasing a slice affecting data or contracts, run all tests protecting the affected flows.
 
-## 12. Quan sát hệ thống trong thời gian chuyển đổi
+## 12. Observing the system during transition
 
-Test xác nhận các trường hợp đã dự kiến. Production telemetry giúp phát hiện khác biệt trong tải thật và dữ liệu thật.
+Tests verify expected scenarios. Production telemetry uncovers differences under real load and real data.
 
-Nên theo dõi:
+Monitor:
 
-- Request count qua facade cũ và API module mới.
-- Error rate theo caller và theo implementation.
-- Latency p50/p95/p99 của capability được chuyển.
-- Số lần retry hoặc lỗi listener nếu có event.
-- Số lượng bản ghi được xử lý, giữ hàng hoặc cập nhật.
-- Chênh lệch giữa kết quả đọc cũ và mới trong giai đoạn đối soát.
-- Database lock, deadlock và thời gian transaction.
-- Log có correlation ID để lần theo một nghiệp vụ qua nhiều module.
+- Request counts through the legacy facade and the new module API.
+- Error rates broken down by caller and by implementation.
+- p50/p95/p99 latency of the migrated capability.
+- Retry counts or listener errors when events are used.
+- Counts of processed, reserved, or updated records.
+- Discrepancies between legacy and new read results during reconciliation.
+- Database locks, deadlocks, and transaction durations.
+- Logs carrying correlation IDs to trace a business flow across modules.
 
-Đặt ngưỡng chấp nhận trước khi chuyển traffic. Ví dụ, không tăng tỷ lệ lỗi quá ngưỡng đã thống nhất và không làm latency vượt ngân sách của endpoint. Không chỉ quan sát tổng error rate; một caller ít lưu lượng có thể gặp lỗi toàn bộ nhưng bị che bởi traffic lớn từ caller khác.
+Set acceptance thresholds before shifting traffic. For example, do not exceed the agreed error rate threshold or breach the endpoint's latency budget. Do not look only at aggregate error rates; a low-traffic caller could be failing 100% while being masked by high traffic from another caller.
 
-## 13. Chuẩn bị rollback trước khi deploy
+## 13. Preparing rollback before deploying
 
-Rollback phải được thiết kế trước khi bắt đầu chuyển đổi, không phải nghĩ ra sau khi deployment thất bại.
+Rollback must be designed before starting the migration, not invented after a deployment fails.
 
-Một bước có thể rollback khi:
+A step is rollback-ready when:
 
-- API cũ vẫn hoạt động hoặc có adapter tương thích.
-- Schema mới vẫn tương thích với code cũ trong thời gian rollback.
-- Chưa xóa dữ liệu mà implementation cũ cần.
-- Không có hai writer cạnh tranh.
-- Event consumer có idempotency và có thể xử lý publication còn tồn.
-- Feature flag có thể chuyển traffic về đường đã biết hoạt động.
+- The legacy API still works or has a compatibility adapter.
+- The new schema remains compatible with legacy code during the rollback window.
+- Data needed by the legacy implementation has not been deleted.
+- There are no two competing writers.
+- Event consumers are idempotent and can process remaining publications.
+- Feature flags can route traffic back to a known-working path.
 
-### Phân biệt rollback code và rollback dữ liệu
+### Distinguishing code rollback from data rollback
 
-Code thường có thể quay về artifact trước đó. Dữ liệu đã ghi theo schema mới có thể không thể đảo ngược đơn giản. Vì vậy:
+Code can usually revert to a previous artifact. Data written under a new schema may not be trivially reversible. Therefore:
 
-- Ưu tiên migration tương thích ngược.
-- Không drop cột/bảng cũ ngay khi chuyển reader.
-- Nếu có chuyển đổi dữ liệu không thể đảo ngược, chuẩn bị forward-fix hoặc compensating action thay vì giả định database rollback sẽ an toàn.
-- Ghi lại version schema và version application trong deployment record.
+- Prefer backward-compatible migrations.
+- Do not drop legacy columns/tables right when switching readers.
+- When irreversible data transformations exist, prepare forward-fix or compensating actions instead of assuming database rollback is safe.
+- Record schema versions and application versions in deployment records.
 
-Một feature flag chỉ giúp đổi đường thực thi. Nó không tự khôi phục dữ liệu đã bị ghi sai hoặc side effect đã gửi ra ngoài.
+A feature flag only switches execution paths. It does not automatically repair corrupted data or undo external side effects already dispatched.
 
-## 14. Lộ trình ví dụ cho module inventory
+## 14. Example roadmap for the inventory module
 
-Giả sử inventory đang được xử lý bởi các service legacy và nhiều module truy cập trực tiếp bảng STOCK.
+Suppose inventory is handled by legacy services and multiple modules access the `STOCK` table directly.
 
-| Bước | Thay đổi | Điều kiện hoàn tất |
+| Step | Change | Completion criteria |
 |---|---|---|
-| 1. Baseline | Ghi nhận caller, query, invariant và metric | Có characterization test và số liệu trước chuyển |
-| 2. API | Tạo InventoryAvailability tại package gốc | Hợp đồng nhỏ, có test |
-| 3. Adapter | LegacyStockService delegate sang API mới | Caller cũ vẫn chạy |
-| 4. Implementation | Đặt implementation và repository trong inventory.internal | Module mới sở hữu logic |
-| 5. Caller migration | Chuyển từng caller sang InventoryAvailability | Test caller và metric đạt ngưỡng |
-| 6. Data ownership | Ngừng ghi STOCK từ module ngoài inventory | Inventory là writer duy nhất |
-| 7. Verification | Thêm ApplicationModules.verify() vào CI | Không còn violation trong phạm vi đã chuyển |
-| 8. Cleanup | Loại bỏ facade cũ sau khi không còn caller | Search, telemetry và test xác nhận không còn sử dụng |
+| 1. Baseline | Document callers, queries, invariants, and metrics | Characterization tests and pre-migration metrics exist |
+| 2. API | Create `InventoryAvailability` in the root package | Small contract, covered by tests |
+| 3. Adapter | `LegacyStockService` delegates to the new API | Legacy callers keep running |
+| 4. Implementation | Place implementation and repository in `inventory.internal` | New module owns logic |
+| 5. Caller migration | Migrate callers one by one to `InventoryAvailability` | Caller tests and metrics meet thresholds |
+| 6. Data ownership | Stop writing `STOCK` from modules outside `inventory` | `inventory` is the sole writer |
+| 7. Verification | Add `ApplicationModules.verify()` to CI | Zero violations within migrated scope |
+| 8. Cleanup | Remove legacy facade once no callers remain | Search, telemetry, and tests confirm zero usage |
 
-Mỗi bước có thể nằm trong một hoặc nhiều pull request, nhưng mỗi release cần giữ hệ thống ở trạng thái nhất quán. Nếu một bước cần nhiều lần deploy, hãy xác định trạng thái trung gian nào vẫn tương thích với cả phiên bản trước và sau.
+Each step can span one or more pull requests, yet every release must keep the system in a consistent state. If a step requires multiple deployments, define which intermediate state remains compatible with both prior and subsequent versions.
 
-## 15. Những cách chuyển đổi dễ làm hệ thống gián đoạn
+## 15. Migration approaches that easily disrupt the system
 
-| Cách làm | Rủi ro | Cách thay thế |
+| Practice | Risk | Alternative |
 |---|---|---|
-| Di chuyển toàn bộ package và đổi API trong một release | Khó khoanh vùng lỗi, caller cũ bị gãy | Tạo API và facade tương thích trước |
-| Xóa facade ngay sau khi chuyển một caller | Caller ẩn hoặc batch job có thể vẫn dùng API cũ | Chuyển caller lần lượt, quan sát rồi mới xóa |
-| Cho cả implementation cũ và mới cùng ghi | Dữ liệu lệch hoặc duplicate side effect | Chọn một writer, chuyển ownership tại thời điểm kiểm soát |
-| Drop schema cũ ngay sau backfill | Rollback code có thể không còn tương thích | Dùng expand-and-contract và giữ thời gian tương thích |
-| Dùng event cho command cần kết quả ngay | Luồng nghiệp vụ chuyển thành eventual consistency ngoài dự kiến | Gọi API/command và nhận kết quả |
-| Bỏ qua test characterization | Refactor có thể làm thay đổi hành vi cũ mà không nhận ra | Ghi nhận behavior trước khi đổi cấu trúc |
-| Chỉ kiểm tra startup | Không phát hiện sai lệch nghiệp vụ hoặc dữ liệu | Kết hợp architecture, integration và end-to-end test |
-| Nới toàn bộ module thành OPEN để tránh lỗi | Internal package bị expose rộng | Công bố API package hoặc Named Interface có chọn lọc |
-| Rollback code nhưng không xét dữ liệu | Code cũ không đọc được schema/dữ liệu mới | Thiết kế tương thích ngược và kế hoạch data recovery |
+| Moving all packages and changing APIs in one release | Hard to isolate failures, breaks legacy callers | Build APIs and compatibility facades first |
+| Deleting the facade right after migrating one caller | Hidden callers or batch jobs may still use the old API | Migrate callers one by one, observe, then delete |
+| Letting both legacy and new implementations write | Data drift or duplicate side effects | Designate a single writer and cut over ownership deliberately |
+| Dropping legacy schema right after backfill | Code rollback may no longer be compatible | Use expand-and-contract and preserve a compatibility window |
+| Using events for commands needing immediate results | Business flow unintentionally becomes eventual consistency | Call an API/command and receive the result |
+| Skipping characterization tests | Refactoring alters legacy behavior unnoticed | Capture existing behavior before restructuring |
+| Checking only startup | Fails to catch business or data discrepancies | Combine architecture, integration, and end-to-end tests |
+| Opening all modules as `OPEN` to silence errors | Internal packages become widely exposed | Selectively expose API packages or Named Interfaces |
+| Rolling back code without considering data | Old code cannot read new schema/data | Design backward compatibility and a data recovery plan |
 
-## 16. Khi nào một bước modular hóa được xem là hoàn tất?
+## 16. When is a modularization step considered done?
 
-Một bước không hoàn tất chỉ vì code đã được chuyển sang package mới. Hãy xác định điều kiện chấp nhận cụ thể:
+A step is not done just because code was moved to a new package. Define concrete acceptance criteria:
 
-- Hành vi nghiệp vụ vẫn đúng với contract đã thống nhất.
-- Caller cũ được hỗ trợ hoặc đã được chuyển hết có bằng chứng.
-- Module mới sở hữu logic và dữ liệu theo phạm vi đã chọn.
-- Không còn dependency trực tiếp ngoài ý muốn trong lát cắt đã chuyển.
-- Architecture test bảo vệ ranh giới mới.
-- Context và integration test xác nhận bean, transaction và persistence hoạt động.
-- Metric không vượt ngưỡng lỗi/latency đã thống nhất.
-- Có thể rollback code/config mà không làm mất dữ liệu hoặc gây duplicate side effect.
-- Tài liệu module và sơ đồ dependency phản ánh cấu trúc hiện tại.
+- Business behavior remains faithful to the agreed contract.
+- Legacy callers remain supported or have all migrated with evidence.
+- The new module owns logic and data within the chosen scope.
+- No unintended direct dependencies remain in the migrated slice.
+- Architecture tests protect the new boundary.
+- Context and integration tests confirm beans, transactions, and persistence work.
+- Metrics stay within agreed error and latency budgets.
+- Code/config can be rolled back without losing data or causing duplicate side effects.
+- Module documentation and dependency diagrams reflect the current structure.
 
-Nếu còn caller dùng facade cũ, bước tạo module vẫn có thể hoàn tất; nhưng việc loại bỏ facade là một bước riêng với điều kiện hoàn tất riêng.
+If callers still use the legacy facade, the module-creation step can still be complete; removing the facade is a separate step with its own completion criteria.
 
-## 17. Quy trình làm việc lặp lại cho từng lát cắt
+## 17. Repeatable workflow for each slice
 
-Có thể dùng vòng lặp sau cho mỗi capability:
+You can apply the following loop for each capability:
 
-1. **Khảo sát:** xác định owner, caller, dữ liệu, contract và side effect.
-2. **Đo baseline:** bổ sung test và metric cho hành vi hiện tại.
-3. **Tạo boundary:** đặt API ở package gốc hoặc Named Interface.
-4. **Adapter:** giữ entry point cũ và delegate sang module mới.
-5. **Chuyển implementation:** di chuyển logic, repository và policy theo từng phần.
-6. **Chuyển caller:** cập nhật từng consumer và xác nhận bằng test.
-7. **Chuyển data ownership:** bảo đảm một writer và schema tương thích.
-8. **Bảo vệ dependency:** thêm allowedDependencies và ApplicationModules.verify().
-9. **Triển khai/quan sát:** rollout từng bước, theo dõi metric và log.
-10. **Dọn legacy:** chỉ xóa facade, code và schema cũ khi không còn caller và rollback window đã kết thúc.
+1. **Survey:** identify owners, callers, data, contracts, and side effects.
+2. **Measure baseline:** add tests and metrics for current behavior.
+3. **Establish boundary:** place the API in the root package or a Named Interface.
+4. **Adapter:** keep legacy entry points and delegate to the new module.
+5. **Move implementation:** move logic, repositories, and policies incrementally.
+6. **Migrate callers:** update each consumer and confirm with tests.
+7. **Transfer data ownership:** enforce single-writer and compatible schemas.
+8. **Protect dependencies:** add `allowedDependencies` and `ApplicationModules.verify()`.
+9. **Deploy/observe:** roll out incrementally, monitoring metrics and logs.
+10. **Clean up legacy:** remove legacy facades, code, and schemas only after zero callers remain and the rollback window has closed.
 
-Lặp lại vòng này cho module tiếp theo. Sau mỗi lát cắt, cập nhật dependency map để nhóm nhìn thấy coupling còn lại và chọn bước kế tiếp dựa trên dữ liệu thực tế.
+Repeat this loop for the next module. After each slice, update the dependency map so the team sees remaining coupling and picks the next step based on real evidence.
 
-## 18. Checklist giữ hệ thống hoạt động trong quá trình modular hóa
+## 18. Checklist for keeping the system running during modularization
 
-- [ ] Có baseline về hành vi, caller, dữ liệu và metric của capability được chọn.
-- [ ] Lát cắt có ranh giới nghiệp vụ rõ và đủ nhỏ để review.
-- [ ] API module mới thể hiện capability thay vì lộ implementation.
-- [ ] Có facade/adapter giữ contract cũ khi caller chưa chuyển hết.
-- [ ] Caller được chuyển theo từng nhóm và có kiểm chứng sau mỗi lần chuyển.
-- [ ] Một module chịu trách nhiệm ghi dữ liệu cho nghiệp vụ tại một thời điểm.
-- [ ] Không có dual write không được kiểm soát.
-- [ ] Schema migration theo hướng tương thích ngược.
-- [ ] Transaction boundary và consistency semantics được xác định rõ.
-- [ ] Event chỉ dùng cho sự thật đã xảy ra và consumer độc lập.
-- [ ] Architecture test bảo vệ dependency và encapsulation.
-- [ ] Integration/context test xác nhận dữ liệu và bean runtime.
-- [ ] Metric, log và correlation ID đủ để phát hiện lỗi.
-- [ ] Có rollback plan cho code, cấu hình và dữ liệu.
-- [ ] Chỉ loại bỏ facade/schema cũ khi đã có bằng chứng không còn sử dụng.
+- [ ] Baseline exists for behavior, callers, data, and metrics of the selected capability.
+- [ ] Slice has a clear business boundary and is small enough to review.
+- [ ] New module API expresses capability rather than exposing implementation.
+- [ ] Facade/adapter preserves legacy contracts while callers are still migrating.
+- [ ] Callers migrate in groups with verification after each transition.
+- [ ] A single module owns data writes for the capability at any given time.
+- [ ] No uncontrolled dual writes exist.
+- [ ] Schema migrations are backward-compatible.
+- [ ] Transaction boundaries and consistency semantics are clearly defined.
+- [ ] Events are used only for facts that happened and independent consumers.
+- [ ] Architecture tests protect dependencies and encapsulation.
+- [ ] Integration/context tests confirm runtime data and bean wiring.
+- [ ] Metrics, logs, and correlation IDs are sufficient to detect faults.
+- [ ] Rollback plan exists for code, configuration, and data.
+- [ ] Legacy facades/schemas are removed only after evidence of zero usage.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Giữ hệ thống chạy được trong từng bước là điều kiện cốt lõi khi modular hóa legacy. Hãy bắt đầu bằng baseline có thể quan sát, chọn một capability nghiệp vụ, tạo API module rõ ràng và giữ facade tương thích để caller cũ tiếp tục hoạt động. Sau đó chuyển implementation, caller và quyền sở hữu dữ liệu theo từng bước có thể kiểm thử và triển khai độc lập.
+Keeping the system running at every step is a core requirement when modularizing legacy applications. Start with an observable baseline, pick one business capability, create a clear module API, and keep a compatibility facade so legacy callers keep working. Then shift implementations, callers, and data ownership in independently testable and deployable increments.
 
-Không để hai module cùng ghi một nghiệp vụ, không thay đổi transaction semantics ngoài chủ đích và không dùng event để thay thế command cần kết quả ngay. Mỗi bước cần architecture test, integration test, metric và rollback plan. Khi một ranh giới đã ổn định, dùng ApplicationModules.verify() để bảo vệ nó trong CI; chỉ xóa adapter và schema cũ sau khi đã xác nhận không còn caller. Cách chuyển đổi này cho phép ứng dụng tiếp tục phục vụ trong khi cấu trúc bên trong dần trở thành modular monolith có ranh giới rõ ràng.
+Do not let two modules write the same business domain, do not alter transaction semantics unintentionally, and do not use events to replace commands requiring immediate results. Every step needs architecture tests, integration tests, metrics, and a rollback plan. Once a boundary stabilizes, use `ApplicationModules.verify()` to protect it in CI; delete legacy adapters and schemas only after confirming zero remaining callers. This transition approach keeps the application serving users while its internals gradually evolve into a modular monolith with clear boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

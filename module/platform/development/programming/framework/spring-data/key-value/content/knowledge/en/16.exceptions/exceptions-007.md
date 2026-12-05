@@ -1,57 +1,57 @@
-# Kiểm tra hợp lệ, thông báo lỗi và ranh giới xử lý ở tầng dịch vụ
+# Validation, Error Messages, and Service-Layer Handling Boundaries
 
-Trong module **SPRING_DATA_KEY_VALUE**, ứng dụng làm việc với entity thông qua keyspace, ID, `KeyValueTemplate` và repository. Dù Map adapter giúp lưu và đọc dữ liệu đơn giản trong bộ nhớ, ứng dụng vẫn phải xác thực dữ liệu đầu vào, bảo vệ các quy tắc nghiệp vụ và xử lý lỗi phát sinh khi truy cập kho lưu trữ.
+In the **SPRING_DATA_KEY_VALUE** module, applications work with entities through keyspaces, IDs, `KeyValueTemplate`, and repositories. Even though the Map adapter makes storing and reading data in memory simple, applications still need to validate input data, enforce business rules, and handle errors occurring during store access.
 
-Một thiết kế dễ kiểm soát đặt mỗi loại trách nhiệm ở đúng ranh giới: API kiểm tra cấu trúc dữ liệu nhận vào, tầng domain/service bảo vệ quy tắc nghiệp vụ, repository thực hiện thao tác lưu trữ, còn tầng API chuyển lỗi thành thông báo phù hợp với người gọi. Nhờ đó, lỗi có ý nghĩa rõ ràng, không làm lộ chi tiết nội bộ và không khiến service phụ thuộc vào cách một adapter cụ thể triển khai Map.
+A maintainable design places each responsibility at the right boundary: the API validates incoming data structure, the domain/service layer enforces business rules, the repository executes storage operations, and the API layer translates errors into appropriate caller messages. As a result, errors carry clear meaning, avoid leaking internal details, and prevent services from depending on how a particular adapter implements its Map.
 
-## 1. Phân tầng kiểm tra hợp lệ và xử lý lỗi
+## 1. Layering Validation and Error Handling
 
-Một request đi qua nhiều lớp trước khi dữ liệu được lưu. Mỗi lớp nên chịu trách nhiệm cho một nhóm kiểm tra:
+A request passes through multiple layers before data is persisted. Each layer should own a specific set of checks:
 
 ```mermaid
 flowchart TD
-    A[HTTP request / input] --> B[Controller: cấu trúc và định dạng]
-    B -->|Hợp lệ| C[Service: quy tắc nghiệp vụ]
-    B -->|Sai đầu vào| X[400 Bad Request]
-    C -->|Hợp lệ| D[Repository / KeyValueTemplate]
-    C -->|Sai quy tắc| Y[Domain exception]
-    D -->|Thành công| E[Response]
-    D -->|Lỗi lưu trữ| Z[Infrastructure exception]
+    A[HTTP request / input] --> B[Controller: structure and format]
+    B -->|Valid| C[Service: business rules]
+    B -->|Invalid input| X[400 Bad Request]
+    C -->|Valid| D[Repository / KeyValueTemplate]
+    C -->|Rule violation| Y[Domain exception]
+    D -->|Success| E[Response]
+    D -->|Storage error| Z[Infrastructure exception]
     Y --> H[Exception handler]
     Z --> H
-    H --> I[Thông báo lỗi phù hợp]
+    H --> I[Appropriate error message]
 ```
 
-| Ranh giới | Trách nhiệm | Ví dụ |
+| Boundary | Responsibility | Example |
 |---|---|---|
-| Controller/API | Kiểm tra định dạng, trường bắt buộc, giới hạn request | ID không rỗng, email đúng định dạng |
-| Domain/Service | Bảo vệ quy tắc nghiệp vụ và trạng thái hợp lệ | Không cho sửa một khách hàng không tồn tại |
-| Repository/Adapter | Thực hiện thao tác lưu, đọc, xóa và báo lỗi truy cập | Lỗi khi adapter/backend không thể hoàn tất thao tác |
-| API exception handler | Ánh xạ exception thành mã HTTP và payload an toàn | 404 cho tài nguyên không tồn tại |
+| Controller/API | Validate format, required fields, request limits | Non-blank ID, valid email format |
+| Domain/Service | Enforce business rules and valid state | Disallow updating a non-existent customer |
+| Repository/Adapter | Execute save, read, delete operations and report access errors | Error when the adapter/backend cannot complete an operation |
+| API exception handler | Map exceptions to HTTP status codes and safe payloads | 404 for a non-existent resource |
 
-Không nên đặt toàn bộ kiểm tra vào controller. Service cũng có thể được gọi từ scheduler, message consumer hoặc test mà không đi qua HTTP; vì vậy các quy tắc nghiệp vụ quan trọng phải được bảo vệ ở service/domain.
+Do not place all validation inside the controller. Services can also be invoked by schedulers, message consumers, or tests without going through HTTP; therefore, critical business rules must be guarded in the service/domain layer.
 
-## 2. Phân biệt validation đầu vào với quy tắc nghiệp vụ
+## 2. Distinguishing Input Validation from Business Rules
 
-Validation đầu vào kiểm tra request có đúng hình dạng và định dạng mà API chấp nhận hay không. Ví dụ:
+Input validation checks whether the request has the shape and format accepted by the API. For example:
 
-- ID không được để trống.
-- Tên không được vượt quá độ dài cho phép.
-- Email phải có định dạng hợp lệ.
-- Số lượng phải nằm trong miền giá trị được chấp nhận.
+- The ID must not be blank.
+- The name must not exceed the allowed length.
+- The email must have a valid format.
+- Quantities must fall within an accepted value range.
 
-Quy tắc nghiệp vụ kiểm tra một hành động có hợp lệ trong trạng thái hiện tại của hệ thống hay không. Ví dụ:
+Business rules check whether an action is valid in the system's current state. For example:
 
-- Không cho cập nhật một khách hàng không tồn tại.
-- Không cho đổi ID của entity sau khi đã tạo.
-- Chỉ cho phép chuyển trạng thái theo các bước nghiệp vụ đã định nghĩa.
-- Một thao tác không được làm mất dữ liệu đang được tham chiếu bởi quy tắc nghiệp vụ.
+- Disallow updating a customer that does not exist.
+- Disallow changing an entity's ID after creation.
+- Allow state transitions only along defined business steps.
+- An operation must not delete data still referenced by business rules.
 
-Một request có thể đúng định dạng nhưng vẫn vi phạm quy tắc nghiệp vụ. Ngược lại, một quy tắc nghiệp vụ không nên phụ thuộc hoàn toàn vào annotation của DTO vì service có thể được gọi từ nhiều nguồn khác nhau.
+A request may be syntactically valid yet violate a business rule. Conversely, a business rule should not rely solely on DTO annotations because the service may be called from many different entry points.
 
-## 3. Kiểm tra request bằng Bean Validation
+## 3. Validating Requests with Bean Validation
 
-Với API Spring MVC, có thể dùng Jakarta Bean Validation để khai báo các ràng buộc trên DTO. Controller cần kích hoạt validation bằng `@Valid` (hoặc cơ chế tương ứng với loại tham số và phiên bản Spring đang dùng).
+In Spring MVC APIs, you can use Jakarta Bean Validation to declare constraints on DTOs. The controller must trigger validation with `@Valid` (or the equivalent mechanism for the parameter type and Spring version in use).
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -66,7 +66,7 @@ public record CreateCustomerRequest(
 }
 ```
 
-Controller nhận DTO đã được kiểm tra:
+The controller receives the validated DTO:
 
 ```java
 @RestController
@@ -93,11 +93,11 @@ public class CustomerController {
 }
 ```
 
-Khi request vi phạm constraint, Spring MVC có thể từ chối trước khi gọi service và ném lỗi validation như `MethodArgumentNotValidException`. Cần có implementation Bean Validation trên classpath để các annotation được thực thi. Chỉ viết `@NotBlank` trên DTO mà không kích hoạt validation thì chưa đủ.
+When a request violates a constraint, Spring MVC can reject it before calling the service and throw a validation error such as `MethodArgumentNotValidException`. A Bean Validation implementation must be present on the classpath for the annotations to execute. Merely putting `@NotBlank` on a DTO without enabling validation is not enough.
 
-## 4. Bảo vệ invariant trong domain và service
+## 4. Protecting Invariants in the Domain and Service
 
-Entity hoặc domain factory nên bảo vệ các điều kiện luôn phải đúng, kể cả khi đối tượng được tạo từ một luồng không đi qua HTTP.
+Entities or domain factories should guard conditions that must always hold, even when objects are created outside HTTP flows.
 
 ```java
 public record CreateCustomerCommand(
@@ -115,7 +115,7 @@ public class InvalidCustomerException extends RuntimeException {
 }
 ```
 
-Service kiểm tra dữ liệu trước khi lưu:
+The service validates data before saving:
 
 ```java
 @Service
@@ -129,13 +129,13 @@ public class CustomerService {
 
     public Customer create(CreateCustomerCommand command) {
         if (command == null) {
-            throw new InvalidCustomerException("Thông tin khách hàng không hợp lệ");
+            throw new InvalidCustomerException("Invalid customer information");
         }
         if (command.id() == null || command.id().isBlank()) {
-            throw new InvalidCustomerException("ID khách hàng không được để trống");
+            throw new InvalidCustomerException("Customer ID must not be blank");
         }
         if (command.name() == null || command.name().isBlank()) {
-            throw new InvalidCustomerException("Tên khách hàng không được để trống");
+            throw new InvalidCustomerException("Customer name must not be blank");
         }
 
         Customer customer = new Customer(
@@ -154,17 +154,17 @@ public class CustomerService {
 }
 ```
 
-Ví dụ minh họa vị trí kiểm tra ở service; trong ứng dụng thực tế, có thể gom các điều kiện vào domain factory hoặc validator để tránh lặp. Quy tắc cần được đặt tại nơi có đủ thông tin để đánh giá và không nên bị bỏ qua khi có đường gọi khác controller.
+The example illustrates placing checks in the service; in real applications, conditions can be consolidated into a domain factory or validator to avoid duplication. Rules should live where sufficient information exists to evaluate them and must not be bypassed by non-controller call paths.
 
-## 5. Định nghĩa exception theo ý nghĩa nghiệp vụ
+## 5. Defining Exceptions with Business Meaning
 
-Không nên dùng một exception chung cho mọi trường hợp. Exception có tên rõ ràng giúp tầng gọi phân biệt lỗi và quyết định cách phản hồi.
+Do not use one generic exception for every situation. Clearly named exceptions help callers distinguish failures and decide how to respond.
 
 ```java
 public class CustomerNotFoundException extends RuntimeException {
 
     public CustomerNotFoundException(String id) {
-        super("Không tìm thấy khách hàng với ID: " + id);
+        super("Customer not found with ID: " + id);
     }
 }
 
@@ -183,22 +183,22 @@ public class CustomerStoreException extends RuntimeException {
 }
 ```
 
-Các nhóm lỗi thường gặp:
+Common error categories:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Example | How to Handle |
 |---|---|---|
-| Validation | ID rỗng, email sai định dạng | Trả lỗi đầu vào có thể sửa |
-| Domain | Chuyển trạng thái không hợp lệ | Từ chối hành động và giải thích quy tắc |
-| Not found | Không có entity theo ID | Trả 404 ở API hoặc kết quả tương ứng ở giao thức khác |
-| Conflict | Trạng thái hiện tại xung đột với yêu cầu | Trả 409 nếu dùng HTTP |
-| Storage/infrastructure | Adapter hoặc backend phát sinh lỗi truy cập | Ghi log nội bộ, trả lỗi máy chủ phù hợp |
-| Unexpected | Lỗi không dự kiến | Xử lý ở handler cuối cùng, không lộ chi tiết nội bộ |
+| Validation | Blank ID, malformed email | Return a correctable input error |
+| Domain | Invalid state transition | Reject the action and explain the rule |
+| Not found | No entity for the given ID | Return 404 in an API or equivalent outcome in other protocols |
+| Conflict | Current state conflicts with request | Return 409 when using HTTP |
+| Storage/infrastructure | Adapter or backend throws an access error | Log internally and return an appropriate server error |
+| Unexpected | Unforeseen error | Handle in a fallback handler without leaking internal details |
 
-Tên exception nên phản ánh điều kiện thực tế. Không dùng `CustomerConflictException` chỉ vì `save` nhận một ID đã tồn tại nếu adapter có ngữ nghĩa upsert/ghi đè; phải xác định rõ quy tắc của ứng dụng và kiểm soát nó ở đúng tầng.
+Exception names should reflect the actual condition. Do not throw `CustomerConflictException` merely because `save` receives an existing ID if the adapter has upsert/overwrite semantics; define the application's rule explicitly and enforce it in the right layer.
 
-## 6. Xử lý trường hợp không tìm thấy entity
+## 6. Handling Missing Entities
 
-Các phương thức như `findById` trả về `Optional<T>`. Service nên quyết định rõ trường hợp không có dữ liệu là kết quả rỗng bình thường hay lỗi nghiệp vụ.
+Methods like `findById` return `Optional<T>`. The service should clearly decide whether missing data is a normal empty result or a business error.
 
 ```java
 public Customer getRequired(String id) {
@@ -207,38 +207,38 @@ public Customer getRequired(String id) {
 }
 ```
 
-Với API chi tiết một khách hàng, không tìm thấy thường được ánh xạ thành HTTP 404. Với một truy vấn tìm kiếm danh sách, kết quả rỗng thường là hợp lệ và không cần ném exception.
+For a single-customer detail API, not found is typically mapped to HTTP 404. For a list search query, an empty result is normally valid and should not throw an exception.
 
-Không nên dùng exception cho mọi kết quả rỗng. Chọn cách biểu diễn dựa trên ý nghĩa nghiệp vụ: “không có kết quả tìm kiếm” khác với “yêu cầu cập nhật một tài nguyên không tồn tại”.
+Do not throw an exception for every empty result. Choose the representation based on business meaning: "no search results" differs from "request to update a non-existent resource."
 
-## 7. Lưu ý đặc biệt với ID và ngữ nghĩa save của KeyValue
+## 7. Special Considerations for IDs and KeyValue `save` Semantics
 
-Trong kho key-value, cặp keyspace và ID xác định vị trí của entity. Với Map-backed storage, lưu một entity mới có cùng keyspace và ID với entry đang có thường có ngữ nghĩa thay thế giá trị tại khóa đó. Không nên mặc định adapter cung cấp ràng buộc unique hoặc từ chối bản ghi trùng như một cơ sở dữ liệu quan hệ.
+In a key-value store, the keyspace and ID pair identifies the entity's location. With Map-backed storage, saving a new entity with the same keyspace and ID as an existing entry usually has replacement semantics at that key. Do not assume the adapter provides unique constraints or rejects duplicate records like a relational database.
 
-Nếu nghiệp vụ yêu cầu ID chưa được sử dụng, có thể kiểm tra trước khi lưu:
+If business rules require the ID to be unused, you can check before saving:
 
 ```java
 if (customerRepository.existsById(command.id())) {
-    throw new CustomerConflictException("ID khách hàng đã được sử dụng");
+    throw new CustomerConflictException("Customer ID is already in use");
 }
 
 return customerRepository.save(customer);
 ```
 
-Kiểm tra trên giúp phản hồi rõ trong luồng đơn giản, nhưng không bảo đảm duy nhất khi nhiều thread hoặc nhiều instance cùng tạo dữ liệu. Hai request có thể cùng kiểm tra “chưa tồn tại” rồi cùng ghi. Với Map adapter, `existsById` và `save` là hai thao tác riêng, không tạo thành một thao tác nguyên tử.
+This check yields a clear response in simple flows, but does not guarantee uniqueness when multiple threads or multiple instances create data concurrently. Two requests can both observe "does not exist" and then both write. With the Map adapter, `existsById` and `save` are two separate operations and do not form a single atomic operation.
 
-Nếu tính duy nhất là yêu cầu quan trọng, cần một cơ chế cấp ID hoặc kiểm soát ghi nguyên tử phù hợp với backend. Không dựa vào cặp lệnh kiểm tra rồi lưu để thay thế unique constraint hay transaction của một kho dữ liệu có hỗ trợ.
+If uniqueness is a strict requirement, you need an ID issuance mechanism or atomic conditional write suited to the backend. Do not rely on a check-then-save pair to replace a unique constraint or transaction from a supporting datastore.
 
-## 8. Ranh giới giữa Service và Repository
+## 8. Boundary Between Service and Repository
 
-Repository nên tập trung vào thao tác dữ liệu: tìm theo ID, lưu, xóa và các truy vấn được hỗ trợ. Service điều phối nghiệp vụ và quyết định khi nào thao tác repository được thực hiện.
+The repository should focus on data operations: finding by ID, saving, deleting, and supported queries. The service coordinates business logic and decides when repository operations run.
 
-Ví dụ cập nhật khách hàng:
+Example updating a customer:
 
 ```java
 public Customer rename(String id, String newName) {
     if (newName == null || newName.isBlank()) {
-        throw new InvalidCustomerException("Tên mới không được để trống");
+        throw new InvalidCustomerException("New name must not be blank");
     }
 
     Customer current = customerRepository.findById(id)
@@ -249,15 +249,15 @@ public Customer rename(String id, String newName) {
 }
 ```
 
-Service đảm bảo entity tồn tại và tên mới hợp lệ trước khi gọi `save`. Repository không nên tự quyết định thông báo API hoặc chuyển lỗi thành HTTP response.
+The service ensures the entity exists and the new name is valid before calling `save`. The repository should not decide API messages or convert errors into HTTP responses.
 
-Nếu một quy trình nghiệp vụ gồm nhiều thao tác repository, service là nơi điều phối. Tuy nhiên, không giả định việc đặt nhiều lệnh trong một method tự tạo transaction có rollback trên Map adapter. Transaction chỉ có ý nghĩa khi backend và transaction manager thực sự hỗ trợ bảo đảm tương ứng.
+When a business workflow comprises multiple repository operations, the service coordinates them. However, do not assume placing multiple calls inside one method automatically creates a transaction with rollback on the Map adapter. Transactions are meaningful only when the backend and transaction manager actually support the corresponding guarantees.
 
-## 9. Xử lý lỗi lưu trữ tại ranh giới service
+## 9. Handling Storage Errors at the Service Boundary
 
-Lỗi truy cập adapter/backend khác với lỗi validation và lỗi nghiệp vụ. Ví dụ, backend ngoài tiến trình có thể mất kết nối hoặc từ chối thao tác. Service có thể chuyển một exception hạ tầng đã biết thành exception của ứng dụng để tầng API không phụ thuộc vào loại backend.
+Adapter/backend access errors differ from validation and business errors. For instance, an out-of-process backend may lose its connection or reject an operation. The service can translate a known infrastructure exception into an application exception so the API layer does not depend on the backend type.
 
-Spring có hệ exception `DataAccessException` cho lỗi truy cập dữ liệu. Chỉ bắt loại này khi adapter hoặc lớp truy cập thực tế có chuyển lỗi sang hệ exception đó:
+Spring provides the `DataAccessException` hierarchy for data access errors. Catch this type only when the adapter or access layer actually translates errors into that hierarchy:
 
 ```java
 public Customer save(Customer customer) {
@@ -265,19 +265,19 @@ public Customer save(Customer customer) {
         return customerRepository.save(customer);
     } catch (DataAccessException ex) {
         throw new CustomerStoreException(
-                "Không thể lưu thông tin khách hàng", ex
+                "Unable to save customer information", ex
         );
     }
 }
 ```
 
-Không phải mọi lỗi của mọi KeyValueAdapter đều chắc chắn được chuyển thành cùng một subtype `DataAccessException`. Một adapter tùy chỉnh có thể phát exception riêng. Hãy kiểm tra hợp đồng adapter và chỉ chuyển đổi các lỗi đã hiểu rõ.
+Not every error from every `KeyValueAdapter` is guaranteed to be converted into the same `DataAccessException` subtype. A custom adapter may throw its own exceptions. Check the adapter contract and translate only well-understood errors.
 
-Tránh viết `catch (RuntimeException)` quanh toàn bộ service rồi biến mọi lỗi thành `CustomerStoreException`. Cách đó có thể che giấu `InvalidCustomerException`, `CustomerNotFoundException`, lỗi lập trình hoặc lỗi cấu hình. Nếu cần xử lý lỗi backend riêng, bắt loại cụ thể và giữ nguyên nguyên nhân (`cause`) để log/chẩn đoán.
+Avoid wrapping the whole service in `catch (RuntimeException)` and turning every error into `CustomerStoreException`. That can mask `InvalidCustomerException`, `CustomerNotFoundException`, programming bugs, or configuration errors. When handling backend-specific errors, catch the specific type and preserve the original `cause` for logging and diagnostics.
 
-## 10. Ánh xạ exception thành thông báo HTTP
+## 10. Mapping Exceptions to HTTP Responses
 
-Với ứng dụng REST, `@RestControllerAdvice` là nơi tập trung ánh xạ exception sang status và payload. Ví dụ:
+In REST applications, `@RestControllerAdvice` centralizes mapping exceptions to statuses and payloads. For example:
 
 ```java
 public record ApiError(String code, String message) {
@@ -313,35 +313,35 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ApiError(
                         "CUSTOMER_STORE_ERROR",
-                        "Không thể hoàn tất thao tác lúc này"
+                        "Unable to complete operation at this time"
                 ));
     }
 }
 ```
 
-Đây là ví dụ ánh xạ các exception nghiệp vụ đã định nghĩa. Trong ứng dụng thực tế, cần bổ sung handler cho lỗi Bean Validation, lỗi không tìm thấy chung và lỗi bất ngờ; đồng thời thống nhất cấu trúc response với API contract.
+This example maps the defined business exceptions. In production applications, add handlers for Bean Validation errors, general not-found errors, and unexpected failures, while keeping response structures aligned with the API contract.
 
-Không trả stack trace, tên class nội bộ, nội dung exception từ driver hoặc thông tin cấu hình adapter cho client. Thông tin kỹ thuật chi tiết nên được ghi vào log có kiểm soát ở phía server.
+Do not return stack traces, internal class names, driver exception messages, or adapter configuration details to clients. Detailed technical information should go into controlled server-side logs.
 
-## 11. Thông báo lỗi nên hữu ích và an toàn
+## 11. Error Messages Should Be Helpful and Safe
 
-Thông báo lỗi tốt cần nói cho người gọi biết điều gì đã xảy ra và có thể sửa gì, trong khi tránh tiết lộ dữ liệu nhạy cảm.
+A good error message tells callers what happened and what can be fixed, while avoiding disclosing sensitive data.
 
-Ví dụ:
+Example:
 
-| Tình huống | Thông báo phù hợp | Tránh |
+| Situation | Appropriate Message | Avoid |
 |---|---|---|
-| ID rỗng | `ID khách hàng không được để trống` | Trả stack trace validation |
-| Tên quá dài | `Tên khách hàng không được vượt quá 100 ký tự` | Trả toàn bộ object request |
-| Không tìm thấy | `Không tìm thấy khách hàng` | Lộ đường dẫn file hoặc cấu trúc Map nội bộ |
-| Xung đột nghiệp vụ | `ID khách hàng đã được sử dụng` | Khẳng định có unique constraint nếu backend không bảo đảm |
-| Lỗi adapter | `Không thể hoàn tất thao tác lúc này` | Trả thông tin host, credential hoặc exception driver |
+| Blank ID | `Customer ID must not be blank` | Returning validation stack traces |
+| Name too long | `Customer name must not exceed 100 characters` | Returning the entire request object |
+| Not found | `Customer not found` | Exposing file paths or internal Map structure |
+| Business conflict | `Customer ID is already in use` | Claiming a unique constraint exists if the backend does not enforce one |
+| Adapter error | `Unable to complete operation at this time` | Returning host details, credentials, or driver exceptions |
 
-Với lỗi validation nhiều field, có thể trả danh sách lỗi theo field như `field`, `code` và `message`. Không đưa giá trị nhạy cảm của field vào response hoặc log nếu không cần thiết.
+For multi-field validation errors, you can return a list of field errors such as `field`, `code`, and `message`. Do not include sensitive field values in responses or logs unless necessary.
 
-## 12. Không nuốt lỗi và không dùng giá trị mặc định để che lỗi
+## 12. Do Not Swallow Errors or Mask Them with Default Values
 
-Các mẫu xử lý sau dễ gây lỗi khó phát hiện:
+The following pattern leads to hard-to-detect bugs:
 
 ```java
 try {
@@ -351,9 +351,9 @@ try {
 }
 ```
 
-Đoạn mã trên trả về entity như thể đã lưu thành công dù thao tác thất bại. Tầng gọi không thể biết dữ liệu chưa được ghi.
+This snippet returns the entity as though the save succeeded even though the operation failed. Callers have no way to know the data was never persisted.
 
-Một cách xử lý rõ ràng hơn là log ở đúng ranh giới, chuyển đổi exception đã biết hoặc để exception truyền lên handler phù hợp:
+A clearer approach is to log at the appropriate boundary, translate known exceptions, or let exceptions propagate to the proper handler:
 
 ```java
 try {
@@ -361,26 +361,26 @@ try {
 } catch (DataAccessException ex) {
     log.error("Failed to save customer with id {}", customer.getId(), ex);
     throw new CustomerStoreException(
-            "Không thể lưu thông tin khách hàng", ex
+            "Unable to save customer information", ex
     );
 }
 ```
 
-Không ghi log cùng một exception ở mọi lớp. Hãy chọn một ranh giới chịu trách nhiệm ghi log đầy đủ, tránh tạo nhiều bản log trùng lặp cho cùng lỗi.
+Do not log the exact same exception at every layer. Choose one boundary responsible for thorough logging to avoid duplicate log entries for the same failure.
 
-## 13. Kiểm thử validation và ranh giới lỗi
+## 13. Testing Validation and Error Boundaries
 
-Nên chia kiểm thử theo lớp:
+Tests should be structured by layer:
 
-| Loại test | Nội dung cần xác minh |
+| Test Type | What to Verify |
 |---|---|
-| Unit test DTO/validator | Dữ liệu sai định dạng bị từ chối |
-| Unit test service | Quy tắc nghiệp vụ được áp dụng; repository không bị gọi khi input sai |
-| Unit test service lỗi dữ liệu | Không tìm thấy và lỗi lưu trữ được biểu diễn đúng |
-| Web/API test | Exception được ánh xạ thành status và payload đúng |
-| Adapter integration test | Hành vi thật của Map adapter với ID, keyspace và thao tác lưu/xóa |
+| DTO/validator unit test | Malformed data is rejected |
+| Service unit test | Business rules are enforced; repository is not called on invalid input |
+| Service data-error unit test | Not-found and storage errors are represented properly |
+| Web/API test | Exceptions map to the right HTTP status and payload |
+| Adapter integration test | Real Map adapter behavior with IDs, keyspaces, and save/delete operations |
 
-Ví dụ kiểm thử service không gọi repository khi ID rỗng:
+Example testing that the service does not invoke the repository when the ID is blank:
 
 ```java
 @Test
@@ -398,7 +398,7 @@ void rejectsBlankIdBeforeSaving() {
 }
 ```
 
-Ví dụ kiểm thử trường hợp không tìm thấy:
+Example testing the not-found case:
 
 ```java
 @Test
@@ -410,33 +410,33 @@ void throwsNotFoundWhenCustomerDoesNotExist() {
 }
 ```
 
-Với Map adapter, nên kiểm thử riêng ngữ nghĩa lưu hai entity có cùng ID trong cùng keyspace, lưu cùng ID ở hai keyspace khác nhau và việc dữ liệu tồn tại theo vòng đời adapter. Những kiểm thử này giúp xác định chính xác điều gì do adapter bảo đảm và điều gì phải do service kiểm soát.
+With the Map adapter, also test the semantics of saving two entities with the same ID in the same keyspace, saving the same ID across two different keyspaces, and data persistence across the adapter lifecycle. These tests clarify exactly what the adapter guarantees versus what the service must enforce.
 
-## 14. Giới hạn của Map adapter cần phản ánh trong xử lý lỗi
+## 14. Map Adapter Limitations That Error Handling Must Reflect
 
-Map-backed storage phù hợp với dữ liệu nhỏ, tạm thời và có thể tạo lại. Nó không mặc nhiên cung cấp các ràng buộc hoặc bảo đảm thường gặp ở cơ sở dữ liệu:
+Map-backed storage suits small, transient, reconstructible data. It does not inherently provide constraints or guarantees commonly expected from databases:
 
-- Không tự tạo unique constraint cho thuộc tính nghiệp vụ như email.
-- Không tự tạo transaction nhiều bản ghi với rollback và isolation.
-- Không tự đồng bộ dữ liệu giữa nhiều instance ứng dụng.
-- Không tự lưu dữ liệu qua restart hoặc tạo backup.
-- Không tự giới hạn dung lượng hay loại bỏ dữ liệu hết hạn.
+- No automatic unique constraints on business attributes such as email.
+- No automatic multi-record transactions with rollback and isolation.
+- No automatic data synchronization across multiple application instances.
+- No automatic persistence across restarts or built-in backups.
+- No automatic capacity bounds or expiration of stale entries.
 
-Do đó, service không nên giả định backend sẽ phát hiện mọi vi phạm nghiệp vụ. Các invariant quan trọng phải được kiểm tra ở tầng domain/service và nếu cần bảo đảm nguyên tử, hãy chọn backend hỗ trợ cơ chế tương ứng. Với Map adapter, một số kiểm tra trước khi lưu chỉ mang tính phát hiện sớm, không thay thế khóa đồng bộ hoặc cơ chế uniqueness nguyên tử.
+Consequently, the service must not assume the backend will catch every business violation. Important invariants must be checked in the domain/service layer, and if atomic guarantees are needed, select a backend that supports the corresponding mechanism. With the Map adapter, pre-save checks only provide early detection and do not replace concurrency locks or atomic uniqueness mechanisms.
 
-## 15. Checklist thiết kế validation và exception boundary
+## 15. Validation and Exception Boundary Design Checklist
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Determine |
 |---|---|
-| Input có đúng định dạng không? | Constraint DTO và validation được kích hoạt |
-| Quy tắc nghiệp vụ nằm ở đâu? | Domain/service, không phụ thuộc riêng HTTP controller |
-| Entity có tồn tại không? | Chọn trả kết quả rỗng hay ném domain exception theo use case |
-| ID có thể bị ghi đè không? | Hiểu ngữ nghĩa keyspace + ID và quy tắc save của adapter |
-| Lỗi storage thuộc loại nào? | Xác minh exception thực tế do adapter phát ra hoặc được translate |
-| Service có nuốt lỗi không? | Chuyển đổi có chọn lọc và giữ nguyên cause |
-| API trả thông báo gì? | Mã lỗi, HTTP status và nội dung an toàn |
-| Có lộ chi tiết nội bộ không? | Không trả stack trace, credential hoặc cấu trúc backend |
-| Có cần transaction/uniqueness nguyên tử không? | Chọn backend và cơ chế phù hợp, không dựa vào Map mặc định |
-| Đã kiểm thử ranh giới chưa? | Test validation, domain, repository, adapter và API handler |
+| Is the input properly formatted? | DTO constraints and active validation |
+| Where do business rules live? | Domain/service, independent of HTTP controllers |
+| Does the entity exist? | Choose between returning empty or throwing a domain exception per use case |
+| Could the ID be overwritten? | Understand keyspace + ID semantics and adapter save rules |
+| What kind of storage error occurred? | Verify actual exceptions thrown or translated by the adapter |
+| Does the service swallow errors? | Translate selectively and preserve `cause` |
+| What message does the API return? | Safe error code, HTTP status, and message content |
+| Are internal details exposed? | Never return stack traces, credentials, or backend structure |
+| Are atomic transactions/uniqueness required? | Choose a suitable backend and mechanism; do not rely on default Map |
+| Have boundaries been tested? | Test validation, domain, repository, adapter, and API handler |
 
-Validation, xử lý exception và ranh giới service giúp ứng dụng Spring Data KeyValue kiểm soát dữ liệu trước khi lưu, phản hồi rõ ràng khi quy tắc nghiệp vụ bị vi phạm và cô lập chi tiết lỗi của adapter. Hãy để controller chịu trách nhiệm giao tiếp, service/domain chịu trách nhiệm nghiệp vụ, repository chịu trách nhiệm truy cập dữ liệu và exception handler chịu trách nhiệm tạo phản hồi. Với Map adapter, cần hiểu rõ giới hạn về uniqueness, transaction, đồng bộ và độ bền để không dựa vào những bảo đảm mà backend không cung cấp.
+Validation, exception handling, and service boundaries enable Spring Data KeyValue applications to verify data before saving, give clear feedback when business rules are violated, and isolate adapter error details. Keep the controller responsible for transport, the service/domain responsible for business rules, the repository responsible for data access, and the exception handler responsible for building responses. With the Map adapter, understand its limits regarding uniqueness, transactions, synchronization, and durability so you never rely on guarantees the backend does not provide.

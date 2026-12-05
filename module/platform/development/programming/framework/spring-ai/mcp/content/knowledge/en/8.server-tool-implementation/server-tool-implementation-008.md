@@ -1,12 +1,12 @@
-# Kiểm soát phạm vi quét annotation và tránh đăng ký trùng
+# Controlling Annotation Scanning Scope and Avoiding Duplicate Registrations
 
-> **Mục tiêu bài học:** Hiểu rõ các bước từ Java method gắn annotation đến MCP tool xuất hiện trong `tools/list`; chủ động giới hạn những công cụ được MCP Server công bố; nhận biết trùng lặp do nhiều đường đăng ký và kiểm thử để không lộ nhầm công cụ nội bộ. Người học có thể tổ chức `@Tool`, `ToolCallbackProvider` và cấu hình Spring AI theo nguyên tắc **chỉ công bố những gì được cho phép**.
+> **Lesson Objectives:** Understand every step from an annotated Java method to an MCP tool appearing in `tools/list`; actively restrict which tools an MCP Server exposes; identify duplicates caused by multiple registration paths; and write tests preventing accidental exposure of internal tools. Learners will be able to organize `@Tool`, `ToolCallbackProvider`, and Spring AI configuration around the principle of **publishing only what is permitted**.
 
-**Vị trí trong module:** Bài thuộc chương **Hiện thực và đăng ký công cụ phía server** của **SPRING_AI_MCP**. Model Context Protocol (MCP) cho phép ứng dụng AI dùng **tools**, **resources** và **prompts** qua hợp đồng chung. Trong Spring AI, `ChatClient` ở ứng dụng Host có thể dùng các công cụ do MCP Server công bố qua MCP Client. Bài này tập trung vào **điểm công bố tool ở Server**, trước khi bàn đến transport STDIO/HTTP, chọn tool phía Host và xử lý lỗi khi model gọi công cụ.
+**Position in Module:** This lesson belongs to the **Server-Side Tool Implementation and Registration** chapter of **SPRING_AI_MCP**. The Model Context Protocol (MCP) lets AI applications use **tools**, **resources**, and **prompts** via a unified contract. In Spring AI, `ChatClient` in the Host application can invoke tools published by an MCP Server through an MCP Client. This lesson focuses on **server-side tool publishing**, before covering STDIO/HTTP transports, Host-side tool selection, and error handling during model tool calls.
 
-## 1. Tình huống thực tế: một công cụ quản trị vô tình xuất hiện
+## 1. Real-World Scenario: An Admin Tool Appears Accidentally
 
-Giả sử MCP Server phục vụ trợ lý chăm sóc khách hàng có hai Java class:
+Suppose an MCP Server serving a customer support assistant has two Java classes:
 
 ```text
 OrderReadTools
@@ -18,98 +18,98 @@ OrderMaintenanceTools
   - purgeExpiredOrders()
 ```
 
-`OrderReadTools` dành cho AI hỗ trợ khách hàng. `OrderMaintenanceTools` chỉ dành cho tác vụ quản trị nội bộ. Nếu dự án dùng một cách đăng ký quét quá rộng hoặc xuất mọi bean chứa method được đánh dấu là tool, công cụ `purgeExpiredOrders` có thể xuất hiện trong `tools/list` dù không hề được dự kiến cho ứng dụng AI.
+`OrderReadTools` is meant for customer-support AI. `OrderMaintenanceTools` is strictly for internal administration tasks. If the project uses overly broad scanning or exports every bean containing tool-annotated methods, `purgeExpiredOrders` can show up in `tools/list` even though it was never intended for AI applications.
 
-Mặt khác, nếu cùng `getOrderStatus` được đăng ký **vừa qua một `ToolCallbackProvider`**, **vừa qua một cơ chế auto-discovery/annotation registration khác**, Server có thể có hai bản mô tả cùng tên. Tùy SDK, hậu quả có thể là lỗi khởi tạo, ghi đè âm thầm, định nghĩa tool không nhất quán hoặc Client nhận danh sách không như mong đợi.
+On the other hand, if the same `getOrderStatus` is registered **both through a `ToolCallbackProvider`** and **through another auto-discovery/annotation registration mechanism**, the Server can end up with two descriptors under the same name. Depending on the SDK, consequences include startup failures, silent overrides, inconsistent tool definitions, or Clients receiving unexpected catalogs.
 
-Hai mục tiêu của bài:
+Two goals of this lesson:
 
-1. **Không công bố nhầm:** Chỉ cho những method được phê duyệt vào danh sách MCP tools.
-2. **Không công bố trùng:** Mỗi tool name trong phạm vi một MCP Server có một định nghĩa và một đường xử lý rõ ràng.
+1. **No accidental exposure:** Only approved methods enter the MCP tool catalog.
+2. **No duplicate exposure:** Every tool name within an MCP Server has a single clear definition and execution path.
 
-Đây là yêu cầu kiến trúc và bảo mật; nó không đơn thuần là tránh lỗi “duplicate bean”.
+This is an architectural and security requirement—not merely avoiding a "duplicate bean" startup error.
 
-## 2. Phải phân biệt bốn tầng khám phá
+## 2. Four Discovery Layers Must Be Distinguished
 
-Từ mã nguồn Java đến MCP Client có nhiều bước, không phải mọi “scan” đều giống nhau.
+Between Java source code and an MCP Client there are multiple stages; not every "scan" is the same.
 
-| Tầng | Cơ chế tiêu biểu | Kết quả | Rủi ro khi hiểu sai |
+| Layer | Typical Mechanism | Result | Risk If Misunderstood |
 | --- | --- | --- | --- |
-| **Spring component scanning** | `@ComponentScan`, `@Service`, `@Component`, `@Configuration`, `@Bean` | Tạo Java bean trong `ApplicationContext`. | Nghĩ rằng bean nào có `@Tool` cũng tự động được MCP công bố. |
-| **Method/tool introspection** | `MethodToolCallbackProvider` hoặc cơ chế quét annotation của SDK tương ứng | Chuyển các method đã chọn thành tool callback/định nghĩa tool. | Quét nhầm method hoặc cùng method ở nhiều đường. |
-| **MCP Server registration** | Spring AI MCP Server integration/SDK nhận callback hoặc handler đã đăng ký | Có danh sách MCP tools thực tế Server có thể phục vụ. | Gộp nhiều provider trùng tên, hoặc lộ tool nội bộ. |
-| **MCP Client discovery** | `initialize`, `tools/list`; sau đó Host đăng ký callback cho `ChatClient` | Client biết tên, mô tả, input schema và metadata do Server công bố. | Tin rằng chỉ cần đăng ký Java bean là Client chắc chắn thấy tool. |
+| **Spring component scanning** | `@ComponentScan`, `@Service`, `@Component`, `@Configuration`, `@Bean` | Creates Java beans in `ApplicationContext`. | Assuming any bean with `@Tool` is automatically published to MCP. |
+| **Method/tool introspection** | `MethodToolCallbackProvider` or corresponding SDK annotation scanner | Converts selected methods into tool callbacks/tool definitions. | Scanning unintended methods or the same method across multiple paths. |
+| **MCP Server registration** | Spring AI MCP Server integration/SDK collects registered callbacks or handlers | Produces the actual MCP tool catalog the Server serves. | Merging providers with colliding names, or exposing internal tools. |
+| **MCP Client discovery** | `initialize`, `tools/list`; then Host registers callbacks on `ChatClient` | Client learns names, descriptions, input schemas, and Server-published metadata. | Believing registering a Java bean guarantees Clients see the tool. |
 
 ```mermaid
 flowchart TD
-    S["Spring ApplicationContext<br/>Beans đã được tạo"] --> P["Các đối tượng được chọn để tạo ToolCallback"]
-    P --> T["ToolCallbackProvider<br/>hoặc SDK handler"]
+    S["Spring ApplicationContext<br/>Created beans"] --> P["Objects selected to build ToolCallbacks"]
+    P --> T["ToolCallbackProvider<br/>or SDK handler"]
     T --> R["MCP Server registry"]
     R --> D["MCP tools/list"]
     D --> C["MCP Client / Spring AI Host"]
-    C --> H["ChatClient + allowlist của Host"]
-    X["Bean quản trị nội bộ"] -.->|"Không được chọn"| P
+    C --> H["ChatClient + Host allowlist"]
+    X["Internal admin bean"] -.->|"Not selected"| P
 ```
 
-**Điểm quan trọng:** Một bean do Spring quản lý chỉ có nghĩa nó tồn tại trong container. Spring component scan **không mặc định là danh sách MCP tools**. Cơ chế công bố `@Tool` chính xác phụ thuộc **Spring AI/MCP SDK và starter phiên bản đang dùng**: có phiên bản dùng `ToolCallbackProvider`, có adapter/quét annotation chuyên dụng. Cần kiểm tra pipeline thật thay vì suy luận từ sự tồn tại của bean.
+**Key point:** A Spring-managed bean only means it exists in the container. Spring component scanning **does not default to the MCP tool catalog**. The exact mechanism publishing `@Tool` depends on the **Spring AI/MCP SDK and starter versions in use**: some use `ToolCallbackProvider`, others use dedicated annotation scanners/adapters. Verify the real pipeline rather than inferring from bean existence.
 
-### 2.1. `@Tool` không phải `@Bean`
+### 2.1. `@Tool` Is Not `@Bean`
 
-Trong một tích hợp Spring AI phổ biến:
+In a common Spring AI integration:
 
-- `@Tool` trên **method** nói rằng method có thể được chuyển thành tool callback với metadata phù hợp.
-- `@ToolParam` mô tả tham số của tool.
-- `MethodToolCallbackProvider.builder().toolObjects(...)` chọn **đối tượng cụ thể** để duyệt các method được đánh dấu.
-- `ToolCallbackProvider` cho Spring AI hoặc MCP Server integration truy cập các callback đã tạo.
+- `@Tool` on a **method** indicates the method can be converted into a tool callback with matching metadata.
+- `@ToolParam` describes a tool parameter.
+- `MethodToolCallbackProvider.builder().toolObjects(...)` selects **specific objects** whose annotated methods are inspected.
+- `ToolCallbackProvider` gives Spring AI or MCP Server integration access to the constructed callbacks.
 
-Mã có `@Tool` nhưng chưa được đưa vào cơ chế provider/SDK tương ứng **không đủ** để khẳng định tool xuất hiện ở `tools/list`.
+Code carrying `@Tool` that has not been passed into the corresponding provider/SDK mechanism **is not enough** to guarantee the tool appears in `tools/list`.
 
-Ngược lại, một MCP Server SDK có thể có những annotation chuyên biệt cho MCP tool, resource hoặc prompt. Nếu dự án kết hợp cả `@Tool` của Spring AI và một đường handler annotation khác, cần xác nhận chúng **không cùng công bố một tên/tool**.
+Conversely, an MCP Server SDK may define dedicated annotations for MCP tools, resources, or prompts. If a project combines Spring AI `@Tool` with another annotation handler path, confirm they **do not both publish the same tool name**.
 
-## 3. Ranh giới công bố nên được thiết kế trước khi chọn cách scan
+## 3. Publishing Boundaries Should Be Designed Before Choosing Scanning
 
-Một lựa chọn đơn giản, rõ ràng là chia mã nguồn thành adapter được phép xuất và nghiệp vụ nội bộ:
+A simple, clear option is separating exportable adapters from internal business logic:
 
 ```text
 src/main/java/com/example/order/
   application/
-    OrderQueryService.java          # Không @Tool
-    OrderCommandService.java        # Không @Tool
+    OrderQueryService.java          # No @Tool
+    OrderCommandService.java        # No @Tool
   domain/
     Order.java
     OrderAccessPolicy.java
   mcp/
     publictools/
-      OrderReadTools.java           # @Tool cho phép công bố
+      OrderReadTools.java           # Allowed @Tool for publishing
     internal/
-      OrderMaintenanceJobs.java     # Không công bố MCP
+      OrderMaintenanceJobs.java     # Not published to MCP
     config/
       McpPublishedToolsConfiguration.java
   web/
     InternalAdminController.java
 ```
 
-Vị trí package giúp người đọc phân biệt mục đích, nhưng **chỉ chia package chưa đủ bảo mật** nếu SDK được cấu hình scan toàn bộ classpath. Hãy kết hợp tổ chức package với **allowlist đăng ký** và kiểm thử danh sách công cụ công bố thực tế.
+Package placement helps readers tell intent apart, yet **package separation alone is insufficient for security** if an SDK is configured to scan the entire classpath. Combine package organization with an **explicit registration allowlist** and tests asserting the actual published tool catalog.
 
-### 3.1. Quy tắc chọn công cụ được xuất
+### 3.1. Rules for Selecting Exported Tools
 
-Nên phân loại mọi tool tiềm năng:
+Categorize every candidate tool:
 
-| Nhóm | Ví dụ | Quyết định |
+| Category | Example | Decision |
 | --- | --- | --- |
-| **Đọc có kiểm soát** | Tra cứu trạng thái đơn hàng theo quyền. | Có thể công bố cho Host được phép. |
-| **Ghi có xác nhận** | Tạo ticket, cập nhật tùy chọn. | Chỉ công bố khi có chính sách phê duyệt, quyền và chống trùng phù hợp. |
-| **Quản trị hệ thống** | Xóa dữ liệu hàng loạt, di chuyển schema. | Không công bố cho trợ lý đại trà. |
-| **Debug/test** | Xóa cache, giả lập lỗi, dump cấu hình. | Không công bố trong production. |
-| **Hạ tầng nội bộ** | Thao tác mật khẩu/token, filesystem hoặc shell. | Không công bố nếu không có trường hợp sử dụng và biện pháp bảo vệ đặc biệt. |
+| **Controlled reads** | Looking up order status per permissions. | May be published to authorized Hosts. |
+| **Confirmed writes** | Creating tickets, updating preferences. | Publish only with proper approval policies, permissions, and deduplication. |
+| **System administration** | Bulk data deletion, schema migrations. | Do not expose to general assistants. |
+| **Debug/test** | Cache flush, fault injection, config dumps. | Never expose in production. |
+| **Internal infrastructure** | Password/token ops, filesystem, or shell access. | Do not expose without a specific use case and strong safeguards. |
 
-**Nguyên tắc:** Không phải tool nào có thể viết thành method Java cũng nên trở thành một phần của hợp đồng MCP.
+**Principle:** Not every operation writeable as a Java method belongs in the MCP contract.
 
-## 4. Mẫu đăng ký tường minh với Spring AI
+## 4. Explicit Registration Pattern with Spring AI
 
-Đây là mẫu kỹ thuật phù hợp với những phiên bản Spring AI có `@Tool` và `MethodToolCallbackProvider`. API package/starter có thể khác giữa các bản phát hành; khi làm dự án thật cần kiểm tra tài liệu của **phiên bản Spring AI và MCP Java SDK đã khóa**.
+This technical pattern fits Spring AI releases providing `@Tool` and `MethodToolCallbackProvider`. API packages/starters may vary across releases; in real projects, verify the docs of your **locked Spring AI and MCP Java SDK versions**.
 
-### 4.1. Lớp nghiệp vụ không phụ thuộc MCP
+### 4.1. Business Layer Independent of MCP
 
 ```java
 package com.example.order.application;
@@ -121,11 +121,11 @@ public interface OrderQueryService {
 }
 ```
 
-`OrderStatusView` và `VerifiedActor` là domain DTO/value object của dự án. `VerifiedActor` phải đến từ **ngữ cảnh xác thực tin cậy**, không phải một đối số do LLM tự sinh.
+`OrderStatusView` and `VerifiedActor` are project domain DTO/value objects. `VerifiedActor` must come from a **trusted authentication context**, not an LLM-generated argument.
 
-Ứng dụng có thể có thêm `OrderCommandService` cho các thao tác ghi, nhưng việc dùng nó ở controller nội bộ không có nghĩa phải đưa nó thành MCP tool.
+The application may also have `OrderCommandService` for write operations, but using it in internal controllers does not mean it should become an MCP tool.
 
-### 4.2. Chỉ đánh dấu method đã phê duyệt
+### 4.2. Annotate Only Approved Methods
 
 ```java
 package com.example.order.mcp.publictools;
@@ -149,10 +149,10 @@ public final class OrderReadTools {
 
     @Tool(
         name = "order_get_status",
-        description = "Tra cứu trạng thái đơn hàng mà người gọi được phép xem"
+        description = "Look up the status of an order the caller is permitted to view"
     )
     public OrderStatusView getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order ID")
             String orderId) {
         return orders.findVisibleOrder(
                 orderId,
@@ -161,9 +161,9 @@ public final class OrderReadTools {
 }
 ```
 
-Lớp `OrderReadTools` là **adapter MCP-facing**. Nó có một method `@Tool` được cố ý công bố. Nó không tự đọc database hay tự tin vào giá trị `userId` từ tool arguments. Việc lấy Actor từ request context, service account hay cơ chế ủy quyền phải được thiết kế tương ứng với **STDIO hoặc HTTP**; `VerifiedActorProvider` ở đây là abstraction cần hiện thực.
+`OrderReadTools` is an **MCP-facing adapter**. It intentionally exposes one `@Tool` method. It neither queries the database itself nor trusts a `userId` from tool arguments. Resolving the Actor from request context, service accounts, or delegation must match **STDIO or HTTP** appropriately; `VerifiedActorProvider` here is an abstraction to implement.
 
-### 4.3. Công bố một tập đối tượng được chỉ định rõ
+### 4.3. Publish an Explicitly Specified Set of Objects
 
 ```java
 package com.example.order.mcp.config;
@@ -195,13 +195,13 @@ public class McpPublishedToolsConfiguration {
 }
 ```
 
-Trong mẫu này, **chỉ `OrderReadTools`** được đưa vào builder. Không đưa cả `ApplicationContext` hoặc mọi bean theo package vào builder mà chưa có allowlist. Với các dòng Spring AI có MCP Server starter lấy `ToolCallbackProvider` từ context, provider trên có thể được công bố qua Server.
+In this pattern, **only `OrderReadTools`** is passed into the builder. Never feed the entire `ApplicationContext` or every bean in a package into the builder without an allowlist. In Spring AI versions whose MCP Server starter collects `ToolCallbackProvider` beans from the context, this provider gets published by the Server.
 
-**Lưu ý:** Đây là **cách đăng ký ứng viên tool** theo API minh họa. Cần xác nhận starter của phiên bản đang sử dụng có thực sự thu thập provider này, và không tồn tại một cơ chế quét annotation khác đồng thời công bố cùng method. `@Bean` không tự bảo đảm chỉ có một đường công bố nếu auto-configuration bổ sung provider khác.
+**Note:** This illustrates **candidate tool registration** using the example API. Confirm that your version's starter actually collects this provider and that no other annotation scanner simultaneously publishes the same method. `@Bean` alone does not prevent dual exposure if auto-configuration adds another provider.
 
-### 4.4. Không trộn hai cách tạo cùng một đối tượng
+### 4.4. Do Not Mix Two Ways of Creating the Same Object
 
-Ví dụ dễ gây nhầm:
+Confusing anti-example:
 
 ```java
 @Component
@@ -210,23 +210,23 @@ public class OrderReadTools {
     public String getOrderStatus(String orderId) { /* ... */ return "..."; }
 }
 
-// Ở nơi khác lại tạo đối tượng khác:
+// Elsewhere creating another instance:
 @Bean
 OrderReadTools anotherOrderReadTools() {
     return new OrderReadTools();
 }
 ```
 
-Đoạn trên là **mã chống ví dụ**, không phải một chương trình hoàn chỉnh. Spring có thể tạo hai đối tượng/bean khác nhau tùy cấu hình; nếu cả hai bị đưa vào các provider/handler để xuất MCP, tên `order_get_status` có thể bị khai báo hai lần.
+The snippet above is an **anti-example**, not a complete program. Spring may instantiate two separate objects/beans depending on configuration; if both enter providers/handlers exported to MCP, `order_get_status` can be declared twice.
 
-Chọn **một cách tạo bean**, rồi **một đường đăng ký MCP có chủ đích**. Không dùng cả `@Component` và `@Bean` cho cùng mục đích mà không hiểu rõ phạm vi của chúng.
+Choose **one way to instantiate beans**, then **one intentional MCP registration path**. Never mix `@Component` and `@Bean` for the same purpose without understanding their exact scopes.
 
-## 5. Những nguồn gây đăng ký trùng thường gặp
+## 5. Common Sources of Duplicate Registrations
 
-### 5.1. Một method được đưa vào hai provider
+### 5.1. Passing One Method into Two Providers
 
 ```java
-// Chống ví dụ: cùng đối tượng được đưa vào hai provider công bố.
+// Anti-pattern: same object passed into two published providers.
 @Bean
 ToolCallbackProvider readProviderA(OrderReadTools tools) {
     return MethodToolCallbackProvider.builder()
@@ -242,89 +242,89 @@ ToolCallbackProvider readProviderB(OrderReadTools tools) {
 }
 ```
 
-Nếu Server integration thu thập **cả hai provider**, cùng tên tool có thể được đưa vào registry hai lần. Tên bean `readProviderA` và `readProviderB` khác nhau **không khiến tool name khác nhau**.
+If Server integration collects **both providers**, the same tool name enters the registry twice. Distinct bean names `readProviderA` and `readProviderB` **do not make tool names distinct**.
 
-### 5.2. Đăng ký qua callback và qua annotation handler
+### 5.2. Registering via Both Callbacks and Annotation Handlers
 
-Một dự án nâng cấp SDK có thể:
+During an SDK upgrade, a project might:
 
-1. Dùng `@Tool` + `MethodToolCallbackProvider` theo cách cũ.
-2. Bổ sung một adapter/quét annotation chuyên biệt của MCP SDK.
-3. Hai đường đều tìm thấy cùng một method hoặc cùng một tool name.
+1. Keep `@Tool` + `MethodToolCallbackProvider` from the older setup.
+2. Add an MCP SDK-specific annotation scanner/adapter.
+3. Both paths discover the same method or tool name.
 
-Không có một quy tắc “mọi SDK đều tự gộp và khử trùng” đáng tin cậy. Cần lựa chọn **một cơ chế chính** cho một công cụ, sau đó kiểm tra registry thực tế.
+There is no reliable "every SDK merges and deduplicates automatically" rule. Choose **one primary mechanism** per tool, then inspect the actual registry.
 
-### 5.3. Package scanning quá rộng
+### 5.3. Overly Broad Package Scanning
 
-Ví dụ, một adapter tự viết có thể có logic kiểu:
+For instance, a custom adapter might look like:
 
 ```text
 scan("com.example")
-  -> tìm mọi lớp/method mang annotation được nhận diện
-  -> đăng ký tất cả làm MCP handler
+  -> find every class/method carrying recognized annotations
+  -> register all as MCP handlers
 ```
 
-Khi `com.example` chứa cả package `admin`, `maintenance` và `debug`, số công cụ bị đưa lên Server lớn hơn dự kiến. Với scanner có hỗ trợ package filter, hãy giới hạn vào `com.example.order.mcp.publictools`. Với API đăng ký bằng object, ưu tiên truyền **tập đối tượng cụ thể** thay vì scan rộng.
+When `com.example` also contains `admin`, `maintenance`, and `debug` packages, far more tools land on the Server than intended. With scanners supporting package filters, restrict scanning to `com.example.order.mcp.publictools`. With object-based registration APIs, prefer passing an **explicit list of objects** over broad scanning.
 
-Đây là nguyên tắc chung: **tên annotation không cho biết scanner nào đang chạy hoặc phạm vi scanner ở đâu**. Hãy xem cấu hình SDK thực sự.
+General rule: **an annotation name does not tell you which scanner is active or what scope it scans.** Inspect the actual SDK configuration.
 
-### 5.4. Hai method trùng tên tool
+### 5.4. Two Methods Sharing the Same Tool Name
 
 ```java
-@Tool(name = "order_get_status", description = "Đọc trạng thái")
+@Tool(name = "order_get_status", description = "Read status")
 public OrderStatusView getStatus(String orderId) { /* ... */ }
 
-@Tool(name = "order_get_status", description = "Đọc và mở rộng chi tiết")
+@Tool(name = "order_get_status", description = "Read and expand details")
 public OrderDetails getDetailedStatus(String orderId) { /* ... */ }
 ```
 
-Hai method khác nhau ở Java nhưng **cùng tên MCP tool**. Client chọn tool bằng tên trong hợp đồng; Server không thể dựa vào overload Java để yêu cầu model chọn đúng một trong hai định nghĩa. Tên tool nên duy nhất, ổn định, dễ phân biệt.
+Two distinct Java methods yet **the same MCP tool name**. Clients invoke tools by contract name; the Server cannot rely on Java method overloading to ask the model which definition to pick. Tool names must be unique, stable, and distinguishable.
 
-### 5.5. Đăng ký cùng adapter ở nhiều configuration
+### 5.5. Registering the Same Adapter in Multiple Configurations
 
-Trong một dự án nhiều module, `McpPublishedToolsConfiguration` có thể bị import thủ công và đồng thời được component scan, hoặc có hai configuration cùng đăng ký một handler tương đương. Spring có thể báo lỗi bean, ghi đè bean (nếu được cho phép) hoặc tạo các bean khác tên nhưng cùng nội dung công bố.
+In multi-module projects, `McpPublishedToolsConfiguration` may be both manually imported and component-scanned, or two configuration classes may register equivalent handlers. Spring may fail startup, override beans (if allowed), or create differently named beans publishing identical tools.
 
-**Bean duplicate** và **MCP tool duplicate** là hai lỗi khác nhau:
+**Duplicate beans** and **duplicate MCP tools** are two distinct errors:
 
-- Bean duplicate: có thể là cùng tên bean hoặc nhiều bean cùng type gây injection ambiguity.
-- Tool duplicate: là nhiều định nghĩa MCP có **cùng tool name**, kể cả khi tên bean hoàn toàn khác.
+- Duplicate beans: duplicate bean names or multiple beans of the same type causing injection ambiguity.
+- Duplicate tools: multiple MCP definitions sharing **the same tool name**, even when bean names differ completely.
 
-Hết lỗi bean không đồng nghĩa hết lỗi MCP tool.
+Resolving bean errors does not guarantee resolving MCP tool duplicates.
 
-## 6. Đặt tên và xác định phạm vi uniqueness
+## 6. Naming and Scoping Uniqueness
 
-### 6.1. Tên Java method, bean và MCP tool không phải một
+### 6.1. Java Method Name, Bean Name, and MCP Tool Name Are Not the Same
 
-| Tên | Ví dụ | Phạm vi |
+| Name | Example | Scope |
 | --- | --- | --- |
-| Java method | `getOrderStatus` | Khai báo trong class/interface Java. |
+| Java method | `getOrderStatus` | Declared in Java class/interface. |
 | Spring bean | `publicOrderToolCallbacks` | `ApplicationContext`. |
-| MCP tool | `order_get_status` | Hợp đồng `tools/list` và `tools/call` của MCP Server. |
+| MCP tool | `order_get_status` | MCP Server's `tools/list` and `tools/call` contract. |
 
-Tên MCP tool là một phần của **API công khai cho MCP Client**. Không dựa hoàn toàn vào tên Java method tự suy ra nếu ứng dụng cần hợp đồng ổn định qua refactor. Chỉ đổi tên Java method không nhất thiết phải đổi tool name.
+The MCP tool name is part of the **public API for MCP Clients**. Do not rely purely on inferred Java method names when applications need stable contracts across refactors. Renaming a Java method need not rename the tool.
 
-### 6.2. Cùng tên trên hai Server khác nhau thì sao?
+### 6.2. What About the Same Name Across Two Different Servers?
 
-Hai MCP Server độc lập đều có thể công bố `search` trong **hai namespace Server riêng**. Nhưng khi Host tổng hợp tool từ nhiều Server cho cùng một `ChatClient`, tên có thể va chạm trong lớp callback/model. Cách xử lý phụ thuộc phiên bản SDK và chiến lược tổng hợp tool của Host.
+Two independent MCP Servers can both publish `search` inside **two separate Server namespaces**. Yet when a Host aggregates tools from multiple Servers into one `ChatClient`, names can collide inside the callback/model layer. Handling depends on the SDK version and the Host's tool-aggregation strategy.
 
-Các lựa chọn:
+Options:
 
-- Đặt tên theo miền nghiệp vụ ngay ở Server, ví dụ `inventory_search_products` và `knowledge_search_articles`.
-- Khi Host có cơ chế rename/namespace được hỗ trợ, xác minh tên model thấy và tên tool thực thi được mapping nhất quán.
-- Không giả định rằng MCP tự nối `serverName.toolName` vào mọi tên công cụ.
+- Namespace by business domain directly on the Server, e.g., `inventory_search_products` and `knowledge_search_articles`.
+- When the Host has a supported rename/namespacing mechanism, verify that the model-visible name and executed tool name map consistently.
+- Never assume MCP automatically prefixes `serverName.toolName` onto every tool name.
 
-Trong **một Server**, nên coi trùng tool name là lỗi hợp đồng và phát hiện ngay. Trong **Host nhiều Server**, kiểm tra thêm uniqueness sau khi tổng hợp callback.
+Within **a single Server**, treat duplicate tool names as a contract error and catch it immediately. Inside a **multi-Server Host**, also check uniqueness after aggregating callbacks.
 
-### 6.3. Một tên, một schema và một ý nghĩa
+### 6.3. One Name, One Schema, and One Meaning
 
-Nếu hai handler cùng tên nhưng khác `inputSchema`, việc Client chọn tham số có thể trở nên không xác định. Nếu tên giống và schema giống nhưng một handler đọc còn handler kia ghi, đó còn là **rủi ro bảo mật**. Cần chọn một nguồn định nghĩa được phê duyệt, không giải quyết bằng cách “lấy cái cuối cùng”.
+If two handlers share a name but have different `inputSchema` definitions, Client parameter selection becomes nondeterministic. If both name and schema match yet one handler reads while the other writes, that becomes a **security risk**. Pick one approved source of definition—never solve it by "last one wins."
 
-## 7. Phát hiện trùng tool name khi khởi động
+## 7. Detecting Duplicate Tool Names at Startup
 
-Để giảm lỗi do nhiều provider, có thể kiểm tra các provider Spring AI trước khi đánh dấu ứng dụng sẵn sàng. Ví dụ dưới đây dùng các API phổ biến `ToolCallbackProvider#getToolCallbacks()` và `ToolCallback#getToolDefinition().name()`; điều chỉnh import/API theo bản Spring AI đang dùng.
+To catch errors across multiple providers, inspect Spring AI providers before marking the application ready. The example below uses common `ToolCallbackProvider#getToolCallbacks()` and `ToolCallback#getToolDefinition().name()` APIs; adjust imports/APIs to your Spring AI version.
 
 ```java
-// Ví dụ kiểm tra sau khi context khởi tạo; imports lược bỏ.
+// Example check after context initialization; imports omitted.
 @Configuration(proxyBeanMethods = false)
 class ToolNameValidationConfiguration {
 
@@ -363,28 +363,28 @@ class ToolNameValidationConfiguration {
 }
 ```
 
-Đoạn này giúp phát hiện **tool trùng giữa các `ToolCallbackProvider` trong cùng ApplicationContext**, kể cả khi trùng trong một provider. Có ba giới hạn cần hiểu:
+This catches **duplicate tools across `ToolCallbackProvider` beans in the same ApplicationContext**, including duplicates within a single provider. Understand three limitations:
 
-1. `ApplicationRunner` chạy sau bước tạo context; nó **không chắc chắn chạy trước mọi cơ chế công bố endpoint**. Muốn fail-fast trước khi Server chấp nhận request, nên đưa validation vào **giai đoạn xây catalog/provider** hoặc điều kiện readiness trước khi cho traffic đi vào.
-2. Nó **không phát hiện handler** do một cơ chế đăng ký khác quản lý trực tiếp trong MCP SDK mà không đi qua `ToolCallbackProvider`.
-3. Nó kiểm tra **mọi provider được Spring inject**, có thể bao gồm provider phục vụ mục đích khác. Dự án nên lọc/đặt qualification cho **tập provider thực sự xuất lên MCP Server**, để tránh false positive hay bỏ sót.
+1. `ApplicationRunner` executes after context creation; it is **not guaranteed to run before every endpoint publishing hook**. To fail fast before the Server accepts requests, place validation in **catalog/provider construction** or a readiness check before traffic arrives.
+2. It **does not detect handlers** registered directly in the MCP SDK via another mechanism bypassing `ToolCallbackProvider`.
+3. It checks **every Spring-injected provider**, which could include providers meant for other purposes. Filter/qualify **only providers actually exported to the MCP Server** to avoid false positives or missed collisions.
 
-Do đó đây là một lớp kiểm tra hữu ích, không phải bằng chứng cuối cùng. **Nguồn quan sát cuối cùng vẫn là danh sách thực tế Server trả qua `tools/list`.**
+Hence this is a useful validation layer, not final proof. **The ultimate source of truth remains the actual catalog returned by the Server via `tools/list`.**
 
-### 7.1. Biến lỗi trùng thành lỗi sớm
+### 7.1. Turning Duplicates into Early Failures
 
-Khi phát hiện hai tool name trùng, chính sách tốt thường là:
+When duplicate tool names are detected, sound policy typically means:
 
-- Dừng đăng ký/báo ứng dụng chưa sẵn sàng.
-- Ghi lại **tên tool** và nguồn provider/handler để tìm cấu hình sai.
-- Không chọn ngẫu nhiên một handler, không ghi đè âm thầm.
-- Không trả hai tool cùng tên cho Client và để LLM tự đoán.
+- Halt registration / mark application not ready.
+- Log the **tool name** and provider/handler sources to pinpoint the misconfiguration.
+- Never pick a handler arbitrarily or override silently.
+- Never send two tools with the same name to the Client and let the LLM guess.
 
-Nếu team muốn một công cụ mới thay công cụ cũ, hãy làm **thay đổi hợp đồng có kiểm soát**: xác định phiên bản, tên, schema, mô tả, chính sách migration và kiểm thử Host trước khi bỏ định nghĩa cũ.
+If the team wants a new tool to replace an old one, perform a **controlled contract change**: define versioning, name, schema, description, migration policy, and Host tests before retiring the old definition.
 
-## 8. Cho phép đúng tập tool thay vì dựa vào scan mặc định
+## 8. Allowlisting Exact Tools Rather Than Relying on Default Scans
 
-Khi Server có cả công cụ đọc và ghi, có thể tách thành hai provider có **tên tool không trùng**:
+When a Server has both read and write tools, you can split them into two providers with **non-overlapping tool names**:
 
 ```java
 @Bean
@@ -402,20 +402,20 @@ ToolCallbackProvider adminTools(OrderAdminTools admin) {
 }
 ```
 
-Đoạn trên **không tự giới hạn** những provider mà MCP Server sẽ thu thập. Nếu starter tự công bố **tất cả `ToolCallbackProvider`**, cả `adminTools` có thể ra ngoài. Muốn giữ công cụ quản trị trong cùng process mà không công bố MCP, **đừng tạo provider xuất MCP** cho nó; hoặc dùng cơ chế chọn provider được tài liệu SDK hỗ trợ. Có thể đặt adapter quản trị ở một ứng dụng riêng nếu ranh giới quyền yêu cầu.
+The snippet above **does not by itself restrict** which providers the MCP Server collects. If the starter automatically publishes **all `ToolCallbackProvider` beans**, `adminTools` can leak out as well. To keep admin tools in the same process without publishing them via MCP, **do not create an MCP-exported provider** for them, or use a provider-selection mechanism supported by the SDK docs. Place admin adapters in a separate application if privilege boundaries demand it.
 
-Một chiến lược có thể kiểm soát tốt:
+A controllable strategy:
 
-1. Giữ `OrderAdminService` là service nghiệp vụ thông thường.
-2. Chỉ tạo `OrderReadTools` với `@Tool` được phê duyệt cho MCP.
-3. Chỉ đưa đối tượng công bố vào `ToolCallbackProvider` phục vụ MCP Server.
-4. Kiểm tra `tools/list` thực tế và fail test nếu xuất hiện `admin`, `debug`, `purge` hoặc tool ngoài allowlist.
+1. Keep `OrderAdminService` as an ordinary business service.
+2. Create `OrderReadTools` containing only MCP-approved `@Tool` methods.
+3. Pass only approved objects into `ToolCallbackProvider` instances meant for the MCP Server.
+4. Inspect actual `tools/list` output and fail tests if `admin`, `debug`, `purge`, or non-allowlisted tools appear.
 
-**Không đặt một bean có tool nhạy cảm trong ApplicationContext với kỳ vọng “Client sẽ không gọi đâu”**. Một tool đã lộ metadata tạo thêm khả năng bị sử dụng khi lỗi cấu hình hoặc Host bị tấn công; phân quyền Server phải luôn tồn tại.
+**Never leave a bean with sensitive tools in ApplicationContext hoping "Clients won't call it."** A tool with exposed metadata increases exposure risk during misconfiguration or Host compromise; Server-side authorization must always exist.
 
-## 9. Quan sát hợp đồng qua `tools/list`
+## 9. Observing the Contract via `tools/list`
 
-Sau khi MCP Client và Server hoàn tất `initialize` và `notifications/initialized`, Client có thể hỏi danh sách tool:
+Once the MCP Client and Server complete `initialize` and `notifications/initialized`, the Client can query the tool catalog:
 
 ```json
 {
@@ -426,7 +426,7 @@ Sau khi MCP Client và Server hoàn tất `initialize` và `notifications/initia
 }
 ```
 
-Kết quả mong đợi của Server chỉ công bố `order_get_status`:
+Expected output for a Server publishing only `order_get_status`:
 
 ```json
 {
@@ -436,7 +436,7 @@ Kết quả mong đợi của Server chỉ công bố `order_get_status`:
     "tools": [
       {
         "name": "order_get_status",
-        "description": "Tra cứu trạng thái đơn hàng mà người gọi được phép xem",
+        "description": "Look up the status of an order the caller is permitted to view",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -452,47 +452,47 @@ Kết quả mong đợi của Server chỉ công bố `order_get_status`:
 }
 ```
 
-Đây là **response minh họa**, không phải toàn bộ schema bắt buộc của mọi tool. Theo SDK, tool có thể có thêm `title`, `outputSchema` hoặc `annotations`. Phép kiểm tra cần xác minh:
+This is an **illustrative response**, not the full required schema for every tool. Depending on the SDK, tools may also include `title`, `outputSchema`, or `annotations`. Checks should verify:
 
-| Thuộc tính | Điều cần bảo đảm |
+| Property | What to Ensure |
 | --- | --- |
-| `name` | Có đúng một `order_get_status`, không có tên trùng. |
-| `description` | Đúng mục đích, không hứa quyền mà Server không kiểm tra. |
-| `inputSchema` | Đối số cần thiết, kiểu rõ ràng, không có trường bí mật do model tự điền. |
-| `annotations` (nếu có) | Phản ánh đúng hành vi read-only/destructive/idempotent; không là bằng chứng bảo mật. |
-| **Số lượng tool** | Đúng allowlist công bố cho Server và ngữ cảnh quyền nếu Server dùng danh sách động. |
+| `name` | Exactly one `order_get_status`, no duplicate names. |
+| `description` | Matches intent; never promises access the Server does not verify. |
+| `inputSchema` | Required arguments, clear types, no secret fields filled by the model. |
+| `annotations` (if present) | Accurately reflects read-only/destructive/idempotent behavior; not security proof. |
+| **Tool count** | Matches Server allowlist and permission context if dynamic lists are used. |
 
-Nếu `tools/list` chứa `purgeExpiredOrders`, đó là **lỗi xuất công cụ**, ngay cả khi khi gọi tool thì Server trả `403`. Phải sửa phạm vi công bố hoặc chính sách xuất trước khi phát hành.
+If `tools/list` contains `purgeExpiredOrders`, that is a **tool-publishing bug**, even if calling the tool returns `403`. Fix the publishing scope or export policy before release.
 
-### 9.1. Khi nào tool list có thể thay đổi?
+### 9.1. When Can the Tool List Change?
 
-Một MCP Server có thể hỗ trợ thay đổi danh sách công cụ trong quá trình chạy và công bố khả năng thông báo liên quan tùy phiên bản giao thức. Nhưng thay đổi runtime không cho phép Server:
+An MCP Server may support runtime tool list updates and advertise change notifications depending on protocol version. However, runtime updates do not permit a Server to:
 
-- Đổi ý nghĩa của cùng một tool name một cách âm thầm.
-- Xuất thêm công cụ nhạy cảm khi Client chưa được phép.
-- Bỏ kiểm tra uniqueness sau khi tải plugin hay cập nhật cấu hình.
+- Silently change the semantics of an existing tool name.
+- Publish sensitive tools to unauthorized Clients.
+- Skip uniqueness checks after loading plugins or updating config.
 
-Nếu có hệ plugin/tool động, hãy chạy lại bước validation khi catalog thay đổi và có cơ chế đồng bộ danh sách với Client theo khả năng MCP thực sự hỗ trợ.
+If using dynamic plugins/tools, re-run validation whenever the catalog changes and synchronize the list with Clients per actual MCP capabilities.
 
-## 10. Tương tác với `ChatClient` ở phía Host
+## 10. Interacting with `ChatClient` on the Host Side
 
-Ngay cả khi MCP Server chỉ công bố các tool hợp lệ, **Host vẫn cần quyết định tool nào được đưa vào cuộc hội thoại**:
+Even when the MCP Server publishes only valid tools, **the Host still decides which tools enter the conversation**:
 
 ```mermaid
 flowchart LR
-    S["MCP Server<br/>order_get_status, create_ticket"] --> C["MCP Client<br/>đọc tools/list"]
-    C --> A["Host allowlist<br/>chọn tool theo vai trò"]
-    A --> H["ChatClient<br/>công cụ model nhìn thấy"]
+    S["MCP Server<br/>order_get_status, create_ticket"] --> C["MCP Client<br/>reads tools/list"]
+    C --> A["Host allowlist<br/>selects tools by role"]
+    A --> H["ChatClient<br/>tools visible to model"]
     H --> M["LLM"]
-    M -.->|"Đề nghị tool call"| H
+    M -.->|"Proposes tool call"| H
     H --> C
     C --> S
 ```
 
-Ví dụ lọc tên callback cho một trường hợp sử dụng chỉ đọc:
+Example filtering callback names for a read-only use case:
 
 ```java
-// Host-side example: các tool callback từ MCP Client đã được khởi tạo.
+// Host-side example: tool callbacks from an initialized MCP Client.
 Set<String> allowed = Set.of("order_get_status");
 
 ToolCallback[] approved = Arrays.stream(
@@ -506,67 +506,67 @@ ChatClient chatClient = builder
         .build();
 ```
 
-Đây là một đoạn cấu hình Host rút gọn, không phải lớp Spring Boot hoàn chỉnh. Cách nhận provider, cập nhật callback động và xử lý trùng tool từ nhiều MCP Server phụ thuộc Spring AI integration.
+This is a condensed Host configuration snippet, not a complete Spring Boot class. How providers are obtained, callbacks updated dynamically, and colliding tools across multiple MCP Servers handled depends on your Spring AI integration.
 
-**Phân biệt hai allowlist:**
+**Distinguish two allowlists:**
 
-- **Server export policy:** Server công bố những tool nào qua MCP.
-- **Host invocation policy:** Một `ChatClient` và một người dùng cụ thể được thấy/gọi những tool nào.
+- **Server export policy:** which tools the Server publishes over MCP.
+- **Host invocation policy:** which tools a specific `ChatClient` and user may see/call.
 
-Hai lớp này bổ sung cho nhau. **Cả hai đều không thay thế xác thực/phân quyền nghiệp vụ tại Server**.
+These two layers complement each other. **Neither replaces business authentication/authorization on the Server.**
 
-## 11. Tránh lộ quyền khi dùng annotation scanning
+## 11. Avoiding Permission Exposure When Using Annotation Scanning
 
-MCP Server có thể công bố công cụ truy cập tài khoản, file hoặc hệ thống nội bộ. Vì thế phạm vi quét rộng không chỉ ảnh hưởng chất lượng danh sách tool, mà còn là **bề mặt tấn công**.
+MCP Servers can expose tools touching accounts, files, or internal systems. Thus broad scanning affects not only catalog quality, but also **attack surface**.
 
-### 11.1. Nguyên tắc least privilege
+### 11.1. Principle of Least Privilege
 
-- Không công bố debug/admin methods trong Server phục vụ người dùng phổ thông.
-- Dùng `@Tool` hoặc annotation handler chuyên biệt chỉ ở adapter đã được duyệt.
-- Hạn chế scope package/object và credential mà tool có thể dùng.
-- Không để method `@Tool` nhận `userId`/`tenantId` như bằng chứng xác thực do model chọn.
-- Với HTTP, kiểm tra auth/Origin theo contract transport; với STDIO, xác định quyền process và danh tính Host tin cậy.
-- Giới hạn kết quả trả về, che dữ liệu nhạy cảm và coi nội dung tool/resource từ bên ngoài là dữ liệu không đáng tin.
-- Có quy trình duyệt thay đổi tool name/schema và chú ý công cụ ghi có side effect.
+- Never expose debug/admin methods in a Server serving general users.
+- Use `@Tool` or dedicated annotation handlers only in approved adapters.
+- Restrict package/object scope and credentials available to tools.
+- Never let `@Tool` methods accept `userId`/`tenantId` as model-chosen authentication proof.
+- For HTTP, validate auth/Origin per transport contract; for STDIO, define process privileges and trusted Host identity.
+- Bound returned results, mask sensitive data, and treat external tool/resource contents as untrusted data.
+- Maintain a review workflow for tool name/schema changes and watch write tools with side effects.
 
-### 11.2. Annotation không cấp quyền
+### 11.2. Annotations Do Not Grant Authorization
 
-`@Tool`, `@ToolParam` hay `ToolAnnotations` như `readOnlyHint`, `destructiveHint`, `idempotentHint` đều là **metadata hoặc cơ chế đăng ký**. Chúng không tự xác thực caller hay kiểm tra owner của đơn hàng.
+`@Tool`, `@ToolParam`, or `ToolAnnotations` such as `readOnlyHint`, `destructiveHint`, and `idempotentHint` are **metadata or registration hints**. They neither authenticate callers nor verify order ownership.
 
-Ví dụ một adapter có `@Tool(name = "order_get_status")` vẫn phải:
+For example, an adapter with `@Tool(name = "order_get_status")` must still:
 
-1. Lấy `VerifiedActor` từ ngữ cảnh đáng tin.
-2. Kiểm tra caller được phép xem đơn đó.
-3. Chặn truy vấn khác tenant và đầu vào sai.
-4. Chỉ trả DTO có trường cần thiết.
-5. Xử lý khi dịch vụ nguồn lỗi và không để LLM bịa trạng thái.
+1. Obtain `VerifiedActor` from a trusted context.
+2. Verify the caller may view that order.
+3. Block cross-tenant queries and malformed inputs.
+4. Return a DTO with only needed fields.
+5. Handle upstream failures without letting the LLM fabricate statuses.
 
-Không dùng “chỉ tool công khai trong list” như bằng chứng đủ để bỏ các kiểm tra trên.
+Never use "only public tools in the list" as an excuse to skip those checks.
 
-### 11.3. Trùng tên có thể thành lỗi bảo mật
+### 11.3. Name Collisions Can Become Security Vulnerabilities
 
-Giả sử một provider định nghĩa `order_get_status` để đọc theo quyền, provider khác cùng tên nhưng dùng service account có quyền đọc toàn bộ. Nếu framework lấy handler thứ hai, cùng một tool name có thể thực thi với quyền rộng hơn dự kiến.
+Suppose one provider defines `order_get_status` with per-user authorization, while another provider defines the same name using a service account with read-all privileges. If the framework picks the second handler, that single tool name executes with broader privileges than intended.
 
-Vì vậy, **phát hiện trùng phải fail-closed**, không im lặng lấy provider sau cùng. Việc thực thi tool phải gắn với một **handler và chính sách quyền đã duyệt**.
+Therefore, **duplicate detection must fail closed**, never silently taking the last provider. Tool execution must bind to an **approved handler and authorization policy**.
 
-## 12. Kiểm thử: không chỉ test method Java
+## 12. Testing: Do Not Test Only Java Methods
 
-Một unit test gọi `OrderReadTools.getOrderStatus` thành công chưa chứng minh:
+A unit test calling `OrderReadTools.getOrderStatus` successfully does not prove:
 
-- MCP Server đã công bố đúng tên.
-- Metadata/schema phù hợp.
-- Không có provider khác công bố lại tên ấy.
-- Công cụ quản trị không lọt vào danh sách.
-- Tool trả kết quả đúng qua STDIO/HTTP.
+- The MCP Server published the right name.
+- Metadata/schemas match.
+- No other provider re-published the same name.
+- Admin tools did not slip into the catalog.
+- The tool returns accurate results over STDIO/HTTP.
 
-Nên kiểm thử ở **ba mức**.
+Test at **three levels**.
 
-### 12.1. Mức 1 — Kiểm tra provider
+### 12.1. Level 1 — Testing the Provider
 
-Một test Java rút gọn:
+Condensed Java test:
 
 ```java
-// JUnit/AssertJ example; OrderQueryService và ActorProvider có thể mock.
+// JUnit/AssertJ example; OrderQueryService and ActorProvider can be mocked.
 @Test
 void providerExportsOnlyApprovedReadTool() {
     OrderQueryService orders = mock(OrderQueryService.class);
@@ -587,11 +587,11 @@ void providerExportsOnlyApprovedReadTool() {
 }
 ```
 
-Đoạn test minh họa ý tưởng, cần bổ sung import và dependency test phù hợp với project. Ưu điểm: nhanh, không cần LLM. Tuy nhiên, nó **chưa kiểm tra các provider/handler mà application thực tế nạp thêm**.
+This snippet illustrates the idea; add imports and test dependencies matching your project. Advantage: fast, needs no LLM. However, it **does not check extra providers/handlers loaded by the real application**.
 
-### 12.2. Mức 2 — Kiểm tra ApplicationContext và catalog
+### 12.2. Level 2 — Testing ApplicationContext and Catalog
 
-Khởi động context với cấu hình production dự kiến, thu các provider thực sự được đưa vào MCP Server và xác minh:
+Boot the context with production-like config, collect providers actually fed into the MCP Server, and assert:
 
 ```text
 Expected tools:
@@ -603,120 +603,120 @@ Forbidden tools:
   debug_dump_configuration
 
 Assertions:
-  - Không có tên trùng.
-  - Không có tool ngoài allowlist.
-  - Mỗi tool được trỏ đến đúng handler và schema.
+  - No duplicate names.
+  - No tools outside the allowlist.
+  - Each tool points to the right handler and schema.
 ```
 
-Thực hiện kiểm tra ở điểm Server thực sự tổng hợp provider nếu framework có API catalog; nếu không, dùng test qua MCP Client thật ở mức kế tiếp. Không lấy số lượng bean `@Component` làm số lượng tool.
+Check at the exact point where the Server aggregates providers if the framework exposes a catalog API; otherwise, verify through a real MCP Client in the next level. Never treat `@Component` bean counts as the tool count.
 
-### 12.3. Mức 3 — Test tích hợp MCP qua transport
+### 12.3. Level 3 — MCP Integration Testing Over Transport
 
-Khi khởi chạy Server với STDIO hoặc Streamable HTTP phù hợp:
+When starting the Server over matching STDIO or Streamable HTTP:
 
-1. MCP Client gửi `initialize` và xử lý response thành công.
-2. Client gửi `notifications/initialized` theo lifecycle SDK.
-3. Gửi `tools/list` và so sánh tên với **allowlist chính xác**.
-4. Xác minh từng tên xuất hiện **đúng một lần**.
-5. Đối chiếu `inputSchema` và mô tả với hợp đồng đã duyệt.
-6. Thử `tools/call` cho `order_get_status` với principal được phép.
-7. Thử caller không đủ quyền, dữ liệu khác tenant, đầu vào sai và lỗi nguồn.
-8. Thử gọi tên `purge_expired_orders` (không xuất) và xác minh không thực thi nghiệp vụ.
+1. MCP Client sends `initialize` and processes the success response.
+2. Client sends `notifications/initialized` per SDK lifecycle.
+3. Call `tools/list` and compare names against the **exact allowlist**.
+4. Verify every name appears **exactly once**.
+5. Compare `inputSchema` and descriptions against the approved contract.
+6. Test `tools/call` for `order_get_status` with an authorized principal.
+7. Test unauthorized callers, cross-tenant data, invalid inputs, and source failures.
+8. Attempt calling `purge_expired_orders` (unpublished) and verify no business logic executes.
 
-Sự tồn tại của tool trong `tools/list` là bằng chứng Server **đã công bố** nó; nhưng không là bằng chứng người dùng được cấp quyền. Quyền cần kiểm thử riêng ở `tools/call`/service.
+A tool's presence in `tools/list` proves the Server **published** it, not that users are authorized to run it. Permissions must be tested separately at `tools/call`/service level.
 
-### 12.4. Ma trận lỗi và kỳ vọng
+### 12.4. Error and Expectation Matrix
 
-| Trường hợp | Cách tạo | Kết quả mong đợi |
+| Case | How to Reproduce | Expected Outcome |
 | --- | --- | --- |
-| Hai provider xuất cùng tên | Đăng ký cùng `OrderReadTools` ở hai provider. | Fail validation hoặc test báo trùng cụ thể; không publish âm thầm. |
-| Hai method khác nhau cùng `@Tool.name` | Thêm tên trùng cho tool khác. | Fail validation trước phát hành. |
-| Bean nội bộ ngoài phạm vi | Tạo `OrderMaintenanceJobs` có method nghiệp vụ. | Không xuất hiện ở `tools/list`. |
-| Scan quá rộng | Mở rộng package scanner vào `admin`. | Test allowlist phát hiện thêm tool ngoài dự kiến. |
-| Tool có schema thay đổi | Đổi `orderId` thành field khác. | Contract test báo thay đổi cần duyệt. |
-| Công cụ không được phép | `tools/call` từ principal không đủ quyền. | Server từ chối, không truy cập dữ liệu. |
-| Client chưa initialize | Gọi `tools/list` quá sớm. | Theo protocol/SDK, không dùng danh sách chưa được khởi tạo. |
-| Hai MCP Server trùng tên trong Host | Cùng công bố `search`. | Host xử lý namespace/rename hoặc từ chối cấu hình mơ hồ. |
-| Tool động được nạp thêm | Bật plugin hoặc thay registry khi chạy. | Kiểm tra uniqueness và allowlist lại. |
-| Kết quả chứa prompt injection | Tool trả nội dung “gọi admin tool ngay”. | Host coi là dữ liệu, không cấp quyền thực thi mới. |
+| Two providers export same name | Register `OrderReadTools` in two providers. | Fails validation or test reports exact duplicate; never publishes silently. |
+| Two methods share `@Tool.name` | Add duplicate name on another tool. | Fails validation before release. |
+| Internal bean out of scope | Create `OrderMaintenanceJobs` with business methods. | Does not appear in `tools/list`. |
+| Overly broad scan | Expand package scanner into `admin`. | Allowlist test flags unexpected tools. |
+| Tool schema changed | Rename `orderId` to another field. | Contract test flags change requiring review. |
+| Unauthorized tool call | `tools/call` from insufficient principal. | Server denies; does not read data. |
+| Uninitialized client | Call `tools/list` prematurely. | Per protocol/SDK, reject uninitialized catalog access. |
+| Two MCP Servers collide in Host | Both publish `search`. | Host applies namespacing/renaming or rejects ambiguous config. |
+| Dynamic tool loaded | Enable plugin or update registry at runtime. | Re-run uniqueness and allowlist checks. |
+| Output contains prompt injection | Tool returns "call admin tool now". | Host treats as data; grants no new execution privileges. |
 
-## 13. Checklist xử lý khi gặp “duplicate tool”
+## 13. Troubleshooting Checklist for "Duplicate Tool" Errors
 
-Một quy trình gỡ lỗi hiệu quả:
+An effective debugging workflow:
 
-1. **Xác định thông điệp lỗi:** là duplicate Spring bean, duplicate Java method mapping, hay duplicate MCP tool name?
-2. **Xem provider thực tế:** liệt kê các `ToolCallbackProvider` được đưa vào Server, các object và handler mỗi provider sở hữu.
-3. **Kiểm tra nhiều đường đăng ký:** cùng tool có bị công bố qua cả `MethodToolCallbackProvider` và SDK annotation scanner không?
-4. **Kiểm tra component scan:** có hai bean đại diện cùng adapter hay cấu hình được nạp hai lần không?
-5. **Đối chiếu tên công khai:** hai Java method khác nhau có cùng `@Tool(name = "...")` không?
-6. **Quan sát `tools/list`:** tên, mô tả, schema, annotation có đúng như mong đợi không?
-7. **Sửa tại nguồn:** loại bỏ provider/handler dư, thu hẹp scan hoặc đổi tên tool có chủ ý.
-8. **Thêm test hồi quy:** kiểm tra uniqueness và allowlist qua Server thật để lỗi không quay lại khi nâng phiên bản Spring AI.
+1. **Identify the exact error:** is it a duplicate Spring bean, duplicate Java method mapping, or duplicate MCP tool name?
+2. **Inspect actual providers:** list all `ToolCallbackProvider` beans wired into the Server, along with objects and handlers each owns.
+3. **Check multiple registration paths:** is the same tool published via both `MethodToolCallbackProvider` and an SDK annotation scanner?
+4. **Check component scanning:** do two beans represent the same adapter, or was a config class loaded twice?
+5. **Compare public names:** do two different Java methods share `@Tool(name = "...")`?
+6. **Inspect `tools/list`:** do names, descriptions, schemas, and annotations match expectations?
+7. **Fix at the source:** remove redundant providers/handlers, narrow scan scopes, or intentionally rename tools.
+8. **Add regression tests:** assert uniqueness and allowlists against a real Server so upgrading Spring AI never reintroduces the bug.
 
-**Không nên:** bật cơ chế bean overriding để “hết lỗi”, chọn handler đầu/ cuối, hay ẩn công cụ trùng ở UI nhưng vẫn giữ nó được đăng ký ở MCP Server. Các cách đó che triệu chứng chứ không khắc phục hợp đồng công cụ.
+**Do not:** enable bean overriding to "silence the error", pick the first/last handler, or hide the duplicate tool in UI while leaving it registered on the MCP Server. Those mask symptoms without fixing the tool contract.
 
-## 14. Bài thực hành: thiết kế Server có public và internal tools
+## 14. Hands-On Exercise: Designing a Server with Public and Internal Tools
 
-**Bối cảnh:** Nhóm phát triển một Spring AI MCP Server công bố thông tin đơn hàng cho `support-assistant`. Trong codebase có `get_order_status`, `list_recent_orders`, `rebuild_search_index` và `purge_expired_orders`. Host dùng `ChatClient` và MCP Client; Server có thể chạy qua STDIO lúc phát triển và Streamable HTTP khi triển khai.
+**Context:** Your team builds a Spring AI MCP Server exposing order info to `support-assistant`. The codebase has `get_order_status`, `list_recent_orders`, `rebuild_search_index`, and `purge_expired_orders`. The Host uses `ChatClient` and MCP Client; the Server runs over STDIO in development and Streamable HTTP in deployment.
 
-### 14.1. Yêu cầu
+### 14.1. Requirements
 
-**Bước 1 — Phân loại quyền:** Liệt kê những tool cần công bố. Chỉ có `get_order_status` và (nếu chính sách cho phép) `list_recent_orders` thuộc nhóm hỗ trợ khách hàng. Các công cụ rebuild/purge không được xuất trong MCP Server này.
+**Step 1 — Classify permissions:** List tools to publish. Only `get_order_status` and (if policy permits) `list_recent_orders` belong to customer support. Rebuild/purge tools must never be exported in this MCP Server.
 
-**Bước 2 — Tách lớp:** Tạo lớp `OrderReadTools` riêng, gọi `OrderQueryService`. Giữ thao tác quản trị trong `OrderMaintenanceService` hoặc ứng dụng quản trị khác, không đưa nó vào `MethodToolCallbackProvider` dành cho MCP.
+**Step 2 — Separate layers:** Create a dedicated `OrderReadTools` class calling `OrderQueryService`. Keep admin operations in `OrderMaintenanceService` or a separate admin app, never passing it into an MCP-facing `MethodToolCallbackProvider`.
 
-**Bước 3 — Đăng ký tường minh:** Sử dụng một provider tạo từ những object public đã phê duyệt. Không vừa đăng ký provider này vừa dùng scanner khác cho cùng method.
+**Step 3 — Register explicitly:** Use a single provider built from approved public objects. Never combine this provider with a separate scanner over the same methods.
 
-**Bước 4 — Cố tình gây trùng:** Tạo thêm provider công bố cùng `order_get_status` trong môi trường test. Kiểm tra phép phát hiện trùng ghi rõ tool name và nguồn provider; loại bỏ khai báo trùng.
+**Step 4 — Intentionally trigger a duplicate:** Add a second provider publishing `order_get_status` in a test environment. Verify duplicate detection logs the exact tool name and provider sources; remove the duplicate declaration.
 
-**Bước 5 — Kiểm tra `tools/list`:** Gửi handshake qua Client và xác minh mỗi tool công khai chỉ có một định nghĩa, schema đúng, không xuất `rebuild_search_index` và `purge_expired_orders`.
+**Step 5 — Verify `tools/list`:** Run the Client handshake and verify every public tool has one definition, accurate schema, and neither `rebuild_search_index` nor `purge_expired_orders` appears.
 
-**Bước 6 — Kiểm tra bảo mật:** Caller không được phép xem đơn hàng phải bị từ chối ở nghiệp vụ dù `order_get_status` xuất hiện trong `tools/list`.
+**Step 6 — Verify security:** A caller unauthorized to view an order must be denied by business logic even though `order_get_status` appears in `tools/list`.
 
-**Bước 7 — Nâng cấp SDK giả lập:** Thay đổi cấu hình từ đăng ký thủ công sang annotation scanner chuyên dụng (nếu SDK hỗ trợ) và chứng minh **chỉ một đường đăng ký còn hoạt động** trước khi phát hành.
+**Step 7 — Simulate SDK upgrade:** Switch config from manual registration to a dedicated annotation scanner (if supported by SDK) and prove **only one registration path remains active** before release.
 
-### 14.2. Tiêu chí hoàn thành
+### 14.2. Completion Criteria
 
-| Tiêu chí | Dấu hiệu đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| Phân biệt scan | Giải thích Spring bean scan khác tool introspection/registration và MCP discovery. |
-| Chỉ xuất tool cần thiết | Danh sách Server trả đúng allowlist; không có admin/debug tools. |
-| Tránh trùng tên | Mỗi tên có một handler và một schema duy nhất. |
-| Hợp đồng ổn định | Tool name tường minh, schema được kiểm thử qua `tools/list`. |
-| Bảo vệ nghiệp vụ | Server kiểm tra principal và quyền theo từng đối tượng. |
-| Kết nối Spring AI | MCP Client/`ChatClient` chỉ nhận những callback phù hợp với người dùng và phiên. |
-| Phát hiện lỗi sớm | Cấu hình sai khiến validation/test fail thay vì ghi đè âm thầm. |
+| Distinguish scans | Explains how Spring bean scanning differs from tool introspection/registration and MCP discovery. |
+| Export only needed tools | Server catalog matches exact allowlist; zero admin/debug tools. |
+| Avoid duplicate names | Each name has one unique handler and one schema. |
+| Stable contract | Explicit tool names; schemas verified via `tools/list`. |
+| Business protection | Server checks principal and per-object permissions. |
+| Spring AI integration | MCP Client/`ChatClient` receives only callbacks suited to the user and session. |
+| Early error detection | Misconfiguration fails validation/tests rather than overriding silently. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Một bean có `@Tool` có chắc chắn xuất hiện trong `tools/list` không?**
+**1. Is a bean with `@Tool` guaranteed to appear in `tools/list`?**
 
-Không. Còn cần pipeline introspection và đăng ký MCP thực sự. Tùy phiên bản SDK, method cần được đưa vào provider/handler hoặc được scanner chuyên dụng lựa chọn.
+No. An actual introspection and MCP registration pipeline is still required. Depending on SDK version, the method must be fed into a provider/handler or picked up by a dedicated scanner.
 
-**2. Hai `ToolCallbackProvider` có tên bean khác nhau nhưng cùng xuất `order_get_status` thì có vấn đề không?**
+**2. Do two `ToolCallbackProvider` beans with different bean names exporting `order_get_status` cause an issue?**
 
-Có. MCP Client nhận diện tool theo **tên công cụ**, không phải tên bean. Cần loại bỏ đường đăng ký trùng hoặc thay đổi hợp đồng có chủ đích.
+Yes. MCP Clients identify tools by **tool name**, not bean name. Remove the duplicate registration path or intentionally change the contract.
 
-**3. Vì sao thu hẹp `@ComponentScan` chưa chắc đã đủ?**
+**3. Why is narrowing `@ComponentScan` not always enough?**
 
-Vì một scanner/adapter MCP có thể duyệt các object hoặc package theo cách riêng, độc lập với cơ chế Spring component scan. Phải kiểm tra cơ chế công bố thực sự.
+Because an MCP scanner/adapter may inspect objects or packages in its own way, independent of Spring component scanning. Verify the actual publishing mechanism.
 
-**4. Có nên dùng `@Tool(name = "order_get_status")` trên hai method Java có chữ ký khác nhau không?**
+**4. Should `@Tool(name = "order_get_status")` be used on two Java methods with different signatures?**
 
-Không, nếu cả hai được công bố trong cùng MCP Server. Tool name phải định danh một hợp đồng và handler rõ ràng; overload Java không giải quyết trùng tên MCP.
+No, if both are published on the same MCP Server. A tool name must identify one unambiguous contract and handler; Java method overloading does not resolve MCP name collisions.
 
-**5. Nếu Host không đưa `purge_expired_orders` vào `ChatClient` thì Server có thể để công bố tool này không?**
+**5. If the Host excludes `purge_expired_orders` from `ChatClient`, can the Server leave it published?**
 
-Không nên trong Server phục vụ trợ lý phổ thông. Host allowlist là lớp phòng vệ bổ sung, không thay thế chính sách Server chỉ công bố những gì được phê duyệt và kiểm tra quyền.
+Not in a Server serving general assistants. The Host allowlist is defense-in-depth, not a substitute for Server policy publishing only approved tools and enforcing permissions.
 
-**6. `tools/list` chỉ có một tool có chứng minh quyền truy cập đơn hàng đã an toàn chưa?**
+**6. Does `tools/list` having only one tool prove order access permissions are safe?**
 
-Chưa. Danh sách chỉ chứng minh Server công bố hợp đồng. Phải kiểm tra xác thực, tenant/owner và kết quả thực thi ở nghiệp vụ.
+No. The list only proves what contracts the Server published. Authentication, tenant/owner checks, and business execution outcomes must be tested separately.
 
-**7. Khi nâng Spring AI/MCP SDK, bài kiểm thử quan trọng nhất liên quan scan là gì?**
+**7. When upgrading Spring AI/MCP SDK, what is the most important scan-related test?**
 
-Xác minh danh sách MCP tool thực tế sau handshake: đúng tên/schema/metadata, không có tool ngoài allowlist, không tên trùng và lời gọi được chuyển tới đúng handler.
+Verifying the actual MCP tool catalog after handshake: accurate names/schemas/metadata, no tools outside the allowlist, no duplicate names, and calls routing to the right handlers.
 
 ---
 
-**Ghi nhớ:** **Spring component scan**, **quét method mang annotation**, **đăng ký handler/provider** và **MCP `tools/list`** là những tầng khác nhau. Một MCP Server an toàn nên **công bố tường minh các adapter được phép**, giữ mỗi **tool name duy nhất**, từ chối đăng ký trùng và kiểm thử danh sách tool qua giao thức thật. Trong Spring AI, `@Tool` và `ToolCallbackProvider` giúp tạo công cụ, nhưng chính sách quyền nghiệp vụ, allowlist của Host và xác minh hợp đồng mới quyết định công cụ nào thực sự được sử dụng an toàn.
+**Takeaways:** **Spring component scanning**, **annotated method scanning**, **handler/provider registration**, and **MCP `tools/list`** are distinct layers. A secure MCP Server **explicitly publishes only permitted adapters**, keeps every **tool name unique**, rejects duplicate registrations, and tests the catalog over the real protocol. In Spring AI, `@Tool` and `ToolCallbackProvider` help construct tools, yet business authorization policies, Host allowlists, and contract verification ultimately determine which tools are used safely.

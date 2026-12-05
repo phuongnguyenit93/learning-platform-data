@@ -1,84 +1,84 @@
-# URL redirect, context path và tiền tố do proxy thêm
+# Redirect URLs, context paths, and proxy-added prefixes
 
-> **Chương:** Proxy và nguồn gốc  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trong Spring Security cho Servlet lẫn Reactive.  
-> **Trọng tâm:** Khôi phục và tạo URL công khai đúng khi reverse proxy gắn hoặc loại tiền tố đường dẫn, phân biệt **public URL**, **Servlet context path**, **WebFlux base path**, **forwarded prefix** và các kiểu redirect; tránh làm sai route, OAuth2 callback, cookie Path và phạm vi bảo vệ CSRF.
+> **Chapter:** Proxy and origins  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection in Spring Security for both Servlet and Reactive.  
+> **Focus:** Restoring and generating accurate public URLs when a reverse proxy adds or strips path prefixes, distinguishing **public URL**, **Servlet context path**, **WebFlux base path**, **forwarded prefix**, and redirect types; avoiding broken routes, OAuth2 callbacks, cookie Paths, and CSRF protection scopes.
 
-## 1. Mục tiêu học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `scheme://host:port` (origin), `context path`, `servlet path`, path của handler, URL public và URI backend.
-2. Giải thích sự khác nhau giữa proxy **giữ nguyên prefix**, proxy **strip prefix** và ứng dụng **sở hữu prefix** qua cấu hình context/base path.
-3. Dự đoán ảnh hưởng của dấu `/` ở cuối `proxy_pass` trong một cấu hình Nginx `location` có prefix.
-4. Cấu hình `X-Forwarded-Prefix` đúng khi reverse proxy loại một đoạn đường dẫn; biết vì sao không gửi prefix này bừa bãi và không tin nó từ client.
-5. Sử dụng `ForwardedHeaderFilter`/Servlet container hoặc `ForwardedHeaderTransformer`/WebFlux theo khả năng của phiên bản Spring Boot.
-6. Phân biệt redirect tương đối, redirect bắt đầu từ root, redirect tuyệt đối, response `Location` và đường dẫn tính theo context.
-7. Nhận biết các lỗi thiếu `/portal`, lặp `/portal/portal`, sai HTTPS/host/port, OAuth2 redirect URI mismatch và redirect loop.
-8. Kiểm chứng `SecurityFilterChain`/`SecurityWebFilterChain`, CSRF, CORS, HSTS, cookie `Path`/`Secure`/`SameSite` qua URL public sau proxy.
-9. Viết regression tests cho Servlet, Reactive, proxy thật và chống spoofing các header forwarding.
-10. Lập một **hợp đồng URL giữa edge và ứng dụng** để tránh sửa lẻ tẻ ở từng controller.
+1. Distinguish `scheme://host:port` (origin), `context path`, `servlet path`, handler path, public URL, and backend URI.
+2. Explain the differences between a proxy **preserving the prefix**, a proxy **stripping the prefix**, and an application **owning the prefix** via context/base path config.
+3. Predict the impact of a trailing `/` on `proxy_pass` inside an Nginx `location` block with a prefix.
+4. Configure `X-Forwarded-Prefix` properly when a reverse proxy strips a path segment; understand why not to send it arbitrarily and never trust it from clients.
+5. Use `ForwardedHeaderFilter`/Servlet containers or `ForwardedHeaderTransformer`/WebFlux according to Spring Boot version capabilities.
+6. Distinguish relative redirects, root-relative redirects, absolute redirects, `Location` responses, and context-relative paths.
+7. Recognize errors like missing `/portal`, duplicated `/portal/portal`, wrong HTTPS/host/port, OAuth2 redirect URI mismatches, and redirect loops.
+8. Verify `SecurityFilterChain`/`SecurityWebFilterChain`, CSRF, CORS, HSTS, and cookie `Path`/`Secure`/`SameSite` across public URLs behind a proxy.
+9. Write regression tests for Servlet, Reactive, real proxies, and anti-spoofing of forwarding headers.
+10. Establish a **URL contract between edge and application** to avoid ad-hoc patches across individual controllers.
 
-**Ý chính:** Không nên để proxy, Spring Boot, controller và Spring Security **cùng tự thêm một prefix**. Hãy chọn một mô hình URL rõ ràng và kiểm thử từ browser tới handler lẫn chiều ngược lại từ `Location`/`Set-Cookie` về browser.
+**Key point:** Never let the proxy, Spring Boot, controllers, and Spring Security **all prepend a prefix independently**. Pick one clear URL model and test from browser to handler as well as back from `Location`/`Set-Cookie` to the browser.
 
-## 2. Một URL public có thể biến thành nhiều path nội bộ
+## 2. One public URL can become several internal paths
 
-Giả sử người dùng mở:
+Suppose a user opens:
 
 ```text
 https://portal.example.test:8443/academy/courses/42
 ```
 
-Các thành phần gồm:
+The parts include:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 |---|---|---|
-| Scheme public | `https` | Giao thức browser sử dụng |
-| Public host | `portal.example.test` | Host được edge cho phép |
-| Public port | `8443` | Cổng ngoài, **không phải 443** |
+| Public scheme | `https` | Protocol used by the browser |
+| Public host | `portal.example.test` | Host permitted by the edge |
+| Public port | `8443` | External port, **not 443** |
 | Public origin | `https://portal.example.test:8443` | Scheme + host + port |
-| Public prefix | `/academy` | Prefix URL mà browser thấy |
-| Public resource path | `/courses/42` | Đường tới tài nguyên trong ứng dụng |
-| Public URL | `https://portal.example.test:8443/academy/courses/42` | Địa chỉ user thực truy cập |
-| Backend socket | `app.internal:8080` | Nơi proxy kết nối |
-| Backend path (nếu strip prefix) | `/courses/42` | URI phía Spring nhận trên mạng |
-| Backend path (nếu giữ prefix) | `/academy/courses/42` | URI phía Spring nhận nếu proxy không strip |
+| Public prefix | `/academy` | URL prefix visible to the browser |
+| Public resource path | `/courses/42` | Path to the resource inside the app |
+| Public URL | `https://portal.example.test:8443/academy/courses/42` | Actual address accessed by the user |
+| Backend socket | `app.internal:8080` | Where the proxy connects |
+| Backend path (if prefix stripped) | `/courses/42` | URI received by Spring over the network |
+| Backend path (if prefix preserved) | `/academy/courses/42` | URI received by Spring if proxy does not strip |
 
-`https://portal.example.test` và `https://portal.example.test:8443` là **hai origin khác nhau**. Ngược lại, `/academy` không phải một phần của origin; nó thuộc **base URL/path**.
+`https://portal.example.test` and `https://portal.example.test:8443` are **two distinct origins**. By contrast, `/academy` is not part of the origin; it belongs to the **base URL/path**.
 
-Một proxy có thể giữ nguyên hoặc bỏ `/academy`:
+A proxy may preserve or strip `/academy`:
 
 ```mermaid
 flowchart LR
     B["Browser\n/academy/courses/42"] --> P{"Reverse proxy"}
     P -->|"Preserve"| A["Backend\n/academy/courses/42"]
     P -->|"Strip"| C["Backend\n/courses/42"]
-    A --> D["Ứng dụng map theo /academy"]
-    C --> E["Ứng dụng map theo /"]
+    A --> D["App maps under /academy"]
+    C --> E["App maps under /"]
 ```
 
-Cả hai thiết kế có thể hợp lệ. Sự cố xảy ra khi proxy chọn một thiết kế còn Spring/controller/security matcher giả định thiết kế còn lại.
+Both designs can be valid. Failures happen when the proxy picks one design while Spring/controllers/security matchers assume the other.
 
-### 2.1. Bốn điều cần phân biệt ngay
+### 2.1. Four things to distinguish immediately
 
-- **Public prefix:** Phần URL user phải gõ, ví dụ `/academy`.
-- **Backend request path:** Phần đường dẫn HTTP sau khi proxy đã rewrite, ví dụ `/courses/42`.
-- **Application context path hoặc base path:** Cấu hình routing của framework/container trên backend; không bắt buộc trùng với public prefix.
-- **Forwarded prefix:** Metadata do proxy đáng tin khai, thông thường `X-Forwarded-Prefix: /academy`, để framework có thể dựng lại URL bên ngoài theo khả năng hỗ trợ.
+- **Public prefix:** The URL segment the user types, e.g., `/academy`.
+- **Backend request path:** The HTTP path after proxy rewriting, e.g., `/courses/42`.
+- **Application context path or base path:** Framework/container routing config on the backend; does not have to match the public prefix.
+- **Forwarded prefix:** Metadata asserted by a trusted proxy, typically `X-Forwarded-Prefix: /academy`, so the framework can reconstruct external URLs where supported.
 
-**Không thể suy ra Servlet context path chỉ bằng cách nhìn URL của browser.** Một Spring MVC app có thể triển khai tại context root `/` trong Tomcat nhưng vẫn xuất hiện ở browser dưới `/academy` vì proxy strip prefix.
+**You cannot deduce the Servlet context path merely by looking at the browser URL.** A Spring MVC app can deploy at context root `/` in Tomcat while still appearing in browsers under `/academy` because the proxy strips the prefix.
 
-## 3. Ba mô hình kiến trúc URL cần lựa chọn
+## 3. Three URL architecture models to choose from
 
-### 3.1. Mô hình A — Proxy giữ nguyên public prefix
+### 3.1. Model A — Proxy preserves the public prefix
 
 ```text
 Browser:  GET https://portal.example.test:8443/academy/courses/42
-Proxy:    chuyển GET /academy/courses/42
+Proxy:    forwards GET /academy/courses/42
 Backend:  GET /academy/courses/42
 ```
 
-Trong mô hình này **ứng dụng/container** phải hiểu `/academy` là một phần của route hoặc context path. Ví dụ Servlet Boot:
+In this model, the **application/container** must recognize `/academy` as part of routes or context path. Example in Servlet Boot:
 
 ```yaml
 server:
@@ -86,61 +86,61 @@ server:
     context-path: /academy
 ```
 
-Với cấu hình này, handler controller có thể map `/courses/{id}`; container gắn context path `/academy`.
+With this configuration, controller handlers can map `/courses/{id}`; the container mounts context path `/academy`.
 
-**Lưu ý:** `server.servlet.context-path` là cấu hình cho **Servlet web application**. Không copy property đó sang WebFlux/Reactor Netty rồi mặc định nó hoạt động như nhau.
+**Note:** `server.servlet.context-path` configures a **Servlet web application**. Do not copy that property into WebFlux/Reactor Netty expecting identical behavior.
 
-Ưu điểm: URL public gần URL upstream, ít metadata prefix tùy chỉnh. Nhược điểm: Khi thay public prefix, có thể phải sửa deployment/config hoặc cách ứng dụng serve context.
+Pros: public URL closely matches upstream URL, minimal custom prefix metadata. Cons: changing the public prefix may require updating deployment/config or how the app serves its context.
 
-### 3.2. Mô hình B — Proxy strip public prefix rồi khai `X-Forwarded-Prefix`
+### 3.2. Model B — Proxy strips public prefix and asserts `X-Forwarded-Prefix`
 
 ```text
 Browser:  GET https://portal.example.test:8443/academy/courses/42
-Proxy:    chuyển GET /courses/42
+Proxy:    forwards GET /courses/42
 Backend:  GET /courses/42
 Header:   X-Forwarded-Prefix: /academy
 ```
 
-App được map tại root backend (Servlet context `""` hoặc WebFlux base path root). Proxy sở hữu quy tắc rewrite và khai báo prefix công khai cho framework khi cần sinh URL/redirect.
+The app maps at the backend root (Servlet context `""` or WebFlux root base path). The proxy owns rewrite rules and reports the public prefix to the framework for building URLs/redirects.
 
-Ưu điểm: Một backend root app có thể được public qua những tuyến prefix khác nhau, nếu tenant/routing và security policy được thiết kế đúng. Nhược điểm: Cần trusted forwarding **và** support cụ thể của framework/server cho prefix.
+Pros: one root backend app can be published under different prefix routes, provided tenant/routing and security policies are designed properly. Cons: requires trusted forwarding **and** explicit framework/server prefix support.
 
-Quan trọng:
+Important:
 
-- `X-Forwarded-Prefix` là quy ước, **không phải tham số `host/proto` của RFC 7239**.
-- Nó **không tự có giá trị** nếu stack không áp forwarded prefix.
-- Nó có thể ảnh hưởng URI/context-path mà framework sử dụng; không tự suy mọi security matcher sẽ đổi như nhau.
-- Không để client tự chọn `X-Forwarded-Prefix`.
-- Đừng đồng thời đặt `server.servlet.context-path=/academy` khi proxy đã strip `/academy`, trừ khi đã thiết kế mapping đặc biệt và có test.
+- `X-Forwarded-Prefix` is a convention, **not a `host/proto` parameter of RFC 7239**.
+- It **has no effect** if the stack does not apply forwarded prefixes.
+- It can influence URIs/context paths used by the framework; do not assume every security matcher adapts identically.
+- Never allow clients to choose `X-Forwarded-Prefix`.
+- Do not simultaneously set `server.servlet.context-path=/academy` when the proxy already strips `/academy`, unless intentionally designed and tested.
 
-### 3.3. Mô hình C — Ứng dụng tự sở hữu base path; proxy không strip
+### 3.3. Model C — Application owns its base path; proxy does not strip
 
-Tương tự A về đường đi, nhưng cần phân biệt cách thiết lập ở từng stack:
+Similar to A on the wire, yet notice how each stack configures it:
 
-- Servlet: `server.servlet.context-path=/academy` là context root do container quản lý.
-- WebFlux: `spring.webflux.base-path=/academy` là một cách cấu hình WebFlux base path trong các phiên bản Spring Boot hỗ trợ property này.
-- Spring MVC cũng có thể đặt prefix ở annotation/controller mapping hoặc route group, **khác** Servlet context path.
+- Servlet: `server.servlet.context-path=/academy` is a container-managed context root.
+- WebFlux: `spring.webflux.base-path=/academy` configures the WebFlux base path in supporting Spring Boot versions.
+- Spring MVC can also place prefixes on controller annotations/mappings or route groups, which **differs** from a Servlet context path.
 
-Không nên coi ba cách này hoàn toàn tương đương. Ví dụ context path ảnh hưởng `request.getContextPath()` và URL cookie/context root; controller mapping chỉ ảnh hưởng handler route, không nhất thiết làm context path của Servlet đổi.
+Do not treat these three as identical. For example, context path affects `request.getContextPath()` and cookie/context-root URLs; controller mapping affects only handler routes without changing the Servlet context path.
 
-### 3.4. Ma trận thiết kế tránh cộng prefix hai lần
+### 3.4. Design matrix to avoid double-prefixing
 
-| Proxy | Backend mapping | Forwarded prefix | Kỳ vọng |
+| Proxy | Backend mapping | Forwarded prefix | Expected outcome |
 |---|---|---|---|
-| Giữ `/academy` | Context/base path `/academy` | Không khai thêm cùng prefix nếu không cần | Public có một `/academy` |
-| Strip `/academy` | Backend root `/` | `/academy` khi framework cần | Redirect công khai có một `/academy` |
-| Giữ `/academy` | Backend root map trực tiếp `/academy/**` | Không cần nếu app tự xây đúng public URL | Test URI builder và route |
-| Strip `/academy` | Context path vẫn `/academy` | `/academy` | **Dễ 404/redirect sai/đúp prefix** |
-| Giữ `/academy` | Context `/academy` | Thêm `/academy` lần nữa | **Dễ lặp `/academy/academy`** |
-| Strip `/academy` | Root `/` | Không có/không bật forwarded prefix | Handler có thể chạy nhưng redirect dễ **thiếu `/academy`** |
+| Preserves `/academy` | Context/base path `/academy` | Do not add duplicate prefix unnecessarily | Public URL has one `/academy` |
+| Strips `/academy` | Backend root `/` | `/academy` when framework needs it | Public redirects have one `/academy` |
+| Preserves `/academy` | Backend root maps `/academy/**` directly | Unneeded if app builds public URLs accurately | Test URI builders and routes |
+| Strips `/academy` | Context path still `/academy` | `/academy` | **Likely 404/broken redirects/double prefix** |
+| Preserves `/academy` | Context `/academy` | Adds `/academy` again | **Likely `/academy/academy` duplication** |
+| Strips `/academy` | Root `/` | Missing/disabled forwarded prefix | Handler may run yet redirects **drop `/academy`** |
 
-Bảng là **mô hình dự đoán**, không thay test: exact result còn phụ thuộc Spring/Boot version, URL builder và server.
+This table is a **predictive model**, not a substitute for testing: exact output depends on Spring/Boot version, URI builders, and server.
 
-## 4. Nginx `proxy_pass`: một dấu slash có thể thay đổi URI
+## 4. Nginx `proxy_pass`: a single slash can change the URI
 
-Với một prefix location điển hình:
+With a typical prefix location:
 
-### 4.1. Không có URI suffix: giữ nguyên request URI
+### 4.1. No URI suffix: preserves request URI
 
 ```nginx
 location /academy/ {
@@ -148,9 +148,9 @@ location /academy/ {
 }
 ```
 
-Trong cấu hình proxy pass dạng không có URI, request khớp `/academy/courses/42` thường được chuyển với URI tương ứng tới upstream. Spring phải biết xử lý `/academy/courses/42`.
+In a `proxy_pass` without a URI component, requests matching `/academy/courses/42` are forwarded with their matching URI intact upstream. Spring must handle `/academy/courses/42`.
 
-### 4.2. Có URI suffix `/`: thay prefix location
+### 4.2. With `/` URI suffix: replaces the location prefix
 
 ```nginx
 location /academy/ {
@@ -158,38 +158,38 @@ location /academy/ {
 }
 ```
 
-Với `location` prefix tĩnh như ví dụ, phần URI khớp `/academy/` được thay bằng `/`, nên upstream nhận:
+With a static prefix `location` as shown, the `/academy/` portion is replaced by `/`, so upstream receives:
 
 ```text
 /courses/42
 ```
 
-**Cảnh báo:** Đây là quy tắc minh họa cho `location` prefix + `proxy_pass` dạng URI rõ ràng. Nginx có thêm chi tiết với regex locations, variables, `rewrite ... break`, encoded paths và normalization; không tổng quát một cách mù quáng “thêm slash luôn strip prefix” cho mọi cấu hình.
+**Warning:** This rule illustrates static prefix `location` + explicit URI `proxy_pass`. Nginx has further nuances with regex locations, variables, `rewrite ... break`, encoded paths, and normalization; never blindly generalize "adding a slash always strips the prefix" across all configs.
 
-### 4.3. Chú ý trường hợp `/academy` không có slash cuối
+### 4.3. Watch out for `/academy` without a trailing slash
 
-Hai URL:
+Two URLs:
 
 ```text
 /academy
 /academy/
 ```
 
-có thể được xử lý khác nhau. Nginx có behavior redirect tự thêm trailing slash trong một số `location /academy/` với `proxy_pass`; nhưng không nên dựa vào behavior ngầm để thiết kế login/POST hoặc OAuth callback.
+can be handled differently. Nginx has auto-trailing-slash redirect behavior in some `location /academy/` blocks with `proxy_pass`; however, do not rely on implicit behavior for login/POST or OAuth callbacks.
 
-Hãy quyết định rõ:
+Decide explicitly:
 
-- Public `/academy` sẽ redirect sang `/academy/` hay serve trang?
-- Status code redirect là gì?
-- Method `POST` có được bảo toàn không?
-- Cookie Path và CSRF token flow có hoạt động khi redirect?
-- `Location` có giữ `https://host:port` và prefix không?
+- Should public `/academy` redirect to `/academy/` or serve a page?
+- Which redirect status code is used?
+- Is the `POST` method preserved?
+- Do cookie Path and CSRF token flows survive the redirect?
+- Does `Location` preserve `https://host:port` and the prefix?
 
-Nếu cần redirect, chọn chính sách tại **một tầng**, tránh edge và Spring redirect qua lại.
+If a redirect is needed, enforce the policy at **one layer**, avoiding ping-pong redirects between edge and Spring.
 
-### 4.4. Dấu slash cuối không phải thay thế cho security design
+### 4.4. Trailing slashes are no substitute for security design
 
-Một người có thể gọi:
+A user may call:
 
 ```text
 /academy/api/web/orders
@@ -197,11 +197,11 @@ Một người có thể gọi:
 /academy/integrations/webhook
 ```
 
-Khi proxy rewrite, Spring Security matcher phải xét **đường dẫn thực mà framework quan sát**. Đặc biệt nếu API bearer-only đã tắt CSRF nhưng web endpoint dùng session cookie, không để rewrite làm request vào sai chain.
+When the proxy rewrites, Spring Security matchers must evaluate **the actual path observed by the framework**. Especially if a bearer-only API disables CSRF while web endpoints use session cookies, never let rewrites send requests into the wrong chain.
 
-## 5. Servlet: `contextPath`, `servletPath` và `requestURI` khác nhau
+## 5. Servlet: `contextPath`, `servletPath`, and `requestURI` differ
 
-Trong Servlet MVC, có các phương thức:
+In Servlet MVC, requests expose:
 
 ```java
 request.getContextPath();
@@ -214,20 +214,20 @@ request.getServerName();
 request.getServerPort();
 ```
 
-Ví dụ một ứng dụng Servlet được deploy tại context `/academy`, `DispatcherServlet` map root và có route `/courses/42`:
+For a Servlet app deployed at context `/academy`, `DispatcherServlet` mapped at root, and route `/courses/42`:
 
 ```text
 Public:               /academy/courses/42
 Servlet context path:  /academy
 Handler route:         /courses/42
-Servlet path:          phụ thuộc DispatcherServlet mapping
-PathInfo:              phụ thuộc servlet mapping; có thể null
+Servlet path:          depends on DispatcherServlet mapping
+PathInfo:              depends on servlet mapping; may be null
 Request URI:           /academy/courses/42
 ```
 
-**Đừng tự gán `getServletPath() == "/courses/42"` trong mọi deployment.** Giá trị đó phụ thuộc URL pattern của servlet; với mapping khác `/`, `/*` hoặc tên servlet riêng, kết quả thay đổi.
+**Never hardcode `getServletPath() == "/courses/42"` across all deployments.** That value depends on the servlet's URL pattern; with mappings other than `/`, `/*`, or custom servlet names, results change.
 
-### 5.1. Controller probe dành cho test
+### 5.1. Test-only probe controller
 
 ```java
 import java.util.LinkedHashMap;
@@ -254,40 +254,40 @@ class ServletPathProbe {
 }
 ```
 
-Ví dụ dùng `LinkedHashMap` thay `Map.of` vì `getPathInfo()` có thể trả `null`. Probe này chỉ dành cho test/staging nội bộ, không expose metadata hạ tầng công khai trên production.
+This example uses `LinkedHashMap` instead of `Map.of` because `getPathInfo()` can return `null`. This probe is strictly for internal testing/staging; never expose infrastructure metadata publicly in production.
 
-Khi bật forwarding framework, giá trị mà probe thấy có thể là **request được wrapper cung cấp**, không thuần raw container request. Vì vậy hãy so kết quả với topology và version đang chạy, không xem probe tự nó là nguồn sự thật về trust boundary.
+When framework forwarding is enabled, values seen by the probe may come from a **wrapped request**, not the raw container request. Compare results against the running topology and version rather than treating the probe itself as proof of the trust boundary.
 
-### 5.2. `server.servlet.context-path` không phải `X-Forwarded-Prefix`
+### 5.2. `server.servlet.context-path` is not `X-Forwarded-Prefix`
 
 `server.servlet.context-path=/academy`:
 
-- Định nghĩa ngữ cảnh triển khai Servlet trong container.
-- Ảnh hưởng URL mà container nhận, context root và các phép tính path của ứng dụng.
-- Không tuyên bố rằng proxy đã strip hay không strip prefix.
+- Defines the Servlet deployment context inside the container.
+- Affects container-received URLs, context root, and application path calculations.
+- Does not state whether a proxy stripped or preserved a prefix.
 
 `X-Forwarded-Prefix: /academy`:
 
-- Là **metadata** từ reverse proxy cho một request.
-- Chỉ có ý nghĩa nếu thành phần Spring/container thực tế được cấu hình xử lý.
-- Cần đến từ proxy đã được tin cậy, không từ HTTP client tự khai.
-- Không phải cách “khai báo context path vĩnh viễn” thay vì cấu hình ứng dụng.
+- Is per-request **metadata** from a reverse proxy.
+- Matters only if an actual Spring/container component is configured to process it.
+- Must come from a trusted proxy, never self-declared by HTTP clients.
+- Is not a way to "declare a permanent context path" instead of configuring the app.
 
-Nếu proxy giữ `/academy` và Servlet context cũng là `/academy`, thường không cần thêm forwarded prefix giống hệt để build URI. Nếu proxy strip prefix và app root, framework có thể sử dụng forwarded prefix để tái tạo URL public.
+If the proxy preserves `/academy` and the Servlet context is also `/academy`, an identical forwarded prefix is usually unnecessary for building URIs. If the proxy strips the prefix and the app sits at root, the framework can use the forwarded prefix to reconstruct public URLs.
 
-### 5.3. `ForwardedHeaderFilter` cho Servlet
+### 5.3. `ForwardedHeaderFilter` for Servlet
 
-Với Spring Boot các dòng dùng property cũ:
+In Spring Boot lines using the legacy property:
 
 ```yaml
-# Spring Boot 2.2–4.1 (theo phiên bản ứng dụng)
+# Spring Boot 2.2–4.1 (per application version)
 server:
   forward-headers-strategy: framework
 ```
 
-Khi framework strategy được áp dụng, Servlet thường sử dụng `ForwardedHeaderFilter` để điều chỉnh metadata request/redirect theo header được proxy cấp.
+When the framework strategy applies, Servlet typically uses `ForwardedHeaderFilter` to adjust request/redirect metadata from proxy-supplied headers.
 
-Nếu không dùng auto-configuration, có thể khai báo:
+Without auto-configuration, you can declare:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -299,13 +299,13 @@ ForwardedHeaderFilter forwardedHeaderFilter() {
 }
 ```
 
-**Chỉ chọn một đường đăng ký.** Nếu Boot đã tự đăng ký filter theo framework, không thêm bean trùng; cũng đừng bật native container valve và framework filter chồng nhau mà chưa có thiết kế và integration test.
+**Pick only one registration path.** If Boot already auto-registers the filter under `framework`, do not add a duplicate bean; nor overlap a container-native valve and framework filter without explicit design and integration tests.
 
-Filter **không xác thực** `X-Forwarded-Prefix`/host/proto của client. Edge phải strip/overwrite trước khi request đến filter.
+The filter **does not authenticate** client `X-Forwarded-Prefix`/host/proto. The edge must strip/overwrite them before requests reach the filter.
 
-## 6. WebFlux: `contextPath` và `pathWithinApplication`
+## 6. WebFlux: `contextPath` and `pathWithinApplication`
 
-Trong Reactive WebFlux, ứng dụng sử dụng `ServerHttpRequest`:
+In Reactive WebFlux, apps use `ServerHttpRequest`:
 
 ```java
 exchange.getRequest().getURI();
@@ -313,9 +313,9 @@ exchange.getRequest().getPath().contextPath();
 exchange.getRequest().getPath().pathWithinApplication();
 ```
 
-Đây không phải Servlet API; không dùng `HttpServletRequest.getContextPath()` để suy luận ứng dụng WebFlux thuần.
+This is not the Servlet API; never extrapolate pure WebFlux behavior from `HttpServletRequest.getContextPath()`.
 
-### 6.1. Controller probe Reactive
+### 6.1. Reactive probe controller
 
 ```java
 import java.net.URI;
@@ -343,11 +343,11 @@ class ReactivePathProbe {
 }
 ```
 
-Ở ví dụ, `uri.getPort()` có thể bằng `-1` khi port không hiện rõ trong URI; đây là **không có port tường minh**, không phải một port TCP thực.
+In this example, `uri.getPort()` can be `-1` when no port is explicit in the URI; that means **no explicit port**, not an actual TCP port.
 
-### 6.2. WebFlux base path nếu ứng dụng tự sở hữu prefix
+### 6.2. WebFlux base path if the app owns the prefix
 
-Ví dụ khi proxy **không strip** `/academy` và muốn WebFlux phục vụ dưới base path này:
+For example, when the proxy **does not strip** `/academy` and you want WebFlux to serve under this base path:
 
 ```yaml
 spring:
@@ -355,13 +355,13 @@ spring:
     base-path: /academy
 ```
 
-Property và cách nó phối hợp với functional endpoints/router mappings cần xác minh trên Spring Boot version thực. Đừng vừa thiết lập base path `/academy` vừa bảo proxy strip `/academy` rồi mong handler route vẫn khớp.
+Verify this property and how it interacts with functional endpoints/router mappings on your exact Spring Boot version. Never set base path `/academy` while having the proxy strip `/academy` and expecting handler routes to match.
 
-### 6.3. `ForwardedHeaderTransformer` khi proxy strip
+### 6.3. `ForwardedHeaderTransformer` when the proxy strips
 
-Với WebFlux, Spring Framework có `ForwardedHeaderTransformer`. Khi Boot dùng forwarding strategy `framework`, framework có thể tái tạo URI/path theo forwarded metadata **trước khi các `WebFilter` tiêu thụ request**.
+In WebFlux, Spring Framework provides `ForwardedHeaderTransformer`. When Boot uses the `framework` forwarding strategy, the framework can reconstruct URI/path from forwarded metadata **before `WebFilter`s consume the request**.
 
-Nếu phải đăng ký thủ công trong đúng Reactive context:
+If manual registration is required inside the right Reactive context:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -373,42 +373,42 @@ ForwardedHeaderTransformer forwardedHeaderTransformer() {
 }
 ```
 
-Không khai báo cùng lúc một transformer auto-configured nữa. Khi có server-native forwarding, đừng xử lý metadata hai lần. `ForwardedHeaderTransformer` không phải authentication filter và không xác minh proxy CIDR.
+Do not declare another bean alongside an auto-configured transformer. With server-native forwarding, avoid processing metadata twice. `ForwardedHeaderTransformer` is not an authentication filter and does not verify proxy CIDRs.
 
-### 6.4. Không khẳng định path matcher “luôn thấy prefix”
+### 6.4. Never claim path matchers "always see the prefix"
 
-`SecurityWebFilterChain` có thể dùng `pathMatchers("/api/web/**")` hoặc `securityMatcher(...)`. Đường dẫn mà matcher kiểm tra phụ thuộc request path/context path **sau các bước được cấu hình** và ngữ nghĩa matcher.
+`SecurityWebFilterChain` may use `pathMatchers("/api/web/**")` or `securityMatcher(...)`. The path evaluated by matchers depends on the request path/context path **after configured steps** and matcher semantics.
 
-Vì thế, với browser:
+Therefore, for a browser calling:
 
 ```text
 https://portal.example.test:8443/academy/api/web/orders
 ```
 
-backend sau strip có thể route `/api/web/orders`. Hãy test matcher thực, chứ không mặc định phải khai `/academy/api/web/**` chỉ vì browser nhìn thấy prefix.
+the post-strip backend may route `/api/web/orders`. Test real matchers rather than assuming you must write `/academy/api/web/**` simply because the browser sees the prefix.
 
-## 7. Spring Boot theo phiên bản: forward scheme, host, port, prefix
+## 7. Spring Boot by version: forwarding scheme, host, port, prefix
 
 ### 7.1. Spring Boot 2.2–4.1
 
-Các phiên bản này thường dùng:
+These versions typically use:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Các lựa chọn khác là `native` và `none` trong những dòng hỗ trợ property này.
+Other choices are `native` and `none` in lines supporting this property.
 
-- Servlet: framework dùng `ForwardedHeaderFilter`.
-- Reactive: framework dùng `ForwardedHeaderTransformer`.
-- Server-native handling dùng cơ chế container/server tương ứng, mức hỗ trợ prefix khác nhau.
+- Servlet: `framework` uses `ForwardedHeaderFilter`.
+- Reactive: `framework` uses `ForwardedHeaderTransformer`.
+- Server-native handling uses the container/server mechanism, with varying prefix support.
 
-**Không suy native hiểu `X-Forwarded-Prefix` giống framework.** Tomcat `RemoteIpValve` ưu tiên remote IP/protocol theo config; khả năng xử lý public prefix cần được kiểm chứng riêng.
+**Never assume `native` understands `X-Forwarded-Prefix` like `framework`.** Tomcat `RemoteIpValve` focuses on remote IP/protocol per config; public prefix handling must be verified separately.
 
-### 7.2. Spring Boot 4.2: namespace mới và prefix opt-in
+### 7.2. Spring Boot 4.2: new namespace and opt-in prefix
 
-Với Boot **4.2**, cấu hình được tổ chức dưới:
+In Boot **4.2**, settings are grouped under:
 
 ```yaml
 server:
@@ -419,17 +419,17 @@ server:
         use-prefix: true
 ```
 
-Điểm cần lưu ý:
+Key notes:
 
-1. Property chiến lược mới là `server.request.header.forwarded.strategy`, thay `server.forward-headers-strategy`.
-2. Giá trị server-native mới là `web-server` thay cho `native`.
-3. Framework strategy tiếp tục là `framework`.
-4. Boot 4.2 **bỏ qua `X-Forwarded-Prefix` theo mặc định**; khi thực sự cần, bật `use-prefix=true`.
-5. Khi cần header RFC `Forwarded` thay vì X-family, có cấu hình `server.request.header.forwarded.naming=rfc-7239` theo khả năng strategy.
-6. Các tổ hợp server-native không được hỗ trợ có thể bị từ chối khi khởi động; Tomcat/Jetty native có giới hạn đối với forwarded prefix theo release notes.
-7. Không đồng thời đặt property chiến lược cũ và mới trong Boot 4.2; migration cần kiểm tra cả env vars/profiles/ConfigMaps.
+1. The new strategy property is `server.request.header.forwarded.strategy`, replacing `server.forward-headers-strategy`.
+2. The new server-native value is `web-server` instead of `native`.
+3. The framework strategy remains `framework`.
+4. Boot 4.2 **ignores `X-Forwarded-Prefix` by default**; enable `use-prefix=true` when truly needed.
+5. When RFC `Forwarded` headers are needed instead of X-family, configure `server.request.header.forwarded.naming=rfc-7239` where supported by the strategy.
+6. Unsupported server-native combinations can be rejected at startup; Tomcat/Jetty native have limits regarding forwarded prefixes per release notes.
+7. Never configure both old and new strategy properties simultaneously in Boot 4.2; migration must audit env vars/profiles/ConfigMaps too.
 
-Ví dụ Boot 4.2 khi proxy **không** dùng prefix public khác path backend:
+Boot 4.2 example when the proxy does **not** use a public prefix differing from the backend path:
 
 ```yaml
 server:
@@ -440,192 +440,192 @@ server:
         use-prefix: false
 ```
 
-**Đừng bật `use-prefix=true` cho mọi deployment.** Nếu edge giữ nguyên prefix và ứng dụng cũng sở hữu nó, việc áp thêm forwarded prefix có thể tạo URL sai. Quyết định dựa trên contract thực và regression tests.
+**Do not enable `use-prefix=true` blindly for every deployment.** If the edge preserves the prefix and the app also owns it, applying a forwarded prefix can break URLs. Decide from the actual contract and regression tests.
 
-### 7.3. Chọn `none` với canonical public base URL
+### 7.3. Choosing `none` with a canonical public base URL
 
-Nếu ứng dụng không nhận forwarded metadata đáng tin, có thể chọn `none` và tạo absolute URLs quan trọng từ một cấu hình do vận hành quản lý:
+If the app does not receive trusted forwarded metadata, choose `none` and construct critical absolute URLs from an ops-managed setting:
 
 ```yaml
 app:
   public-base-url: "https://portal.example.test:8443/academy"
 ```
 
-`app.public-base-url` là **property của ví dụ**, không phải Boot tự dùng để sửa toàn bộ redirect. Cần code thực hiện việc đó cho đúng use case. Với những redirect do Spring Security tự tạo, cần kiểm chứng riêng; canonical URL không tự thay mọi logic vốn dựa vào request.
+`app.public-base-url` is an **illustrative property**, not something Boot automatically uses to rewrite all redirects. Application code must apply it for intended use cases. For Spring Security-generated redirects, verify separately; canonical URLs do not automatically replace all request-dependent logic.
 
-## 8. Redirect: không chỉ có một loại URL
+## 8. Redirects: there is more than one URL format
 
-Một HTTP response có thể chứa:
+An HTTP response may contain:
 
 ```http
 HTTP/1.1 302 Found
 Location: /academy/login
 ```
 
-hoặc:
+or:
 
 ```http
 Location: https://portal.example.test:8443/academy/login
 ```
 
-hoặc:
+or:
 
 ```http
 Location: login
 ```
 
-Tất cả đều là **URI references có ý nghĩa khác nhau**. Không kết luận cái nào đúng chỉ bằng cách nhìn tiền tố mà không biết browser đang ở URL nào và app có proxy path nào.
+All three are **URI references with different semantics**. Never declare one right merely by looking at the prefix without knowing the browser's current URL and the app's proxy path.
 
-### 8.1. Redirect tuyệt đối
+### 8.1. Absolute redirect
 
 ```http
 Location: https://portal.example.test:8443/academy/login
 ```
 
-Ưu điểm: Scheme, host, port và path được chỉ định rõ. Nhưng nếu lấy chúng từ `Host`/`X-Forwarded-Host` chưa xác minh, có nguy cơ **open redirect/host poisoning**; nhạy cảm đặc biệt với password reset và OAuth2 callbacks.
+Pros: scheme, host, port, and path are explicit. However, deriving them from unverified `Host`/`X-Forwarded-Host` risks **open redirects/host poisoning**; this is especially sensitive for password resets and OAuth2 callbacks.
 
-Cho các liên kết nhạy cảm và luồng có canonical domain, hãy dùng base URL do cấu hình/tenant-domain mapping đáng tin cung cấp, hoặc URI builder dựa trusted forwarding.
+For sensitive links and canonical-domain flows, use a base URL from trusted config/tenant-domain mappings, or a URI builder backed by trusted forwarding.
 
-### 8.2. Redirect path bắt đầu bằng `/`
+### 8.2. Root-relative path redirect starting with `/`
 
 ```http
 Location: /login
 ```
 
-Đối với browser ở `https://portal.example.test:8443/academy/courses`, reference này được resolve thành:
+For a browser at `https://portal.example.test:8443/academy/courses`, this reference resolves to:
 
 ```text
 https://portal.example.test:8443/login
 ```
 
-Nó đi tới **root của origin**, làm **mất `/academy`**. Nếu ứng dụng chỉ được public dưới `/academy`, redirect có thể 404 hoặc đi sang ứng dụng khác.
+It jumps to the **origin root**, **dropping `/academy`**. If the app is published solely under `/academy`, the redirect may 404 or hit a different application.
 
-Cần Location phù hợp:
+The needed Location is:
 
 ```http
 Location: /academy/login
 ```
 
-### 8.3. Redirect tương đối không bắt đầu bằng `/`
+### 8.3. Relative redirect not starting with `/`
 
 ```http
 Location: login
 ```
 
-Từ `https://portal.example.test:8443/academy/courses/42`, browser thường resolve tương đối với path hiện tại (được xác định theo quy tắc URI resolution), dễ tạo path không mong muốn:
+From `https://portal.example.test:8443/academy/courses/42`, browsers resolve relative to the current path (per URI resolution rules), easily producing an unintended path:
 
 ```text
 https://portal.example.test:8443/academy/courses/login
 ```
 
-Đừng dùng relative redirect như một “cách tự thêm prefix” nếu không kiểm soát path hiện tại. Một relative reference có thể hợp lệ nhưng cần kiểm tra từ mọi route nguồn.
+Never use relative redirects as a shortcut to "preserve a prefix" unless every source path is controlled. A relative reference can be valid, yet must be tested from every source route.
 
-### 8.4. Redirect path context-relative của framework
+### 8.4. Framework context-relative redirect paths
 
-Trong Spring MVC, view name `redirect:/login` có thể được `RedirectView`/view resolver diễn giải theo ngữ nghĩa context tương ứng; trong Servlet filter/container còn có sự khác nhau giữa `sendRedirect`, `RedirectView` và URL encoding.
+In Spring MVC, view name `redirect:/login` can be interpreted by `RedirectView`/view resolvers with context-relative semantics; in Servlet filters/containers, `sendRedirect`, `RedirectView`, and URL encoding also differ.
 
-Điểm quan trọng không phải thuộc lòng “redirect:/login luôn đúng”, mà là:
+What matters is not memorizing "`redirect:/login` always works", but checking:
 
-- Redirect đó được tạo bởi **component nào**?
-- Context path là `""` hay `/academy`?
-- Proxy có strip prefix không?
-- Forwarded prefix có được áp vào request wrapper không?
-- `Location` cuối cùng browser nhận là gì?
-- Redirect có giữ public scheme, host và port không?
+- **Which component** generated that redirect?
+- Is the context path `""` or `/academy`?
+- Does the proxy strip the prefix?
+- Is the forwarded prefix applied to the request wrapper?
+- What exact `Location` does the browser receive?
+- Does the redirect preserve public scheme, host, and port?
 
-**Không tự nối `request.getContextPath() + "/academy" + ...`** nếu context path hoặc forwarded prefix đã chứa `/academy`.
+**Never concatenate `request.getContextPath() + "/academy" + ...`** if the context path or forwarded prefix already contains `/academy`.
 
-### 8.5. Response `sendRedirect` từ Servlet
+### 8.5. Servlet `sendRedirect` responses
 
 ```java
-// Ví dụ minh họa - chưa đủ để quyết định public prefix:
+// Illustrative example - insufficient alone to guarantee public prefix:
 response.sendRedirect("/login");
 ```
 
-Một servlet container có thể chuyển relative/absolute redirect theo config, nhưng `/login` là path từ root mà browser thường resolve theo origin. Với ứng dụng public dưới `/academy`, nó có thể bỏ mất prefix.
+A servlet container may rewrite relative/absolute redirects per config, yet `/login` is a root-relative path that browsers resolve against the origin. For an app published under `/academy`, it can drop the prefix.
 
-Nếu cần tạo URL rõ ràng, hãy dùng URI builder dựa **request đã được trusted-forwarding xử lý** hoặc một canonical URL tường minh; kiểm thử `Location` qua edge vì các server có thể dùng relative redirects khác nhau.
+When generating explicit URLs, use a URI builder backed by a **trusted-forwarding-processed request** or an explicit canonical URL; test `Location` through the edge because servers handle relative redirects differently.
 
-### 8.6. Redirect status ảnh hưởng phương thức request
+### 8.6. Redirect status codes affect the request method
 
-| Status | Ý nghĩa thực tế khi redirect | Lưu ý |
+| Status | Practical redirect semantics | Notes |
 |---|---|---|
-| `301 Moved Permanently` | Chuyển hướng lâu dài | Browser/cache có thể ghi nhớ; không dùng bừa để chữa path tạm |
-| `302 Found` | Chuyển hướng phổ biến | User agent có thể chuyển POST thành GET theo lịch sử |
-| `303 See Other` | Sau POST, hướng client GET tài nguyên khác | Thích hợp cho Post/Redirect/Get có chủ đích |
-| `307 Temporary Redirect` | Giữ method và body theo semantics HTTP | Không redirect unsafe POST sang origin không đáng tin |
-| `308 Permanent Redirect` | Permanent và giữ method/body | Cẩn thận cache/credential và migration |
+| `301 Moved Permanently` | Permanent redirect | Browsers/caches persist it; never use casually to patch temporary paths |
+| `302 Found` | Common redirect | User agents historically convert POST to GET |
+| `303 See Other` | After POST, directs client to GET another resource | Ideal for intentional Post/Redirect/Get |
+| `307 Temporary Redirect` | Preserves method and body per HTTP semantics | Never redirect unsafe POSTs to untrusted origins |
+| `308 Permanent Redirect` | Permanent and preserves method/body | Be careful with caching/credentials and migrations |
 
-Với login, OAuth callback và API POST, **không** đổi sang 307/308 chỉ vì muốn giữ URL mà chưa đánh giá việc browser/client gửi lại body, token, cookie và Authorization.
+For login, OAuth callbacks, and API POSTs, **never** switch to 307/308 just to keep a URL without evaluating how browsers/clients resend bodies, tokens, cookies, and Authorization headers.
 
-## 9. Redirect của Spring Security cần được kiểm thử như một phần của proxy contract
+## 9. Spring Security redirects must be tested as part of the proxy contract
 
-Một số thành phần có thể tự sinh redirect:
+Several components can emit redirects automatically:
 
-- Authentication entry point chuyển request chưa login tới `/login`.
-- Form-login success/failure handler và saved-request redirect.
-- Logout success redirect.
-- OAuth2/OIDC authorization request tới IdP và callback redirect URI.
-- Một số exception handlers hoặc access-denied flows.
-- Controller/View resolver/functional endpoint tạo `Location` riêng.
+- Authentication entry points sending unauthenticated requests to `/login`.
+- Form-login success/failure handlers and saved-request redirects.
+- Logout success redirects.
+- OAuth2/OIDC authorization requests to the IdP and callback redirect URIs.
+- Exception handlers or access-denied flows.
+- Controllers/view resolvers/functional endpoints setting custom `Location`.
 
-Ngay cả khi controller bạn viết trả redirect đúng, **Spring Security vẫn có thể tự tạo Location khác** nếu origin/path metadata sai.
+Even when your own controllers return accurate redirects, **Spring Security can still emit a different Location** if origin/path metadata is wrong.
 
-### 9.1. Form login và saved request
+### 9.1. Form login and saved requests
 
-Ví dụ browser truy cập:
+Example browser access:
 
 ```text
 GET https://portal.example.test:8443/academy/private/report
 ```
 
-Sau khi xác thực, saved-request handler có thể redirect về URL được lưu. Nếu lúc lưu request backend chỉ biết `http://app.internal:8080/private/report`, redirect sau login có nguy cơ lộ hostname nội bộ hoặc mất prefix.
+After authentication, the saved-request handler redirects back to the stored URL. If the backend only knew `http://app.internal:8080/private/report` when saving the request, post-login redirects risk leaking internal hostnames or dropping the prefix.
 
-Cần test **cả hai chiều**: request ban đầu → login → redirect thành công, không chỉ GET `/login`.
+Test **both directions**: initial request → login → successful redirect, not merely `GET /login`.
 
 ### 9.2. OAuth2/OIDC `redirect_uri`
 
-Spring Security OAuth2 Login có thể dùng template kiểu:
+Spring Security OAuth2 Login can use a template like:
 
 ```text
 {baseUrl}/login/oauth2/code/{registrationId}
 ```
 
-Public callback có thể là:
+The public callback may be:
 
 ```text
 https://portal.example.test:8443/academy/login/oauth2/code/oidc
 ```
 
-Nếu `{baseUrl}` được tính từ backend `http://app.internal:8080` hoặc prefix bị bỏ, identity provider có thể từ chối vì redirect URI mismatch.
+If `{baseUrl}` is calculated from backend `http://app.internal:8080` or the prefix is missing, the identity provider may reject it due to redirect URI mismatch.
 
-**Không nới wildcard redirect URI tại IdP hoặc bỏ `state`/`nonce` để chữa lỗi proxy.** Hãy kiểm tra URL public, trusted scheme/host/port/prefix, callback registered và session/correlation cookies.
+**Never loosen wildcard redirect URIs at the IdP or drop `state`/`nonce` to mask proxy errors.** Verify public URLs, trusted scheme/host/port/prefix, registered callbacks, and session/correlation cookies.
 
-### 9.3. Redirect ngoại miền cần chính sách riêng
+### 9.3. Cross-domain redirects require dedicated policy
 
-`Location: https://idp.example.test/...` có thể là **cross-origin redirect hợp lệ** trong OAuth/OIDC. Nhưng `Location: https://attacker.example/...` tạo từ `X-Forwarded-Host` client tự khai là nguy hiểm.
+`Location: https://idp.example.test/...` can be a **valid cross-origin redirect** in OAuth/OIDC. Yet `Location: https://attacker.example/...` built from client-declared `X-Forwarded-Host` is dangerous.
 
-Không cấm mọi external redirect một cách máy móc; dùng allowlist/canonical endpoint và xác định nguồn của URL. Nếu redirect có parameter `next` hoặc `returnUrl`, cần kiểm tra open redirect riêng, không cho URL ngoài không tin cậy vượt qua allowlist.
+Do not mechanically forbid all external redirects; use allowlists/canonical endpoints and verify URL sources. If redirects take `next` or `returnUrl` parameters, run dedicated open-redirect checks rather than letting untrusted external URLs bypass allowlists.
 
-## 10. `Forwarded`, `X-Forwarded-Prefix` và ranh giới tin cậy
+## 10. `Forwarded`, `X-Forwarded-Prefix`, and the trust boundary
 
-Header RFC 7239:
+The RFC 7239 header:
 
 ```http
 Forwarded: for=198.51.100.24;proto=https;host="portal.example.test:8443"
 ```
 
-có `proto`/`host`, nhưng **không định nghĩa tham số `prefix` chuẩn tương đương `X-Forwarded-Prefix`**.
+has `proto`/`host`, yet **defines no standard `prefix` parameter equivalent to `X-Forwarded-Prefix`**.
 
-Proxy có thể phát thêm:
+A proxy may emit additionally:
 
 ```http
 X-Forwarded-Prefix: /academy
 ```
 
-### 10.1. Vì sao không được tin `X-Forwarded-Prefix` từ client?
+### 10.1. Why must client `X-Forwarded-Prefix` never be trusted?
 
-Một client Internet có thể tự gửi:
+An Internet client can send:
 
 ```http
 GET /courses/42 HTTP/1.1
@@ -635,18 +635,18 @@ X-Forwarded-Host: attacker.example
 X-Forwarded-Proto: https
 ```
 
-Nếu edge chuyển nguyên header, một lớp framework/URL builder có thể sinh URL sai host/path, ảnh hưởng redirect hoặc cookie Path. Dữ liệu path từ client không thể tự trở thành **quy tắc ingress**.
+If the edge passes headers verbatim, a framework layer/URL builder may emit URLs with the wrong host/path, affecting redirects or cookie Paths. Path strings from clients must never become **ingress routing rules**.
 
-**Phòng vệ:**
+**Defenses:**
 
-1. Edge kiểm soát public Host/SNI/TLS listener.
-2. Edge xóa/ghi đè `Forwarded` và mọi `X-Forwarded-*` client tự khai.
-3. `X-Forwarded-Prefix` chỉ được tạo từ **ingress route đã cấu hình**.
-4. Backend chỉ nhận traffic từ trusted proxy/identity; ngăn direct-origin bypass.
-5. Có quy tắc rõ cho CDN→LB→ingress, tránh hop sau ghi đè `proto=https` thành `http` vì nội bộ.
-6. Tất cả generated URLs và chain matchers được test sau normalization.
+1. Edge controls public Host/SNI/TLS listeners.
+2. Edge strips/overwrites `Forwarded` and all client-declared `X-Forwarded-*`.
+3. `X-Forwarded-Prefix` is generated solely from **configured ingress routes**.
+4. Backend accepts traffic only from trusted proxies/identities; block direct-origin bypasses.
+5. Clear rules cover CDN→LB→ingress so downstream hops never overwrite `proto=https` to `http` because of internal HTTP.
+6. All generated URLs and chain matchers are tested post-normalization.
 
-### 10.2. Không để hai họ header mâu thuẫn
+### 10.2. Never allow conflicting header families
 
 ```http
 Forwarded: proto=https;host="portal.example.test:8443"
@@ -656,32 +656,32 @@ X-Forwarded-Port: 80
 X-Forwarded-Prefix: /admin
 ```
 
-Nếu lớp gateway kiểm host bằng `Forwarded` nhưng framework khác ưu tiên `X-Forwarded-Host`, request có thể được hiểu khác nhau ở các tầng.
+If a gateway checks hosts via `Forwarded` while another framework prioritizes `X-Forwarded-Host`, layers interpret the request differently.
 
-Chính sách đúng là **strip/normalize từ nguồn authoritative**. Không bắt từng controller tự quyết header nào “đáng tin hơn”.
+The proper policy is to **strip/normalize from an authoritative source**. Never force individual controllers to guess which header is "more trustworthy".
 
-### 10.3. RFC `Forwarded` không đồng nghĩa client IP đáng tin
+### 10.3. RFC `Forwarded` does not mean client IP is trusted
 
-`Forwarded: for` và `X-Forwarded-For` có thể chứa giá trị giả. Không dùng phần tử đầu của XFF hoặc `for=127.0.0.1` để cấp quyền admin. Trusted proxy IP/client IP resolution là lớp riêng, không thay login, JWT hoặc authorization.
+`Forwarded: for` and `X-Forwarded-For` can carry forged values. Never use the first element of XFF or `for=127.0.0.1` to grant admin rights. Trusted proxy/client IP resolution is a separate layer that never replaces login, JWT, or authorization.
 
-## 11. Nginx: ví dụ A giữ prefix và B strip prefix
+## 11. Nginx: Example A (preserve prefix) and B (strip prefix)
 
-Giả sử Nginx là TLS edge **trực tiếp từ Internet** tại `:8443`, chỉ cho public hostname `portal.example.test`, backend `app.internal:8080` trong mạng được bảo vệ.
+Suppose Nginx is the **direct Internet TLS edge** on `:8443`, allowing only public hostname `portal.example.test`, with backend `app.internal:8080` on a protected network.
 
-Hai cấu hình sau là **lựa chọn loại trừ nhau**, không đặt cả hai `location /academy/` cùng một vhost.
+The two configs below are **mutually exclusive choices**—never put both `location /academy/` blocks in the same vhost.
 
-### 11.1. Mẫu A — Giữ `/academy`, application sở hữu path
+### 11.1. Pattern A — Preserve `/academy`, application owns the path
 
 ```nginx
 server {
     listen 8443 ssl;
     server_name portal.example.test;
 
-    # Cấu hình TLS/certificate, default-vhost deny,
-    # firewall và network access được quản lý riêng.
+    # TLS/certificate config, default-vhost deny,
+    # firewalls, and network access are managed separately.
 
     location /academy/ {
-        # Không có URI suffix: upstream nhận /academy/...
+        # No URI suffix: upstream receives /academy/...
         proxy_pass http://app.internal:8080;
 
         proxy_set_header Host portal.example.test:8443;
@@ -691,80 +691,80 @@ server {
         proxy_set_header X-Forwarded-Port 8443;
         proxy_set_header X-Forwarded-For $remote_addr;
 
-        # KHÔNG tự thêm X-Forwarded-Prefix /academy ở mẫu này.
+        # DO NOT add X-Forwarded-Prefix /academy in this pattern.
     }
 }
 ```
 
-App phải được cấu hình hiểu đường `/academy/**` (ví dụ Servlet context path `/academy` hoặc WebFlux base path tương ứng). Do **không strip** prefix, không khai báo thêm một forwarded prefix giống hệt chỉ để “chắc”.
+The app must be configured to handle `/academy/**` (e.g., Servlet context path `/academy` or matching WebFlux base path). Because the prefix is **not stripped**, do not add an identical forwarded prefix "just to be safe".
 
-### 11.2. Mẫu B — Strip `/academy` và cấp prefix đáng tin
+### 11.2. Pattern B — Strip `/academy` and supply a trusted prefix
 
 ```nginx
 server {
     listen 8443 ssl;
     server_name portal.example.test;
 
-    # Cấu hình TLS/certificate, default-vhost deny,
-    # firewall và network access được quản lý riêng.
+    # TLS/certificate config, default-vhost deny,
+    # firewalls, and network access are managed separately.
 
     location /academy/ {
         # /academy/courses/42 -> /courses/42
         proxy_pass http://app.internal:8080/;
 
-        # Host công khai do vhost xác định, không từ client input.
+        # Public host set by verified vhost, not client input.
         proxy_set_header Host portal.example.test:8443;
 
-        # Không chuyển nguyên RFC Forwarded giả từ client.
+        # Do not pass spoofed client RFC Forwarded headers.
         proxy_set_header Forwarded "";
 
-        # Metadata public authoritative.
+        # Authoritative public metadata.
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host portal.example.test;
         proxy_set_header X-Forwarded-Port 8443;
         proxy_set_header X-Forwarded-Prefix /academy;
 
-        # Edge trực tiếp: ghi đè incoming XFF.
+        # Direct edge: overwrite incoming XFF.
         proxy_set_header X-Forwarded-For $remote_addr;
     }
 }
 ```
 
-App backend map route `/courses/{id}` dưới root. Để sinh public redirect có `/academy`, chọn forwarded-prefix handling phù hợp version (Spring Boot 4.2 cần opt-in như đã nêu).
+The backend maps `/courses/{id}` at root. To emit public redirects containing `/academy`, configure version-appropriate forwarded-prefix handling (Boot 4.2 requires opt-in as covered above).
 
-**Giới hạn hai snippet:** `server_name` một mình không đảm bảo mọi Host lạ bị chặn; phải cấu hình default vhost/host validation. Khi Nginx ở sau CDN/LB, `$remote_addr` có thể là IP proxy trước đó; cần real-IP/trusted-proxy chain đúng. Không dùng cấu hình demo này như production template đầy đủ.
+**Limitations of both snippets:** `server_name` alone does not guarantee all unknown Hosts are blocked; configure a default vhost/host validation. Behind a CDN/LB, `$remote_addr` becomes the prior proxy IP; configure proper real-IP/trusted-proxy chains. Do not treat these demos as complete production templates.
 
-### 11.3. Phản ví dụ cần tránh
+### 11.3. Anti-patterns to avoid
 
 ```nginx
-# PHẢN VÍ DỤ ở Internet edge chưa sanitize headers:
+# ANTI-PATTERN at an Internet edge before header sanitization:
 proxy_set_header X-Forwarded-Prefix $http_x_forwarded_prefix;
 proxy_set_header X-Forwarded-Host   $http_x_forwarded_host;
 proxy_set_header X-Forwarded-Proto  $http_x_forwarded_proto;
 proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
 ```
 
-Các biến `$http_x_forwarded_*` có thể chứa dữ liệu do client tự khai. `$proxy_add_x_forwarded_for` append incoming XFF, nên nếu client gửi `127.0.0.1` trước, giá trị đó còn trong chuỗi.
+`$http_x_forwarded_*` variables can hold client-declared data. `$proxy_add_x_forwarded_for` appends onto incoming XFF, so if a client prepends `127.0.0.1`, it remains in the chain.
 
-Append có thể hợp lệ **giữa các hop đã tin**; rủi ro là app phân tích raw XFF chưa xác thực hoặc proxy đầu tiên không strip.
+Appending can be valid **between trusted hops**; the danger is apps parsing unverified raw XFF or the first proxy failing to strip.
 
-### 11.4. Bài toán redirect `/academy` → `/academy/`
+### 11.4. The `/academy` → `/academy/` redirect problem
 
-Nếu muốn normalize trailing slash:
+When normalizing trailing slashes:
 
-- Quy định URL public canonical từ đầu.
-- Tránh tạo redirect trước khi biết HTTPS/port public, nếu không `Location` có thể thành `http://app.internal:8080/academy/`.
-- Chọn status phù hợp với GET/POST, không vô ý chuyển một unsafe method sang origin khác.
-- Không sinh loop giữa Nginx thêm slash và Spring bỏ slash.
-- Test `GET /academy`, `GET /academy/` và `POST` liên quan ở staging.
+- Define the canonical public URL upfront.
+- Avoid issuing redirects before knowing public HTTPS/port; otherwise `Location` can become `http://app.internal:8080/academy/`.
+- Choose a status code suited to GET/POST without accidentally redirecting unsafe methods to another origin.
+- Avoid infinite loops between Nginx adding a slash and Spring stripping it.
+- Test `GET /academy`, `GET /academy/`, and relevant `POST`s in staging.
 
-Một số Nginx `location` có `proxy_pass` tự xử lý slash redirect; kiểm tra behavior trên **version/config thật** trước khi thêm rule viết tay.
+Some Nginx `location` blocks with `proxy_pass` handle slash redirects automatically; verify behavior on your **actual version/config** before adding manual rules.
 
-## 12. Spring MVC: cách tạo redirect tránh phụ thuộc chuỗi hardcode
+## 12. Spring MVC: building redirects without hardcoded string dependencies
 
-### 12.1. Controller với URL tương đối theo context
+### 12.1. Controller with context-relative URL
 
-Ví dụ controller đơn giản:
+Simple controller example:
 
 ```java
 import org.springframework.stereotype.Controller;
@@ -779,13 +779,13 @@ class LoginUiController {
 }
 ```
 
-**Không bảo đảm từ đoạn code này** rằng browser sẽ thấy `/academy/login` trên mọi topology. Với Spring MVC, URL `redirect:` được xử lý bởi redirect view/resolver; context-relativity, Servlet mapping, filter wrappers và proxy prefix có thể ảnh hưởng kết quả.
+**Do not guarantee from this code alone** that browsers will see `/academy/login` across every topology. In Spring MVC, `redirect:` URLs are processed by redirect views/resolvers; context relativity, Servlet mappings, filter wrappers, and proxy prefixes all affect the outcome.
 
-Hãy đo `Location` trên response thật sau trusted forwarding. Nếu redirect sai, sửa **public URL contract** hoặc view/URI building một cách tập trung, không nối `/academy` trong từng controller ngẫu nhiên.
+Measure `Location` on actual responses after trusted forwarding. If redirects fail, fix the **public URL contract** or view/URI building centrally rather than concatenating `/academy` randomly across controllers.
 
-### 12.2. URI builder dựa vào request đã được trusted forwarding xử lý
+### 12.2. URI builder based on a trusted-forwarding-processed request
 
-Trong Spring MVC có thể sử dụng các helper như `ServletUriComponentsBuilder` để lấy base URI từ request. Ví dụ:
+In Spring MVC, helpers like `ServletUriComponentsBuilder` can derive the base URI from the request. Example:
 
 ```java
 import java.net.URI;
@@ -800,20 +800,20 @@ static URI loginUriFromTrustedRequest() {
 }
 ```
 
-**Tiền đề:** Request đã được `ForwardedHeaderFilter`/container xử lý đúng và **forwarded metadata đã được edge làm sạch**. Nếu không, builder có thể tạo URL nội bộ hoặc bị host poisoning.
+**Prerequisite:** Requests must already be handled properly by `ForwardedHeaderFilter`/container and **forwarded metadata must be sanitized by the edge**. Otherwise, the builder can output internal URLs or suffer host poisoning.
 
-Cần test `fromCurrentContextPath()` với setup A/B của `/academy`: context path quan sát có thể khác nhau do forwarded wrapper và server mapping. Đừng tự thêm prefix vào `path(...)` nếu builder đã bao gồm nó.
+Test `fromCurrentContextPath()` under setups A/B of `/academy`: observed context paths can vary due to forwarded wrappers and server mappings. Never prepend the prefix manually inside `path(...)` if the builder already includes it.
 
-### 12.3. Canonical URL cho link quan trọng
+### 12.3. Canonical URL for critical links
 
-Với reset password, invitation email, activation link hoặc OAuth redirect URI cố định, có thể dùng một base URL đã được quản trị:
+For password resets, invitation emails, activation links, or fixed OAuth redirect URIs, use an ops-managed base URL:
 
 ```yaml
 app:
   public-base-url: "https://portal.example.test:8443/academy"
 ```
 
-Ví dụ service tự build:
+Service builder example:
 
 ```java
 import java.net.URI;
@@ -829,13 +829,13 @@ static URI invitationUri(String publicBaseUrl, String opaqueToken) {
 }
 ```
 
-**Giới hạn:** Token trong URL có thể lọt vào browser history, referrer hoặc log nếu không có chính sách giảm thiểu; cân nhắc token ngắn hạn, one-time, `Referrer-Policy` và không log secrets. Ở đây builder minh họa **canonical base URL**, không phải hướng dẫn thiết kế toàn bộ token flow.
+**Limit:** Tokens in URLs can leak into browser history, referrers, or logs without mitigations; consider short-lived, one-time tokens, `Referrer-Policy`, and never logging secrets. Here the builder illustrates a **canonical base URL**, not a complete token-flow design guide.
 
-`app.public-base-url` là property do ứng dụng định nghĩa, không phải một property Spring Boot tự dùng.
+`app.public-base-url` is an application-defined property, not a built-in Spring Boot setting.
 
-## 13. WebFlux: trả redirect đúng public path
+## 13. WebFlux: returning redirects with the right public path
 
-WebFlux có thể tạo response redirect qua `ServerHttpResponse`:
+WebFlux can issue redirect responses via `ServerHttpResponse`:
 
 ```java
 import java.net.URI;
@@ -858,25 +858,25 @@ class ReactiveRedirectController {
 }
 ```
 
-Đoạn code **chỉ minh họa** một `Location` root-relative theo public URL giả định. Nó **hardcode `/academy`**, không phù hợp làm framework tổng quát cho nhiều deployment. Trong sản phẩm, nên dùng một public-base-URL builder tập trung hoặc cơ chế redirect của Spring WebFlux được kiểm chứng với trusted forwarding.
+This snippet **only illustrates** a root-relative `Location` under an assumed public URL. It **hardcodes `/academy`**, which is unsuitable as a general pattern across deployments. In production, use a centralized public-base-URL builder or Spring WebFlux redirect mechanisms verified with trusted forwarding.
 
-Các kiểm thử cần so:
+Tests should compare:
 
-- Redirect tạo bởi controller WebFlux.
-- Redirect do Spring Security auth entry point/login.
-- Redirect sau successful form-login/logout.
-- Redirect OAuth2/OIDC và session state.
-- Absolute vs relative Location qua edge.
+- Redirects produced by WebFlux controllers.
+- Redirects from Spring Security auth entry points/login.
+- Redirects after successful form-login/logout.
+- OAuth2/OIDC redirects and session state.
+- Absolute vs. relative Locations through the edge.
 
-### 13.1. Không suy rằng public prefix chỉ ảnh hưởng response
+### 13.1. Never assume the public prefix affects responses only
 
-Khi transformer xử lý `X-Forwarded-Prefix`, những lớp khác có thể quan sát path/context khác nhau. Nếu route `/go-login` không còn khớp do cấu hình `spring.webflux.base-path` hoặc ingress rewrite, controller sẽ không được gọi.
+When the transformer processes `X-Forwarded-Prefix`, other layers may observe altered paths/contexts. If `/go-login` stops matching because of `spring.webflux.base-path` or ingress rewrites, the controller will not even run.
 
-Cần xem route mapping và `getPath().pathWithinApplication()` trong test, không chỉ nhìn response Location.
+Inspect route mappings and `getPath().pathWithinApplication()` in tests, not just the `Location` response.
 
-## 14. Cookie `Path` và session: URL prefix ảnh hưởng browser thật
+## 14. Cookie `Path` and sessions: how URL prefixes affect real browsers
 
-Một browser gọi:
+A browser calls:
 
 ```text
 https://portal.example.test:8443/academy/courses
@@ -888,32 +888,32 @@ Session cookie:
 Set-Cookie: SESSION=<opaque>; Path=/academy; Secure; HttpOnly; SameSite=Lax
 ```
 
-Browser gửi cookie khi request path phù hợp `/academy`. Nếu app lại phát:
+The browser sends the cookie when the request path matches `/academy`. If the app instead issues:
 
 ```http
 Set-Cookie: SESSION=<opaque>; Path=/internal
 ```
 
-browser không gửi cookie tới `/academy/courses`, dễ bị hiểu nhầm là “session tự mất”.
+the browser withholds the cookie on `/academy/courses`, which is easily mistaken for "sessions randomly disappearing".
 
-### 14.1. Phạm vi cookie cần đúng URL public
+### 14.1. Cookie scope must match the public URL
 
-| Cookie Path | Request public | Browser thường gửi? |
+| Cookie Path | Public request | Does browser typically send it? |
 |---|---|---|
-| `/academy` | `/academy/courses` | Có |
-| `/academy` | `/academy/login` | Có |
-| `/academy` | `/academyx` | Không, do path-match boundary |
-| `/academy` | `/admin` | Không |
-| `/` | `/academy/courses` | Có, phạm vi rộng hơn |
-| `/internal` | `/academy/courses` | Không |
+| `/academy` | `/academy/courses` | Yes |
+| `/academy` | `/academy/login` | Yes |
+| `/academy` | `/academyx` | No, due to path-match boundary |
+| `/academy` | `/admin` | No |
+| `/` | `/academy/courses` | Yes, broader scope |
+| `/internal` | `/academy/courses` | No |
 
-Cookie Path **không phải ranh giới authorization**. Một ứng dụng cùng hostname có thể chia sẻ những bề mặt bảo mật khác; không dùng Path thay identity/permission checks.
+Cookie `Path` is **not an authorization boundary**. Apps sharing a hostname can share other attack surfaces; never use `Path` instead of identity/permission checks.
 
-Cookie không được scope theo TCP port như origin, nhưng redirect thiếu `:8443` vẫn có thể làm login/CORS/OAuth sai.
+Cookies are not scoped by TCP port like origins, yet a redirect dropping `:8443` can still break login/CORS/OAuth.
 
-### 14.2. Cấu hình session cookie cho Servlet và Reactive
+### 14.2. Session cookie config for Servlet and Reactive
 
-Servlet (nếu session cookie do Boot/container quản lý):
+Servlet (when session cookies are managed by Boot/container):
 
 ```yaml
 server:
@@ -939,31 +939,31 @@ server:
         path: /academy
 ```
 
-Hai block áp dụng cho **hai web stack tương ứng**, không nên copy cả hai vào một app rồi coi đều có tác dụng. Nếu dùng Spring Session, `DefaultCookieSerializer` hoặc `CookieWebSessionIdResolver` custom có thể sở hữu cookie; cần kiểm tra cấu hình nào đang thực sự phát `Set-Cookie`.
+These two blocks apply to **their respective web stacks**; never copy both into one app expecting both to apply. When using Spring Session, custom `DefaultCookieSerializer` or `CookieWebSessionIdResolver` beans may own cookies; verify which configuration actually emits `Set-Cookie`.
 
-**Quan trọng:** `X-Forwarded-Prefix` không phải bảo đảm rằng session cookie `Path` tự động theo `/academy`. Hãy test từng `Set-Cookie` được browser nhận và cookie được gửi trở lại sau login.
+**Important:** `X-Forwarded-Prefix` does not guarantee session cookie `Path` automatically becomes `/academy`. Verify every `Set-Cookie` received by browsers and returned post-login.
 
-### 14.3. Session cookie khác CSRF cookie
+### 14.3. Session cookies differ from CSRF cookies
 
-Một SPA có thể cần đọc **CSRF token cookie** để gửi token qua header, nên cookie token có thể cố ý `HttpOnly=false`; điều này không có nghĩa session/auth cookie cũng nên cho JavaScript đọc.
+An SPA may need to read a **CSRF token cookie** to send the token in a header, so the token cookie may intentionally use `HttpOnly=false`; this never means session/auth cookies should be readable by JavaScript.
 
-- Session cookie: thường `Secure`, `HttpOnly`, `SameSite`/`Path` theo flow.
-- Cookie CSRF: tùy repository/frontend contract, đánh giá riêng `Secure`/Path/HttpOnly.
-- `SameSite` là defense-in-depth; không thay CSRF token cho unsafe browser requests.
-- Cookie `__Host-...` cần `Path=/` và không có `Domain`; không thể đồng thời đặt `Path=/academy` và dùng prefix `__Host-` hợp lệ.
+- Session cookies: typically `Secure`, `HttpOnly`, `SameSite`/`Path` per flow.
+- CSRF cookies: per repository/frontend contract; evaluate `Secure`/Path/HttpOnly separately.
+- `SameSite` is defense-in-depth; it does not replace CSRF tokens for unsafe browser requests.
+- `__Host-...` cookies require `Path=/` and no `Domain`; you cannot validly set `Path=/academy` alongside `__Host-`.
 
-## 15. Security matcher và CSRF phải theo path thực, không theo cảm nhận
+## 15. Security matchers and CSRF must follow actual paths, not guesswork
 
-Một deployment có hai loại client:
+A deployment serves two client classes:
 
-- Browser SPA dùng cookie: `/academy/api/web/**` public.
-- Máy–máy dùng Bearer header: `/academy/api/m2m/**` public.
+- Browser SPA using cookies: public `/academy/api/web/**`.
+- Machine-to-machine using Bearer headers: public `/academy/api/m2m/**`.
 
-Proxy strip `/academy`, backend có thể thấy `/api/web/**` và `/api/m2m/**`.
+The proxy strips `/academy`, so the backend may see `/api/web/**` and `/api/m2m/**`.
 
-**Không dùng `csrf.disable()` chung vì tưởng mọi `/api/**` chỉ có bearer.** Hãy tách security chains và test từng path.
+**Never apply `csrf.disable()` broadly assuming all `/api/**` routes are bearer-only.** Separate security chains and test each path.
 
-### 15.1. Ví dụ Servlet chain
+### 15.1. Servlet chain example
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -996,14 +996,14 @@ SecurityFilterChain browserFallback(HttpSecurity http) throws Exception {
             .requestMatchers("/login", "/assets/**").permitAll()
             .anyRequest().authenticated())
         .formLogin(Customizer.withDefaults());
-        // CSRF giữ mặc định cho unsafe browser requests.
+        // Keep CSRF enabled by default for unsafe browser requests.
     return http.build();
 }
 ```
 
-**Cảnh báo hợp đồng:** Bearer chain phải được chứng minh **không có cookie/session fallback**, kể cả khi một custom authentication filter tồn tại. `STATELESS` không tự chứng minh không có filter tùy chỉnh tin session cookie. Test cookie-only request với session thực hợp lệ.
+**Contract warning:** The bearer chain must be proven **free of cookie/session fallback**, even if a custom authentication filter exists. `STATELESS` alone does not prove custom filters ignore session cookies. Test a cookie-only request with a real valid session.
 
-### 15.2. Ví dụ Reactive chain
+### 15.2. Reactive chain example
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1036,82 +1036,82 @@ SecurityWebFilterChain browserFallback(ServerHttpSecurity http) {
             .pathMatchers("/login", "/assets/**").permitAll()
             .anyExchange().authenticated())
         .formLogin(Customizer.withDefaults())
-        // CSRF vẫn bật cho browser/session chain.
+        // Keep CSRF enabled for the browser/session chain.
         .build();
 }
 ```
 
-**Điểm chính không phải câu lệnh matcher cụ thể**, mà là: sau proxy rewrite và forwarded-prefix handling, đường dẫn nào được `securityMatcher` của chain đầu tiên nhìn thấy?
+**The main takeaway is not the exact matcher syntax**, but: after proxy rewrites and forwarded-prefix handling, which path does the first chain's `securityMatcher` observe?
 
-### 15.3. Ma trận security path cần test
+### 15.3. Security path test matrix
 
-| Public URL | Backend path sau strip | Auth contract | Kỳ vọng |
+| Public URL | Post-strip backend path | Auth contract | Expectation |
 |---|---|---|---|
-| `/academy/api/web/orders` | `/api/web/orders` | Session cookie + CSRF | Unsafe request thiếu token bị 403 CSRF |
-| `/academy/api/m2m/orders` | `/api/m2m/orders` | Bearer-only | Không chấp nhận cookie-only |
-| `/academy/login` | `/login` | Public login UI | Vào web chain, không bỏ CSRF của POST login |
-| `/academy/logout` | `/logout` | Browser session | Logout CSRF theo policy |
-| `/academy/integrations/webhook` | `/integrations/webhook` | HMAC signature | Miễn CSRF hẹp nếu cần, verifier độc lập |
-| `/academy/assets/app.js` | `/assets/app.js` | Static resource | Headers/CSP/caching theo chính sách |
+| `/academy/api/web/orders` | `/api/web/orders` | Session cookie + CSRF | Unsafe request missing token gets 403 CSRF |
+| `/academy/api/m2m/orders` | `/api/m2m/orders` | Bearer-only | Rejects cookie-only requests |
+| `/academy/login` | `/login` | Public login UI | Enters web chain, retains POST login CSRF |
+| `/academy/logout` | `/logout` | Browser session | Logout CSRF per policy |
+| `/academy/integrations/webhook` | `/integrations/webhook` | HMAC signature | Narrow CSRF exemption if needed, independent verifier |
+| `/academy/assets/app.js` | `/assets/app.js` | Static resource | Headers/CSP/caching per policy |
 
-Một redirect 302 đúng có thể che một lỗi chọn chain: GET được redirect nhưng unsafe POST có thể bị xử lý bởi chain khác. Phải test đủ methods, credentials và side effects.
+A valid 302 redirect can mask a chain-selection bug: GET redirects cleanly while unsafe POST hits a different chain. Test all methods, credentials, and side effects.
 
-## 16. CORS, HSTS và HTTP firewall khi prefix/redirect sai
+## 16. CORS, HSTS, and HTTP firewall when prefix/redirect breaks
 
-### 16.1. CORS: path khác không làm đổi origin; scheme/host/port mới làm
+### 16.1. CORS: path differences do not change origin; scheme/host/port do
 
-`https://portal.example.test:8443/academy` và `https://portal.example.test:8443/login` cùng origin, dù path khác. Nhưng nếu redirect từ `:8443` sang `https://portal.example.test/login` trên port 443, browser đã **đổi origin**.
+`https://portal.example.test:8443/academy` and `https://portal.example.test:8443/login` share an origin despite different paths. Yet redirecting from `:8443` to `https://portal.example.test/login` on port 443 **changes origin** for the browser.
 
-CORS allowlist xét `Origin` caller, không xét prefix hay `X-Forwarded-Host` để tự suy ra frontend origin được phép.
+CORS allowlists evaluate caller `Origin`, not prefixes or `X-Forwarded-Host` to infer allowed frontend origins.
 
-Đặc biệt với `OPTIONS` preflight, một redirect bất ngờ từ `/academy/api/web/orders` tới `/login` có thể dẫn tới lỗi browser khác với GET/POST bình thường. Không cố sửa bằng wildcard CORS khi gốc lỗi là authentication redirect hoặc sai proxy path.
+Especially for `OPTIONS` preflight, an unexpected redirect from `/academy/api/web/orders` to `/login` triggers browser errors unlike normal GET/POST calls. Never paper over authentication redirects or broken proxy paths with wildcard CORS.
 
-### 16.2. HSTS: HTTPS public phải được nhận diện đúng
+### 16.2. HSTS: public HTTPS must be detected properly
 
-Spring Security có thể chỉ ghi `Strict-Transport-Security` khi request được nhận diện là HTTPS; nếu proxy terminate TLS rồi backend thấy HTTP, HSTS có thể vắng mặt.
+Spring Security emits `Strict-Transport-Security` only when requests are recognized as HTTPS; if the proxy terminates TLS and the backend sees HTTP, HSTS may disappear.
 
-HSTS có thể được sở hữu tại TLS edge hoặc Spring Security sau trusted forwarding. Không phát hai chính sách mâu thuẫn. HSTS áp theo hostname, **không** giới hạn trong `/academy`.
+HSTS can be owned at the TLS edge or in Spring Security after trusted forwarding. Never emit conflicting policies. HSTS applies per hostname, **not** scoped inside `/academy`.
 
-HSTS không thay CSRF, không sửa cookie Path, không bảo đảm callback hay redirects được xây đúng.
+HSTS does not replace CSRF, fix cookie Path, or guarantee accurate callbacks/redirects.
 
-### 16.3. CSP và root-relative assets
+### 16.3. CSP and root-relative assets
 
-Nếu HTML phục vụ ở `/academy` nhưng app generate:
+If HTML served at `/academy` generates:
 
 ```html
 <script src="/assets/app.js"></script>
 ```
 
-browser tìm `https://portal.example.test:8443/assets/app.js`, **không phải** `/academy/assets/app.js`. Đây là lỗi URL generation tương tự redirect.
+browsers request `https://portal.example.test:8443/assets/app.js`, **not** `/academy/assets/app.js`. This is the same URL-generation bug as broken redirects.
 
-CSP `script-src`/`connect-src` có thể làm vấn đề lộ rõ nhưng không tự sửa path. Cần public-base-path-aware frontend asset configuration hoặc proxy routing rõ.
+CSP `script-src`/`connect-src` can expose the issue without fixing the path itself. Configure public-base-path-aware frontend asset paths or explicit proxy routing.
 
-### 16.4. HTTP firewall và encoded path
+### 16.4. HTTP firewall and encoded paths
 
-Servlet `StrictHttpFirewall` có thể từ chối một số URL encoding, semicolon, slash bất thường trước khi chain xử lý. Proxy có thể normalize path trước backend; nếu hai tầng diễn giải khác nhau, có rủi ro bypass matcher.
+Servlet `StrictHttpFirewall` can reject unusual URL encodings, semicolons, or double slashes before chains run. Proxies may normalize paths before the backend; if two layers interpret paths differently, matcher bypasses arise.
 
-Không nới firewall chỉ để `/academy//api/...` hoặc encoded paths đi qua. Hãy xác minh:
+Never loosen the firewall merely to let `/academy//api/...` or encoded paths pass. Verify:
 
-- Normalization rules của edge.
-- Path nhận được tại server/container.
-- Security matcher path.
-- Handler route cuối cùng.
-- Các trường hợp `/academy/../admin`, encoded separators và redirect canonicalization.
+- Edge normalization rules.
+- Path received at server/container.
+- Security matcher paths.
+- Final handler routes.
+- Cases like `/academy/../admin`, encoded separators, and redirect canonicalization.
 
-Không đưa những đường dẫn không an toàn thành ngoại lệ CSRF rộng chỉ vì proxy rewrite khác.
+Never turn unsafe paths into broad CSRF exemptions simply because proxy rewrites differ.
 
-## 17. Kiểm thử Servlet với `MockMvc` và backend path thực
+## 17. Testing Servlet with `MockMvc` and real backend paths
 
-### 17.1. Kiểm tra path được quan sát
+### 17.1. Checking the observed path
 
-Fixture `ServletPathProbe` ở phần 5 cho phép ghi nhận:
+The `ServletPathProbe` fixture in section 5 captures:
 
-- `scheme`, `host`, `port` công khai sau forwarding.
-- `contextPath` và `requestURI`.
-- `servletPath` theo servlet mapping.
-- `pathInfo` có thể null.
+- Public `scheme`, `host`, `port` after forwarding.
+- `contextPath` and `requestURI`.
+- `servletPath` per servlet mapping.
+- `pathInfo`, which may be null.
 
-Nếu test dùng framework filter, ví dụ:
+When tests use the framework filter, e.g.:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1144,15 +1144,15 @@ class ServletPrefixSemanticsTest {
 }
 ```
 
-**Giới hạn:** `standaloneSetup` chỉ đo cách filter diễn giải metadata; nó không chạy container native valve, không tự gắn toàn bộ Spring Security chain và không chứng minh proxy đã strip header giả.
+**Limitation:** `standaloneSetup` measures only how the filter interprets metadata; it skips container native valves, omits the full Spring Security chain, and does not prove the proxy stripped forged headers.
 
-### 17.2. Test prefix riêng, không đoán trước giá trị
+### 17.2. Test prefixes explicitly without guessing values
 
-Để kiểm thử `X-Forwarded-Prefix`, gửi header `/academy` và kiểm tra `contextPath`/`requestURI`/generated Location trong **integration test đúng framework/Boot version**.
+To test `X-Forwarded-Prefix`, send `/academy` and assert `contextPath`/`requestURI`/generated Location in an **integration test matching the app's framework/Boot version**.
 
 ```java
-// Mã minh họa phần input của test; hoàn thiện assertions
-// theo contract prefix thực trên version ứng dụng.
+// Illustrative test input; complete assertions
+// per your app version's actual prefix contract.
 mvc.perform(get("/__test/path")
         .header("X-Forwarded-Proto", "https")
         .header("X-Forwarded-Host", "portal.example.test")
@@ -1161,26 +1161,26 @@ mvc.perform(get("/__test/path")
     .andExpect(status().isOk());
 ```
 
-**Không đoán** `servletPath` hoặc `pathInfo` phải là giá trị cố định cho mọi servlet mapping. Chạy test đầy đủ với application context khi cần kiểm tra request wrapper, redirect resolver và Spring Security filters.
+**Do not assume** `servletPath` or `pathInfo` stay identical across all servlet mappings. Run full application-context tests when verifying request wrappers, redirect resolvers, and Spring Security filters.
 
-### 17.3. Test RedirectView và Spring Security redirects
+### 17.3. Testing `RedirectView` and Spring Security redirects
 
-Thêm test cho:
+Add tests for:
 
-- Controller trả `redirect:/login`.
-- Form-login chuyển từ route protected tới login.
-- Login success trở lại saved request.
-- Logout redirect và cookie clear.
-- OAuth2 authorization redirect và callback URI.
+- Controllers returning `redirect:/login`.
+- Form-login redirecting protected routes to login.
+- Login success returning to saved requests.
+- Logout redirects and cookie clearing.
+- OAuth2 authorization redirects and callback URIs.
 - Context-root `/academy`/`/academy/`.
-- Public port 8443 và scheme HTTPS.
-- 404/403 nếu handler không khớp, nhưng không coi 403 chắc chắn là CSRF.
+- Public port 8443 and HTTPS scheme.
+- 404/403 when handlers miss, without assuming 403 always means CSRF.
 
-**Assert `Location` cuối sau edge**, không chỉ string trong controller.
+**Assert the final `Location` behind the edge**, not just strings inside controllers.
 
-## 18. WebFlux `WebTestClient` kiểm tra URI và path
+## 18. WebFlux `WebTestClient` testing URIs and paths
 
-Controller `ReactivePathProbe` có thể dùng trong ứng dụng test WebFlux:
+`ReactivePathProbe` can run inside a WebFlux test app:
 
 ```java
 webTestClient.get()
@@ -1196,71 +1196,71 @@ webTestClient.get()
     .jsonPath("$.port").isEqualTo(8443);
 ```
 
-**Tiền đề:** WebTestClient chạy qua application test có `ForwardedHeaderTransformer`/Boot framework strategy thật và endpoint probe được phép; một test bind-to-controller riêng không chứng minh auto-configuration.
+**Prerequisite:** `WebTestClient` runs against a test application with real `ForwardedHeaderTransformer`/Boot framework strategy and the probe endpoint allowed; standalone bind-to-controller tests do not verify auto-configuration.
 
-### 18.1. Test prefix với WebFlux
+### 18.1. Testing prefixes with WebFlux
 
-Nếu proxy strip `/academy` rồi đưa:
+If the proxy strips `/academy` and sends:
 
 ```http
 X-Forwarded-Prefix: /academy
 ```
 
-cần ghi nhận:
+verify:
 
-1. URI scheme/authority do transformer trả về.
-2. `contextPath()` và `pathWithinApplication()` thực.
-3. Handler route `/__test/path` có được gọi không.
-4. Controller/redirect có một `/academy` trong Location.
-5. `SecurityWebFilterChain` chọn đúng chain cho `/api/web/**` và `/api/m2m/**`.
-6. Cookie `Path` của WebSession/CSRF repository phù hợp public URL.
+1. URI scheme/authority returned by the transformer.
+2. Actual `contextPath()` and `pathWithinApplication()`.
+3. Whether handler route `/__test/path` is invoked.
+4. Controller/redirects include `/academy` once in Location.
+5. `SecurityWebFilterChain` selects the right chain for `/api/web/**` and `/api/m2m/**`.
+6. Cookie `Path` of WebSession/CSRF repositories matches the public URL.
 
-**Với Spring Boot 4.2** test cả khi `use-prefix=false` (mặc định) và `true` để đo behavior mong muốn, không chỉ tin rằng property đã nạp.
+**In Spring Boot 4.2**, test both `use-prefix=false` (default) and `true` to confirm desired behavior rather than assuming the property took effect.
 
-### 18.2. Test request body, CSRF và cookie
+### 18.2. Testing request body, CSRF, and cookies
 
-Nếu SPA dùng `POST /academy/api/web/orders`:
+When an SPA calls `POST /academy/api/web/orders`:
 
-- Public proxy rewrite vào đúng backend route.
-- Session cookie hợp lệ được browser gửi theo `Path`/`Secure`/`SameSite`.
-- CSRF token thiếu/sai → bị từ chối, không side effect.
-- CSRF token đúng, có authorization → đi tới nghiệp vụ.
-- Route bearer-only có session cookie hợp lệ nhưng không bearer → từ chối authentication.
-- Header `Origin` của frontend được CORS xử lý theo allowlist, không suy từ forwarded host.
+- Public proxy rewrites to the right backend route.
+- Valid session cookie is sent by browsers per `Path`/`Secure`/`SameSite`.
+- Missing/invalid CSRF token → rejected, no side effects.
+- Valid CSRF token with authorization → reaches business logic.
+- Bearer-only route receiving valid session cookie without bearer → authentication rejected.
+- Frontend `Origin` header handled by CORS per allowlist, not inferred from forwarded host.
 
-Một MockMvc/WebTestClient với `mockUser()` hoặc `mockJwt()` **không đủ chứng minh** thực sự không có cookie fallback; dùng session browser hợp lệ trong test đầy đủ.
+MockMvc/WebTestClient with `mockUser()` or `mockJwt()` is **insufficient to prove** no cookie fallback exists; use a real browser session in full integration tests.
 
-## 19. Kiểm thử qua proxy thật: đường đi từ browser là nguồn sự thật
+## 19. Testing through a real proxy: the browser's path is the source of truth
 
-Đây là **bài kiểm tra staging/hạ tầng thuộc quyền quản lý**, không thực hiện trên host của bên khác.
+This is a **staging/authorized-infrastructure check**, never run against third-party hosts.
 
-### 19.1. Các request GET cần thử
+### 19.1. GET requests to test
 
 ```bash
-# Public endpoint có prefix.
+# Public endpoint with prefix.
 curl -i 'https://portal.example.test:8443/academy/login'
 
-# Không slash cuối: có redirect không, Location ra đâu?
+# No trailing slash: does it redirect, and where does Location point?
 curl -i 'https://portal.example.test:8443/academy'
 
-# Có slash cuối.
+# With trailing slash.
 curl -i 'https://portal.example.test:8443/academy/'
 
-# Protected route: theo dõi chuỗi redirect tới login.
+# Protected route: trace redirect chain to login.
 curl -i 'https://portal.example.test:8443/academy/private/report'
 ```
 
-Kiểm tra:
+Verify:
 
-- `Location` giữ scheme HTTPS, host public, port 8443.
-- Không có `app.internal:8080`, `/academy/academy` hoặc mất `/academy`.
-- Public route thực sự được serve, không redirect vòng.
-- Headers HSTS/CSP theo tầng sở hữu.
-- Cookie session `Path` phù hợp public prefix và được browser gửi lại.
+- `Location` preserves HTTPS scheme, public host, port 8443.
+- No `app.internal:8080`, `/academy/academy`, or missing `/academy`.
+- Public routes actually serve without redirect loops.
+- HSTS/CSP headers match the owning layer.
+- Session cookie `Path` fits the public prefix and browsers send it back.
 
-`curl -i` trên một request GET chỉ cho thấy response đầu tiên; cần tự theo dõi các redirect có chủ đích hoặc dùng `-L` cẩn thận sau khi đã kiểm tra destination để tránh gửi credential sang origin bất ngờ.
+`curl -i` on a GET shows only the first response; inspect redirects deliberately or use `-L` cautiously after verifying destinations so credentials are never sent to unexpected origins.
 
-### 19.2. Negative test chống prefix/host spoofing
+### 19.2. Negative tests against prefix/host spoofing
 
 ```bash
 curl -i \
@@ -1272,105 +1272,105 @@ curl -i \
   'https://portal.example.test:8443/academy/login'
 ```
 
-Đường chính sách đúng có thể là **từ chối** request hoặc **ghi đè** các header giả bằng dữ liệu từ trusted edge. Không được để `Location`, cookie Path hay route behavior bị client khai `/admin`/`attacker.example` điều khiển.
+The right policy either **rejects** the request or **overwrites** spoofed headers with trusted-edge values. Never allow client-declared `/admin`/`attacker.example` to dictate `Location`, cookie `Path`, or routing behavior.
 
-Kiểm tra thêm:
+Verify further:
 
-- Edge có từ chối Host không nằm trong allowlist không?
-- Backend có thể bị gọi trực tiếp từ Internet không?
-- Có CDN/LB hop nào giữ incoming XFF/Forwarded giả không?
-- Có cả `Forwarded` và `X-*` mâu thuẫn được các parser khác nhau dùng không?
-- Nhiều header trùng tên/mixed-case có vượt được normalization policy không?
+- Does the edge reject Hosts outside the allowlist?
+- Can the backend be called directly from the Internet?
+- Does any CDN/LB hop preserve spoofed incoming XFF/Forwarded?
+- Are conflicting `Forwarded` and `X-*` consumed differently across parsers?
+- Can duplicate/mixed-case headers bypass normalization policies?
 
-### 19.3. Negative test bypass đường backend
+### 19.3. Negative test for backend path bypass
 
-Một public ingress đúng không đủ khi backend `:8080` bị mở trực tiếp. Kiểm tra network boundary/security group/NetworkPolicy/mTLS từ nguồn không được phép **trong môi trường staging đã được ủy quyền**.
+A clean public ingress is insufficient if backend `:8080` is directly reachable. Verify network boundaries/security groups/NetworkPolicies/mTLS from unauthorized sources **in an authorized staging environment**.
 
-Nếu backend vẫn có direct path, một client có thể tự gửi `X-Forwarded-Prefix: /admin` hoặc `X-Forwarded-Host` giả mà không qua sanitize. Đó là lỗi trust boundary, không chữa bằng việc thêm controller validation rải rác.
+If a direct backend path remains open, clients can send `X-Forwarded-Prefix: /admin` or forged `X-Forwarded-Host` without sanitization. That is a trust boundary flaw, never solved by scattering validation across controllers.
 
-## 20. Ma trận regression cho redirect, path và bảo mật
+## 20. Regression matrix for redirects, paths, and security
 
-| Case | Request public / cấu hình | Kết quả |
+| Case | Public request / config | Outcome |
 |---|---|---|
-| Giữ prefix | Proxy forward `/academy/hello` nguyên | App sở hữu `/academy` và handler khớp |
-| Strip prefix | Proxy forward `/hello` + XFP `/academy` | Handler root khớp, public redirect đúng |
-| Không slash cuối | `GET /academy` | Canonicalization rõ, không loop |
-| Có slash cuối | `GET /academy/` | Route/redirect không nhân đôi prefix |
-| Root-relative redirect | `Location: /login` | Phát hiện sai nếu public app chỉ dưới `/academy` |
-| Context-aware redirect | Login redirect qua trusted forwarding | `Location` đúng `/academy/login` |
-| Relative redirect | `Location: login` ở nhiều route nguồn | Không resolve thành nhầm nested path |
-| Absolute redirect | `Location: https://...:8443/academy/login` | Scheme/host/port/prefix đúng |
-| 302/303 sau POST | Browser POST thao tác nghiệp vụ | Phương thức sau redirect phù hợp contract |
-| 307/308 sau POST | Redirect giữ method/body | Không leak credential/body sang origin không tin |
-| Servlet context path | `server.servlet.context-path=/academy` | Backend path theo mô hình preserve |
-| Reactive base path | `spring.webflux.base-path=/academy` | Route WebFlux theo mapping dự kiến |
-| Boot 4.2 prefix | `use-prefix=true` khi strip | Public prefix được nhận theo version |
-| Boot 4.2 prefix off | `use-prefix=false` | Test phát hiện khác biệt |
-| Port 8443 | Public HTTPS không mặc định | Không mất 8443 trong Location/OAuth |
-| OAuth callback | `{baseUrl}` và IdP | Redirect URI khớp allowlist đã đăng ký |
-| Reset password link | Canonical domain | Không bị Host/XFP spoofing |
-| Session cookie Path | `Path=/academy` | Browser gửi lại đúng path |
-| Logout | Clear session cookie | Name/Path/Domain khớp cookie gốc |
-| CORS preflight | OPTIONS từ origin được phép | Không redirect nhầm login, CORS policy đúng |
-| CSRF negative | Cookie POST thiếu/sai token | Từ chối không side effect |
-| CSRF positive | Cookie POST token đúng, có quyền | Handler thực thi |
-| Bearer-only negative | Cookie hợp lệ, không bearer | Không cookie fallback |
-| Webhook | Chữ ký sai, path rewrite | Không side effect dù route CSRF-exempt |
-| HSTS/CSP | Public HTTPS response | Header theo owner/policy |
-| HTTP firewall | Encoded/suspicious path | Không bypass matcher hoặc nới firewall |
-| Header spoof | XFP/Host/Proto client giả | Strip/overwrite/reject tại edge |
-| Direct-origin bypass | Client vào app :8080 | Bị chặn |
-| Đổi ingress/Boot version | Cùng public routes | Không regression auth, path hay redirect |
+| Preserve prefix | Proxy forwards `/academy/hello` untouched | App owns `/academy` and handler matches |
+| Strip prefix | Proxy forwards `/hello` + XFP `/academy` | Root handler matches, public redirects right |
+| No trailing slash | `GET /academy` | Clear canonicalization, no loop |
+| Trailing slash | `GET /academy/` | Routes/redirects do not duplicate prefix |
+| Root-relative redirect | `Location: /login` | Caught as bug if public app lives solely under `/academy` |
+| Context-aware redirect | Login redirect via trusted forwarding | `Location` accurately points to `/academy/login` |
+| Relative redirect | `Location: login` from multiple source routes | Does not resolve into wrong nested paths |
+| Absolute redirect | `Location: https://...:8443/academy/login` | Accurate scheme/host/port/prefix |
+| 302/303 after POST | Browser POST business action | Post-redirect method matches contract |
+| 307/308 after POST | Redirect preserves method/body | Never leaks credentials/bodies to untrusted origins |
+| Servlet context path | `server.servlet.context-path=/academy` | Backend path follows preserve model |
+| Reactive base path | `spring.webflux.base-path=/academy` | WebFlux routes match expected mapping |
+| Boot 4.2 prefix | `use-prefix=true` when stripping | Public prefix honored per version |
+| Boot 4.2 prefix off | `use-prefix=false` | Tests catch behavior shift |
+| Port 8443 | Non-default public HTTPS | Never loses 8443 in Location/OAuth |
+| OAuth callback | `{baseUrl}` and IdP | Redirect URI matches registered allowlist |
+| Password reset link | Canonical domain | Immune to Host/XFP spoofing |
+| Session cookie Path | `Path=/academy` | Browsers send cookie back on matching paths |
+| Logout | Clear session cookie | Name/Path/Domain match original cookie |
+| CORS preflight | OPTIONS from allowed origin | Does not mis-redirect to login, CORS policy right |
+| CSRF negative | Cookie POST missing/invalid token | Rejected with no side effects |
+| CSRF positive | Cookie POST valid token, authorized | Handler executes |
+| Bearer-only negative | Valid cookie, no bearer | No cookie fallback |
+| Webhook | Bad signature, path rewrite | No side effects despite CSRF-exempt route |
+| HSTS/CSP | Public HTTPS response | Headers match owner/policy |
+| HTTP firewall | Encoded/suspicious path | Does not bypass matchers or loosen firewall |
+| Header spoof | Forged client XFP/Host/Proto | Stripped/overwritten/rejected at edge |
+| Direct-origin bypass | Client hits app :8080 | Blocked |
+| Ingress/Boot upgrade | Same public routes | No regressions in auth, paths, or redirects |
 
-**Đừng dùng status 200/302/403 làm bằng chứng duy nhất.** Cần assert `Location`, `Set-Cookie`, selected chain, token validation, CORS headers, URL cuối trên browser và tác dụng phụ nghiệp vụ.
+**Never treat status 200/302/403 as sole proof.** Assert `Location`, `Set-Cookie`, selected chain, token validation, CORS headers, final browser URL, and business side effects.
 
-## 21. Chẩn đoán nhanh theo triệu chứng
+## 21. Quick symptom-based diagnosis
 
-### 21.1. Redirect từ `/academy/private` thành `/login`
+### 21.1. Redirect from `/academy/private` becomes `/login`
 
-Nguyên nhân khả dĩ: app root nhận path sau strip nhưng không có forwarded prefix, redirect root-relative được tạo thủ công, hoặc Boot 4.2 chưa bật `use-prefix`.
+Likely causes: root app receives stripped path with no forwarded prefix, a manual root-relative redirect was returned, or Boot 4.2 lacks `use-prefix`.
 
-Khắc phục: xác định mô hình A/B/C, kiểm tra `X-Forwarded-Prefix` từ trusted ingress, Boot strategy, generated Location; không nối `/academy` ở từng controller khi framework có thể xử lý tập trung.
+Fix: identify Model A/B/C, inspect `X-Forwarded-Prefix` from trusted ingress, Boot strategy, and generated `Location`; never append `/academy` in individual controllers when the framework can handle it centrally.
 
-### 21.2. Redirect thành `/academy/academy/login`
+### 21.2. Redirect becomes `/academy/academy/login`
 
-Có thể proxy giữ prefix nhưng app thêm forwarded prefix, hoặc cả `server.servlet.context-path=/academy` và code URI builder nối thêm `/academy`. Chọn một owner; test URI/`contextPath`/`requestURI`/Location.
+The proxy may preserve the prefix while the app also applies a forwarded prefix, or both `server.servlet.context-path=/academy` and URI builder code append `/academy`. Pick one owner; inspect URI/`contextPath`/`requestURI`/Location.
 
-### 21.3. Redirect về `http://app.internal:8080`
+### 21.3. Redirect to `http://app.internal:8080`
 
-Sai forwarded scheme/host/port hoặc auth entry point chạy trước component forwarding; backend thấy HTTP nội bộ. Kiểm tra TLS edge, trusted header và framework/native registration order. Không tắt HTTPS enforcement để né.
+Wrong forwarded scheme/host/port or auth entry point runs before the forwarding component; backend sees internal HTTP. Check TLS edge, trusted headers, and framework/native registration order. Never disable HTTPS enforcement to dodge it.
 
-### 21.4. OAuth2 callback sai cổng hoặc path
+### 21.4. OAuth2 callback has wrong port or path
 
-Đối chiếu URI đăng ký tại IdP với public `https://portal.example.test:8443/academy/login/oauth2/code/...`. Kiểm tra `Forwarded: host` hoặc `X-Forwarded-Port`, proxy prefix và app base URL. Không nới wildcard redirect URI để sửa.
+Compare the IdP-registered URI with public `https://portal.example.test:8443/academy/login/oauth2/code/...`. Check `Forwarded: host` or `X-Forwarded-Port`, proxy prefix, and app base URL. Never widen wildcard redirect URIs to patch it.
 
-### 21.5. Browser login thành công rồi mất session
+### 21.5. Browser login succeeds then loses session
 
-Cookie `Path` có thể là `/`, `/internal` hoặc `/academy/academy` tùy cấu hình. `Secure`/`SameSite`/`Domain` cũng có thể ảnh hưởng. Kiểm tra `Set-Cookie`, request cookie kế tiếp, logout cookie removal và redirect cuối cùng.
+Cookie `Path` may be `/`, `/internal`, or `/academy/academy` depending on config. `Secure`/`SameSite`/`Domain` can also interfere. Inspect `Set-Cookie`, subsequent request cookies, logout cookie removal, and final redirects.
 
-### 21.6. CORS lỗi chỉ ở đường public
+### 21.6. CORS errors appear only on the public path
 
-Preflight OPTIONS có thể bị redirect bởi Spring Security hoặc proxy do path thiếu slash, hoặc URL redirect đổi port/origin. Kiểm tra CORS allowlist `Origin`, allowed headers/methods và status+Location; không mở wildcard origin để chữa.
+OPTIONS preflight may be redirected by Spring Security or the proxy due to a missing trailing slash, or redirects change port/origin. Inspect CORS `Origin` allowlists, allowed headers/methods, and status+Location; never open wildcard origins as a fix.
 
-### 21.7. CSRF 403 sau đổi prefix
+### 21.7. CSRF 403 after changing prefix
 
-Session cookie hoặc CSRF token có thể không được gửi do Path, request khớp chain khác, hoặc repository/token header không tương ứng. Test session thật và CSRF token thiếu/sai/đúng. Không disable CSRF toàn bộ.
+Session cookies or CSRF tokens may not be sent due to Path, requests match a different chain, or repository/token headers misalign. Test with a real session and missing/invalid/valid CSRF tokens. Never disable CSRF globally.
 
-### 21.8. Asset HTML/JS hoặc WebSocket URL bị 404
+### 21.8. HTML/JS assets or WebSocket URLs 404
 
-Root-relative asset URL `/assets/...` bỏ prefix; WebSocket/SSE endpoint URL có thể bị client xây từ root sai, hoặc proxy rewrite thiếu cấu hình upgrade/streaming. Kiểm tra URL public, reverse-proxy routing và security matcher, CSP `connect-src` khi có.
+Root-relative asset URLs `/assets/...` drop the prefix; WebSocket/SSE endpoint URLs may be built from the wrong root by clients, or proxy rewrites lack upgrade/streaming config. Check public URLs, reverse-proxy routing, security matchers, and CSP `connect-src` where applicable.
 
-### 21.9. Tomcat context-root redirect sai
+### 21.9. Tomcat context-root redirect is wrong
 
-Một container có thể redirect context root trước khi một Servlet filter đọc forwarded proto. Với Boot/Tomcat, property tương ứng và hành vi redirect có thể khác theo version; test trên container thực, không chỉ MockMvc. Với Boot 4.2, các tên Tomcat servlet-related properties cũng có thay đổi — kiểm tra version-specific docs.
+Containers may redirect the context root before a Servlet filter reads forwarded proto. In Boot/Tomcat, corresponding properties and redirect behavior vary by version; test on a real container, not just MockMvc. In Boot 4.2, Tomcat servlet-related property names also changed—consult version-specific docs.
 
-### 21.10. Prefix giả làm Location hoặc cookie Path đổi
+### 21.10. Spoofed prefix alters Location or cookie Path
 
-Đó là dấu hiệu client-supplied `X-Forwarded-Prefix` được tin ở đâu đó. Kiểm tra edge strip/overwrite, direct backend exposure và custom code đọc header. Ưu tiên sửa trust boundary, không chỉ đặt thêm một regex trong controller.
+This indicates client-supplied `X-Forwarded-Prefix` is trusted somewhere. Inspect edge strip/overwrite, direct backend exposure, and custom header-reading code. Fix the trust boundary first rather than adding a controller regex.
 
-## 22. Tình huống thực hành tổng hợp
+## 22. Comprehensive practical scenario
 
-Một ứng dụng phục vụ cả SPA session và API bearer:
+An application serves both an SPA session and a bearer API:
 
 ```text
 Public:    https://learning.example.test:9443/learn/
@@ -1379,7 +1379,7 @@ Backend:   Spring Boot WebFlux :8080
 Routes:    /api/web/**, /api/m2m/**, /login
 ```
 
-Ingress dùng:
+Ingress uses:
 
 ```nginx
 location /learn/ {
@@ -1388,7 +1388,7 @@ location /learn/ {
 }
 ```
 
-Nhóm phát triển sau đó thêm:
+The development team later adds:
 
 ```yaml
 spring:
@@ -1396,88 +1396,88 @@ spring:
     base-path: /learn
 ```
 
-Trong khi ứng dụng đang chạy Boot 4.2 với forwarding strategy `framework` nhưng chưa bật `use-prefix`. Một controller lại trả `Location: /login` và session cookie có `Path=/internal`.
+Meanwhile the app runs Boot 4.2 with forwarding strategy `framework` without enabling `use-prefix`. A controller returns `Location: /login` and session cookies carry `Path=/internal`.
 
-Triệu chứng:
+Symptoms:
 
-- `GET /learn/api/web/profile` có lúc 404.
-- `Location` mất `/learn` hoặc bị lặp `/learn/learn` sau thử sửa nhanh.
-- SPA login thành công nhưng request kế không có session.
-- OAuth2 callback không khớp IdP.
-- Browser POST bị 403 CSRF.
-- Có developer đề nghị tắt CSRF và đặt CORS wildcard.
+- `GET /learn/api/web/profile` intermittently 404s.
+- `Location` drops `/learn` or duplicates `/learn/learn` after quick-fix attempts.
+- SPA login succeeds yet subsequent requests lack a session.
+- OAuth2 callback mismatches the IdP.
+- Browser POSTs hit 403 CSRF.
+- A developer proposes disabling CSRF and setting wildcard CORS.
 
-### 22.1. Câu hỏi
+### 22.1. Questions
 
-1. Proxy đang **giữ** hay **strip** prefix?
-2. Có nên đặt `spring.webflux.base-path=/learn` trong mô hình hiện tại không?
-3. Boot 4.2 cần cấu hình gì khi backend root nhưng muốn xử lý forwarded prefix?
-4. Redirect `Location: /login` sai thế nào?
-5. Vì sao cookie `Path=/internal` có thể làm mất session?
-6. Có nên tắt CSRF hoặc nới CORS để xử lý lỗi không?
-7. Bộ kiểm thử tối thiểu gồm những gì?
+1. Is the proxy **preserving** or **stripping** the prefix?
+2. Should `spring.webflux.base-path=/learn` be set in the current setup?
+3. What does Boot 4.2 need when the backend sits at root yet must process forwarded prefixes?
+4. How is redirect `Location: /login` broken?
+5. Why can cookie `Path=/internal` lose the session?
+6. Should CSRF be disabled or CORS widened to resolve the errors?
+7. What does the minimum test suite include?
 
-### 22.2. Phân tích đáp án
+### 22.2. Reference analysis
 
-1. `proxy_pass http://learning.internal:8080/;` có URI `/` cuối trong một `location /learn/` prefix, nên upstream nhận path **đã strip `/learn`** theo quy tắc Nginx ví dụ.
-2. Không nên đồng thời áp WebFlux base path `/learn` nếu backend thực chỉ nhận `/api/web/profile` và handler được thiết kế tại root. Chọn **mô hình B**: app root, proxy strip, forwarded prefix đáng tin; hoặc đổi proxy thành preserve và app sở hữu base path, nhưng không trộn cả hai.
-3. Dùng `server.request.header.forwarded.strategy=framework` và `server.request.header.forwarded.use-prefix=true` khi proxy xuất X-family prefix đáng tin, đồng thời phải test đúng WebFlux version.
-4. `/login` là path từ origin root, dẫn tới `https://learning.example.test:9443/login`, trong khi public login ở `/learn/login`. Cần build redirect phù hợp public base URL.
-5. Cookie có `Path=/internal` sẽ không được browser gửi vào `/learn/...`; CSRF/session fail có thể xuất hiện sau đó. Đặt cookie Path phù hợp public prefix và kiểm tra trong browser.
-6. Không. CORS và CSRF giải quyết bài toán khác. Sửa URL/Path/auth chain trước; CSRF vẫn cần cho unsafe cookie-bearing requests.
-7. Test URL scheme/host/9443/prefix, public `/learn`/`/learn/`, login/saved-request redirect, OAuth callback, session Set-Cookie, CORS OPTIONS, CSRF token thiếu/đúng, cookie-only bearer route, edge spoofing `X-Forwarded-Prefix` và direct-origin block.
+1. `proxy_pass http://learning.internal:8080/;` has a trailing `/` URI inside a prefix `location /learn/`, so upstream receives paths **with `/learn` stripped** per Nginx prefix rules.
+2. Do not apply WebFlux base path `/learn` simultaneously when the backend receives `/api/web/profile` and handlers are mapped at root. Pick **Model B**: root app, stripping proxy, trusted forwarded prefix; or switch the proxy to preserve while the app owns the base path—never mix both.
+3. Set `server.request.header.forwarded.strategy=framework` and `server.request.header.forwarded.use-prefix=true` when the proxy emits a trusted X-family prefix, and test on your exact WebFlux version.
+4. `/login` is an origin-root path resolving to `https://learning.example.test:9443/login`, whereas public login is `/learn/login`. Build redirects relative to the public base URL.
+5. Cookies with `Path=/internal` are withheld by browsers on `/learn/...`; CSRF/session failures follow. Set cookie Path matching the public prefix and verify in the browser.
+6. No. CORS and CSRF solve different problems. Fix URL/Path/auth chains first; CSRF remains required for unsafe cookie-bearing requests.
+7. Test scheme/host/9443/prefix URLs, public `/learn`/`/learn/`, login/saved-request redirects, OAuth callbacks, session `Set-Cookie`, CORS OPTIONS, missing/valid CSRF tokens, cookie-only on bearer routes, edge spoofing of `X-Forwarded-Prefix`, and direct-origin blocking.
 
-**Điểm rút ra:** Lỗi redirect, 404, mất session và CSRF 403 có thể cùng bắt nguồn từ **một public prefix không có owner rõ**, nhưng không thể sửa bằng việc tắt security filters.
+**Key takeaway:** Broken redirects, 404s, lost sessions, and CSRF 403s can all trace back to **a public prefix with no clear owner**, yet they can never be fixed by disabling security filters.
 
-## 23. Checklist review trước khi triển khai
+## 23. Pre-deployment review checklist
 
-- [ ] Đã ghi rõ external origin, public prefix, backend socket và backend path.
-- [ ] Đã chọn **một** mô hình preserve/strip/application-owned prefix; không trộn tùy tiện.
-- [ ] Đã kiểm tra `proxy_pass` có hay không có URI suffix và tác động tới path upstream.
-- [ ] Đã xử lý URL `/academy` và `/academy/` rõ, không redirect loop.
-- [ ] Không lẫn Servlet context path với handler mapping và forwarded prefix.
-- [ ] Không lẫn WebFlux `spring.webflux.base-path` với `X-Forwarded-Prefix`.
-- [ ] `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` đến từ proxy đã tin.
-- [ ] `X-Forwarded-Prefix` chỉ do ingress route cấp, không nhận từ client.
-- [ ] Đã strip hoặc overwrite forwarded headers do Internet gửi trước khi đến app.
-- [ ] Backend không mở direct-origin access ngoài trusted proxy/service identity.
-- [ ] Spring Boot forwarding strategy đúng version, không duplicate filter/transformer/native handling.
-- [ ] Với Boot 4.2, bật `use-prefix=true` khi cần và chọn strategy hỗ trợ.
-- [ ] Không tự thêm prefix vào URI builder nếu context/forwarded prefix đã chứa nó.
-- [ ] Đã kiểm tra URL root-relative vs path-relative vs absolute và cách browser resolve.
-- [ ] `Location` giữ HTTPS, public host, port không mặc định và prefix đúng.
-- [ ] Không redirect unsafe POST sang external origin hoặc chọn 307/308 thiếu cân nhắc.
-- [ ] Form login, saved request, logout, OAuth2/OIDC callback được test từ browser public URL.
-- [ ] Reset/invitation links dùng canonical domain hoặc host đã xác minh, không bị Host poisoning.
-- [ ] Session cookie `Path`/`Secure`/`HttpOnly`/`SameSite`/`Domain` đúng public URL.
-- [ ] Logout xóa cookie đúng name/path/domain; không để phiên cũ tồn tại.
-- [ ] Cookie CSRF và session cookie được test riêng.
-- [ ] Spring Security chain/matcher chọn đúng đường thực sau rewrite; web cookie không rơi vào bearer-only CSRF-off.
-- [ ] Bearer-only API thực sự không cookie/session fallback, có regression test.
-- [ ] Webhook CSRF exemption chỉ hẹp theo path/method và có verifier chữ ký độc lập.
-- [ ] CORS preflight đúng origin/method/headers và không redirect vào login ngoài ý định.
-- [ ] HSTS/CSP/HTTP firewall vẫn đúng sau đổi prefix, không nới firewall để cứu rewrite sai.
-- [ ] Servlet test ghi rõ `getContextPath()`/`getServletPath()`/`getRequestURI()` theo mapping thực.
-- [ ] WebFlux test ghi rõ `contextPath()`/`pathWithinApplication()`/URI theo version.
-- [ ] Có tests với port 443/8443/9443 khi deployment sử dụng những cổng này.
-- [ ] Có negative tests Host/Forwarded/XFP spoofing qua edge và direct-origin bypass.
-- [ ] Không tự coi 302/403 là kết luận: assert Location, Set-Cookie, selected chain và side effects.
-- [ ] Logs/traces không ghi session ID, access token, CSRF token, OAuth state hoặc secrets.
-- [ ] Mỗi lần đổi CDN/ingress/TLS, Spring Boot version, context path hoặc frontend base URL đều chạy lại test.
+- [ ] External origin, public prefix, backend socket, and backend path are explicitly documented.
+- [ ] **One** prefix model (preserve / strip / application-owned) is chosen without arbitrary mixing.
+- [ ] `proxy_pass` with or without URI suffix is verified for upstream path impact.
+- [ ] Both `/academy` and `/academy/` are handled clearly without redirect loops.
+- [ ] Servlet context path is not confused with handler mappings or forwarded prefixes.
+- [ ] WebFlux `spring.webflux.base-path` is not confused with `X-Forwarded-Prefix`.
+- [ ] `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` originate from a trusted proxy.
+- [ ] `X-Forwarded-Prefix` is emitted only by configured ingress routes, never accepted from clients.
+- [ ] Internet-sent forwarding headers are stripped or overwritten before reaching the app.
+- [ ] Backend allows no direct-origin access outside trusted proxies/service identities.
+- [ ] Spring Boot forwarding strategy matches version without duplicate filters/transformers/native handling.
+- [ ] On Boot 4.2, `use-prefix=true` is enabled when needed with a supporting strategy.
+- [ ] Prefixes are never manually added to URI builders if context/forwarded prefix already includes them.
+- [ ] Root-relative vs. path-relative vs. absolute URLs and browser resolution are verified.
+- [ ] `Location` preserves HTTPS, public host, non-default ports, and accurate prefixes.
+- [ ] Unsafe POSTs are never redirected to external origins or switched to 307/308 carelessly.
+- [ ] Form login, saved requests, logout, and OAuth2/OIDC callbacks are tested from browser public URLs.
+- [ ] Reset/invitation links use canonical domains or verified hosts, immune to Host poisoning.
+- [ ] Session cookie `Path`/`Secure`/`HttpOnly`/`SameSite`/`Domain` align with public URLs.
+- [ ] Logout clears cookies with matching name/path/domain so stale sessions cannot persist.
+- [ ] CSRF cookies and session cookies are tested separately.
+- [ ] Spring Security chains/matchers match actual post-rewrite paths; web cookies never enter bearer-only CSRF-off chains.
+- [ ] Bearer-only APIs truly have no cookie/session fallback, backed by regression tests.
+- [ ] Webhook CSRF exemptions remain narrow by path/method with independent signature verification.
+- [ ] CORS preflight matches origin/method/headers without unintended redirects to login.
+- [ ] HSTS/CSP/HTTP firewall stay intact after prefix changes without loosening firewall rules for broken rewrites.
+- [ ] Servlet tests record `getContextPath()`/`getServletPath()`/`getRequestURI()` per real mappings.
+- [ ] WebFlux tests record `contextPath()`/`pathWithinApplication()`/URI per version.
+- [ ] Tests cover ports 443/8443/9443 whenever deployments use those ports.
+- [ ] Negative tests cover Host/Forwarded/XFP spoofing through the edge and direct-origin bypass.
+- [ ] 302/403 statuses are never treated as sufficient proof alone: Location, Set-Cookie, selected chain, and side effects are asserted.
+- [ ] Logs/traces omit session IDs, access tokens, CSRF tokens, OAuth state, and secrets.
+- [ ] Full tests re-run whenever CDN/ingress/TLS, Spring Boot version, context path, or frontend base URL changes.
 
-## 24. Tài liệu đối chiếu
+## 24. References
 
-Nên đối chiếu theo đúng phiên bản Spring Boot/Spring Framework/nginx đang triển khai:
+Cross-reference against your exact deployed Spring Boot/Spring Framework/Nginx versions:
 
-1. [Spring Framework — Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers): `ForwardedHeaderFilter`, trust boundary và giới hạn xử lý metadata.
-2. [Spring Framework — WebFlux HTTP Handlers](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): `ForwardedHeaderTransformer` và xử lý request.
-3. [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/how-to/webserver.html): forwarded strategy, native/framework, proxy environment.
-4. [Spring Boot 4.2.0 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes): thay đổi namespace forwarding và `use-prefix`.
+1. [Spring Framework — Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers): `ForwardedHeaderFilter`, trust boundaries, and metadata handling limits.
+2. [Spring Framework — WebFlux HTTP Handlers](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html): `ForwardedHeaderTransformer` and request processing.
+3. [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/how-to/webserver.html): forwarded strategies, native/framework, proxy environments.
+4. [Spring Boot 4.2.0 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes): forwarding namespace changes and `use-prefix`.
 5. [Spring Security — Multiple HttpSecurity Instances](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_multiple_httpsecurity_instances): first-matching Servlet chains.
-6. [Spring Security — Reactive Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` và reactive request matchers.
-7. [Nginx — proxy_pass](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass): ý nghĩa URI suffix và các trường hợp rewrite.
+6. [Spring Security — Reactive Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` and reactive request matchers.
+7. [Nginx — proxy_pass](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass): URI suffix semantics and rewrite cases.
 8. [MDN — Location](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Location): browser redirect resolution.
-9. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): cookie Path, Secure, SameSite, Domain và prefix.
-10. [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): tham số host/proto/for, không có prefix chuẩn.
+9. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): cookie Path, Secure, SameSite, Domain, and prefixes.
+10. [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): host/proto/for parameters, no standard prefix.
 
-**Ghi nhớ:** **Public prefix là một phần của URL mà browser thấy; Servlet context path, WebFlux base path và `X-Forwarded-Prefix` là những khái niệm khác nhau.** Hãy quyết định proxy giữ hay strip prefix, chọn một cơ chế khôi phục public URL theo Spring Boot version, rồi test **cả request routing lẫn response `Location`/`Set-Cookie`**. Đừng sửa redirect thiếu prefix bằng cách nối `/academy` ở nhiều tầng, đừng tin forwarded prefix client tự khai và đừng tắt CSRF để che lỗi cookie/path. Khi giữ đúng contract từ **edge → Spring Security → browser**, login, OAuth2, CORS, HSTS và session mới vận hành nhất quán.
+**Remember:** **Public prefixes belong to the URL seen by browsers; Servlet context paths, WebFlux base paths, and `X-Forwarded-Prefix` are distinct concepts.** Decide whether the proxy preserves or strips the prefix, pick one public-URL restoration mechanism matching your Spring Boot version, and test **both request routing and `Location`/`Set-Cookie` responses**. Never patch missing-prefix redirects by appending `/academy` across multiple layers, never trust client-declared forwarded prefixes, and never disable CSRF to hide cookie/path bugs. Only when the contract from **edge → Spring Security → browser** holds will login, OAuth2, CORS, HSTS, and sessions operate consistently.

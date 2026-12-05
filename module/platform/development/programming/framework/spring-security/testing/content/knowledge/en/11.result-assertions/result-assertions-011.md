@@ -1,35 +1,35 @@
-# Tránh chỉ kiểm tra status mà bỏ qua nhánh nghiệp vụ thực sự chạy
+# Avoiding Status-Only Assertions That Miss the Actual Business Branch
 
-## 1. Vì sao status đúng vẫn chưa đủ?
+## 1. Why the Right Status Alone Is Not Enough
 
-Một test HTTP có thể nhận status mong đợi nhưng vẫn không chứng minh endpoint đã thực hiện đúng nghiệp vụ. Ví dụ, request duyệt hóa đơn trả 200 OK, nhưng controller không gọi service duyệt; hoặc request bị từ chối trả 403 Forbidden vì thiếu CSRF token, trong khi mục tiêu test là xác nhận user thiếu role bị chặn. Status cho biết kết quả giao thức, không tự mô tả đầy đủ nhánh code đã chạy.
+An HTTP test can receive the expected status code and still fail to prove the endpoint ran the intended business logic. For instance, an invoice-approval request returns `200 OK`, yet the controller never called the approval service; or a rejected request returns `403 Forbidden` due to a missing CSRF token while the test's goal was to confirm a user lacking a role is blocked. The status reports the protocol outcome; it does not on its own describe which code branch executed.
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài thuộc chương **Khẳng định kết quả** này tập trung vào cách kết hợp assertion HTTP với bằng chứng về hành vi phía server: service nào được gọi, nhánh nào được chọn, tham số nào được truyền và repository/event nào đã hoặc chưa được tác động.
+In the **SPRING_SECURITY_TESTING** module, learners verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson in the **Result Assertions** chapter focuses on combining HTTP assertions with evidence of server-side behavior: which service was called, which branch was taken, which arguments were passed, and which repository/event was or was not affected.
 
-Một test tốt cần xác nhận những điều phù hợp với mục tiêu:
+A solid test asserts what fits its goal:
 
-- Request được phép: status và response đúng, đúng service method được gọi với đúng dữ liệu.
-- Request bị chặn ở filter chain: status và Authentication đúng, controller/service không được gọi.
-- Request bị chặn ở method security: danh tính đã xác thực, method được bảo vệ đã được gọi tới proxy, nhưng thao tác phía sau authorization không xảy ra.
-- Request không hợp lệ: response validation đúng, nghiệp vụ không được thực thi.
-- Nhánh nghiệp vụ trả conflict hoặc từ chối: service được gọi, lỗi được ánh xạ đúng, không chạy nhánh ghi dữ liệu không phù hợp.
+- Permitted request: right status and response, and the right service method is called with the right data.
+- Request blocked at the filter chain: right status and `Authentication`, and controller/service are not invoked.
+- Request blocked at method security: identity is authenticated, the protected method proxy was invoked, yet operations behind authorization did not run.
+- Invalid request: right validation response, and business logic did not execute.
+- Business branch returning a conflict or denial: service is invoked, the error is mapped properly, and inappropriate write branches do not run.
 
-Không cần xác minh mọi lời gọi nội bộ. Hãy chọn một vài tương tác có ý nghĩa với hợp đồng của endpoint, tránh biến test thành bản sao chi tiết implementation.
+You do not need to verify every internal call. Pick a few interactions meaningful to the endpoint's contract, and avoid turning tests into mirrors of implementation details.
 
-## 2. Phân biệt ba lớp kết quả
+## 2. Distinguishing Three Result Layers
 
-Trong một request bảo vệ bằng Spring Security, kết quả có thể được tạo ở các lớp khác nhau:
+In a request protected by Spring Security, outcomes can originate at different layers:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Spring Security filter chain]
-    B -->|Anonymous / thiếu credentials| C[AuthenticationEntryPoint]
-    B -->|Không đủ quyền URL| D[AccessDeniedHandler]
-    B -->|Được phép| E[Controller]
-    E -->|Validation fail| F[HTTP 400]
-    E -->|Gọi nghiệp vụ| G[Service]
-    G -->|Thành công| H[Repository / Event]
-    G -->|Conflict hoặc rule fail| I[Exception handler / HTTP error]
+    B -->|Anonymous / missing credentials| C[AuthenticationEntryPoint]
+    B -->|Insufficient URL authority| D[AccessDeniedHandler]
+    B -->|Permitted| E[Controller]
+    E -->|Validation fails| F[HTTP 400]
+    E -->|Calls business logic| G[Service]
+    G -->|Success| H[Repository / Event]
+    G -->|Conflict or rule fails| I[Exception handler / HTTP error]
     H --> J[HTTP response]
     I --> J
     F --> J
@@ -37,20 +37,20 @@ flowchart TD
     D --> K
 ```
 
-| Lớp | Ví dụ | Bằng chứng nên kiểm tra |
+| Layer | Example | Evidence to Verify |
 | --- | --- | --- |
-| Security filter chain | Anonymous, thiếu role, CSRF không hợp lệ | Status, authentication state, challenge/redirect; service không bị gọi nếu filter chặn trước controller |
-| Controller và validation | Thiếu field, sai format, request không hợp lệ | Status/body validation; service không bị gọi |
-| Business service | Hóa đơn đã duyệt, hạn mức vượt ngưỡng, tài nguyên xung đột | Status/body theo lỗi nghiệp vụ; service được gọi đúng lần và đúng tham số |
-| Repository/event | Ghi trạng thái, phát event, tạo audit record | Trạng thái dữ liệu hoặc tương tác với repository/event publisher |
+| Security filter chain | Anonymous, missing role, invalid CSRF | Status, authentication state, challenge/redirect; service is not called if the filter blocks before the controller |
+| Controller and validation | Missing field, bad format, invalid request | Validation status/body; service is not called |
+| Business service | Already approved invoice, limit exceeded, resource conflict | Business-error status/body; service called the expected number of times with expected arguments |
+| Repository/event | Persisting state, publishing event, creating audit record | Data state or interactions with repository/event publisher |
 
-Điểm quan trọng là không suy ra nhánh chạy chỉ từ status. Hai nhánh khác nhau có thể cùng trả 403 hoặc 409; cùng trả 200 nhưng một nhánh là “đã xử lý”, nhánh kia là “đã tồn tại”. Hãy thêm assertion về body, header, invocation hoặc trạng thái dữ liệu để phân biệt.
+The key point is never to infer the executed branch solely from status. Two different branches can both return 403 or 409; two branches can both return 200 where one means "processed" and the other means "already existed". Add assertions on body, headers, invocations, or data state to tell them apart.
 
-## 3. MockMvc: kiểm tra nhánh được phép gọi service
+## 3. MockMvc: Checking That an Allowed Branch Calls the Service
 
-### 3.1. Ví dụ endpoint duyệt hóa đơn
+### 3.1. Invoice Approval Endpoint Example
 
-Giả sử endpoint chỉ cho phép người có role APPROVER duyệt hóa đơn:
+Suppose an endpoint allows only users with the `APPROVER` role to approve invoices:
 
 ```java
 @RestController
@@ -100,7 +100,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong test tích hợp, có thể thay InvoiceService bằng mock để quan sát controller orchestration:
+In integration tests, you can replace `InvoiceService` with a mock to observe controller orchestration:
 
 ```java
 @SpringBootTest
@@ -115,9 +115,9 @@ class InvoiceApprovalHttpTest {
 }
 ```
 
-`@MockitoBean` có trong Spring Framework 6.2+/Spring Boot 3.4+. Với phiên bản cũ, dùng cơ chế mock bean được phiên bản đó hỗ trợ, chẳng hạn `@MockBean`.
+`@MockitoBean` is available in Spring Framework 6.2+/Spring Boot 3.4+. On older versions, use the mock-bean mechanism supported by that version, such as `@MockBean`.
 
-### 3.2. Xác nhận cả HTTP response và service invocation
+### 3.2. Asserting Both the HTTP Response and Service Invocation
 
 ```java
 @Test
@@ -138,18 +138,18 @@ void approverCanApproveInvoiceAndControllerCallsService() throws Exception {
 }
 ```
 
-Test này xác minh hai phần:
+This test verifies two parts:
 
-1. HTTP contract: request thành công và response có trạng thái APPROVED.
-2. Hành vi controller: service được gọi đúng một lần với invoice ID và username lấy từ Authentication.
+1. HTTP contract: the request succeeds and the response has status `APPROVED`.
+2. Controller behavior: the service is called exactly once with the invoice ID and the username taken from `Authentication`.
 
-Nếu chỉ kiểm tra status().isOk(), test vẫn có thể xanh khi controller trả một response cố định mà không gọi service. Invocation assertion giúp phát hiện lỗi đó.
+If you only check `status().isOk()`, the test can stay green even if the controller returns a hardcoded response without calling the service. The invocation assertion catches that bug.
 
-Dùng with(csrf()) trong test POST để request vượt qua CSRF filter. Như vậy, test đang kiểm tra quyền APPROVER và nhánh nghiệp vụ; nó không vô tình kiểm tra thiếu CSRF token.
+Use `with(csrf())` in the `POST` test so the request passes the CSRF filter. That way, the test is verifying the `APPROVER` role and business branch rather than accidentally testing a missing CSRF token.
 
-### 3.3. Dùng ArgumentCaptor khi tham số được tạo trong controller
+### 3.3. Using `ArgumentCaptor` When Arguments Are Built in the Controller
 
-Khi tham số phụ thuộc request hoặc Authentication, ArgumentCaptor giúp kiểm tra giá trị thực tế:
+When arguments depend on the request or `Authentication`, `ArgumentCaptor` helps inspect the actual values:
 
 ```java
 @Test
@@ -175,11 +175,11 @@ void controllerPassesAuthenticatedUsernameToService() throws Exception {
 }
 ```
 
-Dùng captor khi muốn kiểm tra tham số được tính toán, chuẩn hóa hoặc lấy từ principal. Với giá trị cố định, verify(service).method(expected) thường ngắn và dễ đọc hơn.
+Use a captor when checking arguments that are computed, normalized, or extracted from the principal. For fixed values, `verify(service).method(expected)` is usually shorter and easier to read.
 
-## 4. Request bị chặn ở filter chain: xác nhận service không chạy
+## 4. Requests Blocked at the Filter Chain: Confirming the Service Does Not Run
 
-Giả sử user mai chỉ có role USER, nhưng endpoint yêu cầu APPROVER:
+Suppose user `mai` only has role `USER`, whereas the endpoint requires `APPROVER`:
 
 ```java
 @Test
@@ -196,25 +196,25 @@ void userWithoutApproverRoleIsRejectedBeforeServiceInvocation() throws Exception
 }
 ```
 
-shouldHaveNoInteractions() chứng minh controller không gọi service trong request này. Kết hợp với authenticated() giúp xác nhận đây là user đã xác thực nhưng thiếu role.
+`shouldHaveNoInteractions()` proves the controller did not call the service during this request. Combining it with `authenticated()` confirms this is an authenticated user lacking the role.
 
-Nếu bỏ with(csrf()), request POST có thể bị CsrfFilter chặn trước khi authorization kiểm tra role. Test vẫn có thể trả 403 và service vẫn không được gọi, nhưng nó không còn chứng minh rule hasRole("APPROVER") đã từ chối request. Hãy cung cấp CSRF token trong ca kiểm tra role; viết test riêng cho CSRF nếu đó là mục tiêu.
+If you omit `with(csrf())`, the `POST` request may be blocked by `CsrfFilter` before authorization evaluates roles. The test might still return 403 and leave the service uncalled, yet it would no longer prove that `hasRole("APPROVER")` rejected the request. Supply a CSRF token when testing role rules; write a separate test for CSRF when that is the goal.
 
-### 4.1. Khi nào dùng verifyNoInteractions và never?
+### 4.1. When to Use `verifyNoInteractions` vs. `never`?
 
-| Assertion Mockito | Ý nghĩa | Dùng khi |
+| Mockito Assertion | Meaning | When to Use |
 | --- | --- | --- |
-| verifyNoInteractions(mock) | Không có method nào trên mock được gọi | Filter chain hoặc validation phải chặn trước khi tới dependency |
-| verify(mock, never()).save(any()) | Một method cụ thể không được gọi | Nhánh được phép đọc nhưng không được ghi |
-| verify(mock, times(1)).approve(...) | Method được gọi đúng một lần | Xác minh command được thực thi một lần |
-| verify(mock, atLeastOnce()).publishEvent(...) | Có ít nhất một lần phát event | Chỉ khi số lần gọi không phải hợp đồng cố định |
-| InOrder | Xác minh thứ tự tương tác | Thứ tự giữa các collaborator là một yêu cầu nghiệp vụ |
+| `verifyNoInteractions(mock)` | No method on the mock was called | Filter chain or validation must block before reaching the dependency |
+| `verify(mock, never()).save(any())` | A specific method was not called | Branch may read but must not write |
+| `verify(mock, times(1)).approve(...)` | Method was called exactly once | Verify a command executed once |
+| `verify(mock, atLeastOnce()).publishEvent(...)` | Event published at least once | Only when the exact invocation count is not a fixed contract |
+| `InOrder` | Verifies interaction ordering | Ordering across collaborators is a business requirement |
 
-Tránh lạm dụng verifyNoMoreInteractions(). Nó làm test phụ thuộc vào mọi lời gọi nội bộ, kể cả những thay đổi implementation không ảnh hưởng hợp đồng. Chỉ dùng khi việc không có tương tác bổ sung thực sự là yêu cầu.
+Avoid overusing `verifyNoMoreInteractions()`. It couples tests to every internal call, including implementation refactorings that do not affect the contract. Use it only when the absence of further interactions is a genuine requirement.
 
-## 5. Validation fail: xác nhận nhánh nghiệp vụ chưa chạy
+## 5. Validation Failure: Confirming the Business Branch Did Not Run
 
-Một request sai định dạng có thể trả 400 mà không chứng minh service chưa bị gọi. Nếu validation được đặt tại controller, hãy xác nhận dependency không nhận request.
+A malformed request might return 400 without proving the service was not called. If validation sits at the controller, assert that the dependency received no request.
 
 DTO:
 
@@ -253,11 +253,11 @@ void invalidInvoiceRequestDoesNotCallService() throws Exception {
 }
 ```
 
-Test này chỉ đúng nếu Bean Validation được bật và request body bị từ chối trước khi controller gọi service. Nếu ứng dụng dùng validation thủ công bên trong service, kỳ vọng sẽ khác: service có thể được gọi rồi trả validation error. Hãy đặt assertion theo vị trí thực sự của validation.
+This test only holds if Bean Validation is active and the request body is rejected before the controller calls the service. If the application performs manual validation inside the service, expectations differ: the service may be called and then return a validation error. Place assertions according to where validation actually lives.
 
-## 6. Business branch: cùng một endpoint nhưng kết quả khác nhau
+## 6. Business Branch: Same Endpoint, Different Outcome
 
-Có những nhánh chỉ xuất hiện sau khi service chạy. Ví dụ, hóa đơn có thể được duyệt thành công hoặc đang ở trạng thái không cho phép duyệt. Cả hai trường hợp đều đi qua authorization và controller.
+Some branches only emerge after the service runs. For example, an invoice can be approved successfully or already be in a state that disallows approval. Both cases pass authorization and reach the controller.
 
 ```java
 @Test
@@ -276,11 +276,11 @@ void alreadyApprovedInvoiceMapsBusinessConflictAndServiceWasCalled() throws Exce
 }
 ```
 
-Khác với filter-chain denial, ở đây service **phải được gọi** để phát hiện trạng thái nghiệp vụ. Nếu test chỉ khẳng định 409, nó chưa phân biệt được service đã phát hiện conflict hay một filter/controller khác tự trả 409.
+Unlike filter-chain denial, here the service **must be called** to detect the business state. If the test only asserts 409, it cannot distinguish whether the service detected the conflict or another filter/controller returned 409 on its own.
 
-Ví dụ HTTP trên giả định ứng dụng có exception handler ánh xạ `InvoiceAlreadyApprovedException` thành 409 và JSON code `INVOICE_ALREADY_APPROVED`.
+The HTTP example above assumes the application has an exception handler mapping `InvoiceAlreadyApprovedException` to 409 and JSON code `INVOICE_ALREADY_APPROVED`.
 
-Để kiểm tra logic của service thật, viết một service test riêng với repository mock. Giả sử hóa đơn đã ở trạng thái APPROVED, service phải ném lỗi nghiệp vụ và không lưu lại trạng thái:
+To test the real service's logic, write a separate service test with a mocked repository. Suppose the invoice is already `APPROVED`: the service must throw the business exception and must not save the state again:
 
 ```java
 @Test
@@ -298,21 +298,21 @@ void alreadyApprovedInvoiceIsNotPersistedAgain() {
 }
 ```
 
-HTTP test ở trên kiểm tra exception được ánh xạ thành 409 và service được gọi; service test này kiểm tra implementation thật không ghi dữ liệu khi conflict. Hai test cung cấp hai loại bằng chứng khác nhau.
+The HTTP test above verifies that the exception is mapped to 409 and the service is called; this service test verifies that the real implementation does not write data on conflict. The two tests provide two distinct kinds of evidence.
 
-## 7. Chọn đúng ranh giới mock: controller test hay service test?
+## 7. Choosing the Right Mock Boundary: Controller Test or Service Test?
 
-Không có một test duy nhất chứng minh mọi lớp. Mỗi loại test có một ranh giới phù hợp:
+No single test proves every layer. Each test type has an appropriate boundary:
 
-| Loại test | Dependency | Điều chứng minh |
+| Test Type | Dependencies | What It Proves |
 | --- | --- | --- |
-| Controller/HTTP orchestration | Mock service | Controller gọi đúng use case và tạo response đúng |
-| Service/business logic | Service thật, mock repository/gateway | Nhánh nghiệp vụ, quy tắc và thao tác persistence đúng |
-| Security integration | Filter chain thật, danh tính giả lập hoặc credentials test | Security policy và HTTP result đúng |
-| Persistence integration | Repository/backend thật | Dữ liệu thực sự được ghi/đọc theo transaction và mapping |
-| End-to-end | Hệ thống gần thực tế | Các thành phần phối hợp qua giao thức thật |
+| Controller/HTTP orchestration | Mocked service | Controller invokes the right use case and produces the right response |
+| Service/business logic | Real service, mocked repository/gateway | Business branches, rules, and persistence calls are right |
+| Security integration | Real filter chain, mocked identity or test credentials | Security policy and HTTP outcome are right |
+| Persistence integration | Real repository/backend | Data is actually written/read per transactions and mappings |
+| End-to-end | Near-production system | Components collaborate over real protocols |
 
-Ví dụ service test với service thật và repository mock:
+Example service test with the real service and mocked repository:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -342,11 +342,11 @@ class InvoiceServiceTest {
 }
 ```
 
-## 8. Xác minh event và audit side effect
+## 8. Verifying Event and Audit Side Effects
 
-Một nhánh nghiệp vụ có thể cập nhật database và phát domain event. Chỉ kiểm tra response 200 không chứng minh event đã được phát.
+A business branch may update the database and publish a domain event. Checking only a 200 response does not prove the event was published.
 
-Giả sử service phát event sau khi duyệt:
+Suppose the service publishes an event after approval:
 
 ```java
 public record InvoiceApprovedEvent(
@@ -355,7 +355,7 @@ public record InvoiceApprovedEvent(
 }
 ```
 
-Nếu event được phát bên trong service, hãy kiểm tra ở service test với ApplicationEventPublisher mock:
+If the event is published inside the service, verify it in a service test with a mocked `ApplicationEventPublisher`:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -390,9 +390,9 @@ class InvoiceApprovalEventTest {
 }
 ```
 
-Test này xác nhận event được phát với dữ liệu đúng khi nhánh thành công chạy. Nên có test tương ứng cho nhánh bị từ chối để bảo đảm event InvoiceApprovedEvent không phát ra khi invoice không thể duyệt.
+This test confirms the event is published with the expected data when the success branch runs. You should have a matching test for the rejected branch to ensure `InvoiceApprovedEvent` is not emitted when the invoice cannot be approved.
 
-Trong service test của nhánh bị từ chối, có thể khẳng định publisher không nhận event success:
+In the rejected-branch service test, assert the publisher receives no success event:
 
 ```java
 assertThatThrownBy(() -> invoiceService.approve("INV-42", "mai"))
@@ -400,11 +400,11 @@ assertThatThrownBy(() -> invoiceService.approve("INV-42", "mai"))
 then(eventPublisher).shouldHaveNoInteractions();
 ```
 
-Nếu hệ thống dùng transactional event listener hoặc outbox, cần phân biệt “publisher được gọi” với “event đã được commit/đưa tới broker”. Mockito chỉ xác nhận tương tác tại ranh giới mock. Muốn chứng minh giao nhận event qua broker, cần integration test cho outbox/message infrastructure.
+If the system uses a transactional event listener or outbox, distinguish "publisher was called" from "event was committed/delivered to the broker". Mockito only confirms interaction at the mock boundary. Proving delivery through a broker requires an integration test for the outbox/messaging infrastructure.
 
-## 9. Method security: phân biệt method được gọi với thao tác phía sau bị chặn
+## 9. Method Security: Distinguishing Calling the Method from Blocking Downstream Operations
 
-Khi dùng `@PreAuthorize`, proxy method security chặn lời gọi trước khi method body chạy. Controller có thể đã gọi service proxy, nhưng repository trong method body không được gọi.
+When using `@PreAuthorize`, the method security proxy intercepts the call before the method body runs. The controller may have invoked the service proxy, yet the repository inside the method body is never called.
 
 ```java
 @Service
@@ -423,7 +423,7 @@ class SensitiveReportService {
 }
 ```
 
-Method security phải được bật, ví dụ bằng `@EnableMethodSecurity`. Trong filter chain của test, chỉ yêu cầu authenticated cho URL báo cáo để lời gọi có thể đi tới proxy của service:
+Method security must be enabled, for example with `@EnableMethodSecurity`. In the test filter chain, require only `authenticated()` on the report URL so the call reaches the service proxy:
 
 ```java
 @Configuration
@@ -431,11 +431,11 @@ Method security phải được bật, ví dụ bằng `@EnableMethodSecurity`. 
 class MethodSecurityConfiguration {
 }
 
-// Trong SecurityFilterChain:
+// In SecurityFilterChain:
 .requestMatchers("/api/reports/**").authenticated()
 ```
 
-Để cô lập method security, URL rule phải cho phép request đã xác thực tới controller; nếu URL matcher cũng yêu cầu ADMIN, filter chain sẽ chặn request trước method proxy. Trong test context, ReportRepository được thay bằng mock bean:
+To isolate method security, the URL rule must allow authenticated requests to reach the controller; if the URL matcher also requires `ADMIN`, the filter chain blocks the request before the method proxy. In the test context, replace `ReportRepository` with a mock bean:
 
 ```java
 @SpringBootTest
@@ -460,13 +460,13 @@ class SensitiveReportMethodSecurityTest {
 }
 ```
 
-Ở đây không nên khẳng định service proxy “không được gọi”: controller đã gọi method được bảo vệ, và proxy là nơi kiểm tra quyền. Bằng chứng phù hợp là repository không được chạm tới vì method body không chạy.
+Here you should not assert that the service proxy "was never called": the controller did invoke the protected method, and the proxy is where the authorization check occurred. The right evidence is that the repository was untouched because the method body never executed.
 
-Nếu URL authorization cũng yêu cầu ADMIN trước khi controller chạy, request sẽ bị chặn ở filter chain và service proxy không được gọi. Hãy chọn cấu hình test sao cho nó cô lập đúng lớp đang muốn xác minh.
+If URL authorization also requires `ADMIN` before the controller runs, the request is blocked at the filter chain and the service proxy is not called. Configure your test so it isolates the exact layer you intend to verify.
 
-## 10. Kiểm tra nhánh nghiệp vụ qua trạng thái dữ liệu
+## 10. Verifying Business Branches via Data State
 
-Khi cần chứng minh kết quả ghi dữ liệu, assertion tương tác mock có thể chưa đủ. Một test integration có thể đọc lại trạng thái sau request:
+When you need to prove data persistence results, mock-interaction assertions may not suffice. An integration test can read back the state after the request:
 
 ```java
 @Test
@@ -484,15 +484,15 @@ void approvalRequestPersistsApprovedState() throws Exception {
 }
 ```
 
-Test này giả định controller/service/repository thật được nạp trong Spring context và request được thực thi trong transaction phù hợp. Nếu test method có @Transactional, request MockMvc thường đi qua cùng application context nhưng transaction của server request có thể độc lập; hãy hiểu transaction boundary trước khi đọc dữ liệu. Không mặc định test transaction rollback bao phủ transaction của HTTP request.
+This test assumes the real controller/service/repository are loaded in the Spring context and the request runs within an appropriate transaction. If the test method has `@Transactional`, a MockMvc request typically runs against the same application context while the server request's transaction may be separate; understand transaction boundaries before reading data back. Do not assume test transaction rollback encompasses the HTTP request's transaction.
 
-Nếu chỉ cần xác minh service được gọi, controller test với mock service đơn giản và nhanh hơn. Nếu cần xác minh SQL, transaction hoặc mapping, dùng repository integration test với database phù hợp.
+If you only need to verify that the service is called, a controller test with a mock service is simpler and faster. If you need to verify SQL, transactions, or mappings, use a repository integration test against a suitable database.
 
-## 11. Reactive: WebTestClient và side effect của Publisher
+## 11. Reactive: `WebTestClient` and Publisher Side Effects
 
-Trong WebFlux, controller/service thường trả Mono hoặc Flux. Publisher có thể lazy; side effect chỉ chạy khi có subscription. WebTestClient.exchange() và việc consume response body sẽ kích hoạt luồng request, vì vậy hãy hoàn tất exchange/body assertion trước khi verify tương tác.
+In WebFlux, controllers/services usually return `Mono` or `Flux`. Publishers can be lazy; side effects only execute upon subscription. `WebTestClient.exchange()` and consuming the response body trigger the reactive pipeline, so complete exchange/body assertions before verifying interactions.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -514,7 +514,7 @@ class ReactiveInvoiceController {
 }
 ```
 
-Test user có quyền:
+Authorized user test:
 
 ```java
 @Test
@@ -537,7 +537,7 @@ void reactiveApproverCallsServiceAndGetsApproval() {
 }
 ```
 
-Test user thiếu quyền:
+Unauthorized user test:
 
 ```java
 @Test
@@ -553,17 +553,17 @@ void reactiveUserWithoutRoleDoesNotReachService() {
 }
 ```
 
-Các ví dụ giả định WebTestClient đã được cấu hình với Reactive Security filter chain, service mock là bean được controller sử dụng, và CSRF được bật. Nếu CSRF bị tắt cho API, điều chỉnh test theo cấu hình thực tế.
+These examples assume `WebTestClient` is configured with the Reactive Security filter chain, the mocked service is the bean used by the controller, and CSRF is enabled. If CSRF is disabled for the API, adjust the tests to match the actual configuration.
 
-Với Reactive service thật, có thể dùng StepVerifier để xác minh kết quả publisher và mock repository để xác nhận side effect. Đừng gọi block() trong code production chỉ để thuận tiện cho test; test có thể dùng StepVerifier hoặc WebTestClient để duy trì mô hình Reactive.
+For real Reactive services, you can use `StepVerifier` to verify publisher outputs and a mock repository to verify side effects. Never call `block()` in production code just for test convenience; tests can use `StepVerifier` or `WebTestClient` to stay reactive.
 
-HTTP test dùng mock service để xác minh controller wiring; service test dùng implementation thật để xác minh business logic. Nếu mock service trong HTTP test rồi kết luận dữ liệu đã được persist, đó là kết luận vượt quá bằng chứng của test.
+HTTP tests use a mock service to verify controller wiring; service tests use the real implementation to verify business logic. If you mock the service in an HTTP test and then conclude data was persisted, that conclusion goes beyond what the test proved.
 
-Khi persistence là trọng tâm, dùng repository thật hoặc kiểm tra database state trong integration test. Nếu test chạy trong transaction tự rollback, hãy đọc dữ liệu trong cùng transaction hoặc cấu hình test rõ ràng để tránh nhầm giữa rollback và việc không ghi dữ liệu.
+When persistence is the focus, use a real repository or inspect database state in an integration test. If tests run inside an auto-rolling-back transaction, read data within the same transaction or configure the test clearly so you do not confuse rollback with a failure to persist.
 
-## 12. Kiểm tra thứ tự tương tác khi thứ tự là yêu cầu nghiệp vụ
+## 12. Checking Interaction Order When Ordering Is a Business Requirement
 
-Một số use case cần thứ tự rõ ràng: kiểm tra trạng thái trước, ghi dữ liệu sau, rồi mới phát event. Mockito InOrder có thể kiểm tra thứ tự:
+Some use cases require a strict sequence: check state first, persist data next, and only then publish an event. Mockito's `InOrder` can assert ordering:
 
 ```java
 @Test
@@ -581,52 +581,52 @@ void approvalChecksAndPersistsBeforePublishingEvent() {
 }
 ```
 
-Chỉ dùng kiểm tra thứ tự khi thứ tự đó có ý nghĩa, ví dụ event chỉ được phát sau khi state đã được lưu hoặc outbox record được ghi cùng transaction. Nếu event được publish sau commit bằng transactional listener, hãy kiểm tra ranh giới commit/outbox tương ứng thay vì giả định lời gọi publishEvent phải xảy ra sau repository.save trong cùng call stack. Nếu thứ tự lời gọi là chi tiết implementation, không nên cố định nó trong test.
+Only assert ordering when the order is meaningful—for example, when an event may only be emitted after state is saved or an outbox record is written in the same transaction. If events are published after commit via a transactional listener, verify the corresponding commit/outbox boundary rather than assuming `publishEvent` must occur after `repository.save` in the same call stack. If call ordering is merely an implementation detail, do not lock it down in tests.
 
-## 13. Ma trận chọn bằng chứng cho từng nhánh
+## 13. Evidence Selection Matrix per Branch
 
-| Mục tiêu | HTTP assertion | Hành vi cần xác minh |
+| Goal | HTTP Assertion | Behavior to Verify |
 | --- | --- | --- |
-| Anonymous bị chặn | 401 hoặc redirect theo entry point | Service không được gọi nếu filter chain chặn |
-| Authenticated thiếu role | 403 + authenticated matcher | Service/controller không được gọi nếu URL rule chặn; repository không được gọi nếu method security chặn |
-| User có quyền | 200/201 | Service đúng method, đúng tham số và đúng số lần |
-| Request validation fail | 400 | Service không được gọi nếu validation ở controller |
-| Business conflict | 409 | Service được gọi; không chạy repository write/event success |
-| Business success | 200/201 | State được cập nhật; event/audit được phát nếu hợp đồng yêu cầu |
-| Reactive request success | Status và body qua WebTestClient | Publisher được subscribe, collaborator được gọi sau exchange |
-| Stateless token request | Status theo token/policy | Không dựa vào session; mỗi request cần token riêng |
+| Anonymous blocked | 401 or redirect per entry point | Service not called if filter chain blocks |
+| Authenticated missing role | 403 + `authenticated` matcher | Service/controller not called if URL rule blocks; repository not called if method security blocks |
+| Authorized user | 200/201 | Service called with right method, arguments, and invocation count |
+| Request validation fails | 400 | Service not called if validation is at controller |
+| Business conflict | 409 | Service called; repository write / success event does not run |
+| Business success | 200/201 | State updated; event/audit emitted if required by contract |
+| Reactive request succeeds | Status and body via `WebTestClient` | Publisher subscribed, collaborator called after exchange |
+| Stateless token request | Status per token/policy | No session reliance; each request needs its own token |
 
-Không cần tất cả assertion cho mọi test. Chọn bằng chứng trực tiếp trả lời câu hỏi của test.
+Not every assertion is needed in every test. Pick the evidence that directly answers the test's question.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Status 200 nhưng nghiệp vụ không chạy | Controller trả response cố định hoặc mock chưa được verify | Verify service method và tham số |
-| Status 403 nhưng không rõ role hay CSRF | POST thiếu CSRF token | Thêm `with(csrf())` khi test authorization; tạo test CSRF riêng |
-| verifyNoInteractions fail trên request bị từ chối | Request bị chặn ở method security sau khi controller đã gọi service proxy | Verify repository hoặc collaborator phía sau method guard |
-| Test mock service nhưng kết luận database đã ghi | Mock không thực thi business implementation | Dùng service thật/repository mock hoặc integration test database |
-| Verify quá nhiều method nội bộ | Test gắn chặt với implementation | Chỉ verify tương tác thuộc hợp đồng use case |
-| Reactive verify chạy trước khi publisher được consume | Luồng lazy chưa được subscribe | Hoàn tất WebTestClient exchange/body hoặc dùng StepVerifier trước khi verify |
-| times(1) fail do retry/re-subscription | Reactive retry hoặc client subscription làm method được gọi nhiều lần | Xác định retry có thuộc thiết kế; assert số lần đúng với hợp đồng |
-| Event publisher được gọi nhưng message chưa tới broker | Mock chỉ chứng minh lời gọi tại boundary | Viết integration test cho outbox/broker nếu cần chứng minh delivery |
+| Status 200 yet business logic did not run | Controller returns a fixed response or mock was not verified | Verify service method and arguments |
+| Status 403 but unclear whether role or CSRF caused it | `POST` missing CSRF token | Add `with(csrf())` when testing authorization; write a separate CSRF test |
+| `verifyNoInteractions` fails on a denied request | Request was blocked at method security after the controller called the service proxy | Verify the repository or collaborator behind the method guard |
+| Test mocks service yet concludes database was written | Mock does not execute business implementation | Use real service / mocked repository or a database integration test |
+| Verifying too many internal methods | Test is tightly coupled to implementation | Verify only interactions belonging to the use-case contract |
+| Reactive verify runs before publisher is consumed | Lazy stream has not been subscribed yet | Complete `WebTestClient` exchange/body or use `StepVerifier` before verifying |
+| `times(1)` fails due to retry/re-subscription | Reactive retry or client subscription invokes the method multiple times | Check whether retry is by design; assert the count matching the contract |
+| Event publisher called yet message never reached broker | Mock only proves the call at the boundary | Write an integration test for the outbox/broker if delivery must be proven |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Dùng endpoint duyệt hóa đơn và API báo cáo trong bài để thực hiện:
+Using the invoice approval endpoint and report API from this lesson, complete the following:
 
-1. Viết test MockMvc cho APPROVER: xác nhận HTTP thành công, body APPROVED, service được gọi đúng một lần với invoice ID và username.
-2. Viết test user USER bị chặn: thêm CSRF token, xác nhận 403, Authentication vẫn là user đó và service không được gọi.
-3. Viết test request thiếu field bắt buộc: xác nhận 400 và service không được gọi nếu validation nằm ở controller.
-4. Mô phỏng service ném InvoiceAlreadyApprovedException: xác nhận 409, service đã được gọi và nhánh lưu/event success không chạy.
-5. Viết service unit test với repository mock: xác nhận trạng thái invoice thay đổi, repository save đúng dữ liệu và event được phát đúng một lần.
-6. Với `@PreAuthorize`, xác nhận user thiếu quyền không chạm tới repository dù controller đã gọi service proxy.
-7. Với WebFlux, dùng WebTestClient để kiểm tra request thành công và request thiếu role; verify reactive service sau khi exchange/body đã được consume.
-8. Thử bỏ một invocation assertion khỏi test và quan sát một lỗi controller trả response cố định có thể lọt qua status-only test như thế nào.
+1. Write a `MockMvc` test for `APPROVER`: assert HTTP success, `APPROVED` body, and that the service is called exactly once with the invoice ID and username.
+2. Write a test where a `USER` is blocked: include a CSRF token, assert 403, confirm `Authentication` is still that user, and verify the service is never called.
+3. Write a test for a request missing a required field: assert 400 and that the service is not called if validation resides at the controller.
+4. Simulate the service throwing `InvoiceAlreadyApprovedException`: assert 409, that the service was called, and that the save/success-event branch does not run.
+5. Write a service unit test with a mocked repository: assert the invoice state changes, the repository saves the right data, and the event is published exactly once.
+6. With `@PreAuthorize`, confirm that an unauthorized user never touches the repository even though the controller called the service proxy.
+7. With WebFlux, use `WebTestClient` to test both a successful request and a request missing a role; verify the reactive service after the exchange/body has been consumed.
+8. Try removing an invocation assertion from a test and observe how a controller bug returning a hardcoded response could slip past a status-only test.
 
-**Tiêu chí hoàn thành:** Người học biết status chỉ là một phần của kết quả; chọn đúng ranh giới mock; xác nhận được nhánh success, denied, validation và business conflict; đồng thời kiểm tra side effect ở service/repository/event theo đúng tầng.
+**Completion criteria:** The learner recognizes that status is only part of the result; selects appropriate mock boundaries; verifies success, denied, validation, and business-conflict branches; and checks service/repository/event side effects at the right layer.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — MockMvc Result Matchers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/result-matchers.html)
 - [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html)
@@ -637,4 +637,4 @@ Dùng endpoint duyệt hóa đơn và API báo cáo trong bài để thực hi�
 - [Mockito — Verification](https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/Mockito.html)
 - [Reactor — Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 
-Các ví dụ lược bớt import thông thường. Tùy đoạn mã, cần thêm `@SpringBootTest`, `@AutoConfigureMockMvc`, `@MockitoBean`, `@WithMockUser`, `@EnableMethodSecurity`, Bean Validation annotations, các static import của Mockito (`given`, `then`, `verify`, `times`, `never`, `any`, `argThat`, `inOrder`), AssertJ, MockMvc request/result matchers, SecurityMockMvc request post-processors, `MockMvc`, `HttpStatus`, `MediaType`, `Authentication`, `ArgumentCaptor`, `InOrder`, `ApplicationEventPublisher`, `Mono`, `StepVerifier` và các kiểu domain minh họa.
+Examples omit routine imports. Depending on the snippet, you will need `@SpringBootTest`, `@AutoConfigureMockMvc`, `@MockitoBean`, `@WithMockUser`, `@EnableMethodSecurity`, Bean Validation annotations, Mockito static imports (`given`, `then`, `verify`, `times`, `never`, `any`, `argThat`, `inOrder`), AssertJ, MockMvc request/result matchers, SecurityMockMvc request post-processors, `MockMvc`, `HttpStatus`, `MediaType`, `Authentication`, `ArgumentCaptor`, `InOrder`, `ApplicationEventPublisher`, `Mono`, `StepVerifier`, and the illustrative domain types.

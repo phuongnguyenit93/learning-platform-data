@@ -1,86 +1,86 @@
-# Giới hạn kiểu Optional, bất đồng bộ và reactive ở method-based tool
+# Limitations on Optional, Async, and Reactive Types in Method-Based Tools
 
-Khi khai báo công cụ bằng `@Tool`, kiểu dữ liệu trong chữ ký phương thức không chỉ là chi tiết triển khai Java. Spring AI phải chuyển các tham số thành JSON Schema để mô hình biết cần gửi dữ liệu gì, sau đó chuyển kết quả thực thi thành chuỗi để gửi lại mô hình. Vì vậy, kiểu đầu vào và đầu ra cần biểu diễn được bằng một hợp đồng dữ liệu có cấu trúc và có thể chuyển đổi đồng bộ.
+When declaring a tool with `@Tool`, the data types in the method signature are not merely a Java implementation detail. Spring AI must convert parameters into a JSON Schema so the model knows what data to send, then serialize the execution result into a string to send back to the model. Therefore, both input and output types must be expressible as a structured, synchronously convertible data contract.
 
-Trong Spring AI 2.1.0, `MethodToolCallback` không tự unwrap `Optional`, không chờ `Future`/`CompletableFuture` và không subscribe hoặc thu thập `Flow`, `Mono`, `Flux`. Các kiểu này không được hỗ trợ làm tham số hoặc kiểu trả về của method-based tool. Một phương thức có thể biên dịch hợp lệ trong Java nhưng vẫn không tạo được schema hoặc kết quả tool như mong đợi khi Spring AI đăng ký và thực thi nó.
+In Spring AI 2.1.0, `MethodToolCallback` does not automatically unwrap `Optional`, does not wait for `Future`/`CompletableFuture`, and does not subscribe to or collect `Flow`, `Mono`, or `Flux`. These types are not supported as parameters or return types of method-based tools. A method can compile cleanly in Java and still fail to produce the expected tool schema or result when Spring AI registers and executes it.
 
-Bài học này tập trung vào ranh giới kiểu dữ liệu của method-based tool, cách biểu diễn tham số tùy chọn và kết quả không tìm thấy, cách tích hợp tác vụ bất đồng bộ mà không trả publisher trực tiếp cho mô hình, cùng các kiểm thử giúp phát hiện chữ ký không tương thích trước khi triển khai.
+This lesson examines the type boundaries of method-based tools, how to represent optional parameters and not-found results, how to integrate asynchronous tasks without returning publishers directly to the model, and tests to catch incompatible signatures before deployment.
 
-## Method-based tool cần một hợp đồng dữ liệu đồng bộ
+## Method-Based Tools Require a Synchronous Data Contract
 
-Với cách khai báo `@Tool`, Spring AI tạo `MethodToolCallback` từ phương thức Java. Callback này giữ định nghĩa công cụ gồm tên, mô tả và input schema; khi mô hình yêu cầu gọi, callback chuyển JSON arguments thành tham số Java, gọi phương thức và chuyển giá trị trả về thành chuỗi.
+With `@Tool` declarations, Spring AI constructs a `MethodToolCallback` from the Java method. This callback holds the tool definition—name, description, and input schema; when the model requests a call, the callback converts JSON arguments into Java parameters, invokes the method, and converts the return value into a string.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
-    participant M as Mô hình
+    actor U as User
+    participant A as Application
+    participant M as Model
     participant S as Spring AI / MethodToolCallback
-    participant T as Phương thức @Tool
-    participant B as Dịch vụ nghiệp vụ
-    U->>A: Yêu cầu tra cứu
-    A->>M: Prompt + tool definition và JSON Schema
-    M-->>A: Tool call với JSON arguments
-    A->>S: Chuyển yêu cầu cho callback tương ứng
-    S->>S: Chuyển JSON thành tham số Java
-    S->>T: Gọi phương thức đồng bộ
-    T->>B: Gọi dịch vụ nghiệp vụ
-    B-->>T: Giá trị nghiệp vụ
-    T-->>S: Giá trị trả về
-    S->>S: Chuyển kết quả thành String/JSON
+    participant T as "@Tool Method"
+    participant B as Business Service
+    U->>A: Lookup request
+    A->>M: Prompt + tool definition and JSON Schema
+    M-->>A: Tool call with JSON arguments
+    A->>S: Dispatch request to matching callback
+    S->>S: Convert JSON to Java parameters
+    S->>T: Invoke method synchronously
+    T->>B: Call business service
+    B-->>T: Domain value
+    T-->>S: Return value
+    S->>S: Convert result to String/JSON
     S-->>A: Tool result
-    A->>M: Gửi kết quả công cụ
-    M-->>A: Câu trả lời cuối
-    A-->>U: Trả lời
+    A->>M: Send tool result
+    M-->>A: Final answer
+    A-->>U: Response
 ```
 
-`ToolCallback` có phương thức thực thi đồng bộ `String call(String toolInput)` và overload nhận thêm `ToolContext`. Spring AI cung cấp `MethodToolCallback` và `FunctionToolCallback` để triển khai hợp đồng này. Với method-based tool, tham số phải có schema mà mô hình hiểu được và kết quả phải có thể chuyển đổi thành dữ liệu gửi lại mô hình.
+`ToolCallback` exposes the synchronous execution method `String call(String toolInput)` plus an overload accepting `ToolContext`. Spring AI provides `MethodToolCallback` and `FunctionToolCallback` to implement this contract. For method-based tools, parameters must yield a schema the model understands, and results must be convertible into data returned to the model.
 
-Điều này giải thích vì sao một chữ ký như `CompletableFuture<Order>` hoặc `Mono<Order>` không có nghĩa Spring AI sẽ đợi kết quả. Callback không tự biến thành một API bất đồng bộ chỉ vì phương thức Java trả về một kiểu reactive hoặc future.
+This explains why a signature returning `CompletableFuture<Order>` or `Mono<Order>` does not cause Spring AI to await the outcome. A callback does not turn into an asynchronous API simply because a Java method returns a reactive or future type.
 
-## Các kiểu không được hỗ trợ trong method-based tool
+## Unsupported Types in Method-Based Tools
 
-Theo tài liệu Spring AI 2.1.0, các kiểu sau không được hỗ trợ làm tham số hoặc kiểu trả về của `MethodToolCallback`:
+According to Spring AI 2.1.0 documentation, the following types are unsupported as parameters or return types of `MethodToolCallback`:
 
-| Kiểu | Vấn đề | Cách thiết kế phù hợp |
+| Type | Issue | Appropriate Design |
 |---|---|---|
-| `Optional<T>` | Spring AI không tự lấy giá trị bên trong `Optional` và không dùng nó như một kiểu nullable của schema | Dùng `@ToolParam(required = false)` hoặc `@Nullable` cho tham số; trả DTO/value cụ thể thay vì `Optional<T>` |
-| `Future<T>`, `CompletableFuture<T>` | Callback không tự chờ future hoàn tất để lấy giá trị `T` | Phơi bày phương thức đồng bộ trả giá trị thật, hoặc chuyển tác vụ dài thành job có mã định danh |
-| `Flow.Publisher<T>`, `Mono<T>`, `Flux<T>` | Spring AI không tự subscribe, await hay collect publisher | Trả một giá trị/DTO đã hoàn tất; dùng tích hợp async chuyên biệt nếu kiến trúc thực sự cần async |
-| `Function`, `Supplier`, `Consumer` | `MethodToolCallbackProvider` bỏ qua phương thức `@Tool` trả functional type và ghi warning | Nếu muốn công bố function/lambda/method reference, dùng `FunctionToolCallback` theo đúng hợp đồng của nó |
+| `Optional<T>` | Spring AI does not unwrap `Optional` automatically and does not treat it as a nullable schema type | Use `@ToolParam(required = false)` or `@Nullable` for parameters; return a concrete DTO/value instead of `Optional<T>` |
+| `Future<T>`, `CompletableFuture<T>` | The callback does not wait for the future to complete to extract `T` | Expose a synchronous method returning the actual value, or model long-running work as a job with a job ID |
+| `Flow.Publisher<T>`, `Mono<T>`, `Flux<T>` | Spring AI does not subscribe to, await, or collect publishers | Return a completed value/DTO; use a dedicated async integration if the architecture truly requires async |
+| `Function`, `Supplier`, `Consumer` | `MethodToolCallbackProvider` ignores `@Tool` methods returning functional types and logs a warning | If you want to expose a function/lambda/method reference, use `FunctionToolCallback` per its contract |
 
-Các kiểu này không có biểu diễn phù hợp trong JSON Schema hoặc không phải là giá trị kết quả có thể serialize trực tiếp cho mô hình. Việc đổi kiểu trả về trong Java mà không đổi hợp đồng tool sẽ dẫn tới lỗi đăng ký, lỗi chuyển đổi hoặc một kết quả không có ý nghĩa.
+These types either lack a suitable JSON Schema representation or are not result values that can be serialized directly for the model. Changing a Java return type without adjusting the tool contract leads to registration failures, conversion errors, or meaningless results.
 
-Lưu ý: `FunctionToolCallback` là một cách khai báo tool khác với `MethodToolCallback`. Nó phù hợp với `Function`, `Supplier`, `Consumer` hoặc method reference có kiểu đầu vào/đầu ra được hỗ trợ. Việc chuyển sang function-based không tự động làm cho `CompletableFuture`, `Mono` hay `Flux` được unwrap. Cần kiểm tra giới hạn riêng của function-based tool trước khi chọn cách này.
+Note: `FunctionToolCallback` is a different tool-definition mechanism from `MethodToolCallback`. It suits `Function`, `Supplier`, `Consumer`, or method references with supported input/output types. Switching to function-based tools does not automatically unwrap `CompletableFuture`, `Mono`, or `Flux`. Check the specific limitations of function-based tools before choosing that approach.
 
-## Thay `Optional` ở tham số bằng tham số tùy chọn của schema
+## Replacing `Optional` Parameters with Schema Optional Parameters
 
-`Optional<T>` thường được dùng trong service Java để biểu diễn dữ liệu có thể vắng mặt. Nhưng ở biên tool, mô hình cần thấy một thuộc tính JSON có kiểu cụ thể và biết thuộc tính đó có bắt buộc hay không.
+`Optional<T>` is commonly used in Java services to represent potentially absent data. At the tool boundary, however, the model needs to see a JSON property with a concrete type and know whether that property is required.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
-@Tool(description = "Tìm sản phẩm theo danh mục")
+@Tool(description = "Search products by category")
 public List<ProductSummary> searchProducts(
         String keyword,
         Optional<String> category) {
-    // Không dùng Optional làm tham số của method-based tool.
+    // Do not use Optional as a parameter of a method-based tool.
     return productService.search(keyword, category);
 }
 ```
 
-Hãy dùng kiểu dữ liệu thông thường và đánh dấu thuộc tính không bắt buộc:
+Use regular data types and mark the property as optional:
 
 ```java
-@Tool(description = "Tìm sản phẩm theo từ khóa và danh mục nếu có")
+@Tool(description = "Search products by keyword and optional category")
 public List<ProductSummary> searchProducts(
-        @ToolParam(description = "Từ khóa tìm kiếm") String keyword,
+        @ToolParam(description = "Search keyword") String keyword,
         @ToolParam(
-                description = "Mã danh mục để lọc; bỏ qua nếu muốn tìm trong mọi danh mục",
+                description = "Category code to filter by; omit to search across all categories",
                 required = false) String category) {
 
     if (keyword == null || keyword.isBlank()) {
-        throw new IllegalArgumentException("Từ khóa tìm kiếm không được để trống.");
+        throw new IllegalArgumentException("Search keyword must not be blank.");
     }
 
     String normalizedCategory = (category == null || category.isBlank())
@@ -91,19 +91,19 @@ public List<ProductSummary> searchProducts(
 }
 ```
 
-Trong schema, `keyword` là thuộc tính bắt buộc còn `category` có thể được bỏ qua. Khi mô hình không cung cấp `category`, phương thức nhận `null` và ứng dụng quyết định hành vi mặc định. Có thể dùng `@Nullable` thay cho `@ToolParam(required = false)` nếu muốn diễn tả tính nullable bằng annotation. Không dùng kiểu primitive như `int` cho tham số tùy chọn có thể vắng mặt; dùng wrapper như `Integer` để có thể biểu diễn `null`.
+In the schema, `keyword` is a required property while `category` may be omitted. When the model omits `category`, the method receives `null` and the application applies its default behavior. You can use `@Nullable` instead of `@ToolParam(required = false)` if you want to express nullability via annotation. Do not use primitives such as `int` for optional parameters that may be absent; use wrappers such as `Integer` so `null` can be represented.
 
-Đừng đánh dấu tất cả tham số là tùy chọn chỉ để tránh lỗi schema. Nếu thiếu một tham số khiến thao tác không thể thực hiện an toàn, hãy giữ nó là bắt buộc hoặc yêu cầu người dùng bổ sung. Schema phản ánh hợp đồng đầu vào; kiểm tra ở server vẫn phải xác minh định dạng, giới hạn và quy tắc nghiệp vụ.
+Do not mark every parameter as optional just to avoid schema errors. If omitting a parameter makes the operation unsafe to perform, keep it required or ask the user to provide it. The schema reflects the input contract; server-side checks must still verify format, bounds, and business rules.
 
-## Thay `Optional` ở kết quả bằng DTO có ý nghĩa
+## Replacing `Optional` Results with Meaningful DTOs
 
-Một service có thể trả `Optional<Customer>` khi tra cứu dữ liệu:
+A service may return `Optional<Customer>` during a lookup:
 
 ```java
 Optional<Customer> findCustomer(String customerId);
 ```
 
-Không đưa nguyên kiểu `Optional<Customer>` ra chữ ký `@Tool`. Hãy unwrap nó bên trong phương thức tool và trả về một DTO có trạng thái rõ ràng:
+Do not expose `Optional<Customer>` directly in the `@Tool` signature. Unwrap it inside the tool method and return a DTO with an explicit status:
 
 ```java
 public record CustomerSummary(String id, String displayName) {
@@ -126,54 +126,54 @@ public class CustomerTools {
         this.customerService = customerService;
     }
 
-    @Tool(description = "Tra cứu khách hàng theo mã khách hàng")
+    @Tool(description = "Look up a customer by customer ID")
     public CustomerLookupResult lookupCustomer(
-            @ToolParam(description = "Mã khách hàng") String customerId) {
+            @ToolParam(description = "Customer ID") String customerId) {
 
         return customerService.findCustomer(customerId)
                 .map(customer -> new CustomerLookupResult(
                         true,
                         new CustomerSummary(customer.id(), customer.displayName()),
-                        "Đã tìm thấy khách hàng."))
+                        "Customer found."))
                 .orElseGet(() -> new CustomerLookupResult(
                         false,
                         null,
-                        "Không tìm thấy khách hàng theo mã đã cung cấp."));
+                        "No customer found for the provided ID."));
     }
 }
 ```
 
-`Optional` vẫn hữu ích bên trong tầng nghiệp vụ. Chỉ cần chuyển nó thành một kết quả cụ thể tại biên tool. DTO cho mô hình biết rõ trường hợp tìm thấy và không tìm thấy, thay vì buộc mô hình suy đoán ý nghĩa của một wrapper Java hoặc kết quả `null`.
+`Optional` remains useful inside the business layer. Simply convert it into a concrete result at the tool boundary. The DTO communicates found vs. not-found states unambiguously to the model instead of forcing the model to interpret a Java wrapper or a `null` response.
 
-Kết quả trả về được `ToolCallResultConverter` chuyển thành chuỗi; converter mặc định dùng Jackson để serialize. Vì vậy, nên dùng DTO có cấu trúc ổn định, trường dữ liệu tối thiểu và kiểu đơn giản. Tránh trả JPA entity, object chứa lazy relationship hoặc dữ liệu nội bộ không cần thiết.
+The return value is converted to a string by `ToolCallResultConverter`; the default converter uses Jackson for serialization. Therefore, use DTOs with stable structures, minimal fields, and simple types. Avoid returning JPA entities, objects with lazy relationships, or unnecessary internal data.
 
-## Không trả `Future` hoặc `CompletableFuture` trực tiếp
+## Do Not Return `Future` or `CompletableFuture` Directly
 
-Một phương thức service có thể thực hiện công việc bất đồng bộ:
+A service method may execute work asynchronously:
 
 ```java
 CompletableFuture<Report> generateReportAsync(String reportId);
 ```
 
-Chữ ký sau không phù hợp với method-based tool:
+The following signature is unsuitable for a method-based tool:
 
 ```java
-@Tool(description = "Tạo báo cáo")
+@Tool(description = "Generate report")
 public CompletableFuture<Report> generateReport(String reportId) {
     return reportService.generateReportAsync(reportId);
 }
 ```
 
-Spring AI không tự gọi `get()`, `join()` hoặc chờ future hoàn tất. Nếu cần một tool đồng bộ trả về báo cáo đã tạo, hãy đặt một facade đồng bộ có timeout và chính sách lỗi rõ ràng ở tầng ứng dụng. Việc chờ kết quả phải diễn ra trên thread cho phép blocking, với timeout, giới hạn concurrency và khả năng hủy phù hợp. Không gọi `.join()` một cách tùy tiện trên request thread hoặc thread xử lý sự kiện.
+Spring AI does not call `get()`, `join()`, or wait for the future to complete. If you need a synchronous tool returning the generated report, place a synchronous facade with an explicit timeout and error policy in the application layer. Waiting for the result must happen on a thread where blocking is allowed, with proper timeouts, concurrency limits, and cancellation support. Never call `.join()` casually on request threads or event-loop threads.
 
-Với công việc có thời gian chạy dài, không nên giữ tool call mở chỉ để đợi một future. Hãy chuyển sang mô hình job:
+For long-running work, do not hold a tool call open just waiting on a future. Switch to a job pattern:
 
-1. Tool nhận yêu cầu và gọi service đưa công việc vào hàng đợi.
-2. Service trả về mã job và trạng thái `ACCEPTED` ngay khi đã tiếp nhận thành công.
-3. Worker nền thực hiện công việc và cập nhật trạng thái.
-4. Một tool đồng bộ khác tra cứu trạng thái hoặc kết quả theo mã job.
+1. The tool accepts the request and calls the service to enqueue the job.
+2. The service returns a job ID and `ACCEPTED` status as soon as enqueueing succeeds.
+3. A background worker executes the work and updates job status.
+4. Another synchronous tool checks status or retrieves results by job ID.
 
-Ví dụ:
+Example:
 
 ```java
 public record ReportAccepted(String jobId, String status) {
@@ -193,118 +193,118 @@ public class ReportTools {
         this.reportJobService = reportJobService;
     }
 
-    @Tool(description = "Gửi yêu cầu tạo báo cáo và trả về mã job để theo dõi")
+    @Tool(description = "Submit a report generation request and return a job ID for tracking")
     public ReportAccepted startReport(
-            @ToolParam(description = "Loại báo cáo cần tạo") String reportType) {
+            @ToolParam(description = "Type of report to generate") String reportType) {
         String jobId = reportJobService.enqueue(reportType);
         return new ReportAccepted(jobId, "ACCEPTED");
     }
 
-    @Tool(description = "Tra cứu trạng thái job tạo báo cáo theo mã job")
+    @Tool(description = "Check report generation job status by job ID")
     public ReportStatus getReportStatus(
-            @ToolParam(description = "Mã job được trả về khi gửi yêu cầu") String jobId) {
+            @ToolParam(description = "Job ID returned when the request was submitted") String jobId) {
         return reportJobService.getStatus(jobId);
     }
 }
 ```
 
-Tool trả về một giá trị có thể serialize ngay, trong khi công việc dài được xử lý ở nền. Với thao tác có thể được gọi lặp, service cần kiểm tra quyền, dùng idempotency key hoặc mã yêu cầu phù hợp và tránh tạo nhiều job trùng nhau. Nếu mô hình tiếp tục hỏi trạng thái, giới hạn số lần polling và thời gian chờ theo ngân sách của request; với công việc rất dài, có thể kết thúc lượt hội thoại và để người dùng hỏi lại khi cần.
+The tool returns a serializable value immediately while the long-running work executes in the background. For operations that may be retried, the service must check permissions, use an idempotency key or request ID, and avoid spawning duplicate jobs. If the model keeps polling status, cap polling attempts and wait time within the request budget; for very long jobs, end the conversation turn and let the user follow up later.
 
-## Không trả `Mono`, `Flux` hoặc `Flow` trực tiếp
+## Do Not Return `Mono`, `Flux`, or `Flow` Directly
 
-Trong ứng dụng reactive, service có thể trả `Mono<Customer>` hoặc `Flux<Order>`. Các kiểu publisher mô tả một quá trình phát dữ liệu, không phải dữ liệu đã được tạo sẵn. Method-based tool không tự subscribe hoặc thu thập các publisher này.
+In reactive applications, services may return `Mono<Customer>` or `Flux<Order>`. Publisher types describe an asynchronous data stream rather than materialized data. Method-based tools do not subscribe to or collect these publishers automatically.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
-@Tool(description = "Lấy thông tin đơn hàng")
+@Tool(description = "Get order details")
 public Mono<OrderSummary> getOrder(String orderId) {
     return orderService.findOrder(orderId);
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
-@Tool(description = "Liệt kê đơn hàng")
+@Tool(description = "List orders")
 public Flux<OrderSummary> listOrders(String customerId) {
     return orderService.findOrders(customerId);
 }
 ```
 
-Đổi `Flux<T>` thành `Mono<List<T>>` cũng không khiến method-based tool tự hiểu publisher. Cần thực sự thu thập kết quả ở một ranh giới phù hợp rồi trả `List<T>` hoặc một DTO đồng bộ. Nếu cần giới hạn số phần tử, hãy áp dụng ở truy vấn/service trước khi tạo kết quả gửi mô hình.
+Changing `Flux<T>` to `Mono<List<T>>` still does not make a method-based tool understand publishers. You must actually collect results at an appropriate boundary and return `List<T>` or a synchronous DTO. If item count limits are required, apply them in the query/service before constructing the response sent to the model.
 
-Không gọi `.block()` bên trong mọi `@Tool` method như một cách sửa nhanh. `.block()` làm mất tính non-blocking và có thể gây lỗi hoặc làm nghẽn Reactor event-loop nếu tool được thực thi trên thread đó. Chỉ dùng cầu nối blocking khi biết rõ execution context cho phép blocking, có timeout và giới hạn tải. Với hệ thống WebFlux hoặc tải lớn, nên cân nhắc tách thao tác bất đồng bộ khỏi method-based tool hoặc dùng một tích hợp async có hợp đồng riêng.
+Do not call `.block()` inside every `@Tool` method as a quick fix. `.block()` defeats non-blocking execution and can throw errors or stall the Reactor event loop if the tool runs on that thread. Only use a blocking bridge when you know the execution context permits blocking, with strict timeouts and load bounds. For WebFlux or high-throughput systems, consider separating async operations from method-based tools or using an async integration with its own contract.
 
-## Streaming của ChatClient không làm method-based tool thành reactive
+## `ChatClient` Streaming Does Not Make Method-Based Tools Reactive
 
-Spring AI hỗ trợ cả `.call()` và `.stream()` cho `ChatClient`. Chế độ streaming phát các phần phản hồi của mô hình và có thể phát các delta của tên công cụ hoặc đối số khi provider hỗ trợ. Tuy nhiên, điều đó không thay đổi hợp đồng của method-based tool:
+Spring AI supports both `.call()` and `.stream()` on `ChatClient`. Streaming mode emits chunks of the model's response and may emit deltas of tool names or arguments when supported by the provider. However, this does not change the contract of method-based tools:
 
-- `ToolCallback.call(...)` vẫn là lời gọi đồng bộ trả về `String`.
-- `ToolCallingAdvisor` vẫn quản lý vòng lặp tool calling và chỉ thực thi tool call hoàn chỉnh.
-- Các `ToolCallPart` từng phần trong stream chỉ là mảnh dữ liệu; chúng không phải một yêu cầu gọi công cụ hoàn chỉnh và không được thực thi riêng lẻ.
-- Việc giao diện người dùng nhận token hoặc tool-call progress theo stream không đồng nghĩa phương thức `@Tool` có thể trả `Mono` hoặc `Flux`.
+- `ToolCallback.call(...)` remains a synchronous call returning a `String`.
+- `ToolCallingAdvisor` still manages the tool-calling loop and executes only complete tool calls.
+- Partial `ToolCallPart` chunks in the stream are just fragments; they are not complete tool invocation requests and are not executed individually.
+- Receiving streamed tokens or tool-call progress in the UI does not mean a `@Tool` method can return `Mono` or `Flux`.
 
-Nếu cần hiển thị tiến độ, hãy phát sự kiện tiến độ riêng từ service/job hoặc mở rộng vòng lặp/advisor theo điểm mở rộng của Spring AI. Đừng biến stream đối số JSON thành publisher kết quả của phương thức tool.
+If you need progress updates, emit separate progress events from the service/job or extend the loop/advisor via Spring AI extension points. Do not confuse streamed JSON arguments with a reactive return type on the tool method.
 
-## Khi nào nên dùng FunctionToolCallback hoặc tích hợp async khác?
+## When to Use `FunctionToolCallback` or Other Async Integrations
 
-Spring AI có ba hướng định nghĩa tool: phương thức `@Tool`, `MethodToolCallback` và `FunctionToolCallback`. Hãy chọn theo kiểu hợp đồng cần công bố:
+Spring AI offers three ways to define tools: `@Tool` methods, `MethodToolCallback`, and `FunctionToolCallback`. Choose according to the contract you want to publish:
 
-| Cách định nghĩa | Dùng khi | Lưu ý về kiểu |
+| Definition Approach | When to Use | Type Considerations |
 |---|---|---|
-| `@Tool` / `MethodToolCallback` | Có phương thức Java đồng bộ, muốn Spring AI tạo schema từ tham số | Không dùng `Optional`, `Future`, `CompletableFuture`, `Flow`, `Mono`, `Flux` hoặc functional type làm tham số/return |
-| `FunctionToolCallback` | Muốn công bố lambda, `Function`, `Supplier`, `Consumer` hoặc method reference | Dùng input type và output có thể serialize; không mặc định rằng future/publisher được tự unwrap |
-| Tích hợp MCP async | Muốn cung cấp tool qua Model Context Protocol với adapter async chuyên biệt | Đây là hợp đồng và cấu hình riêng của MCP async server/client, không phải khả năng tự động của `@Tool` method |
+| `@Tool` / `MethodToolCallback` | You have a synchronous Java method and want Spring AI to generate schemas from parameters | Do not use `Optional`, `Future`, `CompletableFuture`, `Flow`, `Mono`, `Flux`, or functional types as parameters/returns |
+| `FunctionToolCallback` | You want to expose a lambda, `Function`, `Supplier`, `Consumer`, or method reference | Use serializable input and output types; do not assume futures/publishers are unwrapped automatically |
+| MCP async integration | You want to expose tools over Model Context Protocol with a dedicated async adapter | This uses MCP async server/client contracts and configuration, not automatic `@Tool` method support |
 
-Nếu dùng MCP async server, hãy làm theo tài liệu MCP server tương ứng về `@McpTool`, chế độ `ASYNC` và kiểu kết quả được chấp nhận. Không đổi annotation `@Tool` thành `@McpTool` một cách máy móc: hai adapter có mục tiêu, lifecycle và cấu hình khác nhau. Với MCP, một tool call vẫn phải trả về một kết quả theo hợp đồng giao thức; stream nhiều phần tử cần được xử lý theo quy tắc riêng của server.
+When using an MCP async server, follow the corresponding MCP server documentation on `@McpTool`, `ASYNC` mode, and accepted return types. Do not mechanically swap `@Tool` for `@McpTool`: the two adapters have different goals, lifecycles, and configurations. Even in MCP, a tool call must still return a protocol-compliant result; multi-item streams must follow the server's specific rules.
 
-## Kiểm thử chữ ký và kết quả tool
+## Testing Tool Signatures and Results
 
-Không nên đợi đến lúc mô hình gọi tool thật mới phát hiện chữ ký không tương thích. Hãy kiểm tra ở unit test hoặc integration test:
+Do not wait until a live model invokes a tool to discover an incompatible signature. Verify early in unit or integration tests:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Tham số tùy chọn | Schema đánh dấu đúng thuộc tính không bắt buộc; khi bị bỏ qua, phương thức nhận giá trị null và áp dụng mặc định hợp lệ |
-| Tham số bắt buộc | Schema giữ thuộc tính trong danh sách required; server vẫn xác thực giá trị |
-| Service trả `Optional<T>` | Tool unwrap trong phương thức và trả DTO có trạng thái rõ ràng |
-| Method trả `Optional`, `Future`, `CompletableFuture`, `Mono`, `Flux` hoặc `Flow` | Không đăng ký chữ ký đó như method-based tool; test cấu hình/đăng ký phải phát hiện sớm |
-| Method trả DTO/collection hỗ trợ | Converter serialize được kết quả và không làm lộ trường nội bộ |
-| Job bất đồng bộ | Tool trả job ID; trạng thái chuyển từ `ACCEPTED` sang trạng thái kết thúc; polling bị giới hạn |
-| Lỗi timeout hoặc hủy | Lỗi được chuyển thành thông báo an toàn; không để job hoặc request chạy không giới hạn |
-| ChatClient streaming | Tool chỉ chạy sau khi nhận tool call hoàn chỉnh; không thực thi từ argument delta |
+| Optional parameter | Schema marks the property non-required; when omitted, the method receives `null` and applies a valid default |
+| Required parameter | Schema keeps the property in the `required` list; server still validates the value |
+| Service returns `Optional<T>` | Tool unwraps inside the method and returns a DTO with an explicit status |
+| Method returns `Optional`, `Future`, `CompletableFuture`, `Mono`, `Flux`, or `Flow` | Do not register that signature as a method-based tool; configuration/registration tests catch it early |
+| Method returns supported DTO/collection | Converter serializes the result cleanly without leaking internal fields |
+| Asynchronous job | Tool returns job ID; status transitions from `ACCEPTED` to terminal state; polling is bounded |
+| Timeout or cancellation error | Errors translate into safe messages; jobs or requests never run unbounded |
+| ChatClient streaming | Tool executes only after receiving a complete tool call; never executes from argument deltas |
 
-Có thể kiểm tra schema bằng `ToolDefinition` tạo từ callback:
+You can inspect schemas via the `ToolDefinition` produced from a callback:
 
 ```java
 ToolCallback callback = ToolCallbacks.from(new ProductTools(productService))[0];
 String schema = callback.getToolDefinition().inputSchema();
 
 assertThat(schema).contains("category");
-// Kiểm tra thêm danh sách required để bảo đảm category không bắt buộc.
+// Also inspect the required list to confirm category is optional.
 ```
 
-Đoạn mã trên là minh họa kiểm tra schema; trong test thực tế, nên parse chuỗi JSON thành cây JSON rồi assert cấu trúc `properties` và `required`, thay vì chỉ tìm chuỗi. Cách này ít phụ thuộc vào thứ tự thuộc tính hoặc format JSON.
+The snippet above illustrates schema checking; in real tests, parse the JSON string into a JSON tree and assert the structure of `properties` and `required` rather than relying on substring matching. That avoids fragility from property ordering or JSON formatting.
 
-Đối với kết quả, hãy kiểm thử cả trường hợp tìm thấy và không tìm thấy. Với job bất đồng bộ, kiểm tra quyền sở hữu job trước khi trả trạng thái hoặc reference tải xuống. Không cho phép model đoán `jobId` của người dùng khác rồi truy vấn dữ liệu chỉ dựa vào chuỗi đó.
+For results, test both found and not-found cases. For asynchronous jobs, verify job ownership before returning status or download references. Never let the model guess another user's `jobId` and query data solely from that string.
 
-## Checklist trước khi công bố method-based tool
+## Checklist Before Publishing a Method-Based Tool
 
-1. Tất cả tham số có kiểu dữ liệu đơn giản hoặc DTO mà JSON Schema hỗ trợ không?
-2. Tham số tùy chọn có dùng `@ToolParam(required = false)` hoặc `@Nullable` thay cho `Optional` không?
-3. Phương thức có trả giá trị thực tế thay vì `Optional`, `Future`, `CompletableFuture`, `Flow`, `Mono` hoặc `Flux` không?
-4. Nếu service trả `Optional`, đã unwrap ở trong tool method và chuyển thành DTO có trạng thái rõ ràng chưa?
-5. Nếu công việc dài, đã dùng job ID hoặc một kiến trúc async riêng thay vì giữ tool call mở không?
-6. Có tránh `.block()` trên Reactor event-loop và có giới hạn timeout/concurrency khi buộc phải bridge blocking không?
-7. Kết quả đã được chuyển thành DTO tối thiểu, có thể serialize và không chứa dữ liệu nhạy cảm không?
-8. Có kiểm thử schema, kết quả rỗng, lỗi, timeout, job status và streaming không?
+1. Do all parameters use simple types or DTOs supported by JSON Schema?
+2. Do optional parameters use `@ToolParam(required = false)` or `@Nullable` instead of `Optional`?
+3. Does the method return a concrete value rather than `Optional`, `Future`, `CompletableFuture`, `Flow`, `Mono`, or `Flux`?
+4. If the service returns `Optional`, is it unwrapped inside the tool method and mapped to a DTO with an explicit status?
+5. For long-running work, are you using a job ID or a dedicated async architecture instead of holding the tool call open?
+6. Have you avoided `.block()` on Reactor event loops and enforced timeouts/concurrency bounds wherever blocking bridges are unavoidable?
+7. Is the result mapped to a minimal, serializable DTO free of sensitive data?
+8. Have you tested schemas, empty results, errors, timeouts, job status, and streaming?
 
-## Kết luận
+## Conclusion
 
-Method-based tool trong Spring AI cần một chữ ký có thể chuyển thành JSON Schema và một giá trị trả về có thể serialize đồng bộ. `Optional`, `Future`, `CompletableFuture`, `Flow`, `Mono`, `Flux` không được tự unwrap; hãy dùng tham số nullable/optional ở schema và trả DTO cụ thể. Với tác vụ dài, trả mã job để theo dõi; với yêu cầu reactive thực sự, chọn tích hợp async có hợp đồng riêng hoặc tổ chức phần chờ kết quả ở tầng điều phối ứng dụng. `ChatClient.stream()` hỗ trợ stream phản hồi hội thoại, nhưng không thay đổi chữ ký đồng bộ của `ToolCallback`.
+Method-based tools in Spring AI require a signature that converts into JSON Schema and a return value that serializes synchronously. `Optional`, `Future`, `CompletableFuture`, `Flow`, `Mono`, and `Flux` are not automatically unwrapped; use nullable/optional parameters in the schema and return concrete DTOs. For long-running tasks, return a job ID for tracking; for truly reactive requirements, pick an async integration with its own contract or coordinate waiting in the application orchestration layer. `ChatClient.stream()` supports streaming conversational responses, but it does not change the synchronous signature of `ToolCallback`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — các cách định nghĩa tool, `MethodToolCallback`, giới hạn `Optional`/async/reactive, `ToolCallback` và streaming.
-- [Spring AI 2.1.0 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — schema đầu vào, kết quả tool, `ToolCallResultConverter` và exception processing.
-- [Spring AI 2.1.0 — MCP Server Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html) — hợp đồng riêng của MCP sync/async server và kiểu kết quả reactive.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — tool definition approaches, `MethodToolCallback`, `Optional`/async/reactive limitations, `ToolCallback`, and streaming.
+- [Spring AI 2.1.0 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — input schemas, tool results, `ToolCallResultConverter`, and exception processing.
+- [Spring AI 2.1.0 — MCP Server Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html) — dedicated contracts of MCP sync/async servers and reactive return types.

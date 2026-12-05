@@ -1,28 +1,28 @@
-# Tách mô hình dữ liệu thư mục khỏi mô hình API
+# Separating the Directory Data Model from the API Model
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java đọc và ghi dữ liệu LDAP qua **Spring Data LDAP repository** hoặc **LdapTemplate**. LDAP lưu entry theo **DN**, **objectClass**, schema và các thuộc tính có thể có nhiều giá trị. Trong khi đó, API HTTP cần một hợp đồng ổn định, dễ hiểu và chỉ công bố những trường mà client được phép sử dụng.
+In **SPRING_DATA_LDAP**, a Java application reads and writes LDAP data through **Spring Data LDAP repositories** or **LdapTemplate**. LDAP stores entries by **DN**, **objectClass**, schema, and potentially multi-valued attributes. Meanwhile, an HTTP API needs a stable, intuitive contract that exposes only the fields clients are permitted to use.
 
-Nếu trả thẳng một đối tượng ODM như **PersonEntry** từ controller, API sẽ phụ thuộc vào cấu trúc directory: DN có thể bị lộ, tên thuộc tính LDAP rò rỉ ra JSON, việc thay schema làm thay đổi response và các trường nội bộ có thể bị công bố. Bài này hướng dẫn tách ba lớp:
+Returning an ODM object such as **PersonEntry** directly from a controller couples the API to directory internals: DNs may leak, LDAP attribute names bleed into JSON, schema changes break responses, and internal fields can be exposed. This lesson guides you through separating three layers:
 
-1. **LDAP persistence model** — mô hình ánh xạ entry, phục vụ Spring LDAP ODM/repository.
-2. **Application/domain model** — mô hình nghiệp vụ mà service sử dụng, không phụ thuộc tên thuộc tính LDAP hay JSON.
-3. **API request/response DTO** — hợp đồng dữ liệu HTTP, được kiểm soát theo use case và quyền truy cập.
+1. **LDAP persistence model** — the entry mapping model serving Spring LDAP ODM/repositories.
+2. **Application/domain model** — the business model used by services, independent of LDAP attribute names or JSON.
+3. **API request/response DTOs** — the HTTP data contract, governed by use case and access permissions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **DN, objectClass và LDAP attribute** không nên tự động trở thành trường của API.
-- Ánh xạ dữ liệu theo chiều **LDAP entry → domain model → response DTO** và **request DTO → command/domain → LDAP modification**.
-- Dùng **@Entry, @Id, @Attribute** cho ODM, repository cho truy vấn thông dụng và **LdapTemplate** cho projection/thuộc tính nhiều giá trị.
-- Xử lý thuộc tính thiếu, nhiều giá trị, giá trị operational và dữ liệu không có trong schema.
-- Thiết kế **PUT/PATCH** rõ ngữ nghĩa, không vô tình xóa dữ liệu LDAP khi field bị bỏ qua.
-- Không để API ghi trực tiếp object LDAP hoặc cho client điều khiển DN, objectClass, base DN và raw filter.
-- Kiểm thử mapping, validation, authorization, lỗi LDAP và thay đổi schema độc lập với controller.
+- Explain why **DN, objectClass, and LDAP attributes** should not automatically become API fields.
+- Map data along **LDAP entry -> domain model -> response DTO** and **request DTO -> command/domain -> LDAP modification**.
+- Use **@Entry, @Id, @Attribute** for ODM, repositories for common queries, and **LdapTemplate** for projections and multi-valued attributes.
+- Handle missing attributes, multi-valued attributes, operational values, and data outside the schema.
+- Design **PUT/PATCH** with clear semantics so omitted fields never accidentally delete LDAP data.
+- Prevent the API from saving raw LDAP objects or letting clients control DNs, objectClasses, base DNs, and raw filters.
+- Test mapping, validation, authorization, LDAP errors, and schema changes independently of controllers.
 
-## 1. Vì sao không trả thẳng LDAP entity qua REST?
+## 1. Why not return an LDAP entity directly over REST?
 
-Giả sử LDAP entry của An:
+Suppose An's LDAP entry is:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -37,7 +37,7 @@ mail: an@example.org
 telephoneNumber: +84-28-5550-0101
 ~~~
 
-Một ODM class có thể biểu diễn entry này:
+An ODM class can represent this entry:
 
 ~~~java
 @Entry(
@@ -59,7 +59,7 @@ public class PersonEntry {
 }
 ~~~
 
-Nếu controller trả trực tiếp object này:
+If a controller returns this object directly:
 
 ~~~java
 @GetMapping("/{uid}")
@@ -68,25 +68,25 @@ public PersonEntry get(@PathVariable String uid) {
 }
 ~~~
 
-Đây là ví dụ **không nên dùng**. Ngoài việc trả thẳng persistence object, gọi get(0) còn âm thầm chọn một entry nếu username trùng trong search scope. Contract HTTP bị buộc vào chi tiết lưu trữ; tùy serializer và cấu trúc class, client có thể nhìn thấy field nội bộ như dn, commonName, surname hoặc các trường mới được thêm vào ODM sau này. Thay đổi annotation, loại Name, mapping hoặc schema có thể làm JSON đổi ngoài dự kiến.
+This is an example **not to use**. Aside from returning the persistence object directly, calling get(0) silently picks one entry if usernames collide in the search scope. The HTTP contract becomes coupled to storage details; depending on the serializer and class structure, clients may see internal fields such as dn, commonName, surname, or new fields added to ODM later. Changing annotations, Name types, mappings, or schema can alter JSON unexpectedly.
 
-Các rủi ro chính:
+Key risks:
 
-| Rủi ro | Hậu quả |
+| Risk | Consequence |
 | --- | --- |
-| **Lộ DN** | Công bố naming context, OU, username nội bộ hoặc cấu trúc tổ chức |
-| **Lộ thuộc tính LDAP nội bộ** | Client biết thông tin không thuộc hợp đồng API, có thể gồm trạng thái hoặc dữ liệu nhạy cảm |
-| **Schema coupling** | Đổi objectClass/attribute kéo theo thay đổi JSON và client |
-| **Over-posting** | Client gửi thêm dn, objectClass, member, userPassword hoặc field ngoài use case |
-| **Sai cardinality** | LDAP attribute nhiều giá trị bị ép thành một string hoặc mất dữ liệu |
-| **Sai ngữ nghĩa** | cn, uid, mail bị dùng như ID/API field dù chúng có vòng đời và quy tắc khác |
-| **Khó version API** | Thay đổi directory làm phá vỡ client đang dùng |
+| **DN exposure** | Leaks naming context, OUs, internal usernames, or organizational structure |
+| **Internal LDAP attribute exposure** | Clients receive information outside the API contract, potentially including sensitive state or data |
+| **Schema coupling** | Changing objectClass/attributes forces changes on JSON and clients |
+| **Over-posting** | Clients send dn, objectClass, member, userPassword, or out-of-scope fields |
+| **Cardinality mismatch** | Multi-valued LDAP attributes get coerced into a single string or lose values |
+| **Semantic mismatch** | cn, uid, and mail get treated as API IDs despite having different lifecycles and rules |
+| **Hard to version APIs** | Directory changes break existing clients |
 
-**Nguyên tắc:** repository/ODM chịu trách nhiệm lưu trữ; service/domain chịu trách nhiệm nghiệp vụ; DTO chịu trách nhiệm giao tiếp HTTP. Mỗi lớp có thể chuyển đổi rõ ràng sang lớp kế tiếp.
+**Principle:** repositories/ODM handle persistence; services/domain handle business logic; DTOs handle HTTP communication. Each layer converts cleanly into the next.
 
-## 2. Kiến trúc mapping ba lớp
+## 2. Three-layer mapping architecture
 
-Các ví dụ HTTP dùng Spring Boot 3 và Bean Validation. Dependency thường cần có:
+HTTP examples use Spring Boot 3 and Bean Validation. Typical dependencies:
 
 ~~~groovy
 dependencies {
@@ -111,18 +111,18 @@ flowchart LR
     TEMPLATE --> LDAP
 ~~~
 
-| Lớp | Ví dụ | Trách nhiệm | Điều không nên làm |
+| Layer | Example | Responsibility | What to avoid |
 | --- | --- | --- | --- |
-| **LDAP persistence model** | PersonEntry | Ánh xạ DN, objectClass, thuộc tính directory | Làm response DTO hoặc chứa logic HTTP |
-| **Domain/application model** | DirectoryUser | Biểu diễn user theo nghiệp vụ ứng dụng | Phụ thuộc annotation ODM hoặc JSON |
-| **API DTO** | UserResponse, UpdateContactRequest | Định nghĩa field được đọc/ghi qua HTTP | Nhận raw DN, objectClass hoặc LDAP filter tùy ý |
-| **Mapper/assembler** | DirectoryUserMapper, UserApiMapper | Chuyển đổi giữa các mô hình | Gọi network hoặc chứa business authorization phức tạp |
+| **LDAP persistence model** | PersonEntry | Map DN, objectClass, directory attributes | Serving as a response DTO or holding HTTP logic |
+| **Domain/application model** | DirectoryUser | Represent users per application business logic | Depending on ODM or JSON annotations |
+| **API DTO** | UserResponse, UpdateContactRequest | Define fields read/written over HTTP | Accepting raw DNs, objectClasses, or arbitrary LDAP filters |
+| **Mapper/assembler** | DirectoryUserMapper, UserApiMapper | Convert between models | Making network calls or embedding complex business authorization |
 
-Không phải ứng dụng nào cũng cần đủ ba class cho mọi endpoint. Nhưng **ranh giới giữa storage schema và API contract phải có chủ đích**. Một endpoint nhỏ có thể dùng mapper gọn; một hệ thống nhiều use case nên tách package/lớp rõ ràng.
+Not every application needs three separate classes for every endpoint. Still, **the boundary between storage schema and API contract must be deliberate**. A small endpoint may use a concise mapper; a system with many use cases should separate packages and classes cleanly.
 
-## 3. Xác định hợp đồng API trước khi ánh xạ LDAP
+## 3. Defining the API contract before mapping LDAP
 
-Ví dụ API công bố hồ sơ cơ bản:
+Example API exposing a basic profile:
 
 ~~~json
 {
@@ -133,48 +133,48 @@ Ví dụ API công bố hồ sơ cơ bản:
 }
 ~~~
 
-Response không cần công bố:
+The response does not need to expose:
 
-- DN đầy đủ uid=an,ou=people,dc=example,dc=org.
-- objectClass, naming context, bind DN hoặc thông tin kết nối.
-- Thuộc tính nội bộ như userPassword, entryUUID, modifyTimestamp, entryCSN.
-- Mọi thuộc tính LDAP mà service account đọc được nhưng caller không được phép xem.
+- Full DN uid=an,ou=people,dc=example,dc=org.
+- objectClass, naming context, bind DN, or connection details.
+- Internal attributes such as userPassword, entryUUID, modifyTimestamp, entryCSN.
+- Any LDAP attributes readable by the service account that the caller is not authorized to see.
 
-Hãy xác định mỗi trường API:
+Define every API field explicitly:
 
-| API field | Nguồn dữ liệu trong lab | Quy tắc |
+| API field | Data source in lab | Rule |
 | --- | --- | --- |
-| username | LDAP uid | Chuỗi định danh theo chính sách ứng dụng |
-| displayName | LDAP cn | Tên hiển thị, không dùng làm khóa |
-| email | LDAP mail | Ví dụ này áp dụng quy ước một email chính |
-| phoneNumber | LDAP telephoneNumber | Có thể không tồn tại |
+| username | LDAP uid | Identifier string per application policy |
+| displayName | LDAP cn | Display name, not used as a key |
+| email | LDAP mail | This example applies a single primary email convention |
+| phoneNumber | LDAP telephoneNumber | May be absent |
 
-Trong directory thực tế, mail và telephoneNumber có thể chứa nhiều giá trị tùy schema/server. Nếu nghiệp vụ cho phép nhiều email/số điện thoại, API phải biểu diễn List<String> và mapping phải giữ đủ giá trị; **không lấy phần tử đầu tiên rồi bỏ phần còn lại**.
+In real directories, mail and telephoneNumber may contain multiple values depending on schema/server. If business logic permits multiple emails/phone numbers, the API must model List<String> and mapping must preserve all values; **do not pick the first element and discard the rest**.
 
-### 3.1. Không để API quyết định DN
+### 3.1. Do not let the API dictate the DN
 
-Một API như:
+An API like:
 
 ~~~http
 PUT /api/directory/entries/uid=an,ou=people,dc=example,dc=org
 ~~~
 
-đã đưa cấu trúc LDAP vào URL. Điều này vừa rò rỉ thông tin directory, vừa tạo nguy cơ caller điều khiển entry ngoài phạm vi được phép nếu authorization kiểm tra không đầy đủ.
+embeds LDAP structure into the URL. This leaks directory structure and creates a risk of callers targeting entries outside their permitted scope if authorization checks fall short.
 
-Ưu tiên route theo một định danh nghiệp vụ được kiểm soát:
+Prefer routes keyed by a controlled business identifier:
 
 ~~~http
 GET /api/users/an
 PUT /api/users/an/contact
 ~~~
 
-Service sẽ resolve username sang entry/DN trong **search base và tenant/OU được phép**. Nếu username không duy nhất, xử lý ambiguity theo policy; không chọn ngẫu nhiên một entry.
+The service resolves the username to an entry/DN within **the allowed search base and tenant/OU**. If the username is not unique, handle ambiguity per policy rather than picking an entry at random.
 
-Nếu hệ thống cần ID ổn định qua rename, nên dùng **application ID** hoặc server-managed ID có semantics đã xác minh, thay vì giả định DN bất biến.
+If the system needs an ID stable across renames, use an **application ID** or a server-managed ID with verified semantics instead of assuming DNs are immutable.
 
-## 4. LDAP ODM entity: mô hình cho lưu trữ
+## 4. LDAP ODM entity: the persistence model
 
-Ví dụ directory dùng inetOrgPerson, với ứng dụng áp dụng chính sách **một email chính và một số điện thoại chính**:
+Example directory using inetOrgPerson, where the application enforces **one primary email and one primary phone number**:
 
 ~~~java
 package org.example.directory.persistence;
@@ -224,17 +224,17 @@ public class PersonEntry {
 }
 ~~~
 
-Các annotation:
+Annotations:
 
-- **@Entry** mô tả objectClass và base của entry cho ODM.
-- **@Id Name dn** lưu DN, danh tính entry trong directory.
-- **@Attribute(name = ...)** ánh xạ property Java sang tên thuộc tính LDAP.
+- **@Entry** specifies objectClasses and base of the entry for ODM.
+- **@Id Name dn** stores the DN, the entry's directory identity.
+- **@Attribute(name = ...)** maps a Java property to an LDAP attribute name.
 
-**PersonEntry không phải API DTO.** Nó có thể được thay đổi khi directory schema thay đổi, và có thể chứa thông tin mà HTTP caller không được xem.
+**PersonEntry is not an API DTO.** It can change whenever the directory schema changes, and it may contain fields HTTP callers are not allowed to see.
 
-Ví dụ này giả định application policy bảo đảm tối đa một giá trị mail và telephoneNumber. Nếu directory thực tế cho phép nhiều giá trị, không ánh xạ attribute ấy vào một String rồi hy vọng luôn nhận được giá trị đúng; hãy dùng collection hoặc LdapTemplate projection như phần 11.
+This example assumes application policy enforces at most one mail and telephoneNumber value. If the real directory permits multiple values, do not map the attribute to a single String and hope for the right value; use a collection or an LdapTemplate projection as in Section 11.
 
-### 4.1. Repository chỉ thao tác với persistence model
+### 4.1. Repositories operate only on the persistence model
 
 ~~~java
 package org.example.directory.persistence;
@@ -247,13 +247,13 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-findByUid tìm theo thuộc tính LDAP uid được ánh xạ, không suy DN bằng cách nối chuỗi. Dùng List để xử lý rõ trường hợp không tìm thấy hoặc tìm thấy nhiều entry nếu directory không bảo đảm uniqueness trong phạm vi.
+findByUid searches by the mapped LDAP uid attribute rather than building a DN via string concatenation. Returning List makes handling zero or multiple matches explicit if the directory does not enforce uniqueness within scope.
 
-Nếu ứng dụng dùng nhiều repository module (JPA, MongoDB, LDAP), hãy giữ package và metadata phù hợp để Spring Data xác định đúng repository. Không dùng kiểu ID của JPA như Long cho LdapRepository<PersonEntry>.
+If the application uses multiple repository modules (JPA, MongoDB, LDAP), keep packages and metadata well-organized so Spring Data resolves repositories properly. Never use a JPA ID type like Long for LdapRepository<PersonEntry>.
 
-## 5. Domain model: biểu diễn nghiệp vụ độc lập directory
+## 5. Domain model: directory-independent business representation
 
-Domain model không cần biết @Entry, @Id, @Attribute, DirContextOperations hay tên OU:
+The domain model needs no knowledge of @Entry, @Id, @Attribute, DirContextOperations, or OU names:
 
 ~~~java
 package org.example.directory.domain;
@@ -266,13 +266,13 @@ public record DirectoryUser(
 }
 ~~~
 
-Đây là một mô hình nghiệp vụ nhỏ cho use case hồ sơ người dùng. Nếu ứng dụng có nhiều loại identity, tenant, account status hoặc quyền, có thể bổ sung những giá trị nghiệp vụ tương ứng — nhưng chỉ khi chúng có semantics rõ ràng.
+This is a focused business model for a user profile use case. If the application involves multiple identity types, tenants, account statuses, or roles, add corresponding domain values—but only when they carry clear semantics.
 
-Không thêm dn vào domain chỉ vì ODM có @Id. Nếu một thao tác nội bộ thật sự cần DN để gọi LDAP, có thể giữ DN trong một persistence adapter/result riêng hoặc dùng entity trong service boundary; không cần biến DN thành ID public của domain/API.
+Do not add dn to the domain model merely because ODM has @Id. If an internal operation genuinely needs the DN to invoke LDAP, retain the DN inside a persistence adapter/result or keep the entity within the service boundary; do not turn the DN into a public domain/API ID.
 
-## 6. Mapping từ LDAP entity sang domain model
+## 6. Mapping from LDAP entity to domain model
 
-Tạo mapper tường minh:
+Create an explicit mapper:
 
 ~~~java
 package org.example.directory.mapping;
@@ -293,31 +293,31 @@ public class DirectoryUserMapper {
 }
 ~~~
 
-Mapper này chỉ chuyển dữ liệu. Nó không nên:
+This mapper only transforms data. It should not:
 
-- Tự tìm thêm entry LDAP khác trong một vòng lặp.
-- Kiểm tra quyền truy cập của caller.
-- Gọi HTTP service khác.
-- Tự quyết định account bị khóa hay không nếu chưa có quy tắc nghiệp vụ.
-- Đưa DN hoặc mọi LDAP attribute vào domain object một cách mặc định.
+- Search additional LDAP entries in a loop.
+- Check the caller's authorization.
+- Call external HTTP services.
+- Decide whether an account is locked without explicit business rules.
+- Leak the DN or all LDAP attributes into the domain object by default.
 
-### 6.1. Thuộc tính thiếu và giá trị mặc định
+### 6.1. Missing attributes and default values
 
-LDAP entry có thể không có mail hoặc telephoneNumber. Khi đó ODM field có thể là null. Mapper cần quyết định theo hợp đồng:
+An LDAP entry might omit mail or telephoneNumber, leaving ODM fields null. The mapper should follow the contract:
 
-| Trường hợp | Cách biểu diễn gợi ý |
+| Case | Suggested representation |
 | --- | --- |
-| Email tùy chọn và không có | null hoặc Optional ở lớp domain theo convention |
-| Phone tùy chọn và không có | null |
-| Attribute bắt buộc theo schema nhưng bị thiếu | Lỗi dữ liệu/schema; không âm thầm tạo chuỗi rỗng |
-| Attribute có nhiều giá trị | Collection/List, không chọn tùy ý một giá trị |
-| Attribute operational không được đọc | Phân biệt với giá trị rỗng nếu nghiệp vụ cần nó |
+| Optional email absent | null or Optional in the domain layer per convention |
+| Optional phone absent | null |
+| Schema-required attribute missing | Data/schema error; never silently substitute an empty string |
+| Multi-valued attribute | Collection/List, never pick one arbitrary value |
+| Operational attribute not read | Distinguish from empty value if needed by business logic |
 
-**Không thay mọi null bằng chuỗi rỗng trong mapper** chỉ để JSON đẹp hơn. Chuỗi rỗng và giá trị không tồn tại có thể mang ngữ nghĩa khác nhau. API contract có thể chọn omit field, null hoặc mảng rỗng, nhưng phải nhất quán và được mô tả.
+**Do not replace every null with an empty string in the mapper** just to make JSON look tidier. Empty strings and absent values carry different semantics. The API contract may omit the field, return null, or return an empty array, as long as it is consistent and documented.
 
-## 7. Mapping từ domain model sang response DTO
+## 7. Mapping from domain model to response DTO
 
-DTO là hợp đồng HTTP:
+The DTO defines the HTTP contract:
 
 ~~~java
 package org.example.directory.api.dto;
@@ -330,7 +330,7 @@ public record UserResponse(
 }
 ~~~
 
-Mapper API:
+API mapper:
 
 ~~~java
 package org.example.directory.api.mapping;
@@ -351,22 +351,22 @@ public class UserApiMapper {
 }
 ~~~
 
-Tách mapper giúp đổi API mà không phải đổi LDAP schema và ngược lại. Ví dụ API v2 có thể đổi displayName thành name, hoặc thêm contact object mà không cần đổi attribute cn trên directory.
+Separating mappers lets the API evolve without changing the LDAP schema and vice versa. For example, API v2 can rename displayName to name or introduce a nested contact object without altering the cn attribute in the directory.
 
-### 7.1. DTO cho các use case khác nhau
+### 7.1. DTOs for different use cases
 
-| DTO | Dùng cho | Trường được phép |
+| DTO | Used for | Allowed fields |
 | --- | --- | --- |
-| UserResponse | Đọc hồ sơ | username, displayName, email, phoneNumber |
-| UpdateContactRequest | Cập nhật liên hệ | email, phoneNumber |
-| UserSummaryResponse | Danh sách | username, displayName |
-| AdminUserResponse | Use case quản trị có quyền riêng | Các trường quản trị được phê duyệt |
+| UserResponse | Reading a profile | username, displayName, email, phoneNumber |
+| UpdateContactRequest | Updating contact info | email, phoneNumber |
+| UserSummaryResponse | List views | username, displayName |
+| AdminUserResponse | Privileged admin use cases | Approved administrative fields |
 
-AdminUserResponse không nên chỉ là UserResponse cộng toàn bộ thuộc tính LDAP. Quyền truy cập từng trường phải được định nghĩa theo nghiệp vụ.
+AdminUserResponse should not simply be UserResponse plus every LDAP attribute. Field-level access must be defined by business requirements.
 
-## 8. Service phối hợp repository và mapper
+## 8. Service coordinating repository and mapper
 
-Service resolve username, kiểm tra kết quả duy nhất rồi chuyển sang domain:
+The service resolves username, verifies uniqueness, and maps to the domain model:
 
 ~~~java
 package org.example.directory.application;
@@ -394,7 +394,7 @@ public class DirectoryUserQueryService {
         if (username == null
                 || !username.matches("[A-Za-z0-9._-]{1,64}")) {
             throw new IllegalArgumentException(
-                    "Tên đăng nhập không hợp lệ");
+                    "Invalid username");
         }
 
         List<PersonEntry> matches = repository.findByUid(username);
@@ -409,14 +409,14 @@ public class DirectoryUserQueryService {
 }
 ~~~
 
-Exception nghiệp vụ:
+Domain exceptions:
 
 ~~~java
 package org.example.directory.application;
 
 public class UserNotFoundException extends RuntimeException {
     public UserNotFoundException() {
-        super("Không tìm thấy người dùng");
+        super("User not found");
     }
 }
 ~~~
@@ -427,14 +427,14 @@ package org.example.directory.application;
 public class AmbiguousDirectoryIdentityException
         extends RuntimeException {
     public AmbiguousDirectoryIdentityException() {
-        super("Định danh người dùng không duy nhất");
+        super("User identity is not unique");
     }
 }
 ~~~
 
-**Không trả PersonEntry từ service query cho controller.** Service đã chuyển sang DirectoryUser, nên phần HTTP không biết LDAP base DN, Name hay annotation ODM.
+**Never return PersonEntry from the query service to the controller.** Because the service returns DirectoryUser, the HTTP layer has no knowledge of LDAP base DNs, Name, or ODM annotations.
 
-## 9. Controller chỉ nhận và trả DTO
+## 9. Controller accepts and returns only DTOs
 
 ~~~java
 package org.example.directory.api;
@@ -473,9 +473,9 @@ public class UserController {
 }
 ~~~
 
-Với Spring Boot 3, Bean Validation dùng namespace **jakarta.validation**. Nếu dự án ở Spring Boot/Spring Framework đời cũ, namespace và dependency có thể khác; hãy đồng bộ theo phiên bản thực tế.
+In Spring Boot 3, Bean Validation uses the **jakarta.validation** namespace. On older Spring Boot/Spring Framework versions, namespaces and dependencies may differ; align with your actual version.
 
-Response JSON minh họa:
+Sample JSON response:
 
 ~~~json
 {
@@ -486,11 +486,11 @@ Response JSON minh họa:
 }
 ~~~
 
-Không có dn, objectClass, member, userPassword hay cấu hình LDAP. Client chỉ nhận những trường thuộc hợp đồng API.
+No dn, objectClass, member, userPassword, or LDAP configuration appears. Clients receive strictly the fields in the API contract.
 
-### 9.1. Ánh xạ lỗi sang HTTP
+### 9.1. Mapping errors to HTTP
 
-Lỗi LDAP không nên được serialize nguyên exception ra HTTP. Có thể dùng exception handler:
+LDAP exceptions should never be serialized raw to HTTP. Use an exception handler:
 
 ~~~java
 package org.example.directory.api;
@@ -507,7 +507,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(UserNotFoundException.class)
     ProblemDetail userNotFound(UserNotFoundException ex) {
         return ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND, "Không tìm thấy người dùng");
+                HttpStatus.NOT_FOUND, "User not found");
     }
 
     @ExceptionHandler(AmbiguousDirectoryIdentityException.class)
@@ -515,16 +515,16 @@ public class ApiExceptionHandler {
             AmbiguousDirectoryIdentityException ex) {
         return ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Định danh không duy nhất; cần xử lý dữ liệu directory");
+                "Identity is not unique; directory data cleanup required");
     }
 }
 ~~~
 
-Trong production cần bổ sung xử lý validation, access denied, service unavailable và lỗi ghi LDAP theo operation + bind identity + trạng thái. Không trả diagnostic message nguyên bản, bind DN, server hostname nội bộ hoặc stack trace. Với endpoint đăng nhập công khai, cân nhắc thông điệp chung để tránh account enumeration.
+In production, also handle validation failures, access denied, service unavailable, and LDAP write errors keyed by operation, bind identity, and status. Never return raw diagnostic messages, bind DNs, internal server hostnames, or stack traces. For public login endpoints, consider generic error messages to avoid account enumeration.
 
-## 10. Mapping theo chiều ghi: request DTO không phải LDAP entity
+## 10. Mapping on the write path: request DTOs are not LDAP entities
 
-Client chỉ được cập nhật email và phone:
+Clients may only update email and phone:
 
 ~~~java
 package org.example.directory.api.dto;
@@ -552,9 +552,9 @@ public ResponseEntity<Void> updateContact(
 }
 ~~~
 
-**Request không có DN, objectClass hoặc member**. Caller không thể gửi các trường ấy để yêu cầu service đổi vị trí entry hoặc tự cấp membership.
+**The request contains no DN, objectClass, or member.** Callers cannot submit those fields to move an entry or grant themselves group memberships.
 
-### 10.1. Service ghi các attribute được phép
+### 10.1. Service writes only allowlisted attributes
 
 ~~~java
 package org.example.directory.application;
@@ -607,25 +607,25 @@ public class DirectoryContactCommandService {
 }
 ~~~
 
-Đây là lệnh ghi **whitelist**: chỉ sửa mail và telephoneNumber. Không bind lại toàn bộ PersonEntry từ request; cách đó có thể làm mất những thuộc tính mà client không biết hoặc không được phép sửa.
+This is an **allowlisted** write: only mail and telephoneNumber are modified. Never bind an entire PersonEntry from the request; doing so can wipe out attributes the client does not know about or is not allowed to change.
 
-**Lưu ý:** ví dụ coi email và phone là một giá trị chính duy nhất theo application policy. Nếu directory cho phép nhiều mail hoặc telephoneNumber, hãy xác định endpoint thay thế toàn bộ danh sách hay thêm/xóa từng giá trị, rồi dùng ADD_ATTRIBUTE, REMOVE_ATTRIBUTE hoặc REPLACE_ATTRIBUTE đúng ngữ nghĩa. Không dùng REPLACE một cách vô tình để xóa các giá trị khác.
+**Note:** this example treats email and phone as single primary values per application policy. If the directory permits multiple mail or telephoneNumber values, decide whether the endpoint replaces the full list or adds/removes individual values, then use ADD_ATTRIBUTE, REMOVE_ATTRIBUTE, or REPLACE_ATTRIBUTE accurately. Never use REPLACE inadvertently to wipe other values.
 
-### 10.2. PUT và PATCH phải có semantics rõ ràng
+### 10.2. PUT and PATCH must have clear semantics
 
-| Hành vi | PUT contact trong ví dụ | PATCH contact |
+| Behavior | PUT contact in example | PATCH contact |
 | --- | --- | --- |
-| Field được gửi | Toàn bộ field bắt buộc trong contact resource | Chỉ field cần thay đổi |
-| Field bị bỏ qua | Không hợp lệ theo request contract | Giữ nguyên giá trị cũ |
-| Field null | Bị validation từ chối | Cần quy định null có nghĩa xóa hay bỏ qua |
-| Field chuỗi rỗng | Bị NotBlank từ chối | Có thể từ chối hoặc có semantics riêng |
-| LDAP operation | REPLACE các field được phép | Chỉ sửa field được yêu cầu |
+| Sent fields | All required fields of the contact resource | Only fields to change |
+| Omitted fields | Invalid per request contract | Existing value remains unchanged |
+| Null fields | Rejected by validation | Must specify whether null means delete or ignore |
+| Empty string fields | Rejected by NotBlank | May be rejected or have explicit semantics |
+| LDAP operation | REPLACE allowlisted fields | Modify only requested fields |
 
-Không dùng một DTO nullable rồi không phân biệt field bị bỏ qua với field được gửi null nếu API cần PATCH. Dùng JSON Merge Patch/JSON Patch hoặc một request model biểu diễn rõ trạng thái field (absent/present/null) và viết test cho từng trường hợp.
+Do not use a nullable DTO without distinguishing omitted fields from explicitly null fields if your API supports PATCH. Use JSON Merge Patch / JSON Patch or a request model that explicitly distinguishes field states (absent/present/null), and write tests for every case.
 
-## 11. Thuộc tính nhiều giá trị: mapping phải giữ cardinality
+## 11. Multi-valued attributes: mapping must preserve cardinality
 
-LDAP attribute có thể có một hoặc nhiều value. Ví dụ:
+An LDAP attribute can have one or many values. Example:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -635,7 +635,7 @@ telephoneNumber: +84-28-5550-0101
 telephoneNumber: +84-90-555-0101
 ~~~
 
-Nếu API muốn trả đầy đủ:
+If the API wants to return all values:
 
 ~~~java
 package org.example.directory.api.dto;
@@ -649,7 +649,7 @@ public record UserContactResponse(
 }
 ~~~
 
-Dùng **LdapTemplate.search** với mapper lấy toàn bộ values:
+Use **LdapTemplate.search** with a mapper reading all values:
 
 ~~~java
 import java.util.Arrays;
@@ -669,13 +669,13 @@ public UserContactResponse mapContact(DirContextOperations entry) {
 }
 ~~~
 
-**Không dùng getStringAttribute("mail") nếu contract cần tất cả email**: phương thức đơn giá trị chỉ đọc một giá trị. Dùng **getStringAttributes** để lấy mảng rồi chuyển sang List.
+**Never use getStringAttribute("mail") if the contract requires all emails**: the single-value getter reads only one value. Use **getStringAttributes** to obtain an array and convert it to a List.
 
-Nếu thứ tự giá trị không được schema/server bảo đảm, API không nên tuyên bố thứ tự có ý nghĩa. Nếu cần email chính, phải có quy tắc xác định primary value (ví dụ thuộc tính/marker riêng hoặc policy ứng dụng), không mặc định phần tử đầu tiên là primary.
+If the schema/server does not guarantee value order, the API must not claim the order is meaningful. If a primary email is needed, establish an explicit rule (such as a separate attribute/marker or application policy) rather than treating the first element as primary.
 
-### 11.1. Search và mapping trực tiếp bằng ContextMapper
+### 11.1. Searching and mapping directly with ContextMapper
 
-Khi repository ODM chỉ ánh xạ các field cơ bản, LdapTemplate có thể tạo projection theo use case:
+When the ODM repository only maps core fields, LdapTemplate can build use-case-specific projections:
 
 ~~~java
 import java.util.List;
@@ -702,38 +702,38 @@ public List<UserContactResponse> findContacts(
 }
 ~~~
 
-**attributes(...)** giới hạn dữ liệu đọc về. Nó giảm lượng dữ liệu và giúp code chỉ phụ thuộc các thuộc tính cần thiết. Nhưng giới hạn projection không thay thế ACL; tài khoản bind vẫn cần được cấp quyền đọc đúng dữ liệu.
+**attributes(...)** restricts returned data. It shrinks payload size and ensures code depends only on needed attributes. However, limiting projections does not replace ACLs; the bind account must still have appropriate read permissions.
 
-## 12. Không phải LDAP attribute nào cũng nên map ra domain/API
+## 12. Not every LDAP attribute belongs in the domain or API
 
-| Loại dữ liệu | Ví dụ | Xử lý |
+| Data category | Examples | Handling |
 | --- | --- | --- |
-| Thuộc tính nghiệp vụ | uid, cn, sn, mail | Chọn và map theo use case |
-| Thuộc tính nhiều giá trị | member, mail, telephoneNumber | Giữ đúng cardinality và semantics |
-| DN | @Id Name | Giữ trong persistence adapter; chỉ expose nếu contract thực sự cần |
-| Object classes | objectClass | Dùng cho mapping/schema, không tự trả ra API |
-| Operational attributes | createTimestamp, modifyTimestamp, entryUUID | Chỉ dùng nếu nghiệp vụ cần và có policy |
-| Bí mật | userPassword, unicodePwd, credentials | Không trả DTO, không log |
-| Binary | jpegPhoto, certificate | Map thành resource/metadata phù hợp, không serialize bừa |
-| Attribute không được đọc do ACL | Giá trị bị ẩn | Phân biệt không có, không được phép đọc và không được trả về |
-| Custom vendor attributes | Thuộc tính riêng của AD/LDAP server | Đặt adapter/mapping riêng, không để lộ vào API chung |
+| Business attributes | uid, cn, sn, mail | Select and map per use case |
+| Multi-valued attributes | member, mail, telephoneNumber | Preserve cardinality and semantics |
+| DN | @Id Name | Keep in persistence adapter; expose only if contract genuinely requires |
+| Object classes | objectClass | Use for mapping/schema; do not auto-expose in API |
+| Operational attributes | createTimestamp, modifyTimestamp, entryUUID | Use only when needed by business logic with clear policy |
+| Secrets | userPassword, unicodePwd, credentials | Never return in DTOs; never log |
+| Binary | jpegPhoto, certificate | Map to dedicated resource/metadata; do not serialize arbitrarily |
+| Attributes unreadable due to ACL | Hidden values | Distinguish absent, unauthorized to read, and unreturned |
+| Custom vendor attributes | AD/LDAP server-specific fields | Isolate in dedicated adapters; do not leak into shared APIs |
 
-Một API response **không nên là bản dump của LDAP entry**. Chỉ chọn những thuộc tính cần cho use case, đồng thời cân nhắc ACL và quyền của người gọi. Service account có thể đọc nhiều hơn một user cuối được phép xem.
+An API response **should not be a raw dump of an LDAP entry**. Select only attributes required by the use case while accounting for ACLs and caller privileges. A service account can often read more than an end user is allowed to view.
 
-### 12.1. Giá trị thiếu và quyền đọc
+### 12.1. Missing values and read permissions
 
-Khi mapper nhận null hoặc không nhận được một attribute, có thể có nhiều nguyên nhân:
+When a mapper sees null or misses an attribute, several causes are possible:
 
-- Entry thực sự không có thuộc tính.
-- Attribute có nhưng service account không được phép đọc.
-- Search projection không yêu cầu thuộc tính đó.
-- Server trả dữ liệu không đầy đủ do referral, size/time limit hoặc lỗi.
+- The entry genuinely lacks the attribute.
+- The attribute exists, yet the service account lacks read permission.
+- The search projection did not request that attribute.
+- The server returned incomplete data due to referrals, size/time limits, or errors.
 
-Không phải mọi API của LDAP provider đều cho phép phân biệt tất cả các trường hợp này một cách portable. Nếu nghiệp vụ cần biết lý do, phải thiết kế quyền đọc/kiểm tra riêng và test trên server đích; không tự biến “không thấy attribute” thành “user không có dữ liệu”.
+Not every LDAP provider API lets you distinguish all of these cases portably. If business logic must know the reason, design dedicated permission checks and test against the target server; never turn "attribute not visible" into "user has no data".
 
-## 13. Ánh xạ group membership sang API
+## 13. Mapping group memberships to the API
 
-Một group LDAP có thể lưu:
+An LDAP group may store:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -744,7 +744,7 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Không nên trả trực tiếp:
+Do not return raw DNs directly:
 
 ~~~json
 {
@@ -755,7 +755,7 @@ Không nên trả trực tiếp:
 }
 ~~~
 
-API có thể trả:
+Instead, the API can return:
 
 ~~~json
 {
@@ -767,48 +767,48 @@ API có thể trả:
 }
 ~~~
 
-Để làm điều đó, application service phải resolve các DN sang mô hình người dùng theo chính sách. Với group lớn, tránh **N+1 LDAP searches**: dùng batch lookup hoặc search có giới hạn, paging, cache có TTL và kiểm tra ACL. Cũng phải xử lý member DN stale, referral và member ở naming context khác.
+To achieve that, the application service must resolve DNs into user models per policy. For large groups, avoid **N+1 LDAP searches**: use batch lookups or bounded searches, paging, TTL caching, and ACL checks. Also account for stale member DNs, referrals, and members in other naming contexts.
 
-**Không biến memberOf thành nguồn quyền duy nhất** khi directory có nested groups, primary group hoặc vendor-specific semantics. API nên biểu diễn đúng loại quan hệ mà nghiệp vụ cần.
+**Do not treat memberOf as the sole source of authorization** when the directory uses nested groups, primary groups, or vendor-specific semantics. The API should model the exact relationship required by business logic.
 
-## 14. Mapping và bảo mật
+## 14. Mapping and security
 
-Tách DTO không tự động làm ứng dụng an toàn. Cần:
+Separating DTOs alone does not automatically secure the application. You must also enforce:
 
-- **Allowlist field ghi:** chỉ sửa attribute được phép trong use case.
-- **Authorization theo user/resource:** service kiểm tra caller có quyền đọc email/phone hoặc sửa contact của user đích.
-- **Không tin DN từ client:** resolve DN qua server-side lookup và search base được kiểm soát.
-- **Filter safety:** dùng LdapQueryBuilder/Filter API; không nối raw input thành LDAP filter.
-- **DN safety:** dùng LdapNameBuilder/Rdn; DN escaping và filter escaping là hai cú pháp khác nhau.
-- **TLS:** LDAPS hoặc StartTLS với CA/hostname verification; không tắt trust validation.
-- **Secrets:** không log bind password, user password, token hoặc toàn bộ exception LDAP.
-- **Error mapping:** không trả diagnostic message/stack trace/server topology cho HTTP client.
-- **PII:** giới hạn field, mask log và áp dụng retention cho dữ liệu hồ sơ.
-- **Mass assignment:** không deserialize request vào PersonEntry rồi gọi save; client chỉ được gửi field của request DTO.
+- **Write field allowlist:** modify only attributes permitted by the use case.
+- **User/resource authorization:** the service checks whether the caller is authorized to read email/phone or edit the target user's contact details.
+- **Do not trust client-supplied DNs:** resolve DNs via server-side lookups and controlled search bases.
+- **Filter safety:** use LdapQueryBuilder/Filter APIs; never concatenate raw input into LDAP filters.
+- **DN safety:** use LdapNameBuilder/Rdn; DN escaping and filter escaping follow different syntax rules.
+- **TLS:** LDAPS or StartTLS with CA/hostname verification; never disable trust validation.
+- **Secrets:** never log bind passwords, user passwords, tokens, or full LDAP exceptions.
+- **Error mapping:** never expose diagnostic messages, stack traces, or server topology to HTTP clients.
+- **PII:** minimize fields, mask logs, and enforce retention policies for profile data.
+- **Mass assignment:** never deserialize requests into PersonEntry and call save; clients may only submit request DTO fields.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
-// Không làm: caller có thể gửi thêm dn/objectClass/member
-// nếu entity được dùng trực tiếp làm request body.
+// Do not do this: callers can submit dn/objectClass/member
+// if the entity is used directly as the request body.
 @PutMapping("/{uid}")
 public void update(@RequestBody PersonEntry entry) {
     repository.save(entry);
 }
 ~~~
 
-Hãy nhận **UpdateContactRequest** rồi thực hiện một command whitelist như phần 10.
+Instead, accept **UpdateContactRequest** and execute an allowlisted command as shown in Section 10.
 
-## 15. Kiểm thử các ranh giới mapping
+## 15. Testing mapping boundaries
 
-Nên kiểm thử riêng:
+Test each boundary separately:
 
-1. **Mapper unit test:** field LDAP chuyển sang domain và DTO đúng; null, empty, multivalue được xử lý theo contract.
-2. **Application service test:** 0/1/nhiều kết quả; authorization; không gọi LDAP modify khi validation thất bại.
-3. **Controller test:** JSON chỉ có field công khai; không lộ DN/objectClass/attributes ngoài DTO; status code đúng.
-4. **LDAP integration test:** ODM mapping đúng schema, search đúng attribute, modify đúng DN và không làm mất thuộc tính ngoài whitelist.
+1. **Mapper unit tests:** LDAP fields map cleanly to domain and DTO; null, empty, and multi-valued fields follow the contract.
+2. **Application service tests:** 0/1/multiple matches; authorization; no LDAP modify invoked when validation fails.
+3. **Controller tests:** JSON contains only public fields; no DN/objectClass/extra attributes leak; status codes match contract.
+4. **LDAP integration tests:** ODM mapping matches schema, searches request exact attributes, modifies target the right DN, and non-allowlisted attributes remain intact.
 
-### 15.1. Unit test cho mapper
+### 15.1. Unit testing the mapper
 
 ~~~java
 package org.example.directory.mapping;
@@ -854,7 +854,7 @@ class DirectoryUserMapperTest {
 }
 ~~~
 
-### 15.2. Controller test xác nhận không lộ DN
+### 15.2. Controller test confirming DN is not exposed
 
 ~~~java
 package org.example.directory.api;
@@ -897,11 +897,11 @@ class UserControllerTest {
 }
 ~~~
 
-Đoạn test minh họa với Spring Boot 3; **@MockBean** có thể được thay bằng cơ chế mock bean tương ứng của phiên bản Spring Boot đang dùng. Nếu security filter được bật, cấu hình test phải cung cấp authentication/authorization phù hợp thay vì tắt kiểm soát trong production.
+This snippet illustrates testing with Spring Boot 3; **@MockBean** can be replaced by the corresponding bean-mocking annotation in your Spring Boot version. If security filters are enabled, the test configuration must supply proper authentication/authorization rather than disabling security checks in production.
 
-### 15.3. Integration test với LDAP
+### 15.3. Integration testing with LDAP
 
-Dữ liệu test:
+Test data:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -916,76 +916,75 @@ mail: an@example.org
 telephoneNumber: +84-28-5550-0101
 ~~~
 
-Kiểm thử cần chứng minh:
+Tests should verify:
 
-- Repository tìm đúng entry theo uid.
-- ODM ánh xạ đúng @Id Name, cn, sn và các field được khai báo.
-- API trả đúng DTO và không trả DN.
-- Cập nhật contact chỉ thay mail và telephoneNumber.
-- Các thuộc tính LDAP ngoài whitelist vẫn giữ nguyên.
-- Khi email không tồn tại hoặc có nhiều giá trị, mapper/API xử lý theo policy đã định.
-- Tài khoản service thiếu quyền ghi nhận lỗi phù hợp, không làm lộ diagnostic message.
+- Repository finds the exact entry by uid.
+- ODM maps @Id Name, cn, sn, and declared fields accurately.
+- API returns the expected DTO without exposing the DN.
+- Contact update modifies only mail and telephoneNumber.
+- LDAP attributes outside the allowlist remain untouched.
+- When email is absent or multi-valued, the mapper/API follows the defined policy.
+- A service account lacking permissions produces the proper mapped error without leaking diagnostics.
 
-### 15.4. Ma trận test
+### 15.4. Test matrix
 
-| Ca | Input/dữ liệu | Kết quả cần xác minh |
+| Case | Input/data | Expected outcome to verify |
 | --- | --- | --- |
-| User tồn tại | Một entry uid=an | DTO có field công khai đúng |
-| Không tìm thấy | Không có entry | 404 theo contract |
-| Username trùng | Hai entry trong search base | 409/ambiguous; không chọn entry đầu |
-| Attribute tùy chọn thiếu | Không có mail/phone | null/omit theo API contract |
-| Attribute nhiều giá trị | Hai mail hoặc hai phone | Không mất giá trị nếu API hỗ trợ list |
-| DN thay đổi | Move user sang OU khác | API không lộ old DN |
-| Field không được phép | Request thêm objectClass/dn | Bị từ chối hoặc bỏ qua theo contract; không ghi LDAP |
-| Email sai định dạng | Request validation fail | 400; không gửi LDAP Modify |
-| PATCH bỏ qua field | Chỉ gửi email | Phone giữ nguyên |
-| PATCH gửi null | Field null theo contract | Xử lý rõ xóa/không thay đổi |
-| LDAP ACL từ chối | Service account thiếu quyền | Error mapping đúng, không lộ server detail |
-| TLS lỗi | Certificate không hợp lệ | Kết nối bị từ chối |
-| Multi-value replace | Nhiều mail tồn tại | Không xóa giá trị khác ngoài ý định |
-| Group response | Member DN nhiều entry | DTO trả user summary, không trả DN |
-| Operational attribute | modifyTimestamp/entryUUID | Chỉ expose khi được phê duyệt |
+| User exists | Single entry uid=an | DTO has expected public fields |
+| Not found | No matching entry | 404 per contract |
+| Duplicate username | Two entries in search base | 409/ambiguous; do not pick the first entry |
+| Missing optional attribute | No mail/phone | null/omitted per API contract |
+| Multi-valued attribute | Two emails or two phones | No values dropped if API supports a list |
+| DN changed | Move user to another OU | API never leaks old DN |
+| Disallowed field | Request adds objectClass/dn | Rejected or ignored per contract; never written to LDAP |
+| Invalid email format | Request validation fails | 400; no LDAP Modify sent |
+| PATCH omits field | Only email sent | Phone remains intact |
+| PATCH sends null | Null field per contract | Explicit delete/no-op handling |
+| LDAP ACL denies | Service account lacks permission | Proper error mapping without server details |
+| TLS error | Invalid certificate | Connection rejected |
+| Multi-value replace | Multiple emails present | Other values not unintentionally deleted |
+| Group response | Member DNs across entries | DTO returns user summaries, not raw DNs |
+| Operational attribute | modifyTimestamp/entryUUID | Exposed only when explicitly approved |
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common bugs and fixes
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| JSON xuất hiện dn | Trả thẳng ODM entity | Dùng response DTO và API mapper |
-| Client gửi objectClass rồi entity được save | Mass assignment | Request DTO riêng, whitelist modification |
-| Email bị mất một giá trị | ODM/API dùng field đơn cho attribute đa giá trị | Dùng collection và getStringAttributes |
-| Field thiếu bị ghi thành chuỗi rỗng | Mapper thay null mặc định | Quy định rõ null/absent/empty |
-| PUT làm mất attribute không gửi | Bind lại toàn entry từ request | Chỉ modifyAttributes field được phép |
-| DN lộ trong URL/log | Route theo DN hoặc log object persistence | Dùng business identifier và log có chọn lọc |
-| Repository finder trả nhiều user | Không có uniqueness trong phạm vi | Xử lý ambiguity và thu hẹp base/policy |
-| API thay đổi khi LDAP schema đổi | DTO gắn trực tiếp persistence model | Tách domain/API contract |
-| Không đọc được attribute | ACL hoặc attribute không tồn tại | Phân biệt permission và missing data |
-| Controller trả LDAP exception | Không có error boundary | Map exception sang ProblemDetail an toàn |
+| dn appears in JSON | Returned ODM entity directly | Use response DTO and API mapper |
+| Client sends objectClass and entity gets saved | Mass assignment | Separate request DTO and allowlisted modifications |
+| Email drops a value | ODM/API uses single field for multi-valued attribute | Use collection and getStringAttributes |
+| Missing field written as empty string | Mapper defaults null to "" | Define explicit null/absent/empty semantics |
+| PUT wipes unsent attributes | Rebound entire entry from request | Call modifyAttributes only on allowlisted fields |
+| DN leaks in URL/logs | Routing by DN or logging persistence objects | Use business identifiers and selective logging |
+| Repository finder returns multiple users | No uniqueness in scope | Handle ambiguity and tighten base/policy |
+| API breaks when LDAP schema changes | DTO coupled directly to persistence model | Separate domain and API contracts |
+| Attribute cannot be read | ACL denial or attribute absent | Distinguish permission denial from missing data |
+| Controller returns raw LDAP exception | Missing error boundary | Map exceptions safely to ProblemDetail |
 
-## 17. Tổng kết và bài tập tự luyện
+## 17. Summary and self-practice exercises
 
-**Tách mô hình dữ liệu thư mục khỏi mô hình API** giúp ứng dụng không để schema LDAP quyết định hợp đồng HTTP. **PersonEntry** ánh xạ DN/objectClass/attribute; **DirectoryUser** biểu diễn dữ liệu nghiệp vụ; **UserResponse** và **UpdateContactRequest** kiểm soát dữ liệu được công bố và nhận vào.
+**Separating the directory data model from the API model** prevents LDAP schemas from dictating your HTTP contracts. **PersonEntry** maps DN/objectClass/attributes; **DirectoryUser** models business data; **UserResponse** and **UpdateContactRequest** govern exposed and accepted payloads.
 
-Ở chiều đọc, repository/LdapTemplate lấy entry, mapper chuyển sang domain model rồi API mapper tạo response DTO. Ở chiều ghi, request DTO được validation và authorization, chuyển thành command rồi service chỉ sửa các LDAP attribute được phép. Cách làm này giữ DN và chi tiết directory bên trong adapter, bảo vệ thuộc tính nhiều giá trị và tránh over-posting.
+On reads, repositories/`LdapTemplate` fetch entries, a mapper translates them into the domain model, and an API mapper produces the response DTO. On writes, the request DTO undergoes validation and authorization, converts into a command, and the service updates only allowlisted LDAP attributes. This keeps DNs and directory details inside the adapter, preserves multi-valued attributes, and prevents over-posting.
 
-**Bài tập:**
+**Exercises:**
 
-1. Tạo PersonEntry, DirectoryUser và UserResponse; giải thích tại sao ba class không nên dùng thay thế cho nhau.
-2. Viết mapper từ LDAP entity sang domain và xử lý mail bị thiếu.
-3. Thay mail từ single-value thành multi-value. Cập nhật domain/API DTO để không mất dữ liệu.
-4. Viết controller trả UserResponse; kiểm thử JSON không chứa dn, objectClass hoặc userPassword.
-5. Viết request DTO chỉ cho phép cập nhật email/phone và một service dùng modifyAttributes theo whitelist.
-6. So sánh semantics PUT và PATCH khi field bị bỏ qua hoặc gửi null.
-7. Khi username trùng trong directory, service nên trả kết quả gì? Vì sao không lấy phần tử đầu tiên?
-8. Thiết kế response group membership dùng username/displayName thay DN, tránh N+1 search.
-9. Phân biệt attribute thiếu do dữ liệu và attribute không đọc được do ACL.
-10. Nêu cách thay đổi API v2 mà không phải đổi LDAP schema và cách thay đổi LDAP schema mà không làm client v1 bị phá vỡ.
+1. Create PersonEntry, DirectoryUser, and UserResponse; explain why the three classes should not be used interchangeably.
+2. Write a mapper from the LDAP entity to the domain model and handle missing mail values.
+3. Change mail from single-valued to multi-valued. Update the domain and API DTOs so no data is lost.
+4. Write a controller returning UserResponse; verify JSON omits dn, objectClass, and userPassword.
+5. Write a request DTO allowing only email/phone updates and a service using modifyAttributes with an allowlist.
+6. Compare PUT and PATCH semantics when fields are omitted or sent as null.
+7. When a username appears twice in the directory, what should the service return? Why not take the first element?
+8. Design a group membership response returning username/displayName instead of DNs while avoiding N+1 searches.
+9. Distinguish an attribute missing due to absent data from one unreadable due to ACLs.
+10. Explain how to evolve to API v2 without changing the LDAP schema, and how to evolve the LDAP schema without breaking v1 clients.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ODM, LdapTemplate, ContextMapper và LDAP attributes.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — LdapRepository, mapping entry và query methods.
-- [Spring Framework Web MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html) — controller, request/response và validation integration.
-- [Spring Boot Validation](https://docs.spring.io/spring-boot/reference/io/validation.html) — Bean Validation trong ứng dụng Spring Boot.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — entry, objectClass, attribute syntax và naming.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Search, Modify và attribute values.
-
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ODM, LdapTemplate, ContextMapper, and LDAP attributes.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — LdapRepository, entry mapping, and query methods.
+- [Spring Framework Web MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html) — controllers, request/response handling, and validation integration.
+- [Spring Boot Validation](https://docs.spring.io/spring-boot/reference/io/validation.html) — Bean Validation in Spring Boot applications.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — entries, objectClasses, attribute syntax, and naming.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Search, Modify, and attribute values.

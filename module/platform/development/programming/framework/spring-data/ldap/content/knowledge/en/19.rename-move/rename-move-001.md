@@ -1,21 +1,21 @@
-# Đổi RDN và di chuyển entry bằng rename
+# Renaming RDNs and Moving Entries with rename
 
-> **Chương:** Đổi tên và di chuyển  
-> **Phạm vi:** Spring Data LDAP — quản lý entry phân cấp trong directory thông qua Spring LDAP `LdapTemplate` và mô hình repository.
+> **Chapter:** Rename and Move  
+> **Scope:** Spring Data LDAP — managing hierarchical directory entries via Spring LDAP `LdapTemplate` and the repository model.
 
-Trong LDAP, một entry có **Distinguished Name (DN)** để định danh vị trí trong cây thư mục. Khi đổi giá trị đặt tên ở đầu DN hoặc chuyển entry sang một nhánh khác, ứng dụng cần thực hiện thao tác **rename / ModifyDN**. Chỉ sửa các thuộc tính Java rồi gọi `save(...)` không đồng nghĩa với việc directory server sẽ đổi DN.
+In LDAP, an entry has a **Distinguished Name (DN)** that identifies its position in the directory tree. When changing the naming value at the beginning of the DN or moving the entry to another branch, the application must perform a **rename / ModifyDN** operation. Simply modifying Java attributes and calling `save(...)` does not mean the directory server will change the DN.
 
-Ví dụ, hệ thống quản lý nhân sự có thể cần:
+For example, an HR management system may need to:
 
-- Đổi mã đăng nhập của nhân viên từ `lan` thành `lan.nguyen`.
-- Chuyển hồ sơ từ nhánh nhân viên đang làm việc `ou=people` sang nhánh lưu trữ `ou=alumni`.
-- Đổi cả tên entry và nhánh cha trong **một yêu cầu ModifyDN**, nếu server hỗ trợ.
+- Change an employee's login ID from `lan` to `lan.nguyen`.
+- Move a record from the active employee branch `ou=people` to the archive branch `ou=alumni`.
+- Change both the entry name and the parent branch in **a single ModifyDN request**, if the server supports it.
 
-Bài học giải thích những thay đổi này trên mô hình LDAP, cách thực hiện bằng `LdapTemplate.rename(...)`, các ràng buộc schema/quyền và phương pháp kiểm thử an toàn.
+This lesson explains these changes in the LDAP model, how to perform them with `LdapTemplate.rename(...)`, schema/permission constraints, and safe testing practices.
 
-## 1. Ôn lại DN, RDN và vị trí entry
+## 1. Reviewing DN, RDN, and Entry Position
 
-Xét cây thư mục:
+Consider the directory tree:
 
 ~~~text
 dc=example,dc=org
@@ -24,57 +24,57 @@ dc=example,dc=org
 └── ou=alumni
 ~~~
 
-DN đầy đủ của nhân viên:
+The employee's full DN:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 |---|---|---|
-| **DN** | `uid=lan,ou=people,dc=example,dc=org` | Tên phân biệt đầy đủ của entry |
-| **RDN** | `uid=lan` | Tên tương đối của entry so với cha trực tiếp |
-| **Parent DN** | `ou=people,dc=example,dc=org` | Entry cha chứa entry hiện tại |
-| **Base DN** | `dc=example,dc=org` | Phạm vi gốc thường dùng trong cấu hình kết nối của ứng dụng |
+| **DN** | `uid=lan,ou=people,dc=example,dc=org` | Full distinguished name of the entry |
+| **RDN** | `uid=lan` | Relative name of the entry with respect to its immediate parent |
+| **Parent DN** | `ou=people,dc=example,dc=org` | Parent entry containing the current entry |
+| **Base DN** | `dc=example,dc=org` | Root scope commonly used in the application's connection configuration |
 
-DN được cấu tạo từ các RDN. Thành phần ở phía trái trong cách hiển thị LDAP thông dụng là RDN của chính entry; các thành phần phía sau mô tả các entry cha.
+A DN is composed of RDNs. The leftmost component in the standard LDAP string representation is the entry's own RDN; the trailing components describe the parent entries.
 
-**Đổi RDN** làm thay đổi cách entry được đặt tên trong cùng nhánh. **Di chuyển** làm thay đổi parent DN. Hai thay đổi có thể được yêu cầu cùng lúc:
+**Renaming an RDN** changes how the entry is named within the same branch. **Moving** changes the parent DN. Both changes can be requested at the same time:
 
-| Thao tác | DN trước | DN sau |
+| Operation | DN before | DN after |
 |---|---|---|
-| Đổi RDN | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan.nguyen,ou=people,dc=example,dc=org` |
-| Di chuyển | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan,ou=alumni,dc=example,dc=org` |
-| Đổi RDN và di chuyển | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan.nguyen,ou=alumni,dc=example,dc=org` |
+| Rename RDN | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan.nguyen,ou=people,dc=example,dc=org` |
+| Move | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan,ou=alumni,dc=example,dc=org` |
+| Rename RDN and move | `uid=lan,ou=people,dc=example,dc=org` | `uid=lan.nguyen,ou=alumni,dc=example,dc=org` |
 
-Đổi tên thuộc tính hiển thị, chẳng hạn `displayName`, là một **Modify** thông thường nếu thuộc tính đó không tham gia RDN. Ngược lại, đổi giá trị `uid` đang dùng trong `uid=lan` phải xem xét **ModifyDN**, để DN và thuộc tính đặt tên không trở nên không nhất quán.
+Changing a display attribute, such as `displayName`, is a regular **Modify** if that attribute is not part of the RDN. Conversely, changing the `uid` value used in `uid=lan` requires considering **ModifyDN**, so that the DN and the naming attribute do not become inconsistent.
 
-## 2. LDAP ModifyDN hoạt động như thế nào?
+## 2. How Does LDAP ModifyDN Work?
 
-Ở mức giao thức, thao tác cần dùng là **Modify DN** (thường được gọi `ModifyDN` hoặc `ModifyRDN`). Yêu cầu có các thành phần quan trọng:
+At the protocol level, the operation to use is **Modify DN** (commonly referred to as `ModifyDN` or `ModifyRDN`). The request has the following key components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `entry` | DN hiện tại của entry cần sửa tên/vị trí | `uid=lan,ou=people,dc=example,dc=org` |
-| `newRDN` | RDN mới bắt buộc trong yêu cầu | `uid=lan.nguyen` |
-| `deleteOldRDN` | Có xóa giá trị thuộc tính tạo RDN cũ hay giữ lại | `TRUE` / `FALSE` |
-| `newSuperior` | DN của entry cha mới, nếu chuyển nhánh | `ou=alumni,dc=example,dc=org` |
+| `entry` | Current DN of the entry whose name/position is being modified | `uid=lan,ou=people,dc=example,dc=org` |
+| `newRDN` | New RDN required in the request | `uid=lan.nguyen` |
+| `deleteOldRDN` | Whether to delete the old RDN attribute value or keep it | `TRUE` / `FALSE` |
+| `newSuperior` | DN of the new parent entry, if moving branches | `ou=alumni,dc=example,dc=org` |
 
-Khi chỉ đổi RDN, `newSuperior` không được cung cấp và parent DN được giữ nguyên. Khi chỉ di chuyển, `newRDN` vẫn xuất hiện nhưng có thể giữ cùng giá trị với RDN hiện tại.
+When only renaming the RDN, `newSuperior` is not provided and the parent DN is preserved. When only moving, `newRDN` still appears but can keep the same value as the current RDN.
 
-**Điểm dễ nhầm về `deleteOldRDN`:** đây là quyết định giữ hay loại bỏ **giá trị thuộc tính tạo RDN cũ trong entry**, không phải xóa entry cũ hay quyết định có đổi DN hay không.
+**Common misconception about `deleteOldRDN`:** this determines whether to keep or remove **the old RDN attribute value in the entry**, not whether to delete the old entry or whether to change the DN.
 
-Ví dụ từ `uid=lan` sang `uid=lan.nguyen`:
+For example, from `uid=lan` to `uid=lan.nguyen`:
 
-- Với `deleteOldRDN=TRUE`, server có thể loại `uid: lan` và thêm/giữ `uid: lan.nguyen` theo quy tắc LDAP.
-- Với `deleteOldRDN=FALSE`, server giữ giá trị `uid: lan`; thuộc tính `uid` có thể có thêm `lan.nguyen` nếu schema cho phép nhiều giá trị.
-- Với thuộc tính đặt tên dạng một giá trị hoặc ràng buộc chặt hơn, kết quả có thể bị từ chối nếu không hợp lệ theo schema.
+- With `deleteOldRDN=TRUE`, the server may remove `uid: lan` and add/keep `uid: lan.nguyen` according to LDAP rules.
+- With `deleteOldRDN=FALSE`, the server retains the `uid: lan` value; the `uid` attribute may additionally hold `lan.nguyen` if the schema allows multiple values.
+- For single-valued naming attributes or stricter constraints, the result may be rejected if it violates the schema.
 
-Ở tầng Spring LDAP, `LdapTemplate.rename(oldDn, newDn)` truyền ý định đổi DN cho tầng JNDI/provider. API này không có tham số `deleteOldRDN` trực tiếp; nếu nghiệp vụ cần kiểm soát chính xác cách giữ/xóa giá trị RDN, hãy xem khả năng cấu hình của JNDI provider và kiểm chứng bằng thử nghiệm với server thật. Không dựa vào giả định rằng mọi server xử lý cờ này giống nhau.
+At the Spring LDAP layer, `LdapTemplate.rename(oldDn, newDn)` passes the DN change intent to the JNDI/provider layer. This API does not have a direct `deleteOldRDN` parameter; if business logic requires precise control over retaining/deleting RDN values, check the JNDI provider's configuration capabilities and verify by testing against a real server. Do not rely on the assumption that all servers handle this flag identically.
 
-### Minh họa trong LDIF
+### LDIF Illustration
 
-Đổi RDN, vẫn nằm trong `ou=people`:
+Renaming the RDN while remaining under `ou=people`:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -83,7 +83,7 @@ newrdn: uid=lan.nguyen
 deleteoldrdn: 1
 ~~~
 
-Di chuyển entry vừa đổi tên sang `ou=alumni`:
+Moving the newly renamed entry to `ou=alumni`:
 
 ~~~ldif
 dn: uid=lan.nguyen,ou=people,dc=example,dc=org
@@ -93,25 +93,25 @@ deleteoldrdn: 1
 newsuperior: ou=alumni,dc=example,dc=org
 ~~~
 
-Đây là các **change record** LDIF minh họa yêu cầu đổi tên/di chuyển, không phải định nghĩa entry mới. `modrdn` và `moddn` đều biểu diễn loại thay đổi liên quan đến ModifyDN; `newsuperior` xác định cha mới khi có chuyển nhánh.
+These are LDIF **change records** illustrating rename/move requests, not new entry definitions. Both `modrdn` and `moddn` represent change types related to ModifyDN; `newsuperior` specifies the new parent when moving branches.
 
-## 3. Các điều kiện phải kiểm tra trước khi rename
+## 3. Preconditions to Check Before Renaming
 
-Trước khi gửi ModifyDN, hãy xem xét:
+Before sending ModifyDN, check the following:
 
-1. **Entry nguồn tồn tại:** DN cũ phải xác định đúng một entry có thể truy cập.
-2. **Parent đích tồn tại:** ví dụ `ou=alumni,dc=example,dc=org` phải là một entry hợp lệ và có thể chứa entry được chuyển đến.
-3. **DN đích không xung đột:** thường không thể chuyển thành một DN đã được dùng bởi entry khác. Các RDN của các entry con trực tiếp trong cùng parent phải phân biệt.
-4. **RDN mới hợp lệ:** attribute type dùng để đặt tên phải được schema của entry cho phép; việc đổi giá trị không được làm entry vi phạm `MUST` hoặc các ràng buộc schema.
-5. **Quyền truy cập đầy đủ:** tài khoản bind cần các quyền liên quan đến việc đổi tên, sửa thuộc tính đặt tên, xóa/đưa entry ra khỏi nhánh cũ và tạo/đặt entry tại nhánh mới theo mô hình ACL của server.
-6. **Server cho phép di chuyển đó:** không phải mọi directory hỗ trợ di chuyển giữa mọi naming context hoặc backend; một số không cho rename entry đang có con.
-7. **Phụ thuộc khác được xem xét:** nhóm, quản lý hoặc hệ thống ngoài có thể đang lưu DN cũ. Việc đổi DN không tự động bảo đảm các tham chiếu này được cập nhật.
+1. **Source entry exists:** the old DN must identify exactly one accessible entry.
+2. **Target parent exists:** for example, `ou=alumni,dc=example,dc=org` must be a valid entry capable of holding the moved entry.
+3. **Target DN does not conflict:** typically you cannot change to a DN already used by another entry. RDNs of direct child entries under the same parent must be distinct.
+4. **New RDN is valid:** the attribute type used for naming must be allowed by the entry's schema; changing the value must not cause the entry to violate `MUST` or other schema constraints.
+5. **Sufficient access rights:** the bind account needs permissions related to renaming, modifying the naming attribute, removing/moving the entry out of the old branch, and creating/placing the entry in the new branch per the server's ACL model.
+6. **Server allows the move:** not every directory supports moving across all naming contexts or backends; some do not allow renaming entries that have children.
+7. **Other dependencies are considered:** groups, managers, or external systems may be storing the old DN. Changing the DN does not automatically guarantee these references are updated.
 
-**Phân biệt hai kiểu trùng lặp:** nếu một entry có cùng `uid` ở hai nhánh khác nhau, các DN vẫn khác nhau. Schema chuẩn không mặc định áp đặt `uid` duy nhất trên mọi nhánh. Nhưng việc chuyển hai entry đến **cùng DN đích** sẽ xung đột.
+**Distinguishing two types of duplicates:** if an entry has the same `uid` in two different branches, their DNs are still different. Standard schemas do not enforce unique `uid` across all branches by default. However, moving two entries to **the same target DN** will cause a conflict.
 
-### Entry có con và ảnh hưởng đến nhánh con
+### Entries with Children and Subtree Impact
 
-Giả sử cần đổi:
+Suppose you need to change:
 
 ~~~text
 ou=engineering,dc=example,dc=org
@@ -119,7 +119,7 @@ ou=engineering,dc=example,dc=org
 └── uid=binh
 ~~~
 
-thành:
+to:
 
 ~~~text
 ou=product-engineering,dc=example,dc=org
@@ -127,37 +127,37 @@ ou=product-engineering,dc=example,dc=org
 └── uid=binh
 ~~~
 
-Đây có thể là **rename subtree**, kéo theo thay đổi DN của các entry con. Khả năng hỗ trợ, giới hạn và hành vi phụ thuộc directory server, backend, chính sách ACL và quy tắc cây. Không nên coi việc gọi `rename(...)` trên một nhánh có con là an toàn/khả dụng ở mọi LDAP server. Kiểm thử riêng trường hợp này trước khi triển khai.
+This can be a **subtree rename**, which entails changing the DNs of child entries as well. Support, limits, and behavior depend on the directory server, backend, ACL policies, and tree rules. You should not assume calling `rename(...)` on a branch with children is safe or available on every LDAP server. Test this case separately before deploying.
 
-## 4. Spring LDAP: đổi RDN bằng LdapTemplate.rename
+## 4. Spring LDAP: Renaming RDNs with LdapTemplate.rename
 
-**Spring Data LDAP** cung cấp khả năng ánh xạ entry với entity Java và làm việc qua `LdapRepository`. Đối với thao tác đổi DN, Spring LDAP `LdapTemplate` có API riêng:
+**Spring Data LDAP** provides entry mapping to Java entities and operations via `LdapRepository`. For DN change operations, Spring LDAP's `LdapTemplate` provides a dedicated API:
 
 ~~~java
 void rename(Name oldDn, Name newDn);
 ~~~
 
-Có thể dùng tên được biểu diễn bằng chuỗi ở các overload tương ứng, nhưng tạo DN qua `LdapNameBuilder` giúp xử lý escaping của giá trị RDN đúng cách.
+String-based overloads can also be used, but building DNs via `LdapNameBuilder` ensures proper escaping of RDN values.
 
-### Cấu hình base DN
+### Base DN Configuration
 
-Giả sử Spring Boot cấu hình:
+Suppose Spring Boot configures:
 
 ~~~properties
 spring.ldap.urls=ldaps://ldap.example.org:636
 spring.ldap.base=dc=example,dc=org
 ~~~
 
-Khi `ContextSource` đã có base DN `dc=example,dc=org`, các DN truyền cho `LdapTemplate` trong ví dụ sau là **DN tương đối với base đó**:
+When `ContextSource` already has base DN `dc=example,dc=org`, the DNs passed to `LdapTemplate` in the following examples are **DNs relative to that base**:
 
 ~~~text
 uid=lan,ou=people
 uid=lan.nguyen,ou=people
 ~~~
 
-Không tự thêm `dc=example,dc=org` lần nữa vào các DN tương đối, vì có thể khiến server nhận đường dẫn sai. Nếu `ContextSource` không cấu hình base DN, ứng dụng cần sử dụng DN theo phạm vi kết nối thực tế. Cách xử lý DN phải thống nhất giữa cấu hình và mã nguồn.
+Do not manually append `dc=example,dc=org` again to relative DNs, as it may cause the server to receive an incorrect path. If `ContextSource` does not configure a base DN, the application must use DNs matching the actual connection scope. DN handling must be consistent between configuration and source code.
 
-### Ví dụ service đổi RDN
+### RDN Rename Service Example
 
 ~~~java
 import javax.naming.Name;
@@ -189,28 +189,28 @@ public class PersonDnService {
 }
 ~~~
 
-Với lời gọi:
+With the call:
 
 ~~~java
 personDnService.renameUid("lan", "lan.nguyen");
 ~~~
 
-DN tương đối chuyển từ `uid=lan,ou=people` sang `uid=lan.nguyen,ou=people`. Hai DN dùng cùng parent, nên mục đích ở đây chỉ là đổi RDN.
+The relative DN transitions from `uid=lan,ou=people` to `uid=lan.nguyen,ou=people`. Both DNs share the same parent, so the intent here is solely to rename the RDN.
 
-**Điều gì xảy ra với entry?** Server xử lý yêu cầu đổi DN, cập nhật thuộc tính đặt tên theo ngữ nghĩa ModifyDN và kiểm tra các ràng buộc. Entry được định danh tại DN mới nếu thành công. Không cần đọc toàn bộ entry rồi xóa entry cũ và tạo entry mới để mô phỏng thao tác đổi tên.
+**What happens to the entry?** The server processes the DN change request, updates the naming attribute according to ModifyDN semantics, and validates constraints. The entry is identified at the new DN if successful. There is no need to read the entire entry, delete the old entry, and create a new entry to simulate a rename operation.
 
-**Vì sao dùng `LdapNameBuilder`?** Một giá trị mã người dùng có thể chứa dấu phẩy, dấu bằng hoặc ký tự đặc biệt trong cú pháp DN. Nếu nối chuỗi thủ công:
+**Why use `LdapNameBuilder`?** A user ID value might contain commas, equals signs, or special characters in DN syntax. With manual string concatenation:
 
 ~~~java
-// Tránh:
+// Avoid:
 String dn = "uid=" + input + ",ou=people";
 ~~~
 
-người dùng có thể vô tình hoặc cố ý làm DN bị phân tích thành nhiều thành phần. `LdapNameBuilder.add("uid", input)` xây dựng RDN bằng API xử lý escape DN. Đối với truy vấn LDAP filter, cần sử dụng **cơ chế escape filter riêng**; escaping DN và escaping filter là hai quy tắc khác nhau.
+a user could accidentally or intentionally cause the DN to be parsed into multiple components. `LdapNameBuilder.add("uid", input)` constructs the RDN using an API that handles DN escaping. For LDAP filter queries, a **separate filter escaping mechanism** must be used; DN escaping and filter escaping follow different rules.
 
-## 5. Di chuyển entry sang parent khác bằng rename
+## 5. Moving an Entry to Another Parent with rename
 
-Di chuyển trong LDAP là thay đổi DN đích để sử dụng parent mới. Ví dụ chuyển người đã nghỉ việc từ nhánh nhân sự `ou=people` sang `ou=alumni`, giữ nguyên RDN `uid=lan`:
+Moving in LDAP means changing the target DN to use a new parent. For example, moving an offboarded employee from the staff branch `ou=people` to `ou=alumni`, keeping the RDN `uid=lan`:
 
 ~~~java
 import javax.naming.Name;
@@ -255,29 +255,29 @@ public class PersonMoveService {
 }
 ~~~
 
-Hai phương thức minh họa:
+The two methods demonstrate:
 
-- `moveToAlumni("lan")`: thay đổi parent `ou=people` → `ou=alumni`, giữ RDN `uid=lan`.
-- `renameAndMove("lan", "lan.nguyen")`: đổi cả RDN và parent trong một lần gọi `rename`.
+- `moveToAlumni("lan")`: changes parent `ou=people` → `ou=alumni`, keeping RDN `uid=lan`.
+- `renameAndMove("lan", "lan.nguyen")`: changes both RDN and parent in a single `rename` call.
 
-**Giới hạn quan trọng:** việc truyền DN mới có parent khác chỉ thành công khi provider và server hỗ trợ thao tác tương ứng, parent mới hợp lệ và đủ quyền. Di chuyển giữa các naming context, các backend khác nhau hoặc các directory server khác nhau có thể bị từ chối. `rename` không phải API sao chép entry giữa hai máy chủ LDAP.
+**Important limitation:** passing a new DN with a different parent only succeeds when the provider and server support the corresponding operation, the new parent is valid, and permissions are sufficient. Moving across naming contexts, different backends, or different directory servers may be rejected. `rename` is not an API for copying entries between two LDAP servers.
 
-### Sơ đồ luồng thao tác
+### Operation Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng nhận yêu cầu đổi mã / chuyển nhánh"] --> B["Xây dựng oldDn và newDn bằng LdapNameBuilder"]
+    A["Application receives ID change / branch move request"] --> B["Build oldDn and newDn with LdapNameBuilder"]
     B --> C["LdapTemplate.rename(oldDn, newDn)"]
     C --> D["JNDI / LDAP ModifyDN"]
-    D --> E{"Directory server chấp nhận?"}
-    E -->|Có| F["Entry có DN mới"]
-    E -->|Không| G["Trả lỗi LDAP, entry chưa được đổi theo yêu cầu"]
-    F --> H["Đọc lại DN mới và kiểm tra tham chiếu liên quan"]
+    D --> E{"Directory server accepts?"}
+    E -->|Yes| F["Entry has new DN"]
+    E -->|No| G["Return LDAP error; entry not changed as requested"]
+    F --> H["Re-read new DN and verify related references"]
 ~~~
 
-## 6. Ảnh hưởng tới Entity và LdapRepository
+## 6. Impact on Entities and LdapRepository
 
-Trong mô hình đối tượng, DN thường được ánh xạ qua `@Id`:
+In the object model, the DN is typically mapped via `@Id`:
 
 ~~~java
 import javax.naming.Name;
@@ -308,26 +308,26 @@ public class DirectoryPerson {
 }
 ~~~
 
-Sau khi gọi `LdapTemplate.rename(oldDn, newDn)`, cần nhớ:
+After calling `LdapTemplate.rename(oldDn, newDn)`, keep in mind:
 
-1. **DN là danh tính trong directory:** kết quả tìm theo DN cũ có thể không còn entry; cần tìm theo DN mới.
-2. **Đối tượng Java đã tải trước đó không được tự làm mới:** trường `@Id` của object đang nằm trong bộ nhớ có thể vẫn mang DN cũ. Hãy tải lại entry hoặc điều chỉnh trạng thái object theo luồng ứng dụng.
-3. **Repository có base tĩnh có thể không nhìn thấy entry đã chuyển đi:** entity với `@Entry(base = "ou=people")` được thiết kế cho nhánh người dùng đó. Khi entry chuyển sang `ou=alumni`, cần entity/repository hoặc phạm vi truy vấn phù hợp nếu còn muốn thao tác trên entry tại nhánh mới.
-4. **Không xem việc thay `@Id` rồi `repository.save(...)` là cách chuẩn để đổi tên:** `save` phục vụ ghi/thay đổi entity theo mapping; ý định đổi DN cần thao tác rename tường minh để tránh hành vi thêm mới, lỗi tồn tại DN hoặc thay đổi sai entry.
-5. **Tham chiếu DN trong entry khác không mặc định được sửa:** `member` của nhóm hoặc `manager` của người dùng có thể chứa DN cũ. Directory có thể có tính năng tham chiếu tự động, nhưng ứng dụng phải xác minh điều đó.
+1. **DN is the identity in the directory:** searching by the old DN will no longer find the entry; you must look up by the new DN.
+2. **Previously loaded Java objects are not automatically refreshed:** the `@Id` field of an object in memory may still hold the old DN. Reload the entry or update the object state according to the application flow.
+3. **Repositories with a static base may not see the moved entry:** an entity with `@Entry(base = "ou=people")` is designed for that user branch. Once an entry moves to `ou=alumni`, you need an appropriate entity/repository or query scope if you still want to operate on the entry in the new branch.
+4. **Do not treat changing `@Id` and calling `repository.save(...)` as the standard way to rename:** `save` is intended for writing/modifying entity state per mapping; DN change intent requires an explicit rename operation to avoid insert behavior, entry-exists errors, or modifying the wrong entry.
+5. **DN references in other entries are not updated by default:** a group's `member` or a user's `manager` attribute may still contain the old DN. A directory may have automatic referential integrity features, but the application must verify this.
 
-Nếu chức năng cho phép nhiều nhánh, cần xác định rõ repository nào quản lý entry ở nhánh nào. Việc đổi base của `@Entry` hoặc sửa entity Java không tự di chuyển bản ghi trên server.
+If a feature spans multiple branches, clearly define which repository manages entries in which branch. Changing `@Entry` base or modifying the Java entity does not automatically move records on the server.
 
-### Kiểm tra kết quả sau rename
+### Verifying the Result After Rename
 
-Ví dụ đọc lại thuộc tính `uid` tại DN đích:
+Example re-reading the `uid` attribute at the target DN:
 
 ~~~java
 import javax.naming.Name;
 import org.springframework.ldap.core.AttributesMapper;
 import org.springframework.ldap.core.LdapTemplate;
 
-// targetDn được xây dựng trước đó bằng LdapNameBuilder.
+// targetDn built earlier with LdapNameBuilder.
 String uidAtTarget = ldapTemplate.lookup(
         targetDn,
         (AttributesMapper<String>) attrs ->
@@ -335,127 +335,127 @@ String uidAtTarget = ldapTemplate.lookup(
 );
 ~~~
 
-Mẫu này phù hợp khi entry ở DN mới có thuộc tính `uid`. Trong code production, cần xử lý tình huống attribute không được trả về do quyền truy cập hoặc không tồn tại. Nên xác minh cả entry không còn ở DN cũ (nếu không phải thao tác tạo bản sao), đồng thời kiểm tra các giá trị RDN thực tế nếu nghiệp vụ phụ thuộc vào chúng.
+This pattern applies when the entry at the new DN has the `uid` attribute. In production code, handle cases where the attribute is not returned due to access permissions or non-existence. Also verify that the entry no longer exists at the old DN (unless duplicating), and check the actual RDN values if business logic depends on them.
 
-## 7. Rename khác Modify, Delete/Add và thay thế dữ liệu
+## 7. Comparing Rename with Modify, Delete/Add, and Data Replacement
 
-| Cách làm | Dùng khi nào | Hệ quả cần chú ý |
+| Approach | When to use | Consequences to note |
 |---|---|---|
-| `ldapTemplate.rename(oldDn, newDn)` | Đổi RDN, đổi parent hoặc cả hai trong cùng directory, khi server hỗ trợ | Giữ thao tác theo ngữ nghĩa ModifyDN; DN có thể thay đổi đối với mọi tham chiếu |
-| `ldapTemplate.modifyAttributes(...)` | Sửa giá trị thuộc tính không phải mục tiêu đổi DN | Không dùng thay cho ModifyDN để định danh entry sang DN khác |
-| Xóa entry cũ rồi tạo entry mới | Chỉ khi có yêu cầu di chuyển/sao chép dữ liệu đặc thù và không thể dùng ModifyDN | Có nguy cơ mất thuộc tính do server quản lý, quyền, lịch sử, tham chiếu và xảy ra lỗi giữa hai bước |
-| Thay `@Id` trên Java entity rồi `save(...)` | Không nên xem là chiến lược đổi DN | Mapping repository không bảo đảm thực hiện thao tác ModifyDN như dự định |
-| Sao chép qua hai directory server | Cần thiết kế đồng bộ/migration riêng | Một ModifyDN không chuyển được dữ liệu tùy ý qua các server |
+| `ldapTemplate.rename(oldDn, newDn)` | Changing RDN, changing parent, or both within the same directory, when supported by the server | Preserves ModifyDN semantics; DN changes for any external references |
+| `ldapTemplate.modifyAttributes(...)` | Modifying attribute values without the goal of changing the DN | Do not use as a substitute for ModifyDN to relocate an entry to another DN |
+| Delete old entry then create new entry | Only when special data migration/copying is required and ModifyDN cannot be used | Risks losing server-managed attributes, permissions, history, references, and failing mid-way between the two steps |
+| Change `@Id` on Java entity then `save(...)` | Should not be considered a DN change strategy | Repository mapping does not guarantee executing ModifyDN as intended |
+| Copy across two directory servers | Requires a dedicated sync/migration design | A single ModifyDN cannot arbitrarily move data across servers |
 
-**Ví dụ:** nếu nhân viên đổi họ hiển thị nhưng DN vẫn là `uid=lan,ou=people,...`, thường chỉ cần Modify `sn`/`cn`. Nếu hệ thống quyết định tên entry phải là `uid=lan.nguyen`, cần ModifyDN. Trường hợp đổi cả thông tin hồ sơ và DN đòi hỏi định nghĩa thứ tự, xử lý lỗi từng bước và tính nhất quán dữ liệu.
+**Example:** if an employee changes their display surname while the DN remains `uid=lan,ou=people,...`, usually only a Modify on `sn`/`cn` is needed. If the system decides the entry name must become `uid=lan.nguyen`, ModifyDN is required. Cases involving both profile data changes and DN changes require defining ordering, step-by-step error handling, and data consistency.
 
-Một thao tác ModifyDN thành công là một yêu cầu riêng được server xử lý. Chuỗi thao tác `Modify + ModifyDN + cập nhật tham chiếu` không mặc nhiên có transaction nguyên khối trong mọi LDAP directory. Cần thiết kế retry, đối soát và phục hồi khi quy trình gồm nhiều bước.
+A successful ModifyDN operation is a single discrete request processed by the server. A sequence like `Modify + ModifyDN + reference updates` does not inherently form an atomic transaction across all LDAP directories. Retries, reconciliation, and recovery must be designed for multi-step workflows.
 
-## 8. Các lỗi thường gặp và cách chẩn đoán
+## 8. Common Errors and Diagnostics
 
-Server có thể trả về mã kết quả LDAP; Spring LDAP/JNDI chuyển các lỗi đó thành exception trong ứng dụng. Tên exception cụ thể phụ thuộc phiên bản thư viện và lớp chuyển đổi lỗi, vì vậy hãy ghi nhận **mã LDAP và chẩn đoán từ server** khi điều tra.
+The server may return LDAP result codes; Spring LDAP/JNDI translates those errors into application exceptions. Exact exception class names depend on the library version and exception translator, so record the **LDAP result code and server diagnostic message** when investigating.
 
-| Mã LDAP | Tình huống điển hình | Cách xử lý |
+| LDAP Code | Typical scenario | Resolution |
 |---|---|---|
-| `noSuchObject (32)` | DN nguồn hoặc parent cần thiết không tồn tại | Kiểm tra DN tương đối với base và entry cha |
-| `invalidDNSyntax (34)` | DN/RDN sai cú pháp | Dùng `LdapNameBuilder`; kiểm tra escaping |
-| `insufficientAccessRights (50)` | Tài khoản thiếu quyền đổi tên hoặc di chuyển | Kiểm tra ACL ở nguồn, đích và thuộc tính liên quan |
-| `unwillingToPerform (53)` | Server/chính sách từ chối thao tác | Kiểm tra hạn chế backend, subtree, chính sách và log |
-| `namingViolation (64)` | Quy tắc đặt tên hoặc DIT không cho phép DN mới | Xem ràng buộc tên và vị trí entry |
-| `objectClassViolation (65)` | Entry sau khi thay RDN không hợp lệ theo schema | Xem attribute đặt tên, `MUST`/`MAY` |
-| `notAllowedOnNonLeaf (66)` | Server không cho thao tác liên quan entry đang có con | Xác minh hỗ trợ rename subtree và chính sách |
-| `entryAlreadyExists (68)` | DN đích đã có entry | Chọn DN khác hoặc xử lý xung đột |
-| `affectsMultipleDSAs (71)` | Thao tác đụng giới hạn giữa các naming context/DSA | Thiết kế migration riêng hoặc chọn đích hỗ trợ |
+| `noSuchObject (32)` | Source DN or required parent does not exist | Check DN relative to base and parent entries |
+| `invalidDNSyntax (34)` | Malformed DN/RDN syntax | Use `LdapNameBuilder`; check escaping |
+| `insufficientAccessRights (50)` | Account lacks rename or move permissions | Check ACLs on source, target, and related attributes |
+| `unwillingToPerform (53)` | Server/policy rejects the operation | Check backend limits, subtree restrictions, policies, and logs |
+| `namingViolation (64)` | Naming rules or DIT disallow the new DN | Check naming constraints and entry placement |
+| `objectClassViolation (65)` | Entry after RDN change is invalid per schema | Check naming attribute, `MUST`/`MAY` rules |
+| `notAllowedOnNonLeaf (66)` | Server disallows operation on an entry with children | Verify subtree rename support and policy |
+| `entryAlreadyExists (68)` | Target DN already has an entry | Choose a different DN or handle conflict |
+| `affectsMultipleDSAs (71)` | Operation crosses naming context/DSA boundaries | Design a dedicated migration or choose a supported target |
 
-Mã lỗi liệt kê là các khả năng thường gặp, **không phải ánh xạ một–một bắt buộc**. Cùng một tình huống có thể dẫn đến mã khác tùy triển khai directory server.
+The listed error codes are common possibilities, **not a strict one-to-one mapping**. The same situation may yield different codes depending on the directory server implementation.
 
-**Chẩn đoán theo thứ tự thực tế:**
+**Practical diagnostic sequence:**
 
-1. Log DN nguồn và DN đích theo định dạng đã xử lý an toàn, tránh ghi thông tin nhạy cảm không cần thiết.
-2. Xác nhận context base và các DN tương đối.
-3. Kiểm tra sự tồn tại của nguồn, parent đích và đích trùng tên.
-4. Kiểm tra quyền bind và cấu hình schema.
-5. Kiểm tra server có cho ModifyDN với parent mới, entry có con hoặc naming context đang xét không.
-6. Nếu đổi DN thành công nhưng ứng dụng không tìm thấy entry, kiểm tra lại base/scope của repository và bộ nhớ đệm đang giữ DN cũ.
+1. Log source and target DNs in a safely formatted way, avoiding unnecessary sensitive data.
+2. Confirm the context base and relative DNs.
+3. Check the existence of the source, target parent, and potential target name collision.
+4. Check bind permissions and schema configuration.
+5. Check whether the server allows ModifyDN with the new parent, entries with children, or the naming context in question.
+6. If the DN change succeeds but the application cannot find the entry, re-check the repository's base/scope and any caches holding the old DN.
 
-Không nên tự động chuyển sang Delete/Add ngay khi gặp lỗi rename. Cần phân loại nguyên nhân, vì cách này có thể làm mất dữ liệu hoặc tạo trạng thái dở dang.
+Do not automatically fall back to Delete/Add when a rename error occurs. Classify the root cause first, as Delete/Add can cause data loss or leave inconsistent partial state.
 
-## 9. Bảo mật khi đổi tên và di chuyển
+## 9. Security During Rename and Move
 
-Bảo mật rename trong LDAP liên quan cả đường truyền, danh tính gọi API và các giới hạn dữ liệu:
+Securing LDAP renames involves transport security, API caller identity, and data boundaries:
 
-- **Kết nối được bảo vệ:** dùng LDAPS hoặc StartTLS với cấu hình xác thực chứng chỉ đúng; không gửi mật khẩu bind hoặc thông tin nhạy cảm qua kết nối không bảo vệ.
-- **Đặc quyền tối thiểu:** cấp quyền đổi tên/di chuyển đúng nhánh cho service account, không dùng tài khoản quản trị directory cho mọi thao tác ứng dụng.
-- **Kiểm soát đích được phép:** ví dụ tính năng “chuyển nhân sự sang alumni” chỉ cho chuyển giữa các OU đã định nghĩa; không chấp nhận DN đích bất kỳ do người dùng gửi.
-- **Xây dựng DN bằng API:** ghép DN từ giá trị RDN đã được xử lý bằng `LdapNameBuilder`; kiểm tra cấu trúc DN đích thực sự nằm trong nhánh cho phép.
-- **Kiểm soát thay đổi:** log sự kiện đổi DN với chủ thể, thời điểm, DN nguồn/đích và kết quả phù hợp với chính sách bảo mật; không log mật khẩu hoặc bí mật trong thuộc tính.
-- **Tham chiếu và quyền sau di chuyển:** entry chuyển sang OU mới có thể chịu ACL và chính sách khác; cần kiểm tra khả năng đọc/ghi sau khi đổi vị trí.
+- **Protected connections:** use LDAPS or StartTLS with proper certificate validation; never send bind passwords or sensitive data over unprotected connections.
+- **Least privilege:** grant rename/move permissions on the exact required branches to the service account; do not use a directory administrator account for all application operations.
+- **Restrict allowed targets:** for example, a "move employee to alumni" feature should only allow moves between predefined OUs; do not accept arbitrary target DNs supplied by users.
+- **API-based DN construction:** assemble DNs from RDN values processed via `LdapNameBuilder`; validate that the resulting target DN structure actually resides within an allowed branch.
+- **Change auditing:** log DN change events with actor, timestamp, source/target DNs, and outcome per security policy; do not log passwords or secrets inside attributes.
+- **Post-move references and permissions:** an entry moved to a new OU may be subject to different ACLs and policies; verify read/write capabilities after relocation.
 
-Đặc biệt, **escaping DN không thay thế authorization**. Người dùng có thể đưa một giá trị hợp lệ về cú pháp nhưng không được phép đặt entry vào nhánh hoặc tên đó. Cả ứng dụng và server phải thực thi quyền phù hợp.
+In particular, **DN escaping does not replace authorization**. A user may supply a syntactically valid value yet lack permission to place an entry in that branch or under that name. Both the application and the server must enforce proper authorization.
 
-## 10. Kiểm thử tích hợp với directory
+## 10. Integration Testing with a Directory
 
-Bài học cần được kiểm chứng trên directory có **schema, cấu trúc nhánh và chính sách ACL tương đương môi trường triển khai**. Có thể dùng LDAP server phục vụ integration test, nhưng phải bật/đảm bảo kiểm tra schema nếu muốn xác nhận các ràng buộc đó.
+This lesson should be verified against a directory with **schema, branch structure, and ACL policies equivalent to the deployment environment**. An LDAP server for integration tests can be used, provided schema checking is enabled/ensured if you want to validate those constraints.
 
-### Kịch bản gợi ý
+### Recommended Test Scenarios
 
-| Kịch bản | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expected outcome |
 |---|---|---|
-| Đổi RDN thành công | `uid=lan` có sẵn, `uid=lan.nguyen` chưa tồn tại | Entry đọc được bằng DN mới; DN cũ không còn tìm thấy |
-| Di chuyển thành công | Parent `ou=alumni` tồn tại, server cho phép | Entry chuyển từ `ou=people` sang `ou=alumni` |
-| Đổi RDN đồng thời di chuyển | RDN và parent đều thay đổi | Entry đến DN đích mong muốn sau một yêu cầu |
-| DN đích trùng | Đã có entry tại DN đích | Server từ chối, không ghi đè entry đích |
-| Parent đích không tồn tại | `ou=missing` chưa được tạo | Server từ chối thao tác |
-| Thiếu quyền | Bind bằng tài khoản không đủ quyền | Server từ chối, không đổi vị trí entry |
-| Giá trị RDN có ký tự đặc biệt | Ví dụ dấu phẩy, dấu bằng, khoảng trắng | DN được escape và phân tích thành một RDN đúng |
-| Đổi giá trị RDN cũ | Theo dõi các giá trị `uid` sau rename | Xác nhận hành vi giữ/xóa giá trị RDN cũ phù hợp server |
-| Entry đang có con | Rename nhánh có nhiều entry con | Xác nhận server có hỗ trợ và tất cả DN con được xử lý như kỳ vọng |
-| Tham chiếu từ nhóm | `member` trỏ tới DN cũ | Xác nhận quy tắc cập nhật tham chiếu hoặc bước sửa liên quan |
-| Repository có base cố định | Di chuyển khỏi `ou=people` | Xác nhận truy vấn cũ không còn bao phủ entry ở nhánh mới |
+| Successful RDN rename | `uid=lan` exists, `uid=lan.nguyen` does not exist | Entry readable at new DN; old DN no longer found |
+| Successful move | Parent `ou=alumni` exists, server allows move | Entry moves from `ou=people` to `ou=alumni` |
+| Simultaneous RDN rename and move | Both RDN and parent change | Entry reaches target DN after a single request |
+| Duplicate target DN | Entry already exists at target DN | Server rejects without overwriting target entry |
+| Non-existent target parent | `ou=missing` has not been created | Server rejects operation |
+| Insufficient permissions | Bind with under-privileged account | Server rejects; entry position unchanged |
+| RDN value with special characters | E.g., commas, equals signs, spaces | DN is escaped and parsed as a single valid RDN |
+| Old RDN attribute value handling | Inspect `uid` values after rename | Verify retain/delete behavior of old RDN value matches server |
+| Entry with children | Rename branch containing child entries | Verify server support and that all child DNs are handled as expected |
+| Group references | `member` points to old DN | Verify reference update rules or related cleanup steps |
+| Repository with fixed base | Move out of `ou=people` | Verify old query no longer covers the entry in the new branch |
 
-### Quy trình kiểm thử đổi RDN
+### RDN Rename Testing Procedure
 
-1. Tạo nhánh và entry mẫu có schema hợp lệ, ví dụ `inetOrgPerson` với các thuộc tính bắt buộc `cn` và `sn`.
-2. Kiểm tra DN nguồn hiện diện trước khi gọi service.
-3. Gọi `personDnService.renameUid("lan", "lan.nguyen")`.
-4. Dùng `ldapTemplate.lookup(...)` hoặc truy vấn base-scope để đọc entry tại DN mới.
-5. Xác nhận DN cũ không còn định danh entry; kiểm tra `uid` và các thuộc tính nghiệp vụ vẫn đúng.
-6. Dọn dữ liệu test theo DN mới và bảo đảm lần chạy kế tiếp độc lập với kết quả trước đó.
+1. Create branches and a sample entry with a valid schema, e.g., `inetOrgPerson` with required attributes `cn` and `sn`.
+2. Verify the source DN is present before calling the service.
+3. Call `personDnService.renameUid("lan", "lan.nguyen")`.
+4. Use `ldapTemplate.lookup(...)` or a base-scope query to read the entry at the new DN.
+5. Confirm the old DN no longer identifies an entry; verify `uid` and business attributes remain intact.
+6. Clean up test data at the new DN so subsequent test runs remain independent of previous results.
 
-Với trường hợp di chuyển, nên kiểm tra thêm **nhánh nguồn không còn entry**, **nhánh đích có entry** và **tham chiếu từ entry khác** có được điều chỉnh hay không.
+For move cases, additionally verify **the source branch no longer holds the entry**, **the target branch holds the entry**, and whether **references from other entries** are adjusted.
 
-### Kịch bản vận hành nhiều bước
+### Multi-Step Operational Scenario
 
-Giả sử quy trình nghỉ việc vừa di chuyển nhân viên sang `ou=alumni` vừa gỡ khỏi các nhóm:
+Suppose an offboarding workflow both moves the employee to `ou=alumni` and removes them from groups:
 
 ~~~text
-1. Xác minh entry nguồn, parent đích, các group liên quan
-2. Thực hiện ModifyDN
-3. Xác minh entry tại DN mới
-4. Cập nhật thuộc tính member/manager còn trỏ DN cũ nếu cần
-5. Xác minh toàn bộ hệ thống và ghi nhận kết quả
+1. Verify source entry, target parent, and related groups
+2. Execute ModifyDN
+3. Verify entry at new DN
+4. Update member/manager attributes still pointing to old DN if needed
+5. Verify entire system state and record outcome
 ~~~
 
-Đây là quy trình nghiệp vụ gồm nhiều yêu cầu, không tự nhiên là một transaction duy nhất. Cần xác định cách khôi phục/tiếp tục nếu bước 4 thất bại sau khi bước 2 đã thành công. Khi cho phép retry, hãy kiểm tra **trạng thái thực tế của DN nguồn và DN đích trước khi gửi lại** để tránh coi một lần rename thành công trước đó là lỗi dữ liệu.
+This is a business workflow consisting of multiple requests, not naturally a single atomic transaction. Define how to recover or resume if step 4 fails after step 2 has already succeeded. When allowing retries, check **the actual state of the source DN and target DN before re-sending** to avoid treating a previously succeeded rename as a data error.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Với DN `uid=lan,ou=people,dc=example,dc=org`, đâu là RDN và parent DN?
-2. Khi di chuyển từ `ou=people` sang `ou=alumni` nhưng giữ nguyên `uid`, phần nào của DN thay đổi?
-3. Vì sao sửa `@Id` trên entity rồi gọi `save(...)` không phải chiến lược bảo đảm đổi DN?
-4. `deleteOldRDN` ảnh hưởng đến giá trị thuộc tính đặt tên như thế nào?
-5. Vì sao entry vừa di chuyển có thể không còn xuất hiện trong repository với `@Entry(base = "ou=people")`?
-6. Nếu `member` trong một nhóm vẫn tham chiếu DN cũ sau rename, cần kiểm tra tính năng hoặc quy trình nào?
-7. Đâu là khác biệt giữa escape giá trị trong **DN** và escape đầu vào trong **LDAP filter**?
+1. For the DN `uid=lan,ou=people,dc=example,dc=org`, what are the RDN and parent DN?
+2. When moving from `ou=people` to `ou=alumni` while keeping the same `uid`, which part of the DN changes?
+3. Why is editing `@Id` on an entity and calling `save(...)` not a reliable DN change strategy?
+4. How does `deleteOldRDN` affect the naming attribute's values?
+5. Why might a newly moved entry no longer appear in a repository with `@Entry(base = "ou=people")`?
+6. If a group's `member` attribute still references the old DN after a rename, what feature or process needs to be checked?
+7. What is the difference between escaping values in a **DN** and escaping input in an **LDAP filter**?
 
-## 12. Kết luận và tài liệu tham khảo
+## 12. Conclusion and References
 
-**Đổi RDN và di chuyển entry là thay đổi danh tính/vị trí trong cây LDAP.** Thao tác cơ bản là ModifyDN, được Spring LDAP cung cấp ở tầng ứng dụng qua `LdapTemplate.rename(oldDn, newDn)`. Trước khi thực hiện, phải xác minh DN nguồn, parent đích, xung đột DN, schema, ACL và giới hạn của server. Sau khi thực hiện, phải đọc lại entry tại DN mới và kiểm tra các tham chiếu DN liên quan.
+**Renaming RDNs and moving entries are identity/position changes in the LDAP tree.** The underlying operation is ModifyDN, exposed at the application layer in Spring LDAP via `LdapTemplate.rename(oldDn, newDn)`. Before execution, verify the source DN, target parent, DN collisions, schema, ACLs, and server limitations. Afterward, re-read the entry at the new DN and check related DN references.
 
-Tài liệu kỹ thuật để tra cứu thêm:
+Technical references for further reading:
 
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): định nghĩa thao tác ModifyDN, `newrdn`, `deleteoldrdn` và `newSuperior`.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): mô hình DN/RDN, entry, object class và DIT.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cách biểu diễn và escape DN dưới dạng chuỗi.
-- [RFC 2849 — LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849): cú pháp `modrdn`, `moddn` và `newsuperior` trong LDIF change record.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, thao tác LDAP và các tiện ích tạo DN.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): defines the ModifyDN operation, `newrdn`, `deleteoldrdn`, and `newSuperior`.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DN/RDN model, entries, object classes, and DIT.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): string representation and escaping of DNs.
+- [RFC 2849 — LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849): `modrdn`, `moddn`, and `newsuperior` syntax in LDIF change records.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, LDAP operations, and DN builder utilities.

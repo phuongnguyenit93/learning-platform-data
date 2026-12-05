@@ -1,64 +1,64 @@
-# Completion không hoạt động vì runner không dùng JLine
+# Completion Does Not Work Because the Runner Does Not Use JLine
 
-Một ứng dụng Spring Shell có thể khởi động thành công, chạy command bình thường và thậm chí đã khai báo `ValueProvider` hoặc `CompletionProvider`, nhưng nhấn Tab vẫn không hiện gợi ý. Một nguyên nhân thường gặp là ứng dụng đang chạy bằng shell runner không tích hợp JLine.
+A Spring Shell application can start up cleanly, run commands normally, and even have a `ValueProvider` or `CompletionProvider` declared, yet pressing Tab still produces no suggestions. A common cause is that the application is running with a shell runner that does not integrate JLine.
 
-Completion có hai phần riêng:
+Completion consists of two distinct parts:
 
-1. **Nguồn gợi ý:** Spring Shell xác định command, option và các giá trị có thể điền. Phần này dùng command registry, completion resolver hoặc provider.
-2. **Trải nghiệm nhập lệnh:** một line editor nhận phím Tab, phân tích dòng hiện tại, yêu cầu Spring Shell tìm gợi ý rồi hiển thị các proposal. Trong Spring Shell, trải nghiệm Tab tương tác này do shell dựa trên JLine cung cấp.
+1. **Suggestion source:** Spring Shell identifies available commands, options, and fillable values. This part uses the command registry, completion resolver, or providers.
+2. **Input experience:** a line editor intercepts the Tab key, inspects the current line, asks Spring Shell for candidates, and displays proposals. In Spring Shell, this interactive Tab experience is provided by a JLine-backed shell.
 
-Provider chỉ tạo danh sách gợi ý. Nó không tự cài đặt phím Tab hoặc biến một runner non-interactive thành REPL. Vì vậy, hãy kiểm tra runner và dependency trước khi sửa logic của provider.
+A provider only generates the list of candidates. It does not install Tab key handling or turn a non-interactive runner into a REPL. Therefore, inspect the active runner and dependencies before changing provider logic.
 
-## 1. Hiểu đường đi của một lần nhấn Tab
+## 1. Understand the Flow of a Tab Keypress
 
-Khi người dùng gõ `inventory deploy --environment de` rồi nhấn Tab trong một shell tương tác dùng JLine, luồng xử lý khái quát như sau:
+When a user types `inventory deploy --environment de` and presses Tab in a JLine-backed interactive shell, the high-level flow is:
 
 ~~~text
-Người dùng nhấn Tab
+User presses Tab
         |
         v
-JLine line editor nhận phím và dòng hiện tại
+JLine line editor captures key and current line
         |
         v
-Parser xác định vị trí con trỏ và token đang nhập
+Parser determines cursor position and current token
         |
         v
-Spring Shell tra command, option và completion provider
+Spring Shell queries command, options, and completion providers
         |
         v
-Completion proposals được trả về
+Completion proposals are returned
         |
         v
-JLine hiển thị gợi ý hoặc hoàn tất token
+JLine displays suggestions or completes the token
 ~~~
 
-Nếu ứng dụng chỉ chạy command từ tham số tiến trình, đọc script hoặc dùng một console runner không có JLine, luồng nhập lệnh tương tác ở trên không tồn tại. Spring Shell vẫn có thể phân tích và thực thi command, nhưng không có line editor JLine để nhận Tab.
+If the application only runs a command from process arguments, executes a script, or uses a console runner without JLine, the interactive input pipeline above does not exist. Spring Shell can still parse and execute commands, but there is no JLine line editor to handle Tab.
 
-Phân biệt ba khả năng sau:
+Distinguish these three capabilities:
 
-| Khả năng | Chức năng | Có cần JLine interactive runner? |
+| Capability | Function | Requires JLine Interactive Runner? |
 |---|---|---|
-| Command completion trong REPL | Nhấn Tab để gợi ý tên command và option | Có |
-| Completion giá trị option | Gợi ý enum, file, môi trường hoặc giá trị nghiệp vụ khi đang nhập command trong REPL | Có |
-| Completion tại prompt của Bash | Nhấn Tab ở terminal OS trước khi chạy command | Dùng script completion của Bash; không phải JLine REPL |
+| Command completion in REPL | Press Tab to suggest command names and options | Yes |
+| Option value completion | Suggest enums, files, environments, or domain values while typing in REPL | Yes |
+| Completion at Bash prompt | Press Tab in the OS terminal before launching the command | Uses Bash completion script; not the JLine REPL |
 
-Không nên dùng kết quả của một loại completion để kết luận loại còn lại đã hoạt động.
+Do not use the result of one completion mechanism to assume another is working.
 
-## 2. Xác định Spring Shell version và runner đang được dùng
+## 2. Identify the Spring Shell Version and Active Runner
 
-Đầu tiên hãy kiểm tra version thực tế trong runtime. Cấu hình runner của Spring Shell 3.x khác đáng kể so với 4.x.
+First check the actual runtime version. Runner configuration in Spring Shell 3.x differs significantly from 4.x.
 
 ### 2.1. Spring Shell 3.3.x
 
-Spring Shell 3.3 có ba runner:
+Spring Shell 3.3 provides three runners:
 
-- `InteractiveShellRunner`: mở REPL tương tác dựa trên JLine.
-- `NonInteractiveShellRunner`: thực thi command từ tham số tiến trình rồi kết thúc.
-- `ScriptShellRunner`: đọc và thực thi script theo cơ chế script của Spring Shell.
+- `InteractiveShellRunner`: opens an interactive REPL backed by JLine.
+- `NonInteractiveShellRunner`: executes a command from process arguments and exits.
+- `ScriptShellRunner`: reads and executes scripts via Spring Shell's script mechanism.
 
-Thay đổi quan trọng từ 3.3.x là chỉ `NonInteractiveShellRunner` được bật mặc định. Những phiên bản đến 3.2.x bật các runner mặc định rộng hơn. Vì vậy, ứng dụng nâng cấp lên 3.3 có thể vẫn chạy command một lần nhưng không tự mở REPL như trước.
+An important change starting in 3.3.x is that only `NonInteractiveShellRunner` is enabled by default. Versions up to 3.2.x enabled runners more broadly by default. Thus, an application upgraded to 3.3 may still run one-shot commands while no longer opening a REPL automatically.
 
-Để bật REPL, cấu hình:
+To enable the REPL, configure:
 
 ~~~yaml
 spring:
@@ -67,32 +67,32 @@ spring:
       enabled: true
 ~~~
 
-Khi chạy ứng dụng không truyền command làm tham số tiến trình, `InteractiveShellRunner` có thể mở phiên shell để người dùng nhập command và dùng Tab.
+When running the application without passing a command in process arguments, `InteractiveShellRunner` can open a shell session where users enter commands and use Tab completion.
 
-Nếu ứng dụng cần cả REPL và xử lý command/script tự động, hãy bật các runner phù hợp với quy trình triển khai. Không tắt non-interactive mode một cách máy móc nếu pipeline hoặc script đang dựa vào nó.
+If the application needs both a REPL and automated command/script execution, enable the runners appropriate for your deployment workflow. Do not blindly disable non-interactive mode if pipelines or scripts depend on it.
 
-Các thuộc tính runner trong 3.3.x:
+Runner properties in 3.3.x:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| `spring.shell.interactive.enabled` | Bật/tắt `InteractiveShellRunner` |
-| `spring.shell.noninteractive.enabled` | Bật/tắt `NonInteractiveShellRunner` |
-| `spring.shell.script.enabled` | Bật/tắt `ScriptShellRunner` |
+| `spring.shell.interactive.enabled` | Enable/disable `InteractiveShellRunner` |
+| `spring.shell.noninteractive.enabled` | Enable/disable `NonInteractiveShellRunner` |
+| `spring.shell.script.enabled` | Enable/disable `ScriptShellRunner` |
 
-Có thể đặt thuộc tính trong `application.yml`, profile, biến môi trường hoặc tham số cấu hình Spring Boot. Ví dụ dùng biến môi trường:
+Properties can be set in `application.yml`, profiles, environment variables, or Spring Boot launch arguments. Example using an environment variable:
 
 ~~~powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "true"
 java -jar .\inventory-shell.jar
 ~~~
 
-Trên Bash:
+On Bash:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=true java -jar inventory-shell.jar
 ~~~
 
-Nếu chỉ muốn bật cho môi trường phát triển, đặt cấu hình trong profile riêng:
+If you only want it enabled in development, place the setting in a dedicated profile:
 
 ~~~yaml
 # application-dev.yml
@@ -102,25 +102,25 @@ spring:
       enabled: true
 ~~~
 
-Khởi chạy với profile:
+Launch with the profile:
 
 ~~~bash
 java -jar inventory-shell.jar --spring.profiles.active=dev
 ~~~
 
-Khi đã mở REPL, thử `help`, gõ một phần tên command rồi nhấn Tab. Nếu command và option mặc định được gợi ý, runner và JLine đã hoạt động; lúc đó mới kiểm tra provider riêng.
+Once the REPL opens, try `help`, type part of a command name, and press Tab. If built-in commands and options are suggested, the runner and JLine are working; only then should you debug custom providers.
 
 ### 2.2. Spring Shell 4.x
 
-Spring Shell 4 thay đổi cách đóng gói và lựa chọn runner. `spring-shell-core` không còn phụ thuộc JLine. Ba implementation chính là:
+Spring Shell 4 changes packaging and runner selection. `spring-shell-core` no longer depends on JLine. The three primary implementations are:
 
-- `SystemShellRunner`: shell tương tác dựa trên `java.io.Console` của JDK.
-- `JLineShellRunner`: shell tương tác dựa trên JLine.
-- `NonInteractiveShellRunner`: thực thi command hoặc script mà không mở REPL tương tác.
+- `SystemShellRunner`: interactive shell based on JDK's `java.io.Console`.
+- `JLineShellRunner`: interactive shell based on JLine.
+- `NonInteractiveShellRunner`: executes a command or script without opening an interactive REPL.
 
-`SystemShellRunner` có thể đọc command tương tác, nhưng không cung cấp các tính năng JLine như history, Tab completion và rich text formatting. Do đó, việc thấy prompt và gõ command thành công chưa chứng minh ứng dụng đang dùng JLine.
+`SystemShellRunner` can read commands interactively, but it does not provide JLine features such as history, Tab completion, and rich text formatting. Seeing a prompt and typing commands successfully therefore does not prove the application is using JLine.
 
-Trong Spring Boot, cách đơn giản nhất để có cấu hình JLine là dùng Spring Shell starter:
+In Spring Boot, the simplest way to get JLine configuration is to use the Spring Shell starter:
 
 ~~~xml
 <dependency>
@@ -129,7 +129,7 @@ Trong Spring Boot, cách đơn giản nhất để có cấu hình JLine là dù
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 dependencies {
@@ -137,7 +137,7 @@ dependencies {
 }
 ~~~
 
-Spring Shell starter cung cấp cấu hình tương tác dùng JLine. Nếu ứng dụng chỉ dùng các module core riêng, hãy thêm module JLine:
+The Spring Shell starter provides interactive JLine configuration. If the application uses individual core modules directly, add the JLine module:
 
 ~~~xml
 <dependency>
@@ -146,7 +146,7 @@ Spring Shell starter cung cấp cấu hình tương tác dùng JLine. Nếu ứn
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 dependencies {
@@ -154,11 +154,11 @@ dependencies {
 }
 ~~~
 
-Trong ứng dụng không dùng Spring Boot hoặc tự quản lý cấu hình runner, ngoài dependency JLine còn phải đăng ký `JLineShellRunner` làm runner được sử dụng. Chỉ thêm JLine vào classpath nhưng vẫn khởi chạy một runner khác thì Tab completion vẫn không xuất hiện.
+In applications not using Spring Boot or managing runner configuration manually, in addition to the JLine dependency you must register `JLineShellRunner` as the active runner. Simply adding JLine to the classpath while still launching another runner will not enable Tab completion.
 
-Spring Shell 4 yêu cầu nền tảng Spring Boot 4/Spring Framework 7 khi tích hợp theo hướng Spring Boot. Không ghép dependency Spring Shell 4 vào ứng dụng Spring Boot 3 chỉ để lấy JLine; hãy nâng cấp theo hướng dẫn migration tương ứng.
+Spring Shell 4 requires the Spring Boot 4/Spring Framework 7 platform when using Spring Boot integration. Do not mix Spring Shell 4 dependencies into a Spring Boot 3 application just to get JLine; follow the appropriate migration guide to upgrade.
 
-Thuộc tính `spring.shell.interactive.enabled` trong 4.x có mặc định là `true`. Đặt thành `false` sẽ chuyển ứng dụng sang non-interactive mode để chạy command từ tham số tiến trình rồi thoát:
+The `spring.shell.interactive.enabled` property in 4.x defaults to `true`. Setting it to `false` switches the application to non-interactive mode to run commands from process arguments and exit:
 
 ~~~yaml
 spring:
@@ -167,69 +167,69 @@ spring:
       enabled: false
 ~~~
 
-Cấu hình này phù hợp cho job hoặc automation. Nó không phải cách sửa Tab completion trong REPL vì REPL đã bị tắt.
+This setting is appropriate for jobs or automation. It is not a fix for Tab completion inside a REPL because it disables the REPL itself.
 
-### 2.3. So sánh nhanh theo phiên bản
+### 2.3. Quick Comparison by Version
 
-| Nội dung | Spring Shell 3.3.x | Spring Shell 4.x |
+| Aspect | Spring Shell 3.3.x | Spring Shell 4.x |
 |---|---|---|
-| Runner JLine tương tác | `InteractiveShellRunner` | `JLineShellRunner` |
-| Runner console cơ bản | Không có runner tương ứng trong bộ runner 3.3.x | `SystemShellRunner` |
-| Runner không tương tác | `NonInteractiveShellRunner` | `NonInteractiveShellRunner` |
-| Mặc định tương tác | Chỉ non-interactive runner được bật mặc định | Interactive mode được bật mặc định |
-| Cách bật JLine | Bật `spring.shell.interactive.enabled=true` và dùng cấu hình/dependency Spring Shell có JLine | Dùng starter có JLine hoặc thêm `spring-shell-jline` và chọn `JLineShellRunner` |
-| Annotation command | `@ShellComponent`, `@ShellMethod`, `@ShellOption` | `@Command`, `@Option`, `@Argument` |
+| Interactive JLine runner | `InteractiveShellRunner` | `JLineShellRunner` |
+| Basic console runner | No equivalent runner in the 3.3.x runner set | `SystemShellRunner` |
+| Non-interactive runner | `NonInteractiveShellRunner` | `NonInteractiveShellRunner` |
+| Interactive default | Only non-interactive runner enabled by default | Interactive mode enabled by default |
+| How to enable JLine | Enable `spring.shell.interactive.enabled=true` and use Spring Shell configuration/dependencies with JLine | Use the starter with JLine or add `spring-shell-jline` and select `JLineShellRunner` |
+| Command annotations | `@ShellComponent`, `@ShellMethod`, `@ShellOption` | `@Command`, `@Option`, `@Argument` |
 
-Khi chẩn đoán, không sao chép cấu hình runner của 3.x sang 4.x mà không kiểm tra migration guide.
+When troubleshooting, do not copy 3.x runner configuration straight into 4.x without checking the migration guide.
 
-## 3. Kiểm tra dependency có chứa JLine
+## 3. Check Dependencies for JLine
 
-Một dự án có thể khai báo Spring Shell core nhưng thiếu module JLine. Command vẫn đăng ký và chạy được vì command registry không đồng nghĩa với JLine line editor.
+A project can declare Spring Shell core yet omit the JLine module. Commands still register and run because the command registry is independent of the JLine line editor.
 
-Với Maven, xem dependency tree:
+With Maven, inspect the dependency tree:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=org.springframework.shell
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Tìm các artifact phù hợp với version đang dùng:
+Look for artifacts matching your active version:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| `spring-shell-starter` | Starter Spring Shell cho ứng dụng Spring Boot; trong 4.x cung cấp cấu hình JLine tương tác |
-| `spring-shell-core` | API lõi, command model và chức năng không phụ thuộc JLine |
-| `spring-shell-jline` | Tích hợp JLine, line editor và completion tương tác trong 4.x |
-| `spring-shell-core-autoconfigure` | Auto-configuration cho core trong cấu trúc module 4.x |
+| `spring-shell-starter` | Spring Shell starter for Spring Boot apps; in 4.x provides interactive JLine configuration |
+| `spring-shell-core` | Core APIs, command model, and functionality independent of JLine |
+| `spring-shell-jline` | JLine integration, line editor, and interactive completion in 4.x |
+| `spring-shell-core-autoconfigure` | Auto-configuration for core in the 4.x module layout |
 
-Tên và quan hệ phụ thuộc thay đổi theo major version. Hãy dùng BOM hoặc dependency management của đúng Spring Shell release để tránh trộn các module khác version.
+Artifact names and dependency relationships vary across major versions. Use the BOM or dependency management of the matching Spring Shell release to avoid mixing versions across modules.
 
-Nếu dependency tree chỉ có core mà không có JLine, kiểm tra xem ứng dụng có chủ ý dùng `SystemShellRunner` hay không. Nếu mục tiêu là Tab completion trong REPL, thêm JLine và cấu hình runner phù hợp.
+If the dependency tree contains only core without JLine, check whether the application intentionally uses `SystemShellRunner`. If your goal is Tab completion in the REPL, add JLine and configure the appropriate runner.
 
-## 4. Xác nhận ứng dụng đang chạy trong terminal tương tác
+## 4. Confirm the Application Runs in an Interactive Terminal
 
-JLine cần môi trường nhập/xuất terminal phù hợp. Một số cách khởi chạy khiến ứng dụng không có terminal tương tác:
+JLine requires a suitable terminal I/O environment. Several launch methods deprive the application of an interactive terminal:
 
-- Chạy command một lần bằng tham số tiến trình rồi ứng dụng kết thúc.
-- Redirect standard input hoặc output vào file/pipe.
-- Chạy trong môi trường CI không cấp pseudo-terminal.
-- Chạy từ console của IDE không chuyển tiếp đầy đủ phím điều khiển.
-- Khởi động một runner non-interactive hoặc `SystemShellRunner` trong khi mong đợi tính năng JLine.
+- Running a one-shot command via process arguments and exiting.
+- Redirecting standard input or output to files or pipes.
+- Running inside a CI environment that does not allocate a pseudo-terminal.
+- Running from an IDE console that does not forward control keys properly.
+- Launching a non-interactive runner or `SystemShellRunner` while expecting JLine features.
 
-Hãy kiểm tra bằng một terminal thực:
+Verify using a real terminal:
 
-1. Mở PowerShell/Windows Terminal, Bash hoặc terminal tương ứng của hệ điều hành.
-2. Chạy JAR mà không truyền command nghiệp vụ ở cuối lệnh.
-3. Đợi prompt của Spring Shell xuất hiện.
-4. Gõ một phần tên command có sẵn, chẳng hạn `inv`, rồi nhấn Tab.
-5. Thử hoàn tất option sau khi gõ tên command.
+1. Open PowerShell/Windows Terminal, Bash, or your OS's native terminal.
+2. Run the JAR without passing a business command at the end of the line.
+3. Wait for the Spring Shell prompt to appear.
+4. Type part of a known command name, such as `inv`, then press Tab.
+5. Try completing options after typing a command name.
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:>inv<Tab>
@@ -241,31 +241,31 @@ show
 deploy
 ~~~
 
-Kết quả thực tế phụ thuộc các command đã đăng ký. Nếu Tab được chèn như một ký tự tab, bị terminal hiển thị thành ký tự điều khiển hoặc không có phản hồi, kiểm tra runner và terminal trước khi sửa provider.
+Actual output depends on your registered commands. If pressing Tab inserts a literal tab character, renders as a control character, or produces no response, check the runner and terminal before editing providers.
 
-`System.console()` trả về `null` có thể là một dấu hiệu môi trường không có Java Console, nhưng không nên dùng riêng giá trị này để kết luận JLine có hoạt động hay không. JLine có thể tạo terminal qua cơ chế riêng. Cách xác nhận tốt hơn là kiểm tra dependency/runner và thử trực tiếp trong terminal tương tác.
+`System.console()` returning `null` can indicate an environment without a Java Console, but do not rely on that value alone to judge whether JLine works. JLine can construct a terminal through its own mechanisms. A better check is verifying dependencies/runners and testing directly in an interactive terminal.
 
-## 5. Kiểm tra completion mặc định trước khi kiểm tra provider riêng
+## 5. Test Built-in Completion Before Custom Providers
 
-Spring Shell có thể gợi ý tên command và option đã đăng ký mà không cần custom provider. Dùng một số phép thử đơn giản:
+Spring Shell can suggest registered command and option names without any custom provider. Run a few quick checks:
 
-| Nội dung nhập | Kết quả mong đợi |
+| Input | Expected Result |
 |---|---|
-| Một phần tên command | Gợi ý command phù hợp |
-| Tên command và dấu cách | Gợi ý option hoặc đối số tiếp theo nếu có |
-| Một phần tên option | Gợi ý tên option |
-| Giá trị của enum option | Gợi ý giá trị enum nếu kiểu và provider hỗ trợ |
-| Đường dẫn file | Gợi ý file/thư mục nếu dùng file provider |
+| Partial command name | Suggests matching commands |
+| Command name plus space | Suggests available options or next arguments |
+| Partial option name | Suggests option names |
+| Enum option value | Suggests enum values if supported by type and provider |
+| File path | Suggests files/directories when using a file provider |
 
-Nếu tất cả gợi ý mặc định đều không hoạt động, nguyên nhân thường nằm ở runner, JLine, terminal hoặc chế độ tương tác.
+If all built-in suggestions fail, the cause usually lies in the runner, JLine, terminal, or interactive mode.
 
-Nếu gợi ý tên command và option hoạt động nhưng giá trị riêng của một option không xuất hiện, lúc đó hãy kiểm tra custom provider.
+If command and option name suggestions work yet custom values for a specific option do not appear, then investigate the custom provider.
 
-## 6. Kiểm tra ValueProvider trong Spring Shell 3.x
+## 6. Check ValueProvider in Spring Shell 3.x
 
-Trong mô hình annotation của Spring Shell 3.x, `ValueProvider` tạo các giá trị gợi ý cho tham số được đánh dấu bằng `@ShellOption(valueProvider = ...)`.
+In Spring Shell 3.x's annotation model, `ValueProvider` generates candidate values for parameters marked with `@ShellOption(valueProvider = ...)`.
 
-Ví dụ gợi ý môi trường triển khai:
+Example suggesting deployment environments:
 
 ~~~java
 import java.util.List;
@@ -289,7 +289,7 @@ public class EnvironmentValueProvider implements ValueProvider {
 }
 ~~~
 
-Gắn provider vào tham số command:
+Attach the provider to the command parameter:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -308,7 +308,7 @@ public class DeploymentCommands {
 }
 ~~~
 
-Khi JLine REPL hoạt động, thử:
+With the JLine REPL active, test:
 
 ~~~text
 shell:>inventory deploy --environment <Tab>
@@ -317,24 +317,24 @@ staging
 production
 ~~~
 
-Nếu provider có gọi database hoặc API để lấy giá trị, hãy ghi log ở mức debug trong phương thức `complete()` để xác định nó có được gọi hay không. Không ghi password, token hoặc dữ liệu nhạy cảm vào log completion.
+If the provider queries a database or API for values, add debug-level logging inside `complete()` to confirm whether it is invoked. Never log passwords, tokens, or sensitive data in completion logs.
 
-Kiểm tra các điểm sau:
+Check the following:
 
-- Provider có được Spring đăng ký thành bean không?
-- `@ShellOption` có tham chiếu đúng class provider không?
-- Method `complete()` có trả danh sách `CompletionProposal` không?
-- Completion context có đang ở đúng tham số mà provider phụ trách không?
-- Provider có ném exception khi truy vấn dữ liệu không?
-- JLine runner có thực sự được dùng không?
+- Is the provider registered as a Spring bean?
+- Does `@ShellOption` reference the exact provider class?
+- Does `complete()` return a list of `CompletionProposal` items?
+- Is the completion context positioned at the parameter handled by this provider?
+- Does the provider throw an exception when fetching data?
+- Is the JLine runner actually active?
 
-Một provider trả danh sách rỗng không phải lỗi runner. Ngược lại, provider trả danh sách đầy đủ nhưng runner không có JLine thì người dùng vẫn không nhận được trải nghiệm Tab trong REPL.
+A provider returning an empty list is not a runner failure. Conversely, if a provider returns a full list while the runner lacks JLine, users still will not get a Tab experience in the REPL.
 
-## 7. Kiểm tra CompletionProvider trong Spring Shell 4.x
+## 7. Check CompletionProvider in Spring Shell 4.x
 
-Spring Shell 4 gom completion ở cấp command bằng `CompletionProvider`. Định nghĩa provider dưới dạng bean và tham chiếu tên bean từ annotation `@Command`.
+Spring Shell 4 centralizes completion at the command level using `CompletionProvider`. Define the provider as a bean and reference its bean name from `@Command`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -357,7 +357,7 @@ class CompletionConfiguration {
 }
 ~~~
 
-Command dùng provider:
+Command using the provider:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -377,90 +377,90 @@ public class DeploymentCommands {
 }
 ~~~
 
-Đoạn code minh họa API annotation mới của Spring Shell 4. Không dùng `@ShellComponent`, `@ShellMethod` hoặc `@ShellOption` từ mô hình cũ trong ví dụ 4.x vì các annotation legacy đã bị loại bỏ.
+This snippet illustrates Spring Shell 4's new annotation API. Do not use `@ShellComponent`, `@ShellMethod`, or `@ShellOption` from the old model in 4.x code because legacy annotations have been removed.
 
-CompletionProvider chỉ trả về proposal. Ứng dụng vẫn cần runner tương tác dựa trên JLine để người dùng nhấn Tab và nhìn thấy kết quả.
+`CompletionProvider` only returns proposals. The application still needs a JLine-backed interactive runner so users can press Tab and view suggestions.
 
-## 8. Phân biệt Tab completion trong REPL với completion của Bash
+## 8. Distinguish REPL Tab Completion from Bash Completion
 
-Một nguyên nhân gây nhầm lẫn là người dùng đang ở prompt của Bash/PowerShell và mong Spring Shell tự gợi ý command của ứng dụng.
+A common source of confusion is when users sit at a Bash/PowerShell prompt expecting Spring Shell to autocomplete the application's commands there.
 
-Ví dụ hai vị trí khác nhau:
+Example of the two distinct contexts:
 
 ~~~text
-# Tab trong REPL của Spring Shell
+# Tab inside Spring Shell REPL
 shell:>inventory de<Tab>
 deploy
 
-# Tab tại prompt của Bash để hoàn tất lệnh chạy JAR
+# Tab at Bash prompt to complete JAR launch command
 $ java -jar inventory-shell.jar inv<Tab>
 ~~~
 
-Trường hợp đầu là completion bên trong REPL, do JLine xử lý.
+The first case is completion inside the REPL, handled by JLine.
 
-Trường hợp thứ hai là completion của shell hệ điều hành. Spring Shell 3.x có command tích hợp để sinh script Bash:
+The second case is OS shell completion. Spring Shell 3.x includes a built-in command to generate a Bash script:
 
 ~~~text
 shell:>completion bash
 ~~~
 
-Script này cần được nạp vào Bash theo hướng dẫn của command hoặc tài liệu phiên bản tương ứng. Nó cho phép Bash gợi ý lệnh tại prompt OS; nó không làm cho một tiến trình non-interactive tự có JLine REPL.
+This script must be sourced into Bash per the command's instructions or your version's documentation. It enables Bash to suggest commands at the OS prompt; it does not add a JLine REPL to a non-interactive process.
 
-Theo tài liệu Spring Shell 3.3, completion tích hợp ở cấp command line được hỗ trợ cho Bash. Nếu ứng dụng chạy bằng một lệnh một lần hoặc trong script, hãy chọn cơ chế completion của OS shell thay vì cố bật JLine REPL.
+According to Spring Shell 3.3 documentation, built-in command-line completion is supported for Bash. If the application runs as one-shot invocations or in scripts, choose the OS shell completion mechanism instead of trying to force a JLine REPL.
 
-## 9. Chẩn đoán theo triệu chứng
+## 9. Diagnose by Symptom
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| Command chạy một lần rồi tiến trình thoát | `NonInteractiveShellRunner` đang xử lý tham số | Bật interactive runner nếu cần REPL |
-| Spring Shell 3.3 nâng cấp xong không còn prompt như trước | 3.3.x chỉ bật non-interactive runner mặc định | Đặt `spring.shell.interactive.enabled=true` |
-| Có prompt nhưng Tab không gợi ý, history cũng thiếu | Runner không dùng JLine | Dùng `InteractiveShellRunner` ở 3.x hoặc `JLineShellRunner` ở 4.x |
-| Spring Shell 4 có prompt nhưng không có Tab | Đang dùng `SystemShellRunner` | Thêm `spring-shell-jline` hoặc dùng starter có JLine |
-| Provider không được gọi | Chưa gắn đúng provider hoặc completion context không khớp | Kiểm tra annotation, bean và vị trí con trỏ |
-| Provider được gọi nhưng không có gợi ý | Trả danh sách rỗng hoặc lỗi truy vấn | Kiểm tra dữ liệu và exception trong provider |
-| Command và option có gợi ý nhưng giá trị không có | Custom provider cho giá trị chưa được cấu hình đúng | Kiểm tra `ValueProvider`/`CompletionProvider` |
-| Tab hoạt động trong REPL nhưng không hoạt động ở Bash prompt | Đang mong dùng nhầm cơ chế completion | Cài script completion cho OS shell |
-| Hoạt động trong terminal thật nhưng không hoạt động trong IDE | IDE console không chuyển tiếp đầy đủ thao tác terminal | Thử terminal ngoài IDE hoặc cấu hình console tương thích |
-| Chạy được ở local nhưng không ở CI | CI không cấp terminal/pseudo-terminal | Dùng non-interactive command hoặc cấp pseudo-terminal nếu cần kiểm thử REPL |
+| Command runs once and process exits | `NonInteractiveShellRunner` is handling arguments | Enable interactive runner if a REPL is desired |
+| No prompt after upgrading to Spring Shell 3.3 | 3.3.x enables only non-interactive runner by default | Set `spring.shell.interactive.enabled=true` |
+| Prompt appears but Tab suggests nothing and history is missing | Runner does not use JLine | Use `InteractiveShellRunner` in 3.x or `JLineShellRunner` in 4.x |
+| Spring Shell 4 shows prompt without Tab | Using `SystemShellRunner` | Add `spring-shell-jline` or use the starter with JLine |
+| Provider is not invoked | Provider not attached properly or completion context mismatch | Check annotations, beans, and cursor position |
+| Provider is invoked but shows no suggestions | Empty list returned or query error | Check data and exceptions inside the provider |
+| Commands and options complete, but values do not | Custom value provider misconfigured | Check `ValueProvider`/`CompletionProvider` |
+| Tab works in REPL but not at Bash prompt | Expecting the wrong completion mechanism | Install the OS shell completion script |
+| Works in a real terminal but fails in IDE | IDE console does not forward terminal control sequences | Test in an external terminal or configure a compatible console |
+| Works locally but fails in CI | CI does not allocate a terminal/pseudo-terminal | Use non-interactive commands or allocate a PTY if testing REPL |
 
-## 10. Quy trình sửa lỗi có thứ tự
+## 10. Ordered Troubleshooting Workflow
 
-Thực hiện theo thứ tự sau để tránh thay đổi provider khi nguyên nhân nằm ở runner:
+Follow these steps in order to avoid rewriting providers when the root cause is the runner:
 
-1. Xác định version Spring Shell thực tế.
-2. Xem dependency tree và xác nhận module JLine có trong runtime classpath nếu cần Tab completion.
-3. Xác định runner đang được dùng: non-interactive, system console hay JLine interactive.
-4. Với Spring Shell 3.3.x, bật `spring.shell.interactive.enabled=true` cho môi trường cần REPL.
-5. Với Spring Shell 4.x, dùng starter có JLine hoặc thêm `spring-shell-jline` và chọn `JLineShellRunner`.
-6. Chạy ứng dụng từ terminal tương tác, không truyền command một lần nếu mục tiêu là mở REPL.
-7. Thử Tab với tên command và option mặc định.
-8. Chỉ khi completion mặc định hoạt động mới kiểm tra custom `ValueProvider` hoặc `CompletionProvider`.
-9. Nếu muốn completion ở prompt Bash, tạo và nạp script completion của OS shell.
-10. Kiểm thử lại cả chế độ tương tác lẫn non-interactive để bảo đảm job/script hiện có vẫn chạy đúng.
+1. Identify the actual Spring Shell version.
+2. Inspect the dependency tree and verify the JLine module is on the runtime classpath if Tab completion is needed.
+3. Identify the active runner: non-interactive, system console, or JLine interactive.
+4. For Spring Shell 3.3.x, enable `spring.shell.interactive.enabled=true` in environments requiring a REPL.
+5. For Spring Shell 4.x, use the starter with JLine or add `spring-shell-jline` and select `JLineShellRunner`.
+6. Launch the application from an interactive terminal without passing a one-shot command if the goal is opening the REPL.
+7. Test Tab on built-in command names and options.
+8. Only after built-in completion works should you debug custom `ValueProvider` or `CompletionProvider` beans.
+9. If Bash prompt completion is desired, generate and load the OS shell completion script.
+10. Re-test both interactive and non-interactive modes to ensure existing jobs/scripts still work.
 
-## 11. Ma trận kiểm thử sau khi sửa
+## 11. Post-Fix Verification Matrix
 
-Không chỉ kiểm thử bằng cách nhìn thấy prompt. Hãy xác nhận từng chế độ mà ứng dụng hỗ trợ:
+Do not stop testing as soon as you see a prompt. Verify each mode the application supports:
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| REPL tương tác | Chạy JAR không kèm command nghiệp vụ | Prompt xuất hiện và tiếp tục chờ input |
-| Completion command | Gõ một phần tên command rồi Tab | Tên command được gợi ý |
-| Completion option | Gõ một phần option rồi Tab | Option hợp lệ được gợi ý |
-| Completion giá trị | Đặt con trỏ sau option cần provider rồi Tab | Giá trị do provider trả về được hiển thị |
-| History | Chạy một command rồi dùng phím điều hướng history | History hoạt động nếu runner JLine được chọn |
-| Command non-interactive | Truyền command và option qua tham số tiến trình | Command chạy và tiến trình kết thúc |
-| Script | Chạy script theo cơ chế runner của version | Các dòng được thực thi theo thứ tự |
-| Bash completion | Nạp script completion và nhấn Tab ở prompt Bash | Bash gợi ý lệnh theo script |
-| CI không có TTY | Chạy command tự động với input/output redirect | Command không chờ REPL vô hạn |
+| Interactive REPL | Run JAR without a business command | Prompt appears and waits for input |
+| Command completion | Type partial command name and press Tab | Command name is suggested |
+| Option completion | Type partial option name and press Tab | Valid options are suggested |
+| Value completion | Place cursor after an option with a provider and press Tab | Values returned by provider are displayed |
+| History | Run a command then press history navigation keys | History works when JLine runner is selected |
+| Non-interactive command | Pass command and options via process arguments | Command executes and process exits |
+| Script | Run a script using the version's runner mechanism | Lines execute in sequence |
+| Bash completion | Source completion script and press Tab at Bash prompt | Bash suggests commands per the script |
+| Headless CI without TTY | Run automated command with redirected I/O | Command does not hang waiting on REPL |
 
-Kiểm thử command bằng `ShellTestClient` hoặc gọi trực tiếp method có thể xác nhận logic command, nhưng không chứng minh phím Tab của JLine hoạt động. Cần ít nhất một smoke test qua terminal thật hoặc pseudo-terminal cho chức năng tương tác.
+Testing commands via `ShellTestClient` or calling methods directly verifies command logic, but does not prove JLine Tab key handling works. Include at least one smoke test via a real terminal or pseudo-terminal for interactive features.
 
-## 12. Ví dụ cấu hình theo hai mục tiêu
+## 12. Example Configurations for Both Goals
 
-### 12.1. Ứng dụng ưu tiên REPL cho người vận hành
+### 12.1. Application Prioritizing Operator REPL
 
-Với Spring Shell 3.3.x:
+For Spring Shell 3.3.x:
 
 ~~~yaml
 spring:
@@ -471,9 +471,9 @@ spring:
       enabled: true
 ~~~
 
-Đảm bảo dependency starter/JLine phù hợp với version 3.x. Khi chạy không kèm command, người vận hành nhận prompt; khi pipeline truyền command làm tham số, runner non-interactive có thể xử lý theo cấu hình.
+Ensure starter/JLine dependencies match 3.x. When run with no command, operators get the prompt; when a pipeline passes a command as arguments, the non-interactive runner handles it per configuration.
 
-Với Spring Shell 4.x:
+For Spring Shell 4.x:
 
 ~~~groovy
 dependencies {
@@ -481,58 +481,58 @@ dependencies {
 }
 ~~~
 
-Starter cung cấp cấu hình JLine tương tác. Nếu tự ghép các module, thêm `spring-shell-jline` và xác nhận `JLineShellRunner` là runner được đăng ký.
+The starter supplies interactive JLine configuration. If assembling modules manually, add `spring-shell-jline` and confirm `JLineShellRunner` is registered as the runner.
 
-### 12.2. Ứng dụng chỉ chạy automation
+### 12.2. Automation-Only Application
 
-Nếu ứng dụng chỉ được gọi từ CI, cron hoặc script, không cần bật REPL chỉ để lấy completion. Giữ chế độ non-interactive phù hợp với version và gọi command qua tham số tiến trình hoặc script.
+If the application is only invoked from CI, cron, or scripts, do not enable a REPL solely for completion. Keep the non-interactive mode appropriate for your version and pass commands via process arguments or scripts:
 
 ~~~bash
 java -jar inventory-shell.jar inventory report --format csv
 ~~~
 
-Khi đó, completion ở prompt OS cần script dành cho Bash hoặc cơ chế completion riêng của shell hệ điều hành. Không nên để job tự động chờ một prompt tương tác không có người nhập.
+In that setup, completion at the OS prompt requires a Bash script or the OS shell's native completion mechanism. Do not leave automated jobs waiting on an interactive prompt with no human operator.
 
-## 13. Những cách sửa sai thường gặp
+## 13. Common Wrong Fixes
 
-| Cách sửa | Vì sao không giải quyết được nguyên nhân | Cách xử lý đúng |
+| Wrong Fix | Why It Fails to Solve the Root Cause | Right Approach |
 |---|---|---|
-| Viết lại `ValueProvider` nhiều lần | Provider không tạo line editor hoặc phím Tab | Kiểm tra runner JLine trước |
-| Thêm `@Component` cho mọi provider | Bean registration không thay đổi runner đang chạy | Xác nhận provider chỉ sau khi completion mặc định hoạt động |
-| Bật `spring.shell.interactive.enabled=true` trong Spring Shell 4 nhưng thiếu JLine | Có thể chỉ chuyển sang `SystemShellRunner` | Thêm `spring-shell-jline` hoặc dùng starter |
-| Thêm JLine nhưng giữ runner non-interactive | JLine có trên classpath nhưng không được dùng cho REPL | Chọn interactive JLine runner |
-| Tắt non-interactive mode trong mọi môi trường | Có thể làm hỏng job và script đang dùng command arguments | Tách cấu hình theo mục tiêu chạy |
-| Chỉ kiểm thử method command | Không kiểm tra xử lý phím Tab | Thêm smoke test qua terminal/pseudo-terminal |
-| Dùng `completion bash` để sửa Tab trong REPL | Đây là completion ở prompt Bash | Kiểm tra JLine interactive runner |
-| Dùng JLine REPL cho pipeline tự động | Pipeline có thể bị chặn chờ input | Dùng non-interactive runner |
+| Rewriting `ValueProvider` repeatedly | Providers do not supply the line editor or Tab key handler | Check the JLine runner first |
+| Adding `@Component` to every provider | Bean registration does not change which runner is executing | Debug providers only after built-in completion works |
+| Enabling `spring.shell.interactive.enabled=true` in Spring Shell 4 without JLine | May simply activate `SystemShellRunner` | Add `spring-shell-jline` or use the starter |
+| Adding JLine while keeping only non-interactive runner | JLine is on classpath but unused for a REPL | Select the interactive JLine runner |
+| Disabling non-interactive mode across all environments | Breaks jobs and scripts passing command arguments | Split config by execution target |
+| Testing only command methods | Does not test Tab key processing | Add a smoke test via terminal/pseudo-terminal |
+| Using `completion bash` to fix REPL Tab | That generates Bash prompt completion | Check the JLine interactive runner |
+| Using JLine REPL for automated pipelines | Pipelines can block waiting for input | Use the non-interactive runner |
 
-## 14. Checklist trước khi kết luận completion đã được sửa
+## 14. Checklist Before Concluding Completion Is Fixed
 
-- [ ] Đã xác định đúng Spring Shell major/minor version.
-- [ ] Dependency tree có module JLine tương ứng khi cần Tab completion.
-- [ ] Runner thực tế là JLine-based interactive runner.
-- [ ] Với Spring Shell 3.3.x, interactive runner đã được bật.
-- [ ] Với Spring Shell 4.x, không nhầm `SystemShellRunner` với `JLineShellRunner`.
-- [ ] Ứng dụng được chạy trong terminal tương tác.
-- [ ] Completion command và option mặc định hoạt động.
-- [ ] Custom provider là bean và được gắn đúng command/option.
-- [ ] Provider trả về proposal hợp lệ và không phát sinh exception.
-- [ ] Bash completion được cấu hình riêng nếu cần hoàn tất lệnh ở prompt OS.
-- [ ] Non-interactive command và script vẫn hoạt động sau khi thay đổi.
+- [ ] Identified the exact Spring Shell major/minor version.
+- [ ] Dependency tree includes the matching JLine module when Tab completion is required.
+- [ ] Active runner is a JLine-based interactive runner.
+- [ ] For Spring Shell 3.3.x, the interactive runner is enabled.
+- [ ] For Spring Shell 4.x, `SystemShellRunner` is not mistaken for `JLineShellRunner`.
+- [ ] Application is tested in an interactive terminal.
+- [ ] Built-in command and option completion work.
+- [ ] Custom provider is a bean and attached to the right command/option.
+- [ ] Provider returns valid proposals without throwing exceptions.
+- [ ] Bash completion is configured separately if OS-prompt completion is required.
+- [ ] Non-interactive commands and scripts continue to work after changes.
 
-## 15. Tổng kết
+## 15. Summary
 
-Completion không chỉ là một danh sách giá trị do provider tạo ra. Để nhấn Tab và thấy gợi ý trong REPL, ứng dụng phải chạy bằng shell tương tác có line editor JLine.
+Completion is more than a list of values generated by a provider. To press Tab and see suggestions in the REPL, the application must run inside an interactive shell equipped with the JLine line editor.
 
-Với Spring Shell 3.3.x, hãy chú ý thay đổi mặc định runner: chỉ `NonInteractiveShellRunner` được bật mặc định, nên cần bật `spring.shell.interactive.enabled=true` khi muốn REPL. Với Spring Shell 4.x, JLine đã tách khỏi core; dùng Spring Shell starter hoặc thêm `spring-shell-jline` và chọn `JLineShellRunner`. `SystemShellRunner` vẫn có thể nhận command tương tác nhưng không cung cấp Tab completion.
+In Spring Shell 3.3.x, watch for the runner default change: only `NonInteractiveShellRunner` is enabled by default, so enable `spring.shell.interactive.enabled=true` when a REPL is desired. In Spring Shell 4.x, JLine was decoupled from core; use the Spring Shell starter or add `spring-shell-jline` and select `JLineShellRunner`. `SystemShellRunner` can still accept interactive commands, but it does not offer Tab completion.
 
-Sau khi xác nhận runner, dependency và terminal, mới kiểm tra `ValueProvider` hoặc `CompletionProvider`. Nếu mục tiêu là gợi ý command ở prompt Bash, hãy cấu hình script completion của Bash; đó là một cơ chế khác với Tab trong REPL Spring Shell.
+Once the runner, dependencies, and terminal are verified, inspect `ValueProvider` or `CompletionProvider`. If the goal is command suggestions at the Bash prompt, configure Bash completion scripts—that is a separate mechanism from Tab inside the Spring Shell REPL.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) — runner, chế độ tương tác và thuộc tính bật `InteractiveShellRunner`.
-- [Spring Shell 3.3.4 — Completion](https://docs.spring.io/spring-shell/reference/3.3/completion.html) — `CompletionResolver`, `ValueProvider` và Bash completion.
-- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html) — dependency starter và cấu hình interactive runner.
-- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html) — `SystemShellRunner`, `JLineShellRunner`, `NonInteractiveShellRunner`.
-- [Spring Shell 4.0.4 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — completion trong JLine-based shell và custom `CompletionProvider`.
-- [Spring Shell — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — tách JLine khỏi core, module `spring-shell-jline`, runner và command completion model mới.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) — runners, interactive mode, and the property enabling `InteractiveShellRunner`.
+- [Spring Shell 3.3.4 — Completion](https://docs.spring.io/spring-shell/reference/3.3/completion.html) — `CompletionResolver`, `ValueProvider`, and Bash completion.
+- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html) — starter dependencies and interactive runner configuration.
+- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html) — `SystemShellRunner`, `JLineShellRunner`, and `NonInteractiveShellRunner`.
+- [Spring Shell 4.0.4 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — completion in JLine-based shells and custom `CompletionProvider`.
+- [Spring Shell — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — separating JLine from core, the `spring-shell-jline` module, runners, and the new command completion model.

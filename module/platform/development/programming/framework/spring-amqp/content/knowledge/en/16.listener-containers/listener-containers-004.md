@@ -1,26 +1,26 @@
-# SimpleRabbitListenerContainerFactory và DirectRabbitListenerContainerFactory
+# SimpleRabbitListenerContainerFactory and DirectRabbitListenerContainerFactory
 
-Trong Spring AMQP, `@RabbitListener` chỉ mô tả **endpoint nhận message**. Để endpoint thật sự kết nối đến RabbitMQ, đăng ký consumer, nhận delivery, chuyển đổi payload, gọi phương thức xử lý và ACK/NACK, Spring cần một **listener container**. Hai cách tạo container phổ biến là `SimpleRabbitListenerContainerFactory` và `DirectRabbitListenerContainerFactory`. Chúng cùng phục vụ `@RabbitListener` nhưng có mô hình nhận message, cách quản lý luồng và ý nghĩa của concurrency **khác nhau**.
+In Spring AMQP, `@RabbitListener` only describes the **message-receiving endpoint**. For the endpoint to actually connect to RabbitMQ, register consumers, receive deliveries, convert payloads, invoke the handler method, and send ACK/NACK, Spring needs a **listener container**. Two common ways to create containers are `SimpleRabbitListenerContainerFactory` and `DirectRabbitListenerContainerFactory`. Both serve `@RabbitListener`, but they differ in their delivery-receiving model, thread management, and meaning of concurrency.
 
-Bài thuộc chương **Listener container** của module **SPRING_AMQP**. Chúng ta sẽ kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, acknowledgement, retry, dead-letter, quản lý kết nối và quan sát hệ thống để hiểu nên chọn factory nào khi xây dựng một consumer bất đồng bộ đáng tin cậy.
+This article belongs to the **Listener container** chapter of the **SPRING_AMQP** module. We will combine `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, acknowledgements, retries, dead-lettering, connection management, and observability to understand which factory to choose when building a reliable asynchronous consumer.
 
-## 1. Factory, container và listener không phải là một
+## 1. Factory, Container, and Listener Are Not the Same Thing
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `@RabbitListener` | Khai báo **phương thức/lớp** xử lý, queue cần nghe và các tùy chọn endpoint như `id`, `containerFactory`, `concurrency`. |
-| `RabbitListenerContainerFactory<?>` | **Factory** dùng để tạo container từ thông tin endpoint. |
-| `SimpleRabbitListenerContainerFactory` | Tạo `SimpleMessageListenerContainer` (viết tắt **SMLC**). |
-| `DirectRabbitListenerContainerFactory` | Tạo `DirectMessageListenerContainer` (viết tắt **DMLC**). |
-| `RabbitListenerEndpointRegistry` | Quản lý các container được tạo cho annotation listener, cho phép tìm theo `id` để start/stop và quan sát. |
-| `ConnectionFactory` | Cung cấp kết nối/channel đến broker; cả hai loại listener container đều cần Spring AMQP `ConnectionFactory`. |
+| `@RabbitListener` | Declares the handler **method/class**, target queues, and endpoint options such as `id`, `containerFactory`, and `concurrency`. |
+| `RabbitListenerContainerFactory<?>` | **Factory** used to create a container from endpoint metadata. |
+| `SimpleRabbitListenerContainerFactory` | Creates a `SimpleMessageListenerContainer` (**SMLC**). |
+| `DirectRabbitListenerContainerFactory` | Creates a `DirectMessageListenerContainer` (**DMLC**). |
+| `RabbitListenerEndpointRegistry` | Manages containers created for annotation listeners, allowing lookup by `id` to start/stop and inspect them. |
+| `ConnectionFactory` | Provides connections/channels to the broker; both listener container types require a Spring AMQP `ConnectionFactory`. |
 
-Một ứng dụng có thể có **nhiều listener container factory** với chính sách khác nhau: factory xử lý công việc cần throughput cao, factory nhận message phải giới hạn concurrency, hoặc factory kết nối đến broker/vhost khác. Khi dùng nhiều factory, đừng dựa vào việc chọn bean tự động; hãy đặt tên và chỉ rõ `containerFactory` tại endpoint.
+An application can have **multiple listener container factories** with different policies: a factory for high-throughput work, a factory for listeners requiring limited concurrency, or a factory connecting to a different broker/vhost. When using multiple factories, do not rely on automatic bean selection; name them clearly and specify `containerFactory` on the endpoint.
 
 ```mermaid
 flowchart TB
     APP["Spring ApplicationContext"] --> A["@RabbitListener(id, queues, containerFactory)"]
-    A --> F{"Chọn listener factory"}
+    A --> F{"Select listener factory"}
     F -->|"simpleListenerFactory"| SF["SimpleRabbitListenerContainerFactory"]
     F -->|"directListenerFactory"| DF["DirectRabbitListenerContainerFactory"]
     SF --> S["SimpleMessageListenerContainer"]
@@ -30,60 +30,60 @@ flowchart TB
     CF --> MQ["RabbitMQ queue / broker"]
 ```
 
-**Điểm mấu chốt:** `RabbitListenerContainerFactory` là **bean cấu hình**, không phải nơi trực tiếp chạy business logic. Nó tạo một listener container cho từng endpoint; chính container quản lý consumer, channel, luồng, ACK/NACK và lifecycle.
+**Key takeaway:** `RabbitListenerContainerFactory` is a **configuration bean**, not where business logic executes directly. It creates a listener container per endpoint; the container itself manages consumers, channels, threads, ACK/NACK, and lifecycle.
 
-## 2. Khác biệt cốt lõi giữa Simple và Direct
+## 2. Core Differences Between Simple and Direct
 
-| Khía cạnh | Simple (SMLC) | Direct (DMLC) |
+| Aspect | Simple (SMLC) | Direct (DMLC) |
 |---|---|---|
-| Cách chuyển delivery đến listener | Consumer nhận message từ RabbitMQ client rồi **chuyển qua hàng đợi nội bộ** của Spring sang luồng xử lý trong container. | Listener được gọi **trực tiếp hơn từ luồng phân phối delivery của RabbitMQ Java Client**, không có cùng lớp hàng đợi chuyển tiếp như SMLC. |
-| Mô hình thread | Container sử dụng `TaskExecutor` cho các consumer task; có lớp bàn giao message nội bộ. | Dựa nhiều hơn vào thread do RabbitMQ client quản lý cho callback nhận, cùng các tác vụ monitor của container. |
-| Cấu hình concurrency chính | `concurrentConsumers` và `maxConcurrentConsumers`. | `consumersPerQueue`. |
-| `@RabbitListener(concurrency=...)` | Có thể dùng `"2"` hoặc khoảng `"2-5"` để đặt mức min/max. | Dùng **một số nguyên** như `"2"`, nghĩa là số consumer **cho mỗi queue**. |
-| Tự điều chỉnh concurrency | Có cơ chế tăng/giảm consumer giữa min/max theo hoạt động/rảnh. | Không có cùng cơ chế tự scale theo khoảng min/max của SMLC. |
-| Nhiều queue trong một endpoint | Mỗi consumer của container có thể consume từ nhiều queue đã cấu hình. | Số consumer được áp dụng **theo từng queue**. |
-| Batching ACK | Dùng `batchSize` cùng các tham số liên quan trên SMLC; còn phải xem `prefetch` và chế độ transacted. | Có các tham số `messagesPerAck`, `ackTimeout` cho khả năng gom ACK tương ứng. |
-| Thao tác hàng đợi | SMLC có cơ chế consumer task và quản lý subscription riêng. | DMLC quản lý consumer theo queue, có thể thuận tiện khi cần thay đổi tập queue được nghe. |
-| Chọn khi nào? | Cần scale trong phạm vi min/max, cấu hình SMLC quen thuộc, muốn tách việc nhận khỏi luồng callback client. | Cần quản lý consumer-per-queue rõ ràng, ít lớp bàn giao, đặc biệt khi một endpoint nhận nhiều queue. |
+| How deliveries reach the listener | Consumer receives messages from RabbitMQ client and **hands them off via Spring's internal queue** to container processing threads. | Listener is invoked **more directly from the RabbitMQ Java Client's delivery dispatch thread**, without the same handoff queue layer as SMLC. |
+| Threading model | Container uses a `TaskExecutor` for consumer tasks; includes an internal message handoff layer. | Relies more directly on RabbitMQ client-managed threads for receiving callbacks, alongside container monitor tasks. |
+| Primary concurrency settings | `concurrentConsumers` and `maxConcurrentConsumers`. | `consumersPerQueue`. |
+| `@RabbitListener(concurrency=...)` | Accepts `"2"` or a range `"2-5"` to set min/max bounds. | Uses **a single integer** like `"2"`, meaning consumers **per queue**. |
+| Dynamic concurrency adjustment | Has mechanisms to scale consumers up/down between min/max based on activity/idle intervals. | Lacks SMLC's min/max range auto-scaling mechanism. |
+| Multiple queues on one endpoint | Each container consumer can consume from multiple configured queues. | Consumer count applies **per individual queue**. |
+| ACK batching | Uses `batchSize` and related SMLC parameters; also check `prefetch` and transacted mode. | Provides `messagesPerAck` and `ackTimeout` parameters for corresponding ACK batching. |
+| Queue manipulation | SMLC has its own consumer task and subscription management mechanism. | DMLC manages consumers per queue, which can be convenient when modifying the listened queue set. |
+| When to choose? | Need min/max scaling, familiar SMLC settings, want to decouple processing from client callback threads. | Need explicit per-queue consumer management and fewer handoff layers, especially for one endpoint listening to many queues. |
 
-Đừng suy ra “Direct luôn nhanh hơn Simple”. Hiệu năng thực tế còn phụ thuộc độ dài công việc, số queue, throughput, prefetch, ACK, connection/channel, kích thước message, retry và giới hạn CPU/I/O. Nên **đo trong điều kiện tải thực tế** rồi mới thay đổi container type.
+Do not conclude "Direct is always faster than Simple." Actual performance depends on task duration, queue count, throughput, prefetch, ACKs, connections/channels, message size, retries, and CPU/I/O limits. Always **measure under representative workload** before switching container types.
 
-### 2.1. Luồng xử lý của SimpleMessageListenerContainer
+### 2.1. Processing Flow of SimpleMessageListenerContainer
 
 ```mermaid
 flowchart LR
     MQ["RabbitMQ"] --> CH["AMQP consumer / Channel"]
-    CH --> X["Hàng đợi bàn giao nội bộ<br/>trong Spring"]
+    CH --> X["Internal handoff queue<br/>in Spring"]
     X --> T["Consumer task<br/>TaskExecutor"]
     T --> L["@RabbitListener method"]
-    L -->|"ACK/NACK qua container"| CH
+    L -->|"ACK/NACK via container"| CH
 ```
 
-SMLC nhận delivery, chuyển qua tầng bàn giao nội bộ rồi consumer task gọi listener. Cấu trúc này tạo một ranh giới giữa thread nhận callback của RabbitMQ Java Client và thread thực hiện business logic. SMLC có các tham số như `receiveTimeout`, `batchSize`, `concurrentConsumers`, `maxConcurrentConsumers` và các khoảng thời gian tăng/giảm consumer.
+SMLC receives a delivery, passes it through the internal handoff layer, and a consumer task invokes the listener. This structure creates a boundary between the RabbitMQ Java Client's callback thread and the thread running business logic. SMLC provides settings such as `receiveTimeout`, `batchSize`, `concurrentConsumers`, `maxConcurrentConsumers`, and consumer scale-up/scale-down intervals.
 
-### 2.2. Luồng xử lý của DirectMessageListenerContainer
+### 2.2. Processing Flow of DirectMessageListenerContainer
 
 ```mermaid
 flowchart LR
     MQ["RabbitMQ"] --> CH["AMQP consumer / Channel"]
     CH --> T["RabbitMQ client dispatch thread"]
     T --> L["@RabbitListener method"]
-    L -->|"ACK/NACK qua container"| CH
+    L -->|"ACK/NACK via container"| CH
 ```
 
-DMLC gọi listener gần đường callback trực tiếp hơn, giảm một lớp hàng đợi và bàn giao thread. Vì callback xử lý có thể dùng tài nguyên executor của RabbitMQ client, **không nên chặn lâu hoặc làm công việc rất nặng ngay trong callback khi chưa có thiết kế phù hợp**. Với tác vụ CPU/IO kéo dài, cần kiểm tra số thread/consumer, giới hạn downstream và chính sách xử lý; đừng nhầm cơ chế delivery trực tiếp với việc xử lý hoàn toàn bất đồng bộ.
+DMLC invokes the listener closer to the direct callback path, eliminating an internal queue and thread handoff layer. Because callback execution can consume RabbitMQ client executor resources, **avoid blocking for long periods or doing heavy work directly in the callback without a proper design**. For long-running CPU/IO work, verify thread/consumer counts, downstream limits, and processing policies; do not mistake direct delivery dispatch for fully asynchronous processing.
 
-## 3. Concurrency: khác biệt dễ cấu hình sai nhất
+## 3. Concurrency: The Difference Most Easily Misconfigured
 
-Giả sử một listener endpoint được cấu hình để nhận từ **hai queue**, `orders.fast.q` và `orders.slow.q`.
+Suppose a listener endpoint is configured to consume from **two queues**, `orders.fast.q` and `orders.slow.q`.
 
-| Cấu hình | Simple container | Direct container |
+| Configuration | Simple container | Direct container |
 |---|---|---|
-| `concurrency="1"` | 1 consumer của container; consumer có thể đăng ký trên cả hai queue. | 1 consumer **mỗi queue** → tổng cộng khoảng 2 consumer. |
-| `concurrency="3"` | 3 consumer của container, mỗi consumer có thể đăng ký trên các queue đang cấu hình. | 3 consumer **mỗi queue** → tổng cộng khoảng 6 consumer. |
-| `concurrency="2-5"` | Có thể tự điều chỉnh từ 2 đến 5 consumer **của container**. | **Không dùng cú pháp khoảng**; Direct dùng số nguyên. |
+| `concurrency="1"` | 1 container consumer; the consumer can subscribe to both queues. | 1 consumer **per queue** → roughly 2 consumers total. |
+| `concurrency="3"` | 3 container consumers; each can subscribe to the configured queues. | 3 consumers **per queue** → roughly 6 consumers total. |
+| `concurrency="2-5"` | Can dynamically scale from 2 to 5 **container** consumers. | **Range syntax not supported**; Direct uses a single integer. |
 
-Số consumer thực tế có thể tạm thời khác dự kiến khi kết nối gián đoạn, queue không khả dụng hoặc quá trình container đang khởi động/phục hồi. Bảng mô tả ý nghĩa cấu hình khi hệ thống hoạt động bình thường.
+Actual consumer counts may temporarily differ from expected values during connection interruptions, missing queues, or container startup/recovery. The table describes configuration semantics during normal operation.
 
 ```mermaid
 flowchart TB
@@ -94,31 +94,31 @@ flowchart TB
         S2 --> QB
     end
     subgraph DIRECT["DMLC: consumersPerQueue=2, queues=qA + qB"]
-        D1["2 consumers cho qA"] --> DA["qA"]
-        D2["2 consumers cho qB"] --> DB["qB"]
+        D1["2 consumers for qA"] --> DA["qA"]
+        D2["2 consumers for qB"] --> DB["qB"]
     end
 ```
 
-Nếu bạn chuyển một endpoint từ SMLC sang DMLC mà giữ nguyên giá trị `concurrency`, **số consumer/channel có thể thay đổi mạnh khi nghe nhiều queue**. Việc tăng consumer không luôn cải thiện throughput: prefetch, database pool, API downstream hoặc tài nguyên broker có thể là điểm nghẽn mới.
+If you switch an endpoint from SMLC to DMLC while keeping the same `concurrency` value, **consumer/channel counts can change drastically when listening to multiple queues**. Adding consumers does not always improve throughput: prefetch, database pools, downstream APIs, or broker resources may become the new bottleneck.
 
-### 3.1. Khi có nhiều replica ứng dụng
+### 3.1. With Multiple Application Replicas
 
-`concurrency=1` chỉ giới hạn số consumer của **endpoint/container trong một tiến trình**, không khóa queue trên toàn hệ thống. Nếu chạy ba replica cùng lắng nghe một queue với SMLC `concurrency=2`, có thể có khoảng sáu consumer cạnh tranh nhận message từ queue đó. Với DMLC `consumersPerQueue=2` trên một queue, ba replica cũng có thể có khoảng sáu consumer.
+`concurrency=1` only limits consumers for the **endpoint/container within one process**—it does not lock the queue system-wide. If three replicas listen to the same queue with SMLC `concurrency=2`, roughly six consumers compete for messages from that queue. With DMLC `consumersPerQueue=2` on one queue, three replicas also yield roughly six consumers.
 
-Để xử lý tuần tự bằng một consumer active trên toàn broker, cần xem **Single Active Consumer** (SAC) tương thích với queue type hoặc thiết kế khác; chỉ giảm concurrency về 1 trong từng replica không tạo ra exclusivity toàn cục.
+To process sequentially with one active consumer across the entire broker, look at **Single Active Consumer** (SAC) compatible with your queue type or an alternative design; merely setting concurrency to 1 per replica does not provide global exclusivity.
 
-## 4. Chuẩn bị Spring Boot và hai queue thử nghiệm
+## 4. Preparing Spring Boot and Two Test Queues
 
-Để học được cả hai container type mà không bị **competing consumers giữa hai ví dụ**, ta tạo hai queue độc lập dùng chung một direct exchange:
+To study both container types without **competing consumers between the two examples**, we create two independent queues sharing one direct exchange:
 
-- `training.simple.q` dành cho `SimpleMessageListenerContainer`.
-- `training.direct.q` dành cho `DirectMessageListenerContainer`.
+- `training.simple.q` for `SimpleMessageListenerContainer`.
+- `training.direct.q` for `DirectMessageListenerContainer`.
 
-Publisher gửi với routing key tương ứng; broker chỉ định tuyến đến queue có binding khớp. Đây là ví dụ cấu trúc tối thiểu, không phải ý rằng SMLC/DMLC bắt buộc phải nghe các queue khác nhau trong hệ thống thật.
+The publisher sends with the corresponding routing key; the broker routes only to the queue with a matching binding. This is a minimal structural example, not a rule that SMLC/DMLC must consume from separate queues in real systems.
 
-### 4.1. Dependency và kết nối
+### 4.1. Dependencies and Connection
 
-Với ứng dụng **Spring Boot 3.x**, dependency Maven thông dụng là:
+In a **Spring Boot 3.x** application, the standard Maven dependency is:
 
 ```xml
 <dependency>
@@ -127,10 +127,10 @@ Với ứng dụng **Spring Boot 3.x**, dependency Maven thông dụng là:
 </dependency>
 ```
 
-Với **Spring Boot 4.x**, dùng starter RabbitMQ AMQP 0-9-1 tương ứng của phiên bản đó (`spring-boot-starter-rabbitmq`). Chú ý khác biệt với starter cho AMQP 1.0, không dùng nhầm giao thức trong bài về `RabbitTemplate` và `@RabbitListener`.
+In **Spring Boot 4.x**, use that version's RabbitMQ AMQP 0-9-1 starter (`spring-boot-starter-rabbitmq`). Note the distinction from the AMQP 1.0 starter so you do not pick the wrong protocol in a lesson about `RabbitTemplate` and `@RabbitListener`.
 
 ```yaml
-# application.yml — cấu hình broker cho môi trường học tập
+# application.yml — broker configuration for learning environment
 spring:
   rabbitmq:
     host: localhost
@@ -140,9 +140,9 @@ spring:
     virtual-host: /
 ```
 
-RabbitMQ mặc định giới hạn tài khoản `guest` truy cập từ loopback; môi trường thật phải dùng tài khoản được cấp quyền phù hợp, secrets và TLS khi cần.
+By default, RabbitMQ restricts the `guest` account to loopback connections; real environments must use properly permissioned accounts, secrets, and TLS where required.
 
-### 4.2. Khai báo exchange, queue và binding
+### 4.2. Declaring the Exchange, Queues, and Bindings
 
 ```java
 package com.example.training;
@@ -196,11 +196,11 @@ public class TrainingTopology {
 }
 ```
 
-Hai bean `Queue` có cùng kiểu nên dùng `@Qualifier` khi inject vào phương thức tạo `Binding`. `RabbitAdmin` có thể tự khai báo các bean này khi ứng dụng kết nối broker, nhưng **tạo bean Java không chứng minh broker đã có topology**. Nếu exchange hoặc queue cùng tên đã tồn tại với thuộc tính khác, RabbitMQ có thể đóng channel vì lỗi `PRECONDITION_FAILED`. Chỉ thực hành trên namespace/vhost riêng hoặc dữ liệu không quan trọng.
+Both `Queue` beans share the same type, so use `@Qualifier` when injecting them into `Binding` factory methods. `RabbitAdmin` can automatically declare these beans when the app connects to the broker, but **creating Java beans does not prove the broker already has the topology**. If an exchange or queue with the same name already exists with different attributes, RabbitMQ may close the channel with `PRECONDITION_FAILED`. Practice only on an isolated namespace/vhost or non-critical data.
 
-## 5. Cấu hình SimpleRabbitListenerContainerFactory
+## 5. Configuring SimpleRabbitListenerContainerFactory
 
-`SimpleRabbitListenerContainerFactory` tạo `SimpleMessageListenerContainer`. Ta đặt số consumer ban đầu là 2, tối đa 4, prefetch là 20 và ACK tự động ở **cấp container Spring**:
+`SimpleRabbitListenerContainerFactory` creates `SimpleMessageListenerContainer`. We set initial consumers to 2, max to 4, prefetch to 20, and automatic ACK at the **Spring container level**:
 
 ```java
 package com.example.training;
@@ -231,19 +231,19 @@ public class SimpleListenerConfig {
 }
 ```
 
-**Giải thích cấu hình:**
+**Configuration breakdown:**
 
-| Lệnh | Ý nghĩa |
+| Call | Meaning |
 |---|---|
-| `setConcurrentConsumers(2)` | Khởi tạo số consumer nền tảng là 2. |
-| `setMaxConcurrentConsumers(4)` | Cho phép SMLC tăng lên tối đa 4 khi điều kiện hoạt động thỏa tiêu chí scaling. |
-| `setPrefetchCount(20)` | Đề nghị broker cho consumer nhận trước tối đa khoảng 20 delivery chưa ACK (phụ thuộc cấu hình, batching và semantics của broker). |
-| `setAcknowledgeMode(AUTO)` | Spring container ACK khi listener hoàn tất thành công, hoặc xử lý reject/NACK khi có lỗi. **Không phải** `autoAck=true` của broker. |
-| `setDefaultRequeueRejected(false)` | Với lỗi bị container reject theo cơ chế mặc định, không yêu cầu broker requeue; nếu queue có DLX, message có thể được dead-letter. |
+| `setConcurrentConsumers(2)` | Initializes baseline consumer count to 2. |
+| `setMaxConcurrentConsumers(4)` | Allows SMLC to scale up to 4 when activity meets scaling criteria. |
+| `setPrefetchCount(20)` | Requests the broker to push up to roughly 20 unacked deliveries ahead per consumer (subject to config, batching, and broker semantics). |
+| `setAcknowledgeMode(AUTO)` | Spring container ACKs when the listener finishes normally, or handles reject/NACK on error. **Not** broker `autoAck=true`. |
+| `setDefaultRequeueRejected(false)` | For errors rejected along the container's default path, do not ask the broker to requeue; if the queue has a DLX, the message can be dead-lettered. |
 
-SMLC có thể tự tăng/giảm consumer khi hoạt động ổn định qua những chu kỳ active/idle theo các tham số như `consecutiveActiveTrigger`, `consecutiveIdleTrigger`, `startConsumerMinInterval` và `stopConsumerMinInterval`. Vì vậy, **không bảo đảm** ngay lập tức có 4 consumer chỉ bởi có backlog. Điều chỉnh các trigger cần dựa trên đo lường, vì quá nhạy có thể làm số consumer dao động liên tục.
+SMLC can scale consumers up/down when activity persists over active/idle intervals governed by parameters such as `consecutiveActiveTrigger`, `consecutiveIdleTrigger`, `startConsumerMinInterval`, and `stopConsumerMinInterval`. Thus, **there is no guarantee** of immediately having 4 consumers simply because a backlog appears. Trigger tuning should be measurement-driven, because overly sensitive settings can cause consumer counts to oscillate constantly.
 
-### 5.1. @RabbitListener chọn Simple factory
+### 5.1. @RabbitListener Selecting the Simple Factory
 
 ```java
 package com.example.training;
@@ -263,16 +263,16 @@ public class SimpleJobConsumer {
         System.out.printf(
                 "[SIMPLE] thread=%s payload=%s%n",
                 Thread.currentThread().getName(), payload);
-        // Ví dụ: xử lý nghiệp vụ, chỉ kết thúc khi đã commit thành công.
+        // Example: execute business logic, returning only after successful commit.
     }
 }
 ```
 
-`concurrency="2-4"` trên endpoint là **cấu hình ghi đè** mức min/max tương ứng lấy từ factory trong ví dụ. Nếu không đặt `concurrency`, endpoint dùng mặc định từ `simpleListenerFactory`. Mỗi endpoint được tạo từ factory có container riêng, nên thay đổi concurrency của một endpoint **không tự đổi** các endpoint khác.
+`concurrency="2-4"` on the endpoint is an **override configuration** matching the min/max levels from the factory in this example. If `concurrency` is omitted, the endpoint inherits defaults from `simpleListenerFactory`. Each endpoint created from a factory has its own container, so changing one endpoint's concurrency **does not automatically change** other endpoints.
 
-## 6. Cấu hình DirectRabbitListenerContainerFactory
+## 6. Configuring DirectRabbitListenerContainerFactory
 
-`DirectRabbitListenerContainerFactory` tạo `DirectMessageListenerContainer`. Thay vì `concurrentConsumers` và `maxConcurrentConsumers`, nó dùng `consumersPerQueue`:
+`DirectRabbitListenerContainerFactory` creates `DirectMessageListenerContainer`. Instead of `concurrentConsumers` and `maxConcurrentConsumers`, it uses `consumersPerQueue`:
 
 ```java
 package com.example.training;
@@ -302,9 +302,9 @@ public class DirectListenerConfig {
 }
 ```
 
-Trong ví dụ, `setConsumersPerQueue(2)` nghĩa là mỗi queue mà endpoint nghe sẽ có **2 consumer** khi hệ thống ổn định. Nếu endpoint được cấu hình nghe ba queue thì tổng số consumer có thể vào khoảng sáu, **không phải chỉ hai**. DMLC không có cơ chế tự scale bằng chuỗi min–max kiểu `"2-4"` của SMLC.
+In this example, `setConsumersPerQueue(2)` means each queue listened to by the endpoint gets **2 consumers** when steady. If the endpoint listens to three queues, total consumers will be around six, **not just two**. DMLC does not support SMLC's `"2-4"` min–max auto-scaling string.
 
-### 6.1. @RabbitListener chọn Direct factory
+### 6.1. @RabbitListener Selecting the Direct Factory
 
 ```java
 package com.example.training;
@@ -328,11 +328,11 @@ public class DirectJobConsumer {
 }
 ```
 
-Với Direct container, `concurrency="2"` thiết lập **2 consumer cho queue này**. Nếu bạn thêm queue vào cùng endpoint, số consumer tăng theo số queue. Không dùng `concurrency="2-4"` cho Direct: chuỗi khoảng min–max là cú pháp của Simple container.
+With a Direct container, `concurrency="2"` configures **2 consumers for this queue**. Adding queues to the same endpoint multiplies the consumer count by the number of queues. Do not pass `concurrency="2-4"` to Direct: min–max range strings belong to Simple container syntax.
 
-### 6.2. Publisher dùng chung RabbitTemplate
+### 6.2. Shared Publisher Using RabbitTemplate
 
-`RabbitTemplate` **không cần biết** consumer dùng Simple hay Direct container. Nó gửi vào exchange với routing key; broker đưa message vào queue phù hợp, rồi listener container nhận:
+`RabbitTemplate` **does not need to know** whether the consumer uses a Simple or Direct container. It publishes to an exchange with a routing key; the broker routes the message into the matching queue, and the listener container receives it:
 
 ```java
 package com.example.training;
@@ -364,7 +364,7 @@ public class TrainingPublisher {
 }
 ```
 
-Sơ đồ thực tế khi chạy hai listener:
+Actual flow when running both listeners:
 
 ```mermaid
 flowchart TB
@@ -377,13 +377,13 @@ flowchart TB
     D --> B2["Business logic"]
 ```
 
-Hai queue khác nhau giúp dễ quan sát rằng **không có cạnh tranh nhận message giữa hai ví dụ**. Nếu cả hai annotation cùng nghe một queue, broker có thể phân phối delivery giữa hai nhóm consumer; đó không phải phép so sánh độc lập của hai container type.
+Two distinct queues make it easy to observe that **there is no competition for messages between the two examples**. If both annotations listened to the same queue, the broker would distribute deliveries across both consumer groups—not an independent comparison of the two container types.
 
-## 7. Chọn container mặc định bằng Spring Boot properties
+## 7. Selecting the Default Container via Spring Boot Properties
 
-Nếu ứng dụng không cần đăng ký **cả hai factory** như ví dụ trước, Spring Boot cho phép chọn loại listener container mặc định bằng property. Với cách này, `@RabbitListener` có thể **không cần** khai báo `containerFactory`, miễn ứng dụng đang dùng factory mặc định do Boot tạo.
+If an application does not need to register **both factories** as in the prior example, Spring Boot lets you select the default listener container type via properties. With this approach, `@RabbitListener` can **omit** `containerFactory`, provided the application uses the Boot-created default factory.
 
-### 7.1. Cấu hình Simple làm mặc định
+### 7.1. Configuring Simple as the Default
 
 ```yaml
 spring:
@@ -398,9 +398,9 @@ spring:
         default-requeue-rejected: false
 ```
 
-Trong đa số cấu hình Spring Boot quen thuộc, Simple là kiểu listener container mặc định. `type: simple` được ghi rõ để người học không phụ thuộc vào giá trị ngầm. `concurrency: 2` và `max-concurrency: 4` là khoảng tự điều chỉnh của SMLC, không phải hai mức ACK.
+In most familiar Spring Boot setups, Simple is the default listener container type. `type: simple` is written explicitly so learners do not rely on implicit defaults. `concurrency: 2` and `max-concurrency: 4` define SMLC's scaling bounds, not two ACK levels.
 
-### 7.2. Cấu hình Direct làm mặc định
+### 7.2. Configuring Direct as the Default
 
 ```yaml
 spring:
@@ -414,47 +414,47 @@ spring:
         default-requeue-rejected: false
 ```
 
-Với Direct, `consumers-per-queue: 2` nghĩa là **hai consumer cho mỗi queue** mà một endpoint nghe. Một listener khai báo ba queue có thể tạo sáu consumer. Không chép thuộc tính `max-concurrency` của Simple sang Direct với kỳ vọng Direct tự scale theo khoảng.
+With Direct, `consumers-per-queue: 2` means **two consumers per queue** listened to by an endpoint. A listener declaring three queues can create six consumers. Do not copy Simple's `max-concurrency` property to Direct expecting Direct to auto-scale across a range.
 
-**Quy tắc chọn cách cấu hình:** một ứng dụng dùng **chỉ một loại container** có thể ưu tiên Boot properties. Nếu các listener khác nhau cần chiến lược khác nhau, đăng ký **các factory có tên riêng** như phần 5–6 rồi gắn `containerFactory` vào từng endpoint. Các property `spring.rabbitmq.listener.simple.*` / `direct.*` không nhất thiết tự động áp dụng cho **mọi factory tự tạo thủ công**; với bean thủ công, cần đặt các tham số tương ứng hoặc sử dụng cơ chế configurer của Boot đúng phiên bản.
+**Rule for choosing configuration style:** an application using **only one container type** can prefer Boot properties. When different listeners need different strategies, register **named factories** as in sections 5–6 and attach `containerFactory` to each endpoint. The `spring.rabbitmq.listener.simple.*` / `direct.*` properties do not automatically apply to **every manually constructed factory**; for manual beans, set the corresponding parameters or use the appropriate Boot configurer for your version.
 
-## 8. Prefetch, ACK và batching: quan trọng hơn tên container
+## 8. Prefetch, ACK, and Batching: More Important Than the Container Name
 
-Hai loại container đều dùng RabbitMQ **consumer acknowledgement**. Việc chọn Simple hoặc Direct **không tự bật** retry, dead-letter hoặc exactly-once processing. Mỗi delivery còn phụ thuộc ack mode, prefetch, error handler và loại queue.
+Both container types use RabbitMQ **consumer acknowledgements**. Choosing Simple or Direct **does not automatically enable** retry, dead-lettering, or exactly-once processing. Every delivery still depends on ACK mode, prefetch, error handlers, and queue type.
 
-### 8.1. Prefetch và message chưa ACK
+### 8.1. Prefetch and Unacknowledged Messages
 
-`prefetchCount` giới hạn số delivery chưa ACK mà broker có thể cấp trước cho một consumer (với cách RabbitMQ áp dụng QoS trong phạm vi consumer). Ví dụ một consumer có prefetch 20 có thể nhận tối đa khoảng 20 message chờ xử lý/ACK; điều này giúp tận dụng throughput nhưng cũng tăng số message đang được giữ bởi consumer.
+`prefetchCount` limits how many unacknowledged deliveries the broker can dispatch ahead to a consumer (under how RabbitMQ applies per-consumer QoS). For instance, a consumer with prefetch 20 can receive up to around 20 messages awaiting processing/ACK; this helps throughput utilization, but also increases how many messages are held by the consumer.
 
-| Giá trị tương đối | Lợi ích | Đánh đổi |
+| Relative value | Benefit | Trade-off |
 |---|---|---|
-| Prefetch thấp (ví dụ 1) | Ít message đang unacked; dễ kiểm soát khi xử lý chậm hoặc cần giảm ảnh hưởng requeue. | Có thể không tận dụng tối đa throughput khi xử lý nhanh hoặc network latency cao. |
-| Prefetch trung bình (ví dụ 10–50) | Tận dụng pipeline tốt hơn cho nhiều workload. | Có thể tăng unacked, cần cân bằng concurrency và memory. |
-| Prefetch rất cao | Tăng số delivery có thể gửi trước. | Rủi ro giữ nhiều message ở consumer, mất cân bằng với consumer khác và áp lực bộ nhớ. |
+| Low prefetch (e.g., 1) | Fewer unacked messages; easier control when processing is slow or reducing requeue blast radius. | May underutilize throughput when processing is fast or network latency is high. |
+| Moderate prefetch (e.g., 10–50) | Better pipelining for many workloads. | Can increase unacked count; requires balancing concurrency and memory. |
+| Very high prefetch | Increases how many deliveries can be sent ahead. | Risk of hoarding messages on one consumer, unfairness across consumers, and memory pressure. |
 
-**Không có một con số prefetch tối ưu cho mọi hệ thống.** Nếu handler cần vài giây để gọi API ngoài, tăng prefetch từ 20 lên 500 không khiến API xử lý nhanh hơn; nó có thể làm tăng backlog unacked và thời gian chuyển giao sau lỗi.
+**There is no single optimal prefetch value for every system.** If a handler takes several seconds to call an external API, raising prefetch from 20 to 500 will not make the API faster; it only increases unacked backlog and recovery handoff times on failure.
 
-### 8.2. AUTO, MANUAL và NONE
+### 8.2. AUTO, MANUAL, and NONE
 
-| `AcknowledgeMode` | Ý nghĩa trong listener container |
+| `AcknowledgeMode` | Meaning in listener container |
 |---|---|
-| `AUTO` | **Spring container** ACK khi listener xử lý thành công; trên lỗi, container xử lý reject/NACK theo cấu hình. Đây **không phải** RabbitMQ autoAck/noAck. |
-| `MANUAL` | Code handler chủ động gọi `Channel.basicAck(...)` hoặc `basicNack(...)`/`basicReject(...)` trên **channel nhận**. |
-| `NONE` | Chế độ không đợi consumer ACK (broker auto-ack); message được xem là đã nhận khi broker giao, có nguy cơ mất nếu consumer lỗi trước khi xử lý xong. |
+| `AUTO` | **Spring container** ACKs when the listener succeeds; on error, the container handles reject/NACK per config. This is **not** RabbitMQ autoAck/noAck. |
+| `MANUAL` | Handler code explicitly calls `Channel.basicAck(...)` or `basicNack(...)`/`basicReject(...)` on the **receiving channel**. |
+| `NONE` | Mode that does not wait for consumer ACK (broker auto-ack); messages are considered acknowledged on delivery, risking loss if the consumer fails mid-processing. |
 
-Với `AcknowledgeMode.AUTO`, các exception không được xử lý có thể khiến container **requeue message** theo chính sách mặc định. Nếu lỗi vĩnh viễn lặp lại, điều này có thể tạo vòng lặp nhận → lỗi → requeue gây tải lớn. `setDefaultRequeueRejected(false)` làm container từ chối mà **không requeue** trong đường xử lý tương ứng; message chỉ đi DLQ nếu queue có cấu hình dead-letter exchange/binding phù hợp, nếu không có thể bị loại.
+With `AcknowledgeMode.AUTO`, unhandled exceptions can make the container **requeue messages** under default policy. If a permanent error repeats, this can create a heavy receive → fail → requeue loop. `setDefaultRequeueRejected(false)` makes the container reject **without requeue** on the corresponding path; messages go to a DLQ only if the queue has matching dead-letter exchange/binding configuration, otherwise they may be dropped.
 
-### 8.3. Gom ACK và batch processing không hoàn toàn giống nhau
+### 8.3. ACK Batching and Batch Processing Are Not Identical
 
-Với Simple, các tham số như `batchSize` có thể ảnh hưởng số message được xử lý/gom trước ACK (trong các chế độ có hỗ trợ), còn các tùy chọn consumer-side batching có thể gom nhiều delivery thành danh sách truyền cho batch listener khi được cấu hình rõ.
+With Simple, parameters like `batchSize` can affect how many messages are processed/grouped before ACK (in supported modes), while consumer-side batching options can collect multiple deliveries into a list passed to a batch listener when explicitly configured.
 
-Với Direct, các tham số như `messagesPerAck` và `ackTimeout` cung cấp cơ chế gom ACK theo số message hoặc thời gian trong cấu hình được hỗ trợ. Chúng **không** mặc nhiên biến chữ ký `@RabbitListener(String)` thành batch listener nhận `List<String>`.
+With Direct, parameters like `messagesPerAck` and `ackTimeout` provide ACK batching by message count or time in supported configurations. They **do not** implicitly convert a `@RabbitListener(String)` signature into a batch listener receiving `List<String>`.
 
-**Không trộn lẫn ba ý:** (1) broker prefetch bao nhiêu delivery, (2) container gom bao nhiêu ACK, (3) phương thức handler có nhận payload theo batch hay không. Mỗi ý có API, điều kiện và rủi ro khác nhau; transaction channel và manual ACK làm thay đổi hành vi. Nếu nghiệp vụ đòi ACK sau từng transaction DB, ưu tiên độ rõ ràng trước tối ưu gom ACK.
+**Do not conflate three distinct concepts:** (1) how many deliveries the broker prefetches, (2) how many ACKs the container batches, (3) whether the handler method receives payloads as a batch. Each has distinct APIs, conditions, and risks; transacted channels and manual ACK change behavior. If business logic requires ACKing after each DB transaction, prioritize clarity over ACK-batching optimization.
 
-### 8.4. Manual ACK hoạt động với cả hai loại container
+### 8.4. Manual ACK Works with Both Container Types
 
-Ví dụ dưới đây là **phương án thay thế** listener `directJobs` của phần 6, không đăng ký cùng lúc trên `training.direct.q` nếu muốn kiểm thử độc lập:
+The example below is an **alternative** to the `directJobs` listener in section 6; do not register both simultaneously on `training.direct.q` if you want to test independently:
 
 ```java
 package com.example.training;
@@ -482,12 +482,12 @@ public class ManualDirectConsumer {
         try {
             validateAndCommit(payload);
         } catch (IllegalArgumentException permanentFailure) {
-            // Lỗi dữ liệu không thể xử lý: không requeue.
+            // Unprocessable data error: do not requeue.
             channel.basicReject(deliveryTag, false);
             return;
         }
 
-        // Sau khi xử lý/commit nghiệp vụ thành công.
+        // After business processing/commit succeeds.
         channel.basicAck(deliveryTag, false);
     }
 
@@ -495,49 +495,49 @@ public class ManualDirectConsumer {
         if (payload.isBlank()) {
             throw new IllegalArgumentException("Empty payload");
         }
-        // Ứng dụng thật thực hiện giao dịch DB/idempotency tại đây.
+        // Real applications perform DB transactions/idempotency here.
     }
 }
 ```
 
-Trong ví dụ, `ackMode="MANUAL"` trên annotation yêu cầu endpoint dùng manual ACK, kể cả khi factory đang có mặc định AUTO. `basicAck(deliveryTag, false)` xác nhận **một delivery trên chính channel này**. `deliveryTag` không phải ID message toàn hệ thống; không dùng tag lưu trong DB để ACK sau restart.
+In this example, `ackMode="MANUAL"` on the annotation tells the endpoint to use manual ACK even when the factory defaults to AUTO. `basicAck(deliveryTag, false)` acknowledges **one delivery on this exact channel**. `deliveryTag` is not a system-wide message ID; never persist tags in a DB to ACK after a restart.
 
-Đoạn code chỉ phân loại lỗi dữ liệu đơn giản, **không phải** error handler đầy đủ cho production. Các lỗi tạm thời, lỗi I/O khi ACK, exception trước khi vào method, hoặc connection đứt cần chính sách riêng. Nếu DB đã commit nhưng ACK bị mất, broker có thể giao lại message; đó là lý do consumer cần **idempotency** theo `eventId`.
+The snippet only classifies simple data errors and is **not** a complete production error handler. Transient errors, I/O errors during ACK, exceptions before entering the method, or connection drops need dedicated policies. If the DB committed but the ACK was lost, the broker can redeliver the message; that is why consumers need **idempotency** keyed by `eventId`.
 
-## 9. Retry và dead-letter: container không tự tạo độ tin cậy
+## 9. Retry and Dead-Lettering: Containers Do Not Create Reliability by Themselves
 
-Giả sử handler xử lý một `order.created` bị lỗi do database timeout. Hai loại container đều có thể áp dụng listener error handler, retry interceptor, ACK/NACK, requeue hoặc dead-letter tùy cấu hình. **Tên Simple/Direct không tự quyết định** rằng lỗi phải retry hay phải chuyển DLQ.
+Suppose a handler processing `order.created` fails due to a database timeout. Both container types can apply listener error handlers, retry interceptors, ACK/NACK, requeue, or dead-lettering depending on configuration. **The Simple/Direct name does not automatically decide** whether errors retry or go to a DLQ.
 
 ```mermaid
 flowchart TB
-    MQ["Work queue"] --> C["SMLC hoặc DMLC"]
+    MQ["Work queue"] --> C["SMLC or DMLC"]
     C --> L["Business handler"]
-    L -->|"Thành công"| ACK["ACK"]
-    L -->|"Lỗi tạm thời"| R["Retry có giới hạn / backoff"]
-    R -->|"Khôi phục"| ACK
-    R -->|"Hết lượt thử"| N["NACK/Reject requeue=false"]
-    L -->|"Lỗi dữ liệu vĩnh viễn"| N
-    N --> DLX["DLX nếu được cấu hình"]
+    L -->|"Success"| ACK["ACK"]
+    L -->|"Transient error"| R["Bounded retry / backoff"]
+    R -->|"Recovered"| ACK
+    R -->|"Retries exhausted"| N["NACK/Reject requeue=false"]
+    L -->|"Permanent data error"| N
+    N --> DLX["DLX if configured"]
     DLX --> DLQ["Dead-letter queue"]
 ```
 
-Điểm cần xác định trong từng ứng dụng:
+Questions to answer in each application:
 
-1. Retry diễn ra **trong cùng một lần delivery** (interceptor/local retry), hay broker sẽ **requeue/delay rồi redeliver**?
-2. Bao nhiêu lần thử, khoảng backoff và xử lý phân loại lỗi ra sao?
-3. Hết lượt thử thì reject `requeue=false`, phát thông báo lỗi hay dùng DLQ nào?
-4. Message bị redeliver có ID nghiệp vụ ổn định để tránh commit hai lần không?
-5. Mất kết nối trong lúc xử lý thì queue type, ack mode và recovery sẽ ảnh hưởng gì?
+1. Does retry happen **within a single delivery** (interceptor/local retry), or does the broker **requeue/delay and redeliver**?
+2. How many attempts, what backoff intervals, and how are errors classified?
+3. Once retries are exhausted, should it reject with `requeue=false`, emit an alert, or route to which DLQ?
+4. Do redelivered messages have a stable business ID to prevent double commits?
+5. If a connection drops mid-processing, how do queue type, ACK mode, and recovery behave?
 
-Với một queue durable và consumer ACK, **đặt `setDefaultRequeueRejected(false)` mà không cấu hình DLX không phải chiến lược lưu message lỗi**; broker có thể loại bỏ message. Bất kỳ thiết kế nào muốn lưu lại để điều tra phải có topology DLX/DLQ hoặc kho dữ liệu lỗi riêng.
+With a durable queue and consumer ACK, **setting `setDefaultRequeueRejected(false)` without configuring a DLX is not a strategy for retaining failed messages**; the broker may drop them. Any design intended to preserve failures for investigation must include DLX/DLQ topology or a dedicated error store.
 
-## 10. Quản lý vòng đời, kết nối và thay đổi queue
+## 10. Lifecycle Management, Connections, and Queue Changes
 
-Khi ứng dụng khởi động, Spring tạo các listener container từ `@RabbitListener` và factory tương ứng. Container đăng ký consumer trên queue, tạo channel qua Spring `ConnectionFactory` và bắt đầu nhận delivery. Khi broker restart, đường mạng gián đoạn hoặc queue được khôi phục, container cần thực hiện recovery, đăng ký consumer lại và xử lý message có thể được redeliver.
+When the application starts, Spring creates listener containers from `@RabbitListener` and their factories. Containers register consumers on queues, create channels via Spring's `ConnectionFactory`, and begin receiving deliveries. When the broker restarts, the network glitches, or a queue is restored, containers must recover, re-register consumers, and handle possible redeliveries.
 
-### 10.1. Quản lý qua RabbitListenerEndpointRegistry
+### 10.1. Managing via RabbitListenerEndpointRegistry
 
-Với `id="simpleJobs"` hoặc `id="directJobs"` trong ví dụ, có thể lấy container theo ID:
+With `id="simpleJobs"` or `id="directJobs"` in the examples, you can retrieve containers by ID:
 
 ```java
 package com.example.training;
@@ -572,140 +572,140 @@ public class ListenerControl {
 }
 ```
 
-Ví dụ gọi `stop("simpleJobs")` để dừng endpoint Simple, hoặc `start("directJobs")` để khởi động endpoint Direct. Đây là thao tác vận hành ảnh hưởng xử lý message; khi triển khai thật phải có phân quyền, cơ chế điều phối replica và kế hoạch cho các delivery đang xử lý.
+For example, call `stop("simpleJobs")` to stop the Simple endpoint, or `start("directJobs")` to start the Direct endpoint. This is an operational action affecting message processing; in production it requires authorization, multi-replica coordination, and a plan for in-flight deliveries.
 
-**Dừng container không đồng nghĩa xóa queue.** Queue còn tồn tại theo chính sách broker (durable, auto-delete, exclusive, queue type...), và message chờ xử lý có thể tích lũy khi không còn consumer. Khi khởi động lại, một số delivery chưa ACK ở lần kết nối trước có thể được broker giao lại.
+**Stopping a container does not delete the queue.** The queue persists according to broker policies (durable, auto-delete, exclusive, queue type, etc.), and unconsumed messages can accumulate while no consumers exist. Upon restart, deliveries unacknowledged before the prior disconnect may be redelivered by the broker.
 
-### 10.2. Phục hồi khi broker hoặc connection gián đoạn
+### 10.2. Recovery During Broker or Connection Interruptions
 
-Cả SMLC và DMLC đều được Spring AMQP quản lý và có cơ chế khôi phục consumer khi kết nối gặp sự cố. Nhưng **thời điểm restart, cách monitor và chi tiết tái đăng ký có thể khác nhau**. Các tham số như consumer recovery/backoff, thời gian monitor và chính sách queue không tồn tại cần được chọn phù hợp môi trường.
+Both SMLC and DMLC are managed by Spring AMQP and have mechanisms to recover consumers on connection issues. However, **restart timing, monitoring behavior, and re-registration details can differ**. Settings such as consumer recovery/backoff, monitor intervals, and missing-queue policies must fit your environment.
 
-- Nếu queue chưa tồn tại, listener có thể không khởi tạo được hoặc cần retry/recovery tùy container và cấu hình như `missingQueuesFatal`. Đừng coi mọi lỗi queue thiếu là lỗi tạm thời có thể chờ vô hạn.
-- Nếu broker có thể bị khởi động lại, bảo đảm `RabbitAdmin` hoặc hệ thống provisioning tạo lại topology cần thiết. Nếu có nhiều admin/broker/vhost, phải chọn đúng connection factory và admin.
-- Nếu connection bị mất sau khi nghiệp vụ đã commit DB nhưng trước khi ACK, message có thể redeliver khi consumer hồi phục. Simple hay Direct đều **không** tự loại bỏ nguy cơ này.
-- Không chủ động bật lại automatic recovery của native RabbitMQ Java Client trong `CachingConnectionFactory` nếu Spring đang sở hữu việc phục hồi, tránh hai tầng recovery chồng chéo.
+- If a queue does not exist yet, listeners may fail to initialize or require retry/recovery depending on the container and settings like `missingQueuesFatal`. Do not treat every missing-queue error as a transient glitch to wait on forever.
+- If the broker may restart, ensure `RabbitAdmin` or provisioning tooling recreates required topology. With multiple admins/brokers/vhosts, bind to the right connection factory and admin.
+- If the connection drops after business logic commits to the DB but before ACK, messages can redeliver when consumers recover. Neither Simple nor Direct **automatically eliminates** this risk.
+- Do not enable native RabbitMQ Java Client automatic recovery inside `CachingConnectionFactory` when Spring owns recovery, to avoid overlapping recovery layers.
 
-### 10.3. Thay đổi queue tại runtime
+### 10.3. Changing Queues at Runtime
 
-Hai container có API để thay đổi danh sách queue nhận, nhưng cách vận hành khác nhau. DMLC quản lý consumer theo từng queue, có thể thuận tiện trong một số tình huống thêm/xóa queue động mà không phải tổ chức lại toàn bộ nhóm consumer; SMLC có mô hình consumer nhận từ tập queue của container và có thể phải hủy/tạo lại các consumer khi thay đổi danh sách.
+Both containers expose APIs to update the list of listened queues, but they operate differently. DMLC manages consumers per queue, which can be convenient when dynamically adding/removing queues without reorganizing the whole consumer group; SMLC uses consumers reading from the container's queue set and may need to cancel/recreate consumers when changing the queue list.
 
-Đối với topology ít thay đổi và được provision bằng migration, **không nên** chọn container type chỉ vì khả năng thêm queue tại runtime. Với hệ thống multi-tenant tạo queue mới liên tục, cần xem thêm giới hạn broker (số queue/channel/connection), chính sách queue lifecycle, khả năng phân quyền và việc đặt nhiều queue lên cùng endpoint.
+For static topologies provisioned via migrations, **do not** pick a container type solely for runtime queue modification. For multi-tenant systems creating queues continuously, also consider broker limits (queue/channel/connection counts), queue lifecycle policies, permissions, and placing many queues on one endpoint.
 
-## 11. Chọn Simple hay Direct theo yêu cầu thực tế
+## 11. Choosing Simple or Direct Based on Real Requirements
 
-Không có container “đúng nhất” cho mọi bài toán. Nên bắt đầu từ hành vi cần thiết, rồi benchmark:
+There is no single "best" container for every problem. Start from required behavior, then benchmark:
 
-| Bối cảnh | Lựa chọn bắt đầu hợp lý | Lý do |
+| Context | Sensible starting choice | Reason |
 |---|---|---|
-| Ứng dụng Spring Boot nhỏ, một vài queue và yêu cầu ổn định | **Simple** | Cấu hình phổ biến, auto-scaling min/max và mô hình thread dễ quan sát. |
-| Một queue, xử lý message nặng và cần giới hạn số consumer trong biên | **Simple** với `concurrency="m-n"`, đo CPU/DB/IO | Có thể tự điều chỉnh số consumer trong biên nhưng vẫn phải giới hạn tải downstream. |
-| Một endpoint nghe nhiều queue, muốn số consumer **rõ theo từng queue** | **Direct** | `consumersPerQueue` diễn giải trực tiếp thành số consumer mỗi queue. |
-| Muốn giảm lớp bàn giao delivery giữa RabbitMQ client và listener | **Direct** | Cơ chế gọi listener trực tiếp hơn, nhưng phải cân nhắc ảnh hưởng tới executor/client thread. |
-| Cần chế độ batch nhận payload | **Đánh giá cụ thể** Simple/Direct cùng message converter và batch listener | Không thể chọn chỉ từ tên factory; batch-size/ACK và listener signature có điều kiện khác nhau. |
-| Muốn thay đổi danh sách queue động trong cùng endpoint | **Cân nhắc Direct** | Quản lý consumer theo queue có thể thuận tiện, nhưng cần kiểm chứng với phiên bản và topology sử dụng. |
-| Muốn cùng một sự kiện được nhiều nhóm xử lý | **Không giải quyết bằng chọn container** | Cần **nhiều queue** và binding/fanout/topic phù hợp; hai consumer cùng một queue sẽ cạnh tranh delivery. |
-| Cần một consumer active trên toàn cluster, có standby | **Không giải quyết bằng concurrency đơn thuần** | Cần cơ chế Single Active Consumer phù hợp queue type hoặc thiết kế điều phối riêng. |
-| Cần exactly-once nghiệp vụ | **Không container nào tự cung cấp** | Phải dùng event ID, transaction, idempotency, confirms và retry/DLQ. |
+| Small Spring Boot app, a few queues, stability focus | **Simple** | Common configuration, min/max auto-scaling, and easily observable threading model. |
+| One queue, heavy message work needing bounded consumer scaling | **Simple** with `concurrency="m-n"`, measure CPU/DB/IO | Scales consumers within bounds while still requiring downstream load limits. |
+| One endpoint listening to many queues, needing **explicit per-queue** consumer counts | **Direct** | `consumersPerQueue` maps directly to consumers per queue. |
+| Wanting to cut delivery handoff layer between RabbitMQ client and listener | **Direct** | More direct listener invocation, though client executor/thread impact must be weighed. |
+| Needing batch payload reception | **Evaluate specifically** Simple/Direct with message converter and batch listener | Cannot choose by factory name alone; batch-size/ACK and listener signatures have distinct requirements. |
+| Wanting dynamic queue list changes on the same endpoint | **Consider Direct** | Per-queue consumer management can help, but verify with your version and topology. |
+| Wanting one event processed by multiple independent groups | **Not solved by container choice** | Requires **multiple queues** and appropriate bindings/fanout/topic; two consumers on one queue compete for deliveries. |
+| Needing one cluster-wide active consumer with standby | **Not solved by concurrency alone** | Requires Single Active Consumer compatible with queue type or custom coordination. |
+| Needing business-level exactly-once | **No container provides it alone** | Requires event IDs, transactions, idempotency, confirms, and retry/DLQ. |
 
-**Điểm xuất phát thực tế:** nếu chưa có yêu cầu rõ ràng, có thể bắt đầu bằng **Simple** cùng prefetch/concurrency phù hợp, đo tải và lỗi. Chọn **Direct** khi nhu cầu quản lý consumer-per-queue, mô hình thread hoặc benchmark cho thấy lợi thế rõ ràng. Đừng chuyển sang Direct chỉ với giả định “Direct luôn nhanh hơn”.
+**Practical starting point:** when uncertain, start with **Simple** using conservative prefetch/concurrency, then measure load and failures. Choose **Direct** when per-queue consumer management, threading model, or benchmarks demonstrate a clear advantage. Never switch to Direct purely on the assumption that "Direct is always faster."
 
-## 12. Quan sát metrics và đánh giá hiệu năng
+## 12. Observing Metrics and Evaluating Performance
 
-Để so sánh hai factory công bằng, dùng **cùng payload, queue type, broker, prefetch, database/API downstream, acknowledgement và điều kiện mạng**. Khi kiểm tra, không nên chỉ nhìn tổng message/s mà bỏ qua độ trễ, redelivery hoặc message mất.
+To compare the two factories fairly, keep **payloads, queue type, broker, prefetch, downstream database/APIs, acknowledgement settings, and network conditions identical**. When testing, never look only at messages/sec while ignoring latency, redeliveries, or lost messages.
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| `consumer_count` theo queue | Có đúng số consumer kỳ vọng theo cấu hình Simple/Direct không? |
-| `messages_ready` | Message chờ broker giao có tăng nhanh hơn tốc độ xử lý không? |
-| `messages_unacknowledged` | Bao nhiêu delivery đã giao nhưng chưa ACK? Prefetch/concurrency có đang giữ quá nhiều không? |
-| Tốc độ deliver/ack/nack/redelivery | Consumer có xử lý đều và thành công không, hay đang loop retry? |
-| Thời gian xử lý và độ trễ cuối–cuối | Do business logic, DB/API hay container overhead? |
-| Thread count và thread utilization | Simple có đủ worker? Direct có chặn client dispatch thread quá lâu không? |
-| Channel/connection và bộ nhớ broker | Có mở quá nhiều channel theo số queue × consumer × replica không? |
-| DLQ depth, lỗi conversion và exceptions | Những message xử lý thất bại có được giữ lại để điều tra không? |
+| `consumer_count` per queue | Does it match the expected count from Simple/Direct configuration? |
+| `messages_ready` | Are queued messages waiting for delivery growing faster than processing? |
+| `messages_unacknowledged` | How many deliveries are in-flight without ACK? Is prefetch/concurrency holding too many? |
+| Deliver/ack/nack/redelivery rates | Are consumers processing steadily and succeeding, or stuck in retry loops? |
+| Processing duration and end-to-end latency | Driven by business logic, DB/API, or container overhead? |
+| Thread count and thread utilization | Does Simple have enough workers? Does Direct block client dispatch threads too long? |
+| Channels/connections and broker memory | Are too many channels open across queues × consumers × replicas? |
+| DLQ depth, conversion errors, exceptions | Are failed messages safely preserved for investigation? |
 
-Trong RabbitMQ Management UI, xem **Queues → Consumers**, **Ready / Unacked**, và **Connections / Channels** ở đúng virtual host. Có thể dùng lệnh quản trị trên môi trường có quyền:
+In the RabbitMQ Management UI, inspect **Queues → Consumers**, **Ready / Unacked**, and **Connections / Channels** on the right virtual host. You can also run administrative commands in environments with access:
 
 ```bash
 rabbitmqctl -p / list_queues name consumers messages_ready messages_unacknowledged
 rabbitmqctl -p / list_consumers
 ```
 
-Trường CLI và định dạng có thể thay đổi theo phiên bản RabbitMQ; kiểm tra help trên máy quản trị nếu một trường không tồn tại. Khi consumer ACK rất nhanh, `messages_ready=0` không chứng minh queue không nhận message; hãy kết hợp tốc độ delivery/ack và log xử lý.
+CLI fields and formatting may vary by RabbitMQ version; check `--help` on the admin host if a column is missing. When consumers ACK very quickly, `messages_ready=0` does not prove a queue receives no messages; combine delivery/ack rates with processing logs.
 
-### 12.1. Thí nghiệm throughput có kiểm soát
+### 12.1. Controlled Throughput Experiment
 
-Để thử nghiệm đơn giản, dùng các message nhỏ với một phương thức handler chỉ ghi nhận số message đã xử lý thay vì log toàn bộ payload (logging có thể trở thành nút thắt). Chạy lần lượt **chỉ một loại listener** cho một queue, giữ prefetch và business logic giống nhau, rồi so:
+For a simple experiment, use small messages with a handler that only records processed counts rather than logging every payload (logging itself can become a bottleneck). Run **only one listener type** at a time against one queue, keeping prefetch and business logic identical, and compare:
 
-1. Throughput khi một consumer.
-2. Throughput khi tăng hai, bốn consumer.
-3. P95/P99 thời gian từ publish đến hoàn tất xử lý.
-4. Số lượng unacked, redelivery và thread dưới tải.
-5. Hành vi khi broker restart hoặc consumer mất kết nối.
+1. Throughput with one consumer.
+2. Throughput scaling to two and four consumers.
+3. P95/P99 latency from publish to processing completion.
+4. Unacked count, redeliveries, and threads under load.
+5. Behavior during broker restart or consumer disconnect.
 
-Benchmark cần lặp lại nhiều lần trong môi trường cô lập; không dùng kết quả của một lần thử hoặc log `System.out.println` làm kết luận về hiệu năng production.
+Repeat benchmarks multiple times in an isolated environment; never treat a single run or `System.out.println` logging as proof of production performance.
 
-## 13. Troubleshooting: những lỗi cấu hình thường gặp
+## 13. Troubleshooting: Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `No bean named 'directListenerFactory'` hoặc endpoint không khởi động | `@RabbitListener(containerFactory=...)` trỏ đến bean không tồn tại hoặc sai tên. | Đặt tên bean đúng, bảo đảm class `@Configuration` nằm trong component scan và Spring có `ConnectionFactory`. |
-| `concurrency="2-4"` hoạt động ở Simple nhưng lỗi ở Direct | Direct không sử dụng cú pháp min–max của Simple. | Với Direct dùng `concurrency="2"` hoặc `setConsumersPerQueue(2)`. |
-| Số consumer tăng gấp đôi khi chuyển Simple → Direct | Một endpoint nghe hai queue; Direct có 2 consumer **mỗi queue**, Simple có 2 consumer của container. | Tính số queue × consumer/queue × replica; điều chỉnh theo áp lực broker và downstream. |
-| Simple chưa tăng tới `maxConcurrentConsumers` dù backlog có | Cơ chế scaling dựa trên active/idle triggers và khoảng thời gian, không phải điều kiện chỉ có `messages_ready > 0`. | Theo dõi tải thực tế, active/idle, prefetch và các ngưỡng scaling; không ép tăng tùy tiện. |
-| Thông điệp chỉ đến một trong hai `@RabbitListener` | Hai endpoint cùng đọc một queue, trở thành competing consumers. | Nếu cần broadcast, tạo hai queue với binding tương ứng; không đổi container type để giải quyết. |
-| Listener không nhận vì queue thiếu | Queue/binding chưa được tạo, sai vhost hoặc quyền broker không đủ. | Kiểm tra `RabbitAdmin`, tên queue, exchange/binding, virtual host và quyền. |
-| `messages_unacknowledged` liên tục tăng | Manual ACK thiếu đường kết thúc, handler chậm, prefetch quá cao hoặc consumer bị nghẽn. | Kiểm tra xử lý/ACK, thread và transaction; giảm prefetch hoặc concurrency khi cần. |
-| Message lỗi lặp vô hạn, CPU cao | Exception khiến container requeue; không có giới hạn retry hoặc DLQ. | Phân loại lỗi, thiết lập retry có giới hạn, reject/NACK và DLX phù hợp. |
-| Đã đặt `defaultRequeueRejected(false)` nhưng message lỗi “biến mất” | Queue không có DLX/DLQ, broker loại message khi không requeue. | Provision DLX/DLQ và binding hoặc lưu lỗi vào một kho đáng tin. |
-| Direct có throughput thấp hoặc thread bị nghẽn | Handler chặn lâu trên đường client dispatch, executor/downstream không đủ tài nguyên. | Đo thread/executor, DB pool và latency; giới hạn tác vụ, dùng cơ chế bàn giao công việc có kiểm soát khi cần. |
-| Simple có nhiều thread nhưng throughput không tăng | DB/API ngoài là điểm nghẽn, hoặc message/ACK quá nặng. | Đo endpoint downstream, transaction, prefetch, queue type; tăng consumer chỉ sau khi xác định giới hạn. |
-| Consumer dừng/restart dẫn đến xử lý lại | Message đã giao nhưng chưa ACK được broker redeliver. | Dùng `eventId` ổn định, unique constraint và idempotency. |
-| Khai báo exchange/queue lỗi `PRECONDITION_FAILED` | Topology có sẵn với thuộc tính durable/type/arguments khác. | Migration được kiểm soát, không xóa queue production tùy tiện. |
-| Publisher confirm ACK nhưng không listener nào nhận | Message có thể không định tuyến được hoặc consumer không chạy. | Kiểm tra binding, mandatory/returns, queue ready/unacked và consumer count. |
+| `No bean named 'directListenerFactory'` or endpoint fails to start | `@RabbitListener(containerFactory=...)` points to a nonexistent or misspelled bean. | Fix bean name, ensure `@Configuration` is component-scanned and Spring has a `ConnectionFactory`. |
+| `concurrency="2-4"` works on Simple but fails on Direct | Direct does not support Simple's min–max range syntax. | For Direct, use `concurrency="2"` or `setConsumersPerQueue(2)`. |
+| Consumer count doubles when switching Simple → Direct | One endpoint listens to two queues; Direct spawns 2 consumers **per queue**, Simple spawns 2 container consumers. | Calculate queues × consumers/queue × replicas; tune based on broker and downstream pressure. |
+| Simple does not scale up to `maxConcurrentConsumers` despite backlog | Scaling relies on active/idle triggers and intervals, not merely `messages_ready > 0`. | Observe sustained load, active/idle behavior, prefetch, and scaling thresholds; do not force arbitrarily. |
+| Messages go to only one of two `@RabbitListener`s | Both endpoints read the same queue, acting as competing consumers. | For broadcast, create two queues with matching bindings; changing container type will not fix this. |
+| Listener receives nothing due to missing queue | Queue/binding not created, wrong vhost, or insufficient broker permissions. | Inspect `RabbitAdmin`, queue name, exchange/binding, virtual host, and permissions. |
+| `messages_unacknowledged` climbs continuously | Manual ACK missing completion path, slow handler, excessive prefetch, or stalled consumer. | Inspect processing/ACK paths, threads, and transactions; reduce prefetch or concurrency if needed. |
+| Failing messages loop endlessly, high CPU | Exception causes container requeue without retry limit or DLQ. | Classify errors, configure bounded retries, reject/NACK, and DLX properly. |
+| `defaultRequeueRejected(false)` set, yet failed messages "vanish" | Queue lacks DLX/DLQ; broker drops non-requeued messages. | Provision DLX/DLQ and bindings, or persist failures to a reliable error store. |
+| Direct has low throughput or stalled threads | Handler blocks long on client dispatch path; executor/downstream lacks capacity. | Measure threads/executor, DB pool, and latency; bound tasks or offload safely when needed. |
+| Simple has many threads but throughput plateaus | External DB/API is the bottleneck, or messages/ACKs are too heavy. | Measure downstream endpoints, transactions, prefetch, queue type; raise consumers only after locating limits. |
+| Stopping/restarting consumer causes reprocessing | Delivered but unacked messages are redelivered by broker. | Use stable `eventId`s, unique constraints, and idempotency. |
+| Topology declaration fails with `PRECONDITION_FAILED` | Existing topology has different durable/type/arguments attributes. | Perform controlled migration; never delete production queues arbitrarily. |
+| Publisher confirm ACKed, yet no listener receives | Message may be unroutable or consumers are down. | Inspect bindings, mandatory/returns, ready/unacked counts, and consumer count. |
 
-Một quy trình điều tra hiệu quả: **(1) message đã được định tuyến vào queue chưa? → (2) container có đăng ký consumer không? → (3) delivery đã đến handler chưa? → (4) handler/ACK/DLQ diễn ra thế nào?**. Đừng đổi từ Simple sang Direct chỉ để “sửa” một routing key sai hoặc queue không tồn tại.
+An effective investigation sequence: **(1) was the message routed into the queue? → (2) did the container register consumers? → (3) did the delivery reach the handler? → (4) how did handler/ACK/DLQ behave?** Do not switch from Simple to Direct just to "fix" a wrong routing key or missing queue.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-**Bài 1 — hai factory trên hai queue riêng.** Chạy `TrainingTopology`, `SimpleListenerConfig`, `DirectListenerConfig` và hai consumer. Gửi năm message vào `job.simple` và năm message vào `job.direct` qua `TrainingPublisher`. Xác minh Simple chỉ xử lý queue `training.simple.q` và Direct chỉ xử lý `training.direct.q`.
+**Exercise 1 — Two factories on two separate queues.** Run `TrainingTopology`, `SimpleListenerConfig`, `DirectListenerConfig`, and both consumers. Send five messages to `job.simple` and five messages to `job.direct` via `TrainingPublisher`. Verify Simple only processes `training.simple.q` and Direct only processes `training.direct.q`.
 
-**Bài 2 — so sánh concurrency trên một queue.** Giữ Simple `concurrency="2-4"` và Direct `concurrency="2"`. Xem RabbitMQ Management UI → Consumers của hai queue. Quan sát Simple có thể tự tăng số consumer theo tải trong biên cấu hình, còn Direct có số consumer theo `consumersPerQueue`. Ghi lại tình trạng khi không có backlog.
+**Exercise 2 — Comparing concurrency on one queue.** Keep Simple `concurrency="2-4"` and Direct `concurrency="2"`. Inspect RabbitMQ Management UI → Consumers for both queues. Observe how Simple can adjust consumer counts under load within bounds, while Direct stays at `consumersPerQueue`. Record behavior when there is no backlog.
 
-**Bài 3 — một endpoint nghe hai queue.** Tạo một endpoint **thay thế** với `queues={"training.simple.q", "training.direct.q"}`, dùng lần lượt Simple và Direct, mỗi lần chỉ chạy **một endpoint** để tránh competing consumers. Đặt concurrency bằng 2 rồi so sánh số consumer gắn lên từng queue. Giải thích vì sao số consumer tổng trên Direct tăng theo số queue.
+**Exercise 3 — One endpoint listening to two queues.** Create an **alternative** endpoint with `queues={"training.simple.q", "training.direct.q"}`, testing Simple and Direct sequentially, running **only one endpoint** at a time to avoid competing consumers. Set concurrency to 2 and compare consumers attached to each queue. Explain why total Direct consumers scale with queue count.
 
-**Bài 4 — dùng Boot properties thay vì tự tạo factory.** Trong ứng dụng test tối giản, thử `spring.rabbitmq.listener.type=simple` với `simple.concurrency=2`, sau đó đổi thành `type=direct` với `direct.consumers-per-queue=2`. Không để các custom factory từ ví dụ trước che mất tác dụng của cấu hình Boot mặc định; kiểm tra bean đang được endpoint sử dụng.
+**Exercise 4 — Using Boot properties instead of manual factories.** In a minimal test app, try `spring.rabbitmq.listener.type=simple` with `simple.concurrency=2`, then switch to `type=direct` with `direct.consumers-per-queue=2`. Ensure custom factories from earlier examples do not shadow the default Boot configuration; inspect which bean the endpoint uses.
 
-**Bài 5 — prefetch và unacked.** Cho handler giả lập công việc chậm có giới hạn (ví dụ gọi một service test). Lần lượt đặt prefetch bằng 1 và 20, giữ các biến khác cố định. Quan sát `messages_unacknowledged`, latency và throughput; không mặc định prefetch cao là tốt hơn.
+**Exercise 5 — Prefetch and unacked.** Have the handler simulate bounded slow work (e.g., calling a test service). Test prefetch values of 1 and 20 while holding other variables constant. Observe `messages_unacknowledged`, latency, and throughput; do not assume higher prefetch is automatically better.
 
-**Bài 6 — manual ACK và redelivery.** Chỉ chạy `ManualDirectConsumer` thay cho `DirectJobConsumer`, gửi message hợp lệ và không hợp lệ. Quan sát ACK/reject. Trong broker test, mô phỏng mất kết nối sau khi service đã ghi DB nhưng trước ACK, rồi kiểm chứng message có thể redeliver và cần idempotency.
+**Exercise 6 — Manual ACK and redelivery.** Run only `ManualDirectConsumer` instead of `DirectJobConsumer`, sending valid and invalid messages. Observe ACK/reject. In a test broker, simulate a connection drop after the service writes to the DB but before ACK, and verify that the message can redeliver and requires idempotency.
 
-**Bài 7 — DLQ cho lỗi vĩnh viễn.** Thêm dead-letter exchange, DLQ và binding trong môi trường test. Đặt `defaultRequeueRejected(false)`, cho listener ném lỗi dữ liệu không thể phục hồi và quan sát message đến DLQ. Lặp lại khi không có DLX để giải thích vì sao không requeue không đồng nghĩa đã lưu an toàn.
+**Exercise 7 — DLQ for permanent errors.** Add a dead-letter exchange, DLQ, and binding in the test environment. Set `defaultRequeueRejected(false)`, make the listener throw an unrecoverable data error, and observe the message arriving in the DLQ. Repeat without a DLX to explain why not requeueing does not guarantee safe retention.
 
-**Bài 8 — lifecycle.** Đặt `autoStartup="false"` cho một listener test có `id` riêng, dùng `RabbitListenerEndpointRegistry` để start/stop. Quan sát consumer count và backlog. Phân biệt stop container với delete queue.
+**Exercise 8 — Lifecycle.** Set `autoStartup="false"` on a test listener with its own `id`, and use `RabbitListenerEndpointRegistry` to start/stop it. Observe consumer count and backlog. Distinguish stopping a container from deleting a queue.
 
-**Bài 9 — benchmark có kiểm soát.** Dùng cùng số lượng message, cùng payload, cùng logic xử lý và prefetch, chạy lần lượt Simple và Direct **trên một queue** trong các phiên test riêng. Ghi throughput, độ trễ P95/P99, thread, số channel, unacked và error count; giải thích kết quả dựa trên dữ liệu, không dựa vào tên “Direct”.
+**Exercise 9 — Controlled benchmark.** Using the same message count, payload, processing logic, and prefetch, run Simple and Direct sequentially **on a single queue** in separate test sessions. Record throughput, P95/P99 latency, threads, channel count, unacked count, and error count; explain results from data rather than the name "Direct."
 
-## 15. Tự đánh giá
+## 15. Self-Assessment
 
-1. **`SimpleRabbitListenerContainerFactory` tạo container nào?** `SimpleMessageListenerContainer`, viết tắt SMLC.
-2. **`DirectRabbitListenerContainerFactory` tạo container nào?** `DirectMessageListenerContainer`, viết tắt DMLC.
-3. **`@RabbitListener` tự mở connection/consumer mà không cần factory không?** Không. Annotation được infrastructure xử lý để tạo container từ một `RabbitListenerContainerFactory`.
-4. **Simple `concurrency="2-5"` nghĩa là gì?** SMLC có từ 2 đến tối đa 5 consumer của container, thay đổi theo cơ chế scaling nếu đủ điều kiện.
-5. **Direct `concurrency="2"` nghĩa là gì nếu endpoint nghe ba queue?** Hai consumer mỗi queue, tổng khoảng sáu consumer khi hoạt động bình thường.
-6. **Direct có hỗ trợ `concurrency="2-5"` giống Simple không?** Không theo ngữ nghĩa min–max; dùng một số nguyên cho `consumersPerQueue`.
-7. **AUTO ACK của Spring có phải no-ack của RabbitMQ không?** Không. Spring container ACK sau xử lý thành công; `NONE` mới là no-ack ở broker.
-8. **Prefetch càng cao có luôn làm handler xử lý nhanh hơn không?** Không. Nó giới hạn số delivery chưa ACK được gửi trước và có thể tăng áp lực bộ nhớ/unacked.
-9. **Đặt `defaultRequeueRejected(false)` có tự tạo DLQ không?** Không. Queue cần topology DLX/DLQ tương ứng nếu muốn giữ message lỗi.
-10. **Một endpoint nghe hai queue có cùng số consumer trên SMLC và DMLC khi đều đặt concurrency=2 không?** Không nhất thiết. Simple cấu hình consumer của container; Direct cấu hình consumer trên mỗi queue.
-11. **Có thể quản lý các listener theo ID không?** Có. Dùng `RabbitListenerEndpointRegistry` và ID của `@RabbitListener`.
-12. **Simple hay Direct có bảo đảm nghiệp vụ exactly-once không?** Không. Cần publisher confirms, consumer ACK, retry/DLQ và xử lý idempotent.
-13. **Hai listener cùng nghe một queue có đều nhận một bản sao mỗi message không?** Không. Chúng là competing consumers; muốn hai nhóm nhận riêng cần hai queue/binding.
-14. **Vì sao không chọn Direct chỉ vì tên gọi?** Vì trade-off thread, số consumer theo queue, prefetch và tải downstream quan trọng hơn; cần benchmark theo workload.
+1. **Which container does `SimpleRabbitListenerContainerFactory` create?** `SimpleMessageListenerContainer`, abbreviated SMLC.
+2. **Which container does `DirectRabbitListenerContainerFactory` create?** `DirectMessageListenerContainer`, abbreviated DMLC.
+3. **Does `@RabbitListener` open connections/consumers itself without a factory?** No. The annotation is processed by infrastructure to create a container from a `RabbitListenerContainerFactory`.
+4. **What does Simple `concurrency="2-5"` mean?** SMLC maintains between 2 and at most 5 container consumers, scaling via its scaling mechanism when conditions are met.
+5. **What does Direct `concurrency="2"` mean if the endpoint listens to three queues?** Two consumers per queue, totaling roughly six consumers during normal operation.
+6. **Does Direct support `concurrency="2-5"` like Simple?** Not with min–max semantics; use a single integer for `consumersPerQueue`.
+7. **Is Spring's AUTO ACK the same as RabbitMQ's no-ack?** No. The Spring container ACKs after successful processing; `NONE` is broker no-ack.
+8. **Does higher prefetch always make handlers process faster?** No. It limits how many unacked deliveries are sent ahead and can increase memory/unacked pressure.
+9. **Does setting `defaultRequeueRejected(false)` automatically create a DLQ?** No. The queue requires matching DLX/DLQ topology to retain rejected messages.
+10. **Does an endpoint listening to two queues have the same consumer count on SMLC and DMLC when both set concurrency=2?** Not necessarily. Simple configures consumers for the container; Direct configures consumers per queue.
+11. **Can listeners be managed by ID?** Yes. Use `RabbitListenerEndpointRegistry` and the `@RabbitListener` ID.
+12. **Does Simple or Direct guarantee business-level exactly-once processing?** No. You need publisher confirms, consumer ACKs, retry/DLQ, and idempotent processing.
+13. **Do two listeners on the same queue both receive a copy of every message?** No. They are competing consumers; to notify two groups independently, use two queues/bindings.
+14. **Why shouldn't you choose Direct solely because of its name?** Because thread trade-offs, per-queue consumer count, prefetch, and downstream load matter more; benchmark against your workload.
 
-**Ghi nhớ:** `SimpleRabbitListenerContainerFactory` tạo **SMLC**, phù hợp khi muốn consumer task và cơ chế scaling trong biên `concurrentConsumers`–`maxConcurrentConsumers`. `DirectRabbitListenerContainerFactory` tạo **DMLC**, nhận delivery trực tiếp hơn qua callback của RabbitMQ client và cấu hình `consumersPerQueue`. Dù chọn loại nào, **exchange/binding/queue** quyết định định tuyến, **prefetch + ACK** quyết định hành vi nhận, và **retry/DLQ + idempotency + quan sát** quyết định khả năng vận hành đáng tin cậy.
+**Key takeaway:** `SimpleRabbitListenerContainerFactory` creates **SMLC**, suited when you want consumer tasks and scaling within `concurrentConsumers`–`maxConcurrentConsumers`. `DirectRabbitListenerContainerFactory` creates **DMLC**, receiving deliveries more directly via RabbitMQ client callbacks and configuring `consumersPerQueue`. Whichever type you pick, **exchange/binding/queue** determines routing, **prefetch + ACK** determines reception behavior, and **retry/DLQ + idempotency + observability** determines operational reliability.
 
-### Tài liệu tham khảo
+### References
 
 - Spring AMQP Reference — [Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html).
 - Spring AMQP Reference — [Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html).

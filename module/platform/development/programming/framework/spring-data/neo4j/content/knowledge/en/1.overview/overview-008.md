@@ -1,29 +1,29 @@
-# Lộ trình học và bộ dữ liệu phim–diễn viên dùng xuyên suốt tài liệu
+# Learning Path and Movie–Actor Dataset Used Throughout the Documentation
 
-Spring Data Neo4j là một phần của hệ sinh thái Spring Data, giúp ứng dụng Java ánh xạ mô hình đối tượng sang đồ thị Neo4j. Thay vì chỉ thao tác với các hàng và khóa ngoại, ta mô hình hóa dữ liệu bằng **node**, **relationship** và thuộc tính của chúng; sau đó dùng repository, Cypher và transaction để đọc, ghi và duy trì dữ liệu.
+Spring Data Neo4j is part of the Spring Data ecosystem, helping Java applications map an object model to a Neo4j graph. Rather than working only with rows and foreign keys, we model data using **nodes**, **relationships**, and their properties; then we use repositories, Cypher, and transactions to read, write, and maintain data.
 
-Tài liệu trong module **SPRING_DATA_NEO4J** đi từ cách thiết kế đồ thị đến cách triển khai tầng dữ liệu trong ứng dụng Spring. Bộ dữ liệu phim–diễn viên được dùng xuyên suốt để các khái niệm luôn gắn với cùng một miền nghiệp vụ. Khi học đến repository, relationship properties hay truy vấn Cypher, ta có thể mở rộng chính đồ thị đó thay vì phải làm quen một ví dụ hoàn toàn mới.
+The documentation in the **SPRING_DATA_NEO4J** module progresses from graph design to implementing the data layer in a Spring application. The movie–actor dataset is used throughout so concepts stay grounded in the same business domain. When learning about repositories, relationship properties, or Cypher queries, we can extend that same graph instead of having to learn an entirely new example.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành lộ trình, bạn cần có khả năng:
+After completing the learning path, you should be able to:
 
-- Nhận diện thực thể nào nên là node, quan hệ nào nên là relationship và thuộc tính nào nên đặt trên từng thành phần.
-- Ánh xạ node và relationship sang lớp Java bằng các annotation của Spring Data Neo4j.
-- Dùng repository để thực hiện các thao tác dữ liệu thông dụng, đồng thời viết truy vấn Cypher khi cần kiểm soát rõ cấu trúc truy vấn.
-- Chọn ranh giới transaction phù hợp cho một nghiệp vụ gồm nhiều thao tác đọc và ghi.
-- Đọc kế hoạch thực thi, sử dụng index và giới hạn lượng dữ liệu được tải để cải thiện hiệu năng.
+- Identify which entities should be nodes, which links should be relationships, and which properties belong on each component.
+- Map nodes and relationships to Java classes using Spring Data Neo4j annotations.
+- Use repositories to perform common data operations, while writing Cypher queries when explicit control over query structure is needed.
+- Choose appropriate transaction boundaries for a business flow consisting of multiple read and write operations.
+- Read execution plans, use indexes, and limit the amount of loaded data to improve performance.
 
-Các kỹ năng này liên kết với nhau. Mô hình đồ thị quyết định cách ánh xạ; cách ánh xạ ảnh hưởng đến dữ liệu repository trả về; truy vấn và transaction quyết định hành vi khi chạy; còn việc đo và tối ưu giúp tầng dữ liệu hoạt động ổn định khi dữ liệu tăng lên.
+These skills are interconnected. The graph model determines how mapping works; mapping affects what repositories return; queries and transactions govern runtime behavior; and measuring and optimizing keep the data layer stable as data grows.
 
-## 2. Tư duy dữ liệu đồ thị
+## 2. Graph Data Thinking
 
-Neo4j lưu dữ liệu dưới dạng đồ thị. Hai thành phần cơ bản là:
+Neo4j stores data as a graph. The two fundamental building blocks are:
 
-- **Node** đại diện cho một đối tượng hoặc thực thể, chẳng hạn một người hoặc một bộ phim. Node có thể mang một hay nhiều label và các thuộc tính.
-- **Relationship** biểu diễn liên kết có hướng giữa hai node. Relationship có type và cũng có thể mang thuộc tính riêng.
+- **Node** represents an object or entity, such as a person or a movie. A node can carry one or more labels and properties.
+- **Relationship** represents a directed link between two nodes. A relationship has a type and can also carry its own properties.
 
-Với ví dụ phim–diễn viên, `Person` và `Movie` là hai loại node. Một người tham gia diễn xuất trong một bộ phim được biểu diễn bằng relationship `ACTED_IN`; một người đạo diễn bộ phim được biểu diễn bằng `DIRECTED`.
+In the movie–actor example, `Person` and `Movie` are two node types. A person acting in a movie is represented by an `ACTED_IN` relationship; a person directing a movie is represented by `DIRECTED`.
 
 ```mermaid
 flowchart LR
@@ -33,26 +33,26 @@ flowchart LR
     P1 -->|ACTED_IN, roles: John Wick| M2[Movie: John Wick]
 ```
 
-Hướng của relationship là một phần của mô hình. Trong đồ thị trên, `ACTED_IN` đi từ `Person` đến `Movie`. Khi truy vấn, Cypher có thể duyệt theo hướng này, hướng ngược lại hoặc bỏ qua hướng nếu nghiệp vụ cho phép. Việc chọn hướng nhất quán giúp sơ đồ dễ đọc và giúp nhóm phát triển thống nhất cách diễn giải dữ liệu.
+Relationship direction is part of the model. In the graph above, `ACTED_IN` goes from `Person` to `Movie`. When querying, Cypher can traverse in this direction, the reverse direction, or ignore direction if the business logic allows it. Choosing a consistent direction makes diagrams easier to read and keeps the development team aligned on how data is interpreted.
 
-Một relationship có thể chứa thông tin chỉ có ý nghĩa trong chính mối liên kết đó. Ví dụ, `roles` là danh sách vai diễn của một diễn viên trong một bộ phim. Thuộc tính này nên nằm trên `ACTED_IN`, vì cùng một người có thể đóng các vai khác nhau trong các phim khác nhau. Nếu đặt `roles` trực tiếp trên node `Person`, ta sẽ không biết vai nào thuộc về bộ phim nào.
+A relationship can hold information that only has meaning within that specific connection. For example, `roles` is the list of roles an actor played in a movie. This property belongs on `ACTED_IN`, because the same person can play different roles in different movies. If `roles` were placed directly on the `Person` node, we would not know which role belonged to which movie.
 
-## 3. Bộ dữ liệu phim–diễn viên
+## 3. The Movie–Actor Dataset
 
-Bộ dữ liệu minh họa sử dụng hai label và một số relationship type sau:
+The illustrative dataset uses two labels and the following relationship types:
 
-| Thành phần | Thuộc tính tiêu biểu | Ý nghĩa |
+| Element | Typical Properties | Meaning |
 |---|---|---|
-| `Person` | `name`, `born` | Người tham gia sản xuất phim, chẳng hạn diễn viên hoặc đạo diễn |
-| `Movie` | `title`, `released` | Bộ phim và năm phát hành |
-| `ACTED_IN` | `roles` | Người tham gia diễn xuất trong phim và tên vai diễn |
-| `DIRECTED` | — | Người đạo diễn phim |
+| `Person` | `name`, `born` | A person involved in film production, such as an actor or director |
+| `Movie` | `title`, `released` | A movie and its release year |
+| `ACTED_IN` | `roles` | A person acting in a movie and the role names |
+| `DIRECTED` | — | A person directing a movie |
 
-Trong ví dụ học tập, `Person.name` được dùng làm khóa duy nhất cho người; cặp `Movie.title` và `Movie.released` xác định một phim. Đây là quy ước của bộ dữ liệu mẫu. Ứng dụng thực tế cần chọn khóa nghiệp vụ phù hợp với nguồn dữ liệu và quy tắc định danh của mình.
+In the learning examples, `Person.name` is used as a unique key for a person; the pair `Movie.title` and `Movie.released` identifies a movie. This is a convention of the sample dataset. Real applications must choose business keys suited to their data sources and identification rules.
 
-### 3.1. Tạo ràng buộc và dữ liệu mẫu
+### 3.1. Creating Constraints and Sample Data
 
-Các lệnh sau tạo ràng buộc duy nhất và thêm dữ liệu bằng `MERGE`. Có thể chạy lại các lệnh tạo dữ liệu mà không tạo thêm node hoặc relationship trùng theo các khóa đã chọn.
+The following commands create unique constraints and insert data using `MERGE`. The data creation commands can be re-run without creating duplicate nodes or relationships for the chosen keys.
 
 ```cypher
 CREATE CONSTRAINT person_name_unique IF NOT EXISTS
@@ -82,11 +82,11 @@ SET wickCredit.roles = ['John Wick']
 MERGE (chad)-[:DIRECTED]->(johnWick);
 ```
 
-Ràng buộc duy nhất giúp Neo4j bảo vệ các khóa đã chọn và hỗ trợ tra cứu theo thuộc tính. `MERGE` tìm hoặc tạo mẫu node/relationship; `SET` cập nhật thuộc tính trên kết quả đó. Trong hệ thống thật, cần xác định rõ khóa nào là duy nhất, xử lý trường hợp dữ liệu đầu vào thiếu hoặc sai và cân nhắc việc một người có thể có nhiều tên hiển thị.
+Unique constraints help Neo4j protect the chosen keys and support property-based lookups. `MERGE` finds or creates a node/relationship pattern; `SET` updates properties on that result. In real systems, clearly define which keys are unique, handle missing or invalid input data, and account for cases where one person may have multiple display names.
 
-### 3.2. Đọc dữ liệu bằng Cypher
+### 3.2. Reading Data with Cypher
 
-Truy vấn sau tìm các bộ phim có diễn viên tên Keanu Reeves:
+The following query finds movies featuring the actor named Keanu Reeves:
 
 ```cypher
 MATCH (p:Person {name: $actorName})-[credit:ACTED_IN]->(m:Movie)
@@ -96,9 +96,9 @@ RETURN m.title AS title,
 ORDER BY released;
 ```
 
-`$actorName` là tham số truy vấn. Truyền giá trị qua tham số giúp tái sử dụng câu truy vấn và tránh ghép trực tiếp dữ liệu đầu vào vào chuỗi Cypher. Kết quả thể hiện cả thông tin phim và thuộc tính trên relationship, nhờ vậy ta thấy được vai diễn của người đó trong từng phim.
+`$actorName` is a query parameter. Passing values through parameters allows query reuse and avoids concatenating input data directly into Cypher strings. The result returns both movie details and properties on the relationship, showing the person's roles in each movie.
 
-Một truy vấn khác có thể tìm các diễn viên của một phim:
+Another query can find the actors of a movie:
 
 ```cypher
 MATCH (p:Person)-[credit:ACTED_IN]->(m:Movie {title: $title})
@@ -106,11 +106,11 @@ RETURN p.name AS actor, credit.roles AS roles
 ORDER BY actor;
 ```
 
-Hai truy vấn dùng cùng một đồ thị nhưng bắt đầu từ các node khác nhau. Đây là điểm hữu ích của mô hình đồ thị: câu hỏi nghiệp vụ thường được diễn đạt bằng cách duyệt qua những mối liên kết có ý nghĩa, thay vì phải tự ghép nhiều bảng trung gian.
+Both queries use the same graph but start from different nodes. This is a key strength of the graph model: business questions are often expressed by traversing meaningful connections rather than manually joining multiple intermediate tables.
 
-## 4. Ánh xạ đồ thị sang Java
+## 4. Mapping the Graph to Java
 
-Spring Data Neo4j cung cấp annotation để mô tả cách lớp Java tương ứng với node và relationship. Ví dụ rút gọn dưới đây minh họa `Person`, `Movie` và thông tin vai diễn. Các constructor, getter và setter được lược bỏ để tập trung vào phần ánh xạ.
+Spring Data Neo4j provides annotations to describe how Java classes correspond to nodes and relationships. The condensed example below illustrates `Person`, `Movie`, and role information. Constructors, getters, and setters are omitted to focus on mapping.
 
 ```java
 @Node("Person")
@@ -151,39 +151,39 @@ public class ActingCredit {
 }
 ```
 
-Các annotation chính có vai trò như sau:
+The main annotations play the following roles:
 
-- `@Node` khai báo label của node mà lớp đại diện.
-- `@Id` đánh dấu trường định danh của entity; `@GeneratedValue` yêu cầu Spring Data Neo4j tạo giá trị định danh theo cơ chế được cấu hình.
-- `@Relationship` khai báo type và hướng của relationship được ánh xạ vào thuộc tính.
-- `@RelationshipProperties` đánh dấu lớp mô tả relationship có thuộc tính riêng.
-- `@TargetNode` chỉ node ở đầu còn lại của relationship.
-- `@RelationshipId` đánh dấu định danh nội bộ của relationship trong mô hình ánh xạ.
+- `@Node` declares the label of the node represented by the class.
+- `@Id` marks the entity's identifier field; `@GeneratedValue` instructs Spring Data Neo4j to generate identifier values using the configured mechanism.
+- `@Relationship` declares the type and direction of the relationship mapped to the field.
+- `@RelationshipProperties` marks a class describing a relationship with its own properties.
+- `@TargetNode` points to the node at the other end of the relationship.
+- `@RelationshipId` marks the internal identifier of the relationship in the mapping model.
 
-Ví dụ dùng định danh nội bộ được sinh tự động để đơn giản hóa bài học. Không nên mặc định xem internal ID của Neo4j là mã định danh nghiệp vụ ổn định để công khai trong API hoặc lưu ở hệ thống bên ngoài. Với ứng dụng thực tế, hãy cân nhắc khóa nghiệp vụ hoặc UUID được quản lý rõ ràng.
+The example uses auto-generated internal identifiers to keep the lesson simple. Neo4j internal IDs should not be treated by default as stable business identifiers for public exposure in APIs or storage in external systems. For real applications, consider business keys or explicitly managed UUIDs.
 
-Nếu chỉ cần danh sách phim của một người, mô hình có thể dùng trực tiếp một thuộc tính quan hệ tới `Movie`. Khi cần đọc hoặc ghi `roles`, relationship phải được biểu diễn bằng lớp thuộc tính như `ActingCredit`; nếu không, thông tin nằm trên relationship sẽ không được thể hiện đầy đủ trong mô hình Java.
+If you only need a person's list of movies, the model can use a relationship field pointing directly to `Movie`. When you need to read or write `roles`, the relationship must be represented by a properties class like `ActingCredit`; otherwise, information residing on the relationship cannot be fully represented in the Java model.
 
-## 5. Lộ trình học trong module
+## 5. Learning Path in the Module
 
-Nên học theo thứ tự dưới đây. Mỗi chặng bổ sung một năng lực và tiếp tục sử dụng bộ dữ liệu phim–diễn viên.
+Follow the sequence below. Each stage adds a capability while continuing to build on the movie–actor dataset.
 
-| Chặng | Nội dung | Thực hành với bộ dữ liệu |
+| Stage | Content | Practice with the Dataset |
 |---|---|---|
-| 1. Nền tảng đồ thị và Cypher | Node, label, relationship, property, hướng quan hệ, `MATCH`, `MERGE`, `CREATE`, `RETURN` | Tạo `Person`, `Movie`, `ACTED_IN`, `DIRECTED`; truy vấn phim theo diễn viên và diễn viên theo phim |
-| 2. Mô hình hóa entity | `@Node`, `@Id`, `@GeneratedValue`, `@Relationship`, kiểu dữ liệu và định danh | Ánh xạ `Person` và `Movie`; chọn hướng quan hệ nhất quán |
-| 3. Repository | `Neo4jRepository`, CRUD, truy vấn suy diễn từ tên phương thức, phân trang khi phù hợp | Tạo repository cho phim và người; tìm phim theo tiêu đề, năm phát hành hoặc người tham gia |
-| 4. Cypher tùy chỉnh | `@Query`, tham số truy vấn, kết quả entity và projection | Viết truy vấn tìm phim theo diễn viên, tổng hợp số phim hoặc trả về dữ liệu phù hợp với màn hình |
-| 5. Relationship properties | `@RelationshipProperties`, `@TargetNode`, ánh xạ thuộc tính của cạnh | Đọc và cập nhật `roles` trên `ACTED_IN`; phân biệt thuộc tính của người với thuộc tính của lần tham gia một phim |
-| 6. Transaction và tầng dịch vụ | `@Transactional`, ranh giới transaction, phối hợp nhiều thao tác repository | Xây dựng nghiệp vụ thêm phim và các credit liên quan trong cùng một transaction |
-| 7. Truy vấn và hiệu năng | Constraint, index, projection, giới hạn kết quả, `EXPLAIN`, `PROFILE` | Kiểm tra kế hoạch truy vấn phim theo diễn viên; tránh duyệt đồ thị không giới hạn và tải dữ liệu không cần thiết |
-| 8. Kiểm thử và hoàn thiện | Kiểm thử tích hợp với Neo4j, dữ liệu kiểm thử, kiểm tra hành vi transaction | Kiểm tra repository, Cypher và quan hệ sau khi ghi; xác nhận dữ liệu đúng với kỳ vọng nghiệp vụ |
+| 1. Graph fundamentals and Cypher | Nodes, labels, relationships, properties, relationship directions, `MATCH`, `MERGE`, `CREATE`, `RETURN` | Create `Person`, `Movie`, `ACTED_IN`, `DIRECTED`; query movies by actor and actors by movie |
+| 2. Entity modeling | `@Node`, `@Id`, `@GeneratedValue`, `@Relationship`, data types, and identifiers | Map `Person` and `Movie`; choose consistent relationship directions |
+| 3. Repositories | `Neo4jRepository`, CRUD, queries derived from method names, pagination when appropriate | Create repositories for movies and people; find movies by title, release year, or participant |
+| 4. Custom Cypher | `@Query`, query parameters, entity and projection results | Write queries to find movies by actor, aggregate movie counts, or return screen-ready data |
+| 5. Relationship properties | `@RelationshipProperties`, `@TargetNode`, mapping edge properties | Read and update `roles` on `ACTED_IN`; distinguish person properties from properties of participating in a movie |
+| 6. Transactions and service layer | `@Transactional`, transaction boundaries, coordinating multiple repository operations | Build a business operation adding a movie and related credits within a single transaction |
+| 7. Querying and performance | Constraints, indexes, projections, result limits, `EXPLAIN`, `PROFILE` | Inspect query plans for movies by actor; avoid unbounded graph traversal and loading unnecessary data |
+| 8. Testing and refinement | Integration testing with Neo4j, test data, verifying transaction behavior | Verify repositories, Cypher, and relationships after writes; confirm data matches business expectations |
 
-Thứ tự này giúp tránh học annotation một cách rời rạc. Trước khi ánh xạ một thuộc tính, hãy hiểu node hoặc relationship tương ứng trong đồ thị; trước khi tối ưu một truy vấn, hãy xác định câu hỏi nghiệp vụ và dữ liệu mà ứng dụng thực sự cần.
+This sequence avoids learning annotations in isolation. Before mapping a property, understand the corresponding node or relationship in the graph; before optimizing a query, identify the business question and the data the application actually needs.
 
-## 6. Repository, Cypher và transaction trong ứng dụng
+## 6. Repositories, Cypher, and Transactions in the Application
 
-Repository là điểm bắt đầu thuận tiện cho các thao tác dữ liệu phổ biến. Ví dụ, một repository cho `Movie` có thể khai báo như sau:
+A repository is a convenient starting point for common data operations. For example, a repository for `Movie` can be declared as follows:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -196,9 +196,9 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-`findByTitleAndReleased` minh họa truy vấn suy diễn từ tên phương thức. `findMoviesByActor` dùng `@Query` để diễn đạt rõ đường đi trong đồ thị. Khi dùng truy vấn tùy chỉnh, cần bảo đảm phần `RETURN` cung cấp dữ liệu phù hợp với kiểu kết quả mà phương thức khai báo; nếu cần ánh xạ relationship properties hoặc một cấu trúc kết quả khác, hãy thiết kế phần trả về tương ứng thay vì chỉ trả về một node không đủ thông tin.
+`findByTitleAndReleased` illustrates a query derived from the method name. `findMoviesByActor` uses `@Query` to explicitly express the path in the graph. When using custom queries, ensure the `RETURN` clause provides data matching the return type declared by the method; if relationship properties or a different result structure need to be mapped, design the return clause accordingly rather than returning only a single node without enough information.
 
-Ở tầng dịch vụ, transaction nên bao quanh một đơn vị nghiệp vụ cần tính nhất quán. Chẳng hạn, thao tác đăng ký một phim cùng các liên kết diễn viên và đạo diễn có thể gồm nhiều lệnh ghi. Đặt `@Transactional` trên phương thức dịch vụ giúp các thao tác tham gia cùng một transaction do Spring quản lý:
+At the service layer, a transaction should surround a unit of business work requiring consistency. For example, registering a movie along with actor and director links may involve multiple write statements. Placing `@Transactional` on the service method lets the operations participate in the same Spring-managed transaction:
 
 ```java
 @Service
@@ -215,40 +215,40 @@ public class MovieCatalogService {
     }
 
     @Transactional
-    public void registerMovie(/* dữ liệu phim và credit */) {
-        // Kiểm tra hoặc lưu các node cần thiết.
-        // Tạo hoặc cập nhật các relationship liên quan.
-        // Nếu thao tác thất bại, transaction được xử lý theo quy tắc rollback.
+    public void registerMovie(/* movie and credit data */) {
+        // Validate or save the required nodes.
+        // Create or update the related relationships.
+        // If an operation fails, the transaction is handled according to rollback rules.
     }
 }
 ```
 
-Đây là khung minh họa ranh giới transaction, không phải một phương thức hoàn chỉnh có thể biên dịch nguyên trạng vì phần tham số và thân nghiệp vụ được lược bỏ. Với truy vấn chỉ đọc, có thể cân nhắc `@Transactional(readOnly = true)` ở nơi phù hợp. Cần kiểm tra cấu hình transaction manager và cách các thao tác truy cập Neo4j tham gia transaction trong ứng dụng cụ thể.
+This is a skeleton illustrating transaction boundaries, not a complete method that compiles as-is because parameters and business body are omitted. For read-only queries, `@Transactional(readOnly = true)` can be considered where appropriate. Check the transaction manager configuration and how Neo4j access operations participate in transactions within the specific application.
 
-Khi repository không đủ linh hoạt, Spring Data Neo4j còn cung cấp `Neo4jClient` và `Neo4jTemplate` cho các thao tác cần kiểm soát thấp hơn. Hãy chọn API dựa trên mục đích: repository cho thao tác domain thông dụng, `@Query` cho truy vấn Cypher gắn với repository, và client/template cho các trường hợp cần chủ động hơn về câu lệnh hoặc cách ánh xạ kết quả.
+When repositories are not flexible enough, Spring Data Neo4j also provides `Neo4jClient` and `Neo4jTemplate` for operations requiring lower-level control. Choose the API based on purpose: repositories for standard domain operations, `@Query` for Cypher queries tied to a repository, and client/template for cases needing greater control over statements or result mapping.
 
-## 7. Nguyên tắc tối ưu và kiểm chứng
+## 7. Optimization and Verification Principles
 
-Khi dữ liệu còn nhỏ, một truy vấn chưa tối ưu có thể vẫn chạy nhanh. Khi số node và relationship tăng, các lựa chọn về mô hình và cách truy vấn bắt đầu ảnh hưởng rõ rệt. Trong quá trình học, hãy tập thói quen:
+When data is small, an unoptimized query may still run quickly. As the number of nodes and relationships grows, modeling and querying choices begin to have a noticeable impact. While learning, cultivate these habits:
 
-1. **Tạo constraint và index theo cách truy cập thực tế.** Ví dụ, tra cứu `Person` theo `name` và xác định phim theo `title` cùng `released`. Constraint duy nhất vừa bảo vệ tính toàn vẹn vừa hỗ trợ tra cứu theo khóa.
-2. **Giới hạn phạm vi duyệt.** Nêu rõ label, relationship type, điều kiện lọc và độ sâu cần thiết. Tránh truy vấn đi qua mọi loại relationship hoặc duyệt không giới hạn khi nghiệp vụ chỉ cần một vài bước.
-3. **Chỉ trả về dữ liệu cần dùng.** Với màn hình danh sách, projection hoặc kết quả gọn thường phù hợp hơn việc tải toàn bộ đồ thị liên quan.
-4. **Dùng tham số cho dữ liệu đầu vào.** Câu Cypher có thể được tái sử dụng, dễ đọc và an toàn hơn khi không ghép giá trị người dùng trực tiếp vào chuỗi truy vấn.
-5. **Đọc kế hoạch thực thi.** Dùng `EXPLAIN` để xem kế hoạch mà Neo4j dự kiến chọn và `PROFILE` để quan sát thực thi thực tế trên dữ liệu thử nghiệm. Kiểm tra số hàng, số lần truy cập và các bước duyệt trước khi thay đổi truy vấn.
-6. **Kiểm thử trên Neo4j thật trong phạm vi tích hợp.** Mock repository không chứng minh rằng Cypher hợp lệ hoặc quan hệ được lưu đúng. Kiểm thử tích hợp giúp xác nhận hành vi ánh xạ và truy vấn với phiên bản Neo4j mà ứng dụng sử dụng.
+1. **Create constraints and indexes around actual access patterns.** For instance, look up `Person` by `name` and identify movies by `title` and `released`. Unique constraints both protect integrity and speed up key-based lookups.
+2. **Limit traversal scope.** Explicitly specify labels, relationship types, filter conditions, and required depth. Avoid queries traversing all relationship types or unbounded depths when the business flow only needs a few hops.
+3. **Return only needed data.** For list screens, projections or compact results are usually better than loading the entire related graph.
+4. **Use parameters for input data.** Cypher statements become reusable, easier to read, and safer when user values are not concatenated directly into query strings.
+5. **Read execution plans.** Use `EXPLAIN` to inspect the plan Neo4j expects to choose and `PROFILE` to observe actual execution on test data. Check row counts, database hits, and traversal steps before modifying a query.
+6. **Test against real Neo4j in integration scope.** Mocking repositories does not prove that Cypher is valid or that relationships are saved correctly. Integration tests confirm mapping and query behavior against the Neo4j version the application runs.
 
-Tối ưu không chỉ là làm câu Cypher ngắn hơn. Mục tiêu là đọc và ghi đúng dữ liệu nghiệp vụ với lượng công việc hợp lý, đồng thời giữ cho mô hình dễ hiểu và dễ bảo trì.
+Optimization is not merely about making Cypher shorter. The goal is to read and write accurate business data with reasonable work while keeping the model easy to understand and maintain.
 
-## 8. Bài thực hành định hướng
+## 8. Guided Practice
 
-Sau khi nắm được sơ đồ và dữ liệu mẫu, hãy thử hoàn thành các yêu cầu sau. Có thể dùng chúng làm mốc tự kiểm tra trước khi chuyển sang các bài chuyên sâu:
+Once you understand the diagram and sample data, try completing the following tasks. You can use them as self-check milestones before moving on to deeper lessons:
 
-- Viết Cypher tìm tất cả phim có Keanu Reeves tham gia, kèm vai diễn và năm phát hành.
-- Viết Cypher tìm tất cả diễn viên của `The Matrix` và kiểm tra thuộc tính `roles` trên relationship.
-- Ánh xạ `Person`, `Movie` và `ACTED_IN` sang các lớp Java; xác định trường hợp nào cần `@RelationshipProperties`.
-- Tạo repository có phương thức tìm phim theo tiêu đề và năm phát hành, sau đó bổ sung một truy vấn `@Query` tìm phim theo tên diễn viên.
-- Đề xuất ranh giới transaction cho nghiệp vụ thêm phim, diễn viên và các credit liên quan.
-- Dùng `EXPLAIN` hoặc `PROFILE` để kiểm tra truy vấn, rồi giải thích vì sao constraint, index hoặc giới hạn kết quả có ích.
+- Write Cypher to find all movies featuring Keanu Reeves, along with his roles and release years.
+- Write Cypher to find all actors in `The Matrix` and inspect the `roles` property on the relationship.
+- Map `Person`, `Movie`, and `ACTED_IN` to Java classes; determine which cases require `@RelationshipProperties`.
+- Create a repository with a method to find movies by title and release year, then add a `@Query` query to find movies by actor name.
+- Propose transaction boundaries for a business operation adding a movie, actors, and related credits.
+- Use `EXPLAIN` or `PROFILE` to inspect a query, then explain why constraints, indexes, or result limits help.
 
-Nếu có thể giải thích được vì sao `roles` thuộc về relationship, viết được truy vấn theo cả hai chiều nghiệp vụ và ánh xạ được kết quả vào mô hình Java, bạn đã có nền tảng cần thiết để học sâu hơn về Spring Data Neo4j. Các bài tiếp theo có thể mở rộng cùng bộ dữ liệu này để tập trung vào từng phần của tầng dữ liệu mà không làm thay đổi ngữ cảnh nghiệp vụ.
+If you can explain why `roles` belongs on the relationship, write queries in both business directions, and map the results into a Java model, you have the foundation needed to study Spring Data Neo4j in greater depth. Subsequent lessons can extend this same dataset to focus on each part of the data layer without changing the business context.

@@ -1,61 +1,61 @@
-# Chọn leader election hay cơ chế điều phối tác vụ khác
+# Choosing Leader Election vs. Other Task Coordination Mechanisms
 
-## Mục tiêu và bối cảnh
+## Goal and Context
 
-Một ứng dụng Spring có ba replica, mỗi replica đều chứa cùng một phương thức `@Scheduled`. Nhóm phát triển muốn “chỉ chạy tác vụ một lần”, nên cân nhắc thêm leader election. Quyết định này chỉ đúng khi yêu cầu thật sự là cần một replica giữ vai trò chủ động. Nếu yêu cầu là không bỏ sót từng đơn hàng, chia việc cho nhiều worker hoặc tiếp tục một batch sau lỗi, cần một cơ chế quản lý công việc rõ hơn.
+A Spring application has three replicas, each containing the same `@Scheduled` method. The development team wants to "run the task only once", so they consider adding leader election. That decision is only right when the real requirement is having one replica hold an active role. If the requirement is not missing individual orders, distributing work across multiple workers, or resuming a batch after a failure, a more explicit work-management mechanism is needed.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, leader election là một khả năng tùy chọn bên cạnh discovery, cấu hình, load balancing và theo dõi sức khỏe Pod. Bài này giúp chọn đúng khả năng cần triển khai, thay vì dùng một leader chung cho mọi tác vụ nền.
+In the **SPRING_CLOUD_KUBERNETES** module, leader election is an optional capability alongside discovery, configuration, load balancing, and Pod health monitoring. This lesson helps choose the right capability to deploy, rather than using one shared leader for every background task.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền lãnh đạo, quyền xử lý một công việc và tính duy nhất của tác động nghiệp vụ.
-- Chọn giữa leader election, Job/CronJob, khóa cho từng lượt chạy, hàng đợi và cơ chế nhận việc trong database.
-- Nhận ra nhu cầu scheduler có trạng thái, batch checkpoint hoặc workflow.
-- Đánh giá tải, phục hồi, phân quyền và chi phí vận hành.
-- Viết một quyết định kiến trúc có tiêu chí và bằng chứng kiểm chứng.
+- Distinguish leadership, ownership of processing a unit of work, and uniqueness of business side effects.
+- Choose among leader election, Job/CronJob, per-run locking, queues, and database work-claiming mechanisms.
+- Recognize the need for stateful schedulers, batch checkpoints, or workflows.
+- Evaluate load, recovery, permissions, and operational cost.
+- Write an architecture decision with verifiable criteria and evidence.
 
-## 1. Đổi câu hỏi “chạy một lần” thành yêu cầu cụ thể
+## 1. Turn "Run Once" Into Concrete Requirements
 
-“Chạy một lần” có thể mang nhiều ý nghĩa:
+"Run once" can mean several different things:
 
-| Ý định | Ví dụ | Phần cần kiểm soát |
+| Intent | Example | What must be controlled |
 | --- | --- | --- |
-| Một bộ điều phối chủ động | Chỉ một replica duy trì phiên quét nguồn ngoài | Vai trò active/standby |
-| Một lượt cho mỗi thời điểm lịch | Báo cáo lúc 02:00 mỗi ngày | Trigger, kỳ chạy và lịch bị lỡ |
-| Một worker giữ một item tại một thời điểm | Xử lý từng đơn hàng đang chờ | Quyền sở hữu item và thời hạn |
-| Không tạo tác động nghiệp vụ lặp | Gửi cùng yêu cầu đối soát nhiều lần vẫn chỉ ghi một kết quả | Idempotency, transaction hoặc fencing |
-| Tiếp tục từ tiến độ đã lưu | Batch đọc hàng triệu bản ghi | Checkpoint, trạng thái bước và dữ liệu đầu vào |
-| Một thứ tự theo thực thể | Các thao tác của cùng tài khoản không đảo thứ tự | Partition/key và kiểm soát phiên bản |
+| One active coordinator | Only one replica maintains a polling session against an external source | Active/standby role |
+| One run per scheduled time | Daily report at 02:00 | Trigger, execution period, and missed schedules |
+| One worker holds one item at a time | Processing each pending order | Item ownership and lease expiration |
+| No duplicate business side effects | Sending the same reconciliation request multiple times still writes one result | Idempotency, transactions, or fencing |
+| Resume from saved progress | Batch reading millions of records | Checkpoints, step state, and input data |
+| Per-entity ordering | Operations on the same account never reorder | Partition/key and version control |
 
-Các ý định có thể cùng tồn tại. Một leader có thể điều phối nhiều worker; một CronJob có thể chạy một Spring Batch job; worker từ hàng đợi vẫn cần idempotency.
+These intents can coexist. A leader can coordinate multiple workers; a CronJob can launch a Spring Batch job; workers pulling from a queue still need idempotency.
 
-Trước khi chọn công nghệ, trả lời:
+Before choosing a technology, answer:
 
-1. Đơn vị công việc có mã định danh ổn định không?
-2. Công việc đến từ lịch, sự kiện, bảng dữ liệu hay một vòng quét liên tục?
-3. Mỗi item có thể xử lý độc lập không? Cần thứ tự trong phạm vi nào?
-4. Khi worker chết, ai biết item nào còn dở và ai nhận lại?
-5. Cho phép thử lại, bỏ qua một kỳ lịch hoặc xử lý trùng đến mức nào?
-6. Tác động ngoài database có hỗ trợ idempotency hoặc kiểm soát phiên bản không?
-7. Thời gian tiếp quản và tuổi backlog tối đa là bao nhiêu?
-8. Hệ thống đã vận hành database, broker hoặc scheduler nào?
-9. Quyền sở hữu cần có phạm vi một namespace, một cluster hay nhiều cluster?
+1. Does a unit of work have a stable identifier?
+2. Does work arrive from a schedule, events, a database table, or a continuous polling loop?
+3. Can each item be processed independently? Over what scope is ordering required?
+4. When a worker dies, who knows which items are unfinished and who reclaims them?
+5. To what extent are retries, skipping a scheduled run, or duplicate processing tolerable?
+6. Do external side effects outside the database support idempotency or version checks?
+7. What are the maximum takeover time and maximum backlog age?
+8. Which databases, brokers, or schedulers does the system already operate?
+9. Does ownership need single-namespace, single-cluster, or multi-cluster scope?
 
-Đừng dùng số replica làm câu trả lời cho các câu hỏi trên.
+Do not use replica count as the answer to those questions.
 
-## 2. Ba ranh giới bảo đảm phải phân biệt
+## 2. Three Guarantee Boundaries That Must Be Distinguished
 
-### 2.1. Leader election chọn vai trò chủ động
+### 2.1. Leader election selects an active role
 
-Trong mô hình active/standby, nhiều ứng viên phối hợp để một ứng viên giữ vai trò leader. Ứng dụng cần dùng sự kiện hoặc trạng thái leadership để bắt đầu và dừng phần công việc tương ứng.
+In an active/standby model, multiple candidates coordinate so one candidate holds the leader role. The application must use leadership events or state to start and stop the corresponding workload.
 
-Cơ chế Fabric8 truyền thống được tài liệu Spring Cloud Kubernetes 3.3 mô tả dùng ConfigMap và các sự kiện `OnGrantedEvent`, `OnRevokedEvent`. Xem [Leader Election nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+The traditional Fabric8 mechanism described in Spring Cloud Kubernetes 3.3 documentation uses a ConfigMap and `OnGrantedEvent`, `OnRevokedEvent` events. See [Leader Election 3.3 branch](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-Việc có dependency leader không tự làm mọi `@Scheduled`, HTTP endpoint hoặc consumer trở thành “chỉ chạy trên leader”. Phần thực thi phải được nối với lifecycle của leadership.
+Having a leader dependency does not automatically make every `@Scheduled`, HTTP endpoint, or consumer "run only on the leader". Execution logic must be wired to the leadership lifecycle.
 
-### 2.2. Nhận việc xác định worker nào đang sở hữu một item
+### 2.2. Work claiming identifies which worker owns an item
 
-Một hàng đợi hoặc bảng công việc có thể gắn trạng thái với từng item:
+A queue or work table can attach state to each item:
 
 ~~~text
 READY → RUNNING → DONE
@@ -63,112 +63,112 @@ READY → RUNNING → DONE
        RETRY / FAILED
 ~~~
 
-Cơ chế này trả lời câu hỏi khác: item nào chưa hoàn tất, ai đang làm và khi nào được nhận lại?
+This mechanism answers a different question: which items are unfinished, who is working on them, and when can they be reclaimed?
 
-Leader election đơn thuần không tạo danh sách READY/RUNNING/DONE cho nghiệp vụ. Nếu cursor, danh sách item đã phát hoặc tiến độ chỉ nằm trong RAM leader cũ, leader mới không tự khôi phục chúng.
+Leader election alone does not create a business READY/RUNNING/DONE list. If cursors, dispatched item lists, or progress live only in the old leader's RAM, a new leader will not automatically recover them.
 
-### 2.3. Tác động duy nhất cần được bảo vệ ở tài nguyên đích
+### 2.3. Unique side effects must be protected at the target resource
 
-Ví dụ một worker gọi API ngoài thành công rồi chết trước khi ghi DONE. Worker tiếp theo không biết lần gọi đó đã thành công và có thể gọi lại.
+For example, a worker calls an external API successfully and crashes before recording DONE. The next worker does not know that call succeeded and may call it again.
 
-Không thể suy từ một bản ghi khóa rằng tác động bên ngoài chỉ xuất hiện một lần. Tài liệu leader election của Kubernetes cũng phân biệt election với bảo đảm fencing; xem [ghi chú về fencing của client-go](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection). Đây là nguyên lý để xem xét, không có nghĩa ứng dụng Spring trong bài dùng client-go.
+You cannot infer from a lock record that an external side effect happened only once. Kubernetes leader election documentation also distinguishes election from fencing guarantees; see [client-go fencing notes](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection). This is a principle to evaluate, not a claim that the Spring application in this lesson uses client-go.
 
-Phải chỉ rõ ranh giới của lời hứa “exactly once”: ghi trong một transaction database, xử lý message trong một hệ thống hay tác động sang API ngoài. Các ranh giới đó không tự nối thành một transaction toàn cục.
+You must specify the boundary of an "exactly once" promise: writes within one database transaction, message processing within one system, or side effects against an external API. Those boundaries do not automatically join into one global transaction.
 
-## 3. Tình huống leader cũ vẫn tiếp tục làm việc
+## 3. The Scenario Where an Old Leader Keeps Working
 
-Một tình huống cần kiểm thử:
+A scenario that must be tested:
 
 ~~~text
-t0: Pod A đang giữ leadership và bắt đầu một đơn vị việc
-t1: A không còn liên lạc được với nơi phối hợp hoặc bị pause dài
-t2: Theo điều kiện của cơ chế đang dùng, Pod B nhận leadership
-t3: A tiếp tục chạy phần việc cũ hoặc request trước đó vẫn hoàn tất
+t0: Pod A holds leadership and starts a unit of work
+t1: A loses contact with the coordination store or suffers a long pause
+t2: Under the rules of the active mechanism, Pod B acquires leadership
+t3: A continues executing old work or a previously sent request still completes
 ~~~
 
-Không được giả định Pod A đã bị hệ điều hành dừng tại t2. Ngay cả khi A đã biết mất leadership, thao tác mạng gửi trước đó có thể vẫn hoàn tất.
+You must not assume Pod A was halted by the OS at t2. Even after A learns it lost leadership, an in-flight network operation sent earlier can still complete.
 
-Có ba lớp biện pháp khác nhau:
+There are three different layers of mitigation:
 
-| Biện pháp | Giúp xử lý | Giới hạn |
+| Measure | What it helps with | Limitation |
 | --- | --- | --- |
-| Ngừng nhận việc mới khi mất leadership | Giảm việc phát sinh từ leader cũ | Không thu hồi tác động đã gửi |
-| Idempotency key ổn định theo nghiệp vụ | Lần thử lại không tạo thêm tác động nếu đích hỗ trợ đúng hợp đồng | Phải định nghĩa key và thời hạn lưu kết quả |
-| Fencing token hoặc version được đích kiểm tra | Đích từ chối thao tác của chủ sở hữu cũ | Đích phải thực sự kiểm tra token trong thao tác ghi |
+| Stop accepting new work on leadership loss | Reduces new work originating from the old leader | Does not recall already-sent side effects |
+| Stable business idempotency key | Retries produce no extra side effects if the target honors the contract | Must define the key and result retention window |
+| Fencing token or version checked by target | Target rejects operations from an old owner | Target must actually check the token on write operations |
 
-Ví dụ key phù hợp: `reconcile:order-42:period-17`. Request ID riêng cho từng lần thử có thể khác nhau, nhưng idempotency key cho cùng một tác động phải ổn định.
+Example of a suitable key: `reconcile:order-42:period-17`. Individual attempt request IDs may differ, yet the idempotency key for the same side effect must remain stable.
 
-Một token chỉ được ghi vào log không tạo fencing. Một bộ đếm tăng riêng trong từng Pod cũng không tạo thứ tự chung. Với Lease/ConfigMap, không tự coi `resourceVersion` là số tăng toàn cục có thể dùng làm fencing nghiệp vụ.
+A token merely written to logs does not provide fencing. A counter incremented locally inside each Pod also does not establish global ordering. With Lease/ConfigMap, do not automatically treat `resourceVersion` as a monotonically increasing global number usable for business fencing.
 
-Nếu tài nguyên đích không hỗ trợ idempotency hoặc fencing, cần một thiết kế kiểm tra kết quả, đối soát hoặc giới hạn tác động phù hợp; giảm timeout của election không giải quyết ranh giới này.
+If the target resource supports neither idempotency nor fencing, you need an appropriate result-checking, reconciliation, or side-effect-limiting design; shortening election timeouts does not solve this boundary.
 
-## 4. Bảng lựa chọn theo nhu cầu chính
+## 4. Selection Table by Primary Requirement
 
-| Cơ chế | Phù hợp khi | Lưu việc/tiến độ ở đâu? | Điểm cần bổ sung |
+| Mechanism | Fits when | Where is work/progress stored? | What else is needed |
 | --- | --- | --- | --- |
-| Spring Cloud Kubernetes leader election | Một vai trò điều phối liên tục cần active/standby | Ứng dụng phải tự lưu ngoài election | Dừng/tiếp quản, checkpoint, chống lặp |
-| Kubernetes Job | Một lượt hữu hạn cần chạy đến khi hoàn tất | Job theo dõi trạng thái workload; tiến độ nghiệp vụ do ứng dụng lưu | Idempotency và restart/resume của tác vụ |
-| Kubernetes CronJob | Công việc hữu hạn theo lịch, chấp nhận ngữ nghĩa lịch đã chọn | CronJob/Job và kho kết quả nghiệp vụ | Kỳ chạy, lịch lỡ, chống trùng và backfill |
-| Khóa cho từng lượt `@Scheduled` | Giữ scheduler trong ứng dụng, chỉ cần ngăn một số lượt chạy chồng | Lock store, không mặc định có lịch sử item | TTL, skip/retry và idempotency |
-| Queue với nhiều worker | Việc đến theo item/sự kiện, cần hấp thụ backlog và tăng worker | Broker cùng kho trạng thái/kết quả cần thiết | Ack, redelivery, retry và chống lặp |
-| Bảng công việc với nhận quyền nguyên tử | Công việc đã nằm trong database, cần trạng thái và truy vấn theo item | Bảng công việc | Lease, version, retry, index và dọn dữ liệu |
-| Scheduler phân tán có persistent store | Nhiều trigger, lịch động, misfire/recovery cần quản lý tập trung | Job store của scheduler | Hợp đồng thực thi và idempotency |
-| Batch/workflow có trạng thái | Nhiều bước, checkpoint, chờ hoặc phục hồi phức tạp | Repository/lịch sử thực thi phù hợp | Thiết kế bước, tương tác ngoài và quản trị |
+| Spring Cloud Kubernetes leader election | A continuous coordinator role needs active/standby | Application must persist outside election | Stop/takeover, checkpoints, deduplication |
+| Kubernetes Job | A finite run must execute to completion | Job tracks workload status; business progress stored by app | Idempotency and task restart/resume |
+| Kubernetes CronJob | Finite scheduled work accepting chosen schedule semantics | CronJob/Job and business result store | Execution periods, missed runs, deduplication, and backfill |
+| Per-run lock for `@Scheduled` | Keeping in-app scheduler, only preventing overlapping runs | Lock store; no per-item history by default | TTL, skip/retry, and idempotency |
+| Queue with multiple workers | Work arrives per item/event, needing backlog absorption and worker scaling | Broker plus required state/result store | Ack, redelivery, retry, and deduplication |
+| Work table with atomic claiming | Work already lives in database, needing per-item state and queries | Work table | Leases, versions, retries, indexes, and cleanup |
+| Distributed scheduler with persistent store | Many triggers, dynamic schedules, centralized misfire/recovery management | Scheduler's job store | Execution contract and idempotency |
+| Stateful batch/workflow | Multi-step, checkpoints, waits, or complex recovery | Appropriate repository/execution history | Step design, external interactions, and governance |
 
-Một database hiện có có thể làm phương án nhận việc phù hợp ở giai đoạn đầu; điều đó không có nghĩa database luôn thay thế broker tốt hơn. Tương tự, có Kubernetes không có nghĩa mọi tác vụ đều cần leader trong ứng dụng.
+An existing database can serve as a suitable work-claiming option early on; that does not mean a database always replaces a broker better. Similarly, having Kubernetes does not mean every task needs an in-app leader.
 
-Sơ đồ định hướng:
+Decision flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Định nghĩa đơn vị công việc và yêu cầu phục hồi] --> B{Đặc điểm chi phối?}
-    B -->|Vai trò chủ động liên tục| C[Xem xét leader election]
-    B -->|Lượt hữu hạn theo lịch| D[Job/CronJob hoặc persistent scheduler]
-    B -->|Nhiều item độc lập| E[Queue hoặc bảng công việc]
-    B -->|Nhiều bước và cần resume| F[Batch hoặc workflow có trạng thái]
-    C --> G[Bảo vệ tác động và lưu tiến độ]
+    A[Define unit of work and recovery requirements] --> B{Dominant characteristic?}
+    B -->|Continuous active role| C[Consider leader election]
+    B -->|Finite scheduled run| D[Job/CronJob or persistent scheduler]
+    B -->|Many independent items| E[Queue or work table]
+    B -->|Multi-step and resumable| F[Stateful batch or workflow]
+    C --> G[Protect side effects and persist progress]
     D --> G
     E --> G
     F --> G
 ~~~
 
-Các nhánh không loại trừ việc kết hợp, nhưng mỗi thành phần được thêm phải có trách nhiệm rõ ràng.
+These branches do not preclude combining mechanisms, yet each added component must have a clear responsibility.
 
-## 5. Khi nên dùng leader election của Spring Cloud Kubernetes
+## 5. When to Use Spring Cloud Kubernetes Leader Election
 
-### 5.1. Trường hợp phù hợp
+### 5.1. Suitable scenario
 
-Ví dụ một hệ thống ngoài chỉ cho phép một phiên chủ động quét file. Ứng dụng có nhiều replica chờ dự phòng và cần:
+For example, an external system only allows one active file-scanning session. The application has multiple standby replicas and needs:
 
-- Chỉ một replica mở phiên quét tại một thời điểm theo thiết kế phối hợp.
-- Khi replica đó không còn khả dụng, một replica khác có thể tiếp quản.
-- Cursor hoặc danh sách file đã nhận được lưu bền vững.
-- File có định danh để thử lại không tạo thêm công việc trùng.
-- Có hành động dừng nhận việc mới khi leadership bị thu hồi.
+- Only one replica opens a scanning session at a time per the coordination design.
+- When that replica becomes unavailable, another replica can take over.
+- Cursors or the list of received files are persisted durably.
+- Files have identifiers so retries do not generate duplicate work.
+- Actions exist to stop accepting new work when leadership is revoked.
 
-Ở đây, leader giữ một **vai trò dài hạn**. Nó có thể phát item vào queue hoặc bảng công việc; việc xử lý item không nhất thiết phải chạy trên leader.
+Here, the leader holds a **long-lived role**. It can dispatch items to a queue or work table; processing each item does not have to run on the leader.
 
 ~~~text
-Một leader quét nguồn
-        → tạo task với business key duy nhất
-        → nhiều worker nhận task
-        → lưu kết quả và tiến độ
+One leader scans the source
+        → creates tasks with unique business keys
+        → multiple workers claim tasks
+        → persist results and progress
 ~~~
 
-Cách tách này phù hợp khi ràng buộc chỉ nằm ở việc quét nguồn, còn xử lý từng item có thể song song.
+This separation works well when the constraint applies only to scanning the source, while processing individual items can run in parallel.
 
-### 5.2. Chốt implementation theo phiên bản
+### 5.2. Lock down implementation by version
 
-Không dùng một bộ cấu hình chung cho mọi bản:
+Do not use one generic configuration set across all versions:
 
-| Mốc tài liệu | Cơ chế được mô tả | Điểm phải chốt |
+| Documentation baseline | Described mechanism | What to lock down |
 | --- | --- | --- |
-| Nhánh 3.3, Fabric8 truyền thống | ConfigMap, sự kiện Granted/Revoked của Spring Integration | Tên ConfigMap, namespace, role, candidate và quyền Pod/ConfigMap |
-| Tài liệu hiển thị 5.1.0, lựa chọn native | Lease hoặc ConfigMap; StartLeading/StopLeading/NewLeader | Tính năng hỗ trợ, nhóm cấu hình, loại khóa và sự kiện tương ứng |
+| 3.3 branch, traditional Fabric8 | ConfigMap, Spring Integration Granted/Revoked events | ConfigMap name, namespace, role, candidate, and Pod/ConfigMap permissions |
+| Shown 5.1.0 docs, native option | Lease or ConfigMap; StartLeading/StopLeading/NewLeader | Supported features, property group, lock type, and corresponding events |
 
-Xem [Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html) cho lựa chọn native. Không suy rằng có lựa chọn mới thì implementation cũ đã bị xóa ngay ở mọi phiên bản.
+See [Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html) for the native option. Do not assume that because a new option exists, the old implementation was immediately removed in every version.
 
-Ví dụ tên nhóm cho cơ chế ConfigMap truyền thống:
+Example property group for the traditional ConfigMap mechanism:
 
 ~~~yaml
 spring:
@@ -181,54 +181,54 @@ spring:
         role: source-scanner
 ~~~
 
-Đây là phần thể hiện quyết định về nhóm cạnh tranh, không phải manifest triển khai đầy đủ. Cần dependency, client, RBAC và xử lý lifecycle đúng phiên bản.
+This expresses a decision about the contention group, not a complete deployment manifest. You still need the right dependencies, client, RBAC, and lifecycle handling for your version.
 
-Cùng role nhưng khác namespace hoặc khác khóa tạo ra các nhóm phối hợp khác nhau. Hai cluster dùng API server độc lập cũng không trở thành một nhóm leader toàn cục chỉ vì cùng đặt tên ConfigMap.
+Using the same role in a different namespace or with a different lock creates separate coordination groups. Two clusters with independent API servers also do not form a single global leader group merely by naming a ConfigMap identically.
 
-### 5.3. Lifecycle phải điều khiển phần việc
+### 5.3. The lifecycle must control the work
 
-Mã giả cho thiết kế, không phải API có sẵn:
+Design pseudocode, not an out-of-the-box API:
 
 ~~~text
-khi nhận leadership:
-    cho phép nhận đơn vị việc mới
+on leadership granted:
+    allow accepting new units of work
 
-khi mất leadership:
-    ngừng nhận đơn vị việc mới
-    hủy phần có thể hủy an toàn
-    hoàn tất hoặc đối soát phần đang dở theo hợp đồng
+on leadership revoked:
+    stop accepting new units of work
+    cancel what can be canceled safely
+    finish or reconcile in-flight work per contract
 
-mỗi lần xử lý:
-    kiểm tra còn được phép nhận việc
-    nhận quyền xử lý item nếu hệ thống có claim
-    thực hiện bằng idempotency key ổn định
-    lưu tiến độ/kết quả theo điều kiện sở hữu hiện tại
+on each processing attempt:
+    verify work is still allowed to be accepted
+    claim item ownership if the system uses claims
+    execute with a stable idempotency key
+    persist progress/result conditioned on current ownership
 ~~~
 
-Spring Integration cung cấp sự kiện và Context để ứng dụng phản ứng theo leadership; xem [Leadership Event Handling](https://docs.spring.io/spring-integration/reference/leadership-event-handling.html).
+Spring Integration provides events and a Context so applications can react to leadership; see [Leadership Event Handling](https://docs.spring.io/spring-integration/reference/leadership-event-handling.html).
 
-Không đặt một tác vụ dài vào listener rồi mặc định framework sẽ tự hủy nó khi mất leadership. Process chết cũng không có cơ hội xử lý sự kiện thu hồi. Cần thiết kế phục hồi không phụ thuộc duy nhất vào callback dừng êm.
+Do not place a long-running task inside a listener and assume the framework will automatically cancel it on leadership loss. A killed process also gets no chance to handle a revocation event. Design recovery without relying solely on graceful stop callbacks.
 
-### 5.4. Khi leader election không đủ hoặc không cần
+### 5.4. When leader election is insufficient or unnecessary
 
-Cần xem xét cơ chế khác nếu:
+Consider another mechanism if:
 
-- Có hàng nghìn item độc lập nhưng chỉ leader được xử lý tất cả.
-- Không có nơi lưu việc đang dở ngoài RAM.
-- Nhu cầu chính là báo cáo theo lịch hữu hạn.
-- Cần lịch sử theo từng execution, lịch bị lỡ hoặc backfill.
-- Phạm vi độc quyền trải nhiều cluster nhưng khóa chỉ nằm trong từng cluster.
-- Tác động đòi hỏi bảo đảm tại tài nguyên đích mà thiết kế chưa có.
+- There are thousands of independent items yet only the leader processes all of them.
+- There is no place to store in-progress work outside RAM.
+- The primary need is finite scheduled reporting.
+- Per-execution history, missed schedules, or backfills are needed.
+- Exclusivity spans multiple clusters while the lock exists only inside each cluster.
+- Side effects demand guarantees at the target resource that the design lacks.
 
-Tăng số follower không tăng thông lượng của một luồng xử lý tuần tự trên leader.
+Adding followers does not increase throughput of a single sequential stream running on the leader.
 
-## 6. Khi chọn Job hoặc CronJob
+## 6. When to Choose Job or CronJob
 
-### 6.1. Tác vụ hữu hạn có điểm kết thúc rõ
+### 6.1. Finite task with a clear completion point
 
-Ví dụ báo cáo đối soát ban đêm đọc dữ liệu theo một kỳ, xuất kết quả rồi kết thúc. Kubernetes CronJob phù hợp để tạo Job theo lịch; không cần giữ ba JVM chạy cả ngày chỉ để chờ một lần chạy.
+For example, a nightly reconciliation report reads data for one period, emits results, and exits. A Kubernetes CronJob suits creating Jobs on a schedule; there is no need to keep three JVMs running all day just waiting for one run.
 
-Manifest minh họa cho namespace lab đã tồn tại:
+Illustrative manifest for an existing lab namespace:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -265,131 +265,131 @@ spec:
                   memory: 512Mi
 ~~~
 
-Image là chỗ thay bằng ứng dụng thực tế. Process phải thực hiện một lượt hữu hạn và thoát với mã kết quả phù hợp; một ứng dụng web chỉ khởi động server sẽ không tự hoàn tất Job.
+Replace the image with your real application. The process must execute one finite pass and exit with an appropriate status code; a web app that simply starts a server will not complete the Job on its own.
 
-`timeZone` cần được cluster hỗ trợ; trường này ổn định từ Kubernetes 1.27. Lịch sử Job không phải kho lịch sử nghiệp vụ đầy đủ. Xem [CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
+`timeZone` must be supported by the cluster; this field is stable since Kubernetes 1.27. Job history is not a complete business audit store. See [CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
 
-### 6.2. Hiểu phạm vi của chính sách lịch
+### 6.2. Understand the scope of schedule policies
 
-`Forbid` kiểm soát chạy chồng giữa các Job do **cùng CronJob** tạo. Nó không khóa mọi Job thủ công, CronJob khác hoặc ứng dụng khác cùng tác động dữ liệu.
+`Forbid` prevents concurrent overlap between Jobs created by **the same CronJob**. It does not lock out manual Jobs, other CronJobs, or other applications touching the same data.
 
-`startingDeadlineSeconds` là cửa sổ chấp nhận bắt đầu trễ, không phải thời gian chạy tối đa. Thời gian chạy của Job được điều khiển riêng; xem [CronJob API](https://kubernetes.io/docs/reference/kubernetes-api/batch/cron-job-v1/).
+`startingDeadlineSeconds` is the tolerance window for delayed starts, not maximum runtime. Job runtime is controlled separately; see [CronJob API](https://kubernetes.io/docs/reference/kubernetes-api/batch/cron-job-v1/).
 
-Cần quyết định nghiệp vụ:
+Business decisions needed:
 
-- Một kỳ bị lỡ có cần chạy bù không?
-- Lượt chạy bù nhận kỳ dữ liệu từ tham số nào?
-- Nếu hai lượt cùng nhắm một kỳ, hệ thống nhận biết bằng key nào?
-- Lượt retry xử lý lại từ đầu hay từ checkpoint?
+- Must a missed period be caught up?
+- From which parameter does a catch-up run receive its data period?
+- If two runs target the same period, by what key does the system recognize it?
+- Does a retry reprocess from scratch or from a checkpoint?
 
-Không lấy thời điểm Pod khởi động làm định danh duy nhất của kỳ báo cáo, vì một lượt chạy trễ hoặc retry có thể xử lý dữ liệu của một kỳ trước.
+Do not use Pod start time as the sole identifier of a reporting period, because a delayed run or retry may process an earlier period's data.
 
-### 6.3. Job không tự tạo tác động đúng một lần
+### 6.3. A Job does not automatically produce exactly-once side effects
 
-Tài liệu Job nêu rằng ngay cả khi parallelism và completions đều bằng một, chương trình vẫn có thể được khởi động hai lần trong một số tình huống. Xem [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+Job documentation notes that even when both parallelism and completions equal one, the program can still be started twice in certain situations. See [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-Vì vậy, báo cáo theo kỳ vẫn cần định danh như `report:tenant-7:period-17`, chính sách ghi đè/xuất bản kết quả và cách xử lý retry. CronJob chọn thời điểm tạo công việc; tính duy nhất của kết quả là hợp đồng ứng dụng.
+Therefore, periodic reports still need an identifier like `report:tenant-7:period-17`, an overwrite/publication policy, and retry handling. CronJob chooses when to create work; result uniqueness is an application contract.
 
-## 7. Khi giữ @Scheduled và chỉ khóa từng lượt
+## 7. When Keeping @Scheduled and Locking Per Run
 
-### 7.1. Khóa theo tác vụ khác với bầu leader dài hạn
+### 7.1. Per-task locking differs from long-lived leader election
 
-Nếu hệ thống đã có vài tác vụ ngắn theo lịch và mỗi lượt độc lập, có thể khóa theo tên tác vụ:
+If the system already has a few short scheduled tasks and each run is independent, you can lock by task name:
 
 ~~~text
-Mỗi replica có lịch cục bộ
-        → thử lấy khóa của tác vụ
-        → replica lấy được khóa thực hiện lượt đó
-        → replica khác bỏ qua hoặc xử lý theo chính sách đã chọn
+Each replica has a local schedule
+        → tries to acquire the task lock
+        → the replica acquiring the lock executes that run
+        → other replicas skip or handle per chosen policy
 ~~~
 
-Replica chạy lượt kế tiếp không nhất thiết là replica chạy lượt trước. Cơ chế này có thể đơn giản hơn việc duy trì một vai trò leader chung cho mọi tác vụ.
+The replica executing the next run is not necessarily the replica that executed the previous one. This mechanism can be simpler than maintaining a shared leader role across all tasks.
 
-Spring `@Scheduled` tạo lịch cho các bean tương ứng; nó không tự phối hợp giữa các JVM. Xem [Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
+Spring `@Scheduled` schedules execution for the corresponding beans; it does not coordinate across JVMs by itself. See [Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
 
-### 7.2. Phải hiểu cách thư viện xử lý lượt không lấy được khóa
+### 7.2. Understand how the library handles runs that fail to acquire the lock
 
-Ví dụ, ShedLock mô tả rằng lượt chạy ở node khác sẽ bị bỏ qua khi tác vụ đang được giữ khóa; nó không phải một distributed scheduler đầy đủ. Xem [tài liệu chính thức của ShedLock](https://github.com/lukas-krecan/ShedLock).
+For example, ShedLock documents that runs on other nodes are skipped while a task lock is held; it is not a full distributed scheduler. See [official ShedLock documentation](https://github.com/lukas-krecan/ShedLock).
 
-Điều này phù hợp với tác vụ quét có thể chạy lại ở lần sau, nhưng không tự đáp ứng yêu cầu “mọi lần kích hoạt đều phải được ghi nhận và xử lý”.
+This works well for polling tasks that can run again on the next tick, yet does not automatically meet a requirement that "every trigger firing must be recorded and processed".
 
-Những quyết định cần chốt:
+Decisions to lock down:
 
-- Mất lượt lịch có được chấp nhận không?
-- Thời hạn khóa có thể hết trước tác vụ không?
-- Có gia hạn khóa không, và mất gia hạn thì tác vụ phản ứng ra sao?
-- Clock hoặc nguồn thời gian nào được provider sử dụng?
-- Một key khóa có bao phủ đúng phạm vi nghiệp vụ không?
-- Khi process chết, lần tiếp theo nhận lại công việc nào?
+- Is losing a scheduled tick acceptable?
+- Can the lock lease expire before the task finishes?
+- Is lock renewal used, and how does the task react if renewal fails?
+- Which clock or time source does the provider use?
+- Does a lock key cover the exact business scope?
+- When a process dies, what work does the next run pick up?
 
-Đặt thời hạn khóa lớn chỉ làm tăng thời gian chờ sau sự cố; đặt quá nhỏ có thể khiến lượt cũ còn chạy khi lượt mới bắt đầu. Phải kiểm tra cả phía dừng công việc và phía bảo vệ tác động.
+Setting a huge lock duration only increases wait time after a crash; setting it too small can allow an old run to keep executing when a new run begins. You must verify both stopping work and protecting side effects.
 
-### 7.3. Khi không nên dừng ở giải pháp khóa
+### 7.3. When not to stop at a locking solution
 
-Khóa một phương thức không đủ nếu bạn cần lịch sử từng item, retry riêng từng item, backpressure, phân phối theo key hoặc trạng thái nhiều bước.
+Locking a method is insufficient if you need per-item history, per-item retries, backpressure, key-based partitioning, or multi-step state.
 
-Không dùng một khóa toàn cục cho tất cả tác vụ chỉ để tránh thiết kế đơn vị công việc. Nó có thể tuần tự hóa những việc vốn độc lập và tạo backlog không cần thiết.
+Do not use one global lock across all tasks just to avoid designing the unit of work. Doing so can serialize inherently independent work and create unnecessary backlog.
 
-## 8. Khi chọn queue và nhiều worker
+## 8. When to Choose a Queue and Multiple Workers
 
-### 8.1. Đơn vị công việc đã rõ
+### 8.1. The unit of work is clear
 
-Ví dụ mỗi sự kiện `OrderReadyForReconciliation` tương ứng một item có thể xử lý độc lập. Queue cho phép nhiều worker cùng tiêu thụ thay vì chỉ leader thực hiện mọi việc:
+For example, each `OrderReadyForReconciliation` event corresponds to one independently processable item. A queue lets multiple workers consume concurrently rather than having only a leader do all the work:
 
 ~~~text
-Producer → queue bền vững → worker A
+Producer → durable queue → worker A
                         → worker B
                         → worker C
 ~~~
 
-Mô hình work queue phân phối tác vụ cho nhiều worker được minh họa trong [RabbitMQ Work Queues với Spring AMQP](https://www.rabbitmq.com/tutorials/tutorial-two-spring-amqp). Đây là một ví dụ nền tảng, không bắt buộc dự án phải chọn RabbitMQ nếu đã có broker phù hợp.
+The work-queue pattern distributing tasks across multiple workers is illustrated in [RabbitMQ Work Queues with Spring AMQP](https://www.rabbitmq.com/tutorials/tutorial-two-spring-amqp). That is a foundational example and does not require projects to choose RabbitMQ if a suitable broker already exists.
 
-Thường không cần thêm leader election bao ngoài toàn bộ nhóm consumer. Làm vậy có thể vô hiệu hóa chính khả năng chia việc của broker.
+Usually there is no need to wrap the entire consumer group in leader election. Doing so could neutralize the broker's own work-distribution capability.
 
-### 8.2. Ack không xóa cửa sổ xử lý trùng
+### 8.2. Ack does not eliminate the duplicate-processing window
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
-1. Worker nhận item có business key ổn định.
-2. Kiểm tra hoặc thiết lập quyền xử lý theo hợp đồng.
-3. Thực hiện và lưu kết quả.
-4. Ack/commit vị trí sau mốc bền vững phù hợp.
+1. Worker receives an item with a stable business key.
+2. Checks or establishes processing ownership per contract.
+3. Executes and persists the result.
+4. Acks/commits offset after an appropriate durability milestone.
 
-Nếu worker chết sau bước 3 nhưng trước bước 4, item có thể được giao lại. Nếu ack quá sớm, process chết có thể làm mất phần việc chưa được lưu.
+If a worker crashes after step 3 and before step 4, the item can be redelivered. If it acks too early, a crash can lose unsaved work.
 
-RabbitMQ phân biệt consumer acknowledgement với publisher confirm; xác nhận một message đã được broker nhận không đồng nghĩa tác vụ nghiệp vụ đã hoàn tất. Xem [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+RabbitMQ distinguishes consumer acknowledgements from publisher confirms; confirming a message reached the broker does not mean the business task completed. See [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
 
-Do đó, cần phối hợp:
+Consequently, coordinate:
 
-- Idempotency theo business key.
-- Chính sách retry có giới hạn và độ trễ.
-- Nơi xử lý item không thể hoàn tất sau nhiều lần thử.
-- Giới hạn số việc đang giữ để tránh một worker ôm quá nhiều.
-- Quan sát backlog, tuổi item cũ nhất và số lần giao lại.
+- Idempotency by business key.
+- Bounded retry policy with backoff.
+- A destination for items failing after repeated attempts.
+- Limits on in-flight work so one worker does not hoard too many items.
+- Visibility into backlog, oldest item age, and redelivery counts.
 
-Nếu vừa ghi database vừa phát sự kiện, phải xem xét cửa sổ giữa hai thao tác. Có thể dùng outbox hoặc một thiết kế giao dịch phù hợp; leader election không tự làm hai hệ thống commit cùng nhau.
+If both writing to a database and publishing an event, account for the window between the two operations. You can use an outbox or an appropriate transactional design; leader election does not commit two systems together.
 
-### 8.3. Chọn phạm vi song song và thứ tự
+### 8.3. Choose parallelism scope and ordering
 
-Không phải mọi item đều độc lập. Nếu thao tác của cùng một đơn hàng cần giữ thứ tự, hãy chọn key phân vùng hoặc cơ chế điều phối theo thực thể mà broker và ứng dụng thực sự hỗ trợ.
+Not all items are independent. If operations on the same order must preserve order, pick a partition key or per-entity coordination mechanism genuinely supported by both broker and application.
 
-Một khóa toàn hệ thống có thể giữ thứ tự bằng cách loại bỏ mọi song song, nhưng thường lớn hơn phạm vi cần bảo vệ. Hãy phân biệt:
+A system-wide lock can preserve order by removing all concurrency, yet is usually broader than the scope needing protection. Distinguish:
 
-- Thứ tự toàn cục.
-- Thứ tự trong một tenant/tài khoản/đơn hàng.
-- Chỉ yêu cầu kết quả cuối thỏa điều kiện version, không cần thứ tự xử lý tuyệt đối.
+- Global ordering.
+- Ordering within a tenant/account/order.
+- Requiring only that the final state satisfies version checks, without strict execution ordering.
 
-Nhiều consumer và nhiều replica tự thân không bảo đảm FIFO ở mức kết quả nghiệp vụ.
+Multiple consumers and multiple replicas do not by themselves guarantee FIFO at the business-outcome level.
 
-## 9. Khi chọn bảng công việc trong database
+## 9. When to Choose a Database Work Table
 
-### 9.1. Tận dụng nơi đã lưu công việc
+### 9.1. Leverage where work already lives
 
-Nếu các item đã nằm trong database và nhóm chưa vận hành broker, nhận việc bằng transaction có thể phù hợp. Thay vì bầu một leader toàn cục, mỗi worker nhận một tập item khác nhau.
+If items already reside in a database and the team does not operate a broker yet, transactional work claiming may fit. Instead of electing a global leader, each worker claims a disjoint set of items.
 
-Phần dưới minh họa bằng **PostgreSQL**, không phải SQL dùng nguyên trạng cho mọi database. Các tham số dạng `:worker_id` được application layer bind, chẳng hạn qua NamedParameterJdbcTemplate.
+The section below illustrates with **PostgreSQL**, not verbatim SQL for every database. Parameters such as `:worker_id` are bound by the application layer, for example via NamedParameterJdbcTemplate.
 
-Schema giản lược:
+Simplified schema:
 
 ~~~sql
 CREATE TABLE task_work (
@@ -406,9 +406,9 @@ CREATE TABLE task_work (
 );
 ~~~
 
-`business_key` duy nhất giúp tránh tạo hai bản ghi cho cùng đơn vị việc theo hợp đồng đã định. Nó không tự bảo vệ một API ngoài được gọi hai lần.
+A unique `business_key` prevents creating two rows for the same unit of work under the defined contract. It does not protect an external API from being called twice.
 
-### 9.2. Nhận việc nguyên tử
+### 9.2. Atomic work claiming
 
 ~~~sql
 WITH picked AS (
@@ -441,15 +441,15 @@ RETURNING task.id,
           task.lease_until;
 ~~~
 
-Chạy thao tác nhận việc trong transaction ngắn và commit quyền sở hữu trước khi làm tác vụ dài. Không giữ row lock trong một transaction mở suốt lúc gọi mạng.
+Run work claiming in a short transaction and commit ownership before doing long work. Never hold a row lock in an open transaction across network calls.
 
-`SKIP LOCKED` cho phép bỏ qua hàng đang bị khóa, phù hợp một số bảng dạng queue nhưng không cung cấp ảnh chụp nhất quán cho truy vấn tổng quát. Xem [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html).
+`SKIP LOCKED` skips currently locked rows, fitting some queue-like tables yet not providing a consistent snapshot for general queries. See [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html).
 
-`ORDER BY id` hỗ trợ cách chọn item trong ví dụ; nó không bảo đảm thứ tự hoàn tất khi nhiều worker chạy song song.
+`ORDER BY id` assists item selection in the example; it does not guarantee completion order when multiple workers run concurrently.
 
-### 9.3. Gia hạn và hoàn tất theo đúng lần nhận quyền
+### 9.3. Renew and complete conditioned on the exact claim
 
-Nếu tác vụ cần lâu hơn thời hạn nhận quyền, có thể dùng heartbeat có điều kiện:
+If a task takes longer than the lease window, a conditional heartbeat can be used:
 
 ~~~sql
 UPDATE task_work
@@ -461,9 +461,9 @@ WHERE id = :task_id
   AND lease_until > CURRENT_TIMESTAMP;
 ~~~
 
-Nếu số hàng cập nhật bằng không, worker không được tự cho rằng vẫn sở hữu item. Cần ngừng nhận thêm việc và xử lý phần đang dở theo hợp đồng.
+If the updated row count is zero, the worker must not assume it still owns the item. Stop accepting further work and handle in-flight work per contract.
 
-Hoàn tất cũng phải xác minh phiên nhận quyền:
+Completion must also verify the claim version:
 
 ~~~sql
 UPDATE task_work
@@ -477,313 +477,313 @@ WHERE id = :task_id
   AND lease_until > CURRENT_TIMESTAMP;
 ~~~
 
-Số hàng cập nhật phải được kiểm tra. Điều kiện version ngăn worker cũ đánh dấu DONE cho một lần nhận quyền mới đã thay thế nó.
+The updated row count must be checked. The version condition prevents a stale worker from marking DONE on a newer claim that superseded it.
 
-Tuy nhiên, query này chỉ kiểm soát cập nhật bản ghi task. Nó không hủy một HTTP request đã gửi trước đó. Nếu tài nguyên ngoài không kiểm tra version, vẫn phải dùng idempotency hoặc cơ chế đối soát phù hợp.
+However, this query only guards updating the task row. It does not cancel an HTTP request sent earlier. If the external resource does not check versions, you still need idempotency or an appropriate reconciliation mechanism.
 
-Nếu kết quả nghiệp vụ cùng nằm trong database, việc xác minh quyền, ghi kết quả và đổi trạng thái cần được thiết kế trong cùng transaction ngắn với lock/constraint phù hợp. Không ghi kết quả ở một transaction rồi chỉ kiểm tra quyền ở transaction khác mà coi là đã bảo vệ toàn bộ tác động.
+If business results live in the same database, verifying ownership, writing results, and updating status should be designed in the same short transaction with appropriate locks/constraints. Do not write results in one transaction and check ownership only in another while assuming the entire side effect is protected.
 
-### 9.4. Đây chưa phải một task engine hoàn chỉnh
+### 9.4. This is not yet a complete task engine
 
-Ví dụ còn cần được hoàn thiện theo yêu cầu thật:
+The example still needs completion per real requirements:
 
-- Index và kế hoạch truy vấn theo tải.
-- Backoff, giới hạn attempts và trạng thái thất bại cuối.
-- Xử lý item bị kẹt, gia hạn quá hạn hoặc liên tục bị nhận lại.
-- Theo dõi công bằng, starvation và tuổi item.
-- Retention/archive để bảng không tăng vô hạn.
-- Cách xử lý khi database failover hoặc transaction có kết quả chưa rõ.
-- Kiểm thử việc worker cũ tiếp tục sau khi lease hết hạn.
+- Indexes and query plans for target load.
+- Backoff, attempt limits, and terminal failure states.
+- Handling stuck items, overdue renewals, or repeatedly reclaimed items.
+- Fairness monitoring, starvation, and item age.
+- Retention/archiving so the table does not grow unboundedly.
+- Handling database failover or transactions with ambiguous outcomes.
+- Testing an old worker continuing after lease expiration.
 
-Dùng thời gian database giúp tập trung nguồn thời gian trong ví dụ, nhưng không loại bỏ mọi vấn đề về pause, độ trễ và tác vụ ngoài. Các transaction gia hạn/hoàn tất phải ngắn; không dựa vào một transaction đã mở từ lâu để suy ra thời gian hiện tại.
+Using database time centralizes the clock source in the example, yet does not eliminate pauses, latency, and external-operation issues. Renewal/completion transactions must be short; never rely on a long-open transaction to infer current time.
 
-## 10. Khi cần scheduler có trạng thái, batch hoặc workflow
+## 10. When Stateful Schedulers, Batch, or Workflows Are Needed
 
-### 10.1. Scheduler phân tán quản lý lịch rõ hơn
+### 10.1. Distributed schedulers manage schedules more cleanly
 
-Nếu yêu cầu có nhiều lịch động, trigger lưu bền vững, chính sách misfire và quản trị execution, một scheduler có persistent store có thể phù hợp hơn việc tự xây một vòng leader cộng nhiều `@Scheduled`.
+If requirements include many dynamic schedules, durable triggers, misfire policies, and execution governance, a persistent-store scheduler can fit better than building a leader loop plus multiple `@Scheduled` methods yourself.
 
-Quartz clustering với JDBC JobStore dùng database dùng chung để phối hợp các node và có hành vi recovery theo cấu hình job. Không phải mọi JobStore hoặc mọi cách khởi tạo Quartz đều tạo thành cluster. Xem [Quartz JDBC JobStore Clustering](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/configuration/ConfigJDBCJobStoreClustering.html).
+Quartz clustering with JDBC JobStore uses a shared database to coordinate nodes and provides recovery behavior based on job configuration. Not every JobStore or Quartz setup forms a cluster. See [Quartz JDBC JobStore Clustering](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/configuration/ConfigJDBCJobStoreClustering.html).
 
-Điều scheduler giúp quản lý là lịch và lượt thực thi theo hợp đồng của nó. Nó không làm một tác động ra hệ thống ngoài tự trở thành không thể lặp.
+What the scheduler manages is schedules and execution firings under its contract. It does not make external side effects non-repeatable.
 
-Cần so sánh cả chi phí vận hành: schema/job store, cấu hình các node, nâng cấp, quan sát misfire và cách xử lý job được chạy lại.
+Compare operational costs too: schema/job store, node configuration, upgrades, misfire observability, and handling rerun jobs.
 
-### 10.2. Batch cần tiến độ và định danh lượt chạy
+### 10.2. Batch needs progress and run identity
 
-Một batch có thể gồm nhiều step, đọc/ghi theo chunk và lưu checkpoint. Spring Batch cung cấp mô hình Job/Step và JobRepository để lưu metadata thực thi. Xem [The Domain Language of Batch, nhánh 5.2](https://docs.spring.io/spring-batch/reference/5.2/domain.html).
+A batch can have multiple steps, chunked reads/writes, and saved checkpoints. Spring Batch provides a Job/Step model and JobRepository to store execution metadata. See [The Domain Language of Batch, 5.2 branch](https://docs.spring.io/spring-batch/reference/5.2/domain.html).
 
-Phân biệt:
+Distinguish:
 
-- Kubernetes Job quản lý workload hữu hạn.
-- Spring Batch Job biểu diễn quy trình batch trong ứng dụng.
-- Scheduler hoặc CronJob có thể là thành phần khởi chạy Spring Batch Job.
+- Kubernetes Job manages a finite workload.
+- Spring Batch Job models the batch workflow inside the application.
+- A scheduler or CronJob can be the component that launches the Spring Batch Job.
 
-Ba khái niệm có thể kết hợp; không nhất thiết chọn một để loại bỏ hai khái niệm còn lại.
+All three concepts can combine; choosing one does not require discarding the other two.
 
-Khi cần chạy lại cùng kỳ dữ liệu, định danh JobInstance và tham số phải phù hợp với ý định restart. Tạo một định danh hoàn toàn mới cho mỗi retry có thể làm hệ thống bắt đầu lại thay vì tiếp tục trạng thái cũ.
+When needing to rerun the same data period, JobInstance identity and parameters must match restart intent. Generating a brand-new identifier for every retry can cause the system to start over instead of resuming prior state.
 
-### 10.3. Workflow cho tiến trình dài và nhiều chặng chờ
+### 10.3. Workflows for long-running processes with multiple wait stages
 
-Nếu quy trình kéo dài qua nhiều ngày, chờ tín hiệu, gọi nhiều dịch vụ và có nhánh bù trừ, cần đánh giá một cơ chế workflow lưu trạng thái/lịch sử phù hợp.
+If a process spans multiple days, waits for signals, calls multiple services, and includes compensation branches, evaluate a workflow engine that persists state/history appropriately.
 
-Một leader giữ state machine trong RAM không tự bảo đảm quy trình còn tiếp tục đúng sau khi Pod bị thay. Một event listener cũng không tự có lịch sử đủ để giải thích toàn bộ tiến trình.
+A leader holding a state machine in RAM does not guarantee the process resumes cleanly after Pod replacement. An event listener also does not inherently maintain sufficient history to explain the entire process.
 
-Dù chọn workflow, mỗi bước có tác động vẫn cần chính sách thử lại và chống lặp. “Compensation” phải là hành động nghiệp vụ được thiết kế; nó không tự đảo ngược mọi tác động ngoài.
+Even when choosing a workflow, every step with side effects still needs retry and deduplication policies. "Compensation" must be an explicitly designed business action; it does not automatically undo external side effects.
 
-## 11. Đánh giá thông lượng và thời gian phục hồi
+## 11. Evaluating Throughput and Recovery Time
 
-### 11.1. Đừng nhầm số replica với số đơn vị thực thi
+### 11.1. Do not confuse replica count with execution slot count
 
-Giả sử công việc đến trung bình 100 item/giây và mỗi item chiếm một slot xử lý trong 50 ms. Nếu leader xử lý tuần tự từng item, thông lượng lý thuyết chỉ khoảng:
-
-~~~text
-1 / 0,05 giây = 20 item/giây
-~~~
-
-Thêm năm follower không làm luồng tuần tự đó trở thành 120 item/giây.
-
-Nếu có tám slot thực thi độc lập, giới hạn lý thuyết trong giả định giản lược là:
+Suppose work arrives at an average of 100 items/second and each item occupies one processing slot for 50 ms. If the leader processes items sequentially one by one, theoretical throughput is only around:
 
 ~~~text
-8 / 0,05 giây = 160 item/giây
+1 / 0.05 seconds = 20 items/second
 ~~~
 
-Đây là phép tính minh họa, chưa tính I/O dùng chung, database, rate limit, thời gian chờ, retry và tải đỉnh. Nó cho thấy cần đo đường thực thi thực tế, không chỉ số Pod.
+Adding five followers does not turn that sequential stream into 120 items/second.
 
-Leader vẫn có thể phù hợp nếu phần bắt buộc đơn luồng chỉ là lấy dữ liệu nguồn, sau đó item được phát cho các worker. Cần chứng minh bộ điều phối đủ nhanh và việc phát item không bị mất hoặc trùng ngoài hợp đồng.
-
-### 11.2. Tiếp quản xong chưa có nghĩa backlog đã hồi phục
-
-Phân tách thời gian:
+If there are eight independent execution slots, the theoretical ceiling under simplified assumptions is:
 
 ~~~text
-Tạm dừng công việc mới
-    → phát hiện tình trạng
-    → có chủ sở hữu/worker mới
-    → khôi phục checkpoint hoặc nhận lại item
-    → công việc đầu tiên tiếp tục
-    → xử lý hết backlog phát sinh
+8 / 0.05 seconds = 160 items/second
 ~~~
 
-Mỗi cơ chế có các mốc khác nhau. Không lấy một log “new leader” làm bằng chứng toàn bộ nghiệp vụ đã phục hồi.
+This is an illustrative calculation, excluding shared I/O, databases, rate limits, waits, retries, and peak load. It demonstrates why you must measure actual execution paths, not just Pod counts.
 
-Ví dụ giản lược: nguồn tiếp tục tạo 100 item/giây trong 30 giây gián đoạn, nên backlog tăng 3.000 item. Khi hệ thống phục hồi với khả năng xử lý 160 item/giây và nguồn vẫn thêm 100 item/giây, phần công suất để xóa backlog chỉ còn 60 item/giây. Thời gian xóa backlog lý thuyết là 50 giây sau khi xử lý đã tiếp tục.
+A leader can still fit if the strictly single-threaded portion is only pulling from the source, and items are then fanned out to workers. You must prove the coordinator is fast enough and item dispatch suffers neither loss nor duplicate creation outside the contract.
 
-Do đó, tiêu chí kiến trúc nên có cả thời gian tiếp quản lẫn tuổi item hoặc độ trễ hoàn tất.
+### 11.2. Completing takeover does not mean the backlog has recovered
 
-### 11.3. Xác định điểm phụ thuộc khi điều phối không truy cập được
+Separate the timeline:
 
-| Nơi phối hợp | Điều phải kiểm tra khi gián đoạn |
+~~~text
+Pause new work
+    → detect condition
+    → new owner/worker takes over
+    → restore checkpoint or reclaim items
+    → first unit of work resumes
+    → drain accumulated backlog
+~~~
+
+Each mechanism has different milestones. Never use a "new leader" log line as proof that the entire business workload has recovered.
+
+Simplified example: the source keeps producing 100 items/second during a 30-second disruption, so the backlog grows by 3,000 items. When the system recovers with capacity of 160 items/second while the source still adds 100 items/second, net backlog-draining capacity is only 60 items/second. Theoretical time to drain the backlog is 50 seconds after processing resumes.
+
+Therefore, architectural criteria should include both takeover time and item age or completion latency.
+
+### 11.3. Identify dependency points when coordination is unreachable
+
+| Coordination point | What to check during disruption |
 | --- | --- |
-| Kubernetes API | Khả năng giữ/nhận leadership theo implementation; quyền và trạng thái ứng viên |
-| Database | Transaction nhận việc, heartbeat, commit kết quả và các item đang chạy |
-| Broker | Delivery, ack/confirm, redelivery sau reconnect và backlog |
-| Persistent scheduler | Lịch mới, job đang chạy, phát hiện node lỗi và recovery |
-| Hệ thống đích | Kết quả request chưa rõ, idempotency và đối soát |
+| Kubernetes API | Ability to retain/acquire leadership per implementation; permissions and candidate states |
+| Database | Work-claiming transactions, heartbeats, result commits, and running items |
+| Broker | Delivery, ack/confirm, redelivery after reconnect, and backlog |
+| Persistent scheduler | New schedules, running jobs, failed-node detection, and recovery |
+| Target system | Ambiguous request outcomes, idempotency, and reconciliation |
 
-Với leader election, hành vi khi mất API phụ thuộc implementation và cấu hình; không áp một công thức Lease cho cơ chế ConfigMap truyền thống. Với queue hoặc database, cũng phải xem những worker đã có việc trong tay sẽ tiếp tục hay dừng theo điều kiện nào.
+With leader election, behavior when losing API access depends on implementation and configuration; do not apply a Lease rule blindly to the traditional ConfigMap mechanism. With queues or databases, also examine under what conditions workers already holding work continue or stop.
 
-Nếu Kubernetes control plane tạm thời không tạo được Job mới, một Pod đang chạy vẫn có thể tiếp tục xử lý nếu các phụ thuộc của nó còn hoạt động. Tách khả năng khởi tạo/điều phối mới khỏi khả năng thực thi phần việc hiện tại.
+If the Kubernetes control plane temporarily cannot create new Jobs, an already-running Pod can still keep processing if its dependencies remain healthy. Separate the ability to initiate/coordinate new work from the ability to execute existing work.
 
-## 12. Quyết định theo ba tình huống thực tế
+## 12. Decisions Across Three Realistic Scenarios
 
-### 12.1. Quét nguồn có giới hạn một phiên chủ động
+### 12.1. Scanning a source limited to one active session
 
-**Yêu cầu:** Một nguồn file chỉ cho phép một phiên quét. Cần kiểm tra thường xuyên, nhiều replica chờ dự phòng và có thể nhận lại file sau lỗi.
+**Requirement:** A file source permits only one scanning session. Frequent checks, multiple standby replicas, and ability to recover files after failure are needed.
 
-**Phương án có cơ sở:** Leader election cho vai trò quét; cursor dùng chung hoặc cơ chế quét lại an toàn; file được chuyển thành item có business key duy nhất. Phần xử lý file có thể chạy ở nhiều worker.
+**Well-founded approach:** Leader election for the scanner role; shared cursor or safe rescan mechanism; files turned into items with unique business keys. File processing can run across multiple workers.
 
-**Điểm phải chứng minh:** Sau pause hoặc chuyển leader, file không bị bỏ sót; thử lại không tạo thêm kết quả trùng; leader cũ không tiếp tục phát việc trái hợp đồng.
+**What must be proved:** After a pause or leader switch, files are not skipped; retries create no duplicate results; the old leader stops dispatching work per contract.
 
-**Điều kiện xem xét lại:** Nguồn ngoài hỗ trợ phân vùng hoặc nhiều phiên độc lập. Khi đó leader toàn cục có thể không còn cần thiết.
+**Revisit condition:** The external source supports partitioning or multiple independent sessions. At that point a global leader may no longer be needed.
 
-### 12.2. Đối soát nhiều đơn hàng độc lập đã nằm trong database
+### 12.2. Reconciling many independent orders already in a database
 
-**Yêu cầu:** Mỗi đơn hàng có một bản ghi cần xử lý; phải biết trạng thái từng item và tăng thông lượng bằng nhiều worker. Hiện chưa có broker trong hệ thống.
+**Requirement:** Each order has a record to process; per-item status visibility and scaling throughput across multiple workers are required. No broker currently exists in the system.
 
-**Phương án có cơ sở:** Nhận việc nguyên tử trong database với version/lease, retry theo item và bảo vệ tác động. Không chỉ cấp quyền xử lý cho một leader toàn hệ thống.
+**Well-founded approach:** Atomic work claiming in the database with version/lease, per-item retries, and side-effect protection. Do not restrict processing to a single system-wide leader.
 
-**Điểm phải chứng minh:** Hai worker không hoàn tất trái phép cùng một phiên nhận quyền; item hết hạn được nhận lại; worker cũ không làm hỏng kết quả mới; backlog được xử lý trong mục tiêu.
+**What must be proved:** Two workers cannot illegally complete the same claim; expired items are reclaimed; old workers cannot corrupt new results; backlog clears within target.
 
-**Điều kiện xem xét lại:** Tải polling quá lớn, cần fan-out sự kiện, nhiều hệ thống tiêu thụ hoặc database trở thành điểm nghẽn. Lúc đó đánh giá queue và chiến lược phát sự kiện đáng tin cậy.
+**Revisit condition:** Polling load grows too large, event fan-out or multiple consumers are needed, or the database becomes a bottleneck. At that point evaluate a queue and a reliable event-publishing strategy.
 
-### 12.3. Báo cáo theo kỳ cần chạy lại và có nhiều bước
+### 12.3. Periodic report requiring reruns and multiple steps
 
-**Yêu cầu:** Báo cáo ban đêm có kỳ dữ liệu cụ thể, có thể chạy bù và tiếp tục từ tiến độ đã lưu.
+**Requirement:** A nightly report has a specific data period, supports catch-up runs, and can resume from saved progress.
 
-**Phương án có cơ sở:** CronJob hoặc scheduler tạo lượt chạy; ứng dụng batch quản lý các bước và checkpoint. Kỳ dữ liệu tham gia định danh lượt nghiệp vụ.
+**Well-founded approach:** CronJob or scheduler initiates runs; batch application manages steps and checkpoints. The data period participates in the business run identifier.
 
-**Điểm phải chứng minh:** Retry và backfill xử lý đúng kỳ; kết quả không bị xuất bản hai lần ngoài chính sách; restart dùng được trạng thái hợp lệ.
+**What must be proved:** Retries and backfills target the right period; results are not published twice outside policy; restarts reuse valid state.
 
-**Điều kiện xem xét lại:** Lịch động rất nhiều, misfire phức tạp hoặc có chờ tín hiệu dài giữa các dịch vụ. Đánh giá scheduler/workflow có trạng thái thay vì tiếp tục thêm điều kiện vào một vòng leader.
+**Revisit condition:** Schedules become highly dynamic, misfires get complex, or long cross-service signal waits appear. Evaluate a stateful scheduler/workflow instead of continually adding conditions into a leader loop.
 
-## 13. Mẫu quyết định kiến trúc có thể kiểm chứng
+## 13. Verifiable Architecture Decision Template
 
-Ví dụ dưới đây là **đề xuất cho tình huống đối soát từng đơn hàng**, không phải quyết định áp dụng cho mọi tác vụ của module.
+The example below is a **proposal for the per-order reconciliation scenario**, not a decision applicable to every task in the module.
 
 ~~~text
-ADR: Điều phối các item đối soát đơn hàng
+ADR: Coordinating order reconciliation items
 
-Trạng thái:
-  Đề xuất để thực hiện thử nghiệm.
+Status:
+  Proposed for pilot testing.
 
-Bối cảnh:
-  Item đã được lưu trong database.
-  Nhiều item xử lý độc lập.
-  Cần lịch sử và retry theo từng item.
-  Chưa có broker trong môi trường hiện tại.
+Context:
+  Items are already stored in the database.
+  Many items process independently.
+  Per-item history and retries are needed.
+  No broker exists in the current environment.
 
-Quyết định dự kiến:
-  Dùng thao tác nhận việc nguyên tử trong database.
-  Mỗi lần nhận quyền có owner và claim_version.
-  Lưu business key duy nhất và bảo vệ tác động khi thử lại.
-  Không dùng một leader toàn cục để tuần tự hóa toàn bộ worker.
+Proposed decision:
+  Use atomic work claiming in the database.
+  Each claim carries an owner and claim_version.
+  Store a unique business key and protect side effects on retry.
+  Do not use a global leader to serialize all workers.
 
-Các phương án đã cân nhắc:
+Considered options:
   Leader election:
-    Phù hợp nếu cần một bộ điều phối chủ động,
-    nhưng không cung cấp trạng thái từng item cho nhu cầu này.
+    Fits if a single active coordinator is needed,
+    but does not provide per-item state for this requirement.
   Queue:
-    Có thể phù hợp với mô hình item và backlog,
-    cần đánh giá thêm chi phí vận hành/phát sự kiện đáng tin cậy.
+    Can fit item and backlog models,
+    needs further assessment of operational cost and reliable event publishing.
   CronJob:
-    Phù hợp để khởi chạy lượt hữu hạn theo lịch,
-    không thay thế quyền sở hữu từng item đang xử lý.
+    Fits launching finite scheduled runs,
+    does not replace ownership of individual in-flight items.
 
-Hệ quả cần chấp nhận:
-  Database phải chịu tải nhận việc và heartbeat.
-  Phải có index, retention, retry và xử lý item kẹt.
-  Version trong task table không tự bảo vệ API ngoài.
+Accepted consequences:
+  Database must absorb work-claiming and heartbeat load.
+  Requires indexes, retention, retries, and stuck-item handling.
+  Version in the task table does not automatically protect external APIs.
 
-Bằng chứng cần có:
-  Thử nhiều worker đồng thời.
-  Thử hết hạn nhận quyền rồi worker cũ tiếp tục.
-  Thử tác động thành công nhưng mất cập nhật trạng thái.
-  Đo thông lượng, tuổi backlog và thời gian nhận lại item.
+Required evidence:
+  Test multiple concurrent workers.
+  Test lease expiration followed by old worker resuming.
+  Test side effect succeeding while status update is lost.
+  Measure throughput, backlog age, and item reclaim time.
 
-Điều kiện xem xét lại:
-  Tải hoặc mô hình tiêu thụ vượt khả năng đã đo.
-  Cần phối hợp nhiều cluster.
-  Xuất hiện quy trình nhiều bước có chờ dài.
+Revisit conditions:
+  Load or consumption pattern exceeds measured capacity.
+  Multi-cluster coordination becomes required.
+  Multi-step processes with long waits emerge.
 ~~~
 
-Một ADR đủ hữu ích phải nêu cả điều kiện thay đổi quyết định. Không dùng một điểm số tổng hợp mơ hồ để che việc chưa kiểm tra ranh giới chống lặp hoặc phục hồi.
+A sufficiently useful ADR must include conditions for changing the decision. Do not use a vague composite score to mask untested deduplication or recovery boundaries.
 
-Nếu yêu cầu “không tạo thêm tác động ngoài” chưa có cơ chế đáp ứng, đó là điểm chưa được giải quyết của thiết kế. Không đánh dấu đã đạt chỉ vì công nghệ được chọn có từ “distributed” hoặc “HA”.
+If the requirement "produce no extra external side effects" lacks a supporting mechanism, that is an unresolved gap in the design. Do not mark it satisfied merely because the chosen technology contains the word "distributed" or "HA".
 
-## 14. Phân quyền, cấu hình và sức khỏe trong Spring Cloud Kubernetes
+## 14. Permissions, Configuration, and Health in Spring Cloud Kubernetes
 
-### 14.1. Chỉ đưa thêm khả năng cần cho quyết định
+### 14.1. Add only capabilities required for the decision
 
-| Khả năng trong module | Vai trò có thể có | Không tự cung cấp |
+| Module capability | Possible role | Does not automatically provide |
 | --- | --- | --- |
-| DiscoveryClient | Tìm instance của dịch vụ | Quyền sở hữu một item |
-| Spring Cloud LoadBalancer | Chọn nơi gửi request | Chống lặp tác động của retry |
-| ConfigMap/Secret | Cấp cấu hình và credential | Lịch sử tác vụ hoặc hàng đợi nghiệp vụ |
-| Configuration Watcher | Phát hiện/thông báo cập nhật cấu hình theo thiết kế | Điều phối mọi tác vụ nền của ứng dụng |
-| Health/probe | Quan sát khả năng sẵn sàng và điều kiện sống | Chứng nhận toàn bộ việc đã hoàn tất duy nhất |
-| Leader election | Chọn vai trò chủ động | Checkpoint, backlog và fencing ở đích |
+| DiscoveryClient | Locate service instances | Ownership of a work item |
+| Spring Cloud LoadBalancer | Choose where to send a request | Deduplicating side effects of retries |
+| ConfigMap/Secret | Provide configuration and credentials | Task history or business work queue |
+| Configuration Watcher | Detect/notify config updates per design | Coordinating all background tasks in the app |
+| Health/probe | Observe readiness and liveness conditions | Certifying all work completed uniquely |
+| Leader election | Select an active role | Checkpoints, backlog, and target fencing |
 
-Không dùng ConfigMap như một hàng đợi tự chế chỉ vì đã có quyền cập nhật ConfigMap. Kubernetes API phục vụ trạng thái và điều phối tài nguyên; hợp đồng nhận việc, retry và lưu kết quả vẫn phải được thiết kế.
+Do not use a ConfigMap as a makeshift queue merely because you already have ConfigMap update permissions. The Kubernetes API serves resource state and coordination; work claiming, retries, and result storage still must be designed.
 
-### 14.2. Quyền và phạm vi phối hợp
+### 14.2. Coordination permissions and scope
 
-Với leader election, xác định đúng loại khóa và những thao tác client thực sự cần trong namespace được chọn. Cơ chế dùng Lease và cơ chế dùng ConfigMap có API group khác nhau; không cấp một bộ quyền rộng rồi mặc định đã giải quyết đúng.
+With leader election, identify the exact lock type and operations the client actually needs in the selected namespace. Lease-based and ConfigMap-based mechanisms use different API groups; do not grant broad permissions and assume everything is right.
 
-Với CronJob không gọi Kubernetes API từ bên trong ứng dụng, container có thể không cần token ServiceAccount. Với queue hoặc database, quyền truy cập nguồn công việc được quản lý theo broker/database; không tự thêm quyền Kubernetes cho worker nếu không cần.
+For a CronJob that does not call the Kubernetes API from inside the app, the container may not need a ServiceAccount token. For queues or databases, work-source access is governed by the broker/database; do not grant Kubernetes permissions to workers unnecessarily.
 
-Không đặt chung khóa leader của nhiều nhiệm vụ không liên quan chỉ để giảm số resource. Ngược lại, nếu cùng một nhiệm vụ vô tình dùng hai tên khóa hoặc hai namespace khác nhau, nó có thể hình thành hai nhóm điều phối độc lập.
+Do not share one leader lock across unrelated tasks just to reduce resource count. Conversely, if the same task accidentally uses two lock names or two namespaces, it can form two independent coordination groups.
 
-### 14.3. Cấu hình điều phối là một phần của rollout
+### 14.3. Coordination configuration is part of rollout
 
-Thay đổi role, tên khóa, namespace, thời hạn, queue name hoặc chiến lược nhận việc có thể thay đổi nhóm sở hữu công việc.
+Changing role, lock name, namespace, lease duration, queue name, or claiming strategy can alter the work-owning group.
 
-Khi rollout, cần biết:
+During rollout, determine:
 
-- Replica cũ và mới có còn cùng giao thức phối hợp không?
-- Có giai đoạn hai nhóm khác nhau cùng tác động một tập dữ liệu không?
-- Schema hoặc token của bản mới có được bản cũ hiểu đúng không?
-- Việc quay lại image có cần khôi phục cấu hình hoặc trạng thái không?
+- Do old and new replicas still share the same coordination protocol?
+- Is there a period where two different groups act on the same dataset?
+- Does old code understand the new version's schema or tokens?
+- Does rolling back the image require restoring config or state?
 
-Một lần refresh ConfigMap không mặc định tái tạo mọi client, scheduler hoặc initiator. Thay đổi ảnh hưởng lifecycle phải dùng cơ chế phiên bản đó hỗ trợ và được kiểm chứng.
+A ConfigMap refresh does not automatically recreate every client, scheduler, or initiator. Changes affecting lifecycle must use mechanisms supported and verified in that version.
 
-### 14.4. Health cần phản ánh đúng vai trò
+### 14.4. Health must reflect the actual role
 
-Không dùng điều kiện “đã là leader” làm readiness chung cho mọi replica chờ dự phòng mà chưa xem xét yêu cầu của implementation. Một follower có thể sẵn sàng tham gia tiếp quản dù chưa đang xử lý vai trò chủ động.
+Do not use "is currently leader" as general readiness for standby replicas without checking implementation requirements. A follower can be ready to take over even while not actively holding the leader role.
 
-Tách ba tín hiệu khi quan sát:
+Separate three observation signals:
 
-1. Process/Pod có khả năng chạy không?
-2. Replica có được phép nhận việc mới trong vai trò hiện tại không?
-3. Công việc nghiệp vụ có đang hoàn tất trong mục tiêu không?
+1. Is the process/Pod capable of running?
+2. Is the replica permitted to accept new work in its current role?
+3. Is business work completing within target?
 
-Một nhóm Pod đều Ready nhưng backlog tăng không ngừng vẫn là một vấn đề vận hành.
+A group of Pods all reporting Ready while the backlog grows endlessly is still an operational failure.
 
-## 15. Kế hoạch thử nghiệm trước khi chấp nhận quyết định
+## 15. Test Plan Before Accepting the Decision
 
-### 15.1. Kiểm tra cửa sổ lỗi có ý nghĩa
+### 15.1. Test meaningful failure windows
 
-| Tình huống lab | Điều cần quan sát | Bằng chứng đạt theo thiết kế |
+| Lab scenario | What to observe | Passing evidence per design |
 | --- | --- | --- |
-| Worker chết sau nhận quyền, trước tác động | Thời gian item được nhận lại | Item không bị bỏ quên vô hạn |
-| Worker cũ pause quá thời hạn rồi tiếp tục | Version/ownership tại nơi ghi | Cập nhật stale bị từ chối đúng phạm vi |
-| Tác động ngoài thành công, chưa ghi DONE hoặc ack | Lần thử lại và kết quả ở đích | Không tạo thêm tác động ngoài hợp đồng |
-| Mất nơi phối hợp nhưng worker còn chạy | Hành vi tiếp tục/dừng và khả năng nhận việc mới | Đúng chính sách đã mô tả cho implementation |
-| Hai trigger cùng business key | Constraint/idempotency và kết quả | Không xuất bản kết quả trùng ngoài chính sách |
-| Nhiều cluster cùng hoạt động | Phạm vi khóa hoặc phân vùng quyền sở hữu | Không có hai chủ sở hữu ngoài thiết kế |
-| Một item lỗi liên tục | Retry/backoff và trạng thái cuối | Không chặn mọi item khác, có đường xử lý rõ |
-| Đổi image/cấu hình khi còn việc | Khả năng tương thích giao thức và tiếp quản | Trạng thái chuyển tiếp có thể giải thích và phục hồi |
+| Worker dies after claiming, before side effect | Time until item is reclaimed | Item is not stranded indefinitely |
+| Old worker pauses past lease then resumes | Version/ownership at write target | Stale updates are rejected within scope |
+| External side effect succeeds, DONE or ack not yet written | Retry attempt and outcome at target | No extra side effects outside contract |
+| Coordination store lost while worker still runs | Continue/stop behavior and accepting new work | Matches documented policy for implementation |
+| Two triggers with the same business key | Constraints/idempotency and outcome | No duplicate results published outside policy |
+| Multiple clusters active | Lock scope or ownership partitioning | No two unintended owners |
+| One item fails repeatedly | Retry/backoff and terminal state | Does not block other items; clear handling path |
+| Image/config changes with work in flight | Protocol compatibility and handover | Transition states are explainable and recoverable |
 
-Không dừng ở thử xóa Pod bình thường. Dừng êm có thể chạy cleanup, còn process chết đột ngột hoặc request có kết quả chưa rõ sẽ bộc lộ ranh giới khác.
+Do not stop at testing normal Pod deletion. Graceful termination can run cleanup, whereas abrupt process death or ambiguous request outcomes expose different boundaries.
 
-Với leader election, đếm sự kiện granted/revoked giúp chẩn đoán nhưng không thay thế việc đếm tác động nghiệp vụ. Với queue, số message được ack cũng cần được liên kết với kết quả bền vững theo hợp đồng.
+With leader election, counting granted/revoked events aids diagnostics yet does not replace counting business side effects. With queues, ack counts must also correlate with durable contract outcomes.
 
-### 15.2. Ghi các định danh phù hợp
+### 15.2. Log appropriate identifiers
 
-Log nên nối được:
+Logs should correlate:
 
 ~~~text
 work key
-    → attempt hoặc execution ID
-    → owner/Pod và nhóm điều phối
-    → claim version hoặc phiên leadership liên quan
-    → idempotency key của tác động
-    → kết quả và checkpoint
+    → attempt or execution ID
+    → owner/Pod and coordination group
+    → claim version or relevant leadership session
+    → idempotency key of the side effect
+    → result and checkpoint
 ~~~
 
-Dùng mã không nhạy cảm hoặc cách biểu diễn phù hợp với dữ liệu hệ thống. Request ID cho từng lần thử cần được phân biệt với business key của công việc.
+Use non-sensitive identifiers or representations suited to your system's data. Per-attempt request IDs must be kept distinct from the work item's business key.
 
-Metric nên thể hiện số hoàn tất, retry, tuổi backlog, thời gian nhận lại và tần suất đổi leader nếu dùng election. Tránh đưa từng work key vào metric label không giới hạn; chi tiết theo item phù hợp hơn trong log hoặc kho trạng thái.
+Metrics should show completions, retries, backlog age, reclaim latency, and leader churn if using election. Avoid putting unbounded work keys into metric labels; per-item detail belongs in logs or a state store.
 
-### 15.3. Đặt điều kiện chấp nhận trước khi chạy
+### 15.3. Define acceptance criteria before running
 
-Ví dụ điều kiện cần điền bằng số đo và hợp đồng thật:
+Example criteria to populate with real measurements and contracts:
 
-- Tối đa bao lâu không nhận được việc mới sau sự cố?
-- Item READY lâu nhất được phép chờ bao lâu?
-- Một item có thể được thử bao nhiêu lần và sẽ đi đâu khi vượt ngưỡng?
-- Thử lại cùng business key tạo ra kết quả nào?
-- Sau khi owner cũ tiếp tục, thao tác nào bị chặn và ở đâu?
-- Người vận hành phát hiện, đối soát và phục hồi tình huống chưa rõ kết quả bằng cách nào?
+- Maximum time without accepting new work after an incident?
+- Maximum time the oldest READY item is allowed to wait?
+- How many times may an item be retried and where does it go past the threshold?
+- What outcome does retrying the same business key produce?
+- After an old owner resumes, which operations are blocked and where?
+- How do operators detect, reconcile, and recover ambiguous outcomes?
 
-Nếu đích không hỗ trợ cơ chế cần thiết, phải sửa hợp đồng hoặc kiến trúc. Không hạ tiêu chí thành “chỉ có một dòng log leader” để đạt thử nghiệm.
+If the target does not support a required mechanism, fix the contract or architecture. Do not lower the bar to "only one leader log line appeared" just to pass the test.
 
-## 16. Bài tập ra quyết định và tiêu chí hoàn thành
+## 16. Decision Exercise and Completion Criteria
 
-Chọn một tác vụ nền thật hoặc dùng ba tác vụ sau:
+Choose a real background task or use these three tasks:
 
-1. Quét một nguồn file chỉ cho phép một phiên chủ động.
-2. Xử lý nhiều item độc lập đã có trong database.
-3. Tạo báo cáo theo kỳ với nhu cầu chạy lại.
+1. Scanning a file source that permits only one active session.
+2. Processing many independent items already stored in a database.
+3. Generating periodic reports requiring reruns.
 
-Với mỗi tác vụ:
+For each task:
 
-- Viết đơn vị công việc, trigger, phạm vi thứ tự và chính sách thử lại.
-- Chọn tối thiểu hai phương án để so sánh.
-- Chỉ rõ nơi lưu trạng thái và nơi bảo vệ tác động nghiệp vụ.
-- Mô tả một cửa sổ lỗi mà lựa chọn ban đầu chưa giải quyết.
-- Thiết kế phép thử cho tình huống đó.
-- Ghi quyết định tạm thời, điều kiện chấp nhận và điều kiện xem xét lại.
+- Write down the unit of work, trigger, ordering scope, and retry policy.
+- Choose at least two options to compare.
+- State explicitly where state is persisted and where business side effects are protected.
+- Describe a failure window that the initial choice does not yet resolve.
+- Design a test for that scenario.
+- Record the provisional decision, acceptance criteria, and revisit criteria.
 
-Hoàn thành bài khi giải thích được vì sao một cơ chế phù hợp với yêu cầu cụ thể, đồng thời nêu đúng giới hạn của nó. Leader election là lựa chọn hợp lý cho một vai trò chủ động cần dự phòng; công việc có lịch, backlog, trạng thái từng item hoặc checkpoint phải được giao cho những cơ chế thực sự quản lý các phần đó. Tác động nghiệp vụ vẫn cần hợp đồng chống lặp và phục hồi ở đúng ranh giới.
+You complete the exercise when you can explain why a mechanism fits a specific requirement while stating its exact limitations. Leader election is a sound choice for an active role needing failover; work with schedules, backlogs, per-item state, or checkpoints must be assigned to mechanisms that actually manage those parts. Business side effects still require deduplication and recovery contracts at the right boundaries.

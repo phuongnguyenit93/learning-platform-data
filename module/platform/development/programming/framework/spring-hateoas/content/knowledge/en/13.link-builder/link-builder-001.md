@@ -1,23 +1,23 @@
 # WebMvcLinkBuilder
 
-`WebMvcLinkBuilder` là công cụ của Spring HATEOAS dùng để tạo liên kết hypermedia từ mapping của Spring MVC controller. Thay vì tự ghép chuỗi URI, bạn có thể tham chiếu controller và phương thức xử lý request để tạo `Link` có đúng đường dẫn, path variable và các tham số request tương ứng.
+`WebMvcLinkBuilder` is a Spring HATEOAS tool used to create hypermedia links from Spring MVC controller mappings. Instead of manually concatenating URI strings, you can reference a controller and a request-handling method to generate a `Link` with the corresponding path, path variables, and request parameters.
 
-Trong một REST API, liên kết cần phản ánh mapping đang được ứng dụng công bố. Nếu đường dẫn của controller thay đổi, các liên kết được tạo từ mapping sẽ tự cập nhật theo cấu hình mới. `WebMvcLinkBuilder` thường được dùng cùng `EntityModel`, `CollectionModel` và `RepresentationModelAssembler` để tạo representation có thể điều hướng.
+In a REST API, links need to reflect the mappings currently exposed by the application. If a controller's path changes, links generated from the mapping automatically update to match the new configuration. `WebMvcLinkBuilder` is commonly used together with `EntityModel`, `CollectionModel`, and `RepresentationModelAssembler` to produce navigable representations.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `WebMvcLinkBuilder` trong Spring HATEOAS.
-- Dùng `linkTo(Class<?>)` để tạo liên kết từ mapping cấp controller.
-- Dùng `slash(...)` để bổ sung path segment.
-- Dùng `methodOn(...)` để tạo liên kết theo mapping của một phương thức controller.
-- Kết hợp builder với `EntityModel` và assembler.
-- Kiểm thử URI được tạo và xử lý context path hoặc reverse proxy phù hợp.
+- Explain the role of `WebMvcLinkBuilder` in Spring HATEOAS.
+- Use `linkTo(Class<?>)` to create links from class-level controller mappings.
+- Use `slash(...)` to append path segments.
+- Use `methodOn(...)` to create links based on a controller method mapping.
+- Combine the builder with `EntityModel` and assemblers.
+- Test generated URIs and handle context paths or reverse proxies appropriately.
 
-## Vì sao nên tạo link từ controller mapping?
+## Why generate links from controller mappings?
 
-Giả sử endpoint chi tiết đơn hàng có mapping:
+Suppose an order detail endpoint has the following mapping:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,39 +37,39 @@ class OrderController {
 
     @GetMapping("/{id}")
     OrderView one(@PathVariable long id) {
-        // Đọc đơn hàng theo ID.
+        // Read order by ID.
         return OrderView.from(orders.findById(id));
     }
 }
 ```
 
-Một cách tạo liên kết thủ công là nối chuỗi:
+One manual way to build a link is string concatenation:
 
 ```java
 String href = "/orders/" + orderId;
 ```
 
-Cách này lặp lại cấu trúc URI ở nhiều nơi. Nếu mapping đổi thành `/sales/orders/{id}`, code nối chuỗi cũ vẫn tạo `/orders/42` và có thể trả về liên kết không còn hợp lệ.
+This approach duplicates the URI structure across multiple places. If the mapping changes to `/sales/orders/{id}`, the old concatenation code still produces `/orders/42` and can return an invalid link.
 
-`WebMvcLinkBuilder` đọc metadata mapping từ Spring MVC để tạo URI. Nhờ vậy, controller vẫn là nguồn định nghĩa đường dẫn, còn assembler hoặc service biểu diễn tài nguyên có thể tham chiếu mapping đó mà không phải sao chép chuỗi URI.
+`WebMvcLinkBuilder` reads mapping metadata from Spring MVC to build URIs. As a result, the controller remains the single source of truth for paths, while assemblers or resource representation services can reference those mappings without duplicating URI strings.
 
-## Các API chính
+## Key APIs
 
-Các lớp và phương thức thường dùng nằm trong package `org.springframework.hateoas.server.mvc`:
+Commonly used classes and methods are in the `org.springframework.hateoas.server.mvc` package:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `WebMvcLinkBuilder.linkTo(Class<?>)` | Tạo builder từ mapping cấp controller |
-| `WebMvcLinkBuilder.linkTo(methodOn(...))` | Tạo builder từ lời gọi proxy mô tả phương thức controller |
-| `WebMvcLinkBuilder.methodOn(Class<T>)` | Tạo proxy để mô tả lời gọi controller và các tham số |
-| `slash(Object)` | Bổ sung một path segment vào builder |
-| `withSelfRel()` | Hoàn tất link với relation chuẩn `self` |
-| `withRel(String)` | Hoàn tất link với relation được chỉ định |
-| `toUri()` | Lấy URI cụ thể từ builder |
+| `WebMvcLinkBuilder.linkTo(Class<?>)` | Creates a builder from a controller-level mapping |
+| `WebMvcLinkBuilder.linkTo(methodOn(...))` | Creates a builder from a proxy invocation describing a controller method |
+| `WebMvcLinkBuilder.methodOn(Class<T>)` | Creates a proxy to describe a controller invocation and its arguments |
+| `slash(Object)` | Appends a path segment to the builder |
+| `withSelfRel()` | Finalizes the link with the standard `self` relation |
+| `withRel(String)` | Finalizes the link with the specified relation |
+| `toUri()` | Retrieves a concrete URI from the builder |
 
-Trong đa số trường hợp, cách đọc và bảo trì dễ nhất là `linkTo(methodOn(...).method(args))`, vì code chỉ rõ endpoint cần tham chiếu và các tham số của nó.
+In most cases, the most readable and maintainable approach is `linkTo(methodOn(...).method(args))`, because the code explicitly specifies the target endpoint and its arguments.
 
-Các ví dụ đơn hàng trong bài sử dụng những kiểu dữ liệu và service contract tối giản sau:
+The order examples in this lesson use the following minimal data types and service contract:
 
 ```java
 import java.util.List;
@@ -94,9 +94,9 @@ interface OrderService {
 }
 ```
 
-## Tạo link từ mapping cấp controller với `linkTo(Class<?>)`
+## Creating links from class-level mappings with `linkTo(Class<?>)`
 
-`linkTo(OrderController.class)` tạo builder dựa trên mapping ở cấp class, ví dụ `@RequestMapping("/orders")`:
+`linkTo(OrderController.class)` creates a builder based on the class-level mapping, such as `@RequestMapping("/orders")`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -106,11 +106,11 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 Link orders = linkTo(OrderController.class).withRel("orders");
 ```
 
-Nếu controller có mapping `/orders`, liên kết sẽ trỏ đến URI tương ứng với mapping đó. Cách này phù hợp khi muốn tham chiếu endpoint gốc của controller.
+If the controller has the `/orders` mapping, the link points to the URI corresponding to that mapping. This approach works well when referencing the root endpoint of a controller.
 
-### Bổ sung path segment bằng `slash(...)`
+### Appending path segments with `slash(...)`
 
-Builder có thể thêm một segment bằng `slash(...)`:
+The builder can append a segment using `slash(...)`:
 
 ```java
 Link order = linkTo(OrderController.class)
@@ -118,7 +118,7 @@ Link order = linkTo(OrderController.class)
     .withSelfRel();
 ```
 
-Với mapping cấp class `/orders`, link được tạo trỏ tới `/orders/42`. Có thể thêm nhiều segment liên tiếp:
+With the class-level `/orders` mapping, the generated link points to `/orders/42`. Multiple segments can be appended sequentially:
 
 ```java
 Link cancel = linkTo(OrderController.class)
@@ -127,11 +127,11 @@ Link cancel = linkTo(OrderController.class)
     .withRel("cancel");
 ```
 
-Với mapping cấp class `/orders`, ví dụ tạo URI `/orders/42/cancellation`. `slash(...)` nối các thành phần của path. Nó không phải công cụ tạo query parameter. Với mapping có nhiều biến, mapping phức tạp hoặc tham số query, hãy tham chiếu trực tiếp phương thức controller bằng `methodOn(...)` để Spring HATEOAS xử lý theo metadata của mapping.
+With the class-level `/orders` mapping, this example produces the URI `/orders/42/cancellation`. `slash(...)` appends path components; it is not a tool for constructing query parameters. For mappings with multiple variables, complex mappings, or query parameters, reference the controller method directly with `methodOn(...)` so Spring HATEOAS handles them according to the mapping metadata.
 
-## Tạo link theo phương thức với `methodOn(...)`
+## Creating method-based links with `methodOn(...)`
 
-`methodOn(...)` tạo một proxy mô tả controller. Khi gọi phương thức trên proxy, Spring HATEOAS ghi nhận phương thức và các tham số để xác định mapping. Phương thức controller thật không được thực thi trong quá trình tạo link.
+`methodOn(...)` creates a proxy that describes the controller. When a method is invoked on the proxy, Spring HATEOAS records the method and arguments to resolve the mapping. The actual controller method is not executed during link creation.
 
 ```java
 import org.springframework.hateoas.Link;
@@ -143,13 +143,13 @@ Link self = linkTo(methodOn(OrderController.class).one(42L))
     .withSelfRel();
 ```
 
-Spring HATEOAS đọc mapping `@RequestMapping("/orders")` ở cấp class và `@GetMapping("/{id}")` ở cấp phương thức, sau đó mở rộng path variable `id` bằng giá trị `42`. Kết quả là liên kết tới tài nguyên `/orders/42`.
+Spring HATEOAS reads the class-level `@RequestMapping("/orders")` and the method-level `@GetMapping("/{id}")`, then expands the `id` path variable with the value `42`. The result is a link to the `/orders/42` resource.
 
-`methodOn(...)` hữu ích vì không cần ghi lại đường dẫn và không cần gọi trực tiếp service chỉ để lấy URI. Phương thức được tham chiếu cần là handler mapping của Spring MVC, có annotation mapping mà Spring HATEOAS có thể phân tích.
+`methodOn(...)` is useful because you do not have to hardcode the path or call the service directly just to obtain a URI. The referenced method must be a Spring MVC handler mapping with mapping annotations that Spring HATEOAS can inspect.
 
-### Controller với nhiều endpoint
+### Controller with multiple endpoints
 
-Ví dụ controller có endpoint danh sách, chi tiết và hủy đơn hàng:
+Example controller with list, detail, and order cancellation endpoints:
 
 ```java
 import java.util.List;
@@ -218,7 +218,7 @@ class OrderController {
 }
 ```
 
-Các kiểu `Order`, `OrderView` và `OrderService` là domain model, DTO và service contract do ứng dụng cung cấp. Assembler chuyển một đơn hàng thành representation có các liên kết:
+The `Order`, `OrderView`, and `OrderService` types represent the domain model, DTO, and service contract provided by the application. The assembler converts an order into a representation with links:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -249,11 +249,11 @@ class OrderModelAssembler
 }
 ```
 
-Assembler tạo liên kết `self` tới phương thức `one(id)`. Nếu nghiệp vụ cho phép hủy, assembler thêm relation `cancel` tới phương thức `cancel(id)`. Khi mapping của endpoint thay đổi, builder lấy mapping mới và tạo URI phù hợp. Server vẫn phải kiểm tra lại trạng thái và quyền khi nhận request hủy.
+The assembler creates a `self` link pointing to the `one(id)` method. If the business rules allow cancellation, the assembler adds a `cancel` relation pointing to the `cancel(id)` method. When an endpoint mapping changes, the builder picks up the new mapping and generates the updated URI. The server must still validate state and permissions when receiving a cancellation request.
 
-## Path variable và query parameter
+## Path variables and query parameters
 
-Khi phương thức controller có `@PathVariable`, Spring HATEOAS dùng tham số tương ứng để tạo path cụ thể:
+When a controller method has `@PathVariable`, Spring HATEOAS uses the corresponding argument to construct the concrete path:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -268,7 +268,7 @@ Link detail = linkTo(methodOn(OrderController.class).one(42L))
     .withSelfRel();
 ```
 
-Với `@RequestParam`, builder có thể dùng lời gọi phương thức và giá trị tham số để tạo query string theo mapping:
+With `@RequestParam`, the builder can use the method invocation and parameter values to construct the query string according to the mapping:
 
 ```java
 import java.util.List;
@@ -290,13 +290,13 @@ Link search = linkTo(methodOn(OrderController.class)
     .withRel("search");
 ```
 
-Liên kết tìm kiếm được tạo theo mapping `/orders/search` cùng các query parameter đã truyền. Nếu tham số tùy chọn được để `null`, Spring HATEOAS có thể bỏ giá trị tương ứng khi xây URI; hãy xác nhận hành vi mong muốn bằng kiểm thử, nhất là khi endpoint có nhiều tham số tùy chọn hoặc giá trị mặc định.
+The search link is built from the `/orders/search` mapping along with the passed query parameters. If an optional parameter is `null`, Spring HATEOAS may omit that value when constructing the URI; verify the expected behavior with tests, especially when an endpoint has multiple optional parameters or default values.
 
-Khi cần công bố một template cho client tự chọn giá trị query, có thể tạo link URI template riêng. `WebMvcLinkBuilder` thường phù hợp hơn để tạo URI cụ thể cho một lời gọi đã có tham số.
+When you need to expose a template for clients to supply their own query values, you can build a URI template link separately. `WebMvcLinkBuilder` is generally better suited for building concrete URIs for an invocation that already has arguments.
 
-## Chuyển builder thành `Link` hoặc `URI`
+## Converting the builder into a `Link` or `URI`
 
-Builder có thể hoàn tất thành `Link` bằng relation:
+The builder can be finalized into a `Link` with a relation:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(42L))
@@ -306,25 +306,25 @@ Link related = linkTo(methodOn(OrderController.class).all())
     .withRel("orders");
 ```
 
-Nếu cần một `URI` cụ thể, có thể gọi `toUri()`:
+If a concrete `URI` is needed, you can call `toUri()`:
 
 ```java
 var uri = linkTo(methodOn(OrderController.class).one(42L)).toUri();
 ```
 
-Trong API hypermedia, thường nên giữ kết quả dưới dạng `Link` để gắn relation và đưa vào `EntityModel`. Chỉ chuyển thành `URI` khi cần dùng địa chỉ trong một API khác hoặc trong logic nội bộ.
+In hypermedia APIs, it is usually best to keep the result as a `Link` to attach a relation and include it in an `EntityModel`. Only convert to a `URI` when you need the address for another API or internal logic.
 
-## URI tuyệt đối, context path và reverse proxy
+## Absolute URIs, context paths, and reverse proxies
 
-`WebMvcLinkBuilder` xây URI dựa trên servlet request hiện tại và mapping của controller. Vì vậy, link có thể chứa scheme, host, port và context path của request đang xử lý. Trong môi trường triển khai có reverse proxy hoặc load balancer, ứng dụng cần được cấu hình để Spring nhận đúng forwarded headers nếu muốn link công bố host và scheme bên ngoài.
+`WebMvcLinkBuilder` builds URIs based on the current servlet request and controller mapping. Therefore, links can include the scheme, host, port, and context path of the request being handled. In deployment environments with a reverse proxy or load balancer, the application must be configured so Spring properly recognizes forwarded headers if links are expected to advertise the external host and scheme.
 
-Ví dụ, client truy cập qua `https://api.example.test/app`, trong khi ứng dụng phía sau proxy chạy HTTP ở một cổng nội bộ. Nếu forwarded headers không được xử lý đúng, link tuyệt đối có thể phản ánh địa chỉ nội bộ thay vì địa chỉ mà client truy cập được. Hãy kiểm thử link trong môi trường có cùng proxy/context path với môi trường triển khai.
+For example, a client accesses `https://api.example.test/app`, while the application behind the proxy runs HTTP on an internal port. If forwarded headers are not handled properly, absolute links may reflect the internal address instead of the address reachable by the client. Test links in an environment with the same proxy/context path setup as deployment.
 
-Không nên tạo link dựa trên request hiện tại trong tác vụ nền không có servlet request context. Với công việc chạy ngoài HTTP request, hãy dùng một base URI được cấu hình rõ ràng hoặc cơ chế tạo URI phù hợp với ngữ cảnh đó.
+Avoid building links based on the current request inside background jobs where no servlet request context exists. For work running outside an HTTP request, use an explicitly configured base URI or a URI-building mechanism appropriate for that context.
 
-## Kiểm thử link được tạo
+## Testing generated links
 
-Có thể kiểm tra response bằng MockMvc để xác nhận relation và URI được tạo theo mapping:
+You can inspect responses with MockMvc to verify the relations and URIs generated from the mappings:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -362,28 +362,28 @@ class OrderControllerLinkTest {
 }
 ```
 
-Ví dụ giả định `Order` có constructor `(long id, String status)` và `OrderService.findById` trả về đối tượng đó. URI tuyệt đối trong assertion phụ thuộc cấu hình MockMvc và servlet context của test; nếu test cấu hình context path hoặc host khác, hãy điều chỉnh assertion theo cấu hình. Khi có thể, kiểm tra cả relation và phần path cần thiết thay vì khóa cứng host/port của môi trường.
+This example assumes `Order` has a constructor `(long id, String status)` and `OrderService.findById` returns that object. The absolute URI in the assertion depends on the MockMvc configuration and test servlet context; if the test configures a different context path or host, adjust the assertion accordingly. When possible, assert both the relation and the expected path portion rather than hardcoding the environment's host/port.
 
-Nên bổ sung kiểm thử cho các trường hợp:
+Additional tests should cover these cases:
 
-- `self` được tạo từ mapping của phương thức chi tiết.
-- Relation `cancel` chỉ xuất hiện khi đơn hàng có thể hủy.
-- Link danh sách dùng đúng mapping cấp controller.
-- Path variable và query parameter được mở rộng đúng.
-- Context path và forwarded headers tạo ra URL phù hợp môi trường.
+- `self` is generated from the detail method mapping.
+- The `cancel` relation only appears when the order can be canceled.
+- Collection links use the proper class-level mapping.
+- Path variables and query parameters expand properly.
+- Context paths and forwarded headers produce environment-appropriate URLs.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tự ghép chuỗi URI trong assembler | Mapping thay đổi làm link cũ sai | Dùng `linkTo` và `methodOn` |
-| Dùng `linkTo(Controller.class)` cho endpoint con | Link chỉ phản ánh mapping cấp class | Dùng `methodOn(...).method(args)` hoặc bổ sung segment có chủ đích |
-| Dùng `slash(...)` để tạo query string | Query bị nối như path segment | Dùng mapping có `@RequestParam` hoặc URI template |
-| Nghĩ `methodOn(...)` gọi phương thức controller thật | Nhầm lẫn việc tạo URI với xử lý nghiệp vụ | `methodOn` tạo proxy để đọc mapping và tham số |
-| Công bố link hành động không kiểm tra trạng thái | Client thấy hành động không hợp lệ | Kiểm tra business rule và quyền trước khi thêm link |
-| Không xử lý forwarded headers phía sau proxy | Link tuyệt đối có thể chứa host hoặc scheme nội bộ | Cấu hình forwarded headers và kiểm thử ở môi trường tương ứng |
-| Gọi builder ngoài request context | Không có thông tin servlet request để tạo URI tuyệt đối | Dùng base URI được cấu hình cho tác vụ nền |
+| Manually concatenating URI strings in an assembler | Mapping changes break old links | Use `linkTo` and `methodOn` |
+| Using `linkTo(Controller.class)` for a child endpoint | The link only reflects the class-level mapping | Use `methodOn(...).method(args)` or deliberately append segments |
+| Using `slash(...)` to build a query string | The query gets appended as a path segment | Use a mapping with `@RequestParam` or a URI template |
+| Assuming `methodOn(...)` calls the real controller method | Confuses URI creation with business execution | `methodOn` creates a proxy to inspect the mapping and arguments |
+| Exposing action links without checking state | Clients see invalid actions | Check business rules and permissions before adding the link |
+| Not handling forwarded headers behind a proxy | Absolute links may contain internal host or scheme | Configure forwarded headers and test in an equivalent environment |
+| Calling the builder outside a request context | No servlet request information is available to build an absolute URI | Use a configured base URI for background tasks |
 
-## Ghi nhớ
+## Key Takeaways
 
-`WebMvcLinkBuilder` tạo liên kết từ mapping của Spring MVC. `linkTo(Controller.class)` tham chiếu mapping cấp controller; `slash(...)` bổ sung path segment; `methodOn(Controller.class).method(args)` mô tả một handler cụ thể và cho phép Spring HATEOAS mở rộng path variable hoặc query parameter theo mapping. Kết quả có thể được hoàn tất thành `Link` với `withSelfRel()` hoặc `withRel(...)`, rồi gắn vào `EntityModel` hay `CollectionModel`. Dùng builder thay cho việc tự ghép URI giúp liên kết bám sát controller mapping và dễ tiến hóa khi API thay đổi.
+`WebMvcLinkBuilder` creates links from Spring MVC mappings. `linkTo(Controller.class)` references a class-level mapping; `slash(...)` appends path segments; `methodOn(Controller.class).method(args)` describes a specific handler and lets Spring HATEOAS expand path variables or query parameters according to the mapping. Results can be finalized into a `Link` with `withSelfRel()` or `withRel(...)`, then attached to an `EntityModel` or `CollectionModel`. Using the builder instead of manual URI concatenation keeps links aligned with controller mappings and makes API evolution easier.

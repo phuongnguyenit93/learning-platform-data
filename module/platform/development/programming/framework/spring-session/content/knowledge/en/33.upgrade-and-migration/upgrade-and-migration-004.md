@@ -1,81 +1,81 @@
-# Chuyển serializer hoặc phiên bản Jackson mà vẫn đọc được dữ liệu cần giữ
+# Switching Serializers or Jackson Versions While Preserving Existing Data
 
-Spring Session lưu session attributes vào Redis, JDBC hoặc một repository dùng chung. Dữ liệu được chuyển thành byte hoặc một định dạng khác trước khi ghi. Khi nâng cấp serializer, Jackson hoặc class chứa trong session, phiên bản ứng dụng mới phải đọc được dữ liệu mà phiên bản cũ đã ghi. Trong rolling deployment, hai phiên bản có thể cùng chạy và luân phiên nhận request với cùng session ID; vì vậy phải kiểm tra cả chiều đọc dữ liệu cũ và chiều đọc dữ liệu mới.
+Spring Session stores session attributes in Redis, JDBC, or another shared repository. Data is converted into bytes or another format before being written. When upgrading a serializer, Jackson, or classes stored in the session, the new application version must be able to read data written by the old version. During a rolling deployment, two versions may run simultaneously and alternately receive requests with the same session ID; therefore, you must verify both reading old data and reading new data.
 
-Thay một bean serializer rồi triển khai đồng loạt không đủ để bảo đảm an toàn. Một session đang hoạt động có thể được ghi từ nhiều node, được khôi phục sau restart hoặc tồn tại qua nhiều lần release. Nếu định dạng mới không tương thích, người dùng có thể bị đăng xuất, `SecurityContext` có thể không khôi phục được, hoặc ứng dụng có thể lỗi khi deserialize một attribute hiếm gặp.
+Swapping a serializer bean and deploying everywhere at once is not enough to ensure safety. An active session may be written by multiple nodes, restored after a restart, or survive across multiple releases. If the new format is incompatible, users may be logged out, `SecurityContext` may fail to restore, or the application may fail when deserializing an infrequent attribute.
 
-## 1. Dữ liệu session là một hợp đồng lưu trữ
+## 1. Session Data Is a Storage Contract
 
-Session thường chứa metadata do Spring Session quản lý và attributes do ứng dụng hoặc Spring Security lưu. Các attributes có thể gồm:
+A session typically contains metadata managed by Spring Session and attributes stored by the application or Spring Security. Attributes may include:
 
-- `SecurityContext`, principal và authorities.
-- ID giỏ hàng, trạng thái wizard hoặc lựa chọn giao diện.
-- Locale, timezone và preferences.
-- Thông tin luồng đăng nhập, OAuth2 authorization state hoặc dữ liệu tạm của ứng dụng.
-- DTO hoặc object tùy chỉnh do code ứng dụng định nghĩa.
+- `SecurityContext`, principal, and authorities.
+- Shopping cart IDs, wizard state, or UI preferences.
+- Locale, timezone, and preferences.
+- Login flow details, OAuth2 authorization state, or temporary application data.
+- Custom DTOs or objects defined by application code.
 
-Khi serializer chuyển một object thành byte, định dạng đó trở thành một hợp đồng giữa tất cả node có thể đọc session. Hợp đồng bao gồm nhiều yếu tố:
+When a serializer converts an object into bytes, that format becomes a contract between all nodes capable of reading the session. The contract encompasses several elements:
 
-1. Định dạng vật lý: Java serialization, JSON, CBOR hoặc byte format riêng.
-2. Tên và cấu trúc field, kiểu dữ liệu, nullability và giá trị mặc định.
-3. Type metadata hoặc cách ánh xạ payload về Java class.
-4. Package/class name nếu format lưu tên class.
-5. Jackson modules, custom serializers/deserializers và polymorphic type rules.
-6. Phiên bản Spring Session, Spring Security, Jackson và các thư viện liên quan.
-7. Compression, encryption, key version và encoding nếu có.
+1. Physical format: Java serialization, JSON, CBOR, or a custom byte format.
+2. Field names and structure, data types, nullability, and default values.
+3. Type metadata or how payloads map back to Java classes.
+4. Package/class names if the format stores class names.
+5. Jackson modules, custom serializers/deserializers, and polymorphic type rules.
+6. Versions of Spring Session, Spring Security, Jackson, and related libraries.
+7. Compression, encryption, key version, and encoding if applicable.
 
-Một payload có thể deserialize thành công nhưng vẫn sai nghiệp vụ nếu ý nghĩa field thay đổi. Vì vậy, kiểm thử không chỉ hỏi “đọc được JSON không?” mà còn phải xác nhận dữ liệu sau khi khôi phục có cùng ý nghĩa.
+A payload may deserialize successfully yet still be semantically wrong if a field's meaning changes. Therefore, testing must not only ask "can JSON be read?" but also confirm that the restored data retains the same semantics.
 
-## 2. Xác định serializer hiện tại trước khi nâng cấp
+## 2. Identify the Current Serializer Before Upgrading
 
-Trước khi thay đổi, lập danh sách serializer/converter đang dùng ở từng môi trường và từng loại repository.
+Before making changes, inventory the serializers/converters currently in use per environment and per repository type.
 
-| Repository | Điểm cần xác định |
+| Repository | What to Identify |
 |---|---|
-| Spring Session Redis | Bean serializer được Spring Session sử dụng cho session attributes; thường là bean có tên `springSessionDefaultRedisSerializer` trong cấu hình Redis tương ứng |
-| Spring Session JDBC | `ConversionService` dùng chuyển attribute từ object sang `byte[]` và ngược lại; cấu hình tùy chỉnh thường dùng bean `springSessionConversionService` theo phiên bản |
-| Repository tùy chỉnh | Codec, schema, type registry, compression/encryption và cách đánh dấu version |
-| Nhiều ứng dụng dùng chung store | Serializer thực tế của mọi producer/consumer, không chỉ service đang được nâng cấp |
+| Spring Session Redis | The serializer bean used by Spring Session for session attributes; typically the bean named `springSessionDefaultRedisSerializer` in the corresponding Redis configuration |
+| Spring Session JDBC | The `ConversionService` converting attributes from objects to `byte[]` and back; custom configurations typically use the `springSessionConversionService` bean per version |
+| Custom repository | Codec, schema, type registry, compression/encryption, and versioning mechanism |
+| Multiple apps sharing a store | The actual serializers of every producer/consumer, not just the service being upgraded |
 
-Không suy ra serializer chỉ từ dependency có mặt trong classpath. Repository có thể được cấu hình bằng bean tùy chỉnh hoặc auto-configuration khác với mặc định. Kiểm tra cấu hình đang chạy, startup logs và một payload test được tạo bởi đúng release hiện tại.
+Do not infer the serializer solely from dependencies on the classpath. The repository may be configured via a custom bean or auto-configuration differing from defaults. Check the running configuration, startup logs, and a test payload generated by the exact current release.
 
-Với Redis, xác định riêng serializer cho session attributes, key/value và các cấu trúc index nếu ứng dụng có cấu hình custom. Không thay mọi Redis serializer trong ứng dụng chỉ vì muốn thay serializer của session.
+With Redis, separately identify serializers for session attributes, keys/values, and index structures if the application has custom configurations. Do not change every Redis serializer in the application just to change the session serializer.
 
-Với JDBC, xác định converter đang xử lý cột binary của attributes. Thay `ConversionService` có thể ảnh hưởng toàn bộ attribute được đọc từ bảng session. Cần giữ khả năng đọc dữ liệu cũ cho tới khi không còn record dùng format cũ.
+With JDBC, identify the converter handling the binary attribute column. Changing `ConversionService` can affect all attributes read from the session table. You must preserve the ability to read old data until no records in the old format remain.
 
-## 3. Java serialization và JSON có thể không tương thích
+## 3. Java Serialization and JSON Can Be Incompatible
 
-Java serialization thường phụ thuộc class name, class hierarchy, field và `serialVersionUID`. JSON dễ quan sát hơn, nhưng payload JSON vẫn có thể chứa type metadata, property names và quy tắc ánh xạ riêng.
+Java serialization typically depends on class names, class hierarchy, fields, and `serialVersionUID`. JSON is easier to inspect, yet JSON payloads can still contain type metadata, property names, and custom mapping rules.
 
-| Thay đổi | Nguy cơ |
+| Change | Risk |
 |---|---|
-| Java serialization sang JSON | Byte format khác hoàn toàn; reader cũ không đọc được payload mới |
-| JSON serializer A sang JSON serializer B | Property naming, type metadata, null handling hoặc module có thể khác |
-| Jackson 2 sang Jackson 3 | API, package, module và serializer integration có thể thay đổi; payload cũ cần được kiểm chứng |
-| Đổi class/package | Type metadata hoặc Java serialization có thể không tìm thấy class cũ |
-| Đổi field type hoặc enum | Payload có thể lỗi khi đọc hoặc ánh xạ sai ý nghĩa |
-| Bật/tắt polymorphic typing | Type ID cũ có thể không được nhận diện hoặc bị từ chối |
-| Thay module Spring Security | `Authentication`, principal hoặc `SecurityContext` có thể có cấu trúc khác |
+| Java serialization to JSON | Completely different byte format; old readers cannot read new payloads |
+| JSON serializer A to JSON serializer B | Property naming, type metadata, null handling, or modules may differ |
+| Jackson 2 to Jackson 3 | APIs, packages, modules, and serializer integration may change; old payloads must be verified |
+| Changing class/package | Type metadata or Java serialization may fail to locate the old class |
+| Changing field type or enum | Payload may fail to read or map to the wrong meaning |
+| Enabling/disabling polymorphic typing | Old type IDs may go unrecognized or be rejected |
+| Changing Spring Security module | `Authentication`, principal, or `SecurityContext` may have a different structure |
 
-Không mặc định rằng “cả hai đều là JSON” đồng nghĩa tương thích. Hai `ObjectMapper` có thể đọc cùng cú pháp JSON nhưng khác cách nhận biết class, xử lý subtype, ngày giờ, constructor, enum và custom type.
+Do not assume "both are JSON" guarantees compatibility. Two `ObjectMapper` instances can parse the same JSON syntax while differing in how they recognize classes, handle subtypes, dates/times, constructors, enums, and custom types.
 
-## 4. Jackson 2 và Jackson 3: điều gì cần kiểm tra?
+## 4. Jackson 2 and Jackson 3: What Must Be Checked?
 
-Jackson 2 thường dùng namespace Java `com.fasterxml.jackson.*`; Jackson 3 dùng namespace mới `tools.jackson.*` và có thay đổi API/package cùng cách tích hợp trong hệ sinh thái Spring. Các module, serializer và converter được biên dịch cho một major version không nhất thiết dùng trực tiếp được với major version còn lại.
+Jackson 2 typically uses the `com.fasterxml.jackson.*` Java namespace; Jackson 3 uses the new `tools.jackson.*` namespace and introduces API/package changes as well as changes to Spring ecosystem integration. Modules, serializers, and converters compiled for one major version are not necessarily directly usable with the other major version.
 
-Payload JSON thuần với field ổn định có thể vẫn đọc được sau khi nâng Jackson, nhưng không thể suy ra điều đó nếu payload chứa:
+Plain JSON payloads with stable fields may still be readable after upgrading Jackson, but do not assume that if payloads contain:
 
-- Polymorphic type metadata, chẳng hạn tên class được nhúng trong JSON.
-- Custom serializer/deserializer được viết cho Jackson 2.
-- Spring Security types và module Jackson tương ứng.
-- Java time, Optional, record, sealed type hoặc kiểu thư viện ngoài cần module riêng.
-- Quy tắc visibility, naming strategy, constructor detection hoặc unknown properties đã thay đổi.
+- Polymorphic type metadata, such as class names embedded in JSON.
+- Custom serializers/deserializers written for Jackson 2.
+- Spring Security types and corresponding Jackson modules.
+- Java time, `Optional`, records, sealed types, or third-party library types requiring dedicated modules.
+- Changed visibility rules, naming strategies, constructor detection, or unknown properties handling.
 
-Khi nâng major version, cần xác định Spring Boot/Spring Framework/Spring Session release hỗ trợ Jackson version nào. Không cố ép một module Jackson 2 vào mapper Jackson 3 bằng cách thêm dependency riêng lẻ. Dùng module và integration được hỗ trợ bởi release tương ứng, sau đó kiểm thử payload fixture từ các release đang được lưu trong session store.
+When upgrading major versions, check which Jackson version is supported by your Spring Boot/Spring Framework/Spring Session release. Do not force a Jackson 2 module into a Jackson 3 mapper by adding standalone dependencies. Use the modules and integrations supported by the corresponding release, then test payload fixtures from the releases currently stored in the session store.
 
-### 4.1. Tương thích cú pháp không đồng nghĩa tương thích type
+### 4.1. Syntactic Compatibility Does Not Mean Type Compatibility
 
-Ví dụ JSON sau có thể được đọc như một object đơn giản nếu cả hai phiên bản thống nhất schema:
+For example, the following JSON can be read as a plain object if both versions agree on the schema:
 
 ```json
 {
@@ -85,7 +85,7 @@ Ví dụ JSON sau có thể được đọc như một object đơn giản nếu
 }
 ```
 
-Nhưng payload có type metadata như sau phụ thuộc mạnh vào cấu hình serializer:
+However, a payload with type metadata like the following depends heavily on serializer configuration:
 
 ```json
 {
@@ -95,20 +95,20 @@ Nhưng payload có type metadata như sau phụ thuộc mạnh vào cấu hình 
 }
 ```
 
-Nếu class được đổi package hoặc type validator không cho phép class này, reader mới có thể từ chối payload. Không nên dựa vào tên class Java như schema công khai lâu dài. Một type ID ổn định do ứng dụng quản lý thường dễ migration hơn.
+If the class changes packages or the type validator disallows this class, the new reader may reject the payload. Avoid relying on Java class names as a long-term public schema. A stable, application-managed type ID is usually easier to migrate.
 
-## 5. Tránh serialize trực tiếp object graph lớn
+## 5. Avoid Serializing Large Object Graphs Directly
 
-Session attributes nên là DTO nhỏ, ổn định, có schema được quản lý. Tránh lưu trực tiếp:
+Session attributes should be small, stable DTOs with a managed schema. Avoid storing directly:
 
-- JPA entity và lazy proxy.
-- Service, repository, datasource, transaction hoặc connection.
-- `HttpServletRequest`, `HttpServletResponse`, WebSocket connection hoặc stream.
-- Object chứa thread, lock hoặc tài nguyên runtime.
-- Object graph có quan hệ vòng hoặc tham chiếu tới nhiều entity.
-- Class nội bộ/anonymous class có tên phụ thuộc compiler.
+- JPA entities and lazy proxies.
+- Services, repositories, datasources, transactions, or connections.
+- `HttpServletRequest`, `HttpServletResponse`, WebSocket connections, or streams.
+- Objects holding threads, locks, or runtime resources.
+- Object graphs with circular references or references to many entities.
+- Inner/anonymous classes whose names depend on the compiler.
 
-Ví dụ DTO session có schema rõ:
+Example session DTO with an explicit schema:
 
 ```java
 public record CartSessionState(
@@ -119,11 +119,11 @@ public record CartSessionState(
 }
 ```
 
-Trong code thực tế, hãy kiểm tra khả năng serialize của record theo Jackson version và module đang dùng. Một cách ổn định hơn nữa là giữ DTO persisted độc lập với model domain, sau đó map DTO sang object nghiệp vụ khi đọc.
+In real code, verify record serialization support for the Jackson version and modules in use. An even more stable practice is keeping persisted DTOs independent of domain models, then mapping DTOs to business objects upon reading.
 
-## 6. Đưa version vào payload
+## 6. Include Version Information in Payloads
 
-Khi có khả năng thay đổi schema, nên đánh dấu version rõ ràng. Ví dụ envelope:
+When schemas may evolve, mark versions explicitly. Example envelope:
 
 ```json
 {
@@ -137,22 +137,22 @@ Khi có khả năng thay đổi schema, nên đánh dấu version rõ ràng. Ví
 }
 ```
 
-Reader có thể chọn DTO hoặc converter theo `type` và `version`. Khi version 1 không có `currency`, migration từ V1 sang V2 phải có quy tắc mặc định đã được nghiệp vụ chấp thuận.
+The reader can select the DTO or converter based on `type` and `version`. When version 1 lacks `currency`, migrating from V1 to V2 must apply a business-approved default rule.
 
-Quy tắc schema:
+Schema rules:
 
-- Dùng type ID ổn định như `cart-session-state`, không buộc payload vào package Java.
-- Thêm field tùy chọn theo hướng backward-compatible trước khi bắt buộc field đó.
-- Không đổi ý nghĩa field cũ; tạo field mới hoặc tăng schema version nếu semantics thay đổi.
-- Xác định cách xử lý field không biết, field thiếu, null và giá trị mặc định.
-- Với enum, dùng code ổn định hoặc giữ alias cho giá trị cũ trong giai đoạn chuyển tiếp.
-- Chuẩn hóa thời gian theo UTC và định dạng rõ ràng.
-- Kiểm tra số nguyên, số thập phân, precision và overflow khi đổi kiểu.
-- Không deserialize arbitrary class name từ payload không tin cậy.
+- Use a stable type ID such as `cart-session-state` instead of tying payloads to Java packages.
+- Add optional fields in a backward-compatible way before making them required.
+- Never change the meaning of an existing field; introduce a new field or bump the schema version if semantics change.
+- Define how unknown fields, missing fields, nulls, and default values are handled.
+- For enums, use stable codes or maintain aliases for old values during transition.
+- Normalize timestamps to UTC with an explicit format.
+- Check integers, decimals, precision, and overflow when changing types.
+- Never deserialize arbitrary class names from untrusted payloads.
 
-## 7. Ví dụ codec có version với Jackson
+## 7. Example Versioned Codec with Jackson
 
-Ví dụ sau minh họa cách xử lý JSON envelope và DTO rõ ràng. Đây là mã theo API Jackson 2 (`com.fasterxml.jackson.databind`); khi dùng Jackson 3, thay bằng API và package tương ứng được release Spring hỗ trợ. Ý tưởng version hóa payload vẫn giữ nguyên.
+The following example illustrates handling an explicit JSON envelope and DTO. This code uses the Jackson 2 API (`com.fasterxml.jackson.databind`); when using Jackson 3, replace with the corresponding API and packages supported by the Spring release. The payload versioning concept remains the same.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -202,45 +202,45 @@ final class CartSessionCodec {
 }
 ```
 
-Ví dụ chỉ minh họa migration có version; lớp DTO, exception policy và checked exceptions cần điều chỉnh theo codebase. Giá trị `VND` chỉ hợp lệ nếu nghiệp vụ xác nhận currency mặc định cho dữ liệu V1. Không dùng một default tùy tiện cho dữ liệu có ảnh hưởng tiền, quyền hoặc trạng thái giao dịch.
+This example only illustrates versioned migration; DTO classes, exception policies, and checked exceptions should be adapted to your codebase. The `VND` value is valid only if the business confirms that default currency for V1 data. Never use an arbitrary default for data affecting money, permissions, or transaction state.
 
-## 8. Polymorphic typing và an toàn deserialize
+## 8. Polymorphic Typing and Safe Deserialization
 
-Một số serializer dùng polymorphic type metadata để tái tạo kiểu object cụ thể. Cấu hình default typing quá rộng có thể cho phép payload chỉ định class không mong muốn và tạo rủi ro deserialization gadget nếu dữ liệu bị sửa hoặc đến từ nguồn không tin cậy.
+Some serializers use polymorphic type metadata to reconstruct concrete object types. Overly broad default typing configurations can allow payloads to specify unintended classes and create deserialization gadget risks if data is tampered with or originates from untrusted sources.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên DTO và type registry có allowlist rõ ràng.
-- Chỉ cho phép các class session đã xác định.
-- Không bật unrestricted default typing chỉ để sửa lỗi `InvalidTypeIdException`.
-- Không deserialize payload do client kiểm soát trực tiếp thành arbitrary Java object.
-- Giới hạn kích thước payload, độ sâu object graph và số lượng attributes.
-- Xác thực quyền truy cập Redis/JDBC và bảo vệ backup/session data.
-- Nếu payload cũ chứa type ID không còn dùng, tạo alias/migration có kiểm soát thay vì cho phép mọi class.
+- Prefer DTOs and type registries with an explicit allowlist.
+- Allow only explicitly identified session classes.
+- Do not enable unrestricted default typing just to fix an `InvalidTypeIdException`.
+- Never deserialize client-controlled payloads directly into arbitrary Java objects.
+- Bound payload size, object graph depth, and attribute count.
+- Authenticate access to Redis/JDBC and protect backups/session data.
+- If old payloads contain retired type IDs, add controlled aliases/migrations rather than permitting all classes.
 
-Jackson 2 và Jackson 3 có API validator/module khác nhau theo release. Dùng cơ chế subtype validation được phiên bản hỗ trợ; không sao chép cấu hình security từ major version khác mà chưa kiểm thử.
+Jackson 2 and Jackson 3 have different validator/module APIs depending on the release. Use the subtype validation mechanism supported by your version; do not copy security configurations from another major version without testing.
 
-## 9. Spring Security và SecurityContext
+## 9. Spring Security and SecurityContext
 
-Nếu session lưu `SecurityContext`, payload có thể chứa `Authentication`, principal và authorities. Việc nâng Jackson hoặc Spring Security có thể làm thay đổi cách các kiểu này được serialize.
+If the session stores `SecurityContext`, payloads may contain `Authentication`, principal, and authorities. Upgrading Jackson or Spring Security can change how these types are serialized.
 
-Với Jackson 2, Spring Security cung cấp các module Jackson (ví dụ nhóm `SecurityJackson2Modules` ở các release tương ứng) để hỗ trợ các kiểu Spring Security. Module phải được đăng ký vào đúng `ObjectMapper` mà Spring Session serializer thực sự sử dụng. Một `ObjectMapper` khác được inject vào controller không ảnh hưởng serializer session nếu repository không dùng mapper đó.
+With Jackson 2, Spring Security provides Jackson modules (e.g., `SecurityJackson2Modules` in the corresponding releases) to support Spring Security types. The module must be registered on the exact `ObjectMapper` used by the Spring Session serializer. A different `ObjectMapper` injected into controllers has no effect on the session serializer if the repository does not use that mapper.
 
-Khi nâng Spring Security/Jackson:
+When upgrading Spring Security/Jackson:
 
-1. Xác định custom principal, authentication token và authority type đang được lưu.
-2. Kiểm tra module Jackson tương ứng với Spring Security release mới.
-3. Kiểm tra custom principal có schema tương thích và có mặt trên mọi node.
-4. Xác nhận type validator cho phép đúng các kiểu cần thiết.
-5. Dùng fixture `SecurityContext` được tạo bởi release cũ để thử đọc bằng release mới.
-6. Kiểm tra chiều ngược lại nếu rollback hoặc mixed-version deployment được yêu cầu.
-7. Không serialize credential/password/token nhạy cảm không cần thiết.
+1. Identify custom principals, authentication tokens, and authority types being stored.
+2. Check the Jackson module corresponding to the new Spring Security release.
+3. Verify custom principals have compatible schemas and are present on every node.
+4. Confirm the type validator allows the exact required types.
+5. Use `SecurityContext` fixtures generated by the old release to test reading with the new release.
+6. Test the reverse direction if rollback or mixed-version deployment is required.
+7. Do not unnecessarily serialize sensitive credentials/passwords/tokens.
 
-Nếu không thể duy trì tương thích `SecurityContext`, có thể chọn chiến lược yêu cầu đăng nhập lại có kiểm soát. Đây có thể là lựa chọn an toàn hơn việc deserialize một object authentication cũ bằng cấu hình type rộng hoặc cố giữ một token đã thay đổi semantics.
+If `SecurityContext` compatibility cannot be preserved, choose a controlled re-login strategy. This can be safer than deserializing an old authentication object with broad type settings or retaining a token whose semantics changed.
 
-## 10. Redis: serializer và namespace
+## 10. Redis: Serializers and Namespaces
 
-Với Spring Session Redis, serializer cho session attributes thường được cấu hình bằng bean `springSessionDefaultRedisSerializer` trong các phiên bản hỗ trợ. Ví dụ cấu hình minh họa Jackson 2:
+With Spring Session Redis, the serializer for session attributes is typically configured via the `springSessionDefaultRedisSerializer` bean in supported versions. Illustrative Jackson 2 configuration example:
 
 ```java
 @Bean
@@ -250,314 +250,314 @@ RedisSerializer<Object> springSessionDefaultRedisSerializer(ObjectMapper session
 }
 ```
 
-Tên class, constructor và trạng thái deprecated thay đổi theo Spring Data Redis/Spring Session release. Ví dụ này không phải chỉ dẫn để dùng nguyên xi khi nâng lên Jackson 3. Hãy chọn serializer adapter được hỗ trợ bởi phiên bản Spring Session và Jackson đang dùng, rồi xác minh đúng bean được repository nhận.
+Class names, constructors, and deprecation status vary across Spring Data Redis/Spring Session releases. This example is not an instruction to copy verbatim when upgrading to Jackson 3. Select the serializer adapter supported by your Spring Session and Jackson versions, then verify that the repository picks up the intended bean.
 
-Đổi serializer trên cùng namespace có thể làm các node cũ và mới đọc cùng key bằng hai codec khác nhau. Các lựa chọn migration thường là:
+Changing the serializer on the same namespace can cause old and new nodes to read the same keys using two different codecs. Common migration options include:
 
-- **Giữ namespace và dual-read:** chỉ phù hợp nếu reader mới phân biệt và đọc được cả format cũ lẫn mới.
-- **Namespace version mới:** ghi session mới vào namespace khác và có logic đọc/chuyển đổi session cũ trong giai đoạn chuyển tiếp.
-- **Cutover có chủ đích:** yêu cầu đăng nhập lại và bỏ session cũ nếu không cần giữ trạng thái.
+- **Keep namespace and dual-read:** suitable only if the new reader can distinguish and read both old and new formats.
+- **New versioned namespace:** write new sessions to a different namespace and add logic to read/convert old sessions during transition.
+- **Intentional cutover:** require re-login and discard old sessions if state preservation is not required.
 
-Không đổi serializer cho cùng namespace khi node cũ vẫn có thể đọc/ghi mà không có kế hoạch tương thích hai chiều.
+Do not change the serializer for the same namespace while old nodes can still read/write without a bidirectional compatibility plan.
 
-## 11. JDBC: ConversionService và dữ liệu attribute
+## 11. JDBC: ConversionService and Attribute Data
 
-Spring Session JDBC lưu session metadata và attributes trong các bảng session. Attribute object được chuyển thành `byte[]` khi ghi và chuyển ngược khi đọc. Với custom conversion, Spring Session có thể dùng `ConversionService` được cung cấp theo contract của phiên bản; bean thường được đặt tên `springSessionConversionService` trong cấu hình JDBC tương ứng.
+Spring Session JDBC stores session metadata and attributes in session tables. Attribute objects are converted to `byte[]` on write and converted back on read. For custom conversion, Spring Session can use a `ConversionService` provided per the version's contract; the bean is typically named `springSessionConversionService` in the corresponding JDBC configuration.
 
-Khi thay Jackson serializer/converter:
+When changing Jackson serializers/converters:
 
-- Giữ reader có thể đọc byte format cũ trong lúc còn record cũ.
-- Không đổi cột hoặc schema database cùng lúc nếu chưa có migration tương thích.
-- Kiểm tra transaction khi update attribute và metadata.
-- Kiểm tra `SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES` hoặc cột binary tương ứng mà không dump dữ liệu nhạy cảm.
-- Xác nhận cleanup không xóa session còn hạn khi migration chạy.
-- Nếu dùng nhiều ứng dụng chung bảng, đồng bộ converter trên tất cả producer/consumer.
+- Keep a reader capable of reading the old byte format while old records still exist.
+- Do not change database columns or schemas at the same time without a compatible migration.
+- Test transactions when updating attributes and metadata.
+- Inspect `SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES` or the corresponding binary column without dumping sensitive data.
+- Confirm cleanup does not delete active sessions while migration is running.
+- If multiple applications share the table, synchronize converters across all producers/consumers.
 
-JDBC repository và schema có thể khác nhau theo phiên bản Spring Session. Không viết migration SQL dựa trên tên cột đoán được; dùng schema được cung cấp bởi release hoặc migration đã được kiểm chứng.
+JDBC repositories and schemas can vary across Spring Session versions. Do not write migration SQL based on guessed column names; use the schema provided by the release or verified migrations.
 
-## 12. Đánh dấu format để dual-read an toàn
+## 12. Marking Formats for Safe Dual-Read
 
-Reader mới cần biết payload thuộc format nào. Có ba cách phổ biến:
+The new reader needs to know which format a payload belongs to. There are three common approaches:
 
-1. **Envelope có version:** payload chứa `type` và `version` ở cấu trúc ngoài.
-2. **Format marker ở đầu byte array:** một prefix/magic byte riêng xác định codec.
-3. **Namespace hoặc key version:** key/namespace chỉ chứa một format đã biết.
+1. **Versioned envelope:** the payload includes `type` and `version` in an outer wrapper.
+2. **Format marker at the start of the byte array:** a distinct prefix/magic byte identifying the codec.
+3. **Versioned namespace or key:** the key/namespace contains only one known format.
 
-Nếu payload cũ không có marker, không nên thử deserialize bằng serializer mới rồi bắt mọi exception để fallback sang serializer cũ một cách tùy tiện. Một payload lỗi có thể bị diễn giải sai, và exception từ dữ liệu hỏng bị nhầm thành format cũ.
+If old payloads lack a marker, do not blindly attempt deserialization with the new serializer and catch all exceptions to fall back to the old serializer. A malformed payload could be misinterpreted, and exceptions from corrupted data could be mistaken for the old format.
 
-Khi phải hỗ trợ dữ liệu không có marker, hãy dùng một quy tắc nhận diện xác định từ cấu trúc đã biết hoặc namespace cũ. Reader phải từ chối payload không nhận dạng được và phát metric để điều tra.
+When supporting unmarked data, use a deterministic detection rule based on known structure or an old namespace. The reader must reject unrecognized payloads and emit metrics for investigation.
 
-## 13. Chiến lược expand-migrate-contract
+## 13. Expand-Migrate-Contract Strategy
 
-Một chiến lược rolling upgrade thường an toàn là mở rộng khả năng đọc trước khi chuyển writer:
+A generally safe rolling upgrade strategy expands reading capability before switching writers:
 
-**Pha 1 — Reader mới đọc V1 và V2, writer vẫn V1.** Phát hành code có thể đọc format hiện tại và format mới, nhưng chưa ghi V2. Triển khai tới mọi node. Ở pha này, node cũ và mới vẫn trao đổi được dữ liệu V1.
+**Phase 1 — New reader reads V1 and V2, writer stays V1.** Release code capable of reading both the current format and the new format, without writing V2 yet. Deploy to all nodes. In this phase, old and new nodes still exchange V1 data.
 
-**Pha 2 — Bật writer V2.** Chỉ sau khi mọi node có reader V1/V2, bật feature flag hoặc cấu hình writer V2. Từ thời điểm này, node nào cũng phải đọc được payload V2.
+**Phase 2 — Enable V2 writer.** Only after every node has the V1/V2 reader, enable the V2 writer via feature flag or configuration. From this point on, every node must be able to read V2 payloads.
 
-**Pha 3 — Migrate dữ liệu.** Có thể chuyển đổi lazy khi session được đọc và lưu lại, chạy migration job theo batch, hoặc chờ session V1 hết idle/absolute timeout. Cách chọn phụ thuộc số lượng session, chi phí đọc và thời gian giữ session.
+**Phase 3 — Migrate data.** Convert lazily when sessions are read and re-saved, run a batch migration job, or wait for V1 sessions to hit idle/absolute timeouts. The choice depends on session count, read cost, and session lifetime.
 
-**Pha 4 — Contract.** Khi không còn payload V1, không còn node rollback cần đọc V1 và dữ liệu cũ đã hết hạn/migrate, phát hành phiên bản sau để bỏ reader V1.
+**Phase 4 — Contract.** Once no V1 payloads remain, no rollback nodes need to read V1, and old data has expired or been migrated, ship a later release removing the V1 reader.
 
 ```mermaid
 flowchart TD
-    A[Đang chạy: reader V1, writer V1] --> B[Deploy reader V1 + V2, writer vẫn V1]
-    B --> C[Tất cả node đọc được V1 và V2]
-    C --> D[Bật writer V2]
-    D --> E[Migrate V1 hoặc chờ session V1 hết hạn]
-    E --> F[Xác nhận không còn payload V1]
-    F --> G[Release sau loại reader V1]
+    A[Running: V1 reader, V1 writer] --> B[Deploy V1 + V2 reader, keep V1 writer]
+    B --> C[All nodes can read V1 and V2]
+    C --> D[Enable V2 writer]
+    D --> E[Migrate V1 or wait for V1 sessions to expire]
+    E --> F[Confirm no V1 payloads remain]
+    F --> G[Later release removes V1 reader]
 ```
 
-Điều kiện quan trọng: không bật writer V2 khi vẫn còn node chỉ đọc được V1. Nếu node cũ còn trong load balancer hoặc có thể được rollback, nó có thể nhận session V2 và thất bại.
+Critical condition: do not enable the V2 writer while any node can only read V1. If an old node remains in the load balancer or can be rolled back to, it may receive a V2 session and fail.
 
-## 14. Rollback phải được tính từ đầu
+## 14. Plan Rollback from the Start
 
-Rollback sau khi writer V2 đã hoạt động là tình huống dễ bị bỏ sót. Nếu phiên bản cũ chỉ đọc V1, rollback application nhưng giữ nguyên session store có thể làm tất cả session được ghi bằng V2 không đọc được.
+Rolling back after the V2 writer is active is an easily overlooked scenario. If the old version can only read V1, rolling back the application while keeping the same session store can render all V2-written sessions unreadable.
 
-Trước khi chuyển writer:
+Before switching the writer:
 
-- Xác định phiên bản cũ có thể đọc V2 hay không.
-- Nếu không, giữ writer V1 cho tới khi không còn khả năng rollback về phiên bản đó.
-- Có thể giữ reader V1/V2 trong một release bridge và chỉ rollback về bridge release.
-- Nếu cần rollback ngay, phải có migration ngược hoặc chấp nhận invalidation session có kế hoạch.
-- Không phục hồi backup session store cũ một cách tùy tiện; backup có thể làm sống lại session đã logout hoặc bỏ các session mới.
+- Determine whether the old version can read V2.
+- If not, keep the V1 writer until rolling back to that version is no longer possible.
+- Keep the V1/V2 reader in a bridge release and only allow rollbacks to the bridge release.
+- If an immediate rollback is required, have a reverse migration or accept planned session invalidation.
+- Never restore an old session store backup arbitrarily; backups can resurrect logged-out sessions or drop newer sessions.
 
-Rollback code không tự rollback dữ liệu đã serialize. Code version và data format cần có kế hoạch phát hành độc lập.
+Rolling back code does not roll back serialized data. Code versions and data formats need independent release plans.
 
-## 15. Lazy migration và migration job
+## 15. Lazy Migration and Migration Jobs
 
-### Lazy migration
+### Lazy Migration
 
-Khi reader đọc V1, nó chuyển thành model nội bộ mới. Khi session được lưu lại, writer ghi V2. Cách này giảm nhu cầu quét toàn bộ session store nhưng session ít hoạt động có thể giữ V1 cho tới khi hết hạn.
+When the reader loads V1, it converts it into the new internal model. When the session is saved again, the writer writes V2. This avoids scanning the entire session store, though infrequently active sessions may stay in V1 until expiration.
 
-Ưu điểm:
+Pros:
 
-- Phân tán chi phí chuyển đổi theo traffic.
-- Không cần một job đọc/ghi toàn bộ keyspace trong thời gian ngắn.
-- Session không hoạt động có thể hết hạn tự nhiên.
+- Spreads conversion cost along with traffic.
+- Avoids a job reading/writing the entire keyspace in a short burst.
+- Inactive sessions can expire naturally.
 
-Giới hạn:
+Limitations:
 
-- Cần dual-read trong toàn bộ thời gian migration.
-- Session ít được truy cập vẫn giữ format cũ.
-- Phải theo dõi số payload V1 còn lại.
-- Không phù hợp nếu cần loại bỏ ngay class/format có rủi ro bảo mật.
+- Requires dual-read for the entire migration window.
+- Infrequently accessed sessions remain in the old format.
+- Must monitor remaining V1 payload counts.
+- Unsuitable if a security-sensitive class/format must be eliminated immediately.
 
-### Migration job
+### Migration Job
 
-Job nền có thể chuyển đổi record theo batch:
+A background job can convert records in batches:
 
-1. Đọc một nhóm session V1 theo cursor/page có giới hạn.
-2. Deserialize bằng codec V1.
-3. Chuyển đổi sang DTO V2 theo migration function.
-4. Serialize bằng codec V2.
-5. Ghi lại theo cơ chế compare-and-set/version để không ghi đè cập nhật mới hơn từ request đang hoạt động.
-6. Ghi metric success/failure và checkpoint.
-7. Chạy lại an toàn; mỗi record cần idempotent.
+1. Read a bounded page/cursor of V1 sessions.
+2. Deserialize using the V1 codec.
+3. Convert to the V2 DTO using the migration function.
+4. Serialize using the V2 codec.
+5. Write back using compare-and-set/version checks to avoid overwriting newer updates from active requests.
+6. Emit success/failure metrics and checkpoints.
+7. Ensure safe re-runs; each record must be idempotent.
 
-Không quét hoặc cập nhật toàn bộ Redis keyspace bằng một lệnh blocking. Với JDBC, dùng batch size nhỏ, transaction có giới hạn và index phù hợp. Job phải tránh ghi đè session được ứng dụng cập nhật đồng thời.
+Do not scan or update the entire Redis keyspace with a single blocking command. For JDBC, use small batch sizes, bounded transactions, and proper indexes. The job must avoid overwriting sessions updated concurrently by the application.
 
-## 16. Thay đổi serializer cùng lúc với thay đổi schema
+## 16. Changing Serializers Alongside Schema Changes
 
-Tránh thay codec, class model, Spring Security và database schema trong một bước nếu có thể. Chia thành các release:
+Avoid changing codecs, class models, Spring Security, and database schemas in a single step when possible. Split across releases:
 
-1. Release A thêm DTO/schema mới nhưng vẫn đọc/ghi format cũ.
-2. Release B triển khai reader hỗ trợ cả schema cũ và mới.
-3. Release C chuyển writer sang schema mới.
-4. Migration hoặc expiration xử lý payload cũ.
-5. Release D bỏ reader cũ sau khi hết thời gian rollback.
+1. Release A adds the new DTO/schema while continuing to read/write the old format.
+2. Release B deploys a reader supporting both old and new schemas.
+3. Release C switches the writer to the new schema.
+4. Migration or expiration clears old payloads.
+5. Release D removes the old reader after the rollback window ends.
 
-Nếu bắt buộc gộp thay đổi, cần ma trận kiểm thử đầy đủ giữa mọi writer/reader version có thể cùng tồn tại. Mỗi thay đổi tăng thêm một chiều tương thích phải được kiểm chứng.
+If changes must be combined, establish a full test matrix across all writer/reader versions that can coexist. Every change adds another compatibility dimension that must be verified.
 
-## 17. Encryption, compression và key rotation
+## 17. Encryption, Compression, and Key Rotation
 
-Nếu payload session được nén hoặc mã hóa, serializer chỉ là một phần của pipeline. Cần xác định thứ tự, ví dụ:
+If session payloads are compressed or encrypted, the serializer is only one stage in the pipeline. Define the exact order, for example:
 
 ```text
 Session attributes -> JSON codec -> compression -> encryption -> storage bytes
 ```
 
-Reader phải thực hiện ngược lại:
+The reader must execute in reverse:
 
 ```text
 storage bytes -> decryption -> decompression -> JSON codec -> session attributes
 ```
 
-Khi nâng codec hoặc xoay khóa:
+When upgrading codecs or rotating keys:
 
-- Gắn format version và key identifier vào envelope/header.
-- Reader hỗ trợ codec cũ/mới và key cũ/mới trong thời gian chuyển tiếp.
-- Writer chỉ chuyển sang format/key mới sau khi mọi node có thể đọc nó.
-- Giới hạn kích thước payload sau giải nén để tránh decompression bomb.
-- Không đặt encryption key trong session, source code hoặc log.
-- Loại key cũ sau khi payload cũ đã hết hạn hoặc được migrate.
+- Attach the format version and key identifier to the envelope/header.
+- Have readers support old/new codecs and old/new keys during transition.
+- Switch writers to the new format/key only after every node can read it.
+- Bound decompressed payload size to prevent decompression bombs.
+- Never place encryption keys in sessions, source code, or logs.
+- Retire old keys only after old payloads have expired or been migrated.
 
-Nếu backup/restore có thể đưa ciphertext cũ trở lại, giữ key giải mã cũ theo retention policy hoặc chủ động invalidate session đã phục hồi. Không xóa khóa cũ trước khi chắc chắn không còn payload cần đọc.
+If backup/restore can reintroduce old ciphertexts, retain old decryption keys per the retention policy or proactively invalidate restored sessions. Do not delete old keys before confirming no payloads still need them.
 
-## 18. Kiểm thử bằng fixture từ release cũ
+## 18. Testing with Fixtures from Previous Releases
 
-Fixture là payload giả được serialize bằng đúng serializer và classpath của release cũ. Fixture giúp kiểm thử reader mới mà không cần giữ nguyên một application server cũ trong mọi test.
+Fixtures are synthetic payloads serialized with the exact serializer and classpath of the previous release. Fixtures let you test the new reader without running an old application server in every test.
 
-Nên có fixture cho:
+Include fixtures for:
 
-- Session không có attributes.
-- Session với attributes cơ bản.
-- Custom DTO ở từng schema version.
-- Principal và `SecurityContext`.
-- Enum, date/time, collection và nested object.
-- Null/field thiếu/field mới.
-- Payload gần giới hạn kích thước.
-- Payload được nén/mã hóa nếu production dùng các lớp này.
-- Payload lỗi hoặc type ID không được phép.
+- Sessions with no attributes.
+- Sessions with basic attributes.
+- Custom DTOs at each schema version.
+- Principals and `SecurityContext`.
+- Enums, dates/times, collections, and nested objects.
+- Nulls/missing fields/new fields.
+- Payloads near the size limit.
+- Compressed/encrypted payloads if production uses those layers.
+- Corrupted payloads or disallowed type IDs.
 
-Fixture không được chứa session ID, cookie, password, access token hoặc dữ liệu người dùng thật. Lưu metadata về serializer version, application build và schema version tạo fixture.
+Fixtures must never contain real session IDs, cookies, passwords, access tokens, or real user data. Record metadata on the serializer version, application build, and schema version that created each fixture.
 
-## 19. Ma trận tương thích writer-reader
+## 19. Writer-Reader Compatibility Matrix
 
-Với hai format V1 và V2, cần kiểm tra:
+For two formats V1 and V2, test:
 
-| Writer | Reader | Khi nào cần |
+| Writer | Reader | When Needed |
 |---|---|---|
-| V1 | V1 | Hành vi hiện tại và node cũ |
-| V1 | V2 | Node mới phải đọc session cũ |
-| V2 | V2 | Hành vi sau migration |
-| V2 | V1 | Cần thiết nếu node cũ còn phục vụ request hoặc rollback về V1 |
+| V1 | V1 | Current behavior and old nodes |
+| V1 | V2 | New nodes must read old sessions |
+| V2 | V2 | Post-migration behavior |
+| V2 | V1 | Needed if old nodes still serve requests or for rollback to V1 |
 
-Nếu V2 reader không thể đọc V1, phải có migration trước khi triển khai node V2 hoặc chấp nhận session invalidation có kế hoạch. Nếu V1 reader không thể đọc V2, không bật V2 writer khi node V1 còn tồn tại.
+If the V2 reader cannot read V1, migrate before deploying V2 nodes or accept planned session invalidation. If the V1 reader cannot read V2, do not enable the V2 writer while V1 nodes still exist.
 
-Với Jackson major upgrade, ma trận cần bao gồm fixture được tạo bởi đúng Jackson 2/Spring Session/Spring Security release cũ và payload được tạo bởi Jackson 3 release mới. Chạy cả test đọc chéo lẫn test ghi mới rồi đọc lại sau khi restart ứng dụng.
+For Jackson major upgrades, the matrix must include fixtures produced by the exact old Jackson 2/Spring Session/Spring Security release and payloads produced by the new Jackson 3 release. Run both cross-read tests and tests that write new data and read it back after an application restart.
 
-## 20. Kiểm thử tích hợp với Redis
+## 20. Integration Testing with Redis
 
-Một quy trình test Redis:
+A Redis testing workflow:
 
-1. Khởi động Redis test instance.
-2. Khởi động ứng dụng phiên bản cũ hoặc test fixture writer V1.
-3. Tạo session giả, lưu các attributes và lấy payload fixture.
-4. Khởi động code mới với reader hỗ trợ V1/V2.
-5. Đọc session cũ qua repository và xác nhận DTO, principal và authorities đúng.
-6. Ghi lại session bằng writer V2.
-7. Khởi động một instance mới và xác nhận đọc được V2.
-8. Nếu rollback được yêu cầu, chạy reader V1 trên payload V2 để xác nhận tương thích ngược; nếu không hỗ trợ, chứng minh writer V2 chỉ được bật sau khi rollback về V1 không còn là lựa chọn.
-9. Kiểm tra TTL, expiration, principal index và logout sau migration.
-10. Kiểm tra payload hỏng/type không hợp lệ bị từ chối an toàn.
+1. Start a test Redis instance.
+2. Start the old application version or V1 fixture writer.
+3. Create a synthetic session, store attributes, and capture the payload fixture.
+4. Start the new code with a reader supporting V1/V2.
+5. Read the old session via the repository and confirm DTOs, principal, and authorities match.
+6. Write the session back with the V2 writer.
+7. Start a fresh instance and confirm it can read V2.
+8. If rollback is required, run the V1 reader on V2 payloads to confirm backward compatibility; if unsupported, prove the V2 writer is enabled only after rollback to V1 is no longer an option.
+9. Test TTL, expiration, principal index, and logout after migration.
+10. Verify malformed payloads and invalid types are safely rejected.
 
-Không chỉ kiểm tra JSON bằng `redis-cli`. Điều cần chứng minh là Spring Session repository và SecurityContext thực sự khôi phục được qua cookie/session ID.
+Do not inspect JSON with `redis-cli` alone. What must be proven is that the Spring Session repository and `SecurityContext` actually restore properly via cookie/session ID.
 
-## 21. Kiểm thử tích hợp với JDBC
+## 21. Integration Testing with JDBC
 
-Với JDBC:
+With JDBC:
 
-1. Tạo database test bằng schema tương ứng Spring Session release đang dùng.
-2. Ghi session V1 bằng converter cũ hoặc fixture đã tạo.
-3. Khởi động converter mới hỗ trợ đọc V1 và ghi V2.
-4. Đọc session cũ qua `JdbcIndexedSessionRepository`.
-5. Cập nhật attribute và xác nhận byte payload mới là V2.
-6. Tạo repository instance mới và đọc lại session.
-7. Kiểm tra transaction rollback khi converter ném lỗi.
-8. Kiểm tra cleanup job không xóa record đang được migration cập nhật.
-9. Kiểm tra nhiều application nodes dùng cùng schema và converter tương thích.
+1. Create a test database with the schema matching the Spring Session release in use.
+2. Write a V1 session using the old converter or saved fixture.
+3. Start the new converter supporting V1 reads and V2 writes.
+4. Read the old session via `JdbcIndexedSessionRepository`.
+5. Update an attribute and confirm the new byte payload is V2.
+6. Create a new repository instance and read the session back.
+7. Test transaction rollback when the converter throws an exception.
+8. Verify the cleanup job does not delete records currently being updated by migration.
+9. Test multiple application nodes sharing the same schema and compatible converters.
 
-Không sửa byte payload production trực tiếp để thử migration. Dùng database clone hoặc fixture đã ẩn danh.
+Do not modify production byte payloads directly to test migrations. Use a database clone or anonymized fixtures.
 
-## 22. Xử lý payload không thể đọc
+## 22. Handling Unreadable Payloads
 
-Khi reader gặp payload không tương thích:
+When the reader encounters an incompatible payload:
 
-- Ghi metric theo loại lỗi và schema/serializer version nếu xác định được.
-- Không log raw payload hoặc session ID.
-- Không trả `null` rồi tiếp tục như session rỗng nếu session có thể chứa SecurityContext.
-- Không thử vô hạn mọi serializer/class loader cho tới khi một cái deserialize thành công.
-- Tách lỗi format không hỗ trợ khỏi lỗi backend unavailable và session not found.
-- Áp dụng chính sách đã định: yêu cầu đăng nhập lại, quarantine record, chạy migration sửa chữa hoặc trả lỗi tạm thời.
+- Emit metrics categorized by error type and schema/serializer version if identifiable.
+- Never log raw payloads or session IDs.
+- Do not return `null` and continue as an empty session if the session could contain `SecurityContext`.
+- Do not loop endlessly through every serializer/classloader until one succeeds.
+- Separate unsupported-format errors from backend-unavailable and session-not-found errors.
+- Apply the defined policy: require re-login, quarantine the record, run a repair migration, or return a temporary error.
 
-Nếu session chứa dữ liệu xác thực, fail closed thường an toàn hơn việc khôi phục một principal không rõ semantics. Nếu chỉ là dữ liệu giao diện có thể tái tạo, có thể bỏ riêng attribute đó theo chính sách đã kiểm thử; không nên xóa toàn bộ session một cách tự động khi một attribute không quan trọng bị lỗi.
+If the session holds authentication data, failing closed is usually safer than restoring a principal with unclear semantics. If it is only regenerable UI state, that single attribute may be dropped per a tested policy; do not wipe the entire session automatically when a non-critical attribute fails.
 
-## 23. Triển khai rolling upgrade an toàn
+## 23. Safe Rolling Upgrade Execution
 
-Trước khi rollout:
+Before rollout:
 
-1. Xác định tất cả ứng dụng và node đọc/ghi cùng session store.
-2. Xác định format hiện tại, payload version và thời gian sống tối đa của session.
-3. Chuẩn bị fixture cũ và test ma trận writer-reader.
-4. Triển khai reader tương thích trước, giữ writer cũ.
-5. Xác nhận mọi node đã được nâng cấp và health check báo đúng serializer capability.
-6. Bật writer mới bằng feature flag hoặc cấu hình tập trung.
-7. Theo dõi deserialize failures, login rate, session miss và payload version distribution.
-8. Migrate hoặc chờ session cũ hết hạn.
-9. Chỉ loại reader cũ khi không còn payload cũ và không còn đường rollback cần nó.
+1. Identify all applications and nodes reading/writing the same session store.
+2. Identify the current format, payload version, and maximum session lifetime.
+3. Prepare old fixtures and test the writer-reader matrix.
+4. Deploy the compatible reader first while keeping the old writer.
+5. Confirm all nodes are upgraded and health checks report the expected serializer capability.
+6. Enable the new writer via feature flag or centralized configuration.
+7. Monitor deserialization failures, login rates, session misses, and payload version distribution.
+8. Migrate or wait for old sessions to expire.
+9. Remove the old reader only after no old payloads and no rollback paths need it.
 
-Trong giai đoạn mixed-version, mọi node phải cùng hiểu tập format đang được ghi. Nếu có service khác cùng dùng Redis/JDBC session, service đó cũng là reader/writer trong ma trận tương thích.
+During the mixed-version phase, every node must understand the set of formats being written. If another service shares the Redis/JDBC session store, that service is also a reader/writer in the compatibility matrix.
 
-## 24. Quan sát migration và xác nhận hoàn tất
+## 24. Observing Migration and Confirming Completion
 
-Các chỉ số nên có:
+Metrics to track:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Session payload version count | Biết còn bao nhiêu session V1/V2 |
-| Deserialize success/failure theo codec | Phát hiện node không đọc được format |
-| Migration success/failure | Theo dõi job/lazy migration |
-| Session lookup miss | Phân biệt mất session với lỗi deserialize |
-| SecurityContext restore failure | Phát hiện ảnh hưởng tới login |
-| Serializer latency và payload size | Phát hiện codec mới tốn CPU/bytes hơn |
-| Session save failure | Phát hiện lỗi writer hoặc backend |
-| Re-authentication rate | Đo tác động tới người dùng |
+| Session payload version count | Know how many V1/V2 sessions remain |
+| Deserialize success/failure by codec | Detect nodes unable to read a format |
+| Migration success/failure | Track job/lazy migration |
+| Session lookup miss | Distinguish missing sessions from deserialization errors |
+| SecurityContext restore failure | Detect login impact |
+| Serializer latency and payload size | Detect whether the new codec uses more CPU/bytes |
+| Session save failure | Detect writer or backend errors |
+| Re-authentication rate | Measure user impact |
 
-Không dùng session ID, username hoặc principal làm metric label. Dùng label cardinality thấp như codec version, application version, repository type và instance.
+Never use session IDs, usernames, or principals as metric labels. Use low-cardinality labels such as codec version, application version, repository type, and instance.
 
-Chỉ coi migration hoàn tất khi:
+Consider migration complete only when:
 
-- Không còn record V1 theo cách đếm phù hợp với repository.
-- Không còn node/consumer nào chỉ đọc được V1.
-- Session cũ đã hết hạn hoặc được chuyển đổi.
-- Logout, expiration, index và SecurityContext hoạt động bình thường.
-- Rollback plan đã hết hiệu lực hoặc đã có cách rollback tương thích V2.
-- Reader cũ được loại bỏ trong release riêng sau khi có xác nhận.
+- No V1 records remain according to a count suited to the repository.
+- No nodes/consumers remain that can only read V1.
+- Old sessions have expired or been converted.
+- Logout, expiration, indexes, and `SecurityContext` operate normally.
+- The rollback window has expired or a V2-compatible rollback path exists.
+- The old reader is removed in a separate release after confirmation.
 
-## 25. Lỗi thường gặp và cách xử lý
+## 25. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `InvalidTypeIdException` sau nâng Jackson | Type ID cũ không được mapper mới nhận diện hoặc validator từ chối | Thêm alias/migration có allowlist và test fixture |
-| `ClassNotFoundException` | Payload lưu tên class đã đổi package hoặc class không có trên node | Giữ compatibility DTO/alias hoặc chuyển schema type ID ổn định |
-| `InvalidClassException` | Java serialization class/UID không tương thích | Kiểm tra `serialVersionUID`, field và fixture cũ |
-| Session đọc được nhưng SecurityContext mất | Spring Security module/principal type không tương thích | Kiểm thử module, custom principal và context fixture |
-| Một node đọc được, node khác lỗi | Serializer config hoặc dependency versions khác nhau | Đồng bộ build, mapper, module và capability giữa các node |
-| Rollback làm session mới lỗi | Node cũ không đọc format V2 | Dual-reader bridge, migration ngược hoặc invalidation có kế hoạch |
-| Một số session cũ lỗi, session mới bình thường | Chỉ một nhóm payload dùng class/field cũ | Thu thập fixture giả từ các schema cũ và bổ sung migration |
-| Redis key còn nhưng session không đọc được | Payload serializer mismatch hoặc format marker sai | Phân biệt lookup, deserialize và backend errors |
-| JDBC row tồn tại nhưng converter lỗi | Byte format cũ không còn được hỗ trợ | Dual-read converter hoặc migration batch có transaction |
-| Sau cutover login tăng đột biến | Reader mới không khôi phục session cũ | Tạm dừng writer mới, đánh giá rollback tương thích và khôi phục reader |
+| `InvalidTypeIdException` after upgrading Jackson | Old type ID unrecognized by new mapper or rejected by validator | Add allowlisted aliases/migrations and test fixtures |
+| `ClassNotFoundException` | Payload stores renamed/repackaged class or class missing on node | Keep compatibility DTOs/aliases or move to stable schema type IDs |
+| `InvalidClassException` | Java serialization class/UID incompatible | Check `serialVersionUID`, fields, and old fixtures |
+| Session loads but `SecurityContext` is lost | Incompatible Spring Security module/principal type | Test modules, custom principals, and context fixtures |
+| One node reads fine, another errors | Differing serializer config or dependency versions | Synchronize builds, mappers, modules, and capabilities across nodes |
+| Rollback breaks new sessions | Old nodes cannot read V2 format | Dual-reader bridge, reverse migration, or planned invalidation |
+| Some old sessions fail, new sessions succeed | Only a subset of payloads use old classes/fields | Collect synthetic fixtures from old schemas and add migrations |
+| Redis key exists but session fails to read | Payload serializer mismatch or wrong format marker | Distinguish lookup, deserialization, and backend errors |
+| JDBC row exists but converter fails | Old byte format no longer supported | Dual-read converter or transactional batch migration |
+| Login spike after cutover | New reader fails to restore old sessions | Pause new writer, evaluate compatible rollback, and fix reader |
 
-## 26. Checklist nâng cấp serializer/Jackson
+## 26. Serializer/Jackson Upgrade Checklist
 
-- [ ] Xác định serializer/converter đang chạy cho Redis hoặc JDBC.
-- [ ] Liệt kê mọi session attributes và class có thể tồn tại trong store.
-- [ ] Xác định Jackson/Spring Session/Spring Security versions ở tất cả producer/consumer.
-- [ ] Tạo fixture giả bằng serializer cũ.
-- [ ] Kiểm thử reader mới với payload cũ, bao gồm `SecurityContext`.
-- [ ] Kiểm thử payload mới với mọi reader còn có thể chạy hoặc rollback.
-- [ ] Có schema/format version hoặc namespace strategy rõ ràng.
-- [ ] Dùng allowlist cho polymorphic types và giới hạn payload.
-- [ ] Triển khai reader trước writer.
-- [ ] Có kế hoạch lazy migration, batch migration hoặc chờ TTL.
-- [ ] Theo dõi payload version, deserialize errors và re-authentication rate.
-- [ ] Chỉ bỏ reader cũ sau khi hết payload cũ và hết yêu cầu rollback.
-- [ ] Không log session ID, cookie, raw payload hoặc credentials.
+- [ ] Identify the active serializer/converter for Redis or JDBC.
+- [ ] List all session attributes and classes that may exist in the store.
+- [ ] Identify Jackson/Spring Session/Spring Security versions across all producers/consumers.
+- [ ] Generate synthetic fixtures using the old serializer.
+- [ ] Test the new reader with old payloads, including `SecurityContext`.
+- [ ] Test new payloads against every reader that may still run or be rolled back to.
+- [ ] Establish an explicit schema/format versioning or namespace strategy.
+- [ ] Use an allowlist for polymorphic types and enforce payload bounds.
+- [ ] Deploy the reader before the writer.
+- [ ] Plan for lazy migration, batch migration, or waiting out TTLs.
+- [ ] Monitor payload versions, deserialization errors, and re-authentication rates.
+- [ ] Remove the old reader only after old payloads and rollback requirements are gone.
+- [ ] Never log session IDs, cookies, raw payloads, or credentials.
 
-## 27. Nguyên tắc cần nhớ
+## 27. Key Principles to Remember
 
-- Serializer là hợp đồng dữ liệu giữa mọi node và mọi ứng dụng dùng chung session store.
-- Jackson 2 và Jackson 3 có khác biệt API/package; JSON cú pháp giống nhau không bảo đảm type metadata và module tương thích.
-- Xác định serializer thực tế của Redis hoặc ConversionService của JDBC trước khi thay đổi.
-- Ưu tiên DTO ổn định và schema version thay vì serialize object graph/domain entity tùy tiện.
-- Dùng type ID allowlist; tránh unrestricted polymorphic typing và arbitrary class deserialization.
-- Kiểm thử `SecurityContext`, principal và authorities vì chúng có thể nằm trong session.
-- Đánh dấu format/version rõ ràng; không fallback serializer tùy tiện khi deserialize lỗi.
-- Dùng expand-migrate-contract: reader mới trước, writer mới sau, migration/TTL tiếp theo, loại reader cũ cuối cùng.
-- Tính rollback từ trước khi bật writer mới; rollback code không tự chuyển đổi dữ liệu đã ghi.
-- Dùng fixture cũ, test đọc chéo version, Testcontainers và kiểm thử mixed-node.
-- Theo dõi payload version, deserialize failures, save failures và re-authentication rate.
-- Nếu không thể đọc an toàn dữ liệu xác thực cũ, yêu cầu đăng nhập lại có kiểm soát thay vì nới lỏng deserialization.
+- A serializer is a data contract across every node and application sharing the session store.
+- Jackson 2 and Jackson 3 differ in APIs/packages; identical JSON syntax does not guarantee type metadata and module compatibility.
+- Identify the actual Redis serializer or JDBC `ConversionService` before making changes.
+- Prefer stable DTOs and schema versions instead of arbitrarily serializing object graphs or domain entities.
+- Use a type ID allowlist; avoid unrestricted polymorphic typing and arbitrary class deserialization.
+- Test `SecurityContext`, principals, and authorities because they may reside in the session.
+- Mark formats/versions explicitly; do not blindly fall back between serializers on deserialization failure.
+- Use expand-migrate-contract: new reader first, new writer second, migration/TTL next, remove old reader last.
+- Plan rollback before enabling the new writer; rolling back code does not convert already-written data.
+- Use old fixtures, cross-version read tests, Testcontainers, and mixed-node testing.
+- Monitor payload versions, deserialization failures, save failures, and re-authentication rates.
+- If old authentication data cannot be read safely, require controlled re-login rather than loosening deserialization.

@@ -1,58 +1,58 @@
-# Phân biệt LWT, batch và giao dịch quan hệ nhiều thao tác
+# Distinguishing LWT, Batches, and Multi-Operation Relational Transactions
 
-Trong ứng dụng đặt chỗ, một yêu cầu “xác nhận booking” có thể phải thực hiện nhiều việc: **giữ một slot**, **đổi trạng thái booking**, **ghi lịch sử**, **cập nhật bảng phục vụ truy vấn** và **gửi thông báo**. Người quen với cơ sở dữ liệu quan hệ có thể muốn bọc tất cả bằng một transaction. Nhưng trên **Apache Cassandra**, ba khái niệm **lightweight transaction (LWT)**, **CQL BATCH** và **giao dịch quan hệ nhiều thao tác** có những bảo đảm rất khác nhau.
+In a booking application, a "confirm booking" request may need to do several things: **hold a slot**, **change booking status**, **record history**, **update a query-serving table**, and **send a notification**. People accustomed to relational databases often want to wrap all of them in one transaction. On **Apache Cassandra**, however, three concepts — **lightweight transactions (LWT)**, **CQL BATCH**, and **multi-operation relational transactions** — offer very different guarantees.
 
-- **LWT** sử dụng cơ chế đồng thuận Paxos để đánh giá điều kiện như `IF NOT EXISTS` hoặc `IF state = ?`, thường phục vụ **compare-and-set/optimistic locking** trong phạm vi partition được hỗ trợ.
-- **CQL BATCH** gom những mutation để gửi và thực thi như một nhóm; loại **LOGGED**, **UNLOGGED**, **COUNTER** có semantics và chi phí khác nhau. BATCH thông thường **không tự kiểm tra điều kiện**, **không phải SQL transaction đa partition** và **không tạo rollback nghiệp vụ tùy ý**.
-- **Transaction của RDBMS** có thể bao nhiều câu lệnh SQL, áp dụng các mức isolation, commit/rollback trong phạm vi transaction mà hệ quản trị hỗ trợ. Cassandra không cung cấp tương đương tổng quát cho mọi bước cập nhật trên nhiều partition/bảng, càng không bao trùm một lời gọi cổng thanh toán hoặc email.
+- **LWT** uses a Paxos consensus mechanism to evaluate conditions such as `IF NOT EXISTS` or `IF state = ?`, typically serving **compare-and-set / optimistic locking** within a supported partition scope.
+- **CQL BATCH** groups mutations to send and execute as a batch; **LOGGED**, **UNLOGGED**, and **COUNTER** variants have distinct semantics and costs. A regular BATCH **does not automatically check conditions**, **is not a multi-partition SQL transaction**, and **does not provide arbitrary business rollback**.
+- **RDBMS transactions** can span multiple SQL statements, enforce isolation levels, and commit/rollback within the DBMS's transaction boundary. Cassandra provides no general equivalent across arbitrary partitions/tables, much less covering external payment gateway or email calls.
 
-Bài thuộc chương **LWT và khóa lạc quan** trong module **`SPRING_DATA_CASSANDRA`**. Module hướng dẫn truy cập Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL, đồng thời thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng để làm việc đúng với hệ thống phân tán.
+This lesson belongs to the **LWT and Optimistic Locking** chapter in the **`SPRING_DATA_CASSANDRA`** module. The module covers accessing Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL, alongside query-driven table design, partition keys, consistency, paging, and performance for distributed systems.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt **điều kiện CAS**, **atomicity**, **isolation**, **durability**, **rollback** và **consistency level**.
-2. Hiểu sự khác biệt giữa `UPDATE` thông thường, `UPDATE ... IF`, `BEGIN LOGGED BATCH` và transaction SQL `BEGIN/COMMIT`.
-3. Chọn **LOGGED/UNLOGGED/COUNTER batch** đúng mục đích, tránh dùng batch như công cụ tăng tốc mọi ghi.
-4. Nắm giới hạn của **conditional batch** và vì sao nhiều partition không thể được coi như một LWT transaction toàn cục.
-5. Xử lý `[applied]`, timeout và kết quả không rõ theo đúng semantics.
-6. Phân chia quy trình nhiều bước thành state machine, idempotency, outbox/retry/reconciliation hoặc saga phù hợp.
-7. Viết ví dụ bằng Java Driver/Spring Data Cassandra và thiết kế integration test cho failure giữa các bước.
+1. Distinguish **CAS conditions**, **atomicity**, **isolation**, **durability**, **rollback**, and **consistency levels**.
+2. Understand the difference among regular `UPDATE`, `UPDATE ... IF`, `BEGIN LOGGED BATCH`, and SQL `BEGIN/COMMIT` transactions.
+3. Choose **LOGGED/UNLOGGED/COUNTER batches** for the right purpose and avoid treating batches as a universal write speedup.
+4. Grasp the limits of **conditional batches** and why multiple partitions cannot be treated as a single global LWT transaction.
+5. Handle `[applied]`, timeouts, and unknown outcomes according to their true semantics.
+6. Break multi-step workflows into state machines, idempotency, outbox/retry/reconciliation, or sagas.
+7. Write examples with Java Driver / Spring Data Cassandra and design integration tests for mid-workflow failures.
 
-## 1. Trước tiên: “giao dịch” đang yêu cầu bảo đảm nào?
+## 1. First: Which Guarantee Is the "Transaction" Asking For?
 
-Một yêu cầu có thể chứa nhiều loại bảo đảm:
+A single requirement can bundle several different guarantees:
 
-| Yêu cầu | Ví dụ booking | Cơ chế liên quan |
+| Requirement | Booking Example | Related Mechanism |
 | --- | --- | --- |
-| **Atomicity** | Hai thay đổi trong cùng phạm vi phải cùng có hiệu lực theo bảo đảm được công bố | Mutation trong partition, batch theo phạm vi |
-| **Isolation** | Người đọc không quan sát một trạng thái trung gian không được phép | Isolation của hệ quản trị/partition/transaction |
-| **Conditional write/CAS** | Chỉ đổi `PENDING` sang `CONFIRMED` nếu version vẫn là 3 | LWT `IF` |
-| **Durability** | Dữ liệu đã được xác nhận phải có khả năng phục hồi theo thiết kế | Replication, commit log, consistency, batchlog |
-| **Rollback** | Nếu bước 3 lỗi, quay lại những cập nhật trước khi commit | Transaction engine hoặc bù trừ nghiệp vụ |
-| **Global ordering** | Hai vùng địa lý phải thống nhất booking nào giành slot | Paxos scope/writer ownership |
-| **Cross-system atomicity** | Đã giữ slot thì thanh toán cũng được thu hoặc tất cả hủy | Không tự có nhờ Cassandra; cần workflow phối hợp |
+| **Atomicity** | Two changes in the same scope take effect together per published guarantee | Within-partition mutations, scoped batches |
+| **Isolation** | Readers never observe an illegal intermediate state | DBMS/partition/transaction isolation |
+| **Conditional write / CAS** | Move `PENDING` to `CONFIRMED` only if version is still 3 | LWT `IF` |
+| **Durability** | Confirmed data survives according to design | Replication, commit log, consistency, batchlog |
+| **Rollback** | If step 3 fails, undo prior changes before commit | Transaction engine or business compensation |
+| **Global ordering** | Two geographic regions agree on which booking wins a slot | Paxos scope / writer ownership |
+| **Cross-system atomicity** | If slot is held, payment is also captured or all are cancelled | Not automatic in Cassandra; requires workflow coordination |
 
-**Không nên dùng một từ “atomic” để thay thế mọi yêu cầu trên.** Một logged batch có thể có cơ chế bảo đảm **các mutation cuối cùng được áp dụng**, nhưng điều đó **không đồng nghĩa** với transaction có isolation tổng quát và rollback tức thì như ứng dụng mong ở RDBMS.
+**Do not use the single word "atomic" to stand in for all the requirements above.** A logged batch may guarantee **its mutations eventually apply**, yet that **does not mean** a transaction with general isolation and instant rollback as an app expects from an RDBMS.
 
-### Câu hỏi thực tế trước khi chọn công cụ
+### Practical Questions Before Choosing a Tool
 
-- Điều kiện phải được bảo vệ trên **một partition/key** hay trên hàng chục khóa độc lập?
-- Có cần người đọc không thấy dữ liệu một phần khi ghi nhiều bảng hay không?
-- Nếu request timeout, ứng dụng có thể **reconcile** được không?
-- Một yêu cầu gồm những thao tác **trong Cassandra** hay cả thanh toán/email/search index?
-- Có thể chấp nhận **eventual consistency** giữa các bảng chuyên phục vụ truy vấn không?
+- Must the condition be enforced on **one partition/key** or across dozens of independent keys?
+- Must readers never see partial data across multiple tables during writes?
+- If a request times out, can the application **reconcile**?
+- Does a request span only **Cassandra** operations or also payments/emails/search indexes?
+- Can the product tolerate **eventual consistency** across query-specific tables?
 
-Trả lời các câu đó trước khi chọn `LWT`, `BATCH` hoặc một kiến trúc workflow.
+Answer these before picking `LWT`, `BATCH`, or a workflow architecture.
 
-## 2. Một ví dụ xuyên suốt: xác nhận booking
+## 2. End-to-End Example: Confirming a Booking
 
-Giả sử ứng dụng cần làm các bước:
+Suppose the application must perform these steps:
 
-1. Giữ slot `S` cho booking `B` nếu chưa có ai giữ.
-2. Đổi trạng thái booking `B` từ `PENDING` sang `CONFIRMED`.
-3. Ghi một sự kiện `BOOKING_CONFIRMED` cho lịch sử và phát thông báo.
+1. Hold slot `S` for booking `B` if nobody holds it yet.
+2. Transition booking `B` from `PENDING` to `CONFIRMED`.
+3. Write a `BOOKING_CONFIRMED` history event and publish a notification.
 
-Các bảng được tối ưu theo đường đọc:
+Tables optimized for read paths:
 
 ```sql
 CREATE TABLE IF NOT EXISTS reservations_by_slot (
@@ -80,37 +80,37 @@ CREATE TABLE IF NOT EXISTS booking_events_by_booking (
 );
 ```
 
-**Phạm vi partition không giống nhau:**
+**Partition scopes differ:**
 
-| Bảng | Partition key | Bảo vệ/đọc điều gì? |
+| Table | Partition Key | What It Protects / Reads |
 | --- | --- | --- |
-| `reservations_by_slot` | `slot_id` | Ai đang giữ một slot |
-| `bookings_by_id` | `booking_id` | Trạng thái hiện tại của booking |
-| `booking_events_by_booking` | `booking_id` | Lịch sử sự kiện của booking |
+| `reservations_by_slot` | `slot_id` | Who currently holds a slot |
+| `bookings_by_id` | `booking_id` | Current status of a booking |
+| `booking_events_by_booking` | `booking_id` | Event history of a booking |
 
-Vì slot và booking là **những đối tượng có partition key khác nhau**, một LWT trên `slot_id` **không tự tạo transaction** cùng LWT trên `booking_id`. Ghi cùng `booking_id` ở hai bảng cũng không mặc nhiên biến chúng thành một phạm vi giao dịch SQL liên bảng.
+Because slot and booking are **entities with different partition keys**, an LWT on `slot_id` **does not automatically form a transaction** with an LWT on `booking_id`. Sharing `booking_id` across two tables also does not automatically turn them into a cross-table SQL transaction boundary.
 
-Trong bảng lịch sử, `event_sequence` phải được ứng dụng cấp **có kiểm soát**. Cassandra không tự sinh sequence duy nhất tăng tuần tự toàn cục cho nhiều writer.
+In the history table, `event_sequence` must be assigned by the application **in a controlled manner**. Cassandra does not auto-generate globally sequential unique sequence numbers across multiple writers.
 
-## 3. Bảng so sánh nhanh ba cơ chế
+## 3. Quick Comparison Table of the Three Mechanisms
 
-| Tính chất | LWT/`IF` | CQL BATCH thông thường | Transaction nhiều câu lệnh trong RDBMS |
+| Property | LWT / `IF` | Regular CQL BATCH | Multi-Statement RDBMS Transaction |
 | --- | --- | --- | --- |
-| Mục tiêu | CAS/conditional mutation | Nhóm các mutation ghi | Đơn vị nhiều thao tác cùng commit/rollback |
-| Cách kích hoạt | `IF NOT EXISTS`, `IF column = ...` | `BEGIN [LOGGED/UNLOGGED/COUNTER] BATCH` | `BEGIN`/`START TRANSACTION`, `COMMIT`/`ROLLBACK` |
-| Có tự kiểm tra version trước khi ghi? | **Có**, khi đặt điều kiện thích hợp | **Không**, trừ conditional batch có `IF` được hỗ trợ | Có thể thực hiện qua `WHERE`, locks, constraints/isolation |
-| Trả `[applied]`? | **Có** với conditional statement | Batch thường **không** | Không có cột Cassandra này |
-| Phạm vi | Theo partition/điều kiện CQL được hỗ trợ | Mutation trong batch; phụ thuộc LOGGED/UNLOGGED và partition | Các bảng/hàng nằm trong transaction của RDBMS |
-| Isolation tổng quát đa partition | **Không** | **Không** | Có theo engine và isolation level |
-| Rollback nhiều bước tùy ý | Không | Không | Có trong phạm vi transaction chưa commit |
-| Có bảo vệ side effect HTTP/email? | Không | Không | Thường cũng không, nếu ngoài transaction DB |
-| Độ trễ/chi phí | Paxos; contention có thể cao | LOGGED có batchlog/coordination; multi-partition có overhead | Tùy locks, logs, isolation và workload |
+| Goal | CAS / conditional mutation | Group write mutations | Unit of multiple ops committed/rolled back together |
+| How triggered | `IF NOT EXISTS`, `IF column = ...` | `BEGIN [LOGGED/UNLOGGED/COUNTER] BATCH` | `BEGIN`/`START TRANSACTION`, `COMMIT`/`ROLLBACK` |
+| Auto-checks version before writing? | **Yes**, when condition is specified | **No**, except supported conditional batches with `IF` | Achievable via `WHERE`, locks, constraints/isolation |
+| Returns `[applied]`? | **Yes** for conditional statements | Regular batch **no** | No such Cassandra column |
+| Scope | Supported partition / CQL condition | Mutations in batch; depends on LOGGED/UNLOGGED and partitions | Tables/rows inside the RDBMS transaction |
+| General multi-partition isolation | **No** | **No** | Yes, per engine and isolation level |
+| Arbitrary multi-step rollback | No | No | Yes, within uncommitted transaction scope |
+| Protects HTTP/email side effects? | No | No | Usually not either, if outside DB transaction |
+| Latency / cost | Paxos; contention can be high | LOGGED has batchlog/coordination; multi-partition adds overhead | Depends on locks, logs, isolation, and workload |
 
-**Không có lựa chọn nào là “RDBMS transaction nhưng nhanh hơn” theo nghĩa tổng quát.** Mỗi cơ chế trả lời một yêu cầu nhất quán khác nhau.
+**None of these options is "an RDBMS transaction, only faster" in a general sense.** Each mechanism answers a different consistency requirement.
 
-## 4. Ghi thông thường và last-write-wins
+## 4. Regular Writes and Last-Write-Wins
 
-Đầu tiên, xét câu lệnh không có `IF`:
+First, consider a statement without `IF`:
 
 ```sql
 UPDATE bookings_by_id
@@ -119,26 +119,26 @@ SET status = 'CONFIRMED',
 WHERE booking_id = ?;
 ```
 
-Đây là **mutation thông thường**. Nếu writer A và B cùng cập nhật một cell, Cassandra hòa giải giá trị theo **write timestamp** (last-write-wins), không theo version nghiệp vụ:
+This is a **regular mutation**. If writers A and B concurrently update the same cell, Cassandra reconciles values by **write timestamp** (last-write-wins), not by business version:
 
 ```text
-Ban đầu: status=PENDING, version=3
+Initial: status=PENDING, version=3
 
 Worker A: SET status=CONFIRMED, version=4
 Worker B: SET status=CANCELLED, version=4
 
-Hai UPDATE thường đều có thể được xác nhận.
-Giá trị thắng được xác định theo metadata timestamp của cell.
-Không có kết quả "B đã thua điều kiện" vì không hề có IF.
+Both regular UPDATEs can be acknowledged.
+The winning value is determined by cell timestamp metadata.
+There is no "B failed the condition" result because there is no IF.
 ```
 
-Kể cả một lệnh dùng `ConsistencyLevel.ALL`, nó **không tự trở thành compare-and-set**. Regular consistency quyết định mức phản hồi của replica, không kiểm tra rằng `business_version` vẫn là 3.
+Even with `ConsistencyLevel.ALL`, it **does not become compare-and-set**. Regular consistency governs replica response requirements, not whether `business_version` is still 3.
 
-**Suy ra:** nếu hai worker đều có thể phát side effect “đã xác nhận” và “đã hủy”, **ghi thường + quorum** không đủ để bảo vệ invariant.
+**Corollary:** if two workers could both emit "confirmed" and "cancelled" side effects, **regular writes + quorum** are not enough to protect the invariant.
 
-## 5. LWT: kiểm tra và ghi có điều kiện
+## 5. LWT: Conditional Check and Write
 
-LWT thêm điều kiện vào mutation:
+LWT attaches a condition to the mutation:
 
 ```sql
 UPDATE bookings_by_id
@@ -148,25 +148,25 @@ WHERE booking_id = ?
 IF status = 'PENDING' AND business_version = 3;
 ```
 
-Ở đây Cassandra phải xử lý điều kiện thông qua **Paxos**, theo phạm vi serial consistency tương ứng, trước khi coi yêu cầu là đã được áp dụng. Trong các yêu cầu cạnh tranh trên cùng key:
+Here Cassandra evaluates the condition via **Paxos**, under the corresponding serial consistency scope, before treating the request as applied. Among competing requests on the same key:
 
-- Một yêu cầu có thể nhận `[applied] = true`.
-- Yêu cầu khác có thể nhận `[applied] = false` vì trạng thái/version đã đổi.
-- Có thể xuất hiện **timeout, unavailable hoặc contention**, nên không phải mọi request đều nhận chắc một trong hai boolean.
+- One request can receive `[applied] = true`.
+- Another request can receive `[applied] = false` because status/version changed.
+- **Timeouts, unavailable errors, or contention** can occur, so not every request reliably receives one of the two booleans.
 
-### Thông điệp của [applied]
+### Meaning of [applied]
 
-| Kết quả | Cách hiểu |
+| Result | Interpretation |
 | --- | --- |
-| `[applied] = true` | Điều kiện LWT đạt và mutation được áp dụng |
-| `[applied] = false` | Điều kiện **không** đạt; không phải lỗi network |
-| Không có phản hồi đáng tin do timeout | Kết quả **có thể chưa xác định từ phía client** |
+| `[applied] = true` | LWT condition held and mutation was applied |
+| `[applied] = false` | Condition did **not** hold; not a network error |
+| No reliable response due to timeout | Outcome **may be unknown from the client's perspective** |
 
-Phản hồi false đôi khi chứa giá trị hiện có của các cột điều kiện hoặc hàng đã tồn tại (ví dụ `INSERT IF NOT EXISTS`). **Không giả định mọi loại LWT đều trả toàn bộ hàng**. Khi cần dữ liệu hiện tại để phân loại conflict, kiểm tra metadata cột hoặc SELECT lại theo key.
+A false response sometimes includes current values of condition columns or the existing row (e.g., `INSERT IF NOT EXISTS`). **Do not assume every LWT variant returns the whole row.** When you need current data to classify conflicts, check column metadata or run a `SELECT` by key.
 
-## 6. LWT dùng Paxos nhưng không biến toàn bộ workflow thành transaction
+## 6. LWT Uses Paxos, Yet Does Not Turn the Whole Workflow into a Transaction
 
-LWT là công cụ phù hợp để bảo vệ **một điều kiện trên dữ liệu được Cassandra hỗ trợ**, ví dụ:
+LWT is the right tool to protect **one condition on Cassandra-supported data**, for example:
 
 ```sql
 INSERT INTO reservations_by_slot (
@@ -175,9 +175,9 @@ INSERT INTO reservations_by_slot (
 IF NOT EXISTS;
 ```
 
-Nó hữu ích cho invariant “mỗi slot chỉ được một booking nhận quyền giữ” **nếu tất cả writer của cùng slot tuân đúng đường LWT và cùng chính sách đồng thuận**.
+It enforces the invariant "at most one booking may hold a slot" **if all writers for that slot use the same LWT path and consensus policy**.
 
-Nhưng sau khi LWT giữ slot thành công, ứng dụng còn muốn:
+However, after the slot-holding LWT succeeds, the app still wants:
 
 ```sql
 UPDATE bookings_by_id
@@ -185,28 +185,28 @@ SET status = 'CONFIRMED'
 WHERE booking_id = ?;
 ```
 
-Hai câu lệnh tác động lên hai partition khác nhau. **LWT thứ nhất thành công không bảo đảm câu thứ hai cũng thành công**; nếu bước hai timeout, Cassandra không tự rollback slot đã giữ.
+These two statements hit two different partitions. **The first LWT succeeding does not guarantee the second statement succeeds**; if step two times out, Cassandra does not automatically roll back the held slot.
 
-### Giới hạn quan trọng
+### Critical Limitations
 
-1. LWT không bao **nhiều thao tác độc lập** thành một transaction ACID tổng quát.
-2. Không bảo đảm constraint quan hệ như foreign key xuyên các bảng.
-3. Không tự giải quyết việc ghi bản sao denormalized vào bảng khác.
-4. Không tự bảo đảm một email được gửi đúng một lần.
-5. Không bảo vệ invariant nếu một writer khác cập nhật cùng dữ liệu bằng **unconditional write** bỏ qua quy tắc CAS.
+1. LWT does not bundle **multiple independent operations** into a general ACID transaction.
+2. Does not enforce relational constraints like foreign keys across tables.
+3. Does not automatically handle writing denormalized copies to other tables.
+4. Does not guarantee an email is sent exactly once.
+5. Does not protect invariants if another writer updates the same data with an **unconditional write** bypassing CAS rules.
 
-LWT nên được xem là **một bước nguyên tử có điều kiện của workflow**, không phải toàn bộ workflow.
+Treat LWT as **one conditional atomic step inside a workflow**, not the entire workflow.
 
-## 7. Serial consistency khác regular consistency
+## 7. Serial Consistency Differs from Regular Consistency
 
-Một conditional statement thường liên quan **hai loại mức nhất quán**:
+A conditional statement typically involves **two consistency levels**:
 
-| Nhóm | Ví dụ | Dùng vào đâu? |
+| Category | Examples | Where Applied? |
 | --- | --- | --- |
-| Regular consistency | `ONE`, `LOCAL_QUORUM`, `QUORUM` | Mức replica phản hồi cho đọc/ghi và giai đoạn thực thi thông thường |
-| Serial consistency | `SERIAL`, `LOCAL_SERIAL` | Phạm vi phối hợp **Paxos/LWT** |
+| Regular consistency | `ONE`, `LOCAL_QUORUM`, `QUORUM` | Replica response level for reads/writes and normal execution phase |
+| Serial consistency | `SERIAL`, `LOCAL_SERIAL` | Scope of **Paxos/LWT** coordination |
 
-Ví dụ Java Driver 4.x:
+Java Driver 4.x example:
 
 ```java
 BoundStatement request = prepared.bind(slotId, bookingId, now)
@@ -215,13 +215,13 @@ BoundStatement request = prepared.bind(slotId, bookingId, now)
             DefaultConsistencyLevel.LOCAL_SERIAL);
 ```
 
-Ở cụm có **một datacenter**, `LOCAL_SERIAL` thường phù hợp khi chính sách triển khai cho phép. Trong **multi-DC**, nếu writer tại nhiều DC có thể cạnh tranh cùng slot, không mặc định `LOCAL_SERIAL` độc lập ở mỗi DC sẽ bảo vệ invariant toàn cục. Cần xem xét `SERIAL` hoặc **single-writer ownership** cho mỗi key.
+In a **single-datacenter** cluster, `LOCAL_SERIAL` is usually appropriate when deployment policy permits. In **multi-DC**, if writers in multiple DCs can compete for the same `slot_id`, do not assume independent `LOCAL_SERIAL` in each DC enforces a global invariant. Evaluate `SERIAL` or **single-writer ownership** per key.
 
-**Đừng nhầm:** regular quorum lớn không tạo CAS, và chỉ đặt serial level trên một `UPDATE` không có `IF` cũng không tự biến nó thành LWT.
+**Do not confuse them:** a high regular quorum does not create CAS, and setting serial level on an `UPDATE` without `IF` does not turn it into an LWT.
 
-## 8. Java Driver: một lần CAS tường minh
+## 8. Java Driver: One Explicit CAS
 
-Một gateway rõ contract:
+A gateway with a clear contract:
 
 ```java
 package example.booking.data;
@@ -269,15 +269,15 @@ public final class SlotReservationGateway {
 }
 ```
 
-Đây là ví dụ **một bước CAS**; boolean return không chứa thông tin về timeout vì timeout được xử lý ở đường exception. Service production nên phân biệt **APPLIED**, **NOT_APPLIED**, **UNKNOWN/RECONCILE** và lỗi hạ tầng, thay vì `catch(Exception) { return false; }`.
+This illustrates **a single CAS step**; the boolean return omits timeout details because timeouts surface via exceptions. Production services should distinguish **APPLIED**, **NOT_APPLIED**, **UNKNOWN/RECONCILE**, and infrastructure errors rather than `catch(Exception) { return false; }`.
 
-**Vòng đời:** `CqlSession` do Spring quản lý và dùng chung; `PreparedStatement` được chuẩn bị theo query shape để tái sử dụng; mỗi request tạo `BoundStatement` riêng với tham số và options phù hợp.
+**Lifecycle:** `CqlSession` is Spring-managed and shared; `PreparedStatement` is prepared per query shape for reuse; each request builds its own `BoundStatement` with appropriate parameters and options.
 
-## 9. CQL BATCH thực sự làm gì?
+## 9. What Does CQL BATCH Actually Do?
 
-`BEGIN BATCH ... APPLY BATCH` cho phép nhóm **INSERT, UPDATE và DELETE** thành một batch. Mục tiêu chính là **tính chất ghi nhóm/bảo đảm áp dụng của mutation** trong phạm vi Cassandra hỗ trợ, không phải một giao diện cho hàng chục câu lệnh tùy ý như transaction SQL.
+`BEGIN BATCH ... APPLY BATCH` groups **INSERT, UPDATE, and DELETE** statements into one batch. Its primary purpose is **grouped write / mutation-completion guarantees** within Cassandra's supported bounds, not an interface for dozens of arbitrary SQL statements like an RDBMS transaction.
 
-Ví dụ minh họa **hai bản sao denormalized**:
+Example illustrating **two denormalized copies**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS booking_summary_by_id (
@@ -304,21 +304,21 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ```
 
-Hai bảng có partition key khác nhau, nên đây là **batch nhiều partition/bảng**. `LOGGED` có **batchlog** hỗ trợ hồi phục mutation khi coordinator gặp sự cố. Nhưng một reader truy vấn hai bảng trong lúc batch đang được áp dụng **không được bảo đảm** quan sát một snapshot nhất quán đa bảng giống RDBMS.
+The two tables have different partition keys, making this a **multi-partition/multi-table batch**. `LOGGED` uses a **batchlog** to aid mutation recovery if the coordinator fails. However, a reader querying both tables while the batch is applying **is not guaranteed** to observe a cross-table consistent snapshot like an RDBMS.
 
-### BATCH không phải tăng tốc tổng quát
+### BATCH Is Not a General Speedup
 
-`BATCH` **không** biến nhiều partition thành một partition duy nhất hoặc giảm số replica phải ghi. Batch nhiều partition có thể tăng tải coordinator, batchlog, network và độ trễ. Cassandra thường khuyến khích thiết kế batch **nhỏ, có chủ đích** thay vì nhóm các mutation không liên quan chỉ để giảm số lời gọi từ client.
+`BATCH` **does not** collapse multiple partitions into one partition or reduce how many replicas must be written. Multi-partition batches can increase coordinator load, batchlog overhead, network traffic, and latency. Cassandra generally favors **small, purposeful batches** rather than grouping unrelated mutations solely to cut client round trips.
 
-## 10. LOGGED, UNLOGGED và COUNTER BATCH
+## 10. LOGGED, UNLOGGED, and COUNTER BATCH
 
-| Loại | Ý nghĩa chính | Cảnh báo |
+| Type | Primary Meaning | Warning |
 | --- | --- | --- |
-| `LOGGED BATCH` | Dùng batchlog cho khả năng khôi phục nhóm mutations theo semantics Cassandra | Không tạo isolation SQL trên nhiều partition; overhead với multi-partition |
-| `UNLOGGED BATCH` | Không sử dụng batchlog để bảo vệ nhóm mutation đa partition | Với nhiều partition, lỗi/sự cố có thể để lại các mutation chỉ được áp dụng một phần |
-| `COUNTER BATCH` | Dành riêng cho thao tác cập nhật counter | Không trộn counter và non-counter; không thay thế CAS cho tồn kho |
+| `LOGGED BATCH` | Uses batchlog to recover grouped mutations under Cassandra semantics | Does not create cross-partition SQL isolation; multi-partition overhead |
+| `UNLOGGED BATCH` | Skips batchlog protection for multi-partition mutation groups | Across multiple partitions, failures can leave partial mutations applied |
+| `COUNTER BATCH` | Dedicated to counter updates | Do not mix counters and non-counters; does not replace inventory CAS |
 
-Ví dụ cú pháp:
+Syntax examples:
 
 ```sql
 BEGIN LOGGED BATCH
@@ -330,37 +330,37 @@ BEGIN LOGGED BATCH
     VALUES (?, ?, ?);
 APPLY BATCH;
 
--- Chỉ dùng UNLOGGED khi hiểu rõ phạm vi/chi phí.
+-- Use UNLOGGED only when scope/cost is clearly understood.
 BEGIN UNLOGGED BATCH
     UPDATE booking_summary_by_id
     SET status = ? WHERE booking_id = ?;
 APPLY BATCH;
 ```
 
-Ví dụ `UNLOGGED` một statement **không phải đề xuất tạo batch cho một UPDATE**; chỉ để nhận diện cú pháp. Với một mutation đơn, thực thi statement thông thường sẽ rõ ràng hơn.
+The single-statement `UNLOGGED` snippet **is not a recommendation to wrap a single UPDATE in a batch**; it is purely to show syntax. For a single mutation, executing a regular statement is cleaner.
 
-### COUNTER không dùng cho invariant “số chỗ còn lại phải >= 0”
+### COUNTER Is Not for the "Remaining Slots Must Be >= 0" Invariant
 
-Cassandra counter có các giới hạn và semantics riêng. Không nên dùng `COUNTER BATCH` như thể nó là:
+Cassandra counters have distinct limits and semantics. Never treat `COUNTER BATCH` as if it were:
 
 ```sql
 UPDATE inventory SET available = available - 1
 WHERE available > 0;
 ```
 
-Câu SQL có điều kiện đó **không phải** CQL counter CAS hợp lệ. Nếu cần bảo đảm không bán quá số chỗ, hãy định nghĩa **đối tượng phân bổ** và chiến lược concurrency riêng (ví dụ một slot/key được giữ bằng LWT), thay vì mặc định phép giảm counter là transaction.
+That conditional SQL **is not** valid CQL counter CAS. To prevent overselling slots, model **explicit allocation units** and a dedicated concurrency strategy (such as holding a slot/key via LWT) rather than assuming counter decrements are transactional.
 
-## 11. Atomicity của BATCH không đồng nghĩa isolation đa partition
+## 11. BATCH Atomicity Does Not Mean Multi-Partition Isolation
 
-Đây là điểm dễ gây nhầm vì từ **atomic** đôi khi được dùng khi mô tả logged batch.
+Confusion often arises because the word **atomic** is sometimes used when describing logged batches.
 
-Một logged batch có batchlog để giúp Cassandra **hoàn tất các mutation của batch** ngay cả khi coordinator gặp sự cố sau khi ghi nhận batch. Tuy nhiên:
+A logged batch uses a batchlog to help Cassandra **eventually finish all mutations in the batch** even if the coordinator crashes after logging the batch. However:
 
-1. Mutation của các partition **có thể được áp dụng/quan sát tại những thời điểm khác nhau**.
-2. Một reader đọc từng bảng/partition riêng có thể thấy **trạng thái trung gian**.
-3. Nếu một client timeout, **không kết luận batch chưa thực hiện**; một phần/đầy đủ các mutation có thể đã được áp dụng hoặc sẽ được replay.
-4. Không có cơ chế `ROLLBACK` tùy ý cho mọi ghi đã được batchlog phục hồi.
-5. Bảo đảm durability, visibility và failure handling còn phụ thuộc replication, consistency, schema và hoạt động cluster.
+1. Mutations on different partitions **can apply and become visible at different times**.
+2. A reader querying each table/partition separately can observe **intermediate states**.
+3. If a client times out, **never conclude the batch did not run**; some or all mutations may have applied or will be replayed.
+4. There is no arbitrary `ROLLBACK` for writes already queued for batchlog recovery.
+5. Durability, visibility, and failure handling also depend on replication, consistency, schema, and cluster health.
 
 ```mermaid
 sequenceDiagram
@@ -370,25 +370,25 @@ sequenceDiagram
     participant P as Partition A
     participant Q as Partition B
     A->>C: BEGIN LOGGED BATCH (A, B)
-    C->>L: Ghi nhận batchlog theo protocol
+    C->>L: Record batchlog per protocol
     C->>P: Mutation A
     P-->>C: Ack A
-    Note over Q: Mutation B có thể chưa khả kiến lúc này
+    Note over Q: Mutation B may not be visible yet here
     C->>Q: Mutation B
     Q-->>C: Ack B
-    C-->>A: Kết quả theo consistency/failure
-    Note over L,Q: Nếu cần, batchlog hỗ trợ replay; không phải rollback SQL
+    C-->>A: Result per consistency/failures
+    Note over L,Q: If needed, batchlog replays; not an SQL rollback
 ```
 
-Sơ đồ minh họa **khả năng quan sát không đồng thời** của nhiều partition; thứ tự network/wire-level thực tế và điều kiện ghi batchlog có thể khác theo phiên bản, topology và failure mode.
+This diagram illustrates **non-simultaneous visibility** across partitions; actual wire-level ordering and batchlog timing vary by version, topology, and failure mode.
 
-### Khi nào có isolation tốt hơn?
+### When Is Isolation Stronger?
 
-Trong **một partition**, Cassandra có các bảo đảm atomicity/isolation cho mutation và những batch thuộc phạm vi đó theo mô hình hỗ trợ. Không được mở rộng bảo đảm này thành **isolation toàn cluster cho nhiều partition** chỉ vì tất cả statement nằm giữa `BEGIN BATCH` và `APPLY BATCH`.
+Within **a single partition**, Cassandra provides atomicity/isolation guarantees for mutations and batches within that scope under its supported model. Never extrapolate that guarantee into **cluster-wide multi-partition isolation** just because all statements sit between `BEGIN BATCH` and `APPLY BATCH`.
 
-## 12. Batch trong cùng partition khác batch nhiều partition
+## 12. Single-Partition Batches vs. Multi-Partition Batches
 
-Giả sử một booking có nhiều dòng chi tiết cùng partition:
+Suppose a booking has multiple line items in the same partition:
 
 ```sql
 CREATE TABLE IF NOT EXISTS booking_items_by_booking (
@@ -400,7 +400,7 @@ CREATE TABLE IF NOT EXISTS booking_items_by_booking (
 );
 ```
 
-Các item của một booking có **cùng `booking_id`**, tức cùng partition của bảng:
+Items of one booking share **the same `booking_id`**, meaning the same partition in the table:
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -414,19 +414,19 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ```
 
-Đây là ví dụ nhóm mutation cùng partition. Cả hai marker `booking_id` phải được bind thành **cùng một giá trị** theo contract của caller.
+This illustrates grouping mutations within a single partition. Both `booking_id` markers must bind to **the exact same value** per the caller contract.
 
-**Điều nó không làm:** batch trên không kiểm tra rằng cả hai item trước đó đều `PENDING`. Nếu một writer khác đang chuyển item sang `CANCELLED`, write không điều kiện vẫn chịu quy tắc conflict resolution của Cassandra.
+**What it does not do:** the batch above does not check that both items were previously `PENDING`. If another writer is moving an item to `CANCELLED`, unconditional writes still follow Cassandra's conflict resolution rules.
 
-### Không nên thiết kế partition khổng lồ chỉ để batch được một partition
+### Never Design Giant Partitions Just to Enable Single-Partition Batches
 
-Gom mọi booking của một tenant vào một partition để tận dụng single-partition batch có thể gây **hot partition**, kích thước partition lớn, compaction/tombstone cost và áp lực replica. Thiết kế partition key trước hết phải phù hợp **query shape và giới hạn dữ liệu/tải**, sau đó mới cân nhắc batch.
+Cramming every booking of a tenant into one partition to use single-partition batches causes **hot partitions**, huge partition sizes, compaction/tombstone overhead, and replica pressure. Partition keys must first match **query shapes and data/load bounds**, and only then consider batching.
 
-## 13. Conditional batch: BATCH có IF thì sao?
+## 13. Conditional Batches: What About BATCH with IF?
 
-CQL còn hỗ trợ **conditional batch** trong những phạm vi/ràng buộc được Cassandra cho phép. Với **các mutation có `IF`** trong cùng partition hợp lệ, batch có thể dùng **Paxos/LWT** để kiểm tra điều kiện thay vì chỉ gom mutation ghi.
+CQL also supports **conditional batches** within bounds/constraints permitted by Cassandra. With **`IF` mutations** inside a valid single partition, a batch can use **Paxos/LWT** to evaluate conditions rather than merely grouping writes.
 
-Ví dụ về ý định “cùng xác nhận hai item đang PENDING” trong **một partition**:
+Example of intending to "confirm two items that are both PENDING" in **one partition**:
 
 ```sql
 BEGIN BATCH
@@ -442,27 +442,27 @@ BEGIN BATCH
 APPLY BATCH;
 ```
 
-**Cảnh báo cần thiết:** Đây là **mẫu minh họa conditional batch**, phải kiểm tra cú pháp/giới hạn của **phiên bản Cassandra server thực tế** và bảo đảm các câu lệnh thuộc **cùng partition** theo yêu cầu của conditional batch. Không suy ra rằng có thể đưa hai partition bất kỳ, nhiều bảng bất kỳ hay mọi dạng điều kiện vào một conditional batch rồi nhận global ACID transaction.
+**Necessary warning:** This is an **illustrative conditional batch pattern**; verify exact syntax/limits on your **real Cassandra server version** and ensure all statements target **the same partition** as required by conditional batches. Never infer that arbitrary pairs of partitions, arbitrary sets of tables, or arbitrary conditions can be put into a conditional batch to get a global ACID transaction.
 
-### Conditional batch không phải logged batch “mạnh hơn”
+### A Conditional Batch Is Not a "Stronger" Logged Batch
 
-| Điều kiện | BATCH thông thường | Conditional BATCH |
+| Criterion | Regular BATCH | Conditional BATCH |
 | --- | --- | --- |
-| Có `IF` | Không | Có, theo cú pháp được hỗ trợ |
-| Kiểm tra trạng thái/version cũ | Không | Có, qua Paxos |
-| Phạm vi điều kiện | Không có CAS | Bị ràng buộc bởi partition/statement được hỗ trợ |
-| Kết quả `[applied]` | Không phải contract của batch thường | Có theo conditional outcome |
-| Có rollback RDBMS đa partition | Không | Không |
-| Tải/latency | Overhead batch, phụ thuộc loại | Thêm overhead đồng thuận LWT |
+| Has `IF` | No | Yes, per supported syntax |
+| Checks prior state/version | No | Yes, via Paxos |
+| Condition scope | No CAS | Restricted to supported partition/statements |
+| `[applied]` result | Not part of regular batch contract | Present per conditional outcome |
+| Multi-partition RDBMS rollback | No | No |
+| Load / latency | Batch overhead, varies by type | Adds LWT consensus overhead |
 
-**Không gọi một batch thông thường là LWT**, và cũng không gọi một conditional batch hợp lệ là giao dịch SQL đa bảng/mọi partition.
+**Never call a regular batch an LWT**, and never call a valid conditional batch a cross-table/arbitrary-partition SQL transaction.
 
-## 14. Vì sao không bọc 3 bước booking trong một logged batch?
+## 14. Why Not Wrap the 3 Booking Steps in One Logged Batch?
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ```sql
--- PHẢN VÍ DỤ: không có điều kiện sở hữu slot.
+-- ANTI-PATTERN: no slot-ownership condition.
 BEGIN LOGGED BATCH
     INSERT INTO reservations_by_slot (
         slot_id, booking_id, state
@@ -474,65 +474,65 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ```
 
-Nếu hai khách cùng gửi batch với **cùng `slot_id` nhưng `booking_id` khác nhau**, hai batch có thể cùng được chấp nhận như mutation thông thường; giá trị cuối của slot sẽ chịu quy tắc last-write-wins, **không bảo đảm chỉ một request được chấp nhận giữ slot**.
+If two customers submit batches with **the same `slot_id` and different `booking_id`s**, both batches can be accepted as regular mutations; the slot's final value obeys last-write-wins, **providing zero guarantee that only one request won the slot**.
 
-Thêm `LOGGED` không tạo điều kiện `IF NOT EXISTS`. Thêm `LOCAL_QUORUM` cũng không làm slot uniqueness trở thành CAS.
+Adding `LOGGED` does not create `IF NOT EXISTS`. Adding `LOCAL_QUORUM` does not turn slot uniqueness into CAS either.
 
-**Phương án đúng về mặt ý tưởng** là dùng một LWT có điều kiện để xác lập quyền giữ slot, **sau đó** điều phối các bước còn lại bằng workflow có idempotency và xử lý lỗi từng bước.
+**Conceptually right approach:** use a conditional LWT to establish slot ownership, and **then** orchestrate the remaining steps with an idempotent workflow and per-step error handling.
 
-## 15. Transaction quan hệ: khác biệt quan trọng
+## 15. Relational Transactions: Key Differences
 
-Một RDBMS như PostgreSQL có thể hỗ trợ:
+An RDBMS such as PostgreSQL can support:
 
 ```sql
--- Ví dụ SQL kiểu PostgreSQL, không phải CQL.
+-- PostgreSQL-style SQL example, not CQL.
 BEGIN;
 
 UPDATE inventory
 SET available = available - 1
 WHERE sku = 'ROOM-101' AND available > 0;
 
--- Ứng dụng kiểm tra số hàng được UPDATE; nếu = 0 thì ROLLBACK.
+-- Application checks affected row count; if 0, ROLLBACK.
 INSERT INTO bookings (booking_id, sku, status)
 VALUES ('booking-123', 'ROOM-101', 'CONFIRMED');
 
 COMMIT;
 ```
 
-Nếu ứng dụng quyết định không tiếp tục trước `COMMIT`, nó có thể `ROLLBACK` để hủy các thay đổi **trong transaction DB đó**. RDBMS còn có constraints, locks, isolation levels và cơ chế kiểm tra cạnh tranh tùy engine.
+If the app decides not to proceed before `COMMIT`, it can `ROLLBACK` to undo changes **within that DB transaction**. An RDBMS also provides constraints, locks, isolation levels, and engine-level concurrency checks.
 
-Trong Cassandra, không có tương đương tổng quát của:
+In Cassandra, there is no general equivalent to:
 
 ```text
 BEGIN TRANSACTION;
-  LWT giữ slot S;
+  LWT hold slot S;
   UPDATE booking B;
   INSERT event E;
-  gọi Payment API;
-  gửi email;
-ROLLBACK tất cả nếu bước cuối lỗi;
+  call Payment API;
+  send email;
+ROLLBACK everything if the last step fails;
 ```
 
-**Ngay cả RDBMS transaction cũng không tự rollback payment API hoặc email ngoài database.** Muốn nhất quán xuyên hệ thống vẫn cần outbox, saga, idempotency hay cơ chế phối hợp phù hợp.
+**Even an RDBMS transaction does not automatically roll back an external payment API or email.** Cross-system consistency still requires outboxes, sagas, idempotency, or an appropriate coordination mechanism.
 
-### ACID khác consistency level của Cassandra
+### ACID Differs from Cassandra Consistency Levels
 
-“Consistency” trong ACID nói về **ràng buộc/invariant của transaction**; “consistency level” trong Cassandra nói về **replica phản hồi/pha đồng thuận**. Hai từ giống nhau nhưng không thể đánh tráo.
+"Consistency" in ACID refers to **transaction constraints/invariants**; "consistency level" in Cassandra refers to **replica acknowledgments / consensus scope**. The shared word must never be conflated.
 
-## 16. So sánh ACID theo từng chữ
+## 16. Letter-by-Letter ACID Comparison
 
-| Chữ | RDBMS transaction (trong phạm vi engine) | Cassandra LWT | Cassandra BATCH |
+| Letter | RDBMS Transaction (Engine-Scoped) | Cassandra LWT | Cassandra BATCH |
 | --- | --- | --- | --- |
-| **A — Atomicity** | Commit/rollback toàn transaction được engine hỗ trợ | Atomic conditional decision theo phạm vi được hỗ trợ | Bảo đảm ghi nhóm theo loại batch/phạm vi; **không có rollback tùy ý** |
-| **C — Consistency** | Constraints/invariant trước và sau transaction được bảo vệ trong phạm vi engine | Bảo vệ **điều kiện CQL cụ thể**; không biết mọi luật nghiệp vụ | Không tự kiểm tra version/invariant |
-| **I — Isolation** | Có các mức isolation như READ COMMITTED, REPEATABLE READ, SERIALIZABLE tùy engine | Đồng thuận LWT, **không là isolation SQL cho nhiều thao tác tự do** | Single-partition có bảo đảm riêng; **đa partition không isolation tổng quát** |
-| **D — Durability** | WAL/storage và cấu hình engine | Dựa vào Cassandra replication/durability và kết quả điều kiện | LOGGED có batchlog phục hồi; còn tùy replication/CL/cluster |
+| **A — Atomicity** | Whole-transaction commit/rollback supported by engine | Atomic conditional decision within supported scope | Grouped write guarantees per batch type/scope; **no arbitrary rollback** |
+| **C — Consistency** | Pre/post-transaction constraints/invariants enforced by engine | Protects **explicit CQL condition**; unaware of all business rules | Does not check versions/invariants automatically |
+| **I — Isolation** | Isolation levels like READ COMMITTED, REPEATABLE READ, SERIALIZABLE per engine | LWT consensus, **not free-form multi-op SQL isolation** | Single-partition has specific guarantees; **multi-partition has no general isolation** |
+| **D — Durability** | WAL/storage and engine settings | Relies on Cassandra replication/durability and conditional outcome | LOGGED has batchlog recovery; still depends on replication/CL/cluster |
 
-Không nên đọc bảng này như thể mọi RDBMS luôn chạy `SERIALIZABLE` hay mọi Cassandra write có một mức bảo đảm duy nhất. **Cấu hình, phiên bản, topology và query shape luôn quan trọng.**
+Never read this table as claiming every RDBMS always runs `SERIALIZABLE` or every Cassandra write shares one fixed guarantee. **Configuration, versions, topology, and query shapes always matter.**
 
-## 17. @Transactional trong Spring có biến Cassandra thành RDBMS không?
+## 17. Does Spring's @Transactional Turn Cassandra into an RDBMS?
 
-Trong dự án Spring, annotation `@Transactional` thường gợi nhớ transaction manager của JPA/JDBC. Nhưng **annotation chỉ có tác dụng khi một transaction manager hỗ trợ những thao tác đang chạy** được cấu hình và áp dụng đúng phạm vi.
+In Spring projects, `@Transactional` often brings JPA/JDBC transaction managers to mind. However, **an annotation works only when a transaction manager supporting those underlying operations** is configured and scoped properly.
 
 ```java
 @Transactional
@@ -543,41 +543,41 @@ public void confirmBooking(UUID slotId, UUID bookingId) {
 }
 ```
 
-**Không được kết luận** từ annotation trên rằng Cassandra sẽ tự rollback bước giữ slot nếu `updateBookingUsingCassandra` hoặc `sendEmail` thất bại.
+**Never conclude** from the annotation above that Cassandra will automatically roll back the slot reservation if `updateBookingUsingCassandra` or `sendEmail` fails.
 
-Cần phân biệt:
+Distinguish:
 
-1. `@Transactional` của Spring là một **declarative programming model**.
-2. Một `PlatformTransactionManager`/`ReactiveTransactionManager` có phạm vi tài nguyên cụ thể; không thể tự biến mọi connector thành một global transaction.
-3. **Spring Data Cassandra không cung cấp transaction ACID đa câu lệnh/bảng như JPA/JDBC** chỉ nhờ Repository/`CassandraTemplate`.
-4. Nếu không có transaction manager thích hợp, annotation có thể không tạo ngữ nghĩa mong đợi hoặc gây lỗi cấu hình; nếu có transaction manager của **một nguồn khác**, nó cũng không tự enlist Cassandra và email.
+1. Spring `@Transactional` is a **declarative programming model**.
+2. A `PlatformTransactionManager`/`ReactiveTransactionManager` is bound to specific resources; it cannot magically turn arbitrary connectors into one global transaction.
+3. **Spring Data Cassandra does not provide multi-statement/multi-table ACID transactions like JPA/JDBC** merely via Repositories/`CassandraTemplate`.
+4. Without a suitable transaction manager, the annotation either lacks the expected semantics or fails configuration; if another resource's transaction manager exists, it still does not enlist Cassandra and email automatically.
 
-**Cách làm đúng:** thiết kế workflow và kiểm thử failure/recovery cụ thể, không dùng annotation như lời hứa rollback xuyên mọi bước.
+**Right practice:** design explicit workflows and test failure/recovery directly rather than treating an annotation as a cross-step rollback promise.
 
-## 18. Spring Data Cassandra: abstraction không thay đổi semantics
+## 18. Spring Data Cassandra: Abstractions Do Not Change Database Semantics
 
-Một ứng dụng có thể có:
+An application may use:
 
-- `CassandraRepository`: CRUD, query method, `@Query`.
-- `CassandraTemplate`: entity mapping, `Query`/`Update` và API thao tác theo version.
-- `CqlOperations`/`CqlTemplate`: CQL, callback, `RowMapper`.
-- `CqlSession`: Java Driver trực tiếp, `PreparedStatement`/`BatchStatement`/`ResultSet`.
+- `CassandraRepository`: CRUD, derived queries, `@Query`.
+- `CassandraTemplate`: entity mapping, `Query`/`Update`, and versioned entity APIs.
+- `CqlOperations`/`CqlTemplate`: CQL, callbacks, `RowMapper`.
+- `CqlSession`: direct Java Driver, `PreparedStatement`/`BatchStatement`/`ResultSet`.
 
-**Chọn abstraction không biến đổi bảo đảm của database.**
+**Choosing an abstraction does not change the database's guarantees.**
 
-| API | Thao tác phù hợp | Điều cần kiểm tra |
+| API | Suitable Operations | What to Verify |
 | --- | --- | --- |
-| Repository `save(...)` | Ghi entity thông thường | Có `@Version` hay điều kiện nào không? Có đang dùng optimistic locking? |
-| Repository entity `@Version` | Optimistic locking được Spring Data hỗ trợ | Version mapping, conditional outcome/exception |
-| `CassandraTemplate` | Mapping, query, options và các operation được module hỗ trợ | CQL phát sinh, điều kiện, consistency, behavior theo version |
-| `CqlOperations` | CQL và binding/callback | Có đọc được `[applied]`/current fields nếu cần không? |
-| Java Driver `CqlSession` | LWT, batch, options đặc biệt | Gọi đúng loại statement, CL, serial CL, xử lý timeout |
+| Repository `save(...)` | Standard entity writes | Is `@Version` or a condition present? Is optimistic locking active? |
+| `@Version` entity repository | Optimistic locking supported by Spring Data | Version mapping, conditional outcomes/exceptions |
+| `CassandraTemplate` | Mapping, queries, options, and module-supported operations | Generated CQL, conditions, consistency, version behavior |
+| `CqlOperations` | CQL with bindings/callbacks | Can it read `[applied]`/current fields if needed? |
+| Java Driver `CqlSession` | LWTs, batches, specialized options | Right statement types, CL, serial CL, timeout handling |
 
-Nếu bài toán chỉ yêu cầu CRUD theo khóa, Repository là hợp lý. Nếu yêu cầu **“chỉ giữ slot khi chưa có”** hoặc **“hiểu chính xác kết quả LWT”**, dùng API hỗ trợ CAS rõ ràng; nếu cần cả `[applied]` và metadata, custom gateway với driver thường minh bạch hơn.
+If a task only needs keyed CRUD, a Repository makes sense. If it requires **"claim slot only if absent"** or **"inspect exact LWT results,"** use an explicit CAS-capable API; when both `[applied]` and metadata are needed, a custom driver gateway is usually clearer.
 
-## 19. @Version không giống BATCH
+## 19. @Version Is Not BATCH
 
-Spring Data Cassandra hỗ trợ cơ chế optimistic locking cho entity sử dụng `@Version` trên các phiên bản phù hợp. Ví dụ:
+Spring Data Cassandra supports optimistic locking for entities with `@Version` in compatible versions. Example:
 
 ```java
 import java.util.UUID;
@@ -597,25 +597,25 @@ public class BookingState {
     @Column("business_version")
     private Long businessVersion;
 
-    // Constructor, getters/setters theo quy ước Spring Data.
+    // Constructors, getters/setters per Spring Data conventions.
 }
 ```
 
-Với framework/mapper được cấu hình đúng, optimistic locking theo `@Version` có thể sử dụng điều kiện LWT để kiểm tra version và báo `OptimisticLockingFailureException` nếu bản ghi đã bị writer khác sửa.
+With proper framework/mapper configuration, `@Version` optimistic locking can use LWT conditions to check version and raise `OptimisticLockingFailureException` if another writer changed the record.
 
-Nhưng:
+However:
 
-- `@Version` **bảo vệ cập nhật entity theo version**, không tạo transaction nhiều partition.
-- Nó không thay thế quy tắc state machine như “không chuyển CANCELLED về PENDING”.
-- Nó không tự ghi event log cùng với state trong một transaction SQL đa bảng.
-- Nếu một writer khác dùng `UPDATE` không điều kiện, nó có thể làm suy yếu invariant.
-- Không giả định exception optimistic lock luôn chứa current row; có thể cần đọc lại.
+- `@Version` **guards versioned entity updates**, not multi-partition transactions.
+- It does not replace state-machine rules like "never transition `CANCELLED` back to `PENDING`."
+- It does not automatically write an audit event log alongside state in a cross-table SQL transaction.
+- If another writer uses unconditional `UPDATE`, it can weaken the invariant.
+- Do not assume optimistic-lock exceptions always carry the current row; re-reading may be needed.
 
-**Đặt cả hai câu trong code review:** “Có optimistic locking trên entity này không?” và “Toàn bộ workflow nhiều bảng được phục hồi như thế nào nếu bước sau thất bại?” Đây là hai câu hỏi khác nhau.
+**Ask both questions in code review:** "Is optimistic locking active on this entity?" and "How does the multi-table workflow recover if a downstream step fails?" These are two separate questions.
 
-## 20. Java Driver: viết một LOGGED batch
+## 20. Java Driver: Writing a LOGGED Batch
 
-Driver 4.x cung cấp `BatchStatement` và `DefaultBatchType`. Một ví dụ ghi **hai bảng projection** với các prepared statements:
+Driver 4.x provides `BatchStatement` and `DefaultBatchType`. An example writing **two projection tables** with prepared statements:
 
 ```java
 import java.util.UUID;
@@ -659,41 +659,41 @@ public final class ProjectionBatchGateway {
 }
 ```
 
-**Điều code trên bảo đảm và không bảo đảm:**
+**What this code guarantees and does not guarantee:**
 
-- Là một **logged batch CQL**, không phải một chuỗi SQL có transaction manager.
-- Không có `IF` nên không kiểm tra booking/version trước khi ghi.
-- Có thể tác động **hai partition khác nhau** và chịu overhead batchlog.
-- Không hứa rằng một reader sẽ thấy **cả hai bảng cập nhật đồng thời**.
-- Nếu timeout, caller không được giả định “cả hai đã rollback”.
+- It is a **CQL logged batch**, not an SQL chain with a transaction manager.
+- It has no `IF`, so it checks neither booking state nor version before writing.
+- It touches **two different partitions** and pays batchlog overhead.
+- It does not promise readers will see **both tables update simultaneously**.
+- On timeout, callers must not assume "both rolled back."
 
-Đây là ví dụ về lựa chọn API, **không mặc định khuyến nghị logged multi-partition batch cho mọi lần cập nhật projection**. Với workload lớn, thường cần benchmark và cân nhắc event-driven update/reconciliation.
+This illustrates the API choice—**not a blanket recommendation for logged multi-partition batches on every projection update**. At high scale, benchmark and consider event-driven updates/reconciliation.
 
-## 21. Khi nào nên dùng BatchStatement?
+## 21. When Should You Use BatchStatement?
 
-Một số trường hợp phù hợp:
+Appropriate cases:
 
-1. Nhóm một số mutation có liên quan rõ ràng, đặc biệt **cùng partition** và trong phạm vi được Cassandra hỗ trợ.
-2. Có yêu cầu về khả năng khôi phục nhóm mutation và đã chấp nhận **overhead logged batch**.
-3. Một công việc cần áp dụng **nhiều cột/hàng cùng partition** theo một đơn vị cập nhật, và không cần CAS ngoài phạm vi đó.
-4. Một nhu cầu conditional batch **cùng partition** được tài liệu/version server hỗ trợ và đã qua integration test.
+1. Grouping a small number of clearly related mutations, especially **within the same partition** and within Cassandra's supported scope.
+2. Requiring group-completion recovery and accepting **logged batch overhead**.
+3. Applying **multiple columns/rows in the same partition** as one update unit without needing cross-partition CAS.
+4. A **single-partition** conditional batch supported by server docs/version and verified by integration tests.
 
-Trường hợp không nên mặc định dùng batch:
+Cases where batches should not be the default:
 
-- Gửi 10.000 mutations thuộc hàng nghìn partition chỉ vì muốn ít lời gọi network.
-- Dùng logged batch như một giải pháp tăng throughput ghi phân tán.
-- Trộn counter updates và non-counter updates.
-- Coi batch là khóa phân tán cho nhiều partition.
-- Dùng batch để mô phỏng business rollback sau khi gọi một external API.
-- Gộp mutation không liên quan chỉ vì nằm trong cùng HTTP request.
+- Sending 10,000 mutations across thousands of partitions just to make fewer network calls.
+- Using logged batches as a distributed write-throughput booster.
+- Mixing counter updates with non-counter updates.
+- Treating a batch as a distributed lock across multiple partitions.
+- Using batches to simulate business rollback after an external API call.
+- Grouping unrelated mutations merely because they arrive in the same HTTP request.
 
-**Batch kích thước lớn** có thể tăng memory/network/CPU, gây cảnh báo ở server và làm tail latency cao. Hãy giữ batch nhỏ, đo p95/p99, số partition, bytes và cân nhắc async writes có concurrency cap thay vì batch khổng lồ.
+**Oversized batches** spike memory/network/CPU, trigger server warnings, and inflate tail latency. Keep batches small, measure p95/p99, partition counts, and byte sizes, and consider bounded-concurrency async writes instead of huge batches.
 
-## 22. LWT và BATCH có ngăn lost update như nhau không?
+## 22. Do LWT and BATCH Prevent Lost Updates Equally?
 
-Không. So sánh hai cách cập nhật:
+No. Compare two update approaches:
 
-**A. Batch không có điều kiện:**
+**A. Unconditional batch:**
 
 ```sql
 BEGIN LOGGED BATCH
@@ -703,9 +703,9 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ```
 
-Đây vẫn là **ghi thông thường**. Một writer khác có thể ghi `CANCELLED` với timestamp lớn hơn và thắng; caller không nhận một `[applied] = false` cho version lỗi thời.
+This is still a **regular write**. Another writer can write `CANCELLED` with a higher timestamp and win; callers receive no `[applied] = false` for a stale version.
 
-**B. LWT có điều kiện:**
+**B. Conditional LWT:**
 
 ```sql
 UPDATE bookings_by_id
@@ -715,13 +715,13 @@ WHERE booking_id = ?
 IF status = 'PENDING' AND business_version = 3;
 ```
 
-LWT B kiểm tra version/state trong giao thức CAS. Nó có **thêm chi phí đồng thuận**, nhưng đổi lại thực hiện điều kiện mà A không có.
+LWT B checks version/state inside the CAS protocol. It pays **extra consensus cost**, in exchange for enforcing the condition that A lacks.
 
-**Kết luận:** chọn LWT khi cần **kiểm tra điều kiện tại thời điểm ghi**, không phải vì muốn “gộp lệnh”. Chọn BATCH khi cần **nhóm mutation theo semantics đã hiểu**, không phải vì muốn một transaction quan hệ.
+**Conclusion:** choose LWT when you need **write-time condition checks**, not to "bundle statements." Choose BATCH when you need **mutation grouping under well-understood semantics**, not to get a relational transaction.
 
-## 23. Không trộn write có điều kiện và write thường vào invariant
+## 23. Never Mix Conditional and Unconditional Writes on an Invariant
 
-Giả sử dịch vụ A chỉ dùng:
+Suppose Service A uses only:
 
 ```sql
 INSERT INTO reservations_by_slot (
@@ -730,7 +730,7 @@ INSERT INTO reservations_by_slot (
 IF NOT EXISTS;
 ```
 
-Nhưng job backfill B dùng:
+Yet backfill job B runs:
 
 ```sql
 UPDATE reservations_by_slot
@@ -738,43 +738,43 @@ SET booking_id = ?, state = 'HELD'
 WHERE slot_id = ?;
 ```
 
-B có thể **bỏ qua điều kiện LWT** và thay đổi trạng thái được bảo vệ. Hệ thống không thể tuyên bố “slot luôn duy nhất theo policy CAS” nếu mọi writer không cùng tuân policy.
+B can **bypass the LWT condition** and overwrite protected state. A system cannot claim "slots are always unique under CAS policy" unless all writers obey the policy.
 
-Tương tự, một logged batch chứa write thông thường tới `reservations_by_slot` không tự tham gia Paxos với LWT khác chỉ vì cùng bảng.
+Likewise, a logged batch containing a regular write to `reservations_by_slot` does not join Paxos with other LWTs merely by targeting the same table.
 
-**Các đường ghi phải được kiểm soát:** API, background workers, data migration, admin UI, retry/reconciliation jobs, failover scripts và các service ở DC khác.
+**Write paths to audit:** APIs, background workers, data migrations, admin UIs, retry/reconciliation jobs, failover scripts, and services in other DCs.
 
-## 24. Multi-DC: serial consistency và batchlog không thay thế nhau
+## 24. Multi-DC: Serial Consistency and Batchlogs Do Not Replace Each Other
 
-Trong Cassandra nhiều datacenter:
+In multi-datacenter Cassandra:
 
-- `SERIAL`/`LOCAL_SERIAL` liên quan đến **phạm vi đồng thuận Paxos** của LWT.
-- `QUORUM`/`LOCAL_QUORUM` liên quan đến **regular consistency**.
-- Batchlog của `LOGGED BATCH` liên quan đến **khả năng hoàn tất nhóm mutation**, **không phải** cơ chế Paxos CAS.
+- `SERIAL`/`LOCAL_SERIAL` governs the **Paxos consensus scope** of LWTs.
+- `QUORUM`/`LOCAL_QUORUM` governs **regular consistency**.
+- `LOGGED BATCH`'s batchlog governs **mutation-group completion**, **not** Paxos CAS.
 
-Chọn `LOCAL_SERIAL` có thể giảm chi phí liên DC trong mô hình **single-DC writer ownership**. Nhưng nếu nhiều DC cùng được phép tạo reservation cạnh tranh trên cùng `slot_id`, cần cân nhắc `SERIAL`/ownership toàn cục; không coi mỗi DC dùng `LOCAL_SERIAL` là cùng một transaction toàn cầu.
+Choosing `LOCAL_SERIAL` can reduce cross-DC cost under **single-DC writer ownership**. However, if multiple DCs can concurrently create competing reservations for the same `slot_id`, evaluate `SERIAL` or global ownership rather than treating independent `LOCAL_SERIAL` calls as one global transaction.
 
-Logged batch multi-DC **không bảo đảm read-your-writes đa bảng** ngay lập tức tại mọi DC, và không làm các bảng projection trở thành snapshot đồng nhất xuyên vùng.
+Multi-DC logged batches **do not guarantee immediate cross-table read-your-writes** across all DCs, and do not turn projection tables into globally synchronized snapshots.
 
-## 25. Workflow nhiều bước: đặt kết quả LWT vào state machine
+## 25. Multi-Step Workflows: Put LWT Results Inside a State Machine
 
-Một cách thiết kế có kiểm soát là tách **quyết định giữ slot** khỏi các **hành động sau đó**:
+A disciplined design separates **the slot-hold decision** from **subsequent actions**:
 
 ```mermaid
 flowchart TD
-    A["HTTP request xác nhận booking B"] --> B["Xác thực quyền, idempotency key"]
-    B --> C["LWT: giữ slot S IF NOT EXISTS"]
+    A["HTTP request to confirm booking B"] --> B["Authorize, validate idempotency key"]
+    B --> C["LWT: hold slot S IF NOT EXISTS"]
     C --> D{"[applied]?"}
-    D -->|"false"| E["Conflict / kiểm tra owner"]
-    D -->|"timeout"| F["UNKNOWN: đọc xác minh/reconcile"]
-    D -->|"true"| G["Ghi nhận bước HOLD thành công"]
-    G --> H["Chuyển booking state bằng điều kiện/version"]
-    H --> I{"Bước state thành công?"}
-    I -->|"Có"| J["Ghi event / phát notification có idempotency"]
-    I -->|"Không / unknown"| K["Recovery / retry / bù trừ theo policy"]
+    D -->|"false"| E["Conflict / inspect owner"]
+    D -->|"timeout"| F["UNKNOWN: verification read / reconcile"]
+    D -->|"true"| G["Record HOLD step succeeded"]
+    G --> H["Transition booking state via condition/version"]
+    H --> I{"State step succeeded?"}
+    I -->|"Yes"| J["Record event / publish notification idempotently"]
+    I -->|"No / unknown"| K["Recovery / retry / compensate per policy"]
 ```
 
-### Một state machine minh họa
+### An Illustrative State Machine
 
 ```text
 REQUESTED
@@ -782,17 +782,17 @@ REQUESTED
     -> CONFIRMED
     -> EVENT_PUBLISHED
 
-Nếu thất bại:
+On failure:
     SLOT_HELD -> RELEASE_PENDING -> RELEASED
-hoặc
+or
     SLOT_HELD -> RECONCILIATION_REQUIRED
 ```
 
-**Chú ý:** release slot là **một thao tác mới**, không phải rollback nguyên tử của LWT đã thành công. Release nên có điều kiện **chỉ xóa/đổi khi owner vẫn là booking B**, tránh giải phóng slot đã được chuyển cho booking khác.
+**Note:** releasing a slot is **a new operation**, not an atomic rollback of the succeeded LWT. Releases should be conditional—**delete/change only while the owner is still booking B**—to avoid releasing a slot already transferred to another booking.
 
-## 26. Compensating action không tương đương rollback
+## 26. Compensating Actions Are Not Rollbacks
 
-Giả sử slot đã được giữ bằng LWT nhưng ghi booking state thất bại. Một lựa chọn là **bù trừ** bằng thao tác giải phóng slot:
+Suppose a slot was held via LWT, yet updating booking state failed. One option is **compensating** by releasing the slot:
 
 ```sql
 DELETE FROM reservations_by_slot
@@ -800,135 +800,135 @@ WHERE slot_id = ?
 IF booking_id = ?;
 ```
 
-Đây là một **conditional DELETE** nhằm tránh xóa reservation của chủ sở hữu khác. Tuy nhiên cần xem xét:
+This is a **conditional DELETE** to avoid deleting another owner's reservation. However, consider:
 
-- Nếu booking vẫn đang được xác nhận ở worker khác, bù trừ có thể xung đột với workflow.
-- Timeout của DELETE lại có outcome chưa xác định, cần kiểm chứng.
-- Nếu slot được giữ trong một khoảng thời gian có TTL, expiry và release có thể tương tác; không dùng TTL như transaction rollback.
-- Phải có một **state machine** quy định chính xác khi nào được phép release.
+- If another worker is still confirming the booking, compensation may race with the workflow.
+- A timeout on `DELETE` itself has an unknown outcome that requires verification.
+- If the slot hold carries a TTL, expiration and release can interact; never treat TTL as transaction rollback.
+- You need a **state machine** specifying exactly when release is allowed.
 
-**Bù trừ (compensation)** là một business operation mới, có thể thất bại và có thể được quan sát. Nó **không xóa lịch sử** các thao tác trước như rollback chưa commit của RDBMS.
+**Compensation** is a new business operation that can fail and can be observed. It **does not erase history** of prior actions like an uncommitted RDBMS rollback.
 
-## 27. Outbox và saga: khi có bước ngoài Cassandra
+## 27. Outboxes and Sagas: When External Steps Exist Outside Cassandra
 
-Nếu quy trình gồm:
+If the workflow includes:
 
 ```text
-Giữ slot trong Cassandra
-    -> Thu tiền ở payment provider
-    -> Ghi booking state
-    -> Gửi email
+Hold slot in Cassandra
+    -> Charge payment provider
+    -> Save booking state
+    -> Send email
 ```
 
-không thể yêu cầu một `BEGIN BATCH` làm cho **cả payment provider và email** cùng commit hoặc rollback.
+you cannot expect a `BEGIN BATCH` to commit or roll back **both the payment provider and email** together.
 
-Các thành phần workflow thường cần:
+Typical workflow building blocks needed:
 
-1. **Idempotency key** ổn định cho cùng ý định đặt chỗ.
-2. **Trạng thái bền vững** cho từng bước (PENDING, HELD, CHARGED, CONFIRMED, COMPENSATING...).
-3. **Retry có giới hạn** với backoff và phân loại lỗi.
-4. **Outbox/event publishing** hoặc hàng đợi tin cậy để phát thông báo, với cơ chế chống xử lý lặp ở consumer.
-5. **Reconciliation** cho request timeout/unknown.
-6. **Compensation/saga** cho bước đã hoàn tất nhưng các bước sau thất bại.
+1. Stable **idempotency key** for the same booking intent.
+2. **Durable state** per step (`PENDING`, `HELD`, `CHARGED`, `CONFIRMED`, `COMPENSATING`...).
+3. **Bounded retries** with backoff and error classification.
+4. **Outbox/event publishing** or a reliable queue for notifications, with consumer deduplication.
+5. **Reconciliation** for timed-out/unknown requests.
+6. **Compensation/sagas** when earlier steps succeeded and later steps failed.
 
-### Thận trọng với outbox trên Cassandra
+### Caution with Outboxes on Cassandra
 
-“Ghi state và outbox trong cùng transaction” là pattern rất quen thuộc ở RDBMS. Trên Cassandra, **đừng mặc định hai bảng state/outbox ở hai partition đã thành một transaction có isolation như RDBMS** chỉ vì chúng được ghi bằng logged batch. Cần xem xét mô hình lưu cùng partition, guarantee cụ thể, idempotent publisher và recovery.
+"Writing state and outbox in the same transaction" is a familiar RDBMS pattern. On Cassandra, **never assume two state/outbox tables in two partitions form an RDBMS-isolated transaction** simply because they are written in a logged batch. Evaluate same-partition storage models, exact guarantees, idempotent publishers, and recovery.
 
-Không gọi một hệ thống là “exactly once end-to-end” chỉ vì Cassandra có logged batch hoặc LWT; external API và message broker có failure mode riêng.
+Never call a system "end-to-end exactly-once" just because Cassandra has logged batches or LWT; external APIs and message brokers have their own failure modes.
 
-## 28. Idempotency và kết quả không xác định sau timeout
+## 28. Idempotency and Unknown Outcomes After Timeouts
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 try {
     return gateway.tryReserve(slotId, bookingId, now);
 } catch (RuntimeException e) {
-    return false; // SAI: timeout không đồng nghĩa điều kiện không đạt.
+    return false; // WRONG: timeout does not mean condition failed.
 }
 ```
 
-Phân loại đúng:
+Proper classification:
 
-| Outcome | Ý nghĩa | Recovery |
+| Outcome | Meaning | Recovery |
 | --- | --- | --- |
-| LWT `[applied] = true` | Slot đã được giữ theo điều kiện | Tiến hành bước sau |
-| LWT `[applied] = false` | Slot đã tồn tại/điều kiện không đạt | Kiểm tra owner và request ID; có thể là retry của chính mình |
-| LWT timeout | Có thể đã commit | Đọc xác minh và so booking ID/idempotency key |
-| LOGGED BATCH timeout | Không chắc các mutation đã được áp dụng/đã được replay tới đâu | Reconcile cả hai bảng, không vội rollback giả |
-| UNLOGGED BATCH multi-partition lỗi | Có thể chỉ một số mutation được áp dụng | Reconcile từng partition |
-| Payment HTTP timeout | Không rõ payment đã charge chưa | Query provider với idempotency key/reference ID |
+| LWT `[applied] = true` | Slot held under condition | Proceed to next step |
+| LWT `[applied] = false` | Slot already claimed / condition unmet | Check owner and request ID; may be own retry |
+| LWT timeout | May have committed | Read-verify and compare booking ID / idempotency key |
+| LOGGED BATCH timeout | Unsure how far mutations applied/replayed | Reconcile both tables; do not rush a false rollback |
+| UNLOGGED BATCH multi-partition failure | Only some mutations may have applied | Reconcile each partition |
+| Payment HTTP timeout | Unsure whether payment charged | Query provider using idempotency key / reference ID |
 
-**Không tạo một booking ID mới mỗi lần retry cùng request** nếu bạn muốn nhận diện một lần giữ slot đã thành công. Phải quy định ID ổn định và trạng thái reconciliation.
+**Never generate a new booking ID on each retry of the same request** if you want to recognize an already-succeeded slot hold. Define stable IDs and reconciliation states.
 
-## 29. Recovery khi hai bảng denormalized lệch nhau
+## 29. Recovering When Two Denormalized Tables Diverge
 
-Giả sử `booking_summary_by_id` đã có status `CONFIRMED`, nhưng `booking_summary_by_tenant` còn `PENDING`.
+Suppose `booking_summary_by_id` shows `CONFIRMED`, while `booking_summary_by_tenant` still shows `PENDING`.
 
-Thay vì cố “rollback cả hai bảng”, một workflow event-driven thường:
+Instead of trying to "roll back both tables," an event-driven workflow typically:
 
-1. Xác định **nguồn sự thật** cho trạng thái booking (ví dụ bảng state với version).
-2. Phát hiện projection lệch bằng audit/event/version hoặc job đối soát.
-3. Ghi lại projection theo **version đã biết**, tránh event cũ ghi đè event mới.
-4. Áp dụng retry/idempotency theo từng projection.
-5. Quan sát độ trễ hội tụ và trạng thái lâu không sửa được.
+1. Identifies the **source of truth** for booking state (e.g., the versioned state table).
+2. Detects drifted projections via audits/events/versions or reconciliation jobs.
+3. Rewrites projections keyed by **known version**, preventing stale events from overwriting newer ones.
+4. Applies retries/idempotency per projection.
+5. Monitors convergence lag and stuck discrepancies.
 
-Nếu kết quả phản hồi cho người dùng phải nhất quán mạnh trong một bước nghiệp vụ, có thể phải **đọc từ bảng nguồn sự thật** thay vì dựa vào một projection eventual ở thời điểm vừa ghi.
+If a user-facing response must be strongly consistent right after a business step, you may need to **read from the source-of-truth table** rather than relying on an eventually consistent projection immediately after writing.
 
-### Lưu ý về version
+### Note on Versions
 
-Một cột `business_version` được ghi bằng UPDATE thường **không tự là optimistic lock**. Muốn ngăn worker cũ ghi đè projection mới, phải thiết kế điều kiện CAS/version hoặc mô hình lưu trữ phù hợp. Đừng coi một con số tăng dần trong payload là bảo đảm Cassandra sẽ ưu tiên phiên bản đó theo LWW.
+A `business_version` column written by regular `UPDATE` **is not automatically an optimistic lock**. To stop stale workers from overwriting newer projections, design CAS/version conditions or appropriate storage models. Never treat an increasing integer in a payload as a guarantee Cassandra will prefer that version under LWW.
 
-## 30. Performance: chọn phạm vi partition trước chọn batch
+## 30. Performance: Pick Partition Scope Before Picking Batches
 
-Đo hiệu năng theo query shape và topology:
+Measure performance by query shape and topology:
 
-| Cơ chế | Chỉ số cần theo dõi |
+| Mechanism | Metrics to Track |
 | --- | --- |
-| LWT | p50/p95/p99, CAS contention, applied false rate, serial consistency, timeout |
-| LOGGED BATCH | Batchlog overhead, bytes/batch, partitions/batch, coordinator load, timeout |
-| UNLOGGED BATCH | Failure partial, số partition, latency, recovery cost |
+| LWT | p50/p95/p99, CAS contention, applied-false rate, serial consistency, timeouts |
+| LOGGED BATCH | Batchlog overhead, bytes/batch, partitions/batch, coordinator load, timeouts |
+| UNLOGGED BATCH | Partial failures, partition count, latency, recovery cost |
 | Single-partition operations | Partition size, hot keys, tombstones, compaction, replica health |
-| Workflow | Time-to-confirm, pending compensation, retry count, message lag |
+| Workflow | Time-to-confirm, pending compensation, retry counts, message lag |
 | Multi-DC | Cross-DC RTT, replication lag, writer ownership, failover |
 
-**Không benchmark chỉ dựa vào “một batch nhanh hơn 10 lệnh riêng”** nếu batch gom những partition khác nhau, trong khi các lệnh riêng có thể được driver thực thi bất đồng bộ với concurrency hợp lý.
+**Do not benchmark merely on "one batch is faster than 10 sequential calls"** if the batch groups distinct partitions while individual calls can execute asynchronously via the driver with bounded concurrency.
 
-### Một phép thử công bằng
+### A Fair Comparison Test
 
-1. Giữ cùng RF/topology, regular CL, payload, số mutation và số partition.
-2. So sánh single-partition writes, logged multi-partition batch và bounded async writes.
-3. Với LWT, thử **cùng key có contention** và **nhiều key độc lập**.
-4. Ghi cả timeout/unknown outcome và chi phí reconciliation, không chỉ throughput.
-5. Kiểm tra schema, data distribution, tombstone và compaction khi p99 tăng.
+1. Hold RF/topology, regular CL, payload, mutation count, and partition count constant.
+2. Compare single-partition writes, logged multi-partition batches, and bounded async writes.
+3. For LWT, test both **same-key contention** and **independent keys**.
+4. Record timeouts/unknown outcomes and reconciliation cost, not just raw throughput.
+5. Inspect schema, data distribution, tombstones, and compaction whenever p99 rises.
 
-LWT và batch khác semantics, nên **không chọn “nhanh nhất” rồi bỏ qua invariant**.
+LWT and batches have different semantics, so **never pick "the fastest" while ignoring the invariant**.
 
-## 31. Những ngộ nhận thường gặp
+## 31. Common Misconceptions
 
-| Ngộ nhận | Sửa lại |
+| Misconception | Correction |
 | --- | --- |
-| “`BEGIN LOGGED BATCH` tương đương `BEGIN TRANSACTION`.” | Không; không có isolation/rollback SQL tổng quát cho nhiều partition. |
-| “LOGGED nghĩa là mọi reader cùng lúc thấy tất cả bảng đã đổi.” | Không; cross-partition isolation không được bảo đảm. |
-| “UNLOGGED batch rẻ hơn nên luôn nên dùng.” | Sai; cần đánh giá phạm vi, partial failure và workload. |
-| “COUNTER BATCH là cách bảo đảm không bán quá số ghế.” | Không; counter không phải CAS điều kiện tồn kho. |
-| “`LOCAL_QUORUM` đã đủ chống lost update.” | Không; cần điều kiện LWT/version. |
-| “`IF NOT EXISTS` sẽ rollback một UPDATE ở partition khác.” | Không; LWT chỉ bảo vệ phạm vi của nó. |
-| “`@Transactional` trên Spring service bao Cassandra + email.” | Không có transaction manager/semantics nào tự bảo đảm như vậy. |
-| “Đổi Repository sang CassandraTemplate sẽ có transaction đa bước.” | Không; abstraction không thay đổi mô hình DB. |
-| “Batch fail có nghĩa không có mutation nào xảy ra.” | Không; có thể đã áp dụng một phần/tiếp tục replay tùy loại và failure. |
-| “Timeout LWT là `[applied] = false`.” | Không; timeout có thể để lại outcome chưa xác định. |
-| “`@Version` bảo vệ mọi bảng denormalized.” | Không; optimistic locking bảo vệ operation/entity theo phạm vi được dùng. |
-| “LWT sửa được hot partition và query thiếu khóa.” | Không; phải thiết kế bảng theo query và phân bố tải. |
-| “Compensation là rollback hoàn hảo.” | Không; là một thao tác nghiệp vụ mới, có thể thất bại. |
-| “Outbox trong một LOGGED BATCH là exactly-once end-to-end.” | Không; cần thiết kế publisher/consumer/recovery và isolation phù hợp. |
+| "`BEGIN LOGGED BATCH` equals `BEGIN TRANSACTION`." | No; there is no general multi-partition SQL isolation/rollback. |
+| "`LOGGED` means all readers see every table change simultaneously." | No; cross-partition isolation is not guaranteed. |
+| "`UNLOGGED` batch is cheaper so always use it." | Wrong; evaluate scope, partial failures, and workload. |
+| "`COUNTER BATCH` guarantees never overselling slots." | No; counters are not conditional inventory CAS. |
+| "`LOCAL_QUORUM` is enough to prevent lost updates." | No; you need LWT/version conditions. |
+| "`IF NOT EXISTS` rolls back an UPDATE in another partition." | No; LWT protects only its own scope. |
+| "`@Transactional` on a Spring service wraps Cassandra + email." | No transaction manager or semantics provides that automatically. |
+| "Switching Repository to CassandraTemplate gives multi-step transactions." | No; abstractions do not alter the DB model. |
+| "Batch failure means zero mutations happened." | No; partial writes or ongoing replay may happen depending on type and failure. |
+| "LWT timeout equals `[applied] = false`." | No; timeouts can leave unknown outcomes. |
+| "`@Version` protects every denormalized table." | No; optimistic locking protects operations/entities within its used scope. |
+| "LWT fixes hot partitions and missing-key queries." | No; design tables around queries and distribute load. |
+| "Compensation is a perfect rollback." | No; it is a new business step that can itself fail. |
+| "Outbox inside a `LOGGED BATCH` is end-to-end exactly-once." | No; requires proper publisher/consumer/recovery and isolation design. |
 
-## 32. Bài thực hành A: so sánh UPDATE thường và LWT
+## 32. Lab Exercise A: Comparing Regular UPDATE and LWT
 
-Thực hành trong **keyspace test**, không dùng booking/slot thật.
+Practice in a **test keyspace**, never using real bookings/slots.
 
-**Bước 1 — Tạo bảng:**
+**Step 1 — Create table:**
 
 ```sql
 CREATE TABLE IF NOT EXISTS bookings_by_id (
@@ -940,7 +940,7 @@ CREATE TABLE IF NOT EXISTS bookings_by_id (
 );
 ```
 
-**Bước 2 — Tạo một booking:**
+**Step 2 — Insert a booking:**
 
 ```sql
 INSERT INTO bookings_by_id
@@ -949,9 +949,9 @@ VALUES
     (d3ca3220-2216-48ea-b58e-425e77744cc4, 'PENDING', 3);
 ```
 
-**Bước 3 — Thử UPDATE thường bằng hai worker:** một worker ghi `CONFIRMED`, một worker ghi `CANCELLED`. Quan sát cả hai có thể nhận write acknowledgement, nhưng giá trị cuối phụ thuộc timestamp.
+**Step 3 — Try regular UPDATE with two workers:** one writes `CONFIRMED`, the other writes `CANCELLED`. Observe that both can receive write acknowledgments while the final value depends on timestamps.
 
-**Bước 4 — Khởi tạo lại data test với ID khác**, cùng trạng thái `PENDING`/version 3, sau đó để hai worker chạy:
+**Step 4 — Reinitialize test data with another ID**, same `PENDING`/version 3 state, then have two workers run:
 
 ```sql
 UPDATE bookings_by_id
@@ -959,181 +959,181 @@ SET status = 'CONFIRMED', business_version = 4
 WHERE booking_id = ?
 IF status = 'PENDING' AND business_version = 3;
 
--- Writer thứ hai dùng cùng expected state/version nhưng SET CANCELLED.
+-- Second writer uses same expected state/version but SETs CANCELLED.
 ```
 
-**Bước 5 — Đọc `[applied]`:** trong điều kiện cùng phạm vi LWT, không có writer bypass và cả hai có response hợp lệ, **không thể cả hai chuyển cùng version 3 thành version 4 bằng CAS thành công**.
+**Step 5 — Read `[applied]`:** within the same LWT scope, with no bypassing writers and valid responses for both, **both cannot CAS-transition version 3 to version 4 successfully**.
 
-**Bước 6 — Test timeout:** chủ động mô phỏng client mất response ở môi trường test. Viết logic `UNKNOWN_RECONCILE`, không diễn giải mọi exception thành false.
+**Step 6 — Test timeout:** deliberately simulate lost client responses in a test environment. Implement `UNKNOWN_RECONCILE` logic instead of treating every exception as false.
 
-## 33. Bài thực hành B: batch nhiều partition và partial visibility
+## 33. Lab Exercise B: Multi-Partition Batches and Partial Visibility
 
-**Bước 1 — Tạo hai bảng projection** như mục 9 và chèn một booking test.
+**Step 1 — Create two projection tables** as in Section 9 and insert a test booking.
 
-**Bước 2 — Viết LOGGED BATCH** cập nhật hai projection cùng status. Ghi nhận câu lệnh **không có điều kiện version**, và không tự kết luận batch là CAS.
+**Step 2 — Write a LOGGED BATCH** updating both projections with the same status. Note that the statement **has no version condition**, and do not assume the batch is CAS.
 
-**Bước 3 — Cho reader đọc hai bảng độc lập** trong khi writer lặp lại các update có kiểm soát. Quan sát rằng không có contract snapshot atomic toàn hai bảng; kết quả thực nghiệm có thể thay đổi theo timing.
+**Step 3 — Have readers query both tables independently** while writers run controlled repeated updates. Observe there is no atomic two-table snapshot contract; experimental timing varies.
 
-**Bước 4 — Trong một môi trường tích hợp có kiểm soát**, mô phỏng coordinator/network failure. Kiểm tra cách ứng dụng phân loại timeout và **đọc lại cả hai bảng** trước khi quyết định retry.
+**Step 4 — In a controlled integration environment**, simulate coordinator/network failures. Verify how the app classifies timeouts and **re-reads both tables** before deciding to retry.
 
-**Bước 5 — So sánh với UNLOGGED multi-partition batch**, ghi lại rủi ro partial application và nhu cầu reconciliation. Không giả định câu lệnh batch có thể rollback về trạng thái ban đầu.
+**Step 5 — Compare with an UNLOGGED multi-partition batch**, noting partial-application risk and reconciliation needs. Never assume a batch can roll back to the initial state.
 
-**Bước 6 — Thử single-partition batch** trên `booking_items_by_booking`, bảo đảm mọi update dùng cùng `booking_id`. So sánh phạm vi isolation với trường hợp hai partition.
+**Step 6 — Try a single-partition batch** on `booking_items_by_booking`, ensuring all updates share the same `booking_id`. Compare isolation scope against the two-partition case.
 
-**Bước 7 — Nếu phiên bản Cassandra hỗ trợ conditional batch mẫu ở mục 13**, kiểm tra một lần tất cả điều kiện đúng và một lần có item không còn `PENDING`. Đọc `[applied]`, xác minh không nhầm với batch ghi thường.
+**Step 7 — If your Cassandra version supports the conditional batch in Section 13**, test once with all conditions true and once with an item no longer `PENDING`. Read `[applied]` and confirm it is distinct from regular write batches.
 
-## 34. Bài thực hành C: thiết kế workflow phục hồi
+## 34. Lab Exercise C: Designing a Recoverable Workflow
 
-Từ bài toán booking:
+From the booking problem:
 
-1. Chọn **nguồn sự thật**: slot ownership theo `reservations_by_slot` và booking state theo một bảng state có version.
-2. Thiết kế `requestId`/`bookingId` ổn định khi retry.
-3. Viết **LWT giữ slot**, trả ba loại outcome **APPLIED**, **NOT_APPLIED**, **UNKNOWN**.
-4. Sau khi giữ slot thành công, chuyển booking state bằng **CAS/version check**.
-5. Giả lập bước state thất bại sau khi đã giữ slot.
-6. Quyết định chính sách: **retry idempotent**, **reconcile**, hoặc **conditional release** có kiểm tra owner.
-7. Mô tả đường phát `BOOKING_CONFIRMED` với consumer idempotent.
-8. Viết test ngắt giữa từng bước, không chỉ happy path.
-9. Vẽ bảng trạng thái cuối cho từng failure mode: slot held/not held, booking confirmed/pending, event published/not published.
-10. Đo thời gian để hệ thống từ trạng thái trung gian quay về trạng thái hợp lệ.
+1. Designate **sources of truth**: slot ownership in `reservations_by_slot` and booking state in a versioned state table.
+2. Design stable `requestId`/`bookingId` across retries.
+3. Implement the **slot-holding LWT** returning three outcomes: **APPLIED**, **NOT_APPLIED**, **UNKNOWN**.
+4. After holding the slot succeeds, transition booking state with **CAS/version checks**.
+5. Simulate the state step failing after the slot was already held.
+6. Decide policy: **idempotent retry**, **reconcile**, or owner-checked **conditional release**.
+7. Specify publishing `BOOKING_CONFIRMED` with an idempotent consumer.
+8. Write tests interrupting between every step, not just the happy path.
+9. Draw the end-state matrix per failure mode: slot held/not held, booking confirmed/pending, event published/not published.
+10. Measure recovery time for the system to move from intermediate states back to valid states.
 
-**Tiêu chí đạt:** người học giải thích được vì sao **không có một `BEGIN BATCH` duy nhất** giải quyết toàn bộ workflow, và bảo vệ invariant bằng cơ chế đúng ở từng bước.
+**Passing criteria:** learners can explain why **no single `BEGIN BATCH`** solves the entire workflow, and protect invariants using the right mechanism at each step.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**Câu 1.** CQL `BEGIN LOGGED BATCH` có tạo transaction SQL đa partition với rollback không?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Không. Logged batch có batchlog phục hồi nhóm mutation theo semantics Cassandra; nó không cung cấp isolation/rollback SQL tổng quát xuyên nhiều partition và side effects bên ngoài.
-</details>
-
-**Câu 2.** Có phải đặt `LOCAL_QUORUM` lên UPDATE thường là đủ bảo vệ `IF status = 'PENDING'` không?
+**Question 1.** Does CQL `BEGIN LOGGED BATCH` create a multi-partition SQL transaction with rollback?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Regular consistency chỉ quyết định mức replica phản hồi; phải có điều kiện `IF`/LWT hoặc cơ chế CAS hợp lệ để kiểm tra trạng thái cũ.
+No. A logged batch uses a batchlog to recover grouped mutations under Cassandra semantics; it does not provide general SQL isolation/rollback across multiple partitions and external side effects.
 </details>
 
-**Câu 3.** Sự khác nhau giữa `LOGGED` và `UNLOGGED` khi batch trải nhiều partition là gì?
+**Question 2.** Is setting `LOCAL_QUORUM` on a regular `UPDATE` enough to enforce `IF status = 'PENDING'`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-LOGGED dùng batchlog để hỗ trợ hoàn tất/replay nhóm mutation khi có sự cố; UNLOGGED không có bảo đảm đó cho multi-partition batch, nên có rủi ro chỉ một số mutation được áp dụng nếu lỗi. Cả hai không có isolation RDBMS đa partition tổng quát.
+No. Regular consistency governs replica responses only; you need `IF`/LWT conditions or a valid CAS mechanism to verify prior state.
 </details>
 
-**Câu 4.** Conditional batch có thể đưa vào nhiều partition bất kỳ và bảo đảm global CAS không?
+**Question 3.** What is the difference between `LOGGED` and `UNLOGGED` when a batch spans multiple partitions?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Conditional batch có ràng buộc chặt về cùng partition và CQL/version được hỗ trợ; nó không phải transaction phân tán đa bảng/partition tùy ý.
+`LOGGED` uses a batchlog to assist completion/replay of the mutation group on failures; `UNLOGGED` lacks that safeguard for multi-partition batches, risking only partial mutations applying on error. Neither provides general multi-partition RDBMS isolation.
 </details>
 
-**Câu 5.** Khi một LWT trả `[applied] = false`, điều đó nghĩa là gì?
+**Question 4.** Can a conditional batch include arbitrary partitions and guarantee global CAS?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Điều kiện không đạt, nên mutation có điều kiện không được áp dụng. Đây là kết quả hợp lệ, không phải timeout. Nếu cần có thể kiểm tra current fields hoặc đọc lại.
+No. Conditional batches have strict same-partition and CQL/version constraints; they are not arbitrary cross-table/cross-partition distributed transactions.
 </details>
 
-**Câu 6.** LWT giữ slot thành công, sau đó cập nhật booking state thất bại. Cassandra có tự rollback slot không?
+**Question 5.** When an LWT returns `[applied] = false`, what does that mean?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Hai bước trên các partition độc lập không thuộc một RDBMS transaction. Cần retry, reconciliation hoặc một conditional compensation được thiết kế an toàn.
+The condition did not hold, so the conditional mutation was not applied. It is a valid result, not a timeout. Check returned current fields or re-read if needed.
 </details>
 
-**Câu 7.** `@Transactional` có làm Cassandra và Payment API cùng rollback không?
+**Question 6.** The slot-holding LWT succeeds, and then updating booking state fails. Does Cassandra roll back the slot automatically?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Một Spring transaction manager có phạm vi tài nguyên cụ thể; Cassandra không tự có transaction ACID nhiều bước như JDBC/JPA, và Payment API ngoài database càng không nằm trong rollback đó.
+No. Two steps on independent partitions do not belong to an RDBMS transaction. You need retries, reconciliation, or a safely designed conditional compensation.
 </details>
 
-**Câu 8.** Vì sao LWT timeout khác `[applied] = false`?
+**Question 7.** Does `@Transactional` roll back Cassandra and a Payment API together?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Timeout không cho client biết chắc kết quả; mutation có thể đã được áp dụng. `false` là phản hồi xác nhận điều kiện không đạt. Cần idempotency/reconciliation cho timeout.
+No. A Spring transaction manager governs specific resources; Cassandra lacks multi-step ACID transactions like JDBC/JPA, and external Payment APIs are outside that rollback scope anyway.
 </details>
 
-**Câu 9.** Vì sao không nên gộp hàng nghìn partition vào một LOGGED batch để tăng tốc?
+**Question 8.** Why does an LWT timeout differ from `[applied] = false`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Batch lớn có overhead batchlog/coordinator/network, không tự giảm số replica/partition cần ghi; có thể làm latency/heap và rủi ro vận hành tăng. Cần batch nhỏ và benchmark với async writes có concurrency cap.
+Timeouts leave the client uncertain of the outcome; the mutation may have applied. `false` confirms the condition failed. Timeouts require idempotency/reconciliation.
 </details>
 
-**Câu 10.** Compensation có giống `ROLLBACK` trước `COMMIT` trong RDBMS không?
+**Question 9.** Why should you not pack thousands of partitions into one `LOGGED` batch to boost speed?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Compensation là một mutation/business step mới, có thể bị quan sát và cũng có thể thất bại; cần điều kiện owner/version, idempotency và theo dõi kết quả.
+Large batches incur heavy batchlog/coordinator/network overhead without reducing replicas/partitions to write; they can spike latency/heap and operational risk. Keep batches small and benchmark against bounded-concurrency async writes.
 </details>
 
-**Câu 11.** `@Version` có biến mọi bảng denormalized thành cùng một transaction không?
+**Question 10.** Is compensation identical to `ROLLBACK` before `COMMIT` in an RDBMS?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Nó hỗ trợ optimistic locking cho operation/entity được framework quản lý, không tự gộp các partition/bảng khác hoặc side effects ngoài Cassandra.
+No. Compensation is a new mutation/business step that is observable and can itself fail; it needs owner/version conditions, idempotency, and outcome tracking.
 </details>
 
-**Câu 12.** Nếu muốn bảo đảm người dùng không thấy projection thiếu dữ liệu ngay sau confirm, nên làm gì?
+**Question 11.** Does `@Version` merge all denormalized tables into one transaction?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Xác định nguồn sự thật, cân nhắc đọc trực tiếp bảng state đã được xác nhận, hoặc thiết kế publication/reconciliation/cursor trạng thái rõ ràng. LOGGED batch không cung cấp snapshot toàn bộ projection đa partition cho mọi reader.
+No. It supports optimistic locking for framework-managed operations/entities, without merging other partitions/tables or external side effects outside Cassandra.
 </details>
 
-## 36. Checklist thiết kế và review
+**Question 12.** If users must never see stale/missing projections immediately after confirmation, what should you do?
 
-Trước khi dùng LWT hoặc BATCH trong production:
+<details>
+<summary>Suggested Answer</summary>
 
-1. **Invariant chính xác** là gì? “Slot chỉ có một owner”, “version tăng một”, hay “ba bảng luôn đồng nhất tại mọi thời điểm”?
-2. Các mutation nằm trong **cùng partition** hay nhiều partition/bảng khác nhau?
-3. Nếu cần điều kiện, đã dùng `IF`/CAS hoặc `@Version` đúng chưa?
-4. Nếu dùng conditional batch, đã xác nhận **ràng buộc partition và phiên bản CQL/server** chưa?
-5. Nếu dùng logged batch, đã hiểu **batchlog, partial visibility và recovery** chưa?
-6. Có đang tạo **batch khổng lồ** vì muốn throughput mà không benchmark không?
-7. Nếu dùng unlogged multi-partition batch, có plan xử lý **partial failure** chưa?
-8. Có trộn counter với non-counter hoặc kỳ vọng counter CAS không?
-9. Có writer/job nào bypass LWT bằng unconditional update không?
-10. Đã cấu hình **regular và serial consistency** phù hợp RF/multi-DC chưa?
-11. Đã phân biệt `[applied] = false`, timeout và lỗi schema/permission chưa?
-12. Có **idempotency key** ổn định khi retry không?
-13. Có state machine và chính sách **compensation** an toàn khi bước sau thất bại không?
-14. Có outbox/consumer idempotent và reconciliation cho projection/event không?
-15. Có hiểu `@Transactional` đang dùng **transaction manager nào** và tài nguyên nào thực sự được bảo vệ không?
-16. Có test ngắt giữa từng bước và test multi-writer/failover không?
-17. Có metrics conflict, batch size, p95/p99, unknown outcome, hot partition và recovery lag không?
-18. Có tài liệu rõ cho support/ops biết xử lý **booking HELD nhưng chưa CONFIRMED** không?
+Designate the source of truth, consider reading directly from the confirmed state table, or build explicit publication/reconciliation/status cursors. `LOGGED` batches do not provide multi-partition projection snapshots to all readers.
+</details>
 
-## 37. Ghi nhớ
+## 36. Design and Review Checklist
 
-- **LWT** là cơ chế Cassandra dùng **Paxos** để thực hiện **conditional write/CAS** theo phạm vi được hỗ trợ. Nó phản hồi `[applied]` và có chi phí đồng thuận.
-- **CQL BATCH thông thường** gom các mutation; **LOGGED** dùng batchlog để phục hồi nhóm ghi, **UNLOGGED** không bảo vệ multi-partition như vậy, **COUNTER** dành riêng cho counter semantics.
-- **BATCH không tự tạo CAS**, và **LOGGED không có isolation/rollback RDBMS đa partition**.
-- **Conditional BATCH** là trường hợp có `IF` và ràng buộc partition/CQL cụ thể; nó không phải global transaction tùy ý.
-- **Transaction quan hệ** có thể bao nhiều câu lệnh với commit/rollback và isolation theo engine; Cassandra không cung cấp tương đương tổng quát qua `@Transactional`/Repository/`CassandraTemplate`.
-- **Regular consistency khác serial consistency**: `LOCAL_QUORUM` không tự thay `LOCAL_SERIAL`, và `ALL` không tự biến UPDATE thành CAS.
-- **Timeout không đồng nghĩa “chưa ghi”**: LWT, logged batch và external APIs có các trạng thái unknown cần reconciliation.
-- Với quy trình nhiều bảng/ngoài Cassandra, dùng **state machine, idempotency, retry có giới hạn, outbox, saga/compensation và reconciliation**.
-- Chọn **partition key và query shape** đúng trước; tránh hot partition, batch lớn, writer bypass CAS và kỳ vọng rollback không có thật.
-- Đánh giá đúng cả **semantics, khả năng khôi phục và p95/p99**, không chỉ số round trip hay throughput danh nghĩa.
+Before using LWT or BATCH in production:
 
-### Tài liệu tham khảo
+1. What is the **exact invariant**? "One owner per slot," "version increments by one," or "three tables always identical at every instant"?
+2. Do mutations target **the same partition** or multiple distinct partitions/tables?
+3. When conditions are needed, are `IF`/CAS or `@Version` used properly?
+4. If using conditional batches, are **partition constraints and CQL/server versions** verified?
+5. If using logged batches, are **batchlog, partial visibility, and recovery** understood?
+6. Are you creating **oversized batches** chasing throughput without benchmarking?
+7. If using unlogged multi-partition batches, is there a **partial failure** plan?
+8. Are counters mixed with non-counters or expected to support counter CAS?
+9. Do any writers/jobs bypass LWT with unconditional updates?
+10. Are **regular and serial consistency** configured for your RF/multi-DC topology?
+11. Are `[applied] = false`, timeouts, and schema/permission errors separated?
+12. Is there a stable **idempotency key** across retries?
+13. Is there a state machine and safe **compensation** policy when later steps fail?
+14. Are outboxes/idempotent consumers and reconciliation present for projections/events?
+15. Do you know **which transaction manager** `@Transactional` uses and which resources it actually covers?
+16. Are mid-workflow interruptions, multi-writer races, and failovers tested?
+17. Are conflict rates, batch sizes, p95/p99, unknown outcomes, hot partitions, and recovery lag measured?
+18. Are runbooks clear for support/ops handling **HELD bookings that are not yet CONFIRMED**?
+
+## 37. Key Takeaways
+
+- **LWT** is Cassandra's mechanism using **Paxos** to run **conditional writes / CAS** within supported bounds. It returns `[applied]` and incurs consensus overhead.
+- **Regular CQL BATCH** groups mutations; **LOGGED** uses a batchlog to recover write groups, **UNLOGGED** lacks that multi-partition safeguard, and **COUNTER** is strictly for counter semantics.
+- **BATCH does not create CAS**, and **LOGGED provides no multi-partition RDBMS isolation/rollback**.
+- **Conditional BATCH** uses `IF` under strict partition/CQL rules; it is not an arbitrary global transaction.
+- **Relational transactions** span multiple statements with engine-enforced commit/rollback and isolation; Cassandra provides no general equivalent via `@Transactional`/Repository/`CassandraTemplate`.
+- **Regular consistency differs from serial consistency**: `LOCAL_QUORUM` does not replace `LOCAL_SERIAL`, and `ALL` does not turn `UPDATE` into CAS.
+- **Timeout does not mean "not written"**: LWTs, logged batches, and external APIs have unknown states requiring reconciliation.
+- For workflows across multiple tables or external systems, use **state machines, idempotency, bounded retries, outboxes, sagas/compensation, and reconciliation**.
+- Pick **partition keys and query shapes** right first; avoid hot partitions, oversized batches, CAS-bypassing writers, and imaginary rollback guarantees.
+- Evaluate **semantics, recoverability, and p95/p99** together, not just round-trip counts or nominal throughput.
+
+### References
 
 - [Apache Cassandra – CQL data manipulation: batch and conditional statements](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)
 - [Apache Cassandra – CQL consistency levels](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/consistency.html)

@@ -1,68 +1,68 @@
-# Tránh block hoặc subscribe thủ công làm mất phạm vi điều phối
+# Avoiding block or Manual subscribe That Loses Orchestration Scope
 
-Trong một ứng dụng reactive, phương thức service thường trả về `Mono` hoặc `Flux` để caller tiếp tục điều phối toàn bộ công việc. Nếu service tự gọi `block()` hoặc mở một nhánh `subscribe()` độc lập, đường thực thi có thể bị tách khỏi publisher mà caller đang chờ.
+In a reactive application, a service method usually returns a `Mono` or `Flux` so the caller can continue orchestrating the entire workload. If the service calls `block()` itself or spawns an independent `subscribe()` branch, the execution path can become detached from the publisher the caller is awaiting.
 
-Hậu quả không chỉ là vấn đề hiệu năng. Response có thể báo thành công trước khi ghi xong, lỗi không truyền về use case, cancellation không đến được công việc phụ, và transaction context không còn bao trùm những thao tác cần nguyên tử với nhau.
+The consequence is not merely a performance issue. The response may report success before writing finishes, errors may not propagate back to the use case, cancellation may fail to reach secondary work, and the transaction context may no longer enclose operations that must be atomic together.
 
-Bài học thuộc chương **Repository reactive** của module **SPRING_DATA_COMMONS**. Trọng tâm là sử dụng đúng abstraction CRUD reactive, ghép thao tác khi mở rộng repository hoặc xây dựng service, và áp dụng ranh giới giao dịch theo khả năng của từng store.
+This lesson belongs to the **Reactive Repositories** chapter of the **SPRING_DATA_COMMONS** module. The focus is on using reactive CRUD abstractions properly, composing operations when extending repositories or building services, and applying transaction boundaries according to each store's capabilities.
 
-## 1. Phạm vi điều phối gồm những gì?
+## 1. What Does Orchestration Scope Include?
 
-Giả sử một use case cần đổi tên sản phẩm và ghi lịch sử thay đổi. Yêu cầu là caller chỉ nhận thành công khi cả hai thao tác đã hoàn tất theo ranh giới được thiết kế.
+Suppose a use case needs to rename a product and record a change history entry. The requirement is that the caller only observes success once both operations have completed within the designed boundary.
 
-Một pipeline được ghép đúng cho phép caller quản lý:
+A properly composed pipeline lets the caller manage:
 
-| Khía cạnh | Hợp đồng mong muốn |
+| Aspect | Desired Contract |
 | --- | --- |
-| Completion | Kết quả trả về chờ các bước bắt buộc |
-| Error | Lỗi của bước bắt buộc đi vào cùng chuỗi tín hiệu |
-| Cancellation | Việc hủy được truyền qua các dependency đã ghép, theo khả năng source |
-| Context | Metadata theo subscriber tiếp tục đi qua đường thực thi |
-| Transaction | Những thao tác cần tham gia giao dịch nằm trong chuỗi được quản lý |
-| Retry | Có thể xác định rõ đoạn công việc nào được thực hiện lại |
-| Resource lifecycle | Thành phần sở hữu subscription biết khi nào công việc kết thúc |
+| Completion | Returned result awaits mandatory steps |
+| Error | Errors from mandatory steps enter the same signal chain |
+| Cancellation | Cancellation propagates through composed dependencies, per source capability |
+| Context | Per-subscriber metadata continues flowing through the execution path |
+| Transaction | Operations needing transaction participation stay inside the managed chain |
+| Retry | Which segment of work is re-executed can be clearly identified |
+| Resource lifecycle | The subscription owner knows when work has finished |
 
-Đây là **phạm vi điều phối của use case**. Nó không phải một thread duy nhất và cũng không tự đồng nghĩa với một transaction cơ sở dữ liệu.
+This is the **orchestration scope of the use case**. It is not a single thread, nor does it automatically equate to a single database transaction.
 
-Một pipeline có thể đổi thread nhưng vẫn giữ được quan hệ phụ thuộc. Ngược lại, hai subscription chạy trên cùng thread vẫn có thể là hai đường xử lý riêng.
+A pipeline can switch threads while still preserving dependency relationships. Conversely, two subscriptions running on the same thread can still be two separate execution paths.
 
-### 1.1. Mô hình ghép chuỗi
+### 1.1. Composed Chain Model
 
 ```text
-Caller/framework subscribe vào kết quả service
+Caller/framework subscribes to service result
                     |
                     v
-               Đọc sản phẩm
+               Read product
                     |
                     v
-               Lưu tên mới
+              Save new name
                     |
                     v
-               Ghi lịch sử
+              Write history
                     |
                     v
-            Phát kết quả cuối cùng
+            Emit final result
 ```
 
-Lỗi hoặc completion của các bước bắt buộc được đưa về cùng publisher kết quả.
+Errors or completion of mandatory steps are brought back to the same result publisher.
 
-### 1.2. Mô hình mở nhánh ngoài ý muốn
+### 1.2. Unintended Branching Model
 
 ```text
-Caller subscribe vào publisher A
+Caller subscribes to publisher A
           |
-          +--> Tạo subscription B để lưu dữ liệu
+          +--> Creates subscription B to save data
           |          |
-          |          +--> Có vòng đời/lỗi riêng
+          |          +--> Has separate lifecycle/errors
           |
-          +--> A báo kết quả cho caller
+          +--> A reports result to caller
 ```
 
-Nếu A không ghép completion của B, caller không có cơ sở để biết B đã hoàn tất. Với source bất đồng bộ, A có thể trả kết quả trước B. Với source đồng bộ, B có thể chạy ngay, nhưng quan hệ điều phối vẫn không tự được khôi phục chỉ nhờ thứ tự tình cờ đó.
+If A does not compose B's completion, the caller has no basis to know B has finished. With asynchronous sources, A can return a result before B. With synchronous sources, B might run right away, yet the orchestration relationship is still not restored merely by that accidental ordering.
 
-## 2. Bối cảnh repository và mô hình ví dụ
+## 2. Repository Context and Example Model
 
-Một repository dùng abstraction của Spring Data Commons:
+A repository using Spring Data Commons abstractions:
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -72,7 +72,7 @@ public interface ProductRepository
 }
 ```
 
-Mô hình đơn giản cho các ví dụ cập nhật:
+A simple model for the update examples:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -85,9 +85,9 @@ public record Product(@Id String id, String name) {
 }
 ```
 
-Các ví dụ giả định sản phẩm đã tồn tại và được ánh xạ đúng theo store. Dự án thực tế cần cấu hình collection/table, driver, repository và transaction manager phù hợp; record này chưa trình bày đầy đủ mapping cho mọi kho dữ liệu.
+The examples assume the product already exists and is mapped properly for the store. A real project needs appropriate collection/table, driver, repository, and transaction manager configuration; this record does not show full mapping for every data store.
 
-Ta cũng dùng một cổng ứng dụng để ghi lịch sử:
+We also use an application port to record history:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -102,15 +102,15 @@ public interface RenameHistoryWriter {
 }
 ```
 
-`RenameHistoryWriter` là interface của ứng dụng, không phải API có sẵn của Spring Data. Implementation có thể dùng một reactive repository khác. Publisher trả về phải biểu diễn việc ghi thật, không tự subscribe rồi trả `Mono.empty()`.
+`RenameHistoryWriter` is an application interface, not a built-in Spring Data API. Its implementation may use another reactive repository. The returned publisher must represent the actual write rather than subscribing itself and returning `Mono.empty()`.
 
-Để đạt truy cập dữ liệu non-blocking, cần store module và driver reactive thực sự. Việc bọc một repository JPA blocking bằng `Mono` không tự biến nó thành repository reactive.
+To achieve non-blocking data access, a genuinely reactive store module and driver are required. Wrapping a blocking JPA repository in `Mono` does not turn it into a reactive repository.
 
-## 3. Vì sao `block()` trong đường reactive gây vấn đề?
+## 3. Why Does `block()` Inside a Reactive Path Cause Problems?
 
-### 3.1. Nó chuyển việc chờ thành chặn thread
+### 3.1. It Turns Waiting into Blocking a Thread
 
-Ví dụ cần tránh trong service reactive:
+An example to avoid in a reactive service:
 
 ```java
 public Mono<Product> rename(String id, String name) {
@@ -119,26 +119,26 @@ public Mono<Product> rename(String id, String name) {
 }
 ```
 
-Có nhiều vấn đề cùng lúc:
+Multiple issues occur at once:
 
-- `block()` tạo subscription để lấy kết quả đọc rồi chặn luồng gọi.
-- Một truy vấn hoàn tất rỗng có thể dẫn đến `current == null`.
-- Bước đọc bị tách khỏi pipeline ghi được trả về.
-- Caller không còn điều khiển cả hai bước như một chuỗi duy nhất.
+- `block()` creates a subscription to obtain the read result and blocks the calling thread.
+- An empty-completing query can result in `current == null`.
+- The read step is detached from the returned write pipeline.
+- The caller no longer controls both steps as a single chain.
 
-Trong ứng dụng WebFlux, các thread xử lý I/O cần phục vụ nhiều request. Blocking làm giảm khả năng phục vụ đồng thời. Một số thread được Reactor đánh dấu không cho blocking còn có thể khiến `block()` ném lỗi thay vì chờ như mong đợi.
+In WebFlux applications, I/O-handling threads must serve many requests. Blocking reduces concurrent capacity. Threads marked by Reactor as non-blocking may also cause `block()` to throw an exception rather than waiting as expected.
 
-Không mặc định rằng mọi thread hoặc mọi cấu hình đều có cùng cơ chế phát hiện. Thiết kế đúng không nên phụ thuộc việc môi trường có chặn hành vi này hay không.
+Do not assume every thread or configuration has the same detection mechanism. Sound design should not depend on whether the environment catches this behavior.
 
-### 3.2. `block()` không truyền quan hệ phụ thuộc qua kiểu trả về
+### 3.2. `block()` Does Not Propagate Dependencies Through Return Types
 
-Một phương thức trả `Mono<Product>` khiến caller kỳ vọng công việc nằm trong publisher đó. Nếu phần đọc đã bị thực hiện bằng `block()`, chữ ký không còn phản ánh toàn bộ đường thực thi.
+A method returning `Mono<Product>` leads callers to expect the work resides inside that publisher. If the read already executed via `block()`, the signature no longer reflects the entire execution path.
 
-Caller có thể tạo publisher nhưng một phần công việc đã xảy ra trước khi nó subscribe vào kết quả. Việc bỏ hoặc hủy publisher trả về không hoàn tác phần công việc đã làm trước đó.
+The caller can create the publisher yet part of the work already happened before subscribing to the result. Discarding or cancelling the returned publisher does not undo work already performed beforehand.
 
-Nếu `block()` được gọi bên trong một callback reactive, nó vẫn mở một subscription mới để chờ kết quả. Reactor Context của chuỗi hiện tại không tự trở thành context của subscription mới chỉ vì chúng chạy trên cùng thread.
+If `block()` is called inside a reactive callback, it still opens a new subscription to wait for the result. The current chain's Reactor Context does not automatically become the context of that new subscription merely because they run on the same thread.
 
-### 3.3. `block()` có thể làm thao tác bị lặp
+### 3.3. `block()` Can Cause Operations to Repeat
 
 ```java
 Mono<Product> lookup = products.findById(id);
@@ -147,9 +147,9 @@ Product inspected = lookup.block();
 return lookup;
 ```
 
-Với publisher lạnh thông thường, `block()` đã tạo một subscription. Khi framework tiếp tục subscribe vào `lookup` được trả về, truy vấn có thể được thực hiện thêm lần nữa.
+With typical cold publishers, `block()` already created one subscription. When the framework subsequently subscribes to the returned `lookup`, the query may execute a second time.
 
-Nếu chỉ cần quan sát giá trị, đặt quan sát trong chuỗi:
+If you only need to observe the value, place observation inside the chain:
 
 ```java
 return products.findById(id)
@@ -157,19 +157,19 @@ return products.findById(id)
                 log.debug("Loaded product {}", product.id()));
 ```
 
-`log` ở đây là logger của lớp. Callback chỉ quan sát; nó không được dùng để khởi chạy một thao tác repository khác rồi bỏ publisher của thao tác đó.
+`log` here is the class logger. The callback only observes; it must not be used to trigger another repository operation and discard that operation's publisher.
 
-### 3.4. Đẩy sang scheduler không tự sửa phạm vi điều phối
+### 3.4. Offloading to a Scheduler Does Not Fix Orchestration Scope
 
-Thêm `subscribeOn` vào một publisher đã được tạo sau khi mã blocking chạy không làm công việc trước đó trở nên lazy.
+Adding `subscribeOn` to a publisher created after blocking code already ran does not make the preceding work lazy.
 
-Ngay cả khi chuyển được thao tác blocking sang một thread phù hợp, vẫn cần xét subscription, lỗi và transaction của nó. Scheduler giải quyết nơi chạy; operator composition giải quyết quan hệ phụ thuộc.
+Even when a blocking operation is offloaded to an appropriate thread, its subscription, errors, and transaction still need consideration. Schedulers determine where execution occurs; operator composition determines dependency relationships.
 
-## 4. Vì sao `subscribe()` thủ công trong service dễ tách use case?
+## 4. Why Does Manual `subscribe()` Inside a Service Easily Split the Use Case?
 
-### 4.1. Subscription phụ không được publisher ngoài chờ
+### 4.1. Side Subscriptions Are Not Awaited by the Outer Publisher
 
-Ví dụ sai:
+An incorrect example:
 
 ```java
 public Mono<Product> rename(String id, String name) {
@@ -182,11 +182,11 @@ public Mono<Product> rename(String id, String name) {
 }
 ```
 
-Publisher ngoài phát `changed` mà không ghép completion của `save`. Nó có thể báo thành công trong lúc thao tác ghi chưa hoàn tất hoặc sẽ thất bại.
+The outer publisher emits `changed` without composing the completion of `save`. It can report success while the write operation has not yet finished or will fail.
 
-Việc `subscribe()` có thể thực hiện công việc ngay với một source đồng bộ không tạo ra một hợp đồng chờ đáng tin cậy cho driver bất đồng bộ. Phải diễn đạt dependency bằng pipeline.
+The fact that `subscribe()` might run immediately on a synchronous source does not provide a reliable waiting contract for asynchronous drivers. Dependencies must be expressed via the pipeline.
 
-### 4.2. Thêm error callback chỉ quan sát nhánh phụ
+### 4.2. Adding an Error Callback Only Observes the Detached Branch
 
 ```java
 products.save(changed).subscribe(
@@ -195,11 +195,11 @@ products.save(changed).subscribe(
 );
 ```
 
-Error callback giúp nhánh đó có nơi quan sát lỗi. Tuy nhiên, nó không tự chuyển lỗi về publisher của request đã phát thành công.
+The error callback gives that branch somewhere to observe errors. However, it does not propagate the error back to the request publisher that already emitted success.
 
-Nếu lưu là bước bắt buộc, logger không thay thế quan hệ phụ thuộc. Nếu lưu là công việc nền, cần có thành phần thực sự sở hữu vòng đời, chính sách retry và độ bền của công việc.
+If saving is a mandatory step, a logger does not replace the dependency relationship. If saving is background work, you need a component that genuinely owns its lifecycle, retry policy, and durability.
 
-### 4.3. Tự subscribe rồi trả cùng publisher có thể thực hiện hai lần
+### 4.3. Self-Subscribing and Returning the Same Publisher Can Execute Twice
 
 ```java
 public Mono<Product> save(Product product) {
@@ -209,11 +209,11 @@ public Mono<Product> save(Product product) {
 }
 ```
 
-Caller hoặc WebFlux có thể subscribe tiếp vào publisher trả về. Với source lạnh, có thể có hai lần ghi, tùy hợp đồng source và cách store xử lý entity.
+The caller or WebFlux may subscribe again to the returned publisher. With cold sources, two writes can occur, depending on the source contract and how the store handles the entity.
 
-Không mặc định `save` lặp lại là idempotent. ID, optimistic version, insert/update và callback của store đều có thể ảnh hưởng kết quả.
+Do not assume repeated `save` calls are idempotent. IDs, optimistic versions, insert/update semantics, and store callbacks can all affect the outcome.
 
-### 4.4. Bỏ publisher cũng là một cách làm mất dependency
+### 4.4. Discarding a Publisher Also Loses Dependencies
 
 ```java
 public Mono<Void> remove(String id) {
@@ -222,7 +222,7 @@ public Mono<Void> remove(String id) {
 }
 ```
 
-Không có subscription vào publisher xóa qua kết quả của phương thức này. Dạng phù hợp:
+There is no subscription to the delete publisher via this method's result. The proper form:
 
 ```java
 public Mono<Void> remove(String id) {
@@ -230,11 +230,11 @@ public Mono<Void> remove(String id) {
 }
 ```
 
-Service xây dựng và trả chuỗi công việc; caller ở biên hệ thống sử dụng chuỗi đó.
+The service builds and returns the work chain; the caller at the system boundary consumes that chain.
 
-## 5. Thay lời gọi tách nhánh bằng operator composition
+## 5. Replacing Detached Calls with Operator Composition
 
-### 5.1. Dùng `flatMap` cho một bước trả publisher
+### 5.1. Using `flatMap` for a Step Returning a Publisher
 
 ```java
 return products.findById(id)
@@ -244,20 +244,20 @@ return products.findById(id)
         .flatMap(current -> products.save(current.withName(name)));
 ```
 
-`NoSuchElementException` thuộc `java.util`; ứng dụng có thể chọn exception miền thích hợp hơn.
+`NoSuchElementException` belongs to `java.util`; the application may choose a more suitable domain exception.
 
-`flatMap` ghép publisher lưu vào đường thực thi. Caller chờ kết quả lưu và nhận lỗi của nó qua cùng publisher.
+`flatMap` composes the save publisher into the execution path. The caller awaits the save result and receives its errors through the same publisher.
 
-Nếu dùng `map`:
+If using `map`:
 
 ```java
 Mono<Mono<Product>> nested = products.findById(id)
         .map(current -> products.save(current.withName(name)));
 ```
 
-kết quả là một publisher lồng bên trong publisher. `map` không tự subscribe publisher bên trong để hoàn tất thao tác lưu.
+the result is a publisher nested inside a publisher. `map` does not subscribe to the inner publisher to complete the save operation.
 
-### 5.2. Chờ lịch sử rồi mới trả kết quả đã lưu
+### 5.2. Awaiting History Before Returning the Saved Result
 
 ```java
 return products.findById(id)
@@ -275,36 +275,36 @@ return products.findById(id)
         );
 ```
 
-`history` là `RenameHistoryWriter` đã giới thiệu ở trên. Vì nó trả `Mono<Void>`, dùng `thenReturn(saved)` để chờ completion thành công rồi giữ lại sản phẩm đã lưu làm kết quả.
+`history` is the `RenameHistoryWriter` introduced above. Because it returns `Mono<Void>`, `thenReturn(saved)` is used to wait for successful completion and retain the saved product as the result.
 
-Các tính chất của chuỗi này:
+Properties of this chain:
 
-1. Không tìm thấy sản phẩm thì dừng bằng lỗi đã khai báo.
-2. Lưu thất bại thì không đi tiếp theo nhánh thành công để ghi lịch sử.
-3. Ghi lịch sử thất bại thì kết quả cuối cũng báo lỗi.
-4. Chỉ phát kết quả thành công sau khi các bước được ghép đã hoàn tất theo hợp đồng source.
-5. Giá trị trả về là entity mà `save` phát ra, thay vì mặc định dùng lại object ban đầu.
+1. If the product is not found, it stops with the declared error.
+2. If saving fails, it does not proceed along the success branch to record history.
+3. If recording history fails, the final result also signals an error.
+4. Success is emitted only after all composed steps complete per source contracts.
+5. The returned value is the entity emitted by `save`, rather than assuming reuse of the original object.
 
-Điểm cuối quan trọng với store có thể trả một instance mới hoặc cập nhật metadata như ID/version.
+The last point matters for stores that may return a new instance or update metadata such as ID/version.
 
-**Chuỗi tuần tự chưa tự tạo tính nguyên tử.** Nếu lưu sản phẩm thành công rồi ghi lịch sử thất bại ngoài transaction chung, dữ liệu sản phẩm có thể đã thay đổi. Cần thêm ranh giới giao dịch khi yêu cầu nghiệp vụ đòi hỏi nguyên tử.
+**A sequential chain does not by itself create atomicity.** If saving the product succeeds and recording history fails outside a shared transaction, product data may already have changed. Add a transaction boundary when business rules require atomicity.
 
-### 5.3. Chọn operator theo loại dependency
+### 5.3. Choosing Operators by Dependency Type
 
-| Nhu cầu | Operator thường phù hợp |
+| Need | Typically Suitable Operator |
 | --- | --- |
-| Chuyển một giá trị bằng hàm đồng bộ | `map` |
-| Từ một giá trị gọi thao tác trả `Mono`/`Flux` | `flatMap` và các biến thể tương ứng |
-| Bỏ kết quả bước đầu, chờ completion rồi chạy bước sau | `then` |
-| Chờ một thao tác completion rồi trả một giá trị đã có | `thenReturn` |
-| Chờ một publisher phụ nhưng giữ phần tử nguồn | `delayUntil` trong trường hợp phù hợp |
-| Xử lý các phần tử Flux lần lượt | `concatMap` |
-| Chờ nhiều thao tác độc lập hoàn tất, không cần giá trị | `Mono.when` |
-| Kết hợp giá trị từ các source có phát phần tử | `zip` khi phù hợp với cardinality |
+| Transform a value with a synchronous function | `map` |
+| Call an operation returning `Mono`/`Flux` from a value | `flatMap` and its variants |
+| Discard first step's result, await completion, then run next step | `then` |
+| Await an operation's completion and return an already-available value | `thenReturn` |
+| Await an auxiliary publisher while keeping the source element | `delayUntil` where appropriate |
+| Process `Flux` elements sequentially | `concatMap` |
+| Await multiple independent operations with no values needed | `Mono.when` |
+| Combine values from sources that emit elements | `zip` when cardinality fits |
 
-Đừng dùng `zip` như một cách chung để chờ nhiều `Mono<Void>`. Source hoàn tất rỗng không cung cấp giá trị tạo tuple; có thể khiến tổ hợp kết thúc sớm hoặc hủy những source khác.
+Do not use `zip` as a general way to await multiple `Mono<Void>` operations. Sources completing empty provide no values to build a tuple; this can cause the combinator to terminate early or cancel other sources.
 
-Với hai thao tác độc lập chỉ cần completion:
+For two independent operations requiring only completion:
 
 ```java
 return Mono.when(
@@ -313,34 +313,34 @@ return Mono.when(
 );
 ```
 
-Nếu cần thứ tự:
+If ordering is required:
 
 ```java
 return products.deleteById(firstId)
         .then(products.deleteById(secondId));
 ```
 
-Các ví dụ không khẳng định mọi connection hoặc transaction đều hỗ trợ nhiều lệnh đồng thời. Khi có ràng buộc dùng chung tài nguyên giao dịch, phải xét store và driver trước khi chọn chạy song song.
+These examples do not claim every connection or transaction supports concurrent statements. When sharing transactional resources, evaluate the store and driver before choosing parallel execution.
 
-### 5.4. Operator quan sát không chờ tác vụ reactive do callback tạo ra
+### 5.4. Observation Operators Do Not Await Callback-Created Reactive Tasks
 
-`doOnNext`, `doOnError` và `doFinally` hữu ích cho log, metric hoặc quan sát đồng bộ nhỏ. Chúng không tự ghép publisher trả về từ một thao tác repository trong callback.
+`doOnNext`, `doOnError`, and `doFinally` are useful for logging, metrics, or small synchronous observations. They do not automatically compose a publisher returned by a repository operation inside the callback.
 
-Ví dụ cần tránh:
+An example to avoid:
 
 ```java
 .doFinally(signal -> history.recordRename(id, oldName, newName).subscribe())
 ```
 
-Ngoài việc tách subscription, callback cuối còn có thể chạy khi chuỗi lỗi hoặc bị hủy. Nó không tương đương một bước ghi lịch sử thành công nằm trong use case.
+Beyond detaching the subscription, the final callback can also run when the chain errors or is cancelled. It is not equivalent to a successful history-recording step inside the use case.
 
-Nếu việc ghi là bắt buộc, đặt nó trong nhánh nghiệp vụ được ghép và xác định rõ điều kiện chạy. Với tài nguyên tùy biến cần giải phóng bất đồng bộ, dùng cơ chế quản lý tài nguyên phù hợp; không tự phát sinh subscription dọn dẹp mà không có người sở hữu.
+If recording is mandatory, place it in the composed business branch with explicit execution conditions. For custom resources requiring asynchronous release, use an appropriate resource management mechanism; do not spawn unowned cleanup subscriptions.
 
-## 6. Giữ các thao tác trong transaction reactive
+## 6. Keeping Operations Inside a Reactive Transaction
 
-### 6.1. Một service hoàn chỉnh về luồng điều phối
+### 6.1. A Complete Service for Orchestration Flow
 
-Ví dụ sau dùng `TransactionalOperator` để bao quanh việc cập nhật và ghi lịch sử:
+The following example uses `TransactionalOperator` to wrap both the update and history recording:
 
 ```java
 import java.util.NoSuchElementException;
@@ -397,138 +397,138 @@ public class RenameProductService {
 }
 ```
 
-`Mono.defer` đưa phần kiểm tra và tạo source trong ví dụ vào giai đoạn thực thi theo subscription. Nó không tự đổi thread và không làm một implementation blocking của `history` trở nên non-blocking.
+`Mono.defer` moves validation and source creation in the example to subscription-time execution. It does not switch threads itself and does not make a blocking `history` implementation non-blocking.
 
-Điều kiện để kỳ vọng hai thao tác ghi nguyên tử:
+Conditions required to expect two atomic writes:
 
-- Có `ReactiveTransactionManager` phù hợp và operator được cấu hình từ manager đó.
-- Repository sản phẩm và implementation lịch sử sử dụng tài nguyên có thể cùng tham gia transaction.
-- Implementation lịch sử trả publisher của thao tác thật và giữ context trong chuỗi.
-- Không có một lời gọi tự subscribe tách thao tác ghi ra ngoài ranh giới.
-- Store và cấu hình thực tế hỗ trợ phạm vi transaction được yêu cầu.
+- A matching `ReactiveTransactionManager` exists and the operator is configured from that manager.
+- The product repository and history implementation use resources capable of participating in the same transaction.
+- The history implementation returns the publisher of the real operation and preserves context in the chain.
+- No manual subscribe call detaches the write outside the boundary.
+- The actual store and configuration support the requested transaction scope.
 
-Nếu lịch sử được gửi qua HTTP tới một hệ thống khác, transaction của cơ sở dữ liệu sản phẩm không tự rollback được hệ thống đó. Khi cần phối hợp nhiều tài nguyên, phải chọn thiết kế tích hợp thích hợp.
+If history is sent over HTTP to another system, the product database transaction cannot automatically roll back that system. When coordinating multiple resources, choose an appropriate integration design.
 
-### 6.2. Có thể dùng khai báo transaction, nhưng vẫn phải giữ chuỗi
+### 6.2. Declarative Transactions Can Be Used, but the Chain Must Still Be Preserved
 
-Một phương án khác là khai báo `@Transactional` trên phương thức service trả publisher, với reactive transaction manager và hạ tầng proxy tương thích.
+Another option is declaring `@Transactional` on the publisher-returning service method, with a compatible reactive transaction manager and proxy infrastructure.
 
-Dù chọn khai báo hay `TransactionalOperator`, nguyên tắc không đổi: công việc cần tham gia giao dịch phải là một phần của pipeline được quản lý.
+Whether choosing declarative annotations or `TransactionalOperator`, the principle stays the same: work participating in the transaction must be part of the managed pipeline.
 
-Không thêm annotation rồi tiếp tục tự `subscribe()` trong thân use case và xem đó là bằng chứng transaction đã bao trùm mọi nhánh. Khi có nhiều manager, phải chọn rõ manager của tài nguyên liên quan.
+Do not add the annotation and still call `subscribe()` manually in the use-case body assuming the transaction covers every branch. When multiple managers exist, explicitly select the manager for the relevant resource.
 
-### 6.3. Ghép đúng là điều kiện cần, không thay thế kiểm soát concurrency
+### 6.3. Proper Composition Is Necessary, Not a Replacement for Concurrency Control
 
-Pipeline tuần tự không ngăn hai request cùng đọc một tên cũ rồi cùng cập nhật. Nếu miền cần phát hiện xung đột, có thể cần optimistic locking, version hoặc một thao tác cập nhật có điều kiện theo store.
+A sequential pipeline does not prevent two requests from reading the same old name and both updating. If the domain needs conflict detection, optimistic locking, versioning, or conditional updates supported by the store may be required.
 
-Tương tự, một `onNext` từ `save` bên trong transaction chưa chứng minh transaction ngoài đã commit. Không gửi một tác động ngoài không thể thu hồi chỉ dựa vào callback đó.
+Similarly, an `onNext` from `save` inside a transaction does not prove the outer transaction has committed. Do not trigger irreversible external side effects solely from that callback.
 
-## 7. Giữ lỗi trong cùng hợp đồng kết quả
+## 7. Keeping Errors Within the Same Result Contract
 
-### 7.1. Quan sát lỗi khác với phục hồi lỗi
+### 7.1. Observing Errors Differs from Recovering from Errors
 
 ```java
 return service.rename(id, name)
         .doOnError(error -> log.warn("Rename failed for {}", id, error));
 ```
 
-`doOnError` quan sát nhưng không tự thay lỗi thành thành công. Caller vẫn nhận tín hiệu lỗi.
+`doOnError` observes without turning the error into success. The caller still receives the error signal.
 
-Ngược lại:
+Conversely:
 
 ```java
 history.recordRename(id, oldName, newName)
         .onErrorResume(error -> Mono.empty())
 ```
 
-đã thay lỗi thành completion thành công. Nếu dùng đoạn này trong bước lịch sử bắt buộc, publisher ngoài có thể báo thành công dù chưa ghi lịch sử.
+replaces the error with successful completion. If used in a mandatory history step, the outer publisher may report success even though history was not recorded.
 
-Với transaction, việc nuốt lỗi trước ranh giới quản lý có thể khiến hạ tầng không nhìn thấy lỗi đó và cho phép commit phần công việc khác, nếu tài nguyên chưa bị đánh dấu rollback. Không dùng `onErrorResume` như một cách chung để loại bỏ mọi lỗi.
+With transactions, swallowing errors before the managed boundary can prevent the infrastructure from seeing the failure and allow other work to commit, if the resource was not already marked for rollback. Do not use `onErrorResume` as a blanket way to suppress all errors.
 
-### 7.2. Recovery phải là một quyết định nghiệp vụ
+### 7.2. Recovery Must Be a Business Decision
 
-Nếu không tìm thấy dữ liệu có nghĩa là trả rỗng hoặc tạo mới, hãy biểu diễn nhánh đó tường minh. Nếu lịch sử chỉ là quan sát tùy chọn, cần công bố rõ chính sách khi thất bại.
+If missing data means returning empty or creating anew, express that branch explicitly. If history is only an optional observation, explicitly state the failure policy.
 
-Không trả lại một object có vẻ hợp lệ chỉ để response không lỗi khi thao tác lưu bắt buộc đã thất bại. Điều đó làm mất liên hệ giữa kết quả API và trạng thái bền vững.
+Do not return a seemingly valid object just so the response avoids an error when a mandatory save failed. Doing so breaks the link between the API outcome and durable state.
 
-Exception của service cũng cần được ánh xạ sang HTTP response bằng cơ chế của ứng dụng. Một `NoSuchElementException` không tự trở thành HTTP 404 chỉ nhờ nằm trong `Mono`.
+Service exceptions must also be mapped to HTTP responses via the application's web mechanism. A `NoSuchElementException` does not automatically become HTTP 404 merely by sitting inside a `Mono`.
 
-### 7.3. Retry phải bao quanh đúng phần công việc
+### 7.3. Retry Must Enclose the Right Portion of Work
 
-`retry` tạo subscription mới vào phần upstream của nó. Nếu phần đó chứa thao tác ghi, nó có thể được thực hiện lại.
+`retry` creates a new subscription to its upstream portion. If that portion contains write operations, they may run again.
 
-Trước khi retry, cần biết:
+Before retrying, know:
 
-- Lỗi là tạm thời hay lỗi nghiệp vụ không nên thử lại.
-- Lần trước có thể đã ghi thành công một phần hoặc toàn bộ không.
-- Ranh giới transaction nào được bắt đầu hoặc tham gia cho mỗi lần thử.
-- Có cần tải lại entity và version không.
-- Có command ID hoặc cơ chế idempotency phù hợp không.
+- Whether the error is transient or a business error that should not be retried.
+- Whether the previous attempt may have partially or fully written.
+- Which transaction boundary is started or joined per attempt.
+- Whether the entity and version need to be reloaded.
+- Whether a command ID or suitable idempotency mechanism exists.
 
-Việc giữ mọi thao tác trong một pipeline giúp nhìn rõ phạm vi retry. Nó không tự biến mọi lần ghi thành an toàn khi lặp.
+Keeping all operations in one pipeline makes retry scope visible. It does not automatically make all writes safe to repeat.
 
-## 8. Context và cancellation đi cùng quan hệ phụ thuộc
+## 8. Context and Cancellation Follow Dependency Relationships
 
-### 8.1. Context gắn với subscriber, không chỉ với thread
+### 8.1. Context Belongs to the Subscriber, Not Just the Thread
 
-Reactor Context có thể mang transaction context, correlation ID hoặc metadata do ứng dụng cung cấp. Khi ghép các publisher bằng operator đúng hợp đồng, context được truyền theo đường subscription.
+Reactor Context can carry transaction context, correlation IDs, or application-supplied metadata. When publishers are composed with operators honoring the contract, context flows along the subscription path.
 
-Một lời gọi `subscribe()` mới trong callback không mặc nhiên sao chép Reactor Context của chuỗi ngoài. Vì vậy, một thao tác có thể mất metadata hoặc không tham gia transaction như dự kiến ngay cả khi log cho thấy cùng tên thread.
+A new `subscribe()` call inside a callback does not automatically copy the outer chain's Reactor Context. Thus, an operation can lose metadata or fail to join a transaction as expected even when logs show the same thread name.
 
-`ThreadLocal` và Reactor Context là hai cơ chế khác nhau. Nếu ứng dụng có công cụ context propagation bổ sung, cần biết chính xác nó truyền những gì; không mặc định mọi metadata đều được phục hồi.
+`ThreadLocal` and Reactor Context are two distinct mechanisms. If the application uses additional context propagation tooling, know precisely what it propagates; do not assume all metadata is automatically restored.
 
-Khi cần đọc metadata theo subscriber, có thể dùng `deferContextual` và cơ chế context được ứng dụng thiết kế. Tenant hoặc principal vẫn phải đến từ một nguồn đã xác thực; context không thay thế kiểm tra quyền.
+When reading per-subscriber metadata is required, use `deferContextual` and an application-designed context mechanism. Tenant or principal must still come from an authenticated source; context does not replace authorization checks.
 
-### 8.2. Hủy chuỗi ngoài không tự quản lý nhánh đã tách
+### 8.2. Cancelling the Outer Chain Does Not Manage Detached Branches
 
-Nếu HTTP client ngắt kết nối, framework có thể hủy subscription của response. Các upstream được ghép có cơ hội nhận cancellation theo hợp đồng của chúng.
+If an HTTP client disconnects, the framework can cancel the response subscription. Composed upstreams get the opportunity to receive cancellation per their contracts.
 
-Một nhánh tự subscribe có `Disposable` và vòng đời riêng. Chuỗi ngoài không tự giữ handle đó để hủy nó. Công việc phụ có thể tiếp tục chạy sau khi request đã kết thúc.
+A self-subscribed branch has its own `Disposable` and lifecycle. The outer chain does not hold that handle to cancel it. Secondary work can continue running after the request has already ended.
 
-Ngược lại, ngay cả khi ghép đúng, cancellation không chứng minh một lệnh ghi chưa từng tới server hoặc chưa commit. Hạ tầng transaction và driver xử lý theo khả năng thực tế; không coi hủy subscription là cơ chế hoàn tác phổ quát.
+Conversely, even when composed properly, cancellation does not prove a write command never reached the server or never committed. Transaction and driver infrastructure handle it according to actual capabilities; do not treat subscription cancellation as a universal undo mechanism.
 
-### 8.3. Timeout không chứng minh thao tác chưa xảy ra
+### 8.3. Timeout Does Not Prove the Operation Never Happened
 
-Một operator timeout có thể báo lỗi và hủy upstream. Tại thời điểm đó, thao tác ngoài có thể đã chạy hoặc phản hồi đang trên đường về.
+A timeout operator can signal an error and cancel upstream. At that moment, the external operation may already have executed or the response may be in flight.
 
-Nếu caller gọi lại command vì timeout, có thể tạo hiệu ứng lặp. Giữ một pipeline giúp truyền tín hiệu rõ ràng, còn khả năng chống lặp vẫn cần một hợp đồng idempotency và chiến lược dữ liệu thích hợp.
+If a caller re-issues a command due to timeout, duplicate effects may occur. Keeping a single pipeline transmits signals clearly, while duplicate protection still requires an idempotency contract and appropriate data strategy.
 
-## 9. Công việc tùy chọn không nên trở thành fire-and-forget vô chủ
+## 9. Optional Work Should Not Become Unowned Fire-and-Forget
 
-Đôi khi yêu cầu là response không cần chờ một việc phụ, chẳng hạn gửi thông báo. Điều đó không có nghĩa lời giải mặc định là gọi `subscribe()` trong service rồi bỏ handle.
+Sometimes the requirement is that a response need not wait for secondary work, such as sending a notification. That does not mean the default solution is calling `subscribe()` in the service and dropping the handle.
 
-Cần phân biệt ba chính sách:
+Distinguish three policies:
 
-| Chính sách | Cách thể hiện |
+| Policy | How to Express It |
 | --- | --- |
-| Bước bắt buộc hoàn tất trước khi trả kết quả | Ghép vào pipeline và truyền lỗi theo hợp đồng |
-| Bước có thể thất bại mà use case vẫn thành công | Khai báo recovery rõ ràng, có quan sát lỗi phù hợp |
-| Bước phải được làm về sau, không cần chờ ngay | Giao cho thành phần quản lý công việc nền và độ bền cần thiết |
+| Step must finish before returning result | Compose into pipeline and propagate errors per contract |
+| Step may fail while use case still succeeds | Declare explicit recovery with appropriate error observability |
+| Step must happen later without blocking response | Hand off to a background job manager with required durability |
 
-Nếu thông báo bắt buộc cuối cùng phải được gửi, có thể ghi một bản ghi công việc hoặc outbox trong transaction được hỗ trợ cùng dữ liệu chính. Worker đọc công việc bền vững và thực hiện retry theo chính sách.
+If the notification must eventually be sent, you can persist a job or outbox record in a supported transaction alongside the main data. A worker reads durable jobs and retries per policy.
 
 ```text
 Use case:
-    Cập nhật sản phẩm
-    Ghi ý định gửi thông báo
-    Commit trong cùng transaction có hiệu lực
+    Update product
+    Record notification intent
+    Commit in the same valid transaction
                     |
                     v
-Worker có vòng đời riêng:
-    Đọc công việc pending
-    Gửi thông báo
-    Ghi tiến độ, retry và theo dõi bản trùng
+Worker with its own lifecycle:
+    Read pending job
+    Send notification
+    Record progress, retries, and duplicate tracking
 ```
 
-Đây là một ranh giới điều phối mới được thiết kế tường minh. Nó khác với một subscription bị bỏ quên trong request.
+This is a newly designed, explicit orchestration boundary. It differs from an abandoned subscription inside a request.
 
-Nếu chỉ là metric có thể mất, một cơ chế quan sát nhẹ có thể đủ. Không làm một quy trình nghiệp vụ quan trọng phụ thuộc vào side effect quan sát mà không có hợp đồng thất bại.
+If it is only a droppable metric, a lightweight observation mechanism may suffice. Never make a critical business process depend on observation side effects with no failure contract.
 
-## 10. Subscription và blocking hợp lệ ở đâu?
+## 10. Where Are Subscription and Blocking Valid?
 
-### 10.1. WebFlux thường là chủ sở hữu ở biên HTTP
+### 10.1. WebFlux Is Typically the Owner at the HTTP Boundary
 
-Controller có thể trả thẳng kết quả service:
+A controller can directly return the service result:
 
 ```java
 @PatchMapping("/products/{id}/name")
@@ -543,40 +543,40 @@ public record RenameRequest(String name) {
 }
 ```
 
-Các annotation thuộc Spring Web; ví dụ giả định controller được cấu hình trong WebFlux. Framework sử dụng publisher trả về để xử lý response, lỗi và cancellation.
+Annotations belong to Spring Web; the example assumes the controller is configured in WebFlux. The framework consumes the returned publisher to handle responses, errors, and cancellation.
 
-Không thêm `subscribe()` vào controller chỉ để khởi chạy công việc. Cũng không cần `block()` để đổi kết quả sang một object rồi lại bọc bằng `Mono.just`.
+Do not add `subscribe()` to a controller just to kick off work. Nor call `block()` to convert the result into an object and re-wrap it with `Mono.just`.
 
-### 10.2. Một ứng dụng standalone có thể sở hữu subscription tường minh
+### 10.2. A Standalone Application Can Own Subscriptions Explicitly
 
-Một entry point chạy batch, consumer hoặc thành phần nền được thiết kế riêng có thể cần gọi `subscribe()`. Khi đó, thành phần này phải sở hữu:
+An entry point running batches, consumers, or a purposefully designed background component may need to call `subscribe()`. In that case, this component must own:
 
-- Handle hoặc cơ chế quản lý vòng đời công việc.
-- Xử lý lỗi thay vì để lỗi biến mất khỏi quan sát.
-- Chính sách kết thúc ứng dụng, chờ hoàn tất hoặc hủy có chủ đích.
-- Giới hạn concurrency và tài nguyên.
-- Retry, idempotency và độ bền theo yêu cầu.
+- The handle or job lifecycle management mechanism.
+- Error handling rather than letting errors vanish from observation.
+- Application shutdown policy: awaiting completion or intentional cancellation.
+- Concurrency and resource limits.
+- Retries, idempotency, and durability per requirements.
 
-Việc dispose subscription có nghĩa yêu cầu hủy, không phải bằng chứng mọi thao tác ghi đã được hoàn tác. Nếu worker cần phục hồi sau khi tiến trình dừng, phải có trạng thái bền vững ngoài handle trong bộ nhớ.
+Disposing a subscription means requesting cancellation, not proof that all write operations were undone. If a worker needs recovery after a process stops, durable state beyond an in-memory handle is required.
 
-Quy tắc thực hành là **mỗi công việc phải có chủ sở hữu subscription rõ ràng**, không phải cấm tuyệt đối việc sử dụng API `subscribe()`.
+The practical rule is that **every task must have an explicit subscription owner**, not an absolute ban on calling the `subscribe()` API.
 
-### 10.3. Cầu nối sang mã imperative cần nằm ở ranh giới được thiết kế
+### 10.3. Bridges to Imperative Code Belong at a Designed Boundary
 
-Một chương trình dòng lệnh imperative có thể chủ động chờ kết quả ở entry point:
+An imperative command-line program can intentionally wait for a result at its entry point:
 
 ```java
 Product result = service.rename(id, name)
         .block(Duration.ofSeconds(10));
 ```
 
-`Duration` thuộc `java.time`. Ví dụ chỉ phù hợp khi entry point được phép chặn và không chạy trên event loop hoặc thread cấm blocking.
+`Duration` belongs to `java.time`. This example is only appropriate when the entry point is permitted to block and is not running on an event loop or a thread where blocking is disallowed.
 
-Không đưa cầu nối này vào giữa một service đã cam kết trả pipeline reactive. Timeout của `block` cũng không chứng minh thao tác ghi chưa xảy ra, nên chính sách gọi lại vẫn cần được thiết kế.
+Do not put this bridge in the middle of a service already committed to returning a reactive pipeline. A `block` timeout also does not prove the write operation did not occur, so re-invocation policies still need design.
 
-### 10.4. Adapter cho API blocking cũ khác với block một repository reactive
+### 10.4. Adapting Legacy Blocking APIs Differs from Blocking a Reactive Repository
 
-Nếu cần gọi một client blocking không thể thay ngay, có thể tạo một adapter lazy:
+If you must call a blocking client that cannot be replaced immediately, you can build a lazy adapter:
 
 ```java
 Mono<LegacyResult> result = Mono.fromCallable(() ->
@@ -584,29 +584,29 @@ Mono<LegacyResult> result = Mono.fromCallable(() ->
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`LegacyResult` và `legacyClient` là kiểu/thành phần của hệ thống cũ. Adapter hoãn callable sang giai đoạn thực thi và bố trí nó trên scheduler phù hợp với công việc blocking trong ví dụ.
+`LegacyResult` and `legacyClient` are legacy system types/components. The adapter defers the callable to execution time and schedules it on a scheduler suitable for blocking work in the example.
 
-Điều này không biến client thành non-blocking và không tự tạo transaction chung với reactive repository. Cần giới hạn tài nguyên và xử lý overload theo thiết kế của ứng dụng.
+This does not turn the client non-blocking and does not create a shared transaction with a reactive repository. Resource limits and overload handling must still follow application design.
 
-Tránh dạng:
+Avoid this form:
 
 ```java
 Mono.just(legacyClient.lookup(id))
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Ở dạng này, Java đã gọi `lookup` để tính đối số trước khi `Mono.just` được tạo; scheduler phía sau không di chuyển công việc đã chạy.
+In this form, Java already called `lookup` to evaluate the argument before `Mono.just` was created; the trailing scheduler cannot relocate work that already ran.
 
-## 11. Xử lý nhiều phần tử mà vẫn giữ phạm vi điều phối
+## 11. Processing Multiple Elements While Preserving Orchestration Scope
 
-Giả sử có một `Flux<RenameRequestItem>` mô tả các yêu cầu đổi tên. Thay vì subscribe riêng trong một vòng lặp:
+Suppose a `Flux<RenameRequestItem>` describes rename requests. Instead of subscribing separately inside a loop:
 
 ```java
 requests.subscribe(request ->
         service.rename(request.id(), request.name()).subscribe());
 ```
 
-hãy trả một pipeline bao trùm batch:
+return a pipeline enclosing the batch:
 
 ```java
 return requests
@@ -615,9 +615,9 @@ return requests
         .then();
 ```
 
-`RenameRequestItem` là kiểu yêu cầu của ứng dụng có các accessor `id()` và `name()`. `concatMap` giữ thứ tự thực thi theo phần tử nguồn và chờ bước trước hoàn tất trước khi subscribe bước sau.
+`RenameRequestItem` is an application request type with `id()` and `name()` accessors. `concatMap` preserves execution order per source element and waits for the previous step to finish before subscribing to the next.
 
-Nếu các yêu cầu độc lập và được phép chạy đồng thời, có thể cân nhắc:
+If requests are independent and allowed to run concurrently, you may consider:
 
 ```java
 return requests
@@ -626,25 +626,25 @@ return requests
         .then();
 ```
 
-Giá trị `4` là ví dụ giới hạn số publisher bên trong đang được xử lý đồng thời tại operator này. Nó không phải cấu hình tối ưu chung cho mọi connection pool hoặc store, cũng không tự tạo giới hạn tốc độ toàn hệ thống.
+The value `4` is an example concurrency cap on inner publishers active at this operator. It is not a universal optimal setting for all connection pools or stores, nor does it create a system-wide rate limit.
 
-Cần quyết định trước:
+Decide upfront:
 
-- Một phần tử lỗi có làm batch dừng không?
-- Các phần tử trước đó đã commit có được giữ lại không?
-- Có cần kết quả theo từng phần tử để retry chọn lọc không?
-- Có được xử lý đồng thời hai yêu cầu của cùng một sản phẩm không?
-- Transaction bao quanh từng use case hay toàn batch?
+- Does one failing element halt the batch?
+- Are previously committed elements retained?
+- Are per-item results needed for selective retries?
+- Can two requests for the same product run concurrently?
+- Does the transaction enclose each use case or the entire batch?
 
-Giữ một pipeline không có nghĩa toàn bộ batch tự trở thành một transaction. Không mở một transaction dùng chung rồi mặc định mọi driver hỗ trợ nhiều câu lệnh đồng thời trên cùng tài nguyên.
+Keeping a single pipeline does not mean the whole batch automatically becomes one transaction. Never open one shared transaction and assume every driver supports concurrent commands on the same resource.
 
-## 12. Kiểm chứng hành vi điều phối
+## 12. Verifying Orchestration Behavior
 
-Các tình huống dưới đây dành cho dự án thực hành. Chúng cần cấu hình repository, dữ liệu fixture và transaction manager thực tế; tài liệu này không khẳng định các ví dụ đã được chạy.
+The scenarios below are meant for practice projects. They require real repository, fixture data, and transaction manager configuration; this document does not claim the examples were executed.
 
-### 12.1. Kiểm tra lỗi của bước bắt buộc truyền về caller
+### 12.1. Verifying Mandatory Step Errors Propagate to the Caller
 
-Giả sử fixture có sản phẩm `p-01` với tên `Bàn phím`, và transaction manager quản lý đúng repository sản phẩm. Có thể thay writer lịch sử bằng một implementation báo lỗi để kiểm tra đường thất bại:
+Suppose the fixture contains product `p-01` named `Keyboard`, and the transaction manager manages the product repository properly. You can replace the history writer with a failing implementation to test the failure path:
 
 ```java
 RenameHistoryWriter failingHistory = (id, before, after) ->
@@ -654,77 +654,77 @@ RenameProductService testedService = new RenameProductService(
         products, failingHistory, transactions
 );
 
-StepVerifier.create(testedService.rename("p-01", "Bàn phím cơ"))
+StepVerifier.create(testedService.rename("p-01", "Mechanical keyboard"))
         .expectErrorMessage("History unavailable")
         .verify(Duration.ofSeconds(5));
 ```
 
-Ví dụ dùng `reactor.test.StepVerifier` và `java.time.Duration`. Service được tạo trực tiếp trong bài kiểm tra này vì ranh giới giao dịch nằm ở operator được truyền vào, không dựa vào một annotation proxy trên instance vừa tạo.
+The example uses `reactor.test.StepVerifier` and `java.time.Duration`. The service is instantiated directly in this test because the transaction boundary lives in the injected operator rather than relying on an annotation proxy on the newly created instance.
 
-Sau khi lỗi và rollback được xử lý, đọc lại bằng một lượt truy cập độc lập để kiểm tra trạng thái bền vững:
+After the error and rollback are handled, read back in an independent access pass to verify durable state:
 
 ```java
 StepVerifier.create(products.findById("p-01"))
-        .expectNextMatches(product -> "Bàn phím".equals(product.name()))
+        .expectNextMatches(product -> "Keyboard".equals(product.name()))
         .expectComplete()
         .verify(Duration.ofSeconds(5));
 ```
 
-Kết quả mong đợi này phụ thuộc transaction thật bao quanh cập nhật. Chỉ nhìn thấy exception chưa đủ chứng minh dữ liệu đã rollback; cần xác minh trạng thái lưu trữ.
+This expected outcome depends on a real transaction enclosing the update. Merely seeing the exception is insufficient to prove data rolled back; storage state must be verified.
 
-Nếu bài kiểm tra có transaction ngoài hoặc context khác bao quanh, phải bảo đảm ranh giới cần quan sát đã thực sự hoàn tất. Không để cơ chế rollback của test che giấu một lỗi điều phối trong use case.
+If the test itself has an outer transaction or wrapping context, ensure the boundary being observed has actually completed. Do not let a test's own rollback mechanism hide an orchestration bug in the use case.
 
-### 12.2. Ma trận kiểm chứng
+### 12.2. Verification Matrix
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Tạo publisher nhưng chưa subscribe | Chưa thực thi phần công việc lazy được mô tả trong source |
-| Cả lưu sản phẩm và lịch sử thành công | Caller chỉ nhận kết quả sau các bước bắt buộc |
-| Không tìm thấy sản phẩm | Không ghi dữ liệu và trả lỗi/nhánh rỗng theo chính sách |
-| Thao tác lưu thất bại | Không ghi lịch sử theo nhánh thành công |
-| Ghi lịch sử thất bại | Caller nhận lỗi; trạng thái lưu trữ phản ánh ranh giới transaction đã thiết kế |
-| Caller hủy request | Các upstream được ghép nhận cancellation theo hợp đồng; không có nhánh phụ vô chủ |
-| Retry sau lỗi | Biết rõ bước nào được gọi lại và kiểm soát hiệu ứng trùng |
-| Có nhiều subscriber | Không mặc định một biến publisher chỉ thực thi một lần |
-| Chạy batch với lỗi giữa chừng | Quan sát phần đã commit và chính sách đối với phần còn lại |
+| Create publisher without subscribing | Lazy work described in the source has not executed yet |
+| Both product save and history succeed | Caller receives result only after mandatory steps finish |
+| Product not found | No data written; error or empty branch returned per policy |
+| Save operation fails | History is not recorded along the success branch |
+| History write fails | Caller receives error; storage state reflects designed transaction boundary |
+| Caller cancels request | Composed upstreams receive cancellation per contract; no orphaned side branch |
+| Retry after error | Clear which steps re-execute and duplicate effects are controlled |
+| Multiple subscribers | Do not assume a publisher variable executes only once |
+| Batch run with mid-stream failure | Observe committed portions and policy for remaining items |
 
-Một bộ đếm `doOnSubscribe` đo subscription đi qua vị trí đặt operator. Nó không tự chứng minh số câu lệnh mạng, số bản ghi thay đổi hoặc số transaction commit. Khi cần đo I/O, kết hợp với quan sát driver/store thích hợp.
+A `doOnSubscribe` counter measures subscriptions passing that operator position. It does not by itself prove network round-trips, modified record counts, or committed transactions. When measuring I/O, combine with appropriate driver/store observation.
 
-## 13. Chẩn đoán và hướng sửa
+## 13. Diagnosing and Fixing
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng sửa |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| API báo thành công nhưng dữ liệu chưa được lưu | Tự subscribe thao tác ghi rồi trả kết quả khác | Trả publisher ghi hoặc ghép bằng flatMap/then |
-| Chỉ thấy lỗi trong log, caller vẫn thành công | Error nằm ở subscription phụ | Đưa bước bắt buộc vào pipeline trả về |
-| Luồng I/O bị chặn hoặc block ném lỗi | Gọi block trong đường reactive | Ghép dependency hoặc thiết kế cầu nối đúng ở biên |
-| Cùng dữ liệu bị ghi nhiều lần | Subscribe thủ công rồi framework subscribe tiếp | Xác định một chủ sở hữu ở biên và bỏ subscription thừa |
-| Có Mono bên trong Mono | Dùng map cho một hàm trả publisher | Chọn flatMap hoặc operator làm phẳng phù hợp |
-| Lịch sử không chạy dù đã gọi phương thức | Publisher lịch sử bị bỏ đi trong callback | Ghép completion với kết quả use case |
-| Lịch sử thất bại nhưng cập nhật vẫn commit | Không có transaction chung hoặc lỗi đã bị nuốt | Kiểm tra manager, tài nguyên tham gia và chính sách recovery |
-| Mất tenant/correlation ID | Subscription mới không có context mong đợi | Giữ chuỗi hoặc thiết kế truyền context có chủ đích |
-| Request đã hủy nhưng nhánh ghi vẫn chạy | Subscription phụ có vòng đời riêng | Bỏ nhánh vô chủ hoặc chuyển sang worker được quản lý |
-| Retry làm lặp tác động | Không xét resubscription và idempotency | Thiết kế lại phạm vi thử lại cùng chiến lược dữ liệu |
+| API reports success yet data is not saved | Self-subscribing write and returning another result | Return the write publisher or compose with `flatMap`/`then` |
+| Error appears only in logs while caller succeeds | Error occurred on a detached subscription | Move mandatory step into the returned pipeline |
+| I/O thread blocked or `block` throws error | Calling `block` inside reactive path | Compose dependencies or build a proper boundary bridge |
+| Same data written multiple times | Manual subscribe followed by framework subscribe | Establish one boundary owner and remove extra subscriptions |
+| `Mono` inside `Mono` | Using `map` on a function returning a publisher | Choose `flatMap` or an appropriate flattening operator |
+| History never runs despite method call | History publisher discarded inside callback | Compose completion into the use-case result |
+| History fails yet update commits | No shared transaction or error was swallowed | Check manager, participating resources, and recovery policy |
+| Lost tenant/correlation ID | New subscription lacks expected context | Keep single chain or design explicit context propagation |
+| Request cancelled yet write branch keeps running | Detached subscription has its own lifecycle | Remove unowned branch or move to a managed worker |
+| Retry duplicates side effects | Overlooked resubscription and idempotency | Redesign retry scope along with data strategy |
 
-Khi đọc code, hãy lần theo publisher được trả về thay vì chỉ tìm thứ tự các câu lệnh Java. Câu hỏi quan trọng là: **completion và error của thao tác này có thật sự đi tới subscriber của use case hay không?**
+When reading code, trace the returned publisher rather than just looking at the sequence of Java statements. The key question is: **do completion and errors of this operation actually reach the use case's subscriber?**
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-1. Viết phiên bản đổi tên sản phẩm có `subscribe()` trong `map`, rồi mô tả vì sao response không chờ thao tác ghi.
-2. Sửa bằng `flatMap`; thêm lịch sử và chờ completion bằng `thenReturn`.
-3. Thêm transaction reactive được store hỗ trợ; tạo lỗi ở writer lịch sử và kiểm tra dữ liệu sau rollback.
-4. Thử một nhánh recovery làm lịch sử hoàn tất rỗng, sau đó giải thích vì sao chính sách thành công của use case đã thay đổi.
-5. Chuyển một batch từ các subscription lồng nhau sang `concatMap`; xác định chính sách lỗi từng phần tử.
-6. Chọn một việc phụ cần làm về sau và mô tả nơi lưu công việc, chủ sở hữu, retry và khả năng chống trùng.
-7. Chỉ ra vị trí biên duy nhất có quyền subscribe hoặc block tường minh trong kiến trúc thực hành của bạn.
+1. Write a product-rename version using `subscribe()` inside `map`, then explain why the response does not wait for the write operation.
+2. Fix it with `flatMap`; add history recording and await completion with `thenReturn`.
+3. Add a store-supported reactive transaction; induce an error in the history writer and verify data after rollback.
+4. Try a recovery branch that makes history complete empty, then explain how the use case's success policy changed.
+5. Convert a batch from nested subscriptions to `concatMap`; define a per-element error policy.
+6. Pick a secondary task that should run later and describe where jobs are stored, ownership, retries, and duplicate protection.
+7. Identify the single boundary location allowed to explicitly subscribe or block in your practice architecture.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key Takeaways
 
-- Service reactive nên trả một pipeline biểu diễn đầy đủ những bước bắt buộc của use case.
-- `block()` mở subscription để chờ và chặn thread; dùng nó giữa đường reactive có thể tách thao tác khỏi context và ranh giới điều phối mong muốn.
-- `subscribe()` trong callback tạo một vòng đời riêng nếu không có cơ chế quản lý tường minh.
-- Dùng `flatMap`, `then`, `thenReturn` và các operator phù hợp để diễn đạt dependency.
-- Ghép chuỗi giữ completion và error trong cùng hợp đồng; tính nguyên tử vẫn cần transaction và khả năng store tương ứng.
-- Không nuốt lỗi của bước bắt buộc rồi báo thành công ngoài ý muốn.
-- Context, cancellation, retry và resource lifecycle phải được xét cùng với chủ sở hữu subscription.
-- Công việc nền quan trọng cần người quản lý và độ bền phù hợp; một subscription bị bỏ handle không phải một hàng đợi.
-- Subscribe hoặc block tường minh có thể hợp lệ tại một ranh giới được thiết kế, với trách nhiệm vòng đời rõ ràng.
+- Reactive services should return a pipeline fully representing all mandatory steps of the use case.
+- `block()` opens a subscription to wait and blocks the thread; using it mid-reactive path can detach operations from the expected context and orchestration boundary.
+- `subscribe()` inside a callback creates a separate lifecycle unless managed explicitly.
+- Use `flatMap`, `then`, `thenReturn`, and appropriate operators to express dependencies.
+- Chaining keeps completion and errors under one contract; atomicity still requires matching transactions and store capabilities.
+- Do not swallow errors of mandatory steps and report unintended success.
+- Context, cancellation, retries, and resource lifecycles must be considered together with subscription ownership.
+- Important background work needs an owner and proper durability; a subscription whose handle is dropped is not a queue.
+- Explicit subscribing or blocking can be valid at a designed boundary with clear lifecycle responsibilities.

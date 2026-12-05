@@ -1,35 +1,35 @@
-# Spring Cloud Stream Rabbit binder và ranh giới so với Spring AMQP trực tiếp
+# Spring Cloud Stream Rabbit Binder and Boundaries vs. Direct Spring AMQP
 
-## 1. Tại sao cần thêm một lớp binder khi đã có Spring AMQP?
+## 1. Why Add a Binder Layer When You Already Have Spring AMQP?
 
-Một hệ thống đặt hàng có thể dùng **Spring AMQP trực tiếp**:
+An order system can use **direct Spring AMQP**:
 
-1. `RabbitAdmin` khai báo exchange `orders.events.x`, queue `orders.created.q` và binding `orders.created`.
-2. `RabbitTemplate` publish message với exchange/routing key cụ thể.
-3. `@RabbitListener` nhận message, xử lý database, ACK hoặc để container retry/reject theo cấu hình.
+1. `RabbitAdmin` declares exchange `orders.events.x`, queue `orders.created.q`, and binding `orders.created`.
+2. `RabbitTemplate` publishes messages with an explicit exchange and routing key.
+3. `@RabbitListener` receives messages, updates the database, and ACKs or lets the container retry/reject per configuration.
 
-Khi các dịch vụ chỉ trao đổi **sự kiện có schema rõ ràng**, người phát triển có thể muốn tập trung vào việc **nhận một event và thực thi hàm nghiệp vụ**, còn việc kết nối broker, tạo destination, gắn consumer group, chuyển đổi payload, retry phổ biến được cấu hình bên ngoài code. **Spring Cloud Stream Rabbit binder** phục vụ trường hợp này.
+When services simply exchange **events with clear schemas**, developers often prefer focusing on **receiving an event and running a business function**, leaving broker connections, destination provisioning, consumer groups, payload conversion, and standard retries to external configuration. The **Spring Cloud Stream Rabbit binder** serves that use case.
 
-Điểm cần hiểu không phải “công nghệ nào thay thế công nghệ nào”, mà là **ranh giới trừu tượng**:
+The key distinction is not "which technology replaces the other," but the **abstraction boundary**:
 
-- **Spring Cloud Stream** cung cấp mô hình hàm `Supplier` / `Function` / `Consumer`, *binding* đầu vào/đầu ra, message conversion, consumer group và binder abstraction.
-- **Rabbit binder** ánh xạ các binding đó sang **RabbitMQ exchange, queue, binding và AMQP consumer/producer**; phần lớn được xây trên hạ tầng Spring AMQP/Spring Integration.
-- **Spring AMQP trực tiếp** đưa ra API sát RabbitMQ hơn: `RabbitTemplate`, `RabbitAdmin`, `@RabbitListener`, listener container, publisher confirms/returns, manual ACK, RPC, transaction và tùy biến channel.
+- **Spring Cloud Stream** provides the `Supplier` / `Function` / `Consumer` functional programming model, input/output *bindings*, message conversion, consumer groups, and the binder abstraction.
+- **Rabbit binder** maps those bindings onto **RabbitMQ exchanges, queues, bindings, and AMQP consumers/producers**; it is built largely atop Spring AMQP and Spring Integration.
+- **Direct Spring AMQP** gives APIs closer to RabbitMQ: `RabbitTemplate`, `RabbitAdmin`, `@RabbitListener`, listener containers, publisher confirms/returns, manual ACKs, RPC, transactions, and channel-level customization.
 
-Bài thuộc chương **Mẫu tích hợp** của module `SPRING_AMQP`. Nó giải thích cách chọn ranh giới phù hợp, thực hành một luồng event bằng Rabbit binder, dùng lại topology có sẵn, nhận biết lỗi retry/DLQ, so sánh độ tin cậy và thiết kế di chuyển an toàn giữa hai mô hình.
+This lesson belongs to the **Integration Patterns** chapter of the `SPRING_AMQP` module. It explains how to pick the right boundary, build an event flow with the Rabbit binder, reuse existing topology, spot retry/DLQ traps, compare reliability, and design safe migrations between the two models.
 
-> **Thông điệp quan trọng:** Rabbit binder **không phải giao thức RabbitMQ mới**, cũng không tạo ra bảo đảm exactly-once. Việc chọn binder thay vì `RabbitTemplate` đổi **mức abstraction và điểm đặt cấu hình**, chứ không làm biến mất semantics exchange, queue, ACK, confirm hoặc retry của broker.
+> **Key message:** The Rabbit binder **is not a new RabbitMQ protocol**, nor does it create exactly-once guarantees. Choosing the binder instead of `RabbitTemplate` shifts the **abstraction level and where configuration lives**—it does not eliminate broker exchange, queue, ACK, confirm, or retry semantics.
 
-## 2. Hai con đường từ nghiệp vụ tới RabbitMQ
+## 2. Two Paths from Business Logic to RabbitMQ
 
 ```mermaid
 flowchart LR
-    subgraph DIRECT["Ứng dụng dùng Spring AMQP trực tiếp"]
+    subgraph DIRECT["App using direct Spring AMQP"]
         DP["Business service"] --> RT["RabbitTemplate"]
         DL["Business handler"] <-->|"delivery/ACK"| LIST["@RabbitListener + container"]
         RA["RabbitAdmin"] -.->|"declare"| DT["Exchange, Queue, Binding"]
     end
-    subgraph BINDER["Ứng dụng dùng Spring Cloud Stream"]
+    subgraph BINDER["App using Spring Cloud Stream"]
         BP["Business service"] --> SB["StreamBridge / Supplier"]
         FUNC["Consumer / Function"] <-->|"message"| BIND["Rabbit binder"]
         SB --> BIND
@@ -42,27 +42,27 @@ flowchart LR
     BT --> R
 ```
 
-| Tiêu chí | Spring Cloud Stream + Rabbit binder | Spring AMQP trực tiếp |
+| Criterion | Spring Cloud Stream + Rabbit binder | Direct Spring AMQP |
 | --- | --- | --- |
-| API nghiệp vụ | `Consumer<T>`, `Function<I,O>`, `Supplier<T>`, `StreamBridge` | `RabbitTemplate`, `@RabbitListener`, `RabbitAdmin` |
-| Địa chỉ | `destination`, `group`, `bindingName`; tham số Rabbit-specific bổ sung | Exchange, queue, routing key, binding cụ thể |
-| Provisioning mặc định | Binder có thể tự tạo exchange, queue, binding dựa trên binding/group | `RabbitAdmin` khai báo bean `Declarable` do ứng dụng cung cấp |
-| Conversion | Theo `content-type` và kiểu hàm/`Message<?>` | Qua `MessageConverter`, listener argument resolution |
-| Retry phổ biến | `maxAttempts`, backoff và Rabbit-specific DLQ properties | Spring Retry, listener advice/error handler và AMQP APIs |
-| Publisher confirms/returns | Có cơ chế qua binder + error channels/confirm headers, cần cấu hình | Điều khiển bằng `RabbitTemplate`, `CorrelationData`, callbacks |
-| Manual ACK và channel | Có các tùy chọn Rabbit-specific, nhưng đi qua binder | Điều khiển trực tiếp listener container/`Channel` |
-| RPC request/reply | Không phải lựa chọn mặc định cho RPC AMQP chuyên biệt | `convertSendAndReceive`, reply-to, correlation, timeout |
-| Portability | Tốt hơn ở **phần xử lý event dạng hàm**, không tuyệt đối | Gắn rõ RabbitMQ/Spring AMQP |
-| Observability | Binding/function metrics + RabbitMQ-specific metrics/trace | Micrometer Observation của template/container + broker metrics |
-| Cần gì để chạy? | Spring Cloud release train tương thích với Boot + Rabbit binder | Spring Boot AMQP starter/Spring AMQP thích hợp |
+| Business API | `Consumer<T>`, `Function<I,O>`, `Supplier<T>`, `StreamBridge` | `RabbitTemplate`, `@RabbitListener`, `RabbitAdmin` |
+| Addressing | `destination`, `group`, `bindingName`; plus Rabbit-specific properties | Explicit exchange, queue, routing key, binding |
+| Default provisioning | Binder can auto-create exchanges, queues, bindings from bindings/groups | `RabbitAdmin` declares app-provided `Declarable` beans |
+| Conversion | Driven by `content-type` and function/`Message<?>` types | Via `MessageConverter` and listener argument resolution |
+| Common retries | `maxAttempts`, backoff, and Rabbit-specific DLQ properties | Spring Retry, listener advice/error handlers, and AMQP APIs |
+| Publisher confirms / returns | Supported via binder + error channels/confirm headers (requires config) | Controlled via `RabbitTemplate`, `CorrelationData`, callbacks |
+| Manual ACK and channels | Available via Rabbit-specific options, mediated by binder | Direct control over listener container / `Channel` |
+| RPC request/reply | Not the default fit for specialized AMQP RPC | `convertSendAndReceive`, reply-to, correlation, timeouts |
+| Portability | Higher at the **functional event handler** layer, not absolute | Explicitly coupled to RabbitMQ/Spring AMQP |
+| Observability | Binding/function metrics + RabbitMQ-specific metrics/traces | Template/container Micrometer Observation + broker metrics |
+| Runtime prerequisites | Spring Cloud release train compatible with Boot + Rabbit binder | Matching Spring Boot AMQP starter / Spring AMQP |
 
-Không nên chọn binder chỉ vì thấy chữ “cloud”: ngay cả khi dùng binder, **RabbitMQ vẫn là broker thực**, có disk alarm, quorum, consumer concurrency, publisher timeout và failure modes như thông thường.
+Never pick a binder merely because of the word "cloud": even with a binder, **RabbitMQ remains the real broker**, complete with disk alarms, quorums, consumer concurrency, publisher timeouts, and normal failure modes.
 
-## 3. Rabbit binder ánh xạ destination, group ra topology nào?
+## 3. How Does the Rabbit Binder Map `destination` and `group` to Topology?
 
-### 3.1. Mặc định binder tạo gì?
+### 3.1. What Does the Binder Create by Default?
 
-Với Rabbit binder và một consumer:
+With the Rabbit binder and a single consumer:
 
 ```yaml
 spring:
@@ -76,81 +76,81 @@ spring:
           group: fulfillment
 ```
 
-Mặc định **khi chưa cấu hình prefix hoặc override topology**:
+By default, **without prefixes or topology overrides**:
 
-| Khái niệm Cloud Stream | Tài nguyên RabbitMQ tương ứng |
+| Cloud Stream concept | Corresponding RabbitMQ resource |
 | --- | --- |
-| `destination: orders.events` | **Topic exchange** tên `orders.events` |
-| `group: fulfillment` | Queue có tên `orders.events.fulfillment` |
-| Không khai báo `group` | Queue anonymous, auto-delete với tên sinh động |
-| Consumer group có nhiều instance | Các instance cùng đọc **một queue**, cạnh tranh nhận delivery |
-| Hai group `fulfillment` và `analytics` | Hai queue riêng, mỗi group có một bản copy message đã route |
-| Consumer `bindingRoutingKey` mặc định | `#` — match mọi routing key của topic exchange |
-| Producer routing key mặc định | Thường là destination (hoặc key có suffix partition khi partitioned) |
+| `destination: orders.events` | **Topic exchange** named `orders.events` |
+| `group: fulfillment` | Queue named `orders.events.fulfillment` |
+| No `group` specified | Anonymous, auto-delete queue with generated name |
+| Multiple instances in one consumer group | All instances read **one shared queue**, competing for deliveries |
+| Two groups `fulfillment` and `analytics` | Two separate queues, each receiving a copy of routed messages |
+| Default consumer `bindingRoutingKey` | `#` — matches every routing key on the topic exchange |
+| Default producer routing key | Usually the destination (or partition-suffixed key when partitioned) |
 
 ```mermaid
 flowchart LR
     P["orders publisher"] -->|"key = orders.created"| X["orders.events<br/>topic exchange"]
-    X -->|"binding # hoặc orders.created"| F["orders.events.fulfillment"]
+    X -->|"binding # or orders.created"| F["orders.events.fulfillment"]
     X -->|"binding #"| A["orders.events.analytics"]
     F --> F1["Fulfillment replica 1"]
     F --> F2["Fulfillment replica 2"]
     A --> ANALYTICS["Analytics consumer"]
 ```
 
-**Quan trọng:** `group` là **một cơ chế sở hữu queue/nhóm consumer**, không phải RabbitMQ exchange type. Đối với một group, nhiều replica thường cạnh tranh nhận **mỗi delivery một lần**; không nhân bản message cho từng pod. Muốn hai team nhận mọi event, mỗi team dùng **group khác nhau** hoặc queue riêng phù hợp.
+**Crucial:** `group` is a **queue-ownership / consumer-group mechanism**, not a RabbitMQ exchange type. Within a group, replicas compete so **each delivery runs once**; messages are not broadcast to every pod. When two teams must both receive every event, each team uses a **distinct `group`** or its own queue.
 
-Nếu **không đặt group**, binder dùng anonymous queue có thể bị xóa khi client ngừng; đó thường là mô hình pub/sub tạm thời, **không thích hợp cho một work queue cần giữ backlog qua deployment**.
+If **no `group` is configured**, the binder uses an anonymous queue that gets deleted when the client stops; that models temporary pub/sub and is **unsuitable for a work queue that must retain backlogs across deployments**.
 
-### 3.2. Phân biệt binding name và destination
+### 3.2. Distinguishing Binding Name from Destination
 
-Một function Java tên `processOrder` có input binding name **`processOrder-in-0`**. Đây là tên cấu hình **trong application**, còn `orders.events` là **tên exchange đích**.
+A Java function named `processOrder` gets an input binding name **`processOrder-in-0`**. That is the **application-side configuration name**, whereas `orders.events` is the **target exchange name**.
 
 ```text
-processOrder                = tên bean/function
-processOrder-in-0           = binding name bên ứng dụng
-orders.events               = destination/exchange RabbitMQ
-orders.events.fulfillment   = queue theo destination + group
-orders.created              = routing key đặt riêng trong Rabbit binder
+processOrder                = bean / function name
+processOrder-in-0           = application-side binding name
+orders.events               = RabbitMQ destination / exchange
+orders.events.fulfillment   = queue derived from destination + group
+orders.created              = routing key configured explicitly in Rabbit binder
 ```
 
-Đừng dùng `processOrder-in-0` làm routing key khi thực tế đã cấu hình `orders.created`: hai khái niệm thuộc **hai lớp khác nhau**.
+Never use `processOrder-in-0` as a routing key when `orders.created` is configured: those two identifiers live at **different architectural layers**.
 
-## 4. Viết consumer kiểu hàm và khai báo topology do binder quản lý
+## 4. Writing a Functional Consumer with Binder-Managed Topology
 
-Ví dụ dùng Java 17+, Spring Boot và một **Spring Cloud release train tương thích**. Cần kiểm tra [Spring Cloud compatibility](https://spring.io/projects/spring-cloud) trước khi chọn BOM; không ép một phiên bản Cloud Stream mới chạy trên mọi Spring Boot cũ.
+Examples use Java 17+, Spring Boot, and a **compatible Spring Cloud release train**. Always verify the [Spring Cloud compatibility matrix](https://spring.io/projects/spring-cloud) before picking a BOM; never force a brand-new Cloud Stream version onto an incompatible older Spring Boot.
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Với Gradle, phiên bản các dependency cần do BOM Spring Boot và Spring Cloud phù hợp quản lý:
+With Gradle, let compatible Spring Boot and Spring Cloud BOMs manage dependency versions:
 
 ```gradle
 dependencies {
     implementation("org.springframework.cloud:spring-cloud-starter-stream-rabbit")
 
-    // Nếu cần metrics/health trong ứng dụng:
+    // If metrics/health endpoints are needed in the app:
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 }
 ```
 
-`spring-cloud-starter-stream-rabbit` mang Rabbit binder; không cần tự dùng `@EnableBinding` hay `@StreamListener` theo phong cách legacy. Functional model với `@Bean Consumer`/`Function`/`Supplier` là cách tiếp cận được Spring Cloud Stream khuyến nghị.
+`spring-cloud-starter-stream-rabbit` brings in the Rabbit binder; do not use legacy `@EnableBinding` or `@StreamListener`. The functional model using `@Bean` `Consumer`/`Function`/`Supplier` is Spring Cloud Stream's recommended approach.
 
-### 4.2. Định nghĩa schema nghiệp vụ
+### 4.2. Defining the Business Schema
 
 ```java
 package example.orders;
 
-// eventId do nghiệp vụ sinh ra và giữ nguyên nếu gửi lại
-// cùng logical event; dùng schemaVersion để nâng cấp dữ liệu.
+// eventId is generated by the domain and kept identical on resends of the
+// same logical event; use schemaVersion for data evolution.
 public record OrderCreated(
         String eventId,
         String orderId,
         int schemaVersion) {}
 ```
 
-`eventId` nằm trong **body** để Java, Python hoặc Node.js đều có thể hiểu; không dựa hoàn toàn vào Java type header `__TypeId__` hay UUID do transport sinh. Production có thể dùng JSON Schema, Avro hoặc Protobuf, nhưng cần versioning rõ ràng.
+`eventId` lives in the **body** so Java, Python, or Node.js consumers can all read it; do not rely solely on Java `__TypeId__` headers or transport-generated UUIDs. Production systems may use JSON Schema, Avro, or Protobuf, always with explicit versioning.
 
-### 4.3. Consumer thuần hàm
+### 4.3. Pure Functional Consumer
 
 ```java
 package example.orders;
@@ -172,8 +172,8 @@ public class OrderConsumerConfiguration {
                 throw new IllegalArgumentException(
                         "Unsupported OrderCreated contract");
             }
-            // Service phải commit inbox(eventId) và side effect
-            // trong một DB transaction trước khi return.
+            // Service must commit inbox(eventId) and side effects
+            // in one DB transaction before returning.
             service.applyOnce(event);
         };
     }
@@ -184,11 +184,11 @@ interface OrderProcessingService {
 }
 ```
 
-Ở đây **không có `@RabbitListener`**. Binder tạo message-driven consumer và đưa payload đã chuyển đổi thành `OrderCreated` vào function. Khi function ném exception, binder áp dụng retry/error handling đã cấu hình; khi function trả thành công, listener container xử lý acknowledgement theo mode tương ứng.
+Here there is **no `@RabbitListener`**. The binder creates a message-driven consumer and passes the converted `OrderCreated` payload into the function. When the function throws, the binder applies configured retries/error handling; when it returns normally, the listener container settles acknowledgement per mode.
 
-Spring Cloud Stream không tự cài đặt logic `applyOnce`; đây vẫn là trách nhiệm ứng dụng. Với sự kiện phải tránh side effect trùng, cần **DB unique key/inbox** cho `eventId`, không chỉ một cache trong RAM.
+Spring Cloud Stream does not implement `applyOnce` for you—that remains the application's job. Whenever events must avoid duplicate side effects, enforce a **DB unique key / inbox** on `eventId`, not merely an in-RAM cache.
 
-### 4.4. Cấu hình Rabbit binder có routing rõ ràng
+### 4.4. Rabbit Binder Config with Explicit Routing
 
 ```yaml
 spring:
@@ -222,26 +222,26 @@ spring:
               requeue-rejected: false
 ```
 
-Giải thích từng điểm:
+Line-by-line breakdown:
 
-- `processOrder-in-0` là tên **input binding** từ function `processOrder`.
-- `destination=orders.events` bảo binder quản lý **topic exchange** `orders.events`.
-- `group=fulfillment` tạo queue durable `orders.events.fulfillment` để nhiều instance cùng đọc và để message chờ khi consumer tạm offline.
-- `binding-routing-key=orders.created` thay wildcard `#` bằng một key cụ thể.
-- `max-attempts=1` tắt **binder-level retry trong cùng lần nhận** để tập trung minh họa broker DLX.
-- `auto-bind-dlq=true` yêu cầu binder provision dead-letter infrastructure.
-- `republish-to-dlq=false` khiến binder dùng đường **reject/negative acknowledgement** để broker dead-letter (khi DLX đã được gán), thay vì republish qua ứng dụng.
-- `requeue-rejected=false` tránh requeue nóng vô hạn cho message lỗi khi retry đã hết.
+- `processOrder-in-0` is the **input binding** name for function `processOrder`.
+- `destination=orders.events` tells the binder to manage **topic exchange** `orders.events`.
+- `group=fulfillment` creates durable queue `orders.events.fulfillment` so multiple instances share it and messages wait when consumers go offline.
+- `binding-routing-key=orders.created` replaces the `#` wildcard with a concrete key.
+- `max-attempts=1` disables **in-delivery binder retries** to isolate broker DLX behavior.
+- `auto-bind-dlq=true` tells the binder to provision dead-letter infrastructure.
+- `republish-to-dlq=false` makes the binder use **reject / negative acknowledgement** so the broker dead-letters via DLX instead of the app republishing.
+- `requeue-rejected=false` prevents infinite hot requeues when retries are exhausted.
 
-Khi dùng `auto-bind-dlq=true`, hãy **kiểm tra tên DLX/DLQ thực tế qua RabbitMQ Management UI/CLI** trước khi dùng cho vận hành; binder có quy tắc naming mặc định và các thuộc tính để override. Không mặc nhiên coi DLQ là `orders.events.fulfillment.dlq` nếu chưa kiểm tra cấu hình và phiên bản cụ thể.
+When enabling `auto-bind-dlq=true`, **verify actual DLX/DLQ names in RabbitMQ Management UI/CLI** before relying on them in operations; the binder follows default naming rules with override properties. Never assume the DLQ is `orders.events.fulfillment.dlq` without checking your exact config and version.
 
-**Cảnh báo bảo mật:** `guest` ở ví dụ chỉ dùng cho môi trường local được broker cho phép; production sử dụng secret, TLS và quyền `configure/write/read` giới hạn theo vhost. Không commit password thật.
+**Security warning:** `guest` in this example is strictly for local brokers permitting it; production uses secrets, TLS, and scoped `configure`/`write`/`read` permissions per vhost. Never commit real passwords.
 
-## 5. Publish từ REST/command handler bằng StreamBridge
+## 5. Publishing from REST / Command Handlers with `StreamBridge`
 
-Một `Supplier<OrderCreated>` phù hợp khi framework có nguồn dữ liệu polling/triggers. Với một REST endpoint hoặc outbox relay muốn phát event **theo sự kiện nghiệp vụ**, `StreamBridge` thường tự nhiên hơn.
+A `Supplier<OrderCreated>` works when the framework polls or triggers generation. For REST endpoints or outbox relays emitting events **on business events**, `StreamBridge` is usually far more natural.
 
-### 5.1. Khai báo output binding
+### 5.1. Declaring the Output Binding
 
 ```yaml
 spring:
@@ -260,9 +260,9 @@ spring:
               routing-key: orders.created
 ```
 
-`output-bindings` tạo output binding ngay khi ứng dụng khởi động, ngay cả khi không có `Supplier` function. Nếu bỏ property này, `StreamBridge` có thể tạo/cached binding động lần đầu gọi; hãy hiểu khác biệt để không vô tình tạo hàng trăm dynamic destinations.
+`output-bindings` creates the output binding eagerly at startup even without a `Supplier` bean. If omitted, `StreamBridge` lazily creates and caches dynamic bindings on first call; know the difference so you do not accidentally spawn hundreds of dynamic destinations.
 
-### 5.2. Java producer
+### 5.2. Java Producer
 
 ```java
 package example.orders;
@@ -296,13 +296,13 @@ public class OrderEventPublisher {
 }
 ```
 
-`StreamBridge.send(...)` trả về một **boolean từ cơ chế gửi của binding/channel**. Giá trị `true` **không tương đương publisher confirm ACK** từ RabbitMQ, không chứng minh broker đã lưu bền vững hay queue đã nhận message. Đối với `OrderPaid` hoặc event nghiệp vụ cần bảo đảm, thiết kế riêng chính sách **publisher confirms/returns** hoặc dùng transactional outbox với relay biết kiểm tra publish outcome.
+`StreamBridge.send(...)` returns a **boolean from the binding/channel dispatch**. Returning `true` **is not equivalent to a RabbitMQ publisher confirm ACK**, nor does it prove the broker persisted the message or any queue received it. For `OrderPaid` or critical business events, configure explicit **publisher confirms/returns** or use a transactional outbox with a relay checking publish outcomes.
 
-`Message<OrderCreated>` ở trên là **Spring Messaging `Message`**, không phải `org.springframework.amqp.core.Message`. Binder chuyển payload/headers theo `content-type` và cấu hình binder để publish qua RabbitMQ. Nếu chọn `RabbitTemplate`, code phía producer tự quyết định exchange/routing key và converter.
+`Message<OrderCreated>` above is **Spring Messaging `Message`**, not `org.springframework.amqp.core.Message`. The binder converts payload/headers per `content-type` and binder config before publishing to RabbitMQ. With `RabbitTemplate`, producer code chooses exchanges, routing keys, and converters directly.
 
-### 5.3. Một ứng dụng có thể vừa consume vừa produce
+### 5.3. One App Can Both Consume and Produce
 
-Trong cùng app, nếu vừa có bean `processOrder` vừa gọi `StreamBridge`, phải bảo đảm:
+In one application containing both `processOrder` and `StreamBridge`, ensure:
 
 ```yaml
 spring:
@@ -313,11 +313,11 @@ spring:
       output-bindings: orderEvents-out-0
 ```
 
-Không dùng `Function` có output chỉ vì muốn emit event **có side effect sau DB transaction** mà chưa xác định lúc nào broker publish so với DB commit. Function có thể trả output khi logic handler hoàn tất nhưng **không tự tạo transaction nguyên tử DB + RabbitMQ**.
+Do not turn `processOrder` into a `Function` returning an output event **alongside DB side effects** without checking when the broker publish occurs relative to DB commit. A `Function` emits output when the handler finishes, which **does not create an atomic DB + RabbitMQ transaction**.
 
-## 6. Cùng bài toán dùng Spring AMQP trực tiếp
+## 6. The Same Problem Using Direct Spring AMQP
 
-Nếu không dùng binder, ứng dụng tự sở hữu topology:
+Without the binder, the application owns the topology explicitly:
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -347,7 +347,7 @@ public class OrdersAmqpTopology {
 }
 ```
 
-Publisher dùng exchange/key rõ ràng:
+Producer with explicit exchange and key:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -393,38 +393,38 @@ interface OrderJsonHandler {
 }
 ```
 
-Ở cách trực tiếp:
+In the direct style:
 
-- Exchange type là `direct`, queue là `orders.created.q` theo **thiết kế rõ ràng**, không theo quy ước `destination.group`.
-- `RabbitAdmin` khai báo topology từ beans khi được cấu hình. `RabbitTemplate` và `@RabbitListener` **không tự hiểu** consumer group hay bind key như Cloud Stream.
-- Publisher confirmations/returns và AMQP ACK có thể được điều khiển chi tiết hơn; ứng dụng chịu trách nhiệm ghép các thành phần lại.
-- Code trên chỉ minh họa tuyến gửi/nhận; chưa có JSON converter chung, confirms/returns, DLQ hay idempotency. Phải bổ sung theo yêu cầu ứng dụng.
+- Exchange type is `direct` and queue is `orders.created.q` by **explicit design**, rather than `destination.group` naming conventions.
+- `RabbitAdmin` declares topology from beans when configured. `RabbitTemplate` and `@RabbitListener` **do not automatically infer** consumer groups or bind keys the way Cloud Stream does.
+- Publisher confirms/returns and AMQP ACKs offer finer control; the application assembles the pieces directly.
+- This snippet shows only basic send/receive wiring; shared JSON converters, confirms/returns, DLQs, and idempotency must be added per requirements.
 
-**Đừng deploy đồng thời cả hai ví dụ lên cùng queue production mà chưa kiểm soát:** `@RabbitListener` và binder consumer cùng nhận từ một queue sẽ trở thành **competing consumers**, không phải shadow subscribers. Nếu cả hai cùng tự khai báo queue/exchange với **khác arguments hoặc type**, broker có thể báo `PRECONDITION_FAILED`.
+**Never deploy both examples against the same production queue carelessly:** `@RabbitListener` and a binder consumer on the same queue become **competing consumers**, not shadow subscribers. If both declare queues/exchanges with **differing arguments or types**, the broker rejects with `PRECONDITION_FAILED`.
 
-## 7. Ranh giới provisioning: binder không biết trước RabbitAdmin của bạn
+## 7. Provisioning Boundaries: The Binder Does Not Know Your `RabbitAdmin`
 
-### 7.1. Hai nguồn định nghĩa topology dễ gây xung đột
+### 7.1. Two Topology Definitions Easily Collide
 
-Spring Cloud Stream Rabbit binder có thể auto-provision một **topic exchange** cho `orders.events`. Trong khi đó một ứng dụng Spring AMQP cũ đã tạo **direct exchange** tên `orders.events`.
+The Spring Cloud Stream Rabbit binder auto-provisions a **topic exchange** for `orders.events` by default. Meanwhile, an existing Spring AMQP app already created a **direct exchange** named `orders.events`.
 
 ```text
 Existing RabbitAdmin:
   exchange orders.events type=direct
 
-Rabbit binder mặc định:
-  cố declare exchange orders.events type=topic
+Default Rabbit binder:
+  attempts to declare exchange orders.events type=topic
 
 => inequivalent args / PRECONDITION_FAILED
 ```
 
-Đây không phải lỗi transient. Bật retry hoặc `ignoreDeclarationExceptions` không biến hai exchange type thành tương thích. Cần quyết định **ai có quyền quản lý topology**.
+This is not a transient error. Enabling retries or `ignoreDeclarationExceptions` does not reconcile incompatible exchange types. You must decide **who owns topology declarations**.
 
-Một ví dụ khác là tên queue: binder có group `fulfillment` sẽ dùng `orders.events.fulfillment`; `RabbitAdmin` cũ tạo `orders.created.q`. Nếu không cấu hình đúng, binder sẽ tạo **queue mới**, còn message đang ở queue cũ vẫn chờ, tạo cảm giác consumer “không nhận message”.
+Another common mismatch is queue naming: a binder with group `fulfillment` uses `orders.events.fulfillment`, while legacy `RabbitAdmin` created `orders.created.q`. Misconfigured, the binder creates a **brand-new queue** while messages pile up in the old queue, making the consumer look "broken."
 
-### 7.2. Dùng lại exchange/queue đã có, không để binder tự tạo
+### 7.2. Reusing Existing Exchanges/Queues Without Binder Auto-Provisioning
 
-Giả sử hạ tầng đã provision:
+Suppose infrastructure already provisioned:
 
 ```text
 Exchange: orders.events.x (direct)
@@ -432,7 +432,7 @@ Queue:    orders.created.q (durable)
 Binding:  orders.events.x --orders.created--> orders.created.q
 ```
 
-Cấu hình **consumer binder** đọc đúng queue đã tồn tại:
+Configure the **consumer binder** to read the exact existing queue:
 
 ```yaml
 spring:
@@ -454,16 +454,16 @@ spring:
               bind-queue: false
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `destination` chỉ rõ **exchange đã có**.
-- `group` được dùng làm **tên queue thực tế** vì `queue-name-group-only=true`.
-- `declare-exchange=false` không để binder cố declare exchange đang được IaC/RabbitAdmin quản lý.
-- `bind-queue=false` không để binder cố tạo queue/binding; toàn bộ queue và binding **phải tồn tại trước**.
+- `destination` names the **existing exchange**.
+- `group` is treated as the **literal queue name** because `queue-name-group-only=true`.
+- `declare-exchange=false` stops the binder from trying to declare the IaC/`RabbitAdmin`-managed exchange.
+- `bind-queue=false` stops the binder from declaring the queue/binding; both queue and binding **must already exist**.
 
-Nếu broker chưa có queue hoặc binding, binder **không tự chữa** khi ta tắt provisioning; hãy kiểm tra lỗi startup và trạng thái broker. Quyền `read`/`write` không thay quyền `configure` khi một công cụ muốn declare.
+If the queue or binding does not exist yet on the broker, disabling provisioning means the binder **cannot auto-heal it**; inspect startup errors and broker state. `read`/`write` permissions do not substitute for `configure` if any tool tries to declare resources.
 
-Producer binder cũng có thể publish vào exchange cũ:
+The producer binder can also publish to the existing exchange:
 
 ```yaml
 spring:
@@ -482,56 +482,56 @@ spring:
               routing-key: orders.created
 ```
 
-Đây là phương án **cùng wire contract, khác programming model** để chuyển dần từ `RabbitTemplate` sang binder hoặc ngược lại. Đừng bật lại auto-provision khi chưa đối chiếu type, durable, arguments và policy của các tài nguyên đang có.
+This is a **same wire contract, different programming model** path for migrating gradually from `RabbitTemplate` to the binder or vice versa. Never re-enable auto-provisioning without verifying types, durability, arguments, and policies of existing resources.
 
-### 7.3. Khi nào nên dùng RabbitAdmin, khi nào để binder provision?
+### 7.3. When to Use `RabbitAdmin` vs. Binder Provisioning
 
-| Hoàn cảnh | Cách sở hữu topology nên cân nhắc |
+| Situation | Recommended topology ownership |
 | --- | --- |
-| Dịch vụ event nhỏ, topology có thể theo quy ước destination/group | Binder auto-provision, test tên tài nguyên thực tế |
-| Nhiều ứng dụng cùng chia sẻ exchange và team platform sở hữu resources | IaC/RabbitAdmin do platform quản lý; app binder tắt declaration phù hợp |
-| Queue có x-arguments/policy đặc biệt và vòng đời độc lập app | Provision tập trung, kiểm thử equivalence và permissions |
-| Chuyển consumer cũ `@RabbitListener` sang binder trên **cùng queue** | Binder `queueNameGroupOnly`, `bindQueue=false`, `declareExchange=false`; canary có kiểm soát |
-| Cần quản lý hàng trăm dynamic queues và binding bất thường | Xem xét `AmqpAdmin`/provisioning service riêng hơn là biến mọi thứ thành dynamic destination |
-| Muốn thay RabbitMQ bằng Kafka trong tương lai | Binder làm giảm coupling ở tầng function, nhưng phải thiết kế lại ordering/partition/DLQ/delivery semantics |
+| Small event service where topology fits `destination/group` conventions | Binder auto-provision; verify actual resource names in tests |
+| Multiple apps share exchanges owned by a platform team | Platform-managed IaC/`RabbitAdmin`; disable binder declarations |
+| Queues with custom `x-arguments`/policies and app-independent lifecycles | Centralized provisioning; verify equivalence and permissions |
+| Migrating legacy `@RabbitListener` to binder on the **same queue** | Binder `queueNameGroupOnly`, `bindQueue=false`, `declareExchange=false`; controlled canary |
+| Managing hundreds of dynamic queues and custom bindings | Consider `AmqpAdmin` / dedicated provisioning service over dynamic destinations |
+| Planning to swap RabbitMQ for Kafka in the future | Binder reduces function-layer coupling, but ordering, partitions, DLQs, and delivery semantics still need redesign |
 
-Không nên để **hai nguồn cấu hình cùng “sở hữu” queue**: policy và bean argument có thể khác nhau, khởi động nhiều instance có thể gây lỗi khai báo xen kẽ.
+Never let **two config sources co-own the same queue**: policies and bean arguments can drift, causing intermittent startup declaration failures across instances.
 
-## 8. Retry và DLQ: cùng đích đến, khác người điều phối
+## 8. Retries and DLQs: Same Destination, Different Coordinator
 
-### 8.1. Phân biệt ba vòng xử lý
+### 8.1. Distinguishing Three Processing Loops
 
 ```mermaid
 flowchart TD
     Q["RabbitMQ queue"] --> B["Rabbit binder consumer"]
     B --> F["Consumer<OrderCreated>"]
-    F -->|"throw"| RETRY{"Binder maxAttempts"}
-    RETRY -->|"còn lượt"| F
-    RETRY -->|"hết lượt"| FAIL{"Fail strategy"}
+    F -->|"throws"| RETRY{"Binder maxAttempts"}
+    RETRY -->|"attempts left"| F
+    RETRY -->|"exhausted"| FAIL{"Fail strategy"}
     FAIL -->|"reject requeue=false"| DLX["Broker DLX"]
-    FAIL -->|"republishToDlq"| DLQ["Binder publish tới DLQ"]
+    FAIL -->|"republishToDlq"| DLQ["Binder publishes to DLQ"]
     DLX --> DLQ
     FAIL -->|"requeue=true"| Q
 ```
 
-| Cơ chế | Xảy ra ở đâu? | Tính chất |
+| Mechanism | Where does it run? | Behavior |
 | --- | --- | --- |
-| `maxAttempts` / backoff trong binder | Trong consumer process, qua retry handler | Có thể gọi handler nhiều lần **trong một delivery**, không nhất thiết quay lại broker |
-| `requeueRejected` | Khi xử lý thất bại sau retry | Broker có thể giao lại message; nếu lặp nóng sẽ gây retry storm |
-| `autoBindDlq` | Lúc provision topology | Tạo/gắn DLX và DLQ; **không** tự bảo đảm handler sẽ không retry vô hạn |
-| `republishToDlq=true` | Binder publish một message mới tới DLQ | Thêm failure headers; cần chú ý publish outcome và frame/header limits |
-| `republishToDlq=false` + reject không requeue | Broker dead-letter theo DLX | Giữ gần message gốc hơn; không tự thêm stack trace của binder |
-| `x-death` | RabbitMQ khi dead-letter | Hỗ trợ chẩn đoán dead-letter cycles, không phải khóa idempotency |
+| `maxAttempts` / backoff in binder | Inside consumer process via retry handler | Calls handler multiple times **within one delivery** without returning to broker |
+| `requeueRejected` | On failure after retries exhaust | Broker redelivers; hot-looping causes retry storms |
+| `autoBindDlq` | During topology provisioning | Creates/binds DLX and DLQ; **does not** guarantee bounded handler retries |
+| `republishToDlq=true` | Binder publishes a new message to DLQ | Adds failure headers; subject to publish outcomes and frame/header size limits |
+| `republishToDlq=false` + reject without requeue | Broker dead-letters via DLX | Preserves closer to original message; adds no binder stack trace headers |
+| `x-death` | RabbitMQ on dead-lettering | Helps diagnose dead-letter cycles; not an idempotency key |
 
-Ở ví dụ mục 4, ta cố ý đặt `max-attempts=1`, `republish-to-dlq=false`, `requeue-rejected=false` để minh họa **một lần thử, sau lỗi sẽ reject và broker DLX**. Một hệ thống thật thường muốn phân loại lỗi:
+In section 4, we intentionally set `max-attempts=1`, `republish-to-dlq=false`, and `requeue-rejected=false` to demonstrate **one attempt, then reject to broker DLX**. Production systems typically classify errors:
 
-- **Lỗi tạm thời** (DB/network timeout): retry có backoff và tổng số lần hữu hạn; có thể dùng retry queue TTL/DLX khi cần delay dài.
-- **Lỗi vĩnh viễn** (schema sai, thiếu trường bắt buộc): không requeue mãi; đưa tới DLQ/parking có quy trình điều tra.
-- **Poison message**: dùng DLQ/delivery-limit phù hợp queue type để tránh toàn bộ consumer bị giữ bởi một message lỗi.
+- **Transient errors** (DB/network timeouts): bounded retries with backoff; optionally TTL/DLX retry queues for longer delays.
+- **Permanent errors** (bad schema, missing required fields): never requeue forever; route to DLQ/parking with an investigation workflow.
+- **Poison messages**: enforce DLQ / `delivery-limit` per queue type so one bad message never blocks healthy consumers.
 
-### 8.2. Khi cần retry trong binder trước khi DLQ
+### 8.2. Retrying Inside the Binder Before Dead-Lettering
 
-Có thể dùng biến thể:
+An alternative configuration:
 
 ```yaml
 spring:
@@ -552,25 +552,25 @@ spring:
               requeue-rejected: false
 ```
 
-Các property này **thay cho các giá trị cùng tên ở mục 4**, không phải một application.yml thứ hai cùng hiệu lực. `republish-to-dlq=true` giúp giữ thêm thông tin exception trong headers, nhưng có chi phí **một lần publish mới** tới DLQ, có khả năng lỗi khi broker gặp sự cố. Thêm stack trace còn làm tăng kích thước headers, cần kiểm soát dung lượng AMQP frame.
+These properties **replace the identically named settings from section 4**, rather than forming a second co-active `application.yml`. `republish-to-dlq=true` preserves extra exception metadata in headers at the cost of **a new publish** to the DLQ—which can itself fail during broker outages. Embedding stack traces also inflates header size, so watch AMQP frame limits.
 
-Khi binder xử lý republish-to-DLQ và connection factory hỗ trợ confirms/returns, binder có thể đợi kết quả hoặc fallback sang broker reject/dead-letter khi publish thất bại. **Không tự suy rằng DLQ đã lưu an toàn chỉ từ việc consumer function ném exception.**
+When the binder republishes to the DLQ and the connection factory enables confirms/returns, it can await publish outcome or fall back per config when publishing fails. **Never assume the DLQ safely stored a message just because the consumer function threw an exception.**
 
-### 8.3. Cùng lỗi ở Spring AMQP trực tiếp
+### 8.3. Same Failure Handling in Direct Spring AMQP
 
-Với `@RabbitListener`, ứng dụng có thể cấu hình `SimpleRabbitListenerContainerFactory` cùng advice chain Spring Retry hoặc `ConditionalRejectingErrorHandler`, dùng `AmqpRejectAndDontRequeueException`, manual `basicNack`, `RabbitAdmin` và DLX. Sự khác biệt là **config/ownership**, không phải Rabbit binder mang đến một loại DLX riêng.
+With `@RabbitListener`, applications configure `SimpleRabbitListenerContainerFactory` with a Spring Retry advice chain or `ConditionalRejectingErrorHandler`, `AmqpRejectAndDontRequeueException`, manual `basicNack`, `RabbitAdmin`, and DLXs. The difference is **configuration and ownership**—the Rabbit binder does not invent a special new kind of DLX.
 
-Nếu đổi trực tiếp sang binder, hãy viết **failure tests**, không chỉ happy path:
+When switching from direct Spring AMQP to the binder, write **failure tests**, not just happy-path tests:
 
-1. Handler throw do DB tạm mất — có retry bao nhiêu lần, backoff đúng không?
-2. Handler throw vì schema invalid — message được reject hay requeue?
-3. Broker không route được DLQ — có alert và dữ liệu phục hồi được không?
-4. Listener commit DB rồi mất ACK — inbox có tránh side effect trùng không?
-5. Producer publish event trùng vì confirm timeout — `eventId` có ổn định không?
+1. Handler throws on transient DB outage — how many retries run, and is backoff applied?
+2. Handler throws on invalid schema — is the message rejected or requeued?
+3. Broker cannot route to DLQ — are alerts raised and is data recoverable?
+4. Listener commits DB then loses ACK — does the inbox prevent duplicate side effects?
+5. Producer republishes after confirm timeout — does `eventId` stay stable?
 
-## 9. Publisher confirms, transaction và sự thật về `StreamBridge.send`
+## 9. Publisher Confirms, Transactions, and the Truth About `StreamBridge.send`
 
-Rabbit binder sử dụng RabbitMQ bên dưới, nên **publisher confirms/returns** vẫn là vấn đề quan trọng. Một yêu cầu nghiệp vụ:
+The Rabbit binder runs over RabbitMQ underneath, so **publisher confirms/returns** still matter. A reliable business flow:
 
 ```text
 BEGIN database transaction
@@ -584,20 +584,20 @@ Relay:
   mark outbox PUBLISHED
 ```
 
-`StreamBridge.send(...) == true` chỉ trả về kết quả của **đường gửi qua binder/MessageChannel**. Nó không phải bằng chứng “message đã được broker lưu bền vững”, càng không phải “consumer đã ACK”. Với Rabbit binder, có các cơ chế như:
+`StreamBridge.send(...) == true` only reports dispatch status across **the binder/`MessageChannel` path**. It is not proof that "the broker durably persisted the message," much less that "consumers ACKed it." With the Rabbit binder, options include:
 
-- Bật publisher confirms trên underlying `ConnectionFactory`.
-- Dùng Rabbit binder producer error channel và `confirmAckChannel` hoặc **confirm header** (`useConfirmHeader`) theo tài liệu phiên bản (hai cơ chế này có ràng buộc loại trừ nhau).
-- Theo dõi **returned message/unroutable**, publish NACK và timeout bằng tương quan từng lần gửi.
-- Với nghiệp vụ quan trọng, dùng **outbox** để publish lại khi kết quả chưa xác định.
+- Enable publisher confirms on the underlying `ConnectionFactory`.
+- Configure the Rabbit binder producer error channel and `confirmAckChannel` or **confirm headers** (`useConfirmHeader`) per your version's docs (these two mechanisms are mutually exclusive).
+- Track **returned/unroutable messages**, publish NACKs, and timeouts correlated per send attempt.
+- For critical workflows, use an **outbox** so uncertain publishes can safely retry.
 
-Không tự thêm `CorrelationData` vào payload JSON rồi hy vọng binder tự dùng nó làm confirm correlation; phải cấu hình **đúng header/interface mà Rabbit binder hỗ trợ** hoặc giữ phần publisher cần kiểm soát cao bằng `RabbitTemplate`.
+Never stuff `CorrelationData` inside the JSON payload hoping the binder magically correlates confirms; configure **the exact headers/interfaces supported by the Rabbit binder**, or keep high-control publishing on `RabbitTemplate`.
 
-### Vì sao cần xử lý duplicate ở cả hai mô hình?
+### Why Must Both Models Handle Duplicates?
 
-Nếu broker đã nhận message nhưng publisher mất kết nối trước khi nhận confirm, relay có thể publish lại. Consumer sau khi commit DB cũng có thể chết trước khi ACK; message được giao lại. Cả binder và trực tiếp đều **không tự xóa hai cửa sổ bất định** này.
+If the broker stored a message yet the publisher lost connectivity before receiving the confirm, the relay may republish. Likewise, a consumer may crash after committing its DB and before ACKing, causing redelivery. Neither the binder nor direct Spring AMQP **eliminates these two uncertainty windows automatically**.
 
-Thiết kế inbox:
+Inbox design:
 
 ```sql
 CREATE TABLE processed_events (
@@ -606,7 +606,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Pseudo-code trong **một DB transaction**:
+Pseudocode inside **one DB transaction**:
 
 ```text
 BEGIN
@@ -616,110 +616,110 @@ BEGIN
       validate aggregateVersion
       apply business side effect
 COMMIT
-consumer function returns -> binder/container ACK
+consumer function returns -> binder/container ACKs
 ```
 
-Nếu muốn `@Transactional` gộp cả RabbitMQ và DB, cần hiểu đây không mặc nhiên là distributed atomic transaction; Rabbit transaction và database transaction có thể commit lệch nhau. Với **saga/outbox**, hướng an toàn thường là event bền vững + idempotency, không phải tìm một annotation đảm bảo exactly-once cho mọi broker.
+If trying to combine RabbitMQ and DB under `@Transactional`, remember this does not automatically create a distributed atomic transaction; Rabbit and DB transactions can diverge. With **sagas/outboxes**, the safe path is durable events + idempotency, not hunting for a magic annotation granting cross-broker exactly-once.
 
-## 10. Consumer group, partition và thứ tự sự kiện
+## 10. Consumer Groups, Partitioning, and Event Ordering
 
-### 10.1. Group giúp scale cạnh tranh, không bảo đảm completion order
+### 10.1. Groups Scale Competitively, Not in Strict Completion Order
 
-Giả sử có hai bản sao `fulfillment-service`, cùng `group=fulfillment`. Chúng nhận delivery từ **một queue**, nhưng một bản sao có thể xử lý `OrderCreated(ORD-42)` chậm hơn bản kia xử lý `OrderUpdated(ORD-42)`.
+Suppose two `fulfillment-service` replicas share `group=fulfillment`. They read from **one queue**, yet one replica may finish `OrderCreated(ORD-42)` slower than the other finishes `OrderUpdated(ORD-42)`.
 
-Ngay cả khi queue lưu thứ tự enqueue, **thứ tự commit nghiệp vụ** có thể khác khi concurrent consumers/prefetch/retry. Giải pháp cần xét:
+Even when the queue stores messages in enqueue order, **business commit order** can diverge under concurrent consumers, prefetch, and retries. Safeguards to consider:
 
-- `aggregateVersion`/optimistic locking để không ghi trạng thái cũ đè trạng thái mới.
-- Route events của cùng `orderId` vào partition ổn định khi thật sự cần ordering per key.
-- Quorum queue Single Active Consumer hoặc consumer concurrency phù hợp khi yêu cầu thứ tự nghiêm ngặt.
-- Không kỳ vọng tăng `concurrency` vô hạn giúp tăng throughput mà không ảnh hưởng semantics.
+- `aggregateVersion` / optimistic locking so stale states never overwrite newer ones.
+- Routing events with the same `orderId` to a stable partition when strict per-key ordering is truly required.
+- Quorum queue Single Active Consumer or tuned consumer concurrency for strict serialization.
+- Never assume raising `concurrency` endlessly boosts throughput without altering ordering semantics.
 
-### 10.2. Partitioning của Spring Cloud Stream không hoàn toàn “portable”
+### 10.2. Spring Cloud Stream Partitioning Is Not Fully "Portable"
 
-Spring Cloud Stream có `producer.partitionKeyExpression`, `partitionCount` và consumer `partitioned`, `instanceIndex` để xử lý message theo partition. Nhưng Rabbit binder triển khai phân vùng bằng các **queue/routing key thực**; partition key không tự biến RabbitMQ topic exchange thành Kafka partition.
+Spring Cloud Stream supports `producer.partitionKeyExpression`, `partitionCount`, and consumer `partitioned` / `instanceIndex` for partitioned processing. However, the Rabbit binder implements partitioning via **actual queues and routing keys**; a partition key does not turn a RabbitMQ topic exchange into a Kafka partition.
 
-Khi bật partitioning, cần đồng bộ `instanceIndex/instanceCount`, routing, binding và số consumer phù hợp. Rabbit binder **không tự scale partitioned consumers tùy ý** theo số replica như người dùng Kafka thường kỳ vọng; phải đảm bảo đủ consumer cho các partition đã định nghĩa.
+When enabling partitioning, align `instanceIndex`/`instanceCount`, routing, bindings, and consumer counts carefully. The Rabbit binder **does not dynamically rebalance partitioned consumers across arbitrary replicas** the way Kafka users expect; you must ensure enough consumers cover the defined partitions.
 
-Thử nghiệm trước khi thay đổi:
+Test before changing configurations:
 
-| Tình huống | Mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| Hai event cùng `orderId` | Đi cùng partition nếu expression/hash policy ổn định |
-| Scale thêm instance nhưng `instanceIndex` trùng | Có thể tranh chấp/phân bổ sai, cần phát hiện |
-| Đổi số partition đang chạy | Có thể đổi ánh xạ key, cần migration/order guard |
-| Một partition consumer crash | Message chưa ACK được giao lại; không gây duplicate side effect |
-| Chuyển sang Kafka binder | Kiểm tra lại semantics partition/offset/ACK/retention từ đầu |
+| Two events sharing `orderId` | Land on the same partition given stable expression/hashing |
+| Scaling instances with duplicate `instanceIndex` | Contention or misrouting; must be caught |
+| Changing partition count live | Can remap keys; requires migration/order guards |
+| One partition consumer crashes | Unacked messages redeliver; no duplicate side effects |
+| Switching to Kafka binder | Re-verify partition, offset, ACK, and retention semantics from scratch |
 
-**Lưu ý:** Portable ở mức API function **không đồng nghĩa** tương đương về ordering, retry, queue type, retention hay dead-letter giữa Rabbit và Kafka.
+**Note:** Function-API portability **does not mean** identical ordering, retry, queue type, retention, or dead-letter semantics between RabbitMQ and Kafka.
 
-## 11. Khi nào dùng binder, khi nào dùng trực tiếp?
+## 11. When to Use the Binder vs. Direct Spring AMQP
 
-| Yêu cầu | Lựa chọn nên ưu tiên xem xét | Lý do |
+| Requirement | Preferred option to consider | Reason |
 | --- | --- | --- |
-| Event-driven microservice với JSON contract rõ | **Rabbit binder** | Code nghiệp vụ là function; cấu hình group/routing/retry bằng binding properties |
-| Nhiều nhóm xử lý cùng một loại event | **Rabbit binder** | `group` rõ ràng, tự provision queue cho mỗi nhóm |
-| Dịch vụ cần thay binder giữa Rabbit/Kafka | **Cloud Stream abstraction**, kèm đánh giá semantics | Giảm coupling code, nhưng transport-specific config vẫn phải thay |
-| `RabbitTemplate` request/reply, `replyTo`, correlation, late reply | **Spring AMQP trực tiếp** | Điều khiển RPC, timeout và correlation chuyên biệt |
-| Manual ACK/nack/requeue, thao tác channel tinh vi | **Spring AMQP trực tiếp** | Điều khiển sát broker ở listener/channel |
-| Routing dựa trên exchange/headers/arguments phức tạp | **Spring AMQP hoặc IaC + binder đọc topology có sẵn** | Tránh binder tự provision sai type/arguments |
-| Publisher confirm/return theo từng event và outbox relay | **Trực tiếp** hoặc binder đã cấu hình confirm rõ | Cần chứng minh publish outcome, không chỉ `send` boolean |
-| Nhiều broker/vhost, topology ownership nghiêm ngặt | **Tùy kiến trúc**, thường explicit factories/admin | Tránh cấu hình nhiều binders/admin vô tình khai báo chéo |
-| Native RabbitMQ Streams protocol / AMQP 1.0 | Xem **module client/protocol phù hợp** | Rabbit binder mặc định không có nghĩa là AMQP 1.0/native streams |
-| Consumer xử lý đơn giản, cần retry/DLQ chuẩn | **Rabbit binder** | Cấu hình phổ biến ngắn gọn, nhưng cần kiểm thử lỗi thật |
+| Event-driven microservice with clear JSON contracts | **Rabbit binder** | Business code is a pure function; group/routing/retries live in binding config |
+| Multiple consumer groups reading the same event | **Rabbit binder** | `group` cleanly provisions a queue per group |
+| Service may switch binders between Rabbit/Kafka | **Cloud Stream abstraction**, with semantic review | Decouples function code, though transport config still changes |
+| `RabbitTemplate` request/reply, `replyTo`, correlation, late replies | **Direct Spring AMQP** | Specialized control over RPC, timeouts, and correlation |
+| Manual ACK/nack/requeue, fine-grained channel work | **Direct Spring AMQP** | Direct listener/channel broker control |
+| Complex exchange/header/argument routing | **Spring AMQP or IaC + binder reading existing topology** | Avoids binder auto-provisioning wrong types/arguments |
+| Per-event publisher confirms/returns and outbox relay | **Direct** or explicitly confirm-wired binder | Must verify publish outcome, not just `send` boolean |
+| Multiple brokers/vhosts with strict topology ownership | **Architecture-dependent**, often explicit factories/admins | Prevents multiple binders/admins cross-declaring unintentionally |
+| Native RabbitMQ Streams protocol / AMQP 1.0 | Use the **matching client/protocol module** | Default Rabbit binder does not imply AMQP 1.0 or native streams |
+| Simple event consumer needing standard retry/DLQ | **Rabbit binder** | Concise standard config, still requiring real fault tests |
 
-Không có luật “binder luôn ít code hơn trong mọi dự án”. Nếu đa số flow phải tự tùy biến Rabbit-specific properties và tương tác `Channel` thường xuyên, thêm abstraction có thể khiến cấu hình khó đọc hơn so với viết trực tiếp.
+There is no rule that "a binder always means less code in every project." If most flows heavily customize Rabbit-specific properties and touch `Channel` directly, extra abstraction can obscure config compared to direct Spring AMQP.
 
-## 12. Kế hoạch chuyển từ Spring AMQP trực tiếp sang Rabbit binder
+## 12. Migration Plan from Direct Spring AMQP to the Rabbit Binder
 
-Một migration an toàn phải giữ nguyên **business contract** chứ không chỉ khởi động thành công consumer mới.
+A safe migration preserves the **business contract**—not merely getting the new consumer to boot.
 
-### Pha 0 — Chụp hiện trạng
+### Phase 0 — Baseline Capture
 
-Ghi lại:
+Document:
 
-- Exchange type, routing keys, queues, bindings, vhost, ownership (`RabbitAdmin`/IaC).
-- Queue durability, quorum/classic, TTL, DLX/DLQ và những policy hiệu lực.
-- Converter và wire format thật (`content-type`, JSON schema, Java type headers).
-- Producer confirms/returns, consumer retry/requeue/ACK, `@Transactional`/outbox.
-- Consumer concurrency/prefetch, ordering per `orderId` và idempotency.
-- Backlog, consumer count, DLQ size, p95/p99 và tỷ lệ lỗi baseline.
+- Exchange types, routing keys, queues, bindings, vhosts, ownership (`RabbitAdmin`/IaC).
+- Queue durability, quorum vs. classic, TTLs, DLX/DLQ, and active policies.
+- Converters and real wire formats (`content-type`, JSON schemas, Java type headers).
+- Producer confirms/returns, consumer retries/requeues/ACKs, `@Transactional`/outboxes.
+- Consumer concurrency/prefetch, per-`orderId` ordering, and idempotency.
+- Baseline backlogs, consumer counts, DLQ sizes, p95/p99 latencies, and error rates.
 
-### Pha 1 — Giữ topology cũ, chỉ đổi programming model
+### Phase 1 — Keep Existing Topology, Swap Only the Programming Model
 
-Đặt binder `destination` và `queue-name-group-only` để **trỏ đúng exchange/queue cũ**, tắt automatic declaration như mục 7. Đảm bảo sender cũ và binder consumer mới **đọc cùng wire contract**. Nếu yêu cầu running side-by-side, chạy từng đợt canary trên một queue/partition được chỉ định — không gọi hai competing consumers trên cùng queue là shadow test.
+Set binder `destination` and `queue-name-group-only` to **point at the exact existing exchange/queue**, disabling auto-declaration as in section 7. Ensure legacy senders and new binder consumers **speak the exact same wire contract**. When running side by side, canary on a dedicated queue/partition—never call two competing consumers on the same queue a "shadow test."
 
-### Pha 2 — Test hợp đồng và lỗi
+### Phase 2 — Contract and Failure Tests
 
-| Test | Cấu hình phải qua |
+| Test | Must pass for |
 | --- | --- |
-| `RabbitTemplate` cũ → binder consumer mới | Payload, metadata, side effect và ACK đúng |
-| Binder producer mới → `@RabbitListener` cũ | Routing key, JSON/type headers và converter đúng |
+| Legacy `RabbitTemplate` → new binder consumer | Payload, metadata, side effects, and ACK correct |
+| New binder producer → legacy `@RabbitListener` | Routing key, JSON/type headers, and converter aligned |
 | Binder → binder | End-to-end success |
 | Direct → direct | Baseline |
-| Sai routing key | Returns/unroutable được phát hiện |
-| Exception tạm thời | Retry/backoff và DLQ đúng |
-| Exception vĩnh viễn | Không tạo requeue storm; có parking/DLQ |
-| Crash sau DB commit trước ACK | Redelivery không tạo double effect |
-| Publisher mất confirm | Event ID ổn định, relay có thể retry an toàn |
-| Dừng từng pod | Consumer cũ/mới drain; backlog không bị mất |
+| Wrong routing key | Returns/unroutable detected |
+| Transient exception | Retries, backoff, and DLQ behave properly |
+| Permanent exception | No requeue storm; routed to parking/DLQ |
+| Crash after DB commit before ACK | Redelivery produces no double effects |
+| Producer lost confirm | Stable `eventId`, relay retries safely |
+| Pod shutdown | Old/new consumers drain; zero lost backlog |
 
-### Pha 3 — Canary producer và consumer tách đợt
+### Phase 3 — Staged Canary of Producers and Consumers
 
-Chọn một cohort/queue thử nghiệm đủ nhỏ, dùng feature flag để quyết định producer nào phát **message thật**. Không dual-publish cùng một event vào **cùng work queue** trừ khi dedup đã được chứng minh. Nếu muốn shadow, tạo **queue riêng** và vô hiệu hóa side effect ở shadow handler.
+Pick a small test cohort/queue and use feature flags to decide which producer emits **real messages**. Never dual-publish the same event into **the same work queue** unless deduplication is proven. To shadow-test, bind a **separate queue** and disable side effects in the shadow handler.
 
-### Pha 4 — Mở rộng, quan sát, rollback
+### Phase 4 — Ramp Up, Observe, Rollback
 
-Tăng từng nấc khi tất cả gate pass. Theo dõi `messages_ready`, unacked, redelivery, DLQ, publish confirms, returns và kết quả business. Nếu rollback:
+Ramp gradually as all gates pass. Watch `messages_ready`, unacked counts, redeliveries, DLQs, publish confirms, returns, and business metrics. If rolling back:
 
-1. Dừng tạo traffic mới qua binder producer/canary.
-2. Gracefully stop binder consumers, chờ hoặc cho requeue các unacked deliveries.
-3. Bật lại `@RabbitListener`/producer cũ **chỉ khi còn đọc được schema đã publish**.
-4. Giữ nguyên topology và queue còn backlog; không xóa queue chỉ để “quay lại code cũ”.
-5. Đối soát outbox, inbox, DLQ và side effects; cập nhật runbook trước lần triển khai tiếp.
+1. Stop routing new traffic through the binder producer/canary.
+2. Gracefully stop binder consumers, draining or letting unacked deliveries requeue.
+3. Re-enable legacy `@RabbitListener`/producers **only if they still understand any newly published schemas**.
+4. Leave topology and queues holding backlogs intact; never delete a queue just to "revert to old code."
+5. Reconcile outbox, inbox, DLQ, and side effects; update runbooks before the next attempt.
 
-## 13. Kiểm thử: test binder không thay cho RabbitMQ thật
+## 13. Testing: The Test Binder Does Not Replace Real RabbitMQ
 
-Spring Cloud Stream có **Spring Integration Test Binder** để thử function/bindings trong JVM:
+Spring Cloud Stream provides the **Spring Integration Test Binder** for testing functions/bindings inside the JVM:
 
 ```gradle
 dependencies {
@@ -728,7 +728,7 @@ dependencies {
 }
 ```
 
-Nó cung cấp `InputDestination`, `OutputDestination` và `@EnableTestBinder` hoặc `TestChannelBinderConfiguration`. Ví dụ sau kiểm tra **conversion/function** mà không kết nối RabbitMQ:
+It supplies `InputDestination`, `OutputDestination`, and `@EnableTestBinder` or `TestChannelBinderConfiguration`. This example tests **conversion and function logic** without connecting to RabbitMQ:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -778,93 +778,93 @@ class FunctionBindingIT {
 }
 ```
 
-**Test này không có RabbitMQ broker**, do đó không chứng minh exchange/queue/binding đã được tạo, consumer group durable, publisher returns, DLQ hay quorum behavior. Cần bổ sung **Testcontainers RabbitMQ** hoặc broker test thật để kiểm tra:
+**This test runs without a RabbitMQ broker**, so it never proves exchanges/queues/bindings exist, durable consumer groups work, publisher returns fire, or DLQs/quorum queues behave right. Supplement it with **Testcontainers RabbitMQ** or a real test broker to verify:
 
-- Binding `orders.created` được tạo và route đúng, key sai không route.
-- Queue `orders.events.fulfillment` hoặc `orders.created.q` đúng tên theo mode.
-- `autoBindDlq` tạo đúng DLX/queue; reject đưa message tới DLQ như kỳ vọng.
-- Producer Java/Python gửi JSON cho binder consumer với `content-type` đúng.
-- `RabbitTemplate` cũ ↔ binder mới đủ cả hai chiều.
-- Crash/reconnect/ACK timeout và idempotency thực tế trên database.
+- Binding `orders.created` is created and routes properly, while wrong keys fail to route.
+- Queue `orders.events.fulfillment` or `orders.created.q` matches the expected name for the configured mode.
+- `autoBindDlq` creates the right DLX/queue, and rejects land in the DLQ as expected.
+- Java/Python producers send JSON readable by the binder consumer with matching `content-type`.
+- Legacy `RabbitTemplate` ↔ new binder works in both directions.
+- Crashes, reconnects, ACK timeouts, and real database idempotency hold.
 
-Đối với một test lặp lại được, dùng broker/vhost cô lập, queue test không có listener khác tranh chấp, tạo `eventId` duy nhất, chờ bằng latch/Awaitility với deadline và **xóa chỉ tài nguyên của lab** sau test.
+For repeatable tests, use an isolated broker/vhost, test queues free of competing listeners, unique `eventId`s, bounded latches/Awaitility waits, and **clean up only lab resources** afterward.
 
-## 14. Quan sát hệ thống: cùng message, nhiều lớp chỉ số
+## 14. System Observability: One Message, Multiple Metric Layers
 
-| Layer | Nên quan sát |
+| Layer | What to watch |
 | --- | --- |
-| Function/application | Event type, schemaVersion, eventId, business outcome, exception class |
-| Spring Cloud Stream binding | Input/output binding đang active, retry attempts, binder errors |
-| Rabbit binder/client | Connection/channel recovery, producer confirms/returns, listener consumer tag |
+| Function / application | Event type, `schemaVersion`, `eventId`, business outcome, exception class |
+| Spring Cloud Stream binding | Active input/output bindings, retry attempts, binder errors |
+| Rabbit binder / client | Connection/channel recovery, producer confirms/returns, listener consumer tags |
 | RabbitMQ | Exchange routes, queue `ready`/`unacked`, DLQ depth, consumer count, node alarms |
-| Database | Transaction latency, inbox duplicate prevented, outbox pending |
-| Tracing | Trace context qua producer/binder/consumer, correlation ID và span latency |
+| Database | Transaction latency, inbox duplicates prevented, outbox pending |
+| Tracing | Trace context across producer/binder/consumer, correlation IDs, span latency |
 
-Với Spring AMQP trực tiếp, Micrometer Observation có thể bật trên `RabbitTemplate`/listener container. Với Cloud Stream, kiểm tra instrumentation và propagation của **bản Cloud Stream + Spring Integration + Rabbit binder đang dùng**; không tự giả định `spring.rabbitmq.template.observation-enabled=true` có hiệu lực lên mọi binding và message route.
+With direct Spring AMQP, Micrometer Observation can be enabled on `RabbitTemplate`/listener containers. With Cloud Stream, verify instrumentation and propagation for your exact **Cloud Stream + Spring Integration + Rabbit binder versions**; do not blindly assume `spring.rabbitmq.template.observation-enabled=true` covers every binding and route.
 
-**Định danh nghiệp vụ nên nằm trong event:** `eventId`, `orderId`, `schemaVersion` giúp đối soát kể cả khi trace sampling bỏ mất một số spans. Không đưa eventId/orderId vào **low-cardinality metric tags** vì tạo cardinality cao.
+**Business identifiers belong in the event:** `eventId`, `orderId`, and `schemaVersion` support reconciliation even when trace sampling drops spans. Never put `eventId`/`orderId` into **low-cardinality metric tags**—they explode cardinality.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-1. **“Dùng Rabbit binder là không còn RabbitMQ topology.”** Binder vẫn làm việc với exchange, queue, binding và vhost thật.
-2. **“Destination của Rabbit binder chính là tên queue.”** Với cấu hình mặc định, destination là **exchange**, còn queue lấy từ destination + group.
-3. **“Mỗi pod trong một group nhận được cùng một event.”** Các pod là competing consumers trong cùng một queue.
-4. **“Không đặt group vẫn giữ backlog khi service shutdown.”** Anonymous queue thường auto-delete, không phù hợp reliable work queue.
-5. **“`StreamBridge.send` true nghĩa là publisher confirm ACK.”** Không; phải kiểm soát publish outcome riêng.
-6. **“Bật `autoBindDlq=true` nghĩa là mọi exception đều tới DLQ an toàn.”** Retry/requeue/republish và broker routing còn phải được kiểm thử.
-7. **“Binder retry ba lần tức broker đã giao message ba lần.”** Local handler retry có thể xảy ra trong cùng một delivery.
-8. **“Cho RabbitAdmin và binder cùng declare exchange type khác nhau rồi retry.”** Broker sẽ báo inequivalent declaration.
-9. **“`@RabbitListener` và binder consumer cùng queue tạo shadow copy.”** Chúng cạnh tranh message; muốn shadow cần queue riêng.
-10. **“Cloud Stream function luôn dễ đổi Rabbit sang Kafka mà không sửa gì.”** Ordering, partitions, confirms, DLQ và retention khác nhau.
-11. **“`Consumer<OrderCreated>` tự cung cấp idempotency.”** Idempotency là logic DB/khóa nghiệp vụ độc lập abstraction.
-12. **“Có binder không cần `RabbitTemplate` nữa trong mọi trường hợp.”** RPC và các cơ chế AMQP đặc thù vẫn có thể cần API trực tiếp.
-13. **“Group và routing key là một.”** Group đặt tên queue, routing key quyết định binding/publish route.
-14. **“Test Binder pass chứng minh RabbitMQ có đúng queue.”** Test Binder chỉ kiểm chứng function/binding trong JVM.
-15. **“Chuyển qua binder là tự động AMQP 1.0.”** Rabbit binder mặc định sử dụng RabbitMQ qua AMQP client tương ứng của binder (thông thường AMQP 0-9-1); không có thay đổi wire protocol tự động.
+1. **"Using the Rabbit binder eliminates RabbitMQ topology."** The binder still creates and uses real exchanges, queues, bindings, and vhosts.
+2. **"The Rabbit binder's `destination` is the queue name."** By default, `destination` is the **exchange**, while the queue comes from `destination + group`.
+3. **"Every pod in a group receives a copy of every event."** Pods in the same group are competing consumers on one queue.
+4. **"Omitting `group` still keeps backlogs across service shutdowns."** Anonymous queues are typically auto-delete—unfit for reliable work queues.
+5. **"`StreamBridge.send` returning `true` means publisher confirm ACK."** No; track publish outcomes separately.
+6. **"Setting `autoBindDlq=true` guarantees every exception safely reaches the DLQ."** Retries, requeues, republishes, and broker routing still need testing.
+7. **"Binder retrying three times means the broker delivered three times."** In-process handler retries happen within a single delivery.
+8. **"Letting `RabbitAdmin` and the binder declare conflicting exchange types and retrying fixes it."** The broker rejects inequivalent declarations.
+9. **"`@RabbitListener` and a binder consumer on one queue give shadow testing."** They compete for messages; shadow testing needs a dedicated queue.
+10. **"Cloud Stream functions swap Rabbit for Kafka with zero changes."** Ordering, partitions, confirms, DLQs, and retention differ fundamentally.
+11. **"`Consumer<OrderCreated>` provides idempotency automatically."** Idempotency requires DB/business-key logic regardless of abstraction.
+12. **"With a binder, you never need `RabbitTemplate` anywhere."** RPC and fine-grained AMQP mechanisms can still justify direct APIs.
+13. **"`group` and `routingKey` are the same thing."** `group` names queues; `routingKey` governs bindings and publish routing.
+14. **"Test Binder passing proves RabbitMQ has the right queues."** The Test Binder only tests functions and bindings inside the JVM.
+15. **"Switching to the binder automatically uses AMQP 1.0."** The default Rabbit binder connects via its AMQP client (typically AMQP 0-9-1); wire protocols do not switch automatically.
 
-## 16. Checklist chọn kiến trúc
+## 16. Architecture Selection Checklist
 
-| Câu hỏi | Nếu câu trả lời là... | Kết luận thiết kế |
+| Question | If the answer is... | Design conclusion |
 | --- | --- | --- |
-| Business logic chỉ cần nhận/phát event? | Có | Binder đáng cân nhắc |
-| Nhiều consumer group nhận cùng event? | Có | Binder `destination/group` dễ diễn đạt |
-| Exchange/queue đã tồn tại và được team khác sở hữu? | Có | Tắt binder provisioning hoặc dùng trực tiếp |
-| Cần publisher confirms/returns theo event ID? | Có | Tích hợp cơ chế confirms của binder **hoặc** dùng RabbitTemplate |
-| Cần RPC, manual channel operations? | Có | Spring AMQP trực tiếp thường rõ ràng hơn |
-| Có yêu cầu portable Rabbit/Kafka? | Có | Binder giúp phần function nhưng cần kiểm chứng transport semantics |
-| Có DLQ/retry và lỗi poison? | Có | Bất kỳ lựa chọn nào cũng phải chạy failure tests |
-| Consumer phải chống duplicate? | Có | Inbox/idempotent handler ở business layer |
-| Có đổi queue type hoặc exchange type? | Có | Phải lập kế hoạch migration topology, không redeclare cùng tên |
-| Cần observability và performance? | Có | Đo cả binding, broker confirms/ACK, DB và outcomes |
+| Does business logic mainly receive/emit events? | Yes | Rabbit binder is worth considering |
+| Do multiple consumer groups need the same event? | Yes | Binder `destination/group` expresses this cleanly |
+| Do exchanges/queues already exist and belong to another team? | Yes | Disable binder provisioning or use direct Spring AMQP |
+| Need per-event publisher confirms/returns with an event ID? | Yes | Wire binder confirm mechanisms **or** use `RabbitTemplate` |
+| Need RPC or manual channel operations? | Yes | Direct Spring AMQP is usually clearer |
+| Need Rabbit/Kafka portability? | Yes | Binder helps at function level, but verify transport semantics |
+| Need DLQ/retries and poison-message handling? | Yes | Every option requires real failure testing |
+| Must consumers prevent duplicates? | Yes | Inbox / idempotent handler in the business layer |
+| Changing queue type or exchange type? | Yes | Plan topology migration; never redeclare under the same name |
+| Need observability and performance tuning? | Yes | Measure bindings, broker confirms/ACKs, DB, and outcomes |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Đâu là khác biệt giữa `spring.cloud.function.definition`, `processOrder-in-0`, `destination`, `group` và `bindingRoutingKey`?
-2. Nếu destination là `orders.events` và group là `fulfillment`, binder thường tạo exchange/queue tên gì? Nếu không có group thì sao?
-3. Hai service độc lập muốn nhận đủ mọi `OrderCreated` nên dùng cùng group hay hai group khác nhau? Vì sao?
-4. Rabbit binder mặc định tạo topic exchange nhưng RabbitAdmin cũ đã tạo direct exchange cùng tên. Vì sao startup thất bại và sửa an toàn ra sao?
-5. Để binder consume queue cũ `orders.created.q` mà không tự declare lại exchange và binding, cần những property gì?
-6. `StreamBridge.send(...) == true` khác publisher confirm ACK ở điểm nào? Nếu publish timeout sau khi broker đã nhận, cần xử lý gì?
-7. So sánh `autoBindDlq`, `republishToDlq`, `requeueRejected` và `maxAttempts`; chúng thuộc cùng một tầng retry hay nhiều tầng?
-8. Vì sao `@RabbitListener` và `Consumer<OrderCreated>` của binder cùng đọc một queue **không** thể dùng làm shadow test?
-9. Khi handler commit DB rồi mất ACK, binder có tự tránh duplicate side effect không? Thiết kế database cần có gì?
-10. Giải thích tại sao dùng binder trừu tượng vẫn không thể coi Kafka partition và RabbitMQ queue là giống nhau.
-11. Bài test `InputDestination/OutputDestination` chứng minh được những gì, và cần RabbitMQ Testcontainers để kiểm tra điều gì?
-12. Khi nào nên giữ `RabbitTemplate`/`RabbitAdmin` trực tiếp thay vì thêm binding properties phức tạp?
-13. Hãy thiết kế luồng canary đổi từ `@RabbitListener` sang binder trên một work queue có backlog nhưng không được xử lý trùng nghiệp vụ.
-14. Làm thế nào để kiểm tra producer mới, consumer cũ, producer cũ và consumer mới vẫn hiểu JSON/headers như nhau?
+1. What is the difference between `spring.cloud.function.definition`, `processOrder-in-0`, `destination`, `group`, and `bindingRoutingKey`?
+2. Given `destination: orders.events` and `group: fulfillment`, what exchange and queue names does the binder normally create? What if `group` is omitted?
+3. Should two independent services wanting every `OrderCreated` share one `group` or use two distinct groups? Why?
+4. The Rabbit binder defaults to a topic exchange, yet legacy `RabbitAdmin` created a direct exchange with the same name. Why does startup fail, and how do you fix it safely?
+5. Which properties let the binder consume an existing queue `orders.created.q` without redeclaring the exchange or binding?
+6. How does `StreamBridge.send(...) == true` differ from a publisher confirm ACK? What should happen if a publish times out after the broker already received it?
+7. Compare `autoBindDlq`, `republishToDlq`, `requeueRejected`, and `maxAttempts`; do they operate in one retry layer or multiple?
+8. Why can't `@RabbitListener` and a binder `Consumer<OrderCreated>` reading the same queue serve as a shadow test?
+9. When a handler commits the DB and loses its ACK, does the binder automatically prevent duplicate side effects? What must the database design include?
+10. Explain why abstracting behind a binder still does not make a Kafka partition and a RabbitMQ queue equivalent.
+11. What do `InputDestination`/`OutputDestination` tests prove, and what requires RabbitMQ Testcontainers?
+12. When should you keep `RabbitTemplate`/`RabbitAdmin` directly instead of piling on complex binding properties?
+13. Design a canary flow migrating from `@RabbitListener` to the binder on a work queue with a backlog without duplicating business processing.
+14. How do you test that new producers with old consumers and old producers with new consumers still agree on JSON and headers?
 
-**Ghi nhớ:** Spring Cloud Stream Rabbit binder là **lớp trừu tượng cho event-driven functions**, tự ánh xạ `destination` và `group` thành exchange/queue/binding và cung cấp retry/DLQ theo cấu hình. Spring AMQP trực tiếp cho **quyền điều khiển RabbitMQ chi tiết hơn** qua `RabbitTemplate`, `RabbitAdmin`, `@RabbitListener` và container/channels. Cần chọn **một chủ sở hữu topology**, giữ wire contract ổn định, kiểm tra publisher confirms/returns, ACK, retry/DLQ và idempotency bằng broker thật. Chọn abstraction theo **mức điều khiển nghiệp vụ cần**, không theo giả định rằng framework mới sẽ tự tăng bảo đảm giao nhận.
+**Takeaway:** The Spring Cloud Stream Rabbit binder is an **abstraction layer for event-driven functions**, mapping `destination` and `group` onto exchanges/queues/bindings with declarative retry/DLQ configuration. Direct Spring AMQP provides **finer-grained RabbitMQ control** via `RabbitTemplate`, `RabbitAdmin`, `@RabbitListener`, and containers/channels. Always establish **one topology owner**, keep wire contracts stable, and verify publisher confirms/returns, ACKs, retries/DLQs, and idempotency against a real broker. Choose the abstraction based on **the level of operational control required**, never assuming a newer framework automatically strengthens delivery guarantees.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Cloud Stream — Binder Abstraction](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/overview-binder-abstraction.html): mục tiêu binder và portability.
-- [Spring Cloud Stream — Functional Programming Model](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/producing-and-consuming-messages.html): `Supplier`, `Function`, `Consumer`, binding names và `StreamBridge`.
-- [Spring Cloud Stream — Binding Properties](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/binding-properties.html): `destination`, `group`, content type, consumer retries và producer properties.
-- [Spring Cloud Stream — Rabbit Binder / Existing Destinations](https://docs.spring.io/spring-cloud-stream/reference/rabbit/rabbit_overview/existing-destinations.html): topology mặc định, `queueNameGroupOnly`, `bindQueue`, `declareExchange`.
-- [Spring Cloud Stream — RabbitMQ Consumer Properties](https://docs.spring.io/spring-cloud-stream/reference/rabbit/rabbit_overview/rabbitmq-consumer-properties.html): binding routing, DLQ, retry, container và quorum queue.
-- [Spring Cloud Stream — RabbitMQ Producer Properties](https://docs.spring.io/spring-cloud-stream/reference/rabbit/rabbit_overview/prod-props.html): exchange, routing keys, confirms, producer error channel.
-- [Spring Cloud Stream — Error Handling](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/overview-error-handling.html): RetryTemplate, error channels và recovery.
+- [Spring Cloud Stream — Binder Abstraction](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/overview-binder-abstraction.html): binder goals and portability.
+- [Spring Cloud Stream — Functional Programming Model](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/producing-and-consuming-messages.html): `Supplier`, `Function`, `Consumer`, binding names, and `StreamBridge`.
+- [Spring Cloud Stream — Binding Properties](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/binding-properties.html): `destination`, `group`, content types, consumer retries, and producer properties.
+- [Spring Cloud Stream — Rabbit Binder / Existing Destinations](https://docs.spring.io/spring-cloud-stream/reference/rabbit/rabbit_overview/existing-destinations.html): default topology, `queueNameGroupOnly`, `bindQueue`, `declareExchange`.
+- [Spring Cloud Stream — RabbitMQ Consumer Properties](https://docs.spring.io/spring-cloud-stream/reference/rabbit/rabbit_overview/rabbitmq-consumer-properties.html): binding routing, DLQs, retries, containers, and quorum queues.
+- [Spring Cloud Stream — RabbitMQ Producer Properties](https://docs.spring.io/spring-cloud-stream/reference/rabbit/rabbit_overview/prod-props.html): exchanges, routing keys, confirms, and producer error channels.
+- [Spring Cloud Stream — Error Handling](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/overview-error-handling.html): `RetryTemplate`, error channels, and recovery.
 - [Spring Cloud Stream — Testing](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/spring_integration_test_binder.html): Spring Integration Test Binder.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, `RabbitAdmin`, listener containers, ACK, confirms và transactions.
-- [RabbitMQ — Exchanges and Bindings](https://www.rabbitmq.com/tutorials/amqp-concepts): routing và queue/exchange semantics.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, `RabbitAdmin`, listener containers, ACKs, confirms, and transactions.
+- [RabbitMQ — Exchanges and Bindings](https://www.rabbitmq.com/tutorials/amqp-concepts): routing and queue/exchange semantics.

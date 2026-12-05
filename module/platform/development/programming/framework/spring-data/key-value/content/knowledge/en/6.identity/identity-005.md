@@ -1,31 +1,31 @@
-# Tùy chỉnh chiến lược sinh khóa bằng `IdentifierGenerator`
+# Customizing Key Generation Strategy with `IdentifierGenerator`
 
-Spring Data KeyValue cho phép tạo ID khi chèn một entity chưa có giá trị định danh. Thành phần quyết định giá trị được tạo là `IdentifierGenerator`, một interface trong package `org.springframework.data.keyvalue.core`. Bằng cách cung cấp implementation riêng và truyền nó vào `KeyValueTemplate`, ứng dụng có thể kiểm soát định dạng ID, chọn thuật toán phù hợp với từng kiểu ID hoặc tích hợp một bộ cấp số tập trung.
+Spring Data KeyValue supports generating an ID when inserting an entity that does not yet have an identifier value. The component responsible for deciding the generated value is `IdentifierGenerator`, an interface in the `org.springframework.data.keyvalue.core` package. By providing a custom implementation and passing it to `KeyValueTemplate`, an application can control ID formatting, choose an algorithm suited to each ID type, or integrate a centralized sequence allocator.
 
-`IdentifierGenerator` chỉ chịu trách nhiệm tạo giá trị định danh. Nó không quyết định keyspace, không tự lưu entity và không bảo đảm tính duy nhất ở backend. Những trách nhiệm đó vẫn thuộc mapping metadata, `KeyValueTemplate`, adapter và kho lưu trữ được sử dụng.
+`IdentifierGenerator` is responsible only for generating identifier values. It does not choose the keyspace, persist the entity itself, or guarantee uniqueness in the backend. Those responsibilities remain with the mapping metadata, `KeyValueTemplate`, the adapter, and the underlying store in use.
 
-## 1. Khi nào cần tùy chỉnh bộ sinh ID?
+## 1. When Should You Customize the ID Generator?
 
-Nếu chiến lược mặc định của phiên bản Spring Data đang dùng đáp ứng yêu cầu định danh, ứng dụng có thể giữ cấu hình đó. Tuy nhiên, có những yêu cầu khiến chiến lược sinh ID cần được kiểm soát:
+If the default strategy of the Spring Data version in use satisfies your identification requirements, the application can keep that configuration. However, certain requirements call for explicit control over the ID generation strategy:
 
-- ID cần có tiền tố theo loại entity, ví dụ `CUS-...` cho khách hàng và `ORD-...` cho đơn hàng.
-- ID phải là UUID hoặc một kiểu dữ liệu cụ thể theo hợp đồng tích hợp.
-- ID cần lấy từ bộ cấp số tập trung để tạo chuỗi tăng dần.
-- ID cần chứa thông tin phân vùng hoặc node để hỗ trợ phân phối dữ liệu.
-- Ứng dụng muốn chuẩn hóa cách sinh ID và kiểm thử độc lập với phần lưu trữ.
+- IDs require an entity-type prefix, such as `CUS-...` for customers and `ORD-...` for orders.
+- IDs must be UUIDs or a specific data type required by an integration contract.
+- IDs must come from a centralized allocator to produce an incrementing sequence.
+- IDs must embed partition or node information to support data distribution.
+- The application wants to standardize ID generation and test it independently of storage.
 
-Không phải mọi yêu cầu đều cần custom generator. Nếu ID đã được nghiệp vụ cấp từ trước, ứng dụng có thể gán ID đó trực tiếp lên entity. Nếu chỉ cần một ID ngẫu nhiên và kiểu dữ liệu đã được hỗ trợ bởi generator mặc định của phiên bản Spring Data đang dùng, hãy cân nhắc giữ cấu hình mặc định để giảm phần mã phải duy trì.
+Not every requirement needs a custom generator. If an ID is already issued upfront by business logic, the application can assign that ID directly on the entity. If only a random ID is needed and the data type is already supported by the default generator of your Spring Data version, consider keeping the default configuration to reduce code to maintain.
 
-## 2. Hợp đồng của `IdentifierGenerator`
+## 2. The `IdentifierGenerator` Contract
 
-Interface nằm trong package:
+The interface resides in this package:
 
 ```java
 import org.springframework.data.keyvalue.core.IdentifierGenerator;
 import org.springframework.data.util.TypeInformation;
 ```
 
-Hợp đồng có một phương thức:
+The contract has a single method:
 
 ```java
 public interface IdentifierGenerator {
@@ -34,39 +34,39 @@ public interface IdentifierGenerator {
 }
 ```
 
-`TypeInformation<T>` mô tả kiểu của thuộc tính ID mà mapping metadata đã nhận diện. Generator phải trả về một giá trị tương thích với kiểu đó. Ví dụ, nếu thuộc tính ID là `String`, generator trả về `String`; nếu thuộc tính ID là `UUID`, generator trả về `UUID`.
+`TypeInformation<T>` describes the type of the ID property recognized by the mapping metadata. The generator must return a value compatible with that type. For example, if the ID property is `String`, the generator returns a `String`; if the ID property is `UUID`, the generator returns a `UUID`.
 
-Vì phương thức được gọi trong lúc chèn entity, implementation nên:
+Because the method is invoked while inserting an entity, the implementation should:
 
-- Kiểm tra kiểu ID được yêu cầu.
-- Trả về giá trị không null, đúng kiểu và hợp lệ với adapter/backend.
-- Báo lỗi rõ ràng nếu kiểu ID không được hỗ trợ.
-- An toàn khi nhiều request gọi đồng thời nếu generator được dùng như một Spring singleton.
-- Tạo ID đủ duy nhất trong phạm vi keyspace mà ứng dụng yêu cầu.
+- Inspect the requested ID type.
+- Return a non-null value of the right type that is valid for the adapter/backend.
+- Raise a clear error if the ID type is unsupported.
+- Be thread-safe under concurrent requests if the generator is registered as a Spring singleton.
+- Produce IDs that are sufficiently unique within the keyspace scope required by the application.
 
-## 3. Khi nào `KeyValueTemplate` gọi generator?
+## 3. When Does `KeyValueTemplate` Call the Generator?
 
-`KeyValueOperations` cung cấp hai cách chèn:
+`KeyValueOperations` provides two insert variants:
 
 ```java
-// Chèn entity; ID được sinh nếu entity chưa có ID.
+// Insert entity; ID is generated if the entity does not yet have an ID.
 <T> T insert(T objectToInsert);
 
-// Chèn entity bằng ID do caller cung cấp.
+// Insert entity using the ID supplied by the caller.
 <T> T insert(Object id, T objectToInsert);
 ```
 
-Với `insert(entity)`, `KeyValueTemplate` đọc ID property từ metadata entity. Nếu ID đã có giá trị, giá trị đó được giữ lại. Nếu ID chưa có, template gọi `IdentifierGenerator.generateIdentifierOfType(...)`, gán kết quả vào ID property rồi thực hiện thao tác chèn.
+With `insert(entity)`, `KeyValueTemplate` reads the ID property from the entity metadata. If the ID already has a value, that value is preserved. If the ID is missing, the template calls `IdentifierGenerator.generateIdentifierOfType(...)`, assigns the result to the ID property, and then executes the insert operation.
 
-Nếu muốn generator điền ID còn thiếu, nên dùng kiểu wrapper như `Long` hoặc `Integer` thay cho kiểu nguyên thủy `long` hoặc `int`. Wrapper có thể biểu diễn trạng thái chưa có ID bằng `null`; kiểu nguyên thủy luôn có giá trị mặc định như `0`, nên template có thể xem đó là một ID đã được cung cấp.
+If you want the generator to populate missing IDs, use wrapper types such as `Long` or `Integer` rather than primitive `long` or `int`. Wrapper types can represent a missing ID as `null`; primitive types always carry a default value such as `0`, so the template may treat it as an already supplied ID.
 
-Với `insert(id, entity)`, caller đã cung cấp key tường minh nên generator không cần tham gia. Đây là cách phù hợp khi ID đến từ một hệ thống khác hoặc đã được nghiệp vụ cấp. Overload này dùng `id` làm key lưu trữ; nếu các phần khác của ứng dụng cần đọc ID từ chính entity, caller cũng nên gán cùng giá trị vào ID property trước khi chèn.
+With `insert(id, entity)`, the caller has already provided an explicit key, so the generator does not need to participate. This is appropriate when the ID comes from another system or was already issued by business logic. This overload uses `id` as the storage key; if other parts of the application read the ID from the entity itself, the caller should also assign the same value to the ID property before inserting.
 
-Repository Map cũng sử dụng `KeyValueOperations`. Khi `save(entity)` xác định entity là mới, implementation repository chuyển sang thao tác insert entity và do đó có thể sử dụng generator được cấu hình trong `KeyValueTemplate`. Với entity đã có ID và được xem là đã tồn tại, repository đi theo nhánh cập nhật; không nên kỳ vọng generator thay đổi ID hiện hữu mỗi lần gọi `save()`.
+Map repositories also use `KeyValueOperations`. When `save(entity)` determines that an entity is new, the repository implementation delegates to the entity insert operation and can therefore use the generator configured on `KeyValueTemplate`. For an entity that already has an ID and is considered existing, the repository takes the update branch; do not expect the generator to replace an existing ID on every `save()` call.
 
-## 4. Viết generator tạo ID có tiền tố
+## 4. Writing a Generator That Creates Prefixed IDs
 
-Ví dụ sau tạo ID khách hàng có tiền tố `CUS-` và UUID ngẫu nhiên. Generator chỉ hỗ trợ `String` và `UUID`; kiểu khác bị từ chối ngay với thông báo rõ ràng:
+The following example generates customer IDs with a `CUS-` prefix and a random UUID. The generator supports only `String` and `UUID`; any other type is rejected immediately with a clear message:
 
 ```java
 import java.util.UUID;
@@ -94,11 +94,11 @@ public final class CustomerIdentifierGenerator implements IdentifierGenerator {
 }
 ```
 
-`TypeInformation<T>` cho phép cùng một implementation phục vụ nhiều kiểu ID. Nếu ứng dụng chỉ sử dụng một kiểu ID, có thể giới hạn generator ở kiểu đó để hợp đồng đơn giản hơn. Không nên ép kiểu tùy tiện hoặc trả về chuỗi cho thuộc tính ID kiểu số, vì lỗi kiểu có thể xuất hiện muộn trong quá trình lưu hoặc đọc dữ liệu.
+`TypeInformation<T>` allows the same implementation to serve multiple ID types. If the application uses only one ID type, you can restrict the generator to that type for a simpler contract. Do not cast arbitrarily or return a string for a numeric ID property, because type errors may surface late during persistence or retrieval.
 
-## 5. Truyền generator vào `KeyValueTemplate`
+## 5. Passing the Generator to `KeyValueTemplate`
 
-`KeyValueTemplate` có constructor nhận ba thành phần: adapter, mapping context và `IdentifierGenerator`. Constructor này được cung cấp từ Spring Data KeyValue 2.4. Cấu hình có thể tạo một template riêng như sau:
+`KeyValueTemplate` has a constructor accepting three components: the adapter, mapping context, and `IdentifierGenerator`. This constructor has been provided since Spring Data KeyValue 2.4. Configuration can create a dedicated template like this:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -137,11 +137,11 @@ public class KeyValueConfiguration {
 }
 ```
 
-Điểm quan trọng là generator được truyền trực tiếp vào constructor của template. Chỉ đăng ký một bean có kiểu `IdentifierGenerator` trong Spring context chưa đủ để bảo đảm một `KeyValueTemplate` đang tồn tại sẽ tự động sử dụng bean đó. Hãy kiểm tra cách tạo template và truyền generator vào đúng constructor.
+The key point is that the generator is passed directly into the template's constructor. Merely registering a bean of type `IdentifierGenerator` in the Spring context is not enough to guarantee that an existing `KeyValueTemplate` will automatically use that bean. Check how the template is constructed and pass the generator into the right constructor.
 
-## 6. Dùng template tùy chỉnh cho Map repositories
+## 6. Using the Custom Template for Map Repositories
 
-Nếu repository cần dùng cùng generator, hãy trỏ `@EnableMapRepositories` tới bean `KeyValueOperations` vừa tạo bằng thuộc tính `keyValueTemplateRef`:
+If repositories need to use the same generator, point `@EnableMapRepositories` to the `KeyValueOperations` bean you created using the `keyValueTemplateRef` attribute:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -156,9 +156,9 @@ public class CustomerRepositoryConfiguration {
 }
 ```
 
-Tên `customKeyValueTemplate` phải khớp tên bean. Khi repository được đăng ký, các thao tác của nó đi qua `KeyValueOperations` bean đã chọn và do đó dùng generator gắn với template đó.
+The name `customKeyValueTemplate` must match the bean name. When the repository is registered, its operations flow through the selected `KeyValueOperations` bean and therefore use the generator attached to that template.
 
-Entity và repository minh họa:
+Illustrative entity and repository:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -200,11 +200,11 @@ public interface CustomerRepository extends CrudRepository<Customer, String> {
 }
 ```
 
-Vì `Customer.id` là `String`, `CustomerIdentifierGenerator` có thể tạo ID có tiền tố `CUS-`. Nếu thêm entity có ID kiểu khác vào cùng template, generator phải hỗ trợ kiểu đó hoặc ứng dụng cần cấu hình template/generator phù hợp cho module tương ứng.
+Because `Customer.id` is `String`, `CustomerIdentifierGenerator` can generate IDs with the `CUS-` prefix. If you add an entity with a different ID type to the same template, the generator must support that type or the application must configure an appropriate template/generator for the corresponding module.
 
-## 7. Gọi trực tiếp `KeyValueOperations.insert()`
+## 7. Calling `KeyValueOperations.insert()` Directly
 
-Có thể kiểm tra generator mà không cần đi qua repository:
+You can test the generator without going through a repository:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -228,7 +228,7 @@ public class CustomerRegistrationService {
 }
 ```
 
-Sau lời gọi `insert(customer)`, thuộc tính ID của object được gán giá trị do generator trả về. Có thể dùng ID đó để đọc lại entity:
+After calling `insert(customer)`, the object's ID property is populated with the value returned by the generator. You can use that ID to read the entity back:
 
 ```java
 Customer saved = customerRegistrationService.register("an@example.test");
@@ -238,44 +238,44 @@ Customer loaded = keyValues
         .orElseThrow();
 ```
 
-Nếu caller đã có ID, hãy gán ID lên entity trước khi chèn hoặc dùng overload `insert(id, entity)`. Generator được thiết kế để bổ sung ID còn thiếu, không phải để thay thế định danh đã được caller cung cấp.
+If the caller already has an ID, assign it to the entity before inserting or use the `insert(id, entity)` overload. The generator is designed to fill in missing IDs, not to replace an identifier already supplied by the caller.
 
-## 8. Chọn chiến lược sinh ID phù hợp
+## 8. Choosing an Appropriate ID Generation Strategy
 
-Không có một thuật toán ID tối ưu cho mọi hệ thống. Hãy chọn dựa trên quy mô triển khai, yêu cầu tích hợp, khả năng chạy nhiều instance và cách xử lý retry.
+There is no single optimal ID algorithm for every system. Choose based on deployment scale, integration requirements, multi-instance support, and retry handling.
 
-| Chiến lược | Đặc điểm | Điểm cần cân nhắc |
+| Strategy | Characteristics | Considerations |
 | --- | --- | --- |
-| UUID ngẫu nhiên | Tạo ID phân tán, không cần bộ đếm dùng chung | ID dài và khó đọc; xác suất trùng rất thấp nhưng vẫn nên xử lý xung đột ở tầng lưu trữ. |
-| Tiền tố + UUID | Dễ nhận diện loại entity và vẫn sinh độc lập giữa các instance | Tiền tố chỉ giúp phân loại; tính duy nhất chủ yếu đến từ phần UUID. |
-| Bộ đếm tăng dần trong một JVM | Dễ đọc, dễ sắp xếp và triển khai bằng `AtomicLong` | Có thể trùng giữa các instance và sau restart nếu bộ đếm bắt đầu lại; không phù hợp làm bộ cấp số phân tán. |
-| Bộ cấp số tập trung | Nhiều instance nhận số từ một nguồn cấp phát chung | Cần xử lý độ sẵn sàng, tính nguyên tử, độ trễ và khoảng số bị bỏ trống. |
-| ID dựa trên thời gian/node | Có thể hỗ trợ sắp xếp gần theo thời gian và phân phối | Cần xử lý đồng hồ lệch hoặc quay ngược, node ID và giới hạn số lượng ID trong cùng đơn vị thời gian. |
-| ID xác định từ khóa nghiệp vụ | Cùng đầu vào chuẩn hóa có thể tạo cùng ID, hỗ trợ idempotency | Cần quy tắc chuẩn hóa, xử lý va chạm và kiểm soát thay đổi dữ liệu đầu vào. |
+| Random UUID | Distributed ID generation without a shared counter | Long and hard to read; collision probability is very low, though storage-layer conflicts should still be handled. |
+| Prefix + UUID | Easy to identify entity type while still generating independently across instances | Prefix only aids classification; uniqueness comes primarily from the UUID portion. |
+| Incrementing counter in one JVM | Easy to read, sort, and implement with `AtomicLong` | Can collide across instances and after restarts if the counter resets; unsuitable as a distributed allocator. |
+| Centralized sequence allocator | Multiple instances obtain numbers from one shared allocation source | Must handle availability, atomicity, latency, and sequence gaps. |
+| Time/node-based ID | Can support near-chronological ordering and distribution | Must handle clock skew or rollbacks, node IDs, and ID limits per time unit. |
+| Deterministic ID from business key | Same normalized input produces the same ID, supporting idempotency | Requires normalization rules, collision handling, and control over input data changes. |
 
-Với hệ thống nhiều instance, tránh dùng một `AtomicLong` cục bộ như thể nó tạo ra số duy nhất toàn hệ thống. Nếu cần số tăng dần, hãy dùng bộ cấp số có thao tác tăng nguyên tử ở một backend chung. Nếu yêu cầu chỉ là ID duy nhất và không cần tuần tự, UUID hoặc một thuật toán ID phân tán có thể đơn giản hơn.
+In multi-instance systems, avoid using a local `AtomicLong` as if it produces system-wide unique numbers. If you need sequential numbers, use an allocator with atomic increments on a shared backend. If the requirement is merely unique IDs without strict sequential order, UUID or a distributed ID algorithm can be simpler.
 
-## 9. Các nguyên tắc khi triển khai generator
+## 9. Principles When Implementing a Generator
 
-**Tính duy nhất:** ID phải duy nhất trong keyspace mục tiêu. Nếu generator chỉ tạo ID duy nhất trong một tiến trình, cần nói rõ giới hạn đó và không triển khai nó như một cơ chế phân tán.
+**Uniqueness:** IDs must be unique within the target keyspace. If a generator only guarantees uniqueness within a single process, state that limitation clearly and do not deploy it as a distributed mechanism.
 
-**An toàn đồng thời:** một bean generator thường được dùng chung giữa nhiều request. Tránh trạng thái mutable không được đồng bộ. Nếu phải duy trì counter, hãy dùng cơ chế atomic phù hợp với phạm vi triển khai; atomic trong JVM vẫn không thay thế bộ cấp số phân tán.
+**Concurrency safety:** a generator bean is typically shared across multiple requests. Avoid unsynchronized mutable state. If you must maintain a counter, use atomic mechanisms appropriate for the deployment scope; in-JVM atomics still do not replace a distributed allocator.
 
-**Kiểu dữ liệu:** generator cần hỗ trợ chính xác các kiểu ID mà entity sử dụng. Nên từ chối kiểu không được hỗ trợ thay vì trả về một giá trị không tương thích.
+**Data types:** the generator must accurately support the ID types used by entities. Reject unsupported types rather than returning an incompatible value.
 
-**Giá trị đã tồn tại:** generator chỉ nên được gọi khi ID property chưa có giá trị. Nếu caller đã gán ID, giữ nguyên ID đó để không phá vỡ định danh do nghiệp vụ quản lý.
+**Existing values:** the generator should only be invoked when the ID property has no value yet. If the caller has already assigned an ID, keep that ID intact so business-managed identity is not broken.
 
-**Retry và idempotency:** nếu mỗi lần retry đều tạo UUID mới, một yêu cầu nghiệp vụ có thể tạo nhiều entity khác nhau. Với thao tác cần idempotent, cân nhắc nhận idempotency key từ caller hoặc dùng ID xác định từ một khóa nghiệp vụ đã chuẩn hóa.
+**Retries and idempotency:** if each retry generates a new UUID, one business request may create multiple distinct entities. For operations requiring idempotency, consider accepting an idempotency key from the caller or deriving a deterministic ID from a normalized business key.
 
-**Không chứa bí mật:** ID có thể xuất hiện trong URL, log hoặc hệ thống quan sát. Không đưa token, thông tin xác thực hay dữ liệu cá nhân nhạy cảm vào ID.
+**No secrets:** IDs can appear in URLs, logs, or observability systems. Do not embed tokens, credentials, or sensitive personal data into IDs.
 
-**Không nhầm với độ bền:** ID duy nhất không làm Map adapter trở thành kho bền vững. Generator chỉ tạo key; vòng đời và độ bền của value phụ thuộc adapter/backend.
+**Do not confuse with durability:** unique IDs do not make the Map adapter a durable store. The generator only creates keys; value lifecycle and durability depend on the adapter/backend.
 
-## 10. Kiểm thử generator
+## 10. Testing the Generator
 
-Nên kiểm tra generator độc lập và kiểm tra tích hợp với `KeyValueTemplate`.
+Test the generator both in isolation and integrated with `KeyValueTemplate`.
 
-Kiểm tra độc lập với kiểu `String`:
+Unit test with the `String` type:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -298,7 +298,7 @@ class CustomerIdentifierGeneratorTest {
 }
 ```
 
-Kiểm tra tích hợp qua `KeyValueOperations`:
+Integration test via `KeyValueOperations`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -340,43 +340,43 @@ class CustomerIdentifierIntegrationTest {
 }
 ```
 
-Trong dự án thực tế, hãy dùng test framework phù hợp để khởi tạo Spring context và inject bean. Nếu dùng store Map, mỗi test nên có dữ liệu cô lập hoặc dọn store sau khi chạy để tránh ảnh hưởng giữa các lần kiểm thử.
+In real projects, use an appropriate test framework to bootstrap the Spring context and inject beans. When using a Map store, each test should have isolated data or clean up the store after running to avoid interference between tests.
 
-Các trường hợp cần kiểm tra thêm:
+Additional cases to test:
 
-- Generator trả về đúng kiểu ID cho mọi entity được hỗ trợ.
-- Kiểu ID không hỗ trợ tạo lỗi rõ ràng.
-- ID đã được gán trước khi insert không bị thay đổi.
-- Nhiều lần sinh ID không tạo trùng trong phạm vi yêu cầu.
-- Nhiều thread gọi generator đồng thời không làm hỏng trạng thái nội bộ.
-- Repository thực sự dùng `KeyValueTemplate` đã cấu hình qua `keyValueTemplateRef`.
+- The generator returns the correct ID type for every supported entity.
+- Unsupported ID types produce a clear error.
+- Pre-assigned IDs before insert are not modified.
+- Repeated ID generation produces no duplicates within the required scope.
+- Concurrent calls from multiple threads do not corrupt internal state.
+- Repositories actually use the configured `KeyValueTemplate` via `keyValueTemplateRef`.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Entity vẫn dùng generator mặc định | Custom generator chỉ được đăng ký thành bean nhưng chưa truyền vào `KeyValueTemplate` | Tạo template bằng constructor ba tham số. |
-| Repository không dùng generator tùy chỉnh | Repository đang tham chiếu template bean khác | Kiểm tra `keyValueTemplateRef` và tên bean. |
-| Lỗi kiểu khi lưu entity | Generator trả về kiểu không khớp ID property | Kiểm tra `TypeInformation<T>` và hỗ trợ kiểu tường minh. |
-| ID null sau khi insert | Entity không có ID property phù hợp hoặc generator trả về null | Kiểm tra metadata `@Id`, giá trị trả về và mapping context. |
-| ID trùng giữa các instance | Generator chỉ dùng counter trong bộ nhớ của từng JVM | Dùng UUID hoặc bộ cấp số tập trung có tính nguyên tử. |
-| ID thay đổi ngoài ý muốn | Generator được kỳ vọng chạy cả khi ID đã tồn tại | Giữ nguyên ID đã có; chỉ sinh khi ID còn thiếu. |
-| Retry tạo nhiều entity | Mỗi lần thử lại sinh một ID ngẫu nhiên mới | Dùng idempotency key hoặc chiến lược ID xác định theo yêu cầu nghiệp vụ. |
+| Entity still uses default generator | Custom generator was registered as a bean but not passed to `KeyValueTemplate` | Construct the template using the three-argument constructor. |
+| Repository does not use custom generator | Repository is referencing a different template bean | Check `keyValueTemplateRef` and the bean name. |
+| Type error when saving entity | Generator returns a type that does not match the ID property | Inspect `TypeInformation<T>` and support types explicitly. |
+| Null ID after insert | Entity lacks a matching ID property or generator returns null | Verify `@Id` metadata, return value, and mapping context. |
+| Duplicate IDs across instances | Generator relies solely on an in-memory counter per JVM | Use UUID or a centralized atomic allocator. |
+| Unexpected ID change | Generator expected to run even when an ID already exists | Keep existing IDs intact; generate only when the ID is missing. |
+| Retries create multiple entities | Each retry generates a new random ID | Use an idempotency key or a deterministic ID strategy as required by the business. |
 
-## 12. Checklist trước khi đưa generator vào ứng dụng
+## 12. Checklist Before Introducing a Generator into an Application
 
-- Chọn chiến lược dựa trên yêu cầu duy nhất, thứ tự, khả năng đọc và số instance.
-- Triển khai `IdentifierGenerator.generateIdentifierOfType(TypeInformation<T>)`.
-- Trả về giá trị đúng kiểu và không null cho mọi kiểu ID được hỗ trợ.
-- Truyền generator vào constructor ba tham số của `KeyValueTemplate`.
-- Nếu dùng repository, cấu hình `@EnableMapRepositories(keyValueTemplateRef = "...")` trỏ tới template đó.
-- Giữ nguyên ID do caller hoặc nghiệp vụ cấp trước khi insert.
-- Kiểm tra an toàn đồng thời, retry và phạm vi duy nhất của thuật toán.
-- Viết test cho kiểu hợp lệ, kiểu không hỗ trợ, ID có sẵn và luồng tích hợp repository.
+- Choose a strategy based on uniqueness, ordering, readability, and instance count requirements.
+- Implement `IdentifierGenerator.generateIdentifierOfType(TypeInformation<T>)`.
+- Return a non-null value of the exact type for every supported ID type.
+- Pass the generator into the three-argument constructor of `KeyValueTemplate`.
+- If using repositories, configure `@EnableMapRepositories(keyValueTemplateRef = "...")` pointing to that template.
+- Preserve IDs supplied by the caller or business logic before insert.
+- Verify concurrency safety, retries, and uniqueness scope of the algorithm.
+- Write tests for valid types, unsupported types, pre-assigned IDs, and repository integration flows.
 
-`IdentifierGenerator` tạo điểm mở rộng nhỏ nhưng quan trọng trong Spring Data KeyValue. Khi generator được nối đúng vào `KeyValueTemplate`, ứng dụng có thể chuẩn hóa cách cấp ID mà vẫn giữ nguyên API repository và mô hình keyspace–key–value. Hiệu quả của lựa chọn này phụ thuộc vào việc thuật toán có đáp ứng đúng phạm vi triển khai và yêu cầu định danh của backend hay không.
+`IdentifierGenerator` provides a small yet important extension point in Spring Data KeyValue. When wired properly into `KeyValueTemplate`, an application can standardize ID allocation while keeping repository APIs and the keyspace–key–value model intact. How effective this choice is depends on whether the algorithm satisfies your deployment scope and backend identification requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — `IdentifierGenerator` API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/IdentifierGenerator.html)
 - [Spring Data KeyValue — `KeyValueTemplate` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)

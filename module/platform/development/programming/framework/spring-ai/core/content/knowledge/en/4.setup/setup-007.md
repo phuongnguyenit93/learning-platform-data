@@ -1,25 +1,25 @@
-# Thực hiện lời gọi đầu tiên và xác nhận kết nối
+# Making the First Call and Verifying Connectivity
 
-Sau khi thêm Spring AI vào ứng dụng Spring Boot, bước kiểm tra quan trọng nhất là gửi một yêu cầu hội thoại thật đến model đã cấu hình và nhận được phản hồi hợp lệ. Việc ứng dụng khởi động thành công chỉ chứng minh Spring context và các bean cần thiết có thể được tạo; nó chưa chứng minh API key đúng, endpoint truy cập được, model tồn tại hoặc provider chấp nhận request.
+After adding Spring AI to a Spring Boot application, the most important verification step is sending a real chat request to the configured model and receiving a valid response. A successful application startup only proves that the Spring context and required beans can be created; it does not prove that the API key is valid, the endpoint is reachable, the model exists, or the provider accepts requests.
 
-Bài học này thiết lập một lời gọi đầu tiên qua `ChatClient`, chỉ ra cách gọi cấp thấp hơn bằng `ChatModel`, và hướng dẫn xác nhận kết nối với provider từ xa hoặc runtime cục bộ. Các ví dụ dùng phong cách API của Spring AI 1.x. Tên starter, property và package cần được đối chiếu với phiên bản Spring AI tương thích với Spring Boot mà dự án đang sử dụng.
+This lesson sets up a first call via `ChatClient`, demonstrates the lower-level call using `ChatModel`, and guides you through verifying connectivity with a remote provider or local runtime. The examples use Spring AI 1.x API conventions. Starter names, properties, and packages must be cross-checked against the Spring AI version compatible with your project's Spring Boot release.
 
-## 1. Chuẩn bị trước khi gọi model
+## 1. Prepare Before Calling the Model
 
-Trước khi viết code, cần xác định bốn thông tin:
+Before writing code, identify four details:
 
-1. **Provider hoặc runtime:** ví dụ dịch vụ OpenAI từ xa hoặc Ollama chạy trong môi trường do đội ngũ quản lý.
-2. **Model ID:** tên model mà tài khoản hoặc runtime thực sự có quyền sử dụng.
-3. **Thông tin xác thực:** API key, token hoặc cơ chế xác thực phù hợp với provider.
-4. **Địa chỉ endpoint và mạng:** ứng dụng có thể kết nối tới endpoint qua DNS, proxy, firewall và TLS hay không.
+1. **Provider or runtime:** for example, the remote OpenAI service or Ollama running in a team-managed environment.
+2. **Model ID:** the model name that your account or runtime is actually authorized to use.
+3. **Credentials:** API key, token, or authentication mechanism appropriate for the provider.
+4. **Endpoint address and networking:** whether the application can reach the endpoint through DNS, proxy, firewall, and TLS.
 
-Không phải mọi model đều hỗ trợ cùng năng lực. Với lời gọi đầu tiên, hãy chọn model hội thoại có hỗ trợ văn bản và dùng prompt đơn giản. Các năng lực như streaming, tool calling, JSON schema hoặc hình ảnh có thể được kiểm tra ở các bài tiếp theo.
+Not every model supports the same capabilities. For the first call, choose a text-capable chat model and use a simple prompt. Capabilities such as streaming, tool calling, JSON schema, or vision can be tested in subsequent lessons.
 
-## 2. Thêm dependency Spring AI
+## 2. Add the Spring AI Dependency
 
-Spring AI cung cấp starter riêng cho từng provider. Dùng Spring AI BOM để quản lý phiên bản các module đồng bộ thay vì tự chọn phiên bản độc lập cho từng dependency.
+Spring AI provides a separate starter for each provider. Use the Spring AI BOM to manage module versions consistently instead of selecting independent versions for each dependency.
 
-Ví dụ Maven cho ứng dụng sử dụng OpenAI:
+Maven example for an application using OpenAI:
 
 ```xml
 <properties>
@@ -51,9 +51,9 @@ Ví dụ Maven cho ứng dụng sử dụng OpenAI:
 </dependencies>
 ```
 
-`1.0.0` ở đây là phiên bản minh họa cho dòng Spring AI 1.x. Hãy chọn bản Spring AI được hỗ trợ bởi phiên bản Spring Boot của dự án và kiểm tra hướng dẫn migration nếu nâng cấp từ milestone hoặc release train cũ. Một số bản cũ dùng tên artifact khác, nên không sao chép dependency giữa các phiên bản mà không kiểm tra.
+`1.0.0` here is an illustrative version for the Spring AI 1.x line. Select a Spring AI version supported by your project's Spring Boot version and check the migration guide if upgrading from a milestone or older release train. Some older releases used different artifact names, so do not copy dependencies across versions without verifying.
 
-Nếu sử dụng Ollama, thay starter OpenAI bằng starter tương ứng:
+If using Ollama, replace the OpenAI starter with the corresponding starter:
 
 ```xml
 <dependency>
@@ -62,11 +62,11 @@ Nếu sử dụng Ollama, thay starter OpenAI bằng starter tương ứng:
 </dependency>
 ```
 
-Chỉ thêm những starter cần thiết cho ứng dụng. Nếu có nhiều provider cùng tạo bean `ChatModel`, cần xác định rõ bean nào được inject hoặc giới hạn cấu hình bằng profile. Không để việc chọn model phụ thuộc vào thứ tự khởi tạo bean.
+Add only the starters your application needs. If multiple providers create `ChatModel` beans simultaneously, specify explicitly which bean gets injected or scope configurations using profiles. Never let model selection depend on bean initialization order.
 
-## 3. Cấu hình provider từ xa
+## 3. Configure a Remote Provider
 
-Với OpenAI starter, cấu hình API key và model trong `application.yml`:
+With the OpenAI starter, configure the API key and model in `application.yml`:
 
 ```yaml
 spring:
@@ -78,36 +78,36 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-Các placeholder buộc môi trường triển khai cung cấp giá trị. Nếu thiếu biến, Spring Boot có thể báo lỗi khi nạp cấu hình hoặc khi khởi tạo thành phần cần dùng giá trị đó, tùy cách property được bind. Không ghi API key trực tiếp vào file cấu hình được commit, mã nguồn, ảnh container hoặc log.
+Placeholders require the deployment environment to supply values. If a variable is missing, Spring Boot may raise an error while loading configuration or when initializing the component that consumes the value, depending on how the property is bound. Never write API keys directly into committed config files, source code, container images, or logs.
 
-Đặt biến môi trường trước khi chạy ứng dụng. Ví dụ trong PowerShell:
+Set environment variables before running the application. For example, in PowerShell:
 
 ```powershell
-$env:OPENAI_API_KEY = "<api-key-cua-ban>"
-$env:OPENAI_CHAT_MODEL = "<model-id-duoc-cap-quyen>"
+$env:OPENAI_API_KEY = "<your-api-key>"
+$env:OPENAI_CHAT_MODEL = "<authorized-model-id>"
 ./mvnw spring-boot:run
 ```
 
-Trong shell kiểu Bash:
+In a Bash-style shell:
 
 ```bash
-export OPENAI_API_KEY="<api-key-cua-ban>"
-export OPENAI_CHAT_MODEL="<model-id-duoc-cap-quyen>"
+export OPENAI_API_KEY="<your-api-key>"
+export OPENAI_CHAT_MODEL="<authorized-model-id>"
 ./mvnw spring-boot:run
 ```
 
-Thay placeholder bằng giá trị được cấp qua kênh quản lý secret của tổ chức. Lệnh gán biến theo cách trên chỉ áp dụng cho phiên shell hiện tại. Với môi trường triển khai, nên dùng secret manager hoặc cơ chế inject secret của nền tảng; tránh đưa key vào tham số dòng lệnh được ghi lại trong lịch sử hoặc pipeline log.
+Replace placeholders with values provisioned via your organization's secret management channel. Setting variables this way applies only to the current shell session. For deployment environments, use a secret manager or the platform's secret injection mechanism; avoid passing keys as CLI arguments recorded in shell history or pipeline logs.
 
-## 4. Cấu hình runtime cục bộ với Ollama
+## 4. Configure a Local Runtime with Ollama
 
-Nếu muốn chạy model trong môi trường do tổ chức quản lý, có thể dùng Ollama làm ví dụ về runtime cung cấp HTTP API. Cần cài và khởi động Ollama, sau đó tải model tương thích với tài nguyên máy.
+To run models in an organization-managed environment, you can use Ollama as an example of a runtime exposing an HTTP API. Install and start Ollama, then pull a model suited to your machine's resources.
 
 ```bash
 ollama pull llama3.2
 ollama serve
 ```
 
-Thông thường API của Ollama lắng nghe tại `http://localhost:11434`. Cấu hình Spring AI:
+By default, Ollama's API listens on `http://localhost:11434`. Configure Spring AI:
 
 ```yaml
 spring:
@@ -119,11 +119,11 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:llama3.2}
 ```
 
-Nếu ứng dụng và Ollama chạy trong hai container riêng, `localhost` bên trong container ứng dụng trỏ về chính container ứng dụng. Khi đó, hãy dùng hostname của service Ollama trong cùng network, ví dụ `http://ollama:11434`, và bảo đảm cổng được truy cập theo chính sách mạng. Model phải được tải trong runtime mà ứng dụng đang gọi; model có trên máy phát triển không có nghĩa nó đã tồn tại trên máy chủ khác.
+If the application and Ollama run in two separate containers, `localhost` inside the application container points to the application container itself. In that case, use the Ollama service's hostname on the shared network, such as `http://ollama:11434`, and ensure the port is reachable under network policies. The model must be pulled on the exact runtime the application calls; having a model on a development machine does not mean it exists on another server.
 
-## 5. Tạo lời gọi đầu tiên bằng ChatClient
+## 5. Make the First Call with ChatClient
 
-`ChatClient` là API fluent phù hợp cho phần lớn luồng hội thoại trong ứng dụng. Starter provider thường tự cấu hình `ChatClient.Builder` dựa trên `ChatModel` được tạo từ cấu hình. Có thể inject builder vào service và tạo client:
+`ChatClient` is the fluent API suited for most conversational flows in an application. The provider starter typically auto-configures `ChatClient.Builder` based on the `ChatModel` created from configuration. You can inject the builder into a service and build the client:
 
 ```java
 package com.example.ai;
@@ -142,7 +142,7 @@ public class AiChatService {
 
     public String ask(String message) {
         return chatClient.prompt()
-            .system("Bạn là trợ lý kỹ thuật. Trả lời ngắn gọn bằng tiếng Việt.")
+            .system("You are a technical assistant. Answer concisely in English.")
             .user(message)
             .call()
             .content();
@@ -150,19 +150,19 @@ public class AiChatService {
 }
 ```
 
-Chuỗi thao tác thể hiện rõ từng bước:
+The fluent chain makes each step clear:
 
-- `prompt()` bắt đầu xây dựng yêu cầu.
-- `system(...)` đặt chỉ dẫn hệ thống cho lần gọi.
-- `user(...)` thêm nội dung người dùng.
-- `call()` thực hiện lời gọi đồng bộ tới model.
-- `content()` lấy phần nội dung văn bản của phản hồi.
+- `prompt()` starts building a request.
+- `system(...)` sets the system instruction for the call.
+- `user(...)` adds the user message content.
+- `call()` executes a synchronous call to the model.
+- `content()` extracts the text content of the response.
 
-Lời gọi `call()` có thể chờ mạng và model xử lý trong một khoảng thời gian đáng kể. Không nên gọi nó trên luồng xử lý nhạy cảm với độ trễ nếu chưa thiết kế timeout, giới hạn đồng thời và cơ chế xử lý lỗi phù hợp.
+Calling `call()` can wait on the network and model inference for a noticeable duration. Do not invoke it on latency-sensitive threads without designing proper timeouts, concurrency limits, and error handling.
 
-### 5.1. Tạo endpoint kiểm tra trong môi trường phát triển
+### 5.1. Create a Test Endpoint in Development
 
-Để kiểm tra từ bên ngoài ứng dụng, có thể tạo một endpoint POST nhỏ. Giữ endpoint này sau cơ chế xác thực phù hợp và chỉ bật trong môi trường phát triển hoặc môi trường kiểm thử.
+To test from outside the application, you can add a small POST endpoint. Protect this endpoint behind appropriate authentication and enable it only in development or test environments.
 
 ```java
 package com.example.ai;
@@ -210,21 +210,21 @@ public class AiChatController {
 }
 ```
 
-Gửi request thử bằng curl:
+Send a test request with curl:
 
 ```bash
 curl -X POST http://localhost:8080/api/ai/chat \
   -H "Content-Type: application/json" \
-  -d '{"message":"Hãy trả lời đúng một từ: READY"}'
+  -d '{"message":"Reply with exactly one word: READY"}'
 ```
 
-Nếu kết nối và cấu hình đúng, response JSON sẽ chứa trường `content` với nội dung do model sinh. Không nên kiểm tra bằng cách yêu cầu nội dung phải bằng chính xác `READY` trong mọi tình huống; model có thể thêm dấu câu hoặc diễn đạt khác. Với smoke test, chỉ cần xác nhận response có nội dung không rỗng và request hoàn tất thành công.
+If connectivity and configuration are correct, the JSON response will contain a `content` field generated by the model. Do not assert that the response must equal `READY` verbatim in every case; the model may add punctuation or phrase it differently. For a smoke test, verifying that the response is non-empty and the request completes successfully is sufficient.
 
-Endpoint minh họa này chưa phải API sản phẩm hoàn chỉnh. Trước khi triển khai, cần bổ sung xác thực, phân quyền, giới hạn kích thước request, rate limit, timeout và xử lý lỗi thống nhất. Không để người dùng ẩn danh sử dụng endpoint tạo chi phí từ provider.
+This sample endpoint is not a production-ready API. Before deploying, add authentication, authorization, request size caps, rate limiting, timeouts, and standardized error handling. Never allow anonymous users to invoke an endpoint that incurs provider costs.
 
-## 6. Gọi cấp thấp bằng ChatModel và đọc ChatResponse
+## 6. Low-Level Calls with ChatModel and Reading ChatResponse
 
-Khi cần truy cập trực tiếp phản hồi và metadata, có thể inject `ChatModel`. `Prompt` đóng gói message gửi đi; `ChatResponse` chứa kết quả và thông tin phản hồi do provider hỗ trợ.
+When you need direct access to the response and metadata, inject `ChatModel`. `Prompt` encapsulates the outgoing messages; `ChatResponse` holds the result and response metadata supported by the provider.
 
 ```java
 package com.example.ai;
@@ -249,7 +249,7 @@ public class LowLevelAiChatService {
 
     public String ask(String question) {
         Prompt prompt = new Prompt(List.of(
-            new SystemMessage("Trả lời bằng tiếng Việt."),
+            new SystemMessage("Answer in English."),
             new UserMessage(question)
         ));
 
@@ -259,27 +259,27 @@ public class LowLevelAiChatService {
 }
 ```
 
-Trong ví dụ này, ứng dụng tự tạo message và `Prompt`, sau đó gọi `ChatModel.call(...)`. Khi cần quan sát metadata, có thể giữ lại `ChatResponse` và đọc phần metadata tương ứng với API của phiên bản đang dùng. Một số provider không trả đủ usage hoặc thông tin kết thúc; không được giả định mọi trường đều có mặt.
+In this example, the application constructs the messages and `Prompt` directly, then calls `ChatModel.call(...)`. When you need to inspect metadata, keep the `ChatResponse` and read the metadata fields according to your version's API. Some providers do not return complete usage or finish-reason details; never assume every field is populated.
 
-`ChatClient` và `ChatModel` thường dùng chung model được Spring AI cấu hình. Chọn `ChatClient` khi muốn code ngắn gọn và dễ ghép template, advisor hoặc chuyển đổi kết quả. Chọn `ChatModel` khi cần kiểm soát trực tiếp `Prompt`, `ChatResponse` hoặc xử lý ở mức thấp hơn.
+`ChatClient` and `ChatModel` typically share the underlying model configured by Spring AI. Choose `ChatClient` when you want concise code that easily composes templates, advisors, or output converters. Choose `ChatModel` when you need direct control over `Prompt`, `ChatResponse`, or lower-level processing.
 
-## 7. Xác nhận kết nối đúng cách
+## 7. Verify Connectivity Properly
 
-Một lần gọi thành công đến model đã kiểm tra được nhiều thành phần cùng lúc: ứng dụng đã nạp cấu hình, bean model được tạo, thông tin xác thực được chấp nhận, endpoint truy cập được, model có thể xử lý request và response được adapter chuyển đổi thành công.
+A single successful call to the model verifies multiple components at once: the application loaded its configuration, the model bean was created, credentials were accepted, the endpoint is reachable, the model processed the request, and the adapter parsed the response.
 
-Hãy kiểm tra theo thứ tự:
+Verify in sequence:
 
-1. **Ứng dụng khởi động:** Spring Boot nạp đúng profile và tạo được bean `ChatClient.Builder` hoặc `ChatModel`.
-2. **Cấu hình đã được cung cấp:** biến môi trường có mặt trong đúng tiến trình chạy ứng dụng; model ID và endpoint đúng với provider.
-3. **Endpoint có thể truy cập:** DNS, proxy, firewall, TLS và mạng container cho phép kết nối.
-4. **Request thực tế hoàn tất:** gọi endpoint thử hoặc integration test và nhận response không rỗng.
-5. **Phản hồi được ứng dụng xử lý:** controller trả đúng HTTP status và response body, không làm lộ secret hoặc nội dung nội bộ ngoài dự kiến.
+1. **Application startup:** Spring Boot loads the right profile and creates the `ChatClient.Builder` or `ChatModel` bean.
+2. **Configuration supplied:** environment variables are present in the exact process running the app; model ID and endpoint match the provider.
+3. **Endpoint reachable:** DNS, proxy, firewall, TLS, and container networking permit the connection.
+4. **Real request completes:** call the test endpoint or integration test and receive a non-empty response.
+5. **Response handled by application:** the controller returns the expected HTTP status and response body without leaking secrets or unintended internal details.
 
-Không nên xem health check của ứng dụng là bằng chứng tuyệt đối rằng model sẵn sàng. Liveness thường chỉ nên xác nhận tiến trình còn sống. Readiness có thể kiểm tra dependency theo chính sách vận hành, nhưng việc gọi model ở mỗi lần health check có thể tốn chi phí, tiêu thụ quota hoặc làm tăng tải. Nếu cần probe model, hãy dùng kiểm tra riêng với tần suất giới hạn và timeout ngắn.
+Do not treat the application's health check as absolute proof that the model is ready. Liveness should usually only confirm the process is alive. Readiness can inspect dependencies according to operational policy, but calling the model on every health check costs money, consumes quota, and increases load. If a model probe is needed, use a separate check with bounded frequency and short timeouts.
 
-### 7.1. Smoke test có kiểm soát
+### 7.1. Controlled Smoke Test
 
-Có thể tạo một integration test chỉ chạy khi môi trường đã cấu hình credential. Ví dụ:
+You can write an integration test that runs only when credentials are configured in the environment. For example:
 
 ```java
 package com.example.ai;
@@ -302,47 +302,47 @@ class AiChatServiceIT {
 
     @Test
     void shouldReachConfiguredModel() {
-        String answer = aiChatService.ask("Trả lời ngắn gọn bằng tiếng Việt.");
+        String answer = aiChatService.ask("Answer concisely in English.");
 
         assertThat(answer).isNotBlank();
     }
 }
 ```
 
-Đây là kiểm thử tích hợp thực sự: nó gửi request đến provider và có thể phát sinh chi phí hoặc tiêu thụ quota. Hãy gắn tag riêng, chạy có chủ đích trong môi trường phù hợp và không đưa API key vào source control. Khi kiểm thử model cục bộ, dùng điều kiện môi trường tương ứng và bảo đảm runtime đã chạy cùng model cần thiết.
+This is a real integration test: it sends a request to the provider and can incur costs or consume quota. Tag it separately, run it intentionally in an appropriate environment, and never put API keys in source control. When testing a local model, use the corresponding environment condition and ensure the runtime already serves the required model.
 
-## 8. Đọc lỗi khi kết nối thất bại
+## 8. Diagnosing Connection Failures
 
-Khi request không thành công, hãy phân loại lỗi theo tầng thay vì chỉ tăng timeout hoặc đổi model ngẫu nhiên.
+When a request fails, classify the error by layer rather than blindly increasing timeouts or switching models at random.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không tạo được bean `ChatModel` hoặc `ChatClient.Builder` | Thiếu starter, lệch phiên bản, auto-configuration không được kích hoạt hoặc nhiều bean xung đột | Kiểm tra dependency tree, BOM, profile và thông báo khởi động |
-| Thiếu API key hoặc lỗi xác thực `401` | Biến môi trường chưa được truyền vào tiến trình, key sai hoặc đã hết hiệu lực | Kiểm tra tên biến và secret injection; không in giá trị key ra log |
-| Lỗi quyền `403` | Tài khoản hoặc key không có quyền dùng model/project/endpoint | Kiểm tra quyền của tài khoản và chính sách provider |
-| Model không tồn tại hoặc không được hỗ trợ | Model ID sai, chưa được cấp quyền hoặc không khả dụng ở endpoint đó | Đối chiếu model ID và quyền sử dụng với provider |
-| `429` hoặc lỗi quota | Vượt giới hạn tốc độ, hạn mức hoặc số dư | Kiểm tra quota, giới hạn đồng thời và chính sách retry |
-| Timeout, DNS hoặc lỗi TLS | Endpoint sai, mạng bị chặn, proxy hoặc chứng chỉ không hợp lệ | Kiểm tra URL, DNS, proxy, firewall và trust store từ môi trường chạy ứng dụng |
-| Ollama không phản hồi | Runtime chưa chạy, sai base URL hoặc model chưa được tải | Kiểm tra tiến trình, endpoint và danh sách model trong đúng runtime |
-| Response rỗng hoặc lỗi chuyển đổi | Provider trả nội dung khác dự kiến, model bị giới hạn hoặc adapter không tương thích | Ghi nhận status và metadata an toàn; kiểm tra model, token limit và phiên bản starter |
+| Cannot create `ChatModel` or `ChatClient.Builder` bean | Missing starter, version mismatch, auto-configuration disabled, or conflicting beans | Check dependency tree, BOM, active profile, and startup logs |
+| Missing API key or `401` authentication error | Environment variable not passed to the process, wrong key, or revoked/expired key | Check variable names and secret injection; do not print key values to logs |
+| `403` permission error | Account or key lacks permission to use the model/project/endpoint | Check account permissions and provider policies |
+| Model not found or unsupported | Wrong model ID, model not provisioned, or unavailable at that endpoint | Cross-check model ID and access permissions with the provider |
+| `429` or quota error | Rate limit, quota, or billing balance exceeded | Check quota, concurrency limits, and retry policy |
+| Timeout, DNS, or TLS error | Wrong endpoint, blocked network, proxy, or untrusted certificate | Verify URL, DNS, proxy, firewall, and trust store from the app's runtime environment |
+| Ollama not responding | Runtime not running, wrong base URL, or model not pulled | Check process status, endpoint, and model list in the target runtime |
+| Empty response or conversion error | Provider returned unexpected payload, model truncated/filtered, or incompatible adapter | Record safe status and metadata; inspect model, token limits, and starter version |
 
-Một số nguyên tắc xử lý lỗi:
+Error handling principles:
 
-- Không retry lỗi xác thực, lỗi cấu hình hoặc model ID không hợp lệ theo vòng lặp vô hạn.
-- Với lỗi tạm thời như giới hạn tốc độ hoặc dịch vụ bận, chỉ retry có giới hạn và dùng backoff; tôn trọng thông tin retry từ provider nếu có.
-- Đặt timeout phù hợp và giới hạn số request đồng thời để một provider chậm không làm cạn thread hoặc hàng đợi của ứng dụng.
-- Trả lỗi đã chuẩn hóa cho client; không trả nguyên stack trace, API key, header xác thực hoặc response nội bộ của provider.
-- Ghi log correlation ID, provider, model, thời gian, loại lỗi và status cần thiết; che prompt, dữ liệu cá nhân và secret.
+- Never retry authentication errors, configuration errors, or invalid model IDs in an infinite loop.
+- For transient errors like rate limits or service busy, retry only with bounded attempts and backoff; honor retry hints from the provider when present.
+- Configure appropriate timeouts and cap concurrent requests so a slow provider does not exhaust application threads or queues.
+- Return standardized errors to clients; never expose raw stack traces, API keys, authentication headers, or internal provider responses.
+- Log correlation ID, provider, model, latency, error category, and relevant status; mask prompts, personal data, and secrets.
 
-## 9. Checklist trước khi coi kết nối đã sẵn sàng
+## 9. Checklist Before Declaring Connectivity Ready
 
-- [ ] Phiên bản Spring Boot và Spring AI tương thích; starter được quản lý bằng BOM.
-- [ ] Đã chọn đúng provider/runtime và model ID có quyền sử dụng.
-- [ ] Credential được inject qua biến môi trường hoặc secret manager, không nằm trong mã nguồn.
-- [ ] Endpoint truy cập được từ chính môi trường chạy ứng dụng.
-- [ ] Một lời gọi thật qua `ChatClient` hoặc `ChatModel` trả về nội dung hợp lệ.
-- [ ] Ứng dụng có timeout, giới hạn tải và cách xử lý lỗi provider.
-- [ ] Endpoint kiểm tra được bảo vệ và không tạo chi phí ngoài dự kiến.
-- [ ] Log và telemetry không làm lộ credential hoặc dữ liệu nhạy cảm.
+- [ ] Spring Boot and Spring AI versions are compatible; starters are managed by the BOM.
+- [ ] Selected the right provider/runtime and an authorized model ID.
+- [ ] Credentials are injected via environment variables or a secret manager, not in source code.
+- [ ] Endpoint is reachable from the exact environment running the application.
+- [ ] A real call via `ChatClient` or `ChatModel` returns valid content.
+- [ ] The application configures timeouts, load limits, and provider error handling.
+- [ ] Test endpoints are protected and cannot trigger unexpected costs.
+- [ ] Logs and telemetry do not leak credentials or sensitive data.
 
-Khi các bước này hoàn tất, ứng dụng đã có đường kết nối cơ bản đến model. Đây là nền tảng để tiếp tục xây dựng prompt template, streaming, structured output, đa phương thức và các luồng AI phức tạp hơn. Mỗi năng lực bổ sung cần được kiểm tra riêng vì một kết nối hội thoại văn bản thành công chưa chứng minh provider hỗ trợ tất cả tính năng.
+Once these steps are complete, your application has a working baseline connection to the model. This serves as the foundation for building prompt templates, streaming, structured output, multimodality, and more complex AI workflows. Each additional capability must be verified individually, because a successful text chat connection alone does not prove the provider supports every feature.

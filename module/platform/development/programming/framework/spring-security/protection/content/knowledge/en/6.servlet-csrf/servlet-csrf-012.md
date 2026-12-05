@@ -1,14 +1,14 @@
-# `AccessDeniedHandler` cho lỗi CSRF
+# `AccessDeniedHandler` for CSRF Failures
 
-Khi một HTTP request không vượt qua kiểm tra **Cross-Site Request Forgery (CSRF)**, Spring Security Servlet thông thường trả **`403 Forbidden`** trước khi controller xử lý. Đối với một trang HTML, phản hồi mặc định có thể là trang lỗi; đối với SPA hoặc JSON API, frontend thường mong một JSON body ổn định. **`AccessDeniedHandler`** là điểm mở rộng để quyết định *phản hồi lỗi CSRF được tạo ra như thế nào*, nhưng cần gắn nó đúng chỗ: **`CsrfFilter` có handler xử lý lỗi riêng**.
+When an HTTP request fails **Cross-Site Request Forgery (CSRF)** verification, Spring Security Servlet normally returns **`403 Forbidden`** before the controller executes. For HTML pages, the default response may be an error page; for SPAs or JSON APIs, the frontend usually expects a stable JSON body. **`AccessDeniedHandler`** is the extension point that controls *how a CSRF error response is produced*, yet it must be wired in the right place: **`CsrfFilter` maintains its own dedicated error handler**.
 
-Bài thuộc chương **CSRF trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**. Toàn module áp dụng phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session; người học cấu hình cho cả Servlet lẫn Reactive, kiểm thử kịch bản tấn công và chẩn đoán xung đột triển khai. Phạm vi ở đây là **Spring Security Servlet 6.x** với `CsrfFilter`, `HttpSecurity`, `HttpServletRequest` và `AccessDeniedHandler`. Với WebFlux, cần dùng các API reactive tương ứng.
+This lesson belongs to the **CSRF on Servlet** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The entire module applies HTTP and browser defenses in Spring Security—CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection—where learners configure both Servlet and Reactive stacks, test attack scenarios, and diagnose deployment conflicts. The scope here is **Spring Security Servlet 6.x** with `CsrfFilter`, `HttpSecurity`, `HttpServletRequest`, and `AccessDeniedHandler`. In WebFlux, use the corresponding reactive APIs.
 
-**Mục tiêu học tập:** hiểu chính xác đường đi của hai lỗi CSRF tới handler; phân biệt handler của `CsrfFilter` với cơ chế xử lý authorization; thiết kế JSON response và HTML response không lộ token; cấu hình handler trong `SecurityFilterChain`; viết unit test và MockMvc; chẩn đoán lỗi `403` mà không vô hiệu hóa CSRF.
+**Learning goals:** understand the exact path of both CSRF exceptions to the handler; distinguish `CsrfFilter`'s handler from authorization exception handling; design JSON and HTML responses that never leak tokens; configure the handler inside `SecurityFilterChain`; write unit and MockMvc tests; and diagnose `403` errors without disabling CSRF.
 
-## 1. Lỗi CSRF cần phản hồi thế nào?
+## 1. How Should CSRF Failures Respond?
 
-Giả sử một ứng dụng có form đổi mật khẩu và endpoint JSON đổi thông tin cá nhân:
+Suppose an application has a password-change form and a JSON endpoint for updating profile info:
 
 ```http
 POST /api/profile HTTP/1.1
@@ -19,51 +19,51 @@ Content-Type: application/json
 {"displayName":"Learner"}
 ```
 
-Browser có thể tự gửi cookie xác thực, nhưng request trên **không mang CSRF token do client chủ động gửi**. Nếu `CsrfFilter` yêu cầu token cho `POST` và request không hợp lệ, request phải dừng ở lớp bảo vệ, không được gọi controller để thực hiện cập nhật.
+The browser may auto-send the auth cookie, yet the request **carries no client-supplied CSRF token**. If `CsrfFilter` requires a token on `POST` and the request is invalid, it must stop at the defense layer without invoking the controller to perform updates.
 
-Một SPA thường cần thông báo có cấu trúc:
+An SPA typically expects a structured message:
 
 ```http
 HTTP/1.1 403 Forbidden
 Content-Type: application/json;charset=UTF-8
 Cache-Control: no-store
 
-{"code":"CSRF_VALIDATION_FAILED","message":"Yêu cầu không hợp lệ hoặc phiên biểu mẫu đã thay đổi."}
+{"code":"CSRF_VALIDATION_FAILED","message":"Invalid request or the form session has changed."}
 ```
 
-Đây là **phản hồi tự thiết kế**, không phải JSON mặc định mà Spring Security bảo đảm trả. Mặc định, `CsrfFilter` thường dùng handler gửi `403`, còn body do handler, container hoặc cấu hình lỗi quyết định.
+This is a **custom-designed response**, not a default JSON body guaranteed by Spring Security. By default, `CsrfFilter` uses a handler sending `403`, with the body determined by the handler, container, or error configuration.
 
-Một phản hồi lỗi có chất lượng phải đáp ứng đồng thời:
+A high-quality error response must simultaneously guarantee:
 
-1. **Không cho request sai token đi tiếp** tới controller hoặc logic nghiệp vụ.
-2. **Giữ HTTP status phù hợp**, thường là `403` cho lỗi CSRF.
-3. **Ổn định cho client**, ví dụ mã lỗi ứng dụng không phụ thuộc nội dung exception.
-4. **Không tiết lộ token** kỳ vọng, token client gửi, cookie xác thực hoặc session ID trong response.
-5. **Không hướng dẫn frontend retry vô hạn** các thao tác ghi dữ liệu.
-6. **Phân biệt đúng nguồn lỗi**, tránh gọi mọi phản hồi `403` là lỗi CSRF.
+1. **Invalid-token requests never proceed** to controllers or business logic.
+2. **Appropriate HTTP status is preserved**, typically `403` for CSRF failures.
+3. **Client stability**, such as an application error code independent of exception text.
+4. **No token leakage**—never expose expected tokens, client-sent tokens, auth cookies, or session IDs in responses.
+5. **Never instruct frontends to retry infinitely** on data-writing operations.
+6. **Accurate attribution of error source**, avoiding labeling every `403` response a CSRF failure.
 
-## 2. `CsrfFilter`, exception và `AccessDeniedHandler`
+## 2. `CsrfFilter`, Exceptions, and `AccessDeniedHandler`
 
-Trong Servlet, Spring Security dùng `FilterChainProxy` chọn `SecurityFilterChain` phù hợp với request. Nếu chain bật CSRF, `CsrfFilter` quản lý việc xác minh token kỳ vọng.
+In Servlet, Spring Security uses `FilterChainProxy` to pick the matching `SecurityFilterChain` for a request. When the chain enables CSRF, `CsrfFilter` manages verifying the expected token.
 
 ```mermaid
 flowchart TD
-    A["Request đi vào CsrfFilter"] --> B["Repository.loadDeferredToken"]
-    B --> C["Request handler.handle(...): công bố token cho request"]
-    C --> D{"Method/request cần CSRF?"}
-    D -- "Không: GET/HEAD/OPTIONS/TRACE mặc định" --> X["Đi tiếp filter chain"]
-    D -- "Có: POST/PUT/PATCH/DELETE..." --> E["Lấy expected token và resolve actual token"]
-    E --> F{"Expected và actual khớp nhau?"}
-    F -- "Có" --> X
-    F -- "Không" --> G["MissingCsrfTokenException hoặc InvalidCsrfTokenException"]
-    G --> H["CsrfFilter gọi AccessDeniedHandler"]
-    H --> I["Response lỗi: thường 403"]
-    X --> J["Authentication/Authorization/Controller khi hợp lệ"]
+    A["Request enters CsrfFilter"] --> B["Repository.loadDeferredToken"]
+    B --> C["Request handler.handle(...): expose token on request"]
+    C --> D{"Does method/request require CSRF?"}
+    D -- "No: GET/HEAD/OPTIONS/TRACE by default" --> X["Continue filter chain"]
+    D -- "Yes: POST/PUT/PATCH/DELETE..." --> E["Fetch expected token and resolve actual token"]
+    E --> F{"Do expected and actual match?"}
+    F -- "Yes" --> X
+    F -- "No" --> G["MissingCsrfTokenException or InvalidCsrfTokenException"]
+    G --> H["CsrfFilter calls AccessDeniedHandler"]
+    H --> I["Error response: typically 403"]
+    X --> J["Authentication/Authorization/Controller when valid"]
 ```
 
-`CsrfFilter` dùng `CsrfTokenRepository` làm **nguồn token kỳ vọng**, `CsrfTokenRequestHandler` để **giải quyết giá trị client gửi** (raw hoặc masked), rồi so sánh. Nếu không khớp, filter gọi `AccessDeniedHandler` và **không đi tiếp** tới controller.
+`CsrfFilter` uses `CsrfTokenRepository` as **the source of the expected token** and `CsrfTokenRequestHandler` to **resolve the client-submitted value** (raw or masked), then compares them. On mismatch, the filter calls `AccessDeniedHandler` and **stops short of** the controller.
 
-Hai exception thường gặp:
+Two common exceptions:
 
 ```java
 import org.springframework.security.web.csrf.CsrfException;
@@ -79,66 +79,66 @@ AccessDeniedException
         └── InvalidCsrfTokenException
 ```
 
-Với luồng `DeferredCsrfToken` trong Spring Security Servlet 6.x:
+With the `DeferredCsrfToken` flow in Spring Security Servlet 6.x:
 
-- **`MissingCsrfTokenException`** thường được chọn khi repository **không có token kỳ vọng từ trước** và phải sinh token mới trong khi kiểm tra request.
-- **`InvalidCsrfTokenException`** thường được chọn khi repository **đã có token kỳ vọng**, nhưng token client gửi bị thiếu, sai, hết hiệu lực hoặc không giải quyết được đúng biểu diễn.
+- **`MissingCsrfTokenException`** is typically chosen when the repository **held no prior expected token** and had to generate a new token while checking the request.
+- **`InvalidCsrfTokenException`** is typically chosen when the repository **already held an expected token**, yet the client token was missing, wrong, expired, or failed representation resolution.
 
-Vì vậy, **request thiếu header CSRF không tự động đồng nghĩa `MissingCsrfTokenException`**. Nếu repository đã có token kỳ vọng, thiếu header có thể là `InvalidCsrfTokenException`. Ngược lại, nếu frontend gửi token cũ mà session không còn token kỳ vọng, có thể nhận `MissingCsrfTokenException`.
+Accordingly, **a request missing a CSRF header does not automatically imply `MissingCsrfTokenException`**. If the repository already holds an expected token, omitting the header yields `InvalidCsrfTokenException`. Conversely, if the frontend sends an old token while the session lacks an expected token, you can get `MissingCsrfTokenException`.
 
-Trong ứng dụng thông thường, cả hai đều có thể đi vào **cùng một handler phản hồi công khai**. Client không cần biết chi tiết repository đang thiếu token hay đã có token, trừ khi hệ thống có một giao thức phục hồi được thiết kế và kiểm thử rõ ràng.
+In standard applications, both can route into **the same public error response handler**. Clients do not need internal details of whether the repository lacked or held a token, unless the system has an explicitly designed and tested recovery protocol.
 
-## 3. Handler của `CsrfFilter` không đồng nhất handler phân quyền chung
+## 3. `CsrfFilter`'s Handler Is Distinct from the General Authorization Handler
 
-Spring Security có nhiều vị trí xử lý access denied; nhầm vị trí thường khiến cấu hình có vẻ đúng nhưng lỗi CSRF vẫn trả body khác mong đợi.
+Spring Security has several places that handle access denied; confusing them often makes a config look valid while CSRF failures still return an unexpected body.
 
-| Nơi xử lý | Đối tượng tiêu biểu | Loại lỗi chủ yếu |
+| Handling Location | Typical Object | Primary Error Kind |
 | --- | --- | --- |
-| **Tại `CsrfFilter`** | `CsrfFilter.setAccessDeniedHandler(...)` | Token CSRF thiếu hoặc không hợp lệ |
-| **Tại `ExceptionTranslationFilter`** | Handler thiết lập qua `http.exceptionHandling(...)` | Các `AccessDeniedException` từ những phần phía sau của filter chain, thường là authorization |
-| **Tại Spring MVC** | `@RestControllerAdvice` / `@ExceptionHandler` | Exception được xử lý trong luồng controller/MVC |
-| **Tại container/proxy** | Servlet error page, reverse proxy/WAF | Lỗi do container hoặc hạ tầng quyết định |
+| **Inside `CsrfFilter`** | `CsrfFilter.setAccessDeniedHandler(...)` | Missing or invalid CSRF token |
+| **Inside `ExceptionTranslationFilter`** | Handler configured via `http.exceptionHandling(...)` | `AccessDeniedException` from downstream filters, typically authorization |
+| **Inside Spring MVC** | `@RestControllerAdvice` / `@ExceptionHandler` | Exceptions raised inside controller/MVC execution |
+| **Inside container/proxy** | Servlet error pages, reverse proxy/WAF | Errors handled by container or infrastructure |
 
-Ví dụ cấu hình:
+A configuration like:
 
 ```java
 http.exceptionHandling(exceptions -> exceptions
     .accessDeniedHandler(myHandler));
 ```
 
-được dùng cho nhiều lỗi truy cập tại phần xử lý exception chung, nhưng **không nên mặc định rằng nó thay handler nội bộ của `CsrfFilter`**. Filter CSRF có thể tự gọi `AccessDeniedHandler` của mình ngay lúc kiểm tra token thất bại.
+handles many access failures at the general exception-translation layer, yet **never assume it replaces `CsrfFilter`'s internal handler**. The CSRF filter invokes its own `AccessDeniedHandler` directly the moment token verification fails.
 
-Tương tự, `@RestControllerAdvice` **không phải nơi đáng tin cậy để bắt lỗi CSRF**: request có thể bị chặn trước khi tới `DispatcherServlet` hoặc controller. Một `@ExceptionHandler(CsrfException.class)` trong controller advice không thay thế được cấu hình ở tầng filter.
+Similarly, `@RestControllerAdvice` **is not a reliable place to catch CSRF errors**: requests are blocked before reaching `DispatcherServlet` or controllers. An `@ExceptionHandler(CsrfException.class)` in controller advice cannot substitute for filter-layer configuration.
 
-### Vì sao cùng `403` vẫn phải biết filter nào từ chối?
+### Why Must You Still Know Which Filter Rejected Even When Both Return `403`?
 
 ```text
 POST /api/profile
    |
    v
 CsrfFilter
-   |-- CSRF sai -> 403 tại handler của CsrfFilter
+   |-- Invalid CSRF -> 403 via CsrfFilter's handler
    |
-   +-- CSRF hợp lệ
+   +-- Valid CSRF
          |
          v
 Authentication / Authorization
-   |-- Không đủ quyền -> có thể 403, theo handler khác
+   |-- Insufficient permissions -> may be 403, via another handler
    |
-   +-- Đủ quyền -> Controller
+   +-- Permitted -> Controller
 ```
 
-Nếu frontend coi **mọi** `403` là lỗi CSRF và tự lấy token mới, một người thiếu quyền vẫn không thể thành công. Việc retry không kiểm soát còn có thể tạo trải nghiệm rối rắm hoặc gây thao tác lặp trong hệ thống có side effect.
+If the frontend treats **every** `403` as a CSRF error and fetches a fresh token, a user lacking permissions will still fail. Unchecked retries can also confuse users or trigger duplicate side effects in mutating systems.
 
-## 4. Hợp đồng `AccessDeniedHandler` trong Servlet
+## 4. The `AccessDeniedHandler` Contract in Servlet
 
-Giao diện nằm ở package:
+The interface lives in package:
 
 ```java
 org.springframework.security.web.access.AccessDeniedHandler
 ```
 
-Phương thức chính:
+Primary method:
 
 ```java
 void handle(
@@ -148,57 +148,57 @@ void handle(
     throws IOException, ServletException;
 ```
 
-Handler nhận **request đang bị từ chối**, **response có thể ghi** và **exception**. Nó có thể đặt status, content type, header, body hoặc chuyển hướng/forward tùy mục tiêu. Trong trường hợp CSRF, filter đã quyết định việc xác minh thất bại: nhiệm vụ handler là **tạo response**, không sửa token để request đi tiếp.
+The handler receives **the rejected request**, **the writable response**, and **the exception**. It can set status, content type, headers, body, or forward/redirect depending on design. For CSRF, the filter has already decided verification failed: the handler's job is **producing the response**, not patching the token to let the request continue.
 
-Một số lựa chọn:
+Common response options:
 
-| Cách xử lý | Phù hợp với | Cân nhắc |
+| Approach | Best Fit | Considerations |
 | --- | --- | --- |
-| Gửi `403` với body tối thiểu | API hoặc ứng dụng không cần mô tả thêm | Đơn giản, ít nguy cơ lộ thông tin |
-| Trả JSON gồm `code` và message chung | SPA / REST API | Cần bảo vệ body, cache và hợp đồng client |
-| Trả trang HTML lỗi với HTTP `403` | MVC server-rendered | HTML phải escape đúng, không tiết lộ token |
-| `sendError(403)` để container xử lý | Ứng dụng muốn dùng error page có sẵn | Body thực tế phụ thuộc container |
-| Forward tới trang lỗi | MVC cần layout thống nhất | Tránh luồng forward bị chặn vòng lặp hoặc ghi response hai lần |
-| Redirect tới trang login | Thường là hành vi authentication, không phải lỗi CSRF | Dễ đánh mất nguyên nhân và gây vòng lặp; không dùng như mặc định |
+| Send `403` with minimal body | APIs or apps needing no extra description | Simple, minimal leakage risk |
+| Return JSON with `code` and generic message | SPAs / REST APIs | Must protect body, cache headers, and client contract |
+| Render HTML error page with HTTP `403` | Server-rendered MVC | HTML must escape properly and never leak tokens |
+| `sendError(403)` for container handling | Apps using standard error pages | Final body depends on container |
+| Forward to an error view | MVC needing unified layout | Avoid security-loop forwards or writing response twice |
+| Redirect to login page | Normally an authentication behavior, not CSRF | Loses error context and risks redirect loops; avoid as default |
 
-**Tránh `response.setStatus(200)` cho lỗi CSRF.** HTTP success sẽ làm client, cache và hệ thống giám sát hiểu sai kết quả bảo mật. Đồng thời, không thay đổi trạng thái tài khoản hoặc thực hiện side effect bên trong handler báo lỗi.
+**Never use `response.setStatus(200)` for CSRF failures.** Returning HTTP success misleads clients, caches, and monitoring tools about security outcomes. Also never mutate account state or trigger side effects inside an error handler.
 
-## 5. Phản hồi JSON nên chứa gì và không chứa gì?
+## 5. What Should and Should Not Appear in JSON Error Responses?
 
-Đối với API, có thể chọn body:
+For APIs, you can choose a body like:
 
 ```json
 {
   "code": "CSRF_VALIDATION_FAILED",
-  "message": "Yêu cầu không hợp lệ hoặc phiên biểu mẫu đã thay đổi."
+  "message": "Invalid request or the form session has changed."
 }
 ```
 
-Ở bên ngoài, **không cần tiết lộ** tên exception `MissingCsrfTokenException` hay `InvalidCsrfTokenException`. Hai trạng thái vốn có thể được xử lý tương tự: không thực hiện thao tác và hướng dẫn client bootstrap token mới khi thích hợp.
+Externally, **there is no need to expose** exception names like `MissingCsrfTokenException` or `InvalidCsrfTokenException`. Both states can be handled identically: reject the operation and guide the client to bootstrap a fresh token when appropriate.
 
-| Dữ liệu | Có nên đưa vào response lỗi? | Lý do |
+| Data Item | Include in Error Response? | Reason |
 | --- | --- | --- |
-| Status HTTP `403` | **Có** | Thể hiện request bị từ chối |
-| Mã lỗi ứng dụng không tiết lộ bí mật | **Có** | Cho frontend phân biệt với lỗi authorization |
-| Thông điệp chung, an toàn | **Có** | Phục vụ UI |
-| `Cache-Control: no-store` | **Nên** | Tránh cache nhầm response lỗi gắn với phiên |
-| Raw token kỳ vọng | **Không** | Dữ liệu bảo mật |
-| Masked token đã gửi | **Không** | Không cần thiết; có thể bị khai thác hoặc ghi log |
-| `JSESSIONID`/cookie xác thực | **Không** | Không được làm lộ thông tin phiên |
-| `exception.getMessage()` nguyên văn | **Không** | Có thể chứa thông tin token hoặc chi tiết nội bộ |
-| Stack trace | **Không** | Tiết lộ cấu trúc hệ thống |
-| Correlation ID không nhạy cảm | **Có thể** | Tra cứu log mà không lộ bí mật |
+| HTTP status `403` | **Yes** | Reflects request rejection |
+| Secret-free application error code | **Yes** | Lets frontends distinguish from authorization errors |
+| Generic, safe message | **Yes** | Supports UI display |
+| `Cache-Control: no-store` | **Recommended** | Prevents accidental caching of session-scoped error responses |
+| Expected raw token | **No** | Sensitive security secret |
+| Submitted masked token | **No** | Unnecessary; risks misuse or logging |
+| `JSESSIONID`/auth cookies | **No** | Never expose session credentials |
+| Verbatim `exception.getMessage()` | **No** | May contain token values or internal details |
+| Stack trace | **No** | Exposes internal application structure |
+| Non-sensitive correlation ID | **Optional** | Supports log lookup without leaking secrets |
 
-Một nguyên tắc quan trọng: **đừng dùng response lỗi CSRF để cấp raw token kỳ vọng mới**. Client nên lấy token qua một endpoint hoặc form bootstrap có chính sách cache, xác thực, CORS và vòng đời phù hợp; không trộn cơ chế cấp token vào một lỗi bất kỳ.
+A key principle: **never use a CSRF error response to issue a new expected raw token**. Clients should obtain tokens through a dedicated bootstrap endpoint or form with proper caching, authentication, CORS, and lifecycle policies—never mix token issuance into arbitrary failure responses.
 
-## 6. Cài đặt handler riêng cho lỗi CSRF
+## 6. Implementing a Dedicated Handler for CSRF Failures
 
-Ta thiết kế một `AccessDeniedHandler` có hai cách phản hồi:
+Let's design an `AccessDeniedHandler` with two response paths:
 
-- Với request API thuộc `/api/**`: trả JSON thống nhất, HTTP `403`, không cache.
-- Với request MVC còn lại: gửi lỗi `403` để container hoặc cơ chế error page hiện hành hiển thị trang lỗi.
+- For API requests under `/api/**`: return uniform JSON, HTTP `403`, no-store caching.
+- For all other MVC requests: send a `403` error so the container or active error-page setup renders an error page.
 
-Trong dự án dùng nhiều chain hoặc reverse proxy, nên xác định đường dẫn API từ **routing contract đáng tin cậy** (ví dụ chain riêng cho `/api/**`) thay vì tin vào một header `Accept` tùy ý do client đặt.
+In projects using multiple chains or reverse proxies, identify API paths via **a trusted routing contract** (such as a dedicated chain for `/api/**`) rather than trusting an arbitrary client-supplied `Accept` header.
 
 ### `CsrfFailureAccessDeniedHandler.java`
 
@@ -220,7 +220,7 @@ public final class CsrfFailureAccessDeniedHandler
 
     private static final String ERROR_JSON =
         "{\"code\":\"CSRF_VALIDATION_FAILED\","
-      + "\"message\":\"Yêu cầu không hợp lệ hoặc phiên biểu mẫu đã thay đổi.\"}";
+      + "\"message\":\"Invalid request or the form session has changed.\"}";
 
     private final AccessDeniedHandler fallback =
         new AccessDeniedHandlerImpl();
@@ -232,8 +232,8 @@ public final class CsrfFailureAccessDeniedHandler
             AccessDeniedException exception)
             throws IOException, ServletException {
 
-        // Tách lỗi CSRF khỏi một AccessDeniedException loại khác
-        // nếu handler được tái sử dụng tại vị trí khác.
+        // Separate CSRF failures from another kind of AccessDeniedException
+        // if the handler is reused elsewhere.
         if (!(exception instanceof CsrfException)) {
             fallback.handle(request, response, exception);
             return;
@@ -250,7 +250,7 @@ public final class CsrfFailureAccessDeniedHandler
             return;
         }
 
-        // Với MVC, để container/error page hiển thị lỗi 403.
+        // For MVC, let the container/error page render the 403 error.
         response.sendError(HttpServletResponse.SC_FORBIDDEN);
     }
 
@@ -262,32 +262,32 @@ public final class CsrfFailureAccessDeniedHandler
 }
 ```
 
-Ví dụ trên giả định các API được ánh xạ dưới servlet path `/api/**` bằng cách định tuyến thông thường. Trong hệ thống có servlet mapping đặc biệt, context path, gateway hoặc path rewrite, cần **kiểm thử `getServletPath()` thực tế**. Nếu phân vùng API bằng `SecurityFilterChain` riêng, có thể chọn handler JSON trực tiếp cho chain API, tránh phân nhánh đường dẫn trong handler.
+This example assumes APIs are mapped under servlet path `/api/**` via standard routing. In systems with custom servlet mappings, context paths, gateways, or path rewrites, **test `getServletPath()` in practice**. If APIs are partitioned into their own `SecurityFilterChain`, you can attach a JSON-only handler directly on the API chain, avoiding path branching inside the handler.
 
-**Những bảo đảm chính của implementation:**
+**Core guarantees of this implementation:**
 
-1. Không trả token hoặc `exception.getMessage()` cho client.
-2. Duy trì HTTP `403` khi token CSRF không hợp lệ.
-3. Đặt `Cache-Control: no-store` cho phản hồi lỗi.
-4. Chỉ định `Content-Type` và UTF-8 khi trả JSON.
-5. Không chuyển request về controller, không tự sinh token và không thay đổi trạng thái nghiệp vụ.
-6. Giữ đường xử lý dự phòng nếu đối tượng handler được tái sử dụng cho một `AccessDeniedException` không phải CSRF.
+1. Never returns tokens or `exception.getMessage()` to clients.
+2. Preserves HTTP `403` when the CSRF token is invalid.
+3. Sets `Cache-Control: no-store` on error responses.
+4. Explicitly sets `Content-Type` and UTF-8 when returning JSON.
+5. Never forwards to controllers, generates tokens, or mutates business state.
+6. Keeps a fallback path if the handler instance is reused for a non-CSRF `AccessDeniedException`.
 
-`sendError(403)` có thể khiến container tiếp tục thực hiện **error dispatch** hoặc áp dụng trang lỗi đã cấu hình. Không giả định response MVC cuối cùng luôn là HTML, cũng không render trực tiếp nội dung do người dùng gửi trong trang lỗi. Nếu cần template lỗi tùy biến, cấu hình trang lỗi ở lớp phù hợp và kiểm tra xem error dispatch có vòng lặp security hay không.
+`sendError(403)` can cause the container to perform an **error dispatch** or render a configured error page. Never assume the final MVC response is always HTML, and never reflect raw user-submitted content into error pages. If using a custom error template, configure it at the right layer and verify that error dispatches do not hit security loops.
 
-### Vì sao không `response.sendRedirect("/login")`?
+### Why Not `response.sendRedirect("/login")`?
 
-Thiếu/sai CSRF token **không luôn có nghĩa người dùng chưa đăng nhập**. Redirect có thể đánh mất thông tin lỗi và khiến API nhận `302`/HTML thay vì `403` JSON. Nó cũng có thể gây vòng lặp nếu login form tự thiếu CSRF token. Nếu cần đưa người dùng trở lại trang form, hãy hiển thị hướng dẫn hoặc link rõ ràng trong giao diện, giữ status lỗi thích hợp tại request bị từ chối.
+A missing/invalid CSRF token **does not always mean the user is unauthenticated**. Redirecting loses failure context and causes APIs to receive `302`/HTML instead of `403` JSON. It can also trigger redirect loops if the login form itself lacks a CSRF token. If you need to direct users back to a form, display clear instructions or a link in the UI while keeping the proper error status on the rejected request.
 
-### Nên xử lý response đã được commit thế nào?
+### How Should Already-Committed Responses Be Handled?
 
-Trong luồng filter chuẩn, lỗi CSRF thường được phát hiện trước khi controller ghi response. Nếu một filter tùy biến ghi body hoặc commit response **trước** `CsrfFilter`, lúc này handler không thể bảo đảm đổi status/body thành `403` hợp lệ. Hãy kiểm tra thứ tự filter và tránh việc ghi response sớm; không cố ghi thêm JSON vào một response đã được commit.
+In the standard filter order, CSRF errors are caught before controllers write anything. If a custom filter commits or writes a body **before** `CsrfFilter`, the handler can no longer safely change the status/body to a valid `403`. Check filter ordering and avoid premature response writes; never append JSON onto an already-committed response.
 
-## 7. Gắn handler vào `CsrfFilter` trong `SecurityFilterChain`
+## 7. Wiring the Handler into `CsrfFilter` in `SecurityFilterChain`
 
-Không nên tự tạo một `CsrfFilter` mới ngoài security chain chỉ để thay response. Giữ cơ chế cấu hình `HttpSecurity` của Spring Security và tùy chỉnh instance `CsrfFilter` mà framework quản lý.
+Do not instantiate a second `CsrfFilter` outside the security chain just to customize error responses. Keep Spring Security's `HttpSecurity` configuration and customize the framework-managed `CsrfFilter` instance.
 
-### Ví dụ với `ObjectPostProcessor<CsrfFilter>`
+### Example with `ObjectPostProcessor<CsrfFilter>`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -326,20 +326,20 @@ class SecurityConfiguration {
 }
 ```
 
-Ví dụ minh họa API Spring Security Servlet 6.x, giả định class `CsrfFailureAccessDeniedHandler` ở mục 6 có trong project. `ObjectPostProcessor` được dùng để cấu hình chính instance `CsrfFilter` của chain. Phương thức trả về filter đã được tùy chỉnh, **không cần add thêm một `CsrfFilter` thứ hai**.
+This illustrates Spring Security Servlet 6.x APIs, assuming `CsrfFailureAccessDeniedHandler` from section 6 is in the project. `ObjectPostProcessor` customizes the chain's own `CsrfFilter` instance. The method returns the customized filter, **with no need to add a second `CsrfFilter`**.
 
-Trong dự án Spring Boot có nhiều `SecurityFilterChain`, chain đầu tiên khớp URL có thể xử lý request. Một cấu hình đặt ở web chain **không tự áp dụng cho API chain khác**. Nếu API chain cũng cần JSON lỗi CSRF, cấu hình handler tương ứng tại chain đó và kiểm thử.
+In Spring Boot projects with multiple `SecurityFilterChain` beans, the first chain matching the URL handles the request. Configuration placed on a web chain **does not automatically apply to a separate API chain**. If the API chain also needs JSON CSRF errors, wire the handler onto that chain too and test it.
 
-### Đừng nhầm với `exceptionHandling(...)`
+### Do Not Confuse with `exceptionHandling(...)`
 
-Hai đoạn cấu hình hướng tới vị trí khác nhau:
+These two snippets target different spots:
 
 ```java
-// Vị trí A: handler xử lý access denied do tầng dịch exception
+// Location A: handler for access denied from exception translation layer
 http.exceptionHandling(ex -> ex
     .accessDeniedHandler(applicationAccessDeniedHandler));
 
-// Vị trí B: handler được gắn trực tiếp vào CsrfFilter
+// Location B: handler attached directly to CsrfFilter
 http.csrf(csrf -> csrf.withObjectPostProcessor(
     new ObjectPostProcessor<CsrfFilter>() {
         @Override
@@ -351,31 +351,31 @@ http.csrf(csrf -> csrf.withObjectPostProcessor(
     }));
 ```
 
-Đây là **hai mảnh cấu hình minh họa** đặt trong phương thức có `HttpSecurity http`, với import và các biến handler phù hợp; không phải một file Java chạy độc lập. Cần hiểu thứ tự filter và phạm vi mỗi handler thay vì suy rằng một handler toàn cục chắc chắn được dùng cho mọi `403`.
+These are **two illustrative configuration fragments** inside a method taking `HttpSecurity http`, with appropriate imports and handler variables—not a standalone runnable file. Understand filter ordering and each handler's scope instead of assuming one global handler catches every `403`.
 
-Khi xây dựng hệ thống thực tế, có thể cấu hình handler access denied chung cho authorization và handler riêng cho CSRF nhưng dùng **hai mã lỗi công khai khác nhau**. Điều này giúp frontend không cố làm mới token khi thực chất người dùng không đủ quyền.
+In real-world systems, you can configure a general access denied handler for authorization and a dedicated handler for CSRF using **two distinct public error codes**. That prevents the frontend from trying to refresh tokens when the user actually lacks permissions.
 
-## 8. Có nên dùng một handler cho cả API và form?
+## 8. Should One Handler Serve Both APIs and Forms?
 
-Tùy cấu trúc ứng dụng:
+It depends on application structure:
 
-| Kiến trúc | Cách tổ chức đề xuất | Điểm kiểm tra |
+| Architecture | Recommended Organization | Checkpoints |
 | --- | --- | --- |
-| Một `SecurityFilterChain`, cả `/api/**` và HTML MVC | Handler phân nhánh theo route được xác minh | `servletPath`, context path và error dispatch |
-| Nhiều chain tách API và web | Gắn handler JSON ở API chain, handler HTML ở web chain | Chain nào khớp route đầu tiên |
-| API thuần JSON | Handler JSON thống nhất | Client nhận `403`, JSON và no-store |
-| MVC thuần HTML | `sendError(403)` hoặc trang lỗi 403 tùy biến | Không lộ token, form lỗi xử lý rõ ràng |
-| API có gateway/WAF | Xác nhận response đi tới browser không bị gateway thay | Header, status và body sau proxy |
+| Single `SecurityFilterChain`, both `/api/**` and HTML MVC | Handler branches by verified route | `servletPath`, context path, and error dispatch |
+| Multiple chains separating API and web | Attach JSON handler on API chain, HTML handler on web chain | Which chain matches routes first |
+| Pure JSON API | Uniform JSON handler | Clients receive `403`, JSON, and `no-store` |
+| Pure HTML MVC | `sendError(403)` or custom 403 error page | No token leakage, clear form error UX |
+| API behind gateway/WAF | Verify browser-facing response isn't rewritten by gateway | Headers, status, and body after proxy |
 
-**Không dựa vào `Accept: application/json` làm dấu hiệu duy nhất** để chọn phản hồi an toàn: header `Accept` do client gửi, có thể không phản ánh route nào cần JSON. Dùng route/chain hoặc một hợp đồng API đã xác minh rõ sẽ ổn định hơn.
+**Never rely on `Accept: application/json` as the sole signal** to pick a response format: `Accept` is client-controlled and may not reflect which routes are API endpoints. Relying on route/chain boundaries or an explicit API contract is far more reliable.
 
-Một request bị `CsrfFilter` từ chối có thể chưa tới MVC, vì vậy **không gọi service nghiệp vụ hay database từ handler lỗi CSRF**. Nếu cần đánh dấu sự kiện bảo mật, dùng log/metrics được cấu hình không tiết lộ token, không tạo side effect có thể ảnh hưởng người dùng.
+Requests rejected by `CsrfFilter` have not entered MVC, so **never call business services or databases from a CSRF error handler**. To record security events, emit logs/metrics configured never to leak tokens and with zero user-affecting side effects.
 
-## 9. Unit test trực tiếp `AccessDeniedHandler`
+## 9. Unit Testing `AccessDeniedHandler` Directly
 
-Trước khi khởi động ứng dụng web, nên test độc lập handler để chứng minh **body/status** không phụ thuộc cấu trúc của exception và không đưa raw token ra response. Dùng JUnit 5 và `MockHttpServletRequest`/`MockHttpServletResponse` từ `spring-test`.
+Before booting the web app, test the handler in isolation to prove **body/status** do not depend on exception internals and never leak raw tokens into responses. Use JUnit 5 and `MockHttpServletRequest`/`MockHttpServletResponse` from `spring-test`.
 
-### Test JSON cho `MissingCsrfTokenException`
+### JSON Test for `MissingCsrfTokenException`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -417,11 +417,11 @@ class CsrfFailureAccessDeniedHandlerTest {
 }
 ```
 
-Chuỗi `"client-supplied-secret"` chỉ dùng trong unit test để chứng minh không lộ dữ liệu client gửi. Test không hề cần token thực từ môi trường production.
+`"client-supplied-secret"` is solely for unit testing to prove client-submitted data is not echoed back. The test needs no production tokens at all.
 
-### Test JSON cho `InvalidCsrfTokenException`
+### JSON Test for `InvalidCsrfTokenException`
 
-Thêm một test vào cùng class (các import đặt ở đầu file Java):
+Add a test to the same class (with imports placed at the top of the Java file):
 
 ```java
 import org.springframework.security.web.csrf.CsrfToken;
@@ -451,9 +451,9 @@ void invalidTokenGetsSamePublicError() throws Exception {
 }
 ```
 
-**Giá trị test:** cho dù exception chứa thông tin về token kỳ vọng hoặc token client gửi, handler không xuất chúng ra response. Nó cũng không cần trả hai message khác nhau, giảm khả năng tiết lộ trạng thái session/token qua body lỗi.
+**Test value:** even though the exception holds both the expected token and the client-submitted token, the handler never writes them to the response. It also avoids returning two distinct messages, minimizing exposure of session/token state via error bodies.
 
-### Test route HTML và path boundary
+### Testing HTML Routes and Path Boundaries
 
 ```java
 @Test
@@ -485,13 +485,13 @@ void apiLikePrefixIsNotNecessarilyAnApiRoute() throws Exception {
 }
 ```
 
-Hai method này cũng là **phần bổ sung vào class test ở trên**. `sendError(403)` của `MockHttpServletResponse` chỉ mô phỏng hành vi Servlet, không chứng minh trang lỗi cuối cùng của container sẽ có HTML. Test path `/apiary/save` bảo vệ khỏi lỗi định tuyến khi dùng `startsWith("/api")` mà không kiểm tra ranh giới `/`.
+These two methods are also **additions to the test class above**. `MockHttpServletResponse.sendError(403)` only simulates Servlet behavior and does not verify the container's final HTML error page. The `/apiary/save` test guards against routing bugs from using `startsWith("/api")` without checking the `/` boundary.
 
-## 10. Test trực tiếp `CsrfFilter`: handler chỉ được gọi khi CSRF thất bại
+## 10. Testing `CsrfFilter` Directly: Handler Called Only When CSRF Fails
 
-Test handler riêng chưa chứng minh request đi qua filter có được chuyển vào handler bạn cấu hình hay không. Để kiểm chứng, tạo `CsrfFilter` cùng repository session và dùng handler tùy chỉnh. Đây là test Servlet thuần, không cần Spring Boot.
+Unit testing the handler alone does not verify whether requests flowing through the filter actually invoke your configured handler. To verify, instantiate `CsrfFilter` with a session repository and custom handler. This is a pure Servlet test needing no Spring Boot.
 
-### Request chưa có expected token: bị chặn và ghi nhận exception
+### Request Lacking Expected Token: Blocked and Exception Recorded
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -539,9 +539,9 @@ class CsrfFilterAndErrorHandlerTest {
 }
 ```
 
-Trong test này, `HttpSessionCsrfTokenRepository` chưa có expected token. Khi filter cần xác minh request POST, deferred token có thể sinh/lưu token mới, nhưng request vẫn không cung cấp token client hợp lệ. Filter gọi handler rồi dừng, **không chạy `MockFilterChain` kế tiếp**.
+In this test, `HttpSessionCsrfTokenRepository` has no expected token yet. When the filter must verify the POST request, the deferred token may generate/save a new token, yet the request still lacks a valid client token. The filter invokes the handler and stops, **never running the downstream `MockFilterChain`**.
 
-### Có expected token nhưng client gửi sai: `InvalidCsrfTokenException`
+### Expected Token Exists Yet Client Sends Wrong Value: `InvalidCsrfTokenException`
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -585,11 +585,11 @@ void existingExpectedTokenAndWrongHeaderIsInvalid()
 }
 ```
 
-Đây là **test bổ sung trong class `CsrfFilterAndErrorHandlerTest`**, dùng lại những import phù hợp ở đầu file. Nó chứng minh trạng thái **expected token đã tồn tại**, nhưng giá trị client gửi sai. Từ phía frontend, cả hai lỗi vẫn nhận mã công khai chung, trong khi ở unit test server ta có thể phân biệt class exception.
+This is **an additional test inside `CsrfFilterAndErrorHandlerTest`**, reusing appropriate imports at the top of the file. It proves the **expected token already existed** branch while the client sent the wrong value. To the frontend, both failures still return the same public code, while server-side unit tests can distinguish exception classes.
 
-### Request hợp lệ phải đi tiếp và không gọi handler lỗi
+### Valid Requests Must Proceed Without Calling the Error Handler
 
-Để tránh chỉ kiểm thử chiều bị chặn, thêm test dương sử dụng **plain request handler** với token raw; cách này tách riêng việc kiểm tra vị trí handler lỗi khỏi chi tiết XOR masking:
+To avoid testing only the rejection path, add a positive test using **the plain request handler** with a raw token; this separates testing error-handler wiring from XOR masking details:
 
 ```java
 import org.springframework.security.web.csrf.CsrfToken;
@@ -609,7 +609,7 @@ void validTokenContinuesWithoutCallingErrorHandler()
     filter.setRequestHandler(
         new CsrfTokenRequestAttributeHandler());
     filter.setAccessDeniedHandler((req, res, ex) ->
-        fail("Không được gọi handler lỗi khi token hợp lệ"));
+        fail("Error handler must not be called when token is valid"));
 
     var post = new MockHttpServletRequest("POST", "/api/profile");
     post.setSession(session);
@@ -620,21 +620,21 @@ void validTokenContinuesWithoutCallingErrorHandler()
     filter.doFilter(post, response, chain);
 
     assertSame(post, chain.getRequest());
-    assertEquals(200, response.getStatus()); // Mock response mặc định.
+    assertEquals(200, response.getStatus()); // Default mock response.
 }
 ```
 
-Test dương dùng handler plain **có chủ đích** cho kịch bản đơn vị, không phải khuyến nghị chuyển ứng dụng sản xuất sang plain handler. Với form HTML nén, Spring Security thường dùng XOR handler để giảm nguy cơ BREACH. Muốn test XOR, lấy biểu diễn masked từ request attribute `_csrf` của GET rồi gửi chính giá trị đó ở POST cùng session.
+This positive test uses the plain handler **deliberately** for a unit scenario, not as a recommendation to switch production to the plain handler. For compressed HTML forms, Spring Security typically uses the XOR handler to mitigate BREACH. To test XOR, retrieve the masked representation from GET's `_csrf` request attribute and submit that exact value on POST in the same session.
 
-**Ranh giới của các test:** `MockFilterChain` xác nhận filter cho request đi tiếp hay không. Nó không chạy một REST controller thật, không chứng minh status thành công nghiệp vụ và không mô phỏng đầy đủ browser cookie policy.
+**Test boundaries:** `MockFilterChain` confirms whether the filter forwards the request. It does not invoke a real REST controller, prove business-logic status codes, or fully simulate browser cookie policies.
 
-## 11. MockMvc: xác nhận JSON response trong security chain thật
+## 11. MockMvc: Verifying JSON Responses in the Real Security Chain
 
-Unit test có thể kiểm tra một handler hoạt động khi **được gọi**, nhưng không bảo đảm bean/configurer đã gắn handler vào đúng `CsrfFilter`. `MockMvc` với Spring Security filter chain giúp phát hiện cấu hình sai vị trí.
+Unit tests verify a handler works when **called**, yet cannot prove beans/configurers attached the handler to the right `CsrfFilter`. `MockMvc` with the Spring Security filter chain catches miswired configurations.
 
-### Endpoint mẫu cho ứng dụng Servlet
+### Sample Endpoints for a Servlet App
 
-Ví dụ controller nhận token mà request handler công bố, cùng một endpoint POST thay đổi trạng thái:
+Example controller receiving the token exposed by the request handler, plus a state-changing POST endpoint:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -663,7 +663,7 @@ class ExampleProfileController {
 
     @PostMapping("/api/profile")
     ResponseEntity<Void> saveProfile() {
-        // Chỉ thực hiện khi request đã vượt qua security filters.
+        // Only runs after the request passes security filters.
         return ResponseEntity.noContent().build();
     }
 
@@ -671,11 +671,11 @@ class ExampleProfileController {
 }
 ```
 
-`GET /csrf` dùng `token.getToken()` để **giải quyết deferred token khi cần**. Trong cấu hình Spring Security Servlet 6.x với XOR handler, `token` trả cho client có thể là **masked token**. Khi request sau gửi token này theo đúng tên header, XOR handler sẽ giải quyết nó về raw token để `CsrfFilter` so sánh.
+`GET /csrf` calls `token.getToken()` to **resolve the deferred token on demand**. In Spring Security Servlet 6.x with the XOR handler, `token` returned to the client may be a **masked token**. When a subsequent request sends this token under the right header name, the XOR handler resolves it back to the raw token for `CsrfFilter` comparison.
 
-**Lưu ý về scope:** nếu đã gắn `CsrfFailureAccessDeniedHandler` ở mục 7 và dùng repository session mặc định, test không cần thay CSRF token repository. `@WithMockUser` giúp loại yếu tố đăng nhập khi kiểm tra hành vi CSRF; quyền của controller phải cho phép user test.
+**Scope note:** if `CsrfFailureAccessDeniedHandler` from section 7 is attached and the default session repository is active, the test needs no custom repository. `@WithMockUser` isolates authentication when testing CSRF behavior; controller rules must permit the test user.
 
-### Test response khi chưa có token kỳ vọng
+### Testing Response When No Expected Token Exists Yet
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -709,11 +709,11 @@ class CsrfApiResponseIntegrationTest {
 }
 ```
 
-Nếu test nhận một trang HTML container thay vì JSON, có thể handler đã được gắn nhầm vào `exceptionHandling(...)`, request vào chain khác hoặc đường phân nhánh API không khớp `getServletPath()`. Nếu dùng MockMvc với servlet mapping đặc biệt, hãy cấu hình/kiểm tra chính xác servlet path mà handler phân loại.
+If the test receives a container HTML error page instead of JSON, the handler may have been attached to `exceptionHandling(...)` by mistake, the request entered a different chain, or the API branch missed `getServletPath()`. When using MockMvc with special servlet mappings, verify the exact servlet path matched by the handler.
 
-### Test expected token có sẵn nhưng actual token thiếu
+### Testing Existing Expected Token with Missing Actual Token
 
-Thêm method vào class test phía trên, với import `MockHttpSession`, `MvcResult` ở đầu file:
+Add this method to the test class above, placing `MockHttpSession` and `MvcResult` imports at the top of the file:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -739,18 +739,18 @@ void existingSessionStillGetsSameSafeJsonForMissingHeader()
 }
 ```
 
-Ở bước này repository đã có expected token trong session, còn client không gửi CSRF header/parameter. Loại exception phía server có thể khác test thiếu token ban đầu, nhưng **body công khai vẫn giống nhau**. Để kiểm tra chính xác loại exception, sử dụng test trực tiếp `CsrfFilter` ở mục 10.
+At this step, the repository already holds an expected token in the session, while the client omitted the CSRF header/parameter. Server-side exception type can differ from the initial missing-token test, yet **the public body stays identical**. To verify the exact exception class, use section 10's direct `CsrfFilter` tests.
 
-### Test dương: token hợp lệ vẫn tới controller
+### Positive Test: Valid Tokens Still Reach the Controller
 
-Ví dụ tiếp theo dùng Jackson để lấy token do server cấp, duy trì **cùng session** rồi gửi lại qua header:
+The next example uses Jackson to capture the server-issued token, preserves **the same session**, and sends it back in a header:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
-// Phần thêm vào class CsrfApiResponseIntegrationTest:
+// Addition to class CsrfApiResponseIntegrationTest:
 @Autowired
 ObjectMapper mapper;
 
@@ -778,16 +778,16 @@ void validCsrfTokenCanReachEndpoint() throws Exception {
 }
 ```
 
-Đoạn mã giả định:
+Assumptions of the snippet:
 
-- Các `import` của test nằm ở **đầu file**, không giữa các method.
-- Repository là `HttpSessionCsrfTokenRepository` theo session.
-- Request handler của `CsrfFilter` giải quyết được biểu diễn token mà endpoint `/csrf` công bố (mặc định thường là masked/XOR).
-- `POST /api/profile` có trong ứng dụng, trả `204` và user test có quyền truy cập.
+- All test `import` statements sit at **the top of the file**, not between methods.
+- The repository is the session-backed `HttpSessionCsrfTokenRepository`.
+- `CsrfFilter`'s request handler decodes the token representation exposed by `/csrf` (typically masked/XOR by default).
+- `POST /api/profile` exists, returns `204`, and the test user is authorized.
 
-Nếu ứng dụng sử dụng `CookieCsrfTokenRepository`, cách giữ token kỳ vọng cần mô phỏng **cookie** thay vì chỉ giữ session; nếu handler SPA đọc raw cookie qua header, phải gửi **raw token** đúng quy ước, không giả định token JSON masked tương thích với mọi handler.
+If the application uses `CookieCsrfTokenRepository`, preserve the expected token via **cookies** instead of just session state; if an SPA handler reads raw cookies from headers, submit a **raw token** matching the contract rather than assuming JSON masked tokens fit every handler.
 
-### Một test với token sai
+### A Test with a Wrong Token
 
 ```java
 @Test
@@ -809,13 +809,13 @@ void wrongTokenDoesNotBecomeAnAuthorizationError()
 }
 ```
 
-Đây là test bổ sung vào class phía trên. Trong trường hợp repository/handler đã đổi tên header, thay `X-CSRF-TOKEN` bằng metadata đúng từ token; mục tiêu là **giá trị sai** chứ không phải kiểm tra lỗi đặt tên header.
+This adds to the test class above. If the repository/handler renamed the header, replace `X-CSRF-TOKEN` with metadata from the token; the goal is testing **a wrong value**, not header-naming errors.
 
-## 12. Kiểm thử lỗi authorization mà không nhầm thành lỗi CSRF
+## 12. Testing Authorization Errors Without Confusing Them with CSRF Failures
 
-Một ca test thực sự hữu ích là **request có CSRF token hợp lệ nhưng user không đủ quyền**. Khi đó không nên nhận `CSRF_VALIDATION_FAILED` từ `CsrfFilter`.
+A genuinely useful test case is **a request with a valid CSRF token yet insufficient user permissions**. It must not return `CSRF_VALIDATION_FAILED` from `CsrfFilter`.
 
-Ví dụ trong một ứng dụng có route `/api/admin/reports` yêu cầu quyền `ROLE_ADMIN`:
+For example, in an app where `/api/admin/reports` requires `ROLE_ADMIN`:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -824,58 +824,58 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated());
 ```
 
-Test dùng một user thông thường, **gửi token hợp lệ** rồi xác minh response thuộc quy tắc authorization của ứng dụng:
+Test using a regular user, **sending a valid token**, and verify the response follows the application's authorization rules:
 
 ```text
-1. GET /csrf và giữ session, token được công bố.
-2. POST /api/admin/reports kèm token hợp lệ.
-3. CsrfFilter cho request qua.
-4. AuthorizationFilter từ chối vì thiếu ROLE_ADMIN.
-5. Frontend không được mặc định xử lý lỗi này như CSRF.
+1. GET /csrf and preserve session; token is exposed.
+2. POST /api/admin/reports with valid token.
+3. CsrfFilter lets the request through.
+4. AuthorizationFilter rejects for lacking ROLE_ADMIN.
+5. Frontend must not blindly treat this error as CSRF.
 ```
 
-Status có thể vẫn là `403`, nhưng response từ handler authorization có thể khác JSON mà ta đã cài trong handler CSRF. Nếu muốn contract API chặt chẽ, cấu hình `exceptionHandling(...)` cho authorization **bằng mã lỗi khác** như `ACCESS_DENIED`, rồi kiểm thử trực tiếp để bảo đảm frontend phân biệt được.
+The status may still be `403`, yet the response from the authorization handler can differ from the JSON configured on our CSRF handler. For a strict API contract, configure `exceptionHandling(...)` for authorization **with a different error code** such as `ACCESS_DENIED`, then test directly to prove frontends distinguish them.
 
-**Không dùng test này để chứng minh thiếu CSRF**, vì khi thiếu CSRF request có thể đã bị chặn trước khi quyền admin được xét.
+**Never use this test to prove missing CSRF**, because without a valid CSRF token the request is blocked before admin permissions are even evaluated.
 
-## 13. Nếu frontend dùng `spring-security-test` helper `.with(csrf())`
+## 13. When Using `spring-security-test`'s `.with(csrf())` Helper
 
-Các test controller thường viết:
+Controller tests often write:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
     .SecurityMockMvcRequestPostProcessors.csrf;
 
-// Minh họa bên trong test có MockMvc:
+// Illustrative inside a test with MockMvc:
 mockMvc.perform(post("/api/profile").with(csrf()));
 mockMvc.perform(post("/api/profile")
     .with(csrf().useInvalidToken()));
 ```
 
-Helper này hữu ích khi kiểm tra endpoint yêu cầu CSRF, nhưng **không chứng minh** luồng trình duyệt nhận token từ `GET /csrf`, giữ cookie/session, rồi gửi raw/masked token đúng kênh. Với bài học về `AccessDeniedHandler`, test nên kiểm tra thêm **status, `Content-Type`, mã lỗi JSON và việc handler được gọi ở đúng security chain**.
+This helper is convenient for checking endpoints requiring CSRF, yet **does not prove** the browser flow of fetching a token from `GET /csrf`, keeping cookies/sessions, and submitting raw/masked tokens via the right channel. For this lesson on `AccessDeniedHandler`, tests should also verify **status, `Content-Type`, JSON error code, and that the handler was invoked on the right security chain**.
 
-Một test `.with(csrf().useInvalidToken())` có thể kiểm tra request bị từ chối, nhưng không tự chứng minh lỗi đó đi vào handler của `CsrfFilter` thay vì một bộ lọc khác. Hãy kiểm tra `code` và/hoặc ghi nhận exception bằng handler thử nghiệm ở tầng filter.
+A `.with(csrf().useInvalidToken())` test checks that the request is rejected, yet does not prove by itself that the failure entered `CsrfFilter`'s handler rather than another filter. Assert on `code` and/or capture the exception with a test handler at the filter layer.
 
-## 14. Frontend nên làm gì khi nhận `CSRF_VALIDATION_FAILED`?
+## 14. What Should the Frontend Do on Receiving `CSRF_VALIDATION_FAILED`?
 
-API đã trả một mã lỗi ổn định, nhưng frontend **không nên tự động lặp lại mọi POST** ngay khi thấy `403`. Request có side effect như đặt hàng, thanh toán hay thay đổi tài khoản cần chính sách retry riêng để tránh thao tác lặp nếu client không xác định được kết quả thực tế của request trước.
+Even with a stable API error code, the frontend **must not automatically replay every POST** upon seeing `403`. Side-effecting requests like placing orders, payments, or account updates need explicit retry policies to avoid duplicate actions when the client cannot tell whether the prior request succeeded.
 
-Với ứng dụng SPA dùng token do endpoint `GET /csrf` cấp:
+For an SPA using tokens issued by `GET /csrf`:
 
 ```mermaid
 flowchart TD
-    A["SPA gửi POST có token CSRF"] --> B{"Response thành công?"}
-    B -- "Có" --> C["Cập nhật UI"]
-    B -- "Không" --> D{"403 với code CSRF_VALIDATION_FAILED?"}
-    D -- "Không" --> E["Xử lý theo loại lỗi khác"]
-    D -- "Có" --> F["Đánh dấu token/form hiện tại có thể đã cũ"]
-    F --> G["Xác định người dùng còn phiên và có thể bootstrap token"]
-    G --> H["GET /csrf theo giao thức đã thiết kế"]
-    H --> I["Hiển thị lựa chọn gửi lại an toàn"]
-    I --> J["Chỉ gửi lại nếu được phép và người dùng xác nhận"]
+    A["SPA sends POST with CSRF token"] --> B{"Response succeeded?"}
+    B -- "Yes" --> C["Update UI"]
+    B -- "No" --> D{"403 with code CSRF_VALIDATION_FAILED?"}
+    D -- "No" --> E["Handle according to other error type"]
+    D -- "Yes" --> F["Mark current token/form as potentially stale"]
+    F --> G["Verify user still has a session and can bootstrap token"]
+    G --> H["GET /csrf per designed protocol"]
+    H --> I["Present safe resubmit option"]
+    I --> J["Resubmit only if permitted and user confirms"]
 ```
 
-Ví dụ JavaScript dùng một helper lấy phản hồi lỗi mà không giả định mọi `403` đều là JSON:
+JavaScript example using an error-parsing helper without assuming every `403` is JSON:
 
 ```javascript
 async function readApplicationError(response) {
@@ -920,57 +920,57 @@ async function submitProfile(displayName, csrf) {
 }
 ```
 
-`csrf.headerName` và `csrf.token` trong ví dụ phải đến từ nguồn cấp token mà server đã thiết kế. Với `HttpSessionCsrfTokenRepository` + XOR handler, JSON token có thể là **masked**. Với `CookieCsrfTokenRepository` và raw header SPA, token có thể được đọc từ cookie. **Không tự chuyển đổi raw/masked ở browser** nếu giao thức chưa yêu cầu.
+`csrf.headerName` and `csrf.token` in this example must come from the token source designed by the server. With `HttpSessionCsrfTokenRepository` + XOR handler, JSON tokens may be **masked**. With `CookieCsrfTokenRepository` and a raw-header SPA, tokens may be read from cookies. **Never convert raw/masked representations in the browser** unless your protocol explicitly calls for it.
 
-Khi người dùng đăng nhập hoặc đăng xuất, chiến lược CSRF có thể xóa token cũ. Hãy thiết kế một bước `GET /csrf` rõ ràng để lấy token hiện hành trước request unsafe tiếp theo. Đừng kỳ vọng mọi GET công khai đều phát token vì cơ chế `DeferredCsrfToken` có thể nạp lười.
+When a user logs in or out, the CSRF strategy may clear old tokens. Design an explicit `GET /csrf` step to obtain the current token before the next unsafe request. Do not expect every public GET to issue a token, since `DeferredCsrfToken` can load lazily.
 
-### HTML form nên thông báo thế nào?
+### How Should HTML Forms Report It?
 
-Với form MVC server-rendered, thay vì trả token hoặc stack trace, trang lỗi có thể giải thích:
+For server-rendered MVC forms, instead of returning tokens or stack traces, an error page can explain:
 
-> Biểu mẫu hoặc phiên của bạn có thể đã hết hiệu lực. Vui lòng tải lại trang và thử gửi lại.
+> Your form or session may have expired. Please reload the page and try submitting again.
 
-Không nên khẳng định “tài khoản bị tấn công” chỉ từ một request sai token: nguyên nhân có thể là session timeout, tab cũ, cookie bị chặn, đổi tên header hoặc lỗi tích hợp raw/masked token.
+Never state "your account is under attack" solely from a single bad-token request: causes include session timeouts, stale tabs, blocked cookies, renamed headers, or raw/masked integration bugs.
 
-## 15. Chẩn đoán khi lỗi CSRF không đi vào handler mong đợi
+## 15. Diagnosing When CSRF Failures Bypass the Expected Handler
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hành động |
+| Symptom | Hypothesis to Check | Action |
 | --- | --- | --- |
-| API trả `403` nhưng body HTML thay vì JSON | Handler chưa được gắn vào đúng `CsrfFilter`, route không được nhận diện là API, hoặc proxy thay body | Kiểm tra chain, `servletPath`, test MockMvc và gateway |
-| Body chứa mã `ACCESS_DENIED` thay vì `CSRF_VALIDATION_FAILED` | Lỗi do authorization hoặc handler chung | Xem filter và exception thực tế |
-| Controller vẫn chạy sau POST thiếu token | CSRF bị tắt, URL bị ignore, matcher không yêu cầu hoặc vào chain khác | Kiểm tra `SecurityFilterChain` đầu tiên khớp và `CsrfFilter` |
-| POST thiếu token nhận `302` | Authentication entry point hoặc redirect tùy biến | Kiểm tra `Location`, chain và thứ tự filter |
-| GET không cần token nhận JSON lỗi CSRF | Method matcher tùy biến hoặc request được biến đổi thành unsafe method | Kiểm tra method thực tế và CSRF matcher |
-| POST có token hợp lệ nhưng vẫn `403` | Authorization hoặc filter khác chặn | Gửi request hợp lệ trong test và so mã lỗi |
-| `OPTIONS` preflight thất bại | CORS từ chối trước POST thực tế | Xem allowed origins, methods, headers, credentials |
-| JSON lỗi lộ token hoặc tên exception | Handler dùng `exception.getMessage()`/serialization exception | Trả body cố định, dùng test kiểm tra không lộ secret |
-| Response lỗi được cache | Handler/container/proxy cache sai | Kiểm tra `Cache-Control: no-store` và gateway |
-| HTML form lỗi sau khi phiên hết hạn | Token kỳ vọng trong session đã mất | Lấy form mới, kiểm tra cookie/session và login/logout |
-| Cookie `XSRF-TOKEN` và header giống nhau vẫn lỗi | Handler mong masked trong khi SPA gửi raw | Xem request handler và giao ước token |
-| Chỉ lỗi sau deploy/cân bằng tải | Session state không chia sẻ, client cũ vẫn dùng tên header | Kiểm tra session store, sticky session, frontend assets |
+| API returns `403` with HTML body instead of JSON | Handler not attached to the right `CsrfFilter`, route not recognized as API, or proxy rewrote body | Inspect chain, `servletPath`, MockMvc test, and gateway |
+| Body contains `ACCESS_DENIED` instead of `CSRF_VALIDATION_FAILED` | Error came from authorization or general handler | Inspect actual filter and exception |
+| Controller still runs after POST missing token | CSRF disabled, URL ignored, matcher skipped, or hit a different chain | Check first matching `SecurityFilterChain` and `CsrfFilter` |
+| POST missing token gets `302` | Authentication entry point or custom redirect | Inspect `Location`, chain, and filter ordering |
+| Tokenless GET receives JSON CSRF error | Custom method matcher or request rewritten to unsafe method | Inspect actual method and CSRF matcher |
+| POST with valid token still returns `403` | Authorization or another filter rejected | Send valid request in test and compare error codes |
+| `OPTIONS` preflight fails | CORS rejected before actual POST | Check allowed origins, methods, headers, credentials |
+| JSON error leaks token or exception name | Handler used `exception.getMessage()` or serialized exception | Return fixed body and write secret-leak tests |
+| Error response is cached | Misconfigured caching in handler/container/proxy | Verify `Cache-Control: no-store` and gateway |
+| HTML form fails after session expires | Expected token in session was lost | Reload form, check cookies/session and login/logout |
+| Matching `XSRF-TOKEN` cookie and header still fail | Handler expects masked while SPA sends raw | Inspect request handler and token contract |
+| Fails only after deploy / load balancing | Unshared session state, stale client still using old header name | Check session store, sticky sessions, frontend assets |
 
-### Trình tự gỡ lỗi hữu ích
+### Useful Debugging Sequence
 
-1. **URL, method và security chain:** request đi qua `SecurityFilterChain` nào? `CsrfFilter` nào được tạo?
-2. **Expected token:** repository lấy từ `HttpSession`, cookie `XSRF-TOKEN` hay kho khác? Có được đọc thấy cho request này không?
-3. **Actual token:** có header hoặc form parameter theo `CsrfToken.getHeaderName()`/`getParameterName()` không?
-4. **Biểu diễn token:** client gửi raw token hay masked token? `CsrfTokenRequestHandler` hiện tại dùng plain hay XOR resolver?
-5. **Exception và filter phát sinh:** là `MissingCsrfTokenException`, `InvalidCsrfTokenException`, authorization hay lỗi khác?
-6. **Handler và response:** handler đã gắn tại `CsrfFilter` chưa, route API có đúng không, response đã bị commit hoặc gateway viết lại chưa?
-7. **Vòng đời:** login/logout, token bị xóa, session timeout, cookie scope, CORS, reverse proxy và nhiều node.
+1. **URL, method, and security chain:** which `SecurityFilterChain` handles the request? Which `CsrfFilter` was created?
+2. **Expected token:** does the repository read from `HttpSession`, `XSRF-TOKEN` cookie, or another store? Was it found for this request?
+3. **Actual token:** is there a header or form parameter matching `CsrfToken.getHeaderName()`/`getParameterName()`?
+4. **Token representation:** did the client send raw or masked? Does the active `CsrfTokenRequestHandler` use the plain or XOR resolver?
+5. **Originating exception and filter:** was it `MissingCsrfTokenException`, `InvalidCsrfTokenException`, authorization, or another failure?
+6. **Handler and response:** was the handler attached to `CsrfFilter`, did the API route match, was the response already committed, or did a gateway rewrite it?
+7. **Lifecycle:** login/logout, cleared tokens, session timeout, cookie scope, CORS, reverse proxies, and multiple nodes.
 
-Có thể bật logging có kiểm soát tại môi trường phát triển:
+Controlled logging can be enabled in development:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=DEBUG
 logging.level.org.springframework.security.web.csrf=TRACE
 ```
 
-Hãy xem log để tìm dấu hiệu filter xử lý request và loại exception; **không sao chép giá trị token, cookie phiên hay `Authorization` header vào ticket hỗ trợ**. Một số exception message trong thư viện có thể chứa giá trị token hoặc thông tin từ client; tránh in nguyên message và stack trace ra nơi truy cập rộng.
+Inspect logs for which filter processed the request and the exception class; **never copy token values, session cookies, or `Authorization` headers into support tickets**. Some library exception messages can contain token values or client-supplied strings; avoid printing raw messages and stack traces to broadly accessible places.
 
-### Telemetry an toàn
+### Safe Telemetry
 
-Một sự kiện đo lường CSRF có thể ghi:
+A CSRF telemetry event might record:
 
 ```text
 event=csrf_rejected
@@ -982,138 +982,138 @@ chain=api
 correlation_id=<random-non-secret-id>
 ```
 
-Đây là dữ liệu minh họa **không chứa token thật**. Trong production, giới hạn cardinality và chuẩn hóa route, không đưa toàn bộ URI/query string do client kiểm soát vào nhãn metrics hoặc log để tránh rò rỉ dữ liệu và log injection. Nếu dùng correlation ID, bảo đảm đó không phải session ID hoặc token xác thực.
+This is illustrative data **containing no real tokens**. In production, cap cardinality and normalize routes—never place full client-controlled URIs or query strings into metric labels or logs to avoid data leakage and log injection. If using a correlation ID, make sure it is never a session ID or auth token.
 
-## 16. Những sai lầm triển khai cần tránh
+## 16. Implementation Pitfalls to Avoid
 
-| Cách làm dễ sai | Vì sao không ổn | Cách làm phù hợp hơn |
+| Pitfall | Why It Is Problematic | Better Approach |
 | --- | --- | --- |
-| Trả `exception.getMessage()` trong JSON | Có thể lộ raw/actual token và chi tiết nội bộ | Dùng mã lỗi và message chung |
-| Bắt `CsrfException` trong `@RestControllerAdvice` rồi cho rằng đã đủ | CSRF thường chặn request trước MVC | Cấu hình handler tại `CsrfFilter` |
-| Chỉ thiết lập `http.exceptionHandling(...)` | Không bảo đảm thay handler riêng của CSRF filter | Gắn và kiểm thử `CsrfFilter.setAccessDeniedHandler(...)` |
-| Redirect mọi lỗi CSRF về `/login` | Che giấu nguyên nhân, gây vòng lặp và sai hợp đồng API | Trả HTTP 403 và hướng dẫn refresh token/form |
-| Tắt `.csrf(...)` để API hết `403` | Bỏ hàng rào với request dùng credentials tự gửi | Sửa cookie/header/request handler |
-| Đưa token kỳ vọng vào response lỗi | Có thể giúp client/tác nhân không tin cậy lấy secret sai ngữ cảnh | Cấp token qua luồng bootstrap được kiểm soát |
-| Trả status `200` kèm `success=false` | HTTP semantics và telemetry sai | Giữ `403` |
-| Tự retry tất cả POST sau `403` | Nguy cơ lặp side effect và che lỗi phân quyền | Nhận diện mã lỗi; retry theo thiết kế an toàn |
-| Dùng chung handler cho nhiều chain mà không test | API và MVC có thể nhận body sai | Test từng route và chain |
-| Log nguyên exception message/body request | Có thể chứa token và thông tin nhạy cảm | Log class, presence, route chuẩn hóa, correlation ID |
-| Đọc token từ JSON body trong handler mà không đánh giá | Body parsing trong filter có thể ảnh hưởng controller | Dùng header/form theo hợp đồng thông thường |
+| Returning `exception.getMessage()` in JSON | Can leak raw/actual tokens and internal details | Use a generic error code and message |
+| Catching `CsrfException` in `@RestControllerAdvice` and thinking it's enough | CSRF usually blocks requests before MVC | Configure the handler on `CsrfFilter` |
+| Setting only `http.exceptionHandling(...)` | Does not guarantee replacing CSRF filter's dedicated handler | Attach and test `CsrfFilter.setAccessDeniedHandler(...)` |
+| Redirecting all CSRF failures to `/login` | Hides root cause, causes loops, breaks API contracts | Return HTTP 403 and guide token/form refresh |
+| Disabling `.csrf(...)` to stop `403` on APIs | Strips defense for auto-sent credential requests | Fix cookies, headers, and request handler |
+| Returning a new expected token inside error responses | May let untrusted clients/actors grab secrets out of context | Issue tokens via controlled bootstrap flows |
+| Returning status `200` with `success=false` | Breaks HTTP semantics and telemetry | Keep `403` |
+| Auto-retrying every POST after `403` | Risks duplicate side effects and hides permission errors | Inspect error code; retry only under safe design |
+| Sharing one handler across chains without testing | APIs and MVC may receive the wrong response body | Test every route and chain |
+| Logging full exception messages or request bodies | Can capture tokens and sensitive data | Log class, presence flags, normalized route, correlation ID |
+| Parsing tokens out of JSON bodies in handlers without review | Reading bodies in filters can disrupt controllers | Stick to headers/forms per standard contracts |
 
-**Đặc biệt:** Không tự cho phép request sai token tiếp tục trong một handler lỗi. Mục tiêu của `AccessDeniedHandler` là viết **phản hồi từ chối**, không “thử xử lý lại” qua controller.
+**Crucially:** never allow a bad-token request to continue inside an error handler. The purpose of `AccessDeniedHandler` is writing a **rejection response**, not "retrying processing" through a controller.
 
-## 17. Quan hệ với CORS, CSP, HSTS, session và các lớp bảo vệ khác
+## 17. Relationship with CORS, CSP, HSTS, Sessions, and Other Defenses
 
-`AccessDeniedHandler` cho CSRF không thay thế những hàng rào khác của module:
+A CSRF `AccessDeniedHandler` does not replace the module's other barriers:
 
-| Lớp phòng vệ | Quan hệ với lỗi CSRF |
+| Defense Layer | Relationship with CSRF Failures |
 | --- | --- |
-| **CORS** | Browser có thể chặn preflight trước POST; đó không nhất thiết là lỗi từ `CsrfFilter` |
-| **CSP và chống XSS** | Script độc hại cùng origin có thể lấy và sử dụng token; handler lỗi không ngăn XSS |
-| **Security headers** | Giúp trình duyệt áp dụng chính sách phòng vệ; handler không nên vô hiệu hóa header đã cấu hình |
-| **HTTPS/HSTS** | Bảo vệ kênh truyền, giảm nguy cơ lộ token/cookie; không sửa lỗi sai tên header |
-| **Cookie `Secure`/`HttpOnly`/`SameSite`** | Ảnh hưởng browser giữ, gửi và cho JS đọc cookie; phải xét cookie CSRF và cookie xác thực riêng |
-| **HTTP firewall** | Có thể từ chối request bất thường trước hoặc ngoài nhánh CSRF; status/body có thể khác |
-| **Session management** | Session timeout, logout, token invalidation có thể làm token client cũ mất hiệu lực |
-| **Authentication và authorization** | Cũng có thể sinh `401`/`403`, nhưng cần mã lỗi khác nếu client phải phân biệt |
+| **CORS** | Browsers can block preflight before POST; that is not necessarily a `CsrfFilter` error |
+| **CSP and XSS defenses** | Malicious same-origin scripts can steal and use tokens; error handlers do not stop XSS |
+| **Security headers** | Help browsers enforce protective policies; error handlers must not strip configured headers |
+| **HTTPS/HSTS** | Protects transport and reduces token/cookie leakage; cannot fix wrong header names |
+| **`Secure`/`HttpOnly`/`SameSite` cookies** | Affect retention, sending, and JS visibility; treat CSRF and auth cookies separately |
+| **HTTP firewall** | May reject unusual requests before or outside CSRF checks; status/body can differ |
+| **Session management** | Timeouts, logout, and token invalidation can expire old client tokens |
+| **Authentication and authorization** | Can also return `401`/`403`, requiring distinct error codes if clients must differentiate |
 
-### Vì sao `OPTIONS` lỗi không được gán ngay cho CSRF?
+### Why Shouldn't `OPTIONS` Failures Be Blamed on CSRF Immediately?
 
-Với matcher mặc định, `CsrfFilter` miễn `GET`, `HEAD`, `OPTIONS`, `TRACE`. Một request `OPTIONS` có header `Access-Control-Request-Headers: X-XSRF-TOKEN` có thể bị **CORS** từ chối do origin hoặc header không được cho phép. Khi preflight thất bại, browser có thể **không gửi POST thật**, nên handler lỗi CSRF không hề được gọi.
+Under the default matcher, `CsrfFilter` exempts `GET`, `HEAD`, `OPTIONS`, and `TRACE`. An `OPTIONS` request carrying `Access-Control-Request-Headers: X-XSRF-TOKEN` can be rejected by **CORS** because the origin or header is disallowed. When preflight fails, the browser **never sends the actual POST**, so the CSRF error handler is never invoked.
 
-### Có cần tắt `HttpOnly` của session cookie để xử lý 403?
+### Must You Disable `HttpOnly` on the Session Cookie to Handle 403?
 
-Không. Một SPA có thể cần JavaScript đọc cookie **CSRF** (`XSRF-TOKEN`) khi dùng `CookieCsrfTokenRepository.withHttpOnlyFalse()`. Cookie xác thực như `JSESSIONID` nên được quản lý và bảo vệ độc lập; JavaScript không cần đọc session ID để gửi CSRF header.
+No. An SPA may need JavaScript to read the **CSRF** cookie (`XSRF-TOKEN`) when using `CookieCsrfTokenRepository.withHttpOnlyFalse()`. Authentication cookies like `JSESSIONID` must stay protected independently; JavaScript never needs to read the session ID to send a CSRF header.
 
-### Không làm mất security headers trong response lỗi
+### Do Not Strip Security Headers from Error Responses
 
-Khi handler trả JSON hoặc `sendError`, đừng vô tình xóa các header bảo mật đã được filter/proxy cấu hình như `X-Content-Type-Options`, CSP hoặc HSTS ở kết nối HTTPS. Việc header nào hiện diện phụ thuộc route, scheme, chain, proxy và các policy của dự án. **Kiểm thử trên HTTP/HTTPS thật** trước khi kết luận response lỗi có đầy đủ các header.
+When a handler writes JSON or calls `sendError`, never accidentally wipe out security headers added by filters or proxies—such as `X-Content-Type-Options`, CSP, or HSTS over HTTPS. Which headers appear depends on routes, schemes, chains, proxies, and project policies. **Test over real HTTP/HTTPS** before assuming error responses retain all required headers.
 
-### Servlet khác Reactive
+### Servlet Differs from Reactive
 
-Mã bài này dành cho Servlet: `HttpServletRequest`, `CsrfFilter`, `HttpSecurity` và `org.springframework.security.web.access.AccessDeniedHandler`. Ở WebFlux, cần dùng `ServerHttpSecurity`, `CsrfWebFilter`, các kiểu reactive và cách xử lý lỗi tương ứng. Không thể đưa nguyên `CsrfFilter` hay Servlet `AccessDeniedHandler` vào `ServerHttpSecurity`.
+Code in this lesson targets Servlet: `HttpServletRequest`, `CsrfFilter`, `HttpSecurity`, and `org.springframework.security.web.access.AccessDeniedHandler`. In WebFlux, use `ServerHttpSecurity`, `CsrfWebFilter`, reactive types, and reactive error handling. You cannot plug a Servlet `CsrfFilter` or Servlet `AccessDeniedHandler` into `ServerHttpSecurity`.
 
-## 18. Bài tập thực hành theo tình huống
+## 18. Scenario-Based Practice Exercises
 
-### Bài tập A — JSON 403 ổn định
+### Exercise A — Stable JSON 403
 
-Tạo một ứng dụng Spring Boot Servlet có endpoint `POST /api/profile`, bật CSRF và gắn `CsrfFailureAccessDeniedHandler` cho `CsrfFilter`. Gửi ba request:
+Create a Spring Boot Servlet app with `POST /api/profile`, enable CSRF, and attach `CsrfFailureAccessDeniedHandler` to `CsrfFilter`. Send three requests:
 
-1. POST không có token khi repository chưa lưu token.
-2. POST cùng session đã có expected token nhưng không gửi actual token.
-3. POST cùng session đã có expected token nhưng gửi actual token sai.
+1. POST without a token when the repository has not stored a token yet.
+2. POST in a session that already has an expected token, omitting the actual token.
+3. POST in a session that already has an expected token, sending an invalid actual token.
 
-**Yêu cầu:** cả ba request đều trả HTTP `403`, cùng `code = CSRF_VALIDATION_FAILED`; response không chứa raw token, masked token, session ID hay exception message. Dùng unit test ghi nhận loại exception để thấy ba tình huống **không nhất thiết cùng class exception**.
+**Requirements:** all three return HTTP `403` with the same `code = CSRF_VALIDATION_FAILED`; responses contain no raw tokens, masked tokens, session IDs, or exception messages. Use unit tests capturing the exception type to observe that the three cases **do not necessarily produce the same exception class**.
 
-### Bài tập B — Phân biệt CSRF và authorization
+### Exercise B — Distinguishing CSRF from Authorization
 
-Thêm endpoint `POST /api/admin/report` cần role admin. Lấy token hợp lệ, rồi gửi request bằng tài khoản không có `ROLE_ADMIN`. Xác định filter nào từ chối và thiết kế mã lỗi công khai của authorization **khác** `CSRF_VALIDATION_FAILED`. Không thay đổi token CSRF để thử “sửa quyền”.
+Add a `POST /api/admin/report` endpoint requiring an admin role. Fetch a valid token, then send the request as an account lacking `ROLE_ADMIN`. Identify which filter rejects it and configure authorization's public error code to be **distinct** from `CSRF_VALIDATION_FAILED`. Never modify CSRF tokens trying to "fix permissions."
 
-### Bài tập C — MVC form và API dùng chung chain
+### Exercise C — Shared Chain for MVC Forms and APIs
 
-Tạo form `POST /account/email` và JSON endpoint `POST /api/profile`. Cả hai đều thiếu CSRF token:
+Create a `POST /account/email` form and a `POST /api/profile` JSON endpoint, both missing CSRF tokens:
 
-- API phải nhận `403` với JSON như đã cam kết.
-- Form phải nhận `403` và trang lỗi phù hợp, không bị chuyển thành response `200` hoặc redirect login tùy tiện.
-- Chứng minh controller không thực hiện side effect.
-- Kiểm tra `getServletPath()` và cách ứng dụng phân vùng `/api/**`.
+- The API must receive `403` with the agreed JSON payload.
+- The form must receive `403` and an appropriate error page, without turning into `200` or an arbitrary login redirect.
+- Prove neither controller executes side effects.
+- Verify `getServletPath()` and how the app partitions `/api/**`.
 
-### Bài tập D — Token hợp lệ vẫn hoạt động
+### Exercise D — Valid Tokens Keep Working
 
-Tạo `GET /csrf` chủ động truy cập `_csrf.token`, giữ session, sau đó POST kèm token được cấp. Kiểm tra request hợp lệ **đi tới controller** và không gọi handler lỗi. Lặp lại với token sai để bảo đảm handler vẫn hoạt động ở request xấu.
+Create `GET /csrf` explicitly accessing `_csrf.token`, preserve the session, then POST with the issued token. Verify valid requests **reach the controller** without triggering the error handler. Repeat with an invalid token to ensure the handler still fires on bad requests.
 
-### Bài tập E — Client cũ sau thay đổi tên cookie/header
+### Exercise E — Legacy Clients After Cookie/Header Rename
 
-Chuyển `XSRF-TOKEN`/`X-XSRF-TOKEN` sang tên riêng trong một SPA. Giả lập một tab có JavaScript cũ vẫn gửi header cũ, một tab đã cập nhật. Thiết kế:
+Switch `XSRF-TOKEN`/`X-XSRF-TOKEN` to custom names in an SPA. Simulate one tab with old JavaScript still sending the old header and one updated tab. Design:
 
-- Telemetry chỉ ghi **tên header kỳ vọng và có/không có header**, không ghi token.
-- Response lỗi `403` chung, không tiết lộ cookie/token.
-- Giao diện hướng dẫn tải lại và bootstrap token thích hợp.
-- Kế hoạch rollout để giảm gián đoạn mà không vô hiệu hóa CSRF.
+- Telemetry logging only **the expected header name and header presence**, never tokens.
+- A generic `403` error response leaking neither cookies nor tokens.
+- UI prompting a reload and proper token bootstrap.
+- A rollout plan minimizing disruption without turning off CSRF.
 
-### Bài tập F — CORS preflight với lỗi CSRF
+### Exercise F — CORS Preflight vs. CSRF Errors
 
-Từ frontend khác origin, gửi request POST có custom CSRF header. Cố ý làm cấu hình CORS thiếu header này để quan sát preflight thất bại. Sau đó sửa CORS cho origin/header cụ thể. Chứng minh tình huống đầu **không phải** lỗi `InvalidCsrfTokenException` vì POST chính thức có thể chưa được gửi.
+From a cross-origin frontend, send a POST carrying a custom CSRF header. Intentionally omit that header from CORS config to observe preflight failure. Then allow the header for the specific origin. Prove the initial failure **is not** `InvalidCsrfTokenException` because the actual POST was never sent.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. `AccessDeniedHandler` có nhiệm vụ gì sau khi `CsrfFilter` phát hiện token không hợp lệ?
-2. Vì sao cùng status `403` không đủ để kết luận một request thất bại vì CSRF?
-3. `MissingCsrfTokenException` và `InvalidCsrfTokenException` khác nhau về trạng thái **expected token** như thế nào?
-4. Tại sao thiếu HTTP header CSRF vẫn có thể là `InvalidCsrfTokenException`?
-5. Vì sao `http.exceptionHandling(...).accessDeniedHandler(...)` không bảo đảm thay response của `CsrfFilter`?
-6. Tại sao `@RestControllerAdvice` không phải nơi đáng tin cậy để xử lý lỗi phát sinh ở `CsrfFilter`?
-7. Trong ví dụ handler JSON, tại sao không được xuất `exception.getMessage()`?
-8. Vì sao API nên trả `code = CSRF_VALIDATION_FAILED` thay vì yêu cầu frontend phân tích nội dung thông điệp lỗi?
-9. Vì sao handler lỗi CSRF không nên tự tạo hoặc trả raw token mới trong JSON response?
-10. Cách tổ chức response khác nhau giữa form MVC và API JSON khi dùng chung chain nên dựa vào tiêu chí nào?
-11. Làm sao unit test chứng minh handler không lộ token trong response? Cần kiểm tra cả missing và invalid như thế nào?
-12. Làm sao dùng `MockFilterChain` chứng minh request sai token không đi tiếp?
-13. Khi nào nên viết test MockMvc thay vì chỉ test `AccessDeniedHandler` trực tiếp?
-14. Nếu test `POST` hợp lệ vẫn nhận mã `CSRF_VALIDATION_FAILED`, bạn kiểm tra repository, request handler và session theo thứ tự nào?
-15. Tại sao frontend không nên retry tự động mọi POST khi gặp lỗi CSRF?
-16. Sau login/logout hoặc session timeout, cơ chế cấp lại CSRF token nên hoạt động ra sao?
-17. Một request `OPTIONS` bị CORS từ chối có nhất thiết đã đi vào `AccessDeniedHandler` của `CsrfFilter` không?
-18. Làm sao kiểm thử phản hồi lỗi CSRF không mất những security headers cần có qua HTTPS/reverse proxy?
+1. What is `AccessDeniedHandler`'s job once `CsrfFilter` detects an invalid token?
+2. Why is sharing the `403` status insufficient to conclude a request failed due to CSRF?
+3. How do `MissingCsrfTokenException` and `InvalidCsrfTokenException` differ in terms of **expected token** state?
+4. Why can a missing CSRF HTTP header still yield `InvalidCsrfTokenException`?
+5. Why does `http.exceptionHandling(...).accessDeniedHandler(...)` not guarantee overriding `CsrfFilter`'s response?
+6. Why is `@RestControllerAdvice` not a reliable place to handle errors raised by `CsrfFilter`?
+7. In the JSON handler example, why must `exception.getMessage()` never be emitted?
+8. Why should APIs return `code = CSRF_VALIDATION_FAILED` instead of asking frontends to parse error message prose?
+9. Why should a CSRF error handler never generate or return a fresh raw token in a JSON error response?
+10. When sharing one chain between MVC forms and JSON APIs, what criteria should determine differing responses?
+11. How do you write a unit test proving the handler never leaks tokens in responses? How should you test both missing and invalid cases?
+12. How do you use `MockFilterChain` to prove invalid-token requests never continue?
+13. When should you write a MockMvc test instead of testing `AccessDeniedHandler` directly alone?
+14. If a valid `POST` test still receives `CSRF_VALIDATION_FAILED`, in what order do you inspect repository, request handler, and session?
+15. Why must frontends not automatically retry every POST upon encountering a CSRF error?
+16. After login/logout or session timeout, how should CSRF token re-issuance behave?
+17. Does an `OPTIONS` request rejected by CORS necessarily enter `CsrfFilter`'s `AccessDeniedHandler`?
+18. How do you verify CSRF error responses do not drop essential security headers over HTTPS/reverse proxies?
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Handover Checklist
 
-| Hạng mục | Cần xác nhận |
+| Item | Must Confirm |
 | --- | --- |
-| Vị trí handler | Đã gắn vào `CsrfFilter` thực sự xử lý route cần bảo vệ |
-| Security chain | Cả API và MVC sử dụng chain/config đúng |
-| HTTP status | Request CSRF lỗi trả `403`, không trả `200` |
-| API body | Mã lỗi ổn định, thông điệp chung, `Content-Type: application/json` |
-| Rò rỉ dữ liệu | Không có token, session ID, stack trace, exception message |
-| Cache | Response lỗi có `Cache-Control: no-store` |
-| MVC error page | Không lộ token; không redirect login sai mục đích |
-| Quy tắc token | Raw/masked token và cookie/header/form parameter tương thích |
-| Test âm | Token thiếu kỳ vọng, actual token thiếu/sai, token cũ |
-| Test dương | Token hợp lệ đi tiếp tới controller |
-| Phân biệt phân quyền | `403` do authorization không bị gán nhầm mã lỗi CSRF |
-| CORS và cookie | Browser thực sự gửi cookie/CSRF header; preflight hoạt động |
-| Login/logout | Client có luồng lấy token mới sau thay đổi trạng thái xác thực |
-| Production logging | Không ghi giá trị bí mật; có correlation ID và route chuẩn hóa |
-| Servlet/Reactive | Không dùng nhầm handler/filter của hai stack |
+| Handler placement | Attached to the `CsrfFilter` actually handling protected routes |
+| Security chain | Both APIs and MVC use the right chains/configs |
+| HTTP status | Failed CSRF requests return `403`, never `200` |
+| API body | Stable error code, generic message, `Content-Type: application/json` |
+| Data leakage | No tokens, session IDs, stack traces, or exception messages |
+| Cache | Error responses carry `Cache-Control: no-store` |
+| MVC error page | No token leakage; no improper login redirects |
+| Token rules | Raw/masked tokens and cookies/headers/form parameters align |
+| Negative tests | Missing expected token, missing/wrong actual token, stale token |
+| Positive tests | Valid tokens proceed to the controller |
+| Authorization distinction | `403` from authorization is never tagged with CSRF error codes |
+| CORS and cookies | Real browsers send cookies/CSRF headers; preflight works |
+| Login/logout | Clients have a flow to fetch fresh tokens after auth state changes |
+| Production logging | No secret values logged; correlation ID and normalized routes present |
+| Servlet/Reactive | Handlers/filters from the two stacks are never mixed |
 
-**Ghi nhớ:** **`AccessDeniedHandler` cho lỗi CSRF là thành phần tạo phản hồi sau khi `CsrfFilter` đã xác định request thiếu hoặc sai token**. Nó phải trả status và body an toàn, **không cho request đi tiếp và không lộ token**. Để cấu hình đúng trong Spring Security Servlet, hãy gắn handler vào **chính `CsrfFilter`**, xác minh bằng unit test và MockMvc, phân biệt lỗi CSRF với authorization, đồng thời bảo toàn các lớp phòng vệ CORS, CSP, HTTPS, security headers và session.
+**Remember:** **A CSRF `AccessDeniedHandler` is the component that builds the response after `CsrfFilter` determines a request lacks or sent an invalid token.** It must return a safe status and body, **blocking the request from proceeding and never leaking tokens**. To configure this properly in Spring Security Servlet, attach the handler to **`CsrfFilter` itself**, verify with unit tests and MockMvc, distinguish CSRF from authorization failures, and preserve CORS, CSP, HTTPS, security headers, and session defenses.

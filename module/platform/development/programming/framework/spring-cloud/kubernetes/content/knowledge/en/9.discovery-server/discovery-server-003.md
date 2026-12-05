@@ -1,123 +1,123 @@
-# Triển khai server và xác định phạm vi tài nguyên được đọc
+# Deploying the Server and Defining Resource Read Scope
 
-Trong chương **Discovery Server** của module **SPRING_CLOUD_KUBERNETES**, triển khai server không chỉ là tạo một Deployment chạy được. Bạn còn phải xác định server dùng danh tính nào, được đọc loại tài nguyên nào, ở namespace nào và ai được nhận dữ liệu discovery qua HTTP.
+In the **Discovery Server** chapter of the **SPRING_CLOUD_KUBERNETES** module, deploying the server is not just creating a runnable Deployment. You must also define which identity the server uses, which resource types it is allowed to read, in which namespaces, and who is permitted to receive discovery data over HTTP.
 
-Module hướng tới tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Với bài này, ta chỉ bật những phần cần cho discovery. Việc ứng dụng khác cần đọc cấu hình hoặc theo dõi ConfigMap không phải lý do để cấp thêm quyền tương ứng cho Discovery Server.
+The module aims to integrate Spring applications with Kubernetes through DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. For this lesson, we only enable the parts needed for discovery. The fact that another application needs to read configuration or watch a ConfigMap is not a reason to grant corresponding permissions to Discovery Server.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phác họa luồng từ HTTP DiscoveryClient đến Kubernetes API.
-- Triển khai server với ServiceAccount riêng và quyền đọc được giới hạn.
-- Phân biệt namespace chứa server với namespace chứa dịch vụ cần khám phá.
-- Đồng bộ cấu hình discovery, RBAC và lựa chọn Endpoints/EndpointSlice.
-- Kiểm tra cả phạm vi được phép và phạm vi phải bị từ chối.
-- Phân biệt Pod khỏe, quyền đọc đúng và danh mục discovery có dữ liệu đúng.
+- Sketch the flow from HTTP DiscoveryClient to the Kubernetes API.
+- Deploy the server with a dedicated ServiceAccount and restricted read permissions.
+- Distinguish the namespace hosting the server from the namespaces hosting the services to be discovered.
+- Align discovery configuration, RBAC, and the Endpoints/EndpointSlice choice.
+- Test both permitted scopes and scopes that must be denied.
+- Distinguish a healthy Pod, correct read permissions, and a discovery catalog with accurate data.
 
-## 1. Xác định đúng trách nhiệm của server
+## 1. Defining the Server's Responsibilities Properly
 
-Spring Cloud Kubernetes Discovery Server cung cấp HTTP API để ứng dụng lấy thông tin khám phá dịch vụ. HTTP DiscoveryClient dùng dữ liệu này để hiện thực giao diện DiscoveryClient phía ứng dụng. Server lấy thông tin từ Kubernetes; ứng dụng nghiệp vụ không cần tự đăng ký instance vào một kho riêng của server. Các endpoint được tài liệu hóa có GET /apps và GET /apps/{name}. [Tài liệu Discovery Server của Spring](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
+Spring Cloud Kubernetes Discovery Server provides an HTTP API for applications to retrieve service discovery information. HTTP DiscoveryClient uses this data to implement the DiscoveryClient interface on the application side. The server obtains information from Kubernetes; business applications do not need to register instances themselves into a separate server store. Documented endpoints include GET /apps and GET /apps/{name}. [Spring's Discovery Server documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
 
 ~~~mermaid
 flowchart LR
-    C["Ứng dụng dùng HTTP DiscoveryClient"] -->|"HTTP discovery"| S["Service của Discovery Server"]
-    S --> D["Pod Discovery Server"]
-    D -->|"ServiceAccount và RBAC"| K["Kubernetes API"]
-    K --> R["Service, Pod, EndpointSlice trong namespace cho phép"]
-    C -->|"Lưu lượng nghiệp vụ tới đích đã chọn"| B["Dịch vụ nghiệp vụ"]
+    C["Application using HTTP DiscoveryClient"] -->|"HTTP discovery"| S["Discovery Server Service"]
+    S --> D["Discovery Server Pod"]
+    D -->|"ServiceAccount and RBAC"| K["Kubernetes API"]
+    K --> R["Services, Pods, EndpointSlices in permitted namespaces"]
+    C -->|"Business traffic to selected target"| B["Business service"]
 ~~~
 
-Đây là hai luồng khác nhau:
+These are two distinct flows:
 
-1. **Luồng khám phá:** client hỏi server để lấy danh sách dịch vụ hoặc instance.
-2. **Luồng nghiệp vụ:** client hoặc thành phần cân bằng tải dùng thông tin đó để gọi đích.
+1. **Discovery flow:** the client queries the server to get a list of services or instances.
+2. **Business flow:** the client or load balancer uses that information to call the target.
 
-Triển khai Discovery Server không tự mở đường mạng từ client đến địa chỉ instance. Một ứng dụng ngoài cluster có thể gọi được HTTP API của server nhưng vẫn không kết nối được IP Pod mà API trả về. Thiết kế định tuyến, TLS và chính sách mạng cho luồng nghiệp vụ phải được kiểm tra riêng.
+Deploying Discovery Server does not automatically open a network path from the client to instance addresses. An out-of-cluster application may be able to call the server's HTTP API yet still fail to connect to the Pod IPs returned by the API. Routing, TLS, and network policies for the business flow must be verified separately.
 
-Trước khi bổ sung server, xác định nhu cầu của ứng dụng. Nếu Kubernetes DNS và Service đã đáp ứng cách gọi dịch vụ, một tầng HTTP discovery có thể không cần thiết. Nếu cần giao diện DiscoveryClient qua HTTP để tập trung việc truy cập Kubernetes API, server trở thành một thành phần có quyền đọc cần được vận hành rõ ràng.
+Before adding a server, identify the application's needs. If Kubernetes DNS and Services already satisfy how services are called, an HTTP discovery layer may be unnecessary. If the DiscoveryClient interface over HTTP is needed to centralize Kubernetes API access, the server becomes a read-privileged component that must be operated clearly.
 
-## 2. Ba phạm vi không được đánh đồng
+## 2. Three Scopes Not to Conflate
 
-Giả sử server chạy trong namespace platform-discovery nhưng cần khám phá dịch vụ của team-orders.
+Suppose the server runs in the platform-discovery namespace but needs to discover services of team-orders.
 
-| Phạm vi | Câu hỏi | Ví dụ của bài |
+| Scope | Question | Lesson example |
 | --- | --- | --- |
-| Nơi chạy server | Pod và ServiceAccount tồn tại ở đâu? | platform-discovery |
-| Phạm vi đọc Kubernetes API | Danh tính của server được đọc gì, ở đâu? | Pod, Service, EndpointSlice trong team-orders |
-| Phạm vi dữ liệu trả qua HTTP | Người gọi nào được nhận danh mục nào? | Các client nội bộ được cho phép gọi server |
+| Where the server runs | Where do the Pod and ServiceAccount exist? | platform-discovery |
+| Kubernetes API read scope | What is the server identity allowed to read, and where? | Pods, Services, EndpointSlices in team-orders |
+| Scope of data returned over HTTP | Which callers are allowed to receive which catalog? | Permitted internal clients calling the server |
 
-Namespace của Deployment không tự giới hạn mọi truy vấn mà chương trình có thể thực hiện. Ngược lại, đặt danh sách namespace trong cấu hình không tự tạo quyền đọc.
+The Deployment's namespace does not automatically restrict every query the program can make. Conversely, setting a namespace list in configuration does not automatically grant read permissions.
 
-Có thể hình dung dữ liệu discovery dự kiến là những đối tượng thuộc namespace được chọn, được RBAC cho phép đọc và đáp ứng điều kiện khám phá. Mô hình này chỉ mô tả ý định khi quá trình đọc và đồng bộ hoạt động bình thường. Khi thiếu quyền, server có thể báo lỗi hoặc không khởi động; không nên giả định nó luôn bỏ qua phần bị cấm và trả về một tập con hoàn chỉnh.
+Intended discovery data can be thought of as objects belonging to selected namespaces, permitted by RBAC for reading, and meeting discovery conditions. This model only describes the intent when reading and synchronization work normally. When permissions are missing, the server may throw errors or fail to start; do not assume it always skips forbidden parts and returns a clean subset.
 
-Ví dụ cần phân biệt:
+Examples to distinguish:
 
-- Cấu hình chỉ đọc team-orders nhưng tài khoản có quyền trên cả cluster: kết quả trước mắt có thể đúng, nhưng quyền vẫn quá rộng.
-- Cấu hình đọc team-orders và team-payments nhưng RBAC chỉ cho team-orders: cấu hình và quyền mâu thuẫn.
-- RBAC chỉ cho team-orders nhưng HTTP API mở cho mọi workload: quyền Kubernetes đúng chưa giải quyết được việc ai nhận dữ liệu discovery.
+- Configured to read only team-orders, while the account has cluster-wide permissions: immediate results might look right, yet permissions remain overly broad.
+- Configured to read team-orders and team-payments, while RBAC only allows team-orders: configuration and permissions conflict.
+- RBAC only allows team-orders, while the HTTP API is open to all workloads: right Kubernetes permissions do not solve who receives the discovery data.
 
-RBAC Kubernetes kiểm tra danh tính thực hiện yêu cầu tới API server. Với kiến trúc này, đó là ServiceAccount của Discovery Server. Không được mặc định rằng quyền Kubernetes của từng HTTP client sẽ được dùng lại để lọc response cho client đó.
+Kubernetes RBAC checks the identity making the request to the API server. In this architecture, that is Discovery Server's ServiceAccount. Do not assume each HTTP client's Kubernetes permissions will be reused to filter responses for that client.
 
-## 3. Lập hợp đồng đọc trước khi viết manifest
+## 3. Establish a Read Contract Before Writing Manifests
 
-Bài thực hành dùng hợp đồng sau:
+The hands-on exercise uses the following contract:
 
-| Thành phần | Giá trị dự kiến |
+| Component | Expected value |
 | --- | --- |
-| Namespace của server | platform-discovery |
+| Server namespace | platform-discovery |
 | ServiceAccount | discovery-reader |
-| Namespace được khám phá lúc đầu | team-orders |
-| Namespace ngoài phạm vi kiểm tra | team-payments |
-| Nguồn địa chỉ instance | EndpointSlice |
-| Loại tài nguyên được đọc | services, pods, endpointslices |
-| Thao tác | get, list, watch |
-| Secret và ConfigMap | Không cấp quyền cho nhiệm vụ discovery này |
-| Quyền thay đổi workload | Không cấp |
-| Cách đưa HTTP API vào mạng | Service kiểu ClusterIP |
+| Initial discovered namespace | team-orders |
+| Out-of-scope namespace for testing | team-payments |
+| Instance address source | EndpointSlice |
+| Resource types read | services, pods, endpointslices |
+| Verbs | get, list, watch |
+| Secrets and ConfigMaps | Not granted for this discovery task |
+| Workload modification permissions | Not granted |
+| How HTTP API is exposed on the network | ClusterIP Service |
 
-Đây là lựa chọn cho một bài thực hành, không phải danh sách quyền áp dụng cho mọi image hay tính năng mở rộng.
+This is a choice for a hands-on exercise, not a permission list applicable to every image or extended feature.
 
-Tài liệu server của Spring liệt kê Pod, Service, Endpoint và các quyền đọc tương ứng. Khi bật chế độ EndpointSlice, cần đối chiếu khả năng của phiên bản đã chọn và thay quyền đọc nguồn endpoint cho phù hợp. Không gộp mọi loại tài nguyên có thể gặp vào một Role chỉ để tránh lỗi quyền. [Quyền của Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html), [thuộc tính discovery](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Spring's server documentation lists Pods, Services, Endpoints, and corresponding read permissions. When enabling EndpointSlice mode, verify the capabilities of the chosen version and adjust the endpoint source read permissions accordingly. Do not lump every possible resource type into one Role just to avoid permission errors. [Discovery Server permissions](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html), [discovery properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Ba thao tác đọc có mục đích khác nhau:
+The three read verbs serve different purposes:
 
-| Thao tác | Vai trò trong một cơ chế theo dõi tài nguyên |
+| Verb | Role in a resource-watching mechanism |
 | --- | --- |
-| get | Đọc một đối tượng cụ thể |
-| list | Lấy tập đối tượng, thường dùng để xây dựng trạng thái ban đầu |
-| watch | Nhận thay đổi sau thời điểm theo dõi |
+| get | Read a specific object |
+| list | Retrieve a collection of objects, typically used to build initial state |
+| watch | Receive changes after the watch start point |
 
-Chỉ thử một lệnh get thành công chưa chứng minh server có thể tạo danh mục và cập nhật danh mục khi Pod thay đổi.
+Testing a single successful get command does not prove the server can build the catalog and update it when Pods change.
 
-Không cấp quyền đọc Secret chỉ vì server chạy trong Kubernetes. Nếu server được bổ sung cơ chế nạp cấu hình qua API, phải phân tích quyền cho chức năng đó như một nhu cầu riêng. Configuration Watcher cũng là một vai trò riêng, không phải quyền mặc định cần thêm vào server discovery.
+Do not grant Secret read permissions just because the server runs in Kubernetes. If the server is extended with API-based configuration loading, analyze permissions for that feature as a separate requirement. Configuration Watcher is also a separate role, not a default permission to add to the discovery server.
 
-## 4. Chọn phiên bản và nguồn endpoint nhất quán
+## 4. Choose Consistent Versions and Endpoint Source
 
-Trước khi dùng manifest, ghi nhận:
+Before using the manifests, record:
 
-1. Phiên bản Spring Cloud Kubernetes của server và HTTP client.
-2. Tag hoặc digest image đã được nhóm triển khai xác nhận.
-3. Cluster có hỗ trợ API EndpointSlice cần dùng hay không.
-4. Chế độ endpoint mà server thực sự được cấu hình sử dụng.
-5. Cổng HTTP, cổng quản lý và đường dẫn probe của image đó.
+1. The Spring Cloud Kubernetes versions of the server and HTTP client.
+2. The image tag or digest verified by the deployment team.
+3. Whether the cluster supports the required EndpointSlice API.
+4. Which endpoint mode the server is actually configured to use.
+5. The HTTP port, management port, and probe paths of that image.
 
-Không lấy một tag cũ trong ví dụ tài liệu rồi xem đó là lựa chọn mặc định cho mọi dự án. Trong manifest bên dưới, REPLACE_WITH_VALIDATED_TAG là chỗ bắt buộc thay bằng tag có thật đã được kiểm tra tương thích. Manifest chưa thể dùng nguyên trạng để kéo image thành công.
+Do not take an old tag from a documentation example and treat it as a default for every project. In the manifests below, REPLACE_WITH_VALIDATED_TAG is a placeholder that must be replaced with a real compatibility-tested tag. The manifests cannot be used as-is to pull an image successfully.
 
-Thuộc tính spring.cloud.kubernetes.discovery.use-endpoint-slices lựa chọn EndpointSlice thay cho Endpoints khi implementation hỗ trợ. Ví dụ của bài đặt rõ giá trị true để quyền và cấu hình cùng theo một chế độ. [Danh sách thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The property spring.cloud.kubernetes.discovery.use-endpoint-slices selects EndpointSlice instead of Endpoints when supported by the implementation. The lesson example explicitly sets true so permissions and configuration follow the same mode. [Spring Cloud Kubernetes property list](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-| Chế độ | Resource đọc địa chỉ | API group trong RBAC |
+| Mode | Address source resource | API group in RBAC |
 | --- | --- | --- |
-| Endpoints | endpoints | Chuỗi rỗng, tức core API group |
+| Endpoints | endpoints | Empty string, i.e., core API group |
 | EndpointSlice | endpointslices | discovery.k8s.io |
 
-EndpointSlice là tài nguyên có namespace. Một Service có thể gắn với nhiều slice; khi chẩn đoán, cần xem các slice liên quan thay vì chỉ tìm một đối tượng trùng tên Service. [Tài liệu EndpointSlice của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+EndpointSlice is a namespaced resource. One Service can be associated with multiple slices; when diagnosing, inspect all relevant slices instead of looking only for an object matching the Service name. [Kubernetes EndpointSlice documentation](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Không cấp endpointslices trong apiGroups: [""] và không cấp services trong apiGroups: ["apps"]. Tên API group trong quy tắc phải khớp tài nguyên thật; apiVersion của Deployment không quyết định API group của các tài nguyên server đọc.
+Do not grant endpointslices under apiGroups: [""] and do not grant services under apiGroups: ["apps"]. The API group name in the rule must match the actual resource; the Deployment's apiVersion does not determine the API group of the resources the server reads.
 
-## 5. Manifest triển khai giới hạn ở một namespace nghiệp vụ
+## 5. Deployment Manifests Scoped to One Business Namespace
 
-Ví dụ dưới đây dành cho môi trường thực hành. Namespace platform-discovery và team-orders cần tồn tại trước; team-payments cần tồn tại nếu dùng các phép kiểm tra ngoài phạm vi ở phần sau. Không cần di chuyển workload nghiệp vụ sang namespace của server.
+The example below is for a practice environment. The platform-discovery and team-orders namespaces must exist beforehand; team-payments must exist if running the out-of-scope checks later. There is no need to move business workloads into the server's namespace.
 
-### 5.1. ServiceAccount, Role và RoleBinding
+### 5.1. ServiceAccount, Role, and RoleBinding
 
 ~~~yaml
 apiVersion: v1
@@ -154,14 +154,14 @@ roleRef:
   name: discovery-resource-reader
 ~~~
 
-Chú ý hai namespace có mục đích khác nhau:
+Notice that the two namespaces serve different purposes:
 
-- metadata.namespace của Role và RoleBinding là team-orders: nơi cấp quyền đọc tài nguyên.
-- subjects[].namespace là platform-discovery: nơi ServiceAccount được tham chiếu tồn tại.
+- metadata.namespace of the Role and RoleBinding is team-orders: where resource read permissions are granted.
+- subjects[].namespace is platform-discovery: where the referenced ServiceAccount exists.
 
-RoleBinding có thể cấp quyền trong namespace của nó cho một ServiceAccount nằm ở namespace khác. Role được roleRef tham chiếu phải nằm cùng namespace với RoleBinding; nếu tham chiếu ClusterRole thì đó là đối tượng cấp cluster được tái sử dụng trong namespace này. [Quy tắc RoleBinding của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+A RoleBinding can grant permissions within its own namespace to a ServiceAccount located in another namespace. The Role referenced by roleRef must reside in the same namespace as the RoleBinding; if referencing a ClusterRole, that is a cluster-level object reused within this namespace. [Kubernetes RoleBinding rules](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 5.2. Deployment và Service
+### 5.2. Deployment and Service
 
 ~~~yaml
 apiVersion: apps/v1
@@ -255,46 +255,46 @@ spec:
       targetPort: http
 ~~~
 
-SPRING_APPLICATION_JSON là cơ chế đưa một cấu trúc thuộc tính JSON vào Spring Environment. Nó giúp ví dụ thể hiện trực tiếp danh sách namespace và các tên thuộc tính có dấu gạch nối mà không cần một ConfigMap riêng. Đây là cấu hình không chứa bí mật. [Cấu hình ngoài của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+SPRING_APPLICATION_JSON is a mechanism for passing a JSON property structure into the Spring Environment. It lets the example directly express the namespace list and hyphenated property names without a separate ConfigMap. This configuration contains no secrets. [Spring Boot externalized configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Cấu hình namespace nằm trên **server**. Với HTTP DiscoveryClient, thay danh sách namespace ở ứng dụng gọi không làm một server từ xa tự đổi phạm vi đọc. [Cấu hình phạm vi discovery của Spring](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+The namespace configuration lives on the **server**. With HTTP DiscoveryClient, changing the namespace list in the calling application does not cause a remote server to change its own read scope. [Spring discovery scope configuration](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-ServiceAccount của server cần thông tin xác thực khi gọi Kubernetes API. Ví dụ bật việc gắn token vào Pod, không chép token tĩnh vào biến môi trường hoặc image. Nếu môi trường dùng cách cung cấp danh tính khác, cấu hình phải được điều chỉnh theo cơ chế đó. [ServiceAccount của Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/).
+The server's ServiceAccount needs credentials when calling the Kubernetes API. The example enables mounting the token into the Pod, rather than copying a static token into environment variables or the image. If the environment uses another identity provisioning method, adjust the configuration to match that mechanism. [Kubernetes ServiceAccounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Các giới hạn CPU, bộ nhớ và khoảng probe chỉ là điểm bắt đầu cho môi trường thực hành. Cần đo thời gian khởi động, số đối tượng được theo dõi và tải HTTP trước khi chọn giá trị cho vận hành thực tế.
+CPU limits, memory limits, and probe intervals are only starting points for a practice environment. Measure startup duration, the number of watched objects, and HTTP load before choosing values for production operation.
 
-### 5.3. Kiểm tra những liên kết dễ sai
+### 5.3. Check Error-Prone Links
 
-Trước khi áp dụng, đối chiếu:
+Before applying, cross-check:
 
-- Pod dùng đúng serviceAccountName: discovery-reader.
-- Service chọn đúng label app của Pod.
-- Service port 80 chuyển tới cổng http, tức 8761 trong container.
-- Cấu hình namespace là team-orders, phù hợp RoleBinding.
-- Chế độ EndpointSlice đi kèm quyền endpointslices trong discovery.k8s.io.
-- Image cung cấp các endpoint Actuator được probe sử dụng.
+- The Pod uses the exact serviceAccountName: discovery-reader.
+- The Service selects the Pod's exact app label.
+- Service port 80 forwards to port http, which is 8761 inside the container.
+- The namespace configuration is team-orders, matching the RoleBinding.
+- EndpointSlice mode is paired with endpointslices permission in discovery.k8s.io.
+- The image provides the Actuator endpoints used by the probes.
 
-ClusterIP là cách đưa server vào mạng nội bộ cluster trong ví dụ. Nó không phải một chính sách xác thực người gọi. Cần thiết kế quyền truy cập HTTP theo mô hình mạng và bảo vệ API của hệ thống.
+ClusterIP is how the server is placed on the cluster-internal network in the example. It is not a caller authentication policy. Design HTTP access permissions according to the system's network model and API security requirements.
 
-## 6. Hiểu đúng các probe
+## 6. Understanding Probes Correctly
 
-Startup probe cho tiến trình thời gian khởi động. Readiness quyết định thời điểm Pod sẵn sàng nhận lưu lượng qua Service. Liveness kiểm tra trạng thái sống để Kubernetes quyết định có khởi động lại container hay không. [Các loại probe của Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+The startup probe gives the process time to start up. Readiness determines when the Pod is ready to receive traffic via the Service. Liveness checks alive status so Kubernetes decides whether to restart the container. [Kubernetes probe types](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Các endpoint /actuator/health/liveness và /actuator/health/readiness phản ánh nhóm sức khỏe do Spring Boot cung cấp. Không mặc định xem readiness thành công là bằng chứng server đã đọc đúng mọi namespace hay danh mục discovery không rỗng. [Health probe của Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+The /actuator/health/liveness and /actuator/health/readiness endpoints reflect health groups provided by Spring Boot. Do not treat successful readiness as proof that the server has read all right namespaces or that the discovery catalog is non-empty. [Spring Boot health probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Ví dụ:
+Examples:
 
-- Pod Ready nhưng cấu hình chọn nhầm namespace: HTTP hoạt động, danh mục vẫn sai.
-- Pod liên tục khởi động lại vì thiếu quyền khi tạo cache: cần xem lỗi API và cấu hình, không chỉ tăng thời gian probe.
-- Kubernetes API tạm mất kết nối: nếu gắn mọi lỗi phụ thuộc ngoài vào liveness, có thể tạo vòng khởi động lại mà không xử lý được nguyên nhân.
+- Pod is Ready, yet configuration chose the wrong namespace: HTTP works, catalog is still wrong.
+- Pod keeps restarting due to missing permissions when building cache: inspect API errors and configuration, do not merely increase probe timeouts.
+- Kubernetes API temporarily loses connectivity: tying every external dependency error into liveness can create a restart loop without resolving the cause.
 
-Quyết định một tình trạng discovery suy giảm có làm server mất readiness hay không là chính sách vận hành cần xác định. Nếu có yêu cầu đó, phải dùng chỉ báo phù hợp với implementation; không suy ra rằng hai probe mặc định đã kiểm tra toàn bộ điều kiện nghiệp vụ.
+Deciding whether a degraded discovery state should make the server lose readiness is an operational policy to define. If that requirement exists, use an indicator suited to the implementation; do not infer that the two default probes verify every business condition.
 
-## 7. Kiểm tra RBAC trước khi kết luận discovery bị lỗi
+## 7. Verify RBAC Before Concluding Discovery Is Broken
 
-Các lệnh trong bài là hướng dẫn thực hành để người học chạy trong cluster được phép sử dụng, không phải kết quả đã được thực thi ở một cluster cụ thể.
+The commands in this lesson are practice instructions for learners to run in an authorized cluster, not results already executed on a specific cluster.
 
-### 7.1. Kiểm tra quyền theo đúng danh tính server
+### 7.1. Verify Permissions Using the Server's Exact Identity
 
 ~~~powershell
 $readerIdentity = "system:serviceaccount:platform-discovery:discovery-reader"
@@ -310,23 +310,23 @@ kubectl auth can-i create deployments.apps -n team-orders --as=$readerIdentity
 kubectl auth can-i list services --all-namespaces --as=$readerIdentity
 ~~~
 
-Kỳ vọng của hợp đồng thực hành:
+Expectations of the practice contract:
 
-| Nhóm kiểm tra | Kết quả dự kiến |
+| Check group | Expected result |
 | --- | --- |
-| Đọc các resource đã cấp trong team-orders | yes |
-| Đọc Service trong team-payments | no |
-| Đọc Secret trong team-orders | no |
-| Tạo Deployment trong team-orders | no |
-| Liệt kê Service trên toàn cluster | no |
+| Reading granted resources in team-orders | yes |
+| Reading Services in team-payments | no |
+| Reading Secrets in team-orders | no |
+| Creating Deployments in team-orders | no |
+| Listing Services cluster-wide | no |
 
-Cần kiểm tra đủ get, list, watch cho các resource thực sự sử dụng. Đoạn lệnh trên minh họa các trường hợp quan trọng, không thay thế toàn bộ ma trận quyền.
+Verify get, list, and watch comprehensively for the resources actually used. The snippet above illustrates key cases, not the entire permission matrix.
 
-Người chạy lệnh có --as phải được phép impersonate danh tính tương ứng. Nếu công cụ báo lỗi impersonation, đó chưa phải kết luận ServiceAccount thiếu quyền discovery. Nhờ người có quyền kiểm tra thực hiện phép thử hoặc dùng cơ chế kiểm chứng danh tính được môi trường cho phép.
+The person running commands with --as must be allowed to impersonate the corresponding identity. If the tool reports an impersonation error, that is not proof that the ServiceAccount lacks discovery permissions. Ask someone with check permissions to run the test or use an identity verification mechanism permitted by the environment.
 
-RBAC có tính cộng dồn: một binding mới không thu hồi quyền đã được cấp từ binding khác. Nếu một phép thử dự kiến no lại trả yes, cần tìm quyền bổ sung đang áp dụng cho danh tính hoặc nhóm của danh tính đó; sửa riêng Role vừa tạo có thể chưa đủ. [Cơ chế cấp quyền RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC is additive: a new binding does not revoke permissions already granted by another binding. If a test expected to return no returns yes instead, look for additional permissions applied to that identity or its groups; editing only the newly created Role may not be enough. [RBAC authorization mechanism](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 7.2. Kiểm tra trạng thái triển khai và nguồn dữ liệu
+### 7.2. Verify Deployment Status and Source Data
 
 ~~~powershell
 kubectl -n platform-discovery rollout status deployment/discovery-server
@@ -337,21 +337,21 @@ kubectl -n team-orders get services
 kubectl -n team-orders get endpointslices -l kubernetes.io/service-name=orders-api
 ~~~
 
-orders-api là tên Service minh họa. Cần thay bằng một Service có thật trong namespace thực hành.
+orders-api is an illustrative Service name. Replace it with an actual Service in the practice namespace.
 
-Các lệnh get ở trên thường chạy bằng danh tính của người vận hành. Chúng giúp kiểm tra dữ liệu nguồn nhưng không chứng minh server có cùng quyền với người đó. Phép kiểm tra theo ServiceAccount và kiểm tra dữ liệu nguồn phải được đọc cùng nhau.
+The get commands above usually run under the operator's identity. They help verify the source data but do not prove the server has the same permissions as the operator. ServiceAccount permission checks and source data checks must be read together.
 
-Với lỗi Forbidden, ghi nhận ít nhất: danh tính, verb, API group, resource và namespace trong thông báo. Ví dụ, quyền list services trong team-orders không bù cho quyền watch endpointslices còn thiếu.
+For Forbidden errors, record at least: identity, verb, API group, resource, and namespace from the message. For example, permission to list services in team-orders does not compensate for missing permission to watch endpointslices.
 
-### 7.3. Kiểm tra đầu ra HTTP
+### 7.3. Verify HTTP Output
 
-Có thể mở cổng tạm cho phiên kiểm tra có quyền:
+A temporary port can be opened for an authorized verification session:
 
 ~~~powershell
 kubectl -n platform-discovery port-forward service/discovery-server 18761:80
 ~~~
 
-Giữ tiến trình này chạy, rồi dùng một terminal khác:
+Keep this process running, then use another terminal:
 
 ~~~powershell
 curl.exe --fail http://localhost:18761/actuator/health/readiness
@@ -359,30 +359,30 @@ curl.exe --fail http://localhost:18761/apps
 curl.exe --fail http://localhost:18761/apps/orders-api
 ~~~
 
-Port-forward chỉ phục vụ phiên kiểm tra; không dùng nó làm kiến trúc truy cập production.
+Port-forward is only for the verification session; do not use it as a production access architecture.
 
-Đừng chỉ quan sát mã HTTP 200. Hãy đối chiếu Service dự kiến, namespace trong dữ liệu nếu response của phiên bản có trường này, địa chỉ, cổng và số instance. Có thể cần chờ quá trình đồng bộ sau khi workload thay đổi; một lần đọc ngay sau rollout chưa mô tả toàn bộ hành vi cập nhật.
+Do not observe only HTTP code 200. Cross-check the expected Service, namespace in the payload if your version's response includes that field, addresses, ports, and instance count. Waiting for synchronization after a workload change may be necessary; a single read immediately after rollout does not describe the full update behavior.
 
-Một bài thử có sức phân biệt gồm:
+A discriminating test includes:
 
-1. Chọn Service có endpoint sẵn sàng trong team-orders.
-2. Xác nhận server trả dữ liệu phù hợp cho Service đó.
-3. Chọn một Service khác trong team-payments.
-4. Xác nhận nó không xuất hiện trong danh mục của server ở cấu hình ban đầu.
-5. Trong môi trường thực hành, tạo thay đổi có kiểm soát ở workload thuộc team-orders và quan sát sự cập nhật.
+1. Pick a Service with ready endpoints in team-orders.
+2. Confirm the server returns matching data for that Service.
+3. Pick another Service in team-payments.
+4. Confirm it does not appear in the server's catalog under the initial configuration.
+5. In the practice environment, make a controlled change to a workload in team-orders and observe the update.
 
-Trường hợp ngoài phạm vi không được mặc định phải trả một mã HTTP cụ thể. Điều cần kiểm tra ở bài này là dữ liệu ngoài hợp đồng không được công bố; cách biểu diễn dịch vụ không tìm thấy phải theo API của phiên bản đang dùng.
+Out-of-scope cases should not be assumed to return one fixed HTTP status code. What must be verified in this lesson is that out-of-contract data is not published; how a not-found service is represented depends on the API of the version in use.
 
-## 8. Mở rộng sang hai namespace mà không mở toàn cluster
+## 8. Expanding to Two Namespaces Without Opening the Whole Cluster
 
-Giả sử hợp đồng mới cho phép server đọc thêm team-payments.
+Suppose a new contract allows the server to also read team-payments.
 
-Cần thay đổi đồng thời hai mặt:
+Two sides must change together:
 
-1. Thêm team-payments vào cấu hình danh sách namespace trên server.
-2. Cấp đúng các quyền đọc cần thiết trong namespace team-payments cho cùng ServiceAccount.
+1. Add team-payments to the namespace list configuration on the server.
+2. Grant the exact required read permissions in the team-payments namespace to the same ServiceAccount.
 
-Phần discovery trong SPRING_APPLICATION_JSON trở thành:
+The discovery section in SPRING_APPLICATION_JSON becomes:
 
 ~~~json
 {
@@ -392,9 +392,9 @@ Phần discovery trong SPRING_APPLICATION_JSON trở thành:
 }
 ~~~
 
-Đây là phần nằm dưới spring.cloud.kubernetes.discovery trong JSON đầy đủ, không phải toàn bộ biến môi trường.
+This is the section under spring.cloud.kubernetes.discovery in the full JSON, not the entire environment variable.
 
-Bổ sung Role và RoleBinding:
+Add a Role and RoleBinding:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -425,78 +425,78 @@ roleRef:
   name: discovery-resource-reader
 ~~~
 
-Sau khi rollout cấu hình mới, kiểm tra quyền và dữ liệu của cả hai namespace, đồng thời giữ một namespace thứ ba làm trường hợp ngoài phạm vi.
+After rolling out the new configuration, verify permissions and data for both namespaces, while keeping a third namespace as an out-of-scope control case.
 
-Khi nhiều namespace dùng chung một bộ quy tắc, có thể khai báo một ClusterRole chỉ đọc rồi tạo RoleBinding tại từng namespace được duyệt. ClusterRole định nghĩa bộ quyền dùng lại; RoleBinding giới hạn nơi cấp bộ quyền đó. Không cần chuyển sang ClusterRoleBinding chỉ vì có từ hai namespace trở lên. [Phạm vi RoleBinding và ClusterRoleBinding](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+When multiple namespaces share the same rule set, you can declare a read-only ClusterRole and create a RoleBinding in each approved namespace. ClusterRole defines a reusable permission set; RoleBinding limits where that permission set is granted. There is no need to switch to a ClusterRoleBinding just because there are two or more namespaces. [RoleBinding and ClusterRoleBinding scope](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Nếu có các Service trùng tên giữa hai namespace, cần kiểm tra cách API và client của phiên bản đang dùng định danh hoặc tập hợp kết quả. Việc thêm quyền đọc không tự giải quyết sự mơ hồ về tên dịch vụ. Hãy đưa quy ước tên hoặc cách tách server vào thiết kế trước khi client phụ thuộc vào kết quả.
+If there are Services with identical names across the two namespaces, check how the running version's API and client identify or aggregate results. Adding read permissions does not automatically resolve service name ambiguity. Incorporate naming conventions or server separation into the design before clients depend on the results.
 
-## 9. Vì sao all-namespaces cần quyết định riêng?
+## 9. Why Does all-namespaces Require a Separate Decision?
 
-Danh sách namespace tường minh giúp mô tả phạm vi dự kiến. Khi bật all-namespaces, phạm vi có thể bao gồm các namespace xuất hiện sau này nếu danh tính cũng có quyền đọc toàn cluster. Bài toán khi đó chuyển từ quản lý một danh sách đã duyệt sang quản lý khả năng quan sát tài nguyên ở quy mô cluster.
+An explicit namespace list helps describe the intended scope. Enabling all-namespaces can include namespaces created later if the identity also has cluster-wide read permissions. The problem then shifts from managing an approved list to managing cluster-scale resource visibility.
 
-Không xử lý một lỗi thiếu quyền bằng cách bật all-namespaces và cấp cluster-admin. Cần xác định yêu cầu nào đang thất bại và có đúng là server phải đọc ngoài danh sách ban đầu hay không.
+Do not fix a missing-permission error by enabling all-namespaces and granting cluster-admin. Identify which request is failing and whether the server really should read outside the initial list.
 
-Trước khi chọn phạm vi toàn cluster, trả lời:
+Before choosing cluster-wide scope, answer:
 
-- Người sở hữu server có chịu trách nhiệm cho mọi namespace mà nó có thể đọc không?
-- Danh mục của các đội có được phép dùng chung cho cùng nhóm HTTP client không?
-- Số Service, Pod và endpoint tăng lên sẽ ảnh hưởng bộ nhớ, đồng bộ và thời gian khởi động như thế nào?
-- Namespace mới có tự động trở thành nguồn discovery được chấp nhận không?
-- Có cần tách server theo môi trường hoặc nhóm sử dụng không?
+- Is the server owner accountable for every namespace it can read?
+- Are different teams' catalogs allowed to be shared with the same group of HTTP clients?
+- How will growing Service, Pod, and endpoint counts affect memory, synchronization, and startup time?
+- Should a newly created namespace automatically become an accepted discovery source?
+- Should servers be separated by environment or consumer group?
 
-Các bộ lọc theo label hoặc điều kiện discovery có thể giúp chọn dữ liệu cần trả, nhưng không thay thế ranh giới quyền của Kubernetes. Nếu tài khoản vẫn có quyền đọc toàn bộ Service trong một namespace, một bộ lọc trong ứng dụng không biến quyền đó thành quyền chỉ đọc những Service có label được chọn.
+Label filters or discovery conditions can help select which data to return, but do not replace Kubernetes permission boundaries. If the account still has permission to read all Services in a namespace, an in-application filter does not turn that into permission to read only Services with a selected label.
 
-Tương tự, resourceNames trong RBAC không phải lối tắt chắc chắn để một discovery client theo dõi tùy ý từng Service. Yêu cầu list/watch bị giới hạn theo tên đòi hỏi field selector phù hợp; không tự thêm cấu hình này rồi giả định client sẽ gửi truy vấn tương ứng. [Giới hạn theo tên tài nguyên trong RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Similarly, resourceNames in RBAC is not a reliable shortcut for a discovery client to watch individual Services arbitrarily. Name-restricted list/watch requests require a matching field selector; do not simply add this configuration assuming the client will send matching queries. [Resource name restrictions in RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 10. Bảo vệ đầu ra và tách quyền theo vai trò
+## 10. Protecting Output and Separating Permissions by Role
 
-Quyền đọc của server là một nửa hợp đồng. Nửa còn lại là quyền gọi HTTP API và cách dùng dữ liệu được trả.
+Server read permissions are half of the contract. The other half is permission to call the HTTP API and how returned data is used.
 
-| Thành phần | Trách nhiệm cần xác định |
+| Component | Responsibility to define |
 | --- | --- |
-| Discovery Server | Đọc tài nguyên phục vụ discovery, công bố danh mục cho client được phép |
-| Ứng dụng dùng HTTP DiscoveryClient | Gọi API discovery; không mặc định cần quyền đọc Kubernetes API cho riêng luồng này |
-| Spring Cloud LoadBalancer | Dùng danh sách instance theo cấu hình của ứng dụng; không tự bảo đảm đường mạng tới instance |
-| Thành phần đọc ConfigMap/Secret | Có danh tính và quyền theo nhu cầu nạp cấu hình |
-| Configuration Watcher | Có phạm vi theo dõi và cơ chế thông báo cập nhật riêng |
+| Discovery Server | Read resources for discovery, publish catalog to authorized clients |
+| Application using HTTP DiscoveryClient | Call the discovery API; does not by default need Kubernetes API read permissions for this flow alone |
+| Spring Cloud LoadBalancer | Use instance list per application configuration; does not guarantee the network path to instances |
+| Component reading ConfigMap/Secret | Holds identity and permissions per configuration loading needs |
+| Configuration Watcher | Has its own watch scope and update notification mechanism |
 
-Một server đọc được nhiều namespace rồi trả cùng danh mục cho mọi client sẽ không tự có cách ly theo tenant. Nếu cần các nhóm client nhìn thấy các phạm vi khác nhau, phải chọn một thiết kế rõ ràng: tách server theo phạm vi, hoặc bổ sung lớp kiểm soát đã được thiết kế và kiểm chứng cho API đó.
+A server reading multiple namespaces and returning the same catalog to every client does not automatically provide tenant isolation. If client groups must see different scopes, pick an explicit design: separate servers by scope, or add an access-control layer designed and verified for that API.
 
-Không đưa password, token hoặc dữ liệu cá nhân vào label/annotation với kỳ vọng chỉ cần chặn quyền đọc Secret là đủ. Metadata có thể theo luồng discovery ra ngoài nơi lưu ban đầu. Chỉ công bố các trường thực sự cần cho việc chọn và gọi dịch vụ.
+Do not put passwords, tokens, or personal data into labels/annotations expecting that blocking Secret read permissions alone is enough. Metadata can flow through the discovery path outside its original store. Only publish fields genuinely needed for service selection and invocation.
 
-Việc server cần egress đến Kubernetes API và client cần ingress đến HTTP API của server cũng phải được phản ánh trong chính sách mạng nếu cluster áp dụng hạn chế. Một lỗi timeout do mạng khác với Forbidden do phân quyền; mở thêm RBAC không xử lý được timeout mạng.
+The server's need for egress to the Kubernetes API and clients' need for ingress to the server's HTTP API must also be reflected in network policies if the cluster enforces restrictions. A network timeout error differs from an authorization Forbidden error; adding more RBAC will not fix a network timeout.
 
-## 11. Chẩn đoán theo triệu chứng
+## 11. Diagnosing by Symptom
 
-| Triệu chứng | Điều cần kiểm tra trước | Hướng xử lý |
+| Symptom | What to check first | Remediation |
 | --- | --- | --- |
-| Forbidden khi list/watch | ServiceAccount thực tế, API group, resource, namespace | Bổ sung đúng quyền còn thiếu trong phạm vi đã duyệt |
-| Server chạy nhưng danh mục trống | Namespace cấu hình, dữ liệu Service/endpoint nguồn, log đồng bộ | So khớp cấu hình với namespace có workload |
-| Service xuất hiện nhưng không có instance dùng được | EndpointSlice, trạng thái sẵn sàng, lựa chọn cổng | Kiểm tra workload và địa chỉ/cổng nguồn |
-| Chỉ thấy namespace của server | Cấu hình chưa được đặt ở server hoặc chưa rollout | Kiểm tra cấu hình hiệu lực của Pod server |
-| Gọi được /apps nhưng không gọi được nghiệp vụ | Khả năng định tuyến tới địa chỉ được trả | Xử lý đường mạng và mô hình truy cập đích |
-| Thiếu dữ liệu sau khi chuyển EndpointSlice | Phiên bản hỗ trợ, thuộc tính hiệu lực, quyền discovery.k8s.io | Đồng bộ chế độ và quyền |
-| Một quyền dự kiến bị cấm lại được phép | Những binding khác của tài khoản và nhóm liên quan | Loại bỏ nguồn cấp quyền thừa theo quy trình vận hành |
-| Kết quả khác nhau sau rollout nhiều replica | Phiên bản image, cấu hình, log và quá trình đồng bộ từng Pod | Xác nhận các replica dùng cùng hợp đồng đọc |
+| Forbidden on list/watch | Actual ServiceAccount, API group, resource, namespace | Add the exact missing permission within the approved scope |
+| Server running but catalog empty | Configured namespaces, source Service/endpoint data, sync logs | Align configuration with the namespace containing workloads |
+| Service appears but no usable instances | EndpointSlice, readiness status, port selection | Inspect workload and source addresses/ports |
+| Only sees the server's own namespace | Configuration not set on server or not rolled out | Check effective configuration of the server Pod |
+| Can call /apps but business calls fail | Routability to returned addresses | Fix network path and target access model |
+| Missing data after switching to EndpointSlice | Version support, effective property, discovery.k8s.io permissions | Align mode and permissions |
+| A permission expected to be denied is allowed | Other bindings on the account and related groups | Remove excessive permission grants per operational process |
+| Different results across multiple replicas after rollout | Image version, configuration, logs, and sync state of each Pod | Confirm replicas use the same read contract |
 
-Không tăng replica để chữa sai namespace hoặc thiếu quyền. Mỗi replica mới cũng cần đọc và đồng bộ tài nguyên. Chỉ tăng số lượng khi đã hiểu hành vi đồng bộ, lượng tài nguyên và nhu cầu sẵn sàng của server.
+Do not scale up replicas to fix a wrong namespace or missing permissions. Each new replica also has to read and synchronize resources. Only scale up once synchronization behavior, resource usage, and server availability needs are understood.
 
-Khi thu hẹp phạm vi, cần bỏ namespace khỏi cấu hình, điều chỉnh các binding liên quan và xác minh đầu ra sau khi trạng thái đã được đồng bộ hoặc server đã được rollout phù hợp. Thu hồi quyền API không bảo đảm mọi bản sao dữ liệu cũ ở cache và client lập tức biến mất.
+When narrowing scope, remove the namespace from configuration, adjust related bindings, and verify output after state has synchronized or the server has rolled out appropriately. Revoking API permissions does not guarantee every stale copy in caches and clients disappears immediately.
 
-## 12. Tiêu chí hoàn thành bài thực hành
+## 12. Practice Completion Criteria
 
-Một triển khai đạt mục tiêu khi có bằng chứng cho các điểm sau:
+A deployment meets its goal when there is evidence for the following points:
 
-- Image có phiên bản được xác nhận; server và client được kiểm tra tương thích.
-- Deployment dùng ServiceAccount riêng đúng tên và namespace.
-- Danh sách namespace trên server trùng với hợp đồng đọc.
-- Loại endpoint đã chọn khớp API group và resource được cấp quyền.
-- Các phép thử đọc cần thiết trả kết quả được phép.
-- Các phép thử ngoài namespace, đọc Secret và ghi workload trả kết quả bị từ chối theo hợp đồng.
-- Probe hoạt động, đồng thời dữ liệu HTTP được đối chiếu với tài nguyên nguồn.
-- Thay đổi endpoint trong phạm vi được phản ánh theo hành vi đồng bộ dự kiến.
-- Client có đường mạng phù hợp tới server và các đích nghiệp vụ cần dùng.
-- Quyền gọi HTTP API và phạm vi dữ liệu công bố có người chịu trách nhiệm.
+- The image has a verified version; server and client have been tested for compatibility.
+- The Deployment uses a dedicated ServiceAccount with the right name and namespace.
+- The namespace list on the server matches the read contract.
+- The selected endpoint type matches the granted API group and resource permissions.
+- Required read checks return allowed results.
+- Cross-namespace, Secret-read, and workload-write checks return denied results per contract.
+- Probes work, and HTTP data is cross-checked against source resources.
+- Endpoint changes within scope are reflected according to expected sync behavior.
+- Clients have appropriate network paths to the server and required business targets.
+- HTTP API access rights and published data scope have clear ownership.
 
-Kết quả cần lưu cho việc vận hành là một hợp đồng cụ thể: server nào, danh tính nào, đọc tài nguyên nào, trong namespace nào và phục vụ nhóm client nào. Khi một trong các yếu tố đó thay đổi, cập nhật cấu hình, quyền và phép kiểm chứng tương ứng trước khi xem việc triển khai đã hoàn tất.
+The operational record to keep is a concrete contract: which server, which identity, which resources read, in which namespaces, and serving which client group. When any of those factors change, update the configuration, permissions, and verification checks before considering the deployment complete.

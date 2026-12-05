@@ -1,13 +1,13 @@
-# Kiểm thử thời gian hết hạn mà không dựa vào chờ tùy tiện
+# Testing Expiration Without Relying on Arbitrary Waits
 
-## 1. Vì sao `Thread.sleep` không phải chiến lược kiểm thử TTL?
+## 1. Why Is `Thread.sleep` Not a Valid TTL Testing Strategy?
 
-Trong **Spring Data Couchbase**, một document có thể được gán thời hạn bằng `@Document(expiry = ...)`, SDK `expiry(Duration)`/`expiry(Instant)` hoặc một cơ chế expiry động theo phiên bản. Nếu viết kiểm thử bằng cách tạo document, gọi `Thread.sleep(5000)` rồi khẳng định nó không còn tồn tại, test dễ thất bại ngẫu nhiên hoặc thậm chí **thành công vì lý do sai**.
+In **Spring Data Couchbase**, a document can be given a lifetime via `@Document(expiry = ...)`, SDK `expiry(Duration)`/`expiry(Instant)`, or a version-specific dynamic expiry mechanism. If you write a test by creating a document, calling `Thread.sleep(5000)`, and asserting it no longer exists, the test can easily fail randomly or even **pass for the wrong reason**.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Phản ví dụ: chỉ minh họa cách KHÔNG nên viết integration test.
+// Anti-pattern: only illustrates how NOT to write integration tests.
 collection.upsert("otp::test", payload,
         UpsertOptions.upsertOptions().expiry(Duration.ofSeconds(5)));
 
@@ -16,79 +16,79 @@ Thread.sleep(5000);
 assertThat(collection.exists("otp::test").exists()).isFalse();
 ~~~
 
-Có ít nhất năm vấn đề:
+There are at least five problems:
 
-1. Thời lượng chờ bắt đầu từ **client**, không phải chính xác thời điểm server ghi expiry.
-2. Độ phân giải expiry metadata, đồng hồ client/server và scheduling có sai số.
-3. Build agent quá tải có thể khiến thời điểm quan sát thay đổi.
-4. Nếu thao tác ghi không đúng keyspace hoặc document chưa từng tồn tại, assertion “không thấy” vẫn có thể vô tình đạt.
-5. Nếu sleep cố định quá dài cho mọi trường hợp, bộ test chạy chậm không cần thiết.
+1. The wait duration starts on the **client**, not at the exact instant the server records expiry.
+2. Expiry metadata resolution, client/server clocks, and scheduling introduce jitter.
+3. An overloaded build agent can shift when the observation executes.
+4. If the write targeted the wrong keyspace or the document never existed, a "not found" assertion can still pass by accident.
+5. Long fixed sleeps across every test slow down the suite unnecessarily.
 
-Bài **“Kiểm thử thời gian hết hạn mà không dựa vào chờ tùy tiện”** thuộc chương **Thời gian hết hạn** của module **SPRING_DATA_COUCHBASE**. Nội dung kết nối với document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API nhằm bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+The lesson **"Testing Expiration Without Relying on Arbitrary Waits"** belongs to the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. The content connects to document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách **unit test chính sách thời gian** khỏi **integration test server TTL**.
-- Dùng `Clock.fixed` hoặc `Clock.offset` để kiểm tra ranh giới thời gian mà không chờ.
-- Đọc `expiryTime()` để chứng minh mutation đã gán hạn trước khi document biến mất.
-- Dùng **polling có thời hạn**, điều kiện dừng rõ và độ dung sai hợp lý, thay vì ngủ tùy tiện.
-- Kiểm tra expiry của `insert`/`upsert`/`replace`, `preserveExpiry`, `touch` và `getAndTouch`.
-- Phân biệt KV expiry với index visibility, cache TTL, concurrency và Query consistency.
-- Tránh dùng **Reactor virtual time** để giả vờ tăng tốc đồng hồ của Couchbase Server.
+- Separate **time-policy unit tests** from **server-TTL integration tests**.
+- Use `Clock.fixed` or `Clock.offset` to test time boundaries without waiting.
+- Read `expiryTime()` to prove a mutation assigned the deadline before the document disappears.
+- Use **bounded polling**, clear stopping conditions, and reasonable tolerances instead of arbitrary sleeps.
+- Verify expiry for `insert`/`upsert`/`replace`, `preserveExpiry`, `touch`, and `getAndTouch`.
+- Distinguish KV expiry from index visibility, cache TTL, concurrency, and Query consistency.
+- Avoid using **Reactor virtual time** to pretend to speed up Couchbase Server's clock.
 
-Ví dụ theo phong cách Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, JUnit 5, AssertJ và Awaitility. API cụ thể cần kiểm tra với dependency đã resolve. Không cần chạy Gradle hay Couchbase Server để hiểu và soạn bài; phần integration test chỉ thực thi khi hạ tầng test đã được chuẩn bị.
+Examples follow Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, JUnit 5, AssertJ, and Awaitility style. Exact APIs must be verified against resolved dependencies. Neither Gradle nor Couchbase Server needs to be running to read and prepare this lesson; integration tests execute only when test infrastructure is provisioned.
 
-## 2. Tách ba loại thời gian cần đo
+## 2. Separate Three Kinds of Time to Measure
 
-Đầu tiên, phải biết test muốn xác minh cái gì.
+First, know what the test intends to prove.
 
-| Lớp thời gian | Câu hỏi | Kỹ thuật phù hợp |
+| Time Layer | Question | Suitable Technique |
 | --- | --- | --- |
-| **Thời gian nghiệp vụ** | Session hết hạn lúc nào? OTP có bị gia hạn khi retry không? | `Clock.fixed`, pure functions, unit tests |
-| **Expiry metadata của Couchbase** | Server thực sự đã gắn deadline nào? | KV GET với `withExpiry(true)`, so sánh time window |
-| **Khả năng đọc sau expiry** | Document cuối cùng không còn được trả về hợp lệ qua KV khi đến hạn? | Bounded polling trên `exists`/`get` |
+| **Business time** | When does a session expire? Is an OTP extended on retry? | `Clock.fixed`, pure functions, unit tests |
+| **Couchbase expiry metadata** | Which deadline did the server actually attach? | KV GET with `withExpiry(true)`, time-window comparison |
+| **Post-expiry readability** | Does KV eventually stop returning the document once due? | Bounded polling on `exists`/`get` |
 
-Ngoài ra còn một lớp khác: **SQL++ index visibility**. Nó cần test riêng vì Query/Index service, scan consistency và index cleanup có semantics khác KV GET.
+There is also another layer: **SQL++ index visibility**. It requires separate tests because the Query/Index service, scan consistency, and index cleanup have different semantics from KV GET.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu kiểm thử expiry"] --> B{"Cần chứng minh điều gì?"}
-    B -- "Quy tắc deadline" --> C["Unit test + Clock.fixed"]
-    B -- "Mutation đặt hạn đúng" --> D["Đọc expiry metadata"]
-    B -- "Document không còn đọc KV" --> E["Polling có deadline"]
-    B -- "Query/index thấy thay đổi" --> F["Test SQL++ / consistency riêng"]
-    C --> G["Kết quả có thể giải thích"]
+    A["Expiry testing requirement"] --> B{"What needs to be proven?"}
+    B -- "Deadline rules" --> C["Unit test + Clock.fixed"]
+    B -- "Mutation sets right deadline" --> D["Read expiry metadata"]
+    B -- "Document unreadable via KV" --> E["Bounded polling"]
+    B -- "Query/index sees change" --> F["Separate SQL++ / consistency test"]
+    C --> G["Explainable results"]
     D --> G
     E --> G
     F --> G
 ~~~
 
-Nếu không tách mục tiêu, một test có thể “đạt” vì KV không tìm thấy document, nhưng chưa từng chứng minh annotation Spring Data đã được mapper sử dụng hoặc `maxTTL` đúng như yêu cầu.
+Without separating goals, a test can "pass" because KV does not find the document, without ever proving the Spring Data annotation was applied by the mapper or `maxTTL` matched requirements.
 
-## 3. Ba bất biến cần kiểm tra cho một document hết hạn
+## 3. Three Invariants to Verify for an Expiring Document
 
-Một integration test TTL tốt thường chứng minh theo thứ tự:
+A solid TTL integration test typically proves, in order:
 
-1. **Đã ghi thành công:** document thật sự tồn tại ngay sau thao tác, có đúng key và content.
-2. **Đã đặt expiry đúng:** metadata expiry nằm trong khoảng dự kiến hoặc trùng deadline tuyệt đối trong độ chính xác hỗ trợ.
-3. **Đã hết hiệu lực:** sau deadline, một KV lookup cuối cùng trả not-found trong một khoảng polling hữu hạn.
+1. **Write succeeded:** the document genuinely exists right after the operation, with the expected key and content.
+2. **Expiry set properly:** expiry metadata falls within the expected window or matches the absolute deadline within supported precision.
+3. **Became invalid:** after the deadline, a KV lookup eventually returns not-found within a bounded polling window.
 
-Ví dụ timeline:
+Example timeline:
 
 ~~~text
-T_before       Gửi mutation tới server
-T_after        Mutation hoàn tất
-T_observe      GET metadata expiry + content
-T_expiry       Deadline hiệu lực mà server trả
-T_poll         GET/EXISTS lặp có giới hạn sau expiry
-T_stop         Assertion đạt hoặc hết test deadline
+T_before       Send mutation to server
+T_after        Mutation completes
+T_observe      GET expiry metadata + content
+T_expiry       Effective deadline returned by server
+T_poll         Bounded repeated GET/EXISTS after expiry
+T_stop         Assertion passes or test timeout expires
 ~~~
 
-Không tự suy `T_expiry = T_before + TTL` chính xác từng mili giây. Với TTL tương đối, thời điểm áp mutation nằm trong một **cửa sổ** liên quan tới request; các API và server có độ phân giải riêng.
+Do not assume `T_expiry = T_before + TTL` to the exact millisecond. For relative TTLs, when the mutation applies lies within a **window** relative to the request; APIs and servers also have their own resolution.
 
-## 4. Test thuần không cần cluster: đưa `Clock` vào logic nghiệp vụ
+## 4. Pure Tests Without a Cluster: Inject `Clock` into Business Logic
 
-Một session có idle timeout 20 phút và hard lifetime 8 giờ. Logic tính deadline không cần gọi Couchbase:
+A session has a 20-minute idle timeout and an 8-hour hard lifetime. The deadline calculation needs no Couchbase call:
 
 ~~~java
 import java.time.Duration;
@@ -119,16 +119,16 @@ public final class ExpirationPolicy {
 }
 ~~~
 
-Đây là một **pure function**: cùng tham số sẽ cho cùng kết quả, không phụ thuộc timing của CI. Nó phân biệt:
+This is a **pure function**: identical inputs yield identical outputs regardless of CI timing. It separates:
 
-- `issuedAt`: thời điểm phát hành ban đầu, không reset khi hoạt động.
-- `lastActivityAt`: sự kiện hợp lệ cuối cùng được phép gia hạn.
-- `idleTimeout`: thời lượng từ hoạt động cuối.
-- `absoluteLifetime`: trần tính từ lúc phát hành.
+- `issuedAt`: initial issuance time, never reset on activity.
+- `lastActivityAt`: latest valid event permitted to extend.
+- `idleTimeout`: duration from the last activity.
+- `absoluteLifetime`: ceiling measured from issuance.
 
-### 4.1. Nếu cần đọc thời gian hiện tại trong service
+### 4.1. When a Service Needs Current Time
 
-Thay vì gọi `Instant.now()` khắp nơi, inject `Clock`:
+Instead of calling `Instant.now()` everywhere, inject `Clock`:
 
 ~~~java
 import java.time.Clock;
@@ -148,11 +148,11 @@ public final class SessionPolicyService {
 }
 ~~~
 
-Một cấu hình Spring có thể cung cấp bean `Clock.systemUTC()` cho production; test truyền `Clock.fixed(...)`. Đừng tự đổi timezone mặc định của JVM để giả lập deadline nếu logic dùng `Instant`; hãy kiểm thử chuyển đổi timezone ở hàm chuyên trách.
+A Spring configuration can provide a `Clock.systemUTC()` bean for production; tests pass `Clock.fixed(...)`. Do not mutate the JVM's default timezone to simulate deadlines when logic uses `Instant`; test timezone conversions in dedicated functions.
 
-## 5. `Clock.fixed`: kiểm thử đúng ranh giới mà không ngủ
+## 5. `Clock.fixed`: Test Exact Boundaries Without Sleeping
 
-Ví dụ session được cấp lúc 09:00 UTC, hoạt động hợp lệ lúc 16:50. Idle 20 phút nhưng hard deadline 17:00.
+Suppose a session is issued at 09:00 UTC with valid activity at 16:50. Idle is 20 minutes, yet the hard deadline is 17:00.
 
 ~~~java
 import java.time.Duration;
@@ -182,9 +182,9 @@ class ExpirationPolicyTest {
 }
 ~~~
 
-Không có chờ đợi. Test không phụ thuộc ngày chạy thật hoặc hiệu năng máy.
+No waiting. The test does not depend on wall-clock date or machine speed.
 
-### 5.1. Kiểm tra thời điểm ngay trước, đúng tại và sau deadline
+### 5.1. Testing Right Before, Exactly At, and After the Deadline
 
 ~~~java
 import java.time.Instant;
@@ -210,9 +210,9 @@ class ExpirationBoundaryTest {
 }
 ~~~
 
-Đây là **quy tắc nghiệp vụ** mà bạn có thể định nghĩa chính xác ở cấp nanosecond trong Java. Đừng nhầm độ chính xác này với độ phân giải metadata expiry của Couchbase Server.
+This is a **business rule** you can define accurately at nanosecond precision in Java. Do not confuse this precision with Couchbase Server's expiry metadata resolution.
 
-### 5.2. `Clock.fixed` cho một service có dependency thời gian
+### 5.2. `Clock.fixed` for a Service with a Time Dependency
 
 ~~~java
 import java.time.Clock;
@@ -240,11 +240,11 @@ class SessionPolicyServiceTest {
 }
 ~~~
 
-Không cần chạy theo thời gian thật. Với một quy tắc thời gian phức tạp, hãy kiểm tra các mốc ranh giới, timezone và dữ liệu không hợp lệ bằng test thuần trước khi thử Couchbase.
+No real-time wait needed. For complex temporal rules, test boundaries, timezones, and invalid inputs with pure tests before hitting Couchbase.
 
-## 6. Dùng `Clock.offset` khi muốn giả lập dịch thời gian
+## 6. Using `Clock.offset` to Simulate Time Progression
 
-`Clock.offset(baseClock, duration)` tạo một đồng hồ cho thấy thời gian dịch so với base clock. Nó hữu ích khi kiểm tra một service dùng `Clock` nhưng cần nhiều kịch bản.
+`Clock.offset(baseClock, duration)` creates a clock shifted relative to a base clock. It is handy when testing a `Clock`-dependent service across multiple steps.
 
 ~~~java
 import java.time.Clock;
@@ -262,34 +262,34 @@ Clock fiveMinutesLater = Clock.offset(
 );
 ~~~
 
-**Ranh giới:** `Clock.offset` chỉ thay cách code Java nhận thời gian từ `Clock`. Nó **không chỉnh đồng hồ Couchbase Server**, không làm expiry pager chạy và không thể biến 5 phút TTL thật thành vài mili giây trong integration test.
+**Boundary:** `Clock.offset` only changes how Java code reads time from `Clock`. It **does not alter Couchbase Server's clock**, does not trigger the expiry pager, and cannot turn a real 5-minute TTL into a few milliseconds in an integration test.
 
-Đây là điểm phân biệt quan trọng nhất của bài học.
+This is the most important distinction in this lesson.
 
-## 7. Vì sao không dùng `System.setProperty` hoặc thay đồng hồ hệ điều hành?
+## 7. Why Not Use `System.setProperty` or Change the OS Clock?
 
-Có những cách giả lập thời gian gây tác dụng ngoài ý muốn:
+Some time-mocking shortcuts cause unintended side effects:
 
-- Đổi đồng hồ hệ điều hành để “đẩy” expiry của server có thể làm lệch TLS certificate, log, cluster coordination và cơ chế phân tán.
-- Đổi timezone mặc định JVM có thể khiến các test khác phụ thuộc vào môi trường.
-- Stub static `Instant.now()` ở khắp nơi làm thiết kế khó hiểu, khó kiểm tra luồng có nhiều thư viện.
-- Chạy một server giả không thực hiện Couchbase expiry không thể chứng minh hành vi của Couchbase thật.
+- Changing the OS clock to "push" server expiry can break TLS certificates, logs, cluster coordination, and distributed protocols.
+- Mutating the JVM default timezone can affect unrelated tests in the same process.
+- Stubbing static `Instant.now()` globally obscures design and breaks across multi-library flows.
+- Running a fake server that doesn't implement Couchbase expiry cannot prove real Couchbase behavior.
 
-**Nguyên tắc:** time travel chỉ ở lớp logic ứng dụng thông qua injected clock. Với integration test expiration trên Couchbase, dùng TTL ngắn có kiểm soát, metadata readback và polling hữu hạn trên server thật.
+**Principle:** time travel belongs only at the application logic layer via an injected clock. For Couchbase expiration integration tests, use short controlled TTLs, metadata readback, and bounded polling against a real server.
 
-## 8. Chọn môi trường integration test độc lập
+## 8. Choosing an Isolated Integration Test Environment
 
-Một cluster Couchbase dùng để test nên có:
+A Couchbase cluster used for testing should have:
 
-- Bucket/scope/collection dành riêng cho test.
-- `maxTTL` được biết rõ và tương thích với các test.
-- User có RBAC đủ cho thao tác test, không dùng quyền admin production.
-- Index được tạo trước nếu có SQL++ test.
-- Cơ chế tạo unique key để các test không đạp lên nhau.
-- Cleanup an toàn sau test nếu document còn tồn tại.
-- Đồng hồ client và server được đồng bộ để so sánh deadline tương đối/tuyệt đối.
+- Dedicated bucket/scope/collection for tests.
+- Known `maxTTL` compatible with the tests.
+- A user with sufficient RBAC for test operations, without production admin privileges.
+- Pre-created indexes if running SQL++ tests.
+- Unique key generation so parallel tests do not collide.
+- Safe post-test cleanup if documents remain.
+- Synchronized client and server clocks for comparing relative/absolute deadlines.
 
-Ví dụ:
+Example:
 
 ~~~text
 Cluster test
@@ -302,13 +302,13 @@ Collections:
   no_default_expiry
 ~~~
 
-Collection test `max_ttl_10s` chỉ là **tên ví dụ**: tên không tự tạo policy. Phải thực sự cấu hình maxTTL trên server nếu bài test phụ thuộc nó.
+The test collection `max_ttl_10s` is only an **example name**: the name does not create the policy. You must actually configure `maxTTL` on the server if tests depend on it.
 
-Các công cụ như Testcontainers có thể hỗ trợ khởi động Couchbase trong môi trường CI, nhưng phải chuẩn bị bucket/collection, index, feature flags và image version cụ thể. Không nên xây test dựa vào một container không được tạo keyspace hoặc server version khác production.
+Tools like Testcontainers can spin up Couchbase in CI, provided buckets/collections, indexes, feature flags, and the specific image version are provisioned properly. Do not build tests against a container lacking the keyspace or running a different server version than production.
 
-## 9. Phụ thuộc test: JUnit, AssertJ và Awaitility
+## 9. Test Dependencies: JUnit, AssertJ, and Awaitility
 
-Trong dự án Spring Boot, `spring-boot-starter-test` thường cung cấp JUnit 5 và AssertJ. Để polling diễn đạt rõ, có thể thêm **Awaitility** vào test scope nếu chưa có:
+In Spring Boot projects, `spring-boot-starter-test` typically provides JUnit 5 and AssertJ. For expressive polling, you can add **Awaitility** in `test` scope if not already present:
 
 ~~~xml
 <dependency>
@@ -318,17 +318,17 @@ Trong dự án Spring Boot, `spring-boot-starter-test` thường cung cấp JUni
 </dependency>
 ~~~
 
-Đoạn phụ thuộc trên không chỉ định version vì một số dự án dùng dependency management/BOM. Nếu BOM không quản lý version, build phải khai báo version phù hợp.
+The snippet omits a version because many projects manage it via dependency management/BOM. If your BOM does not manage it, declare an appropriate version explicitly.
 
-Có thể viết polling bằng Java thuần với deadline tổng và khoảng lặp, nhưng Awaitility giúp việc chờ theo **điều kiện quan sát** dễ đọc hơn một chuỗi sleep không giải thích lý do.
+You can write polling in plain Java with an overall deadline and sleep interval, though Awaitility makes waiting on an **observable condition** much clearer than unexplained sleeps.
 
-### 9.1. Phụ thuộc công cụ không thay test contract
+### 9.1. Tooling Dependencies Do Not Change the Test Contract
 
-Awaitility không khiến document hết hạn nhanh hơn; nó chỉ giúp **kiểm tra lại cho tới khi điều kiện đạt hoặc hết thời gian chờ**. Test vẫn phải có điều kiện trước hạn và metadata readback để tránh pass giả.
+Awaitility does not make documents expire faster; it simply **re-checks until the condition holds or the wait timeout expires**. Tests still need pre-expiry checks and metadata readback to prevent false passes.
 
-## 10. Tạo key test duy nhất và xác minh ghi thành công
+## 10. Generate Unique Test Keys and Verify Write Success
 
-Không sử dụng một key cố định như `otp::test` cho tất cả test chạy song song, vì một test khác có thể xóa hoặc TOUCH key đó.
+Never use a fixed key like `otp::test` across parallel tests, because another test may delete or TOUCH that key.
 
 ~~~java
 import java.util.UUID;
@@ -336,7 +336,7 @@ import java.util.UUID;
 String key = "expiry-it::" + UUID.randomUUID();
 ~~~
 
-Một fixture có thể tạo document bằng SDK:
+A test fixture can create a document with the SDK:
 
 ~~~java
 import java.time.Duration;
@@ -354,7 +354,7 @@ testCollection.upsert(
 );
 ~~~
 
-**Ngay sau thao tác**, GET và assert content:
+**Immediately afterward**, GET and assert content:
 
 ~~~java
 var initial = testCollection.get(key);
@@ -362,11 +362,11 @@ assertThat(initial.contentAsObject().getString("marker"))
         .isEqualTo("created");
 ~~~
 
-Nếu chỉ kiểm tra `exists(key) == false` sau khi chờ, một test có key sai hoặc write chưa chạy cũng có thể đạt. Đọc trước khi hết hạn chứng minh thao tác tạo đã có hiệu lực.
+If a test only asserts `exists(key) == false` after waiting, a test with a wrong key or unexecuted write can also pass. Reading before expiration proves the create operation took effect.
 
-## 11. Đọc metadata expiry trước khi deadline tới
+## 11. Read Expiry Metadata Before the Deadline Arrives
 
-Couchbase Java SDK 3.x cung cấp khả năng yêu cầu metadata expiry:
+Couchbase Java SDK 3.x provides the ability to request expiry metadata:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -379,13 +379,13 @@ var read = testCollection.get(
 var expiry = read.expiryTime().orElseThrow();
 ~~~
 
-`expiryTime()` trong các SDK hỗ trợ trả một giá trị tùy chọn. Nếu test kỳ vọng document **có expiry**, `orElseThrow()` là assertion hợp lý: test thất bại khi metadata không được trả về. Nếu test dành cho document **không TTL**, phải thiết kế assertion khác theo API contract/version thực.
+`expiryTime()` in supporting SDKs returns an optional value. If the test expects the document to **have an expiry**, `orElseThrow()` is a sound assertion: the test fails when metadata is absent. If testing a **non-TTL** document, write a different assertion matching the actual API contract/version.
 
-Metadata phải được kiểm tra **sớm**, trước khi document hết hạn. Sau expiry, KV GET có thể báo not-found, nên test sẽ không còn đọc được metadata bằng đường GET thông thường.
+Metadata must be checked **early**, before the document expires. After expiry, KV GET may return not-found, so the test can no longer read metadata via a normal GET.
 
-## 12. So sánh relative TTL bằng một khoảng thời gian, không so bằng đúng một timestamp
+## 12. Compare Relative TTL Using a Window, Not an Exact Timestamp
 
-Giả sử server nhận `Duration.ofSeconds(10)`. Ta biết mutation được gọi giữa thời điểm bắt đầu và thời điểm hoàn tất ở client:
+Suppose the server receives `Duration.ofSeconds(10)`. We know the mutation executed between client start and completion timestamps:
 
 ~~~java
 import java.time.Instant;
@@ -407,7 +407,7 @@ Instant actual = testCollection.get(
 ).expiryTime().orElseThrow();
 ~~~
 
-Dùng cửa sổ thay vì đòi bằng tuyệt đối:
+Use a window instead of demanding exact equality:
 
 ~~~java
 Duration ttl = Duration.ofSeconds(10);
@@ -419,15 +419,15 @@ Instant latest = after.plus(ttl).plus(tolerance);
 assertThat(actual).isBetween(earliest, latest);
 ~~~
 
-Cửa sổ là ví dụ cho môi trường test tương đối ổn định; **không phải một con số Couchbase cam kết**. Tolerance phải dựa vào độ phân giải SDK/server, đồng bộ đồng hồ và latency của môi trường. Nếu phải tăng tolerance quá lớn, hãy chẩn đoán thay vì làm test mất ý nghĩa.
+This window is an example for a fairly stable test environment; **it is not a Couchbase-guaranteed bound**. Tolerance must account for SDK/server resolution, clock sync, and environment latency. If you ever need to widen tolerance excessively, diagnose the root cause instead of making the test meaningless.
 
-### 12.1. Đồng hồ giữa client và server
+### 12.1. Client and Server Clocks
 
-Nếu client và server lệch nhau đáng kể, so sánh `Instant.now()` phía Java với expiry metadata có thể gây false failure. Trước khi nới tolerance, kiểm tra NTP/sự đồng bộ thời gian. Với deadline tuyệt đối, việc định nghĩa `Instant` cũng cần bảo đảm đồng hồ và timezone nhất quán.
+If client and server clocks differ significantly, comparing Java's `Instant.now()` against expiry metadata can produce false failures. Before widening tolerance, check NTP/clock synchronization. For absolute deadlines, defining `Instant` also requires consistent clocks and timezones.
 
-## 13. Kiểm tra absolute expiry với `Instant` cố định
+## 13. Testing Absolute Expiry with a Fixed `Instant`
 
-Khi nghiệp vụ dùng deadline cố định, test có thể chọn một `Instant` đủ xa trong tương lai để chắc chắn document chưa biến mất trước GET metadata:
+When business logic uses a fixed deadline, the test can choose an `Instant` far enough in the future that the document will not vanish before the metadata GET:
 
 ~~~java
 import java.time.Instant;
@@ -447,20 +447,20 @@ Instant actual = testCollection.get(
 ).expiryTime().orElseThrow();
 ~~~
 
-So sánh với độ chính xác SDK/server thực tế:
+Compare at the actual SDK/server precision:
 
 ~~~java
 assertThat(actual.getEpochSecond())
         .isEqualTo(deadline.getEpochSecond());
 ~~~
 
-Dùng `getEpochSecond()` ở đây là **quy ước test theo giây**, không phải khẳng định mọi server version chỉ chính xác đến giây. Nếu maxTTL phía server ngắn hơn, test có thể không giữ deadline đã yêu cầu; cần kiểm tra keyspace policy.
+Using `getEpochSecond()` here is a **second-level test convention**, not an assertion that every server version only has second precision. If server `maxTTL` is shorter, the test may not retain the requested deadline; verify the keyspace policy.
 
-Không dùng một deadline đã qua hoặc quá gần hiện tại cho test metadata vì document có thể hết hạn ngay và không còn đọc được.
+Never use a deadline in the past or too close to now for metadata tests, because the document may expire immediately and become unreadable.
 
-## 14. Polling có điều kiện và thời hạn tổng bằng Awaitility
+## 14. Conditional Polling with an Overall Timeout Using Awaitility
 
-Sau khi đã xác minh document tồn tại và deadline thực, test tiếp tục chờ **trạng thái KV không còn tồn tại**.
+After verifying the document exists and has the real deadline, the test waits for the **KV non-existence state**.
 
 ~~~java
 import java.time.Duration;
@@ -476,26 +476,26 @@ await()
         });
 ~~~
 
-Khác `Thread.sleep`, polling:
+Unlike `Thread.sleep`, polling:
 
-- **Dừng sớm** khi điều kiện đạt, không chờ vô ích tới hết 25 giây.
-- Có **giới hạn tổng** để test không chạy mãi.
-- Lặp lại phép đo theo API thực tế thay vì suy đoán dựa vào đồng hồ client.
-- Thất bại rõ ràng nếu điều kiện không xuất hiện trong deadline.
+- **Stops early** once the condition holds, without wasting the full 25 seconds.
+- Has an **upper bound** so tests never hang forever.
+- Re-evaluates against the real API rather than guessing from the client clock.
+- Fails clearly if the condition never becomes true within the timeout.
 
-Thời hạn 25 giây ở ví dụ chỉ phù hợp khi test dùng TTL 10 giây và môi trường có dư địa. Nó không phải cấu hình bắt buộc. Tránh polling interval quá ngắn khiến tạo tải không cần thiết lên Data service.
+The 25-second timeout in the example fits a 10-second test TTL with headroom. It is not a mandatory configuration. Avoid overly tight polling intervals that place needless load on the Data service.
 
-### 14.1. Không cho phép test đậu chỉ vì document chưa tồn tại
+### 14.1. Never Allow a Test to Pass Simply Because the Document Never Existed
 
-**Luôn assert tồn tại ngay sau ghi** trước khi bắt đầu chờ not-found. Nếu dùng thư viện reactive, phải bảo đảm publisher write đã được subscribe/hoàn tất trước phép kiểm tra.
+**Always assert existence right after writing** before starting to poll for not-found. When using reactive libraries, verify the write publisher actually subscribed and completed before checking.
 
-### 14.2. Polling KV không chứng minh xóa vật lý
+### 14.2. KV Polling Does Not Prove Physical Deletion
 
-`exists(key) == false` cho thấy key không tồn tại hợp lệ theo KV tại thời điểm quan sát; không có nghĩa mọi byte đã được purged khỏi storage, replica, backup hoặc downstream caches.
+`exists(key) == false` shows the key does not validly exist via KV at the observation time; it does not mean every byte has been purged from storage, replicas, backups, or downstream caches.
 
-## 15. Ví dụ integration test tương đối hoàn chỉnh
+## 15. Fairly Complete Relative Integration Test Example
 
-Giả định một fixture `testCollection` được tạo trước bởi test harness, trỏ đúng collection không có maxTTL ngắn hơn TTL test. Test dùng JUnit 5, AssertJ, Awaitility và Couchbase SDK:
+Assume a `testCollection` fixture pre-created by the test harness, pointing to a collection without a `maxTTL` shorter than the test TTL. The test uses JUnit 5, AssertJ, Awaitility, and the Couchbase SDK:
 
 ~~~java
 import java.time.Duration;
@@ -515,7 +515,7 @@ import static org.awaitility.Awaitility.await;
 
 class CouchbaseExpiryIntegrationTest {
 
-    private Collection testCollection; // Do fixture test cung cấp.
+    private Collection testCollection; // Provided by test fixture.
 
     @Test
     void expiresAfterRequestedDuration() {
@@ -554,56 +554,56 @@ class CouchbaseExpiryIntegrationTest {
             try {
                 testCollection.remove(key);
             } catch (DocumentNotFoundException ignored) {
-                // Đã expired: không còn gì để cleanup.
+                // Already expired: nothing left to clean up.
             }
         }
     }
 }
 ~~~
 
-**Giới hạn được nêu rõ:** field `testCollection` là fixture chưa được khởi tạo trong snippet, vì việc tạo bucket/scope/collection tùy hạ tầng test của dự án. Đây là code minh họa test method trong lớp được nối với fixture thật, không phải một file chạy standalone nếu không có cluster. Trong CI, cần cấu hình RBAC, time synchronization và server maxTTL phù hợp.
+**Explicitly noted limitation:** the `testCollection` field is an uninitialized fixture in this snippet, since creating buckets/scopes/collections depends on project test infrastructure. This illustrates a test method inside a class wired to a real fixture, not a standalone runnable file without a cluster. In CI, configure RBAC, time synchronization, and appropriate server `maxTTL`.
 
-### 15.1. Cleanup chỉ nên xóa key test của chính nó
+### 15.1. Cleanup Should Delete Only Its Own Test Key
 
-Không dùng `DELETE FROM collection` hoặc xóa toàn bộ bucket chỉ để cleanup một test. Key mang UUID giúp tránh xung đột và cleanup an toàn.
+Never run `DELETE FROM collection` or wipe an entire bucket just to clean up one test. UUID-based keys prevent collisions and allow safe cleanup.
 
-Nếu thao tác cleanup thất bại do outage, test harness cần ghi nhận failure theo policy; không nên im lặng nuốt mọi lỗi và để lại lượng lớn document test tồn tại lâu dài.
+If cleanup fails due to an outage, the test harness should report the failure per policy; do not silently swallow all errors and leave large volumes of long-lived test documents behind.
 
-## 16. Test không expiry và server `maxTTL`
+## 16. Testing No Expiry and Server `maxTTL`
 
-Một document không có TTL ở cấp client có thể vẫn bị áp policy mặc định nếu bucket/collection có `maxTTL`.
+A document without a client-level TTL may still receive a default policy if the bucket/collection has a `maxTTL`.
 
-Kiểm thử “document không có hạn” cần:
+Testing a "non-expiring document" requires:
 
-1. Một collection test được xác minh có effective maxTTL phù hợp, không buộc TTL.
-2. Ghi document không truyền expiry.
-3. Đọc metadata theo SDK version để hiểu trường hợp “không có deadline”.
-4. Đọc lại sau một khoảng quan sát thích hợp, **không dùng test dài hàng giờ trong CI**.
-5. Cleanup key test chủ động.
+1. A test collection confirmed to have an appropriate effective `maxTTL` that does not force TTL.
+2. Writing the document without passing expiry.
+3. Reading metadata per SDK version to understand the "no deadline" representation.
+4. Re-reading after a reasonable observation interval, **without multi-hour waits in CI**.
+5. Actively cleaning up the test key.
 
-Đừng cố chứng minh **“tồn tại vĩnh viễn”** bằng một test chạy 30 giây. Test có thể chỉ chứng minh “không gán metadata expiry tại thời điểm quan sát” và “vẫn đọc được sau khoảng ngắn”, trong điều kiện server được kiểm soát.
+Do not try to prove **"eternal existence"** with a 30-second test. A test can only prove "no expiry metadata was assigned at observation time" and "still readable after a short window" under controlled server settings.
 
-### 16.1. Test `maxTTL` riêng khỏi TTL của annotation
+### 16.1. Test `maxTTL` Separately from Annotation TTL
 
-Nếu collection test có maxTTL 10 giây và client yêu cầu TTL 30 giây, hãy đọc metadata ngay sau ghi để xác nhận policy server đã áp gì. Đừng đợi đúng 30 giây rồi chỉ kết luận “document biến mất sớm”.
+If a test collection has a 10-second `maxTTL` and the client requests a 30-second TTL, read metadata right after writing to confirm what server policy applied. Do not wait a full 30 seconds just to conclude "the document vanished early."
 
 ~~~text
-Client yêu cầu:      30 giây
-Server maxTTL:       10 giây
-Metadata quan sát:   hạn gần 10 giây từ mutation
+Client requests:     30 seconds
+Server maxTTL:       10 seconds
+Observed metadata:   deadline ~10 seconds from mutation
 ~~~
 
-Đây là một **kỳ vọng kiểm chứng** theo cấu hình minh họa, không tự động đúng cho mọi server version/policy/operation. Test phải xác minh chính sách đã được provisioning trước.
+This is an **illustrative verification expectation** for the example config, not automatically identical across every server version/policy/operation. Tests must verify the provisioned policy first.
 
-## 17. Test `@Document(expiry)` của Spring Data
+## 17. Testing Spring Data `@Document(expiry)`
 
-Một entity có TTL tĩnh:
+An entity with a static TTL:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 import org.springframework.data.couchbase.core.mapping.Document;
 
-@Document(expiry = 20) // 20 giây theo release hỗ trợ.
+@Document(expiry = 20) // 20 seconds per supported release.
 public class EphemeralDocument {
 
     @Id
@@ -633,37 +633,37 @@ public interface EphemeralRepository
 }
 ~~~
 
-Integration test nên:
+Integration tests should:
 
-1. Tạo entity với key duy nhất.
-2. Gọi `repository.save(entity)`.
-3. Đọc lại bằng repository hoặc SDK GET, xác minh content.
-4. Dùng SDK đọc metadata expiry từ **đúng bucket/scope/collection mà entity map tới**.
-5. So thời hạn server đã gán với khoảng dự kiến của `@Document(expiry = 20)`.
-6. Poll KV sau deadline và xác minh not-found.
-7. Cleanup key nếu test thất bại.
+1. Create an entity with a unique key.
+2. Call `repository.save(entity)`.
+3. Re-read via the repository or SDK GET and verify content.
+4. Use the SDK to read expiry metadata from the **exact bucket/scope/collection the entity maps to**.
+5. Compare the server-assigned deadline against the expected range for `@Document(expiry = 20)`.
+6. Poll KV after the deadline and verify not-found.
+7. Clean up the key if the test fails.
 
-Nếu mapping entity nằm ở default collection nhưng SDK đọc ở named collection khác, test có thể đậu “not-found” giả. Bước xác minh content và keyspace là bắt buộc.
+If entity mapping points to the default collection while the SDK reads from a different named collection, the test can pass with a false "not-found." Verifying content and keyspace is mandatory.
 
-### 17.1. Cùng một entity, test create và update riêng
+### 17.1. For the Same Entity, Test Create and Update Separately
 
-Một lần `repository.save(entity)` khi tạo và một lần `save(entity)` khi cập nhật có thể có semantics expiry khác theo mapper/version. Không suy ra hành vi update từ test insert.
+Calling `repository.save(entity)` on creation and calling `save(entity)` on update can have different expiry semantics depending on mapper/version. Never infer update behavior from an insert test.
 
-Test riêng:
+Test separately:
 
 ~~~text
-10:00  Save entity mới với TTL 20 giây
-10:05  Save entity đã sửa
-       → Metadata giữ deadline gốc?
-       → Hay reset hạn theo TTL annotation?
-       → Có chịu maxTTL?
+10:00  Save new entity with 20-second TTL
+10:05  Save modified entity
+       → Does metadata keep the original deadline?
+       → Or reset the deadline per annotation TTL?
+       → Is it subject to maxTTL?
 ~~~
 
-Đọc metadata **trước và sau** update để kết luận. Nếu chính sách là deadline cố định, không dùng test chỉ so “document vẫn tồn tại” để khẳng định preservation.
+Read metadata **before and after** the update to draw a conclusion. If policy calls for a fixed deadline, do not rely on a test that only checks "the document still exists" to prove preservation.
 
-## 18. Test preserve expiry khi cập nhật JSON
+## 18. Testing Preserve Expiry When Updating JSON
 
-Với OTP, cập nhật số lần nhập sai **không được gia hạn**. Có thể dùng `ReplaceOptions.preserveExpiry(true)` cùng CAS:
+For OTPs, updating the failed attempt counter **must not extend the lifetime**. You can use `ReplaceOptions.preserveExpiry(true)` with CAS:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -695,19 +695,19 @@ assertThat(after.expiryTime().orElseThrow().getEpochSecond())
         .isEqualTo(oldDeadline.getEpochSecond());
 ~~~
 
-Test này kiểm tra **cả content và expiry metadata**. Nếu chỉ assert content thì một mutation vô tình reset TTL vẫn có thể đậu.
+This test verifies **both content and expiry metadata**. Asserting only content lets a mutation that accidentally resets TTL still pass.
 
-### 18.1. Dùng key test có TTL đủ dài
+### 18.1. Use a Test Key with a Sufficiently Long TTL
 
-Nếu tạo OTP test TTL 1 giây và chạy nhiều thao tác GET/REPLACE/GET, document có thể expire giữa test, gây lỗi không liên quan đến preserve. Chọn TTL đủ dài cho phép quan sát metadata và kiểm thử race trong một test **riêng**.
+If you create a test OTP with a 1-second TTL and run multiple GET/REPLACE/GET steps, the document can expire mid-test, causing errors unrelated to preserve. Choose a TTL long enough to observe metadata, and test expiration races in a **separate** test.
 
-### 18.2. Test không được tự “hồi sinh” OTP đã hết hạn
+### 18.2. Tests Must Not Resurrect Expired OTPs
 
-Khi document đã expired, `replace` thường trả not-found; không fallback sang `upsert` trừ khi nghiệp vụ thực sự phát hành một challenge mới.
+Once a document has expired, `replace` typically returns not-found; do not fall back to `upsert` unless business logic truly issues a brand-new challenge.
 
-## 19. Test refresh expiry bằng `touch`
+## 19. Testing Expiry Refresh with `touch`
 
-Một giỏ hàng có thể được gia hạn sau thao tác sửa hợp lệ:
+A shopping cart can be extended after a valid edit:
 
 ~~~java
 import java.time.Duration;
@@ -726,27 +726,27 @@ Instant newDeadline = carts.get(
 ).expiryTime().orElseThrow();
 ~~~
 
-Test cần xác nhận:
+Tests should confirm:
 
-- JSON content không bị TOUCH thay đổi.
-- Deadline mới được đặt theo khoảng thời gian yêu cầu.
-- Nếu muốn **chứng minh gia hạn về sau**, trước TOUCH phải có đủ thời gian trôi qua hoặc chủ động đặt một deadline ngắn rồi touch dài hơn.
-- maxTTL server không giới hạn hành vi khác kỳ vọng.
-- Khi key đã hết hạn, TOUCH không tạo document mới.
+- JSON content is unchanged by TOUCH.
+- The new deadline matches the requested duration.
+- If proving **forward extension**, let enough time elapse before TOUCH or intentionally set a shorter initial deadline and touch with a longer one.
+- Server `maxTTL` does not cap behavior unexpectedly.
+- When a key has expired, TOUCH does not create a new document.
 
-Một assertion `newDeadline.isAfter(oldDeadline)` chỉ có ý nghĩa nếu setup bảo đảm renewal mới phải muộn hơn. Với TTL mới ngắn hơn, kết quả đúng có thể là **rút ngắn** hạn.
+An assertion `newDeadline.isAfter(oldDeadline)` is only meaningful if the setup guarantees the new renewal must fall later. With a shorter new TTL, the correct outcome may actually be **shortening** the deadline.
 
-### 19.1. Kiểm tra `getAndTouch` có tác dụng khác `get`
+### 19.1. Verify `getAndTouch` Behaves Differently from `get`
 
-Tạo document có JSON cố định, đọc metadata. Gọi `getAndTouch(id, ttl)`, kiểm tra content trả về và metadata mới. Sau đó gọi `get(id)` thuần và xác nhận nó **không đổi expiry thêm lần nữa**.
+Create a document with fixed JSON and read its metadata. Call `getAndTouch(id, ttl)`, verify the returned content and new metadata. Then call plain `get(id)` and confirm it **does not change expiry again**.
 
-Không dùng `getAndTouch` trong helper `readOtp` hoặc `getSessionForAuth` khi nghiệp vụ không cho phép gia hạn trước khi kiểm tra deadline/revoked.
+Never use `getAndTouch` inside helpers like `readOtp` or `getSessionForAuth` when business rules forbid extending before checking deadlines/revocation.
 
-## 20. Test retry không làm trôi deadline cố định
+## 20. Testing That Retries Do Not Drift Fixed Deadlines
 
-Giả sử OTP được tạo lúc T0, deadline là T0 + 5 phút. Một retry kỹ thuật ở T0 + 30 giây không được biến deadline thành T0 + 5 phút 30 giây.
+Suppose an OTP is created at T0 with deadline T0 + 5 minutes. A technical retry at T0 + 30 seconds must not turn the deadline into T0 + 5 minutes 30 seconds.
 
-Unit test có thể chứng minh **chính sách tính một lần**:
+A unit test can prove the **compute-once policy**:
 
 ~~~java
 import java.time.Duration;
@@ -779,17 +779,17 @@ class FixedExpiryRetryTest {
 }
 ~~~
 
-Đây mới là kiểm tra phép tính. Để kiểm tra code service **thực sự truyền cùng deadline** vào SDK khi retry, dùng fake/spy ở boundary thích hợp, bắt tham số `Instant` hoặc kiểm tra record một cách độc lập với SDK mock. Sau đó có integration test cho một mutation được phép retry, đọc metadata để phát hiện drift.
+This tests the math only. To verify service code **actually passes the exact same deadline** into the SDK on retries, use a fake/spy at the appropriate boundary to capture the `Instant` argument or inspect the recorded invocation independently with an SDK mock. Follow with an integration test for a retryable mutation, reading metadata to detect drift.
 
-### 20.1. Ambiguous mutation timeout
+### 20.1. Ambiguous Mutation Timeouts
 
-Khi gặp `AmbiguousTimeoutException`, client không biết chắc server đã ghi thành công chưa. Một retry có thể gửi lại operation và thay expiry. Test không nên giả định rằng timeout nghĩa là “không có write”.
+On `AmbiguousTimeoutException`, the client cannot know whether the server succeeded in writing. A retry might re-send the operation and alter expiry. Tests must not assume a timeout means "no write occurred."
 
-Với challenge OTP, dùng identity ổn định, deadline cố định, idempotency và đối soát state. Không tạo challenge mới hoặc gửi mã mới vô điều kiện sau timeout chỉ vì test muốn thao tác có vẻ thành công.
+For OTP challenges, use stable identity, fixed deadlines, idempotency, and state reconciliation. Never unconditionally create a new challenge or send a new code after a timeout just to make a test look successful.
 
-## 21. CAS và document hết hạn giữa hai thao tác
+## 21. CAS and Documents Expiring Between Two Operations
 
-Một tình huống:
+A scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -798,93 +798,93 @@ sequenceDiagram
     participant CB as Couchbase
     A->>CB: GET OTP -> CAS c1
     B->>CB: REPLACE OTP -> CAS c2
-    A->>CB: REPLACE với CAS c1
+    A->>CB: REPLACE with CAS c1
     CB-->>A: CAS mismatch
-    Note over CB: Trường hợp khác: document expiry trước REPLACE
-    A->>CB: REPLACE khi document đã hết hạn
+    Note over CB: Alternative case: document expires before REPLACE
+    A->>CB: REPLACE when document already expired
     CB-->>A: Not found
 ~~~
 
-Không viết test race bằng cách chọn `Thread.sleep(37)` và hy vọng hai request xen vào đúng thời điểm.
+Do not write race tests by picking `Thread.sleep(37)` and hoping two requests interleave at the exact moment.
 
-Với CAS conflict có thể điều phối deterministically:
+For CAS conflicts, you can coordinate deterministically:
 
-1. Tạo document test, đọc CAS c1.
-2. Mutation từ writer B dùng CAS c1 thành công, lấy CAS mới.
-3. Writer A cố replace với CAS c1 cũ.
-4. Assert loại lỗi CAS mismatch theo SDK version.
-5. Kiểm tra expiry metadata không bị kéo dài ngoài policy.
+1. Create a test document and read CAS c1.
+2. Writer B mutates using CAS c1 and succeeds, producing a new CAS.
+3. Writer A attempts to replace using the stale CAS c1.
+4. Assert the CAS mismatch error type per SDK version.
+5. Verify expiry metadata was not extended beyond policy.
 
-**Đây là test cập nhật cạnh tranh**, không cần document thật sự hết hạn trong lúc test.
+**This tests concurrent updates**; the document does not need to expire during the test.
 
-### 21.1. Race với expiry là test integration riêng
+### 21.1. Racing with Expiration Is a Separate Integration Test
 
-Nếu muốn kiểm tra document biến mất giữa GET/REPLACE, có thể:
+To verify behavior when a document vanishes between GET and REPLACE, you can:
 
-- Đọc một document có deadline ngắn còn vài giây.
-- Đợi tới khi KV xác nhận document không còn hợp lệ bằng polling có deadline.
-- Thử `replace` trên key cũ.
-- Assert not-found và **không tự upsert**.
+- Read a document with a short deadline of a few seconds.
+- Wait via deadline-bounded polling until KV confirms the document is no longer valid.
+- Attempt `replace` on the old key.
+- Assert not-found and **no automatic `upsert`**.
 
-Test này kiểm tra hành vi khi document đã hết hạn. Nó không chứng minh một lịch scheduling nhất định đã tạo ra race giữa đúng hai câu lệnh; nhưng vẫn bao phủ nhánh nghiệp vụ phải xử lý.
+This test verifies behavior once the document has expired. It does not prove a specific thread schedule forced a race between two exact instructions, yet it still covers the business branch that must be handled.
 
-## 22. Kiểm thử session với idle và absolute deadline
+## 22. Testing Sessions with Idle and Absolute Deadlines
 
-Session thường có hai điều kiện:
+Sessions typically have two conditions:
 
 ~~~text
 issuedAt:           09:00
 lastActivityAt:     16:50
-idle TTL:           20 phút
-absolute lifetime:  8 giờ
+idle TTL:           20 minutes
+absolute lifetime:  8 hours
 idle deadline:      17:10
 hard deadline:      17:00
 effective expiry:   17:00
 ~~~
 
-Dùng unit test đã trình bày để tính mốc. Bổ sung một test service:
+Use the unit tests presented above for deadline calculations. Add service tests:
 
-- Khi `revoked=true`, không gọi mutation gia hạn.
-- Khi `now >= hardDeadline`, từ chối ngay.
-- Khi còn 10 phút tới hard deadline, không gọi `touch(Duration.ofMinutes(20))` như thể không có trần.
-- Khi session chưa hết hạn, mutation đặt `expiry(effectiveInstant)` hoặc option tương đương có kiểm soát.
-- Khi CAS conflict, đọc lại và không reset `issuedAt`.
+- When `revoked=true`, do not call an extending mutation.
+- When `now >= hardDeadline`, reject immediately.
+- When 10 minutes remain until the hard deadline, do not call `touch(Duration.ofMinutes(20))` as if there were no cap.
+- When the session has not expired, the mutation sets `expiry(effectiveInstant)` or an equivalent controlled option.
+- On CAS conflicts, re-read and never reset `issuedAt`.
 
-### 22.1. Tách clock nghiệp vụ khỏi đồng hồ server
+### 22.1. Separate Business Clocks from the Server Clock
 
-`Clock.fixed` có thể giả lập việc session hết hạn sau tám giờ **ở tầng Java** trong vài mili giây test. Nhưng nếu code gửi một `Instant` đã quá khứ vào Couchbase test thật, document có thể bị hết hạn ngay; đó không phải cách tăng tốc một bài test idle policy end-to-end.
+`Clock.fixed` can simulate a session expiring after eight hours **at the Java layer** in a few milliseconds of test time. However, if code sends an `Instant` already in the past to a real test Couchbase instance, the document may expire immediately; that is not a way to speed up an end-to-end idle-policy test.
 
-Thiết kế tốt là có **unit test cho policy** và **integration test cho wiring đến expiry metadata** với deadline thực đủ xa để quan sát.
+Good design has **unit tests for policy** and **integration tests for wiring to expiry metadata** using real deadlines far enough out to observe.
 
-## 23. Kiểm thử OTP một lần, không chỉ expiry
+## 23. Testing One-Time OTPs, Not Just Expiry
 
-Một OTP có yêu cầu:
+An OTP has requirements:
 
-- Hết hạn 5 phút kể từ phát hành.
-- Không gia hạn khi nhập sai.
-- Số lần thử bị giới hạn.
-- Chỉ được sử dụng thành công một lần.
+- Expires 5 minutes from issuance.
+- Not extended on wrong entries.
+- Attempt count is bounded.
+- Can succeed only once.
 
-Test cần bao phủ nhiều hơn câu hỏi `exists(key) == false`:
+Tests must cover far more than `exists(key) == false`:
 
-| Kịch bản | Assertion |
+| Scenario | Assertion |
 | --- | --- |
-| Phát hành | Deadline metadata gần `issuedAt + 5m` |
-| Nhập sai | Counter thay đổi; deadline không đổi |
-| Nhập đúng | Chỉ một state transition thành công |
-| Hai request đồng thời | CAS khiến không có hai lần consume thành công |
-| Sau deadline | Không xác minh được mã |
-| Retry timeout | Không tạo deadline mới |
-| Kích hoạt revoke | Không xác minh được dù metadata expiry chưa đến |
-| Wrong purpose/subject | Từ chối ngay dù document vẫn tồn tại |
+| Issuance | Metadata deadline near `issuedAt + 5m` |
+| Wrong attempt | Counter changes; deadline unchanged |
+| Correct attempt | Only one state transition succeeds |
+| Two concurrent requests | CAS prevents two consumptions from succeeding |
+| After deadline | Code cannot be verified |
+| Timeout retry | Does not create a new deadline |
+| Trigger revocation | Cannot be verified even if expiry metadata has not elapsed |
+| Wrong purpose/subject | Rejected immediately even while document still exists |
 
-Với deadline và counter, dùng unit test `Clock.fixed`; với CAS one-time transition, dùng integration test hoặc test giả có phiên bản/document state được mô hình hóa. Nếu có external side effect như thanh toán hoặc đặt hàng, dùng idempotency và test flow riêng; CAS trên OTP không tự tạo giao dịch với bên ngoài.
+For deadlines and counters, use `Clock.fixed` unit tests; for CAS one-time transitions, use integration tests or fakes with modeled document versions/state. When external side effects like payment or ordering are involved, use idempotency and dedicated flow tests; CAS on the OTP does not create an external transaction.
 
-## 24. Test reactive với `StepVerifier.withVirtualTime`: hiểu giới hạn
+## 24. Testing Reactive with `StepVerifier.withVirtualTime`: Know the Limits
 
-Reactor có công cụ **virtual time** giúp kiểm tra `Mono.delay`, `Flux.interval` và các operator time-based **trong pipeline** mà không phải đợi đồng hồ thật.
+Reactor provides **virtual time** tools to test `Mono.delay`, `Flux.interval`, and time-based operators **inside the pipeline** without waiting on the wall clock.
 
-Ví dụ không có Couchbase:
+Example without Couchbase:
 
 ~~~java
 import java.time.Duration;
@@ -902,24 +902,24 @@ StepVerifier.withVirtualTime(
         .verifyComplete();
 ~~~
 
-Điều này xác minh rằng một **publisher trong JVM** phát tín hiệu sau thời lượng virtual được mô phỏng.
+This verifies that an **in-JVM publisher** emits a signal after the simulated virtual duration.
 
-**Nó KHÔNG làm Couchbase Server chạy nhanh thêm 5 phút.** Nếu reactive SDK gọi `collection.reactive().get(key)` tới một server thật, kết quả still phụ thuộc đồng hồ server và network. Không viết một test `withVirtualTime` quanh SDK GET rồi kỳ vọng document TTL 5 phút trên server tự hết ngay khi scheduler của Reactor tiến năm phút.
+**It does NOT make Couchbase Server run 5 minutes faster.** If the reactive SDK executes `collection.reactive().get(key)` against a real server, results still depend on the server clock and network. Never wrap a `withVirtualTime` test around an SDK GET expecting a 5-minute server TTL document to expire as soon as Reactor's scheduler advances five minutes.
 
-### 24.1. Tách reactive policy và reactive integration
+### 24.1. Separate Reactive Policy from Reactive Integration
 
-Một thiết kế là:
+A clean design:
 
-- Pure function `ExpirationPolicy` dùng `Clock` cho deadline.
-- Reactive service gọi policy, sau đó gọi port `SessionStore`.
-- Unit test dùng fake port và `StepVerifier` để kiểm tra signal/error, có thể dùng virtual time cho retry delay.
-- Integration test dùng reactive SDK thật với TTL ngắn, chờ bằng bounded polling thực.
+- Pure function `ExpirationPolicy` using `Clock` for deadlines.
+- Reactive service calling the policy, then invoking a `SessionStore` port.
+- Unit tests using a fake port and `StepVerifier` to check signals/errors, optionally using virtual time for retry delays.
+- Integration tests using the real reactive SDK with short TTLs and real bounded KV polling.
 
-Đây là sự tách biệt giữa **đồng hồ logic trong JVM** và **metadata expiry trên Couchbase**.
+This separates **in-JVM logical clocks** from **expiry metadata on Couchbase**.
 
-## 25. Reactor retry có thể gia hạn TTL không mong muốn
+## 25. Reactor Retries Can Unintentionally Extend TTL
 
-Giả sử pipeline:
+Suppose the pipeline is:
 
 ~~~java
 Mono<?> write = carts.reactive().upsert(
@@ -930,23 +930,23 @@ Mono<?> write = carts.reactive().upsert(
 );
 ~~~
 
-Nếu publisher bị resubscribe hoặc `retryWhen` gửi lại mutation, một TTL tương đối có thể được áp lần nữa và đẩy deadline ra xa. Đó có thể là hành vi được phép với cart sau thao tác sửa thật, nhưng không đúng với OTP deadline cố định.
+If the publisher is resubscribed or `retryWhen` resends the mutation, a relative TTL may be applied again and push the deadline out. That may be acceptable for a cart after a real edit, yet it is wrong for a fixed-deadline OTP.
 
-Test policy retry nên:
+Retry policy tests should:
 
-1. Giữ một `Instant fixedDeadline` được tính từ lúc nghiệp vụ phát hành.
-2. Dùng cùng instant trong các mutation được phép thử lại.
-3. Khẳng định không tạo một ID mới hoặc side effect mới ngoài ý định.
-4. Không trộn retry kỹ thuật với quyền renew nghiệp vụ.
-5. Đối soát trạng thái nếu mutation timeout mơ hồ.
+1. Compute an `Instant fixedDeadline` at business issuance time.
+2. Reuse the exact same instant across permitted retry mutations.
+3. Assert no new ID or unintended duplicate side effect is created.
+4. Never conflate technical retries with business renewal authority.
+5. Reconcile state on ambiguous mutation timeouts.
 
-Không đơn giản thêm `retry(3)` cho mọi lệnh ghi có side effect và cho rằng test sẽ chứng minh hệ thống an toàn.
+Do not simply slap `retry(3)` onto every mutating command with side effects and assume tests prove the system is safe.
 
-## 26. Test SQL++ riêng với KV expiry
+## 26. Test SQL++ Separately from KV Expiry
 
-Một derived repository query hoặc `CouchbaseTemplate` query theo predicate thường sử dụng SQL++/Index service. Khả năng nhìn thấy một mutation hoặc một document đã hết hạn có thể bị ảnh hưởng bởi index propagation, query plan và scan consistency.
+A derived repository query or `CouchbaseTemplate` predicate query typically uses the SQL++/Index service. Visibility of a mutation or an expired document can be affected by index propagation, query plans, and scan consistency.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT META(d).id AS id, d.kind
@@ -954,16 +954,16 @@ FROM `integration_test`.`expiration`.`relative_ttl` AS d
 WHERE d.kind = "expiry-test";
 ~~~
 
-Một query không trả row không phải bằng chứng duy nhất rằng document đã hết hạn:
+A query returning no rows is not sole proof that a document expired:
 
-- Secondary index có thể chưa thấy một mutation mới.
-- Query trỏ nhầm scope/collection.
-- Query/index service có lỗi hoặc query plan không phù hợp.
-- Một document có thể hết hạn logic nhưng cleanup/index cập nhật theo cơ chế riêng.
+- The secondary index may not yet reflect a recent mutation.
+- The query may target the wrong scope/collection.
+- The Query/Index service may have an error or mismatched query plan.
+- A document may be logically expired while cleanup/index updates proceed on their own schedule.
 
-### 26.1. `REQUEST_PLUS` không tăng tốc đồng hồ TTL
+### 26.1. `REQUEST_PLUS` Does Not Speed Up the TTL Clock
 
-Nếu test cần read-after-write qua SQL++, Query service có `QueryScanConsistency.REQUEST_PLUS` theo SDK contract:
+If a test needs read-after-write via SQL++, the Query service offers `QueryScanConsistency.REQUEST_PLUS` per the SDK contract:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -981,70 +981,70 @@ var result = cluster.query(
 );
 ~~~
 
-`REQUEST_PLUS` giúp index đạt mức consistency đối với mutation tại thời điểm request theo semantics Query service. Nó **không buộc expiry pager xóa ngay document khi thời gian vừa qua**, và không thay thế kiểm tra KV + expiry metadata.
+`REQUEST_PLUS` brings the index to consistency with mutations at request time per Query service semantics. It **does not force the expiry pager to delete documents immediately as time passes**, and does not replace KV + expiry metadata checks.
 
-### 26.2. Định nghĩa test Query visibility rõ ràng
+### 26.2. Define Clear Query Visibility Tests
 
-Nếu cần quan sát độ trễ giữa KV và SQL++, hãy:
+When you need to observe the lag between KV and SQL++:
 
-1. Tạo key test riêng với TTL và xác minh KV.
-2. Dùng query có index đã sẵn sàng và key/marker chỉ dành cho test.
-3. Chạy query ở consistency đã định và ghi nhận plan/latency.
-4. Sau deadline, poll KV xác nhận document không còn tồn tại hợp lệ.
-5. Đo query visibility riêng, ghi rõ đây là quan sát trên cluster/version đó.
-6. Không gộp Query visibility với kết luận TTL chính xác từng mili giây.
+1. Create an isolated test key with a TTL and verify via KV.
+2. Use a query with a ready index and test-only key/marker.
+3. Run the query at a defined consistency level and record the plan/latency.
+4. After the deadline, poll KV to confirm the document no longer validly exists.
+5. Measure query visibility separately, noting it as an observation on that cluster/version.
+6. Do not conflate Query visibility with millisecond-accurate TTL assertions.
 
-## 27. Test cache TTL tách khỏi Couchbase TTL
+## 27. Test Cache TTL Separately from Couchbase TTL
 
-Ứng dụng có thể dùng Caffeine, Redis, Spring `@Cacheable` hoặc `Mono.cache`. TTL của cache ứng dụng là một cơ chế **khác** với expiry metadata Couchbase.
+An application may use Caffeine, Redis, Spring `@Cacheable`, or `Mono.cache`. Application cache TTL is a **different mechanism** from Couchbase expiry metadata.
 
-Ví dụ session trong Couchbase đã hết hạn lúc 10:05, nhưng cache lưu bản đọc đến 10:30. Một cache hit có thể trả session đã hết hạn nếu ứng dụng không kiểm tra deadline khi dùng.
+For example, a session in Couchbase expired at 10:05, yet the cache keeps its read entry until 10:30. A cache hit can return an expired session if the application fails to check the deadline on use.
 
-Test riêng:
+Test separately:
 
-- Cache không trả dữ liệu sau business deadline.
-- Logout/revoke làm invalidation theo thiết kế.
-- Một cache hit không gọi get-and-touch Couchbase ngoài ý muốn.
-- Expiry cache không được tự dùng làm bằng chứng về expiry server.
-- Với tài liệu nhạy cảm, không dựa trên cached user profile cũ để bỏ qua kiểm tra phiên tại điểm quyết định.
+- The cache never returns data past the business deadline.
+- Logout/revocation invalidates per design.
+- A cache hit does not unintentionally call Couchbase get-and-touch.
+- Cache expiry is never used as proof of server expiry.
+- For sensitive documents, stale cached user profiles never bypass session validation at decision points.
 
-Đừng dùng `Thread.sleep` 30 phút để test cache expire nếu cache library hỗ trợ fake ticker/virtual clock; chọn cơ chế thời gian của chính cache. Nhưng điều đó vẫn **không** thay đồng hồ Couchbase Server.
+Do not `Thread.sleep` for 30 minutes to test cache expiration if the cache library supports a fake ticker/virtual clock; use the cache's own time-control hook. Still, that does **not** replace Couchbase Server's clock.
 
-## 28. Test độ chính xác theo thời điểm hiệu lực và TOCTOU
+## 28. Testing Effective-Time Precision and TOCTOU
 
-Một request có thể đọc OTP trước hạn nhưng xử lý xong sau hạn:
+A request may read an OTP before the deadline yet finish processing after the deadline:
 
 ~~~text
-T - 100 ms: GET OTP thành công
-T:          Deadline OTP
-T + 200 ms: Service muốn chấp nhận OTP
+T - 100 ms: GET OTP succeeds
+T:          OTP deadline
+T + 200 ms: Service attempts to accept OTP
 ~~~
 
-Nếu chính sách “chỉ được chấp nhận trước T”, GET thành công chưa đủ. Test logic nghiệp vụ bằng `Clock.fixed`:
+If policy states "accepted only before T," a successful GET is not enough. Test business logic with `Clock.fixed`:
 
-- `now = T - 1 ns` → có thể hợp lệ nếu trạng thái khác đúng.
-- `now = T` → từ chối.
-- `now = T + 1 ns` → từ chối.
+- `now = T - 1 ns` → valid if other state matches.
+- `now = T` → rejected.
+- `now = T + 1 ns` → rejected.
 
-Sau đó test concurrency/CAS với Couchbase theo tài liệu đã đọc; không cố khiến scheduler thực của server đi qua ranh giới nanosecond. Với external side effect, chọn một điểm xác nhận nghiệp vụ rõ ràng và cơ chế transaction/idempotency phù hợp.
+Then test concurrency/CAS with Couchbase as covered above; do not try to force the server's real scheduler across a nanosecond boundary. For external side effects, establish a clear business confirmation point and appropriate transaction/idempotency controls.
 
-## 29. Kiểm tra loại lỗi: not-found không giống timeout
+## 29. Verify Error Types: Not-Found Differs from Timeout
 
-Một test có thể thấy operation không trả document vì nhiều nguyên nhân.
+A test can see an operation fail to return a document for multiple reasons.
 
-| Lỗi/tín hiệu | Điều được kết luận |
+| Error / Signal | What Can Be Concluded |
 | --- | --- |
-| `DocumentNotFoundException` | Key không tồn tại hợp lệ ở thời điểm đọc; có thể expired, removed hoặc chưa từng tồn tại |
-| `TimeoutException` | Operation chưa có kết quả trước timeout; chưa biết document còn hay hết |
-| `AmbiguousTimeoutException` trên mutation | Không rõ mutation đã được server áp hay chưa |
-| CAS mismatch | Một writer khác thay đổi document so với phiên bản đã đọc |
-| Query/index error | SQL++ path có vấn đề, không đồng nghĩa TTL sai |
-| Scope/collection không tồn tại | Sai setup keyspace; không phải expiry |
-| Authentication failure | Lỗi quyền/kết nối, không thể diễn giải là expired |
+| `DocumentNotFoundException` | Key does not validly exist at read time; may be expired, removed, or never existed |
+| `TimeoutException` | Operation did not return before timeout; unknown whether document is live or expired |
+| `AmbiguousTimeoutException` on mutation | Unclear whether the server applied the mutation |
+| CAS mismatch | Another writer modified the document since the read version |
+| Query/index error | SQL++ path has an issue; does not mean TTL is broken |
+| Scope/collection does not exist | Misconfigured keyspace; not expiry |
+| Authentication failure | Permission/connection failure; cannot be interpreted as expired |
 
-**Không viết test** kiểu “bắt mọi exception rồi assert expired”. Nó có thể biến cluster outage thành kết quả test đạt.
+**Never write a test** that "catches every exception and asserts expired." That can turn a cluster outage into a passing test.
 
-Một ví dụ phân loại:
+A classification example:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -1061,100 +1061,100 @@ try {
 assertThat(noLongerReadable).isTrue();
 ~~~
 
-Code chỉ bắt **not-found**. Các lỗi hạ tầng khác được phép làm test thất bại để phản ánh đúng nguyên nhân.
+The code catches **not-found** only. Other infrastructure errors are allowed to fail the test so the true cause surfaces.
 
-## 30. Polling cũng có thể sai nếu không đặt ranh giới
+## 30. Polling Can Also Mislead If Left Unbounded or Unstructured
 
-Polling không tự là phép màu. Một test `await().until(...)` vẫn có thể flaky hoặc không hữu ích nếu:
+Polling is not magic. An `await().until(...)` test can still be flaky or useless if:
 
-1. Điều kiện có thể đạt ngay trước khi dữ liệu được ghi.
-2. Timeout tổng ngắn hơn TTL thực.
-3. Polling interval quá dày tạo tải lớn lên server.
-4. Test đọc sai collection.
-5. Test chấp nhận mọi exception như success.
-6. Một test khác cùng key đang TOUCH hoặc upsert lại.
-7. Đã đổi config maxTTL nhưng fixture không kiểm tra.
-8. Test dùng deadline tính theo client mà server/client có clock skew lớn.
+1. The condition could already pass before the data was written.
+2. The overall timeout is shorter than the actual TTL.
+3. The polling interval is too aggressive and overloads the server.
+4. The test reads the wrong collection.
+5. The test treats any exception as success.
+6. Another test using the same key calls TOUCH or upserts it again.
+7. `maxTTL` configuration changed without the fixture checking it.
+8. The test computes deadlines client-side while client/server clocks have major skew.
 
-Vì vậy luôn thiết kế:
+Therefore always structure tests as:
 
 ~~~text
 Arrange:
-  key test duy nhất
-  collection test và maxTTL đã biết
-  TTL đủ dài cho bước verify ban đầu
+  unique test key
+  known test collection and maxTTL
+  TTL long enough for initial verification
 
 Act:
-  mutation thành công
+  mutation succeeds
 
-Assert trước:
-  GET content thành công
-  đọc expiry metadata
+Assert before:
+  GET content succeeds
+  read expiry metadata
 
-Assert sau:
-  bounded polling cho not-found qua KV
+Assert after:
+  bounded KV polling for not-found
 
 Cleanup:
-  chỉ xóa key do chính test tạo
+  delete only the key created by this test
 ~~~
 
-## 31. Thêm chẩn đoán khi test thất bại
+## 31. Add Diagnostics When Tests Fail
 
-Khi một bài test TTL fail trong CI, thông tin hữu ích gồm:
+When a TTL test fails in CI, helpful diagnostics include:
 
-- Thời điểm bắt đầu/kết thúc mutation (client).
-- TTL hoặc `Instant` đã yêu cầu.
-- Metadata expiry quan sát được trước expiry.
-- Bucket/scope/collection và maxTTL cấu hình test.
-- Thời điểm polling bắt đầu, số lần thử, khoảng cách thử.
-- Lỗi cuối cùng: not-found, timeout, CAS mismatch hay Query error.
-- Server/SDK/Spring Data version và trạng thái cluster test.
-- Có thao tác TOUCH/REPLACE/UPSERT cạnh tranh không.
+- Client start/end timestamps of the mutation.
+- Requested TTL or `Instant`.
+- Expiry metadata observed before expiration.
+- Test bucket/scope/collection and `maxTTL` configuration.
+- Polling start time, attempt count, and poll interval.
+- Final error: not-found, timeout, CAS mismatch, or Query error.
+- Server/SDK/Spring Data versions and test cluster health.
+- Any concurrent TOUCH/REPLACE/UPSERT operations.
 
-Không log OTP thật, raw session token, mật khẩu hoặc JSON nhạy cảm chỉ để gỡ lỗi thời hạn. Dùng key test không chứa dữ liệu người dùng, correlation ID và giá trị TTL đã được chuẩn hóa.
+Never log real OTPs, raw session tokens, passwords, or sensitive JSON just to debug lifetimes. Log sanitized test keys, correlation IDs, and normalized TTL values.
 
-### 31.1. Lỗi thường gặp
+### 31.1. Common Pitfalls
 
-| Hiện tượng | Giả thuyết | Hướng xử lý |
+| Symptom | Hypothesis | Resolution |
 | --- | --- | --- |
-| Test đôi khi fail ở đúng 5 giây | Sleep sát ranh giới | Dùng metadata và polling với dư địa |
-| Test “đậu” dù write lỗi | Chỉ assert not-found | Assert content tồn tại ngay sau write |
-| Fake Clock không làm server expire | Clock chỉ ảnh hưởng Java | Dùng integration TTL thật |
-| `StepVerifier.withVirtualTime` không làm mất key | Virtual scheduler không đổi clock Couchbase | Tách reactive policy test |
-| Test no-TTL vẫn thấy expiry | Server maxTTL | Kiểm tra effective policy |
-| Test preserve thấy deadline dịch | Mutation không preserve hoặc đường mapper khác | Đọc options và metadata trước/sau |
-| Test refresh không thấy deadline tăng | TTL mới ngắn hoặc maxTTL chặn | Thiết kế timeline hợp lệ |
-| Test Query fail nhưng KV đúng | Index/scan consistency | Test SQL++ riêng |
-| CAS conflict không ổn định | Hai thread không được điều phối | Dùng CAS cũ deterministically |
-| Test timeout biến thành expired | Catch mọi exception | Phân loại đúng |
-| Test chậm toàn suite | TTL quá dài hoặc sleep vô ích | Tách unit/integration, TTL ngắn có kiểm soát |
-| Test thay đổi kết quả khi chạy song song | Dùng chung key/collection state | Unique key, fixture độc lập |
-| Document expired nhưng disk chưa giảm | Cleanup vật lý khác expiry logic | Đừng assert disk usage như TTL |
-| Test kỳ vọng chính xác mili giây | Rounding và clock skew | Tolerance có cơ sở |
+| Test occasionally fails right at 5 seconds | Sleeping at exact boundary | Use metadata and polling with headroom |
+| Test "passes" even when write failed | Only asserted not-found | Assert content exists immediately after write |
+| Fake `Clock` doesn't expire server docs | `Clock` only affects Java | Use real integration TTL |
+| `StepVerifier.withVirtualTime` doesn't drop key | Virtual scheduler doesn't advance Couchbase clock | Separate reactive policy tests |
+| No-TTL test still sees expiry | Server `maxTTL` | Inspect effective policy |
+| Preserve test sees deadline shift | Non-preserving mutation or different mapper path | Check options and metadata before/after |
+| Refresh test doesn't see deadline increase | Short new TTL or `maxTTL` cap | Design a valid timeline |
+| Query test fails while KV passes | Index/scan consistency | Test SQL++ separately |
+| CAS conflict test is flaky | Two threads uncoordinated | Use stale CAS deterministically |
+| Timeout test misclassified as expired | Catching all exceptions | Classify errors accurately |
+| Suite runs too slowly overall | Overly long TTLs or pointless sleeps | Split unit/integration, use short controlled TTLs |
+| Parallel runs alter test outcomes | Shared key or collection state | Unique keys, isolated fixtures |
+| Document expired yet disk hasn't dropped | Physical cleanup differs from logical expiry | Never assert disk usage as TTL proof |
+| Test expects millisecond precision | Rounding and clock skew | Use justified tolerances |
 
-## 32. Ma trận kiểm thử tối thiểu cho module
+## 32. Minimum Test Matrix for the Module
 
-Một bộ test đáng tin cậy nên bao phủ các đường nghiệp vụ:
+A reliable test suite should cover these business paths:
 
-| Nhóm | Test nhanh (không Couchbase) | Test tích hợp (Couchbase thật) |
+| Group | Fast Tests (No Couchbase) | Integration Tests (Real Couchbase) |
 | --- | --- | --- |
-| TTL tương đối | Validation `Duration`, đơn vị | SDK expiry metadata và KV expiry |
-| Deadline tuyệt đối | `Clock.fixed`, timezone, boundary | `expiry(Instant)` metadata |
-| Session idle/hard limit | `min(idle, hard)` và revoked | Không renew vượt deadline, CAS |
-| OTP one-time | Deadline, max attempts, status | Preserve expiry, consume CAS |
-| `@Document(expiry)` | Type/mapping config theo version | Save create/update và metadata |
-| TOUCH/GET-AND-TOUCH | Quyết định nghiệp vụ được renew | Expiry trước/sau, JSON không đổi |
-| Bucket/collection maxTTL | Configuration contract | Fixture theo policy server, readback |
-| Reactive | StepVerifier/virtual time cho publisher | SDK reactive + bounded KV polling |
-| SQL++ index | Query builder/sanitization | Query plan/scan consistency riêng |
-| Retry/ambiguous | Idempotency/fixed deadline | Tình huống có điều phối hoặc fault injection |
-| Cache | Fake ticker/clock của cache | Cache invalidation + backend expiry |
+| Relative TTL | `Duration` validation, units | SDK expiry metadata and KV expiry |
+| Absolute deadline | `Clock.fixed`, timezones, boundaries | `expiry(Instant)` metadata |
+| Session idle/hard limit | `min(idle, hard)` and revoked | Never renew past deadline, CAS |
+| One-time OTP | Deadlines, max attempts, status | Preserve expiry, CAS consumption |
+| `@Document(expiry)` | Type/mapping config per version | Save create/update and metadata |
+| TOUCH / GET-AND-TOUCH | Business decision allowing renewal | Before/after expiry, JSON unchanged |
+| Bucket/collection `maxTTL` | Configuration contract | Fixture matching server policy, readback |
+| Reactive | `StepVerifier`/virtual time for publisher | Reactive SDK + bounded KV polling |
+| SQL++ indexes | Query builder/sanitization | Separate query plan/scan consistency |
+| Retry/ambiguous | Idempotency / fixed deadlines | Coordinated or fault-injected scenarios |
+| Caches | Cache fake ticker/clock | Cache invalidation + backend expiry |
 
-Không cần tất cả test chạy trong mọi commit ở cùng một tầng. Unit tests nên nhanh và deterministically; integration tests có thể chạy trong pipeline riêng với môi trường cố định, nhưng phải đủ để phát hiện sai cấu hình thật.
+Not every test needs to run on every commit at the same layer. Unit tests should be fast and deterministic; integration tests can run in a dedicated pipeline with a controlled environment, yet must be thorough enough to catch real misconfigurations.
 
-## 33. Tình huống thực hành: thiết kế lại bộ test lỗi thời gian
+## 33. Practice Scenario: Redesigning a Broken Time-Based Test Suite
 
-Một checkout-service có:
+A `checkout-service` has:
 
 ~~~text
 commerce.auth.sessions
@@ -1163,83 +1163,82 @@ commerce.checkout.carts
 commerce.processing.temporary_results
 ~~~
 
-Chính sách:
+Policies:
 
-- Session: idle 20 phút, hard lifetime 8 giờ.
-- OTP: 5 phút từ lúc phát hành, không gia hạn khi nhập sai.
-- Cart: 30 phút sau lần sửa hợp lệ.
-- Result tạm: 24 giờ sau khi tạo xong.
-- Collection `carts` có `maxTTL` 10 phút.
-- Các thao tác đi qua repository, SDK blocking và reactive.
+- Session: 20-minute idle, 8-hour hard lifetime.
+- OTP: 5 minutes from issuance, not extended on wrong entries.
+- Cart: 30 minutes after valid edit.
+- Temporary result: 24 hours after generation finishes.
+- Collection `carts` has a 10-minute `maxTTL`.
+- Operations go through repositories, blocking SDK, and reactive SDK.
 
-Bộ test cũ:
+Old test suite:
 
 ~~~java
-// Phản ví dụ có mục đích:
+// Intentional anti-pattern:
 repository.save(entity);
 Thread.sleep(5000);
 assertThat(repository.findById(entity.getId())).isEmpty();
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao test này có thể pass nếu entity chưa từng được lưu thành công?
-2. Nếu TTL annotation là 30 giây, tại sao ngủ 5 giây rồi đòi hết hạn là sai?
-3. Có cách nào xác nhận mapper đã gắn expiry bằng SDK mà không đợi 30 giây không?
-4. Cách test deadline OTP từ lúc phát hành dùng `Clock.fixed` như thế nào?
-5. Vì sao `StepVerifier.withVirtualTime` không làm TTL server tiến nhanh?
-6. Test gì để chứng minh tăng counter OTP không refresh expiry?
-7. Làm thế nào phát hiện một collection `maxTTL` 10 phút làm sai yêu cầu cart 30 phút?
-8. Với session hard deadline, nên test chính xác ranh giới ở unit layer hay server layer?
-9. Khi kiểm tra Query result khác KV, cần tách những yếu tố nào?
-10. Làm thế nào test CAS conflict mà không dùng sleep để tạo race?
-11. Một retry sau timeout có thể thay đổi deadline OTP ra sao?
-12. Viết lại test TTL đơn giản thành **arrange → write → immediate GET + metadata → bounded poll → cleanup**.
+1. Why could this test pass even if the entity was never saved successfully?
+2. If the annotation TTL is 30 seconds, why is sleeping 5 seconds and expecting expiration wrong?
+3. Is there a way to confirm via the SDK that the mapper attached expiry without waiting 30 seconds?
+4. How do you test an OTP deadline from issuance using `Clock.fixed`?
+5. Why doesn't `StepVerifier.withVirtualTime` speed up server TTL?
+6. What test proves incrementing the OTP counter does not refresh expiry?
+7. How do you catch a 10-minute collection `maxTTL` breaking a 30-minute cart requirement?
+8. For a session hard deadline, should exact boundary checks be tested at the unit layer or server layer?
+9. When checking why Query results differ from KV, which factors must be separated?
+10. How do you test a CAS conflict without using sleep to manufacture a race?
+11. How can a retry after timeout alter an OTP deadline?
+12. Rewrite the naive TTL test as **arrange → write → immediate GET + metadata → bounded poll → cleanup**.
 
-**Định hướng trả lời:**
+**Guided Answers:**
 
-- Kiểm tra document tồn tại trước khi đợi.
-- Dùng Clock cố định cho logic thời gian.
-- Đọc expiry metadata ngay sau ghi để chứng minh TTL được áp.
-- Poll có thời hạn thay cho sleep tùy tiện.
-- Test Query/index và cache riêng với KV.
-- Dùng CAS cũ để tạo conflict có thể tái hiện.
-- Với OTP dùng fixed deadline và preserve expiry; với cart hiểu server maxTTL.
-- Không coi TTL là scheduler hoặc cam kết xóa vật lý ngay.
+- Verify document existence before waiting.
+- Use a fixed `Clock` for business time logic.
+- Read expiry metadata right after writing to prove TTL was applied.
+- Use bounded polling instead of arbitrary sleeps.
+- Test Query/indexes and caches separately from KV.
+- Use a stale CAS value to trigger conflicts deterministically.
+- For OTPs use fixed deadlines and preserve expiry; for carts account for server `maxTTL`.
+- Never treat TTL as a scheduler or an immediate physical erasure guarantee.
 
-## 34. Checklist cho một test TTL tốt
+## 34. Checklist for a Good TTL Test
 
-- [ ] Test có mục tiêu rõ: tính deadline, metadata hay KV không còn đọc được.
-- [ ] Logic thời gian nghiệp vụ đã tách ra để unit test với `Clock.fixed`.
-- [ ] Không sửa đồng hồ Couchbase Server để chạy nhanh test.
-- [ ] Không dùng `Thread.sleep` làm bằng chứng duy nhất về expiry.
-- [ ] Key test là duy nhất và không chứa dữ liệu người dùng thật.
-- [ ] Bucket/scope/collection được setup rõ, `maxTTL` được xác minh.
-- [ ] Mutation write hoàn tất trước khi GET và polling.
-- [ ] Có assertion content tồn tại ngay sau write.
-- [ ] Có metadata expiry readback trước khi deadline.
-- [ ] So relative TTL bằng cửa sổ thời gian, không từng mili giây.
-- [ ] Absolute deadline được kiểm tra với độ chính xác SDK/server hỗ trợ.
-- [ ] Polling có atMost và interval hợp lý, không chạy vô hạn.
-- [ ] Chỉ coi document-not-found là tín hiệu mất document; không nuốt mọi exception.
-- [ ] Không kết luận từ KV not-found rằng dữ liệu đã bị purge khỏi backup.
-- [ ] Có test riêng create/update `@Document` và preserve/refresh expiry.
-- [ ] Reactive virtual time chỉ dùng cho publisher trong JVM.
-- [ ] Không dùng SQL++ scan consistency như công cụ ép expiry pager chạy.
-- [ ] Có test CAS conflict bằng cách điều phối trạng thái, không dựa vào sleep.
-- [ ] Retry không tạo deadline mới khi chính sách cố định.
-- [ ] Kiểm tra cleanup chỉ ảnh hưởng key test.
-- [ ] Không biến suite thành các bài đợi nhiều phút khi unit test có thể chứng minh policy.
-- [ ] Ghi lại điều kiện test, version và chẩn đoán khi CI lỗi.
+- [ ] Test has a clear goal: deadline math, metadata, or KV unreadability.
+- [ ] Business time logic is isolated for unit testing with `Clock.fixed`.
+- [ ] Couchbase Server's clock is never altered to speed up tests.
+- [ ] `Thread.sleep` is not used as the sole proof of expiration.
+- [ ] Test keys are unique and contain no real user data.
+- [ ] Bucket/scope/collection are explicitly set up and `maxTTL` is verified.
+- [ ] Write mutation completes before GET and polling.
+- [ ] Content existence is asserted immediately after write.
+- [ ] Expiry metadata is read back before the deadline.
+- [ ] Relative TTL is checked against a time window, not exact milliseconds.
+- [ ] Absolute deadlines are checked at SDK/server-supported precision.
+- [ ] Polling has sensible `atMost` and `pollInterval` bounds, never infinite.
+- [ ] Only document-not-found counts as missing document; not all exceptions are swallowed.
+- [ ] KV not-found is not taken to prove data was purged from backups.
+- [ ] Separate tests cover `@Document` create/update and preserve/refresh expiry.
+- [ ] Reactive virtual time is used only for in-JVM publishers.
+- [ ] SQL++ scan consistency is not used as a tool to force the expiry pager to run.
+- [ ] CAS conflicts are tested via coordinated state rather than sleeps.
+- [ ] Retries do not generate new deadlines under fixed-deadline policies.
+- [ ] Cleanup deletes only keys created by the test itself.
+- [ ] Suites are not turned into multi-minute waits when unit tests can prove policy.
+- [ ] Test conditions, versions, and diagnostics are recorded on CI failures.
 
-## 35. Tổng kết
+## 35. Summary
 
-Kiểm thử expiration trong **Spring Data Couchbase** không nên dựa vào “ngủ N giây rồi hy vọng document biến mất”. Một chiến lược bền vững gồm **hai lớp**:
+Testing expiration in **Spring Data Couchbase** should never rely on "sleep N seconds and hope the document vanishes." A sustainable strategy has **two layers**:
 
-1. **Unit test với `Clock.fixed`/`Clock.offset`** để kiểm tra chính xác ranh giới deadline, idle TTL, absolute lifetime, OTP không gia hạn và quy tắc retry mà không cần chờ.
-2. **Integration test với Couchbase thật** để xác minh thao tác ghi, đọc metadata expiry ngay sau mutation rồi **bounded polling** theo KV cho đến khi document không còn hợp lệ.
+1. **Unit tests with `Clock.fixed`/`Clock.offset`** to verify exact deadline boundaries, idle TTLs, absolute lifetimes, non-extending OTPs, and retry rules with zero waiting.
+2. **Integration tests against real Couchbase** to verify writes, read expiry metadata immediately after mutations, and perform **bounded KV polling** until the document becomes invalid.
 
-Cần tách test SQL++ index visibility, cache và reactive virtual time khỏi đồng hồ expiry của server. Đồng thời, `maxTTL`, CAS, timeout, retry và đường ghi repository/`CouchbaseTemplate`/SDK phải được kiểm chứng trên đúng keyspace và phiên bản.
+Keep SQL++ index visibility, cache, and reactive virtual-time tests separate from the server's expiry clock. At the same time, verify `maxTTL`, CAS, timeouts, retries, and repository/`CouchbaseTemplate`/SDK write paths against the exact target keyspace and version.
 
-Khi kiểm tra theo bất biến, đo đúng tầng và chẩn đoán các mốc quan sát một cách có cơ sở, bộ test TTL sẽ nhanh hơn, ít flaky hơn và thực sự bảo vệ vòng đời dữ liệu thay vì chỉ kiểm tra máy CI có chờ đủ lâu hay không.
-
+By testing invariants, measuring at the right layer, and diagnosing observation points systematically, TTL test suites become faster, far less flaky, and genuinely protective of data lifecycles instead of merely testing whether CI waited long enough.

@@ -1,29 +1,29 @@
-# Chọn principal đúng kiểu mà cơ chế xác thực thực tế tạo ra
+# Choosing the Exact Principal Type Produced by the Real Authentication Mechanism
 
-Trong chương **Cơ chế chuyên biệt** của module **SPRING_SECURITY_TESTING**, một nguyên nhân phổ biến khiến kiểm thử bảo mật “xanh giả” là **tạo sai kiểu principal**. Ví dụ, ứng dụng đọc claim từ `Jwt` nhưng bài test lại dùng `@WithMockUser`; hoặc controller yêu cầu `OidcUser` nhưng test chỉ cấp `OAuth2User` thông thường. Hai đối tượng có thể có cùng tên người dùng và quyền, song **không đại diện cho cùng cơ chế xác thực**.
+In the **Specialized Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module, a common cause of "false-green" security tests is **creating the wrong principal type**. For example, the application reads claims from a `Jwt`, yet the test uses `@WithMockUser`; or the controller requires an `OidcUser`, yet the test only supplies an ordinary `OAuth2User`. Both objects may share the same username and authorities, yet **they do not represent the same authentication mechanism**.
 
-Mục tiêu bài học là chọn đúng `Authentication`, principal, attributes/claims và authorities cho **Servlet/MockMvc** lẫn **Reactive/WebTestClient**, đồng thời phân biệt kiểm thử *hành vi sau xác thực* với kiểm thử *quá trình xác thực thật*. Đây là nền tảng để kiểm chứng HTTP 200/401/403, `SecurityContext`, JWT, opaque token, OAuth2/OIDC Login và các cơ chế như X.509, SAML2 hoặc API key mà không dùng tài khoản hay token thật.
+The lesson goal is to choose the exact `Authentication`, principal, attributes/claims, and authorities for both **Servlet/MockMvc** and **Reactive/WebTestClient**, while distinguishing *post-authentication behavior* tests from *real authentication process* tests. This is the foundation for verifying HTTP 200/401/403, `SecurityContext`, JWT, opaque tokens, OAuth2/OIDC Login, and mechanisms such as X.509, SAML2, or API keys without using real accounts or tokens.
 
-## 1. Vì sao `username` giống nhau không đồng nghĩa principal giống nhau?
+## 1. Why Does an Identical `username` Not Mean the Same Principal?
 
-Spring Security đặt thông tin người gọi trong `SecurityContext`, thông thường thông qua `Authentication`. Một `Authentication` có:
+Spring Security stores caller information in `SecurityContext`, typically via `Authentication`. An `Authentication` contains:
 
-- **Principal:** đại diện danh tính đã xác thực, nhưng có thể là `UserDetails`, `Jwt`, `OAuth2AuthenticatedPrincipal`, `OAuth2User`, `OidcUser`, một đối tượng tùy biến hoặc thậm chí một chuỗi.
-- **Authorities:** các `GrantedAuthority` dùng cho `hasAuthority`, `hasRole`, biểu thức method security hoặc logic phân quyền khác.
-- **Credentials/details:** thông tin phụ thuộc cơ chế; không nên ghi credentials hoặc token nguyên văn vào log/test report.
-- **Authenticated flag:** cho biết trạng thái của authentication object; nó không tự chứng minh rằng một bộ kiểm thử có mock principal đã kiểm tra mật khẩu, chữ ký JWT hay token introspection.
+- **Principal:** represents the authenticated identity, and may be a `UserDetails`, `Jwt`, `OAuth2AuthenticatedPrincipal`, `OAuth2User`, `OidcUser`, a custom object, or even a string.
+- **Authorities:** `GrantedAuthority` instances used by `hasAuthority`, `hasRole`, method security expressions, or other authorization logic.
+- **Credentials/details:** mechanism-dependent metadata; never log or print raw credentials or tokens into logs/test reports.
+- **Authenticated flag:** indicates the state of the authentication object; it does not prove that a test with a mocked principal verified passwords, JWT signatures, or token introspection.
 
 ```mermaid
 flowchart TD
     R[HTTP request] --> A[Security filter chain]
-    A --> M{Cơ chế xác thực}
+    A --> M{Authentication mechanism}
     M --> U[Form / Basic: UserDetails]
     M --> J[Bearer JWT: Jwt]
     M --> O[Opaque bearer: OAuth2AuthenticatedPrincipal]
     M --> L[OAuth2 Login: OAuth2User]
     M --> I[OIDC Login: OidcUser]
     M --> S[SAML2 / X.509 / custom principal]
-    U --> C[SecurityContext chứa Authentication]
+    U --> C[SecurityContext holding Authentication]
     J --> C
     O --> C
     L --> C
@@ -32,36 +32,36 @@ flowchart TD
     C --> H[Controller / method security]
 ```
 
-Điều **không nên làm** là thay mọi nhánh trên bằng `@WithMockUser(username = "alice")` rồi kết luận tất cả luồng xác thực hoạt động. Annotation này tạo một `UserDetails` giả phù hợp cho kiểm tra username/role, nhưng không dựng ID token, JWT claim, UserInfo hay opaque introspection metadata.
+What you **must not do** is replace every branch above with `@WithMockUser(username = "alice")` and conclude that all authentication flows work. That annotation creates a mocked `UserDetails` suited for testing username/role checks, but it never builds an ID token, JWT claims, UserInfo, or opaque introspection metadata.
 
-## 2. Bảng đối chiếu cơ chế, Authentication và principal
+## 2. Reference Table: Mechanism, Authentication, and Principal
 
-| Cơ chế đang dùng | `Authentication` thường gặp | Principal thực tế thường gặp | Dữ liệu ứng dụng có thể cần |
+| Active mechanism | Typical `Authentication` | Typical real principal | Data the app may need |
 | --- | --- | --- | --- |
-| Username/password qua form login hoặc HTTP Basic | `UsernamePasswordAuthenticationToken` | `UserDetails`, thường là `User` | `getUsername()`, authorities |
-| Bearer JWT resource server | `JwtAuthenticationToken` | `Jwt` | `sub`, `iss`, `aud`, `scope`, claim riêng |
-| Opaque bearer token resource server | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | Attributes từ introspection như `sub`, `client_id`, `scope`, `tenant_id` |
-| OAuth2 Login (không phải OIDC) | `OAuth2AuthenticationToken` | `OAuth2User` | `getAttributes()`, `getName()` |
+| Username/password via form login or HTTP Basic | `UsernamePasswordAuthenticationToken` | `UserDetails`, usually `User` | `getUsername()`, authorities |
+| Bearer JWT resource server | `JwtAuthenticationToken` | `Jwt` | `sub`, `iss`, `aud`, `scope`, custom claims |
+| Opaque bearer token resource server | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | Attributes from introspection such as `sub`, `client_id`, `scope`, `tenant_id` |
+| OAuth2 Login (non-OIDC) | `OAuth2AuthenticationToken` | `OAuth2User` | `getAttributes()`, `getName()` |
 | OpenID Connect Login | `OAuth2AuthenticationToken` | `OidcUser` | `getIdToken()`, `getUserInfo()`, `getClaims()`, `getSubject()` |
-| SAML2 Login | `Saml2Authentication` | `Saml2AuthenticatedPrincipal` trong cấu hình thông dụng | NameID, các attributes/assertion đã được xử lý |
-| X.509 hoặc pre-authentication | Có thể là `PreAuthenticatedAuthenticationToken` | Chuỗi tên hoặc `UserDetails`/custom principal, phụ thuộc provider | Danh tính từ certificate/nguồn tin cậy đã xác minh |
-| API key/filter tùy biến | Do ứng dụng định nghĩa, có thể dùng `AbstractAuthenticationToken` | Custom principal riêng | Client ID, tenant, capabilities, thuộc tính đã được xác thực |
+| SAML2 Login | `Saml2Authentication` | `Saml2AuthenticatedPrincipal` in standard setups | NameID, processed attributes/assertions |
+| X.509 or pre-authentication | Potentially `PreAuthenticatedAuthenticationToken` | Name string or `UserDetails`/custom principal, provider-dependent | Identity from verified certificate/trusted source |
+| Custom API key/filter | Application-defined, potentially extending `AbstractAuthenticationToken` | Dedicated custom principal | Client ID, tenant, capabilities, verified attributes |
 
-Đây là **các dạng thường gặp**, không phải hợp đồng bất biến cho mọi dự án. `AuthenticationProvider`, `JwtAuthenticationConverter`, `OpaqueTokenIntrospector`, `OidcUserService` hoặc một authentication filter tùy biến có thể thay đổi principal. Hãy xác định **bean và cơ chế thật của ứng dụng** trước khi chọn fixture.
+These are **common patterns**, not an immutable contract across every project. An `AuthenticationProvider`, `JwtAuthenticationConverter`, `OpaqueTokenIntrospector`, `OidcUserService`, or custom authentication filter can alter the principal. Always identify **the application's real beans and mechanisms** before picking a fixture.
 
-### Phân biệt principal, Authentication và authority
+### Distinguishing Principal, Authentication, and Authority
 
-Ba câu hỏi khác nhau cần ba loại assertion:
+Three different questions require three kinds of assertions:
 
-1. **Đây là kiểu xác thực nào?** Ví dụ `JwtAuthenticationToken` không phải `OAuth2AuthenticationToken`.
-2. **Principal mang dữ liệu gì?** Ví dụ `Jwt.getClaimAsString("tenant_id")` khác `OidcUser.getUserInfo()`.
-3. **Được phép làm gì?** Ví dụ `SCOPE_orders.read` nằm trong `Authentication.getAuthorities()`, không tự xuất hiện chỉ vì principal có một attribute cùng tên.
+1. **Which authentication type is this?** For instance, `JwtAuthenticationToken` is not `OAuth2AuthenticationToken`.
+2. **What data does the principal carry?** For instance, `Jwt.getClaimAsString("tenant_id")` differs from `OidcUser.getUserInfo()`.
+3. **What is permitted?** For instance, `SCOPE_orders.read` lives in `Authentication.getAuthorities()`, and does not appear automatically just because the principal has a similarly named attribute.
 
-Test có thể pass `hasAuthority("SCOPE_orders.read")` dù việc ánh xạ `scope` từ token **chưa hề được thực thi**, nếu fixture đã gắn authority trực tiếp.
+A test can pass `hasAuthority("SCOPE_orders.read")` even if token `scope` mapping **never ran**, whenever the fixture attached the authority directly.
 
-## 3. Chọn `UserDetails` khi code thật dùng username/password
+## 3. Choosing `UserDetails` When Production Code Uses Username/Password
 
-Với form login hoặc HTTP Basic dùng `UserDetailsService`, controller có thể cần `UserDetails`:
+With form login or HTTP Basic backed by `UserDetailsService`, a controller may expect `UserDetails`:
 
 ```java
 @GetMapping("/account/me")
@@ -70,7 +70,7 @@ Map<String, String> me(@AuthenticationPrincipal UserDetails user) {
 }
 ```
 
-Trường hợp này `@WithMockUser` hoặc `user(...)` trong MockMvc là fixture phù hợp:
+In this case, `@WithMockUser` or `user(...)` in MockMvc is an appropriate fixture:
 
 ```java
 @Test
@@ -89,15 +89,15 @@ void annotatedUserCanExerciseRolePolicy() throws Exception {
 }
 ```
 
-Hai ví dụ giả định controller và security chain được nạp, endpoint `/account/admin` yêu cầu `ROLE_ADMIN`. Với `@WithMockUser`, Spring Security Test thường tạo `UsernamePasswordAuthenticationToken` cùng principal `User`. Nếu ứng dụng dùng custom `UserDetails` với thuộc tính domain đặc biệt, nên tạo đúng custom principal hoặc dùng `@WithUserDetails` với `UserDetailsService` test.
+Both examples assume the controller and security chain are loaded and `/account/admin` requires `ROLE_ADMIN`. With `@WithMockUser`, Spring Security Test typically creates a `UsernamePasswordAuthenticationToken` with a `User` principal. If the application uses a custom `UserDetails` carrying special domain properties, build that exact custom principal or use `@WithUserDetails` with a test `UserDetailsService`.
 
-`@WithUserDetails` giúp lấy người dùng từ `UserDetailsService`, nhưng vẫn **không tự gửi mật khẩu qua HTTP hay xác minh password encoder**. Để kiểm tra HTTP Basic/form authentication thật, hãy gửi credential fixture qua cơ chế login của ứng dụng và kiểm tra cả mật khẩu sai lẫn đúng. Tên `fixture-admin` không có nghĩa tài khoản này tồn tại trên hệ thống triển khai.
+`@WithUserDetails` loads the user from `UserDetailsService`, yet still **does not submit passwords over HTTP or verify a password encoder**. To test real HTTP Basic/form authentication, submit fixture credentials through the app's login mechanism and test both wrong and right passwords. The name `fixture-admin` does not mean that account exists on deployed systems.
 
-**Không dùng** `@WithMockUser` cho endpoint bắt buộc đọc `Jwt`, `OidcUser` hoặc `OAuth2AuthenticatedPrincipal`: tên người dùng đúng vẫn không giải quyết được sai kiểu principal.
+**Never use** `@WithMockUser` for endpoints that require reading `Jwt`, `OidcUser`, or `OAuth2AuthenticatedPrincipal`: a matching username does not fix the wrong principal type.
 
-## 4. Bearer JWT: principal là `Jwt`, không phải `UserDetails`
+## 4. Bearer JWT: The Principal Is `Jwt`, Not `UserDetails`
 
-Trong OAuth2 Resource Server dùng JWT, Spring Security thường tạo `JwtAuthenticationToken`, có principal là đối tượng `Jwt`. Controller đọc claim bằng API của `Jwt`:
+In an OAuth2 Resource Server using JWT, Spring Security typically creates a `JwtAuthenticationToken` whose principal is a `Jwt` object. The controller reads claims using the `Jwt` API:
 
 ```java
 record IdentityView(String subject, String tenant) {}
@@ -114,7 +114,7 @@ IdentityView jwtIdentity(
 }
 ```
 
-Để kiểm tra **logic HTTP sau khi JWT đã xác thực**, dùng `jwt()` của `SecurityMockMvcRequestPostProcessors`:
+To test **HTTP logic after JWT authentication**, use `jwt()` from `SecurityMockMvcRequestPostProcessors`:
 
 ```java
 @Test
@@ -131,27 +131,27 @@ void jwtClaimsReachTheController() throws Exception {
 }
 ```
 
-Ví dụ giả định route thuộc security chain resource server JWT và có chính sách phù hợp. Nếu route yêu cầu `SCOPE_profile.read`, một test cùng principal nhưng `.authorities(new SimpleGrantedAuthority("SCOPE_other.read"))` phải trả 403; route không có bearer authentication phải bị từ chối theo entry point đã cấu hình, thường là 401.
+This example assumes the route sits in the JWT resource server security chain with matching rules. If the route requires `SCOPE_profile.read`, a test with the same principal but `.authorities(new SimpleGrantedAuthority("SCOPE_other.read"))` must return 403; a route missing bearer authentication must be rejected per the configured entry point, typically 401.
 
-### Sai kiểu trong cùng endpoint
+### Wrong Type Against the Same Endpoint
 
 ```java
 @Test
 @WithMockUser(username = "fixture-sub-501")
 void thisDoesNotConstructJwtPrincipal() throws Exception {
-    // Gọi controller yêu cầu Jwt không trở thành test JWT hợp lệ
-    // chỉ nhờ username giống claim sub.
+    // Calling a controller requiring Jwt does not become a valid JWT test
+    // merely because the username matches the sub claim.
     mvc.perform(get("/api/jwt/me"));
 }
 ```
 
-Đoạn trên là **ví dụ anti-pattern**, cố ý không đặt assertion HTTP cố định: khi dùng `@AuthenticationPrincipal` sai kiểu, framework có thể trả `null` theo mặc định hoặc ném lỗi nếu `errorOnInvalidType = true`; exception handler quyết định response cuối. Điều cần sửa là **fixture**, không phải viết một kỳ vọng 200 cho principal sai kiểu.
+The snippet above is an **anti-pattern example**, intentionally omitting a fixed HTTP assertion: when `@AuthenticationPrincipal` receives an incompatible type, the framework may inject `null` by default or throw an error if `errorOnInvalidType = true`; the exception handler decides the final response. What needs fixing is the **fixture**, rather than asserting 200 for the wrong principal type.
 
-`jwt()` cũng không xác minh chữ ký hoặc `exp`/`nbf`/issuer/audience. Với nhóm test đó, gửi Bearer header chứa **JWT thực sự được ký bằng private key test**, cho `JwtDecoder` dùng public key/issuer fixture để kiểm tra. Đừng tuyên bố “JWT hết hạn bị từ chối” dựa trên một mock `Jwt` đã được gắn thẳng vào security context.
+`jwt()` also does not verify signatures or `exp`/`nbf`/issuer/audience. For that test group, send a Bearer header containing a **real JWT signed with a test private key**, letting `JwtDecoder` validate it with a test public key/issuer fixture. Never claim "expired JWTs are rejected" based on a mocked `Jwt` injected directly into the security context.
 
-## 5. Opaque bearer token: dùng `OAuth2AuthenticatedPrincipal` và attributes
+## 5. Opaque Bearer Token: Use `OAuth2AuthenticatedPrincipal` and Attributes
 
-Một resource server dùng opaque token thường nhận phản hồi từ introspection endpoint rồi tạo `BearerTokenAuthentication`. Principal ở dạng `OAuth2AuthenticatedPrincipal`, cho phép đọc attributes:
+A resource server using opaque tokens typically receives a response from an introspection endpoint and builds a `BearerTokenAuthentication`. The principal is an `OAuth2AuthenticatedPrincipal`, exposing attributes:
 
 ```java
 @GetMapping("/api/opaque/me")
@@ -169,7 +169,7 @@ IdentityView opaqueIdentity(
 }
 ```
 
-MockMvc hỗ trợ `opaqueToken()` để dựng trạng thái principal opaque đã xác thực:
+MockMvc provides `opaqueToken()` to construct an authenticated opaque principal state:
 
 ```java
 @Test
@@ -188,18 +188,18 @@ void opaquePrincipalSuppliesAttributes() throws Exception {
 }
 ```
 
-Những attributes này là **dữ liệu giả**. Trong triển khai thật, Spring Security chỉ nên tin principal sau khi introspection xác nhận token đang hoạt động. Dùng `opaqueToken()`/WebFlux `mockOpaqueToken()` có nghĩa **bỏ qua** HTTP introspection; không kiểm tra được `active: false`, token bị thu hồi, timeout hay HTTP 5xx của authorization server.
+These attributes are **mocked data**. In a real deployment, Spring Security should trust the principal only after introspection confirms the token is active. Using `opaqueToken()`/WebFlux `mockOpaqueToken()` **bypasses** HTTP introspection; it cannot test `active: false`, revoked tokens, timeouts, or authorization server HTTP 5xx errors.
 
-**Attributes khác authorities:** một map có `scope=profile.read` chưa đồng nghĩa `Authentication` có `SCOPE_profile.read`. Nếu gọi `.authorities(...)`, test đã thiết lập quyền trực tiếp và chưa kiểm tra bước biến đổi scope trong introspector. Viết test riêng cho `OpaqueTokenIntrospector` hoặc `ReactiveOpaqueTokenIntrospector` với HTTP stub nếu ánh xạ quyền là mục tiêu.
+**Attributes differ from authorities:** a map containing `scope=profile.read` does not mean `Authentication` holds `SCOPE_profile.read`. Calling `.authorities(...)` configures permissions directly without testing scope conversion inside the introspector. Write dedicated tests for `OpaqueTokenIntrospector` or `ReactiveOpaqueTokenIntrospector` with HTTP stubs when authority mapping is the target.
 
-## 6. OAuth2 Login và OIDC Login: hai principal không thể tráo đổi
+## 6. OAuth2 Login and OIDC Login: Two Non-Interchangeable Principals
 
-Ứng dụng **OAuth2 client đăng nhập qua trình duyệt** khác với resource server nhận Bearer token. Một user đã đăng nhập OAuth2 thường có `OAuth2AuthenticationToken`, nhưng principal phụ thuộc cơ chế:
+A **browser-based OAuth2 client login** app differs from a resource server accepting Bearer tokens. An OAuth2-authenticated user typically receives `OAuth2AuthenticationToken`, yet the principal depends on the mechanism:
 
-- **OAuth2 Login thuần:** `OAuth2User`, thường là `DefaultOAuth2User`. Dùng `getAttributes()`.
-- **OIDC Login:** `OidcUser`, thường là `DefaultOidcUser`, có `getIdToken()`, `getUserInfo()`, `getClaims()`, `getSubject()`.
+- **Plain OAuth2 Login:** `OAuth2User`, usually `DefaultOAuth2User`. Uses `getAttributes()`.
+- **OIDC Login:** `OidcUser`, usually `DefaultOidcUser`, offering `getIdToken()`, `getUserInfo()`, `getClaims()`, `getSubject()`.
 
-Hai controller tiêu biểu:
+Two typical controllers:
 
 ```java
 @GetMapping("/ui/oauth2/profile")
@@ -217,17 +217,17 @@ Map<String, Object> oidcProfile(
 }
 ```
 
-`OidcUser` là một dạng `OAuth2User`, vì vậy code chỉ yêu cầu giao diện `OAuth2User` có thể nhận được OIDC principal. **Chiều ngược lại không đúng**: `DefaultOAuth2User` thông thường không có ID token và không thể đáp ứng method yêu cầu `OidcUser`.
+`OidcUser` extends `OAuth2User`, so code expecting `OAuth2User` can accept an OIDC principal. **The reverse is false**: an ordinary `DefaultOAuth2User` has no ID token and cannot satisfy methods expecting `OidcUser`.
 
-### MockMvc: chọn đúng post-processor
+### MockMvc: Picking the Right Post-Processor
 
 ```java
-// OAuth2 Login thông thường:
+// Standard OAuth2 Login:
 mvc.perform(get("/ui/oauth2/profile")
         .with(oauth2Login()))
     .andExpect(status().isOk());
 
-// OIDC Login khi controller cần ID token:
+// OIDC Login when the controller needs an ID token:
 mvc.perform(get("/ui/oidc/profile")
         .with(oidcLogin().idToken(id -> id
             .claim("iss", "https://issuer.test.invalid")
@@ -236,23 +236,23 @@ mvc.perform(get("/ui/oidc/profile")
     .andExpect(jsonPath("$.subject").value("fixture-oidc-sub"));
 ```
 
-Đây là ví dụ tích hợp **sau đăng nhập**; cần nạp đúng OAuth2/OIDC Login security chain và registration fixture trong context. `oidcLogin()` không gọi authorization endpoint, token endpoint, JWKS hay UserInfo endpoint thật. Nó cố ý bỏ qua kiểm tra `state`, `nonce`, `iss`, `aud` và chữ ký ID token. Muốn kiểm chứng những bước này, cần stub OIDC Provider và chạy Authorization Code callback thật với khóa ký test.
+These are **post-login** integration examples; the right OAuth2/OIDC Login security chain and registration fixtures must be loaded in the context. `oidcLogin()` never calls a real authorization endpoint, token endpoint, JWKS, or UserInfo endpoint. It intentionally skips validating `state`, `nonce`, `iss`, `aud`, and ID token signatures. To verify those steps, stub an OIDC Provider and execute a real Authorization Code callback with test signing keys.
 
-**ID token không phải access token:** `JwtAuthenticationToken` từ bearer resource server không tự trở thành `OidcUser`, dù JWT chứa claim `sub` và `email`. Đừng dùng `jwt()` thay `oidcLogin()` cho controller dựa vào `OidcUser.getIdToken()`.
+**An ID token is not an access token:** `JwtAuthenticationToken` from a bearer resource server does not become an `OidcUser` even if the JWT contains `sub` and `email` claims. Never use `jwt()` in place of `oidcLogin()` for controllers relying on `OidcUser.getIdToken()`.
 
-### UserInfo có thể không tồn tại
+### UserInfo May Be Absent
 
-Không phải mọi phiên OIDC đều cung cấp `OidcUserInfo`. Nếu code gọi `user.getUserInfo().getPreferredUsername()` mà không kiểm tra `null`, test chỉ có ID token có thể phát hiện lỗi đó. Cần ít nhất hai fixture: có UserInfo và không có UserInfo, để xác nhận fallback hoặc lỗi đúng hợp đồng. Một test `@WithMockUser` hoàn toàn không thể kiểm chứng nhánh này.
+Not every OIDC session supplies `OidcUserInfo`. If code calls `user.getUserInfo().getPreferredUsername()` without a `null` check, a test with only an ID token can catch that bug. Maintain at least two fixtures—with UserInfo and without UserInfo—to confirm fallback or error behavior per contract. A `@WithMockUser` test cannot verify this branch at all.
 
-## 7. SAML2, X.509 và filter tùy biến: không tự suy ra kiểu principal
+## 7. SAML2, X.509, and Custom Filters: Never Guess the Principal Type
 
-Các cơ chế chuyên biệt không nên bị ép vào cùng một lớp principal:
+Specialized mechanisms should not be forced into the same principal class:
 
-**SAML2 Login:** Sau khi assertion SAML được xác minh và mapping hoàn tất, ứng dụng có thể nhận `Saml2Authentication` với principal `Saml2AuthenticatedPrincipal`. Nếu service cần NameID hoặc attributes SAML, dùng fixture SAML đúng kiểu. Một `@WithMockUser(username = "name-id")` chỉ chứng minh role/username, không xác minh XML signature, audience, issuer, thời gian hoặc replay protection của SAML assertion.
+**SAML2 Login:** Once the SAML assertion is verified and mapped, the application may receive a `Saml2Authentication` holding a `Saml2AuthenticatedPrincipal`. If a service expects NameID or SAML attributes, use an accurate SAML fixture. A `@WithMockUser(username = "name-id")` only checks role/username, never XML signatures, audience, issuer, timestamps, or replay protection on the SAML assertion.
 
-**X.509/mTLS:** Trong pre-authentication, chuỗi tên được trích từ certificate có thể đi vào `PreAuthenticatedAuthenticationToken`, rồi provider ánh xạ thành `UserDetails` hoặc principal tùy biến. Kiểu cuối cùng phụ thuộc cấu hình `AuthenticationUserDetailsService` và provider; không mặc định principal luôn là `X509Certificate`. Muốn test filter trích subject từ certificate, hãy cung cấp certificate **fixture** và chạy đúng filter; dùng mock user không chứng minh TLS peer certificate đã được xác nhận.
+**X.509/mTLS:** In pre-authentication, the name extracted from a certificate may enter a `PreAuthenticatedAuthenticationToken`, which the provider maps into `UserDetails` or a custom principal. The final type depends on `AuthenticationUserDetailsService` and provider configuration; do not assume the principal is always `X509Certificate`. To test a filter extracting subjects from certificates, provide a **certificate fixture** and run the real filter; using a mock user does not prove a TLS peer certificate was verified.
 
-**API key/cơ chế tùy biến:** Một filter có thể tạo `ApiClientAuthentication` và `ApiClientPrincipal`, ví dụ:
+**API key / custom mechanism:** A filter may create `ApiClientAuthentication` and `ApiClientPrincipal`, for example:
 
 ```java
 record ApiClientPrincipal(String clientId, String tenantId) {}
@@ -279,19 +279,19 @@ final class ApiClientAuthentication extends AbstractAuthenticationToken {
 }
 ```
 
-Đây là **kiểu minh họa dành cho test**, không phải một cơ chế xác thực API key hoàn chỉnh. Chỉ code xác thực đáng tin cậy sau khi kiểm tra key/secret mới được tạo token có `authenticated=true`; không cho client tự chỉ định quyền/tenant qua header không được xác minh. Với custom token, tránh lưu raw API key trong `credentials` hoặc log.
+This is an **illustrative type for tests**, not a complete API key authentication implementation. Only trusted verification code—after validating the key/secret—may construct a token with `authenticated=true`; never let clients declare permissions/tenants via unverified headers. With custom tokens, avoid storing raw API keys in `credentials` or logs.
 
-Khi controller cần `ApiClientPrincipal`, viết fixture có **đúng đối tượng custom**, cùng test tích hợp gửi `X-Api-Key` fixture thật để bảo đảm filter/provider tạo authentication đúng kiểu. `@WithMockUser` không thể thay thế test này.
+When a controller expects `ApiClientPrincipal`, write fixtures with that **exact custom object**, paired with integration tests sending real `X-Api-Key` fixtures to prove the filter/provider creates the right authentication type. `@WithMockUser` cannot replace this test.
 
-## 8. `@AuthenticationPrincipal`: null, sai kiểu và cách báo lỗi rõ ràng
+## 8. `@AuthenticationPrincipal`: Nulls, Type Mismatches, and Explicit Failure Reporting
 
-Spring MVC/WebFlux hỗ trợ `@AuthenticationPrincipal` để giải principal từ `Authentication`. Khi argument có kiểu không tương thích:
+Spring MVC/WebFlux supports `@AuthenticationPrincipal` to resolve the principal from `Authentication`. When the parameter type is incompatible:
 
-- Mặc định, resolver có thể trả **`null`** thay vì tự chuyển kiểu principal.
-- Với `@AuthenticationPrincipal(errorOnInvalidType = true)`, resolver ném lỗi kiểu (thường là `ClassCastException`) để lộ fixture hoặc code sai kỳ vọng.
-- Việc ném lỗi không tự đồng nghĩa HTTP 401/403; response phụ thuộc exception handler và việc request đã đi qua filter hay chưa.
+- By default, the resolver may return **`null`** instead of coercing the principal type.
+- With `@AuthenticationPrincipal(errorOnInvalidType = true)`, the resolver throws a type error (typically `ClassCastException`) to surface mismatched fixtures or code expectations.
+- Throwing an error does not automatically yield HTTP 401/403; the response depends on your exception handler and whether the request traversed the filters.
 
-Ví dụ rõ ràng hơn trong controller yêu cầu JWT:
+A clearer example in a controller requiring JWT:
 
 ```java
 @GetMapping("/api/jwt/subject")
@@ -301,7 +301,7 @@ String subject(
 }
 ```
 
-Test cho route này nên dùng `jwt()` trên MockMvc hoặc `mockJwt()` trên WebTestClient, **không dùng** `@WithMockUser`. Khi thật sự cần dự án hỗ trợ nhiều authentication mechanism cho cùng một endpoint, đừng ép mọi principal sang một kiểu: có thể đọc `Authentication` và thực hiện **mapping theo loại** qua một lớp adapter riêng.
+Tests for this route should use `jwt()` on MockMvc or `mockJwt()` on WebTestClient, **never** `@WithMockUser`. When a project genuinely supports multiple authentication mechanisms on the same endpoint, do not force every principal into one class: read `Authentication` and perform **type-safe mapping** through a dedicated adapter layer.
 
 ```java
 record CallerIdentity(String subject, String tenantId) {}
@@ -327,13 +327,13 @@ CallerIdentity mapCaller(Authentication authentication) {
 }
 ```
 
-Ví dụ trên là **khung adapter**, chưa phải policy hoàn chỉnh: phải kiểm tra `subject`/`tenantId` có đúng kiểu, không rỗng, issuer đáng tin, tên tenant hợp lệ và quyền tương ứng. Nếu dự án **chỉ** cho phép JWT, đơn giản hơn và an toàn hơn là yêu cầu `Jwt` tường minh thay vì nhận mọi principal.
+The snippet above is an **adapter skeleton**, not a complete policy: verify `subject`/`tenantId` have the right types, are non-blank, come from a trusted issuer, match valid tenant names, and carry matching permissions. If a project **only** permits JWT, requiring `Jwt` explicitly is simpler and safer than accepting arbitrary principals.
 
-**Không coi giá trị `name` là khóa nhận dạng toàn cục.** `Authentication.getName()` có thể xuất phát từ username, JWT `sub`, OAuth2 `nameAttributeKey` hoặc SAML NameID. Với nhiều issuer/tenant, cần xác định nguồn định danh và phạm vi duy nhất theo contract; không gom hai người dùng chỉ vì string `getName()` giống nhau.
+**Never treat `name` as a global identifier.** `Authentication.getName()` may originate from a username, JWT `sub`, OAuth2 `nameAttributeKey`, or SAML NameID. Across multiple issuers/tenants, establish identity provenance and uniqueness scope by contract; never merge two users merely because their `getName()` strings match.
 
-## 9. Quan sát principal ở đúng chỗ trong `SecurityContext`
+## 9. Observing the Principal in the Right Place Inside `SecurityContext`
 
-Để biết request thực sự mang loại authentication nào, quan sát **bên trong pipeline bảo mật**, không đọc context ở thời điểm tùy ý sau test:
+To see which authentication type a request actually carries, inspect it **inside the security pipeline** rather than reading context at an arbitrary moment after the test:
 
 ```java
 @GetMapping("/test-only/security-shape")
@@ -345,7 +345,7 @@ Map<String, String> securityShape(Authentication authentication) {
 }
 ```
 
-Endpoint này chỉ thích hợp cho **test fixture**, không nên công khai trong production vì có thể tiết lộ thông tin cấu trúc bảo mật. Đối với Servlet, `SecurityContextHolder` gắn với thread request và có thể bị filter xóa sau khi response hoàn tất. Với WebFlux, principal đi qua **Reactor Context**, có thể quan sát ở service bằng `ReactiveSecurityContextHolder.getContext()`:
+This endpoint suits **test fixtures only** and should never be exposed in production since it reveals security structure. On Servlet, `SecurityContextHolder` is bound to the request thread and may be cleared by filters after the response finishes. On WebFlux, the principal flows through **Reactor Context**, observable in services via `ReactiveSecurityContextHolder.getContext()`:
 
 ```java
 Mono<String> principalClassName() {
@@ -355,7 +355,7 @@ Mono<String> principalClassName() {
 }
 ```
 
-Trên WebFlux, **không** kiểm tra `SecurityContextHolder.getContext()` từ thread JUnit rồi suy luận principal của reactive subscription. Nếu test method security trực tiếp bằng `StepVerifier`, gắn đúng `Authentication` vào publisher:
+On WebFlux, **never** read `SecurityContextHolder.getContext()` from the JUnit thread and infer the reactive subscription's principal. When testing method security directly with `StepVerifier`, attach the right `Authentication` to the publisher:
 
 ```java
 Mono<String> secured = service.readSensitiveValue()
@@ -367,20 +367,20 @@ StepVerifier.create(secured)
     .verifyComplete();
 ```
 
-Ví dụ giả định service là Spring bean có reactive method security bật khi cần kiểm tra `@PreAuthorize`. Với HTTP, nên xác nhận principal qua giá trị controller thực sự trả ra và các ca thiếu quyền/anonymous, không chỉ test một endpoint chẩn đoán.
+This example assumes the service is a Spring bean with reactive method security enabled when testing `@PreAuthorize`. For HTTP, verify principals via actual controller outputs and missing-permission/anonymous cases, not solely a diagnostic endpoint.
 
-## 10. MockMvc: fixture nào đúng cho từng controller?
+## 10. MockMvc: Which Fixture Matches Each Controller?
 
-| Controller cần | MockMvc post-processor thích hợp | Không dùng làm thay thế |
+| Controller expects | Suitable MockMvc post-processor | Do not substitute with |
 | --- | --- | --- |
-| `UserDetails`, username và role | `user(...)`, `@WithMockUser`, `@WithUserDetails` | Một JWT chỉ có `sub` |
-| `Jwt` và JWT claims | `jwt()` | `@WithMockUser` |
-| `OAuth2AuthenticatedPrincipal` từ opaque bearer | `opaqueToken()` | `jwt()` hoặc `oidcLogin()` |
-| `OAuth2User` từ OAuth2 Login | `oauth2Login()` | `opaqueToken()` |
-| `OidcUser` và ID token | `oidcLogin()` | `oauth2Login()` thông thường |
-| Custom `ApiClientPrincipal` | Custom `Authentication` / custom `@WithSecurityContext` | Username giả có cùng client ID |
+| `UserDetails`, username, and roles | `user(...)`, `@WithMockUser`, `@WithUserDetails` | A JWT with only `sub` |
+| `Jwt` and JWT claims | `jwt()` | `@WithMockUser` |
+| `OAuth2AuthenticatedPrincipal` from opaque bearer | `opaqueToken()` | `jwt()` or `oidcLogin()` |
+| `OAuth2User` from OAuth2 Login | `oauth2Login()` | `opaqueToken()` |
+| `OidcUser` and ID token | `oidcLogin()` | Plain `oauth2Login()` |
+| Custom `ApiClientPrincipal` | Custom `Authentication` / custom `@WithSecurityContext` | Mock username with the same client ID |
 
-Ví dụ test phải kiểm tra cả **principal** và **quyền**. Với route JWT chỉ cho phép `SCOPE_profile.read`, thử:
+Tests must verify both the **principal** and **permissions**. For a JWT route allowing only `SCOPE_profile.read`, test:
 
 ```java
 @Test
@@ -395,13 +395,13 @@ void jwtWithoutScopeIsForbidden() throws Exception {
 }
 ```
 
-Để test 403 có giá trị, security chain phải có rule yêu cầu `SCOPE_profile.read` cho endpoint; nếu route chỉ dùng `authenticated()`, JWT thiếu scope vẫn được phép theo cấu hình đó. Một assertion phải phản ánh **quy tắc thực tế**, không phỏng đoán rule tồn tại.
+For the 403 test to be meaningful, the security chain must require `SCOPE_profile.read` on that endpoint; if the route only enforces `authenticated()`, a JWT missing the scope is still allowed under that configuration. Assertions must reflect **actual rules**, never guessed rules.
 
-Với request anonymous, một resource server JWT/opaque thường trả 401; OAuth2 Login trên trình duyệt thường trả redirect đến trang đăng nhập thay vì 401. Nếu app có custom `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`, cập nhật mã kỳ vọng theo chính sách đã định nghĩa.
+For anonymous requests, a JWT/opaque resource server normally returns 401; browser-based OAuth2 Login usually redirects to a login page instead of returning 401. If your app defines a custom `AuthenticationEntryPoint` or `AccessDeniedHandler`, update expectations to match the defined policy.
 
-## 11. WebTestClient: `mockJwt`, `mockOpaqueToken` và `mockOidcLogin`
+## 11. WebTestClient: `mockJwt`, `mockOpaqueToken`, and `mockOidcLogin`
 
-Trên **Reactive/WebFlux**, chọn helper tương đương nhưng bắt đầu từ `SecurityMockServerConfigurers`:
+On **Reactive/WebFlux**, choose equivalent helpers starting from `SecurityMockServerConfigurers`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
@@ -410,7 +410,7 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
 ```
 
-Ví dụ với endpoint nhận JWT:
+Example for an endpoint expecting a JWT:
 
 ```java
 webTestClient.mutateWith(mockJwt()
@@ -425,7 +425,7 @@ webTestClient.mutateWith(mockJwt()
     .jsonPath("$.subject").isEqualTo("fixture-reactive-jwt");
 ```
 
-Ví dụ với endpoint nhận principal opaque:
+Example for an endpoint expecting an opaque principal:
 
 ```java
 webTestClient.mutateWith(mockOpaqueToken()
@@ -441,7 +441,7 @@ webTestClient.mutateWith(mockOpaqueToken()
     .jsonPath("$.subject").isEqualTo("fixture-reactive-opaque");
 ```
 
-Ví dụ OIDC Login trong một ứng dụng client WebFlux:
+Example of OIDC Login in a WebFlux client app:
 
 ```java
 webTestClient.mutateWith(mockOidcLogin()
@@ -455,13 +455,13 @@ webTestClient.mutateWith(mockOidcLogin()
     .jsonPath("$.subject").isEqualTo("fixture-reactive-oidc");
 ```
 
-Các đoạn này **thuộc các cấu hình ứng dụng tương ứng** (JWT resource server, opaque resource server, OAuth2/OIDC Login); không phải một cấu hình security mặc nhiên chấp nhận mọi cơ chế cùng lúc. `WebTestClient` cần được bind vào application context có `SecurityWebFilterChain` và dùng `.apply(springSecurity())` nếu tự tạo client, hoặc gửi request đến server đã cấu hình security đúng.
+These snippets **belong to their corresponding app configurations** (JWT resource server, opaque resource server, OAuth2/OIDC Login); no single default security setup accepts all mechanisms simultaneously. `WebTestClient` must bind to an application context with a `SecurityWebFilterChain` and apply `.apply(springSecurity())` when built manually, or target a server with proper security configured.
 
-**Đặc biệt:** `WebTestClient.bindToServer()` gửi HTTP tới server thật không thể chuyển `mockJwt()`, `mockOpaqueToken()` hoặc `mockOidcLogin()` phía JUnit thành một principal trên server thông qua socket. Khi đó phải gửi Basic/Bearer token fixture hoặc cookie/session được tạo bởi luồng login test thật.
+**Crucial note:** `WebTestClient.bindToServer()` sending HTTP to a real server cannot transmit JUnit-side `mockJwt()`, `mockOpaqueToken()`, or `mockOidcLogin()` into a server principal across a socket. In that mode, send Basic/Bearer token fixtures or cookies/sessions produced by a real test login flow.
 
-## 12. Tạo custom principal cho test mà không sửa production authentication
+## 12. Building Custom Test Principals Without Altering Production Authentication
 
-Khi ứng dụng dùng `ApiClientPrincipal`, tạo một factory test nhỏ để các case dùng đúng kiểu authentication:
+When the app uses `ApiClientPrincipal`, create a small test factory so tests supply the exact authentication type:
 
 ```java
 Authentication fixtureApiClient(
@@ -475,65 +475,65 @@ Authentication fixtureApiClient(
 }
 ```
 
-Đối với unit test service thuần, truyền fixture authentication trực tiếp cho method nhận `Authentication` hoặc gọi qua `SecurityContext` test đúng phạm vi. Với Spring MVC và nhiều test method, có thể xây annotation `@WithSecurityContext(factory = ...)` để đưa đúng custom `Authentication` vào context. Với test Reactive, gắn authentication vào `ReactiveSecurityContextHolder.withAuthentication(...)` trên đúng publisher.
+For pure service unit tests, pass the fixture authentication directly to methods taking `Authentication` or invoke through a properly scoped test `SecurityContext`. With Spring MVC and many test methods, build a `@WithSecurityContext(factory = ...)` annotation to inject the exact custom `Authentication`. In Reactive tests, attach the authentication via `ReactiveSecurityContextHolder.withAuthentication(...)` on the target publisher.
 
-Tuy nhiên, test **custom filter/provider** cần một nhóm kiểm thử riêng: gửi request có header API key fixture, để filter xác minh dữ liệu test, tạo `ApiClientAuthentication` và đặt security context. Không tạo trước principal bằng test annotation rồi tuyên bố filter đã xác minh API key.
+However, testing the **custom filter/provider** needs its own test suite: send requests carrying a fixture API key header, letting the filter verify test data, construct `ApiClientAuthentication`, and populate the security context. Never pre-populate the principal with a test annotation and claim the filter verified the API key.
 
-Một factory fixture nên cho phép tùy chỉnh **cả principal và authorities**, nhưng tránh cấp `ROLE_ADMIN` mặc định cho mọi test. Điều này khiến ca thiếu quyền không bao giờ chạy; nên có ít nhất một case principal hợp lệ nhưng authority không đủ.
+A fixture factory should allow customizing **both principal and authorities**, while avoiding granting `ROLE_ADMIN` by default to every test. Doing so prevents insufficient-permission cases from ever exercising denials; include at least one case with a valid principal lacking sufficient authority.
 
-## 13. Khi nào dùng mock và khi nào cần xác thực thật?
+## 13. When to Mock vs. When Real Authentication Is Needed?
 
-| Điều cần chứng minh | Nên dùng | Không được kết luận chỉ từ mock |
+| What must be proved | What to use | What must never be inferred from mocks alone |
 | --- | --- | --- |
-| Controller đọc `Jwt.getSubject()`/tenant | `jwt()` hoặc `mockJwt()` | JWT signature/expiry/issuer được xác minh |
-| Resource server kiểm tra role/authority từ bearer principal giả | `jwt()`, `opaqueToken()`, các bản mock Reactive | Decoder hoặc introspection xử lý token thật |
-| Controller đọc `OidcUser.getIdToken()` | `oidcLogin()` hoặc `mockOidcLogin()` | OIDC `state`, `nonce`, token exchange, chữ ký |
-| Controller đọc attributes SAML2 | Fixture `Saml2Authentication` đúng kiểu | SAML signature, assertion validity, replay validation |
-| Filter API key tạo đúng principal | Request thật qua filter với key fixture | Header được xác minh khi chỉ đặt principal trong test |
-| HTTP Basic mật khẩu sai/đúng | Request với credential fixture, user store và encoder test | Password encoder được kiểm tra bởi `@WithMockUser` |
-| Bearer JWT hết hạn/sai chữ ký | JWT ký bằng khóa test, gửi `Authorization: Bearer` qua decoder thật | Trạng thái 401 qua `jwt()` giả |
-| Opaque introspection timeout/`active:false` | HTTP introspection stub và introspector thật | `opaqueToken()` kiểm tra lỗi server-to-server |
+| Controller reads `Jwt.getSubject()`/tenant | `jwt()` or `mockJwt()` | JWT signature/expiry/issuer were verified |
+| Resource server checks role/authority from mocked bearer principal | `jwt()`, `opaqueToken()`, Reactive equivalents | Decoder or introspection processed a real token |
+| Controller reads `OidcUser.getIdToken()` | `oidcLogin()` or `mockOidcLogin()` | OIDC `state`, `nonce`, token exchange, signatures |
+| Controller reads SAML2 attributes | Matching `Saml2Authentication` fixture | SAML signature, assertion validity, replay validation |
+| API key filter creates the right principal | Real request through filter with fixture key | Header was verified when only setting principal in test |
+| HTTP Basic wrong/right password | Request with credential fixture, test user store and encoder | Password encoder was tested by `@WithMockUser` |
+| Expired/invalid-signature Bearer JWT | JWT signed with test key, sent via `Authorization: Bearer` through real decoder | 401 status via mocked `jwt()` |
+| Opaque introspection timeout/`active:false` | HTTP introspection stub and real introspector | `opaqueToken()` checks server-to-server failures |
 
-**Tránh nhầm hai mục tiêu test:** fixture principal phù hợp giúp kiểm thử logic **sau khi xác thực**; test cơ chế authentication phải đi qua **đường tạo principal thật**. Với HTTP client test, đừng gắn post-processor đã xác thực vào chính request mà bạn muốn kiểm tra decoder, introspector, X.509 hoặc API-key filter.
+**Avoid mixing up two testing goals:** matching principal fixtures verify **post-authentication** logic; testing authentication mechanics must traverse the **real principal-creation path**. In HTTP client tests, never attach an authenticated post-processor to the exact request meant to test a decoder, introspector, X.509 filter, or API-key filter.
 
-## 14. Ma trận ca âm tính giúp phát hiện chọn sai principal
+## 14. Negative-Case Matrix for Catching Wrong Principal Choices
 
-| Kịch bản | Principal fixture | Hành vi cần quan sát |
+| Scenario | Principal fixture | Behavior to observe |
 | --- | --- | --- |
-| JWT API, `Jwt` với `tenant_id` đúng và scope đủ | `jwt()` / `mockJwt()` | 200, trả đúng subject/tenant |
-| JWT API, principal `UserDetails` từ `@WithMockUser` | Sai kiểu so với contract | Không tuyên bố test JWT thành công; kiểm tra lỗi type qua test phù hợp |
-| JWT API, scope không đủ | JWT đúng kiểu, authority sai | 403 nếu endpoint yêu cầu scope |
-| Opaque API, `OAuth2AuthenticatedPrincipal` có attributes đúng | `opaqueToken()` / `mockOpaqueToken()` | 200 và body đúng |
-| Opaque API, attributes thiếu/sai kiểu | Principal opaque đúng loại, dữ liệu sai | Bị từ chối theo policy claim, không lộ thông tin khác tenant |
-| OIDC endpoint, `OidcUser` có ID token | `oidcLogin()` / `mockOidcLogin()` | Đọc `sub`/claim đúng |
-| OIDC endpoint, `DefaultOAuth2User` thuần | Không có `OidcUser` | Test bắt được sai kiểu; không giả vờ có ID token |
-| Custom API-key principal thiếu quyền | `ApiClientAuthentication` đúng kiểu, authority sai | 403, không chạy nghiệp vụ bảo vệ |
-| Request anonymous tới API bearer | Không có authentication | Thường 401, không có principal giả |
+| JWT API, `Jwt` with valid `tenant_id` and sufficient scope | `jwt()` / `mockJwt()` | 200, returns expected subject/tenant |
+| JWT API, `UserDetails` principal from `@WithMockUser` | Wrong type relative to contract | Never claim JWT test passed; verify type error via appropriate test |
+| JWT API, insufficient scope | Valid `Jwt` type, wrong authority | 403 when endpoint requires scope |
+| Opaque API, `OAuth2AuthenticatedPrincipal` with valid attributes | `opaqueToken()` / `mockOpaqueToken()` | 200 and matching body |
+| Opaque API, missing/wrong-type attributes | Right opaque principal type, bad data | Rejected per claim policy, leaks no other tenant's data |
+| OIDC endpoint, `OidcUser` with ID token | `oidcLogin()` / `mockOidcLogin()` | Reads `sub`/claims properly |
+| OIDC endpoint, plain `DefaultOAuth2User` | Missing `OidcUser` | Test catches type mismatch; does not pretend ID token exists |
+| Custom API-key principal lacking permission | Valid `ApiClientAuthentication` type, wrong authority | 403, protected business logic does not run |
+| Anonymous request to bearer API | No authentication | Typically 401, no mocked principal |
 
-Khi mã ứng dụng cần kiểm tra **tenant**, thêm ít nhất hai danh tính có cùng scope nhưng khác tenant; cùng một authority `SCOPE_orders.read` không đồng nghĩa có quyền truy cập tài nguyên của tenant khác. Nếu policy nằm tại method security (`@PreAuthorize`), test phải bật interceptor và gọi bean thông qua proxy, không gọi `new Service()` hoặc self-invocation.
+When app code checks **tenant**, include at least two identities sharing the same scope across different tenants; holding `SCOPE_orders.read` never grants access to another tenant's resources. If policy lives in method security (`@PreAuthorize`), ensure tests enable the interceptor and call the bean through its proxy—never `new Service()` or self-invocation.
 
-## 15. Bài thực hành: thay fixture username sai bằng principal đúng cơ chế
+## 15. Practice Exercise: Replacing Wrong Username Fixtures with Mechanism-Accurate Principals
 
-Cho ba API trong ba cấu hình bảo mật riêng: `GET /api/jwt/me` (resource server JWT), `GET /api/opaque/me` (opaque bearer) và `GET /ui/oidc/profile` (OIDC client login). Thêm một API tùy biến nhận API key với `ApiClientPrincipal`.
+Given three APIs in three separate security configurations: `GET /api/jwt/me` (JWT resource server), `GET /api/opaque/me` (opaque bearer), and `GET /ui/oidc/profile` (OIDC client login). Add one custom API accepting an API key with `ApiClientPrincipal`.
 
-1. **Xác định loại thật:** ghi bảng `Authentication`, principal và attributes/claims mà từng endpoint đang đọc. Giải thích vì sao bốn endpoint không thể cùng dùng `@WithMockUser` để thay thế.
-2. **JWT/Servlet:** dùng MockMvc `jwt()` với `sub`, `tenant_id` và `SCOPE_profile.read`. Khẳng định status 200, subject/tenant đúng. Đổi authority để kiểm tra 403 và thử thiếu tenant theo policy.
-3. **Opaque/Servlet:** dùng `opaqueToken()` thêm `sub` và `tenant_id` vào attributes. Khẳng định dữ liệu được đọc đúng kiểu; thử thiếu attribute và authority.
-4. **OIDC/Servlet:** dùng `oidcLogin().idToken(...)` để controller nhận `OidcUser`. Đối chiếu với `oauth2Login()` và chỉ ra khác biệt khi mã thật cần `getIdToken()` hoặc `getUserInfo()`.
-5. **Reactive:** lặp lại nhóm JWT, opaque, OIDC bằng `mockJwt()`, `mockOpaqueToken()` và `mockOidcLogin()`. Bật `springSecurity()` trên WebTestClient gắn application context và có test anonymous/thiếu quyền/đủ quyền.
-6. **Custom principal:** tạo fixture `ApiClientAuthentication`, kiểm tra controller đọc client ID/tenant. Viết test tích hợp gửi API key fixture thật để chứng minh filter/provider tạo đúng principal.
-7. **Ranh giới mock:** tạo một test JWT ký bằng khóa test với decoder thật, một test introspection `active:false` qua stub hoặc một test OIDC callback qua provider stub. Giải thích tại sao các test mock principal bên trên chưa kiểm tra những bước này.
-8. **An toàn dữ liệu:** không dùng key, token, certificate, session cookie hoặc secret của môi trường triển khai. Không để thông tin xác thực nguyên văn trong log và artifact CI.
+1. **Identify real types:** list the `Authentication`, principal, and attributes/claims each endpoint reads. Explain why all four endpoints cannot share `@WithMockUser` as a substitute.
+2. **JWT/Servlet:** use MockMvc `jwt()` with `sub`, `tenant_id`, and `SCOPE_profile.read`. Assert status 200 and accurate subject/tenant. Change authority to test 403 and test missing tenant per policy.
+3. **Opaque/Servlet:** use `opaqueToken()` adding `sub` and `tenant_id` to attributes. Assert type-safe data extraction; test missing attributes and missing authority.
+4. **OIDC/Servlet:** use `oidcLogin().idToken(...)` so the controller receives `OidcUser`. Contrast with `oauth2Login()` and show what breaks when real code calls `getIdToken()` or `getUserInfo()`.
+5. **Reactive:** repeat the JWT, opaque, and OIDC suites using `mockJwt()`, `mockOpaqueToken()`, and `mockOidcLogin()`. Enable `springSecurity()` on a `WebTestClient` bound to the application context and test anonymous/unauthorized/authorized cases.
+6. **Custom principal:** build an `ApiClientAuthentication` fixture and verify the controller reads client ID/tenant. Write integration tests sending a real API key fixture to prove the filter/provider constructs the right principal.
+7. **Mock boundaries:** write one test with a test-key-signed JWT hitting a real decoder, one test for introspection `active:false` via stub, or one OIDC callback test via provider stub. Explain why the mocked-principal tests above did not cover these steps.
+8. **Data hygiene:** never use deployment keys, tokens, certificates, session cookies, or secrets. Never print raw credentials in logs or CI artifacts.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Mỗi ca test chọn principal **đúng kiểu mà cơ chế đang triển khai tạo ra**, thay vì chỉ giống username hoặc authorities.
-- Phân biệt `Authentication`, principal, attributes/claims và `GrantedAuthority`.
-- Controller/service đọc đúng dữ liệu có kiểm tra kiểu, có ca thiếu claim và cross-tenant bị từ chối.
-- Trên Servlet và Reactive, security filter chain thật sự được áp dụng với các ca được phép/bị từ chối.
-- Không dùng `jwt()`, `opaqueToken()` hoặc `oidcLogin()` làm bằng chứng chữ ký/issuer/introspection/login callback đã được xác minh.
-- Test dùng dữ liệu fixture cô lập và không lộ bí mật xác thực.
+- Every test selects a principal of the **exact type produced by the deployed mechanism**, rather than matching only username or authorities.
+- Distinguishes `Authentication`, principal, attributes/claims, and `GrantedAuthority`.
+- Controllers/services read data with type checks, rejecting missing claims and cross-tenant access.
+- On Servlet and Reactive stacks, the real security filter chain runs for both allowed and denied cases.
+- Never treats `jwt()`, `opaqueToken()`, or `oidcLogin()` as proof that signatures, issuers, introspection, or login callbacks were verified.
+- Tests use isolated fixtures and leak no authentication secrets.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểu principal là một phần của hợp đồng xác thực.** `@WithMockUser` phù hợp để kiểm tra username/role thông thường, nhưng không thay thế `Jwt`, `OAuth2AuthenticatedPrincipal`, `OidcUser`, `Saml2AuthenticatedPrincipal` hay custom principal khi mã ứng dụng cần các dữ liệu đặc thù. Trong **SPRING_SECURITY_TESTING**, hãy chọn `jwt()`/`mockJwt()`, `opaqueToken()`/`mockOpaqueToken()`, `oauth2Login()`/`mockOAuth2Login()`, `oidcLogin()`/`mockOidcLogin()` đúng cơ chế, kiểm tra cả 200/401/403 và nhánh claim sai. Cuối cùng, dùng token/certificate/provider stub đi qua bộ lọc và validator thật khi mục tiêu là kiểm chứng bản thân quá trình xác thực chứ không chỉ trạng thái principal sau xác thực.
+**The principal type is part of the authentication contract.** `@WithMockUser` fits ordinary username/role checks, yet cannot replace `Jwt`, `OAuth2AuthenticatedPrincipal`, `OidcUser`, `Saml2AuthenticatedPrincipal`, or custom principals when application code relies on mechanism-specific data. In **SPRING_SECURITY_TESTING**, choose `jwt()`/`mockJwt()`, `opaqueToken()`/`mockOpaqueToken()`, `oauth2Login()`/`mockOAuth2Login()`, and `oidcLogin()`/`mockOidcLogin()` to match each mechanism, testing 200/401/403 and invalid-claim branches alike. Finally, send tokens, certificates, or stubbed provider responses through real filters and validators whenever the goal is to verify authentication itself rather than post-authentication principal state.

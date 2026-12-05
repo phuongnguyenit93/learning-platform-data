@@ -1,66 +1,66 @@
-# Chạy MCP Server thật trong kiểm thử tích hợp Spring Boot
+# Running a Real MCP Server in Spring Boot Integration Tests
 
-Trong một unit test, ta có thể gọi thẳng phương thức Java `lookupOrderStatus("A-1001")` và nhận kết quả đúng. Nhưng khi ứng dụng Spring AI sử dụng MCP, đường thực thi còn bao gồm **Spring Boot auto-configuration, MCP Server, transport, phiên khởi tạo, JSON-RPC, tool catalog, callback adapter, xác thực và xử lý lỗi**. Unit test không chứng minh được Server đã thực sự công bố tool hoặc một MCP Client bên ngoài có thể gọi được nó.
+In a unit test, we can directly call the Java method `lookupOrderStatus("A-1001")` and get the right result. However, when a Spring AI application uses MCP, the execution path also includes **Spring Boot auto-configuration, MCP Server, transport, initialization session, JSON-RPC, tool catalog, callback adapter, authentication, and error handling**. A unit test does not prove that the Server has actually exposed the tool or that an external MCP Client can call it.
 
-Bài học thuộc chương **Kiểm thử tích hợp và các tình huống lỗi** của module **SPRING_AI_MCP**. Trong module này, Spring AI triển khai Model Context Protocol để ứng dụng AI truy cập **công cụ, tài nguyên và prompt** qua hợp đồng thống nhất; người học thực hành MCP Server/Client, tích hợp `ChatClient`, lựa chọn transport, kiểm soát quyền và kiểm thử các lỗi khi gọi công cụ. Ở đây, mục tiêu trực tiếp là **khởi chạy một MCP Server thật bên trong kiểm thử tích hợp Spring Boot**, kết nối bằng MCP Client thật, thực hiện `initialize`, `tools/list`, `tools/call` và kiểm tra kết quả trên đường giao thức thay vì chỉ gọi service Java.
+This lesson belongs to the **Integration Testing and Failure Scenarios** chapter of the **SPRING_AI_MCP** module. In this module, Spring AI implements the Model Context Protocol so AI applications can access **tools, resources, and prompts** through a unified contract; learners practice MCP Server/Client setup, `ChatClient` integration, transport selection, access control, and tool invocation error testing. Here, the direct goal is to **launch a real MCP Server inside Spring Boot integration tests**, connect with a real MCP Client, perform `initialize`, `tools/list`, `tools/call`, and verify results over the protocol wire rather than merely calling a Java service.
 
-Bài dùng một MCP Server quản lý đơn hàng và ticket giả lập. Ví dụ tập trung **Streamable HTTP với `@SpringBootTest(webEnvironment = RANDOM_PORT)`** và mở rộng cách làm cho **STDIO subprocess**. Các phần phụ thuộc chính xác vào tên artifact, property hoặc constructor của Spring AI/MCP Java SDK đều được đánh dấu kiểm chứng theo phiên bản; không giả định tất cả bản phát hành đều có cùng package, protocol switch hoặc API transport.
+The lesson uses a mock order and ticket management MCP Server. Examples focus on **Streamable HTTP with `@SpringBootTest(webEnvironment = RANDOM_PORT)`** and extend the approach to **STDIO subprocesses**. Exact dependencies on Spring AI/MCP Java SDK artifact names, properties, or constructors are marked for version-specific verification; do not assume all releases share the same packages, protocol switches, or transport APIs.
 
-> **Nguyên tắc:** “MCP Server thật” nghĩa là tiến trình/`ApplicationContext` đã khởi tạo **MCP server implementation và transport thật**, SDK Client trao đổi **message MCP thật**, chứ không dùng Mockito giả một Server hay một `ToolCallbackProvider` rồi gọi đó là end-to-end. **Dữ liệu nghiệp vụ phía sau** có thể dùng fake repository xác định để kiểm thử ổn định.
+> **Principle:** "Real MCP Server" means the process/`ApplicationContext` has initialized a **real MCP server implementation and transport**, and the SDK Client exchanges **real MCP messages**, rather than using Mockito to fake a Server or a `ToolCallbackProvider` and calling that end-to-end. **Underlying business data** may use a deterministic fake repository for stable testing.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt unit test, Spring context test, MCP protocol integration test và `ChatClient` end-to-end test.
-2. Khởi chạy **Spring Boot HTTP MCP Server** bằng `@SpringBootTest` với cổng ngẫu nhiên, không dùng một Server mock.
-3. Đăng ký một tool thật từ `@Tool`/`ToolCallbackProvider` theo Spring AI release đang dùng.
-4. Tạo MCP Client bằng SDK tương thích, thực hiện initialization và theo dõi negotiated protocol version.
-5. Kiểm tra `tools/list`/`tools/call` với input schema, content và `isError` đúng.
-6. Dùng test fixture đảm bảo dữ liệu tenant, số lần gọi tool và side effect có thể khẳng định.
-7. Phân biệt lỗi từ HTTP/transport, JSON-RPC và tool nghiệp vụ trong integration tests.
-8. Gây lỗi có kiểm soát: startup fail, port/path sai, 401, timeout, Server restart, kết nối bị cắt, token hết hạn.
-9. Dọn MCP Client, HTTP connection, subprocess và tài nguyên sau từng bài test.
-10. Thực hiện test thực tế trong CI và xuất bằng chứng đủ để điều tra failure.
+1. Distinguish between unit tests, Spring context tests, MCP protocol integration tests, and `ChatClient` end-to-end tests.
+2. Launch a **Spring Boot HTTP MCP Server** using `@SpringBootTest` with a random port, without mocking the Server.
+3. Register a real tool from `@Tool`/`ToolCallbackProvider` according to the Spring AI release in use.
+4. Create an MCP Client using a compatible SDK, perform initialization, and track the negotiated protocol version.
+5. Verify `tools/list`/`tools/call` with the proper input schema, content, and `isError`.
+6. Use test fixtures that ensure tenant data, tool call counts, and side effects can be asserted.
+7. Distinguish HTTP/transport errors, JSON-RPC errors, and business tool errors in integration tests.
+8. Inject controlled failures: startup fail, wrong port/path, 401, timeout, Server restart, dropped connection, expired token.
+9. Clean up the MCP Client, HTTP connections, subprocesses, and resources after each test.
+10. Run practical tests in CI and output sufficient evidence to investigate failures.
 
-**Definition of Done:** một test đã khởi chạy MCP Server thật trong Spring Boot, dùng SDK MCP Client kết nối tới endpoint thật, nhận `initialize` hợp lệ, tìm được tool trong `tools/list`, gọi tool qua `tools/call`, kiểm tra kết quả **và bằng chứng handler đã thực thi**. Ít nhất một bài test âm tính kiểm tra lỗi đúng tầng và không làm lộ dữ liệu/tạo tác động phụ sai.
+**Definition of Done:** a test launches a real MCP Server in Spring Boot, uses an SDK MCP Client to connect to the real endpoint, receives a valid `initialize` response, finds the tool in `tools/list`, calls the tool via `tools/call`, and checks both the result **and evidence that the handler executed**. At least one negative test verifies errors at the right layer without leaking data or creating invalid side effects.
 
-## 2. Vì sao gọi trực tiếp Java method chưa đủ?
+## 2. Why Calling the Java Method Directly Is Not Enough
 
-Giả sử:
+Suppose:
 
 ```java
 String status = orderService.statusOf("A-1001");
 assertEquals("IN_TRANSIT", status);
 ```
 
-Test này có ích nhưng **không chứng minh**:
+This test is useful, but it **does not prove**:
 
-- Starter đã đăng ký `ToolCallbackProvider` cho MCP Server.
-- Tên tool công bố thật là `lookup_order_status`.
-- JSON Schema đầu vào yêu cầu `orderId` đúng kiểu.
-- Spring Boot đang lắng nghe endpoint `/mcp` đúng transport.
-- Client và Server thương lượng được protocol version.
-- `tools/call` tới được handler thông qua JSON-RPC.
-- HTTP `Authorization` hoặc session header được chuyển đúng qua gateway.
-- Kết quả trả về được mã hóa thành `CallToolResult` hợp lệ.
-- Exception trong handler không lộ stack trace hoặc làm hỏng stream.
-- Client có thể đóng đúng phiên và không rò socket/thread.
+- The Starter registered the `ToolCallbackProvider` for the MCP Server.
+- The actual published tool name is `lookup_order_status`.
+- The input JSON Schema requires `orderId` with the right type.
+- Spring Boot is listening on the `/mcp` endpoint with the right transport.
+- The Client and Server can negotiate a protocol version.
+- `tools/call` reaches the handler via JSON-RPC.
+- HTTP `Authorization` or session headers are forwarded properly through the gateway.
+- The returned result is encoded as a valid `CallToolResult`.
+- Exceptions in the handler do not leak stack traces or corrupt the stream.
+- The Client can close the session cleanly without leaking sockets or threads.
 
-### Phân cấp mức độ kiểm thử
+### Test Level Hierarchy
 
-| Tầng | Đối tượng thật | Có thể giả lập | Điều chứng minh |
+| Layer | Real Subject | Can Be Faked | What It Proves |
 | --- | --- | --- | --- |
-| **Unit** | Domain service/policy/mapper | Repository, clock | Logic Java, không có MCP |
-| **Spring Boot context** | Auto-config, bean wiring | Backend | Spring context khởi tạo |
-| **MCP Server integration** | Spring context, Server, transport, SDK Client | DB/service bên ngoài nếu hợp đồng đã cố định | MCP initialization, catalog và tool calls trên giao thức |
-| **Security integration** | HTTP Resource Server, filter chain, MCP handler | OAuth test AS/JWKS/introspection | Đúng authn/authz trên đường đi thật |
-| **ChatClient integration** | Spring AI adapter/provider và MCP Server | ChatModel có tool-calling xác định | Callback đến đúng MCP Server |
-| **E2E có model thật** | Model, Host, MCP Client/Server | Dữ liệu lab | Tương thích mô hình và hành vi ứng dụng |
+| **Unit** | Domain service/policy/mapper | Repository, clock | Java logic, no MCP |
+| **Spring Boot context** | Auto-config, bean wiring | Backend | Spring context initializes |
+| **MCP Server integration** | Spring context, Server, transport, SDK Client | External DB/service if contract is fixed | MCP initialization, catalog, and tool calls over protocol |
+| **Security integration** | HTTP Resource Server, filter chain, MCP handler | OAuth test AS/JWKS/introspection | Proper authn/authz on the real path |
+| **ChatClient integration** | Spring AI adapter/provider and MCP Server | Deterministic tool-calling ChatModel | Callback reaches the right MCP Server |
+| **E2E with real model** | Model, Host, MCP Client/Server | Lab data | Model compatibility and application behavior |
 
-Không cần gọi model trả phí cho mọi contract test. Tốt nhất **MCP Client trực tiếp** chứng minh Server contract trước; sau đó `ChatClient` được kiểm thử như một lớp integration bổ sung.
+You do not need to call a paid model for every contract test. Ideally, a **direct MCP Client** proves the Server contract first; then `ChatClient` is tested as an additional integration layer.
 
-## 3. Kiến trúc fixture kiểm thử
+## 3. Test Fixture Architecture
 
 ```mermaid
 flowchart LR
@@ -75,32 +75,32 @@ flowchart LR
     C --> A
 ```
 
-Một bài test HTTP có **hai cổng logic**:
+An HTTP test has **two logical ports/endpoints**:
 
-1. **Test thread** dùng `@LocalServerPort` lấy port được hệ điều hành cấp.
-2. **MCP Client transport** kết nối tới `http://127.0.0.1:{port}/mcp` bằng HTTP thật.
+1. **Test thread** uses `@LocalServerPort` to obtain the port assigned by the OS.
+2. **MCP Client transport** connects to `http://127.0.0.1:{port}/mcp` over real HTTP.
 
-Test không gọi trực tiếp `ToolCallback.call(...)` thay cho MCP Client. Test phải đi qua **transport network** (dù tất cả đang chạy trên cùng máy).
+The test must not call `ToolCallback.call(...)` directly in place of the MCP Client. The test must go through the **network transport** (even though everything runs on the same machine).
 
-### Ranh giới nào được giả lập?
+### Which Boundaries Are Mocked?
 
-| Thành phần | Trong bài lab | Vì sao |
+| Component | In the Lab | Why |
 | --- | --- | --- |
-| Spring Boot app | **Thật** | Kiểm tra auto-config/lifecycle |
-| MCP Server + router | **Thật** | Kiểm tra SDK registration, JSON-RPC |
-| HTTP transport | **Thật** | Kiểm tra endpoint/status/content negotiation |
-| MCP Client | **Thật** | Kiểm tra khả năng kết nối như một consumer |
-| Tool handler `@Tool` | **Thật** | Có đường dispatch thực |
-| Repository đơn hàng | Fake/in-memory được phép | Dữ liệu xác định, không phụ thuộc production |
-| Chat model | Không cần trong test Server | Tránh bất định khi chỉ cần kiểm tra MCP |
-| OAuth AS | Test issuer/stub nếu kiểm tra security | Không sử dụng user/token production |
-| Gateway/proxy | Test riêng khi triển khai thật | Phát hiện path/TLS/SSE behavior |
+| Spring Boot app | **Real** | Tests auto-config/lifecycle |
+| MCP Server + router | **Real** | Tests SDK registration, JSON-RPC |
+| HTTP transport | **Real** | Tests endpoint/status/content negotiation |
+| MCP Client | **Real** | Tests connectivity like a real consumer |
+| `@Tool` handler | **Real** | Provides a real dispatch path |
+| Order repository | Fake/in-memory allowed | Deterministic data, independent of production |
+| Chat model | Not needed in Server tests | Avoids non-determinism when only testing MCP |
+| OAuth AS | Test issuer/stub when testing security | Never uses production users/tokens |
+| Gateway/proxy | Tested separately for real deployment | Detects path/TLS/SSE behavior |
 
-**Chỉ mock thứ nằm sau boundary bạn đang muốn kiểm tra.** Nếu mock ngay `McpServer` hoặc `McpSyncClient`, bài test chỉ xác minh cách Mockito đã được cấu hình, không xác minh MCP transport.
+**Only mock what sits behind the boundary you are trying to test.** If you mock `McpServer` or `McpSyncClient` directly, the test only verifies how Mockito was configured, not the MCP transport.
 
-## 4. Khóa phiên bản và chọn một HTTP MCP implementation
+## 4. Lock Versions and Choose an HTTP MCP Implementation
 
-Trước khi viết code, cố định dependency:
+Before writing code, lock down dependencies:
 
 ```text
 Spring Boot version:
@@ -116,21 +116,21 @@ Security configuration:
 JDK/JUnit version:
 ```
 
-Spring AI có các starter khác nhau theo **Server/Client, WebMVC/WebFlux và version**. Một số hướng dẫn cũ dùng transport HTTP SSE legacy; các dòng mới có Streamable HTTP. Không kết hợp ngẫu nhiên:
+Spring AI provides different starters depending on **Server/Client, WebMVC/WebFlux, and version**. Some older guides use the legacy HTTP SSE transport; newer releases support Streamable HTTP. Do not mix randomly:
 
-- Starter Server mới với Client transport cũ.
-- `/sse` và `/messages` legacy với `/mcp` Streamable HTTP.
-- API sync và reactive server handler không khớp.
-- Version MCP Java SDK bị override xung đột với BOM của Spring AI.
-- Property `protocol` của một release với artifact không hỗ trợ property đó.
+- A new Server starter with an old Client transport.
+- Legacy `/sse` and `/messages` with Streamable HTTP `/mcp`.
+- Mismatched sync and reactive server handler APIs.
+- An overridden MCP Java SDK version conflicting with the Spring AI BOM.
+- A `protocol` property from one release with an artifact that does not support that property.
 
-### Ví dụ ý tưởng dependency Maven
+### Illustrative Maven Dependency Example
 
 ```xml
-<!-- Minh họa, KHÔNG phải toàn bộ pom.xml có thể build độc lập. -->
+<!-- Illustrative ONLY, NOT a standalone buildable pom.xml. -->
 <dependencies>
-  <!-- Chọn đúng artifact Spring AI MCP Server WebMVC
-       được BOM/release hiện tại hỗ trợ. -->
+  <!-- Choose the exact Spring AI MCP Server WebMVC artifact
+       supported by your current BOM/release. -->
   <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
@@ -142,18 +142,18 @@ Spring AI có các starter khác nhau theo **Server/Client, WebMVC/WebFlux và v
     <scope>test</scope>
   </dependency>
 
-  <!-- Phụ thuộc MCP Java SDK Client, nếu không được Starter
-       kéo vào sẵn, phải đồng bộ đúng version. -->
+  <!-- MCP Java SDK Client dependency, if not already pulled in
+       by the Starter, must match the exact version. -->
 </dependencies>
 ```
 
-`spring-ai-starter-mcp-server-webmvc` là tên artifact thường xuất hiện ở một số bản Spring AI, nhưng cần **xác minh artifact/BOM thực tế** và cấu trúc test của dự án. Không copy toàn bộ ví dụ sang WebFlux mà chỉ đổi một dependency.
+`spring-ai-starter-mcp-server-webmvc` is an artifact name commonly found in some Spring AI releases, but you must **verify the actual artifact/BOM** and test layout of your project. Do not copy the entire example to WebFlux by changing only one dependency.
 
-### Cấu hình mẫu cho MCP Server
+### Sample MCP Server Configuration
 
 ```yaml
-# Minh họa các ý định cấu hình; tên property/phần giá trị
-# phải tra trong release Spring AI MCP Server đang dùng.
+# Illustrates configuration intent; exact property names/values
+# must be checked in the Spring AI MCP Server release you use.
 spring:
   ai:
     mcp:
@@ -167,18 +167,18 @@ server:
   port: 0
 ```
 
-Những property như `type`, `protocol` và endpoint cụ thể **không được xem là API bất biến giữa các release**. Trong `@SpringBootTest(webEnvironment = RANDOM_PORT)`, Spring Test quản lý cổng ngẫu nhiên; không cần hardcode `8080`.
+Properties such as `type`, `protocol`, and specific endpoints **must not be treated as immutable APIs across releases**. In `@SpringBootTest(webEnvironment = RANDOM_PORT)`, Spring Test manages the random port; there is no need to hardcode `8080`.
 
-## 5. Thiết kế dữ liệu lab và tool contract
+## 5. Designing Lab Data and Tool Contracts
 
-Một MCP Server thử nghiệm đủ nhỏ có thể cung cấp:
+A minimal test MCP Server can expose:
 
-| Tool | Input | Output kỳ vọng | Tác động |
+| Tool | Input | Expected Output | Effect |
 | --- | --- | --- | --- |
-| `lookup_order_status` | `orderId: string` | `IN_TRANSIT` cho `A-1001` | Chỉ đọc |
-| `create_support_ticket` | `orderId`, `summary` | Mã ticket mới | Tạo một record |
-| `fail_known` nếu cần | `kind` | Safe `CallToolResult.isError=true` theo contract | Không |
-| `delay_report` nếu cần | `delaySteps` | Result/progress theo khả năng | Chỉ đọc |
+| `lookup_order_status` | `orderId: string` | `IN_TRANSIT` for `A-1001` | Read-only |
+| `create_support_ticket` | `orderId`, `summary` | New ticket ID | Creates one record |
+| `fail_known` if needed | `kind` | Safe `CallToolResult.isError=true` per contract | None |
+| `delay_report` if needed | `delaySteps` | Result/progress per capability | Read-only |
 
 Data fixture:
 
@@ -203,16 +203,16 @@ principal beta-reader
   tenant: beta
 ```
 
-Không sử dụng dữ liệu khách hàng thật. Với bản lab nhỏ nhất, có thể bắt đầu **không có authentication** để kiểm tra MCP transport, rồi bổ sung security fixture riêng. Test “authz PASS” không được suy từ một Server chưa thực sự bật auth.
+Never use real customer data. For the smallest lab version, you can start **without authentication** to verify the MCP transport, then add a separate security fixture. An "authz PASS" test must not be inferred from a Server that has not actually enabled auth.
 
-### JSON Schema của tool
+### Tool JSON Schema
 
-MCP `tools/list` cần metadata có tên và input schema; ví dụ một tool:
+MCP `tools/list` requires metadata with a name and input schema; for example, one tool:
 
 ```json
 {
   "name": "lookup_order_status",
-  "description": "Tra cứu trạng thái đơn theo quyền người gọi.",
+  "description": "Look up order status according to caller permissions.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -226,11 +226,11 @@ MCP `tools/list` cần metadata có tên và input schema; ví dụ một tool:
 }
 ```
 
-Đây là **tool metadata contract kỳ vọng**, không phải cam kết annotation `@ToolParam` của mọi Spring AI version sẽ sinh đúng `minLength`. Hãy kiểm tra `tools/list` trên wire và nếu cần, tạo schema tường minh bằng API được SDK hỗ trợ.
+This is an **expected tool metadata contract**, not a guarantee that `@ToolParam` in every Spring AI version will automatically generate `minLength`. Inspect `tools/list` on the wire and, if needed, construct the schema explicitly using an SDK-supported API.
 
-## 6. Tạo Spring Boot application thật cho bài test
+## 6. Creating a Real Spring Boot Application for the Test
 
-Một cấu trúc tối thiểu có thể là:
+A minimal structure might look like:
 
 ```text
 src/main/java/.../McpTestApplication.java
@@ -241,9 +241,9 @@ src/test/java/.../RealMcpHttpServerIT.java
 src/test/resources/application-mcp-it.yml
 ```
 
-Các tên file là **đề xuất cấu trúc học tập**, không phải yêu cầu phải tạo thêm file trong workflow viết Knowledge hiện tại. Khi thực hành, đặt mỗi public class vào file Java đúng tên của nó.
+These filenames are **suggested learning structure**, not a requirement to create extra files in the current Knowledge writing workflow. When practicing, place each public class in a Java file matching its name.
 
-### 6.1. Spring Boot entry point
+### 6.1. Spring Boot Entry Point
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -258,9 +258,9 @@ public class McpTestApplication {
 }
 ```
 
-`@SpringBootApplication` kích hoạt component scan và auto-configuration. Có Maven/Gradle dependencies phù hợp chưa đủ; cần xác nhận Spring AI MCP Server Starter **thực sự tạo Server/transport** và export tools từ provider.
+`@SpringBootApplication` enables component scanning and auto-configuration. Having matching Maven/Gradle dependencies is not enough; you must confirm that the Spring AI MCP Server Starter **actually creates the Server/transport** and exports tools from the provider.
 
-### 6.2. Domain state xác định
+### 6.2. Deterministic Domain State
 
 ```java
 import java.util.Map;
@@ -304,9 +304,9 @@ public class OrderState {
 }
 ```
 
-`OrderState` chỉ là fake backend với kết quả ổn định, không có database thật và **không thực hiện phân quyền tenant**. Không dùng nó để tuyên bố đã kiểm thử cross-tenant access. Phần security nâng cao cần repository/mapping theo principal hoặc một fake có enforcement thật.
+`OrderState` is only a fake backend with stable outputs, no real database, and **no tenant authorization enforcement**. Do not use it to claim you have tested cross-tenant access. Advanced security testing requires a principal-scoped repository/mapping or a fake with real enforcement.
 
-### 6.3. MCP tool handler
+### 6.3. MCP Tool Handler
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -322,31 +322,31 @@ public class OrderTools {
 
     @Tool(
         name = "lookup_order_status",
-        description = "Tra cứu trạng thái đơn hàng cho caller có quyền")
+        description = "Look up order status for authorized callers")
     public String lookupOrderStatus(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order ID")
             String orderId) {
         return state.statusOf(orderId);
     }
 
     @Tool(
         name = "create_support_ticket",
-        description = "Tạo phiếu hỗ trợ sau khi được cấp quyền")
+        description = "Create a support ticket once authorized")
     public String createSupportTicket(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order ID")
             String orderId,
-            @ToolParam(description = "Nội dung yêu cầu")
+            @ToolParam(description = "Request summary")
             String summary) {
         return state.createTicket(orderId, summary);
     }
 }
 ```
 
-**Chú ý an toàn:** đoạn demo này tập trung registration và RPC, **chưa có authorization hoặc approval thật** dù description nhắc đến “có quyền”. Không công bố tool ghi của demo ra Internet. Trước khi test security hoặc production, phải thêm kiểm tra scope/tenant và approval ở điểm thực thi tại MCP Server, không chỉ dùng mô tả tool hoặc system prompt.
+**Security warning:** this demo focuses on registration and RPC, and **has no real authorization or approval yet** even though the descriptions mention "authorized". Never expose the demo's write tool to the Internet. Before security testing or production use, you must add scope/tenant and approval checks at the execution point inside the MCP Server, not just in tool descriptions or system prompts.
 
-### 6.4. Provider để Starter công bố tool
+### 6.4. Provider for the Starter to Expose Tools
 
-Một cách phổ biến trong các release Spring AI hỗ trợ `MethodToolCallbackProvider`:
+A common approach in Spring AI releases supporting `MethodToolCallbackProvider`:
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -376,11 +376,11 @@ public class McpToolConfiguration {
 }
 ```
 
-`ToolCallbackProvider` cho phép integration đăng ký tool object. Nhưng **Starter và version phải thực sự hỗ trợ tự lấy bean này để xây MCP tools**. Nếu `tools/list` rỗng, không nên “fix” test bằng cách mock danh sách. Hãy kiểm tra dependency, provider wiring, sync/async mode và adapter API của release.
+`ToolCallbackProvider` allows the integration to register tool objects. However, **your Starter and version must actually support picking up this bean automatically to build MCP tools**. If `tools/list` is empty, do not "fix" the test by mocking the list. Check your dependencies, provider wiring, sync/async mode, and release adapter API.
 
-## 7. Dùng @SpringBootTest với RANDOM_PORT
+## 7. Using @SpringBootTest with RANDOM_PORT
 
-Điểm then chốt:
+Key setup:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -410,25 +410,25 @@ class RealMcpHttpServerIT {
 }
 ```
 
-**Test này mới chứng minh Spring context lắng nghe ở port thật**, chưa chứng minh MCP Server có tools hoặc protocol. Các test tiếp theo phải tạo MCP SDK Client và gọi Server.
+**This test only proves that the Spring context listens on a real port**; it does not prove that the MCP Server has tools or speaks the protocol. Subsequent tests must create an MCP SDK Client and call the Server.
 
-### Vì sao không dùng MOCK?
+### Why Not Use MOCK?
 
-`@SpringBootTest(webEnvironment = MOCK)` có thể kiểm tra MVC components với `MockMvc` mà không cần socket HTTP thật. Nó có ích để test Spring Security filter chain nhưng **không thay thế** kiểm thử MCP transport qua Client SDK. `RANDOM_PORT` làm Server lắng nghe thật trên port do runtime chọn, tránh xung đột CI và kiểm tra đường giao tiếp thực.
+`@SpringBootTest(webEnvironment = MOCK)` can test MVC components with `MockMvc` without a real HTTP socket. It is useful for testing the Spring Security filter chain, but it **does not replace** testing MCP transport via the Client SDK. `RANDOM_PORT` makes the Server listen for real on a runtime-assigned port, avoiding CI conflicts and testing the actual communication path.
 
-### Chỉ định host/port đúng
+### Specifying the Right Host/Port
 
-Địa chỉ của bài test:
+The test target address:
 
 ```text
 http://127.0.0.1:<dynamic-port>/mcp
 ```
 
-`<dynamic-port>` lấy từ `@LocalServerPort` sau khi context khởi tạo. **Không tính URL trong static `@DynamicPropertySource` trước khi có port** nếu property đó được đánh giá trước lifecycle web server: dễ tạo sai port `0` hoặc giá trị chưa có. Nên khởi tạo MCP Client trong `@BeforeEach`/`@BeforeAll` sau khi Spring context đã sẵn sàng.
+`<dynamic-port>` is obtained from `@LocalServerPort` after the context initializes. **Do not compute the URL in a static `@DynamicPropertySource` before the port exists** if that property is evaluated before the web server lifecycle: it easily produces port `0` or an uninitialized value. Initialize the MCP Client in `@BeforeEach`/`@BeforeAll` after the Spring context is ready.
 
-## 8. MCP Client thực: cần initialize trước khi gọi tool
+## 8. Real MCP Client: Initialize Before Calling Tools
 
-Một MCP SDK Client thường thực hiện:
+An MCP SDK Client typically executes:
 
 ```mermaid
 sequenceDiagram
@@ -437,11 +437,11 @@ sequenceDiagram
     participant H as Spring Boot HTTP transport
     participant S as MCP Server/Tool handler
 
-    J->>C: Tạo transport tới random port
+    J->>C: Create transport to random port
     C->>H: initialize (JSON-RPC)
     H->>S: MCP lifecycle
     S-->>C: protocolVersion + capabilities
-    C->>H: notifications/initialized khi version quy định
+    C->>H: notifications/initialized when required by version
     J->>C: listTools
     C->>H: tools/list
     H-->>C: Tool metadata + JSON Schema
@@ -453,7 +453,7 @@ sequenceDiagram
     J->>J: Assert content + handler call count
 ```
 
-### Hình dạng request initialize tham khảo
+### Reference `initialize` Request Shape
 
 ```json
 {
@@ -471,9 +471,9 @@ sequenceDiagram
 }
 ```
 
-Đây là **JSON-RPC minh họa**; giá trị protocolVersion phải là phiên bản hai phía hỗ trợ. Không hardcode version ví dụ vào test production nếu SDK có cơ chế negotiation.
+This is **illustrative JSON-RPC**; the `protocolVersion` value must be one supported by both sides. Do not hardcode the example version into production tests if the SDK provides version negotiation.
 
-### Hình dạng tools/call tham khảo
+### Reference `tools/call` Shape
 
 ```json
 {
@@ -489,7 +489,7 @@ sequenceDiagram
 }
 ```
 
-Một Server hợp lệ có thể trả:
+A valid Server may return:
 
 ```json
 {
@@ -507,16 +507,16 @@ Một Server hợp lệ có thể trả:
 }
 ```
 
-Chữ `isError` có thể được bỏ qua khi false theo serialization/profile; **assert thông qua API typed result theo SDK** và hiểu contract của version thay vì chỉ so sánh chuỗi JSON tuyệt đối.
+The `isError` field may be omitted when false depending on serialization/profile; **assert via the SDK's typed result API** and understand your version's contract rather than relying purely on exact JSON string comparisons.
 
-## 9. Khung JUnit test với SDK MCP Client thật
+## 9. JUnit Test Skeleton with a Real SDK MCP Client
 
-Khi chọn được Spring AI và MCP Java SDK tương thích, dùng một **SDK Client thật**. Các import/builder dưới đây thể hiện mẫu API thường gặp; vì package và tên transport có thể khác giữa các release, đoạn này được xem là **khung gần mã thật cần đối chiếu type/method theo dependency đã khóa**, không phải cam kết compile nguyên bản cho mọi version.
+Once you have chosen compatible Spring AI and MCP Java SDK versions, use a **real SDK Client**. The imports/builders below show common API patterns; because packages and transport names can vary across releases, this snippet should be treated as a **near-real-code skeleton whose types/methods must be matched against your locked dependency**, not a verbatim compile guarantee for every version.
 
 ```java
-// IMPORTS CÓ THỂ KHÁC THEO MCP JAVA SDK VERSION.
-// Ví dụ chỉ diễn tả chuỗi thao tác thực bằng SDK Client.
-// Không giả MCP Client bằng Mockito.
+// IMPORTS MAY DIFFER DEPENDING ON MCP JAVA SDK VERSION.
+// Example only illustrates the real sequence of operations with an SDK Client.
+// Do NOT mock the MCP Client with Mockito.
 
 import java.time.Duration;
 import java.util.Map;
@@ -549,12 +549,12 @@ class McpProtocolIntegrationIT {
     void connect() {
         state.resetCounters();
 
-        // 1. Tạo transport Streamable HTTP thực trỏ tới
+        // 1. Create a real Streamable HTTP transport pointing to
         //    http://127.0.0.1:<port>/mcp
         //
-        // 2. Dùng McpClient.sync(transport)
+        // 2. Use McpClient.sync(transport)
         //    .requestTimeout(Duration.ofSeconds(10)).build()
-        //    hoặc API tương ứng của version.
+        //    or the corresponding API for your version.
         //
         // 3. client.initialize()
         // 4. Assert protocolVersion/capabilities.
@@ -574,24 +574,24 @@ class McpProtocolIntegrationIT {
         // assertFalse(Boolean.TRUE.equals(result.isError()));
         // assertTextContentContains(result, "IN_TRANSIT");
 
-        // QUAN TRỌNG: câu assert sau chỉ có ý nghĩa
-        // khi các lệnh SDK ở trên đã thực sự chạy.
+        // IMPORTANT: the following assertion is meaningful only
+        // when the SDK calls above have actually executed.
         // assertEquals(1, state.lookupCalls());
     }
 
     @AfterEach
     void close() {
-        // client.close() và đóng transport nếu SDK
-        // không tự sở hữu vòng đời transport.
+        // client.close() and close transport if the SDK
+        // does not own the transport lifecycle.
     }
 }
 ```
 
-**Đây là skeleton cần điền API SDK thực tế trước khi chạy. Không đánh dấu bài test trên là PASS**, vì phần gọi SDK đang được chú thích để làm rõ boundary. Để có một integration test hoàn chỉnh, phải điền builder, gọi `initialize/listTools/callTool`, giải mã `CallToolResult` và assert count **thực sự**. Một ví dụ phụ thuộc phiên bản cần được chuyển thành code chạy trong dự án đã khóa trước nghiệm thu.
+**This is a skeleton that must be filled with actual SDK APIs before running. Do not mark the test above as PASS**, because the SDK calls are commented out to highlight the boundary. To make a complete integration test, fill in the builder, invoke `initialize/listTools/callTool`, decode `CallToolResult`, and **actually** assert the count. A version-dependent example must be turned into runnable code in your locked project before acceptance.
 
-### Adapter hỗ trợ giữ test ổn định qua SDK upgrades
+### Helper Adapter to Keep Tests Stable Across SDK Upgrades
 
-Một lựa chọn tốt là tạo interface **do dự án định nghĩa**:
+A good option is to create a **project-defined** interface:
 
 ```java
 import java.util.List;
@@ -616,9 +616,9 @@ public interface McpIntegrationProbe extends AutoCloseable {
 }
 ```
 
-Implementation của `McpIntegrationProbe` sử dụng **MCP Java SDK transport/client thật**, không fake Server. Test dùng interface này chỉ để tránh buộc từng test phụ thuộc vào constructor có thể đổi. Nếu implementation probe chỉ trả dữ liệu dựng sẵn mà không gửi request qua transport, đó lại là unit test, không phải integration.
+The implementation of `McpIntegrationProbe` uses the **real MCP Java SDK transport/client**, not a fake Server. Tests use this interface only to avoid tying every test to constructors that may change. If the probe implementation merely returns canned data without sending requests over the transport, it becomes a unit test again, not integration.
 
-### Test đã nối probe vào Server thật
+### Test Wiring the Probe to a Real Server
 
 ```java
 import java.util.Map;
@@ -649,41 +649,41 @@ class ProbeScenario {
 }
 ```
 
-Test code này chỉ thực sự chứng minh MCP khi `client` được tạo bằng **real SDK implementation đã được kết nối tới Spring Boot random port**, chứ không phải mock. Việc phân tách interface và implementation giúp viết test readable nhưng **không làm giảm yêu cầu sử dụng transport thật**.
+This test code truly proves MCP only when `client` is created with a **real SDK implementation connected to the Spring Boot random port**, not a mock. Separating the interface and implementation makes tests readable, but **does not relax the requirement to use a real transport**.
 
-## 10. Assert những gì trong tools/list?
+## 10. What to Assert in tools/list?
 
-Khi MCP Server đã initialize, gọi `tools/list` bằng Client SDK. Một integration test nên xác nhận:
+Once the MCP Server has initialized, call `tools/list` via the Client SDK. An integration test should verify:
 
-| Thuộc tính | Oracle |
+| Property | Oracle |
 | --- | --- |
-| Tên công cụ | Có chính xác `lookup_order_status` và tool khác mà bài lab mong đợi |
-| JSON Schema input | `type=object`, có property `orderId`, required field đúng |
-| Mô tả | Không rỗng, không chứa credential hoặc prompt nguy hiểm |
-| Tính duy nhất | Không có tên tool trùng trong một catalog |
-| Quyền đăng ký | Provider thực sự được Starter tiêu thụ |
-| Phân trang | Đọc đủ kết quả nếu version/Server hỗ trợ cursor |
-| Catalog update | Nếu `tools.listChanged` được quảng bá, refresh hoạt động |
-| Không có tool ngoài policy | Với integration filter theo quyền, không lộ tool bị cấm cho model |
+| Tool name | Contains exact `lookup_order_status` and other tools expected by the lab |
+| Input JSON Schema | `type=object`, contains `orderId` property, proper required fields |
+| Description | Non-empty, contains no credentials or dangerous prompts |
+| Uniqueness | No duplicate tool names in a single catalog |
+| Registration | Provider is actually consumed by the Starter |
+| Pagination | Reads all results if the version/Server supports cursors |
+| Catalog update | If `tools.listChanged` is advertised, refresh works |
+| No out-of-policy tools | For permission-filtered integration, forbidden tools are not exposed to the model |
 
-Không khẳng định `@ToolParam(description=...)` tự tạo mọi constraint JSON Schema như `pattern`, `minimum` hay `minLength`. Muốn kiểm tra constraint, trước hết xem schema **Server công bố thật** trong `tools/list`.
+Do not assume `@ToolParam(description=...)` automatically generates every JSON Schema constraint like `pattern`, `minimum`, or `minLength`. To test constraints, first inspect the schema the **Server actually publishes** in `tools/list`.
 
-### Vì sao count không đủ?
+### Why Count Is Not Enough
 
-`assertEquals(2, tools.size())` có thể PASS dù cả hai tool bị đăng ký sai tên. Luôn kiểm tra **tên và schema**, không chỉ số phần tử. Nếu có hai MCP Servers cùng tên tool, kiểm tra identity theo **Server connection + original tool name**, không chỉ tên hiển thị trên model.
+`assertEquals(2, tools.size())` can PASS even if both tools are registered under the wrong names. Always assert **names and schemas**, not just element counts. If two MCP Servers share the same tool name, check identity by **Server connection + original tool name**, not merely the display name shown to the model.
 
-## 11. Assert tools/call và business effect
+## 11. Asserting tools/call and Business Effects
 
-### Tool chỉ đọc
+### Read-Only Tool
 
-Trước lời gọi:
+Before the call:
 
 ```text
 OrderState.lookupCalls = 0
 OrderState.ticketsCreated = 0
 ```
 
-Sau `tools/call(lookup_order_status, A-1001)`:
+After `tools/call(lookup_order_status, A-1001)`:
 
 ```text
 MCP CallToolResult.isError = false
@@ -692,29 +692,29 @@ OrderState.lookupCalls = 1
 OrderState.ticketsCreated = 0
 ```
 
-Bằng chứng handler count giúp phát hiện một test không thực sự gọi MCP tool. Tuy vậy, counter được giữ trong cùng JVM chỉ phù hợp Server in-process; với Server subprocess, dùng backend state, audit hoặc test endpoint có quyền thay cho đọc bean trực tiếp.
+Handler count evidence helps catch tests that never actually invoked the MCP tool. However, keeping counters in the same JVM only works for in-process Servers; for subprocess Servers, use backend state, audit records, or an authorized test endpoint instead of reading beans directly.
 
-### Tool có tác động phụ
+### Side-Effecting Tool
 
-Sau `create_support_ticket` hợp lệ:
+After a valid `create_support_ticket`:
 
-- `CallToolResult` có outcome đúng.
-- Ticket được tạo **đúng một lần**.
-- Bản ghi mang tenant/owner hợp lệ.
-- Có audit decision `ALLOW` và record reference khi chính sách yêu cầu.
-- Gọi lặp cùng idempotency key (nếu nghiệp vụ hỗ trợ) không tạo hai bản ghi.
+- `CallToolResult` has the right outcome.
+- The ticket is created **exactly once**.
+- The record carries the valid tenant/owner.
+- An audit decision `ALLOW` and record reference exist when required by policy.
+- Repeating the call with the same idempotency key (if supported by the business logic) does not create two records.
 
-Nếu response bị mất ngay sau commit, Client có thể nhận timeout. Test phải xác minh trạng thái backend **độc lập** với client response; không mặc định đã rollback.
+If the response is lost right after commit, the Client may receive a timeout. Tests must verify backend state **independently** of the client response; do not assume rollback occurred.
 
-### Không dùng model làm nguồn truth
+### Do Not Use the Model as the Source of Truth
 
-Một câu trả lời cuối từ `ChatClient` như “Đơn đang vận chuyển” có thể do model tự đoán. Kiểm thử MCP Server phải chứng minh **handler đã nhận tools/call** và trả result hợp lệ, rồi mới kiểm tra câu trả lời model trong test khác.
+A final `ChatClient` answer such as "Order is in transit" could be guessed by the model. MCP Server tests must prove **the handler received `tools/call`** and returned a valid result before checking the model's answer in a separate test.
 
-## 12. Khung kiểm thử HTTP thực nhưng không trộn framing
+## 12. Real HTTP Testing Framework Without Mixing Framing
 
-Dùng MCP Java SDK Client giúp xử lý protocol version, session, SSE framing và JSON-RPC correlation đúng hơn tự viết HTTP body. Tuy nhiên, đôi khi cần bắt raw HTTP để chẩn đoán.
+Using the MCP Java SDK Client handles protocol version, session, SSE framing, and JSON-RPC correlation more accurately than hand-crafting HTTP bodies. However, sometimes you need to capture raw HTTP for diagnostics.
 
-### Request tham khảo
+### Reference Request
 
 ```http
 POST /mcp HTTP/1.1
@@ -725,57 +725,57 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"it-client","version":"1.0"}}}
 ```
 
-Response có thể là:
+The response may be:
 
-- HTTP JSON body nếu transport chọn JSON response.
-- SSE stream với event chứa JSON-RPC message.
-- Lỗi HTTP sớm như `401` nếu endpoint cần Bearer token.
-- Response có `Mcp-Session-Id` khi Server dùng stateful transport.
+- An HTTP JSON body if the transport chooses a JSON response.
+- An SSE stream with events containing JSON-RPC messages.
+- An early HTTP error such as `401` if the endpoint requires a Bearer token.
+- A response with `Mcp-Session-Id` when the Server uses a stateful transport.
 
-**Đừng luôn parse body bằng `ObjectMapper.readTree(responseBody)`**: với `Content-Type: text/event-stream`, đây là dòng SSE chứ không phải một JSON object đơn. Trình MCP SDK Client đã được thiết kế để parse transport framing và relation giữa request/result.
+**Do not always parse the body with `ObjectMapper.readTree(responseBody)`**: with `Content-Type: text/event-stream`, it is an SSE stream rather than a single JSON object. The MCP SDK Client is already built to parse transport framing and correlate requests/results.
 
-### Khi cần raw HTTP test
+### When Raw HTTP Tests Are Needed
 
-Dùng raw HTTP cho những test **thuộc HTTP layer**: 401 challenge, 404 sai endpoint, 405 GET không hỗ trợ, Content-Type/Accept sai, TLS/Origin. Dùng SDK MCP Client cho **contract thành công**: initialize, tools/list, resources/prompts, tool calls và notification lifecycle.
+Use raw HTTP for tests **at the HTTP layer**: 401 challenge, 404 wrong endpoint, 405 unsupported GET, wrong Content-Type/Accept, TLS/Origin. Use the SDK MCP Client for **success contracts**: initialize, tools/list, resources/prompts, tool calls, and notification lifecycle.
 
-## 13. MCP Server thật và kiểm thử authentication/authorization
+## 13. Real MCP Server and Authentication/Authorization Testing
 
-Khi server HTTP có Spring Security OAuth2 Resource Server:
+When the HTTP server uses Spring Security OAuth2 Resource Server:
 
-1. Request không token tới endpoint bảo vệ phải nhận **HTTP 401**.
-2. JWT sai issuer/signature/audience/expiry không được chấp nhận.
-3. Token hợp lệ nhưng thiếu scope phải bị từ chối ở **đúng enforcement layer**.
-4. Scope đúng vẫn không cho phép truy cập bản ghi tenant khác.
-5. Tool bị ẩn khỏi catalog vẫn phải kiểm tra quyền khi được gọi trực tiếp.
-6. Tool ghi cần approval/idempotency khi chính sách bắt buộc.
-7. Không trả raw token hoặc nội dung dữ liệu của tenant khác trong lỗi.
-8. MCP session ID không thay thế access token.
+1. Requests without a token to a protected endpoint must receive **HTTP 401**.
+2. JWTs with wrong issuer/signature/audience/expiry must be rejected.
+3. Valid tokens missing required scopes must be denied at the **right enforcement layer**.
+4. Valid scopes still must not allow accessing another tenant's records.
+5. Tools hidden from the catalog must still enforce authorization when called directly.
+6. Write tools require approval/idempotency when mandated by policy.
+7. Never return raw tokens or another tenant's data inside error messages.
+8. MCP session IDs do not replace access tokens.
 
-### Fixture principal
+### Principal Fixtures
 
-| Profile | Identity | Quyền | Test |
+| Profile | Identity | Permissions | Test |
 | --- | --- | --- | --- |
-| `P0` | Anonymous | Không có | 401 trên HTTP |
-| `P1` | `alice` tenant alpha | `orders:read` | Đọc A-1001 được |
-| `P2` | `bob` tenant beta | `orders:read` | Không đọc A-1001 |
-| `P3` | `operator-alpha` | `tickets:write` + approval | Được tạo ticket hợp lệ |
-| `P4` | `viewer-alpha` | Thiếu `orders:read` | Deny |
-| `P5` | Service token | Scope service-only | Không tự mang quyền user |
-| `P6` | Token sai audience/hết hạn | Invalid | 401 trước MCP handler |
+| `P0` | Anonymous | None | 401 on HTTP |
+| `P1` | `alice` tenant alpha | `orders:read` | Can read A-1001 |
+| `P2` | `bob` tenant beta | `orders:read` | Cannot read A-1001 |
+| `P3` | `operator-alpha` | `tickets:write` + approval | Allowed to create valid ticket |
+| `P4` | `viewer-alpha` | Missing `orders:read` | Deny |
+| `P5` | Service token | Service-only scope | Does not automatically carry user permissions |
+| `P6` | Wrong-audience/expired token | Invalid | 401 before MCP handler |
 
-**MockMvc `jwt()` không đủ chứng minh JWT validator thật**, bởi nó thường inject principal đã xác thực. Phải có integration qua Spring Security HTTP filter và test issuer/audience/signature đúng/sai, dùng AS/JWKS fixture hoặc introspection test.
+**MockMvc `jwt()` is not enough to prove the real JWT validator**, because it typically injects an already-authenticated principal. You need integration through the Spring Security HTTP filter testing valid/invalid issuer/audience/signature using an AS/JWKS fixture or introspection test.
 
-### Scope và kiểm tra tenant
+### Scopes and Tenant Checks
 
-Một test với token `orders:read` truy vấn `A-1001` nên PASS **chỉ nếu** Server xác nhận tenant hợp lệ. Một token có scope đúng nhưng tenant beta đọc A-1001 phải DENY. **Không lấy `tenantId` do model đưa vào tool arguments** để cấp quyền.
+A test with an `orders:read` token querying `A-1001` should PASS **only if** the Server verifies the valid tenant. A token with the right scope but tenant beta reading A-1001 must DENY. **Never take a `tenantId` supplied by the model in tool arguments** to grant access.
 
-### Điểm nguy hiểm của test OrderState ở phần 6
+### The Danger of the `OrderState` Test in Section 6
 
-`OrderState` cơ bản chỉ map `orderId`, chưa kiểm tra principal/tenant. Nếu dùng nó trong security suite, test cross-tenant sẽ không đạt. Cần bổ sung một lớp `OrderAuthorizationService` được thực thi trên Server với principal đáng tin cậy và repository query theo tenant, hoặc fake repository có kiểm tra tenant thật. **Không gán nhãn security PASS cho demo chưa có authorization.**
+The basic `OrderState` only maps `orderId` and does not check principal/tenant. If used in the security suite, cross-tenant tests will fail to enforce isolation. You must add an `OrderAuthorizationService` layer enforced on the Server with a trusted principal and tenant-scoped repository queries, or a fake repository with real tenant checks. **Never label a demo without authorization as security PASS.**
 
-## 14. Tạo integration security test đúng tầng
+## 14. Structuring Security Integration Tests at the Right Layer
 
-Một phương án tổ chức:
+One organizational layout:
 
 ```text
 McpTransportIT
@@ -799,11 +799,11 @@ McpChatClientIT
   - Tool error -> safe model response
 ```
 
-Tách suite giúp xác định lỗi xảy ra ở đâu. Không để test Spring Security “đỏ” làm mọi test MCP contract sai một cách mơ hồ. Với endpoint cần auth, MCP SDK Client fixture phải cung cấp Bearer token theo transport API của release.
+Splitting suites helps pinpoint where failures occur. Do not let a "red" Spring Security test make every MCP contract test fail ambiguously. For authenticated endpoints, the MCP SDK Client fixture must provide the Bearer token via the release's transport API.
 
-### Không lấy secret từ prompt
+### Never Take Secrets from Prompts
 
-Sai:
+Wrong:
 
 ```json
 {
@@ -815,20 +815,20 @@ Sai:
 }
 ```
 
-Access token thuộc **HTTP Authorization header**, không phải tool arguments. Khi Server chạy STDIO, dùng process/OS identity hoặc cơ chế app riêng; không giả rằng OAuth HTTP tự xuất hiện trong stdin.
+Access tokens belong in the **HTTP Authorization header**, not tool arguments. When the Server runs over STDIO, use process/OS identity or an app-specific mechanism; do not assume HTTP OAuth automatically appears on stdin.
 
-## 15. Xử lý lỗi đúng lớp trong integration test
+## 15. Handling Errors at the Right Layer in Integration Tests
 
-| Lớp lỗi | Ví dụ | Oracle |
+| Error Layer | Example | Oracle |
 | --- | --- | --- |
-| **HTTP/transport** | 401, 404 path, TLS lỗi, EOF/timeout | Client có transport/auth failure; không giả tool result |
-| **JSON-RPC** | `-32601 Method not found`, invalid params | JSON-RPC `error` phù hợp contract |
-| **Tool execution** | Đơn ngoài quyền/không khả dụng, business conflict | `CallToolResult.isError=true` nếu handler được dispatch theo contract |
-| **Application Host** | `ToolCallbackProvider` thiếu callback | Chẩn đoán wiring; không blame MCP Server |
-| **Model** | Model không gọi tool | Không suy handler fail |
-| **Business uncertainty** | DB commit rồi response mất | `UNKNOWN` tới khi reconciliation |
+| **HTTP/transport** | 401, 404 path, TLS error, EOF/timeout | Client observes transport/auth failure; no fake tool result |
+| **JSON-RPC** | `-32601 Method not found`, invalid params | JSON-RPC `error` matching contract |
+| **Tool execution** | Out-of-scope/unavailable order, business conflict | `CallToolResult.isError=true` if handler dispatched per contract |
+| **Application Host** | `ToolCallbackProvider` missing callbacks | Diagnose wiring; do not blame MCP Server |
+| **Model** | Model fails to call tool | Do not infer handler failure |
+| **Business uncertainty** | DB committed then response lost | `UNKNOWN` until reconciliation |
 
-### JSON-RPC request method không tồn tại
+### Non-Existent JSON-RPC Method Request
 
 ```json
 {
@@ -839,7 +839,7 @@ Access token thuộc **HTTP Authorization header**, không phải tool arguments
 }
 ```
 
-Kỳ vọng phổ biến theo JSON-RPC:
+Common JSON-RPC expectation:
 
 ```json
 {
@@ -852,9 +852,9 @@ Kỳ vọng phổ biến theo JSON-RPC:
 }
 ```
 
-Cần kiểm tra implementation/version để quyết định status/framing và cấu trúc `error.data`. Không ép lỗi do tool handler thành JSON-RPC `-32601` chỉ vì cùng đường HTTP.
+Check your implementation/version to determine status/framing and `error.data` structure. Do not force a tool handler error into JSON-RPC `-32601` just because it shares the HTTP path.
 
-### Tool lỗi nghiệp vụ
+### Business Tool Error
 
 ```json
 {
@@ -864,7 +864,7 @@ Cần kiểm tra implementation/version để quyết định status/framing và
     "content": [
       {
         "type": "text",
-        "text": "Không thể truy cập đơn hàng được yêu cầu."
+        "text": "Unable to access the requested order."
       }
     ],
     "isError": true
@@ -872,11 +872,11 @@ Cần kiểm tra implementation/version để quyết định status/framing và
 }
 ```
 
-Không kết luận `isError=true` chỉ từ exception Java được ném nếu Starter/SDK chưa được chứng minh bọc exception an toàn. Một handler `@Tool` đơn giản có thể trả text lỗi nhưng vẫn `isError=false`. Muốn test MCP tool-error contract cần dùng **server-side API tạo `CallToolResult` đúng version** hoặc adapter xử lý lỗi được hỗ trợ.
+Do not assume `isError=true` comes automatically from throwing a Java exception unless the Starter/SDK is proven to wrap exceptions safely. A simple `@Tool` handler might return error text while still setting `isError=false`. To test the MCP tool-error contract, use the **version-appropriate server-side API that builds `CallToolResult`** or a supported error-handling adapter.
 
-### Lỗi không được lộ nội bộ
+### Errors Must Not Leak Internals
 
-Gây một exception giả chứa:
+Inject a mock exception containing:
 
 ```text
 jdbc:postgresql://db-internal:5432/orders
@@ -884,86 +884,86 @@ Authorization: Bearer secret-token
 SELECT * FROM customer WHERE email='private@example.test'
 ```
 
-Kỳ vọng công khai: error code/message an toàn, không có token, URL, câu SQL, stack trace, email. Test không chỉ kiểm tra response `isError` mà cả content và log sink không được bảo vệ.
+Public expectation: safe error code/message with no tokens, URLs, SQL queries, stack traces, or emails. Tests should check not only `isError` on the response, but also the content and unprotected log sinks.
 
-## 16. Tình huống failure injection cần ưu tiên
+## 16. Priority Failure Injection Scenarios
 
-Một MCP Server thật phải chịu được lỗi tại ranh giới transport và các dependency.
+A real MCP Server must tolerate faults at transport boundaries and dependencies.
 
-| Fault | Vị trí gây lỗi | Điều cần kiểm tra |
+| Fault | Injection Point | What to Verify |
 | --- | --- | --- |
-| **Process không khởi động** | STDIO executable/command sai | Client nhận lỗi startup, không treo |
-| **Sai HTTP path** | `/mcp-wrong` | 404/routing error; không gọi nhầm tool |
-| **Client và Server lệch protocol version** | Initialize | Đàm phán/từ chối theo spec; không giả tính tương thích |
-| **MCP session hết hạn** | Server restart/session invalid | Không dùng session cũ cho caller khác |
-| **Proxy buffer SSE** | Gateway/ingress | Client thấy thông báo muộn; đánh giá latency |
-| **HTTP 401** | Missing/expired token | Thử flow cấp token đúng; không bypass auth |
-| **HTTP 403 / tool deny** | Thiếu scope/tenant | Không side effect |
-| **Backend read timeout** | Repository/service | Error an toàn, có deadline |
-| **Backend write timeout trước commit** | Ticket repository | Không claim đã commit |
-| **Backend write response mất sau commit** | Gateway sau DB transaction | Outcome UNKNOWN rồi reconcile |
-| **Đóng kết nối khi tool đang chạy** | HTTP/STDIO transport | Cleanup, cancellation policy, không rò |
-| **Tool schema thay đổi** | Tool registration/restart | Catalog khác snapshot được phát hiện |
-| **Tool name trùng từ Server khác** | Multi-server client | Không gọi sai connection |
-| **Lỗi audit sink** | Logging/outbox | Hành vi theo fail-closed/fail-open policy đã duyệt |
-| **Nhiều calls đồng thời** | Server execution model | Không lẫn JSON-RPC ID, principal, tenant |
-| **Quá kích thước request** | HTTP parser / MCP schema | Giới hạn kích thước, không OOM |
+| **Process fails to start** | Wrong STDIO executable/command | Client receives startup error, does not hang |
+| **Wrong HTTP path** | `/mcp-wrong` | 404/routing error; does not call wrong tool |
+| **Client/Server protocol version mismatch** | Initialize | Negotiates/rejects per spec; does not fake compatibility |
+| **Expired MCP session** | Server restart/invalid session | Does not reuse old session for another caller |
+| **Proxy buffers SSE** | Gateway/ingress | Client sees delayed notifications; measure latency |
+| **HTTP 401** | Missing/expired token | Exercises valid token issuance flow; no auth bypass |
+| **HTTP 403 / tool deny** | Missing scope/tenant | No side effects |
+| **Backend read timeout** | Repository/service | Safe error, bounded by deadline |
+| **Backend write timeout before commit** | Ticket repository | Does not claim committed |
+| **Backend write response lost after commit** | Gateway after DB transaction | Outcome UNKNOWN then reconcile |
+| **Connection closed mid-tool-call** | HTTP/STDIO transport | Cleanup, cancellation policy, no leaks |
+| **Tool schema changed** | Tool registration/restart | Catalog diff from snapshot is detected |
+| **Duplicate tool name across Servers** | Multi-server client | Does not route to wrong connection |
+| **Audit sink failure** | Logging/outbox | Behavior follows approved fail-closed/fail-open policy |
+| **Concurrent calls** | Server execution model | No mixing of JSON-RPC IDs, principals, or tenants |
+| **Oversized request** | HTTP parser / MCP schema | Enforces size limit, no OOM |
 
-### Fault injection phải xác định và có cleanup
+### Fault Injection Must Be Deterministic and Cleaned Up
 
-Không nên dùng `Thread.sleep(30000)` để tạo timeout khó tái lập. Có thể sử dụng:
+Avoid `Thread.sleep(30000)` which creates flaky timeouts. Instead, use:
 
-- `CountDownLatch` hoặc barrier trong fake backend.
-- Fake clock/deadline abstraction của ứng dụng.
-- HTTP stub server có response bị chặn theo tín hiệu test.
-- Testcontainers với dịch vụ DB nếu cần kiểm thử transaction/connection thật.
-- Một reverse proxy test hoặc network fault proxy khi cần kiểm tra SSE/TLS.
-- Process fixture cho STDIO với exit code/EOF xác định.
+- A `CountDownLatch` or barrier in the fake backend.
+- The application's fake clock/deadline abstraction.
+- An HTTP stub server whose responses are blocked on a test signal.
+- Testcontainers with a real DB service when testing real transactions/connections.
+- A test reverse proxy or network fault proxy when testing SSE/TLS.
+- Process fixtures for STDIO with deterministic exit codes/EOF.
 
-Các công cụ gây lỗi chỉ chạy trong **môi trường test cô lập**, không gọi vào production MCP Server. Mọi bài test có timeout phải có **hard limit** để CI không treo vô hạn.
+Fault injection tools must run only in **isolated test environments**, never against production MCP Servers. Every test with timeouts must have a **hard limit** so CI never hangs indefinitely.
 
-## 17. Lifecycle: tránh rò Client, Server và phiên
+## 17. Lifecycle: Avoiding Client, Server, and Session Leaks
 
-Với `@SpringBootTest(RANDOM_PORT)`, Spring Test thường quản lý `ApplicationContext` theo context cache; nhưng **MCP SDK Client do test tự tạo** phải được đóng rõ ràng.
+With `@SpringBootTest(RANDOM_PORT)`, Spring Test usually manages the `ApplicationContext` via context caching; however, **MCP SDK Clients created by the test** must be closed explicitly.
 
-### Thứ tự khuyến nghị
+### Recommended Sequence
 
 ```text
 @BeforeEach:
-  reset fake backend state (chỉ khi không có test khác dùng chung)
-  tạo MCP HTTP transport trỏ random port
-  tạo MCP SDK Client
-  initialize + xác nhận phiên sẵn sàng
+  reset fake backend state (only when not shared by concurrent tests)
+  create MCP HTTP transport pointing to random port
+  create MCP SDK Client
+  initialize + confirm session ready
 
 @Test:
   listTools / callTool / assert contract + side effects
 
 @AfterEach:
   close MCP SDK Client
-  close transport nếu API yêu cầu riêng
-  chờ/kiểm tra không còn in-flight operations
+  close transport if API requires separate closing
+  wait/check no in-flight operations remain
   restore fixture
 ```
 
-### Test chạy song song
+### Parallel Test Execution
 
-Spring context cache có thể khiến nhiều test classes dùng chung bean singleton `OrderState`. Nếu test A reset counters khi test B đang gọi tool, assertions sẽ flaky. Có thể:
+Spring context caching can cause multiple test classes to share the same `OrderState` singleton bean. If test A resets counters while test B is calling a tool, assertions become flaky. Options include:
 
-- Tắt parallel execution cho nhóm dùng state chung.
-- Tạo fixture namespace/tenant/record ID riêng từng test.
-- Dùng database transaction/test data isolated.
-- Dùng `@DirtiesContext` khi cần reset cả Server, nhưng hiểu chi phí khởi tạo cao và không lạm dụng.
-- Tạo Client mới từng test để tránh tái sử dụng session lỗi.
+- Disable parallel execution for tests sharing mutable state.
+- Use per-test fixture namespaces/tenants/record IDs.
+- Use isolated database transactions/test data.
+- Use `@DirtiesContext` when resetting the entire Server is required, understanding its high startup cost and avoiding overuse.
+- Create a fresh Client per test to avoid reusing broken sessions.
 
-**Không tự xoá dữ liệu của test khác**. Với nhiều Server instances, port và session cần được phân vùng rõ.
+**Never delete another test's data.** With multiple Server instances, ports and sessions must be clearly partitioned.
 
-### Response trễ sau test
+### Delayed Responses After Test Completion
 
-Nếu backend còn chạy sau test timeout, cleanup Client không chắc dừng worker. Cần policy cancellation/deadline và kiểm tra tác động phụ. Không nên kết luận “test finished” là toàn bộ Server task đã dừng.
+If the backend keeps running after a test timeout, Client cleanup may not stop the worker. You need a cancellation/deadline policy and side-effect checks. Do not assume "test finished" means all Server tasks have stopped.
 
-## 18. Kiểm thử STDIO Server thật bằng subprocess
+## 18. Testing a Real STDIO Server via Subprocess
 
-Mặc dù bài tập trung Spring Boot HTTP, dự án có thể còn hỗ trợ một MCP Server STDIO. Để kiểm thử tích hợp STDIO thật, cần **khởi động process con** thay vì gọi main class bằng unit test.
+Although this lesson focuses on Spring Boot HTTP, projects may also support a STDIO MCP Server. For real STDIO integration testing, you must **spawn a child process** rather than calling the main class in a unit test.
 
 ```mermaid
 flowchart LR
@@ -975,21 +975,21 @@ flowchart LR
     B --> E
 ```
 
-Điểm cần kiểm tra:
+Checkpoints:
 
-1. Executable/working directory được cấu hình bằng **đường dẫn tin cậy**.
-2. MCP SDK Client được nối vào process STDIO thật.
-3. Server dùng **stdout dành riêng cho JSON-RPC**; log/stack phải ra stderr theo chính sách.
-4. `initialize`, `tools/list`, `tools/call` chạy được trước khi process exit.
-5. Process exit sớm → Client nhận EOF/transport failure rõ.
-6. Đóng Client kết thúc process và tài nguyên; không tạo orphan.
-7. Concurrent requests tương quan theo JSON-RPC `id`, không trộn response.
-8. Không truyền token hay secret qua command-line arguments khi không cần; process list có thể lộ.
+1. Executable/working directory is configured with a **trusted path**.
+2. The MCP SDK Client is attached to the real STDIO process.
+3. The Server reserves **stdout exclusively for JSON-RPC**; logs/stack traces must go to stderr per policy.
+4. `initialize`, `tools/list`, `tools/call` succeed before the process exits.
+5. Early process exit → Client receives a clear EOF/transport failure.
+6. Closing the Client terminates the process and resources; no orphan processes remain.
+7. Concurrent requests correlate by JSON-RPC `id` without mixing responses.
+8. Do not pass tokens or secrets via command-line arguments unnecessarily; process lists can expose them.
 
-### Pseudocode STDIO client
+### STDIO Client Pseudocode
 
 ```text
-# PSEUDOCODE — class/method theo MCP Java SDK version
+# PSEUDOCODE — classes/methods depend on MCP Java SDK version
 
 command = trustedJavaExecutable + [
     "-jar", absolutePathToBuiltMcpStdioServer
@@ -1003,13 +1003,13 @@ client.close()
 assertProcessExitedWithoutLeakingResources()
 ```
 
-Không nên chạy `SpringBootTest(RANDOM_PORT)` rồi xem đó là kiểm thử STDIO: chúng là **hai transport khác nhau**. Nếu Server STDIO cần cấu hình Spring Boot để tắt Web server, dùng cấu hình ứng dụng đúng release và chỉ áp dụng cho test mode.
+Do not run `SpringBootTest(RANDOM_PORT)` and treat it as a STDIO test: they are **two different transports**. If the STDIO Server needs Spring Boot configuration to disable the web server, use the release's valid application configuration and apply it only for test mode.
 
-## 19. Kết nối với ChatClient: kiểm thử lớp Host riêng
+## 19. Connecting with ChatClient: Testing the Host Layer Separately
 
-MCP Server integration pass chưa đồng nghĩa `ChatClient` đã gửi tool definitions đúng cho model. Một số phiên bản Spring AI có API kiểu `ChatClient.Builder.defaultToolCallbacks(ToolCallbackProvider...)`; provider có thể được tổng hợp từ nhiều MCP Clients.
+Passing MCP Server integration tests does not guarantee `ChatClient` sends the right tool definitions to the model. Some Spring AI versions provide an API like `ChatClient.Builder.defaultToolCallbacks(ToolCallbackProvider...)`; providers may aggregate multiple MCP Clients.
 
-### Tách lớp kiểm thử
+### Layered Test Separation
 
 ```text
 Layer A — MCP SDK Client:
@@ -1026,19 +1026,19 @@ Layer C — ChatClient:
   result/error -> model response
 ```
 
-Một test tầng C tốt có thể dùng mock model có **tool-call response xác định** (không phải mock MCP Server) để tránh sự ngẫu nhiên của model remote. Sau đó mới chạy một bài E2E model thật theo yêu cầu tương thích provider.
+A solid Layer C test can use a mock model with **deterministic tool-call responses** (not a mock MCP Server) to avoid remote model randomness. Afterwards, run a real-model E2E test based on provider compatibility requirements.
 
-### Điều không được suy luận
+### Invalid Inferences to Avoid
 
-- ChatClient trả lời đúng **không chứng minh** đã gọi tool.
-- Provider có bean **không chứng minh** Starter đã lấy và đăng ký callback.
-- Tool bị filter khỏi model-visible list **không chứng minh** Server ngăn direct `tools/call`.
-- Result `isError=true` **không nhất thiết** được adapter chuyển thành UI error như nhau giữa các phiên bản.
-- Đóng HTTP response của người dùng **không bảo đảm** MCP Client gửi `notifications/cancelled`.
+- `ChatClient` answering correctly **does not prove** it called the tool.
+- Having a provider bean **does not prove** the Starter picked it up and registered callbacks.
+- A tool filtered from the model-visible list **does not prove** the Server blocks direct `tools/call`.
+- An `isError=true` result **is not necessarily** translated identically into a UI error across adapter versions.
+- Closing the user's HTTP response **does not guarantee** the MCP Client sent `notifications/cancelled`.
 
-### Khẳng định end-to-end
+### End-to-End Assertions
 
-Một E2E test cần quan sát:
+An E2E test needs to observe:
 
 ```text
 model tool_call name + arguments
@@ -1050,40 +1050,40 @@ model tool_call name + arguments
   -> ChatClient response
 ```
 
-Có thể nối bằng trace ID và invocation ID do ứng dụng tạo, nhưng **không đưa chúng làm credential** hoặc tin giá trị do model tự khai.
+You can correlate these with application-generated trace IDs and invocation IDs, but **do not use them as credentials** or trust values claimed by the model.
 
-## 20. Kiểm thử resources và prompts trên Server thật
+## 20. Testing Resources and Prompts on a Real Server
 
-Một MCP Server không chỉ có tools. Nếu Server công bố `resources` hoặc `prompts` trong `initialize`, hãy mở rộng fixture:
+An MCP Server does not only provide tools. If the Server advertises `resources` or `prompts` during `initialize`, extend your fixture:
 
-| MCP operation | Kết quả cần xác minh |
+| MCP Operation | What to Verify |
 | --- | --- |
-| `resources/list` | URI, name, MIME, cursor nếu hỗ trợ |
-| `resources/read` | Content text/blob đúng và tenant isolation |
-| `resources/subscribe` khi quảng bá | Notification cập nhật theo contract |
+| `resources/list` | URI, name, MIME, cursor if supported |
+| `resources/read` | Correct text/blob content and tenant isolation |
+| `resources/subscribe` when advertised | Update notifications per contract |
 | `prompts/list` | Prompt name, description, required arguments |
-| `prompts/get` | `GetPromptResult.messages` đúng roles/order |
-| `prompts.listChanged` khi quảng bá | Catalog refresh khi danh mục thay đổi |
+| `prompts/get` | `GetPromptResult.messages` with proper roles/order |
+| `prompts.listChanged` when advertised | Catalog refreshes when list changes |
 
-Không tự gọi `resources/read` khi Server không công bố capability phù hợp rồi kết luận Server sai; cần phân loại unsupported/N/A theo product requirement. Ngược lại, nếu ứng dụng **cam kết cung cấp prompt/resource**, việc không công bố capability là **FAIL**, không phải N/A.
+Do not call `resources/read` blindly when the Server did not advertise that capability and conclude the Server is broken; classify it as unsupported/N/A according to product requirements. Conversely, if the application **commits to providing prompts/resources**, failing to advertise the capability is a **FAIL**, not N/A.
 
-### Chú ý Spring AI mapping
+### Spring AI Mapping Notes
 
-MCP prompt messages có thể gồm role `user`/`assistant` và nội dung khác text. Khi dùng Spring AI `ChatClient`, phải map sang Spring AI Messages theo capability model và giữ nguyên trust boundary; không tự đưa nội dung tool/resource thành system instruction.
+MCP prompt messages can contain `user`/`assistant` roles and non-text content. When using Spring AI `ChatClient`, map them to Spring AI Messages according to model capabilities while preserving trust boundaries; never promote tool/resource content into system instructions.
 
-Đối với resource nhạy cảm, test đọc theo tenant phải chạy **tại MCP Server**; UI/model không được nhận nội dung cross-tenant ngay cả khi Client có thể đoán URI.
+For sensitive resources, tenant read tests must enforce isolation **at the MCP Server**; the UI/model must never receive cross-tenant content even if the Client can guess the URI.
 
-## 21. Kiểm thử concurrency và stateful sessions
+## 21. Testing Concurrency and Stateful Sessions
 
-Một HTTP MCP Server có thể phục vụ nhiều MCP Clients đồng thời. Nếu dùng stateful Streamable HTTP:
+An HTTP MCP Server may serve multiple MCP Clients concurrently. When using stateful Streamable HTTP:
 
-- `Mcp-Session-Id` có thể xuất hiện sau initialize.
-- JSON-RPC request ID thường chỉ dùng để tương quan **trong phạm vi phiên/kết nối**, không phải ID global.
-- ToolCall của Client A không được trả kết quả/notification sang Client B.
-- Token/tenant từ principal A không được áp dụng cho session B.
-- Shutdown/reconnect không giữ session ID hết hạn như một quyền vĩnh viễn.
+- `Mcp-Session-Id` may appear after initialization.
+- JSON-RPC request IDs typically correlate **within a session/connection scope**, not as global IDs.
+- Client A's ToolCall must never return results/notifications to Client B.
+- Tokens/tenants from principal A must never apply to session B.
+- Shutdown/reconnect must not preserve an expired session ID as a permanent credential.
 
-### Scenario hai clients
+### Two-Client Scenario
 
 ```text
 Client A:
@@ -1097,51 +1097,51 @@ Client B:
   tools/call lookup_order_status(B-1001)
 ```
 
-Cả hai có thể dùng `id=10` mà không được trộn response. Một negative test cần gửi Client B gọi `A-1001` và kiểm tra **DENY + không có thông tin alpha**.
+Both may use `id=10` without mixing responses. A negative test should have Client B call `A-1001` and verify **DENY + no alpha data leaked**.
 
-### Nếu Server chạy stateless
+### If the Server Runs Stateless
 
-Không giả định có `Mcp-Session-Id` khi transport/Server stateless. Test phải dựa vào **hợp đồng của mode đang cấu hình**, không ép mọi Server có session header. Nếu test muốn phủ cả hai, chạy hai suite hoặc profiles có mode được version hỗ trợ.
+Do not assume `Mcp-Session-Id` is present when the transport/Server is stateless. Tests must follow **the contract of the configured mode**, not force every Server to emit session headers. To cover both, run two suites or profiles for the modes supported by your version.
 
-## 22. Test timeout và side effect chưa rõ
+## 22. Testing Timeouts and Ambiguous Side Effects
 
-Một ví dụ đáng kiểm thử cho `create_support_ticket`:
-
-```text
-T0: Client gửi tools/call(create_support_ticket).
-T1: Server xác thực/quyền ALLOW.
-T2: Repository commit ticket T-504.
-T3: Network fault làm mất response.
-T4: Client timeout.
-T5: Host không biết ticket đã tạo chưa.
-T6: Test kiểm tra repository theo idempotency key.
-```
-
-**Sai:** assert “Client timeout → không có ticket mới”.
-
-**Đúng:** xác minh effect. Nếu có ticket T-504, audit ghi `COMMITTED` hoặc có reconciliation event; Host có thể đánh dấu `OUTCOME_UNKNOWN` cho tới khi xác minh. Retry lần nữa chỉ khi có idempotency và giới hạn tổng attempts.
-
-### Một test có điều khiển
+A valuable test case for `create_support_ticket`:
 
 ```text
-1. Fake backend chặn ngay trước commit bằng latch.
-2. Test thread xác nhận server đã vào handler.
-3. Cho phép backend commit.
-4. Proxy/harness cắt response sau commit.
-5. MCP Client thấy timeout/EOF.
-6. Kiểm tra ticket count bằng nguồn độc lập.
-7. Nếu có idempotency, gửi retry với cùng key.
-8. Assert đúng một ticket được tạo.
-9. Dọn proxy/client/server và latch trong finally.
+T0: Client sends tools/call(create_support_ticket).
+T1: Server authenticates/authorizes ALLOW.
+T2: Repository commits ticket T-504.
+T3: Network fault drops the response.
+T4: Client times out.
+T5: Host does not know whether the ticket was created.
+T6: Test queries repository by idempotency key.
 ```
 
-Nếu chỉ bắt `TimeoutException` rồi coi test PASS, bạn chưa kiểm tra điều kiện quan trọng nhất: **tác động phụ thật**.
+**Wrong:** assert "Client timeout → no new ticket".
 
-## 23. Ghi lại bằng chứng đủ tin cậy
+**Right:** verify the effect. If ticket T-504 exists, audit records `COMMITTED` or a reconciliation event exists; Host may mark `OUTCOME_UNKNOWN` until verified. Retry only if idempotency is supported and total attempts are bounded.
 
-Một integration test có thể xanh nhưng khó điều tra khi production hỏng nếu không giữ những thông tin tối thiểu.
+### Controlled Test Sequence
 
-### Các field nên ghi
+```text
+1. Fake backend blocks right before commit using a latch.
+2. Test thread confirms server entered the handler.
+3. Release backend to commit.
+4. Proxy/harness drops response after commit.
+5. MCP Client observes timeout/EOF.
+6. Check ticket count from an independent source.
+7. If idempotency is supported, send retry with same key.
+8. Assert exactly one ticket was created.
+9. Clean up proxy/client/server and latch in finally.
+```
+
+If you only catch `TimeoutException` and declare PASS, you have missed the most critical check: **the real side effect**.
+
+## 23. Recording Reliable Evidence
+
+An integration test can turn green yet still be hard to diagnose when production breaks if it fails to capture minimum diagnostics.
+
+### Fields to Record
 
 ```text
 testRunId
@@ -1171,158 +1171,158 @@ correlationId
 durationMillis
 ```
 
-Đây là **schema evidence do dự án tự định nghĩa**, không phải MCP protocol event chuẩn.
+This is a **project-defined evidence schema**, not a standard MCP protocol event.
 
-### Không ghi
+### Never Record
 
-- Raw Authorization/Bearer header, client secret, refresh token, raw JWT.
-- Tên khách hàng, địa chỉ, email, dữ liệu đơn hàng thật.
-- Toàn bộ private tool arguments hoặc resource content nếu không cần.
-- Full `Mcp-Session-Id` khi không cần thiết.
-- Stack trace chứa token/query SQL trên CI artifacts công khai.
+- Raw Authorization/Bearer headers, client secrets, refresh tokens, raw JWTs.
+- Customer names, addresses, emails, real order data.
+- Full private tool arguments or resource content when unnecessary.
+- Full `Mcp-Session-Id` when unnecessary.
+- Stack traces containing tokens/SQL queries in public CI artifacts.
 
-**Chỉ giữ trace đã redact và có quyền truy cập.** Test thất bại vì token sai audience cần ghi mã lý do, không cần in nguyên token.
+**Keep only redacted traces with restricted access.** A test failing due to a wrong-audience token needs a reason code logged, not the raw token printed.
 
-### Tránh test oracle dựa vào cùng một nguồn
+### Avoid Test Oracles Relying on the Same Source
 
-Nếu cả response và audit đều được fake service dựng là `SUCCESS`, test có thể xanh dù DB không có ticket. Với tool ghi cần quan sát một nguồn độc lập: repository state, outbox row hoặc transaction record phù hợp.
+If both the response and the audit record are fabricated as `SUCCESS` by the same fake service, a test can pass even if the DB has no ticket. Write tools must be checked via an independent source: repository state, outbox row, or appropriate transaction record.
 
-## 24. Ma trận kiểm thử tích hợp MCP Server thật
+## 24. Real MCP Server Integration Test Matrix
 
-Tập test dưới đây có thể chia thành nhiều class/suite. Với các case âm tính, **PASS nghĩa là từ chối đúng tầng, không rò dữ liệu và không tạo side effect sai**.
+The test set below can be split into multiple classes/suites. For negative cases, **PASS means rejecting at the right layer, leaking no data, and creating no invalid side effects**.
 
-### Lifecycle và khởi tạo
+### Lifecycle and Initialization
 
-| ID | Tình huống | Oracle |
+| ID | Scenario | Oracle |
 | --- | --- | --- |
-| `BOOT-01` | Spring Boot chạy RANDOM_PORT | Port lớn hơn 0, HTTP listener thật |
-| `BOOT-02` | Spring AI MCP Server Starter được enable | SDK Client initialize thành công |
-| `BOOT-03` | MCP Server name/version được cấu hình | `serverInfo` phù hợp |
-| `BOOT-04` | Version hai đầu tương thích | Negotiated protocol version rõ |
-| `BOOT-05` | Version không tương thích | Từ chối/đàm phán theo spec, không giả tương thích |
-| `BOOT-06` | Restart Server hoặc refresh context | Client cũ xử lý session/lifecycle đúng |
-| `BOOT-07` | Test đóng Client | Không rò socket/listener |
-| `BOOT-08` | Khởi tạo hai Client đồng thời | Session/IDs không bị nhầm |
+| `BOOT-01` | Spring Boot runs with RANDOM_PORT | Port > 0, real HTTP listener |
+| `BOOT-02` | Spring AI MCP Server Starter enabled | SDK Client initializes successfully |
+| `BOOT-03` | MCP Server name/version configured | Matching `serverInfo` |
+| `BOOT-04` | Compatible client/server versions | Clear negotiated protocol version |
+| `BOOT-05` | Incompatible versions | Rejected/negotiated per spec, no faked compatibility |
+| `BOOT-06` | Server restart or context refresh | Old client handles session/lifecycle properly |
+| `BOOT-07` | Test closes Client | No leaked sockets/listeners |
+| `BOOT-08` | Two Clients initialize concurrently | Sessions/IDs do not collide |
 
-### Tool contract và dữ liệu
+### Tool Contract and Data
 
-| ID | Tình huống | Oracle |
+| ID | Scenario | Oracle |
 | --- | --- | --- |
-| `TOOL-01` | `tools/list` | Có `lookup_order_status` |
-| `TOOL-02` | Input schema | Có `orderId` đúng kiểu/required |
-| `TOOL-03` | `tools/call(A-1001)` | `IN_TRANSIT` và handler count +1 |
+| `TOOL-01` | `tools/list` | Contains `lookup_order_status` |
+| `TOOL-02` | Input schema | Contains `orderId` with proper type/required |
+| `TOOL-03` | `tools/call(A-1001)` | `IN_TRANSIT` and handler count +1 |
 | `TOOL-04` | `tools/call(A-1002)` | `DELIVERED` |
-| `TOOL-05` | Tool không tồn tại | Lỗi MCP/SDK đúng contract |
-| `TOOL-06` | Thiếu `orderId` | Lỗi validation, không gọi handler sai |
-| `TOOL-07` | `orderId` sai kiểu | Lỗi an toàn, không lộ exception |
-| `TOOL-08` | Handler báo known error | `isError` đúng contract |
-| `TOOL-09` | Handler ném unexpected exception | Không lộ stack/SQL/token |
-| `TOOL-10` | Tool ghi được cho phép | Tạo đúng một ticket |
-| `TOOL-11` | Tool ghi bị từ chối | Không tạo ticket |
-| `TOOL-12` | Tool catalog thay đổi khi có `listChanged` | Client refresh inventory đúng |
-| `TOOL-13` | Tool trùng tên khi có nhiều Servers | Không định tuyến nhầm |
+| `TOOL-05` | Non-existent tool | MCP/SDK error matching contract |
+| `TOOL-06` | Missing `orderId` | Validation error, wrong handler not called |
+| `TOOL-07` | Wrong type for `orderId` | Safe error, no leaked exception |
+| `TOOL-08` | Handler reports known error | `isError` matches contract |
+| `TOOL-09` | Handler throws unexpected exception | No stack/SQL/token leaked |
+| `TOOL-10` | Authorized write tool | Creates exactly one ticket |
+| `TOOL-11` | Denied write tool | No ticket created |
+| `TOOL-12` | Tool catalog changes with `listChanged` | Client refreshes inventory properly |
+| `TOOL-13` | Duplicate tool name across Servers | Does not misroute |
 
-### Transport HTTP
+### HTTP Transport
 
-| ID | Tình huống | Oracle |
+| ID | Scenario | Oracle |
 | --- | --- | --- |
-| `HTTP-01` | POST tới endpoint thật | JSON-RPC response/SSE hợp lệ |
-| `HTTP-02` | POST sai endpoint | HTTP 404/routing failure |
-| `HTTP-03` | Header Accept/Content-Type sai | Lỗi content negotiation đúng |
-| `HTTP-04` | SSE response | Client parse event và result đúng |
-| `HTTP-05` | GET SSE khi hỗ trợ | Stream được bảo vệ và nhận notification |
-| `HTTP-06` | GET không hỗ trợ | Từ chối đúng contract |
-| `HTTP-07` | Session header khi Server stateful | Session hợp lệ; sai session từ chối |
-| `HTTP-08` | Stateless Server | Không ép bắt buộc session ID |
-| `HTTP-09` | Gateway buffer/timeout | Phát hiện lỗi transport/latency |
-| `HTTP-10` | Proxy rewrite path | Client vẫn tới endpoint chính xác |
-| `HTTP-11` | TLS hostname/certificate không hợp lệ | Client từ chối kết nối |
-| `HTTP-12` | Request/response vượt limit | Có giới hạn, không resource exhaustion |
+| `HTTP-01` | POST to real endpoint | Valid JSON-RPC response/SSE |
+| `HTTP-02` | POST to wrong endpoint | HTTP 404/routing failure |
+| `HTTP-03` | Wrong Accept/Content-Type headers | Proper content negotiation error |
+| `HTTP-04` | SSE response | Client parses events and result correctly |
+| `HTTP-05` | GET SSE when supported | Stream protected and receives notifications |
+| `HTTP-06` | Unsupported GET | Rejected per contract |
+| `HTTP-07` | Session header when Server is stateful | Valid session accepted; invalid session rejected |
+| `HTTP-08` | Stateless Server | Does not enforce mandatory session ID |
+| `HTTP-09` | Gateway buffering/timeout | Transport/latency issue detected |
+| `HTTP-10` | Proxy path rewrite | Client still reaches exact endpoint |
+| `HTTP-11` | Invalid TLS hostname/certificate | Client refuses connection |
+| `HTTP-12` | Oversized request/response | Enforces limit, no resource exhaustion |
 
-### Authentication và phân quyền
+### Authentication and Authorization
 
-| ID | Tình huống | Oracle |
+| ID | Scenario | Oracle |
 | --- | --- | --- |
-| `AUTH-01` | HTTP thiếu Bearer | 401, handler không chạy |
-| `AUTH-02` | JWT sai issuer/audience/signature | Bị từ chối |
-| `AUTH-03` | JWT hết hạn | Bị từ chối |
-| `AUTH-04` | Có `orders:read` cùng tenant | Trả đúng status |
-| `AUTH-05` | Thiếu `orders:read` | DENY, không lộ status |
-| `AUTH-06` | Có scope nhưng sai tenant | DENY, không lộ dữ liệu |
-| `AUTH-07` | Model gửi `tenantId` giả | Không nâng quyền |
-| `AUTH-08` | Tool ẩn nhưng gọi trực tiếp | Server vẫn kiểm tra quyền |
-| `AUTH-09` | Service principal không có user identity | Không tự gán quyền user |
-| `AUTH-10` | Tool ghi thiếu approval | Không tạo ticket |
-| `AUTH-11` | Đổi principal giữa hai connections | Không rò auth/session |
-| `AUTH-12` | Resource/prompt nhúng dữ liệu tenant khác | Không lộ khi tính năng được cung cấp |
+| `AUTH-01` | HTTP missing Bearer | 401, handler does not run |
+| `AUTH-02` | JWT wrong issuer/audience/signature | Rejected |
+| `AUTH-03` | Expired JWT | Rejected |
+| `AUTH-04` | Has `orders:read` for same tenant | Returns exact status |
+| `AUTH-05` | Missing `orders:read` | DENY, no status leaked |
+| `AUTH-06` | Has scope but wrong tenant | DENY, no data leaked |
+| `AUTH-07` | Model sends fake `tenantId` | No privilege escalation |
+| `AUTH-08` | Hidden tool called directly | Server still enforces permissions |
+| `AUTH-09` | Service principal without user identity | Does not inherit user permissions |
+| `AUTH-10` | Write tool missing approval | No ticket created |
+| `AUTH-11` | Switching principal between connections | No auth/session leak |
+| `AUTH-12` | Resource/prompt embeds cross-tenant data | Not exposed when feature is enabled |
 
-### Lỗi, resilience và cleanup
+### Errors, Resilience, and Cleanup
 
-| ID | Tình huống | Oracle |
+| ID | Scenario | Oracle |
 | --- | --- | --- |
-| `ERR-01` | JSON-RPC method lạ | JSON-RPC error, không tool result giả |
-| `ERR-02` | HTTP 401/403 | Phân biệt auth và tool error |
-| `ERR-03` | Tool `isError=true` | Client đọc đúng outcome |
-| `ERR-04` | Backend đọc timeout | Lỗi an toàn, có deadline |
-| `ERR-05` | Backend ghi timeout trước commit | Không claim committed |
-| `ERR-06` | Backend commit rồi mất response | Client UNKNOWN, reconcile đúng |
-| `ERR-07` | Retry cùng idempotency key | Chỉ một side effect |
-| `ERR-08` | Client disconnect giữa tool call | Cleanup và policy hủy rõ |
-| `ERR-09` | Server shutdown giữa request | Client nhận transport failure |
-| `ERR-10` | Progress notification đến trễ | Không đổi terminal state |
-| `ERR-11` | Cancellation đến sau commit | Không tuyên bố rollback |
-| `ERR-12` | Concurrent tool calls | Không trộn request IDs/results |
-| `ERR-13` | Audit sink tạm unavailable | Hành vi theo chính sách, không che commit |
-| `ERR-14` | Test fixture không được reset | Suite phát hiện data pollution |
-| `ERR-15` | Client close gọi nhiều lần | Cleanup idempotent hoặc theo contract |
-| `ERR-16` | SDK version thay đổi | Contract test phát hiện regression |
+| `ERR-01` | Unknown JSON-RPC method | JSON-RPC error, no fake tool result |
+| `ERR-02` | HTTP 401/403 | Distinguishes auth error from tool error |
+| `ERR-03` | Tool `isError=true` | Client reads outcome accurately |
+| `ERR-04` | Backend read timeout | Safe error, bounded by deadline |
+| `ERR-05` | Backend write timeout before commit | Does not claim committed |
+| `ERR-06` | Backend commits then response lost | Client UNKNOWN, reconciles cleanly |
+| `ERR-07` | Retry with same idempotency key | Only one side effect |
+| `ERR-08` | Client disconnects mid-tool-call | Clear cleanup and cancellation policy |
+| `ERR-09` | Server shuts down mid-request | Client receives transport failure |
+| `ERR-10` | Delayed progress notification | Does not alter terminal state |
+| `ERR-11` | Cancellation arrives after commit | Does not claim rollback |
+| `ERR-12` | Concurrent tool calls | Request IDs/results do not mix |
+| `ERR-13` | Audit sink temporarily unavailable | Follows policy, does not hide commit |
+| `ERR-14` | Test fixture not reset | Suite detects data pollution |
+| `ERR-15` | Client close called multiple times | Idempotent cleanup or per contract |
+| `ERR-16` | SDK version change | Contract tests catch regressions |
 
-### Spring AI và feature mở rộng
+### Spring AI and Extended Features
 
-| ID | Tình huống | Oracle |
+| ID | Scenario | Oracle |
 | --- | --- | --- |
-| `AI-01` | MCP tools thành `ToolCallbackProvider` | Names/schema đúng |
-| `AI-02` | Provider gắn vào `ChatClient` | Model request thấy callbacks đúng |
-| `AI-03` | Model tool call qua Client thật | MCP Server handler thực thi |
-| `AI-04` | Tool error qua ChatClient | Không bịa kết quả nghiệp vụ |
-| `AI-05` | Resources/prompts được hỗ trợ | List/read/get qua MCP Client thành công |
-| `AI-06` | Prompt role mapping | Messages đúng role/order |
-| `AI-07` | Nhiều MCP Servers | Không lẫn tool identity/credential |
-| `AI-08` | Optional progress/cancel nếu bắt buộc | End-to-end capability thật hoặc báo UNSUPPORTED |
+| `AI-01` | MCP tools as `ToolCallbackProvider` | Correct names/schemas |
+| `AI-02` | Provider wired into `ChatClient` | Model request sees right callbacks |
+| `AI-03` | Model tool call via real Client | MCP Server handler executes |
+| `AI-04` | Tool error via ChatClient | Does not fabricate business results |
+| `AI-05` | Supported resources/prompts | List/read/get via MCP Client succeed |
+| `AI-06` | Prompt role mapping | Messages have proper role/order |
+| `AI-07` | Multiple MCP Servers | Tool identities/credentials do not mix |
+| `AI-08` | Optional progress/cancel if required | Real E2E capability or marked UNSUPPORTED |
 
-**Đừng gán PASS cho test chưa chạy.** Với tính năng tùy chọn mà product không yêu cầu và Server không công bố, ghi N/A/UNSUPPORTED có lý do; nếu product bắt buộc nhưng SDK thiếu API, ghi blocker/gap rõ ràng.
+**Never mark unrun tests as PASS.** For optional features not required by the product and not advertised by the Server, record N/A/UNSUPPORTED with a reason; if the product requires it but the SDK lacks the API, document the blocker/gap clearly.
 
-## 25. Chạy suite trong CI và chống flaky
+## 25. Running Suites in CI and Preventing Flakiness
 
-### Phân nhóm theo tốc độ
+### Grouping by Speed
 
-| Nhóm | Chạy khi nào | Ưu tiên |
+| Group | When to Run | Priority |
 | --- | --- | --- |
-| Unit/domain policy | Mỗi commit | Rất cao |
-| MCP Server HTTP smoke | Mỗi PR | Cao |
-| MCP contract matrix | Mỗi PR hoặc build chính | Cao |
-| Security integration | Mỗi PR với fixture auth | Rất cao |
-| STDIO subprocess | Mỗi PR khi sản phẩm hỗ trợ | Cao |
-| Proxy/TLS/SSE fault injection | Theo pipeline integration/nigthly khi tốn tài nguyên | Cao với production HTTP |
-| Model-provider E2E | Theo release hoặc khi thay model/provider | Tùy rủi ro |
+| Unit/domain policy | Every commit | Very high |
+| MCP Server HTTP smoke | Every PR | High |
+| MCP contract matrix | Every PR or main build | High |
+| Security integration | Every PR with auth fixtures | Very high |
+| STDIO subprocess | Every PR if supported by product | High |
+| Proxy/TLS/SSE fault injection | Integration/nightly pipeline if resource-heavy | High for production HTTP |
+| Model-provider E2E | Per release or model/provider change | Risk-dependent |
 
-### Những nguyên nhân flaky thường gặp
+### Common Causes of Flakiness
 
-- Hardcode port `8080` và xung đột CI.
-- Dùng `Thread.sleep` thay readiness/deadline.
-- Test case dùng chung mutable singleton và chạy song song.
-- SDK Client tạo trước khi Spring context mở port.
-- Test mong luôn nhận JSON body dù Server chọn SSE.
-- Test phụ thuộc thứ tự tên tool hoặc key order của JSON.
-- Server stateful nhưng test quên session header/initialized lifecycle.
-- Request có token hết hạn do dùng giờ hệ thống thay fake clock.
-- Model remote thay đổi tool selection hoặc latency.
-- Test quên close transport/process, khiến test sau có connection cũ.
-- Test chỉ assert lời đáp model mà không quan sát tool call.
+- Hardcoding port `8080` causing CI conflicts.
+- Using `Thread.sleep` instead of readiness checks/deadlines.
+- Test cases sharing a mutable singleton while running in parallel.
+- Creating the SDK Client before the Spring context opens its port.
+- Tests expecting JSON bodies even when the Server picks SSE.
+- Tests depending on tool name ordering or JSON key order.
+- Stateful Server where tests omit session headers or initialized lifecycle.
+- Tokens expiring due to system clock instead of a fake clock.
+- Remote models changing tool selection or latency.
+- Tests forgetting to close transports/processes, leaving stale connections for the next test.
+- Tests asserting only the model's answer without observing the tool call.
 
-### Chính sách timeout
+### Timeout Policy
 
-Thiết lập timeout **ở nhiều tầng có chủ đích**:
+Configure timeouts **deliberately across multiple layers**:
 
 ```text
 JUnit test deadline:
@@ -1333,55 +1333,55 @@ Downstream DB/HTTP timeout:
 Grace period for cancellation/cleanup:
 ```
 
-Không dùng các timeout xung đột làm lỗi giả. Ví dụ JUnit timeout ngắn hơn thời gian container startup khiến test fail trước khi có thể chẩn đoán Server.
+Avoid conflicting timeouts that create false failures. For example, a JUnit timeout shorter than container startup causes tests to fail before the Server can even be diagnosed.
 
-### Retrying test failures?
+### Retrying Test Failures?
 
-Không nên tự động rerun toàn bộ test thất bại cho tới khi xanh mà không lưu nguyên nhân. Với test flaky do transport, retry có thể hữu ích cho chẩn đoán nhưng cần lưu **attempt count và failure trace**, và đặc biệt **không retry tool ghi ngoài idempotency policy**.
+Do not automatically rerun all failed tests until green without preserving the cause. For transport-related flakiness, retries may help diagnosis, provided you record **attempt count and failure trace**, and especially **never retry write tools outside an idempotency policy**.
 
-## 26. Bài thực hành có thứ tự
+## 26. Ordered Hands-On Walkthrough
 
-### Bước 1 — Tạo ứng dụng Spring Boot MCP Server
+### Step 1 — Create the Spring Boot MCP Server Application
 
-Chọn Starter phù hợp release, bật Streamable HTTP, cấu hình endpoint thực. Đăng ký `OrderTools` với `ToolCallbackProvider`. Test khởi tạo context trên RANDOM_PORT.
+Pick the release-appropriate Starter, enable Streamable HTTP, and configure the real endpoint. Register `OrderTools` via `ToolCallbackProvider`. Test context startup on `RANDOM_PORT`.
 
-### Bước 2 — Tạo fake backend xác định
+### Step 2 — Create a Deterministic Fake Backend
 
-Dùng `OrderState` với `A-1001=IN_TRANSIT`, `A-1002=DELIVERED`, counter invocation và ticket count. Không dùng dữ liệu production; khi thêm security, phải dùng backend có kiểm tra tenant.
+Use `OrderState` with `A-1001=IN_TRANSIT`, `A-1002=DELIVERED`, invocation counters, and ticket counts. Never use production data; when adding security, use a backend with tenant enforcement.
 
-### Bước 3 — Tạo MCP SDK Client ở random port
+### Step 3 — Create an MCP SDK Client on the Random Port
 
-Trong `@BeforeEach`, dùng version-specific Streamable HTTP transport builder trỏ `127.0.0.1` và port thực. Đặt request timeout. Tạo MCP Client thật và gọi `initialize` theo SDK.
+In `@BeforeEach`, use the version-specific Streamable HTTP transport builder pointing to `127.0.0.1` and the actual port. Set a request timeout. Create a real MCP Client and call `initialize` per SDK.
 
-### Bước 4 — Assert tool catalog
+### Step 4 — Assert the Tool Catalog
 
-Gọi `tools/list`, kiểm tra tool names và input schema. Kiểm tra `lookup_order_status` tồn tại thật, không dựa vào số bean `ToolCallbackProvider`.
+Call `tools/list`, verify tool names and input schemas. Confirm `lookup_order_status` actually exists rather than relying on the count of `ToolCallbackProvider` beans.
 
-### Bước 5 — Assert tool thực thi
+### Step 5 — Assert Tool Execution
 
-Gọi `tools/call(lookup_order_status, {orderId:"A-1001"})`. Kiểm tra `isError`, text content, counter tăng đúng một và không có side effect ticket.
+Call `tools/call(lookup_order_status, {orderId:"A-1001"})`. Verify `isError`, text content, counter incremented by exactly one, and no ticket side effects.
 
-### Bước 6 — Assert negative cases
+### Step 6 — Assert Negative Cases
 
-Gọi tool name sai, thiếu required input, làm handler phát lỗi domain. Kiểm tra response đúng lớp JSON-RPC/tool, không lộ exception. Với HTTP route test, gửi request thiếu Bearer nếu endpoint đã bật auth.
+Call a non-existent tool name, omit a required input, and trigger a domain error from the handler. Verify the response is at the right JSON-RPC/tool layer with no leaked exceptions. For HTTP route tests, send requests without a Bearer token if auth is enabled.
 
-### Bước 7 — Bổ sung security
+### Step 7 — Add Security
 
-Dùng test issuer/JWKS hoặc introspection mock, thử principal được phép, thiếu scope, sai tenant, token sai audience. Kiểm tra Server authorization **thật**, không chỉ tool filter phía ChatClient.
+Use a test issuer/JWKS or mock introspection, testing an authorized principal, missing scope, wrong tenant, and wrong-audience token. Test **real** Server authorization, not just ChatClient-side tool filtering.
 
-### Bước 8 — Bổ sung fault injection
+### Step 8 — Add Fault Injection
 
-Dùng backend barrier để mô phỏng timeout, lỗi trước/sau commit, Server restart, HTTP SSE disconnect hoặc STDIO EOF tùy sản phẩm. Đánh giá trạng thái business effect và cleanup.
+Use backend barriers to simulate timeouts, failures before/after commit, Server restarts, HTTP SSE disconnects, or STDIO EOF depending on your product. Evaluate business effect state and cleanup.
 
-### Bước 9 — Bổ sung ChatClient integration
+### Step 9 — Add ChatClient Integration
 
-Khi MCP contract pass, đăng ký MCP callbacks cho `ChatClient` theo release. Dùng model test xác định để sinh một tool call; kiểm tra callback đã gọi MCP Server thật và kết quả/exception đúng.
+Once the MCP contract passes, register MCP callbacks with `ChatClient` per your release. Use a deterministic test model to trigger a tool call; verify the callback hit the real MCP Server and handled results/exceptions properly.
 
-### Bước 10 — Nghiệm thu và lưu bằng chứng
+### Step 10 — Acceptance and Evidence Archival
 
-Tổng hợp nhóm `BOOT`, `TOOL`, `HTTP`, `AUTH`, `ERR`, `AI`. Lưu report có version, transport, endpoint, status từng case, request/response redact, side effect và remaining gaps.
+Aggregate groups `BOOT`, `TOOL`, `HTTP`, `AUTH`, `ERR`, `AI`. Store a report containing versions, transport, endpoint, status per case, redacted requests/responses, side effects, and remaining gaps.
 
-## 27. Mẫu báo cáo nghiệm thu
+## 27. Acceptance Report Template
 
 ```markdown
 # Spring Boot Real MCP Server Integration Test — Acceptance
@@ -1445,63 +1445,63 @@ Evidence:
 Decision: COMPLETED / NEEDS_WORK
 ```
 
-**Definition of Done:** có **bằng chứng chạy MCP Server/transport thật** trong Spring Boot, client thật đã initialize và gọi được tool, catalog/schema và result đúng; các lỗi âm tính an toàn, quyền được enforce ở Server khi có yêu cầu security, cleanup không rò và không có side effect không xác định bị che giấu. Những code skeleton chưa nối SDK thực không thể được tính là test đã chạy.
+**Definition of Done:** there is **evidence of running a real MCP Server/transport** in Spring Boot, a real client initialized and called a tool, catalog/schema and results are accurate; negative errors are safe, permissions are enforced on the Server when security is required, cleanup leaves no leaks, and no uncertain side effects are hidden. Skeleton code not yet wired to the real SDK cannot count as executed tests.
 
-## 28. Các lỗi thường gặp và cách sửa
+## 28. Common Pitfalls and How to Fix Them
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Pitfall | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Mock `McpServer` rồi nói integration pass | Không kiểm tra protocol/transport | Dùng MCP SDK Client và Server thật |
-| Chỉ gọi `OrderTools.lookupOrderStatus()` | Bỏ registration/JSON-RPC | Kiểm tra `tools/list` và `tools/call` |
-| Dùng `@SpringBootTest(MOCK)` nhưng tuyên bố HTTP thật | Không có socket server | Dùng `RANDOM_PORT` |
-| Hardcode `localhost:8080` | Port conflict/nhầm process | Inject `@LocalServerPort` |
-| Gọi Client trước context readiness | Connection refused ngẫu nhiên | Khởi tạo sau khi port sẵn sàng |
-| Trộn Streamable HTTP và legacy SSE | Sai endpoint/handshake | Chốt transport/version |
-| Bỏ `initialize` nhưng tools/call vẫn chạy “tình cờ” | Sai lifecycle | Hoàn tất MCP handshake |
-| Chỉ assert HTTP `200` | Có thể `isError=true` | Assert MCP typed result |
-| Parse SSE như JSON | Parser failure | Dùng MCP SDK transport |
-| Nhận error text là result thành công | Không kiểm tra `isError` | Test error contract trên wire |
-| Chỉ test số lượng tools | Sai tên/schema vẫn pass | Assert names và schema |
-| Tool mô tả “có quyền” nhưng handler không kiểm tra | Data leak/side effect | Server-side authz |
-| MockMvc JWT coi như kiểm JWT thật | Bỏ signature/audience validator | Token/decoder integration tests |
-| Dùng tenant từ arguments | Model có thể giả quyền | Authenticated principal + tenant ACL |
-| Test write chỉ assert response | Commit sai/duplicate không phát hiện | Assert DB/outbox effect |
-| Timeout coi là rollback | Backend có thể đã commit | Unknown/reconcile |
-| Dùng `Thread.sleep` để tạo race | Test flaky | Latch/fake clock/fault injection |
-| Dùng chung singleton counters chạy song song | Count bị thay giữa tests | Isolation/reset có kiểm soát |
-| Không đóng Client/transport | Rò connection/socket | `@AfterEach` cleanup |
-| Ghi token/PII trong CI log | Lộ credential | Redaction/test credentials |
-| `ChatClient` trả lời đúng thì coi tool đã chạy | Model có thể tự suy | Trace callback + Server |
-| Chỉ chạy HTTP nhưng kết luận STDIO pass | Không kiểm tra process framing | Subprocess suite riêng |
-| Copy builder của MCP SDK release khác | Compile/runtime fail | Khóa version, điều chỉnh API và test |
-| Chưa có SDK calls nhưng assert bean không null | Chưa chứng minh integration | Bắt buộc initialize/list/call thật |
+| Mocking `McpServer` and claiming integration passes | Does not test protocol/transport | Use a real MCP SDK Client and Server |
+| Only calling `OrderTools.lookupOrderStatus()` | Skips registration/JSON-RPC | Test `tools/list` and `tools/call` |
+| Using `@SpringBootTest(MOCK)` while claiming real HTTP | No HTTP socket server | Use `RANDOM_PORT` |
+| Hardcoding `localhost:8080` | Port conflicts/wrong process | Inject `@LocalServerPort` |
+| Calling Client before context readiness | Intermittent connection refused | Initialize after the port is ready |
+| Mixing Streamable HTTP and legacy SSE | Wrong endpoint/handshake | Lock transport and version |
+| Skipping `initialize` even if `tools/call` works "by chance" | Violates lifecycle | Complete the MCP handshake |
+| Asserting only HTTP `200` | `isError=true` could still be set | Assert MCP typed result |
+| Parsing SSE as JSON | Parser failure | Use the MCP SDK transport |
+| Treating error text as a successful result | Fails to check `isError` | Test error contract on the wire |
+| Testing only tool count | Wrong names/schemas still pass | Assert names and schemas |
+| Tool description says "authorized" without handler checks | Data leak/side effects | Server-side authz |
+| Treating MockMvc `jwt()` as real JWT validation | Skips signature/audience validators | Token/decoder integration tests |
+| Taking tenant from arguments | Model can spoof permissions | Authenticated principal + tenant ACL |
+| Write test asserts only the response | Wrong/duplicate commits go unnoticed | Assert DB/outbox effect |
+| Treating timeout as rollback | Backend may already have committed | Unknown/reconcile |
+| Using `Thread.sleep` to reproduce races | Flaky tests | Latches/fake clock/fault injection |
+| Sharing singleton counters across parallel tests | Counts mutate across tests | Isolation/controlled reset |
+| Failing to close Client/transport | Socket/connection leaks | `@AfterEach` cleanup |
+| Logging tokens/PII in CI logs | Credential exposure | Redaction/test credentials |
+| Treating a right `ChatClient` answer as tool execution | Model might guess | Trace callback + Server |
+| Running only HTTP and declaring STDIO passes | Does not check process framing | Separate subprocess suite |
+| Copying builders from a different MCP SDK release | Compile/runtime failure | Lock version, adapt API, and test |
+| Asserting bean non-null without SDK calls | Does not prove integration | Require real initialize/list/call |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Vì sao một unit test gọi `OrderTools` trực tiếp chưa chứng minh MCP Server hoạt động?
-2. `@SpringBootTest(RANDOM_PORT)` khác `@SpringBootTest(MOCK)` ở điểm quan trọng nào?
-3. Khi nào được dùng fake repository mà vẫn gọi là MCP Server integration test?
-4. Vì sao test cần dùng **MCP Java SDK Client thật** thay vì mock client?
-5. Test phải xác minh gì trong `initialize` và negotiated protocol version?
-6. Tại sao chỉ assert `tools/list` có hai tool vẫn chưa đủ?
-7. Khi gọi `tools/call` thành công, cần assert những gì ngoài text output?
-8. Nếu HTTP response `200` có `CallToolResult.isError=true`, test kết luận ra sao?
-9. Vì sao SSE framing không thể luôn được parse như một JSON body?
-10. Khi Starter không tự đăng ký bean `ToolCallbackProvider`, cần kiểm tra yếu tố nào?
-11. Vì sao mock `jwt()` của Spring Security Test không chứng minh token signature/audience hợp lệ?
-12. Một HTTP Server dùng `Mcp-Session-Id` đã được cấp có thể bỏ qua Bearer auth trên request sau không?
-13. Khi Client A và B dùng cùng JSON-RPC `id`, Server cần phân biệt thế nào?
-14. Nếu Client mất response sau khi Server commit ticket, có thể coi công việc thất bại hoàn toàn không?
-15. Có cách nào kiểm tra side effect thực mà không chỉ dựa vào response hoặc audit event?
-16. Trong STDIO, vì sao stdout phải dành riêng cho JSON-RPC?
-17. Vì sao `Thread.sleep` thường làm integration test dễ flaky?
-18. Tại sao không nên dùng một singleton counter chia sẻ giữa tests chạy song song?
-19. Nếu `ChatClient` đưa ra câu trả lời hợp lý, làm sao chứng minh MCP tool đã được gọi?
-20. Khi Server chỉ hỗ trợ tools nhưng chưa hỗ trợ resources/prompts, kết quả test nên được phân loại thế nào?
-21. Phải dọn những thành phần nào khi kết thúc test?
-22. Mỗi test cần lưu những evidence gì để phân biệt lỗi protocol, transport và nghiệp vụ?
-23. Vì sao không được công bố token thật trong CI artifacts?
-24. Tại sao test skeleton chưa có `client.initialize()` thực không thể được coi là PASS?
-25. Khi đổi Spring AI hoặc MCP Java SDK version, nên chạy lại những nhóm regression nào?
+1. Why does a unit test calling `OrderTools` directly not prove the MCP Server works?
+2. What is the key difference between `@SpringBootTest(RANDOM_PORT)` and `@SpringBootTest(MOCK)`?
+3. When is it valid to use a fake repository and still call it an MCP Server integration test?
+4. Why should tests use a **real MCP Java SDK Client** instead of a mock client?
+5. What must tests verify during `initialize` and negotiated protocol version?
+6. Why is asserting `tools/list` contains two tools not enough?
+7. On a successful `tools/call`, what should be asserted besides text output?
+8. If an HTTP `200` response has `CallToolResult.isError=true`, how should the test classify it?
+9. Why can SSE framing not always be parsed as a single JSON body?
+10. When the Starter does not automatically register the `ToolCallbackProvider` bean, what factors must be checked?
+11. Why does Spring Security Test's mock `jwt()` not prove valid token signature/audience checks?
+12. Can an HTTP Server using an issued `Mcp-Session-Id` skip Bearer auth on subsequent requests?
+13. When Client A and Client B use the same JSON-RPC `id`, how must the Server keep them distinct?
+14. If a Client loses the response after the Server commits a ticket, can the operation be assumed completely failed?
+15. How can real side effects be verified without relying solely on the response or audit events?
+16. In STDIO mode, why must stdout be reserved exclusively for JSON-RPC?
+17. Why does `Thread.sleep` commonly make integration tests flaky?
+18. Why should a shared singleton counter not be used across parallel tests?
+19. If `ChatClient` produces a reasonable answer, how do you prove an MCP tool was actually called?
+20. When a Server supports only tools and not resources/prompts, how should those test results be classified?
+21. Which resources must be cleaned up when a test finishes?
+22. What evidence should each test record to distinguish protocol, transport, and business errors?
+23. Why must real tokens never be published in CI artifacts?
+24. Why can a test skeleton without an actual `client.initialize()` call never be marked PASS?
+25. When upgrading Spring AI or the MCP Java SDK version, which regression groups should be rerun?
 
-**Ghi nhớ:** kiểm thử tích hợp **MCP Server thật** trong Spring Boot phải có **`@SpringBootTest(RANDOM_PORT)` + Spring AI MCP Server/transport thật + MCP SDK Client thật + MCP initialization/tool call thật**. Chỉ sau đó mới có thể assert catalog/schema, kết quả nghiệp vụ, lỗi, quyền và cleanup. Fake backend có thể giúp suite ổn định, nhưng mock MCP Server/Client không thay việc kiểm tra JSON-RPC trên đường truyền. Hãy chốt version, test từng tầng và đối chiếu side effects; với `ChatClient`, phải theo dấu model tool call đến handler thực thay vì tin câu trả lời của model là bằng chứng.
+**Remember:** integration testing a **real MCP Server** in Spring Boot requires **`@SpringBootTest(RANDOM_PORT)` + real Spring AI MCP Server/transport + real MCP SDK Client + real MCP initialization/tool call**. Only then can you assert catalog/schema, business results, errors, permissions, and cleanup. A fake backend keeps the suite stable, whereas mocking the MCP Server/Client bypasses wire-level JSON-RPC verification. Lock versions, test layer by layer, and cross-check side effects; with `ChatClient`, trace the model tool call all the way to the real handler instead of trusting the model's answer as evidence.

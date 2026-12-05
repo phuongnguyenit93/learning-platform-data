@@ -1,23 +1,23 @@
-# ThreadLocal và giới hạn mặc định
+# ThreadLocal and Its Default Limitations
 
-## 1. Bối cảnh: vì sao ThreadLocal không tự đi theo tác vụ?
+## 1. Context: Why Doesn't ThreadLocal Automatically Follow a Task?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một yêu cầu có thể đi qua module **order**, phát sự kiện **OrderPlaced**, rồi được module **notification** xử lý sau khi giao dịch đặt hàng commit. Khi luồng xử lý chuyển từ request thread sang executor, từ imperative code sang Reactor, hoặc sang một tiến trình khác, thông tin như **trace context**, **correlation ID**, **tenant ID** và **security context** không tự động đi theo chỉ vì chúng đang được lưu trong `ThreadLocal`.
+In a Spring Boot application using **Spring Modulith**, a request can pass through the **order** module, publish an **OrderPlaced** event, and then be handled by the **notification** module after the order transaction commits. When execution transitions from the request thread to an executor, from imperative code to Reactor, or to another process, information such as **trace context**, **correlation ID**, **tenant ID**, and **security context** does not automatically follow simply because it is stored in a `ThreadLocal`.
 
-Bài thuộc chương **Context propagation** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học này dùng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác trong ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Trọng tâm ở đây là **ThreadLocal và giới hạn mặc định**: hiểu dữ liệu gắn với thread ra sao, tại sao mô hình này gặp vấn đề với async/reactive, và cách Spring/Micrometer chuyển ngữ cảnh một cách có kiểm soát.
+This lesson belongs to the **Context propagation** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This learning module uses Spring Modulith to document application module boundaries and observe interactions in a Spring Boot application through the module graph, Actuator, event metrics, tracing, and context propagation. The focus here is **ThreadLocal and its default limitations**: understanding how thread-bound data works, why this model runs into issues with async/reactive execution, and how Spring/Micrometer transfer context in a controlled manner.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao mỗi thread có bản sao `ThreadLocal` riêng và tại sao đổi thread làm mất ngữ cảnh.
-2. Nhận diện rủi ro khi dùng thread pool, `InheritableThreadLocal`, Reactor và tác vụ bất đồng bộ.
-3. Phân biệt **ThreadLocal**, **Reactor Context**, **Micrometer Context Propagation** và dữ liệu truyền qua message/HTTP.
-4. Dùng `ThreadLocalAccessor`, `ContextRegistry`, `ContextSnapshot` và `ContextPropagatingTaskDecorator`.
-5. Cấu hình propagation cho `@Async` và Reactor theo phiên bản Spring Boot.
-6. Kiểm chứng trace/log correlation qua listener bất đồng bộ của Spring Modulith mà không nhầm context propagation với transaction propagation.
+1. Explain why each thread has its own `ThreadLocal` copy and why switching threads loses context.
+2. Identify risks when using thread pools, `InheritableThreadLocal`, Reactor, and asynchronous tasks.
+3. Distinguish **ThreadLocal**, **Reactor Context**, **Micrometer Context Propagation**, and data transmitted over messages/HTTP.
+4. Use `ThreadLocalAccessor`, `ContextRegistry`, `ContextSnapshot`, and `ContextPropagatingTaskDecorator`.
+5. Configure propagation for `@Async` and Reactor according to your Spring Boot version.
+6. Verify trace/log correlation across Spring Modulith async listeners without confusing context propagation with transaction propagation.
 
-## 2. ThreadLocal lưu dữ liệu theo thread như thế nào?
+## 2. How Does ThreadLocal Store Data Per Thread?
 
-`ThreadLocal<T>` cung cấp một biến mà **mỗi thread truy cập có một bản sao giá trị độc lập**. Hai thread cùng đọc một đối tượng `ThreadLocal` vẫn có thể nhận hai giá trị khác nhau, vì giá trị được gắn với thread đang thực thi chứ không gắn với request, task, user hay application module.
+`ThreadLocal<T>` provides a variable where **each accessing thread has an independent copy of the value**. Two threads reading the same `ThreadLocal` object can still receive two different values, because the value is bound to the executing thread rather than to a request, task, user, or application module.
 
 ~~~java
 public final class RequestContext {
@@ -41,7 +41,7 @@ public final class RequestContext {
 }
 ~~~
 
-Nếu thread A gọi `RequestContext.set("req-101")`, chỉ thread A nhìn thấy giá trị đó. Thread B gọi `RequestContext.get()` sẽ nhận giá trị riêng của B, thường là `null` nếu chưa khởi tạo. Khi thread A kết thúc tác vụ, giá trị không tự biến thành dữ liệu của một thread khác.
+If thread A calls `RequestContext.set("req-101")`, only thread A sees that value. Thread B calling `RequestContext.get()` receives B's own value, typically `null` if uninitialized. When thread A finishes its task, the value does not automatically turn into another thread's data.
 
 ~~~mermaid
 flowchart TD
@@ -49,20 +49,20 @@ flowchart TD
     TL --> A["Thread A: req-101"]
     TL --> B["Thread B: null"]
     TL --> C["Thread C: req-303"]
-    A --> A1["Code trên A đọc req-101"]
-    B --> B1["Code trên B đọc null"]
-    C --> C1["Code trên C đọc req-303"]
+    A --> A1["Code on A reads req-101"]
+    B --> B1["Code on B reads null"]
+    C --> C1["Code on C reads req-303"]
 ~~~
 
-Đây là lý do `ThreadLocal` tiện cho các API đồng bộ dựa trên thread: code sâu trong call stack có thể đọc thông tin gắn với thread hiện tại mà không phải truyền tham số qua từng phương thức. Một số thư viện dùng cơ chế này cho logging MDC, observation/tracing scope, locale hoặc security context.
+This is why `ThreadLocal` is convenient for synchronous, thread-based APIs: code deep in the call stack can read thread-bound information without passing parameters through every method. Several libraries use this mechanism for logging MDC, observation/tracing scopes, locale, or security context.
 
-### Vòng đời của giá trị
+### Lifecycle of a Value
 
-- `get()` đọc giá trị của thread hiện tại; nếu chưa có, `initialValue()` hoặc supplier có thể được gọi theo cách triển khai.
-- `set(value)` gán giá trị cho thread hiện tại.
-- `remove()` xóa giá trị của thread hiện tại. Lần `get()` tiếp theo có thể khởi tạo lại giá trị mặc định.
+- `get()` reads the current thread's value; if absent, `initialValue()` or a supplier may be invoked depending on the implementation.
+- `set(value)` assigns the value for the current thread.
+- `remove()` clears the value for the current thread. The next `get()` may reinitialize the default value.
 
-Nên dọn dữ liệu trong `finally` hoặc dùng scope có `close()` để khôi phục trạng thái trước đó:
+Clean up data in `finally` or use a closeable scope to restore the previous state:
 
 ~~~java
 RequestContext.set("req-101");
@@ -74,13 +74,13 @@ finally {
 }
 ~~~
 
-Nếu chỉ gọi `set()` mà quên `remove()`, giá trị có thể tồn tại lâu hơn request dự kiến, nhất là khi thread được tái sử dụng trong thread pool.
+If you only call `set()` and forget `remove()`, the value can outlive the intended request—especially when threads are reused in a thread pool.
 
-## 3. Những giới hạn mặc định của ThreadLocal
+## 3. Default Limitations of ThreadLocal
 
-### 3.1. Không tự truyền sang thread khác
+### 3.1. Does Not Automatically Propagate to Other Threads
 
-Đây là giới hạn cơ bản nhất. `ThreadLocal` không có cơ chế mặc định sao chép giá trị từ thread gọi sang thread thực thi tác vụ. Ví dụ:
+This is the most fundamental limitation. `ThreadLocal` has no default mechanism to copy values from the calling thread to the task-executing thread. For example:
 
 ~~~java
 ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -95,11 +95,11 @@ finally {
 }
 ~~~
 
-Task có thể chạy trên worker thread khác, nên kết quả không được đảm bảo là `req-101`; nếu worker chưa có giá trị thì thường là `null`. Không nên dựa vào thời điểm scheduler chạy để hy vọng giá trị vẫn còn trong thread nguồn.
+The task may execute on another worker thread, so the output is not guaranteed to be `req-101`; if the worker has no value set, it is usually `null`. Do not rely on scheduler timing hoping the value somehow remains visible from the source thread.
 
-### 3.2. Thread pool tái sử dụng thread
+### 3.2. Thread Pools Reuse Threads
 
-Trong server, thread pool thường tái sử dụng worker cho nhiều request/task. Nếu task trước đặt một giá trị mà không xóa, task sau chạy trên cùng worker có thể đọc nhầm dữ liệu còn sót lại.
+In a server, thread pools typically reuse workers for many requests/tasks. If a prior task sets a value without clearing it, a later task running on the same worker can mistakenly read the leftover data.
 
 ~~~mermaid
 sequenceDiagram
@@ -107,29 +107,29 @@ sequenceDiagram
     participant W as Worker thread-1
     participant R2 as Request B
     R1->>W: set tenant=tenant-A
-    W-->>R1: xử lý xong nhưng quên remove
-    R2->>W: chạy trên worker được tái sử dụng
-    W-->>R2: get tenant vẫn có thể là tenant-A
+    W-->>R1: finishes processing but forgets remove
+    R2->>W: runs on reused worker
+    W-->>R2: get tenant may still return tenant-A
 ~~~
 
-Rủi ro không chỉ là trace bị sai. Nếu dữ liệu lưu trong ThreadLocal là tenant, user hoặc quyền truy cập, việc rò rỉ giữa hai tác vụ có thể trở thành lỗi phân tách dữ liệu hoặc bảo mật. Vì vậy:
+The risk is not just inaccurate traces. If the data stored in `ThreadLocal` is a tenant, user, or access permission, leakage between two tasks can become a data-isolation or security bug. Therefore:
 
-- Dùng `try/finally` để dọn dữ liệu do ứng dụng tự đặt.
-- Khi khôi phục context, phải lưu trạng thái trước đó và khôi phục/xóa sau khi scope đóng.
-- Không lưu object lớn hoặc tài nguyên có vòng đời dài trong ThreadLocal của worker.
-- Viết test dùng lại cùng một worker để phát hiện context rò rỉ.
+- Use `try/finally` to clean up data set by your application.
+- When restoring context, save the previous state and restore/clear it when the scope closes.
+- Do not store large objects or long-lived resources in worker `ThreadLocal`s.
+- Write tests that reuse the same worker to catch context leakage.
 
-### 3.3. InheritableThreadLocal không giải quyết thread pool
+### 3.3. InheritableThreadLocal Does Not Solve Thread Pools
 
-`InheritableThreadLocal` sao chép giá trị từ thread cha sang thread con **tại thời điểm thread con được tạo**. Điều đó không có nghĩa giá trị được sao chép mỗi lần submit task.
+`InheritableThreadLocal` copies values from parent thread to child thread **at the moment the child thread is created**. That does not mean values are copied on every task submission.
 
-Thread pool thường tạo worker từ trước rồi tái sử dụng. Nếu worker được tạo trước khi request đặt context, nó không nhận giá trị mới; nếu worker đã mang giá trị cũ, tác vụ sau có thể thấy trạng thái không phù hợp. Do đó, `InheritableThreadLocal` không phải giải pháp đáng tin cậy cho context propagation của executor.
+Thread pools usually pre-create workers and reuse them. If a worker was created before a request set its context, it never receives the new value; if a worker already holds an old value, a later task can see inappropriate state. Hence `InheritableThreadLocal` is not a reliable solution for executor context propagation.
 
-### 3.4. Reactive pipeline không gắn với một thread cố định
+### 3.4. Reactive Pipelines Are Not Pinned to a Single Thread
 
-Trong Reactor, một chuỗi `Mono`/`Flux` có thể chuyển qua nhiều scheduler và thread. Nhiều subscription có thể dùng chung một thread ở các thời điểm khác nhau. Vì vậy, **ThreadLocal không phải kho ngữ cảnh phù hợp cho reactive flow**.
+In Reactor, a `Mono`/`Flux` chain can move across multiple schedulers and threads. Multiple subscriptions can share the same thread at different times. Therefore, **`ThreadLocal` is not a suitable context store for reactive flows**.
 
-Reactor cung cấp **Reactor Context** gắn với subscriber/sequence. Nó được truyền dọc chuỗi reactive mà không phụ thuộc thread đang chạy operator.
+Reactor provides **Reactor Context** bound to the subscriber/sequence. It travels along the reactive chain regardless of which thread executes an operator.
 
 ~~~mermaid
 flowchart LR
@@ -139,35 +139,35 @@ flowchart LR
     S2["Subscriber B + Reactor Context B"] --> O4["operator / thread-1"]
 ~~~
 
-Thread-1 có thể lần lượt chạy code của nhiều subscriber. Nếu code chỉ đọc một ThreadLocal theo thread, nó không tự biết giá trị nào thuộc subscriber A hay B.
+Thread-1 may sequentially execute code for multiple subscribers. If code only reads a per-thread `ThreadLocal`, it cannot tell whether the value belongs to subscriber A or B.
 
-### 3.5. Không truyền qua tiến trình hoặc mạng
+### 3.5. Does Not Cross Processes or the Network
 
-`ThreadLocal` chỉ có ý nghĩa trong JVM và thread hiện tại. Khi gọi HTTP service khác, gửi Kafka/RabbitMQ message hoặc ghi event vào database, giá trị không tự xuất hiện ở tiến trình nhận. Muốn truyền qua boundary đó, phải dùng header/metadata được định nghĩa rõ, chẳng hạn W3C `traceparent`, baggage được cho phép hoặc correlation ID trong message.
+`ThreadLocal` is meaningful only inside the current JVM and thread. When calling another HTTP service, sending a Kafka/RabbitMQ message, or writing an event to a database, the value does not automatically appear in the receiving process. To cross that boundary, you must use well-defined headers/metadata such as W3C `traceparent`, allowed baggage, or a correlation ID in the message.
 
-### 3.6. Không phải mọi loại context đều có thể sao chép an toàn
+### 3.6. Not All Context Types Can Be Safely Copied
 
-Trace context, MDC, tenant context, security context và transaction context có quy tắc riêng. Việc sao chép một giá trị không tự làm cho đối tượng bên trong an toàn khi dùng đồng thời. Đặc biệt:
+Trace context, MDC, tenant context, security context, and transaction context each have their own rules. Copying a value does not automatically make the underlying object thread-safe for concurrent use. Specifically:
 
-- Không sao chép `EntityManager`, JDBC connection hoặc transaction resource sang thread khác.
-- Không giả định `SecurityContext` được truyền chỉ vì Micrometer observation được truyền.
-- Không đưa access token, cookie, thông tin cá nhân hoặc payload nhạy cảm vào baggage/trace attributes.
-- Chỉ propagate các giá trị có accessor và vòng đời đã được xác định.
+- Do not copy an `EntityManager`, JDBC connection, or transaction resource to another thread.
+- Do not assume `SecurityContext` is propagated merely because Micrometer observation is propagated.
+- Do not put access tokens, cookies, personal data, or sensitive payloads into baggage/trace attributes.
+- Only propagate values with defined accessors and lifecycles.
 
-### 3.7. Virtual threads không tự giải quyết propagation
+### 3.7. Virtual Threads Do Not Automatically Solve Propagation
 
-Virtual thread vẫn là một đối tượng `Thread`, nên mỗi virtual thread có giá trị ThreadLocal riêng. Việc tạo một virtual thread mới không tự sao chép mọi giá trị từ thread đang submit task. Virtual threads giảm nhu cầu giữ một pool platform thread lớn và tránh một số vấn đề do tái sử dụng worker, nhưng **ranh giới giữa hai thread vẫn còn**. Khi cần giữ trace/tenant context qua task boundary, vẫn phải dùng cơ chế propagation phù hợp; đồng thời tránh đặt quá nhiều dữ liệu lớn vào ThreadLocal của số lượng virtual thread rất cao.
+A virtual thread is still a `Thread` instance, so each virtual thread has its own `ThreadLocal` values. Creating a new virtual thread does not automatically copy every value from the submitting thread. Virtual threads reduce the need to maintain a large platform-thread pool and avoid some worker-reuse issues, yet **the boundary between two threads still exists**. When trace/tenant context must cross task boundaries, an appropriate propagation mechanism is still needed—while also avoiding storing large objects in `ThreadLocal` across huge numbers of virtual threads.
 
-## 4. Context Propagation là lớp cầu nối
+## 4. Context Propagation Is the Bridge Layer
 
-Thư viện **Micrometer Context Propagation** giúp chuyển dữ liệu giữa các cơ chế context khác nhau, chẳng hạn:
+The **Micrometer Context Propagation** library moves data between different context mechanisms, such as:
 
-- Imperative code sử dụng `ThreadLocal`.
-- Reactive code sử dụng Reactor `Context`.
-- Tác vụ bất đồng bộ chạy trên executor/thread pool.
-- Các loại context khác có `ContextAccessor` phù hợp.
+- Imperative code using `ThreadLocal`.
+- Reactive code using Reactor `Context`.
+- Asynchronous tasks running on executors/thread pools.
+- Other context types with an appropriate `ContextAccessor`.
 
-Khi ứng dụng dùng trực tiếp các API như `ThreadLocalAccessor`, `ContextSnapshot` hoặc cần Reactor bridge, bảo đảm dependency `io.micrometer:context-propagation` có trên classpath. Ví dụ Gradle, với version được quản lý bởi BOM tương thích:
+When your application directly uses APIs such as `ThreadLocalAccessor`, `ContextSnapshot`, or needs the Reactor bridge, ensure `io.micrometer:context-propagation` is on the classpath. Gradle example, with the version managed by a compatible BOM:
 
 ~~~groovy
 dependencies {
@@ -175,38 +175,38 @@ dependencies {
 }
 ~~~
 
-Reactor Core từ 3.5 tích hợp SPI của thư viện này; `ReactorContextAccessor` được phát hiện qua `ServiceLoader` khi các dependency cần thiết có mặt. Không cần tự khởi tạo hoặc gọi accessor nội bộ của Reactor trong code ứng dụng.
+Reactor Core since 3.5 integrates this library's SPI; `ReactorContextAccessor` is discovered via `ServiceLoader` when the required dependencies are present. You do not need to manually instantiate or call Reactor's internal accessor in application code.
 
-Các abstraction chính:
+Core abstractions:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **ThreadLocalAccessor** | Đọc, đặt và xóa giá trị của một ThreadLocal cụ thể. |
-| **ContextAccessor** | Đọc/ghi dữ liệu từ loại context dạng map hoặc context khác. |
-| **ContextRegistry** | Đăng ký các accessor để thư viện biết cách lấy và khôi phục từng loại giá trị. |
-| **ContextSnapshot** | Ảnh chụp các giá trị context tại một thời điểm, dùng để khôi phục ở scope khác. |
-| **ContextSnapshotFactory** | Tạo snapshot theo registry và các tùy chọn capture. |
-| **ContextPropagatingTaskDecorator** | Bọc task của Spring executor để capture và restore context quanh lúc task chạy. |
+| **ThreadLocalAccessor** | Reads, sets, and clears the value of a specific `ThreadLocal`. |
+| **ContextAccessor** | Reads/writes data from map-like or other context types. |
+| **ContextRegistry** | Registers accessors so the library knows how to retrieve and restore each value type. |
+| **ContextSnapshot** | Point-in-time snapshot of context values used to restore them in another scope. |
+| **ContextSnapshotFactory** | Creates snapshots according to the registry and capture options. |
+| **ContextPropagatingTaskDecorator** | Wraps Spring executor tasks to capture and restore context around task execution. |
 
 ~~~mermaid
 flowchart TD
-    TL["ThreadLocal trên request thread"] --> A["ThreadLocalAccessor"]
+    TL["ThreadLocal on request thread"] --> A["ThreadLocalAccessor"]
     RC["Reactor Context"] --> CA["ContextAccessor"]
     A --> REG["ContextRegistry"]
     CA --> REG
     REG --> SNAP["ContextSnapshot"]
     SNAP --> TASK["Task / Executor / Reactive stage"]
-    TASK --> RESTORE["Khôi phục giá trị trong scope"]
-    RESTORE --> CODE["Code đích đọc context"]
+    TASK --> RESTORE["Restore values in scope"]
+    RESTORE --> CODE["Target code reads context"]
 ~~~
 
-Context Propagation không thay thế cách lưu context gốc. Imperative code vẫn có thể dùng ThreadLocal; Reactor code vẫn nên dùng Reactor Context. Thư viện giúp **bắc cầu khi đi qua ranh giới** giữa hai cách lưu đó.
+Context Propagation does not replace the underlying context storage. Imperative code can continue using `ThreadLocal`; Reactor code should continue using Reactor Context. The library **bridges across boundaries** between those storage mechanisms.
 
-## 5. ThreadLocalAccessor: đăng ký giá trị do ứng dụng sở hữu
+## 5. ThreadLocalAccessor: Registering Application-Owned Values
 
-Các thư viện như Micrometer có accessor cho observation/tracing context của chúng. Nếu ứng dụng tự tạo một ThreadLocal, cần đăng ký accessor để Context Propagation biết cách đọc, đặt và xóa giá trị.
+Libraries such as Micrometer provide accessors for their observation/tracing contexts. If your application defines a custom `ThreadLocal`, register an accessor so Context Propagation knows how to read, set, and clear the value.
 
-Ví dụ một holder tenant đơn giản:
+Example of a simple tenant holder:
 
 ~~~java
 package com.example.shop.context;
@@ -232,7 +232,7 @@ public final class TenantContext {
 }
 ~~~
 
-Accessor kết nối holder với thư viện:
+Accessor connecting the holder to the library:
 
 ~~~java
 package com.example.shop.context;
@@ -266,7 +266,7 @@ public final class TenantContextAccessor
 }
 ~~~
 
-Đăng ký accessor một lần trong quá trình khởi tạo ứng dụng:
+Register the accessor once during application initialization:
 
 ~~~java
 import io.micrometer.context.ContextRegistry;
@@ -286,13 +286,13 @@ class ContextAccessorConfiguration {
 }
 ~~~
 
-Đây là ví dụ accessor cho dữ liệu tenant **do ứng dụng quản lý**. Khi dùng trong hệ thống nhiều tenant, cần xác định nguồn tenant đã được xác thực và cách kiểm soát giá trị trước khi đặt vào context; không tin tenant ID tùy ý từ header mà chưa qua xác thực.
+This is an example accessor for **application-managed** tenant data. In multi-tenant systems, determine the authenticated tenant source and validate the value before putting it into context; never trust an arbitrary tenant ID from an unauthenticated header.
 
-Phương thức `setValue()` không tham số có nhiệm vụ **xóa** ThreadLocal khi key không có trong snapshot hoặc scope kết thúc. Bỏ qua thao tác dọn dẹp này có thể làm giá trị của tác vụ trước rò sang tác vụ tiếp theo trên worker thread.
+The zero-argument `setValue()` method is responsible for **clearing** the `ThreadLocal` when the key is missing from the snapshot or when the scope ends. Skipping this cleanup can leak the prior task's value into the next task on the worker thread.
 
-## 6. ContextSnapshot: chụp và khôi phục trong một scope
+## 6. ContextSnapshot: Capturing and Restoring in a Scope
 
-Khi có accessor, `ContextSnapshot` có thể capture giá trị hiện tại rồi khôi phục trên thread khác. Scope phải được đóng để trạng thái trước đó được phục hồi:
+Once an accessor is registered, `ContextSnapshot` can capture current values and restore them on another thread. The scope must be closed so the previous state is restored:
 
 ~~~java
 import io.micrometer.context.ContextRegistry;
@@ -309,22 +309,22 @@ ContextSnapshot snapshot = ContextSnapshotFactory.builder()
 
 TenantContext.set("tenant-B");
 try (var scope = snapshot.setThreadLocals()) {
-    // Trong scope này, TenantContext.get() trả tenant-A.
+    // Within this scope, TenantContext.get() returns tenant-A.
     performWork();
 }
-// Khi scope đóng, giá trị trước đó tenant-B được khôi phục.
+// When the scope closes, the previous value tenant-B is restored.
 TenantContext.clear();
 ~~~
 
-Snapshot là ảnh chụp **tại thời điểm capture**, không phải tham chiếu luôn cập nhật đến ThreadLocal nguồn. Nếu đổi giá trị nguồn sau khi capture, snapshot không tự thay đổi. Cần capture đúng thời điểm và giới hạn phạm vi scope.
+A snapshot is a capture **at capture time**, not a live reference to the source `ThreadLocal`. If the source value changes after capture, the snapshot does not update automatically. Capture at the right time and bound the scope's lifetime.
 
-Trong code ứng dụng, không nên tự viết logic capture/restore rải rác nếu Spring đã cung cấp decorator hoặc Reactor integration cho boundary tương ứng. Ví dụ trên hữu ích để hiểu cơ chế nền và kiểm thử accessor tùy chỉnh.
+In application code, avoid scattering manual capture/restore logic if Spring already provides a decorator or Reactor integration for that boundary. The example above is useful for understanding the underlying mechanism and testing custom accessors.
 
-## 7. Truyền context sang executor và @Async
+## 7. Propagating Context to Executors and @Async
 
-Với imperative async, một cách tiếp cận phổ biến là dùng **ContextPropagatingTaskDecorator** trên executor. Decorator capture context khi task được submit và restore nó khi task chạy, sau đó khôi phục trạng thái worker trước đó.
+For imperative async execution, a common approach is using **ContextPropagatingTaskDecorator** on the executor. The decorator captures context when a task is submitted and restores it when the task runs, then restores the worker's previous state.
 
-### 7.1. Executor do ứng dụng tự cấu hình
+### 7.1. Application-Configured Executor
 
 ~~~java
 package com.example.shop.config;
@@ -350,7 +350,7 @@ class AsyncExecutorConfiguration {
 }
 ~~~
 
-Khi dùng `@Async`, chỉ định executor mà ứng dụng thực sự cấu hình:
+When using `@Async`, specify the executor your application actually configures:
 
 ~~~java
 import org.springframework.scheduling.annotation.Async;
@@ -361,29 +361,29 @@ class ReportService {
 
     @Async("applicationTaskExecutor")
     public void generateReport() {
-        // Observation/trace context đã đăng ký có thể được khôi phục
-        // trong phạm vi task nếu accessor và decorator được cấu hình.
+        // Registered observation/trace context can be restored
+        // within task scope if accessors and decorator are configured.
         generate();
     }
 
     private void generate() {
-        // Công việc nền.
+        // Background work.
     }
 }
 ~~~
 
-`@EnableAsync` cần được bật ở cấu hình ứng dụng nếu chưa được cấu hình ở nơi khác. Việc có một bean decorator trong context **không tự chứng minh mọi executor đều dùng nó**; cần xác nhận executor bean thực sự được `@Async` chọn và có gắn decorator.
+`@EnableAsync` must be enabled in application configuration if not configured elsewhere. Having a decorator bean in the context **does not prove every executor uses it**; verify the actual executor bean chosen by `@Async` and confirm it has the decorator attached.
 
-### 7.2. Khác biệt cấu hình theo Spring Boot
+### 7.2. Configuration Differences Across Spring Boot Versions
 
-Tài liệu Spring Boot thay đổi cách opt-in theo phiên bản. Không nên sao chép một property từ phiên bản mới vào ứng dụng cũ mà chưa kiểm tra metadata cấu hình:
+Spring Boot documentation varies its opt-in mechanism across versions. Do not copy a property from a newer version into an older application without checking configuration metadata:
 
-| Phiên bản tham chiếu | Executor auto-configured | Executor do ứng dụng tự tạo |
+| Reference version | Auto-configured executor | Application-created executor |
 | --- | --- | --- |
-| **Spring Boot 3.5** | Tài liệu observability hướng dẫn cung cấp `ContextPropagatingTaskDecorator` bean; kiểm tra executor auto-configured thực tế nhận decorator. | Gắn `new ContextPropagatingTaskDecorator()` qua `setTaskDecorator(...)`. |
-| **Spring Boot 4.2** | Có thể opt-in bằng `spring.task.execution.propagate-context=true` cho `AsyncTaskExecutor` auto-configured. | Gắn `ContextPropagatingTaskDecorator` vào executor do ứng dụng quản lý. |
+| **Spring Boot 3.5** | Observability docs guide providing a `ContextPropagatingTaskDecorator` bean; verify the auto-configured executor actually receives the decorator. | Attach `new ContextPropagatingTaskDecorator()` via `setTaskDecorator(...)`. |
+| **Spring Boot 4.2** | Can opt in via `spring.task.execution.propagate-context=true` for the auto-configured `AsyncTaskExecutor`. | Attach `ContextPropagatingTaskDecorator` to application-managed executors. |
 
-Ví dụ property cho Spring Boot 4.2:
+Property example for Spring Boot 4.2:
 
 ~~~yaml
 spring:
@@ -392,11 +392,11 @@ spring:
       propagate-context: true
 ~~~
 
-Nếu ứng dụng định nghĩa nhiều executor, chỉ cấu hình property cho executor auto-configured không bảo đảm các executor tùy chỉnh đều được bao phủ. Hãy rà soát từng bean và tên executor được dùng.
+If the application defines multiple executors, setting a property for the auto-configured executor does not guarantee custom executors are covered. Audit every bean and executor name in use.
 
-## 8. Reactor Context và chế độ propagation mặc định
+## 8. Reactor Context and Default Propagation Modes
 
-Trong Reactor, dữ liệu theo subscriber được lưu trong **Reactor Context**, không phải ThreadLocal. Các operator có thể chạy trên thread khác mà vẫn truy cập được cùng context của subscriber thông qua API Reactor.
+In Reactor, per-subscriber data is stored in **Reactor Context**, not `ThreadLocal`. Operators can run on different threads while still accessing the same subscriber context through Reactor's API.
 
 ~~~java
 Mono.deferContextual(contextView ->
@@ -404,16 +404,16 @@ Mono.deferContextual(contextView ->
     .contextWrite(context -> context.put("shop.tenant", "tenant-A"));
 ~~~
 
-`contextWrite` thêm giá trị vào context của subscriber; `deferContextual` đọc giá trị đó khi subscription chạy. Context không tự động biến thành ThreadLocal ở mọi operator.
+`contextWrite` adds a value to the subscriber's context; `deferContextual` reads that value when the subscription executes. Context does not automatically turn into a `ThreadLocal` in every operator.
 
-### 8.1. Hai chế độ Reactor Context Propagation
+### 8.1. Two Reactor Context Propagation Modes
 
-Kể từ Reactor Core 3.5, tích hợp Micrometer Context Propagation hỗ trợ hai chế độ:
+Since Reactor Core 3.5, Micrometer Context Propagation integration supports two modes:
 
-- **Default/limited mode:** chỉ khôi phục ThreadLocal trong một số operator nhất định, đáng chú ý là `handle` và `tap`, khi context đã được capture và accessor tương ứng đã đăng ký.
-- **Automatic mode:** khôi phục ThreadLocal từ Reactor Context xuyên các ranh giới thread trong reactive chain. Chế độ này mở rộng phạm vi tự động nhưng có chi phí và yêu cầu dọn trạng thái chính xác.
+- **Default/limited mode:** restores `ThreadLocal` only in selected operators, notably `handle` and `tap`, when context has been captured and the corresponding accessor is registered.
+- **Automatic mode:** restores `ThreadLocal` from Reactor Context across thread boundaries in the reactive chain. This widens automatic coverage but carries overhead and requires accurate state cleanup.
 
-Trong Spring Boot, property điều khiển chế độ là `spring.reactor.context-propagation`. Ví dụ bật automatic mode:
+In Spring Boot, the property controlling the mode is `spring.reactor.context-propagation`. Example enabling automatic mode:
 
 ~~~yaml
 spring:
@@ -421,9 +421,9 @@ spring:
     context-propagation: auto
 ~~~
 
-Trong chế độ mặc định **limited**, đoạn code nằm trong một `map` hoặc `doOnNext` bất kỳ không nên giả định ThreadLocal đã được khôi phục. Nếu cần truy cập dữ liệu reactive, ưu tiên đọc trực tiếp từ Reactor Context; nếu cần gọi code imperative dựa vào ThreadLocal, dùng cơ chế capture/restore phù hợp.
+In the default **limited** mode, code inside an arbitrary `map` or `doOnNext` should not assume `ThreadLocal` has been restored. When reactive code needs data, prefer reading directly from Reactor Context; when calling imperative code that depends on `ThreadLocal`, use an appropriate capture/restore mechanism.
 
-### 8.2. Ví dụ phân biệt Context và ThreadLocal
+### 8.2. Example Distinguishing Context from ThreadLocal
 
 ~~~java
 static final ThreadLocal<String> TENANT = new ThreadLocal<>();
@@ -437,11 +437,11 @@ Mono<String> pipeline = Mono.deferContextual(context ->
     .contextWrite(context -> context.put(TENANT_KEY, "tenant-A"));
 ~~~
 
-Trong default/limited mode, giá trị `tenant-A` có trong **Reactor Context** nhưng không mặc nhiên có trong `TENANT.get()` tại operator `map`. Trong automatic mode, ThreadLocal có thể được khôi phục từ Context nếu đã đăng ký accessor phù hợp. Kết quả cụ thể còn phụ thuộc thời điểm subscription, scheduler, operator và cấu hình.
+In default/limited mode, `tenant-A` is present in **Reactor Context** but not implicitly present in `TENANT.get()` inside the `map` operator. In automatic mode, `ThreadLocal` can be restored from Context if an appropriate accessor is registered. Exact behavior also depends on subscription timing, schedulers, operators, and configuration.
 
-### 8.3. Default mode cần context capture khi nào?
+### 8.3. When Does Default Mode Need Context Capture?
 
-Nếu muốn capture ThreadLocal hiện tại tại thời điểm subscription để đưa vào Reactor Context, có thể dùng `contextCapture()`:
+To capture the current `ThreadLocal` at subscription time into Reactor Context, use `contextCapture()`:
 
 ~~~java
 TENANT.set("tenant-A");
@@ -457,41 +457,41 @@ finally {
 }
 ~~~
 
-`contextCapture()` sử dụng Context Propagation để capture các ThreadLocal có accessor đã đăng ký và đưa giá trị vào Reactor Context. Nó không thể capture một ThreadLocal không có accessor. Trong automatic mode, một số blocking operator có thể thực hiện context capture tự động; không nên thêm thủ công mọi nơi mà không hiểu lifecycle.
+`contextCapture()` uses Context Propagation to capture `ThreadLocal`s with registered accessors and place their values into Reactor Context. It cannot capture a `ThreadLocal` without an accessor. In automatic mode, some blocking operators may perform context capture automatically; do not add it everywhere manually without understanding the lifecycle.
 
-### 8.4. Automatic mode có giới hạn gì?
+### 8.4. What Are the Limitations of Automatic Mode?
 
-Automatic mode giúp ThreadLocal có thể hiện diện xuyên các operator, nhưng phải khôi phục và xóa giá trị đúng theo Context của subscriber. Reactor Context là nguồn sự thật; nếu key không có trong Context, accessor tương ứng phải cho phép xóa ThreadLocal để không rò dữ liệu từ subscription trước.
+Automatic mode makes `ThreadLocal`s available across operators, yet it must restore and clear values strictly according to the subscriber's Context. Reactor Context is the source of truth; if a key is absent from Context, its accessor must support clearing the `ThreadLocal` so data from an earlier subscription does not leak.
 
-Automatic mode cũng có thể ảnh hưởng hiệu năng do capture/restore quanh nhiều ranh giới. Chỉ bật sau khi đo tải đại diện và kiểm tra các thư viện dựa vào ThreadLocal. Với code reactive thuần, dùng Reactor Context trực tiếp thường rõ ràng hơn việc dựa vào ThreadLocal.
+Automatic mode can also affect performance due to capture/restore across many boundaries. Enable it only after benchmarking representative load and inspecting libraries that rely on `ThreadLocal`. For purely reactive code, using Reactor Context directly is usually clearer than relying on `ThreadLocal`.
 
-## 9. Những thứ Context Propagation không làm
+## 9. Things Context Propagation Does Not Do
 
-Context Propagation giúp truyền **các giá trị đã được đăng ký** qua một boundary. Nó không biến mọi trạng thái JVM thành dữ liệu có thể sao chép và không thay thế các cơ chế quản lý riêng.
+Context Propagation transfers **registered values** across a boundary. It does not make arbitrary JVM state copyable and does not replace dedicated management mechanisms.
 
-| Loại dữ liệu | ThreadLocal/Context Propagation có thể làm gì? | Điều không được giả định |
+| Data type | What ThreadLocal/Context Propagation can do | What must not be assumed |
 | --- | --- | --- |
-| **Observation/trace context** | Khôi phục context đã đăng ký để tạo liên hệ observation/span và log correlation. | Mọi exporter đều thành công hoặc trace không bao giờ bị tách. |
-| **MDC/correlation ID** | Có thể truyền qua accessor tương ứng, giữ log có ngữ cảnh. | MDC tự đồng bộ với trace context nếu không cấu hình. |
-| **Tenant ID** | Có thể truyền nếu đăng ký accessor và xác thực nguồn dữ liệu. | Giá trị tenant đã được kiểm tra quyền truy cập. |
-| **SecurityContext** | Có cơ chế riêng của Spring Security; có thể dùng executor/delegating wrapper phù hợp. | `ContextPropagatingTaskDecorator` tự truyền mọi security state. |
-| **Transaction/JDBC resources** | Không nên copy transaction-bound resources sang thread khác. | Giao dịch của publisher tiếp tục tồn tại trong worker. |
-| **Message metadata** | Có thể serialize một phần context đã cho phép vào header/message. | ThreadLocal tự đi qua Kafka, RabbitMQ hoặc HTTP. |
-| **Object nghiệp vụ** | Có thể truyền object như tham số hoặc payload nếu thiết kế cho phép. | Snapshot là bản sao sâu, bất biến của mọi object trong context. |
+| **Observation/trace context** | Restore registered context to link observations/spans and log correlation. | That every exporter succeeds or traces can never split. |
+| **MDC/correlation ID** | Can propagate via a matching accessor, keeping logs contextualized. | That MDC auto-syncs with trace context without configuration. |
+| **Tenant ID** | Can propagate if an accessor is registered and the source is authenticated. | That the tenant value has already passed authorization checks. |
+| **SecurityContext** | Has dedicated Spring Security mechanisms; appropriate executor/delegating wrappers can be used. | That `ContextPropagatingTaskDecorator` automatically carries all security state. |
+| **Transaction/JDBC resources** | Thread-bound resources should not be copied to another thread. | That the publisher's transaction continues inside the worker. |
+| **Message metadata** | Allowed subset of context can be serialized into headers/messages. | That `ThreadLocal` automatically crosses Kafka, RabbitMQ, or HTTP. |
+| **Business objects** | Can be passed as parameters or payloads if design permits. | That a snapshot is an immutable deep copy of every object in context. |
 
-### Transaction context là một ranh giới riêng
+### Transaction Context Is a Separate Boundary
 
-Một request có thể có transaction JDBC gắn với thread. Nếu gửi tác vụ sang executor, transaction đó không được Context Propagation chuyển sang thread worker. Với Spring Modulith, `@ApplicationModuleListener` thường chạy sau commit trong transaction riêng của listener. Đây là chủ đích để listener không phụ thuộc transaction đang mở của publisher.
+A request may have a JDBC transaction bound to its thread. When submitting a task to an executor, Context Propagation does not transfer that transaction to the worker thread. With Spring Modulith, `@ApplicationModuleListener` typically runs after commit in the listener's own transaction. This is intentional so the listener does not depend on the publisher's open transaction.
 
-Nếu worker cần đọc dữ liệu, nên dùng transaction mới và tải lại dữ liệu bằng khóa nghiệp vụ; không mang `EntityManager`, connection hoặc persistence context qua thread.
+If the worker needs to read data, start a new transaction and reload data by business key; never pass an `EntityManager`, connection, or persistence context across threads.
 
-### Security context cần chính sách riêng
+### Security Context Needs Its Own Policy
 
-Spring Security mặc định thường lưu `SecurityContext` trong `SecurityContextHolder` với chiến lược ThreadLocal. Khi dùng async, cần xem xét cơ chế như `DelegatingSecurityContextExecutor`/wrapper hoặc tích hợp phù hợp của Spring Security. Chỉ đăng ký accessor tùy chỉnh khi hiểu rõ vòng đời, quyền hạn và cách xóa context sau task. Không truyền nguyên security context sang tác vụ nền dài hạn nếu nghiệp vụ không cần danh tính người gọi.
+Spring Security by default typically stores `SecurityContext` in `SecurityContextHolder` using a `ThreadLocal` strategy. For async calls, consider mechanisms such as `DelegatingSecurityContextExecutor`/wrappers or appropriate Spring Security integrations. Only register a custom accessor if you understand the lifecycle, permissions, and post-task cleanup. Do not propagate raw security context to long-running background tasks if business logic does not require the caller's identity.
 
-## 10. Áp dụng vào Spring Modulith event listener
+## 10. Applying to Spring Modulith Event Listeners
 
-Giả sử module **order** phát `OrderPlaced` sau khi lưu đơn, còn module **notification** dùng `@ApplicationModuleListener` để tạo yêu cầu gửi email. Listener xử lý bất đồng bộ sau commit:
+Suppose the **order** module publishes `OrderPlaced` after saving an order, while the **notification** module uses `@ApplicationModuleListener` to create an email request. The listener executes asynchronously after commit:
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -505,17 +505,17 @@ class OrderPlacedListener {
 
     @ApplicationModuleListener
     public void on(OrderPlaced event) {
-        // Ghi yêu cầu thông báo bằng eventId để hỗ trợ idempotency.
+        // Record notification request with eventId to support idempotency.
         createNotificationRequest(event.eventId(), event.orderId());
     }
 
     private void createNotificationRequest(String eventId, String orderId) {
-        // Phần triển khai nghiệp vụ được lược bỏ.
+        // Business implementation omitted.
     }
 }
 ~~~
 
-Khi listener chạy trên thread khác, ThreadLocal chứa trace context của request không tự hiện diện. Nếu executor dùng để chạy listener được cấu hình Context Propagation đúng cách, observation context đã đăng ký có thể được khôi phục cho phạm vi task. Cần kiểm tra **executor thực sự được Spring Modulith dùng**; một decorator trên executor không liên quan không có tác dụng.
+When the listener runs on another thread, the `ThreadLocal` holding the request's trace context is not present automatically. If the executor running the listener has Context Propagation properly configured, registered observation context can be restored for the task scope. Verify **the actual executor used by Spring Modulith**; a decorator on an unrelated executor has no effect.
 
 ~~~mermaid
 sequenceDiagram
@@ -531,24 +531,24 @@ sequenceDiagram
     O->>DB: commit transaction
     O-->>HTTP: response
     E-->>N: schedule listener
-    Note over E,N: Context phải được capture/restore nếu cần giữ trace correlation
-    N->>DB: transaction riêng của listener
+    Note over E,N: Context must be captured/restored if trace correlation is needed
+    N->>DB: listener's own transaction
     N-->>E: listener complete
 ~~~
 
-Ba điều không nên nhầm:
+Three things not to confuse:
 
-1. **Sự kiện được công bố** không có nghĩa listener đã chạy.
-2. **Context propagation thành công** không có nghĩa transaction của publisher được chuyển sang worker.
-3. **Trace ID được giữ** không có nghĩa event được giao đúng một lần hoặc notification đã tới người nhận.
+1. **Event published** does not mean the listener has already executed.
+2. **Context propagation succeeded** does not mean the publisher's transaction moved to the worker.
+3. **Trace ID preserved** does not mean the event was delivered exactly once or that the notification reached the recipient.
 
-Nên ghi **eventId** trong log publisher và listener. Nếu retry xảy ra sau khi ứng dụng restart hoặc sự kiện được gửi qua broker, eventId vẫn là khóa tương quan nghiệp vụ ngay cả khi trace cũ không còn trong ThreadLocal.
+Log the **eventId** in both publisher and listener logs. If a retry happens after an application restart or an event travels via a broker, `eventId` remains the business correlation key even when the old trace is no longer in `ThreadLocal`.
 
-## 11. Kiểm chứng propagation bằng log và test
+## 11. Verifying Propagation with Logs and Tests
 
-### 11.1. Kiểm tra bằng log
+### 11.1. Checking via Logs
 
-Ghi nhận thread name, traceId và correlation/eventId ở cả hai phía:
+Record thread name, `traceId`, and correlation/`eventId` on both sides:
 
 ~~~text
 INFO thread=http-nio-8080-exec-3
@@ -560,11 +560,11 @@ INFO thread=shop-async-2
   eventId=e-102 traceId=4bf92f...
 ~~~
 
-Hai dòng trên chỉ là ví dụ khi context đã được truyền. Nếu traceId ở listener vắng mặt hoặc khác, kiểm tra decorator/executor, accessor, sampling và cơ chế retry. Nếu eventId vẫn khớp, hai log vẫn có thể được đối chiếu ở tầng nghiệp vụ.
+These two lines are only an example when context has been propagated. If `traceId` in the listener is missing or different, check the decorator/executor, accessors, sampling, and retry mechanism. If `eventId` still matches, the two logs can still be correlated at the business layer.
 
-### 11.2. Test không truyền context
+### 11.2. Test Without Context Propagation
 
-Một test với executor đơn giản có thể minh họa giới hạn ThreadLocal:
+A simple executor test can illustrate `ThreadLocal`'s limitation:
 
 ~~~java
 ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -573,7 +573,7 @@ try {
 
     Future<String> result = executor.submit(RequestContext::get);
 
-    // Worker thread có ThreadLocal riêng, không tự nhận req-101.
+    // Worker thread has its own ThreadLocal, does not automatically receive req-101.
     assertNull(result.get());
 }
 finally {
@@ -582,11 +582,11 @@ finally {
 }
 ~~~
 
-Test này chứng minh một ThreadLocal tùy chỉnh không tự truyền sang worker. Nó không kiểm tra Micrometer Context Propagation, vì `RequestContext` chưa có accessor/decorator.
+This test proves that a custom `ThreadLocal` does not automatically propagate to a worker. It does not test Micrometer Context Propagation, since `RequestContext` has no accessor or decorator yet.
 
-### 11.3. Test khôi phục bằng scope
+### 11.3. Test Restoring with Scope
 
-Khi dùng ContextSnapshot, test có thể kiểm tra giá trị được khôi phục trong scope và trạng thái trước đó được trả lại sau khi scope đóng:
+When using `ContextSnapshot`, a test can verify that the value is restored inside the scope and the prior state is restored once the scope closes:
 
 ~~~java
 TenantContext.set("tenant-A");
@@ -602,74 +602,74 @@ assertEquals("tenant-B", TenantContext.get());
 TenantContext.clear();
 ~~~
 
-Để test trên có ý nghĩa, `TenantContextAccessor` phải được đăng ký vào ContextRegistry dùng bởi factory. Trong kiểm thử production wiring, dùng cùng registry/bean mà ứng dụng thật sử dụng, không tạo registry độc lập rồi suy ra executor đã được cấu hình.
+For the test above to be meaningful, `TenantContextAccessor` must be registered with the `ContextRegistry` used by the factory. When testing production wiring, use the exact registry/beans used by the real application rather than creating an isolated registry and assuming the executor is configured.
 
-### 11.4. Ma trận kiểm chứng cho ứng dụng
+### 11.4. Verification Matrix for Applications
 
-| Kịch bản | Điều kiện | Bằng chứng đạt |
+| Scenario | Preconditions | Passing evidence |
 | --- | --- | --- |
-| Đồng bộ cùng thread | Observation được mở trong request scope. | Log/trace đọc được context hiện tại. |
-| Async qua executor có decorator | Accessor đã đăng ký, task chạy qua đúng executor. | Worker đọc được snapshot; trạng thái worker được khôi phục sau task. |
-| Async qua executor không decorator | ThreadLocal tự tạo không được propagate. | Test cho thấy worker không nhận giá trị thread nguồn. |
-| Reactor default/limited | Có Context Propagation và capture; code ở `handle`/`tap`. | ThreadLocal được restore trong vùng hỗ trợ. |
-| Reactor automatic | `spring.reactor.context-propagation=auto`. | Context có thể được restore qua operator boundaries; kiểm tra cleanup và hiệu năng. |
-| Hai subscription liên tiếp | Subscriber có context khác nhau dùng chung scheduler. | Không đọc nhầm tenant/trace từ subscription trước. |
-| Listener sau commit | Listener được schedule trên executor thực tế. | Correlation theo trace/eventId theo chính sách; transaction riêng. |
-| Retry sau restart | Event được phục hồi sau khi thread/trace cũ không còn. | eventId vẫn đối chiếu được; listener idempotent. |
+| Synchronous on same thread | Observation opened within request scope. | Logs/traces read the current context. |
+| Async via decorated executor | Accessors registered, task runs through right executor. | Worker reads snapshot; worker state restored after task. |
+| Async via undecorated executor | Custom `ThreadLocal` not propagated. | Test shows worker does not receive source thread's value. |
+| Reactor default/limited | Context Propagation and capture active; code in `handle`/`tap`. | `ThreadLocal` restored within supported operators. |
+| Reactor automatic | `spring.reactor.context-propagation=auto`. | Context restored across operator boundaries; verify cleanup and performance. |
+| Two consecutive subscriptions | Subscribers with distinct contexts share a scheduler. | No stale tenant/trace read from previous subscription. |
+| Post-commit listener | Listener scheduled on actual executor. | Correlation via trace/`eventId` per policy; separate transaction. |
+| Retry after restart | Event recovered after old thread/trace is gone. | `eventId` still correlates; listener is idempotent. |
 
-## 12. Những lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| TraceId có ở controller nhưng mất trong `@Async` | Task chạy trên thread khác, executor không propagate. | Kiểm tra đúng AsyncTaskExecutor và ContextPropagatingTaskDecorator/property. |
-| Reactor `map` đọc ThreadLocal là null | Default/limited mode không restore ở operator đó. | Đọc Reactor Context trực tiếp hoặc cân nhắc automatic mode sau khi đo. |
-| Reactor flow có tenant cũ | ThreadLocal không được clear/restore hoặc accessor xử lý thiếu key. | Kiểm tra `setValue()` không tham số, scope cleanup và subscription isolation. |
-| Task thứ hai thấy context của task đầu | Thread pool tái sử dụng worker, ThreadLocal không được dọn. | Dùng decorator/scope, `remove()` trong finally, test cùng worker. |
-| `InheritableThreadLocal` vẫn không có giá trị | Worker thread được tạo trước lúc set hoặc được tái sử dụng. | Không dùng cơ chế inheritance cho task pool; dùng snapshot/decorator. |
-| Security principal mất trong async | SecurityContext có cơ chế riêng, chưa được propagate. | Dùng wrapper/executor phù hợp của Spring Security và kiểm tra quyền. |
-| Transaction không còn ở worker | Transaction là thread-bound; propagation không copy JDBC resource. | Mở transaction mới trong worker, tải lại dữ liệu. |
-| Listener có log nhưng không thấy trace | Tracer/sampler/exporter hoặc context propagation lỗi. | Tách kiểm tra listener execution khỏi telemetry pipeline. |
-| Bật automatic Reactor làm chậm | Restore ThreadLocal ở nhiều operator tạo overhead. | Đo tải; chỉ propagate giá trị cần thiết hoặc dùng Context trực tiếp. |
-| Dữ liệu context rò giữa tenant | Accessor không clear khi context thiếu key hoặc nguồn tenant không được xác thực. | Sửa accessor/lifecycle, kiểm soát đầu vào và thêm negative tests. |
+| `TraceId` present in controller but lost in `@Async` | Task runs on another thread, executor does not propagate. | Verify the right `AsyncTaskExecutor` and `ContextPropagatingTaskDecorator`/property. |
+| Reactor `map` reads `ThreadLocal` as null | Default/limited mode does not restore in that operator. | Read Reactor Context directly or consider automatic mode after benchmarking. |
+| Reactor flow has stale tenant | `ThreadLocal` not cleared/restored or accessor mishandles missing key. | Check zero-arg `setValue()`, scope cleanup, and subscription isolation. |
+| Second task sees first task's context | Thread pool reuses worker, `ThreadLocal` not cleaned up. | Use decorator/scope, `remove()` in `finally`, test reusing the same worker. |
+| `InheritableThreadLocal` still lacks value | Worker thread created before set or reused. | Do not use thread inheritance for pools; use snapshots/decorators. |
+| Security principal lost in async | `SecurityContext` has its own mechanism, not propagated. | Use appropriate Spring Security wrapper/executor and check permissions. |
+| Transaction absent on worker | Transaction is thread-bound; propagation does not copy JDBC resources. | Start a new transaction on the worker, reload data. |
+| Listener logs exist but trace is missing | Tracer/sampler/exporter or context propagation issue. | Separate listener execution checks from telemetry pipeline checks. |
+| Enabling Reactor automatic slows down app | Restoring `ThreadLocal` at many operators adds overhead. | Benchmark load; propagate only needed values or use Context directly. |
+| Context data leaks across tenants | Accessor fails to clear on missing key or tenant source is unauthenticated. | Fix accessor/lifecycle, validate inputs, and add negative tests. |
 
-## 13. Hiệu năng và bảo mật
+## 13. Performance and Data Safety
 
-**Mỗi lần capture/restore có chi phí.** Một snapshot có thể chứa nhiều accessor; càng nhiều context và boundary, công việc capture/restore càng tăng. Chỉ đăng ký những giá trị cần thiết và đo trên tải đại diện, đặc biệt với Reactor automatic mode.
+**Every capture/restore has a cost.** A snapshot may include multiple accessors; the more contexts and boundaries crossed, the higher the capture/restore work. Only register needed values and benchmark under representative load, especially with Reactor automatic mode.
 
-**Giữ context nhỏ.** Không dùng ThreadLocal làm kho chứa request object, entity graph, stream, JDBC connection hoặc object lớn. Chỉ giữ ID hoặc giá trị ngắn có vòng đời rõ ràng.
+**Keep context small.** Do not use `ThreadLocal` to store request objects, entity graphs, streams, JDBC connections, or large objects. Only hold IDs or short values with clear lifecycles.
 
-**Không lạm dụng baggage.** Trace baggage có thể được truyền qua nhiều service và HTTP headers; không chứa access token, mật khẩu, email hoặc dữ liệu nhạy cảm. Chỉ cho phép các key cần thiết, giới hạn kích thước và cấu hình quyền truy cập backend.
+**Do not abuse baggage.** Trace baggage may travel across multiple services and HTTP headers; never include access tokens, passwords, emails, or sensitive data. Whitelist only necessary keys, limit size, and configure backend access controls.
 
-**Không dùng ThreadLocal làm ranh giới bảo mật.** Giá trị tenant/user phải được xác thực ở tầng thích hợp; propagation chỉ mang giá trị đã có, không xác minh tính hợp lệ hay quyền của nó.
+**Do not use `ThreadLocal` as a security boundary.** Tenant/user values must be authenticated at the appropriate layer; propagation only carries existing values and does not verify their validity or permissions.
 
-**Dọn context ở mọi nhánh.** Thành công, exception, cancellation và timeout đều cần giải phóng scope. Với Reactor, đảm bảo hook/context cleanup đúng khi subscription kết thúc hoặc bị hủy.
+**Clean up context on every path.** Success, exceptions, cancellations, and timeouts all must release scopes. With Reactor, ensure hooks/context cleanup behave properly when subscriptions complete or cancel.
 
-## 14. Checklist triển khai trong Spring Modulith
+## 14. Implementation Checklist in Spring Modulith
 
-- [ ] Xác định dữ liệu nào thực sự cần đi qua boundary: observation/trace, MDC, tenant hoặc correlation ID.
-- [ ] Dùng Reactor Context cho dữ liệu của reactive subscriber; tránh đọc ThreadLocal tùy tiện trong operator.
-- [ ] Với ThreadLocal tự tạo, đăng ký `ThreadLocalAccessor` và kiểm tra thao tác clear.
-- [ ] Với `@Async`, xác nhận đúng executor và cấu hình decorator/property theo Spring Boot version.
-- [ ] Với `@ApplicationModuleListener`, xác nhận executor thật sự dùng để dispatch và transaction riêng của listener.
-- [ ] Kiểm tra context không rò sang tác vụ tiếp theo trên worker thread được tái sử dụng.
-- [ ] Ghi eventId trong log publisher/consumer để đối chiếu khi trace bị tách hoặc retry.
-- [ ] Không cố truyền JDBC transaction, EntityManager hoặc security state nếu không có cơ chế chuyên biệt và nhu cầu rõ ràng.
-- [ ] Đo overhead trước khi bật Reactor automatic mode trên production.
-- [ ] Kiểm tra traces/logs/metrics riêng biệt; context propagation không thay thế exporter hoặc backend.
+- [ ] Identify which data truly needs to cross boundaries: observation/trace, MDC, tenant, or correlation ID.
+- [ ] Use Reactor Context for reactive subscriber data; avoid reading `ThreadLocal` arbitrarily inside operators.
+- [ ] For custom `ThreadLocal`s, register a `ThreadLocalAccessor` and verify the clear operation.
+- [ ] For `@Async`, confirm the right executor and decorator/property configuration for your Spring Boot version.
+- [ ] For `@ApplicationModuleListener`, confirm the actual dispatching executor and the listener's own transaction.
+- [ ] Verify context does not leak to subsequent tasks on reused worker threads.
+- [ ] Log `eventId` on both publisher and consumer to correlate when traces split or retry.
+- [ ] Do not attempt to pass JDBC transactions, `EntityManager`, or security state without a dedicated mechanism and clear need.
+- [ ] Measure overhead before enabling Reactor automatic mode in production.
+- [ ] Verify traces/logs/metrics separately; context propagation does not replace exporters or backends.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- **Java SE — ThreadLocal:** https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ThreadLocal.html — giá trị riêng theo thread, `get`, `set` và `remove`.
-- **Micrometer Context Propagation — Purpose:** https://docs.micrometer.io/context-propagation/reference/purpose.html — ThreadLocalAccessor, ContextAccessor, ContextRegistry, ContextSnapshot và use cases.
-- **Micrometer Context Propagation — Examples:** https://docs.micrometer.io/context-propagation/reference/usage.html — cách đăng ký accessor và capture/restore ThreadLocal.
-- **Reactor — Context-Propagation Support:** https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html — limited/automatic mode, `contextCapture`, `handle`, `tap` và cleanup.
-- **Reactor — Adding a Context to a Reactive Sequence:** https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html — Context gắn với subscriber và vấn đề thread switching.
-- **Spring Boot 3.5 — Observability:** https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html — context propagation cho reactive operators và executor.
-- **Spring Boot 4.2 — Observability:** https://docs.spring.io/spring-boot/reference/actuator/observability.html — `spring.task.execution.propagate-context`, Reactor mode và `ContextPropagatingTaskDecorator`.
-- **Spring Framework 7 — Observability Support:** https://docs.spring.io/spring-framework/reference/integration/observability.html — Observation, tracing và tích hợp observability.
+- **Java SE — ThreadLocal:** https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ThreadLocal.html — thread-isolated values, `get`, `set`, and `remove`.
+- **Micrometer Context Propagation — Purpose:** https://docs.micrometer.io/context-propagation/reference/purpose.html — `ThreadLocalAccessor`, `ContextAccessor`, `ContextRegistry`, `ContextSnapshot`, and use cases.
+- **Micrometer Context Propagation — Examples:** https://docs.micrometer.io/context-propagation/reference/usage.html — how to register accessors and capture/restore `ThreadLocal`.
+- **Reactor — Context-Propagation Support:** https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html — limited/automatic modes, `contextCapture`, `handle`, `tap`, and cleanup.
+- **Reactor — Adding a Context to a Reactive Sequence:** https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html — subscriber-bound Context and thread-switching issues.
+- **Spring Boot 3.5 — Observability:** https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html — context propagation for reactive operators and executors.
+- **Spring Boot 4.2 — Observability:** https://docs.spring.io/spring-boot/reference/actuator/observability.html — `spring.task.execution.propagate-context`, Reactor modes, and `ContextPropagatingTaskDecorator`.
+- **Spring Framework 7 — Observability Support:** https://docs.spring.io/spring-framework/reference/integration/observability.html — Observation, tracing, and observability integration.
 
-## 16. Tổng kết
+## 16. Summary
 
-`ThreadLocal` gắn một giá trị với **thread hiện tại**, không gắn với request hoặc tác vụ. Vì vậy, khi Spring Boot chuyển việc sang executor, khi Reactor đổi thread, hoặc khi Spring Modulith chạy listener sau commit, context không tự động xuất hiện ở nơi thực thi mới. Thread pool còn có thể tái sử dụng worker, khiến giá trị cũ tồn tại nếu không được xóa/khôi phục đúng cách.
+`ThreadLocal` binds a value to **the current thread**, not to a request or task. Consequently, when Spring Boot offloads work to an executor, when Reactor switches threads, or when Spring Modulith runs a listener after commit, context does not automatically appear at the new execution point. Thread pools can also reuse workers, leaving stale values behind if not properly cleared/restored.
 
-Micrometer Context Propagation cung cấp **accessor, registry và snapshot** để chuyển giá trị giữa ThreadLocal, Reactor Context và các boundary async. Trong Spring Boot, dùng `ContextPropagatingTaskDecorator` hoặc property phù hợp cho executor; với Reactor, hiểu rõ khác biệt giữa **limited** và **automatic** mode. Luôn phân biệt trace context với transaction/security context, kiểm tra cleanup và dùng eventId để tương quan nghiệp vụ khi listener được retry hoặc trace bị tách. Đó là nền tảng để observability giữa các application module đáng tin cậy khi ứng dụng vận hành.
+Micrometer Context Propagation provides **accessors, registries, and snapshots** to move values across `ThreadLocal`, Reactor Context, and async boundaries. In Spring Boot, use `ContextPropagatingTaskDecorator` or the appropriate property for executors; with Reactor, understand the difference between **limited** and **automatic** modes. Always distinguish trace context from transaction/security context, verify cleanup, and use `eventId` for business correlation when listeners retry or traces split. This forms the foundation for reliable inter-module observability in production.

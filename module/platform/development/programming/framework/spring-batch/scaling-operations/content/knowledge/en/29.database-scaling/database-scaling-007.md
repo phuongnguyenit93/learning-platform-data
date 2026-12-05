@@ -1,35 +1,35 @@
-# Index phục vụ phân vùng trong Spring Batch: thiết kế access path, kiểm chứng bằng execution plan
+# Indexing for Partitioning in Spring Batch: Access Path Design and Execution Plan Verification
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Database scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch để xử lý workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và worker phân tán. Một nguyên nhân phổ biến khiến hệ thống không tăng thông lượng khi thêm worker là **mỗi partition vẫn phải quét quá nhiều dữ liệu**: CPU/connection pool tăng, database bị nghẽn, nhưng tốc độ đọc thực tế không tăng.
+In the **Database scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed workers. A common reason throughput stalls when adding workers is that **each partition still scans too much data**: CPU and connection pools climb, the database saturates, yet actual read throughput refuses to grow.
 
-Bài này tập trung vào **index phục vụ phân vùng** — tức thiết kế index theo **predicate và thứ tự đọc của từng worker partition**, đồng thời phân biệt cơ chế phân chia công việc của Spring Batch với **table partitioning** và **partition pruning** ở database.
+This lesson focuses on **indexing for partitioning**—designing indexes around **the predicates and ordering of each worker partition**—while distinguishing Spring Batch's work-splitting model from database **table partitioning** and **partition pruning**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Spring Batch PartitionStep`, partition range/key, database partitioned table và B-tree/BRIN index.
-- Thiết kế index theo `WHERE`, `ORDER BY` và khóa cursor của `JdbcPagingItemReader`.
-- Chọn thứ tự cột composite index khi có equality predicate như `snapshot_id`, `tenant_id` và range predicate như `event_id`.
-- Đánh giá partial index, covering index, index-only scan, BRIN và chi phí ghi/duy trì index.
-- Chia input thành các vùng **không chồng lấn**, lưu partition plan bền vững để restart an toàn.
-- Dùng `EXPLAIN (ANALYZE, BUFFERS)`, dữ liệu thống kê và benchmark để kiểm tra index có thực sự được sử dụng.
-- Kết hợp index với thread safety, transaction, retry/restart, idempotency và giới hạn kết nối DB.
-- Nhận biết khi nào cần tối ưu truy vấn/index trước, khi nào mới nên tăng số partition hoặc chuyển sang kiến trúc remote.
+- Distinguish Spring Batch `PartitionStep`, partition ranges/keys, database partitioned tables, and B-tree/BRIN indexes.
+- Design indexes matching `WHERE`, `ORDER BY`, and cursor keys of `JdbcPagingItemReader`.
+- Choose composite index column order when combining equality predicates like `snapshot_id`, `tenant_id` with range predicates like `event_id`.
+- Evaluate partial indexes, covering indexes, index-only scans, BRIN, and index write/maintenance costs.
+- Split inputs into **non-overlapping** slices and persist a durable partition plan for safe restarts.
+- Use `EXPLAIN (ANALYZE, BUFFERS)`, statistics, and benchmarks to confirm indexes are actually used.
+- Combine indexing with thread safety, transactions, retries/restarts, idempotency, and DB connection limits.
+- Recognize when to tune queries/indexes first versus scaling partition counts or adopting remote architectures.
 
-> **Phiên bản và phạm vi:** Ví dụ sử dụng **Spring Batch 5.2.x**, Java 17+, Spring Framework 6 và **PostgreSQL** làm hệ quản trị dữ liệu. SQL `INCLUDE`, `BRIN`, `CREATE INDEX CONCURRENTLY`, `ON CONFLICT` và câu lệnh `EXPLAIN` mang tính PostgreSQL. Với MySQL, Oracle, SQL Server hoặc Spring Batch phiên bản khác, cần đối chiếu dialect, optimizer và API thực tế. Các ví dụ code là những mảnh cấu hình có hướng dẫn wiring, không phải một ứng dụng đầy đủ đã được chạy.
+> **Version and scope:** Examples target **Spring Batch 5.2.x**, Java 17+, Spring Framework 6, and **PostgreSQL**. SQL features like `INCLUDE`, `BRIN`, `CREATE INDEX CONCURRENTLY`, `ON CONFLICT`, and `EXPLAIN` syntax are PostgreSQL-specific. For MySQL, Oracle, SQL Server, or other Spring Batch releases, verify actual dialects, optimizers, and APIs. Code snippets are illustrative configuration fragments with wiring guidance, not a complete runnable application.
 
-## 1. Phân vùng công việc và phân vùng bảng là hai việc khác nhau
+## 1. Work Partitioning and Table Partitioning Are Two Different Things
 
-**Spring Batch partitioning** chia một step logic thành nhiều **worker `StepExecution`**. Mỗi worker nhận một `ExecutionContext` như `startId`/`endId`, rồi đọc và xử lý một tập item riêng. Worker có thể chạy trong một JVM với `TaskExecutorPartitionHandler` hoặc trên nhiều JVM khi remote partitioning.
+**Spring Batch partitioning** splits a logical step into multiple **worker `StepExecution`s**. Each worker receives an `ExecutionContext` such as `startId`/`endId` and reads/processes its own slice of items. Workers may run within one JVM via `TaskExecutorPartitionHandler` or across multiple JVMs in remote partitioning.
 
-**Database table partitioning** là cách hệ quản trị lưu một bảng logic trên nhiều physical partitions theo giá trị khóa, chẳng hạn `business_date` hoặc `tenant_id`. PostgreSQL có thể **partition prune** nếu query predicate đủ rõ để loại bỏ các table partitions không liên quan.
+**Database table partitioning** is how a DBMS physically stores one logical table across multiple physical partitions by key value, such as `business_date` or `tenant_id`. PostgreSQL can perform **partition pruning** when query predicates allow eliminating irrelevant table partitions.
 
-**Index** là cấu trúc truy cập giúp DB tìm hàng thỏa predicate hoặc phục vụ sort hiệu quả hơn. Một bảng không partition vẫn có index; một bảng partitioned cũng có thể thiếu index thích hợp.
+**Indexes** are access structures helping the DB locate matching rows or satisfy sort orders efficiently. An unpartitioned table still uses indexes; a partitioned table can still lack the right indexes.
 
 ```mermaid
 flowchart TD
-    M["Spring Batch manager: PartitionStep"] --> P["Partitioner: range hoặc business key"]
+    M["Spring Batch manager: PartitionStep"] --> P["Partitioner: range or business key"]
     P --> W0["Worker StepExecution 0"]
     P --> W1["Worker StepExecution 1"]
     P --> W2["Worker StepExecution 2"]
@@ -41,19 +41,19 @@ flowchart TD
     Q2 --> DB
 ```
 
-**Không nhầm:** Một `PartitionStep` không tự sinh `CREATE INDEX` hoặc `PARTITION BY` trong PostgreSQL. Ngược lại, database đã được chia table partition không tự tạo các worker `StepExecution` cho Spring Batch. Hai kỹ thuật có thể phối hợp nhưng phải thiết kế và đo riêng.
+**Do not confuse them:** A `PartitionStep` does not generate `CREATE INDEX` or `PARTITION BY` in PostgreSQL. Conversely, a physically partitioned table does not create Spring Batch worker `StepExecution`s. Both techniques can complement each other, yet each must be designed and measured separately.
 
-| Cơ chế | Chia cái gì? | Tính đúng/restart nằm ở đâu? | Vấn đề hiệu năng có thể gặp |
+| Mechanism | What does it split? | Where do correctness/restarts live? | Potential performance pitfalls |
 | --- | --- | --- | --- |
-| Spring Batch local partitioning | Tập item thành các worker StepExecution trong cùng JVM | `JobRepository`, tên partition, `ExecutionContext`, business sink | Truy vấn mỗi partition quét bảng, DB pool bão hòa, data skew |
-| Spring Batch remote partitioning | Worker StepExecution trên các process/host khác | Metadata, truyền lệnh, quản trị in-flight, idempotency | Mạng và DB tập trung, nhiều worker cùng scan |
-| PostgreSQL partitioned table | Physical rows được chia theo partition key | DB constraints, transaction, partition DDL | Pruning không xảy ra nếu predicate không phù hợp |
-| B-tree index | Thứ tự khóa phục vụ filter/range/order | Khóa/index được DB duy trì | Overhead trên INSERT/UPDATE; index kém chọn lọc |
-| BRIN index | Tóm tắt phạm vi giá trị trên các page vật lý | DB index summary | Hợp append-only/correlation; kém nếu dữ liệu phân bố ngẫu nhiên |
+| Spring Batch local partitioning | Item set into worker `StepExecution`s in one JVM | `JobRepository`, partition names, `ExecutionContext`, business sink | Per-partition table scans, DB pool saturation, data skew |
+| Spring Batch remote partitioning | Worker `StepExecution`s across processes/hosts | Metadata, command dispatch, in-flight tracking, idempotency | Network + centralized DB bottleneck, many concurrent scans |
+| PostgreSQL partitioned table | Physical rows split by partition key | DB constraints, transactions, partition DDL | Pruning skipped if predicates do not match partition key |
+| B-tree index | Key order supporting filters, ranges, and sorting | Keys/indexes maintained by DB | `INSERT`/`UPDATE` overhead; low-selectivity indexes |
+| BRIN index | Summarizes min/max ranges per physical page range | DB index summaries | Fits append-only/correlated data; poor for random key distribution |
 
-## 2. Tình huống mẫu: mười triệu sự kiện trong một snapshot
+## 2. Sample Scenario: Ten Million Events in One Snapshot
 
-Giả sử job cần chuẩn hóa hàng triệu sự kiện thanh toán. Input có `snapshot_id` để cố định tập dữ liệu logic, `event_id` tăng dần và `tenant_id` để cách ly nghiệp vụ.
+Suppose a job normalizes millions of payment events. Inputs carry `snapshot_id` to fix the logical dataset, monotonically rising `event_id`, and `tenant_id` for tenant isolation.
 
 ```sql
 CREATE TABLE payment_event (
@@ -66,7 +66,7 @@ CREATE TABLE payment_event (
 );
 ```
 
-Một worker xử lý dải `[1_000_000, 1_200_000)`, có nghĩa:
+A worker handling slice `[1_000_000, 1_200_000)` executes:
 
 ```sql
 SELECT event_id, tenant_id, gross_amount
@@ -77,7 +77,7 @@ WHERE snapshot_id = :snapshotId
 ORDER BY event_id ASC;
 ```
 
-**`startId` bao gồm, `endId` loại trừ**. Dùng cùng một quy ước ở mọi worker:
+**`startId` is inclusive; `endId` is exclusive**. Enforce the exact same convention across all workers:
 
 ```text
 partition-0: [1_000_000, 1_200_000)
@@ -85,42 +85,42 @@ partition-1: [1_200_000, 1_400_000)
 partition-2: [1_400_000, 1_600_000)
 ```
 
-Không có event ID nào thuộc hai dải liền kề. Một dải có thể chứa **ít hơn** 200.000 hàng vì ID có lỗ hổng; `endId-startId` là độ rộng **miền khóa**, không phải số lượng row đảm bảo.
+No `event_id` belongs to two adjacent slices. A slice may contain **fewer** than 200,000 rows due to ID gaps; `endId - startId` is the **keyspace width**, not a guaranteed row count.
 
-### Index cần ưu tiên cho query này
+### Priority Index for This Query
 
 ```sql
 CREATE INDEX idx_payment_event_snapshot_id
     ON payment_event (snapshot_id, event_id);
 ```
 
-Đây là B-tree composite index. Với `snapshot_id = :snapshotId` và `event_id` là điều kiện range, DB có thể sử dụng phần equality rồi range để tìm vùng liên quan trong index. Thứ tự `event_id ASC` còn phù hợp thứ tự khóa index, giảm nhu cầu sort riêng trong nhiều tình huống.
+This is a composite B-tree index. With `snapshot_id = :snapshotId` and a range predicate on `event_id`, the DB uses the equality prefix then range-scans the relevant slice. Ascending `event_id` order also aligns with index order, often avoiding a separate sort step.
 
-**Chú ý:** `event_id bigint PRIMARY KEY` đã tạo một unique B-tree index trên riêng `event_id`. Index mới **không trùng hoàn toàn** với primary-key index vì có leading key `snapshot_id`. Tuy vậy, nếu nguồn chỉ có một snapshot hoặc range rất chọn lọc, optimizer vẫn có thể dùng primary-key index rồi filter snapshot. Không tự tạo thêm composite index nếu `EXPLAIN` và benchmark không chứng minh lợi ích vượt chi phí duy trì.
+**Note:** `event_id bigint PRIMARY KEY` already creates a unique B-tree index on `event_id` alone. The new index is **not strictly redundant** with the primary-key index because it leads with `snapshot_id`. Still, if the table only holds a single snapshot or a very narrow range, the optimizer might pick the primary-key index and filter `snapshot_id` afterward. Never add composite indexes unless `EXPLAIN` and benchmarks prove benefits outweigh maintenance costs.
 
-## 3. Thiết kế composite index theo predicate thực tế
+## 3. Designing Composite Indexes Around Real Predicates
 
-B-tree nhiều cột hiệu quả khi những điều kiện quan trọng khớp **leftmost prefix** của index. Một nguyên tắc thường dùng cho query range:
+Multi-column B-trees perform best when key predicates align with the index's **leftmost prefix**. A practical guideline for range queries:
 
-1. Đặt các cột **equality thường xuyên** ở phía trước, có cân nhắc tần suất query và tính chọn lọc.
-2. Đặt **range key** tiếp theo để DB quét đoạn nhỏ theo thứ tự.
-3. Đảm bảo `ORDER BY` của paging được index hỗ trợ khi có thể.
-4. Không tự thêm tất cả cột vào một index khổng lồ; chi phí ghi, disk và cache sẽ tăng.
+1. Place frequent **equality** columns first, accounting for query mix and selectivity.
+2. Place the **range key** next so the DB scans a narrow ordered slice.
+3. Ensure paging `ORDER BY` clauses align with the index order whenever feasible.
+4. Never pile every column into one giant index; write costs, disk footprint, and cache pressure rise.
 
-### Các hình dạng truy vấn khác nhau
+### Different Query Shapes
 
-| Query của worker | Index ứng viên | Nhận xét |
+| Worker query | Candidate index | Notes |
 | --- | --- | --- |
-| `snapshot_id = S AND event_id BETWEEN ...` | `(snapshot_id, event_id)` | Equality + range; phù hợp paging theo event_id |
-| `snapshot_id = S AND tenant_id = T AND event_id range` | `(snapshot_id, tenant_id, event_id)` | Hai equality trước range; tốt nếu mọi query đều filter tenant |
-| `tenant_id = T AND event_id range` | `(tenant_id, event_id)` | Không nên phụ thuộc index có leading `snapshot_id` khi query không có điều kiện snapshot |
-| `business_date = D AND event_id range` | `(business_date, event_id)` | Phù hợp job chạy theo ngày nếu date là equality |
-| `status = 'PENDING' AND snapshot_id = S` | Có thể dùng partial index hoặc `(status, snapshot_id, event_id)` | Cần lưu ý `status` có thể thay đổi trong lúc job chạy |
-| `ORDER BY event_id` nhưng không filter | Index PK trên `event_id` có thể đủ | Không nhất thiết thêm composite index |
+| `snapshot_id = S AND event_id BETWEEN ...` | `(snapshot_id, event_id)` | Equality + range; ideal for paging by `event_id` |
+| `snapshot_id = S AND tenant_id = T AND event_id range` | `(snapshot_id, tenant_id, event_id)` | Two equalities before range; great if every query filters tenant |
+| `tenant_id = T AND event_id range` | `(tenant_id, event_id)` | Do not rely on an index leading with `snapshot_id` if queries omit snapshot |
+| `business_date = D AND event_id range` | `(business_date, event_id)` | Good for daily jobs when date is an equality filter |
+| `status = 'PENDING' AND snapshot_id = S` | Partial index or `(status, snapshot_id, event_id)` | Watch out for `status` mutating mid-run |
+| `ORDER BY event_id` with no filter | PK index on `event_id` may suffice | No extra composite index needed |
 
-**Không tạo mọi index trong bảng cùng lúc.** Chọn theo truy vấn nóng và workload đọc/ghi thực tế. Mỗi index thêm làm INSERT/UPDATE/DELETE và VACUUM/maintenance đắt hơn, có thể làm tổng throughput của batch giảm.
+**Do not create every possible index up front.** Select indexes based on hot queries and real read/write workloads. Every additional index slows down `INSERT`/`UPDATE`/`DELETE` and `VACUUM`/maintenance, potentially lowering overall batch throughput.
 
-### Ví dụ với tenant
+### Tenant-Filtered Example
 
 ```sql
 SELECT event_id, tenant_id, gross_amount
@@ -132,42 +132,42 @@ WHERE snapshot_id = :snapshotId
 ORDER BY event_id ASC;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX idx_payment_event_snapshot_tenant_id
     ON payment_event (snapshot_id, tenant_id, event_id);
 ```
 
-Khi một worker truy vấn cả `snapshot_id` và `tenant_id`, index này có thể giúp thu nhỏ đoạn dữ liệu hơn index `(snapshot_id,event_id)`. Nhưng nếu job **không có tenant predicate**, index mới không chắc thay được index cũ cho workload đó vì `tenant_id` nằm trước `event_id`.
+When a worker filters both `snapshot_id` and `tenant_id`, this index narrows the scan tighter than `(snapshot_id, event_id)`. However, if another job **omits the tenant predicate**, this new index may not replace the earlier one cleanly because `tenant_id` sits ahead of `event_id`.
 
-**Thứ tự cột equality không phải quy tắc cứng “cột có cardinality cao nhất đứng đầu”**. Đánh giá tính hữu ích đối với các query khác, phân phối dữ liệu, selectivity và `ORDER BY`; PostgreSQL planner quyết định access path thực tế.
+**Equality column ordering is not a rigid "highest cardinality first" rule.** Evaluate reuse across other queries, data skew, selectivity, and `ORDER BY`; the PostgreSQL planner chooses the actual access path.
 
-## 4. Index phục vụ paging và keyset scan
+## 4. Indexing for Paging and Keyset Scans
 
-`JdbcPagingItemReader` thường đọc nhiều page, lưu state qua `ItemStream` và sử dụng sort key để đảm bảo quá trình đọc có thể restart. Ở workload lớn, một key duy nhất như `event_id` thường dễ kiểm soát hơn sort key không unique.
+`JdbcPagingItemReader` reads page by page, persists state via `ItemStream`, and uses sort keys to guarantee restartability. On large workloads, a unique key like `event_id` is far easier to reason about than non-unique sort keys.
 
-### Vì sao unique sort key quan trọng?
+### Why a Unique Sort Key Matters
 
-Giả sử worker đọc:
+Suppose a worker reads with:
 
 ```sql
 ORDER BY business_date
 ```
 
-Hàng nghìn item có cùng `business_date`. Một checkpoint chỉ dựa vào ngày không thể phân biệt chính xác hàng nào trong ngày đã hoàn tất nếu không có tie-breaker và semantics phù hợp. Với paging keyset, chọn sort key duy nhất hoặc tổ hợp đủ duy nhất.
+Thousands of items share the same `business_date`. A checkpoint recording only the date cannot pinpoint which rows within that date already finished without a deterministic tie-breaker. For paging/keyset readers, pick a unique sort key or unique composite sort key.
 
-Ví dụ:
+For example:
 
 ```sql
 ORDER BY event_id ASC
 ```
 
-`event_id` là primary key trong schema mẫu, nên tạo thứ tự rõ. Nếu ID chỉ duy nhất theo tenant, phải bổ sung tenant/snapshot hoặc composite sort key phù hợp.
+`event_id` is the primary key in our sample schema, giving a total order. If IDs are only unique per tenant, include tenant/snapshot or a composite sort key.
 
-### OFFSET pagination không phù hợp với page sâu
+### `OFFSET` Pagination Breaks Down on Deep Pages
 
-Một truy vấn tự viết kiểu:
+A hand-written query like:
 
 ```sql
 SELECT event_id, gross_amount
@@ -177,9 +177,9 @@ ORDER BY event_id
 LIMIT 500 OFFSET 4000000;
 ```
 
-Có thể phải đi qua nhiều entry trước khi bỏ qua hàng triệu row. Index hỗ trợ sort không tự làm `OFFSET` lớn trở thành rẻ.
+Still has to walk and discard millions of entries. An index supporting the sort does **not** make deep `OFFSET` cheap.
 
-Nếu tự xây reader/keyset cursor, có thể dùng:
+In a custom keyset reader/cursor, you might write:
 
 ```sql
 SELECT event_id, gross_amount
@@ -191,15 +191,15 @@ ORDER BY event_id ASC
 LIMIT 500;
 ```
 
-`lastCommittedEventId` phải có semantics **đã commit**, không phải ID vừa được `read()` khi chunk đang rollback. Không tự viết một reader với `lastReadId` cập nhật liên tục rồi persist bất cứ lúc nào; cần tuân vòng đời checkpoint `open/update/close` và transaction.
+`lastCommittedEventId` must have **committed** semantics, not merely the last ID returned by `read()` before a chunk rolled back. Never build a reader updating `lastReadId` on every read and persisting it arbitrarily; follow the `open/update/close` checkpoint lifecycle and transaction boundaries.
 
-**Lưu ý:** `JdbcPagingItemReader` đã có logic paging/restart riêng dựa trên sort key; đoạn keyset SQL trên minh họa access path, **không phải câu SQL cần tự gắn thêm vào builder** khi đã dùng reader chuẩn.
+**Note:** `JdbcPagingItemReader` already generates key-based paging/restart SQL from its sort keys; the keyset SQL above illustrates the access path, **not SQL you manually append to the builder** when using the standard reader.
 
-## 5. Hình thức index khác: partial, covering và BRIN
+## 5. Other Index Types: Partial, Covering, and BRIN
 
-### 5.1. Partial index theo trạng thái
+### 5.1. Partial Index by Status
 
-Nếu worker chủ yếu đọc `status = 'PENDING'`:
+If workers mainly read `status = 'PENDING'`:
 
 ```sql
 CREATE INDEX idx_payment_pending_snapshot_id
@@ -207,7 +207,7 @@ CREATE INDEX idx_payment_pending_snapshot_id
     WHERE status = 'PENDING';
 ```
 
-Query có cùng điều kiện:
+Query matching the condition:
 
 ```sql
 SELECT event_id, gross_amount
@@ -219,15 +219,15 @@ WHERE snapshot_id = :snapshotId
 ORDER BY event_id ASC;
 ```
 
-Index nhỏ hơn một full index khi số row PENDING ít; có thể giúp đọc nhanh. Nhưng **partial index chỉ hữu ích khi planner chứng minh được predicate của query phù hợp**. Với prepared statement và parameterized predicate `status = :status`, generic plan có thể không suy ra được điều kiện partial index tại planning time. Cần kiểm tra explain của statement dạng thực tế.
+This index stays much smaller than a full index when `PENDING` rows are rare, speeding up reads. Yet **a partial index only helps when the planner can prove the query's predicate implies the index predicate**. With prepared statements and parameterized `status = :status`, generic plans may fail to deduce partial-index eligibility at plan time. Verify `EXPLAIN` with realistic prepared statement shapes.
 
-**Nguy cơ lớn cho restart:** Nếu worker đổi `status` từ PENDING sang DONE trong lúc reader đang paging qua **tập kết quả động**, item có thể dịch khỏi tập đọc và gây bỏ sót/trùng nếu thiết kế dựa trên OFFSET hoặc các boundary không ổn định. Dùng snapshot immutable, process indicator với transaction/claim đúng, hoặc reader strategy chịu được tập dữ liệu thay đổi; **thêm partial index không tự giải quyết tính đúng của checkpoint**.
+**Major restart risk:** If workers mutate `status` from `PENDING` to `DONE` while readers page across a **live mutable result set**, rows vanish mid-scan, causing skipped or duplicated items under OFFSET or unstable bounds. Use an immutable snapshot, a transactionally guarded process indicator, or a reader designed for mutating sets; **adding a partial index does not fix broken checkpoint semantics**.
 
-Partial index còn phải được cập nhật khi status thay đổi, nên với batch ghi trạng thái liên tục, chi phí index churn/VACUUM có thể rất đáng kể.
+Partial indexes also update whenever `status` changes, creating substantial index churn and `VACUUM` overhead on heavy state-transition workloads.
 
-### 5.2. Covering index và `INCLUDE`
+### 5.2. Covering Indexes and `INCLUDE`
 
-Nếu worker cần lấy thêm `gross_amount`, `tenant_id` mà không muốn truy heap cho mọi row, một ứng viên là:
+If workers need `gross_amount` and `tenant_id` without touching heap pages for every row, a candidate is:
 
 ```sql
 CREATE INDEX idx_payment_snapshot_event_cover
@@ -235,17 +235,17 @@ CREATE INDEX idx_payment_snapshot_event_cover
     INCLUDE (tenant_id, gross_amount);
 ```
 
-Các cột `INCLUDE` là payload trong index, **không thay thế key columns phục vụ tìm kiếm/sort**. PostgreSQL có thể dùng **index-only scan** nếu mọi cột cần thiết nằm trong index và các điều kiện visibility map cho phép. Index-only scan **không được bảo đảm**, đặc biệt khi bảng cập nhật thường xuyên và heap pages chưa được đánh dấu all-visible.
+`INCLUDE` columns are non-key payload stored in leaf pages—they **do not act as search or sort keys**. PostgreSQL can choose an **index-only scan** when all needed columns reside in the index and the visibility map allows it. Index-only scans are **never guaranteed**, especially on frequently updated tables where heap pages lack `all-visible` bits.
 
-Cũng cần xem xét:
+Also weigh:
 
-- Index lớn hơn, ít entry trên mỗi page và tốn RAM/disk.
-- Ghi/UPDATE có thể đắt hơn, giảm HOT update opportunities.
-- Không cần giữ cả full index và covering index chỉ vì “có vẻ nhanh”; benchmark rồi loại bỏ index dư thừa bằng quy trình migration an toàn.
+- Larger index footprint, fewer entries per page, higher RAM/disk consumption.
+- More expensive writes/`UPDATE`s, reducing HOT update eligibility.
+- Never keep both the plain index and covering index permanently "just in case"; benchmark and drop redundant indexes via safe migrations.
 
-### 5.3. BRIN khi ID tương quan với thứ tự vật lý
+### 5.3. BRIN When IDs Correlate with Physical Storage Order
 
-Với bảng cực lớn, append-only và `event_id` tăng tương quan tốt với vị trí vật lý, BRIN có thể nhỏ:
+On massive append-only tables where `event_id` correlates tightly with physical heap order, a BRIN index is tiny:
 
 ```sql
 CREATE INDEX idx_payment_event_id_brin
@@ -253,29 +253,29 @@ CREATE INDEX idx_payment_event_id_brin
     WITH (pages_per_range = 64);
 ```
 
-BRIN tóm tắt các page ranges; có thể giảm lượng page cần kiểm tra cho truy vấn ID range lớn. Nhưng BRIN không có tác dụng giống B-tree cho tìm từng hàng chính xác hoặc `ORDER BY event_id LIMIT 500`. Nếu ID được insert ngẫu nhiên hoặc bảng thường xuyên update/move row, hiệu quả BRIN có thể kém.
+BRIN stores min/max summaries per page range, skipping distant blocks on broad ID range scans. However, BRIN cannot replace B-trees for point lookups or `ORDER BY event_id LIMIT 500`. When IDs arrive out of order or rows are updated/relocated, BRIN degrades rapidly.
 
-Nếu đã có PK B-tree và composite index tốt cho paging, không tạo BRIN theo thói quen. Đánh giá số GB index, heap blocks cần đọc và thời gian query dưới tải thật.
+If you already have a primary-key B-tree and a composite paging index, do not add BRIN out of habit. Compare index size (GB), heap blocks read, and query times under real load.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Loại | Mạnh ở | Đổi lại |
+| Index type | Strengths | Trade-offs |
 | --- | --- | --- |
-| Composite B-tree | Equality + range + ordered paging | Dung lượng và chi phí cập nhật |
-| Partial B-tree | Một subset nhỏ, predicate ổn định | Planner cần nhận diện predicate; index churn nếu cột điều kiện thay đổi |
-| Covering B-tree / `INCLUDE` | Có thể giảm heap fetch cho query chỉ đọc | Index phình, update tốn hơn, visibility ảnh hưởng index-only |
-| BRIN | Bảng append-only lớn, vật lý tương quan với range key | Có false positives, không cung cấp thứ tự như B-tree |
-| Không thêm index mới | Workload scan lớn, index hiện có đã phù hợp, ghi là bottleneck | Phải chấp nhận scan nếu planner chọn hợp lý |
+| Composite B-tree | Equality + range + ordered paging | Storage size and write maintenance cost |
+| Partial B-tree | Small active subset with stable predicate | Planner must prove predicate match; churn if filter column mutates |
+| Covering B-tree / `INCLUDE` | Can reduce heap fetches for read-only queries | Larger index, costlier updates, visibility map governs index-only scans |
+| BRIN | Huge append-only tables physically correlated with range key | False positives; provides no B-tree ordering |
+| No new index | Broad scans, existing indexes already fit, writes are the bottleneck | Accepts scan cost when planner chooses it legitimately |
 
-## 6. Lập kế hoạch partition bền vững, không tính lại tùy ý khi restart
+## 6. Durable Partition Planning Instead of Recomputing on Restart
 
-Index tốt sẽ ít ý nghĩa nếu partition bounds không ổn định. `Partitioner.partition(gridSize)` tạo map `partitionName → ExecutionContext`. Khi restart, **tên partition và phạm vi xử lý phải đủ ổn định** để framework khôi phục đúng worker StepExecution.
+Great indexes help little if partition bounds shift. `Partitioner.partition(gridSize)` returns `partitionName → ExecutionContext`. Across restarts, **partition names and slice bounds must remain stable** so the framework resumes the right worker `StepExecution`s.
 
-Một anti-pattern là mỗi lần restart lại lấy `MIN/MAX(event_id)` trên bảng live rồi tự chia lại theo số worker hiện tại. Nếu nguồn đổi hoặc grid size đổi, `partition-2` có thể chỉ vùng dữ liệu khác checkpoint cũ.
+An anti-pattern is querying `MIN/MAX(event_id)` on a live table at every restart and re-slicing by current worker count. If rows changed or `gridSize` changed, `partition-2` suddenly points to a different dataset than its saved checkpoint.
 
-### 6.1. Lưu frozen partition plan
+### 6.1. Persisting a Frozen Partition Plan
 
-Ví dụ tạo bảng ứng dụng riêng:
+Create an application-managed plan table:
 
 ```sql
 CREATE TABLE batch_partition_plan (
@@ -288,7 +288,7 @@ CREATE TABLE batch_partition_plan (
 );
 ```
 
-Giả sử run `settlement-2026-11-25-v1` đã được lập theo snapshot cố định:
+Suppose run `settlement-2026-11-25-v1` is planned against a fixed snapshot:
 
 ```sql
 INSERT INTO batch_partition_plan
@@ -299,11 +299,11 @@ VALUES
     ('settlement-2026-11-25-v1', 2, 1400000, 1600000);
 ```
 
-Bảng này **không thuộc schema mặc định của Spring Batch**; nó chỉ là hợp đồng business/application giúp freeze dải. Khóa chính tự tạo index `(run_key, partition_no)` phục vụ load plan theo run; không thêm một index trùng lặp.
+This table is **not part of Spring Batch's built-in schema**; it is an application contract freezing the slices. Its primary key automatically creates an index on `(run_key, partition_no)` for loading the plan; do not add a duplicate index.
 
-**Lưu ý:** `CHECK (start_id < end_id)` chỉ kiểm tra từng row, **không ngăn hai row của cùng run chồng lấn**, không bảo đảm không có gap và không tự chứng minh mọi event trong snapshot được phủ. Cần validation trước khi khởi chạy.
+**Note:** `CHECK (start_id < end_id)` validates only single rows—it **does not prevent overlapping rows within the same run**, guarantee zero gaps, or prove full snapshot coverage. Run validation before launching.
 
-### 6.2. Kiểm tra dải có chồng lấn
+### 6.2. Checking for Overlapping Ranges
 
 ```sql
 WITH ordered AS (
@@ -323,27 +323,27 @@ WHERE previous_end IS NOT NULL
   AND start_id < previous_end;
 ```
 
-Query phải trả **0 hàng** nếu không có overlap của các dải đã sắp. Kiểm tra **gap** bằng `start_id > previous_end` nếu hợp đồng cần các khoảng nối tiếp. Trong hệ thống có ID bị khuyết, gap trong **miền ID** có thể chấp nhận được khi chứng minh không có item nguồn nằm trong gap; kiểm tra chống bỏ sót bằng truy vấn nguồn/đích hoặc validation snapshot.
+This query must return **0 rows** for disjoint sorted slices. Check **gaps** via `start_id > previous_end` if contiguous ranges are required. When source IDs naturally have holes, **ID-space** gaps may be harmless if verified empty of source rows; verify zero omissions via source/target or snapshot reconciliation.
 
-**Bắt buộc kiểm tra thêm:** min/max của snapshot, vùng ID ngoài plan, số partition rỗng, tenant/snapshot boundary và độ lệch số row. Không dùng `endId = maxId + 1` một cách mù nếu có nguy cơ overflow `BIGINT`; có thể dùng ranh giới được tạo an toàn hoặc mô hình bounds bao gồm với toán tử tương ứng.
+**Also validate:** snapshot min/max, IDs outside the plan, empty partitions, tenant/snapshot boundaries, and row-count skew. Never blindly compute `endId = maxId + 1` if `BIGINT` overflow is possible; compute bounds safely or use inclusive upper bounds with matching operators.
 
-### 6.3. Data skew: chia đều ID không đồng nghĩa chia đều rows
+### 6.3. Data Skew: Equal ID Widths Do Not Mean Equal Rows
 
-Giả sử partition A bao dải 200.000 ID nhưng có 195.000 event, partition B cùng độ rộng chỉ có 2.000 event. Partition B kết thúc nhanh; toàn job vẫn chờ A. Đó là **data skew**, không phải lỗi index.
+Suppose partition A covers 200,000 IDs containing 195,000 events, while partition B of equal width contains only 2,000 events. B finishes quickly; the whole job waits on A. That is **data skew**, not an index bug.
 
-Có thể cải thiện bằng:
+Mitigations:
 
-- Lập kế hoạch boundaries dựa trên histogram/row counts của **snapshot đã cố định**.
-- Partition theo tenant/account nếu input độc lập và có chỉ mục phù hợp.
-- Tăng số partition vừa phải để scheduler phân phối công việc linh hoạt hơn.
-- Chia vùng nóng thành nhiều partition nhỏ hơn **ở một kế hoạch mới có version**, không thay đổi tùy ý mapping khi JobInstance lỗi đang cần restart.
-- Đo `readCount`, elapsed time, index/heap blocks đọc và DB lock wait **theo partition**.
+- Compute boundaries from histograms/row counts on the **frozen snapshot**.
+- Partition by tenant/account if inputs are independent and indexed accordingly.
+- Increase logical partition count moderately so the scheduler distributes work dynamically.
+- Subdivide hot regions into smaller slices **in a newly versioned plan**, never silently altering mappings for a failed `JobInstance` awaiting restart.
+- Measure `readCount`, elapsed time, index/heap blocks read, and DB lock waits **per partition**.
 
-## 7. Java Spring Batch 5.2: Partitioner lấy dải từ plan đã cố định
+## 7. Spring Batch 5.2 Java: `Partitioner` Reading a Frozen Plan
 
-Một `Partitioner` có thể đọc bảng `batch_partition_plan`. Ví dụ dưới là code minh họa trong ứng dụng đã có `JdbcTemplate`, `JobRepository` và transaction manager.
+A `Partitioner` can load slices from `batch_partition_plan`. The snippet below assumes existing `JdbcTemplate`, `JobRepository`, and transaction manager beans.
 
-### 7.1. Model và Partitioner
+### 7.1. Model and `Partitioner`
 
 ```java
 public record PartitionRange(
@@ -406,17 +406,17 @@ public final class StoredRangePartitioner implements Partitioner {
 }
 ```
 
-**Điểm đáng chú ý:**
+**Notable details:**
 
-- `partition(int gridSize)` nhận grid size nhưng code đọc **kế hoạch đã freeze**; việc bỏ qua grid size ở đây là chủ đích để **không đổi partition identity khi restart**. Số partition thực tế có thể khác `gridSize`.
-- Tên `slice-0000` ổn định theo `partition_no`; worker StepExecution thường được framework đặt tên với prefix step và partition name.
-- `startId/endId` nằm trong **ExecutionContext riêng của worker**, không lưu trong singleton mutable field của reader.
-- Code **chưa validate cross-range overlap/gaps**; phải validate kế hoạch trước và có test bổ sung.
-- `runKey` nên gắn với identifying JobParameters/snapshot ổn định; không lấy timestamp mới khi restart.
+- `partition(int gridSize)` accepts `gridSize` yet loads the **frozen plan**; ignoring `gridSize` here is intentional so **partition identity never shifts on restart**. Actual partition count may differ from `gridSize`.
+- Names like `slice-0000` remain deterministic by `partition_no`; Spring Batch typically names worker `StepExecution`s using step name + partition name.
+- `startId`/`endId` live in each worker's **isolated `ExecutionContext`**, never in a mutable singleton reader field.
+- This code **does not itself check cross-range overlaps/gaps**; validate the plan beforehand and cover it with tests.
+- Tie `runKey` to stable identifying `JobParameters`/snapshots; never generate a fresh timestamp on restart.
 
-### 7.2. Đưa runKey vào Partitioner
+### 7.2. Injecting `runKey` into the `Partitioner`
 
-Trong cấu hình manager step, Partitioner có thể được tạo theo context thích hợp của **manager StepExecution**:
+In the manager step config, bind the `Partitioner` to the **manager `StepExecution`** context:
 
 ```java
 @Bean("storedRangePartitioner")
@@ -429,11 +429,11 @@ Partitioner storedRangePartitioner(
 }
 ```
 
-Đây là ví dụ **late binding** `runKey` tại manager step. Không đưa một `Partitioner` singleton mutable dùng chung cho các JobInstance song song rồi cập nhật field `currentRunKey`. Nếu sử dụng job-scoped beans trong hệ thống multi-threaded/partitioned, phải hiểu giới hạn truyền context qua thread; cách đơn giản ở trên áp dụng tại manager và không tạo mutable worker shared state.
+This demonstrates **late binding** `runKey` at the manager step. Never share one mutable singleton `Partitioner` across concurrent `JobInstance`s while mutating a `currentRunKey` field. When using job-scoped beans in multi-threaded/partitioned setups, understand thread context propagation limits; the manager-scoped approach above avoids shared mutable worker state.
 
-## 8. Worker reader: index phải phục vụ chính câu truy vấn được tạo
+## 8. Worker Reader: Indexes Must Match the Exact Generated Query
 
-### 8.1. DTO và `JdbcPagingItemReader`
+### 8.1. DTO and `JdbcPagingItemReader`
 
 ```java
 public record PaymentEvent(
@@ -442,7 +442,7 @@ public record PaymentEvent(
         BigDecimal grossAmount) {}
 ```
 
-Reader worker nhận bounds từ `StepExecutionContext`:
+Worker reader receiving bounds from `StepExecutionContext`:
 
 ```java
 @Bean("paymentEventReader")
@@ -480,11 +480,11 @@ JdbcPagingItemReader<PaymentEvent> paymentEventReader(
 }
 ```
 
-**Vì sao phù hợp với `(snapshot_id,event_id)`?** Reader lọc `snapshot_id` bằng equality, thu hẹp `event_id` bằng range, rồi sort cùng khóa. Một index có thể hỗ trợ đồng thời predicate và ordering.
+**Why does `(snapshot_id, event_id)` fit?** The reader filters `snapshot_id` by equality, narrows `event_id` by range, and sorts by that exact key. One index supports both predicates and ordering.
 
-**Cảnh báo:** `JdbcPagingItemReader` có state và reader này được tạo **riêng theo worker StepExecution** nhờ `@StepScope`. Đừng chia sẻ một instance giữa nhiều thread trong **cùng một multi-threaded step** rồi mặc định nó thread-safe. Ngoài ra, việc đổi `snapshotId`, reader name, sort key hoặc bounds giữa các lần restart có thể làm checkpoint cũ không còn đúng.
+**Warning:** `JdbcPagingItemReader` is stateful and instantiated **per worker `StepExecution`** via `@StepScope`. Never share one instance across multiple threads in **the same multi-threaded step** assuming thread safety. Likewise, changing `snapshotId`, reader name, sort key, or bounds across restarts invalidates saved checkpoints.
 
-### 8.2. Processor và writer idempotent
+### 8.2. Idempotent Processor and Writer
 
 ```java
 public record NormalizedPayment(
@@ -507,7 +507,7 @@ ItemProcessor<PaymentEvent, NormalizedPayment> paymentProcessor(
 }
 ```
 
-Output:
+Output table:
 
 ```sql
 CREATE TABLE processed_payment (
@@ -518,7 +518,7 @@ CREATE TABLE processed_payment (
 );
 ```
 
-Primary key tự tạo unique index cho `(run_key,event_id)`; **không thêm một index duplicate** cùng cặp cột chỉ vì writer dùng UPSERT.
+The primary key creates a unique index on `(run_key, event_id)` automatically; **do not add a duplicate index** on those columns just because the writer uses UPSERT.
 
 ```java
 @Bean("paymentWriter")
@@ -543,9 +543,9 @@ JdbcBatchItemWriter<NormalizedPayment> paymentWriter(
 }
 ```
 
-Writer idempotent ở mức business key giúp chịu được retry/restart hoặc duplicate delivery. Nhưng nếu cùng `runKey/eventId` bị xử lý lại với payload khác, UPSERT sẽ ghi đè kết quả cũ. **Snapshot phải bất biến** hoặc writer cần thêm điều kiện version/hash để reject mismatch.
+Business-key idempotency tolerates retries, restarts, and duplicate deliveries. Yet if the same `runKey/eventId` is reprocessed with an altered payload, the UPSERT overwrites the old result. **The snapshot must remain immutable** or the writer must enforce version/hash guards to reject mismatches.
 
-### 8.3. Worker Step và manager PartitionStep
+### 8.3. Worker Step and Manager `PartitionStep`
 
 ```java
 @Bean("paymentWorker")
@@ -594,15 +594,15 @@ Step paymentManager(
 }
 ```
 
-Cấu hình này minh họa **local partitioning**, không phải remote chunking. Để có Job hoàn chỉnh, tạo `Job` với `paymentManager` làm step, cung cấp bean `JobRepository`, `PlatformTransactionManager`, DataSource/schema và một partition plan đã freeze.
+This configures **local partitioning**, not remote chunking. For a complete `Job`, define a `Job` starting with `paymentManager`, along with `JobRepository`, `PlatformTransactionManager`, `DataSource`/schema, and a frozen partition plan.
 
-**Điểm vận hành:** `gridSize(4)` là gợi ý tổ chức, không đồng nghĩa “luôn có bốn truy vấn đồng thời”, đặc biệt khi plan có nhiều partition, executor giới hạn, DB pool còn phục vụ job khác hoặc worker hoàn tất lệch nhau. Đo active threads, DB pending connections, per-partition read/commit rates và tổng thời gian job.
+**Operational note:** `gridSize(4)` is an organizational hint—it does not guarantee "always four concurrent DB queries," especially when the plan has many partitions, executors are bounded, DB pools serve other jobs, or worker runtimes skew. Measure active threads, pending DB connections, per-partition read/commit rates, and total job duration.
 
-## 9. Database table partitioning và partition pruning
+## 9. Database Table Partitioning and Partition Pruning
 
-Nếu bảng nguồn được PostgreSQL chia theo `business_date`, điều kiện ngày có thể giúp optimizer loại các physical partitions không cần quét.
+If PostgreSQL partitions the source table by `business_date`, date predicates let the optimizer prune physical partitions outside the query window.
 
-### 9.1. Ví dụ range partitioned table
+### 9.1. Range-Partitioned Table Example
 
 ```sql
 CREATE TABLE payment_event_by_date (
@@ -623,7 +623,7 @@ CREATE TABLE payment_event_2026_12
     FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT event_id, gross_amount
@@ -635,28 +635,28 @@ WHERE business_date = DATE '2026-11-25'
 ORDER BY event_id;
 ```
 
-Khi predicate trên partition key được planner nhận diện, PostgreSQL có thể **prune** partition tháng 12. Nhưng trong partition tháng 11 vẫn có thể còn rất nhiều row của các snapshot khác. Vì vậy vẫn cần xem index phục vụ `snapshot_id` và `event_id` **bên trong partition được chọn**.
+When the planner recognizes the partition-key predicate, PostgreSQL **prunes** December's partition. Inside November's partition, however, millions of rows from other snapshots may still reside. You still need an index covering `snapshot_id` and `event_id` **within the surviving partition**.
 
 ```sql
 CREATE INDEX idx_payment_date_snapshot_event
     ON payment_event_by_date (snapshot_id, event_id);
 ```
 
-Trong PostgreSQL, tạo index trên **partitioned parent** sẽ tạo cấu trúc index tương ứng trên các child partitions theo cơ chế hỗ trợ của phiên bản. Index trên partitioned table về logic khác với **một global physical index duy nhất** bao mọi partition.
+In PostgreSQL, creating an index on the **partitioned parent** creates matching leaf indexes on child partitions per version semantics. Logically, partitioned-table indexes differ from **a single global physical index** spanning all partitions.
 
-### 9.2. Vì sao DB partitioning không thay Spring Batch partitioning?
+### 9.2. Why DB Partitioning Does Not Replace Spring Batch Partitioning
 
-Nếu dùng `business_date` để prune chỉ còn một partition tháng 11, nhưng Spring Batch tạo 16 worker đều đọc cùng ngày và mỗi worker có ID range khác nhau, database vẫn nhận **16 query đồng thời** vào physical partition đó. Index tốt và tài nguyên đủ sẽ giúp; nếu tất cả tranh nhau cùng index/heap pages hoặc connections, throughput có thể bão hòa.
+Suppose `business_date` prunes down to November's partition, while Spring Batch launches 16 workers reading different ID ranges for that same date: the database still receives **16 concurrent queries** hitting that one physical partition. Good indexes and capacity help; if all 16 contend on shared index/heap pages or pool slots, throughput saturates.
 
-Ngược lại, nếu Spring Batch tạo mỗi worker theo ngày khác nhau, mỗi worker có thể truy các physical partitions khác; đó là một cách giảm contention khi business workload cho phép.
+Conversely, if Spring Batch assigns each worker a distinct date, workers touch separate physical partitions—a clean way to reduce contention when the workload permits.
 
-### 9.3. Unique constraint phải phù hợp partition key
+### 9.3. Unique Constraints Must Align with the Partition Key
 
-Trong PostgreSQL declarative partitioning, unique/primary-key constraint của **partitioned parent** có yêu cầu bao gồm các cột partition key tương ứng (vì dữ liệu được tách ra các leaf indexes). Vì vậy ví dụ dùng `PRIMARY KEY (business_date,event_id)`.
+In PostgreSQL declarative partitioning, unique/primary-key constraints on a **partitioned parent** must include the partition key columns (because indexes live on individual leaves). That is why our example uses `PRIMARY KEY (business_date, event_id)`.
 
-Nếu business ID phải unique **toàn hệ thống mà không phụ thuộc business_date**, đừng mặc định rằng một unique index trên từng leaf chứng minh unique toàn parent theo quy tắc mong muốn. Cần thiết kế business key/constraint riêng hoặc cơ chế kiểm soát thích hợp.
+If a business ID must be globally unique **independent of `business_date`**, never assume leaf-level unique indexes enforce global uniqueness across the parent. Enforce global uniqueness via dedicated lookup/key design or external validation.
 
-### 9.4. Query thiếu partition key có thể không prune
+### 9.4. Queries Omitting the Partition Key May Fail to Prune
 
 ```sql
 SELECT *
@@ -665,15 +665,15 @@ WHERE snapshot_id = :snapshotId
   AND event_id BETWEEN :startId AND :endId;
 ```
 
-Nếu PostgreSQL không thể suy ra `business_date` từ predicate, truy vấn có thể phải xem nhiều physical partitions. **Spring Batch chia theo event_id không tự tạo điều kiện `business_date` để prune.**
+If PostgreSQL cannot infer `business_date` from predicates, the query scans all physical partitions. **Spring Batch partitioning by `event_id` does not automatically supply a `business_date` predicate for DB pruning.**
 
-Cần xác định rõ partition key của database và bảo đảm worker reader có các predicates phù hợp; kiểm chứng bằng `EXPLAIN`.
+Always identify the database partition key, include matching predicates in worker readers, and verify with `EXPLAIN`.
 
-## 10. Kiểm chứng index bằng `EXPLAIN (ANALYZE, BUFFERS)`
+## 10. Verifying Indexes with `EXPLAIN (ANALYZE, BUFFERS)`
 
-Không đủ để nói “đã tạo index nên job sẽ nhanh”. PostgreSQL optimizer có thể chọn **sequential scan**, bitmap index scan, index scan hoặc index-only scan tùy số row ước lượng, selectivity, kích thước bảng, cache và thống kê.
+Saying "we created an index so it will be fast" is never enough. PostgreSQL's optimizer chooses **sequential scan**, bitmap index scan, index scan, or index-only scan based on row estimates, selectivity, table size, cache state, and statistics.
 
-### 10.1. Explain câu SQL giống worker nhất
+### 10.1. Explain the Exact Worker Query Shape
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -686,107 +686,107 @@ ORDER BY event_id ASC
 LIMIT 500;
 ```
 
-Các trường cần đọc:
+Key fields to inspect:
 
-| Trường | Cần hiểu |
+| Field | What to verify |
 | --- | --- |
-| `Index Scan / Index Only Scan / Bitmap Heap Scan / Seq Scan` | Planner chọn cách truy cập nào |
-| `Index Cond` | Predicate nào thực sự được dùng để tìm kiếm trong index |
-| `Filter` | Predicate nào còn phải lọc sau access path |
-| `actual time, rows, loops` | Thời gian và số row thực tế; giúp phát hiện misestimate |
-| `rows` ước lượng | Có lệch nhiều với actual rows không? |
-| `Buffers: shared hit/read` | Page được đọc từ cache hay storage; nhiều hits vẫn tiêu CPU/cache |
-| `Heap Fetches` | Với Index Only Scan, số lần phải quay về heap do visibility |
-| `Sort` | Query có đang sort ngoài index không? Có dùng memory/disk không? |
-| `Planning Time / Execution Time` | Phân biệt overhead lên kế hoạch và thời gian thực thi |
-| `Partition Pruning` / danh sách child scans | Có bỏ qua physical partitions không, tùy dạng explain |
+| `Index Scan / Index Only Scan / Bitmap Heap Scan / Seq Scan` | Which access method the planner picked |
+| `Index Cond` | Which predicates actually drive index lookups |
+| `Filter` | Residual predicates evaluated after fetching rows |
+| `actual time, rows, loops` | Real timings and row counts; exposes planner misestimates |
+| Estimated `rows` | Does it deviate sharply from actual rows? |
+| `Buffers: shared hit/read` | Cache hits vs. disk reads; excessive hits still burn CPU/cache |
+| `Heap Fetches` | For Index Only Scans, how often visibility checks forced heap lookups |
+| `Sort` | Is the query sorting outside the index, spilling to memory/disk? |
+| `Planning Time / Execution Time` | Separates planning overhead from execution cost |
+| `Partition Pruning` / child scans | Confirms irrelevant physical partitions were skipped |
 
-Không bịa trước kết quả explain hay thời gian chạy của môi trường chưa đo. Nếu planner chọn seq scan với một range chiếm 80% bảng, **seq scan có thể là lựa chọn đúng**; ép index scan mù thường làm hiệu năng tệ hơn.
+Never fabricate expected explain plans or timings before measuring. If the planner chooses a sequential scan for a slice spanning 80% of a table, **sequential scan may genuinely be faster**; blindly forcing index scans often hurts performance.
 
-### 10.2. Thống kê và `ANALYZE`
+### 10.2. Statistics and `ANALYZE`
 
-Sau bulk load hoặc phân phối dữ liệu thay đổi lớn, cần để PostgreSQL cập nhật statistics:
+After bulk loads or major distribution shifts, update PostgreSQL statistics:
 
 ```sql
 ANALYZE payment_event;
 ```
 
-Kiểm tra autovacuum/analyze, histogram, most-common values và số row ước lượng. Nếu `snapshot_id` hoặc `tenant_id` có phân phối cực lệch, planner có thể ước lượng sai. Cân nhắc extended statistics hoặc phân tích workload nếu quan hệ giữa các cột làm estimates không chính xác.
+Check autovacuum/analyze freshness, histograms, most-common values, and row estimates. When `snapshot_id` or `tenant_id` is heavily skewed, planner estimates can drift. Consider extended statistics or workload analysis when correlated columns skew estimates.
 
-**Không dùng `SET enable_seqscan = off` như “giải pháp production”** để ép index. Chỉ có thể dùng trong thí nghiệm có kiểm soát để so access path, rồi chọn index/query/schema có hiệu quả thực.
+**Never ship `SET enable_seqscan = off` as a "production fix"** to force indexes. Use it only in controlled experiments to compare access paths, then fix the underlying index, query, or schema.
 
-### 10.3. Thử cùng SQL với các vùng khác nhau
+### 10.3. Test Across Different Slices
 
-Một range nóng có 200.000 row có thể có plan/latency khác range thưa chỉ 2.000 row. Thử:
+A hot slice with 200,000 rows may yield a completely different plan and latency than a sparse slice with 2,000 rows. Test:
 
-- Dải đầu, giữa, cuối snapshot.
-- Dải tenant lớn và tenant nhỏ.
-- Trang đầu và trang sau của reader.
-- Khi cache nóng và sau thay đổi workload, nếu có thể kiểm soát điều kiện test.
-- Với 1, 2, 4, 8 workers đồng thời (không chỉ chạy query đơn lẻ).
+- Early, middle, and late slices of the snapshot.
+- Large tenants vs. small tenants.
+- First pages vs. late pages of the reader.
+- Warm cache vs. post-workload shifts under controlled conditions.
+- 1, 2, 4, and 8 concurrent workers (not just a single isolated query).
 
-**Index có plan tốt khi chạy một query không chứng minh hệ thống chạy 16 worker sẽ nhanh hơn**, vì DB connection pool, lock wait, disk queue, buffer-cache pressure và network có thể trở thành bottleneck mới.
+**A fast single-query plan does not prove 16 concurrent workers will scale**, as DB connection pools, lock waits, disk queues, buffer-cache pressure, and network limits can emerge as new bottlenecks.
 
-## 11. Tối ưu từ DB đến Spring Batch: thứ tự làm hợp lý
+## 11. End-to-End Tuning Order: Database to Spring Batch
 
-Một quy trình từng bước:
+Follow a disciplined sequence:
 
-### Bước 1 — Xác định truy vấn thật của worker
+### Step 1 — Capture the Exact Worker Query
 
-Đọc log SQL hoặc instrumentation chính xác của `JdbcPagingItemReader`. Chốt hình dạng truy vấn cần đo, chẳng hạn:
+Inspect SQL logs or `JdbcPagingItemReader` instrumentation to lock down the real query shape, e.g.:
 
 ```text
 snapshot equality + optional tenant equality + event_id range + stable ordering
 ```
 
-Không đo một query giả định khác điều kiện/ORDER BY thực tế rồi kết luận index phù hợp.
+Never tune an assumed query that differs from the actual `WHERE` and `ORDER BY` emitted at runtime.
 
-### Bước 2 — Đo baseline tuần tự
+### Step 2 — Measure a Sequential Baseline
 
-Chạy một worker với snapshot cố định, ghi:
+Run 1 worker against a fixed snapshot and record:
 
-- Read rate (item/giây) và thời gian `read()`/SQL.
+- Read rate (items/sec) and `read()`/SQL time.
 - `readCount`, `writeCount`, `filterCount`, `commitCount`, `rollbackCount`.
-- Thời gian toàn `JobExecution`, CPU, memory/GC.
-- Query latency p50/p95, shared buffer hit/read, DB pool pending.
-- Business row count và checksum/sự đầy đủ của output theo run key.
+- Total `JobExecution` duration, CPU, and heap/GC.
+- Query latency p50/p95, shared buffer hits/reads, DB pool `pending`.
+- Output business row count and checksum/completeness by run key.
 
-### Bước 3 — Kiểm tra access path
+### Step 3 — Inspect the Access Path
 
-Chạy `EXPLAIN (ANALYZE, BUFFERS)` với query tương đương worker và parameter values tiêu biểu; kiểm tra index cond, rows, sort, heap fetches. Cập nhật stats nếu cần.
+Run `EXPLAIN (ANALYZE, BUFFERS)` with representative worker parameters; examine `Index Cond`, `rows`, `Sort`, and `Heap Fetches`. Refresh statistics if estimates drift.
 
-### Bước 4 — Chỉ thêm index có cơ sở
+### Step 4 — Add Only Evidence-Backed Indexes
 
-Chọn composite index theo equality/range, hoặc partial/covering/BRIN khi workload cho thấy lợi ích. Benchmark trước/sau và đo **chi phí ghi**: unique conflicts, WAL, index bloat, thời gian bulk load và disk.
+Add composite indexes matching equality/range/sort predicates—or partial/covering/BRIN indexes where proven beneficial. Benchmark before/after while measuring **write overhead**: unique conflicts, WAL, index bloat, bulk-load times, and disk usage.
 
-### Bước 5 — Freeze partition plan và kiểm tra disjoint/coverage
+### Step 5 — Freeze the Partition Plan and Verify Disjoint Coverage
 
-Cố định snapshot/partition names/bounds trước khi chạy; xác minh dải không overlap và phủ đủ business item. Không thay plan của một JobInstance đang cần restart.
+Lock snapshot, partition names, and bounds before execution; verify zero overlaps and full coverage. Never alter the plan of a `JobInstance` awaiting restart.
 
-### Bước 6 — Tăng concurrency có giới hạn
+### Step 6 — Increase Concurrency Gradually
 
-Thử local partitioning 2 rồi 4 worker trước. Đảm bảo DB pool đủ cho writer, JobRepository và các job khác; theo dõi hot pages, lock wait và queue. Không mặc định tăng grid size là tăng throughput tuyến tính.
+Test local partitioning with 2, then 4 workers. Ensure the DB pool accommodates writers, `JobRepository`, and co-located jobs; watch hot pages, lock waits, and queues. Never assume raising `gridSize` scales throughput linearly.
 
-### Bước 7 — Kiểm thử failure/restart
+### Step 7 — Test Failure and Restart
 
-Gây lỗi sau khi một số partition đã commit, restart **cùng JobInstance** và kiểm tra worker completed được nhận diện, partition failed được xử lý lại đúng bounds. Writer phải idempotent. Đối soát output thực tế bằng business keys, không chỉ JobStatus.
+Inject a failure after several partitions commit, restart the **exact same `JobInstance`**, and verify completed partitions are skipped/restored while failed partitions resume their exact bounds. Keep writers idempotent and reconcile output business keys, not just `JobStatus`.
 
-## 12. Benchmark minh họa: index và concurrency tác động khác nhau
+## 12. Illustrative Benchmark: Different Effects of Indexing and Concurrency
 
-Giả sử một snapshot lớn và cùng logic xử lý. Bảng sau **chỉ để minh họa cách đọc số đo**, không phải benchmark của Spring Batch hay PostgreSQL:
+Assume one large snapshot and identical processing logic. The table below is **strictly illustrative of how to read measurements**, not an actual Spring Batch or PostgreSQL benchmark:
 
-| Cấu hình | Worker song song | Tổng thời gian | DB pool pending | Diễn giải |
+| Configuration | Concurrent workers | Total duration | DB pool pending | Interpretation |
 | --- | ---: | ---: | --- | --- |
-| Không có composite index, range scan | 1 | 90 phút | thấp | Nhiều I/O không cần thiết |
-| Composite `(snapshot_id,event_id)` | 1 | 44 phút | thấp | Query ít quét hơn |
-| Composite index, local partitioning | 2 | 27 phút | thấp | Còn dư capacity |
-| Composite index, local partitioning | 4 | 17 phút | vừa | Cải thiện nhưng không tuyến tính |
-| Composite index, local partitioning | 8 | 18 phút | cao | DB contention/pool bắt đầu giới hạn |
-| Thêm nhiều index trùng lặp rồi tăng 8 worker | 8 | 22 phút | cao | Ghi/maintenance tăng, chưa chắc tốt |
+| No composite index, range scan | 1 | 90 minutes | low | Excessive unnecessary I/O |
+| Composite `(snapshot_id, event_id)` | 1 | 44 minutes | low | Queries scan far less data |
+| Composite index, local partitioning | 2 | 27 minutes | low | Headroom still available |
+| Composite index, local partitioning | 4 | 17 minutes | moderate | Sublinear improvement |
+| Composite index, local partitioning | 8 | 18 minutes | high | DB contention/pool starts limiting |
+| Extra redundant indexes + 8 workers | 8 | 22 minutes | high | Higher write/maintenance overhead hurts |
 
-Với các con số ví dụ, **index phù hợp giúp nhiều trước khi tăng worker**, còn 8 worker không tốt hơn 4. Kết luận luôn phụ thuộc dữ liệu thật và toàn bộ pipeline reader/process/writer.
+In this illustration, **fixing the right index cuts runtime sharply before adding workers**, and 8 workers perform worse than 4. Always draw conclusions from real data across the entire read/process/write pipeline.
 
-### Các phép tính nên báo cáo
+### Metrics to Report
 
 ```text
 speedup(index_only) = baseline_duration / indexed_duration
@@ -800,11 +800,11 @@ throughput_business = committed_valid_business_items
 parallel_efficiency = speedup / worker_count
 ```
 
-`parallel_efficiency` là chỉ báo gần đúng khi so cùng workload và cùng cấu hình nền, không tách được toàn bộ phần overhead của DB/OS. Một speedup đẹp nhưng output thiếu/trùng hoặc restart sai **không được xem là cải thiện**.
+`parallel_efficiency` is an approximate indicator across identical workloads and infrastructure—it cannot isolate every DB or OS overhead. A fast speedup with missing/duplicate output or broken restarts **does not count as an improvement**.
 
-## 13. Index ở bảng đích và contention khi ghi
+## 13. Target Table Indexes and Write Contention
 
-Index không chỉ dành cho reader. Worker thường ghi sang một bảng business sink với upsert theo khóa nghiệp vụ.
+Indexes matter on the write side too. Workers typically upsert into a business sink keyed by business key:
 
 ```sql
 CREATE TABLE processed_payment (
@@ -815,7 +815,7 @@ CREATE TABLE processed_payment (
 );
 ```
 
-Khi worker thực hiện:
+When workers execute:
 
 ```sql
 INSERT INTO processed_payment
@@ -825,38 +825,38 @@ ON CONFLICT (run_key, event_id)
 DO UPDATE SET net_amount = EXCLUDED.net_amount;
 ```
 
-B-tree unique index từ primary key phục vụ **conflict detection/idempotency**. Nếu hai worker ghi trùng `(run_key,event_id)` do partition overlap hoặc redelivery, một unique constraint giúp ngăn hai row logic; nhưng tranh chấp trên cùng key có thể làm lock wait và transaction latency tăng.
+The primary key's unique B-tree index enables **conflict detection and idempotency**. If two workers emit duplicate `(run_key, event_id)` via partition overlap or redelivery, the unique constraint prevents duplicate logical rows—though colliding on the same key increases lock waits and transaction latency.
 
-**Không coi unique constraint là biện pháp thay thế cho partition plan đúng**. Nếu partition overlap, job có thể vẫn “COMPLETED” nhưng tốn gấp đôi workload, writer thực hiện UPSERT nhiều lần và metadata counters không phản ánh số row mới.
+**Never treat a unique constraint as a substitute for a valid partition plan.** With overlapping partitions, a job can report `COMPLETED` while doing double the work, executing repeated UPSERTs, and inflating metadata counters past actual new rows.
 
-### Hot key/hot page
+### Hot Keys and Hot Pages
 
-Một số cách giảm contention:
+Ways to reduce write contention:
 
-- Phân vùng công việc theo business key độc lập, không để hai worker xử lý cùng `run_key/event_id`.
-- Dùng batch JDBC phù hợp, giữ transaction vừa phải, tránh UPDATE không cần thiết.
-- Hạn chế index dư thừa; mỗi write phải cập nhật nhiều cấu trúc.
-- Nếu nhiều worker cùng cập nhật một hàng `settlement_summary`, chuyển sang staging per-item/per-partition rồi aggregate sau barrier.
-- Đo `pg_stat_activity`, lock wait, DB pool và write p95; **đừng kết luận reader index là bottleneck nếu time thực nằm ở writer**.
+- Partition work by independent business keys so no two workers handle the same `run_key/event_id`.
+- Use appropriate JDBC batching, modest transaction sizes, and avoid no-op `UPDATE`s.
+- Minimize redundant indexes; every write updates every index.
+- If multiple workers update a single `settlement_summary` row, switch to per-item/per-partition staging and aggregate after a synchronization barrier.
+- Measure `pg_stat_activity`, lock waits, DB pools, and write p95; **never blame reader indexes if the bottleneck sits in the writer**.
 
-## 14. Index phục vụ JobRepository có phải bài toán này không?
+## 14. Are `JobRepository` Indexes Part of This Problem?
 
-`JobRepository` có các bảng riêng như `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` và context. Chúng phục vụ lifecycle/restart metadata, khác bảng input `payment_event`.
+`JobRepository` maintains its own tables (`BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, and contexts) for lifecycle/restart metadata, separate from input table `payment_event`.
 
-Trong hệ thống nhiều partition:
+In heavily partitioned jobs:
 
-- Mỗi worker có `StepExecution` và checkpoint riêng; metadata writes tăng.
-- DB transaction/connection dành cho repository có thể bão hòa khi chunk quá nhỏ hoặc concurrency quá cao.
-- Cần theo dõi lock wait, sequence/key generation, số rows metadata và retention.
-- **Không tự thêm/sửa index trong bảng JobRepository một cách mù**, vì đây là schema được Spring Batch quản lý và có ràng buộc phiên bản. Kiểm tra migration/schema 5.2 và plan của các truy vấn metadata trước khi tối ưu.
+- Every worker owns a `StepExecution` and checkpoint, increasing metadata writes.
+- Repository transactions/connections can saturate if chunks are tiny or concurrency is extreme.
+- Monitor lock waits, sequence generation, metadata row growth, and retention.
+- **Never blindly add or alter indexes on `JobRepository` tables**, as Spring Batch owns that schema with version-specific assumptions. Review Spring Batch 5.2 schema migrations and metadata query plans before tuning.
 
-**Tách phép đo:** Input reader nhanh nhưng JobRepository commit chậm không được sửa bằng một index mới trên `payment_event`. Cần xác định bottleneck thực tế, giảm commit overhead hoặc điều chỉnh metadata/data DB resources phù hợp.
+**Isolate measurements:** A fast input reader paired with slow `JobRepository` commits cannot be fixed by indexing `payment_event`. Diagnose the real bottleneck, reduce commit frequency, or scale metadata DB resources appropriately.
 
-## 15. Test correctness: index không được làm thay đổi tập dữ liệu
+## 15. Correctness Testing: Indexes Must Never Alter the Dataset
 
-Một index tốt phải tăng tốc **cùng truy vấn logic**, không làm khác output hay checkpoint.
+A good index speeds up **the exact same logical query** without changing outputs or checkpoints.
 
-### 15.1. Kiểm tra không overlap trong plan
+### 15.1. Testing Disjointness in the Plan
 
 ```java
 @Test
@@ -883,9 +883,9 @@ void rangesAreDisjointAndOrdered() {
 }
 ```
 
-Unit test này chỉ xác minh **ba dải ví dụ**; không chứng minh plan thật phủ toàn bộ snapshot. Integration test phải đọc plan trong DB, so sánh snapshot min/max, phát hiện gap chứa business items và test partition rỗng.
+This unit test checks only **three illustrative ranges**; it does not prove a real plan covers an entire snapshot. Integration tests must read plans from the DB, verify snapshot min/max, detect gaps containing rows, and test empty partitions.
 
-### 15.2. Đối soát đủ item sau job
+### 15.2. Post-Job Item Reconciliation
 
 ```sql
 SELECT s.event_id
@@ -898,141 +898,141 @@ WHERE s.snapshot_id = :snapshotId
 ORDER BY s.event_id;
 ```
 
-Nếu mọi item snapshot đều hợp lệ và phải được ghi, query này phải trả **0 hàng** sau `COMPLETED`. Nếu processor filter/skip, bổ sung predicate nghiệp vụ chính xác. Chỉ số `writeCount` không thay thế truy vấn độ phủ.
+If every snapshot item should be written, this query must return **0 rows** after `COMPLETED`. If processors filter or skip items, apply the exact matching business predicates. `writeCount` never replaces coverage reconciliation.
 
-### 15.3. So output trước và sau thêm index
+### 15.3. Comparing Output Before and After Adding Indexes
 
-Dùng cùng snapshot và hai run key test độc lập, so:
+Using the same snapshot and two separate test run keys, compare:
 
-- Tập business keys.
-- Giá trị output per key hoặc checksum có kiểm soát.
-- Filter/skip counts theo đúng semantics.
-- Tổng rows đã commit và số keys bị duplicate.
-- Restart sau fault injection: worker partition đã COMPLETED được skip/khôi phục đúng; worker FAILED xử lý lại từ checkpoint.
-- SQL plan latency và end-to-end duration.
+- Business key sets.
+- Output values per key or controlled checksums.
+- Filter/skip counts under identical semantics.
+- Total committed rows and duplicate-key counts.
+- Fault-injection restarts: `COMPLETED` partitions are skipped/restored properly; `FAILED` partitions resume from checkpoints.
+- SQL plan latency and end-to-end duration.
 
-Index không được phép sửa business semantics, nhưng code query thay đổi cùng lúc với index có thể làm query đọc lệch phạm vi. Do đó **thay index trước, giữ logic query cố định** cho phép so sánh tốt hơn.
+Indexes do not alter business semantics, yet changing query code at the same time as adding an index can silently shift scope. **Add the index first while holding query logic constant** for clean comparisons.
 
-### 15.4. Test partitioning khi có dữ liệu skew
+### 15.4. Testing Partitioning Under Skewed Data
 
-Tạo fixture có 90% row tập trung trong 10% khoảng ID. Kiểm tra:
+Create a fixture where 90% of rows sit in 10% of the ID range. Verify:
 
-1. Dải nào nhiều row và mất thời gian nhất.
-2. Nhiều partition thưa có làm tăng overhead metadata vô ích không.
-3. Index và planner có thay access path giữa dải nóng/lạnh không.
-4. Grid size tăng có giảm makespan hay chỉ tăng lock/connection wait.
-5. Plan lưu sẵn có ổn định qua restart cùng `JobInstance` không.
+1. Which slice holds the most rows and takes longest.
+2. Whether many sparse partitions add pointless metadata overhead.
+3. Whether indexes and planner switch access paths between hot and cold slices.
+4. Whether raising `gridSize` shrinks makespan or just inflates lock/connection waits.
+5. Whether the stored plan remains stable across restarts of the same `JobInstance`.
 
-## 16. Vận hành index trên bảng lớn
+## 16. Operating Indexes on Large Tables
 
-### 16.1. Tạo index trong production
+### 16.1. Creating Indexes in Production
 
-PostgreSQL hỗ trợ:
+PostgreSQL supports:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_payment_snapshot_event_new
     ON payment_event (snapshot_id, event_id);
 ```
 
-`CREATE INDEX CONCURRENTLY` thường tránh khóa chặn write kéo dài như cách tạo index thông thường, nhưng **tốn nhiều tài nguyên hơn, lâu hơn và có thể thất bại để lại invalid index** cần xử lý. Nó không chạy được trong **transaction block**; tool migration như Flyway/Liquibase cần cấu hình non-transactional migration tương ứng.
+`CREATE INDEX CONCURRENTLY` avoids long write-blocking table locks, yet it **consumes more resources, runs longer, and can fail leaving an `INVALID` index** requiring cleanup. It cannot run inside a **transaction block**; migration tools like Flyway or Liquibase must run it as a non-transactional migration.
 
-Đừng chạy tạo index lớn đồng thời với peak batch mà không tính ngân sách I/O, WAL, disk, replication lag và khả năng rollback. Sau khi đo index mới, nếu cần bỏ index cũ, dùng kế hoạch migration riêng; tránh drop index đang hỗ trợ workload khác.
+Never build huge indexes concurrently with peak batch runs without budgeting I/O, WAL, disk space, replication lag, and rollback plans. Once the new index is verified, drop obsolete indexes in a separate migration after confirming no other workload relies on them.
 
-### 16.2. Quan sát thống kê index và VACUUM
+### 16.2. Monitoring Index Stats and `VACUUM`
 
-Có thể bắt đầu từ các view PostgreSQL như `pg_stat_user_indexes` và `pg_stat_user_tables` để xem số scans, tuples fetched và vacuum/analyze signals. Dữ liệu thống kê không nói đầy đủ một query riêng; kết hợp `EXPLAIN`, query monitoring và workload thực tế.
+Start with PostgreSQL views like `pg_stat_user_indexes` and `pg_stat_user_tables` to inspect scan counts, tuples fetched, and vacuum/analyze activity. Aggregate stats never tell the full story of a single query; pair them with `EXPLAIN`, query telemetry, and real workload metrics.
 
-Với bảng ghi nhiều:
+On write-heavy tables:
 
-- Index bloat, dead tuples và visibility map có thể ảnh hưởng index-only scan.
-- Autovacuum và `ANALYZE` cần được cấp tài nguyên phù hợp.
-- REINDEX/maintenance phải có kế hoạch để tránh ảnh hưởng SLA.
-- Partial index trên trạng thái thay đổi liên tục dễ tạo write amplification.
-- Index `INCLUDE` nhiều cột lớn có thể làm cache pressure tăng.
+- Index bloat, dead tuples, and visibility map lag degrade index-only scans.
+- Autovacuum and `ANALYZE` need sufficient capacity.
+- `REINDEX` and maintenance windows must be scheduled to protect SLAs.
+- Partial indexes over rapidly changing status columns trigger write amplification.
+- Wide `INCLUDE` indexes increase cache pressure.
 
-### 16.3. Retention và bảng partitioned
+### 16.3. Retention and Partitioned Tables
 
-Với PostgreSQL table partitioning theo ngày/tháng, có thể áp dụng retention qua detach/drop physical partitions theo chính sách lưu trữ; tuy nhiên thao tác DDL đó **không được phép xóa input snapshot của một JobInstance vẫn cần restart hoặc audit**.
+With daily/monthly PostgreSQL table partitioning, retention often detaches or drops old physical partitions; however, such DDL **must never drop the input snapshot of a `JobInstance` that still requires restarts or auditing**.
 
-Không chỉ nhìn job đã `FAILED` hay `COMPLETED`: cần biết retention của dataset, JobRepository, business sink và yêu cầu replay. Khi partition table bị drop, index của nó cũng biến mất; một worker restart không thể đọc lại dữ liệu đã bị xóa.
+Never judge exclusively by `FAILED` vs. `COMPLETED`: check retention rules across datasets, `JobRepository`, business sinks, and replay requirements. Dropping a physical table partition deletes its local indexes too—a restarted worker cannot re-read deleted data.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Sai lầm | Triệu chứng | Cách khắc phục |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Tăng `gridSize` nhưng query không có range predicate | N worker đều full-scan cùng bảng | Đưa bounds vào `WHERE` và index phù hợp |
-| Index chỉ có `event_id` khi query lọc snapshot cực chọn lọc | DB đọc nhiều row rồi filter snapshot | Benchmark `(snapshot_id,event_id)` |
-| Đặt range key trước equality key theo thói quen | Quét nhiều vùng index không cần thiết | Tối ưu theo query shape thực tế |
-| Sort key không unique | Paging/restart có thể bỏ sót/trùng | Chọn khóa duy nhất và cố định |
-| Dùng `OFFSET` lớn cho reader tùy chỉnh | Mỗi trang sâu ngày càng chậm | Keyset/reader paging có checkpoint tốt |
-| Chia range theo `MIN/MAX` của bảng live mỗi lần restart | Bounds thay đổi, checkpoint sai | Freeze partition plan theo run/snapshot |
-| Lấy ID width làm row count | Partition skew lớn | Đo row counts và lập bounds theo phân phối |
-| Dùng partial index `status=PENDING` với input đang bị worker cập nhật | Tập query thay đổi khi paging | Snapshot/process indicator và transaction đúng |
-| Nghĩ DB partition pruning thay Spring Batch partitioning | Không có worker song song hoặc vẫn scan nhiều | Phân biệt hai tầng và phối hợp predicate |
-| Nghĩ Batch partitioning tự prune DB table | Query chạm mọi leaf partitions | Thêm điều kiện DB partition key nếu phù hợp |
-| Tạo covering index khổng lồ | Đọc nhanh hơn ít, writer/DB chậm hơn | Đo index-only/heap fetch và write cost |
-| Bỏ qua writer unique index/idempotency | Retry/restart ghi trùng | Business key + unique constraint + validation |
-| Thêm index duplicate với PK/UNIQUE có sẵn | Disk và write amplification | Kiểm tra indexes trước migration |
-| Ép `enable_seqscan=off` ở production | Plan có thể tệ trên query khác | Dùng optimizer + statistics và benchmark |
-| Tạo index concurrently trong transaction migration | SQL thất bại | Non-transactional migration có kiểm soát |
-| Chạy benchmark chỉ một query | Tốc độ thực của N worker không cải thiện | Benchmark toàn job và nhiều mức concurrency |
+| Raising `gridSize` without range predicates in queries | N workers full-scan the same table | Put slice bounds in `WHERE` backed by a fitting index |
+| Indexing only `event_id` when queries filter a selective snapshot | DB fetches many rows then filters snapshot | Benchmark `(snapshot_id, event_id)` |
+| Putting range key ahead of equality key by habit | Scans broad index regions needlessly | Order columns around real query shape |
+| Non-unique sort key | Paging/restarts skip or duplicate rows | Use a unique, immutable sort key |
+| Deep `OFFSET` in custom readers | Deep pages grow progressively slower | Use keyset or properly checkpointed paging readers |
+| Recomputing `MIN/MAX` on live table per restart | Shifting bounds break checkpoints | Freeze partition plan per run/snapshot |
+| Equating ID width with row count | Severe partition skew | Measure row counts and size bounds by distribution |
+| Partial index `status = 'PENDING'` while workers mutate status | Result set shifts mid-paging | Use immutable snapshots or guarded process indicators |
+| Assuming DB partition pruning replaces Spring Batch partitioning | Zero worker parallelism or still scanning heavily | Separate both layers and coordinate predicates |
+| Assuming Batch partitioning automatically prunes DB tables | Queries touch all leaf partitions | Add DB partition-key predicates where appropriate |
+| Huge covering index | Minimal read gain, slower writes/DB | Measure index-only hits, heap fetches, and write cost |
+| Neglecting writer unique indexes/idempotency | Retries/restarts write duplicates | Enforce business keys + unique constraints + validation |
+| Creating indexes duplicate with existing PK/`UNIQUE` | Disk waste and write amplification | Audit existing indexes before migrating |
+| Setting `enable_seqscan = off` in production | Degrades other query plans | Rely on optimizer, statistics, and benchmarks |
+| Running `CREATE INDEX CONCURRENTLY` inside a transaction migration | Migration SQL fails | Configure controlled non-transactional migration |
+| Benchmarking only one isolated query | N-worker job throughput still stalls | Benchmark the full job across concurrency levels |
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] Phân biệt Spring Batch partitioning, database table partitioning, partition pruning và index.
-- [ ] Mỗi worker có query chứa đúng `snapshot/tenant/date` equality và range bounds của partition.
-- [ ] Dải dùng một quy ước [start, end) hoặc một quy ước khác nhất quán; không overlap, không bỏ sót.
-- [ ] Tên partition, range và snapshot được freeze cho cùng JobInstance để restart đúng.
-- [ ] `JdbcPagingItemReader` có sort key unique, name ổn định và `saveState` được quyết định có chủ đích.
-- [ ] Composite index được chọn theo `WHERE`, `ORDER BY` và selectivity thực tế.
-- [ ] Không tạo index duplicate với PK hoặc unique constraint có sẵn.
-- [ ] Có `EXPLAIN (ANALYZE, BUFFERS)` cho nhiều ranges, tenants và các page khác nhau.
-- [ ] Có thống kê `ANALYZE`/autovacuum và kiểm tra misestimate, index/heap blocks, sort.
-- [ ] Nếu dùng partial/covering/BRIN index, đã đo cả write amplification và tính ổn định predicate.
-- [ ] Nếu dùng PostgreSQL partitioned table, query có predicate giúp pruning và unique constraints bao gồm partition key khi cần.
-- [ ] Tăng partition concurrency theo ngân sách DB connection/CPU/I/O, không chỉ theo số core worker.
-- [ ] Có writer idempotent, unique business key và kiểm tra output thiếu/thừa sau retry/restart.
-- [ ] Có test partition range disjoint/coverage, data skew, worker fail và restart cùng JobInstance.
-- [ ] Dùng runKey/snapshot cố định và output staging/versioning khi cần reprocess có chủ đích.
-- [ ] Index migration production có kế hoạch `CREATE INDEX CONCURRENTLY`/rollback/disk/WAL nếu cần.
-- [ ] Có monitoring DB lock wait, pool pending, read latency, step/partition throughput và JobRepository overhead.
-- [ ] Quyết định “thêm index”, “chia partition” hay “tối ưu writer” dựa trên bottleneck đã đo, không theo cảm giác.
+- [ ] Clearly distinguished Spring Batch partitioning, DB table partitioning, partition pruning, and indexing.
+- [ ] Every worker query includes exact `snapshot`/`tenant`/`date` equality filters and slice range bounds.
+- [ ] Ranges follow `[start, end)` or another uniform convention with zero overlap or omissions.
+- [ ] Partition names, ranges, and snapshots are frozen per `JobInstance` for reliable restarts.
+- [ ] `JdbcPagingItemReader` uses a unique sort key, stable name, and intentional `saveState`.
+- [ ] Composite indexes align with real `WHERE`, `ORDER BY`, and selectivity.
+- [ ] No indexes duplicate existing primary keys or unique constraints.
+- [ ] Inspected `EXPLAIN (ANALYZE, BUFFERS)` across varied slices, tenants, and pages.
+- [ ] `ANALYZE`/autovacuum statistics are fresh; checked misestimates, buffer reads, and sorts.
+- [ ] For partial/covering/BRIN indexes, measured write amplification and predicate stability.
+- [ ] On PostgreSQL partitioned tables, queries enable pruning and unique constraints include the partition key as required.
+- [ ] Partition concurrency scales within DB connection, CPU, and I/O budgets—not just worker core counts.
+- [ ] Writers are idempotent with unique business keys and post-restart reconciliation for gaps/duplicates.
+- [ ] Tested plan disjointness/coverage, data skew, worker crashes, and `JobInstance` restarts.
+- [ ] Fixed `runKey`/snapshots and output staging/versioning support intentional reprocessing.
+- [ ] Production index migrations plan for `CREATE INDEX CONCURRENTLY`, rollbacks, disk, and WAL.
+- [ ] Monitoring tracks DB lock waits, pool `pending`, read latency, partition throughput, and `JobRepository` overhead.
+- [ ] Decisions to "add an index," "split partitions," or "optimize the writer" follow measured bottlenecks, not guesswork.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-**1. Đã dùng Spring Batch `PartitionStep` thì còn cần index không?** Có thể cần. Partitioning chỉ chia vùng công việc; nếu mỗi worker query vẫn scan nhiều page, số worker tăng có thể làm DB quá tải.
+**1. If we already use Spring Batch `PartitionStep`, do we still need indexes?** Usually yes. Partitioning splits logical work; if every worker still scans excessive pages, scaling workers only overloads the database.
 
-**2. Index `(snapshot_id,event_id)` mạnh nhất khi nào?** Khi query có `snapshot_id = ...` và range/order theo `event_id`, đồng thời planner đánh giá access path đó có lợi so với scan khác.
+**2. When is `(snapshot_id, event_id)` strongest?** When queries filter `snapshot_id = ...` and range/order by `event_id`, and the planner finds that access path superior to alternative scans.
 
-**3. Vì sao `(snapshot_id,tenant_id,event_id)` không mặc nhiên thay `(snapshot_id,event_id)` cho mọi query?** Vì query không có tenant predicate có thể không tận dụng event_id range thuận lợi sau cột tenant đứng giữa.
+**3. Why can't `(snapshot_id, tenant_id, event_id)` automatically replace `(snapshot_id, event_id)` for every query?** Queries omitting the tenant predicate cannot jump directly to `event_id` ranges across the middle `tenant_id` column as cleanly.
 
-**4. `gridSize=8` có nghĩa tám worker chạy và tám DB queries hoạt động đồng thời?** Không. Còn phụ thuộc partition plan, executor, resource pool, scheduling và thiết kế handler.
+**4. Does `gridSize=8` mean eight workers run and eight DB queries execute concurrently?** No. Actual concurrency depends on the partition plan, executor, resource pools, scheduling, and handler design.
 
-**5. Chỉ tạo partial index cho PENDING có đảm bảo restart đúng không?** Không. Nếu tập PENDING thay đổi khi worker xử lý, reader/paging/checkpoint vẫn phải có thiết kế chống bỏ sót/trùng.
+**5. Does creating a partial index for `PENDING` guarantee safe restarts?** No. If the `PENDING` set mutates while workers run, readers, paging, and checkpoints still need safeguards against omissions and duplicates.
 
-**6. Index-only scan luôn nhanh và không truy heap?** Không. Cần các cột phù hợp trong index và visibility map cho phép; `Heap Fetches` có thể vẫn xảy ra.
+**6. Are index-only scans always fast with zero heap access?** No. Required columns must be present and the visibility map must mark pages all-visible; `Heap Fetches` can still occur.
 
-**7. PostgreSQL partitioned table theo ngày có tự prune khi worker chỉ lọc `event_id` không?** Không mặc định. Query cần predicate trên partition key hoặc điều kiện planner có thể suy ra để loại physical partitions.
+**7. Does a date-partitioned PostgreSQL table prune automatically when workers filter only `event_id`?** Not by default. Queries need predicates on the partition key (or predicates from which the planner can deduce them) to prune physical partitions.
 
-**8. Tại sao tạo index nhiều hơn đôi khi làm batch chậm đi?** Mỗi write phải cập nhật thêm index; disk/WAL, cache pressure, bloat và lock/maintenance overhead tăng.
+**8. Why can adding more indexes slow down a batch job?** Every write updates extra indexes, inflating disk/WAL traffic, cache pressure, bloat, and lock/maintenance overhead.
 
-**9. Khi nào nên dùng BRIN thay B-tree?** Khi bảng rất lớn, dữ liệu tương quan vật lý tốt với khóa range và query quét vùng tương đối lớn; phải benchmark vì BRIN không thay B-tree cho ordered paging nhỏ.
+**9. When should you prefer BRIN over B-tree?** On huge tables where physical row order correlates strongly with the range key and queries scan broad intervals; always benchmark, as BRIN cannot replace B-trees for small ordered paging.
 
-**10. Điều gì quan trọng nhất khi restart một partition?** Tên partition, bounds, snapshot và checkpoint phải tương thích, writer idempotent, rồi đối soát tập business keys đã commit.
+**10. What matters most when restarting a partition?** Partition names, bounds, snapshots, and checkpoints must stay consistent, writers must be idempotent, and committed business keys must be reconciled afterward.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps và partitioning, manager/worker.
-- [Spring Batch 5.2 — Spring Batch Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#partitioning): `Partitioner`, `ExecutionContext`, grid size và restart.
-- [Spring Batch 5.2 — Database Readers and Writers](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/database.html): `JdbcPagingItemReader` và sort keys.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): StepExecution/ExecutionContext và checkpoint.
-- [PostgreSQL — Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html): điều kiện leftmost prefix, range và B-tree nhiều cột.
-- [PostgreSQL — Index-Only Scans and Covering Indexes](https://www.postgresql.org/docs/current/indexes-index-only-scans.html): `INCLUDE`, visibility map và heap fetch.
-- [PostgreSQL — Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html): predicate implication và cách optimizer dùng partial index.
-- [PostgreSQL — BRIN Indexes](https://www.postgresql.org/docs/current/brin.html): correlation với thứ tự vật lý và page-range summaries.
-- [PostgreSQL — Declarative Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html): partition pruning, per-partition indexes và ràng buộc khóa.
-- [PostgreSQL — Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html): index/seq/bitmap scans, estimates và actual plan.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): index/table statistics, lock/activity signals.
-- [PostgreSQL — Building Indexes Concurrently](https://www.postgresql.org/docs/current/sql-createindex.html): `CONCURRENTLY` và hạn chế transaction.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, manager/worker architecture.
+- [Spring Batch 5.2 — Spring Batch Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#partitioning): `Partitioner`, `ExecutionContext`, grid size, and restarts.
+- [Spring Batch 5.2 — Database Readers and Writers](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/database.html): `JdbcPagingItemReader` and sort keys.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `StepExecution`/`ExecutionContext` and checkpoints.
+- [PostgreSQL — Multicolumn Indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html): leftmost prefix behavior, ranges, and multi-column B-trees.
+- [PostgreSQL — Index-Only Scans and Covering Indexes](https://www.postgresql.org/docs/current/indexes-index-only-scans.html): `INCLUDE`, visibility maps, and heap fetches.
+- [PostgreSQL — Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html): predicate implication and optimizer usage.
+- [PostgreSQL — BRIN Indexes](https://www.postgresql.org/docs/current/brin.html): physical order correlation and page-range summaries.
+- [PostgreSQL — Declarative Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html): partition pruning, per-partition indexes, and key constraints.
+- [PostgreSQL — Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html): index/seq/bitmap scans, estimates, and actual execution plans.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): index/table statistics, lock and activity signals.
+- [PostgreSQL — Building Indexes Concurrently](https://www.postgresql.org/docs/current/sql-createindex.html): `CONCURRENTLY` and transaction restrictions.
 
-**Điều cần nhớ:** **Index phục vụ phân vùng phải khớp với câu `WHERE` và `ORDER BY` của mỗi worker**, không chỉ dựa vào việc có nhiều `StepExecution`. Với Spring Batch chạy theo snapshot và ID range, composite B-tree như `(snapshot_id,event_id)` thường là ứng viên tốt để thử, nhưng cần **`EXPLAIN (ANALYZE, BUFFERS)` và benchmark thực** để quyết định. Giữ partition plan và checkpoint ổn định qua restart, đo cả reader lẫn writer/DB pool, và bảo vệ business output bằng idempotency; chỉ tăng worker khi database còn capacity và correctness đã được chứng minh.
+**Key Takeaway:** **Indexes for partitioning must match each worker's exact `WHERE` and `ORDER BY` clauses**—never rely solely on spawning more `StepExecution`s. For Spring Batch jobs running over snapshots and ID ranges, composite B-trees like `(snapshot_id, event_id)` are strong candidates to test, using **`EXPLAIN (ANALYZE, BUFFERS)` and real benchmarks** to decide. Keep partition plans and checkpoints stable across restarts, measure both readers and writers/DB pools, protect business outputs with idempotency, and scale worker counts only when database headroom and correctness are proven.

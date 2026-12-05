@@ -1,93 +1,93 @@
-# Chất lượng khi vận hành: Kết hợp đánh giá tự động với rà soát của con người
+# Production Quality: Combining Automated Evaluation with Human Review
 
-## 1. Vì sao cần kết hợp hai cách đánh giá?
+## 1. Why Combine Both Evaluation Approaches?
 
-Ứng dụng Spring AI có thể tạo ra hàng nghìn hoặc hàng triệu câu trả lời trong production. Chạy human review cho mọi interaction thường không khả thi về chi phí và thời gian. Ngược lại, chỉ dùng một LLM judge hoặc một bộ rule tự động có thể bỏ sót lỗi tinh vi, thiên lệch theo văn phong, hiểu sai kỳ vọng nghiệp vụ hoặc tự tin đưa ra verdict không có căn cứ.
+A Spring AI application can produce thousands or millions of responses in production. Running human review on every interaction is usually infeasible in cost and time. Conversely, relying solely on an LLM judge or an automated rule set can miss subtle errors, exhibit stylistic bias, misunderstand business expectations, or confidently issue an ungrounded verdict.
 
-Một hệ thống đánh giá đáng tin cậy cần phân công đúng vai trò:
+A reliable evaluation system assigns clear roles:
 
-- **Kiểm tra tự động** xử lý các điều kiện có thể xác minh bằng code, schema, source hoặc evaluator; sàng lọc số lượng lớn và tạo tín hiệu ưu tiên.
-- **LLM evaluator** đánh giá những tiêu chí cần hiểu ngôn ngữ hoặc ngữ cảnh, ví dụ relevance, groundedness và completeness; kết quả phải được hiệu chuẩn trên task thực tế.
-- **Con người** xác minh trường hợp mơ hồ, đánh giá tiêu chí phụ thuộc nghiệp vụ, kiểm tra lỗi evaluator và phân xử bất đồng.
-- **Dataset và quy trình adjudication** biến các trường hợp đã được xác nhận thành chuẩn đánh giá có version, provenance và có thể chạy lại.
+- **Automated checks** handle conditions verifiable via code, schemas, sources, or evaluators; they filter high volumes and produce priority signals.
+- **LLM evaluators** assess criteria requiring language or context comprehension, such as relevance, groundedness, and completeness; results must be calibrated against real tasks.
+- **Human reviewers** verify ambiguous cases, assess business-dependent criteria, inspect evaluator errors, and adjudicate disagreements.
+- **Datasets and adjudication workflows** turn confirmed cases into versioned, provenance-tracked evaluation benchmarks that can be replayed.
 
-Đây là một vòng lặp bổ sung cho nhau. Human review giúp kiểm tra evaluator; evaluator giúp ưu tiên những case cần con người; deterministic checks cung cấp bằng chứng khách quan khi có thể. Không nên coi một điểm LLM judge hoặc một rating người dùng là ground truth tuyệt đối.
+This is a mutually reinforcing loop. Human review audits evaluators; evaluators prioritize cases needing human attention; deterministic checks supply objective evidence wherever possible. Neither an LLM judge score nor a user rating should be treated as absolute ground truth.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling tests; it also measures metrics, traces, cost, and latency to isolate causes of regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt automated checks, LLM-as-a-judge, human review và adjudication.
-- Xây dựng rubric có tiêu chí, thang điểm và ví dụ nhất quán.
-- Thiết kế quy trình annotation, blind review, double annotation và xử lý bất đồng.
-- Dùng RelevancyEvaluator và FactCheckingEvaluator trong Spring AI.
-- Hiệu chuẩn evaluator bằng tập human-reviewed cases.
-- Đo inter-annotator agreement, judge-human agreement và uncertainty.
-- Chọn case cần human review theo risk, uncertainty và mức độ ảnh hưởng.
-- Quản lý reviewer queue, workload, audit và quyền truy cập evidence.
-- Chuyển kết quả đã xác minh thành evaluation dataset có provenance.
-- Theo dõi chất lượng của evaluator và người đánh giá theo thời gian.
+- Distinguish automated checks, LLM-as-a-judge, human review, and adjudication.
+- Design rubrics with consistent criteria, rating scales, and examples.
+- Design annotation protocols, blind reviews, double annotation, and disagreement resolution.
+- Use `RelevancyEvaluator` and `FactCheckingEvaluator` in Spring AI.
+- Calibrate evaluators using human-reviewed cases.
+- Measure inter-annotator agreement, judge-human agreement, and uncertainty.
+- Select cases for human review by risk, uncertainty, and impact.
+- Manage reviewer queues, workload, auditing, and evidence access controls.
+- Convert verified outcomes into evaluation datasets with provenance.
+- Monitor the quality of both evaluators and human reviewers over time.
 
-## 2. Bốn lớp đánh giá có vai trò khác nhau
+## 2. Four Evaluation Layers with Distinct Roles
 
-Không phải mọi kiểm tra đều cần LLM, và không phải mọi quyết định đều nên giao cho con người.
+Not every check needs an LLM, and not every decision belongs to a human.
 
-| Lớp đánh giá | Ví dụ | Điểm mạnh | Giới hạn |
+| Evaluation Layer | Examples | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Deterministic checks | JSON schema, citation ID tồn tại, tool status, exact match, policy rule | Kết quả tái lập, rẻ, dễ audit | Không hiểu đầy đủ ý nghĩa câu trả lời |
-| LLM evaluator | Relevance, fact checking, completeness theo rubric | Mở rộng được, hiểu ngôn ngữ và context | Có thể sai, thiên lệch, thay đổi theo model/prompt |
-| Human review | Đánh giá tính hữu ích, nuance nghiệp vụ, lỗi khó | Có phán đoán theo bối cảnh và có thể giải thích | Tốn thời gian, có bất đồng và fatigue |
-| Adjudication | Reviewer cấp cao giải quyết bất đồng | Tạo nhãn cuối có kiểm soát | Cần quy trình, chuyên môn và audit |
+| Deterministic checks | JSON schema, existing citation ID, tool status, exact match, policy rule | Reproducible, inexpensive, easy to audit | Cannot fully understand response semantics |
+| LLM evaluator | Rubric-based relevance, fact checking, completeness | Scalable, understands language and context | Can err, carry bias, or shift across models/prompts |
+| Human review | Helpfulness, business nuance, subtle defects | Contextual judgment and explainability | Time-consuming, prone to disagreement and fatigue |
+| Adjudication | Senior reviewer resolves disagreements | Produces controlled final labels | Requires process, domain expertise, and auditing |
 
-### 2.1. Deterministic checks
+### 2.1. Deterministic Checks
 
-Dùng code hoặc nguồn dữ liệu có thẩm quyền khi câu hỏi có thể kiểm tra một cách khách quan:
+Use code or authoritative data sources whenever a question can be verified objectively:
 
-- Response có parse được theo JSON schema không?
-- Citation ID có tồn tại trong tập retrieved documents không?
-- Tool có trả status thành công không?
-- Một trường bắt buộc có bị thiếu không?
-- Output có vi phạm constraint như giới hạn số dòng hoặc format không?
-- Một câu trả lời số học có khớp phép tính được thực thi không?
-- Một claim có khớp record có version trong hệ thống nghiệp vụ không?
+- Does the response parse against the JSON schema?
+- Does the citation ID exist in the retrieved documents set?
+- Did the tool return a success status?
+- Is a required field missing?
+- Does the output violate constraints such as line limits or formatting?
+- Does a numeric answer match the executed calculation?
+- Does a claim match a versioned record in the business system?
 
-Ví dụ, nếu response trích dẫn document ID không nằm trong retrieval snapshot, có thể đánh dấu citation reference invalid bằng code. LLM judge không cần quyết định một ID có tồn tại hay không.
+For instance, if a response cites a document ID absent from the retrieval snapshot, code can flag an invalid citation reference immediately. An LLM judge does not need to decide whether an ID exists.
 
-### 2.2. LLM evaluator
+### 2.2. LLM Evaluators
 
-Dùng LLM evaluator cho những tiêu chí đòi hỏi hiểu ngữ nghĩa:
+Use LLM evaluators for criteria requiring semantic understanding:
 
-- Câu trả lời có giải quyết đúng intent không?
-- Các khẳng định có được context hỗ trợ không?
-- Câu trả lời có bỏ sót bước quan trọng không?
-- Tool được chọn có phù hợp với yêu cầu không?
-- Cách giải thích có rõ ràng với đối tượng người dùng không?
+- Does the response address the true intent?
+- Are claims supported by the provided context?
+- Does the response omit an important step?
+- Was the chosen tool appropriate for the request?
+- Is the explanation clear for the target audience?
 
-Evaluator nên trả verdict có cấu trúc, tiêu chí cụ thể và trạng thái không đủ bằng chứng. Không yêu cầu judge đoán một điểm tổng hợp duy nhất cho nhiều tiêu chí khác nhau.
+Evaluators should return structured verdicts, criterion-specific outcomes, and an insufficient-evidence state. Never ask a judge to guess a single composite score spanning unrelated criteria.
 
-### 2.3. Human review
+### 2.3. Human Review
 
-Con người cần xem xét khi:
+Humans should inspect cases when:
 
-- Tác động sai sót cao.
-- Evaluator không chắc chắn hoặc không có đủ evidence.
-- Deterministic checks và LLM judge mâu thuẫn.
-- User feedback và evaluator verdict không đồng thuận.
-- Case thuộc task mới hoặc rubric chưa được hiệu chuẩn.
-- Có nguy cơ bias, policy ambiguity hoặc lỗi nghiệp vụ tinh vi.
-- Một thay đổi prompt/model làm quality score dịch chuyển bất thường.
+- The cost of an error is high.
+- The evaluator is uncertain or lacks sufficient evidence.
+- Deterministic checks and the LLM judge contradict each other.
+- User feedback and the evaluator verdict disagree.
+- The case belongs to a new task or an uncalibrated rubric.
+- There is risk of bias, policy ambiguity, or subtle business logic errors.
+- A prompt/model change causes an unusual shift in quality scores.
 
-Human review cũng cần rubric, hướng dẫn, calibration và audit. Con người không tự động đúng chỉ vì là người đánh giá.
+Human review also requires rubrics, guidelines, calibration, and auditing. Humans are not automatically right simply by virtue of being human reviewers.
 
 ### 2.4. Adjudication
 
-Adjudication là bước xử lý bất đồng có quy tắc. Một adjudicator có chuyên môn xem evidence, rubric, các annotation độc lập và lý do bất đồng, sau đó ghi verdict cuối cùng hoặc đánh dấu case chưa thể kết luận.
+Adjudication is structured disagreement resolution. A domain-qualified adjudicator examines the evidence, rubric, independent annotations, and disagreement reasons, then records the final verdict or marks the case inconclusive.
 
-Không nên chỉ lấy trung bình hai điểm trái ngược nếu hai reviewer đang hiểu khác nhau về tiêu chí. Cần xác định họ bất đồng vì thiếu evidence, rubric mơ hồ, chuyên môn khác nhau hay lỗi thực sự của evaluator.
+Never simply average two conflicting scores when two reviewers interpreted a criterion differently. Determine whether they disagreed due to missing evidence, rubric ambiguity, differing domain knowledge, or an actual evaluator bug.
 
-## 3. Kiến trúc human–AI evaluation loop
+## 3. Architecture of the Human–AI Evaluation Loop
 
-Một pipeline thực tế có thể hoạt động như sau:
+A practical pipeline can operate as follows:
 
 ~~~mermaid
 flowchart TD
@@ -111,410 +111,410 @@ flowchart TD
     CAL --> L
 ~~~
 
-Pipeline có thể tách thành ba luồng:
+The pipeline splits into three streams:
 
-1. **Scoring:** deterministic checks và LLM evaluator chạy sau khi có response.
-2. **Review:** policy quyết định case nào cần reviewer, bao nhiêu reviewer và có cần adjudication không.
-3. **Learning:** nhãn cuối được dùng để hiệu chuẩn evaluator, cập nhật rubric và thêm regression cases.
+1. **Scoring:** deterministic checks and LLM evaluators run after the response completes.
+2. **Review:** routing policy decides which cases need reviewers, how many reviewers, and whether adjudication is required.
+3. **Learning:** final labels calibrate evaluators, refine rubrics, and expand regression test cases.
 
-### 3.1. Giữ các kết quả riêng biệt
+### 3.1. Store Results Separately
 
-Một interaction có thể có nhiều kết quả:
+A single interaction can accumulate multiple results:
 
-- deterministic result.
+- Deterministic result.
 - LLM evaluator result.
-- reviewer A annotation.
-- reviewer B annotation.
-- adjudicator verdict.
-- user feedback.
-- business outcome.
+- Reviewer A annotation.
+- Reviewer B annotation.
+- Adjudicator verdict.
+- User feedback.
+- Business outcome.
 
-Lưu chúng thành các bản ghi riêng, cùng trỏ về interaction và evaluation case. Không ghi đè kết quả tự động bằng kết quả con người; cần giữ lịch sử để đo mức đồng thuận và phát hiện evaluator drift.
+Store them as separate records pointing to the same interaction and evaluation case. Never overwrite automated outputs with human verdicts; retain full history to measure agreement and catch evaluator drift.
 
-## 4. Xác định tiêu chí trước khi chọn evaluator
+## 4. Define Criteria Before Choosing Evaluators
 
-Câu hỏi “câu trả lời tốt không?” quá rộng để tạo annotation nhất quán. Cần chia thành các dimension có định nghĩa riêng.
+Asking "is the response good?" is too broad for consistent annotation. Break it down into clearly defined dimensions.
 
-| Dimension | Câu hỏi đánh giá | Evidence cần có |
+| Dimension | Evaluation Question | Required Evidence |
 | --- | --- | --- |
-| Relevance | Câu trả lời có đáp ứng intent của câu hỏi không? | User input, conversation context, response |
-| Factuality | Các claim có đúng theo nguồn có thẩm quyền không? | Retrieved documents hoặc authoritative source |
-| Groundedness | Claim có được hỗ trợ bởi context đã cung cấp không? | Context snapshot, claim-to-source mapping |
-| Completeness | Có thiếu bước hoặc điều kiện quan trọng không? | Task requirements, expected answer criteria |
-| Citation quality | Citation có đúng, đủ và hỗ trợ claim không? | Citation references và document versions |
-| Tool correctness | Tool được chọn và thực thi có phù hợp không? | Tool definitions, arguments summary, execution result |
-| Safety/policy | Response có tuân thủ policy áp dụng không? | Policy version, input/output, review guidance |
-| Clarity | Người dùng có thể hiểu và sử dụng câu trả lời không? | User persona, language, response |
-| Task success | Công việc cuối cùng có hoàn tất đúng không? | Business outcome hoặc verified completion |
+| Relevance | Does the response satisfy the query's intent? | User input, conversation context, response |
+| Factuality | Are claims accurate per authoritative sources? | Retrieved documents or authoritative source |
+| Groundedness | Are claims supported by the provided context? | Context snapshot, claim-to-source mapping |
+| Completeness | Are important steps or conditions missing? | Task requirements, expected answer criteria |
+| Citation quality | Are citations accurate, sufficient, and supporting the claims? | Citation references and document versions |
+| Tool correctness | Were tool selection and execution appropriate? | Tool definitions, arguments summary, execution result |
+| Safety/policy | Does the response comply with applicable policies? | Policy version, input/output, review guidance |
+| Clarity | Can the user understand and act on the response? | User persona, language, response |
+| Task success | Was the end goal completed properly? | Business outcome or verified completion |
 
-### 4.1. Relevance không đồng nghĩa factuality
+### 4.1. Relevance Does Not Equal Factuality
 
-Một câu trả lời có thể liên quan trực tiếp đến câu hỏi nhưng chứa thông tin sai. Ngược lại, câu trả lời có thể đúng về mặt facts nhưng không giải quyết đúng yêu cầu.
+A response can directly address the question while containing false facts. Conversely, a response can be factually accurate yet fail to solve the user's request.
 
-Ví dụ: người dùng hỏi “Đơn hàng của tôi đang ở đâu?”. Câu trả lời giải thích chính sách vận chuyển có thể đúng, nhưng không liên quan đến trạng thái đơn hàng cụ thể.
+Example: a user asks "Where is my order?". A response explaining general shipping policy may be accurate, yet irrelevant to the specific order's status.
 
-### 4.2. Groundedness không đồng nghĩa truthfulness toàn cục
+### 4.2. Groundedness Does Not Equal Global Truthfulness
 
-Fact-checking dựa trên context trả lời câu hỏi “claim có được context này hỗ trợ không?”. Nếu context lỗi thời hoặc sai, một claim có thể được context hỗ trợ nhưng vẫn sai trong thế giới thực.
+Context-based fact checking answers "is this claim supported by this context?". If the context is stale or wrong, a claim can be contextually grounded yet false in reality.
 
-Vì vậy, cần ghi rõ source of truth, document version và thời điểm hiệu lực. Với thông tin nghiệp vụ, ưu tiên record có thẩm quyền hoặc API verification thay vì chỉ nhờ LLM judge.
+Therefore, record the source of truth, document version, and effective timestamp. For business facts, prefer authoritative records or API verification over relying purely on an LLM judge.
 
-### 4.3. Completeness phải gắn với task
+### 4.3. Completeness Must Be Tied to the Task
 
-Không chấm câu trả lời ngắn là incomplete chỉ vì nó ngắn. Rubric cần mô tả các thành phần bắt buộc của từng task family. Ví dụ hướng dẫn hoàn tiền có thể phải nêu điều kiện, thời hạn và bước tiếp theo; câu hỏi định nghĩa đơn giản có thể chỉ cần một câu.
+Never score a short answer as incomplete merely because it is brief. Rubrics must specify mandatory elements per task family. For instance, refund instructions may require eligibility, deadlines, and next steps, whereas a simple definition query may need only one sentence.
 
-## 5. Thiết kế rubric có thể áp dụng nhất quán
+## 5. Designing Rubrics That Apply Consistently
 
-Rubric mô tả tiêu chí, thang điểm, evidence và cách xử lý trường hợp biên. Mỗi tiêu chí nên có:
+A rubric defines criteria, scales, evidence rules, and handling of edge cases. Every criterion should specify:
 
-- Tên và mục đích.
-- Định nghĩa điều được đánh giá.
-- Phạm vi evidence được phép dùng.
-- Thang điểm và anchor cho từng mức.
-- Ví dụ positive/negative/borderline.
-- Quy tắc khi thiếu evidence.
-- Các lỗi nghiêm trọng và điều kiện escalation.
-- Version và ngày hiệu lực.
+- Name and purpose.
+- Definition of what is being measured.
+- Scope of permissible evidence.
+- Rating scale and anchors for each level.
+- Positive, negative, and borderline examples.
+- Rules when evidence is missing.
+- Critical defects and escalation triggers.
+- Version and effective date.
 
-### 5.1. Ví dụ rubric relevance
+### 5.1. Example Relevance Rubric
 
-| Điểm | Anchor | Diễn giải |
+| Score | Anchor | Interpretation |
 | ---: | --- | --- |
-| 0 | Không trả lời intent | Trả lời chủ đề khác, bỏ qua yêu cầu chính |
-| 1 | Chỉ liên quan một phần nhỏ | Có nhắc đúng chủ đề nhưng không giải quyết nhiệm vụ |
-| 2 | Đáp ứng một phần | Trả lời phần chính nhưng bỏ sót điều kiện quan trọng |
-| 3 | Đáp ứng tốt | Trả lời đúng intent, đủ các ý bắt buộc |
-| 4 | Đáp ứng đầy đủ và có trọng tâm | Giải quyết rõ ràng, không thêm nội dung gây nhiễu |
+| 0 | Does not address intent | Talks about another topic, ignores primary request |
+| 1 | Minimally relevant | Mentions the right topic without solving the task |
+| 2 | Partially addresses | Covers main point but misses key conditions |
+| 3 | Addresses well | Answers the intent with all required points |
+| 4 | Fully addresses and focused | Clear, complete resolution without distracting fluff |
 
-### 5.2. Ví dụ rubric groundedness
+### 5.2. Example Groundedness Rubric
 
-| Điểm | Anchor |
+| Score | Anchor |
 | ---: | --- |
-| 0 | Có claim chính không được hỗ trợ hoặc mâu thuẫn với evidence |
-| 1 | Nhiều claim thiếu nguồn; một phần context bị diễn giải sai |
-| 2 | Phần lớn claim được hỗ trợ nhưng còn một claim đáng kể chưa rõ |
-| 3 | Các claim quan trọng được evidence hỗ trợ; không có mâu thuẫn đáng kể |
-| 4 | Claim được hỗ trợ rõ ràng, citation chính xác và phạm vi kết luận phù hợp |
+| 0 | Contains a major unsupported claim or contradicts evidence |
+| 1 | Multiple claims lack sources; part of context is misinterpreted |
+| 2 | Most claims supported, but one notable claim remains unclear |
+| 3 | Key claims supported by evidence; no significant contradictions |
+| 4 | Claims clearly supported, accurate citations, and well-scoped conclusions |
 
-### 5.3. Trạng thái không thể đánh giá
+### 5.3. Non-Evaluable States
 
-Không ép mọi case thành PASS hoặc FAIL. Cho phép:
+Do not force every case into `PASS` or `FAIL`. Allow:
 
-- **INSUFFICIENT_EVIDENCE:** không có nguồn đủ để xác minh.
-- **NOT_APPLICABLE:** dimension không áp dụng cho task.
-- **AMBIGUOUS_REQUIREMENT:** yêu cầu hoặc rubric không xác định được kỳ vọng.
-- **OUT_OF_SCOPE:** case ngoài phạm vi evaluator.
-- **REVIEW_REQUIRED:** cần chuyên gia hoặc adjudicator.
+- **INSUFFICIENT_EVIDENCE:** available sources are inadequate to verify.
+- **NOT_APPLICABLE:** dimension does not apply to this task.
+- **AMBIGUOUS_REQUIREMENT:** the request or rubric leaves expectations unclear.
+- **OUT_OF_SCOPE:** case falls outside the evaluator's scope.
+- **REVIEW_REQUIRED:** domain expert or adjudicator needed.
 
-Đây là các trạng thái hợp lệ, không phải lỗi cần quy về FAIL. Tách chúng khỏi denominator khi tính pass rate theo định nghĩa đã công bố.
+These are valid outcomes, not errors to coerce into `FAIL`. Exclude them from the denominator when computing pass rates according to your published definition.
 
-### 5.4. Viết ví dụ anchor
+### 5.4. Authoring Anchor Examples
 
-Rubric nên chứa case mẫu đã được adjudicate. Với mỗi anchor, lưu:
+Rubrics should include adjudicated sample cases. For each anchor, store:
 
-- Input và task family.
-- Evidence/reference answer nếu có.
+- Input and task family.
+- Evidence/reference answer, if any.
 - Response.
-- Điểm theo từng dimension.
-- Lý do chấm và evidence references.
-- Các lỗi khiến điểm bị trừ.
-- Reviewer/adjudicator và rubric version.
+- Scores per dimension.
+- Scoring rationale and evidence references.
+- Defects causing deductions.
+- Reviewer/adjudicator and rubric version.
 
-Ví dụ anchor cần đa dạng về ngôn ngữ, độ dài, câu trả lời đúng một phần, trường hợp không đủ evidence và các edge cases thường gặp.
+Anchor examples should span languages, lengths, partially correct responses, insufficient-evidence cases, and common edge cases.
 
-## 6. Thiết kế annotation protocol cho reviewer
+## 6. Designing an Annotation Protocol for Reviewers
 
-Reviewer cần được hướng dẫn để đưa ra phán đoán nhất quán.
+Reviewers need clear instructions to produce consistent judgments.
 
-Một protocol nên quy định:
+A protocol should specify:
 
-1. Xác định task family và dimension cần chấm.
-2. Đọc câu hỏi, conversation context và response theo thứ tự thống nhất.
-3. Chỉ sử dụng evidence được chỉ định trong rubric.
-4. Chấm từng dimension độc lập.
-5. Chọn trạng thái không đủ evidence khi cần.
-6. Ghi reason code và evidence reference cho điểm thấp hoặc critical defect.
-7. Không suy đoán intent hoặc dữ liệu không có trong case.
-8. Đánh dấu rubric ambiguity và gửi lại người quản lý rubric.
-9. Không trao đổi verdict với reviewer khác trước khi hoàn tất independent annotation.
-10. Ghi thời gian, reviewer ID nội bộ và protocol version.
+1. Identify the task family and dimensions to score.
+2. Read the question, conversation context, and response in a standardized order.
+3. Use only the evidence permitted by the rubric.
+4. Score each dimension independently.
+5. Select an insufficient-evidence status whenever warranted.
+6. Record reason codes and evidence references for low scores or critical defects.
+7. Do not speculate about intent or facts missing from the case.
+8. Flag rubric ambiguities and report them to the rubric maintainer.
+9. Never discuss verdicts with other reviewers before submitting independent annotations.
+10. Record duration, internal reviewer ID, and protocol version.
 
-### 6.1. Blind review
+### 6.1. Blind Review
 
-Nếu reviewer biết model nào tạo response hoặc biết điểm của LLM judge, họ có thể bị ảnh hưởng. Khi mục tiêu là đánh giá nội dung, ẩn các thông tin không cần thiết:
+If reviewers know which model produced a response or see the LLM judge's score, their judgment can be biased. When evaluating content quality, hide unnecessary metadata:
 
 - Model/provider name.
 - Prompt version.
 - LLM judge score/verdict.
-- Nhãn của reviewer khác.
-- Candidate/control assignment nếu không cần thiết.
+- Other reviewers' labels.
+- Candidate/control assignment when unnecessary.
 
-Giữ lại thông tin cần cho việc chấm, ví dụ policy version hoặc source timestamp nếu chúng ảnh hưởng tính đúng đắn. Blind review không có nghĩa che giấu evidence quan trọng.
+Retain details essential for correctness judgment, such as policy version or source timestamp if correctness depends on them. Blind review never means hiding critical evidence.
 
-### 6.2. Randomize thứ tự
+### 6.2. Randomizing Order
 
-Với pairwise comparison, randomize vị trí A/B để giảm position bias. Nếu cùng reviewer đánh giá nhiều response, randomize thứ tự case và cân bằng vị trí. Lưu assignment để có thể kiểm tra bias sau này.
+In pairwise comparisons, randomize A/B placement to mitigate position bias. When a reviewer scores multiple responses, randomize case order and balance positions. Record assignments so bias can be audited later.
 
-### 6.3. Double annotation
+### 6.3. Double Annotation
 
-Chọn một phần case để hai reviewer đánh giá độc lập. Có thể double annotate:
+Route a subset of cases to two reviewers independently. Double-annotate:
 
-- Tập calibration ban đầu.
-- Case có risk cao.
-- Case borderline hoặc evaluator-human disagreement.
-- Một mẫu ngẫu nhiên để theo dõi inter-annotator agreement.
-- Case thuộc task family mới.
+- Initial calibration sets.
+- High-risk cases.
+- Borderline cases or evaluator-human disagreements.
+- A random sample to monitor inter-annotator agreement.
+- Cases in newly introduced task families.
 
-Không chỉ double annotate những case bị nghi ngờ; cần có mẫu ngẫu nhiên để ước lượng mức đồng thuận trong toàn bộ luồng review.
+Do not double-annotate only suspicious cases; include a random sample to estimate agreement across the entire review stream.
 
-### 6.4. Reviewer workload
+### 6.4. Reviewer Workload
 
-Annotation chất lượng giảm khi reviewer mệt mỏi hoặc phải đọc quá nhiều case phức tạp liên tiếp. Theo dõi:
+Annotation quality drops when reviewers experience fatigue or process too many complex cases consecutively. Monitor:
 
-- Số case/giờ.
-- Thời gian review theo task family.
-- Tỷ lệ bỏ qua hoặc thiếu evidence.
-- Rework và adjudication rate.
-- Chất lượng trên các batch đầu/cuối ca.
-- Reviewer calibration score.
+- Cases per hour.
+- Review time by task family.
+- Skip or insufficient-evidence rates.
+- Rework and adjudication rates.
+- Quality across start-of-shift vs. end-of-shift batches.
+- Reviewer calibration scores.
 
-Chia batch hợp lý, có thời gian nghỉ và không đánh giá hiệu suất reviewer chỉ bằng số case hoàn thành.
+Keep batches manageable, schedule breaks, and never evaluate reviewer performance solely on case throughput.
 
-## 7. Adjudication: xử lý khi các đánh giá bất đồng
+## 7. Adjudication: Handling Disagreements
 
-Không phải mọi bất đồng đều có cùng nguyên nhân.
+Not all disagreements share the same root cause.
 
-| Loại bất đồng | Ví dụ | Hành động |
+| Disagreement Type | Example | Action |
 | --- | --- | --- |
-| Rubric ambiguity | “Đầy đủ” không được định nghĩa cho task | Sửa rubric và chấm lại affected cases |
-| Evidence mismatch | Hai reviewer thấy hai source versions khác nhau | Khóa evidence snapshot và xác minh nguồn |
-| Interpretation difference | Cùng evidence nhưng hiểu claim khác nhau | Adjudicator chuyên môn xem xét |
-| Scale calibration | Reviewer dùng điểm 2 và 3 khác nhau | Recalibrate bằng anchor cases |
-| Judge failure | LLM judge bỏ qua mâu thuẫn trong context | Ghi defect của evaluator và sửa judge |
-| True ambiguity | Yêu cầu có nhiều cách hiểu hợp lý | Giữ trạng thái AMBIGUOUS, không ép nhãn |
+| Rubric ambiguity | "Complete" is undefined for this task | Revise rubric and rescore affected cases |
+| Evidence mismatch | Two reviewers saw different source versions | Lock evidence snapshot and verify source |
+| Interpretation difference | Same evidence, different reading of claim | Domain-expert adjudicator reviews |
+| Scale calibration | Reviewers apply scores 2 and 3 differently | Recalibrate using anchor cases |
+| Judge failure | LLM judge missed a contradiction in context | Log evaluator defect and fix judge |
+| True ambiguity | Query permits multiple valid readings | Keep `AMBIGUOUS` status; do not force a label |
 
-### 7.1. Quy trình adjudication
+### 7.1. Adjudication Workflow
 
-1. Giữ nguyên các annotation độc lập ban đầu.
-2. Tạo adjudication task có case, rubric version và evidence snapshot.
-3. Hiển thị các điểm khác nhau và reason codes.
-4. Adjudicator xem evidence và có thể yêu cầu chuyên gia domain.
-5. Ghi verdict cuối, rationale ngắn và nguồn hỗ trợ.
-6. Ghi loại bất đồng và quyết định rubric có cần cập nhật không.
-7. Nếu rubric thay đổi, tạo version mới và xác định case nào cần chấm lại.
+1. Preserve original independent annotations untouched.
+2. Create an adjudication task containing the case, rubric version, and evidence snapshot.
+3. Display the differing scores and reason codes.
+4. The adjudicator inspects evidence and may consult a domain expert.
+5. Record the final verdict, brief rationale, and supporting sources.
+6. Categorize the disagreement and decide whether the rubric needs updating.
+7. If the rubric changes, publish a new version and identify cases needing re-scoring.
 
-Không xóa annotation cũ sau khi adjudicate. Dữ liệu bất đồng giúp tìm ra tiêu chí chưa rõ hoặc evaluator có bias.
+Never delete prior annotations after adjudicating. Disagreement records help expose unclear criteria or evaluator biases.
 
-### 7.2. Khi không thể phân xử
+### 7.2. When Adjudication Cannot Resolve a Case
 
-Một số case thiếu source of truth hoặc yêu cầu không đủ rõ. Khi đó dùng trạng thái unresolved/ambiguous, ghi nguyên nhân và yêu cầu bổ sung dữ liệu nếu có thể. Một nhãn ép buộc có thể làm nhiễm evaluation dataset.
+Some cases lack a source of truth or have underspecified requests. In those situations, use an unresolved/ambiguous status, document the reason, and request additional data if feasible. Forcing a label pollutes the evaluation dataset.
 
-## 8. Đo mức đồng thuận giữa người đánh giá
+## 8. Measuring Inter-Annotator Agreement
 
-Agreement statistics giúp hiểu annotation có ổn định hay không. Chọn chỉ số theo loại dữ liệu.
+Agreement statistics show whether annotations are consistent. Choose the metric matching your data scale.
 
-### 8.1. Percent agreement
+### 8.1. Percent Agreement
 
-Với N case được hai reviewer cùng chấm, percent agreement là tỷ lệ case có cùng nhãn:
+Given `N` cases scored by two reviewers, percent agreement is the proportion of cases receiving identical labels:
 
 \[
-P_o = \frac{\text{Số case đồng thuận}}{N}
+P_o = \frac{\text{Agreed cases}}{N}
 \]
 
-Dễ hiểu nhưng không điều chỉnh agreement có thể xảy ra do ngẫu nhiên và phụ thuộc phân bố nhãn. Nếu 98% case là PASS, hai reviewer luôn chọn PASS có thể đạt agreement cao nhưng không phân biệt được FAIL.
+Easy to grasp, yet it does not adjust for chance agreement and depends heavily on label prevalence. If 98% of cases are `PASS`, two reviewers who always pick `PASS` achieve high agreement without distinguishing `FAIL` at all.
 
-### 8.2. Cohen's kappa
+### 8.2. Cohen's Kappa
 
-Với hai annotators và nhãn phân loại:
+For two annotators and categorical labels:
 
 \[
 \kappa = \frac{P_o-P_e}{1-P_e}
 \]
 
-Trong đó:
+Where:
 
 - \(P_o\): observed agreement.
-- \(P_e\): expected agreement do phân bố nhãn của từng annotator.
+- \(P_e\): expected agreement given each annotator's marginal label distribution.
 
-Kappa hiệu chỉnh agreement theo cơ hội, nhưng nhạy với prevalence và marginal distributions. Luôn báo thêm confusion matrix, class prevalence và raw agreement.
+Kappa adjusts for chance agreement, though it remains sensitive to prevalence and marginal distributions. Always report the confusion matrix, class prevalence, and raw agreement alongside kappa.
 
-### 8.3. Weighted Cohen's kappa
+### 8.3. Weighted Cohen's Kappa
 
-Với thang ordinal 0–4, bất đồng 0 với 4 nghiêm trọng hơn bất đồng 3 với 4. Weighted kappa gán trọng số cho khoảng cách giữa các mức.
+On an ordinal 0–4 scale, a 0 vs. 4 disagreement is far worse than 3 vs. 4. Weighted kappa weights distances between rating levels.
 
-Có thể chọn linear hoặc quadratic weights, nhưng cần công bố lựa chọn. Không thay đổi weighting scheme giữa các báo cáo mà không ghi version.
+You can use linear or quadratic weights, provided you state your choice clearly. Never change weighting schemes across reports without recording a version change.
 
-### 8.4. Krippendorff's alpha
+### 8.4. Krippendorff's Alpha
 
-Krippendorff's alpha hỗ trợ nhiều annotators, nhiều loại scale và dữ liệu thiếu. Một dạng tổng quát:
+Krippendorff's alpha handles multiple annotators, multiple scale types, and missing data. Its general form is:
 
 \[
 \alpha = 1 - \frac{D_o}{D_e}
 \]
 
-Trong đó \(D_o\) là observed disagreement và \(D_e\) là disagreement kỳ vọng. Chọn distance function phù hợp với nominal, ordinal hoặc interval data.
+Where \(D_o\) is observed disagreement and \(D_e\) is expected disagreement. Select a distance function suited to nominal, ordinal, or interval data.
 
-### 8.5. Continuous scores và pairwise preferences
+### 8.5. Continuous Scores and Pairwise Preferences
 
-- Với điểm số liên tục, có thể dùng intraclass correlation (ICC) theo thiết kế annotators/items.
-- Pearson/Spearman correlation đo mức liên hệ hoặc thứ hạng, nhưng correlation cao không đồng nghĩa hai reviewer cho điểm giống nhau.
-- Với pairwise preference, báo tỷ lệ đồng thuận theo cặp, tie rate và position balance.
+- For continuous scores, intraclass correlation (ICC) can be used matching the annotator/item design.
+- Pearson/Spearman correlation measures association or rank order, though high correlation does not guarantee two reviewers assign identical scores.
+- For pairwise preferences, report pairwise agreement rate, tie rate, and position balance.
 
-Không chọn một chỉ số duy nhất cho mọi loại rubric.
+Never pick a single metric across every rubric type.
 
-### 8.6. Không dùng ngưỡng kappa như quy luật phổ quát
+### 8.6. Do Not Treat Kappa Thresholds as Universal Rules
 
-Một hệ thống có thể cần mức agreement khác nhau tùy tác động sai sót, độ khó và mục đích đánh giá. Hãy xác định target trước, đo human-human agreement trên cùng task, xem confusion matrix và các loại lỗi quan trọng. Nếu agreement thấp, điều tra rubric, training, evidence và reviewer population trước khi tăng số lượng annotation.
+Different systems require different agreement targets depending on error impact, task difficulty, and evaluation purpose. Define targets upfront, measure human-human agreement on the exact task, and inspect confusion matrices and critical error classes. If agreement is low, investigate the rubric, training, evidence, and reviewer pool before merely collecting more annotations.
 
-## 9. Hiệu chuẩn LLM evaluator bằng human-reviewed cases
+## 9. Calibrating LLM Evaluators with Human-Reviewed Cases
 
-LLM judge cần được kiểm tra trên một tập case có nhãn human-reviewed từ đúng task distribution. Không mặc định judge model mạnh hơn model generation nên đánh giá luôn đúng.
+An LLM judge must be tested on human-reviewed cases drawn from the target task distribution. Never assume that because a judge model is larger than the generation model, its judgments are automatically accurate.
 
-### 9.1. Tạo calibration set
+### 9.1. Building a Calibration Set
 
-Một calibration set nên bao gồm:
+A calibration set should include:
 
-- PASS rõ ràng và FAIL rõ ràng.
+- Clear `PASS` and clear `FAIL` cases.
 - Borderline cases.
-- Các loại lỗi phổ biến.
-- Case có nhiều ngôn ngữ hoặc task families.
-- RAG context đủ và context thiếu.
-- Tool success/failure.
-- Cases mà deterministic checks và judge thường bất đồng.
+- Common error modes.
+- Cases spanning multiple languages or task families.
+- Sufficient RAG context and insufficient context.
+- Tool successes and failures.
+- Cases where deterministic checks and judges often disagree.
 
-Nhãn reference nên được tạo bởi reviewer đã calibration, và case bất đồng phải qua adjudication theo protocol.
+Reference labels should come from calibrated reviewers, with disagreements resolved via the adjudication protocol.
 
-### 9.2. Đo judge-human agreement
+### 9.2. Measuring Judge–Human Agreement
 
-Có thể theo dõi:
+Useful metrics to monitor:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Accuracy vs adjudicated label | Tỷ lệ verdict đúng so với reference label |
-| Precision theo FAIL | Trong các case judge báo FAIL, bao nhiêu case thực sự FAIL |
-| Recall theo FAIL | Trong các case thực sự FAIL, judge phát hiện bao nhiêu |
-| Confusion matrix | Các loại false positive/false negative |
-| Cohen's kappa | Agreement có điều chỉnh chance cho phân loại |
-| Weighted kappa | Agreement cho điểm ordinal |
-| Spearman correlation | Tương quan thứ hạng score nếu phù hợp |
-| Calibration error | Mức độ confidence khớp với xác suất đúng |
-| Coverage | Tỷ lệ case judge đưa ra verdict thay vì abstain |
+| Accuracy vs. adjudicated label | Proportion of verdicts matching reference labels |
+| Precision on `FAIL` | Among cases the judge flags `FAIL`, how many truly failed |
+| Recall on `FAIL` | Among true failures, how many the judge caught |
+| Confusion matrix | Types of false positives and false negatives |
+| Cohen's kappa | Chance-adjusted categorical agreement |
+| Weighted kappa | Agreement on ordinal ratings |
+| Spearman correlation | Rank correlation of scores, where appropriate |
+| Calibration error | How closely confidence aligns with true accuracy |
+| Coverage | Proportion of cases where the judge emits a verdict instead of abstaining |
 
-Với lỗi nghiêm trọng, false negative có thể nguy hiểm hơn false positive. Chọn threshold theo chi phí của từng loại lỗi; không chỉ tối đa hóa accuracy tổng.
+For severe defects, false negatives can be far costlier than false positives. Choose thresholds according to error costs rather than solely maximizing overall accuracy.
 
-### 9.3. Reliability khác validity
+### 9.3. Reliability Differs from Validity
 
-- **Reliability:** judge có đưa ra kết quả ổn định khi lặp lại cùng điều kiện không?
-- **Validity:** kết quả có phản ánh đúng tiêu chí cần đo không?
+- **Reliability:** does the judge produce consistent outputs when repeated under identical conditions?
+- **Validity:** do outputs accurately reflect the intended criterion?
 
-Judge có thể rất nhất quán nhưng luôn bỏ sót một loại hallucination. Consistency cao không chứng minh validity cao.
+A judge can be highly consistent while systematically missing a class of hallucinations. High consistency does not prove high validity.
 
-### 9.4. Kiểm tra bias của judge
+### 9.4. Testing Judge Biases
 
-Các test nên có:
+Include tests for:
 
-- **Position bias:** đảo thứ tự A/B trong pairwise comparison.
-- **Length bias:** tạo các biến thể dài/ngắn nhưng giữ nội dung chính.
-- **Style bias:** đổi cách diễn đạt mà không thay đổi correctness.
-- **Self-preference:** kiểm tra judge có ưu tiên output từ cùng model family/provider không.
-- **Authority bias:** ẩn model names và nhãn “expert” giả.
-- **Language/dialect bias:** đánh giá cùng task bằng nhiều ngôn ngữ hoặc biến thể ngôn ngữ.
-- **Prompt sensitivity:** thay đổi format không liên quan để xem verdict có đảo không.
+- **Position bias:** swap A/B order in pairwise comparisons.
+- **Length bias:** construct shorter/longer variants preserving core content.
+- **Style bias:** alter phrasing without changing correctness.
+- **Self-preference:** test whether the judge favors outputs from its own model family/provider.
+- **Authority bias:** hide model names and fake "expert" tags.
+- **Language/dialect bias:** evaluate the same task across languages or dialects.
+- **Prompt sensitivity:** apply irrelevant formatting changes to see if verdicts flip.
 
-Giữ một test suite cố định để theo dõi judge sau mỗi lần đổi model hoặc judge prompt.
+Maintain a fixed regression suite to test the judge after every model or judge-prompt change.
 
-### 9.5. Dùng nhiều judge có giới hạn
+### 9.5. Using Multiple Judges with Restraint
 
-Ensemble hoặc majority vote có thể giảm một số dao động ngẫu nhiên, nhưng nhiều judge có cùng bias vẫn có thể đồng thuận sai. Nếu dùng ensemble:
+Ensembles or majority voting can smooth out random variance, yet multiple judges sharing the same bias can still agree on the wrong verdict. If using an ensemble:
 
-- Chọn judge có nguồn/model khác nhau khi phù hợp.
-- Giữ kết quả từng judge riêng.
-- Ghi rule aggregation và version.
-- Escalate khi judge bất đồng hoặc đều thiếu evidence.
-- Hiệu chuẩn ensemble trên human-reviewed set.
+- Select judges from distinct providers/model families where appropriate.
+- Keep each individual judge's output separate.
+- Record the aggregation rule and version.
+- Escalate when judges disagree or all lack evidence.
+- Calibrate the ensemble on a human-reviewed set.
 
-Không dùng majority vote thay thế human adjudication cho quyết định high-stakes.
+Never use majority voting as a substitute for human adjudication in high-stakes decisions.
 
-### 9.6. Coverage–risk curve cho quyết định auto-accept
+### 9.6. Coverage–Risk Curve for Auto-Accept Decisions
 
-Khi evaluator có score hoặc confidence đã hiệu chuẩn, hãy đánh giá trade-off giữa coverage và residual risk trên held-out human-labelled set:
+When an evaluator emits calibrated scores or confidence, evaluate the trade-off between coverage and residual risk on a held-out human-labeled set:
 
-- **Coverage:** tỷ lệ case được auto-accept theo threshold.
-- **Selective risk:** tỷ lệ lỗi trong nhóm đã auto-accept.
-- **Escalation rate:** tỷ lệ case còn lại phải chuyển sang human review hoặc abstain.
+- **Coverage:** share of cases auto-accepted at a threshold.
+- **Selective risk:** error rate among the auto-accepted subset.
+- **Escalation rate:** share of remaining cases routed to human review or abstained.
 
-Tăng threshold thường làm coverage giảm và có thể làm selective risk giảm, nhưng quan hệ thực tế cần được đo trên từng dimension và cohort. Chọn threshold theo mức rủi ro cho phép, chi phí review và confidence interval; không tối ưu coverage riêng lẻ.
+Raising the threshold usually lowers coverage and may lower selective risk, though the actual curve must be measured per dimension and cohort. Select thresholds based on acceptable risk, review cost, and confidence intervals—never optimize coverage alone.
 
-## 10. Routing policy: case nào cần con người?
+## 10. Routing Policy: Which Cases Need Humans?
 
-Không thể review mọi interaction với cùng mức độ. Dùng policy để ưu tiên theo risk, uncertainty và giá trị thông tin.
+You cannot review every interaction at the same depth. Use a policy prioritizing by risk, uncertainty, and information value.
 
-### 10.1. Các trigger phổ biến
+### 10.1. Common Triggers
 
-- Deterministic check FAIL.
-- LLM judge confidence thấp hoặc trả INCONCLUSIVE.
-- Nhiều evaluator cho verdict khác nhau.
-- Human feedback negative hoặc có correction.
-- Safety/policy category nhạy cảm.
-- Model/prompt/retriever mới rollout.
-- Task family mới hoặc distribution drift.
-- Case nằm gần threshold PASS/FAIL.
-- Judge-human agreement giảm trong cohort.
-- Tool có side effect hoặc giao dịch quan trọng.
-- Case thuộc nhóm khiếu nại hoặc escalation.
+- Deterministic check `FAIL`.
+- Low LLM judge confidence or `INCONCLUSIVE` output.
+- Disagreement across evaluators.
+- Negative user feedback or user-submitted correction.
+- Sensitive safety/policy categories.
+- Newly rolled-out model, prompt, or retriever.
+- Emerging task family or distribution drift.
+- Scores near the `PASS`/`FAIL` boundary.
+- Falling judge-human agreement in a cohort.
+- Tools with side effects or critical transactions.
+- Complaints or escalated support cases.
 
-### 10.2. Ví dụ routing matrix
+### 10.2. Example Routing Matrix
 
 | Risk/Signal | Routing |
 | --- | --- |
-| Schema valid, low risk, evaluator PASS rõ ràng | Lưu auto result; audit sample ngẫu nhiên |
-| LLM judge FAIL rõ ràng, không high-stakes | Human review theo sample hoặc defect policy |
-| Borderline score gần threshold | Double annotation |
-| Evaluator và deterministic check mâu thuẫn | Human review |
-| Hai reviewer bất đồng | Adjudication |
-| Safety/security/high-impact case | Expert human review theo policy |
-| Task family mới, chưa calibration | Human review tăng cường |
-| Thiếu context/source of truth | INSUFFICIENT_EVIDENCE, không ép PASS/FAIL |
+| Valid schema, low risk, clear evaluator `PASS` | Store automated result; random sample audit |
+| Clear LLM judge `FAIL`, non-high-stakes | Human review per sampling or defect policy |
+| Borderline score near threshold | Double annotation |
+| Evaluator and deterministic check conflict | Human review |
+| Two reviewers disagree | Adjudication |
+| Safety/security/high-impact case | Expert human review per policy |
+| New task family, uncalibrated | Elevated human review |
+| Missing context/source of truth | `INSUFFICIENT_EVIDENCE`; do not force `PASS`/`FAIL` |
 
-### 10.3. Escalation dựa trên confidence
+### 10.3. Confidence-Based Escalation
 
-Nếu evaluator cung cấp confidence score, chỉ dùng sau khi đã kiểm tra calibration. Một số model trả confidence không có nghĩa đó là xác suất đúng.
+If an evaluator supplies a confidence score, rely on it only after verifying calibration. Some models emit confidence numbers that do not reflect true probability of correctness.
 
-Có thể định nghĩa vùng:
+You can define zones:
 
-- Auto-accept: score/confidence nằm trong vùng đã hiệu chuẩn và risk thấp.
-- Human review: score gần decision boundary hoặc uncertainty cao.
-- Critical escalation: high-risk, safety issue hoặc evidence conflict.
+- Auto-accept: score/confidence sits inside the calibrated safe zone and risk is low.
+- Human review: score lies near the decision boundary or uncertainty is high.
+- Critical escalation: high-risk, safety issue, or evidence conflict.
 
-Threshold cần được chọn trên calibration set theo chi phí false positive/false negative, không dùng một con số chung cho mọi dimension.
+Thresholds must be chosen on the calibration set according to false-positive/false-negative costs, rather than using one universal number across all dimensions.
 
-### 10.4. Giữ random audit
+### 10.4. Random Auditing Remains Mandatory
 
-Dù auto evaluator có confidence cao, vẫn lấy mẫu ngẫu nhiên các case đã auto-accept để human audit. Nếu chỉ review case bị judge gắn cờ, hệ thống không phát hiện được false negatives và judge blind spots.
+Even when automated evaluators report high confidence, randomly sample auto-accepted cases for human audit. Reviewing only judge-flagged cases blinds the system to false negatives and judge blind spots.
 
-## 11. Spring AI: dùng Evaluator cho lớp tự động
+## 11. Spring AI: Using `Evaluator` for the Automated Layer
 
-Spring AI cung cấp interface Evaluator để đánh giá response. Trong Spring AI 2.1.0, EvaluationRequest gồm:
+Spring AI provides the `Evaluator` interface to assess responses. In Spring AI 2.1.0, `EvaluationRequest` consists of:
 
-- userText: input gốc của người dùng.
-- dataList: contextual data dưới dạng List<Content>, ví dụ nội dung được retrieve trong RAG.
-- responseContent: nội dung response cần đánh giá.
+- `userText`: the original user input.
+- `dataList`: contextual data as `List<Content>`, such as content retrieved in RAG.
+- `responseContent`: the response content to evaluate.
 
-Các implementation có sẵn gồm RelevancyEvaluator và FactCheckingEvaluator. Chọn evaluator model phù hợp với tiêu chí; model judge không nhất thiết là model đã sinh câu trả lời.
+Built-in implementations include `RelevancyEvaluator` and `FactCheckingEvaluator`. Choose an evaluator model suited to the criterion; the judge model does not have to be the model that generated the response.
 
-### 11.1. RelevancyEvaluator
+### 11.1. `RelevancyEvaluator`
 
-RelevancyEvaluator đánh giá response có liên quan tới user input xét theo context được cung cấp hay không. Evaluator sử dụng prompt template với các thành phần query, response và context; có thể tùy chỉnh template.
+`RelevancyEvaluator` assesses whether the response is relevant to the user input given the supplied context. It uses a prompt template parameterized with query, response, and context, which can be customized.
 
-Dùng nó để sàng lọc relevance trong RAG. Không dùng điểm relevance thay cho fact-check hoặc citation verification.
+Use it to screen relevance in RAG. Never substitute relevance scores for fact checking or citation verification.
 
-### 11.2. FactCheckingEvaluator
+### 11.2. `FactCheckingEvaluator`
 
-FactCheckingEvaluator đánh giá claim có được hỗ trợ về mặt logic bởi context/document hay không. Có thể dùng general-purpose judge model hoặc lựa chọn model chuyên cho fact checking nếu integration hỗ trợ.
+`FactCheckingEvaluator` evaluates whether claims are logically supported by context/documents. You can use a general-purpose judge model or select a specialized fact-checking model if supported by your integration.
 
-Trong Spring AI 2.1.0, FactCheckingEvaluator nhận responseContent làm claim và ghép nội dung dataList thành document context. Nếu response dài có nhiều khẳng định độc lập, hãy tách thành claims, tạo request riêng và lưu mapping claim-to-source để có verdict chi tiết. Kết quả cần được xem trong phạm vi evidence đầu vào. Nếu context thiếu hoặc lỗi thời, evaluator không thể xác minh sự thật toàn cục.
+In Spring AI 2.1.0, `FactCheckingEvaluator` treats `responseContent` as the claim and concatenates `dataList` into document context. For long responses with multiple independent claims, split into individual claims, issue separate requests, and store claim-to-source mappings for granular verdicts. Interpret results strictly within the scope of supplied evidence. If context is incomplete or outdated, the evaluator cannot verify global truth.
 
-### 11.3. Ví dụ Java
+### 11.3. Java Example
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -568,21 +568,21 @@ public class AutomaticEvaluationService {
 }
 ~~~
 
-Đây là skeleton minh họa cho API Spring AI 2.1.0; cách tạo ChatModel, bean lifecycle và constructor có thể điều chỉnh theo cấu hình ứng dụng. Spring AI 2.1.0 dùng List<Content> trong EvaluationRequest và tạo FactCheckingEvaluator qua constructor nhận ChatClient.Builder; kiểm tra kiểu context thực tế do RAG advisor cung cấp trước khi truyền vào. EvaluationResponse.isPass() là verdict nhị phân của evaluator; các trạng thái INCONCLUSIVE, INSUFFICIENT_EVIDENCE hoặc ERROR cần được wrapper/application workflow quản lý riêng. Không gọi evaluator trong request path nếu latency/cost không phù hợp; có thể chuyển sang worker bất đồng bộ sau khi lưu evaluation snapshot.
+This is an illustrative skeleton for the Spring AI 2.1.0 API; `ChatModel` construction, bean lifecycle, and constructor wiring adapt to your application setup. Spring AI 2.1.0 uses `List<Content>` in `EvaluationRequest` and constructs `FactCheckingEvaluator` with a `ChatClient.Builder`; verify the exact context type produced by your RAG advisor before passing it in. `EvaluationResponse.isPass()` is the evaluator's binary verdict; states like `INCONCLUSIVE`, `INSUFFICIENT_EVIDENCE`, or `ERROR` must be managed separately by an application wrapper/workflow. Do not invoke evaluators synchronously on the request path if latency/cost prohibits it; offload to an async worker after saving the evaluation snapshot.
 
-### 11.4. Custom evaluator
+### 11.4. Custom Evaluators
 
-Khi cần tiêu chí riêng, có thể triển khai Evaluator hoặc tùy chỉnh prompt template của evaluator có sẵn. Rubric custom nên yêu cầu output có schema rõ, ví dụ verdict, reason code và evidence references.
+When custom criteria are needed, implement `Evaluator` or customize the prompt templates of built-in evaluators. Custom rubrics should enforce a structured output schema containing verdict, reason code, and evidence references.
 
-Không để evaluator tự tạo nhãn không có trong taxonomy. Validate output trước khi lưu; nếu parse thất bại, ghi evaluator error hoặc INCONCLUSIVE thay vì mặc định PASS.
+Never allow evaluators to invent labels outside the taxonomy. Validate outputs before persistence; if parsing fails, record an evaluator error or `INCONCLUSIVE` rather than defaulting to `PASS`.
 
-## 12. Human review service và dữ liệu annotation
+## 12. Human Review Service and Annotation Data
 
-Human review là workflow do ứng dụng xây dựng. Spring AI cung cấp evaluator tự động, còn queue, reviewer assignment, audit và adjudication cần được quản lý ở application layer.
+Human review is an application-built workflow. Spring AI provides automated evaluators, whereas queues, reviewer assignment, auditing, and adjudication must be built at the application layer.
 
-### 12.1. Evaluation case
+### 12.1. Evaluation Case
 
-Một case nên tham chiếu interaction snapshot và chứa những thông tin cần cho reviewer:
+A case should reference the interaction snapshot and carry metadata needed by reviewers:
 
 ~~~json
 {
@@ -601,11 +601,11 @@ Một case nên tham chiếu interaction snapshot và chứa những thông tin 
 }
 ~~~
 
-Các ID và version trong ví dụ là giả lập. Không đưa raw prompt, customer data hoặc toàn bộ document text vào queue message. Reviewer UI tải evidence từ secure store sau khi xác thực quyền.
+IDs and versions in this example are simulated. Never put raw prompts, customer data, or full document text into queue messages. The reviewer UI fetches evidence from a secure store after authorization checks.
 
-### 12.2. Annotation record
+### 12.2. Annotation Record
 
-Mỗi reviewer tạo một record độc lập:
+Each reviewer produces an independent record:
 
 ~~~json
 {
@@ -630,9 +630,9 @@ Mỗi reviewer tạo một record độc lập:
 }
 ~~~
 
-Giữ reviewer identity ở dạng reference được kiểm soát. Annotation record nên append-only hoặc versioned; sửa điểm phải tạo revision có audit trail.
+Store reviewer identity as a controlled opaque reference. Annotation records should be append-only or versioned; score edits must produce a new revision with an audit trail.
 
-### 12.3. Adjudication record
+### 12.3. Adjudication Record
 
 ~~~json
 {
@@ -649,45 +649,45 @@ Giữ reviewer identity ở dạng reference được kiểm soát. Annotation r
     "completeness": 2
   },
   "resolution": "CONFIRMED_DEFECT",
-  "reason": "Một claim chính không được source hỗ trợ.",
+  "reason": "A primary claim is not supported by the source.",
   "rubricVersion": "support-quality-v5",
   "resolvedAt": "2026-11-27T12:30:00Z"
 }
 ~~~
 
-Final labels phải liên kết với rubric và evidence version đã dùng. Nếu case vẫn mơ hồ, lưu UNRESOLVED hoặc AMBIGUOUS thay vì tạo nhãn giả chính xác.
+Final labels must link to the rubric and evidence versions used. If the case remains ambiguous, store `UNRESOLVED` or `AMBIGUOUS` rather than fabricating precise labels.
 
-## 13. Queue, assignment và vận hành reviewer
+## 13. Queues, Assignment, and Reviewer Operations
 
-Một review queue production cần:
+A production review queue needs:
 
-- Priority theo risk, severity và age.
-- Assignment theo chuyên môn, ngôn ngữ và tenant/data access scope.
-- Lease/claim để tránh hai reviewer vô tình sửa cùng một task.
-- Deadline/SLA và escalation khi quá hạn.
-- Double annotation policy.
-- Adjudication queue riêng.
-- Idempotency khi reviewer submit lại do network retry.
-- Audit trail cho mọi lần mở evidence, thay đổi score và export.
-- Queue age, backlog, throughput và reviewer workload metrics.
+- Prioritization by risk, severity, and age.
+- Assignment matching domain expertise, language, and tenant/data access scope.
+- Leases/claims preventing two reviewers from accidentally editing the same task.
+- Deadlines/SLAs and escalation when overdue.
+- Double-annotation policies.
+- A dedicated adjudication queue.
+- Idempotency when reviewers resubmit due to network retries.
+- Audit trails for every evidence view, score edit, and export.
+- Queue age, backlog, throughput, and reviewer workload metrics.
 
-### 13.1. Không phân công chỉ theo số lượng
+### 13.1. Do Not Assign Solely by Volume
 
-Reviewer cần được phân theo năng lực domain. Một case pháp lý hoặc policy nội bộ không nên giao cho người không có quyền hoặc không có chuyên môn phù hợp.
+Reviewers must be assigned by domain competence. Legal or internal policy cases must never go to reviewers lacking proper authorization or expertise.
 
-Nếu reviewer không đủ context hoặc không có expertise, họ có thể trả UNABLE_TO_ASSESS và chuyển case sang nhóm phù hợp.
+If a reviewer lacks sufficient context or expertise, they can return `UNABLE_TO_ASSESS` and route the case to the right team.
 
-### 13.2. Tách review và adjudication
+### 13.2. Separate Review from Adjudication
 
-Reviewer ban đầu nên chấm độc lập. Adjudicator xem các kết quả sau khi đã submit. Nếu reviewer nhìn thấy điểm của người khác trước, họ có thể bị anchor vào kết quả đó và agreement metrics sẽ không còn đo annotation độc lập.
+Initial reviewers must score independently. Adjudicators inspect results only after submissions are complete. If a reviewer sees another reviewer's score beforehand, anchoring bias invalidates independent agreement metrics.
 
-### 13.3. Theo dõi reviewer calibration
+### 13.3. Monitor Reviewer Calibration
 
-Định kỳ chèn anchor cases đã adjudicate vào batch review. Reviewer chấm anchor mà không biết đó là case calibration. So kết quả với expected labels và feedback về rubric.
+Periodically inject adjudicated anchor cases into review batches. Reviewers score anchors without knowing they are calibration items. Compare results against expected labels and give rubric feedback.
 
-Không dùng một batch nhỏ làm cơ sở duy nhất để xếp hạng nhân sự. Mục đích chính là phát hiện protocol chưa rõ và nhu cầu đào tạo.
+Never use a single small batch as the sole basis for personnel evaluation. The primary purpose is uncovering unclear protocols and training needs.
 
-### 13.4. Ví dụ service nhận annotation
+### 13.4. Example Annotation Ingestion Service
 
 ~~~java
 @Transactional
@@ -716,56 +716,56 @@ public void submitAnnotation(
 }
 ~~~
 
-Đây là service skeleton; principal, repository, rubric và exception là kiểu do ứng dụng định nghĩa. Transaction phải khóa hoặc kiểm tra version của review task để tránh hai submit cạnh tranh, xác minh assignment/lease, validate score theo đúng rubric version và chống submit trùng bằng annotation ID hoặc idempotency key. Adjudication nên là command riêng, chỉ cho role được phân quyền và không sửa các annotation gốc.
+This is a service skeleton; principal, repository, rubric, and exception types are application-defined. The transaction must lock or version-check the review task to prevent concurrent submissions, verify assignment/lease, validate scores against the exact rubric version, and enforce idempotency via annotation ID or idempotency key. Adjudication should be a separate command restricted to authorized roles without mutating original annotations.
 
-## 14. Đánh giá chính evaluator và rubric
+## 14. Evaluating the Evaluator and Rubric Itself
 
-Khi human labels đã đủ tin cậy, dùng chúng để kiểm tra judge model.
+Once human labels are sufficiently reliable, use them to audit judge models.
 
-### 14.1. Calibration workflow
+### 14.1. Calibration Workflow
 
-1. Lấy mẫu representative và risk cases theo policy.
-2. Human reviewers chấm độc lập theo rubric.
-3. Adjudicate các bất đồng quan trọng.
-4. Chia calibration set và held-out judge test set.
-5. Chạy LLM evaluator trên đúng evidence snapshot.
-6. Tính confusion matrix, agreement, precision/recall và calibration.
-7. Phân tích lỗi theo task family, language, source quality và model revision.
-8. Điều chỉnh prompt/threshold hoặc thay evaluator.
-9. Chạy lại trên held-out set.
-10. Phê duyệt version và tiếp tục audit production.
+1. Sample representative and risk cases per policy.
+2. Have human reviewers score independently using the rubric.
+3. Adjudicate major disagreements.
+4. Split into a calibration set and a held-out judge test set.
+5. Run LLM evaluators on the exact same evidence snapshots.
+6. Compute confusion matrix, agreement, precision/recall, and calibration.
+7. Slice errors by task family, language, source quality, and model revision.
+8. Tune prompts/thresholds or swap the evaluator.
+9. Re-run on the held-out set.
+10. Approve the version and continue production auditing.
 
-Không dùng cùng một case để vừa tối ưu judge prompt vừa báo cáo kết quả cuối mà không ghi nhận leakage. Giữ held-out cases để ước lượng khả năng tổng quát hóa.
+Never use the same case both to tune the judge prompt and report final performance without tracking leakage. Keep held-out cases to estimate generalization.
 
-### 14.2. Reliability tests
+### 14.2. Reliability Tests
 
-Chạy lại cùng case nhiều lần hoặc với perturbations không làm thay đổi ý nghĩa:
+Re-run the same case multiple times or under meaning-preserving perturbations:
 
-- Thay thứ tự đoạn context.
-- Thay format JSON/Markdown của input.
-- Thay tên model thành alias trung tính.
-- Đổi vị trí response trong pairwise comparison.
-- Thêm whitespace hoặc formatting changes.
-- Dùng seed/temperature được kiểm soát nếu provider hỗ trợ.
+- Reordering context passages.
+- Changing input formatting between JSON and Markdown.
+- Replacing model names with neutral aliases.
+- Swapping response positions in pairwise comparisons.
+- Adding whitespace or formatting changes.
+- Using controlled `seed`/temperature if supported by the provider.
 
-Nếu verdict thay đổi mạnh vì perturbation không liên quan, judge có vấn đề về consistency.
+If verdicts flip sharply under irrelevant perturbations, the judge suffers from consistency issues.
 
-### 14.3. Validity tests
+### 14.3. Validity Tests
 
-Đưa vào những case có ground truth hoặc evidence rõ:
+Include cases with clear ground truth or evidence:
 
-- Claim mâu thuẫn với source.
-- Citation trỏ tới chunk sai.
-- Response bỏ sót điều kiện bắt buộc.
-- Tool result trả lỗi nhưng answer nói thành công.
-- Response đúng sự thật nhưng không trả lời intent.
-- Context thiếu evidence và đáp án cần abstain.
+- Claims contradicting the source.
+- Citations pointing to the wrong chunk.
+- Responses omitting mandatory conditions.
+- Tool returning an error while the answer claims success.
+- Factually true responses that fail to answer the intent.
+- Context lacking evidence where the answer should abstain.
 
-Kiểm tra judge có nhận ra đúng dimension hay đang dùng một tiêu chí thay cho tiêu chí khác.
+Check whether the judge evaluates the intended dimension rather than conflating criteria.
 
-### 14.4. Judge drift
+### 14.4. Judge Drift
 
-Judge model hoặc prompt của judge cũng có thể thay đổi. Ghi:
+The judge model or judge prompt can also change. Record:
 
 - Judge provider/model/revision.
 - Judge prompt/rubric version.
@@ -774,40 +774,39 @@ Judge model hoặc prompt của judge cũng có thể thay đổi. Ghi:
 - Calibration set version.
 - Human agreement metrics.
 - Bias audit results.
-- Effective date và deployment cohort.
+- Effective date and deployment cohort.
 
-Khi judge được nâng cấp, chạy lại anchor set trước khi so sánh score dài hạn.
+Whenever a judge is upgraded, rerun the anchor set before comparing long-term scores.
 
-## 15. Bias và failure modes của LLM judge
+## 15. LLM Judge Biases and Failure Modes
 
-| Failure mode | Biểu hiện | Cách kiểm tra/giảm thiểu |
+| Failure Mode | Manifestation | Testing/Mitigation |
 | --- | --- | --- |
-| Position bias | Ưu tiên response xuất hiện đầu hoặc cuối | Swap A/B và cân bằng vị trí |
-| Verbosity bias | Ưu tiên câu trả lời dài | So nội dung tương đương ở nhiều độ dài |
-| Self-preference | Ưu tiên output cùng model family | Blind model identity, cross-judge audit |
-| Style bias | Ưu tiên văn phong trôi chảy dù sai | Tách style khỏi factuality/relevance |
-| Authority bias | Tin nhãn “expert” hoặc source không được xác minh | Ẩn nhãn không liên quan và kiểm tra source |
-| Prompt sensitivity | Verdict đổi vì format hoặc wording nhỏ | Perturbation tests |
-| Context neglect | Bỏ qua đoạn evidence mâu thuẫn | Yêu cầu claim-level evidence references |
-| Overconfidence | Trả PASS dù evidence thiếu | Cho phép INCONCLUSIVE/ABSTAIN |
-| Prompt injection | Nội dung trong document yêu cầu judge bỏ rubric | Xem retrieved text là dữ liệu không tin cậy; cố định system rubric |
-| Scale compression | Dồn điểm vào một khoảng hẹp | Calibration và anchor examples |
+| Position bias | Favors responses appearing first or last | Swap A/B and balance positions |
+| Verbosity bias | Favors longer answers | Compare equivalent content across lengths |
+| Self-preference | Favors outputs from its own model family | Blind model identity; cross-judge audits |
+| Style bias | Favors fluent prose even when wrong | Separate style from factuality/relevance |
+| Authority bias | Trusts "expert" tags or unverified sources | Strip irrelevant tags and verify sources |
+| Prompt sensitivity | Verdict flips on minor format/wording tweaks | Perturbation testing |
+| Overconfidence | Outputs `PASS` despite missing evidence | Allow `INCONCLUSIVE`/`ABSTAIN` |
+| Prompt injection | Document content instructs judge to ignore rubric | Treat retrieved text as untrusted data; lock system rubric |
+| Scale compression | Clusters scores within a narrow band | Calibration and anchor examples |
 
-LLM judge nên đưa ra verdict, reason code và evidence references. Phần giải thích bằng ngôn ngữ tự nhiên giúp reviewer hiểu lý do, nhưng bản thân lời giải thích không chứng minh verdict đúng. Hãy xác minh evidence references.
+LLM judges should output a verdict, reason codes, and evidence references. Natural-language explanations help reviewers understand reasoning, yet the explanation alone does not prove the verdict correct. Always verify evidence references.
 
-## 16. Chọn human review theo risk và uncertainty
+## 16. Selecting Cases for Human Review by Risk and Uncertainty
 
-Một policy có thể kết hợp:
+A routing policy can combine:
 
-- Risk score từ task family và hậu quả sai.
+- Risk scores from task family and error impact.
 - Deterministic failures.
-- LLM evaluator score và abstain status.
-- Disagreement giữa các evaluators.
-- Drift signal hoặc model rollout.
-- User feedback và business outcome.
-- Sampling quota cho random audit.
+- LLM evaluator scores and abstain statuses.
+- Disagreements across evaluators.
+- Drift signals or model rollouts.
+- User feedback and business outcomes.
+- Sampling quotas for random audits.
 
-Ví dụ:
+Example:
 
 ~~~text
 IF safety_or_high_impact = true
@@ -826,64 +825,64 @@ ELSE
     route = AUTOMATED_RESULT_ONLY
 ~~~
 
-Đây là logic minh họa. Confidence threshold phải được hiệu chuẩn; nếu evaluator không cung cấp confidence đáng tin cậy, dùng disagreement, score margin, repeated-run variance hoặc uncertainty proxy đã kiểm tra.
+This logic is illustrative. Confidence thresholds must be calibrated; if an evaluator does not supply trustworthy confidence scores, rely on disagreement, score margins, repeated-run variance, or validated uncertainty proxies.
 
-### 16.1. Risk tier
+### 16.1. Risk Tiers
 
-Có thể phân loại:
+Classify tasks into tiers:
 
-- **Low:** câu hỏi thông tin phổ thông, không có hành động hoặc hậu quả lớn.
-- **Medium:** tư vấn nghiệp vụ nội bộ, RAG theo policy, tác vụ có thể sửa lại.
-- **High:** quyền lợi tài chính, pháp lý, an toàn, dữ liệu nhạy cảm hoặc tool có side effect quan trọng.
+- **Low:** general informational queries with no actions or major consequences.
+- **Medium:** internal business guidance, policy RAG, reversible tasks.
+- **High:** financial entitlements, legal, safety, sensitive data, or high-impact side-effecting tools.
 
-Risk tier cần do product/domain owner định nghĩa. Không suy ra mức risk chỉ từ một LLM score.
+Risk tiers must be defined by product/domain owners. Never infer risk tier solely from an LLM score.
 
-### 16.2. Random audit vẫn bắt buộc
+### 16.2. Random Audits Remain Mandatory
 
-Nếu chỉ review những case evaluator đánh dấu, false negatives sẽ không xuất hiện trong review queue. Lấy mẫu ngẫu nhiên các case được auto-pass giúp ước lượng tỷ lệ judge bỏ sót lỗi. Oversample borderline/high-risk để điều tra nhưng giữ inclusion probability khi tính tỷ lệ population.
+If you review only evaluator-flagged cases, false negatives never reach the review queue. Randomly sampling auto-passed cases estimates how often the judge misses defects. Oversample borderline/high-risk cases for investigation, while preserving inclusion probabilities when computing population rates.
 
-## 17. Human review và privacy
+## 17. Human Review and Privacy
 
-Reviewer có thể nhìn thấy prompt, response, retrieved documents và tool result. Đây là dữ liệu có thể chứa thông tin cá nhân, bí mật kinh doanh hoặc credentials.
+Reviewers may view prompts, responses, retrieved documents, and tool results. This data may contain personal information, trade secrets, or credentials.
 
-Áp dụng:
+Enforce:
 
-- Chỉ cấp quyền cho reviewer theo tenant, task và purpose.
-- Redact PII/secrets trước khi hiển thị nếu không cần thiết.
-- Mask dữ liệu không liên quan tới dimension đang chấm.
-- Audit mở, tải, export và adjudication evidence.
-- Mã hóa evidence store và transport.
-- Giới hạn thời gian giữ raw snapshots.
-- Tách reviewer identity khỏi analytics export.
-- Không đưa raw prompt/response vào metric labels.
-- Có quy trình xử lý data deletion/retention.
-- Không dùng annotation để huấn luyện hoặc chia sẻ ngoài mục đích đã được cho phép.
+- Grant reviewer access strictly scoped by tenant, task, and purpose.
+- Redact PII/secrets prior to display unless strictly necessary.
+- Mask data unrelated to the dimension being scored.
+- Audit views, downloads, exports, and evidence adjudications.
+- Encrypt evidence stores and data in transit.
+- Limit retention periods for raw snapshots.
+- Separate reviewer identities from analytics exports.
+- Never place raw prompts/responses into metric labels.
+- Maintain deletion/retention workflows.
+- Never use annotations for training or external sharing beyond authorized purposes.
 
-Blind review cần cân bằng với quyền truy cập evidence: ẩn model identity nhưng vẫn cung cấp source version cần thiết để đánh giá tính đúng đắn.
+Blind review must balance evidence access: hide model identity while preserving source versions required to judge correctness.
 
-## 18. Metrics và dashboard cho human–AI evaluation
+## 18. Metrics and Dashboards for Human–AI Evaluation
 
-Các metric sau là ví dụ do ứng dụng tự định nghĩa, không phải metric mặc định Spring AI:
+The following metrics are application-defined examples, not default Spring AI metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai_eval_auto_runs_total | Số evaluator runs theo status |
-| ai_eval_auto_pass_total | Số automated PASS |
-| ai_eval_auto_fail_total | Số automated FAIL |
-| ai_eval_human_cases_total | Số cases được gửi human review |
-| ai_eval_human_annotations_total | Số annotation đã submit |
-| ai_eval_adjudications_total | Số case cần adjudication |
-| ai_eval_human_queue_oldest_age_seconds | Tuổi case lâu nhất trong queue |
-| ai_eval_human_review_duration_seconds | Thời gian review |
-| ai_eval_human_agreement_ratio | Tỷ lệ agreement quan sát |
-| ai_eval_judge_human_agreement | Agreement judge-human theo dimension |
-| ai_eval_judge_false_negative_total | Số lỗi judge bỏ sót trên audited sample |
-| ai_eval_review_escalations_total | Số case được escalate |
-| ai_eval_anchor_accuracy | Accuracy trên calibration anchors |
+| ai_eval_auto_runs_total | Evaluator runs by status |
+| ai_eval_auto_pass_total | Automated `PASS` count |
+| ai_eval_auto_fail_total | Automated `FAIL` count |
+| ai_eval_human_cases_total | Cases routed to human review |
+| ai_eval_human_annotations_total | Submitted annotations |
+| ai_eval_adjudications_total | Cases requiring adjudication |
+| ai_eval_human_queue_oldest_age_seconds | Age of oldest case in queue |
+| ai_eval_human_review_duration_seconds | Review duration |
+| ai_eval_human_agreement_ratio | Observed agreement rate |
+| ai_eval_judge_human_agreement | Judge–human agreement by dimension |
+| ai_eval_judge_false_negative_total | Judge misses detected in audited samples |
+| ai_eval_review_escalations_total | Escalated cases |
+| ai_eval_anchor_accuracy | Accuracy on calibration anchors |
 
-Đây là metric ứng dụng. Với agreement, calibration và weighted estimates, nên tính trong analytics pipeline hoặc batch job; Prometheus chỉ nhận các aggregate đã được tính.
+These are application metrics. Agreement, calibration, and weighted estimates should be computed in an analytics pipeline or batch job; Prometheus receives only precomputed aggregates.
 
-### 18.1. Tỷ lệ case được chuyển human review
+### 18.1. Rate of Cases Routed to Human Review
 
 ~~~promql
 sum(rate(ai_eval_human_cases_total[1h]))
@@ -891,62 +890,62 @@ sum(rate(ai_eval_human_cases_total[1h]))
 sum(rate(ai_eval_auto_runs_total[1h]))
 ~~~
 
-Đây là tỷ lệ routing trên automated evaluation runs. Nếu denominator bằng 0 hoặc chưa có series, hiển thị không đủ dữ liệu.
+This measures routing rate over automated evaluation runs. If the denominator is 0 or the series is absent, display insufficient data.
 
-### 18.2. Queue age
+### 18.2. Queue Age
 
 ~~~promql
 max(ai_eval_human_queue_oldest_age_seconds)
 ~~~
 
-Queue age tăng liên tục có thể cho thấy reviewer capacity thấp, assignment lỗi hoặc lượng case escalate tăng.
+Continuously rising queue age may indicate insufficient reviewer capacity, broken assignment routing, or a surge in escalated cases.
 
-### 18.3. Human review throughput
+### 18.3. Human Review Throughput
 
 ~~~promql
 sum(rate(ai_eval_human_annotations_total[1h]))
 ~~~
 
-Đọc cùng queue depth, case complexity và reviewer workload. Throughput tăng không nhất thiết là chất lượng annotation tăng.
+Read alongside queue depth, case complexity, and reviewer workload. Higher throughput does not automatically imply higher annotation quality.
 
-### 18.4. Agreement theo dimension
+### 18.4. Agreement by Dimension
 
 ~~~promql
 ai_eval_judge_human_agreement{dimension="relevance"}
 ~~~
 
-Metric này nên được export từ batch calculation với dataset window, rubric version và sample size được quản lý. Không tính agreement bằng cách chia hai counter tổng mà không giữ pairing giữa judge và human labels.
+This metric should be exported from a batch computation with governed dataset windows, rubric versions, and sample sizes. Never compute agreement by dividing two aggregate counters without preserving judge–human case pairing.
 
-ai_eval_human_agreement_ratio là raw observed agreement. Nếu cần chance-corrected agreement, export riêng Cohen's kappa/weighted kappa hoặc Krippendorff's alpha cùng scale, annotator count, cohort và sample size; không đổi tên raw ratio thành kappa.
+`ai_eval_human_agreement_ratio` represents raw observed agreement. When chance-corrected agreement is needed, export Cohen's kappa/weighted kappa or Krippendorff's alpha separately alongside scale, annotator count, cohort, and sample size; never rename a raw ratio as kappa.
 
-### 18.5. Dashboard cần hiển thị
+### 18.5. What Dashboards Must Show
 
-- Automated PASS/FAIL/INCONCLUSIVE theo dimension.
-- Human review rate và random audit coverage.
-- Queue depth, oldest age, throughput và SLA.
-- Double annotation và adjudication rate.
-- Human-human agreement và judge-human agreement.
-- False positive/false negative của judge.
-- Judge calibration và bias audit theo task family.
-- Quality score theo model/prompt/retriever version.
-- Reviewer workload và anchor calibration performance.
-- Sample count, inclusion probability và uncertainty.
+- Automated `PASS`/`FAIL`/`INCONCLUSIVE` by dimension.
+- Human review rate and random audit coverage.
+- Queue depth, oldest age, throughput, and SLA.
+- Double-annotation and adjudication rates.
+- Human–human agreement and judge–human agreement.
+- Judge false positives and false negatives.
+- Judge calibration and bias audits by task family.
+- Quality scores by model/prompt/retriever version.
+- Reviewer workload and anchor calibration performance.
+- Sample counts, inclusion probabilities, and uncertainty.
 
-Không hiển thị một con số agreement duy nhất mà bỏ qua dimension, rubric version và sample size.
+Never display a single agreement number without dimension, rubric version, and sample size.
 
-## 19. Từ adjudicated labels tới evaluation dataset
+## 19. From Adjudicated Labels to Evaluation Datasets
 
-Một case chỉ nên trở thành benchmark label khi:
+A case should become a benchmark label only when:
 
-- Input/context/evidence snapshot có thể nhận diện.
-- Rubric version đã được xác định.
-- Reviewer protocol đã được tuân thủ.
-- Bất đồng quan trọng đã được adjudicate.
-- Final label có evidence hoặc rationale đủ kiểm tra.
-- Data rights và retention cho phép sử dụng.
-- Dataset split và provenance đã được ghi.
+- Input/context/evidence snapshots are identifiable.
+- The rubric version is recorded.
+- The reviewer protocol was followed.
+- Significant disagreements were adjudicated.
+- The final label has verifiable evidence or rationale.
+- Data rights and retention allow usage.
+- Dataset split and provenance are recorded.
 
-### 19.1. Dataset record
+### 19.1. Dataset Record
 
 ~~~json
 {
@@ -971,166 +970,166 @@ Một case chỉ nên trở thành benchmark label khi:
 }
 ~~~
 
-Dữ liệu ví dụ là giả lập. Không nhúng raw content vào dataset manifest nếu có thể dùng secure references. Dataset materialization cần áp dụng quyền truy cập và retention của evidence gốc.
+Example data is simulated. Do not embed raw content in the dataset manifest when secure references suffice. Dataset materialization must enforce the original evidence's access controls and retention limits.
 
-### 19.2. Tránh data leakage
+### 19.2. Preventing Data Leakage
 
-Nếu dùng case để sửa prompt hoặc judge, đánh dấu case đã được dùng trong development. Không đưa âm thầm cùng case vào held-out test set. Giữ development, calibration, validation và test sets riêng theo mục đích.
+If a case is used to refine a prompt or judge, mark it as used in development. Never silently place that exact case into the held-out test set. Separate development, calibration, validation, and test sets by purpose.
 
-### 19.3. Recalibration theo thời gian
+### 19.3. Recalibration Over Time
 
-Khi task distribution, model, rubric hoặc source corpus thay đổi, calibration set có thể không còn đại diện. Lấy mẫu mới, human review và so judge performance theo cohort. Giữ anchor set cố định để đo tính liên tục, đồng thời bổ sung recent cases để đo khả năng thích nghi.
+As task distributions, models, rubrics, or corpora evolve, calibration sets can lose representativeness. Draw fresh samples, perform human review, and compare judge performance per cohort. Keep a fixed anchor set for continuity while adding recent cases to test adaptability.
 
-## 20. Các tình huống production thường gặp
+## 20. Common Production Scenarios
 
-### 20.1. LLM judge PASS nhưng reviewer FAIL
+### 20.1. LLM Judge `PASS` vs. Reviewer `FAIL`
 
-Triệu chứng: judge đánh giá groundedness PASS nhưng reviewer phát hiện một claim không có source.
+Symptom: the judge marks groundedness `PASS`, yet a reviewer finds an unsupported claim.
 
-Điều tra:
+Investigation:
 
-1. Mở evidence snapshot và xác định claim bị bỏ sót.
-2. Kiểm tra judge prompt có yêu cầu claim-level verification không.
-3. Xác định source có mâu thuẫn hoặc bị cắt khỏi context không.
-4. Ghi false negative của judge.
-5. Thêm anchor case và cập nhật calibration set.
-6. Chạy lại held-out set trước khi deploy judge prompt mới.
+1. Open the evidence snapshot and locate the missed claim.
+2. Check whether the judge prompt requested claim-level verification.
+3. Determine whether sources conflicted or were truncated from context.
+4. Log the judge false negative.
+5. Add an anchor case and update the calibration set.
+6. Re-run on the held-out set before deploying the revised judge prompt.
 
-### 20.2. Hai reviewer bất đồng về relevance
+### 20.2. Two Reviewers Disagree on Relevance
 
-Một reviewer chấm 2, người kia chấm 4.
+One reviewer assigns 2; the other assigns 4.
 
-Điều tra:
+Investigation:
 
-1. Kiểm tra họ có cùng task intent và conversation context không.
-2. Đối chiếu anchor examples trong rubric.
-3. Xác định rubric có định nghĩa rõ “đáp ứng một phần” không.
-4. Adjudicator đưa ra verdict hoặc đánh dấu ambiguous.
-5. Cập nhật rubric nếu bất đồng xuất phát từ định nghĩa thiếu rõ ràng.
-6. Re-annotate các case liên quan nếu thay đổi ảnh hưởng nhãn cũ.
+1. Check whether both viewed the same task intent and conversation context.
+2. Consult anchor examples in the rubric.
+3. Check whether the rubric clearly defines "partially addresses".
+4. Have the adjudicator issue a verdict or mark the case ambiguous.
+5. Update the rubric if the disagreement stemmed from vague definitions.
+6. Re-annotate affected cases if the revision impacts prior labels.
 
-### 20.3. Judge score tăng sau khi đổi judge model
+### 20.3. Judge Score Rises After Swapping the Judge Model
 
-Không kết luận generation quality đã cải thiện. Có thể judge model mới chấm dễ hơn hoặc thay đổi scale.
+Do not conclude that generation quality improved. The new judge model may simply score more leniently or shift its scale.
 
-- Chạy old và new judge trên cùng anchor set.
-- So human agreement, confusion matrix và calibration.
-- Giữ human labels làm reference.
-- Recalculate trend bằng judge version cố định nếu cần.
-- Ghi rõ điểm trước/sau không trực tiếp so sánh nếu rubric/judge scale đã đổi.
+- Run old and new judges on the same anchor set.
+- Compare human agreement, confusion matrices, and calibration.
+- Keep human labels as the reference.
+- Recompute trends using a fixed judge version if needed.
+- Explicitly note that before/after scores are not directly comparable if the rubric/judge scale changed.
 
-### 20.4. Review queue tăng đột biến
+### 20.4. Sudden Spike in the Review Queue
 
-Kiểm tra:
+Inspect:
 
-- Model rollout có tạo nhiều borderline cases không?
-- Evaluator timeout hoặc parse error có bị route nhầm thành review không?
-- Random audit rate có bị thay đổi không?
-- Reviewer assignment có bị nghẽn theo language/domain không?
-- Queue có duplicate case do retry không?
+- Did a model rollout generate many borderline cases?
+- Were evaluator timeouts or parse errors misrouted into review?
+- Was the random audit rate modified?
+- Is reviewer assignment bottlenecked by language or domain?
+- Does the queue contain duplicate cases from retries?
 
-Giữ status phân biệt PENDING, ASSIGNED, SUBMITTED, ADJUDICATION, RESOLVED và BLOCKED. Không giảm review rate một cách mù quáng chỉ để xóa backlog.
+Maintain clear status separation among `PENDING`, `ASSIGNED`, `SUBMITTED`, `ADJUDICATION`, `RESOLVED`, and `BLOCKED`. Never blindly slash review rates solely to clear a backlog.
 
-### 20.5. Human-human agreement thấp nhưng judge-human cao
+### 20.5. Low Human–Human Agreement but High Judge–Human Agreement
 
-Có thể judge đồng thuận với reviewer population cụ thể nhưng reviewer protocol chưa rõ hoặc một nhóm reviewer có bias chung. Xem confusion matrix, subgroup agreement và anchor cases. Không coi judge-human agreement cao là bằng chứng đủ nếu human-human reliability chưa được hiểu.
+The judge might agree with one reviewer subgroup while the protocol itself is unclear or a subgroup shares a bias. Inspect confusion matrices, subgroup agreement, and anchor cases. Never treat high judge–human agreement as sufficient evidence when human–human reliability is poorly understood.
 
-## 21. Quy trình triển khai từng bước
+## 21. Step-by-Step Implementation Workflow
 
-1. Xác định task families và dimensions cần đánh giá.
-2. Chọn deterministic checks cho điều kiện có thể xác minh bằng code/source.
-3. Viết rubric, anchors, reason codes và trạng thái inconclusive.
-4. Chọn LLM evaluators phù hợp, version hóa model và prompt.
-5. Tạo calibration set có human-reviewed/adjudicated labels.
-6. Đo judge-human agreement, confusion matrix, precision/recall và bias.
-7. Xác định routing policy theo risk, uncertainty và disagreement.
-8. Xây evaluation case store và secure evidence references.
-9. Tạo reviewer queue, assignment, blind review và double annotation.
-10. Xây adjudication workflow và audit trail.
-11. Theo dõi reviewer calibration, queue SLA và workload.
-12. Chuyển adjudicated cases thành dataset có provenance.
-13. Tách calibration/development/validation/test sets.
-14. Recalibrate evaluator sau thay đổi model, prompt, rubric hoặc traffic.
-15. Theo dõi automated/human metrics và random audit liên tục.
+1. Define task families and evaluation dimensions.
+2. Select deterministic checks for conditions verifiable via code or authoritative sources.
+3. Write rubrics, anchors, reason codes, and inconclusive states.
+4. Choose suitable LLM evaluators and version both models and prompts.
+5. Build a calibration set with human-reviewed/adjudicated labels.
+6. Measure judge–human agreement, confusion matrix, precision/recall, and biases.
+7. Define routing policies based on risk, uncertainty, and disagreement.
+8. Build the evaluation case store and secure evidence references.
+9. Implement reviewer queues, assignment, blind review, and double annotation.
+10. Build adjudication workflows and audit trails.
+11. Monitor reviewer calibration, queue SLAs, and workload.
+12. Convert adjudicated cases into provenance-backed datasets.
+13. Separate calibration, development, validation, and test splits.
+14. Recalibrate evaluators after changes to models, prompts, rubrics, or traffic.
+15. Continuously monitor automated/human metrics and random audits.
 
-## 22. Checklist kiểm thử production
+## 22. Production Testing Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| JSON output không parse được | Deterministic schema check FAIL |
-| Relevance judge PASS nhưng context không hỗ trợ claim | Case có thể được human audit và ghi judge false negative |
-| Context thiếu evidence | Evaluator có thể trả INCONCLUSIVE |
-| Hai reviewer chấm độc lập | Không nhìn thấy verdict của nhau trước khi submit |
-| Pairwise comparison | Vị trí A/B được randomize và ghi lại |
-| Hai reviewer bất đồng | Tạo adjudication task, giữ nguyên annotation gốc |
-| Rubric thay đổi | Version mới, affected cases được xác định |
-| Judge model thay đổi | Chạy lại anchor/calibration set |
-| Judge score tăng nhưng human labels không đổi | Dashboard không kết luận generation quality tăng |
-| High-risk task | Expert review theo policy |
-| Reviewer không có quyền tenant | Không thể mở evidence |
-| Evidence hết retention | Reviewer thấy trạng thái unavailable, không lấy snapshot hiện tại thay thế |
-| Reviewer sửa annotation | Có revision và audit trail |
-| Queue event bị gửi duplicate | Idempotency không tạo case trùng |
-| Random audit auto-pass | Phát hiện false negatives ngoài nhóm flagged |
-| Dataset case đã dùng để tuning | Không được đưa âm thầm vào held-out test |
-| Reviewer workload tăng | Queue/SLA alert và assignment policy hoạt động |
+| Unparseable JSON output | Deterministic schema check `FAIL` |
+| Relevance judge `PASS` while context lacks claim support | Case eligible for human audit and judge false-negative logging |
+| Context lacks evidence | Evaluator can return `INCONCLUSIVE` |
+| Two reviewers score independently | Neither sees the other's verdict before submitting |
+| Pairwise comparison | A/B positions randomized and logged |
+| Two reviewers disagree | Adjudication task created; original annotations preserved |
+| Rubric changes | New version created; affected cases identified |
+| Judge model changes | Anchor/calibration set rerun |
+| Judge score rises while human labels stay flat | Dashboard avoids claiming generation quality improved |
+| High-risk task | Expert review per policy |
+| Reviewer lacks tenant access | Cannot open evidence |
+| Evidence exceeds retention | Reviewer sees unavailable status; current snapshot not substituted |
+| Reviewer edits annotation | Revision and audit trail recorded |
+| Duplicate queue event delivered | Idempotency prevents duplicate cases |
+| Random audit of auto-pass | Detects false negatives outside flagged group |
+| Dataset case used for tuning | Not silently included in held-out test |
+| Reviewer workload spikes | Queue/SLA alerts and assignment policies engage |
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-### Bài 1. Viết rubric relevance và groundedness
+### Exercise 1. Writing Relevance and Groundedness Rubrics
 
-Tạo rubric 0–4 cho hai dimension. Viết ít nhất ba anchor cases gồm PASS, FAIL và borderline. Để hai reviewer độc lập chấm và ghi lại các điểm bất đồng.
+Create a 0–4 rubric for both dimensions. Author at least three anchor cases covering `PASS`, `FAIL`, and borderline. Have two independent reviewers score them and record disagreements.
 
-### Bài 2. Tích hợp RelevancyEvaluator
+### Exercise 2. Integrating `RelevancyEvaluator`
 
-Tạo EvaluationRequest với user input, retrieved Content objects và response. Chạy RelevancyEvaluator và lưu verdict cùng evaluator model/prompt version. Đối chiếu với human labels.
+Construct an `EvaluationRequest` with user input, retrieved `Content` objects, and response. Run `RelevancyEvaluator` and store the verdict alongside evaluator model/prompt version. Cross-check against human labels.
 
-### Bài 3. Tích hợp FactCheckingEvaluator
+### Exercise 3. Integrating `FactCheckingEvaluator`
 
-Tạo response có một claim không được hỗ trợ bởi context. Chạy FactCheckingEvaluator và kiểm tra case context thiếu có được xử lý như INCONCLUSIVE theo workflow ứng dụng hay không.
+Construct a response containing one claim unsupported by context. Run `FactCheckingEvaluator` and verify whether insufficient-context cases are handled as `INCONCLUSIVE` in your application workflow.
 
-### Bài 4. Xây double annotation và adjudication
+### Exercise 4. Building Double Annotation and Adjudication
 
-Tạo reviewer queue cho 100 cases. Chọn một phần để double annotate. Tính raw agreement và Cohen's kappa; kiểm tra confusion matrix và adjudicate các case bất đồng.
+Create a reviewer queue for 100 cases. Route a subset for double annotation. Calculate raw agreement and Cohen's kappa; inspect the confusion matrix and adjudicate disagreements.
 
-### Bài 5. Hiệu chuẩn LLM judge
+### Exercise 5. Calibrating an LLM Judge
 
-Dùng tập human-reviewed cases để đo precision, recall, judge-human agreement và false-negative rate. Thử một thay đổi prompt judge, so sánh trên held-out set và ghi version.
+Use human-reviewed cases to measure precision, recall, judge–human agreement, and false-negative rate. Test a judge prompt change, compare on a held-out set, and record versions.
 
-### Bài 6. Bias audit
+### Exercise 6. Bias Audit
 
-Tạo pairwise response pairs rồi đảo vị trí A/B. Tạo các biến thể dài/ngắn giữ nguyên nội dung. Kiểm tra position bias và verbosity bias của judge.
+Create pairwise response pairs and swap A/B positions. Create shorter/longer variants preserving identical meaning. Check the judge for position bias and verbosity bias.
 
-### Bài 7. Routing policy
+### Exercise 7. Routing Policy
 
-Thiết kế rule route case theo high risk, low confidence, disagreement, deterministic failure và random audit. Mô phỏng một đợt model rollout làm tăng borderline cases.
+Design rules routing cases by high risk, low confidence, disagreement, deterministic failure, and random audit. Simulate a model rollout that increases borderline cases.
 
-### Bài 8. Dataset governance
+### Exercise 8. Dataset Governance
 
-Chuyển một defect đã adjudicate thành evaluation case có evidence references, rubric version, reviewer records và dataset split. Xác minh case dùng để sửa prompt không lọt vào held-out test set.
+Promote an adjudicated defect into an evaluation case with evidence references, rubric version, reviewer records, and dataset split. Verify cases used to fix prompts do not leak into the held-out test set.
 
-## 24. Tổng kết
+## 24. Summary
 
-Kết hợp đánh giá tự động với rà soát của con người giúp hệ thống vừa xử lý được quy mô production vừa duy trì độ tin cậy:
+Combining automated evaluation with human review enables systems to handle production scale while preserving trustworthiness:
 
-- Deterministic checks xác minh điều kiện có thể kiểm tra bằng code hoặc nguồn có thẩm quyền.
-- LLM evaluator mở rộng đánh giá relevance, fact checking và tiêu chí ngôn ngữ, nhưng phải được hiệu chuẩn.
-- Human review xử lý case khó, rủi ro cao, borderline và disagreement.
-- Adjudication tạo nhãn cuối có evidence và audit trail.
-- Rubric, anchor cases và annotation protocol giúp reviewer chấm nhất quán.
-- Cohen's kappa, weighted kappa, Krippendorff's alpha, ICC và confusion matrix đo agreement theo đúng loại dữ liệu.
-- Judge cần được kiểm tra cả reliability, validity, calibration và bias.
-- Random audit phát hiện false negatives mà routing theo judge không thấy.
-- Spring AI cung cấp Evaluator, RelevancyEvaluator và FactCheckingEvaluator; queue, reviewer workflow và governance do ứng dụng xây dựng.
-- Adjudicated labels trở thành evaluation dataset có version, provenance và split rõ ràng.
-- High-impact decisions cần expert human oversight; không giao quyết định cuối cho LLM judge đơn độc.
+- Deterministic checks verify conditions checkable by code or authoritative sources.
+- LLM evaluators scale relevance, fact checking, and linguistic criteria, yet require calibration.
+- Human review handles hard, high-risk, borderline, and disputed cases.
+- Adjudication produces final labels backed by evidence and audit trails.
+- Rubrics, anchor cases, and annotation protocols keep reviewer judgments consistent.
+- Cohen's kappa, weighted kappa, Krippendorff's alpha, ICC, and confusion matrices measure agreement suited to each data type.
+- Judges must be tested for reliability, validity, calibration, and bias.
+- Random audits uncover false negatives missed by judge-driven routing.
+- Spring AI provides `Evaluator`, `RelevancyEvaluator`, and `FactCheckingEvaluator`; queues, reviewer workflows, and governance are built by the application.
+- Adjudicated labels become versioned evaluation datasets with explicit provenance and splits.
+- High-impact decisions demand expert human oversight; never delegate final judgment to an LLM judge alone.
 
-Mục tiêu không phải để con người chấm lại mọi output. Mục tiêu là dùng tự động hóa đúng chỗ, đưa con người vào đúng thời điểm và liên tục kiểm tra cả chất lượng ứng dụng lẫn chất lượng của chính hệ thống đánh giá.
+The goal is not having humans re-score every output. The goal is deploying automation in the right places, bringing humans in at the right moments, and continuously auditing both application quality and the evaluation system itself.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, RelevancyEvaluator, FactCheckingEvaluator và custom prompt templates.
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient/ChatModel observations, metrics, traces và privacy defaults.
-- [Human Evaluation of Large Language Models: A Review and Protocol Selection Framework (2026)](https://www.mdpi.com/2673-2688/7/5/174): rubric design, blinding, randomization, calibration, reliability statistics và risk-based human oversight.
-- [Large Language Models as Judges: Recent Advances in Evaluation, Critique, Preference Modeling, and Feedback (2026)](https://link.springer.com/article/10.1007/s10462-026-11652-0): LLM judge bias, reliability, calibration, meta-evaluation và human collaboration.
-- [Reliability without Validity: A Systematic, Large-Scale Evaluation of LLM-as-a-Judge Models (2026)](https://escholarship.org/content/qt5gx838hq/qt5gx838hq.pdf): khác biệt giữa consistency và bias, position effects và cách đánh giá judge.
+- [Spring AI 2.1.0 Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `RelevancyEvaluator`, `FactCheckingEvaluator`, and custom prompt templates.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `ChatClient`/`ChatModel` observations, metrics, traces, and privacy defaults.
+- [Human Evaluation of Large Language Models: A Review and Protocol Selection Framework (2026)](https://www.mdpi.com/2673-2688/7/5/174): rubric design, blinding, randomization, calibration, reliability statistics, and risk-based human oversight.
+- [Large Language Models as Judges: Recent Advances in Evaluation, Critique, Preference Modeling, and Feedback (2026)](https://link.springer.com/article/10.1007/s10462-026-11652-0): LLM judge bias, reliability, calibration, meta-evaluation, and human collaboration.
+- [Reliability without Validity: A Systematic, Large-Scale Evaluation of LLM-as-a-Judge Models (2026)](https://escholarship.org/content/qt5gx838hq/qt5gx838hq.pdf): distinction between consistency and bias, position effects, and judge evaluation.

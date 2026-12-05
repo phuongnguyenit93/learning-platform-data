@@ -1,36 +1,36 @@
-# Khôi phục trạng thái terminal khi lỗi hoặc bị ngắt
+# Restoring Terminal State on Errors or Interruptions
 
-## 1. Vì sao terminal có thể bị giữ ở trạng thái không mong muốn?
+## 1. Why Can a Terminal Get Stuck in an Unwanted State?
 
-Một CLI tương tác có thể thay đổi cách terminal nhận phím và hiển thị nội dung. Ví dụ, khi hiển thị giao diện toàn màn hình, đọc một phím đơn, nhập mật khẩu hoặc bật theo dõi chuột, ứng dụng có thể thay đổi thuộc tính terminal hoặc gửi các chuỗi điều khiển ANSI.
+An interactive CLI may change how the terminal receives keys and renders content. For example, when displaying a full-screen UI, reading a single key, entering a password, or enabling mouse tracking, the application may modify terminal attributes or send ANSI control sequences.
 
-Nếu command kết thúc bình thường, người dùng thường không nhận ra vấn đề. Nhưng nếu exception xảy ra, người dùng nhấn Ctrl+C, luồng bị interrupt hoặc ứng dụng đóng đột ngột trước khi khôi phục các thay đổi, terminal có thể giữ trạng thái cũ:
+If the command finishes normally, users rarely notice any issue. However, if an exception occurs, the user presses Ctrl+C, the thread is interrupted, or the application exits abruptly before restoring those changes, the terminal can retain the altered state:
 
-- Ký tự gõ vào không còn hiển thị vì chế độ echo vẫn tắt.
-- Phím chỉ được gửi sau khi nhấn Enter vì terminal vẫn ở chế độ canonical hoặc ngược lại.
-- Ctrl+C không còn hoạt động như mong đợi vì xử lý signal đã bị thay đổi.
-- Con trỏ bị ẩn, màu chữ chưa được reset hoặc màn hình vẫn ở alternate screen.
-- Chế độ theo dõi chuột hoặc một chế độ bàn phím đặc biệt vẫn còn bật.
+- Typed characters no longer appear because echo mode remains disabled.
+- Keys are only delivered after pressing Enter because the terminal stays in canonical mode, or vice versa.
+- Ctrl+C no longer behaves as expected because signal handling was modified.
+- The cursor remains hidden, text color is not reset, or the display remains in the alternate screen.
+- Mouse tracking or a special keyboard mode stays active.
 
-Nguyên tắc quan trọng là mọi thay đổi trạng thái terminal phải có đường khôi phục tương ứng. Đặt phần khôi phục trong `finally` để nó chạy cả khi thao tác thành công lẫn khi có exception hoặc cancellation.
+The key principle is that every terminal state change must have a corresponding restoration path. Place restoration inside `finally` so it runs both when the operation succeeds and when an exception or cancellation occurs.
 
-## 2. Có nhiều lớp trạng thái cần khôi phục
+## 2. Multiple Layers of State Must Be Restored
 
-Không phải mọi trạng thái hiển thị đều được lưu trong cùng một nơi. Khi chẩn đoán lỗi, hãy phân biệt ba lớp:
+Not all display state is stored in the same place. When diagnosing issues, distinguish three layers:
 
-| Lớp | Ví dụ | Cách khôi phục |
+| Layer | Examples | How to Restore |
 |---|---|---|
-| Thuộc tính terminal của hệ điều hành | Echo, canonical mode, xử lý signal và control character | Lưu `Attributes`, sau đó gọi `Terminal.setAttributes(...)`. |
-| Trạng thái hiển thị của terminal emulator | Màu chữ, con trỏ, alternate screen, mouse tracking | Gửi chuỗi điều khiển thoát tương ứng hoặc dùng lifecycle của JLine/TerminalUI. |
-| Tài nguyên và vòng đời ứng dụng | Terminal, LineReader, event loop, listener, background task | Đóng hoặc dispose tài nguyên do ứng dụng sở hữu; để Spring quản lý bean của framework. |
+| OS terminal attributes | Echo, canonical mode, signal handling, and control characters | Save `Attributes`, then call `Terminal.setAttributes(...)`. |
+| Terminal emulator display state | Text color, cursor, alternate screen, mouse tracking | Send the corresponding exit control sequence or use JLine/TerminalUI lifecycle. |
+| Application resources and lifecycle | Terminal, LineReader, event loop, listeners, background tasks | Close or dispose resources owned by the application; let Spring manage framework beans. |
 
-Khôi phục `Attributes` không tự động reset mọi chế độ ANSI mà ứng dụng đã bật. Ngược lại, gửi mã reset màu không khôi phục echo hoặc canonical mode của hệ điều hành. Cần biết command đã thay đổi lớp nào để khôi phục đúng lớp đó.
+Restoring `Attributes` does not automatically reset every ANSI mode the application enabled. Conversely, sending a color reset code does not restore OS-level echo or canonical mode. You need to know which layer a command modified so you restore the right one.
 
-## 3. Dùng `try/finally` khi thay đổi terminal attributes
+## 3. Using `try/finally` When Modifying Terminal Attributes
 
-JLine cung cấp `Terminal` và `Attributes` để đọc, thay đổi và khôi phục các thuộc tính terminal. Trước khi thay đổi, lấy một bản sao trạng thái hiện tại. Sau khi hoàn tất, áp dụng lại bản sao đó trong `finally`.
+JLine provides `Terminal` and `Attributes` to read, modify, and restore terminal attributes. Before making changes, capture a snapshot of the current state. Afterward, reapply that snapshot inside `finally`.
 
-Ví dụ dưới đây tạm thời chuyển terminal sang raw mode để đọc một phím:
+The following example temporarily switches the terminal to raw mode to read a single key:
 
 ~~~java
 import java.io.IOException;
@@ -49,17 +49,17 @@ public class KeyReader {
     }
 
     public int readOneKey() throws IOException {
-        // enterRawMode thay đổi attributes và trả về trạng thái ban đầu.
+        // enterRawMode changes attributes and returns the original state.
         Attributes original = terminal.enterRawMode();
 
         try {
-            terminal.writer().println("Nhấn một phím bất kỳ...");
+            terminal.writer().println("Press any key...");
             terminal.flush();
 
             return terminal.reader().read();
         }
         finally {
-            // Khôi phục cả khi read() ném IOException hoặc luồng bị hủy.
+            // Restore even if read() throws IOException or the thread is cancelled.
             terminal.setAttributes(original);
             terminal.flush();
         }
@@ -67,37 +67,37 @@ public class KeyReader {
 }
 ~~~
 
-`Terminal.enterRawMode()` trả về `Attributes` ban đầu trước khi chuyển sang raw mode. Raw mode cho phép đọc từng ký tự, đồng thời thay đổi cách terminal xử lý echo, line buffering và signal. Gọi `setAttributes(original)` trong `finally` để khôi phục đúng trạng thái trước đó.
+`Terminal.enterRawMode()` returns the original `Attributes` before switching to raw mode. Raw mode allows reading character by character while altering how the terminal handles echo, line buffering, and signals. Call `setAttributes(original)` in `finally` to restore the exact prior state.
 
-Nếu chỉ cần tạm tắt echo khi nhập dữ liệu nhạy cảm, JLine cũng cung cấp `terminal.echo(false)`. Phương thức này trả về trạng thái echo trước đó; hãy lưu và khôi phục chính giá trị đó:
+If you only need to temporarily disable echo when entering sensitive data, JLine also provides `terminal.echo(false)`. This method returns the previous echo state; save and restore that exact value:
 
 ~~~java
 boolean previousEcho = terminal.echo(false);
 try {
-    // Đọc dữ liệu nhạy cảm bằng input reader phù hợp.
+    // Read sensitive data using an appropriate input reader.
 }
 finally {
     terminal.echo(previousEcho);
 }
 ~~~
 
-Không mặc định echo ban đầu luôn bật. Khôi phục giá trị thực tế đã lưu để không ghi đè trạng thái do thành phần khác thiết lập trước đó.
+Do not assume echo was initially enabled. Restore the actual saved value so you do not overwrite state set earlier by another component.
 
-## 4. Không đóng Terminal do Spring Shell quản lý bên trong command
+## 4. Do Not Close a Spring Shell–Managed Terminal Inside a Command
 
-Trong ứng dụng Spring Shell 4.x có JLine integration, `JLineShellAutoConfiguration` tạo bean `org.jline.terminal.Terminal` và dùng nó để xây dựng `LineReader`, `JLineInputProvider` và `JLineShellRunner`. Auto-configuration xử lý việc đóng terminal khi application context nhận sự kiện đóng.
+In a Spring Shell 4.x application with JLine integration, `JLineShellAutoConfiguration` creates the `org.jline.terminal.Terminal` bean and uses it to build `LineReader`, `JLineInputProvider`, and `JLineShellRunner`. Auto-configuration handles closing the terminal when the application context receives its close event.
 
-Spring Shell 4.0.4 cũng có bản sửa cho lỗi `IllegalStateException: Terminal has been closed` khi thoát ứng dụng shell từ IDE (issue #1363). Nếu gặp lỗi này, hãy xác nhận phiên bản thực tế trên runtime và kiểm tra xem code ứng dụng có đang đóng terminal dùng chung trước khi context kết thúc hay không.
+Spring Shell 4.0.4 also includes a fix for `IllegalStateException: Terminal has been closed` when exiting a shell application from an IDE (issue #1363). If you encounter this error, verify your actual runtime version and check whether application code is closing the shared terminal before the context shuts down.
 
-Vì terminal là tài nguyên dùng chung của shell, command chỉ nên thay đổi thuộc tính tạm thời rồi khôi phục. Không gọi `terminal.close()` trong một command đang chạy. Nếu command đóng terminal dùng chung, các command tiếp theo có thể gặp lỗi như `IllegalStateException: Terminal has been closed`.
+Because the terminal is a shared shell resource, commands should only modify attributes temporarily and restore them. Do not call `terminal.close()` inside a running command. If a command closes the shared terminal, subsequent commands may fail with errors like `IllegalStateException: Terminal has been closed`.
 
-Hãy phân biệt quyền sở hữu tài nguyên:
+Distinguish resource ownership:
 
-- **Terminal được inject từ Spring:** không tự đóng trong command; chỉ khôi phục các thuộc tính mà command đã thay đổi.
-- **Terminal do code tự tạo bằng `TerminalBuilder`:** code tạo terminal chịu trách nhiệm đóng nó, tốt nhất bằng try-with-resources.
-- **Terminal của Spring Shell:** để lifecycle của application context và auto-configuration quản lý.
+- **Terminal injected by Spring:** do not close it inside commands; only restore attributes that the command modified.
+- **Terminal created by your own code with `TerminalBuilder`:** the code that creates it is responsible for closing it, preferably via try-with-resources.
+- **Spring Shell's terminal:** let the application context lifecycle and auto-configuration manage it.
 
-Ví dụ terminal do một chương trình độc lập tự tạo:
+Example of a terminal created by a standalone program:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -107,19 +107,19 @@ public class StandaloneTerminalTask {
 
     public void run() throws Exception {
         try (Terminal terminal = TerminalBuilder.builder().build()) {
-            terminal.writer().println("Đang chạy tác vụ terminal riêng");
+            terminal.writer().println("Running standalone terminal task");
             terminal.flush();
         }
-        // close() được gọi tự động khi rời khỏi khối try.
+        // close() is called automatically upon leaving the try block.
     }
 }
 ~~~
 
-Ví dụ này dành cho tài nguyên do code tự tạo. Không áp dụng try-with-resources lên bean `Terminal` được Spring Shell chia sẻ.
+This example is for a resource created by your own code. Do not apply try-with-resources to the shared `Terminal` bean managed by Spring Shell.
 
-## 5. Khôi phục khi command ném exception
+## 5. Restoring When a Command Throws an Exception
 
-Khi một command thay đổi trạng thái terminal rồi phát sinh exception, phần `finally` vẫn phải chạy trước khi exception được chuyển lên shell. Hãy giữ phần thao tác terminal càng ngắn càng tốt và không đặt logic khôi phục sau một lệnh `return` ở nhánh thành công.
+When a command modifies terminal state and then throws an exception, the `finally` block must still run before the exception propagates to the shell. Keep the terminal-manipulation region as short as possible, and never place restoration logic after a `return` statement in the success branch.
 
 ~~~java
 public String showInteractivePanel() throws IOException {
@@ -135,26 +135,26 @@ public String showInteractivePanel() throws IOException {
 }
 ~~~
 
-Nếu phần khôi phục cũng có thể phát sinh exception, hãy ghi nhận lỗi đó mà không làm mất nguyên nhân ban đầu. Với tài nguyên có nhiều bước cleanup, có thể dùng các helper method riêng và xử lý từng bước độc lập để một lỗi cleanup không ngăn các bước còn lại.
+If restoration itself can throw an exception, log or record that failure without masking the original cause. For resources with multiple cleanup steps, extract separate helper methods and handle each step independently so one cleanup failure does not prevent the remaining steps.
 
-Không dùng `System.exit(...)` bên trong command để thoát khi có lỗi. Cách đó kết thúc JVM ngay tại vị trí gọi và bỏ qua các bước cleanup thông thường của command, Spring và JLine. Hãy ném exception phù hợp hoặc trả trạng thái lỗi để shell và application lifecycle xử lý.
+Do not call `System.exit(...)` inside a command to exit on error. Doing so terminates the JVM immediately at the call site and bypasses normal command, Spring, and JLine cleanup. Throw an appropriate exception or return an error status so the shell and application lifecycle handle it.
 
-## 6. Xử lý Ctrl+C và terminal signals
+## 6. Handling Ctrl+C and Terminal Signals
 
-JLine biểu diễn các tín hiệu terminal bằng `Terminal.Signal`. Một số tín hiệu thường gặp:
+JLine represents terminal signals using `Terminal.Signal`. Some common signals:
 
-| Signal | Thao tác thường gặp | Ý nghĩa |
+| Signal | Common Trigger | Meaning |
 |---|---|---|
-| `INT` | Ctrl+C | Ngắt thao tác hiện tại hoặc yêu cầu kết thúc. |
-| `TSTP` | Ctrl+Z trên hệ thống hỗ trợ | Tạm dừng tiến trình. |
-| `CONT` | Tiếp tục tiến trình sau khi được resume | Tiến trình hoạt động trở lại. |
-| `WINCH` | Thay đổi kích thước terminal | Cần cập nhật layout hoặc vẽ lại giao diện. |
+| `INT` | Ctrl+C | Interrupt current operation or request termination. |
+| `TSTP` | Ctrl+Z on supported systems | Suspend the process. |
+| `CONT` | Resume process after suspension | Process resumes execution. |
+| `WINCH` | Terminal resize | Layout update or UI redraw needed. |
 
-JLine có thể đăng ký handler bằng `terminal.handle(signal, handler)`. Phương thức này trả về handler trước đó. Handler nên ngắn và không thực hiện thao tác blocking; tài liệu JLine khuyến nghị tránh các công việc có thể gây deadlock trong signal handler.
+JLine lets you register a handler with `terminal.handle(signal, handler)`. This method returns the previous handler. Handlers should be short and non-blocking; JLine documentation recommends avoiding operations that could cause deadlocks inside signal handlers.
 
-Signal và cách terminal chuyển phím điều khiển thành signal có thể khác nhau giữa hệ điều hành, terminal emulator và kiểu kết nối. Hãy kiểm tra trên các môi trường mà CLI hỗ trợ; không giả định Ctrl+Z hoặc mọi signal POSIX đều hoạt động giống nhau trên Windows.
+Signals and how terminals translate control keys into signals can vary across operating systems, terminal emulators, and connection types. Test on the environments your CLI supports; do not assume Ctrl+Z or all POSIX signals behave identically on Windows.
 
-Nếu ứng dụng thật sự cần tạm thay handler cho `INT`, hãy giữ handler trước đó và khôi phục trong `finally`:
+If the application truly needs to replace the `INT` handler temporarily, save the previous handler and restore it in `finally`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -173,28 +173,28 @@ public void runCancelableOperation(Terminal terminal) {
     try {
         while (!operationFinished()) {
             if (cancelRequested.get()) {
-                throw new OperationCancelledException("Thao tác bị người dùng ngắt");
+                throw new OperationCancelledException("Operation interrupted by user");
             }
 
             performOneStep();
         }
     }
     finally {
-        // Trả handler INT về đúng handler đã được đăng ký trước đó.
+        // Restore the INT handler to the exact previously registered handler.
         terminal.handle(Signal.INT, previous);
     }
 }
 ~~~
 
-`operationFinished()`, `performOneStep()` và `OperationCancelledException` là thành phần minh họa của ứng dụng. Chỉ cài handler riêng khi command có yêu cầu xử lý Ctrl+C đặc biệt. Nếu thay handler toàn cục mà không khôi phục, hành vi Ctrl+C của JLine hoặc shell có thể bị thay đổi cho những lần nhập lệnh sau.
+`operationFinished()`, `performOneStep()`, and `OperationCancelledException` are illustrative application components. Only install a custom handler when a command has special Ctrl+C handling requirements. If you replace the global handler without restoring it, JLine's or the shell's Ctrl+C behavior may be altered for subsequent commands.
 
-Handler trong ví dụ chỉ đặt cờ cancellation. Vòng xử lý chính nhận ra cờ và thực hiện cleanup trong `finally`. Không nên in nhiều dòng, chờ thread khác hoặc đóng terminal ngay bên trong signal handler.
+The handler in the example only sets a cancellation flag. The main processing loop observes the flag and runs cleanup in `finally`. Avoid printing multiple lines, waiting on other threads, or closing the terminal directly inside a signal handler.
 
-## 7. Phân biệt signal với Java thread interruption
+## 7. Distinguishing Signals from Java Thread Interruption
 
-Ctrl+C có thể được JLine biểu diễn thành `Terminal.Signal.INT`. Java thread interruption là cơ chế riêng của JVM, thường xảy ra khi một thread đang chờ bị gọi `interrupt()`.
+Ctrl+C can be represented by JLine as `Terminal.Signal.INT`. Java thread interruption is a separate JVM mechanism, typically triggered when `interrupt()` is called on a waiting thread.
 
-Nếu một phương thức blocking ném `InterruptedException`, hãy khôi phục trạng thái interrupt sau khi đã xử lý cleanup:
+If a blocking method throws `InterruptedException`, restore the interrupt status after handling cleanup:
 
 ~~~java
 public Result executeTask() {
@@ -203,7 +203,7 @@ public Result executeTask() {
     }
     catch (InterruptedException ex) {
         Thread.currentThread().interrupt();
-        throw new TaskInterruptedException("Tác vụ bị ngắt", ex);
+        throw new TaskInterruptedException("Task interrupted", ex);
     }
     finally {
         releaseTemporaryResources();
@@ -211,28 +211,28 @@ public Result executeTask() {
 }
 ~~~
 
-Ví dụ giả định `longRunningService.execute()` có thể ném `InterruptedException`. Khôi phục cờ interrupt giúp các lớp gọi phía trên biết thread đã bị ngắt. Không bắt `InterruptedException` rồi bỏ qua, vì như vậy có thể làm mất tín hiệu dừng của ứng dụng.
+The example assumes `longRunningService.execute()` may throw `InterruptedException`. Restoring the interrupt flag lets upper callers know the thread was interrupted. Never catch `InterruptedException` and swallow it, as doing so can lose the application's stop signal.
 
-Khi command dùng cả signal handler và thread cancellation, hãy xác định một cơ chế cancellation rõ ràng để chuyển yêu cầu dừng đến công việc đang chạy. Phần cleanup vẫn phải nằm trong luồng điều khiển có thể thực thi `finally`.
+When a command uses both a signal handler and thread cancellation, define a clear cancellation mechanism to propagate the stop request to the running work. Cleanup must still execute on a control path that runs `finally`.
 
-## 8. Khôi phục các chế độ hiển thị ANSI và giao diện toàn màn hình
+## 8. Restoring ANSI Display Modes and Full-Screen UIs
 
-JLine terminal attributes quản lý hành vi nhập liệu ở cấp terminal. Một số chế độ hiển thị lại do terminal emulator quản lý, ví dụ:
+JLine terminal attributes manage input behavior at the terminal level. Certain display modes are instead managed by the terminal emulator, such as:
 
-- Màu và thuộc tính chữ (bold, underline, inverse).
-- Ẩn hoặc hiện con trỏ.
+- Colors and text attributes (bold, underline, inverse).
+- Hiding or showing the cursor.
 - Alternate screen buffer.
 - Mouse tracking.
-- Chế độ bàn phím đặc biệt.
+- Special keyboard modes.
 
-Nếu code tự bật một chế độ hiển thị, hãy gửi chuỗi thoát tương ứng khi rời khỏi chế độ đó, kể cả khi có exception. Có thể dùng các capability mà terminal cung cấp qua JLine thay vì giả định mọi terminal hỗ trợ cùng một chuỗi ANSI.
+If your code enables a display mode directly, send the corresponding exit sequence when leaving that mode, even when an exception occurs. You can use terminal capabilities exposed through JLine instead of assuming every terminal supports the exact same ANSI sequence.
 
-Ví dụ, khi tự thay đổi màu hoặc thuộc tính chữ, hãy reset style sau khi in:
+For example, when changing colors or text attributes directly, reset the style after printing:
 
 ~~~java
 try {
     terminal.puts(InfoCmp.Capability.enter_bold_mode);
-    terminal.writer().println("Đang xử lý...");
+    terminal.writer().println("Processing...");
 }
 finally {
     terminal.puts(InfoCmp.Capability.exit_attribute_mode);
@@ -240,95 +240,95 @@ finally {
 }
 ~~~
 
-Đoạn mã cần import `org.jline.utils.InfoCmp`. Capability cụ thể phụ thuộc terminfo và loại terminal; hãy kiểm tra capability có được hỗ trợ trước khi phụ thuộc vào nó. Nếu dùng Spring Shell `TerminalUI` hoặc các component TUI của framework, ưu tiên lifecycle của component để kết thúc event loop và dọn trạng thái giao diện thay vì tự phát nhiều chuỗi điều khiển rời rạc.
+This snippet requires importing `org.jline.utils.InfoCmp`. Specific capabilities depend on terminfo and terminal type; verify whether a capability is supported before relying on it. When using Spring Shell's `TerminalUI` or the framework's TUI components, prefer the component lifecycle to terminate the event loop and clean up UI state instead of emitting scattered control sequences manually.
 
-Với giao diện toàn màn hình, JLine có capability `enter_ca_mode` và `exit_ca_mode` để vào/ra alternate screen. Với con trỏ, có `cursor_invisible` và `cursor_normal`. Hãy ghép mỗi thao tác bật với thao tác thoát tương ứng trong cùng một `try/finally`; nếu ứng dụng dùng `TerminalUI`, để thành phần UI quản lý các chế độ mà nó sở hữu.
+For full-screen interfaces, JLine provides `enter_ca_mode` and `exit_ca_mode` capabilities to enter/exit the alternate screen. For the cursor, there are `cursor_invisible` and `cursor_normal`. Pair every enable call with its matching exit call inside the same `try/finally`; if the application uses `TerminalUI`, let the UI component manage the modes it owns.
 
-Không giả định reset màu cũng khôi phục con trỏ, alternate screen và mouse tracking. Mỗi chế độ cần có thao tác thoát tương ứng hoặc phải được thành phần UI sở hữu nó quản lý.
+Do not assume resetting colors also restores the cursor, alternate screen, or mouse tracking. Each mode requires its own exit operation or must be managed by the UI component that owns it.
 
-## 9. Đóng shell và đóng ApplicationContext
+## 9. Closing the Shell and Closing ApplicationContext
 
-Trong Spring Shell 4.x, command built-in `quit` (có alias `exit`) kết thúc vòng lặp interactive shell. Khi application context đóng, các thành phần JLine của Spring Shell có cơ hội thực hiện cleanup và đóng terminal.
+In Spring Shell 4.x, the built-in `quit` command (aliased as `exit`) ends the interactive shell loop. When the application context closes, Spring Shell's JLine components have the opportunity to perform cleanup and close the terminal.
 
-Nếu cần yêu cầu Spring application context đóng sau khi shell hoàn tất phần thực thi, có thể cấu hình:
+If you need to instruct the Spring application context to close after the shell finishes executing, you can configure:
 
 ~~~properties
 spring.shell.context.close=true
 ~~~
 
-Property này không bật mặc định. Tài liệu Spring Shell mô tả nó đăng ký listener để yêu cầu đóng context sau khi shell hoàn thành logic thực thi. Điều này hữu ích với ứng dụng có thread nền hoặc tài nguyên khiến context vẫn còn sống sau khi runner kết thúc.
+This property is not enabled by default. Spring Shell documentation describes it as registering a listener to request context closure after the shell completes its execution logic. This is useful for applications with background threads or resources that would otherwise keep the context alive after the runner finishes.
 
-`quit` kết thúc vòng lặp shell; `spring.shell.context.close=true` điều khiển việc đóng application context sau khi shell hoàn tất. Khi context đóng, JLine auto-configuration thực hiện cleanup terminal theo lifecycle của nó. Không cần tự gọi `close()` trên terminal dùng chung từ command `quit` hoặc command nghiệp vụ.
+`quit` exits the shell loop; `spring.shell.context.close=true` controls closing the application context after the shell completes. When the context closes, JLine auto-configuration performs terminal cleanup according to its lifecycle. You do not need to call `close()` yourself on the shared terminal from `quit` or business commands.
 
-## 10. Điều gì xảy ra khi ứng dụng bị kết thúc đột ngột?
+## 10. What Happens When the Application Is Terminated Abruptly?
 
-`finally`, `AutoCloseable.close()` và shutdown hook giúp cleanup trong các đường kết thúc có thể kiểm soát. Nhưng không có cơ chế Java nào bảo đảm cleanup luôn chạy khi tiến trình bị kết thúc cưỡng bức.
+`finally`, `AutoCloseable.close()`, and shutdown hooks enable cleanup along controlled termination paths. However, no Java mechanism guarantees cleanup runs when a process is forcibly killed.
 
-| Tình huống | Khả năng cleanup |
+| Situation | Cleanup Likelihood |
 |---|---|
-| Command hoàn tất bình thường | `finally` chạy. |
-| Command ném exception | `finally` chạy khi stack unwinding diễn ra. |
-| Thread bị interrupt | Cleanup chạy nếu code xử lý interruption và thoát qua `finally`. |
-| Người dùng gọi `quit`/`exit` | Shell thoát theo luồng đóng bình thường; Spring/JLine thực hiện cleanup theo lifecycle. |
-| JVM nhận tín hiệu shutdown có thể xử lý | Shutdown hook có thể chạy, nhưng không thay thế cleanup ở `finally`. |
-| Tiến trình bị kill cưỡng bức, JVM crash hoặc máy mất điện | Không thể bảo đảm cleanup được thực thi. |
+| Command completes normally | `finally` runs. |
+| Command throws an exception | `finally` runs during stack unwinding. |
+| Thread is interrupted | Cleanup runs if code handles interruption and exits through `finally`. |
+| User invokes `quit`/`exit` | Shell exits via normal shutdown flow; Spring/JLine clean up via lifecycle. |
+| JVM receives a catchable shutdown signal | Shutdown hooks may run, but do not replace `finally` cleanup. |
+| Process is forcibly killed, JVM crashes, or power fails | Cleanup cannot be guaranteed to run. |
 
-Không dựa vào shutdown hook như cơ chế duy nhất để khôi phục terminal. Hãy khôi phục ngay sau mỗi vùng code thay đổi trạng thái bằng `finally`; shutdown hook chỉ là lớp bảo vệ bổ sung cho tài nguyên thuộc quyền sở hữu của ứng dụng.
+Do not rely on shutdown hooks as the sole mechanism for restoring the terminal. Restore immediately after every block that alters state using `finally`; shutdown hooks are only an extra safety layer for application-owned resources.
 
-## 11. Khôi phục terminal thủ công khi màn hình đã bị lỗi
+## 11. Manually Recovering a Terminal When the Screen Is Already Broken
 
-Nếu một chương trình bị dừng cưỡng bức sau khi tắt echo hoặc chuyển terminal sang raw mode, terminal hiện tại có thể không còn nhận lệnh như bình thường.
+If a program is forcibly terminated after disabling echo or switching the terminal to raw mode, the current terminal may no longer accept commands normally.
 
-Trên terminal POSIX, nếu vẫn nhập được command, có thể thử:
+On a POSIX terminal, if commands can still be typed, you can try:
 
 ~~~bash
 stty sane
 ~~~
 
-Lệnh này yêu cầu terminal line discipline trở về thiết lập thông thường, thường khôi phục echo và chế độ nhập theo dòng. Nếu màn hình vẫn còn màu, con trỏ hoặc layout bất thường, có thể chạy thêm:
+This command resets the terminal line discipline back to standard settings, usually restoring echo and line-oriented input. If the screen still has leftover colors, hidden cursor, or broken layout, you can additionally run:
 
 ~~~bash
 reset
 ~~~
 
-Trên Windows Terminal, PowerShell hoặc terminal tích hợp IDE, cách đơn giản nhất có thể là mở một terminal session mới hoặc dùng chức năng reset terminal của ứng dụng. Cách phục hồi cụ thể phụ thuộc terminal emulator và hệ điều hành.
+On Windows Terminal, PowerShell, or an IDE integrated terminal, the simplest option may be opening a new terminal session or using the application's reset-terminal function. Exact recovery steps depend on the terminal emulator and operating system.
 
-Đây là biện pháp khôi phục sau sự cố. Ứng dụng vẫn phải tự dọn trạng thái trong luồng thực thi bình thường để không buộc người dùng sửa terminal thủ công.
+This is an incident recovery measure. The application itself must still clean up state during normal execution paths so users are never forced to repair their terminal manually.
 
-## 12. Kiểm thử đường cleanup
+## 12. Testing Cleanup Paths
 
-Đừng chỉ kiểm tra command chạy thành công. Hãy chủ động tạo exception và interruption trong khi terminal đang ở trạng thái tạm thời.
+Do not only test the happy path where a command succeeds. Actively trigger exceptions and interruptions while the terminal is in a temporary state.
 
-Các ca kiểm thử cần có:
+Required test cases:
 
-1. Raw mode được bật rồi command kết thúc bình thường; `ECHO` và `ICANON` trở về giá trị ban đầu.
-2. Đọc input ném `IOException`; attributes vẫn được khôi phục.
-3. Command ném runtime exception; shell tiếp tục nhận command và terminal vẫn nhập được.
-4. Thread bị interrupt trong tác vụ blocking; cleanup chạy và interrupt flag được giữ lại.
-5. Ctrl+C trong thao tác có handler tùy chỉnh; handler trước đó được khôi phục sau khi command kết thúc.
-6. TUI kết thúc bình thường và do lỗi; event loop, cursor, alternate screen và mouse mode được dọn.
-7. Gọi `quit` hoặc đóng application context; terminal được đóng theo lifecycle.
-8. Chạy kiểm thử trên các terminal emulator và hệ điều hành mà ứng dụng hỗ trợ.
+1. Raw mode is enabled and the command finishes normally; `ECHO` and `ICANON` return to their initial values.
+2. Reading input throws `IOException`; attributes are still restored.
+3. Command throws a runtime exception; the shell continues accepting commands and the terminal remains usable for input.
+4. Thread is interrupted during a blocking operation; cleanup runs and the interrupt flag is preserved.
+5. Ctrl+C during an operation with a custom handler; the previous handler is restored after the command finishes.
+6. TUI exits normally and via error; event loop, cursor, alternate screen, and mouse mode are cleaned up.
+7. Invoking `quit` or closing the application context; the terminal is closed per lifecycle.
+8. Run tests across the terminal emulators and operating systems supported by the application.
 
-Với JLine, nên kiểm thử tích hợp bằng pseudo-terminal (PTY) để quan sát trạng thái terminal trước và sau khi command kết thúc. Kiểm tra object `Attributes` trong unit test là hữu ích, nhưng chưa đủ để xác nhận terminal emulator đã thoát alternate screen hoặc hiện lại con trỏ.
+With JLine, run integration tests using a pseudo-terminal (PTY) to observe terminal state before and after a command finishes. Checking the `Attributes` object in unit tests is useful, yet insufficient to prove a terminal emulator actually exited the alternate screen or restored the cursor.
 
-## 13. Quy trình thiết kế cleanup an toàn
+## 13. Workflow for Designing Safe Cleanup
 
-1. Xác định terminal attributes hoặc chế độ hiển thị mà code cần thay đổi.
-2. Lưu trạng thái ban đầu trước khi thay đổi.
-3. Đặt thao tác thay đổi trong một vùng `try/finally` ngắn.
-4. Khôi phục đúng trạng thái ban đầu trong `finally`.
-5. Nếu đăng ký signal handler, lưu và khôi phục handler trước đó.
-6. Nếu nhận `InterruptedException`, dọn tài nguyên và giữ lại interrupt flag.
-7. Chỉ đóng `Terminal` do chính code tạo; để Spring quản lý terminal dùng chung.
-8. Dùng lifecycle của Spring Shell/JLine khi đóng REPL hoặc application context.
-9. Kiểm thử cả lỗi, Ctrl+C, thread interruption và đóng ứng dụng.
+1. Identify which terminal attributes or display modes the code needs to modify.
+2. Save the original state before making changes.
+3. Wrap the modifying operations in a short `try/finally` block.
+4. Restore the exact original state inside `finally`.
+5. If registering a signal handler, save and restore the previous handler.
+6. If catching `InterruptedException`, clean up resources and preserve the interrupt flag.
+7. Only close a `Terminal` created by your own code; let Spring manage the shared terminal.
+8. Rely on the Spring Shell/JLine lifecycle when closing the REPL or application context.
+9. Test errors, Ctrl+C, thread interruption, and application shutdown.
 
-## Kết luận
+## Conclusion
 
-Khôi phục terminal là một phần của quản lý tài nguyên. Trong Spring Shell 4.x dùng JLine, hãy lưu `Attributes` trước khi vào raw mode, khôi phục bằng `setAttributes()` trong `finally`, và trả signal handler về trạng thái trước đó nếu đã thay đổi. Terminal do Spring Shell quản lý cần được đóng theo lifecycle của application context; command chỉ nên khôi phục trạng thái tạm thời mà nó tự thay đổi. Với màu, con trỏ, alternate screen và mouse tracking, hãy thoát từng chế độ tương ứng. Cleanup trong `finally` là tuyến bảo vệ chính; shutdown hook và thao tác reset thủ công chỉ hỗ trợ những trường hợp tiến trình bị dừng ngoài luồng kiểm soát.
+Terminal restoration is part of resource management. In Spring Shell 4.x with JLine, save `Attributes` before entering raw mode, restore them with `setAttributes()` in `finally`, and restore any signal handler you replaced. Terminals managed by Spring Shell should be closed by the application context lifecycle; commands should only restore temporary state they changed themselves. For colors, cursor visibility, alternate screen, and mouse tracking, exit each corresponding mode. Cleanup in `finally` is the primary line of defense; shutdown hooks and manual reset commands only assist when a process stops outside normal control flow.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html)
 - [Spring Shell 4.0.4 – Quit and Exit](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html)

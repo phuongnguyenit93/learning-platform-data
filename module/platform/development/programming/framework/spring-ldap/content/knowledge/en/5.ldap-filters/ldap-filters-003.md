@@ -1,20 +1,20 @@
-# AND, OR và NOT filter trong LDAP
+# AND, OR, and NOT Filters in LDAP
 
-LDAP cho phép tìm kiếm các entry trong một nhánh thư mục bằng **search filter**. Một điều kiện đơn giản như `(uid=lan)` kiểm tra một thuộc tính; trong ứng dụng thực tế, ta thường cần kết hợp nhiều điều kiện: chỉ lấy tài khoản thuộc một lớp đối tượng nhất định, thuộc một trong vài nhóm phòng ban và loại trừ một tập tài khoản. LDAP cung cấp ba toán tử logic chính cho mục đích này: **AND** (`&`), **OR** (`|`) và **NOT** (`!`).
+LDAP allows searching for entries in a directory branch using a **search filter**. A simple condition like `(uid=lan)` checks a single attribute; in real applications, you often need to combine multiple conditions: selecting only accounts of a certain object class, belonging to one of several department groups, and excluding a set of accounts. LDAP provides three primary logical operators for this purpose: **AND** (`&`), **OR** (`|`), and **NOT** (`!`).
 
-Trong Spring LDAP, bạn có thể gửi filter qua `LdapTemplate`/`LdapClient` hoặc dùng các lớp dựng filter để xử lý giá trị đầu vào an toàn. Bài học thuộc chương **Filter LDAP** này tập trung vào cú pháp, ý nghĩa, cách lồng điều kiện và những lỗi thường gặp khi đưa bộ lọc vào ứng dụng Spring.
+In Spring LDAP, you can send filters via `LdapTemplate`/`LdapClient` or use filter builder classes to handle input values safely. This lesson in the **LDAP Filters** chapter focuses on syntax, semantics, how to nest conditions, and common pitfalls when integrating filters into a Spring application.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc và viết đúng cú pháp prefix của AND, OR, NOT trong LDAP filter.
-- Xác định entry nào khớp một filter lồng nhau và tránh nhầm với cú pháp SQL/Java.
-- Hiểu sự khác biệt giữa `(!(mail=*))` và `(!(mail=foo@example.org))`.
-- Dùng filter builder trong Spring LDAP để kết hợp điều kiện, escape giá trị và tránh LDAP filter injection.
-- Phân biệt phần việc của **filter**, **search base**, **search scope** và quyền truy cập.
+- Read and write valid prefix syntax for AND, OR, and NOT in LDAP filters.
+- Determine which entries match a nested filter and avoid confusing LDAP syntax with SQL/Java syntax.
+- Understand the difference between `(!(mail=*))` and `(!(mail=foo@example.org))`.
+- Use filter builders in Spring LDAP to combine conditions, escape values, and prevent LDAP filter injection.
+- Distinguish the responsibilities of **filter**, **search base**, **search scope**, and access permissions.
 
-## 1. Bối cảnh: tìm entry trong một nhánh LDAP
+## 1. Context: searching for entries in an LDAP branch
 
-Giả sử directory có nhánh `ou=people,dc=example,dc=org` và các entry:
+Suppose the directory has the branch `ou=people,dc=example,dc=org` and these entries:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -50,127 +50,127 @@ sn: Account
 ou: Engineering
 ```
 
-Để tìm Lan bằng một điều kiện bằng nhau, ta viết:
+To find Lan with an equality condition, you write:
 
 ```ldap
 (uid=lan)
 ```
 
-Bộ lọc trên là một **assertion**: entry có ít nhất một giá trị `uid` thỏa quy tắc so khớp bằng nhau của loại thuộc tính đó hay không. Nếu chỉ cần entry có attribute `mail`, dùng filter hiện diện:
+The filter above is an **assertion**: whether an entry has at least one `uid` value satisfying the equality matching rule of that attribute type. If you only need entries that have the `mail` attribute, use a presence filter:
 
 ```ldap
 (mail=*)
 ```
 
-Các toán tử logic sẽ **kết hợp những filter con** như trên. Chúng không thay thế quy tắc so sánh giá trị của từng attribute.
+Logical operators **combine sub-filters** like these. They do not replace the comparison rules for individual attributes.
 
-## 2. Cú pháp prefix của AND, OR và NOT
+## 2. Prefix syntax of AND, OR, and NOT
 
-Theo định dạng biểu diễn chuỗi LDAP filter (RFC 4515), mỗi filter nằm trong cặp ngoặc tròn. Toán tử logic nằm **ngay đầu** filter cha, sau đó là các filter con:
+According to the LDAP filter string representation format (RFC 4515), each filter is enclosed in parentheses. The logical operator appears **right at the start** of the parent filter, followed by its child filters:
 
-| Toán tử | Ký hiệu | Quy tắc |
+| Operator | Symbol | Rule |
 | --- | --- | --- |
-| **AND** | `&` | Khớp khi **tất cả** filter con khớp |
-| **OR** | `\|` | Khớp khi **ít nhất một** filter con khớp |
-| **NOT** | `!` | Đảo kết quả của **một** filter con |
+| **AND** | `&` | Matches when **all** child filters match |
+| **OR** | `\|` | Matches when **at least one** child filter matches |
+| **NOT** | `!` | Inverts the result of **one** child filter |
 
-Ví dụ AND:
+AND example:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(ou=Engineering))
 ```
 
-Ví dụ OR:
+OR example:
 
 ```ldap
 (|(ou=Engineering)(ou=QA))
 ```
 
-Ví dụ NOT:
+NOT example:
 
 ```ldap
 (!(uid=guest))
 ```
 
-Trong ví dụ AND, dấu `&` không dùng để ghép văn bản. Hai biểu thức `(objectClass=inetOrgPerson)` và `(ou=Engineering)` đều là filter con hoàn chỉnh. Tương tự, OR phải chứa các filter con có ngoặc.
+In the AND example, `&` does not concatenate text. Both `(objectClass=inetOrgPerson)` and `(ou=Engineering)` are complete child filters. Likewise, OR must contain parenthesized child filters.
 
-**Không viết theo dạng infix của Java/SQL:**
+**Do not write infix syntax as in Java or SQL:**
 
 ```text
-(uid=lan AND ou=Engineering)     # Không phải LDAP filter hợp lệ
-(uid=lan)||(uid=minh)            # Không phải một LDAP filter hợp lệ
-AND((uid=lan),(ou=Engineering))   # Không phải cú pháp LDAP
+(uid=lan AND ou=Engineering)     # Not a valid LDAP filter
+(uid=lan)||(uid=minh)            # Not a valid LDAP filter
+AND((uid=lan),(ou=Engineering))   # Not LDAP syntax
 ```
 
-Với các toán tử lồng nhau, **ngoặc thể hiện chính xác cấu trúc cây**, không cần và cũng không có quy tắc ưu tiên AND trước OR như trong một số ngôn ngữ lập trình. NOT luôn áp dụng lên đúng **một filter con**, muốn phủ định nhiều điều kiện phải bọc chúng trong AND hoặc OR.
+For nested operators, **parentheses explicitly express the tree structure**; there is no need for, and no rule giving, AND precedence over OR as in some programming languages. NOT always applies to exactly **one child filter**; to negate multiple conditions, wrap them in AND or OR.
 
-## 3. AND: mọi điều kiện đều phải khớp
+## 3. AND: every condition must match
 
-Filter dưới đây chọn những entry có object class phù hợp và thuộc bộ phận Engineering:
+The filter below selects entries that have the appropriate object class and belong to the Engineering department:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(ou=Engineering))
 ```
 
-Trên dữ liệu mẫu, Lan và guest có thể khớp; Minh không khớp do `ou=QA`.
+On the sample data, Lan and guest match; Minh does not match because `ou=QA`.
 
-Nếu thêm điều kiện hiện diện của email:
+If you add a presence condition for email:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(ou=Engineering)(mail=*))
 ```
 
-chỉ còn Lan, vì guest không có `mail` trong ví dụ. Một AND có thể có **nhiều filter con**, không giới hạn ở hai điều kiện trong cách viết minh họa.
+only Lan remains, because guest has no `mail` in the example. An AND filter can have **many child filters**, not limited to the two conditions shown in the illustration.
 
-Hãy đọc AND theo câu tiếng Việt: “Là inetOrgPerson **và** thuộc Engineering **và** có mail.”
+Read AND in plain English: "Is inetOrgPerson **and** belongs to Engineering **and** has mail."
 
-> Cú pháp filter không quyết định máy chủ phân loại một entry như thế nào ngoài các quy tắc LDAP thực tế: object class, schema, matching rule, ACL và dữ liệu lưu trữ vẫn ảnh hưởng kết quả.
+> Filter syntax does not determine how the server classifies an entry outside real LDAP rules: object classes, schemas, matching rules, ACLs, and stored data still affect the results.
 
-## 4. OR: chỉ cần một nhánh khớp
+## 4. OR: only one branch needs to match
 
-Giả sử cần lấy người thuộc Engineering **hoặc** QA:
+Suppose you need people belonging to Engineering **or** QA:
 
 ```ldap
 (|(ou=Engineering)(ou=QA))
 ```
 
-Trên dữ liệu mẫu, cả ba entry có thể khớp vì mỗi entry có một trong hai giá trị `ou`. Trong LDAP, nếu `ou` là thuộc tính nhiều giá trị, một entry có giá trị `Engineering` **và** `QA` cũng có thể khớp OR; không cần xử lý riêng từng phần tử.
+On the sample data, all three entries match because each has one of the two `ou` values. In LDAP, if `ou` is a multi-valued attribute, an entry with both `Engineering` **and** `QA` also matches OR; there is no need to handle elements individually.
 
-Để tìm một trong hai mã tài khoản:
+To search for either of two account IDs:
 
 ```ldap
 (|(uid=lan)(uid=minh))
 ```
 
-Filter này chỉ khớp Lan hoặc Minh. OR cũng có thể chứa ba điều kiện trở lên:
+This filter matches only Lan or Minh. OR can also contain three or more conditions:
 
 ```ldap
 (|(uid=lan)(uid=minh)(uid=guest))
 ```
 
-**OR không có nghĩa kết quả chỉ được khớp một nhánh.** Nếu một entry đáp ứng cả hai điều kiện, nó vẫn xuất hiện như một entry kết quả của truy vấn, không thành hai bản ghi vì khớp hai nhánh.
+**OR does not mean an entry can only match one branch.** If an entry satisfies both conditions, it still appears once as a matching entry in the query result, not twice for matching two branches.
 
-## 5. NOT: phủ định đúng một filter con
+## 5. NOT: negating exactly one child filter
 
-Để loại trừ tài khoản có `uid=guest`:
+To exclude the account with `uid=guest`:
 
 ```ldap
 (!(uid=guest))
 ```
 
-Đây là NOT của bộ lọc bằng nhau `(uid=guest)`; trên dữ liệu mẫu, Lan và Minh khớp.
+This is the NOT of the equality filter `(uid=guest)`; on the sample data, Lan and Minh match.
 
-Để tìm những entry **không có** attribute `mail`, dùng NOT của phép kiểm tra hiện diện:
+To find entries **without** the `mail` attribute, use NOT of a presence filter:
 
 ```ldap
 (!(mail=*))
 ```
 
-Trong ví dụ, guest khớp điều kiện này.
+In the example, guest matches this condition.
 
-### Phủ định một giá trị khác với yêu cầu không có thuộc tính
+### Negating a value differs from requiring an attribute to be absent
 
-Hai filter sau có ý nghĩa khác nhau:
+These two filters have different meanings:
 
 ```ldap
 (!(mail=lan@example.org))
@@ -180,29 +180,29 @@ Hai filter sau có ý nghĩa khác nhau:
 (!(mail=*))
 ```
 
-Filter thứ nhất có nghĩa “không thỏa phép so khớp `mail=lan@example.org`”. Theo đánh giá thông thường, nó có thể khớp cả entry có email khác **lẫn entry thiếu `mail`**. Filter thứ hai chỉ kiểm tra rằng attribute `mail` không hiện diện. Vì vậy, **NOT equality không tương đương với NOT presence**.
+The first filter means "does not satisfy the match `mail=lan@example.org`". Under standard evaluation, it can match both entries with a different email **and entries missing `mail`**. The second filter checks only that the `mail` attribute is not present. Therefore, **NOT equality is not equivalent to NOT presence**.
 
-Khi muốn lấy entry **có mail nhưng mail không bằng** `lan@example.org`, hãy viết rõ hai điều kiện:
+When you want entries that **have mail, and whose mail does not equal** `lan@example.org`, write both conditions explicitly:
 
 ```ldap
 (&(mail=*)(!(mail=lan@example.org)))
 ```
 
-**Trường hợp attribute có nhiều giá trị:** nếu một entry chứa cả `lan@example.org` và `other@example.org`, filter `(!(mail=lan@example.org))` **không khớp**, bởi điều kiện equality bên trong đã khớp một value. NOT không có nghĩa “tồn tại ít nhất một value khác”; nó phủ định kết quả của filter con trên **toàn entry**.
+**Multi-valued attribute case:** if an entry contains both `lan@example.org` and `other@example.org`, the filter `(!(mail=lan@example.org))` **does not match**, because the inner equality condition matched one value. NOT does not mean "there exists at least one other value"; it negates the result of the child filter across the **entire entry**.
 
-Theo LDAP, ngoài TRUE/FALSE còn có thể có trạng thái **Undefined** đối với các điều kiện không đánh giá được (ví dụ quy tắc so khớp không được nhận biết trong một số trường hợp). NOT trên Undefined vẫn là Undefined, không tự biến thành TRUE. Vì vậy, không nên coi NOT là một cơ chế bảo đảm lấy mọi entry còn lại trong mọi hoàn cảnh và mọi cấu hình máy chủ.
+In LDAP, besides TRUE and FALSE, there can also be an **Undefined** state for conditions that cannot be evaluated (for example, an unrecognized matching rule in certain cases). NOT applied to Undefined remains Undefined and does not automatically become TRUE. Therefore, do not treat NOT as a guarantee of retrieving all remaining entries under all circumstances and server configurations.
 
-## 6. Kết hợp nhiều tầng logic
+## 6. Combining multiple levels of logic
 
-Yêu cầu nghiệp vụ: “Lấy tài khoản thuộc object class `inetOrgPerson`, nằm trong Engineering **hoặc** QA, và **không phải** guest.”
+Business requirement: "Retrieve accounts of object class `inetOrgPerson`, located in Engineering **or** QA, and **not** guest."
 
-Filter tương ứng:
+Corresponding filter:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(|(ou=Engineering)(ou=QA))(!(uid=guest)))
 ```
 
-Để dễ đọc, có thể định dạng theo cây (chỉ dùng để giải thích, khi truyền đi vẫn là một chuỗi filter hợp lệ):
+For readability, it can be formatted as a tree (for explanation only; when transmitted, it remains a single valid filter string):
 
 ```text
 AND
@@ -214,74 +214,74 @@ AND
     └── uid = guest
 ```
 
-Với ba entry mẫu, Lan và Minh đáp ứng; guest bị loại bởi NOT.
+With the three sample entries, Lan and Minh match; guest is excluded by NOT.
 
-So sánh hai filter có ngoặc khác nhau:
+Compare two filters with different parenthesization:
 
 ```ldap
 (&(|(ou=Engineering)(ou=QA))(mail=*))
 ```
 
-Ý nghĩa: “(Engineering hoặc QA) **và** có mail”. Lan, Minh khớp; guest không khớp.
+Meaning: "(Engineering or QA) **and** has mail". Lan and Minh match; guest does not.
 
 ```ldap
 (|(ou=Engineering)(&(ou=QA)(mail=*)))
 ```
 
-Ý nghĩa: “Engineering **hoặc** (QA và có mail)”. Trong ví dụ, guest khớp vì thuộc Engineering dù không có mail.
+Meaning: "Engineering **or** (QA and has mail)". In the example, guest matches because it belongs to Engineering even though it has no mail.
 
-Đây là lý do phải **mô tả nhóm điều kiện rõ ràng trước khi viết filter**, đặc biệt khi kết hợp quyền truy cập hoặc trạng thái tài khoản.
+This is why you must **define condition groupings clearly before writing a filter**, especially when combining access rights or account states.
 
-### Luật De Morgan giúp đọc filter có NOT
+### De Morgan's laws help read filters with NOT
 
-NOT có thể phủ định **toàn bộ** một nhóm OR hoặc AND:
+NOT can negate an **entire** OR or AND group:
 
 ```ldap
 (!(|(ou=Engineering)(ou=QA)))
 ```
 
-Tương đương về logic với:
+Logically equivalent to:
 
 ```ldap
 (&(!(ou=Engineering))(!(ou=QA)))
 ```
 
-Tương tự:
+Similarly:
 
 ```ldap
 (!(&(mail=*)(uid=guest)))
 ```
 
-Tương đương về logic với:
+Logically equivalent to:
 
 ```ldap
 (|(!(mail=*))(!(uid=guest)))
 ```
 
-Với phép đánh giá ba trạng thái của LDAP, các phép biến đổi De Morgan này vẫn đúng theo quy tắc logic tương ứng; nhưng kết quả cụ thể phụ thuộc khả năng đánh giá từng điều kiện. **Đừng bỏ ngoặc** khi đổi hoặc rút gọn.
+Under LDAP's three-valued evaluation, these De Morgan transformations still hold according to the corresponding logical rules; however, concrete results depend on whether each condition can be evaluated. **Do not drop parentheses** when rewriting or simplifying.
 
-## 7. Tự xây filter an toàn với Spring LDAP
+## 7. Building filters safely with Spring LDAP
 
-Khi giá trị được nhập từ form hoặc API, tuyệt đối tránh nối trực tiếp chuỗi đầu vào vào filter:
+When values come from a form or API, strictly avoid concatenating raw input directly into a filter:
 
 ```java
-// Không an toàn: userUid do người dùng cung cấp có thể chứa ký tự đặc biệt.
+// Unsafe: user-supplied userUid may contain special characters.
 String filter = "(uid=" + userUid + ")";
 ```
 
-LDAP filter dùng các ký tự có ý nghĩa cú pháp như `*`, `(`, `)` và `\`. Nếu đầu vào có chuỗi chứa ký tự đặc biệt, nối chuỗi thô có thể làm sai cấu trúc điều kiện hoặc dẫn tới **LDAP filter injection**.
+LDAP filters use characters with syntactic meaning such as `*`, `(`, `)`, and `\`. If input contains special characters, raw string concatenation can break the condition structure or lead to **LDAP filter injection**.
 
-Spring LDAP cung cấp các lớp filter builder:
+Spring LDAP provides filter builder classes:
 
-| Lớp | Vai trò |
+| Class | Role |
 | --- | --- |
-| `EqualsFilter` | Tạo phép so khớp bằng nhau và escape giá trị |
-| `PresentFilter` | Kiểm tra sự hiện diện của attribute |
-| `AndFilter` | Gom những filter con với AND |
-| `OrFilter` | Gom những filter con với OR |
-| `NotFilter` | Phủ định một filter con |
+| `EqualsFilter` | Creates an equality match and escapes the value |
+| `PresentFilter` | Checks for attribute presence |
+| `AndFilter` | Combines child filters with AND |
+| `OrFilter` | Combines child filters with OR |
+| `NotFilter` | Negates a child filter |
 
-Ví dụ dùng `LdapTemplate` và các lớp trong `org.springframework.ldap.filter`:
+Example using `LdapTemplate` and classes in `org.springframework.ldap.filter`:
 
 ```java
 import java.util.List;
@@ -314,8 +314,8 @@ public final class PeopleDirectory {
         filter.and(new NotFilter(new EqualsFilter("uid", "guest")));
         filter.and(new PresentFilter("uid"));
 
-        // ContextSource có base = dc=example,dc=org.
-        // Search base chỉ là ou=people, tương đối với ContextSource base.
+        // ContextSource has base = dc=example,dc=org.
+        // Search base is simply ou=people, relative to the ContextSource base.
         return ldapTemplate.search(
             "ou=people",
             filter.encode(),
@@ -326,25 +326,25 @@ public final class PeopleDirectory {
 }
 ```
 
-Với `departmentA = "Engineering"` và `departmentB = "QA"`, builder tạo logic tương đương:
+With `departmentA = "Engineering"` and `departmentB = "QA"`, the builder produces logic equivalent to:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(|(ou=Engineering)(ou=QA))(!(uid=guest))(uid=*))
 ```
 
-Giải thích:
+Explanation:
 
-1. `OrFilter` gom hai phép so khớp bộ phận thành một nhánh OR.
-2. `AndFilter` gắn thêm yêu cầu object class, phủ định guest và sự hiện diện `uid`.
-3. `EqualsFilter` xử lý escape **giá trị** như `departmentA` và `departmentB` trước khi mã hóa filter. Đây là điểm quan trọng khi dữ liệu đến từ bên ngoài.
-4. `filter.encode()` tạo chuỗi filter chuẩn để truyền vào `LdapTemplate.search`.
-5. Tham số `"ou=people"` là **search base tương đối** với base context đã cấu hình. Nó xác định nơi tìm, còn filter xác định entry nào khớp.
+1. `OrFilter` groups the two department matches into an OR branch.
+2. `AndFilter` adds the object class requirement, guest exclusion, and `uid` presence.
+3. `EqualsFilter` escapes **values** such as `departmentA` and `departmentB` before encoding the filter. This is critical when data comes from external sources.
+4. `filter.encode()` generates a standard filter string to pass into `LdapTemplate.search`.
+5. The `"ou=people"` parameter is a **relative search base** under the configured base context. It determines where to search, while the filter determines which entries match.
 
-Ví dụ giả định LDAP server cho phép đọc `uid` và `ou` trong các entry phù hợp. Trong code thực tế, nên kiểm soát null/thuộc tính bị thiếu nếu không có filter hiện diện, mapping kết quả theo cấu trúc dữ liệu ứng dụng và giới hạn kích thước tìm kiếm khi cần.
+The example assumes the LDAP server allows reading `uid` and `ou` on matching entries. In real code, handle nulls or missing attributes if there is no presence filter, map results to application data structures, and limit search size when appropriate.
 
-### Kết hợp AND qua `LdapQueryBuilder`
+### Combining AND via `LdapQueryBuilder`
 
-Nếu chỉ cần các điều kiện liên tiếp đơn giản, Spring LDAP còn hỗ trợ query builder:
+When only simple chained conditions are needed, Spring LDAP also provides a query builder:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -358,90 +358,90 @@ List<String> lanEntries = ldapTemplate.search(
 );
 ```
 
-Query builder hữu ích khi viết ngắn gọn và escape giá trị. Với bộ lọc lồng nhau phức tạp nhiều tầng AND/OR/NOT, cách dùng `AndFilter`, `OrFilter` và `NotFilter` làm **cấu trúc nhóm** rõ ràng hơn. Đừng ghép các chuỗi filter con bằng toán tử `&&`/`||` của Java.
+The query builder is convenient for concise queries and value escaping. For deeply nested filters with multiple levels of AND/OR/NOT, using `AndFilter`, `OrFilter`, and `NotFilter` makes the **grouping structure** clearer. Never join filter substrings using Java's `&&` or `||` operators.
 
-## 8. Escape giá trị, wildcard và giới hạn của filter builder
+## 8. Value escaping, wildcards, and limits of filter builders
 
-Theo RFC 4515, khi muốn đưa các ký tự có ý nghĩa cú pháp vào **giá trị cần so khớp theo nghĩa đen**, cần biểu diễn dưới dạng escape:
+According to RFC 4515, when you want to include characters with syntactic meaning inside a **value matched literally**, represent them in escaped form:
 
-| Ký tự trong giá trị | Cách biểu diễn trong filter |
+| Character in value | Representation in filter |
 | --- | --- |
 | `*` | `\2a` |
 | `(` | `\28` |
 | `)` | `\29` |
-| Dấu gạch chéo ngược `\` | `\5c` |
-| Byte NUL | `\00` |
+| Backslash `\` | `\5c` |
+| NUL byte | `\00` |
 
-Ví dụ, tên tài khoản chứa dấu sao **thực sự** `lan*` cần so khớp như một giá trị literal:
+For example, an account name containing an **actual** asterisk `lan*` must be matched as a literal value:
 
 ```ldap
 (uid=lan\2a)
 ```
 
-Trong khi đó:
+Meanwhile:
 
 ```ldap
 (uid=lan*)
 ```
 
-là điều kiện substring bắt đầu bằng `lan`, **không phải** phép so khớp bằng giá trị `lan*`. Còn `(uid=*)` chỉ kiểm tra sự hiện diện của thuộc tính.
+is a substring condition starting with `lan`, **not** an equality match for the value `lan*`. And `(uid=*)` only checks for attribute presence.
 
-Khi dùng `new EqualsFilter("uid", userUid)`, builder sẽ escape phần **giá trị**. Nếu cần tìm substring, hãy dùng API tạo substring filter tương ứng với nhu cầu, đừng chèn ký tự wildcard vào đầu vào dành cho equality rồi mong chúng tự mang nghĩa tìm gần đúng.
+When using `new EqualsFilter("uid", userUid)`, the builder escapes the **value** part. If you need substring matching, use the appropriate substring filter builder API for your use case; do not inject wildcard characters into an equality input expecting it to turn into a fuzzy match.
 
-**Lưu ý bảo mật:** builder thường xử lý escaping giá trị, nhưng bạn vẫn phải **kiểm soát tên attribute và cấu trúc truy vấn**. Đừng chấp nhận tùy ý một tên trường, toán tử, search base hoặc search scope do người dùng truyền vào nếu chính sách ứng dụng không cho phép. Dùng danh sách field hợp lệ (allowlist), giới hạn truy vấn phù hợp và kiểm soát ACL phía server. Escape filter và escape DN là **hai quy tắc khác nhau**, không dùng thay thế cho nhau.
+**Security note:** builders typically handle value escaping, but you must still **validate attribute names and query structure**. Do not accept arbitrary field names, operators, search bases, or search scopes from users unless application policy explicitly allows them. Use an allowlist of valid fields, appropriate query limits, and server-side ACL enforcement. Filter escaping and DN escaping follow **two different rulesets** and must not be used interchangeably.
 
-## 9. Filter không quyết định phạm vi hay quyền truy cập
+## 9. Filters do not determine scope or access permissions
 
-Một truy vấn LDAP có ba yếu tố chính:
+An LDAP query has three main components:
 
-| Yếu tố | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the question | Example |
 | --- | --- | --- |
-| **Search base** | Bắt đầu tìm từ đâu? | `ou=people,dc=example,dc=org` |
-| **Search scope** | Tìm ở một entry, một cấp hay toàn bộ cây con? | `SUBTREE` |
-| **Search filter** | Entry nào thỏa điều kiện? | `(&(ou=Engineering)(mail=*))` |
+| **Search base** | Where to start searching? | `ou=people,dc=example,dc=org` |
+| **Search scope** | Search one entry, one level, or the entire subtree? | `SUBTREE` |
+| **Search filter** | Which entries satisfy the condition? | `(&(ou=Engineering)(mail=*))` |
 
-Nếu `ContextSource` của Spring LDAP đặt base `dc=example,dc=org`, thì `LdapTemplate.search("ou=people", ...)` tìm tương đối dưới base đó. Một filter OR dù rất rộng cũng **không tự vượt qua phạm vi search base/scope**.
+If Spring LDAP's `ContextSource` sets the base `dc=example,dc=org`, then `LdapTemplate.search("ou=people", ...)` searches relatively under that base. Even a very broad OR filter **cannot bypass the search base or search scope**.
 
-Mặt khác, filter **không thay thế phân quyền**. Khi tài khoản bind thiếu quyền đọc một entry hoặc attribute, kết quả có thể khác so với truy vấn bằng tài khoản quản trị. Khi sử dụng dữ liệu người dùng trong filter, kết nối phải được bảo vệ bằng TLS (LDAPS hoặc StartTLS được cấu hình chính xác), quyền bind được giới hạn và server cần áp dụng chính sách phân quyền phù hợp.
+On the other hand, filters **do not replace authorization**. When a bind account lacks permission to read an entry or attribute, the results can differ from a query run with an administrative account. When using user-supplied data in filters, connections must be protected with TLS (properly configured LDAPS or StartTLS), bind permissions must be restricted, and the server must enforce appropriate access control policies.
 
-Về hiệu năng, một filter OR trên nhiều điều kiện có thể làm tăng công việc tìm kiếm, nhất là khi dùng attribute không có index. NOT và substring rộng cũng có thể khó tối ưu. Nếu truy vấn trên tập dữ liệu lớn, đo kiểm trên directory server thực tế, dùng search base đủ hẹp và tham khảo index của server; không suy ra hiệu năng chỉ từ số toán tử trong filter.
+In terms of performance, an OR filter across many conditions can increase search workload, especially when using unindexed attributes. NOT and broad substring filters can also be hard to optimize. When querying large datasets, benchmark on a real directory server, use a sufficiently narrow search base, and consult server indexes; do not infer performance solely from the number of operators in a filter.
 
-## 10. Những lỗi dễ gặp khi viết AND/OR/NOT
+## 10. Common mistakes when writing AND/OR/NOT
 
-| Sai lầm | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Dùng `AND`/`OR` dạng chữ hoặc `&&`/`||` của Java trong filter | Dùng cú pháp prefix `&`, `\|`, `!` và bao ngoặc các filter con |
-| Viết NOT với hai filter con trực tiếp | Dùng NOT phủ định một nhóm AND/OR: `(!(&(a=x)(b=y)))` |
-| Nghĩ NOT một giá trị đồng nghĩa không có attribute | Phân biệt `(!(mail=foo@example.org))` với `(!(mail=*))` |
-| Muốn mọi entry có email khác `foo`, kể cả khi attribute nhiều giá trị | Xác định rõ nghiệp vụ; `(!(mail=foo))` loại entry có **bất kỳ** value khớp `foo` |
-| Bỏ ngoặc vì cho rằng AND được ưu tiên hơn OR | Đặt cấu trúc nhóm rõ ràng như `(&(...)(\|(...)(...)))` |
-| Ghép chuỗi filter từ form tìm kiếm | Dùng `EqualsFilter`/query builder và allowlist attribute |
-| Dùng `(uid=lan*)` để tìm dấu `*` literal | Escape thành `(uid=lan\2a)` hoặc dùng equality builder |
-| Filter đúng nhưng không ra kết quả | Kiểm tra search base, scope, schema, dữ liệu, ACL và matching rule |
+| Using literal words `AND`/`OR` or Java `&&`/`\|\|` inside a filter | Use prefix syntax `&`, `\|`, `!` and parenthesize child filters |
+| Writing NOT with two direct child filters | Use NOT to negate an AND/OR group: `(!(&(a=x)(b=y)))` |
+| Assuming NOT of a value means the attribute is absent | Distinguish `(!(mail=foo@example.org))` from `(!(mail=*))` |
+| Wanting every entry with an email different from `foo`, even for multi-valued attributes | Clarify business rules; `(!(mail=foo))` excludes entries with **any** value matching `foo` |
+| Dropping parentheses assuming AND has higher precedence than OR | Use explicit grouping such as `(&(...)(\|(...)(...)))` |
+| Concatenating filter strings from a search form | Use `EqualsFilter`/query builder and an attribute allowlist |
+| Using `(uid=lan*)` to match a literal `*` | Escape as `(uid=lan\2a)` or use an equality builder |
+| Filter looks right but returns no results | Check search base, scope, schema, data, ACLs, and matching rules |
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-check lab
 
-Hãy dùng ba entry Lan, Minh và guest ở đầu bài. Giả sử search base là `ou=people,dc=example,dc=org`, search scope là subtree và tài khoản có đủ quyền đọc.
+Use the three entries Lan, Minh, and guest from the start of the lesson. Assume the search base is `ou=people,dc=example,dc=org`, the search scope is subtree, and the account has sufficient read permissions.
 
-**Bài 1.** Filter nào lấy cả Lan và Minh nhưng bỏ guest?
+**Exercise 1.** Which filter retrieves both Lan and Minh while excluding guest?
 
 ```ldap
 (&(objectClass=inetOrgPerson)(|(ou=Engineering)(ou=QA))(!(uid=guest)))
 ```
 
-**Bài 2.** Filter nào chỉ lấy các entry trong Engineering **có mail**?
+**Exercise 2.** Which filter retrieves only entries in Engineering **that have mail**?
 
 ```ldap
 (&(ou=Engineering)(mail=*))
 ```
 
-**Bài 3.** Filter nào lấy những entry **không có mail**?
+**Exercise 3.** Which filter retrieves entries **without mail**?
 
 ```ldap
 (!(mail=*))
 ```
 
-**Bài 4.** Giải thích sự khác nhau giữa hai filter:
+**Exercise 4.** Explain the difference between these two filters:
 
 ```ldap
 (&(|(ou=Engineering)(ou=QA))(mail=*))
@@ -451,32 +451,32 @@ Hãy dùng ba entry Lan, Minh và guest ở đầu bài. Giả sử search base 
 (|(ou=Engineering)(&(ou=QA)(mail=*)))
 ```
 
-**Bài 5.** Đầu vào `userUid` chứa literal `lan*`. Hãy tạo filter tìm đúng giá trị có dấu sao bằng Spring LDAP:
+**Exercise 5.** The input `userUid` contains the literal `lan*`. Build a filter matching that exact value including the asterisk using Spring LDAP:
 
 ```java
 String userUid = "lan*";
 String filter = new EqualsFilter("uid", userUid).encode();
-// filter tương đương: (uid=lan\2a)
+// equivalent filter: (uid=lan\2a)
 ```
 
-**Đáp án và cách kiểm tra:**
+**Answers and verification:**
 
-1. Lan và Minh khớp: cả hai là `inetOrgPerson`, thuộc Engineering/QA và không có `uid=guest`.
-2. Lan khớp; guest thuộc Engineering nhưng không có `mail` trong dữ liệu mẫu.
-3. Guest khớp vì thiếu `mail`.
-4. Filter thứ nhất yêu cầu **có mail cho cả hai bộ phận**, nên khớp Lan/Minh. Filter thứ hai cho toàn bộ Engineering đi qua nhánh OR thứ nhất, kể cả guest không có mail; vì vậy khớp cả ba.
-5. `EqualsFilter` escape dấu sao như ký tự literal; bộ lọc không trở thành substring filter `(uid=lan*)`.
+1. Lan and Minh match: both are `inetOrgPerson`, belong to Engineering/QA, and do not have `uid=guest`.
+2. Lan matches; guest belongs to Engineering but has no `mail` in the sample data.
+3. Guest matches because `mail` is absent.
+4. The first filter requires **having mail for both departments**, so it matches Lan/Minh. The second filter lets all of Engineering pass through the first OR branch, including guest without mail; thus it matches all three.
+5. `EqualsFilter` escapes the asterisk as a literal character; the filter does not become the substring filter `(uid=lan*)`.
 
-Thử thay dữ liệu mẫu bằng một entry có hai giá trị `mail`, trong đó một giá trị đúng `lan@example.org`. Kiểm tra lại vì sao `(!(mail=lan@example.org))` không khớp entry đó, dù entry còn một địa chỉ email khác.
+Try replacing the sample data with an entry that has two `mail` values, one of which equals `lan@example.org`. Verify why `(!(mail=lan@example.org))` does not match that entry even though the entry has another email address.
 
-## 12. Ghi nhớ và tham khảo
+## 12. Key takeaways and references
 
-LDAP filter dùng cú pháp **prefix có ngoặc**: `&` cho AND, `|` cho OR, `!` cho NOT. AND yêu cầu tất cả filter con khớp, OR cần ít nhất một filter con khớp, còn NOT đảo kết quả của một filter con. Khi lồng điều kiện, **vị trí ngoặc xác định ý nghĩa**; cần chú ý sự khác nhau giữa phủ định equality và phủ định presence, nhất là với attribute nhiều giá trị.
+LDAP filters use **parenthesized prefix syntax**: `&` for AND, `|` for OR, and `!` for NOT. AND requires all child filters to match, OR requires at least one child filter to match, and NOT inverts the result of a single child filter. When nesting conditions, **parenthesis placement defines the meaning**; pay attention to the difference between negating equality and negating presence, especially with multi-valued attributes.
 
-Trong Spring LDAP, ưu tiên `AndFilter`, `OrFilter`, `NotFilter`, `EqualsFilter` hoặc query builder để tạo điều kiện rõ ràng và escape giá trị đầu vào. Luôn xem filter cùng với search base, scope, schema, ACL và cấu hình kết nối an toàn để hiểu kết quả truy vấn.
+In Spring LDAP, prefer `AndFilter`, `OrFilter`, `NotFilter`, `EqualsFilter`, or query builders to build clear conditions and escape input values. Always evaluate filters together with search base, scope, schema, ACLs, and secure connection settings to understand query results.
 
-Tài liệu tham khảo:
+References:
 
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter và escaping.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): biểu diễn filter ở mức giao thức, phạm vi tìm kiếm và ngữ nghĩa đánh giá.
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, filter builder và `LdapQueryBuilder`.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): protocol-level filter representation, search scope, and evaluation semantics.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, filter builders, and `LdapQueryBuilder`.

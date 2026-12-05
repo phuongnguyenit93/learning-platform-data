@@ -1,14 +1,14 @@
-# Phản hồi exception qua request–reply và giới hạn converter
+# Returning Exceptions Over Request–Reply and Converter Limits
 
-Trong Spring AMQP, một lời gọi `RabbitTemplate.convertSendAndReceive(...)` có thể gửi yêu cầu đến RabbitMQ và chờ phản hồi từ một `@RabbitListener`. Khi listener xử lý thành công, giá trị trả về có thể được chuyển thành reply. **Nhưng khi listener ném exception, Spring không mặc nhiên gửi exception ngược về caller**: mặc định lỗi đi vào cơ chế xử lý của listener container, còn caller có thể chờ đến hết `replyTimeout` mà không nhận được phản hồi.
+In Spring AMQP, calling `RabbitTemplate.convertSendAndReceive(...)` can send a request to RabbitMQ and wait for a reply from a `@RabbitListener`. When the listener succeeds, its return value can be converted into a reply. **However, when the listener throws an exception, Spring does not automatically send the exception back to the caller**: by default the error enters the listener container's handling path, while the caller may wait until `replyTimeout` expires without receiving any response.
 
-Spring AMQP cho phép thay đổi hành vi bằng `@RabbitListener(returnExceptions = "true")` và `RabbitListenerErrorHandler`. Tuy nhiên, trả nguyên một `Throwable` qua message kéo theo **giới hạn về converter, Java serialization, kiểu dữ liệu, phiên bản thư viện và bảo mật**. Đối với hệ thống dùng JSON hoặc nhiều ngôn ngữ, trả **error DTO/envelope** có mã lỗi và thông điệp công khai thường phù hợp hơn so với truyền exception Java.
+Spring AMQP lets you alter this behavior using `@RabbitListener(returnExceptions = "true")` and `RabbitListenerErrorHandler`. However, sending a raw `Throwable` over a message brings **limitations around converters, Java serialization, data types, library versions, and security**. For systems using JSON or multiple languages, returning an **error DTO/envelope** with an error code and public message is usually far better than transmitting Java exceptions.
 
-Bài thuộc chương **Xử lý lỗi** của module **SPRING_AMQP**. Chúng ta sẽ dựng exchange, queue và binding, phát request bằng `RabbitTemplate`, nhận qua `@RabbitListener`, thử phản hồi exception, kiểm tra hai loại converter và liên hệ với ACK/NACK, retry, dead-letter, transaction và quan sát hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Error Handling** chapter of the **SPRING_AMQP** module. We will set up exchanges, queues, and bindings, send requests via `RabbitTemplate`, consume via `@RabbitListener`, test returning exceptions, inspect both converter types, and tie everything to ACK/NACK, retries, dead-lettering, transactions, and observability in reliable asynchronous systems.
 
-## 1. Request–reply trên RabbitMQ khác HTTP như thế nào?
+## 1. How Does Request–Reply over RabbitMQ Differ from HTTP?
 
-Request–reply là mẫu **hai message**: request được publish vào exchange rồi đến queue xử lý; reply là một lần publish khác từ listener đến địa chỉ phản hồi. `RabbitTemplate` giúp quản lý địa chỉ `replyTo` và correlation, nhưng broker **không tự chuyển Java exception thành response**.
+Request–reply is a **two-message** pattern: the request is published to an exchange and routed to a processing queue; the reply is a separate publish from the listener to a reply destination. `RabbitTemplate` manages the `replyTo` address and correlation, but the broker **does not automatically turn Java exceptions into responses**.
 
 ```mermaid
 sequenceDiagram
@@ -18,35 +18,35 @@ sequenceDiagram
     participant L as @RabbitListener
     participant R as Reply destination
     C->>E: Publish request + replyTo + correlation
-    E->>Q: Định tuyến theo binding
-    Q->>L: Delivery của request
-    alt Xử lý thành công
-        L->>R: Publish kết quả thành công
-        R-->>C: Reply ứng với request
-    else Listener ném exception, không bật returnExceptions
-        L-->>Q: Lỗi được giao cho container để ACK/NACK/retry/DLQ
-        Note over C: Có thể hết replyTimeout nếu không có reply
-    else returnExceptions=true và converter tương thích
-        L->>R: RemoteInvocationResult chứa exception
-        R-->>C: Adapter giải mã và ném AmqpRemoteException
+    E->>Q: Route per binding
+    Q->>L: Deliver request
+    alt Processing succeeds
+        L->>R: Publish success result
+        R-->>C: Reply matched to request
+    else Listener throws exception, returnExceptions disabled
+        L-->>Q: Error handed to container for ACK/NACK/retry/DLQ
+        Note over C: May hit replyTimeout if no reply is sent
+    else returnExceptions=true and compatible converter
+        L->>R: RemoteInvocationResult containing exception
+        R-->>C: Adapter decodes and throws AmqpRemoteException
     end
 ```
 
-Các lớp trách nhiệm độc lập:
+Independent layers of responsibility:
 
-| Câu hỏi | Cơ chế | Kết luận |
+| Question | Mechanism | Conclusion |
 |---|---|---|
-| Broker đã xử lý lần **publish request** chưa? | Publisher confirms | Không chứng minh listener đã xử lý hoặc gửi reply. |
-| Request có tới một queue phù hợp không? | Exchange/binding; mandatory/returns | Không chứng minh có consumer sẵn sàng. |
-| Listener đã xử lý request thành công chưa? | Logic nghiệp vụ và ACK/NACK | Không tự gửi trạng thái cho caller. |
-| Caller có nhận được reply không? | `replyTo`, correlation và `replyTimeout` | Chỉ phản ánh đường request–reply, không bảo đảm end-to-end exactly-once. |
-| Caller có nhận được **lỗi nghiệp vụ** không? | `returnExceptions` hoặc error DTO từ `errorHandler` | Phụ thuộc converter, khả năng publish reply và chính sách xử lý lỗi. |
+| Did the broker accept the **request publish**? | Publisher confirms | Does not prove the listener processed it or sent a reply. |
+| Did the request reach a matching queue? | Exchange/binding; mandatory/returns | Does not prove a consumer is ready. |
+| Did the listener process the request successfully? | Business logic and ACK/NACK | Does not automatically send status to the caller. |
+| Did the caller receive a reply? | `replyTo`, correlation, and `replyTimeout` | Reflects only the request–reply path; does not guarantee end-to-end exactly-once. |
+| Did the caller receive the **business error**? | `returnExceptions` or error DTO from `errorHandler` | Depends on converter, reply publish capability, and error-handling policy. |
 
-Một RPC timeout **không chứng minh yêu cầu chưa được xử lý**. Có thể listener đã commit DB nhưng reply bị mất, bị converter lỗi hoặc đến quá muộn. Caller muốn retry phải dùng **requestId/eventId ổn định** và thiết kế xử lý idempotent.
+An RPC timeout **does not prove the request was never processed**. The listener may have committed to the DB while the reply was lost, failed conversion, or arrived too late. Callers wishing to retry must use a **stable `requestId`/`eventId`** and idempotent processing.
 
-## 2. Mặc định: exception ở consumer không tự trở thành response
+## 2. Default Behavior: Consumer Exceptions Do Not Automatically Become Responses
 
-Xét một handler đơn giản:
+Consider a simple handler:
 
 ```java
 @RabbitListener(queues = "rpc.calc.requests.q")
@@ -58,30 +58,30 @@ public String calculate(String command) {
 }
 ```
 
-Nếu caller gửi `"fail"` bằng `convertSendAndReceive(...)`, listener ném exception. **Không có cấu hình xử lý đặc biệt**, lỗi chuyển lên container, thường được bọc thành `ListenerExecutionFailedException`; container quyết định reject/requeue hoặc DLX dựa vào retry/error handler và cấu hình. Nó không tự biến `IllegalArgumentException` thành một reply gửi cho caller.
+If the caller sends `"fail"` with `convertSendAndReceive(...)`, the listener throws an exception. **With no special configuration**, the error bubbles to the container, typically wrapped in `ListenerExecutionFailedException`; the container decides reject/requeue or DLX based on retry/error handlers and configuration. It does not automatically turn `IllegalArgumentException` into a reply sent to the caller.
 
-| Bên quan sát | Có thể thấy |
+| Observer | What It Sees |
 |---|---|
-| Listener | Exception trong ứng dụng, log stack trace và thông tin delivery. |
-| Listener container | Lỗi listener; chính sách ACK/NACK, `defaultRequeueRejected`, retry advice và DLQ. |
-| Caller `RabbitTemplate` | Có thể nhận `null` khi hết `replyTimeout`; cũng có thể nhận exception phía publish/connection tùy sự cố. |
-| RabbitMQ | Request có thể bị requeue và redeliver hoặc dead-letter, tùy cơ chế xử lý. |
+| Listener | Application exception, logged stack trace, and delivery metadata. |
+| Listener container | Listener failure; ACK/NACK policy, `defaultRequeueRejected`, retry advice, and DLQ. |
+| `RabbitTemplate` caller | May receive `null` when `replyTimeout` expires; may also receive publish/connection exceptions depending on failure. |
+| RabbitMQ | Request may be requeued and redelivered or dead-lettered, depending on handling. |
 
-**Không coi `null` là “consumer từ chối nghiệp vụ”**. Nó chỉ cho biết template không nhận được reply trong thời gian quy định (trừ những trường hợp ứng dụng chủ động thiết kế null/không reply). Hệ thống phải phân biệt rõ **business error**, **transport error** và **unknown outcome**.
+**Do not treat `null` as "the consumer rejected the business request."** It only indicates the template received no reply within the timeout window (unless the application explicitly designed null/no-reply semantics). Systems must clearly distinguish **business errors**, **transport errors**, and **unknown outcomes**.
 
-## 3. Ba hướng phản hồi lỗi và tiêu chí lựa chọn
+## 3. Three Error-Response Approaches and Selection Criteria
 
-| Cách | Khi listener xảy ra lỗi | Caller nhận được gì? | Phù hợp |
+| Approach | When Listener Fails | What Does the Caller Receive? | Best Fit |
 |---|---|---|---|
-| **Mặc định: để lỗi cho container** | Exception được xử lý bằng retry, requeue, reject hoặc DLX. | Có thể timeout; không có error reply tự động. | Work queue không cần trả lời; lỗi tạm thời cần retry/DLQ. |
-| **`returnExceptions=true`** | Spring bọc exception vào `RemoteInvocationResult` để gửi reply. | Nếu adapter tương thích, nhận `AmqpRemoteException` có nguyên nhân phía server. | Tích hợp Java–Java tin cậy, thử nghiệm hoặc ứng dụng legacy kiểm soát chặt serialization. |
-| **`errorHandler` trả error DTO** | Handler chuyển lỗi thành một **giá trị reply hợp đồng**. | Nhận object JSON chứa `ok=false`, `code`, `message`. | RPC giữa dịch vụ, JSON, nhiều ngôn ngữ, yêu cầu contract ổn định. |
+| **Default: leave error to container** | Exception handled via retry, requeue, reject, or DLX. | May time out; no automatic error reply. | Fire-and-forget work queues; transient errors needing retry/DLQ. |
+| **`returnExceptions=true`** | Spring wraps exception in `RemoteInvocationResult` for the reply. | With a compatible adapter, receives `AmqpRemoteException` carrying server cause. | Trusted Java–Java integrations, experiments, or legacy apps tightly controlling serialization. |
+| **`errorHandler` returns error DTO** | Handler converts failure into a **contractual reply value**. | Receives JSON object with `ok=false`, `code`, `message`. | Cross-service RPC, JSON, polyglot clients requiring a stable contract. |
 
-**Không đồng nhất “trả lỗi cho caller” với “đưa lỗi vào DLQ”.** Nếu error handler **trả về một đối tượng bình thường**, ngoại lệ có thể được xem như đã xử lý và container ACK request theo cấu hình. Request đó **không tự đi DLQ**. Ngược lại, nếu handler **ném lại lỗi**, container mới áp dụng nhánh retry/requeue/DLQ và caller có thể không có reply.
+**Do not confuse "returning an error to the caller" with "sending the error to a DLQ."** If the error handler **returns a normal object**, the exception may be considered handled and the container ACKs the request per configuration. That request **does not automatically enter a DLQ**. Conversely, if the handler **rethrows**, the container executes retry/requeue/DLQ and the caller may receive no reply.
 
-## 4. Topology chung cho hai ví dụ
+## 4. Shared Topology for Both Examples
 
-Ta dùng một direct exchange và **hai queue tách biệt**: một dành cho mô hình trả exception Java, một dành cho mô hình phản hồi JSON. Việc tách queue giúp kiểm thử hai converter mà không vô tình tạo competing consumers khác giao thức trên cùng queue.
+We use one direct exchange and **two separate queues**: one for returning Java exceptions and one for JSON error responses. Separating queues lets us test both converters without accidentally creating competing consumers speaking different protocols on the same queue.
 
 ```java
 package com.example.rpc;
@@ -155,12 +155,12 @@ public class RpcTopology {
 }
 ```
 
-`RabbitAdmin` có thể khai báo các bean này khi kết nối broker, nếu ứng dụng được cấu hình phù hợp. Queue và exchange **phải tồn tại thật** ở virtual host chính xác; việc tạo bean Java không chứng minh broker đã nhận khai báo. Trường hợp có tài nguyên cùng tên nhưng khác thuộc tính, broker có thể trả `PRECONDITION_FAILED`.
+`RabbitAdmin` can declare these beans upon connecting to the broker if the application is configured appropriately. Queues and exchanges **must actually exist** on the exact virtual host; defining Java beans alone does not prove the broker accepted the declaration. If resources with the same names already exist with different properties, the broker may return `PRECONDITION_FAILED`.
 
-Với **Spring Boot 3.x**, dependency thông dụng là `spring-boot-starter-amqp`; với Boot 4.x dùng starter RabbitMQ AMQP 0-9-1 tương ứng. Các đoạn code trong bài minh họa API Spring AMQP hiện đại; **riêng ví dụ JSON dưới đây nhắm tới Spring AMQP 3.2.x / Spring Boot 3.x** để sử dụng `Jackson2JsonMessageConverter`. Trên dòng Spring AMQP 4.x, đối chiếu tên converter tương ứng (ví dụ `JacksonJsonMessageConverter`) thay vì sao chép nguyên import.
+With **Spring Boot 3.x**, the standard dependency is `spring-boot-starter-amqp`; with Boot 4.x, use the corresponding RabbitMQ AMQP 0-9-1 starter. The snippets here illustrate modern Spring AMQP APIs; **specifically, the JSON example below targets Spring AMQP 3.2.x / Spring Boot 3.x** to use `Jackson2JsonMessageConverter`. On Spring AMQP 4.x, match the corresponding converter class name (such as `JacksonJsonMessageConverter`) instead of copying imports verbatim.
 
 ```yaml
-# application.yml — môi trường phát triển cục bộ
+# application.yml — local development environment
 spring:
   rabbitmq:
     host: localhost
@@ -170,15 +170,15 @@ spring:
     virtual-host: /
 ```
 
-RabbitMQ thường giới hạn tài khoản `guest` chỉ đăng nhập từ loopback. Với production, dùng user riêng có quyền phù hợp, secrets và TLS khi cần.
+RabbitMQ normally restricts the `guest` account to loopback logins only. In production, use dedicated accounts with proper permissions, secrets, and TLS where required.
 
-Queue `rpc.demo.json.q` trong ví dụ có **DLX/DLQ** dành cho lỗi vẫn được chuyển xuống container. Đây là một quyết định bảo vệ message lỗi; **không có nghĩa mọi business error trả về JSON sẽ xuất hiện trong DLQ**. Với error handler đã chuyển lỗi thành reply thành công, request có thể được ACK và không dead-letter. Hai queue sử dụng hai loại consumer khác nhau, nên việc triển khai thực tế cần đảm bảo mỗi queue được xử lý bởi đúng endpoint/converter.
+Queue `rpc.demo.json.q` in the example configures a **DLX/DLQ** for failures still handed down to the container. This protects failed messages; **it does not mean every business error returned as JSON will appear in the DLQ**. Once the error handler turns a failure into a valid reply, the request may be ACKed and never dead-lettered. Because the two queues use different consumer types, deployments must ensure each queue is served by the matching endpoint/converter.
 
-## 5. Cơ chế returnExceptions=true: trả exception Java về caller
+## 5. The `returnExceptions=true` Mechanism: Returning Java Exceptions to the Caller
 
-Từ Spring AMQP 2.0, `@RabbitListener` có thuộc tính `returnExceptions`. Khi đặt `"true"`, exception phát sinh ở listener có thể được Spring bọc vào `org.springframework.amqp.support.converter.RemoteInvocationResult` để gửi **qua đường reply**. Client dùng `RemoteInvocationAwareMessageConverterAdapter` sẽ giải mã và ném `org.springframework.amqp.AmqpRemoteException`, nối ngữ cảnh stack trace phía server với phía client. 
+Since Spring AMQP 2.0, `@RabbitListener` exposes the `returnExceptions` attribute. When set to `"true"`, exceptions thrown by the listener can be wrapped by Spring into `org.springframework.amqp.support.converter.RemoteInvocationResult` and sent **over the reply path**. A client using `RemoteInvocationAwareMessageConverterAdapter` unwraps it and throws `org.springframework.amqp.AmqpRemoteException`, linking the server-side stack trace context to the client side.
 
-### 5.1. Listener cố ý ném exception
+### 5.1. Listener Intentionally Throwing an Exception
 
 ```java
 package com.example.rpc;
@@ -201,11 +201,11 @@ public class JavaExceptionRpcListener {
 }
 ```
 
-Ví dụ dùng `String` để dữ liệu request đơn giản, còn **reply lỗi** là một đối tượng Java có chứa exception. `returnExceptions` trong annotation là **chuỗi** (`"true"`), không phải một annotation property boolean đặt bằng `true` không có dấu nháy.
+This example uses `String` for simple request payloads, while the **error reply** is a Java object containing an exception. `returnExceptions` in the annotation is a **String** (`"true"`), not an unquoted boolean `true`.
 
-Khi caller dùng template có converter mặc định, kết quả nhận được có thể là một `RemoteInvocationResult` chưa được unwrap. Để nhận exception như một lỗi Java ở phía client, dùng adapter được Spring cung cấp.
+When the caller uses a template with the default converter, the returned result may be an unwrapped `RemoteInvocationResult`. To receive the exception as a Java exception on the client side, use the adapter provided by Spring.
 
-### 5.2. Template của caller nhận và unwrap remote exception
+### 5.2. Caller Template Receiving and Unwrapping Remote Exceptions
 
 ```java
 package com.example.rpc;
@@ -224,7 +224,7 @@ public class JavaRpcClientConfig {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(
                 new RemoteInvocationAwareMessageConverterAdapter());
-        template.setReplyTimeout(5_000); // mili giây
+        template.setReplyTimeout(5_000); // milliseconds
         return template;
     }
 }
@@ -258,7 +258,7 @@ public class JavaRpcCaller {
             }
             return (String) result;
         } catch (AmqpRemoteException remote) {
-            // Demo: phân biệt exception từ phía server với timeout.
+            // Demo: distinguish server-side exception from timeout.
             throw new IllegalStateException(
                     "RPC request failed on server", remote);
         }
@@ -266,90 +266,90 @@ public class JavaRpcCaller {
 }
 ```
 
-Luồng mong đợi trong **môi trường Java–Java được tin cậy, converter/deserializer được cấu hình tương thích**:
+Expected flow in a **trusted Java–Java environment with compatible converters/deserializers**:
 
 | Request | Listener | Caller |
 |---|---|---|
-| `"ping"` | Trả `"OK:ping"` | Nhận `String` `"OK:ping"`. |
-| `"invalid:123"` | Ném `IllegalArgumentException` | Adapter có thể ném `AmqpRemoteException` chứa exception phía server. |
-| Không có reply trước timeout | Listener không chạy, reply mất hoặc chậm | `convertSendAndReceive` có thể trả `null`; khác một remote exception được giải mã thành công. |
+| `"ping"` | Returns `"OK:ping"` | Receives `String` `"OK:ping"`. |
+| `"invalid:123"` | Throws `IllegalArgumentException` | Adapter may throw `AmqpRemoteException` wrapping the server exception. |
+| No reply before timeout | Listener never ran, reply lost, or slow | `convertSendAndReceive` may return `null`; distinct from a decoded remote exception. |
 
-**Đừng triển khai nguyên ví dụ Java-serialization này giữa các hệ thống không tin cậy.** Đường reply chứa `RemoteInvocationResult`/`Throwable` cần Java serialization, có ràng buộc chặt về classpath/version và giới hạn deserialization. Chưa cấp phép deserialize các lớp cần thiết có thể khiến **chính bước đọc reply thất bại**, thay vì tạo `AmqpRemoteException`. Đây là lý do bài minh họa cơ chế nhưng khuyến nghị **JSON error DTO** cho sản phẩm thực tế.
+**Do not deploy this raw Java-serialization example between untrusted systems.** Replies carrying `RemoteInvocationResult`/`Throwable` require Java serialization, enforcing tight classpath/version coupling and deserialization restrictions. Failing to allowlist required classes can make **reading the reply itself fail**, instead of throwing `AmqpRemoteException`. That is why this lesson demonstrates the mechanic while recommending a **JSON error DTO** for production systems.
 
-### 5.3. Vì sao RemoteInvocationResult không phải reply JSON thông thường?
+### 5.3. Why `RemoteInvocationResult` Is Not an Ordinary JSON Reply
 
-`RemoteInvocationResult` chứa **giá trị thành công hoặc một `Throwable`**, không phải JSON DTO được định nghĩa công khai. Khi `returnExceptions=true`, Spring cần gửi exception qua message:
+`RemoteInvocationResult` holds **either a success value or a `Throwable`**, not a publicly defined JSON DTO. When `returnExceptions=true`, Spring must transmit an exception in a message:
 
 ```mermaid
 sequenceDiagram
     participant C as Java RPC caller
     participant L as @RabbitListener returnExceptions=true
-    participant S as MessageConverter trên server
-    participant R as Adapter trên caller
+    participant S as Server MessageConverter
+    participant R as Caller Adapter
     C->>L: Request "invalid:123" + replyTo
     L->>L: throw IllegalArgumentException
     L->>S: RemoteInvocationResult(exception)
-    S-->>R: Reply dạng Java-serialized object
+    S-->>R: Reply as Java-serialized object
     R->>R: Deserialize + unwrap
     R-->>C: throw AmqpRemoteException
 ```
 
-Một exception Java thường có class cụ thể, message, cause chain, stack trace và những field nội bộ. JSON converter không tự biết cách biến toàn bộ cấu trúc đó thành một hợp đồng an toàn và portable. Đặc biệt, Spring AMQP Reference nêu rõ cơ chế `returnExceptions` thông thường chỉ hoạt động với `SimpleMessageConverter` dùng Java serialization; `Throwable` thường **không phù hợp để serialize sang JSON**.
+A Java exception typically has a concrete class, message, cause chain, stack trace, and internal fields. A JSON converter has no automatic, safe, portable way to serialize that entire structure into a clean contract. Specifically, the Spring AMQP Reference notes that `returnExceptions` normally works only with `SimpleMessageConverter` using Java serialization; `Throwable` is usually **unsuitable for JSON serialization**.
 
-### 5.4. Giới hạn Java deserialization và bảo mật
+### 5.4. Java Deserialization Limits and Security
 
-Spring AMQP `SimpleMessageConverter` hỗ trợ `String`, `byte[]` và Java-serialized `Serializable`. Khi đọc message có content type `application/x-java-serialized-object`, converter cần deserialize bytes thành Java object. **Đây là ranh giới bảo mật**: giải mã Java object từ dữ liệu không tin cậy có thể tạo lỗ hổng deserialization gadget.
+Spring AMQP's `SimpleMessageConverter` supports `String`, `byte[]`, and Java-serialized `Serializable` objects. When reading messages with content type `application/x-java-serialized-object`, the converter deserializes bytes into Java objects. **This is a security boundary**: deserializing Java objects from untrusted data creates deserialization gadget vulnerabilities.
 
-Theo tài liệu Spring AMQP hiện hành, danh sách class/package được phép deserialize **mặc định rỗng** trong cơ chế bảo vệ converter; cần cấu hình `allowedListPatterns` cụ thể nếu muốn dùng Java-serialized exception cho một môi trường kiểm soát được. **Không bật tùy chọn trust-all chỉ để demo chạy**, nhất là với queue có publisher ngoài hệ thống. Hai phía cũng cần version/classpath tương thích để đọc được các class tham gia serializing exception.
+Per current Spring AMQP documentation, the deserialization allowlist **defaults to empty** in the converter's protection mechanism; you must configure explicit `allowedListPatterns` if using Java-serialized exceptions in a controlled environment. **Never enable trust-all just to make a demo work**, especially on queues accessible to external publishers. Both sides must also align versions and classpaths for every class involved in serializing the exception.
 
-Những rủi ro khác cần cân nhắc:
+Other risks to weigh:
 
-- Stack trace và message của exception có thể rò tên lớp, đường dẫn nội bộ, câu lệnh SQL, cấu hình hệ thống hoặc dữ liệu riêng tư.
-- Caller Java và server Java bị **ghép chặt vào model exception** của nhau; ứng dụng .NET, Python hoặc Node.js không dễ giải mã `RemoteInvocationResult`.
-- Thay đổi thư viện, `serialVersionUID` hoặc package exception có thể làm reply không đọc được.
-- Một lỗi Java serialization ở **bước gửi reply** có thể khiến caller chỉ quan sát timeout; `returnExceptions=true` không bảo đảm reply luôn được publish.
+- Exception stack traces and messages can leak class names, internal paths, SQL statements, system config, or private data.
+- Java caller and Java server become **tightly coupled to each other's exception models**; .NET, Python, or Node.js apps cannot easily decode `RemoteInvocationResult`.
+- Library upgrades, `serialVersionUID` changes, or moved exception packages can break reply decoding.
+- A Java serialization failure **when sending the reply** may leave the caller seeing only a timeout; `returnExceptions=true` does not guarantee replies are always published.
 
-**Kết luận sử dụng:** dành `returnExceptions=true` cho môi trường nội bộ rất hẹp và chủ động quản lý Java serialization. Với API nghiệp vụ có nhiều client, hãy dùng code lỗi ổn định và error DTO.
+**Usage conclusion:** reserve `returnExceptions=true` for narrow internal environments where Java serialization is actively governed. For business APIs serving multiple clients, use stable error codes and an error DTO.
 
-## 6. Giới hạn cụ thể của MessageConverter trong request–reply
+## 6. Specific Limitations of `MessageConverter` in Request–Reply
 
-Thông thường một RPC dùng **ít nhất hai bước conversion**:
+An RPC typically involves **at least two conversion boundaries** (four steps):
 
-1. **Caller → request:** `RabbitTemplate.convertSendAndReceive(...)` dùng converter của template để biến object thành `Message` (body + properties).
-2. **Server → listener:** converter của listener container biến AMQP message thành payload phù hợp với tham số của `@RabbitListener`.
-3. **Server → reply:** giá trị return hoặc error handler return được converter tạo reply message.
-4. **Reply → caller:** converter của `RabbitTemplate` đọc reply và biến thành object Java tương ứng.
+1. **Caller → request:** `RabbitTemplate.convertSendAndReceive(...)` uses the template's converter to convert an object into a `Message` (body + properties).
+2. **Server → listener:** the listener container's converter converts the AMQP message into arguments matching `@RabbitListener`.
+3. **Server → reply:** the return value or error handler return is converted into a reply message.
+4. **Reply → caller:** `RabbitTemplate`'s converter reads the reply and converts it back into a Java object.
 
-Một hệ thống có thể đọc request thành công nhưng **không thể ghi hoặc đọc reply**, vì hai hướng có kiểu dữ liệu khác nhau. Với `returnExceptions=true`, đây là điểm dễ vấp nhất: request `String` hoặc JSON có thể hợp lệ, nhưng reply exception không thể serialize như dữ liệu hợp đồng.
+A system can successfully read requests yet **fail to write or read replies**, because both directions carry different types. With `returnExceptions=true`, this is the most common pitfall: a `String` or JSON request succeeds, while the exception reply fails contract serialization.
 
-| Converter/điều kiện | Request | Reply thành công | Reply exception Java |
+| Converter / Condition | Request | Success Reply | Java Exception Reply |
 |---|---|---|---|
-| `SimpleMessageConverter` với `String` | Thường đơn giản | `String` đơn giản | Cần Java serialization và allowlist/classpath phù hợp. |
-| `RemoteInvocationAwareMessageConverterAdapter` (delegate Simple) | Hành vi của delegate | Hành vi của delegate | Có thể unwrap `RemoteInvocationResult` thành `AmqpRemoteException` khi deserialize được. |
-| `Jackson2JsonMessageConverter` / `JacksonJsonMessageConverter` | DTO JSON với type mapping | DTO JSON phù hợp | **Không nên** giả định serialize được Java `Throwable`/`RemoteInvocationResult`. |
-| Raw `byte[]` / custom converter | Do ứng dụng quyết định | Do ứng dụng quyết định | Cần tự thiết kế format lỗi và cách phát hiện/giải mã. |
-| Caller/server khác ngôn ngữ | JSON/Protobuf thường thuận tiện | DTO hợp đồng | Java-serialized exception không portable. |
+| `SimpleMessageConverter` with `String` | Usually straightforward | Simple `String` | Requires Java serialization and matching allowlist/classpath. |
+| `RemoteInvocationAwareMessageConverterAdapter` (Simple delegate) | Delegate's behavior | Delegate's behavior | Unwraps `RemoteInvocationResult` into `AmqpRemoteException` if deserializable. |
+| `Jackson2JsonMessageConverter` / `JacksonJsonMessageConverter` | JSON DTO with type mapping | Matching JSON DTO | **Do not** assume it can serialize Java `Throwable`/`RemoteInvocationResult`. |
+| Raw `byte[]` / custom converter | Application-defined | Application-defined | Must design custom error format and decoding logic. |
+| Polyglot caller/server | JSON/Protobuf usually convenient | Contract DTO | Java-serialized exceptions are not portable. |
 
-Ngoài format, converter còn chịu ảnh hưởng của `contentType`, `contentEncoding`, headers nhận diện kiểu, Java type mapper, package được trust và thứ tự bước conversion. **Đặt `contentType=application/json` không khiến một object bất kỳ có thể chuyển JSON thành công**; dữ liệu phải đúng format, schema và điều kiện bảo mật của converter.
+Beyond format, converters depend on `contentType`, `contentEncoding`, type headers, Java type mappers, trusted packages, and conversion order. **Setting `contentType=application/json` does not magically make an arbitrary object JSON-serializable**; payloads must obey format, schema, and converter security rules.
 
-## 7. Phương án được khuyến nghị: lỗi là một JSON response có cấu trúc
+## 7. Recommended Pattern: Errors as a Structured JSON Response
 
-Trong hợp đồng RPC liên dịch vụ, hãy biểu diễn **kết quả thành công hoặc lỗi nghiệp vụ bằng một DTO**:
+In cross-service RPC contracts, represent **both success outcomes and business errors with a DTO**:
 
 ```json
 {
   "ok": false,
   "code": "INVALID_REQUEST",
   "result": null,
-  "message": "Yêu cầu không hợp lệ"
+  "message": "Invalid request"
 }
 ```
 
-Ví dụ trên **không truyền exception class, stack trace hay tên method nội bộ**. Caller căn cứ vào `ok` và `code` để quyết định hành vi; `message` là nội dung được phép công khai, có thể bản địa hóa khi hiển thị. Bên phát/nhận phải thống nhất version của contract, phân biệt mã lỗi retryable với lỗi nghiệp vụ vĩnh viễn.
+This example **omits exception classes, stack traces, and internal method names**. Callers branch on `ok` and `code`; `message` is safe public text that can be localized for display. Both sides must agree on contract versions and separate retryable error codes from permanent business failures.
 
-### 7.1. Định nghĩa request và reply DTO
+### 7.1. Defining Request and Reply DTOs
 
-Ví dụ Java 17+ (mỗi `public record` đặt trong một file riêng):
+Java 17+ example (place each `public record` in its own file):
 
 ```java
 // RpcRequest.java
@@ -379,11 +379,11 @@ public record RpcResponse(
 }
 ```
 
-`requestId` là ID nghiệp vụ dùng để idempotent/deduplicate khi RPC bị gọi lại. Nó **không phải** `deliveryTag` của consumer. Spring `RabbitTemplate` có cơ chế correlation riêng cho reply và có thể ghi thông tin tương quan vào message properties; thiết kế nghiệp vụ không được giả định các ID đó tự đồng nhất.
+`requestId` is the business ID used for idempotency/deduplication on RPC retries. It is **not** the consumer's `deliveryTag`. Spring's `RabbitTemplate` maintains its own reply correlation and stores correlation metadata in message properties; business logic must never assume those IDs are identical.
 
-### 7.2. Cấu hình JSON converter cho cả caller và listener
+### 7.2. Configuring the JSON Converter for Both Caller and Listener
 
-Ví dụ dưới đây nhắm tới **Spring AMQP 3.2.x**; converter JSON là `Jackson2JsonMessageConverter`:
+The snippet below targets **Spring AMQP 3.2.x**; the JSON converter is `Jackson2JsonMessageConverter`:
 
 ```java
 // JsonRpcConfig.java
@@ -414,8 +414,8 @@ public class JsonRpcConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(converter);
         factory.setPrefetchCount(10);
-        // Exception không được errorHandler chuyển thành reply sẽ
-        // bị reject không requeue; queue có DLX/DLQ riêng.
+        // Exceptions not converted into a reply by errorHandler will be
+        // rejected without requeue; the queue has a dedicated DLX/DLQ.
         factory.setDefaultRequeueRejected(false);
         return factory;
     }
@@ -432,13 +432,13 @@ public class JsonRpcConfig {
 }
 ```
 
-Hãy tạo các bean `rpcJsonConverter`, `rpcJsonListenerFactory` và `jsonRpcTemplate` **một lần**, không ghép ví dụ với các cấu hình khác cũng tự định nghĩa bean cùng tên. Do có hai template `javaRpcTemplate` và `jsonRpcTemplate`, service cần dùng `@Qualifier` để chọn đúng converter/protocol.
+Define `rpcJsonConverter`, `rpcJsonListenerFactory`, and `jsonRpcTemplate` **once**; do not mix this with other configurations declaring beans of the same names. Because two templates exist (`javaRpcTemplate` and `jsonRpcTemplate`), services must use `@Qualifier` to select the right converter/protocol.
 
-Trong Spring AMQP 4.x, converter Jackson mới dùng các class khác. Khái niệm vẫn giống nhau, nhưng **phải kiểm tra import, constructor và ObjectMapper/TypeMapper theo phiên bản** trước khi chuyển code. Đặc biệt, không cố cấu hình `RemoteInvocationAwareMessageConverterAdapter` cùng JSON converter rồi kỳ vọng tự chuyển `Throwable` thành JSON DTO.
+In Spring AMQP 4.x, the newer Jackson converter uses different class names. The concepts remain identical, but **verify imports, constructors, and `ObjectMapper`/type-mapper settings for your version** before migrating code. Specifically, never wire `RemoteInvocationAwareMessageConverterAdapter` with a JSON converter expecting it to auto-convert `Throwable` into a JSON DTO.
 
-### 7.3. Listener dùng errorHandler trả về RpcResponse
+### 7.3. Listener Using `errorHandler` to Return `RpcResponse`
 
-Handler xử lý request, còn error handler phân loại lỗi:
+The handler executes business logic while the error handler classifies failures:
 
 ```java
 // JsonRpcListener.java
@@ -473,7 +473,7 @@ public class JsonRpcListener {
 }
 ```
 
-`errorHandler` là **tên Spring bean**, không phải chuỗi chứa tên class exception. Ở đây **không** đặt `returnExceptions="true"`: các lỗi nghiệp vụ dự kiến sẽ được chuyển thành JSON DTO, không phải Java-serialized `RemoteInvocationResult`.
+`errorHandler` is the **Spring bean name**, not an exception class name. Here we do **not** set `returnExceptions="true"`: business errors are meant to become a JSON DTO, not a Java-serialized `RemoteInvocationResult`.
 
 ```java
 // JsonRpcErrorHandling.java
@@ -494,31 +494,31 @@ public class JsonRpcErrorHandling {
             while (cause != null) {
                 if (cause instanceof IllegalArgumentException) {
                     return RpcResponse.invalid(
-                            "Dữ liệu hoặc phép toán không hợp lệ");
+                            "Invalid request data or operation");
                 }
                 if (cause instanceof
                         org.springframework.amqp.support.converter.MessageConversionException
                         || cause instanceof
                         org.springframework.messaging.converter.MessageConversionException) {
                     return RpcResponse.invalid(
-                            "Không đọc được định dạng yêu cầu");
+                            "Unable to parse request format");
                 }
                 cause = cause.getCause();
             }
 
-            // Không biến lỗi hạ tầng tạm thời thành phản hồi nghiệp vụ.
-            // Chuyển lỗi về listener container để áp dụng DLX/DLQ/retry.
+            // Do not turn transient infrastructure failures into business replies.
+            // Hand the error back to the listener container for DLX/DLQ/retry.
             throw failure;
         };
     }
 }
 ```
 
-**Tại sao error handler có thể dùng `converted` bằng `null`?** Theo Spring AMQP, từ phiên bản 2.2.18, khi lỗi conversion đến được tầng annotated listener error handler, đối số `org.springframework.messaging.Message<?>` có thể là `null`. Điều này cho phép ứng dụng trả một mã lỗi cho request không chuyển đổi được. Nhưng nếu lỗi xảy ra **sớm hơn** ở tầng giao thức/adapter hoặc reply không thể được publish, không có bảo đảm caller luôn nhận được error DTO.
+**Why can `converted` be `null` in the error handler?** Per Spring AMQP, since version 2.2.18, when conversion failures reach the annotated listener error handler layer, the `org.springframework.messaging.Message<?>` argument may be `null`. This lets the app return an error code for unconvertible requests. However, if failure occurs **earlier** at the protocol/adapter layer or the reply cannot be published, there is no guarantee the caller always receives an error DTO.
 
-Không log `raw.getBody()` nguyên vẹn trong error handler: dữ liệu lỗi có thể chứa thông tin nhạy cảm hoặc bytes không hợp lệ. Ví dụ trên nhận hai kiểu lỗi client phổ biến rồi trả thông điệp an toàn. Các lỗi khác ném lại để container xử lý. Tại queue JSON, `setDefaultRequeueRejected(false)` kết hợp với DLX/DLQ đã khai báo trong `RpcTopology`: request lỗi tạm thời đi vào tuyến điều tra thay vì requeue vô hạn. **Đây là một chính sách minh họa; production có thể cần retry có giới hạn/backoff trước khi chuyển DLQ**.
+Never log `raw.getBody()` verbatim in the error handler: invalid payloads may carry sensitive data or corrupt bytes. This example catches two common client-side errors and returns a safe message. Other errors are rethrown for container handling. On the JSON queue, `setDefaultRequeueRejected(false)` pairs with the DLX/DLQ declared in `RpcTopology`: transiently failing requests enter an investigative queue instead of requeueing infinitely. **This is an illustrative policy; production may require bounded retries with backoff before moving to the DLQ.**
 
-### 7.4. Caller nhận response và kiểm tra code, không bắt remote exception
+### 7.4. Caller Receives Response and Inspects Code Instead of Catching Remote Exceptions
 
 ```java
 // JsonRpcCaller.java
@@ -544,7 +544,7 @@ public class JsonRpcCaller {
                 request);
 
         if (reply == null) {
-            // Chưa biết server có xử lý hoặc commit nghiệp vụ hay chưa.
+            // Unknown whether the server processed or committed business changes.
             throw new IllegalStateException("RPC reply timed out");
         }
         if (!(reply instanceof RpcResponse response)) {
@@ -556,81 +556,81 @@ public class JsonRpcCaller {
 }
 ```
 
-Trong ví dụ hai phía dùng cùng DTO/converter và type mapping tương thích, kết quả kỳ vọng:
+When both sides share matching DTOs/converters and compatible type mappings, expected outcomes are:
 
-| Request | Listener / errorHandler | Caller nhận |
+| Request | Listener / errorHandler | Caller Receives |
 |---|---|---|
-| `new RpcRequest("req-01", "ping", 1)` | Trả `RpcResponse.success("pong")`. | `ok=true`, `code="OK"`. |
-| `new RpcRequest("req-02", "ping", -1)` | Ném `IllegalArgumentException`; error handler trả DTO lỗi. | `ok=false`, `code="INVALID_REQUEST"`. |
-| `new RpcRequest("req-03", "simulate-temporary-failure", 1)` | Ném `IllegalStateException`; error handler ném lại cho container. | Có thể `replyTimeout`; request có thể được reject và đi DLQ. |
-| Request JSON không hợp lệ | Converter có thể ném trước method; error handler có thể được gọi với converted=null. | Có thể nhận `INVALID_REQUEST` **nếu** lỗi tới error handler và reply được gửi; không bảo đảm mọi lỗi giao thức có reply. |
+| `new RpcRequest("req-01", "ping", 1)` | Returns `RpcResponse.success("pong")`. | `ok=true`, `code="OK"`. |
+| `new RpcRequest("req-02", "ping", -1)` | Throws `IllegalArgumentException`; error handler returns error DTO. | `ok=false`, `code="INVALID_REQUEST"`. |
+| `new RpcRequest("req-03", "simulate-temporary-failure", 1)` | Throws `IllegalStateException`; error handler rethrows to container. | May hit `replyTimeout`; request may be rejected to DLQ. |
+| Invalid JSON request | Converter may throw before method; error handler may be called with `converted=null`. | May receive `INVALID_REQUEST` **if** error reaches error handler and reply succeeds; not guaranteed for all protocol errors. |
 
-Đoạn `instanceof RpcResponse` phụ thuộc JSON converter đọc reply thành DTO có kiểu. Trong hệ thống khác classpath/ngôn ngữ, hãy cấu hình type mapping an toàn hoặc dùng `convertSendAndReceiveAsType(...)` với `SmartMessageConverter` và một `ParameterizedTypeReference<RpcResponse>` khi phù hợp. Nếu converter tạo `Map`, lỗi cast phản ánh vấn đề **type mapping**, không phải listener “không gửi reply”.
+The `instanceof RpcResponse` check relies on the JSON converter deserializing replies into the typed DTO. Across distinct classpaths/languages, configure safe type mapping or use `convertSendAndReceiveAsType(...)` with `SmartMessageConverter` and `ParameterizedTypeReference<RpcResponse>` where appropriate. If the converter returns a `Map`, a cast failure reflects a **type mapping** issue, not the listener "failing to send a reply."
 
-**Tách rõ error DTO và DLQ:** với `RpcResponse.invalid(...)` được trả từ error handler, request coi như đã có **reply hợp đồng** và thường được ACK khi container gửi xong reply. Với `IllegalStateException` ném lại, request không có error DTO, container điều phối xử lý lỗi theo policy; listener trong ví dụ gửi đến DLQ để vận hành xử lý sau.
+**Separate error DTOs from DLQs:** when `RpcResponse.invalid(...)` is returned by the error handler, the request has a **contractual reply** and is typically ACKed once the container sends the reply. When `IllegalStateException` is rethrown, no error DTO is sent, and the container coordinates failure handling per policy—routing to the DLQ in this example for later operational handling.
 
-## 8. RabbitListenerErrorHandler không phải ErrorHandler của container
+## 8. `RabbitListenerErrorHandler` Is Not the Container `ErrorHandler`
 
-Trong Spring AMQP có **ít nhất hai tầng xử lý lỗi**:
+Spring AMQP has **at least two error-handling layers**:
 
-| Tầng | API điển hình | Nhận lỗi nào? | Có thể tạo reply? |
+| Layer | Typical API | Which Errors Does It Receive? | Can It Produce a Reply? |
 |---|---|---|---|
-| **Annotation listener** | `@RabbitListener(errorHandler = "...")` với `RabbitListenerErrorHandler` | Lỗi khi gọi method listener và một số lỗi conversion tại tầng method adapter. | **Có**, bằng cách trả một object cho normal reply pipeline. |
-| **Listener container** | `ErrorHandler`, phổ biến là `ConditionalRejectingErrorHandler` | Lỗi được chuyển lên container, gồm exception không được xử lý, lỗi fatal conversion và các lỗi trước khi gọi method. | Không tự có contract trả reply nghiệp vụ. |
-| **Publisher / RPC caller** | `RabbitTemplate`, converter nhận reply, `replyTimeout`, publisher returns/confirms | Lỗi publish, thiếu reply, reply sai format hoặc lỗi remote đã được trả đúng. | Là phía tiêu thụ kết quả, không điều khiển việc ACK của server. |
+| **Annotation listener** | `@RabbitListener(errorHandler = "...")` with `RabbitListenerErrorHandler` | Exceptions during listener method invocation and certain conversion failures at the method adapter layer. | **Yes**, by returning an object to the normal reply pipeline. |
+| **Listener container** | `ErrorHandler`, commonly `ConditionalRejectingErrorHandler` | Errors escaping to the container, including unhandled exceptions, fatal conversion errors, and pre-method invocation failures. | Does not natively carry a business-reply contract. |
+| **Publisher / RPC caller** | `RabbitTemplate`, reply converter, `replyTimeout`, publisher returns/confirms | Publish errors, missing replies, malformed replies, or properly returned remote errors. | Acts as the result consumer; does not control server ACKs. |
 
-### 8.1. Hai loại converter có thể lỗi ở hai thời điểm
+### 8.1. Two Converters Can Fail at Two Different Times
 
 ```mermaid
 flowchart TB
-    REQ["Request bytes + properties"] --> CONV1{"Convert inbound?"}
-    CONV1 -->|"Thất bại tại listener adapter"| EH["RabbitListenerErrorHandler<br/>converted có thể null"]
-    CONV1 -->|"Thành công"| METHOD["@RabbitListener method"]
-    METHOD -->|"Ném lỗi"| EH
-    METHOD -->|"Trả kết quả"| CONV2["Convert outbound reply"]
-    EH -->|"Trả RpcResponse"| CONV2
-    EH -->|"Ném lại exception"| CONT["Container error handling<br/>retry / reject / requeue / DLX"]
-    CONV2 -->|"Thành công"| REPLY["Publish reply tới replyTo"]
-    CONV2 -->|"Thất bại"| FAIL["Không có reply hợp lệ<br/>caller có thể timeout"]
+    REQ["Request bytes + properties"] --> CONV1{"Inbound convert?"}
+    CONV1 -->|"Fails at listener adapter"| EH["RabbitListenerErrorHandler<br/>converted may be null"]
+    CONV1 -->|"Succeeds"| METHOD["@RabbitListener method"]
+    METHOD -->|"Throws error"| EH
+    METHOD -->|"Returns result"| CONV2["Outbound reply convert"]
+    EH -->|"Returns RpcResponse"| CONV2
+    EH -->|"Rethrows exception"| CONT["Container error handling<br/>retry / reject / requeue / DLX"]
+    CONV2 -->|"Succeeds"| REPLY["Publish reply to replyTo"]
+    CONV2 -->|"Fails"| FAIL["No valid reply<br/>caller may time out"]
 ```
 
-Trong Spring AMQP từ **2.2.18**, một số lỗi conversion được chuyển tới `RabbitListenerErrorHandler` với đối số converted Spring Messaging message **bằng `null`**. Vì vậy, tuyệt đối không viết error handler theo giả định `converted.getHeaders()` luôn dùng được; điều này chỉ gây thêm `NullPointerException` ngay trong đường xử lý lỗi.
+Since Spring AMQP **2.2.18**, certain conversion errors are forwarded to `RabbitListenerErrorHandler` with the converted Spring Messaging message argument **set to `null`**. Never write an error handler assuming `converted.getHeaders()` is always non-null; that causes a `NullPointerException` right inside the error-handling path.
 
-Ví dụ lỗi conversion khác với lỗi nghiệp vụ:
+Examples comparing conversion errors vs. business errors:
 
-| Lỗi | Xảy ra ở đâu? | Handler nghiệp vụ đã chạy chưa? |
+| Error | Where Does It Occur? | Did Business Handler Run? |
 |---|---|---|
-| Bytes không phải JSON nhưng `contentType=application/json` | JSON converter của listener | **Chưa**; có thể vào annotation error handler với converted=null nếu tầng đó bắt được. |
-| DTO JSON thiếu/sai kiểu không thể deserialize | Converter/type mapper | Thường **chưa**. |
-| `@Valid` không thỏa nếu có validator đúng | Bước validate/bind method | Method có thể **chưa chạy**; có thể được xử lý bởi adapter/handler. |
-| `throw new IllegalArgumentException(...)` trong service | Business method | **Đã chạy**, exception có thể tới annotation error handler. |
-| Chuyển `RpcResponse` thành JSON thất bại | Outbound reply converter | Method có thể **đã chạy/commit**, nhưng reply không gửi được. |
-| Caller không deserialize được reply | Reply converter của `RabbitTemplate` | Server có thể đã gửi reply thành công; caller vẫn báo lỗi. |
+| Non-JSON bytes with `contentType=application/json` | Listener JSON converter | **No**; may reach annotation error handler with `converted=null` if caught at that layer. |
+| JSON DTO missing/wrong types failing deserialization | Converter/type mapper | Usually **no**. |
+| `@Valid` fails when validator configured | Method validation/binding step | Method may **not have run**; may be handled by adapter/handler. |
+| `throw new IllegalArgumentException(...)` in service | Business method | **Ran**; exception can reach annotation error handler. |
+| Serializing `RpcResponse` to JSON fails | Outbound reply converter | Method may have **run/committed**, yet reply could not be sent. |
+| Caller cannot deserialize reply | `RabbitTemplate` reply converter | Server may have sent reply cleanly; caller still raises an error. |
 
-### 8.2. ConditionalRejectingErrorHandler và “poison messages”
+### 8.2. `ConditionalRejectingErrorHandler` and "Poison Messages"
 
-`ConditionalRejectingErrorHandler` là container-level error handler phổ biến của Spring AMQP. Với các lỗi được coi là fatal như `MessageConversionException`, `MethodArgumentNotValidException` hoặc lỗi loại dữ liệu không phù hợp, handler có thể **reject không requeue** để tránh một message hỏng liên tục làm nghẽn queue. Danh sách lỗi và lựa chọn mặc định phụ thuộc phiên bản và `FatalExceptionStrategy`.
+`ConditionalRejectingErrorHandler` is Spring AMQP's standard container-level error handler. For errors classified as fatal—such as `MessageConversionException`, `MethodArgumentNotValidException`, or mismatched data types—it can **reject without requeueing** to prevent malformed messages from clogging the queue. Exact error lists and defaults depend on version and `FatalExceptionStrategy`.
 
-Điều này quan trọng vì `defaultRequeueRejected=true` không có nghĩa **mọi lỗi** đều bắt buộc requeue: cơ chế fatal exception có thể ghi đè hành vi để tránh vòng lặp poison message. Ngược lại, khi error handler của annotation trả về một error DTO và xử lý xong lỗi, đường xử lý của container có thể không còn nhận exception để áp dụng fatal rejection.
+This matters because `defaultRequeueRejected=true` does not mean **every failure** must requeue: fatal exception handling overrides it to break poison-message loops. Conversely, once an annotation-level error handler returns an error DTO and considers the failure handled, the container error path may never receive an exception to trigger fatal rejection.
 
-Nếu queue có DLX, một message bị reject không requeue có thể tới DLQ để điều tra. Không mặc định rằng tất cả lỗi JSON sẽ **vừa** tạo reply **vừa** đi DLQ: đó là hai nhánh có semantics khác nhau. Nếu hệ thống muốn **cả thông báo lỗi cho caller và bản ghi audit bền vững**, cần một thiết kế rõ ràng như ghi audit/outbox trong transaction hoặc phát sự kiện lỗi riêng có confirm và idempotency.
+If the queue has a DLX, a message rejected without requeue can go to a DLQ for inspection. Never assume JSON failures **both** return a reply **and** land in a DLQ: those are two paths with distinct semantics. If the system requires **both a caller error notice and a durable audit record**, design that explicitly—such as writing audit/outbox entries inside a transaction or emitting a confirmed, idempotent error event.
 
-### 8.3. Error handler trả về không đồng nghĩa nghiệp vụ đã được commit
+### 8.3. Returning from Error Handler Does Not Mean Business Work Was Rolled Back
 
-Giả sử listener đã gọi API bên ngoài rồi ném `IllegalArgumentException`, error handler quyết định trả `RpcResponse.invalid(...)`. Caller thấy lỗi nghiệp vụ có cấu trúc, nhưng side effect trước exception **có thể đã xảy ra**. Tương tự, khi container đã ACK request sau khi trả reply, điều này không chứng minh giao dịch DB và reply publish là một transaction phân tán atomic.
+Suppose a listener calls an external API and then throws `IllegalArgumentException`, and the error handler returns `RpcResponse.invalid(...)`. The caller receives a structured business error, yet side effects before the exception **may already have happened**. Likewise, when the container ACKs a request after sending a reply, that does not prove the DB transaction and reply publish formed an atomic distributed transaction.
 
-Vì vậy:
+Therefore:
 
-- Validate request **trước** các side effect quan trọng.
-- Với operation có thể bị gọi lại, dùng `requestId`/`eventId` ổn định và idempotency store.
-- Chỉ trả mã lỗi “không thực hiện” khi biết chắc nghiệp vụ chưa được thực hiện; nếu trạng thái chưa rõ, nên có mã lỗi/status riêng.
-- Không dùng `returnExceptions` để che đi transaction rollback hoặc lỗi hạ tầng mà caller cần xử lý theo quy trình khác.
+- Validate requests **before** performing critical side effects.
+- For operations that may be retried, use a stable `requestId`/`eventId` and an idempotency store.
+- Only return a "not executed" error code when you are sure no business action ran; if state is uncertain, expose an explicit `UNKNOWN` status/code.
+- Never use `returnExceptions` to mask transaction rollbacks or infrastructure errors that callers must handle through other workflows.
 
-## 9. replyTo, @SendTo và direct reply-to
+## 9. `replyTo`, `@SendTo`, and Direct Reply-To
 
-Khi caller dùng `RabbitTemplate.convertSendAndReceive(...)`, Spring thường tự chuẩn bị `replyTo`/correlation để nhận reply. Listener có return value sẽ gửi phản hồi theo địa chỉ `replyTo` đó. Do vậy, trong hai ví dụ trước **không cần** tự khai báo reply queue hay gắn `@SendTo`.
+When a caller uses `RabbitTemplate.convertSendAndReceive(...)`, Spring normally prepares `replyTo`/correlation automatically to receive replies. A listener returning a value sends the reply to that `replyTo` address. Consequently, the two earlier examples **did not need** to declare a reply queue or add `@SendTo`.
 
-Nếu một ứng dụng cần địa chỉ reply **mặc định** khi request **không có `replyTo`**, có thể dùng `@SendTo`:
+If an application needs a **default** reply destination when requests **omit `replyTo`**, you can use `@SendTo`:
 
 ```java
 @RabbitListener(queues = "rpc.demo.java.q")
@@ -640,59 +640,59 @@ public String handle(String input) {
 }
 ```
 
-**Đây là ví dụ cú pháp thay thế, không chạy đồng thời với listener Java ở phần 5**. Queue `rpc.demo.explicit.replies.q` phải tồn tại để reply được định tuyến khi dùng default exchange. Trong cơ chế annotation listener, `@SendTo` được dùng **khi request không cung cấp replyToAddress**; nó không ghi đè địa chỉ reply động do `RabbitTemplate` của caller đã đặt.
+**This is an alternative syntax example—do not run it concurrently with the Java listener from section 5.** Queue `rpc.demo.explicit.replies.q` must exist for replies to route via the default exchange. In annotated listeners, `@SendTo` applies **when the request lacks a `replyToAddress`**; it does not override the dynamic reply address set by the caller's `RabbitTemplate`.
 
-### 9.1. Direct reply-to không phải queue ứng dụng thông thường
+### 9.1. Direct Reply-To Is Not an Ordinary Application Queue
 
-Với RabbitMQ hỗ trợ `amq.rabbitmq.reply-to`, `RabbitTemplate` thường dùng **direct reply-to** thay vì tạo một queue reply cố định cho mỗi RPC. Đây là cơ chế được Spring tự quản lý; không cần tạo bean `Queue("amq.rabbitmq.reply-to")` hoặc gắn thêm `@RabbitListener` trên tên đó trong ứng dụng gọi RPC.
+When RabbitMQ supports `amq.rabbitmq.reply-to`, `RabbitTemplate` typically uses **direct reply-to** instead of creating a fixed reply queue per RPC. Spring manages this automatically; do not declare a `Queue("amq.rabbitmq.reply-to")` bean or attach a `@RabbitListener` to that name in RPC callers.
 
-Nếu bạn tự cấu hình **fixed reply queue**, phải thêm listener container cho reply và đảm bảo correlation/instance isolation. Nhiều instance caller cùng dùng một reply queue có thể **cạnh tranh** lấy reply và nhận nhầm reply của nhau nếu cấu hình không đúng. Chỉ chọn fixed reply queue khi có yêu cầu thực tế, không phải để “bật” tính năng trả exception.
+If you configure a **fixed reply queue** yourself, you must wire a reply listener container and ensure correlation/instance isolation. Multiple caller instances sharing one fixed reply queue can **compete** for replies and steal each other's responses if misconfigured. Choose a fixed reply queue only for concrete requirements, not to "enable" exception replies.
 
-### 9.2. Timeout của caller không nằm trong quyền kiểm soát của errorHandler
+### 9.2. Caller Timeouts Are Outside `errorHandler`'s Control
 
-`RabbitTemplate` mặc định có `replyTimeout` khoảng **5 giây** (có thể điều chỉnh bằng `setReplyTimeout(...)` hoặc cấu hình thích hợp). Nếu reply không đến trước hạn, `convertSendAndReceive(...)` thường trả về `null`. Điều này khác:
+`RabbitTemplate` defaults to a `replyTimeout` of about **5 seconds** (adjustable via `setReplyTimeout(...)` or configuration). If no reply arrives before the deadline, `convertSendAndReceive(...)` usually returns `null`. Distinguish this from:
 
-- `AmqpRemoteException`: caller đã **nhận và giải mã** reply chứa remote exception.
-- `AmqpMessageReturnedException`: request bị broker trả về vì không định tuyến được trong điều kiện `mandatory`/publisher returns phù hợp.
-- `MessageConversionException` ở caller: reply đã đến nhưng converter **không đọc được**.
-- `AmqpException` từ transport: lỗi kết nối, channel hoặc publish.
+- `AmqpRemoteException`: caller **received and decoded** a reply carrying a remote exception.
+- `AmqpMessageReturnedException`: request was returned by the broker as unroutable under `mandatory`/publisher returns.
+- `MessageConversionException` on caller: reply arrived, but the converter **could not parse it**.
+- `AmqpException` from transport: connection, channel, or publish failure.
 
-Không nên đặt `replyTimeout` cực lớn để che lỗi converter. Hãy quan sát latency, readiness, queue backlog, reply publish failures và caller-side conversion; timeout dài chỉ giữ tài nguyên caller lâu hơn.
+Do not set a massive `replyTimeout` to mask converter failures. Monitor latency, readiness, queue backlogs, reply publish errors, and caller-side conversion; long timeouts merely tie up caller resources longer.
 
-### 9.3. Late reply và correlation
+### 9.3. Late Replies and Correlation
 
-Nếu server xử lý lâu hơn timeout, caller có thể đã ngừng chờ khi reply đến. Spring `RabbitTemplate` dùng correlation để ghép reply với request tương ứng, nhưng **late reply không quay ngược thời gian** và không biến request trước đó thành thất bại. Nếu caller retry bằng request ID mới, server có thể xử lý cùng nghiệp vụ hai lần; giữ requestId ổn định hoặc dùng quy trình kiểm tra trạng thái trước khi retry.
+If the server takes longer than the timeout, the caller may have stopped waiting by the time the reply arrives. Spring's `RabbitTemplate` uses correlation to match replies to requests, yet a **late reply cannot turn back time** or undo an earlier failure view. If the caller retries with a fresh request ID, the server could execute the same business action twice; preserve a stable `requestId` or check status before retrying.
 
-Với fixed reply queue, thông tin correlation càng quan trọng; không sao chép một cấu hình reply queue dùng chung cho nhiều instance mà không đọc kỹ hướng dẫn của Spring AMQP. Direct reply-to đơn giản hóa vòng đời reply consumer, **không** cung cấp bảo đảm at-least-once hay durable reply.
+With fixed reply queues, correlation metadata becomes even more critical; never share a fixed reply queue config across multiple instances without following Spring AMQP's exact guidance. Direct reply-to simplifies reply consumer lifecycles, while offering **no** at-least-once or durable reply guarantees.
 
-## 10. Publisher return là lỗi định tuyến, không phải lỗi trả về từ listener
+## 10. Publisher Return Is a Routing Error, Not a Listener Return Exception
 
-Trong mẫu request–reply, caller có thể gửi request tới **exchange không có binding phù hợp**. Khi đó listener **chưa hề chạy**; không có exception nghiệp vụ để `returnExceptions` hoặc `RabbitListenerErrorHandler` chuyển thành reply.
+In request–reply, a caller may publish a request to an **exchange with no matching binding**. In that case the listener **never ran**; there is no business exception for `returnExceptions` or `RabbitListenerErrorHandler` to turn into a reply.
 
-Nếu bật publisher returns và `mandatory=true` trên RPC template, Spring có thể ném `AmqpMessageReturnedException` khi request không được định tuyến. Với RabbitTemplate request–reply, tránh đăng ký thêm một `ReturnsCallback` tùy tiện trên cùng template nếu cơ chế nội bộ cần quản lý returns để báo lỗi đồng bộ.
+With publisher returns enabled and `mandatory=true` on the RPC template, Spring can throw `AmqpMessageReturnedException` when a request cannot be routed. On a request–reply `RabbitTemplate`, avoid registering an arbitrary `ReturnsCallback` on the same template if internal RPC mechanics rely on managing returns to report synchronous errors.
 
 ```yaml
-# Bổ sung cho application.yml của môi trường test
+# Addition to application.yml for test environments
 spring:
   rabbitmq:
     publisher-returns: true
 ```
 
-Với template tạo thủ công trong ví dụ, có thể gọi:
+On a manually constructed template in our example, you can call:
 
 ```java
 jsonRpcTemplate.setMandatory(true);
-// Chạy sau khi connection factory đã bật publisher returns.
+// Run after the connection factory enables publisher returns.
 ```
 
-Ví dụ phân biệt trong caller:
+Caller-side differentiation example:
 
 ```java
 import org.springframework.amqp.AmqpRemoteException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.core.AmqpMessageReturnedException;
 
-// Ý tưởng phân loại lỗi, dùng template đúng loại RPC:
+// Illustrative error-classification snippet; use the matching RPC template:
 try {
     Object reply = rpcTemplate.convertSendAndReceive(
             "rpc.demo.events", "rpc.missing.binding", "ping");
@@ -706,101 +706,101 @@ try {
 }
 ```
 
-Đoạn code là **mẫu xử lý tình huống** chứ không phải class chạy độc lập; `rpcTemplate` phải trỏ đến đúng template và cấu hình returns. Cần kiểm tra import của `AmqpMessageReturnedException` theo dòng Spring AMQP đang dùng. Khi exchange không tồn tại, broker có thể đóng channel với `NOT_FOUND` — đây **khác** với trường hợp exchange có tồn tại nhưng request không khớp binding và bị return vì `NO_ROUTE`.
+This snippet is a **scenario pattern**, not a standalone class; `rpcTemplate` must point to the configured template with returns enabled. Verify the exact `AmqpMessageReturnedException` import for your Spring AMQP version. When an exchange does not exist, the broker may close the channel with `NOT_FOUND`—which **differs** from an existing exchange returning an unbound request with `NO_ROUTE`.
 
-**Publisher confirm ACK không đồng nghĩa listener đã xử lý.** Nó xác nhận lần publish ở phía broker, không xác nhận RPC reply, không thay thế reply timeout và cũng không chuyển exception nghiệp vụ về caller.
+**A publisher confirm ACK does not mean the listener processed the request.** It confirms broker acceptance of the publish, not the RPC reply, does not replace reply timeouts, and does not send business exceptions back to the caller.
 
-## 11. Một bảng quyết định lỗi đầy đủ cho request–reply
+## 11. Complete Error Decision Matrix for Request–Reply
 
-Đừng xử lý mọi vấn đề bằng một nhánh `catch (Exception) { retry(); }`. Các tình huống có ý nghĩa khác nhau:
+Never handle every failure with a single `catch (Exception) { retry(); }` branch. Scenarios carry distinct meanings:
 
-| Tình huống | Caller nên phân loại | Có nên gửi lại ngay? | Lưu ý |
+| Scenario | How Caller Should Classify | Immediately Resend? | Notes |
 |---|---|---|---|
-| `RpcResponse(ok=true)` | Thành công theo contract | Không | Có thể vẫn cần kiểm tra dữ liệu reply. |
-| `RpcResponse(ok=false, code=INVALID_REQUEST)` | Lỗi nghiệp vụ **vĩnh viễn** của input | **Không**, trừ khi thay đổi request | Không được gửi lại request giống hệt vô hạn. |
-| `RpcResponse(ok=false, code=NOT_FOUND)` | Lỗi nghiệp vụ theo domain | Tùy hợp đồng | Không đồng nhất với RabbitMQ `NOT_FOUND` khi thiếu exchange. |
-| `AmqpRemoteException` | Nhận lỗi Java được serialize từ server | Theo loại lỗi sau khi chuẩn hóa | Không đưa exception class/stack trace làm contract công khai. |
-| `AmqpMessageReturnedException` | Publish request không định tuyến được | **Không** trước khi sửa topology | Kiểm tra exchange, routing key, binding và virtual host. |
-| Reply `null` do timeout | **Trạng thái không rõ** | Chỉ với idempotency/đối soát | Server có thể đã commit nhưng reply bị mất. |
-| JSON reply conversion failure | Reply nhận được nhưng **caller không hiểu** | Không retry mù quáng | Cần sửa schema/type mapping/converter. |
-| Channel/connection failure | Lỗi transport; kết quả publish có thể chưa xác định | Có kiểm soát | Phân biệt broker đã nhận hay chưa và giữ `requestId`. |
-| Server ném lỗi tạm thời và message đi DLQ | Yêu cầu không có reply, cần vận hành xử lý | Phụ thuộc workflow | Đừng để caller retry làm nhân bản công việc đã ở DLQ. |
+| `RpcResponse(ok=true)` | Success per contract | No | May still validate reply payload fields. |
+| `RpcResponse(ok=false, code=INVALID_REQUEST)` | **Permanent** input business error | **No**, unless request changes | Never infinitely resend identical invalid requests. |
+| `RpcResponse(ok=false, code=NOT_FOUND)` | Domain business error | Depends on contract | Do not confuse with RabbitMQ `NOT_FOUND` for a missing exchange. |
+| `AmqpRemoteException` | Serialized Java error received from server | Depends on normalized error type | Never expose exception class/stack trace as a public contract. |
+| `AmqpMessageReturnedException` | Unroutable request publish | **No** until topology is fixed | Check exchange, routing key, binding, and virtual host. |
+| `null` reply due to timeout | **Unknown state** | Only with idempotency/reconciliation | Server may have committed while reply was lost. |
+| JSON reply conversion failure | Reply received but **unreadable by caller** | Do not retry blindly | Fix schema, type mapping, or converter. |
+| Channel/connection failure | Transport failure; publish outcome uncertain | Controlled retry | Distinguish whether broker received it and keep `requestId`. |
+| Server throws transient error and message goes to DLQ | Request had no reply; needs operations | Depends on workflow | Prevent caller retries from duplicating work already sitting in the DLQ. |
 
-Một **contract lỗi JSON** có thể thêm các trường như `requestId`, `retryable`, `timestamp` và `details` (danh sách field validation đã được làm sạch). Nhưng nên tránh để mỗi service tự phát sinh tên mã lỗi tùy ý. Định nghĩa enum/string code ổn định, tài liệu versioning, giới hạn retry và quy tắc idempotency.
+A **JSON error contract** can include fields such as `requestId`, `retryable`, `timestamp`, and `details` (sanitized validation field errors). Avoid letting every service invent arbitrary error code names. Define stable enum/string codes, document versioning, cap retries, and enforce idempotency rules.
 
-## 12. Chuyển exception thành response có mặt trái gì?
+## 12. Trade-Offs of Turning Exceptions into Responses
 
-Việc trả lỗi cho caller giúp ứng dụng biết ngay lỗi input, nhưng thay đổi semantics xử lý queue:
+Returning errors to callers surfaces input errors immediately, yet alters queue-processing semantics:
 
 ```mermaid
 flowchart TB
-    REQ["Request vào queue"] --> L["Listener"]
+    REQ["Request enters queue"] --> L["Listener"]
     L -->|"Business error"| EH["RabbitListenerErrorHandler"]
-    EH -->|"Return RpcResponse(ok=false)"| CONV["Convert và publish reply"]
-    CONV -->|"Thành công"| ACK["Container ACK request theo policy"]
-    EH -->|"Throw exception"| RETRY["Container xử lý exception"]
+    EH -->|"Returns RpcResponse(ok=false)"| CONV["Convert and publish reply"]
+    CONV -->|"Succeeds"| ACK["Container ACKs request per policy"]
+    EH -->|"Throws exception"| RETRY["Container handles exception"]
     RETRY -->|"Retry/requeue"| REQ
-    RETRY -->|"Reject requeue=false"| DLX["DLX / DLQ nếu có"]
+    RETRY -->|"Reject requeue=false"| DLX["DLX / DLQ if configured"]
 ```
 
-Một vài trường hợp cần cân nhắc:
+Key considerations:
 
-1. **Lỗi validation**: không nên requeue; trả `INVALID_REQUEST` giúp caller sửa input. Consumer có thể ACK request vì đã có một kết quả xử lý cuối cùng.
-2. **Lỗi dịch vụ ngoài tạm thời**: chọn retry có giới hạn hoặc trả `SERVICE_UNAVAILABLE` có cờ retryable theo thiết kế. Nếu trả reply lỗi và ACK, **message không còn ở queue**; trách nhiệm retry chuyển sang caller/workflow.
-3. **Lỗi dữ liệu chưa chắc đã commit**: không nên khẳng định “thất bại chắc chắn” nếu side effect có thể đã diễn ra. Cần trạng thái `UNKNOWN` hoặc query trạng thái giao dịch bằng request ID.
-4. **Không có replyTo**: error handler có thể trả object, nhưng không có một đường reply phù hợp thì caller không nhận; `@SendTo` chỉ là fallback nếu được cấu hình rõ ràng.
-5. **Reply publish thất bại**: lỗi có thể đi vào đường lỗi container; không được mặc định request sẽ luôn được xử lý lại an toàn. Cần xem ACK mode, transaction và cấu hình listener/reply handling.
-6. **Kết quả reply cần độ bền cao**: direct reply-to được tối ưu cho RPC nhưng không phải durable business event store. Nếu bên gọi phải khôi phục sau restart, lưu trạng thái công việc riêng và dùng asynchronous event/status API có thể phù hợp hơn.
+1. **Validation errors:** should not requeue; returning `INVALID_REQUEST` lets callers fix input. The consumer can ACK the request since a terminal outcome was produced.
+2. **Transient external service failures:** either retry boundedly or return `SERVICE_UNAVAILABLE` with a `retryable` flag per design. If you return an error reply and ACK, **the message leaves the queue**; retry responsibility shifts to the caller/workflow.
+3. **Errors where DB commit status is uncertain:** never claim "definitely failed" if side effects could have occurred. Use an `UNKNOWN` status or query transaction state by request ID.
+4. **Missing `replyTo`:** the error handler can return an object, yet without a valid reply path the caller receives nothing; `@SendTo` acts only as an explicit fallback.
+5. **Reply publish failure:** errors may enter container error handling; never assume the request will always reprocess safely. Inspect ACK mode, transactions, and listener/reply settings.
+6. **High-durability reply outcomes:** direct reply-to is optimized for RPC, not as a durable business event store. If callers must recover across restarts, persist job state separately and expose async event/status APIs.
 
-### 12.1. Chọn xử lý đồng bộ hay bất đồng bộ có chủ đích
+### 12.1. Choosing Synchronous vs. Asynchronous Deliberately
 
-RabbitMQ request–reply vẫn là RPC: caller bị phụ thuộc vào thời gian phản hồi và trạng thái của consumer. Nếu một công việc mất vài phút, mô hình tốt hơn có thể là:
+RabbitMQ request–reply is still RPC: callers couple to consumer latency and availability. If work takes minutes, a better pattern is:
 
 ```text
 Caller  →  publish command(requestId)
-       ←  accepted/requestId (nhanh)
+       ←  accepted/requestId (fast)
 
-Worker  →  xử lý bất đồng bộ
-        →  phát event Completed/Failed hoặc cập nhật status store
+Worker  →  processes asynchronously
+        →  emits Completed/Failed event or updates status store
 
-Caller  →  tra status theo requestId hoặc subscribe completion event
+Caller  →  queries status by requestId or subscribes to completion event
 ```
 
-Với công việc dài, cách này tránh giữ một thread/connection resource để đợi reply và làm rõ trạng thái sau timeout. Request–reply phù hợp cho thao tác nhanh, time-bound và có hợp đồng lỗi rõ ràng; không bắt buộc mọi tác vụ RabbitMQ phải dùng RPC.
+For long-running jobs, this avoids holding threads/connection resources waiting for replies and clarifies state after timeouts. Request–reply suits fast, time-bounded operations with crisp error contracts; not every RabbitMQ task should be RPC.
 
-## 13. Những lỗi converter thường gặp khi chuyển sang JSON
+## 13. Common Converter Pitfalls When Switching to JSON
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Caller nhận `byte[]` hoặc `Map` thay vì `RpcResponse` | Converter không được cấu hình đồng nhất, thiếu type headers hoặc mapping reply type. | Dùng JSON converter thống nhất, type mapping rõ và chỉ trust các DTO được phép. |
-| Server log `MessageConversionException` trước khi method chạy | Bytes không hợp lệ, content type/encoding sai, type header không đáng tin hoặc DTO không tương thích. | Kiểm tra raw content type an toàn, schema/version và converter ở listener factory. |
-| `returnExceptions=true` hoạt động với Simple nhưng không hoạt động với Jackson | `Throwable` / `RemoteInvocationResult` không phải JSON DTO thích hợp. | Dùng `RabbitListenerErrorHandler` trả `RpcResponse` thay vì serialize exception. |
-| Caller không giải mã được `RemoteInvocationResult` | Java deserialization bị allowlist chặn, lớp không có trên classpath hoặc phiên bản không tương thích. | Tránh JDK serialization; nếu buộc dùng, chỉ cho phép lớp tin cậy và kiểm thử cả hai phía. |
-| Error handler bị `NullPointerException` | Mã xử lý giả định `converted` luôn khác null, kể cả lỗi convert request. | Kiểm tra nullable và dùng raw `MessageProperties` cẩn trọng khi cần correlation. |
-| Reply không chứa dữ liệu mong đợi dù listener return hợp lệ | Outbound converter khác inbound converter, có lỗi serialize reply hoặc replyTo sai. | Kiểm tra factory, converter, logs trả lời, correlation và reply destination. |
-| `RpcResponse` được gửi nhưng caller vẫn timeout | Reply đến trễ, lỗi correlation, caller mất kết nối hoặc reply converter/queue không hoạt động. | Đo thời gian, kiểm tra direct reply-to/fixed reply queue và logs hai phía. |
-| JSON mapping thất bại sau deploy | DTO đổi tên trường, enum/constructor hoặc quy tắc type mapper thay đổi. | Dùng schema evolution, contract tests, versioning và cấu hình deserialize an toàn. |
-| Exception object chứa thông tin nội bộ | Truyền `Throwable` trực tiếp hoặc dùng `exception.getMessage()` làm thông điệp công khai. | Trả mã lỗi cố định, nội dung được làm sạch, giữ chi tiết trong log có quyền truy cập. |
-| Error reply bị coi là successful business action | Caller chỉ kiểm tra “có reply” mà không kiểm tra `ok/code`. | Caller phải xử lý `RpcResponse.ok` và `code` đúng hợp đồng. |
+| Caller gets `byte[]` or `Map` instead of `RpcResponse` | Converters mismatched, missing type headers, or reply type mapping | Align JSON converters, explicit type mappings, and trusted DTOs. |
+| Server logs `MessageConversionException` before method runs | Corrupt bytes, wrong content type/encoding, untrusted type header, or incompatible DTO | Safely check raw content type, schema/version, and factory converter. |
+| `returnExceptions=true` works with Simple but fails with Jackson | `Throwable` / `RemoteInvocationResult` is not a suitable JSON DTO | Use `RabbitListenerErrorHandler` returning `RpcResponse` instead of serializing exceptions. |
+| Caller cannot decode `RemoteInvocationResult` | Java deserialization blocked by allowlist, missing classpath class, or version skew | Avoid JDK serialization; if unavoidable, allowlist trusted classes and test both ends. |
+| Error handler throws `NullPointerException` | Handler code assumed `converted` is always non-null, even on request conversion failures | Null-check `converted` and read raw `MessageProperties` cautiously for correlation. |
+| Reply lacks expected data despite valid listener return | Outbound converter differs from inbound converter, reply serialization failed, or wrong `replyTo` | Check factory, converters, reply logs, correlation, and reply destination. |
+| `RpcResponse` sent yet caller still times out | Late reply, correlation mismatch, caller disconnected, or reply converter/queue issue | Measure timings, check direct reply-to/fixed reply queue, and inspect both-side logs. |
+| JSON mapping breaks after deploy | Renamed DTO fields, enum/constructor changes, or altered type-mapper rules | Use schema evolution, contract tests, versioning, and safe deserialization config. |
+| Exception object exposes internal details | Sending raw `Throwable` or exposing `exception.getMessage()` publicly | Return fixed error codes, sanitized messages, and keep details in access-controlled logs. |
+| Error reply treated as successful business action | Caller checked only "reply non-null" without checking `ok/code` | Callers must evaluate `RpcResponse.ok` and `code` per contract. |
 
-### 13.1. Một lỗi converter có thể xảy ra **sau** khi DB đã commit
+### 13.1. A Converter Error Can Happen **After** DB Commit
 
-Điều này rất nguy hiểm:
+This scenario is especially dangerous:
 
 ```text
-Caller publish request(requestId=req-100)
-→ Listener nhận DTO và cập nhật DB
+Caller publishes request(requestId=req-100)
+→ Listener receives DTO and updates DB
 → DB COMMIT
-→ Listener return đối tượng Java phức tạp
-→ Reply MessageConverter ném lỗi serialization
-→ Caller hết replyTimeout
-→ Caller retry request(req-100)
+→ Listener returns complex Java object
+→ Reply MessageConverter throws serialization error
+→ Caller hits replyTimeout
+→ Caller retries request(req-100)
 ```
 
-Nếu không có idempotency, cùng nghiệp vụ có thể bị thực thi **hai lần**. Dù chọn cách trả exception Java hay JSON DTO, vẫn cần bảo vệ transaction trước redelivery/retry. Một thiết kế tốt cho side effect:
+Without idempotency, the exact same business operation can run **twice**. Whether returning Java exceptions or JSON DTOs, protect transactions against redeliveries/retries. A sound side-effect design:
 
 ```sql
--- Ví dụ: dùng request_id như khóa idempotency trong transaction DB.
+-- Example: using request_id as an idempotency key inside the DB transaction.
 CREATE TABLE rpc_processed_requests (
     request_id VARCHAR(128) PRIMARY KEY,
     operation VARCHAR(80) NOT NULL,
@@ -809,104 +809,104 @@ CREATE TABLE rpc_processed_requests (
 );
 ```
 
-Workflow minh họa: trong cùng transaction với thay đổi dữ liệu, ghi request ID + trạng thái/kết quả cuối; khi nhận lại request cùng ID, **trả kết quả cũ** thay vì thực thi side effect một lần nữa. Cần bảo vệ concurrency bằng unique constraint và transaction đúng isolation/locking, không chỉ kiểm tra `containsKey` trong memory.
+Illustrative workflow: in the same transaction as data mutations, store `request_id` + final status/response; when a duplicate request with the same ID arrives, **return the stored outcome** instead of re-executing side effects. Protect concurrency with unique constraints and proper transaction isolation/locking, not an in-memory `containsKey` check.
 
-## 14. Quan sát, bảo mật và tiêu chí vận hành
+## 14. Observability, Security, and Operational Criteria
 
-Một hệ thống RPC dựa trên RabbitMQ cần quan sát cả **đường request**, **đường reply** và **đường xử lý lỗi**:
+An RPC system over RabbitMQ must observe the **request path**, **reply path**, and **error-handling path**:
 
-| Chỉ số/log | Cần trả lời |
+| Metric / Log | Question Answered |
 |---|---|
-| Request publish count, publish confirms và returns | Request có bị broker từ chối hoặc không tìm được queue không? |
-| RPC reply latency (P50/P95/P99) | Server xử lý chậm hay reply path có vấn đề? |
-| Reply timeout count | Có bao nhiêu request không nhận được reply trong thời hạn? |
-| `INVALID_REQUEST` và các business error code | Caller nào liên tục gửi payload sai hợp đồng? |
-| Inbound/outbound conversion failures | Lỗi xuất hiện lúc đọc request, serialize response hay deserialize reply? |
-| Container reject/requeue và DLQ depth | Exception chưa được xử lý thành reply đang đi đâu? |
-| Consumer count, `messages_ready`, `messages_unacknowledged` | Listener có hoạt động và đang backlog không? |
-| `requestId`, `correlationId`, trace ID | Có ghép được một request với một reply, retry và các log hai phía không? |
+| Request publish count, publish confirms, and returns | Were requests rejected by the broker or unable to reach a queue? |
+| RPC reply latency (P50/P95/P99) | Is the server slow or is the reply path degraded? |
+| Reply timeout count | How many requests missed their reply deadline? |
+| `INVALID_REQUEST` and business error codes | Which caller keeps sending contract-invalid payloads? |
+| Inbound/outbound conversion failures | Are failures happening reading requests, serializing responses, or deserializing replies? |
+| Container rejects/requeues and DLQ depth | Where are exceptions not turned into replies ending up? |
+| Consumer count, `messages_ready`, `messages_unacknowledged` | Are listeners active and keeping up with backlog? |
+| `requestId`, `correlationId`, trace ID | Can you correlate a request with its reply, retries, and logs on both sides? |
 
-Trong RabbitMQ Management UI, kiểm tra **Connections/Channels**, queue `rpc.demo.json.q` và `rpc.demo.failed.q`. Queue error tăng có thể là dấu hiệu lỗi transport/backend, còn tăng số `RpcResponse(ok=false)` không nhất thiết làm DLQ tăng vì error handler có thể xử lý và ACK request.
+In the RabbitMQ Management UI, inspect **Connections/Channels**, `rpc.demo.json.q`, and `rpc.demo.failed.q`. Growing error-queue depth signals transport/backend failures, while rising `RpcResponse(ok=false)` counts will not necessarily grow the DLQ because the error handler resolves and ACKs those requests.
 
-Với hệ thống nhiều tenant hoặc nhiều nhà phát hành, **không coi header `originService`/`tenantId` là chứng thực**. Xác thực quyền publish ở broker/vhost và quyền nghiệp vụ trong service; không cho client kiểm soát type mapper để deserialize arbitrary class. Nếu log exception, cần loại bỏ tokens, secrets, SQL connection strings và thông tin cá nhân.
+In multi-tenant or multi-publisher systems, **never treat `originService`/`tenantId` headers as authentication**. Enforce publish permissions at the broker/vhost level and business authorization in services; never let clients control type mappers to deserialize arbitrary classes. When logging exceptions, scrub tokens, secrets, SQL connection strings, and personal data.
 
-### 14.1. Checklist trước khi bật trả exception Java
+### 14.1. Checklist Before Enabling Java Exception Replies
 
-- Cả client và server đều là Java với classpath/version tương thích.
-- Chỉ có publisher được tin cậy trên queue và connection đã áp dụng kiểm soát truy cập.
-- JDK deserialization được giới hạn allowlist cụ thể; không bật trust-all.
-- Error message/stack trace không làm lộ dữ liệu nhạy cảm.
-- Có test cho reply timeout, lỗi serialize/deserialize, broker disconnect và duplicate request.
-- Đã có kế hoạch chuyển sang error DTO nếu cần client khác ngôn ngữ hoặc version độc lập.
+- Both client and server run Java with compatible classpaths/versions.
+- Only trusted publishers access the queue and connections enforce access controls.
+- JDK deserialization uses an explicit allowlist; trust-all is never enabled.
+- Error messages/stack traces never leak sensitive data.
+- Tests cover reply timeouts, serialize/deserialize errors, broker disconnects, and duplicate requests.
+- A migration plan to JSON error DTOs exists if polyglot or independently versioned clients are ever needed.
 
-Nếu một mục không đạt, **ưu tiên JSON error DTO** và không truyền nguyên `Throwable` qua broker.
+If any item fails, **prefer JSON error DTOs** and never send raw `Throwable` objects over the broker.
 
-## 15. Bài thực hành từng bước
+## 15. Step-by-Step Exercises
 
-**Bài 1 — chứng minh lỗi listener không tự thành reply.** Dùng queue `rpc.demo.java.q` nhưng tạm **bỏ `returnExceptions="true"`** khỏi listener Java ở phần 5. Gửi `"invalid:123"` bằng `convertSendAndReceive(...)` với timeout ngắn trên broker test. Quan sát exception ở server, trạng thái queue/requeue và reply của caller. Giải thích vì sao caller không tự nhận `IllegalArgumentException`.
+**Exercise 1 — Proving listener errors do not automatically become replies.** Use `rpc.demo.java.q`, but temporarily **remove `returnExceptions="true"`** from the Java listener in section 5. Send `"invalid:123"` via `convertSendAndReceive(...)` with a short timeout on a test broker. Observe server exceptions, queue/requeue state, and the caller's return value. Explain why the caller does not automatically receive `IllegalArgumentException`.
 
-**Bài 2 — thử returnExceptions trong môi trường Java được tin cậy.** Bật `returnExceptions="true"` trên listener `JavaExceptionRpcListener`. Dùng `RemoteInvocationAwareMessageConverterAdapter` ở caller. Chỉ trong môi trường test cô lập, cấu hình allowlist deserialize **theo các lớp được phép** và kiểm tra client/server cùng phiên bản thư viện. Gửi request hợp lệ và không hợp lệ; phân biệt `AmqpRemoteException` với `null` do timeout. Không bật trust-all.
+**Exercise 2 — Testing `returnExceptions` in a trusted Java setup.** Enable `returnExceptions="true"` on `JavaExceptionRpcListener`. Use `RemoteInvocationAwareMessageConverterAdapter` on the caller. Only in an isolated test environment, configure a deserialization allowlist **for permitted classes** and ensure client/server share matching library versions. Send valid and invalid requests; distinguish `AmqpRemoteException` from timeout `null`. Never enable trust-all.
 
-**Bài 3 — chuyển từ Java exception sang JSON error DTO.** Dùng các bean `JsonRpcConfig`, `JsonRpcListener` và `JsonRpcErrorHandling` ở phần 7. Gửi `new RpcRequest("req-01","ping",1)` và `new RpcRequest("req-02","ping",-1)`. Kiểm tra reply `RpcResponse` tương ứng, không có Java exception class trong JSON và caller phải đọc `ok/code`.
+**Exercise 3 — Switching from Java exceptions to JSON error DTOs.** Use `JsonRpcConfig`, `JsonRpcListener`, and `JsonRpcErrorHandling` from section 7. Send `new RpcRequest("req-01","ping",1)` and `new RpcRequest("req-02","ping",-1)`. Inspect the `RpcResponse` replies, confirm no Java exception class appears in JSON, and ensure the caller checks `ok/code`.
 
-**Bài 4 — lỗi chuyển đổi request.** Dùng một publisher test phát bytes không phải JSON nhưng đặt `contentType=application/json` vào `rpc.demo.json.q`. Xác minh method `handle(RpcRequest)` không được gọi, xem annotation error handler có nhận converted=null không. Nếu reply không gửi được, phân biệt với lỗi vào container `ConditionalRejectingErrorHandler`; không mặc định mọi lỗi bytes đều trở thành response.
+**Exercise 4 — Request conversion failure.** Use a test publisher to send non-JSON bytes with `contentType=application/json` to `rpc.demo.json.q`. Verify `handle(RpcRequest)` is not invoked and check whether the annotation error handler receives `converted=null`. If sending the reply fails, contrast that with errors hitting container `ConditionalRejectingErrorHandler`; do not assume every bad byte sequence becomes a response.
 
-**Bài 5 — lỗi backend đi DLQ thay vì trả INVALID_REQUEST.** Gửi `new RpcRequest("req-03","simulate-temporary-failure",1)`. Error handler phải ném lại exception thay vì giả mạo lỗi validation. Với cấu hình minh họa không requeue và DLX/DLQ, kiểm tra `rpc.demo.failed.q`. Quan sát caller có thể timeout; giải thích đây là một **policy vận hành**, không phải contract lỗi lý tưởng cho mọi RPC.
+**Exercise 5 — Backend errors going to DLQ instead of returning `INVALID_REQUEST`.** Send `new RpcRequest("req-03","simulate-temporary-failure",1)`. The error handler must rethrow instead of faking a validation error. With no-requeue and DLX/DLQ configured in the demo, inspect `rpc.demo.failed.q`. Observe that the caller may time out; explain why this is an **operational policy**, not an ideal error contract for every RPC.
 
-**Bài 6 — kiểm tra hai hướng converter.** Trong môi trường test, cố tình cấu hình caller dùng Simple converter nhưng server dùng Jackson converter rồi gửi `RpcRequest`. Ghi lại failure xảy ra ở bước serialize request, convert inbound, convert outbound hay deserialize reply. Khôi phục converter phù hợp và chứng minh chương trình hoạt động. Không sửa queue production đang có dữ liệu để thử.
+**Exercise 6 — Testing both converter directions.** In a test environment, intentionally configure the caller with Simple converter and the server with Jackson converter, then send `RpcRequest`. Record whether the failure happens during request serialization, inbound conversion, outbound conversion, or reply deserialization. Restore matching converters and prove it works. Never alter a live production queue with data to test.
 
-**Bài 7 — định tuyến sai không phải exception của listener.** Bật `publisher-returns` trên connection factory và `mandatory=true` trên template RPC, gửi request với routing key `rpc.not.bound` vào exchange `rpc.demo.events`. Quan sát `AmqpMessageReturnedException` (trong điều kiện trả về đã cấu hình), so với `AmqpRemoteException` và reply `RpcResponse.invalid(...)`. Sửa binding/routing key, không retry cùng lỗi vô hạn.
+**Exercise 7 — Routing errors are not listener exceptions.** Enable `publisher-returns` on the connection factory and `mandatory=true` on the RPC template, then send a request with routing key `rpc.not.bound` to `rpc.demo.events`. Observe `AmqpMessageReturnedException` (under configured return handling) versus `AmqpRemoteException` and `RpcResponse.invalid(...)`. Fix the binding/routing key rather than retrying the same mistake forever.
 
-**Bài 8 — reply timeout sau DB commit.** Mô phỏng server ghi transaction thành công nhưng cố tình để reply đến sau thời gian chờ. Caller thấy timeout rồi gửi lại với **cùng `requestId`**. Dùng unique constraint/transaction để trả kết quả đã lưu, không tác động DB lần hai. Kết luận vì sao timeout không đồng nghĩa thất bại nghiệp vụ.
+**Exercise 8 — Reply timeout after DB commit.** Simulate the server committing a transaction successfully while delaying the reply past the timeout. The caller sees a timeout and retries with the **same `requestId`**. Use a unique constraint/transaction to return the stored result without executing DB changes a second time. Explain why timeouts do not imply business failure.
 
-**Bài 9 — thiếu replyTo và @SendTo.** Gửi message theo cách one-way `convertAndSend` đến queue thử nghiệm, listener có return value nhưng không có `replyTo`. Quan sát behavior/log liên quan reply. Dùng một listener test độc lập có `@SendTo` đến queue reply đã tồn tại và xem sự khác biệt; không đặt hai listener cạnh tranh trên cùng queue.
+**Exercise 9 — Missing `replyTo` and `@SendTo`.** Send a one-way `convertAndSend` message to a test queue whose listener returns a value without `replyTo`. Observe reply-related logs/behavior. Use a separate test listener with `@SendTo` pointing to an existing reply queue and compare; never place two competing listeners on the same queue.
 
-**Bài 10 — fixed reply queue và correlation.** Trên broker test, cấu hình template có fixed reply queue riêng và listener container reply tương ứng. Thử nhiều request đồng thời, xác minh correlation. Không dùng chung một fixed reply queue cho hai caller instance cạnh tranh. Sau đó trở về direct reply-to để so sánh độ phức tạp triển khai.
+**Exercise 10 — Fixed reply queues and correlation.** On a test broker, configure a template with a dedicated fixed reply queue and matching reply listener container. Send concurrent requests and verify correlation. Never share a fixed reply queue between competing caller instances. Switch back to direct reply-to to compare deployment complexity.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. **Một `@RabbitListener` ném exception có tự trả exception cho caller không?** Không. Mặc định lỗi chuyển xuống listener container, caller có thể hết `replyTimeout`.
-2. **Thuộc tính nào của `@RabbitListener` cho phép trả exception về sender?** `returnExceptions = "true"`.
-3. **Spring bọc exception server trong kiểu gì trước khi gửi?** `RemoteInvocationResult`.
-4. **Converter/adapter nào giúp caller ném lỗi remote thành exception Java?** `RemoteInvocationAwareMessageConverterAdapter`, với delegate/serialization tương thích.
-5. **Caller thường nhận loại exception nào khi unwrap thành công?** `AmqpRemoteException`.
-6. **Vì sao không nên dùng `returnExceptions=true` trực tiếp với JSON converter?** `Throwable` và `RemoteInvocationResult` không phải error DTO JSON portable/an toàn; thường cần Java serialization.
-7. **Có được bật trust-all Java deserialization chỉ để nhận remote exception không?** Không. Cần allowlist cụ thể trong môi trường tin cậy; ưu tiên error DTO JSON.
-8. **`RabbitListenerErrorHandler` có thể trả gì?** Một kết quả bình thường để Spring gửi làm reply, hoặc ném lại exception cho container xử lý.
-9. **Khi error handler trả `RpcResponse(ok=false)`, request có tự đi DLQ không?** Không. Nó thường được xem là đã xử lý, container có thể ACK; cần thiết kế audit riêng nếu muốn lưu lỗi.
-10. **`converted` trong error handler có luôn khác null không?** Không. Khi lỗi conversion trước method, từ các phiên bản Spring AMQP hỗ trợ, đối số này có thể `null`.
-11. **Lỗi JSON xảy ra sau khi listener commit DB có thể gây gì?** Reply không đến/caller lỗi conversion rồi retry, làm nghiệp vụ bị áp dụng hai lần nếu thiếu idempotency.
-12. **`@SendTo` có ghi đè `replyTo` do caller tạo không?** Không trong đường thông thường. Nó là địa chỉ phản hồi dự phòng khi request không có replyToAddress.
-13. **`convertSendAndReceive(...)` trả null chứng minh request chưa được xử lý không?** Không. Chỉ biết caller không nhận reply trước thời hạn.
-14. **Publisher return khác remote exception như thế nào?** Return là lỗi routing khi request chưa đến listener; remote exception là lỗi listener được chuyển qua reply đúng cơ chế.
-15. **Vì sao fixed reply queue cần cấu hình cẩn trọng khi có nhiều replica?** Các instance có thể tranh nhau nhận reply; correlation và reply listener phải được cấu hình để không nhận nhầm.
-16. **Lỗi DB timeout có nên luôn chuyển thành `INVALID_REQUEST` không?** Không. Cần giữ đúng phân loại transient/permanent, retry/DLQ/status và chính sách idempotency.
-17. **Spring AUTO ACK có nghĩa broker no-ack không?** Không. Container thường ACK sau xử lý thành công; khi trả error DTO thì request có thể được ACK vì lỗi đã xử lý.
-18. **Điều gì quan trọng hơn tên exception của server khi thiết kế RPC public?** Error code ổn định, contract JSON rõ, thông điệp an toàn, timeout/retry có giới hạn và idempotency.
+1. **Does a `@RabbitListener` throwing an exception automatically return that exception to the caller?** No. By default, errors pass down to the listener container, and the caller may hit `replyTimeout`.
+2. **Which `@RabbitListener` attribute enables returning exceptions to the sender?** `returnExceptions = "true"`.
+3. **What type does Spring wrap the server exception in before sending?** `RemoteInvocationResult`.
+4. **Which converter/adapter lets the caller rethrow remote errors as Java exceptions?** `RemoteInvocationAwareMessageConverterAdapter`, with compatible delegate/serialization.
+5. **Which exception type does the caller normally catch upon successful unwrapping?** `AmqpRemoteException`.
+6. **Why shouldn't `returnExceptions=true` be used directly with a JSON converter?** `Throwable` and `RemoteInvocationResult` are not portable/safe JSON error DTOs; they usually require Java serialization.
+7. **Is it safe to enable trust-all Java deserialization just to receive remote exceptions?** No. Use an explicit allowlist in trusted environments; prefer JSON error DTOs.
+8. **What can `RabbitListenerErrorHandler` return?** Either a normal result for Spring to send as a reply, or rethrow an exception for container handling.
+9. **When the error handler returns `RpcResponse(ok=false)`, does the request go to the DLQ?** No. It is usually treated as handled and the container ACKs; build explicit auditing if failed payloads must be saved.
+10. **Is `converted` inside the error handler always non-null?** No. For conversion failures before the method, in supported Spring AMQP versions, that argument can be `null`.
+11. **What can a JSON error occurring after DB commit cause?** The reply fails or the caller hits a conversion error and retries, applying business effects twice without idempotency.
+12. **Does `@SendTo` override a caller-provided `replyTo`?** Not on the standard path. It serves as a fallback reply destination when requests omit `replyToAddress`.
+13. **Does `convertSendAndReceive(...)` returning `null` prove the request was never processed?** No. It only tells you the caller received no reply before the deadline.
+14. **How do publisher returns differ from remote exceptions?** Returns are routing failures before reaching any listener; remote exceptions are listener failures sent back via the reply mechanism.
+15. **Why must fixed reply queues be configured carefully across multiple replicas?** Instances can compete for replies; correlation and reply listeners must be isolated properly to prevent stealing responses.
+16. **Should DB timeout errors always be converted to `INVALID_REQUEST`?** No. Preserve transient vs. permanent classification, retry/DLQ/status tracking, and idempotency policies.
+17. **Does Spring AUTO ACK mean broker no-ack?** No. The container ACKs after successful handling; when returning an error DTO, the request may be ACKed because the failure was handled.
+18. **What matters more than server exception class names when designing public RPCs?** Stable error codes, crisp JSON contracts, safe public messages, bounded timeouts/retries, and idempotency.
 
-## 17. Tóm tắt lựa chọn thiết kế
+## 17. Summary of Design Choices
 
-| Mục tiêu | Cách làm nên ưu tiên |
+| Goal | Preferred Approach |
 |---|---|
-| Trả kết quả nghiệp vụ hợp lệ | Listener return DTO có schema/version rõ ràng. |
-| Trả lỗi validation hoặc business rule cho caller | `RabbitListenerErrorHandler` (hoặc logic service có chủ đích) trả **error DTO** chứa `ok/code/message`. |
-| Xử lý lỗi tạm thời của backend | Retry có giới hạn, backoff, DLQ/status workflow và theo dõi timeout; không biến thành lỗi input giả. |
-| Tích hợp Java legacy có yêu cầu nhận Throwable | Chỉ cân nhắc `returnExceptions=true` và `RemoteInvocationAwareMessageConverterAdapter` trên đường Java–Java được kiểm soát, đã giải quyết deserialization. |
-| Giao tiếp đa ngôn ngữ | JSON/Avro/Protobuf và error envelope ổn định, không Java serialization. |
-| Khi request không định tuyến | Mandatory/returns, kiểm tra exchange/binding; không chờ `RabbitListenerErrorHandler` chạy. |
-| Khi caller timeout sau side effect | Idempotency theo `requestId`, lưu trạng thái/kết quả hoặc transactional outbox/inbox. |
-| Công việc xử lý lâu | Command bất đồng bộ + trạng thái/event hoàn tất thay vì đợi reply quá lâu. |
+| Return valid business result | Listener returns a DTO with explicit schema/versioning. |
+| Return validation or business-rule errors to caller | `RabbitListenerErrorHandler` (or intentional service logic) returns an **error DTO** with `ok/code/message`. |
+| Handle transient backend failures | Bounded retries, backoff, DLQ/status workflows, and timeout tracking; do not fake client input errors. |
+| Legacy Java integration requiring `Throwable` | Consider `returnExceptions=true` + `RemoteInvocationAwareMessageConverterAdapter` only on controlled Java–Java paths with safe deserialization. |
+| Polyglot communication | JSON/Avro/Protobuf and stable error envelopes; no Java serialization. |
+| When requests fail routing | Mandatory/returns, fix exchange/binding; do not expect `RabbitListenerErrorHandler` to run. |
+| When caller times out after side effects | Idempotency by `requestId`, persisted state/results, or transactional outbox/inbox. |
+| Long-running work | Asynchronous command + completion status/events instead of holding reply waits too long. |
 
-**Ghi nhớ:** Có ba tình huống khác nhau cần phân biệt. **(1)** Listener ném exception mặc định → container xử lý và caller có thể timeout. **(2)** `returnExceptions="true"` → Spring cố gửi `RemoteInvocationResult`; caller chỉ nhận `AmqpRemoteException` khi converter và Java deserialization tương thích. **(3)** `RabbitListenerErrorHandler` trả **error DTO JSON** → caller nhận phản hồi nghiệp vụ có cấu trúc; request thường được coi là đã xử lý, không tự vào DLQ. Cách thứ ba thường phù hợp nhất cho RPC liên dịch vụ, nhưng vẫn phải xử lý rõ converter failures, reply timeout, retry, correlation và idempotency.
+**Key takeaway:** Distinguish three distinct paths. **(1)** Listener throws by default → container handles it and the caller may time out. **(2)** `returnExceptions="true"` → Spring attempts to send `RemoteInvocationResult`; callers receive `AmqpRemoteException` only when converters and Java deserialization align. **(3)** `RabbitListenerErrorHandler` returns a **JSON error DTO** → caller gets a structured business response; the request is usually treated as handled rather than entering a DLQ. The third option fits cross-service RPC best, while still requiring careful handling of converter failures, reply timeouts, retries, correlation, and idempotency.
 
-### Tài liệu tham khảo
+### References
 
-- Spring AMQP — [Handling Exceptions trong @RabbitListener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html).
+- Spring AMQP — [Handling Exceptions in @RabbitListener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html).
 - Spring AMQP — [Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html).
-- Spring AMQP — [Reply Management và @SendTo](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html).
-- Spring AMQP — [Message Converters và Java Deserialization](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html).
-- Spring AMQP — [Exception Handling ở listener container](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html).
+- Spring AMQP — [Reply Management and @SendTo](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html).
+- Spring AMQP — [Message Converters and Java Deserialization](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html).
+- Spring AMQP — [Listener Container Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html).
 - Spring AMQP — [Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html).
 - Spring AMQP Javadoc — [RemoteInvocationAwareMessageConverterAdapter](https://docs.spring.io/spring-amqp/docs/3.2.8/api/org/springframework/amqp/support/converter/RemoteInvocationAwareMessageConverterAdapter.html).
 - Spring AMQP Javadoc — [RabbitListenerErrorHandler](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/listener/api/RabbitListenerErrorHandler.html).
-- RabbitMQ — [Publisher Confirms và Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms).
+- RabbitMQ — [Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms).

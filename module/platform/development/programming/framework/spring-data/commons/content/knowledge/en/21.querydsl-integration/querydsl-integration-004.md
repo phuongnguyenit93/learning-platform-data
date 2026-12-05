@@ -1,52 +1,52 @@
-# Kết hợp Predicate với Sort và Pageable
+# Combining Predicate with Sort and Pageable
 
-Khi tìm kiếm bằng Querydsl trong Spring Data, ứng dụng thường phải trả lời ba câu hỏi riêng: bản ghi nào được chọn, kết quả được sắp xếp ra sao và cần lấy đoạn nào của tập kết quả. `Predicate`, `Sort` và `Pageable` đảm nhận ba vai trò đó.
+When searching with Querydsl in Spring Data, the application typically has to answer three separate questions: which records are selected, how the results are ordered, and which slice of the result set is needed. `Predicate`, `Sort`, and `Pageable` take on those three roles.
 
-Spring Data Commons cung cấp `QuerydslPredicateExecutor` để công bố các thao tác repository sử dụng predicate Querydsl. Store module cụ thể mới triển khai việc chuyển predicate, thứ tự và phân trang thành truy vấn. Vì vậy, một interface dùng chung không có nghĩa mọi store đều hỗ trợ Querydsl hoặc mọi biểu thức sắp xếp đều thực thi được như nhau.
+Spring Data Commons provides `QuerydslPredicateExecutor` to expose repository operations that accept Querydsl predicates. It is the specific store module that implements translating the predicate, ordering, and pagination into queries. Therefore, a shared interface does not mean every store supports Querydsl or that every sort expression executes identically.
 
-Bài học tập trung vào cách kết hợp ba thành phần, lựa chọn đúng overload và giữ đúng ý nghĩa của kết quả phân trang. Các ví dụ giả định dự án đã có tích hợp Querydsl phù hợp với store, các Q-type được sinh đúng và repository có thể sử dụng executor tương ứng.
+This lesson focuses on combining those three components, choosing the right overload, and preserving the proper semantics of paginated results. Examples assume the project already has a Querydsl integration suitable for the store, Q-types are properly generated, and the repository can use the corresponding executor.
 
-## 1. Phân biệt ba thành phần của yêu cầu tìm kiếm
+## 1. Distinguishing the Three Parts of a Search Request
 
-| Thành phần | Câu hỏi được giải quyết | Ví dụ |
+| Component | Question Answered | Example |
 | --- | --- | --- |
-| Querydsl `Predicate` | Bản ghi nào được phép tham gia tập kết quả? | Khách hàng ACTIVE, chi tiêu từ một triệu |
-| Spring Data `Sort` | Các bản ghi khớp đứng theo thứ tự nào? | Mới tạo trước, trùng thời gian thì id lớn trước |
-| Spring Data `Pageable` | Cần lấy trang nào, kích thước bao nhiêu, theo thứ tự nào? | Trang 0, mỗi trang 20 phần tử |
+| Querydsl `Predicate` | Which records are allowed into the result set? | ACTIVE customers who spent at least one million |
+| Spring Data `Sort` | In what order do matching records appear? | Newly created first, ties broken by larger id first |
+| Spring Data `Pageable` | Which page, how many items, and in what order? | Page 0, 20 items per page |
 
-Một yêu cầu có thể đọc theo thứ tự logic:
+A request can be read in logical sequence:
 
 ```text
-Tập dữ liệu
-    -> lọc theo Predicate
-    -> sắp xếp theo Sort
-    -> chọn đoạn theo Pageable
-    -> ánh xạ kết quả trả về
+Dataset
+    -> filter by Predicate
+    -> order by Sort
+    -> pick slice by Pageable
+    -> map returned results
 ```
 
-Predicate không tự chứa số trang. Sort không tự loại bản ghi. Pageable không thay thế điều kiện lọc, nhưng đã mang cấu hình Sort bên trong nó.
+Predicate does not contain a page number. Sort does not exclude records. Pageable does not replace filter conditions, though it already carries the Sort configuration inside it.
 
-Khi cần trang có thứ tự, cách gọi trọng tâm là:
+When an ordered page is needed, the primary call is:
 
 ```java
 Page<Customer> result = repository.findAll(predicate, pageable);
 ```
 
-Thứ tự nằm trong `pageable.getSort()`. Không cần một tham số Sort riêng bên cạnh Pageable.
+The ordering resides in `pageable.getSort()`. No separate Sort parameter is needed alongside Pageable.
 
-## 2. Mô hình và repository dùng trong ví dụ
+## 2. Model and Repository Used in the Examples
 
-Giả sử `Customer` có các thuộc tính miền:
+Suppose `Customer` has the following domain properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `tenantId` | `String` | Phạm vi dữ liệu của khách hàng |
-| `fullName` | `String` | Họ tên |
+| `id` | `Long` | Unique identifier |
+| `tenantId` | `String` | Customer data scope |
+| `fullName` | `String` | Full name |
 | `email` | `String` | Email |
-| `status` | `CustomerStatus` | Trạng thái nghiệp vụ |
-| `totalSpent` | `BigDecimal` | Tổng chi tiêu |
-| `createdAt` | `Instant` | Thời điểm tạo |
+| `status` | `CustomerStatus` | Business status |
+| `totalSpent` | `BigDecimal` | Total spend |
+| `createdAt` | `Instant` | Creation timestamp |
 
 ```java
 public enum CustomerStatus {
@@ -56,9 +56,9 @@ public enum CustomerStatus {
 }
 ```
 
-Trong các ví dụ chính, `createdAt` có giá trị và `id` là duy nhất. Nếu mô hình cho phép `createdAt` null, cần quyết định thêm vị trí của null trong thứ tự theo khả năng store.
+In the main examples, `createdAt` is non-null and `id` is unique. If the model allows `createdAt` to be null, you must also decide where nulls belong in the ordering according to store capabilities.
 
-Giả định Q-type được sinh là `QCustomer`, với biến gốc `QCustomer.customer`. Các thuộc tính như `customer.status` và `customer.totalSpent` có kiểu Querydsl tương ứng. Mapping JPA, mapping tài liệu và cấu hình sinh Q-type phải phù hợp với dự án; bài không định nghĩa một mapping dùng nguyên trạng cho mọi kho dữ liệu.
+Assume the generated Q-type is `QCustomer`, with root variable `QCustomer.customer`. Properties such as `customer.status` and `customer.totalSpent` have corresponding Querydsl types. JPA mapping, document mapping, and Q-type generation configuration must match the project; this lesson does not define a single mapping used verbatim across all data stores.
 
 Repository:
 
@@ -72,7 +72,7 @@ public interface CustomerRepository
 }
 ```
 
-Cần phân biệt đúng các import:
+Keep the imports distinct:
 
 ```java
 import com.querydsl.core.BooleanBuilder;
@@ -84,31 +84,31 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 ```
 
-`Predicate` ở đây là `com.querydsl.core.types.Predicate`, không phải `java.util.function.Predicate`. Predicate Querydsl mô tả biểu thức để store dịch thành truy vấn. Predicate của Java kiểm tra một đối tượng trong bộ nhớ; không thể thay thế trực tiếp cho nhau ở repository.
+`Predicate` here is `com.querydsl.core.types.Predicate`, not `java.util.function.Predicate`. Querydsl's Predicate describes an expression for the store to translate into a query. Java's Predicate tests an object in memory; they cannot be substituted directly for each other in a repository.
 
-## 3. Chọn đúng overload của QuerydslPredicateExecutor
+## 3. Choosing the Right QuerydslPredicateExecutor Overload
 
-Các overload thường dùng:
+Common overloads:
 
-| Lời gọi | Kiểu kết quả | Nhu cầu |
+| Call | Return Type | Need |
 | --- | --- | --- |
-| `findAll(predicate)` | `Iterable<T>` | Lấy kết quả khớp, không yêu cầu trang |
-| `findAll(predicate, sort)` | `Iterable<T>` | Lấy kết quả khớp có thứ tự |
-| `findAll(predicate, pageable)` | `Page<T>` | Lấy một trang có metadata |
-| `findAll(predicate, orderSpecifiers...)` | `Iterable<T>` | Sắp xếp bằng Querydsl OrderSpecifier |
-| `count(predicate)` | `long` | Đếm bản ghi khớp |
-| `exists(predicate)` | `boolean` | Kiểm tra có bản ghi khớp |
+| `findAll(predicate)` | `Iterable<T>` | Fetch matching results, no pagination requested |
+| `findAll(predicate, sort)` | `Iterable<T>` | Fetch matching results in order |
+| `findAll(predicate, pageable)` | `Page<T>` | Fetch one page with metadata |
+| `findAll(predicate, orderSpecifiers...)` | `Iterable<T>` | Sort using Querydsl OrderSpecifier |
+| `count(predicate)` | `long` | Count matching records |
+| `exists(predicate)` | `boolean` | Check whether a matching record exists |
 
-Hợp đồng yêu cầu một predicate phù hợp; không truyền `null` để biểu diễn “không lọc”. Nếu ứng dụng thực sự cho phép truy vấn toàn bộ, cần sử dụng cách biểu diễn và API hợp lệ, đồng thời quyết định rõ phạm vi dữ liệu của thao tác đó.
+The contract requires a valid predicate; do not pass `null` to mean "no filter." If the application genuinely allows querying all records, use a valid representation and API, and explicitly decide the data scope of that operation.
 
-Không có overload chung dạng:
+There is no general overload like:
 
 ```java
-// Không phải chữ ký của QuerydslPredicateExecutor.
+// Not a signature of QuerydslPredicateExecutor.
 repository.findAll(predicate, sort, pageable);
 ```
 
-Cách kết hợp là đưa Sort vào Pageable:
+The way to combine them is to put Sort inside Pageable:
 
 ```java
 Sort sort = Sort.by(
@@ -119,17 +119,17 @@ Pageable pageable = PageRequest.of(0, 20, sort);
 Page<Customer> result = repository.findAll(predicate, pageable);
 ```
 
-Việc kiểu trả về là `Iterable<T>` không chứng minh dữ liệu được stream từ kho theo từng phần tử hoặc tự được giới hạn. Không dùng overload nhận Sort nếu yêu cầu thực tế là chỉ lấy một trang hữu hạn.
+A return type of `Iterable<T>` does not prove data is streamed element-by-element from the store or automatically bounded. Do not use the Sort overload when the actual requirement is only to fetch one bounded page.
 
-## 4. Tạo Predicate động với một phạm vi bắt buộc
+## 4. Building a Dynamic Predicate with a Mandatory Scope
 
-Giả sử yêu cầu tìm kiếm có các bộ lọc tùy chọn:
+Suppose a search request has optional filters:
 
-- Tên chứa một đoạn văn bản.
-- Trạng thái bằng một giá trị đã chọn.
-- Tổng chi tiêu lớn hơn hoặc bằng một mức tối thiểu.
+- Name contains a text snippet.
+- Status equals a chosen value.
+- Total spend is greater than or equal to a minimum threshold.
 
-Phạm vi tenant đến từ ngữ cảnh ứng dụng đã xác định, không lấy một chuỗi bất kỳ do người gọi gửi để thay cho cơ chế kiểm soát phạm vi.
+The tenant scope comes from an established application context rather than taking an arbitrary caller-supplied string in place of scope enforcement.
 
 ```java
 import java.math.BigDecimal;
@@ -144,11 +144,11 @@ static Predicate customerPredicate(
         BigDecimal minimumSpent) {
 
     if (currentTenantId == null || currentTenantId.isBlank()) {
-        throw new IllegalArgumentException("Thiếu phạm vi tenant");
+        throw new IllegalArgumentException("Missing tenant scope");
     }
     if (minimumSpent != null && minimumSpent.signum() < 0) {
         throw new IllegalArgumentException(
-                "Mức chi tiêu tối thiểu không được âm");
+                "Minimum spend must not be negative");
     }
 
     QCustomer customer = QCustomer.customer;
@@ -169,15 +169,15 @@ static Predicate customerPredicate(
 }
 ```
 
-`BooleanBuilder` được tạo riêng cho mỗi lần dựng điều kiện vì nó có thể thay đổi khi gọi `and` hoặc `or`. Không giữ một builder dùng chung trong field rồi bổ sung điều kiện của nhiều yêu cầu khác nhau.
+A fresh `BooleanBuilder` is created each time conditions are constructed because it mutates when `and` or `or` is called. Do not hold a shared builder in a field and append conditions from different requests.
 
-Trong ví dụ, khi không truyền các bộ lọc tùy chọn, predicate vẫn giữ điều kiện tenant. Không dùng việc `BooleanBuilder` chưa có điều kiện như một cách che khuất quyết định truy vấn rộng đến đâu. Cũng cần thận trọng nếu lấy `getValue()` từ builder rỗng vì giá trị thu được có thể không phải predicate hợp lệ cho lời gọi tiếp theo.
+In the example, when no optional filters are passed, the predicate still retains the tenant condition. Do not use an empty `BooleanBuilder` as a way to obscure how broad a query is. Also be careful if calling `getValue()` on an empty builder because the returned value may not be a valid predicate for a subsequent call.
 
-Tên và mức chi tiêu được đưa vào biểu thức Querydsl có kiểu, không ghép thành văn bản JPQL hoặc SQL thủ công. Khả năng dịch `containsIgnoreCase` và quy tắc so sánh chuỗi vẫn cần được hiểu theo store, collation và chỉ mục.
+Name and spend thresholds are placed into typed Querydsl expressions rather than concatenated manually into JPQL or SQL text. How `containsIgnoreCase` is translated and string comparison rules still need to be understood according to the store, collation, and indexes.
 
-## 5. Kết hợp Predicate với Sort khi chưa cần phân trang
+## 5. Combining Predicate with Sort When Pagination Is Not Needed Yet
 
-Ví dụ lấy những khách hàng ACTIVE có chi tiêu từ một triệu, theo thứ tự mới tạo trước:
+Example fetching ACTIVE customers who spent at least one million, newest first:
 
 ```java
 Predicate predicate = customerPredicate(
@@ -193,25 +193,25 @@ Sort sort = Sort.by(
 Iterable<Customer> customers = repository.findAll(predicate, sort);
 ```
 
-Điều kiện lọc và thứ tự độc lập:
+Filter condition and ordering are independent:
 
 ```text
-tenantId bằng tenant hiện tại
-AND status bằng ACTIVE
+tenantId equals current tenant
+AND status equals ACTIVE
 AND totalSpent >= 1000000
 
 ORDER BY createdAt DESC, id DESC
 ```
 
-Tên trong Sort là tên thuộc tính miền. Nếu Java dùng `createdAt` nhưng cột là `created_at`, cấu hình thông thường vẫn dùng `createdAt` theo hợp đồng ánh xạ của repository, không thay bằng tên cột SQL.
+Names in Sort are domain property names. If Java uses `createdAt` while the column is `created_at`, standard configuration still uses `createdAt` per the repository's mapping contract, not the SQL column name.
 
-Một ưu điểm của Sort là có thể được dựng từ lựa chọn sắp xếp của tầng ứng dụng. Đổi lại, tên thuộc tính ở dạng chuỗi không có khả năng kiểm tra refactor giống đường dẫn Q-type. Đường dẫn sai có thể chỉ bị phát hiện khi thực thi.
+An advantage of Sort is that it can be built from application-layer sort choices. In exchange, string property names lack the refactor checking of Q-type paths. A wrong path may only be caught at runtime.
 
-Overload này phù hợp khi ứng dụng thực sự cần toàn bộ kết quả khớp và tập dữ liệu được kiểm soát. Nếu chỉ cần vài chục phần tử, nên dùng Pageable hoặc một API giới hạn khác mà store hỗ trợ để tránh lấy toàn bộ rồi cắt trong bộ nhớ.
+This overload is appropriate when the application genuinely needs all matching results and the dataset size is controlled. If only a few dozen items are needed, use Pageable or another limiting API supported by the store to avoid fetching everything and slicing in memory.
 
-## 6. Thứ tự có kiểu bằng OrderSpecifier và QSort
+## 6. Typed Ordering with OrderSpecifier and QSort
 
-Querydsl có kiểu thứ tự riêng là `OrderSpecifier`. Có thể dùng đường dẫn Q-type:
+Querydsl has its own ordering type, `OrderSpecifier`. Q-type paths can be used:
 
 ```java
 QCustomer customer = QCustomer.customer;
@@ -222,18 +222,18 @@ Iterable<Customer> customers = repository.findAll(
         customer.id.desc());
 ```
 
-Tên `createdAt` và `id` được tham chiếu qua Q-type. Khi thuộc tính miền thay đổi và Q-type được sinh lại, mã dùng đường dẫn cũ có thể được phát hiện lỗi ở bước biên dịch.
+The names `createdAt` and `id` are referenced through the Q-type. When domain properties change and Q-types are regenerated, code using stale paths can be caught at compile time.
 
-`OrderSpecifier` khác với Spring Data `Sort`:
+`OrderSpecifier` differs from Spring Data `Sort`:
 
-| Đặc điểm | Sort | OrderSpecifier |
+| Aspect | Sort | OrderSpecifier |
 | --- | --- | --- |
-| Nguồn API | Spring Data Commons | Querydsl |
-| Mô tả thuộc tính thường gặp | Chuỗi tên đường dẫn | Biểu thức hoặc đường dẫn Querydsl |
-| Kiểm tra tên thuộc tính qua compiler | Hạn chế với chuỗi | Có khi dùng Q-type |
-| Kết hợp trực tiếp với Pageable | Có | Cần cầu nối phù hợp |
+| API source | Spring Data Commons | Querydsl |
+| Typical property descriptor | Path name string | Querydsl expression or path |
+| Compiler check on property names | Limited with strings | Available when using Q-types |
+| Direct combination with Pageable | Yes | Needs an appropriate bridge |
 
-Spring Data có `QSort` để biểu diễn các order specifier dưới dạng Sort. Với implementation Querydsl hỗ trợ cầu nối này:
+Spring Data provides `QSort` to represent order specifiers as a Sort. With a Querydsl implementation that supports this bridge:
 
 ```java
 import org.springframework.data.querydsl.QSort;
@@ -248,13 +248,13 @@ Pageable pageable = PageRequest.of(0, 20, typedSort);
 Page<Customer> result = repository.findAll(predicate, pageable);
 ```
 
-Đây vẫn là overload nhận `Pageable`; `QSort` được đặt bên trong PageRequest vì nó là một dạng Sort. Không chuyển từng OrderSpecifier thành chuỗi tùy ý rồi kỳ vọng mọi biểu thức Querydsl sẽ được giữ nguyên.
+This is still the `Pageable` overload; `QSort` is placed inside PageRequest because it is a Sort implementation. Do not turn arbitrary OrderSpecifiers into strings and expect every Querydsl expression to be preserved.
 
-Ví dụ chỉ dùng các đường dẫn scalar đơn giản. Khả năng sắp xếp bằng biểu thức phức tạp, hàm hoặc đường dẫn quan hệ cần được kiểm tra theo store và implementation. Việc biểu thức tồn tại trong API Querydsl không tự chứng minh executor của mọi module chấp nhận nó.
+The example uses only simple scalar paths. Sorting by complex expressions, functions, or relationship paths must be verified against the store and implementation. The existence of an expression in the Querydsl API does not prove every module's executor accepts it.
 
-## 7. Kết hợp Predicate với Pageable
+## 7. Combining Predicate with Pageable
 
-Một lời gọi phân trang đầy đủ:
+A complete paginated call:
 
 ```java
 Predicate predicate = customerPredicate(
@@ -271,17 +271,17 @@ PageRequest request = PageRequest.of(0, 20, sort);
 Page<Customer> page = repository.findAll(predicate, request);
 ```
 
-Page number của `PageRequest` bắt đầu từ 0:
+Page numbers in `PageRequest` start at 0:
 
-| Page number | Page size | Offset về mặt logic |
+| Page number | Page size | Logical offset |
 | --- | --- | --- |
 | 0 | 20 | 0 |
 | 1 | 20 | 20 |
 | 2 | 20 | 40 |
 
-Offset được hiểu theo `pageNumber * pageSize`. Store áp dụng cơ chế giới hạn và bỏ qua tương ứng; không nên coi đây là một câu SQL có cú pháp cố định cho mọi kho dữ liệu.
+Offset corresponds to `pageNumber * pageSize`. The store applies its corresponding limit and skip mechanism; do not assume a single fixed SQL syntax across all data stores.
 
-Thông tin thường được lấy từ Page:
+Information commonly read from Page:
 
 ```java
 List<Customer> content = page.getContent();
@@ -293,20 +293,20 @@ int totalPages = page.getTotalPages();
 boolean hasNext = page.hasNext();
 ```
 
-`getNumberOfElements()` là số phần tử trong trang hiện tại. `getTotalElements()` là tổng số phần tử khớp được xác định cho kết quả phân trang theo điều kiện truy vấn, không phải tổng toàn bộ khách hàng của mọi tenant.
+`getNumberOfElements()` is the number of items on the current page. `getTotalElements()` is the total matching elements determined for the paginated result under the query condition, not the total customers across all tenants.
 
-Trang cuối có thể ít hơn page size. Nếu yêu cầu một trang vượt quá vùng có dữ liệu, content có thể rỗng dù tổng số bản ghi khớp vẫn lớn hơn 0. Không dùng content rỗng để tự động kết luận predicate không khớp bản ghi nào.
+The last page may have fewer items than page size. If you request a page beyond the range that has data, content may be empty even though total matching records is still greater than 0. Do not use empty content to automatically conclude that the predicate matched zero records.
 
-## 8. Vì sao phân trang cần thứ tự phân định đầy đủ?
+## 8. Why Pagination Needs a Deterministic Total Order
 
-Giả sử nhiều khách hàng có cùng `createdAt`. Nếu chỉ sắp xếp theo thời gian, các bản ghi bằng nhau ở khóa đó không có thứ tự được phân định đầy đủ.
+Suppose several customers share the same `createdAt`. If you sort only by timestamp, records tied on that key have no fully determined order.
 
 ```java
-// Chưa phân định các bản ghi có cùng thời điểm tạo.
+// Does not break ties for records with the same creation timestamp.
 Sort sort = Sort.by("createdAt").descending();
 ```
 
-Khi chia thành nhiều trang, sự thay đổi thứ tự giữa các bản ghi bằng khóa có thể làm kết quả khó dự đoán. Thêm một khóa duy nhất giúp xác định vị trí trong tập kết quả đang xét:
+When splitting into multiple pages, order variations among tied records can make results unpredictable. Adding a unique key pins down positions within the dataset under consideration:
 
 ```java
 Sort sort = Sort.by(
@@ -314,9 +314,9 @@ Sort sort = Sort.by(
         Sort.Order.desc("id"));
 ```
 
-### Minh họa bằng dữ liệu
+### Illustration with Data
 
-Giả sử có các khách hàng sau; các thời điểm đều dùng cùng múi giờ:
+Suppose we have the following customers; all timestamps are in the same time zone:
 
 | id | tenantId | status | totalSpent | createdAt |
 | --- | --- | --- | --- | --- |
@@ -327,62 +327,62 @@ Giả sử có các khách hàng sau; các thời điểm đều dùng cùng mú
 | 105 | B | ACTIVE | 4000000 | 2026-11-24 10:00 |
 | 106 | A | ACTIVE | 2500000 | 2026-11-21 10:00 |
 
-Predicate là tenant A, ACTIVE và chi tiêu từ một triệu. Sort là `createdAt DESC, id DESC`.
+Predicate is tenant A, ACTIVE, and spend at least one million. Sort is `createdAt DESC, id DESC`.
 
-Tập khớp sau sắp xếp:
+Matching set after sorting:
 
 ```text
 106 -> 102 -> 101
 ```
 
-Với page size bằng 2:
+With page size 2:
 
-| Yêu cầu | Content theo id | Number of elements | Total elements | Total pages |
+| Request | Content by id | Number of elements | Total elements | Total pages |
 | --- | --- | --- | --- | --- |
-| Trang 0 | 106, 102 | 2 | 3 | 2 |
-| Trang 1 | 101 | 1 | 3 | 2 |
-| Trang 2 | Rỗng | 0 | 3 | 2 |
+| Page 0 | 106, 102 | 2 | 3 | 2 |
+| Page 1 | 101 | 1 | 3 | 2 |
+| Page 2 | Empty | 0 | 3 | 2 |
 
-Id 106 đứng trước 102 vì hai bản ghi có cùng thời điểm tạo và id được sắp xếp giảm. Id 105 không tham gia dù mới hơn và chi tiêu cao hơn vì không thỏa phạm vi tenant.
+Id 106 comes before 102 because the two records share the same creation timestamp and id is sorted descending. Id 105 does not participate despite being newer and having higher spend because it does not satisfy the tenant scope.
 
-Một thứ tự đầy đủ không tự tạo snapshot qua nhiều request. Nếu bản ghi mới được thêm trước ranh giới trang hoặc khóa sắp xếp bị sửa giữa hai lần đọc, offset pagination vẫn có thể gặp dịch chuyển vị trí. Yêu cầu duyệt ổn định trong dữ liệu thay đổi cần được đánh giá riêng, có thể sử dụng cơ chế keyset hoặc scrolling mà store hỗ trợ.
+A deterministic order does not automatically create a snapshot across multiple requests. If a new record is inserted before a page boundary or a sort key is modified between two reads, offset pagination can still experience positional shifts. Requirements for stable traversal over changing data must be evaluated separately, possibly using keyset or scrolling mechanisms supported by the store.
 
-## 9. Page và truy vấn đếm
+## 9. Page and Count Queries
 
-Để tạo metadata tổng số phần tử và số trang, implementation có thể cần thao tác đếm ngoài truy vấn lấy content.
+To produce total element and total page metadata, the implementation may need a count operation in addition to the content query.
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
-Truy vấn lấy content:
+Content query:
     Predicate + Sort + offset + page size
 
-Truy vấn xác định tổng:
-    Cùng ý nghĩa Predicate, không đếm riêng đoạn trang hiện tại
+Total-count query:
+    Same Predicate semantics, not counting just the current page slice
 ```
 
-Không khẳng định mọi lời gọi Page luôn tạo đúng hai câu lệnh. Implementation có thể suy ra tổng trong một số trường hợp hoặc tối ưu cách đếm. Ngược lại, một truy vấn có quan hệ phức tạp có thể cần xử lý nhiều hơn mô hình đơn giản này.
+Do not claim every Page call always generates exactly two statements. The implementation can deduce the total in certain cases or optimize counting. Conversely, a query with complex relationships may require more work than this simple model.
 
-Điểm cần kiểm tra là content và tổng số phản ánh cùng điều kiện nghiệp vụ. Nếu ứng dụng tự mở rộng repository, không được bỏ điều kiện tenant hoặc một bộ lọc tùy chọn khỏi truy vấn đếm rồi trả tổng không khớp dữ liệu.
+What must be verified is that content and total count reflect the same business condition. If an application extends a repository manually, do not drop the tenant condition or an optional filter from the count query and return a total that disagrees with the data.
 
-### Đổi kiểu biến sang Slice không loại bỏ thao tác đếm
+### Changing the Variable Type to Slice Does Not Eliminate Counting
 
-`Page` cũng cung cấp các khả năng của một slice. Nhưng việc nhận kết quả bằng biến kiểu `Slice` không đổi lời gọi executor đã chọn:
+`Page` also provides the capabilities of a slice. However, assigning the result to a `Slice`-typed variable does not change which executor method was invoked:
 
 ```java
-// Vẫn đang gọi phương thức có hợp đồng trả Page.
+// Still calling the method whose contract returns Page.
 Slice<Customer> slice = repository.findAll(predicate, pageable);
 ```
 
-Không coi phép đổi kiểu tham chiếu này là cách bảo đảm tránh truy vấn đếm. Nếu chỉ cần biết còn dữ liệu tiếp hay không, cần chọn một API slice hoặc truy vấn tùy chỉnh được store hỗ trợ thay vì suy luận từ kiểu biến ở bên gọi. Khi dùng đoạn mã trên cần import `org.springframework.data.domain.Slice`.
+Do not treat changing the reference type as a guaranteed way to avoid a count query. If you only need to know whether more data follows, pick an actual slice API or a custom query supported by the store rather than relying on the caller's variable type. Using the snippet above requires importing `org.springframework.data.domain.Slice`.
 
-Tương tự, `Pageable.unpaged()` không phải một giới hạn nhỏ mặc định. Nó biểu diễn không phân trang; nếu sử dụng trong luồng có nhiều dữ liệu, cần hiểu lượng kết quả mà implementation sẽ lấy.
+Similarly, `Pageable.unpaged()` is not a small default limit. It represents unpaginated retrieval; if used in a flow with large data volumes, understand how many results the implementation will fetch.
 
-## 10. Kiểm soát Pageable và lựa chọn sắp xếp từ đầu vào
+## 10. Validating Pageable and Sort Choices from Input
 
-Tầng ứng dụng nên có quy ước rõ ràng về page number, page size tối đa và các kiểu sắp xếp được cung cấp cho giao diện.
+The application layer should have clear conventions for page numbers, maximum page size, and sort options exposed to the UI.
 
-Ví dụ ánh xạ hai khóa giao diện sang thuộc tính miền:
+Example mapping two UI keys to domain properties:
 
 ```java
 static Pageable customerPageable(
@@ -392,11 +392,11 @@ static Pageable customerPageable(
         boolean descending) {
 
     if (pageNumber < 0) {
-        throw new IllegalArgumentException("Số trang không được âm");
+        throw new IllegalArgumentException("Page number must not be negative");
     }
     if (pageSize < 1 || pageSize > 100) {
         throw new IllegalArgumentException(
-                "Kích thước trang phải nằm trong khoảng 1 đến 100");
+                "Page size must be between 1 and 100");
     }
 
     String property;
@@ -405,7 +405,7 @@ static Pageable customerPageable(
     } else if ("name".equals(sortKey)) {
         property = "fullName";
     } else {
-        throw new IllegalArgumentException("Kiểu sắp xếp không được hỗ trợ");
+        throw new IllegalArgumentException("Unsupported sort key");
     }
 
     Sort primary = descending
@@ -417,9 +417,9 @@ static Pageable customerPageable(
 }
 ```
 
-Ở đây `id DESC` là quy tắc phân định được ứng dụng lựa chọn cho các trường hợp bằng khóa chính. Nếu sản phẩm yêu cầu quy tắc khác, cần thay đổi một cách có chủ đích.
+Here `id DESC` is the tie-breaker rule chosen by the application for primary-key ties. If the product requires another rule, change it deliberately.
 
-Kết hợp với predicate:
+Combining with the predicate:
 
 ```java
 Predicate predicate = customerPredicate(
@@ -437,32 +437,32 @@ Pageable pageable = customerPageable(
 Page<Customer> page = repository.findAll(predicate, pageable);
 ```
 
-Việc giới hạn các lựa chọn sắp xếp còn giúp tránh đường dẫn không có trong mô hình hoặc các phép duyệt quan hệ tốn chi phí mà màn hình không cần. Nếu giao diện đánh số trang từ 1, cần chuyển đổi ở ranh giới đầu vào theo một quy ước thống nhất, không thay đổi hợp đồng zero-based của PageRequest.
+Restricting sort choices also prevents paths absent from the model or expensive relationship traversals that the screen does not need. If the UI numbers pages starting from 1, convert at the input boundary using a consistent convention without altering PageRequest's zero-based contract.
 
-## 11. Quan hệ, collection và giới hạn của executor
+## 11. Relationships, Collections, and Executor Limits
 
-Predicate Querydsl có thể diễn đạt nhiều biểu thức hơn một đối tượng mẫu QBE. Tuy nhiên, `QuerydslPredicateExecutor` không phải API tùy ý xây dựng toàn bộ truy vấn với mọi join, fetch plan, group, projection và count query riêng.
+A Querydsl Predicate can express more than a QBE example object. However, `QuerydslPredicateExecutor` is not an arbitrary API for constructing full queries with every join, fetch plan, grouping, projection, and custom count query.
 
-Các trường hợp cần xem xét kỹ:
+Cases requiring careful review:
 
-| Tình huống | Vấn đề cần giải quyết |
+| Scenario | Issue to Resolve |
 | --- | --- |
-| Sắp xếp qua quan hệ đơn trị | Khả năng duyệt đường dẫn, join và bản ghi không có quan hệ |
-| Sắp xếp qua quan hệ collection | Một bản ghi gốc có thể tương ứng nhiều giá trị sắp xếp |
-| Join một-nhiều để lọc | Có thể nhân dòng ở tầng truy vấn, ảnh hưởng content và tổng |
-| Fetch collection cùng phân trang | Phụ thuộc store/provider; cần kiểm tra giới hạn và chi phí |
-| Group hoặc aggregate | Định nghĩa phần tử kết quả và tổng số không còn như truy vấn entity đơn giản |
-| Predicate hoặc order dùng hàm đặc thù | Khả năng dịch và tối ưu phụ thuộc store |
+| Sorting across a to-one relationship | Path traversal capability, joins, and records without the relation |
+| Sorting across a collection relationship | One root record may correspond to multiple sort values |
+| Joining a one-to-many to filter | Can multiply rows at the query layer, affecting content and total |
+| Fetching a collection with pagination | Depends on store/provider; check limits and cost |
+| Grouping or aggregation | Result item definition and totals no longer match simple entity queries |
+| Predicate or order using store-specific functions | Translation and optimization depend on the store |
 
-Ví dụ, yêu cầu “sắp xếp khách hàng theo thời điểm đơn hàng gần nhất” cần xác định một giá trị đại diện cho mỗi khách hàng. Không chỉ đưa một đường dẫn collection vào Sort rồi mặc định hệ thống đã chọn phép MAX và giữ đúng phân trang.
+For example, a requirement to "sort customers by most recent order timestamp" needs a single representative value per customer. Do not merely pass a collection path into Sort and assume the system picked MAX and kept pagination intact.
 
-Khi cần điều khiển join, EXISTS, aggregate hoặc truy vấn đếm riêng, nên mở rộng repository bằng một implementation truy vấn phù hợp với module. Có thể dùng Querydsl ở tầng đó, nhưng đây là thiết kế truy vấn đầy đủ hơn các overload có sẵn của executor.
+When you need to control joins, EXISTS, aggregates, or separate count queries, extend the repository with a module-appropriate query implementation. Querydsl can still be used at that layer, though it is a fuller query design than the executor's built-in overloads.
 
-Q-type giúp kiểm tra kiểu biểu thức. Nó không tự bảo đảm chỉ mục phù hợp, loại join đúng ý nghĩa, không nhân bản dòng hoặc hiệu năng tốt trên mọi dữ liệu.
+Q-types check expression types. They do not automatically ensure suitable indexes, semantically right join types, absence of duplicate rows, or good performance across all datasets.
 
-## 12. Ánh xạ Page sang dữ liệu đầu ra mà giữ metadata
+## 12. Mapping Page to Output While Preserving Metadata
 
-Nếu cần trả DTO, có thể ánh xạ từng phần tử bằng `Page.map`:
+If you need to return DTOs, map each element with `Page.map`:
 
 ```java
 public record CustomerRow(Long id, String fullName, String email) {
@@ -481,40 +481,40 @@ Page<CustomerRow> response = repository
         .map(CustomerRow::from);
 ```
 
-Ví dụ record giả định Java 17 trở lên. Mỗi entity được chuyển thành đúng một `CustomerRow`, nên metadata phân trang vẫn có ý nghĩa trên cùng tập bản ghi.
+The record example assumes Java 17 or later. Each entity maps to exactly one `CustomerRow`, so pagination metadata remains meaningful over the same record set.
 
-Không dùng một bước lọc Java sau khi lấy Page rồi giữ nguyên tổng số:
+Do not perform an in-memory Java filter after fetching a Page while keeping the original total:
 
 ```text
-Lấy 20 khách hàng bằng repository
--> lọc tiếp theo điều kiện nghiệp vụ trong bộ nhớ
--> còn 7 khách hàng
--> vẫn trả totalElements ban đầu
+Fetch 20 customers via repository
+-> filter further by business rules in memory
+-> 7 customers remain
+-> still return the original totalElements
 ```
 
-Lúc đó kích thước trang và tổng không còn phản ánh điều kiện cuối cùng. Những bản ghi hợp lệ khác có thể đang nằm ở trang sau, nhưng ứng dụng đã trả một trang thiếu. Điều kiện quyết định bản ghi nào được chọn cần được đưa vào predicate hoặc một cơ chế truy vấn phù hợp trước khi phân trang.
+At that point page size and total no longer reflect the final condition. Other valid records might sit on later pages, yet the application returned an underfilled page. Conditions deciding which records qualify must go into the predicate or an appropriate query mechanism before pagination.
 
-`Page.map` cũng không thay thế projection ở tầng truy vấn. Nếu executor lấy entity đầy đủ rồi mới ánh xạ DTO, lượng dữ liệu đã đọc phụ thuộc truy vấn ban đầu. Nếu mục tiêu là chỉ đọc một số cột hoặc field, cần chọn API projection được store hỗ trợ và kiểm tra truy vấn thực tế.
+`Page.map` also does not replace query-level projection. If the executor loads full entities before mapping to DTOs, the amount of data read depends on the initial query. If the goal is to read only specific columns or fields, select a projection API supported by the store and inspect the actual query.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách điều chỉnh |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Không tìm thấy overload ba tham số | Truyền Predicate, Sort và Pageable riêng | Đưa Sort vào PageRequest |
-| Predicate không đúng kiểu | Import java.util.function.Predicate | Dùng com.querydsl.core.types.Predicate |
-| Trang đầu bị bỏ qua | Truyền 1 vì nghĩ PageRequest bắt đầu từ 1 | Chuyển quy ước giao diện sang chỉ số bắt đầu từ 0 |
-| Kết quả trùng khóa sắp xếp có vị trí không ổn định | Sort chưa có khóa phân định | Thêm id hoặc thuộc tính duy nhất phù hợp |
-| Đường dẫn sắp xếp lỗi lúc chạy | Dùng tên cột hoặc tên field không tồn tại | Dùng thuộc tính miền hoặc QSort được hỗ trợ |
-| Lấy quá nhiều dữ liệu | Dùng findAll với Sort thay vì Pageable | Chọn overload phân trang khi chỉ cần một đoạn |
-| Đổi biến sang Slice nhưng vẫn có chi phí đếm | Lời gọi vẫn là phương thức trả Page | Dùng API slice thực sự nếu store cung cấp |
-| Tổng số không khớp content | Truy vấn đếm khác điều kiện hoặc có nhân dòng | Kiểm tra predicate, join và ngữ nghĩa count |
-| Các yêu cầu tìm kiếm ảnh hưởng nhau | Tái sử dụng BooleanBuilder mutable | Tạo builder mới cho từng yêu cầu |
-| Sắp xếp qua collection cho kết quả khó hiểu | Chưa định nghĩa giá trị đại diện trên mỗi bản ghi gốc | Thiết kế truy vấn aggregate hoặc truy vấn tùy chỉnh |
-| Sau khi lọc Java, page bị thiếu nhưng total vẫn lớn | Điều kiện áp dụng sau phân trang | Đưa điều kiện vào truy vấn trước khi lấy trang |
+| Three-argument overload not found | Passing Predicate, Sort, and Pageable separately | Put Sort inside PageRequest |
+| Wrong Predicate type | Imported `java.util.function.Predicate` | Use `com.querydsl.core.types.Predicate` |
+| First page skipped | Passing 1 thinking PageRequest is 1-based | Convert UI convention to 0-based indexing |
+| Unstable positions for tied sort keys | Sort lacks a tie-breaker key | Add id or a suitable unique property |
+| Sort path fails at runtime | Used column name or nonexistent field name | Use domain property or supported QSort |
+| Fetching too much data | Used findAll with Sort instead of Pageable | Choose the paginated overload when only a slice is needed |
+| Changed variable to Slice but count cost remains | Call still invokes the Page-returning method | Use a true slice API if the store provides one |
+| Total count mismatches content | Count query has different conditions or row multiplication | Check predicate, joins, and count semantics |
+| Search requests interfere with each other | Reused mutable BooleanBuilder | Create a new builder per request |
+| Sorting across collection yields confusing results | Representative value per root record not defined | Design an aggregate or custom query |
+| After Java filtering, page is short but total is large | Filter applied after pagination | Move condition into query before pagination |
 
-## 14. Tự diễn giải một lời gọi repository
+## 14. Interpreting a Repository Call Yourself
 
-Với lời gọi:
+Given the call:
 
 ```java
 Page<Customer> page = repository.findAll(
@@ -530,13 +530,13 @@ Page<Customer> page = repository.findAll(
                         .and(Sort.by("id").descending())));
 ```
 
-Cần đọc được ý nghĩa đầy đủ:
+You should be able to read its full meaning:
 
-1. Chỉ khách hàng thuộc tenant hiện tại được xét.
-2. Nếu có tên tìm kiếm, áp dụng điều kiện tên cùng các bộ lọc ACTIVE và mức chi tiêu.
-3. Tập khớp được sắp theo thời điểm tạo giảm, sau đó id giảm.
-4. Lấy trang đầu theo hợp đồng zero-based, tối đa 20 phần tử trong content.
-5. Metadata tổng số cần phản ánh cùng điều kiện lọc, theo cách implementation xác định tổng.
-6. Khả năng thực thi và chi phí vẫn cần được đánh giá trên đúng store, mapping và dữ liệu.
+1. Only customers belonging to the current tenant are considered.
+2. If a search name is present, apply the name condition alongside ACTIVE status and spend threshold filters.
+3. The matching set is sorted by creation timestamp descending, then id descending.
+4. Fetch the first page under the zero-based contract, up to 20 items in content.
+5. Total metadata must reflect the same filter criteria, according to how the implementation determines totals.
+6. Execution capability and cost must still be evaluated against the actual store, mapping, and data.
 
-Giữ rõ ba vai trò giúp mở rộng repository có kiểm soát: Predicate xác định tập kết quả, Sort xác định thứ tự, Pageable xác định đoạn cần lấy cùng thứ tự của đoạn đó. Khi yêu cầu vượt các overload sẵn có, việc mở rộng truy vấn cần giữ nhất quán cả content, count và ý nghĩa nghiệp vụ của từng phần tử.
+Keeping the three roles distinct enables controlled repository scaling: Predicate determines the result set, Sort determines the order, and Pageable determines the slice to fetch along with that slice's order. When requirements exceed the built-in overloads, extending queries must keep content, count, and the business meaning of each item consistent.

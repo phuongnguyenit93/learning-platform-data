@@ -1,35 +1,35 @@
-# Kiểm thử event payload
+# Testing Event Payloads
 
-Event payload là dữ liệu được công bố qua application event hoặc được serialize để gửi sang module, broker hay ứng dụng khác. Payload là một phần của hợp đồng tích hợp: producer quyết định dữ liệu nào được gửi, kiểu dữ liệu và ý nghĩa của từng trường; consumer dựa vào hợp đồng đó để deserialize và thực hiện nghiệp vụ.
+An event payload is the data published through an application event or serialized to be sent to another module, broker, or application. The payload is part of the integration contract: the producer decides what data is sent, the data types, and the meaning of each field; the consumer relies on that contract to deserialize it and perform business logic.
 
-Một bài kiểm thử payload tốt cần xác minh nhiều lớp. Mapping phải chuyển đúng dữ liệu domain sang DTO công bố; serializer phải tạo wire format ổn định; consumer phải đọc được payload theo schema đã thống nhất; dữ liệu thiếu hoặc sai phải bị xử lý có kiểm soát; thay đổi schema phải giữ tương thích với consumer đang hoạt động.
+A good payload test needs to verify multiple layers. Mapping must transfer domain data accurately to the published DTO; the serializer must produce a stable wire format; the consumer must be able to read the payload according to the agreed schema; missing or invalid data must be handled in a controlled manner; and schema changes must remain compatible with active consumers.
 
-Trong Spring Modulith, application events giúp module giao tiếp qua hợp đồng nghiệp vụ và Event Publication Registry theo dõi publication tới listener. Kiểm thử event payload cần xác minh nội dung thực sự đi qua ranh giới đó. Kiểm tra rằng publisher đã được gọi hoặc listener đã chạy chưa đủ để chứng minh payload đúng.
+In Spring Modulith, application events enable modules to communicate through business contracts, and the Event Publication Registry tracks publications to listeners. Testing event payloads must verify the content that actually crosses that boundary. Checking only that a publisher was called or a listener ran is not enough to prove the payload is correct.
 
-## 1. Kiểm thử payload nhằm bảo vệ điều gì?
+## 1. What does payload testing protect?
 
-Một event có thể được phát thành công nhưng vẫn gây lỗi ở consumer nếu payload sai kiểu, sai ý nghĩa hoặc thiếu trường bắt buộc. Ví dụ, producer gửi tổng tiền dưới dạng floating point trong khi consumer yêu cầu decimal chính xác; producer đổi tên enum; timestamp mất timezone; hoặc một entity nội bộ vô tình được serialize cùng các quan hệ không cần công bố.
+An event can be published successfully and still cause failures on the consumer side if the payload has the wrong type, wrong semantics, or missing required fields. For example, the producer sends the total amount as a floating-point number while the consumer requires an exact decimal; the producer renames an enum; a timestamp loses its timezone; or an internal entity is accidentally serialized along with relationships that should not be published.
 
-Các mục tiêu kiểm thử chính:
+Key testing objectives:
 
-| Mục tiêu | Câu hỏi cần trả lời |
+| Objective | Question to answer |
 |---|---|
-| Mapping | Giá trị domain có được chuyển đúng sang event DTO không? |
-| Serialization | Payload có đúng định dạng wire và kiểu dữ liệu đã công bố không? |
-| Deserialization | Consumer có đọc được payload mẫu và giá trị có giữ nguyên không? |
-| Validation | Trường bắt buộc, miền giá trị và invariant có được kiểm tra không? |
-| Contract compatibility | Consumer cũ có tiếp tục đọc payload mới không? Payload cũ có còn được hỗ trợ không? |
-| Metadata | Event ID, type, version, occurredAt và correlation ID có chính xác không? |
-| Error handling | Payload lỗi được từ chối, cách ly hoặc dead-letter đúng chính sách không? |
-| Data minimization | Payload không chứa trường nội bộ hoặc dữ liệu nhạy cảm ngoài phạm vi không? |
+| Mapping | Are domain values transferred accurately to the event DTO? |
+| Serialization | Does the payload match the published wire format and data types? |
+| Deserialization | Can the consumer read sample payloads and preserve the values? |
+| Validation | Are required fields, value ranges, and invariants validated? |
+| Contract compatibility | Can old consumers continue reading new payloads? Are old payloads still supported? |
+| Metadata | Are event ID, type, version, occurredAt, and correlation ID accurate? |
+| Error handling | Are invalid payloads rejected, quarantined, or dead-lettered according to policy? |
+| Data minimization | Does the payload exclude internal fields or out-of-scope sensitive data? |
 
-Nên kiểm thử ở nhiều ranh giới thay vì gom mọi thứ vào một test lớn. Unit test cho mapping chạy nhanh và dễ định vị lỗi; serialization test kiểm tra wire format; contract test bảo vệ producer-consumer; integration test xác nhận cấu hình thực tế của Spring và transport.
+You should test across multiple boundaries rather than bundling everything into one large test. Unit tests for mapping run fast and make failures easy to pinpoint; serialization tests check the wire format; contract tests protect the producer-consumer relationship; and integration tests verify the actual Spring configuration and transport.
 
-## 2. Tách domain event khỏi payload công bố
+## 2. Separating domain events from published payloads
 
-Domain model và payload công bố có vòng đời khác nhau. Entity có thể thay đổi theo cấu trúc database, trong khi event contract cần ổn định để consumer độc lập có thể đọc cả message mới lẫn message còn tồn trong broker.
+The domain model and the published payload have different lifecycles. Entities may change alongside database structure, whereas an event contract needs to stay stable so independent consumers can read both new messages and messages still sitting in the broker.
 
-Ví dụ domain event và DTO công bố:
+Example of a domain event and a published DTO:
 
 ~~~java
 public record OrderPaid(
@@ -50,9 +50,9 @@ public record OrderPaidPayload(
 ) {}
 ~~~
 
-Trong ví dụ, payload dùng chuỗi cho total để bảo toàn decimal chính xác khi consumer ở ngôn ngữ khác đọc JSON. Event ID được chuyển thành chuỗi UUID; thời gian dùng Instant để serialize theo định dạng thời gian có timezone rõ ràng.
+In this example, the payload uses a string for total to preserve exact decimal precision when consumers in other languages read JSON. The event ID is converted to a UUID string; timestamps use Instant so they serialize with an explicit timezone format.
 
-Mapper chuyển domain event sang payload:
+Mapper that converts the domain event to the payload:
 
 ~~~java
 @Component
@@ -71,13 +71,13 @@ class OrderPaidPayloadMapper {
 }
 ~~~
 
-Mapper cần là nơi có chủ đích để chuẩn hóa giá trị, lọc trường và đặt version. Không serialize trực tiếp entity JPA chỉ vì Jackson có thể đọc getter. Entity có thể kéo theo quan hệ lazy, vòng tham chiếu, trường nội bộ hoặc thay đổi schema persistence không thuộc hợp đồng tích hợp.
+The mapper should be an intentional place to normalize values, filter fields, and set the version. Do not serialize a JPA entity directly just because Jackson can read its getters. Entities can pull in lazy relationships, circular references, internal fields, or persistence schema changes that do not belong to the integration contract.
 
-## 3. Unit test cho mapping
+## 3. Unit tests for mapping
 
-Mapping test xác minh từng trường được chuyển đúng và không làm thay đổi ý nghĩa nghiệp vụ. Test nên dùng dữ liệu có thể phát hiện lỗi như số 0 ở đầu mã đơn, decimal có nhiều chữ số, thời điểm có UTC và mã enum ổn định.
+Mapping tests verify that each field is transferred accurately without altering business semantics. Tests should use data capable of catching bugs such as leading zeros in order codes, decimals with multiple digits, UTC timestamps, and stable enum codes.
 
-Ví dụ:
+Example:
 
 ~~~java
 class OrderPaidPayloadMapperTest {
@@ -108,15 +108,15 @@ class OrderPaidPayloadMapperTest {
 }
 ~~~
 
-Test kiểm tra cả giá trị lẫn biểu diễn. Với tiền, so sánh chuỗi decimal nếu contract quy định giữ scale; nếu domain chỉ quan tâm giá trị số, có thể so sánh bằng BigDecimal theo quy tắc nghiệp vụ. Với mã định danh, phải kiểm tra chuỗi được giữ nguyên, bao gồm số 0 đầu và ký tự phân cách.
+Tests check both values and representation. For money, compare decimal strings if the contract requires preserving scale; if the domain only cares about numeric value, you can compare using BigDecimal according to business rules. For identifiers, verify that the string is preserved intact, including leading zeros and separator characters.
 
-Nên có test chứng minh payload không chứa trường không được công bố. Tuy nhiên, kiểm tra danh sách field chính xác cần được cập nhật có chủ đích khi schema thay đổi. Mục tiêu là ngăn lộ dữ liệu nội bộ, không khóa mọi mở rộng tương thích của contract.
+There should be tests proving the payload does not contain unpublished fields. However, checking the exact list of fields should be updated intentionally when the schema changes. The goal is to prevent leaking internal data, not to lock down every compatible contract extension.
 
-## 4. Kiểm thử JSON serialization
+## 4. Testing JSON serialization
 
-Mapping đúng chưa đảm bảo serializer tạo payload đúng. Serialization test cần dùng cùng cấu hình ObjectMapper hoặc serializer thực tế mà ứng dụng dùng ở runtime, bao gồm Java Time module, naming strategy, enum policy, null handling và custom serializer.
+Correct mapping does not guarantee the serializer produces a valid payload. Serialization tests must use the same ObjectMapper or actual serializer configuration that the application uses at runtime, including the Java Time module, naming strategy, enum policy, null handling, and custom serializers.
 
-Spring Boot hỗ trợ slice test với @JsonTest và JacksonTester. Ví dụ:
+Spring Boot supports slice tests with @JsonTest and JacksonTester. Example:
 
 ~~~java
 @JsonTest
@@ -153,15 +153,15 @@ class OrderPaidPayloadJsonTest {
 }
 ~~~
 
-Các assertion trên kiểm tra giá trị JSON theo path, không phụ thuộc thứ tự property hoặc khoảng trắng. Đây thường là điều cần bảo vệ trong contract. Không nên so sánh toàn bộ JSON bằng chuỗi nếu thứ tự field, escape hoặc format whitespace không phải một phần của hợp đồng.
+The assertions above check JSON values by path without depending on property order or whitespace. This is usually what needs to be protected in a contract. Avoid comparing the entire JSON as a raw string if field order, escaping, or whitespace formatting is not part of the contract.
 
-Nếu contract yêu cầu timestamp ISO-8601 ở UTC, hãy kiểm tra chính xác hậu tố Z và độ chính xác thời gian. Nếu contract cho phép offset, kiểm tra giá trị sau khi parse tương đương về thời điểm và giữ đúng quy ước được công bố.
+If the contract requires ISO-8601 timestamps in UTC, verify the exact Z suffix and time precision. If the contract allows offsets, verify that the parsed value represents the equivalent instant and follows the published convention.
 
-## 5. Kiểm thử deserialization và round-trip
+## 5. Testing deserialization and round-trip
 
-Consumer cần đọc được payload theo hợp đồng. Deserialization test nên dùng JSON mẫu độc lập với object được serialize trong cùng test. Nếu chỉ serialize rồi deserialize lại cùng một object, producer và consumer có thể cùng mắc một lỗi nhưng test vẫn pass.
+The consumer must be able to read the payload according to the contract. Deserialization tests should use sample JSON independent of the object serialized in the same test. If you only serialize and then deserialize the same object, both producer and consumer could share the same bug while the test still passes.
 
-Ví dụ đọc payload mẫu:
+Example of reading a sample payload:
 
 ~~~java
 @JsonTest
@@ -195,35 +195,35 @@ class OrderPaidPayloadReadTest {
 }
 ~~~
 
-Round-trip test hữu ích để kiểm tra serializer và deserializer của cùng ứng dụng, nhưng không thay thế test đọc fixture đã được công bố. Nên giữ một số payload mẫu đại diện cho từng schema version và xác minh consumer đọc được chúng.
+Round-trip tests are useful for verifying the serializer and deserializer of the same application, but they do not replace tests that read published fixtures. You should keep representative sample payloads for each schema version and verify that the consumer can read them.
 
-Đối với consumer viết bằng ngôn ngữ khác, cần chạy contract fixture qua parser hoặc contract test của consumer đó. Java round-trip chỉ chứng minh cấu hình Java tự hiểu dữ liệu do chính nó tạo ra.
+For consumers written in other languages, run the contract fixtures through that consumer's parser or contract tests. A Java round-trip only proves that the Java configuration understands the data it produces itself.
 
-## 6. Kiểm thử kiểu dữ liệu có rủi ro
+## 6. Testing risky data types
 
-Một payload có thể parse thành công nhưng vẫn sai nghiệp vụ. Hãy tập trung vào các kiểu dễ mất thông tin khi đi qua wire format.
+A payload can parse successfully and still be wrong from a business perspective. Focus on types that easily lose information when crossing the wire format.
 
-| Kiểu dữ liệu | Ca kiểm thử nên có | Lỗi cần phát hiện |
+| Data type | Test cases to include | Bugs to catch |
 |---|---|---|
-| UUID | UUID chuẩn và chuỗi sai định dạng | Mất định danh hoặc parse nhầm |
-| Mã nghiệp vụ | Chuỗi có số 0 đầu, chữ và dấu phân cách | Chuyển nhầm sang số |
-| Decimal/tiền | Scale khác nhau, số lớn, số âm theo quy tắc | Sai precision hoặc làm tròn |
-| Instant | UTC, offset, độ chính xác timestamp | Mất timezone hoặc lệch thời điểm |
-| LocalDate | Ngày ở vùng có múi giờ khác nhau | Đổi ngày ngoài ý muốn |
-| Enum | Mã đã biết và mã mới chưa biết | Phụ thuộc ordinal hoặc fail không kiểm soát |
-| Boolean/null | false, null, thiếu trường | Nhầm trạng thái không biết với false |
-| Collection | Rỗng, một phần tử, nhiều phần tử | Thứ tự hoặc phần tử bị mất |
-| Số nguyên lớn | Giá trị gần giới hạn consumer | Tràn hoặc mất độ chính xác |
+| UUID | Standard UUID and malformed strings | Lost identifier or misparsing |
+| Business code | Strings with leading zeros, letters, and delimiters | Accidental conversion to number |
+| Decimal/money | Different scales, large numbers, negative numbers per rules | Precision loss or rounding errors |
+| Instant | UTC, offsets, timestamp precision | Lost timezone or shifted point in time |
+| LocalDate | Dates across different timezones | Unintended date shift |
+| Enum | Known codes and new unknown codes | Ordinal dependency or uncontrolled failure |
+| Boolean/null | false, null, missing field | Confusing unknown state with false |
+| Collection | Empty, single element, multiple elements | Lost ordering or lost elements |
+| Large integers | Values near consumer limits | Overflow or precision loss |
 
-Ví dụ với decimal, test cần xác minh chuỗi "125000.50" vẫn giữ hai chữ số thập phân nếu scale là một phần của contract. Với enum, test phải chứng minh serializer gửi code ổn định như BANK_TRANSFER, không gửi ordinal 0 hoặc 1.
+For example, with decimals, tests must verify that the string "125000.50" retains two decimal places if scale is part of the contract. With enums, tests must prove the serializer sends a stable code such as BANK_TRANSFER rather than ordinal 0 or 1.
 
-Với timestamp, cần phân biệt thời điểm tuyệt đối và ngày lịch. Instant phù hợp với thời điểm đã xảy ra; LocalDate phù hợp với ngày nghiệp vụ. Không chuyển LocalDate thành Instant lúc nửa đêm UTC nếu consumer cần giữ nguyên ngày lịch.
+With timestamps, distinguish between an absolute point in time and a calendar date. Instant fits a moment that occurred; LocalDate fits a business date. Do not convert LocalDate to Instant at midnight UTC if the consumer needs to preserve the calendar date.
 
-## 7. Kiểm thử validation của payload
+## 7. Testing payload validation
 
-Deserialize thành công không đồng nghĩa payload hợp lệ. Consumer cần kiểm tra trường bắt buộc, miền giá trị và invariant nghiệp vụ trước khi thực hiện side effect.
+Successful deserialization does not mean the payload is valid. The consumer must check required fields, value ranges, and business invariants before performing side effects.
 
-Ví dụ DTO có validation constraint:
+Example DTO with validation constraints:
 
 ~~~java
 public record OrderPaidPayload(
@@ -236,7 +236,7 @@ public record OrderPaidPayload(
 ) {}
 ~~~
 
-Có thể dùng Jakarta Bean Validation để kiểm tra:
+Jakarta Bean Validation can be used to verify this:
 
 ~~~java
 class OrderPaidPayloadValidationTest {
@@ -270,185 +270,184 @@ class OrderPaidPayloadValidationTest {
 }
 ~~~
 
-Ví dụ trên minh họa các constraint cơ bản; chuỗi total vẫn cần kiểm tra decimal bằng parser hoặc custom constraint vì NotBlank không xác minh cú pháp số. Sau khi parse, cần kiểm tra scale, miền giá trị, currency và quan hệ giữa các trường theo quy tắc nghiệp vụ.
+The example above illustrates basic constraints; the total string still needs decimal validation via a parser or custom constraint because NotBlank does not verify numeric syntax. After parsing, check scale, value range, currency, and cross-field relationships according to business rules.
 
-Không giả định Jackson tự gọi Bean Validation khi deserialize. Hãy gọi Validator rõ ràng tại ranh giới nhận message hoặc dùng một thành phần tích hợp có hành vi đã được kiểm thử. Nếu payload không hợp lệ, consumer cần từ chối hoặc cách ly theo chính sách, không tiếp tục xử lý bằng giá trị mặc định.
+Do not assume Jackson automatically invokes Bean Validation during deserialization. Invoke Validator explicitly at the message-receiving boundary or use an integration component whose behavior has been tested. If a payload is invalid, the consumer must reject or quarantine it according to policy rather than continuing with default values.
 
-## 8. Kiểm thử payload thiếu, thừa và không tương thích
+## 8. Testing missing, extra, and incompatible payloads
 
-Schema thay đổi theo thời gian. Consumer cần có hành vi được định nghĩa khi gặp trường mới, trường bị thiếu hoặc giá trị enum chưa biết.
+Schemas evolve over time. Consumers need defined behavior when encountering new fields, missing fields, or unknown enum values.
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-- Trường bắt buộc bị thiếu.
-- Trường tùy chọn không xuất hiện.
-- Trường có giá trị null.
-- Payload chứa field mới mà consumer cũ chưa biết.
-- Enum có code mới.
-- schemaVersion không được hỗ trợ.
-- Field đổi kiểu dữ liệu hoặc thay đổi ý nghĩa.
-- Payload JSON sai cú pháp hoặc sai content type.
+- Required field is missing.
+- Optional field is absent.
+- Field has a null value.
+- Payload contains a new field unknown to an older consumer.
+- Enum has a new code.
+- schemaVersion is unsupported.
+- Field changes data type or changes semantics.
+- Malformed JSON payload or wrong content type.
 
-Không nên mặc định bỏ qua mọi field không biết. Với field mở rộng tương thích, bỏ qua có thể là chính sách phù hợp; với discriminator hoặc field điều khiển nghiệp vụ, giá trị không biết có thể cần cách ly. Hãy cấu hình Jackson và validation theo contract cụ thể, sau đó kiểm thử hành vi đó.
+Do not ignore every unknown field by default. For backward-compatible extension fields, ignoring may be the right policy; for discriminators or business-control fields, unknown values may need quarantine. Configure Jackson and validation according to the specific contract, then test that behavior.
 
-Một test tương thích có thể dùng payload v2 có thêm trường optional để xác nhận consumer v1 vẫn đọc được các trường cũ. Ngược lại, nếu payload v2 đổi total từ chuỗi decimal sang object hoặc đổi ý nghĩa currency, cần test xác nhận consumer cũ bị từ chối hoặc producer phát event version mới theo kế hoạch migration.
+A compatibility test can use a v2 payload with an added optional field to verify that a v1 consumer still reads the existing fields. Conversely, if a v2 payload changes total from a decimal string to an object or changes the meaning of currency, tests should verify that old consumers reject it or the producer emits a new event version according to the migration plan.
 
-## 9. Golden payload và fixture contract
+## 9. Golden payloads and contract fixtures
 
-Golden payload là các mẫu JSON đại diện cho contract được lưu cùng test hoặc trong một kho contract có version. Chúng giúp kiểm tra producer và consumer qua nhiều lần phát hành.
+Golden payloads are representative JSON samples of the contract stored alongside tests or in a versioned contract repository. They help verify producers and consumers across releases.
 
-Một bộ fixture có thể gồm:
+A fixture suite may include:
 
-- Payload hợp lệ cho schema hiện tại.
-- Payload hợp lệ của schema cũ còn trong thời hạn hỗ trợ.
-- Payload có trường optional mới.
-- Payload có giá trị biên của decimal, timestamp và collection.
-- Payload lỗi để xác minh validation và dead-letter policy.
+- Valid payloads for the current schema.
+- Valid payloads for older schemas still within the support window.
+- Payloads with newly added optional fields.
+- Payloads with boundary values for decimals, timestamps, and collections.
+- Invalid payloads to verify validation and dead-letter policies.
 
-Test nên parse fixture và assert các trường quan trọng theo JSON path hoặc DTO đã deserialize. Tránh snapshot quá cứng với thứ tự property, khoảng trắng hoặc chi tiết serializer không nằm trong contract.
+Tests should parse fixtures and assert important fields by JSON path or deserialized DTO. Avoid overly brittle snapshots tied to property order, whitespace, or serializer details outside the contract.
 
-Khi thay đổi fixture, cần review như thay đổi API: trường nào được thêm, bỏ hoặc đổi ý nghĩa; consumer nào bị ảnh hưởng; schema version có cần tăng không; payload cũ được hỗ trợ đến khi nào.
+When a fixture changes, review it like an API change: which fields were added, removed, or reinterpreted; which consumers are affected; whether the schema version must be bumped; and how long old payloads remain supported.
 
-Không cập nhật golden file tự động chỉ để test pass. Một fixture thay đổi phải phản ánh quyết định có chủ đích về contract, không phải kết quả tình cờ của serializer mới.
+Do not update golden files automatically just to make tests pass. A fixture change must reflect an intentional contract decision, not an accidental consequence of a new serializer.
 
-## 10. Kiểm thử schema evolution và backward compatibility
+## 10. Testing schema evolution and backward compatibility
 
-Event thường tồn tại trong broker, dead-letter queue, bản sao lưu hoặc hệ thống replay lâu hơn vòng đời một phiên bản ứng dụng. Consumer mới có thể phải đọc payload cũ; producer mới có thể gửi payload có field mà consumer cũ chưa biết.
+Events often remain in brokers, dead-letter queues, backups, or replay systems longer than a single application release lifecycle. New consumers may need to read old payloads; new producers may send payloads containing fields unknown to old consumers.
 
-Các quy tắc tương thích phổ biến:
+Common compatibility rules:
 
-| Thay đổi | Tác động | Kiểm thử |
+| Change | Impact | Testing |
 |---|---|---|
-| Thêm field optional | Thường tương thích nếu consumer bỏ qua field lạ | Consumer cũ đọc payload mới |
-| Thêm field bắt buộc | Có thể phá consumer cũ hoặc payload cũ | Kiểm tra default/migration |
-| Bỏ field | Có thể phá consumer đang dùng field đó | Consumer mới đọc payload cũ |
-| Đổi kiểu field | Thường là thay đổi phá vỡ | Kiểm tra parser và schema version |
-| Đổi ý nghĩa field | Nguy hiểm dù parse vẫn thành công | Test ngữ nghĩa và version mới |
-| Thêm enum code | Có thể khiến consumer cũ từ chối | Test unknown enum policy |
-| Đổi tên event type | Có thể làm routing hoặc handler không nhận | Contract và routing test |
+| Add optional field | Usually compatible if consumers ignore unknown fields | Old consumer reads new payload |
+| Add required field | Can break old consumers or old payloads | Check defaults/migration |
+| Remove field | Can break consumers using that field | New consumer reads old payload |
+| Change field type | Usually a breaking change | Check parser and schema version |
+| Change field semantics | Dangerous even if parsing still succeeds | Semantic tests and new version |
+| Add enum code | May cause old consumers to reject | Test unknown enum policy |
+| Rename event type | May prevent routing or handlers from matching | Contract and routing tests |
 
-Nếu dùng JSON Schema, Avro hoặc Protobuf, hãy kiểm tra schema bằng công cụ tương ứng và quy định compatibility mode. Với JSON không có schema registry, có thể quản lý schema bằng file versioned và contract tests. Dù chọn cách nào, test phải xác minh cả cú pháp lẫn ngữ nghĩa của dữ liệu.
+If using JSON Schema, Avro, or Protobuf, validate schemas with the corresponding tooling and configure compatibility modes. With JSON without a schema registry, manage schemas using versioned files and contract tests. Either way, tests must verify both syntax and data semantics.
 
-Không tăng schemaVersion cho mọi lần thêm field nếu tổ chức đã chọn chính sách tương thích không cần đổi version. Ngược lại, không giữ nguyên version khi ý nghĩa hoặc cấu trúc thay đổi phá vỡ. Quy tắc versioning cần được ghi trong contract.
+Do not bump schemaVersion for every field addition if the organization has chosen a non-version-bumping compatibility policy. Conversely, do not keep the same version when semantics or structure change in a breaking way. Versioning rules should be documented in the contract.
 
-## 11. Kiểm thử event metadata và headers
+## 11. Testing event metadata and headers
 
-Payload body không phải thành phần duy nhất consumer dựa vào. Message có thể mang metadata trong envelope hoặc broker headers.
+The payload body is not the only component consumers rely on. Messages may carry metadata in an envelope or broker headers.
 
-Các giá trị thường cần kiểm tra:
+Values typically needing verification:
 
-- Event ID ổn định qua retry và replay.
-- Event type đúng tên contract.
-- Schema version đúng.
-- occurredAt dùng UTC hoặc định dạng được quy định.
-- Correlation ID được truyền qua các bước liên quan.
-- Content type đúng, ví dụ application/json.
-- Producer identity hoặc source nếu contract yêu cầu.
-- Routing key hoặc destination khớp event type.
+- Event ID remains stable across retries and replays.
+- Event type matches the contract name.
+- Schema version is correct.
+- occurredAt uses UTC or the specified format.
+- Correlation ID is propagated across related steps.
+- Content type is correct, for example application/json.
+- Producer identity or source if required by the contract.
+- Routing key or destination matches the event type.
 
-Nếu cùng metadata xuất hiện ở cả header và body, phải có một quy tắc nguồn sự thật. Không để header event type là OrderPaid trong khi body ghi OrderCancelled.
+If the same metadata appears in both headers and body, there must be a single source-of-truth rule. Do not let a header report event type OrderPaid while the body says OrderCancelled.
 
-Với broker integration test, hãy nhận message từ queue kiểm thử và xác minh body lẫn headers. Test chỉ kiểm tra method publish được gọi không chứng minh broker đã nhận đúng byte payload hoặc header thực tế.
+In broker integration tests, receive the message from a test queue and verify both body and headers. A test that only checks whether a publish method was called does not prove the broker received the actual payload bytes or headers.
 
-## 12. Kiểm thử tại ranh giới Spring Modulith
+## 12. Testing at the Spring Modulith boundary
 
-Spring Modulith tổ chức module và application event theo ranh giới module. Có thể kiểm thử mapper và serializer độc lập, sau đó kiểm thử tích hợp listener hoặc externalization trong application context.
+Spring Modulith organizes modules and application events around module boundaries. You can test mappers and serializers independently, then test listener integration or externalization in the application context.
 
-Một số cấp độ kiểm thử:
+Testing levels:
 
-1. **Mapper unit test:** domain event được chuyển thành payload đúng.
-2. **Serialization test:** DTO được ghi thành JSON hoặc wire format đúng.
-3. **Deserialization test:** consumer đọc payload mẫu và validate đúng.
-4. **Module integration test:** module phát và nhận application event qua cấu hình thực tế của ứng dụng.
-5. **Broker integration test:** externalization adapter gửi đúng message body, headers và destination.
-6. **Contract test:** consumer độc lập đọc payload mẫu do producer công bố.
+1. **Mapper unit test:** domain event is converted accurately to the payload.
+2. **Serialization test:** DTO is written into the correct JSON or wire format.
+3. **Deserialization test:** consumer reads sample payloads and validates them properly.
+4. **Module integration test:** modules publish and receive application events through the real application configuration.
+5. **Broker integration test:** externalization adapter sends the right message body, headers, and destination.
+6. **Contract test:** independent consumer reads sample payloads published by the producer.
 
-Spring Modulith cung cấp các công cụ kiểm thử module, nhưng việc một module test pass không tự chứng minh JSON payload tương thích với consumer bên ngoài. Cần kiểm tra đúng ranh giới mà test đang bảo vệ.
+Spring Modulith provides module testing tools, yet a passing module test alone does not prove JSON payloads are compatible with external consumers. Test the exact boundary each test is meant to protect.
 
-Với externalized event, có thể dùng broker kiểm thử hoặc môi trường tương thích để publish event và đọc lại message. Xác minh serializer, content type, target mapping và header thực tế. Nếu adapter gửi bất đồng bộ, hãy chờ điều kiện message xuất hiện bằng cơ chế đồng bộ hóa có timeout, không dùng sleep tùy tiện.
+For externalized events, use a test broker or compatible environment to publish events and read the messages back. Verify the serializer, content type, target mapping, and actual headers. If the adapter sends asynchronously, wait for the message condition using a synchronization mechanism with a timeout rather than arbitrary sleeps.
 
-## 13. Kiểm thử payload lỗi và đường xử lý thất bại
+## 13. Testing invalid payloads and failure paths
 
-Payload lỗi có thể đến từ producer phiên bản cũ, nguồn bên ngoài, message bị sửa hoặc lỗi serialization. Consumer cần có hành vi xác định thay vì ném lỗi không kiểm soát hoặc âm thầm bỏ qua.
+Invalid payloads can originate from an old producer version, external sources, tampered messages, or serialization bugs. Consumers need deterministic behavior instead of throwing uncontrolled exceptions or silently skipping them.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-- JSON malformed.
-- Thiếu event ID hoặc event type.
-- schemaVersion không hỗ trợ.
-- Decimal không parse được hoặc vượt miền giá trị.
-- Timestamp không đúng định dạng.
-- Enum code không được biết.
-- Payload vượt giới hạn kích thước.
-- Trường nhạy cảm không được phép xuất hiện.
-- Mapping thất bại trước khi gửi broker.
-- Consumer validation thất bại sau khi nhận message.
+- Malformed JSON.
+- Missing event ID or event type.
+- Unsupported schemaVersion.
+- Unparseable decimal or out-of-range value.
+- Incorrectly formatted timestamp.
+- Unknown enum code.
+- Payload exceeding size limits.
+- Disallowed sensitive fields appearing.
+- Mapping failure before sending to the broker.
+- Consumer validation failure after receiving the message.
 
-Kiểm thử cần xác minh message được reject, retry hoặc dead-letter đúng chính sách. Lỗi dữ liệu không thể tự sửa thường không nên retry vô hạn. Nếu đưa vào quarantine, phải xác minh record cách ly có event ID, nguyên nhân và khả năng điều tra/replay.
+Tests must verify that messages are rejected, retried, or dead-lettered according to policy. Unrecoverable data errors generally should not be retried infinitely. If sent to quarantine, verify that the quarantined record includes the event ID, failure reason, and investigation/replay capability.
 
-Không bắt exception rồi trả về bình thường nếu payload chưa được xử lý và chưa có quyết định cách ly bền vững. Hành vi đó có thể khiến publication hoặc message được xác nhận hoàn tất trong khi dữ liệu bị bỏ mất.
+Do not catch an exception and return normally when the payload has not been processed and no durable quarantine decision has been made. That behavior can cause the publication or message to be marked complete while data is lost.
 
-## 14. Kiểm thử tính tối thiểu và bảo mật payload
+## 14. Testing payload minimization and security
 
-Payload là dữ liệu rời khỏi module hoặc tiến trình, vì vậy test nên bảo vệ nguyên tắc chỉ công bố trường consumer thực sự cần.
+A payload is data leaving a module or process, so tests should enforce the principle of publishing only the fields consumers actually need.
 
-Có thể kiểm tra:
+Checks to include:
 
-- Không serialize password, access token hoặc credential.
-- Không gửi entity chứa toàn bộ hồ sơ khách hàng.
-- Không đưa trường nội bộ như database key hoặc audit metadata không thuộc contract.
-- Không log toàn bộ payload nếu có thông tin nhạy cảm.
-- Các trường cần pseudonymization hoặc masking đã được xử lý.
-- Consumer không nhận field ngoài quyền được phép.
+- Do not serialize passwords, access tokens, or credentials.
+- Do not send entities containing entire customer profiles.
+- Do not include internal fields such as database keys or audit metadata outside the contract.
+- Do not log full payloads if they contain sensitive information.
+- Fields requiring pseudonymization or masking are properly processed.
+- Consumers do not receive fields beyond their authorized scope.
 
-Một test có thể serialize DTO rồi kiểm tra các field cấm không xuất hiện trong JSON tree. Nên kiểm tra cả nested object và metadata/header, vì dữ liệu nhạy cảm có thể bị đưa ra ngoài ở một trong hai nơi.
+A test can serialize the DTO and verify that forbidden fields do not appear anywhere in the JSON tree. Check both nested objects and metadata/headers, as sensitive data can leak in either location.
 
-Nếu một consumer cần thêm dữ liệu, hãy cân nhắc event contract riêng hoặc projection được phê duyệt. Không thêm dữ liệu nhạy cảm vào payload chung chỉ để làm một consumer tiện hơn.
+If one consumer needs additional data, consider a separate event contract or an approved projection. Do not add sensitive data to a shared payload just to make one consumer more convenient.
 
-## 15. Bộ kiểm thử tối thiểu cho một event
+## 15. Minimum test suite for an event
 
-Với event OrderPaid, có thể dùng bộ kiểm thử sau làm điểm xuất phát:
+For the OrderPaid event, the following test suite can serve as a starting point:
 
-| Nhóm | Test case | Kỳ vọng |
+| Group | Test case | Expectation |
 |---|---|---|
-| Mapping | Domain event sang DTO | ID, order number, amount, currency, timestamp đúng |
-| Serialization | DTO sang JSON | Field và wire type theo contract |
-| Deserialization | JSON fixture sang DTO | Consumer đọc được payload |
-| Decimal | Giá trị 125000.50 | Không mất scale/precision theo quy ước |
-| Time | Instant UTC | Giữ đúng thời điểm |
-| Enum | Payment method code | Dùng code ổn định, không ordinal |
-| Validation | Thiếu event ID | Bị từ chối |
-| Compatibility | Payload cũ và mới | Đọc theo chính sách version |
-| Metadata | Header và envelope | Event type, content type, correlation đúng |
-| Security | Trường bí mật | Không xuất hiện |
-| Error path | JSON malformed | Retry/quarantine/DLQ đúng policy |
-| Broker | Publish rồi consume | Body, headers, destination chính xác |
+| Mapping | Domain event to DTO | ID, order number, amount, currency, timestamp are accurate |
+| Serialization | DTO to JSON | Fields and wire types match the contract |
+| Deserialization | JSON fixture to DTO | Consumer can read the payload |
+| Decimal | Value 125000.50 | No loss of scale/precision per convention |
+| Time | UTC Instant | Preserves exact point in time |
+| Enum | Payment method code | Uses stable code, not ordinal |
+| Validation | Missing event ID | Rejected |
+| Compatibility | Old and new payloads | Read according to versioning policy |
+| Metadata | Headers and envelope | Event type, content type, correlation are accurate |
+| Security | Secret fields | Do not appear |
+| Error path | Malformed JSON | Retry/quarantine/DLQ per policy |
+| Broker | Publish then consume | Body, headers, destination are exact |
 
-Không cần một test duy nhất bao phủ tất cả. Tách test theo trách nhiệm giúp khi lỗi xuất hiện có thể xác định nhanh mapper, serializer, schema, consumer hay broker adapter là nguyên nhân.
+You do not need a single test covering everything. Splitting tests by responsibility makes it easier to pinpoint whether the mapper, serializer, schema, consumer, or broker adapter caused a failure.
 
-## 16. Lỗi thường gặp khi kiểm thử event payload
+## 16. Common mistakes when testing event payloads
 
-**Chỉ kiểm tra publisher được gọi.** Điều đó không chứng minh payload đúng. Hãy assert DTO, serialized body và metadata.
+**Only checking that the publisher was called.** That does not prove the payload is correct. Assert the DTO, serialized body, and metadata.
 
-**Chỉ kiểm tra round-trip trong cùng một ObjectMapper.** Producer và consumer có thể cùng hiểu một biểu diễn sai. Hãy dùng fixture độc lập và contract test.
+**Only testing round-trip with the same ObjectMapper.** Producer and consumer may share the same wrong representation. Use independent fixtures and contract tests.
 
-**So sánh JSON bằng chuỗi nguyên văn.** Test dễ hỏng vì whitespace hoặc thứ tự field. Hãy assert theo JSON path hoặc parse thành tree trừ khi canonical JSON là một phần của contract.
+**Comparing JSON by literal string.** Tests become brittle due to whitespace or field order. Assert by JSON path or parse into a tree unless canonical JSON is part of the contract.
 
-**Serialize trực tiếp entity JPA.** Test có thể vô tình khóa contract vào cấu trúc persistence. Hãy dùng DTO công bố riêng.
+**Directly serializing JPA entities.** Tests can accidentally lock the contract to persistence structures. Use dedicated published DTOs.
 
-**Không kiểm tra decimal và thời gian.** Payload vẫn parse nhưng có thể làm sai số tiền hoặc thời điểm. Hãy dùng dữ liệu biên và assert biểu diễn chính xác.
+**Neglecting decimals and timestamps.** Payloads may still parse while corrupting monetary amounts or points in time. Use boundary data and assert exact representations.
 
-**Không test field thiếu hoặc enum mới.** Consumer có thể crash khi gặp message hợp lệ theo phiên bản producer mới. Hãy định nghĩa unknown-field và unknown-enum policy.
+**Not testing missing fields or new enums.** Consumers may crash when receiving valid messages from newer producer versions. Define unknown-field and unknown-enum policies.
 
-**Tự động cập nhật golden fixture khi test fail.** Điều này có thể che giấu thay đổi contract phá vỡ. Mỗi fixture thay đổi cần được review.
+**Automatically updating golden fixtures when tests fail.** This can hide breaking contract changes. Every fixture change must be reviewed.
 
-**Chỉ test trong module, bỏ qua broker.** Module test không chứng minh adapter gửi đúng wire format. Hãy có integration test tại ranh giới externalization khi ứng dụng sử dụng broker.
+**Testing only within the module and skipping the broker.** Module tests do not prove the adapter sends the right wire format. Include integration tests at the externalization boundary when the application uses a broker.
 
-**Bỏ qua dữ liệu nhạy cảm.** Payload có thể đúng chức năng nhưng lộ trường không cần thiết. Hãy kiểm tra field allowlist và metadata.
+**Ignoring sensitive data.** Payloads may be functionally correct while exposing unnecessary fields. Check field allowlists and metadata.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử event payload cần bảo vệ mapping, serialization, deserialization, validation và khả năng tương thích schema. Unit test giúp xác minh domain event được chuyển đúng sang DTO; serialization test xác nhận wire format; fixture và contract test bảo vệ consumer qua các phiên bản; integration test xác minh payload cùng headers thực tế đi qua ranh giới Spring Modulith và broker.
+Testing event payloads must protect mapping, serialization, deserialization, validation, and schema compatibility. Unit tests verify that domain events convert accurately to DTOs; serialization tests confirm the wire format; fixtures and contract tests protect consumers across versions; and integration tests verify payloads along with actual headers crossing Spring Modulith and broker boundaries.
 
-Khi test dùng dữ liệu biên, fixture độc lập, unique contract version và kiểm tra cả đường lỗi, producer có thể thay đổi nội bộ mà không làm consumer hiểu sai event. Đây là nền tảng để các module và hệ thống tích hợp giao tiếp ổn định qua application events.
-
+When tests use boundary data, independent fixtures, unique contract versions, and also verify error paths, producers can evolve internally without causing consumers to misinterpret events. This forms the foundation for modules and integrated systems to communicate reliably through application events.

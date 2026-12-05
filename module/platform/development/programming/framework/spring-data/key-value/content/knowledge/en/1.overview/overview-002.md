@@ -1,40 +1,40 @@
-# Vị trí của KeyValue trong hệ sinh thái Spring Data
+# Where KeyValue Fits in the Spring Data Ecosystem
 
-Spring Data là một tập hợp các module giúp ứng dụng Spring làm việc với nhiều loại kho dữ liệu bằng những cách tiếp cận phù hợp với từng mô hình lưu trữ. Spring Data KeyValue là module dành cho mô hình **khóa–giá trị**: một đối tượng được đặt trong một vùng khóa (*keyspace*) và được nhận diện bằng một khóa (*key* hoặc ID). Module này cung cấp hạ tầng mapping, template, repository và adapter để ứng dụng thao tác với dữ liệu theo mô hình đó.
+Spring Data is a collection of modules that help Spring applications work with many types of data stores using approaches tailored to each storage model. Spring Data KeyValue is the module for the **key–value** model: an object is placed in a *keyspace* and identified by a *key* (or ID). This module provides mapping, template, repository, and adapter infrastructure so applications can operate on data following that model.
 
-Trong module `SPRING_DATA_KEY_VALUE`, ta học cách mô hình hóa entity, tổ chức keyspace, sử dụng `KeyValueTemplate` và repository, lưu dữ liệu bằng adapter Map, mở rộng adapter và quản lý vòng đời dữ liệu. Vì vậy, cần đặt KeyValue đúng vị trí trong hệ sinh thái Spring Data trước khi đi sâu vào từng API: đây là một lớp hạ tầng truy cập dữ liệu theo mô hình khóa–giá trị, không phải một máy chủ cơ sở dữ liệu độc lập.
+In the `SPRING_DATA_KEY_VALUE` module, you learn how to model entities, organize keyspaces, use `KeyValueTemplate` and repositories, store data with the Map adapter, extend adapters, and manage data lifecycle. Therefore, it is important to place KeyValue accurately within the Spring Data ecosystem before diving into individual APIs: it is a data access infrastructure layer for the key–value model, not a standalone database server.
 
-## 1. Spring Data giải quyết bài toán gì?
+## 1. What Problem Does Spring Data Solve?
 
-Ứng dụng thường phải làm việc với nhiều loại hệ thống lưu trữ. Dữ liệu nghiệp vụ có thể nằm trong cơ sở dữ liệu quan hệ, tài liệu JSON, kho khóa–giá trị, cơ sở dữ liệu đồ thị hoặc dịch vụ tìm kiếm. Mỗi loại kho có cấu trúc và cách truy vấn riêng. Nếu mọi lớp nghiệp vụ đều gọi trực tiếp API của từng nhà cung cấp, mã ứng dụng sẽ phụ thuộc chặt vào công nghệ lưu trữ.
+Applications often have to work with multiple kinds of storage systems. Business data may reside in relational databases, JSON documents, key–value stores, graph databases, or search services. Each store type has its own structure and querying mechanism. If every business layer called each vendor's API directly, application code would become tightly coupled to the storage technology.
 
-Spring Data đưa ra một mô hình lập trình nhất quán ở những phần có thể dùng chung, chẳng hạn abstraction repository, mapping đối tượng, chuyển đổi kiểu và tích hợp với Spring. Trên nền đó, từng module Spring Data bổ sung cách làm việc phù hợp với loại kho dữ liệu mà nó hỗ trợ.
+Spring Data introduces a consistent programming model across parts that can be shared, such as repository abstractions, object mapping, type conversion, and Spring integration. On top of that foundation, each Spring Data module adds ways of working tailored to the type of data store it supports.
 
-Ví dụ:
+For example:
 
-- Spring Data JPA và Spring Data JDBC làm việc với dữ liệu quan hệ, nhưng có mô hình mapping và cách quản lý persistence khác nhau.
-- Spring Data MongoDB làm việc với document và các cấu trúc truy vấn của MongoDB.
-- Spring Data Redis cung cấp các API thao tác Redis, bao gồm template và repository cho đối tượng được ánh xạ vào cấu trúc Redis.
-- Spring Data KeyValue cung cấp mô hình truy cập tổng quát cho dữ liệu được tổ chức theo keyspace và key.
+- Spring Data JPA and Spring Data JDBC work with relational data, though they have different mapping models and persistence management approaches.
+- Spring Data MongoDB works with documents and MongoDB query constructs.
+- Spring Data Redis provides APIs for interacting with Redis, including templates and repositories for objects mapped to Redis structures.
+- Spring Data KeyValue provides a general access model for data organized by keyspace and key.
 
-Các module này cùng thuộc hệ sinh thái Spring Data, nhưng không có nghĩa mọi module đều dùng chung một mô hình lưu trữ hoặc có thể thay thế trực tiếp cho nhau. Khi chọn module, cần bắt đầu từ cách dữ liệu được tổ chức và những thao tác mà ứng dụng cần thực hiện.
+These modules belong to the same Spring Data ecosystem, but that does not mean all modules share one storage model or can be swapped directly for one another. When choosing a module, start from how data is organized and what operations the application needs to perform.
 
-## 2. KeyValue nằm ở đâu trong kiến trúc Spring Data?
+## 2. Where Does KeyValue Sit in the Spring Data Architecture?
 
-Có thể hình dung các lớp chính như sau:
+The main layers can be visualized as follows:
 
 ```mermaid
 flowchart TB
-    APP[Ứng dụng Spring Boot]
-    REPO[Repository của ứng dụng]
+    APP[Spring Boot Application]
+    REPO[Application Repository]
     TEMPLATE[KeyValueOperations / KeyValueTemplate]
-    MAPPING[Mapping context và chuyển đổi đối tượng]
+    MAPPING[Mapping Context and Object Conversion]
     QUERY[QueryEngine]
     ADAPTER[KeyValueAdapter]
     MAP[MapKeyValueAdapter]
-    STORE[Map trong bộ nhớ hoặc KeySpaceStore]
-    CUSTOM[Adapter của kho lưu trữ khác]
-    BACKEND[Kho dữ liệu cụ thể]
+    STORE[In-Memory Map or KeySpaceStore]
+    CUSTOM[Adapter for Another Data Store]
+    BACKEND[Concrete Data Store]
 
     APP --> REPO
     APP --> TEMPLATE
@@ -48,31 +48,31 @@ flowchart TB
     CUSTOM --> BACKEND
 ```
 
-Mỗi lớp có một trách nhiệm riêng:
+Each layer has its own responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Ứng dụng và domain object | Mô tả dữ liệu nghiệp vụ, ví dụ `Session`, `FeatureFlag` hoặc `ShoppingCart`. |
-| Repository | Cung cấp giao diện hướng đối tượng cho các thao tác như lưu, tìm, liệt kê và xóa entity. |
-| `KeyValueOperations` / `KeyValueTemplate` | API template để thực hiện thao tác khóa–giá trị trực tiếp. `KeyValueTemplate` triển khai `KeyValueOperations`. |
-| Mapping context và converter | Xác định metadata của entity, ID, keyspace và cách chuyển đổi dữ liệu khi adapter cần biểu diễn riêng. |
-| `QueryEngine` | Diễn giải và thực thi truy vấn theo khả năng mà adapter cung cấp. |
-| `KeyValueAdapter` | Ranh giới giữa API KeyValue và cơ chế lưu trữ cụ thể. |
-| Adapter và backend | Thực hiện đọc, ghi, xóa và các thao tác liên quan trên Map, Redis hoặc kho tùy biến. |
+| Application and domain objects | Describe business data, such as `Session`, `FeatureFlag`, or `ShoppingCart`. |
+| Repository | Provides an object-oriented interface for operations such as saving, finding, listing, and deleting entities. |
+| `KeyValueOperations` / `KeyValueTemplate` | Template API for executing key–value operations directly. `KeyValueTemplate` implements `KeyValueOperations`. |
+| Mapping context and converters | Determine entity metadata, ID, keyspace, and how to convert data when an adapter requires a specific representation. |
+| `QueryEngine` | Interprets and executes queries according to the capabilities provided by the adapter. |
+| `KeyValueAdapter` | Boundary between the KeyValue API and a concrete storage mechanism. |
+| Adapter and backend | Perform reads, writes, deletes, and related operations on a Map, Redis, or custom store. |
 
-Repository giúp lớp nghiệp vụ ít phụ thuộc vào thao tác lưu trữ chi tiết. `KeyValueTemplate` phù hợp khi cần gọi các thao tác cụ thể hơn hoặc khi không muốn tạo repository cho mọi nhu cầu. Cả hai cùng dựa trên hạ tầng KeyValue và cuối cùng đi qua adapter.
+Repositories reduce the business layer's dependency on detailed storage operations. `KeyValueTemplate` is suitable when you need to call more specific operations or when you do not want to create a repository for every need. Both rely on the KeyValue infrastructure and ultimately pass through an adapter.
 
-Điểm quan trọng là `KeyValueAdapter` tạo ra ranh giới mở rộng. Phần phía trên làm việc với khái niệm keyspace, ID và entity; phần phía dưới quyết định dữ liệu thực sự được giữ ở đâu và được truy cập như thế nào. Khả năng truy vấn, hiệu năng, độ an toàn đồng thời và độ bền vẫn phụ thuộc vào adapter cùng backend.
+The key point is that `KeyValueAdapter` creates an extension boundary. Everything above it works with keyspaces, IDs, and entities; everything below it decides where data is actually held and how it is accessed. Querying capabilities, performance, concurrency safety, and durability still depend on the adapter and backend.
 
-## 3. Keyspace, key và value tạo thành mô hình dữ liệu
+## 3. Keyspace, Key, and Value Form the Data Model
 
-Trong mô hình KeyValue, dữ liệu thường được hiểu qua ba thành phần:
+In the KeyValue model, data is typically understood through three components:
 
-- **Keyspace** là vùng tên dùng để nhóm các entry cùng loại hoặc cùng mục đích. Có thể xem nó như một namespace hoặc một vùng chứa logic.
-- **Key** là định danh duy nhất của một entry trong keyspace. Trong Spring Data, thuộc tính ID của entity thường đóng vai trò này.
-- **Value** là dữ liệu được lưu dưới key đó. Với repository, value thường là một domain object.
+- **Keyspace** is a namespace used to group entries of the same type or purpose. It can be thought of as a logical namespace or container.
+- **Key** is the unique identifier of an entry within a keyspace. In Spring Data, the entity's ID property usually serves this role.
+- **Value** is the data stored under that key. With repositories, the value is usually a domain object.
 
-Ví dụ, ứng dụng quản lý phiên đăng nhập có thể tổ chức dữ liệu như sau:
+For example, a login session management application might organize data as follows:
 
 | Keyspace | Key | Value |
 | --- | --- | --- |
@@ -80,9 +80,9 @@ Ví dụ, ứng dụng quản lý phiên đăng nhập có thể tổ chức d�
 | `sessions` | `session-43` | `{ userId: "user-9", expiresAt: "2026-11-28T23:00:00Z" }` |
 | `feature-flags` | `checkout-v2` | `{ enabled: true }` |
 
-`session-42` chỉ cần duy nhất trong keyspace `sessions`; cùng chuỗi đó có thể xuất hiện ở một keyspace khác mà không xung đột. Keyspace phân tách không gian định danh, còn key xác định một entry cụ thể.
+`session-42` only needs to be unique within the `sessions` keyspace; the same string can appear in another keyspace without conflict. The keyspace separates identifier namespaces, while the key identifies a specific entry.
 
-Spring Data KeyValue hỗ trợ khai báo keyspace cho entity bằng `@KeySpace`. ID có thể được đánh dấu bằng annotation `@Id` của Spring Data Commons:
+Spring Data KeyValue supports declaring a keyspace for an entity with `@KeySpace`. The ID can be marked with Spring Data Commons' `@Id` annotation:
 
 ```java
 import java.time.Instant;
@@ -99,17 +99,17 @@ public class Session {
     private String userId;
     private Instant expiresAt;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ```
 
-Trong ví dụ, `@KeySpace("sessions")` gắn entity `Session` với keyspace `sessions`; `id` xác định từng phiên. Annotation keyspace có thể nhận giá trị tĩnh hoặc value expression khi cần xác định vùng lưu trữ theo ngữ cảnh. Nếu không khai báo tường minh, cơ chế phân giải keyspace của mapping context sẽ quyết định tên dựa trên metadata của kiểu entity.
+In this example, `@KeySpace("sessions")` binds the `Session` entity to the `sessions` keyspace; `id` identifies each session. The keyspace annotation can accept a static value or a value expression when the storage area needs to be resolved dynamically by context. If not declared explicitly, the mapping context's keyspace resolution mechanism determines the name based on the entity type's metadata.
 
-Mô hình này phù hợp với thao tác tra cứu theo khóa. Nó không tự cung cấp quan hệ khóa ngoại, join hay ràng buộc toàn vẹn như mô hình quan hệ. Nếu nghiệp vụ cần các khả năng đó, cần cân nhắc module Spring Data phù hợp với loại kho dữ liệu.
+This model suits key-based lookups. It does not automatically provide foreign-key relationships, joins, or integrity constraints like a relational model. If the domain requires those capabilities, consider a Spring Data module tailored to the appropriate data store type.
 
-## 4. Repository và Template là hai cách truy cập cùng hạ tầng
+## 4. Repository and Template Are Two Ways to Access the Same Infrastructure
 
-Repository biểu diễn thao tác dữ liệu qua một interface. Với Map repositories, Spring Data KeyValue có thể tạo implementation từ interface repository và hỗ trợ truy vấn dẫn xuất từ tên phương thức:
+A repository represents data operations through an interface. With Map repositories, Spring Data KeyValue can generate an implementation from the repository interface and supports queries derived from method names:
 
 ```java
 import java.util.List;
@@ -122,7 +122,7 @@ public interface SessionRepository extends CrudRepository<Session, String> {
 }
 ```
 
-Kích hoạt Map repositories trong cấu hình Spring:
+Enable Map repositories in Spring configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -134,7 +134,7 @@ public class KeyValueConfiguration {
 }
 ```
 
-Đặt cấu hình và repository trong package được quét. Khi ứng dụng khởi động, Spring Data đăng ký repository và kết nối nó với `KeyValueTemplate` cùng Map adapter mặc định. Ví dụ này minh họa cách repository che giấu phần thao tác Map khỏi service:
+Place the configuration and repository in scanned packages. When the application starts, Spring Data registers the repository and wires it to `KeyValueTemplate` and the default Map adapter. This example illustrates how a repository hides Map operations from the service:
 
 ```java
 @Service
@@ -153,7 +153,7 @@ public class SessionService {
 }
 ```
 
-Khi cần gọi API template trực tiếp, có thể khai báo `KeyValueOperations` với `KeyValueTemplate` và một adapter:
+When you need to call the template API directly, you can declare a `KeyValueOperations` bean using `KeyValueTemplate` and an adapter:
 
 ```java
 @Bean
@@ -163,75 +163,75 @@ KeyValueOperations keyValueOperations() {
 }
 ```
 
-`KeyValueTemplate` là lớp điều phối thao tác; adapter đảm nhận phần lưu trữ. Ví dụ trên dùng `MapKeyValueAdapter`, adapter mặc định dựa trên `ConcurrentHashMap`. Trong ứng dụng thực tế, hãy dùng cấu hình repository hoặc bean template theo đúng cách tích hợp mà ứng dụng chọn, tránh đăng ký hai cấu hình cùng tạo bean cho một vai trò.
+`KeyValueTemplate` is the class that coordinates operations; the adapter handles storage. The example above uses `MapKeyValueAdapter`, the default adapter backed by `ConcurrentHashMap`. In a real application, use either repository configuration or template beans according to the integration approach the application chooses, avoiding registering two configurations that both create beans for the same role.
 
-Repository phù hợp khi muốn service phụ thuộc vào một hợp đồng nghiệp vụ ổn định, dễ thay thế và dễ kiểm thử. Template phù hợp khi cần điều khiển thao tác chi tiết, chạy truy vấn động hoặc tích hợp một quy trình lưu trữ đặc thù. Việc chọn repository hay template không làm thay đổi mô hình keyspace–key ở phía dưới.
+Repositories are suitable when you want services to depend on a stable domain contract that is easy to replace and test. Templates are suitable when you need fine-grained control over operations, execute dynamic queries, or integrate a specialized storage workflow. Choosing a repository or a template does not change the underlying keyspace–key model.
 
-## 5. Quan hệ giữa Spring Data KeyValue và các module lưu trữ khác
+## 5. Relationship Between Spring Data KeyValue and Other Storage Modules
 
-Spring Data KeyValue là một module riêng trong hệ sinh thái Spring Data. Nó không phải tên gọi chung cho mọi cơ sở dữ liệu NoSQL, cũng không có nghĩa tất cả module NoSQL đều được triển khai trên KeyValue.
+Spring Data KeyValue is a distinct module in the Spring Data ecosystem. It is neither a generic name for all NoSQL databases, nor does it mean that all NoSQL modules are implemented on top of KeyValue.
 
-| Module hoặc thành phần | Mô hình chính | Vị trí so với KeyValue |
+| Module or Component | Primary Model | Position Relative to KeyValue |
 | --- | --- | --- |
-| Spring Data Commons | Abstraction và hạ tầng dùng chung như repository, metadata và conversion | Cung cấp nền tảng chung mà các module Spring Data sử dụng. |
-| Spring Data KeyValue | Entity được tổ chức theo keyspace và key | Cung cấp template, repository infrastructure và adapter cho mô hình khóa–giá trị. |
-| Spring Data Redis | Cấu trúc dữ liệu và lệnh của Redis | Có tích hợp KeyValue cho entity repository thông qua `RedisKeyValueAdapter` và `RedisKeyValueTemplate`; đồng thời cung cấp API Redis chuyên biệt như `RedisTemplate`. |
-| Spring Data JPA / JDBC | Bảng, hàng, cột và quan hệ trong cơ sở dữ liệu quan hệ | Có mapping và cơ chế truy vấn riêng, không phải adapter KeyValue. |
-| Spring Data MongoDB | Document và collection | Có mapping, repository và query API riêng cho MongoDB. |
+| Spring Data Commons | Shared abstractions and infrastructure such as repositories, metadata, and conversion | Provides the common foundation used by Spring Data modules. |
+| Spring Data KeyValue | Entities organized by keyspace and key | Provides template, repository infrastructure, and adapters for the key–value model. |
+| Spring Data Redis | Redis data structures and commands | Includes KeyValue integration for entity repositories via `RedisKeyValueAdapter` and `RedisKeyValueTemplate`; also provides Redis-specific APIs such as `RedisTemplate`. |
+| Spring Data JPA / JDBC | Tables, rows, columns, and relationships in relational databases | Has its own mapping and querying mechanisms; not a KeyValue adapter. |
+| Spring Data MongoDB | Documents and collections | Has its own mapping, repository, and query APIs for MongoDB. |
 
-Spring Data Redis là ví dụ hữu ích để thấy vai trò của adapter. `RedisKeyValueAdapter` triển khai `KeyValueAdapter` và ánh xạ entity vào Redis Hash; keyspace cùng ID được dùng để tạo định danh Redis. `RedisKeyValueTemplate` là biến thể Redis-specific kế thừa `KeyValueTemplate`. Tuy nhiên, thao tác Redis trực tiếp hoặc lưu các giá trị đơn giản có thể phù hợp hơn với `RedisTemplate`; không nên xem repository KeyValue là API bao trùm mọi khả năng của Redis.
+Spring Data Redis is a useful example for seeing the role of an adapter. `RedisKeyValueAdapter` implements `KeyValueAdapter` and maps entities into Redis Hashes; the keyspace and ID are combined to form the Redis identifier. `RedisKeyValueTemplate` is a Redis-specific variant extending `KeyValueTemplate`. However, direct Redis operations or storing simple values may fit `RedisTemplate` better; KeyValue repositories should not be treated as an API covering every capability of Redis.
 
-Do đó, khi ứng dụng cần một kho key-value bên ngoài, cần chọn module tích hợp với kho đó và kiểm tra adapter có thực sự hỗ trợ mô hình cũng như các thao tác cần thiết hay không. Không thể chỉ thay `MapKeyValueAdapter` bằng một class adapter bất kỳ rồi mặc định nhận được đầy đủ tính năng, hiệu năng hoặc semantics giống nhau.
+Consequently, when an application needs an external key-value store, select the module that integrates with that store and verify whether the adapter actually supports the required model and operations. You cannot simply swap `MapKeyValueAdapter` for an arbitrary adapter class and assume you will get the exact same features, performance, or semantics.
 
-## 6. Map adapter dùng để làm gì và giới hạn ở đâu?
+## 6. What Is the Map Adapter For and Where Are Its Limits?
 
-Map adapter giúp thực hành mô hình KeyValue mà không cần khởi chạy một máy chủ cơ sở dữ liệu. `MapKeyValueAdapter` cung cấp một implementation của `KeyValueAdapter`; mặc định nó dùng `ConcurrentHashMap` làm cấu trúc lưu trữ. Mỗi keyspace được biểu diễn bằng một vùng Map, nơi key ánh xạ tới value.
+The Map adapter makes it easy to practice the KeyValue model without launching a database server. `MapKeyValueAdapter` provides an implementation of `KeyValueAdapter`; by default, it uses `ConcurrentHashMap` as the backing data structure. Each keyspace is represented as a Map region where keys map to values.
 
-Map adapter hữu ích trong các trường hợp:
+The Map adapter is useful in cases such as:
 
-- Học cách entity, keyspace và ID được ánh xạ vào mô hình khóa–giá trị.
-- Tạo ví dụ nhỏ hoặc prototype không cần cài đặt dịch vụ lưu trữ bên ngoài.
-- Kiểm thử repository và service khi dữ liệu có thể sống trong bộ nhớ của tiến trình kiểm thử.
-- Thử nghiệm query engine hoặc cấu trúc `KeySpaceStore` trước khi kết nối backend khác.
+- Learning how entities, keyspaces, and IDs are mapped to the key–value model.
+- Building small examples or prototypes without installing an external storage service.
+- Testing repositories and services when data can live in the test process's memory.
+- Experimenting with the query engine or `KeySpaceStore` structure before connecting another backend.
 
-Giới hạn lớn nhất là độ bền dữ liệu. Map mặc định nằm trong bộ nhớ của tiến trình Java. Khi ứng dụng dừng hoặc khởi động lại, dữ liệu trong Map không được khôi phục từ đĩa. Mỗi instance ứng dụng có vùng nhớ riêng, vì vậy nhiều instance không tự chia sẻ cùng một tập dữ liệu. `ConcurrentHashMap` hỗ trợ truy cập đồng thời ở cấp cấu trúc Map, nhưng điều đó không tạo ra transaction phân tán, bản sao dữ liệu, backup hay khả năng phục hồi sau sự cố.
+The biggest limitation is data durability. The default Map resides in the Java process's memory. When the application stops or restarts, data in the Map is not recovered from disk. Each application instance has its own memory space, so multiple instances do not automatically share the same dataset. `ConcurrentHashMap` supports concurrent access at the Map structure level, but that does not create distributed transactions, data replicas, backups, or crash recovery.
 
-Spring Data KeyValue tách abstraction khỏi backend nên có thể mở rộng phần lưu trữ. Chẳng hạn, `KeySpaceStore` cho phép cung cấp cấu trúc Map theo từng keyspace; tài liệu Map repositories minh họa việc nối một `KeySpaceStore` với một backend như MapDB. Một adapter khác có thể triển khai `KeyValueAdapter` để làm việc trực tiếp với một kho dữ liệu khác. Dù chọn cách nào, độ bền thực tế đến từ backend và cách cấu hình nó, không đến từ tên gọi KeyValue.
+Because Spring Data KeyValue separates the abstraction from the backend, storage can be extended. For instance, `KeySpaceStore` allows providing a Map structure per keyspace; the Map repositories documentation illustrates connecting a `KeySpaceStore` to a backend such as MapDB. Another adapter can implement `KeyValueAdapter` to work directly with a different data store. Regardless of the choice, actual durability comes from the backend and how it is configured, not from the KeyValue name.
 
-Khi cần dữ liệu dùng chung giữa nhiều instance, lưu qua lần khởi động lại, TTL, replication hoặc cơ chế phục hồi, hãy chọn backend có hỗ trợ các yêu cầu đó và cấu hình chúng rõ ràng. Ví dụ, Redis có các tùy chọn persistence và replication riêng; việc dùng Redis không tự động đảm bảo dữ liệu luôn được ghi bền vững. Cần đánh giá cấu hình Redis, chính sách hết hạn, eviction và yêu cầu phục hồi của ứng dụng.
+When you need data shared across multiple instances, persisted across restarts, TTL, replication, or recovery mechanisms, choose a backend that supports those requirements and configure them explicitly. For example, Redis has its own persistence and replication options; using Redis does not automatically guarantee data is always durably written. You must evaluate Redis configuration, expiration policies, eviction, and the application's recovery requirements.
 
-## 7. Chọn KeyValue hay một module Spring Data khác?
+## 7. Choosing KeyValue or Another Spring Data Module?
 
-Hãy bắt đầu từ cách ứng dụng đọc và ghi dữ liệu:
+Start from how the application reads and writes data:
 
-| Nhu cầu | Hướng lựa chọn |
+| Need | Selection Direction |
 | --- | --- |
-| Tra cứu entity chủ yếu bằng ID trong một keyspace, cần abstraction repository/template tổng quát | Spring Data KeyValue với adapter phù hợp. |
-| Dữ liệu tạm thời, chỉ cần tồn tại trong vòng đời một tiến trình hoặc bài thực hành | Map adapter. |
-| Cần kho key-value dùng chung qua mạng, có TTL hoặc cấu trúc dữ liệu Redis | Spring Data Redis; chọn repository, `RedisTemplate` hoặc API phù hợp với thao tác. |
-| Cần join, ràng buộc quan hệ và truy vấn SQL | Spring Data JPA hoặc Spring Data JDBC tùy mô hình persistence. |
-| Dữ liệu có cấu trúc document và truy vấn theo document | Spring Data MongoDB. |
+| Looking up entities primarily by ID in a keyspace, needing a general repository/template abstraction | Spring Data KeyValue with an appropriate adapter. |
+| Temporary data that only needs to exist during a single process lifecycle or lab exercise | Map adapter. |
+| Needing a shared networked key-value store, TTL, or Redis data structures | Spring Data Redis; choose repositories, `RedisTemplate`, or the API that fits the operations. |
+| Needing joins, relational constraints, and SQL queries | Spring Data JPA or Spring Data JDBC depending on the persistence model. |
+| Document-structured data and document-based queries | Spring Data MongoDB. |
 
-Trước khi quyết định, hãy trả lời các câu hỏi sau:
+Before deciding, answer the following questions:
 
-1. Dữ liệu được truy cập chủ yếu bằng key hay cần truy vấn theo nhiều quan hệ và điều kiện phức tạp?
-2. Dữ liệu có cần tồn tại sau khi tiến trình khởi động lại không?
-3. Nhiều instance có cần nhìn thấy cùng một dữ liệu không?
-4. Backend có hỗ trợ query, sort, TTL, atomic operation và transaction theo yêu cầu nghiệp vụ không?
-5. Ứng dụng cần API repository tổng quát hay cần API chuyên biệt của nhà cung cấp?
+1. Is data accessed primarily by key, or does it require queries across multiple relationships and complex conditions?
+2. Does data need to survive process restarts?
+3. Do multiple instances need to see the same data?
+4. Does the backend support querying, sorting, TTL, atomic operations, and transactions as required by the business domain?
+5. Does the application need a general repository API or a vendor-specific API?
 
-Nếu câu trả lời cho thấy dữ liệu chủ yếu là các entry độc lập được định danh bằng key, mô hình KeyValue là lựa chọn đáng cân nhắc. Nếu hệ thống cần truy vấn quan hệ hoặc semantics chuyên sâu của một database, hãy ưu tiên module được thiết kế cho database đó.
+If the answers indicate that the data consists primarily of independent entries identified by key, the KeyValue model is worth considering. If the system requires relational queries or deep database-specific semantics, prefer the module designed for that database.
 
-## 8. Những điều cần ghi nhớ
+## 8. Key Takeaways
 
-- Spring Data KeyValue cung cấp hạ tầng truy cập dữ liệu theo mô hình keyspace–key–value.
-- Spring Data Commons cung cấp nhiều abstraction nền tảng; KeyValue bổ sung mô hình lưu trữ và adapter dành cho khóa–giá trị.
-- Repository và `KeyValueTemplate` là hai cách truy cập cùng hạ tầng; adapter quyết định cách dữ liệu được lưu và truy vấn.
-- `MapKeyValueAdapter` là lựa chọn thuận tiện cho học tập và kiểm thử, nhưng dữ liệu mặc định chỉ nằm trong bộ nhớ của tiến trình.
-- Spring Data Redis có adapter KeyValue riêng, song vẫn cung cấp các API Redis chuyên biệt. Khả năng và độ bền phụ thuộc backend cùng cấu hình.
-- Việc chọn KeyValue cần dựa trên mô hình truy cập, yêu cầu truy vấn, chia sẻ dữ liệu và vòng đời dữ liệu của ứng dụng.
+- Spring Data KeyValue provides data access infrastructure following the keyspace–key–value model.
+- Spring Data Commons provides many foundational abstractions; KeyValue adds a storage model and adapters for key–value data.
+- Repositories and `KeyValueTemplate` are two ways to access the same infrastructure; the adapter decides how data is stored and queried.
+- `MapKeyValueAdapter` is a convenient choice for learning and testing, though data resides only in process memory by default.
+- Spring Data Redis has its own KeyValue adapter while still providing Redis-specific APIs. Capabilities and durability depend on the backend and its configuration.
+- Choosing KeyValue should be based on the application's access patterns, query requirements, data sharing, and data lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)

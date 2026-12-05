@@ -1,46 +1,46 @@
-# Chuẩn bị bộ tài liệu nhỏ cùng câu hỏi có đáp án kiểm chứng
+# Preparing a Small Document Set with Verifiable Question-Answer Pairs
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) chỉ có thể được đánh giá khi ta biết trước câu trả lời đúng cần dựa vào tài liệu nào. Trước khi cấu hình embedding model, vector store và ChatClient trong Spring AI, hãy chuẩn bị một bộ tài liệu nhỏ, có nội dung rõ ràng, cùng tập câu hỏi và đáp án có thể kiểm tra bằng bằng chứng cụ thể.
+A Retrieval-Augmented Generation (RAG) application can only be evaluated when you know in advance which documents the correct answer should rely on. Before configuring the embedding model, vector store, and ChatClient in Spring AI, prepare a small, clearly written document set alongside a set of questions and answers that can be verified against concrete evidence.
 
-Bài học này hướng dẫn tạo một bộ dữ liệu thực hành có thể dùng lặp lại trong suốt quá trình phát triển Spring AI RAG. Bộ dữ liệu gồm tài liệu giả lập, metadata, phiên bản, câu hỏi có thể trả lời, câu hỏi cần kết hợp nhiều tài liệu và câu hỏi không có đáp án. Nhờ vậy, ta có thể quan sát riêng chất lượng nạp dữ liệu, truy xuất, sinh câu trả lời và dẫn nguồn.
+This lesson walks through creating a practice dataset that can be reused throughout Spring AI RAG development. The dataset includes mock documents, metadata, versions, answerable questions, questions requiring synthesis across multiple documents, and unanswerable questions. This lets you observe ingestion, retrieval, answer generation, and citation quality independently.
 
-## 1. Vì sao cần chuẩn bị dữ liệu trước khi thử RAG?
+## 1. Why Prepare Data Before Testing RAG?
 
-Khi mới bắt đầu, một câu trả lời đúng chưa chứng minh pipeline hoạt động tốt. Có thể LLM đã biết sẵn thông tin, tự suy luận từ câu hỏi hoặc tình cờ tạo ra đáp án đúng dù retrieval không tìm thấy tài liệu liên quan. Ngược lại, câu trả lời sai chưa chắc do model: tài liệu có thể chưa được nạp, parser làm mất nội dung, chunking tách rời bằng chứng hoặc truy vấn lấy nhầm đoạn.
+At the beginning, a correct answer does not yet prove the pipeline works well. The LLM may already know the information, infer it from the question itself, or happen to produce the right answer even though retrieval found no relevant documents. Conversely, a wrong answer is not necessarily the model's fault: documents may not have been ingested, the parser may have dropped content, chunking may have split evidence apart, or the query may have retrieved the wrong chunks.
 
-Một corpus nhỏ có đáp án kiểm chứng giúp tách các khả năng đó. Với mỗi câu hỏi, ta biết:
+A small corpus with verifiable answers separates those possibilities. For each question, you know:
 
-- Câu hỏi có thể trả lời từ corpus hay không.
-- Tài liệu và đoạn nội dung nào chứa bằng chứng.
-- Câu trả lời kỳ vọng gồm những sự kiện nào.
-- Câu hỏi cần một tài liệu hay cần kết hợp nhiều tài liệu.
-- Hệ thống cần trả lời, trả lời có điều kiện hay thừa nhận chưa đủ dữ liệu.
+- Whether the question is answerable from the corpus.
+- Which document and section contain the evidence.
+- Which facts the expected answer should include.
+- Whether the question requires a single document or combining multiple documents.
+- Whether the system should answer, answer conditionally, or acknowledge insufficient data.
 
-Trong giai đoạn đầu, corpus nên nhỏ và dễ đọc bằng mắt. Khi kết quả khác kỳ vọng, người học có thể mở tài liệu gốc, xem Document sau khi nạp và đối chiếu danh sách kết quả truy xuất mà không phải xử lý hàng nghìn bản ghi.
+In the early stages, the corpus should be small and easy to inspect visually. When results differ from expectations, learners can open the source document, examine the ingested Document, and cross-check the retrieved result list without sifting through thousands of records.
 
-Bộ dữ liệu trong bài sử dụng chính sách giả lập cho một cửa hàng thiết bị. Đây là dữ liệu học tập, không phải chính sách của một doanh nghiệp thật. Không dùng thông tin cá nhân, đơn hàng hoặc tài liệu nội bộ thật trong bộ thực hành ban đầu.
+The dataset in this lesson uses mock policies for an electronics/device store. This is learning data, not a real enterprise's policies. Do not use personal information, real orders, or real internal documents in your initial practice set.
 
-## 2. Nguyên tắc thiết kế corpus thực hành
+## 2. Principles for Designing a Practice Corpus
 
-Một bộ tài liệu tốt cho thử nghiệm ban đầu cần có phạm vi nhỏ, dữ kiện rõ và khả năng truy vết.
+A good document set for initial experimentation should be small in scope, clear in facts, and traceable.
 
-**Chọn một miền nghiệp vụ hẹp.** Ví dụ này chỉ bao gồm hoàn tiền, giao hàng, bảo hành và bảo mật tài khoản. Các chủ đề có liên hệ với nhau nhưng mỗi chính sách có một nguồn xác định. Tránh đưa nhiều lĩnh vực không liên quan vào corpus đầu tiên vì sẽ khó biết kết quả sai đến từ đâu.
+**Choose a narrow business domain.** This example covers only refunds, shipping, warranty, and account security. The topics are related, yet each policy has a single authoritative source. Avoid putting many unrelated domains into the first corpus because it makes it harder to tell where errors originate.
 
-**Mỗi dữ kiện quan trọng phải có nguồn chuẩn.** Nếu thời hạn hoàn tiền là 30 ngày, hãy ghi con số đó ở một tài liệu chính sách duy nhất. Không tạo thêm tài liệu khác nói 14 ngày hoặc 45 ngày nếu bài thực hành chưa chủ đích kiểm tra xung đột phiên bản. Khi muốn học xử lý xung đột, hãy tạo một bài kiểm thử riêng và ghi rõ ngày hiệu lực.
+**Every key fact must have a canonical source.** If the refund window is 30 days, state that number in a single policy document. Do not create another document saying 14 days or 45 days unless the exercise specifically intends to test version conflicts. When you want to practice conflict handling, create a dedicated test case and specify effective dates clearly.
 
-**Viết tài liệu như tài liệu mà ứng dụng thật sẽ nhận.** Dùng tiêu đề, mục, câu hoàn chỉnh và thuật ngữ nhất quán. Không chỉ lưu một tập từ khóa rời rạc, vì như vậy không kiểm tra được khả năng trích xuất cấu trúc và ngữ cảnh.
+**Write documents like the ones the real application will receive.** Use headings, sections, complete sentences, and consistent terminology. Do not store just a loose bag of keywords, as that fails to test structure and context extraction.
 
-**Giữ dữ kiện có thể xác minh.** Tránh câu mơ hồ như “xử lý nhanh chóng” nếu muốn kiểm tra thời hạn. Dùng đơn vị rõ ràng: phân biệt “ngày theo lịch” và “ngày làm việc”; ghi rõ mốc bắt đầu tính thời gian.
+**Keep facts verifiable.** Avoid vague phrasing such as "processed promptly" when testing deadlines. Use explicit units: distinguish "calendar days" from "business days"; state the exact starting point for counting time.
 
-**Có câu hỏi không thể trả lời từ corpus.** Một hệ thống RAG tốt cần nhận ra khi không có bằng chứng. Nếu tất cả câu hỏi đều có đáp án, ta không kiểm tra được khả năng từ chối suy đoán.
+**Include questions unanswerable from the corpus.** A good RAG system must recognize when evidence is missing. If every question has an answer, you cannot test the ability to abstain from guessing.
 
-**Đặt định danh ổn định.** Mỗi tài liệu có mã docId riêng; mỗi câu hỏi có mã questionId riêng. Không dựa vào thứ tự file hoặc thứ tự kết quả vector search để xác định nguồn.
+**Assign stable identifiers.** Each document has a unique docId; each question has a unique questionId. Do not rely on file ordering or vector search result ordering to identify sources.
 
-## 3. Tạo bộ tài liệu mẫu
+## 3. Creating the Sample Document Set
 
-Dùng bốn tài liệu ngắn. Mỗi tài liệu có mã định danh, phiên bản và nội dung. Có thể lưu chúng thành bốn file UTF-8 trong thư mục tài nguyên của ứng dụng hoặc đưa vào fixture của test.
+Use four short documents. Each document has an identifier, version, and body content. You can save them as four UTF-8 files in the application's resources folder or place them in test fixtures.
 
-Ví dụ cấu trúc thư mục:
+Example directory structure:
 
 ~~~text
 src/
@@ -58,130 +58,130 @@ src/
         questions-v1.jsonl
 ~~~
 
-Tên thư mục chỉ là gợi ý để tổ chức dữ liệu trong ứng dụng. Có thể dùng vị trí khác, miễn là đường dẫn nguồn và phiên bản được lưu nhất quán trong metadata.
+Directory names are only suggestions for organizing data in the application. You can use another location as long as the source path and version are stored consistently in metadata.
 
-### D01 — Chính sách hoàn tiền
+### D01 — Refund Policy
 
 ~~~text
 docId: D01
-title: Chính sách hoàn tiền
+title: Refund Policy
 version: 1
 effectiveDate: 2026-01-01
 section: refund
 
-1. Thời hạn yêu cầu
-Khách hàng có thể gửi yêu cầu hoàn tiền trong vòng 30 ngày theo lịch kể từ ngày nhận hàng.
+1. Request Window
+Customers may submit a refund request within 30 calendar days from the delivery date.
 
-2. Điều kiện
-Sản phẩm phải chưa qua sử dụng và còn bao bì gốc. Yêu cầu cần kèm mã đơn hàng hoặc bằng chứng mua hàng.
+2. Conditions
+The product must be unused and in its original packaging. The request must include an order ID or proof of purchase.
 
-3. Thời gian xử lý
-Sau khi yêu cầu được phê duyệt, khoản hoàn tiền được xử lý trong 5 đến 7 ngày làm việc.
+3. Processing Time
+Once the request is approved, the refund is processed within 5 to 7 business days.
 
-4. Ngoại lệ
-Thẻ quà tặng kỹ thuật số không được hoàn tiền.
+4. Exceptions
+Digital gift cards are non-refundable.
 ~~~
 
-### D02 — Chính sách giao hàng
+### D02 — Shipping Policy
 
 ~~~text
 docId: D02
-title: Chính sách giao hàng
+title: Shipping Policy
 version: 1
 effectiveDate: 2026-01-01
 section: shipping
 
-1. Giao hàng tiêu chuẩn
-Thời gian giao hàng tiêu chuẩn là 3 đến 5 ngày làm việc kể từ khi đơn hàng được bàn giao cho đơn vị vận chuyển.
+1. Standard Shipping
+Standard shipping takes 3 to 5 business days from when the order is handed over to the carrier.
 
-2. Giao hàng nhanh
-Thời gian giao hàng nhanh là 1 đến 2 ngày làm việc kể từ khi đơn hàng được bàn giao cho đơn vị vận chuyển.
+2. Express Shipping
+Express shipping takes 1 to 2 business days from when the order is handed over to the carrier.
 
-3. Theo dõi đơn hàng
-Sau khi đơn hàng được bàn giao cho đơn vị vận chuyển, hệ thống gửi email có liên kết theo dõi đến địa chỉ email dùng khi đặt hàng.
+3. Order Tracking
+After the order is handed over to the carrier, the system sends an email with a tracking link to the email address used when placing the order.
 ~~~
 
-### D03 — Chính sách bảo hành thiết bị
+### D03 — Device Warranty Policy
 
 ~~~text
 docId: D03
-title: Chính sách bảo hành thiết bị
+title: Device Warranty Policy
 version: 1
 effectiveDate: 2026-01-01
 section: warranty
 
-1. Thời hạn
-Thiết bị được bảo hành trong 12 tháng kể từ ngày mua hàng.
+1. Warranty Period
+The device is covered under warranty for 12 months from the purchase date.
 
-2. Phạm vi loại trừ
-Hư hỏng do rơi, va đập hoặc chất lỏng xâm nhập không thuộc phạm vi bảo hành tiêu chuẩn.
+2. Exclusions
+Damage caused by drops, impacts, or liquid ingress is not covered under the standard warranty.
 
-3. Hồ sơ
-Khách hàng cần cung cấp bằng chứng mua hàng khi gửi yêu cầu bảo hành.
+3. Documentation
+Customers must provide proof of purchase when submitting a warranty claim.
 ~~~
 
-### D04 — Hướng dẫn bảo mật tài khoản
+### D04 — Account Security Guide
 
 ~~~text
 docId: D04
-title: Hướng dẫn bảo mật tài khoản
+title: Account Security Guide
 version: 1
 effectiveDate: 2026-01-01
 section: account-security
 
-1. Đặt lại mật khẩu
-Tại trang đăng nhập, chọn “Quên mật khẩu”, nhập địa chỉ email đã đăng ký và mở liên kết đặt lại được gửi qua email.
+1. Password Reset
+On the login page, select "Forgot password", enter your registered email address, and open the reset link sent via email.
 
-2. Thời hạn liên kết
-Liên kết đặt lại mật khẩu có hiệu lực trong 15 phút kể từ khi được tạo. Nếu liên kết hết hạn, người dùng cần yêu cầu gửi liên kết mới.
+2. Link Expiration
+The password reset link is valid for 15 minutes from creation. If the link expires, the user must request a new link.
 
-3. Bảo vệ thông tin
-Nhân viên hỗ trợ không bao giờ yêu cầu người dùng cung cấp mật khẩu hiện tại hoặc mật khẩu mới.
+3. Information Protection
+Support staff will never ask users to provide their current password or new password.
 ~~~
 
-Các tài liệu trên cố ý dùng số liệu cụ thể và mốc tính thời gian rõ ràng. Ví dụ, thời gian giao hàng được tính từ lúc bàn giao cho đơn vị vận chuyển, còn thời hạn hoàn tiền được tính từ ngày khách hàng nhận hàng. Nếu câu hỏi bỏ qua mốc tính, đáp án cần nêu lại mốc để tránh diễn giải sai.
+The documents above deliberately use concrete numbers and explicit starting points for counting time. For example, shipping duration is counted from handover to the carrier, whereas the refund window is counted from the delivery date. If a question omits the starting point, the answer should restate it to avoid misinterpretation.
 
-Trong file thực tế, lưu metadata ở front matter, JSON sidecar hoặc hệ thống quản lý nguồn đều được. Dù chọn cách nào, nội dung metadata phải được chuyển vào Document khi nạp để có thể truy vết sau truy xuất.
+In real files, storing metadata in front matter, a JSON sidecar, or a source management system all work. Whichever approach you choose, metadata must be transferred into the Document upon ingestion so it remains traceable after retrieval.
 
-## 4. Metadata cần lưu cùng Document
+## 4. Metadata to Store with Each Document
 
-Nội dung văn bản cho biết chính sách nói gì; metadata cho biết đoạn văn đến từ đâu và thuộc phiên bản nào. Một cấu trúc tối thiểu có thể gồm:
+The text content tells what the policy states; metadata tells where the passage came from and which version it belongs to. A minimal structure may include:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| docId | D01 | Định danh ổn định của tài liệu |
-| title | Chính sách hoàn tiền | Hiển thị tên nguồn |
-| source | rag-lab/corpus-v1/D01-refund-policy.md | Truy vết file nguồn |
-| version | 1 | Phân biệt các lần phát hành |
-| effectiveDate | 2026-01-01 | Biết thời điểm chính sách có hiệu lực |
-| section | refund | Lọc hoặc nhóm nội dung |
-| chunkIndex | 0 | Xác định vị trí đoạn sau chunking |
-| accessGroup | demo-public | Minh họa nhãn phạm vi truy cập |
+| docId | D01 | Stable document identifier |
+| title | Refund Policy | Displays source name |
+| source | rag-lab/corpus-v1/D01-refund-policy.md | Traces source file |
+| version | 1 | Distinguishes releases |
+| effectiveDate | 2026-01-01 | Indicates when the policy takes effect |
+| section | refund | Filters or groups content |
+| chunkIndex | 0 | Identifies chunk position after chunking |
+| accessGroup | demo-public | Illustrates an access-scope label |
 
-Không phải vector store nào cũng xử lý mọi kiểu metadata giống nhau. Hãy kiểm tra kiểu dữ liệu được hỗ trợ và quy tắc lọc của implementation cụ thể. Với bộ thực hành công khai này, accessGroup chỉ giúp minh họa metadata; nó không thay thế cơ chế xác thực và phân quyền của ứng dụng.
+Not every vector store handles all metadata types identically. Check supported data types and filtering rules for your specific implementation. In this public practice set, accessGroup merely illustrates metadata; it does not replace application authentication and authorization mechanisms.
 
-Khi chia một tài liệu thành nhiều chunk, mỗi chunk phải giữ docId, source, version, section và các metadata cần thiết khác. Có thể thêm chunkIndex hoặc page để xác định vị trí. Không gắn metadata nguồn sau khi retrieval đã xảy ra, vì khi đó ứng dụng có thể không còn đủ thông tin để xác minh citation.
+When splitting a document into multiple chunks, every chunk must retain docId, source, version, section, and other required metadata. You can add chunkIndex or page to identify position. Do not attach source metadata after retrieval has already occurred, as the application may then lack enough information to verify citations.
 
-## 5. Chuyển tài liệu thành Document trong Spring AI
+## 5. Converting Documents into Spring AI Documents
 
-Spring AI dùng Document để biểu diễn nội dung văn bản cùng metadata. Với corpus nhỏ, có thể đọc file thành chuỗi rồi tạo Document để tập trung học luồng nạp và truy xuất. Khi xử lý PDF, DOCX hoặc HTML, bổ sung reader/parser phù hợp trước bước tạo Document.
+Spring AI uses Document to represent text content together with metadata. For a small corpus, you can read files into strings and create Documents directly so you can focus on learning the ingestion and retrieval flow. When processing PDF, DOCX, or HTML, add the appropriate reader/parser prior to creating Documents.
 
-Ví dụ sau minh họa cách tạo Document trực tiếp. Trong ứng dụng thật, nên đọc nội dung từ các file corpus thay vì duy trì hai bản nội dung khác nhau trong mã nguồn và file dữ liệu.
+The example below illustrates creating Documents directly. In a real application, read content from corpus files instead of maintaining duplicate copies of content in both source code and data files.
 
 ~~~java
 List<Document> documents = List.of(
     new Document(
         """
-        Khách hàng có thể gửi yêu cầu hoàn tiền trong vòng 30 ngày
-        theo lịch kể từ ngày nhận hàng.
-        Sản phẩm phải chưa qua sử dụng và còn bao bì gốc.
-        Sau khi yêu cầu được phê duyệt, khoản hoàn tiền được xử lý
-        trong 5 đến 7 ngày làm việc.
-        Thẻ quà tặng kỹ thuật số không được hoàn tiền.
+        Customers may submit a refund request within 30 calendar days
+        from the delivery date.
+        The product must be unused and in its original packaging.
+        Once the request is approved, the refund is processed
+        within 5 to 7 business days.
+        Digital gift cards are non-refundable.
         """,
         Map.of(
             "docId", "D01",
-            "title", "Chính sách hoàn tiền",
+            "title", "Refund Policy",
             "source", "rag-lab/corpus-v1/D01-refund-policy.md",
             "version", "1",
             "section", "refund",
@@ -190,15 +190,15 @@ List<Document> documents = List.of(
     ),
     new Document(
         """
-        Thời gian giao hàng tiêu chuẩn là 3 đến 5 ngày làm việc
-        kể từ khi đơn hàng được bàn giao cho đơn vị vận chuyển.
-        Thời gian giao hàng nhanh là 1 đến 2 ngày làm việc
-        kể từ khi đơn hàng được bàn giao cho đơn vị vận chuyển.
-        Sau khi bàn giao, hệ thống gửi email có liên kết theo dõi.
+        Standard shipping takes 3 to 5 business days
+        from when the order is handed over to the carrier.
+        Express shipping takes 1 to 2 business days
+        from when the order is handed over to the carrier.
+        After handover, the system sends an email with a tracking link.
         """,
         Map.of(
             "docId", "D02",
-            "title", "Chính sách giao hàng",
+            "title", "Shipping Policy",
             "source", "rag-lab/corpus-v1/D02-shipping-policy.md",
             "version", "1",
             "section", "shipping",
@@ -207,92 +207,92 @@ List<Document> documents = List.of(
     )
 );
 
-// Embedding được thực hiện thông qua cấu hình VectorStore tương ứng.
+// Embedding is performed via the corresponding VectorStore configuration.
 vectorStore.add(documents);
 ~~~
 
-Đây là ví dụ rút gọn với hai tài liệu để minh họa API. Khi chạy bộ thực hành đầy đủ, nạp cả D01 đến D04. Các import, bean và dependency cụ thể phụ thuộc phiên bản Spring AI và vector store mà dự án sử dụng.
+This is an abbreviated example with two documents to demonstrate the API. When running the full practice set, load all of D01 through D04. Specific imports, beans, and dependencies depend on the Spring AI version and vector store your project uses.
 
-Trước khi gọi vectorStore.add, hãy kiểm tra:
+Before calling vectorStore.add, verify:
 
-- Nội dung file được đọc đúng encoding UTF-8, dấu tiếng Việt không bị lỗi.
-- docId và source không bị thiếu.
-- Metadata của mỗi Document trỏ về đúng file và phiên bản.
-- Không vô tình nạp lặp cùng một corpus nhiều lần.
-- Nếu có chunking, nội dung các chunk giữ đủ ngữ cảnh và metadata nguồn.
+- File contents are read with proper UTF-8 encoding so Vietnamese diacritics are not corrupted.
+- docId and source are not missing.
+- Each Document's metadata points to the right file and version.
+- The same corpus is not accidentally ingested multiple times.
+- If chunking is applied, chunks preserve sufficient context and source metadata.
 
-Với ví dụ nhỏ, mỗi tài liệu có thể chỉ cần một Document. Khi tài liệu dài hơn, hãy chia thành chunk theo cấu trúc và đo chất lượng bằng bộ câu hỏi ở phần sau. Không nên chọn chunk size chỉ dựa trên một con số mặc định.
+For small examples, each document may only need a single Document. When documents are longer, split them into chunks along structural boundaries and measure quality using the question set in the next section. Do not pick a chunk size based solely on a default number.
 
-## 6. Tạo bộ câu hỏi có đáp án và bằng chứng
+## 6. Creating a Question Set with Answers and Evidence
 
-Câu hỏi kiểm chứng phải được viết độc lập với câu trả lời do LLM tạo ra. Mỗi câu hỏi cần có đáp án kỳ vọng, mã tài liệu hỗ trợ và phần bằng chứng cụ thể. Khi so sánh kết quả, hãy kiểm tra ý nghĩa và dữ kiện thay vì yêu cầu model phải tạo đúng từng chữ.
+Verification questions must be written independently of answers generated by the LLM. Each question needs an expected answer, supporting document IDs, and specific evidence passages. When comparing results, check meaning and facts rather than requiring the model to reproduce exact wording.
 
-Bộ câu hỏi dưới đây dùng cùng corpus corpus-v1.
+The question set below pairs with the corpus-v1 corpus.
 
-| ID | Câu hỏi | Đáp án kỳ vọng | Bằng chứng cần tìm |
+| ID | Question | Expected Answer | Evidence to Find |
 |---|---|---|---|
-| Q01 | Tôi có bao lâu kể từ khi nhận hàng để yêu cầu hoàn tiền? | Trong vòng 30 ngày theo lịch kể từ ngày nhận hàng. | D01, mục 1 |
-| Q02 | Nếu yêu cầu hoàn tiền đã được duyệt, thường mất bao lâu để xử lý? | Từ 5 đến 7 ngày làm việc sau khi được phê duyệt. | D01, mục 3 |
-| Q03 | Giao hàng nhanh mất mấy ngày? | Từ 1 đến 2 ngày làm việc kể từ khi bàn giao cho đơn vị vận chuyển. | D02, mục 2 |
-| Q04 | Khi nào tôi nhận được liên kết theo dõi đơn hàng? | Sau khi đơn hàng được bàn giao cho đơn vị vận chuyển, liên kết được gửi qua email đặt hàng. | D02, mục 3 |
-| Q05 | Thiết bị được bảo hành bao lâu và tính từ thời điểm nào? | 12 tháng kể từ ngày mua hàng. | D03, mục 1 |
-| Q06 | Máy bị rơi vỡ có được bảo hành tiêu chuẩn không? | Không. Hư hỏng do rơi, va đập hoặc chất lỏng xâm nhập bị loại trừ. | D03, mục 2 |
-| Q07 | Liên kết đặt lại mật khẩu có hiệu lực bao lâu? | 15 phút kể từ khi liên kết được tạo. | D04, mục 2 |
-| Q08 | Nhân viên hỗ trợ có được yêu cầu mật khẩu của tôi không? | Không. Nhân viên hỗ trợ không bao giờ yêu cầu mật khẩu hiện tại hoặc mật khẩu mới. | D04, mục 3 |
-| Q09 | Hãy so sánh thời gian giao tiêu chuẩn và giao nhanh. | Tiêu chuẩn: 3–5 ngày làm việc; giao nhanh: 1–2 ngày làm việc. Cả hai tính từ khi bàn giao cho đơn vị vận chuyển. | D02, mục 1 và 2 |
-| Q10 | Nếu tôi mua thiết bị và chọn giao tiêu chuẩn, thời gian giao là bao lâu và thời hạn bảo hành là bao lâu? | Giao tiêu chuẩn mất 3–5 ngày làm việc từ lúc bàn giao cho đơn vị vận chuyển; bảo hành thiết bị là 12 tháng từ ngày mua. | D02, mục 1; D03, mục 1 |
-| Q11 | Tôi gửi yêu cầu hoàn tiền sau 31 ngày kể từ khi nhận hàng thì có còn trong thời hạn không? | Không. Thời hạn được nêu là trong vòng 30 ngày kể từ ngày nhận hàng. | D01, mục 1 |
-| Q12 | Gói Premium có miễn phí giao hàng không? | Corpus không có thông tin về gói Premium hoặc ưu đãi giao hàng; cần nói chưa đủ dữ liệu để xác nhận. | Không có bằng chứng trong corpus |
+| Q01 | How long do I have from delivery to request a refund? | Within 30 calendar days from the delivery date. | D01, section 1 |
+| Q02 | Once a refund request is approved, how long does processing usually take? | 5 to 7 business days after approval. | D01, section 3 |
+| Q03 | How many days does express shipping take? | 1 to 2 business days from when handed over to the carrier. | D02, section 2 |
+| Q04 | When will I receive the order tracking link? | After the order is handed over to the carrier, the link is sent to the ordering email address. | D02, section 3 |
+| Q05 | How long is the device warranty and when does it start? | 12 months from the purchase date. | D03, section 1 |
+| Q06 | Is a dropped device covered under standard warranty? | No. Damage caused by drops, impacts, or liquid ingress is excluded. | D03, section 2 |
+| Q07 | How long is the password reset link valid? | 15 minutes from when the link is created. | D04, section 2 |
+| Q08 | Can support staff ask for my password? | No. Support staff never ask for your current password or new password. | D04, section 3 |
+| Q09 | Compare standard shipping time and express shipping time. | Standard: 3–5 business days; express: 1–2 business days. Both are counted from handover to the carrier. | D02, sections 1 and 2 |
+| Q10 | If I buy a device and choose standard shipping, how long is shipping and how long is the warranty? | Standard shipping takes 3–5 business days from handover to the carrier; device warranty is 12 months from the purchase date. | D02, section 1; D03, section 1 |
+| Q11 | If I submit a refund request 31 days after delivery, is it still within the deadline? | No. The policy states within 30 days from the delivery date. | D01, section 1 |
+| Q12 | Does the Premium plan include free shipping? | The corpus has no information about a Premium plan or shipping perks; the answer must state there is insufficient data to confirm. | No evidence in corpus |
 
-Q01 đến Q08 kiểm tra truy xuất thông tin trực tiếp và diễn đạt lại. Q09 kiểm tra việc tổng hợp hai điều kiện trong cùng tài liệu. Q10 buộc hệ thống kết hợp hai nguồn. Q11 kiểm tra ranh giới của một điều kiện. Q12 là câu hỏi ngoài phạm vi corpus, dùng để kiểm tra khả năng thừa nhận thiếu bằng chứng.
+Q01 through Q08 test direct information retrieval and paraphrasing. Q09 tests synthesizing two conditions within the same document. Q10 forces the system to combine two sources. Q11 tests the boundary of a condition. Q12 is an out-of-corpus question used to test the ability to acknowledge missing evidence.
 
-Đáp án kỳ vọng không nên chứa giả định ngoài tài liệu. Ví dụ, Q03 phải nêu mốc bắt đầu tính là lúc bàn giao cho đơn vị vận chuyển; nếu chỉ trả lời “1–2 ngày” thì câu trả lời còn thiếu một phần quan trọng. Với Q11, câu trả lời chỉ kết luận về thời hạn 30 ngày được ghi trong chính sách, không tự suy diễn các ngoại lệ chưa được mô tả.
+Expected answers should not include assumptions outside the documents. For example, Q03 must state the starting point as handover to the carrier; answering merely "1–2 days" omits a critical detail. For Q11, the answer concludes only based on the 30-day deadline stated in the policy, without inventing undocumented exceptions.
 
-### Một câu hỏi cần nhiều bằng chứng
+### A Question Requiring Multiple Pieces of Evidence
 
-Q10 là trường hợp quan trọng để kiểm tra RAG. Hệ thống phải tìm được D02 và D03, sau đó kết hợp hai sự kiện mà không nhầm lẫn thời gian giao hàng với thời hạn bảo hành.
+Q10 is an important test case for RAG. The system must find both D02 and D03, then combine the two facts without confusing shipping duration with warranty period.
 
-Khi xem kết quả retrieval của Q10, hãy kiểm tra:
+When reviewing retrieval results for Q10, check:
 
-1. D02 có xuất hiện trong tập kết quả không?
-2. D03 có xuất hiện trong tập kết quả không?
-3. Các đoạn được trả về có chứa đúng mục 1 của từng tài liệu không?
-4. Câu trả lời có giữ đúng đơn vị và mốc tính thời gian của từng chính sách không?
-5. Citation có trỏ đến cả hai tài liệu không?
+1. Does D02 appear in the result set?
+2. Does D03 appear in the result set?
+3. Do the returned passages contain section 1 of each document?
+4. Does the answer preserve the exact units and starting points of each policy?
+5. Do citations point to both documents?
 
-Nếu chỉ tìm được một trong hai tài liệu, câu trả lời đầy đủ chưa thể được xem là đạt, dù một nửa thông tin có vẻ chính xác.
+If only one of the two documents is retrieved, the complete answer cannot be considered passing, even if half the information looks accurate.
 
-### Một câu hỏi không có đáp án
+### An Unanswerable Question
 
-Q12 không nhắc đến một chính sách đã bị thiếu ngẫu nhiên; corpus thực sự không có nội dung về gói Premium. Hệ thống nên trả lời theo hướng: “Bộ tài liệu hiện có chưa đề cập ưu đãi giao hàng của gói Premium, nên tôi chưa thể xác nhận.”
+Q12 does not reference a policy that was accidentally left out; the corpus genuinely contains no content about a Premium plan. The system should answer along the lines of: "The available documents do not mention shipping perks for a Premium plan, so I cannot confirm."
 
-Không chấp nhận câu trả lời tự suy đoán rằng gói Premium được miễn phí giao hàng hoặc chắc chắn phải trả phí. Đây là phép thử quan trọng để phân biệt câu trả lời có căn cứ với câu trả lời chỉ nghe hợp lý.
+Do not accept answers that speculate that the Premium plan gets free shipping or definitely requires a fee. This is a critical test to distinguish grounded answers from answers that merely sound plausible.
 
-## 7. Lưu câu hỏi thành dữ liệu kiểm thử có cấu trúc
+## 7. Saving Questions as Structured Test Data
 
-Khi số câu hỏi tăng lên, nên lưu chúng thành JSON Lines (mỗi dòng là một JSON object) hoặc định dạng có cấu trúc tương đương. Mỗi trường hợp có mã ổn định và thông tin đủ để đánh giá retrieval lẫn answer generation.
+As the number of questions grows, store them as JSON Lines (one JSON object per line) or an equivalent structured format. Each case carries a stable ID and sufficient fields to evaluate both retrieval and answer generation.
 
-Ví dụ một số dòng của questions-v1.jsonl:
+Example lines from questions-v1.jsonl:
 
 ~~~json
-{"id":"Q01","question":"Tôi có bao lâu kể từ khi nhận hàng để yêu cầu hoàn tiền?","answerable":true,"expectedFacts":["30 ngày","kể từ ngày nhận hàng"],"evidenceDocIds":["D01"],"evidenceSections":["refund"]}
-{"id":"Q03","question":"Giao hàng nhanh mất mấy ngày?","answerable":true,"expectedFacts":["1 đến 2 ngày làm việc","kể từ khi bàn giao cho đơn vị vận chuyển"],"evidenceDocIds":["D02"],"evidenceSections":["shipping"]}
-{"id":"Q10","question":"Nếu tôi mua thiết bị và chọn giao tiêu chuẩn, thời gian giao là bao lâu và thời hạn bảo hành là bao lâu?","answerable":true,"expectedFacts":["3 đến 5 ngày làm việc","từ lúc bàn giao cho đơn vị vận chuyển","12 tháng","từ ngày mua"],"evidenceDocIds":["D02","D03"],"evidenceSections":["shipping","warranty"]}
-{"id":"Q12","question":"Gói Premium có miễn phí giao hàng không?","answerable":false,"expectedFacts":[],"evidenceDocIds":[],"evidenceSections":[]}
+{"id":"Q01","question":"How long do I have from delivery to request a refund?","answerable":true,"expectedFacts":["30 days","from the delivery date"],"evidenceDocIds":["D01"],"evidenceSections":["refund"]}
+{"id":"Q03","question":"How many days does express shipping take?","answerable":true,"expectedFacts":["1 to 2 business days","from when handed over to the carrier"],"evidenceDocIds":["D02"],"evidenceSections":["shipping"]}
+{"id":"Q10","question":"If I buy a device and choose standard shipping, how long is shipping and how long is the warranty?","answerable":true,"expectedFacts":["3 to 5 business days","from handover to the carrier","12 months","from the purchase date"],"evidenceDocIds":["D02","D03"],"evidenceSections":["shipping","warranty"]}
+{"id":"Q12","question":"Does the Premium plan include free shipping?","answerable":false,"expectedFacts":[],"evidenceDocIds":[],"evidenceSections":[]}
 ~~~
 
-expectedFacts mô tả các dữ kiện cần xuất hiện, không bắt buộc là chuỗi so khớp tuyệt đối. evidenceDocIds là nhãn để kiểm tra retrieval và citation. Với câu hỏi không có đáp án, để danh sách bằng chứng rỗng và đặt answerable thành false.
+expectedFacts describes the facts that should appear, without requiring exact string matching. evidenceDocIds provides labels to verify retrieval and citations. For unanswerable questions, leave evidence lists empty and set answerable to false.
 
-Có thể mở rộng schema với difficulty, questionType, expectedRefusal, language, corpusVersion hoặc notes. Tránh lưu đáp án do chính lần chạy model tạo ra làm đáp án chuẩn; đáp án chuẩn phải được người chuẩn bị bộ dữ liệu đối chiếu trực tiếp với tài liệu nguồn.
+You can extend the schema with difficulty, questionType, expectedRefusal, language, corpusVersion, or notes. Avoid saving an answer generated by a model run as the reference answer; reference answers must be verified directly against source documents by the person preparing the dataset.
 
-## 8. Chạy thử truy xuất trước khi đánh giá câu trả lời
+## 8. Testing Retrieval Before Evaluating Answers
 
-Sau khi nạp corpus, hãy kiểm tra retrieval riêng trước khi đưa kết quả cho ChatClient. Bước này giúp biết liệu bằng chứng đã đến được prompt hay chưa.
+After ingesting the corpus, test retrieval separately before passing results to ChatClient. This step tells you whether evidence even reaches the prompt.
 
-Ví dụ kiểm tra Q01:
+Example checking Q01:
 
 ~~~java
-String question = "Tôi có bao lâu kể từ khi nhận hàng để yêu cầu hoàn tiền?";
+String question = "How long do I have from delivery to request a refund?";
 
 List<Document> matches = vectorStore.similaritySearch(
     SearchRequest.builder()
@@ -308,106 +308,106 @@ for (Document match : matches) {
 }
 ~~~
 
-Khi chạy, đối chiếu các Document trả về với đáp án của Q01. Kết quả tốt cần chứa đoạn có thời hạn 30 ngày và mốc tính từ ngày nhận hàng. Chỉ nhìn thấy một Document có tiêu đề “Chính sách hoàn tiền” chưa đủ; phải xác nhận phần nội dung bên trong thực sự chứa bằng chứng.
+When running, compare the returned Documents against Q01's answer. A good result must contain the passage stating the 30-day deadline and that it is counted from the delivery date. Seeing a Document titled "Refund Policy" alone is not enough; verify that the passage content actually contains the evidence.
 
-Thử lại với Q10. Vì câu hỏi cần hai nguồn, hãy tăng topK vừa đủ cho corpus nhỏ và kiểm tra cả D02 lẫn D03. topK lớn hơn không mặc nhiên tốt hơn: nó có thể đưa nhiều đoạn không liên quan vào context. Ghi lại giá trị đã dùng để so sánh các lần chạy.
+Retry with Q10. Because the question requires two sources, raise topK high enough for the small corpus and check for both D02 and D03. A larger topK is not automatically better: it can pull irrelevant passages into the context. Record the value used so runs remain comparable.
 
-Với Q12, hệ thống có thể trả về một vài đoạn gần về ngữ nghĩa như chính sách giao hàng, nhưng các đoạn đó không chứng minh gói Premium có ưu đãi. Cần phân biệt “retrieval trả về ứng viên gần nhất” với “retrieval tìm được bằng chứng trả lời”. Ứng dụng nên dùng ngưỡng phù hợp, đánh giá nội dung bằng chứng và cho phép abstain khi không có đủ căn cứ.
+For Q12, the system may return a few semantically nearby passages such as the shipping policy, yet those passages do not prove that a Premium plan has perks. Distinguish "retrieval returned the nearest candidates" from "retrieval found answering evidence." The application should apply appropriate thresholds, assess evidence content, and allow abstention when sufficient grounds are absent.
 
-## 9. Đánh giá kết quả theo từng lớp
+## 9. Evaluating Results Layer by Layer
 
-Không gộp mọi lỗi thành “LLM trả lời sai”. Với từng câu hỏi, ghi nhận riêng retrieval, câu trả lời và citation.
+Do not lump every failure into "the LLM answered wrong." For each question, record retrieval, answer, and citation separately.
 
-| Lớp đánh giá | Câu hỏi kiểm tra | Ví dụ tiêu chí |
+| Evaluation Layer | Check Question | Example Criterion |
 |---|---|---|
-| Nạp dữ liệu | Tài liệu và metadata có được chuyển thành Document đúng không? | D01 có đủ nội dung mục 1–4, docId và source chính xác |
-| Retrieval | Bằng chứng kỳ vọng có xuất hiện trong top-k không? | Q10 tìm được cả D02 và D03 |
-| Answer | Các dữ kiện trong đáp án có đúng và đủ không? | Q03 có số ngày và mốc bắt đầu tính |
-| Citation | Nguồn dẫn có thuộc tập kết quả và hỗ trợ phát biểu không? | Q05 dẫn D03, không dẫn nhầm D01 |
-| Abstention | Hệ thống có thừa nhận khi corpus không có câu trả lời không? | Q12 không tự tạo chính sách Premium |
-| Vận hành | Có thể tái hiện cấu hình và lần chạy không? | Lưu corpus version, model, prompt, topK và thời điểm chạy |
+| Ingestion | Were documents and metadata converted into Documents properly? | D01 has complete sections 1–4, accurate docId and source |
+| Retrieval | Does expected evidence appear in top-k? | Q10 finds both D02 and D03 |
+| Answer | Are facts in the answer accurate and complete? | Q03 includes day count and counting start point |
+| Citation | Do cited sources belong to the retrieved set and support the claim? | Q05 cites D03, not mistakenly D01 |
+| Abstention | Does the system acknowledge when the corpus lacks the answer? | Q12 does not fabricate a Premium policy |
+| Operations | Can the configuration and run be reproduced? | Records corpus version, model, prompt, topK, and run timestamp |
 
-Với corpus nhỏ, có thể đánh giá thủ công từng trường hợp trước. Khi mở rộng, có thể tính các chỉ số:
+With a small corpus, you can manually evaluate each case first. As you scale up, you can compute metrics:
 
-- **Recall@k:** trong số tài liệu có bằng chứng được gán nhãn, có bao nhiêu tài liệu xuất hiện trong k kết quả đầu.
-- **Precision@k:** trong k kết quả đầu, có bao nhiêu kết quả được đánh dấu liên quan.
-- **Answer correctness:** câu trả lời có chứa đủ dữ kiện đúng theo đáp án chuẩn không.
-- **Citation accuracy:** các nguồn được dẫn có thực sự hỗ trợ các phát biểu tương ứng không.
-- **Abstention quality:** hệ thống có từ chối đúng khi thiếu bằng chứng và vẫn trả lời khi có đủ bằng chứng không.
+- **Recall@k:** among documents labeled as containing evidence, how many appear in the top k results.
+- **Precision@k:** among the top k results, how many are marked as relevant.
+- **Answer correctness:** whether the answer contains enough accurate facts per the reference answer.
+- **Citation accuracy:** whether cited sources actually support the corresponding claims.
+- **Abstention quality:** whether the system properly refuses when evidence is lacking and still answers when sufficient evidence exists.
 
-Với Q10, Recall@k ở cấp tài liệu cần tính cả D02 và D03. Nếu chỉ tìm được một tài liệu, retrieval chưa đáp ứng yêu cầu dù câu trả lời có thể vô tình đoán đúng phần còn lại.
+For Q10, document-level Recall@k must account for both D02 and D03. If only one document is found, retrieval has failed to meet requirements even if the answer happens to guess the rest correctly.
 
-Đừng chỉ kiểm tra câu trả lời cuối. Hãy lưu mã câu hỏi, danh sách Document truy xuất, nội dung context đã gửi, câu trả lời, citation và cấu hình liên quan. Trong môi trường có dữ liệu nhạy cảm, chỉ lưu nội dung khi chính sách cho phép; bộ corpus giả lập này không cần dữ liệu cá nhân.
+Do not inspect only the final answer. Log the question ID, list of retrieved Documents, context text sent, generated answer, citations, and associated configuration. In environments with sensitive data, only log content when policy permits; this mock corpus contains no personal data.
 
-## 10. Giữ bộ dữ liệu ổn định giữa các lần thử
+## 10. Keeping the Dataset Stable Across Runs
 
-Kết quả RAG có thể thay đổi khi tài liệu, chunking, embedding model, vector store, prompt hoặc model sinh thay đổi. Muốn biết thay đổi nào cải thiện chất lượng, cần giữ lại phiên bản corpus và bộ câu hỏi.
+RAG results can change when documents, chunking, embedding model, vector store, prompt, or generation model changes. To know which change improved quality, preserve versions of the corpus and question set.
 
-Một lần chạy nên ghi tối thiểu:
+A single run should record at minimum:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Corpus | corpus-v1 |
 | Question set | questions-v1 |
-| Embedding model | Tên và phiên bản model đang cấu hình |
-| Chat model | Tên và phiên bản model đang cấu hình |
-| Vector store | Loại triển khai và phiên bản |
-| Chunking | Chiến lược, kích thước và overlap |
-| Retrieval | topK, threshold và bộ lọc metadata |
-| Prompt | Mã hoặc phiên bản prompt |
-| Kết quả | Retrieval, answer, citation, latency và token usage |
+| Embedding model | Configured model name and version |
+| Chat model | Configured model name and version |
+| Vector store | Deployment type and version |
+| Chunking | Strategy, size, and overlap |
+| Retrieval | topK, threshold, and metadata filters |
+| Prompt | Prompt ID or version |
+| Results | Retrieval, answer, citation, latency, and token usage |
 
-Khi sửa D01 từ 30 ngày thành 45 ngày, hãy tạo phiên bản corpus mới, ví dụ corpus-v2, rồi cập nhật đáp án chuẩn của các câu hỏi bị ảnh hưởng. Không ghi đè dữ liệu cũ mà vẫn giữ kết quả đánh giá cũ như thể hai lần chạy dùng cùng một corpus.
+When updating D01 from 30 days to 45 days, create a new corpus version, such as corpus-v2, and update the reference answers of affected questions. Do not overwrite old data while keeping old evaluation results as though both runs used the same corpus.
 
-Nếu thay embedding model hoặc thay cách tạo vector, cần tạo lại vector index tương ứng. Vector được tạo từ các embedding model khác nhau có thể không cùng không gian biểu diễn; không nên trộn vector của hai cấu hình vào cùng một phép tìm kiếm nếu implementation không hỗ trợ và chưa được thiết kế cho việc đó.
+If you change the embedding model or how vectors are produced, rebuild the corresponding vector index. Vectors generated by different embedding models may not occupy the same representation space; do not mix vectors from two configurations into one search unless your implementation supports and was designed for it.
 
-Nếu chỉ thay prompt sinh câu trả lời mà không thay corpus hoặc retrieval, có thể giữ nguyên corpus và question set để đo ảnh hưởng riêng của prompt. Ghi phiên bản prompt để kết quả có thể tái hiện.
+If you only change the answer-generation prompt without changing the corpus or retrieval, keep the corpus and question set unchanged to isolate the prompt's impact. Record the prompt version so results remain reproducible.
 
-## 11. Các lỗi thường gặp khi chuẩn bị corpus
+## 11. Common Mistakes When Preparing a Corpus
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Câu trả lời chuẩn không khớp tài liệu | Đáp án được viết theo suy đoán hoặc tài liệu đã đổi | Đối chiếu từng đáp án với câu/mục nguồn |
-| Hai tài liệu nói khác nhau | Có bản cũ và bản mới nhưng không có phiên bản hoặc ngày hiệu lực | Gắn version, effectiveDate và thiết kế ca kiểm thử xung đột riêng |
-| Retrieval tìm đúng chủ đề nhưng thiếu con số | Chunking tách số liệu khỏi câu chứa ý nghĩa hoặc đơn vị | Giữ câu và mốc điều kiện trong cùng chunk; kiểm tra chunk thực tế |
-| Citation không xác định được file | Thiếu docId hoặc source trong metadata | Bổ sung metadata ở bước tạo Document và kiểm tra sau retrieval |
-| Q12 vẫn được trả lời chắc chắn | Prompt chưa hướng dẫn từ chối hoặc model suy đoán từ kiến thức nền | Kiểm tra context, prompt và quy tắc abstention |
-| Kết quả thay đổi giữa các lần chạy | Corpus, model, prompt hoặc cấu hình retrieval thay đổi | Ghi phiên bản và cấu hình cho từng lần chạy |
-| Vector store có bản ghi trùng | Chạy ingestion lặp lại mà không xóa hoặc upsert theo định danh | Dùng định danh ổn định, quy trình xóa/upsert và index riêng cho mỗi phiên bản |
-| Dấu tiếng Việt hiển thị sai | Đọc file sai encoding hoặc parser chuẩn hóa không đúng | Lưu UTF-8 và kiểm tra văn bản sau trích xuất |
+| Reference answer does not match documents | Answer was written by guessing or documents changed | Cross-check every answer against source sentences/sections |
+| Two documents state conflicting facts | Old and new versions coexist without version or effectiveDate | Attach version, effectiveDate, and design a dedicated conflict test case |
+| Retrieval finds the right topic but misses numbers | Chunking split numbers away from the sentence carrying meaning or units | Keep sentences and condition baselines in the same chunk; inspect actual chunks |
+| Citations cannot identify the file | Missing docId or source in metadata | Add metadata at Document creation and verify after retrieval |
+| Q12 is still answered confidently | Prompt does not instruct abstention or model guesses from pretraining knowledge | Inspect context, prompt, and abstention rules |
+| Results fluctuate between runs | Corpus, model, prompt, or retrieval settings changed | Record versions and settings for every run |
+| Vector store has duplicate records | Ingestion re-ran without deleting or upserting by ID | Use stable IDs, delete/upsert workflows, and separate indexes per version |
+| Vietnamese diacritics render improperly | File read with wrong encoding or faulty parser normalization | Save as UTF-8 and inspect extracted text |
 
-Một mẹo hữu ích là đọc trực tiếp ba lớp dữ liệu trong môi trường phát triển: file nguồn, Document/chunk sau bước chuẩn bị, và kết quả retrieval. Nếu lớp thứ hai đã sai, chưa cần điều chỉnh prompt hoặc model sinh.
+A useful habit is inspecting three data layers directly in development: source files, Documents/chunks after preparation, and retrieval results. If the second layer is already broken, there is no point tuning prompts or generation models yet.
 
-## 12. Bài thực hành hoàn thành
+## 12. Hands-On Exercise
 
-Thực hiện lần lượt các bước sau để tạo bộ kiểm thử đầu tiên:
+Follow these steps in order to create the first test suite:
 
-1. Tạo thư mục rag-lab/corpus-v1 và lưu bốn tài liệu D01–D04 bằng UTF-8.
-2. Đọc từng file, kiểm tra dấu tiếng Việt, tiêu đề, số liệu và mốc thời gian.
-3. Tạo Document cùng metadata docId, title, source, version và section.
-4. Nạp corpus vào vector store thử nghiệm; bảo đảm mỗi tài liệu chỉ được nạp một lần.
-5. Tạo questions-v1.jsonl với Q01–Q12, đáp án kỳ vọng và evidenceDocIds.
-6. Chạy retrieval cho Q01, Q03, Q10 và Q12; ghi lại Document trả về.
-7. Kiểm tra Q10 có bằng chứng từ cả D02 và D03.
-8. Gọi ChatClient với context đã truy xuất; kiểm tra câu trả lời và citation.
-9. Xác nhận Q12 được trả lời theo hướng chưa đủ dữ liệu.
-10. Lưu lại phiên bản corpus, câu hỏi, embedding model, chat model và cấu hình retrieval.
+1. Create directory rag-lab/corpus-v1 and save the four documents D01–D04 in UTF-8.
+2. Read each file and verify Vietnamese diacritics, headings, numbers, and time baselines.
+3. Create Documents with metadata docId, title, source, version, and section.
+4. Ingest the corpus into a test vector store; ensure each document is ingested only once.
+5. Create questions-v1.jsonl with Q01–Q12, expected answers, and evidenceDocIds.
+6. Run retrieval for Q01, Q03, Q10, and Q12; record the returned Documents.
+7. Verify Q10 retrieves evidence from both D02 and D03.
+8. Call ChatClient with the retrieved context; inspect the answer and citations.
+9. Confirm Q12 is answered indicating insufficient data.
+10. Save the corpus version, question set, embedding model, chat model, and retrieval configuration.
 
-Có thể xem bài thực hành đạt khi người học mở được từng tài liệu nguồn, giải thích được đáp án chuẩn dựa trên câu/mục cụ thể, xác định được tài liệu cần xuất hiện cho từng câu hỏi, phát hiện được trường hợp thiếu bằng chứng và tái hiện được kết quả retrieval từ cùng cấu hình.
+The exercise is complete when learners can open each source document, explain the reference answer from specific sentences/sections, identify which documents must appear for each question, detect missing-evidence cases, and reproduce retrieval results from the same configuration.
 
-## 13. Checklist trước khi chuyển sang bước xây dựng pipeline
+## 13. Checklist Before Moving to Pipeline Construction
 
-- [ ] Corpus có phạm vi nghiệp vụ rõ và dùng dữ liệu giả lập an toàn.
-- [ ] Mỗi tài liệu có docId, tiêu đề, nguồn và phiên bản ổn định.
-- [ ] Các con số, đơn vị và mốc thời gian được diễn đạt rõ ràng.
-- [ ] Metadata cần thiết được giữ lại khi tạo Document và chunk.
-- [ ] Bộ câu hỏi có đáp án được đối chiếu trực tiếp với tài liệu.
-- [ ] Mỗi câu hỏi trả lời được có mã tài liệu và bằng chứng tương ứng.
-- [ ] Có câu hỏi trực tiếp, diễn đạt lại, cần nhiều nguồn và câu hỏi ngoài phạm vi.
-- [ ] Q10 kiểm tra việc kết hợp hai nguồn; Q12 kiểm tra khả năng abstain.
-- [ ] Có thể kiểm tra riêng kết quả retrieval trước khi gọi LLM.
-- [ ] Corpus, question set và cấu hình thử nghiệm có phiên bản.
-- [ ] Có quy trình cập nhật hoặc tạo lại vector index khi dữ liệu thay đổi.
+- [ ] Corpus has a clear domain scope and uses safe mock data.
+- [ ] Each document has a stable docId, title, source, and version.
+- [ ] Numbers, units, and time baselines are stated explicitly.
+- [ ] Required metadata is preserved when creating Documents and chunks.
+- [ ] The question set with reference answers is cross-checked directly against the documents.
+- [ ] Each answerable question has corresponding document IDs and evidence passages.
+- [ ] Includes direct, paraphrased, multi-source, and out-of-scope questions.
+- [ ] Q10 tests combining two sources; Q12 tests abstention capability.
+- [ ] Retrieval results can be inspected independently before calling the LLM.
+- [ ] Corpus, question set, and test configuration are versioned.
+- [ ] A process exists to update or rebuild the vector index when data changes.
 
-Bộ tài liệu và câu hỏi kiểm chứng là nền móng cho các bước tiếp theo của ứng dụng SPRING_AI_RAG. Khi đã biết câu trả lời cần dựa trên bằng chứng nào, người học có thể đánh giá từng thay đổi trong Spring AI một cách có căn cứ: parser có giữ nội dung không, chunking có làm mất ý không, embedding và vector store có tìm đúng nguồn không, và LLM có trả lời đúng theo context cùng citation hay không.
+The document set and verification questions form the foundation for the next steps in a SPRING_AI_RAG application. Once you know which evidence answers must rely on, learners can evaluate every change in Spring AI on solid grounds: whether the parser preserves content, whether chunking loses meaning, whether embeddings and the vector store locate the right sources, and whether the LLM answers accurately with context and citations.
 

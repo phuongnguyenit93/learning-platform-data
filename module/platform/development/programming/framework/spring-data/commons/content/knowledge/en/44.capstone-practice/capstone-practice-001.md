@@ -1,145 +1,145 @@
-# Thiết kế mô hình khách hàng–sản phẩm–đơn hàng và hợp đồng repository
+# Designing the Customer–Product–Order Model and Repository Contracts
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objectives
 
-Trong chương **Thực hành tổng hợp** của **SPRING_DATA_COMMONS**, bài này thiết kế một hệ thống đặt hàng nhỏ để kết nối mô hình domain với hợp đồng repository.
+In the **Capstone Practice** chapter of **SPRING_DATA_COMMONS**, this lesson designs a small ordering system to connect the domain model with repository contracts.
 
-Trọng tâm là quyết định:
+The focus is on deciding:
 
-- Đối tượng nào là aggregate root và có repository riêng.
-- Dữ liệu nào là tham chiếu, dữ liệu nào là snapshot.
-- Những invariant nào phải được giữ trong một đơn hàng.
-- Mỗi use case cần kiểu kết quả và thao tác repository nào.
-- Phần nào thuộc abstraction Commons, phần nào phải do module store thực hiện.
+- Which objects are aggregate roots and have their own repositories.
+- Which data is a reference and which data is a snapshot.
+- Which invariants must be maintained within an order.
+- Which result types and repository operations each use case requires.
+- Which parts belong to the Commons abstraction and which must be handled by the store module.
 
-Bài thực hành không yêu cầu dùng mọi API Spring Data. Một thiết kế tốt chọn những abstraction phù hợp và giải thích được khả năng của store đã chọn.
+This practice does not require using every Spring Data API. A good design chooses the appropriate abstractions and can explain the capabilities of the selected store.
 
-Kết quả cần đạt là một mô hình có quy tắc rõ cùng các interface đủ cụ thể để triển khai và kiểm thử, không chỉ ba class có getter/setter và ba repository CRUD toàn quyền.
+The target outcome is a model with clear rules and interfaces specific enough to implement and test, rather than just three classes with getters/setters and three unrestricted CRUD repositories.
 
-## 2. Phạm vi nghiệp vụ và các quyết định ban đầu
+## 2. Business Scope and Initial Decisions
 
-Hệ thống cần hỗ trợ:
+The system needs to support:
 
-1. Đăng ký và tra cứu khách hàng.
-2. Tạo, đổi thông tin và ngừng bán sản phẩm.
-3. Tạo đơn nháp cho một khách hàng đang hoạt động.
-4. Thêm sản phẩm vào đơn theo giá được chụp tại thời điểm thêm dòng.
-5. Xác nhận một đơn hợp lệ.
-6. Hủy đơn theo quy tắc trạng thái.
-7. Xem chi tiết và danh sách đơn của khách hàng.
+1. Registering and looking up customers.
+2. Creating, updating, and discontinuing products.
+3. Creating a draft order for an active customer.
+4. Adding products to an order at the price captured when the line is added.
+5. Confirming a valid order.
+6. Cancelling an order according to status transition rules.
+7. Viewing order details and a customer's order list.
 
-Các quy tắc được chọn cho bài:
+The rules chosen for this exercise:
 
-| Quy tắc | Quyết định |
+| Rule | Decision |
 | --- | --- |
-| Email khách hàng | Có emailKey chuẩn hóa theo chính sách ứng dụng và không trùng |
-| SKU sản phẩm | Có skuKey ổn định và không trùng |
-| Tiền tệ | Mỗi đơn dùng một loại tiền tệ |
-| Giá bán lịch sử | Giữ snapshot tại dòng đơn, không đọc lại giá hiện tại để tính đơn cũ |
-| Sản phẩm xuất hiện nhiều lần | Từ chối dòng trùng productId; sửa số lượng bằng thao tác riêng nếu bổ sung |
-| Số lượng | Từ 1 đến 1000 mỗi dòng trong bài |
-| Đơn rỗng | Được tồn tại ở trạng thái nháp, không được xác nhận |
-| Sửa dòng | Chỉ được thực hiện khi đơn còn nháp |
-| Tồn kho và thanh toán | Chưa thuộc phạm vi bài |
-| Xóa dữ liệu lịch sử | Không xóa đơn chỉ vì khách hàng hoặc sản phẩm ngừng hoạt động |
+| Customer email | Has a normalized `emailKey` according to application policy and must be unique |
+| Product SKU | Has a stable, unique `skuKey` |
+| Currency | Each order uses a single currency |
+| Historical selling price | Keep a snapshot on the order line; do not re-read the current price to recalculate past orders |
+| Multiple occurrences of a product | Reject lines with duplicate `productId`; adjust quantity via a separate operation if adding more |
+| Quantity | From 1 to 1000 per line in this exercise |
+| Empty order | Allowed to exist in draft status, not allowed to be confirmed |
+| Editing lines | Allowed only while the order is still in draft |
+| Inventory and payment | Out of scope for this exercise |
+| Deleting historical data | Do not delete orders simply because a customer or product becomes inactive |
 
-Giới hạn 1000 và chính sách snapshot là quyết định của bài, không phải mặc định của Spring Data.
+The limit of 1000 and the snapshot policy are design decisions of this exercise, not Spring Data defaults.
 
-EmailKey cần có quy tắc chuẩn hóa được mô tả rõ. Không coi việc viết thường toàn bộ email là quy luật kỹ thuật bắt buộc của mọi hệ thống; đó phải là chính sách nghiệp vụ được chọn.
+`EmailKey` must have a clearly documented normalization rule. Do not treat lowercasing the entire email as a mandatory technical rule for every system; it must be a consciously chosen business policy.
 
-## 3. Chia thành ba aggregate root
+## 3. Splitting into Three Aggregate Roots
 
 ~~~mermaid
 flowchart LR
     C[Customer: aggregate root]
     P[Product: aggregate root]
     O[PurchaseOrder: aggregate root]
-    L[OrderLine: thành phần thuộc đơn]
+    L[OrderLine: order component]
 
-    O -->|customerId và snapshot tên| C
-    O -->|sở hữu vòng đời| L
-    L -->|productId và snapshot sản phẩm/giá| P
+    O -->|customerId and name snapshot| C
+    O -->|owns lifecycle| L
+    L -->|productId and product/price snapshot| P
 ~~~
 
-Các mũi tên tham chiếu không yêu cầu một kiểu annotation quan hệ cụ thể. Đây là mô hình nghiệp vụ trước khi chọn mapping.
+The reference arrows do not mandate a specific relationship annotation type. This is the business model before choosing a persistence mapping.
 
 ### Customer
 
-Customer quản lý danh tính và trạng thái khách hàng. Việc đổi tên khách hàng không tự viết lại snapshot tên trên mọi đơn cũ.
+`Customer` manages customer identity and status. Renaming a customer does not automatically rewrite the name snapshot on all past orders.
 
 ### Product
 
-Product quản lý SKU, tên, giá hiện tại và khả năng bán. Đổi giá sản phẩm không tự thay đổi dòng đơn đã được tạo.
+`Product` manages SKU, name, current price, and sellability. Changing a product's price does not automatically alter previously created order lines.
 
 ### PurchaseOrder
 
-PurchaseOrder quản lý toàn bộ vòng đời đơn cùng các dòng. Những invariant như không trùng sản phẩm, cùng tiền tệ và không xác nhận đơn rỗng được kiểm soát tại root.
+`PurchaseOrder` manages the entire order lifecycle along with its lines. Invariants such as no duplicate products, single currency, and no confirming empty orders are enforced at the root.
 
 ### OrderLine
 
-OrderLine thuộc PurchaseOrder, không được cập nhật độc lập để bỏ qua invariant của đơn.
+`OrderLine` belongs to `PurchaseOrder` and must not be updated independently to bypass order invariants.
 
-Trong phạm vi bài, không có OrderLineRepository công khai. Có bảng hoặc collection con ở mức lưu trữ không tự làm đối tượng đó trở thành aggregate root.
+Within the scope of this exercise, there is no public `OrderLineRepository`. Having a child table or sub-collection at the storage level does not automatically make that object an aggregate root.
 
-## 4. Xác định dữ liệu của từng mô hình
+## 4. Defining the Data of Each Model
 
 ### Customer
 
-| Property | Kiểu gợi ý | Ý nghĩa |
+| Property | Suggested Type | Meaning |
 | --- | --- | --- |
-| id | UUID | Identifier kỹ thuật |
-| displayName | String | Tên hiện tại |
-| email | String | Biểu diễn email được lưu theo chính sách |
-| emailKey | String | Khóa chuẩn hóa phục vụ tra cứu và duy nhất |
-| active | boolean | Có được tạo đơn mới không |
-| version | Long | Metadata optimistic locking nếu module hỗ trợ |
-| createdAt, lastModifiedAt | Instant | Metadata auditing theo cấu hình |
+| id | UUID | Technical identifier |
+| displayName | String | Current name |
+| email | String | Email representation stored according to policy |
+| emailKey | String | Normalized key for lookup and uniqueness |
+| active | boolean | Whether new orders can be created |
+| version | Long | Optimistic locking metadata if supported by the module |
+| createdAt, lastModifiedAt | Instant | Auditing metadata as configured |
 
 ### Product
 
-| Property | Kiểu gợi ý | Ý nghĩa |
+| Property | Suggested Type | Meaning |
 | --- | --- | --- |
-| id | UUID | Identifier kỹ thuật |
-| skuKey | String | Khóa SKU chuẩn hóa, không trùng |
-| name | String | Tên hiện tại |
-| price | Money | Giá hiện tại |
-| active | boolean | Có được thêm vào dòng đơn mới không |
-| version | Long | Metadata cạnh tranh nếu được hỗ trợ |
-| createdAt, lastModifiedAt | Instant | Metadata auditing |
+| id | UUID | Technical identifier |
+| skuKey | String | Normalized, unique SKU key |
+| name | String | Current name |
+| price | Money | Current price |
+| active | boolean | Whether it can be added to new order lines |
+| version | Long | Concurrency metadata if supported |
+| createdAt, lastModifiedAt | Instant | Auditing metadata |
 
 ### PurchaseOrder
 
-| Property | Kiểu gợi ý | Ý nghĩa |
+| Property | Suggested Type | Meaning |
 | --- | --- | --- |
-| id | UUID | Identifier đơn |
-| customerId | UUID | Tham chiếu đến Customer |
-| customerNameSnapshot | String | Tên tại thời điểm tạo đơn |
-| currency | String | Tiền tệ của đơn |
-| status | OrderStatus | Trạng thái |
-| lines | List<OrderLine> | Dữ liệu thuộc aggregate |
-| confirmedAt | Instant | Thời điểm nghiệp vụ xác nhận |
-| version | Long | Phiên bản cập nhật |
-| createdAt, lastModifiedAt | Instant | Metadata auditing |
+| id | UUID | Order identifier |
+| customerId | UUID | Reference to Customer |
+| customerNameSnapshot | String | Name at the time of order creation |
+| currency | String | Order currency |
+| status | OrderStatus | Status |
+| lines | List<OrderLine> | Data belonging to the aggregate |
+| confirmedAt | Instant | Business confirmation timestamp |
+| version | Long | Update version |
+| createdAt, lastModifiedAt | Instant | Auditing metadata |
 
 ### OrderLine
 
-| Property | Kiểu gợi ý | Ý nghĩa |
+| Property | Suggested Type | Meaning |
 | --- | --- | --- |
-| productId | UUID | Tham chiếu sản phẩm |
-| skuSnapshot | String | SKU tại thời điểm tạo dòng |
-| productNameSnapshot | String | Tên tại thời điểm tạo dòng |
-| unitPrice | Money | Giá được chốt cho dòng |
-| quantity | int | Số lượng |
+| productId | UUID | Product reference |
+| skuSnapshot | String | SKU at the time the line was created |
+| productNameSnapshot | String | Name at the time the line was created |
+| unitPrice | Money | Locked-in price for the line |
+| quantity | int | Quantity |
 
-UUID là lựa chọn của bài. Module store có thể lưu UUID theo những biểu diễn khác nhau; cần mapping và conversion phù hợp. Không yêu cầu store nào cũng tự sinh UUID theo cùng cơ chế.
+`UUID` is the choice for this exercise. Store modules may store UUIDs in different representations; appropriate mapping and conversion are needed. Do not expect every store to auto-generate UUIDs using the same mechanism.
 
-## 5. Phân biệt identifier với khóa nghiệp vụ
+## 5. Distinguishing Identifiers from Business Keys
 
-Customer.id và Product.id được dùng làm tham chiếu giữa các aggregate. EmailKey và skuKey phục vụ các quy tắc tra cứu/duy nhất.
+`Customer.id` and `Product.id` are used as references between aggregates. `EmailKey` and `skuKey` serve lookup and uniqueness rules.
 
-Không dùng tên khách hàng hoặc tên sản phẩm làm identifier vì chúng có thể thay đổi và không duy nhất.
+Do not use customer name or product name as identifiers because they can change and are not unique.
 
-Một kiểm tra như:
+A check like:
 
 ~~~java
 if (customers.existsByEmailKey(emailKey)) {
@@ -147,21 +147,21 @@ if (customers.existsByEmailKey(emailKey)) {
 }
 ~~~
 
-có thể giúp đưa ra phản hồi sớm, nhưng chưa bảo vệ được hai request đồng thời cùng đăng ký một email.
+can help provide early feedback, but it cannot protect against two concurrent requests registering the same email simultaneously.
 
-Cần cơ chế bảo đảm duy nhất phù hợp ở store, chẳng hạn constraint, unique index hoặc thao tác có điều kiện được hỗ trợ. Sau đó ứng dụng chuyển xung đột thực tế thành kết quả nghiệp vụ thích hợp.
+An appropriate uniqueness mechanism is required at the store level, such as a constraint, unique index, or supported conditional operation. The application then translates actual conflicts into appropriate business outcomes.
 
-Tương tự, version cần được mapping và tham gia đúng đường cập nhật. Một field tên version không tự kích hoạt optimistic locking.
+Similarly, `version` must be mapped and participate in the proper update path. Simply having a field named `version` does not automatically enable optimistic locking.
 
-### ID được cấp trước và nhận diện đối tượng mới
+### Pre-assigned IDs and New Entity Detection
 
-Nếu ứng dụng cấp UUID trước khi save, ID khác null không tự chứng minh đối tượng đã tồn tại. Cần hiểu cơ chế isNew của module, ảnh hưởng của version và tùy chọn Persistable nếu chọn dùng.
+If the application assigns a UUID before saving, a non-null ID alone does not prove the entity already exists. You must understand the module's `isNew` mechanism, the effect of `version`, and the `Persistable` option if you choose to use it.
 
-Không sửa thiết kế bằng cách tùy tiện bỏ ID hoặc version chỉ để ép một nhánh insert/update.
+Do not alter the design by arbitrarily omitting the ID or version just to force an insert or update branch.
 
-## 6. Value object Money và quy tắc số lượng
+## 6. The Money Value Object and Quantity Rules
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -177,11 +177,11 @@ public record Money(BigDecimal amount, String currency) {
 
         currency = currency.strip().toUpperCase(Locale.ROOT);
         if (!currency.matches("[A-Z]{3}")) {
-            throw new IllegalArgumentException("Mã tiền tệ không hợp lệ");
+            throw new IllegalArgumentException("Invalid currency code");
         }
 
         if (amount.signum() < 0) {
-            throw new IllegalArgumentException("Số tiền không được âm");
+            throw new IllegalArgumentException("Amount must not be negative");
         }
 
         amount = amount.setScale(2, RoundingMode.UNNECESSARY);
@@ -189,14 +189,14 @@ public record Money(BigDecimal amount, String currency) {
 
     public Money plus(Money other) {
         if (!currency.equals(other.currency)) {
-            throw new IllegalArgumentException("Khác tiền tệ");
+            throw new IllegalArgumentException("Currency mismatch");
         }
         return new Money(amount.add(other.amount), currency);
     }
 
     public Money times(int quantity) {
         if (quantity < 1 || quantity > 1000) {
-            throw new IllegalArgumentException("Số lượng ngoài phạm vi");
+            throw new IllegalArgumentException("Quantity out of range");
         }
         return new Money(
                 amount.multiply(BigDecimal.valueOf(quantity)),
@@ -205,9 +205,9 @@ public record Money(BigDecimal amount, String currency) {
 }
 ~~~
 
-Bài dùng quy ước hai chữ số thập phân cho dữ liệu thực hành. Regex chỉ kiểm tra hình dạng mã, không phải danh mục tiền tệ được phép của sản phẩm. Nếu ứng dụng hỗ trợ nhiều loại tiền tệ, cần chính sách đơn vị nhỏ nhất và tập mã hợp lệ cụ thể.
+This exercise uses the convention of two decimal places for practice data. The regex only validates the code format, not the product's list of allowed currencies. If the application supports multiple currencies, a specific minor-unit policy and valid code set are needed.
 
-Không tạo BigDecimal từ double cho các giá trị cần biểu diễn thập phân chính xác trong fixture.
+Do not construct `BigDecimal` from `double` for values requiring exact decimal representation in fixtures.
 
 OrderLine:
 
@@ -227,13 +227,13 @@ public record OrderLine(
         Objects.requireNonNull(unitPrice, "unitPrice");
 
         if (skuSnapshot == null || skuSnapshot.isBlank()) {
-            throw new IllegalArgumentException("Thiếu SKU snapshot");
+            throw new IllegalArgumentException("Missing SKU snapshot");
         }
         if (productNameSnapshot == null || productNameSnapshot.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tên snapshot");
+            throw new IllegalArgumentException("Missing product name snapshot");
         }
         if (quantity < 1 || quantity > 1000) {
-            throw new IllegalArgumentException("Số lượng ngoài phạm vi");
+            throw new IllegalArgumentException("Quantity out of range");
         }
     }
 
@@ -243,11 +243,11 @@ public record OrderLine(
 }
 ~~~
 
-Record ở đây mô tả value object. Khả năng mapping record hoặc embedded value cần được kiểm tra trong module đã chọn, không suy ra chỉ từ việc Java biên dịch được.
+A Java `record` here models a value object. Support for mapping records or embedded values must be verified in the chosen module, not inferred solely from Java compilation success.
 
-## 7. Đặt invariant tại PurchaseOrder
+## 7. Placing Invariants on PurchaseOrder
 
-Trạng thái:
+Statuses:
 
 ~~~java
 public enum OrderStatus {
@@ -257,25 +257,25 @@ public enum OrderStatus {
 }
 ~~~
 
-Chuyển trạng thái của bài:
+State transitions for this exercise:
 
 ~~~text
 DRAFT → CONFIRMED
 DRAFT → CANCELLED
 CONFIRMED → CANCELLED
-CANCELLED không quay lại trạng thái khác.
+CANCELLED cannot transition back to another status.
 ~~~
 
-Không mô hình hóa hoàn tiền hoặc hoàn kho trong bài này vì chưa có nghiệp vụ thanh toán/tồn kho.
+Refunds or inventory restoration are not modeled in this exercise because payment/inventory workflows are not yet included.
 
-Phần logic root có thể được phác thảo:
+The root logic can be sketched as follows:
 
 ~~~java
 public void addLine(OrderLine line) {
     requireDraft();
 
     if (!currency.equals(line.unitPrice().currency())) {
-        throw new IllegalArgumentException("Dòng đơn khác tiền tệ");
+        throw new IllegalArgumentException("Order line currency mismatch");
     }
 
     boolean duplicated = lines.stream()
@@ -284,7 +284,7 @@ public void addLine(OrderLine line) {
 
     if (duplicated) {
         throw new IllegalStateException(
-                "Sản phẩm đã có trong đơn");
+                "Product is already in the order");
     }
 
     lines.add(line);
@@ -305,7 +305,7 @@ public void confirm(Instant confirmedAt) {
 
     if (lines.isEmpty()) {
         throw new IllegalStateException(
-                "Không thể xác nhận đơn rỗng");
+                "Cannot confirm an empty order");
     }
 
     this.confirmedAt = Objects.requireNonNull(confirmedAt);
@@ -315,50 +315,50 @@ public void confirm(Instant confirmedAt) {
 private void requireDraft() {
     if (status != OrderStatus.DRAFT) {
         throw new IllegalStateException(
-                "Chỉ được sửa đơn nháp");
+                "Only draft orders can be modified");
     }
 }
 ~~~
 
-Đây là các phương thức thuộc một PurchaseOrder đã có các field trong bảng thiết kế; không phải toàn bộ class cùng mapping persistence.
+These are methods belonging to a `PurchaseOrder` that already has the fields from the design table; this is not the complete class with persistence mapping.
 
-Root không trả ra một List mutable để caller gọi add/remove trực tiếp. Có thể trả snapshot bất biến hoặc một view phù hợp để việc sửa phải đi qua phương thức giữ invariant.
+The root does not expose a mutable `List` for callers to invoke `add`/`remove` directly. It can return an immutable snapshot or an appropriate view so that modifications must go through invariant-preserving methods.
 
-confirmedAt là thời điểm nghiệp vụ do use case cung cấp, có thể lấy từ Clock được inject. createdAt/lastModifiedAt là metadata auditing. Không để cả domain và auditing cùng ghi một field thời gian mà không có quy tắc rõ.
+`confirmedAt` is the business timestamp supplied by the use case, which can be obtained from an injected `Clock`. `createdAt`/`lastModifiedAt` are auditing metadata. Do not let both the domain and auditing write to the same time field without a clear rule.
 
-## 8. Snapshot giúp giữ lịch sử đúng nghĩa
+## 8. Snapshots Preserve True History
 
-Giả sử:
+Suppose:
 
 ~~~text
 P1: name = Keyboard, price = 100.00 USD.
 P2: name = Mouse, price = 50.00 USD.
 
-Đơn O1:
+Order O1:
 P1 × 2 → 200.00 USD.
 P2 × 1 → 50.00 USD.
-Tổng = 250.00 USD.
+Total = 250.00 USD.
 ~~~
 
-Sau đó P1 đổi tên hoặc đổi giá thành 160.00 USD. O1 vẫn giữ giá dòng 100.00 USD.
+Later, P1 changes its name or changes its price to 160.00 USD. O1 still keeps the line price of 100.00 USD.
 
-Không tính lại O1 bằng cách đọc Product.price hiện tại.
+Do not recalculate O1 by reading the current `Product.price`.
 
-Tương tự, khi khách hàng đổi tên, customerNameSnapshot không tự thay đổi. Thông tin hiện tại và thông tin lịch sử là hai nhu cầu đọc khác nhau.
+Similarly, when a customer changes their name, `customerNameSnapshot` does not automatically change. Current information and historical information are two distinct read needs.
 
-### Thời điểm chốt giá
+### When the Price Is Locked In
 
-Bài chọn chốt giá lúc thêm dòng. Xác nhận đơn giữ nguyên snapshot đó.
+This exercise chooses to lock in the price when adding a line. Confirming the order preserves that snapshot.
 
-Nếu sản phẩm thực tế cần kiểm tra lại giá lúc xác nhận, phải có quy tắc reprice rõ ràng. Không thay đổi giá âm thầm bằng một callback persistence.
+If a real-world product requires re-checking the price at confirmation time, there must be an explicit repricing rule. Do not silently change prices using a persistence callback.
 
-Sản phẩm phải active khi thêm dòng mới theo quy tắc bài. Một sản phẩm ngừng bán sau đó không tự xóa dòng lịch sử.
+A product must be active when added to a new line according to the exercise rules. Discontinuing a product later does not automatically delete historical lines.
 
-## 9. Hợp đồng repository bắt đầu từ use case
+## 9. Repository Contracts Start from Use Cases
 
-Không cần expose mọi method của một interface CRUD nếu ứng dụng không cho phép mọi thao tác đó.
+You do not need to expose every method of a CRUD interface if the application does not permit all those operations.
 
-Có thể kế thừa Repository và khai báo những thao tác cần dùng. Ví dụ:
+You can extend `Repository` and declare only the operations needed. For example:
 
 ~~~java
 import java.util.Optional;
@@ -404,15 +404,15 @@ public interface ProductRepository
 }
 ~~~
 
-Đây là hợp đồng minh họa cho module hỗ trợ các dạng CRUD và derived query tương ứng. ContainingIgnoreCase, slicing và kiểu kết quả cần được xác minh trên store thật.
+These are illustrative contracts for modules that support the corresponding CRUD forms and derived queries. `ContainingIgnoreCase`, slicing, and result types must be verified against the real store.
 
-Nếu module không hỗ trợ một truy vấn theo tên, có thể giữ ý định nghiệp vụ thông qua fragment triển khai tường minh thay vì giả định tính di động tuyệt đối.
+If a module does not support a derived query by method name, you can preserve the business intent via an explicit implementation fragment rather than assuming absolute portability.
 
-Không expose delete chỉ vì có sẵn. Trong phạm vi bài, ngừng hoạt động là thay đổi trạng thái; lịch sử đơn vẫn cần được giữ.
+Do not expose `delete` just because it is available. Within the scope of this exercise, deactivation is a status change; order history must still be preserved.
 
-## 10. Hợp đồng đọc và ghi của đơn hàng
+## 10. Read and Write Contracts for Orders
 
-Một projection phục vụ danh sách:
+A projection for list views:
 
 ~~~java
 import java.time.Instant;
@@ -454,37 +454,37 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Các property trong method và projection phải tồn tại theo mô hình domain/mapping. Tên cột hoặc field vật lý có thể khác.
+Properties referenced in methods and projections must exist according to the domain/mapping model. Physical column or field names may differ.
 
-### Chọn kiểu trả về theo yêu cầu
+### Choosing Return Types Based on Requirements
 
-| Use case | Kiểu hợp đồng |
+| Use case | Contract type |
 | --- | --- |
-| Xem chi tiết một đơn | Optional<PurchaseOrder> |
-| Danh sách cần tổng số | Page<OrderSummary> |
-| Danh sách chỉ cần xem tiếp | Slice<OrderSummary> |
-| Ghi aggregate | Kết quả save để lấy instance/metadata hiệu lực |
-| Duyệt dữ liệu lớn | Hợp đồng window/stream riêng khi có yêu cầu |
+| View details of a single order | `Optional<PurchaseOrder>` |
+| List requiring total count | `Page<OrderSummary>` |
+| List needing only "load more" | `Slice<OrderSummary>` |
+| Writing an aggregate | `save` result to obtain the effective instance/metadata |
+| Iterating large datasets | Dedicated window/stream contract when required |
 
-Không dùng findAll rồi lọc customerId tại Java. Điều kiện thuộc query.
+Do not call `findAll` and filter `customerId` in Java. Filtering conditions belong in the query.
 
-Không giả định projection luôn làm query lấy ít field; cần kiểm tra implementation và dữ liệu thực tế. Tuy vậy, projection thể hiện rõ ý định đọc của use case.
+Do not assume a projection always causes the query to fetch fewer fields; inspect the actual implementation and data. Nevertheless, projections clearly express the read intent of the use case.
 
-### Nếu danh sách cần tổng tiền
+### If the List Requires the Total Amount
 
-Ví dụ OrderSummary chưa có total vì tổng đang được tính từ các dòng trong domain.
+The `OrderSummary` example does not include `total` yet because the total is currently computed from the lines in the domain.
 
-Nếu danh sách cần tổng tiền, phải chọn một thiết kế rõ:
+If the list view needs the total amount, a clear design must be chosen:
 
-- Lưu một trường tổng hợp và cập nhật nó trong cùng invariant của đơn.
-- Hoặc viết query/aggregation phù hợp với store.
-- Hoặc dùng một read model có hợp đồng cập nhật riêng.
+- Store a computed total field and update it within the same order invariants.
+- Or write a store-appropriate query/aggregation.
+- Or use a read model with its own update contract.
 
-Không thêm getTotal() vào projection rồi giả định framework tự dịch mọi vòng lặp Java qua OrderLine thành một phép tính ở store.
+Do not add `getTotal()` to a projection and assume the framework automatically translates any Java loop over `OrderLine` into a store-side calculation.
 
-## 11. Dùng fragment khi tìm kiếm vượt khỏi tên method dễ đọc
+## 11. Using Fragments When Search Exceeds Readable Method Names
 
-Ví dụ cần tìm đơn theo nhiều điều kiện tùy chọn:
+For example, searching orders by multiple optional criteria:
 
 ~~~java
 import java.time.Instant;
@@ -506,176 +506,176 @@ public interface OrderSearch {
 }
 ~~~
 
-Có thể ghép OrderSearch vào repository và triển khai theo module.
+`OrderSearch` can be composed into the repository and implemented per module.
 
-Hợp đồng phải định nghĩa:
+The contract must define:
 
-- Null ở từng điều kiện có nghĩa là không lọc hay là giá trị cần tìm.
-- Khoảng thời gian có bao gồm điểm đầu/cuối không.
-- Sort mặc định.
-- Page size tối đa.
-- Kiểu kết quả và metadata có sẵn.
-- Hành vi khi điều kiện không hợp lệ.
+- Whether `null` for each criterion means "do not filter" or "match null value".
+- Whether time ranges are inclusive of start/end bounds.
+- Default sorting.
+- Maximum page size.
+- Result type and available metadata.
+- Behavior when criteria are invalid.
 
-Fragment không làm truy vấn tự trở nên độc lập với store. Nó giúp tách một hợp đồng rõ khỏi cách triển khai cụ thể.
+A fragment does not make a query automatically store-independent. It helps separate a clear contract from the specific implementation.
 
-Query by Example có thể phù hợp cho một số bộ lọc đơn giản khi module hỗ trợ, nhưng không nên dùng nó thay cho mọi truy vấn khoảng, quan hệ hoặc aggregation.
+Query by Example may fit some simple filters when supported by the module, but it should not replace all range queries, joins/relationships, or aggregations.
 
-## 12. Điều phối use case tạo đơn
+## 12. Orchestrating the Order Creation Use Case
 
-Một luồng hợp lý:
+A reasonable flow:
 
 ~~~text
-1. Kiểm tra command: customerId, currency, danh sách dòng.
-2. Tìm Customer và kiểm tra active.
-3. Thu thập các productId, phát hiện dòng trùng theo chính sách.
-4. Tải các Product cần thiết.
-5. Đối chiếu ID yêu cầu với kết quả thực tế.
-6. Kiểm tra active, tiền tệ và số lượng.
-7. Tạo PurchaseOrder và các OrderLine snapshot.
-8. Lưu root.
-9. Trả kết quả dựa trên instance được save trả về.
+1. Validate command: customerId, currency, line list.
+2. Find Customer and verify active status.
+3. Collect productIds and detect duplicate lines per policy.
+4. Load the required Products.
+5. Reconcile requested IDs with actual results.
+6. Check active status, currency, and quantity.
+7. Create PurchaseOrder and OrderLine snapshots.
+8. Save the root.
+9. Return result based on the instance returned by save.
 ~~~
 
-findAllById không phải cam kết kết quả giữ nguyên thứ tự đầu vào hoặc luôn có đủ mọi ID. Cần lập map theo ID và phát hiện sản phẩm thiếu.
+`findAllById` does not guarantee preserving input order or returning every requested ID. Build a map by ID and detect missing products.
 
-Cũng không mặc định findAllById luôn tạo đúng một query IN. Cách thực thi phụ thuộc module và giới hạn store.
+Nor should you assume `findAllById` always generates a single `IN` query. Execution depends on the module and store limits.
 
-### Ranh giới transaction
+### Transaction Boundaries
 
-Nếu use case cần một transaction, đặt nó ở điểm vào service phù hợp và gọi qua cơ chế transaction đang dùng. Mỗi repository tự có transaction không tự làm cả use case nguyên tử.
+If the use case requires a transaction, place it at the appropriate service entry point and invoke it through the configured transaction mechanism. Each repository having its own transaction does not automatically make the entire use case atomic.
 
-Transaction manager phải quản lý đúng tài nguyên. Nếu các aggregate nằm ở nhiều store, không thể mặc định một annotation tạo ra transaction phân tán.
+The transaction manager must manage the right resources. If aggregates reside across multiple stores, do not assume a single annotation creates a distributed transaction.
 
-Đọc giá sản phẩm trong transaction cũng chưa tự định nghĩa mọi vấn đề cạnh tranh. Bài chọn giữ snapshot giá đã đọc; nếu cần quy tắc mạnh hơn tại thời điểm xác nhận, phải thiết kế isolation, khóa hoặc kiểm tra version phù hợp.
+Reading product prices inside a transaction does not automatically resolve all concurrency issues either. This exercise chooses to snapshot the read price; if stricter rules are needed at confirmation time, design appropriate isolation, locking, or version checks.
 
-### Đơn hàng cập nhật đồng thời
+### Concurrent Order Updates
 
-Hai request cùng sửa đơn có thể làm mất thay đổi nếu không có bảo vệ thích hợp. Khi module hỗ trợ optimistic locking, cần mapping version và kiểm tra xung đột thật.
+Two requests modifying the same order simultaneously can lose updates without proper protection. When the module supports optimistic locking, map `version` and test actual conflicts.
 
-Không tự retry mọi xung đột bằng cách ghi lại command mà chưa xem thao tác có thể lặp và snapshot giá có được phép thay đổi không.
+Do not blindly retry every conflict by replaying the command without checking whether the operation is idempotent and whether price snapshots are permitted to change.
 
-## 13. Mapping theo store nhưng giữ ranh giới nghiệp vụ
+## 13. Store-Specific Mapping While Preserving Business Boundaries
 
-| Khía cạnh | Relational/JPA | Document | Aggregate-oriented relational như JDBC |
+| Aspect | Relational/JPA | Document | Aggregate-oriented relational such as JDBC |
 | --- | --- | --- | --- |
-| Root | Entity được mapping | Document root | Aggregate root được mapping |
-| Dòng đơn | Thành phần/value collection hoặc entity nội bộ theo thiết kế | Có thể nhúng trong document đơn | Thành phần thuộc aggregate, thường có biểu diễn bảng con |
-| Product tham chiếu | ID hoặc quan hệ được chọn rõ | ID/reference phù hợp | Tham chiếu sang aggregate khác |
-| Snapshot giá | Cột hoặc cấu trúc value | Field/document nhúng | Mapping value theo module |
-| Transaction | Theo provider, manager và database | Theo khả năng store/topology | Theo manager và database |
-| Auditing/version | Annotation/cấu hình tương ứng | Annotation/cấu hình tương ứng | Annotation/cấu hình tương ứng |
+| Root | Mapped entity | Root document | Mapped aggregate root |
+| Order lines | Component/value collection or internal entity by design | Can be embedded in the order document | Aggregate component, typically represented as a child table |
+| Product reference | Explicitly chosen ID or relationship | Appropriate ID/reference | Reference to another aggregate |
+| Price snapshot | Column or value structure | Embedded field/document | Module-specific value mapping |
+| Transaction | Per provider, manager, and database | Per store/topology capabilities | Per manager and database |
+| Auditing/version | Corresponding annotation/config | Corresponding annotation/config | Corresponding annotation/config |
 
-Bảng không khẳng định mọi module có cùng khả năng cascade hoặc traversal.
+This table does not claim every module has the same cascade or traversal capabilities.
 
-Không cấu hình xóa Customer/Product chỉ vì xóa một PurchaseOrder. Chúng là aggregate độc lập, còn OrderLine mới thuộc vòng đời đơn trong bài.
+Do not configure deletion of `Customer`/`Product` simply because a `PurchaseOrder` is deleted. They are independent aggregates, whereas `OrderLine` belongs to the order lifecycle in this exercise.
 
-Với document nhúng, cần kiểm tra kích thước và số dòng được phép. Với relational, cần kiểm tra constraint, join và cách tải collection.
+For embedded documents, check document size and allowed line counts. For relational stores, check constraints, joins, and collection loading strategies.
 
-Money, UUID và Instant cần được mapping đúng. Nếu dùng converter, kiểm tra cả giá trị domain và raw representation, nhất là precision tiền và thời gian.
+`Money`, `UUID`, and `Instant` must be mapped properly. If using converters, verify both the domain value and raw representation, especially monetary precision and timestamps.
 
-## 14. Metadata auditing và sự kiện nghiệp vụ
+## 14. Auditing Metadata and Business Events
 
-Auditing có thể điền createdAt, lastModifiedAt và thông tin người thao tác theo khả năng module.
+Auditing can populate `createdAt`, `lastModifiedAt`, and actor information depending on module capabilities.
 
-Nên chọn một nguồn thời gian điều khiển được trong test. Không dựa vào sleep để phân biệt lần tạo và cập nhật.
+Choose a controllable time source in tests. Do not rely on `sleep` to distinguish creation and update times.
 
-Cần phân biệt:
+Distinguish between:
 
 ~~~text
-createdAt: metadata tạo bản ghi/aggregate theo chính sách.
-confirmedAt: thời điểm nghiệp vụ chuyển sang CONFIRMED.
+createdAt: record/aggregate creation metadata per policy.
+confirmedAt: business timestamp when transitioning to CONFIRMED.
 ~~~
 
-Nếu bổ sung sự kiện OrderConfirmed, root đăng ký nó khi chuyển trạng thái đúng. Việc đăng ký/publish sự kiện qua repository không tự đồng nghĩa transaction đã commit hoặc thông điệp đã được giao bền vững ra hệ thống ngoài.
+If adding an `OrderConfirmed` event, the root registers it upon valid state transition. Registering/publishing an event via a repository does not automatically mean the transaction has committed or that a message has been durably delivered to an external system.
 
-Bài thiết kế hợp đồng không yêu cầu triển khai đầy đủ messaging. Chỉ cần nêu rõ nếu có side effect sau xác nhận thì nó thuộc giai đoạn nào và có phụ thuộc commit hay không.
+This contract-design exercise does not require implementing full messaging. Simply state clearly what phase any post-confirmation side effects belong to and whether they depend on commit.
 
-Không đưa validation quan trọng của đơn vào một callback mà các đường ghi khác có thể bỏ qua. Invariant nghiệp vụ cần nằm ở mô hình hoặc use case thích hợp; callback phục vụ vai trò tích hợp được xác định rõ.
+Do not put critical order validation into a callback that other write paths could bypass. Business invariants belong in the model or appropriate use case; callbacks serve clearly defined integration roles.
 
-## 15. Fixture và bằng chứng cần có
+## 15. Fixtures and Required Evidence
 
-Dùng các nhãn C1, P1, P2, O1 để mô tả fixture; khi triển khai cần gán UUID cụ thể.
+Use labels `C1`, `P1`, `P2`, `O1` to describe fixtures; assign concrete UUIDs during implementation.
 
-| Đối tượng | Dữ liệu |
+| Object | Data |
 | --- | --- |
-| C1 | Khách hàng active |
-| C2 | Khách hàng inactive |
+| C1 | Active customer |
+| C2 | Inactive customer |
 | P1 | Active, 100.00 USD |
 | P2 | Active, 50.00 USD |
 | P3 | Inactive |
-| O1 | C1, P1 số lượng 2 và P2 số lượng 1 |
+| O1 | C1, P1 quantity 2 and P2 quantity 1 |
 
-Kỳ vọng O1 có tổng 250.00 USD.
+Expected total for O1 is `250.00 USD`.
 
-Sau khi P1 đổi giá, đọc lại O1 phải giữ giá snapshot. Sau khi C1 đổi tên, snapshot trên O1 giữ nguyên theo chính sách bài.
+After P1 changes its price, re-reading O1 must preserve the snapshot price. After C1 changes their name, the snapshot on O1 remains unchanged per exercise policy.
 
-Các ca kiểm chứng trọng tâm:
+Key verification cases:
 
-| Nhóm | Ca kiểm chứng |
+| Group | Verification case |
 | --- | --- |
-| Domain | Quantity bằng 0 bị từ chối |
-| Domain | Hai dòng cùng productId bị từ chối |
-| Domain | Trộn tiền tệ bị từ chối |
-| Domain | Xác nhận đơn rỗng bị từ chối |
-| Domain | Sửa dòng sau xác nhận bị từ chối |
-| Use case | Khách hàng hoặc sản phẩm không tồn tại được báo rõ |
-| Use case | Khách hàng inactive không tạo đơn mới |
-| Use case | Sản phẩm inactive không thêm dòng mới |
-| Snapshot | Đổi giá/tên hiện tại không viết lại lịch sử |
-| Repository | Derived query trả đúng khách hàng và trạng thái |
-| Repository | Projection và sort hoạt động đúng |
-| Store | Khóa emailKey/skuKey được bảo vệ khi cạnh tranh |
-| Store | Version phát hiện cập nhật stale nếu dùng optimistic locking |
-| Mapping | Money, UUID, Instant và lines đọc/ghi đúng |
+| Domain | Quantity of 0 is rejected |
+| Domain | Two lines with the same `productId` are rejected |
+| Domain | Mixing currencies is rejected |
+| Domain | Confirming an empty order is rejected |
+| Domain | Modifying lines after confirmation is rejected |
+| Use case | Non-existent customer or product is clearly reported |
+| Use case | Inactive customer cannot create a new order |
+| Use case | Inactive product cannot be added as a new line |
+| Snapshot | Changing current price/name does not rewrite history |
+| Repository | Derived query returns the right customer and status |
+| Repository | Projection and sorting work correctly |
+| Store | `emailKey`/`skuKey` keys are protected under concurrency |
+| Store | `version` detects stale updates if optimistic locking is used |
+| Mapping | `Money`, `UUID`, `Instant`, and lines read/write accurately |
 
-Unit test có mock phù hợp để kiểm tra điều phối service. Query derivation, mapping, constraint và optimistic locking cần integration test trên module/store thật.
+Unit tests with mocks are suitable for verifying service orchestration. Query derivation, mapping, constraints, and optimistic locking require integration tests against the real module/store.
 
-## 16. Tiêu chí hoàn thành thiết kế
+## 16. Design Completion Criteria
 
-Một bản thiết kế đạt yêu cầu cần giải thích được:
+An acceptable design must explain:
 
-1. Vì sao Customer, Product và PurchaseOrder có repository riêng.
-2. Vì sao OrderLine không được sửa qua repository công khai riêng.
-3. Những dữ liệu nào được snapshot và lúc nào chốt snapshot.
-4. Invariant nào nằm ở root, invariant nào cần kiểm tra ở use case/store.
-5. Vì sao mỗi method repository có kiểu trả về đã chọn.
-6. Cách bảo đảm duy nhất và xử lý cạnh tranh.
-7. Cách mapping theo store cùng những tính năng không được hỗ trợ.
-8. Cách kiểm thử hợp đồng bằng dữ liệu phân biệt được lỗi.
+1. Why `Customer`, `Product`, and `PurchaseOrder` have separate repositories.
+2. Why `OrderLine` is not modified through its own public repository.
+3. Which data is snapshotted and when the snapshot is captured.
+4. Which invariants live on the root and which must be checked in the use case or store.
+5. Why each repository method has its chosen return type.
+6. How uniqueness and concurrency are handled.
+7. How store-specific mapping works along with unsupported features.
+8. How to test contracts using data that differentiates failure modes.
 
-Không cần ép mọi store có cùng schema hoặc cùng annotation. Điều cần giữ là hợp đồng nghiệp vụ và các giới hạn đã được thừa nhận.
+You do not need to force every store to have the same schema or annotations. What must be preserved are the business contracts and acknowledged limitations.
 
-Một interface có nhiều method không tự chứng minh thiết kế tốt. Method nên tồn tại vì có use case và hành vi được kiểm chứng.
+An interface with many methods does not prove a good design. A method should exist because there is a use case and verified behavior for it.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design Mistakes to Avoid
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Mỗi bảng/document đều có repository công khai | Dễ bỏ qua ranh giới aggregate |
-| OrderLine chỉ giữ productId rồi đọc giá hiện tại | Đơn cũ thay đổi khi sản phẩm đổi giá |
-| Cho caller sửa trực tiếp List lines | Bỏ qua invariant của đơn |
-| Chỉ dùng exists để bảo vệ duy nhất | Có race condition khi ghi đồng thời |
-| Dùng getter total để kỳ vọng query tự tổng hợp | Không có hợp đồng thực thi ở store |
-| Trả toàn bộ entity graph cho màn hình danh sách | Tải dữ liệu ngoài nhu cầu |
-| Dùng Page khi không cần tổng mà không cân nhắc chi phí | Có thể phát sinh công việc count không cần thiết |
-| Dùng Slice nhưng bịa totalElements | Metadata sai hợp đồng |
-| Xóa cascade sang Customer/Product | Làm mất dữ liệu độc lập và lịch sử |
-| Coi UUID có sẵn là chắc chắn entity cũ | Có thể sai nhánh nhận diện đối tượng mới |
-| Annotation transaction bao nhiều store nhưng không kiểm chứng | Kỳ vọng nguyên tử không có bằng chứng |
-| Mock repository rồi kết luận mapping/query đúng | Không thực thi hạ tầng cần kiểm tra |
+| Giving every table/document a public repository | Easy to bypass aggregate boundaries |
+| Keeping only `productId` on `OrderLine` and reading current price | Old orders change when product prices change |
+| Allowing callers to directly mutate `List lines` | Bypasses order invariants |
+| Relying solely on `exists` to guard uniqueness | Causes race conditions on concurrent writes |
+| Using a `total` getter expecting queries to aggregate automatically | No store-side execution contract |
+| Returning the entire entity graph for list screens | Loads unnecessary data |
+| Using `Page` when totals are unneeded without considering cost | May incur unnecessary count work |
+| Using `Slice` but fabricating `totalElements` | Metadata violates the contract |
+| Cascading deletes to `Customer`/`Product` | Loses independent data and history |
+| Treating a pre-populated UUID as proof of an existing entity | Can trigger the wrong new-entity detection branch |
+| Wrapping multiple stores in a transaction annotation without verification | Assumes atomicity without evidence |
+| Mocking repositories and concluding mapping/queries are correct | Fails to exercise the infrastructure under test |
 
-## 18. Bài tập triển khai
+## 18. Implementation Exercise
 
-1. Chọn một store và lập bảng khả năng cần dùng.
-2. Cài đặt Customer, Product, Money, OrderLine và PurchaseOrder theo các invariant.
-3. Viết hợp đồng repository tối thiểu cho các use case đã nêu.
-4. Mapping identifier, value object, audit field và version theo module.
-5. Cài đặt luồng tạo đơn với snapshot giá, kiểm tra sản phẩm thiếu và dòng trùng.
-6. Cài đặt xác nhận đơn và kiểm tra trạng thái.
-7. Viết truy vấn danh sách có filter, sort ổn định và projection phù hợp.
-8. Kiểm chứng bằng fixture có dữ liệu đối chứng và các ca cạnh tranh quan trọng.
+1. Choose a store and list a table of required capabilities.
+2. Implement `Customer`, `Product`, `Money`, `OrderLine`, and `PurchaseOrder` according to the invariants.
+3. Write the minimal repository contracts for the stated use cases.
+4. Map identifiers, value objects, audit fields, and version according to the module.
+5. Implement the order creation flow with price snapshots, missing-product checks, and duplicate-line checks.
+6. Implement order confirmation and status validation.
+7. Write list queries with filtering, stable sorting, and appropriate projections.
+8. Verify with fixtures containing control data and key concurrency cases.
 
-Sản phẩm bàn giao của người học cần có sơ đồ aggregate, quy tắc nghiệp vụ, hợp đồng repository, lựa chọn mapping và bằng chứng kiểm thử tương ứng.
+The learner's deliverable should include an aggregate diagram, business rules, repository contracts, mapping choices, and corresponding test evidence.
 
-Một mô hình hoàn chỉnh phải bảo vệ được ý nghĩa của đơn hàng qua thời gian, đồng thời cho mỗi use case một cách truy cập dữ liệu rõ ràng. Repository là cổng làm việc với aggregate; khả năng thực thi vẫn phải được xác nhận trên store đã chọn.
+A complete model must protect the meaning of an order over time while giving each use case a clear way to access data. Repositories are the gateway to aggregates; execution capability must still be verified on the chosen store.

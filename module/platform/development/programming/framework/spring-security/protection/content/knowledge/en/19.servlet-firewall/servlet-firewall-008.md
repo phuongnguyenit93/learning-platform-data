@@ -1,10 +1,10 @@
-# Header name, header value và ràng buộc ký tự
+# Header Name, Header Value, and Character Constraints
 
-## 1. Vì sao firewall cần kiểm tra tên và giá trị HTTP header?
+## 1. Why does the firewall need to inspect HTTP header names and values?
 
-Trong chương **Firewall trên Servlet** thuộc module **SPRING_SECURITY_HTTP_PROTECTION**, chúng ta tìm hiểu các ranh giới bảo vệ HTTP của Spring Security: `HttpFirewall`, lựa chọn `SecurityFilterChain`, authentication, authorization, CSRF, CORS, security headers, CSP, HSTS và bảo vệ session. Các biện pháp ấy bảo vệ những vấn đề khác nhau nhưng cùng dựa trên một yêu cầu: **request mà ứng dụng xử lý phải được diễn giải đủ nhất quán và đáng tin cậy**.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, we examine Spring Security's HTTP defense boundaries: `HttpFirewall`, `SecurityFilterChain` selection, authentication, authorization, CSRF, CORS, security headers, CSP, HSTS, and session protection. Those mechanisms address different concerns yet share a common requirement: **the request processed by the application must be interpreted consistently and reliably**.
 
-HTTP headers mang nhiều loại dữ liệu:
+HTTP headers carry many kinds of data:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -15,42 +15,42 @@ Authorization: Bearer example-access-token
 X-Request-Id: 7f3a91
 ```
 
-Tên header như `Host`, `Origin`, `Authorization` hoặc `X-Request-Id` có cú pháp riêng; giá trị header có thể chứa dấu cách, dấu phân cách, parameter, token hoặc chuỗi theo định dạng đặc thù. Nếu header name hoặc value chứa **ký tự điều khiển**, **ký tự Unicode chưa được định nghĩa**, hay một dạng nội dung không phù hợp với parser/logging, các tầng HTTP có thể diễn giải khác nhau.
+Header names such as `Host`, `Origin`, `Authorization`, or `X-Request-Id` follow their own syntax; header values may contain spaces, delimiters, parameters, tokens, or format-specific strings. If a header name or value contains **control characters**, **undefined Unicode characters**, or content incompatible with parsers/logging, HTTP layers can interpret them differently.
 
-`StrictHttpFirewall` của Spring Security Servlet cung cấp hai điểm cấu hình quan trọng:
+Spring Security Servlet's `StrictHttpFirewall` provides two important configuration hooks:
 
-- `setAllowedHeaderNames(Predicate<String>)`: xác định những **tên header** được chấp nhận.
-- `setAllowedHeaderValues(Predicate<String>)`: xác định những **giá trị header** được chấp nhận.
+- `setAllowedHeaderNames(Predicate<String>)`: determines which **header names** are accepted.
+- `setAllowedHeaderValues(Predicate<String>)`: determines which **header values** are accepted.
 
-Trong nhiều phiên bản Spring Security hiện đại, mặc định các predicate loại bỏ những ký tự điều khiển và những ký tự Unicode không được định nghĩa; một số phiên bản có ngoại lệ cho **horizontal tab trong header value**. Việc này bổ sung một lớp kiểm tra request sau Servlet HTTP parser, nhưng **không thay thế HTTP parser, validation nghiệp vụ, quản lý trusted proxy hay authorization**.
+In many modern Spring Security releases, the default predicates reject control characters and unassigned Unicode characters; some versions make an exception for **horizontal tab in header values**. This adds a request inspection layer after the Servlet HTTP parser, yet **does not replace the HTTP parser, business validation, trusted proxy management, or authorization**.
 
-Một chi tiết đặc biệt quan trọng: **kiểm tra header name/value trong `StrictHttpFirewall` có thể được thực hiện khi `FirewalledRequest` đọc hoặc duyệt header**, không nhất thiết quét toàn bộ headers ngay trong lời gọi `getFirewalledRequest(...)`. Vì thế, không được kết luận một request đã có tất cả header hợp lệ chỉ vì firewall tạo wrapper thành công.
+One crucial detail: **header name/value checks in `StrictHttpFirewall` may run lazily when `FirewalledRequest` reads or iterates headers**, rather than scanning every header during `getFirewalledRequest(...)`. Therefore, never conclude a request has all valid headers merely because the firewall created the wrapper without throwing.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **HTTP header field name** với **field value** theo HTTP semantics.
-2. Giải thích default predicates của `StrictHttpFirewall` và giới hạn của việc kiểm tra dựa trên Java `String`.
-3. Hiểu khi nào `getHeader`, `getHeaders` và `getHeaderNames` có thể kích hoạt `RequestRejectedException`.
-4. Phân biệt ký tự HTTP name token, khoảng trắng, HTAB, CR, LF, Unicode code points và các ký tự điều khiển.
-5. Cấu hình `setAllowedHeaderNames`/`setAllowedHeaderValues` có chủ đích, giữ những quy tắc an toàn đang có.
-6. Không đánh đồng *ký tự hợp lệ* với *header có giá trị đáng tin*; nhận diện rủi ro từ `Host`, `Origin`, `Forwarded`, `Authorization` và `Cookie`.
-7. Viết unit tests, MockMvc tests và kiểm chứng qua HTTP server/proxy.
-8. Chẩn đoán request bị từ chối ở Servlet container, firewall, CORS, authentication hoặc application validation.
-9. Phân biệt API Servlet với firewall trên Reactive/WebFlux.
+1. Distinguish **HTTP header field names** from **field values** under HTTP semantics.
+2. Explain `StrictHttpFirewall`'s default predicates and the limits of Java `String`-based inspection.
+3. Understand when `getHeader`, `getHeaders`, and `getHeaderNames` can trigger `RequestRejectedException`.
+4. Distinguish HTTP name token characters, spaces, HTAB, CR, LF, Unicode code points, and control characters.
+5. Configure `setAllowedHeaderNames`/`setAllowedHeaderValues` intentionally while preserving existing safety rules.
+6. Avoid equating *valid characters* with a *trustworthy header value*; recognize risks from `Host`, `Origin`, `Forwarded`, `Authorization`, and `Cookie`.
+7. Write unit tests, MockMvc tests, and verifications through an HTTP server/proxy.
+8. Diagnose requests rejected at the Servlet container, firewall, CORS, authentication, or application validation.
+9. Distinguish Servlet APIs from the firewall on Reactive/WebFlux.
 
-## 2. Header field name và field value không có chung ngữ pháp
+## 2. Header field names and field values do not share the same grammar
 
-Một dòng HTTP/1.1 header thông thường có dạng khái niệm:
+An ordinary HTTP/1.1 header line has the conceptual form:
 
 ```text
 field-name ":" OWS field-value OWS
 ```
 
-`OWS` là *optional whitespace* theo HTTP grammar. **Tên** là định danh của header field, còn **giá trị** chứa dữ liệu thuộc cú pháp riêng của field đó.
+`OWS` is *optional whitespace* in HTTP grammar. The **name** identifies the header field, whereas the **value** carries data governed by that field's own syntax.
 
-Ví dụ:
+Examples:
 
 ```http
 Content-Type: application/json; charset=utf-8
@@ -59,17 +59,17 @@ If-None-Match: "abc123"
 X-Request-Id: rq-2026-0042
 ```
 
-### 2.1. Tên header là một token, không phải tùy ý Unicode
+### 2.1. A header name is a token, not arbitrary Unicode
 
-Theo HTTP Semantics (RFC 9110), **field name** tuân theo cú pháp `token`, dùng tập ký tự ASCII được quy định. Những dấu thường có thể xuất hiện gồm:
+Under HTTP Semantics (RFC 9110), **field names** follow `token` syntax using a defined ASCII character set. Typical permitted punctuation includes:
 
 ```text
 ! # $ % & ' * + - . ^ _ ` | ~
 ```
 
-cùng chữ cái `A-Z`, `a-z` và chữ số `0-9`. Trong đoạn minh họa trên, dấu huyền ngược (backtick, U+0060) thuộc tập `tchar`; đây là ký tự của tên HTTP field, không phải dấu phân cách Markdown.
+along with letters `A-Z`, `a-z` and digits `0-9`. In the snippet above, the backtick (U+0060) belongs to `tchar`; it is an HTTP field-name character, not a Markdown delimiter.
 
-Một số tên thông thường:
+Common names:
 
 ```text
 Host
@@ -80,94 +80,94 @@ Sec-Fetch-Site
 X_Custom_Header
 ```
 
-Tên chứa dấu cách, dấu hai chấm thông thường, CR hoặc LF **không thuộc cú pháp field name chuẩn**. Chẳng hạn `X Request Id` không phải một tên HTTP field hợp lệ theo RFC.
+Names containing spaces, literal colons, CR, or LF **do not belong to standard field-name syntax**. For example, `X Request Id` is not a valid HTTP field name per RFC.
 
-Tuy nhiên, **các proxy có thể có chính sách bổ sung**: ví dụ một proxy không forward headers có underscore theo cấu hình nhất định dù underscore là ký tự được phép trong `token`. Vì vậy “đúng ngữ pháp HTTP” và “được mọi hạ tầng chấp nhận” vẫn là hai câu hỏi khác nhau.
+However, **proxies may impose extra policies**: for instance, a proxy under certain settings will not forward headers containing underscores even though underscore is valid in `token`. Thus "valid HTTP grammar" and "accepted by all infrastructure" remain two separate questions.
 
-### 2.2. Giá trị header có thể có khoảng trắng và dấu phân cách
+### 2.2. Header values may contain spaces and delimiters
 
-`Content-Type: application/json; charset=utf-8` chứa dấu `;`, dấu `=`, dấu `/` và khoảng trắng trong **value**; đây là cấu trúc bình thường. Một rule toàn cục cấm dấu `;` trong mọi header value sẽ phá nhiều headers hợp lệ, kể cả khi mục tiêu ban đầu chỉ là kiểm tra một custom header.
+`Content-Type: application/json; charset=utf-8` contains `;`, `=`, `/`, and spaces in its **value**; this is normal structure. A global rule banning `;` in all header values would break many legitimate headers, even if the original goal was only checking a custom header.
 
-Ví dụ:
+Examples:
 
-| Header | Giá trị minh họa | Ý nghĩa |
+| Header | Illustrative value | Meaning |
 | --- | --- | --- |
-| `Accept` | `application/json, text/plain;q=0.9` | Danh sách media ranges, dấu phẩy, semicolon. |
-| `Content-Type` | `application/json; charset=utf-8` | Media type và parameter. |
-| `Authorization` | `Bearer eyJ...` | Scheme và credentials token. |
-| `Cookie` | `sid=abc; theme=dark` | Nhiều cookie pairs. |
-| `Origin` | `https://ui.example.test` | Origin của caller trong CORS. |
-| `If-None-Match` | `"etag-42"` | Entity tag dùng trong conditional requests. |
+| `Accept` | `application/json, text/plain;q=0.9` | Media range list, commas, semicolons. |
+| `Content-Type` | `application/json; charset=utf-8` | Media type and parameters. |
+| `Authorization` | `Bearer eyJ...` | Scheme and credentials token. |
+| `Cookie` | `sid=abc; theme=dark` | Multiple cookie pairs. |
+| `Origin` | `https://ui.example.test` | Caller origin in CORS. |
+| `If-None-Match` | `"etag-42"` | Entity tag for conditional requests. |
 | `User-Agent` | `ExampleClient/2.0 (demo)` | Client product information. |
-| `X-Request-Id` | `req-4ca9` | Correlation identifier do hệ thống định nghĩa. |
+| `X-Request-Id` | `req-4ca9` | System-defined correlation identifier. |
 
-Vì ngữ pháp **value** thay đổi theo từng field, `StrictHttpFirewall` chỉ đóng vai trò **kiểm tra các ký tự được chấp nhận ở mức chung**; application vẫn phải parse và validate từng trường theo mục đích.
+Because **value** grammar varies per field, `StrictHttpFirewall` serves only as a **baseline check of acceptable characters**; the application must still parse and validate each field for its purpose.
 
-### 2.3. Tên header không phân biệt chữ hoa/thường
+### 2.3. Header names are case-insensitive
 
-Theo HTTP semantics, `Content-Type` và `content-type` chỉ cùng một field name. Không nên viết allowlist tên header bằng một phép so sánh phân biệt hoa/thường rồi bất ngờ chặn những client hợp lệ.
+Under HTTP semantics, `Content-Type` and `content-type` refer to the exact same field name. Never write a header-name allowlist using case-sensitive matching and accidentally block legitimate clients.
 
-Ví dụ, nếu một kiểm tra custom header yêu cầu `X-Client-Mode`:
+For example, if a custom header check looks for `X-Client-Mode`:
 
 ```java
-// Minh họa kiểm tra một header theo tên, không phải firewall policy.
+// Illustrates matching one header by name, not a firewall policy.
 boolean isClientModeHeader =
     "X-Client-Mode".equalsIgnoreCase(headerName);
 ```
 
-Đừng đưa ra quy tắc chỉ chấp nhận đúng cách viết `X-Client-Mode` trong một policy firewall toàn cục khi HTTP/2 còn yêu cầu header field names được mã hóa chữ thường trên đường truyền.
+Never enforce a rule accepting only exact casing `X-Client-Mode` in a global firewall policy when HTTP/2 requires header field names on the wire to be lowercase.
 
-## 3. Ranh giới parser: ứng dụng Servlet không thấy mọi byte thô
+## 3. Parser boundary: the Servlet app does not see raw wire bytes
 
-`StrictHttpFirewall` xử lý `HttpServletRequest` **sau khi** một HTTP server và Servlet container đã phân tích request.
+`StrictHttpFirewall` processes `HttpServletRequest` **after** an HTTP server and Servlet container have already parsed the request.
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP/1.1 hoặc HTTP/2"] --> B["CDN / gateway / reverse proxy"]
-    B --> C["HTTP parser của Tomcat, Jetty hoặc Undertow"]
-    C --> D{"Request hợp lệ ở tầng parser?"}
-    D -->|Không| R["HTTP error từ proxy/container"]
-    D -->|Có| E["HttpServletRequest"]
+    A["Client sends HTTP/1.1 or HTTP/2"] --> B["CDN / gateway / reverse proxy"]
+    B --> C["Tomcat, Jetty, or Undertow HTTP parser"]
+    C --> D{"Request valid at parser layer?"}
+    D -->|No| R["HTTP error from proxy/container"]
+    D -->|Yes| E["HttpServletRequest"]
     E --> F["DelegatingFilterProxy"]
     F --> G["FilterChainProxy"]
-    G --> H["StrictHttpFirewall: method/path/host; bọc request"]
-    H --> I["Chọn SecurityFilterChain"]
-    I --> J["Filters/handlers đọc header qua FirewalledRequest"]
-    J --> K["Header name/value predicate có thể được kiểm tra khi đọc"]
+    G --> H["StrictHttpFirewall: method/path/host; wraps request"]
+    H --> I["Select SecurityFilterChain"]
+    I --> J["Filters/handlers read headers via FirewalledRequest"]
+    J --> K["Header name/value predicate may run on read"]
     K --> L["Controller / service"]
-    R --> M["Client thấy response"]
+    R --> M["Client observes response"]
     L --> M
 ```
 
-Có ba ranh giới khác nhau:
+There are three distinct boundaries:
 
-1. **On-wire HTTP bytes/frames:** syntax, header compression, request framing, kích thước header block và những giới hạn protocol.
-2. **Servlet API:** `getHeader`/`getHeaders`/`getHeaderNames` trả `String` hoặc `Enumeration<String>` sau parser/connector.
-3. **Spring Security firewall wrapper:** thêm policy dựa trên request representation mà Servlet cung cấp.
+1. **On-wire HTTP bytes/frames:** syntax, header compression, request framing, header block size, and protocol limits.
+2. **Servlet API:** `getHeader`/`getHeaders`/`getHeaderNames` return `String` or `Enumeration<String>` after the parser/connector.
+3. **Spring Security firewall wrapper:** adds policy over the request representation exposed by Servlet.
 
-Một request chứa ký tự không hợp lệ có thể bị NGINX hoặc Tomcat trả `400` **trước khi Java nhận request**. Ngược lại, một `MockHttpServletRequest` có thể chứa header name/value bất thường mà HTTP server thật sẽ không bao giờ cho qua.
+A request containing invalid characters may receive `400` from NGINX or Tomcat **before Java receives it**. Conversely, a `MockHttpServletRequest` can hold abnormal header names/values that a real HTTP server would never let through.
 
-### 3.1. HTTP/2 và HTTP/3 có khác biệt gì?
+### 3.1. How do HTTP/2 and HTTP/3 differ?
 
-HTTP/2 và HTTP/3 dùng framing và header field representations khác HTTP/1.1. Trong HTTP/2, field names trên đường truyền phải dùng chữ thường; pseudo-headers như `:method`, `:path` và `:authority` mang thông tin điều khiển đặc biệt.
+HTTP/2 and HTTP/3 use different framing and header field representations than HTTP/1.1. In HTTP/2, field names on the wire must be lowercase; pseudo-headers such as `:method`, `:path`, and `:authority` carry special control metadata.
 
-**Không đưa pseudo-header như `:method` vào `setAllowedHeaderNames` của Servlet rồi coi nó là một header field ứng dụng bình thường.** HTTP server xử lý pseudo-headers ở protocol layer và sau đó trình bày `HttpServletRequest` tương ứng.
+**Never add pseudo-headers like `:method` to Servlet's `setAllowedHeaderNames` treating them as ordinary application header fields.** The HTTP server handles pseudo-headers at the protocol layer and exposes the corresponding `HttpServletRequest`.
 
-Những ràng buộc như HTTP/2 header-list size, compression handling, pseudo-header ordering hoặc framing attacks cũng không thể được giải quyết chỉ bằng hai Java `Predicate<String>`.
+Constraints like HTTP/2 header-list size, compression handling, pseudo-header ordering, or framing attacks cannot be solved solely by two Java `Predicate<String>` instances.
 
-### 3.2. Các tầng có thể normalize hoặc từ chối headers khác nhau
+### 3.2. Layers may normalize or reject headers differently
 
-Gateway có thể loại một header, chuẩn hóa tên, hợp nhất nhiều giá trị hoặc bổ sung forwarded headers trước khi gửi upstream. Vì vậy việc kiểm thử cần xác định **headers thực sự đến backend**, không chỉ headers client nghĩ rằng đã gửi.
+A gateway may strip a header, normalize names, merge multiple values, or inject forwarded headers before forwarding upstream. Therefore testing must confirm **the headers that actually reach the backend**, not just what the client thought it sent.
 
-Một số HTTP libraries cũng từ chối CR/LF trong values ngay lúc xây request. Không cố qua mặt thư viện bằng các request malformed khi không có môi trường kiểm thử được cấp phép.
+Some HTTP libraries also reject CR/LF in values at request-build time. Never try to bypass client libraries with malformed requests outside an authorized test environment.
 
-## 4. `StrictHttpFirewall` kiểm tra header thế nào?
+## 4. How does `StrictHttpFirewall` check headers?
 
-`StrictHttpFirewall` là một implementation `HttpFirewall` của Spring Security Servlet. Nó thường được `FilterChainProxy` áp **trước khi chọn `SecurityFilterChain`** để kiểm tra method, URL và host rồi tạo `FirewalledRequest`.
+`StrictHttpFirewall` is a Spring Security Servlet `HttpFirewall` implementation. It is typically invoked by `FilterChainProxy` **before selecting `SecurityFilterChain`** to inspect method, URL, and host and produce a `FirewalledRequest`.
 
-Nhưng các kiểm tra **header name/value** có tính chất riêng: `FirewalledRequest` override các thao tác đọc header và dùng predicates lúc dữ liệu được truy cập.
+However, **header name/value** checks have a distinct behavior: `FirewalledRequest` overrides header-reading operations and applies predicates when the data is accessed.
 
-### 4.1. Các API cốt lõi
+### 4.1. Core APIs
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
@@ -176,172 +176,172 @@ firewall.setAllowedHeaderNames(namePredicate);
 firewall.setAllowedHeaderValues(valuePredicate);
 ```
 
-Các tham số là `Predicate<String>`. Mỗi predicate quyết định một `String` có được phép hay không:
+The parameters are `Predicate<String>`. Each predicate decides whether a `String` is allowed:
 
-- `test(value) == true`: giá trị được predicate chấp nhận.
-- `test(value) == false`: firewall có thể ném `RequestRejectedException` khi header được truy cập qua wrapper.
-- Predicate trả `true` không chứng minh syntax/semantics của một header đã hợp lệ; nó chỉ đạt **điều kiện predicate đó**.
+- `test(value) == true`: accepted by the predicate.
+- `test(value) == false`: firewall can throw `RequestRejectedException` when the header is accessed through the wrapper.
+- Returning `true` does not prove a header's syntax/semantics are valid; it only satisfies **that predicate**.
 
-**Đừng nhầm với `setAllowedParameterNames` và `setAllowedParameterValues`**: hai API này xử lý request parameters, không phải HTTP headers.
+**Do not confuse with `setAllowedParameterNames` and `setAllowedParameterValues`**: those two APIs govern request parameters, not HTTP headers.
 
-### 4.2. Kiểm tra lazy khi đọc: chi tiết nhiều tài liệu bỏ qua
+### 4.2. Lazy inspection on read: a detail many docs miss
 
-Trong những phiên bản Spring Security hiện đại, source `StrictHttpFirewall` có hành vi tương ứng:
+In modern Spring Security versions, `StrictHttpFirewall` exhibits corresponding behavior:
 
-| Thao tác trên `FirewalledRequest` | Loại kiểm tra |
+| Operation on `FirewalledRequest` | Type of check |
 | --- | --- |
-| `getHeader("X-Id")` | Kiểm tra **tên được yêu cầu**, sau đó kiểm tra **giá trị trả về** nếu có. |
-| `getHeaders("X-Id")` | Kiểm tra tên; mỗi giá trị được kiểm tra **khi Enumeration trả phần tử**. |
-| `getHeaderNames()` | Tên được kiểm tra **khi Enumeration trả từng phần tử**. |
-| `getIntHeader(name)` / `getDateHeader(name)` | Kiểm tra tên; Servlet API chuyển đổi giá trị theo ngữ nghĩa riêng. |
-| `getFirewalledRequest(request)` | Kiểm tra method/path/host rồi trả wrapper; **không nên giả định đã duyệt mọi header**. |
+| `getHeader("X-Id")` | Checks the **requested name**, then checks the **returned value** if present. |
+| `getHeaders("X-Id")` | Checks name; each value is checked **as the Enumeration yields elements**. |
+| `getHeaderNames()` | Names are checked **as the Enumeration yields each element**. |
+| `getIntHeader(name)` / `getDateHeader(name)` | Checks name; Servlet API converts value per its semantics. |
+| `getFirewalledRequest(request)` | Checks method/path/host and returns wrapper; **do not assume all headers were scanned**. |
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 FirewalledRequest safe =
     firewall.getFirewalledRequest(originalRequest);
 
-// Các thao tác đọc sau đây có thể kích hoạt kiểm tra header:
+// The following read operations can trigger header checks:
 String requestId = safe.getHeader("X-Request-Id");
 
 Enumeration<String> allNames = safe.getHeaderNames();
 while (allNames.hasMoreElements()) {
     String name = allNames.nextElement();
-    // Tên đã được kiểm tra khi trả về trong wrapper tương ứng.
+    // Name was checked when returned by the corresponding wrapper.
 }
 ```
 
-Hành vi chi tiết có thể thay đổi theo phiên bản. Điều cần nhớ là **một request có header xấu nhưng không hề được ứng dụng đọc không nhất thiết bị `StrictHttpFirewall` từ chối chỉ vì wrapper được tạo**. Ngoài ra, nhiều header không hợp lệ bị chặn từ parser trước đó.
+Exact details can vary across versions. Remember that **a request carrying a bad header that the application never reads is not necessarily rejected by `StrictHttpFirewall` simply because the wrapper was created**. Additionally, many invalid headers are blocked earlier by the parser.
 
-### 4.3. Nhiều giá trị cùng tên
+### 4.3. Multiple values with the same name
 
-`getHeader("X-Test")` thường lấy giá trị đầu tiên, trong khi `getHeaders("X-Test")` duyệt toàn bộ các values. Nếu cùng tên header xuất hiện nhiều lần, chỉ kiểm tra giá trị đầu tiên không chứng minh mọi giá trị còn lại đã được validate bởi cùng một code path.
+`getHeader("X-Test")` normally returns the first value, whereas `getHeaders("X-Test")` iterates all values. When the same header name appears multiple times, checking only the first value does not prove remaining values were validated by the same code path.
 
-Ví dụ:
+Example:
 
 ```text
 X-Demo: first
 X-Demo: second
 ```
 
-Một số HTTP headers cho phép gộp nhiều giá trị thành danh sách; một số khác có quy tắc đặc biệt như `Set-Cookie` ở **response**. Không tự hợp nhất `Authorization`, `Content-Length` hoặc `Host` theo cách tùy tiện. Những field liên quan framing/authority cần để HTTP server xử lý đúng protocol.
+Some HTTP headers allow folding multiple values into a list; others have special rules like `Set-Cookie` on **responses**. Never merge `Authorization`, `Content-Length`, or `Host` arbitrarily. Framing/authority fields must be handled by the HTTP server per protocol rules.
 
-### 4.4. Security chain matcher có thể đọc header trước controller
+### 4.4. Security chain matchers may read headers before controllers
 
-Nếu `RequestMatcher` kiểm tra `Origin`, `User-Agent` hoặc một custom header, việc đọc header qua wrapper có thể làm xuất hiện `RequestRejectedException` **ngay trong lúc chọn chain**, trước `AuthorizationFilter`.
+If a `RequestMatcher` inspects `Origin`, `User-Agent`, or a custom header, reading that header via the wrapper can trigger `RequestRejectedException` **during chain selection**, before `AuthorizationFilter`.
 
-Trong tình huống khác, header chỉ được `@RequestHeader` ở controller đọc sau authorization, nên rejection có thể xảy ra muộn hơn. Hai request cùng có header không hợp lệ có thể có đường đi khác nhau tùy code có đọc header hay không.
+In another scenario, a header is only read by `@RequestHeader` in a controller after authorization, so rejection occurs later. Two requests with the same invalid header can take different paths depending on whether code reads that header.
 
-Đây là lý do cần **kiểm thử đúng code path**, không chỉ xác minh `getFirewalledRequest(...)` trả object.
+This is why you must **test the actual code path**, not just confirm `getFirewalledRequest(...)` returns an object.
 
-## 5. Mặc định: ký tự Unicode được định nghĩa và không phải control
+## 5. Default: assigned Unicode characters and non-control
 
-Theo Spring Security Reference/Javadoc của `StrictHttpFirewall`, các ràng buộc mặc định cho **header names** và **header values** nhằm từ chối những ký tự không được định nghĩa và ký tự điều khiển ISO.
+According to Spring Security Reference/Javadoc for `StrictHttpFirewall`, the default constraints for **header names** and **header values** reject unassigned characters and ISO control characters.
 
-Ở các nguồn mã hiện đại, mặc định được biểu diễn bằng predicates dùng nhóm Unicode như `\p{IsAssigned}` và `\p{IsControl}`. Có phiên bản cho phép **HTAB** (U+0009) trong header **value** nhưng không trong header **name**, phù hợp với việc HTTP field value có thể chứa horizontal whitespace theo ngữ cảnh.
+In modern sources, defaults are expressed via predicates using Unicode classes such as `\p{IsAssigned}` and `\p{IsControl}`. Some versions allow **HTAB** (U+0009) in header **values** while disallowing it in header **names**, matching the fact that HTTP field values may contain contextual horizontal whitespace.
 
-Do đó cần phân biệt ba lớp quy tắc:
+Distinguish three layers of rules:
 
-1. **HTTP field-name grammar** (RFC 9110): tên là một ASCII token với tập ký tự `tchar`.
-2. **Servlet container parser**: kiểm tra HTTP syntax ở tầng server.
-3. **`StrictHttpFirewall` predicates**: bộ lọc ở Java `String` sau parser.
+1. **HTTP field-name grammar** (RFC 9110): name is an ASCII token using the `tchar` set.
+2. **Servlet container parser**: checks HTTP syntax at the server layer.
+3. **`StrictHttpFirewall` predicates**: Java `String` filter after the parser.
 
-**Không tuyên bố default predicate của firewall là một parser RFC 9110 đầy đủ.** Nó có thể cho phép một code point “được định nghĩa, không phải control” về mặt Unicode dù tên header đó không hợp ngữ pháp ASCII token, nếu trước đó parser không chặn. Ngược lại, HTTP parser có thể từ chối những bytes mà firewall chưa từng nhìn thấy.
+**Do not claim the firewall's default predicate is a complete RFC 9110 parser.** It can allow an "assigned, non-control" Unicode code point even if that header name violates ASCII token grammar, if the parser did not block it first. Conversely, the HTTP parser can reject wire bytes the firewall never sees.
 
-### 5.1. Những nhóm ký tự cần hiểu
+### 5.1. Character groups to understand
 
-| Ký tự/nhóm | Trong tên header | Trong giá trị header | Ghi chú |
+| Character/group | In header name | In header value | Notes |
 | --- | --- | --- | --- |
-| Chữ cái ASCII và chữ số | Hợp lệ khi thuộc `token` | Hợp lệ theo field syntax | Nhóm phổ biến nhất. |
-| Dấu `-` và `_` | Thuộc `tchar` | Có thể xuất hiện | Proxy có thể có policy riêng với underscore. |
-| Dấu `:` | Không hợp lệ trong tên field thông thường | Có thể xuất hiện trong URL/time/scheme | HTTP/2 pseudo-header là trường hợp protocol riêng, không phải application field name. |
-| Dấu cách `SP` | Không thuộc header name token | Thường hợp lệ trong field value theo cú pháp field | Tránh whitespace bao quanh giá trị khi không cần. |
-| Tab `HTAB` | Không thuộc header name token | Có thể được chấp nhận trong value ở một số implementation/policy | Không tự đưa tab vào dữ liệu tùy tiện. |
-| `CR` (U+000D), `LF` (U+000A) | Không hợp lệ | Không cho phép trong field value thông thường | Liên quan header splitting/obs-fold và parser ambiguity. |
-| NUL U+0000, ESC U+001B | Không hợp lệ | Nên bị từ chối | Ký tự điều khiển. |
-| Unicode chưa được gán | Không thuộc RFC field name token | Default firewall thường từ chối | Ngữ nghĩa Java `String` và code point. |
-| Unicode được gán ngoài ASCII | Không thuộc RFC field name token | Việc có được chấp nhận tùy parser/encoding và field-specific syntax | Không suy cứ thuộc `IsAssigned` là hợp lệ on-wire. |
+| ASCII letters and digits | Valid in `token` | Valid per field syntax | Most common group. |
+| `-` and `_` | Part of `tchar` | Can appear | Proxies may enforce separate policies on underscores. |
+| `:` | Invalid in ordinary field names | Can appear in URLs/times/schemes | HTTP/2 pseudo-headers are a separate protocol construct, not app field names. |
+| Space `SP` | Not in header name token | Often valid in field values per field syntax | Avoid unnecessary surrounding whitespace. |
+| Tab `HTAB` | Not in header name token | Accepted in values in some implementations/policies | Do not insert tabs arbitrarily into data. |
+| `CR` (U+000D), `LF` (U+000A) | Invalid | Disallowed in normal field values | Related to header splitting/obs-fold and parser ambiguity. |
+| NUL U+0000, ESC U+001B | Invalid | Must be rejected | Control characters. |
+| Unassigned Unicode | Not in RFC field-name token | Default firewall typically rejects | Java `String` and code point semantics. |
+| Assigned non-ASCII Unicode | Not in RFC field-name token | Acceptance depends on parser/encoding and field-specific syntax | Do not assume `IsAssigned` implies valid on-wire. |
 
-### 5.2. Case-insensitive tên, case-sensitive giá trị khi protocol yêu cầu
+### 5.2. Case-insensitive names, case-sensitive values when required by protocol
 
-Field names không phân biệt hoa/thường; **field values không có một quy tắc so sánh chung**. Ví dụ token bearer credentials, ETag và resource identifiers có thể nhạy cảm với chữ hoa/thường, trong khi một số token protocol khác có quy tắc riêng.
+Field names are case-insensitive; **field values have no single universal comparison rule**. For example, bearer tokens, ETags, and resource identifiers can be case-sensitive, whereas some other protocol tokens have their own rules.
 
-Vì vậy không lower-case **mọi giá trị header** để so sánh hoặc lưu vào log, đặc biệt `Authorization` và chữ ký HMAC.
+Therefore, never lowercase **all header values** for comparison or logging, especially `Authorization` and HMAC signatures.
 
-### 5.3. Không dùng Unicode normalization làm biện pháp sửa header tùy tiện
+### 5.3. Do not use Unicode normalization as an ad-hoc header fix
 
-Một header name chứa ký tự trông giống `A` hoặc dấu phân cách tương tự không nên được “sửa” bằng việc normalize Unicode rồi mới so security rule. Header field names là token theo ngữ pháp ASCII; application nên dùng **tên chuẩn được định nghĩa rõ ràng**, và để parser/firewall từ chối representation không hợp đồng.
+A header name containing a lookalike `A` or similar separator should not be "fixed" with Unicode normalization before evaluating security rules. Header field names are ASCII tokens; applications should use **clearly defined canonical names** and let the parser/firewall reject out-of-contract representations.
 
-Với values chứa Unicode theo format nghiệp vụ, áp validation tại field-specific parser, không “chuyển mọi ký tự lạ thành dấu hỏi” rồi tiếp tục tin dữ liệu đã được sửa.
+For business values containing Unicode, validate inside a field-specific parser rather than "replacing unknown characters with question marks" and trusting the mutated data.
 
-## 6. CR, LF và header injection: ranh giới quan trọng
+## 6. CR, LF, and header injection: an important boundary
 
-`CR` là carriage return (U+000D), `LF` là line feed (U+000A). Trong HTTP/1.x truyền thống, `CRLF` là dấu phân cách dòng. Nếu một thành phần cho phép chuỗi control này đi vào nơi dựng hoặc xử lý headers không an toàn, có thể phát sinh **header injection**, **response splitting** hoặc log ambiguity.
+`CR` is carriage return (U+000D), `LF` is line feed (U+000A). In traditional HTTP/1.x, `CRLF` is the line delimiter. If a component lets these control sequences enter unsafe header construction or handling, **header injection**, **response splitting**, or log ambiguity can result.
 
-Ví dụ minh họa chuỗi *trong Java String*, không phải một request hợp lệ để gửi qua Internet:
+Illustrative string *inside a Java String*, not a valid request to send across the Internet:
 
 ```java
 String unsafeValue = "request-42\r\nX-Injected: yes";
 ```
 
-Trong một mock Servlet request, giá trị trên có thể được đặt trực tiếp vào header để kiểm thử `StrictHttpFirewall`. Trên đường truyền, nhiều HTTP clients, reverse proxies và Servlet containers sẽ từ chối nó trước khi Spring Security chạy.
+In a mock Servlet request, that value can be placed directly into a header to test `StrictHttpFirewall`. On the wire, many HTTP clients, reverse proxies, and Servlet containers reject it before Spring Security runs.
 
-### 6.1. Tên header chứa CR/LF
+### 6.1. Header names containing CR/LF
 
 ```java
 String invalidName = "X-Request-Id\nFake-Header";
 ```
 
-Một tên như vậy vi phạm ngữ pháp HTTP token và predicate mặc định của firewall. Nếu tạo `MockHttpServletRequest` chứa tên này rồi duyệt `getHeaderNames()` trên `FirewalledRequest`, test có thể chứng minh rejection trong Java. Nhưng HTTP server thật rất có thể không tạo `HttpServletRequest` cho một header field name như thế.
+Such a name violates HTTP token grammar and the firewall's default predicate. Constructing a `MockHttpServletRequest` with this name and iterating `getHeaderNames()` on `FirewalledRequest` proves rejection in Java. Yet a real HTTP server will almost certainly never construct an `HttpServletRequest` for such a header field name.
 
-### 6.2. Giá trị header chứa CR/LF
+### 6.2. Header values containing CR/LF
 
 ```java
 String invalidValue = "trace-42\r\nInjected: yes";
 ```
 
-`StrictHttpFirewall` thường từ chối các control chars này khi header value được đọc qua wrapper. Không được chỉ kiểm tra `getFirewalledRequest(...)` rồi kết luận giá trị đã bị từ chối; test phải **thực sự gọi `getHeader(...)` hoặc duyệt `getHeaders(...)`**.
+`StrictHttpFirewall` typically rejects these control chars when the header value is read through the wrapper. Never check only `getFirewalledRequest(...)` and conclude the value was rejected; tests must **actually call `getHeader(...)` or iterate `getHeaders(...)`**.
 
-### 6.3. OBS-FOLD và HTTP parser
+### 6.3. OBS-FOLD and HTTP parsers
 
-Các quy tắc HTTP hiện đại không khuyến khích/không cho phép xử lý gộp dòng kiểu cũ `obs-fold` trong những ngữ cảnh không thích hợp. Tầng server có thể từ chối hoặc xử lý khác nhau tùy protocol/version. Spring Security không phải HTTP parser chịu trách nhiệm chính cho việc phân tích CRLF trên đường truyền.
+Modern HTTP rules discourage/disallow legacy `obs-fold` line folding in inappropriate contexts. Server layers may reject or handle it differently by protocol/version. Spring Security is not the primary HTTP parser responsible for parsing on-wire CRLF.
 
-Bảo vệ đúng là **parser standards-compliance + firewall predicates + không phản chiếu dữ liệu vào response headers bừa bãi**. Không xem một Java predicate là biện pháp ngăn chặn mọi kiểu HTTP request smuggling hoặc response splitting.
+Proper defense is **standards-compliant parsers + firewall predicates + never reflecting untrusted data recklessly into response headers**. Do not treat a Java predicate as stopping every form of HTTP request smuggling or response splitting.
 
-### 6.4. Tại sao không tắt kiểm tra bằng `value -> true`?
+### 6.4. Why not disable checking with `value -> true`?
 
-Một số ứng dụng legacy muốn “chấp nhận mọi thứ cho tương thích”:
+Some legacy applications want to "accept everything for compatibility":
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// ANTI-PATTERN nếu chỉ nhằm bỏ qua mọi lỗi header:
+// ANTI-PATTERN if intended solely to silence all header errors:
 // firewall.setAllowedHeaderNames(name -> true);
 // firewall.setAllowedHeaderValues(value -> true);
 ```
 
-Khi tắt predicate như trên, lớp firewall không còn chặn những tên/giá trị chứa control characters mà nó có thể thấy. Đây là thay đổi rộng và phải có threat model rất đặc biệt; **không dùng làm mặc định production**.
+Disabling predicates like this removes the firewall's ability to block names/values containing control characters that it sees. That is a broad change requiring a very specific threat model; **never use it as a production default**.
 
-Ngay cả khi tầng parser thường chặn CRLF, vẫn có thể có mock tests, filter wrappers hoặc ứng dụng legacy tạo/chuyển header theo các cách không dự kiến. Giữ defense in depth là lựa chọn tốt hơn.
+Even when parsers usually block CRLF, mock tests, filter wrappers, or legacy apps can construct/forward headers unexpectedly. Preserving defense in depth is better.
 
-## 7. Mặc định không phải allowlist nghiệp vụ cho `Host` hay `Origin`
+## 7. Defaults are not a business allowlist for `Host` or `Origin`
 
-Một giá trị header có **ký tự được phép** không đồng nghĩa nó được **tin cậy**. Cần hiểu một số headers có ý nghĩa bảo mật riêng.
+A header value having **allowed characters** does not mean it is **trusted**. Understand several headers with specific security implications.
 
-### 7.1. `Host` và trusted hostname
+### 7.1. `Host` and trusted hostnames
 
-Client có thể gửi:
+A client can send:
 
 ```http
 Host: attacker.example
 ```
 
-Chuỗi `attacker.example` chỉ gồm ký tự bình thường; nó có thể vượt predicate mặc định về **header value**. Nhưng ứng dụng có thể chỉ phục vụ `app.example.test` và không được dùng `Host` tùy ý để xây redirect, URL tuyệt đối, callback hoặc link reset password.
+The string `attacker.example` contains only ordinary characters; it passes the default **header value** predicate. Yet the application might only serve `app.example.test` and must never use an arbitrary `Host` to build redirects, absolute URLs, callbacks, or password-reset links.
 
-Spring Security `StrictHttpFirewall` có **`setAllowedHostnames(Predicate<String>)`** để bổ sung quy tắc hostname, nhưng vẫn cần cấu hình trusted host/proxy ở ingress và server.
+Spring Security `StrictHttpFirewall` provides **`setAllowedHostnames(Predicate<String>)`** to enforce hostname rules, while still requiring trusted host/proxy configuration at ingress and server.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Locale;
@@ -359,42 +359,42 @@ firewall.setAllowedHostnames(host ->
             host.toLowerCase(Locale.ROOT)));
 ```
 
-Đây là **mẫu minh họa**. Trong production, phải xét cách `getServerName()` phản ánh Host, trusted forwarding, internal upstream hostnames, IDN, ports và environment-specific aliases. Không giả định một predicate này thay thế toàn bộ host-header trust boundary.
+This is an **illustrative sample**. In production, consider how `getServerName()` reflects Host, trusted forwarding, internal upstream hostnames, IDN, ports, and environment-specific aliases. Do not assume this single predicate replaces the entire host-header trust boundary.
 
-### 7.2. `Origin` và CORS
+### 7.2. `Origin` and CORS
 
-`Origin: https://evil.example` có cú pháp ký tự hợp lệ, nhưng ứng dụng CORS có thể **không cho phép** origin đó.
+`Origin: https://evil.example` has valid character syntax, yet the application's CORS policy may **disallow** that origin.
 
-- `StrictHttpFirewall` predicate kiểm tra **ký tự** trong header value theo policy.
-- CORS configuration kiểm tra **nguồn truy cập cross-origin** và requested headers/method.
-- Authentication/authorization kiểm tra **danh tính và quyền**.
+- `StrictHttpFirewall` predicates check **characters** in header values per policy.
+- CORS configuration checks the **cross-origin source** and requested headers/methods.
+- Authentication/authorization checks **identity and permissions**.
 
-Không sửa một lỗi CORS bằng `setAllowedHeaderValues(value -> true)`; hai quyết định hoàn toàn khác nhau.
+Never fix a CORS failure with `setAllowedHeaderValues(value -> true)`; the two decisions are completely separate.
 
-### 7.3. `Forwarded`, `X-Forwarded-Host` và `X-Forwarded-Proto`
+### 7.3. `Forwarded`, `X-Forwarded-Host`, and `X-Forwarded-Proto`
 
-Các headers forwarded có thể mô tả client scheme/host/remote IP từ proxy. Nhưng nếu bất kỳ client Internet nào cũng được tự gửi và ứng dụng tin chúng, có thể ảnh hưởng redirect, cookie `Secure`, HSTS, callback URL hoặc audit.
+Forwarded headers can describe client scheme/host/remote IP from a proxy. Yet if any Internet client can supply them and the application trusts them, redirects, `Secure` cookies, HSTS, callback URLs, or audits can be subverted.
 
-Ví dụ:
+Example:
 
 ```http
 X-Forwarded-Proto: https
 X-Forwarded-Host: app.example.test
 ```
 
-Cả hai values có ký tự hợp lệ. **Điều đó không chứng minh chúng đến từ proxy đáng tin.** Cần cấu hình ingress để loại hoặc ghi đè các headers do client tự gửi, và chỉ bật forwarded-header processing theo trust boundary rõ ràng.
+Both values have valid characters. **That does not prove they came from a trusted proxy.** Configure ingress to strip or overwrite client-supplied forwarded headers, and enable forwarded-header processing only within an explicit trust boundary.
 
-### 7.4. `Authorization` và `Cookie`
+### 7.4. `Authorization` and `Cookie`
 
-`Authorization` và `Cookie` thường chứa dữ liệu nhạy cảm. Predicate mặc định của firewall không xác thực JWT, chữ ký, session ID, thời hạn cookie hay tính hợp lệ của credentials.
+`Authorization` and `Cookie` typically hold sensitive data. The firewall's default predicates do not validate JWTs, signatures, session IDs, cookie expiration, or credential validity.
 
-Với bearer token, Spring Security authentication provider/filter xử lý token semantics sau những bước thích hợp. Với session cookie, session management, CSRF và cookie attributes (`Secure`, `HttpOnly`, `SameSite`) đóng vai trò khác.
+For bearer tokens, Spring Security authentication providers/filters handle token semantics at the appropriate steps. For session cookies, session management, CSRF, and cookie attributes (`Secure`, `HttpOnly`, `SameSite`) carry separate duties.
 
-**Không log nguyên `Authorization` hoặc `Cookie`** khi debug một request bị firewall từ chối; đặc biệt không in cả header map chỉ để xem ký tự.
+**Never log raw `Authorization` or `Cookie`** when debugging a firewall-rejected request; especially never dump the entire header map just to inspect characters.
 
-## 8. Request headers và response security headers là hai hướng khác nhau
+## 8. Request headers and response security headers go in opposite directions
 
-Chủ đề bài này nói về **header names/values trong HTTP request** nhận từ client. Trong khi đó:
+This lesson covers **header names/values in incoming HTTP requests** from clients. Meanwhile:
 
 - `Content-Security-Policy` (CSP)
 - `Strict-Transport-Security` (HSTS)
@@ -403,19 +403,19 @@ Chủ đề bài này nói về **header names/values trong HTTP request** nhậ
 - `Referrer-Policy`
 - `Access-Control-Allow-Origin`
 
-là những **response headers** thường do Spring Security, MVC hoặc reverse proxy phát cho browser.
+are **response headers** typically emitted to browsers by Spring Security, MVC, or a reverse proxy.
 
-`StrictHttpFirewall#setAllowedHeaderValues` **không phải API để thiết lập CSP/HSTS**. Nếu một ứng dụng muốn thêm CSP, nó dùng response header writer/`headers(...)` hoặc tầng response phù hợp; không thay predicate input.
+`StrictHttpFirewall#setAllowedHeaderValues` **is not an API for setting CSP/HSTS**. When an application adds CSP, it uses response header writers/`headers(...)` or an appropriate response layer, not input predicates.
 
-Tương tự, một request chứa CRLF trong header có thể bị từ chối rất sớm, khiến response lỗi **không đi qua `HeaderWriterFilter`**. Lỗi response thiếu CSP/HSTS không tự chứng minh firewall hoạt động sai. Nếu tổ chức yêu cầu baseline security headers cho mọi public error response, cần xác định tầng nào tạo response và thiết kế policy tại đó.
+Similarly, a request carrying CRLF in a header may be rejected very early, so the error response **bypasses `HeaderWriterFilter`**. Error responses lacking CSP/HSTS do not prove the firewall malfunctioned. If the organization requires baseline security headers on all public error responses, identify which layer emits the response and configure policy there.
 
-## 9. Cấu hình `setAllowedHeaderNames`: mở hay thắt phải có chủ đích
+## 9. Configuring `setAllowedHeaderNames`: widening or tightening must be deliberate
 
-Với nhiều ứng dụng, **giữ mặc định** là đủ. Khi cần chính sách chặt hơn cho tên header, hãy **kết hợp** ràng buộc hiện hành thay vì thay bằng predicate “luôn đúng”.
+For many applications, **keeping the default** is sufficient. When a stricter policy for header names is needed, **compose** with the existing constraint instead of replacing it with an "always true" predicate.
 
-### 9.1. Ví dụ siết tên header theo RFC `token`
+### 9.1. Example tightening header names to RFC `token`
 
-Đoạn sau minh họa một predicate chặt hơn: chỉ chấp nhận những tên header là ASCII `token`, đồng thời giữ predicate mặc định của `StrictHttpFirewall` nếu phiên bản cung cấp hằng số công khai tương ứng.
+The snippet below illustrates a stricter predicate: accepting only header names matching ASCII `token`, while keeping `StrictHttpFirewall`'s default predicate if the version provides the corresponding public constant.
 
 ```java
 import java.util.regex.Pattern;
@@ -428,7 +428,7 @@ import org.springframework.security.web.firewall.StrictHttpFirewall;
 @Configuration
 class HeaderNameFirewallConfig {
 
-    // RFC 9110 tchar: ! # $ % & ' * + - . ^ _ ` | ~, chữ và số.
+    // RFC 9110 tchar: ! # $ % & ' * + - . ^ _ ` | ~, letters and digits.
     private static final Pattern FIELD_NAME_TOKEN = Pattern.compile(
         "[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
@@ -447,48 +447,48 @@ class HeaderNameFirewallConfig {
 }
 ```
 
-Sau khi thay placeholder Markdown, ký tự backtick trong regex là một ký tự literal thuộc `tchar`. Đây là **mẫu tăng ràng buộc**, không phải điều mọi ứng dụng cần thêm. HTTP parser của container thường đã áp các điều kiện tên field; việc siết tại firewall chỉ bổ sung kiểm soát trong Java.
+After resolving any Markdown syntax, the backtick inside the regex is a literal character in `tchar`. This is a **constraint-tightening pattern**, not something every application must add. Container HTTP parsers usually already enforce field-name rules; tightening at the firewall only adds an in-Java safeguard.
 
-**Lưu ý version:** `StrictHttpFirewall.ALLOWED_HEADER_NAMES` là public predicate ở các bản hiện đại; kiểm tra Javadoc đúng Spring Security version đang dùng trước khi sao chép. Nếu version không có hằng số này, hãy chọn cách giữ mặc định thay vì giả định một API không tồn tại.
+**Version note:** `StrictHttpFirewall.ALLOWED_HEADER_NAMES` is a public predicate in modern releases; check the Javadoc for your exact Spring Security version before copying. If your version lacks this constant, keep the default rather than assuming an API that does not exist.
 
-### 9.2. Không viết allowlist chỉ cho headers bạn biết
+### 9.2. Do not write an allowlist containing only headers you know
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
-// RỦI RO: có thể từ chối Host, Accept, Cookie, Authorization,
-// CORS preflight headers, tracing headers hoặc headers do HTTP client thêm.
+// RISK: can reject Host, Accept, Cookie, Authorization,
+// CORS preflight headers, tracing headers, or HTTP-client-added headers.
 firewall.setAllowedHeaderNames(
     name -> "X-My-Header".equalsIgnoreCase(name));
 ```
 
-Predicate áp ở **mức firewall cho mọi headers được đọc**, không chỉ header do ứng dụng tự thiết kế. Một allowlist chỉ có `X-My-Header` có thể làm vỡ các request hợp lệ từ browser, load balancer và monitoring.
+The predicate applies at the **firewall level to all read headers**, not solely application-designed headers. An allowlist containing only `X-My-Header` can break legitimate requests from browsers, load balancers, and monitoring.
 
-Nếu bạn chỉ muốn giới hạn **các giá trị cho một custom header**, thường phù hợp hơn khi parse/validate riêng field đó ở controller, filter nghiệp vụ hoặc service.
+If you only want to restrict **values of a custom header**, parse and validate that field separately in the controller, business filter, or service.
 
-### 9.3. HTTP field names theo phương thức khác nhau
+### 9.3. HTTP field names across protocols
 
-Trong HTTP/2, field names trên đường truyền cần là lowercase, nhưng `Servlet` trừu tượng hóa request sau parse. Nếu quy định “chỉ chấp nhận uppercase X-...” tại `setAllowedHeaderNames`, một browser HTTP/2 hợp lệ có thể bị loại. Một predicate tên field an toàn nên **không tự áp giới hạn casing** trái với HTTP semantics.
+In HTTP/2, field names on the wire must be lowercase, while `Servlet` abstracts the request after parsing. Requiring "only uppercase X-..." in `setAllowedHeaderNames` can reject valid HTTP/2 browsers. A safe field-name predicate should **not impose casing restrictions** contrary to HTTP semantics.
 
-## 10. `setAllowedHeaderValues`: global value predicate có giới hạn
+## 10. `setAllowedHeaderValues`: global value predicates have limits
 
-`setAllowedHeaderValues(Predicate<String>)` chỉ nhận **giá trị**, không nhận tên header tương ứng. Vì vậy nó phù hợp với những quy tắc **chung cho mọi header values** (ví dụ không có ký tự control), không phù hợp để diễn tả quy tắc “`X-Client-Mode` chỉ có giá trị `summary` hoặc `full`”.
+`setAllowedHeaderValues(Predicate<String>)` receives only the **value**, without the corresponding header name. Thus it fits rules **common to all header values** (e.g., no control characters), not rules like "`X-Client-Mode` may only be `summary` or `full`".
 
-### 10.1. Vì sao không so value bằng một danh sách hẹp?
+### 10.1. Why not match values against a narrow list?
 
 Anti-pattern:
 
 ```java
-// KHÔNG dùng: áp cho mọi header, từ Authorization đến Accept.
+// DO NOT use: applies to every header, from Authorization to Accept.
 firewall.setAllowedHeaderValues(
     value -> "summary".equals(value) || "full".equals(value));
 ```
 
-Nó sẽ từ chối `Accept: application/json`, `Content-Type: application/json`, `Authorization: Bearer ...` và vô số values bình thường khác khi chúng được đọc.
+It will reject `Accept: application/json`, `Content-Type: application/json`, `Authorization: Bearer ...`, and countless normal values as soon as they are read.
 
-### 10.2. Nếu siết chung, hãy giữ default predicate
+### 10.2. When tightening globally, preserve the default predicate
 
-Một ví dụ chỉ dùng khi tổ chức có **một chính sách toàn cục thực sự** và đã kiểm tra tương thích:
+An example to use only when the organization has a **genuine global policy** and has verified compatibility:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
@@ -498,11 +498,11 @@ firewall.setAllowedHeaderValues(
         value -> value.length() <= 16_384));
 ```
 
-Đây là một **giới hạn độ dài value theo số ký tự Java**, không phải giới hạn byte của HTTP wire. Nó có thể ảnh hưởng authorization tokens, cookies và headers nghiệp vụ lớn. Trong phần lớn hệ thống, giới hạn byte **header size/count** nên được xử lý tại gateway/HTTP server, với budget và error handling phù hợp.
+This is a **value length limit measured in Java characters**, not wire HTTP bytes. It can affect authorization tokens, cookies, and large business headers. In most systems, byte **header size/count** limits belong at the gateway/HTTP server with proper budgets and error handling.
 
-Đừng dùng đoạn này mặc định nếu không có requirement và regression tests. Quan trọng hơn, kiểm tra `ALLOWED_HEADER_VALUES` tồn tại ở version tương ứng trước khi dùng.
+Do not ship this by default without a requirement and regression tests. More importantly, verify `ALLOWED_HEADER_VALUES` exists in your version before using it.
 
-### 10.3. Quy tắc riêng cho `X-Client-Mode` nên đặt ở tầng ứng dụng
+### 10.3. Header-specific rules like `X-Client-Mode` belong at the application layer
 
 ```java
 import java.util.Set;
@@ -536,17 +536,17 @@ class ModeController {
 }
 ```
 
-Ví dụ này hợp lý hơn việc đặt `summary/full` làm allowed values **cho mọi header**. Nó vẫn cần authentication/authorization và validation đầu vào phù hợp với route. Nếu controller chấp nhận duplicate `X-Client-Mode` values, phải xác định cách xử lý chúng; không mặc định chỉ lấy giá trị đầu tiên là an toàn.
+This is far cleaner than setting `summary/full` as allowed values **for every header**. It still needs authentication/authorization and input validation fitting the route. If the controller accepts duplicate `X-Client-Mode` values, define how they are handled; never assume taking only the first value is safe.
 
-### 10.4. Header value có thể có nhiều ngữ pháp
+### 10.4. Header values span many grammars
 
-`Accept` dùng media ranges, `If-Match` dùng entity tags, `Authorization` dùng authentication schemes, `Cookie` dùng cookie grammar. Không một predicate chung nào có thể thay tất cả parser này. Firewall chỉ kiểm tra **tính chấp nhận được về ký tự ở cấp chung**.
+`Accept` uses media ranges, `If-Match` uses entity tags, `Authorization` uses authentication schemes, and `Cookie` uses cookie grammar. No single global predicate can replace all these parsers. The firewall checks only **general character acceptability**.
 
-## 11. Một bộ cấu hình hoàn chỉnh giữ default firewall
+## 11. A complete configuration keeping the default firewall
 
-Trong một ứng dụng Spring Security Servlet, nhiều khi không cần custom firewall. Nếu muốn siết header names bằng ASCII token theo yêu cầu của hạ tầng, có thể dùng `WebSecurityCustomizer` như mục 9 và để các kiểm tra URL/method/host còn lại giữ mặc định.
+In a Spring Security Servlet application, often no custom firewall is needed. If infrastructure requires restricting header names to ASCII tokens, you can use `WebSecurityCustomizer` as in section 9 while leaving URL/method/host checks at defaults.
 
-Ví dụ security chain riêng:
+Separate security chain example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -569,28 +569,28 @@ class HeaderDemoSecurityConfig {
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults());
 
-        // Không tắt CSRF, CORS hoặc default security headers
-        // chỉ để một header bất thường được chấp nhận.
+        // Do not disable CSRF, CORS, or default security headers
+        // just to let an abnormal header through.
         return http.build();
     }
 }
 ```
 
-Trong ứng dụng production, cần xem cấu hình CORS, session, authentication mechanisms, CSRF protection và response headers theo service threat model. Các ví dụ có mục đích học thuật, không tự thay thế chuỗi bảo mật hiện có.
+In production, inspect CORS, sessions, authentication mechanisms, CSRF protection, and response headers against the service threat model. Examples are pedagogical and must not blindly replace existing security chains.
 
-### 11.1. Tại sao không thêm một filter bên trong chain rồi gọi là HttpFirewall?
+### 11.1. Why not add a filter inside the chain and call it HttpFirewall?
 
-`HttpSecurity.addFilterBefore(...)` thêm một security filter vào **chain đã được chọn**. `HttpFirewall` được `FilterChainProxy` dùng **trước khi chọn chain**. Vì vậy custom filter đặt trong chain không thay thế điểm kiểm tra request ở firewall.
+`HttpSecurity.addFilterBefore(...)` inserts a security filter into **an already selected chain**. `HttpFirewall` is used by `FilterChainProxy` **before chain selection**. Hence a custom filter inside a chain cannot replace firewall request checking.
 
-Nếu ứng dụng muốn validate một **header nghiệp vụ cụ thể** trước khi handler xử lý, một filter/controller validator có thể phù hợp; nhưng phải hiểu rằng vị trí và phạm vi của nó **khác** `StrictHttpFirewall`.
+If an application wants to validate a **specific business header** before handlers run, a business filter/controller validator may fit; yet understand its position and scope **differ** from `StrictHttpFirewall`.
 
-### 11.2. Đừng nới Unicode/control characters chỉ để một client cũ không lỗi
+### 11.2. Do not relax Unicode/control characters just to keep a broken old client happy
 
-Nếu client gửi header value chứa NUL hoặc CR/LF, giải pháp thường là **sửa client encoding/protocol** thay vì viết predicate chấp nhận mọi ký tự. Nếu một field cần truyền dữ liệu nhiều dòng, dùng request body có content type và schema phù hợp, không nhét raw newlines vào header.
+If a client sends a header value containing NUL or CR/LF, the right fix is usually **fixing client encoding/protocol** rather than writing a predicate accepting all characters. If a field needs multi-line data, use a request body with a proper content type and schema instead of stuffing raw newlines into headers.
 
-## 12. JUnit unit test: bắt đầu với request và header hợp lệ
+## 12. JUnit unit tests: starting with a valid request and header
 
-Unit test gọi `StrictHttpFirewall` trực tiếp cho phép cô lập behavior của firewall khỏi Servlet container. Các ví dụ sau dùng Spring Security Servlet 6.x+, Spring Test và JUnit 5.
+Unit tests calling `StrictHttpFirewall` directly isolate firewall behavior from the Servlet container. The following examples use Spring Security Servlet 6.x+, Spring Test, and JUnit 5.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -624,16 +624,16 @@ class HeaderFirewallUnitTest {
 }
 ```
 
-Dùng constructor với method `GET` rõ ràng vì mock method rỗng có thể bị firewall từ chối trước khi bạn kiểm tra header. Test này chứng minh một header bình thường được đọc an toàn **trong request object do test tạo**, không chứng minh HTTP server đã parse một wire request như vậy.
+Use the constructor with an explicit `GET` method because an empty mock method can be rejected by the firewall before checking headers. This test proves a normal header is read safely **on a test-constructed request object**, not that an HTTP server parsed a wire request that way.
 
-### 12.1. Test giá trị chứa CR/LF phải đọc header
+### 12.1. Testing CR/LF values requires reading the header
 
 ```java
 import org.springframework.security.web.firewall.RequestRejectedException;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-// Thêm vào class HeaderFirewallUnitTest:
+// Add to HeaderFirewallUnitTest class:
 @Test
 void rejectsHeaderValueWithCrLfWhenRead() {
     var request = request();
@@ -650,9 +650,9 @@ void rejectsHeaderValueWithCrLfWhenRead() {
 }
 ```
 
-**Điểm chính:** lời gọi `getFirewalledRequest(...)` có thể **không ném lỗi ngay**. `RequestRejectedException` được kiểm tra trong test ở **thao tác `safe.getHeader(...)`**. Đây là test có chủ đích về tính *lazy* của header predicates.
+**Key point:** calling `getFirewalledRequest(...)` may **not throw immediately**. `RequestRejectedException` is verified in the test on **`safe.getHeader(...)`**. This deliberately tests the *lazy* behavior of header predicates.
 
-### 12.2. Test một tên header không hợp lệ bằng Enumeration
+### 12.2. Testing an invalid header name via Enumeration
 
 ```java
 @Test
@@ -667,7 +667,7 @@ void rejectsHeaderNameWithControlCharacterWhenEnumerated() {
 
     assertThrows(RequestRejectedException.class, () -> {
         while (names.hasMoreElements()) {
-            names.nextElement(); // Kiểm tra tên được thực hiện khi đọc phần tử.
+            names.nextElement(); // Name check runs when reading each element.
         }
     });
 
@@ -675,9 +675,9 @@ void rejectsHeaderNameWithControlCharacterWhenEnumerated() {
 }
 ```
 
-Spring `MockHttpServletRequest` có thể cho phép tạo header name không hợp lệ để kiểm thử; một HTTP container thật nhiều khả năng đã từ chối từ parser. Bài test này không nên được dùng để khẳng định raw wire header `X-Bad\nName` có thể đến controller.
+Spring `MockHttpServletRequest` allows adding an invalid header name for testing; a real HTTP container would likely reject it at the parser. This test should not be used to claim a raw wire header `X-Bad\nName` can reach a controller.
 
-### 12.3. Test nhiều giá trị, trong đó một giá trị không hợp lệ
+### 12.3. Testing multiple values where one is invalid
 
 ```java
 @Test
@@ -700,9 +700,9 @@ void validatesEachHeaderValueWhenIterating() {
 }
 ```
 
-Phép thử minh họa rằng **kiểm tra một giá trị không đồng nghĩa kiểm tra tất cả giá trị cùng tên**, vì enumeration kiểm tra khi trả từng phần tử. Nếu client/backend có chính sách hạn chế duplicate headers, đặt quy tắc ấy ở lớp parser hoặc validation field-specific phù hợp.
+This test illustrates that **checking one value does not mean all values with the same name were checked**, because the enumeration validates as elements are yielded. If client/backend policy restricts duplicate headers, enforce that at the appropriate parser or field-specific validator.
 
-### 12.4. Test khi đọc tên có CR/LF trực tiếp
+### 12.4. Testing when reading a name with CR/LF directly
 
 ```java
 @Test
@@ -720,17 +720,17 @@ void rejectsInvalidHeaderNameWhenRequested() {
 }
 ```
 
-Test này kiểm tra **tên truyền vào API đọc** chứ không phải header name nhận trên wire. Hai việc khác nhau nhưng cùng cho thấy wrapper có thể kiểm tra header-name predicate theo thao tác truy cập.
+This test checks the **name passed into the read API** rather than a header name received on the wire. While distinct, both demonstrate the wrapper checks the header-name predicate upon access.
 
-### 12.5. Test null/unassigned code point cần thận trọng
+### 12.5. Be careful testing NUL/unassigned code points
 
-Có thể thử một Java `String` chứa ký tự chưa được gán Unicode hoặc control char như `\u0000`. Nhưng ký tự đó có tới được Java từ HTTP parser hay không còn phụ thuộc encoding/server. Unit test nên tập trung kiểm tra predicate thực của version và đừng khẳng định một URI malformed trên production sẽ có cùng result.
+You can test a Java `String` containing an unassigned Unicode character or control char like `\u0000`. Yet whether that character ever reaches Java from an HTTP parser depends on encoding/server. Unit tests should focus on verifying the version's real predicate without claiming a malformed production URI produces the identical outcome.
 
-Trong nhiều trường hợp, CR/LF là case minh họa dễ hiểu và thể hiện đúng nhu cầu an toàn hơn việc cố tạo một bộ payload kỳ lạ không có liên quan tới ứng dụng.
+In many cases, CR/LF provides a clearer, security-relevant illustration than assembling exotic payloads unrelated to the application.
 
-## 13. Test predicate tùy chỉnh mà không vô hiệu hóa default
+## 13. Testing custom predicates without disabling defaults
 
-Khi tổ chức thực sự cần ràng buộc tên field chỉ gồm ASCII token, hãy test cả header hợp lệ và những tên không phù hợp.
+When an organization genuinely needs to restrict field names to ASCII tokens, test both valid headers and non-conforming names.
 
 ```java
 import java.util.regex.Pattern;
@@ -781,28 +781,28 @@ class HeaderNamePolicyTest {
 }
 ```
 
-Lưu ý: `X Request Id` vốn đã sai HTTP field-name grammar; kết quả trong test dựa trên mock cho phép tạo field để thử firewall. Trên HTTP server thật, request có thể bị từ chối sớm hơn.
+Note: `X Request Id` already violates HTTP field-name grammar; the test relies on mocks allowing the field to be added to exercise the firewall. On a real HTTP server, the request may be rejected earlier.
 
-### 13.1. Test với tên header có underscore
+### 13.1. Testing header names with underscores
 
-`X_Request_Id` sử dụng underscore, vẫn thuộc `tchar` theo RFC. Nếu tổ chức cố cấm underscore do quy tắc ingress cụ thể, cần định nghĩa chính sách thống nhất ở cả edge và backend; không vô tình nới hoặc siết khác nhau giữa hai tầng.
+`X_Request_Id` uses underscores, which remain valid `tchar` per RFC. If an organization intentionally bans underscores due to a specific ingress rule, define a consistent policy across both edge and backend rather than unintentionally relaxing or tightening differently between the two layers.
 
-### 13.2. Test giữ nguyên default header-value predicate
+### 13.2. Testing preservation of default header-value predicates
 
-Nếu viết predicate giá trị riêng cho mọi header, regression tests cần chứng minh:
+If writing a custom value predicate for all headers, regression tests must verify:
 
-- `Accept: application/json, text/plain;q=0.9` hoạt động.
-- `Content-Type: application/json; charset=utf-8` hoạt động.
-- `Authorization: Bearer ...` được truyền đến authentication filter đúng.
-- `Cookie` với nhiều cặp giá trị hợp lệ vẫn được parser/session xử lý.
-- CR/LF và control chars không bị cho qua.
-- CORS preflight `Origin`/`Access-Control-Request-Headers` hoạt động theo policy.
+- `Accept: application/json, text/plain;q=0.9` works.
+- `Content-Type: application/json; charset=utf-8` works.
+- `Authorization: Bearer ...` reaches the authentication filter cleanly.
+- `Cookie` with multiple valid pairs still works with parsers/sessions.
+- CR/LF and control chars are blocked.
+- CORS preflight `Origin`/`Access-Control-Request-Headers` follow policy.
 
-Đừng viết test chỉ cho custom `X-Client-Mode` rồi đánh dấu chính sách global `setAllowedHeaderValues` là an toàn.
+Never test only a custom `X-Client-Mode` and declare a global `setAllowedHeaderValues` policy safe.
 
-## 14. MockMvc: kiểm tra header mà controller thực sự đọc
+## 14. MockMvc: inspecting headers the controller actually reads
 
-Một ứng dụng MVC mẫu đọc custom header `X-Request-Id` và trả một giá trị đơn giản:
+A sample MVC app reads the custom header `X-Request-Id` and returns a simple status string:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -820,9 +820,9 @@ class HeaderProbeController {
 }
 ```
 
-Controller **cố ý đọc** header qua `HttpServletRequest` để kích hoạt code path liên quan. Nó không phản chiếu raw value về client, tránh tạo một ví dụ phản xạ dữ liệu không cần thiết.
+The controller **intentionally reads** the header via `HttpServletRequest` to trigger the relevant code path. It does not reflect the raw value back to the client, avoiding an unnecessary data-reflection example.
 
-Ví dụ security chain:
+Sample security chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -843,9 +843,9 @@ class HeaderProbeSecurityConfig {
 }
 ```
 
-Ví dụ này minh họa cách test header, không phải production configuration hoàn chỉnh.
+This example illustrates header testing, not a complete production configuration.
 
-### 14.1. Integration test cho header hợp lệ
+### 14.1. Integration test for valid headers
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -884,30 +884,30 @@ class HeaderProbeIntegrationTest {
 }
 ```
 
-Test giả định ứng dụng nạp `HeaderProbeController` và Spring Security filters vào MockMvc. Nếu có thêm security configurations/filters ở dự án thật, cần điều chỉnh test context tương ứng. Với Spring Boot version mới hơn, package `@AutoConfigureMockMvc` có thể được tổ chức khác; đối chiếu dependency.
+The test assumes the app loads `HeaderProbeController` and Spring Security filters into MockMvc. If a real project has additional security configurations/filters, adjust the test context accordingly. In newer Spring Boot versions, `@AutoConfigureMockMvc`'s package may be organized differently; check your dependencies.
 
-### 14.2. Test header CR/LF trong MockMvc không nên hardcode 400
+### 14.2. Do not hardcode 400 when testing CR/LF headers in MockMvc
 
-Khi MockMvc nhận một header value chứa CR/LF do test dựng, `StrictHttpFirewall` có thể ném `RequestRejectedException` lúc controller đọc value. Nhưng:
+When MockMvc receives a test-built header value containing CR/LF, `StrictHttpFirewall` may throw `RequestRejectedException` when the controller reads the value. However:
 
-- Có setup chuyển exception thành HTTP status như `400`.
-- Có setup ném exception ra test harness.
-- Có setup khác không vào đúng code path vì header bị filter hoặc test builder xử lý khác.
+- Some setups convert the exception into an HTTP status like `400`.
+- Some setups throw the exception out to the test harness.
+- Other setups miss that code path because the header is handled differently by filters or test builders.
 
-Vì vậy, nếu mục tiêu là **contract của firewall**, hãy dùng JUnit unit test ở mục 12 với `assertThrows`. Nếu mục tiêu là **response cuối cùng**, integration test phải xác định `RequestRejectedHandler` và Servlet container thực tế trước khi assert status.
+Therefore, if your goal is the **firewall contract**, use the JUnit unit tests in section 12 with `assertThrows`. If your goal is the **final response**, integration tests must verify the actual `RequestRejectedHandler` and Servlet container before asserting status.
 
-### 14.3. Header không được controller đọc thì sao?
+### 14.3. What if a header is never read by the controller?
 
-Nếu controller không bao giờ đọc `X-Request-Id` và không filter/matcher nào duyệt header ấy, `StrictHttpFirewall` có thể không kiểm tra giá trị đó qua getter. Đây không phải bằng chứng mọi header xấu đều được cho phép trên wire; HTTP parser có thể đã áp rule. Nhưng nó cho thấy **không nên dùng tính lazy của firewall làm chiến lược business validation cho mọi header**.
+If the controller never reads `X-Request-Id` and no filter/matcher iterates that header, `StrictHttpFirewall` may not evaluate that value via a getter. This is not proof that bad headers are allowed on the wire; the HTTP parser may already enforce rules. However, it shows **you must not rely on the firewall's lazy checks as a business validation strategy for every header**.
 
-Nếu tổ chức cần một policy quét toàn bộ headers của request trước business logic, phải thiết kế và kiểm thử cơ chế riêng phù hợp, bảo đảm không đánh đổi hiệu năng hoặc vô tình log/khởi tạo dữ liệu nhạy cảm.
+If an organization needs a policy scanning every request header prior to business logic, design and test an appropriate dedicated mechanism without sacrificing performance or accidentally logging/materializing sensitive data.
 
-## 15. Có nên chủ động duyệt toàn bộ headers trong một filter?
+## 15. Should you proactively iterate all headers in a filter?
 
-Đôi khi nhóm phát triển muốn dùng một Servlet filter để duyệt toàn bộ header names/values nhằm kích hoạt kiểm tra ngay lúc đầu. Về mặt ý tưởng:
+Sometimes a team wants a Servlet filter to iterate all header names/values to trigger checks upfront. Conceptually:
 
 ```java
-// PSEUDOCODE, không phải filter production hoàn chỉnh.
+// PSEUDOCODE, not a complete production filter.
 Enumeration<String> names = request.getHeaderNames();
 
 while (names.hasMoreElements()) {
@@ -920,82 +920,82 @@ while (names.hasMoreElements()) {
 }
 ```
 
-Nếu chạy trên `FirewalledRequest`, các getter/Enumeration có thể kích hoạt predicate. Tuy nhiên cần cân nhắc:
+When run on `FirewalledRequest`, getters/Enumerations can trigger predicates. Yet consider:
 
-1. **Vị trí filter:** nếu đặt trong một security chain, nó chỉ chạy trên chain được chọn và sau matching.
-2. **Parser đã làm gì:** một header malformed có thể không bao giờ vào Servlet request.
-3. **Không làm việc thừa:** duyệt tất cả headers mỗi request có chi phí nhất định, đặc biệt với headers lớn.
-4. **Không log giá trị:** việc kiểm tra không có nghĩa nên ghi toàn bộ cookies/tokens vào logs.
-5. **Không tạo policy mâu thuẫn:** các predicates mặc định, parser limits và field-specific validators có trách nhiệm khác nhau.
-6. **Không thay routing/authorization:** dù tất cả headers có ký tự hợp lệ, Host/Origin/Authorization vẫn cần chính sách riêng.
-7. **Kiểm soát lỗi:** nếu `RequestRejectedException` xuất hiện sau khi response đã commit, khả năng trả lỗi sạch có thể khác.
+1. **Filter position:** if placed inside a security chain, it runs only on that selected chain and after matching.
+2. **What the parser already did:** a malformed header may never enter the Servlet request.
+3. **Avoid wasted work:** scanning every header on every request carries overhead, especially with large headers.
+4. **Do not log values:** inspecting does not justify dumping all cookies/tokens into logs.
+5. **Avoid conflicting policies:** default predicates, parser limits, and field-specific validators hold distinct duties.
+6. **Does not replace routing/authorization:** even if all headers have valid characters, Host/Origin/Authorization still require dedicated policies.
+7. **Error handling:** if `RequestRejectedException` occurs after the response is committed, clean error responses may be affected.
 
-Trong đa số ứng dụng, **giữ HTTP parser/Servlet container an toàn, firewall mặc định và field-specific validation** dễ bảo trì hơn việc bắt buộc quét mọi header chỉ để có một điểm kiểm tra chung.
+In most applications, **keeping the HTTP parser/Servlet container safe, the default firewall intact, and field-specific validation** is far easier to maintain than forcing a full header scan solely for a single check point.
 
-## 16. Giới hạn độ dài, số lượng và tổng bytes của HTTP headers
+## 16. Length, count, and total byte limits for HTTP headers
 
-Ký tự hợp lệ không có nghĩa request có thể chứa bao nhiêu header cũng được. Header block quá lớn có thể tiêu tốn CPU/bộ nhớ, gây lỗi proxy/upstream hoặc bị server từ chối.
+Valid characters do not mean a request may carry unlimited headers. Oversized header blocks consume CPU/memory, cause proxy/upstream failures, or get rejected by servers.
 
-Những giới hạn thường cần xét:
+Limits typically needing review:
 
-- Tổng số bytes của request headers.
-- Độ dài mỗi header field name/value.
-- Tổng số header fields.
-- Request-line size, URI size và HTTP/2 header-list size.
-- Số lượng/độ dài cookies và bearer tokens.
-- Timeout/stream limits ở gateway và backend.
+- Total bytes of request headers.
+- Length of each header field name/value.
+- Total number of header fields.
+- Request-line size, URI size, and HTTP/2 header-list size.
+- Number/length of cookies and bearer tokens.
+- Timeout/stream limits at gateway and backend.
 
-`setAllowedHeaderValues` là `Predicate<String>` **không phải API chính để cấu hình byte limits trên đường truyền**. Nó nhận Java String sau parsing; `value.length()` đếm UTF-16 code units chứ không phải số bytes được HTTP server nhận.
+`setAllowedHeaderValues` is a `Predicate<String>`, **not the primary API for configuring on-wire byte limits**. It receives a post-parse Java String; `value.length()` counts UTF-16 code units rather than wire bytes received by the HTTP server.
 
-### 16.1. Đặt giới hạn ở đúng tầng
+### 16.1. Enforcing limits at the right layer
 
-| Mục tiêu | Tầng thường phù hợp |
+| Objective | Usually appropriate layer |
 | --- | --- |
-| Giới hạn total header bytes và parser buffers | HTTP server / Servlet connector / reverse proxy. |
-| Kiểm soát header count | HTTP parser / ingress policy. |
-| Giới hạn giá trị của một custom application header | Field-specific validator, controller/filter nghiệp vụ. |
-| Kiểm tra header name/value characters khi ứng dụng đọc | `StrictHttpFirewall` predicates. |
-| Giới hạn bearer token/JWT theo authentication format | Authentication stack và gateway/server budgets. |
-| Kiểm soát Host/forwarded host | Trusted ingress, server config, host allowlist. |
-| Chặn log injection từ header values | Structured logging + escaping + minimization. |
+| Limit total header bytes and parser buffers | HTTP server / Servlet connector / reverse proxy. |
+| Control header count | HTTP parser / ingress policy. |
+| Restrict values of a custom application header | Field-specific validator, business controller/filter. |
+| Check header name/value characters when read by app | `StrictHttpFirewall` predicates. |
+| Limit bearer tokens/JWTs per auth format | Authentication stack and gateway/server budgets. |
+| Control Host/forwarded host | Trusted ingress, server config, host allowlist. |
+| Prevent log injection from header values | Structured logging + escaping + minimization. |
 
-Đừng đặt ngưỡng `value.length() <= 100` cho toàn bộ HTTP headers chỉ vì correlation ID của bạn tối đa 100 ký tự: điều đó có thể vô tình chặn `Authorization` hoặc `Cookie` hợp lệ.
+Never set a threshold `value.length() <= 100` for all HTTP headers just because your correlation ID is at most 100 characters: that can accidentally block legitimate `Authorization` or `Cookie` headers.
 
-## 17. Header ambiguities: duplicate, whitespace và framing
+## 17. Header ambiguities: duplicates, whitespace, and framing
 
 ### 17.1. Duplicate headers
 
-Một HTTP request có thể chứa nhiều field lines cùng tên. HTTP semantics quy định việc hợp nhất/lặp khác nhau tùy header. Đừng tự ghép mọi field bằng dấu phẩy, đặc biệt với những trường đặc biệt liên quan request framing và authentication.
+An HTTP request can contain multiple field lines with the same name. HTTP semantics govern folding/repetition differently per header. Never blindly join all fields with commas, especially for fields related to request framing and authentication.
 
-Nếu security logic dùng `getHeader("X-Role")` (giá trị đầu tiên) nhưng gateway hoặc application logic khác dùng giá trị cuối, một inconsistency có thể phát sinh.
+If security logic reads `getHeader("X-Role")` (first value) while a gateway or another application component uses the last value, an inconsistency arises.
 
-**Nguyên tắc:** không lấy role, tenant hay quyền truy cập trực tiếp từ custom header do client tự gửi. Với headers do ingress thêm, cần trusted proxy policy và chặn client tự giả mạo.
+**Principle:** never take roles, tenants, or access rights directly from client-supplied custom headers. For ingress-added headers, enforce a trusted proxy policy and block client spoofing.
 
-### 17.2. Leading/trailing whitespace và tab
+### 17.2. Leading/trailing whitespace and tabs
 
-HTTP field parsing có quy tắc `OWS`. Một số parser trim leading/trailing whitespace trước khi Servlet trả String; một số wrapper có thể giữ representation khác. Khi validate dữ liệu bảo mật, **đừng tự sử dụng `trim()` để “sửa” mọi header rồi tin rằng hai tầng thống nhất**.
+HTTP field parsing uses `OWS` rules. Some parsers trim leading/trailing whitespace before Servlet returns a String; some wrappers preserve another representation. When validating security data, **never blindly call `trim()` to "fix" every header assuming two layers agree**.
 
-Ví dụ `Authorization` có syntax riêng; token/certificate/signature cần parser chuẩn. Một predicate “không có ký tự điều khiển” vẫn không xác thực dấu cách, prefix, token format hoặc chữ ký.
+For example, `Authorization` has its own syntax; tokens/certificates/signatures need standard parsers. A "no control characters" predicate still does not validate spaces, prefixes, token formats, or signatures.
 
-### 17.3. HTTP request smuggling không thể được giải quyết chỉ bằng header predicates
+### 17.3. HTTP request smuggling cannot be solved by header predicates alone
 
-Những header như `Content-Length` và `Transfer-Encoding` liên quan cách HTTP/1.x xác định **ranh giới request body**. Nếu proxy và backend HTTP parser không thống nhất về framing, request smuggling có thể xảy ra **trước khi Spring Security có một `HttpServletRequest`**.
+Headers like `Content-Length` and `Transfer-Encoding` govern how HTTP/1.x determines **request body boundaries**. If a proxy and backend HTTP parser disagree on framing, request smuggling can happen **before Spring Security ever receives an `HttpServletRequest`**.
 
-Vì vậy:
+Therefore:
 
-- Luôn cập nhật HTTP server/proxy khi có security fixes.
-- Tránh cấu hình proxy forwarding không tương thích.
-- Kiểm soát parser/header-size limits.
-- Không tự parse raw `Content-Length` hoặc `Transfer-Encoding` trong controller để thay parser.
-- Không cho rằng `setAllowedHeaderValues` là giải pháp chống mọi request smuggling.
+- Keep HTTP servers/proxies patched with security updates.
+- Avoid incompatible proxy forwarding configurations.
+- Enforce parser/header-size limits.
+- Never manually parse raw `Content-Length` or `Transfer-Encoding` in a controller to replace the parser.
+- Never treat `setAllowedHeaderValues` as a defense against all request smuggling.
 
-`StrictHttpFirewall` là một lớp phòng vệ **sau parser**, không phải một parser/HTTP gateway thay thế.
+`StrictHttpFirewall` is a **post-parser** defense layer, not a replacement for a parser/HTTP gateway.
 
-## 18. CORS, CSRF, CSP, HSTS và session khi header gặp lỗi
+## 18. CORS, CSRF, CSP, HSTS, and sessions when headers fail
 
-### 18.1. CORS preflight sử dụng nhiều request headers
+### 18.1. CORS preflight uses multiple request headers
 
-Một browser có thể gửi:
+A browser can send:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -1004,39 +1004,39 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Ký tự của headers trên có thể hợp lệ với firewall, nhưng CORS policy vẫn phải quyết định origin/method/headers/credentials. Một predicate custom quá hẹp có thể làm preflight bị `RequestRejectedException`; một CORS configuration sai có thể trả lỗi dù firewall chấp nhận request.
+Those headers' characters may pass the firewall, yet CORS policy must still decide origin/method/headers/credentials. An overly narrow custom predicate can trigger `RequestRejectedException` on preflight; a misconfigured CORS policy can fail even when the firewall accepts the request.
 
-Đừng thêm `Access-Control-Allow-Origin: *` như cách chữa một header-value rejection. `Access-Control-Allow-Origin` là **response header**, khác với `Origin` bên request.
+Never add `Access-Control-Allow-Origin: *` to cure a header-value rejection. `Access-Control-Allow-Origin` is a **response header**, distinct from the request's `Origin`.
 
-### 18.2. CSRF với cookie-session POST
+### 18.2. CSRF with cookie-session POST
 
-Một POST dùng cookie session có thể bị `CsrfFilter` từ chối nếu không có token, dù `Content-Type` và `Cookie` chứa ký tự hợp lệ. Đây là hành vi thuộc **CSRF**, không phải lỗi `StrictHttpFirewall` header characters.
+A POST using a cookie session can be rejected by `CsrfFilter` if the token is missing, even when `Content-Type` and `Cookie` contain valid characters. This is **CSRF** behavior, not a `StrictHttpFirewall` header character error.
 
-Trong test, dùng `csrf()` từ `spring-security-test` để kiểm tra request có token hợp lệ và không có token theo đúng policy. Đừng tắt CSRF để cho header lạ đi qua.
+In tests, use `csrf()` from `spring-security-test` to verify both valid-token and missing-token requests per policy. Never disable CSRF to let strange headers pass.
 
 ### 18.3. Authentication/Authorization
 
-Một bearer token có thể chứa ký tự hợp lệ nhưng chữ ký sai, hết hạn hoặc không có scope phù hợp. Firewall cho qua predicate chỉ chứng minh **chuỗi không vi phạm rule ký tự**; `BearerTokenAuthenticationFilter`, authentication provider và authorization sẽ quyết định tiếp.
+A bearer token can contain valid characters yet carry a bad signature, be expired, or lack required scopes. Passing the firewall predicate only proves **the string violates no character rule**; `BearerTokenAuthenticationFilter`, authentication providers, and authorization decide the rest.
 
-Một header `X-User-Role: ADMIN` do client gửi vẫn chỉ là input không đáng tin. Đừng dùng nó để nâng quyền nếu không có cơ chế trust/proxy được bảo vệ.
+A client-supplied `X-User-Role: ADMIN` header remains untrusted input. Never use it to elevate privileges without a protected proxy/trust mechanism.
 
-### 18.4. Response security headers và HSTS
+### 18.4. Response security headers and HSTS
 
-CSP điều khiển một số hành vi browser liên quan nguồn tài nguyên, HSTS nói browser ưu tiên HTTPS trên hostname phù hợp, `nosniff` hạn chế MIME sniffing. Không header nào trong số đó kiểm soát tính hợp lệ của request-header name/value trước Java.
+CSP controls certain browser behaviors around resource sources, HSTS instructs browsers to prefer HTTPS on matching hostnames, and `nosniff` restricts MIME sniffing. None of those validate request-header names/values before Java.
 
-Nếu một request bị gateway/HTTP parser từ chối, backend header writers có thể không chạy. Muốn baseline headers trên mọi response public phải thiết kế ở tầng có thể phát response lỗi, tránh duplication/conflict giữa proxy và backend.
+If a request is rejected by the gateway/HTTP parser, backend header writers may not run. Achieving baseline headers on all public responses requires designing them at the error-emitting layer, avoiding duplication/conflicts between proxy and backend.
 
-## 19. Quan sát HTTP thực ở staging
+## 19. Observing real HTTP on staging
 
-### 19.1. Gửi request hợp lệ bằng curl
+### 19.1. Sending valid requests with curl
 
 ```bash
-# Chỉ dùng trên môi trường do bạn sở hữu hoặc có quyền kiểm thử.
+# Use only on environments you own or are authorized to test.
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/demo/header' \
   -H 'X-Request-Id: req-42'
 
-# Kiểm tra Origin/CORS theo một case được phép.
+# Check Origin/CORS for an authorized case.
 curl -sS -D - -o /dev/null -X OPTIONS \
   'https://staging.example.test/api/orders' \
   -H 'Origin: https://ui.example.test' \
@@ -1044,102 +1044,102 @@ curl -sS -D - -o /dev/null -X OPTIONS \
   -H 'Access-Control-Request-Headers: content-type'
 ```
 
-Trên Windows PowerShell, dùng `curl.exe` và `-o NUL` thay `/dev/null`. `curl -I` gửi HEAD chứ không phải GET; không thay kết quả GET bằng HEAD nếu ứng dụng có policy theo method.
+On Windows PowerShell, use `curl.exe` and `-o NUL` instead of `/dev/null`. `curl -I` sends HEAD rather than GET; never substitute HEAD results for GET if policies depend on method.
 
-### 19.2. Không cố gửi CRLF malformed qua client thường để chứng minh firewall
+### 19.2. Do not try sending malformed CRLF through normal clients to prove the firewall
 
-Nhiều HTTP clients từ chối CRLF trong header values ngay khi xây request; gateway hoặc container cũng có thể từ chối. **Không cần tìm cách vượt client validation** để làm một unit test header value ở Spring Security.
+Many HTTP clients reject CRLF in header values at request-build time; gateways or containers also reject them. **There is no need to work around client validation** just to run a Spring Security header-value unit test.
 
-Đối với kiểm thử firewall, dùng `MockHttpServletRequest` trong môi trường test; đối với HTTP parser/proxy, dùng các bài kiểm thử được phê duyệt từ bộ test của hạ tầng, không gửi payload malformed ngẫu nhiên vào production.
+For firewall tests, use `MockHttpServletRequest` in unit tests; for HTTP parser/proxy testing, use approved infrastructure test suites rather than sending random malformed payloads to production.
 
-### 19.3. Dùng response và logs để xác định tầng từ chối
+### 19.3. Using responses and logs to identify the rejecting layer
 
-| Triệu chứng | Giả thuyết | Cần xác minh |
+| Symptom | Hypothesis | What to verify |
 | --- | --- | --- |
-| Public `400`, backend không có log | Gateway/HTTP parser từ chối sớm | Logs và request ID ở ingress/container. |
-| `RequestRejectedException` khi đọc header | Firewall predicate từ chối value/name | Getter nào chạy, config nào được dùng. |
-| Controller không được gọi, không có rejection log | CORS/auth/route hoặc parser từ chối | Filter chain, gateway và status. |
-| Mock unit test rejection nhưng HTTP thực `400` khác body | Test bypass parser; lỗi public từ tầng khác | Tách test contract và on-wire result. |
-| Browser CORS error | Origin/method/headers/credentials hoặc preflight path | Kiểm tra OPTIONS và response CORS. |
-| `401` với `Authorization` hợp lệ về ký tự | Token sai/hết hạn hoặc scheme không được hỗ trợ | Authentication mechanism. |
-| `403` với POST | CSRF hoặc thiếu quyền | Token, role và resource policy. |
-| `431 Request Header Fields Too Large` | Header size/count budget tại server/edge | Cấu hình parser/limits; không tự nới predicate. |
-| `502`/`503` | Proxy/upstream lỗi | Backend có nhận request không? |
-| HSTS/CSP thiếu chỉ trên lỗi edge | Response không đi qua Spring Security header writer | Thiết kế response policy ở tầng phát lỗi. |
+| Public `400`, no backend logs | Gateway/HTTP parser rejected early | Logs and request ID at ingress/container. |
+| `RequestRejectedException` when reading header | Firewall predicate rejected value/name | Which getter ran, which config is active. |
+| Controller not invoked, no rejection log | Rejected by CORS/auth/routing or parser | Filter chain, gateway, and status. |
+| Mock unit test rejects yet real HTTP `400` has different body | Test bypasses parser; public error from another layer | Separate contract tests from on-wire results. |
+| Browser CORS error | Origin/method/headers/credentials or preflight path | Inspect OPTIONS and CORS responses. |
+| `401` with character-valid `Authorization` | Bad/expired token or unsupported scheme | Authentication mechanism. |
+| `403` on POST | CSRF or insufficient permissions | Token, role, and resource policy. |
+| `431 Request Header Fields Too Large` | Header size/count budget at server/edge | Parser/limits config; do not relax predicates. |
+| `502`/`503` | Proxy/upstream error | Did backend receive the request? |
+| HSTS/CSP missing only on edge errors | Response bypassed Spring Security header writers | Design response policy at error-emitting layer. |
 
-`431` là status phù hợp khi server đánh giá request header fields quá lớn, nhưng server/proxy có thể chọn status hoặc behavior khác tùy implementation. Đừng suy mọi lỗi kích thước header đều trả đúng `431`.
+`431` is an appropriate status when a server deems request header fields too large, yet servers/proxies may choose other statuses or behaviors depending on implementation. Never assume every header-size error returns `431`.
 
-### 19.4. Logging an toàn cho rejected headers
+### 19.4. Safe logging for rejected headers
 
-Khi xử lý security rejection, chỉ ghi đủ thông tin để chẩn đoán: request ID, route đã chuẩn hóa ở mức phù hợp, loại lỗi, method và tầng xử lý. Nếu cần ghi tên field, escape control characters và giới hạn độ dài; không ghi raw:
+When handling security rejections, log only enough to diagnose: request ID, suitably normalized route, error type, method, and handling layer. If field names must be logged, escape control characters and cap length; never log raw:
 
 - `Authorization` credentials/tokens.
-- `Cookie` và session identifiers.
+- `Cookie` and session identifiers.
 - CSRF tokens.
-- Giá trị `X-Api-Key` hoặc secrets.
-- Header values chứa thông tin cá nhân.
-- Raw CRLF/control characters có thể làm log injection.
+- `X-Api-Key` values or secrets.
+- Header values containing personal information.
+- Raw CRLF/control characters capable of log injection.
 
-Đừng dùng dòng code kiểu `request.getHeaderNames()` rồi ghi mọi value vào log chỉ để biết firewall từ chối field nào.
+Never write code like `request.getHeaderNames()` dumping every value into logs just to see which field the firewall rejected.
 
-## 20. Ma trận regression khi tùy chỉnh header predicates
+## 20. Regression matrix when customizing header predicates
 
-| Trường hợp | Firewall/default predicate | Kiểm tra tiếp |
+| Case | Firewall/default predicate | Downstream check |
 | --- | --- | --- |
-| `X-Request-Id: req-42` | Chấp nhận ký tự | Route/correlation ID đúng format. |
-| `content-type: application/json` | Tên hợp lệ, value hợp lệ | Content-Type parser và handler. |
-| `Accept: application/json, text/plain;q=0.9` | Có dấu phẩy/semicolon hợp lệ trong value | Không đặt global ASCII alphanumeric-only value rule. |
-| `Authorization: Bearer ...` | Có thể qua kiểm tra ký tự | Authentication token signature/expiry. |
-| `Cookie: sid=abc; theme=dark` | Có semicolon trong **value**, khác semicolon trong URL path | Session/cookie parser và CSRF. |
-| `Origin: https://ui.example.test` | Chấp nhận ký tự | CORS origin allowlist. |
-| `Origin: https://evil.example` | Vẫn có ký tự hợp lệ | CORS policy phải quyết định từ chối. |
-| `X-Request-Id` với CR/LF trong value mock | Từ chối khi đọc qua wrapper | Xác nhận `RequestRejectedException` trong unit test. |
-| Tên header có LF trong mock | Từ chối khi truy cập tên | HTTP parser có thể từ chối sớm trên wire. |
-| Header name chứa dấu cách | Sai RFC token; custom strict token regex từ chối | HTTP server có thể từ chối sớm. |
-| Header name dùng underscore | Hợp lệ theo `tchar` | Proxy/config có thể xử lý khác. |
-| Duplicate `X-Request-Id` values | Từng phần tử được kiểm tra khi duyệt `getHeaders` | Quy định duplicate policy của ứng dụng. |
-| Header value có Unicode được gán | Có thể phù hợp default predicate | On-wire encoding/parser + field grammar. |
-| Header value chứa Unicode chưa gán | Thường bị default predicate từ chối khi đọc | Test theo version/Java Unicode tables. |
-| Header rất dài | Có thể qua predicate ký tự | Server/proxy header-size budgets. |
-| `Host: attacker.example` | Ký tự có thể hợp lệ | Trusted hostname/proxy policy. |
-| `Forwarded: host=...` từ client chưa tin | Ký tự có thể hợp lệ | Không tin forwarded headers từ Internet. |
-| CORS preflight `OPTIONS` | Header names/values có thể hợp lệ | Allowed origin/method/headers/credentials. |
-| Response `400` thiếu security headers | Có thể lỗi trước header writers | Kiểm tra layer tạo response. |
+| `X-Request-Id: req-42` | Characters accepted | Route/correlation ID matches format. |
+| `content-type: application/json` | Valid name, valid value | Content-Type parser and handler. |
+| `Accept: application/json, text/plain;q=0.9` | Valid commas/semicolons in value | Never impose global ASCII alphanumeric-only value rules. |
+| `Authorization: Bearer ...` | Passes character check | Authentication token signature/expiry. |
+| `Cookie: sid=abc; theme=dark` | Semicolon in **value**, distinct from URL path semicolons | Session/cookie parser and CSRF. |
+| `Origin: https://ui.example.test` | Characters accepted | CORS origin allowlist. |
+| `Origin: https://evil.example` | Still valid characters | CORS policy must reject. |
+| `X-Request-Id` with CR/LF in mock value | Rejected when read via wrapper | Confirm `RequestRejectedException` in unit test. |
+| Header name with LF in mock | Rejected when accessing name | HTTP parser may reject earlier on wire. |
+| Header name containing space | Violates RFC token; custom strict token regex rejects | HTTP server may reject earlier. |
+| Header name with underscore | Valid per `tchar` | Proxy/config may treat differently. |
+| Duplicate `X-Request-Id` values | Each element checked when iterating `getHeaders` | Define application's duplicate policy. |
+| Header value with assigned Unicode | May pass default predicate | On-wire encoding/parser + field grammar. |
+| Header value with unassigned Unicode | Typically rejected by default predicate on read | Test against version/Java Unicode tables. |
+| Very long header | May pass character predicate | Server/proxy header-size budgets. |
+| `Host: attacker.example` | Characters may be valid | Trusted hostname/proxy policy. |
+| `Forwarded: host=...` from untrusted client | Characters may be valid | Never trust forwarded headers from the Internet. |
+| CORS preflight `OPTIONS` | Header names/values may be valid | Allowed origin/method/headers/credentials. |
+| `400` response missing security headers | May have failed before header writers | Check response-emitting layer. |
 
-### 20.1. Sau khi đổi proxy, servlet container hoặc Spring Security
+### 20.1. After changing proxy, servlet container, or Spring Security
 
-Chạy lại test với thông tin chính xác:
+Re-run tests with accurate details:
 
 - Spring Security `spring-security-web` version.
-- Servlet container và HTTP connector version/config.
-- Gateway/WAF/CDN header forwarding và size limits.
-- HTTP/1.1/2/3 path mà client thực sử dụng.
-- Allowed header name/value predicates và bean/customizer thực sự được nạp.
-- Các endpoints có đọc hay duyệt headers không.
+- Servlet container and HTTP connector version/config.
+- Gateway/WAF/CDN header forwarding and size limits.
+- HTTP/1.1/2/3 path actually used by clients.
+- Allowed header name/value predicates and the bean/customizer actually loaded.
+- Whether endpoints read or iterate headers.
 - CORS/auth/CSRF/authorization behavior.
-- Error handling, response headers và logging.
+- Error handling, response headers, and logging.
 
-Một thay đổi HTTP server có thể chặn header **trước** khi unit test trong Spring Security từng thấy; đó là lý do cần kiểm thử nhiều lớp.
+An HTTP server change can block a header **before** Spring Security unit tests ever saw it; that is why multi-layer testing is essential.
 
-## 21. Reactive/WebFlux: API tương ứng, request model khác
+## 21. Reactive/WebFlux: corresponding APIs, different request model
 
-Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** bao gồm Servlet lẫn Reactive. Bài này tập trung vào `StrictHttpFirewall` của Servlet; với WebFlux, **không áp nguyên bean Servlet này vào Reactive HTTP server**.
+The **SPRING_SECURITY_HTTP_PROTECTION** service covers both Servlet and Reactive. This lesson focuses on Servlet's `StrictHttpFirewall`; in WebFlux, **never apply this Servlet bean directly to a Reactive HTTP server**.
 
-| Chủ đề | Servlet | Reactive/WebFlux |
+| Topic | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
 | Security chain manager | `FilterChainProxy` | `WebFilterChainProxy` |
 | Firewall API | `HttpFirewall` | `ServerWebExchangeFirewall` |
 | Strict implementation | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
-| Allowed header-name predicate | `setAllowedHeaderNames(Predicate<String>)` | API tương ứng theo Reactive firewall/version |
-| Allowed header-value predicate | `setAllowedHeaderValues(Predicate<String>)` | API tương ứng theo Reactive firewall/version |
+| Allowed header-name predicate | `setAllowedHeaderNames(Predicate<String>)` | Corresponding API per Reactive firewall/version |
+| Allowed header-value predicate | `setAllowedHeaderValues(Predicate<String>)` | Corresponding API per Reactive firewall/version |
 | Security matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
 | Header writer | `HeaderWriter` / `HeaderWriterFilter` | `ServerHttpHeadersWriter` / `HttpHeaderWriterWebFilter` |
-| Test | `MockHttpServletRequest`, MockMvc, Servlet server | `MockServerWebExchange`, WebTestClient, Reactive HTTP server |
+| Testing | `MockHttpServletRequest`, MockMvc, Servlet server | `MockServerWebExchange`, WebTestClient, Reactive HTTP server |
 
-Các phiên bản hiện đại của `StrictServerWebExchangeFirewall` có những setter tên tương tự về header names/values. Nhưng **thứ tự xử lý và API Reactive không được suy từ Servlet wrapper behavior một cách máy móc**. Cần đối chiếu implementation/version và kiểm thử Reactor Netty/Reactive server thật khi vấn đề nằm ở HTTP protocol parsing.
+Modern versions of `StrictServerWebExchangeFirewall` provide similarly named setters for header names/values. However, **processing order and Reactive APIs must not be inferred mechanically from Servlet wrapper behavior**. Verify the implementation/version and test against a real Reactor Netty/Reactive server when issues lie in HTTP protocol parsing.
 
-### 21.1. Ví dụ Reactive chỉ mang tính khái niệm
+### 21.1. Conceptual Reactive example only
 
 ```java
 import org.springframework.security.web.server.firewall.StrictServerWebExchangeFirewall;
@@ -1147,128 +1147,128 @@ import org.springframework.security.web.server.firewall.StrictServerWebExchangeF
 StrictServerWebExchangeFirewall firewall =
     new StrictServerWebExchangeFirewall();
 
-// Thường không cần chỉnh: giữ default constraints.
-// Nếu phải custom, đối chiếu Javadoc Reactive đúng version.
+// Usually no edits needed: keep default constraints.
+// If customization is required, consult Reactive Javadoc for your exact version.
 ```
 
-Không chèn đoạn này vào một Servlet SecurityFilterChain hoặc cho rằng nó tự được dùng chỉ vì có biến Java. Việc đăng ký firewall Reactive cần tuân theo cơ chế cấu hình WebFlux/Spring Security Reactive của dự án.
+Do not drop this snippet into a Servlet SecurityFilterChain or assume it automatically takes effect merely by existing as a Java variable. Registering a Reactive firewall must follow your project's WebFlux/Spring Security Reactive configuration mechanism.
 
-### 21.2. Test WebTestClient không thay HTTP parser
+### 21.2. WebTestClient tests do not replace the HTTP parser
 
-WebTestClient với mock exchange không mô phỏng mọi ràng buộc HTTP/2 frame, gateway normalization hay kích thước header block. Nếu test hạ tầng HTTP parser/ingress, cần có môi trường Reactive HTTP server thật cùng proxy mục tiêu.
+`WebTestClient` with mock exchanges does not simulate all HTTP/2 framing, gateway normalization, or header block size limits. When testing HTTP parser/ingress infrastructure, use a real Reactive HTTP server alongside the target proxy.
 
-## 22. Bài tập tình huống có đáp án định hướng
+## 22. Practice scenarios with guided answers
 
-### Bài A — CRLF trong header value
+### Scenario A — CRLF in header value
 
-Một unit test dùng `MockHttpServletRequest` với `X-Request-Id: "abc\r\nInjected: yes"`. `getFirewalledRequest` trả về wrapper bình thường nhưng `safe.getHeader("X-Request-Id")` ném exception.
+A unit test uses `MockHttpServletRequest` with `X-Request-Id: "abc\r\nInjected: yes"`. `getFirewalledRequest` returns the wrapper normally, yet `safe.getHeader("X-Request-Id")` throws an exception.
 
-**Định hướng:** header-value validation có thể chạy *lazy* khi đọc. Test phải gọi getter phù hợp. Không kết luận firewall hỏng vì bước tạo wrapper chưa ném exception.
+**Guidance:** header-value validation can execute *lazily* on read. Tests must invoke the appropriate getter. Do not conclude the firewall is broken because wrapper creation did not throw.
 
-### Bài B — Header không bao giờ được đọc
+### Scenario B — Header never read
 
-Một request mock có field value bất thường nhưng controller không đọc field ấy, và test chỉ assert status `200`.
+A mock request carries an abnormal field value, yet the controller never reads that field and the test only asserts status `200`.
 
-**Định hướng:** không thể kết luận predicate đã kiểm tra field đó. HTTP parser có thể lọc ở wire; nếu cần chứng minh firewall predicate, viết unit test trực tiếp với getter/enumeration.
+**Guidance:** you cannot conclude the predicate inspected that field. The HTTP parser may filter on the wire; to verify the firewall predicate, write direct unit tests calling getters/enumerations.
 
-### Bài C — Cấm dấu semicolon trên mọi header value
+### Scenario C — Banning semicolons across all header values
 
-Nhóm security viết predicate value chỉ cho chữ, số và dấu gạch ngang. Browser gửi `Cookie: sid=123; theme=dark` và frontend liên tục lỗi.
+A security team writes a value predicate allowing only letters, digits, and hyphens. Browsers send `Cookie: sid=123; theme=dark` and the frontend breaks repeatedly.
 
-**Định hướng:** semicolon là bình thường trong Cookie/Content-Type/Accept values; khác semicolon trong URI path. Dùng default predicate và parser/validation theo từng header.
+**Guidance:** semicolons are normal in Cookie/Content-Type/Accept values, unlike semicolons in URI paths. Use default predicates alongside per-header parsers/validators.
 
-### Bài D — Case-sensitive tên header
+### Scenario D — Case-sensitive header names
 
-Một rule custom chỉ cho `X-Client-Mode` chính xác cách viết này; HTTP/2 browser gửi `x-client-mode`.
+A custom rule allows only exact spelling `X-Client-Mode`; HTTP/2 browsers send `x-client-mode`.
 
-**Định hướng:** field names là case-insensitive; không xây policy trái HTTP semantics. Dùng regex token chung hoặc `equalsIgnoreCase` khi cần nhận diện header cụ thể.
+**Guidance:** field names are case-insensitive; never build policies violating HTTP semantics. Use general token regexes or `equalsIgnoreCase` when identifying a specific header.
 
-### Bài E — Host có ký tự hợp lệ nhưng không được tin
+### Scenario E — Host has valid characters yet is untrusted
 
-Request gửi `Host: attacker.example`; predicate value cho qua và ứng dụng xây password-reset URL theo Host.
+A request sends `Host: attacker.example`; the value predicate lets it pass and the app constructs password-reset URLs from Host.
 
-**Định hướng:** character validity không đồng nghĩa trusted host. Cấu hình host/forwarded trust tại ingress, có thể thêm `setAllowedHostnames`, không dựng security links từ Host chưa validate.
+**Guidance:** character validity does not mean a trusted host. Configure host/forwarded trust at ingress, optionally add `setAllowedHostnames`, and never construct security links from an unvalidated Host.
 
-### Bài F — CORS Origin bị từ chối
+### Scenario F — CORS Origin rejected
 
-`Origin: https://evil.example` vượt firewall nhưng browser không đọc được response do CORS.
+`Origin: https://evil.example` passes the firewall yet browsers cannot read the response due to CORS.
 
-**Định hướng:** đây là CORS policy, không phải firewall-value predicate. Không nới CORS chỉ vì header có cú pháp hợp lệ.
+**Guidance:** this is CORS policy, not a firewall-value predicate. Never relax CORS just because the header has valid syntax.
 
-### Bài G — Hai X-Request-Id values
+### Scenario G — Two X-Request-Id values
 
-Một request mock có hai giá trị cùng tên; giá trị đầu hợp lệ, giá trị thứ hai chứa CRLF. `getHeader` chỉ trả một giá trị.
+A mock request has two values with the same name; the first is valid, the second contains CRLF. `getHeader` returns only one value.
 
-**Định hướng:** dùng `getHeaders` và duyệt enumeration để kiểm tra từng value trong test; định nghĩa duplicate handling ở tầng ứng dụng nếu cần.
+**Guidance:** use `getHeaders` and iterate the enumeration to check every value in tests; define duplicate handling at the application layer if needed.
 
-### Bài H — Header quá lớn
+### Scenario H — Header too large
 
-Client nhận `431` do header block vượt giới hạn gateway; test `StrictHttpFirewall` với cùng một Java String lại pass predicate.
+Client receives `431` because the header block exceeds gateway limits; a `StrictHttpFirewall` test with the same Java String passes the predicate.
 
-**Định hướng:** ký tự hợp lệ khác byte/size budget. Giới hạn headers ở HTTP server/edge; đừng cố ép mọi size policy bằng `Predicate<String>`.
+**Guidance:** valid characters differ from byte/size budgets. Enforce header limits at the HTTP server/edge; do not try to enforce all size policies with `Predicate<String>`.
 
-### Bài I — Authorization token hợp lệ về ký tự nhưng sai chữ ký
+### Scenario I — Authorization token has valid characters yet bad signature
 
-`Authorization: Bearer ...` qua firewall, API trả `401`.
+`Authorization: Bearer ...` passes the firewall, and the API returns `401`.
 
-**Định hướng:** authentication provider/filter chịu trách nhiệm token signature, expiry và scheme; firewall không thay xác thực.
+**Guidance:** authentication providers/filters govern token signatures, expiry, and schemes; the firewall does not replace authentication.
 
-### Bài J — Cookie session POST bị 403
+### Scenario J — Cookie session POST gets 403
 
-HTTP headers có ký tự hợp lệ, request POST vẫn `403`.
+HTTP headers have valid characters, yet the POST request still gets `403`.
 
-**Định hướng:** kiểm tra CSRF token, session và authorization. Đừng thay `setAllowedHeaderValues` để sửa CSRF.
+**Guidance:** check CSRF token, session, and authorization. Do not alter `setAllowedHeaderValues` to fix CSRF.
 
-### Bài K — Tắt firewall-value check cho legacy client
+### Scenario K — Disabling firewall value checks for a legacy client
 
-Một client gửi ký tự NUL trong custom header; nhóm định dùng `value -> true`.
+A client sends NUL characters in a custom header; the team considers using `value -> true`.
 
-**Định hướng:** sửa client/protocol hoặc chuyển dữ liệu sang body có định dạng; không vô hiệu hóa phòng vệ chung chỉ vì một client lỗi.
+**Guidance:** fix the client/protocol or move data to a structured body; never disable global defenses for one faulty client.
 
-### Bài L — HTTP/2 pseudoheaders
+### Scenario L — HTTP/2 pseudoheaders
 
-Một developer muốn cho `:authority` vào `setAllowedHeaderNames`.
+A developer wants to add `:authority` into `setAllowedHeaderNames`.
 
-**Định hướng:** pseudoheaders được HTTP/2 parser xử lý ở protocol layer, không phải request header field name thông thường cho application. Kiểm tra server request abstraction và Host/authority trust boundary.
+**Guidance:** pseudoheaders are handled by the HTTP/2 parser at the protocol layer, not as ordinary application request header field names. Check the server's request abstraction and Host/authority trust boundary.
 
-### Bài M — Proxy thêm X-Forwarded-Proto
+### Scenario M — Proxy adds X-Forwarded-Proto
 
-Gateway gửi `X-Forwarded-Proto: https`; giá trị qua predicate và backend lập tức tin request là HTTPS dù client có thể tự gửi header tương tự.
+The gateway sends `X-Forwarded-Proto: https`; the value passes the predicate and the backend immediately trusts the request is HTTPS even though clients can send the same header directly.
 
-**Định hướng:** gateway phải strip/overwrite forwarded headers do client cung cấp; chỉ bật forwarded handling cho trusted proxies. Character predicate không xác định nguồn gốc header.
+**Guidance:** the gateway must strip/overwrite client-supplied forwarded headers; enable forwarded handling only for trusted proxies. Character predicates do not verify header provenance.
 
-### Bài N — Tên header chứa space trong MockMvc
+### Scenario N — Header name with space in MockMvc
 
-Test mock tạo `X Request Id`; firewall có thể từ chối khi gọi `getHeader`, còn production trả `400` trước Java.
+A mock test creates `X Request Id`; the firewall rejects when `getHeader` is called, whereas production returns `400` before Java.
 
-**Định hướng:** cả hai hành vi có thể đúng ở những tầng khác nhau. Unit test kiểm chứng predicate; HTTP parser test xác minh wire behavior.
+**Guidance:** both behaviors can be right at different layers. Unit tests verify predicates; HTTP parser tests verify on-wire behavior.
 
-## 23. Checklist production
+## 23. Production checklist
 
-1. **Phân biệt tên và giá trị header**: name có HTTP `token` grammar, value có syntax theo field.
-2. **Giữ `StrictHttpFirewall` mặc định** trừ khi có yêu cầu được phê duyệt.
-3. **Hiểu các header checks có thể lazy trên `FirewalledRequest`**; test getter/enumeration thực sự.
-4. **Không xem `getFirewalledRequest(...)` trả wrapper là bằng chứng mọi header đã được duyệt**.
-5. **Không thay header predicates bằng `name -> true` hoặc `value -> true` để né lỗi client**.
-6. **Nếu siết, ưu tiên compose với default predicates** và xác minh API/version tương ứng.
-7. **Không dùng global `setAllowedHeaderValues` để validate một custom header cụ thể**.
-8. **Không phân biệt hoa/thường với field names**, nhất là khi có HTTP/2.
-9. **Không cấm dấu cách, semicolon, comma bừa bãi trong mọi field values**.
-10. **Giữ CR/LF, NUL và control-character handling chặt chẽ** tại parser/firewall, không phản chiếu raw data.
-11. **Đặt byte size/header count limits ở gateway/HTTP server**, không coi Java `String.length` là tổng bytes on-wire.
-12. **Không tin `Host`/`Forwarded` chỉ vì values có ký tự hợp lệ**; xác định trusted ingress.
-13. **Không xem `Origin` hợp lệ là CORS allowed**, và không xem `Authorization` hợp lệ về ký tự là authenticated.
-14. **Giữ CSRF/session rules** cho POST/PUT/PATCH/DELETE theo kiểu xác thực.
-15. **Phân biệt request header validation với CSP/HSTS/response header writers**.
-16. **Test unit + MockMvc + HTTP server/proxy** ở đúng những ranh giới cần chứng minh.
-17. **Test duplicate headers**, các values khác nhau và cách ứng dụng đọc chúng.
-18. **Ghi log bằng escaping và loại bỏ secrets**, không lưu raw Authorization/Cookie.
-19. **Đừng kỳ vọng `StrictHttpFirewall` ngăn mọi request smuggling**, vì framing/parsing có thể xảy ra trước Java.
-20. **Kiểm tra API đúng stack Servlet/Reactive** và version Spring Security.
-21. **Khi đổi firewall hoặc HTTP parser, chạy regression** với CORS, authentication, CSRF, header size và protected routes.
-22. **Ghi rõ policy owner, threat model, test evidence và rollback plan** cho mọi ngoại lệ.
+1. **Distinguish header names and values**: names follow HTTP `token` grammar, values follow field-specific syntax.
+2. **Keep `StrictHttpFirewall` at defaults** unless there is an approved requirement.
+3. **Understand header checks may be lazy on `FirewalledRequest`**; actually test getters/enumerations.
+4. **Never treat `getFirewalledRequest(...)` returning a wrapper as proof every header was vetted**.
+5. **Never replace header predicates with `name -> true` or `value -> true` to bypass client bugs**.
+6. **When tightening, compose with default predicates** and verify the matching API/version.
+7. **Never use global `setAllowedHeaderValues` to validate one specific custom header**.
+8. **Never apply case-sensitivity to field names**, especially with HTTP/2.
+9. **Never blindly ban spaces, semicolons, or commas across all field values**.
+10. **Keep CR/LF, NUL, and control-character handling strict** at parser/firewall without reflecting raw data.
+11. **Set byte size/header count limits at gateway/HTTP server**, not treating Java `String.length` as wire bytes.
+12. **Never trust `Host`/`Forwarded` solely because values have valid characters**; define trusted ingress.
+13. **Never equate valid `Origin` with CORS allowed**, or character-valid `Authorization` with authenticated.
+14. **Preserve CSRF/session rules** for POST/PUT/PATCH/DELETE per authentication style.
+15. **Distinguish request header validation from CSP/HSTS/response header writers**.
+16. **Test unit + MockMvc + HTTP server/proxy** at the exact boundaries you need to prove.
+17. **Test duplicate headers**, differing values, and how the application reads them.
+18. **Log with escaping and scrub secrets**, never storing raw Authorization/Cookies.
+19. **Do not expect `StrictHttpFirewall` to stop all request smuggling**, as framing/parsing happens before Java.
+20. **Check APIs for the exact Servlet/Reactive stack** and Spring Security version.
+21. **When changing the firewall or HTTP parser, run regressions** for CORS, authentication, CSRF, header sizes, and protected routes.
+22. **Document policy owner, threat model, test evidence, and rollback plan** for every exception.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security Javadoc — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
@@ -1287,4 +1287,3 @@ Test mock tạo `X Request Id`; firewall có thể từ chối khi gọi `getHea
 - [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/)
 - [Spring Framework Reference — MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html)
 - [OWASP — HTTP Response Splitting](https://owasp.org/www-community/attacks/HTTP_Response_Splitting)
-

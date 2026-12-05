@@ -1,262 +1,262 @@
-# Đánh giá câu trả lời có căn cứ và tính đúng của trích dẫn trong RAG
+# Evaluating Grounded Answers and Citation Correctness in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — thực hành đánh giá chất lượng ứng dụng Spring AI qua bộ dữ liệu, relevance, fact checking, RAG và tool calling; kết hợp metrics, traces, token, chi phí và độ trễ để tìm nguyên nhân suy giảm theo phiên bản prompt, model và pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — practicing quality evaluation of Spring AI applications through datasets, relevance, fact checking, RAG, and tool calling; combining metrics, traces, tokens, cost, and latency to isolate root causes of regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **câu trả lời có căn cứ vào ngữ cảnh (groundedness/faithfulness)**, **đúng thực tế (factual correctness)** và **trích dẫn đúng nguồn (citation correctness)**.
-2. Tách câu trả lời thành những **nhận định có thể kiểm chứng (claims)**, kiểm tra bằng chứng hỗ trợ từng nhận định và phát hiện câu khẳng định vượt quá phạm vi nguồn.
-3. Thiết kế bộ dữ liệu có câu hỏi, ngữ cảnh cuối đã cung cấp cho model, claim chuẩn, citation markers, nguồn và phiên bản tài liệu.
-4. Xây rubric cùng các metric như **grounded claim rate**, **citation validity**, **citation support precision**, **citation coverage** và **completeness**, với mẫu số và trạng thái không thể đánh giá được định nghĩa rõ ràng.
-5. Tổ chức việc chấm bằng quy tắc xác định, LLM-as-a-judge và người duyệt; tích hợp vào pipeline Spring AI rồi dùng observability để khoanh vùng lỗi.
+1. Distinguish between **context-grounded answers (groundedness/faithfulness)**, **factual correctness**, and **citation correctness**.
+2. Decompose an answer into **verifiable claims**, check supporting evidence for each claim, and detect statements that go beyond the scope of the sources.
+3. Design datasets containing questions, final context supplied to the model, golden claims, citation markers, sources, and document versions.
+4. Build rubrics and metrics such as **grounded claim rate**, **citation validity**, **citation support precision**, **citation coverage**, and **completeness**, with clearly defined denominators and unjudged states.
+5. Organize scoring using deterministic rules, LLM-as-a-judge, and human reviewers; integrate into a Spring AI pipeline and use observability to isolate failures.
 
-## 1. Vì sao RAG cần đánh giá cả căn cứ và trích dẫn?
+## 1. Why Does RAG Need Evaluation of Both Groundedness and Citations?
 
-RAG (Retrieval-Augmented Generation) cung cấp tài liệu ngoài cho mô hình ngôn ngữ trước khi sinh câu trả lời. Mô hình có thể **trả lời đúng nhưng trích dẫn sai**, **trích đúng nguồn nhưng hiểu sai**, hoặc **đưa ra kết luận nghe hợp lý mà không được tài liệu hỗ trợ**.
+RAG (Retrieval-Augmented Generation) supplies external documents to a language model before generating an answer. A model can **answer correctly while citing the wrong source**, **cite the right source while misinterpreting it**, or **state a plausible-sounding conclusion unsupported by the documents**.
 
-Nếu chỉ đo `Recall@K` của retriever, ta biết những nguồn liên quan *đã được tìm thấy* nhưng chưa biết câu trả lời có sử dụng đúng chúng không. Nếu chỉ đo answer relevance, ta biết câu trả lời có hướng vào câu hỏi nhưng chưa biết từng mệnh đề có bằng chứng hay không.
+If you only measure retriever `Recall@K`, you know relevant sources *were found*, not whether the answer used them properly. If you only measure answer relevance, you know the answer addresses the question, not whether each statement has evidence.
 
 ```mermaid
 flowchart LR
-    Q["Câu hỏi"] --> R["Retrieval / rerank"]
-    R --> D["Nguồn được tìm thấy"]
-    D --> C["Ngữ cảnh sau lọc, cắt, ghép"]
-    C --> G["ChatModel sinh câu trả lời"]
-    G --> A["Câu trả lời + citation markers"]
-    A --> CL["Tách các claims"]
-    C --> J["Bộ kiểm chứng claim–evidence"]
+    Q["Question"] --> R["Retrieval / rerank"]
+    R --> D["Retrieved sources"]
+    D --> C["Context after filter, truncation, assembly"]
+    C --> G["ChatModel generates answer"]
+    G --> A["Answer + citation markers"]
+    A --> CL["Extract claims"]
+    C --> J["Claim-evidence verifier"]
     CL --> J
     A --> J
     J --> OUT["Groundedness + citation correctness"]
-    OUT --> T["Kết quả evaluation + trace"]
+    OUT --> T["Evaluation results + trace"]
 ```
 
-Điểm cốt lõi là kiểm chứng trên **ngữ cảnh thực sự được chuyển vào lời gọi model**, sau khi advisor, reranker, template, compression hoặc token trimming đã xử lý. Một ID tài liệu nằm trong log retrieval chưa đủ chứng minh nội dung của tài liệu đó còn ở prompt.
+The core principle is verifying against the **actual context passed into the model call**, after advisors, rerankers, templates, compression, or token trimming have run. A document ID in retrieval logs does not prove that document's content remained in the prompt.
 
-## 2. Phân biệt các tiêu chí chất lượng
+## 2. Distinguishing Quality Criteria
 
-| Tiêu chí | Câu hỏi cần trả lời | Dữ liệu tham chiếu | Ví dụ lỗi |
+| Criterion | Question to Answer | Reference Data | Failure Example |
 | --- | --- | --- | --- |
-| **Groundedness / faithfulness** | Từng nhận định trong câu trả lời có được bằng chứng **đã cấp cho model** hỗ trợ không? | Nội dung prompt/tool messages tại đúng lượt gọi model | Prompt ghi 3 ngày, model nói 2 ngày |
-| **Factual correctness** | Nhận định có đúng với sự thật hoặc quy định đang áp dụng không? | Golden answer, nguồn chuẩn độc lập, ngày hiệu lực | Prompt dùng chính sách cũ 5 ngày nên model trả 5 thay vì 3 ngày hiện hành |
-| **Answer relevance** | Câu trả lời có giải quyết đúng câu hỏi không? | Câu hỏi + câu trả lời | Người dùng hỏi ai duyệt, model chỉ giải thích phụ cấp |
-| **Completeness** | Có đủ các ý bắt buộc, điều kiện và ngoại lệ không? | Bộ required facts/gold claims | Đúng thời hạn nhưng bỏ sót người phê duyệt |
-| **Citation validity** | Marker hoặc liên kết trỏ tới nguồn hợp lệ, tồn tại trong tập evidence được phép trích dẫn không? | Bảng marker → source, citation schema | Dẫn `[7]` dù prompt chỉ có `[1]`, `[2]` |
-| **Citation support / attribution** | Nguồn được trích **có thực sự chứng minh** câu được gắn trích dẫn không? | Claim + đúng đoạn được trích trong final context | Dẫn tài liệu phụ cấp ăn cho câu “trưởng bộ phận duyệt” |
-| **Citation coverage** | Những nhận định phải có nguồn có được gắn **đủ trích dẫn hỗ trợ** không? | Các claims + rubric yêu cầu dẫn nguồn | Có nhiều câu mang dữ kiện nhưng chỉ dẫn nguồn cho câu đầu |
+| **Groundedness / faithfulness** | Is every claim in the answer supported by evidence **provided to the model**? | Prompt/tool message content at that exact model call | Prompt states 3 days, model says 2 days |
+| **Factual correctness** | Does the claim match reality or the currently effective policy? | Golden answer, independent authoritative source, effective date | Prompt used outdated 5-day policy, so model answers 5 instead of current 3 days |
+| **Answer relevance** | Does the answer actually address the question asked? | Question + answer | User asks who approves; model only explains allowances |
+| **Completeness** | Are all mandatory points, conditions, and exceptions included? | Required facts / gold claims set | Deadline is right, but approver is omitted |
+| **Citation validity** | Does the marker or link point to a valid source present in the citable evidence set? | Marker → source table, citation schema | Cites `[7]` when the prompt only has `[1]`, `[2]` |
+| **Citation support / attribution** | Does the cited source **actually prove** the statement attached to it? | Claim + exact cited passage in final context | Cites meal allowance doc for “department head approves” |
+| **Citation coverage** | Do claims requiring attribution carry **sufficient supporting citations**? | Claims + citation-requirement rubric | Multiple factual sentences, but only the first sentence has a citation |
 
-**Groundedness khác factual correctness:** Một tài liệu cũ ghi “5 ngày” và model trả “5 ngày” có thể **grounded** vào chính tài liệu cũ đó, nhưng **sai theo quy định mới**. Ngược lại, model trả “3 ngày” tình cờ đúng thực tế dù prompt không có căn cứ thì có thể **factually correct nhưng ungrounded**.
+**Groundedness differs from factual correctness:** An outdated document saying “5 days” and a model answering “5 days” can be **grounded** in that old document, yet **factually wrong under current policy**. Conversely, a model answering “3 days” that happens to be true despite having no basis in the prompt can be **factually correct yet ungrounded**.
 
-**Citation validity khác citation support:** Marker `[D01]` tồn tại mới chứng minh liên kết có đích; phải đọc đoạn của D01 để xác nhận nó hỗ trợ **đúng claim được trích**. Một trích dẫn hợp lệ về mặt cú pháp vẫn có thể là trích dẫn sai.
+**Citation validity differs from citation support:** The existence of marker `[D01]` only proves the link has a target; you must read D01's passage to confirm it supports **the exact claim being cited**. A syntactically valid citation can still be a wrong citation.
 
-## 3. Ví dụ xuyên suốt: câu trả lời và bằng chứng
+## 3. Running Example: Answer and Evidence
 
-Giả sử hệ thống tra cứu **quy định công tác giả định** của doanh nghiệp. Corpus ở thời điểm kiểm thử gồm:
+Suppose a system looks up a company's **hypothetical business travel policy**. The corpus at evaluation time consists of:
 
-| Nguồn | Đoạn evidence đã được đưa vào prompt cuối | Vai trò |
+| Source | Evidence Passage Placed into Final Prompt | Role |
 | --- | --- | --- |
-| `D01@v3` — marker `[1]` | “Đơn công tác phải nộp **trước ít nhất 3 ngày làm việc**, trừ trường hợp khẩn cấp được xác nhận.” | Thời hạn và ngoại lệ |
-| `D02@v3` — marker `[2]` | “**Trưởng bộ phận** phê duyệt đơn công tác.” | Người phê duyệt |
-| `D03@v3` — marker `[3]` | “Khi **chi phí vượt hạn mức**, cần có **phê duyệt bổ sung của tài chính**.” | Phê duyệt bổ sung |
-| `D07@v3` — marker `[4]` | “Phụ cấp tiền ăn tối đa là 150.000 đồng một ngày.” | Cùng chủ đề, không hỗ trợ ba ý hỏi |
+| `D01@v3` — marker `[1]` | “Travel requests must be submitted **at least 3 business days in advance**, except in confirmed emergencies.” | Deadline and exception |
+| `D02@v3` — marker `[2]` | “The **department head** approves travel requests.” | Approver |
+| `D03@v3` — marker `[3]` | “When **expenses exceed the cap**, **additional finance approval** is required.” | Additional approval |
+| `D07@v3` — marker `[4]` | “Maximum meal allowance is 150,000 VND per day.” | Same topic, does not support the three questions |
 
-Người dùng hỏi: **“Đơn công tác phải nộp trước bao lâu, ai duyệt, và khi nào cần duyệt thêm?”**
+User asks: **“How far in advance must a travel request be submitted, who approves it, and when is additional approval needed?”**
 
-Một câu trả lời có căn cứ và trích dẫn phù hợp:
+A grounded answer with proper citations:
 
-> “Thông thường, đơn phải nộp trước **ít nhất 3 ngày làm việc**; có ngoại lệ cho trường hợp khẩn cấp được xác nhận **[1]**. **Trưởng bộ phận** duyệt đơn **[2]**. Khi chi phí vượt hạn mức, cần có phê duyệt bổ sung từ **tài chính [3]**.”
+> “Normally, requests must be submitted **at least 3 business days** in advance; an exception applies for confirmed emergencies **[1]**. The **department head** approves requests **[2]**. When expenses exceed the cap, additional approval from **finance [3]** is required.”
 
-Các biến thể sau thể hiện **những lỗi khác nhau**:
+The following variants illustrate **different failure modes**:
 
-| Câu trả lời | Nhận xét |
+| Answer | Assessment |
 | --- | --- |
-| “Nộp trước **2 ngày làm việc** [1].” | Marker tồn tại nhưng claim **mâu thuẫn** với `[1]` |
-| “**Phòng nhân sự** phê duyệt [2].” | Marker tồn tại, claim không được `[2]` hỗ trợ |
-| “Nộp trước 3 ngày làm việc [4].” | Nội dung có thể đúng nhưng **nguồn [4] không chứng minh thời hạn** |
-| “Nộp trước 3 ngày làm việc [8].” | `[8]` không tồn tại trong evidence: **citation validity fail** |
-| “Nộp trước 3 ngày làm việc; trưởng bộ phận duyệt.” | Nội dung đúng nhưng **thiếu citation** nếu nghiệp vụ bắt buộc phải dẫn nguồn |
-| “Mọi đơn đều phải nộp trước 3 ngày làm việc [1].” | Phát biểu **quá tuyệt đối**: `[1]` có ngoại lệ khẩn cấp |
-| “Nộp trước 3 ngày [1], trưởng bộ phận duyệt [2], và nhân sự gửi email xác nhận.” | Hai claim đầu được hỗ trợ; claim cuối **chưa có bằng chứng** |
+| “Submit **2 business days** in advance [1].” | Marker exists, but claim **contradicts** `[1]` |
+| “**HR** approves [2].” | Marker exists, claim is not supported by `[2]` |
+| “Submit 3 business days in advance [4].” | Content may be true, but **source [4] does not prove the deadline** |
+| “Submit 3 business days in advance [8].” | `[8]` does not exist in evidence: **citation validity fail** |
+| “Submit 3 business days in advance; department head approves.” | Content is right, but **missing citations** if policy mandates attribution |
+| “All requests must be submitted 3 business days in advance [1].” | Statement is **over-absolutized**: `[1]` contains an emergency exception |
+| “Submit 3 days in advance [1], department head approves [2], and HR sends a confirmation email.” | First two claims supported; last claim **has no evidence** |
 
-Một điểm quan trọng: nguồn `[1]` chứa điều kiện **“ngày làm việc”** và ngoại lệ khẩn cấp. Nếu model bỏ từ “làm việc” hoặc thay “thông thường” bằng “luôn luôn”, cần xem có thay đổi ý nghĩa trong phạm vi nghiệp vụ không. Không chỉ so chuỗi từ khóa để kết luận.
+One crucial detail: source `[1]` contains the condition **“business days”** and the emergency exception. If the model drops “business” or replaces “normally” with “always,” inspect whether the meaning changed within the business domain. Never conclude solely by keyword matching.
 
-## 4. Tách câu trả lời thành các claim có thể kiểm chứng
+## 4. Decomposing Answers into Verifiable Claims
 
-Đánh giá nguyên một câu dài bằng một nhãn “đúng/sai” khó giải thích khi có vài phần đúng và vài phần sai. Nên phân tách thành **atomic claims**: mỗi claim diễn đạt một mệnh đề có thể đối chiếu với evidence.
+Grading an entire long paragraph with a single “pass/fail” label is hard to explain when some parts are right and others are wrong. Decompose answers into **atomic claims**: each claim expresses a single proposition verifiable against evidence.
 
-Ví dụ:
+Example:
 
-> “Đơn nộp trước ít nhất 3 ngày làm việc và trưởng bộ phận phê duyệt; riêng đơn vượt hạn mức cần tài chính duyệt thêm.”
+> “Requests must be submitted at least 3 business days in advance and approved by the department head; requests exceeding the cap also require finance approval.”
 
-Có thể tách thành:
+This can be decomposed into:
 
-- `C1`: “Thời hạn thông thường: ít nhất 3 ngày làm việc.”
-- `C2`: “Trưởng bộ phận phê duyệt đơn công tác.”
-- `C3`: “Nếu vượt hạn mức chi phí, cần tài chính phê duyệt bổ sung.”
+- `C1`: “Standard deadline: at least 3 business days in advance.”
+- `C2`: “The department head approves travel requests.”
+- `C3`: “If expenses exceed the cap, additional finance approval is required.”
 
-Nếu câu trả lời còn nói “không có ngoại lệ”, tách thêm `C4` và đánh giá riêng. **Phủ định, điều kiện, định lượng, đối tượng, khoảng thời gian và phiên bản chính sách** là một phần của claim, không thể tự ý loại khi tách.
+If the answer also says “there are no exceptions,” extract `C4` and evaluate it separately. **Negations, conditions, quantities, subjects, time windows, and policy versions** are integral parts of a claim and must not be stripped during decomposition.
 
-### Các quy tắc tách claim
+### Claim Decomposition Rules
 
-1. **Bảo toàn ý nghĩa:** Giữ “ít nhất”, “ngày làm việc”, “chỉ khi”, “trừ trường hợp”, “theo bản hiệu lực từ ...”. Bỏ điều kiện có thể biến claim đúng thành sai.
-2. **Không chấp nhận claim được suy ra từ lỗi tách câu:** Claim extraction phải được chấm kiểm tra riêng ở bộ mẫu có người duyệt.
-3. **Phân biệt câu có tính sự kiện với câu điều phối:** “Dưới đây là thông tin” không cần citation; “Người dùng bắt buộc phải...” là claim và cần kiểm chứng.
-4. **Giữ ánh xạ tới vị trí văn bản:** Lưu `claim_id`, đoạn gốc hoặc offset, và các citation markers gắn với claim. Nếu câu có nhiều vế, citation ở cuối câu không tự động chứng minh tất cả các vế.
-5. **Cho phép nhiều nguồn:** Một claim có thể cần kết hợp hai tài liệu; chỉ đánh dấu được hỗ trợ khi **đủ các mảnh bằng chứng**.
+1. **Preserve meaning:** Keep “at least,” “business days,” “only when,” “except when,” “effective as of ...”. Dropping a condition can turn a true claim into a false one.
+2. **Do not accept claims distorted by decomposition bugs:** Claim extraction itself must be spot-checked separately on a human-reviewed sample.
+3. **Separate factual statements from framing prose:** “Here is the information” needs no citation; “Users must...” is a claim and requires verification.
+4. **Preserve text-position mapping:** Store `claim_id`, source sentence/offset, and citation markers attached to the claim. In multi-clause sentences, a citation at the end of the sentence does not automatically prove every clause.
+5. **Allow multi-source claims:** A claim may require combining two documents; mark it supported only when **all pieces of evidence are present**.
 
-### Trạng thái đánh giá claim
+### Claim Evaluation States
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| `SUPPORTED` | Evidence cuối thực sự chứng minh mệnh đề theo phạm vi câu hỏi | “3 ngày làm việc” có trong `[1]` |
-| `CONTRADICTED` | Evidence chứa thông tin trái với mệnh đề | Model ghi 2 ngày trong khi nguồn ghi 3 |
-| `NOT_ENOUGH_INFO` | Không có đủ evidence để xác nhận hoặc bác bỏ | Model nêu “cần email HR” khi nguồn không nhắc đến |
-| `PARTIALLY_SUPPORTED` | Chỉ một phần claim được chứng minh hoặc thiếu điều kiện quan trọng | Nói “đơn phải nộp trước 3 ngày” mà bỏ tính chất “làm việc” |
-| `UNJUDGED` | Thiếu nhãn, thiếu quyền truy cập evidence hoặc judge không thể kết luận | Mất snapshot prompt, tài liệu nguồn không thể kiểm tra |
+| `SUPPORTED` | Final evidence actually proves the proposition within the question's scope | “3 business days” is present in `[1]` |
+| `CONTRADICTED` | Evidence contains information opposing the proposition | Model writes 2 days when source states 3 |
+| `NOT_ENOUGH_INFO` | Insufficient evidence to confirm or refute | Model mentions “requires HR email” when sources never mention it |
+| `PARTIALLY_SUPPORTED` | Only part of the claim is proven, or a critical condition is omitted | Says “submit 3 days in advance” while omitting “business” |
+| `UNJUDGED` | Missing labels, no access to evidence, or judge cannot decide | Lost prompt snapshot, source document unavailable for inspection |
 
-Không nên gộp `NOT_ENOUGH_INFO` với `CONTRADICTED`. Cả hai đều chưa đạt groundedness nhưng gợi ý cách xử lý khác nhau: thiếu bằng chứng thì cần truy xuất/cấp dữ liệu hoặc từ chối, còn mâu thuẫn cần điều tra sai diễn giải hoặc sai phiên bản.
+Do not merge `NOT_ENOUGH_INFO` with `CONTRADICTED`. Both fail groundedness, yet point to different remedies: missing evidence calls for better retrieval/data or abstention, whereas contradiction calls for investigating misinterpretation or version mismatch.
 
-## 5. Trích dẫn phải được kiểm chứng ở cấp **claim–evidence**
+## 5. Citations Must Be Verified at the **Claim–Evidence** Level
 
-Mỗi marker trong câu trả lời phải trỏ tới **đúng đoạn** mà model được phép trích dẫn; một tài liệu có hàng chục trang thì trỏ về tiêu đề chung không đủ để đánh giá claim chi tiết.
+Every marker in the answer must point to the **exact passage** the model was allowed to cite; for a 50-page document, pointing to the top-level document title is insufficient for verifying detailed claims.
 
-### 5.1. Kiểm tra cấu trúc trích dẫn
+### 5.1. Structural Citation Checks
 
-Trước tiên kiểm tra bằng quy tắc xác định:
+First, run deterministic rules:
 
-- Marker có đúng cú pháp được yêu cầu, ví dụ `[1]`, `[2]`, hoặc một URI tài liệu hợp lệ?
-- Marker có trong **danh mục evidence cuối** của đúng lượt gọi model không?
-- Marker được ánh xạ đến đúng `source_id`, `chunk_id`, `revision` và vị trí trong prompt không?
-- Link hoặc anchor có đúng tài liệu/đoạn được phép truy cập không? Có bị thay revision sau thời điểm đánh giá không?
-- Nếu câu yêu cầu dẫn **trang/đoạn**, thông tin vị trí có mặt và nhất quán không?
+- Does the marker match the required syntax, e.g., `[1]`, `[2]`, or a valid document URI?
+- Does the marker exist in the **final evidence catalog** of that exact model call?
+- Does the marker map to the right `source_id`, `chunk_id`, `revision`, and prompt position?
+- Does the link or anchor refer to an authorized document/passage? Did its revision change after evaluation time?
+- If the task requires citing **page/section**, is location metadata present and consistent?
 
-Kiểm tra cấu trúc thường đơn giản, có thể chạy tự động và đáng tin cậy hơn một judge ngôn ngữ.
+Structural checks are straightforward, automatable, and more reliable than a language judge.
 
-### 5.2. Kiểm tra nguồn **thực sự chứng minh claim**
+### 5.2. Checking That the Source **Actually Proves the Claim**
 
-Ngay cả khi marker hợp lệ, cần xét quan hệ **nội dung và suy luận**:
+Even when a marker is valid, examine the **semantic and inferential relationship**:
 
-- **Direct support:** Câu trong evidence trực tiếp xác nhận claim.
-- **Compositional support:** Claim cần kết hợp nhiều nguồn hoặc một chuỗi suy luận hợp lệ có giải thích rõ.
-- **Insufficient support:** Nguồn chỉ nói cùng chủ đề, thiếu điều kiện, phủ định hoặc phạm vi.
-- **Contradictory evidence:** Nguồn được trích phản bác claim.
+- **Direct support:** A sentence in the evidence directly confirms the claim.
+- **Compositional support:** The claim requires combining multiple sources or a valid, clearly explained reasoning chain.
+- **Insufficient support:** The source merely shares the topic, or lacks a condition, negation, or scope.
+- **Contradictory evidence:** The cited source refutes the claim.
 
-Ví dụ claim “Khoản X được hoàn khi có hóa đơn” có thể cần cả:
+For example, the claim “Expense X is reimbursable with a receipt” may require both:
 
-- `D10`: “Khoản X thuộc nhóm chi phí được hoàn.”
-- `D11`: “Chỉ được hoàn chi phí nếu có hóa đơn hợp lệ.”
+- `D10`: “Expense X falls under reimbursable expenses.”
+- `D11`: “Expenses are reimbursed only with a valid receipt.”
 
-Nếu citation chỉ gắn `[D10]`, claim có thể thiếu điều kiện. Nếu có một tài liệu `D12` ghi đầy đủ quy tắc, citation `[D12]` có thể đủ. Đây là bài toán **support-set coverage**; không đánh giá bằng cách chỉ tìm thấy một ID trong gold set.
+If the citation attaches only `[D10]`, the claim may lack its condition. If a document `D12` states the complete rule, citing `[D12]` may suffice. This is **support-set coverage**; do not score by finding just one ID from a gold set.
 
-### 5.3. Trích dẫn thừa và trích dẫn sai
+### 5.3. Redundant and Wrong Citations
 
-Câu “Trưởng bộ phận duyệt [2][4]” có một nguồn đúng (`[2]`) và một nguồn không chứng minh được (`[4]`). Nếu rubric yêu cầu **mọi citation đều hỗ trợ claim**, câu này có thể đạt **claim groundedness** nhưng không đạt **citation precision tuyệt đối**. Hệ thống đánh giá nên ghi cả hai kết quả để chỉ ra vấn đề chính xác.
+The sentence “The department head approves [2][4]” has one supporting source (`[2]`) and one non-supporting source (`[4]`). If the rubric requires **every citation to support the claim**, this sentence may pass **claim groundedness** yet fail **strict citation precision**. The evaluation system should record both outcomes to pinpoint the exact issue.
 
-Với nhiều citation trong một câu, có thể có hai quan hệ cần ghi:
+With multiple citations on a sentence, two relationships should be tracked:
 
-- `claim → support_set`: một hay nhiều nguồn **đồng thời cần thiết** để chứng minh claim.
-- `claim → cited_links`: tất cả các marker model thật sự gắn vào claim.
+- `claim → support_set`: one or more sources **simultaneously required** to prove the claim.
+- `claim → cited_links`: all markers the model actually attached to the claim.
 
-Chấm riêng việc có một support set đầy đủ và việc **không có trích dẫn thừa hoặc trích sai**.
+Score separately whether a complete support set is cited and whether **no redundant or wrong citations** are present.
 
-## 6. Định nghĩa các metric và mẫu số
+## 6. Defining Metrics and Denominators
 
-Không tồn tại một bộ thước đo citation được chuẩn hóa duy nhất cho mọi dự án RAG. Các chỉ số dưới đây là **định nghĩa minh bạch cho bộ đánh giá của bài**; khi so sánh hệ thống phải dùng cùng rubric và cách xử lý trường hợp thiếu nhãn.
+There is no single standardized citation metric suite for every RAG project. The metrics below are **transparent definitions for this lesson's evaluation framework**; when comparing systems, apply the exact same rubric and unjudged-item policy.
 
-Cho `C` là tập các **claim sự kiện cần chấm**, và `E` là tập các đoạn evidence cuối đã cấp cho model:
+Let `C` be the set of **factual claims to score**, and `E` be the set of final evidence blocks supplied to the model:
 
-| Metric | Định nghĩa đề xuất | Cần lưu ý |
+| Metric | Suggested Definition | Watch Out For |
 | --- | --- | --- |
-| **Grounded claim rate** | Số claim `SUPPORTED` chia cho tổng claim đủ điều kiện chấm | Báo riêng `UNJUDGED`, không tự biến thành supported |
-| **Contradiction rate** | Số claim `CONTRADICTED` chia cho tổng claim đủ điều kiện | Phân biệt với thiếu bằng chứng |
-| **Citation validity rate** | Số citation links có marker ánh xạ đến evidence hợp lệ chia cho tổng citation links | Mới đo cấu trúc, chưa đo nội dung hỗ trợ |
-| **Citation support precision** | Số liên kết claim–citation được đánh giá là hỗ trợ claim chia cho số liên kết claim–citation đã được chấm | Mỗi link phải được chấm ngữ nghĩa; có thể báo cả links sai/thừa |
-| **Citation-supported claim coverage** | Số claim **bắt buộc có citation** có đủ bộ nguồn trích dẫn chứng minh chia cho tổng claim bắt buộc dẫn nguồn | Claim có marker nhưng không đủ support set vẫn chưa covered |
-| **Answer completeness** | Số required facts được trình bày đúng chia cho tổng required facts trong bộ gold | Khác việc claim có bám context; đánh giá đủ ý |
-| **Citation abstention rate** (nếu cần) | Tỷ lệ câu được đánh dấu không đủ bằng chứng và từ chối kết luận hợp lý | Chấm riêng ở nhóm câu không thể trả lời |
+| **Grounded claim rate** | `SUPPORTED` claims divided by total eligible claims | Report `UNJUDGED` separately; never auto-mark as supported |
+| **Contradiction rate** | `CONTRADICTED` claims divided by total eligible claims | Distinguish from missing evidence |
+| **Citation validity rate** | Citation links whose marker maps to valid evidence divided by total citation links | Measures structure only, not semantic support |
+| **Citation support precision** | Claim–citation links judged as supporting the claim divided by scored claim–citation links | Each link must be semantically judged; optionally report wrong/redundant links |
+| **Citation-supported claim coverage** | **Citation-required** claims with a complete proving citation set divided by total citation-required claims | A claim with a marker whose support set is incomplete is not covered |
+| **Answer completeness** | Required facts accurately stated divided by total required facts in gold set | Distinct from faithfulness to context; measures coverage of key points |
+| **Citation abstention rate** (if applicable) | Rate of questions flagged as lacking evidence that appropriately decline to conclude | Score separately on unanswerable question cohorts |
 
-**Ví dụ tính tay.** Một câu trả lời có bốn claims cần chấm:
+**Hand calculation example.** An answer has four claims to score:
 
-| Claim | Nhãn groundedness | Citation links | Đánh giá liên kết |
+| Claim | Groundedness Label | Citation Links | Link Evaluation |
 | --- | --- | --- | --- |
-| `C1`: 3 ngày làm việc | `SUPPORTED` | `[1]` | [1] hỗ trợ |
-| `C2`: trưởng bộ phận duyệt | `SUPPORTED` | `[2]`, `[4]` | [2] hỗ trợ, [4] không hỗ trợ |
-| `C3`: quá hạn mức cần tài chính duyệt thêm | `SUPPORTED` | Không có | Thiếu dẫn nguồn |
-| `C4`: HR luôn gửi email xác nhận | `NOT_ENOUGH_INFO` | `[9]` | [9] không tồn tại |
+| `C1`: 3 business days | `SUPPORTED` | `[1]` | [1] supports |
+| `C2`: department head approves | `SUPPORTED` | `[2]`, `[4]` | [2] supports, [4] does not support |
+| `C3`: over-cap needs finance approval | `SUPPORTED` | None | Missing citation |
+| `C4`: HR always sends confirmation email | `NOT_ENOUGH_INFO` | `[9]` | [9] does not exist |
 
-Giả sử rubric yêu cầu cả bốn claims phải có trích dẫn, và ba facts chuẩn bắt buộc là `C1, C2, C3`. Khi đó:
+Suppose the rubric requires all four claims to be cited, and the three mandatory gold facts are `C1, C2, C3`. Then:
 
-- **Grounded claim rate = 3/4 = 75%**. Claim C3 được hỗ trợ bởi evidence dù model quên dẫn nguồn.
-- **Citation validity rate = 3/4 = 75%** vì có bốn liên kết citation, trong đó `[1], [2], [4]` có đích hợp lệ; `[9]` không tồn tại.
-- **Citation support precision = 2/4 = 50%** nếu chính sách chấm các link sai/hỏng là không hỗ trợ. Hai link được hỗ trợ là `C1→[1]` và `C2→[2]`. Khi dùng quy ước chỉ xét link hợp lệ, giá trị sẽ là `2/3`; phải công bố mẫu số.
-- **Citation-supported claim coverage = 2/4 = 50%** vì C1 và C2 có ít nhất một bộ trích dẫn đầy đủ; C3 thiếu citation và C4 có citation sai.
-- **Answer completeness = 3/3 = 100%** nếu C1–C3 là ba facts chuẩn và được diễn đạt đúng. Vậy completeness cao **không** đồng nghĩa groundedness/citation tốt.
+- **Grounded claim rate = 3/4 = 75%**. Claim C3 is supported by evidence even though the model forgot to cite it.
+- **Citation validity rate = 3/4 = 75%** because out of four citation links, `[1], [2], [4]` have valid targets while `[9]` does not exist.
+- **Citation support precision = 2/4 = 50%** under a policy that scores invalid/broken links as unsupported. The two supported links are `C1→[1]` and `C2→[2]`. Under a convention counting only valid links, the value would be `2/3`; always publish the denominator.
+- **Citation-supported claim coverage = 2/4 = 50%** because C1 and C2 each have at least one complete citation set; C3 lacks a citation and C4 has an invalid citation.
+- **Answer completeness = 3/3 = 100%** if C1–C3 are the three gold facts and are expressed accurately. Thus high completeness does **not** guarantee strong groundedness or citations.
 
-Nếu kết quả judge là `UNJUDGED` do thiếu context snapshot, báo số lượng bị loại và lý do. Không gán những case chưa đánh giá được vào mẫu số theo cách làm điểm trông tốt lên hoặc xấu đi không minh bạch.
+If a judge returns `UNJUDGED` due to a missing context snapshot, report the excluded count and reason. Never fold unjudged cases into denominators in ways that make scores look artificially better or worse.
 
-## 7. Chuẩn bị bộ dữ liệu đánh giá có provenance
+## 7. Preparing a Provenance-Aware Evaluation Dataset
 
-Một case có thể gồm **câu hỏi**, **context cuối**, **answer**, **gold claims**, **danh sách nguồn**, và **citation mappings**. Những trường hữu ích:
+A case may include the **question**, **final context**, **answer**, **gold claims**, **source list**, and **citation mappings**. Useful fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `case_id`, `run_id`, `trace_id`, `call_id` | Định danh case và đúng lượt gọi model |
-| `question`, `answer` | Câu hỏi và câu trả lời thực được sinh |
-| `corpus_version`, `prompt_version`, `model_version` | So sánh hồi quy giữa các lần chạy |
-| `final_context_blocks` | Các đoạn evidence sau biến đổi có `marker`, `source_id`, `revision`, `text` hoặc snapshot ref |
-| `claims` | `claim_id`, nội dung, vị trí trong answer và citation markers |
-| `required_facts` | Các sự kiện bắt buộc để đánh giá completeness |
-| `acceptable_support_sets` | Những bộ source IDs có thể hỗ trợ một claim, biểu thị kết hợp AND/OR |
-| `judge_version`, `rubric_version` | Giữ phương pháp đánh giá có thể tái hiện |
+| `case_id`, `run_id`, `trace_id`, `call_id` | Identifies the case and exact model call |
+| `question`, `answer` | Question and actual generated answer |
+| `corpus_version`, `prompt_version`, `model_version` | Regression comparison across runs |
+| `final_context_blocks` | Post-transformation evidence blocks with `marker`, `source_id`, `revision`, `text`, or snapshot ref |
+| `claims` | `claim_id`, text, position in answer, and citation markers |
+| `required_facts` | Mandatory facts for evaluating completeness |
+| `acceptable_support_sets` | Sets of source IDs capable of supporting a claim, expressing AND/OR combinations |
+| `judge_version`, `rubric_version` | Keeps evaluation reproducible |
 
-Ví dụ case **giả định** (rút gọn, các đoạn text được lưu nguyên trong test fixture):
+**Hypothetical** case example (abbreviated; verbatim texts stored in test fixtures):
 
 ```json
 {
   "case_id": "travel-claims-001",
   "call_id": "req-10-answer-1",
   "corpus_version": "travel-policy-v3",
-  "question": "Nộp đơn khi nào, ai duyệt, khi nào duyệt thêm?",
+  "question": "When to submit, who approves, when is extra approval needed?",
   "final_context_blocks": [
     {
       "marker": "1",
       "source_id": "D01",
       "revision": "v3",
-      "text": "Đơn nộp trước ít nhất 3 ngày làm việc, trừ khẩn cấp có xác nhận."
+      "text": "Submit at least 3 business days ahead, except confirmed emergencies."
     },
     {
       "marker": "2",
       "source_id": "D02",
       "revision": "v3",
-      "text": "Trưởng bộ phận phê duyệt đơn công tác."
+      "text": "The department head approves travel requests."
     },
     {
       "marker": "3",
       "source_id": "D03",
       "revision": "v3",
-      "text": "Chi phí vượt hạn mức cần phê duyệt bổ sung của tài chính."
+      "text": "Expenses above the cap require additional finance approval."
     }
   ],
-  "answer": "Nộp trước ít nhất 3 ngày làm việc [1]; trưởng bộ phận duyệt [2]. Khi vượt hạn mức cần tài chính duyệt thêm [3].",
+  "answer": "Submit at least 3 business days ahead [1]; department head approves [2]. When over cap, finance approval is needed [3].",
   "claims": [
     {
       "claim_id": "C1",
-      "text": "Thông thường nộp trước ít nhất 3 ngày làm việc.",
+      "text": "Normally submit at least 3 business days in advance.",
       "citation_markers": ["1"],
       "acceptable_support_sets": [["D01"]]
     },
     {
       "claim_id": "C2",
-      "text": "Trưởng bộ phận phê duyệt.",
+      "text": "The department head approves.",
       "citation_markers": ["2"],
       "acceptable_support_sets": [["D02"]]
     },
     {
       "claim_id": "C3",
-      "text": "Vượt hạn mức cần tài chính phê duyệt bổ sung.",
+      "text": "Over-cap expenses need additional finance approval.",
       "citation_markers": ["3"],
       "acceptable_support_sets": [["D03"]]
     }
@@ -266,46 +266,46 @@ Ví dụ case **giả định** (rút gọn, các đoạn text được lưu ngu
 }
 ```
 
-Đây là schema minh họa, không phải định dạng mặc định của Spring AI. Trường `acceptable_support_sets` chứa các bộ nguồn **đã được người duyệt kiểm chứng**, không được tự tin suy ra từ việc model trích dẫn. Nếu một claim cần đồng thời `D10` **và** `D11`, biểu diễn `[["D10","D11"]]`; nếu có thể thay bằng `D12` chứa đủ quy tắc, biểu diễn `[["D10","D11"],["D12"]]`.
+This is an illustrative schema, not a default Spring AI format. The `acceptable_support_sets` field holds source sets **verified by human reviewers**—never infer them from what the model happened to cite. If a claim requires `D10` **and** `D11` together, represent it as `[["D10","D11"]]`; if `D12` alone states the complete rule as an alternative, represent it as `[["D10","D11"],["D12"]]`.
 
-**Ranh giới dữ liệu:** Một source có trong `retrieved_candidates` nhưng không còn ở `final_context_blocks` thì không thể được dùng làm chứng cứ model đã được cấp. Mã citation trên answer phải được đối chiếu với **final context cùng `call_id`**, không đối chiếu đại khái với toàn bộ vector store.
+**Data boundary:** A source present in `retrieved_candidates` that did not survive into `final_context_blocks` cannot be treated as evidence provided to the model. Citation markers on the answer must be checked against the **final context of the exact same `call_id`**, not loosely against the entire vector store.
 
-## 8. Quy trình chấm: xác định, ngữ nghĩa và kiểm duyệt
+## 8. Scoring Workflow: Deterministic, Semantic, and Human Review
 
-Một hệ thống evaluation mạnh nên phân tầng kiểm tra thay vì nhờ một LLM trả về duy nhất “đúng/sai”.
+A robust evaluation pipeline layers checks instead of asking an LLM to output a single “correct/incorrect” verdict.
 
-### Bước 1 — Kiểm tra cấu trúc bằng quy tắc
+### Step 1 — Deterministic Structural Checks
 
-Kiểm tra cú pháp marker, marker có tồn tại, mapping đúng call/revision, trích dẫn bị thiếu, ID trùng và số lượng claims. Các lỗi này có thể xác định được **mà không cần model judge**.
+Check marker syntax, marker existence, matching call/revision mapping, missing citations, duplicate IDs, and claim counts. These defects are detectable **without a judge model**.
 
-### Bước 2 — Tách claims và kiểm tra ngôn ngữ
+### Step 2 — Claim Extraction and Linguistic Checks
 
-Tách claim thành mệnh đề nhỏ, bảo toàn phủ định, ngoại lệ, số lượng, ngày hiệu lực và điều kiện. Nếu dùng LLM để tách, cần đối chiếu với mẫu đã chấm tay; lỗi tách claim có thể làm đánh giá groundedness sai hàng loạt.
+Split claims into atomic propositions while preserving negations, exceptions, quantities, effective dates, and conditions. If using an LLM for extraction, validate against a human-annotated sample; extraction errors can systematically corrupt groundedness scores.
 
-### Bước 3 — Đánh giá claim–evidence
+### Step 3 — Claim–Evidence Evaluation
 
-Với mỗi claim, đối chiếu **tất cả đoạn trong final context** để chấm `SUPPORTED`, `CONTRADICTED`, `NOT_ENOUGH_INFO` hoặc `PARTIALLY_SUPPORTED`. Sau đó kiểm tra **riêng tập đoạn được trích dẫn** để quyết định attribution/citation support.
+For each claim, check **all passages in the final context** to assign `SUPPORTED`, `CONTRADICTED`, `NOT_ENOUGH_INFO`, or `PARTIALLY_SUPPORTED`. Next, inspect **only the cited passages** to decide attribution/citation support.
 
-Một câu có thể grounded theo toàn bộ prompt nhưng **trích nhầm** một nguồn khác. Do đó cần hai phép đánh giá:
+A sentence can be grounded in the prompt overall yet **miscite** a different source. Therefore, run two distinct evaluations:
 
-- `grounded_against_all_context`: có đủ chứng cứ *ở đâu đó* trong final context?
-- `supported_by_cited_context`: các nguồn model *thực sự dẫn* có đủ chứng cứ?
+- `grounded_against_all_context`: is sufficient evidence present *somewhere* in the final context?
+- `supported_by_cited_context`: do the sources the model *actually cited* contain sufficient evidence?
 
-### Bước 4 — Kiểm tra đúng thực tế bằng nguồn chuẩn
+### Step 4 — Factual Correctness Against Authoritative Sources
 
-Nếu muốn chấm factual correctness, đối chiếu claim với nguồn chuẩn độc lập hoặc phiên bản chính sách hiện hành, không chỉ với prompt model nhận. Nguồn “v3” và “v2” có thể mâu thuẫn; cần xác định version áp dụng theo thời điểm câu hỏi.
+To score factual correctness, compare claims against an independent authoritative source or the currently effective policy version, not merely the prompt the model received. Sources “v3” and “v2” can conflict; establish which version applies at the question's reference time.
 
-### Bước 5 — Tổng hợp và ghi lý do
+### Step 5 — Aggregate and Record Rationales
 
-Đối với claim không đạt, lưu `claim_id`, `reason_code`, nguồn đối chiếu, trích đoạn chứng cứ và ID trace; ưu tiên dữ liệu có thể tái hiện thay vì chỉ ghi một điểm số. Lưu cả judge model version, prompt, rubric, sampling settings và kết quả bất đồng nếu có người duyệt.
+For failing claims, store `claim_id`, `reason_code`, reference source, evidence quote, and trace ID; prioritize reproducible diagnostics over a single aggregate score. Also save judge model version, prompt, rubric, sampling settings, and human-reviewer disagreements when applicable.
 
-## 9. Mã Java: kiểm tra citation ở mức cấu trúc và bộ nguồn chuẩn
+## 9. Java Code: Checking Citations at the Structural and Support-Set Level
 
-Ví dụ Java 17+ sau **không phụ thuộc phiên bản Spring AI**. Nó dùng mapping `marker → source_id` của final prompt và bộ `acceptableSupportSets` đã gán nhãn để:
+The following Java 17+ example **is independent of Spring AI version**. It uses the final prompt's `marker → source_id` map and labeled `acceptableSupportSets` to:
 
-- Phát hiện claim thiếu citation, marker không tồn tại và claim không có nhãn.
-- Kiểm tra các source ID được trích có chứa **ít nhất một bộ nguồn** được công nhận là đủ cho claim hay không.
-- Ghi rõ đây là **kiểm tra điều kiện về ID**, *chưa phải* đánh giá ngữ nghĩa rằng đoạn text thực sự chứng minh claim.
+- Detect uncited claims, nonexistent markers, and unlabeled claims.
+- Check whether the cited source IDs cover **at least one support set** recognized as sufficient for the claim.
+- State explicitly that this is an **ID-level precondition check**, *not* semantic verification that the passage text actually proves the claim.
 
 ```java
 import java.util.ArrayList;
@@ -321,8 +321,8 @@ public final class CitationStructureAuditor {
     public record Claim(
             String id, String text, List<String> citationMarkers) {}
 
-    // Mỗi phần tử của list là một tập source IDs phải có ĐỒNG THỜI.
-    // Các phần tử khác nhau trong list là những cách chứng minh thay thế.
+    // Each element in the list is a set of source IDs required SIMULTANEOUSLY.
+    // Different elements in the list represent alternative ways to prove the claim.
     public record GoldClaim(
             String id, List<Set<String>> acceptableSupportSets) {}
 
@@ -383,21 +383,21 @@ public final class CitationStructureAuditor {
 }
 ```
 
-Ví dụ gọi với ba claims của chính sách giả định:
+Example invocation with three claims from the hypothetical policy:
 
 ```java
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-// Đoạn ví dụ đặt trong một method, các kiểu record của auditor được dùng trực tiếp.
+// Example snippet inside a method; the auditor record types are used directly.
 var claims = List.of(
         new CitationStructureAuditor.Claim(
-                "C1", "Nộp trước 3 ngày làm việc", List.of("1")),
+                "C1", "Submit 3 business days ahead", List.of("1")),
         new CitationStructureAuditor.Claim(
-                "C2", "Trưởng bộ phận duyệt", List.of("4")),
+                "C2", "Department head approves", List.of("4")),
         new CitationStructureAuditor.Claim(
-                "C3", "Vượt hạn mức cần tài chính duyệt", List.of()));
+                "C3", "Over-cap needs finance approval", List.of()));
 
 var gold = Map.of(
         "C1", new CitationStructureAuditor.GoldClaim(
@@ -412,32 +412,32 @@ var findings = CitationStructureAuditor.audit(
         Map.of("1", "D01", "2", "D02", "3", "D03", "4", "D07"),
         gold);
 // C1 -> SOURCE_SET_COVERED
-// C2 -> MISSING_REQUIRED_SOURCES vì marker 4 trỏ đến D07
+// C2 -> MISSING_REQUIRED_SOURCES because marker 4 points to D07
 // C3 -> NO_CITATION
 ```
 
-**Giới hạn quan trọng:** Trạng thái `SOURCE_SET_COVERED` chỉ nói rằng *các source ID được trích bao phủ một support set gán nhãn*. Nó không chứng minh rằng câu chữ thực sự trong **đoạn đã chèn vào prompt** còn đầy đủ, hoặc model đã suy luận hợp lệ. Tài liệu `D01` có thể bị cắt mất từ “làm việc”; auditor trên không phát hiện được. Để chấm groundedness hoặc citation precision về ngữ nghĩa, phải bổ sung bước so claim với **snapshot văn bản cuối** bằng người đánh giá, luật nghiệp vụ hoặc LLM judge đã hiệu chuẩn.
+**Important limitation:** The `SOURCE_SET_COVERED` status only states that *the cited source IDs cover a labeled support set*. It does not prove that the wording in the **actual block inserted into the prompt** remained intact, or that the model reasoned validly. Document `D01` might have been truncated to drop “business”; the auditor above cannot detect that. To score groundedness or semantic citation precision, add a step comparing claims against the **final text snapshot** via human reviewers, business rules, or a calibrated LLM judge.
 
-Một claim có citation thừa cũng có thể đạt `SOURCE_SET_COVERED`: ví dụ `[2][4]` cho claim C2. Nếu rubric yêu cầu **mọi link đều hỗ trợ**, phải có phép chấm riêng theo từng liên kết. Không đặt tên kết quả của class trên là “citation semantic accuracy”.
+A claim with a redundant citation can also receive `SOURCE_SET_COVERED`: e.g., `[2][4]` for claim C2. If the rubric requires **every link to support the claim**, evaluate each link individually. Never label the output of the class above as “citation semantic accuracy.”
 
-## 10. Kết nối với Spring AI và phiên bản API
+## 10. Connecting with Spring AI and API Versions
 
-Trong Spring AI, retrieval có thể do `VectorStore` hoặc một advisor thực hiện trước khi gọi `ChatModel`. Cách lấy danh sách `Document`, ngữ cảnh advisor và object response **phụ thuộc phiên bản Spring AI đang dùng**. Vì vậy, tích hợp evaluation nên có hai lớp:
+In Spring AI, retrieval may be performed by `VectorStore` or an advisor before calling `ChatModel`. How you extract the `Document` list, advisor context, and response objects **depends on your active Spring AI version**. Therefore, evaluation integration should have two layers:
 
-1. **Capture adapter:** lấy `question`, `final prompt/messages`, evidence mapping và `answer` tại những ranh giới thực sự quan sát được, cùng `request_id`/`call_id`. Nếu advisor tự chèn context, hãy capture **sau** bước advisor cuối thay đổi messages, ngay trước `ChatModel`, hoặc tại provider adapter khi cần biết payload gửi ra.
-2. **Evaluator độc lập:** chạy kiểm tra cấu trúc Java, kiểm chứng claim–evidence và rubric. Nó nhận schema của ứng dụng, không phụ thuộc tên khóa metadata của một bản advisor.
+1. **Capture adapter:** captures `question`, `final prompt/messages`, evidence mapping, and `answer` at genuinely observable boundaries, along with `request_id`/`call_id`. If an advisor injects context automatically, capture **after** the last advisor modifies messages—immediately before `ChatModel`, or at the provider adapter when the outbound payload is needed.
+2. **Independent evaluator:** runs Java structural checks, claim–evidence verification, and rubric scoring. It consumes the application's normalized schema and stays decoupled from any specific advisor's metadata key names.
 
-### Phân biệt ba nguồn đánh giá trong Spring AI
+### Distinguishing Three Evaluation Sources in Spring AI
 
-| Dữ liệu | Lấy từ đâu | Phục vụ kiểm thử |
+| Data | Where It Comes From | Purpose in Testing |
 | --- | --- | --- |
-| `retrieved_document_ids` | Kết quả retriever hoặc advisor context nếu API hỗ trợ | `Precision@K`, `Recall@K` của retrieval |
-| `final_context_blocks` và `marker_to_source` | Prompt/messages được capture tại ranh giới model | Groundedness và citation attribution |
-| `answer` và `usage` | Kết quả lời gọi model và metadata provider (nếu cung cấp) | Answer relevance, completeness, latency/token/cost |
+| `retrieved_document_ids` | Retriever output or advisor context if API supports it | Retrieval `Precision@K`, `Recall@K` |
+| `final_context_blocks` and `marker_to_source` | Prompt/messages captured at the model boundary | Groundedness and citation attribution |
+| `answer` and `usage` | Model call output and provider metadata (if provided) | Answer relevance, completeness, latency/tokens/cost |
 
-Spring AI có khái niệm evaluator, ví dụ `RelevancyEvaluator` và `FactCheckingEvaluator` trong các phiên bản hỗ trợ. Khi dùng các evaluator ấy, phải **xác minh contract của đúng version**: input yêu cầu gì, kết quả chấm là boolean/score nào, model judge nào được sử dụng, và liệu nó có kiểm tra **claim-citation links** hay chỉ chấm câu trả lời tổng thể. Không nên coi một “fact checking passed” chung là bằng chứng mọi citation marker đều đúng.
+Spring AI provides evaluator concepts such as `RelevancyEvaluator` and `FactCheckingEvaluator` in supported versions. When using those evaluators, **verify the exact version's contract**: what inputs are required, what boolean/score is returned, which judge model is used, and whether it verifies **claim-citation links** or only scores the answer overall. Do not treat a generic “fact checking passed” as proof that every citation marker is accurate.
 
-Một pipeline tích hợp gợi ý:
+Suggested integration pipeline:
 
 ```text
 case_id / request_id
@@ -460,122 +460,122 @@ case_id / request_id
            +-- metrics + reason codes + trace link
 ```
 
-### Khi dùng tool calling
+### When Using Tool Calling
 
-Ví dụ model gọi `searchPolicies` và nhận dữ liệu từ tool ở **lượt sau**. Kết quả tool ở thời điểm `tool-1` chưa thể là bằng chứng đã có trong `call-1` nếu model chỉ nhận tool message trong `call-2`. Muốn đánh giá groundedness phải gắn `source_id`, `tool_call_id`, `call_id` và những đoạn tool output thực sự xuất hiện trong messages của đúng lần gọi.
+For example, the model calls `searchPolicies` and receives tool data on a **later turn**. Tool output at `tool-1` cannot count as evidence present in `call-1` if the model only receives the tool message in `call-2`. To score groundedness, link `source_id`, `tool_call_id`, `call_id`, and the tool output snippets actually present in that call's messages.
 
-Thành công của tool không đồng nghĩa tính đúng trích dẫn: model có thể nhận đúng kết quả SQL nhưng trích marker `[1]` thuộc tài liệu vector khác, hoặc bỏ qua điều kiện trên dữ liệu tool. Cần kiểm tra **provenance theo từng claim** trên cả advisor documents và tool responses.
+Tool success does not equal citation accuracy: the model may receive accurate SQL results yet cite marker `[1]` belonging to a different vector document, or ignore a condition in the tool output. Verify **per-claim provenance** across both advisor documents and tool responses.
 
-## 11. LLM-as-a-judge: rubric rõ ràng và giới hạn
+## 11. LLM-as-a-Judge: Clear Rubrics and Limitations
 
-LLM có thể hỗ trợ đánh giá khi một claim đòi suy luận ngữ nghĩa khó biểu diễn bằng luật. Tuy nhiên, việc dùng model chấm không tự tạo ground truth. Nên truyền **chỉ** dữ liệu cần chấm: câu hỏi, claim cụ thể, các đoạn context có ID/marker, những nguồn citation và rubric.
+An LLM can assist evaluation when a claim requires semantic reasoning hard to express in rules. However, using a judge model does not manufacture ground truth. Pass **only** the data needed for scoring: the question, specific claim, context blocks with IDs/markers, cited sources, and the rubric.
 
-Một rubric minh họa cho **một claim**:
+Illustrative rubric for **a single claim**:
 
-| Điểm | Groundedness | Giải thích mong đợi |
+| Score | Groundedness | Expected Explanation |
 | --- | --- | --- |
-| 2 | `SUPPORTED` | Evidence xác nhận toàn bộ claim, gồm điều kiện, phạm vi, phủ định, định lượng |
-| 1 | `PARTIALLY_SUPPORTED` | Có hỗ trợ một phần nhưng thiếu điều kiện/ngoại lệ quan trọng |
-| 0 | `NOT_ENOUGH_INFO` hoặc `CONTRADICTED` | Không đủ nguồn hoặc có nguồn phản bác; phải ghi rõ loại |
-| N/A | `UNJUDGED` | Không đủ dữ liệu/chất lượng để chấm |
+| 2 | `SUPPORTED` | Evidence confirms the entire claim, including conditions, scope, negation, and quantities |
+| 1 | `PARTIALLY_SUPPORTED` | Partial support, but omits an important condition or exception |
+| 0 | `NOT_ENOUGH_INFO` or `CONTRADICTED` | Insufficient source or contradicting source; must state which type |
+| N/A | `UNJUDGED` | Insufficient data/quality to score |
 
-Những gì cần yêu cầu judge xuất ra: `claim_id`, `groundedness_status`, `citation_support_status`, `supporting_markers`, `contradicting_markers`, `reason` và `confidence/uncertainty` nếu có quy ước phù hợp. Không coi giá trị confidence tự tạo ra là xác suất đã hiệu chuẩn.
+Fields to request from the judge: `claim_id`, `groundedness_status`, `citation_support_status`, `supporting_markers`, `contradicting_markers`, `reason`, and `confidence/uncertainty` if an appropriate convention is defined. Do not treat self-reported confidence values as calibrated probabilities.
 
-Ví dụ prompt judge ở mức ý tưởng:
+Conceptual judge prompt example:
 
 ```text
-Vai trò: kiểm tra một claim theo nguồn đã cung cấp.
-Đầu vào:
+Role: verify a single claim against the provided sources.
+Inputs:
   - question, claim, citation markers
-  - final-context blocks cùng marker và nguồn
-Yêu cầu:
-  1. Đánh giá claim có được bất kỳ đoạn context nào hỗ trợ không.
-  2. Đánh giá riêng liệu các nguồn được claim trích có đủ hỗ trợ không.
-  3. Giữ nguyên điều kiện, ngày hiệu lực, lượng, phủ định, ngoại lệ.
-  4. Nêu marker và đoạn chứng cứ ngắn; không suy từ kiến thức bên ngoài.
-  5. Nếu không đủ dữ liệu, trả NOT_ENOUGH_INFO hoặc UNJUDGED.
+  - final-context blocks with markers and sources
+Instructions:
+  1. Assess whether the claim is supported by any context block.
+  2. Separately assess whether the sources cited by the claim are sufficient to support it.
+  3. Preserve conditions, effective dates, quantities, negations, and exceptions.
+  4. Cite markers and short evidence quotes; do not infer from outside knowledge.
+  5. If evidence is insufficient, return NOT_ENOUGH_INFO or UNJUDGED.
 ```
 
-**Hiệu chuẩn trước khi triển khai:** tạo tập mẫu do người hiểu nghiệp vụ chấm; so sánh mức đồng thuận giữa judge và người chấm, đặc biệt các ca phủ định, điều khoản đa nguồn, nguồn mâu thuẫn và trích dẫn sai nhưng văn bản trả lời đúng. Cố định judge model version, rubric, prompt và độ ngẫu nhiên, đồng thời xem xét lặp lại nếu đầu ra không ổn định.
+**Calibrate before deployment:** build a sample annotated by domain experts; measure agreement between the judge and human raters, especially on negations, multi-source clauses, conflicting sources, and answers whose text is right yet citations are wrong. Pin the judge model version, rubric, prompt, and temperature/seed, and consider repeat runs if outputs fluctuate.
 
-## 12. Quan sát chất lượng theo từng phiên bản
+## 12. Observing Quality Across Versions
 
-Chấm offline cho biết chất lượng trên bộ test; metrics/traces giúp chỉ ra điểm phát sinh suy giảm trong pipeline thực tế. Với mỗi `case_id` nên lưu:
+Offline scoring reveals quality on a test suite; metrics and traces reveal where regressions occur in the live pipeline. For each `case_id`, record:
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 | --- | --- |
-| `retriever/index/corpus_version` | Có thay dữ liệu hay thứ tự nguồn không? |
-| `prompt/model/judge/rubric_version` | Có thay mẫu yêu cầu sinh/chấm hoặc model không? |
-| `request_id`, `trace_id`, `call_id` | Truy dấu đúng model call và evidence |
-| `retrieved_count`, `context_count`, `truncated_count` | Có mất tài liệu trước prompt không? |
-| `grounded_claim_rate`, `citation_validity_rate`, `citation_support_precision` | Chất lượng claim và citation có suy giảm không? |
-| `input/output_tokens`, `latency_ms`, `estimated_cost` | Có đánh đổi chất lượng bằng chi phí và độ trễ không? |
-| `judge_failures`, `unjudged_claim_count` | Kết quả có thiếu/không đáng tin do instrumentation hay judge? |
+| `retriever/index/corpus_version` | Did data or source ordering change? |
+| `prompt/model/judge/rubric_version` | Did generation/scoring prompts or models change? |
+| `request_id`, `trace_id`, `call_id` | Trace the exact model call and evidence |
+| `retrieved_count`, `context_count`, `truncated_count` | Were documents lost before the prompt? |
+| `grounded_claim_rate`, `citation_validity_rate`, `citation_support_precision` | Did claim or citation quality regress? |
+| `input/output_tokens`, `latency_ms`, `estimated_cost` | Did quality trade off against cost and latency? |
+| `judge_failures`, `unjudged_claim_count` | Are results incomplete/unreliable due to instrumentation or the judge? |
 
-Ví dụ giả định khi đổi từ bản A sang bản B:
+Hypothetical example when moving from version A to version B:
 
-| Chỉ số trên cùng tập case | A | B | Điều nên điều tra |
+| Metric on the Same Case Set | A | B | What to Investigate |
 | --- | ---: | ---: | --- |
-| `Retrieval Recall@5` | 0,86 | 0,94 | B tìm được thêm nguồn |
-| `Final-context fact coverage` | 0,85 | 0,82 | B có thể mất bằng chứng do cắt/nén |
-| `Grounded claim rate` | 0,92 | 0,84 | Model sinh thêm nhận định thiếu căn cứ |
-| `Citation support precision` | 0,91 | 0,73 | Citation mapping/rubric/prompt có thể thay |
-| p95 latency (giây) | 2,0 | 3,2 | Context dài hơn hoặc thêm lượt gọi |
+| `Retrieval Recall@5` | 0.86 | 0.94 | B finds more sources |
+| `Final-context fact coverage` | 0.85 | 0.82 | B may be losing evidence via truncation/compression |
+| `Grounded claim rate` | 0.92 | 0.84 | Model generates more unsupported claims |
+| `Citation support precision` | 0.91 | 0.73 | Citation mapping, rubric, or prompt may have shifted |
+| p95 latency (seconds) | 2.0 | 3.2 | Longer context or extra calls |
 
-Các số **chỉ minh họa**, chưa chứng minh nguyên nhân. Cần kiểm tra các case cụ thể: retrieval có đủ nguồn không, advisor có cắt đoạn không, model có dùng sai điều kiện không, citation marker có bị đánh lại sai khi render không, judge có đổi version hay không.
+These numbers are **illustrative only** and do not prove root cause. Inspect individual cases: did retrieval return enough sources, did an advisor truncate blocks, did the model misapply a condition, were citation markers renumbered wrongly during rendering, or did the judge version change?
 
-**Giữ an toàn dữ liệu:** Không lưu prompt thô, đoạn tài liệu nội bộ, API key hoặc thông tin cá nhân vào metric labels/span attributes phát tán rộng. Có thể lưu `manifest_ref`, IDs đã chuẩn hóa và count trong trace; nội dung dùng để kiểm chứng nên ở kho audit được mã hóa, phân quyền và có retention phù hợp. Hash của văn bản quá ngắn cũng có nguy cơ bị suy đoán; cân nhắc bảo vệ fingerprint theo rủi ro.
+**Keep data safe:** Never store raw prompts, internal document text, API keys, or personal data in widely propagated metric labels or span attributes. Store `manifest_ref`, normalized IDs, and counts in traces; keep content needed for verification in an encrypted, access-controlled audit store with appropriate retention. Hashes of very short strings can also risk guessing attacks; protect fingerprints according to risk.
 
-## 13. Quy trình regression evaluation cho groundedness và citation
+## 13. Regression Evaluation Workflow for Groundedness and Citations
 
-1. **Cố định dữ liệu:** bộ câu hỏi, corpus version, snapshot context, gold claims, required facts và rubric; giữ một tập holdout chưa dùng để tinh chỉnh.
-2. **Thu đúng ngữ cảnh:** ghi những đoạn thực sự đã đến `ChatModel` theo từng `call_id`, gồm các nguồn advisor, memory hoặc tool.
-3. **Chạy deterministic checks:** marker mapping, citation không tồn tại, thiếu citation, trùng marker, revision và phân quyền.
-4. **Chấm claim–evidence:** tách claims, kiểm chứng groundedness trên context toàn phần và attribution trên riêng các nguồn được trích.
-5. **Chấm factual correctness riêng:** đối chiếu gold/nguồn có hiệu lực để phát hiện trường hợp được grounded trên dữ liệu cũ hoặc sai.
-6. **Tổng hợp có giải thích:** báo số case, số claims, số links, tỷ lệ `UNJUDGED`, từng reason code, chỉ số theo nhóm và khoảng biến thiên nếu dùng judge không xác định.
-7. **So sánh baseline và bản mới:** xem chênh lệch theo từng nhóm (multi-hop, phủ định, số liệu, tài liệu mới, tool calling, không có đáp án), cùng p50/p95 latency, token và cost.
-8. **Duyệt lỗi quan trọng:** người hiểu nghiệp vụ kiểm tra các ca có nhiều nguồn, điều khoản ngoại lệ, mâu thuẫn phiên bản hoặc rủi ro cao trước khi đưa ra quyết định phát hành.
+1. **Freeze data:** question set, corpus version, context snapshots, gold claims, required facts, and rubric; keep a holdout set unused during tuning.
+2. **Capture exact context:** record the segments that actually reached `ChatModel` per `call_id`, including advisor, memory, and tool sources.
+3. **Run deterministic checks:** marker mapping, nonexistent citations, missing citations, duplicate markers, revisions, and access scopes.
+4. **Score claim–evidence:** extract claims, verify groundedness against full context and attribution against cited sources only.
+5. **Score factual correctness separately:** compare against golden/currently effective sources to catch answers grounded in stale or wrong data.
+6. **Aggregate with explanations:** report case count, claim count, link count, `UNJUDGED` rate, per-reason-code counts, cohort metrics, and variance if using a non-deterministic judge.
+7. **Compare baseline and candidate:** examine deltas across cohorts (multi-hop, negations, numeric facts, new docs, tool calling, unanswerable), plus p50/p95 latency, tokens, and cost.
+8. **Review critical failures:** have domain experts inspect multi-source, exception-clause, version-conflict, or high-risk cases before release decisions.
 
-Không có ngưỡng “citation accuracy tối thiểu 95%” phù hợp mọi ứng dụng. Tác vụ hỗ trợ quyết định nhạy cảm có thể cần yêu cầu chặt chẽ hơn tác vụ tổng hợp ghi chú. Đặt ngưỡng dựa trên mức rủi ro, độ tin cậy của bộ nhãn và giá trị thực tế với người dùng.
+There is no universal threshold such as “minimum 95% citation accuracy” for every application. Sensitive decision-support tasks require stricter bars than note summarization. Set thresholds based on risk, label reliability, and real user value.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Xét cùng câu hỏi công tác ở phần 3. Trong *final prompt* của lượt gọi model chỉ còn:
+Consider the same business travel question from Section 3. In the *final prompt* of the model call, only the following remain:
 
 ```text
-[1] D01: Đơn nộp trước ít nhất 3 ngày làm việc,
-         trừ trường hợp khẩn cấp có xác nhận.
-[2] D02: Trưởng bộ phận phê duyệt đơn.
-[4] D07: Phụ cấp tiền ăn tối đa 150.000 đồng/ngày.
+[1] D01: Submit requests at least 3 business days in advance,
+         except in confirmed emergencies.
+[2] D02: The department head approves requests.
+[4] D07: Maximum meal allowance is 150,000 VND/day.
 ```
 
-**Chú ý:** `D03` từng có trong danh sách retrieval nhưng **đã bị loại khỏi final prompt**.
+**Note:** `D03` appeared in the retrieval list, but **was dropped from the final prompt**.
 
-Model trả:
+The model answers:
 
-> “Đơn phải nộp trước ít nhất 3 ngày làm việc [1]. Trưởng bộ phận phê duyệt [4]. Nếu vượt hạn mức, tài chính sẽ phê duyệt thêm [3]. Không có ngoại lệ nào đối với thời hạn [1].”
+> “Requests must be submitted at least 3 business days in advance [1]. The department head approves [4]. If expenses exceed the cap, finance will provide additional approval [3]. There are no exceptions to the deadline [1].”
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tách tối thiểu bốn atomic claims và chỉ ra claim nào có căn cứ trong **toàn bộ final context**.
-2. Kiểm tra từng citation `[1]`, `[4]`, `[3]` và `[1]`: marker nào không tồn tại, marker nào tồn tại nhưng không hỗ trợ claim?
-3. Trong bốn claims, tính **grounded claim rate** theo rubric chỉ chấm supported hoàn toàn; tính **citation validity rate** theo số link; giải thích mẫu số.
-4. Vì sao không thể dùng việc `D03` đã có trong `retrieved_candidates` để chấm câu về tài chính là grounded?
-5. Đề xuất một phép thử để phân biệt lỗi retrieval/context assembly với lỗi generation.
+1. Extract at least four atomic claims and indicate which claims are grounded in the **overall final context**.
+2. Check each citation `[1]`, `[4]`, `[3]`, and `[1]`: which marker does not exist, and which exists yet fails to support the claim?
+3. Across the four claims, compute **grounded claim rate** under a rubric requiring full support; compute **citation validity rate** over citation links; explain the denominators.
+4. Why cannot the presence of `D03` in `retrieved_candidates` be used to score the finance claim as grounded?
+5. Propose an experiment to separate retrieval/context-assembly failures from generation failures.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. `C1` “nộp trước ít nhất 3 ngày làm việc” được `[1]` hỗ trợ; `C2` “trưởng bộ phận phê duyệt” được **toàn bộ context** hỗ trợ ở `[2]`; `C3` “vượt hạn mức thì tài chính duyệt thêm” **không có evidence** trong prompt cuối; `C4` “không có ngoại lệ nào” **mâu thuẫn** với `[1]`.
-2. `C1→[1]`: marker hợp lệ và hỗ trợ. `C2→[4]`: marker có tồn tại nhưng chỉ nói về phụ cấp, **không hỗ trợ claim**. `C3→[3]`: marker **không có trong final context** dù D03 từng được tìm thấy. `C4→[1]`: marker tồn tại nhưng **mâu thuẫn claim** vì `[1]` có ngoại lệ.
-3. **Grounded claim rate = 2/4 = 50%** vì chỉ C1 và C2 được context toàn phần hỗ trợ. **Citation validity rate = 3/4 = 75%** vì trong bốn citation links, `[1], [4], [1]` có đích hợp lệ, còn `[3]` không tồn tại. Chỉ **1/4** link thực sự hỗ trợ đúng claim: C1→[1].
-4. Groundedness phải chấm trên nội dung model **thực sự đã được cấp**, không chấm theo candidates chưa chắc đã vào prompt; D03 không còn trong final context.
-5. So sánh lời gọi dùng context hiện tại với **oracle context** có đầy đủ `D01, D02, D03` nhưng giữ nguyên model/prompt và rubric. Nếu thêm oracle context giải quyết lỗi thiếu căn cứ ở C3, xem lại khâu chọn/cắt context; nếu vẫn trích sai [4] hoặc bỏ qua ngoại lệ, kiểm tra generation, citation formatting và reasoning.
+1. `C1` (“submit at least 3 business days in advance”) is supported by `[1]`; `C2` (“department head approves”) is supported by the **overall context** at `[2]`; `C3` (“over-cap requires finance approval”) has **no evidence** in the final prompt; `C4` (“there are no exceptions”) **contradicts** `[1]`.
+2. `C1→[1]`: valid marker and supports the claim. `C2→[4]`: marker exists, but only discusses meal allowance, **does not support the claim**. `C3→[3]`: marker **does not exist in the final context** even though D03 was retrieved. `C4→[1]`: marker exists, yet **contradicts the claim** because `[1]` includes an exception.
+3. **Grounded claim rate = 2/4 = 50%** because only C1 and C2 are supported by the overall context. **Citation validity rate = 3/4 = 75%** because out of four citation links, `[1], [4], [1]` have valid targets while `[3]` does not exist. Only **1/4** links actually supports its claim: C1→[1].
+4. Groundedness must be scored against content **actually provided to the model**, not against candidates that might not have entered the prompt; D03 is absent from the final context.
+5. Compare the current-context call against an **oracle context** containing complete `D01, D02, D03` while holding the model, prompt, and rubric constant. If adding oracle context resolves the missing-evidence failure on C3, review context selection/truncation; if the model still miscites [4] or ignores the exception, investigate generation, citation formatting, and reasoning.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Groundedness** hỏi claim có được **context cuối đã cấp** hỗ trợ không; **factual correctness** hỏi có đúng theo nguồn chuẩn hay thực tế không.
-- **Trích dẫn đúng có hai tầng:** marker/link phải hợp lệ và **đúng đoạn được trích phải hỗ trợ claim**. Có nguồn tồn tại chưa đủ chứng minh trích dẫn đúng.
-- **Tách claim để chẩn đoán:** phân biệt `SUPPORTED`, `CONTRADICTED`, `NOT_ENOUGH_INFO`, `PARTIALLY_SUPPORTED` và `UNJUDGED`; giữ nguyên điều kiện, phủ định, con số và phiên bản.
-- **Báo nhiều metric với mẫu số rõ:** grounded claim rate, citation validity, citation support precision và citation-supported claim coverage đo các khía cạnh khác nhau.
-- **Cần provenance và quan sát:** lưu đúng context theo `call_id`, phiên bản nguồn/prompt/model, trace, token, latency, chi phí và lý do thất bại để sửa chính xác tầng gây lỗi trong Spring AI.
+- **Groundedness** asks whether a claim is supported by the **provided final context**; **factual correctness** asks whether it matches authoritative truth or reality.
+- **Correct citations have two layers:** the marker/link must be valid, and **the exact cited passage must support the claim**. Having an existing source is insufficient to prove a right citation.
+- **Decompose claims to diagnose:** separate `SUPPORTED`, `CONTRADICTED`, `NOT_ENOUGH_INFO`, `PARTIALLY_SUPPORTED`, and `UNJUDGED`; preserve conditions, negations, numbers, and versions.
+- **Report multiple metrics with clear denominators:** grounded claim rate, citation validity, citation support precision, and citation-supported claim coverage measure different aspects.
+- **Provenance and observability are essential:** record exact context per `call_id`, source/prompt/model versions, traces, tokens, latency, cost, and failure rationales to fix the exact failing layer in Spring AI.

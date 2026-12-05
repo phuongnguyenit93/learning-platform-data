@@ -1,60 +1,60 @@
-# Claim thiếu, kiểu claim sai và token không đúng cấu trúc
+# Missing Claims, Wrong Claim Types, and Malformed Tokens
 
-## 1. Bài toán: token trông giống JWT nhưng không thể được tin cậy
+## 1. The Problem: A Token Looks Like a JWT Yet Cannot Be Trusted
 
-Trong một API bảo vệ bằng OAuth2 Resource Server, client gửi:
+In an API protected by an OAuth2 Resource Server, a client sends:
 
 ```http
 GET /api/orders/42 HTTP/1.1
 Authorization: Bearer eyJhbGciOiJSUzI1NiJ9...
 ```
 
-Không phải chuỗi có dạng JWT nào cũng là một **access token hợp lệ**. Một token có thể sai ngay từ cách biểu diễn, có chữ ký không hợp lệ, quá hạn, thiếu claim bắt buộc, chứa claim sai kiểu dữ liệu, hoặc hoàn toàn hợp lệ về mặt xác thực nhưng **không có quyền** đọc đơn hàng.
+Not every string shaped like a JWT is a **valid access token**. A token may be structurally malformed from the start, have an invalid signature, be expired, lack a required claim, contain a claim of the wrong data type, or be completely valid for authentication yet **lack permission** to read the order.
 
-Chương **JWT và token thực** của module **SPRING_SECURITY_TESTING** tập trung vào việc kiểm chứng các kết quả này qua HTTP. Người học sẽ dùng `spring-security-test` cùng `MockMvc` cho Servlet, `WebTestClient` cho Reactive và đối chiếu với `@WithMockUser`, `SecurityContext`, `jwt()`, `oauth2Login()`, `oidcLogin()`. Mấu chốt là biết **test nào thực sự chạy bộ giải mã, xác minh và kiểm tra token**, test nào chỉ chèn sẵn một người dùng đã xác thực.
+The **JWT and Real Tokens** chapter of the **SPRING_SECURITY_TESTING** module focuses on verifying these outcomes over HTTP. Learners will use `spring-security-test` with `MockMvc` for Servlet, `WebTestClient` for Reactive, and contrast them with `@WithMockUser`, `SecurityContext`, `jwt()`, `oauth2Login()`, and `oidcLogin()`. The key is knowing **which tests actually execute the JWT parser, signature verifier, and validators**, and which merely inject an already-authenticated user.
 
-Trong bài học này, “token thực” nghĩa là **chuỗi token được ký trong môi trường test và gửi qua header `Authorization: Bearer ...` để bộ xử lý security của ứng dụng tự đọc và xác minh**. Không cần token của hệ thống production hoặc khóa bí mật thật.
+In this lesson, "real token" means **a token string signed in the test environment and sent via the `Authorization: Bearer ...` header so the application's own security pipeline reads and verifies it**. No production tokens or real secret keys are required.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại rõ **token sai cấu trúc**, **claim thiếu**, **claim sai kiểu**, **chữ ký hoặc thời hạn không hợp lệ** và **token thiếu quyền**.
-- Định nghĩa hợp đồng claim theo ứng dụng, đặt kiểm tra đúng vị trí trong `JwtDecoder` / `ReactiveJwtDecoder`.
-- Tạo JWT đã ký bằng khóa thử nghiệm và xác nhận kết quả **401 Unauthorized**, **403 Forbidden**, hoặc **200 OK** trên HTTP.
-- Chỉ ra vì sao `with(jwt())`, `mockJwt()`, `@WithMockUser`, `oauth2Login()` và `oidcLogin()` không chứng minh được parser hay bộ xác minh JWT hoạt động đúng.
-- Tránh những assertion quá cụ thể vào thông điệp lỗi, kiểu chuyển đổi claim hay chi tiết nội bộ phụ thuộc phiên bản Spring Security.
+- Clearly distinguish **malformed tokens**, **missing claims**, **wrong claim types**, **invalid signatures or timestamps**, and **tokens lacking permissions**.
+- Define a claim contract for the application and place checks in the right spot inside `JwtDecoder` / `ReactiveJwtDecoder`.
+- Create JWTs signed with test keys and verify **401 Unauthorized**, **403 Forbidden**, or **200 OK** over HTTP.
+- Explain why `with(jwt())`, `mockJwt()`, `@WithMockUser`, `oauth2Login()`, and `oidcLogin()` do not prove that the JWT parser or verifier works properly.
+- Avoid brittle assertions tied to exact error messages, claim conversion quirks, or internal details specific to a Spring Security version.
 
-## 2. Phân loại lỗi trước khi viết test
+## 2. Categorizing Failures Before Writing Tests
 
-JWT được ký theo định dạng **JWS Compact Serialization** thông dụng có ba đoạn Base64URL, phân tách bằng hai dấu chấm:
+A JWT signed with standard **JWS Compact Serialization** has three Base64URL segments separated by two dots:
 
 ```text
 base64url(protected-header).base64url(claims-payload).base64url(signature)
              (1)                    (2)                   (3)
 ```
 
-Header và payload sau khi giải mã phải có cấu trúc JSON phù hợp; chữ ký phải được xác minh bằng thuật toán và khóa mà ứng dụng **chủ động chấp nhận**. Chuỗi chỉ có hai đoạn, mã Base64URL hỏng, JSON không hợp lệ hoặc cấu trúc header sai có thể bị từ chối trước khi hệ thống xét quyền.
+Once decoded, the header and payload must be valid JSON structures; the signature must verify under an algorithm and key that the application **explicitly accepts**. A string with only two segments, corrupted Base64URL, invalid JSON, or malformed header fields can be rejected before the system ever evaluates permissions.
 
-**JWS ba đoạn khác JWE năm đoạn** (token mã hóa). API cấu hình bộ giải mã JWT ký bằng RSA không tự động chấp nhận JWE; cách kiểm tra phụ thuộc cơ chế token mà issuer và resource server đã thống nhất. Một chuỗi ngẫu nhiên hay opaque access token cũng không nên được ép phân tích như JWS nếu ứng dụng sử dụng introspection.
+**A three-segment JWS differs from a five-segment JWE** (an encrypted token). An API configured with an RSA-signing JWT decoder does not automatically accept JWEs; how it is tested depends on the token format agreed upon between issuer and resource server. Nor should an arbitrary string or opaque access token be forced through a JWS parser if the application uses introspection.
 
-### 2.1. Bảng phân biệt nguyên nhân và phản hồi
+### 2.1. Cause-and-Response Reference Table
 
-| Trường hợp | Ví dụ | Điểm chặn mong muốn | Phản hồi HTTP thường thấy trong Resource Server chuẩn |
+| Case | Example | Expected Rejection Point | Typical HTTP Response in Standard Resource Server |
 |---|---|---|---|
-| Thiếu bearer credential | Không có header `Authorization` | Authentication entry point | **401** |
-| Sai cấu trúc compact | `abc.def`, Base64URL/JSON hỏng, số đoạn sai | Parser/decoder | **401** |
-| Chữ ký không hợp lệ | Payload đổi sau khi ký, khóa không đúng | Signature verification | **401** |
-| Thuật toán không được phép | `alg` không nằm trong danh sách tin cậy, `alg=none` | JWS verification policy | **401** |
-| Token quá hạn hoặc chưa đến lúc dùng | `exp`/`nbf` không phù hợp | Validator thời gian | **401** |
-| Thiếu claim bắt buộc theo hợp đồng ứng dụng | Không có `tenant_id` | Validator claim do ứng dụng cấu hình | **401 nếu validator từ chối token** |
-| Claim có kiểu không hợp lệ | `"tenant_id": 42` thay vì string | Parser, claim converter hoặc custom validator | **401 nếu được từ chối ở bước xác thực** |
-| Token hợp lệ nhưng thiếu scope | `scope="profile"` trong khi API đòi `orders:read` | Authorization | **403** |
-| Token hợp lệ và có đúng scope | `scope="orders:read"` | Cho phép gọi controller | **200** nếu controller thành công |
+| Missing bearer credential | No `Authorization` header | Authentication entry point | **401** |
+| Malformed compact structure | `abc.def`, broken Base64URL/JSON, wrong segment count | Parser/decoder | **401** |
+| Invalid signature | Payload altered after signing, wrong key | Signature verification | **401** |
+| Disallowed algorithm | `alg` not in trusted list, `alg=none` | JWS verification policy | **401** |
+| Expired or not yet effective | Invalid `exp`/`nbf` | Timestamp validator | **401** |
+| Missing required claim per app contract | Missing `tenant_id` | Application-configured claim validator | **401 if validator rejects token** |
+| Claim with invalid type | `"tenant_id": 42` instead of string | Parser, claim converter, or custom validator | **401 if rejected at authentication step** |
+| Valid token missing scope | `scope="profile"` while API requires `orders:read` | Authorization | **403** |
+| Valid token with right scope | `scope="orders:read"` | Allowed to invoke controller | **200** if controller succeeds |
 
-Các status trên giả định ứng dụng dùng Spring Security OAuth2 Resource Server, Bearer authentication, các validator được cấu hình đúng và không có handler tùy biến ghi đè kết quả. **Claim thiếu/sai kiểu không mặc nhiên tạo ra 401**: nếu ứng dụng không hề yêu cầu claim đó, hoặc chỉ dùng nó ở controller, kết quả có thể khác. Bài này chủ động xác thực claim khi **decode token** để lỗi xuất hiện ở HTTP authentication boundary.
+These statuses assume the application uses Spring Security OAuth2 Resource Server, Bearer authentication, properly configured validators, and no custom handler overriding the result. **A missing or wrongly typed claim does not produce 401 automatically**: if the application never checks that claim, or reads it only inside the controller, the outcome may differ. This lesson explicitly validates claims during **token decoding** so failures surface at the HTTP authentication boundary.
 
-**401 và 403 khác nhau về bản chất:** 401 thường là không tạo được authentication hợp lệ; 403 là đã xác thực nhưng không đủ thẩm quyền. Có thể gặp status khác với các header HTTP bị lỗi cú pháp hay exception không được xử lý. Không quy hết mọi lỗi liên quan token thành 403.
+**401 and 403 differ fundamentally:** 401 generally means no valid authentication could be established; 403 means the request is authenticated but lacks sufficient authority. Other statuses may appear with syntactically invalid HTTP headers or unhandled exceptions. Do not lump every token-related failure into 403.
 
-### 2.2. Minh họa claim thiếu và sai kiểu
+### 2.2. Illustrating Missing and Wrongly Typed Claims
 
 ```json
 {
@@ -67,62 +67,62 @@ Các status trên giả định ứng dụng dùng Spring Security OAuth2 Resour
 }
 ```
 
-Đây là *payload minh họa*, chưa phải token có chữ ký hợp lệ. Hợp đồng mẫu của ứng dụng yêu cầu:
+This is an *illustrative payload*, not a validly signed token. The sample application contract requires:
 
-- `iss` phải đúng issuer tin cậy.
-- `aud` phải chứa `orders-api`.
-- `exp` phải còn hiệu lực; `nbf` nếu có phải không nằm quá xa trong tương lai.
-- `tenant_id` **bắt buộc có mặt**, **phải là JSON string** và không được rỗng.
-- `scope` được ánh xạ thành authority; `orders:read` cấp quyền đọc API đơn hàng.
+- `iss` must match the trusted issuer.
+- `aud` must contain `orders-api`.
+- `exp` must still be valid; `nbf`, if present, must not lie too far in the future.
+- `tenant_id` **must be present**, **must be a JSON string**, and must not be blank.
+- `scope` is mapped to authorities; `orders:read` grants read access to the orders API.
 
-Hai payload sau khác nhau, nhưng cùng phải bị từ chối bởi **validator tenant của ứng dụng**:
+The following two payloads differ, yet both must be rejected by **the application's tenant validator**:
 
 ```json
-// Trường hợp A: thiếu tenant_id
+// Case A: missing tenant_id
 {"iss":"https://issuer.example.test","sub":"alice","aud":["orders-api"],"scope":"orders:read"}
 
-// Trường hợp B: tenant_id sai kiểu JSON
+// Case B: tenant_id has wrong JSON type
 {"iss":"https://issuer.example.test","sub":"alice","aud":["orders-api"],"scope":"orders:read","tenant_id":42}
 ```
 
-Các dòng bắt đầu bằng `//` là chú thích để đọc ví dụ; JSON gửi trên mạng không cho phép chú thích. Khi đưa vào phép thử JWT ký thật, phải có thêm các claim thời gian phù hợp và chữ ký hợp lệ.
+Lines starting with `//` are comments for reading the example; JSON sent over the wire does not permit comments. When used in real signed JWT tests, appropriate timestamp claims and a valid signature must be included.
 
-**Lưu ý về claim tiêu chuẩn:** `exp` và `nbf` là JWT NumericDate (giá trị số tính bằng giây từ Unix epoch theo RFC 7519), `aud` có thể là chuỗi hoặc mảng chuỗi, còn `scope`/`scp` có các quy ước khác nhau tùy issuer. Spring Security và thư viện JWT có thể chuyển đổi một số claim tiêu chuẩn trước khi trả về `Jwt.getClaims()`. Vì vậy, không nên viết test dựa trên giả định rằng mọi sai kiểu đều bị decoder mặc định từ chối, hoặc rằng mọi issuer đều dùng cùng một biểu diễn scope.
+**Note on standard claims:** `exp` and `nbf` are JWT NumericDates (numeric seconds since the Unix epoch per RFC 7519), `aud` can be a string or an array of strings, and `scope`/`scp` follow different conventions depending on the issuer. Spring Security and JWT libraries may convert certain standard claims before exposing `Jwt.getClaims()`. Therefore, do not write tests assuming every type mismatch is rejected by the default decoder, or that every issuer represents scopes the same way.
 
-## 3. Pipeline xử lý token: xác định chính xác nơi lỗi phải xuất hiện
+## 3. Token Processing Pipeline: Pinpointing Where Failures Must Occur
 
 ```mermaid
 flowchart TD
-    A["HTTP Authorization: Bearer ..."] --> B{"Có bearer token phù hợp?"}
-    B -->|Không| U["401 / authentication entry point"]
-    B -->|Có| C["Giải cấu trúc JWT, JSON và JWS"]
-    C -->|Sai| U
-    C -->|Đúng| D["Xác minh thuật toán, chữ ký và khóa tin cậy"]
-    D -->|Sai| U
-    D -->|Đúng| E["Kiểm tra iss, aud, exp, nbf, tenant_id..."]
-    E -->|Sai| U
-    E -->|Đúng| F["Tạo JwtAuthenticationToken và authorities"]
-    F --> G{"Có SCOPE_orders:read?"}
-    G -->|Không| V["403 Forbidden"]
-    G -->|Có| H["Controller trả 200 (nếu xử lý thành công)"]
+    A["HTTP Authorization: Bearer ..."] --> B{"Valid bearer token present?"}
+    B -->|No| U["401 / authentication entry point"]
+    B -->|Yes| C["Parse JWT, JSON, and JWS structure"]
+    C -->|Invalid| U
+    C -->|Valid| D["Verify algorithm, signature, and trusted key"]
+    D -->|Invalid| U
+    D -->|Valid| E["Check iss, aud, exp, nbf, tenant_id..."]
+    E -->|Invalid| U
+    E -->|Valid| F["Create JwtAuthenticationToken and authorities"]
+    F --> G{"Has SCOPE_orders:read?"}
+    G -->|No| V["403 Forbidden"]
+    G -->|Yes| H["Controller returns 200 (if handling succeeds)"]
 ```
 
-Sơ đồ này mô tả **hành vi mục tiêu**, không khẳng định thứ tự nội bộ của từng thư viện luôn giống hệt ở mọi phiên bản. Ví dụ, một số bước parse và verify có thể nằm chung trong Nimbus.
+This diagram describes **target behavior**, without claiming that every library executes internal steps in the exact same order across versions. For example, some parsing and verification steps may happen together inside Nimbus.
 
-Một thiết kế kiểm thử hiệu quả chia thành ba ranh giới:
+An effective test design separates three boundaries:
 
-1. **Giải mã/kiểm tra claim:** gọi `JwtDecoder.decode(token)` hoặc gửi bearer token thật qua HTTP. Đây là nơi kiểm tra token sai cấu trúc, sai chữ ký, hết hạn hoặc vi phạm validator.
-2. **Ánh xạ authentication/authorization:** dùng JWT hợp lệ để kiểm tra mapper tạo đúng authorities; có thể dùng `jwt()`/`mockJwt()` cho phép thử authorization nhanh.
-3. **Xử lý endpoint:** sau khi authentication và authorization thành công, kiểm tra controller trả đúng dữ liệu/HTTP status.
+1. **Decoding/claim validation:** call `JwtDecoder.decode(token)` or send a real bearer token over HTTP. This is where malformed tokens, invalid signatures, expired tokens, or validator violations are tested.
+2. **Authentication/authority mapping:** use a valid JWT to verify that the mapper produces the expected authorities; `jwt()`/`mockJwt()` can be used here for fast authorization checks.
+3. **Endpoint handling:** once authentication and authorization succeed, verify the controller returns the expected payload/HTTP status.
 
-Nếu mục tiêu của bài là **phát hiện claim sai kiểu ở decoder**, chỉ viết `@WithMockUser` và assert 200/403 sẽ bỏ sót lỗi chính.
+If the lesson goal is **catching wrongly typed claims in the decoder**, writing only `@WithMockUser` and asserting 200/403 will miss the core bug.
 
-## 4. Tạo một hợp đồng bảo mật rõ ràng cho API Servlet
+## 4. Establishing a Clear Security Contract for a Servlet API
 
-Ví dụ dùng Spring Boot 3, Spring Security 6, Java 17 trở lên và API mẫu `GET /api/orders/42`. Trong ứng dụng thật, chọn phiên bản dependency tương thích với Spring Boot đang sử dụng.
+The examples use Spring Boot 3, Spring Security 6, Java 17+, and the sample endpoint `GET /api/orders/42`. In a real application, select dependency versions compatible with your Spring Boot release.
 
 ```kotlin
-// build.gradle.kts (minh họa các dependency liên quan)
+// build.gradle.kts (illustrating the relevant dependencies)
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
@@ -132,7 +132,7 @@ dependencies {
 }
 ```
 
-### 4.1. Security filter chain dành cho bearer token
+### 4.1. Security Filter Chain for Bearer Tokens
 
 ```java
 @Configuration
@@ -158,9 +158,9 @@ public class ApiSecurityConfig {
 }
 ```
 
-`@EnableWebSecurity` có thể được bật bởi auto-configuration trong một số cấu hình Spring Boot; ở đây khai báo rõ để dễ đọc. `csrf(...disable)` chỉ có chủ đích cho **API stateless xác thực qua bearer header**, không áp dụng mặc định cho một ứng dụng web đăng nhập bằng cookie.
+`@EnableWebSecurity` may already be enabled by auto-configuration in some Spring Boot setups; it is declared explicitly here for clarity. `csrf(...disable)` is intentional only for a **stateless API authenticating via bearer headers**, not as a default for cookie-based login web apps.
 
-Để kiểm tra kết quả `200` trong ví dụ, ứng dụng cần có endpoint thực:
+To verify `200` responses in the example, the application needs an actual endpoint:
 
 ```java
 @RestController
@@ -173,11 +173,11 @@ class OrderController {
 }
 ```
 
-Spring Security mặc định thường chuyển `scope="orders:read"` thành authority `SCOPE_orders:read` qua `JwtGrantedAuthoritiesConverter`. Nếu issuer dùng `scp`, danh sách scope, claim role riêng hoặc prefix khác, hãy cấu hình `JwtAuthenticationConverter` / `JwtGrantedAuthoritiesConverter` tương ứng và kiểm thử mapping đó. Không suy diễn authority chỉ từ sự tồn tại của một claim bất kỳ.
+By default, Spring Security usually converts `scope="orders:read"` into the `SCOPE_orders:read` authority via `JwtGrantedAuthoritiesConverter`. If your issuer uses `scp`, a scope array, a custom role claim, or a different prefix, configure `JwtAuthenticationConverter` / `JwtGrantedAuthoritiesConverter` accordingly and test that mapping. Never infer authorities merely from the presence of an arbitrary claim.
 
-### 4.2. Validator bắt buộc kiểm tra claim tùy biến
+### 4.2. Mandatory Validator for Custom Claims
 
-Trong mô hình ví dụ, ta quyết định **tenant_id phải là string không rỗng** và audience phải dành cho API. Các ràng buộc này cần được thực thi trên token **sau khi xác minh chữ ký**, trước khi authentication được chấp nhận:
+In our sample model, we decide that **tenant_id must be a nonblank string** and the audience must match the API. These constraints must be enforced on the token **after signature verification**, before authentication is accepted:
 
 ```java
 static OAuth2TokenValidator<Jwt> applicationClaimsValidator() {
@@ -210,9 +210,9 @@ static OAuth2TokenValidator<Jwt> applicationClaimsValidator() {
 }
 ```
 
-Đây là **hàm tiện ích** cần đặt trong lớp cấu hình hoặc một class dùng chung. Nó không đọc một kiểu chưa được kiểm tra bằng phép ép kiểu cưỡng bức, nên cả claim **vắng mặt**, **number**, **boolean**, **array**, **object** và **string rỗng** đều dẫn tới kết quả validator rõ ràng.
+This is a **utility method** to place inside the configuration class or a shared helper class. Because it avoids unsafe casts on an unchecked claim type, **missing**, **number**, **boolean**, **array**, **object**, and **blank string** values all yield a clean validator failure.
 
-Khi ghép với các validator chuẩn, lưu ý giữ **bộ kiểm tra issuer và timestamp**, không vô tình thay bằng mỗi validator tùy biến:
+When combining with standard validators, be sure to preserve **the issuer and timestamp validators** instead of accidentally replacing them with only the custom validator:
 
 ```java
 static OAuth2TokenValidator<Jwt> allValidators() {
@@ -233,17 +233,17 @@ JwtDecoder jwtDecoder(RSAPublicKey trustedIssuerPublicKey) {
 }
 ```
 
-Ở production, `trustedIssuerPublicKey` phải lấy từ cấu hình trust/issuer/JWKS phù hợp; không được lấy public key do chính request đưa vào để “xác minh”. Đoạn `JwtDecoder` trên trình bày cách gắn validator khi ứng dụng quản lý public key trực tiếp; phần tiếp theo tạo **khóa thử nghiệm riêng** và thay thế bean trong test.
+In production, `trustedIssuerPublicKey` must come from proper trust/issuer/JWKS configuration; never pull a public key supplied by the incoming request itself to "verify" it. The `JwtDecoder` snippet above shows how to attach validators when the application manages the public key directly; the next section creates a **dedicated test key** and overrides the bean in tests.
 
-Nếu ứng dụng đã dùng `issuer-uri`, `jwk-set-uri` hoặc `JwtDecoder` do Boot tạo, việc tự khai báo bean có thể thay đổi cơ chế auto-configuration. Hãy gắn validator vào decoder thật theo thiết kế dự án. Không tắt xác minh chữ ký chỉ để viết một test claim.
+If the application already uses `issuer-uri`, `jwk-set-uri`, or a Boot-created `JwtDecoder`, declaring your own bean can alter auto-configuration behavior. Attach validators to the real decoder according to your project's design. Never disable signature verification just to write a claim test.
 
-**Về message lỗi:** ứng dụng có thể ghi nhận mã lỗi và lý do chi tiết trong log có kiểm soát, nhưng HTTP 401 nên được kiểm tra chủ yếu bằng status và header `WWW-Authenticate` phù hợp. Không dựa vào toàn bộ chuỗi lỗi chi tiết vì format có thể khác giữa các phiên bản và không nên vô tình tiết lộ cấu trúc bảo mật nội bộ.
+**Regarding error messages:** the application can record error codes and detailed reasons in controlled logs, while HTTP 401 should primarily be asserted via status code and an appropriate `WWW-Authenticate` header. Do not depend on the entire detailed error string because formatting can vary across versions and internal security structure should not be leaked unnecessarily.
 
-## 5. Fixture token thực trong test: tự ký RSA, xác minh bằng public key
+## 5. Real Token Test Fixture: Self-Signed RSA, Verified by Public Key
 
-Để kiểm tra parser và chữ ký mà không phụ thuộc mạng hay identity provider, tạo một cặp khóa RSA **chỉ dùng trong test**. `JwtEncoder` ký bằng private key; `NimbusJwtDecoder` xác minh bằng public key. Token đi qua header `Authorization` sẽ được Spring Security xử lý như bearer token thực.
+To test the parser and signature without depending on the network or an identity provider, generate an RSA key pair **used only in tests**. `JwtEncoder` signs with the private key; `NimbusJwtDecoder` verifies with the public key. Tokens sent in the `Authorization` header are processed by Spring Security as real bearer tokens.
 
-Ví dụ sau là một cấu hình thử nghiệm hoàn chỉnh về mặt mật mã và validator. Đặt `@TestConfiguration` bên trong lớp test hoặc ở package test được import rõ ràng:
+The following example is a complete test configuration for cryptography and validators. Place `@TestConfiguration` inside the test class or in an explicitly imported test package:
 
 ```java
 @TestConfiguration
@@ -309,16 +309,16 @@ class TestJwtCryptography {
 }
 ```
 
-Những import đáng chú ý:
+Notable imports:
 
 - Java: `java.security.KeyPair`, `KeyPairGenerator`, `NoSuchAlgorithmException`, `interfaces.RSAPublicKey`, `interfaces.RSAPrivateKey`, `java.util.List`.
 - Spring Security: `org.springframework.security.oauth2.jwt.*`, `org.springframework.security.oauth2.core.*`, `org.springframework.security.oauth2.core.validator.*`.
 - Nimbus JOSE JWT: `com.nimbusds.jose.jwk.RSAKey`, `JWKSet`, `com.nimbusds.jose.jwk.source.ImmutableJWKSet`.
 - Spring Test: `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Primary`.
 
-Mỗi lần khởi tạo test context tạo một cặp khóa mới. Đừng đưa private key thử nghiệm vào source kiểm thử cố định dùng lại cho production, và không copy access token production vào log hoặc snapshot test. Phần `JwtEncoder` thuộc fixture test; ở production, **resource server chỉ cần thông tin xác minh**, không cần private signing key của issuer.
+Each initialization of the test context generates a fresh key pair. Never put test private keys into fixed test sources reused for production, and never copy production access tokens into logs or test snapshots. The `JwtEncoder` belongs to the test fixture; in production, **the resource server needs only verification key material**, never the issuer's private signing key.
 
-### 5.1. Helper tạo token đã ký với từng dạng claim
+### 5.1. Helper to Issue Signed Tokens with Varying Claim Shapes
 
 ```java
 private String signedToken(
@@ -334,7 +334,7 @@ private String signedToken(
         .issuedAt(issuedAt)
         .expiresAt(expiresAt);
 
-    // null mô phỏng hoàn toàn thiếu claim tenant_id.
+    // null simulates completely omitting the tenant_id claim.
     if (tenantId != null) {
         claims.claim("tenant_id", tenantId);
     }
@@ -358,13 +358,13 @@ private String activeToken(Object tenantId, String scope) {
 }
 ```
 
-Các đoạn Java trong mục này dự kiến nằm trong **lớp test có field `@Autowired JwtEncoder jwtEncoder`**. Với `tenantId = null`, helper không thêm claim; với `tenantId = 42`, nó tạo JSON number (sai kiểu theo hợp đồng); với `tenantId = "tenant-a"`, nó tạo giá trị string hợp lệ. Tất cả vẫn được ký bằng RSA để lỗi claim không bị che bởi lỗi chữ ký.
+The Java snippets in this section are meant to live in a **test class with an `@Autowired JwtEncoder jwtEncoder` field**. With `tenantId = null`, the helper omits the claim; with `tenantId = 42`, it emits a JSON number (wrong type under the contract); with `tenantId = "tenant-a"`, it emits a valid string value. All remain RSA-signed so claim errors are not masked by signature errors.
 
-Việc test token thật khác việc tự lấy một JSON, mã hóa Base64 và nối thêm chữ ký giả. **Payload nhìn đúng không chứng minh chữ ký hợp lệ**.
+Testing real tokens is different from taking JSON, Base64-encoding it, and appending a dummy signature. **A valid-looking payload does not prove a valid signature**.
 
-## 6. MockMvc: phân biệt lỗi authentication với authorization trên HTTP
+## 6. MockMvc: Separating Authentication Errors from Authorization Errors Over HTTP
 
-Giả sử dự án có `ApiSecurityConfig` và `OrderController` như mục 4. Ta dùng `@SpringBootTest` để khởi động security chain; import fixture test để thay nguồn khóa và decoder. Phần cốt lõi của lớp test:
+Suppose the project has `ApiSecurityConfig` and `OrderController` as in section 4. We use `@SpringBootTest` to boot the security chain and import the test fixture to swap in the key source and decoder. Core of the test class:
 
 ```java
 @SpringBootTest
@@ -375,7 +375,7 @@ class RealJwtServletTest {
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder jwtEncoder;
 
-    // Đặt signedToken(...) và activeToken(...) của mục 5.1 ở đây.
+    // Place signedToken(...) and activeToken(...) from section 5.1 here.
 
     private ResultActions withBearer(String token) throws Exception {
         return mvc.perform(
@@ -419,7 +419,7 @@ class RealJwtServletTest {
         String valid = activeToken("tenant-a", "orders:read");
         String[] segments = valid.split("\\.");
 
-        // Giữ header/payload, thay chữ ký bằng bytes không hợp lệ.
+        // Keep header/payload, replace signature with invalid bytes.
         String invalidSignature = Base64.getUrlEncoder()
             .withoutPadding()
             .encodeToString(new byte[256]);
@@ -458,11 +458,11 @@ class RealJwtServletTest {
 }
 ```
 
-Các import đặc trưng: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@Test`, `@Autowired`; `MockMvc`, `ResultActions`, `HttpHeaders`, `Instant`, `Base64`, `List`, `JwtEncoder`, `JwtClaimsSet`, `JwtEncoderParameters`, `JwsHeader`, `SignatureAlgorithm`; static imports `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status` và `content`. Hai helper ở mục 5.1 phải được đặt cùng lớp test, đúng như chú thích.
+Key imports: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@Test`, `@Autowired`; `MockMvc`, `ResultActions`, `HttpHeaders`, `Instant`, `Base64`, `List`, `JwtEncoder`, `JwtClaimsSet`, `JwtEncoderParameters`, `JwsHeader`, `SignatureAlgorithm`; static imports `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status`, and `content`. The two helpers from section 5.1 must be placed in the same test class, as noted in the comment.
 
-**Các điều kiện để chạy ví dụ:** Spring Boot phải nhận ra ứng dụng `@SpringBootApplication`, bean security chain cần tải trong test context, endpoint `GET /api/orders/42` phải tồn tại, fixture `JwtDecoder` phải thật sự là decoder được resource server dùng. Nếu đã có bean `JwtDecoder` trong ứng dụng, `@Primary` của fixture chỉ giúp chọn bean ưu tiên; cần xác nhận không có cấu hình trực tiếp của filter chain làm lệch việc chọn decoder. Kiểm thử không đòi internet, JWK endpoint hay thông tin đăng nhập của issuer thật.
+**Prerequisites to run the example:** Spring Boot must detect the `@SpringBootApplication` entry point, the security chain bean must load into the test context, the `GET /api/orders/42` endpoint must exist, and the fixture `JwtDecoder` must actually be the decoder used by the resource server. If the application already defines a `JwtDecoder` bean, `@Primary` on the fixture only sets bean precedence; confirm there is no inline filter-chain configuration bypassing bean selection. The tests require no internet access, JWK endpoint, or real issuer credentials.
 
-Một cách gia cố phép thử là assert `WWW-Authenticate` có Bearer challenge khi trả 401:
+One way to strengthen the assertion is to verify that `WWW-Authenticate` contains a Bearer challenge on 401 responses:
 
 ```java
 withBearer(activeToken(42, "orders:read"))
@@ -473,41 +473,41 @@ withBearer(activeToken(42, "orders:read"))
     ));
 ```
 
-Chỉ nên kiểm tra mã HTTP và phần header ổn định, trừ khi ứng dụng có contract bắt buộc cho `error` / `error_description`. Mô tả lỗi chi tiết của decoder có thể được chuẩn hóa hoặc ẩn đi bởi framework.
+Check only the HTTP status code and stable header parts unless the application defines a strict contract for `error` / `error_description`. Detailed decoder error descriptions may be normalized or hidden by the framework.
 
-### 6.1. Cùng một chữ ký hợp lệ có thể cho 401, 403 hoặc 200
+### 6.1. The Same Valid Signature Can Yield 401, 403, or 200
 
-Ba token được tạo bởi `activeToken(...)` đều có chữ ký RSA hợp lệ, issuer đúng, thời gian hợp lệ và audience hợp lệ:
+All three tokens produced by `activeToken(...)` have a valid RSA signature, valid issuer, valid timestamps, and valid audience:
 
-| Cách gọi helper | Kết quả | Nguyên nhân |
+| Helper Call | Result | Reason |
 |---|---|---|
-| `activeToken(42, "orders:read")` | 401 | Claim `tenant_id` sai kiểu nên validator từ chối authentication |
-| `activeToken("tenant-a", "profile")` | 403 | Authentication thành công nhưng không có `SCOPE_orders:read` |
-| `activeToken("tenant-a", "orders:read")` | 200 | Authentication và authorization đều đạt |
+| `activeToken(42, "orders:read")` | 401 | `tenant_id` claim has the wrong type so the validator rejects authentication |
+| `activeToken("tenant-a", "profile")` | 403 | Authentication succeeds, but `SCOPE_orders:read` is missing |
+| `activeToken("tenant-a", "orders:read")` | 200 | Both authentication and authorization succeed |
 
-Nhờ vậy, lỗi “claim sai kiểu” không bị nhầm với “người dùng thiếu quyền”. Test còn chứng minh quy tắc kiểm tra claim được **kích hoạt trên tuyến HTTP**, không chỉ tồn tại trong một helper mà filter chain không hề sử dụng.
+As a result, "wrong claim type" failures are never confused with "user lacks permissions." The test also proves that the claim validation rule is **wired into the HTTP route**, rather than sitting unused in a helper never called by the filter chain.
 
-### 6.2. Kiểm thử sai thuật toán và token không có chữ ký
+### 6.2. Testing Disallowed Algorithms and Unsigned Tokens
 
-JWS header ghi `alg=none` hoặc một thuật toán không được cho phép **không biến token thành hợp lệ chỉ vì payload có claim đúng**. Bộ giải mã dùng public key RSA phải từ chối token không có chữ ký đúng chính sách.
+A JWS header specifying `alg=none` or an unapproved algorithm **does not make a token valid just because the payload contains valid claims**. A decoder configured with an RSA public key must reject unsigned tokens per policy.
 
-Có thể xây một chuỗi giả với header/payload Base64URL, nhưng vì không ký bằng private key nên kết quả mong muốn là lỗi authentication. Không dùng kiểu:
+You can construct a forged string with Base64URL-encoded header/payload, and since it is not signed with the private key, the expected result is an authentication failure. Never do something like this:
 
 ```java
-// Sai: kiểm tra payload JSON hoặc Base64URL riêng lẻ rồi coi là token hợp lệ.
+// Wrong: inspecting the JSON payload or Base64URL string alone and treating it as a valid token.
 String payload = "...";
 assertThat(payload).contains("tenant_id");
 ```
 
-Assertion trên không kiểm tra cấu trúc compact, thuật toán, chữ ký, thời hạn, issuer hay audience. Tương tự, không cho phép token tự xác định public key của nó thông qua header không đáng tin cậy như `jku`/`jwk` nếu ứng dụng chưa có chính sách khóa đã kiểm soát.
+The assertion above checks none of the compact structure, algorithm, signature, expiration, issuer, or audience. Likewise, never allow a token to supply its own public key via untrusted headers such as `jku`/`jwk` unless the application enforces a strictly controlled key policy.
 
-### 6.3. Khi token sai cấu trúc nhưng HTTP không trả 401
+### 6.3. When a Malformed Token Does Not Return 401 Over HTTP
 
-Đừng mặc định tất cả các trường hợp “Authorization hỏng” cho cùng kết quả. Chuỗi `Bearer abc.def` thường được tiếp nhận như một bearer credential và bị decoder từ chối → 401. Nhưng nếu header vi phạm ngữ pháp Bearer HTTP, có nhiều credential mâu thuẫn hoặc bộ lọc tùy biến ném exception, framework có thể trả lỗi `invalid_request` (đôi khi 400) hoặc response riêng. Khi viết test hãy xác định **đầu vào hợp đồng**: “có một bearer token nhưng compact JWT sai” khác với “header Authorization sai cú pháp”.
+Do not assume every "broken Authorization" input produces the same outcome. `Bearer abc.def` is typically accepted as a bearer credential and rejected by the decoder -> 401. However, if the header violates Bearer HTTP syntax, contains conflicting credentials, or a custom filter throws an exception, the framework may return `invalid_request` (sometimes 400) or a custom response. When writing tests, specify the **input contract**: "a bearer token is present, but the compact JWT is malformed" differs from "the Authorization header is syntactically invalid."
 
-## 7. Test riêng bộ giải mã: biết lỗi nằm ở claim hay HTTP
+## 7. Testing the Decoder Directly: Separating Claim Failures from HTTP Wiring
 
-Integration test HTTP chứng minh filter chain hoạt động; unit/integration test trực tiếp decoder giúp chỉ ra **validator nào** đang từ chối token:
+HTTP integration tests prove the filter chain works; direct decoder unit/integration tests pinpoint **which validator** rejected the token:
 
 ```java
 @Autowired JwtDecoder decoder;
@@ -530,13 +530,13 @@ void decoderAcceptsValidTenant() {
 }
 ```
 
-Với `assertThatThrownBy` của AssertJ, test không phụ thuộc vào message chính xác. Nếu muốn xác nhận mã lỗi validator và loại exception cụ thể, kiểm tra contract của phiên bản Spring Security mà dự án đang dùng; đừng ép mọi lỗi parse, key, issuer và claim thành cùng một subclass.
+With AssertJ's `assertThatThrownBy`, the test does not depend on exact error messages. If you want to verify specific validator error codes and exception subclasses, check the contract of the Spring Security version your project uses; do not assume every parse, key, issuer, and claim failure throws the same subclass.
 
-**Không kiểm chứng claim bằng cách bắt exception ở controller.** Nếu token có claim cần thiết cho quy tắc authentication, hãy chặn trước khi controller nhận request. Nếu chỉ một endpoint yêu cầu claim đó, có thể thực thi rule tại authorization layer, nhưng cần quy định rõ hành vi 401/403 và dùng test phù hợp với ranh giới đã chọn.
+**Do not validate claims by catching exceptions in a controller.** If a token's claim is required by the authentication contract, reject it before the controller receives the request. If only a single endpoint requires that claim, you can enforce the rule at the authorization layer, but clearly specify 401/403 behavior and align tests with the chosen boundary.
 
-## 8. Reactive: cùng một token thực, khác decoder và test client
+## 8. Reactive: Same Real Token, Different Decoder and Test Client
 
-Spring WebFlux dùng `SecurityWebFilterChain` và `ReactiveJwtDecoder`, không sử dụng `HttpSecurity` hay `JwtDecoder` của Servlet:
+Spring WebFlux uses `SecurityWebFilterChain` and `ReactiveJwtDecoder`, not Servlet's `HttpSecurity` or `JwtDecoder`:
 
 ```java
 @Configuration
@@ -559,7 +559,7 @@ class ReactiveApiSecurityConfig {
 }
 ```
 
-Với test Reactive, phải có `ReactiveJwtDecoder` xác minh cùng public key mà `JwtEncoder` thử nghiệm đã dùng để ký:
+For Reactive tests, provide a `ReactiveJwtDecoder` verifying with the same public key used by the test `JwtEncoder` to sign tokens:
 
 ```java
 @Bean
@@ -598,9 +598,9 @@ ReactiveJwtDecoder reactiveJwtDecoder(KeyPair localTestKeyPair) {
 }
 ```
 
-Đoạn này là **bean của fixture Reactive**. Nếu chạy đồng thời cấu hình WebFlux và Servlet trong một ứng dụng, phải đảm bảo framework và test slice dùng đúng stack; không nhập cả hai security chain vào một test context rồi mong các bean tự thay thế lẫn nhau.
+This snippet is a **Reactive fixture bean**. If an application has both WebFlux and Servlet configurations present, ensure the framework and test slices target the proper stack; never import both security chains into one test context expecting their beans to override each other cleanly.
 
-`WebTestClient` có thể gửi bearer token thật qua header:
+`WebTestClient` can send real bearer tokens via the header:
 
 ```java
 @Autowired WebTestClient webTestClient;
@@ -639,24 +639,24 @@ void validTenantWithScopeReturns200() {
 }
 ```
 
-Các phương thức trên giả định một WebFlux test context đã cấu hình security filter chain, `ReactiveJwtDecoder`, endpoint và fixture `JwtEncoder` tương ứng. Có thể dùng `@SpringBootTest` + `@AutoConfigureWebTestClient` với ứng dụng WebFlux, hoặc `@WebFluxTest` + `@Import` các bean cần thiết. Với `@WebFluxTest`, phải đảm bảo security chain và reactive decoder được nạp vào slice. Đó là điều kiện để token đi qua cơ chế xác thực thật.
+These test methods assume a WebFlux test context configured with the matching security filter chain, `ReactiveJwtDecoder`, endpoint, and `JwtEncoder` fixture. You can use `@SpringBootTest` + `@AutoConfigureWebTestClient` for a WebFlux application, or `@WebFluxTest` + `@Import` for the required beans. With `@WebFluxTest`, ensure the security chain and reactive decoder are loaded into the slice so tokens pass through the real authentication mechanism.
 
-Nếu test chạy với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `WebTestClient` gửi HTTP thực qua cổng ứng dụng: JWT vẫn phải được ký bằng khóa test mà **server** tin cậy. Các helper mock dành cho context-bound WebTestClient không tự trở thành authentication bên phía server chỉ vì client gọi chúng.
+If the test runs with `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `WebTestClient` sends real HTTP over the application port: the JWT must still be signed with a test key trusted by **the server**. Mock helpers for context-bound `WebTestClient` do not turn into server-side authentication just because the client invokes them.
 
-**Lưu ý khi triển khai:** `JwtEncoder` từ `spring-security-oauth2-jose` có thể được dùng trong cả hai loại test để tạo chuỗi token. Nhưng đối với decoder, Servlet dùng `JwtDecoder` và Reactive dùng `ReactiveJwtDecoder`; matcher/entry point/status vẫn phải kiểm chứng ở đúng filter chain.
+**Implementation note:** `JwtEncoder` from `spring-security-oauth2-jose` can be used in both test styles to generate token strings. However, for decoding, Servlet uses `JwtDecoder` while Reactive uses `ReactiveJwtDecoder`; matchers, entry points, and statuses must still be verified against the active filter chain.
 
-## 9. Vì sao @WithMockUser, jwt(), mockJwt() không bắt được lỗi token thật?
+## 9. Why Do @WithMockUser, jwt(), and mockJwt() Miss Real Token Bugs?
 
-`spring-security-test` cung cấp các helper mạnh để kiểm thử authorization nhanh:
+`spring-security-test` offers powerful helpers for fast authorization tests:
 
 ```java
-// Servlet: chèn một Authentication đã có authorities.
+// Servlet: injects an Authentication that already has authorities.
 mvc.perform(get("/api/orders/42")
         .with(jwt().authorities(
             new SimpleGrantedAuthority("SCOPE_orders:read"))))
     .andExpect(status().isOk());
 
-// Reactive: tương tự, chèn mock JWT Authentication.
+// Reactive: similarly, injects a mock JWT Authentication.
 webTestClient
     .mutateWith(mockJwt().authorities(
         new SimpleGrantedAuthority("SCOPE_orders:read")))
@@ -664,84 +664,84 @@ webTestClient
     .exchange().expectStatus().isOk();
 ```
 
-Dù ứng dụng đã thêm validator yêu cầu `tenant_id`, hai đoạn test trên **có thể vẫn PASS** vì helper đã tạo authentication để kiểm tra quyền mà không đi qua khâu giải mã bearer token từ header. Đó không phải bug của `spring-security-test`, mà là mục tiêu của hai loại test khác nhau.
+Even after the application adds a validator requiring `tenant_id`, both tests above **can still PASS** because the helpers synthesize an authentication to test permissions without decoding a bearer token from the header. That is not a bug in `spring-security-test`; it reflects the distinct purpose of each test type.
 
-| Kỹ thuật | Kiểm tra được điều gì? | Không chứng minh được |
+| Technique | What It Tests | What It Does Not Prove |
 |---|---|---|
-| `@WithMockUser` | Rule access với user/roles giả lập trong SecurityContext | JWT compact parser, chữ ký, issuer, audience, thời hạn |
-| `SecurityContext`/`authentication(...)` | Quyền của một `Authentication` do test dựng | Token có thể decode/verify từ HTTP hay không |
-| Servlet `with(jwt())` | Mapping/authorization khi dùng `JwtAuthenticationToken` giả lập | Chữ ký, thuật toán, claim validation của decoder thật |
-| Reactive `mutateWith(mockJwt())` | Authorization với JWT authentication giả lập trong mock exchange | Đường đi HTTP bearer qua `ReactiveJwtDecoder` |
-| `oauth2Login()` | Hành vi khi có OAuth2 authentication giả lập | Authorization-code callback và access token validation |
-| `oidcLogin()` | Hành vi khi có OIDC principal giả lập | Chữ ký ID Token, nonce, OIDC provider flow thực tế |
-| Gửi `Authorization: Bearer <JWT ký thật>` | Parser, verify, validate, authenticate, authorize trên HTTP | Tự động chứng minh mọi tích hợp production (mạng JWKS, rotation, clock skew, issuer thực) |
+| `@WithMockUser` | Access rules with mocked user/roles in SecurityContext | JWT compact parser, signature, issuer, audience, expiration |
+| `SecurityContext`/`authentication(...)` | Permissions of a test-built `Authentication` | Whether a token can be decoded/verified from HTTP |
+| Servlet `with(jwt())` | Mapping/authorization using a mocked `JwtAuthenticationToken` | Signature, algorithm, or claim validation by the real decoder |
+| Reactive `mutateWith(mockJwt())` | Authorization with a mocked JWT authentication in a mock exchange | HTTP bearer path through `ReactiveJwtDecoder` |
+| `oauth2Login()` | Behavior with a mocked OAuth2 authentication | Authorization-code callback and access token validation |
+| `oidcLogin()` | Behavior with a mocked OIDC principal | ID Token signature, nonce, and real OIDC provider flow |
+| Sending `Authorization: Bearer <real signed JWT>` | Parsing, verification, validation, authentication, and authorization over HTTP | Automatically proving all production integrations (JWKS network, rotation, clock skew, real issuer) |
 
-Khi muốn kiểm tra **thiếu claim**, phải ký một token thật **không chứa claim đó** và gửi qua header. Khi muốn kiểm tra **sai kiểu**, phải ký token thật có claim kiểu JSON ngoài hợp đồng và xác minh request bị từ chối ở authentication. `with(jwt())` vẫn có thể dùng để test nhánh “thiếu scope → 403” một cách nhanh chóng, nhưng không thay cho bài test claim thực.
+When testing a **missing claim**, you must sign a real token **omitting that claim** and send it in the header. When testing a **wrong type**, you must sign a real token containing a claim whose JSON type violates the contract and verify the request is rejected at authentication. `with(jwt())` can still be used to test the "missing scope -> 403" branch quickly, but it does not replace real claim tests.
 
-OIDC và JWT access token cũng không đồng nhất. `oidcLogin()` đưa `OidcUser` vào phiên đăng nhập giả lập; nó không tự kiểm chứng một **bearer access token** dành cho resource server. ID Token của OIDC và JWT access token có mục đích, audience và quy tắc xác minh khác nhau. Cần test đúng loại token mà endpoint thực sự chấp nhận.
+OIDC logins and JWT access tokens are not interchangeable either. `oidcLogin()` places an `OidcUser` into a mocked login session; it does not test a **bearer access token** meant for a resource server. OIDC ID Tokens and JWT access tokens have different purposes, audiences, and validation rules. Always test the exact token type accepted by the endpoint.
 
-## 10. Những trường hợp biên của claim nên đưa vào test
+## 10. Claim Edge Cases Worth Adding to Tests
 
-Hợp đồng claim cần cụ thể trước khi chọn kết quả kỳ vọng:
+Your claim contract should be concrete before picking expected outcomes:
 
-| Claim / cấu trúc | Ca lỗi gợi ý | Điểm cần kiểm chứng |
+| Claim / Structure | Suggested Failure Cases | What to Verify |
 |---|---|---|
-| `sub` | Thiếu, `""`, number thay string | Nếu ứng dụng bắt buộc chủ thể định danh, thêm validator rõ ràng |
-| `iss` | Thiếu hoặc khác issuer tin cậy | Issuer validator phải từ chối |
-| `aud` | Không chứa audience API, thiếu, sai kiểu | Định nghĩa đúng audience; chấp nhận biến thể array/string hợp lệ theo chuẩn |
-| `exp` | Quá hạn, sai kiểu, thiếu nếu ứng dụng yêu cầu | Timestamp validator; cân nhắc clock skew và quy định có bắt buộc exp hay không |
-| `nbf` | Thời điểm chưa hiệu lực | Kiểm tra phép thử vượt quá clock skew |
-| `iat` | Tương lai quá xa, không có nếu issuer bỏ qua | Chỉ kết luận lỗi nếu policy ứng dụng thực sự kiểm tra |
-| `scope`/`scp` | Thiếu, sai format, không chứa quyền yêu cầu | Phân biệt lỗi format token (401 nếu policy từ chối) và thiếu authority (403) |
-| `tenant_id` | Thiếu, `null`, `42`, `true`, `[]`, `{}`, `""` | Validator custom kiểm tra type và business contract |
-| JWT compact | 1/2 đoạn, base64url hỏng, JSON không hợp lệ | Decoder phải từ chối mà không xử lý controller |
-| JWS header | `alg=none`, thuật toán lạ, `kid` không khớp trust config | Chỉ cho phép thuật toán/khóa tin cậy |
-| JWS signature | Đổi payload hoặc signature sau khi ký | Chữ ký bị từ chối |
-| Token đúng nhưng không đủ quyền | Có tenant hợp lệ, scope `profile` | 403, tránh nhầm với 401 |
+| `sub` | Missing, `""`, number instead of string | If the application requires an identifying subject, add an explicit validator |
+| `iss` | Missing or different from trusted issuer | Issuer validator must reject |
+| `aud` | Does not contain API audience, missing, wrong type | Define the exact audience; accept standard string/array variants per spec |
+| `exp` | Expired, wrong type, missing if required by app | Timestamp validator; account for clock skew and whether `exp` is mandatory |
+| `nbf` | Not yet effective | Test offsets exceeding clock skew |
+| `iat` | Too far in the future, absent if issuer omits it | Treat as an error only if application policy actually enforces it |
+| `scope`/`scp` | Missing, wrong format, lacking required permission | Separate token format errors (401 if policy rejects) from missing authority (403) |
+| `tenant_id` | Missing, `null`, `42`, `true`, `[]`, `{}`, `""` | Custom validator checking type and business contract |
+| Compact JWT | 1 or 2 segments, broken base64url, invalid JSON | Decoder must reject without reaching the controller |
+| JWS header | `alg=none`, unexpected algorithm, `kid` not in trust config | Allow only trusted algorithms/keys |
+| JWS signature | Payload or signature modified after signing | Signature rejected |
+| Valid token lacking permission | Valid tenant, scope `profile` | 403, avoiding confusion with 401 |
 
-Ví dụ `"aud": "orders-api"` và `"aud": ["orders-api"]` đều phù hợp chuẩn JWT; nếu ứng dụng chỉ nhận một biểu diễn do đặc thù issuer, cần ghi rõ đó là **policy riêng**, không gọi biến thể chuẩn còn lại là token sai cấu trúc. Đối với `scope`, RFC và implementation của từng issuer có thể khác: hãy kiểm tra converter thay vì tự mặc định JSON array hay string sẽ luôn dẫn đến lỗi.
+For instance, `"aud": "orders-api"` and `"aud": ["orders-api"]` are both valid per the JWT specification; if an application accepts only one representation due to issuer specifics, document that as a **custom policy** rather than calling the other standard variant malformed. For `scope`, RFCs and issuer implementations vary: inspect your converter rather than assuming a JSON array or string will always trigger an error.
 
-### 10.1. Không để phép thử thời gian bị flakey
+### 10.1. Preventing Time-Based Tests from Flaking
 
-Thay vì tạo `exp` chỉ cách hiện tại một giây rồi assert 401, đặt quá hạn cách xa thời gian cho phép lệch đồng hồ (clock skew). Ví dụ `exp = now - 10 phút`, `iat = now - 15 phút` trong bài test expired. Muốn kiểm tra chính xác biên `exp`/`nbf`, có thể cấu hình `JwtTimestampValidator` với `Clock`/leeway phù hợp theo API của phiên bản đang dùng; chỉ cố định kết quả khi xác định được clock và skew.
+Instead of setting `exp` just one second in the past and asserting 401, place expiration well outside the allowed clock skew. For example, set `exp = now - 10 minutes`, `iat = now - 15 minutes` in expired-token tests. To test exact `exp`/`nbf` boundaries, configure `JwtTimestampValidator` with an appropriate `Clock`/leeway per your library version's API; assert boundary outcomes only when clock and skew are deterministic.
 
-### 10.2. Không khẳng định mọi sai kiểu đều được framework bắt sẵn
+### 10.2. Never Assume the Framework Catches Every Type Mismatch Out of the Box
 
-Decoder và claim converter có thể chuyển đổi claim tiêu chuẩn (ví dụ `aud`) sang kiểu nhất quán, hoặc ném lỗi khi gặp giá trị không thể parse. Với claim riêng `tenant_id`, nếu không có validator như mục 4.2, việc token có giá trị `42` không đảm bảo Spring Security mặc định trả 401. Có thể authentication vẫn thành công và lỗi chỉ xuất hiện khi code nghiệp vụ ép kiểu.
+Decoders and claim converters may coerce standard claims (like `aud`) into a consistent type or throw errors on unparseable values. For a custom claim like `tenant_id`, without a validator like the one in section 4.2, a token containing `42` is not guaranteed to yield 401 by default in Spring Security. Authentication might succeed, with failure occurring only later when business code casts the value.
 
-Thiết kế đáng tin cậy gồm hai phần: **định nghĩa hợp đồng** và **viết phép thử thất bại đúng tại ranh giới**. Không viết assertion 401 cho policy chưa từng được triển khai.
+Reliable design has two halves: **defining the contract** and **writing a failing test right at the boundary**. Never write a 401 assertion for a policy that was never implemented.
 
-## 11. An toàn với issuer, thuật toán, khóa và thông tin lỗi
+## 11. Staying Secure Around Issuers, Algorithms, Keys, and Error Details
 
-Một test “token thực” có ý nghĩa khi cấu hình của nó vẫn giữ các bảo đảm bảo mật:
+A "real token" test is meaningful when its setup preserves security guarantees:
 
-1. **Khóa/thuật toán được tin cậy:** decoder giới hạn thuật toán và nguồn khóa; không chấp nhận `alg=none` hay khóa nhúng tùy ý trong token. Test nên có trường hợp chữ ký giả mạo.
-2. **Issuer và audience rõ ràng:** `iss` chứng minh nguồn phát hành mong đợi, `aud` chứng minh token được dành cho đúng API. Tránh chỉ kiểm tra mỗi signature.
-3. **Thời gian:** kiểm tra `exp`/`nbf`, cân nhắc clock skew; quyết định rõ việc thiếu `exp` có bị cấm hay không.
-4. **Đúng loại token:** ID token dùng để đăng nhập OIDC không mặc nhiên thay thế access token để gọi API; phân biệt bearer JWT với opaque token.
-5. **Không lộ bí mật:** dùng khóa tạo tại runtime test, không commit khóa production, không in access token/secret vào log kiểm thử.
-6. **Không tùy tiện tái sử dụng quyền:** token đã decode nhưng có authority sai vẫn phải bị 403 tại endpoint bảo vệ.
-7. **Đảm bảo xử lý lỗi:** dữ liệu bất thường không được dẫn đến exception 500 không kiểm soát; nếu một kiểu claim gây lỗi runtime, tìm cách kiểm tra/chuẩn hóa ở boundary.
+1. **Trusted keys/algorithms:** the decoder restricts allowed algorithms and key sources; it never accepts `alg=none` or arbitrary keys embedded in the token. Tests should include forged-signature cases.
+2. **Explicit issuer and audience:** `iss` proves the expected issuing authority, `aud` proves the token is meant for the right API. Avoid checking only the signature.
+3. **Timestamps:** enforce `exp`/`nbf`, account for clock skew, and explicitly decide whether missing `exp` is forbidden.
+4. **Right token type:** an OIDC ID token used for login does not automatically substitute for an access token calling an API; distinguish bearer JWTs from opaque tokens.
+5. **No leaked secrets:** use keys generated at test runtime, never commit production keys, and never print access tokens/secrets into test logs.
+6. **No accidental privilege reuse:** a decoded token with the wrong authority must still get 403 at the protected endpoint.
+7. **Safe error handling:** malformed input must never cause unhandled 500 exceptions; if a claim type causes a runtime error, validate/normalize it at the boundary.
 
-Đừng tự viết thuật toán xác minh JWT bằng cách so sánh Base64URL string. Hãy dùng `JwtDecoder` / `ReactiveJwtDecoder` và validator thích hợp; chỉ dùng parsing payload thuần túy để *quan sát* dữ liệu, không làm bằng chứng authentication.
+Never write your own JWT verification logic by comparing Base64URL strings. Use `JwtDecoder` / `ReactiveJwtDecoder` and proper validators; use raw payload parsing only to *inspect* data, never as proof of authentication.
 
-## 12. Bài thực hành: ma trận kiểm thử hoàn chỉnh
+## 12. Hands-On Exercise: Complete Test Matrix
 
-Giả sử API `GET /api/orders/42` có hợp đồng `iss` đúng issuer, `aud` chứa `orders-api`, `tenant_id` là string không rỗng và cần `SCOPE_orders:read`.
+Suppose `GET /api/orders/42` enforces a contract with matching `iss`, `aud` containing `orders-api`, `tenant_id` as a nonblank string, and `SCOPE_orders:read`.
 
-Hãy tạo một `JwtEncoder` test và cùng một public key cho decoder rồi thực hiện:
+Create a test `JwtEncoder` and matching public key for the decoder, then run:
 
-1. **Không có credential:** gửi GET không có `Authorization` → 401.
-2. **Sai compact JWS:** gửi `Authorization: Bearer abc.def` → bị parser/decoder từ chối; xác minh 401 theo resource server mặc định.
-3. **Sai chữ ký:** tạo JWT đã ký rồi đổi signature → 401.
-4. **Quá hạn:** ký JWT với `exp` quá khứ rõ rệt → 401.
-5. **Claim thiếu:** ký JWT không có `tenant_id` → 401 qua custom validator.
-6. **Claim sai kiểu:** ký JWT có `tenant_id = 42` hoặc `tenant_id = []` → 401 qua custom validator.
-7. **Sai audience:** JWT ký đúng nhưng `aud` không chứa `orders-api` → 401.
-8. **Thiếu scope:** JWT đúng hoàn toàn nhưng chỉ có `profile` → 403.
-9. **Happy path:** JWT đúng có `orders:read` → 200, controller trả dữ liệu.
-10. **Đối chứng mock:** kiểm tra cùng endpoint bằng `with(jwt())` hoặc `mockJwt()` với authority đúng → pass authorization; ghi nhận phép thử này không xác minh bất kỳ chuỗi JWT nào.
+1. **No credential:** send GET without `Authorization` -> 401.
+2. **Malformed compact JWS:** send `Authorization: Bearer abc.def` -> rejected by parser/decoder; verify 401 per default resource server behavior.
+3. **Invalid signature:** generate a signed JWT and alter the signature -> 401.
+4. **Expired:** sign a JWT with `exp` clearly in the past -> 401.
+5. **Missing claim:** sign a JWT omitting `tenant_id` -> 401 via custom validator.
+6. **Wrong claim type:** sign a JWT with `tenant_id = 42` or `tenant_id = []` -> 401 via custom validator.
+7. **Wrong audience:** validly signed JWT whose `aud` lacks `orders-api` -> 401.
+8. **Missing scope:** completely valid JWT carrying only `profile` -> 403.
+9. **Happy path:** valid JWT with `orders:read` -> 200, controller returns data.
+10. **Mock control:** test the same endpoint with `with(jwt())` or `mockJwt()` and the right authority -> passes authorization; note that this test does not verify any JWT string.
 
-Để phân tích lỗi, ghi kết quả thành ba cột: **token đầu vào**, **lớp xử lý từ chối** và **HTTP status**. Nếu test claim sai kiểu bất ngờ cho 200 hoặc 403, hãy kiểm tra claim có được validate ở decoder không. Nếu token hoàn toàn hợp lệ lại cho 401, kiểm tra bộ khóa, issuer, audience và thời gian trước khi chỉnh rule phân quyền.
+To analyze failures, record outcomes in three columns: **input token**, **rejecting layer**, and **HTTP status**. If a wrong-claim-type test unexpectedly returns 200 or 403, check whether the claim is actually validated in the decoder. If a completely valid token returns 401, check keys, issuer, audience, and timestamps before modifying authorization rules.
 
-**Tiêu chí hoàn thành bài:** Bộ test phải chứng minh rõ ba kết quả độc lập: **token không đạt hợp đồng xác thực bị từ chối (thường 401); token đã xác thực nhưng thiếu quyền nhận 403; token đã xác thực và đủ quyền đi đến controller thành công (200)**. Tối thiểu một số phép thử phải gửi **Bearer token được ký thật** qua HTTP; chỉ có `@WithMockUser` hoặc `jwt()` giả lập chưa đủ để kiểm chứng lỗi claim và cấu trúc JWT.
+**Completion criteria:** Your test suite must clearly demonstrate three independent outcomes: **tokens failing the authentication contract are rejected (typically 401); authenticated tokens lacking permissions receive 403; authenticated tokens with required permissions reach the controller successfully (200)**. At least part of the suite must send **real signed Bearer tokens** over HTTP; mocked `@WithMockUser` or `jwt()` tests alone are insufficient to verify claim and JWT structure errors.

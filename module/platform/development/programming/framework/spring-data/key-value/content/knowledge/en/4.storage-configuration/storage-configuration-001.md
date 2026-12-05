@@ -1,12 +1,12 @@
-# Kích hoạt Map repository bằng `@EnableMapRepositories`
+# Enabling Map Repositories with `@EnableMapRepositories`
 
-Spring Data KeyValue cung cấp repository dựa trên cấu trúc dữ liệu dạng key-value. Với Map repository, ứng dụng có thể lưu và truy vấn entity trong một `Map` ngay trong tiến trình Java. Annotation `@EnableMapRepositories` kích hoạt hạ tầng repository này, tìm các repository interface trong package được chỉ định và kết nối chúng với `KeyValueTemplate`.
+Spring Data KeyValue provides repositories backed by key-value data structures. With Map repositories, an application can store and query entities in a `Map` directly inside the Java process. The `@EnableMapRepositories` annotation enables this repository infrastructure, scans for repository interfaces in the specified packages, and connects them to `KeyValueTemplate`.
 
-Cấu hình Map repository phù hợp cho ví dụ học tập, kiểm thử, cache đơn giản hoặc dữ liệu tạm thời theo vòng đời ứng dụng. Backend mặc định là `ConcurrentHashMap`, vì vậy dữ liệu nằm trong bộ nhớ của tiến trình. Nó không tự trở thành dữ liệu bền vững khi ứng dụng khởi động lại và cũng không tự chia sẻ giữa nhiều instance.
+A Map repository configuration is well suited for learning examples, testing, simple caching, or transient data tied to the application lifecycle. The default backend is `ConcurrentHashMap`, so data resides in the process memory. It does not automatically persist across application restarts and is not automatically shared across multiple instances.
 
-## 1. Vai trò của `@EnableMapRepositories`
+## 1. Role of `@EnableMapRepositories`
 
-`@EnableMapRepositories` nằm trong package `org.springframework.data.map.repository.config`. Đặt annotation trên một lớp cấu hình Spring để kích hoạt việc phát hiện và đăng ký các Map repository.
+`@EnableMapRepositories` resides in the `org.springframework.data.map.repository.config` package. Place the annotation on a Spring configuration class to enable discovery and registration of Map repositories.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -18,21 +18,21 @@ public class KeyValueConfiguration {
 }
 ```
 
-Khi không khai báo package, Spring Data quét package chứa lớp được gắn `@EnableMapRepositories` và các package con theo quy tắc quét repository. Vì vậy, nếu `KeyValueConfiguration` nằm trong `com.example.config` còn repository nằm ở `com.example.people.repository`, cấu hình mặc định có thể không tìm thấy repository. Hãy đặt lớp cấu hình ở package cha phù hợp hoặc khai báo rõ package cần quét.
+When no packages are declared, Spring Data scans the package containing the class annotated with `@EnableMapRepositories` and its subpackages according to repository scanning rules. Therefore, if `KeyValueConfiguration` is located in `com.example.config` while the repositories are in `com.example.people.repository`, the default configuration may fail to find the repositories. Place the configuration class in an appropriate parent package or explicitly declare the packages to scan.
 
-Annotation này đăng ký hạ tầng Map repository và sử dụng `KeyValueTemplate` làm lớp truy cập dữ liệu. Trong cấu hình mặc định, template được tham chiếu bằng bean name `mapKeyValueTemplate` và Map backing store dùng `ConcurrentHashMap`.
+This annotation registers the Map repository infrastructure and uses `KeyValueTemplate` as the data access layer. In the default configuration, the template is referenced by the bean name `mapKeyValueTemplate` and the Map backing store uses `ConcurrentHashMap`.
 
-## 2. Chỉ định package chứa repository
+## 2. Specifying Repository Packages
 
-Có ba cách thường dùng để xác định package cần quét:
+There are three common ways to specify the packages to scan:
 
-| Thuộc tính | Cách dùng | Khi phù hợp |
+| Attribute | Usage | When Appropriate |
 |---|---|---|
-| `value` | `@EnableMapRepositories("com.example.repository")` | Cú pháp ngắn cho một hoặc nhiều package |
-| `basePackages` | `@EnableMapRepositories(basePackages = "com.example.repository")` | Muốn chỉ rõ package bằng chuỗi |
-| `basePackageClasses` | `@EnableMapRepositories(basePackageClasses = PersonRepository.class)` | Muốn dùng kiểu Java để tránh sai tên package |
+| `value` | `@EnableMapRepositories("com.example.repository")` | Shorthand syntax for one or more packages |
+| `basePackages` | `@EnableMapRepositories(basePackages = "com.example.repository")` | When specifying packages explicitly as strings |
+| `basePackageClasses` | `@EnableMapRepositories(basePackageClasses = PersonRepository.class)` | When using Java types to avoid package name typos |
 
-Ví dụ dùng `basePackageClasses`:
+Example using `basePackageClasses`:
 
 ```java
 @Configuration
@@ -41,13 +41,13 @@ public class KeyValueConfiguration {
 }
 ```
 
-Package chứa `PersonRepository` sẽ được dùng làm điểm bắt đầu quét. Trong ứng dụng lớn, có thể dùng một interface hoặc lớp đánh dấu chuyên dụng trong package repository để giữ cấu hình độc lập với một repository cụ thể.
+The package containing `PersonRepository` will be used as the starting point for scanning. In large applications, a dedicated marker interface or class in the repository package can be used to keep the configuration independent of a specific repository.
 
-Nếu chỉ muốn quét một nhóm repository, hãy giới hạn package rõ ràng. Việc đặt phạm vi quét quá rộng có thể làm Spring phát hiện nhầm repository thuộc module hoặc loại persistence khác, dẫn đến cấu hình khó kiểm soát.
+If you only want to scan a specific group of repositories, restrict the package scope explicitly. Setting an overly broad scan scope can cause Spring to accidentally pick up repositories belonging to other modules or persistence types, leading to hard-to-control configurations.
 
-## 3. Khai báo entity được lưu trong Map
+## 3. Declaring an Entity Stored in a Map
 
-Một entity cần có thuộc tính định danh được đánh dấu bằng `@Id`. `@KeySpace` chỉ định keyspace mà entity thuộc về. Nếu không khai báo keyspace riêng, Spring Data KeyValue mặc định suy ra keyspace từ kiểu entity.
+An entity requires an identifier property annotated with `@Id`. `@KeySpace` specifies the keyspace to which the entity belongs. If no custom keyspace is declared, Spring Data KeyValue derives the keyspace from the entity type by default.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -97,7 +97,7 @@ public class Person {
 }
 ```
 
-Với entity trên, `people` là keyspace và giá trị của `id` là khóa định danh một bản ghi trong keyspace đó. Có thể hình dung cấu trúc logic như sau:
+With the entity above, `people` is the keyspace and the value of `id` is the key identifying a record within that keyspace. The logical structure can be visualized as follows:
 
 ```text
 people
@@ -105,11 +105,11 @@ people
   └── p-102 -> Person(id=p-102, firstName=Mai, lastName=Tran)
 ```
 
-Keyspace phân tách nhóm dữ liệu. ID cần ổn định và duy nhất trong phạm vi keyspace tương ứng. Không nên dùng thuộc tính thường xuyên thay đổi như tên hoặc trạng thái làm ID.
+Keyspaces separate groups of data. An ID should be stable and unique within its corresponding keyspace. Frequently changing properties such as a name or status should not be used as an ID.
 
-## 4. Tạo repository interface
+## 4. Creating a Repository Interface
 
-Map repository được xây dựng trên `KeyValueTemplate` và có thể sử dụng các abstraction repository quen thuộc của Spring Data. Ví dụ:
+Map repositories are built on top of `KeyValueTemplate` and can use familiar Spring Data repository abstractions. For example:
 
 ```java
 import java.util.List;
@@ -122,15 +122,15 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-Hai tham số generic của `CrudRepository` lần lượt là kiểu entity và kiểu ID. Trong ví dụ này, entity là `Person` và ID là `String`, khớp với thuộc tính `id`.
+The two generic parameters of `CrudRepository` are the entity type and the ID type, respectively. In this example, the entity is `Person` and the ID is `String`, matching the `id` property.
 
-Phương thức `findByLastName` là derived query: Spring Data phân tích tên phương thức và tạo truy vấn theo thuộc tính `lastName`. Map repository sử dụng query creator và query engine mặc định để xử lý các biểu thức truy vấn, lọc và sắp xếp mà cấu hình đó hỗ trợ. Đây là cơ chế truy vấn của Spring Data KeyValue, không phải câu lệnh SQL.
+The `findByLastName` method is a derived query: Spring Data parses the method name and generates a query based on the `lastName` property. Map repositories use the default query creator and query engine to handle the query expressions, filtering, and sorting supported by that configuration. This is the query mechanism of Spring Data KeyValue, not SQL statements.
 
-Không cần gắn `@Repository` lên từng interface chỉ để kích hoạt repository. `@EnableMapRepositories` phát hiện interface phù hợp trong package đã cấu hình và đăng ký bean repository cho Spring quản lý.
+You do not need to annotate each interface with `@Repository` just to enable the repository. `@EnableMapRepositories` detects matching interfaces in the configured packages and registers the repository beans for Spring to manage.
 
-## 5. Sử dụng repository trong ứng dụng
+## 5. Using the Repository in an Application
 
-Sau khi repository được đăng ký, có thể inject nó vào service hoặc một Spring bean khác:
+Once the repository is registered, it can be injected into a service or another Spring bean:
 
 ```java
 import java.util.List;
@@ -165,22 +165,22 @@ public class PersonService {
 }
 ```
 
-Các thao tác thường dùng gồm:
+Common operations include:
 
-| Thao tác | API repository | Ý nghĩa |
+| Operation | Repository API | Meaning |
 |---|---|---|
-| Lưu mới hoặc cập nhật | `save(entity)` | Lưu entity theo ID |
-| Tìm theo ID | `findById(id)` | Trả về `Optional` chứa entity nếu tìm thấy |
-| Liệt kê | `findAll()` | Lấy các entity của repository |
-| Đếm | `count()` | Đếm số entity |
-| Xóa theo ID | `deleteById(id)` | Xóa entity có ID tương ứng |
-| Truy vấn theo thuộc tính | `findByLastName(value)` | Dùng derived query đã khai báo trên interface |
+| Save or update | `save(entity)` | Stores the entity by ID |
+| Find by ID | `findById(id)` | Returns an `Optional` containing the entity if found |
+| List all | `findAll()` | Retrieves the entities managed by the repository |
+| Count | `count()` | Counts the number of entities |
+| Delete by ID | `deleteById(id)` | Deletes the entity with the matching ID |
+| Query by property | `findByLastName(value)` | Uses the derived query declared on the interface |
 
-Với ví dụ trên, ID được truyền rõ khi tạo entity. Điều này giúp minh họa chính xác cách key được dùng để định vị dữ liệu. Nếu muốn ID được sinh tự động, cần kiểm tra cơ chế sinh ID và kiểu ID phù hợp với phiên bản Spring Data KeyValue đang sử dụng.
+In the example above, the ID is explicitly passed when creating the entity. This clearly illustrates how keys are used to locate data. If you want IDs to be generated automatically, check the ID generation mechanism and supported ID types for the version of Spring Data KeyValue you are using.
 
-## 6. Tùy chỉnh Map backing store
+## 6. Customizing the Map Backing Store
 
-`@EnableMapRepositories` mặc định sử dụng `ConcurrentHashMap` làm cấu trúc Map lưu trữ. Có thể chỉ định kiểu Map khác bằng thuộc tính `mapType`:
+`@EnableMapRepositories` uses `ConcurrentHashMap` as the underlying Map storage structure by default. A different Map type can be specified using the `mapType` attribute:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -194,13 +194,13 @@ public class KeyValueConfiguration {
 }
 ```
 
-Ví dụ trên nêu rõ giá trị mặc định để làm cấu hình dễ đọc. Khi chọn một kiểu Map khác, cần cân nhắc khả năng truy cập đồng thời, cách so sánh key, hiệu năng và các yêu cầu của adapter. Kiểu Map được chọn phải đáp ứng hợp đồng mà adapter cần sử dụng.
+The example above explicitly states the default value to make the configuration easier to read. When choosing another Map type, consider concurrent access support, key comparison semantics, performance, and the adapter's requirements. The chosen Map type must satisfy the contract required by the adapter.
 
-Thuộc tính `mapType` được bỏ qua khi application context đã có một `KeyValueTemplate` phù hợp hoặc khi cấu hình `keySpaceStoreRef` để sử dụng `KeySpaceStore` riêng. Trong các trường hợp đó, backend được quyết định bởi template hoặc store đã cung cấp.
+The `mapType` attribute is ignored when the application context already contains a matching `KeyValueTemplate` or when `keySpaceStoreRef` is configured to use a custom `KeySpaceStore`. In those cases, the backend is determined by the provided template or store.
 
-### Cung cấp `KeyValueTemplate` tường minh
+### Providing an Explicit `KeyValueTemplate`
 
-Khi cần tự tạo adapter, khởi tạo store với dữ liệu có sẵn hoặc điều chỉnh cấu hình template, có thể khai báo các bean hạ tầng:
+When you need to create the adapter manually, initialize the store with pre-existing data, or adjust template settings, you can declare the infrastructure beans explicitly:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -232,64 +232,64 @@ public class KeyValueConfiguration {
 }
 ```
 
-`KeyValueAdapter` che giấu cách thao tác trên cấu trúc lưu trữ cụ thể. `KeyValueTemplate` sử dụng adapter để thực hiện các thao tác đọc, ghi và truy vấn. Repository tham chiếu đến bean `KeyValueOperations` thông qua `keyValueTemplateRef`; giá trị ở đây trùng với tên bean `mapKeyValueTemplate`.
+`KeyValueAdapter` encapsulates operations on the underlying storage structure. `KeyValueTemplate` uses the adapter to execute read, write, and query operations. The repository references the `KeyValueOperations` bean via `keyValueTemplateRef`; the value here matches the bean name `mapKeyValueTemplate`.
 
-Khi dùng cấu hình tường minh, cần bảo đảm tên bean trong `keyValueTemplateRef` khớp chính xác với bean được đăng ký. Nếu cấu hình nhiều nhóm repository dùng template khác nhau, hãy chỉ định template tương ứng cho từng nhóm để tránh kết nối nhầm backend.
+When using an explicit configuration, ensure that the bean name in `keyValueTemplateRef` matches the registered bean exactly. If configuring multiple repository groups that use different templates, specify the corresponding template for each group to avoid wiring them to the wrong backend.
 
-### Mở rộng nơi lưu keyspace
+### Extending Keyspace Storage
 
-Trong các phiên bản Spring Data KeyValue có hỗ trợ `KeySpaceStore`, `@EnableMapRepositories` có thuộc tính `keySpaceStoreRef` để tham chiếu một bean lưu trữ keyspace tùy chỉnh. `KeySpaceStore` cung cấp Map cho từng keyspace, cho phép thay đổi nơi giữ dữ liệu mà vẫn dùng cơ chế Map repository.
+In Spring Data KeyValue versions that support `KeySpaceStore`, `@EnableMapRepositories` provides the `keySpaceStoreRef` attribute to reference a custom keyspace store bean. `KeySpaceStore` supplies a Map per keyspace, allowing you to change where data is held while still using the Map repository mechanism.
 
-Đây là điểm mở rộng cho adapter hoặc cấu trúc lưu trữ riêng. Cần kiểm tra API của phiên bản đang dùng trước khi áp dụng vì thuộc tính `keySpaceStoreRef` được bổ sung ở các phiên bản mới hơn. Khi đã chỉ định store riêng, cấu hình `mapType` mặc định không còn quyết định backend.
+This is an extension point for custom adapters or storage structures. Check the API of the version in use before applying it, as `keySpaceStoreRef` was added in newer versions. When a custom store is specified, the default `mapType` setting no longer determines the backend.
 
-## 7. Truy vấn và giới hạn của Map repository
+## 7. Querying and Limitations of Map Repositories
 
-Map repository hỗ trợ các truy vấn dẫn xuất từ tên phương thức. Ví dụ `findByLastName` mô tả điều kiện dựa trên thuộc tính của entity. Query engine thực hiện truy vấn trên dữ liệu của keyspace theo cơ chế của Map adapter.
+Map repositories support derived queries from method names. For example, `findByLastName` describes a condition based on an entity property. The query engine executes queries against keyspace data according to the Map adapter's mechanism.
 
-Khi cần truy vấn phức tạp hơn, Spring Data KeyValue cho phép tùy chỉnh `QueryEngineFactory` và `QueryCreator` qua các thuộc tính tương ứng của `@EnableMapRepositories`. Hai thành phần phải tương thích: query engine phải xử lý được biểu thức do query creator tạo ra. Việc thay thế một thành phần riêng lẻ mà không kiểm tra hợp đồng giữa chúng có thể làm truy vấn không hoạt động.
+When more complex queries are needed, Spring Data KeyValue allows customizing `QueryEngineFactory` and `QueryCreator` through the corresponding attributes of `@EnableMapRepositories`. Both components must be compatible: the query engine must be able to handle the expressions produced by the query creator. Replacing one component alone without checking the contract between them can break queries.
 
-Map repository không cung cấp đầy đủ đặc tính của một hệ quản trị cơ sở dữ liệu. Không nên giả định rằng mọi kiểu truy vấn đều có index, join, giao dịch nhiều bản ghi hoặc khả năng tối ưu hóa như cơ sở dữ liệu chuyên dụng. Khi số lượng dữ liệu tăng, truy vấn theo thuộc tính có thể phải duyệt nhiều phần tử và chi phí phụ thuộc vào query engine cùng cấu trúc Map.
+Map repositories do not provide the full capabilities of a database management system. You should not assume that every query pattern has indexes, joins, multi-record transactions, or the optimization capabilities of a dedicated database. As data volume grows, property-based queries may have to scan many elements, with cost depending on the query engine and Map structure.
 
-## 8. Vòng đời và độ bền dữ liệu
+## 8. Data Lifecycle and Durability
 
-Với cấu hình mặc định, dữ liệu được giữ trong Map nằm trong bộ nhớ của JVM. Điều này dẫn đến các đặc tính vận hành quan trọng:
+With the default configuration, data is held in a Map inside JVM memory. This leads to important operational characteristics:
 
-- Dữ liệu thường mất khi tiến trình dừng hoặc khởi động lại.
-- Mỗi instance ứng dụng có vùng Map riêng; các instance không tự đồng bộ dữ liệu với nhau.
-- `ConcurrentHashMap` hỗ trợ truy cập đồng thời ở mức cấu trúc Map, nhưng điều đó không tự biến chuỗi thao tác đọc–sửa–ghi một entity thành giao dịch nguyên tử.
-- Dữ liệu không tự có sao lưu, phục hồi sau sự cố hoặc lưu trữ bền vững.
-- Việc xóa dữ liệu hoặc khởi tạo lại context cần được xem xét theo vòng đời của ứng dụng và các bean store.
+- Data is typically lost when the process stops or restarts.
+- Each application instance has its own Map region; instances do not automatically synchronize data with one another.
+- `ConcurrentHashMap` supports concurrent access at the Map structure level, but this does not automatically turn a read-modify-write sequence on an entity into an atomic transaction.
+- Data does not automatically have backups, crash recovery, or durable storage.
+- Clearing data or reinitializing the context should be considered in light of the lifecycle of the application and store beans.
 
-Vì vậy, Map repository hữu ích cho kiểm thử, demo, cache tạm thời hoặc dữ liệu có thể tạo lại. Không nên dùng cấu hình mặc định này làm nguồn dữ liệu duy nhất cho thông tin nghiệp vụ cần tồn tại lâu dài. Khi cần độ bền, chia sẻ giữa nhiều instance, giao dịch hoặc khả năng phục hồi, hãy chọn backend đáp ứng các yêu cầu đó và dùng adapter tương ứng.
+Therefore, Map repositories are useful for tests, demos, temporary caches, or data that can be reconstructed. Do not use this default configuration as the sole source of truth for business data that requires long-term persistence. When durability, cross-instance sharing, transactions, or recovery capabilities are required, choose a backend that satisfies those requirements and use the corresponding adapter.
 
-## 9. Lỗi cấu hình thường gặp
+## 9. Common Configuration Errors
 
-**Repository không được phát hiện.** Kiểm tra package của interface và phạm vi quét trong `@EnableMapRepositories`. Nếu lớp cấu hình nằm ngoài package repository, khai báo `basePackages` hoặc `basePackageClasses`.
+**Repository not discovered.** Check the interface's package and the scan scope in `@EnableMapRepositories`. If the configuration class is outside the repository package, declare `basePackages` or `basePackageClasses`.
 
-**Không tìm thấy `KeyValueOperations` hoặc template.** Nếu tự cấu hình template, kiểm tra bean có được đăng ký và tên bean có khớp với `keyValueTemplateRef` hay không. Khi dùng mặc định, tránh khai báo tham chiếu đến một bean name không tồn tại.
+**`KeyValueOperations` or template not found.** If configuring the template manually, verify that the bean is registered and its name matches `keyValueTemplateRef`. When using the default configuration, avoid declaring a reference to a non-existent bean name.
 
-**Sai kiểu ID.** Kiểu thứ hai của `CrudRepository<Person, String>` phải khớp với kiểu thuộc tính được đánh dấu `@Id`. Kiểm tra cả giá trị ID khi gọi `findById`, `save` và `deleteById`.
+**Mismatched ID type.** The second type parameter of `CrudRepository<Person, String>` must match the type of the property annotated with `@Id`. Also verify ID values when calling `findById`, `save`, and `deleteById`.
 
-**Derived query không khớp thuộc tính.** Tên thuộc tính trong phương thức truy vấn phải khớp với mô hình entity, ví dụ `findByLastName` tương ứng với `lastName`. Tên phương thức hợp lệ về cú pháp Java chưa chắc đã chỉ đúng property của entity.
+**Derived query does not match property.** Property names in query methods must match the entity model, for example `findByLastName` corresponds to `lastName`. A method name that is valid Java syntax does not guarantee it points to a valid entity property.
 
-**Dữ liệu biến mất sau khi khởi động lại.** Đây là đặc tính của Map lưu trong bộ nhớ. Hãy xác định liệu dữ liệu có thể được tạo lại hay cần chuyển sang backend bền vững.
+**Data disappears after restart.** This is the expected behavior of an in-memory Map. Determine whether the data can be regenerated or whether you need to switch to a durable backend.
 
-**Nhiều instance thấy dữ liệu khác nhau.** Mỗi tiến trình có Map riêng. Muốn chia sẻ trạng thái, cần dùng kho lưu trữ dùng chung thay vì Map cục bộ mặc định.
+**Multiple instances see different data.** Each process has its own Map. To share state, use a shared data store instead of the default local Map.
 
-## 10. Checklist cấu hình
+## 10. Configuration Checklist
 
-Trước khi dùng Map repository, hãy xác nhận:
+Before using Map repositories, confirm that:
 
-1. Module có dependency Spring Data KeyValue tương thích với phiên bản Spring Data của ứng dụng.
-2. Lớp cấu hình có `@EnableMapRepositories`.
-3. Package chứa repository nằm trong phạm vi quét.
-4. Entity có `@Id` với kiểu dữ liệu phù hợp; keyspace được khai báo rõ nếu cần tên riêng.
-5. Repository interface kế thừa abstraction phù hợp và khai báo đúng kiểu ID.
-6. Tên template được tham chiếu đúng nếu có cấu hình `KeyValueTemplate` riêng.
-7. Các query method tham chiếu đúng property của entity.
-8. Đội phát triển hiểu dữ liệu Map mặc định chỉ tồn tại trong bộ nhớ của tiến trình.
+1. The module has a Spring Data KeyValue dependency compatible with the application's Spring Data version.
+2. A configuration class is annotated with `@EnableMapRepositories`.
+3. The packages containing repositories are within the scan scope.
+4. Entities have `@Id` with an appropriate data type; keyspaces are explicitly declared if a custom name is needed.
+5. Repository interfaces extend the appropriate abstraction and declare the correct ID type.
+6. The template name is referenced accurately if a custom `KeyValueTemplate` is configured.
+7. Query methods reference valid entity properties.
+8. The development team understands that default Map data exists only in the process memory.
 
-## Tài liệu tham khảo
+## References
 
 - [Map Repositories — Spring Data KeyValue Reference](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)
 - [Template API — Spring Data KeyValue Reference](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)

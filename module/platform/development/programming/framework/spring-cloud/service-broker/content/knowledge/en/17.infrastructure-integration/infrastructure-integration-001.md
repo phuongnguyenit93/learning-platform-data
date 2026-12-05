@@ -1,37 +1,37 @@
-# Thiết kế giao diện bộ điều hợp cho từng nhà cung cấp dịch vụ
+# Designing Adapter Interfaces for Each Service Provider
 
-Một Spring Cloud service broker có thể cung cấp cùng một loại dịch vụ thông qua nhiều nhà cung cấp hạ tầng. Ví dụ, PostgreSQL có thể chạy trên dịch vụ database managed của một cloud provider, trên Kubernetes thông qua operator hoặc trên một nền tảng nội bộ. Mỗi nhà cung cấp có API, mô hình tài nguyên, cách xác thực, trạng thái thao tác và quy tắc lỗi riêng.
+A Spring Cloud service broker can provide the same type of service across multiple infrastructure providers. For example, PostgreSQL can run on a cloud provider's managed database service, on Kubernetes via an operator, or on an internal platform. Each provider has its own API, resource model, authentication method, operation states, and error rules.
 
-Nếu đưa toàn bộ khác biệt đó vào handler của Open Service Broker API (OSB API), mã nghiệp vụ sẽ phụ thuộc trực tiếp vào từng SDK và API nhà cung cấp. Khi thêm provider mới, nhiều phần của broker phải thay đổi; khi provider đổi API, logic provision, update, binding và deprovision có thể bị ảnh hưởng dây chuyền.
+If all those differences are placed inside the Open Service Broker API (OSB API) handler, the business code becomes directly coupled to each provider SDK and API. When adding a new provider, many parts of the broker must change; when a provider changes its API, provision, update, binding, and deprovision logic can suffer cascading impacts.
 
-Provider adapter giải quyết vấn đề bằng cách đặt một giao diện nghiệp vụ ổn định giữa service broker và từng nhà cung cấp. Lớp OSB xử lý hợp đồng với platform; application service điều phối vòng đời; provider adapter chuyển các lệnh nghiệp vụ thành lời gọi API cụ thể và chuẩn hóa kết quả về mô hình mà broker hiểu.
+A provider adapter solves this problem by placing a stable business interface between the service broker and each provider. The OSB layer handles the contract with the platform; the application service orchestrates the lifecycle; the provider adapter translates business commands into specific API calls and normalizes the results into a model that the broker understands.
 
-Bài học trình bày cách thiết kế giao diện adapter, xác định ranh giới giữa mô hình chung và đặc thù provider, lựa chọn adapter theo service plan, xử lý capability, lỗi, idempotency và thao tác bất đồng bộ, đồng thời tổ chức kiểm thử để có thể thay đổi nhà cung cấp mà không làm hỏng phần nghiệp vụ của broker.
+This lesson explains how to design the adapter interface, define the boundary between the common model and provider specifics, select an adapter by service plan, handle capabilities, errors, idempotency, and asynchronous operations, as well as organize testing so providers can be swapped without breaking the broker's business logic.
 
-## 1. Vì sao cần provider adapter?
+## 1. Why Is a Provider Adapter Needed?
 
-Giả sử broker cung cấp PostgreSQL với plan small và production. Có hai cách triển khai hạ tầng:
+Suppose the broker provides PostgreSQL with `small` and `production` plans. There are two infrastructure implementations:
 
-- Provider A cung cấp REST API tạo database instance, trả về resource ID và operation ID.
-- Provider B cung cấp Kubernetes operator; broker tạo Custom Resource rồi theo dõi trạng thái qua Kubernetes API.
+- Provider A exposes a REST API to create a database instance, returning a resource ID and an operation ID.
+- Provider B provides a Kubernetes operator; the broker creates a Custom Resource and tracks its status via the Kubernetes API.
 
-Cùng một yêu cầu OSB provision nhưng hai provider có cách thực hiện khác nhau. Provider A có thể cần project ID, region và instance class. Provider B cần namespace, tên Custom Resource, storage class và Kubernetes context.
+For the same OSB provision request, the two providers execute differently. Provider A may need a project ID, region, and instance class. Provider B needs a namespace, Custom Resource name, storage class, and Kubernetes context.
 
-Nếu handler tự gọi từng SDK, code có thể dần trở thành:
+If the handler calls each SDK directly, the code can gradually turn into:
 
 ~~~java
 if (providerName.equals("provider-a")) {
-    // Gọi REST API của Provider A
+    // Call Provider A's REST API
 } else if (providerName.equals("provider-b")) {
-    // Tạo Custom Resource trên Kubernetes
+    // Create Custom Resource on Kubernetes
 } else if (providerName.equals("internal")) {
-    // Gọi API của hạ tầng nội bộ
+    // Call the internal infrastructure API
 }
 ~~~
 
-Cách làm này khiến handler biết quá nhiều về hạ tầng. Mỗi nhánh có thể có quy tắc retry, timeout, xác thực và xử lý lỗi khác nhau. Việc thêm provider mới làm tăng độ phức tạp của tất cả nơi có điều kiện phân nhánh.
+This approach forces the handler to know too much about the infrastructure. Each branch may have different retry, timeout, authentication, and error handling rules. Adding a new provider increases complexity across every place with branching logic.
 
-Với adapter, application service chỉ làm việc với một contract chung:
+With an adapter, the application service only works with a single common contract:
 
 ~~~text
 OSB Handler
@@ -49,49 +49,49 @@ Provider Adapter Interface
     +---- Internal Adapter ------ Internal Platform API
 ~~~
 
-Application service không cần biết provider dùng REST, SDK hay Kubernetes client. Nó chỉ gửi lệnh theo mô hình nghiệp vụ và nhận kết quả theo contract đã định nghĩa.
+The application service does not need to know whether the provider uses REST, an SDK, or a Kubernetes client. It simply sends commands using the business model and receives results according to the defined contract.
 
-Adapter giúp:
+Adapters help:
 
-- Cô lập SDK, endpoint và kiểu dữ liệu riêng của provider.
-- Giữ logic OSB không phụ thuộc vào một nhà cung cấp cụ thể.
-- Chuẩn hóa kết quả provision, update, binding và deprovision.
-- Áp dụng chính sách retry, timeout và error mapping nhất quán.
-- Kiểm thử nghiệp vụ broker bằng fake adapter.
-- Thêm hoặc thay provider với phạm vi thay đổi rõ ràng.
+- Isolate provider-specific SDKs, endpoints, and data types.
+- Keep OSB logic independent of any specific provider.
+- Normalize provision, update, binding, and deprovision results.
+- Apply consistent retry, timeout, and error mapping policies.
+- Test broker business logic using a fake adapter.
+- Add or replace providers within a well-defined scope of changes.
 
-Adapter không làm các provider trở nên giống nhau hoàn toàn. Nó tạo một ranh giới có chủ đích để phần chung chỉ phụ thuộc vào những khả năng mà broker thực sự cần.
+An adapter does not make all providers identical. It creates an intentional boundary so the shared layer only depends on the capabilities that the broker actually needs.
 
-## 2. Xác định ranh giới trách nhiệm
+## 2. Defining Responsibility Boundaries
 
-Trước khi thiết kế interface, cần quyết định lớp nào sở hữu từng loại logic.
+Before designing the interface, it is necessary to decide which layer owns each type of logic.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB Handler | Nhận request OSB, kiểm tra cấu trúc giao thức và tạo command |
-| Application Service | Điều phối state machine, quota, tenant, operation và transaction |
-| Provider Adapter | Chuyển command sang API provider và chuẩn hóa kết quả |
-| Provider SDK/HTTP Client | Thực hiện giao tiếp kỹ thuật với hệ thống bên ngoài |
-| Repository | Lưu instance mapping, operation và binding |
-| Operation Worker | Chạy tác vụ dài, retry và cập nhật trạng thái |
-| Adapter Registry/Resolver | Chọn adapter theo service, plan hoặc provider profile |
+| OSB Handler | Receives OSB requests, validates protocol structure, and creates commands |
+| Application Service | Orchestrates state machine, quota, tenant, operation, and transaction |
+| Provider Adapter | Translates commands into provider API calls and normalizes results |
+| Provider SDK/HTTP Client | Performs technical communication with external systems |
+| Repository | Stores instance mappings, operations, and bindings |
+| Operation Worker | Runs long-running tasks, retries, and updates status |
+| Adapter Registry/Resolver | Selects an adapter based on service, plan, or provider profile |
 
-Các quy tắc quan trọng:
+Important rules:
 
-- Handler không nên chứa tên class SDK hoặc kiểu response riêng của provider.
-- Provider adapter không nên tự quyết định platform OSB cần nhận HTTP status nào.
-- Application service sở hữu state transition và chính sách vòng đời của broker.
-- Repository lưu mapping giữa OSB ID và provider resource ID.
-- Adapter chỉ chuyển đổi dữ liệu và thực hiện thao tác provider trong phạm vi contract.
-- Secret được lấy qua cơ chế quản lý secret; không truyền credential dạng rõ qua nhiều lớp nếu không cần thiết.
+- Handlers should not contain SDK class names or provider-specific response types.
+- Provider adapters should not decide what HTTP status the OSB platform should receive.
+- The application service owns state transitions and broker lifecycle policies.
+- The repository stores the mapping between the OSB ID and the provider resource ID.
+- Adapters only transform data and execute provider operations within the scope of the contract.
+- Secrets are retrieved through a secret management mechanism; avoid passing plaintext credentials through multiple layers unnecessarily.
 
-Ví dụ, provider trả HTTP 409 khi resource đã tồn tại. Adapter có thể chuyển kết quả này thành ProviderConflictException. Application service quyết định đó là retry idempotent có thể chấp nhận, xung đột request cần từ chối hay trạng thái cần reconciliation. OSB handler cuối cùng mới ánh xạ kết quả nghiệp vụ thành response theo hợp đồng OSB.
+For example, a provider returns HTTP 409 when a resource already exists. The adapter can translate this result into a `ProviderConflictException`. The application service decides whether it is an acceptable idempotent retry, a conflicting request to reject, or a state requiring reconciliation. Finally, the OSB handler maps the business result into a response according to the OSB contract.
 
-## 3. Thiết kế mô hình nghiệp vụ trung lập với provider
+## 3. Designing a Provider-Neutral Business Model
 
-Contract chung nên sử dụng các kiểu dữ liệu của miền service broker thay vì để lộ kiểu dữ liệu của SDK.
+The shared contract should use service broker domain data types instead of exposing SDK data types.
 
-Ví dụ một lệnh provision trung lập:
+Example of a neutral provision command:
 
 ~~~java
 public record ProvisionResourceCommand(
@@ -106,9 +106,9 @@ public record ProvisionResourceCommand(
 }
 ~~~
 
-Mô hình này chứa các dữ liệu mà application service cần chuyển tới provider. Trong ứng dụng production, nên thay Map parameters bằng DTO có schema hoặc một kiểu tham số đã được validate theo service/plan. Map chỉ phù hợp khi adapter cần hỗ trợ một tập tham số mở đã được kiểm soát.
+This model holds the data that the application service needs to pass to the provider. In a production application, replace `Map parameters` with a schema-backed DTO or a parameter type already validated by service/plan. A `Map` is only appropriate when the adapter needs to support a controlled open set of parameters.
 
-Kết quả provision có thể biểu diễn:
+A provision result can be represented as:
 
 ~~~java
 public record ProviderResourceReference(
@@ -138,13 +138,13 @@ public record ProvisionSubmission(
 }
 ~~~
 
-Resource reference và operation reference được tách riêng vì một provider có thể tạo resource ngay nhưng vẫn đang chạy cấu hình bổ sung, hoặc chỉ trả operation ID trước khi có resource ID.
+Resource reference and operation reference are separated because a provider may create the resource immediately while still running additional configuration, or only return an operation ID before a resource ID exists.
 
-Không nên dùng một chuỗi id chung cho cả instance, resource và operation. Các định danh có phạm vi khác nhau và được dùng ở những bước khác nhau của vòng đời.
+Avoid using a single generic `id` string for instance, resource, and operation. Identifiers have different scopes and are used at different stages of the lifecycle.
 
-## 4. Xác định contract tối thiểu của ProviderAdapter
+## 4. Defining the Minimal Contract of ProviderAdapter
 
-Một interface tổng quát có thể cung cấp các thao tác mà broker cần:
+A general interface can provide the operations the broker needs:
 
 ~~~java
 public interface ProviderAdapter {
@@ -176,23 +176,23 @@ public interface ProviderAdapter {
 }
 ~~~
 
-Đây là contract minh họa ở tầng ứng dụng. Tên kiểu dữ liệu, chữ ký method và việc dùng Mono cần phù hợp với kiến trúc reactive hoặc imperative của dự án. Nếu adapter dùng blocking SDK, không nên giả vờ rằng lời gọi đã trở thành non-blocking chỉ bằng cách bọc trong Mono; cần cô lập blocking I/O trên scheduler phù hợp hoặc dùng client reactive.
+This is an illustrative contract at the application layer. Data type names, method signatures, and the use of `Mono` should match the project's reactive or imperative architecture. If an adapter uses a blocking SDK, do not pretend the call has become non-blocking just by wrapping it in a `Mono`; isolate blocking I/O on an appropriate scheduler or use a reactive client.
 
-Không phải provider nào cũng hỗ trợ tất cả thao tác. Có thể tách interface theo capability để tránh một contract quá lớn:
+Not every provider supports all operations. Interfaces can be split by capability to avoid an overly large contract:
 
-- ProvisioningProvider: tạo và tra cứu tài nguyên.
-- UpdatingProvider: cập nhật tài nguyên.
-- BindingProvider: tạo và thu hồi binding.
-- DeprovisioningProvider: xóa tài nguyên.
-- OperationTrackingProvider: theo dõi tác vụ provider bất đồng bộ.
+- `ProvisioningProvider`: create and look up resources.
+- `UpdatingProvider`: update resources.
+- `BindingProvider`: create and revoke bindings.
+- `DeprovisioningProvider`: delete resources.
+- `OperationTrackingProvider`: track asynchronous provider tasks.
 
-Tách interface hữu ích khi có nhiều loại backing service với khả năng khác nhau. Tuy nhiên, không nên chia nhỏ quá mức đến mức application service phải ghép quá nhiều interface thủ công. Hãy bắt đầu từ những thao tác thực sự cần và mở rộng khi xuất hiện khác biệt có ý nghĩa.
+Splitting interfaces is useful when there are many types of backing services with different capabilities. However, avoid over-fragmenting to the point where the application service has to manually assemble too many interfaces. Start with the operations actually needed and expand when meaningful differences arise.
 
-## 5. Capability là một phần của contract
+## 5. Capabilities Are Part of the Contract
 
-Một provider có thể hỗ trợ provision và deprovision nhưng không hỗ trợ update plan. Provider khác có thể hỗ trợ binding credentials nhưng không hỗ trợ volume attachment.
+One provider may support provision and deprovision but not plan updates. Another provider may support binding credentials but not volume attachments.
 
-Broker cần biết khả năng trước khi gọi thao tác. Có thể định nghĩa:
+The broker needs to know capabilities before invoking an operation. You can define:
 
 ~~~java
 public record ProviderCapabilities(
@@ -207,20 +207,20 @@ public record ProviderCapabilities(
 }
 ~~~
 
-Application service dùng capability để kiểm tra tính khả thi của yêu cầu:
+The application service uses capabilities to check request feasibility:
 
-- Nếu plan cho phép update nhưng adapter không hỗ trợ update, broker phải xác định chính sách tương thích hoặc từ chối thao tác.
-- Nếu platform không chấp nhận asynchronous operation nhưng provider chỉ có API async, broker cần quyết định có thể chờ hoàn tất trong giới hạn timeout hay trả lỗi theo OSB.
-- Nếu service công bố bindable nhưng adapter không hỗ trợ binding, catalog và implementation đang không nhất quán.
-- Nếu broker công bố volume_mount hoặc syslog_drain, cần có adapter và platform có thể thực thi capability đó.
+- If a plan allows updates but the adapter does not support update, the broker must determine a compatibility policy or reject the operation.
+- If the platform does not accept asynchronous operations but the provider only offers an async API, the broker must decide whether to wait for completion within a timeout limit or return an error per OSB.
+- If a service advertises `bindable` but the adapter does not support binding, the catalog and implementation are inconsistent.
+- If the broker advertises `volume_mount` or `syslog_drain`, both an adapter and a platform capable of executing that capability are required.
 
-Capability của provider và capability công bố trong OSB catalog là hai lớp khác nhau. Catalog phản ánh khả năng mà broker cung cấp cho platform sau khi xét plan, provider và chính sách. Không được lấy nguyên capability thô của provider rồi công bố mà không kiểm tra phần broker đã triển khai.
+Provider capabilities and the capabilities published in the OSB catalog are two different layers. The catalog reflects the capabilities that the broker provides to the platform after considering the plan, provider, and policy. Never publish raw provider capabilities directly without verifying what the broker has implemented.
 
-## 6. Chọn adapter theo service và plan
+## 6. Selecting an Adapter by Service and Plan
 
-Một broker có thể kết nối nhiều provider. Việc chọn adapter nên dựa trên cấu hình định tuyến ổn định, thường gắn với service ID, plan ID hoặc provider profile.
+A broker can connect to multiple providers. Adapter selection should be based on a stable routing configuration, typically tied to service ID, plan ID, or provider profile.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 broker:
@@ -244,9 +244,9 @@ broker:
       region: local
 ~~~
 
-Cấu hình này là namespace nội bộ của ứng dụng, không phải trường chuẩn của OSB API. Nó cho phép broker ánh xạ lựa chọn trong catalog tới provider và phạm vi tài nguyên thực tế.
+This configuration is an internal application namespace, not a standard OSB API field. It allows the broker to map catalog selections to actual providers and resource scopes.
 
-Resolver có thể nhận service ID và plan ID:
+The resolver can accept service ID and plan ID:
 
 ~~~java
 public interface ProviderAdapterResolver {
@@ -254,26 +254,26 @@ public interface ProviderAdapterResolver {
 }
 ~~~
 
-Resolver cần kiểm tra cấu hình duy nhất cho mỗi cặp service/plan. Nếu không tìm thấy adapter hoặc có cấu hình trùng, broker nên phát hiện sớm khi khởi động hoặc từ chối request với lỗi cấu hình rõ ràng. Không tự chọn adapter mặc định có quyền rộng hơn.
+The resolver needs to verify a unique configuration for each service/plan pair. If no adapter is found or there is a duplicate configuration, the broker should fail early at startup or reject requests with a clear configuration error. Do not automatically pick a default adapter with broader permissions.
 
-Không nên để client tự gửi tên adapter hoặc provider account rồi broker tin tưởng trực tiếp. Những giá trị này phải đến từ cấu hình đã được quản trị và được kiểm tra theo tenant policy.
+Do not allow clients to send an adapter name or provider account and trust them directly. These values must come from managed configuration and be validated against tenant policy.
 
-## 7. Chuẩn hóa resource mapping
+## 7. Normalizing Resource Mapping
 
-Provider trả resource ID theo quy tắc riêng. Adapter cần chuyển ID đó thành ProviderResourceReference và broker lưu mapping với OSB service instance.
+Providers return resource IDs according to their own rules. The adapter needs to convert that ID into a `ProviderResourceReference`, and the broker stores the mapping with the OSB service instance.
 
-Ví dụ:
+Examples:
 
-| Provider | Định danh riêng | Mapping chung |
+| Provider | Native Identifier | Common Mapping |
 |---|---|---|
 | Cloud database API | db-7f8a | provider resource ID |
-| Kubernetes | namespace/name hoặc UID | provider resource ID |
+| Kubernetes | namespace/name or UID | provider resource ID |
 | Internal platform | allocationKey | provider resource ID |
-| Object storage | bucket ARN hoặc bucket ID | provider resource ID |
+| Object storage | bucket ARN or bucket ID | provider resource ID |
 
-Mapping cần giữ thêm provider key, account/project, region hoặc cluster nếu resource ID chỉ duy nhất trong phạm vi đó.
+The mapping also needs to retain the provider key, account/project, region, or cluster if the resource ID is only unique within that scope.
 
-Ví dụ entity mapping:
+Example mapping entity:
 
 ~~~java
 public record ProviderResourceReference(
@@ -285,31 +285,31 @@ public record ProviderResourceReference(
 }
 ~~~
 
-Broker dùng OSB instance ID để tìm bản ghi nội bộ, sau đó lấy provider reference để gọi adapter. Không yêu cầu platform biết resource ID của provider.
+The broker uses the OSB instance ID to look up the internal record, then retrieves the provider reference to call the adapter. Do not require the platform to know the provider's resource ID.
 
-Nếu adapter phải tạo tên tài nguyên deterministic, hãy lưu cả tên và resource ID do provider trả về. Tên có thể giúp lookup sau timeout; ID trả về vẫn là định danh ưu tiên khi gọi API nếu provider hỗ trợ.
+If the adapter must generate a deterministic resource name, store both the name and the resource ID returned by the provider. The name can help with lookup after a timeout; the returned ID remains the preferred identifier when calling APIs if the provider supports it.
 
-## 8. Idempotency xuyên qua adapter
+## 8. Idempotency Across the Adapter
 
-Platform có thể retry provision hoặc deprovision. Worker cũng có thể nhận lại message. Adapter cần hỗ trợ việc gọi provider một cách an toàn khi có retry.
+The platform may retry provision or deprovision. Workers may also receive redelivered messages. The adapter needs to support calling the provider safely under retries.
 
-Command nên mang idempotency key do application service tạo. Ví dụ:
+Commands should carry an idempotency key generated by the application service. For example:
 
 ~~~text
 service-instance-id : operation-type : operation-generation
 ~~~
 
-Provider adapter chuyển key sang header hoặc request token tương ứng nếu provider hỗ trợ.
+The provider adapter forwards the key to the corresponding header or request token if the provider supports it.
 
-Contract cần quy định:
+The contract should specify:
 
-- Cùng key và cùng nội dung request phải trả lại kết quả tương đương.
-- Cùng key nhưng payload khác phải được phát hiện là xung đột.
-- Adapter không tự tạo key mới mỗi lần retry.
-- Nếu provider không hỗ trợ idempotency, adapter cần lookup theo tag/name hoặc trả kết quả UNKNOWN để application service reconciliation.
-- Không retry create khi chưa xác định call trước đã thành công hay chưa.
+- The same key with the same request content must return an equivalent result.
+- The same key with a different payload must be detected as a conflict.
+- The adapter does not generate a new key on every retry.
+- If the provider does not support idempotency, the adapter needs to look up by tag/name or return an `UNKNOWN` result for application service reconciliation.
+- Do not retry create when it has not been determined whether the previous call succeeded.
 
-Ví dụ command:
+Example command:
 
 ~~~java
 public record ProvisionResourceCommand(
@@ -322,39 +322,39 @@ public record ProvisionResourceCommand(
 }
 ~~~
 
-Adapter có thể dùng idempotency key trong API request của provider, đồng thời gắn serviceInstanceId vào tag hoặc metadata để tra cứu khi broker mất response.
+The adapter can use the idempotency key in the provider's API request while also attaching `serviceInstanceId` to tags or metadata to look up if the broker loses the response.
 
-Idempotency nên được thực thi ở nhiều lớp: database broker, operation worker và provider adapter. Chỉ có key trong interface mà provider không hỗ trợ hoặc adapter không sử dụng thì chưa đủ.
+Idempotency should be enforced across multiple layers: the broker database, operation worker, and provider adapter. Having a key in the interface alone is not enough if the provider does not support it or the adapter does not use it.
 
-## 9. Chuẩn hóa trạng thái operation bất đồng bộ
+## 9. Normalizing Asynchronous Operation States
 
-Provider có thể trả các trạng thái khác nhau:
+Providers may return different states:
 
-- Provider A: PENDING, RUNNING, AVAILABLE, ERROR.
-- Provider B: Accepted, Reconciling, Ready, Failed.
-- Provider C: task ID và kết quả chỉ có sau khi polling.
+- Provider A: `PENDING`, `RUNNING`, `AVAILABLE`, `ERROR`.
+- Provider B: `Accepted`, `Reconciling`, `Ready`, `Failed`.
+- Provider C: task ID with results only available after polling.
 
-Adapter chuyển chúng thành mô hình trạng thái chung mà application service hiểu:
+The adapter translates them into a common state model understood by the application service:
 
-| Trạng thái chung | Ý nghĩa |
+| Common State | Meaning |
 |---|---|
-| ACCEPTED | Provider đã nhận thao tác |
-| IN_PROGRESS | Tác vụ vẫn đang chạy |
-| SUCCEEDED | Tác vụ đã hoàn tất theo tiêu chí provider |
-| FAILED | Provider xác nhận thao tác thất bại |
-| UNKNOWN | Chưa thể xác định kết quả |
+| ACCEPTED | The provider has accepted the operation |
+| IN_PROGRESS | The task is still running |
+| SUCCEEDED | The task has completed according to provider criteria |
+| FAILED | The provider confirmed the operation failed |
+| UNKNOWN | The result cannot be determined yet |
 
-UNKNOWN rất quan trọng. Timeout hoặc mất kết nối không đồng nghĩa thao tác thất bại. Adapter không nên chuyển mọi exception thành FAILED nếu provider có thể đã thực hiện tác dụng phụ.
+`UNKNOWN` is critical. A timeout or connection loss does not mean the operation failed. The adapter should not convert every exception into `FAILED` if the provider might have executed side effects.
 
-Khi provider có operation ID, adapter lưu hoặc trả ProviderOperationReference để worker gọi getOperation. Nếu provider không có operation endpoint, adapter có thể kiểm tra resource state hoặc sử dụng callback/watch mechanism phù hợp.
+When the provider has an operation ID, the adapter stores or returns a `ProviderOperationReference` so the worker can call `getOperation`. If the provider does not have an operation endpoint, the adapter can check resource state or use an appropriate callback/watch mechanism.
 
-OSB operation ID vẫn do broker quản lý. Adapter không nên để platform phụ thuộc trực tiếp vào mã task của provider.
+The OSB operation ID remains managed by the broker. The adapter should not let the platform depend directly on the provider's task ID.
 
-## 10. Chuẩn hóa lỗi provider
+## 10. Normalizing Provider Errors
 
-Mỗi provider có HTTP status, exception class và error code khác nhau. Application service cần một taxonomy chung để quyết định retry, từ chối hay yêu cầu operator.
+Each provider has different HTTP statuses, exception classes, and error codes. The application service needs a common taxonomy to decide whether to retry, reject, or escalate to an operator.
 
-Ví dụ các loại lỗi:
+Examples of failure kinds:
 
 ~~~java
 public enum ProviderFailureKind {
@@ -372,7 +372,7 @@ public enum ProviderFailureKind {
 }
 ~~~
 
-Một exception chuẩn hóa có thể chứa:
+A standardized exception can contain:
 
 ~~~java
 public class ProviderException extends RuntimeException {
@@ -407,28 +407,28 @@ public class ProviderException extends RuntimeException {
 }
 ~~~
 
-Adapter chịu trách nhiệm chuyển lỗi kỹ thuật của provider thành loại lỗi chung. Application service quyết định chính sách retry và state transition. OSB handler ánh xạ lỗi nghiệp vụ thành response theo hợp đồng OSB.
+The adapter is responsible for converting technical provider errors into common error types. The application service decides retry policies and state transitions. The OSB handler maps business errors into responses according to the OSB contract.
 
-Ví dụ:
+Examples:
 
-| Lỗi provider | Lỗi chuẩn hóa | Hành vi gợi ý |
+| Provider Error | Normalized Error | Suggested Behavior |
 |---|---|---|
-| HTTP 400 do tham số không hợp lệ | VALIDATION | Không retry |
-| HTTP 404 khi tra cứu resource | NOT_FOUND | Kiểm tra mapping và state |
-| HTTP 409 do resource đã tồn tại | CONFLICT | Lookup và đối chiếu idempotency |
-| HTTP 429 | RATE_LIMITED | Retry theo Retry-After/backoff |
-| HTTP 503 | TEMPORARY_UNAVAILABLE | Retry có giới hạn |
-| Timeout sau khi gửi create | TIMEOUT_UNKNOWN | Reconcile trước khi tạo lại |
-| HTTP 401/403 | AUTHENTICATION/AUTHORIZATION | Dừng retry tự động, cảnh báo |
-| API không hỗ trợ update | UNSUPPORTED | Từ chối theo capability |
+| HTTP 400 due to invalid parameters | VALIDATION | Do not retry |
+| HTTP 404 when looking up resource | NOT_FOUND | Check mapping and state |
+| HTTP 409 because resource already exists | CONFLICT | Look up and verify idempotency |
+| HTTP 429 | RATE_LIMITED | Retry according to Retry-After/backoff |
+| HTTP 503 | TEMPORARY_UNAVAILABLE | Bounded retry |
+| Timeout after sending create | TIMEOUT_UNKNOWN | Reconcile before recreating |
+| HTTP 401/403 | AUTHENTICATION/AUTHORIZATION | Stop automatic retries, alert |
+| API does not support update | UNSUPPORTED | Reject based on capability |
 
-Không đưa raw response body, credential hoặc endpoint nội bộ nhạy cảm vào message trả platform. Có thể lưu provider error code đã chuẩn hóa và correlation ID để điều tra.
+Do not include raw response bodies, credentials, or sensitive internal endpoints in messages returned to the platform. Normalized provider error codes and correlation IDs can be stored for investigation.
 
-## 11. Quản lý cấu hình và secret của từng provider
+## 11. Managing Configuration and Secrets Per Provider
 
-Adapter thường cần endpoint, account, project, region, credential hoặc client certificate. Những giá trị này nên được quản lý ngoài code và tách theo provider profile.
+Adapters often need endpoints, accounts, projects, regions, credentials, or client certificates. These values should be managed outside code and separated by provider profile.
 
-Ví dụ cấu hình không chứa secret:
+Example configuration without secrets:
 
 ~~~yaml
 broker:
@@ -444,36 +444,36 @@ broker:
       credential-reference: secret://broker/kubernetes/main
 ~~~
 
-credential-reference là tham chiếu tới secret manager, không phải URI chuẩn. Ứng dụng phải dùng integration phù hợp để lấy credential khi cần.
+`credential-reference` is a reference to a secret manager, not a standard URI. The application must use the appropriate integration to fetch credentials when needed.
 
-Không nên:
+Do not:
 
-- Commit API key hoặc password vào Git.
-- Ghi credential vào log khi khởi tạo adapter.
-- Truyền secret qua command hoặc event payload nếu chỉ cần secret reference.
-- Cho request OSB chỉ định tùy ý provider account hoặc cluster.
-- Dùng một credential có quyền quản trị toàn bộ cloud nếu adapter chỉ cần quyền tạo một loại resource.
+- Commit API keys or passwords into Git.
+- Write credentials into logs when initializing an adapter.
+- Pass secrets through command or event payloads if only a secret reference is needed.
+- Allow OSB requests to arbitrarily specify a provider account or cluster.
+- Use a single credential with full cloud administrator privileges if the adapter only needs permission to create one resource type.
 
-Nên cấp quyền tối thiểu cho mỗi adapter và tách account theo môi trường hoặc tenant khi chính sách yêu cầu.
+Grant least-privilege permissions to each adapter and separate accounts by environment or tenant when policy requires it.
 
-## 12. Versioning của adapter contract
+## 12. Versioning the Adapter Contract
 
-Provider adapter contract là API nội bộ của broker. Khi thêm field hoặc thay đổi semantics, cần xem xét ảnh hưởng tới mọi adapter hiện có.
+The provider adapter contract is an internal API of the broker. When adding fields or changing semantics, consider the impact on all existing adapters.
 
-Một số nguyên tắc:
+Several principles:
 
-- Thêm trường tùy chọn khi có thể duy trì tương thích.
-- Không đổi ý nghĩa của một field đang được adapter sử dụng.
-- Dùng kiểu command/result riêng cho operation có semantics khác nhau.
-- Đánh dấu capability rõ ràng thay vì suy đoán qua việc method có tồn tại.
-- Khi phải thay đổi breaking, nâng phiên bản contract và cập nhật tất cả adapter trong một release có kiểm soát.
-- Kiểm thử các adapter cũ với application service mới trước khi phát hành.
+- Add optional fields when possible to maintain compatibility.
+- Do not change the meaning of a field already used by adapters.
+- Use separate command/result types for operations with different semantics.
+- Mark capabilities explicitly rather than inferring them from whether a method exists.
+- When a breaking change is necessary, bump the contract version and update all adapters in a controlled release.
+- Test old adapters against the new application service before releasing.
 
-Không nên tạo một interface khổng lồ chứa hàng chục method nullable chỉ để mọi provider implement cùng một contract. Nếu provider không hỗ trợ volume mount, không nên trả list rỗng rồi để application service đoán liệu đó là không hỗ trợ hay hiện không có volume. Capability cần thể hiện rõ.
+Do not create a giant interface containing dozens of nullable methods just so every provider implements the same contract. If a provider does not support volume mount, do not return an empty list and leave the application service guessing whether it is unsupported or currently has no volumes. Capabilities must express this clearly.
 
-## 13. Adapter registry và dependency injection trong Spring
+## 13. Adapter Registry and Dependency Injection in Spring
 
-Spring có thể quản lý nhiều adapter implementation như các bean. Registry xây dựng map theo provider key:
+Spring can manage multiple adapter implementations as beans. A registry builds a map keyed by provider key:
 
 ~~~java
 @Component
@@ -499,7 +499,7 @@ public class ProviderAdapterRegistry {
 }
 ~~~
 
-Ví dụ implementation:
+Example implementation:
 
 ~~~java
 @Component
@@ -517,127 +517,127 @@ public class CloudPostgresAdapter implements ProviderAdapter {
                 true, false, false, true);
     }
 
-    // Các method provision, update, bind và deprovision
-    // gọi client riêng của Provider A.
+    // The provision, update, bind, and deprovision methods
+    // call Provider A's dedicated client.
 }
 ~~~
 
-Đây là cấu trúc minh họa; các method còn lại cần implement theo contract thực tế. Nếu có hai bean cùng provider key, registry nên fail fast thay vì để kết quả phụ thuộc thứ tự injection.
+This is an illustrative structure; the remaining methods need to be implemented according to the actual contract. If two beans share the same provider key, the registry should fail fast rather than letting the outcome depend on injection order.
 
-Application service có thể nhận ProviderAdapterResolver hoặc Registry. Không nên inject trực tiếp mọi SDK provider vào service nghiệp vụ.
+The application service can inject `ProviderAdapterResolver` or `Registry`. Do not inject all provider SDKs directly into the business service.
 
-## 14. Ánh xạ service plan sang provider resource profile
+## 14. Mapping Service Plans to Provider Resource Profiles
 
-Service plan mô tả lựa chọn sản phẩm mà platform nhìn thấy. Provider resource profile mô tả cách lựa chọn đó được thực thi trên provider.
+A service plan describes the product choice seen by the platform. A provider resource profile describes how that choice is executed on the provider.
 
-Ví dụ cùng plan production:
+Example for the same `production` plan:
 
-| Thuộc tính plan | Provider A | Kubernetes Provider B |
+| Plan Attribute | Provider A | Kubernetes Provider B |
 |---|---|---|
 | CPU | Instance class db-optimized-2 | CPU request/limit |
 | Memory | Memory tier 8 GiB | Memory request/limit 8 GiB |
 | Storage | Managed storage 200 GiB | PVC 200 GiB |
-| Backup | Retention 14 ngày | Snapshot policy 14 ngày |
+| Backup | 14-day retention | 14-day snapshot policy |
 | Connections | Parameter group | Database config/connection pool |
 
-Adapter chuyển profile chung sang cấu hình provider cụ thể. Không nên để provider-specific field xuất hiện trong catalog nếu người dùng không cần lựa chọn chúng.
+The adapter translates the common profile into provider-specific configuration. Avoid exposing provider-specific fields in the catalog if users do not need to choose them.
 
-Nếu hai provider không có khả năng tương đương, broker cần quyết định có nên công bố cùng plan hay tách thành plan/service riêng. Không nên gọi hai cấu hình hoàn toàn khác nhau bằng cùng tên production nếu SLA, dung lượng hoặc hành vi khác biệt đáng kể.
+If two providers do not have equivalent capabilities, the broker needs to decide whether to publish the same plan or split them into separate plans/services. Do not label two completely different configurations with the same `production` name if their SLAs, capacities, or behaviors differ significantly.
 
-## 15. Retry, timeout và rate limiting trong adapter
+## 15. Retry, Timeout, and Rate Limiting in the Adapter
 
-Adapter là ranh giới tự nhiên để áp dụng các chính sách giao tiếp provider:
+The adapter is a natural boundary for enforcing provider communication policies:
 
-- Connection timeout và response timeout.
-- Retry cho lỗi tạm thời.
-- Exponential backoff và jitter.
-- Tôn trọng Retry-After khi provider giới hạn tốc độ.
-- Circuit breaker khi provider liên tục lỗi.
-- Bulkhead để một provider chậm không làm cạn toàn bộ worker.
-- Giới hạn concurrency theo account hoặc region.
+- Connection timeout and response timeout.
+- Retries for transient errors.
+- Exponential backoff and jitter.
+- Respecting `Retry-After` when the provider enforces rate limits.
+- Circuit breaker when the provider repeatedly fails.
+- Bulkhead so a slow provider does not exhaust all workers.
+- Concurrency limits per account or region.
 
-Tuy nhiên, retry policy không nên được cài đặt tùy tiện trong mọi method adapter. Cần phân biệt request đọc an toàn với request tạo/xóa có tác dụng phụ.
+However, retry policies should not be blindly applied to every adapter method. Safe read requests must be distinguished from create/delete requests with side effects.
 
-Ví dụ:
+Examples:
 
-| Thao tác | Retry có điều kiện |
+| Operation | Conditional Retry |
 |---|---|
-| GET resource | Thường có thể retry lỗi tạm thời |
-| GET operation | Có thể retry với backoff |
-| POST create | Chỉ retry an toàn khi có idempotency hoặc lookup |
-| PATCH update | Phụ thuộc semantics và version/concurrency |
-| DELETE resource | Cần bảo đảm idempotent hoặc xử lý NOT_FOUND phù hợp |
-| Bind tạo credential | Cần idempotency theo binding ID |
-| Unbind | Cần xác định kết quả khi provider đã thu hồi trước timeout |
+| GET resource | Generally safe to retry on transient errors |
+| GET operation | Can retry with backoff |
+| POST create | Only retry safely when idempotency or lookup is available |
+| PATCH update | Depends on semantics and version/concurrency |
+| DELETE resource | Must ensure idempotency or handle NOT_FOUND appropriately |
+| Bind creating credentials | Requires idempotency by binding ID |
+| Unbind | Must determine outcome if the provider revoked before timeout |
 
-Timeout sau một lệnh tạo tài nguyên nên tạo kết quả UNKNOWN nếu không thể xác định provider đã xử lý hay chưa. Application service có thể lên lịch reconciliation thay vì retry mù quáng.
+A timeout after a resource creation command should yield an `UNKNOWN` result if it cannot be determined whether the provider processed it. The application service can schedule reconciliation instead of retrying blindly.
 
-## 16. Quan sát và correlation xuyên qua các lớp
+## 16. Observability and Correlation Across Layers
 
-Khi một provision thất bại, người vận hành cần nối được request OSB với operation, adapter và request provider.
+When a provision fails, operators need to connect the OSB request to the operation, adapter, and provider request.
 
-Nên truyền correlation metadata xuyên suốt:
+Propagate correlation metadata end-to-end:
 
-- service_instance_id.
-- broker operation_id.
+- `service_instance_id`.
+- broker `operation_id`.
 - provider key.
 - provider account/region.
 - provider operation ID.
 - request correlation ID.
 - attempt number.
 
-Không đưa secret hoặc dữ liệu parameters nhạy cảm vào metric label. Log nên ghi provider error code, thời gian gọi, kết quả và correlation ID đã chuẩn hóa.
+Do not put secrets or sensitive parameter data into metric labels. Logs should record normalized provider error codes, call duration, outcome, and correlation IDs.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Request count và latency theo provider/operation.
-- Số lỗi theo failure kind.
-- Số timeout UNKNOWN.
-- Retry count và rate-limit count.
-- Số operation đang chạy theo provider.
-- Thời gian provider hoàn tất provision/update/deprovision.
-- Số resource mapping không đối chiếu được.
+- Request count and latency per provider/operation.
+- Error count by failure kind.
+- `UNKNOWN` timeout count.
+- Retry count and rate-limit count.
+- In-flight operation count per provider.
+- Provider completion time for provision/update/deprovision.
+- Unreconciled resource mapping count.
 
-Không nên dùng provider resource ID hoặc tenant ID làm label metric nếu số lượng giá trị có thể rất lớn. Những ID đó phù hợp hơn với log có kiểm soát truy cập hoặc trace attribute theo chính sách dữ liệu.
+Do not use provider resource IDs or tenant IDs as metric labels if cardinality can become very high. Those IDs belong in access-controlled logs or trace attributes according to data policy.
 
-## 17. Kiểm thử contract chung cho mọi adapter
+## 17. Shared Contract Testing for Every Adapter
 
-Một adapter mới phải đáp ứng cùng các quy tắc mà application service dựa vào. Có thể xây dựng bộ contract test dùng chung.
+A new adapter must satisfy the same rules that the application service relies on. A shared contract test suite can be built.
 
-Ví dụ các nhóm kiểm thử:
+Examples of test groups:
 
-| Nhóm | Điều cần xác minh |
+| Group | What to Verify |
 |---|---|
-| Provision | Trả resource reference hợp lệ hoặc operation reference |
-| Idempotency | Lặp cùng key không tạo resource thứ hai |
-| Update | Chỉ cập nhật resource đúng mapping và version |
-| Deprovision | Retry không xóa nhầm resource khác |
-| Binding | Binding ID gắn đúng instance và tenant |
-| Unbind | Thu hồi đúng binding, không xóa instance gốc |
-| Async operation | Operation state được chuẩn hóa |
-| Error mapping | Provider error thành failure kind đúng |
-| Capability | Khai báo khớp thao tác thực sự hỗ trợ |
-| Security | Không log hoặc trả credential ngoài ý muốn |
+| Provision | Returns a valid resource reference or operation reference |
+| Idempotency | Repeating the same key does not create a second resource |
+| Update | Updates only the matching resource mapping and version |
+| Deprovision | Retries do not accidentally delete a different resource |
+| Binding | Binding ID attaches to the right instance and tenant |
+| Unbind | Revokes the right binding without deleting the underlying instance |
+| Async operation | Operation states are normalized |
+| Error mapping | Provider errors map to the right failure kind |
+| Capability | Declarations match the operations actually supported |
+| Security | Does not unintentionally log or return credentials |
 
-Có thể định nghĩa abstract contract test để chạy với fake provider hoặc test fixture. Mỗi adapter có bộ integration test riêng trên sandbox của provider để xác minh API thực tế, quyền, network và hành vi retry.
+An abstract contract test can be defined to run against a fake provider or test fixture. Each adapter has its own integration test suite against the provider's sandbox to verify real APIs, permissions, networking, and retry behavior.
 
-Không nên chỉ mock mọi lời gọi provider rồi coi adapter đã được kiểm thử. Mock không phát hiện khác biệt về payload, pagination, eventual consistency hoặc mã lỗi của API thật.
+Do not merely mock all provider calls and consider the adapter tested. Mocks do not detect differences in payloads, pagination, eventual consistency, or real API error codes.
 
-## 18. Ví dụ luồng provision qua adapter
+## 18. Example Provision Flow Through an Adapter
 
-Giả sử platform gửi provision cho PostgreSQL production. Broker định tuyến plan tới cloud-postgres.
+Suppose the platform sends a provision request for PostgreSQL `production`. The broker routes the plan to `cloud-postgres`.
 
-1. OSB handler chuyển request thành ProvisionCommand.
-2. Application service xác thực tenant, quota và plan.
-3. Provider resolver chọn CloudPostgresAdapter từ cấu hình.
-4. Application service tạo operation và instance state.
-5. Adapter nhận ProvisionResourceCommand cùng idempotency key.
-6. Adapter gọi Provider A API.
-7. Provider trả provider resource ID và operation ID.
-8. Adapter chuẩn hóa kết quả thành ProvisionSubmission.
-9. Application service lưu mapping và tiếp tục theo dõi operation.
-10. Khi provider xác nhận database sẵn sàng, broker đánh dấu instance ACTIVE.
-11. OSB layer trả trạng thái phù hợp cho platform.
+1. The OSB handler converts the request into a `ProvisionCommand`.
+2. The application service validates the tenant, quota, and plan.
+3. The provider resolver selects `CloudPostgresAdapter` from configuration.
+4. The application service creates the operation and instance state.
+5. The adapter receives `ProvisionResourceCommand` along with the idempotency key.
+6. The adapter calls the Provider A API.
+7. The provider returns a provider resource ID and an operation ID.
+8. The adapter normalizes the result into `ProvisionSubmission`.
+9. The application service saves the mapping and continues tracking the operation.
+10. Once the provider confirms the database is ready, the broker marks the instance `ACTIVE`.
+11. The OSB layer returns the appropriate status to the platform.
 
 ~~~mermaid
 sequenceDiagram
@@ -662,59 +662,58 @@ sequenceDiagram
     O-->>P: OSB response
 ~~~
 
-Nếu provider là Kubernetes, application service vẫn gọi contract tương tự. Kubernetes adapter có thể tạo Custom Resource, lưu namespace/name/UID và theo dõi trạng thái Ready của operator. Khác biệt được giữ trong adapter.
+If the provider is Kubernetes, the application service still calls the same contract. The Kubernetes adapter can create a Custom Resource, store namespace/name/UID, and track the operator's `Ready` status. The differences stay inside the adapter.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Application service chứa nhiều if/else theo provider | Chưa có resolver hoặc adapter boundary | Đưa định tuyến và API-specific logic vào adapter |
-| Interface có nhiều field Map không kiểm soát | Cố gắng mô hình hóa mọi provider bằng một payload chung | Dùng command/result typed và extension có schema |
-| Adapter trả raw SDK response | Rò rỉ model provider vào application service | Map sang domain model trung lập |
-| Provider không hỗ trợ update nhưng handler vẫn gọi | Không mô hình hóa capability | Kiểm tra capability trước thao tác |
-| Timeout create bị retry và tạo duplicate | Thiếu idempotency hoặc reconciliation | Dùng key, tag và lookup |
-| Mọi lỗi provider đều thành INTERNAL | Không có error taxonomy | Chuẩn hóa failure kind và retryability |
-| Provider operation ID bị trả trực tiếp cho platform | Trộn ID nội bộ và OSB | Dùng broker operation ID riêng |
-| Secret xuất hiện trong log | Adapter log toàn bộ request/response | Redact và log metadata an toàn |
-| Thêm provider làm đổi catalog ngoài ý muốn | Catalog gắn trực tiếp vào SDK config | Tách catalog policy và provider routing |
-| Unit test qua nhưng tích hợp lỗi | Chỉ mock provider | Bổ sung contract và sandbox integration test |
+| Application service has many provider-specific if/else branches | Missing resolver or adapter boundary | Move routing and API-specific logic into adapters |
+| Interface has many uncontrolled Map fields | Trying to model every provider with one generic payload | Use typed commands/results and schema-validated extensions |
+| Adapter returns raw SDK responses | Provider model leaks into the application service | Map to a neutral domain model |
+| Provider does not support update yet handler still calls it | Capabilities are not modeled | Check capabilities before executing operations |
+| Create timeouts are retried and create duplicates | Missing idempotency or reconciliation | Use keys, tags, and lookup |
+| All provider errors become INTERNAL | Missing error taxonomy | Normalize failure kinds and retryability |
+| Provider operation ID is returned directly to the platform | Mixing internal and OSB IDs | Use a separate broker operation ID |
+| Secrets appear in logs | Adapter logs entire requests/responses | Redact and log safe metadata |
+| Adding a provider unintentionally changes the catalog | Catalog is tightly coupled to SDK config | Separate catalog policy and provider routing |
+| Unit tests pass while integration fails | Only mocking the provider | Add contract and sandbox integration tests |
 
-## 20. Quy trình thêm một provider mới
+## 20. Workflow for Adding a New Provider
 
-Có thể thực hiện theo trình tự:
+This can be carried out in sequence:
 
-1. Xác định backing service và các thao tác vòng đời broker cần hỗ trợ.
-2. Lập capability matrix của provider.
-3. Xác định provider account, region, credential và network requirements.
-4. Thiết kế hoặc tái sử dụng command/result trung lập.
-5. Implement adapter và chuyển đổi request/response của SDK.
-6. Chuẩn hóa error mapping, operation state và resource reference.
-7. Thêm cấu hình routing service/plan tới adapter.
-8. Bổ sung idempotency, timeout, retry và rate limit.
-9. Viết contract test và integration test với sandbox.
-10. Kiểm tra catalog công bố capability đúng với platform mục tiêu.
-11. Kiểm tra provision, update, bind, unbind và deprovision.
-12. Bật provider theo từng môi trường và theo dõi metric trước khi mở rộng.
+1. Identify the backing service and lifecycle operations the broker needs to support.
+2. Build the provider's capability matrix.
+3. Determine provider account, region, credential, and network requirements.
+4. Design or reuse neutral commands/results.
+5. Implement the adapter and transform SDK requests/responses.
+6. Normalize error mapping, operation states, and resource references.
+7. Add service/plan-to-adapter routing configuration.
+8. Add idempotency, timeouts, retries, and rate limits.
+9. Write contract tests and sandbox integration tests.
+10. Verify the catalog advertises capabilities accurately for the target platform.
+11. Test provision, update, bind, unbind, and deprovision.
+12. Enable the provider per environment and monitor metrics before expanding.
 
-Không nên đưa provider mới vào production chỉ vì catalog có thể hiển thị plan. Cần kiểm thử cả vòng đời, phục hồi lỗi và quyền truy cập.
+Do not promote a new provider to production just because the catalog can display the plan. The entire lifecycle, failure recovery, and access permissions must be tested.
 
-## 21. Checklist thiết kế provider adapter
+## 21. Provider Adapter Design Checklist
 
-- [ ] Contract adapter dùng domain model của broker, không phụ thuộc SDK provider.
-- [ ] Trách nhiệm handler, application service, adapter và repository được phân tách.
-- [ ] Có resolver chọn adapter theo service/plan từ cấu hình đáng tin cậy.
-- [ ] Provider capability được khai báo rõ và kiểm tra trước khi gọi.
-- [ ] Service plan được ánh xạ tới resource profile phù hợp.
-- [ ] Resource ID, operation ID và binding ID được phân biệt.
-- [ ] Idempotency key được giữ ổn định qua retry.
-- [ ] Kết quả UNKNOWN được xử lý khi provider timeout không rõ kết quả.
-- [ ] Provider operation được chuẩn hóa để worker theo dõi.
-- [ ] Provider error được chuyển thành failure taxonomy chung.
-- [ ] Retry, timeout, rate limit và circuit breaker có chính sách rõ.
-- [ ] Secret lấy từ secret manager và không xuất hiện trong log.
-- [ ] Adapter contract có versioning và kiểm thử tương thích.
-- [ ] Có contract test chung và integration test riêng cho từng provider.
-- [ ] Metric và correlation ID giúp truy vết request xuyên các lớp.
+- [ ] The adapter contract uses the broker's domain model without depending on provider SDKs.
+- [ ] Responsibilities across handler, application service, adapter, and repository are separated.
+- [ ] A resolver selects adapters by service/plan from trusted configuration.
+- [ ] Provider capabilities are explicitly declared and checked before invocation.
+- [ ] Service plans are mapped to appropriate resource profiles.
+- [ ] Resource ID, operation ID, and binding ID are kept distinct.
+- [ ] Idempotency keys remain stable across retries.
+- [ ] `UNKNOWN` results are handled when provider timeouts have unclear outcomes.
+- [ ] Provider operations are normalized for worker tracking.
+- [ ] Provider errors are converted into a common failure taxonomy.
+- [ ] Retries, timeouts, rate limits, and circuit breakers have clear policies.
+- [ ] Secrets are retrieved from a secret manager and never appear in logs.
+- [ ] The adapter contract is versioned and compatibility-tested.
+- [ ] Shared contract tests and per-provider integration tests are in place.
+- [ ] Metrics and correlation IDs trace requests across layers.
 
-Provider adapter tạo ra ranh giới ổn định giữa service broker và hạ tầng cụ thể. OSB handler tiếp nhận hợp đồng của platform; application service quản lý quy tắc vòng đời và trạng thái; adapter chuyển command sang API provider rồi chuẩn hóa kết quả. Khi contract có capability rõ ràng, mapping bền vững, idempotency, error taxonomy và kiểm thử chung, broker có thể hỗ trợ nhiều nhà cung cấp mà không để khác biệt SDK lan vào logic nghiệp vụ.
-
+A provider adapter creates a stable boundary between the service broker and concrete infrastructure. The OSB handler receives the platform's contract; the application service manages lifecycle rules and state; the adapter translates commands to the provider API and normalizes results. With clear capabilities, durable mappings, idempotency, an error taxonomy, and shared testing in the contract, a broker can support multiple providers without letting SDK differences leak into business logic.

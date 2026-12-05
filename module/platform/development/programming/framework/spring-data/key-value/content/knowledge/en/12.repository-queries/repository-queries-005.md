@@ -1,12 +1,12 @@
-# Giá trị null, thuộc tính lồng nhau và điều kiện không được hỗ trợ
+# Null Values, Nested Properties, and Unsupported Conditions
 
-Derived query của Spring Data cho phép mô tả điều kiện truy vấn qua tên phương thức repository. Với Spring Data KeyValue, các điều kiện này được chuyển thành biểu thức truy vấn để query engine đánh giá trên dữ liệu trong keyspace của entity. Những trường hợp có giá trị `null`, property lồng nhau hoặc toán tử không được query engine hỗ trợ cần được thiết kế và kiểm thử cẩn thận.
+Spring Data derived queries allow describing query conditions via repository method names. With Spring Data KeyValue, these conditions are translated into query expressions for the query engine to evaluate against data in the entity's keyspace. Cases involving `null` values, nested properties, or operators unsupported by the query engine must be designed and tested carefully.
 
-Ba câu hỏi cần trả lời khi xây dựng một repository query là: property nào đang được truy cập, giá trị `null` được hiểu ra sao và adapter/query engine có thực thi được điều kiện đó hay không. Một phương thức có tên hợp lệ về cú pháp chưa chắc đã có ngữ nghĩa được hỗ trợ bởi mọi adapter.
+Three questions must be answered when building a repository query: which property is being accessed, how `null` values are interpreted, and whether the adapter/query engine can execute that condition. A syntactically valid method name does not guarantee that its semantics are supported by every adapter.
 
-## 1. Khai báo repository query cơ bản
+## 1. Declaring Basic Repository Queries
 
-Giả sử ứng dụng lưu thông tin người dùng và địa chỉ:
+Suppose an application stores user and address information:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -23,7 +23,7 @@ public class Person {
     private String nickname;
     private Address address;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 public class Address {
@@ -31,11 +31,11 @@ public class Address {
     private String city;
     private String country;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Repository có thể khai báo các phương thức theo property:
+The repository can declare property-based methods:
 
 ```java
 import java.util.List;
@@ -51,92 +51,92 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-Spring Data phân tích tên phương thức, xác định property path và tạo truy vấn dựa trên query creator mà module đang dùng. Với KeyValue, khả năng thực thi cuối cùng còn phụ thuộc `QueryEngine` và adapter.
+Spring Data parses the method name, identifies the property path, and builds the query based on the query creator used by the module. With KeyValue, final execution capability also depends on `QueryEngine` and the adapter.
 
-## 2. Tìm property có giá trị null
+## 2. Finding Properties with Null Values
 
-Để tìm entity có một property bằng `null`, dùng keyword `IsNull` hoặc `Null` theo cú pháp derived query được hỗ trợ:
+To find entities where a property equals `null`, use the `IsNull` or `Null` keyword according to supported derived query syntax:
 
 ```java
 List<Person> findByNicknameIsNull();
 ```
 
-Phương thức này diễn đạt điều kiện `nickname` có giá trị null. Có thể viết điều kiện ngược lại bằng `IsNotNull`:
+This method expresses the condition that `nickname` has a null value. The inverse condition can be written with `IsNotNull`:
 
 ```java
 List<Person> findByNicknameIsNotNull();
 ```
 
-Hai phương thức có ý nghĩa rõ ràng hơn việc truyền một tham số có thể null:
+These two methods express clearer intent than passing a potentially null parameter:
 
-| Phương thức | Ý định |
+| Method | Intent |
 |---|---|
-| `findByNicknameIsNull()` | Chỉ định tường minh rằng nickname phải null. |
-| `findByNicknameIsNotNull()` | Chỉ định tường minh rằng nickname phải khác null. |
-| `findByNickname(value)` | So sánh nickname với giá trị được truyền; nếu value có thể null, cần xác minh cách query creator diễn giải. |
+| `findByNicknameIsNull()` | Explicitly specifies that `nickname` must be null. |
+| `findByNicknameIsNotNull()` | Explicitly specifies that `nickname` must be non-null. |
+| `findByNickname(value)` | Compares `nickname` with the passed value; if `value` can be null, verify how the query creator interprets it. |
 
-Khi `null` là một phần quan trọng của quy tắc nghiệp vụ, ưu tiên phương thức `IsNull`/`IsNotNull` để ý định không phụ thuộc vào cách xử lý tham số null của từng query creator.
+When `null` is an important part of a business rule, prefer `IsNull`/`IsNotNull` methods so intent does not depend on how a particular query creator handles null parameters.
 
-### 2.1. Null khác chuỗi rỗng
+### 2.1. Null Is Not an Empty String
 
-`null`, chuỗi rỗng `""` và chuỗi chỉ chứa khoảng trắng là ba trạng thái khác nhau:
+`null`, an empty string `""`, and a whitespace-only string are three distinct states:
 
 ```java
-person.setNickname(null);  // không có giá trị
-person.setNickname("");    // chuỗi có độ dài 0
-person.setNickname("   "); // có ký tự khoảng trắng
+person.setNickname(null);  // no value
+person.setNickname("");    // zero-length string
+person.setNickname("   "); // contains whitespace characters
 ```
 
-`findByNicknameIsNull()` chỉ biểu đạt điều kiện null. Nó không tự động tìm chuỗi rỗng hoặc chuỗi trắng. Nếu nghiệp vụ muốn xem các trạng thái này tương đương, hãy chuẩn hóa dữ liệu ở tầng ứng dụng hoặc khai báo điều kiện riêng được query engine hỗ trợ.
+`findByNicknameIsNull()` only expresses the null condition. It does not automatically match empty strings or blank strings. If the business logic needs to treat these states as equivalent, normalize the data in the application layer or declare dedicated conditions supported by the query engine.
 
-### 2.2. Null và property không tồn tại
+### 2.2. Null vs. Non-Existent Properties
 
-Với entity Java thông thường, property được khai báo trong class và có thể mang giá trị null. Đây là điều khác với một document hoặc map động có thể không chứa field đó.
+In a regular Java entity, a property is declared in the class and can hold a null value. This differs from a dynamic document or map that might not contain that field at all.
 
-Khi dùng Map adapter để lưu object Java, property null thường là trạng thái của field trong object. Khi dùng backend serialize thành document, converter có thể bỏ qua field null hoặc biểu diễn nó theo quy tắc riêng. Vì vậy, không nên mặc định khái niệm “field không tồn tại” và “field có giá trị null” giống nhau trên mọi backend.
+When using the Map adapter to store Java objects, a null property is typically the state of that field on the object. When using a backend that serializes to a document, the converter might omit null fields or represent them according to its own rules. Therefore, do not assume that "missing field" and "field with a null value" mean the same thing across all backends.
 
-Nếu ứng dụng cần phân biệt ba trạng thái: chưa cung cấp, đã cung cấp null và có giá trị, hãy mô hình hóa rõ ràng ở tầng miền, ví dụ bằng wrapper/command object hoặc một trạng thái riêng; đừng dựa vào hành vi serialize ngầm.
+If the application needs to distinguish three states—not provided, explicitly provided as null, and having a value—model them explicitly in the domain layer, for example with a wrapper/command object or a dedicated status field; do not rely on implicit serialization behavior.
 
-## 3. Null parameter trong derived query
+## 3. Null Parameters in Derived Queries
 
-Một phương thức như:
+A method such as:
 
 ```java
 List<Person> findByNickname(String nickname);
 ```
 
-có thể được gọi với tham số `null`. Cách query creator chuyển tham số đó thành điều kiện phụ thuộc implementation. Trong các derived query Spring Data phổ biến, tham số null cho phép so sánh equality có thể được chuyển thành điều kiện kiểm tra null; tuy nhiên cần kiểm tra với phiên bản Spring Data KeyValue và query engine thực tế.
+can be called with a `null` argument. How the query creator translates that parameter into a condition depends on the implementation. In common Spring Data derived queries, a null parameter for an equality comparison may be translated into a null-check condition; however, you must verify this with the actual Spring Data KeyValue version and query engine.
 
-Không nên dựa vào một lời gọi mơ hồ nếu ý định có thể được viết rõ:
+Do not rely on an ambiguous call when the intent can be written explicitly:
 
 ```java
 List<Person> findByNicknameIsNull();
 List<Person> findByNicknameIsNotNull();
 ```
 
-Nếu phương thức cần tìm theo giá trị do client gửi, hãy xác định rõ API xử lý trường hợp client bỏ qua tham số, gửi JSON `null` hoặc gửi chuỗi rỗng. Ba tình huống này có thể mang ý nghĩa nghiệp vụ khác nhau.
+If a method needs to search by a client-supplied value, clearly define how the API handles cases where the client omits the parameter, sends JSON `null`, or sends an empty string. These three cases may carry different business meanings.
 
-## 4. Truy vấn thuộc tính lồng nhau
+## 4. Querying Nested Properties
 
-Property path có thể đi qua object lồng nhau. Với `Person.address.city`, repository có thể khai báo:
+A property path can traverse nested objects. For `Person.address.city`, the repository can declare:
 
 ```java
 List<Person> findByAddressCity(String city);
 ```
 
-Để chỉ rõ ranh giới giữa property `address` và `city`, có thể dùng dấu gạch dưới:
+To clearly mark the boundary between `address` and `city`, use an underscore:
 
 ```java
 List<Person> findByAddress_City(String city);
 ```
 
-Dấu `_` giúp parser hiểu rõ đường dẫn `address.city`, đặc biệt khi entity có những property tên gần giống nhau. Ví dụ, nếu `Person` đồng thời có property `addressCity` và object `address` chứa property `city`, việc chỉ dùng camel case có thể tạo ra cách phân tích không như mong đợi. Dùng dấu `_` để chỉ định rõ traversal.
+The `_` helps the parser unambiguously recognize the path `address.city`, especially when the entity has similarly named properties. For instance, if `Person` has both a direct property `addressCity` and an `address` object containing a `city` property, relying solely on camel case can produce an unexpected parse. Use `_` to specify traversal explicitly.
 
-Property path phải khớp với cấu trúc entity và quy ước truy cập property mà mapping/query engine sử dụng. Hãy khai báo getter/setter phù hợp cho các property tham gia truy vấn và kiểm thử với entity thực tế.
+The property path must match the entity structure and the property-access convention used by the mapping/query engine. Declare appropriate getters/setters for properties involved in queries and test with real entities.
 
-### 4.1. Điều kiện trên property lồng nhau
+### 4.1. Conditions on Nested Properties
 
-Có thể kết hợp nested property với điều kiện khác:
+Nested properties can be combined with other conditions:
 
 ```java
 List<Person> findByAddress_CityAndAddress_Country(
@@ -145,87 +145,87 @@ List<Person> findByAddress_CityAndAddress_Country(
 );
 ```
 
-Hoặc tìm theo property lồng nhau có giá trị null:
+Or to query for a nested property having a null value:
 
 ```java
 List<Person> findByAddress_CityIsNull();
 ```
 
-Những phương thức này chỉ hữu ích khi query creator có thể phân tích property path và query engine có thể truy cập giá trị ở từng cấp. Hãy bắt đầu với một nested property đơn, sau đó mới kết hợp nhiều điều kiện.
+These methods are only useful when the query creator can parse the property path and the query engine can access values at every level. Start with a single nested property before combining multiple conditions.
 
-### 4.2. Khi object trung gian là null
+### 4.2. When an Intermediate Object Is Null
 
-Một trường hợp cần chú ý là `Person.address == null`. Khi truy vấn `address.city`, query engine phải đi qua object `address` để đọc `city`. Nếu object trung gian null, việc truy cập property lồng nhau có thể không đánh giá được và có thể phát sinh lỗi evaluation thay vì tự động xem `city` là null.
+A case that requires careful attention is `Person.address == null`. When querying `address.city`, the query engine must traverse the `address` object to read `city`. If the intermediate object is null, accessing the nested property may not evaluate cleanly and could throw an evaluation error instead of automatically treating `city` as null.
 
-Không giả định rằng:
+Do not assume that:
 
 ```java
 findByAddress_CityIsNull()
 ```
 
-sẽ bao gồm cả người không có object `address`. Ngữ nghĩa phụ thuộc query creator và cách biểu thức được đánh giá. Hãy tạo test cho ít nhất ba trường hợp:
+will include people who have no `address` object. The semantics depend on the query creator and how expressions are evaluated. Write tests covering at least three cases:
 
-1. `address` là null.
-2. `address` khác null nhưng `address.city` là null.
-3. `address` và `address.city` đều có giá trị.
+1. `address` is null.
+2. `address` is non-null, but `address.city` is null.
+3. Both `address` and `address.city` have values.
 
-Nếu nghiệp vụ cần tìm cả hai trường hợp đầu, cân nhắc chuẩn hóa mô hình để luôn có object Address, lưu trạng thái riêng, hoặc viết truy vấn/logic service có xử lý null tường minh. Đừng dùng safe navigation trong một derived method name; cú pháp method name không phải biểu thức SpEL tùy ý.
+If business logic needs to match both of the first two cases, consider normalizing the model so an `Address` object is always present, storing a separate status, or writing a query/service logic with explicit null handling. Do not attempt safe navigation inside a derived method name; method name syntax is not an arbitrary SpEL expression.
 
-## 5. Property path nhiều cấp và kiểu dữ liệu
+## 5. Multi-Level Property Paths and Data Types
 
-Property lồng nhau có thể đi qua nhiều cấp, ví dụ `order.customer.address.city`. Tuy nhiên, mỗi cấp làm tăng phụ thuộc vào cấu trúc object và khả năng truy cập của query engine.
+Nested properties can span multiple levels, such as `order.customer.address.city`. However, each level increases coupling to the object structure and the query engine's traversal capabilities.
 
-Trước khi dùng path sâu, hãy xem xét:
+Before using deep paths, consider:
 
-- Property trung gian có thể null không?
-- Getter có trả về object mà query engine mong đợi không?
-- Kiểu cuối cùng có hỗ trợ phép so sánh đang dùng không?
-- Entity có thể thay đổi cấu trúc trong tương lai không?
-- Adapter có cần duyệt toàn bộ entry để đánh giá path không?
+- Can intermediate properties be null?
+- Do getters return the object expected by the query engine?
+- Does the leaf type support the comparison operator being used?
+- Might the entity change structure in the future?
+- Will the adapter have to scan all entries to evaluate the path?
 
-Với property kiểu enum, ngày giờ, số hoặc kiểu miền tùy chỉnh, cần xác minh quy tắc chuyển đổi và so sánh. Không nên giả định mọi kiểu đều có thể so sánh bằng cùng toán tử hoặc cùng định dạng literal.
+For enums, date/time types, numbers, or custom domain types, verify conversion and comparison rules. Do not assume all types can be compared with the same operators or literal formats.
 
-## 6. Điều kiện không được hỗ trợ
+## 6. Unsupported Conditions
 
-Tên method derived query được phân tích theo tập keyword và khả năng của query creator. Một số điều kiện có thể được parser nhận diện nhưng không được query engine hoặc adapter hiện tại thực thi. Ví dụ, backend có thể không hỗ trợ join giữa keyspace, subquery, aggregation, full-text search hoặc một toán tử đặc thù của hệ quản trị dữ liệu khác.
+Derived query method names are parsed according to the keyword set and the query creator's capabilities. Some conditions can be recognized by the parser yet cannot be executed by the current query engine or adapter. For example, the backend may not support joins across keyspaces, subqueries, aggregations, full-text search, or operators specific to another database system.
 
-Các giới hạn thường gặp cần kiểm tra:
+Common limitations to check:
 
-- **Join giữa các entity/keyspace:** abstraction KeyValue không tự cung cấp join quan hệ như SQL.
-- **Aggregation và group-by:** đếm theo nhóm, tổng hợp nhiều trường hoặc pipeline phức tạp phụ thuộc backend/query engine.
-- **Toán tử đặc thù:** regex, full-text, geo query hoặc toán tử riêng của một database không tự động có mặt trong mọi adapter.
-- **Truy vấn collection phức tạp:** kiểm tra phần tử lồng nhau, nested collection hoặc kết hợp nhiều tầng có thể không được hỗ trợ.
-- **Projection và fetch strategy:** khả năng chỉ lấy một phần field hoặc kiểm soát cách tải dữ liệu phụ thuộc module và backend.
-- **Paging và sorting:** chữ ký API có thể tồn tại nhưng cách thực thi và chi phí phụ thuộc adapter; cần kiểm tra hỗ trợ thực tế.
+- **Joins across entities/keyspaces:** the KeyValue abstraction does not inherently provide relational joins like SQL.
+- **Aggregation and group-by:** grouped counts, multi-field aggregations, or complex pipelines depend on the backend/query engine.
+- **Backend-specific operators:** regex, full-text, geo queries, or database-specific operators are not automatically present in every adapter.
+- **Complex collection queries:** checking nested elements, nested collections, or multi-level combinations may not be supported.
+- **Projections and fetch strategies:** fetching only a subset of fields or controlling data loading depends on the module and backend.
+- **Paging and sorting:** API signatures may exist, while actual execution and cost depend on the adapter; verify real support.
 
-Danh sách trên là các nhóm tính năng cần xác minh, không phải tuyên bố rằng mọi query engine đều thiếu chúng. Một adapter chuyên biệt có thể hỗ trợ một số tính năng bằng native query. Ngược lại, một derived query hợp lệ về cú pháp vẫn có thể thất bại khi implementation không hỗ trợ toán tử tương ứng.
+The list above is a checklist of features to verify, not a claim that every query engine lacks them. A specialized adapter may support some of these features via native queries. Conversely, a syntactically valid derived query can still fail when the implementation does not support the corresponding operator.
 
-### 6.1. Nhận biết lỗi không hỗ trợ
+### 6.1. Recognizing Unsupported Errors
 
-Lỗi có thể xuất hiện khi Spring tạo repository query, lúc khởi động application context hoặc chỉ khi phương thức được gọi, tùy cách query được phân tích và trì hoãn thực thi. Đọc exception để xác định phần nào thất bại:
+Errors may appear when Spring creates repository queries, when the application context starts, or only when the method is called, depending on how queries are parsed and lazily executed. Read the exception to identify which stage failed:
 
-- Parser không nhận ra tên method hoặc property path.
-- Query creator không thể tạo điều kiện cho keyword.
-- Query engine không thể đánh giá biểu thức.
-- Adapter/backend không hỗ trợ thao tác hoặc kiểu dữ liệu.
+- The parser did not recognize the method name or property path.
+- The query creator could not build a condition for the keyword.
+- The query engine could not evaluate the expression.
+- The adapter/backend does not support the operation or data type.
 
-Không nên xử lý mọi lỗi query bằng cách bắt `Exception` rồi trả về danh sách rỗng. Cách đó che giấu lỗi cấu hình và có thể làm ứng dụng báo “không có kết quả” trong khi truy vấn thực tế chưa chạy được.
+Do not handle all query errors by catching `Exception` and returning an empty list. Doing so hides configuration bugs and can make the application report "no results" when the query never actually ran.
 
-## 7. Chọn giải pháp khi điều kiện không được hỗ trợ
+## 7. Choosing a Solution When a Condition Is Unsupported
 
-Khi derived query không đáp ứng yêu cầu, cân nhắc theo thứ tự:
+When a derived query does not meet your requirements, consider options in this order:
 
-1. **Đơn giản hóa điều kiện:** tách một query phức tạp thành các bước rõ ràng nếu tập dữ liệu nhỏ và việc tải dữ liệu là chấp nhận được.
-2. **Dùng query method khác:** diễn đạt bằng keyword và property path mà query creator hỗ trợ.
-3. **Dùng `KeyValueTemplate`/query engine:** tạo query trực tiếp nếu query engine hiện tại hỗ trợ biểu thức đó.
-4. **Dùng adapter hoặc native query chuyên biệt:** tận dụng khả năng của backend khi có yêu cầu join, index, aggregation hoặc toán tử riêng.
-5. **Điều chỉnh mô hình dữ liệu:** lưu một thuộc tính dẫn xuất hoặc một read model phù hợp với mẫu truy vấn thường dùng.
+1. **Simplify the condition:** split a complex query into clear steps if the dataset is small and loading the data is acceptable.
+2. **Use a different query method:** express the condition using keywords and property paths supported by the query creator.
+3. **Use `KeyValueTemplate`/query engine:** build the query directly if the current query engine supports that expression.
+4. **Use a specialized adapter or native query:** leverage backend capabilities when joins, indexes, aggregations, or specialized operators are required.
+5. **Adjust the data model:** store a derived attribute or a read model tailored to frequent query patterns.
 
-Nếu phải lọc ở tầng ứng dụng, hãy giới hạn số lượng dữ liệu đọc, kiểm tra chi phí bộ nhớ và độ trễ. Không nên tải toàn bộ keyspace vào heap chỉ để thực hiện một điều kiện mà backend có thể xử lý hiệu quả hơn.
+If filtering must happen in the application layer, limit the amount of data read and monitor memory cost and latency. Do not load the entire keyspace onto the heap just to evaluate a condition that a backend could handle more efficiently.
 
-## 8. Thiết kế method name dễ hiểu
+## 8. Designing Understandable Method Names
 
-Tên method cần thể hiện đúng ý định và tránh nhập nhằng property path. Ví dụ:
+Method names should clearly reflect intent and avoid property path ambiguity. Example:
 
 ```java
 public interface PersonRepository extends CrudRepository<Person, String> {
@@ -243,29 +243,29 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-Nếu tên method quá dài, đó có thể là dấu hiệu truy vấn đang gắn chặt với một object graph sâu. Khi đó, hãy cân nhắc một phương thức custom có tên nghiệp vụ rõ ràng hoặc một read model đơn giản hơn.
+If a method name becomes too long, it may be a sign that the query is tightly coupled to a deep object graph. In that case, consider a custom method with a clear business name or a simpler read model.
 
-## 9. Kiểm thử null và nested property
+## 9. Testing Nulls and Nested Properties
 
-Với Map adapter, hãy tạo dữ liệu có đủ trạng thái để xác nhận semantics:
+With the Map adapter, create data covering all states to verify semantics:
 
 | Person | nickname | address | city |
 |---|---|---|---|
-| P1 | `null` | object Address | `Hanoi` |
-| P2 | `""` | object Address | `HCMC` |
-| P3 | `"Ally"` | object Address | `null` |
-| P4 | `"Bee"` | `null` | không áp dụng |
+| P1 | `null` | Address object | `Hanoi` |
+| P2 | `""` | Address object | `HCMC` |
+| P3 | `"Ally"` | Address object | `null` |
+| P4 | `"Bee"` | `null` | not applicable |
 
-Sau đó kiểm thử:
+Then test:
 
-1. `findByNicknameIsNull()` có chọn đúng P1 không?
-2. `findByNicknameIsNotNull()` có trả P2, P3 và P4 theo semantics mong đợi không?
-3. `findByAddress_City("Hanoi")` có chọn P1 không?
-4. `findByAddress_CityIsNull()` xử lý P3 và P4 thế nào?
-5. Nếu truy vấn nested property thất bại với P4, exception xuất hiện ở giai đoạn nào?
-6. Query có phân biệt chuỗi rỗng với null không?
+1. Does `findByNicknameIsNull()` select only P1?
+2. Does `findByNicknameIsNotNull()` return P2, P3, and P4 according to expected semantics?
+3. Does `findByAddress_City("Hanoi")` select P1?
+4. How does `findByAddress_CityIsNull()` handle P3 and P4?
+5. If querying the nested property fails on P4, at which stage does the exception occur?
+6. Does the query distinguish an empty string from null?
 
-Ví dụ JUnit cho trường hợp null đơn giản:
+Simple JUnit example for the null case:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -290,38 +290,38 @@ class PersonRepositoryTest {
 }
 ```
 
-Đây là khung test: cần inject repository từ context đã cấu hình adapter Map và tạo store cô lập cho mỗi test. Bổ sung test riêng cho nested object null thay vì suy luận từ test nickname.
+This is a test skeleton: inject the repository from a context configured with the Map adapter and create an isolated store per test. Add dedicated tests for null nested objects rather than inferring behavior from the nickname test.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Misconception | Reality | How to Handle |
 |---|---|---|
-| `IsNull` giống tìm chuỗi rỗng | Null và empty string là hai giá trị khác nhau | Kiểm thử và chuẩn hóa theo quy tắc miền. |
-| Property lồng nhau null luôn được xem là null | Truy cập object trung gian null có thể lỗi khi đánh giá | Test riêng object trung gian null và property cuối null. |
-| Tên method hợp lệ nghĩa là adapter hỗ trợ | Parser, query creator và backend có các giới hạn riêng | Xác minh lúc khởi động và lúc thực thi. |
-| Mọi database operator đều có trong KeyValue | Adapter/query engine có thể chỉ hỗ trợ một tập điều kiện | Dùng API native hoặc thay đổi read model nếu cần. |
-| Bắt mọi exception rồi trả danh sách rỗng là xử lý đúng | Lỗi truy vấn bị biến thành kết quả nghiệp vụ sai | Phân biệt lỗi parse, evaluation và backend. |
-| Nested query luôn hiệu quả | Adapter có thể duyệt nhiều entry và đánh giá property path | Đo hiệu năng và cân nhắc index/denormalization. |
+| `IsNull` is the same as searching for an empty string | Null and empty string are two distinct values | Test and normalize according to domain rules. |
+| A null nested property is always treated as null | Accessing a null intermediate object can fail during evaluation | Test null intermediate objects and null leaf properties separately. |
+| A valid method name means the adapter supports it | Parser, query creator, and backend each have their own limits | Verify at startup and at execution time. |
+| All database operators exist in KeyValue | The adapter/query engine may only support a subset of conditions | Use native APIs or adjust the read model if needed. |
+| Catching all exceptions and returning an empty list is proper handling | Query errors get turned into wrong business results | Distinguish parser, evaluation, and backend errors. |
+| Nested queries are always efficient | The adapter may scan many entries and evaluate property paths | Measure performance and consider indexes/denormalization. |
 
-## 11. Bài tập và checklist
+## 11. Exercises and Checklist
 
-**Bài 1 — Null:** tạo hai method `findByNicknameIsNull` và `findByNicknameIsNotNull`; lưu entity có nickname null, empty và có giá trị rồi so sánh kết quả.
+**Exercise 1 — Null:** create two methods `findByNicknameIsNull` and `findByNicknameIsNotNull`; save entities with null, empty, and non-empty nicknames, then compare the results.
 
-**Bài 2 — Nested property:** khai báo `findByAddress_City` và truy vấn theo city. Thử với `address` null và `address.city` null.
+**Exercise 2 — Nested property:** declare `findByAddress_City` and query by city. Test with a null `address` and a null `address.city`.
 
-**Bài 3 — Property path nhập nhằng:** thêm property `addressCity` vào Person đồng thời giữ `address.city`. So sánh `findByAddressCity` với `findByAddress_City` và giải thích ranh giới property được parser chọn.
+**Exercise 3 — Ambiguous property path:** add an `addressCity` property to `Person` while keeping `address.city`. Compare `findByAddressCity` with `findByAddress_City` and explain the property boundary chosen by the parser.
 
-**Bài 4 — Điều kiện không hỗ trợ:** thử một loại điều kiện phức tạp hoặc native-specific mà adapter hiện tại không hỗ trợ. Ghi nhận lỗi xảy ra khi khởi động hay lúc gọi query và đề xuất cách thay thế.
+**Exercise 4 — Unsupported condition:** try a complex or native-specific condition that the current adapter does not support. Record whether the error occurs at startup or query invocation, and propose an alternative.
 
-**Bài 5 — Tối ưu mô hình:** với truy vấn thường xuyên theo `address.city`, đề xuất read model hoặc thuộc tính dẫn xuất giúp giảm traversal sâu; xác định cách giữ dữ liệu dẫn xuất nhất quán khi địa chỉ thay đổi.
+**Exercise 5 — Model optimization:** for frequent queries by `address.city`, propose a read model or derived attribute that reduces deep traversal; determine how to keep the derived data consistent when the address changes.
 
-- [ ] Tôi dùng được `IsNull` và `IsNotNull` để biểu đạt điều kiện rõ ràng.
-- [ ] Tôi phân biệt null, chuỗi rỗng và field không tồn tại.
-- [ ] Tôi tạo được property path lồng nhau bằng camel case hoặc `_`.
-- [ ] Tôi kiểm thử trường hợp object trung gian null.
-- [ ] Tôi biết query creator và adapter có thể không hỗ trợ mọi keyword.
-- [ ] Tôi phân biệt lỗi parser, query evaluation và backend.
-- [ ] Tôi biết khi nào cần native query hoặc thay đổi read model.
-- [ ] Tôi không che giấu lỗi truy vấn bằng cách trả danh sách rỗng.
+- [ ] I can use `IsNull` and `IsNotNull` to express conditions clearly.
+- [ ] I distinguish null, empty string, and missing fields.
+- [ ] I can write nested property paths using camel case or `_`.
+- [ ] I test cases where intermediate objects are null.
+- [ ] I know that the query creator and adapter may not support all keywords.
+- [ ] I distinguish parser, query evaluation, and backend errors.
+- [ ] I know when native queries or read model changes are needed.
+- [ ] I do not mask query errors by returning an empty list.
 
-Khi thiết kế repository query, hãy biểu đạt null một cách tường minh, dùng property path có ranh giới rõ và kiểm thử object trung gian null. Đồng thời, coi khả năng hỗ trợ điều kiện là đặc tính của query creator và adapter đang dùng, không phải điều được bảo đảm chỉ bởi tên method. Cách tiếp cận này giúp truy vấn dễ hiểu, phát hiện sớm giới hạn backend và tránh biến lỗi kỹ thuật thành kết quả nghiệp vụ sai.
+When designing repository queries, express nulls explicitly, use clearly delimited property paths, and test null intermediate objects. At the same time, treat condition support as a property of the query creator and adapter in use, not something guaranteed solely by a method name. This approach keeps queries understandable, uncovers backend limitations early, and prevents technical errors from turning into incorrect business outcomes.

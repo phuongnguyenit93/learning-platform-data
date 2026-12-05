@@ -1,41 +1,41 @@
-# Phân biệt kết quả cũ do chỉ mục với dữ liệu cũ trong bộ nhớ đệm
+# Distinguishing Stale Index Results from Stale Data in Caches
 
-## 1. Vấn đề: cùng một bản ghi nhưng người dùng nhìn thấy phiên bản khác nhau
+## 1. The Problem: One Record, Yet Users See Different Versions
 
-Trong ứng dụng **Spring Data Couchbase**, người dùng vừa cập nhật trạng thái đơn hàng từ `CREATED` sang `PAID`. API chi tiết đơn trả `PAID`, còn màn hình lịch sử vẫn hiển thị `CREATED`. Nhóm phát triển bật `REQUEST_PLUS` cho truy vấn SQL++ nhưng màn hình vẫn chưa đổi. Có phải Couchbase Index Service đang cập nhật chậm?
+In a **Spring Data Couchbase** application, a user just updated an order status from `CREATED` to `PAID`. The order detail API returns `PAID`, while the history screen still shows `CREATED`. The development team turns on `REQUEST_PLUS` for the SQL++ query, yet the screen still does not change. Is the Couchbase Index Service updating slowly?
 
-**Không thể kết luận như vậy.** Dữ liệu cũ có ít nhất hai nguyên nhân rất khác nhau:
+**You cannot conclude that.** Stale data has at least two very different causes:
 
-1. **Chỉ mục chưa bắt kịp (index lag):** Query Service đang sử dụng secondary index chưa phản ánh mutation mới. SQL++ query có thể trả thiếu row, còn match điều kiện cũ hoặc có kế hoạch fetch/covering bị ảnh hưởng.
-2. **Bộ nhớ đệm chưa được làm mới (stale cache):** Application, Redis, Caffeine, HTTP gateway/CDN hoặc browser đang trả lại **kết quả của một lần đọc trước**, thậm chí không gửi truy vấn mới tới Couchbase.
+1. **Index has not caught up (index lag):** the Query Service is using a secondary index that does not yet reflect the new mutation. The SQL++ query may miss rows, still match old predicates, or have its fetch/covering plan affected.
+2. **Cache has not been refreshed (stale cache):** the application, Redis, Caffeine, HTTP gateway/CDN, or browser is returning **the result of a previous read**, possibly without sending a new query to Couchbase at all.
 
-Hai nguyên nhân cần hai phương án khắc phục khác nhau. Đặt `REQUEST_PLUS` có thể giúp một truy vấn SQL++ thực sự được gửi tới Couchbase đợi index đủ mới; **nó không tự xóa kết quả đã được cache và không buộc cache gọi lại database**.
+The two causes require two different fixes. Setting `REQUEST_PLUS` helps an SQL++ query actually sent to Couchbase wait for a sufficiently fresh index; **it does not clear cached results and does not force a cache to call the database again**.
 
-Bài học thuộc chương **Tính nhất quán** của module **SPRING_DATA_COUCHBASE**, nơi chúng ta xây tầng truy cập Couchbase qua document mapping, Repository, `CouchbaseTemplate`, SQL++ và Java SDK; đồng thời cân nhắc bucket/scope/collection, chỉ mục, TTL, CAS, transaction, reactive API, hiệu năng và khả năng vận hành.
+This lesson belongs to the **Consistency** chapter of the **SPRING_DATA_COUCHBASE** module, where we build Couchbase access layers using document mapping, Repository, `CouchbaseTemplate`, SQL++, and the Java SDK; while weighing bucket/scope/collection, indexes, TTL, CAS, transactions, reactive APIs, performance, and operability.
 
-**Sau bài này, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-- Nhận diện chính xác nguồn dữ liệu cũ: document nguồn, GSI, Search index, cache hoặc lớp trình bày.
-- Vẽ đường đi read/write và chỉ ra nơi có thể phát sinh độ trễ.
-- Chẩn đoán theo thứ tự: KV source → SQL++ thực thi trực tiếp → service có/không cache → HTTP/UI.
-- Giải thích vì sao `NOT_BOUNDED`, `REQUEST_PLUS` và `MutationState` không thay thế cache invalidation.
-- Viết Spring Data Repository, SQL++ và Spring Cache minh họa chiến lược cache-aside, eviction và TTL.
-- Tránh lỗi cache key thiếu tenant, invalidation không đầy đủ, race condition khi refill và lỗi self-invocation trong Spring.
-- Thiết kế kiểm thử tích hợp có thể tái hiện cache stale một cách **deterministic**, nhưng không ép index luôn có lag.
-- Đặt SLO độ mới riêng cho nguồn dữ liệu, chỉ mục và bộ nhớ đệm.
+- Pinpoint the exact source of stale data: source document, GSI, Search index, cache, or presentation layer.
+- Trace read/write paths and identify where lag can arise.
+- Diagnose in order: KV source → direct SQL++ execution → service with/without cache → HTTP/UI.
+- Explain why `NOT_BOUNDED`, `REQUEST_PLUS`, and `MutationState` do not replace cache invalidation.
+- Write Spring Data Repository, SQL++, and Spring Cache examples illustrating cache-aside, eviction, and TTL strategies.
+- Avoid bugs such as missing tenant in cache keys, incomplete invalidation, refill race conditions, and Spring self-invocation pitfalls.
+- Design integration tests that reproduce stale caches **deterministically**, without forcing indexes to always lag.
+- Set separate freshness SLOs for the data source, indexes, and caches.
 
-## 2. Bức tranh tổng thể: hai nơi “cũ” nằm ở hai tầng khác nhau
+## 2. The Big Picture: Two Places Where "Stale" Lives in Different Layers
 
 ~~~mermaid
 flowchart TD
     U["Client / Browser"] --> H["HTTP cache / CDN / reverse proxy"]
     H --> A["Spring Controller"]
     A --> C{"Application cache hit?"}
-    C -->|Hit| R["Trả giá trị cache đã lưu"]
+    C -->|Hit| R["Return cached value"]
     C -->|Miss| S["Service / Repository / Template"]
-    S --> KV["KV get theo document ID"]
-    S --> Q["SQL++ query theo field"]
-    KV --> D[("Data Service: document nguồn")]
+    S --> KV["KV get by document ID"]
+    S --> Q["SQL++ query by field"]
+    KV --> D[("Data Service: source document")]
     D --> I[("Index Service: secondary index")]
     I --> Q
     Q --> S
@@ -44,18 +44,18 @@ flowchart TD
     A --> U
 ~~~
 
-Sơ đồ khái quát; tùy ứng dụng, cache có thể ở service, Redis dùng chung, gateway, trình duyệt hoặc nhiều tầng cùng lúc. Không phải ứng dụng nào cũng bật sẵn những cache này.
+This diagram is general; depending on the application, caches can sit in the service, shared Redis, gateway, browser, or multiple layers simultaneously. Not every application enables all of these caches.
 
-**Sự khác biệt quan trọng:**
+**The crucial difference:**
 
-- **Index lag:** SQL++ query **đã chạy trên Couchbase**, nhưng index phục vụ truy vấn chưa phản ánh mutation ở mốc cần thiết.
-- **Cache stale:** Có thể **chưa hề chạy query mới**; một giá trị đã lưu từ trước được trả lại theo cache key và chính sách hết hạn/invalidation.
+- **Index lag:** the SQL++ query **actually ran on Couchbase**, yet the index serving the query had not reflected the mutation at the required bound.
+- **Stale cache:** **no new query may have run at all**; a previously saved value was returned based on cache key and expiration/invalidation policy.
 
-Có trường hợp **cả hai cùng tồn tại**: một SQL++ query NOT_BOUNDED trả kết quả chưa mới, rồi application cache lại giữ kết quả đó thêm vài phút. Khi ấy khắc phục index freshness một mình không đủ.
+Sometimes **both occur together**: a `NOT_BOUNDED` SQL++ query returns unrefreshed results, and then the application cache retains those results for several minutes. In that case, fixing index freshness alone is not enough.
 
-## 3. Ví dụ xuyên suốt: khách hàng và đơn hàng
+## 3. Running Example: Customer and Order
 
-Giả sử collection nghiệp vụ là:
+Suppose the business collection is:
 
 ~~~text
 Bucket       : shop
@@ -64,7 +64,7 @@ Collection   : orders
 Document ID  : order::o-1001
 ~~~
 
-Body trước khi thanh toán:
+Body before payment:
 
 ~~~json
 {
@@ -75,7 +75,7 @@ Body trước khi thanh toán:
 }
 ~~~
 
-Sau khi thanh toán thành công, dữ liệu nguồn trở thành:
+After payment succeeds, the source data becomes:
 
 ~~~json
 {
@@ -86,221 +86,221 @@ Sau khi thanh toán thành công, dữ liệu nguồn trở thành:
 }
 ~~~
 
-Ứng dụng cung cấp:
+The application provides:
 
-1. `GET /orders/o-1001`: đọc một Order theo ID, có thể dùng KV và có thể được `@Cacheable`.
-2. `GET /customers/c-1001/orders?status=PAID`: query SQL++ theo các field và index.
-3. Trang lịch sử: dùng HTTP cache hoặc frontend state riêng tùy triển khai.
-4. Một endpoint thanh toán: cập nhật Order qua Repository/SDK với kiểm soát concurrency.
+1. `GET /orders/o-1001`: reads one Order by ID; may use KV and may be `@Cacheable`.
+2. `GET /customers/c-1001/orders?status=PAID`: SQL++ query by fields and index.
+3. History page: uses HTTP cache or separate frontend state depending on implementation.
+4. A payment endpoint: updates the Order via Repository/SDK with concurrency control.
 
-Cùng một thay đổi `CREATED → PAID` có thể tạo các triệu chứng:
+The same `CREATED → PAID` transition can produce these symptoms:
 
-| Triệu chứng | Nguyên nhân cần nghi ngờ |
+| Symptom | Cause to suspect |
 | --- | --- |
-| KV đọc Order đã là PAID, SQL++ lọc status=PAID chưa có Order | Index/query plan/filter/consistency |
-| KV đọc Order đã PAID, chạy SQL++ trực tiếp thấy PAID, service vẫn trả CREATED | Cache ở service/Redis, mapping hoặc đường code khác |
-| Service trả PAID nhưng HTTP response trình duyệt vẫn CREATED | Gateway/CDN/browser cache hoặc UI state |
-| Cache service miss nhưng lần SQL++ đầu trả CREATED rồi bị cache lại | Index lag **kết hợp** cache stale |
-| Hai instance Spring trả khác nhau cho cùng URL | Cache local riêng từng instance hoặc cấu hình deployment khác |
-| SQL++ REQUEST_PLUS thành công nhưng UI vẫn cũ | Cache/frontend nằm **sau** SQL++ hoặc không gửi query mới |
+| KV reads Order as PAID, SQL++ filtering `status=PAID` misses Order | Index/query plan/filter/consistency |
+| KV reads Order as PAID, direct SQL++ sees PAID, service still returns CREATED | Cache in service/Redis, mapping, or different code path |
+| Service returns PAID yet browser HTTP response stays CREATED | Gateway/CDN/browser cache or UI state |
+| Service cache misses, initial SQL++ returns CREATED and gets cached | Index lag **combined with** stale cache |
+| Two Spring instances return different values for the same URL | Per-instance local cache or mismatched deployment configs |
+| SQL++ `REQUEST_PLUS` succeeds yet UI remains stale | Cache/frontend sits **after** SQL++ or no new query was sent |
 
-Hãy luôn xác nhận đường dữ liệu thực tế thay vì mặc định “do Couchbase”.
+Always verify the actual data path rather than defaulting to "it's Couchbase".
 
-## 4. Khái niệm nền: “độ mới” không phải một thuộc tính duy nhất
+## 4. Foundational Concept: "Freshness" Is Not a Single Property
 
-Có ít nhất năm lớp cần tách:
+At least five layers must be separated:
 
-| Lớp | Định nghĩa độ mới | Ví dụ công cụ |
+| Layer | Definition of freshness | Example tools |
 | --- | --- | --- |
-| **Document nguồn** | Mutation đã được xác nhận và đọc theo đúng active KV path | SDK `Collection.get`; `findById` |
-| **Secondary index GSI** | Index đã xử lý mutation tới mốc nào trước khi scan | SQL++, `QueryScanConsistency` |
-| **Application cache** | Giá trị trong cache có được thay thế/loại bỏ sau mutation hay chưa | Spring Cache, Caffeine, Redis |
-| **HTTP/CDN cache** | HTTP response có được cache và còn hiệu lực theo header/policy không | `Cache-Control`, `ETag`, gateway |
-| **Frontend state** | UI đang hiển thị response mới hay snapshot đã lưu trong client | Query cache của SPA, state store |
+| **Source document** | Mutation acknowledged and read via exact active KV path | SDK `Collection.get`; `findById` |
+| **GSI secondary index** | Up to what watermark the index processed mutations before scanning | SQL++, `QueryScanConsistency` |
+| **Application cache** | Whether the cached value was replaced/removed after mutation | Spring Cache, Caffeine, Redis |
+| **HTTP/CDN cache** | Whether HTTP responses are cached and valid per headers/policies | `Cache-Control`, `ETag`, gateway |
+| **Frontend state** | Whether UI renders a fresh response or a client-stored snapshot | SPA query cache, state store |
 
-Ngoài ra còn **replica reads**, **Search/FTS index**, đồng bộ cross-cluster và background read models. Chúng có semantics riêng; đừng gộp vào “SQL++ index lag” chỉ vì triệu chứng đều là dữ liệu chưa cập nhật.
+There are also **replica reads**, **Search/FTS indexes**, cross-cluster sync, and background read models. Each has its own semantics; do not lump them into "SQL++ index lag" simply because symptoms all look like unrefreshed data.
 
-### 4.1. Spring Data Couchbase không có persistence context kiểu JPA
+### 4.1. Spring Data Couchbase has no JPA-style persistence context
 
-Một entity Java đã đọc không tự được Spring Data Couchbase quản lý dirty checking như trong JPA. Thay đổi object Java **không tự flush xuống database**. Nhưng một object đã được **ứng dụng giữ lại trong memory/cache** vẫn có thể cũ. Đây là hai vấn đề riêng:
+A read Java entity is not automatically managed with dirty checking by Spring Data Couchbase as in JPA. Mutating a Java object **does not auto-flush to the database**. However, an object **retained by the application in memory/cache** can still become stale. These are two separate issues:
 
-- **Không gọi `save`:** database có thể chưa bao giờ nhận mutation.
-- **Đã gọi `save` thành công nhưng cache chưa invalidation:** database đã đổi, application vẫn trả bản cũ.
+- **`save` was never called:** the database may never have received the mutation.
+- **`save` succeeded yet cache was not invalidated:** the database changed while the application keeps returning the old copy.
 
-Đừng dùng tư duy `EntityManager.refresh` của JPA để giải quyết vấn đề thiếu invalidation trong Spring Cache.
+Do not apply JPA's `EntityManager.refresh` mental model to solve missing invalidation in Spring Cache.
 
-## 5. Timeline A: dữ liệu cũ do secondary index
+## 5. Timeline A: Stale Data Caused by Secondary Index
 
 ~~~text
-T0  KV replace Order.status = PAID thành công
+T0  KV replace Order.status = PAID succeeds
 T1  Active KV get(order::o-1001) -> PAID
-T2  GSI theo status chưa áp dụng mutation
+T2  GSI on status has not applied mutation yet
 T3  SQL++ NOT_BOUNDED WHERE status = "PAID"
-    -> có thể chưa trả Order mới đổi trạng thái
-T4  Index Service bắt kịp mutation
-T5  SQL++ theo status -> có thể trả Order
+    -> may not return the newly transitioned Order yet
+T4  Index Service catches up with mutation
+T5  SQL++ by status -> can return the Order
 ~~~
 
-Cách quan sát trực tiếp:
+Direct observation steps:
 
-- Đọc KV theo metadata ID để xác minh body nguồn.
-- Chạy **SQL++ thực sự tới Couchbase**, không đi qua cached service.
-- Đối chiếu cùng query với `NOT_BOUNDED` và `REQUEST_PLUS` nếu API hỗ trợ.
-- Xem index trạng thái online, generated SQL++ và `EXPLAIN`.
+- Read KV by metadata ID to verify the source body.
+- Run **real SQL++ directly against Couchbase**, bypassing cached services.
+- Compare the same query with `NOT_BOUNDED` and `REQUEST_PLUS` if supported by the API.
+- Check index online state, generated SQL++, and `EXPLAIN`.
 
-`REQUEST_PLUS` yêu cầu index liên quan theo kịp các mutation tới mốc xác định khi query bắt đầu, nên có thể tránh việc đọc trước khi index đủ mới. Nó có thể phải chờ Index Service và tăng latency/timeout.
+`REQUEST_PLUS` instructs relevant indexes to catch up to mutations up to a bound determined when the query starts, avoiding scans before the index is fresh enough. It may wait on the Index Service and increase latency/timeouts.
 
-**Không có quy tắc SQL++ NOT_BOUNDED luôn stale.** Trên cluster ít tải, index có thể cập nhật kịp trước lần query đầu tiên.
+**There is no rule that `NOT_BOUNDED` SQL++ is always stale.** On a lightly loaded cluster, the index may update in time before the first query.
 
-## 6. Timeline B: dữ liệu cũ do cache
+## 6. Timeline B: Stale Data Caused by Cache
 
 ~~~text
 T0  GET /orders/o-1001
     -> cache miss -> KV get status=CREATED
-    -> cache lưu Order(CREATED)
+    -> cache stores Order(CREATED)
 
 T1  POST /orders/o-1001/pay
-    -> Couchbase ghi status=PAID thành công
-    -> cache entry cũ KHÔNG bị loại bỏ
+    -> Couchbase writes status=PAID successfully
+    -> stale cache entry is NOT removed
 
 T2  GET /orders/o-1001
     -> cache hit -> Order(CREATED)
-    -> KHÔNG có KV get mới
+    -> NO new KV get
 
-T3  TTL cache hết hạn hoặc entry bị evict
+T3  Cache TTL expires or entry is evicted
 T4  GET /orders/o-1001
     -> cache miss -> KV get status=PAID
 ~~~
 
-Ở đây không liên quan index. Ngay cả `REQUEST_PLUS` mạnh nhất trên một SQL++ query **cũng không tác động** vì request tại T2 được phục vụ ngay từ cache. Nếu data source của entry cache là KV read, thậm chí không có SQL++ trong luồng này.
+Here no index is involved. Even the strongest `REQUEST_PLUS` on a SQL++ query **has no effect** because the request at T2 is served directly from cache. If the cache entry's data source was a KV read, SQL++ isn't even in this flow.
 
-### 6.1. Một tình huống nguy hiểm: cache lại kết quả query index chưa mới
+### 6.1. A dangerous scenario: caching results of an unrefreshed index query
 
 ~~~text
-T0  Ghi Order mới thành công
-T1  Query NOT_BOUNDED (index chưa bắt kịp) -> lịch sử thiếu Order
-T2  Application cache lưu danh sách thiếu Order (TTL 5 phút)
-T3  Index bắt kịp mutation
-T4  Lịch sử vẫn thiếu Order vì cache hit
-T5  Sau TTL hoặc invalidation, query mới mới lấy kết quả khác
+T0  Write new Order succeeds
+T1  NOT_BOUNDED query (index has not caught up) -> history misses Order
+T2  Application cache stores list missing Order (5-minute TTL)
+T3  Index catches up with mutation
+T4  History still misses Order due to cache hit
+T5  After TTL or invalidation, new query fetches different result
 ~~~
 
-Nguyên nhân đầu tiên là index lag nhưng **thời gian tồn tại kết quả sai kéo dài do cache**. Đây là lý do cần chẩn đoán **cả index lẫn cache**, không chọn một trong hai như những khả năng loại trừ hoàn toàn nhau.
+The initial cause was index lag, yet **the duration of wrong results is prolonged by caching**. This is why you must diagnose **both indexes and caches**, rather than treating them as mutually exclusive possibilities.
 
-## 7. Bảng phân biệt nhanh khi điều tra sự cố
+## 7. Quick Distinction Table During Incident Investigation
 
-| Phép thử | Nếu lỗi do index lag | Nếu lỗi do application cache |
+| Check | If cause is index lag | If cause is application cache |
 | --- | --- | --- |
-| Active KV get theo ID | Có thể thấy mutation mới | Cũng có thể thấy mutation mới |
-| Query SQL++ trực tiếp bypass app cache | Có thể stale với NOT_BOUNDED | Thường đã mới nếu index kịp |
-| SQL++ trực tiếp với REQUEST_PLUS | Có cơ chế đợi index đủ mới | Không thay cache entry |
-| Gọi service khi cache hit | Có thể không chạm Index Service | Có thể trả giá trị cũ lặp lại |
-| Evict riêng cache key rồi gọi lại | Có thể vẫn stale nếu SQL++ chưa bắt kịp | Thường thấy mới nếu nguồn/query mới |
-| Đợi index bắt kịp nhưng không evict | Query trực tiếp trở nên mới | Service cache có thể vẫn cũ |
-| Hai application instance trả khác nhau | Không đủ chứng minh chỉ do index | Gợi ý local cache không đồng bộ, nhưng còn phải kiểm tra đường code |
-| Query Service log/metric không tăng khi gọi endpoint | Khó do một SQL++ query mới ở request đó | Dấu hiệu request đã được trả ở cache hoặc lớp trước |
+| Active KV get by ID | May see the new mutation | May also see the new mutation |
+| Direct SQL++ query bypassing app cache | Can be stale under NOT_BOUNDED | Usually already fresh if index caught up |
+| Direct SQL++ with REQUEST_PLUS | Has mechanism to wait for fresh index | Does not alter cache entries |
+| Calling service on cache hit | May not touch Index Service | Can repeatedly return stale value |
+| Evict specific cache key then call again | May remain stale if SQL++ has not caught up | Usually shows fresh if source/query is fresh |
+| Wait for index to catch up without evicting | Direct query becomes fresh | Service cache may stay stale |
+| Two application instances return differently | Not enough to blame only index | Suggests unsynchronized local cache, though code paths still need checking |
+| Query Service logs/metrics stay flat on endpoint calls | Unlikely caused by a fresh SQL++ query on that request | Sign that the request was served from cache or an upstream layer |
 
-**Một phép thử đơn lẻ không phải kết luận tuyệt đối.** Ví dụ evict cache rồi vẫn cũ có thể là index lag, cache ở tầng HTTP khác, sai collection hoặc query filter. Dùng nhiều bằng chứng ghép lại.
+**A single check is not absolute proof.** For instance, evicting cache and still seeing stale data could be index lag, another HTTP cache layer, wrong collection, or query filters. Combine multiple pieces of evidence.
 
-## 8. Phương pháp chẩn đoán có thứ tự
+## 8. Ordered Diagnostic Method
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng báo dữ liệu cũ"] --> B{"Write đã được ACK?"}
-    B -->|Không rõ / timeout| C["Kiểm tra trạng thái theo key và idempotency"]
-    B -->|Có| D["Đọc active KV theo ID"]
-    D --> E{"KV phản ánh giá trị mới?"}
-    E -->|Không| F["Kiểm tra write path, keyspace, replica, TTL, transaction"]
-    E -->|Có| G["Gọi SQL++ trực tiếp, bỏ qua cache ứng dụng"]
-    G --> H{"SQL++ trực tiếp đúng?"}
-    H -->|Không| I["Xem index plan, WHERE, REQUEST_PLUS, index lag"]
-    H -->|Có| J["Gọi service với và không với cache"]
-    J --> K{"Service còn cũ?"}
-    K -->|Có| L["Cache key/eviction/TTL/instance"]
-    K -->|Không| M["HTTP gateway/CDN/browser/frontend state"]
+    A["User reports stale data"] --> B{"Was write ACKed?"}
+    B -->|Unclear / timeout| C["Check status by key and idempotency"]
+    B -->|Yes| D["Read active KV by ID"]
+    D --> E{"Does KV reflect new value?"}
+    E -->|No| F["Check write path, keyspace, replica, TTL, transaction"]
+    E -->|Yes| G["Run SQL++ directly, bypassing app cache"]
+    G --> H{"Is direct SQL++ accurate?"}
+    H -->|No| I["Inspect index plan, WHERE, REQUEST_PLUS, index lag"]
+    H -->|Yes| J["Call service with and without cache"]
+    J --> K{"Is service still stale?"}
+    K -->|Yes| L["Cache key/eviction/TTL/instance"]
+    K -->|No| M["HTTP gateway/CDN/browser/frontend state"]
 ~~~
 
-### 8.1. Giai đoạn 1 — Xác minh write
+### 8.1. Stage 1 — Verify the write
 
-- Request trả thành công thật hay chỉ optimistic UI?
-- Document ID, bucket, scope, collection có đúng không?
-- Thao tác `save`/`replace` đã được gọi hay object Java chỉ thay đổi trong memory?
-- Có optimistic locking/CAS conflict hoặc transaction rollback không?
-- Nếu timeout, có nguy cơ ghi thành công nhưng client không nhận ACK không?
+- Did the request truly succeed or was it only optimistic UI?
+- Are document ID, bucket, scope, and collection exact?
+- Were `save`/`replace` called, or was the Java object only mutated in memory?
+- Was there an optimistic locking/CAS conflict or transaction rollback?
+- If timed out, is there a chance the write succeeded while the client missed the ACK?
 
-Không nên kết luận “index chưa cập nhật” nếu database thực sự **chưa được ghi**.
+Do not conclude "the index has not updated" if the database was never actually **written**.
 
-### 8.2. Giai đoạn 2 — Xác minh source qua KV
+### 8.2. Stage 2 — Verify source via KV
 
-Dùng `findById` hoặc Couchbase Java SDK `collection.get(id)` trên **đúng collection và active path**. Nếu source vẫn CREATED thì giải quyết đường ghi, không bắt đầu bằng xóa mọi cache.
+Use `findById` or Couchbase Java SDK `collection.get(id)` on the **right collection and active path**. If the source still reads CREATED, fix the write path instead of starting by wiping every cache.
 
-### 8.3. Giai đoạn 3 — Xác minh query index
+### 8.3. Stage 3 — Verify the query index
 
-Thực thi SQL++ trực tiếp với đúng parameter, cùng keyspace, kiểm tra `EXPLAIN` và mức scan consistency. Nếu REQUEST_PLUS thành công và query logic đúng mà kết quả đã mới, nguồn SQL++ không phải nguyên nhân của **response service đang cũ** ở thời điểm này.
+Execute SQL++ directly with exact parameters and keyspace, inspecting `EXPLAIN` and scan consistency. If `REQUEST_PLUS` succeeds with proper query logic and returns fresh results, SQL++ is not the cause of **the service currently returning stale responses** at that point.
 
-### 8.4. Giai đoạn 4 — Bypass từng tầng cache
+### 8.4. Stage 4 — Bypass each cache layer
 
-Tại môi trường test/diagnostics được kiểm soát:
+In a controlled test/diagnostic environment:
 
-- Gọi trực tiếp Repository/Template/SDK thay vì method `@Cacheable`.
-- So sánh cache hit/miss và thời gian source query.
-- Evict **đúng key** và gọi lại, kiểm tra cache khác có đang bọc tiếp không.
-- Thử qua từng instance để nhận biết local cache khác nhau.
-- Kiểm tra HTTP headers, status `304`, CDN caching và frontend query cache.
-- Không bật cơ chế “bypass cache” công khai cho người dùng bất kỳ nếu nó gây tải hoặc lộ dữ liệu.
+- Call Repository/Template/SDK directly instead of the `@Cacheable` method.
+- Compare cache hit/miss and source query timing.
+- Evict the **exact key** and retry, checking if another cache wraps further out.
+- Probe across individual instances to detect differing local caches.
+- Inspect HTTP headers, `304` status, CDN caching, and frontend query caches.
+- Never expose a public "bypass cache" switch to arbitrary users if it causes load spikes or data leaks.
 
-## 9. Tách sai khác của kết quả query và body document
+## 9. Separating Query Result Discrepancies from Document Body
 
-Trong SQL++, cách query dùng index ảnh hưởng dạng sai khác:
+In SQL++, how the query uses an index shapes discrepancy behavior:
 
-- **Index chưa có insert mới:** query theo field có thể thiếu ID mới.
-- **Index chưa áp dụng thay đổi field:** query có thể còn/không còn match điều kiện lọc.
-- **Index chưa áp dụng xóa:** index có thể còn dấu vết của document đã remove.
-- **Covering query:** một số field có thể được trả từ index mà không fetch body.
-- **Non-covering query:** Query Service có thể fetch body nguồn khi cần, khiến row/value quan sát khác so với việc chỉ đọc index.
+- **Index lacks new insert:** field query may miss the new ID.
+- **Index has not applied field update:** query may still/not yet match filter predicates.
+- **Index has not applied delete:** index may still hold traces of a removed document.
+- **Covering query:** some fields may be returned straight from the index without fetching the body.
+- **Non-covering query:** the Query Service may fetch the source body when needed, making observed rows/values differ from reading only the index.
 
-Vì vậy, **không khẳng định** “index lag đồng nghĩa SQL++ luôn trả toàn bộ JSON cũ”. Phải phân tích query plan, field predicate, projection và việc fetch.
+Therefore, **never claim** "index lag means SQL++ always returns the full old JSON". Analyze query plan, field predicates, projections, and fetches.
 
-### 9.1. Phân biệt query plan cache với result cache
+### 9.1. Distinguish query plan cache from result cache
 
-Việc Couchbase Query Service có thể dùng **prepared statement/plan caching** không có nghĩa nó mặc định trả lại **rows dữ liệu cũ** từ một result cache. Prepared plan tái sử dụng cách thực thi, không đồng nghĩa tái sử dụng tập kết quả cũ. Cũng không mặc định Java SDK/Repository tự cache mọi kết quả SQL++.
+The fact that Couchbase Query Service can use **prepared statement/plan caching** does not mean it defaults to returning **stale data rows** from a result cache. A prepared plan reuses execution strategy, not stale result sets. Nor do the Java SDK or Repository automatically cache all SQL++ results.
 
-Khi nói “cache stale”, phải chỉ ra **cache nào thực sự được cấu hình và đang phục vụ kết quả**, không suy từ việc truy vấn dùng prepared statement.
+When saying "stale cache", point to **the specific cache actually configured and serving results**, never inferring it from prepared statement usage.
 
-## 10. Mức SQL++ consistency chỉ điều khiển đường query thực sự chạy
+## 10. SQL++ Consistency Levels Only Govern Queries That Actually Run
 
-Couchbase SQL++ thường cung cấp:
+Couchbase SQL++ typically provides:
 
-| Chế độ | Mục tiêu | Giới hạn |
+| Mode | Goal | Limitation |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu index đợi mutation mới trước scan | Có thể dùng index chưa theo kịp |
-| `REQUEST_PLUS` | Đợi index liên quan bắt kịp mốc request trước scan | Có thể tăng latency; không sửa cache |
-| `AT_PLUS` / `consistentWith(state)` | Đợi index phản ánh các mutation token cụ thể | Cần token/state phù hợp; không sửa cache |
+| `NOT_BOUNDED` | Does not require index to wait for new mutations before scan | May use an index that has not caught up |
+| `REQUEST_PLUS` | Waits for relevant indexes to catch up to request bound before scan | Can raise latency; does not fix caches |
+| `AT_PLUS` / `consistentWith(state)` | Waits for index to reflect specific mutation tokens | Needs suitable tokens/state; does not fix caches |
 
-Điều không đổi với cả ba:
+What remains true across all three:
 
-- Query chưa được gọi vì cache hit thì **không có scan consistency nào được thực thi**.
-- Cache nằm **sau** query có thể lưu kết quả vừa đọc rồi tiếp tục trả lại sau khi index đã thay đổi.
-- Một row bị loại bởi `WHERE`/`LIMIT` không tự xuất hiện nhờ consistency cao.
-- Chế độ scan consistency không bảo vệ CAS, transaction hoặc uniqueness.
+- If a query never executes due to a cache hit, **no scan consistency is enforced**.
+- A cache sitting **after** the query can store freshly read results and continue serving them after the index changes.
+- A row excluded by `WHERE`/`LIMIT` will not appear simply from higher consistency.
+- Scan consistency modes do not protect CAS, transactions, or uniqueness.
 
-### 10.1. Tại sao REQUEST_PLUS có thể đúng nhưng người dùng vẫn thấy cũ?
+### 10.1. Why can REQUEST_PLUS be right yet users still see stale data?
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Cacheable(cacheNames = "order-history", key = "#customerId")
 public List<OrderDocument> history(String customerId) {
-    // Repository method được gắn REQUEST_PLUS.
+    // Repository method is annotated with REQUEST_PLUS.
     return orderRepository.findFreshByCustomerId(customerId);
 }
 ~~~
 
-Khi key `customerId` đã có entry, Spring Cache trả kết quả trước khi chạy method body, nên `findFreshByCustomerId` **không được gọi**. Đây là lý do một annotation về consistency ở Repository không thể thay chính sách cache.
+When `customerId` already has a cached entry, Spring Cache returns the result before running the method body, so `findFreshByCustomerId` **is never called**. That is why a consistency annotation on a Repository cannot replace cache policy.
 
-## 11. Spring Data Repository: tạo đường đọc không cache để kiểm chứng
+## 11. Spring Data Repository: Creating an Uncached Read Path for Verification
 
-Entity tối giản:
+Minimal entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -355,26 +355,26 @@ import com.couchbase.client.java.query.QueryScanConsistency;
 public interface OrderRepository
         extends CouchbaseRepository<OrderDocument, String> {
 
-    // Query theo field; mặc định thường không đòi index bắt kịp.
+    // Query by field; default usually does not force index catch-up.
     List<OrderDocument> findByCustomerId(String customerId);
 
-    // Query riêng có yêu cầu freshness cao.
+    // Separate query requiring high freshness.
     @ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)
     List<OrderDocument> findByCustomerIdAndStatus(
             String customerId, String status);
 }
 ~~~
 
-- `findById(id)` thường đi KV, không cần secondary index.
-- Hai derived query theo field thường chạy SQL++/index.
-- `@ScanConsistency` có tác dụng **khi method query thực sự được gọi**, không xử lý bộ nhớ đệm trước method.
-- `@Version` dùng CAS cho optimistic locking, không phải index freshness hoặc cơ chế invalidation cache.
+- `findById(id)` typically uses KV, needing no secondary index.
+- Both field-based derived queries typically run SQL++/index.
+- `@ScanConsistency` takes effect **when the query method actually executes**, not over caches sitting ahead of the method.
+- `@Version` uses CAS for optimistic locking, not index freshness or cache invalidation.
 
-Để production tránh query trả dữ liệu không giới hạn, nên thêm `Pageable`/`Slice`/`Page` hoặc một truy vấn có `LIMIT` phù hợp. Mã trên giúp làm rõ đường đi và annotation, chưa phải thiết kế pagination cuối cùng.
+To prevent production queries from returning unbounded data, add `Pageable`/`Slice`/`Page` or a query with an appropriate `LIMIT`. The code above clarifies paths and annotations rather than a final pagination design.
 
-## 12. SQL++ và index: chẩn đoán đúng query trước khi đổ lỗi cho cache
+## 12. SQL++ and Indexes: Diagnose the Query Properly Before Blaming Cache
 
-Truy vấn ví dụ:
+Example query:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -386,25 +386,25 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Index khởi đầu:
+Starter index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_status_date
 ON `shop`.`sales`.`orders`(customerId, status, createdAt DESC);
 ~~~
 
-Cần xác minh:
+Verify:
 
-1. Index tồn tại và online trên keyspace đúng.
-2. Generated SQL++ từ Spring Data có thể thêm type discriminator; query SDK thô có thể khác.
-3. `EXPLAIN` cho thấy index plan hợp lý; điều kiện lọc/sort/projection phục vụ use case.
-4. Parameter binding được sử dụng, không nối input tùy ý vào SQL++.
-5. Tenant/authorization filter không vô ý loại Order.
-6. `LIMIT 20` không loại document mong đợi vì 20 Order khác mới hơn.
+1. Index exists and is online on the right keyspace.
+2. SQL++ generated by Spring Data may add a type discriminator; raw SDK queries may differ.
+3. `EXPLAIN` shows a sensible index plan; filters/sorts/projections serve the use case.
+4. Parameter binding is used, never concatenating arbitrary input into SQL++.
+5. Tenant/authorization filters do not inadvertently exclude the Order.
+6. `LIMIT 20` does not exclude the expected document due to 20 newer Orders.
 
-Một query trực tiếp với `REQUEST_PLUS` thành công có kết quả đúng là **bằng chứng mạnh để chuyển hướng kiểm tra cache** khi service vẫn trả nội dung cũ. Nó không tự chứng minh mọi request HTTP đều đi đúng đường code.
+A direct `REQUEST_PLUS` query succeeding with the right result is **strong evidence to pivot investigation toward caches** when the service still returns stale content. It does not prove every HTTP request hits the same code path.
 
-## 13. Kiểm tra trực tiếp bằng Java SDK mà không đi qua Spring Cache
+## 13. Inspecting Directly via the Java SDK Without Going Through Spring Cache
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -448,13 +448,13 @@ public class DirectCouchbaseDiagnostics {
 }
 ~~~
 
-Ở đây **không có annotation Spring Cache**, nên hai method thực sự gọi Couchbase khi được thực thi. Truy vấn SQL++ sử dụng index phù hợp và chịu semantics REQUEST_PLUS; KV get không dùng secondary index. Để tránh rò rỉ thông tin, chỉ vận hành diagnostic này trong môi trường được cấp quyền và không log toàn bộ body hoặc credential.
+Here there are **no Spring Cache annotations**, so both methods actually call Couchbase when invoked. The SQL++ query uses an appropriate index and obeys `REQUEST_PLUS` semantics; the KV get uses no secondary index. To prevent information leaks, run diagnostics only in authorized environments and avoid logging full bodies or credentials.
 
-Lưu ý: SDK direct query **không tự dùng** converter và type discriminator của Spring Data. Nếu JSON/schema khác nhau, kết quả Repository và SDK có thể khác do mapping, không chỉ do consistency.
+Note: SDK direct queries **do not automatically apply** Spring Data converters and type discriminators. If JSON/schemas differ, Repository and SDK results can differ due to mapping, not just consistency.
 
-## 14. Cache ở ứng dụng Spring: cơ chế cache-aside
+## 14. Caching in Spring Applications: The Cache-Aside Mechanism
 
-Trong Spring Boot, một cách phổ biến là bật Spring Cache:
+In Spring Boot, a common pattern enables Spring Cache:
 
 ~~~java
 import org.springframework.cache.annotation.EnableCaching;
@@ -466,7 +466,7 @@ public class CacheConfiguration {
 }
 ~~~
 
-Một service đọc chi tiết:
+A detail-reading service:
 
 ~~~java
 import org.springframework.cache.annotation.Cacheable;
@@ -488,29 +488,29 @@ public class OrderDetailReadService {
 }
 ~~~
 
-Luồng:
+Flow:
 
-- Cache miss → chạy Repository KV get → cache kết quả theo key.
-- Cache hit → trả entry đã lưu → **không thực thi Repository**.
-- Nếu một thao tác ghi khác đổi Order mà không eviction/update cache, entry vẫn chứa trạng thái cũ.
+- Cache miss → run Repository KV get → cache result by key.
+- Cache hit → return stored entry → **Repository is not executed**.
+- If another write modifies the Order without evicting/updating the cache, the entry retains the old state.
 
-`@EnableCaching`/`@Cacheable` không tự tạo cơ chế coherency phân tán với Couchbase KV. Provider cache có thể là cache trong JVM, Redis hoặc một cấu hình khác. Hãy xác định provider thực sự và policy TTL/eviction.
+`@EnableCaching`/`@Cacheable` does not automatically create distributed coherency with Couchbase KV. The cache provider may be an in-JVM cache, Redis, or another configuration. Verify the actual provider and its TTL/eviction policies.
 
-### 14.1. Cache key phải biểu diễn đủ ngữ cảnh
+### 14.1. Cache keys must capture sufficient context
 
-Không chỉ tránh collision giữa hai Order ID. Với ứng dụng multi-tenant hoặc dữ liệu có quyền truy cập riêng, cache key còn phải đảm bảo tách biệt **tenant, quyền/role, locale, filter, sort, page** theo những yếu tố ảnh hưởng kết quả.
+Do not merely avoid collisions between two Order IDs. In multi-tenant applications or data with per-user permissions, cache keys must also isolate **tenant, roles/permissions, locale, filters, sorting, and page** across whatever affects results.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 tenantId + customerId + status + pageSize + cursor
 ~~~
 
-Tuy nhiên, **cache key không thay cho authorization**. Kiểm tra quyền truy cập trước khi trả dữ liệu và thiết kế cache tránh rò rỉ dữ liệu giữa người dùng/tenant.
+However, **cache keys do not replace authorization**. Enforce access checks before returning data and design caches to prevent data leaks across users/tenants.
 
-## 15. Eviction sau ghi: một ví dụ có kiểm soát
+## 15. Eviction After Write: A Controlled Example
 
-Khi cập nhật một Order, có thể cấu hình eviction cho cache chi tiết:
+When updating an Order, you can configure eviction for the detail cache:
 
 ~~~java
 import org.springframework.cache.annotation.CacheEvict;
@@ -537,33 +537,33 @@ public class OrderWriteService {
 }
 ~~~
 
-Với annotation Spring Cache thông thường, eviction sau method được gọi khi method hoàn tất thành công; nếu method thất bại trước đó, eviction mặc định không chạy. Điều này phù hợp hơn xóa cache **trước khi** mutation đã được xác nhận.
+With standard Spring Cache annotations, post-method eviction runs once the method completes successfully; if it fails earlier, eviction skips by default. This is safer than clearing the cache **before** the mutation is acknowledged.
 
-Nhưng đây chỉ là **mẫu cơ bản**, có những giới hạn:
+Still, this is only a **basic pattern** with clear limits:
 
-1. Một lệnh ghi ở code path **khác** (SDK, batch job, dịch vụ khác) không tự gọi method eviction.
-2. Cập nhật Order có thể ảnh hưởng **cache danh sách** theo customerId/status, không chỉ cache chi tiết theo Order ID.
-3. Cập nhật nhiều document trong transaction đòi xác định eviction **sau commit** phù hợp, không đơn giản chỉ sau khi method Java return.
-4. Giữa cache miss và cache evict có thể xảy ra race làm cache bị refill bằng dữ liệu cũ.
-5. Nếu eviction thất bại nhưng write đã commit, phải có cơ chế phục hồi/retry/TTL tương ứng.
+1. A write on a **different** code path (SDK, batch job, another service) does not invoke the eviction method.
+2. Updating an Order can affect **list caches** by customerId/status, not only the detail cache by Order ID.
+3. Multi-document updates inside a transaction require proper **after-commit** eviction, not simply after a Java method returns.
+4. Between a cache miss and a cache evict, a race can refill the cache with stale data.
+5. If eviction fails after the write committed, a corresponding recovery/retry/TTL mechanism is needed.
 
-Không dùng `@CacheEvict` như công cụ thay thế CAS hoặc giao dịch. `@Version`/CAS bảo vệ concurrent update của document; cache eviction phục vụ độ mới cho những lần đọc tiếp theo.
+Do not use `@CacheEvict` as a substitute for CAS or transactions. `@Version`/CAS protects concurrent updates on documents; cache eviction serves freshness for subsequent reads.
 
-## 16. Cache danh sách khó invalidation hơn cache một document
+## 16. List Caches Are Harder to Invalidate Than Single-Document Caches
 
-Giả sử cache lưu kết quả `findByCustomerIdAndStatus("c-1001", "CREATED")`. Khi Order chuyển sang `PAID`, hệ thống phải cân nhắc cả:
+Suppose a cache stores the result of `findByCustomerIdAndStatus("c-1001", "CREATED")`. When the Order moves to `PAID`, the system must consider:
 
-- Danh sách `CREATED`: Order không còn thuộc tập kết quả.
-- Danh sách `PAID`: Order mới cần xuất hiện.
-- Các trang/sort/filter khác của cùng khách.
-- Cache tổng hợp/dashboard nếu ứng dụng dùng.
-- Các instance khác hoặc cache ngoài JVM.
+- `CREATED` list: the Order no longer belongs in the result set.
+- `PAID` list: the Order now needs to appear.
+- Other pages/sorts/filters for the same customer.
+- Aggregate/dashboard caches if used by the app.
+- Other instances or caches outside the JVM.
 
-Một thao tác chỉ evict `order-by-id:order::o-1001` **không đủ** làm mới mọi danh sách.
+Evicting only `order-by-id:order::o-1001` **is not enough** to refresh all lists.
 
-### 16.1. Cách đơn giản cho bài thực hành
+### 16.1. Simple approach for practice exercises
 
-Có thể evict toàn bộ cache danh sách:
+You could evict the entire list cache:
 
 ~~~java
 @CacheEvict(cacheNames = "order-history", allEntries = true)
@@ -572,106 +572,106 @@ public OrderDocument saveOrder(OrderDocument order) {
 }
 ~~~
 
-Cách này dễ hiểu nhưng **có thể gây cache stampede** và giảm hit rate nếu dữ liệu lớn hoặc tốc độ ghi cao. Không xem đây là mặc định phù hợp production.
+This is easy to follow yet **can trigger cache stampedes** and hurt hit rates if data is large or write rates are high. Do not treat this as a production-ready default.
 
-### 16.2. Cách có chọn lọc
+### 16.2. Selective approaches
 
-Thiết kế key theo customerId/status/filter/page và lưu một mapping phụ hoặc chiến lược theo nhóm key để evict các kết quả bị ảnh hưởng. Khi Order đổi customerId, cần invalidation **cả nhóm cũ lẫn nhóm mới**.
+Design keys by customerId/status/filter/page and maintain an auxiliary mapping or key-group strategy to evict affected results. When an Order changes `customerId`, invalidate **both the old and new groups**.
 
-Một số lựa chọn khác:
+Other options:
 
-- TTL ngắn cho các danh sách chấp nhận lag.
-- Cache kết quả tổng hợp theo cửa sổ thời gian, không cache danh sách giao dịch nhạy cảm.
-- Versioned cache key hoặc namespace version do ứng dụng duy trì.
-- Event-driven invalidation sau commit, với cơ chế xử lý mất/sai thứ tự sự kiện.
-- Bỏ cache trên những query mà chi phí invalidation lớn hơn lợi ích cache.
+- Short TTLs for lag-tolerant lists.
+- Cache aggregate results over time windows rather than caching sensitive transaction lists.
+- Versioned cache keys or application-maintained namespace versions.
+- Post-commit event-driven invalidation, with handling for lost or out-of-order events.
+- Skip caching on queries where invalidation overhead outweighs caching benefits.
 
-Không đưa ra một quy tắc “evict bằng customerId” nếu cache key thực tế còn chứa tenant, status và cursor: phải giải được chính xác các entry bị ảnh hưởng.
+Do not write a rule "evict by customerId" if actual cache keys also contain tenant, status, and cursor: you must resolve the exact affected entries.
 
-## 17. TTL của cache khác TTL/expiry của Couchbase
+## 17. Cache TTL Differs from Couchbase Document TTL/Expiry
 
-Hai thuật ngữ giống nhau nhưng thuộc hai hệ thống độc lập.
+Similar terms belonging to two independent systems.
 
-| Khái niệm | Vị trí | Ý nghĩa |
+| Concept | Location | Meaning |
 | --- | --- | --- |
-| **Couchbase document TTL** | Metadata/expiry của document trong Data Service | Document hết hiệu lực theo policy lưu trữ |
-| **Cache TTL** | Caffeine/Redis/application cache/HTTP cache | Bản sao kết quả được giữ bao lâu trước khi expire |
-| **JSON field `expiresAt`** | Business data trong body | Không tự tạo Couchbase TTL nếu không có cấu hình/API |
-| **HTTP `max-age`** | Cache-control policy của response | Client/proxy có thể dùng response cũ trong khoảng cho phép |
+| **Couchbase document TTL** | Document metadata/expiry in Data Service | Document expires under storage policy |
+| **Cache TTL** | Caffeine/Redis/application cache/HTTP cache | How long a cached copy stays before expiring |
+| **JSON field `expiresAt`** | Business data in body | Does not create Couchbase TTL automatically without config/API |
+| **HTTP `max-age`** | Response cache-control policy | Clients/proxies may reuse old responses within allowed window |
 
-Ví dụ:
+Example:
 
 ~~~text
-Couchbase Order vẫn hợp lệ 10 năm
-Application cache giữ bản Order 60 giây
-HTTP cache giữ response 30 giây
+Couchbase Order remains valid for 10 years
+Application cache retains Order copy for 60 seconds
+HTTP cache retains response for 30 seconds
 ~~~
 
-Độ mới người dùng nhìn thấy phụ thuộc mọi tầng đang tham gia. Nếu dữ liệu nguồn đổi ngay sau cache fill, người dùng có thể còn thấy bản cũ tới lúc cache được invalidation/hết hạn. **TTL chỉ giới hạn thời gian sống theo policy**, không bảo đảm mọi lần đọc sau ghi đều mới.
+The freshness users see depends on every participating layer. If source data changes right after a cache fill, users may see the old copy until the cache is invalidated/expired. **TTL only bounds lifetime per policy**; it does not guarantee every read-after-write is fresh.
 
-Đặc biệt, TTL cho session/security token phải phối hợp giữa nguồn có thẩm quyền, revoke và cache; đừng để cache tiếp tục công nhận session đã hết hiệu lực chỉ vì entry chưa expire.
+In particular, TTLs for sessions/security tokens must coordinate authoritative source, revocation, and caches; never let a cache accept an expired session simply because the cache entry hasn't expired yet.
 
-## 18. Caffeine/local cache và Redis/distributed cache có đặc tính khác nhau
+## 18. Caffeine/Local Cache vs. Redis/Distributed Cache Have Different Characteristics
 
-| Đặc điểm | Local cache trong mỗi JVM | Distributed cache như Redis |
+| Characteristic | Local cache per JVM | Distributed cache such as Redis |
 | --- | --- | --- |
-| Phạm vi | Mỗi instance có entry riêng | Nhiều instance có thể dùng chung |
-| Ưu điểm | Truy cập rất nhanh, không cần network | Chia sẻ trạng thái cache giữa instance |
-| Khi một instance update rồi evict | Instance khác có thể còn bản cũ | Evict chung key dễ phối hợp hơn nếu cùng Redis |
-| Độ khó invalidation | Cần broadcast hoặc TTL nếu nhiều instance | Cần xử lý race, lỗi mạng, consistency của thao tác cache |
-| Khi cache không khả dụng | Có thể fallback tới database tùy thiết kế | Phải có policy degrade/fallback và timeout |
+| Scope | Each instance holds its own entries | Multiple instances can share |
+| Pros | Very fast access, no network hop | Shared cache state across instances |
+| When one instance updates and evicts | Other instances may still hold stale entries | Shared-key eviction easier to coordinate on the same Redis |
+| Invalidation difficulty | Needs broadcast or TTL across multiple instances | Must handle races, network errors, and cache operation consistency |
+| When cache is unavailable | May fall back to database per design | Must have degradation/fallback policy and timeouts |
 
-Đừng mặc định Redis **tự bảo đảm** đồng bộ với Couchbase. Redis chỉ là nơi lưu cache; ứng dụng vẫn phải cập nhật/loại bỏ entry đúng thời điểm. Đồng thời, một instance có thể có cả local cache phía trước Redis, tạo thêm một tầng phải invalidation.
+Do not assume Redis **automatically guarantees** synchronization with Couchbase. Redis is merely a cache store; the application still must update/evict entries at the right time. Moreover, an instance may run a local cache in front of Redis, adding yet another layer to invalidate.
 
-### 18.1. Dấu hiệu cache local không đồng bộ
+### 18.1. Signs of unsynchronized local caches
 
-Nếu request tới instance A trả `PAID` còn instance B vẫn trả `CREATED`, cần kiểm tra:
+If requests to instance A return `PAID` while instance B returns `CREATED`, check:
 
-- Cache provider có phải local của từng instance không.
-- Có eviction được truyền đến mọi instance không.
-- Load balancer có sticky session hoặc routing khác không.
-- Các instance có cấu hình cùng keyspace, version và schema không.
-- Có deployment rolling gây response khác format không.
+- Whether the cache provider is local per instance.
+- Whether evictions propagate to all instances.
+- Whether the load balancer uses sticky sessions or different routing.
+- Whether instances share the same keyspace, version, and schema configuration.
+- Whether a rolling deployment causes differing response formats.
 
-Chênh lệch giữa instance là dấu hiệu hữu ích, **không đủ để kết luận duy nhất do cache**.
+Differences across instances are a useful signal, **not sole proof of caching**.
 
-## 19. Cache ở HTTP, CDN và trình duyệt
+## 19. Caching in HTTP, CDNs, and Browsers
 
-Ngay cả khi Spring Service trả đúng Order, HTTP response có thể được cache theo headers:
+Even when a Spring Service returns the right Order, HTTP responses may be cached per headers:
 
 ~~~http
 Cache-Control: private, max-age=30
 ETag: "order-o-1001-v3"
 ~~~
 
-Ví dụ chỉ minh họa cú pháp, không phải cấu hình phải dùng. Với dữ liệu đơn hàng cá nhân hoặc nhạy cảm, chính sách cache phải xét quyền truy cập, bảo mật và tuân thủ. Trong nhiều ứng dụng, response nhạy cảm nên dùng chính sách không lưu cache hoặc cache riêng có kiểm soát.
+This example illustrates syntax only, not a mandatory configuration. For personal or sensitive order data, caching policies must account for authorization, security, and compliance. In many applications, sensitive responses should forbid caching or use tightly controlled private caching.
 
-Các cơ chế cần biết:
+Mechanisms to know:
 
-- **Browser cache:** response có thể được dùng lại trước khi gửi request mới.
-- **CDN/reverse proxy:** cache response nếu cấu hình cho phép; phân biệt nội dung public và private.
-- **ETag/If-None-Match:** cơ chế kiểm tra điều kiện HTTP; server có thể trả `304 Not Modified` khi representation chưa đổi theo hợp đồng.
-- **SPA client query cache:** thư viện/frontend có thể giữ dữ liệu và chưa refetch dù server đã cập nhật.
-- **Optimistic UI:** giao diện tự cập nhật trước khi write commit; sau lỗi có thể không rollback đúng.
+- **Browser cache:** responses may be reused before sending a new request.
+- **CDN/reverse proxy:** caches responses if configuration allows; separate public and private content.
+- **ETag/If-None-Match:** HTTP conditional validation; the server may return `304 Not Modified` when the representation hasn't changed per contract.
+- **SPA client query cache:** frontend libraries may hold data and skip refetching even after the server updates.
+- **Optimistic UI:** UI updates itself before the write commits; on failure it may fail to roll back cleanly.
 
-### 19.1. Cách chẩn đoán
+### 19.1. How to diagnose
 
-Kiểm tra developer tools Network: có request mới không, status gì, response header nào, response body thực tế có giá trị mới không, response được phục vụ từ memory/disk cache hay network. Phân biệt `304` là một cơ chế revalidation hợp lệ với việc frontend cố tình giữ state cũ.
+Check developer tools Network tab: was a new request sent, what status code returned, what response headers, does the actual response body hold the new value, and was it served from memory/disk cache or network. Distinguish a valid `304` revalidation from a frontend intentionally retaining stale state.
 
-Một SQL++ `REQUEST_PLUS` **không thể làm trình duyệt bỏ qua cache HTTP**. Phải điều chỉnh Cache-Control, ETag/revalidation hoặc chính sách refetch của frontend.
+A SQL++ `REQUEST_PLUS` **cannot force browsers to bypass HTTP caches**. Adjust `Cache-Control`, ETag/revalidation, or frontend refetch policies.
 
-### 19.2. Không phơi cache bừa bãi với thông tin cá nhân
+### 19.2. Do not expose personal data in caches carelessly
 
-Cache key có chứa tenant/user/permission có thể cần thiết, nhưng không ghi toàn bộ thông tin nhạy cảm vào URL, log hay cache key public. Cấu hình CDN không được để dữ liệu của người A bị dùng cho người B. Cache invalidation không được làm mất kiểm soát quyền truy cập.
+Cache keys containing tenant/user/permissions may be necessary, yet never write full sensitive data into URLs, logs, or public cache keys. CDN configurations must never serve user A's data to user B. Cache invalidation must never bypass access controls.
 
-## 20. Race condition khiến cache cũ tái xuất hiện sau eviction
+## 20. Race Condition Causing Stale Data to Reappear After Eviction
 
-Ngay cả khi code đã evict khi ghi, vẫn có thể xảy ra **stale refill**:
+Even when code evicts on write, **stale refill** can still occur:
 
 ~~~mermaid
 sequenceDiagram
-    participant R1 as Request đọc A
-    participant R2 as Request ghi B
+    participant R1 as Read request A
+    participant R2 as Write request B
     participant DB as Couchbase
     participant C as Cache
     R1->>C: Cache miss
@@ -680,63 +680,63 @@ sequenceDiagram
     R2->>DB: Save Order = PAID
     DB-->>R2: ACK
     R2->>C: Evict key
-    R1->>C: Put CREATED (hoàn tất muộn)
-    Note over C: Cache lại cũ dù đã evict
+    R1->>C: Put CREATED (completes late)
+    Note over C: Cache turns stale again despite eviction
 ~~~
 
-Đây không phải index lag. Nó cũng có thể xảy ra khi nguồn dữ liệu của A là KV hoàn toàn nhất quán tại thời điểm đọc.
+This is not index lag. It can happen even when A's data source is completely consistent KV at read time.
 
-### 20.1. Các chiến lược giảm rủi ro
+### 20.1. Risk-reduction strategies
 
-- **Versioned cache keys:** key chứa version/epoch do ứng dụng quản lý; reader mới không dùng entry version cũ.
-- **So sánh CAS/version tại cache write:** nếu provider/thiết kế hỗ trợ, không cho bản cũ ghi đè entry mới.
-- **Invalidate sau commit + event ordering:** xử lý sự kiện ở đúng thứ tự hoặc có khả năng bỏ qua event cũ.
-- **Short TTL + fallback:** giới hạn thời gian chịu stale nếu nghiệp vụ cho phép.
-- **Không cache dữ liệu quyết định nhạy cảm:** dùng nguồn dữ liệu có thẩm quyền khi yêu cầu tính đúng đắn cao.
+- **Versioned cache keys:** keys include an application-managed version/epoch; new readers do not use old-version entries.
+- **Compare CAS/version on cache write:** if supported by provider/design, forbid older versions from overwriting newer entries.
+- **Post-commit invalidation + event ordering:** process events in order or drop out-of-date events.
+- **Short TTL + fallback:** bound the staleness window if business permits.
+- **Do not cache sensitive decision data:** read from the authoritative source when high correctness is required.
 
-Không phải cứ thêm `@CacheEvict` là có **linearizable cache coherence** dưới mọi concurrency. Phải xác định mô hình consistency của cache theo yêu cầu.
+Simply adding `@CacheEvict` does not give **linearizable cache coherence** under arbitrary concurrency. Define your cache's consistency model per requirements.
 
-## 21. Chọn chính sách từ SLO về độ mới
+## 21. Choosing Policies from Freshness SLOs
 
-Một yêu cầu “dữ liệu luôn realtime” không đủ để chọn thiết kế. Nên đặt từng hợp đồng cụ thể:
+A requirement saying "data must always be realtime" is insufficient for design choices. Define concrete contracts:
 
-| Use case | Freshness yêu cầu | Đường đọc và cache gợi ý |
+| Use case | Freshness requirement | Suggested read path and caching |
 | --- | --- | --- |
-| Xác nhận Order vừa tạo | Thấy Order đã ACK | Trả saved representation/KV; tránh cache cũ |
-| Chi tiết Order đang thanh toán | Không hiển thị trạng thái sai ảnh hưởng quyết định | KV và kiểm soát cache chặt hoặc không cache |
-| Lịch sử Order sau POST | Danh sách phải gồm Order nếu filter/page đúng | SQL++ REQUEST_PLUS hoặc mutation-based + cache invalidate |
-| Danh sách lịch sử thông thường | Có thể chấp nhận lag theo SLO | NOT_BOUNDED + cache TTL phù hợp nếu có lợi |
-| Dashboard doanh thu | Cập nhật theo chu kỳ cho phép | Tổng hợp/read model và cache có timestamp |
-| Email duy nhất khi đăng ký | Không được tạo trùng | Conditional write/transaction, không dựa vào query/cache |
-| Session còn hiệu lực | Không công nhận session expired/revoked | KV key + expiry/revocation; tránh cache stale |
-| Search sản phẩm | Độ mới theo Search SLO | Search index/cache policy riêng |
+| Confirm newly created Order | See ACKed Order | Return saved representation/KV; avoid stale cache |
+| Order details during payment | Must not show wrong status affecting decisions | KV and strict cache control or no cache |
+| Order history after POST | List must include Order if filters/page match | SQL++ `REQUEST_PLUS` or mutation-based + cache invalidate |
+| Normal history list | Tolerates lag per SLO | `NOT_BOUNDED` + suitable cache TTL if beneficial |
+| Revenue dashboard | Updates on allowed cadence | Aggregate/read model and timestamped cache |
+| Unique email on signup | Must prevent duplicates | Conditional write/transaction, do not rely on queries/caches |
+| Active session check | Must reject expired/revoked sessions | KV key + expiry/revocation; avoid stale cache |
+| Product search | Freshness per Search SLO | Separate Search index/cache policy |
 
-**Độ mới có thể mất ở nhiều tầng:** Nếu cho phép GSI trễ một khoảng và cache thêm một khoảng, thời gian nhìn thấy cuối cùng có thể dài hơn mỗi thành phần riêng. Không cộng các TTL thành một bảo đảm toán học đơn giản nếu cơ chế refresh, invalidation và concurrency chưa được xác định.
+**Freshness can be lost across multiple layers:** Allowing GSI to lag by some window plus caching for another window can make end-to-end visibility lag longer than either piece alone. Do not add TTLs into a naive mathematical guarantee if refresh, invalidation, and concurrency mechanics are undefined.
 
-### 21.1. Tránh vừa cache lâu vừa ép query REQUEST_PLUS
+### 21.1. Avoid long caching combined with REQUEST_PLUS
 
-Nếu một cache giữ danh sách 10 phút, nhưng lúc miss query dùng REQUEST_PLUS để đợi index, người dùng vẫn có thể thấy danh sách cũ trong 10 phút sau write. Chỉ đổi consistency của miss path không đáp ứng hợp đồng read-your-writes.
+If a cache retains a list for 10 minutes while misses query with `REQUEST_PLUS` waiting on the index, users can still see a stale list for 10 minutes after writes. Tuning only the miss path's consistency does not satisfy a read-your-writes contract.
 
-### 21.2. Khi nào bỏ cache?
+### 21.2. When to skip caching?
 
-Không cache có thể là lựa chọn đúng nếu dữ liệu nhỏ, truy cập ít, yêu cầu fresh nghiêm ngặt hoặc invalidation quá phức tạp. Trước khi thêm cache, cần đo query cost, hit rate, memory/network, tần suất mutation và chi phí stale.
+No caching can be the right choice when data is small, read volume is low, freshness requirements are strict, or invalidation is overly complex. Before adding a cache, measure query cost, hit rate, memory/network, mutation frequency, and staleness cost.
 
-## 22. Monitoring: tách chỉ số database và cache
+## 22. Monitoring: Separating Database and Cache Metrics
 
-| Nhóm metric | Ví dụ | Giúp chẩn đoán |
+| Metric group | Examples | Helps diagnose |
 | --- | --- | --- |
-| KV | Write ACK latency, get latency, CAS conflict | Dữ liệu nguồn/ghi cạnh tranh |
-| Query | SQL++ p50/p95/p99, timeout, query count | Query có chạy/chậm không |
-| Index | Mutation backlog/lag, index state, scan load | GSI theo kịp nguồn đến đâu |
-| Cache application | Hit/miss/eviction/expiry, entry age, load time | Response được phục vụ từ cache cũ không |
-| Distributed cache | Redis latency/error, invalidation failures | Cache dùng chung có lỗi đồng bộ không |
-| HTTP | Cache HIT/MISS, `Age`, `ETag`, `304`, CDN status | Response có đi tới backend không |
-| Frontend | Query invalidation/refetch, client state age | UI có nhận body mới nhưng không render không |
-| Business | Thời gian từ order paid tới khi UI thấy paid | Freshness cuối-đầu thực tế |
+| KV | Write ACK latency, get latency, CAS conflicts | Source data / write contention |
+| Query | SQL++ p50/p95/p99, timeouts, query count | Did query run / is it slow? |
+| Index | Mutation backlog/lag, index state, scan load | How well GSI keeps up with source |
+| Application cache | Hit/miss/eviction/expiry, entry age, load time | Are responses served from stale cache? |
+| Distributed cache | Redis latency/errors, invalidation failures | Is shared cache failing to sync? |
+| HTTP | Cache HIT/MISS, `Age`, `ETag`, `304`, CDN status | Did requests reach the backend? |
+| Frontend | Query invalidation/refetch, client state age | Did UI receive fresh body yet fail to render? |
+| Business | Time from order paid until UI shows paid | True end-to-end freshness |
 
-Khi tracing, thêm correlation ID và các span biểu thị **cache hit/miss**, repository/SDK call và Couchbase query duration. Không log password, bearer token, dữ liệu thanh toán hay PII đầy đủ.
+In tracing, attach correlation IDs and spans showing **cache hit/miss**, repository/SDK calls, and Couchbase query duration. Do not log passwords, bearer tokens, payment details, or full PII.
 
-### 22.1. Một trace mẫu
+### 22.1. A sample trace
 
 ~~~text
 requestId = req-123
@@ -747,9 +747,9 @@ db.kv.get.called = false
 response.status = CREATED
 ~~~
 
-Nếu trace này xuất hiện sau một write đã ACK `PAID`, vấn đề nằm ở **cache path**, không cần bắt đầu bằng điều chỉnh Index Service.
+If this trace appears after an ACKed `PAID` write, the issue lies in the **cache path**, so there is no reason to start by tuning the Index Service.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 cache.hit = false
@@ -759,58 +759,58 @@ indexLag = observed/high
 resultContainsOrder = false
 ~~~
 
-thì độ mới index là một giả thuyết cần kiểm chứng bằng REQUEST_PLUS và query plan.
+then index freshness is a hypothesis to verify using `REQUEST_PLUS` and the query plan.
 
-## 23. Test 1: tái hiện cache stale một cách xác định
+## 23. Test 1: Reproducing a Stale Cache Deterministically
 
-Khác với index lag, **cache stale có thể tái hiện có chủ đích** bằng cách không invalidation entry khi cập nhật nguồn.
+Unlike index lag, **a stale cache can be reproduced intentionally** by skipping entry invalidation when updating the source.
 
-Một test case ở mức hành vi:
+A behavioral test case:
 
 ~~~text
-1. Seed Order(status=CREATED) bằng Repository/SDK.
-2. Gọi OrderDetailReadService.detail(id) để điền cache.
-3. Mutation trực tiếp vào nguồn Couchbase thành status=PAID,
-   cố tình đi qua code path không evict cache.
-4. Đọc nguồn KV theo id -> kỳ vọng PAID.
-5. Gọi OrderDetailReadService.detail(id) -> có thể vẫn CREATED
-   nếu provider lưu snapshot/serialized value riêng.
-6. Evict đúng cache key.
-7. Gọi OrderDetailReadService.detail(id) -> kỳ vọng PAID.
+1. Seed Order(status=CREATED) via Repository/SDK.
+2. Call OrderDetailReadService.detail(id) to populate cache.
+3. Mutate Couchbase source directly to status=PAID,
+   intentionally going through a code path that does not evict cache.
+4. Read KV source by id -> expect PAID.
+5. Call OrderDetailReadService.detail(id) -> may still be CREATED
+   if the provider stores a separate snapshot/serialized value.
+6. Evict the exact cache key.
+7. Call OrderDetailReadService.detail(id) -> expect PAID.
 ~~~
 
-Trong thực tế cần lưu ý provider:
+In practice, watch out for provider details:
 
-- Redis cache thường lưu dạng serialized representation, thuận tiện để tái hiện stale snapshot.
-- Một local cache có thể giữ **cùng object Java reference**; nếu test tự sửa object đó in-place, cache cũng “đổi theo” và test mất ý nghĩa. Nên cập nhật nguồn bằng SDK riêng hoặc tạo object độc lập.
-- Spring Cache hoạt động qua proxy: lời gọi nội bộ `this.detail(id)` trong cùng bean có thể **không đi qua caching advice** với mô hình proxy mặc định. Test nên gọi method trên Spring-managed bean từ bên ngoài.
+- Redis caches typically store serialized representations, making stale snapshots easy to reproduce.
+- A local cache may hold **the same Java object reference**; if the test mutates that object in-place, the cache "changes" along with it and the test loses meaning. Update the source via a separate SDK call or create distinct objects.
+- Spring Cache works via proxies: an internal `this.detail(id)` call within the same bean may **bypass caching advice** under the default proxy model. Tests should invoke the method on the Spring-managed bean from outside.
 
-### 23.1. Một cách kiểm chứng tối thiểu
+### 23.1. A minimal verification snippet
 
 ~~~java
-// Pseudocode test fixture; giả định các bean được inject.
+// Test fixture pseudocode; assumes beans are injected.
 OrderDocument original = cachedRead.detail(id);
 assertEquals("CREATED", original.getStatus());
 
-// Cập nhật Couchbase qua code path cố ý không evict cache.
+// Update Couchbase via a code path that intentionally skips cache eviction.
 sdkOrders.mutateIn(id, List.of(
         MutateInSpec.replace("status", "PAID")));
 
 assertEquals("PAID",
         sdkOrders.get(id).contentAsObject().getString("status"));
 
-// Nếu cache provider giữ snapshot độc lập:
+// If the cache provider keeps an independent snapshot:
 assertEquals("CREATED", cachedRead.detail(id).getStatus());
 
 cacheManager.getCache("order-by-id").evict(id);
 assertEquals("PAID", cachedRead.detail(id).getStatus());
 ~~~
 
-Đoạn trên minh họa thao tác SDK sub-document; cần import `List`, `MutateInSpec`, chuẩn bị SDK collection, cache provider, dữ liệu thử nghiệm, fixture cleanup và kiểm soát `@Version`/CAS. Không copy trực tiếp vào production. Một cache reference-based có semantics khác serialized cache nên phải kiểm chứng provider trước khi đặt assertion.
+This snippet illustrates SDK sub-document operations; import `List`, `MutateInSpec`, prepare the SDK collection, cache provider, test data, fixture cleanup, and handle `@Version`/CAS. Do not copy directly to production. Reference-based caches behave differently from serialized caches, so verify your provider before writing assertions.
 
-## 24. Test 2: xác minh index freshness mà không ép index phải trễ
+## 24. Test 2: Verifying Index Freshness Without Forcing the Index to Lag
 
-Với SQL++ index, kiểm thử phải kiểm tra **bảo đảm được yêu cầu**, không bắt index cố tình stale.
+For SQL++ indexes, tests must check **what is promised**, not force the index to be stale.
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -874,174 +874,174 @@ class IndexFreshnessIT {
 }
 ~~~
 
-Điều kiện:
+Conditions:
 
-1. Bucket/scope/collection và index phù hợp phải tồn tại/online.
-2. Query không được lọc nhầm hoặc có mutation cạnh tranh.
-3. Test SDK raw JSON không tự thêm Spring Data type discriminator; test Repository cần fixture mapping đúng.
-4. Nếu insert đã được server xử lý nhưng client không nhận ACK, cờ `acknowledged` có thể false; suite thực cần cleanup độc lập cho mutation ambiguous.
-5. Không chạy test trên production.
+1. Bucket/scope/collection and appropriate index must exist and be online.
+2. The query must not filter mistakenly or hit competing mutations.
+3. Raw SDK JSON tests do not automatically add Spring Data type discriminators; Repository tests need matching fixture mapping.
+4. If the insert was processed by the server yet the client missed the ACK, `acknowledged` may stay false; real suites need independent cleanup for ambiguous mutations.
+5. Never run tests against production.
 
-**Test sai:**
+**Flawed test:**
 
 ~~~text
 Insert Order
-Query NOT_BOUNDED ngay
-assert Order KHÔNG xuất hiện  // Flaky!
+Query NOT_BOUNDED immediately
+assert Order DOES NOT appear  // Flaky!
 ~~~
 
-Index có thể cập nhật đủ nhanh. `NOT_BOUNDED` cho phép kết quả chưa mới, không bắt buộc nó stale.
+The index may update fast enough. `NOT_BOUNDED` permits unrefreshed results; it does not force them to be stale.
 
-## 25. Test 3: nhiều tầng cache và nhiều instance
+## 25. Test 3: Multiple Cache Layers and Multiple Instances
 
-Một kịch bản tích hợp cần kiểm tra:
+An integration scenario should test:
 
-| Tình huống | Bước test | Bằng chứng kỳ vọng |
+| Scenario | Test step | Expected evidence |
 | --- | --- | --- |
-| Local cache mỗi JVM | Điền cache trên A/B, ghi qua A | B có thể còn entry cũ nếu không broadcast |
-| Redis shared cache | Điền key chung, ghi và evict | Các instance cùng miss/đọc lại nếu dùng cùng key |
-| Cache key thiếu tenant | Hai tenant có cùng customerId | Test phải phát hiện nguy cơ trả nhầm dữ liệu |
-| Cache list stale | Cache lịch sử, update status | Cache liên quan phải được invalidate/refresh |
-| Stale refill race | Điều phối read chậm và write/evict xen kẽ | Không cho cache bị hồi sinh bằng version cũ nếu SLO cấm |
-| HTTP cache | Ghi source rồi gọi endpoint qua proxy | Kiểm tra `Cache-Control`, `Age`, revalidation |
-| Frontend state | API body mới nhưng UI còn cũ | Query invalidate/refetch và render đúng |
+| Local cache per JVM | Populate cache on A/B, write via A | B may still retain stale entry without broadcast |
+| Redis shared cache | Populate shared key, write and evict | Both instances miss/reload when sharing the same key |
+| Cache key missing tenant | Two tenants sharing same `customerId` | Test must detect risk of returning wrong tenant's data |
+| Stale list cache | Cache history, update status | Affected list caches must be invalidated/refreshed |
+| Stale refill race | Coordinate slow read interleaved with write/evict | Prevent cache resurrection with old version if SLO forbids |
+| HTTP cache | Write source then call endpoint via proxy | Check `Cache-Control`, `Age`, revalidation |
+| Frontend state | Fresh API body yet stale UI | Query invalidation/refetch and correct render |
 
-Các test về cache nên có **provider thật** trong integration environment nếu cần khẳng định semantics serialization/TTL/invalidation. Mock cache có thể kiểm tra method gọi evict, nhưng không thay thế test race và multi-instance.
+Cache tests should run against a **real provider** in the integration environment when asserting serialization/TTL/invalidation semantics. Mocking caches can check that a method calls evict, yet does not replace testing races and multi-instance behavior.
 
-## 26. Khi cache và index cùng stale: thứ tự xử lý
+## 26. When Both Cache and Index Are Stale: Order of Fixes
 
-Giả sử chuỗi sự kiện:
+Suppose the following sequence happens:
 
 ~~~text
-1. Save Order(PAID) thành công.
-2. Lịch sử SQL++ NOT_BOUNDED chưa bắt kịp status.
-3. Application cache ghi lại danh sách thiếu Order.
-4. Index bắt kịp.
-5. User tiếp tục nhận danh sách thiếu Order từ cache.
+1. Save Order(PAID) succeeds.
+2. SQL++ NOT_BOUNDED history has not caught up with status yet.
+3. Application cache records the list missing the Order.
+4. Index catches up.
+5. User keeps receiving the list missing the Order from cache.
 ~~~
 
-Có hai phần phải sửa:
+Two things must be fixed:
 
-- **Miss/load path:** Nếu hợp đồng yêu cầu query sau write thấy thay đổi, dùng REQUEST_PLUS/MutationState phù hợp hoặc đọc KV/response đã lưu; không cache một kết quả chưa đáp ứng SLO.
-- **Hit/invalidation path:** Evict/update các cache key bị ảnh hưởng sau mutation/commit; thiết kế TTL và xử lý race. Nếu cache vẫn hit, không có query mới để REQUEST_PLUS phát huy tác dụng.
+- **Miss/load path:** If the contract requires post-write queries to see changes, use appropriate `REQUEST_PLUS`/`MutationState` or read KV/saved response; do not cache results that do not meet the SLO.
+- **Hit/invalidation path:** Evict/update affected cache keys after mutation/commit; design TTLs and handle races. If the cache still hits, no new query runs for `REQUEST_PLUS` to help.
 
-Chỉ làm một trong hai có thể khiến lỗi lặp lại. Đặc biệt, **xóa toàn bộ cache** có thể khắc phục tạm thời nhưng tăng tải Query Service/Index Service đột ngột khi mọi request đều miss.
+Fixing only one can let the bug recur. Notably, **clearing the entire cache** may offer temporary relief yet spike load on Query Service/Index Service when every request misses at once.
 
-## 27. Lưu ý về transaction, CAS, durability và quyền truy cập
+## 27. Notes on Transactions, CAS, Durability, and Access Control
 
-### 27.1. CAS không tự cập nhật cache
+### 27.1. CAS does not auto-update caches
 
-`@Version` trong Spring Data Couchbase dùng CAS metadata để phát hiện cập nhật cạnh tranh. Nếu một request bị optimistic-locking conflict, phải báo lỗi hoặc retry nghiệp vụ có kiểm soát; không evict/update cache như thể mutation đã thành công.
+`@Version` in Spring Data Couchbase uses CAS metadata to detect concurrent updates. If a request suffers an optimistic-locking conflict, report the error or retry with controlled business logic; do not evict/update the cache as if the mutation succeeded.
 
-### 27.2. Transaction và thời điểm invalidation
+### 27.2. Transactions and invalidation timing
 
-Nếu tạo Order và trừ Inventory trong một transaction, không nên phát hành một cache event tuyên bố “đã cập nhật” **trước khi transaction commit thành công**. Xem semantics transaction manager/SDK version và dùng cơ chế hậu commit, outbox hoặc event đáng tin cậy phù hợp. Evict sau khi method return không tự bảo đảm đúng thứ tự với mọi transaction boundary.
+If creating an Order and deducting Inventory inside a transaction, do not publish a cache event claiming "updated" **before the transaction commits successfully**. Check transaction manager/SDK version semantics and use post-commit hooks, outbox, or reliable events. Evicting simply upon Java method return does not guarantee proper ordering across all transaction boundaries.
 
-### 27.3. Durability khác cache freshness
+### 27.3. Durability differs from cache freshness
 
-Một mutation có mức durability cao hơn không tự khiến Redis/Caffeine/CDN xóa entry. Ngược lại, eviction cache không làm mutation bền hơn. Đây là hai hợp đồng khác nhau.
+A mutation with higher durability does not automatically delete entries in Redis/Caffeine/CDN. Conversely, cache eviction does not make a mutation more durable. They are two separate contracts.
 
-### 27.4. Bảo mật là giới hạn ưu tiên
+### 27.4. Security is a priority boundary
 
-Không dùng cache hoặc SQL++ index lag làm nguồn duy nhất quyết định token/session còn hợp lệ hay thanh toán đã được xử lý. Dùng nguồn có thẩm quyền theo key/expiry/revocation và kiểm soát quyền tại thời điểm phù hợp. Một stale cache chứa dữ liệu của tenant khác có thể là **sự cố bảo mật**, không chỉ lỗi UX.
+Never use caches or lagging SQL++ indexes as the sole authority deciding whether a token/session is still valid or whether payment has been processed. Use authoritative sources by key/expiry/revocation and enforce authorization at the right time. A stale cache serving another tenant's data is a **security incident**, not just a UX bug.
 
-## 28. Chiến lược chọn cache và index policy trong production
+## 28. Strategy for Choosing Cache and Index Policies in Production
 
-| Loại dữ liệu | Khuyến nghị tiếp cận | Đánh đổi |
+| Data type | Recommended approach | Trade-off |
 | --- | --- | --- |
-| Chi tiết Order vừa ghi | Saved entity hoặc KV; cân nhắc bỏ cache | Ít phụ thuộc index, thêm KV read nếu không trả saved |
-| Danh sách Order có yêu cầu mới cao | SQL++ consistency phù hợp; cache hạn chế và invalidation chặt | Latency/index wait có thể tăng |
-| Danh sách khám phá chấp nhận trễ | NOT_BOUNDED, cache TTL/refresh theo SLO | Có độ trễ dữ liệu phải công bố/đo |
-| Dashboard | Read model/tổng hợp và cache với timestamp | Không phản ánh từng mutation ngay |
-| Customer profile ít thay đổi | Cache-aside + evict sau update, tenant isolation | Lợi ích hit rate; cần xử lý race |
-| Session/token | Nguồn có thẩm quyền và expiry/revocation | Không chấp nhận stale positive |
-| Payment/unique constraints | CAS, conditional write, transaction/idempotency | Không coi cache/query là ràng buộc ghi |
+| Just-written Order details | Saved entity or KV; consider skipping cache | Minimal index reliance; extra KV read if not returning saved |
+| Order list with high freshness need | Appropriate SQL++ consistency; limited caching and tight invalidation | Latency/index wait may rise |
+| Exploratory list tolerating lag | `NOT_BOUNDED`, cache TTL/refresh per SLO | Data delay must be disclosed/measured |
+| Dashboard | Read model/aggregates and timestamped cache | Does not reflect individual mutations immediately |
+| Rarely changing customer profile | Cache-aside + post-update eviction, tenant isolation | Hit rate gains; requires race handling |
+| Sessions/tokens | Authoritative source + expiry/revocation | Zero tolerance for stale positives |
+| Payments/unique constraints | CAS, conditional writes, transactions/idempotency | Never treat caches/queries as write constraints |
 
-**Không có một TTL cache chuẩn cho mọi ngành và mọi use case.** Tính TTL từ tần suất thay đổi, SLO độ mới, hậu quả stale data, hit rate, chi phí truy vấn và khả năng invalidation.
+**There is no universal cache TTL across all industries and use cases.** Derive TTL from change frequency, freshness SLO, stale-data consequences, hit rate, query cost, and invalidation capability.
 
-## 29. Bài tập tình huống
+## 29. Scenario Exercises
 
-### Bài A — REQUEST_PLUS nhưng UI vẫn cũ
+### Exercise A — REQUEST_PLUS yet UI stays stale
 
-Repository query đã gắn `@ScanConsistency(REQUEST_PLUS)`. Service bao ngoài gắn `@Cacheable` và cache hit.
+The Repository query has `@ScanConsistency(REQUEST_PLUS)`. The wrapping Service has `@Cacheable` and hits the cache.
 
-**Hỏi:** Vì sao vẫn thấy dữ liệu cũ?
+**Question:** Why is stale data still visible?
 
-**Đáp án:** Service trả giá trị cache mà không gọi Repository. Cần invalidation/refresh đúng key hoặc thiết kế bypass phù hợp; REQUEST_PLUS chỉ có tác dụng khi SQL++ chạy.
+**Answer:** The service returns the cached value without calling the Repository. You need proper key invalidation/refresh or a suitable bypass design; `REQUEST_PLUS` only takes effect when SQL++ actually runs.
 
-### Bài B — Cache eviction có đủ không?
+### Exercise B — Is cache eviction enough?
 
-Service evict entry Order detail khi đổi status, nhưng lịch sử theo customerId/status còn cũ.
+A service evicts the Order detail cache entry on status change, yet history by customerId/status remains stale.
 
-**Đáp án:** Chưa. Cần invalidate cache của các danh sách bị ảnh hưởng, kể cả tập trạng thái cũ và mới, phân trang/tenant nếu có.
+**Answer:** Not yet. You must invalidate caches for affected lists, covering both old and new status sets, plus pagination/tenant dimensions if present.
 
-### Bài C — KV mới nhưng SQL++ cũ
+### Exercise C — Fresh KV yet stale SQL++
 
-Ứng dụng không dùng Spring Cache. KV get đã thấy Order PAID; SQL++ NOT_BOUNDED theo status=PAID chưa có row.
+The application does not use Spring Cache. KV get already sees the Order as PAID; `NOT_BOUNDED` SQL++ filtering `status=PAID` returns no row.
 
-**Đáp án:** Kiểm tra index, generated SQL++, query plan và consistency. Dùng REQUEST_PLUS cho phép đợi index tới mốc request nếu nghiệp vụ cần.
+**Answer:** Check indexes, generated SQL++, query plan, and consistency. Use `REQUEST_PLUS` to wait for the index up to the request bound if business needs it.
 
-### Bài D — Hai instance trả khác nhau
+### Exercise D — Two instances return different values
 
-Instance A trả PAID, instance B trả CREATED dù cùng cluster.
+Instance A returns PAID, instance B returns CREATED on the same cluster.
 
-**Đáp án:** Nghi local cache không được invalidation đồng bộ; đồng thời kiểm tra phiên bản triển khai, keyspace, đường đọc và proxy/cache phía trước.
+**Answer:** Suspect unsynchronized local caches; also verify deployment version, keyspace, read paths, and upstream proxies/caches.
 
-### Bài E — Cache TTL bằng Couchbase TTL?
+### Exercise E — Does cache TTL equal Couchbase TTL?
 
-Một developer đặt TTL của session document là 30 phút rồi cho rằng local cache session cũng tự hết hạn sau 30 phút.
+A developer sets a session document's TTL to 30 minutes and assumes the local session cache also auto-expires after 30 minutes.
 
-**Đáp án:** Không. Document TTL và application cache TTL độc lập; phải đồng bộ policy xác thực/revocation phù hợp.
+**Answer:** No. Document TTL and application cache TTL are independent; synchronize appropriate auth/revocation policies.
 
-### Bài F — Prepared query plan cache
+### Exercise F — Prepared query plan cache
 
-Developer nói Couchbase Query Service có prepared statement cache nên SQL++ trả row cũ.
+A developer says Couchbase Query Service has a prepared statement cache so SQL++ returns stale rows.
 
-**Đáp án:** Plan cache không đồng nghĩa result cache. Cần kiểm tra index freshness và các result cache thật sự tồn tại trong ứng dụng.
+**Answer:** Plan caches are not result caches. Check index freshness and actual result caches present in the application.
 
-### Bài G — Stale refill
+### Exercise G — Stale refill
 
-Request A bắt đầu đọc CREATED; request B ghi PAID và evict; request A hoàn tất muộn, cache lại CREATED.
+Request A starts reading CREATED; request B writes PAID and evicts; request A finishes late and puts CREATED back in cache.
 
-**Đáp án:** Đây là cache refill race. Cần chiến lược version/epoch, compare-and-set cache hoặc không cache dữ liệu nhạy cảm, tùy SLO.
+**Answer:** This is a cache refill race. Use versioning/epoch strategies, compare-and-set caches, or skip caching sensitive data depending on SLOs.
 
-### Bài H — Cache key thiếu tenant
+### Exercise H — Cache key missing tenant
 
-Hai tenant có cùng `customerId`, cache lịch sử chỉ dùng customerId làm key.
+Two tenants share the same `customerId`, and the history cache uses only `customerId` as the key.
 
-**Đáp án:** Nguy cơ dữ liệu tenant A bị trả cho B. Phải đảm bảo authorization và tách key theo tenant/ngữ cảnh quyền, không chỉ sửa consistency SQL++.
+**Answer:** Risk of tenant A's data leaking to B. Enforce authorization and separate keys by tenant/permission context, rather than only adjusting SQL++ consistency.
 
-### Bài I — Test NOT_BOUNDED
+### Exercise I — NOT_BOUNDED test
 
-Test yêu cầu SQL++ NOT_BOUNDED luôn trả stale row sau insert.
+A test demands `NOT_BOUNDED` SQL++ always return a stale row after an insert.
 
-**Đáp án:** Sai. Index có thể cập nhật kịp. Cache stale có thể tái hiện xác định bằng giữ entry cũ, nhưng index lag phải kiểm tra bằng bảo đảm REQUEST_PLUS và quan sát dưới tải.
+**Answer:** Wrong. The index can update in time. Stale caches can be reproduced deterministically by retaining old entries, whereas index lag must be verified via `REQUEST_PLUS` guarantees and observation under load.
 
-## 30. Checklist xử lý dữ liệu cũ
+## 30. Stale Data Troubleshooting Checklist
 
-- [ ] Write thật sự đã ACK hay kết quả timeout/ambiguous?
-- [ ] Đã xác minh đúng document ID, bucket, scope và collection?
-- [ ] KV active path phản ánh giá trị mới chưa?
-- [ ] SQL++ có thực sự được thực thi hay service trả cache hit?
-- [ ] Query SQL++ đúng `WHERE`, `ORDER BY`, `LIMIT`, tenant/type filter?
-- [ ] Index online và `EXPLAIN`/scan consistency được xác minh?
-- [ ] Dùng REQUEST_PLUS/MutationState đúng khi bắt buộc query mới?
-- [ ] Cache provider nào được bật — local Caffeine, Redis, HTTP, CDN, frontend?
-- [ ] Cache key có đủ tenant, ID, quyền, filter/page/cursor?
-- [ ] Mutation có invalidation đủ cache detail, list và dashboard liên quan?
-- [ ] Eviction xảy ra sau ghi/commit thành công chứ không trước?
-- [ ] Có khả năng stale refill race hoặc mất event invalidation?
-- [ ] Cache TTL, document TTL và HTTP cache policy được tách biệt?
-- [ ] Không nhầm prepared plan cache với result cache?
-- [ ] Đã đo cache hit/miss, entry age, query count, KV latency, GSI lag?
-- [ ] Không trả danh sách rỗng khi Couchbase query timeout?
-- [ ] Không dùng cache/index lag cho uniqueness, payment, session validity?
-- [ ] Test cache stale có deterministic và test index không ép NOT_BOUNDED stale?
-- [ ] Có runbook bypass an toàn, không bật endpoint debug công khai?
-- [ ] Có correlation ID/tracing nhưng không lộ bí mật hoặc PII?
+- [ ] Was the write truly ACKed, or was the result a timeout/ambiguous?
+- [ ] Verified exact document ID, bucket, scope, and collection?
+- [ ] Does the active KV path reflect the new value?
+- [ ] Did SQL++ actually execute, or did the service return a cache hit?
+- [ ] Does the SQL++ query have correct `WHERE`, `ORDER BY`, `LIMIT`, and tenant/type filters?
+- [ ] Is the index online and verified with `EXPLAIN`/scan consistency?
+- [ ] Are `REQUEST_PLUS`/`MutationState` used properly when fresh queries are mandatory?
+- [ ] Which cache providers are active — local Caffeine, Redis, HTTP, CDN, frontend?
+- [ ] Do cache keys include tenant, ID, permissions, filters/page/cursor?
+- [ ] Do mutations invalidate all related detail, list, and dashboard caches?
+- [ ] Does eviction happen after write/commit succeeds rather than before?
+- [ ] Is there potential for stale refill races or lost invalidation events?
+- [ ] Are cache TTL, document TTL, and HTTP cache policies kept separate?
+- [ ] Avoided confusing prepared plan caches with result caches?
+- [ ] Measured cache hit/miss, entry age, query counts, KV latency, and GSI lag?
+- [ ] Avoided returning empty lists when Couchbase queries time out?
+- [ ] Avoided relying on caches/index lag for uniqueness, payments, or session validity?
+- [ ] Are stale cache tests deterministic and index tests free of forced-stale `NOT_BOUNDED` assertions?
+- [ ] Is there a safe bypass runbook without exposing public debug endpoints?
+- [ ] Are correlation IDs/tracing present without exposing secrets or PII?
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Kết quả cũ do secondary index và dữ liệu cũ trong bộ nhớ đệm có thể giống nhau ở giao diện nhưng khác nhau hoàn toàn về nguyên nhân.** Index lag xảy ra khi query SQL++ thật sự quét một GSI chưa bắt kịp mutation; cache stale xảy ra khi lớp phía trước database trả lại giá trị đã lưu và có thể không gọi Couchbase.
+**Stale results from a secondary index and stale data in caches can look identical in the UI while having completely different root causes.** Index lag happens when a SQL++ query actually scans a GSI that has not caught up with a mutation; stale caching happens when a layer ahead of the database returns a stored value without necessarily calling Couchbase.
 
-Trong tầng truy cập **Spring Data Couchbase**, hãy chẩn đoán từ **nguồn KV → SQL++ trực tiếp → Spring Cache/Redis → HTTP/CDN/browser**. Chọn `REQUEST_PLUS` hay `MutationState` khi cần index mới, và xử lý cache bằng **key đúng, invalidation, TTL, versioning và kiểm soát race**. Đừng coi CAS, transaction, document expiry hoặc durability là những cơ chế tự động làm mới mọi cache. Khi tách rõ từng lớp, bạn có thể bảo đảm độ mới cần thiết, giữ latency hợp lý và vận hành hệ thống một cách có thể kiểm chứng.
+In the **Spring Data Couchbase** access layer, diagnose from **KV source → direct SQL++ → Spring Cache/Redis → HTTP/CDN/browser**. Choose `REQUEST_PLUS` or `MutationState` when a fresh index is needed, and handle caches with **accurate keys, invalidation, TTLs, versioning, and race control**. Never assume CAS, transactions, document expiry, or durability automatically refresh caches. By keeping each layer distinct, you can guarantee required freshness, keep latency reasonable, and operate the system verifiably.

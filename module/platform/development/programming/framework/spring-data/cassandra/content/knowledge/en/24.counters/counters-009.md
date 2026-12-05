@@ -1,10 +1,10 @@
-# Chọn mô hình sự kiện để tổng hợp khi cần kiểm soát trùng lặp
+# Choosing an Event Model for Aggregation When Duplicate Control Is Required
 
-## 1. Bài toán: một sự kiện được gửi hai lần, bộ đếm phải tăng mấy lần?
+## 1. The Problem: If One Event Is Sent Twice, How Many Times Should the Counter Increment?
 
-Giả sử một ứng dụng **Spring Boot + Spring Data Cassandra** ghi nhận mỗi lần khách hàng đặt hàng. Màn hình quản trị hiển thị “số đơn hàng thành công trong ngày” của từng tenant.
+Suppose a **Spring Boot + Spring Data Cassandra** application records every time a customer places an order. An admin screen displays "successful orders today" per tenant.
 
-Hệ thống nhận thông điệp:
+The system receives a message:
 
 ```json
 {
@@ -16,31 +16,31 @@ Hệ thống nhận thông điệp:
 }
 ```
 
-Consumer cập nhật bộ đếm và gặp **request timeout**. Broker sau đó phát lại cùng thông điệp. Hai câu hỏi rất khác nhau xuất hiện:
+The consumer updates the counter and encounters a **request timeout**. The broker subsequently redelivers the same message. Two very different questions arise:
 
-- **Bộ đếm Cassandra:** nếu chạy hai lần `SET total = total + 1` thì tổng có thể tăng **2**. Cassandra không tự nhận diện hai lần gọi là cùng một sự kiện nghiệp vụ.
-- **Số đơn hàng duy nhất:** nếu hai thông điệp mang cùng `eventId`, ứng dụng có thể chỉ muốn tổng tăng **1**; đây là vấn đề **deduplication và mô hình dữ liệu**, không phải tùy chọn consistency của một câu UPDATE.
+- **Cassandra counter:** executing `SET total = total + 1` twice can increment the total by **2**. Cassandra does not recognize two calls as the same business event.
+- **Unique order count:** if both messages carry the same `eventId`, the application may want the total to increment by only **1**; this is a **deduplication and data modeling** problem, not a consistency option on an UPDATE statement.
 
-Bài học thuộc chương **Bộ đếm** của module `SPRING_DATA_CASSANDRA`, liên hệ entity mapping, repository, `CassandraTemplate`, Java Driver/CQL, partition key, consistency, paging và hiệu năng trong hệ dữ liệu phân tán.
+This lesson belongs to the **Counters** chapter of the `SPRING_DATA_CASSANDRA` module, connecting entity mapping, repositories, `CassandraTemplate`, Java Driver/CQL, partition keys, consistency, paging, and performance in distributed data systems.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Biết khi nào Cassandra `counter` phù hợp và khi nào nó không thỏa yêu cầu “mỗi sự kiện chỉ tính một lần”.
-2. Phân biệt **duplicate message**, **duplicate business event**, **retry** và **concurrent update**.
-3. Thiết kế **event ID ổn định**, bảng sự kiện làm nguồn dữ liệu có thể đối soát và điều kiện `IF NOT EXISTS` khi cần.
-4. Hiểu vì sao **ghi marker đã xử lý rồi tăng counter** không tự trở thành một transaction.
-5. Chọn giữa **counter trực tiếp**, **sự kiện/đóng góp bất biến có thể tính lại**, và **snapshot tổng hợp có checkpoint + CAS**.
-6. Viết Java/CQL mẫu cho từng cách, phân tích điểm lỗi khi timeout hoặc process crash.
-7. Định nghĩa điều kiện thực tế của “effectively-once” ở **một phép chiếu tổng hợp**, không nhầm với exactly-once end-to-end của mọi hệ thống.
-8. Thiết kế kiểm thử trùng lặp, phát lại, thứ tự, đa partition và vận hành tải lớn.
+1. Know when Cassandra `counter` fits and when it fails the requirement "count each event only once".
+2. Distinguish **duplicate messages**, **duplicate business events**, **retries**, and **concurrent updates**.
+3. Design **stable event IDs**, an event table as an auditable source of data, and `IF NOT EXISTS` conditions when needed.
+4. Understand why **writing a processed marker and then incrementing a counter** does not automatically form a transaction.
+5. Choose among **direct counters**, **immutable recomputable events/contributions**, and **checkpointed aggregate snapshots + CAS**.
+6. Write sample Java/CQL for each approach and analyze failure points on timeouts or process crashes.
+7. Define practical "effectively-once" boundaries for **a single aggregation projection**, without confusing it with system-wide end-to-end exactly-once.
+8. Design tests for duplicates, replays, ordering, multiple partitions, and high-throughput operations.
 
-> **Nguyên tắc:** Nếu nghiệp vụ cần đếm **đúng số sự kiện duy nhất**, không chọn kiểu `counter` chỉ vì nó có phép cộng. Hãy chọn **nguồn chân lý**, **khóa chống trùng lặp**, **ranh giới nguyên tử** và **khả năng khôi phục** trước.
+> **Principle:** If the business needs to count the **exact number of unique events**, do not choose `counter` just because it supports addition. Define the **source of truth**, **deduplication key**, **atomicity boundary**, and **recovery capability** first.
 
-## 2. Cassandra counter thực sự làm gì?
+## 2. What Does a Cassandra Counter Actually Do?
 
-Cassandra có kiểu dữ liệu `counter` cho phép cộng/trừ trên một cột theo primary key:
+Cassandra has a `counter` data type supporting addition/subtraction on a column by primary key:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning
@@ -58,9 +58,9 @@ CREATE TABLE IF NOT EXISTS learning.order_counts_by_tenant_day (
 );
 ```
 
-Cấu hình `RF=1` và DC `dc1` chỉ nhằm chạy **lab một node**. Với production, cần replication factor, DC và repair/monitoring phù hợp topology.
+`RF=1` and DC `dc1` are strictly for running a **single-node lab**. In production, match replication factor, DCs, and repair/monitoring to your topology.
 
-Ví dụ tăng bộ đếm:
+Increment example:
 
 ```sql
 UPDATE learning.order_counts_by_tenant_day
@@ -76,7 +76,7 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND shard = 0;
 ```
 
-Muốn giảm, dùng một phép cập nhật counter với delta âm:
+To decrement, use a counter update with a subtraction:
 
 ```sql
 UPDATE learning.order_counts_by_tenant_day
@@ -86,48 +86,48 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND shard = 0;
 ```
 
-**Counter không phải `bigint` thông thường.** Counter dùng cơ chế xử lý riêng cho phép cộng/trừ phân tán, không phải cột số có thể `INSERT total=15` rồi `UPDATE total=16` tùy ý.
+**A counter is not a regular `bigint`.** Counters use a specialized mechanism for distributed addition/subtraction, not a numeric column where you can arbitrarily `INSERT total=15` and `UPDATE total=16`.
 
-### Các giới hạn quan trọng
+### Key Restrictions
 
-| Khả năng | Counter column | Cột `bigint` bình thường |
+| Capability | Counter column | Regular `bigint` column |
 | --- | --- | --- |
-| Tăng/giảm bằng CQL | `total = total + n` | Thông thường phải tính và ghi giá trị mới từ ứng dụng hoặc dùng mô hình khác. |
-| Gán giá trị tuyệt đối | **Không** dùng như `SET total = 42` | `SET total = 42` hợp lệ trên cột thường. |
-| Đặt TTL trên chính phép tăng | **Không** dùng `USING TTL` cho counter mutation. | Giá trị thường có thể dùng TTL theo CQL. |
-| `INSERT IF NOT EXISTS` + điều kiện version | Không dùng cơ chế LWT cho phép tăng counter như ghi thường. | Có thể thiết kế `IF NOT EXISTS` hoặc `IF version = ?`. |
-| Trộn với cột thường trong cùng bảng | Ngoài primary key, bảng counter có ràng buộc: không trộn counter và non-counter data columns. | Có thể có nhiều cột thường. |
-| Retry cùng statement sau timeout | **Có nguy cơ cộng hai lần.** | Tùy statement và ID, có thể thiết kế lại cho idempotency. |
-| Ghi đồng thời nhiều replica | Có cơ chế counter chuyên biệt. | Dữ liệu thường hòa giải theo write timestamp và/hoặc LWT. |
+| Increment/decrement via CQL | `total = total + n` | Typically computed and written as a new value by app or using another model. |
+| Assign an absolute value | **Never** use `SET total = 42` | `SET total = 42` is valid on regular columns. |
+| Set TTL on the increment itself | **Cannot** use `USING TTL` on counter mutations. | Regular values can use TTL per CQL. |
+| `INSERT IF NOT EXISTS` + version condition | Cannot use LWT on counter increments like regular writes. | Can design `IF NOT EXISTS` or `IF version = ?`. |
+| Mixing with regular columns in the same table | Outside the primary key, counter tables prohibit mixing counter and non-counter data columns. | Can have multiple regular columns. |
+| Retrying same statement after timeout | **Risks double-counting.** | Depending on statement and ID, can be designed for idempotency. |
+| Concurrent writes across replicas | Uses dedicated counter mechanism. | Regular data resolves via write timestamp and/or LWT. |
 
-### Tại sao counter hữu ích nhưng không đủ?
+### Why Are Counters Useful Yet Insufficient?
 
-Counter rất phù hợp cho **số lần quan sát/tăng được chấp nhận là xấp xỉ theo delivery**, hoặc hệ thống có pipeline kiểm soát retry riêng và chấp nhận sai số/reconciliation.
+Counters fit **observation/increment counts acceptable as delivery-approximate**, or systems with external retry control accepting drift and reconciliation.
 
-Nó **không biết `eventId`** trong câu `SET total = total + 1`. Thêm `eventId` vào body của HTTP request không khiến Cassandra counter từ chối lần tăng thứ hai. Nếu client gọi lại nguyên câu UPDATE, đó vẫn là một phép tăng khác về ý nghĩa counter.
+They **have no awareness of `eventId`** inside `SET total = total + 1`. Including `eventId` in an HTTP request body does not make a Cassandra counter reject a second increment. Calling the exact same UPDATE again is still another increment in counter terms.
 
-**Đổi CL từ `LOCAL_ONE` sang `LOCAL_QUORUM` không tạo deduplication.** CL liên quan số replica xác nhận/đáp ứng, không nhận diện hai message có cùng business ID.
+**Changing CL from `LOCAL_ONE` to `LOCAL_QUORUM` does not create deduplication.** CL governs replica acknowledgment counts, not recognizing two messages sharing a business ID.
 
-## 3. Bốn loại trùng lặp cần phân biệt
+## 3. Four Kinds of Duplicates to Distinguish
 
-Trong pipeline sự kiện, có nhiều nguồn gây đếm sai:
+In event pipelines, multiple sources cause miscounts:
 
-| Loại | Ví dụ | Cách suy nghĩ đúng |
+| Kind | Example | Right Mental Model |
 | --- | --- | --- |
-| **Transport redelivery** | Broker giao lại cùng record/offset vì consumer chưa ACK. | Có thể dùng checkpoint dựa trên source partition/offset **nếu xử lý có thứ tự**. |
-| **Client retry** | HTTP client gửi lại cùng create request sau timeout. | Dùng idempotency key/biz event ID ổn định và xác nhận trạng thái. |
-| **Business duplicate** | Cùng đơn hàng phát hai event `ORDER_COMPLETED` với **ID khác nhau**. | Chọn khóa nghiệp vụ như `orderId + transition`; `eventId` riêng không tự phát hiện. |
-| **Concurrent projection** | Hai consumer cùng cập nhật tổng từ trạng thái cũ. | Dùng phân vùng ownership hoặc CAS/version; tránh read-modify-write không điều kiện. |
-| **Duplicate ở nhiều bảng** | Ingest thành công vào bảng A, ghi bảng B lỗi rồi job replay. | Không giả định dual-write là transaction; phải có reconciliation/outbox/stream có thể phát lại. |
+| **Transport redelivery** | Broker redelivers the same record/offset because consumer didn't ACK. | Can checkpoint by source partition/offset **if processing is ordered**. |
+| **Client retry** | HTTP client resends the same create request after a timeout. | Use a stable idempotency key/biz event ID and verify status. |
+| **Business duplicate** | Same order emits two `ORDER_COMPLETED` events with **different IDs**. | Pick a business key like `orderId + transition`; `eventId` alone won't catch it. |
+| **Concurrent projection** | Two consumers concurrently update the total from stale state. | Use partition ownership or CAS/versioning; avoid unconditional read-modify-write. |
+| **Cross-table duplicate** | Ingest succeeds in table A, write to table B fails, then job replays. | Never assume dual-write is transactional; need reconciliation/outbox/replayable stream. |
 
-**Phải định nghĩa “cùng một sự kiện” trước.** Có ít nhất hai cách:
+**Define "the same event" first.** There are at least two ways:
 
-1. **Identity của thông điệp:** `(tenantId, eventId)`; một ID không được tái sử dụng cho nội dung khác.
-2. **Identity nghiệp vụ:** `(tenantId, orderId, actionType, version)`, ví dụ một đơn hàng hoàn tất một lần ở trạng thái version 5.
+1. **Message identity:** `(tenantId, eventId)`; an ID must never be reused for different content.
+2. **Business identity:** `(tenantId, orderId, actionType, version)`, e.g., an order completing once at state version 5.
 
-Nếu producer cấp **eventId mới mỗi lần retry**, dedup theo eventId không có hiệu quả. Nếu gộp mọi `ORDER_COMPLETED` cùng orderId dù nghiệp vụ cho phép hoàn tất lại ở version khác, sẽ vô tình bỏ sự kiện hợp lệ.
+If a producer mints a **new `eventId` on every retry**, deduplicating by `eventId` is ineffective. Conversely, collapsing all `ORDER_COMPLETED` events for the same `orderId` when business rules allow re-completing at a new version accidentally drops valid events.
 
-### Hợp đồng event mẫu
+### Sample Event Contract
 
 ```json
 {
@@ -141,63 +141,63 @@ Nếu producer cấp **eventId mới mỗi lần retry**, dedup theo eventId kh�
 }
 ```
 
-Hãy cố định ý nghĩa `eventId`, `businessKey`, `delta`, `metricKey` và thời điểm sự kiện ngay từ đầu. Khi retry, các trường xác định event **không được cấp mới tùy ý**.
+Fix the semantics of `eventId`, `businessKey`, `delta`, `metricKey`, and event timestamp upfront. On retries, event-identifying fields **must never be regenerated arbitrarily**.
 
-## 4. Ba mô hình tổng hợp và quyết định sử dụng
+## 4. Three Aggregation Models and Selection Criteria
 
-| Mô hình | Nguồn chân lý | Chống trùng lặp | Chi phí/đánh đổi | Khi phù hợp |
+| Model | Source of Truth | Duplicate Protection | Cost/Trade-offs | When Suitable |
 | --- | --- | --- | --- | --- |
-| **A. Counter trực tiếp** | Giá trị `counter` đang được cộng/trừ | Không tự có; retry có thể cộng hai lần. | Ghi đơn giản, nhưng kết quả có thể lệch và khó giải thích từng đóng góp. | Chỉ số chấp nhận sai số, có reconciliation định kỳ hoặc nguồn increment đã được kiểm soát ngoài DB. |
-| **B. Lưu đóng góp theo event ID** | **Mỗi event duy nhất = một hàng bất biến** | `IF NOT EXISTS` tại khóa ổn định trong phạm vi dedup. | Tốn lưu trữ/LWT; tổng cần truy vấn/tính lại/rollup, không tự cập nhật một số tổng nguyên tử. | Audit, billing/đếm chính xác theo tập sự kiện, cần rebuild và đối soát. |
-| **C. Snapshot tổng hợp + source checkpoint + CAS** | Luồng sự kiện **có thứ tự, có thể replay** và state tổng hợp của từng shard | Chống **redelivery cùng offset** bằng `lastOffset` ghi cùng `total` và điều kiện version. | LWT contention; phụ thuộc nguồn offset ổn định và xử lý đúng thứ tự. | Streaming projection cần cập nhật gần realtime, có durable log/partition và recovery rõ. |
+| **A. Direct counter** | `counter` value being added/subtracted | None built-in; retries can double-count. | Simple writes, yet totals can drift and individual contributions are untraceable. | Metrics tolerating drift, with periodic reconciliation or increments controlled outside the DB. |
+| **B. Store contributions by event ID** | **Each unique event = one immutable row** | `IF NOT EXISTS` on a stable key within dedup scope. | Storage/LWT overhead; totals need querying/recomputing/rollups rather than atomic single-number updates. | Auditing, billing/exact per-event counts, rebuildability, and reconciliation. |
+| **C. Aggregate snapshot + source checkpoint + CAS** | **Ordered, replayable** event stream and per-shard aggregate state | Prevents **same-offset redeliveries** via `lastOffset` written alongside `total` and version condition. | LWT contention; depends on stable source offsets and strict in-order processing. | Near-real-time streaming projections with a durable partitioned log and clear recovery. |
 
-**Mô hình B và C có thể kết hợp**, nhưng không tự động tạo exactly-once khi ghép chúng qua nhiều bảng/hệ thống. Cần xác định một **nguồn chân lý có thể replay** và cơ chế tránh tình huống “đánh dấu đã xử lý nhưng chưa cập nhật tổng”.
+**Models B and C can be combined**, yet combining them across tables/systems does not automatically yield exactly-once. You need a **replayable source of truth** and mechanisms preventing "marked processed without updating total".
 
 ```mermaid
 flowchart TD
-    A["Cần đếm một đại lượng"] --> B{"Trùng lặp có làm sai nghiệp vụ?"}
-    B -->|"Không / chấp nhận đối soát"| C["Cassandra counter<br/>với monitoring/reconciliation"]
-    B -->|"Có"| D{"Cần tái dựng, kiểm toán từng event?"}
-    D -->|"Có"| E["Event/contribution rows<br/>stable ID + LWT dedup"]
-    D -->|"Không hoặc còn muốn realtime"| F{"Có source log theo thứ tự,<br/>replay và offset ổn định?"}
-    F -->|"Có"| G["Projection snapshot<br/>offset + version CAS"]
-    F -->|"Không"| H["Thiết kế nguồn sự kiện bền vững,<br/>đường recovery và dedup trước"]
-    E --> I["Rollup/materialization có checkpoint<br/>hoặc có thể rebuild"]
+    A["Need to count a metric"] --> B{"Do duplicates corrupt business logic?"}
+    B -->|"No / reconciliation acceptable"| C["Cassandra counter<br/>with monitoring/reconciliation"]
+    B -->|"Yes"| D{"Need rebuildability & per-event audit?"}
+    D -->|"Yes"| E["Event/contribution rows<br/>stable ID + LWT dedup"]
+    D -->|"No or still need real-time"| F{"Ordered source log,<br/>replay & stable offsets?"}
+    F -->|"Yes"| G["Projection snapshot<br/>offset + version CAS"]
+    F -->|"No"| H["Design durable event source,<br/>recovery path & dedup first"]
+    E --> I["Checkpointed rollup/materialization<br/>or rebuildable"]
     G --> I
 ```
 
-## 5. Vấn đề cốt lõi của counter: retry sau timeout
+## 5. Core Counter Issue: Retry After Timeout
 
-Giả sử:
+Suppose:
 
 ```text
-t0  Consumer nhận event E
+t0  Consumer receives event E
 t1  UPDATE total = total + 1
-t2  Một số replica đã xử lý increment
-t3  Client nhận WriteTimeout / mất kết nối
-t4  Consumer không ACK E cho broker
-t5  Broker phát lại E
-t6  Consumer lại UPDATE total = total + 1
+t2  Some replicas apply increment
+t3  Client gets WriteTimeout / disconnect
+t4  Consumer does not ACK E to broker
+t5  Broker redelivers E
+t6  Consumer runs UPDATE total = total + 1 again
 ```
 
-Có thể xảy ra cả ba trường hợp:
+All three outcomes can occur:
 
-1. Lần đầu **không áp dụng**; lần hai áp dụng ⇒ tổng tăng một lần.
-2. Lần đầu **đã áp dụng**, chỉ response bị mất; lần hai áp dụng ⇒ tổng tăng **hai lần**.
-3. Cả hai lần đều lỗi/tạm thời chưa chắc chắn ⇒ hệ thống cần đối soát theo nguồn sự kiện.
+1. First attempt **did not apply**; second applies -> total rises once.
+2. First attempt **already applied**, only response was lost; second applies -> total rises **twice**.
+3. Both fail or remain uncertain -> system must reconcile from the event source.
 
-Từ góc nhìn của client tại `t3`, **timeout là kết quả chưa chắc chắn**, không đồng nghĩa “Cassandra đã rollback” hay “không có replica nào ghi”.
+From the client's perspective at `t3`, **a timeout is an uncertain outcome**, never meaning "Cassandra rolled back" or "no replica wrote".
 
-### Đánh dấu idempotent không tự làm increment an toàn
+### Marking Idempotent Does Not Make Increments Safe
 
 ```java
-// Sai khi dùng như một cách "chữa" duplicate increment:
+// Wrong when used as a way to "fix" duplicate increments:
 counterStatement.setIdempotent(true);
 ```
 
-`setIdempotent(true)` chỉ khai báo cho Java Driver rằng statement được coi là an toàn để thử lại theo policy. Nó **không** khiến Cassandra nhận diện và bỏ qua phép tăng đã từng áp dụng. Với counter increment, đặt `idempotent(true)` một cách máy móc là nguy hiểm.
+`setIdempotent(true)` merely tells the Java Driver that the statement is considered safe to retry per policy. It **does not** cause Cassandra to recognize and skip an already-applied increment. Blindly setting `idempotent(true)` on counter increments is dangerous.
 
-### COUNTER BATCH cũng không giải quyết dedup
+### COUNTER BATCH Does Not Solve Dedup Either
 
 ```sql
 BEGIN COUNTER BATCH
@@ -209,11 +209,11 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ```
 
-Một counter batch hợp lệ không có nghĩa “mỗi event một lần”. Nếu cùng batch được phát lại sau timeout, mỗi phép increment vẫn có thể được áp dụng thêm lần nữa. Không trộn counter mutations và non-counter mutations trong một batch để giả vờ tạo transaction giữa “marker” và “counter”.
+A valid counter batch does not mean "once per event". If the same batch is replayed after a timeout, each increment inside can still apply again. Never mix counter mutations and non-counter mutations in a batch pretending to create a transaction between "marker" and "counter".
 
-## 6. Java Driver 4.x: viết counter an toàn ở mức nhận biết rủi ro
+## 6. Java Driver 4.x: Writing Counters with Risk Awareness
 
-Dưới đây là một gateway Java minh họa counter **khi nghiệp vụ chấp nhận semantics ở mức delivery và có cơ chế đối soát**:
+Below is a Java gateway illustrating counters **when the business accepts delivery-level semantics and maintains reconciliation**:
 
 ```java
 package com.example.metrics.counter;
@@ -246,7 +246,7 @@ public final class CounterGateway {
         if (tenantId == null || day == null || shard < 0
                 || delta == 0L) {
             throw new IllegalArgumentException(
-                "Partition key va delta phai hop le"
+                "Partition key and delta must be valid"
             );
         }
 
@@ -261,23 +261,23 @@ public final class CounterGateway {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `?` đầu tiên là giá trị `delta` kiểu CQL tương ứng với counter; primary key nằm sau.
-- `setIdempotent(false)` giúp truyền ý định đúng tới driver policy, **không** cấm toàn bộ khả năng resend ở mọi tầng HTTP/broker. Ứng dụng phải quản lý retry ngoài driver.
-- `LOCAL_QUORUM` là policy minh họa. RF=1 ở lab vẫn chỉ có một replica trong local DC.
-- Câu update không có `eventId`, vì bảng counter không tự ghi một tập event đã xử lý. Nếu bạn cần chống trùng lặp nghiêm ngặt, chọn mô hình B hoặc C.
-- Đừng dùng `repository.save()` với một entity có `counter` như thể `total` là số `bigint` có thể đặt bằng giá trị tuyệt đối.
+- The first `?` is the `delta` value matching the CQL counter type; primary key follows.
+- `setIdempotent(false)` communicates intent accurately to driver policies, **not** blocking resends across HTTP/broker layers. The application must manage retries outside the driver.
+- `LOCAL_QUORUM` is an illustrative policy. Lab RF=1 still has only one replica in the local DC.
+- The update contains no `eventId`, because a counter table does not track processed events. If strict duplicate protection is needed, pick Model B or C.
+- Never call `repository.save()` with a `counter` entity as if `total` were an assignable `bigint`.
 
-**Kiểm thử câu hỏi quan trọng nhất:** Nếu gateway báo timeout nhưng operation đã applied, gọi lại có làm tăng thêm không? Với counter, câu trả lời có thể là **có**.
+**Test the most important question:** if the gateway reports a timeout yet the operation applied, will calling it again increment further? With counters, the answer can be **yes**.
 
-## 7. Mô hình sự kiện: một event ID ổn định là nguồn chân lý
+## 7. Event Model: A Stable Event ID as Source of Truth
 
-Khi kiểm soát duplicate là yêu cầu bắt buộc, bước đầu thường là lưu **thông tin bất biến của sự kiện** với một định danh đủ mạnh.
+When duplicate control is mandatory, the first step is persisting **immutable event details** under a strong identifier.
 
-### 7.1. Khóa dedup phải định nghĩa đúng phạm vi
+### 7.1. Dedup Key Must Define the Right Scope
 
-Nếu business cho phép event ID duy nhất **trong mỗi tenant**, bảng tra theo ID có thể dùng:
+If business rules scope event ID uniqueness **per tenant**, the lookup-by-ID table can use:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.event_by_tenant_id (
@@ -293,17 +293,17 @@ CREATE TABLE IF NOT EXISTS learning.event_by_tenant_id (
 );
 ```
 
-Hai thành phần `(tenant_id,event_id)` tạo một composite partition key. Bảng này phục vụ truy vấn **biết chính xác ID của event**, không phải quét tất cả event theo ngày.
+Both `(tenant_id,event_id)` form a composite partition key. This table serves queries **knowing the exact event ID**, not scanning all events by day.
 
-Lợi ích của khóa theo ID:
+Benefits of keying by ID:
 
-- Hai lần nhận **cùng tenant/event ID** nhắm tới **cùng hàng**.
-- Có thể tìm event theo ID để phân biệt duplicate hợp lệ với xung đột payload.
-- Không để hai message cùng ID nhưng khác `occurred_at` hoặc ngày bucket tự động trở thành hai khóa khác nhau.
+- Two deliveries with the **same tenant/event ID** hit the **same row**.
+- You can look up the event by ID to distinguish valid duplicates from payload conflicts.
+- Prevents two messages with the same ID but differing `occurred_at` or bucket dates from silently becoming two distinct keys.
 
-**Điểm đánh đổi:** Bảng tra theo ID không trực tiếp hỗ trợ query “mọi event của tenant trong ngày” một cách hiệu quả. Cassandra thiết kế **theo query pattern**, nên khi cần timeline/aggregation theo ngày phải có cách chiếu/phân bucket riêng, với cơ chế đồng bộ và recovery được thiết kế rõ ràng.
+**Trade-off:** a lookup-by-ID table does not efficiently support "all events for tenant on day X". Cassandra designs **around query patterns**, so daily timelines/aggregations need separate projections/buckets with explicitly designed sync and recovery.
 
-### 7.2. Ghi có điều kiện IF NOT EXISTS
+### 7.2. Conditional Insert with IF NOT EXISTS
 
 ```sql
 INSERT INTO learning.event_by_tenant_id (
@@ -321,17 +321,17 @@ INSERT INTO learning.event_by_tenant_id (
 ) IF NOT EXISTS;
 ```
 
-Đây là một **lightweight transaction (LWT)**. Kết quả CQL có thông tin `[applied]`:
+This is a **lightweight transaction (LWT)**. The CQL result includes `[applied]`:
 
-- `true`: hàng chưa tồn tại tại thời điểm điều kiện được phối hợp và statement đã được áp dụng theo kết quả thành công.
-- `false`: khóa đã tồn tại, vì thế **không chèn hàng mới**.
-- Timeout/lỗi kết nối: **chưa xác định chắc chắn** mutation đã applied hay chưa từ lỗi ấy.
+- `true`: the row did not exist when the condition was coordinated and the statement applied.
+- `false`: the key already existed, so **no new row was inserted**.
+- Timeout/connection error: **uncertain** from the error alone whether the mutation applied.
 
-`[applied]=false` **chưa đủ** để kết luận đó là duplicate hợp lệ. Nếu cùng `eventId` nhưng `businessKey`, `delta` hoặc nội dung canonical khác, ứng dụng phải báo **ID collision/payload conflict**, không gộp hai sự kiện khác nhau.
+`[applied]=false` **is not enough** to conclude it is a benign duplicate. If the same `eventId` arrives with a different `businessKey`, `delta`, or canonical content, the application must raise an **ID collision/payload conflict**, not merge two distinct events.
 
-### 7.3. Tạo payload_hash đúng cách
+### 7.3. Computing `payload_hash` Properly
 
-Hash nên tính từ **một biểu diễn canonical** của những trường quyết định identity và nội dung bất biến:
+Compute the hash from a **canonical representation** of fields governing identity and immutable content:
 
 ```text
 canonical content:
@@ -341,15 +341,15 @@ occurredAt canonical UTC millis | delta | schemaVersion
 payloadHash = SHA-256(canonical UTF-8 bytes)
 ```
 
-Không hash ngẫu nhiên thứ tự trường JSON, whitespace hay chuỗi thời gian khác zone nếu các biểu diễn đó có thể khác nhau giữa lần retry. Với trường số, xác định kiểu/scale, và phân biệt null/missing.
+Never hash arbitrary JSON key orders, whitespace, or timezone-varying timestamps if representations can vary across retries. For numeric fields, fix types/scales and distinguish null from missing.
 
-Hash là công cụ **so sánh tính toàn vẹn**, không phải thay thế xác thực, phân quyền hoặc bảo vệ khỏi kẻ tấn công biết cách tạo nội dung mới. Khi event chứa PII, tránh log cả payload hoặc lưu thông tin ngoài chính sách retention.
+Hashing is an **integrity comparison tool**, not a replacement for authentication, authorization, or protection against attackers fabricating new payloads. When events contain PII, avoid logging raw payloads or retaining data beyond policy.
 
-## 8. Spring Data Cassandra: entity/repository đọc theo event ID
+## 8. Spring Data Cassandra: Entity/Repository Reading by Event ID
 
-Sử dụng bảng `event_by_tenant_id` ở phần trên.
+Using table `event_by_tenant_id` from above.
 
-### 8.1. Entity có composite partition key
+### 8.1. Entity with Composite Partition Key
 
 ```java
 package com.example.metrics.event;
@@ -405,11 +405,11 @@ public class EventRecord {
     public Integer getDelta() { return delta; }
     public String getPayloadHash() { return payloadHash; }
 
-    // Bổ sung factory/constructor, validation và immutable update policy.
+    // Add factory/constructor, validation, and immutable update policy.
 }
 ```
 
-### 8.2. Repository tra theo đầy đủ khóa
+### 8.2. Repository Querying by Full Key
 
 ```java
 package com.example.metrics.event;
@@ -436,13 +436,13 @@ public interface EventRecordRepository
 }
 ```
 
-`MapId` là cách biểu diễn ID tổng hợp theo metadata Spring Data cho entity khai báo các primary key columns trực tiếp. Trong hệ thống thực tế có thể dùng `@PrimaryKeyClass` với ID type riêng.
+`MapId` represents composite IDs per Spring Data metadata for entities declaring primary key columns directly. Production systems may also use `@PrimaryKeyClass` with a dedicated ID type.
 
-**Cảnh báo quan trọng:** `repository.save(event)` thông thường không tự có semantics `INSERT ... IF NOT EXISTS` chỉ vì entity có primary key. Để chống duplicate có **điều kiện tạo mới**, hãy dùng API conditional insert có hợp đồng rõ, hoặc prepared CQL LWT và kiểm tra `[applied]`.
+**Important warning:** standard `repository.save(event)` does not automatically gain `INSERT ... IF NOT EXISTS` semantics merely because the entity has a primary key. To deduplicate via **conditional insert**, use a conditional insert API with an explicit contract or prepared CQL LWT and check `[applied]`.
 
-### 8.3. Java Driver kiểm soát kết quả dedup
+### 8.3. Java Driver Checking Dedup Results
 
-`EventCommand` là DTO bất biến chứa thông tin dùng để đăng ký sự kiện:
+`EventCommand` is an immutable DTO carrying registration details:
 
 ```java
 package com.example.metrics.event;
@@ -464,7 +464,7 @@ public record EventCommand(
 }
 ```
 
-`eventDay` và `payloadHash` phải được chuẩn hóa nhất quán ở biên ingest; một lần retry không được tự đổi các trường bất biến của cùng `eventId`.
+`eventDay` and `payloadHash` must be normalized consistently at the ingest boundary; a retry must never alter immutable fields of the same `eventId`.
 
 ```java
 package com.example.metrics.event;
@@ -507,7 +507,7 @@ public final class EventRegistrationGateway {
 
         if (result == null) {
             throw new IllegalStateException(
-                "Khong nhan duoc ket qua LWT"
+                "Did not receive LWT result"
             );
         }
 
@@ -516,60 +516,60 @@ public final class EventRegistrationGateway {
 }
 ```
 
-Đoạn code dùng record `EventCommand` bên trên. Khi đưa vào dự án, bổ sung validation cho các trường bắt buộc, chuẩn hóa `eventDay` và `payloadHash`, xác thực quyền ghi tenant, xử lý LWT timeout và kiểm soát retry. Gateway chỉ minh họa **ghi event duy nhất**, chưa thực hiện tăng metric.
+This code uses the `EventCommand` record above. In a real project, add validation for required fields, normalize `eventDay` and `payloadHash`, authorize tenant write access, handle LWT timeouts, and control retries. The gateway only illustrates **unique event persistence**, not incrementing the metric yet.
 
-Khi `false`, đọc lại `EventRecord` theo khóa và so sánh `payloadHash`/business identity. **Không tự động bỏ qua mọi `false` như duplicate hợp lệ.**
+When `false`, read back `EventRecord` by key and compare `payloadHash`/business identity. **Never automatically ignore every `false` as a valid duplicate.**
 
-## 9. Bẫy lớn: tạo marker IF NOT EXISTS rồi tăng counter
+## 9. Big Trap: Creating an IF NOT EXISTS Marker Then Incrementing a Counter
 
-Một đoạn mã trông có vẻ hợp lý nhưng **không bảo đảm “một event tính đúng một lần”**:
+Code that looks reasonable yet **does not guarantee "each event counted exactly once"**:
 
 ```java
-// ANTI-PATTERN nếu cần bảo đảm tổng chính xác:
+// ANTI-PATTERN if an exact total is required:
 if (eventGateway.createIfAbsent(event)) {
     counterGateway.add(
         event.tenantId(), event.eventDay(), 0, event.delta());
 }
 ```
 
-Điểm lỗi:
+Failure point:
 
 ```mermaid
 sequenceDiagram
     participant Broker as Broker
     participant Consumer as Consumer
-    participant Events as Bảng event IF NOT EXISTS
-    participant Counter as Bảng counter
+    participant Events as Event table IF NOT EXISTS
+    participant Counter as Counter table
 
-    Broker->>Consumer: E (lần 1)
+    Broker->>Consumer: E (attempt 1)
     Consumer->>Events: INSERT E IF NOT EXISTS
     Events-->>Consumer: [applied]=true
-    Note over Consumer: Crash trước khi tăng counter
-    Broker->>Consumer: E (phát lại)
+    Note over Consumer: Crash before incrementing counter
+    Broker->>Consumer: E (redelivered)
     Consumer->>Events: INSERT E IF NOT EXISTS
     Events-->>Consumer: [applied]=false
-    Note over Consumer: Bỏ qua duplicate
-    Note over Counter: Counter chưa từng tăng cho E
+    Note over Consumer: Skips duplicate
+    Note over Counter: Counter never incremented for E
 ```
 
-Nếu đảo thứ tự thành **tăng counter trước rồi ghi marker**, crash ở giữa gây nguy cơ **tăng hai lần** sau replay. Không có cách đổi thứ tự hai statement riêng trên hai partition/bảng để tự tạo all-or-nothing.
+Reversing the order to **increment counter first and write marker second** risks **double-incrementing** after a crash in between and replay. No ordering of two separate statements across two partitions/tables creates all-or-nothing atomicity.
 
-**LOGGED BATCH không phải transaction SQL nhiều partition**, và counter mutations không được trộn với non-counter mutations trong một batch. Không dùng `BEGIN BATCH` như lời giải giản lược để bảo đảm dedup + counter.
+**LOGGED BATCH is not a multi-partition SQL transaction**, and counter mutations cannot be mixed with non-counter mutations in a batch. Never use `BEGIN BATCH` as a shortcut to guarantee dedup + counter atomicity.
 
-### Kết luận từ failure window
+### Takeaways from the Failure Window
 
-Muốn đảm bảo tổng cuối đúng, cần ít nhất một trong những hướng sau:
+To guarantee the final total is accurate, use at least one of these approaches:
 
-- Lưu **các đóng góp duy nhất làm nguồn chân lý**, rồi tính/rebuild rollup từ chúng.
-- Có **luồng sự kiện bền vững có thể replay**, và ghi **tổng + checkpoint** theo một phép CAS trên cùng hàng/partition.
-- Dùng một nền tảng stream/transaction có hợp đồng xử lý exactly-once phù hợp, rồi kiểm tra cả ranh giới đổ dữ liệu vào Cassandra.
-- Thiết kế một ranh giới nguyên tử đặc thù với sự kiện-marker và state nếu Cassandra hỗ trợ đúng mô hình, nhưng phải chứng minh qua CQL/integration test; không giả định mọi bảng/partition có thể điều kiện hóa trong một transaction.
+- Persist **unique contributions as the source of truth**, then compute/rebuild rollups from them.
+- Maintain a **durable replayable event stream**, and write **total + checkpoint** via a single CAS operation on the same row/partition.
+- Use a streaming/transaction platform with an appropriate exactly-once contract, while verifying the boundary where data lands in Cassandra.
+- Design a narrow atomic boundary combining marker+state in one partition if Cassandra supports the model cleanly, proving it with CQL/integration tests—never assuming arbitrary tables/partitions share a single transaction.
 
-## 10. Mô hình B: mỗi đóng góp có event ID, tổng có thể tính lại
+## 10. Model B: Each Contribution Has an Event ID, Totals Are Recomputable
 
-Nếu yêu cầu quan trọng nhất là **không đếm trùng khi tổng hợp**, thay vì cập nhật một con số tại thời điểm ingest, lưu **một hàng đại diện cho từng đóng góp được chấp nhận**.
+When the top priority is **never double-counting during aggregation**, instead of mutating a running count at ingest time, store **one row representing each accepted contribution**.
 
-### 10.1. Schema phục vụ đọc theo metric và bucket
+### 10.1. Schema for Reading by Metric and Bucket
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.metric_contributions_by_day (
@@ -587,27 +587,27 @@ CREATE TABLE IF NOT EXISTS learning.metric_contributions_by_day (
 );
 ```
 
-Schema được thiết kế theo query “lấy các đóng góp của một metric trong một ngày/shard”, với:
+This schema serves the query "fetch contributions for a metric on a day/shard", with:
 
 - Composite partition key `(tenant_id, metric_key, event_day, shard)`.
-- Clustering key `event_id` đảm bảo **một hàng trong shard cho một ID**.
-- `delta` là đóng góp +1/-1 hoặc một lượng định nghĩa bởi nghiệp vụ.
-- `occurred_at` là cột thông tin, không tạo thứ tự quét theo thời gian ở schema này.
+- Clustering key `event_id` ensuring **one row per ID within the shard**.
+- `delta` as `+1`/`-1` or a business-defined quantity.
+- `occurred_at` as an informational column, not defining time ordering in this schema.
 
-**Giới hạn phạm vi dedup:** khóa này chỉ chống duplicate khi event luôn đi đến **cùng metric/day/shard**. Nếu cùng `eventId` có thể tới bucket/shard khác do retry, hệ thống có thể lưu hai hàng. Cần canonical routing ổn định hoặc một registry duy nhất `(tenant_id,event_id)` ở đầu vào, với quy trình recovery phù hợp.
+**Dedup scope limit:** this key only prevents duplicates when an event always routes to the **same metric/day/shard**. If the same `eventId` can hit another bucket/shard on retry, two rows can be stored. You need stable canonical routing or a unique `(tenant_id,event_id)` registry at ingress with proper recovery.
 
-### 10.2. Shard phải được tính xác định
+### 10.2. Shards Must Be Computed Deterministically
 
 ```java
-// Ý tưởng phân phối, không dùng hashCode() ngẫu nhiên theo process.
+// Distribution idea; do not use process-dependent random hashCode().
 int shard = Math.floorMod(stableHash(eventId), shardCount);
 ```
 
-`stableHash` phải là thuật toán hash **được định nghĩa rõ và ổn định giữa mọi instance/ngôn ngữ/version**; `shardCount` là một phần của phiên bản mô hình dữ liệu. Nếu đổi shard count giữa các lần replay của cùng event, ID có thể chuyển sang partition khác.
+`stableHash` must be a **well-defined hash algorithm deterministic across instances, languages, and versions**; `shardCount` is part of the data model version. Changing shard count between replays of the same event can route an ID to a different partition.
 
-Một cách đơn giản là lấy byte của UUID và dùng thuật toán băm cố định có test vectors. Không dựa vào cache, node hiện tại hay round-robin để chọn shard cho một event cần dedup.
+A simple approach hashes UUID bytes with a fixed algorithm covered by test vectors. Never rely on caches, current node, or round-robin to pick shards for events requiring deduplication.
 
-### 10.3. Ghi một đóng góp có điều kiện
+### 10.3. Writing a Contribution Conditionally
 
 ```sql
 INSERT INTO learning.metric_contributions_by_day (
@@ -624,25 +624,25 @@ INSERT INTO learning.metric_contributions_by_day (
 ) IF NOT EXISTS;
 ```
 
-Nếu `[applied]=true`, có một đóng góp mới. Nếu `false`, **không tăng một con số**; tra hàng đã có và xác nhận đây là cùng event.
+If `[applied]=true`, a new contribution was recorded. If `false`, **do not increment any count**; look up the existing row and confirm it is the same event.
 
-Cần cân nhắc chi phí **LWT cho mỗi event**; đây là đánh đổi để có một tập sự kiện duy nhất trực tiếp trong Cassandra.
+Consider the cost of **per-event LWT**; that is the trade-off for maintaining a deduplicated event set directly in Cassandra.
 
-### 10.4. Tổng được định nghĩa từ tập đóng góp, không từ số lượt gọi
+### 10.4. Totals Are Defined Over Contributions, Not Call Counts
 
 ```text
-Tổng(metric, ngày) = SUM(delta) của
-  các hàng đóng góp hợp lệ, duy nhất,
-  trong các shards thuộc metric/ngày.
+Total(metric, day) = SUM(delta) of
+  valid, unique contribution rows
+  across shards belonging to metric/day.
 ```
 
-Nếu đóng góp là sự kiện tuyệt đối có `delta=1`, tổng là số hàng đóng góp hợp lệ. Nếu có event hủy/bù trừ, `delta=-1` có thể đại diện nghiệp vụ, nhưng phải tránh ghi hai phiên bản trái nhau cho cùng ID và có quy tắc hủy/đảo sự kiện.
+If contributions are absolute events with `delta=1`, the total is the count of valid contribution rows. If cancellations/offsets exist, `delta=-1` can represent business reversals, provided conflicting versions are not written under the same ID and cancellation/reversal rules are explicit.
 
-**Không dùng `SELECT COUNT(*)` trên một partition khổng lồ cho mỗi request HTTP** để thay counter: trên Cassandra, đếm nhiều hàng có thể cần quét/đọc rất lớn. Hãy thiết kế **rollup bất đồng bộ, rebuild theo bucket**, hoặc caching có thời hạn đi cùng cam kết độ trễ cập nhật.
+**Never run `SELECT COUNT(*)` over a huge partition on every HTTP request** as a counter replacement: in Cassandra, counting many rows requires heavy scanning/reads. Design **asynchronous rollups, per-bucket rebuilds**, or time-bounded caching paired with documented staleness SLAs.
 
-### 10.5. Nếu cần query sự kiện theo thời gian
+### 10.5. If Querying Events by Time Is Needed
 
-Bảng dùng `event_id` làm clustering key sẽ không tối ưu cho range `occurred_at`. Khi API cần timeline, có thể tạo bảng phụ:
+A table using `event_id` as its clustering key is not optimized for `occurred_at` range queries. When an API needs a timeline, create a companion table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.events_by_tenant_day (
@@ -659,11 +659,11 @@ CREATE TABLE IF NOT EXISTS learning.events_by_tenant_day (
 );
 ```
 
-Đây là **read model khác**. Khi ghi cả hai bảng, phải có cơ chế phát lại/đối soát nếu một đường ghi thất bại; Cassandra không tự bảo đảm atomicity/isolation xuyên mọi partition.
+This is a **separate read model**. When writing both tables, include replay/reconciliation if one write fails; Cassandra does not automatically provide cross-partition atomicity/isolation.
 
-## 11. Tại sao một bảng event vẫn chưa tự cho ra aggregate realtime đúng?
+## 11. Why Doesn't an Event Table Automatically Yield Exact Real-Time Aggregates?
 
-Giả sử `metric_contributions_by_day` đã chống duplicate thành công. Ứng dụng muốn cập nhật bảng:
+Suppose `metric_contributions_by_day` deduplicates successfully. The application wants to update:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.metric_totals_by_day (
@@ -676,7 +676,7 @@ CREATE TABLE IF NOT EXISTS learning.metric_totals_by_day (
 );
 ```
 
-Một phép đọc rồi ghi:
+A read-then-write:
 
 ```text
 oldTotal = SELECT total
@@ -684,44 +684,44 @@ newTotal = oldTotal + delta
 UPDATE total = newTotal
 ```
 
-vẫn có thể **mất cập nhật khi hai worker chạy đồng thời**:
+still suffers **lost updates when two workers run concurrently**:
 
 ```text
-A đọc total = 10
-B đọc total = 10
-A ghi total = 11
-B ghi total = 11
-=> Thực tế hai event mới, tổng vẫn 11 thay vì 12
+A reads total = 10
+B reads total = 10
+A writes total = 11
+B writes total = 11
+=> Actually two new events, yet total stays 11 instead of 12
 ```
 
-Nếu dùng counter thay `bigint`, vấn đề lost update kiểu đọc-ghi được giảm nhưng **rủi ro double increment sau retry** lại xuất hiện. Nếu dùng `IF version = ?` để CAS số tổng mà không lưu thông tin đã xử lý, replay một event có thể tăng thêm lần nữa.
+Swapping `bigint` for a counter removes read-write lost updates, yet **reintroduces double-increment risks on retry**. Using `IF version = ?` to CAS the total without recording processed progress still lets a replayed event add twice.
 
-Vì vậy cần **cả hai lớp vấn đề**:
+Therefore, **both layers are needed**:
 
-1. **Định danh/khử trùng lặp đóng góp**.
-2. **Cập nhật tổng hợp và checkpoint theo cách recoverable**.
+1. **Contribution identity / deduplication**.
+2. **Recoverable aggregation and checkpoint updates**.
 
-Một bảng đóng góp bất biến cho phép **rebuild tổng đúng** theo tập hàng hợp lệ; đây có thể là hợp đồng đủ tốt cho báo cáo cuối ngày. Nếu muốn tổng realtime với độ trễ thấp, cần thiết kế pipeline có thể kiểm tra và phát lại.
+An immutable contribution table lets you **rebuild exact totals** over valid rows; that may be a sufficient contract for end-of-day reports. For low-latency real-time totals, design an auditable, replayable pipeline.
 
-## 12. Mô hình C: tổng hợp theo offset có checkpoint và CAS
+## 12. Model C: Offset-Based Aggregation with Checkpointing and CAS
 
-Một lựa chọn khi đã có **durable ordered event log** (ví dụ một broker có partition/offset ổn định) là lưu **giá trị tổng và offset cuối cùng đã áp dụng trong cùng hàng Cassandra**, rồi cập nhật cả hai bằng LWT/CAS.
+When a **durable ordered event log** already exists (such as a broker with stable partitions/offsets), an option is storing **both the total and the last applied offset in the same Cassandra row**, updating both atomically with LWT/CAS.
 
-### 12.1. Điều kiện tiên quyết rất quan trọng
+### 12.1. Critical Prerequisites
 
-Mô hình này có thể chống **redelivery của cùng một record/offset**, nếu:
+This model prevents **redeliveries of the same record/offset** if:
 
-1. Mỗi record có cặp `(sourcePartition, sourceOffset)` ổn định sau replay.
-2. Các record của **cùng source partition** được xử lý **đúng thứ tự**; không xử lý offset 105 trước 104 rồi coi 104 đã xong.
-3. State lưu `lastOffset` tương ứng **chính xác một nguồn/partition** có thứ tự ấy.
-4. Mỗi event có semantics bất biến (`delta`, `metricKey`, bucket...).
-5. Các bản ghi được xử lý lại cho một aggregation shard sử dụng đúng cùng khóa state.
-6. Nếu business producer có thể phát **cùng eventId ở hai offsets khác nhau**, checkpoint offset **không tự dedup eventId**. Cần tầng chống trùng lặp business trước hoặc nguồn sự kiện canonical được cam kết.
-7. Có chính sách khi đổi số partition, resharding, schema và source retention.
+1. Each record has a `(sourcePartition, sourceOffset)` pair that remains stable across replays.
+2. Records within the **same source partition** are processed **in strict order**; never process offset 105 before 104 and mark 104 done.
+3. State stores `lastOffset` corresponding to **exactly one ordered source/partition**.
+4. Each event has immutable semantics (`delta`, `metricKey`, bucket, etc.).
+5. Replayed records for an aggregation shard map to the exact same state key.
+6. If a business producer can emit **the same `eventId` at two different offsets**, offset checkpointing **does not deduplicate `eventId`**. An upstream business dedup layer or committed canonical event source is needed.
+7. Policies exist for partition count changes, resharding, schema evolution, and source retention.
 
-**Không nhầm “một offset chỉ áp dụng một lần” với “một business event ID chỉ áp dụng một lần”.** Hai lời hứa này khác nhau.
+**Do not confuse "an offset applies only once" with "a business event ID applies only once".** Those are two distinct promises.
 
-### 12.2. Schema cho một snapshot theo source partition
+### 12.2. Schema for a Per-Source-Partition Snapshot
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.metric_progress_by_day_source (
@@ -738,11 +738,11 @@ CREATE TABLE IF NOT EXISTS learning.metric_progress_by_day_source (
 );
 ```
 
-Ở đây `applied_total` là **`bigint` thường**, không phải Cassandra `counter`. Lý do: cần ghi **giá trị tuyệt đối mới** cùng checkpoint và version trong một conditional mutation.
+Here `applied_total` is a **regular `bigint`**, not a Cassandra `counter`. Reason: we must write a **new absolute value** together with the checkpoint and version in one conditional mutation.
 
-Mỗi `source_partition` có một state riêng. Hệ thống tổng hợp metric/ngày có thể lấy các state shard hợp lệ rồi cộng lại ở tầng service (với số shard hữu hạn), hoặc tạo rollup cao hơn với cơ chế idempotency riêng.
+Each `source_partition` holds its own state. A service computing the metric/day total fetches active shard states and sums them in the application (with bounded shard counts), or builds higher-level rollups with their own idempotency.
 
-### 12.3. Khởi tạo state một lần bằng LWT
+### 12.3. One-Time State Initialization with LWT
 
 ```sql
 INSERT INTO learning.metric_progress_by_day_source (
@@ -755,11 +755,11 @@ INSERT INTO learning.metric_progress_by_day_source (
 ) IF NOT EXISTS;
 ```
 
-`last_offset=-1` chỉ là giá trị khởi tạo; offset thực của log có thể bắt đầu từ giá trị khác. Không dựa trên giá trị âm nếu nguồn có quy tắc offset khác. Nếu khởi tạo bị timeout, kiểm tra lại state; đừng ghi đè bằng `INSERT` không điều kiện.
+`last_offset=-1` is merely an initial sentinel; actual log offsets may start elsewhere. Do not rely on negative sentinels if your source uses different offset rules. If initialization times out, re-read state rather than overwriting with an unconditional `INSERT`.
 
-### 12.4. Tính tổng mới và ghi cùng offset bằng CAS
+### 12.4. Computing New Total and Writing Offset Together via CAS
 
-Giả sử state hiện tại:
+Suppose current state is:
 
 ```text
 applied_total = 41
@@ -767,7 +767,7 @@ last_offset   = 120
 version       = 9
 ```
 
-Consumer nhận record cùng source partition ở offset 121, `delta=1`:
+The consumer receives a record on the same source partition at offset 121, `delta=1`:
 
 ```sql
 UPDATE learning.metric_progress_by_day_source
@@ -781,31 +781,31 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 IF version = 9;
 ```
 
-Nếu `[applied]=true`, cả `applied_total`, `last_offset` và `version` của hàng được ghi **theo cùng conditional mutation**.
+If `[applied]=true`, `applied_total`, `last_offset`, and `version` for that row are written **in the same conditional mutation**.
 
-Nếu consumer crash **sau CAS nhưng trước khi ACK broker**, record 121 có thể được phát lại. Khi đọc state thấy `last_offset >= 121`, consumer nhận biết **đã áp dụng offset đó** và không cộng lại.
+If the consumer crashes **after CAS but before ACKing the broker**, record 121 may be redelivered. Reading state shows `last_offset >= 121`, so the consumer recognizes **that offset already applied** and skips re-adding.
 
-Nếu consumer crash **trước CAS**, state vẫn có offset 120; record 121 được replay và thử lại.
+If the consumer crashes **before CAS**, state still holds offset 120; record 121 is replayed and retried.
 
-Nếu CAS trả `false` vì worker khác đã tăng version, consumer phải **đọc lại state** và quyết định theo lastOffset. Không tự lấy total 41 cộng một lần nữa rồi retry mù.
+If CAS returns `false` because another worker bumped the version, the consumer must **re-read state** and decide based on `lastOffset`. Never blindly take total 41, add again, and retry.
 
-### 12.5. Điều kiện xử lý thứ tự
+### 12.5. In-Order Processing Requirement
 
-Nếu các offset 121, 122, 123 thuộc cùng source partition nhưng nhận/áp dụng không đúng thứ tự, việc ghi `last_offset=123` trước 121 và 122 có thể khiến hệ thống **bỏ sót** hai event trước.
+If offsets 121, 122, and 123 belong to the same source partition yet are received/applied out of order, writing `last_offset=123` before 121 and 122 causes the system to **skip** the two earlier events.
 
-Vì vậy, worker cần đảm bảo:
+Therefore, workers must guarantee:
 
-- Trong mỗi source partition, xử lý **tuần tự** hoặc có protocol reorder/commit watermark đúng.
-- Không ACK/advance checkpoint vượt qua một event chưa áp dụng.
-- Khi shard/partition ownership thay đổi, worker mới đọc state/cursor trước khi bắt đầu xử lý.
-- Không dùng một offset của source partition A để so với offset của partition B.
-- Khi một source record được chiếu tới nhiều metric, mỗi projection state có checkpoint/khả năng resume riêng.
+- Within each source partition, process **sequentially** or use a strict reorder/commit-watermark protocol.
+- Never ACK/advance checkpoints past an unapplied event.
+- When shard/partition ownership shifts, the new worker reads state/cursor before processing.
+- Never compare an offset from source partition A against partition B's offset.
+- When one source record projects to multiple metrics, each projection state tracks its own checkpoint/resume ability.
 
-Một consumer có thể xử lý **nhiều source partitions song song** để tăng throughput, miễn là giữ thứ tự cần thiết trong từng partition.
+A consumer can process **multiple source partitions in parallel** to boost throughput, provided ordering is preserved within each partition.
 
-## 13. Java Driver: conditional update tổng và checkpoint
+## 13. Java Driver: Conditional Update for Total and Checkpoint
 
-### 13.1. DTO có offset nguồn
+### 13.1. DTO with Source Offset
 
 ```java
 package com.example.metrics.projection;
@@ -825,9 +825,9 @@ public record MetricEvent(
 }
 ```
 
-`eventId` được giữ trong event để audit/đối soát, nhưng **điều kiện replay ở ví dụ này dựa trên source offset**, không tự so sánh ID. Nếu một event ID xuất hiện ở hai offset khác nhau, service phải có chính sách dedup business riêng.
+`eventId` is retained in the event for auditing/reconciliation, though **replay gating in this example relies on source offset**, not ID comparison. If an event ID appears at two distinct offsets, the service needs a separate business dedup policy.
 
-### 13.2. Gateway với CAS và retry có giới hạn
+### 13.2. Gateway with CAS and Bounded Retries
 
 ```java
 package com.example.metrics.projection;
@@ -882,10 +882,10 @@ public final class MetricProjectionGateway {
                 || event.eventId() == null
                 || event.sourcePartition() < 0
                 || event.sourceOffset() < 0) {
-            throw new IllegalArgumentException("Event khong hop le");
+            throw new IllegalArgumentException("Invalid event");
         }
 
-        // Idempotent create-if-absent cho state.
+        // Idempotent create-if-absent for state.
         session.execute(
             init.bind(
                 event.tenantId(), event.metricKey(),
@@ -907,13 +907,13 @@ public final class MetricProjectionGateway {
 
             if (current == null) {
                 throw new IllegalStateException(
-                    "State chua san sang sau khoi tao"
+                    "State not ready after initialization"
                 );
             }
 
             long lastOffset = current.getLong("last_offset");
             if (event.sourceOffset() <= lastOffset) {
-                // Da xu ly offset nay; yeu cau xu ly dung thu tu.
+                // Already processed this offset; requires in-order processing.
                 return false;
             }
 
@@ -942,79 +942,79 @@ public final class MetricProjectionGateway {
                 return true;
             }
 
-            // CAS conflict: doc lai, dung offset de tranh cong lan nua.
+            // CAS conflict: re-read and check offset to avoid adding twice.
         }
 
         throw new IllegalStateException(
-            "Qua nhieu xung dot CAS; can backoff/retry co gioi han"
+            "Too many CAS conflicts; bounded backoff/retry required"
         );
     }
 }
 ```
 
-**Phạm vi chính xác của ví dụ:**
+**Exact scope of this example:**
 
-- Nó là **mẫu cơ chế projection**, không phải giải pháp exactly-once toàn hệ thống.
-- Nó giả định **xử lý source partition theo thứ tự** và event mapping tới state ổn định.
-- Nó **chống replay cùng offset**; không chống cùng `eventId` xuất hiện ở offset khác.
-- `init` theo LWT ở mỗi lần gọi khá đắt. Production nên **khởi tạo state theo bucket/shard** hoặc cache thông tin đã khởi tạo có thể đối soát, thay vì bắt đầu mọi event bằng một Paxos round riêng.
-- Sau CAS conflict, code đọc lại state nhưng không thực hiện backoff; production cần backoff/jitter, giới hạn tổng deadline và metrics.
-- **Timeout LWT có thể là unknown outcome**: nếu `session.execute(...)` ném timeout, code không tự kết luận mutation đã thất bại. Caller cần recovery/readback/replay theo offset. Không nuốt exception rồi tăng thêm một cách mù quáng.
-- Giới hạn `4` lần thử là ví dụ; nếu một hàng quá hot, phải shard/đổi mô hình, không chỉ tăng số lần.
-- `Math.addExact` giúp báo overflow trong `bigint`; vẫn phải validate `delta` theo luật nghiệp vụ.
-- Nếu cluster multi-DC, cần xem xét `LOCAL_SERIAL`/`SERIAL` và read/write CL phù hợp khả năng giao nhau/semantics cần thiết.
+- It is a **projection mechanism pattern**, not a system-wide exactly-once solution.
+- It assumes **in-order source partition processing** and stable mapping from event to state.
+- It **prevents same-offset replays**; it does not prevent the same `eventId` appearing at a different offset.
+- Running LWT `init` on every call is expensive. Production should **pre-initialize state per bucket/shard** or cache verifiable initialization state rather than starting every event with a Paxos round.
+- On CAS conflict, the code re-reads state without backoff; production needs backoff/jitter, total deadline bounds, and metrics.
+- **LWT timeouts can be unknown outcomes**: if `session.execute(...)` throws a timeout, never conclude the mutation failed. Callers need recovery/readback/replay by offset; never swallow exceptions and blindly add again.
+- The `4` attempt cap is illustrative; if a row is too hot, shard or change the model rather than merely raising attempts.
+- `Math.addExact` detects `bigint` overflow; still validate `delta` per business rules.
+- In multi-DC clusters, evaluate `LOCAL_SERIAL`/`SERIAL` and read/write CLs for required quorum intersection and semantics.
 
-### 13.3. Không tự commit nguồn trước khi CAS thành công
+### 13.3. Never Commit the Source Before CAS Succeeds
 
-Một chu trình đúng về thứ tự ý tưởng:
+Conceptually sound order:
 
 ```text
 receive record(offset)
   -> map metric/bucket/shard
   -> apply CAS(total, last_offset)
-  -> nếu thành công hoặc offset đã applied: mới advance nguồn
-  -> nếu timeout chưa rõ: readback/replay theo cơ chế nguồn
+  -> only if succeeded or offset already applied: advance source
+  -> if uncertain timeout: readback/replay per source mechanism
 ```
 
-Nếu broker ACK/commit offset **trước** khi state Cassandra được cập nhật, process crash có thể làm mất event khỏi phép tổng hợp.
+If the broker ACKs/commits offsets **before** Cassandra state updates, a process crash drops events from the aggregate.
 
-Khi broker và Cassandra là hai hệ khác nhau, **không có một transaction chung tự động**. Giá trị `last_offset` trong Cassandra giúp khôi phục sau redelivery, nhưng vẫn phải thiết kế retention/rebalance, quyền sở hữu partition và khả năng replay của broker.
+When the broker and Cassandra are separate systems, **there is no automatic shared transaction**. `last_offset` in Cassandra supports recovery after redeliveries, yet you must still design broker retention/rebalancing, partition ownership, and replayability.
 
-## 14. Giới hạn của offset CAS: duplicate eventId ở offset khác
+## 14. Limitation of Offset CAS: Duplicate eventId at Different Offsets
 
-Giả sử producer gửi:
+Suppose a producer sends:
 
 ```text
 offset 100 -> eventId X, delta +1
 offset 101 -> eventId X, delta +1  (business duplicate)
 ```
 
-Gateway phần 13 nhìn thấy **hai offset mới**, nên có thể cộng **hai lần**. CAS đang bảo vệ phép chiếu trước **giao lại một source record**, không trước business duplicate đã tồn tại **hai record khác nhau trong log**.
+The gateway in section 13 sees **two new offsets**, so it can add **twice**. CAS protects the projection against **redelivering one source record**, not against business duplicates that exist as **two distinct records in the log**.
 
-Muốn đảm bảo mỗi `eventId` chỉ góp một lần, cần bổ sung **một cách dedup có thể khôi phục**:
+To guarantee each `eventId` contributes only once, add a **recoverable deduplication layer**:
 
-1. **Nguồn đầu vào chuẩn hóa:** producer/ingest tạo một log canonical trong đó một business event chỉ phát một lần, với cơ chế dedup bền vững và kiểm thử recovery.
-2. **Đóng góp bất biến theo ID:** lưu mỗi event vào một hàng có khóa ổn định và conditional insert, sau đó rollup từ **tập đóng góp** theo kỳ/hợp đồng rõ ràng.
-3. **Xử lý stream có state dedup bền vững:** state store/changelog với chính sách giao dịch phù hợp, rồi đổ sang Cassandra qua projection idempotent.
-4. **Một ranh giới nguyên tử đủ hẹp:** nếu chọn mô hình gộp marker+aggregate trong cùng partition bằng conditional operations, phải kiểm chứng tính hợp lệ CQL, thông lượng, kích thước partition và recovery thực tế.
+1. **Canonicalized input source:** producer/ingest builds a canonical log emitting each business event once, with durable dedup and tested recovery.
+2. **Immutable contributions by ID:** store each event in a stably keyed row via conditional insert, then roll up from the **contribution set** per period/contract.
+3. **Stream processing with durable dedup state:** state store/changelog with appropriate transactional policies, pushing idempotent projections to Cassandra.
+4. **A narrow atomic boundary:** if merging marker+aggregate inside one partition using conditional operations, verify CQL validity, throughput, partition size, and real recovery.
 
-**Không được kết hợp tùy tiện `INSERT event IF NOT EXISTS` rồi `apply offset CAS` như một transaction duy nhất.** Nếu process crash sau insert event nhưng trước CAS, lần replay thấy event đã tồn tại mà nhánh code bỏ qua sẽ làm mất một đóng góp.
+**Never arbitrarily combine `INSERT event IF NOT EXISTS` followed by `apply offset CAS` as one transaction.** If the process crashes after inserting the event but before CAS, replay sees the event already exists and skipping loses a contribution.
 
-### Cách phát biểu cam kết phù hợp
+### How to State Guarantees Accurately
 
-Thay vì hứa “exactly once cho toàn hệ thống”, hãy ghi:
+Instead of promising "system-wide exactly once", state:
 
-> “Projection tránh cộng lại cùng source offset khi record được replay, với điều kiện source partition xử lý có thứ tự, checkpoint CAS được lưu bền vững và record vẫn có thể replay; việc loại bỏ duplicate business event ID giữa các offset được bảo đảm bởi tầng dedup riêng.”
+> "The projection avoids double-counting the same source offset on record replay, provided source partitions are processed in order, CAS checkpoints are persisted durably, and records remain replayable; eliminating duplicate business event IDs across offsets is enforced by a separate dedup layer."
 
-Đó là một **hợp đồng kiểm chứng được** và không che giấu những ranh giới còn cần giải quyết.
+That is a **verifiable contract** that does not hide boundaries needing engineering attention.
 
-## 15. Tính tổng từ nhiều shard mà không phải scan toàn cluster
+## 15. Computing Totals Across Multiple Shards Without Full-Cluster Scans
 
-Cả counter trực tiếp và progress snapshot có thể được **shard** để giảm hot partition.
+Both direct counters and progress snapshots can be **sharded** to relieve hot partitions.
 
-### 15.1. Nguồn counter
+### 15.1. Counter Source
 
-Ví dụ metric một ngày có 4 shard `0,1,2,3`. Service đọc bốn partition đã biết:
+Example: a daily metric has 4 shards `0,1,2,3`. The service reads the four known partitions:
 
 ```sql
 SELECT total
@@ -1024,11 +1024,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND shard = 0;
 ```
 
-Lặp với `shard = 1, 2, 3` và cộng tại service. Đừng giả định Cassandra cung cấp `ORDER BY` hoặc `SUM` hiệu quả trên **mọi partition tùy ý** mà không có mô hình truy vấn phù hợp.
+Repeat for `shard = 1, 2, 3` and sum in the service. Never assume Cassandra provides efficient `ORDER BY` or `SUM` across **arbitrary partitions** without an appropriate query model.
 
-### 15.2. Progress snapshot
+### 15.2. Progress Snapshot
 
-Tương tự, với bảng `metric_progress_by_day_source`, truy vấn theo **đầy đủ partition key**:
+Similarly, for `metric_progress_by_day_source`, query by **full partition key**:
 
 ```sql
 SELECT applied_total, last_offset, version
@@ -1039,99 +1039,99 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND source_partition = 3;
 ```
 
-Tổng cuối là phép cộng của những source partitions thuộc metric/day đó theo **danh sách source partitions hợp lệ đã biết**. Nếu một shard chưa cập nhật hoặc không truy cập được, API phải có chính sách **partial/lagging result**, không trả kết quả thiếu mà khẳng định chính xác 100%.
+The final total sums the source partitions belonging to that metric/day across the **known list of active source partitions**. If one shard is lagging or unreachable, the API must apply a **partial/lagging result** policy rather than returning an incomplete sum claiming 100% accuracy.
 
-### 15.3. Thêm shard làm tăng chi phí đọc
+### 15.3. More Shards Increase Read Cost
 
-| Số shard | Mặt tích cực | Mặt hạn chế |
+| Shard Count | Positive | Trade-off |
 | --- | --- | --- |
-| 1 | Đọc tổng nhanh; ít request. | Hot partition, nhiều writer tranh cùng state/CAS. |
-| 4 | Chia tải ghi và contention. | Cần đọc/cộng nhiều partition. |
-| 32 hoặc hơn | Có thể giảm nóng mỗi shard. | Fanout đọc, overhead và complexity tăng; quản lý shard count version. |
+| 1 | Fast total read; few requests. | Hot partition; writers contend on same state/CAS. |
+| 4 | Splits write load and contention. | Must read and sum multiple partitions. |
+| 32 or more | Can cool down each shard. | Higher read fan-out, overhead, and complexity; shard count versioning needed. |
 
-Chọn shard count theo **traffic thực tế**, không phải số cố định trong bài. Nếu thay số shard ở giữa ngày, phải định nghĩa cách đọc cả shard scheme cũ và mới hoặc migration có reconciliation.
+Pick shard counts from **actual traffic**, not fixed textbook numbers. If shard counts change mid-day, define how readers handle both old and new shard schemes or run reconciled migrations.
 
-## 16. Consistency, LWT và giới hạn “đúng sau khi ghi”
+## 16. Consistency, LWT, and Limits of "Correct After Write"
 
-### 16.1. RF và CL không tự sửa double count
+### 16.1. RF and CL Do Not Fix Double-Counting
 
-Trong một DC RF=3:
+In an RF=3 DC:
 
-- `LOCAL_ONE` thường cần một phản hồi replica.
-- `LOCAL_QUORUM` thường cần hai phản hồi.
-- LWT còn có **serial consistency** cho pha đồng thuận.
+- `LOCAL_ONE` typically needs one replica response.
+- `LOCAL_QUORUM` typically needs two responses.
+- LWT also uses **serial consistency** for consensus rounds.
 
-Việc chọn `LOCAL_QUORUM` có thể hữu ích để suy luận trạng thái đọc/ghi theo quorum trong điều kiện thích hợp, nhưng:
+Choosing `LOCAL_QUORUM` helps reason about read/write state via quorum under proper conditions, yet:
 
-- Không biết event ID nào đã được đếm trong một counter.
-- Không khiến retry counter increment trở thành idempotent.
-- Không biến dual-write sang hai bảng thành transaction.
-- Không bảo đảm snapshot nhất quán khi đọc nhiều shard lần lượt.
-- Không chữa source broker bị duplicate theo business ID.
+- Does not know which event IDs were counted in a counter.
+- Does not make retried counter increments idempotent.
+- Does not make dual writes across two tables transactional.
+- Does not guarantee a consistent snapshot when sequentially reading multiple shards.
+- Does not fix a source broker emitting duplicate business IDs.
 
-Đọc tổng từ **nhiều partition** ở nhiều thời điểm có thể thấy các shard đang được cập nhật khác nhau. Nếu báo cáo cần cut-off rõ ràng, cần watermark, cutoff offset hoặc quy trình chốt số liệu.
+Reading totals from **multiple partitions** across distinct moments can observe shards updated to different points. If reports require a sharp cut-off, use watermarks, cutoff offsets, or closing workflows.
 
-### 16.2. LWT có chi phí
+### 16.2. LWT Carries Cost
 
-`INSERT IF NOT EXISTS` và `UPDATE ... IF version = ?` có thêm coordination. Với workload hàng chục nghìn event/giây:
+`INSERT IF NOT EXISTS` and `UPDATE ... IF version = ?` add coordination rounds. Under tens of thousands of events/sec:
 
-- LWT trên một hàng tổng có thể tạo contention.
-- Cùng một event liên tục chạm registry ID có thể làm tăng read/write latency.
-- Quá nhiều shards làm chi phí tính tổng và vận hành tăng.
-- Timeout LWT cần handling khác `[applied]=false`.
-- Theo dõi cả tỷ lệ CAS conflict, p95/p99 latency, in-flight requests, retry và data lag.
+- LWT on a single total row creates contention.
+- Repeatedly hitting the ID registry for duplicates elevates read/write latency.
+- Excessive shards inflate aggregation and operational costs.
+- LWT timeouts require different handling from `[applied]=false`.
+- Monitor CAS conflict rates, p95/p99 latency, in-flight requests, retries, and data lag.
 
-**Tính đúng và khả năng mở rộng là hai bài toán riêng**. Một schema giữ đúng trong lab 10 event chưa chắc đáp ứng sản lượng cao; cần load test với đúng RF/DC và distribution keys.
+**Correctness and scalability are two distinct problems.** A schema that stays accurate in a 10-event lab may fail at high throughput; load-test with realistic RF/DC and key distributions.
 
-### 16.3. “Exactly once” phải có phạm vi
+### 16.3. "Exactly Once" Must Be Scoped
 
-Các từ thường bị dùng lẫn:
+Commonly confused phrases:
 
-| Mệnh đề | Phạm vi chính xác |
+| Statement | Exact Scope |
 | --- | --- |
-| “Counter tăng atomic” | Một phép mutation counter được xử lý theo cơ chế của Cassandra; không có ID dedup nghiệp vụ. |
-| “LWT IF NOT EXISTS” | Một sự kiện với **cùng primary key** không được insert lần hai nếu điều kiện không thỏa. |
-| “Checkpoint offset + CAS” | Một source record/offset không làm projection tăng lại sau replay khi các giả định thứ tự/state đúng. |
-| “Đếm số event duy nhất” | Cần identity business và nguồn sự kiện/đóng góp canonical; không chỉ offset. |
-| “Exactly once end-to-end” | Cần xem xét mọi boundary: producer, broker, consumer, Cassandra, read model, HTTP và recovery; không suy ra từ một câu CQL. |
+| "Counters increment atomically" | One counter mutation runs via Cassandra's counter mechanism; no business ID dedup. |
+| "LWT IF NOT EXISTS" | An event with the **same primary key** cannot be inserted twice if condition fails. |
+| "Checkpoint offset + CAS" | One source record/offset does not re-increment the projection on replay when ordering/state assumptions hold. |
+| "Count unique events" | Requires business identity and a canonical event/contribution source; not just offsets. |
+| "End-to-end exactly once" | Must verify every boundary: producer, broker, consumer, Cassandra, read model, HTTP, and recovery; never infer from a single CQL query. |
 
-## 17. TTL, tombstone và vòng đời dedup
+## 17. TTL, Tombstones, and Dedup Lifecycle
 
-Counter và event có chính sách retention khác nhau.
+Counters and events have different retention policies.
 
-### 17.1. Không áp TTL lên counter increment
+### 17.1. Do Not Apply TTL to Counter Increments
 
-Counter column không hỗ trợ `USING TTL` như cột thường. Nếu muốn “đếm theo ngày và hết hạn sau 90 ngày”, có thể dùng **time bucket** trong partition key rồi dọn/cắt vòng đời các partition/counter theo chính sách phù hợp (không phải tự set TTL cho cột counter).
+Counter columns do not support `USING TTL` like regular columns. To "count daily and expire after 90 days", put a **time bucket** in the partition key and retire/delete partitions/counters per policy (rather than setting TTL on counter columns).
 
-### 17.2. Event marker hết hạn có thể mở cửa cho duplicate
+### 17.2. Expired Event Markers Open the Door to Duplicates
 
-Nếu bảng `event_by_tenant_id` hoặc `metric_contributions_by_day` có TTL 7 ngày, nhưng broker có thể replay event cũ sau 30 ngày, marker chống duplicate có thể đã biến mất. Một event cũ sẽ bị xem là **mới** và được chấp nhận lần nữa.
+If `event_by_tenant_id` or `metric_contributions_by_day` has a 7-day TTL, yet the broker can replay old events after 30 days, the dedup marker has vanished. An old event looks **brand new** and is accepted again.
 
-Cần đặt mối quan hệ:
+Enforce this relationship:
 
 ```text
-Thời gian giữ identity/dedup state
-    >= cửa sổ phát lại tối đa + thời gian recovery/đối soát
-       (có headroom theo chính sách vận hành)
+Retention of identity/dedup state
+    >= maximum replay window + recovery/reconciliation window
+       (plus operational headroom)
 ```
 
-Nhưng lưu marker rất lâu cũng tạo chi phí lưu trữ, nhiều partition và tombstones. Đây là **quyết định retention nghiệp vụ**, không chỉ một tham số TTL.
+Yet retaining markers very long increases storage, partition counts, and tombstones. This is a **business retention decision**, not merely a TTL parameter.
 
-### 17.3. TTL không xóa vật lý ngay lập tức
+### 17.3. TTL Does Not Reclaim Disk Immediately
 
-Giá trị có TTL hết hạn sẽ không còn là dữ liệu sống, nhưng tombstone và bytes trên SSTable có thể còn đến khi đủ điều kiện compaction/purge. `gc_grace_seconds`, repair và trạng thái replica ảnh hưởng an toàn khi dọn dấu xóa; không giảm grace về 0 chỉ để “giải phóng đĩa nhanh”.
+Expired TTL values stop being live data, yet tombstones and SSTable bytes remain until compaction/purge conditions are met. `gc_grace_seconds`, repair, and replica health affect safe tombstone purging; never set grace to 0 just to "free disk faster".
 
-Nếu dùng contribution store làm **nguồn chân lý để rebuild tổng**, xóa event/marker trước khi đóng số hoặc trước thời hạn cần đối soát làm mất khả năng rebuild chính xác.
+If a contribution store serves as the **source of truth for rebuilding totals**, expiring events/markers before closing books or before reconciliation deadlines breaks rebuild accuracy.
 
-### 17.4. Cân nhắc dữ liệu cần xóa vì quyền riêng tư
+### 17.4. Consider Privacy-Driven Deletions
 
-Event IDs, tenant identifiers và payload có thể nhạy cảm. TTL không tự xóa tất cả backup/snapshot/log, nên cần chính sách privacy/retention xuyên hệ thống. Hash payload phục vụ duplicate check cũng phải theo chính sách dữ liệu và phân quyền truy cập phù hợp.
+Event IDs, tenant identifiers, and payloads can be sensitive. TTL does not automatically purge all backups/snapshots/logs, requiring cross-system privacy/retention policies. Payload hashes used for dedup must also comply with data governance and access controls.
 
-## 18. Paging và đọc dữ liệu sự kiện để rebuild
+## 18. Paging and Reading Event Data for Rebuilds
 
-Khi tính lại tổng từ **tập contribution rows**, cần xử lý số hàng lớn một cách có giới hạn.
+When recomputing totals from **contribution rows**, process large row counts with bounded memory.
 
-### 18.1. Query phải định vị đúng partition
+### 18.1. Queries Must Target Exact Partitions
 
 ```sql
 SELECT event_id, occurred_at, delta
@@ -1142,150 +1142,150 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND shard = 2;
 ```
 
-Câu query có đầy đủ partition key nên phù hợp schema. Tuy nhiên, nếu shard chứa hàng triệu event, **không** materialize tất cả vào một `List` trong RAM.
+The query specifies the full partition key, fitting the schema. Still, if a shard holds millions of events, **never** materialize all rows into a single in-memory `List`.
 
-### 18.2. Driver paging state và giới hạn bộ nhớ
+### 18.2. Driver Paging State and Memory Bounds
 
-Java Driver có fetch page size và paging state; Spring Data Cassandra có hỗ trợ paging theo `Slice`/`CassandraPageRequest` trên những repository methods tương thích.
+The Java Driver provides fetch page size and paging state; Spring Data Cassandra supports paging via `Slice`/`CassandraPageRequest` on compatible repository methods.
 
-- `pageSize(100)` điều khiển kích thước các đợt fetch, không mặc định tổng query chỉ có 100 hàng.
-- `LIMIT 100` giới hạn kết quả của một query, không tự tạo một kế hoạch quét đầy đủ mọi event của bucket.
-- Paging state là token opaque gắn với statement/values; không biến thành offset/page number SQL.
-- Nếu rebuild dài, cần checkpoint/cursor theo nguồn dữ liệu hoặc keyset có đủ clustering keys, và chiến lược đối phó event insert/delete trong lúc quét.
-- Không hứa snapshot bất biến nhiều trang chỉ vì CL là quorum.
+- `pageSize(100)` controls fetch chunk size, not capping total query results at 100 rows.
+- `LIMIT 100` caps a single query's output, not creating a full-bucket scan plan.
+- Paging state is an opaque token bound to statement/values; never turn it into SQL offset/page numbers.
+- For long rebuilds, keep source checkpoints/cursors or keyset pagination over clustering keys, plus a strategy for concurrent inserts/deletes during scans.
+- Never promise an immutable multi-page snapshot merely because CL is quorum.
 
-### 18.3. Tại sao cần phân bucket/shard hữu hạn?
+### 18.3. Why Partition into Bounded Buckets/Shards?
 
-Một partition quá lớn gây read amplification, tombstone scan, memory/latency cao, đặc biệt khi TTL dày. Nếu sự kiện nhiều, chọn bucket theo giờ/ngày và shard có kiểm soát theo **truy vấn**. Mỗi shard làm giảm kích thước partition nhưng tăng fanout khi tổng hợp.
+An oversized partition causes read amplification, tombstone scanning, and high memory/latency—especially with heavy TTL usage. Under high event volume, choose hourly/daily buckets and controlled shards around **queries**. Each shard shrinks partition size at the cost of higher aggregation fan-out.
 
-Nếu hệ thống cần báo cáo quý từ hàng tỷ event, không dùng `SELECT COUNT(*)` quét trực tiếp từng request; xây **rollup có thể rebuild và checkpoint** hoặc analytics pipeline phù hợp.
+For quarterly reports spanning billions of events, never run `SELECT COUNT(*)` per request; build **checkpointed, rebuildable rollups** or a suitable analytics pipeline.
 
-## 19. Failure matrix: điều gì xảy ra tại từng điểm crash?
+## 19. Failure Matrix: What Happens at Each Crash Point?
 
-Xét ba đường làm việc: counter trực tiếp, marker + counter tách rời, offset CAS. Đây là ma trận để review thiết kế.
+Compare three paths: direct counters, decoupled marker + counter, and offset CAS. Use this matrix for design reviews.
 
-| Điểm lỗi | Counter trực tiếp | Marker IF NOT EXISTS rồi counter | Offset + total cùng CAS |
+| Failure Point | Direct Counter | Marker IF NOT EXISTS then Counter | Offset + Total in Same CAS |
 | --- | --- | --- | --- |
-| Crash trước khi gửi ghi | Broker replay có thể thử lại bình thường. | Chưa có marker/total, replay được. | Chưa đổi state, replay offset được. |
-| Timeout khi ghi | Unknown; retry có thể double count. | Marker hoặc counter đang ở trạng thái chưa chắc chắn; cần đối soát. | Unknown; đọc lại state/offset rồi replay theo policy. |
-| Crash sau marker, trước increment | Không áp dụng. | **Mất đóng góp** nếu replay thấy marker và bỏ qua. | Không có cửa sổ này trong một CAS state. |
-| Crash sau increment, trước marker | Không áp dụng. | **Nguy cơ double count** nếu đảo thứ tự. | Không có cửa sổ này trong một CAS state. |
-| Crash sau CAS, trước ACK broker | Không áp dụng. | Tuỳ vị trí giữa hai mutation. | Replay cùng offset sẽ được **skip**, nếu state được đọc lại đúng. |
-| Cùng event ID ở offset mới | Counter lại tăng. | Có thể bị chặn bởi marker nếu retention/identity đúng, nhưng vẫn có gap cập nhật tổng. | **Vẫn có thể tăng**; cần dedup theo ID riêng. |
-| Hai worker cùng cập nhật | Increment có cơ chế counter nhưng không dedup. | Hai marker CAS có thể phân thắng, nhưng checkpoint không atomic với total. | CAS version ngăn ghi đè stale; cần xử lý contention và đúng thứ tự. |
-| Replica/cluster tạm không sẵn sàng | Timeout/unavailable; trạng thái có thể chưa rõ. | Có thể lỗi ở một bước riêng. | CAS/readback có thể timeout, cần dừng/khôi phục có kiểm soát. |
+| Crash before sending write | Broker replay retries normally. | Neither marker nor total written; replayable. | State unchanged; offset replayable. |
+| Timeout during write | Unknown; retry may double-count. | Marker or counter uncertain; needs reconciliation. | Unknown; re-read state/offset then replay per policy. |
+| Crash after marker, before increment | N/A. | **Lost contribution** if replay sees marker and skips. | No such window inside one CAS state. |
+| Crash after increment, before marker | N/A. | **Double-count risk** if order is reversed. | No such window inside one CAS state. |
+| Crash after CAS, before broker ACK | N/A. | Depends on position between two mutations. | Replay of same offset is **skipped** once state is re-read properly. |
+| Same event ID at new offset | Counter increments again. | Blocked by marker if retention/identity hold, yet total update gap remains. | **Still increments**; requires separate ID dedup. |
+| Two workers updating concurrently | Increments use counter mechanics, no dedup. | Two marker CAS calls decide a winner, yet checkpoint isn't atomic with total. | CAS version prevents stale overwrites; handle contention and ordering. |
+| Replica/cluster temporarily unavailable | Timeout/unavailable; status uncertain. | Either step may fail independently. | CAS/readback may time out; halt/recover cleanly. |
 
-**Lựa chọn phụ thuộc tiêu chuẩn cần đạt.** Nếu business cần số tiền/số đơn tính đúng và có thể audit, chọn một mô hình có **sự kiện nguồn duy nhất, đối soát/rebuild**. Counter trực tiếp thường không đủ để chứng minh tính đúng từng event.
+**The choice depends on the accuracy bar.** If the business requires auditable money/order counts, choose a model with **unique source events and reconciliation/rebuilds**. Direct counters alone rarely prove per-event accuracy.
 
-## 20. Quan sát hệ thống và chiến lược đối soát
+## 20. System Observability and Reconciliation Strategy
 
-### 20.1. Các chỉ số nên có
+### 20.1. Metrics to Track
 
-| Metric | Vì sao quan trọng? |
+| Metric | Why It Matters |
 | --- | --- |
-| `received_events_total` | Số thông điệp nhận, **không phải** số business event duy nhất. |
-| `new_unique_events_total` | Số lần conditional insert applied, hoặc số identity được canonicalize thành công. |
-| `duplicate_event_ids_total` | Tỷ lệ duplicate theo ID ổn định. |
-| `duplicate_payload_conflicts_total` | Cùng ID nhưng nội dung khác; đây là lỗi chất lượng dữ liệu. |
-| `projection_applied_total` | Số source offsets/records đã chiếu thành công. |
-| `projection_skipped_offset_total` | Số replay bị bỏ qua bởi checkpoint; không đồng nhất với business duplicate. |
-| `projection_lag_seconds` | Độ trễ từ sự kiện đến khi tổng hợp hiện hành. |
-| `cas_conflicts_total` | Contention/LWT conflicts trên state. |
-| `counter_unknown_outcomes_total` | Increment timeout chưa biết áp dụng hay không. |
-| `reconciliation_difference` | Chênh giữa tổng materialized và tổng tính lại từ nguồn chân lý. |
-| `p95/p99_write_latency` | Đánh giá chi phí LWT/COUNTER và tải cluster. |
-| `partition_bytes/tombstones` | Phát hiện hot/large partitions và TTL-heavy reads. |
+| `received_events_total` | Messages received, **not** unique business events. |
+| `new_unique_events_total` | Conditional inserts applied, or identities successfully canonicalized. |
+| `duplicate_event_ids_total` | Duplicate rate by stable ID. |
+| `duplicate_payload_conflicts_total` | Same ID with differing payload; data quality error. |
+| `projection_applied_total` | Source offsets/records projected successfully. |
+| `projection_skipped_offset_total` | Replays skipped via checkpoint; distinct from business duplicates. |
+| `projection_lag_seconds` | Latency from event occurrence to current aggregate. |
+| `cas_conflicts_total` | Contention/LWT conflicts on state. |
+| `counter_unknown_outcomes_total` | Timed-out increments where application is unknown. |
+| `reconciliation_difference` | Gap between materialized total and total recomputed from source of truth. |
+| `p95/p99_write_latency` | Evaluates LWT/COUNTER cost and cluster load. |
+| `partition_bytes/tombstones` | Detects hot/large partitions and TTL-heavy reads. |
 
-Không log raw payload, ID người dùng hoặc dữ liệu kinh doanh nhạy cảm nếu chưa có chính sách; có thể sử dụng correlation ID, hashing đúng mục đích và retention log phù hợp.
+Never log raw payloads, user IDs, or sensitive business data without policy approval; use correlation IDs, purpose-scoped hashing, and compliant log retention.
 
-### 20.2. Reconciliation là yêu cầu thiết kế, không phải phương án chữa cháy
+### 20.2. Reconciliation Is a Design Requirement, Not Firefighting
 
-Một job đối soát có thể:
+A reconciliation job can:
 
-1. Chọn một bucket **đã đóng** theo watermark nghiệp vụ.
-2. Đọc tập đóng góp canonical còn được giữ trong retention.
-3. Tính lại tổng trong bộ nhớ/streaming theo từng shard bằng phép cộng có kiểm tra overflow.
-4. So với giá trị tổng đã materialize.
-5. Ghi kết quả kiểm toán, đánh dấu lag, giải thích nguồn sai lệch.
-6. Chọn **rebuild** snapshot hay tạo corrective event theo chính sách; tránh ghi đè counter một cách không kiểm soát.
+1. Pick a **closed** bucket per business watermark.
+2. Read the canonical contribution set still within retention.
+3. Recompute shard sums in memory/streaming using overflow-checked addition.
+4. Compare against materialized totals.
+5. Record audit findings, flag lag, and diagnose divergence causes.
+6. Either **rebuild** snapshots or emit corrective events per policy; avoid uncontrolled manual counter overwrites.
 
-Nếu tất cả sự kiện cần đối soát đã bị TTL xóa, không thể chứng minh chênh lệch chỉ từ counter. Do đó thời hạn giữ raw events phải phù hợp SLA báo cáo/điều tra.
+If all events needed for reconciliation were already purged by TTL, divergence cannot be proven from counters alone. Raw event retention must therefore align with reporting/audit SLAs.
 
-### 20.3. Đóng bucket theo watermark
+### 20.3. Closing Buckets via Watermarks
 
-Với event đến muộn, một báo cáo “tổng ngày 25” có thể còn thay đổi sau nửa đêm. Hãy chọn:
+With late events, a "Day 25 total" report may continue shifting after midnight. Define:
 
-- **Event-time bucket** theo `occurredAt` và business zone.
-- **Processing-time cutoff** và độ trễ cho phép đối với late events.
-- Watermark/chính sách “ngày đã đóng” và cách ghi corrective events.
-- Quy tắc thay đổi số shards hoặc consumer partition.
-- Hợp đồng giao diện: số tạm tính hay số đã đối soát.
+- **Event-time bucket** from `occurredAt` and business timezone.
+- **Processing-time cutoff** and allowed lateness window for late events.
+- Watermark / "closed day" policy and how corrective events are recorded.
+- Rules for changing shard counts or consumer partitions.
+- UI contract: provisional vs reconciled numbers.
 
-Nếu metric dùng cho billing, tổng đã khóa có thể cần snapshot bất biến và một kênh correction/audit riêng, không được ngầm đổi số sau kỳ chốt.
+If metrics drive billing, locked totals may require immutable snapshots and a separate correction/audit ledger rather than silently mutating closed figures.
 
-## 21. Anti-pattern cần nhận diện
+## 21. Anti-Patterns to Recognize
 
-| Anti-pattern | Vấn đề | Hướng thay thế |
+| Anti-Pattern | Problem | Better Alternative |
 | --- | --- | --- |
-| Tăng counter mỗi lần message được nhận | Broker redelivery và HTTP retry làm double count. | Định nghĩa event identity và nguồn canonical. |
-| `setIdempotent(true)` cho phép tăng counter | Driver không biết business event; retry vẫn tăng lần nữa. | Không đánh dấu an toàn nếu semantics không cho phép. |
-| Ghi marker trước rồi tăng counter | Crash sau marker làm **mất đóng góp**. | Durable replay + checkpoint CAS hoặc rollup từ contributions. |
-| Tăng counter trước rồi ghi marker | Crash sau tăng làm **double count**. | Tránh hai bước không nguyên tử. |
-| Gói marker và counter vào CQL BATCH | Counter không được trộn với mutation thường; không tạo ACID đa partition. | Chọn mô hình dữ liệu/stream đúng boundary. |
-| Chỉ dùng offset, không quan tâm event ID | Hai offsets khác nhau có cùng business event vẫn bị tính hai lần. | Dedup business trước hoặc tính từ event rows duy nhất. |
-| `repository.save(event)` được coi là unique insert | Upsert không tự từ chối ID cũ. | `INSERT IF NOT EXISTS` và kiểm tra `[applied]`. |
-| Cùng eventId nhưng retry đổi `eventDay`/shard | Marker theo bucket không còn cùng khóa, duplicate lọt qua. | Immutable canonical routing/registry ID. |
-| `SELECT COUNT(*)` mọi lần mở dashboard | Quét dữ liệu lớn; độ trễ khó kiểm soát. | Materialized rollup/rebuild theo kỳ. |
-| Đọc total rồi `SET total = total+1` tại app | Lost update khi concurrent writers. | CAS version trên snapshot hoặc pipeline tuần tự. |
-| CAS snapshot nhưng xử lý offset đảo thứ tự | Offset lớn advance trước làm bỏ sự kiện nhỏ. | Serialize theo source partition/watermark. |
-| Retry CAS timeout như conflict thường | CAS có thể đã applied, không có thông tin chắc chắn. | Readback offset/version và recovery. |
-| Marker TTL ngắn hơn replay window | Event cũ trở thành “mới” sau khi marker hết hạn. | Giữ dedup state đủ lâu và đối soát. |
-| Nhiều shards không có registry/version | Tổng hợp có thể bỏ sót shard cũ sau resharding. | Version hóa routing và danh sách shards. |
-| Tuyên bố exactly-once end-to-end từ một câu CQL | Bỏ sót producer/broker/consumer/Cassandra boundaries. | Viết hợp đồng chính xác theo từng boundary. |
+| Incrementing counter on every message delivery | Broker redeliveries and HTTP retries double-count. | Define event identity and canonical source. |
+| `setIdempotent(true)` on counter increments | Driver ignores business events; retries still add again. | Never mark safe when semantics disallow it. |
+| Writing marker first then incrementing counter | Crash after marker **loses contribution**. | Durable replay + CAS checkpoint or rollup from contributions. |
+| Incrementing counter first then writing marker | Crash after increment **double-counts**. | Avoid non-atomic two-step updates. |
+| Wrapping marker and counter in a CQL BATCH | Counters cannot mix with regular mutations; no multi-partition ACID. | Choose data/stream model matching boundaries. |
+| Using only offsets, ignoring event IDs | Two offsets carrying the same business event still count twice. | Deduplicate business events first or sum unique event rows. |
+| Treating `repository.save(event)` as unique insert | Upsert does not reject existing IDs. | `INSERT IF NOT EXISTS` and inspect `[applied]`. |
+| Changing `eventDay`/shard on retry for same `eventId` | Bucketed marker misses key; duplicates slip through. | Immutable canonical routing / registry ID. |
+| Running `SELECT COUNT(*)` on every dashboard open | Heavy data scans; unpredictable latency. | Periodic materialized rollups/rebuilds. |
+| Reading total then `SET total = total+1` in app | Lost updates under concurrent writers. | CAS versioning on snapshot or sequential pipeline. |
+| CAS snapshot while processing offsets out of order | Larger offset advances first, dropping smaller events. | Serialize per source partition / watermarks. |
+| Retrying CAS timeout like normal conflict | CAS may already have applied; status uncertain. | Re-read offset/version and recover. |
+| Marker TTL shorter than replay window | Old events appear "new" after marker expires. | Retain dedup state long enough and reconcile. |
+| Multiple shards without registry/versioning | Aggregation misses old shards after resharding. | Version routing and shard lists. |
+| Claiming end-to-end exactly-once from one CQL statement | Ignores producer/broker/consumer/Cassandra boundaries. | Document exact guarantees at every boundary. |
 
-## 22. Bài thực hành và ma trận kiểm thử
+## 22. Hands-On Labs and Test Matrix
 
-### Bài 1 — Tự chứng minh counter không idempotent
+### Lab 1 — Prove Counters Are Non-Idempotent
 
-1. Tạo `order_counts_by_tenant_day` trên lab một node.
-2. Chạy `UPDATE total = total + 1` một lần và đọc `total`.
-3. Chạy lại **y hệt câu UPDATE` lần nữa.
-4. So sánh kết quả, giải thích vì sao Cassandra không biết đó là retry của cùng event.
-5. Viết ra vì sao tăng CL hoặc dùng `COUNTER BATCH` không giải quyết câu hỏi identity.
+1. Create `order_counts_by_tenant_day` on a single-node lab.
+2. Run `UPDATE total = total + 1` once and read `total`.
+3. Run the **exact same UPDATE statement** again.
+4. Compare results and explain why Cassandra cannot tell it was a retry of the same event.
+5. Write down why raising CL or using `COUNTER BATCH` does not answer the identity question.
 
-Không fault-inject vào production để kiểm thử.
+Never inject faults in production for testing.
 
-### Bài 2 — Dedup sự kiện bằng IF NOT EXISTS
+### Lab 2 — Deduplicating Events with IF NOT EXISTS
 
-Dùng `event_by_tenant_id`:
+Using `event_by_tenant_id`:
 
-1. Gửi `INSERT ... IF NOT EXISTS` với event ID cố định.
-2. Lần đầu mong đợi `[applied]=true`.
-3. Gửi lại cùng ID/nội dung, mong đợi `[applied]=false`.
-4. Gửi lại cùng ID nhưng `delta` hoặc `businessKey` khác, vẫn `false`; so sánh dữ liệu cũ để phát hiện **payload conflict**.
-5. Mô phỏng timeout ở tầng test; giải thích vì sao không thể coi timeout là `false`.
+1. Send `INSERT ... IF NOT EXISTS` with a fixed event ID.
+2. Expect `[applied]=true` on the first run.
+3. Resend the same ID/content and expect `[applied]=false`.
+4. Resend the same ID with a different `delta` or `businessKey`—still `false`; compare stored data to catch **payload conflict**.
+5. Simulate a timeout in test; explain why a timeout cannot be treated as `false`.
 
-### Bài 3 — Chứng minh marker + counter có failure window
+### Lab 3 — Prove Marker + Counter Has a Failure Window
 
-Vẽ hai timeline:
+Draw two timelines:
 
-- Ghi marker thành công, crash trước tăng counter.
-- Tăng counter thành công, crash trước ghi marker.
+- Marker write succeeds, crash before counter increment.
+- Counter increment succeeds, crash before marker write.
 
-Với mỗi timeline, phân tích kết quả khi message được replay. Kết luận vì sao **thay đổi thứ tự hai thao tác không tạo exactly-once**.
+For each timeline, analyze the outcome on message replay. Conclude why **reordering the two operations does not create exactly-once**.
 
-### Bài 4 — Bảng contributions và rebuild
+### Lab 4 — Contribution Table and Rebuilds
 
-1. Tạo `metric_contributions_by_day`.
-2. Ghi ba event ID khác nhau `A,B,C`, cùng `tenant/metric/day/shard`, `delta=1`.
-3. Gửi lại `B` bằng `IF NOT EXISTS`: không tạo hàng thứ hai.
-4. Đọc các đóng góp qua partition key đúng, tính tổng `3`.
-5. Gửi event correction `D` với `delta=-1` (nếu policy cho phép), tổng mới là `2`.
-6. Thử thay `eventDay`/shard cho cùng ID và thảo luận phạm vi dedup.
+1. Create `metric_contributions_by_day`.
+2. Insert three distinct event IDs `A,B,C`, same `tenant/metric/day/shard`, `delta=1`.
+3. Resend `B` with `IF NOT EXISTS`: no duplicate row is created.
+4. Read contributions by exact partition key and compute total `3`.
+5. Send correction event `D` with `delta=-1` (if policy permits); new total is `2`.
+6. Try changing `eventDay`/shard for the same ID and discuss dedup scope.
 
-### Bài 5 — Offset + CAS
+### Lab 5 — Offset + CAS
 
-Khởi tạo `metric_progress_by_day_source`:
+Initialize `metric_progress_by_day_source`:
 
 ```text
 total = 0
@@ -1293,88 +1293,88 @@ last_offset = -1
 version = 0
 ```
 
-Xử lý:
+Process:
 
-| Source offset | Event ID | Delta | Kết quả mong đợi |
+| Source offset | Event ID | Delta | Expected Outcome |
 | ---: | --- | ---: | --- |
-| 100 | A | +1 | Tổng 1, checkpoint 100. |
-| 100 | A | +1 | **Skip** replay offset 100, tổng vẫn 1. |
-| 101 | B | +1 | Tổng 2, checkpoint 101. |
-| 102 | B | +1 | Tổng **3** nếu cùng event ID B được emit ở offset mới: chứng minh offset dedup không phải business dedup. |
-| 103 | C | -1 | Tổng 2 nếu correction hợp lệ, checkpoint 103. |
+| 100 | A | +1 | Total 1, checkpoint 100. |
+| 100 | A | +1 | **Skip** replayed offset 100; total stays 1. |
+| 101 | B | +1 | Total 2, checkpoint 101. |
+| 102 | B | +1 | Total **3** if the same event ID B was emitted at a new offset: proves offset dedup is not business dedup. |
+| 103 | C | -1 | Total 2 if valid correction; checkpoint 103. |
 
-Giải thích yêu cầu **nguồn canonical event** và xử lý tuần tự khi muốn dùng offset để khôi phục chính xác.
+Explain the requirement for a **canonical event source** and in-order processing when using offsets for accurate recovery.
 
-### Bài 6 — Hai writer và xung đột version
+### Lab 6 — Two Writers and Version Conflicts
 
-Hai process đọc cùng `version=10, total=5`, mỗi process muốn áp dụng offset mới:
+Two processes both read `version=10, total=5`, each trying to apply a new offset:
 
-1. Process A thử `UPDATE ... IF version=10`.
-2. Process B cũng thử version 10.
-3. Chỉ một CAS có thể applied; worker còn lại phải đọc lại state.
-4. Kiểm tra `last_offset`, xác định event đã xử lý hay chưa.
-5. Không ghi đè `total=6` mù quáng hoặc tự increment counter sau conflict.
+1. Process A attempts `UPDATE ... IF version=10`.
+2. Process B also attempts version 10.
+3. Only one CAS applies; the other worker must re-read state.
+4. Check `last_offset` to determine whether the event was already processed.
+5. Never blindly overwrite `total=6` or increment a counter after a conflict.
 
-### Bài 7 — Thử TTL/replay horizon
+### Lab 7 — Testing TTL/Replay Horizon
 
-Giả lập marker chỉ giữ 1 ngày, trong khi broker cho phép replay 7 ngày. Phát lại một event ngày đầu sau khi marker hết TTL. Kết luận chính sách retention chưa đủ; thiết kế lại theo **cửa sổ replay tối đa + thời gian đối soát**.
+Simulate a marker retained for only 1 day while the broker permits 7-day replays. Replay a day-1 event after the marker expires. Conclude the retention policy is insufficient; redesign for **max replay window + reconciliation time**.
 
-### Ma trận kiểm thử tổng hợp
+### Comprehensive Test Matrix
 
-| Trường hợp | Điều phải chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Cùng ID/nội dung, nhận hai lần | Dedup đúng **trong phạm vi khóa** đã định nghĩa. |
-| Cùng ID nhưng payload khác | Phát hiện conflict, không coi là duplicate hợp lệ. |
-| Cùng businessKey nhưng ID mới | Policy business dedup có phát hiện hay không? |
-| Retry counter sau timeout | Có nguy cơ double increment; không hứa exactly once. |
-| Crash giữa marker và increment | Có khả năng mất hoặc nhân đôi đóng góp. |
-| Projection replay cùng source offset | CAS checkpoint khiến phép chiếu không cộng lại. |
-| Projection nhận hai offsets cùng event ID | Offset CAS **không** tự xử lý business duplicate. |
-| Hai CAS cùng version | Chỉ một operation applied; process còn lại phải reconcile. |
-| Offset out-of-order | Không được skip record thấp hơn chưa xử lý. |
-| Source partition rebalance | Worker mới resume với checkpoint đúng và không có hai owner không kiểm soát. |
-| Change of hash/shard count | Cần routing version/migration, tránh cùng ID đổi shard. |
-| RF=1 lab | Không suy ra quorum/khả năng chịu lỗi của RF=3. |
-| Đọc nhiều shards | Có hợp đồng tổng tạm thời/watermark; không xem là snapshot tự động. |
-| Marker TTL hết trước replay | Chứng minh duplicate có thể lọt lại. |
-| Partition lớn/tombstones | Đo read latency, paging, repair/compaction. |
-| Dữ liệu đảo dấu/giới hạn số | Có validation `delta`, overflow và corrections. |
+| Same ID/content received twice | Deduplicates properly **within the defined key scope**. |
+| Same ID with differing payload | Detects conflict instead of treating as a benign duplicate. |
+| Same `businessKey` with new ID | Does the business dedup policy catch it? |
+| Retrying counter after timeout | Risks double-incrementing; never promises exactly-once. |
+| Crash between marker and increment | Risks losing or doubling contributions. |
+| Projection replays same source offset | CAS checkpoint prevents re-adding. |
+| Projection receives two offsets with same event ID | Offset CAS **does not** automatically deduplicate business duplicates. |
+| Two CAS attempts on same version | Only one applies; the other reconciles. |
+| Out-of-order offsets | Must never skip lower unapplied records. |
+| Source partition rebalance | New worker resumes at right checkpoint without dual unmanaged owners. |
+| Change of hash/shard count | Requires routing versioning/migration, preventing an ID from shifting shards. |
+| RF=1 lab | Never extrapolate quorum/fault tolerance of RF=3. |
+| Multi-shard reads | Explicit provisional/watermark contract; never treated as automatic snapshot. |
+| Marker TTL expires before replay | Proves duplicates can slip back in. |
+| Large partitions/tombstones | Measure read latency, paging, repair/compaction. |
+| Sign flips / numeric limits | Validate `delta`, overflow, and corrections. |
 
-## 23. Checklist triển khai sản xuất
+## 23. Production Deployment Checklist
 
-- [ ] Đã định nghĩa rõ **một sự kiện duy nhất** bằng eventId hoặc business key có version; ID ổn định khi retry.
-- [ ] Đã xác định việc duplicate gây hậu quả gì: chấp nhận sai số, đối soát được hay bắt buộc chính xác từng event.
-- [ ] Hiểu counter là phép cộng không idempotent; không dùng `setIdempotent(true)` để che retry.
-- [ ] Không gắn TTL/normal LWT tùy ý vào cột counter, không trộn counter/non-counter trong một batch.
-- [ ] Có nguồn sự kiện bền vững/khả năng replay nếu tổng phải khôi phục sau sự cố.
-- [ ] Đã chọn rõ nguồn chân lý: counter, event contributions hoặc ordered source log.
-- [ ] Với `IF NOT EXISTS`, luôn kiểm tra `[applied]` và phân biệt duplicate hợp lệ với payload conflict.
-- [ ] Không coi `repository.save` là conditional insert trừ khi đường API thật sự có điều kiện.
-- [ ] Không kết hợp marker và counter bằng hai request rồi tuyên bố atomicity.
-- [ ] Nếu dùng offset+CAS, `total`/`lastOffset`/`version` cập nhật **cùng một conditional mutation**.
-- [ ] Source partition/offset và routing key ổn định; xử lý đúng thứ tự, không advance checkpoint qua record chưa áp dụng.
-- [ ] Nếu cùng eventId có thể xuất hiện ở nhiều offsets, có **dedup business** riêng và recovery an toàn.
-- [ ] Có kế hoạch xử lý LWT timeout/unknown outcome, CAS conflict và bounded retry/backoff.
-- [ ] Có chính sách owner/rebalance khi nhiều consumer, tránh xử lý out-of-order.
-- [ ] Shard count và routing algorithm được version hóa; tránh một event chuyển shard sau retry/upgrade.
-- [ ] RF/CL/serial CL theo local DC và topology đã được đánh giá, không suy luận từ lab một node.
-- [ ] Có giới hạn số shard/partition, paging và thời gian rebuild; không dùng COUNT(*) trên dữ liệu khổng lồ ở mọi API request.
-- [ ] Event TTL, dedup retention, replay horizon, backup và thời gian cần đối soát phù hợp nhau.
-- [ ] Có metrics duplicate ID, payload conflict, projection lag, CAS conflict, unknown outcome và reconciliation difference.
-- [ ] Có kiểm thử crash giữa từng bước, replay, timeout, out-of-order, correction, resharding và multi-DC.
-- [ ] Đã tránh log dữ liệu nhạy cảm và kiểm tra quyền truy cập tenant ở mọi API/consumer boundary.
-- [ ] Cam kết “exactly once” được giới hạn bằng điều kiện và phạm vi kiểm chứng rõ ràng.
+- [ ] Clearly defined **a unique event** via `eventId` or versioned business key; ID stays stable on retries.
+- [ ] Determined the impact of duplicates: tolerable drift, reconcilable, or strict per-event exactness.
+- [ ] Understood counters are non-idempotent additions; never use `setIdempotent(true)` to mask retries.
+- [ ] Never attach TTL/normal LWT arbitrarily to counters, or mix counter/non-counter in a batch.
+- [ ] Maintained a durable/replayable event source if totals must recover after outages.
+- [ ] Explicitly selected the source of truth: counter, event contributions, or ordered source log.
+- [ ] With `IF NOT EXISTS`, always check `[applied]` and distinguish valid duplicates from payload conflicts.
+- [ ] Never treat `repository.save` as a conditional insert unless the API path truly issues conditional CQL.
+- [ ] Never pair marker and counter in two requests while claiming atomicity.
+- [ ] When using offset+CAS, update `total`/`lastOffset`/`version` **in the same conditional mutation**.
+- [ ] Source partition/offset and routing keys are stable; process in order without advancing past unapplied records.
+- [ ] If the same `eventId` can appear across offsets, enforce separate **business dedup** and safe recovery.
+- [ ] Planned handling for LWT timeouts/unknown outcomes, CAS conflicts, and bounded retry/backoff.
+- [ ] Defined ownership/rebalance policy across multiple consumers to prevent out-of-order processing.
+- [ ] Shard count and routing algorithms are versioned so an event never switches shards across retries/upgrades.
+- [ ] Evaluated RF/CL/serial CL per local DC and topology, never extrapolating from single-node labs.
+- [ ] Bounded shard/partition counts, paging, and rebuild times; never run `COUNT(*)` over huge datasets on API requests.
+- [ ] Aligned event TTL, dedup retention, replay horizon, backups, and reconciliation windows.
+- [ ] Instrumented duplicate IDs, payload conflicts, projection lag, CAS conflicts, unknown outcomes, and reconciliation drift.
+- [ ] Tested mid-step crashes, replays, timeouts, out-of-order records, corrections, resharding, and multi-DC.
+- [ ] Avoided logging sensitive data and enforced tenant authorization at every API/consumer boundary.
+- [ ] Scoped "exactly once" claims explicitly with clear conditions and verification boundaries.
 
-## 24. Tài liệu tham khảo và hướng học tiếp
+## 24. References and Next Steps
 
-Để áp dụng vào một dự án cụ thể, tra đúng phiên bản của:
+For applying to a specific project, consult the exact version of:
 
-- [Apache Cassandra CQL DDL](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/ddl.html): kiểu `counter`, primary key, partition/clustering columns và cấu trúc bảng.
+- [Apache Cassandra CQL DDL](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/ddl.html): `counter` type, primary keys, partition/clustering columns, and table structure.
 - [Apache Cassandra CQL DML](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html): `UPDATE counter = counter + n`, `INSERT IF NOT EXISTS`, `UPDATE ... IF`, `COUNTER BATCH`.
-- [Apache Cassandra Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/overview.html): replication, coordinator, consistency và các đường ghi/đọc.
-- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/): entity mapping, repository, `CassandraTemplate`, optimistic locking và repository query methods.
-- [Java Driver 4.x — Statements](https://apache.github.io/cassandra-java-driver/4.18.0/core/statements/): prepared/bound statements, idempotency, consistency/serial consistency và timeouts.
+- [Apache Cassandra Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/overview.html): replication, coordinators, consistency, and read/write paths.
+- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/): entity mapping, repositories, `CassandraTemplate`, optimistic locking, and repository query methods.
+- [Java Driver 4.x — Statements](https://apache.github.io/cassandra-java-driver/4.18.0/core/statements/): prepared/bound statements, idempotency, consistency/serial consistency, and timeouts.
 
-Các tài liệu trên là đường tham khảo để đối chiếu khi cần; trong hệ thống thật phải kiểm tra phiên bản Apache Cassandra, Spring Boot, Spring Data Cassandra và Java Driver đang triển khai.
+These references serve as baseline docs; in real systems always verify against your deployed versions of Apache Cassandra, Spring Boot, Spring Data Cassandra, and the Java Driver.
 
-**Kết luận:** Nếu yêu cầu chỉ là **cộng số lần mutation được nhận**, Cassandra counter có thể hữu ích, nhưng **không tự chống message retry hay business duplicate**. Nếu cần **đếm sự kiện duy nhất**, hãy giữ identity bất biến và chọn mô hình có khả năng xác minh/rebuild: hàng đóng góp theo event ID với `IF NOT EXISTS`, hoặc luồng sự kiện có thứ tự và một projection dùng `total + lastOffset + version` trong cùng CAS. Đừng đánh đồng dedup theo offset với dedup theo business ID, đừng ghép marker và counter ở hai bước rồi hứa transaction, và hãy kiểm chứng mọi failure window bằng replay, readback, consistency phù hợp, checkpoint và đối soát.
+**Conclusion:** If the requirement is simply **accumulating received mutation calls**, Cassandra counters can be helpful, yet **do not automatically prevent message retries or business duplicates**. When **counting unique events** is required, preserve immutable identities and pick a verifiable/rebuildable model: per-event contribution rows with `IF NOT EXISTS`, or an ordered event stream feeding a projection that updates `total + lastOffset + version` inside one CAS. Never equate offset dedup with business-ID dedup, never pair markers and counters in two separate steps and promise a transaction, and verify every failure window with replays, readbacks, suitable consistency, checkpoints, and reconciliation.

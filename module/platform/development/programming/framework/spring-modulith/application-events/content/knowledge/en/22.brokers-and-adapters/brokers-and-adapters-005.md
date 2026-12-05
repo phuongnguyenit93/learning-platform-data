@@ -1,43 +1,43 @@
 # Acknowledgement
 
-Một event được gửi đi chưa có nghĩa là bên nhận đã lưu và xử lý thành công. Producer có thể chỉ biết broker đã nhận request; broker có thể đã lưu message nhưng consumer chưa đọc; consumer có thể đã đọc nhưng transaction nghiệp vụ chưa commit. Acknowledgement là tín hiệu xác nhận tại một ranh giới cụ thể của luồng giao sự kiện.
+Sending an event does not mean the receiving side has persisted and processed it successfully. A producer may only know that the broker received the request; the broker may have stored the message while the consumer has not read it yet; the consumer may have read it while the business transaction has not committed yet. An acknowledgement is a confirmation signal at a specific boundary in the event delivery flow.
 
-Khi thiết kế giao tiếp giữa các module Spring Modulith và các hệ thống bên ngoài, cần phân biệt xác nhận của producer, xác nhận của broker, xác nhận của consumer và trạng thái hoàn tất publication nội bộ. Mỗi loại xác nhận bảo vệ một khoảng lỗi khác nhau. Nếu hiểu nhầm một tín hiệu là bằng chứng hoàn tất end-to-end, hệ thống có thể mất event hoặc tạo side effect trùng khi retry.
+When designing communication between Spring Modulith modules and external systems, you must distinguish between producer confirmation, broker confirmation, consumer confirmation, and internal publication completion state. Each confirmation type protects a different failure interval. Mistaking one signal for proof of end-to-end completion can cause the system to lose events or create duplicate side effects on retry.
 
-Bài này mô tả các ranh giới acknowledgement, cách cấu hình producer và consumer theo broker, cách kết hợp acknowledgement với Event Publication Registry và transactional outbox, cùng các chiến lược retry, idempotency, quan sát và kiểm thử.
+This lesson describes acknowledgement boundaries, how to configure producers and consumers per broker, how to combine acknowledgements with the Event Publication Registry and transactional outbox, as well as retry, idempotency, observability, and testing strategies.
 
-## 1. Acknowledgement xác nhận điều gì?
+## 1. What Does an Acknowledgement Confirm?
 
-Một luồng event đi qua nhiều bước:
+An event flow passes through multiple steps:
 
-1. Ứng dụng tạo event sau một thay đổi nghiệp vụ.
-2. Producer gửi message tới broker.
-3. Broker xác nhận đã nhận hoặc lưu message theo cấu hình.
-4. Consumer đọc message.
-5. Consumer thực hiện side effect nghiệp vụ.
-6. Consumer xác nhận đã xử lý để broker có thể tiến tới message tiếp theo hoặc bỏ message khỏi hàng đợi.
+1. The application creates an event after a business state change.
+2. The producer sends a message to the broker.
+3. The broker confirms receipt or storage of the message according to configuration.
+4. The consumer reads the message.
+5. The consumer executes business side effects.
+6. The consumer confirms processing so the broker can advance to the next message or remove the message from the queue.
 
-Không có một acknowledgement duy nhất bao phủ tất cả các bước này. Cần xác định chính xác bên nào gửi xác nhận, xác nhận cho thao tác nào và điều kiện nào được xem là thành công.
+No single acknowledgement covers all of these steps. You must identify exactly who sends the confirmation, which operation it confirms, and which condition counts as success.
 
-| Loại xác nhận | Bên gửi tín hiệu | Điều được xác nhận | Điều chưa được bảo đảm |
+| Confirmation type | Signaler | What is confirmed | What is NOT guaranteed |
 |---|---|---|---|
-| Producer acknowledgement / publisher confirm | Broker trả về producer | Broker đã nhận message theo semantics của broker và cấu hình | Consumer đã đọc hoặc xử lý |
-| Consumer acknowledgement | Consumer gửi tới broker | Consumer tuyên bố đã xử lý message | Side effect ngoài transaction của consumer đã hoàn tất |
-| Application listener completion | Listener kết thúc thành công; framework ghi trạng thái | Listener nội bộ đã hoàn tất theo cơ chế ứng dụng | Broker bên ngoài đã nhận integration message |
-| Outbox relay completion | Relay cập nhật bản ghi sau broker confirm | Relay đã nhận xác nhận gửi và ghi nhận trạng thái đã gửi | Consumer đích đã xử lý nghiệp vụ |
-| Business acknowledgement | Hệ thống nghiệp vụ đích trả kết quả | Một điều kiện nghiệp vụ cụ thể đã đạt | Các bước downstream khác đã hoàn tất |
+| Producer acknowledgement / publisher confirm | Broker to producer | Broker received the message per broker semantics and configuration | Consumer has read or processed it |
+| Consumer acknowledgement | Consumer to broker | Consumer declares it has processed the message | Side effects outside the consumer's transaction have completed |
+| Application listener completion | Listener finishes normally; framework records state | Internal listener completed per application mechanism | External broker received an integration message |
+| Outbox relay completion | Relay updates record after broker confirm | Relay received send confirmation and recorded sent state | Target consumer has processed business logic |
+| Business acknowledgement | Target business system returns outcome | A specific business condition has been met | Other downstream steps have completed |
 
-Một ví dụ: Kafka producer nhận acknowledgement từ broker không có nghĩa service kho đã giữ hàng. Consumer kho có thể chưa chạy hoặc đã gặp lỗi. Nếu nghiệp vụ cần biết việc giữ hàng thành công, phải có event hoặc response nghiệp vụ riêng như InventoryReserved.
+For example, a Kafka producer receiving an acknowledgement from the broker does not mean the inventory service has reserved stock. The inventory consumer might not be running or might have failed. If business logic needs to know stock reservation succeeded, there must be a separate business event or response such as `InventoryReserved`.
 
-## 2. Các ranh giới trong Spring Modulith
+## 2. Boundaries in Spring Modulith
 
-### 2.1. Application event nội bộ
+### 2.1. Internal Application Events
 
-ApplicationEventPublisher phát event trong tiến trình Spring. Lời gọi publishEvent không phải là một network acknowledgement. Với listener đồng bộ, lời gọi có thể kích hoạt listener ngay trong luồng hiện tại; với listener bất đồng bộ, công việc được thực thi theo executor và cấu hình listener.
+`ApplicationEventPublisher` publishes events within the Spring process. Calling `publishEvent` is not a network acknowledgement. For synchronous listeners, the call may invoke listeners directly on the current thread; for asynchronous listeners, work executes according to the executor and listener configuration.
 
-@ApplicationModuleListener của Spring Modulith hỗ trợ listener ở ranh giới application module và xử lý sau commit theo semantics của annotation. Event Publication Registry theo dõi publication tương ứng với từng listener khi được cấu hình persistence phù hợp. Listener hoàn tất thành công thì publication có thể được đánh dấu hoàn tất; listener thất bại thì publication còn dang dở để phục hồi.
+Spring Modulith's `@ApplicationModuleListener` supports listeners at application module boundaries and post-commit execution per the annotation's semantics. The Event Publication Registry tracks publications per listener when appropriate persistence is configured. If the listener completes successfully, the publication can be marked completed; if the listener fails, the publication remains incomplete for recovery.
 
-Luồng nội bộ khái quát:
+Conceptual internal flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -46,50 +46,50 @@ sequenceDiagram
     participant R as Publication Registry
     participant L as Module listener
 
-    S->>DB: Lưu thay đổi nghiệp vụ
+    S->>DB: Save business changes
     S->>R: Publish application event
-    R->>DB: Ghi publication cùng transaction
-    Note over DB,R: Commit hoặc rollback cùng nhau
+    R->>DB: Record publication in same transaction
+    Note over DB,R: Commit or roll back together
     DB-->>S: Commit
-    R->>L: Giao event sau commit
-    L->>DB: Xử lý trong transaction listener
-    L-->>R: Listener hoàn tất
-    R->>DB: Đánh dấu publication hoàn tất
+    R->>L: Deliver event after commit
+    L->>DB: Process in listener transaction
+    L-->>R: Listener completes
+    R->>DB: Mark publication completed
 ~~~
 
-Bản ghi publication giúp ứng dụng biết listener nào chưa hoàn tất và hỗ trợ resubmit sau sự cố. Nó không phải publisher confirm của broker và cũng không chứng minh một hệ thống bên ngoài đã hoàn thành nghiệp vụ.
+The publication record tells the application which listeners have not yet completed and supports resubmission after failures. It is not a broker publisher confirm, nor does it prove an external system has completed business work.
 
-### 2.2. AFTER_COMMIT không tự tạo acknowledgement bền vững
+### 2.2. `AFTER_COMMIT` Does Not Automatically Create Durable Acknowledgement
 
-@TransactionalEventListener(phase = AFTER_COMMIT) điều khiển thời điểm listener được gọi. Nếu ứng dụng dừng sau commit nhưng trước khi listener thực thi, việc chỉ dùng AFTER_COMMIT không tự tạo một bản ghi bền vững để phục hồi.
+`@TransactionalEventListener(phase = AFTER_COMMIT)` controls when a listener is invoked. If the application stops after commit but before the listener runs, using `AFTER_COMMIT` alone does not create a durable record for recovery.
 
-Khi cần theo dõi và phục hồi listener nội bộ, hãy cấu hình Event Publication Registry với implementation persistence phù hợp. Kho publication phải tham gia đúng transaction manager nếu cần commit nguyên tử với dữ liệu nghiệp vụ.
+When you need to track and recover internal listeners, configure the Event Publication Registry with a suitable persistence implementation. The publication store must participate in the right transaction manager if atomic commit with business data is required.
 
-### 2.3. Listener completion là một ranh giới cụ thể
+### 2.3. Listener Completion Is a Specific Boundary
 
-Framework chỉ có thể xem listener đã hoàn tất theo kết quả mà listener trả về và cách exception được xử lý. Nếu listener bắt exception rồi bỏ qua, framework có thể thấy phương thức kết thúc bình thường dù nghiệp vụ thực tế thất bại.
+The framework can only judge whether a listener completed based on what the listener returns and how exceptions are handled. If a listener catches an exception and ignores it, the framework may see the method finish normally even though the business work actually failed.
 
-Không nuốt exception của công việc bắt buộc phải retry. Nếu lỗi đã được xử lý thành công bằng fallback, hãy ghi rõ kết quả đó; nếu chưa thành công, để lỗi truyền tới cơ chế quản lý publication hoặc đưa vào trạng thái lỗi có thể quan sát.
+Never swallow exceptions for work that must be retried. If an error was successfully handled by a fallback, explicitly record that outcome; if not, let the error propagate to the publication management mechanism or transition to an observable error state.
 
-## 3. Producer acknowledgement và publisher confirm
+## 3. Producer Acknowledgements and Publisher Confirms
 
-Producer acknowledgement xác nhận kết quả gửi ở phía broker. Mức bảo đảm phụ thuộc broker, replication, durability, timeout và cấu hình producer.
+Producer acknowledgement confirms the send outcome on the broker side. The guarantee level depends on the broker, replication, durability, timeouts, and producer configuration.
 
-Một lần gọi send trả về mà chưa có kết quả bất đồng bộ không có nghĩa message đã được broker lưu. Producer cần theo dõi callback/future hoặc cơ chế confirm tương ứng và xử lý cả success lẫn failure.
+A `send` call returning without checking an asynchronous result does not mean the broker persisted the message. The producer must observe the callback/future or corresponding confirm mechanism and handle both success and failure.
 
-### 3.1. Kafka producer
+### 3.1. Kafka Producer
 
-Kafka producer gửi record tới topic và nhận response từ broker. Thuộc tính acks quyết định mức xác nhận:
+A Kafka producer sends records to a topic and receives responses from the broker. The `acks` property controls the confirmation level:
 
-| Cấu hình | Ý nghĩa khái quát | Đánh đổi |
+| Configuration | General meaning | Trade-off |
 |---|---|---|
-| acks=0 | Producer không đợi broker acknowledgement | Độ trễ thấp, không biết broker đã nhận hay chưa |
-| acks=1 | Leader xác nhận sau khi append record vào log cục bộ | Có thể mất dữ liệu nếu leader lỗi trước khi replica khác nhận |
-| acks=all | Leader đợi các replica trong ISR xác nhận theo cấu hình | Bảo đảm mạnh hơn, có thể tăng độ trễ hoặc giảm khả năng ghi khi ISR thiếu |
+| `acks=0` | Producer does not wait for broker acknowledgement | Low latency, no knowledge of whether broker received it |
+| `acks=1` | Leader confirms after appending record to its local log | Data loss possible if leader fails before replicas receive it |
+| `acks=all` | Leader waits for ISR replicas to confirm per configuration | Stronger guarantee; may increase latency or reduce write availability when ISR is short |
 
-acks=all cần được xem cùng min.insync.replicas và replication factor. Nếu cấu hình min.insync.replicas quá thấp hoặc replication factor không phù hợp, mức bảo vệ thực tế có thể thấp hơn kỳ vọng. Acknowledgement xác nhận việc ghi theo semantics replication; nó không xác nhận consumer đã xử lý.
+`acks=all` must be evaluated alongside `min.insync.replicas` and the replication factor. If `min.insync.replicas` is set too low or the replication factor is inadequate, actual protection may fall below expectations. Acknowledgement confirms writes per replication semantics; it does not confirm consumer processing.
 
-Ví dụ producer Spring Kafka:
+Spring Kafka producer example:
 
 ~~~java
 @Service
@@ -112,45 +112,45 @@ class OrderMessagePublisher {
 }
 ~~~
 
-Caller phải quan sát kết quả future, ghi nhận lỗi gửi và áp dụng retry theo chính sách. Không bỏ qua future hoặc coi việc gọi send là thành công. Cấu hình producer có thể bật idempotence để giảm duplicate do retry producer trong phạm vi semantics Kafka hỗ trợ; điều này không thay thế idempotency ở consumer và không bao trùm side effect database bên ngoài Kafka.
+Callers must observe the future's result, record send failures, and apply retries according to policy. Do not ignore the future or treat calling `send` as success. Producer configuration can enable idempotence to reduce duplicates from producer retries within the scope Kafka semantics support; this does not replace consumer-side idempotency and does not cover database side effects outside Kafka.
 
-### 3.2. RabbitMQ publisher confirms
+### 3.2. RabbitMQ Publisher Confirms
 
-RabbitMQ publisher confirms cho producer biết broker đã xử lý publish theo trạng thái confirm. Với queue bền vững, message persistent và loại queue/replication phù hợp, broker có thể bảo vệ message qua restart theo cấu hình.
+RabbitMQ publisher confirms inform the producer that the broker processed a publish according to the confirm state. With durable queues, persistent messages, and appropriate queue types/replication, the broker can protect messages across restarts per configuration.
 
-Publisher confirm và consumer acknowledgement là hai luồng độc lập. Confirm ACK không chứng minh consumer đã nhận message. Nếu message không được định tuyến tới queue nào, publisher confirm cũng không nhất thiết thay thế cơ chế phát hiện unroutable message. Khi cần, kết hợp mandatory publish và publisher returns để phát hiện message không được route.
+Publisher confirms and consumer acknowledgements are two independent streams. A confirm ACK does not prove a consumer received the message. If a message is not routed to any queue, a publisher confirm does not necessarily replace unroutable message detection. When needed, combine mandatory publishing and publisher returns to detect unroutable messages.
 
-Ở phía ứng dụng Spring AMQP, có thể cấu hình correlated publisher confirms và returns; tên thuộc tính và API cụ thể cần đối chiếu phiên bản Spring AMQP đang dùng. Producer phải xử lý cả confirm NACK, timeout và returned message.
+On the Spring AMQP application side, you can configure correlated publisher confirms and returns; verify exact property names and APIs against the Spring AMQP version in use. The producer must handle confirm NACKs, timeouts, and returned messages.
 
 ### 3.3. Amazon SQS
 
-Với SQS, producer nhận message ID khi SendMessage thành công. Điều đó xác nhận SQS đã nhận request theo semantics dịch vụ, không có nghĩa consumer đã xử lý. Standard queue có thể giao trùng; FIFO có thêm MessageGroupId và deduplication window theo cấu hình dịch vụ.
+With SQS, the producer receives a message ID when `SendMessage` succeeds. That confirms SQS accepted the request per service semantics; it does not mean a consumer processed it. Standard queues can deliver duplicates; FIFO queues add `MessageGroupId` and a deduplication window per service configuration.
 
-Consumer thường xóa message sau khi xử lý thành công. Nếu message không được xóa, nó có thể xuất hiện lại sau visibility timeout. Visibility timeout cần đủ dài cho thời gian xử lý hoặc được gia hạn khi xử lý lâu.
+Consumers typically delete a message after successful processing. If a message is not deleted, it can reappear after the visibility timeout. The visibility timeout must be long enough for processing duration or extended during long-running work.
 
-## 4. Consumer acknowledgement
+## 4. Consumer Acknowledgements
 
-Consumer acknowledgement cho broker biết consumer đã xử lý message tới một mức nào đó. Thời điểm ack quyết định rủi ro mất message và duplicate.
+Consumer acknowledgement tells the broker that the consumer has processed a message up to a certain point. The timing of the ack determines the risk of message loss and duplicates.
 
-Nguyên tắc chung cho consumer có side effect database:
+General rule for consumers with database side effects:
 
-1. Đọc message.
-2. Kiểm tra event ID và điều kiện idempotency.
-3. Thực hiện thay đổi nghiệp vụ.
-4. Commit transaction database.
-5. Chỉ sau đó mới acknowledgement message hoặc commit offset theo chiến lược đã chọn.
+1. Read the message.
+2. Check the event ID and idempotency conditions.
+3. Apply business state changes.
+4. Commit the database transaction.
+5. Only then acknowledge the message or commit the offset according to the chosen strategy.
 
-Nếu ack trước khi transaction nghiệp vụ commit, process có thể dừng sau ack nhưng trước commit. Broker không giao lại message và thay đổi nghiệp vụ bị mất.
+If you ack before the business transaction commits, the process can crash after acking but before committing. The broker will not redeliver the message and the business change is lost.
 
-Nếu commit database trước ack, process có thể dừng giữa hai bước. Broker giao lại message; consumer phải dedupe để không tạo side effect lần nữa. Đây là khoảng trống phổ biến khi database và broker không cùng transaction.
+If you commit the database before acking, the process can crash between the two steps. The broker redelivers the message; the consumer must deduplicate so side effects are not applied twice. This is a common gap when the database and broker are not in the same transaction.
 
-### 4.1. Kafka consumer
+### 4.1. Kafka Consumer
 
-Kafka consumer quản lý offset, không gửi một ACK độc lập cho từng record theo cùng mô hình RabbitMQ. Việc commit offset cho biết consumer group đã xử lý tới vị trí nào trong partition.
+A Kafka consumer manages offsets rather than sending an individual ACK per record in the RabbitMQ model. Committing an offset indicates how far a consumer group has processed within a partition.
 
-Nếu auto-commit offset xảy ra trước khi side effect database hoàn tất, message có thể bị bỏ qua sau restart. Với xử lý nghiệp vụ quan trọng, hãy cấu hình commit theo kết quả xử lý và hiểu rõ AckMode của Spring Kafka container.
+If offset auto-commit happens before database side effects finish, messages can be skipped after a restart. For critical business processing, configure commits tied to processing outcomes and understand the Spring Kafka container's `AckMode`.
 
-Ví dụ listener dùng manual acknowledgement:
+Example listener using manual acknowledgement:
 
 ~~~java
 @KafkaListener(
@@ -161,20 +161,20 @@ public void on(
         OrderEvent event,
         Acknowledgment acknowledgment
 ) {
-    inventoryService.apply(event); // transaction phải commit thành công
+    inventoryService.apply(event); // transaction must commit successfully
     acknowledgment.acknowledge();
 }
 ~~~
 
-Ví dụ này giả định apply hoàn tất transaction đồng bộ trước khi trả về. Nếu method chỉ khởi chạy công việc async rồi return, offset có thể được commit trước khi side effect hoàn tất. Cần giữ xử lý đồng bộ theo partition hoặc dùng một thiết kế async có checkpoint/offset quản lý riêng.
+This example assumes `apply` completes its transaction synchronously before returning. If the method merely starts async work and returns, the offset could be committed before side effects finish. Keep processing synchronous per partition or use an async design with explicit checkpoint/offset management.
 
-Với Kafka, commit offset theo partition là điểm quan trọng. Không commit offset của record sau nếu record trước trong cùng partition chưa được xử lý an toàn, trừ khi ứng dụng có cơ chế quản lý offset và retry phù hợp.
+With Kafka, committing offsets per partition is crucial. Never commit the offset of a later record if an earlier record in the same partition has not been safely processed, unless the application has an appropriate offset and retry management mechanism.
 
-### 4.2. RabbitMQ consumer
+### 4.2. RabbitMQ Consumer
 
-RabbitMQ hỗ trợ automatic ack và manual ack. Với manual ack, consumer gửi basicAck sau khi xử lý thành công; basicNack/basicReject có thể từ chối message, tùy lựa chọn requeue hoặc dead-letter.
+RabbitMQ supports automatic ack and manual ack. With manual ack, the consumer sends `basicAck` after successful processing; `basicNack`/`basicReject` can reject a message with an option to requeue or dead-letter.
 
-Ví dụ minh họa bằng Spring AMQP:
+Illustrative Spring AMQP example:
 
 ~~~java
 @RabbitListener(queues = "order-events")
@@ -186,40 +186,40 @@ public void on(
     long tag = message.getMessageProperties()
             .getDeliveryTag();
 
-    inventoryService.apply(event); // commit transaction trước
+    inventoryService.apply(event); // commit transaction first
     channel.basicAck(tag, false);
 }
 ~~~
 
-Listener container phải được cấu hình acknowledgement mode MANUAL để ứng dụng chủ động ack. Nếu apply ném exception, không gọi basicAck. Việc requeue, reject hoặc dead-letter cần được quyết định theo loại lỗi và chính sách retry; requeue liên tục một message poison có thể tạo vòng lặp nóng.
+The listener container must be configured with `MANUAL` acknowledgement mode so the application acknowledges explicitly. If `apply` throws an exception, do not call `basicAck`. Whether to requeue, reject, or dead-letter should be decided by error type and retry policy; continuously requeuing a poison message can create a hot loop.
 
-Không ack thủ công hai lần cho cùng delivery tag. Delivery tag chỉ có ý nghĩa trong channel hiện tại; không lưu tag để ack sau khi channel đã đóng.
+Never manually ack twice for the same delivery tag. A delivery tag is only meaningful within the current channel; do not store tags to ack after the channel has closed.
 
-### 4.3. SQS consumer
+### 4.3. SQS Consumer
 
-SQS không có basicAck tương đương. Consumer xóa message sau khi xử lý thành công. Nếu dùng listener container, xác minh acknowledgement mode và thời điểm delete được thực hiện theo phiên bản thư viện.
+SQS has no `basicAck` equivalent. Consumers delete messages after successful processing. When using a listener container, verify the acknowledgement mode and when deletion occurs according to the library version.
 
-Visibility timeout không phải bằng chứng message đã được xử lý. Nếu consumer vẫn chạy khi timeout hết, một consumer khác có thể nhận cùng message. Với tác vụ dài, gia hạn visibility timeout và dùng idempotency để bảo vệ side effect.
+Visibility timeout is not proof that a message has been processed. If a consumer is still running when the timeout expires, another consumer can receive the same message. For long tasks, extend the visibility timeout and use idempotency to protect side effects.
 
-## 5. Ack, retry và duplicate
+## 5. Ack, Retry, and Duplicates
 
-Acknowledgement quyết định message có được xem là đã hoàn tất ở broker hay không. Retry quyết định điều gì xảy ra khi xử lý thất bại. Hai chính sách này cần được thiết kế cùng nhau.
+Acknowledgement determines whether a message is considered completed at the broker. Retry determines what happens when processing fails. These two policies must be designed together.
 
-| Kết quả xử lý | Hành động thường dùng | Lưu ý |
+| Processing outcome | Common action | Notes |
 |---|---|---|
-| Thành công và transaction commit | Ack hoặc commit offset | Đánh dấu đã xử lý bền vững |
-| Lỗi tạm thời | Retry có backoff | Giới hạn số lần và tốc độ |
-| Lỗi dữ liệu/contract | Dead-letter hoặc quarantine | Không retry vô hạn |
-| Timeout không rõ kết quả | Kiểm tra trạng thái/idempotency rồi retry | Side effect có thể đã xảy ra |
-| Consumer dừng trước ack | Broker có thể giao lại | Dedupe theo event ID |
+| Success and transaction commit | Ack or commit offset | Durably mark as processed |
+| Transient failure | Retry with backoff | Bound attempts and rate |
+| Data/contract error | Dead-letter or quarantine | Do not retry indefinitely |
+| Ambiguous timeout | Check state/idempotency then retry | Side effects may already have happened |
+| Consumer stops before ack | Broker may redeliver | Deduplicate by event ID |
 
-Một lần timeout không luôn có nghĩa message chưa được gửi. Ví dụ producer gửi thành công nhưng response acknowledgement bị mất trên đường về. Retry có thể tạo duplicate. Tương tự, consumer có thể commit DB thành công nhưng dừng trước ack, khiến broker giao lại.
+A timeout does not always mean a message was not sent. For instance, a producer might send successfully while the acknowledgement response is lost in transit. Retries can create duplicates. Similarly, a consumer can commit to the DB successfully and crash before acking, prompting the broker to redeliver.
 
-Do đó, at-least-once delivery thường yêu cầu consumer idempotent. Exactly-once processing chỉ có thể tuyên bố trong một phạm vi transaction cụ thể. Kafka có thể hỗ trợ giao dịch đọc/ghi Kafka và commit offset trong cùng Kafka transaction cho một số luồng consume-transform-produce; side effect sang database bên ngoài không tự động nằm trong transaction đó.
+Therefore, at-least-once delivery typically requires idempotent consumers. Exactly-once processing can only be claimed within a specific transactional boundary. Kafka can support transactional read/write and offset commits inside a single Kafka transaction for certain consume-transform-produce pipelines; side effects on external databases are not automatically part of that transaction.
 
-## 6. Idempotency ở consumer
+## 6. Idempotency at the Consumer
 
-Consumer nên lưu event ID đã xử lý với unique constraint và ghi nhận nó trong cùng transaction với side effect database.
+Consumers should store processed event IDs with a unique constraint and record them in the same transaction as database side effects.
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -230,7 +230,7 @@ CREATE TABLE processed_event (
 );
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -248,13 +248,13 @@ public void apply(OrderEvent event) {
 }
 ~~~
 
-tryRegister cần dựa trên thao tác insert nguyên tử và unique constraint. Nếu hai delivery trùng chạy đồng thời, chỉ một transaction được quyền đăng ký event ID. Cập nhật inventory và ghi processed_event phải cùng transaction; nếu một bước rollback, bước còn lại cũng rollback.
+`tryRegister` must rely on an atomic insert operation and a unique constraint. If two duplicate deliveries run concurrently, only one transaction may register the event ID. Updating inventory and writing `processed_event` must share the same transaction; if one step rolls back, the other rolls back too.
 
-Nếu consumer gọi API bên ngoài, transaction database không thể bao trọn API đó. Hãy truyền idempotency key tới dịch vụ đích nếu hỗ trợ, lưu request/response ID và có bước đối soát. Không dựa vào processed_event nội bộ để bảo đảm một API bên ngoài không bị gọi hai lần.
+If the consumer calls an external API, the database transaction cannot span that API call. Pass an idempotency key to the target service if supported, store request/response IDs, and implement reconciliation. Do not rely on an internal `processed_event` table to guarantee an external API is never called twice.
 
-## 7. Kết hợp acknowledgement với transactional outbox
+## 7. Combining Acknowledgements with Transactional Outbox
 
-Transactional outbox giải quyết khoảng trống giữa commit dữ liệu nghiệp vụ và gửi message tới broker. Service nghiệp vụ ghi aggregate và outbox record trong cùng transaction. Relay gửi record ra broker rồi cập nhật trạng thái sau khi nhận confirm.
+The transactional outbox bridges the gap between committing business data and sending messages to a broker. The business service writes the aggregate and the outbox record in the same transaction. A relay sends the record to the broker and updates the status after receiving confirmation.
 
 ~~~mermaid
 sequenceDiagram
@@ -263,8 +263,8 @@ sequenceDiagram
     participant R as Outbox relay
     participant B as Broker
 
-    S->>DB: Ghi Order và Outbox
-    Note over S,DB: Cùng transaction
+    S->>DB: Write Order and Outbox
+    Note over S,DB: Same transaction
     DB-->>S: Commit
     R->>DB: Claim outbox record
     DB-->>R: PENDING record
@@ -273,124 +273,124 @@ sequenceDiagram
     R->>DB: Mark SENT
 ~~~
 
-Không đánh dấu SENT trước khi broker xác nhận. Nếu relay đánh dấu SENT rồi mới gửi, lỗi mạng có thể làm mất message vĩnh viễn.
+Never mark `SENT` before the broker confirms. If the relay marks `SENT` and then sends, a network failure can permanently lose the message.
 
-Nếu broker đã nhận message nhưng relay dừng trước khi cập nhật SENT, relay có thể gửi lại sau khi khởi động. Đây là lý do outbox thường có semantics at-least-once và consumer cần dedupe.
+If the broker received the message but the relay stops before updating `SENT`, the relay may resend after restarting. This is why an outbox usually has at-least-once semantics and consumers must deduplicate.
 
-Outbox relay nên phân biệt các trạng thái như PENDING, IN_FLIGHT, SENT và FAILED/NEEDS_ATTENTION. Claim bằng lease hoặc lock trong transaction ngắn; gửi broker bên ngoài transaction; cập nhật kết quả bằng transaction mới. Khi lease hết hạn, worker khác có thể tiếp tục.
+The outbox relay should distinguish states such as `PENDING`, `IN_FLIGHT`, `SENT`, and `FAILED`/`NEEDS_ATTENTION`. Claim records with a lease or lock in a short transaction; send to the broker outside the transaction; update the outcome in a new transaction. When a lease expires, another worker can take over.
 
-Publisher confirm là điều kiện để relay ghi nhận gửi thành công, nhưng vẫn chưa phải consumer acknowledgement. Nếu nghiệp vụ cần biết consumer đã xử lý, consumer phải phát một event kết quả riêng hoặc cập nhật trạng thái qua một giao thức nghiệp vụ được định nghĩa rõ.
+Publisher confirm is the condition for the relay to record a successful send, but it is still not a consumer acknowledgement. If business logic needs to know the consumer has processed the message, the consumer must emit a separate outcome event or update state via a clearly defined business protocol.
 
-## 8. Dead-letter và xử lý poison message
+## 8. Dead-Letter and Poison Message Handling
 
-Poison message là message liên tục thất bại do payload không hợp lệ, schema không hỗ trợ hoặc lỗi nghiệp vụ không thể tự khắc phục. Requeue ngay lập tức không giới hạn có thể gây tải cao và làm các message khác bị chậm.
+A poison message is a message that fails repeatedly due to an invalid payload, unsupported schema, or unrecoverable business error. Unlimited immediate requeuing can cause high load and delay other messages.
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Phân loại lỗi tạm thời và lỗi vĩnh viễn.
-2. Retry lỗi tạm thời với backoff và giới hạn số lần.
-3. Đưa message không thể xử lý vào dead-letter queue hoặc quarantine.
-4. Lưu event ID, routing key, số lần thử, lỗi cuối và thời điểm.
-5. Cung cấp quy trình điều tra, sửa dữ liệu hoặc schema, rồi replay có kiểm soát.
+1. Classify transient errors vs. permanent errors.
+2. Retry transient errors with backoff and attempt limits.
+3. Route unprocessable messages to a dead-letter queue or quarantine.
+4. Store event ID, routing key, attempt count, last error, and timestamp.
+5. Provide a workflow to investigate, fix data or schema, and replay in a controlled manner.
 
-Với RabbitMQ, dead-letter exchange/queue có thể nhận message bị reject hoặc hết TTL theo cấu hình. Với Kafka, dead-letter topic thường được triển khai ở tầng consumer ứng dụng. Với SQS, redrive policy có thể chuyển message sang dead-letter queue sau maxReceiveCount.
+With RabbitMQ, a dead-letter exchange/queue can receive rejected or TTL-expired messages per configuration. With Kafka, dead-letter topics are usually implemented at the application consumer layer. With SQS, a redrive policy can move messages to a dead-letter queue after `maxReceiveCount`.
 
-Không xóa message lỗi chỉ để làm sạch backlog. Cần giữ dữ liệu đủ để tái hiện lỗi và xác định liệu side effect đã xảy ra hay chưa.
+Never delete failed messages just to clear backlog. Retain enough data to reproduce the failure and determine whether side effects already occurred.
 
-## 9. Timeout và thời điểm acknowledgement
+## 9. Timeouts and Acknowledgement Timing
 
-Timeout quá ngắn làm tăng retry và duplicate; timeout quá dài làm chậm phục hồi khi consumer thực sự chết.
+Timeouts that are too short increase retries and duplicates; timeouts that are too long slow recovery when a consumer genuinely dies.
 
-Producer cần timeout phù hợp với độ trễ broker, replication và mạng. Khi timeout, kết quả có thể không xác định: broker có thể đã ghi message nhưng acknowledgement bị mất. Hãy retry bằng cùng event ID và cùng partition key.
+Producers need timeouts aligned with broker latency, replication, and network conditions. When a timeout happens, the outcome is ambiguous: the broker may have written the message while the acknowledgement was lost. Retry with the same event ID and the same partition key.
 
-Consumer timeout phải bao gồm thời gian xử lý bình thường, thời gian chờ dependency và khoảng dự phòng. Với SQS, visibility timeout phải đủ dài hoặc được gia hạn. Với RabbitMQ, consumer timeout và heartbeat/channel lifecycle cần phù hợp. Với Kafka, thời gian xử lý phải tương thích với max.poll.interval.ms và cấu hình poll của consumer; xử lý quá lâu có thể khiến consumer bị xem là không hoạt động và gây rebalance.
+Consumer timeouts must cover normal processing time, dependency waits, and headroom. With SQS, the visibility timeout must be long enough or extended. With RabbitMQ, consumer timeouts and heartbeat/channel lifecycles must align. With Kafka, processing time must stay within `max.poll.interval.ms` and consumer poll settings; processing for too long can cause the consumer to be considered dead and trigger a rebalance.
 
-Không tăng timeout để che một consumer bị treo. Theo dõi latency percentile, thời gian transaction, dependency timeout và số lần redelivery để chọn ngưỡng phù hợp.
+Do not raise timeouts to hide a hung consumer. Monitor latency percentiles, transaction duration, dependency timeouts, and redelivery counts to choose appropriate thresholds.
 
-## 10. Quan sát acknowledgement end-to-end
+## 10. Observing Acknowledgements End-to-End
 
-Mỗi event nên có eventId ổn định, aggregateId, eventType, schemaVersion, correlationId và routing/partition key. Log các mốc quan trọng với cùng định danh để dựng lại luồng.
+Every event should carry a stable `eventId`, `aggregateId`, `eventType`, `schemaVersion`, `correlationId`, and routing/partition key. Log key milestones with the same identifiers to reconstruct the flow.
 
-Các chỉ số cần theo dõi:
+Metrics to monitor:
 
-**Producer và relay:**
+**Producer and relay:**
 
-- Số message gửi thành công, confirm NACK và timeout.
-- Thời gian từ lúc publish tới broker confirm.
-- Số outbox record PENDING/IN_FLIGHT và tuổi record lâu nhất.
-- Số lần retry, record SENT và lỗi cần can thiệp.
+- Count of successful sends, confirm NACKs, and timeouts.
+- Time from publish to broker confirm.
+- Count of `PENDING`/`IN_FLIGHT` outbox records and age of the oldest record.
+- Retry counts, `SENT` records, and errors needing intervention.
 
 **Broker:**
 
-- Queue depth hoặc consumer lag.
-- Số message redelivery, unacked và dead-letter.
-- Partition lag, ISR health hoặc queue availability theo broker.
-- Tỷ lệ publish/consume và độ trễ acknowledgement.
+- Queue depth or consumer lag.
+- Redelivered, unacked, and dead-lettered message counts.
+- Partition lag, ISR health, or queue availability per broker.
+- Publish/consume rates and acknowledgement latency.
 
 **Consumer:**
 
-- Số message nhận, xử lý thành công, ack, retry và dedupe.
-- Thời gian từ receive tới commit nghiệp vụ và ack.
-- Tỷ lệ lỗi theo event type và consumer.
-- Số event bị quarantine hoặc không tương thích schema.
+- Counts of messages received, processed successfully, acked, retried, and deduplicated.
+- Time from receipt to business commit and ack.
+- Error rates by event type and consumer.
+- Count of quarantined or schema-incompatible events.
 
-Không log payload nhạy cảm chỉ để điều tra acknowledgement. Dùng event ID, correlation ID và metadata cần thiết để truy vết. Nếu một event đã broker confirm nhưng consumer lag tăng, lỗi nằm ở đường tiêu thụ; nếu producer confirm timeout tăng, hãy điều tra đường gửi và broker.
+Do not log sensitive payloads merely to troubleshoot acknowledgements. Use event IDs, correlation IDs, and necessary metadata for tracing. If an event was broker-confirmed yet consumer lag rises, the issue is on the consumption path; if producer confirm timeouts spike, investigate the send path and broker.
 
-## 11. Kiểm thử acknowledgement và failure window
+## 11. Testing Acknowledgements and Failure Windows
 
-Unit test có thể xác minh producer xử lý callback và listener gọi ack sau khi service hoàn tất. Tuy nhiên, cần integration test với broker để kiểm tra semantics thật của confirm, redelivery, offset và dead-letter.
+Unit tests can verify that producers handle callbacks and listeners call ack after services finish. However, broker integration tests are needed to verify the real semantics of confirms, redeliveries, offsets, and dead-letters.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Producer gửi thành công | Broker confirm được quan sát và outbox chuyển SENT |
-| Producer timeout nhưng broker đã nhận | Retry không tạo side effect trùng ở consumer |
-| Broker NACK hoặc không route message | Producer ghi nhận lỗi và không đánh dấu SENT |
-| Consumer commit DB rồi dừng trước ack | Message có thể giao lại và dedupe ngăn side effect lặp |
-| Consumer ack trước commit | Test chứng minh đây là cấu hình không được phép cho luồng quan trọng |
-| Listener nội bộ ném exception | Publication registry giữ publication chưa hoàn tất |
-| Listener hoàn tất thành công | Publication tương ứng được đánh dấu hoàn tất |
-| Poison message | Được retry có giới hạn rồi chuyển dead-letter/quarantine |
-| SQS visibility timeout hết | Message có thể giao lại nhưng consumer idempotent |
-| Kafka consumer restart | Offset chỉ tiến qua các record đã xử lý an toàn |
-| Relay dừng sau broker confirm, trước mark SENT | Message có thể gửi trùng và consumer dedupe được |
-| Consumer xử lý async | Ack/offset không tiến trước khi side effect hoàn tất |
+| Producer sends successfully | Broker confirm is observed and outbox transitions to `SENT` |
+| Producer times out but broker received | Retry does not produce duplicate side effects at the consumer |
+| Broker NACKs or fails to route message | Producer records failure and does not mark `SENT` |
+| Consumer commits DB then crashes before ack | Message can be redelivered and dedupe prevents repeated side effects |
+| Consumer acks before commit | Test proves this configuration is disallowed for critical flows |
+| Internal listener throws exception | Publication registry retains incomplete publication |
+| Listener completes successfully | Corresponding publication is marked completed |
+| Poison message | Retried within limits then routed to dead-letter/quarantine |
+| SQS visibility timeout expires | Message can be redelivered while consumer remains idempotent |
+| Kafka consumer restarts | Offset only advances past safely processed records |
+| Relay crashes after broker confirm, before marking `SENT` | Message may be resent and consumer deduplicates it |
+| Async consumer processing | Ack/offset does not advance before side effects finish |
 
-Đặc biệt cần kiểm thử hai failure window:
+In particular, test two failure windows:
 
-- Broker đã nhận nhưng producer không nhận được confirm.
-- Consumer đã commit nghiệp vụ nhưng broker chưa nhận acknowledgement.
+- The broker received the message, but the producer missed the confirm.
+- The consumer committed business state, but the broker has not received the acknowledgement.
 
-Đây là hai điểm thường tạo duplicate. Hệ thống nên xử lý duplicate như một tình huống bình thường của delivery at-least-once.
+These are the two points that most commonly generate duplicates. The system should treat duplicates as a normal occurrence of at-least-once delivery.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-**Coi lời gọi send là acknowledgement.** Gửi bất đồng bộ cần theo dõi kết quả confirm/future. Không đánh dấu outbox SENT chỉ vì API send đã trả về.
+**Treating a send call as an acknowledgement.** Asynchronous sends require observing the confirm/future outcome. Never mark an outbox record `SENT` merely because the send API returned.
 
-**Coi publisher confirm là consumer completion.** Broker đã nhận message không có nghĩa consumer đã xử lý. Nếu cần xác nhận nghiệp vụ, dùng response event hoặc trạng thái riêng.
+**Treating publisher confirm as consumer completion.** The broker receiving a message does not mean the consumer processed it. If business confirmation is needed, use a response event or dedicated state.
 
-**Ack trước khi commit database.** Process dừng sau ack có thể làm mất side effect. Commit nghiệp vụ trước, rồi mới ack/commit offset.
+**Acking before committing the database.** Stopping after an ack can lose side effects. Commit business changes first, then ack/commit offset.
 
-**Nuốt exception trong listener.** Framework có thể xem listener hoàn tất dù nghiệp vụ thất bại. Chỉ bắt lỗi khi đã xử lý thành công hoặc chuyển sang trạng thái lỗi được theo dõi.
+**Swallowing exceptions in listeners.** The framework may consider a listener completed even though business logic failed. Only catch errors when successfully handled or transitioned to a tracked error state.
 
-**Requeue poison message vô hạn.** Tạo vòng lặp nóng và làm tắc queue. Dùng backoff, giới hạn retry và dead-letter.
+**Requeuing poison messages infinitely.** Creates hot loops and clogs queues. Use backoff, retry limits, and dead-letters.
 
-**Cho rằng broker durable là đủ.** Durability phụ thuộc replication, persistent message, queue/topic configuration và acknowledgement mode. Kiểm tra cả cấu hình producer lẫn broker.
+**Assuming broker durability alone is enough.** Durability depends on replication, persistent messages, queue/topic configuration, and acknowledgement modes. Verify both producer and broker settings.
 
-**Cho rằng exactly-once bao trùm database ngoài broker.** Transaction broker không tự bao gồm side effect ở hệ thống khác. Dùng outbox/inbox và idempotency ở ranh giới tương ứng.
+**Assuming exactly-once spans databases outside the broker.** Broker transactions do not automatically include side effects in external systems. Use outbox/inbox and idempotency at the respective boundaries.
 
-**Ack async trước khi công việc async hoàn tất.** Offset hoặc message có thể được xác nhận quá sớm. Quản lý completion và checkpoint theo kết quả thực tế.
+**Acking async work before async work finishes.** Offsets or messages can be confirmed prematurely. Manage completion and checkpoints based on actual results.
 
-## 13. Quy trình thiết kế acknowledgement
+## 13. Acknowledgement Design Checklist
 
-Khi thêm một broker adapter hoặc consumer mới, hãy xác định:
+When adding a new broker adapter or consumer, determine:
 
-1. Producer cần mức bảo đảm nào và broker confirm nghĩa là gì?
-2. Message có được lưu bền vững qua restart theo cấu hình hiện tại không?
-3. Consumer ack hoặc commit offset ở thời điểm nào so với transaction nghiệp vụ?
-4. Nếu process dừng giữa commit và ack, consumer có idempotent không?
-5. Lỗi tạm thời và lỗi vĩnh viễn được retry, dead-letter hoặc xử lý ra sao?
-6. Outbox relay chỉ mark SENT sau confirm như thế nào?
-7. Nếu cần xác nhận nghiệp vụ, hệ thống đích phát response/event nào?
-8. Metric và audit nào giúp phân biệt lỗi producer, broker và consumer?
+1. What guarantee level does the producer need, and what does broker confirm mean?
+2. Are messages stored durably across restarts under the current configuration?
+3. When does the consumer ack or commit offsets relative to the business transaction?
+4. If the process stops between commit and ack, is the consumer idempotent?
+5. How are transient and permanent errors retried, dead-lettered, or handled?
+6. How does the outbox relay ensure it marks `SENT` only after confirm?
+7. If business confirmation is needed, what response/event does the target system emit?
+8. Which metrics and audits distinguish producer, broker, and consumer failures?
 
-Với Spring Modulith, Event Publication Registry theo dõi việc giao event tới listener nội bộ. Với broker bên ngoài, publisher confirm và consumer acknowledgement bảo vệ các ranh giới vận chuyển riêng. Transactional outbox nối transaction nghiệp vụ với việc gửi message bền vững; inbox/idempotency bảo vệ side effect của consumer. Khi mỗi acknowledgement có ý nghĩa rõ ràng và được kiểm thử tại failure window tương ứng, hệ thống có thể retry an toàn và quan sát được trạng thái giao event từ đầu tới cuối.
+With Spring Modulith, the Event Publication Registry tracks event delivery to internal listeners. With external brokers, publisher confirms and consumer acknowledgements protect distinct transport boundaries. The transactional outbox connects business transactions to durable message sending; inbox/idempotency protects consumer side effects. When each acknowledgement has a clear meaning and is tested at the corresponding failure windows, the system can retry safely and observe event delivery end-to-end.

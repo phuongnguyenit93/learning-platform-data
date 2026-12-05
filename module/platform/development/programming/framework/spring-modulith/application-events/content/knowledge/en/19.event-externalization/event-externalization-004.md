@@ -1,138 +1,138 @@
-# Chọn event được externalize
+# Selecting Events for Externalization
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp mà không cần phụ thuộc trực tiếp vào nhau. Khi một sự kiện được externalize, nó vượt qua ranh giới ứng dụng để một hệ thống hoặc dịch vụ bên ngoài có thể nhận và phản ứng. Quyết định externalize event nào vì vậy xác định phần nào của mô hình nghiệp vụ trở thành hợp đồng tích hợp mà hệ thống khác có thể dựa vào.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow modules to communicate without directly depending on each other. When an event is externalized, it crosses the application boundary so an external system or service can receive and react to it. Deciding which events to externalize therefore defines which parts of the domain model become an integration contract that other systems can rely on.
 
-Không phải mọi application event đều nên được gửi ra ngoài. Hãy externalize những sự kiện biểu đạt một sự thật nghiệp vụ có ý nghĩa với một consumer bên ngoài, có hợp đồng dữ liệu đủ ổn định và có thể được xử lý bất đồng bộ. Các sự kiện chỉ phục vụ phối hợp nội bộ, chứa dữ liệu nhạy cảm không cần thiết hoặc không có consumer cụ thể nên ở lại trong ứng dụng.
+Not every application event should be sent outside. Externalize events that express a business fact meaningful to an external consumer, have a sufficiently stable data contract, and can be processed asynchronously. Events intended purely for internal coordination, containing unnecessary sensitive data, or lacking a specific consumer should remain inside the application.
 
-## 1. Hiểu đúng event được externalize
+## 1. Understanding externalized events properly
 
-Application event là thông báo trong phạm vi ứng dụng. Một module có thể phát event để module khác phản ứng mà không cần publisher biết listener nào sẽ nhận. Khi externalize, ứng dụng chuyển một event đã chọn thành thông điệp đi qua ranh giới tiến trình hoặc ranh giới tổ chức, thường thông qua message broker hay một adapter tích hợp.
+An application event is a notification scoped to the application. A module can emit an event for other modules to react without the publisher knowing which listeners will receive it. When externalizing, the application converts a selected event into a message that crosses a process or organizational boundary, typically via a message broker or an integration adapter.
 
-Cần phân biệt ba loại thông tin:
+Three types of information must be distinguished:
 
-| Loại | Mục đích | Phạm vi sử dụng |
+| Type | Purpose | Scope |
 |---|---|---|
-| Domain event | Ghi nhận một điều có ý nghĩa đã xảy ra trong domain | Mô hình nghiệp vụ của module hoặc bounded context sở hữu nó |
-| Application event nội bộ | Điều phối công việc giữa các thành phần hoặc module trong cùng ứng dụng | Ranh giới ứng dụng hiện tại |
-| Integration event | Công bố một sự thật nghiệp vụ dưới dạng hợp đồng cho consumer bên ngoài | Dịch vụ, ứng dụng hoặc đối tác tích hợp |
+| Domain event | Records something meaningful that happened in the domain | The business model of the owning module or bounded context |
+| Internal application event | Coordinates work between components or modules within the same application | Current application boundary |
+| Integration event | Publishes a business fact as a contract for external consumers | External services, applications, or integration partners |
 
-Một domain event có thể là nguồn để tạo integration event, nhưng hai khái niệm không nhất thiết phải là cùng một class. Mô hình nội bộ thường chứa kiểu dữ liệu, tên thuộc tính và quy tắc chỉ có ý nghĩa với module sở hữu domain. Integration event cần được thiết kế cho consumer độc lập, có ngữ nghĩa rõ và có vòng đời tương thích riêng.
+A domain event may serve as the source for creating an integration event, but the two concepts do not necessarily have to be the same class. Internal models often contain data types, property names, and rules meaningful only to the domain-owning module. Integration events need to be designed for independent consumers, with clear semantics and their own compatibility lifecycle.
 
-Ví dụ, module Đơn hàng có thể phát event nội bộ khi trạng thái đơn thay đổi. Hệ thống kho và hệ thống hóa đơn chỉ cần biết rằng đơn hàng đã được xác nhận. Integration event có thể công bố sự thật **OrderConfirmed** với mã đơn, thời điểm xác nhận và những thuộc tính mà các consumer đó thực sự cần.
+For example, the Orders module might emit internal events when order state changes. The inventory and billing systems only need to know that the order was confirmed. An integration event can publish the **OrderConfirmed** fact with the order ID, confirmation timestamp, and the properties those consumers actually require.
 
-Externalize một event có nghĩa là chấp nhận duy trì hợp đồng với các consumer. Khi tên event, cấu trúc payload hoặc ngữ nghĩa thay đổi, các consumer có thể bị ảnh hưởng dù chúng không nằm trong cùng repository.
+Externalizing an event means committing to maintain a contract with consumers. When the event name, payload structure, or semantics change, consumers can be impacted even if they do not live in the same repository.
 
-## 2. Bắt đầu từ consumer và nhu cầu nghiệp vụ
+## 2. Start from consumers and business needs
 
-Trước khi đánh dấu một event để externalize, hãy xác định ai sẽ nhận nó và họ cần làm gì sau khi nhận. Không nên bắt đầu bằng câu hỏi “event nào có thể gửi lên broker?”; hãy bắt đầu bằng “hệ thống nào cần biết sự thật nghiệp vụ nào?”.
+Before marking an event for externalization, identify who will receive it and what they need to do afterward. Do not start with the question "which events can be sent to the broker?"; start with "which systems need to know which business facts?".
 
-Với mỗi consumer dự kiến, cần trả lời:
+For each expected consumer, answer:
 
-- Consumer thuộc module, dịch vụ, ứng dụng hay đối tác nào?
-- Consumer cần phản ứng với sự thật nghiệp vụ nào?
-- Tác vụ của consumer có thể thực hiện bất đồng bộ không?
-- Consumer cần dữ liệu gì để xử lý mà không truy cập trực tiếp database nội bộ?
-- Nếu nhận lại cùng một event, consumer có thể nhận biết và xử lý an toàn không?
-- Consumer cần biết event theo thứ tự nào, hoặc có thể xử lý độc lập?
-- Ai sở hữu hợp đồng và thông báo thay đổi cho các consumer?
+- Which module, service, application, or partner does the consumer belong to?
+- Which business fact does the consumer need to react to?
+- Can the consumer's task be performed asynchronously?
+- What data does the consumer need to process without querying the internal database directly?
+- If the same event is delivered again, can the consumer recognize it and handle it safely?
+- Does the consumer require events in a specific order, or can it process them independently?
+- Who owns the contract and communicates changes to consumers?
 
-Một event có nhiều consumer độc lập thường có giá trị externalization rõ ràng. Tuy nhiên, số lượng consumer không phải tiêu chí duy nhất. Một consumer duy nhất vẫn có thể cần integration event nếu nó nằm ngoài ranh giới triển khai hoặc quyền sở hữu của module phát.
+An event with multiple independent consumers usually has clear externalization value. However, the number of consumers is not the sole criterion. Even a single consumer may warrant an integration event if it sits outside the deployment or ownership boundary of the publishing module.
 
-Ví dụ:
+Examples:
 
-| Sự kiện nghiệp vụ | Consumer bên ngoài | Quyết định ban đầu |
+| Business event | External consumer | Initial decision |
 |---|---|---|
-| Đơn hàng được xác nhận | Kho, hóa đơn, phân tích kinh doanh | Thường nên externalize |
-| Hóa đơn được phát hành | Kế toán, cổng hóa đơn điện tử | Thường nên externalize |
-| Địa chỉ giao hàng được chuẩn hóa | Chưa có consumer nào cần | Giữ nội bộ cho đến khi có nhu cầu |
-| Bộ nhớ đệm trong ứng dụng được làm mới | Chỉ các thành phần trong cùng ứng dụng | Không cần externalize |
-| Điểm đánh giá rủi ro nội bộ được tính lại | Chỉ module rủi ro sử dụng | Giữ nội bộ |
-| Thanh toán cần được yêu cầu thực hiện | Cổng thanh toán nhận một chỉ thị | Đây thường là command/message yêu cầu hành động, không phải integration event mô tả sự thật đã xảy ra |
+| Order confirmed | Inventory, billing, business analytics | Usually externalize |
+| Invoice issued | Accounting, e-invoice gateway | Usually externalize |
+| Shipping address normalized | No consumer needs it yet | Keep internal until needed |
+| In-app cache refreshed | Only components within the same application | Do not externalize |
+| Internal risk score recalculated | Used only by the risk module | Keep internal |
+| Payment needs to be requested | Payment gateway receiving a directive | Usually a command/message requesting action, not an integration event describing a past fact |
 
-Consumer cụ thể giúp xác định phạm vi payload và tránh công bố dữ liệu chỉ vì dữ liệu đó đang có sẵn trong event nội bộ.
+Identifying concrete consumers helps scope the payload and prevents publishing data simply because it happens to be available on an internal event.
 
-## 3. Tiêu chí chọn event
+## 3. Event selection criteria
 
-### 3.1. Event biểu đạt một sự thật nghiệp vụ đã xảy ra
+### 3.1. The event expresses a business fact that has occurred
 
-Integration event nên mô tả điều đã xảy ra, thường dùng cách diễn đạt ở thì quá khứ: đơn hàng đã được xác nhận, khoản thanh toán đã được ghi nhận, hóa đơn đã được phát hành.
+Integration events should describe what has happened, typically phrased in the past tense: an order was confirmed, a payment was captured, an invoice was issued.
 
-Sự kiện nên có ngữ nghĩa độc lập với cách triển khai nội bộ. Consumer cần hiểu được điều event tuyên bố mà không phải đọc source code của publisher.
+The event should have semantics independent of internal implementation. Consumers need to understand what the event states without reading the publisher's source code.
 
-Ưu tiên:
+Prefer:
 
-- **OrderConfirmed**: đơn hàng đã vượt qua bước xác nhận.
-- **PaymentCaptured**: khoản thanh toán đã được thu.
-- **InvoiceIssued**: hóa đơn đã được phát hành.
+- **OrderConfirmed**: the order passed the confirmation step.
+- **PaymentCaptured**: the payment has been collected.
+- **InvoiceIssued**: the invoice has been issued.
 
-Cân nhắc kỹ những tên chung chung như **EntityUpdated**, **StatusChanged** hoặc **ProcessFinished**. Consumer sẽ khó hiểu thay đổi nào có ý nghĩa, trạng thái trước và sau là gì, và liệu event có đại diện cho một cam kết nghiệp vụ hay chỉ là một thay đổi kỹ thuật.
+Think carefully before using generic names like **EntityUpdated**, **StatusChanged**, or **ProcessFinished**. Consumers will struggle to tell which change is meaningful, what the before and after states were, and whether the event represents a business commitment or merely a technical change.
 
-### 3.2. Consumer có thể hành động từ hợp đồng được công bố
+### 3.2. Consumers can act on the published contract
 
-Một event tốt cung cấp đủ ngữ cảnh để consumer quyết định bước tiếp theo. Payload không nhất thiết phải chứa toàn bộ entity. Nó chỉ cần có các trường mà consumer cần để xử lý hoặc tra cứu phần dữ liệu được phép truy cập.
+A good event provides enough context for the consumer to decide the next step. The payload does not have to contain the entire entity. It only needs the fields the consumer requires to process or look up permitted data.
 
-Ví dụ, hệ thống kho có thể cần mã đơn, các dòng hàng, số lượng và địa chỉ giao hàng đã được xác nhận. Hệ thống phân tích có thể chỉ cần mã đơn, tổng tiền, loại tiền và thời điểm. Không nên buộc cả hai consumer nhận một payload lớn chỉ vì publisher có sẵn một object đầy đủ.
+For example, the inventory system might need the order ID, line items, quantities, and confirmed shipping address. The analytics system might only need the order ID, total amount, currency, and timestamp. Do not force both consumers to receive a bloated payload just because the publisher has a full object on hand.
 
-Nếu consumer cần truy vấn ngược vào database nội bộ để hiểu event, hợp đồng đang phụ thuộc quá chặt vào implementation. Hãy cung cấp định danh ổn định và một giao diện truy vấn được kiểm soát nếu consumer thực sự cần thêm dữ liệu.
+If a consumer has to query back into an internal database to make sense of an event, the contract is too tightly coupled to implementation. Provide stable identifiers and a controlled query interface if consumers genuinely need extra data.
 
-### 3.3. Sự kiện có vòng đời và ngữ nghĩa đủ ổn định
+### 3.3. The event has a sufficiently stable lifecycle and semantics
 
-Một integration event có thể được lưu trong broker, retry hoặc replay sau khi publisher đã triển khai phiên bản mới. Vì vậy, payload cần tương thích trong khoảng thời gian event còn có thể được xử lý.
+An integration event may be retained in a broker, retried, or replayed after the publisher has deployed a new version. Therefore, payloads must remain compatible for as long as events may still be processed.
 
-Nên externalize sự thật nghiệp vụ có ý nghĩa lâu dài. Tránh đưa ra ngoài các trạng thái trung gian thay đổi liên tục, tên class nội bộ, tên bảng, trạng thái ORM hoặc chi tiết thuật toán có thể đổi mà không làm thay đổi ý nghĩa nghiệp vụ.
+Externalize business facts with long-term significance. Avoid exposing rapidly changing intermediate states, internal class names, table names, ORM state, or algorithmic details that can change without altering business meaning.
 
-Hãy xác định rõ:
+Clearly define:
 
-- Khi nào sự kiện được xem là đã xảy ra.
-- Module nào có quyền phát biểu sự thật đó.
-- Event đại diện cho một lần chuyển trạng thái hay một snapshot.
-- Các trường bắt buộc và ý nghĩa của giá trị thiếu.
-- Khoảng thời gian consumer cần hỗ trợ schema cũ.
-- Cách thông báo và triển khai thay đổi hợp đồng.
+- When the event is considered to have occurred.
+- Which module has authority to assert that fact.
+- Whether the event represents a state transition or a snapshot.
+- Required fields and the meaning of missing values.
+- How long consumers must support older schemas.
+- How contract changes are announced and rolled out.
 
-### 3.4. Tác vụ phù hợp với giao tiếp bất đồng bộ
+### 3.4. The task suits asynchronous communication
 
-Externalization phù hợp khi consumer có thể xử lý sau, không cần publisher chờ kết quả ngay trong cùng request. Nếu nghiệp vụ cần câu trả lời tức thời để quyết định có tiếp tục hay không, hãy xem xét API đồng bộ hoặc một command/query phù hợp.
+Externalization fits when consumers can process later without the publisher waiting for an immediate result within the same request. If business logic requires an immediate answer to decide whether to proceed, consider a synchronous API or an appropriate command/query.
 
-Không dùng event để che giấu một lời gọi đồng bộ bắt buộc. Khi publisher cần biết ngay consumer có chấp nhận yêu cầu hay không, việc gửi event rồi chờ một phản hồi gián tiếp có thể làm luồng nghiệp vụ khó hiểu và khó vận hành.
+Do not use events to disguise a mandatory synchronous call. When the publisher immediately needs to know whether the consumer accepted a request, emitting an event and waiting for an indirect reply makes the business flow hard to understand and operate.
 
-### 3.5. Lợi ích tích hợp lớn hơn chi phí duy trì hợp đồng
+### 3.5. Integration value outweighs contract maintenance cost
 
-Mỗi event được externalize tạo ra trách nhiệm vận hành: quản lý schema, phân quyền, retry, idempotency, giám sát backlog, lưu trữ và hỗ trợ consumer. Chỉ công bố event khi lợi ích của việc tách rời consumer xứng đáng với chi phí đó.
+Every externalized event introduces operational responsibilities: schema management, authorization, retries, idempotency, backlog monitoring, retention, and consumer support. Only publish an event when the benefits of decoupling consumers justify that cost.
 
-## 4. Những event thường không nên externalize
+## 4. Events that should usually not be externalized
 
-Một số event có thể hữu ích trong ứng dụng nhưng không nên trở thành hợp đồng tích hợp.
+Some events are useful inside the application but should not become integration contracts.
 
-**Event điều phối nội bộ.** Ví dụ, một module phát tín hiệu để module khác trong cùng ứng dụng làm mới projection hoặc cập nhật cache. Nếu không có consumer bên ngoài, externalize chỉ làm tăng số message và phụ thuộc vận hành.
+**Internal coordination events.** For example, one module emits a signal so another module in the same application refreshes a projection or updates a cache. If there is no external consumer, externalizing only increases message volume and operational overhead.
 
-**Event kỹ thuật hoặc quá chi tiết.** Các tín hiệu như một phương thức đã chạy, một entity đã được lưu, một cache entry đã bị xóa hoặc một bước nội bộ đã hoàn tất thường gắn với implementation. Chúng có thể thay đổi thường xuyên và ít mang ý nghĩa cho hệ thống khác.
+**Technical or overly fine-grained events.** Signals like a method ran, an entity was saved, a cache entry was evicted, or an internal step finished are usually tied to implementation. They change frequently and carry little meaning for other systems.
 
-**Event chưa có ngữ nghĩa ổn định.** Trạng thái thử nghiệm, bước xử lý tạm thời hoặc kết quả trung gian chưa phải cam kết nghiệp vụ. Công bố chúng sẽ khiến consumer phụ thuộc vào chi tiết mà publisher chưa sẵn sàng duy trì.
+**Events without stable semantics.** Experimental states, temporary processing steps, or intermediate results are not yet business commitments. Publishing them makes consumers depend on details the publisher is not ready to maintain.
 
-**Event chứa dữ liệu nhạy cảm vượt nhu cầu.** Không gửi toàn bộ hồ sơ khách hàng, thông tin xác thực, dữ liệu thanh toán hoặc dữ liệu cá nhân chỉ vì object nội bộ có các trường đó. Nếu consumer cần một phần thông tin, hãy thiết kế payload tối thiểu và cơ chế truy cập có kiểm soát.
+**Events carrying sensitive data beyond what is needed.** Do not send full customer profiles, credentials, payment details, or personal data simply because an internal object holds those fields. If a consumer needs a subset, design a minimal payload and controlled access mechanisms.
 
-**Event quá lớn hoặc có tần suất quá cao.** Một event chứa hàng nghìn bản ghi hoặc được phát cho từng thay đổi nhỏ có thể làm tăng tải broker, chi phí lưu trữ và độ trễ consumer. Hãy cân nhắc gom nhóm, gửi tham chiếu, snapshot có giới hạn hoặc một kênh dữ liệu chuyên dụng.
+**Oversized or excessively high-frequency events.** An event containing thousands of records or emitted for every minor edit can strain the broker, increase storage costs, and add consumer latency. Consider batching, sending references, bounded snapshots, or a dedicated data channel.
 
-**Command được đặt tên như event.** “Yêu cầu hoàn tiền” biểu đạt ý định yêu cầu một hành động; “Khoản hoàn tiền đã được thực hiện” biểu đạt sự thật đã xảy ra. Hai thông điệp có ngữ nghĩa, xử lý lỗi và quyền sở hữu khác nhau. Không nên externalize command dưới dạng event chỉ để tận dụng cùng một cơ chế.
+**Commands disguised as events.** "Request refund" expresses intent to demand an action; "Refund issued" expresses a fact that occurred. The two messages differ in semantics, error handling, and ownership. Do not externalize commands as events merely to reuse the same mechanism.
 
-## 5. Chọn ranh giới dữ liệu của integration event
+## 5. Choosing data boundaries for integration events
 
-Khi đã xác định event cần externalize, thiết kế payload như một hợp đồng công khai. Không tuần tự hóa trực tiếp entity ORM, aggregate hoặc object nội bộ có liên kết đến nhiều module.
+Once an event is chosen for externalization, design the payload as a public contract. Do not directly serialize ORM entities, aggregates, or internal objects linked across multiple modules.
 
-Một payload thường nên có:
+A payload should typically contain:
 
-| Thành phần | Mục đích |
+| Element | Purpose |
 |---|---|
-| Event ID ổn định | Nhận diện một lần phát và hỗ trợ chống xử lý trùng |
-| Event type | Cho biết ngữ nghĩa của thông điệp |
-| Schema version | Xác định cấu trúc payload consumer cần đọc |
-| Aggregate/business ID | Xác định đối tượng nghiệp vụ liên quan |
-| Occurred at | Thời điểm sự thật nghiệp vụ xảy ra |
-| Correlation/causation ID nếu cần | Liên kết chuỗi công việc và nguyên nhân phát sinh |
-| Các thuộc tính nghiệp vụ tối thiểu | Giúp consumer xử lý mà không phụ thuộc object nội bộ |
+| Stable Event ID | Identifies a single emission and supports deduplication |
+| Event type | Indicates the semantic meaning of the message |
+| Schema version | Identifies the payload structure consumers must parse |
+| Aggregate/business ID | Identifies the related business object |
+| Occurred at | Timestamp when the business fact occurred |
+| Correlation/causation ID if needed | Links workflows and originating causes |
+| Minimal business attributes | Allows consumers to process without depending on internal objects |
 
-Ví dụ một hợp đồng đơn hàng:
+Example of an order contract:
 
 ~~~java
 import java.math.BigDecimal;
@@ -149,43 +149,43 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Payload trên cung cấp định danh, thời điểm và số tiền tổng. Nếu hệ thống kho cần danh sách mặt hàng, hãy thêm một cấu trúc dòng hàng có schema ổn định hoặc cung cấp một cách truy vấn được kiểm soát. Không nên đưa toàn bộ object Order chứa quan hệ ORM, thông tin nội bộ hoặc dữ liệu không liên quan vào message.
+This payload provides identifiers, a timestamp, and the total amount. If the inventory system needs line items, add a line-item structure with a stable schema or provide a controlled query interface. Do not place the entire `Order` object containing ORM relationships, internal details, or unrelated data into the message.
 
-### Không để hợp đồng phụ thuộc vào model nội bộ
+### Keep contracts free of internal models
 
-Tránh các trường như:
+Avoid fields such as:
 
-- Tên class Java hoặc package nội bộ được dùng như định danh nghiệp vụ.
-- Trạng thái ORM, lazy proxy hoặc thông tin persistence.
-- ID database chỉ có ý nghĩa trong một môi trường triển khai.
-- Toàn bộ object graph được serialize tự động.
-- Giá trị enum nội bộ mà consumer không có quy tắc xử lý khi xuất hiện giá trị mới.
+- Java class names or internal package names used as business identifiers.
+- ORM state, lazy proxies, or persistence metadata.
+- Database IDs that only make sense within one deployment environment.
+- Entire automatically serialized object graphs.
+- Internal enum values without consumer rules for handling newly introduced values.
 
-Định danh nghiệp vụ cần ổn định qua môi trường và thời gian. Nếu event mang mã tham chiếu, hãy xác định rõ phạm vi duy nhất của mã đó.
+Business identifiers must remain stable across environments and over time. If an event carries a reference code, clearly define its uniqueness scope.
 
-## 6. Bảo vệ dữ liệu và quyền công bố
+## 6. Protecting data and publishing permissions
 
-Externalization mở rộng phạm vi truy cập dữ liệu. Trước khi công bố, hãy phân loại từng trường theo mục đích sử dụng và consumer được phép nhận.
+Externalization expands data access scope. Before publishing, classify each field by its intended use and authorized consumers.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Chỉ gửi trường cần thiết cho consumer đã xác định.
-- Không gửi mật khẩu, token, secret, thông tin thẻ hoặc dữ liệu xác thực.
-- Hạn chế dữ liệu cá nhân; nếu chỉ cần định danh khách hàng, gửi customer ID thay vì toàn bộ hồ sơ.
-- Nếu cần thuộc tính nhạy cảm, xác định căn cứ nghiệp vụ, quyền truy cập, thời gian lưu và cách mã hóa phù hợp.
-- Phân quyền topic, queue hoặc destination theo producer và consumer.
-- Không ghi toàn bộ payload nhạy cảm vào log, trace hoặc dashboard.
-- Xác định thời gian lưu message và quy trình xóa theo chính sách dữ liệu.
+- Only send fields required by identified consumers.
+- Never send passwords, tokens, secrets, card details, or authentication data.
+- Minimize personal data; if only a customer identifier is needed, send the customer ID rather than the full profile.
+- When sensitive attributes are necessary, establish business justification, access permissions, retention periods, and appropriate encryption.
+- Restrict topic, queue, or destination permissions by producer and consumer.
+- Do not write full sensitive payloads to logs, traces, or dashboards.
+- Define message retention periods and deletion procedures according to data policies.
 
-Cần nhớ rằng message có thể tồn tại trong broker, bản sao lưu, dead-letter queue và log của consumer. Xóa bản ghi trong database publisher không đồng nghĩa dữ liệu đã được xóa khỏi toàn bộ đường truyền.
+Remember that messages may persist in brokers, backups, dead-letter queues, and consumer logs. Deleting a record in the publisher's database does not mean data has been removed across the entire delivery pipeline.
 
-## 7. Quyết định thời điểm phát và bảo đảm giao nhận
+## 7. Deciding emission timing and delivery guarantees
 
-Một integration event nên phản ánh trạng thái nghiệp vụ đã được commit. Ví dụ, **OrderConfirmed** không nên được consumer hiểu là đơn hàng đã xác nhận nếu transaction cập nhật đơn hàng vẫn có thể rollback.
+An integration event should reflect committed business state. For example, **OrderConfirmed** must not be interpreted by consumers as a confirmed order if the transaction updating the order can still roll back.
 
-Với Spring Modulith, publisher có thể phát application event trong transaction nghiệp vụ; cấu hình publication registry và externalization cần bảo đảm publication được ghi nhận theo transaction boundary phù hợp. Sau khi transaction commit, cơ chế externalization chuyển event đến đích đã cấu hình. Cách cấu hình cụ thể phụ thuộc phiên bản Spring Modulith và adapter transport của ứng dụng.
+With Spring Modulith, a publisher can emit an application event inside the business transaction; the publication registry and externalization configuration must ensure publications are recorded within the appropriate transaction boundary. After the transaction commits, the externalization mechanism forwards the event to the configured target. Exact configuration depends on the Spring Modulith version and the application's transport adapter.
 
-Một minh họa đánh dấu event cần externalize:
+An illustration of marking an event for externalization:
 
 ~~~java
 import org.springframework.modulith.events.Externalized;
@@ -199,7 +199,7 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Publisher phát event trong luồng nghiệp vụ:
+The publisher emits the event inside the business workflow:
 
 ~~~java
 @Service
@@ -228,64 +228,64 @@ class ConfirmOrder {
 }
 ~~~
 
-Ví dụ cho thấy event được phát trong transaction cập nhật đơn hàng và được đánh dấu là event externalized. Đích **orders** chỉ là tên minh họa; cần cấu hình transport và destination tương ứng trong ứng dụng. Annotation không tự tạo ra một broker hoặc thay thế cấu hình kết nối, bảo mật và retry.
+This example shows the event being published within the order update transaction and marked as an externalized event. The **orders** target is illustrative only; corresponding transport and destination configuration is still required in the application. The annotation does not create a broker or replace connection, security, and retry configuration.
 
-Không nên kết luận rằng một lần gọi publish event đồng nghĩa consumer đã nhận và xử lý thành công. Cần phân biệt các mốc:
+Do not conclude that calling publish event means the consumer has received and successfully processed the event. Distinguish these milestones:
 
-1. Publisher tạo application event.
-2. Publication được ghi nhận trong transaction theo cấu hình registry.
-3. Transaction nghiệp vụ commit.
-4. Externalizer gửi message đến transport.
-5. Broker xác nhận tiếp nhận theo mức bảo đảm đã cấu hình.
-6. Consumer nhận và xử lý message.
-7. Consumer ghi nhận kết quả xử lý.
+1. Publisher creates the application event.
+2. Publication is recorded inside the transaction per registry configuration.
+3. Business transaction commits.
+4. Externalizer sends the message to the transport.
+5. Broker acknowledges receipt under configured durability guarantees.
+6. Consumer receives and processes the message.
+7. Consumer persists processing outcome.
 
-Các mốc này có thể thất bại độc lập. Publication registry, retry và cơ chế quan sát giúp phát hiện, phục hồi các bước chưa hoàn tất; chúng không biến toàn bộ chuỗi thành một transaction phân tán nguyên tử.
+These milestones can fail independently. The publication registry, retries, and observability help detect and recover incomplete steps; they do not turn the entire chain into an atomic distributed transaction.
 
-## 8. Chọn chiến lược định tuyến và nhóm event
+## 8. Choosing routing strategies and event grouping
 
-Định tuyến nên phản ánh ranh giới nghiệp vụ và quyền sở hữu. Không nên tạo một topic chung cho mọi loại event nếu consumer cần quyền truy cập, retention hoặc tải xử lý khác nhau.
+Routing should reflect business boundaries and ownership. Do not create a single catch-all topic for all event types if consumers require different access permissions, retention, or processing throughput.
 
-Có thể phân nhóm theo:
+You can group events by:
 
-- **Domain sở hữu:** orders, payments, invoices, inventory.
-- **Mục đích consumer:** fulfillment, accounting, analytics.
-- **Mức độ nhạy cảm:** public integration data và restricted data.
-- **Tải và thứ tự:** event cần thứ tự theo aggregate có thể cần partition key tương ứng.
-- **Vòng đời hợp đồng:** nhóm event có lịch phát hành và chính sách tương thích tương tự.
+- **Owning domain:** orders, payments, invoices, inventory.
+- **Consumer purpose:** fulfillment, accounting, analytics.
+- **Sensitivity level:** public integration data vs. restricted data.
+- **Load and ordering:** events needing per-aggregate ordering may require a matching partition key.
+- **Contract lifecycle:** grouping events with similar release schedules and compatibility policies.
 
-Không nên tạo destination riêng cho từng class một cách máy móc. Quá nhiều topic/queue làm tăng cấu hình, ACL, cảnh báo và chi phí vận hành. Cũng không nên gom các event không liên quan vào một kênh nếu điều đó khiến consumer phải đọc dữ liệu không cần thiết hoặc nhận quyền quá rộng.
+Do not mechanically create a separate destination per class. Too many topics/queues increase configuration, ACLs, alerts, and operational overhead. Conversely, do not lump unrelated events into one channel if doing so forces consumers to read irrelevant data or receive overly broad permissions.
 
-Nếu consumer cần thứ tự theo đơn hàng, hãy xác định khóa phân vùng dựa trên order ID và kiểm tra khả năng bảo đảm thứ tự của transport. Thứ tự toàn cục giữa mọi event thường đắt và không cần thiết. Timestamp cũng không thay thế một cơ chế thứ tự hoặc version nghiệp vụ.
+If consumers require per-order ordering, choose a partition key based on the order ID and verify the transport's ordering guarantees. Global ordering across all events is usually expensive and unnecessary. Timestamps likewise do not replace an explicit ordering mechanism or business version.
 
-## 9. Quản lý phiên bản hợp đồng
+## 9. Contract versioning
 
-Consumer có thể nâng cấp chậm hơn publisher. Vì vậy, thay đổi payload phải được đánh giá theo khả năng tương thích.
+Consumers may upgrade more slowly than publishers. Therefore, payload changes must be evaluated for compatibility.
 
-Các thay đổi thường ít rủi ro hơn nếu consumer được thiết kế phù hợp:
+Changes that are generally lower risk when consumers are designed appropriately:
 
-- Thêm trường tùy chọn có giá trị mặc định rõ ràng.
-- Thêm metadata mà consumer cũ có thể bỏ qua.
-- Mở rộng enum khi consumer có nhánh xử lý giá trị không nhận biết.
+- Adding optional fields with explicit defaults.
+- Adding metadata that older consumers can ignore.
+- Extending enums when consumers have fallback handling for unrecognized values.
 
-Các thay đổi có nguy cơ phá vỡ consumer:
+Changes that risk breaking consumers:
 
-- Đổi tên hoặc xóa trường đang được sử dụng.
-- Thay đổi kiểu dữ liệu hoặc đơn vị đo.
-- Đổi ngữ nghĩa của trường nhưng giữ nguyên tên.
-- Đổi ý nghĩa event hoặc điều kiện phát.
-- Chuyển từ snapshot sang delta mà không công bố rõ.
-- Đổi cách diễn giải múi giờ, tiền tệ hoặc giá trị null.
+- Renaming or removing fields currently in use.
+- Changing data types or units of measurement.
+- Changing a field's semantics while keeping the same name.
+- Changing the event's meaning or emission conditions.
+- Switching from snapshots to deltas without explicit announcement.
+- Changing timezone, currency, or null handling conventions.
 
-Khi cần thay đổi không tương thích, hãy công bố hợp đồng mới có phiên bản hoặc event type mới, hỗ trợ giai đoạn chuyển tiếp và có kế hoạch ngừng hợp đồng cũ. Không dựa vào tên class Java làm chiến lược version duy nhất nếu consumer độc lập với codebase.
+When incompatible changes are necessary, publish a new versioned contract or new event type, support a transition period, and plan deprecation of the old contract. Do not rely on Java class names as the sole versioning strategy when consumers are independent of the codebase.
 
-Đối với tiền tệ, đơn vị đo và thời gian, phải ghi rõ quy ước. Ví dụ, số tiền cần đi kèm currency; thời điểm nên có timezone/offset hoặc quy ước UTC; số lượng cần xác định đơn vị. Một payload hợp lệ về cú pháp vẫn có thể gây lỗi nghiệp vụ nếu ngữ nghĩa không rõ.
+For currency, units of measure, and timestamps, state conventions explicitly. For instance, monetary amounts need a currency; timestamps should include a timezone/offset or follow UTC; quantities need units specified. A syntactically valid payload can still cause business errors if semantics are ambiguous.
 
-## 10. Retry, idempotency và xử lý lỗi ở consumer
+## 10. Retries, idempotency, and consumer error handling
 
-Message có thể được gửi lại khi publisher không nhận được xác nhận, transport tạm thời gián đoạn hoặc consumer lỗi sau khi nhận message. Vì vậy, consumer nên giả định cùng một event có thể xuất hiện nhiều lần.
+Messages may be redelivered when the publisher misses an acknowledgement, transport experiences transient disruption, or a consumer fails after receiving a message. Therefore, consumers should assume the same event can arrive multiple times.
 
-Một consumer có thể ghi nhận event ID đã xử lý bằng một ràng buộc duy nhất trong transaction cùng với thay đổi nghiệp vụ:
+A consumer can record processed event IDs with a unique constraint in the same transaction as its business state change:
 
 ~~~java
 @Transactional
@@ -299,102 +299,102 @@ public void handle(OrderConfirmed event) {
 }
 ~~~
 
-Đây là ví dụ khái niệm. Trong triển khai thực tế, thao tác kiểm tra và ghi nhận event ID cần được bảo vệ trước xử lý đồng thời, thường bằng khóa duy nhất ở database và cách xử lý xung đột phù hợp. Nếu consumer gọi API bên ngoài, hãy dùng idempotency key nếu dịch vụ đích hỗ trợ.
+This is a conceptual example. In production implementations, checking and inserting the event ID must be protected against concurrent processing, typically via a database unique constraint and appropriate conflict handling. If the consumer calls an external API, use an idempotency key if the target service supports it.
 
-Cần phân loại lỗi:
+Classify errors carefully:
 
-- Lỗi tạm thời như timeout, broker mất kết nối hoặc downstream quá tải: có thể retry với backoff.
-- Lỗi dữ liệu hoặc schema không hợp lệ: retry vô hạn thường không giải quyết được; cần cách ly và điều tra.
-- Lỗi nghiệp vụ không thể tự phục hồi: đưa vào luồng xử lý ngoại lệ hoặc dead-letter phù hợp.
-- Lỗi cấu hình và quyền truy cập: cảnh báo rõ ràng, tránh retry dày đặc làm tăng tải.
+- Transient errors such as timeouts, broker disconnects, or downstream overload: retry with backoff.
+- Invalid data or schema errors: infinite retries generally will not resolve them; quarantine and investigate.
+- Non-recoverable business errors: route to an exception workflow or appropriate dead-letter destination.
+- Configuration and permission errors: raise clear alerts and avoid aggressive retries that amplify load.
 
-Retry cần có giới hạn, khoảng chờ và chính sách xử lý sau khi vượt giới hạn. Khi phát lại message từ dead-letter queue, cần giữ event ID và metadata đủ để truy vết.
+Retries need bounded attempts, backoff intervals, and a policy after limits are exceeded. When replaying messages from a dead-letter queue, preserve the event ID and sufficient metadata for tracing.
 
-## 11. Quan sát luồng externalization
+## 11. Observing the externalization pipeline
 
-Một event đã được đánh dấu externalized nhưng chưa đến consumer là một vấn đề giao nhận cần nhìn thấy được. Hãy theo dõi cả phía publisher, transport và consumer.
+An event marked externalized that has not reached consumers is a delivery issue that must be visible. Monitor publisher, transport, and consumer sides alike.
 
-| Chỉ số | Điều cần phát hiện |
+| Metric | What to detect |
 |---|---|
-| Số publication externalized chưa hoàn tất | Event đang chờ hoặc bị kẹt ở publisher |
-| Tuổi của publication cũ nhất | Thời gian chậm giao tăng bất thường |
-| Tỷ lệ gửi lỗi và retry | Transport hoặc cấu hình destination có vấn đề |
-| Backlog, throughput và dead-letter của broker | Khả năng tiếp nhận và xử lý của transport |
-| Tỷ lệ lỗi theo event type/consumer | Hợp đồng hoặc logic xử lý có vấn đề |
-| Độ trễ từ occurredAt đến consumer processedAt | Thời gian event đi qua toàn bộ luồng |
-| Số event trùng và event bị bỏ qua do idempotency | Mức độ lặp lại và hiệu quả chống xử lý trùng |
+| Incomplete externalized publications | Events waiting or stuck at the publisher |
+| Age of oldest incomplete publication | Unusual increase in delivery delay |
+| Send error and retry rates | Transport or destination configuration problems |
+| Broker backlog, throughput, and dead-letters | Transport capacity and health |
+| Error rate by event type/consumer | Contract or processing logic defects |
+| Latency from occurredAt to consumer processedAt | End-to-end event propagation time |
+| Duplicate events and idempotency skips | Redelivery frequency and deduplication effectiveness |
 
-Dùng event ID, correlation ID, causation ID và consumer name để liên kết log, metric và trace. Không log payload đầy đủ nếu payload có dữ liệu nhạy cảm. Cảnh báo nên dựa trên tuổi publication cũ nhất, tốc độ tăng backlog và tỷ lệ lỗi, thay vì chỉ dựa vào tổng số message.
+Use event ID, correlation ID, causation ID, and consumer name to correlate logs, metrics, and traces. Avoid logging full payloads if payloads contain sensitive data. Alerts should trigger on oldest publication age, backlog growth rate, and error rates rather than total message count alone.
 
-## 12. Quy trình quyết định trước khi externalize
+## 12. Decision workflow before externalizing
 
-Có thể dùng quy trình sau cho mỗi loại event:
+Use the following workflow for each event type:
 
-1. **Xác định sự thật nghiệp vụ:** viết một câu mô tả chính xác điều đã xảy ra và điều kiện để nó được xem là hoàn tất.
-2. **Nêu consumer:** chỉ ra hệ thống hoặc tổ chức nào cần biết sự thật đó và hành động của họ.
-3. **Kiểm tra phạm vi:** nếu chỉ có thành phần nội bộ cần event, giữ nó ở application event nội bộ.
-4. **Thiết kế hợp đồng:** chọn event type, định danh, thời điểm, schema version và trường tối thiểu.
-5. **Rà soát dữ liệu:** loại bỏ trường nhạy cảm hoặc không cần thiết; xác định quyền truy cập và retention.
-6. **Chọn destination:** nhóm event theo domain, consumer, tải và chính sách vận hành.
-7. **Xác định bảo đảm giao nhận:** transaction boundary, publication registry, retry, idempotency, thứ tự và dead-letter.
-8. **Thống nhất vòng đời:** xác định owner, quy tắc tương thích, cách thông báo thay đổi và kế hoạch ngừng hợp đồng.
-9. **Kiểm chứng với consumer:** xác nhận consumer hiểu ngữ nghĩa, xử lý message lặp và xử lý schema mới/cũ.
-10. **Đưa vào quan sát:** theo dõi publication, transport, backlog, lỗi và độ trễ sau khi triển khai.
+1. **Define the business fact:** write one sentence describing precisely what happened and the conditions under which it is considered complete.
+2. **Identify consumers:** name which systems or teams need to know that fact and their actions.
+3. **Check scope:** if only internal components need the event, keep it as an internal application event.
+4. **Design the contract:** select event type, identifiers, timestamp, schema version, and minimal fields.
+5. **Review data:** strip sensitive or unnecessary fields; define access controls and retention.
+6. **Choose destinations:** group events by domain, consumer, load, and operational policy.
+7. **Define delivery guarantees:** transaction boundaries, publication registry, retries, idempotency, ordering, and dead-letter handling.
+8. **Align lifecycle:** assign an owner, compatibility rules, change notification process, and deprecation plan.
+9. **Verify with consumers:** confirm consumers understand semantics, handle duplicates, and handle old/new schemas.
+10. **Enable observability:** monitor publications, transport, backlogs, errors, and latency post-deployment.
 
-Sơ đồ quyết định rút gọn:
+Summary decision diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Application event được phát] --> B{Có consumer ngoài ứng dụng?}
-    B -- Không --> C[Giữ event nội bộ]
-    B -- Có --> D{Biểu đạt sự thật nghiệp vụ ổn định?}
-    D -- Không --> E[Thiết kế lại ngữ nghĩa hoặc giữ nội bộ]
-    D -- Có --> F{Consumer có thể xử lý bất đồng bộ?}
-    F -- Không --> G[Xem xét API hoặc command đồng bộ]
-    F -- Có --> H[Rà soát payload và dữ liệu nhạy cảm]
-    H --> I{Hợp đồng tối thiểu và an toàn?}
-    I -- Không --> J[Thu gọn hoặc bảo vệ payload]
-    I -- Có --> K[Chọn destination và chính sách giao nhận]
-    K --> L[Externalize và giám sát]
+    A[Application event emitted] --> B{External consumers exist?}
+    B -- No --> C[Keep event internal]
+    B -- Yes --> D{Expresses stable business fact?}
+    D -- No --> E[Redesign semantics or keep internal]
+    D -- Yes --> F{Consumer can process asynchronously?}
+    F -- No --> G[Consider synchronous API or command]
+    F -- Yes --> H[Review payload and sensitive data]
+    H --> I{Minimal and safe contract?}
+    I -- No --> J[Trim or protect payload]
+    I -- Yes --> K[Choose destination and delivery policy]
+    K --> L[Externalize and monitor]
 ~~~
 
-## 13. Ví dụ quyết định: đơn hàng được xác nhận
+## 13. Decision example: order confirmed
 
-Giả sử module Đơn hàng phát event sau khi đơn được xác nhận. Hệ thống có ba consumer: Kho chuẩn bị hàng, Hóa đơn phát hành chứng từ và Phân tích cập nhật số liệu.
+Suppose the Orders module emits an event after an order is confirmed. The system has three consumers: Inventory prepares stock, Billing issues an invoice, and Analytics updates metrics.
 
-Event đáng externalize là **OrderConfirmed** vì nó thể hiện một cam kết nghiệp vụ mà ba consumer đều cần biết. Hợp đồng có thể chứa:
+The event worth externalizing is **OrderConfirmed**, because it represents a business commitment all three consumers need to know about. The contract may include:
 
-- event ID và order ID;
-- thời điểm xác nhận;
-- các dòng hàng gồm product ID và số lượng nếu Kho cần chúng;
-- tổng tiền và currency nếu Hóa đơn hoặc Phân tích cần;
-- schema version và correlation ID khi cần truy vết.
+- event ID and order ID;
+- confirmation timestamp;
+- line items including product ID and quantity if Inventory needs them;
+- total amount and currency if Billing or Analytics needs them;
+- schema version and correlation ID when tracing is required.
 
-Các trường như ghi chú nội bộ, thông tin đăng nhập, toàn bộ lịch sử thay đổi, trạng thái ORM hoặc thông tin thẻ thanh toán không thuộc hợp đồng này.
+Fields such as internal notes, login credentials, full change history, ORM state, or payment card details do not belong in this contract.
 
-Nếu kho chỉ cần order ID và có API truy vấn đơn hàng được kiểm soát, payload có thể chỉ mang định danh. Nếu kho không thể truy vấn hệ thống Đơn hàng, cần cung cấp dữ liệu đủ để xử lý trong event. Đây là quyết định hợp đồng dựa trên nhu cầu consumer, không phải quyết định dựa trên object nào thuận tiện để serialize.
+If Inventory only needs the order ID and has a controlled order query API, the payload may carry just the identifier. If Inventory cannot query the Orders system, the event must supply sufficient data for processing. This is a contract decision driven by consumer needs, not by whichever object happens to be convenient to serialize.
 
-Một event khác như **OrderValidationStepCompleted** có thể chỉ phục vụ workflow nội bộ. Nếu không có consumer bên ngoài cần bước kỹ thuật đó, không externalize. Khi hệ thống sau này có nhu cầu tích hợp mới, hãy tạo hoặc chuyển đổi sang một integration event có ngữ nghĩa phù hợp, thay vì công bố nguyên trạng event nội bộ.
+Another event such as **OrderValidationStepCompleted** may only serve an internal workflow. If no external consumer needs that technical step, do not externalize it. If a new integration need arises later, create or map to an integration event with appropriate semantics rather than exposing the raw internal event as-is.
 
-## 14. Checklist rà soát
+## 14. Review checklist
 
-Trước khi gắn cơ chế externalization cho event, hãy xác nhận:
+Before enabling externalization for an event, confirm:
 
-- [ ] Có ít nhất một consumer bên ngoài được xác định rõ.
-- [ ] Event mô tả một sự thật nghiệp vụ đã xảy ra, không phải chỉ thị yêu cầu hành động.
-- [ ] Module sở hữu dữ liệu chịu trách nhiệm phát event.
-- [ ] Tên và ngữ nghĩa event đủ rõ để consumer hiểu độc lập.
-- [ ] Payload có định danh, thời điểm và trường nghiệp vụ tối thiểu cần thiết.
-- [ ] Payload không phụ thuộc entity ORM, package nội bộ hoặc ID chỉ có ý nghĩa cục bộ.
-- [ ] Dữ liệu nhạy cảm đã được loại bỏ hoặc có biện pháp bảo vệ và phân quyền phù hợp.
-- [ ] Destination, quyền truy cập và retention đã được xác định.
-- [ ] Transaction boundary và publication registry được cấu hình phù hợp.
-- [ ] Consumer có idempotency và chính sách xử lý lỗi/retry.
-- [ ] Có quy tắc versioning và tương thích schema.
-- [ ] Có metric, log và cảnh báo cho publication chưa hoàn tất, backlog và dead-letter.
+- [ ] At least one external consumer is clearly identified.
+- [ ] The event describes a business fact that occurred, not a directive requesting an action.
+- [ ] The module owning the data is responsible for emitting the event.
+- [ ] Event name and semantics are clear enough for consumers to understand independently.
+- [ ] The payload includes identifiers, timestamp, and minimal required business fields.
+- [ ] The payload does not depend on ORM entities, internal packages, or locally scoped IDs.
+- [ ] Sensitive data has been removed or protected with appropriate safeguards and permissions.
+- [ ] Destinations, access permissions, and retention are defined.
+- [ ] Transaction boundaries and publication registry are properly configured.
+- [ ] Consumers implement idempotency and error/retry policies.
+- [ ] Versioning and schema compatibility rules are established.
+- [ ] Metrics, logs, and alerts exist for incomplete publications, backlogs, and dead-letters.
 
-## 15. Nguyên tắc lựa chọn
+## 15. Selection principles
 
-Hãy externalize event khi nó công bố một sự thật nghiệp vụ ổn định mà một consumer bên ngoài thực sự cần biết và có thể xử lý bất đồng bộ. Thiết kế integration event như hợp đồng độc lập, chỉ mang dữ liệu cần thiết, có owner và có chính sách tương thích.
+Externalize an event when it publishes a stable business fact that an external consumer genuinely needs to know and can process asynchronously. Design integration events as independent contracts carrying only necessary data, with clear ownership and compatibility policies.
 
-Giữ event nội bộ khi nó chỉ điều phối thành phần trong ứng dụng, phản ánh chi tiết kỹ thuật hoặc chưa có ngữ nghĩa đủ ổn định. Khi ranh giới và hợp đồng được chọn đúng, Spring Modulith có thể giúp kết nối application event với cơ chế externalization, còn publication registry, retry, idempotency và quan sát giúp vận hành việc giao nhận đáng tin cậy qua ranh giới hệ thống.
+Keep events internal when they only coordinate components within the application, reflect technical details, or lack stable semantics. When boundaries and contracts are chosen well, Spring Modulith helps connect application events to externalization mechanisms, while the publication registry, retries, idempotency, and observability ensure reliable delivery across system boundaries.

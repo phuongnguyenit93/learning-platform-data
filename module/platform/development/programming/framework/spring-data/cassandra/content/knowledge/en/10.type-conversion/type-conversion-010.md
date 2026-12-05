@@ -1,18 +1,18 @@
-# Kiểm chứng ánh xạ hai chiều mà không mất thông tin
+# Verifying Lossless Bidirectional Mapping
 
-Trong **Spring Data Cassandra**, lưu được một entity bằng repository hoặc `CassandraTemplate` chưa đủ để khẳng định dữ liệu đã được chuyển đổi chính xác. Một giá trị Java có thể đi qua **Spring Data mapping**, **custom converter**, **Cassandra Java Driver**, kiểu dữ liệu **CQL** và đường đọc ngược; tại mỗi bước, dữ liệu có thể bị làm tròn, đổi múi giờ, thay cách biểu diễn, mất thứ tự hoặc bị thay bằng giá trị mặc định.
+In **Spring Data Cassandra**, successfully saving an entity with a repository or `CassandraTemplate` is not enough to prove data was converted accurately. A Java value can pass through **Spring Data mapping**, **custom converters**, the **Cassandra Java Driver**, **CQL data types**, and the reverse read path; at each step, data can be rounded, timezone-shifted, reformatted, lose ordering, or be replaced by defaults.
 
-Bài này thuộc chương **Chuyển đổi kiểu** của module **SPRING_DATA_CASSANDRA**. Mục tiêu là xây dựng và **kiểm chứng hợp đồng ánh xạ hai chiều** giữa entity Java và dữ liệu Cassandra, bao gồm:
+This lesson belongs to the **Type Conversion** chapter of the **SPRING_DATA_CASSANDRA** module. The goal is to establish and **verify a bidirectional mapping contract** between Java entities and Cassandra data, including:
 
-- Định nghĩa thế nào là *không mất thông tin* khi các kiểu Java và CQL không hoàn toàn tương đương.
-- Chọn kiểu dữ liệu và thiết kế bảng theo truy vấn, partition key và độ chính xác cần bảo toàn.
-- Tạo `@WritingConverter`, `@ReadingConverter` và đăng ký `CassandraCustomConversions`.
-- Kiểm thử ở ba lớp: converter độc lập, Spring Data mapping và dữ liệu thực qua CQL/driver.
-- Nhận diện các tình huống dễ âm thầm mất dữ liệu: `decimal` ↔ `double`, `Instant` nano giây ↔ `timestamp` mili giây, `null`, collection, Unicode và chuyển đổi phiên bản schema.
+- Defining what *lossless* means when Java and CQL types are not strictly identical.
+- Choosing data types and designing tables around queries, partition keys, and precision invariants.
+- Writing `@WritingConverter`, `@ReadingConverter`, and registering `CassandraCustomConversions`.
+- Testing across three layers: standalone converters, Spring Data mapping, and raw data via CQL/driver.
+- Recognizing subtle lossy scenarios: `decimal` ↔ `double`, nanosecond `Instant` ↔ millisecond `timestamp`, `null`, collections, Unicode, and schema version transitions.
 
-## 1. "Hai chiều" nghĩa là gì?
+## 1. What does "bidirectional" mean?
 
-Gọi `f` là phép biến đổi **giá trị nghiệp vụ Java → kiểu lưu trữ CQL**, và `g` là phép biến đổi **CQL → Java**. Với mọi giá trị Java hợp lệ `x`, kỳ vọng:
+Let `f` be the transformation **Java domain value → CQL storage type**, and `g` be **CQL → Java**. For every valid Java value `x`, we expect:
 
 ```text
 Java domain x
@@ -25,74 +25,74 @@ CQL value y
     v
 Java domain x'
 
-Yêu cầu: x' tương đương x theo quy tắc nghiệp vụ đã công bố.
+Requirement: x' is equivalent to x according to the published business rules.
 ```
 
-Nếu không có chuẩn hóa, mục tiêu chặt là **`g(f(x)) = x`**. Nếu domain cho phép dạng biểu diễn khác nhau, ví dụ số tiền `12.3` và `12.30` cùng nghĩa là **12 đồng 30 xu** với hai chữ số thập phân, kiểm chứng phải dựa trên dạng **canonical**:
+Without normalization, the strict goal is **`g(f(x)) = x`**. If the domain permits multiple input representations—for instance, `12.3` and `12.30` both meaning **12.30** with two decimal places—verification must compare **canonical** forms:
 
 ```text
 canonical(g(f(x))) = canonical(x)
 ```
 
-Chiều còn lại cũng quan trọng: với giá trị CQL hợp lệ `y` theo hợp đồng dữ liệu, ta muốn `f(g(y))` giữ nguyên ngữ nghĩa của `y`. Điều này giúp phát hiện dữ liệu lịch sử mà một converter mới không còn đọc/ghi bảo toàn được.
+The reverse direction matters too: for every valid CQL value `y` under the data contract, `f(g(y))` should preserve the semantics of `y`. This helps catch historical data that a newer converter can no longer read and write without loss.
 
-### 1.1. Ba mức "không mất thông tin"
+### 1.1. Three levels of "lossless"
 
-| Mức | Ví dụ | Yêu cầu kiểm chứng |
+| Level | Examples | Verification requirement |
 |---|---|---|
-| **Bảo toàn chính xác** | `UUID`, `LocalDate`, `BigInteger`, chuỗi UTF-8 | Giá trị trước và sau bằng nhau theo ngữ nghĩa của kiểu |
-| **Bảo toàn sau chuẩn hóa công bố** | Giá tiền `12.3 → 12.30`, mã sản phẩm viết hoa | Giá trị canonical không đổi; chuẩn hóa phải có chủ đích |
-| **Bảo toàn có giới hạn độ chính xác** | `Instant` nano giây → CQL `timestamp` mili giây | Chỉ nhận dữ liệu có độ chính xác phù hợp, hoặc nói rõ phần nào bị cắt |
+| **Exact preservation** | `UUID`, `LocalDate`, `BigInteger`, UTF-8 strings | Before and after values are equal under type semantics |
+| **Preservation after published canonicalization** | Monetary `12.3 → 12.30`, uppercase product codes | Canonical value is unchanged; normalization must be intentional |
+| **Precision-bounded preservation** | Nanosecond `Instant` → millisecond CQL `timestamp` | Accept only data matching supported precision, or explicitly document truncation |
 
-**Không gọi một chuyển đổi là lossless nếu đã làm mất thông tin mà nghiệp vụ cần.** Ví dụ, `Instant.parse("2026-11-25T09:00:00.123456789Z")` không thể round-trip nguyên vẹn qua cột CQL `timestamp` vì kiểu này lưu thời điểm với độ chính xác **mili giây**.
+**Never call a conversion lossless if it discards information the business needs.** For instance, `Instant.parse("2026-11-25T09:00:00.123456789Z")` cannot round-trip intact through a CQL `timestamp` column because that type stores timestamps at **millisecond** precision.
 
-## 2. Đường đi thực tế từ entity đến Cassandra
+## 2. The actual path from entity to Cassandra
 
 ```mermaid
 flowchart LR
-    A[Entity Java] --> B[Spring Data MappingCassandraConverter]
-    B --> C[Custom Conversions nếu có]
+    A[Java Entity] --> B[Spring Data MappingCassandraConverter]
+    B --> C[Custom Conversions if any]
     C --> D[Java Driver codec]
     D --> E[CQL columns / Cassandra]
     E --> F[Java Driver codec]
     F --> G[Spring Data reading converters]
-    G --> H[Entity Java sau khi đọc]
+    G --> H[Java Entity after reading]
 ```
 
-| Lớp | Việc thực hiện | Lỗi có thể gặp |
+| Layer | Responsibility | Potential bugs |
 |---|---|---|
-| Mapping Spring Data | `@Table`, `@Column`, `@PrimaryKey`, converter, khởi tạo object | Map sai tên cột, thiếu property, constructor không nhận giá trị |
-| Custom conversion | Đổi value object ↔ kiểu Cassandra hỗ trợ | Làm tròn, bỏ field, đổi enum code, đọc/ghi bất đối xứng |
-| Java Driver codec | Mã hóa/giải mã kiểu Java ↔ CQL | Không hợp kiểu, giới hạn độ chính xác của `timestamp`, `timeuuid` |
-| Cassandra storage | Lưu mutation tại primary key theo schema | Trùng khóa gây upsert, TTL, tombstone, thay đổi song song |
-| Repository/template | Truy vấn, bind giá trị và ánh xạ kết quả | Truy vấn nhầm partition hoặc mapping khác với CQL thực tế |
+| Spring Data mapping | `@Table`, `@Column`, `@PrimaryKey`, converters, object instantiation | Wrong column name mapping, missing property, constructor fails to accept value |
+| Custom conversion | Translates value object ↔ Cassandra-supported type | Rounding, dropped fields, altered enum codes, asymmetric read/write |
+| Java Driver codec | Encodes/decodes Java ↔ CQL types | Incompatible types, precision limits of `timestamp` and `timeuuid` |
+| Cassandra storage | Persists mutation at primary key per schema | Key collision causing upsert, TTL, tombstones, concurrent overwrites |
+| Repository/template | Queries, binds parameters, and maps results | Querying wrong partition or mapping differing from actual CQL |
 
-Vì vậy, một **unit test cho converter** chỉ chứng minh logic của converter. Để kiểm chứng dữ liệu đã được lưu **đúng vào Cassandra**, còn cần test với schema thật, đọc ngược bằng Spring Data và kiểm tra độc lập bằng `CqlSession`/CQL.
+Therefore, a **converter unit test** proves only the converter's own logic. To verify data is stored **properly in Cassandra**, you also need tests against a real schema, reading back via Spring Data, and independent verification via `CqlSession`/CQL.
 
-### 2.1. Các kiểu cơ bản nên biết
+### 2.1. Fundamental types to know
 
-| CQL | Java phù hợp trong Java Driver 4 / Spring Data Cassandra | Lưu ý round-trip |
+| CQL | Appropriate Java type in Java Driver 4 / Spring Data Cassandra | Round-trip notes |
 |---|---|---|
-| `uuid` | `UUID` | Không thay ID trong retry; không suy ra thời gian từ UUID v4 |
-| `timeuuid` | `UUID` phiên bản 1 | UUID v4 không thay thế hợp lệ cho `timeuuid` |
-| `text` | `String` | Không tự chuẩn hóa Unicode, trim hoặc đổi case nếu cần bảo toàn byte/ngữ nghĩa |
-| `boolean` | `Boolean` | Chọn wrapper nếu cần phân biệt thiếu giá trị và `false` |
-| `int`, `bigint` | `Integer`, `Long` | Kiểm tra phạm vi; không ép `long` sang `int` một cách âm thầm |
-| `varint` | `BigInteger` | Có độ chính xác nguyên tùy ý trong giới hạn tài nguyên |
-| `decimal` | `BigDecimal` | Không vòng qua `double` khi cần số thập phân chính xác |
-| `float`, `double` | `Float`, `Double` | Xấp xỉ nhị phân; không dùng mặc định cho giá tiền |
-| `date` | `LocalDate` | Chỉ có ngày, **không có múi giờ** |
-| `time` | `LocalTime` | Thời gian trong ngày, không phải một instant |
-| `timestamp` | `Instant` | Lưu mili giây từ epoch; không giữ zone ID hay nano giây |
-| `blob` | `ByteBuffer` | Kiểm tra nội dung byte, `position`/`limit`, không so sánh identity |
-| `list/set/map` | `List/Set/Map` | Chọn phép so sánh theo ngữ nghĩa, chú ý thứ tự và phần tử |
-| `duration` | `CqlDuration` | Có tháng/ngày/nano giây; không đồng nhất tùy ý với `java.time.Duration` |
+| `uuid` | `UUID` | Do not regenerate IDs during retries; do not extract timestamps from UUID v4 |
+| `timeuuid` | Version-1 `UUID` | UUID v4 is not a valid substitute for `timeuuid` |
+| `text` | `String` | Do not silently Unicode-normalize, trim, or change case when exact bytes/semantics matter |
+| `boolean` | `Boolean` | Use wrapper if missing values must be distinguished from `false` |
+| `int`, `bigint` | `Integer`, `Long` | Check numeric bounds; never silently narrow `long` to `int` |
+| `varint` | `BigInteger` | Arbitrary-precision integers within resource limits |
+| `decimal` | `BigDecimal` | Never route through `double` when exact decimals are required |
+| `float`, `double` | `Float`, `Double` | Binary approximations; never use by default for monetary amounts |
+| `date` | `LocalDate` | Calendar date only, **no timezone** |
+| `time` | `LocalTime` | Time of day, not an instant |
+| `timestamp` | `Instant` | Stores milliseconds since epoch; preserves neither zone ID nor nanoseconds |
+| `blob` | `ByteBuffer` | Compare byte contents, inspect `position`/`limit`, never compare object identity |
+| `list/set/map` | `List/Set/Map` | Choose semantic comparisons; mind ordering and duplicate elements |
+| `duration` | `CqlDuration` | Carries months/days/nanoseconds; do not arbitrarily equate with `java.time.Duration` |
 
-Kiểu cụ thể và converter mặc định còn phụ thuộc phiên bản thư viện. Hãy xác minh mapping với dependency của dự án thay vì suy đoán tên kiểu chỉ từ entity.
+Exact supported types and default converters also depend on library versions. Verify mappings against your project's dependencies instead of guessing type names solely from the entity.
 
-## 3. Thiết kế bảng kiểm thử và hợp đồng dữ liệu
+## 3. Designing the test table and data contract
 
-Giả sử ứng dụng ghi nhận một khoản thu với số tiền cố định **hai chữ số thập phân**, thời điểm xảy ra, ngày nghiệp vụ và một số nhãn. Đường truy vấn chính là **đọc một bản ghi theo ID**:
+Suppose an application records a receipt with an amount fixed to **two decimal places**, an occurrence timestamp, a business date, and some labels. The primary query path is **reading a single record by ID**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS conversion_probe_by_id (
@@ -106,35 +106,35 @@ CREATE TABLE IF NOT EXISTS conversion_probe_by_id (
 );
 ```
 
-`probe_id` là partition key, đồng thời là toàn bộ primary key. Ví dụ này cố tình chọn **một hàng theo ID** để kết quả test tập trung vào tính chính xác của chuyển đổi, không bị nhiễu bởi truy vấn nhiều partition hay paging. Bảng phải tồn tại trong **keyspace đã cấu hình** và được tạo bằng migration hoặc fixture test trước khi chạy.
+`probe_id` is the partition key and the entire primary key. This example deliberately selects **one row by ID** so test results isolate conversion accuracy without interference from multi-partition queries or paging. The table must exist in the **configured keyspace** and be created via migration or test fixtures before running.
 
-Hợp đồng dữ liệu đề xuất:
+Proposed data contract:
 
-| Field | Domain Java | CQL | Bất biến phải giữ |
+| Field | Java domain | CQL | Invariants to preserve |
 |---|---|---|---|
-| `probeId` | `UUID` | `uuid` | ID không đổi, không `null` |
-| `amount` | `MoneyAmount` | `decimal` | Chính xác đến 2 chữ số thập phân, không làm tròn âm thầm |
-| `occurredAt` | `Instant` | `timestamp` | Đúng instant với độ chính xác mili giây |
-| `businessDate` | `LocalDate` | `date` | Giữ nguyên ngày nghiệp vụ |
-| `referenceCode` | `String` | `text` | Giữ Unicode và chữ hoa/thường như đã thỏa thuận |
-| `labels` | `Set<String>` | `set<text>` | Giữ đúng các phần tử, không đòi hỏi thứ tự chèn |
-| `revision` | `Long` | `bigint` | Không đổi giá trị và không tràn phạm vi |
+| `probeId` | `UUID` | `uuid` | Immutable ID, non-`null` |
+| `amount` | `MoneyAmount` | `decimal` | Exact to 2 decimal places, no silent rounding |
+| `occurredAt` | `Instant` | `timestamp` | Exact instant at millisecond precision |
+| `businessDate` | `LocalDate` | `date` | Preserves business calendar date |
+| `referenceCode` | `String` | `text` | Preserves Unicode and casing as agreed |
+| `labels` | `Set<String>` | `set<text>` | Preserves elements without requiring insertion order |
+| `revision` | `Long` | `bigint` | Value unchanged and within range |
 
-Với `MoneyAmount`, ta sẽ dùng converter riêng để thực thi bất biến về đơn vị và độ chính xác. Những field khác được ánh xạ theo quy tắc có sẵn.
+For `MoneyAmount`, we will use custom converters to enforce unit and precision invariants. The other fields map via built-in rules.
 
-## 4. Xây value object và converter bảo toàn số tiền
+## 4. Building a value object and converters that preserve monetary amounts
 
-Sai lầm phổ biến là lưu số tiền bằng `double` rồi chuyển sang `BigDecimal`:
+A common mistake is creating monetary amounts via `double` and converting to `BigDecimal`:
 
 ```java
-// Không dùng kiểu này cho số tiền cần chính xác:
+// Do not use this for monetary amounts requiring exact precision:
 BigDecimal unsafe = new BigDecimal(0.1d);
 
-// Dùng chuỗi hoặc biểu diễn số nguyên đơn vị nhỏ:
+// Use strings or integer minor-unit representations:
 BigDecimal exact = new BigDecimal("0.10");
 ```
 
-Trong ví dụ, domain nhận **hai chữ số thập phân**, và không cho phép làm tròn tự phát:
+In our example, the domain accepts **two decimal places** and forbids implicit rounding:
 
 ```java
 package example.conversion;
@@ -151,9 +151,9 @@ public record MoneyAmount(BigDecimal value) {
 }
 ```
 
-`setScale(2, UNNECESSARY)` chuẩn hóa `12.3` thành `12.30`, nhưng **ném lỗi** nếu giá trị có chữ số lẻ khác 0 vượt quá hai chữ số, ví dụ `12.345`. Như vậy, việc mất độ chính xác bị phát hiện **trước lúc ghi**, không bị che bởi một phép làm tròn.
+`setScale(2, UNNECESSARY)` canonicalizes `12.3` to `12.30`, yet **throws an error** if the value has non-zero digits beyond two decimal places, such as `12.345`. Thus, precision loss is caught **before writing**, rather than masked by rounding.
 
-Converter **ghi** Java → kiểu `BigDecimal` của CQL `decimal`:
+**Writing** converter from Java → `BigDecimal` for CQL `decimal`:
 
 ```java
 package example.conversion;
@@ -173,7 +173,7 @@ public final class MoneyAmountWriteConverter
 }
 ```
 
-Converter **đọc** `BigDecimal` → value object:
+**Reading** converter from `BigDecimal` → value object:
 
 ```java
 package example.conversion;
@@ -193,11 +193,11 @@ public final class MoneyAmountReadConverter
 }
 ```
 
-Đọc một số tiền cũ có quá nhiều chữ số lẻ (ví dụ `12.345`) sẽ **thất bại có chủ đích**. Nếu dữ liệu lịch sử có quy ước khác, hãy thiết kế kế hoạch migration/versioning thay vì âm thầm làm tròn khi đọc.
+Reading a legacy amount with extra fractional digits (such as `12.345`) will **fail intentionally**. If historical data follows a different convention, design a migration/versioning plan rather than silently rounding on read.
 
-### 4.1. Đăng ký cả hai chiều
+### 4.1. Registering both directions
 
-Một cách khai báo converter trong ứng dụng Spring Boot có Spring Data Cassandra:
+One way to declare converters in a Spring Boot application using Spring Data Cassandra:
 
 ```java
 package example.conversion;
@@ -220,15 +220,15 @@ public class CassandraConversionConfiguration {
 }
 ```
 
-Spring Data không tự động lấy mọi `Converter` tìm thấy trên classpath làm Cassandra converter. Cần **đăng ký rõ ràng** với `CassandraCustomConversions`, bảo đảm `MappingCassandraConverter` được cấu hình sử dụng chúng. Trong cấu hình Java thủ công dựa trên `AbstractCassandraConfiguration`, có thể override `customConversions()` thay vì tạo thêm một bean cạnh tranh; chọn **một cách tích hợp** phù hợp với hạ tầng đang chạy.
+Spring Data does not automatically treat every `Converter` on the classpath as a Cassandra converter. You must **register them explicitly** with `CassandraCustomConversions` and ensure the configured `MappingCassandraConverter` uses them. In manual Java configurations extending `AbstractCassandraConfiguration`, override `customConversions()` rather than adding a competing bean; choose **one integration path** matching your infrastructure.
 
-Annotation `@WritingConverter`/`@ReadingConverter` giúp mô tả hướng chuyển đổi rõ ràng, nhất là khi hai phía đều là kiểu đơn giản mà framework có thể không tự phân biệt được hướng đọc/ghi.
+`@WritingConverter`/`@ReadingConverter` annotations describe conversion direction clearly, especially when both sides are simple types where the framework might not infer read/write direction on its own.
 
-**Lưu ý phạm vi:** converter kiểu `MoneyAmount` ↔ `BigDecimal` có thể được áp dụng cho **mọi property tương ứng** trong mapping context, không chỉ một cột `amount`. Không viết converter biến đổi mọi `String` theo cách thay đổi các field khác ngoài ý muốn; khi chỉ một property cần quy tắc riêng, cân nhắc cơ chế property-specific conversion mà phiên bản Spring Data hỗ trợ.
+**Scope note:** a `MoneyAmount` ↔ `BigDecimal` type converter applies to **every matching property** in the mapping context, not just the `amount` column. Never write a converter that transforms every `String` in ways that unintentionally alter other fields; when only one property needs special rules, consider property-specific conversion mechanisms supported by your Spring Data version.
 
-## 5. Entity mapping với converter tùy chỉnh
+## 5. Entity mapping with custom converters
 
-Entity Spring Data Cassandra:
+Spring Data Cassandra entity:
 
 ```java
 package example.conversion;
@@ -298,9 +298,9 @@ public class ConversionProbe {
 }
 ```
 
-`MoneyAmount` là **domain type**, còn cột vật lý `amount` có kiểu **CQL `decimal`**. Việc thay khai báo converter trong mã Java không tự sửa schema CQL; mapping và bảng thật phải được kiểm tra cùng nhau. Trong production, nên quản lý schema bằng migration và không dựa vào việc `schema-action` tự thay đổi kiểu cột đã tồn tại.
+`MoneyAmount` is the **domain type**, while the physical column `amount` has type **CQL `decimal`**. Changing converter declarations in Java code does not alter the CQL schema automatically; mapping and actual tables must be verified together. In production, manage schemas via migrations rather than relying on `schema-action` to alter existing column types.
 
-Repository dùng khóa `UUID` vì `probe_id` là toàn bộ primary key:
+The repository uses `UUID` as its key because `probe_id` is the entire primary key:
 
 ```java
 package example.conversion;
@@ -313,20 +313,20 @@ public interface ConversionProbeRepository
 }
 ```
 
-Tương đương ở mức `CassandraTemplate`:
+Equivalent at the `CassandraTemplate` level:
 
 ```java
-// Trong service đã inject CassandraOperations operations.
+// Inside a service where CassandraOperations operations is injected.
 operations.insert(entity);
 ConversionProbe reloaded =
         operations.selectOneById(entity.getProbeId(), ConversionProbe.class);
 ```
 
-Hai đường truy cập vẫn cần đúng keyspace và bảng `conversion_probe_by_id`; **converter không sửa được truy vấn sai partition key**.
+Both access paths still require the right keyspace and `conversion_probe_by_id` table; **converters cannot fix queries with wrong partition keys**.
 
-## 6. Tầng kiểm thử 1: unit test converter hai chiều
+## 6. Testing layer 1: bidirectional converter unit tests
 
-Test converter trước khi kết nối database giúp tách lỗi thuật toán khỏi lỗi môi trường:
+Testing converters before connecting to a database separates algorithmic bugs from environment issues:
 
 ```java
 package example.conversion;
@@ -374,19 +374,19 @@ class MoneyAmountConversionTest {
 }
 ```
 
-Bài test kiểm chứng:
+This test verifies:
 
-- Đường **Java → CQL → Java** với giá trị hợp lệ.
-- Đường **CQL → Java → CQL** trong miền dữ liệu được định nghĩa.
-- Chính sách chuẩn hóa **có chủ đích** và việc từ chối giá trị không biểu diễn được chính xác.
+- The **Java → CQL → Java** path with valid values.
+- The **CQL → Java → CQL** path within the defined domain.
+- **Intentional** canonicalization rules and rejection of values that cannot be represented accurately.
 
-Nên mở rộng bằng các trường hợp `0`, `-0.00`, giá trị âm, giá trị lớn trong giới hạn nghiệp vụ, `1.00`, `1.01` và nhiều đầu vào được sinh ngẫu nhiên theo miền hợp lệ. Khi kiểm chứng `BigDecimal`, phân biệt `equals()` (có xét `scale`) và `compareTo()` (so sánh giá trị số).
+Extend it with cases like `0`, `-0.00`, negative values, large values within business limits, `1.00`, `1.01`, and randomly generated valid-domain inputs. When asserting `BigDecimal`, distinguish `equals()` (which checks `scale`) from `compareTo()` (which compares numeric value).
 
-## 7. Tầng kiểm thử 2: Spring Data ↔ Cassandra thật
+## 7. Testing layer 2: Spring Data ↔ real Cassandra
 
-Unit test trực tiếp hai converter chưa chứng minh rằng **Spring Data đã đăng ký và dùng** chúng. Cần một **integration test** chạy trên một Cassandra instance dành riêng cho test, chẳng hạn Cassandra được cấp bởi Testcontainers hoặc môi trường CI biệt lập.
+Direct unit tests of the two converters do not prove **Spring Data actually registered and used** them. You need an **integration test** against a dedicated test Cassandra instance, such as one provisioned via Testcontainers or an isolated CI environment.
 
-**Điều kiện chạy test:** keyspace và bảng `conversion_probe_by_id` phải được tạo trước bằng CQL fixture/migration; không chạy test trên production; bean `CassandraOperations`, `CqlSession` và các converters phải nằm trong application context của test.
+**Test preconditions:** the keyspace and `conversion_probe_by_id` table must be created beforehand by CQL fixtures/migrations; never run tests against production; `CassandraOperations`, `CqlSession`, and the converter beans must live in the test's application context.
 
 ```java
 package example.conversion;
@@ -424,7 +424,7 @@ class ConversionRoundTripIntegrationTest {
                 instant,
                 LocalDate.of(2026, 11, 25),
                 "ĐƠN-HÀNG-東京-🙂",
-                Set.of("mới", "ưu_tiên"),
+                Set.of("new", "priority"),
                 7L
         );
 
@@ -445,7 +445,7 @@ class ConversionRoundTripIntegrationTest {
         assertEquals(before.getRevision(), viaTemplate.getRevision());
         assertEquals(before.getAmount(), viaRepository.getAmount());
 
-        // Đọc CQL trực tiếp, bỏ qua bước entity mapping.
+        // Read CQL directly, bypassing entity mapping.
         Row raw = session.execute(SimpleStatement.newInstance(
                 "SELECT amount, occurred_at, reference_code " +
                 "FROM conversion_probe_by_id WHERE probe_id = ?",
@@ -460,20 +460,20 @@ class ConversionRoundTripIntegrationTest {
 }
 ```
 
-Với test này:
+In this test:
 
-1. `operations.insert` kiểm chứng **đường ghi Spring Data**.
-2. `selectOneById` kiểm chứng **đường đọc Spring Data**.
-3. `repository.findById` kiểm chứng một đường đọc thường dùng khác.
-4. `CqlSession` và `Row.getBigDecimal/getInstant/getString` kiểm tra **giá trị CQL độc lập với entity converter**.
+1. `operations.insert` verifies the **Spring Data write path**.
+2. `selectOneById` verifies the **Spring Data read path**.
+3. `repository.findById` verifies another commonly used read path.
+4. `CqlSession` and `Row.getBigDecimal/getInstant/getString` inspect **CQL values independently of entity converters**.
 
-Chính bước (4) giúp phát hiện trường hợp **cả converter ghi và đọc đều sai nhưng bù trừ cho nhau**. Ví dụ writer bí mật nhân số tiền với 100 và reader chia lại cho 100: `g(f(x)) = x` vẫn đúng trong unit test, nhưng cột CQL lưu dữ liệu sai hợp đồng. Đọc raw CQL sẽ phát hiện `amount` không phải số tiền decimal đã định nghĩa.
+Step (4) catches cases where **both write and read converters are buggy yet cancel each other out**. For example, if the writer secretly multiplies amounts by 100 and the reader divides by 100: `g(f(x)) = x` still passes in unit tests, yet the CQL column stores data violating the contract. Reading raw CQL exposes that `amount` is not the defined decimal value.
 
-**Ghi chú:** đây là code mẫu để triển khai khi đã có dependency Spring Boot Test, Cassandra và fixture schema. Theo bước soạn nội dung này, chúng ta **không thực thi** bộ test; kỹ thuật chạy/QA thực tế thuộc bước kiểm chứng riêng.
+**Note:** this is sample code ready to implement once Spring Boot Test, Cassandra, and schema fixtures are in place. While authoring this lesson, we did **not execute** the test suite; actual execution and QA belong to a dedicated verification step.
 
-## 8. Tầng kiểm thử 3: đối chiếu độc lập bằng CQL
+## 8. Testing layer 3: independent verification with CQL
 
-Kiểm tra schema trước, rồi đối chiếu hàng:
+Inspect the schema first, then verify rows:
 
 ```sql
 SELECT column_name, kind, type
@@ -482,30 +482,30 @@ WHERE keyspace_name = 'learning_data'
   AND table_name = 'conversion_probe_by_id';
 ```
 
-Thay `learning_data` bằng keyspace test thật. Xác nhận `amount` là `decimal`, `occurred_at` là `timestamp`, `business_date` là `date`, `probe_id` là partition key kiểu `uuid`.
+Replace `learning_data` with your actual test keyspace. Confirm `amount` is `decimal`, `occurred_at` is `timestamp`, `business_date` is `date`, and `probe_id` is a `uuid` partition key.
 
 ```sql
--- Thay UUID bằng giá trị do test ghi.
+-- Replace the UUID with the value written by the test.
 SELECT probe_id, amount, occurred_at, business_date,
        reference_code, labels, revision
 FROM conversion_probe_by_id
 WHERE probe_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ```
 
-Nếu muốn test chiều **CQL → Java → CQL** độc lập với Spring Data writer:
+To test the **CQL → Java → CQL** direction independently of the Spring Data writer:
 
-1. Insert một hàng bằng `CqlSession` hoặc `cqlsh` với dữ liệu CQL hợp lệ.
-2. Đọc qua repository/template và xác minh các field Java.
-3. Ghi sang **một primary key mới** hoặc một keyspace test riêng để tránh bị ảnh hưởng bởi upsert/TTL của hàng nguồn.
-4. Đọc hai giá trị CQL bằng driver và so sánh theo hợp đồng (ví dụ decimal có scale chuẩn, set có cùng phần tử).
+1. Insert a row using `CqlSession` or `cqlsh` with valid CQL data.
+2. Read via repository/template and verify Java fields.
+3. Write to a **new primary key** or separate test keyspace to avoid interference from upserts or TTLs on the source row.
+4. Read both CQL values with the driver and compare per contract (e.g., decimal with canonical scale, set with identical elements).
 
-Việc dùng một key mới là quan trọng: nếu ghi lại đúng key cũ, Cassandra có thể upsert và che khuất lỗi do dữ liệu cũ vẫn còn ở các cột chưa được ghi.
+Using a new key matters: rewriting to the exact same key causes Cassandra to upsert, which can mask bugs because old values remain in untouched columns.
 
-## 9. Những vùng mất thông tin thường gặp
+## 9. Common sources of information loss
 
-### 9.1. `Instant` nano giây và CQL `timestamp` mili giây
+### 9.1. Nanosecond `Instant` vs. millisecond CQL `timestamp`
 
-CQL `timestamp` biểu diễn số **mili giây tính từ epoch**, không giữ timestamp theo độ chính xác nano giây và cũng không lưu `ZoneId`:
+CQL `timestamp` represents **milliseconds since epoch**, preserving neither nanosecond precision nor `ZoneId`:
 
 ```java
 import java.time.Instant;
@@ -521,7 +521,7 @@ System.out.println(millisecondPrecision);
 // 2026-11-25T09:00:00.123Z
 ```
 
-Nếu hợp đồng yêu cầu **không mất nano giây**, không nên âm thầm ghi sang `timestamp`: phải chọn mô hình lưu giữ khác (ví dụ giây và phần nano riêng theo thiết kế được thống nhất) hoặc thay đổi hợp đồng dữ liệu. Nếu nghiệp vụ chỉ cần mili giây, hãy **kiểm tra và chuẩn hóa ở biên** trước khi tạo entity:
+If the contract requires **preserving nanoseconds**, do not silently write to `timestamp`: choose a different storage model (such as separate seconds and nanos per an agreed design) or revise the data contract. If the business only needs milliseconds, **validate and normalize at the boundary** before constructing the entity:
 
 ```java
 static Instant requireMillisecondPrecision(Instant value) {
@@ -533,117 +533,117 @@ static Instant requireMillisecondPrecision(Instant value) {
 }
 ```
 
-Không dùng `LocalDateTime` → `Instant` theo múi giờ hệ thống mà không nêu rõ zone. `LocalDateTime` chỉ có lịch/ngày giờ địa phương, **không tự xác định một instant**. Test nên bao gồm UTC, múi giờ của sản phẩm, thời điểm chuyển giờ mùa hè (nếu có) và thời điểm trước epoch khi hệ thống xử lý dữ liệu lịch sử.
+Never convert `LocalDateTime` → `Instant` using the system default timezone without specifying a zone. `LocalDateTime` holds only local calendar date/time and **does not determine an instant on its own**. Tests should cover UTC, product timezones, daylight saving transitions (if applicable), and pre-epoch timestamps when handling historical data.
 
-### 9.2. `decimal` khác `float/double`
+### 9.2. `decimal` vs. `float/double`
 
-`BigDecimal` là biểu diễn thập phân, còn `double` thường là **xấp xỉ nhị phân**. Vòng `BigDecimal → double → BigDecimal` có thể thay đổi giá trị và scale. Với tiền tệ hoặc đại lượng cần chính xác, dùng CQL `decimal` với `BigDecimal` hoặc biểu diễn số nguyên đơn vị nhỏ (ví dụ cents) nếu domain phù hợp.
+`BigDecimal` is a decimal representation, whereas `double` is usually a **binary approximation**. A `BigDecimal → double → BigDecimal` round trip can alter both value and scale. For currencies or exact quantities, use CQL `decimal` with `BigDecimal` or integer minor units (such as cents) if the domain fits.
 
-Thêm test với số rất nhỏ, số rất lớn, `0.1`, `-0.01`, số âm và các giá trị sát giới hạn do nghiệp vụ đặt ra. Nếu chỉ muốn giữ giá trị số, `compareTo() == 0` có thể là phép so sánh thích hợp; nếu **scale** có ý nghĩa, phải kiểm cả `scale()` và cách chuẩn hóa.
+Add tests with very small numbers, very large numbers, `0.1`, `-0.01`, negative numbers, and boundary values defined by business rules. If only numeric equality matters, `compareTo() == 0` may be appropriate; if **scale** is meaningful, verify both `scale()` and canonicalization.
 
-### 9.3. `null`, thiếu cột và collection rỗng
+### 9.3. `null`, missing columns, and empty collections
 
-Không đồng nhất:
+Do not equate:
 
-- `null`: giá trị không có, có thể liên quan tới xóa cột/tombstone hoặc mapper không populate property.
-- `Set.of()`: tập rỗng có chủ đích.
-- `String ""`: chuỗi rỗng, không giống `null`.
-- **UNSET** của driver: giá trị được đánh dấu *không cập nhật* trong statement hỗ trợ, khác với gán `NULL`.
+- `null`: absence of value, which may relate to column deletion/tombstones or an unpopulated mapper property.
+- `Set.of()`: an intentionally empty set.
+- `String ""`: an empty string, distinct from `null`.
+- Driver **UNSET**: a value marked *do not update* in supported statements, distinct from binding `NULL`.
 
-Với Cassandra, `INSERT/UPDATE` có `NULL`, cột bị bỏ qua và binding `UNSET` có thể có hành vi khác nhau, nhất là khi cập nhật hàng đã tồn tại. Đừng suy ra chung rằng `repository.save(entity)` sẽ có cùng chính sách `null` trên mọi phiên bản/configuration. Test riêng **insert mới**, **update hàng cũ**, **xóa field** và **đọc lại**, đồng thời quan sát tombstones/TTL nếu liên quan.
+In Cassandra, `INSERT/UPDATE` with `NULL`, omitted columns, and `UNSET` bindings can behave differently, especially when updating existing rows. Never generalize that `repository.save(entity)` has identical `null` semantics across all versions and configurations. Test **fresh inserts**, **updates to existing rows**, **field deletions**, and **readbacks** separately, while observing tombstones and TTLs where relevant.
 
-Nếu ứng dụng thực sự cần phân biệt *chưa từng cung cấp* với *người dùng cố ý chọn rỗng*, có thể phải lưu thêm cờ trạng thái hoặc một mô hình dữ liệu riêng thay vì dựa vào khác biệt bất định giữa `null` và giá trị rỗng của collection.
+If the application genuinely needs to distinguish *never provided* from *user intentionally chose empty*, store an explicit status flag or use a separate data model instead of relying on fragile differences between `null` and empty collections.
 
-### 9.4. Set, list, map không cùng khái niệm "bằng nhau"
+### 9.4. Sets, lists, and maps do not share the same "equality"
 
-| CQL collection | Java | Phép kiểm chứng |
+| CQL collection | Java | Verification method |
 |---|---|---|
-| `list<text>` | `List<String>` | Bảo toàn thứ tự, số lượng và phần tử trùng |
-| `set<text>` | `Set<String>` | Cùng tập phần tử; **không so sánh thứ tự iteration** |
-| `map<text, boolean>` | `Map<String, Boolean>` | Cùng key/value; không dựa vào thứ tự chèn |
+| `list<text>` | `List<String>` | Preserves order, count, and duplicate elements |
+| `set<text>` | `Set<String>` | Same set of elements; **never assert iteration order** |
+| `map<text, boolean>` | `Map<String, Boolean>` | Same key/value pairs; do not rely on insertion order |
 
-Không chuyển `List` thành `Set` trong converter nếu nghiệp vụ cho phép phần tử trùng. Không dùng `List<String>` để bảo toàn lịch sử sự kiện lớn vì collection không có paging từng phần tử như các hàng CQL và list append có thể không idempotent khi retry.
+Do not convert a `List` into a `Set` inside a converter if the domain allows duplicate elements. Do not use `List<String>` to store large event histories because collections lack per-element paging like CQL rows and list appends can be non-idempotent under retries.
 
-### 9.5. Enum, Unicode và chuỗi định danh
+### 9.5. Enums, Unicode, and identifier strings
 
-Nếu enum Java được lưu bằng tên hằng, việc đổi `PAID` thành `SETTLED` có thể làm dữ liệu cũ không đọc được. Với dữ liệu cần tồn tại qua nhiều phiên bản, hãy cân nhắc **mã lưu trữ ổn định** (ví dụ `"P"`) và converter đọc/ghi rõ ràng. Mã không nhận biết nên **báo lỗi có chủ đích**, không tự đổi sang `UNKNOWN` trừ khi hợp đồng nghiệp vụ xác định.
+If a Java enum is stored by constant name, renaming `PAID` to `SETTLED` makes old data unreadable. For data that must survive across versions, consider **stable storage codes** (such as `"P"`) with explicit read/write converters. Unrecognized codes should **fail intentionally** rather than silently turning into `UNKNOWN` unless specified by the business contract.
 
-Chuỗi Unicode có thể có những cách biểu diễn khác nhau mà giao diện hiển thị giống nhau (ví dụ ký tự tổ hợp và ký tự dựng sẵn). Nếu khóa nghiệp vụ có chính sách chuẩn hóa NFC/trim/case-fold, phải áp dụng **trước khi ghi** và test cả chiều đọc; nếu cần bảo toàn văn bản nguyên bản, **không âm thầm chuẩn hóa** trong converter. Đặc biệt, đổi cách chuẩn hóa một giá trị thuộc partition key có thể khiến ứng dụng không còn tìm được hàng theo khóa cũ.
+Unicode strings can have different representations that look identical in UIs (such as decomposed combining characters vs. precomposed characters). If domain keys follow a normalization policy (NFC/trim/case-fold), apply it **before writing** and test reading as well; if exact original text must be preserved, **never silently normalize** inside a converter. Notably, changing normalization for a partition key value can prevent the application from finding rows under old keys.
 
-### 9.6. `blob`, `timeuuid` và `duration`
+### 9.6. `blob`, `timeuuid`, and `duration`
 
-- Với `blob`, hãy so sánh từng byte thực tế. `ByteBuffer` có `position`, `limit` và có thể dùng chung vùng nhớ; tránh so sánh identity hoặc đọc làm thay đổi vị trí buffer rồi tái sử dụng mà không kiểm soát.
-- Với `timeuuid`, Java vẫn dùng `UUID`, nhưng cột CQL này chỉ chấp nhận **UUID version 1**. Việc tự đổi qua lại với UUID v4 là sai hợp đồng.
-- Với `duration`, Cassandra hỗ trợ thành phần tháng, ngày, nano giây; `java.time.Duration` không mang thông tin *tháng lịch*. Cần giữ kiểu `CqlDuration` hoặc thiết kế converter chỉ trong **miền dữ liệu đã giới hạn** và từ chối giá trị không biểu diễn được.
+- For `blob`, compare actual bytes. `ByteBuffer` carries `position` and `limit` and may share backing memory; avoid identity checks or reads that advance buffer position before uncontrolled reuse.
+- For `timeuuid`, Java still uses `UUID`, yet the CQL column accepts only **UUID version 1**. Swapping interchangeably with UUID v4 violates the contract.
+- For `duration`, Cassandra supports months, days, and nanoseconds; `java.time.Duration` does not carry *calendar months*. Keep `CqlDuration` or restrict converters to a **bounded domain** and reject unrepresentable values.
 
-## 10. Bảng ca kiểm thử round-trip nên có
+## 10. Checklist of round-trip test cases to include
 
-| Nhóm | Dữ liệu thử | Kỳ vọng |
+| Category | Test data | Expectation |
 |---|---|---|
-| Decimal chính xác | `0.00`, `12.30`, `-9.50`, số lớn hợp lệ | Round-trip đúng cả value và scale canonical |
-| Decimal không hợp lệ | `12.345` với domain 2 số lẻ | Báo lỗi, không làm tròn âm thầm |
-| Timestamp | `.123Z` và `.123456789Z` | Mili giây pass, nano giây bị từ chối/được xử lý công khai |
-| Date/timezone | Ngày cuối tháng, leap day, zone khác UTC | Bảo toàn `LocalDate` và instant, không đổi ngày bất ngờ |
-| Unicode | Dấu tiếng Việt, emoji, tiếng Nhật, dấu cách cuối | Không mất ký tự; chính sách normalization minh bạch |
-| UUID | UUID v4; UUID v1 cho `timeuuid` | Bảo toàn ID; phát hiện không tương thích kiểu cột |
-| Collection | List trùng, set không thứ tự, map nhiều key | So sánh đúng đặc trưng collection |
-| Missing/null/empty | `null`, `""`, `Set.of()`, cột chưa ghi | Theo đúng chính sách insert/update và contract |
-| Compatibility | Dữ liệu do bản ứng dụng cũ ghi | Converter mới đọc được hoặc có migration rõ ràng |
-| Concurrency | Hai writer, retry sau timeout | Không đổi định danh/không âm thầm mất cập nhật |
-| Raw CQL | Đọc cột bằng driver, không qua entity | Dữ liệu vật lý đúng contract |
+| Exact decimal | `0.00`, `12.30`, `-9.50`, large valid numbers | Round-trip preserves both value and canonical scale |
+| Invalid decimal | `12.345` under a 2-decimal-place domain | Fails explicitly, no silent rounding |
+| Timestamp | `.123Z` and `.123456789Z` | Milliseconds pass; nanoseconds rejected/handled explicitly |
+| Date/timezone | Month-end, leap day, non-UTC zones | Preserves `LocalDate` and instant without unexpected day shifts |
+| Unicode | Vietnamese diacritics, emoji, Japanese, trailing spaces | Zero lost characters; transparent normalization policy |
+| UUID | UUID v4; UUID v1 for `timeuuid` | Preserves ID; catches column type incompatibilities |
+| Collections | Lists with duplicates, unordered sets, multi-key maps | Compared according to collection semantics |
+| Missing/null/empty | `null`, `""`, `Set.of()`, unwritten columns | Matches insert/update policy and contract |
+| Compatibility | Data written by older app versions | New converter reads it or has an explicit migration |
+| Concurrency | Two writers, retry after timeout | Neither alters identity nor silently loses updates |
+| Raw CQL | Reading column via driver bypassing entity | Physical data matches contract |
 
-Khi bộ test có nhiều biến thể, có thể dùng **parameterized test** hoặc property-based testing để sinh hàng trăm giá trị trong miền hợp lệ. Luôn có vài **known vectors** cố định để phát hiện regression và giúp debug kết quả cụ thể.
+When tests cover many variations, use **parameterized tests** or property-based testing to generate hundreds of valid-domain inputs. Always keep a few fixed **known vectors** to catch regressions and aid debugging specific results.
 
-## 11. Kiểm chứng qua schema evolution và dữ liệu cũ
+## 11. Verifying across schema evolution and legacy data
 
-Trong production, việc đổi converter không giống đổi một hàm tiện ích. Dữ liệu đã ghi có thể tồn tại lâu hơn phiên bản ứng dụng đang chạy.
+In production, changing a converter is not like refactoring a utility function. Written data often outlives the currently deployed application version.
 
-Giả sử ban đầu số tiền được lưu ở cột `amount_text text`, sau đó muốn chuyển sang `amount decimal`. Một phương án chuyển đổi có kiểm soát:
+Suppose amounts were originally stored in `amount_text text` and you want to transition to `amount decimal`. A controlled migration plan:
 
-1. **Xác định hợp đồng cũ:** ký hiệu tiền tệ, dấu thập phân, khoảng trắng, giá trị không hợp lệ, ngôn ngữ và cách hiển thị.
-2. **Thêm cột mới qua migration CQL** (khi schema cho phép), không tự sửa kiểu cột vật lý chỉ bằng annotation Java.
-3. **Viết converter/migration** đọc chuỗi cũ, xác thực và chuyển sang decimal; lưu nhật ký các hàng không chuyển được.
-4. **Backfill có giới hạn tốc độ**, truy vấn theo khóa và paging phù hợp thay vì quét không kiểm soát.
-5. **Dual read/write hoặc chuyển tuyến theo giai đoạn** nếu nhiều phiên bản ứng dụng đồng thời hoạt động.
-6. **Đối soát** dữ liệu cũ và mới bằng cả Spring Data lẫn raw CQL, thống kê các trường hợp không biểu diễn được.
-7. **Chỉ bỏ cột/đường đọc cũ** sau khi kết quả, độ trễ và yêu cầu rollback đã được xác nhận.
+1. **Define the old contract:** currency symbols, decimal separators, whitespace, invalid values, locale, and display rules.
+2. **Add the new column via CQL migration** (when schema permits); never try to alter physical column types via Java annotations alone.
+3. **Write a converter/migration job** reading old strings, validating, and converting to decimal; log rows that fail conversion.
+4. **Rate-limited backfill**, querying by keys with proper paging instead of uncontrolled full scans.
+5. **Dual read/write or phased cutover** if multiple application versions operate concurrently.
+6. **Reconcile** old and new data using both Spring Data and raw CQL, tallying unrepresentable records.
+7. **Remove the old column/read path only** after accuracy, latency, and rollback readiness are confirmed.
 
-Ví dụ lệnh migration (chỉ khi column chưa tồn tại, được duyệt theo schema thực):
+Example migration command (only when the column does not exist yet, approved against the real schema):
 
 ```sql
 ALTER TABLE conversion_probe_by_id
 ADD legacy_amount_text text;
 ```
 
-Ví dụ này minh họa việc thêm cột để giữ dữ liệu cũ trong quá trình chuyển đổi; trong hệ thống đang có `amount_text` thì migration sẽ cần **thêm `amount decimal` mới** vào bảng đó. Không chạy lệnh theo ví dụ mà chưa kiểm tra schema thực tế.
+This example illustrates adding a column to preserve old data during transition; in a system that already has `amount_text`, the migration would instead **add a new `amount decimal`** column to that table. Never run commands from examples without inspecting the actual schema.
 
-Các ghi chú vận hành cần nhớ:
+Operational reminders:
 
-- **Consistency level** (`LOCAL_ONE`, `LOCAL_QUORUM`...) quyết định yêu cầu phản hồi replica của thao tác; nó không sửa sai số do converter.
-- **Paging state** phụ thuộc truy vấn và tham số; đọc lại dữ liệu nhiều partition để đối soát cần lưu cursor và giới hạn fan-out phù hợp.
-- **Retry** phải giữ nguyên primary key và nội dung nghiệp vụ được xác nhận; nếu mỗi lượt thử sinh UUID khác, test có thể tạo bản ghi trùng dù converter hoàn toàn đúng.
-- **TTL/tombstone** có thể khiến một field biến mất sau thời gian hoặc sau xóa; test so sánh phải phân biệt thay đổi vòng đời dữ liệu với lỗi conversion.
-- **Performance:** converter nặng (parse JSON, regex, mã hóa) chạy trên mỗi hàng; hãy đo p95/p99, allocations, GC và số hàng được mapping dưới tải thực.
+- **Consistency level** (`LOCAL_ONE`, `LOCAL_QUORUM`, etc.) governs replica acknowledgment requirements for an operation; it does not fix converter bugs.
+- **Paging state** depends on the query and its parameters; reading across partitions for reconciliation requires tracking cursors and limiting fan-out appropriately.
+- **Retries** must reuse the same primary key and confirmed domain payload; if each attempt generates a new UUID, tests can create duplicate rows even when converters are completely right.
+- **TTL/tombstones** can cause a field to disappear over time or after deletion; comparison tests must distinguish data-lifecycle changes from conversion bugs.
+- **Performance:** heavy converters (JSON parsing, regexes, encryption) execute per row; measure p95/p99 latency, allocations, GC, and rows mapped under realistic load.
 
-## 12. Những lỗi thiết kế hay gặp
+## 12. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Chỉ test `read(write(x))` bằng hai converter | Hai lỗi ngược nhau có thể bù trừ | Đọc trực tiếp CQL và kiểm tra giá trị vật lý |
-| Dùng `double` trung gian cho tiền | Sai số thập phân khó thấy | `BigDecimal` hoặc đơn vị nhỏ dạng số nguyên |
-| Cho `Instant` nano giây vào `timestamp` | Mất phần nhỏ hơn mili giây | Ràng buộc độ chính xác hoặc đổi mô hình lưu |
-| Chuyển `LocalDateTime` thành instant theo JVM default zone | Kết quả lệch khi chạy ở môi trường khác | Chỉ định `ZoneId` theo hợp đồng |
-| Lưu enum bằng tên nhưng đổi tên hằng | Dữ liệu cũ không đọc được | Dùng mã bền vững và migration |
-| Gắn converter nhưng quên đăng ký | Mapping không dùng converter mong đợi | Test trong Spring context thật |
-| Biến `null` thành `""` mặc định | Mất phân biệt giá trị bị thiếu/rỗng | Chốt chính sách dữ liệu, test insert/update |
-| So sánh set theo thứ tự iterator | Test thất bại dù dữ liệu đúng | So sánh như tập hợp |
-| Thay converter và nghĩ schema tự đổi | Type mismatch với cột cũ | Migration và dual-read/backfill |
-| Dùng ID/partition key được normalize khác nhau | Không đọc lại được hàng | Kiểm tra canonicalization trước khi ghi |
-| Chỉ test một bản ghi rất nhỏ | Bỏ sót overflow, phân trang, hot partition | Test boundary + benchmark trên dữ liệu đại diện |
+| Testing only `read(write(x))` with two converters | Two opposite bugs can cancel out | Query raw CQL and verify physical values |
+| Using `double` as an intermediate for money | Subtle decimal rounding errors | `BigDecimal` or integer minor units |
+| Putting nanosecond `Instant` into `timestamp` | Sub-millisecond fraction lost | Enforce precision or change storage model |
+| Converting `LocalDateTime` to instant using JVM default zone | Results diverge across environments | Specify `ZoneId` per contract |
+| Storing enum by name then renaming constants | Legacy data becomes unreadable | Use stable codes and migrations |
+| Writing converters but forgetting to register them | Mapping skips expected converters | Test inside a real Spring context |
+| Defaulting `null` to `""` | Loses distinction between missing and empty | Lock down data policy, test insert/update |
+| Asserting set iteration order | Tests flake despite valid data | Compare as unordered sets |
+| Changing converter assuming schema updates automatically | Type mismatch with existing columns | Run migrations and dual-read/backfill |
+| Normalizing ID/partition key differently | Rows become unfindable | Verify canonicalization before writing |
+| Testing only one tiny record | Misses overflow, paging, hot partitions | Test boundaries + benchmark realistic payloads |
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Một dịch vụ thanh toán lưu:
+A payment service stores:
 
 ```sql
 CREATE TABLE payments_by_id (
@@ -655,50 +655,50 @@ CREATE TABLE payments_by_id (
 );
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Giá trị tiền có **ba** chữ số thập phân vì sản phẩm có đơn vị nhỏ tới 0,001; mọi phép làm tròn phải bị từ chối.
-2. `settled_at` phải giữ chính xác **mili giây**, không chấp nhận nano giây vượt mức.
-3. `currency` là mã ISO được chuẩn hóa dạng chữ hoa, nhưng API cần báo lỗi khi nhận mã không hợp lệ.
-4. `tags` không có thứ tự nhưng không được mất phần tử khi đọc lại.
-5. Kiểm tra cả bản ghi do repository ghi và bản ghi do CQL trực tiếp ghi.
+1. Monetary amounts have **three** decimal places because products have sub-units down to 0.001; any rounding must be rejected.
+2. `settled_at` must preserve exact **millisecond** precision, rejecting excess nanoseconds.
+3. `currency` is a canonicalized uppercase ISO code, and the API must reject invalid codes.
+4. `tags` are unordered yet must not lose elements when read back.
+5. Verify both records written by the repository and records written directly via CQL.
 
-**Hướng thực hiện:**
+**Implementation approach:**
 
-- Tạo `Amount3` chứa `BigDecimal`, dùng `setScale(3, RoundingMode.UNNECESSARY)`; đăng ký cặp `@WritingConverter`/`@ReadingConverter`.
-- Với `settled_at`, validate `instant.equals(instant.truncatedTo(MILLIS))` trước khi insert; test `.123Z` thành công và `.123456Z` bị từ chối.
-- Kiểm tra mã currency ở biên API, tạo giá trị canonical có chủ đích; nếu cần giữ cách nhập ban đầu thì lưu nó ở field riêng.
-- Viết unit test converter, integration test repository/template và kiểm tra `Row.getBigDecimal("amount")`/`Row.getInstant("settled_at")`.
-- Với dữ liệu không hợp lệ, test phải **fail rõ ràng**, không làm tròn hoặc thay bằng giá trị mặc định.
+- Create `Amount3` holding `BigDecimal` using `setScale(3, RoundingMode.UNNECESSARY)`; register a `@WritingConverter`/`@ReadingConverter` pair.
+- For `settled_at`, validate `instant.equals(instant.truncatedTo(MILLIS))` before inserting; test that `.123Z` passes and `.123456Z` is rejected.
+- Validate currency codes at the API boundary and construct canonical values deliberately; if original raw input must be retained, store it in a separate field.
+- Write converter unit tests, repository/template integration tests, and verify `Row.getBigDecimal("amount")`/`Row.getInstant("settled_at")`.
+- For invalid data, tests must **fail explicitly**, never rounding or substituting default values.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao chỉ có unit test `read(write(x)) == x` chưa chứng minh dữ liệu CQL đã đúng?
-2. `BigDecimal("12.30")` và `BigDecimal("12.3")` khác nhau thế nào khi dùng `equals` và `compareTo`?
-3. CQL `timestamp` có giữ được nano giây hoặc `ZoneId` ban đầu không?
-4. Vì sao converter `String → String` tự động trim có thể làm ứng dụng không còn tìm được hàng?
-5. Với `Set<String>`, có cần assert cùng thứ tự iteration sau khi đọc lại không?
-6. Thay đổi converter ở bản phát hành mới có tự chuyển đổi dữ liệu cũ và schema Cassandra không?
-7. Nếu một event bị retry bằng ID mới, vấn đề là conversion hay idempotency?
+1. Why does a unit test checking `read(write(x)) == x` alone fail to prove CQL data is stored properly?
+2. How do `BigDecimal("12.30")` and `BigDecimal("12.3")` differ under `equals` vs. `compareTo`?
+3. Does CQL `timestamp` preserve nanoseconds or the original `ZoneId`?
+4. Why can an auto-trimming `String → String` converter make rows unfindable?
+5. For `Set<String>`, should you assert identical iteration order after reading back?
+6. Does updating a converter in a new release automatically migrate legacy data and the Cassandra schema?
+7. If a retried event generates a new ID, is that a conversion bug or an idempotency bug?
 
-**Đáp án gợi ý:** (1) hai converter có thể cùng sai theo hai chiều bù trừ; (2) `equals` xét cả scale, `compareTo` so giá trị số; (3) không; (4) khóa partition thay đổi; (5) không, so tập phần tử; (6) không, cần migration/backfill; (7) idempotency và thiết kế primary key.
+**Suggested answers:** (1) two converters can have compensating bugs in opposite directions; (2) `equals` checks scale as well, while `compareTo` compares numeric value; (3) no; (4) partition keys change; (5) no, compare as sets of elements; (6) no, migration/backfill is required; (7) idempotency and primary key design.
 
-## 14. Checklist trước khi chấp nhận converter
+## 14. Checklist before accepting a converter
 
-- [ ] Đã ghi rõ miền giá trị hợp lệ và ý nghĩa *lossless* hoặc canonicalization.
-- [ ] Kiểu Java/CQL phù hợp; không đổi `decimal` qua `double` nếu yêu cầu chính xác.
-- [ ] Với thời gian, đã xác định `Instant` hay local date/time và độ chính xác cần giữ.
-- [ ] `@WritingConverter`, `@ReadingConverter` được đăng ký đúng với mapping context.
-- [ ] Converter báo lỗi đối với giá trị không thể biểu diễn đúng, không silently truncate/round.
-- [ ] Unit test cả `g(f(x))` lẫn `f(g(y))` trên miền dữ liệu đã công bố.
-- [ ] Có integration test qua repository và `CassandraTemplate` với Cassandra thật.
-- [ ] Có raw CQL/driver readback để phát hiện lỗi đối xứng giữa hai converter.
-- [ ] Đã kiểm tra `null`, empty, Unicode, enum cũ, collection và giá trị biên.
-- [ ] Schema được kiểm tra độc lập; thay converter không được nhầm là migration.
-- [ ] Đã xác định chính sách retry/idempotency, consistency và TTL/tombstone.
-- [ ] Khi xử lý nhiều hàng, có partition key/paging hợp lý và đo độ trễ conversion dưới tải.
+- [ ] Documented valid value domain and the definition of *lossless* or canonicalization.
+- [ ] Appropriate Java/CQL types; never route `decimal` through `double` when precision matters.
+- [ ] For temporal types, specified `Instant` vs. local date/time and required precision.
+- [ ] `@WritingConverter` and `@ReadingConverter` properly registered in the mapping context.
+- [ ] Converters fail on unrepresentable values rather than silently truncating or rounding.
+- [ ] Unit tested both `g(f(x))` and `f(g(y))` over the published data domain.
+- [ ] Integration tests through both repository and `CassandraTemplate` against real Cassandra.
+- [ ] Raw CQL/driver readback to catch symmetric bugs across both converters.
+- [ ] Tested `null`, empty values, Unicode, legacy enums, collections, and boundary values.
+- [ ] Verified schema independently; never mistake changing a converter for a migration.
+- [ ] Defined retry/idempotency, consistency, and TTL/tombstone policies.
+- [ ] When processing many rows, ensured proper partition keys/paging and measured conversion latency under load.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html).
 - [Spring Data Cassandra — Custom Conversions](https://docs.spring.io/spring-data/cassandra/reference/cassandra/converters.html).

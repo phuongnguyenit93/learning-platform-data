@@ -1,57 +1,57 @@
-# Kiểm tra health
+# Health checks
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Một hệ thống có thể vẫn trả HTTP 200 trong khi listener không xử lý được event, publication tồn đọng hoặc consumer Kafka bị tụt lại nhiều giờ. Vì vậy, health check cần quan sát cả khả năng phục vụ request lẫn sức khỏe của luồng giao sự kiện.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow Spring Modulith modules to communicate through business events, reducing direct coupling and protecting module boundaries. A system may still return HTTP 200 while listeners fail to process events, publications pile up, or Kafka consumers fall hours behind. Therefore, health checks must observe both request-serving capability and the health of the event delivery flow.
 
-**Kiểm tra health** là việc đánh giá một ứng dụng hoặc một thành phần có đủ điều kiện để tiếp tục nhận công việc hay không. Với kiến trúc event-driven, health cần phản ánh publisher, listener, publication registry, broker, consumer, database và các dependency liên quan. Health check tốt giúp phát hiện sự cố sớm, hỗ trợ orchestrator quyết định đưa instance vào hoặc ra khỏi traffic và cung cấp tín hiệu rõ ràng cho vận hành.
+**Health checking** is the evaluation of whether an application or component is in condition to continue accepting work. In an event-driven architecture, health should reflect publishers, listeners, the publication registry, brokers, consumers, databases, and related dependencies. Good health checks detect incidents early, help orchestrators decide whether to route traffic to or away from an instance, and provide clear signals for operations.
 
-## 1. Health check cần trả lời câu hỏi nào?
+## 1. Which questions should health checks answer?
 
-Không nên gom mọi tín hiệu kỹ thuật vào một trạng thái UP/DOWN duy nhất mà không xác định mục đích. Một health check nên trả lời một câu hỏi cụ thể:
+Do not lump every technical signal into a single UP/DOWN state without a clear purpose. Each health check should answer a specific question:
 
-- Ứng dụng còn sống và có thể tiếp tục chạy không?
-- Instance đã khởi tạo xong và có thể nhận traffic hoặc message mới chưa?
-- Database lưu publication và dữ liệu nghiệp vụ có truy cập được không?
-- Listener có xử lý event thành công hay publication đang tồn đọng?
-- Kafka consumer có được gán partition và theo kịp tốc độ producer không?
-- Có dependency nào đang lỗi đến mức cần ngừng nhận công việc mới không?
+- Is the application alive and able to keep running?
+- Has the instance finished initializing and is it ready to receive traffic or new messages?
+- Is the database storing publications and business data reachable?
+- Are listeners processing events successfully, or are publications piling up?
+- Is the Kafka consumer assigned partitions and keeping up with producer throughput?
+- Is any dependency failing severely enough that the instance should stop accepting new work?
 
-Health endpoint phục vụ quyết định vận hành. Metrics và dashboard phục vụ phân tích xu hướng; logs và traces phục vụ điều tra từng lần xử lý. Không nên biến một health check thành truy vấn báo cáo nặng hoặc trả toàn bộ trạng thái nội bộ của hệ thống.
+Health endpoints serve operational decisions. Metrics and dashboards serve trend analysis; logs and traces serve per-execution investigation. Do not turn a health check into a heavy reporting query or dump the entire internal state of the system.
 
-## 2. Phân biệt liveness, readiness và startup
+## 2. Distinguishing liveness, readiness, and startup
 
-Spring Boot Actuator hỗ trợ các health group dành cho Kubernetes probes. Ba khái niệm có mục đích khác nhau:
+Spring Boot Actuator supports health groups designed for Kubernetes probes. The three concepts serve different purposes:
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | On failure |
 | --- | --- | --- |
-| Liveness | Process còn hoạt động và có thể tiếp tục chạy không? | Orchestrator có thể restart container. |
-| Readiness | Instance đã sẵn sàng nhận traffic hoặc công việc mới chưa? | Orchestrator tạm ngừng gửi traffic đến instance. |
-| Startup | Ứng dụng đã hoàn tất khởi động chưa? | Chưa áp dụng liveness/readiness theo chu kỳ bình thường. |
+| Liveness | Is the process still alive and able to continue running? | Orchestrator may restart the container. |
+| Readiness | Is the instance ready to accept traffic or new work? | Orchestrator temporarily stops routing traffic to the instance. |
+| Startup | Has the application finished starting up? | Normal liveness/readiness polling is deferred until startup completes. |
 
-Liveness nên kiểm tra những điều kiện nội tại của process. Nếu database hoặc Kafka tạm thời mất kết nối, không nên mặc định làm liveness DOWN; restart liên tục có thể khiến sự cố dependency nặng hơn và tạo vòng lặp khởi động.
+Liveness should inspect conditions internal to the process. If the database or Kafka temporarily loses connectivity, do not default to marking liveness DOWN; repeated restarts can worsen dependency outages and cause crash loops.
 
-Readiness có thể phản ánh việc ứng dụng đã khởi tạo listener, kết nối cần thiết và đủ khả năng nhận công việc. Tuy nhiên, không phải mọi dependency suy giảm đều phải làm readiness DOWN. Nếu một consumer vẫn có thể lưu event vào inbox hoặc buffer bền vững khi một hệ thống phụ không sẵn sàng, việc loại instance khỏi traffic có thể không cần thiết.
+Readiness can reflect that the application has initialized listeners, required connections, and capacity to accept work. However, not every degraded dependency should force readiness DOWN. If a consumer can still persist events into an inbox or durable buffer when an auxiliary system is unavailable, pulling the instance out of traffic may be unnecessary.
 
-Startup probe hữu ích khi ứng dụng cần thời gian khởi tạo dài, ví dụ tạo schema, phục hồi publication hoặc warm up cache. Trong thời gian startup chưa hoàn tất, liveness không nên kết luận process bị treo chỉ vì chưa sẵn sàng.
+Startup probes are helpful when an application needs a long initialization period, such as creating schemas, recovering publications, or warming caches. While startup is incomplete, liveness should not conclude the process is hung merely because it is not ready yet.
 
-## 3. Các lớp health của event pipeline
+## 3. Health layers of an event pipeline
 
-Một event pipeline đi qua nhiều thành phần. Nên kiểm tra theo lớp để xác định chính xác nơi phát sinh vấn đề:
+An event pipeline passes through multiple components. Check by layer to identify precisely where an issue arises:
 
-| Lớp | Tín hiệu health | Ví dụ vấn đề |
+| Layer | Health signal | Example issue |
 | --- | --- | --- |
-| Publisher | Ứng dụng có thể ghi nhận và công bố event theo transaction không? | Database transaction lỗi hoặc không tạo được publication record. |
-| Publication registry | Store bền vững truy cập được; publication incomplete có tăng bất thường không? | Registry database lỗi hoặc listener liên tục thất bại. |
-| Listener | Handler có xử lý được event và hoàn tất transaction không? | Exception tăng, xử lý quá chậm hoặc lỗi mapping. |
-| Broker | Kafka/broker có thể kết nối và chấp nhận thao tác cần thiết không? | Authentication failure, broker unavailable hoặc quota. |
-| Consumer | Consumer có hoạt động, được gán partition và commit offset không? | Consumer group rebalance liên tục hoặc lag tăng. |
-| Persistence | Database của read model/inbox/outbox có hoạt động không? | Connection pool cạn hoặc transaction timeout. |
-| Dependency nghiệp vụ | API bên ngoài có đáp ứng SLA cần thiết không? | Payment gateway hoặc dịch vụ vận chuyển bị gián đoạn. |
+| Publisher | Can the application record and publish events transactionally? | Database transaction failure or inability to create publication records. |
+| Publication registry | Is the durable store reachable; are incomplete publications rising abnormally? | Registry database failure or listeners failing continuously. |
+| Listener | Can handlers process events and complete transactions? | Rising exceptions, overly slow processing, or mapping errors. |
+| Broker | Can Kafka/the broker connect and accept required operations? | Authentication failure, broker unavailable, or quota limits. |
+| Consumer | Is the consumer active, assigned partitions, and committing offsets? | Consumer group rebalancing continuously or rising lag. |
+| Persistence | Is the read model/inbox/outbox database operational? | Connection pool exhaustion or transaction timeouts. |
+| Business dependency | Are external APIs meeting required SLAs? | Payment gateway or shipping service outage. |
 
-Không nhất thiết mọi lớp đều có một HealthIndicator riêng. Hãy chọn các tín hiệu ảnh hưởng trực tiếp đến khả năng phục vụ và khả năng tiếp tục xử lý event. Các chỉ số chi tiết nên được đưa vào metrics và dashboard.
+Not every layer needs its own dedicated HealthIndicator. Pick signals that directly affect serving capability and event-processing continuity. Detailed indicators belong in metrics and dashboards.
 
-## 4. Sử dụng Spring Boot Actuator
+## 4. Using Spring Boot Actuator
 
-Spring Boot Actuator cung cấp endpoint health và cơ chế tổng hợp các HealthIndicator. Có thể bật endpoint để kiểm tra trạng thái:
+Spring Boot Actuator provides health endpoints and aggregates HealthIndicators. You can enable endpoints to inspect state:
 
 ~~~yaml
 management:
@@ -66,11 +66,11 @@ management:
       show-details: when_authorized
 ~~~
 
-Chỉ expose endpoint cần thiết. Health details có thể chứa tên dependency, trạng thái kết nối hoặc thông tin vận hành; cần giới hạn truy cập qua mạng nội bộ, authentication và authorization phù hợp. Không bật hiển thị toàn bộ details công khai trên internet.
+Expose only necessary endpoints. Health details can reveal dependency names, connection states, or operational details; restrict access via internal networks, authentication, and proper authorization. Do not expose full details publicly on the internet.
 
-Endpoint /actuator/health tổng hợp các indicator được cấu hình. Các endpoint probe thường dùng là /actuator/health/liveness, /actuator/health/readiness và /actuator/health/startup khi startup group được cấu hình. Đường dẫn cụ thể có thể thay đổi theo context path và cấu hình management server.
+The /actuator/health endpoint aggregates configured indicators. Commonly used probe endpoints are /actuator/health/liveness, /actuator/health/readiness, and /actuator/health/startup when the startup group is configured. Exact paths may vary based on context path and management server configuration.
 
-Một response health tổng quát có thể gồm status và các component:
+An aggregate health response might contain overall status and components:
 
 ~~~json
 {
@@ -89,13 +89,13 @@ Một response health tổng quát có thể gồm status và các component:
 }
 ~~~
 
-Đây là JSON minh họa cho cấu trúc response, không phải kết quả từ một ứng dụng cụ thể. Số liệu trong details phải được tính từ nguồn dữ liệu thực tế và chỉ hiển thị cho người có quyền.
+This JSON illustrates the response structure, not output from a specific application. Numbers in details must be computed from real data sources and shown only to authorized callers.
 
-## 5. Viết HealthIndicator cho event delivery
+## 5. Writing a HealthIndicator for event delivery
 
-Với Spring Boot, có thể triển khai HealthIndicator để bổ sung tín hiệu cho event pipeline. Nên tách việc đọc số liệu khỏi việc quyết định trạng thái để dễ kiểm thử và không phụ thuộc trực tiếp vào cấu trúc nội bộ của publication registry.
+With Spring Boot, you can implement HealthIndicator to add signals for the event pipeline. Separate reading metrics from deciding health status to make testing easier and avoid direct coupling to internal publication registry structures.
 
-Ví dụ, EventDeliveryHealthSnapshot là một service do ứng dụng định nghĩa, đọc thống kê từ persistent publication repository hoặc nguồn metrics đã chọn:
+For example, EventDeliveryHealthSnapshot is an application-defined service reading statistics from the persistent publication repository or chosen metrics source:
 
 ~~~java
 public record EventDeliveryHealthSnapshot(
@@ -144,98 +144,98 @@ class EventDeliveryHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Đoạn code chỉ minh họa cách tạo indicator. EventDeliveryHealthService và snapshot() là API của ứng dụng, không phải API mặc định của Spring Modulith. Cần triển khai việc truy vấn phù hợp với phiên bản thư viện và publication repository đang dùng. Trạng thái tùy chỉnh như DEGRADED cần được ánh xạ và xử lý nhất quán ở health aggregator; không nên giả định mọi orchestrator đều hiểu status này.
+This snippet illustrates how to build an indicator. EventDeliveryHealthService and snapshot() are application APIs, not default Spring Modulith APIs. Implement queries compatible with your library version and publication repository. Custom statuses such as DEGRADED must be mapped and handled consistently in the health aggregator; do not assume every orchestrator understands this status.
 
-Health check nên dùng truy vấn nhẹ, có timeout và giới hạn số bản ghi. Tránh tải toàn bộ publication history hoặc chạy phép tổng hợp nặng mỗi lần kubelet gọi probe. Có thể cập nhật snapshot định kỳ trong background rồi để HealthIndicator đọc giá trị gần nhất.
+Health checks should use lightweight queries with timeouts and record limits. Avoid loading the entire publication history or running heavy aggregations every time kubelet calls a probe. You can update a snapshot periodically in the background and have HealthIndicator read the latest cached value.
 
-## 6. Theo dõi Event Publication Registry
+## 6. Monitoring the Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication đến transactional listener. Mỗi publication được ghi nhận và đánh dấu hoàn tất khi listener xử lý thành công theo transaction. Publication chưa hoàn tất có thể là dấu hiệu listener lỗi, ứng dụng dừng giữa quá trình xử lý hoặc dependency không sẵn sàng.
+The Spring Modulith Event Publication Registry tracks publications to transactional listeners. Each publication is recorded and marked complete when the listener finishes successfully within its transaction. Incomplete publications can signal listener errors, process termination mid-execution, or unavailable dependencies.
 
-Các tín hiệu nên quan sát:
+Signals to observe:
 
-- Số publication incomplete hiện tại.
-- Tuổi của publication incomplete lâu nhất.
-- Số publication mới phát sinh trong một khoảng thời gian.
-- Tỷ lệ publication được hoàn tất thành công.
-- Số lần recovery/resubmit và số listener thường xuyên thất bại.
-- Phân bố incomplete theo listener/module nếu nguồn dữ liệu hỗ trợ.
+- Current count of incomplete publications.
+- Age of the oldest incomplete publication.
+- Newly created publications over a time window.
+- Rate of publications completed successfully.
+- Recovery/resubmission counts and frequently failing listeners.
+- Incomplete distribution by listener/module if supported by the data source.
 
-Chỉ đếm số publication incomplete chưa đủ. Một hệ thống có hai publication incomplete mới phát sinh trong vài giây có thể bình thường; một publication tồn tại nhiều giờ có thể cần điều tra. Nên kết hợp số lượng, tuổi và tốc độ tăng.
+Counting incomplete publications alone is insufficient. A system with two newly created incomplete publications over a few seconds may be normal; one publication lingering for hours warrants investigation. Combine count, age, and growth rate.
 
-Registry không phải event store lưu toàn bộ lịch sử nghiệp vụ và không thay thế trạng thái saga, inbox hoặc consumer offset. Health indicator cần phản ánh đúng phạm vi của registry, không suy diễn rằng mọi event đã được xử lý bởi mọi thành phần bên ngoài.
+The registry is not an event store holding full business history, nor does it replace saga state, inbox state, or consumer offsets. Health indicators must reflect the registry's actual scope rather than inferring that every event has been processed by all external components.
 
-## 7. Health của listener và handler
+## 7. Listener and handler health
 
-Listener có thể vẫn được đăng ký trong application context nhưng không xử lý được event. Vì vậy, health của listener nên được đánh giá qua kết quả xử lý và khả năng giao event, không chỉ qua việc bean tồn tại.
+A listener may remain registered in the application context yet fail to process events. Therefore, listener health should be evaluated via processing outcomes and event delivery capability, not merely bean presence.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Số lần listener thành công/thất bại theo event type.
-- Thời gian xử lý p50/p95/p99.
-- Số handler đang chạy và số handler bị timeout.
-- Tỷ lệ exception theo failure category.
-- Số publication incomplete theo listener.
-- Số event được chuyển sang quarantine hoặc dead-letter.
+- Listener success/failure counts by event type.
+- Processing latency p50/p95/p99.
+- Currently running handlers and timed-out handlers.
+- Exception rate by failure category.
+- Incomplete publications by listener.
+- Events moved to quarantine or dead-letter.
 
-Không nên gọi thử từng handler trong health endpoint bằng một event giả. Cách đó có thể tạo side effect, ghi dữ liệu, gửi email hoặc gọi hệ thống ngoài. Dùng metrics, registry và synthetic check có kiểm soát nếu cần kiểm tra đường đi end-to-end.
+Do not test every handler inside a health endpoint by feeding it fake events. Doing so can trigger side effects, write data, send emails, or call external systems. Use metrics, the registry, and controlled synthetic checks when end-to-end verification is needed.
 
-Một listener có thể xử lý một số event type thành công nhưng thất bại với loại khác. Nếu health check cần phân biệt, hãy xuất metrics theo event type hoặc listener ID; tránh tạo một endpoint health riêng cho hàng trăm loại event.
+A listener may succeed on some event types while failing on another. If health checks must distinguish them, export metrics by event type or listener ID; avoid creating separate health endpoints for hundreds of event types.
 
-## 8. Health của Kafka consumer
+## 8. Kafka consumer health
 
-Với consumer Kafka, kiểm tra broker kết nối được chưa chỉ là một phần. Consumer có thể kết nối thành công nhưng không được gán partition, không commit offset hoặc xử lý chậm đến mức lag tăng liên tục.
+For Kafka consumers, checking broker connectivity is only part of the picture. A consumer can connect successfully yet fail to receive partition assignments, fail to commit offsets, or process slowly enough that lag climbs continuously.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Broker connectivity | Client có thể kết nối và thực hiện thao tác cần thiết. |
-| Consumer group state | Group có member ổn định và assignment hợp lệ không. |
-| Partition assignment | Consumer có được gán partition mong đợi không. |
-| Consumer lag | Khoảng cách giữa dữ liệu mới nhất và tiến độ consumer. |
-| Commit progress | Offset có được commit theo nhịp xử lý không. |
-| Rebalance rate | Group có liên tục rebalance bất thường không. |
-| DLT volume | Số record lỗi đã được chuyển sang dead-letter. |
+| Broker connectivity | Client can connect and perform required operations. |
+| Consumer group state | Whether the group has stable members and valid assignments. |
+| Partition assignment | Whether the consumer is assigned the expected partitions. |
+| Consumer lag | Gap between newest data and consumer progress. |
+| Commit progress | Whether offsets commit at the pace of processing. |
+| Rebalance rate | Whether the group is rebalancing abnormally frequently. |
+| DLT volume | Number of failed records routed to dead-letter. |
 
-Lag cần được đánh giá theo tốc độ tăng và thời gian xử lý cho phép của nghiệp vụ. Một lag nhỏ trong giờ cao điểm có thể bình thường; lag tăng liên tục hoặc tuổi record vượt SLA mới là dấu hiệu đáng cảnh báo.
+Evaluate lag against growth rate and allowed business processing windows. Small lag during peak hours may be normal; continuously rising lag or record age exceeding SLA is an alert-worthy sign.
 
-Không nên làm readiness DOWN chỉ vì lag khác 0. Nếu consumer vẫn đang xử lý và backlog nằm trong ngưỡng cho phép, instance vẫn có thể khỏe. Khi lag vượt ngưỡng nghiêm trọng, có thể cảnh báo hoặc giảm nhận thêm công việc theo chính sách riêng.
+Do not mark readiness DOWN merely because lag is non-zero. If the consumer is actively processing and backlog stays within allowed bounds, the instance can still be healthy. When lag crosses severe thresholds, alert or throttle intake according to a dedicated policy.
 
-## 9. Health của database, outbox và inbox
+## 9. Database, outbox, and inbox health
 
-Event pipeline có thể phụ thuộc database để lưu publication, outbox, inbox hoặc projection. Health check nên xác minh khả năng thực hiện thao tác tối thiểu cần thiết thay vì chỉ kiểm tra TCP connection.
+An event pipeline may rely on databases to store publications, outbox records, inbox records, or projections. Health checks should verify the ability to perform minimal required operations rather than checking only TCP connectivity.
 
-Ví dụ tín hiệu:
+Example signals:
 
-- Database có thể mở connection và chạy truy vấn nhẹ.
-- Publication repository có thể đọc/ghi theo transaction cần thiết.
-- Outbox publisher còn xử lý được bản ghi chờ gửi.
-- Inbox/deduplication store có thể ghi nhận event ID.
-- Projection database còn khả năng cập nhật dữ liệu.
-- Connection pool còn dung lượng và không có thời gian chờ bất thường.
+- Database can open connections and execute lightweight queries.
+- Publication repository can read/write under required transactions.
+- Outbox publisher can still process pending records.
+- Inbox/deduplication store can record event IDs.
+- Projection database remains able to update data.
+- Connection pool has spare capacity and no abnormal wait times.
 
-Không nên ghi một bản ghi thử vào bảng nghiệp vụ mỗi lần health endpoint được gọi. Nếu cần kiểm tra write path, dùng bảng health riêng hoặc synthetic transaction có cleanup và tần suất giới hạn. Truy vấn health phải tránh khóa bảng lớn và không ảnh hưởng workload thực.
+Do not insert a test record into business tables every time the health endpoint is called. If you need to test the write path, use a dedicated health table or a synthetic transaction with cleanup and strict rate limits. Health queries must avoid locking large tables and must not disrupt real workloads.
 
-## 10. Dependency health và cách tránh cascade failure
+## 10. Dependency health and avoiding cascade failures
 
-Một hệ thống có thể phụ thuộc nhiều dịch vụ ngoài. Nếu mọi dependency đều được đưa vào readiness và chỉ cần một dịch vụ DOWN là toàn bộ instance ngừng nhận traffic, một sự cố ở dependency phụ có thể làm toàn hệ thống ngừng hoạt động.
+A system may depend on many external services. If every dependency is placed in readiness and a single service going DOWN causes all instances to stop accepting traffic, an outage in a non-critical dependency can take down the entire system.
 
-Phân loại dependency:
+Classify dependencies:
 
-| Loại dependency | Cách cân nhắc đưa vào readiness |
+| Dependency type | How to consider including in readiness |
 | --- | --- |
-| Bắt buộc để nhận request hoặc event mới | Có thể ảnh hưởng readiness nếu không có phương án lưu/đệm an toàn. |
-| Chỉ dùng cho một use case phụ | Có thể giữ readiness UP và trả lỗi có kiểm soát cho use case đó. |
-| Có thể retry qua outbox hoặc queue bền vững | Thường không cần loại instance khỏi traffic chỉ vì dependency tạm lỗi. |
-| Dependency quan sát/analytics | Không nên làm liveness/readiness của nghiệp vụ chính DOWN. |
-| Dependency có circuit breaker đang mở | Có thể báo DEGRADED hoặc metric/alert; quyết định readiness tùy khả năng phục vụ còn lại. |
+| Required to accept new requests or events | May affect readiness if no safe persistence/buffering path exists. |
+| Used only for an auxiliary use case | Keep readiness UP and return controlled errors for that use case. |
+| Retryable via outbox or durable queue | Usually no need to drop the instance from traffic just for a transient dependency outage. |
+| Observability/analytics dependency | Should not mark primary business liveness/readiness DOWN. |
+| Dependency with open circuit breaker | Can report DEGRADED or emit metrics/alerts; base readiness on remaining serving capacity. |
 
-Health check phải phản ánh khả năng thực tế của instance. Nếu event có thể được lưu bền vững và xử lý sau khi dependency phục hồi, instance có thể tiếp tục nhận công việc trong giới hạn backlog. Nếu không thể bảo đảm durability, cần xem xét ngừng nhận công việc mới để tránh mất dữ liệu.
+Health checks must reflect the instance's true capacity. If events can be durably stored and processed once a dependency recovers, the instance can keep accepting work within backlog limits. If durability cannot be guaranteed, consider stopping new intake to prevent data loss.
 
-## 11. Cấu hình health groups cho probes
+## 11. Configuring health groups for probes
 
-Spring Boot cho phép tổ chức các health indicator thành group. Ví dụ cấu hình:
+Spring Boot lets you organize health indicators into groups. Example configuration:
 
 ~~~yaml
 management:
@@ -250,122 +250,122 @@ management:
           include: readinessState,db,eventDelivery
 ~~~
 
-Đây là cấu hình minh họa. Chỉ đưa db hoặc eventDelivery vào readiness nếu việc không truy cập được chúng thực sự khiến instance không thể nhận công việc an toàn. Không đưa Kafka, payment gateway hoặc mọi dependency vào liveness một cách mặc định.
+This is an illustrative configuration. Include db or eventDelivery in readiness only if losing access to them genuinely prevents the instance from safely accepting work. Do not add Kafka, payment gateways, or every dependency to liveness by default.
 
-Nếu indicator eventDelivery phản ánh backlog vượt ngưỡng, cân nhắc dùng metric/alert riêng thay vì làm readiness thất bại ngay. Khi readiness DOWN, orchestrator có thể loại instance khỏi traffic nhưng không giải quyết nguyên nhân backlog; nếu tất cả instance cùng DOWN, khả năng xử lý phục hồi có thể còn tệ hơn.
+If the eventDelivery indicator reflects a backlog crossing thresholds, consider using separate metrics/alerts instead of failing readiness immediately. When readiness goes DOWN, the orchestrator pulls the instance from traffic without fixing the backlog's cause; if all instances go DOWN together, recovery capacity can get even worse.
 
-## 12. Thiết kế ngưỡng và trạng thái health
+## 12. Designing thresholds and health statuses
 
-Ngưỡng cần dựa trên SLA, năng lực xử lý và hậu quả nghiệp vụ. Không có một con số chung phù hợp cho mọi hệ thống.
+Thresholds must reflect SLAs, processing capacity, and business consequences. No single number fits all systems.
 
-Ví dụ chính sách:
+Policy example:
 
-| Tín hiệu | Bình thường | Cần cảnh báo | Cần hành động |
+| Signal | Normal | Warning | Action required |
 | --- | --- | --- | --- |
-| Oldest incomplete publication | Dưới vài phút | Tăng liên tục hoặc vượt SLA listener | Điều tra listener/dependency và recovery |
-| Consumer lag | Ổn định trong ngưỡng | Tăng qua nhiều chu kỳ | Scale consumer hoặc xử lý partition bị nghẽn |
-| DLT count | Không tăng bất thường | Có record mới | Phân tích lỗi, sửa nguyên nhân và lập kế hoạch replay |
-| Listener failure rate | Thấp, có xu hướng ổn định | Spike theo event type | Kiểm tra deploy, schema và dependency |
-| Database pool wait | Gần 0 hoặc thấp | Tăng kéo dài | Kiểm tra query, transaction và pool capacity |
+| Oldest incomplete publication | Under a few minutes | Growing steadily or exceeding listener SLA | Investigate listener/dependency and recover |
+| Consumer lag | Steady within bounds | Growing across multiple cycles | Scale consumers or resolve bottlenecked partition |
+| DLT count | No abnormal growth | New records appear | Analyze error, fix root cause, and plan replay |
+| Listener failure rate | Low, steady trend | Spikes by event type | Check deployments, schemas, and dependencies |
+| Database pool wait | Near 0 or low | Prolonged elevation | Check queries, transactions, and pool capacity |
 
-Spring Boot Health hỗ trợ các status phổ biến như UP, DOWN, OUT_OF_SERVICE và UNKNOWN; có thể định nghĩa status bổ sung nhưng cần cấu hình thứ tự và mapping phù hợp. Nếu một status tùy chỉnh không được hệ thống giám sát hiểu, kết quả có thể bị diễn giải sai. Hãy chọn mapping rõ ràng và kiểm tra HTTP status code của endpoint.
+Spring Boot Health supports standard statuses such as UP, DOWN, OUT_OF_SERVICE, and UNKNOWN; additional statuses can be defined, but ordering and HTTP status mappings must be configured appropriately. If a custom status is not understood by the monitoring system, results may be misinterpreted. Choose explicit mappings and verify the endpoint's HTTP status codes.
 
-Health check không nên chuyển DOWN chỉ vì một metric vượt ngưỡng trong một mẫu đơn lẻ. Có thể dùng nhiều lần liên tiếp, cửa sổ thời gian hoặc hysteresis để tránh trạng thái chập chờn. Ngưỡng cảnh báo và ngưỡng loại instance khỏi traffic có thể khác nhau.
+Health checks should not flip DOWN from a single sample crossing a threshold. Use consecutive checks, time windows, or hysteresis to prevent flapping states. Alerting thresholds and traffic-drain thresholds can differ.
 
-## 13. Bảo mật health endpoint
+## 13. Securing health endpoints
 
-Health endpoint thường được kubelet, load balancer và hệ thống monitoring truy cập. Chỉ expose đường dẫn cần thiết và giới hạn nguồn truy cập.
+Health endpoints are commonly polled by kubelets, load balancers, and monitoring systems. Expose only required paths and restrict access sources.
 
-Các nguyên tắc:
+Principles:
 
-- Cho phép probe nội bộ truy cập trạng thái tối thiểu cần thiết.
-- Yêu cầu authorization cho health details chứa tên dependency, listener hoặc thông tin vận hành.
-- Không trả credential, connection string, stack trace hoặc payload event.
-- Không cho người dùng ngoài hệ thống truy cập actuator endpoint quản trị.
-- Tách management port/network nếu môi trường yêu cầu.
-- Ghi audit cho thao tác quản trị hoặc endpoint có dữ liệu nhạy cảm.
+- Allow internal probes to access only the minimum status needed.
+- Require authorization for health details containing dependency names, listeners, or operational info.
+- Never return credentials, connection strings, stack traces, or event payloads.
+- Disallow external users from accessing administrative actuator endpoints.
+- Separate management ports/networks if required by the environment.
+- Audit administrative operations or endpoints containing sensitive data.
 
-Không đưa secret vào detail chỉ để giúp debug. Trạng thái DOWN cùng một error code an toàn thường đủ cho probe; thông tin chi tiết cần nằm trong log có kiểm soát.
+Do not put secrets into details just to aid debugging. A DOWN status with a safe error code is usually enough for probes; detailed diagnostics belong in access-controlled logs.
 
-## 14. Synthetic health check và end-to-end flow
+## 14. Synthetic health checks and end-to-end flows
 
-Health indicator đọc trạng thái hiện tại có thể không phát hiện một lỗi định tuyến chỉ xảy ra khi event đi qua toàn bộ pipeline. Nếu cần xác minh end-to-end, có thể dùng synthetic event hoặc canary flow được thiết kế riêng.
+Health indicators reading current state may miss a routing bug that only triggers when an event traverses the entire pipeline. When end-to-end verification is needed, use a dedicated synthetic event or canary flow.
 
-Một synthetic flow an toàn nên:
+A safe synthetic flow should:
 
-1. Dùng event type và tenant/test identity riêng.
-2. Có correlationId và marker để phân biệt với nghiệp vụ thật.
-3. Không kích hoạt thanh toán, email hoặc side effect không thể đảo ngược.
-4. Đi qua publisher, broker hoặc listener cần kiểm tra.
-5. Ghi nhận thời gian từ publish đến acknowledgement.
-6. Có timeout, cleanup và cảnh báo khi không nhận được kết quả.
+1. Use a dedicated event type and test/tenant identity.
+2. Carry a correlationId and marker distinguishing it from real business traffic.
+3. Never trigger payments, emails, or irreversible side effects.
+4. Traverse the publisher, broker, or listener under test.
+5. Measure elapsed time from publish to acknowledgement.
+6. Include timeouts, cleanup, and alerting when results are not received.
 
-Không phát synthetic event mỗi lần kubelet gọi readiness. Tần suất probe có thể rất cao và tạo tải hoặc side effect. Chạy canary theo chu kỳ riêng, với rate limit và dashboard độc lập.
+Do not emit synthetic events on every kubelet readiness check. Probe frequency can be very high and create unnecessary load or side effects. Run canaries on their own schedule with rate limits and a separate dashboard.
 
-## 15. Kiểm thử health check
+## 15. Testing health checks
 
-Health indicator cần được kiểm thử cho cả trạng thái bình thường và suy giảm. Không chỉ xác minh response UP; cần bảo đảm các điều kiện lỗi được phân loại đúng và probe không gây side effect.
+Health indicators must be tested for both healthy and degraded states. Do not check only for an UP response; ensure failure conditions are classified properly and probes cause no side effects.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Publication store hoạt động | Indicator báo trạng thái phù hợp và số liệu chính xác. |
-| Publication store không truy cập được | Health phản ánh lỗi theo policy đã chọn. |
-| Incomplete publication mới phát sinh | Không làm readiness thất bại ngay nếu còn trong ngưỡng. |
-| Incomplete publication quá cũ | Metric/alert hoặc trạng thái suy giảm được kích hoạt theo policy. |
-| Kafka broker mất kết nối | Health của broker phản ánh đúng; liveness không bị hạ theo mặc định. |
-| Consumer lag tăng | Metric và alert phản ánh xu hướng; không đánh giá chỉ bằng lag khác 0. |
-| Dependency phụ lỗi | Use case còn lại vẫn phục vụ nếu có phương án an toàn. |
-| Health endpoint bị gọi liên tục | Không tạo write nghiệp vụ, event giả hoặc truy vấn nặng. |
-| Health details | Không lộ secret, payload hoặc thông tin nhạy cảm. |
-| Readiness/liveness groups | Mỗi probe chỉ bao gồm indicator đúng mục đích. |
-| Startup chậm | Startup probe tránh restart sớm khi khởi tạo hợp lệ. |
-| Synthetic flow lỗi | Canary báo lỗi độc lập và không tạo side effect ngoài dự kiến. |
+| Publication store operational | Indicator reports expected status and accurate metrics. |
+| Publication store unreachable | Health reflects failure according to chosen policy. |
+| Newly created incomplete publication | Does not immediately fail readiness while within threshold. |
+| Overly aged incomplete publication | Metric/alert or degraded status triggers per policy. |
+| Kafka broker disconnected | Broker health reflects failure accurately; liveness does not drop by default. |
+| Consumer lag grows | Metrics and alerts reflect the trend; not evaluated solely on lag != 0. |
+| Auxiliary dependency fails | Remaining use cases keep serving if safe fallback exists. |
+| Health endpoint polled continuously | No business writes, fake events, or heavy queries occur. |
+| Health details | No secrets, payloads, or sensitive info exposed. |
+| Readiness/liveness groups | Each probe includes only indicators suited to its purpose. |
+| Slow startup | Startup probe prevents premature restarts during valid initialization. |
+| Synthetic flow fails | Canary reports failure independently without unintended side effects. |
 
-Có thể mock service đọc snapshot để unit test logic ngưỡng; integration test nên xác minh Actuator group, security rule và HTTP status code thực tế. Với Kafka hoặc broker, dùng môi trường kiểm thử phù hợp để xác minh kết nối và consumer group.
+You can mock the snapshot service to unit test threshold logic; integration tests should verify actual Actuator groups, security rules, and HTTP status codes. For Kafka or brokers, use a suitable test environment to verify connectivity and consumer groups.
 
-## 16. Quan sát và runbook khi health suy giảm
+## 16. Observability and runbooks when health degrades
 
-Khi health chuyển DEGRADED hoặc DOWN, người vận hành cần biết thành phần nào gây ra trạng thái đó và hành động nào an toàn.
+When health transitions to DEGRADED or DOWN, operators need to know which component caused the state and which actions are safe.
 
-Dashboard nên hiển thị:
+Dashboards should display:
 
-- Liveness/readiness/startup theo instance.
-- Publication incomplete count và tuổi lớn nhất theo listener.
-- Listener success/failure rate và latency.
-- Consumer group lag, assignment, rebalance và commit progress.
-- Outbox/inbox backlog và DLT count.
-- Database availability, pool utilization và transaction latency.
-- Dependency availability, circuit breaker state và request latency.
+- Liveness/readiness/startup per instance.
+- Incomplete publication count and oldest age per listener.
+- Listener success/failure rates and latency.
+- Consumer group lag, assignment, rebalances, and commit progress.
+- Outbox/inbox backlogs and DLT counts.
+- Database availability, pool utilization, and transaction latency.
+- Dependency availability, circuit breaker state, and request latency.
 
-Runbook điều tra có thể đi theo thứ tự:
+Investigation runbooks can follow this sequence:
 
-1. Xác định probe hoặc health component nào báo lỗi.
-2. Kiểm tra lỗi dependency, database, broker và credential.
-3. Xem publication incomplete lâu nhất, listener liên quan và exception category.
-4. Với Kafka, kiểm tra group state, partition assignment, lag và offset commit.
-5. Kiểm tra backlog/DLT và xác định có event độc hại hoặc schema không tương thích không.
-6. Xác minh side effect và idempotency trước khi resubmit hoặc replay.
-7. Sau khi khắc phục, theo dõi backlog giảm và health ổn định qua nhiều chu kỳ.
+1. Identify which probe or health component is reporting an error.
+2. Check dependency, database, broker, and credential errors.
+3. Inspect the oldest incomplete publications, affected listeners, and exception categories.
+4. For Kafka, check group state, partition assignments, lag, and offset commits.
+5. Check backlogs/DLT and determine whether poison events or incompatible schemas exist.
+6. Verify side effects and idempotency before resubmitting or replaying.
+7. After remediation, monitor backlog draining and health stability across multiple cycles.
 
-Không nên xóa publication incomplete hoặc reset consumer offset chỉ để làm health trở lại UP. Những thao tác đó có thể che giấu sự cố hoặc làm mất khả năng xử lý event. Recovery cần dựa trên nguyên nhân, trạng thái nghiệp vụ và chính sách replay.
+Do not delete incomplete publications or reset consumer offsets solely to force health back to UP. Those actions mask incidents or lose event processing guarantees. Recovery must be grounded in root cause, business state, and replay policies.
 
-## 17. Checklist thiết kế health cho event-driven application
+## 17. Health design checklist for event-driven applications
 
-- Phân biệt rõ liveness, readiness và startup.
-- Health check phản ánh khả năng phục vụ, không chỉ kiểm tra process còn chạy.
-- Event Publication Registry được quan sát qua incomplete count, tuổi và listener.
-- Health của listener dựa trên kết quả xử lý, latency và failure rate.
-- Kafka health bao gồm broker connectivity, group state, assignment, lag và commit progress.
-- Database/outbox/inbox có kiểm tra nhẹ và timeout.
-- Dependency phụ không tự động làm toàn bộ ứng dụng readiness DOWN.
-- Health endpoint không phát event giả hoặc tạo side effect.
-- Probe query nhẹ, có timeout, không tải toàn bộ history.
-- Status và ngưỡng được mapping rõ ràng cho orchestrator/monitoring.
-- Health details được bảo vệ; không trả secret hoặc payload nhạy cảm.
-- Synthetic flow chạy riêng với tần suất giới hạn nếu cần kiểm tra end-to-end.
-- Test bao phủ dependency failure, backlog, security, probe groups và side effect.
-- Dashboard và runbook hướng dẫn điều tra, recovery và xác minh sau phục hồi.
+- Clearly separate liveness, readiness, and startup.
+- Health checks reflect serving capability, not merely whether the process is running.
+- The Event Publication Registry is observed via incomplete count, age, and listener.
+- Listener health is based on processing outcomes, latency, and failure rates.
+- Kafka health covers broker connectivity, group state, assignments, lag, and commit progress.
+- Database/outbox/inbox checks are lightweight and have timeouts.
+- Auxiliary dependencies do not automatically mark the entire application's readiness DOWN.
+- Health endpoints do not emit fake events or cause side effects.
+- Probe queries are lightweight, time-bounded, and never load full history.
+- Statuses and thresholds are mapped clearly for orchestrators and monitoring.
+- Health details are secured; never return secrets or sensitive payloads.
+- Synthetic flows run separately with bounded frequency if end-to-end checks are needed.
+- Tests cover dependency failures, backlogs, security, probe groups, and side effects.
+- Dashboards and runbooks guide investigation, recovery, and post-recovery verification.
 
-Kiểm tra health cho event pipeline cần kết hợp trạng thái ứng dụng với khả năng giao và xử lý sự kiện. Khi liveness/readiness được phân biệt, publication registry và consumer được quan sát theo tuổi backlog, health check nhẹ và an toàn, còn ngưỡng được gắn với SLA nghiệp vụ, đội vận hành có thể phát hiện sự cố mà không tạo thêm tải hoặc restart dây chuyền.
+Health checks for an event pipeline must combine application status with event delivery and processing capability. When liveness/readiness are separated, the publication registry and consumers are tracked by backlog age, health checks stay lightweight and side-effect-free, and thresholds align with business SLAs, operations teams can detect incidents without adding load or triggering cascading restarts.

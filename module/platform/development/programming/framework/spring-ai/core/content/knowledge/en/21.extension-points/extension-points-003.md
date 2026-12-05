@@ -1,57 +1,57 @@
-# Bộ nhớ hội thoại và giới hạn của ChatClient không lưu trạng thái
+# Conversation Memory and the Limits of Stateless ChatClient
 
-`ChatClient` là API thuận tiện để xây dựng và gửi request đến chat model, nhưng bản thân một instance `ChatClient` không tự ghi nhớ các câu hỏi và câu trả lời của người dùng giữa những lần gọi. Mỗi request chỉ có ngữ cảnh mà ứng dụng đưa vào prompt hoặc bổ sung qua advisor. Muốn hội thoại nhiều lượt, ứng dụng phải lưu lịch sử, xác định đúng cuộc hội thoại và nạp các message cần thiết vào request tiếp theo.
+`ChatClient` is a convenient API for building and sending requests to a chat model, yet a `ChatClient` instance itself does not remember user questions and answers across calls. Each request only has the context that the application places into the prompt or injects via advisors. For multi-turn conversations, the application must store history, identify the right conversation, and load the required messages into the next request.
 
-Spring AI cung cấp abstraction `ChatMemory` cùng các thành phần như `MessageWindowChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` để tổ chức lịch sử hội thoại. Chúng giúp quản lý message và chèn lịch sử vào lời gọi `ChatClient`; chúng không thay thế trạng thái nghiệp vụ, authorization, quản lý phiên người dùng hoặc chính sách lưu trữ của ứng dụng.
+Spring AI provides the `ChatMemory` abstraction along with components such as `MessageWindowChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` to organize conversation history. They help manage messages and inject history into `ChatClient` calls; they do not replace business state, authorization, user session management, or application storage policies.
 
-## 1. Vì sao ChatClient không tự nhớ hội thoại?
+## 1. Why Does ChatClient Not Remember Conversations Automatically?
 
-Một lần gọi `ChatClient` tạo request từ các message, options và advisors hiện có. Khi request hoàn tất, client không tự động gắn câu trả lời vào một cuộc hội thoại dùng chung cho lần gọi sau. Nếu lượt tiếp theo chỉ gửi câu hỏi mới, model không có căn cứ để biết các tham chiếu như “điều đó”, “ví dụ vừa rồi” hoặc “tiếp tục phần trước” nói đến nội dung nào.
+A `ChatClient` invocation builds a request from the current messages, options, and advisors. Once the request finishes, the client does not automatically attach the answer to a shared conversation for the next call. If the next turn only sends a new question, the model has no basis to know what references like "that", "the previous example", or "continue from earlier" refer to.
 
-Ví dụ hai request độc lập:
+Example of two independent requests:
 
 ```java
 String first = chatClient.prompt()
-        .user("Interface trong Java là gì?")
+        .user("What is an interface in Java?")
         .call()
         .content();
 
 String second = chatClient.prompt()
-        .user("Cho tôi một ví dụ thực tế về nó.")
+        .user("Give me a practical example of it.")
         .call()
         .content();
 ```
 
-Request thứ hai không tự nhận được câu hỏi và câu trả lời thứ nhất. Việc dùng cùng một biến `chatClient` không làm nó trở thành một bộ nhớ hội thoại. Nếu muốn giữ ngữ cảnh, ứng dụng cần gửi lịch sử tường minh hoặc cấu hình một cơ chế memory/advisor.
+The second request does not automatically receive the first question and answer. Reusing the same `chatClient` variable does not turn it into conversation memory. To preserve context, the application must pass history explicitly or configure a memory/advisor mechanism.
 
-Đây là một đặc tính có ích cho khả năng mở rộng: client có thể được dùng lại giữa nhiều request mà không trộn lịch sử của các người dùng. Trạng thái hội thoại cần được định danh và lưu trữ có chủ đích ở tầng ứng dụng.
+This is a beneficial property for scalability: the client can be reused across many requests without mixing histories from different users. Conversation state must be identified and stored intentionally at the application layer.
 
-## 2. Phân biệt ChatClient, ChatModel, ChatMemory và trạng thái nghiệp vụ
+## 2. Distinguishing ChatClient, ChatModel, ChatMemory, and Business State
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Có tự lưu lịch sử qua các lần gọi không? |
+| Component | Responsibility | Automatically Saves History Across Calls? |
 |---|---|---|
-| `ChatModel` | Gửi `Prompt` đến model và nhận `ChatResponse` | Không |
-| `ChatClient` | API fluent để dựng prompt, options, advisors và gọi model | Không, nếu không cấu hình cơ chế memory |
-| `ChatMemory` | Đọc, thêm và xóa message theo conversation ID | Có, tùy repository được cấu hình |
-| `ChatMemoryRepository` | Lưu/đọc message của từng conversation | Có, theo implementation |
-| `MessageChatMemoryAdvisor` | Đưa lịch sử từ `ChatMemory` vào request và cập nhật memory theo luồng advisor | Dùng memory được cung cấp |
-| Application database/domain service | Lưu user, phiên, quyền, trạng thái đơn hàng, workflow và dữ liệu nghiệp vụ | Có, theo thiết kế ứng dụng |
+| `ChatModel` | Sends `Prompt` to the model and receives `ChatResponse` | No |
+| `ChatClient` | Fluent API to build prompts, options, advisors, and call the model | No, unless a memory mechanism is configured |
+| `ChatMemory` | Reads, adds, and clears messages by conversation ID | Yes, depending on the configured repository |
+| `ChatMemoryRepository` | Stores/reads messages for each conversation | Yes, depending on the implementation |
+| `MessageChatMemoryAdvisor` | Injects history from `ChatMemory` into the request and updates memory via the advisor flow | Uses the provided memory |
+| Application database/domain service | Stores users, sessions, permissions, order state, workflows, and business data | Yes, per application design |
 
-`ChatMemory` chỉ giải quyết phần lịch sử hội thoại cần gửi lại cho model. Nó không phải database tổng quát để lưu giỏ hàng, quyền truy cập, trạng thái thanh toán, kết quả phê duyệt hoặc mọi dữ kiện nghiệp vụ. Những dữ liệu đó phải được lưu và kiểm tra bằng service/repository nghiệp vụ riêng.
+`ChatMemory` only solves the conversation history portion that needs to be sent back to the model. It is not a general-purpose database for storing shopping carts, access permissions, payment state, approval outcomes, or arbitrary business facts. Those data must be stored and checked by dedicated business services/repositories.
 
-## 3. Vòng đời của một lượt hội thoại có memory
+## 3. Lifecycle of a Memory-Enabled Conversation Turn
 
-Một request nhiều lượt thường đi qua các bước:
+A multi-turn request typically follows these steps:
 
-1. Client gửi `conversationId` cùng message mới.
-2. Backend xác thực người dùng và kiểm tra họ có quyền truy cập conversation đó.
-3. Ứng dụng lấy lịch sử tương ứng từ memory repository.
-4. Advisor hoặc service đưa lịch sử cùng message mới vào prompt.
-5. `ChatClient` gọi chat model.
-6. Sau khi nhận phản hồi hợp lệ, lịch sử được cập nhật theo cơ chế memory.
-7. Ứng dụng trả kết quả và metadata cần thiết cho client.
+1. The client sends `conversationId` along with the new message.
+2. The backend authenticates the user and verifies they have permission to access that conversation.
+3. The application retrieves the corresponding history from the memory repository.
+4. An advisor or service places the history along with the new message into the prompt.
+5. `ChatClient` calls the chat model.
+6. After receiving a valid response, history is updated according to the memory strategy.
+7. The application returns the result and required metadata to the client.
 
 ```mermaid
 sequenceDiagram
@@ -61,35 +61,35 @@ sequenceDiagram
     participant Mem as ChatMemory
     participant AI as ChatClient / ChatModel
     U->>API: conversationId + message
-    API->>Auth: Kiểm tra quyền conversation
-    Auth-->>API: Cho phép
+    API->>Auth: Verify conversation permission
+    Auth-->>API: Allowed
     API->>Mem: get(conversationId)
-    Mem-->>API: Lịch sử liên quan
-    API->>AI: Prompt + history + message mới
+    Mem-->>API: Relevant history
+    API->>AI: Prompt + history + new message
     AI-->>API: Assistant response
     API->>Mem: add(user message, assistant message)
-    API-->>U: Câu trả lời
+    API-->>U: Answer
 ```
 
-Khi dùng advisor, một số bước đọc và cập nhật memory được advisor thực hiện tự động. Tuy vậy, backend vẫn phải kiểm tra conversation ID và quyền truy cập trước khi gọi `ChatClient`.
+When using an advisor, some memory read and update steps are handled automatically by the advisor. Nevertheless, the backend must still validate the conversation ID and access permissions before calling `ChatClient`.
 
-## 4. ChatMemory và ChatMemoryRepository
+## 4. ChatMemory and ChatMemoryRepository
 
-`ChatMemory` là abstraction thao tác với message theo conversation ID. Các thao tác cơ bản thường gồm:
+`ChatMemory` is the abstraction for working with messages by conversation ID. Typical basic operations include:
 
-- `get(conversationId)`: lấy các message được lưu cho cuộc hội thoại.
-- `add(conversationId, messages)`: thêm một hoặc nhiều message vào lịch sử.
-- `clear(conversationId)`: xóa lịch sử của cuộc hội thoại.
+- `get(conversationId)`: retrieve stored messages for the conversation.
+- `add(conversationId, messages)`: append one or more messages to history.
+- `clear(conversationId)`: delete the conversation's history.
 
-`ChatMemoryRepository` là abstraction lưu trữ bên dưới. Tùy phiên bản Spring AI, repository có thể cung cấp các thao tác tìm, lưu và xóa message theo conversation ID. Implementation có thể lưu trong bộ nhớ tiến trình, JDBC hoặc một hệ thống lưu trữ khác được hỗ trợ.
+`ChatMemoryRepository` is the underlying storage abstraction. Depending on the Spring AI version, the repository provides operations to find, save, and delete messages by conversation ID. Implementations can store data in process memory, JDBC, or another supported storage system.
 
-Không nên đồng nhất hai abstraction này: `ChatMemory` định nghĩa cách ứng dụng làm việc với lịch sử, còn repository quyết định lịch sử được lưu ở đâu và tồn tại qua vòng đời nào.
+Do not conflate these two abstractions: `ChatMemory` defines how the application interacts with history, whereas the repository determines where history is stored and what lifecycle it survives.
 
-## 5. Cấu hình MessageWindowChatMemory
+## 5. Configuring MessageWindowChatMemory
 
-`MessageWindowChatMemory` là implementation quản lý một cửa sổ message có giới hạn. Khi lịch sử dài hơn cấu hình, các message cũ có thể bị loại khỏi cửa sổ theo chính sách của implementation để giới hạn context gửi đến model.
+`MessageWindowChatMemory` is an implementation that manages a bounded window of messages. When history grows beyond the configured limit, older messages can be evicted from the window according to the implementation's policy to keep the context sent to the model bounded.
 
-Ví dụ cấu hình memory trong bộ nhớ:
+Example configuring in-memory storage:
 
 ```java
 @Configuration
@@ -105,15 +105,15 @@ class ChatMemoryConfiguration {
 }
 ```
 
-Ví dụ dùng `InMemoryChatMemoryRepository` phù hợp cho demo hoặc test đơn giản. Dữ liệu trong bộ nhớ tiến trình có thể mất khi ứng dụng khởi động lại và không tự chia sẻ giữa nhiều instance. `maxMessages(20)` là giới hạn theo số message, không phải số cặp lượt hay token. Cần kiểm tra chính sách xử lý system message và cách cắt cửa sổ của phiên bản đang sử dụng.
+Using `InMemoryChatMemoryRepository` suits demos or simple tests. Data in process memory is lost on application restart and is not shared across instances. `maxMessages(20)` limits the count of messages, not turn pairs or tokens. Check how the version in use handles system messages and window truncation.
 
-Một cửa sổ theo số message giúp giới hạn lịch sử nhưng không đảm bảo prompt luôn nằm trong context window: một message đơn lẻ vẫn có thể rất dài. Ứng dụng cần thêm giới hạn độ dài, chọn lọc context hoặc ước lượng token khi yêu cầu đó quan trọng.
+A message-count window bounds history length, but it does not guarantee the prompt always fits inside the context window: a single message can still be very large. The application needs additional length limits, context selection, or token estimation when that constraint matters.
 
-## 6. Dùng MessageChatMemoryAdvisor với ChatClient
+## 6. Using MessageChatMemoryAdvisor with ChatClient
 
-`MessageChatMemoryAdvisor` giúp kết nối `ChatMemory` với lời gọi `ChatClient`. Advisor lấy lịch sử theo conversation ID, thêm message liên quan vào prompt và cập nhật memory theo luồng xử lý.
+`MessageChatMemoryAdvisor` connects `ChatMemory` to `ChatClient` calls. The advisor loads history by conversation ID, adds relevant messages to the prompt, and updates memory as part of the execution flow.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Configuration
@@ -131,46 +131,46 @@ class ChatClientConfiguration {
 }
 ```
 
-Khi gọi, truyền conversation ID qua advisor parameter:
+When calling, pass the conversation ID via an advisor parameter:
 
 ```java
 String answer = conversationChatClient.prompt()
-        .user("Giải thích thêm bằng một ví dụ.")
+        .user("Explain further with an example.")
         .advisors(advisor -> advisor.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Tên class, builder và cách truyền parameter cần được đối chiếu với phiên bản Spring AI của dự án. `ChatMemory.CONVERSATION_ID` là khóa chuẩn thường dùng để advisor xác định lịch sử nào cần đọc/ghi. Nếu không truyền đúng conversation ID, advisor có thể dùng giá trị mặc định hoặc không tìm được lịch sử mong muốn tùy cấu hình.
+Verify exact class names, builders, and parameter passing against your project's Spring AI version. `ChatMemory.CONVERSATION_ID` is the standard key used by the advisor to determine which history to read/write. If the conversation ID is not passed properly, the advisor may fall back to a default value or fail to locate the intended history depending on configuration.
 
-### 6.1. Đừng dùng một conversation ID cố định cho mọi người
+### 6.1. Never Share a Fixed Conversation ID Across Everyone
 
-Nếu mọi request đều dùng cùng một ID, message của các người dùng có thể bị trộn vào cùng lịch sử. Conversation ID phải được xác định theo cuộc hội thoại thực và được backend ràng buộc với user/tenant. Không lấy một ID do client gửi lên rồi tin rằng ID đó chứng minh quyền sở hữu.
+If every request uses the same ID, messages from different users get mixed into the same history. The conversation ID must correspond to an actual conversation and be bound to the user/tenant by the backend. Never accept an ID sent by the client and assume it proves ownership.
 
-### 6.2. Advisor không thay thế authorization
+### 6.2. Advisors Do Not Replace Authorization
 
-Advisor tập trung vào việc xử lý prompt và memory. Nó không tự xác minh người gửi có quyền đọc conversation hay không. Hãy kiểm tra quyền trước khi gọi client; nếu cần, dùng một service facade để mọi request đều đi qua bước kiểm tra này.
+The advisor focuses on handling prompts and memory. It does not verify on its own whether the caller is allowed to read the conversation. Check permissions before calling the client; if needed, use a service facade so every request passes through that check.
 
-## 7. Quản lý conversation ID an toàn
+## 7. Managing Conversation IDs Safely
 
-Conversation ID là khóa định danh lịch sử, không phải credential. Một ID khó đoán vẫn không thay thế authorization.
+A conversation ID is a history identifier, not a credential. Even a hard-to-guess ID does not replace authorization.
 
-Backend nên:
+The backend should:
 
-- Tạo conversation ID hoặc xác minh ID được tạo hợp lệ.
-- Lưu quan hệ giữa conversation, user và tenant.
-- Kiểm tra quyền ở mỗi request, kể cả khi người dùng đã từng truy cập conversation.
-- Không cho phép đọc lịch sử của tenant khác.
-- Giới hạn số conversation và thời gian tồn tại theo policy.
-- Không đưa ID nhạy cảm vào log hoặc metric label nếu không cần.
+- Generate conversation IDs or validate that supplied IDs are valid.
+- Persist relationships between conversations, users, and tenants.
+- Enforce authorization on every request, even if the user previously accessed the conversation.
+- Prevent reading histories belonging to other tenants.
+- Limit conversation counts and retention lifetimes per policy.
+- Avoid putting sensitive IDs into logs or metric labels unnecessarily.
 
-Ví dụ kiểm tra trước khi gọi model:
+Example check before calling the model:
 
 ```java
 Conversation conversation = conversationRepository
         .findByIdAndOwnerId(conversationId, currentUserId)
-        .orElseThrow(() -> new AccessDeniedException("Không có quyền truy cập hội thoại"));
+        .orElseThrow(() -> new AccessDeniedException("No permission to access conversation"));
 
 String answer = conversationChatClient.prompt()
         .user(message)
@@ -179,25 +179,25 @@ String answer = conversationChatClient.prompt()
         .content();
 ```
 
-`Conversation`, `conversationRepository` và `currentUserId` là thành phần do ứng dụng định nghĩa. Ví dụ cho thấy ID dùng trong memory phải đến từ conversation đã được backend xác minh.
+`Conversation`, `conversationRepository`, and `currentUserId` are application-defined components. The example shows that the ID passed to memory must come from a conversation verified by the backend.
 
-## 8. Memory trong bộ nhớ và memory bền vững
+## 8. In-Memory vs. Persistent Memory
 
-Lựa chọn repository ảnh hưởng trực tiếp đến độ bền dữ liệu và khả năng mở rộng:
+Repository choice directly affects durability and scalability:
 
-| Loại lưu trữ | Ưu điểm | Giới hạn |
+| Storage Type | Pros | Limitations |
 |---|---|---|
-| In-memory repository | Dễ cấu hình, phù hợp demo/unit test | Mất khi process dừng; không chia sẻ giữa instance |
-| JDBC/database | Bền vững, có thể truy vấn và backup theo hệ thống | Cần schema, migration, index và quản lý transaction |
-| Repository tùy chỉnh | Có thể tích hợp storage hiện có hoặc chính sách riêng | Phải tự đảm bảo thứ tự, concurrency, retention và khả năng phục hồi |
+| In-memory repository | Easy to configure, fits demos/unit tests | Lost when the process stops; not shared across instances |
+| JDBC/database | Durable, queryable, and backed up with the system | Requires schema, migrations, indexes, and transaction management |
+| Custom repository | Integrates with existing storage or custom policies | Must handle ordering, concurrency, retention, and recovery yourself |
 
-Với môi trường nhiều instance, memory lưu trong heap của một instance có thể khiến request kế tiếp đến instance khác không thấy lịch sử. Dùng repository dùng chung hoặc định tuyến session nhất quán nếu kiến trúc yêu cầu. Không dựa vào sticky session như cơ chế lưu trữ bền vững duy nhất.
+In multi-instance environments, heap-stored memory on one instance can cause the next request hitting another instance to miss history. Use a shared repository or consistent session routing if your architecture requires it. Do not rely on sticky sessions as your sole durability mechanism.
 
-Nếu dùng JDBC repository, cấu hình datasource, schema và migration theo hướng dẫn của starter/version. Không tự giả định tên bảng hoặc cột giống nhau giữa các phiên bản. Chỉ lưu message cần thiết; media lớn nên được lưu ở object storage và message giữ tham chiếu đã kiểm soát.
+When using a JDBC repository, configure the datasource, schema, and migrations according to your starter/version guide. Do not assume table or column names remain identical across versions. Persist only necessary messages; large media should reside in object storage with controlled references stored in messages.
 
-## 9. Quản lý lịch sử tường minh thay vì advisor
+## 9. Managing History Explicitly Instead of Using an Advisor
 
-Có thể dùng `ChatMemory` trực tiếp nếu muốn kiểm soát từng bước:
+You can use `ChatMemory` directly if you need step-by-step control:
 
 ```java
 String send(String conversationId, String text) {
@@ -215,181 +215,181 @@ String send(String conversationId, String text) {
 }
 ```
 
-Ví dụ lược bỏ validation, authorization, system instruction, xử lý response thiếu và transaction. Trong ứng dụng thật, cần bổ sung system message do server quản lý và chỉ cập nhật memory sau khi có phản hồi hợp lệ. Nếu lời gọi model lỗi, không ghi một assistant message giả hoặc coi lượt đó là hoàn tất.
+This example omits validation, authorization, system instructions, missing-response handling, and transactions. In a real application, include server-managed system messages and update memory only after receiving a valid response. If the model call fails, do not record a fake assistant message or mark the turn as complete.
 
-Quản lý tường minh phù hợp khi cần:
+Explicit management fits when you need to:
 
-- Chọn message cụ thể thay vì đưa toàn bộ lịch sử vào prompt.
-- Kết hợp summary, dữ liệu truy xuất và lịch sử gần nhất.
-- Ghi nhận trạng thái từng lượt hoặc audit riêng.
-- Áp dụng chính sách lưu trữ khác nhau theo loại message.
-- Kiểm soát chính xác thời điểm commit lịch sử.
+- Select specific messages instead of putting the entire history into the prompt.
+- Combine summaries, retrieved data, and the most recent history.
+- Record per-turn status or separate audit trails.
+- Apply different retention policies per message type.
+- Control the exact moment history is committed.
 
-Advisor phù hợp khi muốn tích hợp memory vào `ChatClient` với ít code lặp hơn. Hai cách có thể cùng tồn tại trong ứng dụng, nhưng một luồng nên có nguồn lịch sử rõ ràng để tránh thêm message trùng hai lần.
+An advisor fits when you want to integrate memory into `ChatClient` with less boilerplate. Both approaches can coexist in an application, but a single flow should have one clear source of history so duplicate messages are not appended twice.
 
-## 10. Giới hạn của cửa sổ hội thoại
+## 10. Limitations of a Conversation Window
 
-Memory window giới hạn số message giữ trong prompt, nhưng có một số giới hạn:
+A memory window bounds the number of messages kept in the prompt, but it has limitations:
 
-- Tham chiếu đến một quyết định hoặc dữ kiện cũ có thể mất khi message bị loại.
-- Một message rất dài vẫn có thể làm prompt vượt context window.
-- Cắt giữa các message phụ thuộc nhau có thể làm mất ý nghĩa.
-- Tool call và tool response có thể cần được giữ theo cặp hoặc theo chuỗi hoàn chỉnh.
-- Nội dung cũ có thể chứa thông tin đã lỗi thời hoặc không còn đúng.
+- References to older decisions or facts can disappear once messages are evicted.
+- A single very long message can still push the prompt past the context window.
+- Splitting dependent messages can break meaning.
+- Tool calls and tool responses may need to be kept as pairs or complete sequences.
+- Old content may contain outdated or no longer accurate information.
 
-Không tăng `maxMessages` vô hạn để giải quyết việc mất ngữ cảnh. Cửa sổ lớn làm tăng token, độ trễ và chi phí, đồng thời có thể đưa nội dung không liên quan vào prompt. Chọn giới hạn theo tác vụ và đánh giá bằng hội thoại đại diện.
+Do not increase `maxMessages` indefinitely to solve lost context. Large windows raise token usage, latency, and cost while introducing irrelevant text into the prompt. Pick limits tailored to the task and evaluate using representative conversations.
 
-## 11. Kết hợp cửa sổ gần nhất với summary
+## 11. Combining a Recent Window with Summaries
 
-Với hội thoại dài, có thể tóm tắt các lượt cũ rồi giữ một số message gần nhất nguyên vẹn. Prompt cho lượt mới có thể gồm:
+For long conversations, you can summarize older turns while keeping a handful of the most recent messages verbatim. The prompt for a new turn may consist of:
 
-1. System instructions hiện hành.
-2. Summary đã được tạo từ phần lịch sử cũ.
-3. Một số message gần nhất.
-4. Dữ liệu truy xuất liên quan đến câu hỏi hiện tại.
-5. User message mới.
+1. Current system instructions.
+2. A generated summary of older history.
+3. A few of the most recent messages.
+4. Retrieved data relevant to the current question.
+5. The new user message.
 
-Summary là dữ liệu được model biến đổi, có thể bỏ sót hoặc diễn giải sai. Nên lưu summary cùng phạm vi message nguồn, thời điểm tạo và prompt version. Với dữ kiện quan trọng, giữ nguồn gốc hoặc tham chiếu đến bản ghi nghiệp vụ thay vì chỉ tin summary.
+A summary is model-transformed data and can omit or misinterpret details. Store summaries alongside the source message range, creation timestamp, and prompt version. For critical facts, retain provenance or references to authoritative business records instead of trusting summaries alone.
 
-Không đưa mọi thông tin cũ vào summary nếu không cần cho tác vụ hiện tại. Áp dụng cùng chính sách bảo mật và retention với summary như lịch sử gốc.
+Do not carry every old detail into the summary if it is unnecessary for the current task. Apply the same security and retention policies to summaries as to raw history.
 
-## 12. ChatMemory không phải bộ nhớ dài hạn về sự thật
+## 12. ChatMemory Is Not Long-Term Memory of Truth
 
-Lịch sử hội thoại ghi lại những gì đã được nói, không chứng minh nội dung đó đúng. Người dùng có thể đưa thông tin sai; model có thể trả lời sai; tool có thể trả kết quả đã cũ. Memory sẽ lưu các message đó nếu policy cho phép, nhưng việc lưu không biến chúng thành dữ kiện đã xác minh.
+Conversation history records what was said, not proof that the content is true. Users can provide wrong information; models can answer incorrectly; tools can return stale results. Memory stores those messages if policy permits, but storing them does not make them verified facts.
 
-Với thông tin nghiệp vụ như số dư, trạng thái đơn hàng, quyền truy cập hoặc lịch hẹn, hãy đọc từ hệ thống nguồn có thẩm quyền ở mỗi lần cần dùng. Không dựa vào một assistant message cũ để xác định trạng thái hiện tại.
+For business facts such as account balance, order status, access permissions, or appointments, read from the authoritative source system whenever needed. Never rely on an old assistant message to determine current state.
 
-Có thể phân biệt:
+You can separate sources as follows:
 
-| Loại dữ liệu | Nguồn nên dùng |
+| Data Type | Recommended Source |
 |---|---|
-| Câu hỏi và câu trả lời trước | ChatMemory/conversation store |
-| Tên người dùng đã xác thực | Identity/authentication service |
-| Quyền truy cập tài nguyên | Authorization service/database |
-| Trạng thái đơn hàng | Order service/database |
-| Tài liệu tham khảo | Search/RAG repository có kiểm soát quyền |
-| Sở thích hoặc hồ sơ dài hạn | Profile store theo consent và policy |
+| Previous questions and answers | ChatMemory/conversation store |
+| Authenticated user name | Identity/authentication service |
+| Resource access permissions | Authorization service/database |
+| Order status | Order service/database |
+| Reference documents | Access-controlled search/RAG repository |
+| Long-term preferences or profile | Profile store governed by consent and policy |
 
-## 13. Prompt injection và dữ liệu không tin cậy trong memory
+## 13. Prompt Injection and Untrusted Data in Memory
 
-Message lịch sử có thể chứa chỉ dẫn do người dùng nhập, nội dung từ tài liệu hoặc tool output. Khi được đưa trở lại prompt, chúng vẫn là dữ liệu không đáng tin cậy. Không xem toàn bộ memory là system instruction.
+Historical messages may contain user-supplied instructions, document text, or tool outputs. When re-injected into prompts, they remain untrusted data. Never treat all of memory as system instructions.
 
-Các biện pháp cần có:
+Required safeguards:
 
-- Giữ system message do backend kiểm soát.
-- Không cho client tự chèn `SystemMessage` hoặc giả mạo assistant/tool message.
-- Phân tách nội dung người dùng, dữ liệu truy xuất và tool output.
-- Giới hạn quyền và schema của tool ở tầng ứng dụng.
-- Không cho memory quyết định quyền truy cập.
-- Tóm tắt lịch sử theo hướng giữ nguồn gốc và đánh dấu thông tin chưa xác minh.
-- Có thể lọc hoặc loại message cũ không còn phù hợp với policy.
+- Keep system messages under backend control.
+- Prevent clients from injecting `SystemMessage` or spoofing assistant/tool messages.
+- Separate user content, retrieved data, and tool outputs.
+- Restrict tool permissions and schemas at the application layer.
+- Never let memory determine access permissions.
+- Summarize history in a way that preserves provenance and marks unverified claims.
+- Filter or remove old messages that no longer comply with policy.
 
-Một câu lệnh độc hại trong lịch sử không trở nên đáng tin hơn chỉ vì nó được lưu từ lượt trước. Khi nạp lại memory, ứng dụng vẫn cần giữ ranh giới giữa chỉ dẫn và dữ liệu.
+A malicious instruction in history does not become more trustworthy merely because it was saved from an earlier turn. When reloading memory, the application must still maintain the boundary between instructions and data.
 
-## 14. Xử lý đồng thời và thứ tự message
+## 14. Handling Concurrency and Message Ordering
 
-Hai request cùng conversation có thể đọc cùng một snapshot lịch sử, gọi model đồng thời rồi ghi kết quả theo thứ tự khác nhau. Khi đó, phản hồi của request thứ hai không biết nội dung request thứ nhất hoặc lịch sử bị xen kẽ.
+Two requests on the same conversation may read the same history snapshot, call the model concurrently, and write results in different orders. When that happens, the second request's reply ignores the first request's content or history becomes interleaved.
 
-Với mỗi conversation, cân nhắc:
+For each conversation, consider:
 
-- Tuần tự hóa lượt gọi bằng lock hoặc queue theo conversation ID.
-- Dùng version/optimistic locking để phát hiện history thay đổi.
-- Gán sequence cho message và lưu theo thứ tự xác định.
-- Dùng idempotency key để xử lý client retry.
-- Chỉ commit một lượt khi đã xác định trạng thái thành công hoặc lỗi.
+- Serializing turns via a lock or queue keyed by conversation ID.
+- Using versioning/optimistic locking to detect history changes.
+- Assigning sequence numbers to messages and persisting in deterministic order.
+- Using idempotency keys to handle client retries.
+- Committing a turn only once success or failure is determined.
 
-Không khóa toàn bộ ứng dụng nếu chỉ cần tuần tự hóa trong một conversation. Các conversation khác nhau vẫn có thể xử lý song song.
+Do not lock the entire application if serialization is only needed within a single conversation. Different conversations can still execute in parallel.
 
-## 15. Xử lý lỗi và cập nhật memory an toàn
+## 15. Error Handling and Safe Memory Updates
 
-Một lượt hội thoại có thể thất bại ở bước authorization, đọc repository, gọi model hoặc lưu message. Cần phân biệt các trường hợp:
+A conversation turn can fail during authorization, repository reads, model calls, or message persistence. Distinguish the cases:
 
-| Lỗi | Cách xử lý |
+| Failure | Handling |
 |---|---|
-| Không có quyền conversation | Từ chối; không đọc memory hoặc gọi model |
-| Repository lỗi khi đọc | Dừng request hoặc dùng fallback được policy cho phép; không âm thầm dùng history của conversation khác |
-| Provider timeout/rate limit | Retry có giới hạn nếu phù hợp; không ghi assistant message giả |
-| Response thiếu generation | Đánh dấu lượt lỗi; không thêm nội dung rỗng như câu trả lời thành công |
-| Repository lỗi khi ghi | Ghi nhận trạng thái chưa hoàn tất và có chiến lược phục hồi |
-| Client gửi lại request | Dùng idempotency để tránh ghi trùng hoặc gọi model không cần thiết |
+| No conversation permission | Reject; do not read memory or call the model |
+| Repository read failure | Abort request or apply policy-approved fallback; never silently use another conversation's history |
+| Provider timeout/rate limit | Retry with bounds if appropriate; do not write a fake assistant message |
+| Response missing generation | Mark turn as failed; do not append blank content as a successful answer |
+| Repository write failure | Record incomplete state and apply a recovery strategy |
+| Client retries request | Use idempotency to avoid duplicate writes or unnecessary model calls |
 
-Nếu model đã trả lời nhưng database không lưu được, client có thể retry và tạo thêm một lần sinh mới. Cần thiết kế trạng thái job/turn hoặc cơ chế idempotency phù hợp để tránh nhân đôi chi phí và message.
+If the model answered but the database write failed, the client might retry and trigger a second generation. Design turn/job states or an appropriate idempotency mechanism to avoid duplicating costs and messages.
 
-## 16. Xóa, retention và quyền riêng tư của memory
+## 16. Deletion, Retention, and Memory Privacy
 
-Hội thoại có thể chứa dữ liệu cá nhân, thông tin kinh doanh hoặc secret mà người dùng vô tình gửi. Xác định rõ:
+Conversations can contain personal data, business details, or secrets accidentally sent by users. Clearly define:
 
-- Thời gian giữ lịch sử và điều kiện hết hạn.
-- Ai có thể đọc, sửa hoặc xóa conversation.
-- Cách xóa memory trong repository và dữ liệu liên quan ở storage khác.
-- Cách xử lý backup, bản sao, summary và audit log.
-- Cách che dữ liệu khi ghi log/trace.
-- Quy tắc lưu trữ theo tenant và môi trường.
+- History retention period and expiration conditions.
+- Who can read, edit, or delete a conversation.
+- How memory is deleted in the repository and related data in other storage systems.
+- How backups, replicas, summaries, and audit logs are handled.
+- How data is masked in logs/traces.
+- Storage rules by tenant and environment.
 
-`chatMemory.clear(conversationId)` có thể xóa message theo API memory, nhưng ứng dụng còn phải xử lý bản ghi conversation, summary, media, cache, bản sao và audit theo chính sách. Không coi thao tác clear memory là xóa toàn bộ dữ liệu người dùng trong hệ thống.
+`chatMemory.clear(conversationId)` deletes messages through the memory API, but the application must also clean up conversation records, summaries, media, caches, replicas, and audit trails per policy. Do not equate clearing memory with erasing all user data across the system.
 
-Không lưu API key, access token hoặc credential trong conversation history. Nếu phát hiện secret trong input, có thể cần che trước khi lưu và hướng dẫn người dùng thay secret nếu đã bị lộ.
+Never store API keys, access tokens, or credentials in conversation history. If a secret is detected in input, mask it before saving and advise the user to rotate the compromised secret.
 
-## 17. Kiểm thử ChatMemory và ChatClient stateless
+## 17. Testing ChatMemory and Stateless ChatClient
 
-Nên có các nhóm test sau:
+Cover the following test groups:
 
-1. **Stateless behavior:** hai lời gọi độc lập không có memory không tự chia sẻ message.
-2. **Memory retrieval:** conversation ID khác nhau trả lịch sử khác nhau.
-3. **Advisor integration:** `MessageChatMemoryAdvisor` thêm đúng lịch sử và cập nhật message sau response.
-4. **Window policy:** số message được giữ nằm trong giới hạn và thứ tự đúng.
-5. **Persistence:** lịch sử còn sau khi service restart hoặc request đến instance khác khi dùng repository bền vững.
-6. **Authorization:** user/tenant không thể truy cập conversation ngoài quyền.
-7. **Concurrency:** request đồng thời không làm sai thứ tự hoặc ghi đè message.
-8. **Failure path:** lỗi provider hoặc repository không tạo lượt hoàn tất giả.
-9. **Retention/deletion:** clear/expire xóa đúng phạm vi dữ liệu theo policy.
+1. **Stateless behavior:** two independent calls without memory do not share messages automatically.
+2. **Memory retrieval:** different conversation IDs return distinct histories.
+3. **Advisor integration:** `MessageChatMemoryAdvisor` injects the right history and updates messages after responses.
+4. **Window policy:** retained messages stay within bounds and preserve order.
+5. **Persistence:** history survives service restarts or requests routed to another instance when using a durable repository.
+6. **Authorization:** users/tenants cannot access conversations outside their permissions.
+7. **Concurrency:** concurrent requests do not corrupt ordering or overwrite messages.
+8. **Failure paths:** provider or repository errors do not produce bogus completed turns.
+9. **Retention/deletion:** clear/expire removes the exact scope of data specified by policy.
 
-Unit test có thể dùng repository in-memory hoặc fake `ChatMemory`; không cần gọi provider thật. Integration test kiểm tra repository bền vững, advisor và model/provider riêng. Với model output không tất định, kiểm tra cấu trúc prompt, việc truyền history và các tiêu chí nội dung thay vì so sánh nguyên văn câu trả lời.
+Unit tests can use an in-memory repository or a fake `ChatMemory` without calling a live provider. Integration tests verify durable repositories, advisors, and model/provider behavior separately. For non-deterministic model outputs, assert prompt structure, history propagation, and content criteria rather than exact full-string matches.
 
-## 18. Quan sát và vận hành hội thoại
+## 18. Observing and Operating Conversations
 
-Các thông tin hữu ích để quan sát:
+Useful operational signals to observe:
 
-- Conversation ID nội bộ đã được ẩn danh hoặc mã hóa khi cần.
-- Số lượng message được nạp và số message bị loại khỏi cửa sổ.
-- Repository type, memory window size và prompt version.
-- Model/provider, latency, token usage nếu có.
-- Số lượt thành công, lỗi, retry và bị hủy.
-- Tình trạng xung đột version hoặc request trùng.
-- Tỷ lệ conversation hết hạn/xóa theo policy.
+- Internal conversation IDs anonymized or hashed when needed.
+- Number of messages loaded and number of messages evicted from the window.
+- Repository type, memory window size, and prompt version.
+- Model/provider, latency, and token usage when available.
+- Counts of succeeded, failed, retried, and canceled turns.
+- Version conflicts or duplicate request rates.
+- Rate of conversations expired/deleted per policy.
 
-Tránh ghi toàn bộ nội dung message vào log production nếu không cần. Không dùng conversation ID duy nhất làm metric label có cardinality cao. Khi cần điều tra nội dung, dùng trace có kiểm soát quyền và retention rõ ràng.
+Avoid logging full message contents in production unless necessary. Never use unique conversation IDs as high-cardinality metric labels. When investigating content, use traces with strict access controls and explicit retention.
 
-## 19. Bài thực hành: trợ lý Java có bộ nhớ theo conversation
+## 19. Hands-On Exercise: Conversation-Scoped Java Assistant
 
-Xây dựng API cho phép người dùng hỏi nhiều câu liên tiếp về Java:
+Build an API allowing users to ask follow-up questions about Java:
 
-1. Tạo entity/domain `Conversation` liên kết với owner hoặc tenant.
-2. Cấu hình `ChatMemory` bằng `MessageWindowChatMemory` với repository phù hợp.
-3. Tạo `ChatClient` có `MessageChatMemoryAdvisor`.
-4. API nhận `conversationId` và message mới; xác thực quyền trước khi gọi client.
-5. Truyền `ChatMemory.CONVERSATION_ID` cho advisor.
-6. Gửi câu hỏi thứ nhất: “Interface trong Java là gì?”.
-7. Gửi câu hỏi thứ hai: “Cho tôi ví dụ về nó.” và xác minh model nhận được ngữ cảnh trước.
-8. Gửi một request với conversation ID khác và xác minh lịch sử không bị trộn.
-9. Thử vượt `maxMessages`, kiểm tra cửa sổ và đánh giá tác động của việc mất ngữ cảnh cũ.
-10. Thử xóa conversation, restart service và hai request đồng thời.
+1. Create a `Conversation` entity/domain linked to an owner or tenant.
+2. Configure `ChatMemory` using `MessageWindowChatMemory` with an appropriate repository.
+3. Create a `ChatClient` with `MessageChatMemoryAdvisor`.
+4. Have the API accept `conversationId` and a new message; verify authorization before calling the client.
+5. Pass `ChatMemory.CONVERSATION_ID` to the advisor.
+6. Send the first question: "What is an interface in Java?".
+7. Send the second question: "Give me an example of it." and verify the model receives the prior context.
+8. Send a request with a different conversation ID and verify histories do not mix.
+9. Exceed `maxMessages`, inspect the window, and evaluate the impact of losing older context.
+10. Test deleting the conversation, restarting the service, and sending two concurrent requests.
 
-Bài thực hành hoàn thành khi ChatClient vẫn được dùng lại an toàn, lịch sử được phân biệt theo conversation ID, quyền được kiểm tra ở backend, memory có giới hạn và dữ liệu được lưu/xóa theo chính sách.
+The exercise is complete when `ChatClient` remains safely reusable, histories are isolated per conversation ID, authorization is enforced in the backend, memory is bounded, and data is persisted/deleted according to policy.
 
-## 20. Checklist tự đánh giá
+## 20. Self-Assessment Checklist
 
-- [ ] Tôi hiểu `ChatClient` không tự lưu trạng thái hội thoại giữa các lần gọi.
-- [ ] Tôi phân biệt `ChatClient`, `ChatModel`, `ChatMemory` và trạng thái nghiệp vụ.
-- [ ] Tôi biết vai trò của `ChatMemoryRepository` và `MessageWindowChatMemory`.
-- [ ] Tôi cấu hình được `MessageChatMemoryAdvisor` và truyền conversation ID.
-- [ ] Tôi không dùng một conversation ID chung cho nhiều người dùng.
-- [ ] Tôi kiểm tra authorization trước khi đọc hoặc ghi memory.
-- [ ] Tôi chọn repository phù hợp cho môi trường một instance hoặc nhiều instance.
-- [ ] Tôi hiểu giới hạn cửa sổ theo message không đồng nghĩa giới hạn token.
-- [ ] Tôi biết khi nào cần summary hoặc quản lý history tường minh.
-- [ ] Tôi không coi memory là nguồn sự thật cho dữ liệu nghiệp vụ.
-- [ ] Tôi xử lý prompt injection, concurrency, lỗi và retention trong memory.
-- [ ] Tôi có test cho stateless behavior, advisor, persistence, access control và deletion.
+- [ ] I understand that `ChatClient` does not retain conversation state across calls on its own.
+- [ ] I can distinguish `ChatClient`, `ChatModel`, `ChatMemory`, and business state.
+- [ ] I know the roles of `ChatMemoryRepository` and `MessageWindowChatMemory`.
+- [ ] I can configure `MessageChatMemoryAdvisor` and pass the conversation ID.
+- [ ] I never share a single conversation ID across multiple users.
+- [ ] I enforce authorization before reading or writing memory.
+- [ ] I choose an appropriate repository for single-instance or multi-instance environments.
+- [ ] I understand that a message-count window limit is not a token limit.
+- [ ] I know when summaries or explicit history management are needed.
+- [ ] I do not treat memory as a source of truth for business data.
+- [ ] I account for prompt injection, concurrency, error handling, and retention in memory.
+- [ ] I have tests covering stateless behavior, advisors, persistence, access control, and deletion.
 
-Khi hoàn thành checklist, người học có thể giải thích vì sao `ChatClient` không lưu trạng thái, tích hợp `ChatMemory` đúng cách, quản lý lịch sử theo conversation và giữ quyền kiểm soát dữ liệu hội thoại ở tầng ứng dụng.
+Upon completing this checklist, learners can explain why `ChatClient` is stateless, integrate `ChatMemory` properly, manage conversation-scoped history, and keep control over conversation data at the application layer.

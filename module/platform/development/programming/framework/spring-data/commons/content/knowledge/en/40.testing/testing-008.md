@@ -1,75 +1,75 @@
-# Kiểm thử projection, constructor và dữ liệu không được tải
+# Testing Projections, Constructors, and Unloaded Data
 
-## 1. Một projection đúng cần nhiều hơn một assertion về giá trị
+## 1. A Correct Projection Needs More Than One Value Assertion
 
-Trong chương **Kiểm thử** của module **SPRING_DATA_COMMONS**, projection là một điểm giao giữa abstraction repository, metadata kiểu trả về, cách tạo đối tượng và khả năng truy vấn của từng store.
+In the **Testing** chapter of the **SPRING_DATA_COMMONS** module, projections sit at the intersection of repository abstractions, return-type metadata, object instantiation, and each store's query capabilities.
 
-Ví dụ màn hình danh sách bài viết chỉ cần ID, tiêu đề và tiêu đề phụ. Nội dung đầy đủ có thể dài hàng nghìn ký tự. Có ba yêu cầu cần kiểm chứng riêng:
+For example, an article list screen might only need ID, title, and subtitle. The full body could be thousands of characters long. Three separate requirements must be verified:
 
-1. Kết quả trả về chứa đúng giá trị mà màn hình cần.
-2. Kiểu projection hoặc DTO được tạo đúng, kể cả khi một giá trị được phép null.
-3. Đường truy vấn thực sự không đưa nội dung đầy đủ vào tập dữ liệu được trả về từ backend.
+1. Returned results contain the exact values the screen needs.
+2. The projection or DTO type is instantiated properly, even when a value is allowed to be null.
+3. The query path genuinely omits the full body from the dataset returned by the backend.
 
-Một test chỉ kiểm tra `getTitle()` chưa chứng minh yêu cầu thứ ba. Ngược lại, một câu SELECT có ít cột cũng chưa chứng minh constructor nhận đúng thứ tự và kiểu dữ liệu.
+A test asserting only `getTitle()` does not prove the third requirement. Conversely, a SELECT with fewer columns does not prove the constructor receives arguments in the right order and types.
 
-Bài này dùng **Java 17, Spring Boot 3.5, Spring Data JPA 3.5 và Hibernate 6.6** cho ví dụ SQL. Phần cuối phân biệt constructor của DTO, entity JPA và domain được materialize bởi mapper của Spring Data.
+This lesson uses **Java 17, Spring Boot 3.5, Spring Data JPA 3.5, and Hibernate 6.6** for SQL examples. The final sections distinguish DTO constructors, JPA entities, and domains materialized by Spring Data mappers.
 
-## 2. Phân biệt ba trạng thái dễ bị nhầm
+## 2. Distinguish Three Easily Confused States
 
-| Trạng thái | Ý nghĩa | Bằng chứng phù hợp |
+| State | Meaning | Appropriate evidence |
 | --- | --- | --- |
-| Giá trị thật sự null | Field được chọn nhưng dữ liệu không có giá trị | Fixture null và assertion về kết quả |
-| Field không thuộc projection | Kiểu trả về không cung cấp field đó | Hợp đồng kiểu trả về |
-| Field không được chọn hoặc association chưa được tải | Đường thực thi chưa lấy dữ liệu đó theo phạm vi đang xét | Query/command quan sát được hoặc API kiểm tra load state phù hợp |
+| Genuinely null value | Field was selected, but the record has no value | Null fixture and assertion on the result |
+| Field not part of projection | The return type does not expose that field | Return-type contract |
+| Unselected field or unloaded association | The execution path has not fetched that data in the current scope | Observable query/command or an appropriate load-state API |
 
-`Optional.empty()` ở getter projection biểu diễn giá trị backing null theo hợp đồng wrapper. Nó không tự giải thích vì sao giá trị đó null.
+`Optional.empty()` on a projection getter represents a null backing value per the wrapper contract. It does not on its own explain why that value is null.
 
-Tương tự, một DTO không có thuộc tính `body` chứng minh caller không nhận thuộc tính đó qua DTO. Nó chưa chứng minh ứng dụng không tải entity đầy đủ rồi mới chuyển entity thành DTO.
+Similarly, a DTO without a `body` property proves the caller does not receive that property through the DTO. It does not yet prove the application did not load the full entity and then convert it into a DTO.
 
-Có thể hình dung các lớp cần quan sát:
+You can visualize the layers to observe:
 
 ~~~text
 Repository method
         |
         v
-Query chọn field nào?
+Which fields does the query select?
         |
         v
-Kết quả được map bằng proxy hay constructor nào?
+Which proxy or constructor maps the result?
         |
         v
-Caller gọi getter / mapper / serializer nào?
+Which getters / mappers / serializers does the caller invoke?
         |
         v
-Có phát sinh thêm truy vấn hoặc tải dữ liệu không?
+Are additional queries or data loads triggered?
 ~~~
 
-Cần chọn assertion cho đúng lớp. Không dùng một dấu hiệu ở lớp cuối để suy ra toàn bộ hành vi ở lớp đầu.
+Choose assertions for the right layer. Never use a symptom at the last layer to infer the entire behavior at the first layer.
 
-## 3. Loại projection ảnh hưởng kế hoạch kiểm thử
+## 3. Projection Type Shapes the Test Plan
 
-| Dạng trả về | Điều cần kiểm tra |
+| Return shape | What to test |
 | --- | --- |
-| Closed interface projection | Getter khớp property, giá trị và query thực tế |
-| Open projection dùng SpEL | Biểu thức, null và dữ liệu mà biểu thức có thể truy cập |
-| DTO hoặc record | Constructor, thứ tự/kiểu giá trị và mapping từ query |
-| Dynamic projection | Mỗi kiểu mà ứng dụng thực sự truyền vào |
-| Nested projection | Quan hệ null, join và việc truy cập dữ liệu lồng nhau |
-| Entity được tải một phần bằng cơ chế của store | Hợp đồng missing field, constructor và giới hạn cập nhật |
+| Closed interface projection | Getters match properties, values, and actual query |
+| Open projection using SpEL | Expression, nulls, and data the expression can access |
+| DTO or record | Constructor, parameter order/types, and query mapping |
+| Dynamic projection | Every type the application actually passes in |
+| Nested projection | Null relationships, joins, and nested data access |
+| Entity partially loaded by store mechanism | Missing-field contract, constructors, and update restrictions |
 
-Closed projection tạo cơ hội tối ưu vì các property cần dùng có thể xác định trước. Với open projection, biểu thức SpEL có thể truy cập dữ liệu khác của aggregate, nên không được suy rằng nó có cùng tối ưu.
+Closed projections create an optimization opportunity because required properties can be determined upfront. With open projections, SpEL expressions can access other aggregate data, so you must not assume they receive the same optimization.
 
-Các khái niệm interface projection, nullable wrapper và dynamic projection được mô tả trong [Projections của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/projections.html).
+Interface projections, nullable wrappers, and dynamic projections are described in [Spring Data Commons Projections](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/projections.html).
 
-Một getter tính toán bằng default method chỉ từ các getter đã có khác với biểu thức dùng thêm thuộc tính của target. Hãy xem dữ liệu mà phép tính thực sự cần, thay vì chỉ nhìn tên getter.
+A computed getter implemented as a default method using only existing getters differs from an expression accessing additional target attributes. Inspect what data the computation actually requires rather than judging solely by the getter name.
 
-## 4. Mô hình minh họa: danh sách bài viết
+## 4. Running Example: Article List
 
-Các public type sau đặt trong các file Java riêng, cùng package `example.article`. Ứng dụng có cấu hình Boot ở package phù hợp để tìm entity và repository.
+The following public types are placed in separate Java files under the same `example.article` package. The application has Boot configuration in an appropriate package to discover entities and repositories.
 
-Đối với integration test, cần JPA, bộ thư viện test của Boot và database test phù hợp. Ví dụ tối thiểu có thể dùng H2 trong phạm vi test; với yêu cầu phụ thuộc dialect, chạy cùng hành vi trên backend đại diện của dự án.
+For integration tests, you need JPA, Boot's test libraries, and a suitable test database. Minimal examples can use H2 in test scope; for dialect-dependent requirements, verify the same behavior on a backend representative of your project.
 
-### 4.1. Entity có nội dung đầy đủ
+### 4.1. Entity with Full Content
 
 ~~~java
 package example.article;
@@ -136,9 +136,9 @@ public class Article {
 }
 ~~~
 
-Tên cột `body_text` được khai báo rõ để phục vụ yêu cầu kiểm tra SELECT. Ví dụ không đánh dấu body là lazy: việc không tải body cần đến từ đường projection, không dựa vào giả định về lazy basic field.
+The column name `body_text` is declared explicitly to serve the SELECT-inspection requirement. The example does not mark `body` as lazy: omitting `body` must come from the projection path rather than relying on assumptions about lazy basic fields.
 
-### 4.2. Closed interface projection
+### 4.2. Closed Interface Projection
 
 ~~~java
 package example.article;
@@ -155,11 +155,11 @@ public interface ArticleTitle {
 }
 ~~~
 
-Các getter tương ứng với property của `Article`. Getter subtitle dùng wrapper để caller xử lý trường hợp null rõ ràng.
+The getters correspond to properties of `Article`. The `subtitle` getter uses a wrapper so callers handle the null case explicitly.
 
-Projection không mở rộng `Article` và `Article` cũng không triển khai interface này. Việc trả một supertype của entity không tương đương tạo một view độc lập.
+The projection does not extend `Article`, and `Article` does not implement this interface. Returning a supertype of the entity is not equivalent to creating an independent view.
 
-### 4.3. DTO bằng record
+### 4.3. DTO as a Record
 
 ~~~java
 package example.article;
@@ -171,19 +171,19 @@ public record ArticleCard(
 
     public ArticleCard {
         if (id == null) {
-            throw new IllegalArgumentException("Thiếu id");
+            throw new IllegalArgumentException("Missing id");
         }
 
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tiêu đề");
+            throw new IllegalArgumentException("Missing title");
         }
     }
 }
 ~~~
 
-Record có canonical constructor cho ba thành phần của view. Nó cho phép subtitle null nhưng yêu cầu ID và title.
+The record has a canonical constructor for the three components of the view. It allows a null subtitle while requiring ID and title.
 
-Không thêm điều kiện “body phải có giá trị” vào constructor này: body không thuộc hợp đồng của card. Các quy tắc yêu cầu dữ liệu đầy đủ cần đặt trong kiểu hoặc thao tác có đủ dữ liệu để kiểm tra.
+Do not add a “body must have a value” rule to this constructor: `body` is not part of the card's contract. Rules requiring full data belong in a type or operation that has full data available to check.
 
 ### 4.4. Repository
 
@@ -215,13 +215,13 @@ public interface ArticleRepository
 }
 ~~~
 
-Query DTO dùng constructor expression tường minh với tên class đầy đủ. Dynamic query cho phép chọn kiểu view tại lời gọi.
+The DTO query uses an explicit constructor expression with the fully qualified class name. The dynamic query allows choosing the view type at the call site.
 
-JPA có cơ chế riêng cho interface projection, DTO constructor expression và truy vấn lồng quan hệ. Xem [Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html#projections.jpa).
+JPA has dedicated mechanisms for interface projections, DTO constructor expressions, and nested relationship queries. See [Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html#projections.jpa).
 
-Không đổi kiểu trả về của một CRUD base method theo phỏng đoán để tạo projection. Ví dụ dùng các query method riêng cho mục đích này.
+Do not guess at changing the return type of a base CRUD method to create a projection. The example uses dedicated query methods for this purpose.
 
-## 5. Unit test constructor: kiểm tra hợp đồng của DTO
+## 5. Constructor Unit Test: Verify the DTO Contract
 
 ~~~java
 package example.article;
@@ -247,7 +247,7 @@ class ArticleCardTest {
         assertThatThrownBy(
                 () -> new ArticleCard(7L, " ", null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Thiếu tiêu đề");
+                .hasMessage("Missing title");
     }
 
     @Test
@@ -255,24 +255,24 @@ class ArticleCardTest {
         assertThatThrownBy(
                 () -> new ArticleCard(null, "Alpha", null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Thiếu id");
+                .hasMessage("Missing id");
     }
 }
 ~~~
 
-Các test này chứng minh constructor chấp nhận hoặc từ chối đầu vào theo hợp đồng. Chúng không chứng minh query đưa đúng dữ liệu vào constructor.
+These tests prove the constructor accepts or rejects inputs per contract. They do not prove the query feeds the right data into the constructor.
 
-Integration test vẫn cần thiết để phát hiện đảo title/subtitle, thiếu tham số hoặc kiểu kết quả không tương thích. Hai tham số cùng là `String` khiến lỗi đảo thứ tự có thể không bị phát hiện bằng kiểm tra kiểu đơn thuần.
+Integration tests are still necessary to catch swapped title/subtitle arguments, missing parameters, or incompatible result types. Two parameters both typed `String` mean a parameter-order swap can slip past pure type checking.
 
-Không mock `ArticleCard` trong test mapping. Khi đối tượng bị mock, constructor thật có thể hoàn toàn không chạy.
+Do not mock `ArticleCard` in mapping tests. When the object is mocked, the real constructor may never execute at all.
 
-## 6. Thu thập SQL trong integration test Hibernate
+## 6. Capturing SQL in a Hibernate Integration Test
 
-Để kiểm tra yêu cầu không chọn body, ví dụ dùng `StatementInspector`. Đây là API Hibernate quan sát SQL trước khi JDBC statement được chuẩn bị, không phải API chung của Commons.
+To verify the requirement not to select `body`, the example uses `StatementInspector`. This is a Hibernate API that observes SQL before the JDBC statement is prepared, not a generic Commons API.
 
-Theo [API StatementInspector 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html), inspector đăng ký ở session factory có thể được chia sẻ giữa các session. Bộ thu thập dưới đây giữ dữ liệu theo thread cho ví dụ JPA imperative chạy trên thread gọi test.
+According to the [StatementInspector 6.6 API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html), an inspector registered on the session factory can be shared across sessions. The collector below stores data per thread for the imperative JPA example running on the test-calling thread.
 
-### 6.1. Bộ thu thập dùng trong test
+### 6.1. Collector Used in Tests
 
 ~~~java
 package example.article;
@@ -303,11 +303,11 @@ public final class SqlCapture implements StatementInspector {
 }
 ~~~
 
-`inspect` trả nguyên SQL để không đổi hành vi thực thi. `reset` dùng để bắt đầu phạm vi đo và dọn dữ liệu của thread sau test.
+`inspect` returns the SQL untouched so execution behavior does not change. `reset` starts a measurement window and cleans up thread-local data after the test.
 
-Đây là bộ thu thập nhỏ cho ví dụ đồng bộ. Khi công việc chạy trên thread khác, phải có cơ chế gắn các statement với đúng kịch bản; không mặc định ThreadLocal đi theo tác vụ bất đồng bộ.
+This is a small collector for a synchronous example. When work runs on other threads, you need a mechanism tying statements to the right scenario; do not assume `ThreadLocal` follows asynchronous tasks.
 
-### 6.2. Đăng ký bằng cấu hình test
+### 6.2. Registering via Test Configuration
 
 ~~~java
 package example.article;
@@ -335,23 +335,23 @@ public class SqlCaptureConfiguration {
 }
 ~~~
 
-`HibernatePropertiesCustomizer` cho phép bổ sung thuộc tính trước khi Boot tạo `EntityManagerFactory`. Xem [API HibernatePropertiesCustomizer](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/orm/jpa/HibernatePropertiesCustomizer.html).
+`HibernatePropertiesCustomizer` lets you add properties before Boot creates `EntityManagerFactory`. See the [HibernatePropertiesCustomizer API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/autoconfigure/orm/jpa/HibernatePropertiesCustomizer.html).
 
-Nếu dự án đã có inspector khác, cần tích hợp với cấu hình đang dùng. Không thay nó một cách vô thức khiến test mất quan sát khác mà dự án cần.
+If the project already configures another inspector, integrate with the existing configuration. Do not blindly replace it and strip away other instrumentation the project relies on.
 
-## 7. Integration test giá trị, constructor và cột được chọn
+## 7. Integration Test for Values, Constructors, and Selected Columns
 
-### 7.1. Fixture có dữ liệu phân biệt
+### 7.1. Fixture with Distinguishable Data
 
-| Bài viết | Subtitle | Body | Published | Mục đích |
+| Article | Subtitle | Body | Published | Purpose |
 | --- | --- | --- | --- | --- |
-| Alpha | null | Chuỗi dài không rỗng | true | Kiểm tra null hợp lệ |
-| Beta | Preview | Chuỗi dài không rỗng | true | Kiểm tra mapping giá trị khác nhau |
-| Draft | Hidden | Chuỗi không rỗng | false | Bắt lỗi thiếu điều kiện lọc |
+| Alpha | null | Long non-empty string | true | Test valid null handling |
+| Beta | Preview | Long non-empty string | true | Test distinct mapped values |
+| Draft | Hidden | Non-empty string | false | Catch missing filter condition |
 
-Body phải có dữ liệu thật. Nếu fixture đã để body null, assertion kết quả null không thể phân biệt “không chọn body” với “đã chọn một giá trị null”.
+`Body` must contain real data. If the fixture left `body` null, a null result assertion could not distinguish “body was not selected” from “a null value was selected.”
 
-### 7.2. Test hoàn chỉnh
+### 7.2. Complete Test
 
 ~~~java
 package example.article;
@@ -477,113 +477,113 @@ class ArticleViewsTest {
 }
 ~~~
 
-Ví dụ giả định database test riêng, không có seed ngoài fixture. `create-drop` tạo schema minh họa trong môi trường đó; kiểm thử migration là một mục tiêu khác.
+The example assumes an isolated test database with no seed data outside the fixture. `create-drop` generates the illustrative schema in that environment; migration testing is a separate goal.
 
-### 7.3. Vì sao thứ tự chuẩn bị dữ liệu quan trọng?
+### 7.3. Why Does Data Preparation Order Matter?
 
-Fixture được lưu và flush trước khi clear persistence context. Sau đó mới reset bộ thu thập SQL.
+The fixture is saved and flushed before clearing the persistence context. Only after that is the SQL collector reset.
 
-Nếu reset trước flush, INSERT của fixture có thể lẫn vào phạm vi quan sát. Nếu giữ entity trong persistence context hoặc bật query cache cho một kịch bản khác, test có thể không quan sát đúng đường tải dữ liệu cần đánh giá.
+If you reset before flushing, the fixture `INSERT`s can leak into the observation window. If entities stay in the persistence context or query cache is enabled for a different scenario, the test may fail to observe the real data-loading path under evaluation.
 
-Các assertion gọi getter projection trước khi đọc SQL đã thu thập. Vì vậy, phạm vi đo bao gồm cả cách caller truy cập các giá trị trong ví dụ.
+Assertions invoke the projection getters before inspecting the captured SQL. Thus, the measurement window also covers how the caller accesses values in the example.
 
-Test yêu cầu có SELECT thật, tránh việc danh sách SQL rỗng làm assertion “không chứa body” thành công một cách vô nghĩa.
+The test requires at least one real `SELECT` so an empty SQL list cannot make “does not contain body” pass vacuously.
 
-### 7.4. Assertion SQL bảo vệ điều gì?
+### 7.4. What Do the SQL Assertions Protect?
 
-Với các query đơn giản của ví dụ, test kiểm tra statement SELECT quan sát được có các cột cần dùng, không có `body_text` và không dùng wildcard.
+For the simple queries in the example, the test checks that observed `SELECT` statements include the needed columns, omit `body_text`, and do not use a wildcard.
 
-Không so sánh nguyên chuỗi SQL, alias hay khoảng trắng do Hibernate tạo. Những chi tiết đó có thể thay đổi mà hợp đồng cần bảo vệ vẫn đúng.
+Do not compare exact SQL strings, aliases, or whitespace generated by Hibernate. Those details can change while the contract being protected still holds.
 
-Đây là bằng chứng ở mức statement/cột của đường JPA đang kiểm tra. Nó không phải phép đo số byte vật lý database đã đọc từ đĩa.
+This is statement/column-level evidence for the JPA path under test. It is not a measurement of physical bytes read from disk by the database.
 
-Nếu query có subquery, aggregate, comment hoặc cấu trúc phức tạp, cần bộ quan sát/phân tích phù hợp hơn helper minh họa này. Không mở rộng một phép kiểm chuỗi đơn giản thành kết luận chung cho mọi SQL.
+If a query includes subqueries, aggregates, comments, or complex structure, use an observer/parser more capable than this illustrative helper. Do not generalize a simple string check into a universal rule for all SQL.
 
-## 8. Constructor DTO, constructor entity và persistence creator khác nhau
+## 8. DTO Constructors, Entity Constructors, and Persistence Creators Differ
 
-| Đối tượng | Cơ chế cần kiểm tra | Lỗi điển hình |
+| Object | Mechanism to verify | Typical mistake |
 | --- | --- | --- |
-| Record DTO của ví dụ | Canonical constructor nhận kết quả projection | Đảo tham số, null ngoài hợp đồng |
-| DTO class có nhiều constructor | Metadata chọn constructor hoặc constructor expression của query | Chọn nhầm chữ ký, thiếu thông tin cần thiết |
-| Entity JPA | Cơ chế tạo và nạp entity của JPA provider | Áp nhầm quy tắc creator của module khác |
-| Domain được mapper Spring Data tạo | Creator và property population của module đó | Constructor yêu cầu field không có trong kết quả |
+| Example record DTO | Canonical constructor receiving projection results | Swapped arguments, out-of-contract nulls |
+| DTO class with multiple constructors | Constructor-selection metadata or query constructor expression | Picking wrong signature, missing required info |
+| JPA entity | JPA provider's entity creation and loading mechanism | Misapplying another module's creator rules |
+| Domain created by Spring Data mapper | Creator and property population of that module | Constructor requiring a field absent from results |
 
-`@PersistenceCreator` đánh dấu constructor hoặc factory được ưu tiên trong các cơ chế hỗ trợ nó. Annotation không tự bổ sung một field bị query loại ra và không sửa thứ tự sai trong một JPQL constructor expression. Xem [API PersistenceCreator](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/annotation/PersistenceCreator.html).
+`@PersistenceCreator` marks the preferred constructor or factory in mechanisms that support it. The annotation does not supply a field omitted by the query and does not fix a wrong argument order in a JPQL constructor expression. See the [PersistenceCreator API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/annotation/PersistenceCreator.html).
 
-Khi dùng DTO class có nhiều constructor cho projection suy ra từ metadata, cần khai báo constructor phù hợp theo cơ chế của module. Với class thường, còn phải bảo đảm metadata tên tham số cần thiết có mặt trong bản build.
+When using a DTO class with multiple constructors for metadata-inferred projections, declare the appropriate constructor per the module's rules. With ordinary classes, also ensure required parameter-name metadata is present in the build.
 
-Không áp nguyên thuật toán materialization của Commons cho entity JPA. [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/3.5/object-mapping.html) nêu rõ phạm vi của phần mapping này và yêu cầu tham khảo module lưu trữ.
+Do not apply Commons' materialization algorithm verbatim to JPA entities. [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/3.5/object-mapping.html) defines the scope of this mapping layer and directs readers to consult the store module.
 
-Một constructor có thể chạy đúng khi gọi bằng `new` nhưng vẫn không được mapper chọn. Vì vậy, cần test trực tiếp qua repository/converter thật cho trường hợp quan trọng.
+A constructor can work when called directly with `new` yet still not be chosen by the mapper. Therefore, test directly through the real repository/converter for important cases.
 
-## 9. Dữ liệu không được tải và invariant của domain
+## 9. Unloaded Data and Domain Invariants
 
-Giả sử một domain đầy đủ yêu cầu body không null trong constructor. Nếu store cho phép truy vấn chỉ lấy ID và title rồi materialize lại chính domain đó, constructor có thể nhận đầu vào không đủ để duy trì invariant.
+Suppose a full domain object requires a non-null `body` in its constructor. If a store allows a query selecting only ID and title and then materializing that same domain class, the constructor may receive inputs insufficient to uphold the invariant.
 
-Không nên sửa bằng cách tự động gán body rỗng chỉ để việc đọc thành công, nếu body rỗng có ý nghĩa nghiệp vụ khác. Cách thiết kế phù hợp thường là dùng một read model riêng với các field thực sự được chọn.
+Do not fix this by automatically supplying an empty `body` just so reading succeeds, if an empty `body` has a distinct business meaning. The right design is usually a separate read model containing only the fields actually selected.
 
-Kế hoạch kiểm thử nên tách:
+A test plan should separate:
 
-1. Unit test invariant của domain đầy đủ.
-2. Unit test hợp đồng của DTO đọc.
-3. Integration test mapping của từng đường repository.
-4. Kiểm tra query/command giới hạn dữ liệu theo yêu cầu.
+1. Unit tests for full-domain invariants.
+2. Unit tests for read-DTO contracts.
+3. Integration tests for each repository path's mapping.
+4. Verification of queries/commands that restrict data as required.
 
-Trường hợp field bị thiếu, field có giá trị null và field có giá trị mặc định cần fixture riêng nếu chúng có ý nghĩa khác nhau. Với kiểu primitive, không mặc định một field vắng mặt luôn được chuyển thành 0 hoặc false theo cùng cách ở mọi mapper; có thể có lỗi tạo đối tượng hoặc chuyển đổi.
+Missing fields, fields with null values, and fields with default values need separate fixtures if they carry different meanings. For primitive types, do not assume a missing field is always converted to `0` or `false` identically across all mappers; object instantiation or conversion failures may occur.
 
-Các field như version, trạng thái duyệt hoặc metadata auditing cũng không tự xuất hiện trong một view chỉ vì domain đầy đủ có chúng.
+Fields such as version, review status, or auditing metadata also do not magically appear in a view simply because the full domain has them.
 
-Đối tượng đọc một phần không nên được dùng như thể là aggregate đầy đủ cho thao tác lưu. Nếu muốn cập nhật từ màn hình danh sách, truyền ID cùng lệnh cập nhật rõ ràng và tải/điều phối dữ liệu cần thiết cho nghiệp vụ.
+A partially read object should not be treated as a full aggregate for save operations. If updating from a list screen, pass the ID with an explicit update command and load/coordinate the data required by business logic.
 
-## 10. Nested projection, lazy loading và consumer thực tế
+## 10. Nested Projections, Lazy Loading, and Real Consumers
 
-### 10.1. Nested projection không bảo đảm ít join
+### 10.1. Nested Projections Do Not Guarantee Fewer Joins
 
-Trong JPA, projection giới hạn thuộc tính ở cấp trên cùng; đường property lồng nhau cần join có thể làm dữ liệu quan hệ được materialize rộng hơn. Một interface lồng nhỏ không chứng minh backend chỉ chọn đúng một cột lồng.
+In JPA, projections restrict top-level attributes; nested property paths requiring joins can still materialize broader relationship data. A small nested interface does not prove the backend selected only a single nested column.
 
-Nếu yêu cầu là “không tải quan hệ author”, không đưa getter author vào view rồi suy rằng quan hệ vẫn chưa được tải. Hãy quan sát query và hành vi khi consumer đọc dữ liệu.
+If the requirement is “do not load the author relationship,” do not put an `author` getter on the view and assume the relationship stays unloaded. Observe the queries and behavior as the consumer reads data.
 
-### 10.2. Dùng load-state API cho entity phù hợp
+### 10.2. Use a Load-State API for Appropriate Entities
 
-Với entity thực sự có association lazy, có thể kiểm tra load state bằng `PersistenceUnitUtil.isLoaded(entity, attributeName)` trước khi truy cập association.
+For entities that genuinely have lazy associations, you can inspect load state with `PersistenceUnitUtil.isLoaded(entity, attributeName)` before accessing the association.
 
-API này dành cho entity thuộc persistence unit, không dùng tùy tiện trên record DTO hoặc proxy interface projection. Xem [PersistenceUnitUtil của Jakarta Persistence](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/PersistenceUnitUtil.html).
+This API is for entities belonging to a persistence unit, not for arbitrary use on record DTOs or projection interface proxies. See [Jakarta Persistence PersistenceUnitUtil](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/PersistenceUnitUtil.html).
 
-Đừng gọi getter của association, `toString()` hoặc một assertion sâu có thể tải quan hệ trước khi đo trạng thái. Khi đã truy cập, test đang quan sát một thời điểm khác với ý định ban đầu.
+Do not call the association getter, `toString()`, or a deep assertion that can trigger loading before measuring state. Once accessed, the test observes a different point in time than intended.
 
-### 10.3. Đo cả phần sử dụng kết quả
+### 10.3. Measure Downstream Result Usage as Well
 
-Một query ban đầu có thể nhỏ nhưng mapper, serializer hoặc getter tính toán gọi tiếp dữ liệu khác. Khi hợp đồng liên quan đến toàn bộ màn hình/API, phạm vi quan sát cần bao gồm consumer đó.
+An initial query can be small while a mapper, serializer, or computed getter fetches more data afterward. When the contract covers an entire screen or API response, the observation window must include that consumer.
 
-Với yêu cầu không có thêm query sau khi rời repository, có thể ghi nhận SQL trước và sau khi chạy mapper hoặc serialization thật. Nếu dùng projection có khả năng trì hoãn truy cập, cần test ở ranh giới transaction mà ứng dụng thực sự sử dụng.
+When the requirement is no extra queries after leaving the repository, capture SQL before and after running the real mapper or serialization. If using a projection capable of deferred access, test at the transaction boundary the application actually uses.
 
-Không coi “chưa phát sinh query khi vừa nhận danh sách” là kết luận rằng mọi thao tác tiếp theo đều không tải thêm dữ liệu.
+Do not treat “no extra query fired right when receiving the list” as proof that subsequent operations will not load more data.
 
-## 11. Áp dụng cho store khác
+## 11. Applying to Other Stores
 
-Với MongoDB, field restriction và document trả về là điểm cần quan sát thay vì SELECT. Tài liệu có ví dụ chỉ chọn một số field và các property không được lấy không được thiết lập như một lần đọc đầy đủ. Xem [JSON-based Query Methods and Field Restriction](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/repositories/query-methods.html#mongodb.repositories.queries.json-based).
+With MongoDB, field restrictions and returned documents are what you observe instead of `SELECT`. The documentation shows examples selecting only specific fields, where omitted properties are not populated as in a full read. See [JSON-based Query Methods and Field Restriction](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/repositories/query-methods.html#mongodb.repositories.queries.json-based).
 
-Khi test, nên kiểm tra cả command/projection gửi đến MongoDB và đối tượng sau mapping. Một property Java null chưa phân biệt chắc chắn document gốc chứa null hay field đã bị loại khỏi kết quả.
+When testing, inspect both the command/projection sent to MongoDB and the mapped object. A null Java property alone does not reliably distinguish whether the source document contained null or the field was excluded from the result.
 
-Với JDBC hoặc R2DBC, dùng khả năng quan sát query/mapping của module và driver tương ứng. Đối với reactive, phải bảo đảm pipeline được subscribe, đọc đủ kết quả và kết thúc trong phạm vi quan sát; việc chỉ tạo publisher chưa thực thi truy vấn.
+With JDBC or R2DBC, use the query/mapping observability of the respective module and driver. For reactive flows, ensure the pipeline is subscribed to, all results are read, and completion occurs within the observation scope; merely constructing a publisher does not execute the query.
 
-Tên `Projection`, `Repository` hay annotation dùng chung không làm các store có cùng cơ chế constructor, join hoặc tải dữ liệu. Bộ test cần thể hiện những khả năng mà ứng dụng thật sự đang dựa vào.
+Shared names like `Projection`, `Repository`, or common annotations do not give all stores the same constructor, join, or data-loading mechanics. Your test suite must exercise the capabilities your application genuinely relies on.
 
-## 12. Ma trận lỗi và cách phát hiện
+## 12. Defect Matrix and How to Catch Them
 
-| Lỗi có thể xảy ra | Test có sức phân biệt |
+| Possible defect | Discriminating test |
 | --- | --- |
-| Getter trỏ nhầm property | Fixture có các giá trị khác nhau, assert từng field |
-| Subtitle null làm caller lỗi | Fixture null và test wrapper/DTO tương ứng |
-| Hai tham số String bị đảo | Integration test constructor với giá trị phân biệt |
-| Mapper chọn nhầm constructor | Đọc qua repository/converter thật |
-| DTO loại body nhưng query vẫn tải entity đầy đủ | Quan sát SELECT/command trong phạm vi query và consumer |
-| SQL dùng wildcard | Kiểm tra riêng wildcard, không chỉ tìm tên body |
-| Query cache làm không có statement | Yêu cầu quan sát được query trong kịch bản đo |
-| Nested getter gây truy vấn thêm | Đo cả sau khi truy cập getter |
-| Assertion vô tình tải association | Kiểm tra load state trước truy cập, tránh duyệt sâu |
-| Missing field bị coi như dữ liệu đầy đủ | Test riêng read model và thao tác cập nhật |
-| Unit test constructor xanh nhưng mapping sai | Giữ integration test cho đường tạo DTO thực tế |
-| Dynamic projection chỉ đúng với một kiểu | Chạy các kiểu mà ứng dụng thực sự dùng |
+| Getter points to the wrong property | Fixture with distinct values, assert each field |
+| Null subtitle breaks the caller | Null fixture and corresponding wrapper/DTO test |
+| Two `String` parameters swapped | Integration test of constructor with distinct values |
+| Mapper chooses the wrong constructor | Read through real repository/converter |
+| DTO omits `body` yet query still loads full entity | Observe `SELECT`/command across both query and consumer |
+| SQL uses a wildcard | Check explicitly for wildcards, not just `body` column name |
+| Query cache suppresses statements | Require observable queries in the measurement scenario |
+| Nested getter triggers extra queries | Measure even after accessing getters |
+| Assertion accidentally loads an association | Check load state before access, avoid deep traversal |
+| Missing field treated as complete data | Separate tests for read model and update operations |
+| Constructor unit test passes while mapping fails | Keep integration tests for real DTO instantiation paths |
+| Dynamic projection works for only one type | Execute all view types the application actually uses |
 
-Một bộ test projection hữu ích cần chứng minh đúng giá trị, đúng đường tạo đối tượng và đúng phạm vi dữ liệu truy vấn. Mỗi kết luận nên dựa vào bằng chứng trực tiếp của lớp đang được kiểm tra, đồng thời giữ rõ giới hạn của module lưu trữ đã chọn.
+A useful projection test suite must prove the right values, the right object-creation path, and the right queried data scope. Every conclusion should rest on direct evidence from the layer under test while keeping the boundaries of the chosen storage module clear.

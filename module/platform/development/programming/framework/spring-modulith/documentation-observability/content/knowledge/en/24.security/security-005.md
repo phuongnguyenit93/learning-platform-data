@@ -1,31 +1,31 @@
-# Không đưa dữ liệu cá nhân vào metric
+# Do not put personal data into metrics
 
-Metrics giúp nhóm vận hành trả lời các câu hỏi như: module nào đang chậm, có bao nhiêu event được publish, tỷ lệ lỗi tăng hay giảm và hệ thống đang sử dụng tài nguyên ra sao. Để trả lời những câu hỏi đó, metric cần các chiều phân nhóm như module, event type, HTTP method hoặc outcome. Những chiều này nên có tập giá trị hữu hạn và không nhận dạng một cá nhân.
+Metrics help operations teams answer questions such as: which module is slow, how many events are published, whether the error rate is rising or falling, and how the system is using resources. To answer those questions, metrics need grouping dimensions such as module, event type, HTTP method, or outcome. These dimensions should have a finite set of values and must not identify an individual.
 
-Đưa email, số điện thoại, user ID, customer ID, session ID, địa chỉ IP hoặc dữ liệu cá nhân khác vào metric labels tạo ra hai rủi ro. Thứ nhất, mỗi giá trị mới có thể tạo một time series mới, làm tăng bộ nhớ, chi phí ingest và truy vấn. Thứ hai, metrics thường được scrape, lưu trữ và chia sẻ cho nhiều nhóm vận hành; label có thể làm lộ dữ liệu cá nhân trong dashboard, API, export hoặc bản sao lưu.
+Putting emails, phone numbers, user IDs, customer IDs, session IDs, IP addresses, or other personal data into metric labels creates two risks. First, each new value can create a new time series, increasing memory usage, ingestion cost, and query cost. Second, metrics are typically scraped, stored, and shared across many operations teams; labels can expose personal data in dashboards, APIs, exports, or backups.
 
-Trong ứng dụng Spring Boot dùng Spring Modulith, cần kiểm soát dữ liệu ngay tại nơi tạo observation và meter. Các module như order, inventory, billing và notification nên xuất số liệu theo module, event type và kết quả xử lý. Khi cần điều tra một giao dịch cụ thể, dùng cơ chế log/trace có phân quyền và chính sách lưu trữ riêng; việc đưa một giá trị sang trace không tự động làm giá trị đó an toàn.
+In a Spring Boot application using Spring Modulith, control data right where observations and meters are created. Modules such as order, inventory, billing, and notification should emit metrics by module, event type, and processing outcome. When a specific transaction must be investigated, use logs/traces with separate authorization and retention policies; moving a value into a trace does not automatically make that value safe.
 
-Bài học thuộc chương **Bảo mật** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mục tiêu là thiết kế metrics đủ hữu ích để quan sát kiến trúc mô-đun mà không biến hệ thống monitoring thành nơi lưu trữ định danh cá nhân.
+This lesson belongs to the **Security** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The goal is to design metrics useful enough to observe modular architecture without turning the monitoring system into a store of personal identifiers.
 
-> **Nguyên tắc:** metric label chỉ chứa dimension đã được phân loại và có tập giá trị giới hạn. Không đưa dữ liệu cá nhân trực tiếp hoặc dưới dạng hash vào metric. Nếu cần phân tích theo từng người dùng, hãy dùng hệ thống phân tích nghiệp vụ có kiểm soát truy cập, mục đích và thời hạn lưu trữ phù hợp.
+> **Principle:** metric labels only contain classified dimensions with a bounded set of values. Do not put personal data directly or in hashed form into metrics. If per-user analysis is needed, use a business analytics system with appropriate access control, purpose limitation, and retention periods.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao metric labels không phù hợp để lưu dữ liệu cá nhân.
-2. Phân biệt cardinality với độ nhạy cảm của dữ liệu.
-3. Chọn low-cardinality dimensions phù hợp cho metrics của Spring Modulith.
-4. Phân biệt metadata của Micrometer Observation được đưa vào metrics và traces.
-5. Ngăn dữ liệu nhạy cảm đi vào meter bằng thiết kế instrumentation và MeterFilter.
-6. Hiểu giới hạn của hashing, pseudonymization và redaction.
-7. Kiểm tra Prometheus exposition, meter registry, logs và traces để phát hiện rò rỉ.
-8. Xây dựng quy trình xử lý khi dữ liệu cá nhân đã xuất hiện trong metric backend.
+1. Explain why metric labels are unsuitable for storing personal data.
+2. Distinguish cardinality from data sensitivity.
+3. Choose appropriate low-cardinality dimensions for Spring Modulith metrics.
+4. Distinguish Micrometer Observation metadata routed to metrics versus traces.
+5. Prevent sensitive data from entering meters via instrumentation design and MeterFilter.
+6. Understand the limitations of hashing, pseudonymization, and redaction.
+7. Inspect Prometheus exposition, meter registries, logs, and traces to detect leaks.
+8. Establish an incident response procedure when personal data has already appeared in a metric backend.
 
-## 2. Vì sao metric không phải nơi lưu dữ liệu cá nhân?
+## 2. Why are metrics not a place to store personal data?
 
-Metric là dữ liệu đo lường đã được tổng hợp theo thời gian và các chiều phân nhóm. Ví dụ:
+Metrics are measurement data aggregated over time and grouping dimensions. Example:
 
 ~~~text
 orders.completed{
@@ -35,9 +35,9 @@ orders.completed{
 } 125
 ~~~
 
-Metric trên trả lời được có bao nhiêu đơn hoàn tất, event type nào và kết quả ra sao. Nó không cần biết khách hàng cụ thể là ai.
+The metric above answers how many orders completed, which event type, and what the outcome was. It does not need to know who the specific customer is.
 
-Nếu thêm customer identifier:
+If a customer identifier is added:
 
 ~~~text
 orders.completed{
@@ -46,84 +46,84 @@ orders.completed{
 } 1
 ~~~
 
-mỗi customer có thể tạo một time series. Dữ liệu đó vừa khó tổng hợp ở quy mô lớn, vừa làm lộ quan hệ giữa khách hàng và hoạt động mua hàng.
+each customer can create a separate time series. That data is both hard to aggregate at scale and exposes the link between customers and purchasing activity.
 
-### Bốn lý do cần loại dữ liệu cá nhân khỏi metric
+### Four reasons to keep personal data out of metrics
 
-**Cardinality và hiệu năng.** Mỗi tổ hợp tên metric cùng label values có thể tạo một time series. Một label nhận giá trị không giới hạn như email, user ID hoặc request ID có thể tạo hàng nghìn đến hàng triệu series.
+**Cardinality and performance.** Each combination of metric name and label values can create a time series. A label accepting unbounded values such as emails, user IDs, or request IDs can generate thousands to millions of series.
 
-**Phạm vi truy cập.** Metrics thường được đọc bởi dashboard, alert engine, SRE, nền tảng giám sát, hệ thống billing và API export. Người có quyền xem metrics có thể không được phép xem danh sách khách hàng.
+**Access scope.** Metrics are typically read by dashboards, alert engines, SREs, monitoring platforms, billing systems, and export APIs. Someone permitted to view metrics may not be permitted to view customer lists.
 
-**Thời gian lưu trữ và bản sao.** Metrics có thể được lưu ở nhiều backend, remote-write destination, replica, snapshot và backup. Việc xóa một label khỏi dashboard không xóa dữ liệu đã ingest.
+**Retention time and copies.** Metrics can be stored across multiple backends, remote-write destinations, replicas, snapshots, and backups. Removing a label from a dashboard does not delete already-ingested data.
 
-**Khả năng liên kết.** Một giá trị có thể không trực tiếp nêu tên người dùng nhưng vẫn kết hợp với thời gian, khu vực, tenant, event type hoặc dữ liệu bên ngoài để nhận diện một cá nhân.
+**Linkability.** A value may not directly state a user's name yet still combine with timestamps, region, tenant, event type, or external data to identify an individual.
 
-## 3. Cardinality và độ nhạy cảm là hai tiêu chí khác nhau
+## 3. Cardinality and sensitivity are two separate criteria
 
-Không nên dùng cardinality làm tiêu chí duy nhất để quyết định dữ liệu có được phép xuất ra metrics hay không.
+Cardinality should not be used as the sole criterion to decide whether data is allowed in metrics.
 
-| Dữ liệu | Cardinality thường gặp | Rủi ro riêng tư | Dùng làm metric label? |
+| Data | Typical cardinality | Privacy risk | Use as metric label? |
 | --- | --- | --- | --- |
-| HTTP method | Thấp | Thấp | Có, nếu cần |
-| Outcome success/failure | Thấp | Thấp | Có |
-| Module identifier | Thấp | Thấp | Có |
-| Event type allowlist | Thấp | Thấp | Có |
-| Email | Rất cao | Trực tiếp nhận dạng | Không |
-| Phone number | Cao | Trực tiếp nhận dạng | Không |
-| User/customer ID | Cao | Định danh hoặc liên kết được | Không |
-| Session ID/request ID | Cao | Có thể liên kết hoạt động cá nhân | Không |
-| IP address | Cao | Có thể là dữ liệu cá nhân/định danh thiết bị | Không |
-| Ngày sinh chính xác | Có thể cao | Nhạy cảm khi kết hợp thuộc tính khác | Không |
-| Giới tính hoặc nhóm tuổi | Có thể thấp | Có thể là dữ liệu cá nhân hoặc thuộc tính nhạy cảm tùy bối cảnh | Chỉ xem xét dimension đã tổng hợp, được phê duyệt và thực sự cần |
-| Khu vực địa lý rất chi tiết | Cao | Có thể nhận diện vị trí cá nhân | Không |
-| Nhóm khu vực lớn đã tổng hợp | Thấp hơn | Vẫn có thể nhạy cảm khi nhóm quá nhỏ | Chỉ dùng sau đánh giá rủi ro |
+| HTTP method | Low | Low | Yes, if needed |
+| Outcome success/failure | Low | Low | Yes |
+| Module identifier | Low | Low | Yes |
+| Event type allowlist | Low | Low | Yes |
+| Email | Very high | Directly identifying | No |
+| Phone number | High | Directly identifying | No |
+| User/customer ID | High | Identifying or linkable | No |
+| Session ID/request ID | High | Can link personal activity | No |
+| IP address | High | Can be personal data / device identifier | No |
+| Exact date of birth | Can be high | Sensitive when combined with other attributes | No |
+| Gender or age group | Can be low | Can be personal data or sensitive attribute depending on context | Consider only approved, genuinely needed aggregated dimensions |
+| Very granular geographic area | High | Can identify personal location | No |
+| Broad aggregated geographic group | Lower | Can still be sensitive if groups are too small | Use only after risk assessment |
 
-**Low cardinality không đồng nghĩa với vô hại.** Một label chỉ có hai giá trị vẫn có thể tiết lộ thuộc tính cá nhân nếu metric được phân nhóm theo một đặc điểm nhạy cảm. Ngược lại, một identifier nội bộ không phải PII trực tiếp vẫn có thể tạo cardinality rất cao và liên kết với dữ liệu cá nhân ở hệ thống khác.
+**Low cardinality does not mean harmless.** A label with only two values can still reveal personal attributes if metrics are grouped by a sensitive characteristic. Conversely, an internal identifier that is not direct PII can still produce very high cardinality and link to personal data in another system.
 
-Do đó, hãy đánh giá độc lập:
+Therefore, evaluate independently:
 
-- **Privacy classification:** giá trị có nhận dạng, mô tả hoặc liên kết tới cá nhân không?
-- **Cardinality:** tập giá trị có giới hạn và ổn định không?
-- **Purpose:** dashboard/alert có thực sự cần dimension này không?
-- **Access and retention:** ai đọc được và dữ liệu được giữ bao lâu?
+- **Privacy classification:** does the value identify, describe, or link to an individual?
+- **Cardinality:** is the value set bounded and stable?
+- **Purpose:** does the dashboard/alert genuinely need this dimension?
+- **Access and retention:** who can read it and how long is the data kept?
 
-## 4. Những dữ liệu không được đưa vào metric labels
+## 4. Data that must not be put into metric labels
 
-Danh sách sau là các ví dụ phổ biến cần chặn trong instrumentation:
+The following list shows common examples that must be blocked in instrumentation:
 
-| Nhóm | Ví dụ | Cách thay thế |
+| Category | Examples | Alternative |
 | --- | --- | --- |
-| Định danh cá nhân | email, họ tên, số điện thoại, username | Bỏ khỏi metric; dùng outcome/module nếu cần tổng hợp |
-| Định danh tài khoản | user ID, customer ID, account number | Không đưa vào labels; dùng business aggregate |
-| Định danh phiên/giao dịch | session ID, request ID, order ID, payment ID | Dùng trace/log correlation có kiểm soát; metric chỉ đếm tổng |
-| Định danh mạng | IP address, MAC address, device ID | Nhóm theo loại client hoặc outcome nếu cần |
-| Vị trí | GPS, tọa độ chính xác, địa chỉ nhà | Không xuất; nếu có mục đích hợp lệ, chỉ dùng nhóm địa lý đủ lớn sau đánh giá |
-| Dữ liệu tài chính | số thẻ, tài khoản ngân hàng, số tiền gắn với cá nhân | Dùng metric tổng hợp theo currency/operation/outcome; không dùng identifier |
-| Dữ liệu sức khỏe | chẩn đoán, mã bệnh, hồ sơ điều trị | Không đưa vào telemetry metrics |
-| Bí mật xác thực | password, access token, cookie, session token | Không ghi vào bất kỳ metric/label nào |
-| Nội dung tự do | search query, comment, URL query string, exception message | Không dùng làm label; chuẩn hóa hoặc loại bỏ |
+| Personal identifiers | email, full name, phone number, username | Omit from metrics; use outcome/module for aggregation |
+| Account identifiers | user ID, customer ID, account number | Do not put in labels; use business aggregates |
+| Session/transaction identifiers | session ID, request ID, order ID, payment ID | Use controlled trace/log correlation; metrics only count totals |
+| Network identifiers | IP address, MAC address, device ID | Group by client type or outcome if needed |
+| Location | GPS, exact coordinates, home address | Do not emit; if a valid purpose exists, use only sufficiently large geographic groups after assessment |
+| Financial data | card number, bank account, amount tied to an individual | Use aggregated metrics by currency/operation/outcome; no identifiers |
+| Health data | diagnosis, condition code, medical record | Do not put into telemetry metrics |
+| Authentication secrets | password, access token, cookie, session token | Never write to any metric/label |
+| Free-form content | search query, comment, URL query string, exception message | Do not use as labels; standardize or omit |
 
-Không lấy trực tiếp path hoặc query string từ request làm tag. Ví dụ /customers/12345/orders?email=a@example.com phải được chuẩn hóa thành route template như /customers/{customerId}/orders hoặc loại bỏ khỏi metric nếu không cần thiết.
+Do not take request paths or query strings directly as tags. For example, `/customers/12345/orders?email=a@example.com` must be normalized to a route template such as `/customers/{customerId}/orders` or omitted from metrics if unnecessary.
 
-## 5. Thiết kế metric cho application modules
+## 5. Designing metrics for application modules
 
-Với Spring Modulith, mục tiêu là đo ranh giới và tương tác module. Hãy chọn các chiều cố định:
+With Spring Modulith, the goal is to measure module boundaries and interactions. Choose fixed dimensions:
 
-| Dimension | Giá trị ví dụ | Dùng để trả lời |
+| Dimension | Example values | Used to answer |
 | --- | --- | --- |
-| module | order, inventory, billing, notification | Module nào đang hoạt động hoặc gặp lỗi? |
-| event_type | OrderCompleted, StockReserved | Event type nào được publish? |
-| outcome | success, failure, ignored | Kết quả xử lý ra sao? |
-| operation | reserve, release, charge | Operation nào đang chậm? |
-| dependency | inventory-db, payment-gateway | Downstream nào có vấn đề? |
-| status_group | 2xx, 4xx, 5xx | Nhóm HTTP response nào tăng? |
-| environment | staging, production | Môi trường nào có vấn đề? |
+| module | order, inventory, billing, notification | Which module is active or failing? |
+| event_type | OrderCompleted, StockReserved | Which event type is published? |
+| outcome | success, failure, ignored | What is the processing result? |
+| operation | reserve, release, charge | Which operation is slow? |
+| dependency | inventory-db, payment-gateway | Which downstream dependency has issues? |
+| status_group | 2xx, 4xx, 5xx | Which HTTP response group is rising? |
+| environment | staging, production | Which environment has issues? |
 
-Các giá trị trên phải được tạo từ allowlist hoặc enum nội bộ. Không dùng trực tiếp giá trị tùy ý do client gửi lên.
+The values above must come from an internal allowlist or enum. Do not directly use arbitrary client-supplied values.
 
-### Cẩn thận với common tags
+### Be careful with common tags
 
-Spring Boot cho phép khai báo common observation key-values để gắn dimension môi trường như region hoặc stack vào mọi observation. Các giá trị này là low-cardinality và được đưa vào metrics/traces. Chỉ dùng thuộc tính hạ tầng ổn định:
+Spring Boot lets you declare common observation key-values to attach environmental dimensions like region or stack to every observation. These values are low-cardinality and go into metrics/traces. Use only stable infrastructure attributes:
 
 ~~~yaml
 management:
@@ -133,9 +133,9 @@ management:
       stack: production
 ~~~
 
-Không đặt email, user ID, customer ID, IP address hoặc tenant ID tùy ý vào common tags. Một common tag được gắn vào mọi observation có thể làm rò dữ liệu trên diện rộng và nhân số series theo từng meter.
+Do not place emails, user IDs, customer IDs, IP addresses, or arbitrary tenant IDs into common tags. A common tag attached to every observation can leak data broadly and multiply time series across every meter.
 
-### Ví dụ metric an toàn hơn
+### Safer metric examples
 
 ~~~text
 module.events.published{
@@ -156,20 +156,20 @@ module.event.listener.failed{
 } 5
 ~~~
 
-Các metric trên giúp phát hiện chênh lệch giữa event được publish và listener hoàn tất. Không cần thêm customer ID hoặc order ID vào label để tính tổng.
+These metrics help detect discrepancies between published events and completed listeners. There is no need to add customer ID or order ID to labels to compute totals.
 
-Các label trong ví dụ là schema minh họa do ứng dụng chuẩn hóa; tên meter và tag keys thực tế cần được xác nhận từ registry/exposition của phiên bản Spring Modulith đang dùng. Spring Modulith Insight cung cấp metric publication như module.events.published. Metric này đo số event được publish, không chứng minh listener đã xử lý thành công. Nếu cần quan sát consumer, tạo completion/failure metrics riêng với event type và listener/module identifier có cardinality thấp.
+The labels in the example represent an illustrative application-standardized schema; actual meter names and tag keys should be confirmed from the registry/exposition of the Spring Modulith version in use. Spring Modulith Insight provides publication metrics such as `module.events.published`. This metric counts published events and does not prove listeners processed them successfully. If consumer observability is needed, create dedicated completion/failure metrics with low-cardinality event type and listener/module identifiers.
 
-## 6. Micrometer Observation: low-cardinality và high-cardinality
+## 6. Micrometer Observation: low-cardinality and high-cardinality
 
-Spring Boot sử dụng Micrometer Observation để tạo metrics và traces. Mỗi Observation có metadata KeyValues:
+Spring Boot uses Micrometer Observation to produce metrics and traces. Each Observation has metadata KeyValues:
 
-- **Low-cardinality KeyValues** được đưa vào metrics và traces.
-- **High-cardinality KeyValues** chỉ được đưa vào traces.
+- **Low-cardinality KeyValues** go into metrics and traces.
+- **High-cardinality KeyValues** go only into traces.
 
-Đây là phân tách về cardinality, không phải cơ chế phân loại quyền riêng tư. Nếu đặt email hoặc user ID vào high-cardinality key, giá trị đó vẫn có thể xuất hiện trong trace backend.
+This is a cardinality split, not a privacy classification mechanism. If an email or user ID is placed into a high-cardinality key, that value can still appear in the trace backend.
 
-Ví dụ cấu hình Observation:
+Example Observation configuration:
 
 ~~~java
 package com.example.shop.inventory;
@@ -208,36 +208,36 @@ class InventoryObservation {
 }
 ~~~
 
-Observation trên chỉ đưa các giá trị đã được giới hạn vào metrics/traces. Không thêm email, customer ID, order ID hoặc dữ liệu payload vào low-cardinality keys.
+The Observation above emits only bounded values into metrics/traces. Do not add emails, customer IDs, order IDs, or payload data to low-cardinality keys.
 
-Nếu cần correlation tới một thao tác cụ thể, ưu tiên trace context/request correlation ID do hệ thống sinh và tuân theo policy của trace backend. Không dùng identifier cá nhân làm metric tag. Việc thêm high-cardinality attribute vào trace vẫn cần đánh giá quyền truy cập, retention và khả năng liên kết.
+If correlation to a specific operation is needed, prefer system-generated trace context/request correlation IDs governed by the trace backend's policy. Do not use personal identifiers as metric tags. Adding high-cardinality attributes to traces still requires evaluating access permissions, retention, and linkability.
 
-## 7. Không dùng hash để lách quy tắc
+## 7. Do not use hashing to bypass the rules
 
-Một cách làm thường gặp là hash email hoặc customer ID rồi đưa hash vào metric label:
+A common pattern is hashing an email or customer ID and putting the hash into a metric label:
 
 ~~~java
 String tag = sha256(customer.getEmail());
 registry.counter("orders.completed", "customer", tag).increment();
 ~~~
 
-Đây vẫn là thiết kế không phù hợp:
+This is still an unsuitable design:
 
-1. Mỗi người dùng vẫn tạo một giá trị riêng, vì vậy cardinality gần như không giảm.
-2. Hash ổn định cho phép liên kết hoạt động của cùng một người qua nhiều metric/time window.
-3. Email và số điện thoại có không gian giá trị dễ đoán; hash không khóa có thể bị dò bằng dictionary.
-4. Dữ liệu hash vẫn có thể được xem là dữ liệu giả danh nếu có cách liên kết hoặc tái nhận diện.
-5. Hash không xóa rủi ro khi dữ liệu được export, lưu trữ, query hoặc chia sẻ.
+1. Each user still generates a distinct value, so cardinality barely drops.
+2. Stable hashes allow linking the same person's activity across multiple metrics/time windows.
+3. Emails and phone numbers have predictable value spaces; unkeyed hashes can be brute-forced via dictionary attacks.
+4. Hashed data can still be treated as pseudonymous data if there is a way to link or re-identify it.
+5. Hashing does not remove risk when data is exported, stored, queried, or shared.
 
-**Pseudonymization không phải anonymization.** Thay identifier bằng hash không làm nó tự động trở thành dữ liệu vô danh. Với metric, vẫn không đưa hash của user/customer/session ID vào labels.
+**Pseudonymization is not anonymization.** Replacing an identifier with a hash does not automatically make it anonymous data. For metrics, still do not put hashes of user/customer/session IDs into labels.
 
-Nếu có yêu cầu phân tích theo người dùng, chuyển nhu cầu đó sang một hệ thống analytics riêng được thiết kế cho dữ liệu cấp cá nhân, có kiểm soát mục đích, quyền truy cập, retention, pseudonymization và quy trình xóa phù hợp. Metrics vận hành nên nhận kết quả tổng hợp đã được giảm thiểu dữ liệu.
+If per-user analysis is required, move that requirement to a dedicated analytics system designed for individual-level data, with proper purpose controls, access controls, retention, pseudonymization, and deletion workflows. Operational metrics should receive data-minimized aggregated results.
 
-## 8. Chặn tag nhạy cảm bằng MeterFilter
+## 8. Blocking sensitive tags with MeterFilter
 
-Biện pháp tốt nhất là không tạo tag nhạy cảm ngay từ nguồn. Với instrumentation bên thứ ba hoặc code cũ, MeterFilter có thể là lớp bảo vệ bổ sung.
+The best safeguard is not creating sensitive tags at the source. For third-party instrumentation or legacy code, MeterFilter can act as an additional defense layer.
 
-Ví dụ bỏ một số tag key khỏi mọi meter:
+Example dropping certain tag keys from all meters:
 
 ~~~java
 package com.example.shop.config;
@@ -263,23 +263,23 @@ class MetricsPrivacyConfiguration {
 }
 ~~~
 
-Spring Boot tự đăng ký các MeterFilter bean trên registry được quản lý bởi ứng dụng. Tên tag trong ví dụ phải được thay bằng key thực tế của instrumentation đang dùng.
+Spring Boot automatically registers MeterFilter beans on the application-managed registry. The tag names in the example must be replaced with the actual keys emitted by your instrumentation.
 
-MeterFilter là lớp phòng vệ ở metrics registry. Nó không tự loại các giá trị tương tự khỏi:
+MeterFilter is a defense layer at the metrics registry. It does not automatically remove similar values from:
 
-- Micrometer Observation high-cardinality values đã được đưa vào traces.
-- Log messages, MDC fields hoặc structured JSON.
-- OpenTelemetry spans được tạo trực tiếp ngoài MeterRegistry.
-- Một exporter/SDK khác không đi qua registry đó.
-- Dữ liệu đã được backend ingest trước khi filter được thêm.
+- Micrometer Observation high-cardinality values already sent to traces.
+- Log messages, MDC fields, or structured JSON.
+- OpenTelemetry spans created directly outside MeterRegistry.
+- Another exporter/SDK that does not pass through that registry.
+- Data already ingested by the backend before the filter was added.
 
-Vì vậy, hãy sửa nguồn instrumentation trước; dùng MeterFilter để ngăn lỗi cấu hình còn sót lại.
+Therefore, fix the instrumentation source first; use MeterFilter to catch leftover configuration mistakes.
 
-### Giới hạn số tag values
+### Limiting the number of tag values
 
-Với dimension không nhạy cảm nhưng có nguy cơ cardinality cao, có thể đặt giới hạn:
+For non-sensitive dimensions that risk high cardinality, you can set a cap:
 
-Đoạn dưới là method fragment bên trong class cấu hình Spring, không phải một class hoàn chỉnh:
+The snippet below is a method fragment inside a Spring configuration class, not a complete class:
 
 ~~~java
 @Bean
@@ -293,11 +293,11 @@ MeterFilter limitUriValues() {
 }
 ~~~
 
-Đây là giới hạn bảo vệ cardinality, không phải bộ lọc PII tổng quát. Nếu URI chứa email hoặc ID cá nhân, phải chuẩn hóa URI tại nguồn. Không dựa vào giới hạn 100 giá trị để cho phép một số email/customer IDs lọt vào metric.
+This is a cardinality protection cap, not a general PII filter. If a URI contains an email or personal ID, normalize the URI at the source. Do not rely on a 100-value cap to let a few emails/customer IDs slip into metrics.
 
-## 9. Chuẩn hóa và allowlist giá trị
+## 9. Normalizing and allowlisting values
 
-Không nên lấy label value trực tiếp từ request, event payload hoặc exception. Thay vào đó, chuyển dữ liệu đầu vào thành một giá trị trong tập cho phép:
+Do not take label values directly from requests, event payloads, or exceptions. Instead, map inputs into a value from an allowed set:
 
 ~~~java
 enum Outcome {
@@ -323,56 +323,56 @@ static String metricOutcome(String rawOutcome) {
 }
 ~~~
 
-Một allowlist giúp giới hạn cardinality và ngăn dữ liệu tùy ý đi vào label. Không đưa raw exception message vào outcome; exception message có thể chứa email, URL, SQL parameters, token hoặc nội dung request.
+An allowlist caps cardinality and prevents arbitrary data from entering labels. Do not put raw exception messages into outcome; exception messages may contain emails, URLs, SQL parameters, tokens, or request contents.
 
-Đối với HTTP route, dùng route template do framework cung cấp, ví dụ /orders/{orderId}, thay cho expanded path /orders/ORD-938271. Nếu route template vẫn chứa thông tin cá nhân do thiết kế URL, hãy loại route khỏi metric hoặc dùng một route category cố định.
+For HTTP routes, use the framework-provided route template, such as `/orders/{orderId}`, instead of the expanded path `/orders/ORD-938271`. If a route template itself still exposes personal data due to URL design, exclude the route from metrics or use a fixed route category.
 
-## 10. Phân biệt metrics với logs và traces
+## 10. Distinguishing metrics from logs and traces
 
-Không phải dữ liệu nào bị cấm trong metrics đều có thể chuyển nguyên vẹn sang logs/traces.
+Not all data forbidden in metrics can be moved verbatim into logs/traces.
 
-| Signal | Mục đích | Chính sách dữ liệu |
+| Signal | Purpose | Data policy |
 | --- | --- | --- |
-| Metrics | Xu hướng, tổng hợp, alert, SLO | Chỉ dùng dimension được duyệt, cardinality thấp, không có PII |
-| Traces | Theo dõi một execution qua module/dependency | Chỉ thêm attribute cần thiết; high-cardinality không đồng nghĩa an toàn; tránh PII và secrets |
-| Logs | Điều tra sự kiện, lỗi và hành vi | Redact/mask dữ liệu nhạy cảm; giới hạn quyền, retention và truy cập |
-| Audit records | Bằng chứng hoạt động có yêu cầu kiểm soát | Dùng kho lưu trữ và schema riêng, quyền truy cập/retention được phê duyệt |
+| Metrics | Trends, aggregation, alerts, SLOs | Use only approved, low-cardinality dimensions, no PII |
+| Traces | Following an execution across modules/dependencies | Add only necessary attributes; high-cardinality does not mean safe; avoid PII and secrets |
+| Logs | Investigating events, errors, and behavior | Redact/mask sensitive data; restrict permissions, retention, and access |
+| Audit records | Controlled operational evidence | Use dedicated storage and schema, with approved access/retention |
 
-Nếu cần hỗ trợ đội hỗ trợ tìm một giao dịch:
+If support teams need help locating a transaction:
 
-1. Dùng trace ID hoặc correlation ID do hệ thống sinh để nối các log liên quan.
-2. Không đưa email/customer ID vào metric labels.
-3. Nếu cần tham chiếu tới hồ sơ khách hàng, dùng business reference không tiết lộ trực tiếp danh tính và chỉ đặt trong hệ thống được phép lưu dữ liệu đó.
-4. Giữ bảng ánh xạ reference với danh tính trong kho dữ liệu nghiệp vụ có phân quyền riêng.
-5. Không đưa bảng ánh xạ hoặc secret dùng để giải mã vào telemetry backend.
+1. Use a system-generated trace ID or correlation ID to link related logs.
+2. Do not put emails/customer IDs into metric labels.
+3. If referencing a customer profile is necessary, use a business reference that does not directly reveal identity and store it only in systems permitted to hold that data.
+4. Keep the reference-to-identity mapping table in a separately authorized business data store.
+5. Do not put mapping tables or decryption secrets into telemetry backends.
 
-Trace ID cũng là một identifier có thể liên kết nhiều hoạt động. Dù không phải email hay tên thật, cần hạn chế việc gắn trace ID với user profile hoặc đưa trace ID thành label trong metrics.
+A trace ID is also an identifier that can link multiple activities. Even though it is not an email or real name, avoid tying trace IDs to user profiles or making trace IDs metric labels.
 
-## 11. Những điểm rò rỉ thường bị bỏ sót
+## 11. Frequently overlooked leak points
 
-PII có thể đi vào metrics gián tiếp qua:
+PII can enter metrics indirectly via:
 
-- URL path hoặc query string có email, phone, account number.
-- Exception message có dữ liệu request hoặc SQL parameter.
-- Tag được copy từ event payload.
-- Tenant/customer ID được thêm làm common tag.
-- User-agent hoặc client-provided header chứa định danh.
-- Metric name được tạo động từ giá trị đầu vào.
-- Label value được nối từ tên module, operation hoặc error message không được kiểm soát.
-- Dashboard variables hoặc recording rules giữ lại dimension nhạy cảm.
+- URL paths or query strings containing emails, phone numbers, or account numbers.
+- Exception messages containing request data or SQL parameters.
+- Tags copied from event payloads.
+- Tenant/customer IDs added as common tags.
+- User-agent or client-provided headers containing identifiers.
+- Metric names dynamically built from input values.
+- Label values concatenated from uncontrolled module, operation, or error message strings.
+- Dashboard variables or recording rules retaining sensitive dimensions.
 
-Kiểm tra cả custom meters lẫn auto-instrumentation của HTTP, database, messaging và client libraries. Không giả định framework tự động loại mọi dữ liệu nhạy cảm khỏi mọi observation.
+Inspect both custom meters and auto-instrumentation from HTTP, database, messaging, and client libraries. Do not assume the framework automatically removes all sensitive data from every observation.
 
-### Không dùng raw URL làm label
+### Do not use raw URLs as labels
 
-Sai:
+Wrong:
 
 ~~~java
 registry.counter("http.requests", "url", request.getRequestURL().toString())
         .increment();
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~java
 registry.counter("http.requests",
@@ -381,11 +381,11 @@ registry.counter("http.requests",
         .increment();
 ~~~
 
-Nếu framework đã cung cấp HTTP server observation, ưu tiên dùng instrumentation chuẩn và cấu hình URI template phù hợp. Tránh thêm một meter custom trùng với meter có sẵn.
+If the framework already provides HTTP server observation, prefer standard instrumentation and configure appropriate URI templates. Avoid adding a custom meter that duplicates a built-in meter.
 
-### Không dùng exception message làm label
+### Do not use exception messages as labels
 
-Sai:
+Wrong:
 
 ~~~java
 registry.counter("payment.failures",
@@ -393,7 +393,7 @@ registry.counter("payment.failures",
         .increment();
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~java
 registry.counter("payment.failures",
@@ -401,11 +401,11 @@ registry.counter("payment.failures",
         .increment();
 ~~~
 
-Hàm classify nên trả về một tập giá trị cố định như timeout, declined, dependency_error hoặc other. Chi tiết exception đã redact có thể được ghi trong log/trace theo policy riêng.
+The `classify` function should return a fixed set of values such as `timeout`, `declined`, `dependency_error`, or `other`. Redacted exception details can be recorded in logs/traces per separate policy.
 
-## 12. Kiểm tra metric registry trước khi export
+## 12. Checking the metric registry before export
 
-Thêm kiểm thử để đảm bảo tag key nhạy cảm không xuất hiện trong registry:
+Add tests to ensure sensitive tag keys do not appear in the registry:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -447,31 +447,31 @@ class MetricsPrivacyTest {
 }
 ~~~
 
-Đây là kiểm thử cho MeterFilter, không thay thế kiểm thử Observation, tracing và exporter. Trong ứng dụng thực, hãy kiểm tra cả meter registry do Spring Boot tạo và exposition của từng registry/exporter đang bật.
+This tests `MeterFilter` and does not replace testing Observation, tracing, and exporters. In a real application, inspect both the Spring Boot-managed meter registry and the exposition of every enabled registry/exporter.
 
-### Kiểm tra Prometheus exposition
+### Checking Prometheus exposition
 
-Trong môi trường test, scrape endpoint Prometheus và xác nhận:
+In a test environment, scrape the Prometheus endpoint and verify:
 
-- Không có label key như email, user_id, customer_id, phone, session_id.
-- Không có giá trị test giả lập như synthetic-user-123 hoặc privacy-canary@example.invalid.
-- URL được xuất dưới dạng route template, không chứa path ID hoặc query string.
-- Label values chỉ thuộc allowlist.
-- Số series không tăng tuyến tính theo số người dùng/giao dịch được tạo trong test.
+- No label keys such as `email`, `user_id`, `customer_id`, `phone`, `session_id`.
+- No synthetic test values such as `synthetic-user-123` or `privacy-canary@example.invalid`.
+- URLs are exported as route templates, without path IDs or query strings.
+- Label values belong strictly to the allowlist.
+- Series count does not grow linearly with the number of users/transactions created in tests.
 
-Không dùng email, số điện thoại hoặc định danh thật làm canary. Dùng giá trị giả lập chỉ dành cho kiểm thử.
+Do not use real emails, phone numbers, or real identifiers as canaries. Use synthetic values dedicated solely to testing.
 
 ## 13. High Cardinality Tags Detector
 
-Micrometer cung cấp High Cardinality Tags Detector để phát hiện khả năng một meter name đang tạo quá nhiều meters do tag values không giới hạn.
+Micrometer provides High Cardinality Tags Detector to detect when a meter name is generating too many meters due to unbounded tag values.
 
-Ví dụ bật detector trên registry:
+Example enabling the detector on a registry:
 
 ~~~java
 registry.config().withHighCardinalityTagsDetector();
 ~~~
 
-Hoặc cấu hình threshold và hành động khi phát hiện:
+Or configuring threshold and action upon detection:
 
 ~~~java
 import io.micrometer.core.instrument.HighCardinalityTagsDetector;
@@ -488,125 +488,125 @@ registry.config().withHighCardinalityTagsDetector(r ->
 );
 ~~~
 
-Đây là fragment giả định registry và logger đã được inject vào bean cấu hình.
+This is a fragment assuming `registry` and `logger` are already injected into a configuration bean.
 
-Detector đếm số meter có cùng tên và cảnh báo khi vượt ngưỡng. Nó hữu ích để phát hiện high-cardinality tags, nhưng không xác định tag nào chứa PII, không phát hiện mọi trường hợp metric name được tạo động và không chứng minh dữ liệu an toàn.
+The detector counts meters sharing the same name and warns when the threshold is exceeded. It is useful for spotting high-cardinality tags, but it does not identify which tag holds PII, does not detect all dynamically generated metric names, and does not prove data is safe.
 
-Hãy dùng detector như một cảnh báo kỹ thuật bên cạnh allowlist metric tags, MeterFilter, kiểm thử privacy, review instrumentation và kiểm tra exposition/backend labels.
+Use the detector as a technical warning alongside metric tag allowlists, MeterFilter, privacy tests, instrumentation reviews, and checks of exposition/backend labels.
 
-Không chỉ tăng threshold khi detector cảnh báo. Tìm nguồn tạo nhiều meters và loại dimension không cần thiết.
+Do not simply raise the threshold when the detector warns. Find the source creating many meters and remove the unnecessary dimension.
 
-## 14. Kiểm soát dữ liệu trong traces và logs
+## 14. Controlling data in traces and logs
 
-Micrometer Observation có thể đưa high-cardinality KeyValues vào traces. Điều này giúp tracing backend tìm một execution cụ thể nhưng cũng có thể tạo kho dữ liệu chứa identifier cá nhân.
+Micrometer Observation can place high-cardinality KeyValues into traces. This helps the tracing backend locate a specific execution but can also create a data store containing personal identifiers.
 
-Trước khi thêm attribute vào trace, hãy hỏi:
+Before adding an attribute to a trace, ask:
 
-1. Giá trị có phải dữ liệu cá nhân hoặc bí mật không?
-2. Nó có thực sự cần để điều tra trace không?
-3. Có thể thay bằng operation/outcome/category hoặc reference ít nhạy cảm hơn không?
-4. Tracing backend có quyền truy cập và retention phù hợp không?
-5. Giá trị có thể bị copy vào logs, span events hoặc error reports không?
+1. Is the value personal data or a secret?
+2. Is it genuinely needed to investigate traces?
+3. Can it be replaced by operation/outcome/category or a less sensitive reference?
+4. Does the tracing backend have appropriate access controls and retention?
+5. Could the value be copied into logs, span events, or error reports?
 
-Với logs:
+For logs:
 
-- Không log access token, password, cookie hoặc authorization header.
-- Không log toàn bộ request/response body theo mặc định.
-- Redact/mask email, phone, payment data và identifier không cần thiết.
-- Giới hạn quyền đọc log và thời hạn lưu trữ.
-- Sanitize dữ liệu đầu vào để tránh log injection.
+- Do not log access tokens, passwords, cookies, or authorization headers.
+- Do not log full request/response bodies by default.
+- Redact/mask emails, phone numbers, payment data, and unnecessary identifiers.
+- Restrict log read permissions and retention duration.
+- Sanitize input data to prevent log injection.
 
-Redaction ở Collector hoặc log backend là defense-in-depth. Tốt nhất là tránh tạo dữ liệu nhạy cảm tại nguồn vì dữ liệu có thể đã đi qua queue, file tạm hoặc exporter trước khi được redact.
+Redaction at the Collector or log backend is defense-in-depth. It is best to avoid generating sensitive data at the source because data may have already passed through queues, temporary files, or exporters before redaction.
 
-## 15. Xử lý khi PII đã bị đưa vào metric
+## 15. Handling cases where PII has already been put into metrics
 
-Nếu phát hiện metric chứa dữ liệu cá nhân:
+If a metric is found to contain personal data:
 
-1. **Ngăn phát sinh mới:** sửa instrumentation hoặc áp dụng filter ở nguồn để dừng export giá trị nhạy cảm.
-2. **Xác định phạm vi:** metric names, label keys, thời điểm bắt đầu, service instances, registry và backend nhận dữ liệu.
-3. **Xác định bản sao:** kiểm tra Prometheus, remote-write destinations, long-term storage, dashboards, snapshots và backups.
-4. **Đánh giá rủi ro:** xác định dữ liệu nào bị lộ, ai có quyền truy cập, khả năng liên kết/tái nhận diện và thời gian lưu.
-5. **Xử lý dữ liệu đã lưu:** thực hiện quy trình xóa/retention hoặc xử lý sự cố theo chính sách tổ chức và khả năng của backend. Xóa label khỏi code không xóa time series đã ingest.
-6. **Kiểm tra consumer:** cập nhật dashboard, recording rules, alert và query không còn phụ thuộc label nhạy cảm.
-7. **Xác minh:** scrape lại, kiểm tra backend và xác nhận không còn giá trị test/production bị rò rỉ.
-8. **Ghi nhận:** lưu nguyên nhân gốc, phạm vi ảnh hưởng, quyết định xử lý và kiểm thử ngăn tái diễn.
+1. **Stop new occurrences:** fix instrumentation or apply a filter at the source to halt exporting sensitive values.
+2. **Determine scope:** metric names, label keys, start time, service instances, registries, and receiving backends.
+3. **Identify copies:** check Prometheus, remote-write destinations, long-term storage, dashboards, snapshots, and backups.
+4. **Assess risk:** determine what data was exposed, who had access, linkability/re-identification risk, and retention duration.
+5. **Handle stored data:** execute deletion/retention or incident procedures per organizational policy and backend capabilities. Removing a label from code does not delete already-ingested time series.
+6. **Check consumers:** update dashboards, recording rules, alerts, and queries so they no longer depend on the sensitive label.
+7. **Verify:** re-scrape, inspect the backend, and confirm no leaked test/production values remain.
+8. **Document:** record root cause, impact scope, remediation decisions, and regression tests.
 
-Không tự xóa dữ liệu production theo cách thủ công khi chưa xác định retention, legal hold, backup và quy trình incident/data request của tổ chức.
+Do not manually delete production data before verifying retention, legal hold, backups, and organizational incident/data-request procedures.
 
-## 16. Checklist review instrumentation
+## 16. Instrumentation review checklist
 
-### Trước khi merge
+### Before merging
 
-- [ ] Mỗi metric có mục đích vận hành cụ thể.
-- [ ] Tên metric và tag keys được định nghĩa rõ.
-- [ ] Mọi tag value đến từ enum/allowlist hoặc route template.
-- [ ] Không có email, phone, name, user/customer ID hoặc session/request ID trong metric labels.
-- [ ] Không có token, cookie, query string hoặc exception message trong label.
-- [ ] Không dùng hash của identifier cá nhân để tạo metric dimension.
-- [ ] Cardinality được ước lượng theo tổ hợp tag values.
-- [ ] Custom Observation tách low-cardinality values khỏi metadata chỉ dành cho trace.
-- [ ] MeterFilter được dùng như lớp bảo vệ bổ sung khi cần.
-- [ ] Có unit/integration test kiểm tra tag keys và values.
+- [ ] Every metric has a clear operational purpose.
+- [ ] Metric names and tag keys are clearly defined.
+- [ ] Every tag value comes from an enum/allowlist or route template.
+- [ ] No email, phone, name, user/customer ID, or session/request ID in metric labels.
+- [ ] No tokens, cookies, query strings, or exception messages in labels.
+- [ ] No hashes of personal identifiers used to create metric dimensions.
+- [ ] Cardinality is estimated by combinations of tag values.
+- [ ] Custom Observations separate low-cardinality values from trace-only metadata.
+- [ ] MeterFilter is used as an additional safeguard where needed.
+- [ ] Unit/integration tests verify tag keys and values.
 
-### Trước khi deploy
+### Before deploying
 
-- [ ] Prometheus exposition không chứa dữ liệu cá nhân test.
-- [ ] Dashboard/alert chỉ group theo dimension đã duyệt.
-- [ ] Collector/exporter không thêm lại label nhạy cảm.
-- [ ] Logs/traces có redaction, access control và retention phù hợp.
-- [ ] Backend và backup có chính sách xóa/retention phù hợp.
-- [ ] Có owner chịu trách nhiệm cho metric schema.
+- [ ] Prometheus exposition contains no test personal data.
+- [ ] Dashboards/alerts group only by approved dimensions.
+- [ ] Collectors/exporters do not re-introduce sensitive labels.
+- [ ] Logs/traces have appropriate redaction, access control, and retention.
+- [ ] Backends and backups have appropriate deletion/retention policies.
+- [ ] An owner is assigned responsibility for the metric schema.
 
-## 17. Bài thực hành
+## 17. Practice exercise
 
-Chuẩn bị ứng dụng Spring Modulith có module order, inventory và billing, Micrometer, Actuator và Prometheus registry.
+Prepare a Spring Modulith application with `order`, `inventory`, and `billing` modules, Micrometer, Actuator, and a Prometheus registry.
 
-1. Tạo một counter module.events.published với labels module và event_type.
-2. Tạo metric listener completion với module, event_type và outcome.
-3. Tạo một meter thử nghiệm có tag email bằng dữ liệu giả lập.
-4. Thêm MeterFilter để bỏ email, userId và customerId.
-5. Kiểm tra registry và Prometheus exposition không còn các tag keys đó.
-6. Thử đưa email vào Observation high-cardinality metadata; xác nhận giá trị vẫn có thể xuất hiện trong trace và loại bỏ nó khỏi instrumentation.
-7. Thử thêm URL chứa ID vào HTTP metric; thay bằng route template.
-8. Thêm High Cardinality Tags Detector và tạo nhiều giá trị synthetic để quan sát cảnh báo.
-9. Kiểm tra dashboard không group theo user/customer identifier.
-10. Viết test tự động fail nếu một metric mới có tag key thuộc danh sách cấm.
-11. Ghi lại số series trước/sau và chứng minh số series không tăng theo số lượng synthetic users.
-12. Xác nhận logs/traces chỉ giữ metadata được phê duyệt và có chính sách truy cập/retention.
+1. Create a `module.events.published` counter with `module` and `event_type` labels.
+2. Create a listener completion metric with `module`, `event_type`, and `outcome`.
+3. Create an experimental meter with an `email` tag using synthetic data.
+4. Add a `MeterFilter` to ignore `email`, `userId`, and `customerId`.
+5. Verify the registry and Prometheus exposition no longer contain those tag keys.
+6. Try putting an email into Observation high-cardinality metadata; confirm the value can still appear in traces and remove it from instrumentation.
+7. Try adding a URL containing an ID to an HTTP metric; replace it with a route template.
+8. Add High Cardinality Tags Detector and generate many synthetic values to observe the warning.
+9. Verify dashboards do not group by user/customer identifiers.
+10. Write an automated test that fails if a new metric has a tag key from the forbidden list.
+11. Record series counts before/after and demonstrate that series count does not grow with the number of synthetic users.
+12. Confirm logs/traces retain only approved metadata and have access/retention policies.
 
-Mẫu ghi kết quả:
+Result recording template:
 
-| Kịch bản | Tag/attribute | Registry metric | Trace | Kết quả mong đợi |
+| Scenario | Tag/attribute | Registry metric | Trace | Expected result |
 | --- | --- | --- | --- | --- |
-| Event publication | module, event_type | Có | Có thể có | Được phép nếu allowlist |
-| Listener outcome | outcome | Có | Có thể có | Chỉ dùng enum |
-| Email test | email | Không | Không nếu không có mục đích được duyệt | Bị chặn tại nguồn/filter |
-| Customer ID test | customerId | Không | Không mặc định | Không xuất ra telemetry |
-| Route có ID | /orders/123 | Không | Có thể được chuẩn hóa | Metric dùng route template |
-| Exception có payload | raw message | Không | Không mặc định | Dùng error category cố định |
+| Event publication | module, event_type | Yes | May have | Allowed if allowlisted |
+| Listener outcome | outcome | Yes | May have | Enum only |
+| Email test | email | No | No unless approved purpose exists | Blocked at source/filter |
+| Customer ID test | customerId | No | No by default | Not emitted to telemetry |
+| Route with ID | /orders/123 | No | May be normalized | Metric uses route template |
+| Exception with payload | raw message | No | No by default | Use fixed error category |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao mỗi labelset mới có thể tạo một time series mới?
-2. Cardinality thấp có đủ để chứng minh dữ liệu không nhạy cảm không?
-3. Vì sao high-cardinality metadata userId vẫn có rủi ro riêng tư?
-4. Hash email có làm giảm cardinality không?
-5. Vì sao module.events.published phù hợp hơn metric có order_id?
-6. MeterFilter bảo vệ được những đường export nào và không bảo vệ được những đường nào?
-7. Vì sao route template an toàn hơn full URL?
-8. High Cardinality Tags Detector phát hiện điều gì và không phát hiện điều gì?
-9. Nếu metric backend đã lưu email, xóa tag trong code có xóa dữ liệu lịch sử không?
-10. Khi cần phân tích theo từng khách hàng, nên dùng loại hệ thống và kiểm soát nào?
+1. Why can each new labelset create a new time series?
+2. Is low cardinality sufficient to prove data is non-sensitive?
+3. Why does high-cardinality `userId` metadata still carry privacy risk?
+4. Does hashing an email reduce cardinality?
+5. Why is `module.events.published` better than a metric carrying `order_id`?
+6. Which export paths does `MeterFilter` protect and which does it not protect?
+7. Why is a route template safer than a full URL?
+8. What does High Cardinality Tags Detector detect and what does it miss?
+9. If a metric backend has already stored emails, does removing the tag in code delete historical data?
+10. When per-customer analysis is needed, what type of system and controls should be used?
 
-## 18. Tổng kết
+## 18. Summary
 
-Metrics là dữ liệu tổng hợp phục vụ vận hành. Mỗi tổ hợp metric name và label values có thể tạo một time series, vì vậy các identifier không giới hạn như email, phone, user/customer ID, session ID, request ID hoặc trace ID vừa làm tăng cardinality vừa tạo rủi ro riêng tư. Cardinality thấp cũng không tự động có nghĩa dữ liệu được phép sử dụng; cần đánh giá cả độ nhạy cảm và khả năng liên kết.
+Metrics are aggregated data for operations. Every combination of metric name and label values can create a time series, so unbounded identifiers such as email, phone, user/customer ID, session ID, request ID, or trace ID both inflate cardinality and introduce privacy risks. Low cardinality does not automatically mean data is permitted either; both sensitivity and linkability must be evaluated.
 
-Trong Spring Boot/Micrometer, hãy dùng low-cardinality keys có allowlist như module, event type, operation và outcome. Không đưa PII vào low-cardinality hoặc high-cardinality observation values. High-cardinality values chỉ đi vào traces theo cơ chế mặc định của Observation, nhưng trace backend vẫn cần chính sách riêng. MeterFilter và High Cardinality Tags Detector là lớp phòng vệ bổ sung, không thay thế việc sửa instrumentation tại nguồn.
+In Spring Boot/Micrometer, use allowlisted low-cardinality keys such as module, event type, operation, and outcome. Do not put PII into low-cardinality or high-cardinality observation values. High-cardinality values only go to traces under Observation's default behavior, yet the trace backend still requires its own policy. MeterFilter and High Cardinality Tags Detector are additional defense layers, not replacements for fixing instrumentation at the source.
 
-Với Spring Modulith, metrics theo module/event type và listener outcome đủ để quan sát tương tác giữa các application modules. Khi cần điều tra một giao dịch, dùng logs/traces đã redact và được bảo vệ phù hợp. Kiểm thử exposition, tag allowlist và quy trình xử lý dữ liệu đã ingest để bảo đảm telemetry hữu ích mà không trở thành nơi lưu trữ dữ liệu cá nhân.
+With Spring Modulith, metrics by module/event type and listener outcome suffice to observe interactions between application modules. When investigating a specific transaction, use properly redacted and protected logs/traces. Test exposition, tag allowlists, and ingested data handling procedures to keep telemetry useful without turning it into a personal data store.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Observability: Low and High Cardinality KeyValues](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
 - [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html).

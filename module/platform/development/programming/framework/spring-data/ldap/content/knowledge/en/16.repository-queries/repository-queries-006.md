@@ -1,16 +1,16 @@
-# Vai trò của objectClasses trong phạm vi truy vấn thực thể
+# The Role of objectClasses in Entity Query Scope
 
-Trong chương **Truy vấn Repository** của **SPRING_DATA_LDAP**, một câu hỏi thường xuất hiện khi chuyển từ `LdapTemplate` sang Spring Data LDAP là: **repository biết entry nào trong directory thuộc kiểu đối tượng Java đang truy vấn bằng cách nào?** LDAP không có bảng `person` như cơ sở dữ liệu quan hệ. Các entry được đặt trong cây Distinguished Name (DN), có thuộc tính đa trị `objectClass` và phải tuân thủ schema.
+In the **Repository Queries** chapter of **SPRING_DATA_LDAP**, a question that often comes up when moving from `LdapTemplate` to Spring Data LDAP is: **how does the repository know which directory entries belong to the Java object type being queried?** LDAP does not have a `person` table like a relational database. Entries live inside a Distinguished Name (DN) tree, carry a multi-valued `objectClass` attribute, and must obey a schema.
 
-Trong Spring LDAP Object-Directory Mapping (ODM), annotation **`@Entry(base = "...", objectClasses = {...})`** mô tả vị trí và loại entry mà một lớp Java đại diện. Spring Data LDAP sử dụng mô hình này khi cung cấp `LdapRepository` và các truy vấn theo thuộc tính. Vì vậy, muốn hiểu tại sao `findByUid("lan")` có hoặc không có kết quả, không thể chỉ nhìn tên method: cần xem **base DN, phạm vi tìm kiếm, objectClasses, filter do repository tạo, quyền Bind và dữ liệu thực tế**.
+In Spring LDAP Object-Directory Mapping (ODM), the **`@Entry(base = "...", objectClasses = {...})`** annotation describes the location and entry type a Java class represents. Spring Data LDAP builds on this model when providing `LdapRepository` and attribute-based queries. Therefore, to understand why `findByUid("lan")` returns or misses results, you cannot look only at the method name: you must consider **base DN, search scope, objectClasses, repository-generated filters, Bind permissions, and actual directory data**.
 
-Ví dụ một directory chứa cả nhân viên, tài khoản dịch vụ và nhóm. Mọi entry có thể có `cn`, nhưng không phải entry nào cũng có `objectClass=inetOrgPerson`. Một repository dành cho nhân viên phải hướng tới đúng **tập entry có loại phù hợp** thay vì đọc cả nhóm hoặc tài khoản không thuộc hợp đồng dữ liệu.
+For example, a directory may contain employees, service accounts, and groups. Every entry might have `cn`, yet not every entry has `objectClass=inetOrgPerson`. A repository intended for employees must target the right **set of entries of the matching type** rather than reading groups or accounts outside the data contract.
 
-**Mục tiêu:** giải thích vai trò của `objectClass` trong schema và filter LDAP, ý nghĩa `objectClasses` của `@Entry`, quan hệ giữa loại entry với base DN và derived queries, cách đọc/truy vấn bằng Spring Data LDAP và `LdapTemplate`, xử lý schema hỗn hợp, lỗi thường gặp, bảo mật và kiểm thử với directory thật.
+**Goal:** explain the role of `objectClass` in LDAP schemas and filters, the meaning of `@Entry.objectClasses`, the relationship between entry type, base DN, and derived queries, how to read/query using Spring Data LDAP and `LdapTemplate`, handling mixed schemas, common pitfalls, security, and testing against a real directory.
 
-## 1. Một cây LDAP có nhiều loại entry
+## 1. An LDAP Tree Contains Multiple Entry Types
 
-Xét cây dữ liệu ví dụ:
+Consider an example directory tree:
 
 ```text
 dc=example,dc=org
@@ -24,36 +24,36 @@ dc=example,dc=org
     └── cn=engineering    [posixGroup]
 ```
 
-Các tên trong ngoặc vuông chỉ những `objectClass` tiêu biểu; mỗi entry thực tế còn có thể chứa `top` và những lớp cha theo schema. Các objectClass của tài khoản dịch vụ trong ví dụ là một lựa chọn mô hình minh họa, không phải định nghĩa bắt buộc của mọi directory.
+The names in brackets indicate representative `objectClass` values; real entries may also include `top` and parent classes required by the schema. The objectClasses for the service account in this example represent one illustrative modeling choice, not a mandatory definition across all directories.
 
-Đặc điểm:
+Key characteristics:
 
-- **DN** xác định vị trí entry, ví dụ `uid=lan,ou=people,dc=example,dc=org`.
-- **`objectClass`** xác định entry thuộc những lớp đối tượng LDAP nào và góp phần quy định thuộc tính bắt buộc/tùy chọn.
-- **`uid`**, `cn`, `mail`, `gidNumber` là **attribute** phục vụ dữ liệu và tìm kiếm, không phải toàn bộ định nghĩa kiểu entry.
-- **Base DN** và **scope** xác định nhánh cây được xem xét; `objectClass` thu hẹp tiếp theo loại dữ liệu.
-- **ACL** có thể ẩn entry hoặc thuộc tính dù filter và schema đều hợp lệ.
+- **DN** identifies an entry's location, e.g., `uid=lan,ou=people,dc=example,dc=org`.
+- **`objectClass`** determines which LDAP object classes the entry belongs to and helps govern required/optional attributes.
+- **`uid`**, `cn`, `mail`, and `gidNumber` are **attributes** used for data and searching, not the complete definition of entry type.
+- **Base DN** and **scope** define which subtree is examined; `objectClass` further narrows results by data type.
+- **ACLs** can hide entries or attributes even when the filter and schema are completely valid.
 
-Giả sử ứng dụng có `PersonRepository` dành cho `inetOrgPerson` dưới `ou=people`. Khi tìm `uid=lan`, nó cần phân biệt Lan với entry thuộc kiểu nhóm `posixGroup`, cũng như entry kiểu khác ở `ou=services`.
+Suppose an application has a `PersonRepository` for `inetOrgPerson` under `ou=people`. When searching for `uid=lan`, it must distinguish Lan from group entries of type `posixGroup`, as well as different entry types in `ou=services`.
 
-### 1.1. Mô hình tập hợp phạm vi truy vấn
+### 1.1. Set Model of Query Scope
 
-Có thể hình dung tập kết quả hợp lệ qua các điều kiện:
+You can picture the valid result set through these intersections:
 
 ```text
-Tập kết quả của repository
-    ⊆ entry nằm trong search base và scope
-    ∩ entry phù hợp loại objectClass mà mapping/query yêu cầu
-    ∩ entry thỏa filter theo thuộc tính (uid, mail...)
-    ∩ entry và thuộc tính được Bind account nhìn thấy
-    ∩ phần kết quả thực sự được server/client xử lý hoàn chỉnh
+Repository result set
+    ⊆ entries within search base and scope
+    ∩ entries matching objectClass type required by mapping/query
+    ∩ entries satisfying attribute filters (uid, mail...)
+    ∩ entries and attributes visible to the Bind account
+    ∩ partial or full results actually returned within server/client limits
 ```
 
-Đây là **mô hình giải thích**, không phải khẳng định mỗi repository method đều tạo đúng một LDAP Search với cùng filter vật lý. Tùy phiên bản Spring Data LDAP/Spring LDAP, thao tác `findById`, `findAll`, derived query và custom implementation có thể dùng đường đi khác nhau. Khi cần cam kết chính xác về filter, hãy **kiểm tra request thực tế trong integration test**.
+This is an **explanatory model**, not a claim that every repository method generates the exact same physical LDAP Search filter. Depending on the Spring Data LDAP / Spring LDAP version, `findById`, `findAll`, derived queries, and custom implementations may take different paths. When exact wire-level filter guarantees matter, **verify the actual requests in integration tests**.
 
 ```mermaid
 flowchart LR
-    A["ContextSource\nendpoint, Bind, base chung"] --> Q["LdapRepository query"]
+    A["ContextSource\nendpoint, Bind, common base"] --> Q["LdapRepository query"]
     B["@Entry\nbase + objectClasses"] --> Q
     C["Derived method\nfindByUid(value)"] --> Q
     Q --> S["LDAP Search\nbase + scope + filter"]
@@ -62,9 +62,9 @@ flowchart LR
     M --> R["Repository result"]
 ```
 
-## 2. objectClass là thuộc tính schema, không phải tên Java class
+## 2. objectClass Is a Schema Attribute, Not a Java Class Name
 
-Trong LDAP, `objectClass` là một thuộc tính chứa **một hoặc nhiều giá trị** nhận diện các loại object class được khai báo trong schema. Ví dụ một entry nhân viên:
+In LDAP, `objectClass` is an attribute holding **one or more values** identifying the object class types declared in the schema. Example of an employee entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -82,25 +82,25 @@ gidNumber: 21000
 homeDirectory: /home/lan
 ```
 
-Entry này đồng thời phục vụ hồ sơ nhân viên và thuộc tính POSIX. `inetOrgPerson` thường được dùng làm **structural object class** cho một loại person entry; `posixAccount` theo schema RFC 2307 thường là **auxiliary object class** bổ sung thuộc tính POSIX.
+This entry simultaneously serves as an employee profile and carries POSIX attributes. `inetOrgPerson` is typically used as the **structural object class** for a person entry; `posixAccount` under RFC 2307 is typically an **auxiliary object class** adding POSIX attributes.
 
-Với schema minh họa trên, các thuộc tính bắt buộc như `cn`, `sn`, `uidNumber`, `gidNumber` và `homeDirectory` phải được cung cấp theo những object class áp dụng. Chỉ ghi `objectClass: inetOrgPerson` rồi bỏ thiếu thuộc tính bắt buộc không có nghĩa server sẽ tự điền chúng.
+With the illustrative schema above, required attributes such as `cn`, `sn`, `uidNumber`, `gidNumber`, and `homeDirectory` must be supplied according to the applied object classes. Merely writing `objectClass: inetOrgPerson` while omitting required attributes does not cause the server to auto-fill them.
 
-### 2.1. Structural, auxiliary và abstract object classes
+### 2.1. Structural, Auxiliary, and Abstract Object Classes
 
-| Loại object class | Vai trò | Ví dụ | Hệ quả cho entity |
+| Object Class Kind | Role | Examples | Consequence for Entities |
 | --- | --- | --- | --- |
-| **STRUCTURAL** | Xác định loại entry theo chuỗi lớp cấu trúc, với quy tắc ràng buộc của schema | `person`, `organizationalPerson`, `inetOrgPerson` | Entity phải tương thích mô hình entry thực tế |
-| **AUXILIARY** | Bổ sung các thuộc tính/khả năng cho entry | `posixAccount` trong RFC 2307, một số lớp tùy chỉnh | Một entry có thể vừa là person vừa mang dữ liệu bổ sung |
-| **ABSTRACT** | Là lớp cơ sở trong cây kế thừa schema, không dùng làm kiểu structural cuối độc lập | `top` | Rất nhiều entry có lớp này; filter `(objectClass=top)` thường quá rộng |
+| **STRUCTURAL** | Defines the entry type along a structural class chain with schema constraints | `person`, `organizationalPerson`, `inetOrgPerson` | Entity must match the real entry model |
+| **AUXILIARY** | Adds extra attributes/capabilities to an entry | `posixAccount` in RFC 2307, custom classes | One entry can be both a person and carry extra data |
+| **ABSTRACT** | Base class in schema inheritance, not used standalone as the final structural type | `top` | Nearly every entry has this; filter `(objectClass=top)` is usually too broad |
 
-Không thể tùy tiện kết hợp hai lớp structural không tương thích để làm entry vừa là `person` vừa là `posixGroup`. LDAP schema xác định mối quan hệ kế thừa và các tổ hợp được phép; một directory có thể từ chối entry với **`objectClassViolation` (LDAP result code 65)**.
+You cannot arbitrarily combine two incompatible structural classes to make an entry both a `person` and a `posixGroup`. The LDAP schema defines inheritance relationships and permitted combinations; a directory may reject invalid entries with **`objectClassViolation` (LDAP result code 65)**.
 
-Điểm cần nhớ: **entity Java không thay thế LDAP schema**. Annotation là mô tả cho mapper; directory vẫn là bên có quyền quyết định entry hợp lệ hay không.
+Key point: **a Java entity does not replace the LDAP schema**. Annotations describe metadata for the mapper; the directory still decides whether an entry is valid.
 
-### 2.2. objectClass là đa trị, không phải discriminator duy nhất
+### 2.2. objectClass Is Multi-Valued, Not a Single Discriminator
 
-Một entry người dùng có thể mang:
+A user entry can carry:
 
 ```text
 objectClass: top
@@ -110,31 +110,31 @@ objectClass: inetOrgPerson
 objectClass: posixAccount
 ```
 
-Do đó:
+Consequently:
 
-- `(objectClass=inetOrgPerson)` có thể khớp entry Lan.
-- `(objectClass=posixAccount)` cũng có thể khớp **chính entry đó**.
-- `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))` yêu cầu **cả hai** điều kiện trên cùng entry.
-- `(|(objectClass=inetOrgPerson)(objectClass=posixAccount))` yêu cầu **ít nhất một** trong hai loại.
+- `(objectClass=inetOrgPerson)` matches Lan's entry.
+- `(objectClass=posixAccount)` also matches **that very same entry**.
+- `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))` requires **both** conditions on the same entry.
+- `(|(objectClass=inetOrgPerson)(objectClass=posixAccount))` requires **at least one** of the two types.
 
-Một entry nhiều objectClass **không phải** năm entry khác nhau. Nó vẫn có **một DN** và một tập thuộc tính được schema ràng buộc.
+An entry with five `objectClass` values is **not** five different entries. It still has **one DN** and one schema-constrained set of attributes.
 
-### 2.3. Kế thừa object class và câu hỏi “person có bao gồm inetOrgPerson?”
+### 2.3. Object Class Inheritance and "Does person Include inetOrgPerson?"
 
-`inetOrgPerson` là lớp structural nằm trong chuỗi kế thừa của `organizationalPerson` và `person`. Directory thực tế thường biểu diễn các lớp liên quan trong attribute `objectClass` như LDIF ở trên, nhưng cách server áp dụng matching rule, chuẩn hóa hoặc triển khai schema cần được kiểm chứng.
+`inetOrgPerson` is a structural class in the inheritance chain of `organizationalPerson` and `person`. Real directories typically list the related classes in the `objectClass` attribute as shown in the LDIF above, though how servers apply matching rules, normalization, or schema enforcement must be verified.
 
-Không nên viết một repository quá rộng chỉ với `objectClasses={"person"}` nếu yêu cầu chỉ xử lý những entry `inetOrgPerson`. Một tập query rộng có thể khiến adapter cố ánh xạ account legacy thiếu `mail` hoặc dữ liệu không có trường nghiệp vụ dự kiến.
+Do not write an overly broad repository with `objectClasses={"person"}` if requirements only target `inetOrgPerson` entries. Too broad a query may cause the adapter to map legacy accounts missing `mail` or entries lacking expected business fields.
 
-Ngược lại, khi hệ thống cần đọc **cả** `organizationalPerson` legacy **và** `inetOrgPerson`, phải thiết kế đúng hợp đồng cho **hai mô hình dữ liệu**; không tự tin rằng một entity với các field bắt buộc cho subtype sẽ đọc được mọi entry thuộc lớp cha.
+Conversely, when a system must read **both** legacy `organizationalPerson` **and** `inetOrgPerson` entries, design proper contracts for **both data models**; do not assume one entity expecting subtype fields can safely read every superclass entry.
 
-## 3. @Entry(objectClasses) mô tả kiểu entity được repository quản lý
+## 3. @Entry(objectClasses) Describes the Entity Type Managed by the Repository
 
-Trong Spring LDAP ODM, `@Entry` nằm ở package `org.springframework.ldap.odm.annotations`. Nó cung cấp hai thông tin rất quan trọng:
+In Spring LDAP ODM, `@Entry` resides in `org.springframework.ldap.odm.annotations`. It supplies two critical pieces of information:
 
-1. **`base`**: DN cơ sở tương đối mà entity được quản lý.
-2. **`objectClasses`**: tập object class mô tả loại LDAP entry gắn với Java entity đó.
+1. **`base`**: relative base DN under which the entity is managed.
+2. **`objectClasses`**: set of object classes describing the LDAP entry type bound to that Java entity.
 
-Ví dụ:
+Example:
 
 ```java
 import javax.naming.Name;
@@ -172,35 +172,35 @@ public class PersonEntry {
 }
 ```
 
-Từ khai báo này, hệ thống biết entity `PersonEntry` đại diện entry thuộc loại `inetOrgPerson`, nằm dưới nhánh `ou=people` trong bối cảnh base DN của `ContextSource`.
+From this declaration, the framework knows `PersonEntry` represents entries of type `inetOrgPerson` located under `ou=people` relative to the `ContextSource` base DN.
 
-**Ba điều dễ nhầm:**
+**Three common misconceptions:**
 
-- `objectClasses = {"inetOrgPerson"}` là danh sách **giá trị schema LDAP**, không phải tên class Java `PersonEntry`.
-- `base = "ou=people"` **không** tự tạo OU này trên directory; OU phải tồn tại và account Bind phải được phép truy cập.
-- Annotation **không cấp ACL**, không bảo đảm dữ liệu tồn tại và không làm cho filter bất kỳ thành an toàn.
+- `objectClasses = {"inetOrgPerson"}` lists **LDAP schema values**, not the Java class name `PersonEntry`.
+- `base = "ou=people"` does **not** create that OU in the directory; the OU must already exist and the Bind account must have access.
+- Annotations **do not grant ACLs**, guarantee data exists, or make arbitrary filters safe.
 
-### 3.1. Vì sao giá trị objectClasses quan trọng cho query?
+### 3.1. Why objectClasses Values Matter for Queries
 
-Thông tin loại entity giúp ORM/repository xây dựng hoặc giới hạn việc tìm kiếm những entry tương ứng với domain type. Trong triển khai thông dụng, **điều kiện objectClass là một phần ràng buộc kiểu** bên cạnh filter của derived query. Tuy nhiên, cách triển khai cụ thể, việc kết hợp nhiều `objectClasses` và hành vi từng method phải được kiểm tra theo **phiên bản Spring Data LDAP/Spring LDAP**.
+Entity type metadata helps the ODM/repository build or constrain searches to entries matching the domain type. In typical implementations, **an `objectClass` condition acts as a type constraint** alongside derived query filters. However, exact implementation details, how multiple `objectClasses` combine, and per-method behavior must be checked against your **Spring Data LDAP / Spring LDAP version**.
 
-Ví dụ về ý định:
+Intent example:
 
 ```text
 Java:
     personRepository.findByUid("lan")
 
-Ràng buộc logic:
-    Search dưới ou=people
-    Entry có loại LDAP phù hợp với PersonEntry
-    Entry có uid khớp "lan"
+Logical constraints:
+    Search under ou=people
+    Entry has LDAP type matching PersonEntry
+    Entry has uid matching "lan"
 ```
 
-Không dùng mô tả logic ở trên để khẳng định mọi bản thư viện đều gửi đúng một chuỗi filter `(&(objectClass=inetOrgPerson)(uid=lan))`. Nếu một quy tắc bảo mật/kiểm toán phụ thuộc vào **filter trên wire**, hãy quan sát request hoặc kiểm chứng bằng integration test. Một custom repository implementation có thể viết query riêng, và `findById` có thể hoạt động khác với derived Search.
+Do not use this logical description to claim every library version sends the exact string `(&(objectClass=inetOrgPerson)(uid=lan))`. If a security or auditing rule depends on the **wire filter**, inspect actual requests or verify with integration tests. A custom repository implementation may craft its own query, and `findById` may behave differently from derived searches.
 
-## 4. Base DN, scope và objectClasses là ba ràng buộc khác nhau
+## 4. Base DN, Scope, and objectClasses Are Three Distinct Constraints
 
-Giả sử cấu hình Spring Boot:
+Suppose Spring Boot is configured as:
 
 ```yaml
 spring:
@@ -211,38 +211,38 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Với entity `@Entry(base = "ou=people")`:
+With `@Entry(base = "ou=people")`:
 
 ```text
 LDAP URL:            ldaps://directory.example.org:636
 ContextSource base:  dc=example,dc=org
 Entity base:         ou=people
-Base DN hiệu lực:    ou=people,dc=example,dc=org
+Effective Base DN:   ou=people,dc=example,dc=org
 ```
 
-URL cho biết **server**, còn base DN cho biết **nhánh dữ liệu**. Khi `ContextSource` đã thêm `dc=example,dc=org`, không truyền lại phần suffix vào một API vốn mong DN tương đối, nếu không query có thể hướng tới DN sai.
+The URL specifies the **server**, while the base DN specifies the **data branch**. Once `ContextSource` already configures `dc=example,dc=org`, do not pass that suffix again into APIs expecting relative DNs, or queries will target the wrong DN.
 
-| Tham số | Vai trò | Thay đổi gì khi chỉnh? |
+| Parameter | Role | What Changes When Edited? |
 | --- | --- | --- |
-| `ContextSource.urls` | Endpoint mạng/TLS | Kết nối tới directory/node khác |
-| `ContextSource.base` | Base chung của nguồn LDAP | Prefix/suffix của DN tương đối mà client sử dụng |
-| `@Entry(base=...)` | Nhánh quản lý entry loại này | Ranh giới vị trí entity của mapping/repository |
-| **Search scope** | `OBJECT`, `ONELEVEL` hay `SUBTREE` | Độ sâu tìm kiếm dưới base |
-| `@Entry(objectClasses=...)` | Loại LDAP entry mà entity đại diện | Tập object class dùng để xác định/giới hạn đối tượng |
-| Derived predicate | `uid`, `mail`, `cn`... | Điều kiện thuộc tính cụ thể của lời gọi |
-| LDAP ACL | Quyền thực tế của Bind identity | Những entry/thuộc tính được phép thấy |
+| `ContextSource.urls` | Network/TLS endpoint | Connects to a different directory/node |
+| `ContextSource.base` | Common base of the LDAP source | Prefix/suffix applied to relative DNs used by clients |
+| `@Entry(base=...)` | Subtree managing this entity type | Location boundary for entity mapping/repository |
+| **Search scope** | `OBJECT`, `ONELEVEL`, or `SUBTREE` | Depth of search under the base |
+| `@Entry(objectClasses=...)` | LDAP entry type represented by the entity | Object classes used to identify/constrain targets |
+| Derived predicate | `uid`, `mail`, `cn`... | Per-call attribute conditions |
+| LDAP ACL | Effective rights of the Bind identity | Which entries/attributes are visible |
 
-**Đổi objectClasses không làm Search tự đi qua mọi OU.** **Đổi base không tự thêm objectClass vào entry.** **Chọn SUBTREE không tự tìm xuyên mọi naming context** khi server có referral hoặc dữ liệu phân tán.
+**Changing `objectClasses` does not make searches span all OUs.** **Changing `base` does not add `objectClass` values to entries.** **Choosing `SUBTREE` does not automatically cross all naming contexts** when servers use referrals or distributed data.
 
-### 4.1. Ví dụ một nhóm được đặt sai dưới ou=people
+### 4.1. Example of a Group Misplaced Under ou=people
 
-Một directory có thể có entry nhóm `posixGroup` dưới `ou=people` vì lịch sử triển khai. Nếu chỉ tìm dưới `ou=people` mà không có điều kiện loại entry, một truy vấn tên `cn=engineering` có thể vô tình chọn nhóm. Ngược lại, lọc `objectClass=inetOrgPerson` ngăn entry nhóm đó xuất hiện trong truy vấn nhân viên.
+A directory might contain a `posixGroup` entry under `ou=people` for legacy reasons. Searching under `ou=people` without an entry-type constraint could accidentally match `cn=engineering` as a group. Conversely, filtering `objectClass=inetOrgPerson` prevents that group entry from appearing in employee queries.
 
-Đây là lý do kết hợp **vị trí** và **loại entry** thường có ý nghĩa hơn chỉ dựa vào quy ước folder. Nhưng nó vẫn cần **ACL của account** và kiểm tra DTO/authorization của ứng dụng.
+That is why combining **location** and **entry type** is usually more reliable than relying solely on folder conventions. Even so, you still need **account ACLs** and application-level DTO/authorization checks.
 
-## 5. LdapRepository và derived queries: hiểu tầng abstraction
+## 5. LdapRepository and Derived Queries: Understanding the Abstraction Layer
 
-Khai báo repository cho `PersonEntry`:
+Repository declaration for `PersonEntry`:
 
 ```java
 import java.util.List;
@@ -253,25 +253,25 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Phương thức `findByUid` mô tả điều kiện theo thuộc tính `uid` đã được ánh xạ qua `@Attribute`. Repository trả về entity Java được map từ LDAP entry, không phải SQL row.
+`findByUid` expresses a condition on the `uid` property mapped via `@Attribute`. The repository returns Java entities mapped from LDAP entries, not SQL rows.
 
-### 5.1. Cần xét tất cả điều kiện trước khi kết luận “không tìm thấy”
+### 5.1. Check All Conditions Before Concluding "Not Found"
 
-Nếu `personRepository.findByUid("lan")` trả danh sách rỗng, những khả năng gồm:
+If `personRepository.findByUid("lan")` returns an empty list, possible reasons include:
 
-- Entry Lan nằm ngoài `@Entry.base` hoặc ngoài search scope thực tế.
-- Entry có `uid=lan` nhưng `objectClass` không phù hợp với loại entity/query.
-- Directory dùng `uid` ở tên RDN nhưng thiếu hoặc không thể đọc thuộc tính `uid` trong filter như ứng dụng mong đợi.
-- Account Bind không có quyền search/read một số entry/thuộc tính.
-- Filter được dựng khác dự kiến bởi mapping hoặc custom implementation.
-- Directory có referral/continuation reference, giới hạn số kết quả hoặc lỗi bị application code xử lý sai.
-- Tài khoản ở server khác hoặc replication chưa đồng bộ.
+- Lan's entry is outside `@Entry.base` or outside the effective search scope.
+- An entry has `uid=lan`, but its `objectClass` does not match the entity/query type.
+- The directory uses `uid` in the RDN, yet the `uid` attribute is missing or unreadable in filters as expected.
+- The Bind account lacks search/read permissions for certain entries or attributes.
+- The filter was constructed differently than assumed by mapping or a custom implementation.
+- The directory returned referrals/continuation references, hit size limits, or errors were mishandled by application code.
+- The account resides on another server or replication has not yet converged.
 
-**Đừng sửa bằng cách bỏ điều kiện objectClass một cách mù quáng**: cách đó có thể làm lộ các entry ngoài hợp đồng và khiến entity mapping thất bại.
+**Never fix this by blindly removing the `objectClass` condition**: doing so can expose out-of-contract entries and break entity mapping.
 
-### 5.2. findByUid không đồng nghĩa UID duy nhất toàn directory
+### 5.2. findByUid Does Not Imply Directory-Wide UID Uniqueness
 
-UID có thể bị trùng ở hai OU hoặc hai naming context nếu chính sách tổ chức không kiểm soát. Vì vậy:
+UIDs can collide across two OUs or two naming contexts if organizational policy does not enforce uniqueness. Thus:
 
 ```text
 ou=people,dc=example,dc=org
@@ -281,20 +281,20 @@ ou=contractors,dc=example,dc=org
   uid=lan
 ```
 
-Một repository giới hạn ở `ou=people` có thể tìm một Lan; repository tìm toàn bộ subtree rộng hơn có thể gặp hai entry. Nếu nghiệp vụ cần định danh duy nhất, hãy xác định rõ namespace, ràng buộc duy nhất ở directory hoặc một định danh ổn định (ví dụ thuộc tính UUID do server cung cấp khi phù hợp), và xử lý kết quả nhiều entry minh bạch.
+A repository scoped to `ou=people` finds one Lan; a repository searching a broader subtree could encounter two entries. If business logic requires unique identifiers, define clear namespaces, directory-level uniqueness constraints, or a stable identifier (such as a server-managed UUID attribute when appropriate), and handle multi-entry results transparently.
 
-### 5.3. Derived query không tự xử lý mọi tính năng LDAP
+### 5.3. Derived Queries Do Not Handle Every LDAP Feature
 
-LdapRepository phù hợp với các thuộc tính và loại entry rõ ràng, nhưng:
+`LdapRepository` works well for straightforward attributes and entry types, but:
 
-- Không phải mọi toán tử derived query của **Spring Data JPA** đều áp dụng cho Spring Data LDAP.
-- Các thao tác phức tạp với Search scope, returning attributes, sort control, paging cookie hoặc filter OR nhiều objectClass có thể cần **custom adapter dùng `LdapTemplate`**.
-- Không mặc định `findAll()` là đồng bộ toàn bộ directory: server có size/time limit, referral, ACL và dữ liệu thay đổi.
-- Khi mapper nhận entry không đúng schema hoặc thiếu thuộc tính bắt buộc của DTO, ứng dụng phải xử lý rõ ràng thay vì coi nó là `null` hợp lệ ở mọi trường hợp.
+- Not every derived query operator from **Spring Data JPA** applies to Spring Data LDAP.
+- Complex operations involving search scope, returning attributes, sort controls, paging cookies, or OR filters across multiple objectClasses may require a **custom adapter using `LdapTemplate`**.
+- Never assume `findAll()` synchronizes the entire directory: servers enforce size/time limits, referrals, ACLs, and data changes concurrently.
+- When a mapper encounters an entry violating schema expectations or missing DTO-required attributes, handle it explicitly rather than treating `null` as valid in every case.
 
-## 6. So sánh với filter objectClass viết tường minh bằng LdapTemplate
+## 6. Comparing Against Explicit objectClass Filters via LdapTemplate
 
-Để quan sát chính xác logic “loại entry + thuộc tính”, có thể tự viết LDAP Search bằng `LdapTemplate`:
+To observe the "entry type + attribute" logic explicitly, you can write the LDAP Search directly with `LdapTemplate`:
 
 ```java
 import java.util.List;
@@ -346,7 +346,7 @@ public final class PersonSearchAdapter {
 }
 ```
 
-Ở đây biểu thức logic tương đương:
+Here the equivalent logical parameters are:
 
 ```text
 Base:   ou=people,dc=example,dc=org
@@ -355,37 +355,37 @@ Filter: (&(objectClass=inetOrgPerson)(uid=lan))
 Attrs:  uid, cn, mail
 ```
 
-`LdapQueryBuilder` thực hiện xử lý giá trị `uid` trong biểu thức filter theo quy tắc LDAP filter escaping, an toàn hơn nối chuỗi `"(uid=" + uid + ")"`. Tên attribute và objectClass trong ví dụ là **hằng số do code kiểm soát**, không phải input tự do từ HTTP.
+`LdapQueryBuilder` encodes the `uid` value according to LDAP filter escaping rules, which is safer than concatenating `"(uid=" + uid + ")"`. Attribute and `objectClass` names in the example are **constants controlled by code**, not arbitrary HTTP inputs.
 
-**Lưu ý mapping:** `first(...)` chỉ lấy giá trị đầu tiên. LDAP có thuộc tính tùy chọn và đa trị; với giá trị quan trọng phải kiểm tra thiếu/đa trị và quy tắc schema trước khi trả về DTO. `@Entry` không tự làm các kiểm tra nghiệp vụ này.
+**Mapping note:** `first(...)` takes only the first value. LDAP has optional and multi-valued attributes; for critical fields, check absence, multi-valuedness, and schema rules before returning DTOs. `@Entry` does not perform those business checks automatically.
 
-### 6.1. Vì sao cần code tường minh để đối chiếu với repository?
+### 6.1. Why Compare Explicit Code Against Repository Queries?
 
-Khi kết quả repository khác kỳ vọng:
+When repository results differ from expectations:
 
-1. Chạy truy vấn `LdapTemplate` với **cùng ContextSource, Bind principal, base, scope và filter kỳ vọng**.
-2. So tập DN/`uid` thu được với kết quả repository.
-3. Nếu `LdapTemplate` tìm được entry nhưng repository không có, kiểm tra annotation `@Entry`, `@Attribute`, cơ chế sinh filter/ODM mapping, tên property của derived query và phiên bản thư viện.
-4. Nếu cả hai đều không có kết quả, kiểm tra schema/entry thật, ACL, base/scope và khả năng directory trả response đầy đủ.
-5. Nếu `LdapTemplate` có entry nhưng mapper lỗi, phân biệt **lỗi ánh xạ** với **query không khớp**.
+1. Run an `LdapTemplate` query using the **same ContextSource, Bind principal, base, scope, and expected filter**.
+2. Compare the returned DN/`uid` set against the repository's output.
+3. If `LdapTemplate` finds the entry while the repository misses it, inspect `@Entry`, `@Attribute`, filter generation/ODM mapping, derived query property names, and library version.
+4. If both return nothing, verify actual schema/entries, ACLs, base/scope, and whether the directory returned complete responses.
+5. If `LdapTemplate` retrieves the entry while the mapper throws errors, distinguish **mapping failures** from **non-matching queries**.
 
-Không nên vô hiệu hóa đối chiếu objectClass chỉ để làm một unit test xanh; hãy sửa mô hình entity hoặc dữ liệu test theo contract thật.
+Never disable `objectClass` checks just to make a unit test pass; fix the entity model or test fixtures to match the real contract.
 
-## 7. Một objectClass hay nhiều objectClasses?
+## 7. One objectClass or Multiple objectClasses?
 
-LDAP cho phép nhiều giá trị `objectClass` trên một entry. Nhưng cần phân biệt **một entry mang nhiều lớp** với **truy vấn chấp nhận nhiều loại entry thay thế**.
+LDAP allows multiple `objectClass` values on a single entry. However, you must distinguish **one entry carrying multiple classes** from **a query accepting several alternative entry types**.
 
-### 7.1. Hai lớp đều bắt buộc
+### 7.1. Both Classes Required
 
-Nếu nghiệp vụ chỉ quản lý tài khoản nhân viên **vừa là `inetOrgPerson` vừa có thuộc tính POSIX**:
+If business logic manages only employee accounts that are **both `inetOrgPerson` and have POSIX attributes**:
 
 ```text
 (&(objectClass=inetOrgPerson)(objectClass=posixAccount))
 ```
 
-Điều kiện trên yêu cầu cả hai giá trị thuộc tính `objectClass` phải phù hợp. Nó loại bỏ một `inetOrgPerson` không được gắn `posixAccount` và loại bỏ entry `posixAccount` không thuộc loại nhân viên mong đợi.
+This condition requires both `objectClass` values to match. It excludes an `inetOrgPerson` lacking `posixAccount` as well as a `posixAccount` entry that is not of the expected employee class.
 
-Ví dụ Spring LDAP:
+Spring LDAP example:
 
 ```java
 LdapQuery posixPeople = LdapQueryBuilder.query()
@@ -395,19 +395,19 @@ LdapQuery posixPeople = LdapQueryBuilder.query()
     .and("objectClass").is("posixAccount");
 ```
 
-Ở đoạn code minh họa, giả định các import `LdapQuery`, `LdapQueryBuilder` và `SearchScope` giống mục 6. **Không suy ra rằng khai báo `@Entry(objectClasses = {"inetOrgPerson", "posixAccount"})` ở mọi phiên bản thư viện sẽ chính xác tương đương đoạn AND trên:** cách annotation được sử dụng và tổ hợp điều kiện cần được xác nhận trong phiên bản thực tế.
+This snippet assumes the same `LdapQuery`, `LdapQueryBuilder`, and `SearchScope` imports as section 6. **Do not assume `@Entry(objectClasses = {"inetOrgPerson", "posixAccount"})` behaves identically to the AND filter above across all library versions:** verify how the annotation is processed and combined in your actual version.
 
-### 7.2. Một trong nhiều loại entry được chấp nhận
+### 7.2. Any One of Several Entry Types Accepted
 
-Nếu cần tìm cả `inetOrgPerson` mới và `organizationalPerson` legacy, ý định **OR** là:
+If you need to find both modern `inetOrgPerson` and legacy `organizationalPerson` entries, the **OR** intent is:
 
 ```text
 (|(objectClass=inetOrgPerson)(objectClass=organizationalPerson))
 ```
 
-Lưu ý: vì các lớp trong chuỗi kế thừa có liên hệ, điều kiện OR ở trên có thể rộng hơn cách bạn nghĩ. Có thể cả entry `inetOrgPerson` cũng thỏa `organizationalPerson` theo giá trị/schema server, nên **OR không tạo ra hai tập loại rời nhau**.
+Note: because classes in an inheritance chain are related, this OR condition may match more broadly than you expect. An `inetOrgPerson` entry typically also satisfies `organizationalPerson` per server values/schema, so **OR does not yield two disjoint type sets**.
 
-Với filter tường minh, có thể xây OR bằng Spring LDAP:
+With explicit filters, you can build OR in Spring LDAP:
 
 ```java
 import org.springframework.ldap.filter.EqualsFilter;
@@ -418,32 +418,32 @@ acceptedTypes.or(new EqualsFilter("objectClass", "inetOrgPerson"));
 acceptedTypes.or(new EqualsFilter("objectClass", "organizationalPerson"));
 
 String filter = acceptedTypes.encode();
-// Dùng filter với một Search có base/scope đã kiểm soát.
+// Use filter with a Search having controlled base/scope.
 ```
 
-Đừng viết `@Entry(objectClasses = {"inetOrgPerson", "organizationalPerson"})` rồi **mặc định** Spring Data LDAP hiểu đó là OR “hai loại có thể thay thế”. `objectClasses` trước hết là metadata về loại entry của **một entity**, không phải một ngôn ngữ cấu hình truy vấn dạng `IN`.
+Do not write `@Entry(objectClasses = {"inetOrgPerson", "organizationalPerson"})` and **assume** Spring Data LDAP treats it as an OR of "either interchangeable type." `objectClasses` is primarily metadata describing the entry type of **one entity**, not an `IN`-style query configuration DSL.
 
-### 7.3. Khi nào nên tách thành hai entity?
+### 7.3. When Should You Split into Two Entities?
 
-Tách entity hoặc adapter khi:
+Split into separate entities or adapters when:
 
-- Hai nhóm entry có bộ thuộc tính bắt buộc khác nhau.
-- Một số entry legacy không đủ `mail`/`uid` cho `PersonEntry` mới.
-- Quyền đọc/ghi và quy trình provisioning khác nhau.
-- Cần API riêng cho human accounts, service accounts và nhóm.
-- Server có structural object class khác nhau, không thể hợp pháp hóa bằng cách thêm objectClass tùy tiện.
+- The two entry groups have different required attribute sets.
+- Some legacy entries lack `mail` or `uid` expected by the new `PersonEntry`.
+- Read/write permissions and provisioning workflows differ.
+- Separate APIs are needed for human accounts, service accounts, and groups.
+- The server uses different structural object classes that cannot be reconciled by adding arbitrary `objectClass` values.
 
-Một repository nhân viên chỉ nên cam kết dữ liệu người dùng đúng loại. Nếu ứng dụng cần một **directory search tổng hợp**, hãy dùng service phối hợp nhiều repository/adapter, hợp nhất theo định danh an toàn và làm rõ trạng thái completeness, thay vì ép một lớp Java ánh xạ mọi entry.
+An employee repository should only promise user data of the right type. If the application needs a **unified directory search**, build a service coordinating multiple repositories/adapters, merging by a safe identifier and reporting completeness status, instead of forcing one Java class to map every entry.
 
-## 8. Mapping objectClass và thao tác ghi: đọc đúng không có nghĩa ghi đúng
+## 8. objectClass Mapping and Write Operations: Reading Correctly Does Not Mean Writing Correctly
 
-`@Entry(objectClasses=...)` liên quan cả mô hình ánh xạ entry khi tạo/lưu thực thể. Nhưng không nên nhầm **metadata để tạo/nhận diện entity** với **schema đã được server xác thực**.
+`@Entry(objectClasses=...)` also participates in mapping entries when creating or saving entities. Do not confuse **metadata for identifying/creating entities** with **server-validated schemas**.
 
-### 8.1. Tạo entry mới
+### 8.1. Creating New Entries
 
-Một entry `inetOrgPerson` cần có các thuộc tính MUST theo chuỗi schema, chẳng hạn `cn` và `sn`; RDN/DN phải hợp lệ và OU cha phải tồn tại.
+An `inetOrgPerson` entry requires MUST attributes along its schema chain, such as `cn` and `sn`; its RDN/DN must be valid and the parent OU must exist.
 
-Ví dụ LDIF hợp lệ về ý tưởng:
+Conceptually valid LDIF example:
 
 ```ldif
 dn: uid=mai,ou=people,dc=example,dc=org
@@ -457,33 +457,33 @@ sn: Nguyen
 mail: mai@example.org
 ```
 
-Khi repository lưu entry, những điều phải thỏa gồm:
+When a repository saves an entry, the following must hold:
 
-1. `@Id` chứa DN phù hợp với naming rule và base của ứng dụng.
-2. ObjectClass/thuộc tính do mapper sinh phù hợp **schema thực tế**.
-3. Tên thuộc tính từ `@Attribute` được directory nhận diện và các giá trị đúng cú pháp.
-4. Parent DN tồn tại, không có entry khác dùng DN mới, Bind account có quyền Add.
-5. Nếu schema dùng auxiliary classes, tổ hợp objectClass hợp lệ và có đủ thuộc tính bắt buộc.
+1. `@Id` holds a DN obeying naming rules and the application's base.
+2. `objectClass` values and attributes generated by the mapper conform to the **actual schema**.
+3. Attribute names from `@Attribute` are recognized by the directory and values follow valid syntax.
+4. The parent DN exists, no existing entry occupies the new DN, and the Bind account has Add rights.
+5. If auxiliary classes are used, the `objectClass` combination is valid and all required attributes are supplied.
 
-Một lỗi **`objectClassViolation` (LDAP mã 65)** khác **`insufficientAccessRights` (50)** và **`entryAlreadyExists` (68)**. Đổi `objectClasses` trong annotation một cách tùy tiện có thể khiến Add/Save thất bại dù Search trước đó tìm được entry.
+An **`objectClassViolation` (LDAP code 65)** error differs from **`insufficientAccessRights` (50)** and **`entryAlreadyExists` (68)**. Changing `objectClasses` arbitrarily in annotations can cause Add/Save to fail even if earlier searches found entries.
 
-### 8.2. Sửa objectClass của entry có thể nguy hiểm
+### 8.2. Modifying an Entry's objectClass Can Be Risky
 
-Nếu muốn thêm `posixAccount` cho một người dùng đang tồn tại, cần thêm đầy đủ các thuộc tính POSIX bắt buộc và được server cho phép cập nhật lớp phụ trợ. Không được dùng repository `save` một entity thiếu thuộc tính rồi hy vọng server “tự nâng cấp schema”.
+To add `posixAccount` to an existing user, you must supply all required POSIX attributes and be permitted by the server to update auxiliary classes. Never call repository `save` on an entity missing required attributes hoping the server will "auto-upgrade the schema."
 
-Thay structural class có thể bị hạn chế; đừng coi `objectClass` như một cột enum tùy ý có thể cập nhật từ `"person"` thành `"posixGroup"`. Đó là vấn đề mô hình dữ liệu/di trú, không chỉ là thay chuỗi.
+Changing structural classes may be disallowed; never treat `objectClass` like an arbitrary enum column you can flip from `"person"` to `"posixGroup"`. That is a data-model/migration concern, not a simple string edit.
 
-### 8.3. Rename/move không tự đổi objectClass
+### 8.3. Rename/Move Does Not Change objectClass
 
-Thao tác `LdapTemplate.rename(oldDn, newDn)` về bản chất là Modify DN, đổi tên/vị trí entry. **Nó không mặc nhiên chuyển `inetOrgPerson` thành `posixGroup`.** Sau move, entry có thể nằm ngoài `@Entry.base` cũ nên repository trước đó **không còn tìm thấy**, dù entry vẫn tồn tại và objectClass không đổi.
+`LdapTemplate.rename(oldDn, newDn)` is fundamentally a Modify DN operation changing an entry's name/location. **It does not automatically turn `inetOrgPerson` into `posixGroup`.** After a move, the entry may sit outside the old `@Entry.base`, so the previous repository **can no longer find it**, even though the entry still exists with unchanged `objectClass` values.
 
-Đây là lỗi “mất dữ liệu” thường bắt nguồn từ **phạm vi truy vấn** chứ không phải Delete.
+This "missing data" symptom usually stems from **search scope**, not deletion.
 
-## 9. Dùng ldapsearch kiểm chứng objectClass trước khi kết luận repository sai
+## 9. Using ldapsearch to Verify objectClass Before Blaming the Repository
 
-Với một LDAP endpoint và Bind account chỉ đọc đã được cấp quyền, có thể thử những filter rõ ràng.
+With an LDAP endpoint and an authorized read-only Bind account, you can test explicit filters.
 
-### 9.1. Xem objectClass và thuộc tính của entry cụ thể
+### 9.1. Inspecting objectClass and Attributes of a Specific Entry
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -492,9 +492,9 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(objectClass=*)" dn objectClass uid cn sn mail
 ```
 
-`-s base` chỉ xem đúng entry đích, trong khi `-b` chứa **DN đầy đủ** của entry. Nếu kết quả không có `objectClass=inetOrgPerson`, hãy kiểm tra server schema và việc entity Java có thực sự nên đại diện entry này hay không.
+`-s base` reads only the target entry, while `-b` holds the entry's **full DN**. If the output lacks `objectClass=inetOrgPerson`, verify the server schema and whether the Java entity is truly meant to represent that entry.
 
-### 9.2. Tìm mọi inetOrgPerson trong nhánh people
+### 9.2. Finding Every inetOrgPerson Under the people Branch
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -503,7 +503,7 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(objectClass=inetOrgPerson)" dn uid cn
 ```
 
-### 9.3. Thêm điều kiện theo UID
+### 9.3. Adding a UID Condition
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -512,9 +512,9 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(&(objectClass=inetOrgPerson)(uid=lan))" dn uid cn mail
 ```
 
-So sánh kết quả với `findByUid("lan")` ở cùng account/endpoint. Một lệnh chạy dưới admin DN thành công **không chứng minh** service account có quyền đọc giống vậy.
+Compare results against `findByUid("lan")` under the same account and endpoint. A command succeeding under an admin DN **does not prove** the service account has identical read permissions.
 
-### 9.4. Kiểm tra hai objectClass cùng lúc
+### 9.4. Checking Two objectClasses Simultaneously
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -524,116 +524,116 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn uid uidNumber gidNumber
 ```
 
-Nếu Lan có `posixAccount` còn Nam không có, phép Search chỉ chọn Lan trong bộ dữ liệu mẫu. Nếu có OU chứa entry với schema khác, đó là tình huống cần dùng base/kiểu entity rõ ràng chứ không mặc định mọi person đều có `posixAccount`.
+If Lan has `posixAccount` and Nam does not, the search selects only Lan in the sample dataset. If an OU holds entries with varying schemas, that is a clear case for explicit bases/entity types rather than assuming every person has `posixAccount`.
 
-**CLI và ứng dụng không nhất thiết dùng cùng truststore, context base hoặc chính sách referral.** Sau khi đối chiếu bằng `ldapsearch`, vẫn cần thử đường gọi `LdapRepository` và `LdapTemplate` thật trong JVM.
+**CLI tools and the application do not necessarily share the same truststore, context base, or referral policy.** After checking with `ldapsearch`, still test the real `LdapRepository` and `LdapTemplate` code paths inside the JVM.
 
-## 10. Schema, objectClass và thuộc tính không đồng nghĩa nhau
+## 10. Schema, objectClass, and Attributes Are Not Synonyms
 
-Một entry có `objectClass=inetOrgPerson` không có nghĩa **mọi attribute MAY đều tồn tại**. `mail` là ví dụ hữu ích: nhiều entry có thể không có email, hoặc account Bind không được phép đọc nó.
+An entry having `objectClass=inetOrgPerson` does not mean **every MAY attribute exists**. `mail` is a useful example: many entries may lack an email address, or the Bind account may not be permitted to read it.
 
-| Câu hỏi | Trả lời |
+| Question | Answer |
 | --- | --- |
-| `(objectClass=inetOrgPerson)` có bảo đảm `mail` tồn tại? | Không. Thuộc tính MAY có thể thiếu và ACL có thể ẩn. |
-| `(mail=*)` có bảo đảm entry là `inetOrgPerson`? | Không. Kiểu entry khác cũng có thể dùng `mail` khi schema cho phép. |
-| `@Attribute(name="mail")` có thêm `mail` vào schema không? | Không. Nó là ánh xạ phía Java. |
-| `@Entry.objectClasses` có tạo OU theo `base` không? | Không. Directory tree được quản trị độc lập. |
-| Có thể tìm entry `posixAccount` mà không có `inetOrgPerson` không? | Có thể, tùy structural class và schema hợp lệ của directory. |
-| `objectClass=top` có lọc riêng person không? | Không đáng tin. `top` là lớp cơ sở rất rộng. |
-| `@Entry` có bảo đảm unique `uid` không? | Không. Cần chính sách uniqueness/namespace riêng. |
+| Does `(objectClass=inetOrgPerson)` guarantee `mail` exists? | No. MAY attributes can be missing and ACLs can hide them. |
+| Does `(mail=*)` guarantee the entry is `inetOrgPerson`? | No. Other entry types can also use `mail` if allowed by schema. |
+| Does `@Attribute(name="mail")` add `mail` to the schema? | No. It is strictly a Java-side mapping. |
+| Does `@Entry.objectClasses` create OUs matching `base`? | No. The directory tree is managed independently. |
+| Can you find a `posixAccount` entry without `inetOrgPerson`? | Potentially yes, depending on structural classes and valid directory schema. |
+| Does `objectClass=top` filter specifically for persons? | Unreliable. `top` is a very broad base class. |
+| Does `@Entry` guarantee unique `uid` values? | No. Requires separate uniqueness/namespace policies. |
 
-### 10.1. Phân biệt filter objectClass và mapper Java
+### 10.1. Separating objectClass Filters from the Java Mapper
 
-Hai giai đoạn phải tách rời:
+Two phases must be kept distinct:
 
-1. **LDAP Search:** server đánh giá base, scope, filter (bao gồm `objectClass` nếu có), ACL, size/time limit.
-2. **ODM mapping:** client biến các thuộc tính của entry đã nhận thành `PersonEntry`; nếu dữ liệu không phù hợp, có thể xuất hiện lỗi mapping, null hoặc dữ liệu không đầy đủ tùy mapper.
+1. **LDAP Search:** the server evaluates base, scope, filter (including `objectClass` if present), ACLs, and size/time limits.
+2. **ODM mapping:** the client converts the returned entry attributes into `PersonEntry`; if data does not align, mapping exceptions, nulls, or partial fields can occur depending on the mapper.
 
-Nếu Search trả entry rồi mapper ném exception, tăng độ rộng filter sẽ không giải quyết vấn đề. Cần xác minh schema, thuộc tính bắt buộc, conversion type và quan hệ giữa entity với loại entry.
+If Search returns an entry and the mapper throws an exception, widening the filter will not fix it. Verify schema, required attributes, type converters, and the relationship between the entity and entry type.
 
-### 10.2. Chú ý thuộc tính operational và server-managed
+### 10.2. Watch Out for Operational and Server-Managed Attributes
 
-Một số LDAP server có các thuộc tính operational như `entryUUID`, `createTimestamp` hoặc `modifyTimestamp`. Chúng có thể không được trả mặc định và không có mặt như field Java nếu không yêu cầu. Không phải vì `@Entry` thiếu tên operational attribute mà entry không phải loại `inetOrgPerson`; objectClass và operational attributes là hai vấn đề khác nhau.
+Some LDAP servers maintain operational attributes such as `entryUUID`, `createTimestamp`, or `modifyTimestamp`. They may not be returned by default and are not present as Java fields unless requested. Missing an operational attribute in `@Entry` does not mean an entry is not `inetOrgPerson`; `objectClass` and operational attributes are separate concerns.
 
-Khi cần định danh ổn định xuyên rename/move, có thể cân nhắc thuộc tính do directory cấp theo khả năng server. **DN không phải định danh bất biến**. Không dựa vào `cn` hoặc `uid` làm khóa toàn cục nếu hệ thống có nhiều OU/naming context.
+When a stable identifier across renames/moves is required, consider directory-issued attributes according to server capabilities. **DNs are not immutable identifiers.** Do not rely on `cn` or `uid` as global keys if the system spans multiple OUs or naming contexts.
 
-## 11. Bảo mật: objectClass filter không phải authorization
+## 11. Security: objectClass Filters Are Not Authorization
 
-Điều kiện `(objectClass=inetOrgPerson)` giúp chọn loại entry, nhưng không kiểm soát ai có quyền đọc entry. Một endpoint HTTP như `/users/search` cần:
+The condition `(objectClass=inetOrgPerson)` selects entry types, but it does not govern who is allowed to read entries. An HTTP endpoint such as `/users/search` needs:
 
-- Xác thực caller theo cơ chế của ứng dụng (ví dụ Spring Security).
-- Áp authorization theo chức năng, loại hồ sơ và dữ liệu được phép thấy.
-- Dùng Bind account có ACL tối thiểu, chỉ đọc các nhánh/thuộc tính cần thiết.
-- Tránh trả raw entity chứa DN hoặc thuộc tính không được phê duyệt; sử dụng DTO.
-- Dùng LDAPS hoặc StartTLS đã xác minh CA/hostname.
-- Không tự cho caller chọn `objectClass`, `base`, tên thuộc tính hoặc filter LDAP tự do.
+- Caller authentication via the application's security mechanism (e.g., Spring Security).
+- Authorization checks by feature, profile type, and permitted fields.
+- A Bind account with least-privilege ACLs reading only required branches/attributes.
+- Avoiding returning raw entities containing unapproved DNs or attributes; return DTOs instead.
+- LDAPS or StartTLS with verified CA/hostname checks.
+- Never letting callers choose `objectClass`, `base`, attribute names, or arbitrary LDAP filters.
 
-### 11.1. Tránh LDAP filter injection
+### 11.1. Avoiding LDAP Filter Injection
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ```java
 String filter =
     "(&(objectClass=inetOrgPerson)(uid=" + userInput + "))";
 ```
 
-Nếu input có `*`, dấu ngoặc hoặc backslash, cú pháp filter có thể bị biến đổi. Hãy dùng `LdapQueryBuilder` hoặc `EqualsFilter` để escape giá trị theo RFC 4515. Nếu phải xây DN từ input, dùng `LdapNameBuilder`; **escape DN khác escape filter**.
+If input includes `*`, parentheses, or backslashes, the filter syntax can be altered. Use `LdapQueryBuilder` or `EqualsFilter` to escape values under RFC 4515. When building DNs from input, use `LdapNameBuilder`; **DN escaping differs from filter escaping**.
 
-Không chỉ kiểm tra giá trị UID; endpoint cho phép input điều khiển `objectClass` cũng có thể dẫn đến việc tìm nhóm hoặc service account thay vì nhân viên. Chọn loại entity và base **bằng policy phía server của ứng dụng**, không qua chuỗi do client tự gửi.
+Do not validate only UID values; an endpoint letting input control `objectClass` could also allow searching groups or service accounts instead of employees. Select entity type and base **via server-side application policy**, never from client-supplied strings.
 
-### 11.2. Phân quyền theo loại entry là chính sách nghiệp vụ độc lập
+### 11.2. Entry-Type Authorization Is an Independent Business Policy
 
-Ví dụ caller có quyền `PEOPLE_READ` nhưng không có quyền quản lý tài khoản dịch vụ. Ràng buộc `objectClass=inetOrgPerson` và base `ou=people` giúp adapter tuân thủ phạm vi dữ liệu, nhưng **không nên coi đó là hàng rào duy nhất**. ACL directory và authorization của API phải cùng được kiểm chứng.
+For instance, a caller may have `PEOPLE_READ` permission without permission to manage service accounts. Constraining `objectClass=inetOrgPerson` and base `ou=people` helps the adapter stay within its data scope, yet **should never be treated as the sole security barrier**. Both directory ACLs and API authorization must be tested together.
 
-Nếu Spring Security LDAP sử dụng group membership để cấp quyền, đó là một luồng xác thực/authorization riêng. Repository `PersonRepository.findByUid` tìm entry người dùng **không phải** thao tác xác minh password của người đang đăng nhập.
+If Spring Security LDAP uses group membership to grant roles, that is a separate authentication/authorization flow. `PersonRepository.findByUid` looking up a user entry is **not** password verification for a logging-in user.
 
-## 12. Hiệu năng: objectClass hữu ích nhưng không phải chỉ mục thần kỳ
+## 12. Performance: objectClass Is Helpful, Not a Magic Index
 
-Filter `objectClass` thường giúp thể hiện **đúng loại dữ liệu**, nhưng mức độ chọn lọc và cách server thực thi phụ thuộc dữ liệu/index/schema.
+`objectClass` filters help express the **right data type**, though selectivity and execution cost depend on data distribution, indexes, and schemas.
 
-| Query | Vấn đề tiềm tàng | Gợi ý |
+| Query | Potential Issue | Recommendation |
 | --- | --- | --- |
-| `(objectClass=top)` dưới root lớn | Khớp gần như mọi entry | Chọn loại hẹp hơn và base phù hợp |
-| `(objectClass=inetOrgPerson)` toàn `dc=example,dc=org` | Có thể duyệt nhiều OU không cần thiết | Giới hạn `ou=people` nếu nghiệp vụ chỉ cần nhánh đó |
-| `(&(objectClass=inetOrgPerson)(uid=lan))` | Thường hẹp hơn một filter loại đơn lẻ | Kiểm tra chỉ mục `uid` và phạm vi với quản trị directory |
-| `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))` | Chỉ chọn entry mang cả hai loại | Cần chắc đây là contract nghiệp vụ |
-| `(|(objectClass=inetOrgPerson)(objectClass=organizationalPerson))` | Có thể rộng/đè nhau do kế thừa | Định nghĩa rõ tiêu chí legacy/modern, test dữ liệu |
+| `(objectClass=top)` under a huge root | Matches nearly every entry | Choose a narrower type and appropriate base |
+| `(objectClass=inetOrgPerson)` across all of `dc=example,dc=org` | May scan unnecessary OUs | Scope to `ou=people` if business logic only needs that branch |
+| `(&(objectClass=inetOrgPerson)(uid=lan))` | Usually narrower than a type-only filter | Verify `uid` indexing and scope with directory admins |
+| `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))` | Selects only entries carrying both classes | Confirm this matches the business contract |
+| `(|(objectClass=inetOrgPerson)(objectClass=organizationalPerson))` | May be broad or overlap via inheritance | Define legacy/modern criteria clearly and test with realistic data |
 
-Những điểm vận hành:
+Operational practices:
 
-1. **Index của `objectClass` và `uid`** phụ thuộc directory server. Việc viết filter đẹp không tự làm server đánh index đúng.
-2. **Projection** chỉ lấy `uid`, `cn`, `mail` nếu API không cần các thuộc tính khác.
-3. **Count/time limit** làm giảm rủi ro một query vô hạn nhưng không thay thế paging hay bảo đảm completeness.
-4. **Paged Results** cần control và vòng cookie khi phải đọc toàn bộ tập kết quả; không suy `findAll()` sẽ tự hoàn tất việc này.
-5. **Tách luồng Search người dùng và đồng bộ batch** để batch không chiếm hết connection pool/budget của API.
-6. **Đo latency và số entry thực**, phân biệt Search trả 0 entry thành công với các lỗi LDAP 3/4/32/50 và timeout mạng.
+1. **Indexing of `objectClass` and `uid`** depends on the directory server. Writing a clean filter does not automatically create server indexes.
+2. **Projections** retrieving only `uid`, `cn`, and `mail` when APIs do not need other attributes.
+3. **Count/time limits** mitigate runaway queries, though they do not replace pagination or guarantee completeness.
+4. **Paged Results** require controls and cookie loops when reading complete result sets; never assume `findAll()` handles this automatically.
+5. **Isolate interactive user searches from batch sync jobs** so batches do not exhaust API connection pools or budgets.
+6. **Measure latency and actual entry counts**, distinguishing a successful 0-entry Search from LDAP error codes 3/4/32/50 and network timeouts.
 
-## 13. Lỗi thường gặp khi objectClasses làm phạm vi tìm kiếm sai
+## 13. Common Bugs When objectClasses Misalign Search Scope
 
-| Hiện tượng | Khả năng nguyên nhân | Hướng chẩn đoán |
+| Symptom | Likely Cause | Diagnostic Step |
 | --- | --- | --- |
-| Repository trả rỗng nhưng biết user tồn tại | Entry không có objectClass mong đợi; base/ACL sai | Đọc `objectClass` của DN cụ thể bằng Bind account tương ứng |
-| LdapTemplate có kết quả, repository không có | Khác base/filter/scope hoặc mapping `@Entry` | So request thực tế và ánh xạ entity |
-| Repository cố map service account thành PersonEntry | Base quá rộng, điều kiện loại entry chưa được kiểm chứng | Chọn entity/base đúng, thêm query filter tường minh |
-| Chỉ user mới được tìm, legacy user biến mất | Legacy dùng structural class khác | Thiết kế adapter/migration cho hai schema |
-| Query yêu cầu `posixAccount` loại bỏ một số person | Không phải mọi `inetOrgPerson` đều có auxiliary POSIX | Xác định lại yêu cầu AND vs OR |
-| Query `objectClass=top` trả quá nhiều | Lớp abstract cơ sở gần như mọi entry có | Dùng subtype cần thiết và base hẹp |
-| `save`/Add thất bại mã `65` | ObjectClass/thuộc tính MUST không hợp lệ | Kiểm schema, mapping, parent và payload |
-| Modify bị từ chối mã `50` | Bind account thiếu ACL | Kiểm tra quyền trên DN/attribute, không tăng quyền bừa |
-| Add/rename thất bại mã `68` | DN đích đã tồn tại | Kiểm tra uniqueness và thao tác trước đó |
-| User được move và repository không thấy nữa | DN mới nằm ngoài `@Entry.base` | Tìm DN mới, cập nhật phạm vi/đối soát |
-| Search trả 0 entry nhưng code ném NPE | Mapper/API mặc định phải có một kết quả | Xử lý kết quả rỗng/optional rõ ràng |
-| Group không xuất hiện trong repository người dùng | Group có `posixGroup`, không phải `inetOrgPerson` | Dùng GroupRepository đúng loại, không ép kiểu |
-| Kết quả khác giữa các server | Replication, schema/topology, ACL hoặc referral khác | So cùng DN/Bind/filter và trạng thái directory |
-| Search trả kết quả một phần | Size/time limit/referral chưa giải quyết | Không xem một List là toàn bộ; xử lý completeness |
+| Repository returns empty even though user exists | Entry lacks expected `objectClass`; wrong base/ACL | Read `objectClass` on that specific DN using the matching Bind account |
+| `LdapTemplate` finds results, repository does not | Different base/filter/scope or `@Entry` mapping | Compare actual wire requests and entity mappings |
+| Repository tries to map a service account as `PersonEntry` | Base too broad, entry-type constraint unverified | Fix entity/base and add explicit query filters |
+| Only new users appear, legacy users vanish | Legacy accounts use a different structural class | Design adapters/migrations for both schemas |
+| Query requiring `posixAccount` drops some people | Not every `inetOrgPerson` has auxiliary POSIX classes | Re-evaluate AND vs. OR requirements |
+| Query `objectClass=top` returns too many entries | Base abstract class present on nearly all entries | Use the required subtype and a narrower base |
+| `save`/Add fails with code `65` | Invalid `objectClass` or missing MUST attributes | Check schema, mapping, parent DN, and payload |
+| Modify rejected with code `50` | Bind account lacks ACLs | Check DN/attribute permissions without over-granting rights |
+| Add/rename fails with code `68` | Target DN already exists | Check uniqueness and prior operations |
+| User moved and repository no longer sees them | New DN is outside `@Entry.base` | Locate new DN and update scope/reconciliation |
+| Search returns 0 entries and code throws NPE | Mapper/API assumes one result always exists | Handle empty/`Optional` results explicitly |
+| Groups do not show up in person repository | Groups use `posixGroup`, not `inetOrgPerson` | Use a dedicated `GroupRepository` instead of forcing types |
+| Results differ between servers | Different replication state, schema/topology, ACLs, or referrals | Compare identical DNs, Bind accounts, filters, and directory state |
+| Search returns partial results | Unresolved size/time limits or referrals | Never treat a `List` as complete; handle completeness |
 
-**Không đánh đồng các kết quả LDAP**: Search có `resultCode=0` và 0 entry khác `noSuchObject (32)` khi base không tồn tại, khác `insufficientAccessRights (50)` và khác timeout không nhận response. Một entity mapping sai cũng không tự chứng minh LDAP protocol bị lỗi.
+**Do not conflate LDAP outcomes:** a Search with `resultCode=0` and 0 entries differs from `noSuchObject (32)` when a base does not exist, from `insufficientAccessRights (50)`, and from timeouts receiving no response. A broken entity mapping also does not imply an LDAP protocol bug.
 
-## 14. Kiểm thử tích hợp: chứng minh loại entry nào thực sự lọt vào repository
+## 14. Integration Testing: Proving Which Entry Types Actually Reach the Repository
 
-Muốn xác nhận `@Entry.objectClasses` có tác dụng đúng trong **phiên bản thư viện của dự án**, cần integration test với LDAP directory có schema gần thực tế. Unit test mock repository chỉ xác nhận logic Java, không kiểm chứng filter sinh ra hoặc schema.
+To verify `@Entry.objectClasses` works as intended in **your project's library version**, write integration tests against an LDAP directory with a realistic schema. Unit tests mocking the repository only verify Java logic, not generated filters or schemas.
 
-### 14.1. Bộ dữ liệu test có chủ đích
+### 14.1. Intentional Test Dataset
 
 ```text
 ou=people,dc=example,dc=org
@@ -648,41 +648,41 @@ ou=groups,dc=example,dc=org
   cn=devs    objectClass=posixGroup
 ```
 
-Cần seed LDIF hợp lệ: mỗi entry có structural class đúng, đủ MUST attributes, giá trị LDAP đúng syntax và DN nằm trong parent OU đã tạo. Ví dụ `uid=legacy` thuộc `organizationalPerson` vẫn phải có `cn`, `sn` theo schema person; `posixGroup` cần `cn` và `gidNumber`.
+Seed valid LDIF entries: each entry must have its proper structural class, all MUST attributes, valid LDAP syntax values, and a DN under an existing parent OU. For instance, `uid=legacy` under `organizationalPerson` still needs `cn` and `sn` per the person schema; `posixGroup` needs `cn` and `gidNumber`.
 
-### 14.2. Ma trận kiểm thử
+### 14.2. Test Matrix
 
-| Ca thử | Truy vấn/điều kiện | Kết quả cần xác minh |
+| Test Case | Query/Condition | What to Verify |
 | --- | --- | --- |
-| Entity loại đúng | `PersonRepository.findByUid("lan")` | Tìm được Lan; DN và mapping chính xác |
-| Cùng structural class, khác auxiliary | `findByUid("nam")` | Nam thuộc `inetOrgPerson` vẫn được tìm, dù không có `posixAccount` |
-| Entity legacy | `findByUid("legacy")` | Kỳ vọng theo contract `PersonEntry`: kiểm filter loại và ánh xạ thay vì giả định |
-| Nhánh khác | Tìm `reader` trong `PersonRepository` | Không đọc nhầm account `ou=services` |
-| Nhóm | Tìm `devs` từ PersonRepository | Không map `posixGroup` thành person |
-| Điều kiện objectClass tường minh | `(&(objectClass=inetOrgPerson)(uid=lan))` | LdapTemplate/ldapsearch khớp dữ liệu test |
-| Hai objectClass bắt buộc | `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))` | Chỉ chọn entry test có cả hai lớp |
-| OR hai loại | `(|(objectClass=inetOrgPerson)(objectClass=organizationalPerson))` | Hiểu rõ sự chồng lấp do kế thừa, không đếm trùng |
-| Scope | `ONELEVEL` và `SUBTREE` khi có OU con | Xác nhận khác biệt theo vị trí |
-| Base tương đối | `@Entry.base="ou=people"`, `ContextSource.base=dc=...` | DN hiệu lực chính xác, không nhân đôi suffix |
-| Thuộc tính `mail` thiếu | Person không có mail | Mapper/DTO xử lý null theo hợp đồng |
-| UID trùng ở OU khác | Có `uid=lan` ở `ou=contractors` | Query đúng phạm vi, xử lý nhiều kết quả khi mở rộng |
-| ACL giới hạn | Bind account chỉ đọc một OU | Không xem entry bị ẩn là entry không tồn tại tuyệt đối |
-| Thêm entry sai schema | Seed/Add thiếu `sn` hoặc objectClass sai | LDAP từ chối đúng; không đánh đồng với query rỗng |
-| Rename/move | Move Lan ra khỏi `ou=people` | Entry còn nhưng repository scope có thể không còn bao phủ |
-| Server size/time limit | Giới hạn Search hoặc dữ liệu lớn | Không tuyên bố kết quả đã đầy đủ nếu bị cắt |
-| Input filter đặc biệt | UID chứa `*`/dấu ngoặc theo schema cho phép | Builder escape đúng, không làm Search rộng bất ngờ |
+| Matching entity type | `PersonRepository.findByUid("lan")` | Finds Lan; DN and field mapping are accurate |
+| Same structural class, different auxiliary | `findByUid("nam")` | Nam (`inetOrgPerson`) is still found despite lacking `posixAccount` |
+| Legacy entity | `findByUid("legacy")` | Verify behavior against `PersonEntry` contract by testing type filter and mapping rather than assuming |
+| Different branch | Search for `reader` via `PersonRepository` | Does not accidentally read `ou=services` accounts |
+| Group entry | Search for `devs` via `PersonRepository` | Does not map `posixGroup` as a person |
+| Explicit `objectClass` filter | `(&(objectClass=inetOrgPerson)(uid=lan))` | `LdapTemplate`/`ldapsearch` matches test data |
+| Two required `objectClass` values | `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))` | Selects only test entries carrying both classes |
+| OR of two types | `(|(objectClass=inetOrgPerson)(objectClass=organizationalPerson))` | Understand inheritance overlap and avoid double-counting |
+| Scope | `ONELEVEL` vs. `SUBTREE` with child OUs | Verify location-based differences |
+| Relative base | `@Entry.base="ou=people"`, `ContextSource.base=dc=...` | Effective DN is accurate without duplicating suffixes |
+| Missing `mail` attribute | Person without email | Mapper/DTO handles `null` per contract |
+| Duplicate UID in another OU | `uid=lan` also in `ou=contractors` | Query stays in scope; handles multiple results when broadened |
+| Restricted ACLs | Bind account can read only one OU | Do not treat hidden entries as non-existent globally |
+| Invalid schema add | Seed/Add missing `sn` or wrong `objectClass` | LDAP rejects properly; do not equate with empty query |
+| Rename/move | Move Lan outside `ou=people` | Entry still exists, though repository scope may no longer cover it |
+| Server size/time limits | Limit Search or test large data | Do not claim complete results if truncated |
+| Special filter input | UID containing `*`/parentheses if schema allows | Builder escapes properly without unexpectedly widening Search |
 
-### 14.3. Test Java cho repository và LdapTemplate
+### 14.3. Java Test for Repository and LdapTemplate
 
-Một bài kiểm thử tích hợp có thể kiểm tra **cùng một account và cùng tập dữ liệu**:
+An integration test can run **with the same Bind account and dataset**:
 
 ```java
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-// Đây là skeleton minh họa; repository/template và LDAP test data
-// phải được inject/seed bởi test configuration của dự án.
+// This is an illustrative skeleton; repository/template and LDAP test data
+// must be injected/seeded by the project's test configuration.
 class PersonRepositoryIntegrationTest {
     private PersonRepository personRepository;
     private PersonSearchAdapter personSearchAdapter;
@@ -703,44 +703,44 @@ class PersonRepositoryIntegrationTest {
 }
 ```
 
-**Đây chỉ là skeleton, không phải test chạy độc lập**: cần @SpringBootTest (hoặc một cấu hình test context tương thích), dependency injection thực tế, directory seed và cleanup. Cũng cần test **các trường hợp không được trả** như legacy/service/group; kiểm chứng mỗi trường hợp theo filter/phiên bản thư viện thay vì đặt assertion theo giả định chưa kiểm tra.
+**This is only a skeleton, not a standalone runnable test**: it requires `@SpringBootTest` (or a compatible test context configuration), real dependency injection, directory seeding, and cleanup. Also test **negative cases that must not be returned**, such as legacy/service/group entries; verify each case against your library version's generated filters instead of writing assertions based on untested assumptions.
 
-### 14.4. Đặc biệt quan trọng: kiểm filter thực tế của repository
+### 14.4. Crucial Practice: Verify the Repository's Actual Filter
 
-Nếu use case đòi hỏi `objectClass=inetOrgPerson` là ràng buộc bắt buộc, đừng chỉ assert `findByUid("lan")` trả một entry đúng — nó vẫn có thể đúng nếu query rộng hơn mong đợi nhưng test data quá đơn giản.
+If a use case requires `objectClass=inetOrgPerson` as a strict constraint, do not just assert that `findByUid("lan")` returns one expected entry—that could still pass with an overly broad query if your test data is too simple.
 
-Hãy tạo **đối chứng cùng UID/attribute nhưng khác loại hoặc khác nhánh**, sau đó xác nhận repository không nhận sai entry. Khi cần, dùng LDAP access log/audit trong test environment hoặc cơ chế instrument phù hợp để xem request filter **thực sự gửi**; không bật trace toàn bộ Bind/password ở production chỉ để debug một derived query.
+Create **control entries with the same UID/attribute but a different type or branch**, then verify the repository rejects the wrong entries. When needed, inspect test-environment LDAP access/audit logs or use suitable instrumentation to observe the **actual sent filter**; never enable full Bind/password tracing in production just to debug a derived query.
 
-## 15. Checklist thiết kế repository theo objectClasses
+## 15. Repository Design Checklist for objectClasses
 
-1. **Xác định đối tượng nghiệp vụ:** nhân viên, service account hay group; không gộp chúng vào một entity chỉ vì có chung `cn`.
-2. **Kiểm tra schema thật:** structural class, auxiliary classes, chuỗi kế thừa, MUST/MAY và các thuộc tính được LDAP server cho phép.
-3. **Chọn `@Entry.base` chính xác:** tương đối với `ContextSource.base`, kiểm tra search scope theo use case.
-4. **Chọn `@Entry.objectClasses` đúng loại entity:** không hiểu mảng objectClasses là OR hay một cơ chế tự cấp quyền.
-5. **Viết derived queries cho điều kiện dữ liệu:** `findByUid`, `findByMail` khi được hỗ trợ, với tên property/`@Attribute` đúng.
-6. **Đối chiếu query thực tế:** dùng `LdapTemplate`/`ldapsearch` và integration test để xác minh objectClass/base/filter cho phiên bản library đang dùng.
-7. **Bảo vệ dữ liệu:** TLS, Bind identity có ACL tối thiểu, authorization ở API, DTO thay vì trả raw entry.
-8. **Xử lý dữ liệu đa trị/tùy chọn:** không coi `objectClass=inetOrgPerson` là mọi field luôn có mặt.
-9. **Không nhầm search và write:** objectClasses phù hợp để đọc chưa đảm bảo Add/Modify đúng schema, naming rule hoặc ACL.
-10. **Kiểm tra giới hạn và topology:** paging, size/time limit, referral, replication và completeness khi cần đọc tất cả entry.
-11. **Xử lý thay đổi DN và schema:** rename/move, nhập dữ liệu legacy, thêm auxiliary classes cần kế hoạch migration.
-12. **Giữ filter an toàn:** không cho HTTP client tự quyết định `objectClass`, base DN hoặc chuỗi LDAP filter.
+1. **Identify business entities:** employees, service accounts, or groups; never merge them into one entity merely because they share `cn`.
+2. **Inspect the real schema:** structural classes, auxiliary classes, inheritance chains, MUST/MAY attributes, and server-permitted attributes.
+3. **Set `@Entry.base` accurately:** relative to `ContextSource.base`, and check search scope for your use case.
+4. **Set `@Entry.objectClasses` to the right entity type:** do not interpret the `objectClasses` array as an OR or an automatic permission grant.
+5. **Write derived queries for data conditions:** `findByUid`, `findByMail` when supported, using accurate Java property/`@Attribute` names.
+6. **Cross-check actual queries:** use `LdapTemplate`/`ldapsearch` and integration tests to verify `objectClass`/base/filter behavior in your library version.
+7. **Protect data:** TLS, least-privilege Bind ACLs, API authorization, and DTOs instead of returning raw entries.
+8. **Handle multi-valued/optional data:** do not treat `objectClass=inetOrgPerson` as guaranteeing every field is populated.
+9. **Separate read filters from write rules:** `objectClasses` sufficient for reading do not guarantee Add/Modify obeys schema, naming rules, or ACLs.
+10. **Account for limits and topology:** paging, size/time limits, referrals, replication, and completeness when reading all entries.
+11. **Plan DN and schema changes:** renames/moves, legacy data imports, and adding auxiliary classes require migration plans.
+12. **Keep filters safe:** never let HTTP clients arbitrarily specify `objectClass`, base DNs, or raw LDAP filter strings.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **`@Entry(objectClasses={"inetOrgPerson"})` là một Java interface hay LDAP schema?** Là metadata về loại **LDAP object class** được gắn với entity Java.
-2. **`@Entry(base="ou=people")` có tự tạo OU đó không?** Không. Nó mô tả phạm vi DN; OU phải tồn tại trong directory.
-3. **`objectClass` của LDAP entry có thể có nhiều giá trị không?** Có. Ví dụ một `inetOrgPerson` có thể đồng thời mang auxiliary `posixAccount`.
-4. **`(objectClass=inetOrgPerson)` và `(mail=*)` có tương đương không?** Không. Một filter chọn **loại entry**, filter kia kiểm tra **sự tồn tại thuộc tính**.
-5. **Muốn yêu cầu một entry vừa là `inetOrgPerson` vừa là `posixAccount`, filter nào thể hiện rõ?** `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))`.
-6. **Muốn chấp nhận một trong hai loại entry thì dùng gì?** LDAP OR filter, nhưng phải kiểm tra khả năng chồng lấp do kế thừa và mapping.
-7. **Có được coi mảng `objectClasses` của annotation là OR một cách mặc định không?** Không. Đó là metadata về entity; nếu cần chính xác phải kiểm tra hành vi phiên bản thư viện hoặc dùng filter tường minh.
-8. **`findByUid("lan")` trả rỗng có chứng minh Lan không tồn tại không?** Không. Base, scope, objectClass, ACL, filter và trạng thái Search đều ảnh hưởng.
-9. **Kiểu `String`/`long` của Java có quyết định objectClass hoặc LDAP matching rule không?** Không. Schema LDAP và mapping là hai lớp khác nhau.
-10. **Vì sao sau Modify DN repository có thể không thấy entry?** Entry đã chuyển ra ngoài base mà repository tìm kiếm, dù objectClass không đổi.
-11. **`@Entry` có cấp quyền đọc/ghi LDAP không?** Không. Directory ACL và authorization ứng dụng vẫn phải được thực thi.
-12. **Vì sao cần integration test với entry khác objectClass nhưng có cùng thuộc tính?** Để phát hiện query quá rộng hoặc mapping sai mà test một entry đơn giản không thể phơi bày.
-13. **`findAll()` có bảo đảm đồng bộ đầy đủ directory không?** Không. Còn giới hạn, paging, referral, quyền và thay đổi dữ liệu.
-14. **Tại sao không nên map mọi loại entry thành `PersonEntry`?** Schema/thuộc tính/quyền/ý nghĩa nghiệp vụ khác nhau; dễ đọc nhầm hoặc ghi sai.
+1. **Is `@Entry(objectClasses={"inetOrgPerson"})` a Java interface or an LDAP schema?** It is metadata specifying the **LDAP object class** type bound to the Java entity.
+2. **Does `@Entry(base="ou=people")` automatically create that OU?** No. It describes the DN scope; the OU must already exist in the directory.
+3. **Can an LDAP entry's `objectClass` hold multiple values?** Yes. For example, an `inetOrgPerson` can simultaneously carry the auxiliary `posixAccount` class.
+4. **Are `(objectClass=inetOrgPerson)` and `(mail=*)` equivalent?** No. One selects **entry type**, while the other checks **attribute presence**.
+5. **Which filter clearly requires an entry to be both `inetOrgPerson` and `posixAccount`?** `(&(objectClass=inetOrgPerson)(objectClass=posixAccount))`.
+6. **What should you use when either of two entry types is acceptable?** An LDAP OR filter, while accounting for inheritance overlap and mapping differences.
+7. **Should `@Entry.objectClasses` be assumed to act as an OR by default?** No. It is entity metadata; verify exact library-version behavior or use explicit filters when precision matters.
+8. **Does `findByUid("lan")` returning empty prove Lan does not exist?** No. Base, scope, `objectClass`, ACLs, filters, and search status all affect the result.
+9. **Do Java `String`/`long` types determine `objectClass` or LDAP matching rules?** No. LDAP schema and Java mapping are separate layers.
+10. **Why might a repository stop seeing an entry after Modify DN?** The entry moved outside the base searched by the repository, even though its `objectClass` did not change.
+11. **Does `@Entry` grant LDAP read/write permissions?** No. Directory ACLs and application authorization must still be enforced.
+12. **Why test with entries of different `objectClass` values sharing the same attribute?** To catch overly broad queries or broken mappings that single-entry happy-path tests miss.
+13. **Does `findAll()` guarantee reading the entire directory?** No. Limits, paging, referrals, permissions, and concurrent changes still apply.
+14. **Why shouldn't every entry type be mapped to `PersonEntry`?** Schemas, attributes, permissions, and business semantics differ; doing so risks misreading or corrupting writes.
 
-**Ghi nhớ:** `objectClass` là nền tảng để LDAP server hiểu **loại entry và ràng buộc schema**, còn `@Entry(objectClasses=...)` mô tả loại LDAP entity mà Spring LDAP ODM và Spring Data LDAP repository quản lý. Phạm vi truy vấn thực tế còn chịu ảnh hưởng của **ContextSource/base DN, search scope, derived filter, ACL và completeness**. Hãy kiểm chứng bằng `LdapTemplate`, `ldapsearch` và integration test có entry đối chứng khác objectClass; không coi annotation là quyền truy cập hay đảm bảo mọi method tự sinh cùng một filter, và không biến dữ liệu ngoài phạm vi thành kết quả nghiệp vụ hợp lệ.
+**Takeaway:** `objectClass` is the foundation enabling LDAP servers to understand **entry types and schema constraints**, while `@Entry(objectClasses=...)` describes the LDAP entity type managed by Spring LDAP ODM and Spring Data LDAP repositories. Effective query scope is also shaped by **ContextSource/base DN, search scope, derived filters, ACLs, and completeness**. Verify behavior with `LdapTemplate`, `ldapsearch`, and integration tests containing control entries of different object classes; never treat annotations as access rights or assume every method generates the exact same filter, and never treat out-of-scope entries as valid business results.

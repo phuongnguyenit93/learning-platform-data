@@ -1,39 +1,39 @@
-# Xử lý OptimisticLockingFailureException bằng tải lại dữ liệu
+# Handling OptimisticLockingFailureException by Reloading Data
 
-Trong ứng dụng dùng Spring Data Neo4j (SDN), nhiều request có thể cùng đọc và cập nhật một node. Nếu hai request tải entity ở cùng một phiên bản, request lưu trước sẽ cập nhật phiên bản trong database. Request còn lại vẫn giữ dữ liệu cũ nên không được phép ghi đè âm thầm thay đổi mới. SDN báo lỗi `OptimisticLockingFailureException` để ứng dụng nhận biết xung đột.
+In an application using Spring Data Neo4j (SDN), multiple requests can concurrently read and update the same node. If two requests load the entity at the same version, the request that saves first updates the version in the database. The other request still holds stale data, so it must not silently overwrite the newer change. SDN signals `OptimisticLockingFailureException` so the application recognizes the conflict.
 
-Cách xử lý phù hợp là tải lại entity trong một transaction mới, áp dụng lại ý định nghiệp vụ trên dữ liệu mới nhất rồi thử lưu lại với số lần giới hạn. Không tiếp tục lưu object cũ đã mang version lỗi thời. Việc tải lại giúp ứng dụng có cơ hội hợp nhất thay đổi hoặc xác định rằng yêu cầu ban đầu không còn hợp lệ.
+The proper way to handle this is to reload the entity in a new transaction, reapply the business intent on the latest data, and retry saving within a bounded number of attempts. Do not keep saving the old object carrying the stale version. Reloading gives the application a chance to merge changes or determine that the original request is no longer valid.
 
-## 1. Vì sao xuất hiện optimistic locking failure?
+## 1. Why Does an Optimistic Locking Failure Occur?
 
-Optimistic locking phù hợp khi xung đột không thường xuyên và ứng dụng muốn tránh khóa dữ liệu trong suốt thời gian người dùng chỉnh sửa. SDN hỗ trợ cơ chế này bằng annotation `@Version` trên một thuộc tính kiểu `Long`.
+Optimistic locking is suitable when conflicts are infrequent and the application wants to avoid locking data for the entire duration of a user's edit. SDN supports this mechanism via the `@Version` annotation on a `Long` property.
 
-Ví dụ hai request cùng đọc một người:
+For example, two requests read the same person:
 
-1. Request A đọc entity với `version = 4`.
-2. Request B cũng đọc entity với `version = 4`.
-3. A cập nhật tên và lưu thành công; SDN tăng version trong database lên `5`.
-4. B sửa object cũ vẫn có `version = 4` rồi gọi `save`.
-5. SDN phát hiện version không còn khớp và ném `OptimisticLockingFailureException`.
+1. Request A reads the entity with `version = 4`.
+2. Request B also reads the entity with `version = 4`.
+3. A updates the name and saves successfully; SDN increments the version in the database to `5`.
+4. B modifies the old object still having `version = 4` and calls `save`.
+5. SDN detects that the version no longer matches and throws `OptimisticLockingFailureException`.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Neo4j
-    A->>DB: Đọc Person (version 4)
-    B->>DB: Đọc Person (version 4)
+    A->>DB: Read Person (version 4)
+    B->>DB: Read Person (version 4)
     A->>DB: Save version 4
-    DB-->>A: Thành công, version 5
+    DB-->>A: Success, version 5
     B->>DB: Save version 4
     DB-->>B: OptimisticLockingFailureException
 ~~~
 
-Lỗi này không nhất thiết là sự cố hạ tầng. Nó là tín hiệu rằng dữ liệu đã thay đổi kể từ lần đọc của request hiện tại. Ứng dụng cần quyết định có thể tự hợp nhất và thử lại hay phải yêu cầu người dùng giải quyết xung đột.
+This error is not necessarily an infrastructure outage. It is a signal that the data has changed since the current request read it. The application needs to decide whether it can merge and retry automatically or must ask the user to resolve the conflict.
 
-## 2. Khai báo `@Version` trên entity
+## 2. Declaring `@Version` on an Entity
 
-Để SDN kiểm tra version khi cập nhật, entity cần có một thuộc tính được đánh dấu `@Version`:
+For SDN to check the version on update, the entity needs a property annotated with `@Version`:
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -84,9 +84,9 @@ public class Person {
 }
 ~~~
 
-`@Version` thuộc package `org.springframework.data.annotation.Version`. SDN quản lý giá trị này: version được khởi tạo khi tạo entity mới và tự tăng khi cập nhật thành công. Không tự gán hoặc tăng version trong code nghiệp vụ.
+`@Version` belongs to package `org.springframework.data.annotation.Version`. SDN manages this value: the version is initialized when creating a new entity and incremented automatically upon successful updates. Do not manually assign or increment the version in business code.
 
-Repository dùng để tải entity mới nhất:
+Repository used to load the latest entity:
 
 ~~~java
 import java.util.Optional;
@@ -99,31 +99,31 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ~~~
 
-`personKey` trong ví dụ là khóa nghiệp vụ cần được bảo đảm duy nhất bằng constraint ở Neo4j. Nếu dùng business ID thay cho generated ID, SDN cũng yêu cầu trường `@Version` để nhận biết entity mới hay đã tồn tại.
+In the example, `personKey` is a business key that should be kept unique via a Neo4j constraint. If using a business ID instead of a generated ID, SDN also requires a `@Version` field to distinguish new entities from existing ones.
 
-## 3. Không lưu lại object cũ sau khi xung đột
+## 3. Do Not Re-Save the Old Object After a Conflict
 
-Khi nhận `OptimisticLockingFailureException`, object vừa lưu vẫn chứa snapshot cũ. Trường `version` của object đó không đại diện cho version hiện tại trong database. Không nên:
+When `OptimisticLockingFailureException` is received, the object that failed to save still holds the old snapshot. Its `version` field does not represent the current version in the database. Do not:
 
-- Gọi `save` lặp lại trên cùng object cũ.
-- Tự tăng trường version để làm cho lần lưu tiếp theo có vẻ hợp lệ.
-- Bỏ qua lỗi rồi báo cho caller rằng cập nhật đã thành công.
-- Dùng dữ liệu cũ để thay thế toàn bộ entity mới tải về.
+- Repeatedly call `save` on the same stale object.
+- Manually increment the version field to make the next save look valid.
+- Swallow the error and report to the caller that the update succeeded.
+- Use the stale data to replace the entire newly loaded entity.
 
-Hãy tải lại entity từ repository, nhận version mới nhất, rồi áp dụng lại thao tác nghiệp vụ. Nếu entity đã bị xóa, lần tải lại sẽ không tìm thấy; đây là tình huống cần xử lý như bản ghi không còn tồn tại, không phải tiếp tục retry mù quáng.
+Reload the entity from the repository, obtain the latest version, and reapply the business operation. If the entity has been deleted, the reload will not find it; that situation must be handled as a missing record rather than blindly retrying.
 
-## 4. Tải lại và thử lưu trong transaction mới
+## 4. Reload and Retry Saving in a New Transaction
 
-Một lần lưu bị optimistic locking failure thường làm transaction hiện tại thất bại hoặc bị đánh dấu rollback. Vì vậy, không nên bắt exception bên trong cùng transaction rồi tải lại và tiếp tục dùng transaction đó như thể chưa có lỗi.
+A save that fails with an optimistic locking failure typically causes the current transaction to fail or be marked rollback-only. Therefore, do not catch the exception inside the same transaction, reload, and keep using that transaction as if no error occurred.
 
-Một cách tổ chức rõ ràng là tách bộ điều phối retry khỏi bean thực hiện một lần cập nhật:
+A clean way to structure this is to separate the retry coordinator from the bean that performs a single update attempt:
 
-- Bean điều phối không giữ transaction đang hoạt động trong suốt vòng lặp retry.
-- Mỗi lần thử gọi một bean khác có `@Transactional`.
-- Nếu lần thử thất bại, transaction của bean cập nhật rollback trước khi exception được bắt ở bộ điều phối.
-- Lần thử tiếp theo gọi lại bean cập nhật, mở transaction mới và tải entity mới.
+- The coordinator bean does not hold an active transaction across the retry loop.
+- Each attempt calls another bean annotated with `@Transactional`.
+- If an attempt fails, the update bean's transaction rolls back before the exception is caught in the coordinator.
+- The next attempt calls the update bean again, opening a new transaction and loading the fresh entity.
 
-Bean thực hiện một lần cập nhật:
+Bean performing a single update attempt:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -151,11 +151,11 @@ public class PersonUpdateAttempt {
 }
 ~~~
 
-Mỗi lần gọi `rename` qua Spring proxy sẽ có một transaction cho thao tác tải–sửa–lưu. Nếu `save` ném optimistic locking failure, transaction đó kết thúc bằng rollback và exception được chuyển về caller.
+Each call to `rename` through the Spring proxy receives its own transaction for the load–modify–save operation. If `save` throws an optimistic locking failure, that transaction ends with a rollback and the exception propagates to the caller.
 
-## 5. Bộ điều phối retry có giới hạn
+## 5. Bounded Retry Coordinator
 
-Bộ điều phối bắt exception bên ngoài transaction của lần thử và gọi lại bean cập nhật. Ví dụ sau giới hạn tối đa ba lần thử và tăng nhẹ thời gian chờ:
+The coordinator catches the exception outside the attempt's transaction and calls the update bean again. The following example limits attempts to a maximum of three and slightly increases the wait time:
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -200,75 +200,75 @@ public class PersonService {
 }
 ~~~
 
-`Propagation.NOT_SUPPORTED` bảo đảm bộ điều phối không tiếp tục chạy bên trong transaction đang hoạt động. Nếu caller có transaction, Spring tạm ngưng transaction đó trong thời gian retry; mỗi lần gọi `PersonUpdateAttempt.rename` sẽ bắt đầu transaction riêng. Vì vậy, không gọi phương thức này nếu nghiệp vụ yêu cầu thay đổi của nó phải commit hoặc rollback cùng transaction bên ngoài đang bị tạm ngưng.
+`Propagation.NOT_SUPPORTED` ensures the coordinator does not keep running inside an active transaction. If the caller has a transaction, Spring suspends that transaction during the retry loop; each call to `PersonUpdateAttempt.rename` starts its own transaction. Therefore, do not call this method if business rules require its changes to commit or roll back together with the suspended outer transaction.
 
-Trong hệ thống có tải cao, có thể dùng backoff tăng dần kèm jitter để giảm khả năng nhiều request xung đột lại cùng một thời điểm. Số lần thử phải hữu hạn. Nếu vẫn xung đột sau giới hạn, hãy trả lỗi phù hợp lên tầng trên để người dùng hoặc quy trình nghiệp vụ quyết định bước tiếp theo.
+Under high load, you can use exponential backoff with jitter to reduce the chance of multiple requests colliding again at the exact same moment. The retry count must be finite. If conflicts persist after the limit, return an appropriate error upstream so the user or business process can decide the next step.
 
-## 6. Retry phải tải lại và áp dụng lại ý định nghiệp vụ
+## 6. Retrying Must Reload and Reapply the Business Intent
 
-Điều quan trọng nhất không phải chỉ là gọi `save` lần nữa, mà là thực hiện lại toàn bộ chu trình:
+The most important part is not merely calling `save` again, but re-executing the entire cycle:
 
 ~~~mermaid
 flowchart TD
-    A[Bắt đầu một lần thử] --> B[Tải entity mới nhất]
-    B --> C[Kiểm tra điều kiện nghiệp vụ]
-    C --> D[Áp dụng command lên entity mới]
+    A[Start an attempt] --> B[Load latest entity]
+    B --> C[Check business conditions]
+    C --> D[Apply command to new entity]
     D --> E[Save]
-    E -->|Thành công| F[Commit và trả kết quả]
-    E -->|Version xung đột| G[Rollback transaction]
-    G --> H{Còn lượt thử?}
-    H -->|Có| A
-    H -->|Không| I[Trả lỗi xung đột]
+    E -->|Success| F[Commit and return result]
+    E -->|Version conflict| G[Rollback transaction]
+    G --> H{Attempts remaining?}
+    H -->|Yes| A
+    H -->|No| I[Return conflict error]
 ~~~
 
-Ví dụ `rename` nhận `newName` như một command độc lập. Khi retry, service tải người mới nhất rồi đặt tên theo command đó. Cách này có thể đúng nếu quy tắc nghiệp vụ cho phép yêu cầu mới nhất thắng sau khi xác nhận các điều kiện khác.
+For example, `rename` accepts `newName` as an independent command. On retry, the service loads the latest person and sets the name according to that command. This can be valid if business rules allow the latest request to win after verifying other conditions.
 
-Với thao tác phụ thuộc giá trị cũ, cần tính lại kết quả trên entity vừa tải. Ví dụ tăng số điểm thêm 10 phải đọc số điểm mới nhất rồi cộng 10, thay vì lưu lại một số điểm tuyệt đối được tính từ snapshot cũ. Tương tự, khi thêm thành viên vào collection relationship, hãy tải aggregate mới nhất rồi kiểm tra thành viên đã có hay chưa trước khi thêm.
+For operations that depend on the previous value, recompute the result on the newly loaded entity. For instance, adding 10 points must read the latest score and add 10, rather than saving an absolute score computed from the stale snapshot. Similarly, when adding a member to a collection relationship, load the latest aggregate and check whether the member is already present before adding.
 
-## 7. Phân biệt retry tự động và giải quyết xung đột nghiệp vụ
+## 7. Distinguishing Automatic Retries from Business Conflict Resolution
 
-Tải lại dữ liệu không tự quyết định thay đổi nào nên thắng. Hãy chọn chính sách theo loại thao tác:
+Reloading data does not automatically decide which change should win. Choose a policy based on the operation type:
 
-| Loại thao tác | Cách xử lý sau khi tải lại | Lưu ý |
+| Operation Type | Handling After Reload | Notes |
 |---|---|---|
-| Cập nhật độc lập như đặt một trường theo command mới | Áp dụng lại giá trị command lên entity mới | Chỉ phù hợp nếu chính sách cho phép giá trị mới ghi đè |
-| Cập nhật tăng/giảm dựa trên giá trị hiện tại | Tính lại phép biến đổi trên giá trị mới nhất | Không dùng kết quả đã tính từ snapshot cũ |
-| Thêm phần tử vào collection | Kiểm tra lại phần tử đã tồn tại rồi mới thêm | Tránh tạo quan hệ trùng theo nghiệp vụ |
-| Chuyển trạng thái có điều kiện | Kiểm tra lại trạng thái hiện tại và luật chuyển trạng thái | Nếu trạng thái không còn hợp lệ, dừng và báo conflict |
-| Hai người cùng sửa một trường cần người dùng lựa chọn | Trả thông tin xung đột lên tầng API | Không tự động ghi đè thay đổi của người khác |
+| Independent update such as setting a field from a new command | Reapply the command value onto the new entity | Only suitable if policy allows the newer value to overwrite |
+| Incremental update based on current value | Recompute the transformation on the latest value | Do not use a result computed from the stale snapshot |
+| Adding an element to a collection | Re-check whether the element already exists before adding | Avoid creating business-duplicate relationships |
+| Conditional state transition | Re-check current state and transition rules | If state is no longer valid, stop and report conflict |
+| Two users editing the same field requiring user choice | Return conflict details to the API layer | Do not automatically overwrite another user's change |
 
-Ví dụ, nếu người dùng A đổi tên thành `Lan` và người dùng B đổi tên thành `Minh`, retry của B có thể ghi `Minh` sau khi tải version mới. Đây là chính sách last-write-wins ở tầng ứng dụng. Nếu nghiệp vụ không chấp nhận điều đó, cần so sánh giá trị người dùng đã đọc với giá trị hiện tại và yêu cầu xác nhận thay vì tự retry.
+For example, if user A changes the name to `Lan` and user B changes the name to `Minh`, B's retry could write `Minh` after loading the new version. That is a last-write-wins policy at the application layer. If the business domain does not accept that, compare the value the user read against the current value and require confirmation instead of auto-retrying.
 
-## 8. Khi entity không còn tồn tại hoặc điều kiện đã thay đổi
+## 8. When the Entity No Longer Exists or Conditions Have Changed
 
-Sau khi xung đột, lần tải lại có thể trả về `Optional.empty()` vì một request khác đã xóa entity. Cũng có thể entity vẫn còn nhưng trạng thái đã thay đổi khiến command không còn hợp lệ.
+After a conflict, the reload may return `Optional.empty()` because another request deleted the entity. Or the entity may still exist, but its state changed such that the command is no longer valid.
 
-Hãy phân biệt các kết quả:
+Distinguish the outcomes:
 
-- **Entity còn tồn tại và command vẫn hợp lệ:** có thể áp dụng lại và thử lưu.
-- **Entity đã bị xóa:** trả `NotFound` hoặc kết quả nghiệp vụ tương ứng.
-- **Entity còn tồn tại nhưng luật nghiệp vụ không còn thỏa:** trả conflict hoặc validation error; không tiếp tục retry.
-- **Xung đột tiếp diễn:** kết thúc sau số lần thử tối đa và báo lỗi để caller xử lý.
+- **Entity still exists and command is still valid:** you can reapply and try saving.
+- **Entity was deleted:** return `NotFound` or the corresponding business result.
+- **Entity still exists but business rules are no longer satisfied:** return a conflict or validation error; do not continue retrying.
+- **Conflicts persist:** stop after the maximum number of attempts and report the error for the caller to handle.
 
-Không chuyển mọi lỗi thành retry. Lỗi kết nối, lỗi cú pháp Cypher, lỗi quyền truy cập hoặc validation không được giải quyết bằng cách tải lại entity.
+Do not turn every error into a retry. Connection errors, Cypher syntax errors, permission errors, or validation errors are not solved by reloading the entity.
 
-## 9. Cẩn thận với side effect bên ngoài transaction
+## 9. Be Careful with Side Effects Outside the Transaction
 
-Retry có thể chạy cùng một command nhiều lần. Vì vậy, không gửi email, gọi thanh toán, phát sự kiện không idempotent hoặc gọi HTTP sang hệ thống khác bên trong method được retry nếu side effect đó không được kiểm soát.
+Retries can execute the same command multiple times. Therefore, do not send emails, invoke payment services, emit non-idempotent events, or make HTTP calls to external systems inside the retried method unless those side effects are controlled.
 
-Một cách tổ chức an toàn hơn:
+A safer structure:
 
-1. Thực hiện cập nhật graph trong transaction.
-2. Khi transaction commit thành công, phát side effect ở bước riêng.
-3. Nếu cần bảo đảm sự kiện không bị mất giữa commit và publish, dùng transactional outbox hoặc cơ chế phát sự kiện có tính idempotent.
+1. Perform the graph update inside the transaction.
+2. Once the transaction commits successfully, trigger side effects in a separate step.
+3. If you must guarantee events are not lost between commit and publish, use a transactional outbox or an idempotent event-publishing mechanism.
 
-Nếu retry cả thao tác gửi email, người nhận có thể nhận nhiều email dù chỉ có một lần cập nhật graph thành công. Chỉ retry các thao tác có thể thực hiện lại an toàn hoặc đã có idempotency key phù hợp.
+If email sending is also retried, recipients could receive multiple emails even though only one graph update succeeded. Only retry operations that can be safely re-executed or already have an appropriate idempotency key.
 
-## 10. Custom Cypher và `@Version`
+## 10. Custom Cypher and `@Version`
 
-Optimistic locking tự động của SDN dựa trên metadata entity và được áp dụng khi lưu entity qua repository hoặc template theo cơ chế mapping. Nếu tự viết Cypher cập nhật node trực tiếp, không giả định câu lệnh đó tự thực hiện kiểm tra `@Version`.
+SDN's automatic optimistic locking relies on entity metadata and is applied when saving entities through repositories or templates via the mapping mechanism. If you write custom Cypher to update nodes directly, do not assume the statement automatically enforces `@Version`.
 
-Với custom Cypher, nếu muốn compare-and-set, cần đưa version mong đợi vào điều kiện và tăng version trong cùng câu lệnh:
+With custom Cypher, if you want compare-and-set, include the expected version in the condition and increment the version in the same statement:
 
 ~~~cypher
 MATCH (p:Person {personKey: $personKey})
@@ -278,59 +278,59 @@ SET p.name = $newName,
 RETURN p.version AS version;
 ~~~
 
-Nếu không có record trả về, version không khớp hoặc node không còn tồn tại; ứng dụng cần phân biệt hai tình huống bằng một lần đọc phù hợp. Không trộn cập nhật version thủ công bằng Cypher với `repository.save` mà không có quy ước nhất quán, vì hai cơ chế cùng quản lý một version có thể khiến ứng dụng phát sinh xung đột ngoài dự kiến.
+If no record is returned, either the version did not match or the node no longer exists; the application needs to distinguish both cases with an appropriate read. Do not mix manual version updates in Cypher with `repository.save` without a consistent convention, because two mechanisms managing the same version can cause unexpected conflicts.
 
-## 11. Kiểm thử tình huống optimistic locking
+## 11. Testing Optimistic Locking Scenarios
 
-Một bài kiểm thử tích hợp có thể mô phỏng hai bản sao entity cùng version:
+An integration test can simulate two entity copies at the same version:
 
-1. Lưu một `Person` có `@Version`.
-2. Đọc entity thành hai object riêng `first` và `second`.
-3. Sửa và lưu `first`; xác nhận save thành công và version tăng.
-4. Sửa `second` rồi gọi save; xác nhận nhận `OptimisticLockingFailureException`.
-5. Tải lại entity bằng repository; xác nhận version và dữ liệu phản ánh thay đổi của `first`.
-6. Áp dụng command của `second` lên entity mới và lưu trong transaction mới.
-7. Xác nhận kết quả cuối đúng theo chính sách hợp nhất đã chọn.
+1. Save a `Person` with `@Version`.
+2. Read the entity into two separate objects `first` and `second`.
+3. Modify and save `first`; verify the save succeeds and the version increments.
+4. Modify `second` and call save; verify `OptimisticLockingFailureException` is thrown.
+5. Reload the entity via the repository; verify the version and data reflect `first`'s change.
+6. Apply `second`'s command to the fresh entity and save in a new transaction.
+7. Verify the final result matches the chosen merge policy.
 
-Ngoài trường hợp retry thành công, hãy kiểm tra entity bị xóa giữa hai lần thử, command không còn hợp lệ và số lần xung đột vượt quá giới hạn. Các kiểm thử này giúp xác nhận ứng dụng không ghi đè dữ liệu mới bằng snapshot cũ.
+In addition to a successful retry, test cases where the entity is deleted between attempts, the command becomes invalid, and the conflict count exceeds the retry limit. These tests verify the application does not overwrite newer data with stale snapshots.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Lưu lại object cũ sau khi nhận exception | Version vẫn lỗi thời nên tiếp tục xung đột | Tải entity mới trong transaction mới |
-| Tự tăng trường `version` trong Java | Bỏ qua cơ chế version do SDN quản lý và có thể gây sai lệch | Để SDN tự quản lý `@Version` |
-| Bắt exception trong transaction đã lỗi rồi tiếp tục ghi | Transaction có thể đã rollback hoặc rollback-only | Bắt lỗi bên ngoài transaction của lần thử |
-| Chỉ retry câu `save` mà không tải lại | Vẫn sử dụng snapshot cũ | Retry toàn bộ chu trình load–validate–modify–save |
-| Retry vô hạn | Tăng tải và có thể không bao giờ kết thúc | Giới hạn số lần thử, thêm backoff |
-| Retry cả lỗi validation hoặc lỗi kết nối | Lặp lại lỗi không thể giải quyết bằng tải lại | Chỉ retry optimistic locking failure đã xác định |
-| Áp dụng lại command mà không kiểm tra nghiệp vụ | Có thể ghi đè thay đổi hợp lệ của người khác | Tính lại điều kiện và chọn chính sách conflict |
-| Gửi side effect trong khối retry | Email hoặc sự kiện có thể bị phát nhiều lần | Tách side effect khỏi lần thử hoặc dùng outbox/idempotency |
-| Dùng custom Cypher nhưng bỏ qua version | Ghi trực tiếp có thể không được bảo vệ bởi `@Version` của SDN | Tự triển khai compare-and-set hoặc dùng entity persistence |
+| Re-saving the stale object after catching the exception | Version remains outdated, so conflicts persist | Load the fresh entity in a new transaction |
+| Manually incrementing the `version` field in Java | Bypasses SDN's version management and can cause inconsistencies | Let SDN manage `@Version` automatically |
+| Catching the exception inside the failed transaction and continuing writes | Transaction may already be rolled back or rollback-only | Catch the error outside the attempt's transaction |
+| Retrying only `save` without reloading | Still uses the stale snapshot | Retry the entire load–validate–modify–save cycle |
+| Infinite retries | Increases load and may never terminate | Bound the retry count and add backoff |
+| Retrying validation or connection errors too | Repeats errors that reloading cannot fix | Retry only identified optimistic locking failures |
+| Reapplying a command without checking business rules | Can overwrite another user's valid change | Re-evaluate conditions and choose a conflict policy |
+| Triggering side effects inside the retry block | Emails or events may be sent multiple times | Separate side effects from attempts or use outbox/idempotency |
+| Using custom Cypher while ignoring version | Direct writes may not be protected by SDN's `@Version` | Implement compare-and-set yourself or use entity persistence |
 
-## 13. Quy trình xử lý đề xuất
+## 13. Recommended Handling Workflow
 
-1. Khai báo `@Version` trên entity cần optimistic locking và không sửa version bằng tay.
-2. Khi `save` phát sinh `OptimisticLockingFailureException`, kết thúc và rollback transaction của lần thử.
-3. Bắt lỗi ở tầng điều phối bên ngoài transaction đó.
-4. Mở transaction mới, tải entity hiện tại từ repository.
-5. Kiểm tra entity còn tồn tại và command vẫn hợp lệ.
-6. Áp dụng lại ý định nghiệp vụ lên entity mới, sau đó gọi `save`.
-7. Retry với số lần hữu hạn và backoff phù hợp.
-8. Nếu vẫn xung đột hoặc không thể hợp nhất, trả lỗi lên tầng trên để xử lý rõ ràng.
-9. Chỉ phát side effect sau khi cập nhật graph commit thành công.
+1. Declare `@Version` on entities requiring optimistic locking and do not modify version manually.
+2. When `save` throws `OptimisticLockingFailureException`, end and roll back the attempt's transaction.
+3. Catch the error in a coordinator layer outside that transaction.
+4. Open a new transaction and load the current entity from the repository.
+5. Verify the entity still exists and the command is still valid.
+6. Reapply the business intent onto the fresh entity, then call `save`.
+7. Retry with a bounded attempt limit and appropriate backoff.
+8. If conflicts persist or cannot be merged, propagate the error upstream for explicit handling.
+9. Emit side effects only after the graph update commits successfully.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao hai request cùng tải entity với một version có thể khiến một request nhận `OptimisticLockingFailureException`?
-2. `@Version` được SDN quản lý như thế nào khi lưu thành công?
-3. Vì sao không nên retry bằng cách gọi `save` lại trên object cũ?
-4. Vì sao cần bắt exception bên ngoài transaction đã thất bại?
-5. Một lần retry đúng cần thực hiện lại những bước nào?
-6. Khi nào nên tự retry và khi nào cần trả xung đột cho người dùng?
-7. Vì sao không nên gửi email hoặc gọi dịch vụ thanh toán bên trong khối retry?
-8. Khi dùng custom Cypher để cập nhật entity có version, cần bảo đảm điều gì?
+1. Why can two requests loading an entity at the same version cause one request to receive `OptimisticLockingFailureException`?
+2. How does SDN manage `@Version` on a successful save?
+3. Why should you not retry by calling `save` again on the stale object?
+4. Why must the exception be caught outside the failed transaction?
+5. What steps must a proper retry re-execute?
+6. When should you auto-retry and when should you return a conflict to the user?
+7. Why should you not send emails or call payment services inside a retry block?
+8. When using custom Cypher to update a versioned entity, what must you ensure?
 
-`OptimisticLockingFailureException` cho biết snapshot đang lưu đã cũ so với dữ liệu trong Neo4j. Hãy kết thúc transaction thất bại, tải lại entity trong transaction mới, kiểm tra lại luật nghiệp vụ rồi áp dụng command trên dữ liệu mới nhất. Retry có giới hạn chỉ phù hợp khi thao tác có thể thực hiện lại an toàn; nếu không thể tự hợp nhất, hãy để tầng nghiệp vụ xử lý xung đột một cách minh bạch.
+`OptimisticLockingFailureException` indicates that the snapshot being saved is stale compared to the data in Neo4j. End the failed transaction, reload the entity in a new transaction, re-check business rules, and apply the command to the latest data. Bounded retries are only appropriate when the operation can be safely repeated; if automatic merging is not possible, let the business layer handle the conflict transparently.
 
-Tài liệu tham khảo: [Spring Data Neo4j – Metadata-based Mapping, Optimistic locking](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html).
+Reference: [Spring Data Neo4j – Metadata-based Mapping, Optimistic locking](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html).

@@ -1,12 +1,12 @@
-# Chạy từ IDE so với chạy bằng terminal thực
+# Running from an IDE Compared to Running in a Real Terminal
 
-Một ứng dụng Spring Shell có thể khởi chạy từ IDE trong lúc phát triển hoặc chạy như một tiến trình Java độc lập từ terminal. Cả hai cách đều có thể dùng cùng mã nguồn và cùng Spring Application Context, nhưng môi trường khởi chạy có nhiều điểm khác nhau: classpath, thư mục làm việc, biến môi trường, tham số, luồng nhập xuất và khả năng của terminal. Vì vậy, một command chạy đúng trong cửa sổ Run của IDE chưa chắc đã hoạt động giống hệt khi người dùng chạy JAR trên máy của họ.
+A Spring Shell application can be launched from an IDE during development or run as a standalone Java process from a terminal. Both approaches can use the same source code and the same Spring Application Context, yet the runtime environments differ in many ways: classpath, working directory, environment variables, arguments, I/O streams, and terminal capabilities. Consequently, a command that works inside an IDE's Run window is not guaranteed to behave identically when users run the JAR on their machines.
 
-Mục tiêu của bài học là hiểu những khác biệt đó, thiết lập hai cách chạy có thể tái lập và xác minh ứng dụng bằng chính gói sẽ được phân phối. Đây là bước quan trọng khi xây dựng CLI bằng Spring Shell: ứng dụng cần phục vụ cả người phát triển đang debug lẫn người dùng chạy lệnh trong terminal và script.
+The goal of this lesson is to understand those differences, establish two reproducible ways to run the application, and verify the application using the exact artifact that will be distributed. This is an essential step when building a CLI with Spring Shell: the application must serve both developers debugging code and users running commands in terminals and scripts.
 
-## 1. Hai cách chạy sử dụng cùng điểm vào ứng dụng
+## 1. Two Ways to Run Using the Same Entry Point
 
-Một ứng dụng Spring Shell thường được khởi động như ứng dụng Spring Boot. Lớp chính có thể có dạng:
+A Spring Shell application is typically started like a Spring Boot application. The main class may look like:
 
 ```java
 @SpringBootApplication
@@ -18,24 +18,24 @@ public class TaskCliApplication {
 }
 ```
 
-Spring Boot tạo application context, nạp cấu hình và khởi tạo các bean. Spring Shell phát hiện những lớp command, chẳng hạn lớp được đánh dấu `@ShellComponent`, rồi đăng ký các phương thức `@ShellMethod` để người dùng gọi.
+Spring Boot creates the application context, loads configuration, and initializes beans. Spring Shell discovers command classes—such as classes annotated with `@ShellComponent`—and registers `@ShellMethod` methods for users to invoke.
 
-Khi chạy từ IDE, IDE gọi phương thức `main` bằng cấu hình Run/Debug. IDE thường chuẩn bị classpath từ module và các dependency trong dự án, sau đó hiển thị luồng output trong cửa sổ console tích hợp.
+When running from an IDE, the IDE invokes the `main` method using a Run/Debug configuration. The IDE typically prepares the classpath from the project's modules and dependencies, then displays output streams in its built-in console window.
 
-Khi chạy từ terminal, người dùng hoặc script khởi động ứng dụng bằng Maven/Gradle trong lúc phát triển, hoặc chạy executable JAR sau khi đóng gói. Ví dụ với Maven Wrapper:
+When running from a terminal, users or scripts start the application via Maven/Gradle during development, or run the executable JAR after packaging. For example, with Maven Wrapper:
 
 ```bash
-# Chạy ứng dụng từ dự án trong lúc phát triển
+# Run the application from the project during development
 ./mvnw spring-boot:run
 
-# Đóng gói ứng dụng
+# Package the application
 ./mvnw clean package
 
-# Chạy executable JAR sau khi đóng gói
+# Run the executable JAR after packaging
 java -jar target/task-cli-0.0.1-SNAPSHOT.jar
 ```
 
-Trên Windows PowerShell, Maven Wrapper thường được gọi bằng `.\mvnw.cmd`:
+On Windows PowerShell, Maven Wrapper is typically invoked with `.\mvnw.cmd`:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
@@ -43,71 +43,71 @@ Trên Windows PowerShell, Maven Wrapper thường được gọi bằng `.\mvnw.
 java -jar target\task-cli-0.0.1-SNAPSHOT.jar
 ```
 
-Tên JAR phụ thuộc `artifactId`, `version` và cấu hình build của dự án. Hãy dùng tên artifact thực tế được tạo trong thư mục `target` hoặc `build/libs`. Chạy `java -jar` chỉ hoạt động khi dự án đã được cấu hình đóng gói thành executable Spring Boot JAR.
+The JAR name depends on `artifactId`, `version`, and the project's build configuration. Use the actual artifact name generated in `target` or `build/libs`. Running `java -jar` only works when the project is configured to package as an executable Spring Boot JAR.
 
-Điểm quan trọng là hai cách chạy cần khởi tạo cùng ứng dụng và cùng bộ command. Khác biệt nằm ở môi trường tiến trình và cách người dùng tương tác. Nếu IDE đang chạy một cấu hình khác profile, tham số hoặc classpath, kết quả sẽ không còn là phép so sánh công bằng.
+The key point is that both execution methods should initialize the same application and the same set of commands. The difference lies in the process environment and how the user interacts with it. If the IDE runs with a different profile, arguments, or classpath, the results are no longer a fair comparison.
 
-## 2. Cấu hình Run/Debug trong IDE
+## 2. Run/Debug Configuration in an IDE
 
-Tạo một cấu hình chạy riêng cho ứng dụng CLI. Tùy IDE, tên trường có thể khác nhau, nhưng thường cần xác định các thông tin sau:
+Create a dedicated run configuration for the CLI application. Depending on the IDE, field names may vary, yet you generally need to specify the following settings:
 
-| Thiết lập | Ý nghĩa | Ví dụ |
+| Setting | Meaning | Example |
 | --- | --- | --- |
-| Main class | Lớp chứa `main` | `com.example.taskcli.TaskCliApplication` |
-| Use classpath of module | Module cung cấp class và dependency | `task-cli` |
-| Working directory | Thư mục hiện hành của tiến trình | Thư mục gốc dự án |
-| Program arguments | Tham số truyền cho ứng dụng | `--spring.profiles.active=dev` hoặc tham số command theo cách chạy đã cấu hình |
-| VM options | Tham số cho JVM | `-Dfile.encoding=UTF-8`, `-Xmx512m` |
-| Environment variables | Biến môi trường | `SPRING_PROFILES_ACTIVE=dev` |
+| Main class | Class containing `main` | `com.example.taskcli.TaskCliApplication` |
+| Use classpath of module | Module providing classes and dependencies | `task-cli` |
+| Working directory | Current working directory of the process | Project root directory |
+| Program arguments | Arguments passed to the application | `--spring.profiles.active=dev` or command arguments per configured run mode |
+| VM options | Arguments for the JVM | `-Dfile.encoding=UTF-8`, `-Xmx512m` |
+| Environment variables | Environment variables | `SPRING_PROFILES_ACTIVE=dev` |
 
-Phân biệt **Program arguments** với **VM options**. Program arguments được truyền vào `main(String[] args)` và có thể được Spring Boot hoặc Spring Shell xử lý. VM options được JVM đọc trước khi ứng dụng khởi động, ví dụ `-Duser.timezone=UTC`. Đặt nhầm một thuộc tính JVM vào Program arguments hoặc ngược lại có thể khiến cấu hình không có tác dụng như mong muốn.
+Distinguish **Program arguments** from **VM options**. Program arguments are passed to `main(String[] args)` and can be processed by Spring Boot or Spring Shell. VM options are read by the JVM before the application starts, such as `-Duser.timezone=UTC`. Putting a JVM property into Program arguments by mistake, or vice versa, can keep the setting from taking effect as intended.
 
-Working directory ảnh hưởng đến mọi đường dẫn tương đối. Ví dụ, nếu ứng dụng đọc `config/task-cli.yml`, đường dẫn này được giải quyết dựa trên thư mục làm việc của tiến trình, không nhất thiết dựa trên vị trí file Java hoặc vị trí JAR. Đặt working directory rõ ràng trong IDE và ghi lại quy ước này trong hướng dẫn chạy.
+The working directory affects all relative paths. For example, if the application reads `config/task-cli.yml`, that path is resolved relative to the process's working directory, not necessarily relative to the Java source file or JAR location. Set the working directory explicitly in the IDE and document this convention in the run guide.
 
-Khi debug, đặt breakpoint trong command và service, chạy command cần kiểm tra rồi quan sát tham số, kết quả và exception. Có thể dùng console của IDE để nhập lệnh, nhưng cần nhớ rằng cửa sổ Run/Debug không phải lúc nào cũng cung cấp đầy đủ hành vi của một terminal tương tác.
+When debugging, set breakpoints in commands and services, execute the command under test, and inspect arguments, return values, and exceptions. You can use the IDE console to enter commands, keeping in mind that the Run/Debug window does not always provide the full behavior of an interactive terminal.
 
-## 3. Cấu hình môi trường khi chạy từ terminal
+## 3. Environment Configuration When Running from a Terminal
 
-Terminal khởi chạy tiến trình với môi trường kế thừa từ shell hiện tại. Các giá trị có thể khác IDE gồm biến môi trường, thư mục làm việc, PATH, Java được chọn, locale, timezone và quyền truy cập file.
+A terminal launches a process with an environment inherited from the current shell. Values that may differ from the IDE include environment variables, working directory, PATH, selected Java installation, locale, timezone, and file permissions.
 
-Ví dụ, đặt Spring profile trước khi chạy ứng dụng.
+For example, setting a Spring profile before running the application.
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ```bash
 SPRING_PROFILES_ACTIVE=dev java -jar target/task-cli.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "dev"
 java -jar target\task-cli.jar
 ```
 
-Có thể truyền system property trực tiếp cho JVM. Các tùy chọn JVM phải đặt trước `-jar`:
+You can pass system properties directly to the JVM. JVM options must be placed before `-jar`:
 
 ```bash
 java -Dfile.encoding=UTF-8 -Duser.timezone=UTC -jar target/task-cli.jar
 ```
 
-Các tham số cấu hình ứng dụng của Spring Boot, như `--spring.profiles.active=dev`, là application arguments và được đặt sau tên JAR:
+Spring Boot application configuration arguments, such as `--spring.profiles.active=dev`, are application arguments and are placed after the JAR name:
 
 ```bash
 java -jar target/task-cli.jar --spring.profiles.active=dev
 ```
 
-Spring Shell cũng có thể nhận tham số để thực thi command không tương tác. Cách phân tách tham số cấu hình Spring Boot với tên command và option của Spring Shell, cùng các thuộc tính bật/tắt interactive mode hoặc non-interactive mode, phụ thuộc phiên bản Spring Shell. Hãy dùng đúng cú pháp được tài liệu của phiên bản trong dự án quy định và kiểm tra nó bằng một tiến trình JAR thực tế. Không sao chép nguyên cấu hình command-line từ một phiên bản khác mà chưa xác minh.
+Spring Shell can also accept arguments to execute commands non-interactively. How Spring Boot configuration arguments are separated from Spring Shell command names and options, along with the properties that enable/disable interactive or non-interactive mode, depends on the Spring Shell version. Follow the exact syntax specified in the documentation for your project's version and test it with an actual JAR process. Do not copy command-line configuration verbatim from another version without verifying it.
 
-Không lưu mật khẩu, access token hoặc khóa riêng trong cấu hình Run/Debug được commit vào repository hay trong lịch sử terminal. Dùng cơ chế cấp bí mật của môi trường, biến môi trường được quản lý an toàn hoặc secret store phù hợp. Tệp cấu hình mẫu chỉ nên chứa giá trị giả và tên biến cần thiết.
+Do not store passwords, access tokens, or private keys in Run/Debug configurations committed to the repository or in terminal history. Use your environment's secret provisioning mechanism, securely managed environment variables, or an appropriate secret store. Sample configuration files should contain only dummy values and required variable names.
 
-## 4. Working directory, classpath và tài nguyên
+## 4. Working Directory, Classpath, and Resources
 
-Một nguyên nhân phổ biến khiến ứng dụng chạy được trong IDE nhưng lỗi từ terminal là hai môi trường đang tìm tài nguyên ở vị trí khác nhau.
+A common reason an application works in an IDE yet fails from a terminal is that the two environments look for resources in different places.
 
-**Classpath trong IDE** thường bao gồm thư mục class đã biên dịch, tài nguyên trong `src/main/resources` và các dependency của module. Khi chạy JAR, Spring Boot đóng gói class và tài nguyên vào cấu trúc archive riêng. Không nên đọc file cấu hình đóng gói bằng cách giả định rằng mọi tài nguyên classpath đều là một `File` vật lý. Với tài nguyên chỉ đọc, dùng `ClassPathResource` hoặc cơ chế resource của Spring; với file người dùng cần chỉnh sửa, dùng một đường dẫn bên ngoài JAR được cấu hình rõ ràng.
+**The classpath in an IDE** usually includes compiled class directories, resources in `src/main/resources`, and module dependencies. When running a JAR, Spring Boot packages classes and resources into its own archive structure. Do not read packaged configuration files by assuming every classpath resource is a physical `File`. For read-only resources, use `ClassPathResource` or Spring's resource abstraction; for files users need to edit, use an explicitly configured path outside the JAR.
 
-Ví dụ đọc tài nguyên classpath thông qua Spring:
+Example of reading a classpath resource through Spring:
 
 ```java
 @Component
@@ -127,75 +127,75 @@ public class BannerLoader {
 }
 ```
 
-Với file do người dùng cung cấp, hãy cho phép truyền đường dẫn hoặc cấu hình thư mục dữ liệu. Chuẩn hóa và kiểm tra đường dẫn trước khi đọc/ghi, xử lý trường hợp file không tồn tại và thông báo quyền truy cập cần thiết.
+For user-supplied files, allow passing a path or configuring a data directory. Normalize and validate paths before reading/writing, handle missing files gracefully, and report required access permissions.
 
-Để so sánh công bằng, chạy IDE với working directory tương ứng thư mục mà người dùng sẽ dùng khi khởi chạy terminal, hoặc làm cho ứng dụng không phụ thuộc vào một thư mục cụ thể. Kiểm tra ít nhất các trường hợp: chạy từ thư mục gốc dự án, chạy từ thư mục khác và chạy JAR bằng đường dẫn tuyệt đối.
+For a fair comparison, run the IDE with a working directory matching the directory users will use when launching from a terminal, or make the application independent of any specific working directory. Test at least these scenarios: running from the project root directory, running from a different directory, and running the JAR using an absolute path.
 
-## 5. Console của IDE và terminal thực khác nhau thế nào?
+## 5. How an IDE Console Differs from a Real Terminal
 
-Cửa sổ console trong IDE chủ yếu hiển thị output và chuyển input đến tiến trình. Terminal thực còn cung cấp một thiết bị đầu cuối (TTY hoặc pseudo-terminal) với các khả năng như điều khiển con trỏ, xử lý phím, thay đổi kích thước cửa sổ, màu ANSI, chế độ nhập liệu và tín hiệu của hệ điều hành.
+An IDE console window mainly displays output and forwards input to the process. A real terminal also provides a terminal device (TTY or pseudo-terminal) with capabilities such as cursor control, keystroke handling, window resizing, ANSI colors, input modes, and operating system signals.
 
-| Khía cạnh | Console của IDE | Terminal thực |
+| Aspect | IDE Console | Real Terminal |
 | --- | --- | --- |
-| Nhập lệnh | Có thể nhập văn bản qua cửa sổ Run | Có line editing, phím tắt và lịch sử của terminal/shell |
-| Tab completion | Có thể không truyền đầy đủ phím Tab hoặc phím điều khiển | Có thể dùng completion của Spring Shell/JLine khi terminal được nhận diện đúng |
-| Màu và điều khiển con trỏ | Tùy cách IDE mô phỏng console | Hỗ trợ theo terminal emulator và cấu hình màu |
-| Kích thước màn hình | Có thể không phản ánh terminal width thật | Có số cột, số dòng và sự kiện resize |
-| Input/output | IDE thu nhận và hiển thị stream | Có thể kết nối TTY, pipe hoặc chuyển hướng sang file |
-| Ngắt tiến trình | Nút Stop của IDE | Ctrl+C hoặc cơ chế quản lý tiến trình của hệ điều hành |
+| Command input | Allows typing text via the Run window | Supports line editing, shortcuts, and terminal/shell history |
+| Tab completion | May not forward Tab or control keys properly | Can use Spring Shell/JLine completion when the terminal is properly recognized |
+| Colors and cursor control | Depends on how the IDE emulates a console | Supported according to the terminal emulator and color configuration |
+| Screen size | May not reflect real terminal width | Provides column count, row count, and resize events |
+| Input/output | IDE captures and displays streams | Can connect to a TTY, pipes, or redirect to files |
+| Process interruption | IDE Stop button | Ctrl+C or OS process management mechanisms |
 
-Spring Shell sử dụng hạ tầng terminal, trong đó JLine đảm nhiệm nhiều chức năng tương tác. Khi terminal được nhận diện là TTY, người dùng có thể có trải nghiệm nhập lệnh, completion, màu và điều khiển dòng tốt hơn. Nếu input hoặc output được chuyển hướng, hoặc IDE chỉ cung cấp console đơn giản, một số tính năng tương tác có thể bị giới hạn hoặc tắt.
+Spring Shell relies on terminal infrastructure in which JLine handles many interactive features. When the terminal is recognized as a TTY, users get a better experience with command input, completion, colors, and line control. If input or output is redirected, or if the IDE only provides a basic console, some interactive features may be limited or disabled.
 
-Đừng dùng riêng `System.console() != null` để kết luận toàn bộ ứng dụng có thể chạy tương tác hay không. IDE, terminal emulator và pipe có cách cung cấp console khác nhau; hãy kiểm tra hành vi thực tế của Spring Shell/JLine trong môi trường mục tiêu. Với lệnh cần chạy trong script, thiết kế sao cho có thể nhận đủ tham số và không chờ người dùng nhấn phím.
+Do not rely on `System.console() != null` alone to conclude whether the whole application can run interactively. IDEs, terminal emulators, and pipes expose consoles differently; verify the actual behavior of Spring Shell/JLine in the target environment. For commands intended for scripts, design them to accept all required parameters without waiting for keypresses.
 
-## 6. Standard input, output, error và mã thoát
+## 6. Standard Input, Output, Error, and Exit Codes
 
-Một tiến trình dòng lệnh giao tiếp qua ba luồng chuẩn:
+A command-line process communicates through three standard streams:
 
-- **stdin:** dữ liệu đầu vào, có thể là bàn phím hoặc dữ liệu được pipe từ tiến trình khác.
-- **stdout:** kết quả chính của command, có thể hiển thị trên terminal hoặc chuyển tiếp cho chương trình khác.
-- **stderr:** thông báo lỗi và chẩn đoán.
+- **stdin:** input data, which may come from a keyboard or be piped from another process.
+- **stdout:** primary command output, which may display on the terminal or be forwarded to another program.
+- **stderr:** error and diagnostic messages.
 
-Trong cửa sổ Run của IDE, các luồng này thường được gom vào một vùng console để tiện quan sát. Trong terminal, người dùng có thể tách hoặc chuyển hướng chúng:
+In an IDE's Run window, these streams are often combined into one console pane for convenience. In a terminal, users can separate or redirect them:
 
 ```bash
 java -jar target/task-cli.jar > task-output.txt 2> task-error.txt
 ```
 
-Nếu command xuất JSON hoặc CSV cho pipeline, không ghi banner, prompt, log hoặc thông báo debug vào stdout vì chúng sẽ làm dữ liệu đầu ra không còn hợp lệ. Gửi chẩn đoán vào logger/stderr theo cấu hình phù hợp. Nếu shell đang ở chế độ tương tác, có thể trình bày thông báo cho người dùng; còn chế độ script cần output có hợp đồng ổn định.
+If a command outputs JSON or CSV for a pipeline, do not write banners, prompts, logs, or debug messages to stdout because they corrupt the output data. Route diagnostics to a logger/stderr using appropriate configuration. When the shell is in interactive mode, user-facing messages can be displayed; script mode requires output with a stable contract.
 
-Mã thoát là tín hiệu để shell hoặc script biết tiến trình hoàn thành thành công hay thất bại. Thông thường `0` biểu thị thành công và giá trị khác `0` biểu thị lỗi. Kiểm tra mã thoát ngay sau khi tiến trình kết thúc.
+The exit code signals to a shell or script whether the process completed successfully or failed. Typically `0` indicates success and a non-zero value indicates an error. Check the exit code immediately after the process terminates.
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 java -jar target\task-cli.jar
 $LASTEXITCODE
 ```
 
-Trong Bash:
+In Bash:
 
 ```bash
 java -jar target/task-cli.jar
 echo $?
 ```
 
-IDE có thể hiển thị process exit code trong cửa sổ Run, nhưng không phải lúc nào cũng thể hiện cách script bên ngoài sẽ nhận stdout, stderr và mã thoát. Vì vậy, hãy kiểm tra tiến trình từ terminal thực trước khi phát hành.
+An IDE may show the process exit code in the Run window, yet it does not always reflect how an external script will receive stdout, stderr, and the exit code. Therefore, verify the process from a real terminal before releasing.
 
-## 7. Encoding, locale và các khác biệt hệ điều hành
+## 7. Encoding, Locale, and Operating System Differences
 
-CLI thường hiển thị tiếng Việt, đọc file và xử lý tên đường dẫn. Kết quả có thể khác nhau giữa IDE và terminal do encoding, font, locale, timezone hoặc cách shell xử lý dấu nháy.
+CLIs often display Vietnamese text, read files, and handle path names. Results can differ between an IDE and a terminal due to encoding, fonts, locale, timezone, or how shells handle quotes.
 
-Các nguyên tắc nên áp dụng:
+Principles to follow:
 
-- Đọc và ghi tệp văn bản với UTF-8 được chỉ định rõ trong API, ví dụ `StandardCharsets.UTF_8`.
-- Kiểm tra font terminal có hỗ trợ ký tự tiếng Việt và cấu hình encoding của terminal.
-- Không giả định dấu phân cách đường dẫn luôn là `/`; dùng `Path` và `Paths` của Java.
-- Đặt timezone rõ ràng khi dữ liệu hoặc báo cáo phụ thuộc thời gian; tránh dựa vào timezone ngầm của máy phát triển.
-- Trích dẫn chuỗi có dấu cách đúng cú pháp của shell đang dùng. Bash, PowerShell và Command Prompt có quy tắc quoting khác nhau.
-- Kiểm tra quyền đọc/ghi, đường dẫn có khoảng trắng, tên file Unicode và sự khác nhau giữa chữ hoa/chữ thường trên hệ thống file.
+- Read and write text files with UTF-8 explicitly specified in the API, such as `StandardCharsets.UTF_8`.
+- Check that the terminal font supports Vietnamese characters and check the terminal encoding configuration.
+- Do not assume the path separator is always `/`; use Java's `Path` and `Paths`.
+- Set an explicit timezone when data or reports depend on time; avoid relying on the developer machine's implicit timezone.
+- Quote strings containing spaces according to the active shell's syntax. Bash, PowerShell, and Command Prompt have different quoting rules.
+- Test read/write permissions, paths with spaces, Unicode filenames, and case sensitivity differences across filesystems.
 
-Ví dụ xây dựng đường dẫn theo cách độc lập hệ điều hành:
+Example of building a path in an OS-independent way:
 
 ```java
 Path output = Paths.get("data", "exports", "tasks.csv");
@@ -203,90 +203,90 @@ Files.createDirectories(output.getParent());
 Files.writeString(output, csvContent, StandardCharsets.UTF_8);
 ```
 
-Ví dụ này vẫn dùng đường dẫn tương đối theo working directory hiện tại. Nếu ứng dụng cần một thư mục dữ liệu ổn định, hãy nhận thư mục đó từ cấu hình và hiển thị đường dẫn thực tế khi có lỗi.
+This example still uses a path relative to the current working directory. If the application needs a stable data directory, obtain that directory from configuration and display the resolved path when errors occur.
 
-## 8. Chọn cách chạy phù hợp với từng giai đoạn
+## 8. Choosing the Right Execution Method for Each Stage
 
-| Công việc | Nên chạy từ IDE | Nên chạy từ terminal/JAR |
+| Task | Run from IDE | Run from Terminal/JAR |
 | --- | --- | --- |
-| Đặt breakpoint, xem biến và call stack | Có | Không thuận tiện bằng |
-| Thử nhanh một command khi sửa code | Có | Có thể dùng Maven/Gradle |
-| Kiểm tra tab completion, màu và TTY | Chỉ kiểm tra sơ bộ | Có |
-| Kiểm tra biến môi trường và working directory như máy người dùng | Có thể cấu hình mô phỏng | Có |
-| Kiểm tra executable JAR | Không thay thế được | Có |
-| Kiểm tra redirect, pipe và exit code trong script | Hạn chế | Có |
-| Xác nhận gói phân phối | Không | Có |
+| Setting breakpoints, inspecting variables and call stacks | Yes | Less convenient |
+| Quickly testing a command while editing code | Yes | Can use Maven/Gradle |
+| Testing Tab completion, colors, and TTY | Preliminary check only | Yes |
+| Testing environment variables and working directory like a user's machine | Can configure to simulate | Yes |
+| Testing the executable JAR | Cannot be substituted | Yes |
+| Testing redirects, pipes, and exit codes in scripts | Limited | Yes |
+| Verifying the distribution package | No | Yes |
 
-Trong giai đoạn phát triển, IDE giúp rút ngắn vòng lặp sửa code và debug. Trước khi phát hành, terminal thực giúp xác minh cách ứng dụng hoạt động như một tiến trình độc lập. Hai cách chạy bổ trợ nhau: IDE phù hợp để tìm nguyên nhân lỗi, còn JAR chạy trong môi trường gần với người dùng giúp kiểm tra tính sẵn sàng phân phối.
+During development, an IDE shortens the edit-and-debug loop. Before release, a real terminal verifies how the application behaves as a standalone process. The two approaches complement each other: the IDE is great for finding root causes of bugs, while running the JAR in a user-like environment verifies release readiness.
 
-## 9. Quy trình xác minh từ IDE đến JAR
+## 9. Verification Workflow from IDE to JAR
 
-Thực hiện quy trình sau mỗi khi thay đổi cách khởi chạy, cấu hình hoặc xử lý input/output:
+Follow this workflow whenever you change startup logic, configuration, or input/output handling:
 
-1. **Chạy từ IDE:** dùng đúng main class, profile, biến môi trường và working directory đã ghi trong cấu hình Run. Gọi `help`, một command đọc dữ liệu và một command có tham số.
-2. **Chạy từ Maven/Gradle:** khởi động ứng dụng từ terminal của dự án để phát hiện khác biệt giữa IDE và công cụ build.
-3. **Đóng gói:** chạy `clean package` hoặc tác vụ build tương ứng, xác nhận build thành công và xác định chính xác đường dẫn artifact.
-4. **Chạy JAR:** mở một terminal mới, chuyển đến thư mục dự kiến, chạy JAR và thử các command cốt lõi.
-5. **Thử môi trường khác:** chạy từ một working directory khác, đặt profile bằng biến môi trường và kiểm tra file cấu hình bên ngoài.
-6. **Thử terminal và script:** kiểm tra completion, Unicode, redirect stdout/stderr, input không tương tác và mã thoát.
-7. **Ghi lại cách chạy:** cập nhật README với phiên bản Java, lệnh khởi chạy, biến môi trường, thư mục dữ liệu, ví dụ command và cách diễn giải lỗi.
+1. **Run from IDE:** use the exact main class, profile, environment variables, and working directory recorded in the Run configuration. Invoke `help`, a data-reading command, and a command with parameters.
+2. **Run from Maven/Gradle:** launch the application from the project terminal to catch differences between the IDE and the build tool.
+3. **Package:** run `clean package` or the equivalent build task, confirm the build succeeds, and note the exact artifact path.
+4. **Run JAR:** open a new terminal, navigate to the expected directory, run the JAR, and test core commands.
+5. **Test different environments:** run from a different working directory, set the profile via an environment variable, and test an external configuration file.
+6. **Test terminal and scripts:** verify completion, Unicode, stdout/stderr redirection, non-interactive input, and exit codes.
+7. **Document how to run:** update the README with the Java version, launch commands, environment variables, data directories, example commands, and how to interpret errors.
 
-Một bảng kiểm tra có thể dùng để ghi nhận kết quả:
+A checklist table you can use to record results:
 
-| Hạng mục | IDE | Terminal/JAR |
+| Item | IDE | Terminal/JAR |
 | --- | --- | --- |
-| Ứng dụng khởi động và đóng đúng | ☐ | ☐ |
-| Command xuất hiện trong `help` | ☐ | ☐ |
-| Option bắt buộc và giá trị mặc định đúng | ☐ | ☐ |
-| Profile và cấu hình được nạp đúng | ☐ | ☐ |
-| Đọc/ghi tài nguyên đúng vị trí | ☐ | ☐ |
-| Tiếng Việt hiển thị đúng | ☐ | ☐ |
-| Lỗi đi vào luồng chẩn đoán phù hợp | ☐ | ☐ |
-| Exit code phản ánh thành công/thất bại | ☐ | ☐ |
-| Chạy không tương tác không chờ bàn phím | ☐ | ☐ |
+| Application starts and exits cleanly | ☐ | ☐ |
+| Commands appear in `help` | ☐ | ☐ |
+| Required options and default values are correct | ☐ | ☐ |
+| Profile and configuration load properly | ☐ | ☐ |
+| Resources are read/written at the right locations | ☐ | ☐ |
+| Vietnamese text displays properly | ☐ | ☐ |
+| Errors go to the proper diagnostic stream | ☐ | ☐ |
+| Exit code reflects success/failure | ☐ | ☐ |
+| Non-interactive run does not wait for keyboard input | ☐ | ☐ |
 
-Không cần mọi tính năng đều được kiểm tra bằng cùng một cơ chế. Ví dụ, debug breakpoint chỉ cần IDE; còn redirect và exit code cần được xác minh từ một tiến trình terminal.
+Not every feature needs to be verified using the same mechanism. For instance, breakpoint debugging only requires the IDE, while redirection and exit codes must be verified from a terminal process.
 
-## 10. Các lỗi thường gặp và cách tìm nguyên nhân
+## 10. Common Issues and How to Find Root Causes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| IDE chạy được nhưng JAR báo thiếu class | Dependency không được đóng gói hoặc chạy nhầm artifact | Kiểm tra executable JAR và cấu hình Spring Boot Maven/Gradle plugin |
-| Không tìm thấy file cấu hình | Working directory hoặc đường dẫn tương đối khác nhau | In working directory, kiểm tra đường dẫn tuyệt đối và vị trí file |
-| Profile khác giữa hai môi trường | IDE có biến môi trường/VM option riêng | Kiểm tra `SPRING_PROFILES_ACTIVE`, application arguments và system properties |
-| Tab completion không hoạt động trong IDE | Console không chuyển phím Tab hoặc không có TTY đầy đủ | Thử terminal emulator thực và kiểm tra khả năng terminal được nhận diện |
-| Tiếng Việt bị lỗi ký tự | Encoding hoặc font không tương thích | Kiểm tra UTF-8 khi đọc/ghi và cấu hình terminal |
-| Command chờ nhập mãi trong script | Command hoặc chế độ chạy đang yêu cầu prompt | Cung cấp đủ option, kiểm tra interactive mode và stdin |
-| Script nhận dữ liệu JSON bị lỗi | Banner, log hoặc prompt trộn vào stdout | Tách output dữ liệu khỏi stderr/log |
-| IDE báo thành công nhưng script coi là thất bại | Process exit code không được ánh xạ như mong đợi | Chạy JAR trực tiếp và kiểm tra `$LASTEXITCODE` hoặc `$?` |
+| Runs in IDE but JAR reports missing class | Dependency not packaged or wrong artifact run | Inspect the executable JAR and Spring Boot Maven/Gradle plugin config |
+| Configuration file not found | Working directory or relative paths differ | Print working directory, check absolute paths and file location |
+| Active profile differs between environments | IDE has separate environment variables/VM options | Check `SPRING_PROFILES_ACTIVE`, application arguments, and system properties |
+| Tab completion does not work in IDE | Console does not forward Tab or lacks a full TTY | Test in a real terminal emulator and check terminal recognition |
+| Vietnamese characters are garbled | Incompatible encoding or font | Check UTF-8 on read/write and terminal configuration |
+| Command hangs waiting for input in script | Command or run mode is waiting on a prompt | Supply all required options, check interactive mode and stdin |
+| Script receives corrupted JSON | Banner, logs, or prompt mixed into stdout | Separate data output from stderr/logs |
+| IDE reports success but script treats as failure | Process exit code is not mapped as expected | Run JAR directly and check `$LASTEXITCODE` or `$?` |
 
-Khi điều tra, hãy ghi nhận lệnh khởi chạy đầy đủ, phiên bản Java, profile, working directory và biến môi trường liên quan. Không đưa bí mật vào log hoặc báo cáo lỗi. So sánh hai môi trường theo từng yếu tố sẽ giúp khoanh vùng nguyên nhân nhanh hơn.
+When investigating, record the exact launch command, Java version, profile, working directory, and relevant environment variables. Do not include secrets in logs or bug reports. Comparing the two environments factor by factor narrows down the root cause faster.
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-Tạo một Spring Shell CLI có command `task-list` và `task-add`, sau đó xác minh ứng dụng qua hai cách chạy.
+Create a Spring Shell CLI with `task-list` and `task-add` commands, then verify the application using both execution methods.
 
-1. Cấu hình Run/Debug trong IDE với main class, working directory và profile `dev`.
-2. Chạy ứng dụng từ IDE, dùng `help`, thêm một công việc và liệt kê dữ liệu.
-3. Đóng gói executable JAR bằng Maven hoặc Gradle.
-4. Mở terminal tại thư mục dự án và chạy JAR với cùng profile. Xác minh dữ liệu cấu hình và hành vi command.
-5. Chạy lại JAR từ một thư mục khác. Nếu ứng dụng đọc/ghi file, xác nhận đường dẫn được giải quyết đúng theo thiết kế.
-6. Chuyển output vào file và kiểm tra nội dung, đồng thời kiểm tra mã thoát của tiến trình.
-7. Thử một đầu vào không hợp lệ và xác nhận lỗi được báo rõ, tiến trình trả mã thất bại theo quy ước dự án.
-8. Ghi các lệnh chạy và biến môi trường cần thiết vào README để một người khác có thể lặp lại.
+1. Configure Run/Debug in the IDE with the main class, working directory, and `dev` profile.
+2. Run the application from the IDE, run `help`, add a task, and list the data.
+3. Package the executable JAR with Maven or Gradle.
+4. Open a terminal in the project directory and run the JAR with the same profile. Verify configuration loading and command behavior.
+5. Run the JAR again from a different directory. If the application reads/writes files, confirm paths resolve according to the design.
+6. Redirect output to a file and inspect its contents, while also checking the process exit code.
+7. Try an invalid input and confirm the error is reported clearly and the process returns a failure code per project convention.
+8. Document the launch commands and required environment variables in the README so someone else can reproduce the run.
 
-Sau bài thực hành, bạn cần giải thích được vì sao console IDE có thể khác TTY, Program arguments khác VM options như thế nào, working directory ảnh hưởng ra sao, và vì sao phải chạy artifact đã đóng gói trước khi phân phối.
+After this exercise, you should be able to explain why an IDE console can differ from a TTY, how Program arguments differ from VM options, how the working directory affects execution, and why you must test the packaged artifact before distribution.
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Chạy từ IDE | Cấu hình Run/Debug rõ ràng và có thể tái lập |
-| Chạy từ terminal | Khởi động được ứng dụng từ Maven/Gradle và executable JAR |
-| Cấu hình | Phân biệt đúng application arguments, VM options và environment variables |
-| Tài nguyên | Không phụ thuộc ngầm vào working directory hoặc classpath của IDE |
-| Tương tác | Hiểu giới hạn console IDE và xác minh terminal thực |
-| Tự động hóa | stdout, stderr, stdin và exit code có hành vi rõ ràng |
-| Phân phối | README đủ để người khác chạy artifact trong môi trường sạch |
+| Running from IDE | Clear and reproducible Run/Debug configuration |
+| Running from terminal | Able to start the application from Maven/Gradle and the executable JAR |
+| Configuration | Correctly distinguishes application arguments, VM options, and environment variables |
+| Resources | No implicit dependence on IDE working directory or classpath |
+| Interactivity | Understands IDE console limits and verifies in a real terminal |
+| Automation | stdout, stderr, stdin, and exit codes behave predictably |
+| Distribution | README is sufficient for others to run the artifact in a clean environment |
 
-Khi các tiêu chí này đạt, bạn có thể dùng IDE để phát triển và debug, đồng thời tự tin rằng ứng dụng Spring Shell sẽ hoạt động đúng khi được khởi chạy như một công cụ dòng lệnh độc lập.
+Once these criteria are met, you can use the IDE for development and debugging while remaining confident that the Spring Shell application will behave reliably when launched as a standalone command-line tool.

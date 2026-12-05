@@ -1,76 +1,76 @@
-# Luồng xử lý stream từ ChatClient tới StreamAdvisor
+# Stream Processing Flow from ChatClient to StreamAdvisor
 
-> **Chương:** Streaming  
-> **Module:** `SPRING_AI_MEMORY_ADVISORS` — quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; thực hành lưu/truy xuất message, giới hạn cửa sổ, bộ nhớ ngữ nghĩa qua Vector Store và kiểm soát quyền riêng tư, chi phí, tính nhất quán.
+> **Chapter:** Streaming  
+> **Module:** `SPRING_AI_MEMORY_ADVISORS` — managing conversational context in Spring AI using `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; practicing storing/retrieving messages, window limits, semantic memory via Vector Store, and controlling privacy, cost, and consistency.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ được đường đi của một lần gọi `ChatClient.prompt().stream()` từ ứng dụng đến `StreamAdvisorChain`, `ChatModelStreamAdvisor`, `ChatModel.stream(Prompt)` và ngược về người nhận.
-2. Phân biệt `Flux<String>`, `Flux<ChatResponse>` và `Flux<ChatClientResponse>`, biết tầng nào cung cấp văn bản, metadata và advisor context.
-3. Viết một `StreamAdvisor` có `adviseStream(ChatClientRequest, StreamAdvisorChain)`, gọi `chain.nextStream(request)` và gắn toán tử Reactor theo đúng vòng đời.
-4. Giải thích thứ tự `getOrder()` ở hai chiều request/response; dự đoán vị trí của Memory Advisor, RAG Advisor và ToolCallingAdvisor.
-5. Hiểu khi nào `BaseAdvisor.before` và `BaseAdvisor.after` được gọi trong streaming; phân biệt tổng hợp phản hồi với xử lý từng chunk.
-6. Xử lý trạng thái hoàn tất, lỗi, timeout, cancellation, backpressure và cách tránh block luồng phát phản hồi.
-7. Thiết kế phép thử bảo đảm bộ nhớ không bị ghi trùng/ghi thiếu khi stream bị ngắt, và không rò rỉ dữ liệu giữa các `conversationId`.
+1. Trace the path of a `ChatClient.prompt().stream()` call from the application to `StreamAdvisorChain`, `ChatModelStreamAdvisor`, `ChatModel.stream(Prompt)`, and back to the consumer.
+2. Distinguish `Flux<String>`, `Flux<ChatResponse>`, and `Flux<ChatClientResponse>`, and know which layer provides text, metadata, and advisor context.
+3. Implement a `StreamAdvisor` with `adviseStream(ChatClientRequest, StreamAdvisorChain)`, invoke `chain.nextStream(request)`, and attach Reactor operators following the proper lifecycle.
+4. Explain `getOrder()` ordering in both request and response directions; predict the positions of Memory Advisor, RAG Advisor, and ToolCallingAdvisor.
+5. Understand when `BaseAdvisor.before` and `BaseAdvisor.after` are invoked in streaming; distinguish response aggregation from per-chunk processing.
+6. Handle completion, errors, timeouts, cancellation, backpressure, and how to avoid blocking the response emission stream.
+7. Design tests ensuring memory is neither duplicated nor missed when a stream is interrupted, and that data does not leak between `conversationId` values.
 
-**Ý chính:** `.stream()` tạo đường xử lý **reactive nhiều phần tử**. `StreamAdvisor` can thiệp vào dòng các `ChatClientResponse`; `ChatClient` có thể chuyển dòng này thành text chunks cho ứng dụng. Việc hoàn tất một đoạn text ở UI **không đồng nghĩa** bộ nhớ JDBC đã lưu xong hoặc mọi bước xử lý đã thành công.
+**Key takeaway:** `.stream()` creates a **multi-element reactive** processing pipeline. `StreamAdvisor` intercepts the stream of `ChatClientResponse` objects; `ChatClient` can transform this stream into text chunks for the application. Completing a text segment in the UI **does not mean** JDBC memory has finished saving or that every processing step succeeded.
 
-**Giới hạn phiên bản:** Các chữ ký code chính dùng Spring AI 2.0.x và 2.1.x, có đối chiếu với API từ 1.0.0. Tài liệu 2.1 có Session Memory và vòng tool trong advisor chain; các API memory cũ được đánh dấu deprecated. Hãy biên dịch, thử nghiệm theo đúng dependency của dự án; những ví dụ bên dưới không tự yêu cầu một nhà cung cấp LLM cụ thể.
+**Version scope:** Main code signatures target Spring AI 2.0.x and 2.1.x, with comparisons to APIs since 1.0.0. The 2.1 documentation introduces Session Memory and the tool loop inside the advisor chain; legacy memory APIs are marked deprecated. Always compile and test against your project's actual dependencies; the examples below do not require a specific LLM provider.
 
 ---
 
-## 2. Trải nghiệm của người dùng và luồng thực tế
+## 2. User Experience and Actual Flow
 
-Một người học Java hỏi:
+A Java learner asks:
 
-> “Giải thích `MessageWindowChatMemory` theo từng bước.”
+> "Explain `MessageWindowChatMemory` step by step."
 
-Với lời gọi đồng bộ `call().content()`, client thường nhận một `String` sau khi phần xử lý hoàn tất. Với `stream().content()`, ứng dụng có thể nhận nhiều đoạn văn bản nối tiếp và hiển thị dần.
+With a synchronous `call().content()`, the client typically receives a single `String` after processing finishes. With `stream().content()`, the application can receive multiple consecutive text segments and display them incrementally.
 
 ~~~java
-// Đồng bộ: một kết quả khi gọi hoàn tất.
+// Synchronous: a single result when the call completes.
 String answer = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .call()
         .content();
 
-// Streaming: một Publisher các đoạn nội dung.
+// Streaming: a Publisher of content chunks.
 Flux<String> pieces = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .stream()
         .content();
 ~~~
 
-Ở phía `Flux<String>`, **mỗi phần tử là một đoạn text (chunk)**. Chunk không bắt buộc bằng một token, một từ hay một câu; ranh giới phụ thuộc provider, bộ chuyển đổi và cách ChatClient xử lý response.
+On the `Flux<String>` side, **each element is a text segment (chunk)**. A chunk is not guaranteed to equal one token, one word, or one sentence; boundaries depend on the provider, converters, and how ChatClient processes responses.
 
-### 2.1. Sơ đồ từ API đến provider
+### 2.1. Diagram from API to Provider
 
 ~~~mermaid
 flowchart TD
-    U["Controller / Service tạo prompt"] --> C["ChatClient.prompt().stream()"]
+    U["Controller / Service creates prompt"] --> C["ChatClient.prompt().stream()"]
     C --> S["StreamResponseSpec: content() / chatResponse() / chatClientResponse()"]
-    S --> A1["StreamAdvisor A, order thấp"]
+    S --> A1["StreamAdvisor A, lower order"]
     A1 --> A2["StreamAdvisor B: memory / retrieval"]
-    A2 --> T["ToolCallingAdvisor nếu có"]
+    A2 --> T["ToolCallingAdvisor if present"]
     T --> M["ChatModelStreamAdvisor"]
     M --> L["ChatModel.stream(Prompt)"]
-    L --> PR["Model provider: phát các phần response"]
+    L --> PR["Model provider: emits response chunks"]
     PR --> L
     L --> M
     M --> T
     T --> A2
     A2 --> A1
     A1 --> S
-    S --> O["Flux cho SSE/WebFlux/UI"]
+    S --> O["Flux for SSE/WebFlux/UI"]
 ~~~
 
-Sơ đồ chỉ diễn tả đường **logic**, không khẳng định tất cả các bước chạy trên cùng thread. Nếu ToolCallingAdvisor gọi mô hình nhiều vòng, phần chain bên trong có thể được đi qua nhiều lần. Một Advisor có thể dừng request hoặc trả dữ liệu mà không gọi model, vì vậy không phải mọi invocation đều đi đến provider.
+The diagram only illustrates the **logical** path and does not imply that all steps run on the same thread. If ToolCallingAdvisor calls the model across multiple rounds, the inner part of the chain may be traversed multiple times. An Advisor can short-circuit a request or return data without calling the model, so not every invocation reaches the provider.
 
-### 2.2. Đường request và đường response
+### 2.2. Request Path and Response Path
 
-Khi có ba StreamAdvisor với order 10, 20, 30:
+Given three StreamAdvisors with orders 10, 20, and 30:
 
 ~~~text
 Request:
@@ -78,82 +78,82 @@ Request:
                  -> ChatModelStreamAdvisor -> ChatModel
 
 Response Flux:
-  ChatModel -> C -> B -> A -> ứng dụng
+  ChatModel -> C -> B -> A -> application
 ~~~
 
-**Order nhỏ hơn xử lý request sớm hơn**, nhưng là lớp bao ngoài trên chiều response. Đây là cùng nguyên tắc stack mà Advisor đồng bộ sử dụng, chỉ khác là phía response **có nhiều tín hiệu và nhiều phần tử**, không phải một object duy nhất.
+**A smaller order processes the request earlier**, yet acts as an outer wrapper on the response side. This follows the same stack principle used by synchronous Advisors, except that on the response side there are **multiple signals and multiple elements**, rather than a single object.
 
 ---
 
-## 3. Ba kiểu dữ liệu trên đường streaming
+## 3. Three Data Types on the Streaming Path
 
-`ChatClient` phân biệt nhiều tầng thông tin:
+`ChatClient` distinguishes several layers of information:
 
-| API người gọi | Kiểu trả về | Dùng khi nào |
+| Caller API | Return type | When to use |
 | --- | --- | --- |
-| `.stream().content()` | `Flux<String>` | UI muốn nhận các đoạn nội dung để hiển thị dần. |
-| `.stream().chatResponse()` | `Flux<ChatResponse>` | Cần phần response giàu thông tin hơn text, gồm metadata tùy chunk/provider. |
-| `.stream().chatClientResponse()` | `Flux<ChatClientResponse>` | Cần cả `ChatResponse` và advisor context, ví dụ thông tin truy xuất RAG. |
-| `.call().content()` | `String` | Đường đồng bộ, chỉ cần nội dung cuối. |
-| `.call().chatClientResponse()` | `ChatClientResponse` | Đường đồng bộ và cần advisor context. |
+| `.stream().content()` | `Flux<String>` | UI wants to receive content chunks for incremental display. |
+| `.stream().chatResponse()` | `Flux<ChatResponse>` | Need richer response data than text, including provider/chunk-dependent metadata. |
+| `.stream().chatClientResponse()` | `Flux<ChatClientResponse>` | Need both `ChatResponse` and advisor context, such as RAG retrieval info. |
+| `.call().content()` | `String` | Synchronous path, only the final content is needed. |
+| `.call().chatClientResponse()` | `ChatClientResponse` | Synchronous path and advisor context is needed. |
 
-### 3.1. ChatResponse và ChatClientResponse không đồng nhất
+### 3.1. ChatResponse and ChatClientResponse Are Not Identical
 
-- `ChatResponse` đại diện phản hồi ở tầng model, có các `Generation` và metadata như finish reason hoặc usage theo khả năng provider.
-- `ChatClientResponse` là bao bọc ở tầng ChatClient, gồm `chatResponse()` và `context()` đã đi qua Advisor.
-- `StreamAdvisor.adviseStream(...)` xử lý **`Flux<ChatClientResponse>`**, không trực tiếp nhận `Flux<String>`.
-- `.content()` ở đầu ra của ChatClient chuyển các phần response thành dòng text cho người gọi.
+- `ChatResponse` represents the model-layer response, containing `Generation` objects and metadata such as finish reason or usage depending on provider support.
+- `ChatClientResponse` is the ChatClient-layer wrapper, containing `chatResponse()` and `context()` passed through Advisors.
+- `StreamAdvisor.adviseStream(...)` processes **`Flux<ChatClientResponse>`**, not `Flux<String>` directly.
+- `.content()` at the ChatClient output converts response chunks into a text stream for the caller.
 
-Code minh họa quan sát kiểu trả về:
+Code illustrating return types:
 
 ~~~java
 Flux<ChatResponse> modelChunks = chatClient.prompt()
-        .user("Trình bày đường đi của stream.")
+        .user("Describe the stream flow.")
         .stream()
         .chatResponse();
 
 Flux<ChatClientResponse> clientChunks = chatClient.prompt()
-        .user("Trình bày đường đi của stream.")
+        .user("Describe the stream flow.")
         .stream()
         .chatClientResponse();
 ~~~
 
-**Hai biến trên là hai lời gọi ChatClient độc lập nếu được đăng ký/tiêu thụ riêng.** Không dùng chúng như một cách “tách hai nhánh cùng một lần gọi” nếu không có cơ chế chia sẻ Publisher được thiết kế và kiểm thử. Muốn vừa hiển thị nội dung vừa đo metadata, nên xử lý nhất quán một luồng kết quả ở tầng cần thiết.
+**The two variables above represent two independent ChatClient calls if subscribed to/consumed separately.** Do not treat them as a way to "split two branches from the same call" without a properly designed and tested Publisher-sharing mechanism. To both display content and measure metadata, handle a single result stream consistently at the needed layer.
 
-### 3.2. Dữ liệu ở từng chunk không luôn hoàn chỉnh
+### 3.2. Data in Each Chunk Is Not Always Complete
 
-Trong streaming, provider có thể gửi text theo phần, metadata usage về cuối hoặc finish reason ở chunk cuối. Không có cam kết chung rằng **mỗi** `ChatResponse` chứa toàn bộ câu trả lời, mọi metadata hay text không rỗng.
+In streaming, a provider may send text incrementally, usage metadata near the end, or finish reason in the final chunk. There is no universal guarantee that **every** `ChatResponse` contains the entire answer, all metadata, or non-empty text.
 
-Ví dụ luồng khái niệm:
+Conceptual stream example:
 
 ~~~text
-chunk 1: text = "Trong"
+chunk 1: text = "In"
 chunk 2: text = " Spring AI"
 chunk 3: text = ", ChatMemory ..."
-chunk 4: text = "" ; finish reason = "stop" ; usage nếu provider hỗ trợ
+chunk 4: text = "" ; finish reason = "stop" ; usage if supported by provider
 onComplete
 ~~~
 
-Đừng lấy một chunk bất kỳ để lưu thành **phản hồi đầy đủ**, cũng đừng giả định lúc `onComplete` thì metadata mà provider không gửi sẽ tự xuất hiện.
+Do not pick an arbitrary chunk and store it as the **full response**, and do not assume that upon `onComplete`, metadata that the provider never sent will magically appear.
 
-### 3.3. Chunk cuối khác terminal signal
+### 3.3. The Final Chunk Differs from a Terminal Signal
 
-Reactor có nhiều loại tín hiệu:
+Reactor has several kinds of signals:
 
-- `onNext`: có một `ChatClientResponse`.
-- `onComplete`: Publisher hoàn tất bình thường, không có thêm phần tử.
-- `onError`: Publisher kết thúc bởi lỗi.
-- `cancel`: Subscriber hủy đăng ký.
+- `onNext`: a `ChatClientResponse` is emitted.
+- `onComplete`: the Publisher completes normally, with no more elements.
+- `onError`: the Publisher terminates with an error.
+- `cancel`: the Subscriber cancels its subscription.
 
-Một chunk mang **finish reason** là dữ liệu được phát trong `onNext`. `onComplete` là một **tín hiệu**. Chúng thường có quan hệ, nhưng không nên coi là cùng một sự kiện. Một luồng có thể hoàn tất hoặc bị hủy trong tình huống không nhận được finish reason như mong đợi.
+A chunk carrying a **finish reason** is data emitted in `onNext`. `onComplete` is a **signal**. They are often related, but should not be treated as the same event. A stream can complete or be cancelled in situations where the expected finish reason is never received.
 
 ---
 
-## 4. Các API cốt lõi: StreamAdvisor và StreamAdvisorChain
+## 4. Core APIs: StreamAdvisor and StreamAdvisorChain
 
-### 4.1. Chữ ký chính xác
+### 4.1. Exact Signatures
 
-Từ Spring AI 1.0.0, API cốt lõi là:
+Since Spring AI 1.0.0, the core API is:
 
 ~~~java
 package org.springframework.ai.chat.client.advisor.api;
@@ -165,7 +165,7 @@ public interface StreamAdvisor extends Advisor {
 }
 ~~~
 
-Đây là **trích chữ ký rút gọn để học**, không phải file nguồn hoàn chỉnh. Những import cần biết khi viết code:
+This is an **abbreviated signature excerpt for learning**, not the complete source file. Essential imports when writing code:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -175,61 +175,61 @@ import org.springframework.ai.chat.client.advisor.api.StreamAdvisorChain;
 import reactor.core.publisher.Flux;
 ~~~
 
-`ChatClientRequest` và `ChatClientResponse` ở package `org.springframework.ai.chat.client` trong API ổn định được Javadoc 2.0/2.1 công bố. Không dùng các class `AdvisedRequest`, `AdvisedResponse` từ tài liệu milestone cũ.
+`ChatClientRequest` and `ChatClientResponse` live in package `org.springframework.ai.chat.client` in the stable API published by the 2.0/2.1 Javadocs. Do not use `AdvisedRequest` or `AdvisedResponse` classes from old milestone docs.
 
-`StreamAdvisorChain` cung cấp:
+`StreamAdvisorChain` provides:
 
 ~~~java
 Flux<ChatClientResponse> nextStream(ChatClientRequest request);
 List<StreamAdvisor> getStreamAdvisors();
 ~~~
 
-`chain.nextStream(request)` tiếp tục phần chuỗi **sau Advisor hiện tại** và trả một Flux phản hồi. Một StreamAdvisor có thể chọn không gọi nó (short-circuit), hoặc gọi phần sau theo chính sách được thiết kế. Tuy nhiên, việc gọi lại nhiều lần đòi hỏi hiểu cơ chế copy chain và tính an toàn của trạng thái; không tự viết retry ngây thơ.
+`chain.nextStream(request)` continues the part of the chain **after the current Advisor** and returns a response Flux. A StreamAdvisor can choose not to call it (short-circuit), or invoke the rest according to a designed policy. However, calling it multiple times requires understanding the chain copying mechanism and state safety; do not write naive retry loops on your own.
 
-### 4.2. So với CallAdvisor
+### 4.2. Comparison with CallAdvisor
 
-| Điểm khác | `CallAdvisor` | `StreamAdvisor` |
+| Difference | `CallAdvisor` | `StreamAdvisor` |
 | --- | --- | --- |
 | API | `adviseCall(request, chain)` | `adviseStream(request, chain)` |
-| Tiếp tục | `chain.nextCall(request)` | `chain.nextStream(request)` |
-| Kết quả | Một `ChatClientResponse` | `Flux<ChatClientResponse>` |
-| Có thể can thiệp từng phần tử? | Không, nhận phản hồi hoàn chỉnh | Có qua toán tử Reactor |
-| Lỗi/hủy | Exception ở lời gọi | `onError`, `cancel`, `onComplete` |
-| Threading | Theo đường đồng bộ của caller | Theo scheduler và các Publisher/operator |
-| Tối ưu chính | Xử lý request/response hoàn chỉnh | Không block luồng, quản lý streaming và vòng đời |
+| Continuation | `chain.nextCall(request)` | `chain.nextStream(request)` |
+| Result | Single `ChatClientResponse` | `Flux<ChatClientResponse>` |
+| Per-element interception? | No, receives complete response | Yes, via Reactor operators |
+| Errors/cancellation | Exception on call | `onError`, `cancel`, `onComplete` |
+| Threading | Follows caller's synchronous path | Follows scheduler and Publishers/operators |
+| Primary focus | Complete request/response processing | Non-blocking stream, lifecycle and streaming management |
 
-Trong `ChatClient`, `.call()` và `.stream()` là hai đường thực thi khác nhau. Nếu một custom Advisor cần hoạt động ở **cả hai**, hãy triển khai cả `CallAdvisor` lẫn `StreamAdvisor` hoặc dùng `BaseAdvisor` khi mô hình before/after phù hợp.
+In `ChatClient`, `.call()` and `.stream()` are two distinct execution paths. If a custom Advisor needs to work on **both**, implement both `CallAdvisor` and `StreamAdvisor`, or use `BaseAdvisor` when the before/after model fits.
 
-### 4.3. ChatModelStreamAdvisor nằm cuối
+### 4.3. ChatModelStreamAdvisor Sits at the End
 
-Spring AI cung cấp `ChatModelStreamAdvisor` để chuyển `ChatClientRequest` thành lời gọi streaming đến `ChatModel`. Nó là một `StreamAdvisor` do framework dùng ở cuối chuỗi, với thứ tự ưu tiên thấp nhất trong mô hình chain thông thường.
+Spring AI provides `ChatModelStreamAdvisor` to convert a `ChatClientRequest` into a streaming call to `ChatModel`. It is a framework-managed `StreamAdvisor` at the end of the chain, with the lowest precedence in the standard chain model.
 
-Không cần tự đăng ký `ChatModelStreamAdvisor` khi dùng `ChatClient` chuẩn. Nếu tự thêm một endpoint hoặc Advisor gọi `chatModel.stream(...)` bên ngoài chain rồi lại gọi `chain.nextStream(...)`, bạn có nguy cơ **gọi model hai lần**.
+You do not need to register `ChatModelStreamAdvisor` manually when using a standard `ChatClient`. If you manually add an endpoint or Advisor that calls `chatModel.stream(...)` outside the chain and also calls `chain.nextStream(...)`, you risk **calling the model twice**.
 
 ---
 
-## 5. Từ người dùng tới stream: thời điểm thực thi
+## 5. From User to Stream: Execution Timing
 
-### 5.1. Flux và sự đăng ký (subscription)
+### 5.1. Flux and Subscription
 
-Viết:
+Writing:
 
 ~~~java
 Flux<String> stream = chatClient.prompt()
-        .user("Nêu ba lợi ích của ChatMemory.")
+        .user("List three benefits of ChatMemory.")
         .stream()
         .content();
 ~~~
 
-thường mới là **xây dựng Publisher/đường xử lý**. Thông thường, tín hiệu và công việc của nguồn bắt đầu khi có subscriber (chẳng hạn WebFlux HTTP response đã subscribe). Do đó:
+usually only **builds the Publisher/pipeline**. Typically, upstream signals and work begin when a subscriber attaches (for example, when the WebFlux HTTP response subscribes). Therefore:
 
-- Không tự gọi `subscribe()` trong controller chỉ để “kích hoạt” rồi lại trả cùng Flux cho WebFlux, vì có thể tạo lần đăng ký và lời gọi model không mong muốn.
-- Không gọi `block()` hoặc `collectList().block()` trên đường streaming HTTP chỉ để chờ toàn bộ kết quả: làm mất tính truyền dần và có thể block thread.
-- Không giả định subscribe lại cùng một Flux hoàn toàn miễn phí hay an toàn. Tùy thiết kế, một subscription mới có thể tạo request khác, chạy side effect lại hoặc chạm vào stateful advisor chain.
+- Do not call `subscribe()` inside a controller just to "trigger" execution and then return the same Flux to WebFlux, as this can cause unintended duplicate subscriptions and model calls.
+- Do not call `block()` or `collectList().block()` on an HTTP streaming path just to wait for the full result: this defeats incremental streaming and can block threads.
+- Do not assume re-subscribing to the same Flux is completely free or safe. Depending on design, a new subscription can issue another request, re-run side effects, or hit a stateful advisor chain.
 
-Để phát stream qua HTTP, **trả Flux** cho Spring WebFlux quản lý thay vì tự subscribe trong code request thông thường.
+To stream over HTTP, **return the Flux** for Spring WebFlux to manage instead of subscribing manually in normal request code.
 
-### 5.2. Một ví dụ controller SSE
+### 5.2. An SSE Controller Example
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -263,26 +263,26 @@ public class StreamingLessonController {
 }
 ~~~
 
-Đây là ví dụ **một lần hỏi không có memory** để thấy đường HTTP → ChatClient → Reactor. Với ứng dụng thật, cần xác thực, kiểm soát kích thước câu hỏi, giới hạn tốc độ, xử lý lỗi và truyền ID hội thoại đã xác minh nếu có Advisor memory. SSE phát sự kiện qua một kết nối HTTP; client có thể hủy khi đóng tab.
+This is a **single-turn stateless example without memory** to show the HTTP → ChatClient → Reactor path. In real applications, you need authentication, question size validation, rate limiting, error handling, and passing a verified conversation ID if a memory Advisor is attached. SSE emits events over an HTTP connection; the client can cancel by closing the tab.
 
-### 5.3. Không coi streaming là tokenization
+### 5.3. Do Not Equate Streaming with Tokenization
 
-Mỗi `onNext(String chunk)` có thể gồm một phần token, nhiều token, ký tự rỗng hoặc đoạn đã tổng hợp bởi provider. UI nên ghép các đoạn text theo **thứ tự phát** của một stream, không tự tính token bằng số chunk. Nếu muốn đo chi phí, sử dụng metadata usage khi khả dụng hoặc thông tin billing chính thức theo provider.
+Each `onNext(String chunk)` can contain part of a token, multiple tokens, empty strings, or segments aggregated by the provider. The UI should concatenate text chunks in the **emission order** of a single stream, not count tokens by chunk count. To measure cost, use usage metadata when available or official provider billing information.
 
 ---
 
-## 6. Chuỗi Advisor hoạt động như một stack
+## 6. The Advisor Chain Operates Like a Stack
 
-### 6.1. getOrder quyết định chiều request
+### 6.1. getOrder Determines Request Direction
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Advisor | Order minh họa | Nhiệm vụ |
+| Advisor | Illustrative order | Responsibility |
 | --- | --- | --- |
-| `MetricsStreamAdvisor` | 10 | Quan sát số chunk, thời gian và terminal signal. |
-| `MemoryAdvisor` | 20 | Đọc ngữ cảnh theo conversation. |
-| `RetrievalAdvisor` | 30 | Tìm tài liệu liên quan từ Vector Store. |
-| `ChatModelStreamAdvisor` | `LOWEST_PRECEDENCE` | Gọi `ChatModel.stream(...)`. |
+| `MetricsStreamAdvisor` | 10 | Observe chunk count, duration, and terminal signals. |
+| `MemoryAdvisor` | 20 | Read context by conversation. |
+| `RetrievalAdvisor` | 30 | Fetch relevant documents from the Vector Store. |
+| `ChatModelStreamAdvisor` | `LOWEST_PRECEDENCE` | Call `ChatModel.stream(...)`. |
 
 ~~~mermaid
 sequenceDiagram
@@ -300,34 +300,34 @@ sequenceDiagram
     C-->>B: onNext response chunk
     B-->>A: onNext response chunk
     A-->>Client: onNext text chunk
-    L-->>C: onComplete hoặc onError
+    L-->>C: onComplete or onError
     C-->>B: terminal
     B-->>A: terminal
     A-->>Client: terminal
 ~~~
 
-Sơ đồ giản lược phần Reactor subscription. Trong hệ thống thật, các signal có thể qua nhiều thread và một số Advisor có thể xử lý gộp, lọc hoặc thay đổi chunk. Không nên giả định số lượng `onNext` ở mỗi tầng luôn bằng nhau khi có các toán tử biến đổi.
+The diagram simplifies Reactor subscription mechanics. In a real system, signals may cross threads and some Advisors may aggregate, filter, or transform chunks. Do not assume the number of `onNext` events at each layer is always identical when transforming operators are present.
 
-### 6.2. Các trường hợp phá vỡ luồng tuyến tính
+### 6.2. Cases That Break Linear Flow
 
-- **Short-circuit:** Một guardrail/cache Advisor có thể trả một Flux thay thế mà không gọi `nextStream`.
-- **Tool loop:** `ToolCallingAdvisor` có thể gọi model, nhận tool calls, gọi tool và quay lại phần chain phía sau.
-- **Retry/validator:** Một Advisor đệ quy có thể phát nhiều lời gọi downstream nhưng chỉ xuất kết quả đạt điều kiện.
-- **Timeout/cancel:** Subscriber dừng trước khi model/Advisor hoàn tất.
-- **Filter/aggregation:** Một Advisor có thể xử lý, tổng hợp hoặc bỏ một số phần tử theo hợp đồng đã thiết kế.
+- **Short-circuit:** A guardrail/cache Advisor can return an alternative Flux without calling `nextStream`.
+- **Tool loop:** `ToolCallingAdvisor` can call the model, receive tool calls, invoke tools, and loop back through the downstream chain.
+- **Retry/validator:** A recursive Advisor can issue multiple downstream calls and only emit results that satisfy a condition.
+- **Timeout/cancel:** The subscriber stops before the model/Advisor completes.
+- **Filter/aggregation:** An Advisor can process, aggregate, or drop certain elements according to its designed contract.
 
-Vì vậy, “mỗi lượt user = một model invocation = một lần ghi message” **không phải** mệnh đề đúng cho mọi cấu hình streaming.
+Therefore, "one user turn = one model invocation = one message write" is **not** a statement that holds for all streaming configurations.
 
 
 ---
 
-## 7. Tự viết StreamAdvisor để quan sát vòng đời stream
+## 7. Writing a Custom StreamAdvisor to Observe Stream Lifecycle
 
-Một yêu cầu thực tế là đo số chunk và thời gian của lời gọi streaming **mà không ghi lại nội dung cá nhân**. `StreamAdvisor` phù hợp vì cho phép gắn toán tử vào `Flux<ChatClientResponse>`.
+A practical requirement is measuring chunk count and latency of a streaming call **without logging personal content**. `StreamAdvisor` fits well because it lets you attach operators to `Flux<ChatClientResponse>`.
 
 ### 7.1. StreamMetricsAdvisor
 
-Ví dụ Java sau thể hiện một Advisor quan sát, không sửa nội dung phản hồi và không can thiệp vào metadata model.
+The following Java example demonstrates an observing Advisor that neither modifies response content nor alters model metadata.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -369,7 +369,7 @@ public final class StreamMetricsAdvisor implements StreamAdvisor {
         Flux<ChatClientResponse> downstream =
                 chain.nextStream(request);
 
-        // transformDeferred tạo state riêng cho mỗi subscription.
+        // transformDeferred creates separate state per subscription.
         return downstream.transformDeferred(source -> {
             long startNanos = System.nanoTime();
             AtomicLong seenChunks = new AtomicLong();
@@ -396,18 +396,18 @@ public final class StreamMetricsAdvisor implements StreamAdvisor {
 }
 ~~~
 
-**Các quyết định có chủ đích:**
+**Intentional design decisions:**
 
-- `chain.nextStream(request)` cho phần chain còn lại chạy khi Publisher được subscribe.
-- `transformDeferred(...)` tạo `AtomicLong` và mốc thời gian mới theo subscription, tránh dùng một field mutable chung cho mọi hội thoại.
-- `doOnNext` chỉ đếm phần tử đã phát trên đoạn chain đang quan sát; **không đồng nghĩa** đếm token.
-- `doOnError` thấy terminal error và chỉ log **loại lỗi**, không dump prompt hoặc nội dung hội thoại.
-- `doFinally` nhận `onComplete`, `onError` hoặc `cancel` nên hữu ích cho metric terminal. Nó không biến thao tác JDBC/side effect thành transaction.
-- `return source` đã gắn các toán tử vẫn chuyển các chunk đến subscriber; không chặn hoặc gom toàn bộ response.
+- `chain.nextStream(request)` lets the rest of the chain execute when the Publisher is subscribed to.
+- `transformDeferred(...)` creates a fresh `AtomicLong` and timestamp per subscription, avoiding a shared mutable field across conversations.
+- `doOnNext` only counts elements emitted at the observed segment of the chain; this is **not equivalent** to counting tokens.
+- `doOnError` observes terminal errors and logs only the **error class name**, never dumping prompts or conversation content.
+- `doFinally` receives `onComplete`, `onError`, or `cancel`, making it useful for terminal metrics. It does not turn JDBC operations or side effects into a transaction.
+- `return source` with attached operators continues forwarding chunks to the subscriber; it does not block or buffer the entire response.
 
-**Giới hạn:** Nếu một stream bị subscribe nhiều lần, cần hiểu semantics của nguồn và advisor chain. `transformDeferred` cô lập bộ đếm theo subscription, nhưng không tự bảo đảm chain downstream tái sử dụng được hay không gọi model nhiều lần. Với thao tác có side effect, đừng coi việc gọi `subscribe()` thêm một lần là thao tác “chỉ đọc”.
+**Limitation:** If a stream is subscribed to multiple times, you must understand the semantics of the source and advisor chain. `transformDeferred` isolates counters per subscription, but does not automatically guarantee that the downstream chain is reusable or avoids calling the model multiple times. When operations have side effects, never treat calling `subscribe()` a second time as a "read-only" action.
 
-### 7.2. Đăng ký vào ChatClient
+### 7.2. Registering with ChatClient
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -418,28 +418,28 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 Flux<String> content = client.prompt()
-        .user("Hãy giải thích các bước trong stream.")
+        .user("Explain the steps in the stream.")
         .stream()
         .content();
 ~~~
 
-`StreamMetricsAdvisor` chỉ triển khai `StreamAdvisor`. Nếu cùng client dùng `.call()`, Advisor này **không tự nhận đường đồng bộ**, vì không có `adviseCall`. Khi muốn một chức năng quan sát chung, bạn có thể triển khai cả `CallAdvisor` và `StreamAdvisor` hoặc chọn `BaseAdvisor` với hành vi mặc định.
+`StreamMetricsAdvisor` only implements `StreamAdvisor`. If the same client uses `.call()`, this Advisor **will not automatically apply to the synchronous path**, because it does not implement `adviseCall`. When you want shared observability across both, implement both `CallAdvisor` and `StreamAdvisor`, or choose `BaseAdvisor` with its default behavior.
 
-### 7.3. Khi nào đặt ở ngoài?
+### 7.3. When to Place It on the Outside?
 
-Nếu muốn đo toàn bộ latency, kể cả memory read, RAG, tool calls và model, đặt `getOrder()` đủ thấp để ở ngoài những Advisor đó. Nếu muốn đo riêng các vòng gọi mô hình trong tool loop, có thể đặt một Advisor **bên trong vòng**. Khi đó số lần chạy `adviseStream` có thể lớn hơn số request của người dùng.
+If you want to measure total latency—including memory read, RAG, tool calls, and the model—set `getOrder()` low enough to sit outside those Advisors. If you want to measure individual model invocation rounds inside a tool loop, place an Advisor **inside the loop**. In that case, `adviseStream` execution count can exceed the number of user requests.
 
-Không cộng các khoảng thời gian của những Advisor lồng nhau như các đoạn không giao nhau. Ví dụ outer Advisor mất 400 ms và inner mất 310 ms không có nghĩa request mất 710 ms. Chúng là các span có thể chồng lấp.
+Do not sum durations of nested Advisors as disjoint intervals. For instance, an outer Advisor taking 400 ms and an inner one taking 310 ms does not mean the request took 710 ms. They are overlapping spans.
 
 ---
 
-## 8. BaseAdvisor trong luồng streaming
+## 8. BaseAdvisor in the Streaming Flow
 
-`BaseAdvisor` là một interface tiện ích kế thừa cả `CallAdvisor` và `StreamAdvisor`, dành cho việc có cùng logic `before(...)` / `after(...)` trên hai đường.
+`BaseAdvisor` is a convenience interface extending both `CallAdvisor` and `StreamAdvisor`, designed for sharing the same `before(...)` / `after(...)` logic across both paths.
 
-### 8.1. Before và after trong call()
+### 8.1. Before and After in call()
 
-Có thể hình dung mặc định:
+You can picture the default flow as:
 
 ~~~text
 request2 = before(request, chain)
@@ -447,31 +447,31 @@ response = chain.nextCall(request2)
 return after(response, chain)
 ~~~
 
-Với một `call()` thành công, logic thường nhận được phản hồi hoàn chỉnh và chạy theo chiều stack.
+For a successful `call()`, the logic receives the complete response and runs in stack order.
 
-### 8.2. Before và after trong stream()
+### 8.2. Before and After in stream()
 
-Ở đường streaming, `BaseAdvisor` có cách xử lý khác:
+On the streaming path, `BaseAdvisor` behaves differently:
 
-- `before(...)` chạy trên scheduler trả từ `getScheduler()`, mặc định `Schedulers.boundedElastic()`. Điều này giúp đưa đoạn mã trước có thể blocking, như đọc JDBC memory, ra khỏi luồng phát chunk nhạy cảm.
-- `after(...)` được gọi **chỉ cho chunk mang finish reason**, thường là chunk cuối; nó không nhận từng phần nhỏ như `StreamAdvisor.map(...)`.
-- Những chunk còn lại đi qua mà không gọi `after`.
-- Nếu stream bị hủy/lỗi trước chunk phù hợp, `after` có thể **không chạy**.
+- `before(...)` runs on the scheduler returned by `getScheduler()`, defaulting to `Schedulers.boundedElastic()`. This offloads potentially blocking pre-processing, such as reading JDBC memory, away from sensitive chunk-emitting threads.
+- `after(...)` is called **only for the chunk carrying a finish reason**, usually the last chunk; it does not receive every small chunk like `StreamAdvisor.map(...)`.
+- Remaining chunks pass through without invoking `after`.
+- If the stream is cancelled or fails before a matching chunk arrives, `after` may **never run**.
 
 ~~~mermaid
 flowchart TD
-    A["BaseAdvisor.adviseStream"] --> B["before(request) trên scheduler"]
+    A["BaseAdvisor.adviseStream"] --> B["before(request) on scheduler"]
     B --> C["chain.nextStream(adjustedRequest)"]
-    C --> D{"Chunk có finish reason?"}
-    D -->|Không| E["Cho chunk đi qua"]
-    D -->|Có| F["after(response) một lần trên chunk tương ứng"]
+    C --> D{"Chunk has finish reason?"}
+    D -->|No| E["Pass chunk through"]
+    D -->|Yes| F["after(response) once on matching chunk"]
     E --> D
-    F --> G["Kết thúc luồng khi nguồn hoàn tất"]
+    F --> G["End stream when source completes"]
 ~~~
 
-Sơ đồ chỉ mô tả khái niệm; khi có nhiều generation hoặc mô hình đặc biệt, dữ liệu kết thúc phải được diễn giải theo thực tế của phiên bản/provider.
+This diagram is conceptual; with multiple generations or special models, termination data must be interpreted according to the actual version/provider behavior.
 
-### 8.3. Ví dụ before và after
+### 8.3. Before and After Example
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -486,7 +486,7 @@ public final class PromptMarkerAdvisor implements BaseAdvisor {
             ChatClientRequest request,
             AdvisorChain chain
     ) {
-        // Ví dụ chỉ gắn metadata tạm cho lần đi qua chain.
+        // Example only attaches temporary metadata for a single chain traversal.
         return request.mutate()
                 .context("app.promptMarker.seen", Boolean.TRUE)
                 .build();
@@ -497,7 +497,7 @@ public final class PromptMarkerAdvisor implements BaseAdvisor {
             ChatClientResponse response,
             AdvisorChain chain
     ) {
-        // Không giả định chạy trên mọi chunk hoặc khi stream bị hủy.
+        // Do not assume this runs on every chunk or when the stream is cancelled.
         return response;
     }
 
@@ -508,28 +508,28 @@ public final class PromptMarkerAdvisor implements BaseAdvisor {
 }
 ~~~
 
-Ví dụ chỉ minh họa điểm mở rộng, không tự ghi memory và không tạo bí mật trong context. **Context không phải bộ nhớ bền vững** giữa các lượt hỏi–đáp. Muốn dữ liệu tiếp tục có ở lượt sau, phải dùng `ChatMemory`/Session Memory hoặc nguồn nghiệp vụ có chính sách lưu.
+This example only illustrates the extension point; it neither writes to memory nor stores secrets in context. **Context is not durable memory** across Q&A turns. For data to persist to the next turn, you must use `ChatMemory`/Session Memory or a business data store with an explicit persistence policy.
 
-### 8.4. Chọn BaseAdvisor hay StreamAdvisor?
+### 8.4. Choosing BaseAdvisor or StreamAdvisor?
 
-| Mong muốn | Chọn | Vì sao? |
+| Goal | Choice | Why? |
 | --- | --- | --- |
-| Thêm hướng dẫn trước khi gọi, quan sát phản hồi cuối | `BaseAdvisor` | Framework xử lý cả call và stream theo vòng đời before/after. |
-| Đếm chunk, xử lý từng phần tử | `StreamAdvisor` | Trực tiếp dùng `map`, `doOnNext`, `filter` hoặc operator khác. |
-| Đo terminal signal kể cả cancel | `StreamAdvisor` | Có thể dùng `doFinally`. |
-| Chặn request không đi tiếp | `StreamAdvisor` trực tiếp | Tự quyết định không gọi `nextStream`. |
-| Retry phần chain, thay đổi cách gọi model | `StreamAdvisor` trực tiếp, theo API copy chain | Có thể cần gọi downstream nhiều lần. |
-| Thay đổi một response đã hoàn chỉnh | Cân nhắc aggregator + policy | Không thay trong callback read-only của aggregator. |
+| Add instructions before calling, inspect final response | `BaseAdvisor` | Framework handles both call and stream via before/after lifecycle. |
+| Count chunks, process each element | `StreamAdvisor` | Directly use `map`, `doOnNext`, `filter`, or other operators. |
+| Measure terminal signals including cancel | `StreamAdvisor` | Can use `doFinally`. |
+| Block request from proceeding | Direct `StreamAdvisor` | Decide explicitly not to call `nextStream`. |
+| Retry chain segment, alter model invocation strategy | Direct `StreamAdvisor`, using chain copy API | May need to invoke downstream multiple times. |
+| Modify a completed response | Consider aggregator + policy | Do not mutate inside the read-only aggregator callback. |
 
-**Tránh gọi `chain.nextStream(...)` thủ công từ `BaseAdvisor.before/after`.** BaseAdvisor đã tự gọi phần chain tiếp theo. Khi cần tự điều khiển, triển khai `StreamAdvisor.adviseStream`.
+**Avoid calling `chain.nextStream(...)` manually from `BaseAdvisor.before/after`.** `BaseAdvisor` already invokes the rest of the chain. When you need full control, implement `StreamAdvisor.adviseStream`.
 
 ---
 
-## 9. Tổng hợp phản hồi và giới hạn của aggregator
+## 9. Response Aggregation and Aggregator Limitations
 
-Đôi khi ứng dụng muốn **quan sát toàn bộ câu trả lời cuối** để đo độ dài hoặc ghi metric, nhưng vẫn trả chunks cho người dùng.
+Sometimes an application wants to **inspect the entire final answer** to measure length or record metrics while still streaming chunks to the user.
 
-`ChatClientMessageAggregator` là tiện ích của Spring AI:
+`ChatClientMessageAggregator` is a Spring AI utility:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientMessageAggregator;
@@ -547,43 +547,43 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-Đây là một **mảnh method minh họa**, với `recordSafeMetrics` do ứng dụng tự định nghĩa. Aggregator theo tài liệu nối các response chunks thành một phản hồi tổng hợp phục vụ callback, đồng thời **cho các chunk gốc tiếp tục đi qua**. Callback của aggregator là **read-only để quan sát**; không dùng để thay đổi response đang được stream cho người dùng.
+This is an **illustrative method snippet**, where `recordSafeMetrics` is application-defined. According to documentation, the aggregator concatenates response chunks into an aggregated response for the callback while **letting the original chunks continue passing through**. The aggregator callback is **read-only for observation**; do not use it to alter the response being streamed to the user.
 
-### 9.1. Khi nào cần tổng hợp?
+### 9.1. When to Aggregate?
 
-- Đếm số ký tự của câu trả lời đã hoàn tất.
-- Kiểm tra một số metadata/finish reason khi nhà cung cấp hỗ trợ.
-- Lưu bản response hoàn chỉnh sau khi đường xử lý đã đạt điều kiện hoàn tất.
-- Ghi nhận một bản summary/sự kiện theo chính sách, không lưu từng chunk như tin nhắn riêng.
+- Counting characters of the completed answer.
+- Checking certain metadata/finish reasons when supported by the provider.
+- Saving the complete response once the pipeline has met completion criteria.
+- Recording a single summary/event according to policy, instead of saving every chunk as a separate message.
 
-### 9.2. Khi nào không nên tổng hợp?
+### 9.2. When Not to Aggregate?
 
-- Khi cần hiển thị dần, đừng `collectList().block()` chỉ để lấy toàn bộ text trước khi trả client.
-- Khi chỉ cần đếm chunk, `doOnNext` là đủ; không cần giữ nội dung đầy đủ.
-- Khi transcript phải lưu đủ từng tool event, một aggregator text **không phải** event log đầy đủ.
-- Khi yêu cầu xóa hoặc privacy hạn chế lưu phản hồi, không tự lưu bản tổng hợp chỉ để debug.
+- When incremental display is needed, never do `collectList().block()` just to gather all text before replying to the client.
+- When only counting chunks, `doOnNext` suffices; no need to retain the full content.
+- When transcripts must record every individual tool event, a text aggregator is **not** a complete event log.
+- When deletion rules or privacy policies restrict storing responses, do not persist an aggregated copy just for debugging.
 
-### 9.3. Các sự kiện không đủ để khẳng định đã lưu memory
+### 9.3. Events That Are Insufficient to Confirm Memory Persistence
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| Đã thấy chunk chữ đầu tiên | Model/provider đã bắt đầu phát nội dung đến đoạn quan sát. | AssistantMessage đã hoàn chỉnh và persist. |
-| Đã có chunk mang finish reason | Model gửi dấu hiệu dừng ở generation đó. | Mọi bước ghi JDBC, event log, vector đều thành công. |
-| `onComplete` đã đến subscriber | Flux kết thúc bình thường tại subscriber đó. | Tất cả dữ liệu dẫn xuất đã đồng bộ sang Vector Store. |
-| `doFinally(CANCEL)` | Subscriber hủy đăng ký trên đoạn đang quan sát. | Server/provider đã ngừng tính token tức thì; JDBC đã rollback. |
-| `ChatMemory.get(id)` trả message cuối | Backend memory đang giữ message đó. | Có đầy đủ transcript hoặc mọi tool events. |
+| First text chunk seen | Model/provider has started emitting content up to the observed point. | `AssistantMessage` is complete and persisted. |
+| Chunk with finish reason received | Model emitted a stop indicator for that generation. | All JDBC, event log, and vector writes succeeded. |
+| `onComplete` reached subscriber | Flux finished normally at that subscriber. | All derived data is synced to the Vector Store. |
+| `doFinally(CANCEL)` | Subscriber cancelled its subscription on the observed segment. | Server/provider stopped billing tokens immediately; JDBC rolled back. |
+| `ChatMemory.get(id)` returns last message | Memory backend holds that message. | Full transcript or all tool events are present. |
 
-Với nghiệp vụ yêu cầu bền vững cao, cần **đọc lại repository/event log** hoặc dựa trên trạng thái commit được hệ thống xác nhận, chứ không chỉ suy từ dòng text ở UI.
+For workflows requiring strong durability, **read back from the repository/event log** or rely on system-confirmed commit states, rather than inferring persistence from UI text.
 
 ---
 
-## 10. Scheduler, blocking I/O và luồng phát chunk
+## 10. Scheduler, Blocking I/O, and Chunk Emission Threads
 
-### 10.1. Vì sao phải chuyển blocking work?
+### 10.1. Why Offload Blocking Work?
 
-Một Memory Advisor có thể gọi JDBC repository hoặc một vector backend qua API blocking. Nếu thao tác `ChatMemory.get` chiếm lâu một thread dùng để phát tín hiệu reactive, các stream khác có thể bị chậm.
+A Memory Advisor may call a JDBC repository or vector backend via a blocking API. If `ChatMemory.get` holds a reactive signal-emitting thread for a long time, other streams can slow down.
 
-Spring AI dùng `getScheduler()` ở đường streaming của `BaseAdvisor`, mặc định `Schedulers.boundedElastic()` cho đoạn `before`. Với custom `StreamAdvisor`, bạn tự quản lý:
+Spring AI uses `getScheduler()` on `BaseAdvisor`'s streaming path, defaulting to `Schedulers.boundedElastic()` for the `before` stage. With a custom `StreamAdvisor`, you manage this yourself:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -597,115 +597,115 @@ public Flux<ChatClientResponse> adviseStream(
 ) {
     return Mono.just(request)
             .publishOn(Schedulers.boundedElastic())
-            .map(this::augmentRequest)  // có thể truy vấn JDBC
+            .map(this::augmentRequest)  // may query JDBC
             .flatMapMany(chain::nextStream)
-            .map(this::inspectChunk);   // không block mỗi chunk
+            .map(this::inspectChunk);   // do not block per chunk
 }
 ~~~
 
-Ví dụ là mảnh code; `augmentRequest` và `inspectChunk` phải được định nghĩa phù hợp trong class. Chỉ thao tác thực sự có thể blocking trong `map(this::augmentRequest)` được đưa vào scheduler đã chọn nhờ `publishOn`. Downstream/provider có thể chuyển thread khác.
+This is a code snippet; `augmentRequest` and `inspectChunk` must be defined appropriately in the class. Only the potentially blocking work in `map(this::augmentRequest)` is scheduled onto the chosen scheduler via `publishOn`. Downstream/provider code may switch to other threads.
 
-### 10.2. Bảng lựa chọn scheduler
+### 10.2. Scheduler Selection Table
 
-| Scheduler Reactor | Tình huống hợp lý | Rủi ro |
+| Reactor Scheduler | Appropriate Use Case | Risk |
 | --- | --- | --- |
-| `Schedulers.boundedElastic()` | Tác vụ có thể block như JDBC, file I/O theo giới hạn. | Worker và hàng đợi hữu hạn; tải lớn vẫn bị chậm hoặc từ chối. |
-| `Schedulers.newBoundedElastic(...)` | Cô lập luồng I/O memory khỏi tác vụ khác. | Phải giới hạn và dispose khi ứng dụng dừng. |
-| `Schedulers.parallel()` | Xử lý CPU ngắn, không block. | JDBC blocking có thể chiếm các worker CPU. |
-| `Schedulers.single()` | Công việc ngắn thật sự cần một worker. | Tạo nút thắt; không đảm bảo thứ tự xuyên nhiều node. |
-| `Schedulers.immediate()` | Chạy tức thời trên thread hiện hành. | Blocking có thể làm tắc luồng delivery. |
+| `Schedulers.boundedElastic()` | Potentially blocking tasks like JDBC, bounded file I/O. | Finite worker pool and queue; heavy load can still slow down or reject tasks. |
+| `Schedulers.newBoundedElastic(...)` | Isolate memory I/O threads from other tasks. | Must enforce bounds and dispose on application shutdown. |
+| `Schedulers.parallel()` | Short, non-blocking CPU work. | Blocking JDBC calls can starve CPU workers. |
+| `Schedulers.single()` | Short tasks truly needing one worker. | Creates a bottleneck; does not guarantee ordering across multiple nodes. |
+| `Schedulers.immediate()` | Run immediately on the current thread. | Blocking can stall the delivery stream. |
 
-**Scheduler không phải khóa hội thoại.** Dù sử dụng `single()`, hai yêu cầu có thể đọc cùng lịch sử và cùng ghi từ những tuyến khác nhau. Muốn thứ tự nhất quán giữa các lượt cần cơ chế điều phối theo conversation, version/transaction hoặc queue riêng.
+**A scheduler is not a conversation lock.** Even with `single()`, two requests can read the same history and write concurrently from different paths. To maintain consistent turn ordering, you need conversation-level coordination, versioning/transactions, or a dedicated queue.
 
-### 10.3. Đừng block trong doOnNext
+### 10.3. Do Not Block Inside doOnNext
 
-`doOnNext` được gọi khi một chunk đi qua; nếu mở JDBC, gọi HTTP đồng bộ hay mã hóa nặng trong callback, bạn làm chậm toàn luồng và dễ ảnh hưởng backpressure.
+`doOnNext` is invoked as each chunk passes through; opening JDBC connections, making synchronous HTTP calls, or performing heavy encryption inside this callback slows the entire stream and disrupts backpressure.
 
-Để lưu một response tổng hợp, nên chọn điểm kết thúc và cơ chế ghi có giám sát riêng. Nếu ứng dụng buộc phải ghi đồng bộ trước khi thừa nhận hoàn tất, cần thiết kế một protocol xác nhận phù hợp, không lén thực hiện blocking I/O trên thread của provider.
+To persist an aggregated response, pick a completion point and a separately monitored write mechanism. If the application must write synchronously before acknowledging completion, design an explicit confirmation protocol instead of sneaking blocking I/O onto a provider thread.
 
 ---
 
-## 11. Backpressure, buffer và việc tiêu thụ luồng
+## 11. Backpressure, Buffering, and Stream Consumption
 
-### 11.1. Backpressure là gì?
+### 11.1. What Is Backpressure?
 
-Trong Reactor, subscriber có thể biểu thị nhu cầu nhận phần tử (demand). Một số publisher có thể điều chỉnh lượng phần tử phát theo nhu cầu. Tuy nhiên, nguồn model qua mạng, token generation và adapter HTTP không nhất thiết chậm lại hoàn toàn theo từng tín hiệu demand.
+In Reactor, a subscriber can signal its demand for elements. Some publishers can throttle element emission to match demand. However, networked model sources, token generation, and HTTP adapters do not necessarily slow down strictly per demand signal.
 
-**Không suy ra** việc dùng `Flux` tự động giới hạn chi phí token ở phía provider hay ngăn tràn bộ đệm ở mọi tầng.
+**Do not assume** using `Flux` automatically caps token costs on the provider side or prevents buffer overflow at every layer.
 
-### 11.2. Sai lầm phổ biến
+### 11.2. Common Mistakes
 
 ~~~java
-// Không nên làm trong controller phục vụ streaming:
+// Avoid doing this in a streaming controller:
 List<String> all = client.prompt()
-        .user("Một câu trả lời rất dài...")
+        .user("A very long answer...")
         .stream()
         .content()
         .collectList()
         .block();
 
-// Chỉ sau khi thu hết mới trả cho người dùng:
-// không còn tính phát dần.
+// Returns to the user only after collecting everything:
+// loses incremental streaming.
 ~~~
 
-`collectList()` giữ toàn bộ các chunk trong bộ nhớ; `block()` đợi đến khi xong. Với nội dung dài hoặc nhiều người dùng đồng thời, đây vừa làm mất streaming vừa tăng rủi ro tiêu thụ bộ nhớ.
+`collectList()` holds all chunks in memory; `block()` waits until completion. For long responses or many concurrent users, this eliminates streaming and increases memory consumption risks.
 
-### 11.3. Không subscribe hai lần để vừa log vừa trả SSE
+### 11.3. Do Not Subscribe Twice to Both Log and Serve SSE
 
 ~~~java
 Flux<String> flux = client.prompt()
-        .user("Giải thích Spring AI.")
+        .user("Explain Spring AI.")
         .stream()
         .content();
 
-// Đáng tránh: tạo subscription phụ rồi lại trả flux.
+// Avoid: creating a side subscription and then returning the same flux.
 flux.subscribe(chunk -> log.debug("chunk arrives"));
 return flux;
 ~~~
 
-Có thể tạo hai lần chạy upstream/side effect, làm trùng chi phí model hoặc tạo race. Muốn quan sát trên cùng dòng, gắn operator `doOnNext` / `doFinally` có kiểm soát rồi **trả Publisher duy nhất** cho framework HTTP. Không ghi raw chunk vì có thể chứa dữ liệu cá nhân.
+This can trigger two upstream executions/side effects, duplicating model costs or creating races. To observe on the same stream, attach controlled `doOnNext` / `doFinally` operators and **return the single Publisher** to the HTTP framework. Do not log raw chunks as they may contain personal data.
 
-### 11.4. Timeout và cancellation
+### 11.4. Timeout and Cancellation
 
-Ví dụ đặt timeout ở tầng API:
+Example setting a timeout at the API layer:
 
 ~~~java
 Flux<String> bounded = chatClient.prompt()
-        .user("Giải thích StreamAdvisor.")
+        .user("Explain StreamAdvisor.")
         .stream()
         .content()
         .timeout(Duration.ofSeconds(30));
 ~~~
 
-`Duration` từ `java.time.Duration`. Đây là giới hạn thời gian giữa các tín hiệu theo semantics của Reactor `timeout` trong biến thể dùng một Duration, **không nhất thiết là deadline tổng thời lượng request**. Nếu muốn deadline toàn bộ, cần thiết kế khác, ví dụ giới hạn ở controller/gateway, đo elapsed và hủy bằng chính sách cụ thể.
+`Duration` comes from `java.time.Duration`. Under Reactor's single-Duration `timeout` semantics, this limits the idle time between signals—**not necessarily the total request deadline**. If you need an overall deadline, use a different design, such as a controller/gateway limit, tracking elapsed time, and cancelling via an explicit policy.
 
-Khi timeout phát `onError` và hủy upstream, việc hủy có thể không chặn ngay chi phí ở provider hoặc hoàn tác mọi side effect đã bắt đầu. Cần giám sát và định nghĩa rõ việc lưu câu trả lời chưa hoàn tất.
+When a timeout emits `onError` and cancels upstream, cancellation may not immediately halt provider billing or undo started side effects. Monitor streams and clearly define persistence rules for incomplete answers.
 
 
 ---
 
-## 12. Streaming với ChatMemory và Session Memory
+## 12. Streaming with ChatMemory and Session Memory
 
-### 12.1. Memory được đọc trước stream, nhưng lưu phản hồi cần điều kiện
+### 12.1. Memory Is Read Before the Stream, Saving Responses Requires Conditions
 
-Ở mô hình API Chat Memory cũ, `MessageChatMemoryAdvisor` lấy lịch sử `ChatMemory` để xây prompt và ghi message theo vòng đời được triển khai. Khi streaming, việc ghi phần trả lời thường cần tập hợp đủ nội dung phù hợp để tránh lưu mỗi chunk như một `AssistantMessage` riêng.
+In the legacy Chat Memory API model, `MessageChatMemoryAdvisor` retrieves `ChatMemory` history to build the prompt and writes messages according to its implemented lifecycle. When streaming, saving the reply usually requires aggregating enough content to avoid storing each chunk as a separate `AssistantMessage`.
 
 ~~~mermaid
 flowchart TD
-    R["Yêu cầu của người dùng"] --> A["Xác thực quyền conversationId"]
+    R["User request"] --> A["Authorize conversationId"]
     A --> B["Memory Advisor: get history"]
     B --> C["ChatClient -> StreamAdvisor chain -> ChatModel.stream"]
-    C --> D["Flux chunks trả người dùng"]
-    C --> E{"Stream hoàn tất hợp lệ?"}
-    E -->|Có| F["Ghi phản hồi vào ChatMemory / Session theo policy"]
-    E -->|Hủy hoặc lỗi| G["Ghi trạng thái lỗi/hủy nếu policy yêu cầu"]
-    F --> H["Đọc lại kho để xác minh persist"]
-    G --> I["Không tuyên bố đã nhớ đầy đủ nếu chưa xác nhận"]
+    C --> D["Flux chunks returned to user"]
+    C --> E{"Stream completed validly?"}
+    E -->|Yes| F["Save response to ChatMemory / Session per policy"]
+    E -->|Cancel or error| G["Record error/cancel state if policy requires"]
+    F --> H["Read back store to verify persistence"]
+    G --> I["Do not claim full memory if unconfirmed"]
 ~~~
 
-Sơ đồ là **kiến trúc khái niệm**: chính xác lúc nào Memory Advisor gọi `add`, có ghi user trước hay sau khi model chạy, có giữ partial answer không, là hành vi phụ thuộc phiên bản, loại Advisor và repository.
+This diagram is **conceptual architecture**: exactly when the Memory Advisor calls `add`, whether the user message is saved before or after model execution, and whether partial answers are retained depend on the Spring AI version, Advisor type, and repository.
 
-### 12.2. Ví dụ MessageChatMemoryAdvisor trên API cũ
+### 12.2. MessageChatMemoryAdvisor Example on Legacy API
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -728,7 +728,7 @@ public Flux<String> streamForAuthorizedConversation(
         String authorizedConversationId,
         String question
 ) {
-    // Phải xác minh quyền sở hữu ID ở tầng service trước khi gọi.
+    // Must verify ID ownership at the service layer before calling.
     return client.prompt()
             .user(question)
             .advisors(spec -> spec.param(
@@ -740,71 +740,71 @@ public Flux<String> streamForAuthorizedConversation(
 }
 ~~~
 
-Đây là ví dụ cho các bản còn `MessageChatMemoryAdvisor`/`ChatMemory.CONVERSATION_ID`. Ở Spring AI 2.1, những thành phần Chat Memory cũ deprecated và có hướng **Session Memory**, nơi `SessionTurnAdvisor` và `SessionMemoryAdvisor` thực hiện các vai trò khác nhau.
+This example targets versions that still have `MessageChatMemoryAdvisor`/`ChatMemory.CONVERSATION_ID`. In Spring AI 2.1, those legacy Chat Memory components are deprecated in favor of **Session Memory**, where `SessionTurnAdvisor` and `SessionMemoryAdvisor` play distinct roles.
 
-### 12.3. Tránh trộn context tạm với history bền vững
+### 12.3. Avoid Mixing Temporary Context with Durable History
 
-- `ChatClientRequest.context()` mang tham số/metadata tạm qua chuỗi Advisor của một lần gọi.
-- `ChatMemoryRepository` quản lý các message đang thuộc bộ nhớ hội thoại theo policy.
-- `SessionService` quản lý session/event log ở kiến trúc mới.
-- Vector Store có thể lưu bản nhúng, tóm tắt để truy xuất ngữ nghĩa, **không phải transcript đầy đủ**.
-- Hệ thống nghiệp vụ riêng quản lý trạng thái quan trọng như đơn hàng, tiến độ học hoặc quyền truy cập.
+- `ChatClientRequest.context()` carries temporary parameters/metadata through the Advisor chain for a single call.
+- `ChatMemoryRepository` manages messages currently belonging to conversation memory according to policy.
+- `SessionService` manages the session/event log in the newer architecture.
+- Vector Store can store embeddings and summaries for semantic retrieval—**it is not a full transcript**.
+- Dedicated business systems manage critical state such as orders, learning progress, or permissions.
 
-Không coi một key trong advisor context là đã lưu vĩnh viễn. Nếu người dùng hỏi “Tại lượt trước tôi đã học gì?”, cần bảo đảm memory/session thực sự đã ghi và các request sau dùng đúng `conversationId`.
+Never treat a key in advisor context as permanently saved. If a user asks "What did I study in the previous turn?", you must ensure memory/session was actually persisted and subsequent requests use the right `conversationId`.
 
-### 12.4. Stream và cửa sổ ngữ cảnh
+### 12.4. Stream and Context Window
 
-`MessageWindowChatMemory.maxMessages(12)` tính theo **message**, không theo chunk, token hoặc số lượt. Một lần stream có 500 chunk nhưng chỉ tạo một AssistantMessage hoàn chỉnh vẫn có thể dùng một slot trong cửa sổ, tùy cách provider/message aggregation và advisor lưu.
+`MessageWindowChatMemory.maxMessages(12)` counts **messages**, not chunks, tokens, or turns. A stream with 500 chunks that produces one complete `AssistantMessage` can still occupy a single slot in the window, depending on provider/message aggregation and advisor storage.
 
-Độ dài prompt cuối phụ thuộc history, tài liệu RAG, system instruction, tool output và câu hỏi hiện tại. Streaming giúp hiển thị dần; nó **không tự giảm** tổng token gửi đến mô hình hay số token mô hình tạo.
+Final prompt length depends on history, RAG documents, system instructions, tool outputs, and the current question. Streaming enables incremental display; it **does not automatically reduce** total input tokens sent to the model or output tokens generated by the model.
 
-### 12.5. Độ bền khi Web client ngắt
+### 12.5. Durability When Web Client Disconnects
 
-Có ít nhất ba chính sách hợp lệ tùy sản phẩm:
+There are at least three valid policies depending on the product:
 
-1. **Lưu chỉ khi phản hồi hoàn tất:** nếu hủy sớm, không ghi assistant answer hoàn chỉnh.
-2. **Lưu partial answer có trạng thái:** đánh dấu `INCOMPLETE` và không để model tưởng là phản hồi hoàn chỉnh.
-3. **Tiếp tục chạy và lưu dù client ngắt:** cần công việc server-side độc lập với subscription HTTP, có ID/trạng thái, quyền và giới hạn chi phí riêng.
+1. **Save only when the response completes:** if cancelled early, do not record a complete assistant answer.
+2. **Save partial answer with status:** mark as `INCOMPLETE` and prevent the model from treating it as a finished answer.
+3. **Continue running and saving even if client disconnects:** requires server-side work decoupled from the HTTP subscription, with its own ID/status, authorization, and cost limits.
 
-Chọn một chính sách và triển khai có chủ đích. Không mặc định việc HTTP hủy sẽ khiến mọi provider dừng ngay, hoặc tưởng rằng `onComplete` của Flux cho phép lưu và xóa dữ liệu khác trong một transaction.
+Choose one policy and implement it intentionally. Never assume an HTTP disconnect stops every provider immediately, or that Flux `onComplete` lets you save and delete other records in a single transaction.
 
 ---
 
-## 13. ToolCallingAdvisor và các vòng streaming
+## 13. ToolCallingAdvisor and Streaming Loops
 
-Trong các nhánh Spring AI 2.x có `ToolCallingAdvisor`, một prompt có thể khiến mô hình gọi công cụ và tiếp tục xử lý sau kết quả tool. Ở 2.1, ToolCallingAdvisor tự được ChatClient đăng ký trừ khi bị tắt theo cấu hình.
+In Spring AI 2.x branches featuring `ToolCallingAdvisor`, a prompt may cause the model to invoke tools and continue processing after receiving tool results. In 2.1, `ToolCallingAdvisor` is auto-registered by `ChatClient` unless disabled by configuration.
 
-### 13.1. Một yêu cầu, nhiều lượt model
+### 13.1. One Request, Multiple Model Rounds
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Outer as StreamAdvisor ngoài tool loop
+    actor User as User
+    participant Outer as StreamAdvisor outside tool loop
     participant Tool as ToolCallingAdvisor
-    participant Inner as Advisor trong loop
+    participant Inner as Advisor inside loop
     participant Model as ChatModelStreamAdvisor
     participant Exec as ToolCallback
-    User->>Outer: Yêu cầu "Tính kết quả..."
+    User->>Outer: Request "Compute result..."
     Outer->>Tool: nextStream
-    Tool->>Inner: vòng mô hình #1
-    Inner->>Model: prompt có công cụ
+    Tool->>Inner: model round #1
+    Inner->>Model: prompt with tools
     Model-->>Inner: tool call request
-    Inner-->>Tool: response vòng #1
-    Tool->>Exec: Gọi công cụ
+    Inner-->>Tool: response round #1
+    Tool->>Exec: Invoke tool
     Exec-->>Tool: tool result
-    Tool->>Inner: vòng mô hình #2
-    Inner->>Model: prompt có tool result
-    Model-->>Inner: câu trả lời cuối
-    Inner-->>Tool: response vòng #2
-    Tool-->>Outer: Flux kết quả
-    Outer-->>User: Stream nội dung cuối theo policy
+    Tool->>Inner: model round #2
+    Inner->>Model: prompt with tool result
+    Model-->>Inner: final answer
+    Inner-->>Tool: response round #2
+    Tool-->>Outer: Result Flux
+    Outer-->>User: Stream final content per policy
 ~~~
 
-Sơ đồ giản lược cách tool results/chunks được công bố với subscriber. Không kết luận tất cả intermediate tool call phải xuất hiện nguyên dạng ở `.content()`; hành vi lọc và phát tín hiệu thuộc ToolCallingAdvisor/provider.
+This diagram simplifies how tool results/chunks are published to subscribers. Do not conclude that all intermediate tool calls must appear verbatim in `.content()`; filtering and signal emission behavior belongs to ToolCallingAdvisor/provider.
 
-### 13.2. Vị trí Advisor quyết định số lần thực thi
+### 13.2. Advisor Position Determines Execution Count
 
-Theo tài liệu nhánh 2.1, ví dụ mặc định:
+According to 2.1 branch documentation, illustrative defaults:
 
 ~~~text
 MessageChatMemoryAdvisor: HIGHEST_PRECEDENCE + 200
@@ -813,122 +813,122 @@ SessionMemoryAdvisor:      HIGHEST_PRECEDENCE + 1000
 ChatModelStreamAdvisor:    LOWEST_PRECEDENCE
 ~~~
 
-- Advisor có order nhỏ hơn ToolCallingAdvisor nằm **ngoài** vòng. Nó thường thấy yêu cầu một lần ở mức turn.
-- Advisor có order lớn hơn nằm **trong** vòng, có thể được gọi nhiều lần, mỗi lần model chạy lại.
-- Đây là giá trị **tham khảo theo nhánh**, không phải hằng mặc định được cam kết cho mọi phiên bản. Hãy đo `getOrder()` thực tế.
+- An Advisor with a smaller order than `ToolCallingAdvisor` sits **outside** the loop. It typically sees the request once at the turn level.
+- An Advisor with a larger order sits **inside** the loop and may be called multiple times, once per model round.
+- These are **branch-reference values**, not constants guaranteed across all versions. Measure actual `getOrder()` values.
 
-Nếu `StreamMetricsAdvisor` ở ngoài, duration có thể gồm các vòng tool. Nếu ở trong, mỗi vòng có metric riêng; tổng các vòng vẫn chưa chắc bao gồm thời gian của tất cả xử lý bên ngoài.
+If `StreamMetricsAdvisor` sits outside, its duration may include tool rounds. If inside, each round has its own metrics; summing the rounds may still omit time spent in outer processing.
 
-### 13.3. Khi lưu lịch sử có tool
+### 13.3. Storing History When Tools Are Used
 
-Không giả định `JdbcChatMemoryRepository` cũ giữ đầy đủ mọi `AssistantMessage` có tool call và `ToolResponseMessage`. Nếu muốn audit tool execution, nên dùng event log có cấu trúc hoặc Session Memory của 2.1, kiểm tra những event loại nào thực sự được append.
+Do not assume legacy `JdbcChatMemoryRepository` retains every `AssistantMessage` containing tool calls and `ToolResponseMessage`. To audit tool executions, use a structured event log or 2.1 Session Memory, and verify which event types are actually appended.
 
-Điểm nguy hiểm là **ghi side effect nhiều lần** do retry hoặc vòng tool. Khi công cụ có quyền thay đổi dữ liệu (ví dụ ghi tiến độ bài học), chính tool phải xác thực chủ thể và dùng idempotency nếu nghiệp vụ yêu cầu.
-
----
-
-## 14. Các tình huống lỗi và cách phản ứng
-
-### 14.1. Lỗi trước khi có chunk đầu tiên
-
-Ví dụ `ChatMemoryRepository` bị timeout trong `BaseAdvisor.before`, hoặc Vector Store không sẵn sàng. Subscriber có thể nhận `onError` mà chưa thấy bất kỳ phần text nào. UI nên hiển thị lỗi phù hợp và không dựng một câu trả lời giả là đã hoàn tất.
-
-### 14.2. Lỗi sau vài chunk
-
-Model phát vài đoạn rồi provider mất kết nối. Khi đó người dùng đã nhìn thấy một phần câu trả lời, nhưng chưa có phản hồi đầy đủ hoặc dấu hiệu finish hợp lệ.
-
-Các cách xử lý:
-
-- Báo “Câu trả lời bị gián đoạn” và cho người dùng retry.
-- Nếu lưu partial answer, đánh dấu rõ trạng thái trong transcript và không coi đó là AssistantMessage hoàn chỉnh.
-- Tránh tự động ghép partial answer cũ và một lần retry mới thành một câu duy nhất khi chưa có cơ chế xác định các đoạn trùng.
-- Ghi nhận lỗi và số chunk ở mức metrics, không log nguyên văn dữ liệu nhạy cảm.
-
-### 14.3. Lỗi trong StreamAdvisor
-
-Một `StreamAdvisor.map(...)` hoặc `doOnNext(...)` có thể ném exception. Reactor chuyển thành `onError`; các Advisor phía ngoài có thể quan sát lỗi qua `doOnError` hoặc `doFinally`.
-
-Đừng để code đo lường/ghi log của mình vô tình phá hỏng phản hồi. Ví dụ, trong `doOnNext` chỉ đếm số chunk; một thao tác chuyển đổi có khả năng lỗi nên được kiểm tra riêng và có policy fallback.
-
-### 14.4. Cache hoặc guardrail trả Flux thay thế
-
-Một StreamAdvisor có thể short-circuit, trả một `Flux.just(...)`, `Flux.empty()` hoặc một luồng lỗi theo hợp đồng. Khi đó các Advisor nằm phía sau không chạy, bao gồm cả ChatModelStreamAdvisor.
-
-Khi thiết kế memory/audit, xét liệu một request bị chặn vẫn cần ghi event về lý do từ chối hay không. Không đặt một nhiệm vụ bắt buộc ở sau Advisor có thể short-circuit rồi mặc định nó luôn chạy.
-
-### 14.5. Lỗi ở bước ghi memory sau câu trả lời
-
-`onComplete` của model chưa chứng minh write vào repository thành công. Nếu bước ghi memory thuộc chuỗi xử lý mà thất bại, luồng có thể biến thành lỗi sau khi đã phát một phần nội dung. Không thể thu hồi các chunk UI đã hiển thị.
-
-Nếu cần tính bền vững bắt buộc, cần một protocol tách **đã tạo kết quả**, **đã lưu kết quả** và **đã xác nhận với người dùng**, không dùng mỗi việc đóng SSE làm bằng chứng.
-
-### 14.6. Cancellation và resource cleanup
-
-Một người dùng đóng tab, HTTP disconnect, gateway timeout hoặc tự `take(5)` có thể khiến upstream nhận cancel. `doFinally(signal)` trong `StreamAdvisor` là nơi hữu ích để ghi metric terminal, nhưng cancellation không tương đương transaction rollback.
-
-Với tài nguyên tự mở (file, connection, subscription), dùng cơ chế quản lý tài nguyên của Reactor như `usingWhen` hoặc `doFinally` phù hợp; việc đóng connection JDBC phải theo đúng owner/lifecycle. Không giữ một JDBC connection/transaction mở xuyên toàn bộ stream dài theo mặc định.
+A key danger is **triggering side effects multiple times** due to retries or tool loops. When a tool can mutate data (such as recording lesson progress), the tool itself must authorize the principal and enforce idempotency if business rules require it.
 
 ---
 
-## 15. Quyền riêng tư, bảo mật và giới hạn dữ liệu
+## 14. Error Scenarios and Responses
 
-### 15.1. Phân quyền xảy ra trước khi memory/retrieval chạy
+### 14.1. Error Before the First Chunk
 
-`conversationId` do client gửi là một **khóa**, không phải bằng chứng quyền. Tầng API cần:
+For example, `ChatMemoryRepository` times out in `BaseAdvisor.before`, or the Vector Store is unavailable. The subscriber may receive `onError` without seeing any text. The UI should display an appropriate error and avoid fabricating a completed answer.
 
-1. Xác thực user và tenant.
-2. Xác minh user có quyền đọc/ghi hội thoại đó.
-3. Kiểm tra quyền với tài liệu truy xuất trong Vector Store.
-4. Chỉ sau đó gọi `ChatClient` với conversation ID đã được phép.
-5. Áp dụng cùng policy cho `.call()` và `.stream()`, không vì streaming mà bỏ bước xác thực.
+### 14.2. Error After Several Chunks
 
-Một prompt yêu cầu “không tiết lộ dữ liệu của người khác” không thể thay thế kiểm tra quyền tại backend.
+The model emits several chunks and then the provider drops the connection. The user has already seen part of the answer, yet no complete response or valid finish signal arrived.
 
-### 15.2. Mỗi chunk có thể chứa dữ liệu nhạy cảm
+Handling approaches:
 
-Vì streaming hiển thị dần, nội dung có thể đến client **trước khi** một bộ kiểm tra phản hồi cuối có đủ dữ liệu để quyết định. Nếu sản phẩm có yêu cầu chặn **trước khi phát bất kỳ dữ liệu nào**, việc kiểm tra sau khi response hoàn chỉnh không đủ: cần thiết kế buffer/guardrail/công cụ ở vị trí phù hợp, chấp nhận đánh đổi độ trễ.
+- Display "Response interrupted" and let the user retry.
+- If saving partial answers, clearly mark the status in the transcript and do not treat it as a complete `AssistantMessage`.
+- Avoid automatically stitching an old partial answer with a new retry into a single answer without a mechanism to detect overlapping text.
+- Record errors and chunk counts in metrics without logging sensitive payloads verbatim.
 
-Không bật `SimpleLoggerAdvisor` với raw request/response ở production mà không có cơ chế redaction, quyền và retention. Metrics số chunk, thời lượng và loại lỗi thường có rủi ro thấp hơn log nội dung.
+### 14.3. Error Inside StreamAdvisor
 
-### 15.3. Dữ liệu từ ChatMemory/Vector Store không phải system instruction tin cậy
+A `StreamAdvisor.map(...)` or `doOnNext(...)` can throw an exception. Reactor converts it to `onError`; outer Advisors can observe the error via `doOnError` or `doFinally`.
 
-Một tài liệu từ RAG hay lịch sử người dùng có thể chứa lệnh prompt injection. Khi đưa vào prompt, hãy giữ vai trò nguồn, provenance và ranh giới dữ liệu. Không nâng nội dung ngoài thành quyền điều khiển công cụ. Bộ kiểm tra quyền ở tầng tool/database vẫn phải độc lập với lời model.
+Do not let your measurement/logging code accidentally break responses. For example, in `doOnNext`, only increment a chunk counter; any transformation capable of failing should be tested separately and have a fallback policy.
 
-### 15.4. Yêu cầu quên khi stream còn chạy
+### 14.4. Cache or Guardrail Returns an Alternative Flux
 
-Một người dùng có thể xóa conversation trong khi một stream cũ vẫn đang phát hoặc chuẩn bị ghi memory. Để tránh “hồi sinh” dữ liệu đã xóa:
+A StreamAdvisor can short-circuit, returning `Flux.just(...)`, `Flux.empty()`, or an error stream per contract. When it does, downstream Advisors do not run, including `ChatModelStreamAdvisor`.
 
-- Gắn request/stream với conversation ID và source version được kiểm tra.
-- Xác định chính sách hủy stream khi yêu cầu xóa được chấp nhận.
-- Kiểm tra trạng thái xóa/tombstone **trước bước ghi cuối**.
-- Xóa/cập nhật embedding, summary, cache và transcript theo phạm vi.
-- Ghi nhận những kho chưa hoàn tất, có retry và kiểm chứng.
+When designing memory/auditing, consider whether a blocked request still needs an event recording the denial reason. Do not place a mandatory step after an Advisor that can short-circuit and assume it always executes.
 
-`ChatMemory.clear` không tự xóa mọi bản sao dữ liệu. Một StreamAdvisor không thay thế quy trình phối hợp các kho.
+### 14.5. Error in Memory Write After the Response
+
+The model's `onComplete` does not prove the repository write succeeded. If the memory write sits inside the pipeline and fails, the stream can turn into an error after already emitting partial content. You cannot retract chunks already rendered in the UI.
+
+If strict durability is required, use a protocol separating **output generated**, **output persisted**, and **confirmed to user**, instead of treating SSE closure as proof.
+
+### 14.6. Cancellation and Resource Cleanup
+
+A user closing a tab, an HTTP disconnect, a gateway timeout, or a `.take(5)` operator can send a cancel upstream. `doFinally(signal)` in `StreamAdvisor` is a good place to record terminal metrics, but cancellation is not equivalent to a transaction rollback.
+
+For self-opened resources (files, connections, subscriptions), use Reactor resource management such as `usingWhen` or `doFinally` as appropriate; closing JDBC connections must follow the proper owner/lifecycle. Do not keep a JDBC connection/transaction open across an entire long-running stream by default.
+
+---
+
+## 15. Privacy, Security, and Data Boundaries
+
+### 15.1. Authorization Occurs Before Memory/Retrieval Runs
+
+A client-supplied `conversationId` is a **lookup key**, not proof of authorization. The API layer must:
+
+1. Authenticate the user and tenant.
+2. Verify the user has read/write permission for that conversation.
+3. Enforce access permissions on documents retrieved from the Vector Store.
+4. Only then invoke `ChatClient` with the authorized conversation ID.
+5. Apply the same policy to both `.call()` and `.stream()`; never skip authorization just because it is streaming.
+
+A prompt saying "do not disclose other people's data" cannot replace backend authorization checks.
+
+### 15.2. Every Chunk May Contain Sensitive Data
+
+Because streaming displays incrementally, content can reach the client **before** a final-response checker has enough data to decide. If the product requires blocking **before emitting any data**, post-completion inspection is insufficient: design buffering/guardrails/tools at appropriate stages and accept the latency trade-off.
+
+Do not enable `SimpleLoggerAdvisor` with raw requests/responses in production without redaction, access controls, and retention policies. Metrics like chunk count, duration, and error types carry much lower risk than logging content.
+
+### 15.3. Data from ChatMemory/Vector Store Is Not Trusted System Instruction
+
+A RAG document or user history entry can contain prompt injection commands. When injecting them into prompts, preserve source roles, provenance, and data boundaries. Never elevate external content into tool-control authority. Permission checks at the tool/database layer must remain independent of the model's output.
+
+### 15.4. Deletion Requests While a Stream Is Running
+
+A user might delete a conversation while an old stream is still emitting or about to write memory. To avoid "resurrecting" deleted data:
+
+- Bind requests/streams to a verified conversation ID and source version.
+- Define a stream cancellation policy when a deletion request is accepted.
+- Check deletion/tombstone status **before the final write step**.
+- Delete/update embeddings, summaries, caches, and transcripts within scope.
+- Track incomplete stores with retries and verification.
+
+`ChatMemory.clear` does not automatically wipe every copy of the data. A single StreamAdvisor cannot replace cross-store deletion coordination.
 
 
 ---
 
-## 16. Kiểm thử luồng từ đầu đến cuối
+## 16. End-to-End Stream Testing
 
-Một phép thử streaming không chỉ kiểm tra văn bản cuối. Nó phải quan sát **thứ tự tín hiệu**, số lần model chạy, quyền truy cập và trạng thái memory sau khi hoàn tất hoặc bị gián đoạn.
+A streaming test must verify more than the final text. It must observe **signal ordering**, model invocation count, authorization, and memory state after completion or interruption.
 
-### 16.1. Bộ tình huống đại diện
+### 16.1. Representative Scenario Matrix
 
-| Kịch bản | Đầu vào | Điều cần xác minh |
+| Scenario | Input | What to verify |
 | --- | --- | --- |
-| Câu ngắn | “Nêu 3 ý về ChatMemory.” | Chunk ghép đúng thứ tự. |
-| Câu dài | “Giải thích đầy đủ JDBC memory.” | Time-to-first-chunk, latency và buffer. |
-| Câu hỏi tiếp nối | “Tiếp tục ví dụ ở lượt trước.” | Lấy history đúng conversation. |
-| RAG | “Tìm tài liệu về PostgreSQL.” | Truy xuất đúng tenant, nguồn hợp lệ. |
-| Tool calling | “Tính giá trị bằng tool thử nghiệm.” | Số lần model/Advisor chạy khi loop. |
-| Lỗi sớm | Fake provider ném lỗi ngay. | `onError`, không bịa assistant answer. |
-| Lỗi giữa luồng | Fake model phát hai đoạn rồi lỗi. | Partial text không coi là đã hoàn tất. |
-| Hủy sớm | Subscriber cancel sau 2 chunks. | `CANCEL`, memory theo policy. |
-| Hai user | Hai conversation ID khác nhau. | Không lẫn context, memory và quyền. |
-| Hai request cùng ID | Hai lần gọi đồng thời. | Có chính sách thứ tự/ghi cạnh tranh. |
+| Short answer | "List 3 points about ChatMemory." | Chunks reassemble in order. |
+| Long answer | "Explain JDBC memory thoroughly." | Time-to-first-chunk, latency, and buffering. |
+| Follow-up question | "Continue the example from the previous turn." | History retrieved for the right conversation. |
+| RAG | "Find documentation on PostgreSQL." | Correct tenant retrieval, valid sources. |
+| Tool calling | "Compute value using test tool." | Model/Advisor execution count across loop. |
+| Early error | Fake provider throws immediately. | `onError`, no fabricated assistant answer. |
+| Mid-stream error | Fake model emits two chunks then errors. | Partial text not treated as completed. |
+| Early cancel | Subscriber cancels after 2 chunks. | `CANCEL`, memory follows policy. |
+| Two users | Two distinct conversation IDs. | No cross-leakage of context, memory, or permissions. |
+| Two requests same ID | Two concurrent calls. | Ordering/concurrent write policy enforced. |
 
-### 16.2. Unit test Reactor không cần model
+### 16.2. Reactor Unit Tests Without a Model
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -957,184 +957,184 @@ class StreamSignalTest {
     @Test
     void reportsUpstreamError() {
         Flux<String> chunks = Flux.concat(
-                Flux.just("Một phần"),
+                Flux.just("Partial"),
                 Flux.error(new IllegalStateException("provider failed"))
         );
 
         StepVerifier.create(chunks)
-                .expectNext("Một phần")
+                .expectNext("Partial")
                 .expectError(IllegalStateException.class)
                 .verify();
     }
 }
 ~~~
 
-`reactor-test` cần có trong test dependencies. Test này chỉ chứng minh hợp đồng Flux, **chưa kiểm tra Spring AI chain**. Với tích hợp, dùng fake `ChatModel` hoặc fake `StreamAdvisorChain` phù hợp API, và memory repository thử nghiệm.
+`reactor-test` must be in test dependencies. This test only verifies the Flux contract and **does not test the Spring AI chain**. For integration tests, use a fake `ChatModel` or fake `StreamAdvisorChain` matching the API, along with a test memory repository.
 
-### 16.3. Test thứ tự Advisor
+### 16.3. Testing Advisor Ordering
 
-Tạo A order 10, B order 20, model fake phát hai chunk. Dự đoán:
-
-~~~text
-A nhận request, chuyển xuống chain
-B nhận request, chuyển xuống chain
-Model phát chunk 1
-B quan sát chunk 1
-A quan sát chunk 1
-Model phát chunk 2
-B quan sát chunk 2
-A quan sát chunk 2
-Flux hoàn tất
-~~~
-
-Kiểm tra thứ tự **các phần tử** bằng `StepVerifier`; không dựa trên timestamp log từ thread khác nhau để chứng minh order. Nếu hai Advisor cùng order thì thứ tự tương đối không được bảo đảm.
-
-### 16.4. Test cancellation
-
-Cho fake model phát chuỗi có độ trễ có kiểm soát. Cancel trước chunk kết thúc:
-
-- `doFinally(CANCEL)` có được gọi tại Advisor quan sát?
-- Backend/provider phản ứng với cancel ra sao?
-- Có nhận chunk mang finish reason không?
-- Memory có gì sau hủy? Có partial được đánh dấu không?
-- Có task, subscription hoặc kết nối còn giữ?
-
-Không áp đặt assertion rằng mọi provider phải ngừng tạo token tức thì sau cancel.
-
-### 16.5. Test đồng thời và readback
-
-Hai request giả lập dùng cùng một instance `StreamMetricsAdvisor`:
+Create A with order 10, B with order 20, and a fake model emitting two chunks. Expected sequence:
 
 ~~~text
-conversation-A -> "Tôi đang học JDBC."
-conversation-B -> "Tôi đang học Spring Security."
+A receives request, passes down chain
+B receives request, passes down chain
+Model emits chunk 1
+B observes chunk 1
+A observes chunk 1
+Model emits chunk 2
+B observes chunk 2
+A observes chunk 2
+Flux completes
 ~~~
 
-Đảm bảo counter/duration per-subscription không bị trộn. Sau stream hoàn tất, đọc lại repository: đúng conversation, message không trùng, trạng thái completed/partial phù hợp policy. Với lỗi, cancel hoặc retry, kiểm tra readback riêng. Với tool loop, đếm model invocations bằng mock hoặc observation, **không suy từ số chunk**.
+Verify **element order** using `StepVerifier`; do not rely on log timestamps from different threads to prove ordering. If two Advisors share the same order, relative ordering is not guaranteed.
+
+### 16.4. Testing Cancellation
+
+Configure a fake model to emit a stream with controlled delays. Cancel before the final chunk:
+
+- Was `doFinally(CANCEL)` invoked in the observing Advisor?
+- How did the backend/provider react to cancellation?
+- Was a chunk with a finish reason received?
+- What is in memory after cancellation? Are partials marked?
+- Are any tasks, subscriptions, or connections left open?
+
+Do not assert that every provider must stop generating tokens instantaneously upon cancel.
+
+### 16.5. Concurrency and Readback Tests
+
+Two simulated requests sharing the same `StreamMetricsAdvisor` instance:
+
+~~~text
+conversation-A -> "I am learning JDBC."
+conversation-B -> "I am learning Spring Security."
+~~~
+
+Ensure per-subscription counters/durations do not mix. After the streams complete, read back from the repository: correct conversations, no duplicate messages, and completed/partial states matching policy. For errors, cancellations, or retries, run separate readback checks. With tool loops, count model invocations using mocks or observations—**do not infer it from chunk counts**.
 
 ---
 
-## 17. Bài thực hành có hướng dẫn
+## 17. Guided Exercises
 
-### Bài A — Nhìn thấy luồng streaming
+### Exercise A — Observing the Streaming Flow
 
-Tạo `ChatClient` dùng `StreamMetricsAdvisor` order 10, fake model trả ba chunk và một SSE controller. Dự đoán đường request → StreamAdvisorChain → ChatModel; đo ba `onNext`, terminal signal và duration. Thử một lần bị lỗi và một lần hủy sau hai chunk.
+Create a `ChatClient` with `StreamMetricsAdvisor` order 10, a fake model returning three chunks, and an SSE controller. Predict the request → StreamAdvisorChain → ChatModel path; measure three `onNext` events, the terminal signal, and duration. Try one failing run and one cancelled after two chunks.
 
-**Đạt khi:** Phân biệt chunk, finish reason, terminal signal và đường đi phản hồi qua Advisor.
+**Pass criteria:** Distinguish chunks, finish reasons, terminal signals, and the response path through Advisors.
 
-### Bài B — So sánh StreamAdvisor với BaseAdvisor
+### Exercise B — Comparing StreamAdvisor and BaseAdvisor
 
-Dùng `StreamAdvisor.doOnNext` để đếm mỗi chunk; dùng `BaseAdvisor.before/after` để quan sát request và phản hồi kết thúc. Thử stream thành công, lỗi trước finish reason và cancel.
+Use `StreamAdvisor.doOnNext` to count every chunk; use `BaseAdvisor.before/after` to observe the request and final response. Test a successful stream, an error before finish reason, and cancellation.
 
-**Đạt khi:** Giải thích được vì sao `BaseAdvisor.after` không phải callback từng chunk hay cơ chế cleanup cho mọi lỗi.
+**Pass criteria:** Explain why `BaseAdvisor.after` is neither a per-chunk callback nor a cleanup hook for all errors.
 
-### Bài C — Stream với JDBC memory
+### Exercise C — Streaming with JDBC Memory
 
-Tạo `MessageWindowChatMemory` dùng repository JDBC thử nghiệm, gửi lượt đầu, sau đó stream lượt hai hỏi về lượt trước. Kiểm tra history trước và sau. Thử JDBC chậm/lỗi ở bước ghi; đo time-to-first-chunk và token sử dụng.
+Create a `MessageWindowChatMemory` backed by a test JDBC repository, send turn one, then stream turn two asking about turn one. Inspect history before and after. Simulate slow/failing JDBC writes; measure time-to-first-chunk and token usage.
 
-**Đạt khi:** Phân biệt output đã hiện trên UI với message đã persist; không coi `maxMessages` là giới hạn token.
+**Pass criteria:** Distinguish output rendered in the UI from persisted messages; do not treat `maxMessages` as a token limit.
 
-### Bài D — RAG và ToolCallingAdvisor
+### Exercise D — RAG and ToolCallingAdvisor
 
-Gắn RAG Advisor có metadata filter theo tenant và một tool giả lập trên Spring AI 2.x. Đo metrics ngoài và trong vòng tool, kiểm tra số model calls, tài liệu có quyền và event tool được lưu ở kho nào nếu cần audit.
+Attach a RAG Advisor with tenant metadata filtering and a mock tool on Spring AI 2.x. Measure metrics outside and inside the tool loop, checking model call counts, authorized documents, and which store retains tool events if auditing is required.
 
-**Đạt khi:** Hiểu rằng một yêu cầu có thể có nhiều vòng model nhưng không mặc định mọi tool event xuất hiện trong chat memory cũ.
+**Pass criteria:** Understand that a single request can trigger multiple model rounds without assuming every tool event appears in legacy chat memory.
 
-### Bài E — Lỗi, hủy và timeout
+### Exercise E — Errors, Cancellations, and Timeouts
 
-Dùng fake model phát một chunk rồi lỗi, hoặc subscriber cancel, hoặc gateway timeout. Đọc lại memory/transcript sau mỗi tình huống. Thiết kế trạng thái `INCOMPLETE` hoặc `FAILED` theo chính sách.
+Use a fake model emitting one chunk then throwing an error, or subscriber cancellation, or a gateway timeout. Read back memory/transcript after each scenario. Design `INCOMPLETE` or `FAILED` statuses per policy.
 
-**Đạt khi:** Không coi partial answer là phản hồi hoàn chỉnh khi chưa được xác nhận.
+**Pass criteria:** Never treat an unconfirmed partial answer as a completed response.
 
-### Bài F — Quyền và xóa khi stream đang chạy
+### Exercise F — Authorization and Deletion During Active Streaming
 
-Tạo hội thoại A/B thuộc hai user khác nhau. Thử truy cập sai ID để xác minh bị từ chối; stream hợp lệ cho A, rồi yêu cầu xóa A khi stream còn chạy. Kiểm tra tombstone, write trễ và các bản sao trong memory/transcript/Vector Store.
+Create conversations A and B owned by two different users. Attempt cross-ID access to verify denial; stream legitimately for A, then request deleting A while the stream is still running. Check tombstones, late writes, and copies across memory/transcript/Vector Store.
 
-**Đạt khi:** Không rò rỉ chéo tenant hoặc hồi sinh dữ liệu đã xóa vì callback đến muộn.
+**Pass criteria:** No cross-tenant leaks or resurrection of deleted data from late callbacks.
 
 
 ---
 
-## 18. Ma trận các sai lầm cần tránh
+## 18. Pitfall Matrix to Avoid
 
-| Nhận định sai | Tại sao sai? | Cách xử lý |
+| Misconception | Why is it wrong? | How to handle it |
 | --- | --- | --- |
-| “`StreamAdvisor` nhận `Flux<String>`.” | `adviseStream` làm việc với `Flux<ChatClientResponse>`. | `.content()` là phép chiếu thành text ở phía ChatClient. |
-| “Mỗi chunk là một token.” | Provider quyết định ranh giới chunk. | Đo token từ usage/metadata phù hợp. |
-| “`BaseAdvisor.after` chạy mỗi chunk.” | Mặc định chỉ chạy ở chunk mang finish reason. | Dùng `StreamAdvisor` cho từng phần tử. |
-| “`onComplete` là bằng chứng đã ghi JDBC.” | Commit memory là bước riêng, có thể lỗi. | Kiểm tra trạng thái persist hoặc readback. |
-| “`doFinally` luôn báo complete.” | Có cả error và cancel. | Phân loại terminal signal. |
-| “Subscribe hai lần để vừa log vừa gửi SSE.” | Có thể chạy upstream và side effect nhiều lần. | Dùng một Flux gắn operator quan sát. |
-| “`collectList().block()` vẫn stream dần.” | Đợi/gom toàn bộ trước khi trả. | Trả Publisher trực tiếp. |
-| “Scheduler biến JDBC thành non-blocking.” | JDBC vẫn giữ worker khi chờ I/O. | Cô lập tác vụ blocking và giới hạn tải. |
-| “Cancel chắc chắn ngừng chi phí provider ngay.” | Nguồn/network có thể xử lý hủy trễ. | Đo behavior và đặt giới hạn provider. |
-| “Một request chỉ gọi model một lần.” | ToolCallingAdvisor có thể lặp. | Theo dõi invocation count và idempotency. |
-| “Có memory thì tool history luôn đầy đủ.” | Repository Chat Memory cũ có giới hạn tool messages. | Chọn event log/Session Memory thích hợp. |
-| “ID conversation đủ để xác thực quyền.” | ID chỉ là khóa định tuyến. | Authorization và metadata filter server-side. |
-| “Xóa khỏi cửa sổ nghĩa là quên ở mọi nơi.” | Vector, summary, transcript, cache độc lập. | Workflow xóa có xác minh từng kho. |
+| "`StreamAdvisor` receives `Flux<String>`." | `adviseStream` operates on `Flux<ChatClientResponse>`. | `.content()` is a text projection at the ChatClient layer. |
+| "Each chunk is one token." | Providers determine chunk boundaries. | Measure tokens from appropriate usage/metadata. |
+| "`BaseAdvisor.after` runs on every chunk." | By default it only runs on the chunk carrying a finish reason. | Use `StreamAdvisor` for per-element handling. |
+| "`onComplete` proves JDBC write succeeded." | Memory commit is a separate step that can fail. | Verify persistence status or perform readback. |
+| "`doFinally` always indicates completion." | It also fires for error and cancel. | Classify the terminal signal. |
+| "Subscribe twice to log and stream SSE." | Can execute upstream and side effects multiple times. | Use a single Flux with observing operators. |
+| "`collectList().block()` still streams incrementally." | Waits and buffers everything before returning. | Return the Publisher directly. |
+| "A Scheduler makes JDBC non-blocking." | JDBC still occupies a worker thread while waiting on I/O. | Isolate blocking tasks and bound concurrency. |
+| "Cancel guarantees provider billing stops immediately." | Upstream/network may handle cancellation with delay. | Measure behavior and set provider limits. |
+| "One request calls the model only once." | ToolCallingAdvisor can loop. | Track invocation count and enforce idempotency. |
+| "Having memory means tool history is always complete." | Legacy Chat Memory repositories have limits on tool messages. | Choose an appropriate event log or Session Memory. |
+| "Conversation ID alone proves authorization." | The ID is only a routing key. | Enforce server-side authorization and metadata filters. |
+| "Deleting from the window forgets everywhere." | Vectors, summaries, transcripts, and caches are independent. | Run a deletion workflow verified per store. |
 
 ---
 
-## 19. Checklist triển khai streaming an toàn
+## 19. Safe Streaming Implementation Checklist
 
-- [ ] Xác minh phiên bản Spring AI, Reactor và chữ ký `StreamAdvisor`/`ChatClient`.
-- [ ] Hiểu `.stream().content()` khác `chatResponse()` và `chatClientResponse()`.
-- [ ] Biết thứ tự Advisor bằng `getOrder()` và điểm terminal gọi ChatModel.
-- [ ] Không gọi model thủ công lần thứ hai khi chain đã có terminal Advisor.
-- [ ] Custom `StreamAdvisor` tiếp tục chuỗi đúng một lần trong trường hợp thông thường.
-- [ ] Xử lý từng chunk bằng StreamAdvisor, không dùng `BaseAdvisor.after` cho mọi phần tử.
-- [ ] Có quan sát riêng complete, error, cancel, latency tới chunk đầu và tổng duration.
-- [ ] Có scheduler phù hợp cho blocking work, không block thread phát chunk.
-- [ ] Controller SSE trả Flux, không tự subscribe rồi trả lại cùng Publisher.
-- [ ] Không dùng `collectList().block()` nếu cần hiển thị dần.
-- [ ] Có kiểm thử response dài, backpressure, timeout, buffering và lỗi provider.
-- [ ] Phân biệt Memory window với transcript/event log và Vector Store.
-- [ ] Có chính sách lưu partial/complete khi lỗi, retry hoặc client disconnect.
-- [ ] Có idempotency khi tool loop và retry tạo side effect.
-- [ ] Phân quyền user/tenant trước khi truy xuất memory hoặc RAG.
-- [ ] Có chính sách quên và tránh ghi dữ liệu đã bị tombstone từ stream đang chạy.
-- [ ] Không ghi raw prompt hoặc raw chunks vào log production vô kiểm soát.
-- [ ] Có test fake model cho `onComplete`, `onError`, `CANCEL` và concurrency.
+- [ ] Verify Spring AI version, Reactor version, and `StreamAdvisor`/`ChatClient` signatures.
+- [ ] Understand how `.stream().content()` differs from `chatResponse()` and `chatClientResponse()`.
+- [ ] Know Advisor ordering via `getOrder()` and the terminal ChatModel invocation point.
+- [ ] Do not manually invoke the model a second time when the chain already includes a terminal Advisor.
+- [ ] Custom `StreamAdvisor` continues the chain exactly once in the standard case.
+- [ ] Process individual chunks with `StreamAdvisor`, not `BaseAdvisor.after` for every element.
+- [ ] Observe complete, error, cancel, time-to-first-chunk, and total duration separately.
+- [ ] Use an appropriate scheduler for blocking work; never block chunk-emitting threads.
+- [ ] SSE controller returns the Flux without self-subscribing and returning the same Publisher.
+- [ ] Do not use `collectList().block()` when incremental display is desired.
+- [ ] Test long responses, backpressure, timeouts, buffering, and provider failures.
+- [ ] Distinguish the Memory window from transcripts/event logs and the Vector Store.
+- [ ] Define persistence policies for partial/complete answers on errors, retries, or client disconnects.
+- [ ] Ensure idempotency when tool loops and retries cause side effects.
+- [ ] Enforce user/tenant authorization before retrieving memory or RAG data.
+- [ ] Maintain a forget policy and prevent late writes from active streams to tombstoned conversations.
+- [ ] Do not log raw prompts or raw chunks unredacted in production logs.
+- [ ] Have fake-model tests covering `onComplete`, `onError`, `CANCEL`, and concurrency.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Kết quả của `chatClient.prompt().stream().content()` có kiểu gì?
-2. `StreamAdvisor.adviseStream` nhận và trả những kiểu dữ liệu nào?
-3. Phương thức nào tiếp tục chuỗi Advisor streaming?
-4. Vì sao `ChatModelStreamAdvisor` thường nằm cuối chain?
-5. `ChatClientResponse` khác `ChatResponse` ở điểm nào?
-6. Có thể coi chunk là token không?
-7. Vì sao `BaseAdvisor.after` không phải callback cho mọi chunk?
-8. `onNext`, `onComplete`, `onError` và cancel khác nhau ra sao?
-9. `doFinally` giúp đo gì, và vì sao nó không chứng minh ghi memory thành công?
-10. Tại sao `collectList().block()` không phù hợp cho HTTP streaming?
-11. Khi một Flux bị subscribe lần thứ hai, nguy cơ gì có thể phát sinh?
-12. Stream bị hủy sau hai chunks có đồng nghĩa đã lưu AssistantMessage hoàn chỉnh không?
-13. ToolCallingAdvisor trong Spring AI 2.x ảnh hưởng số lần model được gọi thế nào?
-14. Vì sao `maxMessages(12)` không giới hạn tuyệt đối chi phí token?
-15. Nếu một document vector giống câu hỏi nhưng thuộc tenant khác, cần kiểm tra tại đâu?
-16. Khi người dùng xóa conversation mà stream vẫn đang chạy, bước ghi cuối cần kiểm tra gì?
+1. What is the return type of `chatClient.prompt().stream().content()`?
+2. What types does `StreamAdvisor.adviseStream` accept and return?
+3. Which method continues the streaming Advisor chain?
+4. Why does `ChatModelStreamAdvisor` typically sit at the end of the chain?
+5. How does `ChatClientResponse` differ from `ChatResponse`?
+6. Can a chunk be treated as equal to a token?
+7. Why is `BaseAdvisor.after` not a callback for every chunk?
+8. How do `onNext`, `onComplete`, `onError`, and cancel differ?
+9. What does `doFinally` help measure, and why does it not prove memory persistence succeeded?
+10. Why is `collectList().block()` unsuitable for HTTP streaming?
+11. What risk arises when a Flux is subscribed to a second time?
+12. Does a stream cancelled after two chunks mean a complete `AssistantMessage` was saved?
+13. How does `ToolCallingAdvisor` in Spring AI 2.x affect how many times the model is called?
+14. Why does `maxMessages(12)` not strictly bound token cost?
+15. If a vector document matches a question but belongs to another tenant, where must it be checked?
+16. When a user deletes a conversation while a stream is still running, what must the final write step check?
 
-**Gợi ý:** (1) `Flux<String>`; (2) `ChatClientRequest` và `StreamAdvisorChain`, trả `Flux<ChatClientResponse>`; (3) `nextStream(request)`; (4) gọi `ChatModel.stream` sau các Advisor; (5) có advisor context; (6) không; (7) chỉ trên chunk mang finish reason; (8) phần tử/hoàn tất/lỗi/hủy; (9) terminal metric, không thay transaction; (10) chờ đủ dữ liệu mới trả; (11) có thể chạy nguồn và side effect lại; (12) không; (13) nhiều vòng model/tool; (14) mỗi message có độ dài khác nhau và prompt còn nguồn khác; (15) backend và quyền server; (16) trạng thái xóa/tombstone, phiên bản và policy.
+**Hints:** (1) `Flux<String>`; (2) `ChatClientRequest` and `StreamAdvisorChain`, returning `Flux<ChatClientResponse>`; (3) `nextStream(request)`; (4) calls `ChatModel.stream` after Advisors; (5) includes advisor context; (6) no; (7) only runs on chunks carrying a finish reason; (8) element/completion/error/cancellation; (9) terminal metrics, not a transaction replacement; (10) waits for all data before returning; (11) may re-run upstream and side effects; (12) no; (13) multiple model/tool rounds; (14) messages vary in length and prompts include other sources; (15) backend and server-side authorization; (16) deletion/tombstone status, version, and policy.
 
 ---
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-Các tài liệu sau có thể thay đổi theo nhánh phát hành. Hãy đối chiếu với dependency ứng dụng sử dụng:
+The following documents may change across release branches. Cross-check against your application's dependencies:
 
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, `StreamAdvisorChain`, thứ tự và ví dụ Reactor.
-- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `stream().content()`, `chatResponse()`, `chatClientResponse()` và HTTP streaming.
-- [Spring AI — Writing an Advisor (2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): `BaseAdvisor`, `StreamAdvisor`, scheduler, aggregator và xử lý response.
-- [Spring AI — StreamAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/api/StreamAdvisor.html): chữ ký `adviseStream`.
-- [Spring AI — ChatModelStreamAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/ChatModelStreamAdvisor.html): Advisor gọi model streaming ở cuối.
-- [Spring AI — ChatClientMessageAggregator Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientMessageAggregator.html): tổng hợp response để quan sát.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): cửa sổ ngữ cảnh, repository và MessageChatMemoryAdvisor.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session event log và active view.
-- [Spring AI — Tool Calling Loop (2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/loop.html): vòng tool và Advisor đệ quy.
-- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): Flux, subscription, terminal signals, scheduler và backpressure.
-- [Project Reactor — Testing](https://projectreactor.io/docs/test/release/reference/): `StepVerifier` và test reactive.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, `StreamAdvisorChain`, ordering, and Reactor examples.
+- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `stream().content()`, `chatResponse()`, `chatClientResponse()`, and HTTP streaming.
+- [Spring AI — Writing an Advisor (2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): `BaseAdvisor`, `StreamAdvisor`, schedulers, aggregators, and response handling.
+- [Spring AI — StreamAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/api/StreamAdvisor.html): `adviseStream` signature.
+- [Spring AI — ChatModelStreamAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/ChatModelStreamAdvisor.html): terminal streaming model Advisor.
+- [Spring AI — ChatClientMessageAggregator Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientMessageAggregator.html): response aggregation for observation.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): context windows, repositories, and MessageChatMemoryAdvisor.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session event log and active view.
+- [Spring AI — Tool Calling Loop (2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/loop.html): tool loops and recursive Advisors.
+- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): Flux, subscriptions, terminal signals, schedulers, and backpressure.
+- [Project Reactor — Testing](https://projectreactor.io/docs/test/release/reference/): `StepVerifier` and reactive testing.
 
-### Ghi nhớ trọng tâm
+### Key Takeaway
 
-**`ChatClient.stream()` tạo đường xử lý reactive qua `StreamAdvisorChain` tới `ChatModelStreamAdvisor`, rồi đưa `ChatClientResponse` chunks ngược về các Advisor và người nhận.** `StreamAdvisor` phù hợp để xử lý từng phần tử hoặc terminal signal; `BaseAdvisor` phù hợp logic trước/sau nhưng `after` không chạy ở mọi chunk. Hệ thống đáng tin phải quản lý đúng thứ tự, scheduler, streaming cancellation, tool loop, quyền truy xuất và trạng thái lưu memory — không suy từ những ký tự đã xuất hiện trên màn hình rằng mọi bước đã hoàn tất.
+**`ChatClient.stream()` builds a reactive pipeline through `StreamAdvisorChain` to `ChatModelStreamAdvisor`, then propagates `ChatClientResponse` chunks back through the Advisors to the consumer.** `StreamAdvisor` suits per-element or terminal-signal handling; `BaseAdvisor` suits before/after logic, though `after` does not run on every chunk. Reliable systems must properly manage ordering, schedulers, stream cancellation, tool loops, retrieval authorization, and memory persistence status—never assuming from characters appearing on screen that every step has completed.

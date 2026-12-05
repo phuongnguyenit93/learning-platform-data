@@ -1,19 +1,19 @@
-# Các thuật ngữ nền tảng: keyspace, partition, clustering và replica
+# Foundational Terminology: Keyspace, Partition, Clustering, and Replica
 
-Khi truy cập Apache Cassandra bằng **Spring Data Cassandra**, một lớp entity và một repository chỉ là cách ứng dụng Java giao tiếp với dữ liệu. Muốn thiết kế đúng bảng, viết truy vấn CQL hiệu quả, sử dụng `CassandraTemplate` và kiểm soát paging hoặc tính nhất quán, trước tiên cần phân biệt bốn khái niệm: **keyspace**, **partition**, **clustering** và **replica**.
+When accessing Apache Cassandra with **Spring Data Cassandra**, an entity class and a repository are merely how the Java application communicates with data. To design tables properly, write efficient CQL queries, use `CassandraTemplate`, and control paging or consistency, you first need to distinguish four concepts: **keyspace**, **partition**, **clustering**, and **replica**.
 
-Khác với cách thường bắt đầu từ các bảng chuẩn hóa rồi ghép chúng bằng JOIN trong cơ sở dữ liệu quan hệ, thiết kế Cassandra thường bắt đầu từ **truy vấn ứng dụng cần chạy**. Khóa phân vùng quyết định dữ liệu được phân phối ở đâu; khóa clustering quyết định cách sắp xếp các hàng trong một phân vùng; replica quyết định nơi lưu các bản sao và ảnh hưởng đến độ sẵn sàng, tính nhất quán.
+Unlike relational databases where you often start with normalized tables and combine them with JOINs, Cassandra design usually starts from **the queries the application needs to run**. The partition key determines where data is distributed; clustering keys determine how rows are ordered inside a partition; replicas determine where copies are stored and affect availability and consistency.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-| Thuật ngữ | Phạm vi | Vai trò chính | Cần nhớ |
+| Term | Scope | Primary Role | Key Point to Remember |
 | --- | --- | --- | --- |
-| **Keyspace** | Nhóm các bảng trong Cassandra | Đặt tên không gian dữ liệu và cấu hình replication, bao gồm số bản sao theo datacenter | Gần với database/schema về mặt tổ chức, nhưng còn mang cấu hình replication |
-| **Partition** | Một nhóm hàng **trong một bảng** có cùng partition key | Đơn vị cơ bản để phân phối dữ liệu qua các node | Nhiều hàng có thể thuộc cùng một partition |
-| **Clustering column** | Các cột thuộc phần còn lại của primary key, sau partition key | Xác định thứ tự và vị trí logic của hàng bên trong partition | Không quyết định partition được đặt ở node nào |
-| **Replica** | Bản sao dữ liệu của một partition tại một node | Phục vụ đọc, ghi và duy trì tính sẵn sàng khi node gặp sự cố | RF = 3 nghĩa là mục tiêu có 3 bản sao của mỗi partition trong datacenter được cấu hình |
+| **Keyspace** | Group of tables in Cassandra | Names a data space and configures replication, including replica counts per datacenter | Similar to a database/schema for organization, but also carries replication settings |
+| **Partition** | A group of rows **within a table** sharing the same partition key | Fundamental unit for distributing data across nodes | Multiple rows can belong to the same partition |
+| **Clustering column** | Columns forming the rest of the primary key, after the partition key | Defines row identity and logical order inside a partition | Does not determine which node holds the partition |
+| **Replica** | A copy of a partition's data on a node | Serves reads, writes, and maintains availability when nodes fail | RF = 3 means the goal is 3 copies of each partition in the configured datacenter |
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ~~~text
 Keyspace: commerce_ks
@@ -25,20 +25,20 @@ Keyspace: commerce_ks
     └── Partition: (customer=B, day=2026-11-25)
         └── Row: 11:00, order_4
 
-Ví dụ RF=3 trong một datacenter:
+Example RF=3 in one datacenter:
 Partition (A, 2026-11-25)
-    ├── bản sao tại Node 1
-    ├── bản sao tại Node 2
-    └── bản sao tại Node 3
+    ├── copy at Node 1
+    ├── copy at Node 2
+    └── copy at Node 3
 ~~~
 
-Trong ví dụ trên, **partition** là nhóm các hàng của khách hàng A trong một ngày; **replica** là một bản sao của cả nhóm dữ liệu đó trên một node. Một node thực tế lưu rất nhiều partition khác nhau. Hình chỉ minh họa, vì Cassandra tự xác định vị trí replica theo token và cấu hình topology.
+In the example above, a **partition** is the group of rows for customer A on one day; a **replica** is one copy of that entire group of data on a node. In reality, a single node stores many different partitions. The diagram is illustrative, as Cassandra determines replica placement automatically using tokens and topology configuration.
 
-## 2. Keyspace: không gian tên và chính sách replication
+## 2. Keyspace: Namespace and Replication Policy
 
-Keyspace chứa các bảng, kiểu dữ liệu do người dùng định nghĩa và các đối tượng liên quan. Quan trọng hơn, keyspace quy định **replication strategy** và **replication factor (RF)**. Đây là những cấu hình ảnh hưởng đến cách dữ liệu được trải rộng trên cụm Cassandra.
+A keyspace contains tables, user-defined types, and related objects. More importantly, the keyspace defines the **replication strategy** and **replication factor (RF)**. These settings govern how data is spread across the Cassandra cluster.
 
-Ví dụ tạo keyspace cho môi trường có datacenter tên `dc1`:
+Example of creating a keyspace for an environment with a datacenter named `dc1`:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS commerce_ks
@@ -49,20 +49,20 @@ WITH replication = {
 AND durable_writes = true;
 ~~~
 
-- `commerce_ks`: tên keyspace dùng khi tham chiếu tới bảng, ví dụ `commerce_ks.orders_by_customer_day`.
-- `NetworkTopologyStrategy`: chiến lược phân bố replica theo topology/datacenter, phù hợp với cách tổ chức cụm Cassandra thực tế.
-- `'dc1': 3`: mỗi partition có mục tiêu **3 replica trong datacenter dc1**; số node và topology cần đủ để đáp ứng cấu hình.
-- `durable_writes = true`: bật việc ghi commit log để tăng độ bền của ghi, không phải tùy chọn điều khiển consistency level.
+- `commerce_ks`: keyspace name used when referencing tables, e.g., `commerce_ks.orders_by_customer_day`.
+- `NetworkTopologyStrategy`: strategy that distributes replicas by topology/datacenter, suited to real-world Cassandra cluster layouts.
+- `'dc1': 3`: each partition targets **3 replicas in datacenter dc1**; node count and topology must be sufficient to satisfy this setting.
+- `durable_writes = true`: enables commit log writes for write durability; it is not an option for controlling consistency level.
 
-Tên `dc1` là ví dụ; triển khai thực tế phải dùng đúng tên datacenter của cụm. Nếu có nhiều datacenter, cấu hình replication được khai báo riêng cho từng nơi.
+The name `dc1` is an example; real deployments must use the cluster's actual datacenter name. If there are multiple datacenters, replication is declared separately for each one.
 
-**Phân biệt:** keyspace không phải một máy chủ, một partition hay một replica; keyspace là phạm vi logic quản lý các bảng và cách nhân bản dữ liệu của chúng.
+**Distinction:** a keyspace is not a server, a partition, or a replica; a keyspace is a logical scope managing tables and how their data is replicated.
 
-## 3. Partition: nhóm dữ liệu có cùng partition key
+## 3. Partition: A Group of Data Sharing the Same Partition Key
 
-Trong một bảng Cassandra, **partition key** là một hoặc nhiều cột nằm trong khai báo `PRIMARY KEY`. Cassandra dùng giá trị partition key để tính **token**, từ đó xác định các node chịu trách nhiệm lưu replica của partition theo cấu hình cụm. Tất cả các hàng có cùng giá trị partition key thuộc cùng một partition.
+In a Cassandra table, the **partition key** consists of one or more columns in the `PRIMARY KEY` declaration. Cassandra hashes the partition key value to compute a **token**, which determines the nodes responsible for storing replicas of the partition according to the cluster configuration. All rows with the same partition key value belong to the same partition.
 
-Giả sử chức năng cần hỗ trợ là: **“Lấy những đơn hàng gần nhất của một khách hàng trong một ngày, theo thời gian giảm dần.”** Ta thiết kế một bảng phục vụ chính truy vấn này:
+Suppose the required feature is: **"Fetch the most recent orders for a customer on a given day, ordered by descending time."** We design a table specifically serving this query:
 
 ~~~sql
 CREATE TABLE commerce_ks.orders_by_customer_day (
@@ -76,24 +76,24 @@ CREATE TABLE commerce_ks.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ~~~
 
-Đọc chính xác khai báo khóa:
+Reading the key declaration accurately:
 
 ~~~text
 PRIMARY KEY (
   (customer_id, order_day),  <-- composite partition key
-  created_at,                <-- clustering column thứ nhất
-  order_id                   <-- clustering column thứ hai
+  created_at,                <-- first clustering column
+  order_id                   <-- second clustering column
 )
 ~~~
 
-Hai dấu ngoặc quanh `customer_id, order_day` có ý nghĩa: **cả hai cột cùng tạo thành một partition key tổng hợp**. Vì vậy:
+The parentheses around `customer_id, order_day` mean: **both columns together form a composite partition key**. Therefore:
 
-- Cùng khách hàng, cùng ngày → cùng partition, dù có nhiều đơn hàng.
-- Cùng khách hàng, khác ngày → partition khác.
-- Khác khách hàng, cùng ngày → partition khác.
-- Giá trị đầy đủ `(customer_id, order_day, created_at, order_id)` nhận diện một hàng; nếu ghi lại cùng khóa đầy đủ, Cassandra cập nhật dữ liệu cho hàng đó theo ngữ nghĩa ghi của Cassandra, không tạo thêm hàng thứ hai có cùng primary key.
+- Same customer, same day → same partition, regardless of how many orders exist.
+- Same customer, different day → different partition.
+- Different customer, same day → different partition.
+- The full value `(customer_id, order_day, created_at, order_id)` identifies a single row; writing again with the same full key updates that row according to Cassandra's write semantics rather than creating a second row with the same primary key.
 
-Ví dụ, với khách hàng A và ngày 25/11/2026, có thể có ba đơn:
+For example, for customer A on 2026-11-25, there could be three orders:
 
 | customer_id | order_day | created_at (UTC) | order_id | status |
 | --- | --- | --- | --- | --- |
@@ -101,11 +101,11 @@ Ví dụ, với khách hàng A và ngày 25/11/2026, có thể có ba đơn:
 | A | 2026-11-25 | 09:15 | order_2 | NEW |
 | A | 2026-11-25 | 08:00 | order_1 | PAID |
 
-Các ký hiệu A, `order_1`… chỉ dùng để dễ đọc; khi ghi CQL thật, cột `customer_id` và `order_id` phải nhận giá trị UUID hợp lệ.
+Symbols like A and `order_1`... are only for readability; when executing real CQL, `customer_id` and `order_id` columns must receive valid UUID values.
 
-### Chọn partition key theo truy vấn và phân bố tải
+### Choosing a Partition Key by Query and Load Distribution
 
-Một truy vấn hiệu quả thường cung cấp đủ giá trị partition key để Cassandra biết cần đọc partition nào. Ví dụ truy vấn đúng với thiết kế bảng:
+An efficient query normally supplies the full partition key so Cassandra knows which partition to read. Example query aligned with the table design:
 
 ~~~sql
 SELECT order_id, created_at, status, amount
@@ -114,35 +114,35 @@ WHERE customer_id = ? AND order_day = ?
 LIMIT 20;
 ~~~
 
-Dấu `?` biểu diễn tham số trong prepared statement của driver. Cassandra xác định đúng partition của cặp `(customer_id, order_day)`, đọc các hàng theo thứ tự clustering đã định nghĩa và trả về tối đa 20 hàng.
+The `?` represents a parameter in a driver prepared statement. Cassandra locates the exact partition for `(customer_id, order_day)`, reads rows in the defined clustering order, and returns at most 20 rows.
 
-Ngược lại, truy vấn chỉ theo ngày, không biết khách hàng:
+Conversely, querying by date alone without knowing the customer:
 
 ~~~sql
--- Không phù hợp với partition key đã thiết kế.
+-- Does not match the designed partition key.
 SELECT *
 FROM commerce_ks.orders_by_customer_day
 WHERE order_day = '2026-11-25';
 ~~~
 
-Truy vấn này thiếu thành phần `customer_id` của partition key, nên Cassandra không thể định tuyến theo một partition cụ thể và thường không cho thực hiện bằng CQL thông thường. Thêm `ALLOW FILTERING` không giải quyết vấn đề thiết kế: nó có thể buộc hệ thống đọc/lọc quá nhiều dữ liệu và làm độ trễ khó dự đoán.
+This query omits the `customer_id` component of the partition key, so Cassandra cannot route to a specific partition and usually disallows executing it via normal CQL. Adding `ALLOW FILTERING` does not fix the design issue: it can force the system to read and filter excessive data and make latency unpredictable.
 
-**Lựa chọn khóa luôn có đánh đổi.** Chỉ dùng `customer_id` làm partition key có thể khiến dữ liệu của một khách hàng tăng mãi và hình thành partition rất lớn. Thêm `order_day` chia dữ liệu theo ngày, nhưng truy vấn nhiều ngày phải xử lý nhiều partition. Nếu một khách hàng tạo lượng đơn bất thường trong một ngày, cần đánh giá thêm việc chia theo khung thời gian hoặc bucket/shard và chi phí truy vấn nhiều bucket.
+**Key selection always involves trade-offs.** Using only `customer_id` as the partition key can cause a single customer's data to grow forever and form a huge partition. Adding `order_day` splits data by day, though multi-day queries must touch multiple partitions. If one customer creates an unusually high volume of orders in a single day, you also need to evaluate splitting by smaller time windows or bucket/shard keys alongside the cost of querying multiple buckets.
 
-Không có một partition key tối ưu cho mọi truy vấn. Khi cần tra cứu theo `status`, theo cửa hàng hay theo toàn bộ hệ thống, hãy xem xét **bảng được thiết kế cho truy vấn đó**, đôi khi phải chấp nhận nhân bản dữ liệu ở cấp ứng dụng. Các chỉ mục phù hợp với phiên bản Cassandra cũng có thể là lựa chọn trong những trường hợp cụ thể, nhưng cần đánh giá đặc điểm truy vấn và chi phí thực tế.
+No single partition key is optimal for every query. When you need lookups by `status`, by store, or across the whole system, consider **a table designed for that query**, sometimes accepting application-level data duplication. Indexes supported by your Cassandra version may also be an option in specific cases, provided you evaluate query characteristics and actual costs.
 
-## 4. Clustering: tổ chức các hàng bên trong partition
+## 4. Clustering: Organizing Rows Inside a Partition
 
-Sau partition key, các cột còn lại trong `PRIMARY KEY` là **clustering columns**. Với bảng ví dụ, đó là `created_at` và `order_id`.
+After the partition key, the remaining columns in `PRIMARY KEY` are **clustering columns**. In the example table, those are `created_at` and `order_id`.
 
-Clustering columns có hai tác dụng:
+Clustering columns serve two purposes:
 
-1. Cùng partition key, tổ hợp các giá trị clustering phân biệt từng hàng.
-2. Quyết định thứ tự lưu trữ logic của các hàng trong partition để đọc theo khóa hoặc theo khoảng khóa hiệu quả.
+1. Together with the partition key, the combination of clustering values distinguishes individual rows.
+2. They determine the logical storage order of rows within the partition for efficient key or range reads.
 
-`WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC)` nghĩa là khi đọc partition, đơn gần nhất theo `created_at` đứng trước; nếu thời gian bằng nhau, `order_id` xác định thứ tự phụ. Không có **thứ tự toàn cục** giữa tất cả các partition.
+`WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC)` means that when reading a partition, the newest order by `created_at` comes first; if timestamps match, `order_id` breaks the tie. There is no **global order** across all partitions.
 
-Chẳng hạn, có thể đọc các đơn trong một khoảng thời gian của đúng một khách hàng/ngày:
+For example, you can read orders within a time window for a specific customer/day:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -154,25 +154,25 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Truy vấn theo clustering key được hỗ trợ trong phạm vi các quy tắc thứ tự, đẳng thức và range của CQL. Việc chọn các cột clustering theo thứ tự rất quan trọng: không thể coi chúng như các cột để lọc tùy ý, hay mong `ORDER BY status` hoạt động nếu `status` không phải clustering column.
+Clustering key queries are supported within CQL's ordering, equality, and range rules. Ordering the clustering columns carefully is crucial: you cannot treat them as arbitrary filter columns, nor expect `ORDER BY status` to work if `status` is not a clustering column.
 
-### Partition key khác clustering key thế nào?
+### How Does a Partition Key Differ from a Clustering Key?
 
-| Câu hỏi | Partition key | Clustering key |
+| Question | Partition Key | Clustering Key |
 | --- | --- | --- |
-| Quyết định dữ liệu thuộc partition nào? | Có | Không |
-| Tham gia định tuyến tới replica? | Có, thông qua token và topology | Không trực tiếp |
-| Quyết định thứ tự các hàng trong partition? | Không | Có |
-| Có thể có nhiều cột? | Có, gọi là composite partition key | Có, gọi là nhiều clustering columns |
-| Là thành phần của primary key? | Có | Có |
+| Determines which partition data belongs to? | Yes | No |
+| Participates in routing to replicas? | Yes, via token and topology | Not directly |
+| Determines row ordering inside a partition? | No | Yes |
+| Can have multiple columns? | Yes, called a composite partition key | Yes, called multiple clustering columns |
+| Part of the primary key? | Yes | Yes |
 
-**Lưu ý về cú pháp:** `PRIMARY KEY (customer_id, created_at)` có partition key đơn là `customer_id`; `PRIMARY KEY ((customer_id, order_day), created_at)` có partition key tổng hợp là cả hai cột trong cặp ngoặc trong. Dấu ngoặc ảnh hưởng trực tiếp đến phân bố dữ liệu.
+**Syntax note:** `PRIMARY KEY (customer_id, created_at)` has a single partition key `customer_id`; `PRIMARY KEY ((customer_id, order_day), created_at)` has a composite partition key consisting of both columns in the inner parentheses. Parentheses directly affect data distribution.
 
-## 5. Replica: các bản sao của cùng một partition
+## 5. Replica: Copies of the Same Partition
 
-Cassandra là cơ sở dữ liệu phân tán. Sau khi xác định token của partition key, hệ thống dùng replication strategy để chọn các node giữ **replica** của partition đó. Một replica chứa dữ liệu thuộc partition, bao gồm các hàng và cột của nó; nó không phải một “hàng sao chép” trong kết quả truy vấn.
+Cassandra is a distributed database. After computing the partition key's token, the system uses the replication strategy to choose the nodes holding **replicas** of that partition. A replica contains the partition's data, including its rows and columns; it is not a "duplicate row" in query results.
 
-Giả sử datacenter `dc1` có đủ node và RF = 3:
+Suppose datacenter `dc1` has enough nodes and RF = 3:
 
 ~~~text
                   Datacenter dc1
@@ -186,31 +186,31 @@ Giả sử datacenter `dc1` có đủ node và RF = 3:
            replica P   replica P   replica P
 ~~~
 
-Nhờ có các replica, một node bị lỗi không nhất thiết làm mất khả năng phục vụ partition đó. Tuy nhiên, việc đọc/ghi có thành công khi node lỗi hay không còn phụ thuộc vào **consistency level**, số replica khả dụng và cấu hình topology.
+Thanks to replicas, a failed node does not necessarily make that partition unavailable. However, whether reads/writes succeed during node failures still depends on the **consistency level**, available replicas, and topology configuration.
 
-### RF khác consistency level
+### RF vs. Consistency Level
 
-- **Replication factor (RF)** là số bản sao mục tiêu được lưu theo cấu hình keyspace tại mỗi datacenter.
-- **Consistency level (CL)** là yêu cầu về số phản hồi thành công từ replica khi thực hiện một thao tác đọc hoặc ghi.
-- **Coordinator** là node nhận yêu cầu từ client, điều phối việc truy cập các replica phù hợp; coordinator không nhất thiết là nơi duy nhất lưu dữ liệu.
+- **Replication factor (RF)** is the target number of copies stored per keyspace configuration in each datacenter.
+- **Consistency level (CL)** is the requirement for how many replicas must respond successfully for a read or write operation.
+- **Coordinator** is the node receiving the client request and coordinating access to the appropriate replicas; the coordinator is not necessarily the only place storing the data.
 
-Ví dụ với RF = 3 trong `dc1`:
+Example with RF = 3 in `dc1`:
 
-| Consistency level | Minh họa yêu cầu | Đánh đổi thường gặp |
+| Consistency Level | Illustrative Requirement | Common Trade-off |
 | --- | --- | --- |
-| `ONE` | Một replica phản hồi | Ít phản hồi cần chờ hơn; có thể gặp dữ liệu cũ khi đọc tùy tình trạng đồng bộ |
-| `LOCAL_QUORUM` | Đa số replica trong datacenter cục bộ; với RF = 3 là **2** | Chờ nhiều replica hơn, đổi lại khả năng quan sát dữ liệu nhất quán tốt hơn trong các điều kiện phù hợp |
-| `ALL` | Tất cả replica tương ứng phải phản hồi | Đòi hỏi mức sẵn sàng của replica cao hơn, dễ thất bại khi có node gặp sự cố |
+| `ONE` | One replica responds | Fewer responses to wait for; reads may encounter stale data depending on synchronization state |
+| `LOCAL_QUORUM` | Majority of replicas in the local datacenter; with RF = 3 that is **2** | Waits for more replicas, in exchange for stronger likelihood of observing consistent data under matching conditions |
+| `ALL` | All corresponding replicas must respond | Requires higher replica availability; fails easily when any node has an outage |
 
-Khi dùng read/write quorum phù hợp trong cùng datacenter, hai tập replica thường có ít nhất một bản sao giao nhau. Tuy nhiên Cassandra vẫn có ngữ nghĩa xử lý ghi đồng thời, timestamp, sửa chữa và các tình huống lỗi riêng; **không nên suy ra rằng mọi truy vấn là giao dịch tuyến tính hóa hoặc hỗ trợ ACID như một RDBMS**.
+When using appropriate read/write quorums within the same datacenter, the two replica sets generally overlap by at least one copy. However, Cassandra still has its own semantics for concurrent writes, timestamps, repairs, and failure modes; **do not assume every query provides linearizable transactions or ACID guarantees like an RDBMS**.
 
-RF cao hơn thường tăng khả năng chịu lỗi nhưng cũng tăng chi phí lưu trữ, truyền dữ liệu, bảo trì và đồng bộ. Partition key lệch tải vẫn có thể tạo **hot partition** dù RF = 3: replication không tự làm biến mất điểm nóng của một khóa được truy cập quá nhiều.
+A higher RF generally increases fault tolerance but also increases storage, network transfer, maintenance, and synchronization costs. A skewed partition key can still create a **hot partition** even with RF = 3: replication does not automatically eliminate hotspots on an overly accessed key.
 
-## 6. Liên hệ với entity, repository và CassandraTemplate trong Spring Data Cassandra
+## 6. Connection to Entities, Repositories, and CassandraTemplate in Spring Data Cassandra
 
-Trong Spring Data Cassandra, khai báo entity phải phản ánh **cấu trúc primary key thật của bảng CQL**. Có thể biểu diễn khóa tổng hợp bằng `@PrimaryKeyClass`, `@PrimaryKeyColumn` và dùng nó trong entity thông qua `@PrimaryKey`.
+In Spring Data Cassandra, entity declarations must mirror **the actual primary-key structure of the CQL table**. A composite key can be represented with `@PrimaryKeyClass` and `@PrimaryKeyColumn`, then attached to the entity via `@PrimaryKey`.
 
-Ví dụ Java rút gọn, lược bỏ import, constructor, accessor và `equals/hashCode` để tập trung vào ý nghĩa các annotation:
+Abbreviated Java example, omitting imports, constructors, accessors, and `equals/hashCode` to focus on annotation meaning:
 
 ~~~java
 @PrimaryKeyClass
@@ -245,66 +245,66 @@ public class OrderRow {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `PrimaryKeyType.PARTITIONED` đánh dấu các thành phần của partition key; `PrimaryKeyType.CLUSTERED` đánh dấu các clustering columns.
-- `ordinal` phản ánh thứ tự cột trong primary key; `ordering` phản ánh khai báo thứ tự clustering của CQL.
-- `OrderKey` là **toàn bộ khóa của một hàng**, bao gồm cả partition và clustering. Cần hiện thực các thành phần Java thường dùng cho value object (như constructor, getter/setter hoặc cơ chế ánh xạ tương đương, `equals` và `hashCode`) phù hợp với phiên bản Spring Data đang chạy.
+- `PrimaryKeyType.PARTITIONED` marks partition key components; `PrimaryKeyType.CLUSTERED` marks clustering columns.
+- `ordinal` reflects column position in the primary key; `ordering` reflects CQL's clustering order declaration.
+- `OrderKey` represents **the entire key of a row**, including both partition and clustering columns. Implement the standard Java value-object members (constructors, getters/setters or equivalent mapping mechanisms, `equals`, and `hashCode`) appropriate for your Spring Data version.
 
-Một repository như `CassandraRepository<OrderRow, OrderKey>` có thể truy xuất một hàng bằng **đầy đủ primary key**. Nhưng truy vấn liệt kê 20 đơn gần nhất cần được viết theo **partition key** và điều kiện giới hạn phù hợp, qua repository query method/`@Query` hoặc `CassandraTemplate`. Việc có entity/repository không khiến truy vấn thiếu partition key trở nên rẻ hoặc hợp lệ.
+A repository like `CassandraRepository<OrderRow, OrderKey>` can fetch a single row by its **complete primary key**. However, a query listing the 20 most recent orders must be written against the **partition key** with an appropriate limit, via a repository query method/`@Query` or `CassandraTemplate`. Having an entity or repository does not make a query missing its partition key cheap or valid.
 
-Khi duyệt nhiều đơn, ưu tiên **paging dựa trên trạng thái trang (paging state)** của Cassandra và các API phân trang tương ứng trong Spring Data/driver. `LIMIT 20` chỉ giới hạn kết quả của yêu cầu hiện tại; không phải cơ chế nhảy tùy ý đến offset rất lớn như một số truy vấn SQL. Trong hệ thống phân tán đang tiếp tục ghi, cũng không nên mặc định các trang là ảnh chụp cố định của toàn bộ tập kết quả.
+When browsing many orders, prefer Cassandra's **paging state-based paging** and the corresponding paging APIs in Spring Data/driver. `LIMIT 20` only bounds the results of the current request; it is not a mechanism for jumping arbitrarily to huge offsets as in some SQL queries. In a distributed system receiving ongoing writes, also do not assume pages form a static snapshot of the entire result set.
 
-Consistency level thường được cấu hình tại tầng driver hoặc theo từng thao tác bằng các API phù hợp phiên bản đang dùng. Nó **không** được quyết định chỉ bằng annotation `@Table` hay `@PrimaryKey`.
+Consistency levels are typically configured at the driver level or per operation using APIs appropriate to the version in use. They are **not** determined solely by `@Table` or `@PrimaryKey` annotations.
 
-## 7. Quy trình suy nghĩ khi thiết kế bảng theo truy vấn
+## 7. Thought Process When Designing Tables Around Queries
 
-Giả sử sản phẩm cần hiển thị lịch sử mua hàng của một khách theo từng ngày:
+Suppose a product needs to display a customer's purchase history per day:
 
-1. **Xác định truy vấn bắt buộc:** biết `customer_id`, `order_day`, lấy các đơn mới trước, mỗi lượt 20 đơn.
-2. **Đặt partition key:** `(customer_id, order_day)` để gom đúng một khách hàng/ngày; đánh giá kích thước và độ lệch tải của partition dự kiến.
-3. **Đặt clustering columns:** `created_at DESC` cho trình tự hiển thị, thêm `order_id` để phân biệt các đơn cùng thời điểm.
-4. **Chọn replication:** ví dụ `NetworkTopologyStrategy`, RF = 3 cho datacenter có topology phù hợp, dựa trên yêu cầu chịu lỗi và chi phí.
-5. **Chọn CL, paging và quan sát hiệu năng:** kiểm tra độ trễ và tính nhất quán mong muốn; tránh đọc quá nhiều hàng, theo dõi partition lớn/hot partition, lượng tombstone và số trang được quét.
-6. **Thiết kế thêm đường truy cập nếu cần:** tra đơn theo trạng thái, theo cửa hàng hay báo cáo nhiều ngày có thể cần các bảng đọc riêng hoặc giải pháp phân tích/chỉ mục khác.
+1. **Identify mandatory queries:** given `customer_id` and `order_day`, fetch newest orders first, 20 at a time.
+2. **Define the partition key:** `(customer_id, order_day)` to group exactly one customer/day; evaluate expected partition size and load skew.
+3. **Define clustering columns:** `created_at DESC` for display order, plus `order_id` to distinguish orders with the same timestamp.
+4. **Choose replication:** e.g., `NetworkTopologyStrategy`, RF = 3 for a datacenter with suitable topology, based on fault-tolerance and cost requirements.
+5. **Choose CL, paging, and monitor performance:** verify desired latency and consistency; avoid reading too many rows, and monitor large/hot partitions, tombstone counts, and pages scanned.
+6. **Design additional access paths if needed:** looking up orders by status, by store, or across multiple days may require dedicated read tables or alternative analytics/indexing solutions.
 
-Ví dụ, nếu một yêu cầu mới là “tất cả đơn PAID của cả hệ thống hôm nay”, bảng `orders_by_customer_day` không còn phù hợp để phục vụ trực tiếp vì thiếu `customer_id` trong điều kiện truy vấn. Đây là tín hiệu để **xem lại data model**, thay vì vội dùng `ALLOW FILTERING` hoặc quét hàng loạt partition trên đường xử lý trực tuyến.
+For example, if a new requirement is "all PAID orders across the entire system today", `orders_by_customer_day` is no longer suitable to serve it directly because `customer_id` is missing from the query conditions. That is a signal to **revisit the data model**, rather than hastily adding `ALLOW FILTERING` or scanning large numbers of partitions on the online request path.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Một keyspace bằng một node.” | Keyspace là phạm vi logic/cấu hình; bảng và partition của nó được phân phối trên nhiều node. |
-| “Primary key và partition key luôn giống nhau.” | Primary key đầy đủ có thể gồm **partition key + clustering columns**. |
-| “Mỗi hàng là một partition.” | Nhiều hàng có cùng partition key nằm trong **một partition**. |
-| “Clustering phân phối dữ liệu giữa các node.” | Clustering tổ chức hàng **bên trong** partition; partition key mới dùng để tính token định tuyến. |
-| “RF = 3 nghĩa là một truy vấn sẽ trả về ba hàng.” | Ba replica là các bản sao lưu trữ; truy vấn logic vẫn trả về các hàng phù hợp một lần. |
-| “RF = 3 thì mọi lần đọc luôn nhận giá trị mới nhất.” | Kết quả còn phụ thuộc consistency level, thời điểm ghi, lỗi và ngữ nghĩa nhất quán của Cassandra. |
-| “Repository tự tối ưu mọi `WHERE`.” | Spring Data ánh xạ và thực thi truy vấn; thiết kế khóa và khả năng truy vấn vẫn do Cassandra quy định. |
-| “Có `LIMIT` thì truy vấn thiếu partition key sẽ nhanh.” | `LIMIT` không thay thế điều kiện định tuyến, không bảo đảm tránh quét dữ liệu. |
+| "One keyspace equals one node." | A keyspace is a logical/configuration scope; its tables and partitions are distributed across many nodes. |
+| "Primary key and partition key are always the same." | The full primary key can consist of **partition key + clustering columns**. |
+| "Each row is a partition." | Multiple rows sharing the same partition key reside in **one partition**. |
+| "Clustering distributes data across nodes." | Clustering organizes rows **inside** a partition; the partition key computes the routing token. |
+| "RF = 3 means a query returns three rows." | Three replicas are storage copies; a logical query still returns matching rows once. |
+| "RF = 3 means every read always sees the latest value." | Results also depend on consistency level, write timing, failures, and Cassandra's consistency semantics. |
+| "Repositories automatically optimize every `WHERE`." | Spring Data maps and executes queries; key design and queryability are still governed by Cassandra. |
+| "Adding `LIMIT` makes a query without a partition key fast." | `LIMIT` does not replace routing conditions and does not guarantee avoiding scans. |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check
 
-**Câu 1.** Với `PRIMARY KEY ((tenant_id, bucket_day), event_time, event_id)`, cột nào xác định partition?
+**Question 1.** With `PRIMARY KEY ((tenant_id, bucket_day), event_time, event_id)`, which columns define the partition?
 
-**Đáp án:** Cặp `(tenant_id, bucket_day)`. `event_time` và `event_id` là clustering columns.
+**Answer:** The pair `(tenant_id, bucket_day)`. `event_time` and `event_id` are clustering columns.
 
-**Câu 2.** Hai hàng có cùng `tenant_id`, `bucket_day` nhưng khác `event_time` có ở cùng partition không?
+**Question 2.** Do two rows with the same `tenant_id` and `bucket_day` but different `event_time` live in the same partition?
 
-**Đáp án:** Có. Nếu toàn bộ primary key không trùng nhau, chúng là hai hàng trong cùng partition.
+**Answer:** Yes. As long as the full primary keys do not collide, they are two rows in the same partition.
 
-**Câu 3.** Thay `WITH CLUSTERING ORDER BY (event_time DESC)` có làm các hàng được phân bố sang node khác không?
+**Question 3.** Does changing `WITH CLUSTERING ORDER BY (event_time DESC)` cause rows to be distributed to different nodes?
 
-**Đáp án:** Không. Thứ tự clustering ảnh hưởng cách đọc hàng trong partition; phân bố theo token của partition key.
+**Answer:** No. Clustering order affects how rows are read inside a partition; distribution follows the partition key's token.
 
-**Câu 4.** Keyspace có RF = 3 trong datacenter cục bộ. `LOCAL_QUORUM` cần bao nhiêu replica phản hồi trong datacenter đó?
+**Question 4.** A keyspace has RF = 3 in the local datacenter. How many replicas must respond for `LOCAL_QUORUM` in that datacenter?
 
-**Đáp án:** Hai replica, tức đa số của ba.
+**Answer:** Two replicas, i.e., a majority of three.
 
-**Câu 5.** Muốn lấy mọi đơn của toàn hệ thống theo `status`, có nên áp dụng trực tiếp truy vấn theo `status` trên bảng `orders_by_customer_day`?
+**Question 5.** If you want to fetch all orders system-wide by `status`, should you query directly by `status` on `orders_by_customer_day`?
 
-**Đáp án:** Không mặc định. Điều kiện đó không xác định partition key của bảng. Cần đánh giá một data model/đường truy cập riêng, hoặc chỉ mục phù hợp với khả năng và chi phí vận hành.
+**Answer:** Not by default. That condition does not specify the table's partition key. Evaluate a dedicated data model/access path, or an index suited to operational capabilities and costs.
 
 ---
 
-**Ghi nhớ:** keyspace quy định phạm vi dữ liệu và replication; partition key quyết định nhóm hàng và định tuyến; clustering columns quyết định thứ tự/hàng trong partition; replica là các bản sao phân tán. Nắm rõ bốn khái niệm này giúp thiết kế CQL, mapping Spring Data Cassandra, paging và chính sách nhất quán phù hợp với truy vấn thực tế.
+**Remember:** a keyspace defines data scope and replication; the partition key determines row grouping and routing; clustering columns determine row identity/ordering within a partition; replicas are distributed copies. Mastering these four concepts helps you design CQL schemas, Spring Data Cassandra mappings, paging, and consistency policies suited to real queries.

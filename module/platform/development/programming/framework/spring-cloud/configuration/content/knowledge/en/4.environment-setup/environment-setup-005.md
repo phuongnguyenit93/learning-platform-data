@@ -1,65 +1,65 @@
-# Tách profile chạy cục bộ, kiểm thử và sản xuất
+# Separating Profiles for Local, Test, and Production
 
-Một ứng dụng Spring Boot thường chạy trong nhiều môi trường. Lập trình viên cần kết nối các dịch vụ trên máy cá nhân; bộ kiểm thử cần dữ liệu có thể tái tạo; production cần địa chỉ dịch vụ, giới hạn tài nguyên và chính sách vận hành phù hợp với hệ thống thật. Nếu các giá trị này nằm rải rác trong mã nguồn hoặc bị đóng gói thành một bộ cấu hình duy nhất, việc triển khai dễ nhầm môi trường và khó kiểm soát thay đổi.
+A Spring Boot application typically runs in multiple environments. Developers need to connect to services on their personal machines; test suites need reproducible data; production needs service addresses, resource limits, and operational policies suited to the live system. If these values are scattered across source code or packaged into a single configuration set, deployments can easily hit the wrong environment and changes become hard to control.
 
-Spring Profiles cung cấp cách đặt tên cho những nhóm cấu hình và bean chỉ nên hoạt động trong một số ngữ cảnh. Spring Boot kết hợp profile với Config Data để nạp cấu hình chung và cấu hình riêng theo môi trường. Trong hệ thống Spring Cloud Configuration, cùng một profile còn được gửi đến Config Server để lấy bộ cấu hình tương ứng với ứng dụng và phiên bản cấu hình (label).
+Spring Profiles provide a way to name groups of configuration and beans that should only be active in specific contexts. Spring Boot combines profiles with Config Data to load both shared configuration and environment-specific configuration. In a Spring Cloud Configuration system, that same profile is also sent to Config Server to retrieve the configuration set matching the application and configuration version (label).
 
-Bài học sử dụng ba profile tiêu biểu: `local` cho máy lập trình, `test` cho kiểm thử và `prod` cho production. Tên profile là quy ước của dự án; bạn có thể bổ sung `dev`, `staging` hoặc profile chuyên biệt khi kiến trúc triển khai cần chúng.
+This lesson uses three representative profiles: `local` for a developer's machine, `test` for testing, and `prod` for production. Profile names are a project convention; you can add `dev`, `staging`, or specialized profiles when your deployment architecture requires them.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mục đích của profile và phân biệt profile với môi trường triển khai thực tế.
-- Tổ chức cấu hình dùng chung và cấu hình riêng cho `local`, `test`, `prod`.
-- Kích hoạt profile bằng biến môi trường, tham số dòng lệnh và cấu hình kiểm thử.
-- Dùng `@Profile` để chọn bean phù hợp với môi trường.
-- Kết hợp profile với Spring Cloud Config Server, application name và label.
-- Giữ bí mật ngoài Git, kiểm tra cấu hình trước khi phát hành và xử lý lỗi chọn nhầm profile.
+- Explain the purpose of profiles and distinguish a profile from an actual deployment environment.
+- Organize shared configuration and specific configuration for `local`, `test`, and `prod`.
+- Activate profiles using environment variables, command-line arguments, and test configuration.
+- Use `@Profile` to select beans suited to the environment.
+- Combine profiles with Spring Cloud Config Server, application name, and label.
+- Keep secrets out of Git, verify configuration before release, and troubleshoot misselected profiles.
 
-## 1. Profile giải quyết vấn đề gì?
+## 1. What Problem Do Profiles Solve?
 
-Giả sử `catalog-service` gọi một dịch vụ tìm kiếm, sử dụng PostgreSQL và ghi log. Các giá trị thay đổi theo nơi chạy:
+Suppose `catalog-service` calls a search service, uses PostgreSQL, and writes logs. Values vary depending on where it runs:
 
-| Thành phần | Local | Test | Production |
+| Component | Local | Test | Production |
 |---|---|---|---|
-| Cơ sở dữ liệu | PostgreSQL trên máy lập trình hoặc container cục bộ | Cơ sở dữ liệu tạm cho test | Cụm cơ sở dữ liệu production |
-| Dịch vụ tìm kiếm | `localhost` hoặc container local | Stub, mock server hoặc container test | Endpoint nội bộ của production |
-| Log | Có thể bật log chi tiết khi phát triển | Log hỗ trợ điều tra lỗi test | Mức log phù hợp vận hành |
-| Tài nguyên | Giới hạn nhỏ | Phù hợp số lượng test | Theo tải và năng lực cụm |
-| Bí mật | Lấy từ môi trường local hoặc secret store | Secret dành riêng cho pipeline test | Secret do nền tảng production cấp |
+| Database | PostgreSQL on developer machine or local container | Ephemeral database for tests | Production database cluster |
+| Search service | `localhost` or local container | Stub, mock server, or test container | Internal production endpoint |
+| Logging | Detailed logging can be enabled during development | Logs supporting test failure investigation | Log level suitable for operations |
+| Resources | Small limits | Appropriate for test volume | Scaled to cluster load and capacity |
+| Secrets | Taken from local environment or secret store | Secrets dedicated to the test pipeline | Secrets provisioned by the production platform |
 
-Profile giúp gom các khác biệt này thành những nhóm có tên. Khi chạy với profile `local`, Spring Boot nạp cấu hình local; khi chạy với `prod`, ứng dụng nhận cấu hình production. Mã nghiệp vụ vẫn dùng cùng các khóa như `catalog.search.base-url` hoặc `spring.datasource.url`.
+Profiles group these differences into named sets. When running with the `local` profile, Spring Boot loads local configuration; when running with `prod`, the application receives production configuration. Business code still uses the same keys such as `catalog.search.base-url` or `spring.datasource.url`.
 
-Profile là lựa chọn cấu hình trong tiến trình ứng dụng. Nó không tự tạo ra một môi trường mạng, một cơ sở dữ liệu, một tài khoản người dùng hay một ranh giới bảo mật. Hạ tầng và quyền truy cập vẫn phải được quản lý bởi nền tảng triển khai và hệ thống quản lý bí mật.
+A profile is a configuration choice inside the application process. It does not by itself create a network environment, a database, a user account, or a security boundary. Infrastructure and access control must still be managed by the deployment platform and secrets management system.
 
-## 2. Quy ước đặt tên và phân chia cấu hình
+## 2. Naming Conventions and Configuration Splitting
 
-Trước khi tạo tệp, nhóm phát triển nên thống nhất tên profile và ý nghĩa của chúng. Ví dụ:
+Before creating files, the development team should agree on profile names and their meanings. For example:
 
-| Profile | Mục đích | Nơi thường kích hoạt |
+| Profile | Purpose | Where Typically Activated |
 |---|---|---|
-| `local` | Chạy ứng dụng trên máy cá nhân, kết nối tài nguyên local | IDE, Maven/Gradle hoặc lệnh chạy local |
-| `test` | Chạy kiểm thử tự động với dữ liệu và dịch vụ có thể tái tạo | JUnit, CI pipeline |
-| `prod` | Phục vụ lưu lượng thật, dùng endpoint và secret production | Deployment manifest, container platform hoặc hệ thống phát hành |
+| `local` | Running the app on a personal machine, connecting to local resources | IDE, Maven/Gradle, or local run commands |
+| `test` | Running automated tests with reproducible data and services | JUnit, CI pipeline |
+| `prod` | Serving live traffic, using production endpoints and secrets | Deployment manifests, container platform, or release system |
 
-Một số dự án có profile `dev` cho môi trường phát triển dùng chung. Hãy phân biệt `local` (tài nguyên trên máy cá nhân) với `dev` (một môi trường dùng chung trên hạ tầng). Nếu hai profile có mục đích giống nhau nhưng cấu hình khác nhau, tài liệu vận hành cần giải thích rõ lý do.
+Some projects have a `dev` profile for a shared development environment. Distinguish `local` (resources on a personal machine) from `dev` (a shared environment on infrastructure). If two profiles have similar purposes yet different configurations, operational documentation should clearly explain why.
 
-Nguyên tắc tổ chức thường hữu ích:
+Useful organizational principles:
 
-1. Đặt các giá trị chung và an toàn trong `application.yml`.
-2. Chỉ đặt khác biệt thực sự theo môi trường trong `application-local.yml`, `application-test.yml` và `application-prod.yml`.
-3. Giữ cùng tên khóa giữa các profile để bean không phải biết mình đang chạy ở đâu.
-4. Đưa mật khẩu, token, private key và chứng thư riêng tư vào secret store hoặc biến môi trường được cấp quyền.
-5. Chọn profile tường minh tại điểm chạy hoặc triển khai; ghi lại profile và label được sử dụng trong mỗi lần phát hành.
+1. Put shared, safe values in `application.yml`.
+2. Put only genuine environment-specific differences in `application-local.yml`, `application-test.yml`, and `application-prod.yml`.
+3. Keep the same key names across profiles so beans do not need to know where they are running.
+4. Place passwords, tokens, private keys, and private certificates in a secret store or authorized environment variables.
+5. Explicitly select the profile at runtime or deployment time; record the profile and label used for each release.
 
-Không nên tạo quá nhiều profile để biểu diễn mọi tổ hợp tính năng. Khi một khác biệt không gắn với môi trường, hãy cân nhắc dùng thuộc tính tính năng hoặc một cấu hình chuyên biệt thay vì thêm profile mới.
+Avoid creating too many profiles to represent every feature combination. When a difference is not tied to an environment, consider using feature properties or a specialized configuration instead of adding a new profile.
 
-## 3. Cấu hình chung trong application.yml
+## 3. Shared Configuration in application.yml
 
-Spring Boot tự động đọc `application.properties` hoặc `application.yml` từ các vị trí Config Data. Tệp `application.yml` thường chứa những thiết lập dùng chung cho mọi môi trường.
+Spring Boot automatically reads `application.properties` or `application.yml` from Config Data locations. The `application.yml` file typically holds settings shared across all environments.
 
-Ví dụ:
+Example:
 
 ```yaml
 # application.yml
@@ -80,13 +80,13 @@ logging:
     root: INFO
 ```
 
-Những giá trị trong ví dụ là mặc định có thể dùng chung. Địa chỉ cơ sở dữ liệu và endpoint tìm kiếm chưa được cố định ở đây vì mỗi môi trường có tài nguyên riêng. Tên ứng dụng `catalog-service` cũng quan trọng khi dùng Spring Cloud Config: Config Client gửi tên này để Config Server tìm cấu hình dành riêng cho ứng dụng.
+The values in the example are defaults that can be shared. The database address and search endpoint are not fixed here because each environment has its own resources. The application name `catalog-service` is also important when using Spring Cloud Config: Config Client sends this name so Config Server finds application-specific configuration.
 
-Giữ cấu hình chung nhỏ và ổn định giúp mỗi profile chỉ cần khai báo phần khác biệt. Khi sửa một giá trị chung, hãy đánh giá tác động đến cả local, test và production.
+Keeping shared configuration small and stable ensures each profile only needs to declare its differences. When modifying a shared value, evaluate its impact across local, test, and production.
 
-## 4. Tạo tệp cấu hình theo profile
+## 4. Creating Profile-Specific Configuration Files
 
-Spring Boot hỗ trợ tệp theo quy ước `application-{profile}.yml`. Tệp chỉ được nạp khi profile tương ứng hoạt động.
+Spring Boot supports files following the `application-{profile}.yml` convention. A file is loaded only when the corresponding profile is active.
 
 ### application-local.yml
 
@@ -107,7 +107,7 @@ logging:
     com.example.catalog: DEBUG
 ```
 
-Ứng dụng local kết nối đến cơ sở dữ liệu và dịch vụ tìm kiếm trên máy hoặc container của lập trình viên. Thông tin đăng nhập được lấy từ môi trường chạy. Mỗi lập trình viên có thể cung cấp các biến đó qua cấu hình IDE, secret manager cục bộ hoặc công cụ phát triển của nhóm.
+The local application connects to the database and search service on the developer's machine or container. Credentials are read from the runtime environment. Each developer can supply those variables through IDE settings, a local secret manager, or team development tooling.
 
 ### application-test.yml
 
@@ -123,7 +123,7 @@ logging:
     com.example.catalog: INFO
 ```
 
-Địa chỉ `19080` ở đây đại diện cho một mock server hoặc dịch vụ thử nghiệm được khởi chạy trong test setup. Nếu test dùng Testcontainers, nên cung cấp URL thực tế từ container đang chạy bằng `@DynamicPropertySource` thay vì giả định cổng cố định.
+The address `19080` here represents a mock server or test service started during test setup. If tests use Testcontainers, provide the actual URL from the running container using `@DynamicPropertySource` instead of assuming a fixed port.
 
 ### application-prod.yml
 
@@ -147,15 +147,15 @@ logging:
     root: INFO
 ```
 
-Production lấy endpoint và thông tin xác thực từ môi trường triển khai hoặc secret store. Các biến như `CATALOG_DATABASE_PASSWORD` phải được cấp an toàn cho tiến trình; không đưa giá trị thật vào repository cấu hình.
+Production obtains endpoints and credentials from the deployment environment or secret store. Variables such as `CATALOG_DATABASE_PASSWORD` must be securely provided to the process; never put real values into the configuration repository.
 
-Khi một khóa có mặt trong cả `application.yml` và tệp profile, giá trị theo profile sẽ được dùng cho cấu hình đó. Các nguồn có độ ưu tiên cao hơn, ví dụ biến môi trường hoặc tham số dòng lệnh, vẫn có thể ghi đè giá trị trong tệp. Quy tắc ưu tiên cụ thể cần được xác nhận theo phiên bản Spring Boot và các nguồn bổ sung mà ứng dụng sử dụng.
+When a key appears in both `application.yml` and a profile file, the profile value is used for that configuration. Sources with higher precedence, such as environment variables or command-line arguments, can still override values in files. Exact precedence rules should be verified against your Spring Boot version and any additional sources the application uses.
 
-## 5. Kích hoạt profile khi chạy ứng dụng
+## 5. Activating a Profile When Running the Application
 
-Profile đang hoạt động có thể được chọn bằng thuộc tính `spring.profiles.active`. Có nhiều cách truyền thuộc tính này.
+The active profile can be selected using the `spring.profiles.active` property. There are several ways to pass this property.
 
-### Tham số dòng lệnh
+### Command-Line Arguments
 
 ```bash
 java -jar catalog-service.jar --spring.profiles.active=local
@@ -163,56 +163,56 @@ java -jar catalog-service.jar --spring.profiles.active=test
 java -jar catalog-service.jar --spring.profiles.active=prod
 ```
 
-Tham số dòng lệnh hữu ích khi chạy thử một lần hoặc khi muốn thấy profile ngay trong lệnh khởi động. Nếu cần bật nhiều profile, có thể phân tách bằng dấu phẩy, ví dụ `--spring.profiles.active=local,diagnostic`.
+Command-line arguments are useful for one-off test runs or when you want the profile visible directly in the startup command. If you need to enable multiple profiles, separate them with commas, such as `--spring.profiles.active=local,diagnostic`.
 
-### Biến môi trường
+### Environment Variables
 
-Spring Boot ánh xạ `spring.profiles.active` thành biến môi trường `SPRING_PROFILES_ACTIVE`:
+Spring Boot maps `spring.profiles.active` to the `SPRING_PROFILES_ACTIVE` environment variable:
 
 ```bash
 SPRING_PROFILES_ACTIVE=local java -jar catalog-service.jar
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
 java -jar catalog-service.jar
 ```
 
-Khi triển khai production, nền tảng chạy ứng dụng nên cấp `SPRING_PROFILES_ACTIVE=prod` qua deployment configuration. Cách này giúp cùng một artifact có thể được triển khai ở nhiều môi trường và nhận cấu hình tương ứng từ bên ngoài.
+In production deployments, the runtime platform should provide `SPRING_PROFILES_ACTIVE=prod` via deployment configuration. This allows the same artifact to be deployed across environments and receive its corresponding configuration externally.
 
-### Thuộc tính JVM
+### JVM Properties
 
 ```bash
 java -Dspring.profiles.active=local -jar catalog-service.jar
 ```
 
-Thuộc tính JVM phải đứng trước `-jar`. Lệnh sau là một cách truyền sai vì đối số sau tên JAR được chuyển cho ứng dụng chứ không phải JVM:
+The JVM property must come before `-jar`. The following command passes it incorrectly because arguments after the JAR name are passed to the application rather than the JVM:
 
 ```bash
 java -jar catalog-service.jar -Dspring.profiles.active=local
 ```
 
-### Chạy từ Maven, Gradle hoặc IDE
+### Running from Maven, Gradle, or an IDE
 
-Với Spring Boot Maven Plugin, có thể truyền profile qua thuộc tính của plugin:
+With the Spring Boot Maven Plugin, you can pass profiles via the plugin property:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-Trong IDE, đặt `SPRING_PROFILES_ACTIVE=local` ở phần environment variables của Run Configuration hoặc truyền `--spring.profiles.active=local` vào program arguments. Hãy thống nhất cách chạy trong nhóm để tránh mỗi người vô tình dùng một profile khác nhau.
+In an IDE, set `SPRING_PROFILES_ACTIVE=local` in the Run Configuration's environment variables or pass `--spring.profiles.active=local` in program arguments. Standardize how the team runs the app locally so no one accidentally uses a different profile.
 
-## 6. Profile mặc định và những giới hạn khi khai báo
+## 6. Default Profile and Declaration Constraints
 
-Nếu không có profile nào được kích hoạt, Spring sử dụng profile mặc định tên `default`. Có thể thay tên profile mặc định bằng `spring.profiles.default`, ví dụ:
+If no profile is activated, Spring uses the default profile named `default`. You can change the default profile name with `spring.profiles.default`, for example:
 
 ```yaml
 spring:
@@ -220,11 +220,11 @@ spring:
     default: local
 ```
 
-Chỉ đặt mặc định thành `local` khi dự án chủ ý muốn hành vi đó cho môi trường phát triển. Với ứng dụng triển khai production, nên truyền profile tường minh từ nền tảng vận hành và kiểm tra cấu hình khi khởi động. Một mặc định local vô tình được mang sang production có thể khiến ứng dụng kết nối nhầm tài nguyên.
+Only set the default to `local` when the project intentionally wants that behavior for development. For applications deployed to production, pass the profile explicitly from the operational platform and verify configuration at startup. A `local` default accidentally carried into production could cause the application to connect to the wrong resources.
 
-Các thuộc tính điều khiển việc kích hoạt profile như `spring.profiles.active`, `spring.profiles.default` và `spring.profiles.include` phải được khai báo trong tài liệu cấu hình không gắn profile. Không đặt chúng bên trong `application-prod.yml` hoặc một tài liệu YAML chỉ được kích hoạt bởi profile; Boot cần biết profile nào hoạt động trước khi quyết định nạp tài liệu tương ứng.
+Properties controlling profile activation such as `spring.profiles.active`, `spring.profiles.default`, and `spring.profiles.include` must be declared in non-profile-specific configuration documents. Do not place them inside `application-prod.yml` or a YAML document that is only activated by a profile; Boot needs to know which profiles are active before deciding to load the corresponding documents.
 
-`spring.profiles.include` có thể thêm profile phụ vào danh sách đang hoạt động. Ví dụ:
+`spring.profiles.include` can add extra profiles to the active list. For example:
 
 ```yaml
 spring:
@@ -233,7 +233,7 @@ spring:
       - observability
 ```
 
-Profile group gom nhiều profile thành một tên dễ kích hoạt:
+Profile groups combine multiple profiles under a single easy-to-activate name:
 
 ```yaml
 spring:
@@ -245,11 +245,11 @@ spring:
         - metrics
 ```
 
-Khi chạy với `--spring.profiles.active=production`, các profile thành viên cũng được kích hoạt. Profile group hữu ích khi một môi trường cần nhiều nhóm cấu hình phối hợp. Khai báo `include` và `group` tại cấu hình không gắn profile để quá trình phân giải có thể diễn ra từ đầu.
+When running with `--spring.profiles.active=production`, the member profiles are also activated. Profile groups are useful when an environment needs multiple coordinated configuration groups. Declare `include` and `group` in non-profile-specific configuration so resolution can take place from the start.
 
-## 7. Dùng nhiều tài liệu trong một YAML
+## 7. Using Multiple Documents in One YAML File
 
-Ngoài cách tách thành nhiều tệp, YAML có thể chứa nhiều tài liệu được phân tách bằng `---`. Thuộc tính `spring.config.activate.on-profile` xác định tài liệu nào được áp dụng.
+Besides splitting into multiple files, YAML can contain multiple documents separated by `---`. The `spring.config.activate.on-profile` property determines which document applies.
 
 ```yaml
 # application.yml
@@ -288,11 +288,11 @@ catalog:
     connect-timeout: 2s
 ```
 
-Cách này phù hợp với module nhỏ có ít cấu hình. Khi số môi trường tăng hoặc mỗi nhóm cần review riêng, các tệp `application-{profile}.yml` thường dễ quản lý hơn. Không khai báo `spring.profiles.active` trong một tài liệu có `on-profile`, vì profile đang hoạt động phải được xác định trước khi tài liệu đó được chọn.
+This approach suits small modules with minimal configuration. As the number of environments grows or teams need separate reviews, `application-{profile}.yml` files are usually easier to manage. Do not declare `spring.profiles.active` inside a document with `on-profile`, because the active profile must be known before that document is selected.
 
-## 8. Chọn bean theo profile bằng @Profile
+## 8. Selecting Beans by Profile with @Profile
 
-Profile cũng có thể điều khiển bean nào được đăng ký trong `ApplicationContext`. Ví dụ, ứng dụng có thể dùng một adapter tìm kiếm giả lập ở local và adapter HTTP thật trong production.
+Profiles can also control which beans are registered in the `ApplicationContext`. For example, an application can use a stub search adapter locally and a real HTTP adapter in production.
 
 ```java
 import org.springframework.context.annotation.Profile;
@@ -315,17 +315,17 @@ import org.springframework.context.annotation.Profile;
 @Configuration
 @Profile("prod")
 public class ProductionSearchConfiguration {
-    // Khai báo bean SearchClient dùng HTTP gateway của production.
+    // Declare SearchClient bean using production's HTTP gateway.
 }
 ```
 
-`@Profile` cũng có thể đặt trên lớp `@Configuration` hoặc phương thức `@Bean`. Một biểu thức như `@Profile("local | test")` áp dụng cho local hoặc test; `@Profile("!prod")` áp dụng khi profile `prod` không hoạt động. Với nhiều implementation cùng thỏa điều kiện, cần thiết kế điều kiện để tránh tạo nhiều bean cùng vai trò gây xung đột.
+`@Profile` can also be placed on a `@Configuration` class or a `@Bean` method. An expression such as `@Profile("local | test")` applies to local or test; `@Profile("!prod")` applies when the `prod` profile is not active. When multiple implementations can match conditions, design the conditions carefully to avoid creating multiple conflicting beans for the same role.
 
-Chỉ dùng `@Profile` khi thành phần thực sự khác nhau theo môi trường, chẳng hạn adapter giả lập chỉ dành cho local. Với các giá trị như URL, timeout, số kết nối hoặc mức log, ưu tiên cấu hình thuộc tính; không tạo một lớp Java riêng cho mỗi môi trường nếu chỉ khác dữ liệu.
+Use `@Profile` only when the component genuinely differs by environment, such as a local-only stub adapter. For values like URLs, timeouts, connection counts, or log levels, prefer configuration properties; do not create a separate Java class for each environment when only data differs.
 
-## 9. Profile trong kiểm thử tự động
+## 9. Profiles in Automated Testing
 
-Kiểm thử cần cấu hình có thể lặp lại và không phụ thuộc production. Spring Test cho phép kích hoạt profile bằng `@ActiveProfiles`:
+Tests need reproducible configuration that does not depend on production. Spring Test lets you activate profiles using `@ActiveProfiles`:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -334,13 +334,13 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 @ActiveProfiles("test")
 class CatalogServiceIntegrationTest {
-    // Các kiểm thử dùng cấu hình application-test.yml.
+    // Tests use application-test.yml configuration.
 }
 ```
 
-`@ActiveProfiles("test")` khiến Spring Test khởi tạo context với profile `test`. Cách này làm ý định của test thể hiện ngay trong mã và không phụ thuộc profile mà lập trình viên đang dùng để chạy ứng dụng local.
+`@ActiveProfiles("test")` instructs Spring Test to initialize the context with the `test` profile. This makes the test's intent explicit in code and independent of whatever profile a developer uses to run the application locally.
 
-Khi endpoint được cấp động, ví dụ bởi Testcontainers, có thể đăng ký thuộc tính bằng `@DynamicPropertySource`:
+When endpoints are dynamically provisioned, such as by Testcontainers, you can register properties with `@DynamicPropertySource`:
 
 ```java
 @DynamicPropertySource
@@ -351,26 +351,26 @@ static void registerProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đoạn mã là phần phương thức trong lớp test có khai báo container `postgres`. Giá trị do container cung cấp được đưa vào hệ thống thuộc tính kiểm thử, nhờ đó test không cần ghi cứng cổng hoặc thông tin đăng nhập.
+This snippet is part of a test class that declares a `postgres` container. Values supplied by the container are fed into the test property system so the test does not need hardcoded ports or credentials.
 
-Có thể dùng `@TestPropertySource` hoặc thuộc tính của `@SpringBootTest` cho những ghi đè nhỏ, chỉ có ý nghĩa trong test. Nên dành `application-test.yml` cho các thiết lập dùng chung giữa nhiều test và dùng thuộc tính test khi một lớp cần một tình huống riêng.
+You can use `@TestPropertySource` or attributes on `@SpringBootTest` for small overrides meaningful only to a specific test. Reserve `application-test.yml` for settings shared across multiple tests and use test-level properties when a single test class needs a specific scenario.
 
-Không để test tự động gọi dịch vụ production. Pipeline nên cấp profile `test`, tài khoản và dữ liệu test riêng; đồng thời tách quyền truy cập của pipeline khỏi secret production.
+Never let automated tests call production services. The pipeline should provide a `test` profile, dedicated test accounts, and test data, while separating pipeline access permissions from production secrets.
 
-## 10. Kết hợp profile với Spring Cloud Config
+## 10. Combining Profiles with Spring Cloud Config
 
-Spring Cloud Config mở rộng cách tổ chức này ra repository cấu hình tập trung. Config Client gửi thông tin nhận diện ứng dụng, profile và label đến Config Server. Ba thành phần có ý nghĩa khác nhau:
+Spring Cloud Config extends this organization to a centralized configuration repository. Config Client sends application identity, profile, and label to Config Server. These three parts have distinct meanings:
 
-- **Application name:** xác định dịch vụ cần lấy cấu hình, thường được đặt bằng `spring.application.name`.
-- **Profile:** xác định nhóm cấu hình môi trường, ví dụ `local`, `test` hoặc `prod`.
-- **Label:** xác định nhánh, tag hoặc revision của repository cấu hình mà Config Server phục vụ.
+- **Application name:** identifies the service requesting configuration, usually set via `spring.application.name`.
+- **Profile:** identifies the environment configuration group, such as `local`, `test`, or `prod`.
+- **Label:** identifies the branch, tag, or revision of the configuration repository served by Config Server.
 
-Ví dụ, `catalog-service` với profile `prod` và label `release-2026-11` yêu cầu bộ cấu hình dành cho đúng ứng dụng, môi trường và phiên bản cấu hình đó.
+For example, `catalog-service` with profile `prod` and label `release-2026-11` requests the configuration set for that exact application, environment, and configuration version.
 
-### Cấu hình phía Config Client
+### Config Client-Side Configuration
 
 ```yaml
-# application.yml của catalog-service
+# catalog-service application.yml
 spring:
   application:
     name: catalog-service
@@ -381,13 +381,13 @@ spring:
       label: release-2026-11
 ```
 
-Ứng dụng cần có dependency `spring-cloud-starter-config` tương thích với phiên bản Spring Boot và Spring Cloud đang sử dụng. `spring.config.import` kích hoạt Config Data integration của Spring Cloud Config Client. Nếu Config Server là thành phần bắt buộc để ứng dụng hoạt động, giữ import ở dạng bắt buộc như ví dụ để ứng dụng báo lỗi khi không thể lấy cấu hình. Trong local, nếu nhóm cho phép khởi động khi Config Server tạm thời không sẵn sàng, có thể dùng tiền tố `optional:`; quyết định này phải phù hợp với cách ứng dụng xử lý khi thiếu cấu hình.
+The application needs the `spring-cloud-starter-config` dependency compatible with the Spring Boot and Spring Cloud versions in use. `spring.config.import` enables Config Data integration for Spring Cloud Config Client. If Config Server is mandatory for the application to function, keep the import mandatory as in the example so the application fails when it cannot fetch configuration. Locally, if the team allows starting when Config Server is temporarily unavailable, you can use the `optional:` prefix; that decision must align with how the application handles missing configuration.
 
-Profile được chọn qua `SPRING_PROFILES_ACTIVE` hoặc tham số `--spring.profiles.active`. Label có thể được cấu hình từ biến môi trường `SPRING_CLOUD_CONFIG_LABEL` hoặc từ thuộc tính ngoài khác. Với release production, ưu tiên label bất biến như tag phát hành hoặc commit cụ thể để có thể tái tạo đúng bộ cấu hình đã triển khai.
+The profile is selected via `SPRING_PROFILES_ACTIVE` or `--spring.profiles.active`. The label can be configured via the `SPRING_CLOUD_CONFIG_LABEL` environment variable or another external property. For production releases, prefer immutable labels such as a release tag or specific commit so the exact deployed configuration can be reproduced.
 
-### Cấu trúc repository cấu hình
+### Configuration Repository Structure
 
-Một repository Git có thể tổ chức cấu hình theo quy ước tên file của Config Server:
+A Git repository can organize configuration according to Config Server's file naming conventions:
 
 ```text
 config-repo/
@@ -401,70 +401,70 @@ config-repo/
 └── catalog-service-prod.yml
 ```
 
-`application.yml` chứa cấu hình chung cho các ứng dụng. `application-prod.yml` chứa khác biệt chung của profile production. `catalog-service.yml` và `catalog-service-prod.yml` bổ sung cấu hình riêng cho `catalog-service`. Các file profile-specific chỉ được dùng khi profile tương ứng được yêu cầu.
+`application.yml` contains shared configuration across applications. `application-prod.yml` holds shared production profile differences. `catalog-service.yml` and `catalog-service-prod.yml` add configuration specific to `catalog-service`. Profile-specific files are used only when the corresponding profile is requested.
 
-Không cần tạo đủ mọi tệp cho mọi ứng dụng. Hãy thêm file khi có cấu hình thực sự cần chia sẻ hoặc cần ghi đè. Giữ tên khóa nhất quán và review thay đổi repository như thay đổi mã nguồn vì một chỉnh sửa có thể tác động đến nhiều instance.
+You do not need to create every file for every application. Add files only when there is configuration that genuinely needs to be shared or overridden. Keep key names consistent and review repository changes just like source code changes, since one edit can affect multiple instances.
 
-### Cùng một artifact, nhiều cấu hình
+### Same Artifact, Multiple Configurations
 
-Một luồng triển khai điển hình là:
+A typical deployment flow is:
 
 ```mermaid
 flowchart TD
-    A[Build catalog-service.jar một lần] --> B{Môi trường triển khai}
+    A[Build catalog-service.jar once] --> B{Deployment environment}
     B -->|Local| C[SPRING_PROFILES_ACTIVE=local]
     B -->|CI/Test| D[SPRING_PROFILES_ACTIVE=test]
     B -->|Production| E[SPRING_PROFILES_ACTIVE=prod]
-    C --> F[Config Client gửi application, profile, label]
+    C --> F[Config Client sends application, profile, label]
     D --> F
     E --> F
-    F --> G[Config Server đọc Git repository]
-    G --> H[Property sources vào Spring Environment]
-    H --> I[Bean bind cấu hình và ứng dụng chạy]
+    F --> G[Config Server reads Git repository]
+    G --> H[Property sources into Spring Environment]
+    H --> I[Beans bind configuration and app runs]
 ```
 
-Nhờ vậy, nhóm có thể phát hành cùng một binary qua các môi trường, còn cấu hình được cấp tại thời điểm khởi động. Để tránh sai lệch, hãy ghi lại artifact version, profile, label và commit cấu hình đã dùng cho mỗi lần triển khai.
+This allows the team to promote the same binary across environments while configuration is supplied at startup time. To prevent drift, record the artifact version, profile, label, and configuration commit used for each deployment.
 
-## 11. Bảo vệ bí mật giữa các môi trường
+## 11. Protecting Secrets Across Environments
 
-Mỗi môi trường phải có bộ thông tin xác thực riêng và quyền truy cập tối thiểu. Ví dụ, tài khoản cơ sở dữ liệu local không nên được dùng trong production; tài khoản của pipeline test không nên có quyền truy cập dữ liệu thật.
+Each environment must have its own credentials and least-privilege access. For example, a local database account must not be used in production; a test pipeline account must not have access to live data.
 
-Áp dụng các nguyên tắc sau:
+Apply these principles:
 
-- Không lưu mật khẩu, token, private key hoặc chứng thư riêng tư trong `application-*.yml` được commit vào Git.
-- Lưu secret trong Vault hoặc secret store của nền tảng; cấp chúng cho đúng workload và đúng môi trường.
-- Dùng placeholder để ánh xạ secret vào thuộc tính mà ứng dụng cần, ví dụ `${CATALOG_DATABASE_PASSWORD}`.
-- Giới hạn quyền đọc repository cấu hình và quyền giải mã cấu hình; không coi việc ẩn một profile là biện pháp bảo mật.
-- Không in giá trị bí mật ra log, endpoint Actuator hoặc thông báo lỗi.
-- Luân chuyển secret và thu hồi quyền khi tài khoản hoặc workload không còn cần truy cập.
+- Do not store passwords, tokens, private keys, or private certificates in `application-*.yml` files committed to Git.
+- Store secrets in Vault or the platform's secret store; grant them only to the intended workload and environment.
+- Use placeholders to map secrets into the properties the application needs, such as `${CATALOG_DATABASE_PASSWORD}`.
+- Restrict read access to the configuration repository and decryption permissions; do not treat hiding a profile as a security control.
+- Do not print secret values to logs, Actuator endpoints, or error messages.
+- Rotate secrets and revoke permissions when an account or workload no longer needs access.
 
-Mã hóa thuộc tính trong Spring Cloud Config có thể bổ sung một lớp bảo vệ khi lưu hoặc truyền cấu hình. Khóa giải mã phải được quản lý bên ngoài repository và chỉ cấp cho Config Server hoặc thành phần được phép. Mã hóa không thay thế phân quyền truy cập và quản lý vòng đời secret.
+Encrypting properties in Spring Cloud Config can add an extra layer of protection at rest or in transit. Decryption keys must be managed outside the repository and granted only to Config Server or authorized components. Encryption does not replace access control and secret lifecycle management.
 
-## 12. Quy trình thay đổi cấu hình và phát hành
+## 12. Configuration Change and Release Process
 
-Thay đổi cấu hình production có thể ảnh hưởng đồng thời nhiều instance. Một quy trình đơn giản nên có các bước:
+Changing production configuration can affect multiple instances simultaneously. A straightforward process should include these steps:
 
-1. Tạo thay đổi trong nhánh hoặc pull request của repository cấu hình.
-2. Review khóa mới, giá trị mặc định, profile áp dụng và tác động đến các ứng dụng liên quan.
-3. Kiểm tra cấu trúc YAML và chạy kiểm thử hoặc smoke test với profile tương ứng.
-4. Phát hành một tag hoặc revision rõ ràng để xác định chính xác cấu hình.
-5. Triển khai ứng dụng với profile và label đã được phê duyệt.
-6. Theo dõi log, health check và metric sau triển khai; rollback về label trước đó nếu có lỗi.
+1. Create the change in a branch or pull request of the configuration repository.
+2. Review new keys, default values, applicable profiles, and impact on related applications.
+3. Validate YAML syntax and run tests or smoke tests with the corresponding profile.
+4. Release an explicit tag or revision to identify the exact configuration.
+5. Deploy the application with the approved profile and label.
+6. Monitor logs, health checks, and metrics after deployment; roll back to the previous label if issues occur.
 
-Khi cấu hình thay đổi trong lúc ứng dụng đang chạy, việc Config Client đã lấy cấu hình lúc khởi động không có nghĩa bean tự động cập nhật. Cần một cơ chế refresh phù hợp như refresh endpoint được bảo vệ hoặc Spring Cloud Bus. Phạm vi refresh và cách bean nhận giá trị mới cần được kiểm thử riêng.
+When configuration changes while the application is running, having Config Client fetch configuration at startup does not mean beans update automatically. An appropriate refresh mechanism such as a secured refresh endpoint or Spring Cloud Bus is required. Refresh scope and how beans receive new values must be tested separately.
 
-## 13. Chẩn đoán khi ứng dụng dùng sai profile
+## 13. Diagnosing When an Application Uses the Wrong Profile
 
-Nếu ứng dụng kết nối nhầm database hoặc gọi nhầm endpoint, hãy kiểm tra theo thứ tự:
+If an application connects to the wrong database or calls the wrong endpoint, check in order:
 
-1. Xem giá trị `Environment.getActiveProfiles()` để xác nhận profile thực sự đang hoạt động.
-2. Kiểm tra `SPRING_PROFILES_ACTIVE`, tham số dòng lệnh và thuộc tính JVM tại tiến trình đang chạy.
-3. Xác nhận đúng tên tệp `application-{profile}.yml`, đúng thư mục Config Data và đúng cách viết khóa.
-4. Kiểm tra biến môi trường hoặc tham số dòng lệnh có ghi đè giá trị trong tệp hay không.
-5. Nếu dùng Config Server, xác nhận `spring.application.name`, profile, label, URL Config Server và các property source nhận về.
-6. Kiểm tra log khởi động và trạng thái kết nối của dịch vụ phụ thuộc; tránh in giá trị secret khi điều tra.
+1. Inspect `Environment.getActiveProfiles()` to confirm which profile is actually active.
+2. Check `SPRING_PROFILES_ACTIVE`, command-line arguments, and JVM properties on the running process.
+3. Verify the exact `application-{profile}.yml` filename, Config Data directory, and key spelling.
+4. Check whether environment variables or command-line arguments override file values.
+5. If using Config Server, verify `spring.application.name`, profile, label, Config Server URL, and the received property sources.
+6. Check startup logs and connectivity status of dependent services; avoid printing secret values while investigating.
 
-Có thể ghi lại tên các profile đang hoạt động:
+You can log the active profile names:
 
 ```java
 import java.util.Arrays;
@@ -486,11 +486,11 @@ public class ActiveProfileReporter {
 }
 ```
 
-Nếu danh sách rỗng, kiểm tra `spring.profiles.default`; Spring có thể đang dùng profile `default`. Trong production, nên đưa profile vào cấu hình triển khai và kiểm tra nó như một phần của readiness hoặc quy trình phát hành.
+If the list is empty, check `spring.profiles.default`; Spring may be using the `default` profile. In production, include the profile in deployment configuration and verify it as part of readiness checks or the release process.
 
-## 14. Ví dụ vận hành hoàn chỉnh
+## 14. Complete Operational Example
 
-Giả sử nhóm phát hành `catalog-service` từ cùng một JAR. Cấu hình dùng chung khai báo tên ứng dụng và timeout mặc định:
+Suppose the team releases `catalog-service` from a single JAR. Shared configuration declares the application name and default timeout:
 
 ```yaml
 # application.yml
@@ -504,18 +504,18 @@ catalog:
     connect-timeout: 3s
 ```
 
-Lập trình viên chạy local với `SPRING_PROFILES_ACTIVE=local`, cung cấp `DB_USERNAME` và `DB_PASSWORD`, rồi kết nối đến PostgreSQL và dịch vụ tìm kiếm local. CI chạy test với `@ActiveProfiles("test")`; các endpoint do Testcontainers cung cấp được đăng ký qua `@DynamicPropertySource`. Khi triển khai production, nền tảng cấp `SPRING_PROFILES_ACTIVE=prod`, endpoint Config Server, label phát hành và các secret production.
+Developers run locally with `SPRING_PROFILES_ACTIVE=local`, supply `DB_USERNAME` and `DB_PASSWORD`, and connect to local PostgreSQL and the local search service. CI runs tests with `@ActiveProfiles("test")`; endpoints provided by Testcontainers are registered via `@DynamicPropertySource`. When deploying to production, the platform supplies `SPRING_PROFILES_ACTIVE=prod`, the Config Server endpoint, the release label, and production secrets.
 
-Config Client dùng `spring.application.name=catalog-service` để nhận cấu hình chung và cấu hình riêng của dịch vụ. Profile `prod` chọn phần cấu hình production, còn label xác định revision Git. Ứng dụng bind các khóa vào `@ConfigurationProperties` và kiểm tra giá trị bắt buộc ngay khi khởi động. Nhóm vận hành có thể lần theo artifact version, profile và label để tái tạo cấu hình của một lần phát hành.
+Config Client uses `spring.application.name=catalog-service` to receive shared configuration and service-specific configuration. The `prod` profile selects the production configuration slice, while the label identifies the Git revision. The application binds the keys into `@ConfigurationProperties` and validates required values immediately at startup. Operations teams can trace the artifact version, profile, and label to reproduce the configuration of any release.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-- `local`, `test` và `prod` là các tên profile do dự án quy ước để chọn cấu hình và bean phù hợp.
-- `application.yml` chứa phần chung; `application-{profile}.yml` chứa khác biệt theo môi trường.
-- Kích hoạt profile từ bên ngoài bằng `SPRING_PROFILES_ACTIVE`, tham số dòng lệnh hoặc thuộc tính JVM.
-- Dùng `@ActiveProfiles("test")` và thuộc tính động để kiểm thử có thể tái tạo.
-- Spring Cloud Config dùng application name, profile và label để xác định bộ cấu hình cần cung cấp.
-- Giữ secret ngoài Git, tách quyền truy cập theo môi trường và kiểm soát thay đổi bằng review cùng revision có thể rollback.
-- Profile không phải ranh giới bảo mật; hạ tầng, danh tính workload và secret store vẫn chịu trách nhiệm bảo vệ tài nguyên.
+- `local`, `test`, and `prod` are project-defined profile conventions used to select appropriate configuration and beans.
+- `application.yml` holds shared settings; `application-{profile}.yml` holds environment-specific differences.
+- Activate profiles externally using `SPRING_PROFILES_ACTIVE`, command-line arguments, or JVM properties.
+- Use `@ActiveProfiles("test")` and dynamic properties for reproducible tests.
+- Spring Cloud Config uses application name, profile, and label to determine which configuration set to serve.
+- Keep secrets out of Git, separate access permissions per environment, and control changes with reviews and rollback-capable revisions.
+- A profile is not a security boundary; infrastructure, workload identity, and the secret store remain responsible for protecting resources.
 
-Khi tách profile rõ ràng, nhóm có thể dùng cùng một artifact xuyên suốt local, test và production, đồng thời biết chính xác cấu hình nào được áp dụng ở mỗi lần chạy. Đây là nền tảng để triển khai Config Server, refresh và quản trị thay đổi cấu hình tập trung trên nhiều dịch vụ Spring Boot.
+With profiles cleanly separated, the team can use the same artifact across local, test, and production while knowing exactly which configuration applies on each run. This forms the foundation for deploying Config Server, refresh, and centralized configuration change governance across multiple Spring Boot services.

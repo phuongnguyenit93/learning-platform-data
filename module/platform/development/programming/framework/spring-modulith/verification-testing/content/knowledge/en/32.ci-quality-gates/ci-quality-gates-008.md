@@ -1,94 +1,94 @@
-# Không bỏ qua test kiến trúc vì build chậm
+# Never Skip Architecture Tests Because the Build Is Slow
 
-## 1. Quyết định cần bảo vệ: thời gian build không được đổi lấy mất quality gate
+## 1. The Decision to Protect: Build Speed Must Not Cost the Quality Gate
 
-Trong một pull request, nhóm `orders` đổi một service và `./gradlew test` mất hơn 15 phút vì còn khởi động PostgreSQL, Kafka, Spring context và một số integration test khác. Để “tối ưu”, ai đó sửa workflow:
+In a pull request, the `orders` team modifies a service and `./gradlew test` takes over 15 minutes because it also starts PostgreSQL, Kafka, the Spring context, and several other integration tests. To "optimize", someone edits the workflow:
 
 ```yaml
-# PHẢN VÍ DỤ — build xanh nhưng không kiểm kiến trúc.
+# COUNTER-EXAMPLE — green build with zero architecture checks.
 - name: Build
   run: ./gradlew assemble -x test
 ```
 
-Thay đổi này có thể làm PR nhanh hơn, nhưng **không còn bằng chứng** rằng `orders` chỉ gọi public API của `catalog`, không import `catalog.internal` và không tạo dependency cycle. Compiler không đủ để bảo vệ mọi quy tắc của Spring Modulith: một Java class `public` trong package nội bộ vẫn có thể bị import hợp lệ theo Java nhưng **trái hợp đồng module**.
+This change may make PRs faster, yet **zero evidence remains** that `orders` only calls `catalog`'s public API, avoids `catalog.internal`, and introduces no dependency cycles. The compiler alone cannot enforce every Spring Modulith rule: a `public` Java class inside an internal package can still be legally imported in Java while **violating the module contract**.
 
-Bài thuộc chương **CI và quality gate** trong `SPRING_MODULITH_VERIFICATION_TESTING`: rèn kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc phụ thuộc và `@ApplicationModuleTest`; bổ sung kiểm thử event, database, integration khi cần, nhưng **không để tốc độ build trở thành lý do bỏ phép kiểm kiến trúc**.
+This lesson belongs to the **CI and quality gates** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: enforcing architectural boundaries with `ApplicationModules`, dependency rules, and `@ApplicationModuleTest`; adding event, database, and integration testing when needed, yet **never letting build speed become an excuse to drop architecture verification**.
 
-Ta dùng ba nguyên tắc vận hành:
+We apply three operational principles:
 
-1. **Architecture test là required gate.** Chậm thì đo và tối ưu, không `@Disabled`, `-x test` hay `continue-on-error` để né.
-2. **Không đồng nhất kiến trúc với integration.** `ApplicationModules.of(...).verify()` không cần khởi tạo toàn bộ Spring `ApplicationContext`; hãy chạy riêng, trước lane nặng.
-3. **Không chấp nhận “chạy task thành công” khi không có test nào thực sự chạy.** CI cần dấu vết JUnit report và cơ chế fail nếu target test bị đổi tên/loại khỏi selection.
+1. **Architecture tests are a required gate.** When slow, measure and optimize—never use `@Disabled`, `-x test`, or `continue-on-error` to dodge them.
+2. **Never conflate architecture with integration.** `ApplicationModules.of(...).verify()` does not need to boot the full Spring `ApplicationContext`; run it separately ahead of heavy lanes.
+3. **Never accept "task succeeded" when zero tests actually executed.** CI needs JUnit report evidence and failure enforcement if the target test is renamed or dropped from selection.
 
-### Hợp đồng CI cho bài này
+### CI Contract for This Lesson
 
-| Mã | Yêu cầu | Bằng chứng bắt buộc |
+| ID | Requirement | Mandatory Evidence |
 | --- | --- | --- |
-| `CI-ARCH-01` | Mọi PR phải chạy architecture verification | Job `Architecture contract` là required check |
-| `CI-ARCH-02` | Import internal/dependency cycle bị chặn | `ApplicationModules.verify()` fail |
-| `CI-ARCH-03` | Không có test kiến trúc → gate đỏ | Gradle `failOnNoMatchingTests` và kiểm JUnit report |
-| `CI-ARCH-04` | Context/JPA/Kafka chậm không được làm mất phép kiểm kiến trúc | Task `architectureTest` độc lập, chạy trước test suite nặng |
-| `CI-ARCH-05` | Có thể điều tra vì sao build chậm | Durations/log/report đo được qua từng tầng |
-| `CI-ARCH-06` | Trạng thái gate có tính bắt buộc | Không `continue-on-error`, không `if: false` hoặc path filter thiếu kiểm soát |
+| `CI-ARCH-01` | Every PR must run architecture verification | `Architecture contract` job is a required check |
+| `CI-ARCH-02` | Internal imports and dependency cycles are blocked | `ApplicationModules.verify()` fails |
+| `CI-ARCH-03` | Missing architecture test → red gate | Gradle `failOnNoMatchingTests` and JUnit report check |
+| `CI-ARCH-04` | Slow context/JPA/Kafka must not drop architecture verification | Independent `architectureTest` task running before heavy suites |
+| `CI-ARCH-05` | Able to diagnose why builds are slow | Measurable durations/logs/reports across tiers |
+| `CI-ARCH-06` | Gate status is binding | No `continue-on-error`, `if: false`, or uncontrolled path filters |
 
-**Ý nghĩa của PASS:** các quy tắc kiến trúc được Spring Modulith nhận diện đã được kiểm tra thành công với mã hiện tại. PASS không chứng minh mọi transaction/event/DB behavior đúng; chúng cần các gate tương ứng. Ngược lại, test tích hợp nặng không thay thế cho lời hứa về ranh giới module.
+**Meaning of PASS:** architectural rules recognized by Spring Modulith were verified successfully against current code. PASS does not prove all transaction/event/DB behaviors are right; those require dedicated gates. Conversely, heavy integration tests do not substitute for module boundary guarantees.
 
-## 2. Đo chính xác: chậm ở compile, import kiến trúc hay khởi tạo context?
+## 2. Measure Precisely: Is Slowness in Compilation, Architecture Import, or Context Startup?
 
-Trước khi bỏ một task, phải tách thời gian thành ba phần: **biên dịch/resolve dependencies**, **kiểm tra kiến trúc**, và **khởi tạo môi trường cho integration tests**.
+Before dropping any task, split runtime into three parts: **compilation/dependency resolution**, **architecture verification**, and **environment startup for integration tests**.
 
-Giả sử Gradle project dùng Spring Boot và một `test` task tiêu chuẩn. Chạy các lệnh dưới đây **ở môi trường đo có kiểm soát**, không phải trong bước soạn bài này:
+Assuming a Gradle project using Spring Boot and a standard `test` task, run these commands **in a controlled measurement environment**, not during lesson authoring:
 
 ```bash
-# Đo tập trung vào architecture test, không chạy cả suite.
+# Measure only the architecture test, without running the whole suite.
 ./gradlew --no-daemon --console=plain \
   test --tests com.example.shop.ModuleArchitectureTest --profile
 
-# Đo toàn bộ test task khi cần so sánh.
+# Measure the full test task for comparison.
 ./gradlew --no-daemon --console=plain test --profile
 
-# Khi điều tra một vấn đề bất thường:
+# When investigating an anomaly:
 ./gradlew --no-daemon --console=plain \
   test --tests com.example.shop.ModuleArchitectureTest --info
 ```
 
-`--profile` tạo báo cáo profiling Gradle trong `build/reports/profile` để thấy phần đáng kể của build; `--info` cung cấp thông tin chọn/thi hành task nhưng log có thể nhiều. Không gửi build scan/log chứa URL nội bộ, secret hoặc dữ liệu khách hàng lên dịch vụ công cộng trái chính sách tổ chức.
+`--profile` produces a Gradle profiling report in `build/reports/profile` revealing major build segments; `--info` exposes task selection/execution details at the cost of larger logs. Never upload build scans/logs containing internal URLs, secrets, or customer data to public services against organizational policy.
 
-### Ghi tối thiểu các số đo
+### Capture Minimum Measurements
 
-| Đường chạy | Thành phần cần đo | Câu hỏi |
+| Execution Path | What to Measure | Question |
 | --- | --- | --- |
-| `testClasses` | Dependency resolution, Java/test compilation | Test chưa chạy mà đã chậm? |
-| `test --tests ModuleArchitectureTest` | JUnit discovery + Spring Modulith/ArchUnit verification | Verification riêng tốn bao lâu? |
-| `test` | Module tests, Spring context, database/broker tests | Phần nào làm suite kéo dài? |
-| Cold CI runner | Không có cache, tải dependency mới | Chi phí cold start là bao nhiêu? |
-| Warm local/CI cache | Có Gradle cache hợp lệ | Tiết kiệm được bao nhiêu từ incremental build? |
+| `testClasses` | Dependency resolution, Java/test compilation | Is it slow before tests even start? |
+| `test --tests ModuleArchitectureTest` | JUnit discovery + Spring Modulith/ArchUnit verification | How long does verification alone take? |
+| `test` | Module tests, Spring context, database/broker tests | Which part stretches the suite? |
+| Cold CI runner | No cache, downloading dependencies fresh | What is the cold-start cost? |
+| Warm local/CI cache | Valid Gradle cache present | How much does incremental building save? |
 
-Ví dụ **minh họa** sau khi đo, không phải số liệu mặc định:
+**Illustrative** post-measurement example, not default numbers:
 
-| Thành phần | Thời gian |
+| Component | Duration |
 | --- | ---: |
-| Compile source/test từ đầu | 95 giây |
-| Chạy riêng `ModuleArchitectureTest` | 4 giây |
-| Khởi động PostgreSQL/Kafka và test tích hợp | 11 phút |
-| Chạy toàn bộ suite | 13 phút |
+| Cold source/test compilation | 95 seconds |
+| Standalone `ModuleArchitectureTest` | 4 seconds |
+| PostgreSQL/Kafka startup and integration tests | 11 minutes |
+| Full suite execution | 13 minutes |
 
-Ở đây, **thủ phạm không phải architecture verification**. Bỏ `verify()` chỉ tiết kiệm một phần rất nhỏ nhưng mất nguyên một quality gate. Giải pháp hợp lý là tách task kiến trúc để chạy sớm và cải thiện lane integration.
+Here, **the culprit is not architecture verification**. Dropping `verify()` saves a tiny fraction while forfeiting an entire quality gate. The sound fix is splitting the architecture task to run early and optimizing the integration lane.
 
-### Hai điều dễ hiểu sai
+### Two Common Misconceptions
 
-- `@ApplicationModuleTest` có thể bootstrap Spring context thật và các auto-configuration liên quan; **test kiến trúc dùng `ApplicationModules.of(...).verify()` không cần annotation đó**.
-- Một bài test được Gradle báo `UP-TO-DATE` hoặc `FROM-CACHE` **không tự đồng nghĩa đã bị bỏ qua**: Gradle có thể tái sử dụng kết quả nếu cache inputs đúng. Khi điều tra, so sánh task outcomes và test report; không tự động thêm `--rerun-tasks` vào mọi PR vì có thể làm build chậm vô ích.
+- `@ApplicationModuleTest` can bootstrap a real Spring context and related auto-configurations; **architecture tests using `ApplicationModules.of(...).verify()` do not need that annotation**.
+- A test reported by Gradle as `UP-TO-DATE` or `FROM-CACHE` **does not automatically mean it was skipped**: Gradle can reuse outputs when cache inputs match. When investigating, compare task outcomes and test reports; never unconditionally add `--rerun-tasks` to every PR, as that slows builds pointlessly.
 
-## 3. Viết architecture test nhỏ, thuần JUnit và có mục tiêu cụ thể
+## 3. Writing a Small, Pure JUnit Architecture Test with a Specific Goal
 
-Giả sử ứng dụng có hai module:
+Suppose the application has two modules:
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java
 ├── catalog/
-│   ├── CatalogLookup.java             // API công khai
+│   ├── CatalogLookup.java             // public API
 │   └── internal/
 │       ├── CatalogRepository.java    // implementation
 │       └── JpaCatalogAdapter.java
@@ -120,7 +120,7 @@ public class ShopApplication {
 }
 ```
 
-Công bố API `catalog`:
+Exposing the `catalog` API:
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogLookup.java
@@ -131,7 +131,7 @@ public interface CatalogLookup {
 }
 ```
 
-Giới hạn quyền phụ thuộc của `orders`:
+Restricting `orders`'s allowed dependencies:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -141,7 +141,7 @@ Giới hạn quyền phụ thuộc của `orders`:
 package com.example.shop.orders;
 ```
 
-Service `orders` chỉ dùng API công khai:
+The `orders` service uses only the public API:
 
 ```java
 // src/main/java/com/example/shop/orders/PlaceOrderService.java
@@ -167,7 +167,7 @@ public class PlaceOrderService {
 }
 ```
 
-**Test kiến trúc độc lập:**
+**Standalone architecture test:**
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTest.java
@@ -185,46 +185,46 @@ class ModuleArchitectureTest {
 }
 ```
 
-Lớp này:
+This class:
 
-- **Không có `@SpringBootTest` hoặc `@ApplicationModuleTest`**.
-- Không inject bean, không tạo DataSource/Kafka producer và không cần Testcontainers.
-- Dùng mô hình module do Spring Modulith phát hiện và kiểm tra những ràng buộc `verify()` hỗ trợ, trong đó có dependency cycle và vi phạm API/internal boundary, `allowedDependencies`.
-- Được JUnit 5 runner bình thường khám phá; compile source/test theo Gradle là điều kiện cần nhưng **không đồng nghĩa khởi tạo Spring context**.
-- Chỉ có một mục tiêu: một vi phạm kiến trúc phải khiến test fail và CI dừng.
+- **Has no `@SpringBootTest` or `@ApplicationModuleTest`**.
+- Injects no beans, creates no DataSource/Kafka producer, and needs no Testcontainers.
+- Uses the module model discovered by Spring Modulith and checks constraints supported by `verify()`, including dependency cycles, API/internal boundary violations, and `allowedDependencies`.
+- Is discovered normally by the JUnit 5 runner; Gradle source/test compilation is a prerequisite, which **does not mean booting a Spring context**.
+- Has a single goal: an architectural violation must fail the test and halt CI.
 
-Thời gian của `verify()` còn phụ thuộc số class/package, classpath và cơ chế phân tích bytecode; không hứa nó luôn chạy trong số mili-giây. Tuy nhiên, **không cần mang theo chi phí Spring integration context** chỉ để xác minh cấu trúc.
+`verify()` runtime still depends on class/package count, classpath, and bytecode analysis; never promise it always finishes in milliseconds. Still, **there is no need to carry Spring integration context overhead** just to verify structure.
 
-### Vi phạm nào cần bắt?
+### Which Violations Must Be Caught?
 
 ```java
-// PHẢN VÍ DỤ khi CatalogRepository được khai báo public
-// nhưng vẫn nằm trong catalog.internal.
+// COUNTER-EXAMPLE when CatalogRepository is declared public
+// while remaining inside catalog.internal.
 import com.example.shop.catalog.internal.CatalogRepository;
 ```
 
-Java compiler có thể cho import nếu class đủ `public`/visible. Nhưng theo mô hình module thông thường, `catalog.internal` **không phải API public** của application module. Nếu `orders` thực sự dùng kiểu đó, `ModuleArchitectureTest` phải đỏ. Sửa bằng cách thêm/công bố API cần thiết ở `catalog`, **không** bằng cách nới `allowedDependencies` chỉ để có build xanh.
+The Java compiler may permit the import if the class is `public`/visible. Yet under the standard module model, `catalog.internal` **is not a public API** of the application module. If `orders` actually uses that type, `ModuleArchitectureTest` must turn red. Fix by adding/exposing the needed API in `catalog`, **not** by loosening `allowedDependencies` just to get a green build.
 
-### Kỳ vọng kiến trúc phải được giữ ổn định
+### Architectural Expectations Must Stay Stable
 
-| Thay đổi | Compile Java | `ApplicationModules.verify()` |
+| Change | Java Compile | `ApplicationModules.verify()` |
 | --- | --- | --- |
-| `orders` gọi `catalog.CatalogLookup` | PASS nếu class tồn tại | PASS theo mô hình |
-| `orders` import kiểu `public` từ `catalog.internal` | Có thể PASS | Phải FAIL nếu là vi phạm API exposure |
-| Thêm vòng `catalog → orders → catalog` | Có thể PASS | FAIL |
-| Thêm module không có dependency trái luật | PASS | PASS |
-| Thay giá trả về nhưng giữ API/graph | Có thể PASS | Có thể PASS — cần behavioral test riêng |
+| `orders` calls `catalog.CatalogLookup` | PASS if class exists | PASS per model |
+| `orders` imports a `public` type from `catalog.internal` | May PASS | Must FAIL if violating API exposure |
+| Add `catalog → orders → catalog` cycle | May PASS | FAIL |
+| Add a module without illegal dependencies | PASS | PASS |
+| Change return value while keeping API/graph | May PASS | May PASS — needs separate behavioral test |
 
-**Điểm then chốt:** đây là gate bảo vệ **cấu trúc**, không phải giá trị nghiệp vụ. Đừng nhét JPA, HTTP hoặc listener tests vào class này rồi phàn nàn rằng “architecture test quá chậm”.
+**Key point:** this gate protects **structure**, not business values. Never cram JPA, HTTP, or listener tests into this class and then complain that "the architecture test is too slow".
 
-## 4. Tách một task Gradle `architectureTest` và fail khi không chọn được test
+## 4. Splitting a Gradle `architectureTest` Task and Failing on No Match
 
-Một project Gradle dùng `java` plugin/Spring Boot thường có source set `test` và task `test`. Tạo task **riêng** chỉ chạy `ModuleArchitectureTest`, nhưng tái sử dụng các class đã compile.
+A Gradle project using the `java` plugin/Spring Boot normally has a `test` source set and `test` task. Create a **separate** task running only `ModuleArchitectureTest`, reusing compiled classes.
 
 ```groovy
-// build.gradle (Groovy DSL) — đoạn cấu hình bổ sung.
-// Giả định project áp dụng plugin 'java' hoặc Spring Boot
-// và đã có JUnit Platform dependencies.
+// build.gradle (Groovy DSL) — additional configuration snippet.
+// Assumes project applies 'java' or Spring Boot plugin
+// and already has JUnit Platform dependencies.
 
 tasks.register('architectureTest', Test) {
     group = 'verification'
@@ -250,25 +250,25 @@ tasks.register('architectureTest', Test) {
     }
 }
 
-// ./gradlew check vẫn phải chạy architectureTest.
+// ./gradlew check must still run architectureTest.
 tasks.named('check') {
     dependsOn tasks.named('architectureTest')
 }
 ```
 
-Với mô hình này:
+With this model:
 
-- `./gradlew architectureTest` chỉ chọn class kiến trúc qua Gradle `TestFilter`. Nó **vẫn biên dịch** những class cần thiết, nhưng không chạy mọi Spring context/database/broker tests.
-- `includeTestsMatching` chỉ chọn test được định danh; `failOnNoMatchingTests = true` khiến task fail khi không tìm thấy test phù hợp theo filter. Một đổi tên class không được biến thành “0 tests, exit 0”.
-- `./gradlew check` gồm task architecture do quan hệ `dependsOn`, đồng thời vẫn giữ lifecycle kiểm thử khác của Java plugin.
-- Vì `ModuleArchitectureTest` cũng nằm trong source set `test`, `./gradlew test` thông thường **có thể chạy thêm test đó lần nữa**. Đây là sự trùng lặp nhỏ có chủ đích; không được loại nó khỏi cả hai task để “tối ưu”.
-- Chạy `architectureTest` sẽ có JUnit XML tại `build/test-results/architectureTest` và HTML tại `build/reports/tests/architectureTest` theo layout Gradle thông dụng.
+- `./gradlew architectureTest` selects only the architecture class via Gradle `TestFilter`. It **still compiles** required classes, without running every Spring context/database/broker test.
+- `includeTestsMatching` selects only the named test; `failOnNoMatchingTests = true` fails the task if no test matches the filter. Renaming the class must never turn into "0 tests, exit 0".
+- `./gradlew check` includes the architecture task via `dependsOn`, while retaining other Java plugin verification lifecycle tasks.
+- Since `ModuleArchitectureTest` also lives in the `test` source set, regular `./gradlew test` **may run it a second time**. This minor duplication is intentional; never exclude it from both tasks in the name of "optimization".
+- Running `architectureTest` outputs JUnit XML at `build/test-results/architectureTest` and HTML at `build/reports/tests/architectureTest` per standard Gradle layout.
 
-### Nếu architecture test bị `@Disabled` thì sao?
+### What If the Architecture Test Is Marked `@Disabled`?
 
-`failOnNoMatchingTests` bảo vệ trường hợp **không có test phù hợp**, nhưng một test được chọn rồi đánh dấu `@Disabled` có thể được report là `skipped` mà task vẫn PASS. Do đó CI cần thêm **evidence assertion**: test count phải dương, skipped count phải bằng 0 và report phải tồn tại. Bước này sẽ xuất hiện ở workflow phần 5.
+`failOnNoMatchingTests` guards against **zero matching tests**, yet a selected test marked `@Disabled` can be reported as `skipped` while the task still PASSES. Therefore CI needs an **evidence assertion**: test count must be positive, skipped count must be 0, and the report must exist. This step appears in section 5's workflow.
 
-### Mẫu dependency cần thiết
+### Required Dependency Sample
 
 ```groovy
 dependencies {
@@ -282,18 +282,18 @@ dependencies {
 }
 ```
 
-Các tọa độ trên là **mẫu cho dự án đã quản lý phiên bản tương thích bằng BOM**. Đối chiếu Spring Boot/Spring Modulith version thật của project khi thêm dependency. Không tự nhét một phiên bản starter khác vào một build đã có dependency management.
+These coordinates are a **template for projects already managing compatible versions via BOM**. Match your project's actual Spring Boot/Spring Modulith versions when adding dependencies. Never force a mismatched starter version into a build with existing dependency management.
 
-**Lưu ý về tính tự chứa:** đây là ví dụ **single-project Gradle Groovy DSL**. Với multi-project, điều chỉnh task/source set và đường dẫn report theo subproject chứa `ShopApplication`. Với Kotlin DSL, cú pháp cần đổi sang `build.gradle.kts`; không copy Groovy vào Kotlin file.
+**Self-containment note:** this is a **single-project Gradle Groovy DSL** example. In multi-project builds, adjust task/source set and report paths to the subproject owning `ShopApplication`. For Kotlin DSL, convert syntax to `build.gradle.kts`; do not paste Groovy into Kotlin files.
 
-## 5. CI bắt buộc: chạy kiến trúc sớm và xác nhận có test thật
+## 5. Mandatory CI: Running Architecture Early and Confirming Real Tests
 
-Ví dụ GitHub Actions tách hai job:
+Sample GitHub Actions splitting two jobs:
 
-- `architecture`: chạy test kiến trúc trước, fail sớm;
-- `module-tests`: chạy test suite sau khi gate kiến trúc đạt.
+- `architecture`: runs the architecture test first, failing fast;
+- `module-tests`: runs the test suite after the architecture gate passes.
 
-Để minh họa, project là Gradle single-module và task `architectureTest` được khai báo như phần 4.
+For illustration, the project is single-module Gradle with `architectureTest` declared as in section 4.
 
 ```yaml
 # .github/workflows/modulith-quality-gates.yml
@@ -368,85 +368,85 @@ jobs:
           ./gradlew --no-daemon --console=plain test
 ```
 
-### Vì sao workflow này không “làm màu”?
+### Why This Workflow Isn't Just "Window Dressing"
 
-1. Job `Architecture contract` **không có `continue-on-error: true`**. Khi `verify()` fail, job fail.
-2. Job này **không có path filter** cho chỉ Java source; vì các thay đổi `build.gradle`, plugin, module detection, package metadata cũng có thể tác động kiến trúc.
-3. `module-tests` có `needs: architecture`, nên nếu kiến trúc fail sẽ không chạy lane nặng. Điều này giảm chi phí CI khi PR có dependency sai.
-4. `architectureTest` dùng Gradle filter fail khi target test không còn được nhận diện.
-5. Bước `Verify actual test evidence` buộc có JUnit XML, số `tests` dương và `skipped=0`. Nó giảm nguy cơ test bị `@Disabled` nhưng job vẫn xanh.
-6. Report được upload kể cả khi test job fail; tùy nguyên nhân compile failure mà chưa có report, `if-no-files-found: warn` tránh làm mờ root cause.
-7. `test` ở job sau chạy suite tiêu chuẩn; khi cần chia integration tests theo lane riêng, phải giữ gate kiến trúc bắt buộc.
+1. Job `Architecture contract` **has no `continue-on-error: true`**. When `verify()` fails, the job fails.
+2. This job **has no path filter** restricted to Java sources; edits to `build.gradle`, plugins, module detection, or package metadata can also impact architecture.
+3. `module-tests` has `needs: architecture`, so if architecture fails, the heavy lane doesn't run. This cuts CI waste on PRs with illegal dependencies.
+4. `architectureTest` uses a Gradle filter that fails if the target test is no longer recognized.
+5. Step `Verify actual test evidence` requires JUnit XML, positive `tests` count, and `skipped=0`. It closes the risk of a `@Disabled` test yielding a green job.
+6. Reports upload even when the test job fails; when a compile failure prevents report generation, `if-no-files-found: warn` avoids obscuring the root cause.
+7. `test` in the downstream job runs the standard suite; when splitting integration tests into separate lanes, keep the architecture gate mandatory.
 
-**Hạn chế cần ghi rõ:** `grep` ở đây đọc thuộc tính trên Gradle JUnit XML mặc định, phù hợp ví dụ 1 test class. Với report tùy chỉnh hoặc nhiều class, nên thay bằng parser XML có kiểm tra `tests/failures/errors/skipped` tổng hợp, không dựa vào grep văn bản. Một report tồn tại với `tests>0` chỉ chứng minh số test chạy trong report đó, nên task filter/class name phải được review cùng CI.
+**Limitation to note:** `grep` here parses attributes on Gradle's default JUnit XML, suited for a single-class example. For custom reports or multiple classes, replace with an XML parser verifying aggregated `tests/failures/errors/skipped`, rather than relying on text grep. An existing report with `tests>0` only proves tests ran in that report, so task filters/class names must be reviewed alongside CI.
 
-### Required check mới thực sự chặn merge
+### Only a Required Check Actually Blocks Merging
 
-YAML có job fail chưa đủ nếu branch protection không yêu cầu check đó. Repository owner cần cấu hình **required status check** cho job `Architecture contract` (và `Module and integration tests` hoặc gate tương ứng), không cho merge khi job bị skip/fail.
+Having a failing job in YAML is insufficient if branch protection does not require that check. Repository owners must configure a **required status check** for `Architecture contract` (and `Module and integration tests` or the corresponding gate), blocking merges when jobs are skipped or failed.
 
-Nếu dùng rulesets/branch protection với workflow khác, kiểm tra **tên check và sự kiện kích hoạt thực tế**. Tránh đặt toàn workflow sau `paths:` filtering khiến một required check không chạy; tùy cấu hình GitHub, trạng thái pending/skipped có thể gây kẹt hoặc bỏ bảo vệ theo cách không mong muốn. Lựa chọn an toàn cho bài là **architecture gate chạy ở mọi PR**.
+When configuring rulesets/branch protection across workflows, verify **exact check names and actual event triggers**. Avoid placing the whole workflow behind `paths:` filtering that stops a required check from running; depending on GitHub settings, pending/skipped states can stall PRs or silently drop protection. The safe choice for this lesson is **the architecture gate running on every PR**.
 
-## 6. Tối ưu thời gian có đo lường, không làm yếu `verify()`
+## 6. Measured Time Optimization Without Weakening `verify()`
 
-Sau khi đã có task kiến trúc riêng, tối ưu theo **nút thắt đã đo**.
+Once you have a dedicated architecture task, optimize according to **measured bottlenecks**.
 
-| Nút thắt | Tối ưu ưu tiên | Giữ lại bằng chứng gì? |
+| Bottleneck | Priority Optimization | Evidence to Preserve |
 | --- | --- | --- |
-| Dependency download chậm | Gradle dependency cache/mirror đáng tin | Artifact/dependency versions xác định |
-| Compile nặng | Incremental compilation, tránh `clean` không cần thiết | Class files đúng source/current inputs |
-| Configuration phase chậm | Configuration cache **nếu project/plugins tương thích** | Re-run test khi inputs thay đổi |
-| Architecture import chậm | Giữ root package và module detection đúng phạm vi | Toàn bộ module cần bảo vệ vẫn được kiểm |
-| `@SpringBootTest` khởi động chậm | Không đặt Spring context vào test architecture | `ApplicationModules.verify()` vẫn chạy |
-| DB/Kafka integration lâu | Tách lane, fixture phù hợp, parallel có kiểm soát | Integration assertions không bị xóa |
-| Test chạy lặp nhiều lần | Hạn chế task trùng khi đã có gate bắt buộc | Không tạo “0 tests” hoặc skip âm thầm |
-| Runner cold start | Cache toolchain/dependencies phù hợp chính sách | JUnit report và required check vẫn có |
+| Slow dependency downloads | Reliable Gradle dependency cache/mirror | Deterministic artifact/dependency versions |
+| Heavy compilation | Incremental compilation, avoid unnecessary `clean` | Class files match current sources/inputs |
+| Slow configuration phase | Configuration cache **if project/plugins are compatible** | Re-run tests when inputs change |
+| Slow architecture import | Keep root package and module detection properly scoped | All modules needing protection are still verified |
+| Slow `@SpringBootTest` startup | Never put a Spring context into the architecture test | `ApplicationModules.verify()` still runs |
+| Slow DB/Kafka integration | Separate lanes, right-sized fixtures, controlled parallelism | Integration assertions are never deleted |
+| Repeatedly running same tests | Reduce redundant task runs once required gates exist | Never create "0 tests" or silent skips |
+| Runner cold start | Policy-compliant toolchain/dependency caching | JUnit report and required check remain present |
 
-### Không tối ưu bằng cách thu nhỏ mô hình sai
+### Don't Optimize by Shrinking the Wrong Model
 
-Một mẹo dễ gây hại là thay:
+A harmful shortcut is replacing:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-bằng một phân tích package nhỏ chỉ chứa `orders` mà **bỏ hẳn `catalog`/các module khác**. Việc này có thể khiến test nhanh hơn vì đã ngừng kiểm tra những dependency cần bảo vệ.
+with a narrow package scan covering only `orders` while **omitting `catalog`/other modules**. That may run faster precisely because it stopped checking the dependencies it was meant to guard.
 
-Tối ưu hợp lệ cần giữ **cùng tập module và quy tắc cần kiểm chứng**. Nếu ứng dụng có mô hình module tùy chỉnh, hãy dùng root/config đúng thiết kế. Một hiệu năng tốt nhờ ít kiểm tra hơn không phải tối ưu chất lượng.
+Valid optimization preserves **the same module set and verification rules**. If the app uses a custom module layout, configure the root/discovery cleanly per design. Better speed achieved by checking less is not quality optimization.
 
-### Cache là công cụ, không phải lý do bỏ test
+### Caching Is a Tool, Not an Excuse to Skip Tests
 
-Gradle có thể tái sử dụng task outputs hợp lệ khi inputs không đổi. Đây là hành vi bình thường, nhưng CI vẫn cần:
+Gradle can reuse valid task outputs when inputs haven't changed. That is normal behavior, yet CI must still:
 
-- Chạy hoặc xác nhận `architectureTest` được coi là dependency bắt buộc.
-- Bảo đảm input classpath/source/config là một phần của cache key đúng.
-- Lưu và đọc JUnit report phù hợp; không tin một dòng `BUILD SUCCESSFUL` khi task test không có bằng chứng.
-- Khi nghi vấn lỗi cache, chạy lại với `--rerun-tasks` **chỉ để chẩn đoán**, không bật mặc định trên mọi PR.
-- Không dùng `-x architectureTest` trong PR lane.
+- Execute or require `architectureTest` as a mandatory dependency.
+- Ensure classpath/source/config inputs are properly included in the cache key.
+- Archive and verify the JUnit report; never trust a `BUILD SUCCESSFUL` line when the test task has no evidence.
+- When suspecting cache corruption, re-run with `--rerun-tasks` **only for diagnosis**, never enabled by default on every PR.
+- Never pass `-x architectureTest` in PR lanes.
 
-**Không có “magic flag”** giúp giữ nguyên mọi cam kết kiến trúc nhưng bỏ qua hoàn toàn phần phân tích. Hãy đo và giảm phần thừa ở compile/config/integration trước.
+**There is no "magic flag"** that preserves all architectural guarantees while skipping analysis altogether. Measure and trim waste in compilation/configuration/integration first.
 
-### Một khác biệt quan trọng khi chạy song song
+### An Important Distinction When Running in Parallel
 
-Các integration tests có thể dùng nhiều threads/containers; đổi `maxParallelForks` quá cao có thể khiến máy CI nghẽn tài nguyên, tạo flaky tests và còn chậm hơn. Architecture test chỉ một class thường không được lợi từ nhiều fork; ưu tiên một fork và cache classpath hợp lệ hơn là tăng concurrency mù.
+Integration tests can use multiple threads/containers; setting `maxParallelForks` too high can starve CI runners, induce flakiness, and run even slower. A single-class architecture test rarely benefits from multiple forks; prefer one fork with a warm classpath cache over blindly raising concurrency.
 
-## 7. Giữ architecture gate riêng nhưng không bỏ module/event/database gates
+## 7. Keeping the Architecture Gate Separate Without Dropping Module/Event/Database Gates
 
-Tối ưu `architectureTest` **không có nghĩa** mọi test khác đều phải chạy cùng tốc độ hoặc nằm cùng job.
+Optimizing `architectureTest` **does not mean** every other test must run at the same speed or inside the same job.
 
-Một phân tầng đúng:
+A sound tiering layout:
 
-| Lane | Công cụ | Phải chạy khi nào? |
+| Lane | Tooling | When Must It Run? |
 | --- | --- | --- |
-| **Architecture** | JUnit `ApplicationModules.verify()` | Mọi PR/required check, sớm |
-| **Module behavior** | `@ApplicationModuleTest`, Mockito override đúng boundary | PR, trước merge |
-| **Event behavior** | `PublishedEvents` hoặc `Scenario` theo contract | PR/integration gate phù hợp |
-| **Persistence** | JPA/JDBC + Testcontainers | Required trước phát hành nếu sửa dữ liệu/transaction |
-| **External messaging** | Kafka/RabbitMQ + contract/integration | Required trước phát hành nếu event delivery là hợp đồng |
-| **Deployment smoke** | Config/profile/adapter thật ở môi trường tương ứng | Trước khi rollout hoặc tại deployment gate |
+| **Architecture** | JUnit `ApplicationModules.verify()` | Every PR/required check, early |
+| **Module behavior** | `@ApplicationModuleTest`, boundary-aligned Mockito overrides | PR, pre-merge |
+| **Event behavior** | `PublishedEvents` or `Scenario` per contract | PR/appropriate integration gate |
+| **Persistence** | JPA/JDBC + Testcontainers | Required pre-release when changing data/transactions |
+| **External messaging** | Kafka/RabbitMQ + contract/integration | Required pre-release when event delivery is a contract |
+| **Deployment smoke** | Real configs/profiles/adapters in matching environment | Before rollout or at deployment gate |
 
-### Ví dụ module behavior không được lẫn vào test kiến trúc
+### Example of Module Behavior Kept Out of Architecture Tests
 
-Giả sử `orders` công bố `OrderRequested` sau khi kiểm tra giá:
+Suppose `orders` publishes `OrderRequested` after a price check:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderRequested.java
@@ -457,12 +457,12 @@ public record OrderRequested(
 }
 ```
 
-Một `@ApplicationModuleTest` có thể dùng collaborator public API `CatalogLookup` được mock:
+An `@ApplicationModuleTest` can use a mocked `CatalogLookup` public API collaborator:
 
 ```java
-// Fragment trong test ở package com.example.shop.orders.
-// Cần OrderRequestService thực, @MockitoBean CatalogLookup,
-// @Autowired service và @ApplicationModuleTest.
+// Test fragment in package com.example.shop.orders.
+// Requires real OrderRequestService, @MockitoBean CatalogLookup,
+// @Autowired service, and @ApplicationModuleTest.
 given(catalog.isAvailable("SKU-1")).willReturn(true);
 
 orders.request("ORD-1", "SKU-1");
@@ -473,22 +473,22 @@ assertThat(events.ofType(OrderRequested.class))
         assertThat(e.orderId()).isEqualTo("ORD-1"));
 ```
 
-Đây **chỉ là fragment**, không phải lớp test chạy độc lập: `OrderRequestService` và các fixture cần được định nghĩa trong ứng dụng thực. Nó minh họa một assertion hành vi khác `verify()`. `PublishedEvents` chỉ chứng minh sự kiện được công bố trong Spring context; nó không xác nhận commit hoặc broker acknowledgement.
+This is **only a fragment**, not a standalone runnable test class: `OrderRequestService` and fixtures must exist in the real app. It illustrates a behavioral assertion distinct from `verify()`. `PublishedEvents` only proves the event was published inside the Spring context; it does not confirm commits or broker acknowledgements.
 
-Khi tích hợp `@TransactionalEventListener(AFTER_COMMIT)` hay `@ApplicationModuleListener`, test phải tạo transaction commit đúng và chờ **điều kiện nghiệp vụ** có timeout hữu hạn; không đặt `Thread.sleep(...)` rồi coi kết quả là hợp đồng. Với database, giữ repository/schema thật và Testcontainers khi cần kiểm tra rollback/unique constraint.
+When integrating `@TransactionalEventListener(AFTER_COMMIT)` or `@ApplicationModuleListener`, tests must commit real transactions and await **a business condition** with a finite timeout; never use `Thread.sleep(...)` as contract proof. For databases, use real repositories/schemas and Testcontainers when verifying rollbacks or unique constraints.
 
-**Chiến lược đúng cho build chậm:** architecture lane nhanh chặn structural regressions trước; những lane khác được tối ưu/cô lập theo chi phí nhưng vẫn có lịch chạy và mức bắt buộc phù hợp rủi ro. Không đẩy tất cả về nightly nếu requirement yêu cầu gate trước merge hoặc release.
+**Right strategy for slow builds:** the fast architecture lane blocks structural regressions early; heavier lanes are optimized/isolated by cost yet retain schedules and enforcement matching risk. Never push everything to nightly if requirements demand pre-merge or pre-release gates.
 
-## 8. Tự kiểm chứng rằng gate thực sự bắt lỗi và không thể bị vô hiệu hóa âm thầm
+## 8. Proving the Gate Actually Catches Faults and Cannot Be Silently Disabled
 
-Một pipeline chỉ đáng tin nếu có thể **cố ý phá một quy tắc** và quan sát kết quả như mong đợi. Thực hiện các thí nghiệm sau trên branch/PR thử nghiệm, không merge code sai:
+A pipeline is only trustworthy if you can **intentionally break a rule** and observe the expected failure. Perform these experiments on a test branch/PR; never merge broken code:
 
-### Thử nghiệm A — Vi phạm architectural boundary
+### Experiment A — Architectural Boundary Violation
 
-Giả định `catalog.internal.CatalogRepository` là Java `public` nhưng không được công bố làm module API. Thêm một phụ thuộc thực từ `orders` đến kiểu đó.
+Assume `catalog.internal.CatalogRepository` is Java `public` yet not exposed as a module API. Add a real dependency from `orders` to that type.
 
 ```java
-// PHẢN VÍ DỤ — chỉ đặt trong branch thử nghiệm.
+// COUNTER-EXAMPLE — place only on a test branch.
 package com.example.shop.orders.internal;
 
 import com.example.shop.catalog.internal.CatalogRepository;
@@ -503,30 +503,30 @@ class WrongCatalogDependency {
 }
 ```
 
-Dự đoán:
+Expected:
 
-- Java có thể compile nếu visibility và dependencies đủ.
-- `architectureTest` phải **FAIL** vì `orders` dùng internal API module `catalog` theo ranh giới mặc định.
-- `Architecture contract` phải đỏ, job `module-tests` có `needs` không tiếp tục.
-- JUnit report giữ failure details.
-- Sau đó **revert code vi phạm**; không sửa test bằng cách mở rộng allowed dependencies.
+- Java compiles if visibility and dependencies permit.
+- `architectureTest` must **FAIL** because `orders` uses `catalog`'s internal API under default boundaries.
+- `Architecture contract` turns red; `module-tests` with `needs` does not proceed.
+- JUnit report preserves failure details.
+- Afterward **revert the violating code**; do not fix the test by widening allowed dependencies.
 
-**Điều kiện:** ví dụ `CatalogRepository` ở đây là một kiểu công khai **giả định** trong package internal. Không tự sửa implementation thật để “tạo” kiểu đó trong bài; mục tiêu là kiểm chứng policy tại repository đang sử dụng.
+**Condition:** `CatalogRepository` here is a **hypothetical** public class inside an internal package. Do not alter real production implementations just to "fabricate" one in the lesson; the goal is verifying policy in your actual repository.
 
-### Thử nghiệm B — Đổi tên hoặc gỡ test kiến trúc
+### Experiment B — Renaming or Removing the Architecture Test
 
-Tạm thời đổi tên `ModuleArchitectureTest` thành `ModuleBoundaryCheck` nhưng **không sửa `includeTestsMatching`**. Expected: `architectureTest` FAIL do không còn match.
+Temporarily rename `ModuleArchitectureTest` to `ModuleBoundaryCheck` without **updating `includeTestsMatching`**. Expected: `architectureTest` FAILS due to no matching test.
 
-Tạm thời đánh dấu `@Disabled` lên method `enforcesApplicationModuleBoundaries`. Expected: report có `skipped>0` và bước `Verify actual test evidence` FAIL.
+Temporarily mark `@Disabled` on `enforcesApplicationModuleBoundaries`. Expected: report shows `skipped>0` and step `Verify actual test evidence` FAILS.
 
-Nếu một trong hai trường hợp job vẫn xanh, **gate đang có lỗ hổng** dù YAML trông có vẻ hợp lý.
+If the job stays green in either case, **the gate has a hole** even if the YAML looks reasonable.
 
-### Thử nghiệm C — Bỏ qua job bằng CI condition
+### Experiment C — Skipping the Job via CI Condition
 
-Một thay đổi đề xuất:
+A proposed edit:
 
 ```yaml
-# PHẢN VÍ DỤ: kiến trúc có thể bị bỏ qua.
+# COUNTER-EXAMPLE: architecture can be skipped.
 jobs:
   architecture:
     if: false
@@ -535,101 +535,101 @@ jobs:
       - run: ./gradlew architectureTest
 ```
 
-Không chấp nhận đề xuất này. Required check/branch ruleset phải được thiết kế để **không cho merge khi architecture job không thực sự đạt điều kiện**. Kiểm tra trên branch thử nghiệm, không suy luận từ tên job.
+Reject this proposal. Required checks/branch rulesets must ensure **merges are blocked whenever the architecture job did not genuinely pass**. Verify on a test branch, rather than guessing from job names.
 
-### Bảng kết quả phải quan sát được
+### Observable Results Table
 
-| Thí nghiệm | Kỳ vọng |
+| Experiment | Expected |
 | --- | --- |
-| Code hợp lệ, test đầy đủ | `Architecture contract` PASS; XML có tests dương, skipped 0 |
-| Import `catalog.internal` trái quy tắc | `architectureTest` FAIL, PR không merge |
-| Class test bị đổi tên | Gradle filter FAIL, không có silent PASS |
-| Test bị `@Disabled` | Evidence assertion FAIL |
-| `-x architectureTest` ở một lệnh không phải CI | `check` có thể bị ép skip ở lệnh đó; **CI không được dùng lệnh ấy** |
-| DB/Kafka integration chậm nhưng architecture đúng | Architecture PASS sớm; lane integration tiếp tục kiểm chứng riêng |
+| Valid code, complete tests | `Architecture contract` PASSES; XML has positive tests, 0 skipped |
+| Illegal import of `catalog.internal` | `architectureTest` FAILS, PR cannot merge |
+| Test class renamed | Gradle filter FAILS, no silent PASS |
+| Test marked `@Disabled` | Evidence assertion FAILS |
+| `-x architectureTest` in a non-CI command | `check` may be forced to skip locally; **CI must never use that command** |
+| Slow DB/Kafka integration while architecture is valid | Architecture PASSES early; integration lane verifies separately |
 
-**Cảnh báo về `-x`:** người dùng vẫn có thể ép Gradle bỏ một task khi chạy local. Quality gate là ràng buộc của **CI required check** và quyền cấu hình repository, không phải một phép màu khiến mọi lệnh local không thể skip.
+**Warning on `-x`:** developers can still force Gradle to skip a task locally. A quality gate is enforced by **CI required checks** and repository permissions, not magic preventing every local skip flag.
 
-## 9. Khi architecture test vẫn chậm: xử lý theo nguyên nhân, không theo cảm giác
+## 9. When the Architecture Test Itself Is Slow: Fix the Cause, Not by Guessing
 
-Có những codebase lớn mà việc phân tích dependency module cũng tốn thời gian đáng kể. Hãy dùng kết quả profiling ở mục 2 để chọn xử lý:
+In large codebases, analyzing module dependencies can also take noticeable time. Use section 2's profiling data to choose the fix:
 
-| Triệu chứng | Giả thuyết cần kiểm | Hành động |
+| Symptom | Hypothesis to Test | Action |
 | --- | --- | --- |
-| `architectureTest` chậm ngay lần đầu, lần sau nhanh | Cold dependency/compile/cache | Kiểm tra dependency cache và incremental compile |
-| Mỗi lần đều chậm trước khi JUnit bắt đầu | Task configuration, annotation processing, test compilation | Đọc Gradle `--profile`/task timings |
-| Chỉ chậm trong `verify()` | Classpath/import/module discovery quá rộng | Rà root package, module detection, artifact/classpath không cần thiết nhưng **không bỏ module có nghĩa vụ kiểm** |
-| Chậm khi start container | Architecture test đã kéo theo Spring/integration setup | Bỏ `@SpringBootTest`/container setup khỏi class kiến trúc, tách đúng lane |
-| Context reload liên tục | Module tests khác không tái sử dụng cache do profile/mock khác | Tối ưu test configuration ở lane behavior, không bỏ `verify()` |
-| CI thường xuyên timeout | Runner thiếu CPU/RAM hoặc concurrency quá cao | Đo hardware/resource contention, giảm fork/tách job |
-| Test architecture có lúc PASS/FAIL cùng commit | Khác classpath/test selection/cache, race ở dữ liệu test phụ trợ | Điều tra log; không coi cycle/internal import là “flake đã được retry chữa” |
-| Required check không thấy chạy trên vài PR | Workflow paths/if/branch rules | Sửa event trigger và branch protection |
-| CI xanh bất ngờ dù không có XML | Target test bị bỏ hoặc report path sai | Bật fail-on-no-match và evidence assertion |
+| `architectureTest` is slow only the first time, fast afterward | Cold dependencies/compile/cache | Check dependency cache and incremental compilation |
+| Slow every time before JUnit starts | Task configuration, annotation processing, test compilation | Inspect Gradle `--profile`/task timings |
+| Slow exclusively inside `verify()` | Overly broad classpath/imports/module discovery | Audit root package, module detection, unnecessary artifacts/classpath **without dropping modules that must be verified** |
+| Slow starting containers | Architecture test pulled in Spring/integration setup | Remove `@SpringBootTest`/container setup from architecture class; separate lanes |
+| Continuous context reloads | Other module tests fail to reuse cache due to varying profiles/mocks | Optimize test config in the behavior lane; never drop `verify()` |
+| Frequent CI timeouts | Runner lacks CPU/RAM or excessive concurrency | Measure hardware/resource contention; reduce forks/split jobs |
+| Architecture test alternates PASS/FAIL on same commit | Differing classpath/test selection/cache, or auxiliary test data race | Inspect logs; never treat cycles/internal imports as "flakes fixed by retry" |
+| Required check doesn't run on some PRs | Workflow `paths`/`if`/branch rules | Fix event triggers and branch protection |
+| Unexpected green CI with missing XML | Target test dropped or wrong report path | Enable fail-on-no-match and evidence assertions |
 
-### Ba phản ứng cần tránh
+### Three Reactions to Avoid
 
-1. **Bỏ `ApplicationModules.verify()` khỏi PR rồi chỉ chạy nightly.** Nếu dependency sai được merge, nightly phát hiện quá muộn. Có thể thêm nightly cho bài stress nặng, nhưng architecture gate nhanh vẫn phải bắt buộc.
-2. **Chạy toàn bộ `@SpringBootTest` chỉ để verify dependency.** Điều này làm phép kiểm cấu trúc chịu chi phí của database/config/HTTP mà nó không cần.
-3. **Tăng retry khi lỗi verify do import sai.** Dependency cycle/internal access là lỗi của source/classpath hiện tại; retry không sửa hợp đồng và làm CI lâu hơn.
+1. **Dropping `ApplicationModules.verify()` from PRs and running it only nightly.** If bad dependencies merge, nightly catches them too late. Nightly can host heavy stress tests, while the fast architecture gate stays mandatory.
+2. **Running full `@SpringBootTest` just to verify dependencies.** This burdens structural checks with database/config/HTTP overhead they don't need.
+3. **Adding retries when `verify()` fails on bad imports.** Dependency cycles/internal access are errors in current source/classpath; retries won't fix contracts and only lengthen CI.
 
-Nếu phải lập mục tiêu hiệu năng, đặt ngân sách thực tế dựa trên số đo và hardware CI (ví dụ “architecture job p95 dưới X phút”) nhưng **không biến timeout nhỏ tùy ý thành lý do skip**. Khi vượt ngân sách, điều tra bottleneck; gate vẫn không được vô hiệu hóa.
+If performance targets are required, set realistic budgets from measurements and CI hardware (e.g., "architecture job p95 under X minutes"), yet **never turn an arbitrary tight timeout into an excuse to skip**. When over budget, investigate the bottleneck; the gate stays enforced.
 
-## 10. Checklist và bài tập triển khai quality gate bền vững
+## 10. Checklist and Exercises for Building a Sustainable Quality Gate
 
-### Checklist trước khi merge workflow
+### Pre-Merge Workflow Checklist
 
-- [ ] Có `ModuleArchitectureTest` thuần JUnit, gọi `ApplicationModules.of(...).verify()` trên đúng application root.
-- [ ] `@ApplicationModule(allowedDependencies=...)` và public/internal API được công bố có chủ đích.
-- [ ] Architecture test **không** bootstrap Spring context hoặc Testcontainers chỉ để kiểm graph.
-- [ ] Có Gradle `architectureTest` chọn đúng test, `failOnNoMatchingTests=true`.
-- [ ] `check` phụ thuộc `architectureTest`, không có logic skip ngầm.
-- [ ] CI chạy architecture gate trên mọi PR được bảo vệ, **không path filter thiếu kiểm soát**.
-- [ ] Job `Architecture contract` là required status check/branch ruleset, không `continue-on-error`.
-- [ ] JUnit XML chứa `tests>0`, `skipped=0`; failure artifacts được giữ.
-- [ ] Không dùng `-x test`, `-x architectureTest`, `@Disabled` hay `if: false` để giải quyết chậm.
-- [ ] Đã đo riêng compile, architecture verification và integration time.
-- [ ] Gradle cache/incremental build được cấu hình an toàn; không ép rerun mọi task vô ích.
-- [ ] Module behavior, event, JPA và messaging gates có lane rõ, không bị bỏ vĩnh viễn.
-- [ ] Đã chạy một thử nghiệm cố ý vi phạm internal boundary và xác nhận job đỏ.
-- [ ] Đã thử đổi tên/disable test và xác nhận CI **không** xanh giả.
-- [ ] Với multi-project/custom Gradle task, đã chỉnh filter và report path đúng nơi chạy test.
+- [ ] Pure JUnit `ModuleArchitectureTest` exists, calling `ApplicationModules.of(...).verify()` on the right application root.
+- [ ] `@ApplicationModule(allowedDependencies=...)` and public/internal APIs are intentionally declared.
+- [ ] Architecture test **does not** bootstrap Spring contexts or Testcontainers just to verify the graph.
+- [ ] Gradle `architectureTest` selects the exact test with `failOnNoMatchingTests=true`.
+- [ ] `check` depends on `architectureTest`, with no hidden skip logic.
+- [ ] CI runs the architecture gate on every protected PR, **with no uncontrolled path filters**.
+- [ ] `Architecture contract` job is a required status check/branch ruleset, without `continue-on-error`.
+- [ ] JUnit XML shows `tests>0`, `skipped=0`; failure artifacts are preserved.
+- [ ] Never uses `-x test`, `-x architectureTest`, `@Disabled`, or `if: false` to work around slowness.
+- [ ] Compilation, architecture verification, and integration times are measured separately.
+- [ ] Gradle cache/incremental builds are safely configured; tasks aren't unnecessarily forced to rerun.
+- [ ] Module behavior, event, JPA, and messaging gates have clear lanes and are never permanently dropped.
+- [ ] An intentional internal-boundary violation test was run and confirmed to turn the job red.
+- [ ] Renaming/disabling the test was tested and confirmed CI **does not** turn falsely green.
+- [ ] In multi-project/custom Gradle setups, filters and report paths point to where tests actually run.
 
-### Bài tập A — Chọn cách rút ngắn build
+### Exercise A — Choosing How to Shorten the Build
 
-CI mất 14 phút, trong đó biên dịch 1 phút, `ModuleArchitectureTest` 3 giây, Kafka/JPA integration 12 phút. Chọn một:
+CI takes 14 minutes: 1 minute compiling, 3 seconds running `ModuleArchitectureTest`, and 12 minutes running Kafka/JPA integration tests. Pick one:
 
-- **A:** bỏ `ApplicationModules.verify()` để giảm thời gian;
-- **B:** chạy `architectureTest` trước và tách integration thành lane có cache/fixture tốt hơn;
-- **C:** bật `continue-on-error: true` cho test architecture.
+- **A:** drop `ApplicationModules.verify()` to save time;
+- **B:** run `architectureTest` first and separate integration tests into a lane with better caching/fixtures;
+- **C:** enable `continue-on-error: true` on architecture tests.
 
-**Đáp án:** **B**. Hai cách còn lại đánh đổi chất lượng để tiết kiệm không đáng kể hoặc tạo gate không còn hiệu lực. Nếu integration là điều kiện phát hành, vẫn phải có required gate phù hợp trước release.
+**Answer:** **B**. The other options trade away quality for negligible gains or render the gate toothless. If integration tests are a release condition, keep an appropriate required gate before release.
 
-### Bài tập B — Test không còn được discover
+### Exercise B — Test No Longer Discovered
 
-Một developer đổi tên `ModuleArchitectureTest`, nhưng task Gradle vẫn match class cũ. Điều gì phải xảy ra?
+A developer renames `ModuleArchitectureTest`, while the Gradle task still matches the old class name. What must happen?
 
-**Đáp án:** `failOnNoMatchingTests=true` khiến `architectureTest` fail. Nếu task vẫn xanh, kiểm tra cấu hình filter và Gradle/JUnit versions. Đồng thời kiểm JUnit XML để tránh trường hợp test match nhưng bị `@Disabled`.
+**Answer:** `failOnNoMatchingTests=true` causes `architectureTest` to fail. If the task still passes green, inspect filter configuration and Gradle/JUnit versions. Also inspect JUnit XML to catch cases where the test matches yet is marked `@Disabled`.
 
-### Bài tập C — Đánh giá một PR “tối ưu” sai
+### Exercise C — Reviewing a Flawed "Optimization" PR
 
-PR thêm cấu hình vô hiệu hóa task:
+A PR adds configuration disabling the task:
 
 ```groovy
 tasks.named('architectureTest') {
-    enabled = false // PHẢN VÍ DỤ: không thực thi verification.
+    enabled = false // COUNTER-EXAMPLE: skips running verification.
 }
 ```
 
-Đoạn Gradle trên có thể khiến task bị **SKIPPED** ngay cả khi nó vẫn nằm trong dependency graph của `check`. Khi review, phải yêu cầu bỏ `enabled = false`, giữ `check.dependsOn(architectureTest)` và required CI job, sau đó đo lại bottleneck. Không chấp nhận một build xanh vì task kiến trúc không thực thi.
+This Gradle snippet causes the task to be **SKIPPED** even though it stays in `check`'s dependency graph. During review, demand removing `enabled = false`, keeping `check.dependsOn(architectureTest)` and the required CI job, then re-measuring bottlenecks. Never accept a build that turned green by skipping architecture verification.
 
 ### Definition of Done
 
-Một triển khai đạt yêu cầu khi:
+An implementation meets requirements when:
 
-1. **Hợp đồng kiến trúc được diễn đạt thành test có thể chạy.**
-2. **Test được chọn, thực sự thực thi và có JUnit report** trên PR.
-3. **Vi phạm module làm required check thất bại**, không có đường tắt bỏ qua.
-4. **Thời gian build được cải thiện bằng đo/tối ưu**, không bằng giảm mức kiểm chứng.
-5. **Behavior/integration gates vẫn tồn tại** cho các cam kết event, transaction, database hoặc messaging.
+1. **Architectural contracts are expressed as runnable tests.**
+2. **Tests are selected, actually executed, and produce JUnit reports** on PRs.
+3. **Module violations fail the required check**, with no bypass shortcuts.
+4. **Build times improve through measurement/optimization**, not by lowering verification rigor.
+5. **Behavior/integration gates remain in place** for event, transaction, database, or messaging commitments.
 
-**Ghi nhớ:** `ApplicationModules.verify()` là một **quality gate kiến trúc** chứ không phải phụ phẩm của test suite dài. Nếu build chậm, hãy đo thời gian, tách `architectureTest` thuần JUnit, dùng Gradle/CI cache đúng cách và đưa job thành required check có bằng chứng `tests>0`. Giải pháp đúng giúp pipeline nhanh hơn **mà vẫn chặn import internal, dependency cycle và vi phạm quy tắc module trước khi merge**.
+**Remember:** `ApplicationModules.verify()` is an **architectural quality gate**, not a byproduct of a long test suite. When builds are slow, measure phases, isolate a pure-JUnit `architectureTest`, apply Gradle/CI caching properly, and enforce the job as a required check with `tests>0` evidence. The right solution makes pipelines faster **while still blocking internal imports, dependency cycles, and module rule violations before merge**.

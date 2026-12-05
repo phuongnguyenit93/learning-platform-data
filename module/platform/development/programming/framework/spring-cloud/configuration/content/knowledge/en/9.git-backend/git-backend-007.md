@@ -1,50 +1,50 @@
-# Ánh xạ nhiều repository bằng mẫu tên ứng dụng và profile
+# Mapping Multiple Repositories by Application Name and Profile Patterns
 
-Khi số lượng ứng dụng và môi trường tăng lên, một Git repository duy nhất có thể trở nên khó quản lý: nhiều nhóm cùng thay đổi cấu hình, quyền đọc/ghi khác nhau và lịch phát hành không giống nhau. Spring Cloud Config Server cho phép khai báo nhiều Git repository và chọn repository dựa trên tên ứng dụng hoặc kết hợp tên ứng dụng với profile.
+As the number of applications and environments grows, a single Git repository can become difficult to manage: multiple teams modify configuration together, read/write permissions differ, and release schedules diverge. Spring Cloud Config Server allows declaring multiple Git repositories and selecting a repository based on the application name or a combination of application name and profile.
 
-Cơ chế này giúp tách quyền sở hữu và vòng đời cấu hình. Ví dụ, cấu hình của nhóm thanh toán có thể nằm trong repository riêng, cấu hình production có thể được quản lý bởi một quy trình phát hành chặt hơn, còn các ứng dụng nhỏ vẫn dùng repository mặc định. Để thiết kế đúng, cần hiểu cách `pattern` khớp với application/profile, thứ tự chọn repository và vai trò độc lập của Git label.
+This mechanism helps separate ownership and configuration lifecycles. For example, the payments team's configuration can live in a separate repository, production configuration can be governed by a stricter release process, while smaller applications continue using the default repository. To design this properly, you need to understand how `pattern` matches application/profile, the repository selection order, and the independent role of Git labels.
 
-## 1. Vì sao cần ánh xạ nhiều Git repository?
+## 1. Why map multiple Git repositories?
 
-Một repository tập trung phù hợp khi các ứng dụng có cùng quy trình quản lý và quyền truy cập. Khi tổ chức phát triển, có thể xuất hiện nhu cầu:
+A single centralized repository works well when applications share the same governance and access controls. As an organization grows, needs may emerge such as:
 
-- Nhóm thanh toán quản lý cấu hình trong repository chỉ nhóm đó được ghi.
-- Các ứng dụng thuộc môi trường production dùng repository hoặc nhánh đã được phê duyệt riêng.
-- Các ứng dụng theo nhóm sản phẩm cần lịch phát hành cấu hình độc lập.
-- Một số dịch vụ cần search path hoặc Git label mặc định khác.
-- Repository mặc định tiếp tục phục vụ các ứng dụng chưa có quy tắc định tuyến riêng.
+- The payments team managing configuration in a repository where only that team has write access.
+- Production applications using a separate approved repository or branch.
+- Applications grouped by product requiring independent configuration release schedules.
+- Certain services needing different `search-paths` or default Git labels.
+- A default repository continuing to serve applications without dedicated routing rules.
 
-Git backend của Config Server hỗ trợ cấu hình `repos`, trong đó mỗi entry có một hoặc nhiều pattern cùng URI repository. Khi nhận request, server so khớp application/profile để chọn repository phù hợp. Entry có thể cấu hình URI, label mặc định, search paths và thông tin kết nối Git riêng.
+Config Server's Git backend supports `repos` configuration, where each entry defines one or more patterns alongside a repository URI. When a request arrives, the server matches application/profile to pick the right repository. Each entry can configure its own URI, default label, `search-paths`, and Git connection credentials.
 
-## 2. Phân biệt application, profile và label
+## 2. Distinguishing application, profile, and label
 
-Config Server nhận request Environment với dạng phổ biến:
+Config Server commonly receives Environment requests in the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ba thành phần này có vai trò khác nhau:
+These three components serve different roles:
 
-| Thành phần | Ví dụ | Dùng để làm gì? |
+| Component | Example | What is it used for? |
 |---|---|---|
-| Application | `payment-service` | Xác định ứng dụng cần lấy cấu hình |
-| Profile | `prod` | Xác định cấu hình theo môi trường hoặc nhóm hành vi |
-| Label | `release-2026.11` | Chọn branch, tag hoặc Git ref bên trong repository đã chọn |
+| Application | `payment-service` | Identifies the application requesting configuration |
+| Profile | `prod` | Identifies environment-specific or behavior-group configuration |
+| Label | `release-2026.11` | Selects the branch, tag, or Git ref inside the chosen repository |
 
-`pattern` quyết định repository nào phục vụ application hoặc cặp application/profile. `label` sau đó chọn phiên bản cấu hình bên trong repository đó. Vì vậy, đổi label không tự chuyển request sang một repository khác; đổi profile có thể làm request khớp một pattern khác nếu pattern chứa profile.
+`pattern` determines which repository serves an application or an application/profile pair. `label` then selects the configuration version inside that repository. Therefore, changing the label does not automatically switch the request to another repository; changing the profile can make a request match a different pattern if the pattern includes profiles.
 
-Ví dụ:
+Example:
 
 ```text
 GET /payment-service/prod/main
 ```
 
-Request này có application `payment-service`, profile `prod` và label `main`. Config Server dùng application/profile để tìm repository, rồi đọc ref `main` trong repository được chọn.
+This request has application `payment-service`, profile `prod`, and label `main`. Config Server uses application/profile to locate the repository, then reads ref `main` inside the chosen repository.
 
-## 3. Cấu hình nhiều repository bằng `repos`
+## 3. Configuring multiple repositories with `repos`
 
-Có thể khai báo một URI Git mặc định ở cấp `git` và các repository chuyên biệt trong `repos`:
+You can declare a default Git URI at the `git` level and specialized repositories under `repos`:
 
 ```yaml
 server:
@@ -79,32 +79,32 @@ spring:
               default-label: main
 ```
 
-Trong ví dụ:
+In this example:
 
-- `payment-production` phục vụ `payment-service` với profile `prod` hoặc `perf`.
-- `catalog-staging` phục vụ `catalog-service` với profile `staging`.
-- `payment-applications` phục vụ các application có tên khớp `payment-*` khi không có pattern cụ thể hơn được chọn.
-- `uri` ở cấp `git` là repository mặc định cho request không khớp entry chuyên biệt.
+- `payment-production` serves `payment-service` with profile `prod` or `perf`.
+- `catalog-staging` serves `catalog-service` with profile `staging`.
+- `payment-applications` serves applications whose names match `payment-*` when no more specific pattern is chosen.
+- `uri` at the `git` level is the default repository for requests that do not match any specialized entry.
 
-Tên `payment-production`, `catalog-staging` và `payment-applications` là tên định danh entry trong cấu hình Config Server. Chúng không phải application name mà client gửi lên.
+The names `payment-production`, `catalog-staging`, and `payment-applications` are entry identifiers within Config Server's configuration. They are not the application names sent by clients.
 
-Trong YAML, có thể khai báo một pattern dạng chuỗi hoặc một danh sách pattern. Dùng dấu nháy cho pattern có ký tự đặc biệt để YAML giữ nguyên nội dung.
+In YAML, a `pattern` can be declared as a single string or a list of patterns. Quote patterns containing special characters so YAML preserves them verbatim.
 
-## 4. Cách pattern khớp application và profile
+## 4. How patterns match application and profile
 
-Pattern có thể khớp tên application hoặc cặp application/profile:
+A pattern can match an application name or an application/profile pair:
 
-| Pattern | Ý nghĩa | Request ví dụ được khớp |
+| Pattern | Meaning | Example matched request |
 |---|---|---|
-| `payment-service` | Khớp application cụ thể | `payment-service/dev` |
-| `payment-*` | Khớp các application có tiền tố `payment-` | `payment-service/prod` |
-| `*/staging` | Khớp mọi application dùng profile `staging` | `catalog-service/staging` |
-| `payment-service/prod` | Khớp đúng application và profile | `payment-service/prod` |
-| `order-*/prod` | Khớp nhóm application và profile production | `order-service/prod` |
+| `payment-service` | Matches a specific application | `payment-service/dev` |
+| `payment-*` | Matches applications with prefix `payment-` | `payment-service/prod` |
+| `*/staging` | Matches any application using profile `staging` | `catalog-service/staging` |
+| `payment-service/prod` | Matches exact application and profile | `payment-service/prod` |
+| `order-*/prod` | Matches an application group and the production profile | `order-service/prod` |
 
-Nếu pattern có phần profile, Config Server so khớp theo cặp `application/profile`. Nếu pattern chỉ có tên application, nó được so khớp theo application. Ký tự `*` thường được dùng làm wildcard cho phần tên tương ứng.
+If a pattern includes a profile segment, Config Server matches against `application/profile`. If a pattern has only an application name, it matches against the application. The `*` character is commonly used as a wildcard for the respective segment.
 
-Một entry có thể khai báo nhiều pattern khi cùng một repository phục vụ nhiều cặp application/profile:
+An entry can declare multiple patterns when one repository serves several application/profile pairs:
 
 ```yaml
 repos:
@@ -116,13 +116,13 @@ repos:
     uri: https://git.example.com/payments/release-config.git
 ```
 
-Chỉ gộp các ứng dụng vào cùng repository khi chúng thực sự chia sẻ quyền sở hữu, quy trình review và vòng đời phát hành. Pattern càng rộng thì phạm vi ứng dụng được định tuyến vào repository càng lớn.
+Only group applications into the same repository when they genuinely share ownership, review workflows, and release lifecycles. The broader the pattern, the wider the scope of applications routed to that repository.
 
-## 5. Đặt pattern cụ thể trước pattern tổng quát
+## 5. Placing specific patterns before general patterns
 
-Khi nhiều pattern có thể khớp cùng một request, thứ tự khai báo ảnh hưởng đến entry được chọn. Hãy đặt pattern cụ thể trước, pattern rộng sau và để repository mặc định làm phương án dự phòng.
+When multiple patterns could match the same request, declaration order affects which entry is selected. Place specific patterns first, broader patterns afterward, and leave the default repository as the fallback.
 
-Ví dụ có ba quy tắc:
+Example with three rules:
 
 ```yaml
 repos:
@@ -139,18 +139,18 @@ repos:
     uri: https://git.example.com/payments/shared-config.git
 ```
 
-Với request `payment-service/prod`, quy tắc `payment-prod` là quy tắc chuyên biệt cần được chọn trước. Nếu đặt `*/prod` trước, quy tắc tổng quát có thể nhận request trước và khiến repository chuyên biệt không được sử dụng. Vì vậy:
+For request `payment-service/prod`, the `payment-prod` rule is the specialized rule that should be chosen first. If `*/prod` is placed ahead of it, the general rule may catch the request first and prevent the specialized repository from being used. Therefore:
 
-1. Đặt exact match của application/profile lên đầu.
-2. Tiếp theo là pattern theo nhóm ứng dụng hoặc profile.
-3. Cuối cùng mới đến pattern rộng.
-4. Giữ URI mặc định cho các request không khớp repository chuyên biệt.
+1. Put exact application/profile matches at the top.
+2. Follow with application-group or profile-specific patterns.
+3. Put broad patterns last.
+4. Keep the default URI for requests not matching any specialized repository.
 
-Không nên tạo hai entry có pattern trùng nhau hoặc chồng lấn nếu không có lý do rõ ràng. Khi thay đổi thứ tự, hãy kiểm tra lại các request đại diện cho từng nhóm ứng dụng để phát hiện route bị thay đổi ngoài dự kiến.
+Avoid creating two entries with duplicate or overlapping patterns without a clear reason. Whenever changing order, retest representative requests for each application group to catch unexpected route changes.
 
-## 6. Tổ chức nội dung bên trong từng repository
+## 6. Organizing contents inside each repository
 
-Mỗi repository được chọn vẫn dùng quy ước tên tệp Config Server quen thuộc. Ví dụ repository `config-production`:
+Each selected repository still uses familiar Config Server filename conventions. Example `config-production` repository:
 
 ```text
 config-production/
@@ -161,14 +161,14 @@ config-production/
 └── refund-service-prod.yml
 ```
 
-Các tệp có ý nghĩa:
+Meaning of the files:
 
-- `application.yml`: cấu hình chung trong repository này.
-- `application-prod.yml`: cấu hình profile production dùng chung trong repository này.
-- `payment-service.yml`: cấu hình riêng cho `payment-service`.
-- `payment-service-prod.yml`: cấu hình riêng cho ứng dụng và profile production.
+- `application.yml`: shared configuration within this repository.
+- `application-prod.yml`: shared production-profile configuration within this repository.
+- `payment-service.yml`: configuration specific to `payment-service`.
+- `payment-service-prod.yml`: configuration specific to the application and production profile.
 
-Có thể đặt cấu hình trong thư mục con bằng `search-paths`:
+You can place configuration in subdirectories using `search-paths`:
 
 ```yaml
 repos:
@@ -180,13 +180,13 @@ repos:
       - shared
 ```
 
-Khi đó, Config Server tìm các tệp cấu hình trong những search path đã khai báo theo quy tắc của Git environment repository. Đảm bảo các thư mục tồn tại trong repository và không đặt cùng một key ở nhiều thư mục nếu không có chủ đích về ưu tiên. Tên nguồn trong response Environment giúp kiểm tra key được lấy từ file hoặc path nào.
+In that case, Config Server searches for configuration files in the declared search paths following Git environment repository rules. Ensure those directories exist in the repository and avoid placing the same key in multiple directories without intentional precedence. Source names in the Environment response help verify which file or path supplied each key.
 
-Lưu ý rằng pattern routing chọn repository phù hợp cho request. Nó không tự động lấy `application.yml` từ repository mặc định rồi ghép thêm `payment-service-prod.yml` từ repository chuyên biệt. Nếu cần một bộ cấu hình chung thực sự được kết hợp từ nhiều backend, cần thiết kế composite environment repository hoặc cơ chế chia sẻ phù hợp; không giả định fallback repository sẽ được merge với repository đã match.
+Note that pattern routing selects the matching repository for a request. It does not automatically pull `application.yml` from the default repository and merge `payment-service-prod.yml` from the specialized repository. If you genuinely need a shared baseline combined from multiple backends, design a composite environment repository or suitable sharing mechanism; do not assume the fallback repository merges with the matched repository.
 
-## 7. Repository riêng có thể có label và cấu hình Git riêng
+## 7. Dedicated repositories can have their own labels and Git settings
 
-Mỗi repository có thể cần branch mặc định khác nhau:
+Each repository may need a different default branch:
 
 ```yaml
 repos:
@@ -201,36 +201,36 @@ repos:
     default-label: develop
 ```
 
-Nếu client không truyền label, Config Server dùng `default-label` của repository được chọn hoặc giá trị mặc định ở cấp Git tùy cấu hình. Nếu request truyền label rõ ràng, label đó được tìm trong repository đã chọn.
+If the client does not pass a label, Config Server uses the selected repository's `default-label` or the Git-level default depending on configuration. If the request explicitly supplies a label, that label is looked up inside the selected repository.
 
-Ví dụ:
+Example:
 
 ```text
 GET /payment-service/prod/release
 GET /catalog-service/staging/develop
 ```
 
-Một label phải tồn tại trong đúng repository được chọn. Nếu `release` chỉ có ở repository thanh toán nhưng request được route sang repository khác, server không tự tìm label đó ở repository còn lại.
+A label must exist inside the exact selected repository. If `release` exists only in the payments repository while the request routes to a different repository, the server does not search for that label in the remaining repositories.
 
-Các entry cũng có thể dùng `search-paths` hoặc thông tin xác thực riêng nếu Git server yêu cầu. Không đưa username/password dạng rõ vào file được commit. Cấp credential qua secret manager, biến môi trường hoặc cơ chế bảo mật của nền tảng triển khai; giới hạn quyền đọc theo từng repository khi có thể.
+Entries can also specify their own `search-paths` or authentication details if required by the Git server. Never put plaintext usernames/passwords into committed files. Supply credentials through a secret manager, environment variables, or the deployment platform's security mechanism; restrict read permissions per repository whenever possible.
 
-## 8. Kiểm tra repository được chọn bằng HTTP
+## 8. Verifying repository selection via HTTP
 
-Để xác minh routing, nên đặt một key marker không nhạy cảm trong mỗi repository:
+To verify routing, place a non-sensitive marker key in each repository:
 
 ```yaml
-# Trong config-production/application.yml
+# In config-production/application.yml
 repository:
   source: payments-production
 ```
 
 ```yaml
-# Trong config-staging/application.yml
+# In config-staging/application.yml
 repository:
   source: catalog-staging
 ```
 
-Gửi request đến Config Server:
+Send requests to Config Server:
 
 ```bash
 curl "http://localhost:8888/payment-service/prod/release"
@@ -238,54 +238,54 @@ curl "http://localhost:8888/catalog-service/staging/develop"
 curl "http://localhost:8888/order-service/dev/main"
 ```
 
-Kiểm tra các trường trong response Environment:
+Inspect fields in the Environment response:
 
-- `name`: application được yêu cầu.
-- `profiles`: profile được dùng để phân giải.
-- `label`: Git ref được chọn.
-- `version`: commit ID nếu backend trả về.
-- `propertySources`: các nguồn được đọc từ repository đã chọn.
-- `repository.source`: marker giúp nhận biết repository trong bài kiểm tra.
+- `name`: the requested application.
+- `profiles`: profiles used for resolution.
+- `label`: selected Git ref.
+- `version`: commit ID if returned by the backend.
+- `propertySources`: sources read from the chosen repository.
+- `repository.source`: marker identifying the repository during testing.
 
-Marker là dữ liệu kiểm thử do nhóm tự đặt, không phải field chuẩn mà Config Server tự sinh. Trong môi trường thật, có thể dùng `version` và `propertySources[].name` cùng với log server để truy vết repository và commit. Tránh ghi giá trị bí mật vào marker hoặc response.
+The marker is team-defined test data, not a standard field automatically generated by Config Server. In real environments, you can use `version` and `propertySources[].name` alongside server logs to trace the repository and commit. Avoid putting secret values into markers or responses.
 
-Nếu response thiếu marker, kiểm tra pattern, URI, label, branch và vị trí tệp. Nếu marker cho thấy repository khác, kiểm tra các pattern chồng lấn và thứ tự entry.
+If the response lacks the marker, check the pattern, URI, label, branch, and file location. If the marker indicates a different repository, check overlapping patterns and entry order.
 
-## 9. Quy trình thiết kế và thay đổi pattern
+## 9. Workflow for designing and changing patterns
 
-Trước khi thêm một repository hoặc sửa pattern, thực hiện các bước:
+Before adding a repository or editing patterns, follow these steps:
 
-1. **Phân nhóm ứng dụng:** xác định nhóm sở hữu, môi trường và quyền đọc/ghi cấu hình.
-2. **Chọn ranh giới repository:** tách khi cần độc lập về quyền, review, lịch phát hành hoặc chính sách vận hành.
-3. **Viết pattern:** xác định chính xác pattern khớp application hay application/profile; tránh wildcard quá rộng.
-4. **Sắp xếp quy tắc:** đặt pattern cụ thể trước pattern tổng quát và xác định rõ URI mặc định.
-5. **Chọn label:** quy định branch/tag mặc định và cách client yêu cầu label phát hành.
-6. **Cấu hình truy cập:** cấp quyền đọc tối thiểu, TLS và credential riêng khi cần.
-7. **Kiểm tra routing:** gửi request cho application/profile đại diện, xác nhận marker, version và property sources.
-8. **Theo dõi và rollback:** lưu lại thay đổi mapping; khi route sai, khôi phục cấu hình server trước đó và xác minh các request liên quan.
+1. **Group applications:** identify owning teams, environments, and config read/write permissions.
+2. **Choose repository boundaries:** split when independence is needed for permissions, reviews, release schedules, or operational policies.
+3. **Write patterns:** specify accurately whether patterns match application or application/profile; avoid overly broad wildcards.
+4. **Order rules:** place specific patterns before general patterns and explicitly define the default URI.
+5. **Choose labels:** define default branches/tags and how clients request release labels.
+6. **Configure access:** grant least-privilege read access, TLS, and dedicated credentials where needed.
+7. **Verify routing:** send requests for representative application/profile combinations and confirm marker, version, and property sources.
+8. **Monitor and roll back:** record mapping changes; if routing breaks, restore the previous server configuration and verify affected requests.
 
-Một thay đổi pattern có thể làm nhiều client chuyển sang repository khác mà không cần thay mã nguồn. Vì thế, cấu hình định tuyến Git cần được review và phát hành như một thay đổi hạ tầng có ảnh hưởng đến nhiều dịch vụ.
+A single pattern change can switch many clients to a different repository without any application code changes. Therefore, Git routing configuration must be reviewed and released as an infrastructure change impacting multiple services.
 
-## 10. Lỗi thường gặp khi ánh xạ nhiều repository
+## 10. Common errors when mapping multiple repositories
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Client nhận cấu hình từ repository mặc định | Không có pattern khớp hoặc pattern viết sai | So sánh application/profile trong URL với từng pattern |
-| Request production bị route vào repository chung | Pattern `*/prod` đặt trước pattern chuyên biệt | Sắp xếp lại pattern và kiểm tra request cụ thể |
-| Repository được chọn nhưng thiếu tệp | Tệp nằm sai thư mục hoặc thiếu `search-paths` | Kiểm tra cấu trúc repo và `propertySources[].name` |
-| Label không tìm thấy | Label không tồn tại trong repository đã chọn | Kiểm tra branch/tag trong đúng repository và `default-label` |
-| Config Server không clone được một repository | URI sai, credential thiếu hoặc server không có quyền | Xem log server và thử xác thực từ môi trường triển khai |
-| Hai ứng dụng nhận cùng cấu hình ngoài ý muốn | Pattern wildcard quá rộng hoặc hai rule chồng lấn | Kiểm tra thứ tự pattern và marker trong từng repo |
-| Cấu hình chung bị mất sau khi tách repo | Nghĩ rằng repository mặc định sẽ được merge với repo chuyên biệt | Đưa baseline vào repo được chọn hoặc thiết kế composite repository |
+| Client receives config from default repository | No pattern matched or pattern written incorrectly | Compare application/profile in URL with each pattern |
+| Production request routes to shared repository | Pattern `*/prod` placed ahead of specialized pattern | Reorder patterns and test concrete requests |
+| Repository selected but file missing | File in wrong directory or missing `search-paths` | Check repo structure and `propertySources[].name` |
+| Label not found | Label does not exist in the selected repository | Check branch/tag in the right repository and `default-label` |
+| Config Server fails to clone a repository | Wrong URI, missing credentials, or server lacks permissions | Check server logs and test auth from deployment environment |
+| Two applications unexpectedly receive same config | Wildcard pattern too broad or two overlapping rules | Check pattern order and markers in each repo |
+| Shared baseline config lost after splitting repos | Assumed default repo merges with specialized repo | Include baseline in the selected repo or design a composite repository |
 
-## 11. Nguyên tắc vận hành an toàn
+## 11. Safe operating principles
 
-- Dùng pattern hẹp và dễ đọc; tránh wildcard bao phủ nhiều ứng dụng ngoài dự kiến.
-- Đặt exact match trước pattern nhóm và pattern profile rộng.
-- Xem label là Git ref bên trong repository đã chọn, không phải tiêu chí thay repository.
-- Giữ repository mặc định làm fallback có chủ đích; kiểm tra ứng dụng nào đang dựa vào fallback đó.
-- Dùng marker không nhạy cảm, `version` và `propertySources` để xác minh routing.
-- Quản lý credential ngoài Git, giới hạn quyền đọc và bảo vệ Config Server bằng HTTPS/TLS cùng xác thực.
-- Kiểm thử tất cả application/profile quan trọng sau khi thay đổi mapping.
+- Use narrow, readable patterns; avoid wildcards covering unintended applications.
+- Place exact matches before group patterns and broad profile patterns.
+- Treat `label` as a Git ref inside the selected repository, not a criterion to switch repositories.
+- Keep the default repository as an intentional fallback; audit which applications rely on that fallback.
+- Use non-sensitive markers, `version`, and `propertySources` to verify routing.
+- Manage credentials outside Git, restrict read permissions, and protect Config Server with HTTPS/TLS and authentication.
+- Test all critical application/profile combinations after changing mappings.
 
-Ánh xạ nhiều Git repository giúp tổ chức tách quyền sở hữu và vòng đời cấu hình theo nhóm ứng dụng hoặc môi trường. Khi pattern được thiết kế rõ ràng, sắp xếp có chủ đích và kiểm tra qua HTTP request, Config Server có thể định tuyến đúng nguồn cấu hình mà vẫn giữ được khả năng truy vết phiên bản và kiểm soát thay đổi.
+Mapping multiple Git repositories helps organizations separate ownership and configuration lifecycles by application group or environment. When patterns are clearly designed, intentionally ordered, and verified via HTTP requests, Config Server can route to the right configuration source while preserving version traceability and change control.

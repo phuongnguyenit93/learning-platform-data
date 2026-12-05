@@ -1,13 +1,13 @@
-# Backoff giữa các lần thử trong Spring Batch
+# Backoff Between Retries in Spring Batch
 
-> **Chương:** Retry  
-> **Mục tiêu:** Thiết kế khoảng chờ (*backoff*) giữa những lần retry khi xử lý chunk, tránh retry storm trên database/API, lựa chọn fixed/exponential/jitter, tính toán ngân sách thời gian và kiểm chứng thread safety, rollback, restart khi Spring Batch chạy song song hoặc phân tán. Ví dụ minh họa sử dụng **Spring Batch 5.2.x**, Java 17 và Spring Retry tương thích.
+> **Chapter:** Retry  
+> **Goal:** Design wait intervals (*backoff*) between retry attempts during chunk processing, prevent retry storms on databases/APIs, choose among fixed/exponential/jitter policies, calculate time budgets, and verify thread safety, rollbacks, and restarts when Spring Batch runs in parallel or distributed setups. Illustrative examples use **Spring Batch 5.2.x**, Java 17, and compatible Spring Retry.
 
-## 1. Vấn đề: Retry ngay lập tức có thể làm lỗi nặng hơn
+## 1. The Problem: Immediate Retries Can Make Failures Worse
 
-Một job đối soát 8 triệu giao dịch sử dụng tám worker để đọc, xử lý và ghi PostgreSQL. Trong giờ cao điểm, writer gặp một số lỗi `TransientDataAccessException` do deadlock hoặc connection tạm thời không khả dụng.
+A reconciliation job processing 8 million transactions uses eight workers to read, process, and write to PostgreSQL. During peak hours, the writer hits occasional `TransientDataAccessException` errors from deadlocks or temporarily unavailable connections.
 
-Cấu hình đơn giản:
+A simple configuration:
 
 ```java
 .faultTolerant()
@@ -15,24 +15,24 @@ Cấu hình đơn giản:
 .retryLimit(4)
 ```
 
-cho phép item bị lỗi có tối đa **bốn lần thử tính cả lần đầu**. Nhưng nếu lỗi do quá tải, việc worker lập tức thử lại có thể tạo vòng lặp:
+allows a failing item up to **four attempts including the initial try**. However, if the failure stems from overload, workers retrying immediately can trigger a vicious cycle:
 
 ```text
-Worker A: deadlock → retry ngay → deadlock → retry ngay
-Worker B: deadlock → retry ngay → deadlock → retry ngay
-Worker C: timeout  → retry ngay → timeout  → retry ngay
-Database: vẫn bão hòa, connection pool tiếp tục cạn
+Worker A: deadlock → immediate retry → deadlock → immediate retry
+Worker B: deadlock → immediate retry → deadlock → immediate retry
+Worker C: timeout  → immediate retry → timeout  → immediate retry
+Database: remains saturated, connection pool continues draining
 ```
 
-**Backoff** bổ sung thời gian chờ trước attempt tiếp theo. Mục đích không phải “làm job chậm đi cho an toàn” mà là **cho tài nguyên có thời gian phục hồi, giảm tranh chấp và phân tán các đợt retry**, nhất là khi scale nhiều thread, partition hoặc remote worker.
+**Backoff** adds a pause before the next attempt. The purpose is not "slowing the job down to be safe," but **giving resources time to recover, reducing contention, and spreading out retry waves**, especially when scaling across multiple threads, partitions, or remote workers.
 
-Với dịch vụ bên ngoài, backoff còn giúp tôn trọng rate limit. Với database, backoff có thể giảm tình trạng nhiều transaction cùng quay lại tranh một nhóm khóa vừa gây deadlock.
+With external services, backoff also helps honor rate limits. With databases, backoff reduces the likelihood of multiple transactions colliding again on the exact same lock set that just triggered a deadlock.
 
-**Thông điệp cốt lõi:** `retryLimit` quyết định **còn bao nhiêu lần được thử**, `BackOffPolicy` quyết định **chờ bao lâu giữa các lần đó**. Hai cơ chế phối hợp nhưng không thay thế nhau.
+**Core takeaway:** `retryLimit` decides **how many tries remain**, while `BackOffPolicy` decides **how long to wait between those tries**. The two mechanisms work together and do not replace each other.
 
-## 2. Định nghĩa và vòng đời một lần retry
+## 2. Definition and Lifecycle of a Retry
 
-Giả sử một item `INV-10042` lỗi ở lần thử đầu rồi thành công tại lần thứ ba:
+Suppose item `INV-10042` fails on the first try and succeeds on the third:
 
 ```mermaid
 sequenceDiagram
@@ -40,75 +40,75 @@ sequenceDiagram
     participant R as Retry policy
     participant P as BackOffPolicy
     participant DB as PostgreSQL
-    B->>DB: Attempt #1: ghi item/chunk
+    B->>DB: Attempt #1: write item/chunk
     DB-->>B: Transient failure
-    B->>R: Exception có retryable? Còn quota?
-    R-->>B: Có
+    B->>R: Is exception retryable? Quota left?
+    R-->>B: Yes
     B->>P: backOff(context)
-    Note over B,P: Chờ khoảng thứ nhất
+    Note over B,P: Wait first interval
     B->>DB: Attempt #2
     DB-->>B: Transient failure
-    B->>R: Còn quota?
-    R-->>B: Có
+    B->>R: Quota left?
+    R-->>B: Yes
     B->>P: backOff(context)
-    Note over B,P: Chờ khoảng thứ hai
+    Note over B,P: Wait second interval
     B->>DB: Attempt #3
-    DB-->>B: Ghi thành công
-    Note over B: Không chờ thêm sau khi thành công
+    DB-->>B: Write succeeded
+    Note over B: No additional wait after success
 ```
 
-Trong chu trình này:
+In this lifecycle:
 
-- **Attempt đầu tiên không có backoff trước nó** do chính retry policy của step.
-- **Backoff xảy ra khi lỗi đủ điều kiện retry và vẫn còn attempt kế tiếp.**
-- Khi attempt đã thành công, không có lý do chờ thêm.
-- Khi exception không retryable hoặc đã hết retry budget, không có attempt kế tiếp để chờ; step đi theo nhánh fail/skip/recovery tương ứng.
-- Backoff **không tự sửa transaction bị rollback-only**. Framework phải xử lý đúng rollback và thiết lập transaction hợp lệ cho lần thử tiếp theo.
+- **The first attempt has no backoff before it** from the step's retry policy itself.
+- **Backoff occurs when the error qualifies for retry and a next attempt remains.**
+- Once an attempt succeeds, there is no reason to wait further.
+- When an exception is non-retryable or the retry budget is exhausted, there is no next attempt to wait for; the step follows the corresponding fail/skip/recovery branch.
+- Backoff **does not fix a rollback-only transaction by itself**. The framework must handle rollback properly and establish a valid transaction for the next try.
 
-Sơ đồ trên là diễn giải khái niệm. Với `ItemWriter` lỗi, Spring Batch có thể rollback transaction chunk, gọi lại processor/writer và thực hiện recovery scan; số lần gọi method thực tế không luôn tương ứng một-một với số attempt của *một item*.
+The diagram above is a conceptual explanation. With `ItemWriter` failures, Spring Batch may roll back the chunk transaction, re-invoke processor/writer, and perform a recovery scan; actual method call counts do not always correspond one-to-one with *one item*'s attempt count.
 
-## 3. Bốn đại lượng cần tách biệt
+## 3. Four Quantities to Keep Separate
 
-| Đại lượng | Trả lời câu hỏi | Ví dụ |
+| Quantity | Question Answered | Example |
 | --- | --- | --- |
-| **Retryable exception** | Lỗi này có được thử lại không? | `TransientDataAccessException` |
-| **Retry limit** | Được thử tối đa bao nhiêu lần? | `retryLimit(4)` = tối đa 4 attempts |
-| **Backoff policy** | Chờ bao lâu trước lần thử tiếp? | 200 ms → 400 ms → 800 ms |
-| **Execution deadline** | Toàn bộ công việc được phép kéo dài bao lâu? | SLA 30 giây cho một thao tác downstream |
+| **Retryable exception** | Should this error be retried? | `TransientDataAccessException` |
+| **Retry limit** | How many times at most can it be tried? | `retryLimit(4)` = max 4 attempts |
+| **Backoff policy** | How long to wait before the next attempt? | 200 ms → 400 ms → 800 ms |
+| **Execution deadline** | How long may the entire operation last? | 30-second SLA for a downstream operation |
 
-Ngoài ra còn có **chunk size**, **transaction timeout**, **worker concurrency** và **message redelivery policy**. Những tham số này ảnh hưởng đến thời gian thực tế nhưng **không được `backOffPolicy(...)` tự động cấu hình**.
+In addition, there are **chunk size**, **transaction timeout**, **worker concurrency**, and **message redelivery policy**. These parameters affect real-world duration yet **are not configured automatically by `backOffPolicy(...)`**.
 
-Một ví dụ tính toán với `retryLimit(4)`:
+An arithmetic example with `retryLimit(4)`:
 
 ```text
-Attempt #1  → lỗi
+Attempt #1  → fail
 Backoff #1  → 200 ms
-Attempt #2  → lỗi
+Attempt #2  → fail
 Backoff #2  → 400 ms
-Attempt #3  → lỗi
+Attempt #3  → fail
 Backoff #3  → 800 ms
-Attempt #4  → thành công hoặc hết attempts
+Attempt #4  → succeed or exhaust attempts
 
-Tổng delay theo kế hoạch = 200 + 400 + 800 = 1.400 ms
+Planned total delay = 200 + 400 + 800 = 1,400 ms
 ```
 
-**1.400 ms chỉ là tổng thời gian chờ**, chưa bao gồm DB latency, rollback transaction, đọc/xử lý lại chunk, scheduling hoặc queue wait. Nếu attempt nào thành công sớm hơn, số khoảng chờ thực tế ít hơn.
+**1,400 ms is only the wait time**, excluding DB latency, transaction rollbacks, chunk re-reads/reprocessing, scheduling, or queue waits. If an earlier attempt succeeds, fewer waits occur.
 
-### Backoff không phải giới hạn tổng thời gian
+### Backoff Is Not a Total Duration Limit
 
-Nếu một attempt bị kẹt 20 giây vì socket timeout, `backOffPolicy(200 ms)` không cắt attempt ấy xuống 200 ms. Hãy cấu hình timeout đúng ở JDBC driver, HTTP client, transaction và môi trường runtime. Deadline toàn job cần được thiết kế/giám sát riêng.
+If a single attempt stalls for 20 seconds on a socket timeout, `backOffPolicy(200 ms)` will not cut that attempt short to 200 ms. Configure proper timeouts at the JDBC driver, HTTP client, transaction, and runtime environment. Job-wide deadlines must be designed and monitored separately.
 
-## 4. Spring Batch 5.2: Nơi cấu hình BackOffPolicy
+## 4. Spring Batch 5.2: Where to Configure BackOffPolicy
 
-Trong Spring Batch 5.2, `FaultTolerantStepBuilder` cung cấp:
+In Spring Batch 5.2, `FaultTolerantStepBuilder` provides:
 
 ```java
 backOffPolicy(org.springframework.retry.backoff.BackOffPolicy policy)
 ```
 
-Đây là policy được áp dụng ở **fault-tolerant chunk processing step**, không phải setting của `JobLauncher` hay `TaskExecutorPartitionHandler`.
+This policy applies to a **fault-tolerant chunk processing step**, not as a setting on `JobLauncher` or `TaskExecutorPartitionHandler`.
 
-Mẫu cấu hình:
+Configuration template:
 
 ```java
 return new StepBuilder("invoiceImportStep", jobRepository)
@@ -123,13 +123,13 @@ return new StepBuilder("invoiceImportStep", jobRepository)
         .build();
 ```
 
-`reader`, `processor`, `writer` và `backOffPolicy` là những dependency do ứng dụng cung cấp. Cần khai báo đúng `JobRepository`, `PlatformTransactionManager`, datasource và job trước khi chạy.
+`reader`, `processor`, `writer`, and `backOffPolicy` are application-supplied dependencies. You must declare a proper `JobRepository`, `PlatformTransactionManager`, datasource, and job before running.
 
-**Lưu ý API quan trọng:** Theo Javadoc của `FaultTolerantStepBuilder` 5.2, cấu hình `backOffPolicy(...)` ở builder **bị bỏ qua khi đã cung cấp `retryPolicy(...)` tường minh**. Không coi hai lựa chọn là cấu hình độc lập luôn được ghép tự động; hãy chọn một đường cấu hình nhất quán và kiểm thử retry thực tế.
+**Important API note:** Per the Spring Batch 5.2 `FaultTolerantStepBuilder` Javadoc, configuring `backOffPolicy(...)` on the builder **is ignored when an explicit `retryPolicy(...)` is supplied**. Do not assume the two options are independent settings that always combine automatically; choose one consistent configuration path and test actual retries.
 
-## 5. Fixed backoff: Chờ một khoảng bằng nhau
+## 5. Fixed Backoff: Waiting an Equal Interval
 
-`FixedBackOffPolicy` của Spring Retry là lựa chọn dễ bắt đầu và kiểm thử. Mỗi lần cần chờ, policy sử dụng cùng khoảng thời gian.
+Spring Retry's `FixedBackOffPolicy` is an easy choice to start with and test. Every time a wait is needed, the policy uses the same interval.
 
 ```java
 import org.springframework.retry.backoff.BackOffPolicy;
@@ -144,25 +144,25 @@ BackOffPolicy invoiceFixedBackoff() {
 }
 ```
 
-Với `retryLimit(4)` và item thất bại ở ba attempt đầu:
+With `retryLimit(4)` and an item failing the first three attempts:
 
-| Thời điểm logic | Hành động | Delay trước hành động |
+| Logical Step | Action | Delay Before Action |
 | --- | --- | ---: |
-| Lần 1 | Attempt #1 | 0 ms |
-| Lần 2 | Attempt #2 | 250 ms |
-| Lần 3 | Attempt #3 | 250 ms |
-| Lần 4 | Attempt #4 | 250 ms |
-| Tổng delay | Chờ ba lần | **750 ms** |
+| Try 1 | Attempt #1 | 0 ms |
+| Try 2 | Attempt #2 | 250 ms |
+| Try 3 | Attempt #3 | 250 ms |
+| Try 4 | Attempt #4 | 250 ms |
+| Total delay | Three waits | **750 ms** |
 
-**Ưu điểm:** Đơn giản, dễ lập kế hoạch latency và xác minh bằng integration test. Phù hợp khi lỗi thường biến mất sau một khoảng tương đối cố định.
+**Pros:** Simple, predictable latency planning, and easy to verify in integration tests. Fits when errors normally clear after a relatively fixed duration.
 
-**Nhược điểm:** Nếu 100 worker cùng gặp lỗi tại một thời điểm, tất cả có thể đồng loạt thức dậy sau 250 ms và lại tranh tài nguyên. Đây là vấn đề **thundering herd**: backoff cố định giảm tần suất retry, nhưng không tự tách thời điểm thử lại của các worker.
+**Cons:** If 100 workers fail at the exact same instant, all 100 can wake up together 250 ms later and contend for the resource again. This is the **thundering herd** problem: fixed backoff lowers retry frequency, yet does not separate retry timestamps across workers.
 
-Với một nhóm worker nhỏ và lỗi DB nhẹ, fixed backoff có thể đủ. Với cluster lớn hoặc rate limit của API, cân nhắc exponential + jitter.
+With a small worker pool and mild DB contention, fixed backoff may suffice. For large clusters or rate-limited APIs, consider exponential + jitter.
 
-## 6. Exponential backoff: Tăng dần khoảng chờ
+## 6. Exponential Backoff: Growing Wait Intervals
 
-`ExponentialBackOffPolicy` tăng delay sau mỗi lần retry của cùng context, có `initialInterval`, `multiplier` và `maxInterval`.
+`ExponentialBackOffPolicy` increases the delay after each retry in the same context, using `initialInterval`, `multiplier`, and `maxInterval`.
 
 ```java
 import org.springframework.retry.backoff.BackOffPolicy;
@@ -173,47 +173,47 @@ import org.springframework.context.annotation.Bean;
 BackOffPolicy invoiceExponentialBackoff() {
     ExponentialBackOffPolicy policy = new ExponentialBackOffPolicy();
     policy.setInitialInterval(200L); // 200 ms
-    policy.setMultiplier(2.0);       // Mỗi delay tiếp tăng gấp đôi
-    policy.setMaxInterval(2_000L);   // Cap tại 2 giây
+    policy.setMultiplier(2.0);       // Each subsequent delay doubles
+    policy.setMaxInterval(2_000L);   // Capped at 2 seconds
     return policy;
 }
 ```
 
-Với exponential **không jitter**, công thức lý tưởng cho khoảng chờ thứ `k` (bắt đầu từ `k=1`) là:
+With exponential backoff **without jitter**, the ideal formula for the `k`-th wait interval (starting at `k=1`) is:
 
 \[
 d_k = \min(d_{\max},\ d_0 \times m^{k-1})
 \]
 
-Trong đó:
+Where:
 
-- `d_0`: `initialInterval`, ví dụ 200 ms;
-- `m`: `multiplier`, ví dụ 2;
-- `d_max`: `maxInterval`, ví dụ 2.000 ms;
-- `k`: số thứ tự khoảng chờ, **không phải** số thứ tự attempt.
+- `d_0`: `initialInterval`, e.g., 200 ms;
+- `m`: `multiplier`, e.g., 2;
+- `d_max`: `maxInterval`, e.g., 2,000 ms;
+- `k`: wait interval index, **not** attempt number.
 
-| Khoảng chờ | Công thức | Delay |
+| Wait # | Formula | Delay |
 | ---: | --- | ---: |
 | #1 | 200 × 2⁰ | 200 ms |
 | #2 | 200 × 2¹ | 400 ms |
 | #3 | 200 × 2² | 800 ms |
-| #4 | 200 × 2³ | 1.600 ms |
-| #5 | min(200 × 2⁴, 2.000) | 2.000 ms |
-| #6 | Đã đạt cap | 2.000 ms |
+| #4 | 200 × 2³ | 1,600 ms |
+| #5 | min(200 × 2⁴, 2,000) | 2,000 ms |
+| #6 | Cap reached | 2,000 ms |
 
-Nếu `retryLimit(4)`, có **tối đa ba khoảng chờ** (200 + 400 + 800 = 1.400 ms), không phải cứ cấu hình `maxInterval(2_000)` là chắc chắn sẽ chờ 2 giây.
+With `retryLimit(4)`, there are **at most three wait intervals** (200 + 400 + 800 = 1,400 ms); configuring `maxInterval(2_000)` does not guarantee a 2-second wait will actually occur.
 
-**Lợi ích:** Khi một dịch vụ chưa hồi phục, các attempt kế tiếp cách nhau lâu dần, giảm tải so với retry liên tục.
+**Benefit:** When a service has not recovered yet, subsequent attempts space further apart, easing load compared to constant retries.
 
-**Giới hạn:** Nhiều worker bắt đầu cùng thời điểm vẫn có thể dùng các delay giống nhau (200 → 400 → 800) và **tái tạo các đợt tải đồng bộ**. Exponential không jitter **không giải quyết hoàn toàn** thundering herd.
+**Limitation:** Multiple workers starting at the same time can still follow identical delays (200 → 400 → 800) and **reproduce synchronized load waves**. Exponential without jitter **does not completely solve** the thundering herd.
 
-## 7. Jitter: Phân tán thời điểm retry của nhiều worker
+## 7. Jitter: Spreading Out Retry Timing Across Workers
 
-Trong workload phân tán, worker A, B, C có thể gặp cùng lỗi “HTTP 503” hoặc “DB connection exhausted” tại gần một thời điểm. Nếu tất cả chờ chính xác 500 ms, chúng có thể lại đồng loạt gửi request.
+In distributed workloads, workers A, B, and C can hit the same "HTTP 503" or "DB connection exhausted" error almost simultaneously. If all wait exactly 500 ms, they can send a synchronized burst of requests again.
 
-**Jitter** thêm yếu tố ngẫu nhiên vào thời gian chờ để các worker quay lại ở những thời điểm khác nhau.
+**Jitter** adds randomness to wait times so workers return at staggered times.
 
-Spring Retry cung cấp `ExponentialRandomBackOffPolicy`:
+Spring Retry provides `ExponentialRandomBackOffPolicy`:
 
 ```java
 import org.springframework.retry.backoff.BackOffPolicy;
@@ -231,37 +231,37 @@ BackOffPolicy invoiceBackoffWithJitter() {
 }
 ```
 
-**Chi tiết quan trọng:** `ExponentialRandomBackOffPolicy` của Spring Retry 2.x không phải thuật toán “full jitter” với delay chọn đều từ 0 đến cap. Theo Javadoc, nó chọn một **hệ số ngẫu nhiên giữa 1 và multiplier** áp vào khoảng exponential xác định. Do vậy:
+**Important detail:** Spring Retry 2.x's `ExponentialRandomBackOffPolicy` is not a "full jitter" algorithm sampling uniformly from 0 to cap. Per its Javadoc, it applies a **random factor between 1 and multiplier** to the deterministic exponential interval. Thus:
 
-- Cùng `initialInterval=200`, `multiplier=2.0`, lần chờ đầu có thể nằm khoảng 200–400 ms.
-- Các lần chờ tiếp được ngẫu nhiên hóa trong những khoảng tương ứng với exponential policy.
-- Không nên khẳng định một bảng delay cố định khi dùng jitter.
-- Khi đặt cap, cần hiểu semantics thực tế của phiên bản thư viện và đo delay quan sát được; nếu yêu cầu một **hard deadline**, áp dụng thêm timeout/deadline riêng, không chỉ dựa vào max interval.
+- With `initialInterval=200`, `multiplier=2.0`, the first wait can fall roughly in 200–400 ms.
+- Subsequent waits are randomized within the corresponding exponential ranges.
+- Never assert a fixed deterministic delay table when using jitter.
+- When setting a cap, check the exact semantics of your library version and measure observed delays; if a **hard deadline** is required, enforce an explicit timeout/deadline rather than relying solely on max interval.
 
-Ví dụ các giá trị **giả định** để trực quan hóa:
+Example **hypothetical** values for visualization:
 
 ```text
 Retry round      Worker A     Worker B     Worker C
 Delay #1         235 ms       378 ms       294 ms
 Delay #2         540 ms       720 ms       435 ms
-Delay #3         920 ms     1.410 ms     1.150 ms
+Delay #3         920 ms     1,410 ms     1,150 ms
 ```
 
-Những giá trị trên không phải output đã đo từ Spring Retry và không đại diện một seed cố định. Chúng cho thấy ba worker không phải cùng thức dậy sau đúng một khoảng.
+These values are not measured output from Spring Retry and do not represent a fixed seed. They show how three workers avoid waking up after the exact same interval.
 
-### Khi nào jitter đặc biệt hữu ích?
+### When Is Jitter Especially Useful?
 
-- Cluster có hàng chục hoặc hàng trăm remote workers.
-- Downstream có rate limit hoặc đang giảm tải vì outage.
-- Các worker thường được khởi động cùng lúc sau deploy/restart.
-- Database bị hotspot trên một số business key.
-- Mọi request thất bại gần đồng thời do lỗi network hoặc service restart.
+- Clusters with dozens or hundreds of remote workers.
+- Downstream services enforcing rate limits or shedding load during outages.
+- Workers commonly starting together after a deploy/restart.
+- Databases experiencing hotspots on specific business keys.
+- All requests failing nearly simultaneously due to a network blip or service restart.
 
-Jitter không thay thế **circuit breaker** hoặc **backpressure**. Khi API down hoàn toàn, hàng nghìn retry được rải đều vẫn là hàng nghìn request vô ích nếu deadline và quota tổng không được kiểm soát.
+Jitter does not replace a **circuit breaker** or **backpressure**. When an API is completely down, thousands of evenly spread retries are still thousands of wasted requests if total deadlines and quotas are left unchecked.
 
-## 8. Cấu hình đầy đủ cho một chunk step
+## 8. Complete Configuration for a Chunk Step
 
-Ví dụ dưới đây dùng dữ liệu hóa đơn, PostgreSQL và writer idempotent. Đây là cấu hình giảng dạy theo Spring Batch 5.2.x; reader, job và datasource phải được ứng dụng cung cấp.
+The example below uses invoice data, PostgreSQL, and an idempotent writer. This is an instructional configuration for Spring Batch 5.2.x; reader, job, and datasource must be supplied by the application.
 
 ```java
 package com.example.batch.retry;
@@ -363,7 +363,7 @@ public class InvoiceChunkRetryConfig {
 }
 ```
 
-Bảng PostgreSQL tối thiểu cho ví dụ:
+Minimal PostgreSQL table for the example:
 
 ```sql
 CREATE TABLE invoice_import (
@@ -373,83 +373,83 @@ CREATE TABLE invoice_import (
 );
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `@Bean BackOffPolicy` tạo một instance policy cấu hình bất biến sau startup. Spring Retry exponential policy hỗ trợ dùng đồng thời nhờ mỗi retry set có context độc lập; không sửa thông số bean trong lúc workload đang chạy rồi giả định các retry đang diễn ra cũng đổi theo.
-2. `retry(TransientDataAccessException.class)` chỉ retry nhóm lỗi data access tạm thời. `InvalidInvoiceException` được skip theo quota vì đây là lỗi dữ liệu, không phải lỗi hạ tầng cần chờ.
-3. `retryLimit(4)` cho tối đa bốn attempts đối với item theo retry policy, gồm lần đầu.
-4. `backOffPolicy(backoff)` áp dụng policy trong fault-tolerant builder; không cần thêm `Thread.sleep()` trong `ItemProcessor` hoặc `ItemWriter`.
-5. `chunk(100, transactionManager)` xác định ranh giới transaction; writer JDBC phải dùng datasource được transaction manager này quản lý.
-6. `ON CONFLICT DO NOTHING` giúp chèn lại cùng event ID không sinh row thứ hai, nhưng **không xác minh payload tương đương**. Production cần so fingerprint/version, đặc biệt với hóa đơn/thanh toán.
-7. `retryLimit` và `skipLimit` là hai policy khác nhau; skip quota được tính theo `StepExecution` và có thể cần bước tổng hợp toàn job khi partitioning.
-8. Ví dụ không khai báo `invoiceReader`, `Job`, `DataSource` hoặc migration tool. Đây là **mảnh cấu hình** cần tích hợp và kiểm thử, không phải ứng dụng chạy ngay.
+1. `@Bean BackOffPolicy` creates a policy instance whose configuration is immutable after startup. Spring Retry exponential policies support concurrent use because each retry set gets an independent context; never mutate bean settings while workloads run assuming in-flight retries update dynamically.
+2. `retry(TransientDataAccessException.class)` retries only transient data access errors. `InvalidInvoiceException` is skipped within quota because it is a data error, not an infrastructure glitch worth waiting on.
+3. `retryLimit(4)` grants at most four attempts for an item per retry policy, including the first attempt.
+4. `backOffPolicy(backoff)` applies the policy in the fault-tolerant builder; no `Thread.sleep()` is needed inside `ItemProcessor` or `ItemWriter`.
+5. `chunk(100, transactionManager)` defines transaction boundaries; the JDBC writer must use the datasource managed by this transaction manager.
+6. `ON CONFLICT DO NOTHING` ensures re-inserting the same event ID does not create a second row, yet **does not verify payload equivalence**. Production must compare fingerprints/versions, especially for invoices/payments.
+7. `retryLimit` and `skipLimit` are two separate policies; skip quota is tracked per `StepExecution` and may need a job-wide aggregation step when partitioning.
+8. The example omits `invoiceReader`, `Job`, `DataSource`, or migration tools. It is a **configuration snippet** to integrate and test, not a ready-to-run app.
 
-Nếu backend dùng một API ngoài DB, thay vì retry mọi HTTP response, cần một exception classifier phân biệt `429/503` với `400/409` và kiểm tra idempotency của thao tác remote.
+If the backend uses an external API instead of a DB, rather than retrying every HTTP response, use an exception classifier distinguishing `429/503` from `400/409` and verify idempotency of the remote operation.
 
-## 9. Fixed hay exponential+jitter: Chọn theo loại lỗi
+## 9. Fixed vs. Exponential+Jitter: Choosing by Error Type
 
-| Tình huống | Chính sách phù hợp để thử đầu tiên | Lý do |
+| Situation | Recommended Initial Policy | Reason |
 | --- | --- | --- |
-| Deadlock SQL xuất hiện thưa, transaction ngắn | Fixed thấp (ví dụ 100–300 ms) hoặc exponential nhẹ | Có khả năng lock được giải phóng nhanh |
-| Connection pool cạn do spike | Exponential + jitter, đồng thời giảm concurrency | Tránh cùng thời điểm lấy lại connection |
-| HTTP 429 có `Retry-After` | Tôn trọng server hint, thêm jitter nếu hợp đồng cho phép | Tránh vi phạm quota nhiều lần |
-| HTTP 503 do service khởi động lại | Exponential + jitter có cap và deadline | Giảm tải trong thời gian phục hồi |
-| File parse sai cấu trúc | **Không retry** | Backoff không sửa được dữ liệu |
-| Business constraint sai | **Không retry** | Cần fail hoặc skip/quarantine |
-| Duplicate business key khác payload | **Không retry** | Đây là xung đột dữ liệu |
-| DB permission/syntax/schema error | **Không retry** | Cần sửa hệ thống hoặc SQL |
-| `OptimisticLockingFailureException` metadata | Điều tra ownership, không retry mù | Có thể là hai updater cùng một `StepExecution` |
-| Payment API có tác dụng không thể đảo ngược | Chỉ retry khi có idempotency key và reconciliation | Tránh thu tiền hai lần |
+| Rare SQL deadlocks, short transactions | Low fixed (e.g., 100–300 ms) or gentle exponential | Locks are likely released quickly |
+| Connection pool exhausted by spike | Exponential + jitter, while reducing concurrency | Avoids simultaneous re-acquisition of connections |
+| HTTP 429 with `Retry-After` | Honor server hint, add jitter if contract allows | Avoids repeated quota violations |
+| HTTP 503 during service restart | Exponential + jitter with cap and deadline | Lowers load during recovery |
+| Malformed file parse error | **Do not retry** | Backoff cannot fix bad data |
+| Violated business constraint | **Do not retry** | Must fail or skip/quarantine |
+| Duplicate business key with different payload | **Do not retry** | This is a data conflict |
+| DB permission/syntax/schema error | **Do not retry** | Requires fixing system or SQL |
+| Metadata `OptimisticLockingFailureException` | Investigate ownership, do not retry blindly | Likely two updaters touching one `StepExecution` |
+| Payment API with irreversible effects | Retry only with idempotency key and reconciliation | Prevents double-charging |
 
-**Không áp một backoff policy cho mọi exception** chỉ vì chúng cùng là `RuntimeException`. Khi retry không giúp ích, khoảng chờ chỉ trì hoãn việc báo lỗi và giữ worker bận.
+**Never apply one backoff policy to every exception** merely because they share `RuntimeException`. When retries cannot help, waiting only delays error reporting and ties up workers.
 
-### Chọn ban đầu có cơ sở
+### Evidence-Based Initial Selection
 
-- Nếu một lỗi thường biến mất sau vài trăm mili giây và số worker nhỏ: fixed backoff dễ vận hành.
-- Nếu lỗi kéo dài không đoán trước và nhiều worker cùng retry: exponential+jitter có lợi.
-- Nếu upstream quy định rõ thời điểm retry (`Retry-After`): ưu tiên hợp đồng upstream.
-- Nếu outage kéo dài nhiều phút: chuyển sang dừng job/requeue có delay phù hợp thay vì giữ hàng trăm thread ngủ.
+- If an error usually clears in a few hundred milliseconds and worker count is small: fixed backoff is easy to operate.
+- If outage duration is unpredictable and many workers retry together: exponential+jitter pays off.
+- If upstream explicitly specifies retry timing (`Retry-After`): prioritize the upstream contract.
+- If an outage lasts several minutes: stop the job or requeue with appropriate delay instead of keeping hundreds of threads asleep.
 
-Không có con số 200 ms, multiplier 2 hay cap 2 giây tối ưu cho mọi doanh nghiệp. Đây là **giá trị khởi đầu để benchmark**, không phải cấu hình bắt buộc.
+No magic numbers like 200 ms, multiplier 2, or 2-second cap are optimal for every organization. They are **starting points for benchmarking**, not mandatory production constants.
 
-## 10. Backoff có thể chiếm thread và tài nguyên
+## 10. Backoff Can Tie Up Threads and Resources
 
-Các `BackOffPolicy` phổ biến của Spring Retry sử dụng `Sleeper`, mặc định dựa vào cơ chế chờ của thread. Trong một chunk step chạy trên `TaskExecutor`, **worker thread đang chờ không xử lý chunk khác**.
+Common Spring Retry `BackOffPolicy` implementations use a `Sleeper`, which defaults to thread waiting. In a chunk step running on a `TaskExecutor`, **a waiting worker thread does not process other chunks**.
 
 ```mermaid
 flowchart LR
     EX["TaskExecutor: 4 threads"] --> A["Thread 1<br/>process chunk"]
     EX --> B["Thread 2<br/>backoff 800 ms"]
-    EX --> C["Thread 3<br/>backoff 1.600 ms"]
+    EX --> C["Thread 3<br/>backoff 1,600 ms"]
     EX --> D["Thread 4<br/>process chunk"]
     A --> DB[("DB")]
-    B -. "đang chờ" .-> DB
-    C -. "đang chờ" .-> DB
+    B -. "waiting" .-> DB
+    C -. "waiting" .-> DB
     D --> DB
 ```
 
-Nếu 2 trong 4 thread đang sleep, trong khoảng ấy chỉ còn 2 thread có thể đang thực hiện công việc hữu ích. Khi số worker tăng lên để bù, DB có thể lại quá tải.
+If 2 of 4 threads are sleeping, only 2 threads can do useful work during that window. Spinning up more workers to compensate can overload the DB again.
 
-**Hai điểm không nên đánh đồng:**
+**Two things not to conflate:**
 
-- “Thread đang chờ” **không chắc** transaction/connection đã được giải phóng. Nó phụ thuộc backoff xảy ra tại pha nào, ranh giới transaction và cách resource được quản lý. Với writer exception gây rollback, transaction có thể được rollback trước lần thử tiếp; với các nhánh khác, cần quan sát thực tế.
-- “Backoff giúp throughput” không có nghĩa mỗi item nhanh hơn. Nó có thể **tăng latency một item** nhưng giảm contention, số lỗi và thời gian hoàn thành toàn job.
+- "Thread waiting" **does not guarantee** transactions/connections were released. It depends on which phase backoff runs in, transaction boundaries, and resource management. For writer exceptions causing rollback, the transaction may roll back before the next try; for other branches, observe actual behavior.
+- "Backoff improves throughput" does not mean each individual item is faster. It can **increase single-item latency** while lowering contention, error counts, and overall job completion time.
 
-### Khi nào nên dùng cơ chế trì hoãn không giữ thread?
+### When to Use Non-Blocking Delay Mechanisms?
 
-Với lỗi kéo dài hàng phút, có thể cân nhắc:
+For outages lasting minutes, consider:
 
-- Dừng worker/job và khởi chạy lại theo scheduler có backoff;
-- đưa request vào **delayed retry queue** của middleware với TTL/DLQ phù hợp;
-- dùng workflow orchestration có trạng thái bền vững và lịch đánh thức lại.
+- Stopping the worker/job and relaunching on a scheduler with backoff;
+- routing requests to a middleware **delayed retry queue** with proper TTL/DLQ;
+- using durable workflow orchestration with scheduled wakeups.
 
-Các chiến lược trên là **tầng retry khác** với `FaultTolerantStepBuilder.backOffPolicy(...)`. Chúng cần protocol delivery, idempotency và tracking riêng; không thể đổi trực tiếp một `BackOffPolicy` thành delayed queue mà vẫn giữ nguyên ngữ nghĩa chunk/restart.
+These strategies belong to a **different retry layer** than `FaultTolerantStepBuilder.backOffPolicy(...)`. They require their own delivery protocols, idempotency, and tracking; you cannot swap a `BackOffPolicy` directly for a delayed queue while keeping chunk/restart semantics identical.
 
-## 11. Backoff, transaction và rollback ở writer
+## 11. Backoff, Transactions, and Writer Rollbacks
 
-Trong chunk-oriented processing, khi `ItemWriter.write(chunk)` ném lỗi, Spring Batch thường rollback **transaction của chunk**, sau đó retry/recovery theo chính sách.
+In chunk-oriented processing, when `ItemWriter.write(chunk)` throws, Spring Batch normally rolls back the **chunk transaction**, then runs retry/recovery per policy.
 
-Ví dụ chunk chứa bốn item:
+Example chunk with four items:
 
 ```text
 Chunk = [A, B, C, D]
@@ -458,18 +458,18 @@ BEGIN TX
   INSERT B
   INSERT C → deadlock / transient error
 ROLLBACK TX
-BACKOFF (nếu retryable và còn budget)
-BEGIN TX hợp lệ
-  Writer được gọi lại với các item cần xử lý
-COMMIT nếu thành công
+BACKOFF (if retryable and budget left)
+BEGIN valid TX
+  Writer is re-invoked with items to process
+COMMIT if successful
 ```
 
-Đây là chuỗi khái niệm. Trong `FaultTolerantChunkProcessor` có thể có write scan, replay và cách retry khác nhau; không suy rằng mọi retry writer đều là một transaction mới với **chính xác** bốn item ban đầu và đúng một lời gọi `write()`.
+This is a conceptual sequence. Inside `FaultTolerantChunkProcessor`, write scanning, replays, and distinct retry paths can occur; do not assume every writer retry is a fresh transaction with **exactly** the initial four items and a single `write()` call.
 
-### Vì sao không tự ngủ trong writer?
+### Why Never Sleep Inside the Writer Yourself?
 
 ```java
-// PHẢN VÍ DỤ — tránh tự viết cơ chế retry bên trong writer.
+// ANTI-PATTERN — avoid writing your own retry loop inside the writer.
 for (int attempt = 0; attempt < 100; attempt++) {
     try {
         jdbc.update(sql);
@@ -480,62 +480,62 @@ for (int attempt = 0; attempt < 100; attempt++) {
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Không phân loại exception;
-- có thể đang giữ transaction đã bị rollback-only;
-- nuốt nguyên nhân lỗi và báo sai trạng thái;
-- làm framework không quan sát được retry;
-- tạo hai tầng retry chồng nhau khi Step cũng `.retry(...)`;
-- có nguy cơ tiếp tục sau khi thread bị yêu cầu dừng;
-- không giải quyết idempotency nếu statement đã commit ở hệ ngoài.
+- Fails to classify exceptions;
+- may hold onto a transaction already marked rollback-only;
+- swallows root causes and reports misleading status;
+- blinds the framework from observing retries;
+- stacks two retry layers if the Step also configures `.retry(...)`;
+- risks continuing after the thread was signaled to stop;
+- fails to handle idempotency if the statement committed on an external system.
 
-**Nên để framework quản lý retry, transaction và backoff** ở đúng tầng. Writer tập trung vào business effect an toàn khi được gọi lại.
+**Let the framework manage retries, transactions, and backoff** at the proper layer. Keep the writer focused on side effects that are safe when re-invoked.
 
-### InterruptedException và stop
+### InterruptedException and Stop Signals
 
-Khi job/step bị stop hoặc thread bị interrupt, một policy đang chờ có thể phát sinh lỗi liên quan interruption. Không bắt `InterruptedException` rồi bỏ qua để tiếp tục retry mãi. Worker cần tôn trọng lifecycle dừng của Spring Batch và bảo đảm kết quả/metadata phản ánh việc không hoàn tất.
+When a job/step is stopped or a thread is interrupted, a sleeping policy can raise an interruption-related error. Never catch `InterruptedException` and ignore it to keep retrying forever. Workers must respect Spring Batch's stop lifecycle and ensure outcomes/metadata reflect non-completion.
 
-## 12. Stateful retry: Backoff context sống ở đâu?
+## 12. Stateful Retry: Where Does Backoff Context Live?
 
-Trong chunk step có rollback, retry ở processor/writer thường mang tính **stateful** qua nhiều transaction. Spring Batch/Spring Retry có thể giữ retry context để biết một item đã thất bại bao nhiêu lần.
+In a chunk step with rollbacks, retrying processor/writer errors is typically **stateful** across transactions. Spring Batch/Spring Retry can retain a retry context tracking how many times an item has failed.
 
 ```text
 Execution #1:
-  item X thử lần 1 → FAIL
-  retry context của X ghi nhận failure
-  chunk rollback
+  item X try 1 → FAIL
+  X's retry context records failure
+  chunk rolls back
 
-Execution tiếp theo trong cùng step:
-  item X trở lại
-  khôi phục retry context tương ứng
-  áp retry limit và backoff policy
+Next execution within the same step:
+  item X returns
+  restores matching retry context
+  applies retry limit and backoff policy
 ```
 
-Các extension point Spring Batch 5.2:
+Spring Batch 5.2 extension points:
 
-- `keyGenerator(KeyGenerator)`: xác định identity item cho stateful retry;
-- `retryContextCache(RetryContextCache)`: giữ retry context giữa các transaction;
-- `retryPolicy(RetryPolicy)`: quyết định còn retry được không;
-- `backOffPolicy(BackOffPolicy)`: kiểm soát độ trễ trên đường retry builder mặc định.
+- `keyGenerator(KeyGenerator)`: defines item identity for stateful retry;
+- `retryContextCache(RetryContextCache)`: retains retry contexts across transactions;
+- `retryPolicy(RetryPolicy)`: decides whether further retries are allowed;
+- `backOffPolicy(BackOffPolicy)`: controls delays on the default builder retry path.
 
-**Quan trọng:** Không phải mọi item đều có retry context mới nếu object bị tạo lại. Nếu `equals/hashCode` dựa trên một trường thay đổi sau processor, việc nhận diện lại item có thể không ổn định. Dùng business identity ổn định hoặc cấu hình key generator theo nhu cầu.
+**Important:** Not every item receives a fresh retry context if objects are reconstructed. If `equals`/`hashCode` depends on a field mutated by the processor, matching the item again becomes unreliable. Use stable business identities or configure a key generator as needed.
 
-**Backoff context không phải checkpoint bền vững.** Khi JVM/process chết, bộ nhớ retry và lịch sử khoảng chờ có thể mất. `JobRepository`/`ExecutionContext` phục vụ restart theo metadata, không tự lưu “đã ngủ 800 ms, lần tới phải 1.600 ms” cho mỗi item.
+**Backoff context is not a durable checkpoint.** When a JVM/process dies, in-memory retry history and wait progression are lost. `JobRepository`/`ExecutionContext` serves metadata-based restarts; it does not automatically persist "slept 800 ms, next wait must be 1,600 ms" per item.
 
-Nếu nghiệp vụ cần trì hoãn retry xuyên giờ/ngày và nhiều process, phải có **persistent retry schedule/attempt ledger** hoặc cơ chế điều phối bên ngoài phù hợp.
+If business rules require delaying retries across hours/days and multiple processes, maintain a **persistent retry schedule/attempt ledger** or an external orchestration mechanism.
 
-## 13. Cấu hình retryPolicy tùy biến: Một bẫy API quan trọng
+## 13. Custom retryPolicy: An Important API Trap
 
-Javadoc Spring Batch 5.2 về `FaultTolerantStepBuilder` nêu:
+The Spring Batch 5.2 `FaultTolerantStepBuilder` Javadoc states:
 
-- `retryLimit(...)` xác định số lần thử tối đa; có thể bị bỏ qua khi đã thiết lập `retryPolicy(...)` tường minh.
-- `backOffPolicy(...)` cũng **bị bỏ qua khi một `retryPolicy(...)` tường minh được cấu hình**.
+- `retryLimit(...)` sets max attempts; it may be ignored once an explicit `retryPolicy(...)` is set.
+- `backOffPolicy(...)` is **also ignored when an explicit `retryPolicy(...)` is configured**.
 
-Ví dụ dễ gây hiểu sai:
+Misleading example:
 
 ```java
-// PHẢN VÍ DỤ — không suy rằng các config tự ghép lại.
+// ANTI-PATTERN — do not assume builder configs automatically merge.
 .faultTolerant()
 .retry(TransientDataAccessException.class)
 .retryLimit(4)
@@ -543,9 +543,9 @@ Ví dụ dễ gây hiểu sai:
 .retryPolicy(customRetryPolicy)
 ```
 
-Nếu muốn định nghĩa một retry policy hoàn toàn tùy biến (ví dụ mỗi exception có số attempts riêng), hãy kiểm tra hợp đồng builder **đúng phiên bản**, thiết kế đường retry/backoff tương thích và **đo thời gian chờ trong integration test**. Đừng chỉ nhìn Java code rồi kết luận backoff chắc chắn đang chạy.
+If you need a fully custom retry policy (e.g., distinct attempt caps per exception), check the builder contract for your **exact version**, wire a compatible retry/backoff path, and **measure wait times in integration tests**. Never assume backoff is running solely by glancing at Java code.
 
-**Phương án đơn giản và ít lỗi khi chưa cần custom policy:**
+**Simpler and less error-prone when a custom policy is not yet needed:**
 
 ```java
 .faultTolerant()
@@ -554,77 +554,77 @@ Nếu muốn định nghĩa một retry policy hoàn toàn tùy biến (ví dụ
 .backOffPolicy(invoiceBackoffWithJitter)
 ```
 
-`noRetry(FatalException.class)` có thể loại trừ một loại lỗi khỏi retry classifier nếu đang dùng chính sách cơ bản. Tuy nhiên `noRetry(...)` **không đồng nghĩa skip**, và nó không khắc phục được xung đột cấu hình với custom `retryPolicy(...)`.
+`noRetry(FatalException.class)` can exclude an error type from the retry classifier when using the basic policy. However, `noRetry(...)` **is not equivalent to skip**, and does not resolve configuration conflicts with a custom `retryPolicy(...)`.
 
-### Đừng trộn `@Retryable` tùy ý với Step retry
+### Do Not Arbitrarily Mix `@Retryable` with Step Retry
 
-Nếu một HTTP client method dùng `@Retryable(maxAttempts=3)` rồi Spring Batch Step cũng `retryLimit(4)`, về mặt worst case thao tác client có thể được gọi tới **12 lần** cho một đường lỗi (4 attempts ở step × 3 attempts ở client), chưa tính broker redelivery hoặc job restart.
+If an HTTP client method uses `@Retryable(maxAttempts=3)` and the Spring Batch Step also sets `retryLimit(4)`, in the worst case the client operation can be called up to **12 times** on one failure path (4 step attempts × 3 client attempts), before even counting broker redeliveries or job restarts.
 
-Nếu cả hai tầng đều backoff, tổng latency/calls có thể lớn hơn nhiều so với cấu hình một tầng. Hãy **chỉ định rõ tầng sở hữu retry** và có deadline/ngưỡng tải tổng.
+If both layers back off, total latency/calls can far exceed single-layer configuration. **Designate one retry-owning layer** and enforce overall deadlines and load caps.
 
-## 14. Backoff trong multi-threaded step và partitioning
+## 14. Backoff in Multi-Threaded Steps and Partitioning
 
-Một step đa luồng có nhiều chunk cùng chạy, mỗi chunk/item có quá trình retry riêng. Backoff ở một thread **không làm các thread khác dừng**.
+A multi-threaded step runs multiple chunks concurrently, each chunk/item with its own retry progression. Backoff on one thread **does not pause other threads**.
 
-Ví dụ pool 8 thread, `retryLimit=4`, exponential policy:
+Example with an 8-thread pool, `retryLimit=4`, exponential policy:
 
-- Worker 1 đang xử lý chunk A, không lỗi.
-- Worker 2 retry chunk B với delay 400 ms.
-- Worker 3 retry chunk C với delay 800 ms.
-- Worker 4–8 tiếp tục các chunk khác.
-- Database có thể vẫn bị contention vì tổng concurrency không giảm khi chỉ vài worker chờ.
+- Worker 1 processes chunk A with zero errors.
+- Worker 2 retries chunk B after a 400 ms delay.
+- Worker 3 retries chunk C after an 800 ms delay.
+- Workers 4–8 keep processing other chunks.
+- The database may remain contended because total concurrency hardly drops when only a few workers sleep.
 
-Trong **local partitioning** với `TaskExecutorPartitionHandler`, mỗi partition có một `StepExecution` riêng và worker step riêng. Khi partition 3 backoff, partition 4 vẫn có thể ghi database.
+In **local partitioning** with `TaskExecutorPartitionHandler`, each partition has its own `StepExecution` and worker step. While partition 3 backs off, partition 4 can keep writing to the database.
 
-Trong **remote partitioning**, worker trên JVM khác có chính sách retry/backoff riêng; manager không điều khiển một đồng hồ backoff duy nhất cho cả cluster.
+In **remote partitioning**, workers on separate JVMs run their own retry/backoff policies; the manager does not coordinate a single cluster-wide backoff clock.
 
-### Bài toán hot key
+### The Hot Key Problem
 
-Nếu 100 partition cùng update một row “tổng số dư cuối ngày”, dù dữ liệu đọc chia tách tốt, các transaction vẫn tranh **cùng business key**. Jitter giúp giảm đồng thời retry, nhưng sửa thiết kế (aggregate theo partition rồi merge) thường hiệu quả hơn.
+If 100 partitions all update a single "end-of-day total balance" row, even cleanly split input reads still collide on **the same business key**. Jitter reduces synchronized retries, yet redesigning (partition-local aggregation then merge) is usually far more effective.
 
-| Vấn đề | Backoff giúp? | Thay đổi kiến trúc có thể cần |
+| Issue | Does Backoff Help? | Architectural Change Potentially Needed |
 | --- | --- | --- |
-| Contention nhẹ/thỉnh thoảng | Có | Giữ concurrency hợp lý |
-| Cùng row bị 100 worker cập nhật liên tục | Chỉ giảm triệu chứng | Partition-local aggregation + merge |
-| DB pool chỉ 8 connections, 32 workers | Hạn chế đợt retry | Giảm worker và sửa pool sizing |
-| Một partition chứa 90% dữ liệu | Ít tác dụng | Chia lại workload, giảm data skew |
-| Network partition kéo dài 10 phút | Chỉ trì hoãn | Circuit breaker, fail/requeue, kiểm tra SLA |
-| Deadlock do thứ tự lock ngược nhau | Không sửa nguyên nhân | Chuẩn hóa thứ tự ghi/lock |
+| Mild/occasional contention | Yes | Keep concurrency reasonable |
+| Same row updated continuously by 100 workers | Treats symptom only | Partition-local aggregation + merge |
+| DB pool has 8 connections, 32 workers | Dampens retry bursts | Reduce workers and fix pool sizing |
+| One partition holds 90% of data | Minimal effect | Rebalance workload, reduce data skew |
+| 10-minute network partition | Delays only | Circuit breaker, fail/requeue, check SLA |
+| Deadlock from reversed lock order | Does not fix root cause | Standardize write/lock acquisition order |
 
-## 15. Backoff trong remote chunking: Đừng nhầm với broker redelivery
+## 15. Backoff in Remote Chunking: Do Not Confuse with Broker Redelivery
 
-Ở remote chunking, manager gửi `ChunkRequest` cho workers qua Spring Integration và middleware như RabbitMQ/JMS. Có **ít nhất hai** cơ chế lặp khác nhau:
+In remote chunking, the manager sends `ChunkRequest`s to workers via Spring Integration and middleware such as RabbitMQ/JMS. There are **at least two** distinct retry loops:
 
-1. **Retry nghiệp vụ trong chunk processing:** Retry tại tầng Spring Batch/Spring Retry nếu được cấu hình ở đúng worker/step xử lý.
-2. **Broker redelivery:** Message được giao lại vì consumer mất kết nối, chưa ACK, transaction messaging rollback hoặc policy broker.
+1. **Business retry during chunk processing:** Retries at the Spring Batch/Spring Retry layer if configured on the processing worker/step.
+2. **Broker redelivery:** Messages are redelivered because a consumer disconnected, missed ACK, rolled back messaging transactions, or hit broker policies.
 
-`backOffPolicy(...)` ở fault-tolerant step **không tự cấu hình delay của broker**. Ngược lại, delayed queue/dead-letter exchange **không tự điều chỉnh retry policy của Spring Batch**.
+`backOffPolicy(...)` on a fault-tolerant step **does not configure broker delays**. Conversely, a broker's delayed queue/dead-letter exchange **does not tune Spring Batch's retry policy**.
 
 ```mermaid
 flowchart TD
     M["Manager"] --> Q[("Request queue")]
-    Q --> W["Worker nhận ChunkRequest"]
+    Q --> W["Worker receives ChunkRequest"]
     W --> PROC["Process/write chunk"]
-    PROC -->|Lỗi retryable nội bộ| BO["Worker backoff + retry<br/>nếu contract hỗ trợ"]
+    PROC -->|Internal retryable error| BO["Worker backoff + retry<br/>if contract supports"]
     BO --> PROC
-    PROC -->|Thành công| REP["Reply/ACK"]
-    W -->|Crash/chưa ACK| REQ["Broker redelivery delay"]
+    PROC -->|Success| REP["Reply/ACK"]
+    W -->|Crash/no ACK| REQ["Broker redelivery delay"]
     REQ --> Q
 ```
 
-**Cửa sổ nguy hiểm:** Worker đã commit DB nhưng chết trước khi gửi `ChunkResponse`/ACK. Broker redeliver và worker khác ghi lại. Backoff **không ngăn duplicate effect**; cần business key idempotent, unique constraint hoặc ledger/outbox tùy side effect.
+**Danger window:** A worker commits to the DB and crashes before sending `ChunkResponse`/ACK. The broker redelivers and another worker writes again. Backoff **never prevents duplicate effects**; you need idempotent business keys, unique constraints, or ledger/outbox designs depending on the side effects.
 
-Nếu middleware cấu hình 5 lần redelivery và worker retry nội bộ tối đa 4 attempts, một request có thể tạo nhiều lần gọi nghiệp vụ hơn 4, chưa kể restart. Vì vậy phải có tổng quan về **retry amplification** trên tất cả tầng.
+If middleware is configured for 5 redeliveries and the worker retries up to 4 attempts internally, one request can trigger far more than 4 business invocations, excluding restarts. Maintain an end-to-end view of **retry amplification** across all layers.
 
-### Poison message
+### Poison Messages
 
-Nếu một chunk chứa lỗi schema/data cố định, backoff rất dài chỉ trì hoãn thất bại. Dùng phân loại permanent/transient, max delivery attempts, DLQ/quarantine và báo trạng thái job đúng. Không để worker tự ý ACK request lỗi mà manager vẫn tưởng chunk hoàn tất.
+If a chunk holds a permanent schema/data error, very long backoffs merely delay failure. Classify permanent vs. transient errors, cap delivery attempts, route to DLQ/quarantine, and report accurate job status. Never let a worker ACK a broken request so the manager mistakenly thinks the chunk completed.
 
-## 16. Timeout, SLA và bài toán ngân sách retry
+## 16. Timeouts, SLAs, and the Retry Budget Problem
 
-Để chọn delay có cơ sở, đặt giới hạn cho **toàn bộ vòng thử**, không chỉ mỗi lần backoff.
+To pick grounded delays, bound **the entire attempt cycle**, not just each individual backoff interval.
 
-Mô hình ước lượng:
+Estimation model:
 
 \[
 T_{\text{total}} \lesssim \sum_{i=1}^{N} T_{\text{attempt},i}
@@ -632,64 +632,64 @@ T_{\text{total}} \lesssim \sum_{i=1}^{N} T_{\text{attempt},i}
  + T_{\text{rollback/recovery/queue}}
 \]
 
-Trong đó:
+Where:
 
-- `N` là số attempts tối đa theo retry policy;
-- `T_attempt,i` là thời gian attempt thứ i, gồm DB/API latency;
-- `d_i` là backoff trước attempt kế tiếp;
-- overhead gồm rollback, process lại item/chunk, scheduling và metadata update.
+- `N` is maximum attempts under the retry policy;
+- `T_attempt,i` is the duration of the i-th attempt, including DB/API latency;
+- `d_i` is the backoff before the next attempt;
+- overhead includes rollbacks, item/chunk reprocessing, scheduling, and metadata updates.
 
-Dấu `≲` chỉ là ước lượng khi các thành phần đầu vào được chặn bởi timeout rõ ràng; không phải một giới hạn cứng nếu network call có thể treo.
+The `≲` symbol is an estimate when input terms are bounded by explicit timeouts; it is not a hard cap if network calls can hang.
 
-### Ví dụ tính toán
+### Calculation Example
 
-Giả sử:
+Suppose:
 
 - `retryLimit(4)`;
-- mỗi attempt có timeout riêng tối đa 1 giây;
-- exponential không jitter, delay 200, 400 và 800 ms;
-- rollback/recovery giả định tối đa 500 ms trong toàn chuỗi.
+- each attempt has its own 1-second max timeout;
+- exponential without jitter, delays of 200, 400, and 800 ms;
+- rollback/recovery assumed at most 500 ms across the whole chain.
 
-Tổng **ngân sách lý thuyết**:
+Total **theoretical budget**:
 
 ```text
-4 × 1.000 ms   = 4.000 ms cho attempts
-200+400+800    = 1.400 ms cho backoff
-Rollback/extra =   500 ms (giả định)
+4 × 1,000 ms   = 4,000 ms for attempts
+200+400+800    = 1,400 ms for backoff
+Rollback/extra =   500 ms (assumed)
 -------------------------------------
-Tổng           ≈ 5.900 ms
+Total          ≈ 5,900 ms
 ```
 
-Nếu SLA toàn thao tác là 3 giây, bộ thông số này **không đạt**, dù từng timeout/backoff riêng nghe có vẻ nhỏ.
+If the whole-operation SLA is 3 seconds, these parameters **violate it**, even though each timeout and backoff individually sounds small.
 
-Với jitter, thời gian chờ không cố định; tính envelope hoặc mô phỏng phân bố delay theo chính sách thực tế, rồi đo p95/p99, thay vì chỉ cộng một bảng deterministic.
+With jitter, wait time is non-deterministic; compute envelopes or simulate the delay distribution under your real policy and measure P95/P99 rather than adding a single deterministic table.
 
-### Về transaction timeout
+### On Transaction Timeouts
 
-Không giả định transaction timeout 3 giây bao trùm toàn bộ một chuỗi retry và các transaction sau rollback. Những transaction/connection mới có thể được tạo theo cơ chế retry của framework. Cần định nghĩa timeout ở đúng tầng, đo wall-clock duration của item/chunk/job và có deadline ở tầng điều phối nếu cần.
+Do not assume a 3-second transaction timeout covers an entire retry chain and post-rollback transactions. Fresh transactions/connections can be opened by the framework's retry mechanics. Define timeouts at the proper layer, measure wall-clock duration of items/chunks/jobs, and enforce orchestration deadlines when needed.
 
-## 17. Observability: Đo delay thật, không chỉ rollbackCount
+## 17. Observability: Measure Real Delays, Not Just rollbackCount
 
-Một lỗi thường gặp là xem `StepExecution.rollbackCount` rồi kết luận “đã retry 17 lần”. Điều này không chính xác:
+A common mistake is inspecting `StepExecution.rollbackCount` and concluding "retried 17 times." This is inaccurate:
 
-- Rollback có thể xảy ra do retry, skip scan, transaction timeout hoặc lỗi khác.
-- Một retry attempt có thể khiến processor/writer được gọi nhiều lần.
-- Backoff có thể diễn ra nhưng không có thêm một rollback tương ứng ngay tại thời điểm chờ.
-- Retry ở HTTP client, broker hoặc workflow bên ngoài không được Spring Batch tự đếm vào `StepExecution`.
+- Rollbacks can happen from retries, skip scans, transaction timeouts, or other failures.
+- One retry attempt can invoke processors/writers multiple times.
+- Backoff can happen without adding another immediate rollback right at the wait step.
+- Retries in HTTP clients, brokers, or external workflows are not counted automatically into `StepExecution`.
 
-Cần tách ba nhóm số liệu:
+Separate three groups of telemetry:
 
-| Nhóm | Metric/log | Ý nghĩa |
+| Group | Metric/Log | Meaning |
 | --- | --- | --- |
-| Retry | `retry_attempt_total`, `retry_exhausted_total` | Bao nhiêu lần thử lại và hết budget |
-| Backoff | `retry_backoff_seconds` histogram, p95/p99 | Worker chờ bao lâu |
-| Chunk/DB | `rollbackCount`, `chunk_duration`, `db_lock_wait` | Chi phí transaction và bottleneck |
-| Workload | `items_committed_per_second` | Throughput nghiệp vụ thành công |
-| Worker | `executor_active`, `queue_depth` | Bao nhiêu thread đang hoạt động/chờ |
-| Network | `http_429/503`, `db_pool_pending` | Downstream có đang quá tải? |
-| Messaging | `redelivery_total`, `DLQ_depth` | Retry tại tầng broker |
+| Retry | `retry_attempt_total`, `retry_exhausted_total` | How many retries occurred and how many exhausted budget |
+| Backoff | `retry_backoff_seconds` histogram, P95/P99 | How long workers spent waiting |
+| Chunk/DB | `rollbackCount`, `chunk_duration`, `db_lock_wait` | Transaction overhead and bottlenecks |
+| Workload | `items_committed_per_second` | Successful business throughput |
+| Worker | `executor_active`, `queue_depth` | How many threads are active/queued |
+| Network | `http_429/503`, `db_pool_pending` | Is downstream overloaded? |
+| Messaging | `redelivery_total`, `DLQ_depth` | Broker-layer retries |
 
-Log minh họa:
+Illustrative log:
 
 ```text
 INFO  job=invoiceImportJob step=invoiceImportStep
@@ -705,174 +705,175 @@ WARN  job=invoiceImportJob step=invoiceImportStep
       downstream=db-primary errorFamily=transient-db
 ```
 
-Các field trên **không phải log mặc định** của Spring Batch; cần listener/instrumentation để sinh ra chúng. Với Spring Retry có `RetryListener` để quan sát attempt; để đo chính xác backoff hãy instrument policy hoặc test `Sleeper` phù hợp, thay vì lấy chênh lệch log làm delay tuyệt đối (vì còn có rollback, thread scheduling).
+These fields are **not default Spring Batch logs**; you need listeners/instrumentation to emit them. Spring Retry provides `RetryListener` to observe attempts; to measure backoff accurately, instrument the policy or a compatible `Sleeper` in tests instead of subtracting log timestamps as exact delay (since rollbacks and thread scheduling interfere).
 
-**Không dùng** `jobExecutionId`, `stepExecutionId`, `eventId` hay raw payload làm Prometheus metric labels vì cardinality rất cao. Dùng chúng trong structured logs/traces có phân quyền; metric tag ổn định theo job, step, exception family và worker role.
+**Never use** `jobExecutionId`, `stepExecutionId`, `eventId`, or raw payloads as Prometheus metric labels due to extreme cardinality. Keep them in access-controlled structured logs/traces; use stable metric tags for job, step, exception family, and worker role.
 
-## 18. Test: Backoff có chạy thật không?
+## 18. Testing: Is Backoff Actually Running?
 
-Một test có giá trị phải phân biệt **policy tính delay đúng** với **Step thực sự gọi policy khi retry**.
+A meaningful test must distinguish **the policy computes the right delay** from **the Step actually invokes the policy on retry**.
 
-### Test A — Fixed backoff
+### Test A — Fixed Backoff
 
-Cấu hình:
+Configuration:
 
 ```text
 chunkSize=1
 retryable=TransientDataAccessResourceException
 retryLimit=3
 fixedBackoff=100 ms
-Writer: lỗi hai lần đầu, lần thứ ba thành công
+Writer: fails first two times, succeeds on third
 ```
 
-Kỳ vọng logic:
+Logical expectations:
 
-- Có tối đa ba attempts cho item;
-- có hai khoảng chờ trước attempt #2 và #3;
-- tổng **planned delay** 200 ms;
-- wall-clock time không được dùng làm bằng chứng chính xác 200 ms vì scheduling/transaction overhead;
-- writer được gọi lặp nhưng business effect chỉ commit một lần.
+- At most three attempts for the item;
+- two wait intervals before attempt #2 and #3;
+- total **planned delay** of 200 ms;
+- wall-clock time must not be asserted as exact proof of 200 ms due to scheduling/transaction overhead;
+- writer is invoked multiple times, yet the business effect commits only once.
 
 ### Test B — Exponential
 
-Cấu hình initial 100 ms, multiplier 2.0, cap 1.000 ms, đủ attempts để có bốn backoffs.
+Configure initial 100 ms, multiplier 2.0, cap 1,000 ms, with enough attempts for four backoffs.
 
 ```text
 Backoff #1 = 100 ms
 Backoff #2 = 200 ms
 Backoff #3 = 400 ms
 Backoff #4 = 800 ms
-Planned sum = 1.500 ms
+Planned sum = 1,500 ms
 ```
 
-Dùng một cơ chế đo/thay `Sleeper` được hỗ trợ bởi phiên bản Spring Retry của project để kiểm tra **các interval được yêu cầu**, thay vì chỉ `Thread.sleep` rồi kiểm tra elapsed time bằng một ngưỡng quá chặt khiến test flaky.
+Use an instrumented/stubbed `Sleeper` supported by your project's Spring Retry version to verify **the requested intervals**, rather than running `Thread.sleep` and asserting elapsed time against tight bounds that make tests flaky.
 
 ### Test C — Jitter
 
-Với cùng thông số exponential random, chạy nhiều retry sets và ghi các delay. Xác nhận:
+With the same exponential random parameters, execute multiple retry sets and record delays. Verify:
 
-1. Không có chuỗi delay luôn giống nhau ở mọi retry set;
-2. delay phù hợp semantics random multiplier trong Javadoc;
-3. không có negative delay;
-4. có giới hạn thời gian toàn tác vụ nếu hệ thống yêu cầu.
+1. Delay sequences are not identical across every retry set;
+2. delays match the random multiplier semantics in Javadoc;
+3. zero negative delays;
+4. overall task duration stays bounded if required by the system.
 
-**Không đặt kỳ vọng “retry #2 phải là 400 ms”** cho random policy.
+**Never assert "retry #2 must be 400 ms"** for a randomized policy.
 
-### Test D — Không retry với lỗi dữ liệu
+### Test D — No Retry on Data Errors
 
-Cho `ItemProcessor` ném `InvalidInvoiceException`. Cấu hình chỉ retry `TransientDataAccessException`. Kiểm tra policy **không backoff** cho lỗi non-retryable và xử lý đúng skip/fail.
+Have `ItemProcessor` throw `InvalidInvoiceException`. Configure retry only for `TransientDataAccessException`. Verify the policy **does not back off** on non-retryable errors and handles skip/fail properly.
 
-### Test E — Hết retries
+### Test E — Exhausting Retries
 
-Với `retryLimit(3)`, writer luôn ném lỗi transient. Kiểm tra có retry exhaustion, step không chạy vô hạn, thông báo failure đầy đủ và không có output nghiệp vụ thiếu/nhân đôi.
+With `retryLimit(3)`, have the writer always throw a transient error. Verify retry exhaustion occurs, the step does not loop forever, failure reporting is complete, and business outputs have no gaps or duplicates.
 
-### Test F — Hai cách wiring
+### Test F — Two Wiring Styles
 
-So sánh một step dùng `retryLimit(3).backOffPolicy(exponential)` với step đưa `retryPolicy(custom)` tường minh. Dùng instrumentation để xác minh cách builder áp dụng hoặc bỏ qua backoff; không mặc định hai cấu hình cho cùng kết quả.
+Compare a step using `retryLimit(3).backOffPolicy(exponential)` with one passing an explicit `retryPolicy(custom)`. Use instrumentation to verify how the builder applies or ignores backoff; never assume both configs behave identically.
 
-### Test G — DB outage dưới tải
+### Test G — DB Outage Under Load
 
-Dùng pool 2/4/8 worker. Tạo lỗi hạ tầng có kiểm soát. Đo:
+Run a 2/4/8-worker pool. Inject controlled infrastructure failures. Measure:
 
-- tổng retry attempts;
-- p95 worker wait/DB connection pending;
-- throughput sau khi DB phục hồi;
-- rollback và thời gian hoàn thành;
-- có “đồng loạt thức dậy” với fixed delay không;
-- mức khác biệt khi dùng jitter.
+- total retry attempts;
+- P95 worker wait / DB connection pending waits;
+- throughput after the DB recovers;
+- rollbacks and completion time;
+- whether fixed delay causes synchronized "wake-up waves";
+- how much difference jitter makes.
 
-### Test H — Kill/restart
+### Test H — Kill/Restart
 
-Kill worker ngay sau chunk commit trong môi trường test. Restart cùng JobInstance, xác minh business key không bị ghi lặp và không giả định RetryContext/backoff counter trong RAM còn tồn tại.
+Kill a worker right after a chunk commit in a test environment. Restart the same `JobInstance`, verify business keys are not double-written, and confirm you do not assume in-RAM `RetryContext`/backoff counters survive.
 
-## 19. Một số lựa chọn tuning theo workload
+## 19. Tuning Choices by Workload
 
-| Workload | Gợi ý bắt đầu | Kiểm tra thêm |
+| Workload | Starting Suggestion | Additional Checks |
 | --- | --- | --- |
-| JDBC deadlock hiếm | 2–4 attempts, fixed 100–300 ms | Thứ tự lock, index, DB lock waits |
-| JDBC pool bị cạn do quá nhiều partitions | Giảm concurrency, exponential+jitter hữu hạn | Pool pending, connection lifetime, chunk size |
-| API có rate limit rõ | Tôn trọng `Retry-After` và cap + deadline | Idempotency key, 429 rate, SLA |
-| API 503 thoáng qua | Exponential+jitter, 2–5 attempts theo SLI | Circuit breaker, p95/p99 latency |
-| Remote workers hàng trăm JVM | Jitter + max in-flight + retry budget tổng | Retry amplification, broker redelivery |
-| ETL file CPU-heavy | Thường không retry lỗi CPU/dữ liệu cố định | Data quality, chia partition |
-| Job có strict deadline | Delay và attempts tính từ thời gian còn lại | Không cho retry vượt hạn chót |
-| Batch kết nối hệ thống thanh toán | Retry cực kỳ thận trọng | Dedup/idempotency provider và reconciliation |
+| Rare JDBC deadlocks | 2–4 attempts, fixed 100–300 ms | Lock ordering, indexes, DB lock waits |
+| JDBC pool exhausted by too many partitions | Reduce concurrency, bounded exponential+jitter | Pool pending, connection lifetime, chunk size |
+| API with explicit rate limit | Honor `Retry-After` plus cap + deadline | Idempotency key, 429 rate, SLA |
+| Transient API 503s | Exponential+jitter, 2–5 attempts per SLI | Circuit breaker, P95/P99 latency |
+| Hundreds of remote worker JVMs | Jitter + max in-flight + total retry budget | Retry amplification, broker redelivery |
+| CPU-heavy file ETL | Usually do not retry CPU/deterministic data errors | Data quality, partitioning |
+| Job with strict deadline | Derive delays and attempts from remaining window | Never let retries exceed deadline |
+| Payment-system integration batch | Retry extremely conservatively | Provider dedup/idempotency and reconciliation |
 
-Các thông số là **đề xuất thử nghiệm**, không phải giá trị khuyến nghị cứng. Một hệ thống có 3 workers, DB nhỏ và job đêm có thể tối ưu bằng fixed backoff; hệ thống có 300 workers và API rate-limited thường cần jitter và điều phối tải tốt hơn.
+These settings are **starting hypotheses for testing**, not rigid universal defaults. A system with 3 workers, a small DB, and a nightly job may run optimally with fixed backoff; a system with 300 workers and a rate-limited API generally needs jitter and better load coordination.
 
-### Ba câu hỏi trước khi tăng multiplier
+### Three Questions Before Raising the Multiplier
 
-1. Lỗi có thật sự transient không, hay tăng thời gian chỉ che sai dữ liệu/schema?
-2. Worker đang **ngủ** có giữ tài nguyên khan hiếm không?
-3. Tổng deadline/throughput có chấp nhận thêm các delay mới không?
+1. Is the error truly transient, or does waiting longer merely mask bad data/schema?
+2. Are **sleeping** workers holding scarce resources?
+3. Can the total deadline/throughput tolerate the added delays?
 
-Nếu không trả lời được, hãy đo trước khi tăng multiplier từ 2 lên 5 chỉ vì “retry chưa đủ lâu”.
+If you cannot answer these, measure before cranking multiplier from 2 to 5 just because "retries weren't long enough."
 
-## 20. Lỗi cấu hình thường gặp
+## 20. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Có `backOffPolicy(...)` nhưng không thấy delay | Chưa bật retry hoặc exception không retryable | Kiểm tra `faultTolerant()`, `retry(...)`, classifier và retry limit |
-| Đã cấu hình `retryPolicy(custom)` nhưng backoff bị bỏ qua | Builder 5.2 ưu tiên explicit retry policy | Đối chiếu Javadoc và thiết kế wiring được kiểm thử |
-| `retryLimit(3)` nhưng chỉ thấy hai khoảng chờ | Lần đầu được tính vào ba attempts | Đây là kết quả đúng |
-| Exponential policy gây request dồn cùng lúc | Các workers cùng dùng delay deterministic | Dùng jitter hoặc sửa cơ chế điều phối |
-| Jitter delay không giống bảng 200/400/800 | Chính sách có random multiplier | Kiểm tra khoảng/phân bố, không so giá trị chính xác |
-| Worker pool nhiều thread ngủ | Backoff blocking giữ slot | Giảm concurrency, deadline hoặc delayed queue |
-| Retry làm transaction/DB lock kéo dài | Backoff và transaction boundary chưa hợp lý | Quan sát lock/connection, sửa workflow |
-| Lỗi dữ liệu vẫn retry lâu | Retry classifier quá rộng (`Exception.class`) | Whitelist transient, noRetry/fail/quarantine |
-| HTTP 429 retry quá nhanh | Bỏ qua `Retry-After` | Respect server hints và tổng quota |
-| Chọn cap rất lớn, job vượt SLA | Chỉ tính retries mà quên tổng delay | Tính time budget và stop condition |
-| Worker commit nhưng reply mất, output bị ghi trùng | Backoff không bảo đảm idempotency | Business unique key, outbox, replay test |
-| Broker vẫn redeliver nhiều lần | Broker retry độc lập Spring Batch | Cấu hình message retry/DLQ/ACK riêng |
-| Restart reset nhịp backoff | Retry context trong RAM không bền vững | Attempt ledger/delayed scheduling nếu cần |
-| `rollbackCount` cao nhưng retry metric thấp | Rollback không chỉ do retry | Tách metrics retry và rollback |
-| Có deadlock sau khi thêm worker | Cùng key/lock order hoặc DB saturation | Giảm song song, sửa transaction/partition strategy |
+| Configured `backOffPolicy(...)` yet no delay happens | Retry not enabled or exception non-retryable | Check `faultTolerant()`, `retry(...)`, classifier, and retry limit |
+| Configured `retryPolicy(custom)` and backoff is ignored | 5.2 builder prioritizes explicit retry policy | Check Javadoc and design tested wiring |
+| `retryLimit(3)` yet only two waits observed | Initial attempt counts toward the three attempts | Expected behavior |
+| Exponential policy triggers synchronized request spikes | Workers share deterministic delays | Add jitter or fix coordination |
+| Jitter delays do not match 200/400/800 table | Policy uses a random multiplier | Check range/distribution, not exact constants |
+| Worker pool full of sleeping threads | Blocking backoff holds slots | Reduce concurrency, enforce deadlines, or use delayed queues |
+| Retries prolong transactions/DB locks | Poorly placed backoff and transaction boundaries | Inspect locks/connections, adjust workflow |
+| Data errors keep retrying slowly | Retry classifier too broad (`Exception.class`) | Whitelist transient errors; `noRetry`/fail/quarantine |
+| HTTP 429 retries too fast | Ignoring `Retry-After` | Honor server hints and total quota |
+| Huge cap chosen, job misses SLA | Counted retries but forgot total delay | Calculate time budget and stop conditions |
+| Worker commits then reply is lost, output duplicated | Backoff does not guarantee idempotency | Unique business keys, outbox, replay tests |
+| Broker keeps redelivering many times | Broker retries independently of Spring Batch | Configure message retry/DLQ/ACK separately |
+| Restart resets backoff cadence | In-RAM retry context is non-durable | Persistent attempt ledger/delayed scheduling if needed |
+| High `rollbackCount` yet low retry metric | Rollbacks are not caused solely by retries | Separate retry and rollback metrics |
+| Deadlocks appear after adding workers | Shared keys/lock order or DB saturation | Reduce parallelism, fix transaction/partitioning strategy |
 
-## 21. Bài thực hành tổng hợp
+## 21. Comprehensive Hands-On Exercises
 
-**Bài 1 — Cố định delay.** Tạo một step `chunk(1)`, writer giả lập lỗi transient hai lần. Cấu hình `retryLimit(3)` và fixed backoff 100 ms. Xác nhận có tối đa hai khoảng chờ, không phải ba.
+**Exercise 1 — Fixed delay.** Build a `chunk(1)` step with a stub writer failing transiently twice. Configure `retryLimit(3)` and fixed 100 ms backoff. Confirm at most two waits occur, not three.
 
-**Bài 2 — Exponential có cap.** Cấu hình initial 150 ms, multiplier 2, max 900 ms và đủ attempts để sử dụng các khoảng 150, 300, 600, 900 ms. Tính planned sum và đối chiếu với instrumentation.
+**Exercise 2 — Capped exponential.** Configure initial 150 ms, multiplier 2, max 900 ms with enough attempts to trigger 150, 300, 600, 900 ms waits. Calculate the planned sum and verify with instrumentation.
 
-**Bài 3 — Jitter và thundering herd.** Cho 16 workers bắt đầu cùng thời điểm, giả lập downstream 503. So sánh phân bố thời điểm retry giữa fixed, exponential và `ExponentialRandomBackOffPolicy`. Đo số request dồn vào cửa sổ 100 ms.
+**Exercise 3 — Jitter and thundering herd.** Start 16 workers simultaneously against a simulated 503 downstream. Compare retry timestamp distributions across fixed, exponential, and `ExponentialRandomBackOffPolicy`. Count requests landing in a 100 ms window.
 
-**Bài 4 — Lỗi cố định.** Tạo CSV record sai schema, cấu hình chỉ retry transient DB exception. Chứng minh không có backoff cho lỗi parse; chọn fail hoặc skip có quota.
+**Exercise 4 — Deterministic failure.** Feed a schema-invalid CSV record with retry configured only for transient DB exceptions. Prove zero backoff occurs on parse errors; route to fail or quota-limited skip.
 
-**Bài 5 — Hết budget.** Writer luôn lỗi, `retryLimit(4)`. Kiểm tra không có lần thử thứ năm trong retry context của item và job thất bại/skip đúng policy.
+**Exercise 5 — Exhausting budget.** Stub writer always fails, `retryLimit(4)`. Verify no fifth attempt occurs in the item's retry context and the job fails/skips per policy.
 
-**Bài 6 — Transaction.** Viết vào một bảng PostgreSQL trong cùng chunk TX, gây lỗi sau vài item. Kiểm tra rollback và không có partial commit. Thử một side effect ngoài TX để thấy vì sao cần idempotency.
+**Exercise 6 — Transactions.** Write to a PostgreSQL table inside the chunk TX and fail after a few items. Verify rollback and zero partial commits. Try a non-transactional side effect to see why idempotency is mandatory.
 
-**Bài 7 — Multi-threaded Step.** Chạy pool 1/4/8 với DB contention giả lập. Đo successful throughput, retry attempts, backoff wait time, pool utilization và lock waits.
+**Exercise 7 — Multi-threaded Step.** Run pools of 1/4/8 under simulated DB contention. Measure successful throughput, retry attempts, backoff wait time, pool utilization, and lock waits.
 
-**Bài 8 — Remote chunking.** Để worker commit rồi chết trước ACK/reply. Xác minh broker redelivery vẫn có thể xảy ra dù worker đã dùng backoff; kiểm tra writer idempotent.
+**Exercise 8 — Remote chunking.** Have a worker commit and then crash before ACK/reply. Verify broker redelivery can still occur despite worker backoff; confirm the writer is idempotent.
 
-**Bài 9 — Custom RetryPolicy.** Thêm `retryPolicy(custom)` trong một step và đo liệu builder-level backoff còn có hiệu lực theo Javadoc phiên bản 5.2. Viết test ngăn cấu hình bị thay đổi vô ý.
+**Exercise 9 — Custom RetryPolicy.** Add `retryPolicy(custom)` in a step and measure whether builder-level backoff still takes effect per 5.2 Javadoc. Write a test preventing accidental config regressions.
 
-**Bài 10 — SLA.** Với yêu cầu “item phải hoàn thành trong 5 giây”, thử `retryLimit(4)`, attempt timeout 1 giây, exponential delay 200/400/800 ms và rollback overhead giả định. Chứng minh khi nào cấu hình vượt deadline và đề xuất sửa.
+**Exercise 10 — SLA.** Given "an item must finish within 5 seconds," test `retryLimit(4)`, 1-second attempt timeout, 200/400/800 ms exponential delays, and assumed rollback overhead. Prove when the config breaches the deadline and propose a fix.
 
-**Bài 11 — Restart.** Dừng worker tại attempt đang backoff rồi restart. Quan sát checkpoint, số event đã commit và việc retry context trong bộ nhớ không phải nguồn phục hồi bền vững.
+**Exercise 11 — Restart.** Kill a worker during an attempt's backoff wait and restart. Observe checkpoints, committed event counts, and verify that in-memory retry context is not a durable recovery store.
 
-### Checklist trước khi vận hành
+### Pre-Operations Checklist
 
-- [ ] Exception retryable được whitelist, lỗi vĩnh viễn không bị trì hoãn vô ích.
-- [ ] `retryLimit` được hiểu là **tổng attempts**, bao gồm lần đầu.
-- [ ] Backoff policy phù hợp với số worker, loại lỗi và SLA.
-- [ ] Có cap và/hoặc deadline rõ ràng; không chỉ tính một lần delay.
-- [ ] Đã cân nhắc jitter để tránh hàng loạt workers thức dậy đồng thời.
-- [ ] Có đo active threads/queue/DB waits khi backoff giữ thread.
-- [ ] Cấu hình `retryPolicy(...)` tùy chỉnh đã được kiểm thử cùng backoff.
-- [ ] Reader, processor, writer phù hợp với rollback/retry; side effect idempotent.
-- [ ] Phân biệt item retry, broker redelivery và JobInstance restart.
-- [ ] Có metrics cho attempts, exhausted, backoff duration và successful throughput.
-- [ ] Đã diễn tập lỗi DB/API, lost reply, kill/restart và kiểm tra dữ liệu đích.
+- [ ] Retryable exceptions are whitelisted; permanent errors are not delayed pointlessly.
+- [ ] `retryLimit` is understood as **total attempts**, including the initial attempt.
+- [ ] Backoff policy fits worker count, error type, and SLA.
+- [ ] Explicit caps and/or deadlines exist; not just single-interval sizing.
+- [ ] Jitter considered to avoid synchronized worker wake-ups.
+- [ ] Active threads/queues/DB waits measured when backoff holds threads.
+- [ ] Custom `retryPolicy(...)` tested explicitly alongside backoff.
+- [ ] Reader, processor, and writer handle rollbacks/retries safely; side effects are idempotent.
+- [ ] Item retries, broker redeliveries, and `JobInstance` restarts are separated cleanly.
+- [ ] Metrics track attempts, exhausted retries, backoff duration, and successful throughput.
+- [ ] Practiced DB/API outages, lost replies, kill/restart, and verified target data.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
 - [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html)
 - [Spring Batch 5.2.6 — FaultTolerantStepBuilder Javadoc](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html)
 - [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html)
 - [Spring Batch 5.2 — Batch Processing and Transactions](https://docs.spring.io/spring-batch/reference/5.2/transaction-appendix.html)
 - [Spring Batch 5.2 — Controlling Rollback](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/controlling-rollback.html)
+- [Spring Batch 5.2 — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html)
 - [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html)
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Retry 2.x — FixedBackOffPolicy Javadoc](https://docs.spring.io/spring-retry/docs/2.0.x/apidocs/spring.retry/org/springframework/retry/backoff/FixedBackOffPolicy.html)
@@ -880,6 +881,6 @@ Nếu không trả lời được, hãy đo trước khi tăng multiplier từ 2
 - [Spring Retry 2.x — ExponentialRandomBackOffPolicy Javadoc](https://docs.spring.io/spring-retry/docs/2.0.x/apidocs/spring.retry/org/springframework/retry/backoff/ExponentialRandomBackOffPolicy.html)
 - [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
 
-> **Lưu ý phiên bản:** Ví dụ dùng **Spring Batch 5.2.x** và Spring Retry 2.x. Javadoc `FaultTolerantStepBuilder` 5.2 nêu rõ builder-level `backOffPolicy` bị bỏ qua khi cấu hình `retryPolicy` tường minh; hãy kiểm chứng lại ở phiên bản đang triển khai, đặc biệt khi nâng lên Spring Batch 6. Các bảng delay và benchmark trong bài là phép tính minh họa, **không phải số đo thực tế** của hệ thống người học.
+> **Version Note:** Examples use **Spring Batch 5.2.x** and Spring Retry 2.x. The Spring Batch 5.2 `FaultTolerantStepBuilder` Javadoc states explicitly that builder-level `backOffPolicy` is ignored when an explicit `retryPolicy` is configured; re-verify in your deployed version, especially when upgrading to Spring Batch 6. Delay tables and benchmarks in this article are illustrative calculations, **not live measurements** from the reader's system.
 
-**Ghi nhớ:** Backoff không làm một lỗi vĩnh viễn trở nên phục hồi được; nó chỉ điều chỉnh **thời điểm thử lại** để giảm tranh chấp và bảo vệ downstream. Cấu hình tốt kết hợp **exception classifier + retry limit + fixed/exponential/jitter + deadline + giới hạn concurrency**, đồng thời giữ transaction/checkpoint đúng và writer idempotent. Khi nhiều worker và middleware cùng retry, phải đo tổng tải thay vì chỉ nhìn `backOffPolicy(...)` của một step.
+**Remember:** Backoff does not turn a permanent error into a recoverable one; it only spaces **when to try again** to ease contention and protect downstream systems. A solid configuration combines **exception classifiers + retry limits + fixed/exponential/jitter + deadlines + concurrency caps**, while keeping transactions/checkpoints accurate and writers idempotent. When multiple workers and middleware retry together, measure total load rather than inspecting a single step's `backOffPolicy(...)` in isolation.

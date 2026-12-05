@@ -1,29 +1,29 @@
-# PublishedEvents ghi nhận event đã phát như thế nào?
+# How Does PublishedEvents Capture Published Events?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao việc kiểm tra **event đã được phát** là một phần quan trọng của kiểm thử ranh giới module trong Spring Modulith.
-- Mô tả phạm vi quan sát và cơ chế ghi nhận sự kiện của `PublishedEvents` trong một bài `@ApplicationModuleTest`.
-- Viết assertion kiểm tra loại sự kiện, dữ liệu của sự kiện, số lần xuất hiện và trường hợp không được phát sự kiện.
-- Phân biệt việc **publish event** với việc listener đã xử lý thành công, và lựa chọn `Scenario` khi cần đợi kết quả bất đồng bộ hoặc sau commit.
+- Explain why verifying **published events** is an important part of module boundary testing in Spring Modulith.
+- Describe the observation scope and event-capturing mechanism of `PublishedEvents` in an `@ApplicationModuleTest`.
+- Write assertions to verify the event type, event payload, occurrence count, and cases where no event should be published.
+- Distinguish between **publishing an event** and a listener successfully processing it, and choose `Scenario` when you need to wait for asynchronous or post-commit outcomes.
 
-## 1. Bối cảnh: Vì sao cần kiểm chứng sự kiện?
+## 1. Context: Why Verify Events?
 
-Trong một ứng dụng Spring Modulith, mỗi application module có trách nhiệm nghiệp vụ và giao diện công khai riêng. Ví dụ, module `orders` xử lý đơn hàng, còn `billing` xử lý thanh toán. Thay vì `orders` gọi trực tiếp các bean nội bộ của `billing`, nó có thể công bố sự kiện `OrderCompleted` để module khác tự phản ứng.
+In a Spring Modulith application, each application module has its own business responsibilities and public interface. For example, the `orders` module handles orders, while `billing` handles payments. Instead of `orders` directly calling internal beans of `billing`, it can publish an `OrderCompleted` event so other modules can react on their own.
 
-Một bài kiểm thử chỉ xác nhận trạng thái đơn hàng đã thay đổi vẫn có thể bỏ sót lỗi: đơn hàng được hoàn tất nhưng `OrderCompleted` không hề được phát, hoặc được phát với sai `orderId`. Lỗi này ảnh hưởng hợp đồng giao tiếp giữa các module dù logic bên trong `orders` vẫn chạy.
+A test that only verifies that the order state has changed can still miss a bug: the order is completed, yet `OrderCompleted` is never published, or is published with the wrong `orderId`. This bug breaks the communication contract between modules even though the internal logic of `orders` still runs.
 
-`PublishedEvents` thuộc gói `org.springframework.modulith.test` giúp kiểm tra **các Spring application event đã phát trong lúc chạy test**. Nhờ đó, bài kiểm thử có thể khẳng định hành vi công bố event ở ranh giới module mà không phụ thuộc vào việc mock hoặc gọi trực tiếp bean của module nhận.
+`PublishedEvents` in the `org.springframework.modulith.test` package helps verify **the Spring application events published during a test run**. As a result, the test can assert event-publishing behavior at the module boundary without mocking or directly invoking beans of the receiving module.
 
-> Phạm vi của `PublishedEvents` là quan sát sự kiện trong test. Nó không phải message broker, không phải bảng lưu lịch sử event và không chứng minh listener của module khác đã xử lý event thành công.
+> The scope of `PublishedEvents` is observing events in tests. It is not a message broker, not an event history table, and does not prove that another module's listener has successfully processed the event.
 
-## 2. PublishedEvents ghi nhận event như thế nào?
+## 2. How Does PublishedEvents Capture Events?
 
-Với bài kiểm thử tích hợp có `@ApplicationModuleTest`, Spring Modulith cung cấp khả năng ghi nhận các Spring application event được phát trong quá trình thực thi bài test. Tham số phương thức kiểu `PublishedEvents` được framework cung cấp qua cơ chế hỗ trợ JUnit. Khi mã nghiệp vụ gọi `ApplicationEventPublisher.publishEvent(…)`, sự kiện đi qua cơ chế application event của Spring và trở thành đối tượng mà bộ ghi nhận trong test có thể quan sát.
+In an integration test annotated with `@ApplicationModuleTest`, Spring Modulith provides the ability to capture Spring application events published during test execution. A method parameter of type `PublishedEvents` is supplied by the framework through JUnit support. When business code calls `ApplicationEventPublisher.publishEvent(…)`, the event goes through Spring's application event mechanism and becomes observable to the test capturer.
 
-`PublishedEvents` cho phép truy vấn danh sách sự kiện đã quan sát, chủ yếu qua `ofType(Class<T>)`. Kết quả là một `PublishedEvents.TypedPublishedEvents<T>` có thể duyệt như `Iterable<T>` và tiếp tục lọc bằng các phương thức `matching(…)`.
+`PublishedEvents` lets you query the observed events, primarily via `ofType(Class<T>)`. The result is a `PublishedEvents.TypedPublishedEvents<T>` that can be iterated as an `Iterable<T>` and further filtered using `matching(…)` methods.
 
 ```mermaid
 sequenceDiagram
@@ -31,30 +31,30 @@ sequenceDiagram
     participant Orders as OrderService
     participant Publisher as ApplicationEventPublisher
     participant Capture as PublishedEvents
-    participant Listener as Event listener (nếu có)
+    participant Listener as Event listener (if any)
 
     Test->>Orders: complete(orderId, amount)
     Orders->>Publisher: publishEvent(OrderCompleted)
-    Publisher-->>Capture: sự kiện được ghi nhận trong test
-    Publisher-->>Listener: chuyển sự kiện theo cơ chế Spring
-    Orders-->>Test: trả kết quả
+    Publisher-->>Capture: event captured in test
+    Publisher-->>Listener: dispatches event via Spring mechanism
+    Orders-->>Test: returns result
     Test->>Capture: ofType(OrderCompleted.class)
-    Capture-->>Test: các event cùng loại
+    Capture-->>Test: matching-type events
     Test->>Test: matching(...) + assertion
 ```
 
-Điểm quan trọng trong trình tự này:
+Key points in this sequence:
 
-1. **Test kích hoạt nghiệp vụ thật** trong application context của module, chẳng hạn gọi `OrderService.complete(…)`.
-2. **Nghiệp vụ phát event** bằng cơ chế của Spring. Dữ liệu event thường mang định danh và thông tin cần thiết cho module nhận.
-3. **Bộ ghi nhận lưu lại các event quan sát được trong phạm vi thực thi test**. Assertion đọc tập sự kiện này sau khi hành động đã xảy ra.
-4. **Test chọn và kiểm tra event** theo loại, thuộc tính và số lượng. Việc một listener xử lý xong không phải điều kiện để event xuất hiện trong `PublishedEvents`.
+1. **The test triggers real business logic** inside the module's application context, such as calling `OrderService.complete(…)`.
+2. **The business logic publishes an event** using Spring's mechanism. The event payload typically carries the identifier and data needed by receiving modules.
+3. **The capturer records the events observed within the test execution scope**. Assertions read this set of events after the action has occurred.
+4. **The test selects and verifies events** by type, properties, and count. A listener finishing its work is not a condition for an event to appear in `PublishedEvents`.
 
-Không nên hiểu `PublishedEvents` là “bộ đếm toàn cục” dùng chung giữa mọi test. Khi dùng qua tham số test do framework cung cấp, nó phục vụ việc kiểm tra sự kiện của quá trình chạy test hiện tại. Hãy giữ hành động cần kiểm thử và assertion trong cùng một phương thức test, tránh phụ thuộc vào thứ tự thực thi giữa các bài test.
+Do not think of `PublishedEvents` as a "global counter" shared across all tests. When used as a framework-provided test parameter, it serves to inspect events from the current test run. Keep the action under test and its assertions in the same test method, and avoid depending on execution order across tests.
 
-## 3. Chuẩn bị môi trường kiểm thử
+## 3. Preparing the Test Environment
 
-Cần có Spring Modulith test starter trong phạm vi test. Ví dụ với Maven (phiên bản artifact nên được quản lý nhất quán với Spring Modulith BOM của dự án):
+You need the Spring Modulith test starter in test scope. For example, with Maven (the artifact version should be managed consistently with your project's Spring Modulith BOM):
 
 ```xml
 <dependency>
@@ -64,7 +64,7 @@ Cần có Spring Modulith test starter trong phạm vi test. Ví dụ với Mave
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -72,15 +72,15 @@ dependencies {
 }
 ```
 
-Ví dụ bên dưới giả định dự án đã có cấu hình Spring Boot, JUnit Jupiter và AssertJ trong test classpath. Đặt bài kiểm thử bên trong package của application module cần thử, ví dụ `com.example.shop.orders`, để `@ApplicationModuleTest` nhận diện module cần khởi động.
+The examples below assume the project already has Spring Boot, JUnit Jupiter, and AssertJ configured on the test classpath. Place the test inside the package of the application module under test, such as `com.example.shop.orders`, so `@ApplicationModuleTest` identifies which module to bootstrap.
 
-Theo mặc định, `@ApplicationModuleTest` chỉ khởi động module hiện tại (`STANDALONE`). Nếu module phụ thuộc trực tiếp vào bean từ module khác, cần xử lý phụ thuộc đó cho phù hợp hoặc cấu hình bootstrap mode có chủ đích; không cần khởi động toàn bộ ứng dụng chỉ để kiểm tra một event.
+By default, `@ApplicationModuleTest` only bootstraps the current module (`STANDALONE`). If the module directly depends on beans from another module, handle those dependencies appropriately or configure the bootstrap mode intentionally; there is no need to start the entire application just to verify an event.
 
-## 4. Ví dụ xuyên suốt: Module orders phát OrderCompleted
+## 4. Running Example: The orders Module Publishes OrderCompleted
 
-Giả sử module `orders` có sự kiện bất biến biểu diễn một đơn hàng hoàn tất. Các đoạn mã sau là ví dụ tối giản; trong dự án thật, phương thức `complete` thường còn cập nhật repository và kiểm tra trạng thái đơn hàng.
+Suppose the `orders` module has an immutable event representing a completed order. The following code snippets are minimal examples; in a real project, the `complete` method typically also updates a repository and validates order status.
 
-**Event nghiệp vụ:**
+**Domain event:**
 
 ```java
 package com.example.shop.orders;
@@ -91,7 +91,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId, BigDecimal amount) {}
 ```
 
-**Service phát event:**
+**Service publishing the event:**
 
 ```java
 package com.example.shop.orders;
@@ -115,15 +115,15 @@ public class OrderService {
             throw new IllegalArgumentException("Amount must be positive");
         }
 
-        // Nghiệp vụ hoàn tất đơn hàng thành công.
+        // Business logic to complete the order succeeds.
         eventPublisher.publishEvent(new OrderCompleted(orderId, amount));
     }
 }
 ```
 
-Ở đây, `OrderService` không cần biết module nào lắng nghe `OrderCompleted`. Hợp đồng có thể kiểm thử độc lập là: khi hoàn tất đơn hợp lệ, service phải phát đúng event tương ứng với đơn hàng đó.
+Here, `OrderService` does not need to know which module listens for `OrderCompleted`. The independently testable contract is: when completing a valid order, the service must publish the exact event corresponding to that order.
 
-### 4.1. Ghi nhận và kiểm tra đúng một event
+### 4.1. Capturing and Asserting Exactly One Event
 
 ```java
 package com.example.shop.orders;
@@ -153,7 +153,7 @@ class OrderServiceEventTests {
         // When
         orderService.complete(orderId, amount);
 
-        // Then: lọc đúng event và đúng dữ liệu nghiệp vụ
+        // Then: filter for the exact event and business data
         var matching = events.ofType(OrderCompleted.class)
                 .matching(event ->
                         orderId.equals(event.orderId())
@@ -164,26 +164,26 @@ class OrderServiceEventTests {
 }
 ```
 
-Đọc assertion từ trái sang phải:
+Reading the assertion from left to right:
 
-- `events.ofType(OrderCompleted.class)` lấy các event có loại `OrderCompleted` đã được test ghi nhận.
-- `matching(event -> …)` giữ lại event có `orderId` và `amount` khớp với đơn đang xét.
-- `assertThat(matching).hasSize(1)` đòi hỏi **chính xác một** event phù hợp. Nếu không có hoặc có từ hai event giống điều kiện trở lên, test thất bại.
+- `events.ofType(OrderCompleted.class)` retrieves the events of type `OrderCompleted` captured by the test.
+- `matching(event -> …)` keeps only events whose `orderId` and `amount` match the order being tested.
+- `assertThat(matching).hasSize(1)` requires **exactly one** matching event. If none or two or more events meet the condition, the test fails.
 
-Với trường hợp này, `BigDecimal.compareTo(…)` được dùng để so sánh giá trị tiền tệ mà không vướng khác biệt về scale, chẳng hạn `125000.0` và `125000.00`.
+In this case, `BigDecimal.compareTo(…)` is used to compare monetary values without scale differences getting in the way, such as `125000.0` and `125000.00`.
 
-Lưu ý về phạm vi kết luận: `hasSize(1)` ở trên đếm **event khớp bộ lọc**. Nó không khẳng định toàn bộ test chỉ phát đúng một Spring event. Nếu cần cấm phát thêm `OrderCompleted` cho đơn hàng khác, hãy kiểm tra số lượng của toàn bộ `events.ofType(OrderCompleted.class)`.
+Note on conclusion scope: `hasSize(1)` above counts **events matching the filter**. It does not assert that the entire test published only one Spring event. If you need to forbid publishing additional `OrderCompleted` events for other orders, check the count of all `events.ofType(OrderCompleted.class)`.
 
-### 4.2. Lọc theo thuộc tính thay vì kiểm tra toàn bộ object
+### 4.2. Filtering by Property Instead of Checking the Entire Object
 
-`TypedPublishedEvents` hỗ trợ hai cách viết thường dùng:
+`TypedPublishedEvents` supports two commonly used styles:
 
 ```java
-// Cách 1: predicate trực tiếp trên object event.
+// Option 1: predicate directly on the event object.
 var byPredicate = events.ofType(OrderCompleted.class)
         .matching(event -> expectedOrderId.equals(event.orderId()));
 
-// Cách 2: trích một thuộc tính, sau đó dùng predicate trên thuộc tính đó.
+// Option 2: extract a property, then apply a predicate on that property.
 var byOrderId = events.ofType(OrderCompleted.class)
         .matching(OrderCompleted::orderId, expectedOrderId::equals);
 
@@ -191,13 +191,13 @@ assertThat(byPredicate).hasSize(1);
 assertThat(byOrderId).hasSize(1);
 ```
 
-Hai cách phù hợp khi chỉ quan tâm một phần payload. Cách thứ nhất dễ kết hợp nhiều điều kiện; cách thứ hai làm nổi bật “trường nào” của event đang được xác nhận. Biến `expectedOrderId` trong đoạn mã này được giả định đã có từ bước Given.
+Both styles work well when you only care about part of the payload. The first makes it easy to combine multiple conditions; the second highlights "which field" of the event is being verified. The `expectedOrderId` variable in this snippet is assumed to be set up in the Given step.
 
-Ở Spring Modulith 2.x, API còn có `matchingValue(OrderCompleted::orderId, expectedOrderId)` để so sánh giá trị được trích. Tên và overload có thể thay đổi giữa các nhánh phiên bản, vì vậy hãy kiểm tra Javadoc đúng phiên bản dependency khi áp dụng vào dự án. Hai dạng `matching` bên trên là lựa chọn dễ đọc và phổ biến.
+In Spring Modulith 2.x, the API also provides `matchingValue(OrderCompleted::orderId, expectedOrderId)` to compare the extracted value. Method names and overloads can vary across version branches, so check the Javadoc for your exact dependency version when applying this to a project. The two `matching` forms above are readable and widely used choices.
 
-### 4.3. Kiểm tra trường hợp không được phát event
+### 4.3. Verifying That No Event Is Published
 
-Một hợp đồng nghiệp vụ thường bao gồm cả điều kiện **không phát event khi thao tác thất bại**. Bổ sung phương thức sau vào lớp `OrderServiceEventTests`:
+A business contract often includes the condition **not to publish an event when an operation fails**. Add the following method to the `OrderServiceEventTests` class:
 
 ```java
 @Test
@@ -214,13 +214,13 @@ void doesNotPublishOnInvalidAmount(PublishedEvents events) {
 }
 ```
 
-Thêm `import static org.assertj.core.api.Assertions.assertThatThrownBy;` vào phần import của lớp kiểm thử ở mục 4.1 nếu chưa có.
+Add `import static org.assertj.core.api.Assertions.assertThatThrownBy;` to the imports of the test class in section 4.1 if not already present.
 
-`isEmpty()` ở đây chỉ áp dụng cho các `OrderCompleted` có cùng `orderId`. Khi yêu cầu nghiệp vụ là “tuyệt đối không được phát bất kỳ `OrderCompleted` nào trong test”, có thể dùng `assertThat(events.ofType(OrderCompleted.class)).isEmpty()`.
+Here, `isEmpty()` applies only to `OrderCompleted` events with the same `orderId`. When the business requirement is "absolutely no `OrderCompleted` event may be published in the test", you can use `assertThat(events.ofType(OrderCompleted.class)).isEmpty()`.
 
-## 5. Assertion dạng fluent với AssertablePublishedEvents
+## 5. Fluent Assertions with AssertablePublishedEvents
 
-Nếu muốn diễn đạt “phải có ít nhất một event đúng tiêu chí”, có thể khai báo tham số là `AssertablePublishedEvents`. Đây là biến thể tích hợp với AssertJ:
+If you want to express "there must be at least one event matching the criteria", you can declare the parameter as `AssertablePublishedEvents`. This is the AssertJ-integrated variant:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -249,39 +249,39 @@ class OrderEventAssertionTests {
 }
 ```
 
-Điểm khác biệt:
+Key differences:
 
-| Cách kiểm tra | Diễn đạt | Thích hợp khi |
+| Verification style | Expresses | Suitable when |
 | --- | --- | --- |
-| `PublishedEvents` + `ofType` + `hasSize(1)` | Có **đúng một** event thỏa điều kiện | Muốn bắt lỗi phát trùng event |
-| `PublishedEvents` + `ofType` + `isEmpty()` | **Không có** event thỏa điều kiện | Nhánh nghiệp vụ phải dừng trước khi publish |
-| `AssertablePublishedEvents` + `contains` + `matching` | Có **ít nhất một** event thuộc loại và thỏa điều kiện | Muốn biểu diễn hợp đồng tồn tại event ngắn gọn |
+| `PublishedEvents` + `ofType` + `hasSize(1)` | There is **exactly one** event satisfying the condition | You want to catch duplicate event publishing bugs |
+| `PublishedEvents` + `ofType` + `isEmpty()` | There is **no** event satisfying the condition | A business branch must stop before publishing |
+| `AssertablePublishedEvents` + `contains` + `matching` | There is **at least one** event of the type satisfying the condition | You want a concise contract for event existence |
 
-Đừng nhầm lẫn “tồn tại ít nhất một event” với “chính xác một event”. Phép kiểm tra fluent `contains(…)` không tự đảm bảo số lượng là một; khi yêu cầu loại bỏ duplicate, hãy dùng phép kiểm đếm.
+Do not confuse "at least one event exists" with "exactly one event". The fluent `contains(…)` check does not automatically guarantee a count of one; when duplicates must be prevented, use a count assertion.
 
-## 6. Giới hạn: Publish, xử lý listener, transaction và bất đồng bộ
+## 6. Limitations: Publishing, Listener Handling, Transactions, and Asynchrony
 
-`PublishedEvents` trả lời câu hỏi: **Trong quá trình test, ứng dụng đã phát những Spring application event nào mà bộ ghi nhận quan sát được?** Nó không tự trả lời tất cả câu hỏi tích hợp tiếp theo.
+`PublishedEvents` answers the question: **During the test, which Spring application events did the application publish that the capturer observed?** It does not automatically answer all subsequent integration questions.
 
-| Muốn xác minh | Công cụ/cách làm phù hợp |
+| What you want to verify | Appropriate tool / approach |
 | --- | --- |
-| Service phát đúng loại event và payload | `PublishedEvents` và bộ lọc `ofType`, `matching` |
-| Không phát sự kiện khi dữ liệu không hợp lệ | `PublishedEvents` + `isEmpty()` |
-| Phát đúng một lần, không phát trùng | `PublishedEvents` + assertion về số lượng |
-| Listener bất đồng bộ hoặc listener `AFTER_COMMIT` đã thực hiện hành vi mong đợi | `Scenario`, chờ event/trạng thái và kiểm tra kết quả |
-| Trạng thái đã lưu trong cơ sở dữ liệu | Repository assertion hoặc integration test có thiết lập transaction thích hợp |
-| Module chỉ phụ thuộc vào API được phép của module khác | `ApplicationModules.verify()`, tức kiểm chứng kiến trúc tĩnh |
-| Event được lưu bền vững và hoàn tất xử lý qua Event Publication Registry | Kiểm tra cơ chế registry và trạng thái publication tương ứng |
+| Service publishes the right event type and payload | `PublishedEvents` with `ofType` and `matching` filters |
+| No event is published on invalid input | `PublishedEvents` + `isEmpty()` |
+| Published exactly once, no duplicates | `PublishedEvents` + count assertion |
+| Asynchronous listener or `AFTER_COMMIT` listener performed the expected behavior | `Scenario`, waiting for the event/state and verifying the outcome |
+| State persisted in the database | Repository assertion or integration test with proper transaction setup |
+| Module only depends on allowed APIs of other modules | `ApplicationModules.verify()`, i.e., static architecture verification |
+| Event is durably stored and completes processing via the Event Publication Registry | Verify the registry mechanism and corresponding publication status |
 
-### 6.1. Tại sao thấy event chưa đủ để kết luận listener chạy thành công?
+### 6.1. Why Seeing an Event Is Not Enough to Conclude the Listener Succeeded
 
-Khi `OrderService` gọi `publishEvent`, sự kiện đã được công bố. Nhưng listener sử dụng `@TransactionalEventListener(phase = AFTER_COMMIT)` còn phụ thuộc vào thời điểm commit; listener bất đồng bộ còn phụ thuộc lịch thực thi. Vì thế một bài kiểm tra `PublishedEvents` có thể pass trong khi listener chưa chạy, chạy thất bại, hoặc chưa cập nhật database.
+When `OrderService` calls `publishEvent`, the event has been published. However, a listener using `@TransactionalEventListener(phase = AFTER_COMMIT)` also depends on commit timing, and an asynchronous listener also depends on scheduling. Therefore, a `PublishedEvents` test can pass while the listener has not yet run, failed, or has not yet updated the database.
 
-Đặc biệt, nếu một test đang được bao bởi transaction rồi rollback, callback `AFTER_COMMIT` có thể không chạy như luồng production. Để kiểm thử hành vi sau commit, hãy chọn ranh giới transaction rõ ràng và dùng `Scenario` khi cần chờ kết quả.
+In particular, if a test is wrapped in a transaction that rolls back, `AFTER_COMMIT` callbacks may not run as they do in production. To test post-commit behavior, establish clear transaction boundaries and use `Scenario` when you need to wait for the result.
 
-### 6.2. Dùng Scenario khi cần chờ sự kiện
+### 6.2. Using Scenario When You Need to Wait for an Event
 
-`Scenario` cũng được Spring Modulith hỗ trợ như tham số của test `@ApplicationModuleTest`. Ví dụ sau khởi phát nghiệp vụ và chờ một `OrderCompleted` phù hợp, hữu ích khi event dự kiến đến theo luồng bất đồng bộ:
+`Scenario` is also supported by Spring Modulith as a test parameter in `@ApplicationModuleTest`. The following example triggers a business operation and waits for a matching `OrderCompleted` event, which is useful when the event is expected to arrive asynchronously:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -312,54 +312,54 @@ class OrderScenarioTests {
 }
 ```
 
-Phương thức `scenario.stimulate(…)` thiết lập việc chạy hành động trong callback transaction của `Scenario`; chuỗi `andWaitForEventOfType(…)` đợi event thỏa điều kiện, sau đó `toArriveAndVerify(…)` kiểm tra payload.
+`scenario.stimulate(…)` sets up running the action inside `Scenario`'s transaction callback; `andWaitForEventOfType(…)` waits for an event matching the condition, and then `toArriveAndVerify(…)` checks the payload.
 
-Chú ý: `Scenario` mở transaction riêng cho stimulus và tài liệu Spring Modulith lưu ý các thay đổi database của stimulus **không tự rollback theo transaction của test bên ngoài**; cần dọn dữ liệu phù hợp (chẳng hạn `andCleanup(…)`) trong bài test ghi dữ liệu thật. Khi yêu cầu kiểm tra **side effect sau listener**, hãy chờ chính side effect đó thay vì chỉ chờ event gốc được phát.
+Note: `Scenario` opens its own transaction for the stimulus, and the Spring Modulith documentation notes that database changes made by the stimulus **do not automatically roll back with an outer test transaction**; clean up test data appropriately (such as with `andCleanup(…)`) in tests that write real data. When you need to verify **side effects after a listener**, wait for that side effect itself rather than only waiting for the original event to be published.
 
-## 7. Các lỗi thường gặp khi dùng PublishedEvents
+## 7. Common Pitfalls When Using PublishedEvents
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | How to handle |
 | --- | --- | --- |
-| `ofType(…).isEmpty()` dù nghiệp vụ được gọi | Không gọi `publishEvent`, nhánh điều kiện không đi tới bước publish, hoặc gọi đối tượng ngoài Spring context | Kiểm tra đường đi nghiệp vụ, dùng bean được Spring quản lý |
-| Assertion pass nhưng dữ liệu event sai | Chỉ kiểm tra tồn tại loại event mà chưa lọc payload | Bổ sung `matching` theo ID, giá trị và điều kiện nghiệp vụ |
-| Có nhiều event giống nhau | Nghiệp vụ bị gọi lặp hoặc publish trùng trong một luồng | Dùng `hasSize(1)` trên tập đúng điều kiện để phát hiện |
-| Assertion đếm thừa event không liên quan | Chỉ lọc theo loại mà test còn phát nhiều event cùng lớp | Lọc thêm khóa tương quan như `orderId` |
-| Event được ghi nhận nhưng database chưa đổi | Listener chưa hoàn tất, đang chờ commit hoặc xử lý bất đồng bộ | Kiểm tra transaction, dùng `Scenario` để đợi kết quả |
-| `@ApplicationModuleTest` không bootstrap được | Module yêu cầu bean nằm ngoài phạm vi khởi động | Xem lại ranh giới phụ thuộc, dùng mock hoặc bootstrap mode phù hợp |
+| `ofType(…).isEmpty()` even though business logic was called | `publishEvent` was not called, conditional branch did not reach publishing, or an object outside the Spring context was invoked | Trace the business path, use a Spring-managed bean |
+| Assertion passes but event data is wrong | Only checked event type existence without filtering payload | Add `matching` for ID, values, and business conditions |
+| Multiple identical events | Business method invoked repeatedly or published twice in one flow | Use `hasSize(1)` on the matching subset to detect it |
+| Assertion over-counts unrelated events | Filtered only by type while the test publishes multiple events of the same class | Also filter by a correlation key such as `orderId` |
+| Event captured but database unchanged | Listener has not finished, is waiting for commit, or is running asynchronously | Check transactions, use `Scenario` to wait for the outcome |
+| `@ApplicationModuleTest` fails to bootstrap | Module requires a bean outside the startup scope | Review dependency boundaries, use mocks or an appropriate bootstrap mode |
 
-Không nên khắc phục test bất đồng bộ bằng `Thread.sleep(…)` tùy ý: cách này làm test chậm và dễ dao động trên CI. Cơ chế chờ có điều kiện và timeout của `Scenario` thể hiện chính xác điều cần quan sát hơn.
+Do not fix flaky async tests with arbitrary `Thread.sleep(…)`: this slows tests down and causes flakiness on CI. `Scenario`'s conditional waiting and timeout mechanism expresses what needs to be observed much more accurately.
 
-## 8. Bài thực hành
+## 8. Hands-on Exercise
 
-Hãy mở rộng ví dụ đơn hàng để tạo một hợp đồng có thể bảo vệ trong CI:
+Extend the order example to create a contract that can be guarded in CI:
 
-1. Thêm trường `customerId` vào `OrderCompleted` và sửa `OrderService.complete(…)` phát đúng giá trị đó.
-2. Viết test khẳng định đơn hàng hợp lệ phát **đúng một** `OrderCompleted` với `orderId`, `customerId` và `amount` mong đợi.
-3. Viết test khẳng định số tiền bằng 0 hoặc âm gây lỗi và **không phát** `OrderCompleted` cho đơn hàng đang xét.
-4. Cố ý gọi `publishEvent` hai lần trong mã demo; kiểm tra rằng test số lượng chuyển sang thất bại. Hoàn tác lỗi và xác nhận test pass.
-5. Nếu dự án có listener xử lý dữ liệu sau commit, viết thêm bài `Scenario` chờ kết quả do listener tạo ra, rồi dọn dữ liệu test.
+1. Add a `customerId` field to `OrderCompleted` and update `OrderService.complete(…)` to publish that exact value.
+2. Write a test asserting that a valid order publishes **exactly one** `OrderCompleted` with the expected `orderId`, `customerId`, and `amount`.
+3. Write a test asserting that a zero or negative amount throws an error and **does not publish** `OrderCompleted` for the order under test.
+4. Intentionally call `publishEvent` twice in the demo code; verify that the count test fails. Revert the bug and confirm the test passes.
+5. If the project has a listener that processes data after commit, write an additional `Scenario` test waiting for the result produced by the listener, then clean up test data.
 
-Tiêu chí hoàn thành là test phát hiện được **thiếu event**, **sai dữ liệu** và **phát trùng**. Khi đưa bộ test vào quy trình build, bước `mvn test` hoặc `./gradlew test` có thể trở thành quality gate: thay đổi phá hợp đồng event sẽ làm build thất bại trước khi hợp nhất mã. Có thể kết hợp với một test gọi `ApplicationModules.verify()` để bảo vệ đồng thời ranh giới phụ thuộc kiến trúc và hợp đồng phát sự kiện.
+The completion criterion is that the tests catch **missing events**, **wrong payloads**, and **duplicate publishing**. Once integrated into the build pipeline, `mvn test` or `./gradlew test` can act as a quality gate: changes that break the event contract will fail the build before code is merged. You can combine this with a test calling `ApplicationModules.verify()` to protect both architectural dependency boundaries and the event-publishing contract.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Check
 
-**Câu 1.** Một test gọi `orders.complete(id, amount)`, sau đó `assertThat(events.ofType(OrderCompleted.class)).hasSize(1)` pass. Có đủ kết luận event chứa đúng `id` không?
+**Question 1.** A test calls `orders.complete(id, amount)`, and then `assertThat(events.ofType(OrderCompleted.class)).hasSize(1)` passes. Is that enough to conclude the event contains the right `id`?
 
-**Trả lời:** Chưa. Assertion chỉ xác nhận số lượng event thuộc loại đó; cần lọc hoặc assert payload theo `id`.
+**Answer:** Not yet. That assertion only verifies the count of events of that type; you need to filter or assert the payload against `id`.
 
-**Câu 2.** Vì sao `assertThat(events).contains(OrderCompleted.class)` chưa đủ để bắt lỗi publish trùng?
+**Question 2.** Why is `assertThat(events).contains(OrderCompleted.class)` not enough to catch duplicate publishing bugs?
 
-**Trả lời:** `contains` khẳng định có ít nhất một event đúng loại, còn yêu cầu “đúng một lần” phải kiểm tra số lượng sau khi lọc đúng nghiệp vụ.
+**Answer:** `contains` asserts that at least one event of the right type exists, whereas the "exactly once" requirement must verify the count after filtering for the right business criteria.
 
-**Câu 3.** Listener `AFTER_COMMIT` chưa cập nhật bảng thống kê, nhưng `PublishedEvents` đã thấy `OrderCompleted`. Đây có phải mâu thuẫn?
+**Question 3.** An `AFTER_COMMIT` listener has not updated the statistics table yet, but `PublishedEvents` already saw `OrderCompleted`. Is this a contradiction?
 
-**Trả lời:** Không. Sự kiện được publish và kết quả xử lý sau commit là hai mốc khác nhau. Cần kiểm tra giao dịch và dùng `Scenario` hoặc assertion kết quả tích hợp thích hợp.
+**Answer:** No. Event publishing and post-commit processing outcomes are two different points in time. You need to check transactions and use `Scenario` or appropriate integration outcome assertions.
 
-## Tóm tắt
+## Summary
 
-`PublishedEvents` là công cụ quan sát Spring application event trong bài kiểm thử của Spring Modulith. Sử dụng `@ApplicationModuleTest`, kích hoạt một thao tác nghiệp vụ, truy vấn `events.ofType(…)`, lọc bằng `matching(…)` và đặt assertion về sự tồn tại, payload hoặc số lượng. Cách kiểm chứng này giúp bảo vệ hợp đồng giao tiếp giữa các application module. Với hành vi bất đồng bộ, side effect sau commit, dữ liệu bền vững và phụ thuộc kiến trúc, cần kết hợp thêm `Scenario`, kiểm thử repository và `ApplicationModules.verify()` theo đúng mục tiêu.
+`PublishedEvents` is a tool for observing Spring application events in Spring Modulith tests. Use `@ApplicationModuleTest`, trigger a business operation, query `events.ofType(…)`, filter with `matching(…)`, and assert existence, payload, or count. This verification style helps protect the communication contract between application modules. For asynchronous behavior, post-commit side effects, persistent data, and architectural dependencies, combine it with `Scenario`, repository tests, and `ApplicationModules.verify()` as appropriate for each goal.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events: Testing published events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

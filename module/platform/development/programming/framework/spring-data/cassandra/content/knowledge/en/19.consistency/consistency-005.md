@@ -1,30 +1,30 @@
-# Nhất quán cuối cùng và các điều kiện của việc đọc sau ghi
+# Eventual Consistency and Conditions for Read-After-Write
 
-## 1. Bài toán: ghi thành công nhưng đọc ngay chưa thấy dữ liệu?
+## 1. The problem: write succeeds, yet an immediate read does not see the data?
 
-Hãy hình dung một dịch vụ Spring Boot sử dụng **Spring Data Cassandra** để lưu tên hiển thị của người dùng. API thực hiện:
+Imagine a Spring Boot service using **Spring Data Cassandra** to store a user's display name. The API does:
 
-1. Ghi `display_name = "An"` theo `user_id`.
-2. Cassandra phản hồi thao tác ghi thành công.
-3. API khác lập tức đọc lại cùng `user_id`, nhưng đôi khi vẫn thấy giá trị cũ.
+1. Writes `display_name = "An"` for `user_id`.
+2. Cassandra responds that the write succeeded.
+3. Another API immediately reads the same `user_id`, yet sometimes still sees the old value.
 
-Điều này nghe bất thường nếu quen với cơ sở dữ liệu quan hệ chạy trong một máy, nhưng có thể xảy ra khi thao tác đọc/ghi Cassandra dùng **consistency level (CL)** thấp và các bản sao (**replica**) chưa đồng bộ. Trong hệ phân tán, một ghi được xác nhận ở một số replica không có nghĩa **mọi replica** đã nhận và áp dụng giá trị ấy tại cùng thời điểm.
+This sounds unusual if you are used to single-node relational databases, but it can happen when Cassandra reads/writes use a low **consistency level (CL)** and **replicas** are not yet synchronized. In a distributed system, a write acknowledged by some replicas does not mean **every replica** has received and applied that value at the same instant.
 
-Đây là điểm xuất phát để hiểu:
+This is the starting point for understanding:
 
-- **Nhất quán cuối cùng (eventual consistency)**: nếu không có cập nhật mới, các replica còn hoạt động và được đồng bộ đầy đủ sẽ tiến tới cùng trạng thái theo cơ chế hòa giải của Cassandra. Không có một mốc thời gian cố định bảo đảm điều đó xảy ra với mọi sự cố.
-- **Read-after-write / read-your-writes**: sau một ghi đã hoàn tất, một lượt đọc phụ thuộc cần nhìn thấy dữ liệu vừa ghi. Đây là **yêu cầu của luồng nghiệp vụ**, không phải bảo đảm mặc định của mọi tổ hợp CL.
-- **Tunable consistency**: Cassandra cho phép chọn số replica phải phản hồi ở từng thao tác. Lựa chọn này đánh đổi giữa độ trễ, khả năng đáp ứng khi node lỗi và mức nhất quán mà ứng dụng có thể suy luận.
-- **Last-write-wins (LWW)**: Cassandra hòa giải giá trị từng cell theo timestamp của mutation và các quy tắc liên quan, nên “ghi sau theo thời gian đồng hồ người dùng” chưa chắc là giá trị thắng.
-- **Lightweight transactions (LWT)**: cơ chế ghi điều kiện dựa trên đồng thuận khi cần bảo vệ một số chuyển trạng thái cạnh tranh; chi phí và phạm vi của nó khác ghi thông thường.
+- **Eventual consistency**: absent new updates, live and properly synchronized replicas converge toward the same state via Cassandra's reconciliation mechanisms. There is no fixed time bound guaranteeing this happens under every failure.
+- **Read-after-write / read-your-writes**: after a completed write, a dependent read must see the just-written data. This is a **business-flow requirement**, not a default guarantee of every CL combination.
+- **Tunable consistency**: Cassandra lets you choose how many replicas must respond per operation. This choice trades off latency, responsiveness during node failures, and the consistency the application can reason about.
+- **Last-write-wins (LWW)**: Cassandra reconciles cell values by mutation timestamp and related rules, so "written later by user wall-clock time" is not guaranteed to win.
+- **Lightweight transactions (LWT)**: a consensus-based conditional write mechanism for protecting certain competing state transitions; its cost and scope differ from regular writes.
 
-Bài thuộc chương **Tính nhất quán** trong module `SPRING_DATA_CASSANDRA`: dùng entity mapping, repository, `CassandraTemplate` và CQL để làm việc đúng với dữ liệu phân tán, bên cạnh thiết kế partition key, paging và kiểm soát hiệu năng.
+This lesson belongs to the **Consistency** chapter in the `SPRING_DATA_CASSANDRA` module: using entity mapping, repositories, `CassandraTemplate`, and CQL to work correctly with distributed data, alongside partition key design, paging, and performance control.
 
-**Kết quả cần đạt:** Người học không chỉ nhớ công thức `R + W > RF`, mà còn biết **giả định của công thức**, chọn đúng CL theo topology/DC, xử lý timeout và retry, và kiểm thử hành vi đọc sau ghi trên cluster thật.
+**Learning outcome:** Beyond memorizing `R + W > RF`, learners understand the **formula's assumptions**, pick the right CL per topology/DC, handle timeouts and retries, and test read-after-write behavior on a real cluster.
 
-## 2. Mô hình bản sao, coordinator và đường ghi/đọc
+## 2. Replica model, coordinator, and write/read paths
 
-Giả sử keyspace có **replication factor RF = 3** trong một data center. Theo partition key, một hàng có ba replica, ký hiệu `R1`, `R2`, `R3`.
+Suppose a keyspace has **replication factor RF = 3** in one datacenter. By partition key, a row has three replicas, denoted `R1`, `R2`, `R3`.
 
 ```mermaid
 sequenceDiagram
@@ -34,71 +34,71 @@ sequenceDiagram
     participant R2 as Replica 2
     participant R3 as Replica 3
 
-    App->>C: Ghi key=K, CL=ONE
+    App->>C: Write key=K, CL=ONE
     C->>R1: Mutation
     C->>R2: Mutation
     C->>R3: Mutation
     R1-->>C: ACK
-    C-->>App: Ghi thành công tại CL=ONE
-    Note over R2,R3: Có thể chưa ACK hoặc chưa áp dụng xong
-    App->>C: Đọc key=K, CL=ONE
+    C-->>App: Write succeeded at CL=ONE
+    Note over R2,R3: May not have ACKed or finished applying yet
+    App->>C: Read key=K, CL=ONE
     C->>R3: Read
-    R3-->>C: Phiên bản cũ
-    C-->>App: Có thể nhận dữ liệu cũ
+    R3-->>C: Stale version
+    C-->>App: May receive stale data
 ```
 
-Sơ đồ là **tình huống có thể xảy ra**, không phải lịch trình bắt buộc của mọi request.
+This diagram illustrates a **possible scenario**, not a mandatory schedule for every request.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-1. **Coordinator** tiếp nhận yêu cầu CQL, xác định replica theo token/partition key và phối hợp đọc/ghi.
-2. **RF** quy định số bản sao dữ liệu mà topology/keyspace mong muốn duy trì cho partition; RF không phải số replica đã phản hồi thành công trong một request cụ thể.
-3. **Write CL** quy định số replica cần ACK trước khi coordinator báo thành công cho client. Coordinator thường cố gắng gửi mutation đến các replica thích hợp, chứ không chỉ gửi cho đúng `W` replica.
-4. **Read CL** quy định số phản hồi cần thiết để hoàn tất yêu cầu đọc. Coordinator có thể đối chiếu các bản sao, hòa giải giá trị theo quy tắc Cassandra; số phản hồi không tự nói dữ liệu có “mới nhất” theo đồng hồ nghiệp vụ hay không.
-5. Một **replica tạm thời chậm hoặc mất liên lạc** có thể làm các lần đọc gần nhau quan sát những trạng thái khác nhau nếu CL cho phép hoàn tất bằng một tập replica nhỏ.
-6. **Partition key** quyết định nơi dữ liệu nằm. CL không giúp tìm một bản ghi nếu câu query dùng sai partition key hoặc sai bucket ngày.
+1. **Coordinator** receives CQL requests, determines replicas by token/partition key, and coordinates reads/writes.
+2. **RF** specifies the target number of data copies the topology/keyspace maintains per partition; RF is not the number of replicas that succeeded in a specific request.
+3. **Write CL** specifies how many replicas must ACK before the coordinator reports success to the client. The coordinator generally attempts to send the mutation to the appropriate replicas, not only to `W` replicas.
+4. **Read CL** specifies how many responses are required to complete the read request. The coordinator can compare copies and reconcile values according to Cassandra's rules; response count alone does not tell whether data is "newest" by a business clock.
+5. A **temporarily slow or disconnected replica** can cause closely spaced reads to observe different states if CL allows completion with a small replica set.
+6. **Partition key** determines where data lives. CL cannot locate a record if the query uses the wrong partition key or wrong day bucket.
 
-### Phân biệt những kiểu “nhất quán” dễ bị gộp làm một
+### Distinguishing "consistency" concepts often lumped together
 
-| Thuật ngữ | Câu hỏi nó trả lời | Không nên suy diễn |
+| Term | Question it answers | Do not infer |
 | --- | --- | --- |
-| **Eventual consistency** | Các bản sao có thể hội tụ nếu cơ chế đồng bộ được thực hiện và sự cố được xử lý? | Không quy định độ trễ hội tụ tối đa trong mọi hoàn cảnh. |
-| **Read-your-writes** | Một luồng đọc sau khi ghi thành công có thấy ít nhất giá trị vừa ghi? | Không mặc nhiên có ở mọi CL. |
-| **Monotonic reads** | Một client đã thấy phiên bản mới có luôn tránh thấy phiên bản cũ ở lần đọc sau? | Không được bảo đảm chỉ vì repository giữ nguyên object Java. |
-| **Quorum overlap** | Tập replica đọc và tập replica ACK ghi có ít nhất một replica chung? | Không phải transaction toàn cục hoặc sự đồng bộ đồng thời mọi replica. |
-| **Linearizability** | Các thao tác có thể sắp theo một thứ tự duy nhất tôn trọng thứ tự thời gian thực? | Không suy ra từ `QUORUM` thông thường cho mọi trường hợp. |
-| **LWT conditional update** | Điều kiện ghi cạnh tranh có được phối hợp bằng cơ chế đồng thuận phù hợp? | Không tự biến nhiều partition/bảng thành một transaction ACID kiểu RDBMS. |
+| **Eventual consistency** | Can copies converge if synchronization runs and failures are handled? | Does not guarantee a maximum convergence delay in all circumstances. |
+| **Read-your-writes** | Does a read after a successful write see at least the written value? | Not provided automatically by every CL. |
+| **Monotonic reads** | Does a client that already saw a newer version always avoid seeing an older one on the next read? | Not guaranteed merely because a repository reuses a Java object. |
+| **Quorum overlap** | Do the read replica set and write-ACK replica set share at least one common replica? | Not a global transaction or simultaneous sync across all replicas. |
+| **Linearizability** | Can operations be ordered into one sequence respecting real-time order? | Cannot be inferred from plain `QUORUM` in all cases. |
+| **LWT conditional update** | Are competing write conditions coordinated by a suitable consensus mechanism? | Does not automatically turn multiple partitions/tables into an RDBMS ACID transaction. |
 
-## 3. RF, CL và số replica cần phản hồi
+## 3. RF, CL, and required replica responses
 
-### 3.1. Những consistency level cơ bản
+### 3.1. Basic consistency levels
 
-| CL | Ý nghĩa đơn giản | Điểm cần lưu ý |
+| CL | Simple meaning | Key notes |
 | --- | --- | --- |
-| `ONE` | Một replica thích hợp phản hồi. | Có thể hoàn tất nhanh, nhưng đọc có thể gặp replica cũ. |
-| `LOCAL_ONE` | Một replica tại **local DC** phản hồi. | Hữu ích cho truy cập ưu tiên DC gần; phụ thuộc cấu hình local DC của driver. |
-| `QUORUM` | Đa số của RF cho operation theo phạm vi replica tương ứng. | Với tổng RF=3, quorum là 2; trong multi-DC cần tính toán theo total RF, không đồng nhất với local quorum. |
-| `LOCAL_QUORUM` | Đa số replica trong **local DC**. | Với local RF=3, cần 2 replica tại local DC. |
-| `ALL` | Tất cả replica cần phản hồi. | Độ khả dụng kém khi một replica chậm hoặc lỗi. |
-| `EACH_QUORUM` | Quorum ở từng DC, chủ yếu dùng cho thao tác ghi phù hợp. | Không phải lựa chọn mặc định cho read; cần hiểu ràng buộc operation. |
-| `ANY` | Mức dành cho ghi, có thể thỏa bằng hinted write trong trường hợp đặc biệt. | **Không** mang lại bảo đảm read-after-write; không dùng làm read CL. |
+| `ONE` | One eligible replica responds. | Can complete fast, though reads may hit a stale replica. |
+| `LOCAL_ONE` | One replica in the **local DC** responds. | Useful for preferring the nearby DC; depends on the driver's local DC config. |
+| `QUORUM` | Majority of RF for the operation within the relevant replica scope. | With total RF=3, quorum is 2; in multi-DC, calculated against total RF, not identical to local quorum. |
+| `LOCAL_QUORUM` | Majority of replicas in the **local DC**. | With local RF=3, requires 2 replicas in the local DC. |
+| `ALL` | All replicas must respond. | Poor availability if any replica is slow or down. |
+| `EACH_QUORUM` | Quorum in each DC, primarily for supported write operations. | Not a default choice for reads; understand operation constraints. |
+| `ANY` | Write-only level, satisfiable via hinted write in special situations. | Offers **no** read-after-write guarantee; cannot be used as a read CL. |
 
-Đối với một DC với RF = 3:
+For a single DC with RF = 3:
 
 ```text
 RF = 3
 QUORUM = floor(3 / 2) + 1 = 2
-LOCAL_QUORUM = 2 (khi local RF cũng bằng 3)
+LOCAL_QUORUM = 2 (when local RF is also 3)
 ```
 
-Nếu RF = 5, quorum = 3. Nếu lab RF = 1, quorum = 1, không có cơ chế chịu lỗi của cụm ba replica.
+If RF = 5, quorum = 3. In an RF = 1 lab, quorum = 1, lacking the fault tolerance of a three-replica cluster.
 
-### 3.2. RF và CL nằm ở đâu trong cấu hình?
+### 3.2. Where do RF and CL live in configuration?
 
-**RF nằm ở keyspace/schema của Cassandra**:
+**RF lives in Cassandra's keyspace/schema**:
 
 ```sql
--- CHỈ cho lab một node DC=dc1:
+-- ONLY for a single-node DC=dc1 lab:
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -106,11 +106,11 @@ WITH replication = {
 };
 ```
 
-Trong một cluster thử nghiệm **ít nhất ba node hoạt động trong dc1**, keyspace với RF=3 có thể được thiết kế bằng chính sách replication tương ứng:
+In a test cluster with **at least three live nodes in `dc1`**, a keyspace with RF=3 can be designed with the matching replication policy:
 
 ```sql
--- CHỈ áp dụng khi cluster dc1 có đủ node và topology phù hợp.
--- Không chạy RF=3 trên lab một node rồi kỳ vọng quorum 2/3.
+-- ONLY apply when cluster dc1 has enough nodes and matching topology.
+-- Do not run RF=3 on a single-node lab and expect 2/3 quorum behavior.
 CREATE KEYSPACE IF NOT EXISTS learning_rf3
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -118,255 +118,255 @@ WITH replication = {
 };
 ```
 
-Khi thay đổi RF trên keyspace đã có dữ liệu, cần quy trình đồng bộ/repair và đối chiếu placement; không coi sửa DDL là đã tự động sao chép đúng toàn bộ dữ liệu cũ.
+When changing RF on an existing keyspace with data, sync/repair procedures and placement verification are required; do not treat editing DDL as automatically copying all existing data correctly.
 
-**CL nằm ở thao tác đọc/ghi** qua CQL client, Spring Data hoặc Java Driver. Thay CL của một request **không sửa RF**, không tạo thêm replica và không tự chuyển một partition sang data center khác.
+**CL lives on read/write operations** via the CQL client, Spring Data, or the Java Driver. Changing a request's CL **does not alter RF**, create extra replicas, or move a partition to another datacenter.
 
-## 4. Điều kiện giao nhau của quorum: R + W > RF
+## 4. Quorum overlap condition: R + W > RF
 
-Đặt:
+Let:
 
-- `RF`: số replica của partition trong **phạm vi đang xét**.
-- `W`: số replica xác nhận một ghi thành công.
-- `R`: số replica tham gia phản hồi thành công cho thao tác đọc.
+- `RF`: number of partition replicas in the **scope under consideration**.
+- `W`: number of replicas acknowledging a successful write.
+- `R`: number of replicas participating in a successful read response.
 
-Trong một mô hình đơn giản **một DC, replica set ổn định**, hai tập kích thước `W` và `R` trên cùng `RF` phần tử **bắt buộc giao nhau** nếu:
+In a simple model (**single DC, stable replica set**), two subsets of size `W` and `R` from the same `RF` elements **must overlap** if:
 
 \[
 R + W > RF
 \]
 
-Tại sao? Nếu hai tập không giao nhau, chúng có tổng kích thước tối đa `RF`. Khi tổng vượt `RF`, ít nhất một replica thuộc cả hai tập.
+Why? If two sets are disjoint, their combined size is at most `RF`. When the sum exceeds `RF`, at least one replica belongs to both sets.
 
-### 4.1. Ví dụ một DC, RF = 3
+### 4.1. Single DC example, RF = 3
 
-| Write CL | W | Read CL | R | W + R | Có giao nhau bắt buộc? |
+| Write CL | W | Read CL | R | W + R | Mandatory overlap? |
 | --- | ---: | --- | ---: | ---: | --- |
-| `ONE` | 1 | `ONE` | 1 | 2 | **Không** |
-| `ONE` | 1 | `QUORUM` | 2 | 3 | **Không** |
-| `QUORUM` | 2 | `ONE` | 1 | 3 | **Không** |
-| `QUORUM` | 2 | `QUORUM` | 2 | 4 | **Có** |
-| `ALL` | 3 | `ONE` | 1 | 4 | **Có**, nhưng ghi cần tất cả replica |
-| `ONE` | 1 | `ALL` | 3 | 4 | **Có**, nhưng đọc cần tất cả replica |
+| `ONE` | 1 | `ONE` | 1 | 2 | **No** |
+| `ONE` | 1 | `QUORUM` | 2 | 3 | **No** |
+| `QUORUM` | 2 | `ONE` | 1 | 3 | **No** |
+| `QUORUM` | 2 | `QUORUM` | 2 | 4 | **Yes** |
+| `ALL` | 3 | `ONE` | 1 | 4 | **Yes**, but writes require all replicas |
+| `ONE` | 1 | `ALL` | 3 | 4 | **Yes**, but reads require all replicas |
 
-**Điểm hay nhầm:** `1 + 2 = 3` **không đủ** vì điều kiện cần là `> 3`, không phải `>= 3`.
+**Common mistake:** `1 + 2 = 3` is **not enough** because the condition requires `> 3`, not `>= 3`.
 
-Với `QUORUM + QUORUM`, sau một ghi được xác nhận, lượt đọc quorum trên **cùng replica set** buộc quan sát ít nhất một replica đã ACK. Trong điều kiện thích hợp, reconciliation của Cassandra có thể chọn mutation vừa ghi thay vì giá trị cũ.
+With `QUORUM + QUORUM`, after an acknowledged write, a quorum read over the **same replica set** must observe at least one ACKed replica. Under appropriate conditions, Cassandra's reconciliation can pick the newly written mutation instead of the old value.
 
-### 4.2. Công thức là điều kiện tập hợp, không phải phép màu
+### 4.2. The formula is a set condition, not magic
 
-Câu “`R + W > RF` bảo đảm read-after-write” chỉ chính xác khi nêu rõ **các giả định**:
+The statement "`R + W > RF` guarantees read-after-write" is only accurate when stating **its assumptions**:
 
-1. Ghi đã **nhận ACK thành công** ở write CL đã chọn; không phải trạng thái timeout không xác định.
-2. Đọc cùng **primary key / partition / column** mà ghi tác động; keyspace và routing nhất quán.
-3. Tập replica được xét là **cùng một tập** (hoặc các tập có giao nhau theo thiết kế), không lẫn local quorum từ hai DC khác nhau.
-4. Không có một ghi mới **cạnh tranh** đã thay đổi giá trị, hoặc một mutation có timestamp **cao hơn** khiến giá trị khác thắng theo hòa giải.
-5. Đồng hồ/timestamp của các writer được quản lý phù hợp, không có mutation cũ mang timestamp tương lai và đè lên cập nhật mới.
-6. Dữ liệu chưa bị xóa hoặc hết hạn TTL theo đúng nghiệp vụ; không có rủi ro tombstone/repair chưa được kiểm soát.
-7. Đọc thật sự hoàn tất theo CL mong muốn, không bị ứng dụng trả dữ liệu từ **cache** ngoài Cassandra mà thiếu cơ chế invalidation.
+1. The write **received a successful ACK** at the chosen write CL; not an uncertain timeout state.
+2. The read targets the exact same **primary key / partition / column** affected by the write; keyspace and routing are consistent.
+3. The replica sets evaluated are **the same set** (or designed to overlap), not mixing local quorums from two different DCs.
+4. No **competing** newer write altered the value, nor did a mutation with a **higher** timestamp cause another value to win reconciliation.
+5. Clocks/timestamps across writers are managed properly, with no stale mutation carrying a future timestamp and overwriting newer updates.
+6. The data has not expired via TTL or been validly deleted; tombstone/repair risks are under control.
+7. The read actually executes at the intended CL rather than the application serving data from an out-of-band **cache** lacking invalidation.
 
-Vì vậy, `R + W > RF` mô tả **giao nhau của tập phản hồi**, chứ **không phải một cơ chế khóa hay transaction tuyến tính giữa mọi client**.
+Thus, `R + W > RF` describes **response-set overlap**, **not a locking mechanism or linearizable transaction across all clients**.
 
-### 4.3. Multi-DC: không lấy tổng một cách máy móc
+### 4.3. Multi-DC: do not add counts mechanically
 
-Giả sử keyspace có:
+Suppose a keyspace has:
 
 ```text
 dc1: RF = 3
 dc2: RF = 3
-tổng RF = 6
+total RF = 6
 ```
 
-Một ghi ở `LOCAL_QUORUM` của `dc1` cần 2 replica **trong dc1**. Một đọc ở `LOCAL_QUORUM` tại **dc2** cần 2 replica **trong dc2**. Hai tập này **không bắt buộc giao nhau**, mặc dù cả hai thao tác đều được gọi là “local quorum”.
+A `LOCAL_QUORUM` write in `dc1` requires 2 replicas **in dc1**. A `LOCAL_QUORUM` read in **`dc2`** requires 2 replicas **in dc2**. Those two sets **do not necessarily intersect**, even though both operations are called "local quorum."
 
-Hệ quả:
+Consequences:
 
-- **Cùng DC**, `LOCAL_QUORUM` ghi và `LOCAL_QUORUM` đọc (local RF=3) có giao nhau trong phạm vi DC ấy, dưới các giả định phần trên.
-- **Khác DC**, không suy luận read-after-write tức thời từ hai local quorums riêng biệt; replication giữa DC có thể chưa bắt kịp.
-- `QUORUM` toàn cụm và `LOCAL_QUORUM` là hai lựa chọn khác phạm vi/độ trễ/khả dụng. Cần thiết kế theo topology thực tế và nơi ứng dụng được phép đọc/ghi.
+- **Same DC**, `LOCAL_QUORUM` write and `LOCAL_QUORUM` read (local RF=3) overlap within that DC under the assumptions above.
+- **Different DCs**, never infer instant read-after-write from two separate local quorums; cross-DC replication may lag behind.
+- Cluster-wide `QUORUM` and `LOCAL_QUORUM` differ in scope, latency, and availability. Design for the real topology and where the application is allowed to read/write.
 
-Không cố “sửa” một ứng dụng multi-DC bằng cách tăng CL bừa bãi; hãy xác định **cặp operation ghi/đọc** nào phải nhìn thấy nhau và DC nào chịu trách nhiệm cho luồng đó.
+Do not try to "fix" a multi-DC app by blindly raising CL; identify **which write/read operation pairs** must see each other and which DC owns that flow.
 
-## 5. Đường ghi của Cassandra và những gì ACK thực sự chứng minh
+## 5. Cassandra's write path and what an ACK actually proves
 
-Một mutation bình thường đi qua coordinator tới các replica tương ứng. Replica ghi vào cấu trúc lưu trữ như commit log/memtable theo cơ chế engine và trả phản hồi khi đã xử lý đủ điều kiện của operation.
+A normal mutation goes through the coordinator to the corresponding replicas. Replicas write to storage structures such as commit log/memtable per engine mechanics and return a response once the operation's conditions are met.
 
 ```mermaid
 flowchart LR
-    A["Client gửi mutation<br/>key K, CL=W"] --> B["Coordinator"]
+    A["Client sends mutation<br/>key K, CL=W"] --> B["Coordinator"]
     B --> C["Replica A"]
     B --> D["Replica B"]
     B --> E["Replica C"]
-    C --> F["ACK nhận đủ theo CL?"]
+    C --> F["Enough ACKs per CL?"]
     D --> F
     E --> F
-    F -->|"Có"| G["Trả write success"]
-    F -->|"Không kịp"| H["Write timeout / unavailable"]
+    F -->|"Yes"| G["Return write success"]
+    F -->|"Not in time"| H["Write timeout / unavailable"]
 ```
 
-Một số hiểu lầm cần tránh:
+Misconceptions to avoid:
 
-- **ACK tại CL=ONE** chứng minh request đạt ngưỡng phản hồi một replica thích hợp; nó **không chứng minh cả RF replica đã áp dụng**.
-- **ACK tại CL=QUORUM** chứng minh ngưỡng quorum phù hợp đã xác nhận; các replica còn lại vẫn có thể chậm.
-- **ACK tại CL=ALL** giảm khả năng hoàn tất khi một node lỗi; không làm ghi trở thành một transaction nhiều bảng theo chuẩn ACID.
-- **Write timeout** nghĩa là client không nhận đủ xác nhận trong thời gian chờ, **không** chứng minh không replica nào đã ghi. Một request có thể đã thay đổi dữ liệu một phần hoặc đủ nhưng phản hồi tới client bị trễ.
-- Một write thành công cũng không loại trừ **cập nhật đồng thời** với cùng khóa. Quy tắc hòa giải theo timestamp có thể khiến giá trị quan sát được khác giá trị business “vừa gửi”.
+- **ACK at CL=ONE** proves the request met the threshold of one eligible replica; it **does not prove all RF replicas applied it**.
+- **ACK at CL=QUORUM** proves the quorum threshold acknowledged; remaining replicas may still lag.
+- **ACK at CL=ALL** lowers completion availability when a node fails; it does not make the write a multi-table ACID transaction.
+- **Write timeout** means the client did not receive enough acknowledgments within the wait window; it **does not** prove no replica wrote. A request may have partially or fully modified data while the client response lagged.
+- A successful write also does not preclude **concurrent updates** to the same key. Timestamp reconciliation rules may make the observed value differ from the business value "sent last."
 
-### Cơ chế giúp replica hội tụ
+### Mechanisms helping replicas converge
 
-Cassandra có nhiều cơ chế xử lý replica lệch nhau, tùy phiên bản/cấu hình, chẳng hạn:
+Cassandra provides several mechanisms to handle diverged replicas, depending on version and config, such as:
 
-- **Hinted handoff**: ghi lại hint trong một số tình huống replica tạm thời không nhận được mutation, rồi cố chuyển lại khi phù hợp. Hints có giới hạn thời gian/khả năng và **không thay thế anti-entropy repair**.
-- **Read reconciliation/read repair**: khi đọc nhiều replica, coordinator có thể phát hiện khác biệt và xử lý theo chiến lược/version/schema. Đừng mặc định mọi `SELECT` đều sửa mọi replica.
-- **Anti-entropy repair** (ví dụ quy trình `nodetool repair`): đồng bộ những khác biệt giữa replica, đặc biệt cần thiết khi node mất liên lạc lâu hoặc hint hết thời hạn.
-- **Tombstone/TTL và compaction**: góp phần xử lý xóa/giữ dữ liệu, nhưng compaction **không thay thế repair**; quản lý sai thời hạn xóa và repair có thể dẫn đến dữ liệu cũ xuất hiện lại trong những điều kiện nhất định.
+- **Hinted handoff**: records a hint in certain cases when a replica temporarily misses a mutation, then attempts replay when appropriate. Hints have time/capacity limits and **do not replace anti-entropy repair**.
+- **Read reconciliation/read repair**: when reading multiple replicas, the coordinator can detect differences and act according to strategy/version/schema. Never assume every `SELECT` repairs all replicas.
+- **Anti-entropy repair** (for example, `nodetool repair` workflows): synchronizes differences between replicas, especially vital when a node is unreachable for long periods or hints expire.
+- **Tombstones/TTL and compaction**: help manage deletions/retention, but compaction **does not replace repair**; mismanaging deletion windows and repairs can resurrect old data under certain conditions.
 
-Nhất quán cuối cùng là một đặc điểm hệ thống cần **vận hành tốt**: không phải lời hứa rằng replica lỗi nhiều ngày vẫn tự hồi phục dữ liệu đầy đủ mà không cần quy trình repair/recovery.
+Eventual consistency is a system property requiring **sound operations**: not a promise that a replica down for days will recover full data automatically without repair/recovery workflows.
 
-## 6. Đường đọc: tại sao ONE có thể thấy cũ, QUORUM giúp gì?
+## 6. Read path: why ONE can see stale data, and what QUORUM helps with
 
-### 6.1. Một ví dụ với hai lần đọc
+### 6.1. An example with two reads
 
-Trước ghi, ba replica đều có:
+Before the write, all three replicas hold:
 
 ```text
-K = { display_name: "Tên cũ" }
+K = { display_name: "Old Name" }
 ```
 
-Sau ghi `"Tên mới"` được xác nhận ở CL `ONE`, trạng thái tạm thời có thể là:
+After writing `"New Name"` acknowledged at CL `ONE`, the temporary state might be:
 
-| Replica | Giá trị đang có |
+| Replica | Current value |
 | --- | --- |
-| `R1` | `Tên mới` |
-| `R2` | `Tên cũ` |
-| `R3` | `Tên cũ` |
+| `R1` | `New Name` |
+| `R2` | `Old Name` |
+| `R3` | `Old Name` |
 
-Đọc `ONE` từ `R2` có thể thấy `Tên cũ`; đọc `ONE` từ `R1` thấy `Tên mới`. Việc “request thứ hai xảy ra sau request thứ nhất” tại application không ép hai request truy cập cùng replica.
+A `ONE` read from `R2` can see `Old Name`; a `ONE` read from `R1` sees `New Name`. That "the second request happened after the first request" in the application does not force both requests onto the same replica.
 
-Nếu write `QUORUM` thành công tại `R1` và `R2`, rồi read `QUORUM` thành công từ bất kỳ hai replica nào trong cùng replica set, chúng có ít nhất một replica chung đã ACK. Read reconciliation có cơ sở chọn giá trị mới **nếu đây là mutation thắng theo timestamp và không có ghi cạnh tranh**.
+If a `QUORUM` write succeeds on `R1` and `R2`, and then a `QUORUM` read succeeds from any two replicas in the same replica set, they share at least one ACKed replica. Read reconciliation has a basis to select the new value **if it wins by timestamp and there are no competing writes**.
 
-### 6.2. Không được dùng cache cũ để kết luận Cassandra nhất quán sai
+### 6.2. Do not blame Cassandra consistency for stale caches
 
-Đường trả dữ liệu có thể bao gồm:
+A response path might look like:
 
 ```text
 HTTP -> API cache -> Service -> Repository -> Java Driver -> Cassandra
 ```
 
-Nếu API đọc từ Redis, cache trong JVM, CDN hay bản sao tìm kiếm được cập nhật bất đồng bộ, tăng Cassandra read CL **không cập nhật cache**. Khi chẩn đoán read-after-write, cần xác định request có thật sự đi tới Cassandra và qua cùng keyspace/query hay không.
+If the API reads from Redis, an in-JVM cache, a CDN, or an asynchronously updated search index, raising Cassandra's read CL **does not refresh that cache**. When diagnosing read-after-write issues, verify the request actually hit Cassandra using the same keyspace/query.
 
-### 6.3. Đọc nhiều cột và nhiều partition là vấn đề khác
+### 6.3. Reading multiple columns and multiple partitions is a separate issue
 
-Cassandra hòa giải mutation ở mức dữ liệu/cell theo timestamp, không cung cấp mặc định một snapshot transaction toàn cục cho mọi cột, bảng và partition. Ví dụ cập nhật hồ sơ ở bảng A rồi cập nhật bảng phục vụ tìm kiếm ở bảng B: một reader có thể thấy A đã cập nhật nhưng B vẫn cũ.
+Cassandra reconciles mutations per data cell by timestamp and does not provide a global snapshot transaction across all columns, tables, and partitions by default. For example, updating a profile in table A and a search table in table B: a reader may see A updated while B is still stale.
 
-Read quorum cho **một hàng** không biến hai cập nhật ở hai bảng thành thao tác nguyên tử chung. Nếu cần đồng bộ nhiều read model, thiết kế trạng thái, event-driven projection, idempotency và reconciliation thích hợp.
+A quorum read on **one row** does not combine two updates in two tables into one atomic operation. To synchronize multiple read models, design states, event-driven projections, idempotency, and reconciliation appropriately.
 
-## 7. Timestamp của mutation và last-write-wins: một nguyên nhân gây hiểu nhầm
+## 7. Mutation timestamps and last-write-wins: a frequent source of confusion
 
-Cassandra dùng **write timestamp** cho các cell để giải quyết các mutation cạnh tranh. Thông thường timestamp được biểu diễn theo microseconds ở tầng CQL write time, khác với giá trị cột CQL `timestamp` (thường có độ chính xác milliseconds).
+Cassandra uses **write timestamps** on cells to resolve competing mutations. Normally, timestamps are represented in microseconds at CQL write time, distinct from a CQL `timestamp` column value (which typically has millisecond precision).
 
-Giả sử:
+Suppose:
 
-1. Writer A tạo mutation `display_name = "A"` với write timestamp **lớn**.
-2. Writer B đến sau ở thời gian thực nhưng ghi `display_name = "B"` với write timestamp **nhỏ hơn** do đồng hồ lệch hoặc application cung cấp timestamp cũ.
-3. Replica hòa giải các mutation và **"A" có thể thắng**, dù B nhận write ACK hợp lệ.
+1. Writer A creates mutation `display_name = "A"` with a **larger** write timestamp.
+2. Writer B arrives later in wall-clock time, yet writes `display_name = "B"` with a **smaller** write timestamp due to clock skew or an application-supplied older timestamp.
+3. Replicas reconcile the mutations and **"A" can win**, even though B received a valid write ACK.
 
 ```text
-Thứ tự thực:    A -----------------> B
+Real-time order: A -----------------> B
 Write timestamp: 2_000_000          1_999_000
 
-Giá trị thắng theo timestamp: có thể là A
+Winner by timestamp: likely A
 ```
 
-Vì vậy:
+Therefore:
 
-- `updated_at` là cột dữ liệu do ứng dụng ghi, **không** tự đồng nhất với write timestamp mà Cassandra dùng hòa giải.
-- `QUORUM` có thể giúp reader thấy mutation đã ACK và được chọn theo quy tắc reconciliation; nó **không tự sửa clock skew**.
-- Tránh dùng thời gian máy client không đồng bộ để quyết định phiên bản của dữ liệu quan trọng.
-- Nếu cần **thứ tự cập nhật theo điều kiện phiên bản**, xem xét `@Version`/optimistic locking và LWT trên đường persistence được hỗ trợ, thay vì chỉ tăng CL.
-- Khi backfill dữ liệu cũ bằng `USING TIMESTAMP`, phải kiểm tra ảnh hưởng đến các ghi mới: một timestamp “tương lai” có thể khiến giá trị cũ tiếp tục thắng về sau.
+- `updated_at` is an application-written data column, **not** automatically identical to the write timestamp Cassandra uses for reconciliation.
+- `QUORUM` can help readers observe ACKed mutations chosen by reconciliation; it **does not fix clock skew**.
+- Avoid relying on unsynchronized client clocks to determine versions of critical data.
+- If you need **conditional update ordering by version**, consider `@Version`/optimistic locking and LWT on supported persistence paths instead of just raising CL.
+- When backfilling old data using `USING TIMESTAMP`, check impact on new writes: a "future" timestamp can cause old values to keep winning later.
 
-### Không nhầm ba loại thời gian
+### Do not confuse three kinds of time
 
-| Loại | Ví dụ | Vai trò |
+| Kind | Example | Role |
 | --- | --- | --- |
-| **Write timestamp** | CQL `WRITETIME(display_name)` | Hòa giải các giá trị cell theo quy tắc Cassandra. |
-| **CQL timestamp column** | `updated_at timestamp` | Dữ liệu nghiệp vụ mô tả thời điểm; không phải cơ chế CAS. |
-| **Application time** | `Instant.now()` | Đồng hồ nơi code chạy; có thể lệch giữa các instance. |
+| **Write timestamp** | CQL `WRITETIME(display_name)` | Reconciles cell values under Cassandra rules. |
+| **CQL timestamp column** | `updated_at timestamp` | Business data describing a moment; not a CAS mechanism. |
+| **Application time** | `Instant.now()` | Clock where code runs; can drift between instances. |
 
-Nếu dùng một cột `occurred_at` làm clustering key trong bảng sự kiện, đó lại là **định danh/thứ tự hàng theo schema**, không phải cơ chế giải quyết đồng thời các write vào cùng cell. Một value có thời gian mới nhất theo nghiệp vụ không nhất thiết là mutation có write timestamp lớn nhất.
+Using an `occurred_at` column as a clustering key in an events table defines **row identity/ordering in the schema**, not concurrency resolution for writes to the same cell. A value with the newest business timestamp does not necessarily have the highest write timestamp.
 
-## 8. Điều kiện cụ thể để thiết kế read-after-write
+## 8. Concrete conditions for designing read-after-write
 
-Dưới đây là checklist theo thứ tự dành cho một API **ghi xong đọc lại cùng khóa**.
+Below is a sequential checklist for an API that **writes and then reads back the same key**.
 
-### Điều kiện A — Ghi đã hoàn tất thật sự
+### Condition A — The write actually completed
 
-Không chỉ gửi lệnh ghi bất đồng bộ rồi đọc ngay khi `Future` chưa hoàn tất. Cần chờ kết quả write thành công ở CL yêu cầu trước khi phụ thuộc vào nó:
+Do not fire an asynchronous write and read right away before its `Future` completes. Wait for a successful write outcome at the required CL before depending on it:
 
 ```text
-Sai:
+Wrong:
 asyncWrite(K, V);
-read(K);              // Có thể chạy trước khi write hoàn tất
+read(K);              // May run before the write finishes
 
-Đúng về thứ tự gọi:
-await write(K, V);    // Kiểm tra result/error
-read(K);              // Tiếp tục xét CL và các điều kiện còn lại
+Correct call ordering:
+await write(K, V);    // Check result/error
+read(K);              // Proceed to verify CL and remaining conditions
 ```
 
-Với reactive Spring Data, phải **compose** publisher thay vì tách hai `subscribe()` độc lập không có thứ tự. Đúng thứ tự ứng dụng là điều kiện cần, nhưng **chưa đủ** để có bảo đảm read-after-write trên các replica.
+With reactive Spring Data, **compose** publishers rather than firing two unordered independent `subscribe()` calls. Correct application ordering is a necessary condition, yet **not sufficient** for read-after-write guarantees across replicas.
 
-### Điều kiện B — Chọn cặp CL có giao nhau
+### Condition B — Choose an overlapping CL pair
 
-Trong một DC ổn định RF = 3, một chính sách thường được cân nhắc là:
+In a stable DC with RF = 3, a commonly evaluated policy is:
 
 ```text
-write CL = LOCAL_QUORUM   -> W = 2 ở dc1
-read  CL = LOCAL_QUORUM   -> R = 2 ở dc1
+write CL = LOCAL_QUORUM   -> W = 2 in dc1
+read  CL = LOCAL_QUORUM   -> R = 2 in dc1
 W + R = 4 > RF(local) = 3
 ```
 
-Cặp CL cần áp dụng **thực sự lên từng statement**. Không chỉ đặt CL cho lệnh đọc mà quên lệnh ghi, hoặc giả định repository tự truyền CL từ request trước sang request sau.
+The CL pair must be applied **explicitly to both statements**. Do not set CL only on the read while forgetting the write, or assume a repository propagates CL from one request to the next.
 
-### Điều kiện C — Đọc đúng cùng định danh dữ liệu
+### Condition C — Read the exact same data identifier
 
-Phải nhất quán:
+Be consistent across:
 
-- Keyspace và tên bảng.
-- Partition key, kể cả **mọi thành phần** của composite partition key.
-- Clustering key nếu truy cập một hàng cụ thể.
-- Quy tắc tính bucket ngày/tháng và múi giờ.
-- Column mapping và converter; kiểm tra `UUID`, `LocalDate`, `Instant` và `BigDecimal` tương ứng.
+- Keyspace and table name.
+- Partition key, including **every component** of a composite partition key.
+- Clustering key when accessing a specific row.
+- Day/month bucketing rules and timezone.
+- Column mapping and converters; check `UUID`, `LocalDate`, `Instant`, and `BigDecimal` types.
 
-Sai bucket/ngày khiến truy vấn nhắm sang partition khác; không CL nào sửa được.
+A wrong day/bucket sends the query to a different partition; no CL can fix that.
 
-### Điều kiện D — Không có writer cạnh tranh làm thay đổi dữ liệu mong đợi
+### Condition D — No competing writer alters the expected data
 
-Nếu một writer khác ghi cùng key giữa thao tác ghi và đọc, kết quả có thể phản ánh **mutation cạnh tranh**. Đọc “giá trị mình vừa ghi” phải được định nghĩa theo nghiệp vụ: có chấp nhận phiên bản mới hơn từ tác nhân khác hay cần từ chối xung đột?
+If another writer updates the same key between the write and the read, the result may reflect the **competing mutation**. Reading "the value I just wrote" must be defined by business rules: should a newer version from another actor be accepted, or must conflicts be rejected?
 
-Nếu không chấp nhận lost update, dùng conditional write/version, không chỉ dựa vào read-after-write dưới quorum.
+If lost updates are unacceptable, use conditional writes/versioning rather than relying solely on read-after-write under quorum.
 
-### Điều kiện E — Timestamp, TTL, cache, replica topology được kiểm soát
+### Condition E — Timestamps, TTL, caches, and replica topology are controlled
 
-Cần xét:
+Check:
 
-- Write timestamp hợp lý, không lệch đồng hồ nghiêm trọng.
-- Cột chưa hết hạn TTL, chưa bị DELETE hợp lệ.
-- Không có cache/consumer trung gian trả dữ liệu cũ.
-- Local DC và RF được định nghĩa đúng.
-- Không thay đổi topology/replica placement trong lúc test mà không kiểm soát bootstrap/repair.
+- Reasonable write timestamps, no severe clock skew.
+- Columns have not expired via TTL or been validly deleted via `DELETE`.
+- No intermediate cache/consumer returns stale data.
+- Local DC and RF are properly defined.
+- Topology/replica placement is not changing during tests without controlled bootstrap/repair.
 
-### Điều kiện F — Có cách xử lý timeout và lỗi bất định
+### Condition F — Handle timeouts and uncertain errors properly
 
-Nếu ghi timeout, luồng đọc sau đó không có một tiền đề “ghi đã thành công”. Cần kiểm tra lại trạng thái theo ID nghiệp vụ, áp dụng retry/backoff có giới hạn hoặc phương án đối soát.
+If a write times out, the subsequent read lacks the premise that "the write succeeded." Re-check state by business ID, apply bounded retry/backoff, or use reconciliation.
 
-**Tóm lại:** cặp `LOCAL_QUORUM/LOCAL_QUORUM` trong một DC là lựa chọn giúp tăng khả năng suy luận read-after-write, **nhưng vẫn phải kiểm soát các điều kiện A–F**.
+**In short:** `LOCAL_QUORUM/LOCAL_QUORUM` in one DC helps support read-after-write reasoning, **but conditions A–F must still be controlled**.
 
-## 9. Lab CQL: thử đọc/ghi theo từng consistency level
+## 9. CQL Lab: testing reads/writes across consistency levels
 
-### 9.1. Bảng demo một hàng theo ID
+### 9.1. Single-row-by-ID demo table
 
-Tạo bảng trong keyspace `learning` được cấu hình từ phần 3:
+Create the table in the `learning` keyspace configured in section 3:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.profile_by_user (
@@ -379,7 +379,7 @@ INSERT INTO learning.profile_by_user
     (user_id, display_name, updated_at)
 VALUES (
     11111111-1111-1111-1111-111111111111,
-    'Tên ban đầu',
+    'Initial Name',
     '2026-11-25T01:00:00Z'
 );
 
@@ -388,11 +388,11 @@ FROM learning.profile_by_user
 WHERE user_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Các thao tác trên dùng **một partition key đơn**. Khi lab chỉ có RF = 1 và một node, bạn kiểm tra được cú pháp, mapping và lựa chọn CL, nhưng **không thể mô phỏng replica chậm hoặc quorum 2/3**.
+These operations use a **single partition key**. When a lab only has RF = 1 and one node, you can verify syntax, mapping, and CL selection, but **cannot simulate slow replicas or 2/3 quorum**.
 
-### 9.2. Cách đặt CL trong cqlsh
+### 9.2. Setting CL in cqlsh
 
-`cqlsh` có lệnh shell riêng để chọn CL cho các statement sau:
+`cqlsh` has its own shell command to set CL for subsequent statements:
 
 ```text
 CONSISTENCY LOCAL_ONE;
@@ -400,13 +400,13 @@ CONSISTENCY LOCAL_QUORUM;
 CONSISTENCY QUORUM;
 ```
 
-Các dòng này là **lệnh của cqlsh**, không phải biểu thức `WHERE` hay thuộc tính schema. Sau khi chọn CL, thực thi `INSERT`/`UPDATE`/`SELECT` bình thường.
+These lines are **`cqlsh` commands**, not `WHERE` expressions or schema attributes. Once CL is set, execute `INSERT`/`UPDATE`/`SELECT` normally.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE learning.profile_by_user
-SET display_name = 'Tên mới',
+SET display_name = 'New Name',
     updated_at = '2026-11-25T02:00:00Z'
 WHERE user_id = 11111111-1111-1111-1111-111111111111;
 
@@ -415,24 +415,24 @@ FROM learning.profile_by_user
 WHERE user_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Khi `RF=1` và node duy nhất còn hoạt động, `LOCAL_ONE` và `LOCAL_QUORUM` đều cần một replica. Kết quả đọc ngay sau ghi trong lab một node **không phải chứng cứ đủ** về eventual consistency trên cluster RF=3.
+With `RF=1` and the single node alive, both `LOCAL_ONE` and `LOCAL_QUORUM` require one replica. Observing immediate read-after-write in a single-node lab is **insufficient evidence** about eventual consistency on an RF=3 cluster.
 
-### 9.3. Muốn quan sát replica lệch nhau thì cần cluster nhiều node
+### 9.3. Observing diverged replicas requires a multi-node cluster
 
-Trong **môi trường thử nghiệm được cấp riêng**, có ít nhất ba node trong cùng DC và keyspace `RF=3`:
+In a **dedicated test environment** with at least three nodes in the same DC and an `RF=3` keyspace:
 
-1. Tạo một hàng ở trạng thái ban đầu và xác nhận cả ba replica đã đồng bộ.
-2. Ghi `display_name` bằng `LOCAL_ONE`, ghi lại ACK, nơi ứng dụng đọc và CL của từng request.
-3. Tạo tình huống replica chậm/mất kết nối **chỉ nếu lab cho phép**, rồi đọc ở `LOCAL_ONE` và ghi nhận sự khác nhau có thể xảy ra.
-4. Đồng bộ/khôi phục node theo runbook vận hành, quan sát khi dữ liệu hội tụ.
-5. Lặp lại với ghi `LOCAL_QUORUM` và đọc `LOCAL_QUORUM`, đối chiếu điều kiện tập replica giao nhau và latency.
-6. Thử trường hợp ghi đồng thời, TTL hoặc timeout **có kiểm soát** để minh họa giới hạn của công thức.
+1. Create a row in an initial state and verify all three replicas are synchronized.
+2. Write `display_name` with `LOCAL_ONE`, recording the ACK, where the app reads, and each request's CL.
+3. Introduce a slow/disconnected replica scenario **only if permitted in the lab**, then read at `LOCAL_ONE` and observe differences that can occur.
+4. Sync/recover the node per the operations runbook and observe data convergence.
+5. Repeat with `LOCAL_QUORUM` writes and `LOCAL_QUORUM` reads, comparing replica-set overlap and latency.
+6. Test concurrent writes, TTL, or timeouts in a **controlled** manner to illustrate the formula's limits.
 
-Không chủ động ngắt node hoặc thay RF trong cluster dùng chung/production chỉ để làm bài tập. Failure injection phải có kế hoạch và quyền điều phối của nhóm vận hành.
+Never intentionally shut down nodes or alter RF in shared/production clusters just for an exercise. Failure injection must be planned and coordinated with operations.
 
-## 10. Spring Data Cassandra: đặt CL cho lệnh đọc bằng QueryOptions
+## 10. Spring Data Cassandra: setting read CL with QueryOptions
 
-Với **Spring Boot 3.x** và starter Spring Data Cassandra:
+With **Spring Boot 3.x** and the Spring Data Cassandra starter:
 
 ```groovy
 dependencies {
@@ -440,7 +440,7 @@ dependencies {
 }
 ```
 
-Một cấu hình lab cơ bản:
+A basic lab config:
 
 ```yaml
 spring:
@@ -452,7 +452,7 @@ spring:
     schema-action: NONE
 ```
 
-`schema-action: NONE` giữ schema do CQL/migration quản lý. Nếu app chạy trong Docker container khác, `127.0.0.1` trỏ về container ứng dụng; dùng hostname service phù hợp trong Docker network. Chọn local DC khớp `system.local`; không mặc định tên `dc1` cho mọi cluster.
+`schema-action: NONE` keeps schema managed via CQL/migrations. If the app runs in a separate Docker container, `127.0.0.1` points to the app container; use the service hostname in the Docker network. Set local DC to match `system.local`; do not assume `dc1` for every cluster.
 
 ### 10.1. Entity mapping
 
@@ -490,9 +490,9 @@ public class UserProfile {
 }
 ```
 
-`updatedAt` ở đây là **dữ liệu hiển thị**, không phải một cột `@Version` và không bảo đảm compare-and-set. Nếu ứng dụng cần bảo vệ cập nhật cạnh tranh, phải chọn giải pháp khác ở phần 13.
+`updatedAt` here is **display data**, not a `@Version` column, and does not provide compare-and-set. If the application needs to guard against concurrent updates, choose another approach from section 13.
 
-### 10.2. Repository method nhận QueryOptions
+### 10.2. Repository method accepting QueryOptions
 
 ```java
 package com.example.consistency.repository;
@@ -519,7 +519,7 @@ public interface UserProfileRepository
 }
 ```
 
-`QueryOptions` là **tham số đặc biệt** của Spring Data Cassandra, không bind thành `?1`. Nó cho phép áp dụng các lựa chọn thực thi như CL, page size hoặc timeout cho câu `@Query`.
+`QueryOptions` is a **special parameter** in Spring Data Cassandra, not bound as `?1`. It lets you apply execution options such as CL, page size, or timeout to the `@Query` statement.
 
 Service:
 
@@ -555,11 +555,11 @@ public final class UserProfileLookup {
 }
 ```
 
-**Quan trọng:** Code trên chỉ thể hiện **read CL**. Muốn đánh giá read-after-write, phải kiểm soát **write CL** của thao tác ghi tương ứng, không suy luận repository `save(...)` trước đó đã dùng cùng CL trừ khi được cấu hình/kiểm tra rõ.
+**Important:** The code above only shows **read CL**. To evaluate read-after-write, you must control the **write CL** of the corresponding write operation rather than assuming a prior repository `save(...)` used the same CL unless explicitly configured and verified.
 
-## 11. Java Driver: kiểm soát rõ cả write CL và read CL
+## 11. Java Driver: explicitly controlling both write CL and read CL
 
-Một cách minh họa dễ kiểm chứng là thực hiện cả ghi và đọc qua `CqlSession` được Spring quản lý. Đoạn sau không bắt buộc thay repository trong toàn dự án; nó làm rõ **cặp CL** của hai statement.
+An easily verifiable illustration performs both writes and reads via a Spring-managed `CqlSession`. The snippet below does not require replacing repositories project-wide; it highlights the **CL pair** on the two statements.
 
 ```java
 package com.example.consistency.gateway;
@@ -613,7 +613,7 @@ public final class ProfileGateway {
 }
 ```
 
-Luồng gọi đồng bộ:
+Synchronous call flow:
 
 ```java
 UUID userId = UUID.fromString(
@@ -624,62 +624,62 @@ gateway.write(userId, "Lan", Instant.now());
 Optional<String> name = gateway.readName(userId);
 ```
 
-**Điều gì được kiểm soát ở ví dụ?** Cả write và read đều đặt `LOCAL_QUORUM`. Trong cùng DC RF=3 với hai request thành công, cùng key, không có ghi cạnh tranh/timestamp bất thường, ta có cơ sở suy luận đọc sau ghi theo giao nhau quorum.
+**What is controlled in this example?** Both write and read set `LOCAL_QUORUM`. Within the same RF=3 DC, with two successful requests on the same key and no competing writes/anomalous timestamps, we have a basis for read-after-write via quorum overlap.
 
-**Điều gì chưa được bảo đảm?** Nếu một writer khác cập nhật cùng key, hoặc ứng dụng có cache cũ, hoặc đọc ở DC khác, yêu cầu “trả đúng chuỗi Lan” có thể không được thỏa. Cũng không có transaction nhiều bảng, chỉ vì hai method nằm trong cùng Java class.
+**What is not guaranteed?** If another writer updates the same key, or the app has a stale cache, or reads hit another DC, the expectation of "returning `"Lan"`" may fail. Nor is there a multi-table transaction merely because both methods live in the same Java class.
 
-### Dùng @Consistency và cấu hình mặc định?
+### Using @Consistency and default configs?
 
-Tùy phiên bản Spring Data Cassandra, có thể đặt consistency ở annotation repository, options của `CassandraTemplate` hoặc driver execution profile. Nhưng **không nên trộn nhiều nguồn chính sách mà không xác định precedence**.
+Depending on the Spring Data Cassandra version, consistency can be set via repository annotations, `CassandraTemplate` options, or driver execution profiles. However, **do not mix multiple policy sources without verifying precedence**.
 
-Với một luồng phụ thuộc read-after-write, cần tài liệu hóa **hai statement thực sự gửi đi** và CL của cả hai, rồi test behavior theo RF/DC thực tế. Nếu hệ thống có nhiều đường ghi cùng bảng (repository, template, driver, batch job), phải đảm bảo các đường đó không vô tình bỏ qua chính sách.
+For a flow relying on read-after-write, document **both actual statements sent** and both CLs, then test behavior under the real RF/DC. If the system has multiple write paths to the same table (repositories, templates, driver, batch jobs), make sure none accidentally bypass the policy.
 
-## 12. Reactive, asynchronous và thứ tự thực thi
+## 12. Reactive, asynchronous execution, and ordering
 
-Một ứng dụng WebFlux/Reactive Cassandra có thể tạo hai publisher:
+A WebFlux/Reactive Cassandra application may create two publishers:
 
 ```java
 Mono<Void> write = saveProfile(...);
 Mono<UserProfile> read = findProfile(...);
 ```
 
-Điểm cần hiểu: nếu hai publisher được **subscribe độc lập**, thứ tự thực thi không chắc chắn. Cần compose read sau khi write hoàn tất, ví dụ theo ý tưởng:
+Key point: if the two publishers are **subscribed independently**, execution order is not assured. Compose the read after the write completes, conceptually like:
 
 ```java
 return saveProfile(userId, value)
     .then(findProfile(userId));
 ```
 
-Đoạn này là **pseudocode ở tầng service**: hai method cần trả đúng kiểu `Mono` và áp dụng chính sách CL cho operation tương ứng theo API thực tế.
+This snippet is **service-layer pseudocode**: both methods must return proper `Mono` types and apply CL policies to each operation using the real API.
 
-Ngay cả khi `then(...)` bảo đảm thứ tự ở tầng reactive, **CL và các giả định quorum vẫn cần thỏa mãn**. Ngược lại, nếu CL đúng nhưng application gửi đọc trước khi write thành công, một lượt đọc sớm vẫn có thể thấy giá trị cũ.
+Even when `then(...)` enforces ordering at the reactive layer, **CL and quorum assumptions still need to hold**. Conversely, even with the right CL, if the application issues the read before the write completes, an early read can still see the old value.
 
-Với asynchronous Java Driver, cần chain `CompletionStage`/future đúng thứ tự; không giả định callback chưa hoàn thành đã tương đương ACK.
+With the asynchronous Java Driver, chain `CompletionStage`/futures in order; never assume an incomplete callback equals an ACK.
 
-## 13. Khi nào cần @Version hoặc LWT thay vì chỉ tăng CL?
+## 13. When do you need @Version or LWT instead of just raising CL?
 
-### 13.1. Lost update và ghi đồng thời
+### 13.1. Lost updates and concurrent writes
 
-Giả sử hai request đọc cùng trạng thái:
+Suppose two requests read the same state:
 
 ```text
-Request A đọc version=7 -> muốn đổi tên thành "A"
-Request B đọc version=7 -> muốn đổi tên thành "B"
-A ghi thành công
-B ghi thành công
+Request A reads version=7 -> wants to change name to "A"
+Request B reads version=7 -> wants to change name to "B"
+A writes successfully
+B writes successfully
 ```
 
-Nếu cả hai dùng ghi CQL không điều kiện, Cassandra sẽ hòa giải theo write timestamp. Một yêu cầu có thể vô tình **ghi đè** thay đổi của yêu cầu kia dù cả hai có write/read CL=QUORUM.
+If both use unconditional CQL writes, Cassandra reconciles by write timestamp. One request can silently **overwrite** the other's change even when both use `QUORUM` for writes and reads.
 
-Đây là lỗi **concurrency control**, không phải chỉ lỗi replication lag. Khi cần từ chối ghi dựa trên trạng thái đã thay đổi, cân nhắc:
+This is a **concurrency control** issue, not just replication lag. When you need to reject writes based on changed state, consider:
 
-- **Spring Data `@Version`** với đường persistence hỗ trợ optimistic locking, được kiểm thử trên phiên bản Spring Data Cassandra cụ thể.
-- **LWT** với `IF NOT EXISTS` hoặc `IF version = ...` để ghi có điều kiện.
-- Thiết kế event append-only/idempotency nếu phù hợp nghiệp vụ thay vì cập nhật mutable state liên tục.
+- **Spring Data `@Version`** on persistence paths supporting optimistic locking, tested on your exact Spring Data Cassandra version.
+- **LWT** with `IF NOT EXISTS` or `IF version = ...` for conditional writes.
+- Append-only/idempotent event designs where suitable for business logic rather than mutating state in place.
 
-### 13.2. CQL condition và kết quả [applied]
+### 13.2. CQL condition and the [applied] result
 
-Ví dụ bảng lưu version riêng:
+Example table storing an explicit version:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.profile_versioned_by_user (
@@ -692,28 +692,28 @@ INSERT INTO learning.profile_versioned_by_user
     (user_id, display_name, version)
 VALUES (
     11111111-1111-1111-1111-111111111111,
-    'Bản đầu',
+    'Initial Version',
     1
 ) IF NOT EXISTS;
 ```
 
-Khi đọc version `1` và muốn cập nhật sang `2`:
+After reading version `1` and wanting to update to `2`:
 
 ```sql
 UPDATE learning.profile_versioned_by_user
-SET display_name = 'Bản mới', version = 2
+SET display_name = 'New Version', version = 2
 WHERE user_id = 11111111-1111-1111-1111-111111111111
 IF version = 1;
 ```
 
-Lệnh LWT trả kết quả điều kiện, thường có trường `[applied]`. Nếu hai writer cùng cố gắng chuyển từ `1` sang `2`, chỉ một update thỏa điều kiện tại thời điểm phối hợp; writer thất bại phải xử lý conflict hoặc đọc lại.
+An LWT command returns a conditional result, typically including the `[applied]` field. If two writers both try moving from `1` to `2`, only one update satisfies the condition during coordination; the failing writer must handle the conflict or re-read.
 
-Ví dụ đọc kết quả bằng Java Driver:
+Example reading the result with the Java Driver:
 
 ```java
 Row result = session.execute(
     conditionalUpdate.bind(
-        "Bản mới", 2L, userId, 1L
+        "New Version", 2L, userId, 1L
     )
 ).one();
 
@@ -721,211 +721,211 @@ boolean applied =
     result != null && result.getBoolean("[applied]");
 ```
 
-`conditionalUpdate` trong đoạn trên là `PreparedStatement` tương ứng câu CQL `UPDATE ... IF version = ?` được chuẩn bị trước; ví dụ tập trung vào cách đọc trạng thái `[applied]`, không phải class Java đầy đủ.
+Here `conditionalUpdate` is a pre-prepared `PreparedStatement` for `UPDATE ... IF version = ?`; the example focuses on reading `[applied]`, not a complete Java class.
 
-**LWT dùng protocol đồng thuận** và có thêm độ trễ/chi phí so với ghi thông thường. Normal consistency và **serial consistency** (như `SERIAL`/`LOCAL_SERIAL`) có phạm vi khác nhau; phải thiết kế cả hai nếu dùng operation điều kiện. LWT chỉ cung cấp các bảo đảm trong phạm vi thao tác/partition được hỗ trợ, không biến mọi bảng thành transaction quan hệ.
+**LWT uses a consensus protocol** and incurs additional latency/cost over regular writes. Normal consistency and **serial consistency** (such as `SERIAL`/`LOCAL_SERIAL`) have distinct scopes; configure both when using conditional operations. LWT provides guarantees within the supported operation/partition scope and does not turn every table into a relational transaction.
 
-### 13.3. @Version không bảo vệ những đường CQL bỏ qua version
+### 13.3. @Version does not protect CQL paths that bypass version checks
 
-Nếu repository dùng `@Version` nhưng job backfill hoặc `CqlSession` chạy `UPDATE` thường, job đó có thể bỏ qua điều kiện version mà code repository dựa vào. Khi thiết kế optimistic locking, mọi writer cùng dữ liệu cần tuân thủ quy tắc bảo vệ tương ứng, hoặc được phân loại rõ những writer được phép ghi ngoài cơ chế version.
+If a repository uses `@Version` while a backfill job or `CqlSession` executes regular `UPDATE`s, that job can bypass the version condition the repository relies on. When designing optimistic locking, all writers to the same data must obey the protection rules, or out-of-band writers must be explicitly classified.
 
-## 14. Timeout, retry và idempotency trong read-after-write
+## 14. Timeouts, retries, and idempotency in read-after-write
 
-### 14.1. Ghi timeout: có thể đã ghi rồi
+### 14.1. Write timeout: it may already have been written
 
-Nếu client gọi:
+If a client calls:
 
 ```text
 write(K, V) -> WriteTimeout
 ```
 
-đừng kết luận hàng chưa có. Coordinator có thể chưa nhận đủ ACK theo CL dù một số replica đã áp dụng mutation. Retry với **ID mới** cho cùng sự kiện nghiệp vụ có thể tạo bản ghi trùng.
+do not conclude the row does not exist. The coordinator may have timed out before receiving enough ACKs for CL even though some replicas applied the mutation. Retrying with a **new ID** for the same business event can create duplicate records.
 
-Một quy trình an toàn hơn:
+A safer workflow:
 
-1. Ghi log/tracing có request ID và query fingerprint (tránh log PII thô).
-2. Giữ **ID/idempotency key ổn định** theo một thao tác nghiệp vụ.
-3. Quy định retry có giới hạn/backoff theo loại statement và tính idempotent đã được đánh giá.
-4. Khi kết quả không chắc chắn, dùng readback/đối soát có CL phù hợp hoặc conditional write theo nghiệp vụ.
-5. Không dùng kết quả đọc `null` ở CL thấp để kết luận tuyệt đối rằng ghi chưa xảy ra.
-6. Khi có LWT, kiểm tra `[applied]`; timeout của LWT cần chiến lược xác minh/khôi phục riêng.
+1. Log/trace with request ID and query fingerprint (avoid logging raw PII).
+2. Keep a **stable ID/idempotency key** per business operation.
+3. Define bounded retries/backoff based on statement type and evaluated idempotency.
+4. When outcome is uncertain, perform a readback/reconciliation at an appropriate CL or conditional write per business rules.
+5. Never use a `null` read at low CL as absolute proof that the write never occurred.
+6. With LWT, check `[applied]`; LWT timeouts require dedicated verification/recovery strategies.
 
-### 14.2. Đọc timeout không giống “hàng không tồn tại”
+### 14.2. Read timeout is not "row does not exist"
 
-`ReadTimeout`/`Unavailable` mang nghĩa **không lấy được một kết quả thành công theo điều kiện CL/thời gian**, không phải giá trị `Optional.empty()`. Ở tầng API phải phân biệt:
+`ReadTimeout`/`Unavailable` means **a successful result could not be obtained within CL/time limits**, not `Optional.empty()`. At the API layer, distinguish:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Query thành công, không có hàng | Không tìm thấy hàng theo CL/query đã dùng tại thời điểm đó. |
-| Query thành công, có hàng giá trị cũ | Có thể do CL, mutation cạnh tranh, timestamp, TTL, cache hoặc sai key/bucket. |
-| `ReadTimeout` | Không đủ kết quả trong hạn định; **không biết** giá trị đúng chỉ từ lỗi này. |
-| `Unavailable` | Không đủ replica sẵn sàng theo CL; thay đổi CL sẽ đổi trade-off availability/correctness. |
-| `WriteTimeout` | Không có đủ write ACK trong hạn định; mutation có thể đã được áp dụng một phần. |
+| Query succeeded, no row | No row found under the used CL/query at that moment. |
+| Query succeeded, row has stale value | Possibly due to CL, competing mutations, timestamps, TTL, caches, or wrong key/bucket. |
+| `ReadTimeout` | Insufficient responses within deadline; the true value **is unknown** from this error alone. |
+| `Unavailable` | Not enough replicas available per CL; changing CL alters the availability/correctness trade-off. |
+| `WriteTimeout` | Insufficient write ACKs within deadline; the mutation may have been partially applied. |
 
-Không bắt mọi exception Cassandra rồi trả HTTP `404`: như vậy đã biến **lỗi nhất quán/khả dụng** thành dữ liệu “không tồn tại”.
+Do not catch all Cassandra exceptions and return HTTP `404`: doing so turns a **consistency/availability error** into "data does not exist."
 
-### 14.3. Idempotent không phải một nhãn trang trí
+### 14.3. Idempotent is not a decorative label
 
-Với Java Driver, `BoundStatement.setIdempotent(true)` là một **lời khẳng định của ứng dụng** để driver có thể áp dụng retry/speculative execution theo policy. Nó không biến một phép tăng counter hay một ghi tạo ID mới thành idempotent.
+In the Java Driver, `BoundStatement.setIdempotent(true)` is an **application assertion** allowing the driver to apply retries/speculative execution per policy. It does not make a counter increment or a write generating a new ID idempotent.
 
-Các ví dụ:
+Examples:
 
-- `SELECT` theo primary key thường không làm mutation nên có thể coi là idempotent.
-- Ghi lại cùng một hàng với cùng dữ liệu/ID có thể có tính chất retry thích hợp **nếu** đã xem xét timestamp, TTL, ghi đồng thời và semantics của mutation.
-- `UPDATE counter = counter + 1` không idempotent khi thực thi nhiều lần.
-- Với `INSERT ... IF NOT EXISTS`, retry cần kiểm tra phản hồi điều kiện và ID ổn định; không tự nhận “lần đầu thất bại” khi lần sau `[applied]=false`.
+- A `SELECT` by primary key generally performs no mutation and can be considered idempotent.
+- Re-writing the same row with the same data/ID can have suitable retry properties **if** timestamps, TTL, concurrent writes, and mutation semantics are accounted for.
+- `UPDATE counter = counter + 1` is not idempotent across repeated executions.
+- For `INSERT ... IF NOT EXISTS`, retries must inspect the conditional response and use a stable ID; do not assume "first attempt failed" just because a retry returns `[applied]=false`.
 
-## 15. Mối liên hệ với entity mapping, partition key và paging
+## 15. Relationship to entity mapping, partition keys, and paging
 
-### 15.1. Consistency không sửa schema truy vấn sai
+### 15.1. Consistency cannot fix a wrong query schema
 
-Giả sử lưu sự kiện theo:
+Suppose events are stored by:
 
 ```sql
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 ```
 
-Đọc theo `tenant_id` mà thiếu `event_day` chưa xác định đầy đủ partition. Tăng read CL từ `LOCAL_ONE` lên `LOCAL_QUORUM` không bổ sung key bị thiếu.
+Reading by `tenant_id` without `event_day` does not specify the full partition. Raising read CL from `LOCAL_ONE` to `LOCAL_QUORUM` does not supply the missing key.
 
-Tương tự, nếu writer tính `event_day` theo UTC nhưng reader tính theo `Asia/Ho_Chi_Minh`, query sẽ vào **partition khác**. Đây là lỗi quy ước bucket/timezone; CL không thể cứu.
+Similarly, if the writer computes `event_day` in UTC while the reader uses `Asia/Ho_Chi_Minh`, the query hits a **different partition**. That is a bucketing/timezone convention bug; CL cannot rescue it.
 
-### 15.2. Paging không tạo snapshot nhất quán nhiều trang
+### 15.2. Paging does not create a consistent multi-page snapshot
 
-Một API sử dụng `CassandraPageRequest`, `Slice` hoặc paging state của Java Driver sẽ thực hiện việc đọc theo từng đoạn. Trong khi client đang tải trang 2, các writer có thể thêm/sửa/xóa dữ liệu.
+An API using `CassandraPageRequest`, `Slice`, or Java Driver paging state reads in chunks. While the client fetches page 2, writers can insert/update/delete data.
 
-- Read CL có thể giúp tăng tính nhất quán replica **trong mỗi request**, nhưng không tạo **snapshot bất biến** của mọi trang.
-- Paging state là token để tiếp tục query; nó không tự bảo đảm một tập kết quả không thay đổi theo thời gian.
-- Keyset pagination theo đủ clustering key tránh lỗi offset/trùng timestamp trong nhiều trường hợp, nhưng vẫn không phải snapshot transaction.
-- Nếu cần export/audit nhất quán, cân nhắc mô hình event bất biến, watermark/checkpoint, đóng băng tập dữ liệu hoặc pipeline chuyên dụng.
+- Read CL can strengthen replica consistency **within each request**, but does not create an **immutable snapshot** across all pages.
+- Paging state is a token to resume the query; it does not freeze the result set over time.
+- Keyset pagination using full clustering keys avoids offset/duplicate-timestamp bugs in many cases, yet is still not a transactional snapshot.
+- If consistent exports/audits are needed, consider immutable event models, watermarks/checkpoints, dataset freezing, or dedicated pipelines.
 
-### 15.3. Consistency cao hơn có chi phí
+### 15.3. Higher consistency has a cost
 
-| Lựa chọn | Có thể cải thiện | Chi phí / không cải thiện |
+| Choice | Can improve | Cost / does not improve |
 | --- | --- | --- |
-| Ghi `LOCAL_QUORUM` | Nhiều local replica ACK hơn trước khi báo thành công. | Latency/availability có thể kém hơn `LOCAL_ONE`; không sửa clock skew. |
-| Đọc `LOCAL_QUORUM` | Đọc/hòa giải từ quorum trong local DC. | Tốn phản hồi nhiều replica; không tạo transaction đa bảng. |
-| `ALL` | Ngưỡng phản hồi cao. | Dễ không khả dụng nếu một replica chậm/lỗi; không dùng làm mặc định cho mọi endpoint. |
-| `LWT` | Điều kiện ghi cạnh tranh được phối hợp. | Có thêm chi phí consensus, conflict và timeout; không dùng thay thiết kế data model. |
-| Driver paging phù hợp | Giới hạn một đợt fetch. | Không làm thay đổi semantics của CL hoặc sửa query thiếu partition key. |
+| Write `LOCAL_QUORUM` | More local replicas ACK before reporting success. | Latency/availability can be worse than `LOCAL_ONE`; does not fix clock skew. |
+| Read `LOCAL_QUORUM` | Reads/reconciles from a quorum in the local DC. | Costs responses from more replicas; does not create multi-table transactions. |
+| `ALL` | High response threshold. | Easily becomes unavailable if one replica lags/fails; do not default for all endpoints. |
+| `LWT` | Competing write conditions are coordinated. | Adds consensus, contention, and timeout cost; does not replace data-model design. |
+| Proper driver paging | Bounds a single fetch batch. | Does not change CL semantics or fix queries missing a partition key. |
 
-Do đó, phải đo p95/p99 latency, timeout rate, số retry, replica health và partition size trên workload thật, không chọn CL chỉ vì “số càng lớn càng tốt”.
+Therefore, measure p95/p99 latency, timeout rate, retries, replica health, and partition size under realistic workloads instead of picking CL by "bigger is better."
 
-## 16. Các kịch bản kiểm thử cần có
+## 16. Necessary test scenarios
 
-### 16.1. Ma trận chức năng
+### 16.1. Functional matrix
 
-| Kịch bản | Thiết lập/đầu vào | Kết luận cần kiểm tra |
+| Scenario | Setup/input | Conclusion to verify |
 | --- | --- | --- |
-| RF=1 lab | `LOCAL_ONE` write/read | Cú pháp và mapping hoạt động; **không** suy ra quorum 2/3. |
-| RF=3, W=ONE R=ONE | Cùng partition, các replica có độ trễ khác nhau | Có thể đọc phiên bản cũ sau write ACK. |
-| RF=3, W=ONE R=QUORUM | `1+2=3` | Không có bảo đảm giao nhau bắt buộc. |
-| RF=3, W=QUORUM R=QUORUM | `2+2=4 > 3` | Có giao nhau trong một replica set ổn định; xét timestamp/concurrency. |
-| RF=3, W=ALL R=ONE | `3+1=4 > 3` | Có giao nhau nhưng write availability giảm. |
-| Multi-DC | Ghi `LOCAL_QUORUM` dc1, đọc `LOCAL_QUORUM` dc2 | Không mặc nhiên giao nhau giữa hai local DC. |
-| Concurrent writers | Hai mutation cùng key | LWW có thể khác thứ tự business; test CAS/LWT nếu cần. |
-| Client clock skew | Một mutation có write timestamp lớn bất thường | Ghi đến sau không chắc thắng nếu timestamp nhỏ hơn. |
-| Write timeout | Giả lập lỗi ACK/network trong lab | Không coi timeout là “chưa ghi”. |
-| Read timeout | CL không đạt trong hạn | Không biến timeout thành empty result/HTTP 404. |
-| TTL/delete | Giá trị vừa ghi bị xóa/hết hạn | Read-after-write phải xét chính sách lưu giữ dữ liệu. |
-| Cache cũ | Spring Data read không được gọi do cache hit | CL Cassandra không điều khiển dữ liệu cache. |
-| Composite key | Reader dùng sai bucket theo zone | Không tìm thấy dù CL cao; cần sửa key/query. |
-| Paging hai trang | Writer thêm dữ liệu giữa hai lần fetch | Không có snapshot tự động. |
-| Conditional update | Hai writer đồng thời `IF version = ...` | Kiểm tra một thao tác bị từ chối và đọc `[applied]`. |
+| RF=1 lab | `LOCAL_ONE` write/read | Syntax and mapping work; **do not** infer 2/3 quorum. |
+| RF=3, W=ONE R=ONE | Same partition, replicas with varying lag | May read stale version after write ACK. |
+| RF=3, W=ONE R=QUORUM | `1+2=3` | No mandatory overlap guarantee. |
+| RF=3, W=QUORUM R=QUORUM | `2+2=4 > 3` | Overlap exists in a stable replica set; still check timestamps/concurrency. |
+| RF=3, W=ALL R=ONE | `3+1=4 > 3` | Overlap exists, but write availability drops. |
+| Multi-DC | Write `LOCAL_QUORUM` dc1, read `LOCAL_QUORUM` dc2 | No automatic overlap between two local DCs. |
+| Concurrent writers | Two mutations on the same key | LWW may differ from business order; test CAS/LWT if needed. |
+| Client clock skew | One mutation has an unusually high write timestamp | Later arrival is not guaranteed to win if its timestamp is smaller. |
+| Write timeout | Simulate ACK/network failure in lab | Do not treat timeout as "not written." |
+| Read timeout | CL unmet within deadline | Do not turn timeout into empty result/HTTP 404. |
+| TTL/delete | Recently written value is deleted/expired | Read-after-write must account for data retention policies. |
+| Stale cache | Spring Data read skipped due to cache hit | Cassandra CL does not control cache contents. |
+| Composite key | Reader uses wrong zone bucket | Not found even at high CL; fix key/query. |
+| Two-page paging | Writer inserts data between two fetches | No automatic snapshot. |
+| Conditional update | Two concurrent writers `IF version = ...` | Verify one operation is rejected and read `[applied]`. |
 
-### 16.2. Thực hành một: chứng minh công thức tập hợp
+### 16.2. Practice 1: proving the set formula
 
-Với ba replica `A`, `B`, `C`:
+Given three replicas `A`, `B`, `C`:
 
-- Cho tập ACK ghi `{A, B}`.
-- Liệt kê mọi tập đọc có hai replica: `{A, B}`, `{A, C}`, `{B, C}`.
-- Xác nhận mọi tập đọc đều chứa ít nhất một phần tử chung với tập ACK ghi.
-- Đặt tập ACK ghi chỉ `{A}`, rồi tìm tập đọc hai replica `{B, C}` không giao nhau.
+- Take write-ACK set `{A, B}`.
+- List all two-replica read sets: `{A, B}`, `{A, C}`, `{B, C}`.
+- Verify every read set shares at least one element with the write-ACK set.
+- Now take a write-ACK set of just `{A}`, and find a disjoint two-replica read set `{B, C}`.
 
-**Kết luận cần viết ra:** giao nhau của tập replica giúp lý giải quorum reads; nó chưa đủ để bảo đảm thứ tự cập nhật trong trường hợp writer cạnh tranh.
+**Conclusion to note:** replica-set intersection explains quorum reads; it is not enough to guarantee update ordering under competing writers.
 
-### 16.3. Thực hành hai: kiểm tra CL trong Java
+### 16.3. Practice 2: checking CL in Java
 
-Dùng `ProfileGateway` ở phần 11:
+Using `ProfileGateway` from section 11:
 
-1. Ghi một `display_name` với `LOCAL_ONE` trong lab RF=1, đọc lại cùng ID.
-2. Chuyển cả write/read sang `LOCAL_QUORUM` và xác nhận thao tác vẫn chạy trên RF=1 (quorum local bằng 1).
-3. Trên cluster thử nghiệm RF=3, quan sát response/latency khi một replica chậm theo kịch bản được phép.
-4. Kiểm tra `QueryOptions` ở repository read đặt CL đúng như kế hoạch.
-5. Chỉ kết luận những điều mà topology được dùng thật sự có thể kiểm chứng.
+1. Write a `display_name` with `LOCAL_ONE` in an RF=1 lab and read back the same ID.
+2. Switch both write/read to `LOCAL_QUORUM` and verify operations still run on RF=1 (local quorum equals 1).
+3. On an RF=3 test cluster, observe response/latency when one replica is slowed under an approved scenario.
+4. Verify `QueryOptions` on the repository read sets the planned CL.
+5. Conclude only what the actual topology used can genuinely verify.
 
-### 16.4. Thực hành ba: timeout và retry
+### 16.4. Practice 3: timeouts and retries
 
-Trong lab riêng, cố tình tạo một tình huống write timeout có kiểm soát. Ghi lại request ID, write CL, exception và trạng thái đọc sau đó. Thiết kế một flow retry **giữ cùng user ID/event ID**, có backoff và thời hạn, không cấp ID mới cho cùng một sự kiện nghiệp vụ.
+In an isolated lab, intentionally trigger a controlled write timeout. Record the request ID, write CL, exception, and subsequent read state. Design a retry flow **keeping the same user ID/event ID**, with backoff and a deadline, without issuing a new ID for the same business event.
 
-Nếu không có lab nhiều node, hãy mô phỏng điều kiện timeout ở tầng unit test và **không** tuyên bố đó là kiểm chứng replication thực tế.
+Without a multi-node lab, simulate timeout conditions in unit tests and **do not** claim that verifies real replication.
 
-### 16.5. Thực hành bốn: mất cập nhật khi không có điều kiện
+### 16.5. Practice 4: lost updates without conditions
 
-Khởi tạo `profile_versioned_by_user` version=1. Hai tiến trình đọc version=1 rồi cùng gửi `UPDATE ... IF version=1`. Kiểm tra `[applied]`; gọi lại thao tác từ trạng thái đã reload thay vì ghi đè không điều kiện.
+Initialize `profile_versioned_by_user` at version=1. Have two processes read version=1 and both send `UPDATE ... IF version=1`. Check `[applied]`; retry the operation from reloaded state rather than overwriting unconditionally.
 
-So sánh với hai `UPDATE` CQL thông thường trên cùng key: cả hai có thể được Cassandra nhận như upsert, và bản ghi cuối cùng được hòa giải theo timestamp.
+Compare with two regular CQL `UPDATE`s on the same key: both can be accepted by Cassandra as upserts, with the final record reconciled by timestamp.
 
-## 17. Lỗi thường gặp và quy trình chẩn đoán
+## 17. Common failures and diagnostic workflow
 
-| Triệu chứng | Nguyên nhân khả dĩ | Điều cần xác minh |
+| Symptom | Possible cause | What to verify |
 | --- | --- | --- |
-| Vừa ghi xong nhưng đọc vẫn thấy cũ | W/R không giao nhau bắt buộc; replica lag; cache; mutation cạnh tranh. | Cùng keyspace/key/DC? CL thực tế? Cache? Write ACK? |
-| Dùng `QUORUM` cho read mà vẫn thấy bất ngờ | Write `ONE`, hoặc nhiều DC, timestamp/cạnh tranh. | `R+W>RF` có đúng phạm vi không? |
-| Ghi báo thành công nhưng một DC khác đọc cũ | Ghi/read ở hai DC bằng local quorum riêng biệt. | Topology và CL theo DC; chiến lược cross-DC. |
-| CL cao hơn làm request timeout nhiều | Không đủ replica đáp ứng, network/replica chậm. | RF, DC, node health, request timeout, CL. |
-| Tên đổi ngược về giá trị cũ | Mutation có write timestamp tương lai, client clock skew, writer cạnh tranh. | `WRITETIME(column)` và timestamp nguồn; mọi đường ghi. |
-| Thêm `@Version` nhưng hàng cũ không update được | Legacy row có version null, hoặc đường ghi khác bypass version. | Schema/backfill, Spring Data version mapping, LWT exceptions. |
-| Ghi timeout, retry tạo hai sự kiện | Cấp UUID mới cho cùng business event. | Idempotency key và retry flow. |
-| API trả `404` khi cluster lỗi | Bắt mọi exception thành Optional.empty. | Tách not-found, timeout, unavailable, invalid query. |
-| Không thấy sự kiện theo ngày | Partition key/bucket zone khác khi ghi và đọc. | Quy tắc tính bucket, LocalDate, ZoneId. |
-| Trang 2 lặp hoặc mất hàng | Paging state không khớp query hoặc keyset cursor thiếu clustering key. | CQL, sort, token, thời gian và dữ liệu đồng thời. |
-| Truy vấn đọc quá chậm | Partition lớn, nhiều tombstone, CL cao, nhiều trang. | Metrics query/cluster, limit/page size, thiết kế bảng. |
-| Replica lỗi lâu, dữ liệu không hội tụ | Hints không đủ, repair thiếu, tombstone/TTL quản lý sai. | Runbook repair, vòng đời node, thời hạn xóa và retention. |
+| Just wrote, yet read still sees old value | W/R do not necessarily overlap; replica lag; cache; competing mutation. | Same keyspace/key/DC? Actual CL? Cache? Write ACK? |
+| Used `QUORUM` for read and still surprised | Write `ONE`, or multi-DC, timestamps/contention. | Does `R+W>RF` hold in the exact scope? |
+| Write succeeded, but another DC reads stale | Write/read in two DCs with separate local quorums. | Topology and per-DC CL; cross-DC strategy. |
+| Higher CL causes many request timeouts | Insufficient responsive replicas, slow network/replicas. | RF, DC, node health, request timeout, CL. |
+| Name reverted to old value | Mutation with future write timestamp, client clock skew, competing writer. | `WRITETIME(column)` and source timestamps; all write paths. |
+| Added `@Version`, yet legacy rows fail to update | Legacy rows have null version, or another write path bypasses version. | Schema/backfill, Spring Data version mapping, LWT exceptions. |
+| Write timed out, retry created duplicate event | Generated new UUID for the same business event. | Idempotency key and retry flow. |
+| API returns `404` when cluster errors | Catching every exception into `Optional.empty`. | Separate not-found, timeout, unavailable, and invalid query. |
+| Events by day missing | Different partition key/bucket timezone between write and read. | Bucket calculation rules, `LocalDate`, `ZoneId`. |
+| Page 2 duplicates or skips rows | Paging state mismatched with query or keyset cursor missing clustering key. | CQL, sort, token, time, and concurrent mutations. |
+| Read query too slow | Large partition, heavy tombstones, high CL, many pages. | Query/cluster metrics, limit/page size, table design. |
+| Replica down long, data not converging | Expired hints, missing repair, mismanaged tombstones/TTL. | Repair runbook, node lifecycle, deletion windows and retention. |
 
-### Quy trình khoanh vùng theo thứ tự
+### Step-by-step isolation workflow
 
 ```mermaid
 flowchart TD
-    A["Read sau write thấy sai"] --> B{"Write đã ACK thành công?"}
-    B -->|"Không / timeout"| C["Trạng thái chưa chắc chắn<br/>đối soát + retry an toàn"]
-    B -->|"Có"| D{"Cùng keyspace / partition / DC?"}
-    D -->|"Không"| E["Sửa mapping / bucket / routing"]
-    D -->|"Có"| F{"R+W > RF trong cùng replica set?"}
-    F -->|"Không"| G["Đánh giá lại read/write CL"]
-    F -->|"Có"| H{"Ghi cạnh tranh / timestamp / TTL?"}
-    H -->|"Có"| I["Xử lý LWW, version hoặc LWT"]
-    H -->|"Không"| J["Kiểm tra cache, replica health, repair và tracing"]
+    A["Read-after-write sees wrong data"] --> B{"Did the write ACK succeed?"}
+    B -->|"No / timeout"| C["Uncertain state<br/>reconcile + safe retry"]
+    B -->|"Yes"| D{"Same keyspace / partition / DC?"}
+    D -->|"No"| E["Fix mapping / bucket / routing"]
+    D -->|"Yes"| F{"R+W > RF in the same replica set?"}
+    F -->|"No"| G["Re-evaluate read/write CL"]
+    F -->|"Yes"| H{"Competing writes / timestamp / TTL?"}
+    H -->|"Yes"| I["Handle LWW, versioning, or LWT"]
+    H -->|"No"| J["Inspect cache, replica health, repair, and tracing"]
 ```
 
-Nhìn vào **dữ liệu thực sự đã được gửi tới Cassandra**, không chỉ biến Java. Thông tin hữu ích gồm query fingerprint, keyspace, partition key đã băm/ẩn khi nhạy cảm, RF/CL, DC, mã lỗi, thời gian ACK, version/write timestamp và việc request có đi qua cache hay không. Tránh log nguyên bản dữ liệu cá nhân hoặc credentials.
+Look at **what was actually sent to Cassandra**, not only Java variables. Helpful details include query fingerprint, keyspace, hashed/redacted partition key when sensitive, RF/CL, DC, error codes, ACK timing, version/write timestamp, and whether the request hit a cache. Avoid logging raw personal data or credentials.
 
-## 18. Checklist khi thiết kế read-after-write
+## 18. Read-after-write design checklist
 
-- [ ] Đã xác định **cặp ghi/đọc phụ thuộc** cần thấy nhau, cùng bảng/khóa và quy tắc mapping.
-- [ ] RF/keyspace và DC được hiểu từ topology thực tế, không suy ra từ môi trường lab một node.
-- [ ] Write CL và read CL được cấu hình rõ cho **cả hai statement**, không chỉ một bên.
-- [ ] Nếu dựa vào quorum overlap, đã kiểm tra `R + W > RF` **trong cùng replica set/phạm vi DC**.
-- [ ] Write hoàn tất thành công trước khi bắt đầu read phụ thuộc, kể cả với async/reactive.
-- [ ] Tính đến concurrent writes, write timestamp/LWW, clock skew và tombstone/TTL.
-- [ ] Không nhầm quorum overlap với linearizability hoặc transaction nhiều partition.
-- [ ] Các writer sử dụng ID/idempotency key ổn định và chính sách retry/backoff có giới hạn.
-- [ ] Write timeout được xem là trạng thái có thể **không chắc chắn**, không mặc định “chưa ghi”.
-- [ ] Read timeout/unavailable không bị biến thành kết quả rỗng hoặc `404`.
-- [ ] Cache, read model khác bảng và replication cross-DC có chính sách cập nhật/quan sát riêng.
-- [ ] Khi cần bảo vệ cập nhật cạnh tranh, đã đánh giá `@Version`/LWT và chi phí của chúng.
-- [ ] Schema theo query pattern, partition key/bucket, clustering order và paging được thiết kế riêng.
-- [ ] Có quy trình vận hành hinted handoff/anti-entropy repair, TTL/tombstone và theo dõi replica health.
-- [ ] Test đúng với topology nhiều node và failure scenario trong **môi trường được phép**, không dựa chỉ vào unit test.
-- [ ] Các trade-off latency, availability và consistency đã được đo/giải thích theo SLO nghiệp vụ.
+- [ ] Identified the **dependent write/read pair** that must see each other, along with table/key and mapping rules.
+- [ ] Understood keyspace RF and DCs from real topology, not extrapolated from a single-node lab.
+- [ ] Explicitly configured write CL and read CL on **both statements**, not just one side.
+- [ ] If relying on quorum overlap, verified `R + W > RF` **within the same replica set/DC scope**.
+- [ ] Write completes successfully before the dependent read starts, including in async/reactive code.
+- [ ] Accounted for concurrent writes, write timestamps/LWW, clock skew, and tombstones/TTL.
+- [ ] Did not confuse quorum overlap with linearizability or multi-partition transactions.
+- [ ] Writers use stable IDs/idempotency keys and bounded retry/backoff policies.
+- [ ] Write timeouts are treated as potentially **uncertain** states, never assumed "not written."
+- [ ] Read timeouts/unavailable errors are not turned into empty results or `404`.
+- [ ] Caches, secondary read models, and cross-DC replication have separate update/visibility policies.
+- [ ] Evaluated `@Version`/LWT and their costs when protecting against concurrent updates.
+- [ ] Designed query-driven schemas, partition keys/buckets, clustering order, and paging independently.
+- [ ] Operational processes exist for hinted handoff/anti-entropy repair, TTL/tombstones, and replica health monitoring.
+- [ ] Tested on multi-node topologies and failure scenarios in an **authorized environment**, not relying solely on unit tests.
+- [ ] Measured/explained latency, availability, and consistency trade-offs against business SLOs.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Apache Cassandra — Dynamo / Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html): replication, consistency và cơ chế đọc/ghi của Cassandra.
-- [Apache Cassandra — Consistency](https://cassandra.apache.org/doc/latest/cassandra/architecture/guarantees.html): bảo đảm nhất quán và điều kiện của các thao tác phân tán.
-- [Apache Cassandra — Data Manipulation](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html): CQL INSERT/UPDATE/SELECT và conditional statements.
-- [Spring Data Cassandra — Cassandra repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): repository `@Query` và `QueryOptions`.
-- [Java Driver 4.x — Statements](https://apache.github.io/cassandra-java-driver/4.18.0/core/statements/): cấu hình bound statement, consistency và timeout.
+- [Apache Cassandra — Dynamo / Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html): replication, consistency, and Cassandra's read/write mechanics.
+- [Apache Cassandra — Consistency](https://cassandra.apache.org/doc/latest/cassandra/architecture/guarantees.html): consistency guarantees and conditions for distributed operations.
+- [Apache Cassandra — Data Manipulation](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html): CQL INSERT/UPDATE/SELECT and conditional statements.
+- [Spring Data Cassandra — Cassandra repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): repository `@Query` and `QueryOptions`.
+- [Java Driver 4.x — Statements](https://apache.github.io/cassandra-java-driver/4.18.0/core/statements/): bound statement configuration, consistency, and timeouts.
 
-Các đường dẫn tham khảo giúp tra cứu thêm; khi áp dụng vào dự án, phải đối chiếu **phiên bản Cassandra, Spring Data Cassandra, Spring Boot và Java Driver** thực tế đang dùng.
+These reference links aid further lookup; when applying to a project, verify against your actual **Cassandra, Spring Data Cassandra, Spring Boot, and Java Driver versions**.
 
-**Kết luận:** Cassandra hỗ trợ **nhất quán cuối cùng với mức nhất quán tùy chỉnh**, nên việc đọc ngay sau ghi **không tự động có cùng bảo đảm trong mọi cấu hình**. Với một replica set ổn định, cặp đọc/ghi có `R + W > RF` tạo giao nhau giữa các tập phản hồi; khi ghi đã hoàn tất, đọc cùng khóa, không có mutation cạnh tranh hay timestamp bất thường, quorum giúp suy luận mạnh hơn về dữ liệu quan sát được. Nhưng **quorum không thay thế kiểm soát đồng thời, LWT, idempotency, repair, cache, thiết kế partition và vận hành đa DC**.
+**Conclusion:** Cassandra supports **eventual consistency with tunable consistency levels**, so reading immediately after writing **does not automatically carry the same guarantee in every configuration**. On a stable replica set, a read/write pair with `R + W > RF` guarantees response-set overlap; when the write has completed, reads target the same key, and there are no competing mutations or anomalous timestamps, quorum provides stronger reasoning about observed data. However, **quorum does not replace concurrency control, LWT, idempotency, repair, cache management, partition design, or multi-DC operations**.

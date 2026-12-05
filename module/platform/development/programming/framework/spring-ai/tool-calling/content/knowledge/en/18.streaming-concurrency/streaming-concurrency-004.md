@@ -1,39 +1,39 @@
-# Đưa trạng thái công cụ ra SSE hoặc WebSocket
+# Exposing Tool Status Over SSE or WebSocket
 
-Khi một assistant gọi công cụ, người dùng thường cần biết hệ thống đang làm gì: mô hình đang chuẩn bị gọi tool nào, tool đã bắt đầu chạy chưa, kết quả đã hoàn tất hay gặp lỗi, và câu trả lời cuối đã sẵn sàng hay chưa. Spring AI cung cấp vòng tool calling và API streaming; ứng dụng có thể chuyển các trạng thái này thành sự kiện để gửi tới giao diện qua **Server-Sent Events (SSE)** hoặc **WebSocket**.
+When an assistant calls a tool, users usually want to know what the system is doing: which tool the model is preparing to call, whether the tool has started running, whether it succeeded or failed, and whether the final answer is ready. Spring AI provides the tool calling loop and streaming APIs; the application can turn these states into events sent to the UI over **Server-Sent Events (SSE)** or **WebSocket**.
 
-Điểm quan trọng là phải phân biệt **ý định gọi tool** với **thực thi tool**. Một chunk do mô hình phát ra có thể chỉ chứa một phần tên hoặc arguments của tool. Callback chỉ chạy sau khi mô hình gửi tool call hoàn chỉnh và `ToolCallingManager` bắt đầu thực thi. Vì vậy, hãy phát sự kiện `tool.call.delta` khi quan sát arguments đang được tạo, và phát `tool.started`, `tool.succeeded` hoặc `tool.failed` tại lớp thực thi callback.
+The key point is to distinguish **tool invocation intent** from **tool execution**. A chunk emitted by the model may contain only part of a tool's name or arguments. The callback runs only after the model sends a complete tool call and `ToolCallingManager` begins execution. Therefore, emit a `tool.call.delta` event when observing arguments being constructed, and emit `tool.started`, `tool.succeeded`, or `tool.failed` at the callback execution layer.
 
-Với phần lớn ứng dụng, có thể giữ vòng lặp mặc định của `ChatClient` và thêm một advisor quan sát bên trong `ToolCallingAdvisor`. Chỉ tự điều phối toàn bộ vòng lặp khi workflow cần kiểm soát từng bước.
+For most applications, you can keep `ChatClient`'s default loop and add an observing advisor inside `ToolCallingAdvisor`. Only orchestrate the entire loop manually when the workflow needs step-by-step control.
 
-## 1. Luồng trạng thái cần gửi cho giao diện
+## 1. Event Stream to Send to the UI
 
-Một request chat có thể tạo ra nhiều vòng mô hình và nhiều lần gọi tool. Giao diện cần nhận được các sự kiện theo cùng một `requestId`:
+A chat request can trigger multiple model iterations and multiple tool calls. The UI needs to receive events correlated by the same `requestId`:
 
-| Event type | Ý nghĩa | Nơi phát |
+| Event type | Meaning | Emitter |
 | --- | --- | --- |
-| `request.accepted` | Server đã nhận yêu cầu chat | Controller hoặc orchestration service |
-| `assistant.delta` | Một phần nội dung câu trả lời đang được sinh | Luồng `ChatClient.stream()` |
-| `tool.call.delta` | Mô hình đang gửi từng phần thông tin của tool call | Advisor quan sát chunk |
-| `tool.call.requested` | Mô hình đã gửi tool call hoàn chỉnh | Advisor quan sát response |
-| `tool.started` | Callback thực sự bắt đầu chạy | Decorator quanh `ToolCallback` |
-| `tool.succeeded` | Callback trả kết quả thành công | Decorator quanh `ToolCallback` |
-| `tool.failed` | Callback phát sinh lỗi | Decorator quanh `ToolCallback` |
-| `assistant.completed` | Vòng chat đã kết thúc thành công | Orchestration service |
-| `assistant.failed` | Request chat kết thúc do lỗi | Orchestration service |
+| `request.accepted` | Server received the chat request | Controller or orchestration service |
+| `assistant.delta` | A portion of the answer content is being generated | `ChatClient.stream()` stream |
+| `tool.call.delta` | Model is sending incremental tool call details | Chunk-observing advisor |
+| `tool.call.requested` | Model has sent a complete tool call | Response-observing advisor |
+| `tool.started` | Callback actually started running | Decorator around `ToolCallback` |
+| `tool.succeeded` | Callback returned a result successfully | Decorator around `ToolCallback` |
+| `tool.failed` | Callback raised an error | Decorator around `ToolCallback` |
+| `assistant.completed` | Chat turn finished successfully | Orchestration service |
+| `assistant.failed` | Chat request ended with an error | Orchestration service |
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant UI as Trình duyệt
+    participant UI as Browser
     participant API as SSE/WebSocket endpoint
     participant TC as ToolCallingAdvisor
     participant Model as Chat model
     participant Manager as ToolCallingManager
     participant Tool as ToolCallback
 
-    UI->>API: Bắt đầu chat
+    UI->>API: Start chat
     API-->>UI: request.accepted
     API->>TC: ChatClient.stream()
     TC->>Model: Prompt + tool definitions
@@ -42,33 +42,33 @@ sequenceDiagram
     TC->>Manager: executeToolCalls(...)
     Manager->>Tool: call(arguments, context)
     Tool-->>API: tool.started
-    Tool-->>API: tool.succeeded hoặc tool.failed
+    Tool-->>API: tool.succeeded or tool.failed
     Tool-->>Manager: Tool result
     Manager-->>TC: Conversation history
-    TC->>Model: Prompt tiếp theo
+    TC->>Model: Next prompt
     Model-->>TC: Text chunks
     TC-->>API: assistant.delta
     TC-->>API: assistant.completed
-    API-->>UI: Các event theo requestId
+    API-->>UI: Events by requestId
 ~~~
 
-Sự kiện `tool.call.requested` chỉ nói rằng mô hình yêu cầu gọi công cụ. `tool.started` mới xác nhận callback đã được gọi. Một tool call có thể bị từ chối bởi confirmation policy, không tìm thấy callback hoặc bị chặn trước khi thực thi; khi đó không được phát `tool.started` giả.
+The `tool.call.requested` event only indicates that the model requested a tool call. `tool.started` is what confirms the callback has been invoked. A tool call may be rejected by a confirmation policy, fail callback lookup, or be blocked before execution; in those cases, do not emit a fake `tool.started`.
 
-## 2. Chọn SSE hay WebSocket
+## 2. Choosing SSE or WebSocket
 
-| Tiêu chí | SSE | WebSocket |
+| Criterion | SSE | WebSocket |
 | --- | --- | --- |
-| Hướng truyền | Server gửi sự kiện tới client | Hai chiều |
-| Giao thức | HTTP, `text/event-stream` | Kết nối được nâng cấp từ HTTP |
-| Phù hợp | Stream text, tiến độ tool, trạng thái xử lý | Tiến độ kết hợp lệnh hủy, duyệt, tương tác hai chiều |
-| Tổ chức sự kiện | Event name, id và data | Message protocol; có thể dùng STOMP |
-| Tự kết nối lại | `EventSource` hỗ trợ reconnect; replay phải do server thiết kế | Client tự quản lý reconnect và subscribe lại |
+| Direction | Server pushes events to client | Bidirectional |
+| Protocol | HTTP, `text/event-stream` | Connection upgraded from HTTP |
+| Best suited for | Streaming text, tool progress, processing status | Progress combined with cancel, approve, bidirectional interaction |
+| Event structure | Event name, id, and data | Message protocol; can use STOMP |
+| Reconnection | `EventSource` supports reconnect; replay must be designed by server | Client manages reconnect and re-subscription |
 
-Nếu trình duyệt chỉ cần nhận trạng thái và nội dung assistant, SSE thường đơn giản hơn. Nếu client cần gửi lệnh hủy, phê duyệt tool hoặc nhiều loại message qua cùng một kết nối, WebSocket phù hợp hơn. Spring WebFlux hỗ trợ trả `Flux<ServerSentEvent<T>>` từ controller; Spring WebSocket có thể dùng STOMP để định tuyến message theo destination.
+If the browser only needs to receive status updates and assistant content, SSE is usually simpler. If the client needs to send cancel commands, tool approvals, or multiple message types over the same connection, WebSocket is a better fit. Spring WebFlux supports returning `Flux<ServerSentEvent<T>>` from a controller; Spring WebSocket can use STOMP to route messages by destination.
 
-## 3. Thiết kế event contract
+## 3. Designing the Event Contract
 
-Đừng gửi trực tiếp object nội bộ của Spring AI ra trình duyệt. Tạo một DTO ổn định cho giao thức UI:
+Do not send internal Spring AI objects directly to the browser. Define a stable DTO for the UI protocol:
 
 ~~~java
 import java.time.Instant;
@@ -86,20 +86,20 @@ public record ToolUiEvent(
 }
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `requestId`: ID do server tạo để phân biệt request và cô lập sự kiện giữa người dùng.
-- `sequence`: số thứ tự tăng dần trong một request, giúp client sắp xếp hoặc loại bỏ event trùng.
-- `type`: loại sự kiện như `tool.started` hoặc `assistant.delta`.
-- `toolName`: tên tool mà mô hình yêu cầu.
-- `toolCallId`: ID của tool call do model/provider trả về, nếu có.
-- `executionId`: ID do ứng dụng tạo cho một lần callback thực thi.
-- `occurredAt`: thời điểm server phát sự kiện.
-- `data`: payload nhỏ, chỉ chứa trường UI cần.
+- `requestId`: Server-generated ID to distinguish requests and isolate events across users.
+- `sequence`: Monotonically increasing sequence number within a request, helping the client order or deduplicate events.
+- `type`: Event type such as `tool.started` or `assistant.delta`.
+- `toolName`: Name of the tool requested by the model.
+- `toolCallId`: Tool call ID returned by the model/provider, if present.
+- `executionId`: Application-generated ID for a single callback execution.
+- `occurredAt`: Timestamp when the server emitted the event.
+- `data`: Small payload containing only fields needed by the UI.
 
-`toolCallId` và `executionId` có ý nghĩa khác nhau. `ToolCallback.call(...)` nhận JSON input và `ToolContext`, không nhận model tool-call ID. Vì vậy decorator quanh callback có thể tạo `executionId` riêng; muốn liên kết chính xác execution với `toolCallId` trong mọi trường hợp, cần truyền correlation ID qua một lớp điều phối tùy chỉnh. Không nên ghép bằng tên tool nếu cùng một response có nhiều call cùng tên.
+`toolCallId` and `executionId` serve different purposes. `ToolCallback.call(...)` receives JSON input and `ToolContext`, not the model's tool-call ID. Therefore, a decorator around the callback can generate its own `executionId`; to accurately link an execution with `toolCallId` in every scenario, pass a correlation ID through a custom orchestration layer. Do not match by tool name if the same response contains multiple calls with the same name.
 
-Một payload mẫu:
+Sample payload:
 
 ~~~json
 {
@@ -116,13 +116,13 @@ Một payload mẫu:
 }
 ~~~
 
-Không đưa raw arguments, kết quả nghiệp vụ hoặc exception message vào event mặc định. Nếu UI cần thêm chi tiết, hãy thiết kế một schema allowlist và mask dữ liệu nhạy cảm trước khi publish.
+Do not include raw arguments, business results, or exception messages in default events. If the UI needs additional details, design an allowlist schema and mask sensitive data before publishing.
 
-## 4. Tạo event publisher riêng cho mỗi request
+## 4. Creating a Dedicated Event Publisher per Request
 
-Mỗi request cần một event channel riêng. Không giữ một biến `currentRequestId` hoặc `currentSink` mutable trên singleton service, vì các chat đồng thời có thể gửi nhầm trạng thái cho nhau.
+Each request needs its own event channel. Do not store a mutable `currentRequestId` or `currentSink` field on a singleton service, because concurrent chats would leak or misroute status updates to one another.
 
-Ví dụ một event channel dùng Reactor `Sinks.Many`:
+Example of an event channel using Reactor `Sinks.Many`:
 
 ~~~java
 import java.time.Instant;
@@ -165,9 +165,9 @@ public final class RequestEventChannel {
 
         Sinks.EmitResult result = sink.tryEmitNext(event);
         if (result.isFailure()) {
-            // Ghi metric; không làm hỏng callback nghiệp vụ vì lỗi UI.
-            // Với event lifecycle quan trọng, hãy persist hoặc kết thúc stream
-            // theo chính sách overflow của ứng dụng.
+            // Record metric; do not fail business callbacks due to UI errors.
+            // For critical lifecycle events, persist or terminate the stream
+            // according to the application's overflow policy.
         }
     }
 
@@ -181,11 +181,11 @@ public final class RequestEventChannel {
 }
 ~~~
 
-Ví dụ dùng `unicast()` vì một request SSE có một subscriber. Sink này giữ lại event được phát trước khi subscriber đăng ký; queue `ArrayBlockingQueue` giới hạn buffer ở 256 event và `tryEmitNext` báo lỗi nếu buffer đầy. Hãy định nghĩa cách xử lý overflow, không để client chậm làm treo callback nghiệp vụ. Nếu nhiều subscriber cần nhận cùng một luồng, chọn sink hoặc event broker hỗ trợ multicast phù hợp.
+The example uses `unicast()` because an SSE request has a single subscriber. This sink retains events emitted before the subscriber subscribes; `ArrayBlockingQueue` bounds the buffer at 256 events and `tryEmitNext` reports failure if the buffer is full. Define an overflow policy so a slow client never stalls business callbacks. If multiple subscribers need to receive the same stream, pick a multicast-capable sink or event broker.
 
-## 5. Quan sát tool-call chunk bằng StreamAdvisor
+## 5. Observing Tool-Call Chunks with StreamAdvisor
 
-Trong Spring AI 2.1, `ChatClient` tự đăng ký `ToolCallingAdvisor` với order mặc định `Ordered.HIGHEST_PRECEDENCE + 300`. Advisor có order lớn hơn sẽ nằm bên trong vòng tool calling và được gọi ở mỗi iteration. Có thể thêm một `StreamAdvisor` với order `+400` để quan sát các chunk của model:
+In Spring AI 2.1, `ChatClient` auto-registers `ToolCallingAdvisor` with default order `Ordered.HIGHEST_PRECEDENCE + 300`. An advisor with a higher order sits inside the tool calling loop and is invoked on every iteration. You can add a `StreamAdvisor` with order `+400` to observe model chunks:
 
 ~~~java
 import java.util.Map;
@@ -252,15 +252,15 @@ public class ToolCallProgressAdvisor implements StreamAdvisor {
 }
 ~~~
 
-Advisor này chỉ quan sát response của model. Nó không thực thi tool và cũng không xác nhận callback đã bắt đầu. Trong ví dụ, `tool.call.delta` có thể xuất hiện nhiều lần khi model đang tạo arguments; `tool.call.requested` đại diện cho một `ToolCallPart` hoàn chỉnh được advisor nhìn thấy.
+This advisor only observes the model's response. It neither executes tools nor confirms that callbacks have started. In the example, `tool.call.delta` may appear multiple times while the model constructs arguments; `tool.call.requested` represents a complete `ToolCallPart` seen by the advisor.
 
-Một số provider stream arguments thành các `ToolCallPart` partial; provider khác chỉ gửi tool call hoàn chỉnh. Một delta partial chỉ chứa một đoạn arguments, thường chưa phải JSON hợp lệ. `ToolCallingManager` bỏ qua partial part và chỉ thực thi tool call hoàn chỉnh. Không parse hoặc gọi callback từ `tool.call.delta`.
+Some providers stream arguments as partial `ToolCallPart` elements; others only send complete tool calls. A partial delta only contains an argument fragment, typically not yet valid JSON. `ToolCallingManager` ignores partial parts and executes only complete tool calls. Do not parse or invoke callbacks from `tool.call.delta`.
 
-`ToolCallingAdvisor` lọc tool-call chunks khỏi stream trả về cho caller; custom advisor nằm bên trong loop là side channel để giao diện vẫn quan sát được chúng. Advisor ví dụ chỉ implement `StreamAdvisor`, không implement marker `ToolAdvisor`, nên không tạo thêm một tool-calling loop thứ hai. Trong một advisor chain chỉ nên có một `ToolAdvisor`.
+`ToolCallingAdvisor` filters tool-call chunks from the stream returned to the caller; a custom advisor inside the loop acts as a side channel so the UI can still observe them. The example advisor only implements `StreamAdvisor`, not the `ToolAdvisor` marker, so it does not create a second tool-calling loop. Only one `ToolAdvisor` should exist in an advisor chain.
 
-## 6. Phát trạng thái thực thi bằng ToolCallback decorator
+## 6. Emitting Execution Status with a ToolCallback Decorator
 
-Advisor biết mô hình đã yêu cầu tool. Để biết callback thật sự bắt đầu, thành công hoặc thất bại, bọc `ToolCallback` và publish event ngay quanh lời gọi delegate.
+The advisor knows the model requested a tool. To know when the callback actually starts, succeeds, or fails, wrap `ToolCallback` and publish events right around the delegate call.
 
 ~~~java
 import java.util.Map;
@@ -333,9 +333,9 @@ public final class ReportingToolCallback implements ToolCallback {
 }
 ~~~
 
-Decorator giữ nguyên `ToolDefinition` và `ToolMetadata` của callback gốc, đồng thời chuyển tiếp cả hai overload `call(...)` để không làm mất `ToolContext`. Event `tool.failed` chỉ phát mã lỗi ổn định; không gửi `ex.getMessage()` ra trình duyệt.
+The decorator preserves the original callback's `ToolDefinition` and `ToolMetadata`, and forwards both `call(...)` overloads so `ToolContext` is never lost. The `tool.failed` event only emits a stable error code; do not send `ex.getMessage()` to the browser.
 
-Tạo callback đã bọc cho từng request:
+Creating wrapped callbacks per request:
 
 ~~~java
 import java.util.Arrays;
@@ -350,13 +350,13 @@ ToolCallback[] callbacks = Arrays.stream(
     .toArray(ToolCallback[]::new);
 ~~~
 
-Ví dụ giả định `WeatherTools` dùng `WeatherService` do ứng dụng quản lý. Việc tạo decorator theo request giúp mỗi callback giữ đúng event channel của request đó. Nếu callback được đăng ký thành singleton bean dùng chung, không gắn event channel mutable của một request vào field của bean dùng chung.
+The example assumes `WeatherTools` uses an application-managed `WeatherService`. Creating decorators per request ensures each callback holds that request's event channel. If callbacks are registered as shared singleton beans, never bind a mutable per-request event channel to a field of a shared bean.
 
-## 7. Ghép text stream và tool events thành SSE
+## 7. Merging the Text Stream and Tool Events into SSE
 
-Với Spring WebFlux, controller có thể trả `Flux<ServerSentEvent<ToolUiEvent>>`. `ChatClient.stream().chatResponse()` cung cấp các chunk của assistant; event channel nhận trạng thái từ advisor và callback decorator.
+With Spring WebFlux, a controller can return `Flux<ServerSentEvent<ToolUiEvent>>`. `ChatClient.stream().chatResponse()` supplies assistant chunks; the event channel receives status events from the advisor and callback decorator.
 
-Ví dụ service điều phối một request:
+Example service orchestrating a request:
 
 ~~~java
 import java.util.Arrays;
@@ -429,9 +429,9 @@ public class AssistantStreamService {
 }
 ~~~
 
-Trong ví dụ, `Flux.defer(...)` tạo channel và callback mới cho mỗi lần subscribe. `Flux.merge(...)` đăng ký nhận tool events trước khi bắt đầu stream model; `doFinally(...)` đóng channel khi request kết thúc hoặc bị hủy. Khi triển khai, các DTO/event class và `WeatherTools` phải được định nghĩa trong ứng dụng.
+In the example, `Flux.defer(...)` creates a fresh channel and callbacks for each subscription. `Flux.merge(...)` subscribes to tool events before starting the model stream; `doFinally(...)` closes the channel when the request finishes or is canceled. During implementation, the DTO/event classes and `WeatherTools` must be defined in the application.
 
-Controller chuyển event thành SSE:
+Controller turning events into SSE:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -467,11 +467,11 @@ public class ChatStreamController {
 }
 ~~~
 
-`Flux<ServerSentEvent<T>>` cho phép Spring WebFlux ghi từng event theo kiểu streaming. Ví dụ dùng POST để nhận câu hỏi và trả event stream; browser `EventSource` chuẩn chỉ mở GET. Nếu cần dùng `EventSource`, tách thành hai bước: POST tạo request và trả `requestId`, sau đó GET `/api/chats/{requestId}/events` để subscribe. Với POST streaming, client có thể dùng `fetch()` và đọc response body theo từng chunk.
+`Flux<ServerSentEvent<T>>` lets Spring WebFlux write each event in streaming mode. The example uses POST to accept a question and return an event stream; standard browser `EventSource` only opens GET requests. If you need `EventSource`, split it into two steps: POST creates the request and returns `requestId`, then GET `/api/chats/{requestId}/events` subscribes. With POST streaming, the client can use `fetch()` and read the response body chunk by chunk.
 
-## 8. Đưa cùng event contract qua WebSocket
+## 8. Sending the Same Event Contract Over WebSocket
 
-WebSocket phù hợp khi client cần gửi thêm lệnh như cancel, approve hoặc continue. Dùng STOMP giúp chuẩn hóa destination và subscription:
+WebSocket is suitable when the client needs to send additional commands such as cancel, approve, or continue. Using STOMP helps standardize destinations and subscriptions:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -498,7 +498,7 @@ public class WebSocketConfiguration
 }
 ~~~
 
-Client gửi yêu cầu tới `/app/chat.start` và subscribe `/user/queue/tool-status`. Server gửi event tới đúng người dùng:
+The client sends requests to `/app/chat.start` and subscribes to `/user/queue/tool-status`. The server sends events to the specific user:
 
 ~~~java
 import java.security.Principal;
@@ -534,13 +534,13 @@ public class ChatSocketController {
 }
 ~~~
 
-Đoạn controller minh họa cách gửi event; ứng dụng thực tế cần lưu `Disposable` theo `requestId`, xử lý lỗi và hủy subscription khi client gửi lệnh cancel hoặc phiên kết nối kết thúc. Nếu một người dùng có nhiều chat đồng thời, client lọc theo `requestId` hoặc server dùng destination riêng cho từng request. Không broadcast event chứa dữ liệu riêng tư lên một `/topic` dùng chung.
+The controller snippet illustrates how to emit events; a production application needs to track `Disposable` by `requestId`, handle errors, and dispose the subscription when the client sends a cancel command or the connection ends. If a user has multiple concurrent chats, the client filters by `requestId` or the server uses a per-request destination. Do not broadcast events containing private data to a shared `/topic`.
 
-Spring STOMP định tuyến message có prefix `/app` tới `@MessageMapping`; các destination `/topic` và `/queue` được broker xử lý. `convertAndSendToUser(...)` gửi event vào user destination của phiên đã xác thực.
+Spring STOMP routes messages prefixed with `/app` to `@MessageMapping`; `/topic` and `/queue` destinations are handled by the broker. `convertAndSendToUser(...)` sends events to the authenticated session's user destination.
 
-## 9. Hiển thị arguments đang được tạo
+## 9. Displaying Arguments Being Generated
 
-Spring AI 2.1 biểu diễn nội dung assistant thành các `MessagePart`, trong đó có `TextPart`, `ReasoningPart`, `ToolCallPart` và `ToolResultPart`. Một số model/provider gửi tool arguments theo nhiều delta. `StreamingParts.isPartial(part)` cho biết part hiện tại là delta:
+Spring AI 2.1 represents assistant content as `MessagePart` elements, including `TextPart`, `ReasoningPart`, `ToolCallPart`, and `ToolResultPart`. Some models/providers send tool arguments across multiple deltas. `StreamingParts.isPartial(part)` indicates whether the current part is a delta:
 
 ~~~java
 for (MessagePart part : assistantMessage.getParts()) {
@@ -552,97 +552,97 @@ for (MessagePart part : assistantMessage.getParts()) {
 }
 ~~~
 
-Chỉ dùng delta để cập nhật giao diện như “đang chuẩn bị tra cứu”. Không parse JSON từ từng mảnh, không gọi tool và không xem đây là xác nhận callback đã chạy. Arguments hoàn chỉnh sẽ được model gửi sau đó; một số provider không stream arguments mà chỉ gửi tool call hoàn chỉnh.
+Use deltas only to update UI indicators such as "preparing lookup". Do not parse JSON from individual fragments, do not call tools, and do not treat this as confirmation that the callback has run. Complete arguments will be sent by the model afterward; some providers do not stream arguments and only send complete tool calls.
 
-## 10. Bảo mật và cô lập request
+## 10. Security and Request Isolation
 
-Event stream có thể tiết lộ thông tin nghiệp vụ. Hãy áp dụng các nguyên tắc sau:
+Event streams can leak business information. Apply these principles:
 
-- Xác thực người dùng khi tạo request và khi mở SSE/WebSocket subscription.
-- Kiểm tra người dùng có quyền xem `requestId` đó; ID khó đoán không thay thế authorization.
-- Tạo `requestId` ở server, không tin ID hoặc tenant do model cung cấp.
-- Chỉ phát tool name, status và mã lỗi allowlist; mặc định không phát arguments, tool result, SQL, token hoặc stack trace.
-- Không gửi dữ liệu từ `ToolContext` ra event. Context có thể chứa tenant ID, user ID hoặc thông tin nội bộ.
-- Tách event channel theo request; không lưu sink hiện tại trong singleton bean.
-- Khi cần duyệt thao tác, dùng Tool Call Confirmation và xác thực người duyệt ở server; event chỉ thông báo đang chờ quyết định.
+- Authenticate the user when creating the request and when opening the SSE/WebSocket subscription.
+- Verify the user is authorized to view that `requestId`; an unguessable ID does not replace authorization.
+- Generate `requestId` on the server; do not trust an ID or tenant supplied by the model.
+- Only emit tool name, status, and allowlisted error codes; by default, do not emit arguments, tool results, SQL, tokens, or stack traces.
+- Do not emit data from `ToolContext` in events. Context may contain tenant ID, user ID, or internal details.
+- Isolate event channels per request; do not store the active sink in a singleton bean.
+- When operation approval is required, use Tool Call Confirmation and authenticate the approver on the server; events only notify that a decision is pending.
 
-Spring AI cho phép truyền `ToolContext` đến callback mà không gửi dữ liệu đó cho mô hình. Điều này không đồng nghĩa dữ liệu context an toàn để phát ra SSE hoặc WebSocket; event publisher cần một allowlist độc lập.
+Spring AI lets you pass `ToolContext` to callbacks without sending that data to the model. That does not mean context data is safe to expose over SSE or WebSocket; the event publisher needs an independent allowlist.
 
-## 11. Backpressure, cancellation và reconnect
+## 11. Backpressure, Cancellation, and Reconnect
 
-Một request có thể phát text token, tool status và nhiều event khác. Nếu client đọc chậm hoặc mất kết nối:
+A single request can emit text tokens, tool statuses, and many other events. If a client reads slowly or loses connectivity:
 
-- Giới hạn kích thước event queue và chọn cách xử lý khi đầy: drop các text delta cũ, gộp progress hoặc kết thúc stream với mã lỗi.
-- Không chặn callback nghiệp vụ để chờ giao diện nhận event.
-- Khi client hủy, dispose subscription và ngừng các bước tiếp theo nếu có thể.
-- Đặt timeout cho model và service. Tool calling có thể chạy callback đồng bộ; hủy reactive stream không đảm bảo dừng ngay một lời gọi blocking đang thực thi.
-- Dùng `sequence` để client phát hiện event trùng hoặc sai thứ tự.
-- Nếu cần resume sau reconnect, lưu event theo `requestId` và replay từ `Last-Event-ID` của SSE hoặc sequence cuối cùng của WebSocket client.
+- Bound the event queue size and choose a full-queue policy: drop older text deltas, coalesce progress, or terminate the stream with an error code.
+- Never block business callbacks waiting for the UI to consume events.
+- When the client cancels, dispose the subscription and halt subsequent steps where possible.
+- Set timeouts for models and services. Tool calling may run synchronous callbacks; canceling a reactive stream does not guarantee an in-flight blocking call stops immediately.
+- Use `sequence` so the client can detect duplicate or out-of-order events.
+- If resume after reconnect is needed, store events by `requestId` and replay from SSE `Last-Event-ID` or the WebSocket client's last sequence.
 
-Một `Sinks.Many` trong bộ nhớ chỉ giữ event trong vòng đời process/request. Nó không cung cấp replay sau restart. Workflow dài hoặc cần audit phải lưu trạng thái và event vào kho bền vững, hoặc dùng message broker.
+An in-memory `Sinks.Many` only retains events for the lifetime of the process/request. It does not provide replay after a restart. Long-running or audited workflows must persist state and events to durable storage, or use a message broker.
 
-## 12. Quan sát tool bằng Micrometer
+## 12. Observing Tools with Micrometer
 
-Ngoài event cho giao diện, Spring AI phát Micrometer observation cho tool call dưới tên `spring.ai.tool`. Observation ghi nhận tên/metadata tool, thời gian thực thi và tracing context khi có tracer. Có thể dùng metrics/tracing để phân tích latency và lỗi ở backend.
+In addition to UI events, Spring AI emits Micrometer observations for tool calls under the name `spring.ai.tool`. The observation records tool name/metadata, execution duration, and tracing context when a tracer is present. Metrics/tracing can be used to analyze backend latency and errors.
 
-Không nên dùng metrics thay cho trạng thái nghiệp vụ gửi tới UI. Ngược lại, không cần gửi toàn bộ arguments và results vào event chỉ để có khả năng debug. Spring AI mặc định không xuất tool arguments và results thành span attributes vì lý do nhạy cảm dữ liệu; chỉ bật khi đã đánh giá rủi ro và có chính sách lọc.
+Do not use metrics as a substitute for business status sent to the UI. Conversely, do not dump full arguments and results into events just for debugging. Spring AI does not export tool arguments and results as span attributes by default due to data sensitivity; only enable this after assessing risks and applying filtering policies.
 
-## 13. Ma trận kiểm thử
+## 13. Test Matrix
 
-Kiểm thử cả advisor, callback decorator và endpoint transport:
+Test the advisor, callback decorator, and transport endpoint:
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Model không gọi tool | Chỉ có assistant events và `assistant.completed` |
-| Model gọi một tool | Có `tool.call.requested`, `tool.started`, `tool.succeeded` theo thứ tự |
-| Provider stream arguments | Có thể có nhiều `tool.call.delta`; không có callback nào chạy trước call hoàn chỉnh |
-| Provider không stream arguments | Vẫn nhận `tool.started` và kết quả thực thi từ decorator |
-| Callback phát sinh RuntimeException | Có `tool.failed`; exception vẫn được chuyển tiếp cho Spring AI xử lý |
-| Nhiều tool call trong một response | Mỗi execution có `executionId` riêng; không trộn trạng thái |
-| Hai request đồng thời | Không có event của request A xuất hiện trong stream B |
-| Client ngắt kết nối | Subscription được dispose; callback blocking được xử lý theo timeout/cancellation policy |
-| Queue đầy | Có hành vi overflow đã định nghĩa, không làm hỏng transaction nghiệp vụ |
-| SSE reconnect | Replay đúng từ `Last-Event-ID` nếu ứng dụng bật persistence |
-| WebSocket user khác | Không thể subscribe hoặc nhận event của request không thuộc quyền |
-| Payload chứa dữ liệu nhạy cảm | Event serializer chỉ phát trường allowlist |
+| Model calls no tools | Only assistant events and `assistant.completed` appear |
+| Model calls one tool | `tool.call.requested`, `tool.started`, `tool.succeeded` appear in order |
+| Provider streams arguments | Multiple `tool.call.delta` events may appear; no callback runs before the complete call |
+| Provider does not stream arguments | `tool.started` and execution outcome are still emitted by the decorator |
+| Callback throws RuntimeException | `tool.failed` is emitted; exception is still propagated for Spring AI to handle |
+| Multiple tool calls in one response | Each execution has its own `executionId`; states are not mixed |
+| Two concurrent requests | No events from request A appear in stream B |
+| Client disconnects | Subscription is disposed; blocking callbacks are handled per timeout/cancellation policy |
+| Queue full | Defined overflow behavior triggers without corrupting business transactions |
+| SSE reconnect | Replays accurately from `Last-Event-ID` if persistence is enabled |
+| Different WebSocket user | Cannot subscribe to or receive events for unauthorized requests |
+| Payload contains sensitive data | Event serializer only emits allowlisted fields |
 
-Với Spring WebFlux, dùng `WebTestClient` để kiểm tra `Content-Type: text/event-stream`, event name, ID và payload. Với STOMP, kiểm thử endpoint, subscribe destination, user routing và quyền truy cập. Dùng mock `ChatModel` để phát response có tool call xác định; dùng fake `ToolCallback` để kiểm tra sự kiện started/succeeded/failed mà không gọi dịch vụ thật.
+With Spring WebFlux, use `WebTestClient` to verify `Content-Type: text/event-stream`, event names, IDs, and payloads. With STOMP, test endpoints, subscribe destinations, user routing, and access permissions. Use a mock `ChatModel` to emit responses with deterministic tool calls; use a fake `ToolCallback` to verify started/succeeded/failed events without calling real services.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Chỉ thấy text cuối, không thấy tool call | Chỉ subscribe stream bên ngoài `ToolCallingAdvisor` | Thêm observer advisor bên trong loop |
-| Thấy tool name nhưng không thấy started | Đang quan sát model request, chưa instrument callback | Bọc `ToolCallback` hoặc instrument service |
-| Tool started hai lần | Callback bị bọc lặp hoặc nhiều subscriber kích hoạt cùng request | Tạo một callback wrapper và một subscription cho mỗi request |
-| Không thấy argument delta | Provider không stream tool arguments | Dựa vào event requested hoặc callback started |
-| Giao diện parse JSON lỗi | Đang parse một `ToolCallPart` partial | Chỉ dùng delta để hiển thị tiến độ; chờ call hoàn chỉnh |
-| Event của người khác xuất hiện | Dùng event sink hoặc topic toàn cục không có kiểm tra quyền | Tạo channel per-request và route theo principal |
-| SSE ngắt nhưng tool vẫn chạy | Callback blocking không dừng ngay khi reactive stream bị cancel | Dùng timeout, cancellation token và client API có thể hủy |
-| Event bị mất khi reconnect | Chỉ dùng sink trong bộ nhớ, không lưu replay | Persist event và xử lý `Last-Event-ID`/sequence |
+| Only final text appears, no tool calls | Subscribed only outside `ToolCallingAdvisor` | Add an observing advisor inside the loop |
+| Tool name appears but started does not | Observing model requests without instrumenting callbacks | Wrap `ToolCallback` or instrument the service |
+| Tool started twice | Callback wrapped twice or multiple subscribers triggered the same request | Create one callback wrapper and one subscription per request |
+| No argument deltas appear | Provider does not stream tool arguments | Rely on requested or callback started events |
+| UI JSON parse errors | Parsing a partial `ToolCallPart` | Use deltas only for progress display; wait for the complete call |
+| Another user's events appear | Using a global event sink or topic without authorization checks | Create per-request channels and route by principal |
+| SSE disconnects but tool keeps running | Blocking callback does not stop immediately on reactive stream cancel | Use timeouts, cancellation tokens, and cancellable client APIs |
+| Events lost on reconnect | Using only an in-memory sink with no replay store | Persist events and handle `Last-Event-ID`/sequence |
 
-## Bài thực hành
+## Hands-On Exercise
 
-Xây dựng assistant tra cứu đơn hàng với ba tool: `lookup_order`, `lookup_delivery` và `lookup_invoice`.
+Build an order lookup assistant with three tools: `lookup_order`, `lookup_delivery`, and `lookup_invoice`.
 
-Yêu cầu:
+Requirements:
 
-1. Phát `assistant.delta` để giao diện hiển thị câu trả lời đang sinh.
-2. Dùng `ToolCallProgressAdvisor` để quan sát tool call chunks trong từng iteration.
-3. Bọc từng `ToolCallback` để phát `tool.started`, `tool.succeeded` và `tool.failed`.
-4. Tạo `requestId`, `sequence` và `executionId` riêng; xác minh hai request chạy đồng thời không trộn event.
-5. Tạo endpoint SSE để client nhận event stream.
-6. Tạo STOMP endpoint để client có thể gửi lệnh cancel và subscribe trạng thái theo user.
-7. Không phát raw arguments, kết quả hóa đơn hoặc exception message ra client.
-8. Viết test cho provider có partial arguments, provider chỉ trả complete tool call, callback lỗi và client disconnect.
+1. Emit `assistant.delta` so the UI displays the answer as it is generated.
+2. Use `ToolCallProgressAdvisor` to observe tool call chunks in each iteration.
+3. Wrap each `ToolCallback` to emit `tool.started`, `tool.succeeded`, and `tool.failed`.
+4. Generate distinct `requestId`, `sequence`, and `executionId`; verify two concurrent requests do not mix events.
+5. Create an SSE endpoint for the client to receive the event stream.
+6. Create a STOMP endpoint so the client can send cancel commands and subscribe to user-scoped status updates.
+7. Never emit raw arguments, invoice results, or exception messages to the client.
+8. Write tests covering a provider with partial arguments, a provider returning only complete tool calls, callback errors, and client disconnects.
 
-Sau khi hoàn thành, hãy giải thích vì sao `tool.call.delta` không đồng nghĩa callback đã chạy, và vì sao `ToolCallingAdvisor` observer cùng `ToolCallback` decorator cung cấp hai loại thông tin khác nhau.
+After finishing, explain why `tool.call.delta` does not mean the callback has run, and why the `ToolCallingAdvisor` observer and the `ToolCallback` decorator provide two distinct kinds of information.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để đưa trạng thái tool ra SSE hoặc WebSocket, hãy tách event quan sát mô hình khỏi event thực thi callback. Một `StreamAdvisor` có order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER` có thể quan sát các chunk của từng vòng; decorator quanh `ToolCallback` phát trạng thái started/succeeded/failed tại đúng thời điểm thực thi. Gắn event channel với từng request, định nghĩa payload ổn định, bảo vệ subscription theo người dùng và kiểm soát queue, cancellation cùng replay. SSE phù hợp với luồng server-to-client; WebSocket/STOMP phù hợp khi client cần tương tác hai chiều.
+To expose tool status over SSE or WebSocket, separate model observation events from callback execution events. A `StreamAdvisor` with an order greater than `ToolCallingAdvisor.DEFAULT_ORDER` can observe chunks from each iteration; a decorator around `ToolCallback` emits started/succeeded/failed status at the exact moment of execution. Bind event channels per request, define a stable payload contract, protect subscriptions by user, and manage queues, cancellation, and replay. SSE fits server-to-client streams; WebSocket/STOMP fits when the client requires bidirectional interaction.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)

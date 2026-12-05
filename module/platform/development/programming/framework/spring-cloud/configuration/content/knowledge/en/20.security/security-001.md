@@ -1,64 +1,64 @@
-# Ranh giới tin cậy giữa client, Config Server, kho Git và broker
+# Trust Boundaries Between Clients, Config Server, Git Repository, and Broker
 
-Spring Cloud Config phân phối cấu hình qua nhiều thành phần và nhiều kết nối. Một Config Client gọi Config Server để lấy cấu hình; Config Server đọc dữ liệu từ Git hoặc backend khác; Spring Cloud Bus dùng broker để gửi thông báo refresh đến nhiều instance. Người vận hành và pipeline triển khai cũng có thể thay đổi cấu hình hoặc phát lệnh quản trị.
+Spring Cloud Config distributes configuration across multiple components and multiple connections. A Config Client calls Config Server to fetch configuration; Config Server reads data from Git or another backend; Spring Cloud Bus uses a broker to send refresh notifications to multiple instances. Operators and deployment pipelines can also modify configuration or issue administrative commands.
 
-Mỗi kết nối là một ranh giới tin cậy riêng. Việc một thành phần đã xác thực với thành phần kế tiếp không có nghĩa nó được phép đọc mọi cấu hình, ghi mọi repository hoặc phát mọi sự kiện. Bảo mật cần kiểm soát cả danh tính, quyền truy cập, dữ liệu truyền đi, bí mật lưu trữ và hoạt động quản trị trên từng hop.
+Each connection is a separate trust boundary. The fact that a component has authenticated with the next component does not mean it is allowed to read all configurations, write to any repository, or broadcast any event. Security must control identity, access permissions, data in transit, stored secrets, and administrative operations on every hop.
 
-Bài học này tập trung vào bốn ranh giới chính: **Config Client ↔ Config Server**, **Config Server ↔ Git**, **ứng dụng ↔ broker**, và **operator/pipeline ↔ API quản trị**. Bạn sẽ thiết kế danh tính riêng cho từng kết nối, giới hạn quyền đọc theo ứng dụng, bảo vệ secrets và kiểm tra các tình huống khi một thành phần bị xâm nhập.
+This lesson focuses on four main boundaries: **Config Client ↔ Config Server**, **Config Server ↔ Git**, **application ↔ broker**, and **operator/pipeline ↔ administrative API**. You will design separate identities for each connection, restrict read access per application, protect secrets, and test scenarios when a component is compromised.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ luồng dữ liệu và xác định ranh giới tin cậy trong hệ thống Spring Cloud Config.
-- Phân biệt authentication với authorization ở từng kết nối.
-- Giới hạn Config Client chỉ đọc cấu hình thuộc ứng dụng và môi trường được cấp quyền.
-- Cấp quyền read-only cho Config Server khi truy cập Git và xác minh danh tính máy chủ Git.
-- Bảo vệ kết nối và quyền publish/consume của Spring Cloud Bus broker.
-- Tách quyền quản trị refresh khỏi quyền đọc cấu hình thông thường.
-- Quản lý encryption key, credentials, audit log và quy trình thu hồi khi có sự cố.
+- Draw the data flow and identify trust boundaries in a Spring Cloud Config system.
+- Distinguish authentication from authorization on each connection.
+- Restrict a Config Client to reading only the configuration belonging to its authorized application and environment.
+- Grant read-only permissions to Config Server when accessing Git and verify the Git server's identity.
+- Protect connections and publish/consume permissions on the Spring Cloud Bus broker.
+- Separate refresh administrative permissions from regular configuration read permissions.
+- Manage encryption keys, credentials, audit logs, and revocation procedures during an incident.
 
-## 1. Nhìn hệ thống theo các ranh giới tin cậy
+## 1. Viewing the System Through Trust Boundaries
 
-Một hệ thống điển hình có các thành phần:
+A typical system consists of the following components:
 
-- **Config Client:** ứng dụng Spring Boot cần đọc cấu hình.
-- **Config Server:** API trung tâm trả Environment cho client.
-- **Git provider:** nơi lưu file cấu hình và lịch sử thay đổi.
-- **Message broker:** RabbitMQ hoặc Kafka, dùng để chuyển sự kiện Spring Cloud Bus.
-- **Operator/pipeline:** danh tính con người hoặc hệ thống triển khai có quyền phát hành cấu hình, gọi refresh và vận hành dịch vụ.
-- **Secret manager/identity provider:** nơi cấp credentials, access token và khóa mã hóa.
+- **Config Client:** a Spring Boot application that needs to read configuration.
+- **Config Server:** a central API that returns an `Environment` to clients.
+- **Git provider:** where configuration files and change history are stored.
+- **Message broker:** RabbitMQ or Kafka, used to deliver Spring Cloud Bus events.
+- **Operator/pipeline:** a human identity or deployment system with permissions to release configuration, trigger refreshes, and operate the service.
+- **Secret manager/identity provider:** where credentials, access tokens, and encryption keys are issued.
 
 ~~~mermaid
 flowchart LR
-    O["Operator / CI pipeline"] -->|"TLS + quyền quản trị"| S["Config Server API"]
-    C["Config Client"] -->|"TLS + danh tính riêng"| S
-    S -->|"HTTPS token hoặc SSH deploy key"| G["Git provider"]
-    C -->|"TLS + ACL publish/consume"| B[("RabbitMQ / Kafka")]
-    S -->|"TLS + ACL nếu dùng Bus"| B
-    V["Secret manager / Identity provider"] -->|"Cấp credential runtime"| C
-    V -->|"Cấp Git credential và key"| S
+    O["Operator / CI pipeline"] -->|"TLS + admin permissions"| S["Config Server API"]
+    C["Config Client"] -->|"TLS + per-app identity"| S
+    S -->|"HTTPS token or SSH deploy key"| G["Git provider"]
+    C -->|"TLS + publish/consume ACL"| B[("RabbitMQ / Kafka")]
+    S -->|"TLS + ACL if using Bus"| B
+    V["Secret manager / Identity provider"] -->|"Provide runtime credentials"| C
+    V -->|"Provide Git credentials and keys"| S
     O -->|"Audit / release approval"| G
 ~~~
 
-Trong triển khai thực tế, Config Server có thể không trực tiếp tham gia Spring Cloud Bus nếu kiến trúc không yêu cầu. Sơ đồ chỉ thể hiện các kết nối có thể tồn tại; mỗi dịch vụ chỉ nên có những quyền cần cho vai trò của nó.
+In real deployments, Config Server may not participate directly in Spring Cloud Bus if the architecture does not require it. The diagram only illustrates connections that may exist; each service should only hold the permissions required for its role.
 
-Bốn hop cần được kiểm soát độc lập:
+Four hops must be controlled independently:
 
-| Kết nối | Danh tính cần xác minh | Quyền cần giới hạn |
+| Connection | Identity to Verify | Permissions to Restrict |
 |---|---|---|
-| Config Client → Config Server | Workload identity của từng ứng dụng | Chỉ đọc application/profile/label được cấp |
-| Config Server → Git | Service account hoặc deploy key của Config Server | Chỉ clone/fetch repository cần thiết |
-| Config Client/Bus participant → broker | Broker principal của từng workload | Chỉ publish/consume destination cần thiết |
-| Operator/pipeline → Config Server hoặc Bus endpoint | Người dùng hoặc service identity quản trị | Chỉ gọi API quản trị được phân công |
+| Config Client → Config Server | Workload identity of each application | Read only assigned application/profile/label |
+| Config Server → Git | Service account or deploy key of Config Server | Clone/fetch only required repositories |
+| Config Client/Bus participant → broker | Broker principal of each workload | Publish/consume only required destinations |
+| Operator/pipeline → Config Server or Bus endpoint | Administrative user or service identity | Call only assigned administrative APIs |
 
-Không dùng một mật khẩu hoặc token chung cho tất cả các kết nối. Nếu một credential bị lộ, phạm vi ảnh hưởng phải được giới hạn trong một vai trò cụ thể.
+Do not use a single shared password or token across all connections. If one credential is exposed, the blast radius must remain confined to a single specific role.
 
-## 2. Authentication và authorization giải quyết hai câu hỏi khác nhau
+## 2. Authentication and Authorization Answer Two Different Questions
 
-**Authentication** xác minh bên gọi là ai. **Authorization** quyết định danh tính đó được làm gì và trên tài nguyên nào.
+**Authentication** verifies who the caller is. **Authorization** decides what that identity is allowed to do and on which resources.
 
-Ví dụ, Config Server xác thực thành công một client bằng HTTP Basic hoặc JWT chỉ chứng minh request có danh tính hợp lệ. Nó chưa chứng minh client được phép đọc cấu hình của **payment-service**, **order-service** hoặc profile production.
+For example, Config Server successfully authenticating a client via HTTP Basic or JWT only proves the request has a valid identity. It does not prove the client is allowed to read the configuration of **payment-service**, **order-service**, or the production profile.
 
-Một chính sách chỉ yêu cầu người dùng đăng nhập:
+A policy that only requires a logged-in user:
 
 ~~~java
 .authorizeHttpRequests(auth -> auth
@@ -66,25 +66,25 @@ Một chính sách chỉ yêu cầu người dùng đăng nhập:
 )
 ~~~
 
-có thể phù hợp với một API nội bộ đơn giản, nhưng chưa đủ khi repository chứa secrets riêng theo ứng dụng. Cần thêm authorization dựa trên danh tính và đường dẫn tài nguyên.
+may suffice for a simple internal API, but is insufficient when the repository contains per-application secrets. You need authorization based on identity and resource paths.
 
-Các quyền nên được xác định cụ thể:
+Permissions should be explicitly defined:
 
-- Ứng dụng nào được đọc.
-- Profile nào được đọc, ví dụ dev, staging hoặc prod.
-- Label/revision nào được phép truy cập nếu có ranh giới phát hành.
-- Danh tính nào được gọi endpoint quản trị.
-- Danh tính nào được phép publish hoặc consume broker destination.
+- Which application can be read.
+- Which profile can be read, such as `dev`, `staging`, or `prod`.
+- Which label/revision is allowed if there is a release boundary.
+- Which identity can call administrative endpoints.
+- Which identity is allowed to publish to or consume from a broker destination.
 
-Không coi tên ứng dụng do client gửi trong URL là bằng chứng danh tính. Client có thể tự thay path segment nếu server không ràng buộc nó với principal đã xác thực.
+Do not treat the application name sent by the client in the URL as proof of identity. A client can alter the path segment itself if the server does not bind it to the authenticated principal.
 
-## 3. Bảo vệ Config Client → Config Server
+## 3. Protecting Config Client → Config Server
 
-Config Server hỗ trợ nhiều cơ chế bảo vệ, ví dụ HTTP Basic và OAuth2/JWT Bearer token thông qua Spring Security. Với HTTP Basic, có thể thêm Spring Security vào classpath và cấu hình user/password. Với nhiều client cần danh tính độc lập, OAuth2/JWT thường thuận tiện hơn để cấp token riêng cho từng workload. Xem [Spring Cloud Config — Security](https://docs.spring.io/spring-cloud-config/reference/server/security.html).
+Config Server supports multiple protection mechanisms, such as HTTP Basic and OAuth2/JWT Bearer tokens through Spring Security. For HTTP Basic, you can add Spring Security to the classpath and configure a username/password. When many clients need independent identities, OAuth2/JWT is often more convenient for issuing separate tokens per workload. See [Spring Cloud Config — Security](https://docs.spring.io/spring-cloud-config/reference/server/security.html).
 
-### HTTP Basic cho môi trường đơn giản
+### HTTP Basic for Simple Environments
 
-Ví dụ Config Server dùng một user trong môi trường thử nghiệm:
+Example of Config Server using a single user in a test environment:
 
 ~~~yaml
 spring:
@@ -94,7 +94,7 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ~~~
 
-Client khai báo thông tin truy cập từ biến môi trường được nền tảng cấp:
+The client declares access credentials from an environment variable provided by the platform:
 
 ~~~yaml
 spring:
@@ -106,13 +106,13 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ~~~
 
-Đây chỉ là minh họa cho cách truyền credentials. Trong production, nên có danh tính riêng cho mỗi ứng dụng hoặc workload, lưu password trong secret manager và giới hạn thời hạn/khả năng sử dụng. Tránh dùng một tài khoản chung cho tất cả client vì khi đó server khó phân biệt quyền của từng ứng dụng.
+This only illustrates how credentials are passed. In production, each application or workload should have its own identity, store passwords in a secret manager, and limit lifetime/usage scope. Avoid using a single shared account for all clients because it makes it hard for the server to differentiate permissions per application.
 
-HTTP Basic phải được dùng qua TLS. Nếu truyền username/password qua HTTP không mã hóa, người quan sát được lưu lượng có thể lấy credential và giả mạo client.
+HTTP Basic must be used over TLS. If username/password are transmitted over unencrypted HTTP, anyone observing the traffic can capture the credential and impersonate the client.
 
-### OAuth2/JWT cho nhiều client
+### OAuth2/JWT for Multiple Clients
 
-Config Server có thể hoạt động như OAuth2 Resource Server. Ví dụ cấu hình xác minh JWT từ identity provider:
+Config Server can act as an OAuth2 Resource Server. Example configuration verifying JWTs from an identity provider:
 
 ~~~yaml
 spring:
@@ -123,7 +123,7 @@ spring:
           issuer-uri: https://identity.example.com/issuer
 ~~~
 
-Thêm dependency Resource Server tương ứng:
+Add the corresponding Resource Server dependency:
 
 ~~~xml
 <dependency>
@@ -132,15 +132,15 @@ Thêm dependency Resource Server tương ứng:
 </dependency>
 ~~~
 
-Identity provider cấp access token cho workload. Config Server xác minh chữ ký, issuer, thời hạn và các claim theo cấu hình Resource Server. Authorization policy của ứng dụng cần tiếp tục kiểm tra claim hoặc principal để quyết định client được đọc tài nguyên nào.
+The identity provider issues access tokens to workloads. Config Server verifies the signature, issuer, expiration, and claims according to the Resource Server configuration. The application's authorization policy must still inspect claims or the principal to decide which resources the client is allowed to read.
 
-Spring Cloud Config Client không tự động lấy OAuth2 token chỉ vì Config Server được cấu hình Resource Server. Client cần một cơ chế lấy token, chẳng hạn OAuth2 Client với client credentials, sau đó gắn Bearer token vào request Config Server. Xem [Spring Security — OAuth2](https://docs.spring.io/spring-security/reference/servlet/oauth2/).
+Spring Cloud Config Client does not automatically fetch an OAuth2 token just because Config Server is configured as a Resource Server. The client needs a mechanism to acquire a token, such as OAuth2 Client with client credentials, and attach the Bearer token to Config Server requests. See [Spring Security — OAuth2](https://docs.spring.io/spring-security/reference/servlet/oauth2/).
 
-## 4. Giới hạn quyền đọc theo application
+## 4. Restricting Read Access by Application
 
-Đây là một ranh giới rất quan trọng. Theo mặc định, một người dùng đã xác thực có thể yêu cầu cấu hình của bất kỳ application name nào nếu họ biết tên ứng dụng đó. Nếu repository chứa database password hoặc API token riêng theo dịch vụ, điều này có thể làm lộ secret giữa các service.
+This is a critical boundary. By default, an authenticated user can request the configuration of any application name if they know that application's name. If the repository contains service-specific database passwords or API tokens, this can leak secrets across services.
 
-Spring Cloud Config hướng dẫn dùng custom **SecurityFilterChain** hoặc **RequestMatcher** để ràng buộc application trong URL với principal đã xác thực. Ví dụ sau minh họa HTTP Basic và giới hạn principal chỉ đọc ứng dụng có tên trùng với principal:
+Spring Cloud Config recommends using a custom **SecurityFilterChain** or **RequestMatcher** to bind the application in the URL to the authenticated principal. The following example demonstrates HTTP Basic and restricts the principal to reading only the application whose name matches the principal:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -156,7 +156,7 @@ public class ConfigServerSecurity {
     @Bean
     SecurityFilterChain configSecurity(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(auth -> auth
-            // Chỉ permit nếu Actuator thực sự sở hữu route health này.
+            // Only permit if Actuator actually owns this health route.
             .requestMatchers("/actuator/health").permitAll()
             .requestMatchers("/actuator/**").hasRole("OPS")
             .requestMatchers("/encrypt", "/decrypt").hasRole("CONFIG_CRYPTO_ADMIN")
@@ -177,40 +177,40 @@ public class ConfigServerSecurity {
 }
 ~~~
 
-Ví dụ này minh họa một quy tắc đơn giản. Trong hệ thống dùng JWT, principal có thể là subject hoặc claim khác; hãy ánh xạ danh tính workload thành application ID đã đăng ký. Không lấy application ID từ request body hoặc header do client tự đặt làm nguồn tin cậy.
+This example illustrates a simple rule. In a JWT-based system, the principal may be a subject or another claim; map the workload identity to a registered application ID. Never take an application ID from the request body or a client-supplied header as a trusted source.
 
-Nếu một client chỉ được đọc profile **dev** và không được đọc **prod**, authorization policy phải kiểm tra cả profile. Nếu quyền truy cập khác nhau theo label, hãy kiểm tra label tương ứng. Ràng buộc application đơn thuần chưa đủ cho mô hình phân quyền theo môi trường.
+If a client is only permitted to read the **dev** profile and not **prod**, the authorization policy must also check the profile. If access differs by label, check the corresponding label as well. Binding only the application name is insufficient for environment-based authorization models.
 
-Khi triển khai policy, kiểm thử cả trường hợp từ chối:
+When implementing a policy, also test denial cases:
 
-- Client **order-service** yêu cầu **order-service/dev**: được phép nếu đã cấp quyền.
-- Client **order-service** yêu cầu **payment-service/prod**: phải bị từ chối.
-- Token hết hạn hoặc issuer sai: phải bị từ chối.
-- Request thiếu application hoặc có path không hợp lệ: phải xử lý theo chính sách từ chối an toàn.
+- Client **order-service** requests **order-service/dev**: allowed if granted.
+- Client **order-service** requests **payment-service/prod**: must be denied.
+- Expired token or wrong issuer: must be denied.
+- Request missing application or with an invalid path: must be handled by a fail-closed deny policy.
 
-## 5. Bảo vệ TLS trên từng kết nối
+## 5. Protecting TLS on Every Connection
 
-TLS mã hóa lưu lượng và xác minh danh tính máy chủ thông qua certificate. TLS không tự quyết định người dùng được đọc application nào; authorization vẫn cần thực hiện ở tầng ứng dụng.
+TLS encrypts traffic and verifies server identity via certificates. TLS does not decide which application a user can read; authorization must still be enforced at the application layer.
 
-Có ít nhất ba kết nối cần xem xét:
+There are at least three connections to consider:
 
-| Kết nối | Kiểm soát TLS |
+| Connection | TLS Control |
 |---|---|
-| Client → Config Server | HTTPS; xác minh certificate và hostname của Config Server |
-| Config Server → Git | HTTPS với certificate validation hoặc SSH host key verification |
-| Ứng dụng → broker | TLS/SASL_SSL hoặc cơ chế TLS và authentication tương ứng của broker |
+| Client → Config Server | HTTPS; verify Config Server's certificate and hostname |
+| Config Server → Git | HTTPS with certificate validation or SSH host key verification |
+| Application → broker | TLS/SASL_SSL or the broker's corresponding TLS and authentication mechanism |
 
-Với Config Server, dùng cấu hình TLS của Spring Boot qua **server.ssl.*** hoặc đặt server phía sau reverse proxy/gateway có TLS được cấu hình đúng. Không để credentials và cấu hình đi qua mạng nội bộ dưới dạng plaintext chỉ vì mạng được gọi là private.
+For Config Server, use Spring Boot's TLS configuration via **server.ssl.*** or place the server behind a reverse proxy/gateway with properly configured TLS. Do not allow credentials and configuration to travel over an internal network in plaintext just because the network is labeled private.
 
-Với Git HTTPS, giữ kiểm tra certificate bật. Spring Cloud Config có thuộc tính **skipSslValidation**, mặc định là **false**. Không bật bỏ qua kiểm tra certificate để khắc phục tạm thời lỗi certificate; hãy cài đúng CA chain và hostname. Xem [Git Backend — SSL Certificate Validation](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html).
+For Git HTTPS, keep certificate validation enabled. Spring Cloud Config has the **skipSslValidation** property, which defaults to **false**. Do not enable skipping certificate validation as a temporary workaround for certificate errors; install the proper CA chain and hostname instead. See [Git Backend — SSL Certificate Validation](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html).
 
-Với SSH, xác minh host key của Git server. Nếu dùng property-based SSH configuration, giữ **strictHostKeyChecking=true** và cung cấp host key hoặc file known_hosts đã xác minh. Tắt host key checking khiến Config Server chấp nhận máy chủ SSH bất kỳ trong handshake, mở ra nguy cơ kết nối đến máy chủ giả mạo.
+For SSH, verify the Git server's host key. If using property-based SSH configuration, keep **strictHostKeyChecking=true** and provide a verified host key or `known_hosts` file. Disabling host key checking causes Config Server to accept any SSH server during the handshake, opening the risk of connecting to a spoofed server.
 
-## 6. Config Server → Git: danh tính riêng và quyền tối thiểu
+## 6. Config Server → Git: Dedicated Identity and Least Privilege
 
-Config Server cần credential để clone hoặc fetch repository riêng. Credential này thuộc về Config Server, không phải Config Client.
+Config Server needs credentials to clone or fetch a private repository. These credentials belong to Config Server, not Config Client.
 
-Với HTTPS, khai báo URI và credentials thành các thuộc tính riêng:
+For HTTPS, declare the URI and credentials as separate properties:
 
 ~~~yaml
 spring:
@@ -224,48 +224,48 @@ spring:
           clone-on-start: true
 ~~~
 
-Không nhúng token vào Git URL. URL có thể bị ghi vào log, exception, dashboard, process argument hoặc hệ thống giám sát. Tài liệu Git backend của Spring Cloud Config hướng dẫn đặt username và password riêng. Xem [Spring Cloud Config — Git Backend Authentication](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html).
+Do not embed tokens in the Git URL. URLs can be logged into logs, exceptions, dashboards, process arguments, or monitoring systems. The Spring Cloud Config Git backend documentation instructs setting username and password separately. See [Spring Cloud Config — Git Backend Authentication](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html).
 
-Danh tính Git của Config Server nên:
+Config Server's Git identity should:
 
-- Chỉ có quyền đọc repository cần thiết.
-- Không có quyền push, xóa branch hoặc quản trị thành viên.
-- Dùng deploy token/deploy key riêng thay vì token cá nhân của lập trình viên.
-- Có phạm vi repository rõ ràng và thời hạn/chu kỳ rotation.
-- Được cấp từ secret manager hoặc secret mount khi chạy.
+- Have read-only access to only the required repositories.
+- Not have permissions to push, delete branches, or manage members.
+- Use a dedicated deploy token/deploy key rather than a developer's personal token.
+- Have a clearly scoped repository permission and an expiration/rotation cycle.
+- Be provisioned from a secret manager or secret mount at runtime.
 
-Nếu dùng SSH, private key chỉ được cấp cho Config Server. Public key được đăng ký trên Git provider với quyền read-only nếu provider hỗ trợ. Host key của Git server phải được xác minh riêng; private key xác thực client với Git, còn host key xác thực Git server với Config Server.
+If using SSH, the private key must only be provisioned to Config Server. The public key is registered on the Git provider with read-only permissions if the provider supports it. The Git server's host key must be verified separately; the private key authenticates the client to Git, whereas the host key authenticates the Git server to Config Server.
 
-Không chia sẻ Git private key với các Config Client. Nếu client có Git credential, client có thể vượt qua kiến trúc phân phối tập trung và truy cập repository trực tiếp ngoài chính sách của Config Server.
+Do not share the Git private key with Config Clients. If a client possesses Git credentials, it can bypass the centralized distribution architecture and access the repository directly outside Config Server's policies.
 
-## 7. Git repository cũng là một ranh giới tin cậy
+## 7. The Git Repository Is Also a Trust Boundary
 
-File cấu hình có thể thay đổi endpoint, logging, timeout, feature flag, quyền truy cập và hành vi kết nối của ứng dụng. Người có quyền sửa repository cấu hình vì thế có thể tác động đến runtime của nhiều dịch vụ.
+Configuration files can change endpoints, logging, timeouts, feature flags, access permissions, and application connection behavior. Anyone with permission to edit the configuration repository can therefore impact the runtime of multiple services.
 
-Bảo vệ Git repository bằng quy trình phát hành:
+Protect the Git repository with a release workflow:
 
-- Bảo vệ branch production; yêu cầu review trước khi merge.
-- Giới hạn ai có quyền ghi và ai chỉ có quyền đọc.
-- Dùng CI để kiểm tra YAML, schema và các quy tắc chính sách trước khi merge.
-- Lưu lịch sử thay đổi và liên kết commit với ticket hoặc release.
-- Tách quyền thay đổi cấu hình khỏi quyền deploy ứng dụng nếu cần separation of duties.
-- Dùng label hoặc commit cụ thể cho rollout cần kiểm soát phiên bản.
-- Theo dõi ai thay đổi file nào và thời điểm nào.
+- Protect the production branch; require reviews before merging.
+- Restrict who has write access and who has read-only access.
+- Use CI to validate YAML, schemas, and policy rules before merging.
+- Maintain change history and link commits to tickets or releases.
+- Separate permissions to change configuration from permissions to deploy applications if separation of duties is required.
+- Use specific labels or commits for rollouts requiring version control.
+- Track who changed which file and when.
 
-Không để Config Server dùng credential có quyền ghi repository chỉ vì việc dùng một token duy nhất tiện hơn. Nếu Config Server chỉ clone/fetch, quyền write là thừa.
+Do not let Config Server use credentials with repository write permissions simply because a single token is more convenient. If Config Server only clones/fetches, write permissions are unnecessary.
 
-Cũng cần bảo vệ quy trình build và CI. Một pipeline bị xâm nhập có thể đưa cấu hình độc hại vào branch được Config Server tin cậy. Hãy bảo vệ runner, secret CI, quyền merge và các bước phê duyệt.
+You must also protect the build and CI pipeline. A compromised pipeline can inject malicious configuration into a branch trusted by Config Server. Protect runners, CI secrets, merge permissions, and approval steps.
 
-## 8. Secrets: mã hóa khi lưu và giới hạn khi phân phối
+## 8. Secrets: Encryption at Rest and Restricted Distribution
 
-Không commit password, private key, access token hoặc certificate private key dưới dạng plaintext trong Git. Có hai cách tiếp cận phổ biến:
+Do not commit passwords, private keys, access tokens, or certificate private keys in plaintext to Git. There are two common approaches:
 
-1. Lưu secret trong secret manager như Vault hoặc secret store của nền tảng, rồi cấp cho workload đúng lúc chạy.
-2. Dùng cơ chế mã hóa giá trị cấu hình của Spring Cloud Config nếu cần lưu ciphertext trong repository.
+1. Store secrets in a secret manager such as Vault or the platform's secret store, then provide them to workloads at runtime.
+2. Use Spring Cloud Config's configuration value encryption mechanism when ciphertext must be stored in the repository.
 
-Với Spring Cloud Config, giá trị bắt đầu bằng **{cipher}** được giải mã ở Config Server trước khi gửi cho client qua HTTP. Mục tiêu là tránh để secret ở dạng plaintext trong Git hoặc storage. Sau khi giải mã, client vẫn nhận plaintext, vì vậy cần TLS và authorization đúng. Encryption at rest không thay thế kiểm soát quyền đọc. Xem [Spring Cloud Config — Encryption and Decryption](https://docs.spring.io/spring-cloud-config/reference/server/encryption-and-decryption.html).
+With Spring Cloud Config, values starting with **{cipher}** are decrypted on Config Server before being sent to the client over HTTP. The goal is to avoid leaving secrets in plaintext inside Git or storage. After decryption, the client still receives plaintext, so proper TLS and authorization are required. Encryption at rest does not replace read access controls. See [Spring Cloud Config — Encryption and Decryption](https://docs.spring.io/spring-cloud-config/reference/server/encryption-and-decryption.html).
 
-Ví dụ repository có thể chứa ciphertext:
+Example repository containing ciphertext:
 
 ~~~yaml
 spring:
@@ -274,17 +274,17 @@ spring:
     password: '{cipher}ENCRYPTED_VALUE_FROM_CONFIG_SERVER'
 ~~~
 
-Khóa giải mã phải được giữ ngoài repository. Config Server hỗ trợ symmetric key hoặc asymmetric key pair. Có thể cấp symmetric key qua biến môi trường **ENCRYPT_KEY** hoặc dùng keystore theo cấu hình phù hợp. Không commit keystore password, private key hoặc encryption key vào cùng repository chứa ciphertext. Xem [Spring Cloud Config — Key Management](https://docs.spring.io/spring-cloud-config/reference/server/key-management.html).
+The decryption key must be kept outside the repository. Config Server supports a symmetric key or an asymmetric key pair. A symmetric key can be supplied via the **ENCRYPT_KEY** environment variable, or a keystore can be used with appropriate configuration. Do not commit keystore passwords, private keys, or encryption keys into the same repository that holds the ciphertext. See [Spring Cloud Config — Key Management](https://docs.spring.io/spring-cloud-config/reference/server/key-management.html).
 
-Các endpoint **/encrypt** và **/decrypt** có thể xử lý dữ liệu bí mật. Chỉ expose và cho phép gọi bởi danh tính được ủy quyền. Không để người dùng Config Client thông thường có quyền gọi **/decrypt**.
+The **/encrypt** and **/decrypt** endpoints handle sensitive data. Expose them and allow calls only from authorized identities. Do not allow regular Config Client users to call **/decrypt**.
 
-Nếu cần mã hóa riêng theo ứng dụng/profile, phải thiết kế locator và key mapping tương ứng. Không mặc định một khóa dùng chung cho toàn bộ hệ thống là ranh giới cô lập secret giữa các ứng dụng.
+If per-application/profile encryption is needed, design the locator and key mapping accordingly. Do not assume a single system-wide shared key serves as a secret isolation boundary between applications.
 
-## 9. Bảo vệ ứng dụng ↔ broker trong Spring Cloud Bus
+## 9. Protecting Application ↔ Broker in Spring Cloud Bus
 
-Spring Cloud Bus dùng Spring Cloud Stream binder để giao tiếp với broker. Mỗi workload kết nối broker cần danh tính riêng và chỉ được cấp quyền cần thiết cho destination của nó.
+Spring Cloud Bus uses a Spring Cloud Stream binder to communicate with the broker. Each workload connecting to the broker needs its own identity and should only be granted the permissions needed for its destinations.
 
-Với Kafka, có thể bật TLS cùng SASL bằng **SASL_SSL**. Ví dụ:
+With Kafka, you can enable TLS alongside SASL using **SASL_SSL**. For example:
 
 ~~~yaml
 spring:
@@ -298,31 +298,31 @@ spring:
             sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG}
 ~~~
 
-Giá trị JAAS chứa credentials phải được cấp từ secret manager hoặc secret của nền tảng triển khai. Không ghi password trực tiếp trong file YAML được commit. Spring Cloud Stream Kafka binder cho phép cấu hình các thuộc tính bảo mật của Kafka client qua **spring.cloud.stream.kafka.binder.configuration**. Xem [Spring Cloud Stream — Kafka Security Configuration](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/security-config.html).
+The JAAS value containing credentials must be supplied from a secret manager or deployment platform secret. Do not write passwords directly into committed YAML files. The Spring Cloud Stream Kafka binder lets you configure Kafka client security properties via **spring.cloud.stream.kafka.binder.configuration**. See [Spring Cloud Stream — Kafka Security Configuration](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/security-config.html).
 
-Với RabbitMQ, cấu hình TLS, username/password và quyền vhost/queue/exchange theo Rabbit binder và chính sách của broker. Không dùng một bộ credentials có quyền administrator cho mọi ứng dụng.
+With RabbitMQ, configure TLS, username/password, and vhost/queue/exchange permissions according to the Rabbit binder and broker policies. Do not use a single set of administrator credentials for all applications.
 
-Broker ACL nên phân biệt:
+Broker ACLs should distinguish:
 
-- Producer nào được publish event lên destination.
-- Consumer nào được subscribe destination.
-- Workload nào được tạo topic/queue hoặc thay đổi cấu trúc broker.
-- Operator nào có quyền quản trị broker.
+- Which producers can publish events to a destination.
+- Which consumers can subscribe to a destination.
+- Which workloads can create topics/queues or modify broker topology.
+- Which operators have broker administration permissions.
 
-Không cấp quyền tạo topic hoặc quản trị broker cho mọi Config Client nếu topic đã được provision bởi hạ tầng. Giới hạn quyền publish cũng quan trọng: một workload không được phép có thể phát refresh hoặc sự kiện quản trị đến phạm vi ngoài trách nhiệm của nó.
+Do not grant topic creation or broker admin rights to every Config Client if topics are already provisioned by infrastructure. Restricting publish rights is equally important: an unauthorized workload could broadcast refreshes or administrative events beyond its scope of responsibility.
 
-## 10. Bảo vệ endpoint quản trị và Actuator
+## 10. Protecting Administrative and Actuator Endpoints
 
-Các endpoint của Spring Cloud Bus có thể ảnh hưởng đến nhiều instance:
+Spring Cloud Bus endpoints can impact multiple instances:
 
-| Endpoint | Tác động | Mức quyền cần cân nhắc |
+| Endpoint | Impact | Permission Level to Consider |
 |---|---|---|
-| **/actuator/busrefresh** | Yêu cầu các instance refresh cấu hình | Quyền vận hành cấu hình |
-| **/actuator/busenv** | Cập nhật một key/value trên nhiều instance | Quyền quản trị cấu hình rất hạn chế |
-| **/actuator/busshutdown** | Yêu cầu ứng dụng dừng | Quyền vận hành đặc biệt |
-| **/actuator/bustrace** | Hiển thị metadata event và instance | Quyền xem thông tin vận hành |
+| **/actuator/busrefresh** | Requests instances to refresh configuration | Configuration operations permission |
+| **/actuator/busenv** | Updates a key/value across multiple instances | Highly restricted configuration admin permission |
+| **/actuator/busshutdown** | Requests applications to shut down | Special operational permission |
+| **/actuator/bustrace** | Displays event and instance metadata | Operational read permission |
 
-Chỉ expose endpoint thực sự cần dùng. Ví dụ:
+Only expose endpoints that are actually needed. For example:
 
 ~~~yaml
 management:
@@ -332,119 +332,119 @@ management:
         include: health,busrefresh
 ~~~
 
-Không dùng **include: "*"** trong production nếu chưa có policy rõ ràng cho từng endpoint. Spring Boot lưu ý rằng chỉ **health** được expose qua HTTP theo mặc định; các endpoint khác cần được bảo vệ bằng firewall hoặc Spring Security. Nếu ứng dụng tự khai báo **SecurityFilterChain**, cấu hình bảo mật Actuator tự động của Spring Boot sẽ nhường quyền kiểm soát cho cấu hình tùy chỉnh. Xem [Spring Boot — Actuator Endpoint Security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Do not use **include: "*"** in production without an explicit policy for each endpoint. Spring Boot notes that only **health** is exposed over HTTP by default; other endpoints must be protected by a firewall or Spring Security. If an application defines its own **SecurityFilterChain**, Spring Boot's automatic Actuator security configuration yields control to the custom configuration. See [Spring Boot — Actuator Endpoint Security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Cần tách quyền đọc health khỏi quyền phát refresh. Ví dụ, hệ thống giám sát có thể đọc health nhưng không được gọi **busrefresh** hoặc **busshutdown**. Operator có quyền refresh không nhất thiết cần quyền đọc secret hoặc sửa Git repository.
+Separate health read permissions from refresh trigger permissions. For example, a monitoring system can read health but must not be able to call **busrefresh** or **busshutdown**. An operator with refresh permissions does not necessarily need permission to read secrets or modify the Git repository.
 
-Một lưu ý riêng với Config Server: nếu Actuator không nằm trong classpath, request đến **/actuator/** có thể bị route nhầm vào API cấu hình theo dạng **/{application}/{label}** và làm lộ thông tin. Cần thêm Actuator dependency khi dùng health endpoint, đồng thời cấu hình security để user health check không có quyền đọc Config Server API. Xem [Spring Cloud Config — Actuator and Security](https://docs.spring.io/spring-cloud-config/reference/server/actuator-and-security.html).
+A specific note for Config Server: if Actuator is not on the classpath, requests to **/actuator/** may be misrouted into the configuration API matching **/{application}/{label}** and leak information. Add the Actuator dependency when using the health endpoint, and configure security so the health check user does not have permission to read the Config Server API. See [Spring Cloud Config — Actuator and Security](https://docs.spring.io/spring-cloud-config/reference/server/actuator-and-security.html).
 
-## 11. Mô hình quyền mẫu cho một hệ thống
+## 11. Sample Permission Model for a System
 
-Một bảng phân quyền giúp kiểm tra xem mỗi danh tính có đang nhận quá nhiều quyền hay không:
+A permission matrix helps verify whether each identity is receiving excessive privileges:
 
-| Danh tính | Config Server API | Git repository | Broker | API quản trị |
+| Identity | Config Server API | Git Repository | Broker | Administrative API |
 |---|---|---|---|---|
-| order-service | Đọc order-service/dev và prod theo policy | Không truy cập trực tiếp | Publish/consume Bus destination được cấp | Không |
-| payment-service | Đọc payment-service/profile được cấp | Không truy cập trực tiếp | Publish/consume destination riêng | Không |
-| Config Server | Không cần quyền client ngoài thiết kế | Read-only các repo cấu hình | Chỉ quyền Bus nếu kiến trúc cần | Health nội bộ |
-| CI pipeline | Kiểm tra response/revision theo quyền | Ghi branch qua quy trình review | Không cần quyền broker thông thường | Có thể phát refresh sau release approval |
-| Operator | Theo vai trò được cấp | Review/merge theo quyền | Không cần broker admin mặc định | Refresh hoặc xem trace theo role |
-| Monitoring | Health/metrics cần thiết | Không | Metrics read-only nếu được cấp | Không được gọi busrefresh |
+| order-service | Read order-service/dev and prod per policy | No direct access | Publish/consume assigned Bus destination | None |
+| payment-service | Read assigned payment-service/profile | No direct access | Publish/consume dedicated destination | None |
+| Config Server | No client permissions outside design | Read-only on config repos | Bus permissions only if architecture requires | Internal health |
+| CI pipeline | Verify response/revision per permissions | Write branch via review process | No routine broker permissions | Can trigger refresh after release approval |
+| Operator | Per assigned role | Review/merge per permissions | No default broker admin | Refresh or view trace per role |
+| Monitoring | Required health/metrics | None | Read-only metrics if granted | Cannot call busrefresh |
 
-Bảng chỉ là ví dụ phân quyền. Quyền thực tế phải khớp topology, cách tách repository, profile và broker destination của hệ thống.
+This table is only an example permission layout. Actual permissions must match your system's topology, repository split, profiles, and broker destinations.
 
-## 12. Các tình huống xâm phạm và phạm vi ảnh hưởng
+## 12. Compromise Scenarios and Blast Radius
 
-| Sự cố | Rủi ro | Kiểm soát giúp giảm tác động |
+| Incident | Risk | Controls to Reduce Impact |
 |---|---|---|
-| Credential của một Config Client bị lộ | Kẻ tấn công giả mạo client và có thể thử đọc cấu hình khác | Per-app authorization, token ngắn hạn, thu hồi credential |
-| Config Server bị xâm nhập | Có thể đọc nhiều cấu hình và Git credential, giải mã secret | Cô lập mạng, quyền Git read-only, secret manager, audit và hardening server |
-| Git token bị lộ | Kẻ tấn công đọc repository hoặc sửa cấu hình nếu token có quyền ghi | Read-only deploy identity, scope hẹp, branch protection và rotation |
-| Git server giả mạo | Config Server có thể tải cấu hình từ nguồn không đáng tin | TLS certificate validation hoặc SSH host key verification |
-| Broker credential bị lộ | Kẻ tấn công có thể publish/consume event trái phép | Broker TLS, ACL theo destination, credential riêng |
-| Operator token bị lộ | Kẻ tấn công phát refresh hoặc thay đổi trạng thái nhiều instance | Role riêng, MFA/short-lived identity, audit và approval |
-| Encryption key bị lộ | Ciphertext trong repository có thể giải mã | Tách key khỏi Git, hạn chế người đọc, rotation và incident response |
+| A Config Client's credential is exposed | Attacker impersonates the client and may attempt to read other configurations | Per-app authorization, short-lived tokens, credential revocation |
+| Config Server is compromised | Attacker can read multiple configurations and Git credentials, decrypt secrets | Network isolation, read-only Git permissions, secret manager, auditing, and server hardening |
+| Git token is exposed | Attacker reads repository or modifies configuration if token has write access | Read-only deploy identity, narrow scope, branch protection, and rotation |
+| Spoofed Git server | Config Server may load configuration from an untrusted source | TLS certificate validation or SSH host key verification |
+| Broker credential is exposed | Attacker can publish/consume unauthorized events | Broker TLS, per-destination ACLs, dedicated credentials |
+| Operator token is exposed | Attacker triggers refreshes or alters state across many instances | Dedicated roles, MFA/short-lived identity, auditing, and approvals |
+| Encryption key is exposed | Ciphertext in the repository can be decrypted | Keep key out of Git, restrict readers, rotation, and incident response |
 
-Mức độ ảnh hưởng phụ thuộc quyền của danh tính bị xâm phạm. Nếu mọi service dùng cùng một credential, một sự cố nhỏ có thể lan sang toàn hệ thống. Nếu mỗi hop có identity và scope riêng, có thể thu hồi một credential mà không phải thay toàn bộ credentials của hệ thống.
+The severity of impact depends on the privileges of the compromised identity. If every service shares one credential, a minor incident can spread across the entire system. If each hop has its own identity and scope, you can revoke a single credential without replacing all credentials across the system.
 
-## 13. Audit, logging và rotation
+## 13. Auditing, Logging, and Rotation
 
-Mọi thay đổi cấu hình production nên truy được về một người hoặc một workload cụ thể. Audit record nên có:
+Every production configuration change should be traceable to a specific person or workload. An audit record should include:
 
-- Người hoặc service identity thực hiện.
-- Application, profile, label và repository liên quan.
-- Git commit hoặc revision.
-- Event ID nếu phát Spring Cloud Bus event.
-- Thời điểm request và kết quả.
-- Phạm vi instance được tác động.
-- Approval/ticket hoặc release identifier.
+- Performing user or service identity.
+- Relevant application, profile, label, and repository.
+- Git commit or revision.
+- Event ID if a Spring Cloud Bus event was emitted.
+- Request timestamp and outcome.
+- Scope of affected instances.
+- Approval/ticket or release identifier.
 
-Không log Authorization header, access token, password, private key, encryption key hoặc toàn bộ response chứa secret. Với cấu hình nhạy cảm, log tên property và trạng thái thay đổi thay vì ghi giá trị plaintext.
+Do not log Authorization headers, access tokens, passwords, private keys, encryption keys, or full responses containing secrets. For sensitive configuration, log the property name and change status rather than recording plaintext values.
 
-Quy trình rotation nên theo từng loại credential:
+The rotation workflow should match each credential type:
 
-1. Tạo credential mới với cùng phạm vi quyền tối thiểu.
-2. Cấp credential mới vào secret manager.
-3. Cập nhật workload và triển khai theo thứ tự để tránh gián đoạn.
-4. Kiểm tra từng kết nối bằng credential mới.
-5. Thu hồi credential cũ sau khi các instance đã chuyển đổi.
-6. Ghi nhận thời điểm, owner và kết quả kiểm tra.
+1. Create a new credential with the same least-privilege scope.
+2. Provision the new credential into the secret manager.
+3. Update workloads and roll out sequentially to avoid downtime.
+4. Verify each connection using the new credential.
+5. Revoke the old credential after instances have switched over.
+6. Record the timestamp, owner, and verification results.
 
-Nếu credential bị lộ, thu hồi ngay theo mức độ rủi ro, xác định nơi nó từng được sử dụng và kiểm tra log/audit. Chỉ thay token trong file hiện tại là chưa đủ nếu giá trị cũ còn trong Git history, build logs, image hoặc hệ thống quan sát.
+If a credential is exposed, revoke it immediately according to risk severity, identify where it was used, and inspect logs/audits. Simply replacing the token in the current file is not enough if the old value remains in Git history, build logs, images, or observability systems.
 
-## 14. Kiểm thử các ranh giới tin cậy
+## 14. Testing Trust Boundaries
 
-Bảo mật không nên chỉ được kiểm tra bằng một request hợp lệ. Hãy có các bài kiểm thử âm tính chứng minh hệ thống từ chối đúng người và đúng tài nguyên:
+Security should not be tested solely with valid requests. Write negative tests proving the system rejects the wrong callers and wrong resources:
 
-| Kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Request Config Server không có credentials | 401 hoặc bị từ chối theo cơ chế xác thực |
-| Client order-service yêu cầu payment-service | 403 hoặc bị từ chối theo policy |
-| Client yêu cầu profile prod khi chỉ có quyền dev | Bị từ chối |
-| JWT hết hạn hoặc issuer sai | Token bị từ chối |
-| Config Server kết nối Git bằng token hết hạn | Không ghi nhận revision mới; nếu server còn local clone, phải nhận diện rõ dữ liệu đang phục vụ là revision đã cache |
-| Git TLS certificate không tin cậy | Kết nối bị từ chối |
-| SSH host key không khớp | Kết nối bị từ chối |
-| Broker principal không có quyền publish | Publish bị từ chối |
-| Monitoring gọi busrefresh | Bị từ chối |
-| Operator có quyền refresh gọi busrefresh | Được phép và có audit record |
-| User health check gọi Config Server API | Bị từ chối |
+| Request Config Server without credentials | 401 or rejected by authentication mechanism |
+| Client order-service requests payment-service | 403 or rejected by policy |
+| Client requests prod profile when authorized only for dev | Rejected |
+| Expired JWT or wrong issuer | Token rejected |
+| Config Server connects to Git with an expired token | No new revision picked up; if server retains a local clone, clearly recognize served data is a cached revision |
+| Untrusted Git TLS certificate | Connection rejected |
+| Mismatched SSH host key | Connection rejected |
+| Broker principal without publish permission | Publish rejected |
+| Monitoring calls busrefresh | Rejected |
+| Operator with refresh permission calls busrefresh | Allowed and audit record emitted |
+| Health check user calls Config Server API | Rejected |
 
-Kiểm thử cả luồng thành công và thất bại trong môi trường staging. Xác minh status code, log đã che dữ liệu nhạy cảm, audit record và broker ACL. Không dùng credential production trong test.
+Test both success and failure flows in staging. Verify status codes, masked sensitive data in logs, audit records, and broker ACLs. Do not use production credentials in tests.
 
-## 15. Checklist triển khai production
+## 15. Production Deployment Checklist
 
-- Mỗi Config Client có workload identity riêng.
-- Config Server xác thực và phân quyền theo application; profile/label được kiểm tra nếu có ranh giới môi trường.
-- Client kết nối Config Server qua HTTPS và xác minh certificate.
-- Config Server dùng Git service account/deploy key chỉ đọc.
-- Git credential được cấp runtime và không nằm trong URI, Git hoặc image.
-- Git HTTPS certificate validation và SSH host key verification được bật.
-- Encryption key nằm ngoài repository; endpoint encrypt/decrypt được bảo vệ.
-- Secret chỉ được phân phối đến client có quyền đọc.
-- Broker dùng TLS và authentication; ACL giới hạn publish/consume destination.
-- Bus và Actuator endpoints chỉ expose khi cần và có role phù hợp.
-- Health check không có quyền đọc Config Server API hoặc secrets.
-- Git changes có review, branch protection và audit.
-- Có quy trình rotation, revoke và incident response.
-- Có negative tests cho request sai application/profile, token hết hạn và quyền broker bị từ chối.
+- Each Config Client has its own workload identity.
+- Config Server authenticates and authorizes per application; profile/label are checked if environment boundaries exist.
+- Clients connect to Config Server over HTTPS and verify the certificate.
+- Config Server uses a read-only Git service account/deploy key.
+- Git credentials are provided at runtime and are not stored in the URI, Git, or container images.
+- Git HTTPS certificate validation and SSH host key verification are enabled.
+- Encryption keys live outside the repository; encrypt/decrypt endpoints are protected.
+- Secrets are distributed only to clients authorized to read them.
+- The broker uses TLS and authentication; ACLs restrict publish/consume destinations.
+- Bus and Actuator endpoints are exposed only when needed and gated by appropriate roles.
+- Health checks do not have permission to read the Config Server API or secrets.
+- Git changes enforce reviews, branch protection, and auditing.
+- Rotation, revocation, and incident response procedures are in place.
+- Negative tests cover wrong application/profile requests, expired tokens, and denied broker permissions.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Authentication khác authorization như thế nào trong request Config Client đến Config Server?
-2. Vì sao một client đã xác thực vẫn có thể đọc nhầm cấu hình của ứng dụng khác nếu không có per-application authorization?
-3. Git token mà Config Server dùng khác gì với credential của Config Client?
-4. Vì sao quyền read-only phù hợp với Config Server khi nó chỉ clone/fetch repository?
-5. TLS bảo vệ điều gì và không thay thế cơ chế nào?
-6. SSH private key và SSH host key xác minh hai phía nào của kết nối?
-7. Vì sao không nên để mọi Config Client dùng chung một broker principal?
-8. Endpoint busrefresh, busenv và busshutdown cần được phân quyền như thế nào?
-9. Khi Config Server giải mã giá trị {cipher}, vì sao client vẫn cần TLS và authorization?
-10. Nếu token của một client bị lộ, những lớp kiểm soát nào giúp ngăn client đọc secrets của service khác?
+1. How does authentication differ from authorization in a Config Client request to Config Server?
+2. Why can an authenticated client still accidentally read another application's configuration without per-application authorization?
+3. How does the Git token used by Config Server differ from a Config Client's credentials?
+4. Why are read-only permissions appropriate for Config Server when it only clones/fetches the repository?
+5. What does TLS protect, and which mechanisms does it not replace?
+6. Which two sides of a connection do an SSH private key and an SSH host key verify?
+7. Why shouldn't all Config Clients share a single broker principal?
+8. How should the `busrefresh`, `busenv`, and `busshutdown` endpoints be authorized?
+9. When Config Server decrypts a `{cipher}` value, why does the client still need TLS and authorization?
+10. If a client's token is exposed, what layers of control prevent the client from reading secrets belonging to other services?
 
-Hãy dựng một môi trường staging có Config Server, hai Config Client với danh tính riêng, Git repository riêng và broker. Cấu hình client thứ nhất chỉ được đọc cấu hình của chính nó; thử yêu cầu application thứ hai và xác nhận bị từ chối. Tiếp đó, dùng Git deploy identity read-only và kiểm tra Config Server không thể push. Bật TLS cho Config Server và broker, kiểm tra certificate validation. Cuối cùng, cấp quyền Bus refresh cho operator role, thử gọi endpoint từ monitoring identity và xác nhận bị từ chối. Ghi lại audit event và xác minh log không chứa credentials hoặc secret plaintext.
+Set up a staging environment with Config Server, two Config Clients with separate identities, a private Git repository, and a broker. Configure the first client to read only its own configuration; try requesting the second application and verify it is denied. Next, use a read-only Git deploy identity and verify Config Server cannot push. Enable TLS for Config Server and the broker, and verify certificate validation. Finally, grant Bus refresh permission to an operator role, try calling the endpoint from a monitoring identity, and verify it is denied. Record audit events and verify logs contain no credentials or plaintext secrets.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Security](https://docs.spring.io/spring-cloud-config/reference/server/security.html)
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
@@ -455,4 +455,3 @@ Hãy dựng một môi trường staging có Config Server, hai Config Client v�
 - [Spring Cloud Stream — Kafka Security Configuration](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-binder/security-config.html)
 - [Spring Boot — Actuator Endpoint Security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Spring Security — OAuth2](https://docs.spring.io/spring-security/reference/servlet/oauth2/)
-

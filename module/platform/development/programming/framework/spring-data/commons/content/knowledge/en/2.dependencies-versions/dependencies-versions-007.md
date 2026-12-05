@@ -1,36 +1,36 @@
-# Quản lý dependency tùy chọn cho reactive, Querydsl, web và Kotlin
+# Managing Optional Dependencies for Reactive, Querydsl, Web, and Kotlin
 
-Spring Data Commons cung cấp nhiều abstraction dùng chung, nhưng một ứng dụng không nhất thiết sử dụng tất cả các nhánh tích hợp của nó. Ứng dụng Java đồng bộ có thể không cần coroutine; một tác vụ chạy nền có thể không cần web; repository dùng derived queries có thể không cần Querydsl.
+Spring Data Commons provides many shared abstractions, yet an application does not necessarily use all of its integration branches. A synchronous Java application might not need coroutines; a background job might not need web support; a repository using derived queries might not need Querydsl.
 
-Quản lý dependency tùy chọn là xác định tính năng nào thực sự cần, thành phần nào cung cấp tính năng đó, dependency nào phải có lúc build hoặc lúc chạy và nguồn nào quản lý phiên bản. Việc một API có mặt trong Commons không tự biến mọi store module thành một implementation của API đó.
+Managing optional dependencies means identifying which features are actually required, which components supply them, which dependencies must be present at build time or runtime, and which source manages their versions. An API appearing in Commons does not automatically turn every store module into an implementation of that API.
 
-Bài học thuộc chương **Phụ thuộc và phiên bản**, tập trung vào bốn nhóm tích hợp: reactive, Querydsl, web và Kotlin. Các đoạn cấu hình là những phần minh họa cho từng nhu cầu; phiên bản phải được quản lý theo bộ dependency và module thực tế của dự án.
+This lesson belongs to the **Dependencies and Versions** chapter and focuses on four integration groups: reactive, Querydsl, web, and Kotlin. The configuration snippets illustrate individual needs; versions must be managed according to the project's actual dependency set and modules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tính năng tùy chọn với dependency bắt buộc khi đã chọn tính năng đó.
-- Phân biệt Maven `optional`, scope dependency và cách khai báo theo configuration của Gradle.
-- Xác định vai trò của Reactor, reactive store module và driver.
-- Tách dependency Querydsl dùng lúc chạy khỏi annotation processor dùng để sinh kiểu truy vấn.
-- Xác định những gì web support của Spring Data hỗ trợ và những gì ứng dụng phải cấu hình riêng.
-- Chọn dependency Kotlin cơ bản, reflection và coroutine theo đúng nhu cầu.
-- Nhận diện lỗi do thiếu dependency, sai classpath, code generation hoặc sai khả năng hỗ trợ của store.
+- Distinguish optional features from dependencies that become mandatory once that feature is chosen.
+- Distinguish Maven `optional`, dependency scopes, and Gradle configuration-based declarations.
+- Identify the roles of Reactor, reactive store modules, and drivers.
+- Separate Querydsl runtime dependencies from annotation processors used to generate query types.
+- Identify what Spring Data web support provides and what the application must configure separately.
+- Choose base Kotlin, reflection, and coroutine dependencies according to actual needs.
+- Recognize errors caused by missing dependencies, wrong classpaths, code generation, or missing store support.
 
-## 2. “Tùy chọn” có nhiều nghĩa khác nhau
+## 2. "Optional" Has Several Different Meanings
 
-### 2.1. Tùy chọn đối với người không dùng tính năng
+### 2.1. Optional for Consumers Who Do Not Use the Feature
 
-Một ứng dụng chỉ dùng repository đồng bộ không cần thêm Reactor chỉ vì Commons có các API reactive. Một ứng dụng không phục vụ HTTP không cần thêm web stack chỉ để dùng `PageRequest` hoặc `Sort` trong service.
+An application using only synchronous repositories does not need to add Reactor merely because Commons contains reactive APIs. An application that does not serve HTTP does not need to add a web stack merely to use `PageRequest` or `Sort` in a service.
 
-Nhưng khi ứng dụng đã sử dụng một public API có kiểu `Mono`, `Predicate` của Querydsl hoặc `Flow`, thư viện định nghĩa kiểu đó phải có ở những classpath liên quan. Đối với tính năng đã chọn, dependency này không còn là thứ có thể bỏ tùy ý.
+However, once an application uses a public API with types such as `Mono`, Querydsl's `Predicate`, or `Flow`, the library defining that type must be present on the relevant classpaths. For the chosen feature, this dependency is no longer something you can arbitrarily omit.
 
-### 2.2. Dependency tùy chọn trong metadata của thư viện
+### 2.2. Optional Dependencies in Library Metadata
 
-Trong Maven, `<optional>true</optional>` diễn đạt rằng dependency không được kéo bắc cầu tới dự án tiêu thụ theo cách mặc định như một dependency thông thường. Nó không có nghĩa là dependency ấy không cần thiết khi tính năng tương ứng được sử dụng.
+In Maven, `<optional>true</optional>` expresses that a dependency is not propagated transitively to consuming projects by default as an ordinary dependency would be. It does not mean that dependency is unnecessary when the corresponding feature is used.
 
-Ví dụ sau có thể xuất hiện trong một thư viện cung cấp phần tích hợp Reactor. Giả định dependency management của thư viện đã cung cấp phiên bản Reactor phù hợp:
+The following example may appear in a library providing Reactor integration. It assumes the library's dependency management already supplies an appropriate Reactor version:
 
 ```xml
 <dependency>
@@ -40,60 +40,60 @@ Ví dụ sau có thể xuất hiện trong một thư viện cung cấp phần t
 </dependency>
 ```
 
-Thư viện vẫn cần Reactor để biên dịch phần mã sử dụng Reactor. Ứng dụng tiêu thụ muốn dùng phần tích hợp đó phải có dependency cần thiết trong cấu hình của mình.
+The library still needs Reactor to compile the code using Reactor. A consuming application wanting to use that integration must include the needed dependency in its own configuration.
 
-Nếu public API của thư viện trả về `Mono<Customer>`, ứng dụng tiêu thụ API đó cần nhìn thấy cả kiểu `Mono`. Đánh dấu dependency là optional không che được sự phụ thuộc đã thể hiện trong chữ ký phương thức.
+If the library's public API returns `Mono<Customer>`, an application consuming that API must also see the `Mono` type. Marking the dependency optional does not hide a dependency exposed in the method signature.
 
-### 2.3. Dependency chỉ có lúc biên dịch là một lựa chọn khác
+### 2.3. Compile-Only Dependencies Are a Different Choice
 
-| Cơ chế | Ý nghĩa chính | Điều không được suy ra |
+| Mechanism | Primary meaning | What must not be inferred |
 | --- | --- | --- |
-| Maven `optional` | Giới hạn việc truyền dependency bắc cầu tới bên tiêu thụ | Tính năng vẫn chạy được khi thiếu thư viện lúc runtime |
-| Maven `provided` | Biên dịch với dependency, kỳ vọng môi trường cung cấp khi chạy | Mọi môi trường triển khai đều tự có dependency đó |
-| Gradle `implementation` | Dependency tham gia implementation và runtime theo mô hình configuration | Phiên bản đã tự tương thích với toàn bộ hệ thống |
-| Gradle `api` | Trong mô hình Java Library, dependency còn được công bố cho bên tiêu thụ API | Chỉ cần có kiểu là implementation tương ứng đã tồn tại |
-| Gradle `compileOnly` | Dependency có ở compile classpath, không mặc định đi vào runtime | Tương đương hoàn toàn với Maven `optional` |
-| Annotation processor hoặc công cụ sinh mã | Chạy trong quá trình build để tạo mã hoặc metadata | Thay thế dependency API/runtime được mã sinh ra sử dụng |
-| Dependency test | Phục vụ kiểm thử theo scope hoặc configuration | Ứng dụng đóng gói cũng có dependency đó |
+| Maven `optional` | Restricts transitive propagation of the dependency to consumers | That the feature still runs when the library is missing at runtime |
+| Maven `provided` | Compiles against the dependency, expecting the runtime environment to supply it | That every deployment environment automatically supplies that dependency |
+| Gradle `implementation` | Dependency participates in implementation and runtime per configuration rules | That the version is automatically compatible with the entire system |
+| Gradle `api` | In the Java Library model, the dependency is also exposed to API consumers | That merely having the type means a corresponding implementation exists |
+| Gradle `compileOnly` | Dependency is on the compile classpath, not added to runtime by default | Complete equivalence with Maven `optional` |
+| Annotation processor or code generator | Runs during build to generate code or metadata | Replaces API/runtime dependencies used by the generated code |
+| Test dependency | Serves testing under a test scope or configuration | That the packaged application also includes that dependency |
 
-Đặc biệt, không dùng `compileOnly` để làm một dependency “có vẻ tùy chọn” nếu mã runtime luôn trực tiếp sử dụng nó. Việc biên dịch thành công có thể chỉ trì hoãn lỗi đến lúc chạy.
+In particular, do not use `compileOnly` to make a dependency "look optional" if runtime code always uses it directly. Successful compilation may simply delay the failure until runtime.
 
-## 3. Lập bản đồ tính năng trước khi thêm thư viện
+## 3. Map Out Features Before Adding Libraries
 
-| Nhóm tính năng | Các thành phần thường liên quan | Cần quyết định trước |
+| Feature group | Commonly involved components | What to decide upfront |
 | --- | --- | --- |
-| Reactive | API reactive trong Commons, Reactor hoặc thư viện kiểu reactive liên quan, reactive store module, driver | Store có đường truy cập reactive phù hợp không? |
-| Querydsl | API Querydsl, tích hợp của store, kiểu Q được sinh và công cụ sinh mã | Cần module Querydsl nào, processor nào và namespace nào? |
-| Web | Spring MVC hoặc WebFlux, hỗ trợ argument binding, có thể thêm HATEOAS hoặc Querydsl web binding | Cần tính năng web nào, trên stack nào? |
-| Kotlin | Kotlin standard library, reflection khi cần, compiler/plugin; coroutine nếu sử dụng | Chỉ viết Kotlin hay còn dùng repository coroutine? |
+| Reactive | Reactive APIs in Commons, Reactor or related reactive types, reactive store module, driver | Does the store have a suitable reactive access path? |
+| Querydsl | Querydsl API, store integration, generated Q-types, and code-generation tool | Which Querydsl module, processor, and namespace are needed? |
+| Web | Spring MVC or WebFlux, argument-binding support, optionally HATEOAS or Querydsl web binding | Which web features are needed, and on which stack? |
+| Kotlin | Kotlin standard library, reflection when needed, compiler/plugins; coroutines if used | Just writing Kotlin, or also using coroutine repositories? |
 
-Mỗi nhánh có ba điều kiện độc lập:
+Each branch has three independent conditions:
 
-1. **Có dependency:** các lớp cần thiết xuất hiện ở classpath phù hợp.
-2. **Có implementation và khả năng hỗ trợ:** module đã chọn thực hiện tính năng đó.
-3. **Có cấu hình:** ứng dụng kích hoạt, ánh xạ và kết nối các thành phần đúng cách.
+1. **Dependencies present:** required classes appear on the right classpaths.
+2. **Implementation and support present:** the chosen module implements that feature.
+3. **Configuration present:** the application enables, maps, and wires components properly.
 
-Thiếu một trong ba điều kiện vẫn có thể làm tính năng không hoạt động. Không nên phản ứng với mọi lỗi bằng cách thêm một JAR bất kỳ có tên gần giống API đang thiếu.
+Missing any one of the three can keep the feature from working. Do not react to every failure by adding an arbitrary JAR whose name resembles the missing API.
 
-## 4. Reactive: kiểu dữ liệu không thay thế đường truy cập dữ liệu
+## 4. Reactive: Data Types Do Not Replace a Data-Access Path
 
-### 4.1. Những lớp thành phần cần phân biệt
+### 4.1. Component Layers to Distinguish
 
-Trong một ứng dụng Spring Data dùng Reactor, có thể gặp:
+In a Spring Data application using Reactor, you may encounter:
 
-- Các abstraction repository reactive của Spring Data Commons.
-- Các kiểu như `Mono` và `Flux` của Reactor.
-- Store module hỗ trợ repository reactive.
-- Driver và cơ chế truy cập dữ liệu reactive phù hợp.
-- WebFlux nếu ứng dụng còn cần tầng HTTP theo mô hình đó.
+- Reactive repository abstractions from Spring Data Commons.
+- Reactor types such as `Mono` and `Flux`.
+- A store module supporting reactive repositories.
+- A matching reactive driver and data-access mechanism.
+- WebFlux if the application also needs an HTTP layer on that model.
 
-Reactor cung cấp kiểu dữ liệu và toán tử reactive; Reactor không tự cung cấp khả năng lưu MongoDB, truy cập SQL hoặc tạo repository cho mọi store.
+Reactor supplies reactive data types and operators; Reactor does not itself provide MongoDB persistence, SQL access, or repository support for arbitrary stores.
 
-Tương tự, `ReactiveCrudRepository` là hợp đồng repository. Để tạo bean thực thi hợp đồng, ứng dụng cần store module có hỗ trợ, mapping và cấu hình tương ứng.
+Similarly, `ReactiveCrudRepository` is a repository contract. To create a bean executing that contract, the application needs a supporting store module, mappings, and corresponding configuration.
 
-### 4.2. Chọn dependency theo đường sử dụng
+### 4.2. Choose Dependencies by Usage Path
 
-Với ứng dụng Boot cần repository MongoDB reactive, một khai báo Maven có thể là:
+For a Boot application needing reactive MongoDB repositories, a Maven declaration might be:
 
 ```xml
 <dependency>
@@ -102,71 +102,71 @@ Với ứng dụng Boot cần repository MongoDB reactive, một khai báo Maven
 </dependency>
 ```
 
-Giả định dependency management của Boot đã được cấu hình. Starter đưa vào bộ dependency phục vụ hướng tích hợp đó; hãy xem dependency graph để xác nhận các thành phần thực tế và phiên bản.
+This assumes Boot dependency management is already configured. The starter brings in the dependency set serving that integration path; inspect the dependency graph to confirm actual components and versions.
 
-Nếu ứng dụng là worker đọc ghi dữ liệu mà không cung cấp HTTP, không cần thêm starter web chỉ để có repository reactive. Nếu ứng dụng cần endpoint WebFlux, tầng web là một lựa chọn bổ sung với cấu hình riêng.
+If the application is a data-processing worker serving no HTTP endpoints, do not add a web starter just to have reactive repositories. If the application needs WebFlux endpoints, the web layer is an additional choice with its own configuration.
 
-Với dữ liệu quan hệ, cần phân biệt hướng JPA/JDBC đồng bộ với hướng truy cập reactive được module phù hợp hỗ trợ, chẳng hạn R2DBC. Thêm Reactor bên cạnh JPA không làm JPA tự trở thành một persistence API non-blocking.
+For relational data, distinguish the synchronous JPA/JDBC approach from reactive access supported by a suitable module such as R2DBC. Adding Reactor alongside JPA does not make JPA a non-blocking persistence API.
 
-### 4.3. Bọc mã đồng bộ không tạo driver reactive
+### 4.3. Wrapping Synchronous Code Does Not Create a Reactive Driver
 
-Xét ý tưởng sau:
+Consider the following idea:
 
 ```java
 Mono<Customer> result = Mono.fromCallable(
         () -> blockingRepository.findById(id).orElseThrow());
 ```
 
-Đây vẫn là thao tác repository đồng bộ được đặt trong một publisher. Khi được thực thi, nó vẫn có thể chặn thread. Muốn sử dụng cách thích nghi này có chủ đích, ứng dụng phải quản lý scheduler và tài nguyên phù hợp; nó không tương đương thay persistence layer bằng driver reactive.
+This remains a synchronous repository operation placed inside a publisher. When executed, it can still block threads. To use this adaptation intentionally, the application must manage schedulers and resources properly; it is not equivalent to replacing the persistence layer with a reactive driver.
 
-Việc đổi kiểu trả về của service sang `Mono` cũng không chứng minh giao dịch, propagation ngữ cảnh và auditing đã chuyển đúng sang mô hình reactive.
+Changing a service return type to `Mono` also does not prove that transactions, context propagation, and auditing have properly transitioned to the reactive model.
 
-### 4.4. Kiểm tra cả ngữ cảnh thực thi
+### 4.4. Inspect the Execution Context as Well
 
-Nếu ứng dụng dùng auditing chủ thể trong luồng reactive, cần cơ chế cung cấp chủ thể phù hợp với luồng đó. Không mặc định cách lấy người dùng qua thread-local của một luồng đồng bộ sẽ hoạt động nguyên trạng trong mọi pipeline reactive.
+If the application uses auditor/principal auditing in a reactive flow, an auditor-providing mechanism suited to that flow is needed. Do not assume that reading a user via a synchronous thread-local works unchanged across every reactive pipeline.
 
-Nếu dùng giao dịch reactive, phải có hỗ trợ và transaction manager phù hợp với tài nguyên reactive. Sự hiện diện của annotation giao dịch chưa đủ để kết luận mọi publisher được gọi đã nằm trong ranh giới giao dịch mong muốn.
+If using reactive transactions, reactive-compatible transaction support and a matching transaction manager must be present. Presence of a transaction annotation is not enough to conclude every invoked publisher executes within the desired transaction boundary.
 
-## 5. Querydsl: tách API, tích hợp store và mã được sinh
+## 5. Querydsl: Separating API, Store Integration, and Generated Code
 
-### 5.1. Querydsl phục vụ điều gì?
+### 5.1. What Does Querydsl Serve?
 
-Querydsl cho phép biểu diễn truy vấn bằng các kiểu Java thay vì chỉ nối chuỗi. Trong cách sử dụng phổ biến với mô hình miền, quá trình build sinh ra các kiểu Q, chẳng hạn `QCustomer`, chứa các đường dẫn thuộc tính có kiểu.
+Querydsl allows expressing queries using Java types instead of plain string concatenation. In common usage with a domain model, the build generates Q-types, such as `QCustomer`, containing typed property paths.
 
-Một số module Spring Data tích hợp Querydsl qua các abstraction như `QuerydslPredicateExecutor`. Commons cung cấp phần hợp đồng và hạ tầng liên quan, còn mức hỗ trợ thực tế phụ thuộc store module và phiên bản.
+Several Spring Data modules integrate Querydsl via abstractions such as `QuerydslPredicateExecutor`. Commons provides the shared contracts and related infrastructure, while actual support depends on the store module and version.
 
-Không mặc định mọi repository đều có thể thêm `QuerydslPredicateExecutor` rồi chạy đầy đủ mọi phép truy vấn Querydsl.
+Do not assume every repository can simply add `QuerydslPredicateExecutor` and execute every Querydsl query operation.
 
-### 5.2. Ba nhóm dependency cần quản lý riêng
+### 5.2. Three Dependency Groups to Manage Separately
 
-| Nhóm | Vai trò | Ví dụ nội dung |
+| Group | Role | Example contents |
 | --- | --- | --- |
-| API và thư viện truy vấn | Cung cấp các kiểu được mã ứng dụng, tích hợp và mã sinh ra sử dụng | `Predicate`, đường dẫn kiểu dữ liệu và API Querydsl theo công nghệ |
-| Tích hợp store | Chuyển predicate và thao tác repository thành truy vấn phù hợp | Implementation Querydsl mà module Spring Data hỗ trợ |
-| Sinh mã | Tạo các kiểu Q từ mô hình nguồn | Annotation processor, cấu hình build và thư mục generated sources |
+| Query API and library | Provides types used by application code, integration, and generated code | `Predicate`, typed property paths, and technology-specific Querydsl API |
+| Store integration | Translates predicates and repository calls into appropriate queries | Querydsl implementation supported by the Spring Data module |
+| Code generation | Generates Q-types from domain source models | Annotation processor, build config, and generated sources directory |
 
-Với JPA, các artifact thường được xem xét gồm `querydsl-jpa` và `querydsl-apt`, cùng API liên quan. Artifact, namespace, classifier và processor cụ thể phải phù hợp dòng Querydsl, JPA và công cụ build đang dùng.
+For JPA, commonly examined artifacts include `querydsl-jpa` and `querydsl-apt`, along with related APIs. Specific artifacts, namespaces, classifiers, and processors must match the Querydsl line, JPA line, and build tool in use.
 
-Không sao chép nguyên cấu hình processor từ một dự án khác khi dự án đang sử dụng namespace hoặc thế hệ nền tảng khác. Bộ xử lý dành cho một mô hình annotation không tự nhận biết mọi mô hình còn lại.
+Do not copy a processor configuration verbatim from another project when your project uses a different namespace or platform generation. A processor written for one annotation model does not automatically recognize all others.
 
-### 5.3. Vì sao có dependency mà vẫn thiếu `QCustomer`?
+### 5.3. Why Is `QCustomer` Still Missing Even When Dependencies Are Present?
 
-`QCustomer` thường không phải lớp được tải từ dependency Commons. Nó được tạo từ mô hình `Customer` của chính dự án.
+`QCustomer` is usually not a class downloaded from the Commons dependency. It is generated from the project's own `Customer` model.
 
-Nếu trình biên dịch báo không tìm thấy `QCustomer`, hãy kiểm tra:
+If the compiler reports `QCustomer` cannot be found, check:
 
-1. Processor có được khai báo ở đúng cấu hình dành cho annotation processing không?
-2. Processor có hỗ trợ annotation và namespace của mô hình không?
-3. Mô hình cần xử lý có nằm trong source set hoặc module mà processor nhìn thấy không?
-4. Build có thực sự chạy bước sinh mã không?
-5. Generated sources có tham gia bước biên dịch cần dùng chúng không?
-6. IDE và CI có thống nhất cách sinh mã không?
+1. Is the processor declared in the proper annotation-processing configuration?
+2. Does the processor support the model's annotations and namespace?
+3. Is the target model located in a source set or module visible to the processor?
+4. Did the build actually execute the code-generation step?
+5. Are generated sources included in the compilation step that needs them?
+6. Do the IDE and CI agree on how code generation runs?
 
-Chỉ thêm thư viện Querydsl runtime không bảo đảm processor sẽ tự chạy. Ngược lại, chỉ có processor cũng không bảo đảm ứng dụng runtime có các lớp mà mã Q hoặc tích hợp store cần sử dụng.
+Adding only the Querydsl runtime library does not guarantee the processor runs automatically. Conversely, having only the processor does not guarantee runtime has the classes required by generated Q-code or store integration.
 
-### 5.4. Ví dụ ý nghĩa của mã truy vấn
+### 5.4. Example of Query Code Intent
 
-Giả sử store module hỗ trợ tích hợp Querydsl, repository có `QuerydslPredicateExecutor<Customer>` và build đã sinh `QCustomer` với thuộc tính boolean `active`:
+Suppose the store module supports Querydsl integration, the repository includes `QuerydslPredicateExecutor<Customer>`, and the build generated `QCustomer` with a boolean `active` property:
 
 ```java
 QCustomer customer = QCustomer.customer;
@@ -175,50 +175,50 @@ Iterable<Customer> activeCustomers =
         customerRepository.findAll(customer.active.isTrue());
 ```
 
-Đoạn mã cho thấy predicate được xây dựng từ kiểu Q. Nó không thay thế cấu hình mapping, chỉ mục hoặc dependency tích hợp của store.
+This snippet shows a predicate built from a Q-type. It does not replace store mapping configuration, indexes, or integration dependencies.
 
-Khi đổi mô hình miền, các kiểu Q phải được sinh lại. Nếu mã Q cũ chỉ còn trong máy của một thành viên, IDE có thể chạy được trong khi clean build trên CI thất bại. Vì vậy, quy trình build phải tự tạo được các đầu ra cần thiết từ mã nguồn và cấu hình đã lưu.
+When modifying the domain model, Q-types must be regenerated. If stale Q-code exists only on one developer's machine, the IDE may work while a clean CI build fails. Hence, the build process itself must generate required outputs from committed source and configuration.
 
-### 5.5. Querydsl với Kotlin cần xem cả chuỗi sinh mã
+### 5.5. Querydsl with Kotlin Requires Checking the Entire Generation Chain
 
-Nếu mô hình nguồn viết bằng Kotlin, annotation processor Java không mặc định xử lý trực tiếp mã Kotlin theo cùng cách xử lý Java. Cần chọn cơ chế phù hợp, chẳng hạn cấu hình kapt khi bộ processor và dự án hỗ trợ cách đó.
+If domain source models are written in Kotlin, Java annotation processors do not by default process Kotlin code directly in the same way as Java. Choose an appropriate mechanism, such as configuring kapt when the processor and project support that approach.
 
-Không coi kapt và KSP là hai tên thay thế cho cùng một công cụ. KSP cần processor hoặc tích hợp tương thích với nó. Hãy kiểm tra khả năng của bộ sinh mã đã chọn trước khi thay cấu hình build.
+Do not treat kapt and KSP as two names for the same tool. KSP requires a processor or integration compatible with KSP. Check the capabilities of the chosen code generator before altering build configuration.
 
-## 6. Web: tách kiểu phân trang khỏi tích hợp HTTP
+## 6. Web: Separating Pagination Types from HTTP Integration
 
-### 6.1. Dùng `Pageable` không bắt buộc phải có web
+### 6.1. Using `Pageable` Does Not Require Web Support
 
-`Pageable`, `PageRequest`, `Page`, `Slice` và `Sort` có thể được sử dụng trực tiếp trong service hoặc tác vụ nền. Chúng không yêu cầu ứng dụng phải cung cấp HTTP endpoint.
+`Pageable`, `PageRequest`, `Page`, `Slice`, and `Sort` can be used directly in services or background jobs. They do not require the application to expose HTTP endpoints.
 
-Web support là tầng thích nghi bổ sung. Ví dụ, một argument resolver có thể chuyển các tham số HTTP như `page`, `size` và `sort` thành `Pageable` hoặc `Sort` cho controller.
+Web support is an additional adaptation layer. For example, an argument resolver can turn HTTP parameters such as `page`, `size`, and `sort` into a `Pageable` or `Sort` for a controller.
 
 ```text
-Tham số HTTP
+HTTP parameters
     |
     v
-Argument resolver của web stack
+Web stack argument resolver
     |
     v
 Pageable / Sort
     |
     v
-Service hoặc repository hỗ trợ thao tác tương ứng
+Service or repository supporting the corresponding operation
 ```
 
-Có kiểu `Pageable` trên classpath chưa chứng minh web stack đã đăng ký resolver để tạo ra nó từ request.
+Having `Pageable` on the classpath does not prove the web stack has registered a resolver to construct it from requests.
 
-### 6.2. Chọn đúng Spring MVC hoặc WebFlux
+### 6.2. Choose Spring MVC or WebFlux Correctly
 
-Một controller Spring MVC và một handler WebFlux hoạt động trên hạ tầng khác nhau. Cần sử dụng cơ chế cấu hình và resolver phù hợp với stack, module và phiên bản của ứng dụng.
+A Spring MVC controller and a WebFlux handler operate on different infrastructure. Use configuration and resolver mechanisms matching the application's stack, modules, and version.
 
-Trong hướng tích hợp Spring MVC, có thể gặp annotation `@EnableSpringDataWebSupport` để bật hỗ trợ web của Spring Data. Với ứng dụng Boot, một phần cấu hình có thể được cung cấp qua auto-configuration khi đáp ứng các điều kiện liên quan.
+In Spring MVC integration, you may encounter `@EnableSpringDataWebSupport` to enable Spring Data web support. In Boot applications, part of the configuration may be supplied via auto-configuration when relevant conditions are satisfied.
 
-Hãy xác định ứng dụng đang dựa vào auto-configuration hay cấu hình tường minh trước khi thêm annotation hoặc resolver thủ công. Việc đăng ký lại thành phần có thể thay đổi hoặc trùng cấu hình mặc định. Với WebFlux, kiểm tra riêng cơ chế hỗ trợ tương ứng; không suy ra một cấu hình MVC được áp dụng nguyên trạng cho reactive web stack.
+Determine whether the application relies on auto-configuration or explicit configuration before manually adding annotations or resolvers. Re-registering components can alter or duplicate default configuration. For WebFlux, separately verify its corresponding support mechanism; do not assume an MVC setup applies verbatim to the reactive web stack.
 
-### 6.3. Ví dụ controller nhận phân trang
+### 6.3. Example Controller Receiving Pagination
 
-Giả sử ứng dụng MVC đã cấu hình argument resolver, repository hỗ trợ truy vấn và có kiểu projection `CustomerSummary`:
+Suppose an MVC application has configured the argument resolver, the repository supports the query, and a `CustomerSummary` projection type exists:
 
 ```java
 @GetMapping("/customers")
@@ -227,71 +227,71 @@ public Page<CustomerSummary> list(Pageable pageable) {
 }
 ```
 
-Một request có thể mang ý nghĩa:
+A request might mean:
 
 ```text
 GET /customers?page=0&size=20&sort=email,asc
 ```
 
-Các tên tham số và cách đánh số trang cần được đối chiếu cấu hình thực tế. Hỗ trợ binding không tự xác định toàn bộ hợp đồng API của ứng dụng.
+Parameter names and page numbering must be checked against actual configuration. Binding support does not define the entire application API contract on its own.
 
-Cần quyết định giới hạn kích thước trang, trường sắp xếp cho phép và cách xử lý đầu vào không hợp lệ. Phần này vừa bảo vệ tính nhất quán của API vừa tránh để client phụ thuộc vào mọi thuộc tính persistence.
+You must decide page-size limits, allowed sort fields, and invalid-input handling. This protects API consistency and prevents clients from coupling to arbitrary persistence properties.
 
-Khi trả kết quả phân trang qua HTTP, hãy chọn hình dạng phản hồi có chủ đích, chẳng hạn DTO của ứng dụng hoặc cơ chế biểu diễn được phiên bản thư viện hỗ trợ. Không nên coi mọi chi tiết JSON của một implementation nội bộ như `PageImpl` là hợp đồng bất biến giữa các lần nâng cấp.
+When returning paginated results over HTTP, choose an intentional response shape—such as an application DTO or a representation mechanism supported by the library version. Do not treat every JSON detail of an internal implementation such as `PageImpl` as an immutable contract across upgrades.
 
-### 6.4. Spring Data web support không đồng nghĩa Spring Data REST
+### 6.4. Spring Data Web Support Is Not Spring Data REST
 
-Web support có thể cung cấp chuyển đổi kiểu và binding đối số. Spring Data REST là một hướng tích hợp khác để đưa repository ra tài nguyên HTTP theo cơ chế của nó.
+Web support can provide type conversion and argument binding. Spring Data REST is a separate integration path that exposes repositories as HTTP resources using its own mechanisms.
 
-Chỉ thêm Commons và bật web support không tự tạo toàn bộ CRUD endpoint cho mọi repository. Tương tự, không cần đưa Spring Data REST vào ứng dụng chỉ để nhận `Pageable` trong một controller do ứng dụng tự viết.
+Merely adding Commons and enabling web support does not generate full CRUD endpoints for every repository. Likewise, do not pull Spring Data REST into an application just to accept `Pageable` in a custom controller you wrote yourself.
 
-Nếu cần biểu diễn liên kết và tài nguyên theo HATEOAS, đó là nhu cầu bổ sung cần dependency và cấu hình phù hợp. Không thêm toàn bộ nhóm web mở rộng khi ứng dụng chỉ cần một chức năng binding nhỏ.
+If you need HATEOAS links and resource representations, that is an additional requirement needing appropriate dependencies and configuration. Do not add an entire web-extension suite when the application only needs lightweight argument binding.
 
-### 6.5. Domain conversion và Querydsl web binding là các lựa chọn bổ sung
+### 6.5. Domain Conversion and Querydsl Web Binding Are Optional Extensions
 
-Một số cấu hình web hỗ trợ chuyển giá trị ID thành đối tượng miền hoặc binding request thành Querydsl predicate. Những khả năng này phụ thuộc điều kiện hỗ trợ và cấu hình cụ thể.
+Some web configurations support converting ID values into domain objects or binding requests into Querydsl predicates. These capabilities depend on specific support conditions and configuration.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Chuyển ID thành đối tượng không tự thực hiện kiểm tra quyền truy cập đối tượng.
-- Bind request thành predicate không tự xác định danh sách trường mà client được phép tìm kiếm.
-- Có Querydsl trên classpath không chứng minh store module thực thi được mọi predicate mà tầng web tạo ra.
+- Converting an ID into an object does not automatically perform authorization checks on that object.
+- Binding a request into a predicate does not automatically restrict which fields a client is allowed to search.
+- Having Querydsl on the classpath does not prove the store module can execute every predicate generated by the web layer.
 
-Nếu tính năng chỉ cần vài bộ lọc nghiệp vụ cố định, DTO đầu vào và logic chuyển điều kiện tường minh có thể tạo hợp đồng rõ ràng hơn. Nếu dùng Querydsl binding, hãy cấu hình phạm vi thuộc tính và quy tắc binding theo đúng nhu cầu.
+If a feature needs only a few fixed business filters, an input DTO and explicit criteria-mapping logic can produce a clearer contract. If using Querydsl binding, configure property allowlists and binding rules strictly according to needs.
 
-## 7. Kotlin: tách ngôn ngữ, reflection và coroutine
+## 7. Kotlin: Separating Language, Reflection, and Coroutines
 
-### 7.1. Kotlin cơ bản không đồng nghĩa reactive
+### 7.1. Basic Kotlin Does Not Mean Reactive
 
-Một ứng dụng viết bằng Kotlin vẫn có thể dùng repository đồng bộ. Không cần thêm coroutine hoặc WebFlux chỉ vì mã nguồn có đuôi `.kt`.
+An application written in Kotlin can still use synchronous repositories. There is no need to add coroutines or WebFlux just because source files end in `.kt`.
 
-Các thành phần thường cần xem xét là:
+Components commonly needing attention are:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Kotlin compiler và plugin build | Biên dịch mã Kotlin, quản lý các tùy chọn ngôn ngữ và JVM target |
-| Kotlin standard library | Cung cấp các kiểu và tiện ích runtime của Kotlin |
-| `kotlin-reflect` | Cung cấp reflection Kotlin cho những cơ chế introspection cần nó |
-| Plugin theo nhu cầu framework | Hỗ trợ các yêu cầu như mở lớp hoặc tạo constructor trong những trường hợp phù hợp |
-| Coroutine libraries | Cung cấp `Flow`, coroutine và khả năng tích hợp reactive khi sử dụng |
+| Kotlin compiler and build plugin | Compiles Kotlin code, manages language options and JVM target |
+| Kotlin standard library | Provides Kotlin runtime types and utilities |
+| `kotlin-reflect` | Provides Kotlin reflection for introspection mechanisms that need it |
+| Framework-oriented plugins | Supports requirements such as opening classes or generating constructors where needed |
+| Coroutine libraries | Provides `Flow`, coroutines, and reactive integration when used |
 
-Trong mô hình Kotlin mà Spring Data dùng reflection để hiểu constructor, thuộc tính hoặc thông tin kiểu, cần cung cấp `kotlin-reflect` theo yêu cầu của dòng tích hợp đang dùng. Có compiler Kotlin không đồng nghĩa runtime đã có thư viện reflection.
+In Kotlin setups where Spring Data uses reflection to inspect constructors, properties, or type metadata, `kotlin-reflect` must be provided as required by the active integration line. Having the Kotlin compiler does not mean runtime includes the reflection library.
 
-Các plugin phục vụ Spring hoặc JPA là những lựa chọn giải quyết yêu cầu cụ thể. Không áp dụng nguyên cấu hình JPA cho mọi loại store chỉ vì cùng viết bằng Kotlin.
+Plugins serving Spring or JPA solve specific requirements. Do not apply a JPA configuration verbatim to every store type just because everything is written in Kotlin.
 
-### 7.2. Constructor, nullability và mapping vẫn là công việc của store
+### 7.2. Constructors, Nullability, and Mapping Remain the Store's Job
 
-Kotlin cho phép thể hiện thuộc tính nullable, giá trị mặc định và mô hình bất biến. Spring Data có các cơ chế hỗ trợ mô hình Kotlin, nhưng việc khởi tạo và ánh xạ đối tượng còn phụ thuộc metadata và store module.
+Kotlin supports expressing nullable properties, default values, and immutable models. Spring Data includes mechanisms supporting Kotlin models, yet object instantiation and mapping still depend on metadata and the store module.
 
-Khi dùng một `data class` hoặc constructor có giá trị mặc định, hãy kiểm tra cách dữ liệu thiếu trường, giá trị `null`, ID và các trường auditing được ánh xạ. Đừng suy ra mọi constructor Kotlin đều có cùng hành vi trên mọi store.
+When using a `data class` or constructors with default values, test how missing fields, `null` values, IDs, and auditing fields are mapped. Do not assume every Kotlin constructor behaves identically across all stores.
 
-Một thuộc tính khai báo non-null cũng không tự sửa dữ liệu `null` đã tồn tại trong kho. Ràng buộc mô hình nguồn cần đi cùng dữ liệu và quy tắc mapping tương ứng.
+Declaring a non-null property also does not fix `null` values already sitting in the datastore. Source model constraints must align with actual data and corresponding mapping rules.
 
-### 7.3. Coroutine repository cần thêm một lớp tích hợp
+### 7.3. Coroutine Repositories Require an Additional Integration Layer
 
-Các abstraction như `CoroutineCrudRepository` cho phép diễn đạt thao tác bằng `suspend` và các kiểu coroutine. Chúng cần module có hỗ trợ phù hợp; việc đổi interface không tự tạo đường truy cập dữ liệu coroutine cho mọi store.
+Abstractions such as `CoroutineCrudRepository` allow expressing operations with `suspend` and coroutine types. They require a module with matching support; changing the interface does not automatically create coroutine data-access paths for every store.
 
-Ví dụ khai báo, giả định module hỗ trợ repository coroutine và các derived query tương ứng:
+Example declaration, assuming the module supports coroutine repositories and corresponding derived queries:
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -304,22 +304,22 @@ interface CustomerRepository : CoroutineCrudRepository<Customer, String> {
 }
 ```
 
-Ở đây:
+Here:
 
-- `suspend` là đặc tính của phương thức Kotlin, không phải bằng chứng một driver bất kỳ đã non-blocking.
-- `Flow` đến từ thư viện coroutine.
-- Cách thực thi và tích hợp với dữ liệu reactive cần các thành phần tương ứng của module.
-- Kiểu `Customer?` diễn đạt khả năng không tìm thấy trong hợp đồng Kotlin.
+- `suspend` is a property of the Kotlin method, not proof that an arbitrary driver is non-blocking.
+- `Flow` comes from the coroutines library.
+- Execution and reactive-data integration require the module's corresponding components.
+- The `Customer?` type expresses the possibility of not finding a match in the Kotlin contract.
 
-### 7.4. Dependency coroutine theo nhu cầu
+### 7.4. Coroutine Dependencies as Needed
 
-Các artifact thường liên quan gồm:
+Commonly involved artifacts include:
 
-- `org.jetbrains.kotlinx:kotlinx-coroutines-core` cho coroutine và `Flow`.
-- `org.jetbrains.kotlinx:kotlinx-coroutines-reactor` khi cần tích hợp coroutine với Reactor.
-- `org.jetbrains.kotlin:kotlin-reflect` cho reflection Kotlin cần thiết theo cấu hình.
+- `org.jetbrains.kotlinx:kotlinx-coroutines-core` for coroutines and `Flow`.
+- `org.jetbrains.kotlinx:kotlinx-coroutines-reactor` when integrating coroutines with Reactor.
+- `org.jetbrains.kotlin:kotlin-reflect` for Kotlin reflection required by configuration.
 
-Trong dự án đã có dependency management phù hợp, phần khai báo Maven có thể là:
+In a project that already has proper dependency management, the Maven declarations might be:
 
 ```xml
 <dependency>
@@ -336,148 +336,148 @@ Trong dự án đã có dependency management phù hợp, phần khai báo Maven
 </dependency>
 ```
 
-Đây không phải toàn bộ build Kotlin. Vẫn cần compiler/plugin, standard library và module dữ liệu theo nhu cầu. Kiểm tra dependency graph để biết thành phần nào đã được starter hoặc dependency khác cung cấp, đồng thời xác nhận version của các thành phần ngoài phạm vi quản lý hiện có.
+This is not an entire Kotlin build. You still need the compiler/plugin, standard library, and data modules as required. Inspect the dependency graph to see what starters or other dependencies already provide, and verify versions for components outside the active management scope.
 
-Phiên bản plugin Kotlin, Kotlin runtime libraries, coroutines và JVM target có quan hệ nhưng không phải cùng một số phiên bản dùng cho tất cả. Hãy đối chiếu yêu cầu của bộ tích hợp thay vì chép một giá trị cho mọi artifact.
+Kotlin plugin versions, Kotlin runtime libraries, coroutines, and JVM target are related, yet do not share a single version number across all of them. Cross-check the integration set's requirements rather than copying one value to every artifact.
 
-## 8. Quản lý phiên bản theo nhóm trách nhiệm
+## 8. Managing Versions by Responsibility Group
 
-Nếu ứng dụng dùng Spring Boot, dependency management của Boot là điểm xuất phát hợp lý cho những dependency nằm trong phạm vi nó quản lý. Nếu không dùng Boot, phải xác định nguồn quản lý tương ứng cho Spring Data và các hệ sinh thái bổ sung.
+If the application uses Spring Boot, Boot's dependency management is a sensible starting point for dependencies within its managed scope. Without Boot, identify corresponding management sources for Spring Data and supplemental ecosystems.
 
-BOM Spring Data không phải lời hứa rằng mọi version của Reactor, Querydsl, Kotlin compiler, coroutines, web stack và công cụ sinh mã đều đã được cấu hình cho dự án. Hãy xem nội dung quản lý có hiệu lực của đúng bộ đang sử dụng.
+The Spring Data BOM is not a promise that every version of Reactor, Querydsl, Kotlin compiler, coroutines, web stack, and code-generation tools has already been configured for your project. Inspect the effective managed contents of the exact set in use.
 
-| Nhóm | Những gì nên đối chiếu cùng nhau |
+| Group | What to cross-check together |
 | --- | --- |
-| Spring Data | Commons, store module, phạm vi hỗ trợ tính năng |
-| Reactive | Reactor, thư viện reactive liên quan, reactive module và driver |
-| Querydsl | API/runtime, module theo công nghệ, processor, classifier hoặc namespace |
-| Web | Spring Framework web stack, resolver, tích hợp HATEOAS hoặc REST nếu dùng |
-| Kotlin | Compiler/plugin, standard library, reflection, coroutine và JVM target |
+| Spring Data | Commons, store module, feature support scope |
+| Reactive | Reactor, related reactive libraries, reactive module, and driver |
+| Querydsl | API/runtime, store-specific module, processor, classifier, or namespace |
+| Web | Spring Framework web stack, resolvers, HATEOAS or REST integration if used |
+| Kotlin | Compiler/plugin, standard library, reflection, coroutines, and JVM target |
 
-Cần đặc biệt chú ý version của plugin build và annotation processor. Dependency management của thư viện runtime không phải lúc nào cũng tự áp dụng lên cấu hình plugin hoặc processor theo cùng cách. Chỉ ra nguồn cấp version cho từng vị trí giúp tránh hai phiên bản khác nhau bị đưa vào quá trình build và runtime.
+Pay special attention to versions of build plugins and annotation processors. Runtime library dependency management does not always apply automatically to plugin or processor configurations in the same way. Explicitly specifying version sources at each place helps prevent two different versions from entering build and runtime.
 
-## 9. Thiết kế thư viện có tích hợp tùy chọn
+## 9. Designing a Library with Optional Integrations
 
-Khi xây dựng một thư viện dùng Commons, tính tùy chọn cần được thể hiện cả trong cấu trúc mã, không chỉ trong file build.
+When building a library using Commons, optionality should be reflected in code structure as well, not only in the build file.
 
-Một cách tổ chức có thể là:
+One possible organization is:
 
 ```text
-Thành phần lõi
-    +-- hợp đồng chung cần cho mọi bên tiêu thụ
+Core component
+    +-- shared contracts needed by all consumers
 
-Phần tích hợp reactive
-    +-- API và cấu hình riêng cho Reactor/reactive
+Reactive integration
+    +-- APIs and config specific to Reactor/reactive
 
-Phần tích hợp web
-    +-- resolver hoặc adapter web
+Web integration
+    +-- web resolvers or adapters
 
-Phần tích hợp Querydsl
-    +-- binding hoặc thao tác predicate
+Querydsl integration
+    +-- binding or predicate utilities
 ```
 
-Có thể tách thành các artifact khi ranh giới dependency có giá trị thực tế. Nếu giữ chung một artifact, cần bảo đảm mã của nhánh không được sử dụng không bị khởi tạo hoặc nạp theo cách bắt buộc phải có dependency tùy chọn.
+You can split into separate artifacts when dependency boundaries deliver practical value. If kept in a single artifact, ensure code for unused branches is not initialized or loaded in a way that requires the optional dependencies.
 
-Trong thư viện tích hợp Boot, điều kiện như `@ConditionalOnClass` có thể hỗ trợ đăng ký cấu hình khi dependency phù hợp có mặt. Tuy nhiên, cách đặt điều kiện và tham chiếu kiểu trong cấu hình phải tuân theo cơ chế xử lý của framework. Chỉ thêm một annotation không tự bảo đảm mọi đường nạp lớp đều an toàn khi thiếu thư viện.
+In Boot integration libraries, conditions such as `@ConditionalOnClass` can help register configuration only when matching dependencies are present. However, how conditions are placed and how types are referenced in configuration must follow the framework's processing rules. Adding an annotation alone does not guarantee every class-loading path is safe when a library is absent.
 
-Hợp đồng công bố cũng phải rõ ràng: nếu một API public luôn trả về `Mono`, nó đã là API phụ thuộc Reactor. Đừng mô tả API đó là độc lập reactive chỉ vì dependency được đánh dấu optional trong Maven.
+The published contract must also be clear: if a public API always returns `Mono`, it is already a Reactor-dependent API. Do not describe that API as reactive-independent merely because the dependency is marked optional in Maven.
 
-## 10. Chọn tập dependency cho những ứng dụng cụ thể
+## 10. Choosing Dependency Sets for Specific Applications
 
-### Trường hợp A: tác vụ Java đồng bộ, không phục vụ HTTP
+### Case A: Synchronous Java Job, No HTTP
 
-Tác vụ đọc khách hàng theo trang và ghi kết quả xử lý. Dùng store module đồng bộ cùng các kiểu `Pageable`, `PageRequest` hoặc `Sort` cần thiết.
+A job reads customers page by page and writes processing results. Use a synchronous store module along with needed `Pageable`, `PageRequest`, or `Sort` types.
 
-Không cần đưa vào web stack chỉ để tạo yêu cầu phân trang. Không cần Querydsl nếu derived queries hoặc phương thức truy vấn hiện có đã đáp ứng nhu cầu. Không cần Kotlin hoặc coroutine khi không có mã hay API liên quan.
+Do not bring in a web stack just to build pagination requests. Do not add Querydsl if derived queries or existing query methods already meet requirements. Do not add Kotlin or coroutines when no related code or APIs exist.
 
-### Trường hợp B: dịch vụ MongoDB reactive có HTTP API
+### Case B: Reactive MongoDB Service with an HTTP API
 
-Cần đường dữ liệu reactive của MongoDB, các kiểu reactive và tầng HTTP phù hợp như WebFlux nếu thiết kế chọn stack đó.
+Requires MongoDB's reactive data path, reactive types, and an appropriate HTTP layer such as WebFlux if the design selects that stack.
 
-Kiểm tra riêng binding phân trang hoặc bộ lọc trên web stack. Không mặc định reactive repository sẽ tự tạo argument resolver cho mọi controller.
+Separately verify pagination or filter binding on the web stack. Do not assume reactive repositories automatically create argument resolvers for every controller.
 
-### Trường hợp C: ứng dụng JPA có bộ lọc động bằng Querydsl
+### Case C: JPA Application with Dynamic Filtering via Querydsl
 
-Cần store module JPA phù hợp, các thư viện Querydsl liên quan và cấu hình processor tạo Q-type từ entity. Nếu expose bộ lọc qua HTTP, phần web binding là lựa chọn bổ sung.
+Requires the appropriate JPA store module, related Querydsl libraries, and processor configuration generating Q-types from entities. If exposing filters over HTTP, web binding is an additional choice.
 
-Một clean build phải tự sinh được Q-type cần dùng. Một lần chạy từ IDE có lớp Q cũ không đủ xác nhận cấu hình build đã hoàn chỉnh.
+A clean build must generate the required Q-types on its own. Running in an IDE with stale Q-classes is not enough to confirm build configuration is complete.
 
-### Trường hợp D: ứng dụng Kotlin dùng repository đồng bộ
+### Case D: Kotlin Application Using Synchronous Repositories
 
-Cần chuỗi build Kotlin, runtime và reflection theo yêu cầu mapping. Không cần coroutine chỉ để gọi một repository đồng bộ từ mã Kotlin.
+Requires the Kotlin build chain, runtime, and reflection according to mapping needs. Coroutines are not needed just to call a synchronous repository from Kotlin code.
 
-Nếu sau này chuyển sang repository coroutine, đánh giá lại store module, các dependency coroutine, bridge reactive và cách truyền ngữ cảnh. Đây là thay đổi về đường thực thi, không chỉ là thêm từ khóa `suspend`.
+If later migrating to coroutine repositories, re-evaluate the store module, coroutine dependencies, reactive bridges, and context propagation. This is an execution-path change, not merely adding the `suspend` keyword.
 
-## 11. Quy trình thêm một nhóm dependency tùy chọn
+## 11. Workflow for Adding an Optional Dependency Group
 
-1. **Mô tả tính năng cần dùng.** Ví dụ, “controller nhận `Pageable` từ request” cụ thể hơn “thêm hỗ trợ web”.
-2. **Xác định API và implementation.** Chỉ ra kiểu do thư viện nào định nghĩa, module nào thực thi và store nào hỗ trợ.
-3. **Chia theo thời điểm sử dụng.** Tách compiler/plugin, processor, compile API, runtime và test.
-4. **Chọn nguồn quản lý phiên bản.** Dùng bộ đang được điều phối; ghi rõ thành phần ngoài phạm vi quản lý.
-5. **Khai báo tối thiểu đủ cho tính năng.** Kiểm tra dependency bắc cầu trước khi thêm những khai báo trùng không cần thiết.
-6. **Đọc dependency graph đã resolve.** Xác nhận dependency runtime, processor và framework không bị chọn lệch ngoài dự kiến.
-7. **Kiểm tra đúng đường chạy.** Gọi repository, thử binding HTTP, sinh Q-type hoặc chạy coroutine theo tính năng đã thêm.
-8. **Giữ tính tùy chọn có ý nghĩa.** Với thư viện, kiểm tra cả trường hợp không có dependency của nhánh tích hợp không sử dụng.
+1. **Describe the needed feature.** For example, "controller receives `Pageable` from requests" is more concrete than "add web support."
+2. **Identify API and implementation.** Specify which library defines the types, which module executes them, and which store supports them.
+3. **Separate by lifecycle phase.** Separate compiler/plugins, processors, compile API, runtime, and tests.
+4. **Choose the version-management source.** Use the coordinated set; document any components outside management scope.
+5. **Declare the minimum sufficient for the feature.** Check transitive dependencies before adding unnecessary duplicate declarations.
+6. **Inspect the resolved dependency graph.** Verify runtime, processor, and framework dependencies were not skewed unexpectedly.
+7. **Test the exact execution path.** Invoke the repository, test HTTP binding, generate Q-types, or run coroutines for the added feature.
+8. **Keep optionality meaningful.** For libraries, also test the case where dependencies of unused integration branches are absent.
 
-Ví dụ, kiểm tra Querydsl nên bao gồm clean build và thực thi một truy vấn trên store thích hợp. Kiểm tra web support nên gửi request để xác nhận resolver và quy tắc giới hạn trang. Chỉ kiểm tra application context khởi động có thể chưa đi qua những đường này.
+For example, testing Querydsl should include a clean build and executing a query against an appropriate store. Testing web support should send requests verifying resolvers and page-limit rules. Merely checking that the application context starts may miss these paths.
 
-## 12. Chẩn đoán thiếu dependency theo triệu chứng
+## 12. Diagnosing Missing Dependencies by Symptom
 
-| Triệu chứng | Cần điều tra trước |
+| Symptom | What to investigate first |
 | --- | --- |
-| Không tìm thấy `Mono` hoặc `Flux` khi biên dịch | Reactor có trong compile classpath của module chứa mã hay không |
-| Runtime thiếu lớp reactive dù compile được | Scope/configuration, dependency optional của thư viện và gói runtime |
-| Repository reactive không được tạo | Store module có hỗ trợ không, phạm vi scan và cấu hình repository |
-| Không tìm thấy `QCustomer` | Processor, namespace, source set, bước sinh mã và generated sources |
-| Có Q-type nhưng thiếu lớp Querydsl khi chạy | Dependency API/runtime mà mã sinh ra hoặc tích hợp store cần |
-| Controller không bind được `Pageable` | Web stack, argument resolver, auto-configuration và cấu hình tường minh |
-| Thêm web support nhưng không có CRUD endpoint | Có nhầm web argument binding với Spring Data REST hay không |
-| Lỗi introspection mô hình Kotlin | Kotlin runtime/reflection, constructor và metadata mapping |
-| Không tìm thấy `Flow` hoặc lớp bridge coroutine | Dependency coroutines-core và bridge cần cho đường tích hợp đang dùng |
-| Có `NoSuchMethodError` sau khi thêm tính năng | Version thực tế của các dependency runtime so với bộ đang quản lý |
+| `Mono` or `Flux` not found at compile time | Whether Reactor is on the compile classpath of the module containing the code |
+| Runtime missing reactive classes despite compiling | Scope/configuration, library optional dependencies, and runtime package |
+| Reactive repository fails to be created | Whether the store module supports it, scan scope, and repository config |
+| `QCustomer` not found | Processor, namespace, source set, generation step, and generated sources |
+| Q-types exist yet Querydsl classes missing at runtime | API/runtime dependencies needed by generated code or store integration |
+| Controller fails to bind `Pageable` | Web stack, argument resolvers, auto-configuration, and explicit configuration |
+| Web support added yet no CRUD endpoints appear | Whether web argument binding was confused with Spring Data REST |
+| Kotlin model introspection error | Kotlin runtime/reflection, constructors, and mapping metadata |
+| `Flow` or coroutine bridge class not found | `coroutines-core` and bridge dependencies needed for the active integration path |
+| `NoSuchMethodError` after adding a feature | Actual runtime dependency versions compared with the managed set |
 
-Triệu chứng không xác định duy nhất một nguyên nhân. Hãy đọc toàn bộ chuỗi lỗi và classpath thực tế trước khi thay phiên bản hoặc thêm dependency. Nếu lỗi do module không hỗ trợ một khả năng, bổ sung thư viện định nghĩa kiểu chưa chắc giải quyết được.
+A symptom does not uniquely pinpoint a single root cause. Read the entire error chain and actual classpath before changing versions or adding dependencies. If the error stems from a module not supporting a capability, adding a library that defines the types will not necessarily resolve it.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Câu 1
+### Question 1
 
-Một service không có HTTP endpoint nhưng dùng `PageRequest` để đọc dữ liệu từng trang. Nó có bắt buộc cần Spring MVC không?
+A service has no HTTP endpoints yet uses `PageRequest` to read data page by page. Does it strictly require Spring MVC?
 
-**Gợi ý trả lời:** Không. Tạo mô tả phân trang trong mã không cần web argument binding. Chỉ thêm tầng web khi có nhu cầu web cụ thể.
+**Answer hint:** No. Creating pagination descriptors in code does not require web argument binding. Add the web layer only when concrete web requirements exist.
 
-### Câu 2
+### Question 2
 
-Một thư viện đánh dấu Reactor là Maven optional và công bố phương thức trả về `Mono<Customer>`. Ứng dụng sử dụng phương thức đó có thể bỏ Reactor không?
+A library marks Reactor as Maven optional and exposes a method returning `Mono<Customer>`. Can an application using that method omit Reactor?
 
-**Gợi ý trả lời:** Không. Optional giới hạn truyền dependency bắc cầu; nó không loại bỏ kiểu Reactor khỏi hợp đồng API. Bên sử dụng cần các dependency phù hợp để biên dịch và chạy đường tích hợp đó.
+**Answer hint:** No. Optional limits transitive propagation; it does not remove the Reactor type from the API contract. Consumers need the appropriate dependencies to compile and run that integration path.
 
-### Câu 3
+### Question 3
 
-Đã thêm thư viện Querydsl nhưng clean build vẫn báo không có `QCustomer`. Nên kiểm tra gì?
+Querydsl libraries were added, yet a clean build still reports `QCustomer` is missing. What should be checked?
 
-**Gợi ý trả lời:** Kiểm tra annotation processor, namespace hoặc classifier phù hợp, nguồn mô hình, cấu hình sinh mã và việc đưa generated sources vào biên dịch. Dependency runtime không tự thay thế bước sinh Q-type.
+**Answer hint:** Check the annotation processor, matching namespace or classifier, model source location, code-generation config, and inclusion of generated sources in compilation. Runtime dependencies do not replace the Q-type generation step.
 
-### Câu 4
+### Question 4
 
-Thêm `reactor-core` bên cạnh repository JPA có làm mọi thao tác lưu trở thành non-blocking không?
+Does adding `reactor-core` alongside JPA repositories make all persistence operations non-blocking?
 
-**Gợi ý trả lời:** Không. Cần đường truy cập dữ liệu và driver hỗ trợ mô hình đó. Bọc lời gọi đồng bộ trong publisher vẫn giữ bản chất chặn của thao tác bên trong.
+**Answer hint:** No. A data-access path and driver supporting that model are required. Wrapping a synchronous call in a publisher retains the blocking nature of the underlying operation.
 
-### Câu 5
+### Question 5
 
-Ứng dụng viết bằng Kotlin có bắt buộc dùng coroutine repository không?
+Must an application written in Kotlin use coroutine repositories?
 
-**Gợi ý trả lời:** Không. Kotlin có thể dùng repository đồng bộ. Coroutine là lựa chọn riêng, cần abstraction, dependency và hỗ trợ store phù hợp.
+**Answer hint:** No. Kotlin can use synchronous repositories. Coroutines are a separate choice requiring matching abstractions, dependencies, and store support.
 
-### Câu 6
+### Question 6
 
-Một dự án đã quản lý Commons và store module bằng BOM. Có thể mặc định version của Kotlin plugin và Querydsl processor cũng đã được chọn đúng không?
+A project manages Commons and the store module via a BOM. Can we assume versions of the Kotlin plugin and Querydsl processor are automatically chosen correctly as well?
 
-**Gợi ý trả lời:** Không. Phải kiểm tra phạm vi quản lý có hiệu lực và cách công cụ build cấp version cho từng plugin, processor hoặc dependency runtime.
+**Answer hint:** No. Inspect the active management scope and how the build tool supplies versions for each plugin, processor, or runtime dependency.
 
-### Câu 7
+### Question 7
 
-Điều gì chứng minh một phần tích hợp thực sự tùy chọn đối với bên không dùng nó?
+What proves an integration part is genuinely optional for consumers who do not use it?
 
-**Gợi ý trả lời:** API lõi, dependency công bố và cách khởi tạo cấu hình không bắt buộc kéo theo hoặc nạp các lớp của phần tích hợp đó. Đồng thời, tài liệu phải chỉ rõ dependency cần thêm khi bên tiêu thụ chủ động sử dụng tính năng.
+**Answer hint:** Core APIs, published dependencies, and configuration startup do not force pulling in or loading classes of that integration part. At the same time, documentation must state clearly which dependencies to add when a consumer intentionally enables the feature.

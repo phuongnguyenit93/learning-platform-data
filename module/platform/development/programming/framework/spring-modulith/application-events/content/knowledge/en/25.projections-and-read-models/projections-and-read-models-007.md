@@ -1,18 +1,18 @@
-# Checkpoint projection trong Spring Modulith
+# Projection Checkpoints in Spring Modulith
 
-Một read model thường được xây dựng bằng cách nhận các application event rồi cập nhật dữ liệu phục vụ truy vấn. Khi số lượng event tăng hoặc ứng dụng phải khởi động lại, projection cần biết mình đã xử lý đến đâu để tiếp tục mà không bỏ sót hoặc áp dụng một event nhiều lần. **Checkpoint projection** là cách lưu lại vị trí xử lý đã hoàn tất của từng projection trong một luồng event, sau đó dùng vị trí này để tiếp tục xử lý hoặc khôi phục read model.
+A read model is typically built by receiving application events and updating query-serving data. As event volume grows or the application restarts, a projection needs to know how far it has processed so it can resume without missing events or applying an event multiple times. A **projection checkpoint** is a way to persist each projection's completed processing position within an event stream, then use that position to resume processing or recover the read model.
 
-Trong module `SPRING_MODULITH_APPLICATION_EVENTS`, checkpoint kết nối giao tiếp bằng application event với quá trình xây dựng read model. Spring Modulith cung cấp cơ chế publish/listen và Event Publication Registry để theo dõi việc giao event tới listener. Checkpoint là trạng thái tiến độ của chính projection: nó cho biết projection đã áp dụng dữ liệu nguồn tới vị trí nào. Hai loại trạng thái này hỗ trợ nhau nhưng có trách nhiệm khác nhau.
+In the `SPRING_MODULITH_APPLICATION_EVENTS` module, checkpoints connect application-event communication with the read-model construction process. Spring Modulith provides publish/listen mechanics and the Event Publication Registry to track event delivery to listeners. A checkpoint is the progress state of the projection itself: it indicates how far into the source data the projection has applied updates. These two kinds of state complement each other but serve different responsibilities.
 
-## 1. Vì sao projection cần checkpoint?
+## 1. Why does a projection need checkpoints?
 
-Giả sử module đơn hàng phát các event `OrderCreated`, `OrderLineAdded` và `OrderCompleted`. Một projection lắng nghe các event này để duy trì bảng `order_summary`, phục vụ màn hình danh sách đơn hàng. Khi ứng dụng xử lý liên tục, projection có thể cập nhật từng event theo thứ tự.
+Suppose an order module emits `OrderCreated`, `OrderLineAdded`, and `OrderCompleted` events. A projection listens for these events to maintain an `order_summary` table serving an order list screen. When the application processes continuously, the projection can update one event after another in order.
 
-Nếu tiến trình dừng giữa chừng, projection cần biết event cuối cùng đã được áp dụng thành công. Nếu không lưu vị trí đó, ứng dụng khó xác định nên tiếp tục từ đâu. Nếu đọc lại toàn bộ event mà không có cơ chế chống lặp, tổng tiền hoặc số lượng trong read model có thể bị cộng hai lần.
+If the process stops mid-flight, the projection must know the last event that was successfully applied. Without persisting that position, the application cannot easily determine where to resume. If it re-reads all events without deduplication, totals or quantities in the read model could be added twice.
 
-Checkpoint giải quyết câu hỏi: **projection này đã xử lý liên tục tới vị trí nào trong nguồn event?** Vị trí có thể là sequence number của aggregate, offset của partition trong broker, hoặc một cursor do nguồn event cung cấp. Cần chọn một vị trí có thứ tự và có ý nghĩa rõ ràng trong phạm vi luồng đang xử lý.
+A checkpoint answers the question: **up to what contiguous position in the event source has this projection processed?** That position can be an aggregate's sequence number, a broker partition offset, or a cursor provided by the event source. Choose a position that is ordered and well-defined within the scope of the stream being processed.
 
-Ví dụ một luồng event có sequence:
+Example of an event stream with sequence numbers:
 
 ```text
 OrderCreated       aggregateVersion = 1
@@ -21,19 +21,19 @@ OrderLineAdded     aggregateVersion = 3
 OrderCompleted     aggregateVersion = 4
 ```
 
-Nếu projection đã commit đến version `3`, checkpoint lưu `lastPosition = 3`. Sau khi restart, projection có thể tiếp tục từ version `4`. Nếu event version `3` được giao lại, projection nhận ra vị trí đó đã được xử lý và không áp dụng lần nữa.
+If the projection has committed through version `3`, the checkpoint stores `lastPosition = 3`. After a restart, the projection can continue from version `4`. If the version `3` event is redelivered, the projection recognizes that position was already processed and does not apply it again.
 
-## 2. Checkpoint là gì và lưu ở đâu?
+## 2. What is a checkpoint and where is it stored?
 
-Checkpoint là bản ghi tiến độ xử lý của một projection. Một checkpoint thường cần các thông tin:
+A checkpoint is a progress record for a projection. A checkpoint typically needs the following fields:
 
-- **Projection name:** tên ổn định của read model hoặc projector.
-- **Stream identity:** định danh nguồn hoặc luồng mà checkpoint theo dõi, chẳng hạn aggregate ID hay partition ID.
-- **Last position:** vị trí cuối cùng đã được áp dụng thành công.
-- **Projection revision:** phiên bản logic hoặc schema của projection.
-- **Updated at:** thời điểm checkpoint được cập nhật.
+- **Projection name:** stable name of the read model or projector.
+- **Stream identity:** identifier of the source or stream the checkpoint tracks, such as an aggregate ID or partition ID.
+- **Last position:** the last position successfully applied.
+- **Projection revision:** version of the projection's logic or schema.
+- **Updated at:** timestamp when the checkpoint was updated.
 
-Ví dụ bảng checkpoint:
+Example checkpoint table:
 
 ```sql
 CREATE TABLE projection_checkpoint (
@@ -46,32 +46,32 @@ CREATE TABLE projection_checkpoint (
 );
 ```
 
-Đây là schema minh họa; kiểu dữ liệu và cú pháp thời gian cần điều chỉnh theo database. Khóa chính kết hợp projection và stream giúp mỗi projection có tiến độ độc lập trên từng luồng.
+This is an illustrative schema; data types and timestamp syntax should be adjusted for your database. A composite primary key on projection and stream gives each projection independent progress per stream.
 
-Checkpoint thường được lưu bền vững trong database. Nếu chỉ giữ vị trí trong RAM, ứng dụng sẽ mất tiến độ sau restart. Nếu checkpoint nằm ở một kho khác với read model, việc cập nhật hai nơi có thể không nguyên tử: read model đã đổi nhưng checkpoint chưa đổi, hoặc ngược lại. Với projection lưu trong database, cách đơn giản và an toàn thường là lưu checkpoint cùng database và cập nhật trong cùng transaction với read model.
+Checkpoints are typically persisted durably in a database. Keeping positions only in RAM loses progress across restarts. If the checkpoint resides in a different store than the read model, updating both places may not be atomic: the read model might change while the checkpoint does not, or vice versa. For database-backed projections, the simplest and safest approach is storing the checkpoint in the same database and updating it in the same transaction as the read model.
 
-## 3. Chọn đơn vị checkpoint
+## 3. Choosing the checkpoint unit
 
-Vị trí checkpoint phải tương ứng với đơn vị mà nguồn event có thể đảm bảo thứ tự.
+The checkpoint position must correspond to the unit over which the event source can guarantee ordering.
 
-| Đơn vị | Ví dụ vị trí | Khi phù hợp |
+| Unit | Position example | When appropriate |
 | --- | --- | --- |
-| Theo aggregate | `orderId` + `aggregateVersion` | Nguồn bảo đảm thứ tự event trong từng aggregate |
-| Theo partition | `partitionId` + `offset` | Broker chia luồng thành partition và bảo đảm thứ tự trong partition |
-| Theo toàn bộ stream | `streamId` + `position` | Event store cung cấp một sequence toàn cục có thứ tự |
-| Theo tenant hoặc shard | `tenantId`/`shardId` + cursor | Projection xử lý nhiều luồng độc lập được phân vùng |
+| Per aggregate | `orderId` + `aggregateVersion` | The source guarantees event order within each aggregate |
+| Per partition | `partitionId` + `offset` | A broker splits streams into partitions and guarantees order per partition |
+| Per whole stream | `streamId` + `position` | An event store provides an ordered global sequence |
+| Per tenant or shard | `tenantId`/`shardId` + cursor | The projection processes multiple independent partitioned streams |
 
-Không nên dùng một checkpoint toàn cục nếu nguồn chỉ bảo đảm thứ tự theo từng aggregate. Ví dụ, `Order-100` có version `5` và `Order-200` cũng có version `5`; hai con số này không thể so sánh như vị trí của cùng một stream. Khi đó, checkpoint cần có `stream_id` là aggregate ID.
+Do not use a single global checkpoint if the source only guarantees per-aggregate ordering. For example, `Order-100` has version `5` and `Order-200` also has version `5`; these two numbers cannot be compared as positions in the same stream. In that case, the checkpoint needs `stream_id` to be the aggregate ID.
 
-Với Kafka, offset chỉ có ý nghĩa trong một partition. Nếu projection đọc nhiều partition, cần checkpoint riêng cho từng partition. Offset `100` ở partition `0` không có quan hệ thứ tự với offset `100` ở partition `1`.
+With Kafka, offsets are only meaningful within a single partition. If a projection reads multiple partitions, store a separate checkpoint per partition. Offset `100` in partition `0` has no ordering relationship with offset `100` in partition `1`.
 
-Thời điểm `occurredAt` và `eventId` không phải cursor đáng tin cậy để xác định tiến độ. Nhiều event có thể có cùng timestamp; đồng hồ giữa các máy có thể lệch; UUID không thể hiện thứ tự xử lý. Hãy dùng sequence hoặc offset do nguồn cấp.
+Timestamps like `occurredAt` and `eventId` are not reliable cursors for tracking progress. Multiple events can share the same timestamp; clocks across machines can skew; UUIDs do not reflect processing order. Use a source-provided sequence or offset.
 
-## 4. Cập nhật read model và checkpoint trong cùng transaction
+## 4. Updating the read model and checkpoint in the same transaction
 
-Quy tắc quan trọng nhất là: **chỉ tiến checkpoint sau khi thay đổi read model đã được commit thành công**. Với read model và checkpoint nằm trong cùng database, hãy cập nhật cả hai trong một transaction.
+The most important rule is: **advance the checkpoint only after the read model change has committed successfully**. When the read model and checkpoint live in the same database, update both in a single transaction.
 
-Ví dụ event có version theo aggregate:
+Example event carrying a per-aggregate version:
 
 ```java
 public record OrderLineAdded(
@@ -84,7 +84,7 @@ public record OrderLineAdded(
 ) {}
 ```
 
-Projector áp dụng event và cập nhật checkpoint:
+The projector applies the event and updates the checkpoint:
 
 ```java
 @Service
@@ -109,7 +109,7 @@ class OrderSummaryProjector {
         long current = checkpoint.lastPosition();
 
         if (event.aggregateVersion() <= current) {
-            return; // duplicate hoặc event cũ đã được áp dụng
+            return; // duplicate or stale event already applied
         }
 
         if (event.aggregateVersion() != current + 1) {
@@ -134,13 +134,13 @@ class OrderSummaryProjector {
 }
 ```
 
-Các repository trong ví dụ là abstraction minh họa. `lockOrCreate` cần được triển khai bằng cơ chế khóa hoặc cập nhật có kiểm soát; trường hợp tạo checkpoint đầu tiên đồng thời phải được bảo vệ bằng unique constraint. Nếu event có version bắt đầu từ `1`, checkpoint mới cần có vị trí ban đầu `0`.
+The repositories in the example are illustrative abstractions. `lockOrCreate` must be implemented using locking or a controlled update; concurrent creation of the initial checkpoint must be protected by a unique constraint. If event versions start at `1`, a new checkpoint must initialize at position `0`.
 
-Do phương thức `project` có `@Transactional`, cập nhật read model và checkpoint cùng commit hoặc cùng rollback, với điều kiện cả hai repository tham gia cùng transaction manager. Nếu `summaries.addLine` thất bại, checkpoint không được tiến lên. Nếu cập nhật checkpoint thất bại, thay đổi read model cũng phải rollback.
+Because the `project` method has `@Transactional`, the read model update and checkpoint commit together or roll back together, provided both repositories participate in the same transaction manager. If `summaries.addLine` fails, the checkpoint does not advance. If updating the checkpoint fails, the read model change must also roll back.
 
-## 5. Kết hợp listener Spring Modulith với projector
+## 5. Connecting Spring Modulith listeners to a projector
 
-Listener có thể nhận application event rồi chuyển công việc cập nhật read model sang một service có transaction riêng:
+A listener can receive an application event and delegate updating the read model to a service with its own transaction:
 
 ```java
 @Component
@@ -159,89 +159,89 @@ class OrderSummaryListener {
 }
 ```
 
-Trong ví dụ, listener nhận event và gọi projector. Transaction được đặt trên service cập nhật read model để việc ghi projection và checkpoint có cùng ranh giới. Cần cấu hình listener phase và transaction theo yêu cầu nghiệp vụ; với event phát trong transaction nguồn, listener sau commit giúp projection chỉ phản ứng với thay đổi đã commit. Cơ chế chính xác của `@ApplicationModuleListener` cần được hiểu theo phiên bản Spring Modulith đang dùng.
+In the example, the listener receives the event and calls the projector. The transaction is placed on the read-model update service so writing the projection and checkpoint share a boundary. Configure the listener phase and transaction per business requirements; for events emitted inside a source transaction, an after-commit listener ensures the projection reacts only to committed changes. Understand the exact mechanics of `@ApplicationModuleListener` according to the Spring Modulith version in use.
 
-Event Publication Registry theo dõi publication tới listener. Khi listener hoàn tất thành công, registry ghi nhận publication đã hoàn tất. Checkpoint trong ví dụ lại theo dõi vị trí mà `order-summary` đã áp dụng. Nếu listener được giao lại một event đã xử lý, checkpoint giúp projector nhận ra event cũ và bỏ qua việc áp dụng lần nữa.
+The Event Publication Registry tracks publications to listeners. When a listener completes successfully, the registry records the publication as complete. The checkpoint in the example instead tracks the position applied by `order-summary`. If a listener receives a previously processed event again, the checkpoint helps the projector recognize the old event and skip reapplying it.
 
-### Event Publication Registry không phải checkpoint projection
+### The Event Publication Registry is not a projection checkpoint
 
-Hai cơ chế giải quyết hai câu hỏi khác nhau:
+The two mechanisms answer two different questions:
 
-| Cơ chế | Câu hỏi được trả lời |
+| Mechanism | Question answered |
 | --- | --- |
-| Event Publication Registry | Event đã được giao tới listener này hoàn tất chưa? |
-| Projection checkpoint | Read model này đã áp dụng nguồn event tới vị trí nào? |
+| Event Publication Registry | Has the event been delivered completely to this listener? |
+| Projection checkpoint | Up to which position has this read model applied the event source? |
 
-Registry theo dõi publication theo listener và hỗ trợ xử lý publication chưa hoàn tất. Nó không mặc định là event store có thể phát lại mọi event đã hoàn tất từ một vị trí tùy ý, cũng không tự tạo một cursor toàn cục cho mọi projection. Nếu cần rebuild từ đầu, ứng dụng phải có nguồn event có thể replay, snapshot phù hợp hoặc cơ chế xuất dữ liệu khác.
+The registry tracks per-listener publications and supports handling incomplete publications. It is not by default an event store capable of replaying all completed events from an arbitrary position, nor does it create a global cursor across all projections. If rebuilding from scratch is required, the application must have a replayable event source, suitable snapshots, or another export mechanism.
 
-## 6. Xử lý duplicate, gap và event sai thứ tự
+## 6. Handling duplicates, gaps, and out-of-order events
 
-Checkpoint chỉ an toàn khi projector hiểu thứ tự của nguồn event. Với sequence liên tục trong một stream, có thể phân loại event như sau:
+Checkpoints are safe only when the projector understands the ordering of the event source. With a contiguous sequence in a stream, events can be classified as:
 
-| Điều kiện | Diễn giải | Hành động |
+| Condition | Interpretation | Action |
 | --- | --- | --- |
-| `eventPosition <= lastPosition` | Event đã được xử lý hoặc là event cũ | Bỏ qua như duplicate/stale event |
-| `eventPosition == lastPosition + 1` | Event kế tiếp đúng thứ tự | Áp dụng projection rồi tiến checkpoint |
-| `eventPosition > lastPosition + 1` | Có khoảng trống trong stream | Không tiến checkpoint; chờ hoặc tìm event bị thiếu |
+| `eventPosition <= lastPosition` | Event was already processed or is stale | Ignore as duplicate/stale event |
+| `eventPosition == lastPosition + 1` | Next event in proper order | Apply projection then advance checkpoint |
+| `eventPosition > lastPosition + 1` | Gap exists in the stream | Do not advance checkpoint; wait for or fetch missing events |
 
-Ví dụ checkpoint đang ở `12` nhưng event `15` tới trước `13` và `14`. Nếu projector áp dụng event `15` rồi ghi checkpoint `15`, hai event bị thiếu có thể bị bỏ qua khi khôi phục. Cách an toàn là giữ event `15` chờ xử lý, yêu cầu nguồn phát lại khoảng thiếu, hoặc lưu nó vào bảng pending/inbox trong khi checkpoint liên tục vẫn ở `12`.
+For example, the checkpoint is at `12` but event `15` arrives before `13` and `14`. If the projector applies event `15` and writes checkpoint `15`, the two missing events could be skipped during recovery. The safe approach is to hold event `15` pending, request the source to replay the missing range, or store it in a pending/inbox table while the contiguous checkpoint remains at `12`.
 
-Không phải mọi nguồn event đều có sequence không có khoảng trống. Nếu sequence chỉ tăng cho những event thuộc một loại cụ thể hoặc có thể bị lọc, điều kiện `lastPosition + 1` sẽ không đúng. Hãy định nghĩa rõ cursor liên tục trên tập dữ liệu mà projection thực sự nhận. Nếu không thể có cursor liên tục, cần dùng một cơ chế khác như inbox theo event ID, watermark hoặc tập hợp vị trí đã hoàn tất.
+Not every event source has a gapless sequence. If a sequence increments only for events of a specific type or events can be filtered out, the `lastPosition + 1` rule will not hold. Clearly define a contiguous cursor over the dataset the projection actually receives. If no contiguous cursor exists, use an alternative mechanism such as an event-ID inbox, a watermark, or a set of completed positions.
 
-Với event theo aggregate, có thể dùng `aggregateVersion` để phát hiện gap. Tuy nhiên, projector chỉ nên yêu cầu version liên tiếp nếu mọi thay đổi làm tăng version đều phát event mà projection cần thấy. Nếu aggregate phát nhiều loại event và projector chỉ nhận một loại, hãy dùng sequence riêng cho stream projection hoặc lưu cách xác định version đã quan sát.
+With per-aggregate events, `aggregateVersion` can detect gaps. However, the projector should require contiguous versions only if every version-incrementing change emits an event the projection needs to see. If the aggregate emits multiple event types and the projector subscribes to only one, use a projection-stream-specific sequence or track observed versions accordingly.
 
-## 7. Đồng thời và khóa checkpoint
+## 7. Concurrency and checkpoint locking
 
-Hai instance ứng dụng có thể nhận event của cùng một stream gần như đồng thời. Nếu cả hai cùng đọc checkpoint `10`, chúng có thể cùng áp dụng event `11`, làm read model bị cập nhật hai lần. Cần bảo vệ việc đọc, áp dụng và tiến checkpoint.
+Two application instances may receive events for the same stream almost simultaneously. If both read checkpoint `10`, both could apply event `11`, updating the read model twice. Protect reading, applying, and advancing the checkpoint.
 
-Một số cách triển khai:
+Common implementation approaches:
 
-- **Pessimistic locking:** khóa dòng checkpoint trong transaction, chẳng hạn `SELECT ... FOR UPDATE`, để chỉ một projector cập nhật stream tại một thời điểm.
-- **Optimistic locking:** dùng version column và cập nhật có điều kiện; nếu có xung đột, rollback rồi đọc lại trạng thái và xử lý lại.
-- **Partition ownership:** phân phối mỗi stream hoặc partition cho một consumer tại một thời điểm, đồng thời vẫn giữ idempotency vì rebalance có thể giao lại event.
-- **Unique constraint:** bảo vệ việc tạo checkpoint và inbox entry khi có xử lý đồng thời.
+- **Pessimistic locking:** lock the checkpoint row in the transaction, such as `SELECT ... FOR UPDATE`, so only one projector updates a stream at a time.
+- **Optimistic locking:** use a version column and conditional update; on conflict, roll back, re-read state, and reprocess.
+- **Partition ownership:** assign each stream or partition to one consumer at a time while preserving idempotency because rebalances can redeliver events.
+- **Unique constraints:** protect checkpoint and inbox entry creation under concurrent processing.
 
-Khóa cần được giữ trong phạm vi transaction cập nhật projection và checkpoint. Tránh giữ lock trong khi gọi dịch vụ mạng hoặc thực hiện công việc lâu. Nếu một projection có lưu lượng lớn, có thể phân vùng theo aggregate hoặc partition để nhiều stream được xử lý song song mà không tranh chấp cùng một checkpoint.
+Locks should be held only within the transaction updating the projection and checkpoint. Avoid holding locks while calling network services or performing long-running work. For high-throughput projections, partition by aggregate or partition so multiple streams process in parallel without contending on the same checkpoint.
 
-## 8. Checkpoint với Kafka hoặc AMQP
+## 8. Checkpoints with Kafka or AMQP
 
-Khi projection tiêu thụ event từ broker, broker thường có cơ chế tiến độ riêng. Với Kafka, consumer group quản lý offset theo partition. Với AMQP, consumer acknowledgement cho broker biết message đã được xử lý theo semantics của queue.
+When a projection consumes events from a broker, the broker usually has its own progress mechanism. In Kafka, a consumer group manages offsets per partition. In AMQP, consumer acknowledgements inform the broker that a message has been processed according to queue semantics.
 
-Nếu read model và checkpoint lưu trong database, cần phối hợp commit database với offset/acknowledgement của broker:
+If the read model and checkpoint live in a database, coordinate database commits with broker offsets/acknowledgements:
 
-1. Nhận message.
-2. Mở transaction database.
-3. Cập nhật read model và checkpoint/inbox.
+1. Receive message.
+2. Open database transaction.
+3. Update read model and checkpoint/inbox.
 4. Commit database.
-5. Sau khi commit thành công, commit Kafka offset hoặc acknowledge message AMQP theo cơ chế consumer.
+5. After the commit succeeds, commit the Kafka offset or acknowledge the AMQP message via the consumer mechanism.
 
-Nếu ứng dụng commit offset hoặc acknowledge trước khi database commit, tiến trình có thể dừng sau acknowledgement và trước khi lưu read model. Broker sẽ không giao lại message đó, dẫn đến mất cập nhật projection. Nếu database commit xong nhưng tiến trình dừng trước acknowledgement, broker có thể giao lại message; checkpoint hoặc inbox phải nhận diện duplicate.
+If the application commits the offset or acknowledges before the database commits, the process can crash after acknowledgement and before saving the read model. The broker will not redeliver that message, causing a lost projection update. If the database commits and the process crashes before acknowledgement, the broker may redeliver the message; the checkpoint or inbox must detect the duplicate.
 
-Vì vậy, thứ tự thường dùng cho xử lý at-least-once là commit read model trước, sau đó mới acknowledge broker. Cách này chấp nhận khả năng giao lặp và dựa vào idempotency. Nếu dùng Kafka offset làm checkpoint duy nhất, phải hiểu rõ semantics offset, partition assignment, rebalance và cách offset commit phối hợp với transaction xử lý. Không dùng một offset đơn lẻ cho nhiều partition.
+Therefore, the standard order for at-least-once processing is committing the read model first, then acknowledging the broker. This accepts potential redeliveries and relies on idempotency. If using Kafka offsets as the sole checkpoint, understand offset semantics, partition assignment, rebalances, and how offset commits coordinate with processing transactions. Never use a single offset across multiple partitions.
 
-Với application event nội bộ của Spring Modulith, không có Kafka offset hay AMQP delivery tag. Projection có thể dùng sequence/version của event nghiệp vụ hoặc cursor của nguồn replay mà ứng dụng quản lý.
+For internal Spring Modulith application events, there is no Kafka offset or AMQP delivery tag. The projection can use business event sequences/versions or an application-managed replay source cursor.
 
-## 9. Khôi phục projection sau restart
+## 9. Recovering projections after a restart
 
-Khi ứng dụng khởi động lại, projector đọc checkpoint đã lưu rồi tiếp tục từ vị trí kế tiếp trong nguồn event. Quá trình này chỉ hoạt động nếu nguồn event vẫn cung cấp được dữ liệu từ vị trí đó trở đi.
+When the application restarts, the projector reads the saved checkpoint and resumes from the next position in the event source. This works only if the event source can still supply data from that position onward.
 
-Một quy trình resume thường gồm:
+A resume workflow typically includes:
 
-1. Đọc checkpoint theo projection và stream.
-2. Xác định vị trí kế tiếp cần xử lý.
-3. Đọc event từ nguồn theo cursor đã lưu.
-4. Áp dụng event và cập nhật checkpoint trong transaction.
-5. Tiếp tục cho tới khi projection theo kịp nguồn.
+1. Read the checkpoint for the projection and stream.
+2. Determine the next position to process.
+3. Read events from the source starting at the saved cursor.
+4. Apply events and update the checkpoint within a transaction.
+5. Continue until the projection catches up with the source.
 
-Nếu nguồn là broker có retention, event cũ có thể đã bị xóa trước khi projection phục hồi. Nếu nguồn là event store, cần bảo đảm event stream vẫn được lưu. Event Publication Registry chỉ có thể hỗ trợ phát lại publication còn dang dở theo cơ chế của nó; nó không tự cung cấp toàn bộ lịch sử event đã hoàn tất để rebuild read model.
+If the source is a broker with retention, old events may have been deleted before the projection recovers. If the source is an event store, ensure the event stream is still retained. The Event Publication Registry can only help replay incomplete publications per its mechanism; it does not automatically supply the full history of completed events to rebuild read models.
 
-Khi checkpoint bị mất hoặc không còn tương thích với nguồn, cần xác định có thể rebuild từ đầu hay phục hồi từ snapshot. Không nên tự đặt checkpoint về `0` trong khi giữ nguyên read model hiện tại: event cũ sẽ được áp dụng lại trên dữ liệu đã có và có thể làm sai số liệu.
+When a checkpoint is lost or incompatible with the source, decide whether to rebuild from scratch or restore from a snapshot. Never manually reset the checkpoint to `0` while keeping the existing read model intact: old events will be reapplied on top of existing data and can corrupt figures.
 
-## 10. Snapshot và checkpoint
+## 10. Snapshots and checkpoints
 
-Với stream dài, replay từ đầu có thể tốn thời gian. Có thể tạo snapshot của projection tại một vị trí đã biết, rồi tiếp tục replay event sau vị trí đó.
+For long streams, replaying from the beginning can take too long. You can create a snapshot of the projection at a known position, then continue replaying events after that position.
 
-Snapshot cần đi cùng vị trí mà nó đại diện:
+A snapshot must travel with the position it represents:
 
 ```text
 Projection: order-summary
@@ -249,96 +249,96 @@ Snapshot generation: 2026-11-25T10:00Z
 Snapshot position: 850000
 Projection revision: 3
 
-Read model snapshot: trạng thái đã áp dụng tới position 850000
+Read model snapshot: state applied through position 850000
 Checkpoint: lastPosition = 850000
-Replay tiếp: 850001 trở đi
+Replay next: 850001 onward
 ```
 
-Snapshot và checkpoint phải nhất quán. Nếu snapshot chứa dữ liệu tới `850000` nhưng checkpoint chỉ ghi `849999`, event `850000` có thể bị áp dụng lặp. Nếu checkpoint ghi `850001` nhưng snapshot mới chỉ tới `850000`, event `850001` có thể bị bỏ qua. Hãy tạo snapshot và checkpoint trong cùng transaction hoặc dùng một quy trình tạo snapshot có manifest/version để xác nhận cặp dữ liệu khớp nhau.
+The snapshot and checkpoint must be consistent. If the snapshot includes data through `850000` while the checkpoint records `849999`, event `850000` could be applied twice. If the checkpoint records `850001` while the snapshot only reached `850000`, event `850001` could be skipped. Create the snapshot and checkpoint in the same transaction or use a snapshot process with a manifest/version confirming the pair matches.
 
-Với projection lớn, có thể xây dựng read model mới ở bảng hoặc generation riêng. Khi rebuild xong và đã bắt kịp nguồn, chuyển traffic đọc sang generation mới bằng một thao tác chuyển đổi có kiểm soát. Cách này tránh để người dùng đọc dữ liệu đang được xóa và dựng lại.
+For large projections, build the new read model in a separate table or generation. Once the rebuild finishes and catches up with the source, switch read traffic to the new generation via a controlled cutover. This prevents users from reading data that is being wiped and rebuilt.
 
-## 11. Rebuild khi logic projection thay đổi
+## 11. Rebuilding when projection logic changes
 
-Checkpoint phản ánh tiến độ của một phiên bản logic projection cụ thể. Nếu thay đổi cách tính tổng tiền, quy tắc lọc hoặc cách diễn giải event, checkpoint cũ không chứng minh read model đã được xây dựng theo logic mới.
+A checkpoint reflects the progress of a specific version of projection logic. If you change how totals are computed, filtering rules, or how events are interpreted, the old checkpoint does not prove the read model was built under the new logic.
 
-Hãy quản lý `projection_revision` hoặc generation. Khi thay đổi logic không tương thích, có thể:
+Manage `projection_revision` or generations. On incompatible logic changes, you can:
 
-- Tạo projection mới với tên/generation mới, replay từ nguồn event rồi chuyển người đọc sang projection mới.
-- Xây dựng snapshot mới bằng logic mới và lưu checkpoint tương ứng.
-- Chạy migration dữ liệu nếu thay đổi có thể chuyển đổi an toàn mà không cần replay.
+- Create a new projection with a new name/generation, replay from the event source, and switch readers to the new projection.
+- Build a new snapshot using the new logic and persist the corresponding checkpoint.
+- Run a data migration if the change can be transformed safely without replaying.
 
-Không chỉ tăng revision của checkpoint trong khi giữ nguyên dữ liệu cũ nếu logic mới yêu cầu tính lại các trường đã tồn tại. Revision mới phải gắn với một read model đã được xây dựng lại hoặc chuyển đổi đầy đủ.
+Do not simply increment the checkpoint's revision while keeping old data intact if the new logic requires recomputing existing fields. A new revision must correspond to a fully rebuilt or migrated read model.
 
-Khi đổi cấu trúc event, serializer hoặc tên class, cần bảo đảm nguồn replay vẫn deserialize được event cũ. Đây là lý do projection rebuild phải được phối hợp với chiến lược versioning của event payload.
+When changing event structures, serializers, or class names, ensure the replay source can still deserialize older events. This is why projection rebuilds must be coordinated with event payload versioning strategies.
 
-## 12. Theo dõi độ trễ projection
+## 12. Monitoring projection lag
 
-Checkpoint không chỉ phục vụ restart; nó còn là tín hiệu để đo read model đang theo kịp nguồn tới đâu.
+Checkpoints are not only for restarts; they are also signals for measuring how well the read model is keeping up with the source.
 
-Các chỉ số nên quan sát:
+Metrics to observe:
 
-- **Checkpoint position:** vị trí cuối cùng đã commit cho từng projection/stream.
-- **Source head:** vị trí mới nhất có thể đọc từ nguồn.
-- **Projection lag:** khoảng cách giữa source head và checkpoint, nếu hai vị trí cùng một miền thứ tự.
-- **Processing rate:** số event projection xử lý trong một khoảng thời gian.
-- **Oldest pending event:** tuổi của event cũ nhất chưa được áp dụng.
-- **Gap count:** số stream phát hiện thiếu sequence hoặc event sai thứ tự.
-- **Failure/retry count:** số lần projector thất bại và số lần event được giao lại.
-- **Rebuild duration:** thời gian dựng lại projection hoặc generation mới.
+- **Checkpoint position:** the last committed position per projection/stream.
+- **Source head:** the latest readable position from the source.
+- **Projection lag:** distance between source head and checkpoint, if both share the same ordering domain.
+- **Processing rate:** number of events the projection processes over a time interval.
+- **Oldest pending event:** age of the oldest unapplied event.
+- **Gap count:** number of streams detecting missing sequences or out-of-order events.
+- **Failure/retry count:** number of projector failures and event redeliveries.
+- **Rebuild duration:** time required to rebuild a projection or new generation.
 
-Không tính lag bằng cách trừ timestamp tùy ý nếu event time và processing time có ý nghĩa khác nhau. Với Kafka, so sánh offset phải theo từng partition. Với sequence theo aggregate, không có một source head toàn cục nếu không tổng hợp rõ ràng.
+Do not compute lag by arbitrarily subtracting timestamps when event time and processing time mean different things. With Kafka, compare offsets per partition. With per-aggregate sequences, there is no single global source head without explicit aggregation.
 
-Read model có thể nhất quán cuối cùng thay vì nhất quán ngay lập tức. Màn hình hoặc API cần biết độ trễ này có thể hiển thị thời điểm cập nhật gần nhất hoặc trạng thái projection đang bắt kịp. Nếu nghiệp vụ yêu cầu read-your-writes, có thể trả về trạng thái tạm thời từ command result hoặc chờ projection đạt một version cụ thể trước khi đọc.
+Read models can be eventually consistent rather than immediately consistent. Screens or APIs needing awareness of this delay can display the last updated timestamp or indicate the projection is catching up. If business rules require read-your-writes, return provisional state from the command result or wait for the projection to reach a specific version before reading.
 
-## 13. Kiểm thử checkpoint projection
+## 13. Testing projection checkpoints
 
-Kiểm thử một listener được gọi chưa đủ để xác nhận checkpoint hoạt động đúng. Cần kiểm tra sự nhất quán giữa read model, checkpoint và nguồn event trong các tình huống lỗi.
+Testing that a listener was invoked is not enough to prove checkpoints work properly. Verify consistency among the read model, checkpoint, and event source under failure scenarios.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 | --- | --- |
-| Event đầu tiên | Checkpoint được tạo đúng với vị trí khởi đầu và tiến lên sau khi projection commit |
-| Event kế tiếp | Read model và checkpoint cùng được cập nhật |
-| Duplicate event | Event cũ không làm thay đổi read model lần nữa |
-| Gap trong sequence | Checkpoint không nhảy qua vị trí bị thiếu |
-| Projection ném exception | Read model và checkpoint cùng rollback |
-| Lỗi khi ghi checkpoint | Thay đổi read model cũng rollback |
-| Hai event đồng thời cùng stream | Lock/version ngăn cập nhật kép hoặc sai thứ tự |
-| Restart | Projection tiếp tục từ checkpoint đã commit |
-| Snapshot/rebuild | Snapshot position và checkpoint khớp nhau |
-| Projection revision mới | Read model được rebuild hoặc migrate theo logic mới |
-| Broker ack/offset | Database commit trước acknowledgement; giao lặp không gây sai dữ liệu |
+| First event | Checkpoint is created with the initial position and advances after projection commit |
+| Subsequent event | Read model and checkpoint update together |
+| Duplicate event | Older event does not modify the read model again |
+| Gap in sequence | Checkpoint does not jump past the missing position |
+| Projection throws exception | Read model and checkpoint roll back together |
+| Error writing checkpoint | Read model changes also roll back |
+| Two concurrent events on same stream | Lock/version prevents double or out-of-order updates |
+| Restart | Projection resumes from the committed checkpoint |
+| Snapshot/rebuild | Snapshot position and checkpoint match |
+| New projection revision | Read model is rebuilt or migrated according to new logic |
+| Broker ack/offset | Database commits before acknowledgement; redelivery does not corrupt data |
 
-Nên có integration test với database thực tế hoặc loại database tương đương môi trường triển khai để kiểm tra transaction, unique constraint và locking. Test chỉ dùng repository giả không chứng minh hai thay đổi có rollback nguyên tử.
+Run integration tests against a real database or a database matching deployment to test transactions, unique constraints, and locking. Tests using only mock repositories do not prove that two updates roll back atomically.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Lưu checkpoint trong RAM | Restart làm mất tiến độ | Lưu checkpoint bền vững |
-| Cập nhật read model và checkpoint ở hai transaction riêng | Có thể lệch trạng thái sau crash | Cập nhật cùng transaction |
-| Dùng timestamp hoặc UUID làm vị trí thứ tự | Không thể xác định event kế tiếp đáng tin cậy | Dùng sequence/offset có thứ tự |
-| Dùng một checkpoint cho nhiều partition không có thứ tự chung | Bỏ sót hoặc áp dụng sai thứ tự | Lưu checkpoint riêng cho từng partition |
-| Bỏ qua gap rồi tiến checkpoint | Event bị thiếu có thể bị bỏ qua vĩnh viễn | Chặn tiến độ và khôi phục event thiếu |
-| Chỉ kiểm tra duplicate bằng event ID trong bộ nhớ | Duplicate sau restart vẫn có thể được áp dụng | Dùng checkpoint hoặc inbox bền vững |
-| Commit broker offset trước database | Message bị coi là xong dù read model chưa cập nhật | Commit database trước rồi acknowledge |
-| Reset checkpoint nhưng giữ read model | Event cũ bị áp dụng lặp lên dữ liệu hiện tại | Rebuild/migrate read model đồng bộ với checkpoint |
-| Giữ checkpoint cũ sau khi đổi logic projection | Read model mang logic cũ nhưng bị coi là mới | Quản lý revision và rebuild |
-| Coi Event Publication Registry là event store | Không thể replay lịch sử event đã hoàn tất tùy ý | Dùng nguồn event/snapshot có khả năng replay |
+| Storing checkpoints in RAM | Restarts lose progress | Persist checkpoints durably |
+| Updating read model and checkpoint in two separate transactions | State can diverge after a crash | Update both in the same transaction |
+| Using timestamps or UUIDs as ordering positions | Cannot reliably determine the next event | Use an ordered sequence/offset |
+| Using one checkpoint for multiple partitions without shared ordering | Events are missed or applied out of order | Store a separate checkpoint per partition |
+| Skipping a gap and advancing the checkpoint | Missing events may be skipped permanently | Block progress and recover missing events |
+| Checking duplicates only by in-memory event ID | Duplicates after restart can still be applied | Use durable checkpoints or inboxes |
+| Committing broker offsets before the database | Messages are marked done even though read model wasn't updated | Commit database first, then acknowledge |
+| Resetting checkpoint while keeping read model | Old events are reapplied over existing data | Rebuild/migrate read model in sync with checkpoint |
+| Keeping old checkpoint after changing projection logic | Read model holds old logic while appearing current | Manage revisions and rebuild |
+| Treating the Event Publication Registry as an event store | Cannot arbitrarily replay completed event history | Use a replayable event/snapshot source |
 
-## 15. Quy trình triển khai checkpoint projection
+## 15. Projection checkpoint implementation workflow
 
-Khi xây dựng một read model cần khả năng resume và rebuild, hãy thực hiện theo thứ tự:
+When building a read model that needs resume and rebuild capabilities, follow these steps:
 
-1. Xác định projection, nguồn event và đơn vị thứ tự mà nguồn bảo đảm.
-2. Chọn cursor phù hợp: aggregate version, broker partition offset hoặc stream position.
-3. Thiết kế bảng checkpoint với khóa theo projection và stream, có revision/generation khi cần.
-4. Tạo projector idempotent, xử lý duplicate, gap và event sai thứ tự.
-5. Cập nhật read model và checkpoint trong cùng transaction database.
-6. Kết nối listener Spring Modulith với projector và chọn transaction phase phù hợp.
-7. Nếu tiêu thụ từ broker, chỉ acknowledge/commit offset sau khi transaction read model thành công.
-8. Thiết kế resume, snapshot và quy trình rebuild khi checkpoint hoặc logic projection thay đổi.
-9. Kiểm thử duplicate, gap, concurrency, rollback, restart và replay.
-10. Theo dõi checkpoint lag, event lỗi, backlog và thời gian rebuild.
+1. Identify the projection, event source, and ordering unit guaranteed by the source.
+2. Choose an appropriate cursor: aggregate version, broker partition offset, or stream position.
+3. Design the checkpoint table keyed by projection and stream, including revision/generation where needed.
+4. Build an idempotent projector handling duplicates, gaps, and out-of-order events.
+5. Update the read model and checkpoint within the same database transaction.
+6. Wire the Spring Modulith listener to the projector and select the appropriate transaction phase.
+7. If consuming from a broker, acknowledge/commit offsets only after the read model transaction succeeds.
+8. Design resume, snapshot, and rebuild procedures for when checkpoints or projection logic change.
+9. Test duplicates, gaps, concurrency, rollbacks, restarts, and replays.
+10. Monitor checkpoint lag, failed events, backlogs, and rebuild duration.
 
-Checkpoint làm cho tiến độ của read model trở nên bền vững và có thể quan sát. Khi vị trí checkpoint phản ánh đúng thứ tự nguồn, được commit nguyên tử cùng dữ liệu projection và đi kèm logic xử lý duplicate/gap, ứng dụng có thể tiếp tục xây dựng read model sau lỗi hoặc restart mà vẫn giữ được tính nhất quán của dữ liệu truy vấn.
+Checkpoints make read-model progress durable and observable. When checkpoint positions accurately reflect source ordering, commit atomically with projection data, and are paired with duplicate/gap handling, the application can continue building read models after failures or restarts while keeping query data consistent.

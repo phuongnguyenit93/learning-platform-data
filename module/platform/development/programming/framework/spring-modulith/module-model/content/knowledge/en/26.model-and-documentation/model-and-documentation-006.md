@@ -1,32 +1,32 @@
-# Biểu đồ không thay thế hợp đồng access
+# Diagrams Do Not Replace Access Contracts
 
-Biểu đồ module giúp nhóm nhìn thấy cấu trúc ứng dụng, các module và quan hệ phụ thuộc giữa chúng. Spring Modulith có thể sinh những biểu đồ này từ mô hình `ApplicationModules` bằng `Documenter`. Tuy nhiên, biểu đồ là tài liệu mô tả cấu trúc được phát hiện tại thời điểm sinh; nó không tự định nghĩa package nào được phép truy cập hoặc ngăn mã nguồn tạo ra phụ thuộc mới.
+Module diagrams help teams visualize application structure, modules, and the dependency relationships between them. Spring Modulith can generate these diagrams from the `ApplicationModules` model using `Documenter`. However, a diagram is documentation describing the structure discovered at generation time; it does not define which packages may be accessed or prevent source code from introducing new dependencies.
 
-Hợp đồng truy cập phải được thể hiện trong cấu trúc package và metadata của module, chẳng hạn API package mặc định, `@NamedInterface` và `@ApplicationModule(allowedDependencies = …)`. Bài kiểm tra `ApplicationModules.verify()` mới là bước kiểm chứng mã nguồn có tuân thủ các quy tắc đó hay không. Bài học này hướng dẫn cách kết hợp biểu đồ, hợp đồng access và kiểm tra kiến trúc để tài liệu luôn có ý nghĩa với người phát triển.
+Access contracts must be expressed in package structure and module metadata, such as the default API package, `@NamedInterface`, and `@ApplicationModule(allowedDependencies = …)`. The `ApplicationModules.verify()` check is the step that verifies whether the source code obeys those rules. This lesson explains how to combine diagrams, access contracts, and architecture checks so documentation always remains meaningful to developers.
 
-## 1. Biểu đồ module trả lời câu hỏi gì?
+## 1. What Questions Do Module Diagrams Answer?
 
-Một ứng dụng modular monolith có thể chứa nhiều module nghiệp vụ như `order`, `inventory`, `billing` và `notification`. Khi số lượng module tăng lên, việc chỉ đọc package hoặc lần theo các câu lệnh `import` trở nên khó khăn. Một biểu đồ tổng quan giúp trả lời các câu hỏi:
+A modular monolith application can contain many business modules such as `order`, `inventory`, `billing`, and `notification`. As the number of modules grows, simply reading packages or tracing `import` statements becomes difficult. An overview diagram helps answer these questions:
 
-- Ứng dụng hiện có những module nào?
-- Module nào đang phụ thuộc vào module nào?
-- Một module cụ thể phụ thuộc trực tiếp vào những module nào?
-- Thành phần Spring, aggregate root, event được phát hoặc lắng nghe và cấu hình nào thuộc module đó?
+- Which modules currently exist in the application?
+- Which module depends on which module?
+- Which modules does a specific module directly depend on?
+- Which Spring components, aggregate roots, published or listened events, and configurations belong to that module?
 
-Spring Modulith cung cấp `Documenter` để sinh các tài liệu dựa trên mô hình `ApplicationModules`. Tùy lựa chọn, tài liệu có thể bao gồm:
+Spring Modulith provides `Documenter` to generate documentation based on the `ApplicationModules` model. Depending on options, documentation can include:
 
-- Biểu đồ component theo phong cách C4 cho toàn bộ ứng dụng.
-- Biểu đồ component riêng cho từng module và các module mà nó phụ thuộc trực tiếp.
-- Module Canvas dạng bảng, tóm tắt các thành phần đáng chú ý của module như Spring beans được expose, aggregate roots, event được phát và lắng nghe, cùng configuration properties.
-- Tài liệu AsciiDoc tổng hợp để liên kết các biểu đồ và canvas đã tạo.
+- A C4-style component diagram for the entire application.
+- Individual component diagrams for each module and the modules it directly depends on.
+- A tabular Module Canvas summarizing notable module components such as exposed Spring beans, aggregate roots, published and listened events, and configuration properties.
+- An aggregating AsciiDoc document linking the generated diagrams and canvases.
 
-Các biểu đồ giúp người đọc hiểu quan hệ ở cấp module. Module Canvas bổ sung thông tin về thành phần bên trong. Cả hai hữu ích cho onboarding, review kiến trúc và trao đổi về thay đổi cấu trúc.
+Diagrams help readers understand module-level relationships. The Module Canvas adds information about internal components. Both are useful for onboarding, architecture reviews, and discussing structural changes.
 
-Lưu ý rằng danh sách event được phát trong Module Canvas cần event type được nhận diện theo quy ước jMolecules, chẳng hạn gắn `@DomainEvent` hoặc triển khai `DomainEvent`. Danh sách event được lắng nghe được suy ra từ các listener mà Spring Modulith nhận diện, như phương thức dùng `@EventListener`, `@TransactionalEventListener` hoặc bean triển khai `ApplicationListener`. Vì vậy, Canvas là bản tóm tắt theo metadata và các cấu trúc mà công cụ nhận diện được; nó không thay thế việc đọc code xử lý nghiệp vụ.
+Note that the list of published events in the Module Canvas requires event types to be recognized via jMolecules conventions, such as annotating with `@DomainEvent` or implementing `DomainEvent`. The list of listened events is inferred from listeners recognized by Spring Modulith, such as methods annotated with `@EventListener`, `@TransactionalEventListener`, or beans implementing `ApplicationListener`. Thus, the Canvas is a summary based on metadata and structures recognized by the tool; it is no substitute for reading business logic code.
 
-## 2. Sinh tài liệu bằng `Documenter`
+## 2. Generating Documentation with `Documenter`
 
-Để dùng `Documenter`, dự án cần dependency tài liệu Spring Modulith tương ứng, thường là `spring-modulith-docs`, cùng phiên bản tương thích với Spring Modulith đang dùng. Có thể gọi nó trong một bài test tài liệu:
+To use `Documenter`, the project needs the corresponding Spring Modulith documentation dependency, typically `spring-modulith-docs`, with a version compatible with the Spring Modulith version in use. It can be invoked in a documentation test:
 
 ```java
 package com.acme.shop;
@@ -48,9 +48,9 @@ class ModuleDocumentationTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` tạo mô hình module từ package của ứng dụng. Lời gọi `verify()` kiểm tra các ràng buộc kiến trúc trước khi nhóm xuất tài liệu. Sau đó, `writeDocumentation()` sinh bộ tài liệu mặc định, gồm biểu đồ tổng quan, biểu đồ từng module và Module Canvas.
+`ApplicationModules.of(ShopApplication.class)` builds the module model from the application's packages. Calling `verify()` checks architectural constraints before the team emits documentation. Then, `writeDocumentation()` generates the default documentation suite, including the overview diagram, per-module diagrams, and Module Canvases.
 
-Nếu chỉ cần biểu đồ component, có thể gọi các phương thức cụ thể:
+If you only need component diagrams, you can call the specific methods:
 
 ```java
 new Documenter(modules)
@@ -58,17 +58,17 @@ new Documenter(modules)
         .writeIndividualModulesAsPlantUml();
 ```
 
-Nếu muốn sinh riêng Module Canvas:
+If you want to generate Module Canvases separately:
 
 ```java
 new Documenter(modules).writeModuleCanvases();
 ```
 
-Theo cấu hình mặc định, `Documenter` ghi kết quả vào thư mục `spring-modulith-docs` bên trong thư mục build của dự án. Hãy xem phiên bản Spring Modulith của dự án để chọn đúng API và dependency; các phương thức và tùy chọn tài liệu có thể được bổ sung giữa các phiên bản.
+Under default settings, `Documenter` writes output into the `spring-modulith-docs` directory inside the project's build directory. Check your project's Spring Modulith version to choose the right API and dependency; documentation methods and options may be added across versions.
 
-## 3. Tùy chỉnh kiểu biểu đồ
+## 3. Customizing Diagram Style
 
-Spring Modulith hỗ trợ biểu đồ component theo phong cách C4 và UML. Nếu nhóm muốn dùng UML truyền thống, có thể cấu hình `DiagramOptions`:
+Spring Modulith supports both C4 and UML styles for component diagrams. If the team prefers traditional UML, you can configure `DiagramOptions`:
 
 ```java
 import org.springframework.modulith.docs.Documenter;
@@ -83,31 +83,31 @@ new Documenter(modules)
         .writeIndividualModulesAsPlantUml(options);
 ```
 
-Hãy chọn kiểu thể hiện phù hợp với người đọc và quy ước tài liệu của nhóm. C4 có thể dễ tiếp cận khi trình bày kiến trúc module ở mức khái quát; UML component phù hợp với nhóm đã quen cách biểu diễn component và dependency. Việc đổi kiểu biểu đồ chỉ thay đổi cách trình bày mô hình.
+Choose a presentation style suited to your readers and team documentation conventions. C4 can be more approachable when presenting module architecture at a high level; UML component diagrams fit teams accustomed to standard component and dependency notation. Changing the diagram style only changes how the model is presented.
 
-## 4. Biểu đồ thể hiện dependency, không định nghĩa quyền truy cập
+## 4. Diagrams Show Dependencies, Not Access Permissions
 
-Giả sử biểu đồ thể hiện `inventory` phụ thuộc `order`. Mũi tên cho biết mô hình phát hiện một quan hệ phụ thuộc. Nó không tự trả lời đầy đủ các câu hỏi sau:
+Suppose a diagram shows `inventory` depending on `order`. The arrow indicates that the model detected a dependency relationship. It does not by itself fully answer these questions:
 
-- `inventory` được phép truy cập mọi package của `order` hay chỉ một phần API?
-- `inventory` có được phép phụ thuộc thêm `billing` không?
-- Một thay đổi trong code có vô tình import kiểu thuộc package `order.internal` không?
-- Một dependency mới có làm vi phạm chiều phụ thuộc đã thống nhất không?
+- Is `inventory` allowed to access every package of `order` or only part of its API?
+- Is `inventory` also permitted to depend on `billing`?
+- Did a code change accidentally import a type from `order.internal`?
+- Does a new dependency violate the agreed dependency direction?
 
-Những câu hỏi đó thuộc hợp đồng access của module. Trong Spring Modulith, package gốc của module là API package mặc định. Các package con được xem là nội bộ đối với module khác, trừ khi được công khai rõ ràng qua named interface hoặc module được khai báo là open. Nhóm có thể giới hạn các module mà một module được phép phụ thuộc bằng `allowedDependencies`.
+Those questions belong to the module's access contract. In Spring Modulith, a module's root package is the default API package. Subpackages are treated as internal to other modules unless explicitly exposed via a named interface or the module is declared open. Teams can restrict which modules a module may depend on using `allowedDependencies`.
 
-Do đó, một biểu đồ có thể giúp người đọc phát hiện một quan hệ đáng chú ý, nhưng quy tắc cho phép hay từ chối quan hệ phải nằm trong metadata module và được xác minh tự động.
+Therefore, a diagram can help readers spot a notable relationship, but rules allowing or forbidding relationships must live in module metadata and be verified automatically.
 
-## 5. Khai báo named interface để công khai một phần API
+## 5. Declaring Named Interfaces to Expose Part of an API
 
-Giả sử module `order` muốn công khai một SPI trong package `order.spi`, trong khi vẫn giữ các package triển khai khác ở trạng thái nội bộ. Khai báo named interface trong `package-info.java` của package đó:
+Suppose module `order` wants to expose an SPI in package `order.spi`, while keeping other implementation packages internal. Declare a named interface in that package's `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Các kiểu public trong `com.acme.shop.order.spi` trở thành một phần giao diện có tên `spi` mà module khác có thể tham chiếu. Ví dụ, `OrderLookup` là một contract thuộc SPI:
+Public types in `com.acme.shop.order.spi` become part of the named interface `spi` that other modules can reference. For example, `OrderLookup` is a contract belonging to the SPI:
 
 ```java
 package com.acme.shop.order.spi;
@@ -121,7 +121,7 @@ public interface OrderLookup {
 }
 ```
 
-Module `inventory` có thể giới hạn dependency chỉ tới named interface này bằng `@ApplicationModule` trên package gốc:
+Module `inventory` can restrict its dependency strictly to this named interface via `@ApplicationModule` on its root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -130,13 +130,13 @@ Module `inventory` có thể giới hạn dependency chỉ tới named interface
 package com.acme.shop.inventory;
 ```
 
-Ký hiệu `order::spi` có nghĩa module `inventory` được phép tham chiếu named interface `spi` của module `order`. Nếu module `inventory` cần cả API ở package gốc của `order`, hãy khai báo rõ cả hai dependency theo quy tắc của dự án. Không nên mở rộng quyền truy cập chỉ vì một biểu đồ đang hiển thị quan hệ giữa hai module.
+The `order::spi` notation means module `inventory` is permitted to reference the `spi` named interface of module `order`. If `inventory` also needs the API in `order`'s root package, declare both dependencies explicitly according to project rules. Do not broaden access permissions just because a diagram already shows a relationship between the two modules.
 
-Named interface là một hợp đồng package thực sự. Biểu đồ có thể hỗ trợ giải thích quan hệ, nhưng chính `@NamedInterface` và khai báo `allowedDependencies` mới mô tả phần API được công khai và chiều phụ thuộc được cho phép.
+A named interface is a real package-level contract. Diagrams can help explain relationships, while `@NamedInterface` and `allowedDependencies` declarations define the exposed API surface and permitted dependency directions.
 
-## 6. Giới hạn dependency của một module
+## 6. Restricting a Module's Dependencies
 
-Nếu module `inventory` chỉ được phép phụ thuộc vào `order` và `catalog`, nhóm có thể khai báo:
+If module `inventory` is only allowed to depend on `order` and `catalog`, the team can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -145,19 +145,19 @@ Nếu module `inventory` chỉ được phép phụ thuộc vào `order` và `ca
 package com.acme.shop.inventory;
 ```
 
-Khi một module có khai báo `allowedDependencies`, những dependency tới module khác ngoài danh sách cho phép sẽ bị từ chối trong quá trình kiểm chứng. Nếu không khai báo `allowedDependencies`, Spring Modulith vẫn kiểm tra quyền truy cập API package và các ràng buộc cấu trúc mặc định; việc không khai báo danh sách không có nghĩa mọi package nội bộ đều trở thành API.
+When a module declares `allowedDependencies`, dependencies on other modules outside the allowed list are rejected during verification. If `allowedDependencies` is not declared, Spring Modulith still checks API package access and default structural constraints; omitting the list does not turn internal packages into public API.
 
-Để duy trì hợp đồng ổn định, hãy giới hạn danh sách theo nhu cầu nghiệp vụ thực tế. Khi một dependency mới xuất hiện, nhóm nên xem xét liệu đó là quan hệ cần thiết hay dấu hiệu module đang biết quá nhiều về module khác.
+To keep contracts stable, limit the list according to genuine business needs. When a new dependency appears, the team should evaluate whether it is a necessary relationship or a sign that the module knows too much about another module.
 
-## 7. Dùng `verify()` để biến hợp đồng thành kiểm tra tự động
+## 7. Using `verify()` to Turn Contracts into Automated Checks
 
-Biểu đồ và annotation chỉ hữu ích khi thay đổi code được kiểm tra theo các quy tắc đã khai báo. Spring Modulith cung cấp `ApplicationModules.verify()` để kiểm tra ít nhất các nhóm ràng buộc sau:
+Diagrams and annotations are only useful when code changes are checked against declared rules. Spring Modulith provides `ApplicationModules.verify()` to validate at least the following constraint groups:
 
-- Đồ thị dependency giữa application module không có chu trình.
-- Module chỉ tham chiếu kiểu thuộc API package được phép; tham chiếu tới package nội bộ của module khác bị từ chối, trừ trường hợp module được khai báo open.
-- Nếu module khai báo `allowedDependencies`, các dependency phải nằm trong danh sách được phép.
+- The dependency graph between application modules has no cycles.
+- Modules only reference types belonging to permitted API packages; references to internal packages of other modules are rejected, unless the module is declared open.
+- If a module declares `allowedDependencies`, dependencies must fall within the allowed list.
 
-Tạo một bài kiểm tra kiến trúc và chạy nó trong CI:
+Create an architecture test and run it in CI:
 
 ```java
 package com.acme.shop;
@@ -174,65 +174,65 @@ class ModularityTests {
 }
 ```
 
-Nếu một lớp trong `inventory` import `com.acme.shop.order.internal.OrderRepository`, bài kiểm tra có thể báo vi phạm vì module đang truy cập package nội bộ. Nếu `inventory` tham chiếu một module không nằm trong `allowedDependencies`, bài kiểm tra cũng báo vi phạm. Khi đó, nhóm phải sửa dependency hoặc điều chỉnh hợp đồng module sau khi review quyết định kiến trúc.
+If a class in `inventory` imports `com.acme.shop.order.internal.OrderRepository`, the test can report a violation because the module is accessing an internal package. If `inventory` references a module not listed in `allowedDependencies`, the test also reports a violation. In that case, the team must fix the dependency or adjust the module contract after reviewing the architectural decision.
 
-`verify()` ném ngoại lệ khi phát hiện vi phạm, vì vậy bài test thất bại và CI có thể chặn thay đổi. Đây là cơ chế thực thi ở cấp kiểm tra kiến trúc; bản thân biểu đồ không có khả năng chặn một câu lệnh `import` trong lúc biên dịch.
+`verify()` throws an exception when violations are found, failing the test so CI can block the change. This is enforcement at the architecture-test level; the diagram itself cannot block an `import` statement at compile time.
 
-## 8. Đọc biểu đồ cùng với hợp đồng access
+## 8. Reading Diagrams Alongside Access Contracts
 
-Khi review một thay đổi, hãy đọc biểu đồ và metadata theo trình tự:
+When reviewing a change, read diagrams and metadata in order:
 
-1. Xác định module nguồn và module đích của mỗi dependency trên biểu đồ.
-2. Xem module nguồn có khai báo `allowedDependencies` hay không.
-3. Xác định kiểu được tham chiếu thuộc package gốc, named interface hay package nội bộ.
-4. Chạy `ApplicationModules.verify()` để kiểm tra dependency thực tế có tuân thủ quy tắc hay không.
-5. Sinh lại tài liệu sau khi cấu trúc thay đổi và cập nhật biểu đồ trong tài liệu phát triển của dự án.
+1. Identify the source and target modules of each dependency on the diagram.
+2. Check whether the source module declares `allowedDependencies`.
+3. Determine whether the referenced type belongs to the root package, a named interface, or an internal package.
+4. Run `ApplicationModules.verify()` to check whether actual dependencies comply with the rules.
+5. Regenerate documentation after structural changes and update diagrams in the project's developer docs.
 
-Ví dụ, biểu đồ cho thấy `inventory → order`. Nếu `inventory` chỉ được phép truy cập `order::spi`, một import từ `order.spi.OrderLookup` là phù hợp. Import từ `order.internal.OrderRepository` vi phạm hợp đồng dù biểu đồ tổng quan vẫn chỉ hiển thị cùng một mũi tên `inventory → order`.
+For example, the diagram shows `inventory → order`. If `inventory` is only allowed to access `order::spi`, an import of `order.spi.OrderLookup` is compliant. An import of `order.internal.OrderRepository` violates the contract even though the overview diagram still displays the same `inventory → order` arrow.
 
 ```mermaid
 flowchart TD
-    A[Đọc dependency trên biểu đồ] --> B[Kiểm tra allowedDependencies]
-    B --> C[Kiểm tra package hoặc named interface được tham chiếu]
-    C --> D[Chạy ApplicationModules.verify()]
-    D --> E{Hợp đồng được tuân thủ?}
-    E -->|Có| F[Cập nhật tài liệu biểu đồ]
-    E -->|Không| G[Sửa code hoặc review lại hợp đồng]
+    A[Read dependency on diagram] --> B[Check allowedDependencies]
+    B --> C[Check referenced package or named interface]
+    C --> D[Run ApplicationModules.verify()]
+    D --> E{Contract respected?}
+    E -->|Yes| F[Update diagram documentation]
+    E -->|No| G[Fix code or review contract]
     G --> D
 ```
 
-## 9. Giữ tài liệu đồng bộ với code
+## 9. Keeping Documentation Synchronized with Code
 
-Biểu đồ được sinh từ mô hình module tại thời điểm chạy `Documenter`. Nếu nhóm thay đổi package, thêm module, khai báo named interface hoặc thêm dependency, biểu đồ cũ có thể không còn phản ánh cấu trúc hiện tại.
+Diagrams are generated from the module model at the time `Documenter` runs. If the team renames packages, adds modules, declares named interfaces, or adds dependencies, older diagrams may no longer reflect the current structure.
 
-Một quy trình tài liệu phù hợp có thể gồm:
+A suitable documentation workflow can include:
 
-- Chạy bài test kiến trúc để xác minh các hợp đồng access.
-- Sinh lại component diagram và Module Canvas khi có thay đổi cấu trúc module.
-- Review diff của PlantUML hoặc AsciiDoc cùng với thay đổi source code.
-- Lưu tài liệu được sinh vào vị trí mà nhóm thống nhất để người phát triển dễ tìm.
-- Đưa bước sinh tài liệu vào quy trình build hoặc tài liệu CI khi dự án cần tài liệu luôn được cập nhật.
+- Running architecture tests to verify access contracts.
+- Regenerating component diagrams and Module Canvases when module structures change.
+- Reviewing PlantUML or AsciiDoc diffs alongside source code changes.
+- Storing generated documentation in an agreed location where developers can easily find it.
+- Adding documentation generation to the build or CI documentation pipeline when the project requires continuously up-to-date docs.
 
-Không nên xem việc biểu đồ không thay đổi là bằng chứng rằng hợp đồng access không thay đổi. Một thay đổi import từ package này sang package khác trong cùng module dependency có thể làm vi phạm hợp đồng mà biểu đồ tổng quan vẫn giữ nguyên. Vì vậy, luôn chạy kiểm tra kiến trúc sau thay đổi source code.
+Do not treat an unchanged diagram as proof that access contracts have not changed. Switching an import from one package to another within the same module dependency can violate a contract while the overview diagram looks identical. Always run architecture checks after source code changes.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Hệ quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate understanding |
 |---|---|---|
-| Biểu đồ có mũi tên nghĩa là module được phép truy cập mọi kiểu của module đích | Có thể dẫn tới import package nội bộ | Kiểm tra API package, named interface và `allowedDependencies`. |
-| Biểu đồ không có mũi tên nghĩa là code chắc chắn không có dependency | Có thể đọc nhầm hoặc dùng tài liệu cũ | Sinh lại biểu đồ từ `ApplicationModules` và chạy `verify()`. |
-| Chỉ cần sinh tài liệu là đã kiểm chứng kiến trúc | Dependency sai vẫn có thể xuất hiện trong mô hình được tài liệu hóa | Gọi `verify()` trong test để làm thất bại build khi vi phạm. |
-| `public` trong Java đồng nghĩa với public API của module | Kiểu public trong package con vẫn có thể là nội bộ | Dùng package gốc hoặc `@NamedInterface` để xác định API module. |
-| `allowedDependencies` công khai mọi package của module đích | Bên gọi có thể tham chiếu quá nhiều chi tiết | Dùng cú pháp `module::namedInterface` khi chỉ cần một named interface. |
-| Tài liệu sinh một lần có thể dùng mãi | Biểu đồ nhanh chóng lỗi thời | Sinh lại và review diff khi cấu trúc thay đổi. |
+| An arrow on the diagram means the module can access any type in the target module | Can lead to importing internal packages | Check API packages, named interfaces, and `allowedDependencies`. |
+| No arrow on the diagram means the code definitely has no dependency | Can misread or rely on stale documentation | Regenerate diagrams from `ApplicationModules` and run `verify()`. |
+| Generating documentation alone verifies the architecture | Invalid dependencies can still appear in the documented model | Call `verify()` in tests to fail the build on violations. |
+| Java `public` equals module public API | Public types in subpackages may still be internal | Use the root package or `@NamedInterface` to define module APIs. |
+| `allowedDependencies` exposes every package of the target module | Callers may reference excessive internal details | Use `module::namedInterface` syntax when only one named interface is needed. |
+| Documentation generated once remains valid indefinitely | Diagrams quickly become outdated | Regenerate and review diffs when structure changes. |
 
-## 11. Ghi nhớ khi thiết kế tài liệu kiến trúc
+## 11. Takeaways When Designing Architecture Documentation
 
-`Documenter` giúp tạo ra hình ảnh dễ đọc về module và dependency hiện có. Hợp đồng access được định nghĩa bằng ranh giới package, named interface và `allowedDependencies`. `ApplicationModules.verify()` kiểm tra code có tuân thủ hợp đồng đó hay không.
+`Documenter` helps produce readable visuals of existing modules and dependencies. Access contracts are defined via package boundaries, named interfaces, and `allowedDependencies`. `ApplicationModules.verify()` checks whether the code complies with those contracts.
 
-Hãy dùng cả ba trong cùng quy trình: biểu đồ để trao đổi, metadata để khai báo quyền truy cập và bài kiểm tra kiến trúc để phát hiện vi phạm. Như vậy, tài liệu giải thích được cấu trúc, còn hợp đồng vẫn được kiểm soát khi code thay đổi.
+Use all three in the same workflow: diagrams for communication, metadata for declaring access permissions, and architecture tests for catching violations. That way, documentation explains the structure while contracts stay enforced as code evolves.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Spring Modulith – Fundamentals: Application Modules, Named Interfaces and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

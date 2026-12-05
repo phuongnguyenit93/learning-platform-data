@@ -1,270 +1,270 @@
-# Bước học tiếp theo
+# Next Steps in Learning
 
-Hoàn thành Spring HATEOAS giúp bạn thiết kế REST API mà client có thể khám phá và điều hướng qua hypermedia. Bạn đã biết cách biểu diễn resource, tạo link, tổ chức collection và pagination, dùng HAL, công bố affordance, tích hợp controller/assembler và kiểm thử hợp đồng link. Bước tiếp theo là đưa những kỹ năng đó vào một API có bảo mật, có hợp đồng được quản lý, có thể quan sát khi chạy và có khả năng vận hành ổn định.
+Completing Spring HATEOAS equips you to design REST APIs that clients can discover and navigate via hypermedia. You have learned how to represent resources, build links, organize collections and pagination, use HAL, advertise affordances, integrate controllers/assemblers, and test link contracts. The next step is bringing those skills into an API with security, governed contracts, runtime observability, and reliable operations.
 
-Spring HATEOAS là một phần trong thiết kế API. Nó hỗ trợ server mô tả resource và hành động có thể khám phá; nó không tự thay thế xác thực, phân quyền, validation, quản lý phiên bản, xử lý lỗi, cache hay vận hành. Hãy học tiếp các chủ đề này theo thứ tự dựa trên rủi ro và nhu cầu thực tế của API.
+Spring HATEOAS is one piece of API design. It helps the server describe discoverable resources and actions; it does not by itself replace authentication, authorization, validation, versioning, error handling, caching, or operations. Continue learning these topics in an order driven by your API's risks and practical needs.
 
-## Những năng lực bạn đã xây dựng
+## Capabilities You Have Built
 
-Trong module Spring HATEOAS, bạn đã đi qua các nhóm kỹ năng sau:
+In the Spring HATEOAS module, you have covered the following skill groups:
 
-| Nhóm năng lực | Điều bạn đã học | Kết quả có thể tạo ra |
+| Skill group | What you learned | Outcomes you can deliver |
 | --- | --- | --- |
-| Nền tảng REST và hypermedia | Resource, representation, uniform interface và vai trò của link | API cho phép client khám phá đường đi tiếp theo |
-| Mô hình representation | RepresentationModel, EntityModel, CollectionModel và PagedModel | Response có body cùng metadata điều hướng |
-| Quan hệ link | Relation, self link, URI template, controller link và custom relation | Link có ngữ nghĩa ổn định và ít phụ thuộc URI hardcode |
-| Assembly | RepresentationModelAssembler, model processor và entity link | Logic dựng representation có thể tái sử dụng |
-| HAL và media type | _links, _embedded, CURIE, HAL-FORMS và content negotiation | Response hypermedia theo định dạng đã công bố |
-| Collection và tìm kiếm | Pagination, sorting, filtering và search links | Client duyệt tập dữ liệu lớn có kiểm soát |
-| Tích hợp Spring | Spring MVC, WebFlux và Spring Data REST | Hypermedia hoạt động trong các kiểu endpoint khác nhau |
-| Hợp đồng và chất lượng | Link tests, security links, caching, performance và error documentation | API có thể được kiểm tra và giải thích cho client |
-| Thiết kế thực tế | Embedded có giới hạn, anti-pattern và dự án API root | Có khả năng chọn link/embedded theo nhu cầu sử dụng |
+| REST and hypermedia fundamentals | Resources, representations, uniform interface, and the role of links | APIs that let clients discover next paths |
+| Representation models | RepresentationModel, EntityModel, CollectionModel, and PagedModel | Responses with body and navigation metadata |
+| Link relationships | Relations, self links, URI templates, controller links, and custom relations | Links with stable semantics and minimal hard-coded URIs |
+| Assembly | RepresentationModelAssembler, model processors, and entity links | Reusable representation-building logic |
+| HAL and media types | _links, _embedded, CURIE, HAL-FORMS, and content negotiation | Hypermedia responses in published formats |
+| Collections and search | Pagination, sorting, filtering, and search links | Controlled client browsing over large datasets |
+| Spring integration | Spring MVC, WebFlux, and Spring Data REST | Hypermedia working across different endpoint styles |
+| Contracts and quality | Link tests, security links, caching, performance, and error documentation | APIs that can be verified and explained to clients |
+| Practical design | Bounded embeds, anti-patterns, and an API root project | Ability to choose links/embeds based on usage needs |
 
-Hãy dùng các năng lực này như nền tảng. Không cần ghi nhớ mọi class của framework; điều quan trọng là biết chọn mô hình phù hợp, tìm đúng tài liệu API và chứng minh response hoạt động qua test.
+Use these capabilities as your foundation. There is no need to memorize every framework class; what matters is choosing the right model, finding the right API docs, and proving responses work through tests.
 
-## Lộ trình học tiếp theo
+## Next Learning Roadmap
 
-Thứ tự bên dưới đi từ bảo vệ hành động tới quản lý hợp đồng và vận hành. Bạn có thể điều chỉnh độ sâu theo vai trò backend, platform hoặc API integration.
+The sequence below progresses from securing actions to contract governance and operations. You can adjust depth based on a backend, platform, or API integration role.
 
-### 1. Spring Security và authorization theo hành động
+### 1. Spring Security and Action-Level Authorization
 
-Đây là bước tiếp theo có giá trị cao vì hypermedia thường công bố những hành động client có thể thực hiện.
+This is a high-value next step because hypermedia often advertises actions clients can perform.
 
-Hãy học:
+Study:
 
-- Authentication, principal, authorities, scopes và role mapping.
-- Method security với các quy tắc authorization ở service/controller.
-- Phân quyền theo resource, tenant và quyền sở hữu.
-- Cách response thay đổi link hoặc affordance theo principal.
-- Khác biệt giữa không công bố một action link và từ chối request tại endpoint.
-- Kiểm tra lại quyền khi nhận request vì link có thể cũ hoặc được lưu trong cache.
+- Authentication, principals, authorities, scopes, and role mapping.
+- Method security with authorization rules in services/controllers.
+- Authorization by resource, tenant, and ownership.
+- How responses vary links or affordances by principal.
+- The difference between omitting an action link and rejecting a request at the endpoint.
+- Re-checking permissions when receiving requests because links may be stale or cached.
 
-Thực hành với workflow đơn hàng:
+Practice with the order workflow:
 
-| Trạng thái / quyền | Representation mong đợi |
+| State / permission | Expected representation |
 | --- | --- |
-| PENDING và caller có quyền hủy | Có action link cancel |
-| PENDING nhưng caller không có quyền hủy | Không công bố cancel |
-| SHIPPED | Không công bố cancel |
-| Caller không được đọc đơn hàng | Endpoint trả status theo chính sách bảo mật; không rò rỉ dữ liệu đơn |
+| PENDING and caller has cancel permission | Cancel action link is present |
+| PENDING but caller lacks cancel permission | Cancel is not advertised |
+| SHIPPED | Cancel is not advertised |
+| Caller not allowed to read order | Endpoint returns status per security policy; no order data leaked |
 
-Đừng xem việc ẩn link là một cơ chế bảo mật. Client có thể tự tạo URI hoặc dùng lại link đã nhận; server vẫn phải xác minh principal, quyền, tenant và trạng thái nghiệp vụ ở mỗi request.
+Do not treat hiding links as a security mechanism. Clients can construct URIs themselves or replay previously received links; the server must verify principal, permissions, tenant, and business state on every request.
 
-**Sản phẩm cần hoàn thành:** một endpoint có action link thay đổi theo quyền và trạng thái, cùng test cho cả trường hợp được phép và bị từ chối.
+**Deliverable to complete:** an endpoint whose action links vary by permissions and state, with tests for both allowed and denied cases.
 
-### 2. Quản lý hợp đồng API và khả năng tương thích
+### 2. API Contract Management and Compatibility
 
-Hypermedia giúp giảm phụ thuộc vào URI cụ thể, nhưng client vẫn phụ thuộc vào semantics của relation, schema representation, media type và quy tắc nghiệp vụ.
+Hypermedia reduces coupling to specific URIs, yet clients still depend on relation semantics, representation schemas, media types, and business rules.
 
-Hãy học:
+Study:
 
-- Thiết kế OpenAPI để mô tả request, response, media type và error schema.
-- Quy ước đặt tên relation và quản lý relation URI.
-- Profile link và tài liệu mô tả semantics của representation.
-- Quy tắc thêm, bỏ hoặc đổi trường trong response.
-- Chính sách tương thích ngược và deprecation.
-- Phân biệt thay đổi URI nội bộ với thay đổi hợp đồng mà client quan sát được.
+- Designing OpenAPI specs to describe requests, responses, media types, and error schemas.
+- Relation naming conventions and relation URI management.
+- Profile links and documentation describing representation semantics.
+- Rules for adding, removing, or changing fields in responses.
+- Backwards-compatibility and deprecation policies.
+- Distinguishing internal URI changes from contract changes observable by clients.
 
-Một thay đổi mapping controller thường có thể được link builder phản ánh tự động. Nhưng đổi relation từ cancel thành revoke hoặc đổi ý nghĩa của status là thay đổi hợp đồng; client có thể phải điều chỉnh.
+A controller mapping change can usually be reflected automatically by link builders. However, renaming a relation from `cancel` to `revoke` or changing what `status` means is a contract change; clients may have to adapt.
 
-Khi review một thay đổi API, hãy hỏi:
+When reviewing an API change, ask:
 
-1. Client cũ có còn đọc được representation không?
-2. Relation cũ có còn mang cùng ngữ nghĩa không?
-3. Hành động được công bố có thay đổi điều kiện thực hiện không?
-4. Media type và profile có còn đúng không?
-5. Error response và HTTP status có thay đổi cách client phục hồi không?
+1. Can older clients still read the representation?
+2. Do existing relations still carry the same semantics?
+3. Have advertised actions changed their execution preconditions?
+4. Are media types and profiles still accurate?
+5. Do error responses and HTTP statuses alter how clients recover?
 
-**Sản phẩm cần hoàn thành:** một OpenAPI document có schema HAL/Problem Details phù hợp, relation catalog và quy tắc deprecation cho ít nhất một endpoint.
+**Deliverable to complete:** an OpenAPI document with matching HAL/Problem Details schemas, a relation catalog, and deprecation rules for at least one endpoint.
 
-### 3. Contract testing và kiểm thử client điều hướng
+### 3. Contract Testing and Client Navigation Testing
 
-Unit test assembler chỉ chứng minh một model được tạo đúng trong isolation. Integration test cần chứng minh server serialize đúng media type, phát ra relation dự kiến và các href thực sự gọi được.
+Assembler unit tests only prove a model is constructed properly in isolation. Integration tests must prove the server serializes the right media type, emits expected relations, and produces callable hrefs.
 
-Hãy học:
+Study:
 
-- MockMvc hoặc WebTestClient cho endpoint HTTP.
-- Test theo luồng khám phá: lấy href từ response rồi gọi href đó.
-- Kiểm tra relation, embedded relation, media type và pagination links.
-- Consumer-driven contract testing khi nhiều client tích hợp với một API.
-- Kiểm tra compatibility giữa phiên bản server và client.
-- Test security theo principal, tenant và trạng thái resource.
+- MockMvc or WebTestClient for HTTP endpoints.
+- Discovery-flow tests: extracting hrefs from responses and calling those hrefs.
+- Verifying relations, embedded relations, media types, and pagination links.
+- Consumer-driven contract testing when multiple clients integrate with an API.
+- Testing compatibility across server and client versions.
+- Security testing across principals, tenants, and resource states.
 
-Ưu tiên test semantics thay vì khóa cứng toàn bộ URL. Nếu mapping thay đổi nhưng relation vẫn đúng và href mới hoạt động, client hypermedia nên tiếp tục chạy.
+Prefer testing semantics over locking down full URLs. If mappings change while relations stay accurate and new hrefs work, hypermedia clients should continue functioning.
 
-**Sản phẩm cần hoàn thành:** bộ integration test đi từ API root tới collection, item, resource liên quan và action endpoint; test không tự ghép URI con.
+**Deliverable to complete:** an integration test suite traversing from the API root to collections, items, related resources, and action endpoints without assembling child URIs manually.
 
-### 4. Error handling và khả năng phục hồi
+### 4. Error Handling and Resilience
 
-Client cần biết vì sao hành động thất bại và nên làm gì tiếp theo. Hãy tiếp tục đào sâu:
+Clients need to know why an action failed and what to do next. Explore further:
 
-- RFC 9457 Problem Details và application/problem+json.
-- Phân biệt 400, 401, 403, 404, 409, 412, 422, 429, 500 và 503.
-- Error type URI ổn định và extension members có schema.
-- Retry, backoff, jitter, Retry-After và idempotency.
-- Trace ID để liên kết response lỗi với log.
-- Cách client làm mới resource và khám phá lại action links sau 409 hoặc 412.
+- RFC 9457 Problem Details and application/problem+json.
+- Distinguishing 400, 401, 403, 404, 409, 412, 422, 429, 500, and 503.
+- Stable error type URIs and schema-defined extension members.
+- Retries, backoff, jitter, Retry-After, and idempotency.
+- Trace IDs linking error responses to logs.
+- How clients refresh resources and re-discover action links after 409 or 412.
 
-Một link cancel có thể xuất hiện khi đơn hàng đang PENDING. Trước lúc client gửi request, một tiến trình khác có thể đã chuyển đơn sang SHIPPED. Server cần trả lỗi xung đột có thể hiểu được; client tải lại resource và đọc các action link mới.
+A `cancel` link might appear while an order is `PENDING`. Before the client sends the request, another process might transition the order to `SHIPPED`. The server must return a clear conflict error; the client reloads the resource and reads the updated action links.
 
-**Sản phẩm cần hoàn thành:** một error catalog có type URI, status, code, ví dụ response, retry semantics và test cho các lỗi nghiệp vụ chính.
+**Deliverable to complete:** an error catalog with type URIs, statuses, codes, example responses, retry semantics, and tests for core business errors.
 
-### 5. Observability và vận hành API
+### 5. Observability and API Operations
 
-Khi API được triển khai, bạn cần biết request đi qua đâu, link nào được sử dụng, lỗi xuất hiện ở bước nào và response chậm do tầng nào.
+Once an API is deployed, you need visibility into where requests flow, which links are used, which step errors occur at, and which layer causes slow responses.
 
-Hãy học:
+Study:
 
-- Structured logging và correlation/trace ID.
-- Metrics cho request count, latency, error rate và saturation.
-- Distributed tracing qua gateway, controller, service và database.
-- Spring Boot Actuator và Micrometer.
-- OpenTelemetry và cách truyền trace context.
-- Dashboard, alert và SLO cho API.
+- Structured logging and correlation/trace IDs.
+- Metrics for request count, latency, error rate, and saturation.
+- Distributed tracing across gateways, controllers, services, and databases.
+- Spring Boot Actuator and Micrometer.
+- OpenTelemetry and trace context propagation.
+- Dashboards, alerts, and API SLOs.
 
-Không đưa order ID, user ID hoặc tenant ID có cardinality cao vào metric tag. Dùng log/tracing có kiểm soát để điều tra một request cụ thể; metric nên dùng dimension có tập giá trị giới hạn.
+Do not put high-cardinality order IDs, user IDs, or tenant IDs into metric tags. Use controlled logs/tracing to investigate specific requests; metrics should use bounded-cardinality dimensions.
 
-Với API HATEOAS, có thể quan sát thêm loại relation/action được gọi và kết quả của action, nhưng tránh ghi payload nhạy cảm hoặc token vào log.
+For HATEOAS APIs, you can also observe invoked relation/action types and action outcomes, while avoiding logging sensitive payloads or tokens.
 
-**Sản phẩm cần hoàn thành:** dashboard thể hiện latency p50/p95/p99, throughput, tỷ lệ lỗi và trace của một request đi qua nhiều thành phần.
+**Deliverable to complete:** a dashboard showing p50/p95/p99 latency, throughput, error rates, and traces of a request spanning multiple components.
 
-### 6. Cache, hiệu năng và khả năng mở rộng
+### 6. Caching, Performance, and Scalability
 
-Link và embedded data là một phần representation. Vì vậy, cache và hiệu năng phải tính đến cả dữ liệu lẫn hypermedia.
+Links and embedded data are part of the representation. Consequently, caching and performance must account for both data and hypermedia.
 
-Hãy củng cố:
+Reinforce:
 
-- Cache-Control, ETag, Last-Modified và conditional GET.
-- Vary và content negotiation.
-- Cache key cho response phụ thuộc principal, tenant hoặc query parameter.
-- Invalidation khi resource liên quan thay đổi.
-- DTO projection, batch fetching và phòng tránh N+1.
-- Pagination giới hạn, payload size và số lượng link.
-- Profiling CPU, allocation, serialization và database query.
+- Cache-Control, ETag, Last-Modified, and conditional GETs.
+- Vary and content negotiation.
+- Cache keys for responses depending on principal, tenant, or query parameters.
+- Invalidation when related resources change.
+- DTO projections, batch fetching, and avoiding N+1 queries.
+- Bounded pagination, payload size, and link counts.
+- Profiling CPU, allocations, serialization, and database queries.
 
-Nếu response có action link tùy theo quyền, không cache chung representation của nhiều principal. Nếu response embed customer preview, validator phải phản ánh thay đổi của preview đó chứ không chỉ version của order.
+If a response contains permission-dependent action links, do not share cached representations across principals. If a response embeds a customer preview, validators must reflect changes to that preview rather than only the order version.
 
-**Sản phẩm cần hoàn thành:** endpoint collection có pagination, query count ổn định theo page size, ETag đúng với representation và cache policy không làm lộ link cá nhân hóa.
+**Deliverable to complete:** a paginated collection endpoint with query counts bounded per page size, accurate ETags for the representation, and a cache policy that never leaks personalized links.
 
-### 7. Media type và trải nghiệm thao tác của client
+### 7. Media Types and Client Interaction Experience
 
-Khi client cần biết cách gửi dữ liệu để thực hiện action, hãy tìm hiểu sâu hơn về:
+When clients need to know how to submit data to execute actions, dive deeper into:
 
-- HAL-FORMS và affordance metadata.
-- Form template, method, content type và input properties.
-- Content negotiation cho nhiều media type.
-- Profile và tài liệu semantics.
-- Khi nào dùng HAL link đơn giản, khi nào cần affordance hoặc form.
+- HAL-FORMS and affordance metadata.
+- Form templates, methods, content types, and input properties.
+- Content negotiation across multiple media types.
+- Profiles and semantic documentation.
+- When to use plain HAL links versus affordances or forms.
 
-HAL link cho biết client có thể điều hướng tới một URI. HAL-FORMS có thể mô tả thêm cách gửi dữ liệu cho một thao tác. Không cần dùng form metadata cho mọi endpoint; chọn theo mức độ client cần khám phá input contract.
+HAL links tell clients they can navigate to a URI. HAL-FORMS can additionally describe how to submit data for an operation. You do not need form metadata on every endpoint; choose based on how much input contract discovery clients require.
 
-**Sản phẩm cần hoàn thành:** một action có form metadata để client biết method, target và các trường input cần gửi, cùng test serialization và content negotiation.
+**Deliverable to complete:** an action with form metadata telling clients the method, target, and input fields to send, along with serialization and content negotiation tests.
 
-### 8. Triển khai sau reverse proxy và API gateway
+### 8. Deploying Behind Reverse Proxies and API Gateways
 
-Link tuyệt đối được tạo theo request context. Trong môi trường production, gateway hoặc reverse proxy có thể thay đổi host, scheme, port và context path.
+Absolute links are generated from request context. In production, gateways or reverse proxies can alter host, scheme, port, and context path.
 
-Hãy học:
+Study:
 
-- Forwarded và X-Forwarded-* headers.
-- Cấu hình trusted proxy và cách tránh tin header từ nguồn không đáng tin.
-- Context path và base path khi deploy nhiều service.
-- API gateway routing và authentication propagation.
-- CORS, TLS termination và public URL.
-- Kiểm thử link khi ứng dụng chạy dưới prefix hoặc host khác.
+- Forwarded and X-Forwarded-* headers.
+- Configuring trusted proxies and avoiding trusting headers from untrusted sources.
+- Context paths and base paths when deploying multiple services.
+- API gateway routing and authentication propagation.
+- CORS, TLS termination, and public URLs.
+- Testing links when the application runs under a different prefix or host.
 
-Một API hoạt động ở localhost nhưng phát href nội bộ khi đi qua gateway vẫn chưa sẵn sàng cho client bên ngoài. Hãy test public URL trong môi trường gần production.
+An API that works on localhost but emits internal hrefs behind a gateway is not ready for external clients. Test public URLs in a production-like environment.
 
-**Sản phẩm cần hoàn thành:** chạy API qua gateway hoặc reverse proxy và xác nhận tất cả href dùng public scheme, host và base path đúng.
+**Deliverable to complete:** run the API behind a gateway or reverse proxy and verify all hrefs use the accurate public scheme, host, and base path.
 
-## Capstone: nâng cấp API quản lý đơn hàng
+## Capstone: Upgrading the Order Management API
 
-Dùng project API root đã xây dựng làm nền tảng. Mở rộng theo một luồng nghiệp vụ hoàn chỉnh thay vì thêm link rời rạc.
+Use the API root project you built as a foundation. Expand along a complete business workflow rather than adding disconnected links.
 
-Luồng mục tiêu:
+Target flow:
 
-1. Client gọi API root và khám phá orders, customers, search.
-2. Client theo link tới collection, sử dụng pagination và filter.
-3. Client mở order và đọc trạng thái, customer link, action links.
-4. Action links thay đổi theo trạng thái đơn và quyền của principal.
-5. Client gửi action request theo affordance hoặc form contract.
-6. Server xác minh lại quyền và trạng thái; trả success hoặc Problem Details.
-7. Client làm mới resource sau conflict và khám phá action links mới.
-8. Metrics, trace, cache validator và contract tests bảo vệ vận hành.
+1. Client calls the API root and discovers orders, customers, and search.
+2. Client follows the link to the collection, using pagination and filters.
+3. Client opens an order and reads status, customer link, and action links.
+4. Action links vary by order status and principal permissions.
+5. Client submits action requests following affordance or form contracts.
+6. Server re-verifies permissions and state; returns success or Problem Details.
+7. Client refreshes the resource after conflicts and discovers updated action links.
+8. Metrics, traces, cache validators, and contract tests safeguard operations.
 
-### Yêu cầu chức năng
+### Functional Requirements
 
-| Khu vực | Yêu cầu |
+| Area | Requirement |
 | --- | --- |
-| API root | Có self, orders, customers và search |
-| Collection | Có pagination, sorting/filter links và up |
-| Order | Có self, customer và relation tới items |
-| Action | cancel chỉ xuất hiện khi trạng thái và quyền cho phép |
-| Security | Phân quyền theo principal và tenant |
-| Error | Dùng Problem Details với type URI và code ổn định |
-| Documentation | OpenAPI mô tả media type, relation và lỗi |
-| Testing | Test theo href, security, action và error contract |
-| Operations | Có trace, metrics, cache policy và query-count guard |
+| API root | Has self, orders, customers, and search |
+| Collection | Has pagination, sorting/filter links, and up |
+| Order | Has self, customer, and relation to items |
+| Action | cancel appears only when state and permissions allow |
+| Security | Authorization by principal and tenant |
+| Error | Uses Problem Details with stable type URIs and codes |
+| Documentation | OpenAPI describes media types, relations, and errors |
+| Testing | Tests follow hrefs, security, action, and error contracts |
+| Operations | Has traces, metrics, cache policies, and query-count guards |
 
-### Thứ tự triển khai
+### Implementation Order
 
-1. Giữ API root và collection links hoạt động.
-2. Thêm authentication và authorization cho resource.
-3. Thêm action links theo state machine của order.
-4. Xây action endpoint và Problem Details.
-5. Bổ sung pagination, search và giới hạn payload.
-6. Mô tả hợp đồng bằng OpenAPI và tài liệu relation.
-7. Viết integration/contract tests theo luồng client.
-8. Bổ sung metrics, tracing, cache và kiểm thử qua gateway.
+1. Keep the API root and collection links working.
+2. Add authentication and authorization for resources.
+3. Add action links matching the order state machine.
+4. Build action endpoints and Problem Details.
+5. Add pagination, search, and payload bounds.
+6. Describe the contract with OpenAPI and relation docs.
+7. Write integration/contract tests following client flows.
+8. Add metrics, tracing, caching, and test behind a gateway.
 
-Mỗi bước nên có một thay đổi nhỏ, một test chứng minh hành vi và một ví dụ response cập nhật. Cách làm này giúp bạn phát hiện sớm khi relation, quyền hoặc trạng thái không còn nhất quán.
+Each step should include one small change, one test proving behavior, and one updated response example. This approach helps catch inconsistencies in relations, permissions, or state early.
 
-## Chọn chủ đề tiếp theo theo mục tiêu nghề nghiệp
+## Choosing Next Topics by Career Goal
 
-| Mục tiêu | Nên học tiếp |
+| Goal | What to study next |
 | --- | --- |
-| Backend API developer | Spring Security, Spring Data JPA, validation, transaction và contract testing |
-| API/platform engineer | OpenAPI governance, gateway, observability, caching và SLO |
-| Integration engineer | HAL/HAL-FORMS, client navigation, media type negotiation và consumer contracts |
-| Technical lead/architect | API evolution, relation semantics, security model, compatibility và architecture decision records |
-| Performance engineer | Query planning, batch fetching, profiling, serialization và load testing |
+| Backend API developer | Spring Security, Spring Data JPA, validation, transactions, and contract testing |
+| API/platform engineer | OpenAPI governance, gateways, observability, caching, and SLOs |
+| Integration engineer | HAL/HAL-FORMS, client navigation, media type negotiation, and consumer contracts |
+| Technical lead/architect | API evolution, relation semantics, security models, compatibility, and architecture decision records |
+| Performance engineer | Query planning, batch fetching, profiling, serialization, and load testing |
 
-Bạn không cần học tất cả các nhánh cùng lúc. Chọn một API thật hoặc capstone làm trung tâm, sau đó bổ sung chủ đề giải quyết rủi ro lớn nhất của nó.
+You do not need to learn every track at once. Pick a real API or capstone as the centerpiece, then add topics that address its highest risks.
 
-## Tự đánh giá mức độ sẵn sàng
+## Self-Assessing Readiness
 
-Hãy tự trả lời các câu hỏi sau bằng cách chỉ ra code, response hoặc test chứng minh:
+Answer the following questions by pointing to proving code, responses, or tests:
 
-1. Client có thể bắt đầu từ một URI duy nhất và khám phá collection mà không hardcode URI con không?
-2. Relation names có ổn định và được mô tả rõ không?
-3. Assembler có tách khỏi truy vấn database và nghiệp vụ không?
-4. Embedded resource có giới hạn kích thước, độ sâu và quyền truy cập không?
-5. Action links có phản ánh quyền và trạng thái hiện tại không?
-6. Endpoint có kiểm tra lại quyền khi nhận request không?
-7. Client có thể phân loại lỗi bằng type/code thay vì phân tích detail không?
-8. Test có follow href thực tế và kiểm tra media type không?
-9. Cache có tính đến principal, tenant, embedded data và link không?
-10. Metrics và trace có đủ để tìm nguyên nhân request chậm hoặc thất bại không?
-11. API có thể thay đổi mapping mà client vẫn điều hướng được không?
-12. OpenAPI và tài liệu relation có phản ánh đúng response đang chạy không?
+1. Can clients start from a single URI and discover collections without hard-coding child URIs?
+2. Are relation names stable and clearly documented?
+3. Are assemblers decoupled from database queries and business logic?
+4. Do embedded resources bound size, depth, and access permissions?
+5. Do action links reflect current permissions and state?
+6. Do endpoints re-check permissions upon receiving requests?
+7. Can clients classify errors by type/code rather than parsing detail text?
+8. Do tests follow actual hrefs and verify media types?
+9. Does caching account for principal, tenant, embedded data, and links?
+10. Are metrics and traces sufficient to diagnose slow or failed requests?
+11. Can the API change mappings while clients still navigate?
+12. Do OpenAPI and relation docs accurately reflect running responses?
 
-Nếu chưa trả lời được một câu hỏi bằng bằng chứng, hãy biến nó thành một task nhỏ trong capstone.
+If you cannot answer a question with evidence yet, turn it into a small task in the capstone.
 
-## Dấu hiệu bạn đã sẵn sàng dùng Spring HATEOAS trong dự án
+## Signs You Are Ready to Use Spring HATEOAS in Production Projects
 
-Bạn có thể đưa kỹ năng vào dự án khi:
+You are ready to apply these skills in a project when:
 
-- Bạn giải thích được vì sao một resource cần link hoặc embedded preview.
-- Bạn tạo link từ controller mapping hoặc URI template phù hợp.
-- Bạn tổ chức representation và collection bằng model/assembler phù hợp.
-- Bạn không coi link là cơ chế phân quyền.
-- Bạn có thể kiểm tra relation và điều hướng bằng integration test.
-- Bạn biết xử lý lỗi, cache, content negotiation và URL sau gateway.
-- Bạn có thể giải thích trade-off của HAL, HAL-FORMS và response thuần JSON.
+- You can explain why a resource needs a link or an embedded preview.
+- You build links from controller mappings or appropriate URI templates.
+- You organize representations and collections using appropriate models/assemblers.
+- You do not treat links as an authorization mechanism.
+- You can verify relations and navigation with integration tests.
+- You know how to handle errors, caching, content negotiation, and URLs behind gateways.
+- You can explain trade-offs among HAL, HAL-FORMS, and plain JSON responses.
 
-Một API tốt không cần có thật nhiều link. Nó cần công bố đúng những quan hệ giúp client hoàn thành tác vụ, giữ hợp đồng có thể tiến hóa và bảo vệ mọi hành động ở phía server.
+A good API does not need many links. It needs to advertise the right relationships helping clients complete tasks, keep contracts evolvable, and protect every action on the server side.
 
-## Tài liệu nên dùng khi học tiếp
+## Recommended Resources for Further Study
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring Security Reference](https://docs.spring.io/spring-security/reference/)
@@ -277,6 +277,6 @@ Một API tốt không cần có thật nhiều link. Nó cần công bố đún
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [OpenTelemetry Documentation](https://opentelemetry.io/docs/)
 
-## Kết luận
+## Conclusion
 
-Spring HATEOAS cung cấp công cụ để biểu diễn resource và khả năng điều hướng qua hypermedia. Sau module này, hướng phát triển tự nhiên là kết hợp hypermedia với authorization, quản lý hợp đồng, kiểm thử client, xử lý lỗi, observability, cache và triển khai thực tế. Hãy tiếp tục bằng một API nghiệp vụ có trạng thái và nhiều vai trò người dùng; dùng capstone để kiểm chứng từng quyết định bằng response, test và số liệu vận hành. Khi client có thể khám phá hành động đúng, server bảo vệ hành động đó và team có thể quan sát, kiểm thử, tiến hóa hợp đồng, bạn đã chuyển kiến thức Spring HATEOAS thành năng lực thiết kế API có thể vận hành.
+Spring HATEOAS provides tools to represent resources and navigability via hypermedia. After this module, the natural progression is combining hypermedia with authorization, contract management, client testing, error handling, observability, caching, and production deployment. Continue with a stateful business API involving multiple user roles; use the capstone to validate every decision with responses, tests, and operational metrics. When clients can discover the right actions, the server protects those actions, and the team can observe, test, and evolve the contract, you have turned Spring HATEOAS knowledge into operational API design capability.

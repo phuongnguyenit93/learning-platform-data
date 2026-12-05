@@ -1,16 +1,16 @@
-# Streaming và đồng thời
+# Streaming and Concurrency
 
-## Giới hạn số công việc, thread và kết nối tới dịch vụ ngoài
+## Limiting Work, Threads, and Connections to External Services
 
-Một ứng dụng dùng Spring AI có thể nhận nhiều yêu cầu chat cùng lúc. Mỗi yêu cầu có thể kích hoạt một hoặc nhiều tool, và mỗi tool có thể gọi database, REST API hoặc MCP server. Nếu không giới hạn tài nguyên ở từng tầng, lượng công việc chờ xử lý có thể tăng nhanh hơn khả năng phục vụ của dịch vụ phía sau.
+An application using Spring AI can receive many chat requests at the same time. Each request can trigger one or more tools, and each tool may call a database, REST API, or MCP server. Without resource limits at each layer, queued work can grow faster than downstream services can handle.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình yêu cầu gọi công cụ, còn ứng dụng thực thi `ToolCallback` và kiểm soát các tài nguyên được dùng. `ToolCallingManager` điều phối việc gọi callback; `ToolCallingAdvisor` quản lý vòng lặp; executor, bulkhead và connection pool của ứng dụng giới hạn số công việc thực sự được chạy đồng thời.
+In the `SPRING_AI_TOOL_CALLING` module, the model requests tool invocations while the application executes `ToolCallback` and controls the resources used. `ToolCallingManager` coordinates callback invocations; `ToolCallingAdvisor` manages the loop; and the application's executors, bulkheads, and connection pools cap the amount of work actually running concurrently.
 
-Điều quan trọng là phân biệt số lần gọi tool trong một lượt hội thoại với số tool đang chạy cùng lúc. Hai giới hạn này giải quyết hai vấn đề khác nhau.
+It is important to distinguish the number of tool calls within a conversation turn from the number of tools running concurrently. These two limits solve two different problems.
 
-### 1. Bốn lớp tài nguyên cần giới hạn
+### 1. Four Resource Layers to Limit
 
-Một request tool calling đi qua nhiều lớp tài nguyên:
+A tool calling request passes through multiple resource layers:
 
 ```mermaid
 flowchart TD
@@ -25,53 +25,53 @@ flowchart TD
     I --> J[Database]
 ```
 
-| Tài nguyên | Giới hạn cần kiểm soát | Khi cạn tài nguyên |
+| Resource | Limit to control | When exhausted |
 | --- | --- | --- |
-| Request và conversation | Số workflow đang chạy, số lượt trên mỗi người dùng/tenant | Từ chối hoặc xếp hàng request mới |
-| Công việc và thread | Số tác vụ đang chạy, số thread, độ dài queue | Chờ trong queue hữu hạn hoặc bị reject |
-| Dịch vụ ngoài | Số request đồng thời và tốc độ request | Bulkhead/rate limiter từ chối hoặc trì hoãn |
-| Kết nối | Số socket/connection, số lần acquire đang chờ | Chờ lấy connection đến timeout hoặc bị từ chối |
-| Database | Số transaction và connection đang dùng | Chờ connection, timeout hoặc pool exhausted |
+| Requests and conversations | Active workflows, turns per user/tenant | Reject or queue new requests |
+| Work and threads | Active tasks, thread count, queue length | Wait in a bounded queue or reject |
+| External services | Concurrent requests and request rate | Bulkhead/rate limiter rejects or delays |
+| Connections | Sockets/connections, pending acquire count | Wait for connection until timeout or reject |
+| Database | Active transactions and connections | Wait for connection, timeout, or pool exhausted |
 
-Không nên chỉ tăng số thread để xử lý nhiều request hơn. Nếu dịch vụ ngoài chỉ chịu được 20 request đồng thời, mở 100 thread chỉ khiến 80 công việc chờ hoặc làm dịch vụ phía sau quá tải.
+Do not simply increase thread counts to handle more requests. If an external service can only tolerate 20 concurrent requests, opening 100 threads only leaves 80 tasks waiting or overloads the downstream service.
 
-### 2. `parallelToolCalls` không phải giới hạn concurrency của ứng dụng
+### 2. `parallelToolCalls` Is Not an Application Concurrency Limit
 
-Một model provider có thể cho phép mô hình yêu cầu nhiều tool calls trong cùng một response. Một tùy chọn như `parallelToolCalls` (nếu provider hỗ trợ) điều khiển hành vi sinh tool calls của mô hình. Nó không tự tạo thread pool, không giới hạn số HTTP connection và cũng không bảo đảm callback được chạy song song.
+A model provider may let the model request multiple tool calls within the same response. An option such as `parallelToolCalls` (if supported by the provider) controls the model's tool-call generation behavior. It does not create a thread pool, cap HTTP connections, or guarantee parallel callback execution.
 
-Trong Spring AI 2.x, `DefaultToolCallingManager` thực thi các tool calls trong một vòng lặp và gọi `ToolCallback.call(...)` đồng bộ. Vì vậy, nhiều tool calls trong cùng một response được xử lý lần lượt bởi implementation mặc định. Các request ChatClient độc lập vẫn có thể chạy đồng thời trên những thread xử lý request khác nhau.
+In Spring AI 2.x, `DefaultToolCallingManager` executes tool calls in a loop and invokes `ToolCallback.call(...)` synchronously. Thus, multiple tool calls in a single response are processed sequentially by the default implementation. Independent ChatClient requests can still run concurrently on different request-handling threads.
 
-| Tình huống | Có chạy đồng thời không? | Nơi cần giới hạn |
+| Scenario | Runs concurrently? | Where to apply limits |
 | --- | --- | --- |
-| Một response chứa ba tool calls với `DefaultToolCallingManager` | Mặc định lần lượt | Tool-call limit theo lượt và timeout từng callback |
-| Ba request ChatClient độc lập cùng gọi một tool | Có thể đồng thời | Bulkhead/executor của tool hoặc dịch vụ |
-| Một tool gọi đồng thời ba API con | Chỉ khi code của tool chủ động fan-out | Executor/bulkhead riêng cho các API con |
-| Nhiều pod cùng gọi một API | Có thể đồng thời trên toàn cluster | Quota phía dịch vụ, gateway hoặc distributed limiter |
+| One response containing three tool calls with `DefaultToolCallingManager` | Sequential by default | Per-turn tool-call limit and per-callback timeout |
+| Three independent ChatClient requests calling the same tool | May run concurrently | Tool or service bulkhead/executor |
+| One tool calling three downstream APIs concurrently | Only when tool code fans out | Dedicated executor/bulkhead for downstream APIs |
+| Multiple pods calling the same API | Concurrent across the cluster | Service quota, gateway, or distributed limiter |
 
-Spring AI còn có giới hạn số lần gọi theo từng tool và tổng số tool calls trong một lượt (mặc định 40 lần/tool và 150 lần/lượt ở các phiên bản hiện hành). Đây là giới hạn số lần gọi trong lịch sử của một lượt hội thoại, không phải giới hạn số callback đang chạy cùng lúc. Không dùng hai giá trị này thay cho giới hạn thread hoặc connection pool.
+Spring AI also provides limits on per-tool calls and total tool calls within a turn (defaulting to 40 calls per tool and 150 calls per turn in current versions). These limit call counts in a conversation turn's history, not the number of concurrently running callbacks. Do not substitute these two values for thread or connection pool limits.
 
-Builder của `DefaultToolCallingManager` cấu hình call-count limits và chính sách khi vượt hạn mức; nó không cung cấp một thuộc tính `maxConcurrentToolCalls` hoặc executor để giới hạn thread. Nếu cần concurrency thực sự giữa nhiều tool calls trong cùng response, ứng dụng phải chủ động triển khai fan-out có giới hạn hoặc một `ToolCallingManager` tùy chỉnh.
+`DefaultToolCallingManager`'s builder configures call-count limits and limit-exceeded policies; it does not provide a `maxConcurrentToolCalls` property or an executor to cap threads. If true concurrency across multiple tool calls in the same response is needed, the application must implement a bounded fan-out or a custom `ToolCallingManager`.
 
-### 3. Chọn ngân sách concurrency theo dịch vụ chậm nhất
+### 3. Sizing Concurrency Budgets by the Slowest Service
 
-Mỗi dịch vụ phía sau có năng lực riêng. Ví dụ, service vận chuyển cho phép tối đa 12 request đồng thời, database pool còn 8 connection dành cho workflow AI và executor có 16 worker. Số request thực sự được gửi tới service vận chuyển không nên vượt 12.
+Each downstream service has its own capacity. For instance, the shipping service allows at most 12 concurrent requests, the database pool reserves 8 connections for AI workflows, and the executor has 16 workers. The number of requests actually sent to the shipping service should not exceed 12.
 
-Một quy tắc sizing đơn giản:
+A simple sizing rule:
 
 \[
 C_{service} \leq \min(C_{executor}, C_{bulkhead}, C_{connection}, C_{downstream})
 \]
 
-Trong đó:
+Where:
 
-- \(C_{executor}\): số công việc tối đa executor có thể chạy đồng thời.
-- \(C_{bulkhead}\): số permit cho phép đi vào đoạn gọi dịch vụ.
-- \(C_{connection}\): khả năng phục vụ của connection pool hoặc HTTP/2 stream limit.
-- \(C_{downstream}\): quota đồng thời do dịch vụ đích công bố hoặc được đo qua thử tải.
+- \(C_{executor}\): maximum number of tasks the executor can run concurrently.
+- \(C_{bulkhead}\): number of permits allowed into the service call section.
+- \(C_{connection}\): capacity of the connection pool or HTTP/2 stream limit.
+- \(C_{downstream}\): concurrency quota published by the target service or measured via load testing.
 
-Nếu có nhiều pod, concurrency tổng gần đúng bằng concurrency mỗi pod nhân số pod. Ví dụ 4 pod, mỗi pod cho phép 12 request, có thể tạo ra 48 request đồng thời tới cùng một API. Nếu quota 12 là quota toàn hệ thống, cần chia ngân sách giữa các pod hoặc dùng distributed rate limiter/gateway.
+With multiple pods, total concurrency is roughly per-pod concurrency multiplied by the number of pods. For example, 4 pods each allowing 12 requests can generate 48 concurrent requests to the same API. If 12 is a system-wide quota, split the budget across pods or use a distributed rate limiter/gateway.
 
-Với JDBC, connection pool database cũng là một ngân sách riêng. Ví dụ cấu hình Hikari:
+For JDBC, the database connection pool is also a separate budget. Example Hikari configuration:
 
 ```yaml
 spring:
@@ -80,15 +80,15 @@ spring:
       maximum-pool-size: 20
 ```
 
-Không dành toàn bộ 20 connection cho tool callbacks nếu request web, job nền và các luồng nghiệp vụ khác cũng dùng chung datasource. Hãy xác định phần capacity dành cho tool workflow và theo dõi connection pending/timeout.
+Do not dedicate all 20 connections to tool callbacks if web requests, background jobs, and other business flows share the same datasource. Determine the capacity slice allocated to tool workflows and monitor pending connections and timeouts.
 
-Hãy đo thời gian phản hồi, tỷ lệ lỗi, queue wait, connection acquire và giới hạn thực tế của dịch vụ trước khi chọn con số. Không có một giá trị thread hoặc connection phù hợp cho mọi ứng dụng.
+Measure response times, error rates, queue waits, connection acquisition, and real service limits before picking numbers. No single thread or connection count fits every application.
 
-### 4. Giới hạn công việc bằng `ThreadPoolTaskExecutor`
+### 4. Bounding Work with `ThreadPoolTaskExecutor`
 
-Với callback thực hiện blocking I/O, có thể dùng một executor hữu hạn để cô lập công việc. Cấu hình cả core size, max size và queue capacity. Queue không giới hạn có thể giữ quá nhiều request chờ, làm tăng độ trễ và tiêu thụ bộ nhớ.
+For callbacks performing blocking I/O, use a bounded executor to isolate the work. Configure core size, max size, and queue capacity together. An unbounded queue can accumulate too many waiting requests, raising latency and consuming memory.
 
-Ví dụ một executor riêng cho dịch vụ vận chuyển:
+Example dedicated executor for the shipping service:
 
 ```java
 @Configuration
@@ -107,15 +107,15 @@ public class ToolExecutionConfiguration {
 }
 ```
 
-Với cấu hình này, tối đa 8 tác vụ chạy cùng lúc và tối đa 32 tác vụ chờ trong queue. Khi cả worker lẫn queue đều đầy, executor reject tác vụ mới. Ứng dụng có thể ánh xạ rejection thành trạng thái quá tải có thể thử lại sau.
+With this configuration, at most 8 tasks run concurrently and at most 32 tasks wait in the queue. When both workers and queue are full, the executor rejects new tasks. The application can map rejections to a retryable overload status.
 
-Quy tắc của `ThreadPoolExecutor` là: dùng thread đến core size trước; khi đủ core thread thì ưu tiên đưa tác vụ vào queue; khi queue đầy mới tăng thread vượt core size cho tới max size; nếu cả max size và queue đều đầy thì reject. Nếu queue không giới hạn, max size thường không giúp pool tăng thread vượt core size và queue có thể làm cạn bộ nhớ.
+`ThreadPoolExecutor`'s rule is: use threads up to core size first; once core threads are busy, enqueue tasks; only when the queue is full grow threads beyond core size up to max size; if both max size and queue are full, reject. If the queue is unbounded, max size never helps grow threads beyond core size and the queue can exhaust memory.
 
-Không chọn `DiscardPolicy` hoặc `DiscardOldestPolicy` cho tool call cần có kết quả giao thức. Việc âm thầm bỏ tác vụ có thể khiến caller chờ kết quả không bao giờ đến. `AbortPolicy` giúp phát hiện quá tải rõ ràng; `CallerRunsPolicy` có thể tạo backpressure nhưng không nên dùng nếu thread gửi tác vụ là Reactor event loop hoặc thread cần giữ latency thấp.
+Do not pick `DiscardPolicy` or `DiscardOldestPolicy` for tool calls that require a protocol result. Silently dropping tasks can leave callers waiting for results that never arrive. `AbortPolicy` surfaces overload clearly; `CallerRunsPolicy` applies backpressure, but should not be used if the submitting thread is a Reactor event loop or a thread requiring low latency.
 
-### 5. Chờ có giới hạn và xử lý executor bị quá tải
+### 5. Bounded Waiting and Handling an Overloaded Executor
 
-Callback `@Tool` dựa trên method là lời gọi đồng bộ. Nếu callback chuyển công việc sang executor rồi chờ kết quả, cần đặt timeout cho thời gian chờ và chuyển lỗi rejection/timeout thành lỗi nghiệp vụ rõ ràng.
+Method-based `@Tool` callbacks are synchronous calls. If a callback offloads work to an executor and waits for the result, set a wait timeout and translate rejection/timeout errors into clear business errors.
 
 ```java
 @Component
@@ -131,14 +131,14 @@ public class ShippingTools {
         this.shippingClient = shippingClient;
     }
 
-    @Tool(description = "Tra cứu trạng thái giao hàng của đơn hàng.")
+    @Tool(description = "Look up the delivery status of an order.")
     public DeliveryStatus getDeliveryStatus(String orderId) {
         Future<DeliveryStatus> future;
         try {
             future = shippingExecutor.submit(() -> shippingClient.getStatus(orderId));
         }
         catch (TaskRejectedException ex) {
-            throw new ToolOverloadedException("Dịch vụ giao hàng đang quá tải.", ex);
+            throw new ToolOverloadedException("Delivery service is overloaded.", ex);
         }
 
         try {
@@ -146,26 +146,26 @@ public class ShippingTools {
         }
         catch (TimeoutException ex) {
             future.cancel(true);
-            throw new ToolTimeoutException("Tra cứu giao hàng đã hết thời gian chờ.", ex);
+            throw new ToolTimeoutException("Delivery lookup timed out.", ex);
         }
         catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Đã ngắt khi chờ dịch vụ giao hàng.", ex);
+            throw new IllegalStateException("Interrupted while waiting for delivery service.", ex);
         }
         catch (ExecutionException ex) {
-            throw new UpstreamServiceException("Không thể tra cứu dịch vụ giao hàng.", ex.getCause());
+            throw new UpstreamServiceException("Unable to query delivery service.", ex.getCause());
         }
     }
 }
 ```
 
-`ToolOverloadedException`, `ToolTimeoutException` và `UpstreamServiceException` là các kiểu exception do ứng dụng định nghĩa. Với method-based tool, Spring AI chuyển lỗi thực thi qua `ToolExecutionExceptionProcessor`; hãy ánh xạ chúng thành thông báo an toàn cho mô hình hoặc ném lại cho caller theo chính sách của ứng dụng.
+`ToolOverloadedException`, `ToolTimeoutException`, and `UpstreamServiceException` are application-defined exception types. With method-based tools, Spring AI passes execution errors through `ToolExecutionExceptionProcessor`; map them to safe messages for the model or rethrow them to the caller according to your application's policy.
 
-`future.cancel(true)` chỉ yêu cầu ngắt tác vụ. Nó không bảo đảm HTTP request đã gửi tới server bị hủy hoặc server không thực hiện side effect. Luôn cấu hình connect/read/response timeout ở HTTP client. Với thao tác ghi, dùng idempotency key để tránh thực hiện lặp khi caller retry sau timeout.
+`future.cancel(true)` only requests task interruption. It does not guarantee that an HTTP request already sent to the server is canceled or that the server will not perform side effects. Always configure connect/read/response timeouts on the HTTP client. For write operations, use idempotency keys to avoid duplicate execution when callers retry after a timeout.
 
-### 6. Dùng semaphore bulkhead để bảo vệ một dịch vụ
+### 6. Using a Semaphore Bulkhead to Protect a Service
 
-Executor giới hạn số tác vụ trong pool. Semaphore bulkhead giới hạn số lời gọi được phép đi vào một dịch vụ, kể cả khi chúng đến từ nhiều executor hoặc nhiều đường code khác nhau.
+An executor bounds tasks in a pool. A semaphore bulkhead bounds the number of calls allowed into a service, even when they arrive from different executors or code paths.
 
 ```java
 @Component
@@ -183,7 +183,7 @@ public class InventoryGateway {
         try {
             acquired = permits.tryAcquire(100, TimeUnit.MILLISECONDS);
             if (!acquired) {
-                throw new ToolOverloadedException("Kho đang xử lý đủ số request đồng thời.");
+                throw new ToolOverloadedException("Inventory service is at maximum concurrent request capacity.");
             }
 
             return restClient.get()
@@ -193,7 +193,7 @@ public class InventoryGateway {
         }
         catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Đã ngắt khi chờ dịch vụ tồn kho.", ex);
+            throw new IllegalStateException("Interrupted while waiting for inventory service.", ex);
         }
         finally {
             if (acquired) {
@@ -204,15 +204,15 @@ public class InventoryGateway {
 }
 ```
 
-Semaphore giới hạn số lời gọi đồng thời ở mức 12. `tryAcquire` có thời gian chờ hữu hạn nên request không giữ thread mãi chỉ để chờ một permit. `finally` bảo đảm permit được trả lại khi thành công hoặc lỗi.
+The semaphore caps concurrent calls at 12. `tryAcquire` uses a bounded wait time so requests do not hold threads forever just waiting for a permit. `finally` ensures permits are always released on success or failure.
 
-Bulkhead không giới hạn số lần gọi mỗi giây. Nếu API có quota 100 request/giây, cần thêm rate limiter. Bulkhead kiểm soát concurrency; rate limiter kiểm soát throughput. Hai cơ chế thường được dùng cùng nhau.
+A bulkhead does not limit calls per second. If an API has a quota of 100 requests/second, add a rate limiter. Bulkheads control concurrency; rate limiters control throughput. Both mechanisms are often used together.
 
-Không nhất thiết phải đặt semaphore và executor có cùng kích thước. Nếu executor có 20 worker nhưng bulkhead có 12 permit, tối đa 12 worker đi vào service; 8 worker còn lại có thể chờ permit. Hãy cân nhắc vị trí đặt bulkhead để không giữ worker trong thời gian chờ quá lâu.
+The semaphore and executor do not need identical sizes. If an executor has 20 workers and the bulkhead has 12 permits, at most 12 workers enter the service; the remaining 8 workers may wait for permits. Consider where you place the bulkhead so workers are not held waiting too long.
 
-### 7. Giới hạn kết nối HTTP bằng Reactor Netty
+### 7. Limiting HTTP Connections with Reactor Netty
 
-Khi dùng `WebClient` với Reactor Netty, `ConnectionProvider` cho phép giới hạn số connection trong mỗi pool, số lần acquire đang chờ và thời gian chờ lấy connection.
+When using `WebClient` with Reactor Netty, `ConnectionProvider` lets you limit connections per pool, pending acquire count, and connection acquire wait time.
 
 ```java
 @Configuration
@@ -243,27 +243,27 @@ public class ShippingHttpConfiguration {
 }
 ```
 
-Các con số trong ví dụ chỉ là giá trị minh họa để thể hiện cách đặt ngân sách; cần thay bằng quota và latency thực tế của dịch vụ.
+Numbers in this example are illustrative values showing how to configure budgets; replace them with your service's actual quotas and latencies.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `maxConnections` | Số connection tối đa trong mỗi pool trước khi request phải chờ |
-| `pendingAcquireMaxCount` | Số yêu cầu tối đa được giữ trong hàng đợi chờ connection |
-| `pendingAcquireTimeout` | Thời gian tối đa chờ lấy connection |
-| `maxIdleTime` | Thời gian connection có thể nằm idle trước khi bị loại bỏ |
-| `maxLifeTime` | Tuổi thọ tối đa của connection |
-| `CONNECT_TIMEOUT_MILLIS` | Thời gian tối đa để thiết lập kết nối TCP |
-| `responseTimeout` | Thời gian chờ phản hồi từ dịch vụ |
+| `maxConnections` | Maximum connections per pool before requests must wait |
+| `pendingAcquireMaxCount` | Maximum requests allowed in the pending connection queue |
+| `pendingAcquireTimeout` | Maximum time to wait for a connection |
+| `maxIdleTime` | How long an idle connection remains before eviction |
+| `maxLifeTime` | Maximum lifetime of a connection |
+| `CONNECT_TIMEOUT_MILLIS` | Maximum time to establish a TCP connection |
+| `responseTimeout` | Time to wait for a response from the service |
 
-Khi pool đầy, request mới chờ trong pending queue. Nếu queue đầy hoặc chờ quá lâu, client phát lỗi acquire timeout. Hãy ánh xạ lỗi này thành trạng thái quá tải hoặc retry có giới hạn, không để queue vô hạn.
+When the pool is full, new requests wait in the pending queue. If the queue is full or waiting exceeds the timeout, the client emits an acquire timeout error. Map this error to an overload status or bounded retry; never allow an unbounded queue.
 
-Với HTTP/1.1, connection thường là giới hạn gần với số request đang chạy trên một host. Với HTTP/2, một connection có thể multiplex nhiều stream; cần xét cả số connection và giới hạn concurrent streams của server. `maxConnections` không đồng nghĩa với số request đồng thời tối đa trong mọi giao thức.
+With HTTP/1.1, connections closely correspond to in-flight requests per host. With HTTP/2, one connection can multiplex many streams; consider both connection count and the server's concurrent stream limit. `maxConnections` does not equal maximum concurrent requests across every protocol.
 
-### 8. MCP client cũng cần ngân sách thời gian và thread
+### 8. MCP Clients Also Need Time and Thread Budgets
 
-Tool callback do MCP client tạo ra có thể gọi MCP server qua STDIO, SSE hoặc Streamable HTTP. MCP Client Boot Starter hiện hỗ trợ client đồng bộ và bất đồng bộ; các client trong cùng cấu hình phải dùng cùng loại.
+Tool callbacks produced by an MCP client may call an MCP server over STDIO, SSE, or Streamable HTTP. The MCP Client Boot Starter currently supports synchronous and asynchronous clients; clients within the same configuration must share the same type.
 
-Một số cấu hình thời gian cần phân biệt:
+Key timing settings to distinguish:
 
 ```yaml
 spring:
@@ -276,31 +276,31 @@ spring:
           unreachable-cool-down: 30s
 ```
 
-- `request-timeout` giới hạn một exchange với MCP server.
-- `modern.call-timeout` giới hạn toàn bộ một call hiện đại, gồm nhiều exchange và thời gian chờ input.
-- `unreachable-cool-down` tạm ngừng hỏi lại server được xác định là không thể truy cập.
-- Connect timeout thuộc transport; với JDK MCP transport, mặc định của SDK là 10 giây và có thể tùy chỉnh bằng `McpClientCustomizer`.
+- `request-timeout` bounds a single exchange with the MCP server.
+- `modern.call-timeout` bounds an entire modern call, including multiple exchanges and input wait time.
+- `unreachable-cool-down` temporarily pauses probing a server determined to be unreachable.
+- Connect timeout belongs to the transport; for the JDK MCP transport, the SDK default is 10 seconds and can be customized via `McpClientCustomizer`.
 
-MCP docs lưu ý tool calls chạy trên các thread Spring AI dùng để thực thi tool và các thread đó có thể block. Khi ứng dụng tự thực thi tool, phải dùng thread có thể block. Với WebFlux, không gọi code blocking trực tiếp trên event loop. MCP WebFlux starter là lựa chọn phù hợp khi cần transport dựa trên WebFlux; nhưng việc chọn starter không tự tạo giới hạn concurrency nghiệp vụ cho mọi tool.
+MCP docs note that tool calls run on the threads Spring AI uses for tool execution, and those threads may block. When the application executes tools itself, it must use threads permitted to block. With WebFlux, never invoke blocking code directly on the event loop. The MCP WebFlux starter is the right choice when a WebFlux-based transport is needed; however, choosing that starter does not automatically impose business concurrency limits on every tool.
 
-`request-timeout` không phải giới hạn số kết nối. Nó chỉ giới hạn thời gian một exchange. Muốn giới hạn số request đồng thời, cần cấu hình transport pool hoặc bulkhead ở tầng ứng dụng.
+`request-timeout` is not a connection count limit. It only bounds the duration of one exchange. To limit concurrent requests, configure the transport pool or an application-level bulkhead.
 
-### 9. Tránh chặn Reactor event loop
+### 9. Avoiding Blocking the Reactor Event Loop
 
-`ChatClient.stream()` trả `Flux`, nhưng điều đó không có nghĩa mọi callback bên trong đều non-blocking. Một method `@Tool` thông thường chạy đồng bộ và có thể gọi JDBC, `RestClient` hoặc MCP sync client.
+`ChatClient.stream()` returns a `Flux`, which does not mean every callback inside is non-blocking. A typical `@Tool` method runs synchronously and may invoke JDBC, `RestClient`, or a synchronous MCP client.
 
-Các nguyên tắc:
+Principles:
 
-- Không gọi `.block()` hoặc chờ `Future.get()` trên Reactor event loop.
-- Không chạy JDBC, filesystem hoặc HTTP blocking trực tiếp trong event loop.
-- Dùng bounded worker pool cho các thao tác blocking.
-- Dùng WebClient/R2DBC và compose `Mono`/`Flux` khi cần I/O non-blocking.
-- Nếu `@Tool` method phải trả kết quả đồng bộ, hãy đảm bảo callback chạy trên thread có thể block và có timeout.
-- Không dùng `Schedulers.boundedElastic()` như giới hạn nghiệp vụ duy nhất; scheduler toàn cục có queue lớn và không biết quota riêng của từng dịch vụ.
+- Do not call `.block()` or wait on `Future.get()` on the Reactor event loop.
+- Do not run JDBC, filesystem, or blocking HTTP directly on the event loop.
+- Use a bounded worker pool for blocking operations.
+- Use WebClient/R2DBC and compose `Mono`/`Flux` when non-blocking I/O is needed.
+- If a `@Tool` method must return a result synchronously, ensure the callback executes on a thread permitted to block and has a timeout.
+- Do not rely on `Schedulers.boundedElastic()` as your sole business limit; the global scheduler has a large queue and knows nothing about individual service quotas.
 
-Virtual threads có thể giảm chi phí tạo thread cho blocking I/O trên các phiên bản Java/Spring phù hợp, nhưng không làm tăng quota của database hoặc dịch vụ ngoài. Dù dùng platform thread hay virtual thread, vẫn cần giới hạn số call đang in-flight bằng bulkhead và connection pool.
+Virtual threads can reduce thread-creation overhead for blocking I/O on compatible Java/Spring versions, but they do not increase database or external service quotas. Whether using platform threads or virtual threads, still cap in-flight calls with bulkheads and connection pools.
 
-Ví dụ đưa việc khởi tạo một MCP-backed ChatClient stream sang scheduler có thể block:
+Example moving the start of an MCP-backed ChatClient stream onto a blocking-capable scheduler:
 
 ```java
 Flux<String> answer = Flux.defer(() ->
@@ -310,15 +310,15 @@ Flux<String> answer = Flux.defer(() ->
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Ví dụ này bảo vệ thread gọi khi phần resolve tool cần blocking. Nó không thay thế bulkhead, executor hoặc connection pool riêng cho dịch vụ phía sau.
+This example protects the calling thread when tool resolution requires blocking. It does not replace dedicated bulkheads, executors, or connection pools for downstream services.
 
-### 10. Khi nào nên fan-out song song?
+### 10. When Should You Fan Out in Parallel?
 
-Vì `DefaultToolCallingManager` thực thi các tool calls tuần tự, ứng dụng chỉ nên tự tạo concurrency khi các thao tác độc lập và có lợi ích latency rõ ràng.
+Because `DefaultToolCallingManager` executes tool calls sequentially, the application should only introduce concurrency when operations are independent and deliver a clear latency benefit.
 
-Một lựa chọn là tạo composite tool. Mô hình chỉ gọi một tool, còn method đó gọi song song hai service độc lập bằng executor hữu hạn:
+One option is creating a composite tool. The model calls only one tool, while that method calls two independent services in parallel using a bounded executor:
 
-Trong ví dụ, `toolIoExecutor` là bean executor có queue hữu hạn, được cấu hình riêng cho các tác vụ I/O của workflow. Hai client phía sau vẫn nên có bulkhead và connection pool riêng nếu quota của chúng khác nhau.
+In the example, `toolIoExecutor` is an executor bean with a bounded queue, configured specifically for workflow I/O tasks. The two downstream clients should still have separate bulkheads and connection pools if their quotas differ.
 
 ```java
 @Component
@@ -337,7 +337,7 @@ public class OrderOverviewTools {
         this.shippingClient = shippingClient;
     }
 
-    @Tool(description = "Lấy tổng quan tồn kho và vận chuyển cho một đơn hàng.")
+    @Tool(description = "Get inventory and shipping overview for an order.")
     public OrderOverview getOverview(String orderId) {
         CompletableFuture<InventorySummary> inventory =
             CompletableFuture.supplyAsync(
@@ -356,129 +356,129 @@ public class OrderOverviewTools {
 }
 ```
 
-Executor giới hạn số task con đang chạy và queue. Trong code production, cần áp dụng timeout cho từng call và toàn bộ composite operation, xử lý lỗi riêng từng service, và giữ idempotency cho side effect. Ví dụ này phù hợp với hai thao tác đọc độc lập; không áp dụng cùng cách cho hai lệnh ghi có quan hệ phụ thuộc.
+The executor limits active child tasks and queue depth. In production code, apply timeouts per call and for the whole composite operation, handle per-service failures independently, and keep side effects idempotent. This example fits two independent read operations; do not apply the same pattern to two dependent writes.
 
-`orTimeout` hoàn tất future tổng hợp bằng lỗi timeout nhưng không tự bảo đảm các future con hoặc HTTP request đã gửi đều bị hủy. Cần timeout riêng ở từng HTTP client và một chính sách cancellation rõ ràng cho các task con.
+`orTimeout` completes the combined future with a timeout exception, but does not automatically cancel child futures or already-sent HTTP requests. Set per-HTTP-client timeouts and an explicit cancellation policy for child tasks.
 
-Nếu muốn chạy song song nhiều tool calls trực tiếp từ cùng một assistant message, cần một `ToolCallingManager` tùy chỉnh hoặc một lớp orchestration riêng. Thiết kế đó phải:
+If you want to run multiple tool calls concurrently directly from a single assistant message, you need a custom `ToolCallingManager` or dedicated orchestration layer. That design must:
 
-- Dùng executor có giới hạn và queue hữu hạn.
-- Giữ nguyên tool call ID, tool name và thứ tự response tương ứng với yêu cầu gốc.
-- Xử lý lỗi từng tool theo chính sách collect-all hoặc fail-fast đã chọn.
-- Giữ `ToolContext` đúng request và tenant.
-- Tính `returnDirect` theo quy tắc: chỉ direct khi mọi tool trong batch đều yêu cầu direct.
-- Không vượt bulkhead hoặc quota của dịch vụ đích.
+- Use a bounded executor and bounded queue.
+- Preserve tool call IDs, tool names, and response ordering matching the original request.
+- Handle per-tool errors under the chosen collect-all or fail-fast policy.
+- Preserve `ToolContext` per request and tenant.
+- Compute `returnDirect` using the rule: direct only when every tool in the batch requests direct return.
+- Never exceed the target service's bulkhead or quota.
 
-Đừng tự `parallelStream()` trên danh sách tool calls mà không có executor được kiểm soát. Common ForkJoinPool không phải ngân sách tài nguyên riêng cho tool workflow.
+Do not call `parallelStream()` directly on a tool call list without a controlled executor. The common ForkJoinPool is not a dedicated resource budget for tool workflows.
 
-### 11. Bulkhead, rate limiter và circuit breaker giải quyết việc khác nhau
+### 11. Bulkheads, Rate Limiters, and Circuit Breakers Solve Different Problems
 
-| Cơ chế | Giới hạn | Câu hỏi nó trả lời |
+| Mechanism | What it bounds | Question it answers |
 | --- | --- | --- |
-| Thread pool | Số task chạy và queue | Có bao nhiêu công việc blocking đang chiếm worker? |
-| Semaphore bulkhead | Số call đang ở trong vùng tài nguyên | Có bao nhiêu request cùng vào service này? |
-| Connection pool | Số kết nối và số acquire chờ | Có bao nhiêu kết nối có thể được dùng? |
-| Rate limiter | Số lần bắt đầu trong một khoảng thời gian | Có bao nhiêu request mỗi giây/phút? |
-| Circuit breaker | Trạng thái cho phép/từ chối call theo lỗi và tỷ lệ chậm | Có nên tạm ngừng gọi một service đang lỗi? |
-| Timeout/deadline | Thời gian chờ tối đa | Một call được phép chiếm tài nguyên bao lâu? |
+| Thread pool | Running tasks and queue | How much blocking work is occupying workers? |
+| Semaphore bulkhead | Calls currently inside a resource section | How many requests are hitting this service simultaneously? |
+| Connection pool | Connections and pending acquires | How many connections can be used? |
+| Rate limiter | Starts within a time window | How many requests per second/minute? |
+| Circuit breaker | Open/closed call state based on errors and slow-call ratio | Should we temporarily stop calling a failing service? |
+| Timeout/deadline | Maximum wait duration | How long can a single call occupy resources? |
 
-Ví dụ, một service có thể cho phép 10 request đồng thời nhưng chỉ 50 request/giây. Bulkhead 10 không bảo đảm tuân thủ quota 50/giây nếu request rất nhanh; rate limiter mới kiểm soát tốc độ bắt đầu. Ngược lại, rate limiter 50/giây không ngăn 50 request chậm cùng tồn tại; bulkhead mới giới hạn số in-flight.
+For example, a service may allow 10 concurrent requests yet only 50 requests/second. A bulkhead of 10 does not enforce a 50/sec quota if requests are very fast; a rate limiter controls start rate. Conversely, a 50/sec rate limiter does not stop 50 slow requests from piling up concurrently; a bulkhead caps in-flight concurrency.
 
-### 12. Đặt timeout theo từng lớp
+### 12. Layering Timeouts
 
-Một workflow có thể chờ ở nhiều nơi. Nên phân biệt:
+A workflow can wait in multiple places. Distinguish:
 
-1. Thời gian chờ executor queue.
-2. Thời gian chờ bulkhead permit.
-3. Thời gian acquire connection.
+1. Executor queue wait time.
+2. Bulkhead permit wait time.
+3. Connection acquire time.
 4. Connect timeout.
 5. Response/read timeout.
-6. Timeout toàn bộ tool call.
-7. Deadline toàn bộ lượt hội thoại.
+6. Overall tool call timeout.
+7. Overall conversation turn deadline.
 
-Các timeout phải nằm trong ngân sách deadline chung. Ví dụ nếu request còn 5 giây, không nên để queue chờ 4 giây, acquire connection chờ 3 giây rồi mới bắt đầu response timeout 4 giây. Một timeout tổng phải bao trùm toàn bộ quá trình, còn timeout thành phần giúp xác định chính xác điểm nghẽn.
+Timeouts must fit within the overall deadline budget. For instance, if a request has 5 seconds remaining, do not allow a 4-second queue wait, a 3-second connection acquire, and then a 4-second response timeout. An outer timeout must cap the entire process, while component timeouts pinpoint exact bottlenecks.
 
-Khi retry, không giữ semaphore permit trong thời gian backoff nếu không có request đang chạy. Thả permit sau mỗi lần thử và acquire lại khi bắt đầu attempt mới. Với thao tác ghi, dùng idempotency key để tránh trường hợp timeout xảy ra sau khi server đã commit.
+When retrying, do not hold a semaphore permit during backoff when no request is running. Release the permit after each attempt and re-acquire it when starting the next attempt. For write operations, use idempotency keys to guard against timeouts occurring after the server has already committed.
 
-### 13. Backpressure và từ chối quá tải
+### 13. Backpressure and Overload Rejection
 
-Một hệ thống ổn định phải có hành vi rõ ràng khi hết năng lực:
+A stable system must behave predictably when capacity runs out:
 
-- Queue hữu hạn: giữ số công việc chờ trong mức đã chọn.
-- Acquire timeout: từ chối sau một thời gian chờ ngắn.
-- Executor rejection: trả lỗi quá tải thay vì giữ task vô hạn.
-- Bulkhead rejection: báo service đang đạt giới hạn concurrency.
-- Rate-limit rejection: trì hoãn hoặc yêu cầu retry sau theo quota.
-- Circuit breaker open: dừng gọi dependency tạm thời.
+- Bounded queue: keep queued work within chosen limits.
+- Acquire timeout: reject after a short wait.
+- Executor rejection: return an overload error instead of queuing tasks indefinitely.
+- Bulkhead rejection: report that the service has reached its concurrency limit.
+- Rate-limit rejection: delay or ask for a later retry per quota.
+- Open circuit breaker: temporarily stop calling the dependency.
 
-Không nên xếp hàng request quá lâu chỉ để giảm tỷ lệ lỗi tức thời. Queue lớn làm tăng latency và giữ request context, memory, thread hoặc connection lâu hơn. Với tương tác chat, từ chối nhanh kèm thông báo thử lại thường tốt hơn một request chờ nhiều chục giây rồi hết deadline.
+Do not queue requests for too long solely to lower immediate error rates. Large queues inflate latency and hold request contexts, memory, threads, or connections longer. In interactive chat, fast rejection with a retry message is usually better than a request stalling for tens of seconds before timing out.
 
-Khi dùng Reactor, hãy giữ backpressure trong pipeline và tránh gọi `subscribe()` lồng bên trong tool callback để tạo công việc tách rời không được quản lý. Mỗi tác vụ con phải có lifecycle, timeout, error path và cancellation policy rõ ràng.
+When using Reactor, keep backpressure inside the pipeline and avoid calling nested `subscribe()` inside tool callbacks to spawn unmanaged detached work. Every child task must have a clear lifecycle, timeout, error path, and cancellation policy.
 
-### 14. Cách giới hạn theo tenant và toàn cluster
+### 14. Limiting per Tenant and Cluster-Wide
 
-Một semaphore trong JVM chỉ giới hạn một instance. Nếu chạy 5 pod và mỗi pod có semaphore 10 permit, hệ thống có thể tạo 50 request đồng thời tới dependency.
+A JVM semaphore only bounds a single instance. If running 5 pods and each pod has a 10-permit semaphore, the system can send 50 concurrent requests to a dependency.
 
-Có thể chia ngân sách theo hai lớp:
+Split the budget into two layers:
 
-- Per-pod bulkhead: bảo vệ CPU, worker, connection pool và memory của từng instance.
-- Global quota: bảo vệ giới hạn của dependency trên toàn cluster bằng API gateway, distributed rate limiter, Redis-based limiter hoặc quota do dịch vụ đích áp dụng.
+- Per-pod bulkhead: protects each instance's CPU, workers, connection pools, and memory.
+- Global quota: protects dependency limits across the cluster via an API gateway, distributed rate limiter, Redis-backed limiter, or target-service-enforced quotas.
 
-Nếu tenant có quota riêng, dùng key dựa trên tenant đã xác thực ở server. Không lấy tenant ID từ tool arguments do mô hình sinh ra. Một tenant không nên chiếm hết semaphore của các tenant khác; cân nhắc semaphore theo tenant kết hợp giới hạn toàn cục và giới hạn số conversation đồng thời.
+If tenants have separate quotas, key by the server-authenticated tenant. Never read tenant IDs from model-generated tool arguments. One tenant should not exhaust semaphore capacity for other tenants; consider per-tenant semaphores combined with global limits and concurrent conversation caps.
 
-### 15. Đo lường để biết giới hạn nào đang bị chạm
+### 15. Instrumenting to See Which Limit Is Being Hit
 
-Spring AI phát Micrometer observation cho tool calls dưới tên `spring.ai.tool`, gồm tool name, metadata và thời gian thực thi. Bổ sung metrics cho các tầng tài nguyên của ứng dụng:
+Spring AI emits Micrometer observations for tool calls under `spring.ai.tool`, including tool name, metadata, and execution duration. Add metrics for the application's resource layers:
 
-| Metric | Điều cần quan sát |
+| Metric | What to observe |
 | --- | --- |
-| Executor active threads | Có bao nhiêu worker đang bận |
-| Executor queue size | Công việc đang chờ và xu hướng tăng |
-| Executor rejected count | Số task bị từ chối do quá tải |
-| Bulkhead available permits | Số slot còn lại cho dependency |
-| Bulkhead rejection/wait time | Số request không vào được service và thời gian chờ |
-| HTTP active/idle connections | Pool có đang cạn connection không |
-| Pending connection acquire | Số request chờ connection |
-| Connection acquire timeout | Số lần pool không cấp connection đúng hạn |
-| Downstream latency/error rate | Dịch vụ đích có chậm hoặc lỗi tăng không |
-| Tool duration by name | Tool nào chiếm thời gian nhiều nhất |
+| Executor active threads | How many workers are busy |
+| Executor queue size | Waiting work and growth trends |
+| Executor rejected count | Tasks rejected due to overload |
+| Bulkhead available permits | Remaining slots for a dependency |
+| Bulkhead rejection/wait time | Requests denied entry and wait durations |
+| HTTP active/idle connections | Whether the pool is exhausting connections |
+| Pending connection acquire | Requests waiting for a connection |
+| Connection acquire timeout | Pool failures to grant connections in time |
+| Downstream latency/error rate | Whether target services are slowing down or failing more |
+| Tool duration by name | Which tools consume the most time |
 
-Không ghi toàn bộ arguments, `ToolContext`, token hoặc response nhạy cảm vào metric labels. Dùng tên tool, loại lỗi và dependency name làm dimensions có cardinality thấp; dùng trace ID để truy vết từng request.
+Do not put full arguments, `ToolContext`, tokens, or sensitive responses into metric labels. Use low-cardinality dimensions such as tool name, error category, and dependency name; use trace IDs to inspect individual requests.
 
-### 16. Kiểm thử giới hạn concurrency
+### 16. Testing Concurrency Limits
 
-Test cần xác minh giới hạn thực sự được giữ dưới tải đồng thời, không chỉ kiểm tra cấu hình bean.
+Tests must verify limits are actually enforced under concurrent load, not just check bean configuration.
 
 **Executor:**
 
-- Số task đang chạy không vượt max pool size.
-- Queue không vượt capacity.
-- Task mới bị reject khi pool và queue đều đầy.
-- Timeout chờ task được ánh xạ thành lỗi phù hợp.
+- Active tasks never exceed max pool size.
+- Queue never exceeds capacity.
+- New tasks are rejected when both pool and queue are full.
+- Task wait timeouts map to appropriate errors.
 
 **Bulkhead:**
 
-- Số request đồng thời tới dependency không vượt permit count.
-- Permit được trả lại sau success, exception và timeout.
-- Request quá tải bị từ chối sau thời gian chờ đã cấu hình.
-- Một tenant không thể chiếm hết quota của tenant khác nếu có quota phân tầng.
+- Concurrent requests to a dependency never exceed permit count.
+- Permits are released after success, exception, and timeout.
+- Excess requests are rejected after the configured wait time.
+- One tenant cannot exhaust another tenant's quota when tiered quotas exist.
 
 **Connection pool:**
 
-- Số connection không vượt `maxConnections`.
-- Pending acquire queue có giới hạn.
-- Acquire timeout và response timeout được kiểm tra riêng.
-- HTTP/2 test phân biệt số connection với số concurrent streams.
+- Connections never exceed `maxConnections`.
+- Pending acquire queue is bounded.
+- Acquire timeout and response timeout are tested separately.
+- HTTP/2 tests distinguish connection count from concurrent stream count.
 
 **Tool workflow:**
 
-- Nhiều request ChatClient độc lập không làm vượt bulkhead.
-- Nhiều tool calls trong một response với `DefaultToolCallingManager` được xác nhận là chạy lần lượt.
-- Nếu có custom parallel manager, tool response vẫn khớp call ID và giữ đúng thứ tự.
-- `ToolContext` của các request đồng thời không bị trộn.
-- Cancellation và timeout không làm side effect bị chạy lại ngoài ý muốn.
+- Multiple independent ChatClient requests do not exceed the bulkhead.
+- Multiple tool calls in one response with `DefaultToolCallingManager` are confirmed to run sequentially.
+- With a custom parallel manager, tool responses still match call IDs and preserve order.
+- `ToolContext` across concurrent requests never mixes.
+- Cancellation and timeouts do not trigger unintended re-execution of side effects.
 
-Ví dụ kiểm tra bulkhead bằng bộ đếm đồng thời:
+Example bulkhead verification using a concurrency counter:
 
 ```java
 @Test
@@ -522,26 +522,26 @@ void neverExceedsConfiguredConcurrency() throws Exception {
 }
 ```
 
-Test này xác minh invariant của semaphore. Integration test cần gọi mock HTTP server để đo số request đồng thời thực tế và kiểm tra pending acquire/timeout.
+This test verifies the semaphore invariant. Integration tests should call a mock HTTP server to measure actual concurrent requests and test pending acquire/timeouts.
 
-### 17. Checklist trước khi đưa tool vào production
+### 17. Pre-Production Checklist for Tools
 
-1. Xác định dependency nào bị giới hạn về concurrency, rate, connection hoặc database capacity.
-2. Đặt ngân sách cho mỗi pod và tính lại tổng theo số replica.
-3. Giới hạn số workflow và công việc đang chờ.
-4. Dùng executor có thread count và queue capacity hữu hạn cho blocking work.
-5. Dùng bulkhead riêng cho dependency quan trọng.
-6. Cấu hình HTTP connection pool, pending acquire và timeout.
-7. Không block Reactor event loop.
-8. Tách rate limiter khỏi bulkhead; mỗi cái bảo vệ một loại quota.
-9. Chọn rõ cách xử lý rejection, timeout, retry và cancellation.
-10. Đo active, queue, rejection, connection wait và downstream latency.
-11. Kiểm thử concurrency dưới tải, gồm nhiều request và nhiều tenant.
-12. Giữ tool callback stateless hoặc thread-safe; truyền `ToolContext` theo request.
+1. Identify which dependencies are bounded by concurrency, rate, connections, or database capacity.
+2. Budget per pod and recalculate totals across replica counts.
+3. Bound active workflows and queued tasks.
+4. Use executors with bounded thread counts and queue capacities for blocking work.
+5. Add dedicated bulkheads for critical dependencies.
+6. Configure HTTP connection pools, pending acquire limits, and timeouts.
+7. Never block the Reactor event loop.
+8. Separate rate limiters from bulkheads; each protects a different quota type.
+9. Explicitly define handling for rejection, timeout, retry, and cancellation.
+10. Measure active tasks, queue depth, rejections, connection wait times, and downstream latency.
+11. Load-test concurrency, including multi-request and multi-tenant traffic.
+12. Keep tool callbacks stateless or thread-safe; pass `ToolContext` per request.
 
-`ToolCallingManager` kiểm soát việc thực thi tool trong vòng hội thoại, nhưng không phải bộ quản lý toàn bộ thread và kết nối của ứng dụng. Muốn hệ thống ổn định, cần đặt giới hạn ở nơi tài nguyên thực sự được dùng: executor cho công việc, bulkhead cho dependency, connection pool cho HTTP và quota/rate limiter cho toàn hệ thống. Kết hợp các giới hạn hữu hạn với timeout, backpressure và metrics giúp tool calling hoạt động ổn định ngay cả khi nhiều conversation cùng chạy hoặc một dịch vụ ngoài bị chậm.
+`ToolCallingManager` controls tool execution within a conversation turn, but it does not manage all threads and connections in your application. For a stable system, place limits where resources are actually consumed: executors for work, bulkheads for dependencies, connection pools for HTTP, and quotas/rate limiters system-wide. Combining bounded limits with timeouts, backpressure, and metrics keeps tool calling reliable even when many conversations run concurrently or an external service slows down.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
@@ -551,4 +551,4 @@ Test này xác minh invariant của semaphore. Integration test cần gọi mock
 - [Reactor Netty 1.4 Reference — HTTP Connection Pool](https://projectreactor.io/docs/netty/release/reference/http-client.html)
 - [Reactor Core API — Schedulers](https://projectreactor.io/docs/core/release/api/reactor/core/scheduler/Schedulers.html)
 
-Các giá trị thread, queue, permit, connection và timeout trong ví dụ chỉ là cấu hình minh họa. Hãy đo năng lực của service thực tế, xét số replica và kiểm thử dưới tải trước khi chọn ngân sách production.
+Thread, queue, permit, connection, and timeout values in the examples are illustrative configurations only. Measure actual service capacity, account for replica counts, and load-test before choosing production budgets.

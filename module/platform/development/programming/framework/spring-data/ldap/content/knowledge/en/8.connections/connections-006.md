@@ -1,30 +1,30 @@
-# Anonymous bind, simple bind và điều kiện máy chủ cho phép
+# Anonymous Bind, Simple Bind, and Server Permission Conditions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **anonymous bind**, **simple bind bằng DN và mật khẩu**, và trường hợp dễ gây hiểu nhầm **unauthenticated simple bind** (DN không rỗng nhưng mật khẩu rỗng).
-2. Giải thích tại sao **bind thành công** không mặc nhiên có nghĩa người dùng đã được xác thực theo danh tính mong đợi hoặc có quyền đọc/ghi LDAP entry.
-3. Nhận diện điều kiện server cho phép/từ chối từng kiểu bind dựa trên **chính sách xác thực, TLS và Access Control List (ACL)**.
-4. Cấu hình `ContextSource`/`LdapContextSource` trong Spring LDAP, `spring.ldap` trong Spring Boot và thực hiện xác thực người dùng bằng `LdapTemplate.authenticate(...)` một cách phù hợp.
-5. Kiểm tra cơ chế bind và khả năng đọc dữ liệu bằng `ldapwhoami`, `ldapsearch`; phân biệt trường hợp Root DSE đọc được với dữ liệu người dùng bị chặn.
-6. Thiết kế kiểm thử cho mật khẩu rỗng, mật khẩu sai, mất kết nối, chứng chỉ TLS không hợp lệ và giới hạn quyền của tài khoản dịch vụ.
+1. Distinguish **anonymous bind**, **simple bind with DN and password**, and the easily misunderstood **unauthenticated simple bind** (non-empty DN with empty password).
+2. Explain why a **successful bind** does not automatically mean the user was authenticated as the expected identity or has read/write permissions on LDAP entries.
+3. Identify conditions under which the server allows/denies each bind type based on **authentication policies, TLS, and Access Control Lists (ACLs)**.
+4. Configure `ContextSource`/`LdapContextSource` in Spring LDAP, `spring.ldap` in Spring Boot, and perform user authentication appropriately with `LdapTemplate.authenticate(...)`.
+5. Verify bind mechanisms and data read permissions using `ldapwhoami` and `ldapsearch`; distinguish being able to read Root DSE from user data being blocked.
+6. Design tests for empty passwords, wrong passwords, connection loss, invalid TLS certificates, and service account permission limits.
 
-Bài thuộc chương **Kết nối** của module `SPRING_DATA_LDAP`. Module cung cấp cách truy cập dịch vụ thư mục LDAP bằng repository và ánh xạ entry phân cấp sang Java object, bao gồm DN, `objectClass`, schema, `LdapTemplate`, CRUD, LDAP filter an toàn, bảo mật kết nối và kiểm thử với directory thực.
+This lesson belongs to the **Connections** chapter of the `SPRING_DATA_LDAP` module. The module provides repository-based access to LDAP directory services and mapping of hierarchical entries to Java objects, including DNs, `objectClass`, schema, `LdapTemplate`, CRUD, safe LDAP filters, connection security, and testing with a real directory.
 
-## 1. Bind trong LDAP là gì?
+## 1. What Is Bind in LDAP?
 
-LDAP là giao thức trao đổi yêu cầu giữa client và **directory server**. Một số thao tác gồm:
+LDAP is a protocol for exchanging requests between a client and a **directory server**. Core operations include:
 
-- **Bind**: xác lập trạng thái xác thực trên kết nối LDAP.
-- **Search**: tìm LDAP entry theo search base, phạm vi, filter và danh sách attribute.
-- **Compare**: so sánh giá trị attribute theo quy tắc directory.
-- **Add/Modify/Delete/ModifyDN**: tạo, sửa, xóa hoặc đổi DN của entry.
+- **Bind**: establishes the authentication state on an LDAP connection.
+- **Search**: finds LDAP entries by search base, scope, filter, and attribute list.
+- **Compare**: compares an attribute value according to directory rules.
+- **Add/Modify/Delete/ModifyDN**: creates, modifies, deletes, or renames an entry's DN.
 
-Trong LDAPv3, bind có thể dùng **simple authentication** hoặc **SASL**. Bài này tập trung vào **simple bind** và các biến thể anonymous của nó.
+In LDAPv3, bind can use **simple authentication** or **SASL**. This lesson focuses on **simple bind** and its anonymous variants.
 
-Một user entry ví dụ:
+An example user entry:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -38,45 +38,45 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-DN của entry trên là `uid=an.nguyen,ou=people,dc=example,dc=org`. Giá trị `uid: an.nguyen` là **attribute dữ liệu**, không phải lúc nào cũng đủ để dùng trực tiếp làm bind identity: server thường cần DN hoặc cách định danh khác được nó hỗ trợ.
+The DN of the entry above is `uid=an.nguyen,ou=people,dc=example,dc=org`. The value `uid: an.nguyen` is a **data attribute**, which is not always sufficient to use directly as a bind identity: servers typically require a DN or another identifier format they support.
 
-### 1.1. Bind khác search và quyền truy cập
+### 1.1. Bind Differs from Search and Access Permissions
 
 ```mermaid
 flowchart TD
-    A["Client mở kết nối LDAP"] --> B["TLS nếu được cấu hình"]
-    B --> C["Bind: anonymous hoặc danh tính + credential"]
-    C --> D{"Server chấp nhận bind?"}
-    D -->|Không| E["Authentication error / kết nối thất bại"]
-    D -->|Có| F["Trạng thái authorization trên kết nối"]
+    A["Client opens LDAP connection"] --> B["TLS if configured"]
+    B --> C["Bind: anonymous or identity + credentials"]
+    C --> D{"Server accepts bind?"}
+    D -->|No| E["Authentication error / connection failed"]
+    D -->|Yes| F["Authorization state on the connection"]
     F --> G["Search / Compare / Modify"]
-    G --> H{"ACL và schema cho phép?"}
-    H -->|Có| I["Dữ liệu / kết quả thao tác"]
-    H -->|Không| J["Rỗng, thiếu attribute hoặc lỗi theo server"]
+    G --> H{"ACLs and schema allow?"}
+    H -->|Yes| I["Data / operation result"]
+    H -->|No| J["Empty, missing attributes, or server error"]
 ```
 
-**Bind thành công chỉ là một bước.** LDAP server vẫn áp dụng ACL đối với từng entry, nhánh, attribute và loại thao tác. Một tài khoản có thể bind được nhưng không được đọc `mail`, không được search `ou=groups` hoặc bị cấm sửa `uid`.
+**A successful bind is only one step.** The LDAP server still applies ACLs per entry, branch, attribute, and operation type. An account may bind successfully yet be forbidden from reading `mail`, searching `ou=groups`, or modifying `uid`.
 
-**Không có quy tắc phổ quát rằng mọi kết nối đều đã được bind bằng danh tính cụ thể**: LDAP có trạng thái anonymous ban đầu; JNDI/provider và server có thể thực thi anonymous access mà không phát sinh một BindRequest explicit trong từng luồng.
+**There is no universal rule that every connection has bound with a specific identity**: LDAP starts in an anonymous state; JNDI/providers and servers can perform anonymous access without issuing an explicit `BindRequest` in every flow.
 
-## 2. Ba trường hợp simple bind cần phân biệt
+## 2. Three Simple Bind Cases to Distinguish
 
-Theo **RFC 4513**, simple bind có những trạng thái quan trọng sau:
+According to **RFC 4513**, simple bind has the following important states:
 
-| Trường hợp | DN trong BindRequest | Password | Danh tính/ý nghĩa |
+| Case | DN in BindRequest | Password | Identity / Meaning |
 | --- | --- | --- | --- |
-| **Anonymous simple bind** | Rỗng | Rỗng | Yêu cầu trạng thái **anonymous** |
-| **Unauthenticated simple bind** | Không rỗng | Rỗng | Nếu server cho phép, vẫn là trạng thái **anonymous**, không phải user đã xác thực |
-| **Name/password simple bind** | Không rỗng | Không rỗng | Server kiểm tra credential của danh tính được chỉ định |
-| **SASL bind** | Tùy cơ chế | Không sử dụng theo dạng simple password này | Cơ chế khác, ví dụ tích hợp Kerberos/GSSAPI |
+| **Anonymous simple bind** | Empty | Empty | Requests **anonymous** state |
+| **Unauthenticated simple bind** | Non-empty | Empty | If allowed by the server, still **anonymous** state, not an authenticated user |
+| **Name/password simple bind** | Non-empty | Non-empty | Server verifies credentials of the specified identity |
+| **SASL bind** | Mechanism-dependent | Not used in this simple password form | Other mechanisms, e.g., Kerberos/GSSAPI integration |
 
-Chữ **simple** mô tả cách xác thực trong LDAP BindRequest; nó **không đồng nghĩa** với “có password” trong mọi trường hợp.
+The word **simple** describes the authentication method in an LDAP `BindRequest`; it is **not synonymous** with "having a password" in every case.
 
-### 2.1. Anonymous simple bind
+### 2.1. Anonymous Simple Bind
 
-Một yêu cầu anonymous simple bind có tên rỗng và mật khẩu rỗng. Nếu được thực hiện/chấp nhận, kết nối có trạng thái **anonymous authorization**.
+An anonymous simple bind request has an empty name and an empty password. If executed/accepted, the connection takes the **anonymous authorization** state.
 
-Ví dụ truy vấn Root DSE có thể được server cho phép ở trạng thái anonymous:
+For example, querying the Root DSE may be allowed by the server in anonymous state:
 
 ```text
 Bind identity: anonymous
@@ -85,105 +85,105 @@ Search scope: base
 Requested attribute: supportedLDAPVersion
 ```
 
-Nhưng server có thể **từ chối** anonymous search dưới `ou=people` hoặc chỉ trả một phần attribute. Đọc được Root DSE **không chứng minh** được phép đọc dữ liệu người dùng, nhóm, mật khẩu hay schema riêng.
+However, the server may **reject** anonymous searches under `ou=people` or return only a subset of attributes. Reading the Root DSE **does not prove** permission to read user data, groups, passwords, or private schemas.
 
-### 2.2. Unauthenticated simple bind: bẫy mật khẩu rỗng
+### 2.2. Unauthenticated Simple Bind: The Empty-Password Trap
 
-Đây là trường hợp dễ gây lỗi xác thực nghiêm trọng:
+This is a case prone to severe authentication bugs:
 
 ```text
 DN:       uid=an.nguyen,ou=people,dc=example,dc=org
-Password: ""       (chuỗi độ dài bằng 0)
+Password: ""       (zero-length string)
 ```
 
-Nếu server cho phép **unauthenticated authentication**, yêu cầu này có thể trả **BindResponse thành công**, nhưng trạng thái authorization vẫn **anonymous**. Điều đó **không chứng minh** mật khẩu của An đúng.
+If the server allows **unauthenticated authentication**, this request can return a **successful BindResponse**, yet the authorization state remains **anonymous**. That **does not prove** An's password is correct.
 
-RFC 4513 khuyến nghị server **nên từ chối** hình thức unauthenticated bind trừ khi nó được cấu hình cho phép một cách rõ ràng. Chính sách thực tế khác nhau giữa các directory và deployment.
+RFC 4513 recommends that servers **should reject** unauthenticated bind unless explicitly configured to allow it. Actual policies vary across directories and deployments.
 
-**Tuyệt đối không viết logic:**
+**Never write logic like:**
 
 ```java
-// SAI VỀ Ý NGHĨA BẢO MẬT:
+// SECURITY-CRITICAL BUG:
 boolean loggedIn = ldapBindReturnedSuccess(userDn, "");
 ```
 
-Một bind thành công với password rỗng có thể chỉ là anonymous authorization, hoặc provider/server đã áp dụng một đường xử lý khác. **Ứng dụng phải chặn password rỗng trước khi gửi yêu cầu xác thực bằng bind**, đồng thời kiểm thử cấu hình server.
+A successful bind with an empty password may simply yield anonymous authorization, or the provider/server may have taken a different code path. **The application must reject empty passwords before sending an authentication bind request**, and also test server configuration.
 
-### 2.3. Name/password simple bind
+### 2.3. Name/Password Simple Bind
 
-Với DN không rỗng và password không rỗng:
+With a non-empty DN and non-empty password:
 
 ```text
 DN:       uid=an.nguyen,ou=people,dc=example,dc=org
-Password: <giá trị được người dùng cung cấp>
+Password: <user-supplied value>
 ```
 
-Server xác minh credential theo chính sách của nó. Nếu thành công, kết nối được xác thực dưới danh tính được chấp nhận; nếu sai, thường nhận kết quả lỗi xác thực.
+The server verifies credentials according to its policy. If successful, the connection is authenticated under the accepted identity; if wrong, an authentication error result is typically returned.
 
-Nhưng có các điều kiện bổ sung:
+However, additional conditions apply:
 
-- Server có thể yêu cầu **TLS hoặc cơ chế bảo vệ mạnh** trước khi nhận simple bind.
-- Account có thể bị khóa, hết hạn credential hoặc bị hạn chế đăng nhập.
-- Directory có thể không cho phép bind trực tiếp bằng login ID; ứng dụng cần tìm **DN thực** trước.
-- Xác thực xong không có nghĩa được cấp `ROLE_ADMIN` hay được sửa LDAP entry.
-- Thông báo lỗi phía API không nên cho phép suy ra một login ID tồn tại hay không.
+- The server may require **TLS or strong protection** before accepting simple bind.
+- The account may be locked, have expired credentials, or have login restrictions.
+- The directory may disallow binding directly by login ID; the application must look up the **actual DN** first.
+- Succeeding in authentication does not grant `ROLE_ADMIN` or permission to modify LDAP entries.
+- API error responses should not allow callers to infer whether a login ID exists.
 
-## 3. Điều kiện nào khiến LDAP server cho phép anonymous bind?
+## 3. What Conditions Make an LDAP Server Allow Anonymous Bind?
 
-Không có một công tắc chung cho mọi LDAP server. Chính sách có thể được quyết định bởi cấu hình server, ACL, naming context, yêu cầu bảo mật đường truyền và quyền của từng entry.
+There is no single global switch across all LDAP servers. Policy can be governed by server configuration, ACLs, naming contexts, transport security requirements, and per-entry permissions.
 
-### 3.1. Các mức cho phép khác nhau
+### 3.1. Different Permission Levels
 
-| Cấu hình/chính sách minh họa | Anonymous bind | Anonymous search dữ liệu nghiệp vụ |
+| Illustrative Config / Policy | Anonymous bind | Anonymous search of business data |
 | --- | --- | --- |
-| Server chấp nhận anonymous state nhưng giới hạn ACL | Có thể thành công | Có thể **bị cấm hoàn toàn** |
-| Server cho đọc Root DSE để discovery | Có thể dùng anonymous access | Chỉ Root DSE được phép; OU người dùng có thể bị ẩn |
-| Directory công khai có dữ liệu cho anonymous | Được cho phép | Có thể search **một số** nhánh/attribute |
-| Directory nội bộ siết quyền | Có thể vẫn có anonymous protocol state | Không cho đọc user/group hoặc chỉ trả subset |
-| Server/policy yêu cầu xác thực trước mọi search nghiệp vụ | Anonymous connection có thể tồn tại | Search cần bind account phù hợp |
+| Server accepts anonymous state but restricts ACLs | May succeed | May be **completely forbidden** |
+| Server allows reading Root DSE for discovery | Anonymous access works | Only Root DSE permitted; user OUs may be hidden |
+| Public directory with data for anonymous access | Allowed | Can search **certain** branches/attributes |
+| Locked-down internal directory | Anonymous protocol state may still exist | Disallows reading users/groups or returns only a subset |
+| Server/policy requires authentication before any business search | Anonymous connection may exist | Search requires an appropriate bind account |
 
-**Quan trọng:** “Anonymous bind được chấp nhận” và “Anonymous được đọc directory” là **hai câu hỏi riêng**. Server có thể trả success cho anonymous bind nhưng không trả dữ liệu ở `ou=people`.
+**Important:** "Anonymous bind is accepted" and "Anonymous can read the directory" are **two separate questions**. A server can return success for anonymous bind yet return no data under `ou=people`.
 
-Có thể ngược lại: một server cho truy vấn Root DSE anonymous nhưng **từ chối** unauthenticated bind dạng DN không rỗng + password rỗng. Không đánh đồng hai đường yêu cầu.
+The reverse is also possible: a server may allow anonymous Root DSE queries while **rejecting** unauthenticated binds of the form non-empty DN + empty password. Do not equate those two request paths.
 
-### 3.2. Root DSE không đại diện toàn bộ directory
+### 3.2. Root DSE Does Not Represent the Whole Directory
 
-Root DSE nằm tại DN rỗng `""`. Nó có thể cung cấp metadata như:
+The Root DSE lives at the empty DN `""`. It can expose metadata such as:
 
 - `supportedLDAPVersion`.
 - `namingContexts`.
-- `supportedControl` hoặc `supportedExtension`.
+- `supportedControl` or `supportedExtension`.
 
-Các attribute cụ thể có thể thay đổi hoặc bị ẩn bởi server. Đọc Root DSE là một kiểm tra hữu ích về endpoint, nhưng không xác nhận được:
+Specific attributes may vary or be hidden by the server. Reading the Root DSE is a useful endpoint check, but it does not confirm:
 
-- Người dùng có tồn tại dưới `ou=people`.
-- Attribute `cn` hay `mail` được phép đọc.
-- Group `member` được phép tìm kiếm.
-- Tài khoản service có quyền create/update/delete/rename.
-- Một người dùng cụ thể có thể bind bằng credential của họ.
+- Whether users exist under `ou=people`.
+- Whether `cn` or `mail` attributes are readable.
+- Whether group `member` attributes are searchable.
+- Whether the service account has create/update/delete/rename permissions.
+- Whether a specific user can bind with their credentials.
 
-Để kiểm tra năng lực đọc cần thiết, phải thực hiện **đúng search base, filter, attribute và bind identity** của ứng dụng.
+To verify required read capabilities, you must execute the application's **exact search base, filter, attributes, and bind identity**.
 
-## 4. Simple bind có phụ thuộc TLS không?
+## 4. Does Simple Bind Depend on TLS?
 
-Simple bind gửi credential theo cơ chế của LDAP và **không tự bảo vệ mật khẩu khi đường truyền chưa được mã hóa**. Vì vậy cần kết nối được bảo vệ thích hợp:
+Simple bind transmits credentials according to LDAP mechanics and **does not protect the password itself when the transport is unencrypted**. Therefore, an appropriately protected connection is required:
 
-| Kết nối | Ví dụ | Đánh giá khi gửi password |
+| Connection | Example | Assessment When Sending Passwords |
 | --- | --- | --- |
-| LDAP không TLS | `ldap://ldap.example.org:389` | Không an toàn trên mạng không được bảo vệ; server có thể từ chối simple bind |
-| LDAPS | `ldaps://ldap.example.org:636` | TLS từ đầu; cần xác minh chứng chỉ server |
-| LDAP + StartTLS | Bắt đầu `ldap://...` rồi nâng cấp TLS | Chỉ an toàn **sau khi StartTLS thành công và xác minh chứng chỉ** |
-| SASL với bảo vệ phù hợp | Phụ thuộc cơ chế | Khác simple bind; yêu cầu cấu hình cơ chế và mức bảo vệ |
+| LDAP without TLS | `ldap://ldap.example.org:389` | Unsafe over untrusted networks; server may reject simple bind |
+| LDAPS | `ldaps://ldap.example.org:636` | TLS from the start; must verify server certificate |
+| LDAP + StartTLS | Start with `ldap://...` then upgrade to TLS | Safe only **after StartTLS succeeds and certificate is verified** |
+| SASL with suitable protection | Mechanism-dependent | Distinct from simple bind; requires configuring mechanism and protection level |
 
-### 4.1. Chính sách TLS là điều kiện phía server
+### 4.1. TLS Policy Is a Server-Side Condition
 
-Nhiều hệ thống tổ chức cấu hình server để **không chấp nhận simple bind khi kết nối thiếu mức bảo vệ cần thiết**. Một số LDAP directory có thể chấp nhận bind đó nếu được cấu hình kém an toàn; client **không nên dựa vào sự cho phép này**.
+Many organizational systems configure servers to **reject simple bind when the connection lacks the required protection level**. Some LDAP directories might accept it if insecurely configured; clients **should not rely on that leniency**.
 
-Ví dụ, quản trị LDAP có thể yêu cầu mọi simple bind có password phải sử dụng LDAPS hoặc StartTLS. Với một số triển khai Active Directory, chính sách LDAP signing, yêu cầu channel security và các thiết lập domain controller cũng có thể ảnh hưởng việc bind có được chấp nhận hay không.
+For instance, LDAP administrators may require all password-bearing simple binds to use LDAPS or StartTLS. In some Active Directory deployments, LDAP signing policies, channel security requirements, and domain controller settings can also affect whether a bind is accepted.
 
-Không suy từ “client kết nối được cổng 389” rằng simple bind với credential sẽ được chấp nhận.
+Do not conclude from "client can connect to port 389" that a simple bind with credentials will be accepted.
 
-### 4.2. Cấu hình LDAPS chưa đủ nếu không xác minh chứng chỉ
+### 4.2. Configuring LDAPS Is Not Enough Without Certificate Verification
 
 ```yaml
 spring:
@@ -194,17 +194,17 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Kênh `ldaps://` cần **truststore/CA** phù hợp và xác minh hostname theo chính sách bảo mật. Đừng sửa lỗi TLS bằng cách tắt certificate verification hoặc dùng trust manager chấp nhận mọi chứng chỉ.
+An `ldaps://` channel requires an appropriate **truststore/CA** and hostname verification per security policy. Never fix TLS errors by disabling certificate verification or installing a trust manager that accepts all certificates.
 
-Trong ví dụ, `spring.ldap.username` là **bind principal của tài khoản dịch vụ**, không phải username người đang đăng nhập ứng dụng. Password phải lấy từ secret manager/biến môi trường có phân quyền, không hardcode trong Git.
+In this example, `spring.ldap.username` is the **service account's bind principal**, not the username of a user logging into the application. The password must come from a secret manager/permissioned environment variable, never hardcoded in Git.
 
-## 5. Anonymous bind trong JNDI và Spring LDAP
+## 5. Anonymous Bind in JNDI and Spring LDAP
 
-Spring LDAP sử dụng `ContextSource` để cấp `DirContext`. Implementation phổ biến là `LdapContextSource`. Client Java có thể cấu hình **anonymous access** bằng JNDI khi muốn thử capability không yêu cầu credentials.
+Spring LDAP uses `ContextSource` to provide `DirContext` instances. The standard implementation is `LdapContextSource`. A Java client can configure **anonymous access** in JNDI when probing capabilities that do not require credentials.
 
-### 5.1. Ví dụ JNDI yêu cầu anonymous context
+### 5.1. JNDI Example Requesting an Anonymous Context
 
-Đoạn code dưới đây **không cần credential**, chỉ thử đọc Root DSE. Nó dùng JNDI provider của JDK và yêu cầu LDAPS với TLS đúng:
+The snippet below **needs no credentials** and only tries reading the Root DSE. It uses the JDK's JNDI provider and requires LDAPS with valid TLS:
 
 ```java
 import java.util.Hashtable;
@@ -244,19 +244,19 @@ public final class AnonymousRootDseProbe {
 }
 ```
 
-**Diễn giải đúng:**
+**Accurate interpretation:**
 
-1. `SECURITY_AUTHENTICATION = "none"` yêu cầu **anonymous authentication context**. Provider có thể dùng trạng thái anonymous ban đầu hoặc gửi bind theo cách triển khai; đừng khẳng định đoạn code luôn phát một BindRequest cụ thể.
-2. `getAttributes("", ...)` là thao tác đọc Root DSE khi provider URL không mang base DN; nó buộc client thực hiện một thao tác directory, thay vì chỉ tạo object Java.
-3. `rootDse != null` là điều kiện minh họa tối thiểu; muốn xác nhận một attribute cụ thể, phải kiểm tra `rootDse.get("supportedLDAPVersion")` và giá trị của nó. Không mặc định mọi server đều công bố cùng metadata cho anonymous.
-4. `DirContext` phải được đóng để giải phóng tài nguyên.
-5. Kết quả `true` **không** chứng minh quyền đọc người dùng hay xác thực mật khẩu.
+1. `SECURITY_AUTHENTICATION = "none"` requests an **anonymous authentication context**. The provider may use the initial anonymous state or send a bind depending on its implementation; do not claim this code always emits a specific `BindRequest`.
+2. `getAttributes("", ...)` reads the Root DSE when the provider URL has no base DN; it forces the client to perform a directory operation rather than merely constructing a Java object.
+3. `rootDse != null` is a minimal illustrative check; to confirm a specific attribute, inspect `rootDse.get("supportedLDAPVersion")` and its values. Do not assume every server publishes the same metadata to anonymous callers.
+4. `DirContext` must be closed to release resources.
+5. Returning `true` **does not** prove user read permissions or password authentication.
 
-**Không dùng code này làm health check duy nhất** cho một hệ thống cần đọc `uid`, `cn` hoặc `member` trong các OU nghiệp vụ.
+**Do not use this code as the sole health check** for a system that needs to read `uid`, `cn`, or `member` in business OUs.
 
-### 5.2. Khi không cấu hình bind credentials trong Spring Boot
+### 5.2. When Bind Credentials Are Omitted in Spring Boot
 
-Một cấu hình chỉ có:
+A configuration containing only:
 
 ```yaml
 spring:
@@ -265,27 +265,27 @@ spring:
     base: "dc=example,dc=org"
 ```
 
-không cung cấp service-account DN/password. Theo cấu hình và implementation `ContextSource` đang chạy, thao tác đọc có thể được thực hiện ở trạng thái anonymous hoặc bị từ chối vì không có danh tính hợp lệ.
+provides no service-account DN/password. Depending on the active configuration and `ContextSource` implementation, read operations may run in anonymous state or be rejected for lacking a valid identity.
 
-Vì vậy:
+Therefore:
 
-- **Không giả định** thiếu `spring.ldap.username`/`password` là một cấu hình đọc production an toàn.
-- **Không giả định** mọi server cho anonymous search.
-- **Không tự “chữa” lỗi credential bằng cách xóa username/password**, vì điều đó có thể dẫn đến kết quả rỗng hoặc khiến ứng dụng đọc nhầm tập dữ liệu công khai.
-- Với ứng dụng đọc dữ liệu cần kiểm soát, dùng **bind account chỉ đọc** và ACL rõ ràng.
-- Nếu hệ thống cố ý cung cấp LDAP directory công khai, xác định rõ dữ liệu/attribute nào có thể anonymous read và kiểm thử đúng giới hạn đó.
+- **Do not assume** omitting `spring.ldap.username`/`password` is a safe production read configuration.
+- **Do not assume** every server permits anonymous search.
+- **Do not "fix" credential errors by deleting username/password**, as that can yield empty results or accidentally read only public subsets.
+- For applications reading controlled data, use a **read-only bind account** and explicit ACLs.
+- If a system intentionally exposes a public LDAP directory, explicitly define which data/attributes may be read anonymously and test those exact boundaries.
 
-### 5.3. ContextSource không phải bộ phân quyền
+### 5.3. ContextSource Is Not an Authorization Engine
 
-`getReadOnlyContext()` và `getReadWriteContext()` chỉ thể hiện cách tầng client lấy context. Tên `readOnly` **không tự thay đổi ACL trên server**. Muốn bảo đảm chỉ đọc, phải dùng tài khoản được server phân quyền chỉ đọc và kiểm chứng rằng thao tác ghi bị từ chối.
+`getReadOnlyContext()` and `getReadWriteContext()` only express how the client layer acquires a context. The name `readOnly` **does not alter ACLs on the server**. To guarantee read-only access, use an account granted read-only permissions by the server and verify that writes are rejected.
 
-Tương tự, `ContextSource.getContext(principal, credentials)` có thể giúp thử bind bằng danh tính người dùng, nhưng nó không thay thế chính sách login, mapping nhóm và authorization của Spring Security.
+Similarly, `ContextSource.getContext(principal, credentials)` can test binding with a user's identity, but it does not replace Spring Security's login policy, group mapping, and authorization.
 
-## 6. Đăng nhập bằng simple bind: chặn mật khẩu rỗng trước tiên
+## 6. Logging In with Simple Bind: Block Empty Passwords First
 
-Trong Spring LDAP, `LdapTemplate.authenticate(LdapQuery, String)` có thể tìm entry theo filter rồi thử xác thực bằng bind với DN của entry đó và mật khẩu.
+In Spring LDAP, `LdapTemplate.authenticate(LdapQuery, String)` can search for an entry by filter and then attempt to authenticate by binding with that entry's DN and password.
 
-Ví dụ cho đăng nhập bằng `uid`:
+Example for logging in by `uid`:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -315,33 +315,33 @@ public final class LdapUserAuthenticator {
 }
 ```
 
-Những điểm cần chú ý:
+Key points to note:
 
-1. **Kiểm tra `password.isEmpty()` trước khi bind**. Một password rỗng không được xem là credential hợp lệ của luồng đăng nhập này.
-2. `where("uid").is(loginId)` tạo LDAP filter có escaping giá trị; không nối raw login ID thành `"(uid=" + loginId + ")"`.
-3. `base("ou=people")` là search base tương đối với base DN đã cấu hình ở `ContextSource`.
-4. Luồng thường gồm **search để tìm DN của user**, sau đó **bind bằng DN và password**. Đây không phải phép so sánh chuỗi password với attribute `userPassword`.
-5. Kết quả `false` chỉ đại diện thất bại xác thực theo hợp đồng API; **lỗi kết nối, TLS, schema, search/ACL** cần được phân loại theo exception/khả năng của phiên bản Spring LDAP, không được âm thầm quy thành “không có user”.
-6. Ví dụ là lớp xác thực ở tầng kỹ thuật. Với ứng dụng web có session, authorization, MFA hoặc chính sách account, ưu tiên tích hợp **Spring Security LDAP** để có chuỗi xác thực đầy đủ.
+1. **Check `password.isEmpty()` before binding.** An empty password must never be treated as a valid credential in this login flow.
+2. `where("uid").is(loginId)` generates an LDAP filter with escaped values; never concatenate raw login IDs into `"(uid=" + loginId + ")"`.
+3. `base("ou=people")` is a search base relative to the base DN configured on `ContextSource`.
+4. The flow typically consists of **searching to find the user's DN**, followed by **binding with that DN and password**. It is not a string comparison against a `userPassword` attribute.
+5. Returning `false` represents authentication failure per the API contract; **connection, TLS, schema, and search/ACL errors** should be classified according to the exceptions/behavior of your Spring LDAP version rather than silently treated as "user does not exist".
+6. This example is a technical authentication helper. For web applications needing sessions, authorization, MFA, or account policies, prefer integrating **Spring Security LDAP** for a complete authentication pipeline.
 
-**Vì sao chỉ chặn chuỗi độ dài bằng 0?** Ví dụ ngăn trường hợp unauthenticated bind do password rỗng. Một tổ chức có thể quy định thêm không chấp nhận password chỉ có khoảng trắng, nhưng cần làm rõ quy tắc đó: cắt `trim()` mật khẩu người dùng một cách tùy tiện có thể thay đổi credential thực.
+**Why reject only zero-length strings?** The example prevents unauthenticated bind caused by an empty password. An organization may additionally forbid whitespace-only passwords, though that rule must be explicit: arbitrarily calling `trim()` on user passwords can alter real credentials.
 
-### 6.1. Bind trực tiếp theo DN và tìm DN rồi bind
+### 6.1. Direct Bind by DN Pattern vs. Search-Then-Bind
 
-Hai đường xác định DN phổ biến:
+Two common ways to determine the DN:
 
-| Cách làm | Định vị user | Khi nào phù hợp |
+| Approach | Locating the User | When Appropriate |
 | --- | --- | --- |
-| **DN pattern** | Tạo DN theo cấu trúc ổn định như `uid={0},ou=people` | Username chính là giá trị RDN và user nằm ở nhánh cố định |
-| **User search + bind** | Search theo `(uid={0})` rồi lấy DN thực | User nằm ở nhiều OU, dùng RDN khác `uid` hoặc đăng nhập bằng email |
+| **DN pattern** | Construct DN from a fixed structure like `uid={0},ou=people` | Username is the exact RDN value and users live in a single fixed branch |
+| **User search + bind** | Search with `(uid={0})` and take the actual DN | Users span multiple OUs, use an RDN other than `uid`, or log in by email |
 
-Cả hai **đều dùng bind để xác thực password**. Nếu user có DN `cn=An Nguyen,ou=engineering,ou=people,...` nhưng attribute `uid=an.nguyen`, chỉ nối `uid=an.nguyen,ou=people,...` sẽ trỏ sai DN.
+Both **use bind to verify the password**. If a user has DN `cn=An Nguyen,ou=engineering,ou=people,...` with attribute `uid=an.nguyen`, concatenating `uid=an.nguyen,ou=people,...` will point to the wrong DN.
 
-DN còn phải được escape theo cú pháp **RFC 4514**, còn filter theo **RFC 4515**. Không dùng một hàm nối chuỗi chung cho cả hai.
+DNs must also be escaped per **RFC 4514** syntax, while filters follow **RFC 4515**. Do not use a single shared string-escaping helper for both.
 
-## 7. Kiểm tra anonymous và simple bind bằng ldapwhoami
+## 7. Testing Anonymous and Simple Bind with ldapwhoami
 
-Khi có quyền truy cập một directory **thử nghiệm**, `ldapwhoami` rất hữu ích để nhận diện **authorization identity** sau bind.
+When you have access to a **test** directory, `ldapwhoami` is very useful for identifying the **authorization identity** after binding.
 
 ### 7.1. Anonymous
 
@@ -350,11 +350,11 @@ ldapwhoami -x \
   -H "ldaps://ldap.example.org:636"
 ```
 
-`-x` yêu cầu simple authentication. Khi không truyền bind DN/password, client thường thử trạng thái anonymous theo cách nó triển khai. Server có thể trả identity rỗng/anonymous hoặc từ chối.
+`-x` requests simple authentication. When no bind DN/password is supplied, the client generally attempts anonymous state per its implementation. The server may return an empty/anonymous identity or reject the request.
 
-**Không kết luận** từ exit code thành công rằng một user được xác thực. Cần quan sát danh tính trả về và so với chính sách.
+**Do not conclude** from a zero exit code that a user was authenticated. Inspect the returned identity and compare it against policy.
 
-### 7.2. Simple bind bằng tài khoản dịch vụ
+### 7.2. Simple Bind with a Service Account
 
 ```bash
 ldapwhoami -x \
@@ -362,29 +362,29 @@ ldapwhoami -x \
   -D "uid=ldap-reader,ou=service,dc=example,dc=org" -W
 ```
 
-`-W` yêu cầu nhập password tương tác; không nên đưa password vào command line hoặc shell history.
+`-W` prompts interactively for the password; avoid putting passwords on the command line or in shell history.
 
-Khi server cho phép simple bind an toàn và credential đúng, kết quả có thể trả authorization identity tương ứng. Cách biểu diễn identity còn phụ thuộc server và control/proxy authorization.
+When the server permits secure simple bind and credentials are valid, the output returns the corresponding authorization identity. How the identity is formatted also depends on the server and any control/proxy authorization settings.
 
-### 7.3. Thử riêng unauthenticated bind trong môi trường cô lập
+### 7.3. Separately Testing Unauthenticated Bind in an Isolated Environment
 
-Một bài test an ninh nên thử **DN không rỗng + mật khẩu rỗng** bằng client phù hợp, trên server test:
+A security test should check **non-empty DN + empty password** with an appropriate client against a test server:
 
 ```bash
-# CHỈ DÙNG TRÊN LDAP TEST SERVER, KHÔNG PHẢI LUỒNG LOGIN.
+# ONLY USE AGAINST A TEST LDAP SERVER, NOT A LOGIN FLOW.
 ldapwhoami -x \
   -H "ldaps://ldap.example.org:636" \
   -D "uid=an.nguyen,ou=people,dc=example,dc=org" \
   -w ""
 ```
 
-`-w ""` truyền password độ dài bằng 0. Nếu server trả success, hãy kiểm tra authorization identity: theo semantics unauthenticated bind được cho phép, kết quả **không phải xác thực user An bằng mật khẩu**, mà là anonymous authorization.
+`-w ""` passes a zero-length password. If the server returns success, inspect the authorization identity: under allowed unauthenticated bind semantics, the result **does not authenticate user An by password**, but grants anonymous authorization.
 
-Nếu server từ chối, đó có thể là chính sách được áp dụng đúng. **Không dùng test này để “vượt” chính sách server** hoặc thử hàng loạt user thật; luôn xác định phạm vi được phép và dùng tài khoản giả.
+If the server rejects it, that likely reflects properly enforced server policy. **Do not use this test to "bypass" server policies** or probe real user accounts in bulk; always stay within authorized scope and use test accounts.
 
-### 7.4. Đọc Root DSE so với dữ liệu người dùng
+### 7.4. Reading Root DSE vs. User Data
 
-Một probe không cần credentials:
+A probe requiring no credentials:
 
 ```bash
 ldapsearch -LLL -x \
@@ -393,7 +393,7 @@ ldapsearch -LLL -x \
   supportedLDAPVersion namingContexts
 ```
 
-Và một phép search trong OU nghiệp vụ (được thử dưới danh tính bind thích hợp):
+And a search in a business OU (tested under an appropriate bind identity):
 
 ```bash
 ldapsearch -LLL -x \
@@ -404,13 +404,13 @@ ldapsearch -LLL -x \
   dn uid cn
 ```
 
-Hai lệnh này **không đo cùng một khả năng**. Root DSE có thể đọc được khi anonymous; OU người dùng có thể chỉ được đọc bằng account được cấp quyền, và một số attribute có thể bị ACL ẩn.
+These two commands **do not measure the same capability**. Root DSE may be readable anonymously; the users OU may only be readable by an authorized account, and certain attributes may be hidden by ACLs.
 
-Nếu CLI truy vấn được nhưng ứng dụng Spring không thấy dữ liệu, cần kiểm tra **URL, TLS truststore, base DN, principal, ACL, search base/filter và bean `ContextSource`** đang được inject.
+If the CLI query succeeds yet the Spring application sees no data, check **URL, TLS truststore, base DN, principal, ACLs, search base/filter, and the injected `ContextSource` bean**.
 
-## 8. Quyền đọc sau bind: một bảng tình huống
+## 8. Read Permissions After Bind: A Scenario Table
 
-Giả sử trong directory có:
+Suppose the directory contains:
 
 ```text
 dc=example,dc=org
@@ -422,45 +422,45 @@ dc=example,dc=org
     └── uid=ldap-reader
 ```
 
-Một hệ thống có thể áp chính sách:
+A system might enforce a policy like:
 
-| Danh tính trên kết nối | Bind | Search `ou=people` | Đọc `cn` | Sửa `uid` | Search nhóm |
+| Connection Identity | Bind | Search `ou=people` | Read `cn` | Modify `uid` | Search groups |
 | --- | --- | --- | --- | --- | --- |
-| Anonymous | Có thể được chấp nhận | Có thể bị từ chối | Theo ACL | Thường bị chặn | Theo ACL |
-| `ldap-reader` | Password hợp lệ | Được cấp quyền theo mục đích | Được phép nếu cần | Không được cấp quyền | Có thể cần quyền riêng |
-| `ldap-writer` | Password hợp lệ | Theo chính sách | Theo ACL | Có thể được phép trên vùng được chỉ định | Theo ACL |
-| Người dùng cuối | Password hợp lệ | Theo quyền của user | Theo ACL | Không tự động được sửa người khác | Theo ACL |
+| Anonymous | May be accepted | May be denied | Per ACL | Usually blocked | Per ACL |
+| `ldap-reader` | Valid password | Granted per purpose | Allowed if needed | Not granted | May require separate permission |
+| `ldap-writer` | Valid password | Per policy | Per ACL | May be allowed on designated subtree | Per ACL |
+| End user | Valid password | Per user permissions | Per ACL | Cannot automatically edit others | Per ACL |
 
-Bảng là **ví dụ mô hình phân quyền**, không phải cấu hình mặc định của OpenLDAP, Active Directory hay mọi sản phẩm LDAP. Phải kiểm tra ACL thực tế trên server.
+This table is an **illustrative authorization model**, not the default configuration of OpenLDAP, Active Directory, or every LDAP product. Always verify actual ACLs on the server.
 
-### 8.1. Dữ liệu rỗng chưa chắc là quyền bị từ chối
+### 8.1. Empty Data Does Not Necessarily Mean Permission Denied
 
-Kết quả search không có entry có thể do:
+A search returning zero entries can result from:
 
-- Base DN hoặc scope sai.
-- LDAP filter dùng sai attribute (`userName` thay vì `uid`).
-- Entry thật sự không tồn tại.
-- Anonymous/reader không có quyền nhìn thấy entry.
-- Query bị size/time limit hoặc referral không được xử lý đúng.
-- Entry nằm ngoài OU người dùng ứng dụng đang duyệt.
+- Wrong base DN or scope.
+- LDAP filter referencing the wrong attribute (`userName` instead of `uid`).
+- The entry genuinely does not exist.
+- Anonymous/reader lacks permission to see the entry.
+- Query hit a size/time limit or mishandled a referral.
+- The entry sits outside the user OU the application is scanning.
 
-Do đó, **không dùng “List rỗng” để khẳng định kết nối khỏe và tài khoản đủ quyền**. Với readiness quan trọng, dùng entry kiểm thử cố định và xác nhận đủ các attribute bắt buộc.
+Therefore, **do not use "empty List" to claim the connection is healthy and the account has sufficient permissions**. For critical readiness checks, use a fixed test entry and assert all required attributes are present.
 
-### 8.2. Simple bind không cấp quyền ứng dụng
+### 8.2. Simple Bind Does Not Grant Application Roles
 
-Bind LDAP thành công có thể xác thực danh tính, nhưng ứng dụng web vẫn cần:
+A successful LDAP bind can authenticate an identity, yet the web application still needs:
 
-- Chính sách authorization của API và vai trò.
-- Quy tắc mapping nhóm `groupOfNames.member` hoặc cơ chế đặc thù server.
-- Kiểm tra trạng thái account theo chính sách nghiệp vụ.
-- Giới hạn đăng nhập, logging và session/token protection.
-- MFA khi phù hợp yêu cầu bảo mật.
+- API and role authorization policies.
+- Group mapping rules (`groupOfNames.member` or server-specific mechanisms).
+- Account status checks per business policy.
+- Login rate limiting, logging, and session/token protection.
+- MFA where security requirements call for it.
 
-Không suy rằng người dùng bind được có quyền quản trị, hoặc tài khoản service search được đồng nghĩa có quyền sửa nhóm.
+Do not infer that a user who can bind has administrative privileges, or that a service account able to search can also modify groups.
 
-## 9. Liên hệ với Spring Data LDAP repository và LdapTemplate
+## 9. Relation to Spring Data LDAP Repositories and LdapTemplate
 
-Spring Data LDAP thường làm việc với entity ODM:
+Spring Data LDAP commonly works with ODM entities:
 
 ```java
 import javax.naming.Name;
@@ -508,57 +508,57 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-**Repository query và LDAP bind có mục đích khác nhau:**
+**Repository queries and LDAP bind serve different purposes:**
 
-- `findByLoginId(...)` chạy **search** bằng context phù hợp; kết quả phụ thuộc ACL đọc, scope và ODM mapping.
-- `LdapTemplate.authenticate(...)` tìm DN rồi thử **bind** với password để xác thực.
-- `@Id Name dn` biểu diễn DN của entry, **không chứa trạng thái xác thực**.
-- `@Attribute(name = "uid")` ánh xạ property Java `loginId` sang LDAP attribute `uid`.
-- Lấy được `PersonEntry` không phải bằng chứng user nhập đúng mật khẩu.
-- Bind được bằng password user không tự làm account dịch vụ có quyền đọc `mail` hoặc sửa entry.
+- `findByLoginId(...)` runs a **search** using the configured context; results depend on read ACLs, scope, and ODM mapping.
+- `LdapTemplate.authenticate(...)` looks up the DN and attempts a **bind** with the password to authenticate.
+- `@Id Name dn` represents the entry's DN and **holds no authentication state**.
+- `@Attribute(name = "uid")` maps Java property `loginId` to LDAP attribute `uid`.
+- Retrieving a `PersonEntry` is not proof the user entered the right password.
+- Binding with a user's password does not grant the service account permission to read `mail` or edit entries.
 
-### 9.1. Vì sao anonymous repository access là rủi ro?
+### 9.1. Why Is Anonymous Repository Access Risky?
 
-Nếu ứng dụng cố ý cho anonymous search rộng, người ngoài có thể liệt kê user, email, thông tin tổ chức hoặc nhóm. Mức rủi ro phụ thuộc dữ liệu, tốc độ truy vấn và ACL.
+If an application intentionally permits broad anonymous searches, outsiders can enumerate users, emails, organizational details, or groups. Risk severity depends on data sensitivity, query rate, and ACLs.
 
-Không bật anonymous access “cho tiện thử” trên directory chứa dữ liệu nội bộ. Hãy dùng **tài khoản service chỉ đọc**, giới hạn OU và attribute, rate limit và truy vấn có escaping. Với một số use case danh bạ công khai, cần thỏa thuận rõ dữ liệu được phép xuất bản.
+Never enable anonymous access "for convenient testing" on a directory holding internal data. Use a **read-only service account**, restrict OUs and attributes, apply rate limits, and use escaped queries. For public directory use cases, explicitly agree on which data may be published.
 
-### 9.2. Quyền đọc và quyền xác thực là hai luồng
+### 9.2. Read Access and Authentication Are Two Separate Flows
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng"] --> B["Service account: search"]
-    B --> C["Tìm user DN"]
+    A["Application"] --> B["Service account: search"]
+    B --> C["Find user DN"]
     C --> D["User DN + password: bind"]
     D --> E["Authentication result"]
     A --> F["Service account: query repository"]
-    F --> G["Đọc attributes theo ACL"]
+    F --> G["Read attributes per ACL"]
 ```
 
-Hai luồng có thể dùng hai danh tính LDAP khác nhau. Bảo vệ credential của cả service account lẫn người dùng; không đưa credential vào metrics, tracing hay log. Khi debug, log **loại thao tác và loại lỗi**, không log password.
+The two flows may use two different LDAP identities. Protect credentials for both the service account and end users; never put credentials into metrics, traces, or logs. When debugging, log **operation type and error category**, never passwords.
 
-## 10. Lỗi phổ biến và nguyên nhân
+## 10. Common Errors and Causes
 
-| Triệu chứng | Khả năng xảy ra | Hướng kiểm tra |
+| Symptom | Likely Possibility | How to Check |
 | --- | --- | --- |
-| Anonymous `ldapwhoami` thành công nhưng repository tìm user rỗng | ACL ẩn `ou=people` hoặc filter/base sai | So sánh search bằng anonymous với service account theo quyền được cấp |
-| DN không rỗng + password rỗng trả bind success | Server cho phép unauthenticated bind | Kiểm tra authorization identity; **chặn password rỗng ở application** |
-| Simple bind có password thất bại trên `ldap://` | Server yêu cầu kết nối được bảo vệ | Dùng LDAPS/StartTLS và kiểm chứng TLS |
-| LDAPS kết nối không được | CA/truststore, hostname, TLS version hoặc firewall | Kiểm tra chứng chỉ, endpoint, protocol |
-| Bind tài khoản dịch vụ thành công nhưng sửa entry thất bại | ACL không cấp quyền ghi hoặc schema không hợp lệ | Kiểm tra quyền và `objectClass` |
-| Search được `uid` nhưng `cn` null | ACL theo attribute, returned attributes hoặc mapping sai | Kiểm tra phép đọc attribute và cấu hình ODM |
-| User không đăng nhập được dù `uid` tồn tại | DN pattern sai, password sai, account bị khóa hoặc bind policy | Dùng search DN thực, phân loại lỗi xác thực |
-| Login báo thành công với password rỗng | Xử lý sai unauthenticated bind hoặc bug validate | Chặn input, test empty password trên server |
-| Root DSE đọc được mà group lookup không hoạt động | Root DSE và `ou=groups` có ACL khác nhau | Test filter `member` và group search base |
-| Sau khi bỏ bind DN, ứng dụng đọc được ít dữ liệu hơn | Chuyển sang anonymous context không chủ đích | Cấu hình explicit principal/credential và test readiness |
-| Không thấy entry do quyền đọc | Trường hợp “không thấy” có thể khác “không tồn tại” | Không suy từ kết quả rỗng; đối chiếu server ACL |
-| Xác thực user đúng nhưng không có role | Chưa cấu hình group mapping hoặc thiếu quyền search nhóm | Kiểm tra Spring Security LDAP authorities |
+| Anonymous `ldapwhoami` succeeds yet repository user search returns empty | ACL hides `ou=people` or filter/base is wrong | Compare anonymous search against service account search with granted permissions |
+| Non-empty DN + empty password returns bind success | Server allows unauthenticated bind | Check authorization identity; **block empty passwords in the application** |
+| Password-based simple bind fails on `ldap://` | Server requires a protected connection | Use LDAPS/StartTLS and verify TLS |
+| LDAPS cannot connect | CA/truststore, hostname, TLS version, or firewall | Inspect certificate, endpoint, protocol |
+| Service account bind succeeds yet modifying entry fails | ACL grants no write permission or schema is invalid | Check permissions and `objectClass` |
+| Search returns `uid` but `cn` is null | Attribute-level ACL, returned attributes, or wrong mapping | Check attribute read permissions and ODM configuration |
+| User cannot log in even though `uid` exists | Wrong DN pattern, wrong password, locked account, or bind policy | Search actual DN and classify authentication errors |
+| Login reports success with empty password | Mishandled unauthenticated bind or validation bug | Reject input and test empty password against the server |
+| Root DSE readable yet group lookup fails | Root DSE and `ou=groups` have different ACLs | Test `member` filter and group search base |
+| After removing bind DN, app reads less data | Unintended switch to anonymous context | Configure explicit principal/credentials and test readiness |
+| Entry invisible due to read permissions | "Not visible" may differ from "does not exist" | Do not infer from empty results; inspect server ACLs |
+| User authenticates properly yet has no roles | Missing group mapping or lacking permission to search groups | Inspect Spring Security LDAP authorities |
 
-## 11. Kiểm thử tích hợp trên directory riêng
+## 11. Integration Testing Against a Dedicated Directory
 
-Unit test có thể xác minh application **không gọi bind khi password rỗng**, nhưng mock không chứng minh server cho phép anonymous, từ chối unauthenticated bind hoặc cưỡng chế ACL.
+Unit tests can verify the application **does not call bind when the password is empty**, but mocks cannot prove whether the server allows anonymous access, rejects unauthenticated bind, or enforces ACLs.
 
-Một fixture test tối giản:
+A minimal test fixture:
 
 ```ldif
 dn: dc=example,dc=org
@@ -586,30 +586,30 @@ objectClass: organizationalUnit
 ou: service
 ```
 
-Fixture không tự cung cấp password hợp lệ hay ACL. Test server cần seed tài khoản service/user cùng password **giả** và chính sách quyền riêng. Không dùng production account hoặc dữ liệu người thật.
+The fixture does not supply valid passwords or ACLs on its own. The test server must seed service/user accounts with **fake** passwords and dedicated permission policies. Never use production accounts or real user data.
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test Matrix
 
-| Trường hợp | Điều cần khẳng định |
+| Case | What to Assert |
 | --- | --- |
-| Anonymous bind/anonymous access | Trạng thái authorization thực và phạm vi dữ liệu anonymous được phép |
-| Root DSE anonymous | Có thể đọc metadata không đồng nghĩa đọc người dùng |
-| Anonymous search `ou=people` | Đúng chính sách, không rò rỉ dữ liệu nhạy cảm |
-| DN không rỗng + password rỗng | Server từ chối hoặc chỉ thiết lập **anonymous** theo cấu hình; app không chấp nhận là login |
-| Đúng DN + password đúng trên TLS | Bind user thành công khi chính sách account cho phép |
-| Đúng DN + password sai | Xác thực bị từ chối |
-| Password rỗng trong service Java | Trả thất bại trước khi gọi directory |
-| DN không tồn tại | Không coi là xác thực thành công |
-| Tài khoản service bind được nhưng thiếu quyền search | Query thất bại hoặc không có kết quả theo ACL; readiness phải phản ánh |
-| Đọc được `uid` nhưng không đọc được `cn` | Kết quả đọc attribute bị xem là không đạt yêu cầu |
-| Account reader thử sửa entry | Server từ chối theo least privilege |
-| LDAPS certificate bị thay bằng CA không tin | Client từ chối kết nối, không bypass certificate verification |
-| Search chứa dấu `*`, `(`, `)` | Filter builder escape giá trị an toàn |
-| Bind context bị lỗi timeout | Phân loại network/server error khác “password sai” |
+| Anonymous bind / anonymous access | Actual authorization state and scope of data permitted anonymously |
+| Anonymous Root DSE | Ability to read metadata does not imply ability to read users |
+| Anonymous search on `ou=people` | Matches policy, leaks no sensitive data |
+| Non-empty DN + empty password | Server rejects or establishes only **anonymous** per config; app never accepts as login |
+| Valid DN + valid password over TLS | User bind succeeds when account policy permits |
+| Valid DN + wrong password | Authentication is rejected |
+| Empty password in Java service | Fails before calling the directory |
+| Non-existent DN | Never treated as successful authentication |
+| Service account binds yet lacks search permission | Query fails or returns nothing per ACL; readiness must reflect this |
+| Can read `uid` yet cannot read `cn` | Attribute read result is treated as unsatisfactory |
+| Reader account tries to modify entry | Server denies per least privilege |
+| LDAPS certificate swapped for untrusted CA | Client refuses connection without bypassing certificate verification |
+| Search containing `*`, `(`, `)` | Filter builder escapes values safely |
+| Bind context times out | Network/server error is classified separately from "wrong password" |
 
-### 11.2. Unit test: password rỗng không được gửi đến LDAP
+### 11.2. Unit Test: Empty Passwords Are Not Sent to LDAP
 
-Với lớp `LdapUserAuthenticator` ở mục 6, JUnit 5 và Mockito có thể xác minh:
+With `LdapUserAuthenticator` from section 6, JUnit 5 and Mockito can verify:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -633,63 +633,63 @@ class LdapUserAuthenticatorTest {
 }
 ```
 
-Test này chỉ chứng minh guard ở **lớp ứng dụng**. Một integration test riêng phải xác minh bind đúng/sai trên LDAP server, kể cả khi provider hoặc server có hành vi khác dự kiến với anonymous/unauthenticated bind.
+This test only proves the guard at the **application layer**. A separate integration test must verify valid/invalid binds against the LDAP server, even if the provider or server behaves unexpectedly for anonymous/unauthenticated binds.
 
-### 11.3. Quy tắc quan sát và ghi log
+### 11.3. Observability and Logging Rules
 
-Để điều tra, đo:
+For troubleshooting, measure:
 
-- Thời gian lấy context và thời gian bind thực tế (không đồng nhất với TCP handshake).
-- Số yêu cầu xác thực thành công/thất bại theo **loại kết quả**.
-- Lỗi TLS/network/ACL/search theo nhãn có cardinality thấp.
-- Tỷ lệ empty-password attempt bị chặn ở application, **không lưu username/password trong metrics**.
-- Quyền đọc các attribute bắt buộc bằng probe riêng khi cần.
+- Actual context acquisition duration and bind duration (not conflated with TCP handshake).
+- Authentication success/failure counts by **outcome category**.
+- TLS/network/ACL/search errors with low-cardinality labels.
+- Rate of empty-password attempts blocked by the application, **without storing usernames/passwords in metrics**.
+- Readability of required attributes via a dedicated probe when needed.
 
-Không log mật khẩu, giá trị credential hash, full LDAP filter chứa dữ liệu cá nhân, hay mọi DN nhạy cảm vào hệ thống telemetry không được phân quyền.
+Never log passwords, credential hash values, full LDAP filters containing personal data, or sensitive DNs to unpermissioned telemetry systems.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercise
 
-Giả sử LDAP server có base `dc=example,dc=org` và user `uid=lan.tran,ou=people,dc=example,dc=org`.
+Suppose an LDAP server has base `dc=example,dc=org` and user `uid=lan.tran,ou=people,dc=example,dc=org`.
 
-**Câu 1.** Anonymous bind thành công. Có thể kết luận anonymous được đọc attribute `mail` của Lan không?
+**Question 1.** Anonymous bind succeeds. Can you conclude anonymous access can read Lan's `mail` attribute?
 
-**Câu 2.** Client gửi DN `uid=lan.tran,...` với password rỗng và server trả bind success. Theo RFC 4513, tại sao không được coi đó là đăng nhập thành công?
+**Question 2.** A client sends DN `uid=lan.tran,...` with an empty password and the server returns bind success. According to RFC 4513, why must this not be treated as a successful login?
 
-**Câu 3.** Service account bind bằng password hợp lệ nhưng `findByLoginId("lan.tran")` trả danh sách rỗng. Kể tên ít nhất ba nguyên nhân không liên quan trực tiếp đến password sai.
+**Question 3.** The service account binds with a valid password, yet `findByLoginId("lan.tran")` returns an empty list. Name at least three causes unrelated to a wrong password.
 
-**Câu 4.** Tại sao một ứng dụng dùng simple bind phải cấu hình LDAPS hoặc StartTLS được xác minh chứng chỉ?
+**Question 4.** Why must an application using simple bind configure LDAPS or StartTLS with certificate verification?
 
-**Câu 5.** Khi muốn kiểm tra người dùng có quyền cập nhật group, vì sao `getReadWriteContext()` trả thành công vẫn không phải bằng chứng đủ?
+**Question 5.** When checking whether a user has permission to update a group, why is `getReadWriteContext()` returning successfully still not sufficient proof?
 
-**Câu 6.** `ldapwhoami` anonymous trả exit code thành công. Có thể suy ra ứng dụng đang đăng nhập dưới service account không?
+**Question 6.** Anonymous `ldapwhoami` returns a zero exit code. Can you infer the application is logged in under the service account?
 
-**Câu 7.** Muốn kiểm tra quyền đọc dữ liệu thật sự, nên dùng Root DSE hay một phép search với đúng base/filter/attribute của nghiệp vụ?
+**Question 7.** To verify real data read permissions, should you use Root DSE or a search with the business operation's exact base/filter/attributes?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- **1. Không.** Anonymous bind success chỉ cho biết trạng thái anonymous được chấp nhận; quyền đọc `mail` theo ACL là vấn đề khác.
-- **2.** DN không rỗng + password rỗng là **unauthenticated simple bind**; nếu server chấp nhận, trạng thái authorization là **anonymous**, không xác minh password user.
-- **3.** Sai search base/scope, filter sai tên attribute, ACL ẩn entry, user nằm OU khác, dữ liệu không tồn tại hoặc lỗi query/mapping.
-- **4.** Simple bind không tự mã hóa credential; TLS bảo vệ đường truyền và xác minh danh tính endpoint để tránh lộ password và tấn công trung gian.
-- **5.** Tên method chỉ thể hiện ý định client; quyền sửa group được directory ACL và schema quyết định.
-- **6. Không.** Nó thường đang kiểm tra anonymous authorization, không phải service account.
-- **7.** Phải dùng **phép search nghiệp vụ** với cùng bind identity và đọc đúng attribute cần thiết; Root DSE chỉ giúp kiểm tra metadata/kết nối cơ bản.
+- **1. No.** Anonymous bind success only shows anonymous state was accepted; permission to read `mail` under ACLs is a separate matter.
+- **2.** A non-empty DN + empty password is an **unauthenticated simple bind**; if the server accepts it, the authorization state is **anonymous**, not password verification for the user.
+- **3.** Wrong search base/scope, wrong attribute name in filter, ACL hiding the entry, user in a different OU, non-existent entry, or query/mapping error.
+- **4.** Simple bind does not encrypt credentials by itself; TLS protects transport and verifies endpoint identity to prevent password exposure and man-in-the-middle attacks.
+- **5.** The method name only expresses client intent; group modification permissions are determined by directory ACLs and schema.
+- **6. No.** It is typically testing anonymous authorization, not the service account.
+- **7. You must use the business search** with the same bind identity and read the required attributes; Root DSE only helps check basic metadata/connectivity.
 
-## 13. Ghi nhớ cốt lõi
+## 13. Key Takeaways
 
-- **Anonymous bind:** tên rỗng + password rỗng; thực hiện thao tác với trạng thái **anonymous** khi được phép.
-- **Unauthenticated simple bind:** tên **không rỗng** nhưng password **rỗng**; nếu server chấp nhận, **vẫn là anonymous**, không phải user đã được xác thực. Ứng dụng phải **chặn password rỗng**.
-- **Name/password simple bind:** DN và password không rỗng; server kiểm tra credentials, nhưng có thể yêu cầu TLS và áp dụng chính sách account.
-- **Bind thành công không cấp quyền đọc/ghi tự động**. Mọi search/modify còn phụ thuộc ACL, schema, base, filter và entry.
-- Với **Spring Data LDAP**, repository/`LdapTemplate` dùng context để truy cập directory; xác thực password người dùng là một luồng riêng, thường nên tích hợp Spring Security LDAP.
-- Chỉ kết luận hệ thống hoạt động khi **test được kết nối, bind và quyền truy cập dữ liệu đúng yêu cầu**, không dừng ở phép thử TCP hay Root DSE.
+- **Anonymous bind:** empty name + empty password; performs operations in **anonymous** state when permitted.
+- **Unauthenticated simple bind:** **non-empty** name with **empty** password; if accepted by the server, **still anonymous**, not an authenticated user. Applications must **block empty passwords**.
+- **Name/password simple bind:** non-empty DN and password; server verifies credentials, though it may require TLS and enforce account policies.
+- **A successful bind does not automatically grant read/write permissions.** Every search/modify also depends on ACLs, schema, base, filter, and entries.
+- With **Spring Data LDAP**, repositories/`LdapTemplate` use a context to access the directory; verifying a user's password is a separate flow, typically integrated with Spring Security LDAP.
+- Conclude the system works only after **testing connectivity, bind, and data access permissions as required**, never stopping at a TCP check or Root DSE probe.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html) — anonymous simple bind, unauthenticated authentication, name/password simple bind và an toàn truyền credential.
-2. [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — BindRequest, BindResponse và trạng thái LDAP connection.
-3. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `ContextSource`, `LdapTemplate` và xác thực.
+1. [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html) — anonymous simple bind, unauthenticated authentication, name/password simple bind, and credential transport safety.
+2. [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — `BindRequest`, `BindResponse`, and LDAP connection state.
+3. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `ContextSource`, `LdapTemplate`, and authentication.
 4. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `authenticate(LdapQuery, String)`.
 5. [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap) — `spring.ldap`.
-6. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — bind authentication và phân quyền.
-7. [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) và [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).
+6. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — bind authentication and authorization.
+7. [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) and [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).

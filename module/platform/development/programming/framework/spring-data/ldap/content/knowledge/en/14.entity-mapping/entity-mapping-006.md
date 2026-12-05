@@ -1,21 +1,21 @@
-# Ánh xạ thuộc tính bằng @Attribute
+# Mapping Attributes with `@Attribute`
 
-Trong **Spring Data LDAP**, ứng dụng Java có thể đọc và cập nhật entry trong directory thông qua repository, hoặc dùng **Spring LDAP Object-Directory Mapping (ODM)** với `LdapTemplate`. Một entry LDAP không phải một hàng SQL: nó có **Distinguished Name (DN)**, tập `objectClass` và các **thuộc tính theo schema**. Khi xây entity Java, cần chỉ rõ trường nào tương ứng với thuộc tính LDAP nào, dữ liệu được trả dưới dạng chuỗi hay nhị phân, thuộc tính nào được phép ghi và khi nào cần bộ chuyển đổi kiểu.
+In **Spring Data LDAP**, a Java application can read and update entries in a directory through repositories, or use **Spring LDAP Object-Directory Mapping (ODM)** with `LdapTemplate`. An LDAP entry is not an SQL row: it has a **Distinguished Name (DN)**, a set of `objectClass` values, and **schema-defined attributes**. When building a Java entity, you must specify which field corresponds to which LDAP attribute, whether data is returned as string or binary, which attributes are writable, and when a type converter is needed.
 
-Annotation **`org.springframework.ldap.odm.annotations.Attribute`** phục vụ đúng mục đích đó: mô tả cách ánh xạ một **field Java** sang một **LDAP attribute**. Nó không phải `javax.naming.directory.Attribute` (đối tượng kết quả của JNDI), cũng không phải `@Column` của JPA.
+The **`org.springframework.ldap.odm.annotations.Attribute`** annotation serves exactly that purpose: describing how a **Java field** maps to an **LDAP attribute**. It is neither `javax.naming.directory.Attribute` (a JNDI result object) nor JPA's `@Column`.
 
-Bài học tập trung vào **`@Attribute`**, trong mối liên hệ vừa đủ với `@Entry`, `@Id`, `@DnAttribute` và `@Transient`. Sau khi học, bạn có thể:
+This lesson focuses on **`@Attribute`**, with sufficient context on `@Entry`, `@Id`, `@DnAttribute`, and `@Transient`. After completing it, you will be able to:
 
-- Ánh xạ đúng tên field Java với tên attribute LDAP, kể cả khi hai tên khác nhau.
-- Nắm bốn tùy chọn của annotation: `name`, `type`, `syntax` và `readonly`, cùng giá trị mặc định.
-- Biểu diễn giá trị đơn, đa trị, DN tham chiếu và nhị phân bằng kiểu Java thích hợp.
-- Phân biệt định danh DN với dữ liệu attribute, tránh sửa DN ngoài ý muốn.
-- Tạo, đọc và cập nhật entity bằng `LdapTemplate` hoặc `LdapRepository`.
-- Chẩn đoán lỗi chuyển kiểu, thiếu attribute, lỗi schema và quyền truy cập; kiểm thử trên directory thử nghiệm.
+- Map Java field names to LDAP attribute names accurately, even when the two names differ.
+- Understand the four annotation options: `name`, `type`, `syntax`, and `readonly`, along with their default values.
+- Represent single-valued, multi-valued, reference DN, and binary data with appropriate Java types.
+- Distinguish DN identity from attribute data, avoiding unintended DN modifications.
+- Create, read, and update entities using `LdapTemplate` or `LdapRepository`.
+- Diagnose type-conversion errors, missing attributes, schema violations, and access permission errors; and test against an experimental directory.
 
-## 1. Từ LDAP entry đến Java entity
+## 1. From LDAP Entry to Java Entity
 
-Giả sử directory phục vụ naming context `dc=example,dc=org` với hai OU:
+Suppose the directory serves the naming context `dc=example,dc=org` with two OUs:
 
 ```text
 dc=example,dc=org
@@ -26,7 +26,7 @@ dc=example,dc=org
     └── cn=backend
 ```
 
-Entry của Lan có thể được biểu diễn bằng LDIF:
+Lan's entry can be represented in LDIF:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -43,55 +43,55 @@ mail: lan.work@example.org
 description: Backend engineer
 ```
 
-Các phần này có vai trò khác nhau:
+These parts play distinct roles:
 
-| Dữ liệu LDAP | Vai trò | Tương ứng ở Java |
+| LDAP Data | Role | Java Equivalent |
 | --- | --- | --- |
-| `dn: uid=lan,ou=people,...` | Tên phân biệt, xác định vị trí entry trong DIT | Field `@Id Name dn` |
-| `objectClass` | Chọn các loại entry và thuộc tính được phép theo schema | `@Entry(objectClasses = {...})` |
-| `uid: lan` | Một thuộc tính của entry; đồng thời được dùng làm RDN trong ví dụ | `@Attribute(name = "uid") String uid` |
+| `dn: uid=lan,ou=people,...` | Distinguished name, identifying the entry's position in the DIT | Field `@Id Name dn` |
+| `objectClass` | Selects the entry types and schema-allowed attributes | `@Entry(objectClasses = {...})` |
+| `uid: lan` | An entry attribute; also used as the RDN in this example | `@Attribute(name = "uid") String uid` |
 | `cn: Nguyen Thi Lan` | Common name | `@Attribute(name = "cn") String fullName` |
-| `sn: Nguyen` | Surname, bắt buộc với `person` | `@Attribute(name = "sn") String surname` |
+| `sn: Nguyen` | Surname, required by `person` | `@Attribute(name = "sn") String surname` |
 | `givenName: Thi Lan` | Given name | `@Attribute(name = "givenName") String givenName` |
-| Hai dòng `mail` | Attribute LDAP có nhiều giá trị | `@Attribute(name = "mail") Set<String> emails` |
+| Two `mail` lines | Multi-valued LDAP attribute | `@Attribute(name = "mail") Set<String> emails` |
 
-**`dn` và `uid` không đồng nghĩa.** DN là đường tên có parent, còn `uid` là một giá trị thuộc tính. Hai entry có thể cùng `uid=lan` nhưng ở hai OU khác nhau. Nếu một entity chỉ lưu UID mà bỏ DN, ứng dụng có thể không biết cần cập nhật entry nào.
+**`dn` and `uid` are not synonymous.** The DN is a path with parent components, whereas `uid` is an attribute value. Two entries can share `uid=lan` in two different OUs. If an entity only stores UID and drops the DN, the application might not know which entry to update.
 
-## 2. Annotation @Attribute thuộc package nào?
+## 2. Which Package Does `@Attribute` Belong To?
 
-Import đúng:
+Correct import:
 
 ```java
 import org.springframework.ldap.odm.annotations.Attribute;
 ```
 
-Nó là annotation gắn lên **field** của một class có `@Entry`:
+It is an annotation placed on a **field** of a class annotated with `@Entry`:
 
 ```java
 @Attribute(name = "cn")
 private String fullName;
 ```
 
-Spring LDAP ODM sẽ liên hệ field `fullName` với attribute **`cn`** của entry. Khi **đọc**, ODM ánh xạ giá trị LDAP sang field Java; khi **tạo/cập nhật**, ODM dùng mapping để xây các attribute cần ghi, trừ những field được cấu hình read-only hoặc bị bỏ qua.
+Spring LDAP ODM associates the `fullName` field with the entry's **`cn`** attribute. On **read**, ODM maps the LDAP value to the Java field; on **create/update**, ODM uses the mapping to build the attributes to write, except for fields configured as read-only or ignored.
 
-Phân biệt các loại tên dễ trùng:
+Distinguish easily confused names:
 
 ```java
-// Annotation ánh xạ của Spring LDAP ODM:
+// Spring LDAP ODM mapping annotation:
 org.springframework.ldap.odm.annotations.Attribute
 
-// Interface JNDI biểu diễn một attribute ở kết quả tra cứu:
+// JNDI interface representing an attribute in lookup results:
 javax.naming.directory.Attribute
 
-// Annotation ORM/JPA, không tự tạo mapping LDAP:
+// ORM/JPA annotation; does not create LDAP mapping:
 jakarta.persistence.Column
 ```
 
-Đừng import nhầm rồi dùng code ví dụ: Spring LDAP ODM không dựa vào `@Column(name = "...")` để suy ra tên thuộc tính LDAP.
+Do not import the wrong one when adapting examples: Spring LDAP ODM does not use `@Column(name = "...")` to infer LDAP attribute names.
 
-### 2.1. @Attribute không phải điều kiện bắt buộc cho mọi field
+### 2.1. `@Attribute` is not required on every field
 
-Theo Spring LDAP ODM, **các field không có annotation đặc biệt cũng có thể được ánh xạ theo chính tên field**. Ví dụ:
+In Spring LDAP ODM, **unannotated fields can also be mapped using the field name itself**. For example:
 
 ```java
 @Entry(objectClasses = {"top", "person"})
@@ -102,26 +102,26 @@ public class SimplePerson {
     private String description; // LDAP attribute description
 
     @Attribute(name = "cn")
-    private String fullName;    // LDAP attribute cn, không phải fullName
+    private String fullName;    // LDAP attribute cn, not fullName
 }
 ```
 
-Trong đoạn minh họa, cần import `javax.naming.Name` và `org.springframework.ldap.odm.annotations.Entry`/`Id`. Class thực tế còn phải phù hợp schema, chẳng hạn bảo đảm `sn` khi tạo entry thuộc `person`.
+In the illustrative snippet, `javax.naming.Name` and `org.springframework.ldap.odm.annotations.Entry`/`Id` must be imported. An actual class must also satisfy the schema, such as ensuring `sn` is present when creating a `person` entry.
 
-Đây là điểm khác biệt quan trọng với cách suy luận “không có `@Attribute` thì không được lưu”: **trong Spring LDAP ODM, việc bỏ annotation không nhất thiết có nghĩa bỏ mapping**. Muốn loại field khỏi ánh xạ LDAP, dùng **`@Transient` của Spring LDAP ODM**.
+This is a key difference from the assumption "without `@Attribute`, it won't be persisted": **in Spring LDAP ODM, omitting an annotation does not necessarily mean omitting mapping**. To exclude a field from LDAP mapping, use **Spring LDAP ODM's `@Transient`**.
 
-## 3. Bốn tùy chọn của @Attribute
+## 3. Four Options of `@Attribute`
 
-Javadoc của `org.springframework.ldap.odm.annotations.Attribute` định nghĩa bốn element tùy chọn:
+The Javadoc of `org.springframework.ldap.odm.annotations.Attribute` defines four optional elements:
 
-| Tùy chọn | Kiểu | Giá trị mặc định | Công dụng |
+| Option | Type | Default Value | Purpose |
 | --- | --- | --- | --- |
-| `name` | `String` | `""` | Tên attribute LDAP; chuỗi rỗng nghĩa là dùng tên field Java |
-| `type` | `Attribute.Type` | `STRING` | Cho biết kiểu giá trị JNDI được xem là `String` hay `byte[]` |
-| `syntax` | `String` | `""` | OID của LDAP syntax, hỗ trợ lựa chọn converter chính xác hơn |
-| `readonly` | `boolean` | `false` | Đọc field khi dữ liệu có sẵn, nhưng **không persist** field này lên LDAP |
+| `name` | `String` | `""` | LDAP attribute name; an empty string means use the Java field name |
+| `type` | `Attribute.Type` | `STRING` | Indicates whether the JNDI value is treated as `String` or `byte[]` |
+| `syntax` | `String` | `""` | OID of the LDAP syntax, assisting more accurate converter selection |
+| `readonly` | `boolean` | `false` | Reads the field when present, but **does not persist** this field to LDAP |
 
-Ví dụ cú pháp:
+Syntax examples:
 
 ```java
 @Attribute(name = "cn")
@@ -134,9 +134,9 @@ private byte[] photo;
 private String modifiedAt;
 ```
 
-**Không có parameter `value` trong `@Attribute`.** Vì thế, cách viết `@Attribute("cn")` không phải dạng rút gọn hợp lệ; phải dùng `@Attribute(name = "cn")`. Đây là lỗi dễ xảy ra khi chuyển từ những annotation Java khác có element `value()`.
+**There is no `value` parameter in `@Attribute`.** Thus, `@Attribute("cn")` is not valid shorthand; you must write `@Attribute(name = "cn")`. This is a common mistake when coming from other Java annotations that have a `value()` element.
 
-### 3.1. name: ánh xạ theo tên khác nhau
+### 3.1. `name`: mapping when names differ
 
 ```java
 @Attribute(name = "cn")
@@ -149,25 +149,25 @@ private String firstName;
 private String surname;
 ```
 
-LDAP dùng tên chuẩn từ schema; phía Java có thể dùng tên phù hợp nghiệp vụ. Tên `displayName` ở field không tự khiến ODM truy cập LDAP attribute `displayName` khi đã khai báo `name = "cn"`.
+LDAP uses standard schema names; Java can use domain-friendly names. The field name `displayName` will not make ODM access the LDAP attribute `displayName` once `name = "cn"` is declared.
 
-Ngược lại:
+Conversely:
 
 ```java
 @Attribute
 private String description;
 ```
 
-và:
+and:
 
 ```java
 @Attribute(name = "description")
 private String description;
 ```
 
-đều ánh xạ tới attribute `description` vì `name` mặc định rỗng. **Chỉ sử dụng tên thật có trong schema**, không tự đặt tên LDAP mới như `employeeNickname` rồi kỳ vọng directory chấp nhận nếu schema chưa hỗ trợ.
+both map to the `description` attribute because `name` defaults to empty. **Only use real names present in the schema**; do not invent a new LDAP name like `employeeNickname` expecting the directory to accept it if the schema does not support it.
 
-### 3.2. type: STRING hoặc BINARY
+### 3.2. `type`: `STRING` or `BINARY`
 
 ```java
 @Attribute(name = "cn", type = Attribute.Type.STRING)
@@ -177,9 +177,9 @@ private String fullName;
 private byte[] jpegPhoto;
 ```
 
-`STRING` là mặc định, còn `BINARY` biểu thị dữ liệu được xử lý như `byte[]` khi JNDI/ODM trao đổi với LDAP. Nó **không chuyển ảnh thành chuỗi**, không phải Base64 và không mã hóa bảo mật. Chi tiết ở mục 7.
+`STRING` is the default, while `BINARY` indicates the data is handled as `byte[]` when JNDI/ODM exchanges data with LDAP. It **does not convert images to strings**, is not Base64, and is not security encryption. Details are in Section 7.
 
-### 3.3. syntax: OID biểu diễn LDAP syntax
+### 3.3. `syntax`: OID representing LDAP syntax
 
 ```java
 @Attribute(
@@ -190,9 +190,9 @@ private byte[] jpegPhoto;
 private String modifiedAt;
 ```
 
-OID ở ví dụ là LDAP syntax **Generalized Time**. `syntax` phục vụ lựa chọn và độ chính xác của **chuyển đổi giá trị** trong ODM, tùy converter được đăng ký; nó **không thay đổi schema** của server và **không tự động bảo đảm** một field `Instant` bất kỳ được chuyển đúng nếu thiếu converter. Sử dụng `String` trong ví dụ để minh họa an toàn; khi cần thời gian Java, phải dùng converter và parser phù hợp.
+The OID in the example is the **Generalized Time** LDAP syntax. `syntax` guides selection and accuracy of **value conversion** in ODM, depending on registered converters; it **does not change the server's schema** and **does not automatically guarantee** an arbitrary `Instant` field converts properly if a converter is missing. `String` is used in the example for safe illustration; when Java time types are needed, an appropriate converter and parser must be used.
 
-### 3.4. readonly: đọc nhưng không ghi
+### 3.4. `readonly`: read without writing
 
 ```java
 @Attribute(name = "createTimestamp", readonly = true)
@@ -202,13 +202,13 @@ private String createdAt;
 private String modifiedAt;
 ```
 
-Đây là những ví dụ **operational attributes** thường do server duy trì. Khi được trả về, ứng dụng có thể xem chúng qua entity nhưng ODM không cố ghi lại vào LDAP khi persist entity.
+These are examples of **operational attributes** typically maintained by the server. When returned, the application can inspect them via the entity, while ODM avoids writing them back to LDAP when persisting the entity.
 
-**`readonly = true` chỉ là lựa chọn mapping phía client**, không phải ACL, không ngăn Java code gọi setter và không biến toàn bộ entity thành bất biến. Quyền đọc/ghi thực tế vẫn do LDAP server kiểm soát.
+**`readonly = true` is solely a client-side mapping option**, not an ACL; it does not prevent Java code from calling a setter and does not make the whole entity immutable. Actual read/write permissions remain controlled by the LDAP server.
 
-## 4. Ví dụ entity đầy đủ với @Attribute
+## 4. Complete Entity Example with `@Attribute`
 
-Một class ODM phù hợp với entry `inetOrgPerson`:
+An ODM class suitable for an `inetOrgPerson` entry:
 
 ```java
 import java.util.LinkedHashSet;
@@ -256,7 +256,7 @@ public class PersonEntry {
     private String uiLabel;
 
     public PersonEntry() {
-        // Constructor không tham số cho ODM.
+        // No-arg constructor for ODM.
     }
 
     public Name getDn() { return dn; }
@@ -300,50 +300,50 @@ public class PersonEntry {
 }
 ```
 
-Giải thích cấu trúc:
+Structure explanation:
 
-- **`@Entry`** quy định base của nhóm entry và những `objectClass` cần ánh xạ. Khi tạo mới, danh sách class phải phù hợp schema phía server; ví dụ `person` yêu cầu `cn` và `sn`.
-- **`@Id Name dn`** giữ DN; không nên thay bằng `Long id` hoặc chỉ `String uid` vì LDAP định danh entry bằng DN.
-- **`@Attribute`** liên hệ field với attribute có tên/schema tương ứng.
-- **`Set<String> emails`** minh họa một attribute đa trị. Với LDAP attribute thông thường, thứ tự các giá trị không có ý nghĩa; không nên gán vai trò “email chính” dựa trên phần tử đầu tiên.
-- **`photo`** phải giữ nguyên bytes, không gọi `new String(photo)`.
-- **`modifiedAt`** là dữ liệu server duy trì; `readonly=true` ngăn ODM cố ghi trả lại.
-- **`uiLabel`** là trạng thái hiển thị của ứng dụng, không có LDAP attribute tương ứng; `@Transient` làm ODM bỏ qua field này.
+- **`@Entry`** specifies the base for the entry group and the `objectClass` values to map. When creating entries, the class list must match the server schema; for instance, `person` requires `cn` and `sn`.
+- **`@Id Name dn`** holds the DN; it should not be replaced with `Long id` or only `String uid` because LDAP identifies entries by DN.
+- **`@Attribute`** links a field to an attribute with the corresponding name/schema.
+- **`Set<String> emails`** illustrates a multi-valued attribute. For ordinary LDAP attributes, value ordering is not meaningful; do not assign a "primary email" role based on the first element.
+- **`photo`** must keep raw bytes; do not call `new String(photo)`.
+- **`modifiedAt`** is server-maintained data; `readonly=true` prevents ODM from attempting to write it back.
+- **`uiLabel`** is application display state with no corresponding LDAP attribute; `@Transient` makes ODM skip this field.
 
-Ví dụ trên thiên về giảng dạy: trong ứng dụng thật, các getter/setter, kiểu collection, xử lý `null` và phương pháp sao chép dữ liệu phải được điều chỉnh theo yêu cầu; không tự động biến mọi field thành API được client ghi tùy ý.
+The example above is pedagogical: in a real application, getters/setters, collection types, `null` handling, and copying methods should be adapted to requirements; do not expose every field as arbitrarily client-writable API data.
 
-## 5. Tên field Java không phải lúc nào cũng bằng tên LDAP
+## 5. Java Field Names Do Not Always Match LDAP Names
 
-Một vấn đề điển hình là giữa mã nguồn Java và schema LDAP có cách đặt tên khác nhau:
+A typical mismatch occurs when Java source code and LDAP schema follow different naming conventions:
 
-| Java field | LDAP attribute | Khai báo phù hợp |
+| Java Field | LDAP Attribute | Appropriate Declaration |
 | --- | --- | --- |
 | `fullName` | `cn` | `@Attribute(name = "cn")` |
 | `surname` | `sn` | `@Attribute(name = "sn")` |
 | `firstName` | `givenName` | `@Attribute(name = "givenName")` |
 | `emails` | `mail` | `@Attribute(name = "mail")` |
 | `photo` | `jpegPhoto` | `@Attribute(name = "jpegPhoto", type = BINARY)` |
-| `description` | `description` | Có thể không dùng annotation hoặc dùng `@Attribute` |
+| `description` | `description` | Optional annotation or `@Attribute` |
 | `modifiedAt` | `modifyTimestamp` | `@Attribute(name = "modifyTimestamp", readonly = true)` |
 
-**Không đoán tên attribute từ nhãn giao diện.** Ví dụ “display name” trong UI có thể lấy từ `cn` hoặc `displayName`; cả hai là tên attribute LDAP khác nhau. Khi code thay `@Attribute(name = "cn")` thành `name = "displayName"`, tức đã đổi **nguồn dữ liệu LDAP**, không chỉ đổi tên thuộc tính phía Java.
+**Do not guess attribute names from UI labels.** For example, "display name" in the UI might come from `cn` or `displayName`; those are two different LDAP attribute names. Changing `@Attribute(name = "cn")` to `name = "displayName"` in code changes the **LDAP data source**, not just the Java property name.
 
-### 5.1. Tên không có trong schema
+### 5.1. Name not in schema
 
-Nếu khai báo:
+If you declare:
 
 ```java
 @Attribute(name = "favoriteProgrammingLanguage")
 private String favoriteLanguage;
 ```
 
-nhưng directory không có attribute type `favoriteProgrammingLanguage` hoặc `objectClass` của entry không cho phép nó, server có thể từ chối Add/Modify với lỗi schema như `undefinedAttributeType` hoặc `objectClassViolation`. Annotation chỉ mô tả mapping phía client; nó **không đăng ký attribute mới vào schema LDAP**.
+but the directory lacks the `favoriteProgrammingLanguage` attribute type or the entry's `objectClass` does not permit it, the server may reject Add/Modify with a schema error such as `undefinedAttributeType` or `objectClassViolation`. The annotation only describes client-side mapping; it **does not register new attributes in the LDAP schema**.
 
-Với thuộc tính riêng của tổ chức, cần quy trình quản trị schema, OID, matching rule, syntax, quyền và kiểm thử trước khi đưa mapping vào production.
+For organization-specific attributes, follow a schema governance process covering OID, matching rule, syntax, permissions, and testing before deploying the mapping to production.
 
-## 6. Dữ liệu đơn trị, đa trị và trường hợp thiếu attribute
+## 6. Single-Valued, Multi-Valued Data, and Missing Attributes
 
-### 6.1. Giá trị đơn
+### 6.1. Single values
 
 ```java
 @Attribute(name = "cn")
@@ -353,11 +353,11 @@ private String fullName;
 private String surname;
 ```
 
-Các field này biểu diễn một giá trị chuỗi. Một thuộc tính đơn trị theo schema phải có tối đa một giá trị; **Java String không làm server cho phép** sửa một attribute vốn có nhiều giá trị và ngược lại.
+These fields represent single string values. A schema-defined single-valued attribute may hold at most one value; **a Java `String` will not make the server allow** modifying an inherently multi-valued attribute inconsistently, or vice versa.
 
-Nếu field được đọc ra `null`, chưa chắc entry không có thuộc tính đó: kết quả cũng có thể bị giới hạn bởi ACL hoặc search controls. Với một field bắt buộc như `sn` trong `person`, hãy kiểm tra dữ liệu/schema và quyền nếu bản ghi tải lên thiếu field.
+If a field reads back as `null`, it does not necessarily mean the entry lacks that attribute: results may also be restricted by ACLs or search controls. For a mandatory field like `sn` in `person`, inspect data/schema and permissions if a loaded record is missing the field.
 
-### 6.2. Giá trị đa trị
+### 6.2. Multi-valued data
 
 LDIF:
 
@@ -367,40 +367,40 @@ mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-Trong Java:
+In Java:
 
 ```java
 @Attribute(name = "mail")
 private Set<String> emails = new LinkedHashSet<>();
 ```
 
-Nếu cần thêm một email:
+To add an email:
 
 ```java
-PersonEntry person = /* entity vừa được đọc từ LDAP */;
+PersonEntry person = /* entity just read from LDAP */;
 person.getEmails().add("lan.personal@example.org");
 ldapTemplate.update(person);
 ```
 
-Ví dụ giả định đã có biến `ldapTemplate` kiểu `LdapTemplate` và `person` là entity hợp lệ. Khi cập nhật, ODM sẽ tính các thay đổi cần thiết dựa trên field được ánh xạ.
+The example assumes an `ldapTemplate` variable of type `LdapTemplate` and a valid `person` entity. On update, ODM computes the required changes based on mapped fields.
 
-**Không giả định thứ tự giá trị LDAP.** Nếu nghiệp vụ cần phân biệt “email chính” và “email phụ”, schema hoặc quy tắc ứng dụng phải có cách diễn đạt riêng. Dùng phần tử đầu tiên của `Set` hay `Attribute.get()` làm “chính” là không đáng tin.
+**Do not assume LDAP value ordering.** If business logic needs to distinguish "primary email" from "secondary email", the schema or application rules must express that explicitly. Treating the first element of a `Set` or `Attribute.get()` as "primary" is unreliable.
 
-### 6.3. null, collection rỗng và xóa attribute
+### 6.3. `null`, empty collections, and deleting attributes
 
-Khi tạo entry mới, attribute tùy chọn chưa có giá trị thường có thể được bỏ qua. Nhưng khi **cập nhật**, đặt một field về `null` hoặc collection rỗng có thể làm LDAP attribute bị xóa tùy quy tắc mapping, converter và đường update đang dùng.
+When creating a new entry, optional attributes without values can usually be omitted. When **updating**, however, setting a field to `null` or an empty collection may delete the LDAP attribute depending on mapping rules, converters, and the update path in use.
 
-Vì vậy, cần phân biệt ba ý định nghiệp vụ:
+Therefore, distinguish three business intents:
 
-1. **Không thay đổi** attribute hiện tại.
-2. **Đặt** attribute thành tập giá trị mới.
-3. **Xóa** attribute hiện có.
+1. **Leave unchanged** the current attribute.
+2. **Set** the attribute to a new set of values.
+3. **Remove** the existing attribute.
 
-Đặc biệt, endpoint kiểu PATCH không nên lấy request thiếu `mail` rồi gọi `entity.setEmails(null)` và `update` một cách vô điều kiện. Nên tải entity, chỉ sửa các field mà request **thực sự yêu cầu thay đổi**, rồi kiểm tra behavior với directory test. Khi cần kiểm soát chính xác ADD/REMOVE/REPLACE từng giá trị, dùng `LdapTemplate.modifyAttributes(...)` hoặc `DirContextOperations` có thể phù hợp hơn update toàn entity.
+In particular, a PATCH-style endpoint should not take a request omitting `mail`, blindly call `entity.setEmails(null)`, and run `update`. Load the entity, modify only the fields the request **actually asks to change**, and verify behavior against a test directory. When you need exact ADD/REMOVE/REPLACE control over individual values, `LdapTemplate.modifyAttributes(...)` or `DirContextOperations` can be more appropriate than whole-entity updates.
 
-### 6.4. Giá trị thuộc tính là DN
+### 6.4. Attribute values that are DNs
 
-Các nhóm LDAP thường có attribute chứa **DN của thành viên**, ví dụ:
+LDAP groups often have attributes storing **member DNs**, for example:
 
 ```ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -410,7 +410,7 @@ cn: backend
 uniqueMember: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Thay vì xem từng DN như chuỗi bất kỳ:
+Instead of treating each DN as an arbitrary string:
 
 ```java
 import java.util.Set;
@@ -435,17 +435,17 @@ public class DirectoryGroup {
     private Set<Name> memberDns;
 
     public DirectoryGroup() {}
-    // Getter/setter và cách dựng DN được lược bớt.
+    // Getters/setters and DN construction omitted.
 }
 ```
 
-Spring LDAP ODM có hỗ trợ giá trị `javax.naming.Name` cho attribute DN, giúp tính khác biệt membership theo **so sánh tên phân biệt** thay vì so chuỗi DN thô. Đây là lợi ích thiết thực khi thành viên có cách escape/biểu diễn tên khác nhau nhưng về cấu trúc chỉ cùng một DN.
+Spring LDAP ODM supports `javax.naming.Name` values for DN attributes, enabling membership diffs via **distinguished name comparison** rather than raw DN string comparison. This is practically useful when a member DN has varying escaping/formatting while structurally referring to the same DN.
 
-**Cẩn thận:** `uniqueMember` có syntax/biểu diễn riêng (có thể gồm unique identifier); ví dụ trên dùng trường hợp giá trị đơn giản là DN. Phải kiểm tra schema và dữ liệu thật trước khi chọn `Set<Name>`.
+**Caution:** `uniqueMember` has its own syntax/representation (which can include a unique identifier); the example above uses the simple case where values are plain DNs. Check the actual schema and data before choosing `Set<Name>`.
 
-## 7. Ánh xạ dữ liệu nhị phân với type = BINARY
+## 7. Mapping Binary Data with `type = BINARY`
 
-LDAP attribute như `jpegPhoto` hoặc một số dạng certificate không phải văn bản. Với ODM:
+LDAP attributes like `jpegPhoto` or certain certificate forms are not text. With ODM:
 
 ```java
 @Attribute(
@@ -455,39 +455,39 @@ LDAP attribute như `jpegPhoto` hoặc một số dạng certificate không ph�
 private byte[] jpegPhoto;
 ```
 
-JNDI biểu diễn các thuộc tính binary được nhận biết bằng `byte[]`. Khi truy cập theo cách khác, chẳng hạn tự dùng `AttributesMapper` đọc một attribute tùy chỉnh, bạn cũng cần xác minh **JNDI LDAP provider** đang nhận diện attribute đó là binary. Với provider hỗ trợ, một danh sách thuộc tính binary bổ sung có thể được cấu hình qua environment property:
+JNDI represents recognized binary attributes as `byte[]`. When accessing data via other paths—such as using an `AttributesMapper` manually to read a custom attribute—you also need to verify that the **JNDI LDAP provider** recognizes that attribute as binary. With supporting providers, an additional list of binary attributes can be configured via an environment property:
 
 ```text
 java.naming.ldap.attributes.binary=customBlob objectGUID
 ```
 
-Đây là ví dụ cho **thuộc tính tùy chỉnh/đặc thù server**, không phải điều kiện bắt buộc cho mọi `jpegPhoto`. `objectGUID` là đặc thù Active Directory, không có ở mọi directory. `@Attribute(type = BINARY)` là mô tả ODM; đừng giả định annotation này tự thay đổi mọi đường đọc JNDI khác đang dùng `ContextSource` riêng.
+This is an example for **custom/server-specific attributes**, not a requirement for every `jpegPhoto`. `objectGUID` is Active Directory-specific and does not exist in all directories. `@Attribute(type = BINARY)` is an ODM descriptor; do not assume this annotation automatically alters every other JNDI read path using a separate `ContextSource`.
 
-### 7.1. Không chuyển bytes sang String tùy tiện
+### 7.1. Do not arbitrarily convert bytes to `String`
 
 ```java
 byte[] photo = person.getPhoto();
 
-// SAI: JPEG không phải chuỗi UTF-8.
+// WRONG: JPEG is not a UTF-8 string.
 String broken = new String(photo, java.nio.charset.StandardCharsets.UTF_8);
 
-// ĐÚNG khi API thực sự cần biểu diễn bytes thành văn bản có thể hoàn nguyên:
+// RIGHT when an API genuinely needs reversible text representation of bytes:
 String base64 = java.util.Base64.getEncoder().encodeToString(photo);
 ```
 
-Base64 là **encoding**, không phải encryption. Nếu API cần trả ảnh JPEG qua HTTP, thông thường có thể trả bytes với media type phù hợp sau khi xác thực định dạng và quyền xem. Không log nội dung binary hoặc Base64 của dữ liệu cá nhân để chẩn đoán.
+Base64 is **encoding**, not encryption. If an API needs to return a JPEG image over HTTP, it can typically return the bytes with an appropriate media type after validating the format and view permissions. Do not log binary or Base64 contents of personal data for diagnostics.
 
-### 7.2. Byte[] là đối tượng thay đổi được
+### 7.2. `byte[]` is a mutable object
 
-Nếu entity lưu `byte[]`, một getter trả trực tiếp mảng nội bộ cho phép caller thay nội dung mà không qua setter. Ví dụ `PersonEntry` ở phần 4 trả **bản sao** `photo.clone()`. Khi kiểm tra kết quả, dùng `Arrays.equals(expected, actual)`; không dùng `byte[].equals(...)`, vì đó là so sánh tham chiếu.
+If an entity stores a `byte[]`, a getter returning the internal array directly lets callers mutate its contents without using the setter. The `PersonEntry` example in Section 4 returns a **copy** via `photo.clone()`. When checking results, use `Arrays.equals(expected, actual)`; do not use `byte[].equals(...)`, because that performs reference comparison.
 
-Một entity có `jpegPhoto` lớn cũng có thể làm truy vấn danh sách tốn bộ nhớ. Với API danh bạ chỉ cần `cn` và `mail`, có thể dùng `LdapTemplate.search` với các thuộc tính được chọn, rồi tải ảnh riêng theo DN khi được phép. Bảo đảm hạn mức kích thước dữ liệu và kiểm tra file/ảnh có định dạng hợp lệ.
+An entity with a large `jpegPhoto` can also make list queries memory-heavy. For a directory listing API that only needs `cn` and `mail`, use `LdapTemplate.search` with selected returned attributes, then load photos separately by DN when authorized. Enforce data size limits and validate image/file formats.
 
-## 8. syntax và chuyển đổi kiểu Java
+## 8. `syntax` and Java Type Conversion
 
-LDAP schema định nghĩa **attribute syntax**, chẳng hạn Directory String, DN hoặc Generalized Time. Một syntax có **OID**, và element `syntax` của `@Attribute` cho phép ODM đưa thông tin này vào quyết định chuyển đổi.
+An LDAP schema defines **attribute syntaxes**, such as Directory String, DN, or Generalized Time. A syntax has an **OID**, and `@Attribute`'s `syntax` element lets ODM incorporate this information into conversion decisions.
 
-Ví dụ:
+Example:
 
 ```java
 @Attribute(
@@ -498,47 +498,47 @@ Ví dụ:
 private String modifiedAt;
 ```
 
-Một giá trị generalized time có thể xuất hiện như:
+A generalized time value may appear as:
 
 ```text
 20261126101530Z
 ```
 
-**Không coi đó là định dạng ISO 8601 có thể gọi thẳng `Instant.parse(...)`**; LDAP Generalized Time có quy tắc riêng, bao gồm độ chính xác và cách biểu diễn vùng giờ tùy giá trị. Nếu ứng dụng muốn lưu trong field `Instant`, cần một converter/parser có hỗ trợ đầy đủ những giá trị mà server thực tế trả về.
+**Do not treat it as an ISO 8601 format that can be passed directly to `Instant.parse(...)`**; LDAP Generalized Time has its own rules, including precision and timezone representation depending on the value. If the application wants to store it in an `Instant` field, a converter/parser supporting all formats the server actually returns is required.
 
-### 8.1. Converter của ODM
+### 8.1. ODM Converters
 
-Spring LDAP ODM hỗ trợ chuyển đổi type dựa trên các converter và, ở các phiên bản hiện đại, có thể tích hợp **Spring `ConversionService`**. Theo tài liệu, trong ứng dụng Spring Boot có cấu hình ODM tương thích, một `Converter` được đăng ký làm bean có thể được ODM sử dụng.
+Spring LDAP ODM supports type conversion via converters and, in modern versions, can integrate **Spring's `ConversionService`**. Per the documentation, in a Spring Boot application with compatible ODM configuration, a `Converter` registered as a bean can be used by ODM.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ```text
 LDAP modifyTimestamp (Generalized Time string)
              │
              ▼
-ODM đọc @Attribute(name, syntax)
+ODM reads @Attribute(name, syntax)
              │
              ▼
-Converter<String, Instant>  (nếu có hỗ trợ/cấu hình)
+Converter<String, Instant>  (if supported/configured)
              │
              ▼
 Java Instant
 ```
 
-Với dự án không dùng auto-configuration ODM, có thể cấu hình `ObjectDirectoryMapper` rồi gắn vào `LdapTemplate` qua `setObjectDirectoryMapper(...)` theo phiên bản Spring LDAP. Các interface/cách đăng ký converter đã thay đổi qua các phiên bản, nên cần đối chiếu tài liệu version cụ thể.
+In projects not using ODM auto-configuration, you can configure an `ObjectDirectoryMapper` and attach it to `LdapTemplate` via `setObjectDirectoryMapper(...)` according to your Spring LDAP version. Converter interfaces/registration have evolved across versions, so check the documentation for your specific version.
 
-**Giới hạn của `syntax`:**
+**Limitations of `syntax`:**
 
-- Không tạo attribute/schema mới trên LDAP server.
-- Không thay JNDI provider thành trình giải mã mọi kiểu dữ liệu.
-- Không mặc định sửa lỗi khi field Java, syntax và dữ liệu thực tế không khớp.
-- Không xác minh giá trị có đúng nghiệp vụ hay thuộc phạm vi quyền truy cập hay không.
+- Does not create new attributes/schemas on the LDAP server.
+- Does not turn the JNDI provider into a universal decoder for every data type.
+- Does not automatically resolve mismatches between the Java field, syntax, and actual data.
+- Does not validate whether a value satisfies business rules or falls within access permissions.
 
-Khi có lỗi conversion, trước tiên đọc **attribute name**, JNDI type thực tế (String hay byte[]), giá trị được server công bố trong schema và converter đang được đăng ký. Đừng ép một attribute binary thành `String` chỉ để tránh exception.
+When a conversion error occurs, first inspect the **attribute name**, the actual JNDI type (`String` or `byte[]`), the syntax published by the server schema, and the registered converters. Do not force a binary attribute into a `String` just to avoid an exception.
 
-## 9. readonly: dữ liệu được đọc nhưng server quản lý
+## 9. `readonly`: Data Read from the Server, Managed by the Server
 
-Directory có nhiều **operational attributes** không nên được client cập nhật qua entity:
+Directories have many **operational attributes** that clients should not update through entities:
 
 ```java
 @Attribute(name = "createTimestamp", readonly = true)
@@ -548,39 +548,39 @@ private String createdAt;
 private String modifiedAt;
 ```
 
-`readonly = true` làm field **không được persist trở lại LDAP bởi ODM**. Nhưng có hai lưu ý:
+`readonly = true` ensures the field is **not persisted back to LDAP by ODM**. However, there are two caveats:
 
-1. **Operational attributes thường không được trả về bởi các search mặc định**, tùy server và yêu cầu thuộc tính của client. Nếu field `modifiedAt` còn `null` dù entry có `modifyTimestamp`, hãy kiểm tra search controls, attribute selection (ví dụ `+` nếu server hỗ trợ), ACL và hoạt động mapping.
-2. **Server vẫn là nguồn sự thật.** Chỉnh giá trị `modifiedAt` trong đối tượng Java không biến nó thành giá trị LDAP được ghi; muốn biết thời điểm cập nhật thực tế phải đọc lại sau thao tác.
+1. **Operational attributes are often not returned by default searches**, depending on the server and client attribute requests. If `modifiedAt` remains `null` even though the entry has `modifyTimestamp`, check search controls, attribute selection (for example `+` if supported by the server), ACLs, and mapping behavior.
+2. **The server remains the source of truth.** Changing `modifiedAt` on the Java object does not make it the LDAP value written; to observe the actual update timestamp, re-read after the operation.
 
-Nếu một attribute chỉ là read-only về mặt **nghiệp vụ** (ví dụ user thường không được sửa department) nhưng có thể được admin sửa, `readonly=true` trên một entity dùng chung sẽ chặn cả các lần ghi qua ODM của admin. Khi cần phân quyền theo vai trò, lựa chọn chính là **ACL/policy của server và service layer**, không chỉ dựa vào flag annotation.
+If an attribute is only read-only in **business logic** (for example, regular users cannot edit department) while admins can edit it, setting `readonly=true` on a shared entity will also block admin writes through ODM. When role-based authorization is needed, rely primarily on **server ACLs/policies and the service layer**, not just an annotation flag.
 
-### 9.1. Khi nào dùng @Transient thay readonly?
+### 9.1. When to use `@Transient` instead of `readonly`?
 
-| Field | Annotation | Lý do |
+| Field | Annotation | Reason |
 | --- | --- | --- |
-| `modifiedAt` lấy từ `modifyTimestamp` của LDAP | `@Attribute(readonly = true)` | **Muốn đọc** từ directory nhưng **không ghi** |
-| `displayLabel` được nối từ `cn` + `uid` trong Java | `@Transient` | Không có attribute LDAP tương ứng |
-| `sessionToken` do ứng dụng tạm giữ | `@Transient` hoặc không giữ trong entity LDAP | Không persist vào directory |
-| `fullName` cần đọc và ghi `cn` | `@Attribute(name = "cn")` | Mapping hai chiều |
+| `modifiedAt` populated from LDAP's `modifyTimestamp` | `@Attribute(readonly = true)` | **Want to read** from directory, **not write** |
+| `displayLabel` concatenated from `cn` + `uid` in Java | `@Transient` | No corresponding LDAP attribute |
+| `sessionToken` temporarily held by application | `@Transient` or omit from LDAP entity | Do not persist to directory |
+| `fullName` needing both read and write of `cn` | `@Attribute(name = "cn")` | Bidirectional mapping |
 
-Đừng coi `@Transient` giống `readonly`: một cái **bỏ qua mapping**; cái kia **đọc mapping nhưng không persist**.
+Do not confuse `@Transient` with `readonly`: one **skips mapping altogether**; the other **maps on read but does not persist**.
 
-## 10. @Attribute và các annotation liên quan
+## 10. `@Attribute` and Related Annotations
 
-Một entity ODM hợp lệ có nhiều loại metadata với nhiệm vụ riêng:
+A valid ODM entity combines multiple metadata annotations, each with a distinct job:
 
-| Annotation | Gắn lên | Vai trò | Thường có bắt buộc không? |
+| Annotation | Placed On | Role | Usually Required? |
 | --- | --- | --- | --- |
-| `@Entry` | Class | Chỉ ra `objectClass` và tùy chọn base | **Có** cho entity ODM |
-| `@Id` | Field kiểu `Name` | Chỉ ra DN của entry | **Có** cho entity ODM |
-| `@Attribute` | Field | Ánh xạ attribute name/type/syntax/read-only | Tùy chọn nếu field trùng tên attribute |
-| `@DnAttribute` | Field `String` | Ánh xạ thành phần DN/RDN | Khi cần lấy/tính DN từ field |
-| `@Transient` | Field | Không persist field như attribute LDAP | Khi field chỉ thuộc ứng dụng |
+| `@Entry` | Class | Specifies `objectClass` values and optional base | **Yes** for ODM entities |
+| `@Id` | Field of type `Name` | Specifies the entry's DN | **Yes** for ODM entities |
+| `@Attribute` | Field | Maps attribute name/type/syntax/read-only | Optional if field name matches attribute name |
+| `@DnAttribute` | `String` field | Maps DN/RDN components | When reading/computing DN from fields |
+| `@Transient` | Field | Does not persist field as an LDAP attribute | When field is application-only |
 
-### 10.1. @DnAttribute không tự thay thế @Attribute
+### 10.1. `@DnAttribute` does not replace `@Attribute`
 
-Ví dụ:
+Example:
 
 ```java
 @DnAttribute(value = "uid")
@@ -588,9 +588,9 @@ Ví dụ:
 private String uid;
 ```
 
-Field `uid` vừa thể hiện thành phần RDN vừa biểu diễn attribute LDAP. Nhưng hai khái niệm **không giống nhau**: một giá trị dùng để đặt tên entry và một attribute lưu trong entry.
+The `uid` field represents both an RDN component and an LDAP attribute. However, the two concepts **are not identical**: one is a value used to name the entry, and the other is an attribute stored in the entry.
 
-Theo tài liệu ODM, một field có `@DnAttribute` vẫn có thể **được ánh xạ như attribute LDAP**, trừ khi bạn kết hợp `@Transient` để tránh persist nó như một attribute. Ví dụ một thành phần OU chỉ dùng để tính vị trí trong DN:
+According to ODM documentation, a field with `@DnAttribute` can still **be mapped as an LDAP attribute**, unless you combine it with `@Transient` to avoid persisting it as an attribute. Example of an OU component used solely to compute DN location:
 
 ```java
 @DnAttribute(value = "ou")
@@ -598,31 +598,31 @@ Theo tài liệu ODM, một field có `@DnAttribute` vẫn có thể **được 
 private String organizationalUnit;
 ```
 
-Đây là trường hợp minh họa cho field **DN-only**; khi dùng trên entity thực tế phải kiểm tra cấu trúc DN, `@Entry(base=...)`, vị trí index và khả năng tạo/cập nhật DN của phiên bản ODM. Không thêm `@Transient` cho field `uid` nếu nghiệp vụ/schema vẫn cần có attribute `uid` trên entry.
+This illustrates a **DN-only** field; when applying it to a real entity, verify the DN structure, `@Entry(base=...)`, index position, and DN create/update behavior in your ODM version. Do not add `@Transient` to `uid` if the business rules/schema still require the `uid` attribute on the entry.
 
-### 10.2. Sửa attribute khác với đổi DN
+### 10.2. Modifying an attribute vs. changing the DN
 
-Nếu đổi `mail` của Lan:
-
-```text
-Trước: uid=lan,ou=people,dc=example,dc=org
-Sau:   uid=lan,ou=people,dc=example,dc=org
-```
-
-đó thường là **LDAP Modify attribute**.
-
-Nếu đổi `uid=lan` thành `uid=lan.nguyen` trong DN:
+If Lan's `mail` is changed:
 
 ```text
-Trước: uid=lan,ou=people,dc=example,dc=org
-Sau:   uid=lan.nguyen,ou=people,dc=example,dc=org
+Before: uid=lan,ou=people,dc=example,dc=org
+After:  uid=lan,ou=people,dc=example,dc=org
 ```
 
-đó là thay đổi định danh **Modify DN**. Một số đường update ODM có thể thực hiện chuỗi thao tác xóa/tạo entry khi DN do `@DnAttribute` tính ra thay đổi, không mặc nhiên tương đương một Modify DN nguyên tử. Với nghiệp vụ rename/move, nên xác định rõ có cần `LdapTemplate.rename(oldDn, newDn)` và cập nhật các DN tham chiếu như `member`/`manager` hay không.
+that is usually an **LDAP Modify attribute** operation.
 
-## 11. Tạo, đọc và cập nhật entity bằng LdapTemplate
+If `uid=lan` is changed to `uid=lan.nguyen` in the DN:
 
-Giả sử `LdapContextSource` dùng:
+```text
+Before: uid=lan,ou=people,dc=example,dc=org
+After:  uid=lan.nguyen,ou=people,dc=example,dc=org
+```
+
+that is an identity change (**Modify DN**). Some ODM update paths may perform a delete/recreate sequence when the DN computed from `@DnAttribute` changes, rather than automatically matching an atomic Modify DN. For rename/move workflows, explicitly decide whether `LdapTemplate.rename(oldDn, newDn)` and updating DN references like `member`/`manager` are required.
+
+## 11. Creating, Reading, and Updating Entities with `LdapTemplate`
+
+Assume `LdapContextSource` uses:
 
 ```text
 LDAP URL    : ldaps://directory.example.org:636
@@ -630,9 +630,9 @@ Context base: dc=example,dc=org
 Bind DN     : uid=app-writer,ou=services,dc=example,dc=org
 ```
 
-OU `ou=people,dc=example,dc=org` đã tồn tại, service account có quyền tạo/sửa ở nhánh đó và schema cho phép `inetOrgPerson`. DN truyền cho API trong các ví dụ dưới đây được dựng **tương đối với context base**.
+The OU `ou=people,dc=example,dc=org` already exists, the service account has create/modify permissions on that branch, and the schema permits `inetOrgPerson`. DNs passed to the API in the examples below are built **relative to the context base**.
 
-### 11.1. Tạo entry
+### 11.1. Creating an entry
 
 ```java
 import java.util.Set;
@@ -667,11 +667,11 @@ public class PersonCrudService {
 }
 ```
 
-`LdapTemplate.create(person)` dùng ODM mapping và `@Entry(objectClasses=...)` để tạo entry. Với `ContextSource` đã có base `dc=example,dc=org`, DN `uid=lan,ou=people` cần trỏ đúng vị trí dự kiến; hãy kiểm tra sự nhất quán giữa `@Entry.base`, `@Id` và base context trong project.
+`LdapTemplate.create(person)` uses ODM mapping and `@Entry(objectClasses=...)` to create the entry. With `ContextSource` configured with base `dc=example,dc=org`, the DN `uid=lan,ou=people` must point to the expected location; verify consistency across `@Entry.base`, `@Id`, and the context base in your project.
 
-**Lưu ý:** ví dụ cố ý không gán `modifyTimestamp` vì field được đánh dấu read-only và server có trách nhiệm điền giá trị này. Phải thử trên directory test vì server có thể áp đặt schema/naming rule hoặc ràng buộc bổ sung.
+**Note:** the example intentionally does not set `modifyTimestamp` because that field is marked read-only and the server is responsible for populating it. Test against a test directory since the server may enforce schemas, naming rules, or additional constraints.
 
-### 11.2. Đọc bằng DN
+### 11.2. Reading by DN
 
 ```java
 import javax.naming.Name;
@@ -686,9 +686,9 @@ if (loaded != null) {
 }
 ```
 
-Đoạn code giả định `ldapTemplate` và `dn` đã có trong scope. Cách đọc này đặc biệt phù hợp khi đã biết DN; không cần search theo `uid` chỉ để tìm một entry đã được định danh chính xác.
+This snippet assumes `ldapTemplate` and `dn` are already in scope. This read approach is especially fitting when the DN is known; there is no need to search by `uid` just to retrieve an already precisely identified entry.
 
-### 11.3. Đọc bằng filter an toàn
+### 11.3. Reading with a safe filter
 
 ```java
 import java.util.List;
@@ -706,11 +706,11 @@ public List<PersonEntry> findByUid(LdapTemplate ldapTemplate, String uid) {
 }
 ```
 
-`.is(uid)` tạo equality filter và escape input theo cú pháp filter. **Không** dùng `"(&(objectClass=inetOrgPerson)(uid=" + uid + "))"` với giá trị client gửi, vì các ký tự như `*`, `(` và `)` có ý nghĩa đặc biệt trong filter LDAP.
+`.is(uid)` creates an equality filter and escapes input per filter syntax. **Do not** build `"(&(objectClass=inetOrgPerson)(uid=" + uid + "))"` from client-supplied values, because characters like `*`, `(`, and `)` carry special meaning in LDAP filters.
 
-Nếu `@Entry(base = "ou=people")` đã giới hạn loại entity, cần cân nhắc cẩn thận việc chỉ định `.base("ou=people")` để không chọn nhầm search base theo phiên bản/configuration. Trên directory test, xác minh DN kết quả và filter thực tế khi kết hợp query base với mapping base.
+If `@Entry(base = "ou=people")` already scopes the entity type, carefully consider specifying `.base("ou=people")` so you do not select the wrong search base depending on version/configuration. Against a test directory, verify the resulting DN and actual filter when combining query base with mapping base.
 
-### 11.4. Cập nhật một attribute
+### 11.4. Updating an attribute
 
 ```java
 PersonEntry person =
@@ -720,9 +720,9 @@ person.setDescription("Platform engineer");
 ldapTemplate.update(person);
 ```
 
-Việc gọi `update` dùng mapping để so sánh và persist thay đổi theo cách ODM hỗ trợ. **Không coi đây là transaction tổng quát cho nhiều entry.** Nếu một ứng dụng đồng thời cập nhật cùng entry, có thể gặp lost update; quy trình cần chống ghi đè có thể phải dùng assertion/version/controls theo khả năng server.
+Calling `update` uses mapping to compare and persist changes as supported by ODM. **Do not treat this as a general-purpose multi-entry transaction.** If concurrent updates modify the same entry, lost updates can occur; workflows requiring overwrite protection may need assertions/versioning/controls as supported by the server.
 
-### 11.5. Repository Spring Data LDAP
+### 11.5. Spring Data LDAP repository
 
 ```java
 import java.util.List;
@@ -735,81 +735,81 @@ public interface PersonRepository
 }
 ```
 
-Repository dùng entity ODM để cung cấp `findById(Name)`, `save(...)`, `deleteById(Name)` và truy vấn derived theo thuộc tính. **Spring Data LDAP không tạo schema, OU hay chỉ mục trên LDAP server** từ annotation như một cơ chế DDL của SQL. Trước khi sử dụng, cần cấu hình kết nối TLS, base, quyền và kiểm thử ánh xạ field thực tế.
+The repository uses the ODM entity to provide `findById(Name)`, `save(...)`, `deleteById(Name)`, and derived attribute queries. **Spring Data LDAP does not create schemas, OUs, or indexes on the LDAP server** from annotations like an SQL DDL mechanism. Before use, configure TLS connections, base, and permissions, and test real field mappings.
 
-## 12. Khi nào nên dùng @Attribute, khi nào dùng AttributesMapper?
+## 12. When to Use `@Attribute` vs. `AttributesMapper`?
 
-`@Attribute` thuộc **mô hình entity ODM**; còn `AttributesMapper<T>` là callback chuyển tập thuộc tính của một kết quả search thành đối tượng Java theo ý muốn:
+`@Attribute` belongs to the **ODM entity model**, whereas `AttributesMapper<T>` is a callback converting a search result's attribute set into any desired Java object:
 
-| Nhu cầu | Giải pháp | Ví dụ |
+| Need | Solution | Example |
 | --- | --- | --- |
-| Quản lý đầy đủ entity `PersonEntry` | ODM + `@Attribute` | `ldapTemplate.create/update(person)` |
-| Repository CRUD theo DN | `LdapRepository<PersonEntry>` | `findById`, `save` |
-| Chỉ lấy tên và email cho trang danh bạ | `AttributesMapper<Dto>` | Không cần map mọi field của entity |
-| Lấy cả DN và dữ liệu để định danh | `ContextMapper<Dto>` | Dùng `DirContextOperations.getNameInNamespace()` |
-| Sửa chính xác một giá trị của attribute đa trị | `modifyAttributes` hoặc `DirContextOperations` | ADD/REMOVE một địa chỉ `mail` |
-| Đổi tên/di chuyển DN | `LdapTemplate.rename` | Modify DN có chủ đích |
+| Manage full `PersonEntry` entity | ODM + `@Attribute` | `ldapTemplate.create/update(person)` |
+| Repository CRUD by DN | `LdapRepository<PersonEntry>` | `findById`, `save` |
+| Fetch only name and email for a directory page | `AttributesMapper<Dto>` | No need to map every entity field |
+| Fetch both DN and data for identification | `ContextMapper<Dto>` | Use `DirContextOperations.getNameInNamespace()` |
+| Precisely modify one value of a multi-valued attribute | `modifyAttributes` or `DirContextOperations` | ADD/REMOVE a `mail` address |
+| Rename/move DN | `LdapTemplate.rename` | Intentional Modify DN |
 
-Không nên kéo `jpegPhoto` hoặc toàn bộ attribute nhạy cảm vào một endpoint danh sách chỉ để hiển thị `cn`. LDAP query có thể yêu cầu returned attributes có giới hạn; cách tối ưu cụ thể cần bảo đảm các mapper/entity vẫn có dữ liệu họ thực sự cần.
+Avoid pulling `jpegPhoto` or all sensitive attributes in a listing endpoint that only displays `cn`. LDAP queries can request restricted returned attributes; specific optimizations must ensure mappers/entities still receive the data they actually need.
 
-## 13. Schema, ACL và bảo mật không thể thay bằng annotation
+## 13. Schema, ACLs, and Security Cannot Be Replaced by Annotations
 
-Một `@Attribute(name = "mail")` đúng cú pháp vẫn có thể không đọc/ghi được vì nhiều nguyên nhân.
+A syntactically valid `@Attribute(name = "mail")` can still fail to read or write for several reasons.
 
-### 13.1. objectClass và MUST/MAY
+### 13.1. `objectClass` and `MUST`/`MAY`
 
-Ví dụ `person` có các attribute **bắt buộc** như `cn` và `sn`. `inetOrgPerson` mở rộng những attribute có thể dùng như `uid`, `givenName` và `mail`. Nếu ứng dụng tạo entity thiếu `sn`, server có thể báo **`objectClassViolation (65)`**, bất kể Java field đó được gắn `@Attribute` đúng.
+For example, `person` has **mandatory** attributes such as `cn` and `sn`. `inetOrgPerson` expands usable attributes such as `uid`, `givenName`, and `mail`. If an application creates an entry without `sn`, the server may report **`objectClassViolation (65)`**, regardless of whether the Java field is properly annotated with `@Attribute`.
 
-Tương tự, nếu dùng một attribute không được object class/schema cho phép, server sẽ từ chối. **Annotation không làm schema tự mở rộng**.
+Likewise, using an attribute not permitted by the object class/schema will be rejected by the server. **Annotations do not automatically extend the schema.**
 
-### 13.2. Quyền đọc khác quyền ghi
+### 13.2. Read permissions differ from write permissions
 
-Một service account có quyền đọc `mail` chưa chắc có quyền sửa nó. Có thể ACL chỉ cho phép một nhóm quản trị cập nhật `departmentNumber` hoặc `description`. Lỗi `insufficientAccessRights (50)` cần được xử lý như vi phạm/thiếu quyền, không tự động retry bằng bind credential mạnh hơn hoặc vô hiệu kiểm tra bảo mật.
+A service account permitted to read `mail` may not be permitted to edit it. ACLs might allow only an admin group to update `departmentNumber` or `description`. An `insufficientAccessRights (50)` error must be handled as an authorization/permission failure, not automatically retried with stronger bind credentials or by disabling security checks.
 
-### 13.3. Không ghi dữ liệu nhạy cảm vào log
+### 13.3. Do not log sensitive data
 
-Tránh log:
+Avoid logging:
 
-- Mật khẩu/bind credential và thuộc tính xác thực.
-- Ảnh `jpegPhoto`, chứng chỉ, Base64 của dữ liệu người dùng.
-- Full DN, email, thông tin nhóm hoặc bộ attribute nếu chưa có chính sách cho phép.
-- Raw LDAP filter chứa input nhạy cảm.
+- Passwords/bind credentials and authentication attributes.
+- `jpegPhoto` images, certificates, or Base64 of user data.
+- Full DNs, emails, group memberships, or attribute sets unless permitted by policy.
+- Raw LDAP filters containing sensitive inputs.
 
-Thay vào đó, log **loại thao tác**, **tên attribute không nhạy cảm**, mã lỗi, thời gian xử lý và correlation ID phù hợp. Luôn dùng LDAPS hoặc StartTLS với xác minh chứng chỉ và hostname đúng cấu hình.
+Instead, log the **operation type**, **non-sensitive attribute names**, error codes, processing duration, and an appropriate correlation ID. Always use LDAPS or StartTLS with properly configured certificate and hostname verification.
 
-### 13.4. Không coi readonly là phân quyền
+### 13.4. Do not treat `readonly` as authorization
 
-`@Attribute(readonly = true)` bảo vệ đường **persist của ODM** khỏi ghi attribute này, nhưng các đoạn code khác dùng `LdapTemplate.modifyAttributes`, JNDI hay công cụ ngoài vẫn có thể thử sửa. **ACL của server là ranh giới bảo mật**, và service layer phải kiểm tra authorization theo nghiệp vụ.
+`@Attribute(readonly = true)` prevents **ODM's persist path** from writing that attribute, but other code using `LdapTemplate.modifyAttributes`, JNDI, or external tools can still attempt edits. **Server ACLs are the security boundary**, and the service layer must enforce business authorization.
 
-## 14. Lỗi thường gặp khi dùng @Attribute
+## 14. Common Errors When Using `@Attribute`
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| Field `fullName` không có dữ liệu | Quên `name = "cn"`, ODM tìm `fullName` theo tên field | Gắn `@Attribute(name = "cn")` |
-| `@Attribute("cn")` không biên dịch | Annotation không có element `value()` | Dùng `@Attribute(name = "cn")` |
-| Field không annotation vẫn bị persist | ODM mặc định ánh xạ theo tên field | Dùng `@Transient` cho field chỉ thuộc ứng dụng |
-| `ClassCastException` từ `jpegPhoto` | Dùng `String`/mặc định STRING cho binary | Dùng `byte[]` và `type = BINARY`, kiểm tra JNDI |
-| Custom binary attribute trả `String` | JNDI provider chưa nhận diện tên binary | Kiểm tra schema và `java.naming.ldap.attributes.binary` |
-| Collection chỉ giữ một giá trị `mail` | Field được khai báo `String` hoặc mapper lấy một value | Dùng kiểu đa trị phù hợp, kiểm thử |
-| `Set` thay đổi thứ tự làm test thất bại | Test giả định LDAP values có thứ tự | So sánh tập giá trị, không so vị trí |
-| `modifyTimestamp` luôn `null` | Operational attribute không được search trả về hoặc thiếu ACL | Kiểm tra returned attributes và server |
-| Lỗi khi update operational attribute | Field chưa `readonly=true` | Đánh dấu read-only, đọc lại sau cập nhật |
-| Field Java là `Instant` nhưng conversion lỗi | Chưa có converter hoặc hiểu sai LDAP syntax | Khai báo syntax đúng, dùng converter/parse được kiểm chứng |
-| `objectClassViolation (65)` | Thiếu MUST attribute hoặc attribute không được phép | Kiểm tra `@Entry`, schema, `cn`/`sn` |
-| `undefinedAttributeType (17)` | Tên attribute không tồn tại trong schema | Kiểm tra tên chính xác và schema server |
-| `noSuchObject (32)` | DN/base hoặc parent sai | Kiểm tra `ContextSource` base, `@Entry.base` và DN |
-| `insufficientAccessRights (50)` | Bind principal thiếu quyền | Kiểm tra ACL và service account |
-| Sửa `uid` rồi save làm DN đổi không như mong muốn | Nhầm attribute UID với RDN/DN | Kiểm tra `@Id`/`@DnAttribute` và dùng Modify DN khi cần |
-| Cập nhật một field làm mất attribute khác | Mapping field thiếu/null, update kiểu toàn entity hoặc dữ liệu stale | Chỉ sửa field dự định; integration test; cân nhắc Modify chính xác |
-| Repository không đọc được entity sau move OU | Mapping `@Entry.base` gắn nhánh cũ | Kiểm tra DN mới và thiết kế search base |
+| `fullName` field has no data | Forgot `name = "cn"`, so ODM looks for `fullName` by field name | Add `@Attribute(name = "cn")` |
+| `@Attribute("cn")` fails to compile | Annotation has no `value()` element | Use `@Attribute(name = "cn")` |
+| Unannotated field gets persisted | ODM maps fields by name by default | Use `@Transient` for application-only fields |
+| `ClassCastException` from `jpegPhoto` | Using `String`/default `STRING` for binary | Use `byte[]` and `type = BINARY`, check JNDI |
+| Custom binary attribute returns `String` | JNDI provider does not recognize the binary attribute name | Check schema and `java.naming.ldap.attributes.binary` |
+| Collection holds only one `mail` value | Field declared as `String` or mapper reads a single value | Use an appropriate multi-valued type and test |
+| `Set` order changes break tests | Tests assume LDAP values are ordered | Compare value sets, not element positions |
+| `modifyTimestamp` is always `null` | Operational attribute not returned by search or blocked by ACL | Check returned attributes and server settings |
+| Error when updating an operational attribute | Field lacks `readonly=true` | Mark read-only and re-read after update |
+| Java field is `Instant` but conversion fails | Missing converter or misunderstood LDAP syntax | Declare right syntax and use a verified converter/parser |
+| `objectClassViolation (65)` | Missing MUST attribute or disallowed attribute | Check `@Entry`, schema, `cn`/`sn` |
+| `undefinedAttributeType (17)` | Attribute name does not exist in schema | Check exact name and server schema |
+| `noSuchObject (32)` | Wrong DN/base or missing parent | Check `ContextSource` base, `@Entry.base`, and DN |
+| `insufficientAccessRights (50)` | Bind principal lacks permissions | Check ACLs and service account |
+| Editing `uid` and saving moves DN unexpectedly | Confused UID attribute with RDN/DN | Check `@Id`/`@DnAttribute` and use Modify DN when needed |
+| Updating one field wipes another attribute | Missing/null field mapping, whole-entity update, or stale data | Update only intended fields; integration test; consider targeted Modify |
+| Repository cannot read entity after OU move | `@Entry.base` is pinned to the old branch | Check new DN and search base design |
 
-## 15. Quy trình kiểm thử ánh xạ @Attribute
+## 15. Testing Workflow for `@Attribute` Mappings
 
-Kiểm thử cần hai cấp: **unit test cho khai báo/mã Java** và **integration test trên directory** thực hoặc nhúng có schema phù hợp. Không chỉ mock repository để suy ra server chấp nhận tất cả attribute.
+Testing requires two levels: **unit tests for Java declarations/code** and **integration tests against a real or embedded directory** with a matching schema. Do not rely solely on mocked repositories to conclude the server accepts all attributes.
 
-### 15.1. Unit test kiểm tra metadata annotation
+### 15.1. Unit tests verifying annotation metadata
 
-Có thể kiểm tra annotation qua Java Reflection mà không cần LDAP server:
+You can verify annotations via Java Reflection without an LDAP server:
 
 ```java
 import java.lang.reflect.Field;
@@ -840,11 +840,11 @@ if (!modifiedAtField.getAnnotation(Attribute.class).readonly()) {
 }
 ```
 
-Đây là đoạn code trong ngữ cảnh phương thức kiểm thử có thể khai báo `throws ReflectiveOperationException`. Nó xác nhận **annotation metadata**, không kiểm chứng rằng server có `jpegPhoto` hoặc `modifyTimestamp`.
+This snippet assumes a test method context that may declare `throws ReflectiveOperationException`. It verifies **annotation metadata**, not that the server actually has `jpegPhoto` or `modifyTimestamp`.
 
-### 15.2. Integration test tạo và đọc entry
+### 15.2. Integration tests for creating and reading entries
 
-Trong directory test, chuẩn bị:
+In the test directory, prepare:
 
 ```text
 dc=example,dc=org
@@ -852,102 +852,102 @@ dc=example,dc=org
     └── uid=lan
 ```
 
-Các bước:
+Steps:
 
-1. **Tạo entry** `inetOrgPerson` có `uid`, `cn`, `sn` và hai giá trị `mail`.
-2. **Đọc bằng ODM** với `findByDn`; kiểm tra `fullName` lấy từ `cn`, `surname` từ `sn` và `emails` chứa **đúng hai phần tử**.
-3. **Đọc field thiếu** `description`; kiểm tra code xử lý `null` theo quy ước ứng dụng.
-4. **Cập nhật description** rồi đọc lại để xác minh sửa đúng field và không làm mất `cn`, `sn`, `mail`.
-5. **Thêm/bớt một email**, kiểm tra giá trị cuối và rằng các email khác còn nguyên.
-6. **Kiểm tra read-only**: server trả `modifyTimestamp` khi được yêu cầu; ODM không cố ghi thuộc tính đó khi update.
-7. **Kiểm tra ảnh**: ghi/đọc `jpegPhoto` bằng bytes thử nghiệm, so sánh `Arrays.equals(expected, actual)`, không chuyển qua String.
-8. **Thử schema lỗi**: bỏ `sn` của entry mới hoặc khai báo attribute không được phép; xác minh server trả lỗi phù hợp.
-9. **Thử ACL**: dùng principal chỉ có quyền đọc rồi thử update; ứng dụng phải xử lý lỗi quyền.
-10. **Thử DN**: xác minh `@Id Name dn` phản ánh đúng base và entry; thử rename/move trong nhánh test nếu có yêu cầu nghiệp vụ.
+1. **Create entry** `inetOrgPerson` with `uid`, `cn`, `sn`, and two `mail` values.
+2. **Read via ODM** with `findByDn`; verify `fullName` comes from `cn`, `surname` from `sn`, and `emails` contains **exactly two elements**.
+3. **Read missing field** `description`; verify code handles `null` per application conventions.
+4. **Update description**, then re-read to verify the right field changed without losing `cn`, `sn`, or `mail`.
+5. **Add/remove an email**, checking the final values and verifying other emails remain intact.
+6. **Verify read-only**: server returns `modifyTimestamp` when requested; ODM does not attempt to write it on update.
+7. **Verify photo**: write/read `jpegPhoto` with test bytes, compare with `Arrays.equals(expected, actual)` without converting to String.
+8. **Test schema errors**: omit `sn` on a new entry or declare a disallowed attribute; verify the server returns an appropriate error.
+9. **Test ACLs**: use a read-only principal and attempt an update; the application must handle the permission error.
+10. **Test DN**: verify `@Id Name dn` reflects the expected base and entry; test rename/move in a test branch if required by business logic.
 
-### 15.3. Kiểm thử null và tính đồng thời
+### 15.3. Testing null handling and concurrency
 
-Đặc biệt thử:
+Specifically test:
 
-- Request chỉ đổi `description` nhưng **không gửi mail**: mail có bị mất sau mapping/update không?
-- Hai client cùng đọc rồi sửa các field khác nhau: một update có ghi đè dữ liệu mới của client còn lại không?
-- Attribute nhiều giá trị: thêm email trùng, bỏ email không tồn tại, trạng thái tập rỗng.
-- Schema quy định một thuộc tính là **SINGLE-VALUE**: code dùng `Set<String>` hai phần tử có bị server từ chối đúng không?
-- Binary field lớn: có giới hạn kích thước/timeout và không tải hàng loạt ảnh không cần thiết không?
-- Operational attribute chỉ hiện khi search request yêu cầu đúng tập attribute hoặc server cho phép.
+- A request that changes only `description` **without sending `mail`**: is `mail` lost after mapping/update?
+- Two clients read and edit different fields concurrently: does one update overwrite the other client's new data?
+- Multi-valued attributes: adding a duplicate email, removing a non-existent email, empty set state.
+- Schema marks an attribute as **SINGLE-VALUE**: does the server properly reject a two-element `Set<String>`?
+- Large binary fields: are size/timeout limits enforced and bulk image fetches avoided?
+- Operational attributes only appear when the search request asks for the right attribute set or the server permits it.
 
-**Không dựa vào một unit test reflection để kết luận ánh xạ đã hoạt động end-to-end.** Unit test giúp bắt lỗi viết annotation; integration test mới kiểm chứng conversion, DIT, schema và ACL.
+**Do not rely on a reflection unit test to conclude mappings work end-to-end.** Unit tests catch annotation typos; integration tests verify conversions, DIT, schema, and ACLs.
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-### Bài 1. Đổi tên field Java mà giữ nguyên LDAP schema
+### Exercise 1. Rename a Java field while keeping the LDAP schema unchanged
 
-Bạn muốn đổi field `fullName` thành `displayLabel` nhưng vẫn đọc từ `cn`. Nên sửa gì?
+You want to rename field `fullName` to `displayLabel` while still reading from `cn`. What should you change?
 
-*Gợi ý:* Đổi tên field Java và giữ `@Attribute(name = "cn")`. Không đổi LDAP attribute thành `displayLabel` nếu server chỉ có `cn`.
+*Hint:* Rename the Java field and keep `@Attribute(name = "cn")`. Do not change the LDAP attribute to `displayLabel` if the server only has `cn`.
 
-### Bài 2. Ánh xạ nhiều email
+### Exercise 2. Mapping multiple emails
 
-Một entry có hai giá trị `mail`. Tại sao `String email` có thể không đáp ứng nghiệp vụ?
+An entry has two `mail` values. Why might `String email` fail to meet business needs?
 
-*Gợi ý:* Attribute LDAP có thể đa trị; dùng `Set<String> emails` hoặc một kiểu collection được ODM hỗ trợ. Không dựa vào thứ tự của các value.
+*Hint:* LDAP attributes can be multi-valued; use `Set<String> emails` or an ODM-supported collection type. Do not rely on value ordering.
 
-### Bài 3. Đọc ảnh JPEG
+### Exercise 3. Reading a JPEG photo
 
-Bạn thấy `jpegPhoto:: ...` trong LDIF. Field Java nên có kiểu nào, annotation nào?
+You see `jpegPhoto:: ...` in LDIF. What type and annotation should the Java field have?
 
-*Gợi ý:* `byte[]` và `@Attribute(name = "jpegPhoto", type = Attribute.Type.BINARY)`. Ký hiệu `::` thuộc cách biểu diễn Base64 của LDIF; không có nghĩa phải gọi `new String(bytes)`.
+*Hint:* `byte[]` and `@Attribute(name = "jpegPhoto", type = Attribute.Type.BINARY)`. The `::` notation is LDIF Base64 representation; it does not mean you should call `new String(bytes)`.
 
-### Bài 4. Thuộc tính thời gian server quản lý
+### Exercise 4. Server-managed timestamp attribute
 
-Muốn hiển thị `modifyTimestamp` nhưng không ghi trả lại khi save entity. Chọn gì?
+You want to display `modifyTimestamp` without writing it back when saving the entity. What should you choose?
 
-*Gợi ý:* `@Attribute(name = "modifyTimestamp", readonly = true)`; kiểm tra ACL và returned attributes để đọc được operational attribute.
+*Hint:* `@Attribute(name = "modifyTimestamp", readonly = true)`; check ACLs and returned attributes to retrieve the operational attribute.
 
-### Bài 5. syntax và Java Instant
+### Exercise 5. `syntax` and Java `Instant`
 
-Bạn thêm `syntax` là OID Generalized Time rồi đổi field thành `Instant`. Điều này tự động đủ chưa?
+You add `syntax` with the Generalized Time OID and change the field to `Instant`. Is that automatically enough?
 
-*Gợi ý:* Chưa chắc. Cần converter/phân tích LDAP Generalized Time tương thích, vì OID không tự tạo converter hoặc sửa schema.
+*Hint:* Not necessarily. You need a compatible LDAP Generalized Time converter/parser, because an OID alone does not create a converter or alter the schema.
 
-### Bài 6. Field phục vụ UI
+### Exercise 6. UI-only field
 
-Field `uiLabel` chỉ dùng để nối tên hiển thị và ID ở trang web. Vì sao nên gắn `@Transient`?
+Field `uiLabel` is only used to concatenate display name and ID on a web page. Why should you add `@Transient`?
 
-*Gợi ý:* ODM có thể map các field theo tên mặc định; `@Transient` bảo đảm không cố persist `uiLabel` như một LDAP attribute.
+*Hint:* ODM can map fields by name by default; `@Transient` ensures it does not attempt to persist `uiLabel` as an LDAP attribute.
 
-### Bài 7. Dữ liệu group theo DN
+### Exercise 7. Group data by DN
 
-Group `groupOfUniqueNames` chứa nhiều giá trị `uniqueMember` là DN. Nên dùng `Set<String>` hay `Set<Name>`?
+A `groupOfUniqueNames` group contains multiple `uniqueMember` values that are DNs. Should you use `Set<String>` or `Set<Name>`?
 
-*Gợi ý:* Khi các giá trị thực sự là DN thông thường, `Set<Name>` tận dụng hỗ trợ so sánh DN của ODM, thay vì dùng chuỗi với nhiều cách escape khác nhau; vẫn cần xác minh schema thật.
+*Hint:* When the values are ordinary DNs, `Set<Name>` leverages ODM's DN comparison support instead of using strings with varying escaping styles; still verify the real schema.
 
-### Bài 8. Rename
+### Exercise 8. Rename
 
-Đổi giá trị `uid` trong Java có tự động và an toàn di chuyển entry từ `uid=lan,...` sang `uid=lan.nguyen,...` không?
+Does changing `uid` in Java automatically and safely move an entry from `uid=lan,...` to `uid=lan.nguyen,...`?
 
-*Gợi ý:* Không được mặc định như vậy. RDN/DN là định danh; xem `@Id`/`@DnAttribute` và ưu tiên thao tác Modify DN tường minh nếu nghiệp vụ yêu cầu rename/move nguyên tử.
+*Hint:* Do not assume so. RDN/DN is identity; review `@Id`/`@DnAttribute` and prefer explicit Modify DN operations when business logic requires an atomic rename/move.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **`@Attribute`** thuộc package **`org.springframework.ldap.odm.annotations`**, gắn vào **field Java** trong entity `@Entry` để mô tả LDAP attribute.
-- Bốn element là **`name`**, **`type`**, **`syntax`** và **`readonly`**. Mặc định tương ứng `""`, `STRING`, `""` và `false`.
-- Nếu `name` rỗng hoặc không gắn `@Attribute`, Spring LDAP ODM có thể dùng **tên field Java** làm tên attribute. Muốn **bỏ mapping**, dùng `@Transient`.
-- `@Attribute(name = "cn")` ánh xạ tên Java bất kỳ sang `cn`; `@Attribute("cn")` **không phải cú pháp annotation hợp lệ**.
-- `String` phù hợp dữ liệu chuỗi, `Set<String>` phù hợp thuộc tính đa trị, `Set<Name>` hữu ích cho DN tham chiếu, `byte[]` và `type = BINARY` dùng cho dữ liệu nhị phân.
-- `syntax` hỗ trợ converter theo LDAP syntax, **không tự tạo schema/converter**. `readonly=true` làm field không được ODM persist, **không thay thế ACL**.
-- `@Id Name dn` là định danh phân cấp; thuộc tính như `uid` không thể thay DN. Đổi DN là bài toán **Modify DN** riêng.
-- Mọi ánh xạ phải được kiểm tra với **schema, objectClass, DN/base, ACL, TLS và dữ liệu thật** trên directory test trước khi dùng trong production.
+- **`@Attribute`** belongs to package **`org.springframework.ldap.odm.annotations`**, placed on **Java fields** in an `@Entry` entity to describe LDAP attributes.
+- Its four elements are **`name`**, **`type`**, **`syntax`**, and **`readonly`**. Defaults are `""`, `STRING`, `""`, and `false`, respectively.
+- If `name` is empty or `@Attribute` is omitted, Spring LDAP ODM can use the **Java field name** as the attribute name. To **skip mapping**, use `@Transient`.
+- `@Attribute(name = "cn")` maps any Java name to `cn`; `@Attribute("cn")` **is not valid annotation syntax**.
+- `String` suits string data, `Set<String>` suits multi-valued attributes, `Set<Name>` is useful for reference DNs, and `byte[]` with `type = BINARY` is used for binary data.
+- `syntax` assists converters with LDAP syntax, **without creating schemas/converters**. `readonly=true` prevents ODM from persisting the field, **without replacing ACLs**.
+- `@Id Name dn` is the hierarchical identifier; attributes like `uid` cannot replace the DN. Changing a DN is a separate **Modify DN** operation.
+- Every mapping must be verified against **schema, `objectClass`, DN/base, ACLs, TLS, and real data** on a test directory before production use.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
-- [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, `@Transient`, ví dụ entity và group DN.
-- [Spring LDAP Javadoc — Attribute](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/odm/annotations/Attribute.html): chi tiết `name`, `type`, `syntax`, `readonly` và giá trị mặc định.
-- [Spring LDAP Javadoc — Attribute.Type](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/odm/annotations/Attribute.Type.html): `STRING` và `BINARY`.
-- [Spring LDAP Javadoc — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `create`, `findByDn`, `find`, `update` và các thao tác thuộc tính.
-- [Spring Data LDAP Javadoc — LdapRepository](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/LdapRepository.html): repository CRUD theo `Name` và truy vấn LDAP.
-- [Spring Data LDAP — Reference Documentation](https://docs.spring.io/spring-data/ldap/reference/): repository, query methods và ánh xạ LDAP.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, attribute type, syntax và schema.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify, Delete, Modify DN và result codes.
-- [RFC 4514 — LDAP DN Representation](https://www.rfc-editor.org/rfc/rfc4514): DN và RDN.
-- [RFC 4515 — LDAP Search Filter Representation](https://www.rfc-editor.org/rfc/rfc4515): filter và escape giá trị đầu vào.
+- [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, `@Transient`, entity and group DN examples.
+- [Spring LDAP Javadoc — Attribute](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/odm/annotations/Attribute.html): details of `name`, `type`, `syntax`, `readonly`, and defaults.
+- [Spring LDAP Javadoc — Attribute.Type](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/odm/annotations/Attribute.Type.html): `STRING` and `BINARY`.
+- [Spring LDAP Javadoc — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `create`, `findByDn`, `find`, `update`, and attribute operations.
+- [Spring Data LDAP Javadoc — LdapRepository](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/LdapRepository.html): CRUD repositories by `Name` and LDAP queries.
+- [Spring Data LDAP — Reference Documentation](https://docs.spring.io/spring-data/ldap/reference/): repositories, query methods, and LDAP mapping.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, attribute types, syntaxes, and schemas.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify, Delete, Modify DN, and result codes.
+- [RFC 4514 — LDAP DN Representation](https://www.rfc-editor.org/rfc/rfc4514): DN and RDN.
+- [RFC 4515 — LDAP Search Filter Representation](https://www.rfc-editor.org/rfc/rfc4515): filters and input value escaping.

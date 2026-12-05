@@ -1,22 +1,22 @@
-# AuthenticationProvider với thông tin xác thực hợp lệ và không hợp lệ
+# AuthenticationProvider with Valid and Invalid Credentials
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong Spring Security, việc một yêu cầu HTTP có được phép truy cập tài nguyên hay không bắt đầu bằng câu hỏi: **thông tin xác thực do phía gọi cung cấp có chứng minh được danh tính không?** Trách nhiệm kiểm tra đó thuộc về cơ chế *authentication*. Sau khi danh tính được xác thực, cơ chế *authorization* mới quyết định người dùng có đủ quyền thực hiện hành động cụ thể hay không.
+In Spring Security, whether an HTTP request is allowed to access a resource begins with a single question: **do the credentials provided by the caller prove their identity?** Responsibility for verifying that belongs to *authentication*. Only after identity has been authenticated does *authorization* decide whether the user has sufficient permissions to perform a specific action.
 
-Bài học thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mục tiêu là kiểm thử hành vi thật của `AuthenticationProvider` với cả dữ liệu hợp lệ lẫn không hợp lệ, rồi nối kết kết quả với kiểm thử HTTP bằng `spring-security-test`. Đây là cách phát hiện lỗi mật khẩu, trạng thái tài khoản hoặc chọn provider trước khi chúng biểu hiện thành mã HTTP `401` hoặc `403`.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. Its goal is to test the real behavior of `AuthenticationProvider` with both valid and invalid data, and then connect those results to HTTP testing with `spring-security-test`. This helps catch password mismatches, account status bugs, or provider selection issues before they surface as HTTP `401` or `403` status codes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `AuthenticationProvider`, `AuthenticationManager` và `ProviderManager`.
-- Tạo thông tin xác thực chưa được tin cậy, kiểm chứng kết quả thành công và các ngoại lệ thất bại.
-- Phân biệt sai mật khẩu, người dùng không tồn tại và tài khoản bị vô hiệu hóa.
-- Dùng `PasswordEncoder` thật trong kiểm thử thành phần, tránh việc mock làm mất thao tác so khớp mật khẩu.
-- Chọn đúng tầng kiểm thử khi cần xác minh việc xử lý HTTP, phân quyền, JWT/OAuth2/OIDC hoặc ứng dụng Reactive.
+- Explain the roles of `AuthenticationProvider`, `AuthenticationManager`, and `ProviderManager`.
+- Construct untrusted credentials and verify both success results and failure exceptions.
+- Distinguish between wrong passwords, non-existent users, and disabled accounts.
+- Use a real `PasswordEncoder` in component tests, avoiding mocks that bypass password matching.
+- Choose the right testing layer when verifying HTTP handling, authorization, JWT/OAuth2/OIDC, or Reactive applications.
 
-## 2. AuthenticationProvider thực sự làm gì?
+## 2. What Does AuthenticationProvider Actually Do?
 
-Giao diện `org.springframework.security.authentication.AuthenticationProvider` có hai phương thức quan trọng:
+The `org.springframework.security.authentication.AuthenticationProvider` interface has two key methods:
 
 ~~~java
 public interface AuthenticationProvider {
@@ -27,70 +27,70 @@ public interface AuthenticationProvider {
 }
 ~~~
 
-| Thành phần | Trách nhiệm | Điều cần kiểm thử |
+| Component | Responsibility | What to Test |
 | --- | --- | --- |
-| `Authentication` đầu vào | Chứa danh tính và bằng chứng do bên gọi đưa đến, chẳng hạn tên người dùng và mật khẩu | Đầu vào phải là token **chưa xác thực** |
-| `supports(Class<?>)` | Cho biết provider có xử lý loại `Authentication` đó hay không | Token phù hợp được chấp nhận; token không phù hợp bị bỏ qua khi chọn provider |
-| `authenticate(...)` | Kiểm tra thông tin đăng nhập; trả về `Authentication` thành công hoặc báo thất bại | Danh tính, cờ `authenticated`, quyền và loại ngoại lệ |
-| `ProviderManager` | Lần lượt gọi các provider phù hợp; quản lý kết quả xác thực | Có provider xử lý hay không; xóa thông tin bí mật khỏi kết quả theo cấu hình mặc định |
-| `SecurityContext` | Giữ đối tượng `Authentication` của ngữ cảnh bảo mật hiện tại | Luồng filter hoặc cơ chế test context thiết lập và sử dụng đúng danh tính |
+| Input `Authentication` | Holds the identity and proof supplied by the caller, such as username and password | The input must be an **unauthenticated** token |
+| `supports(Class<?>)` | Indicates whether the provider handles that `Authentication` type | Matching tokens are accepted; unsupported tokens are skipped during provider selection |
+| `authenticate(...)` | Verifies login credentials; returns an authenticated `Authentication` or signals failure | Principal identity, `authenticated` flag, authorities, and exception type |
+| `ProviderManager` | Invokes supporting providers in order; manages the authentication outcome | Whether a provider handles the token; erases credentials from the result by default |
+| `SecurityContext` | Holds the `Authentication` object for the current security context | The filter chain or test context mechanism sets and uses the right identity |
 
-`DaoAuthenticationProvider` là một triển khai thường gặp cho đăng nhập tên người dùng/mật khẩu. Nó sử dụng `UserDetailsService` để tìm người dùng và `PasswordEncoder.matches(rawPassword, encodedPassword)` để đối chiếu mật khẩu thô với mật khẩu đã mã hóa một chiều. Mật khẩu được mã hóa bằng BCrypt có muối ngẫu nhiên; không so sánh hai chuỗi BCrypt do `encode(...)` sinh ra để kết luận mật khẩu đúng hay sai.
+`DaoAuthenticationProvider` is a common implementation for username/password login. It uses a `UserDetailsService` to look up the user and `PasswordEncoder.matches(rawPassword, encodedPassword)` to verify the raw password against a one-way encoded password. Passwords encoded with BCrypt include a random salt; never compare two BCrypt strings generated by `encode(...)` to decide whether a password is correct.
 
-Luồng thường thấy trong ứng dụng Servlet:
+Typical flow in a Servlet application:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu HTTP kèm thông tin đăng nhập"] --> B["Security filter tạo Authentication chưa xác thực"]
+    A["HTTP request with login credentials"] --> B["Security filter creates unauthenticated Authentication"]
     B --> C["AuthenticationManager / ProviderManager"]
-    C --> D{"Provider hỗ trợ loại token?"}
-    D -- "Không" --> E["Thử provider phù hợp tiếp theo"]
-    D -- "Có" --> F["DaoAuthenticationProvider"]
-    F --> G["UserDetailsService tải người dùng"]
-    G --> H{"Trạng thái tài khoản hợp lệ?"}
-    H -- "Không" --> X["Ném AuthenticationException"]
-    H -- "Có" --> I{"PasswordEncoder.matches?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Trả về Authentication đã xác thực và authorities"]
-    J --> K["Thiết lập SecurityContext; tiếp tục phân quyền"]
-    X --> L["Filter xử lý thất bại xác thực"]
+    C --> D{"Does provider support token type?"}
+    D -- "No" --> E["Try next matching provider"]
+    D -- "Yes" --> F["DaoAuthenticationProvider"]
+    F --> G["UserDetailsService loads user"]
+    G --> H{"Is account status valid?"}
+    H -- "No" --> X["Throw AuthenticationException"]
+    H -- "Yes" --> I{"PasswordEncoder.matches?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Return authenticated Authentication and authorities"]
+    J --> K["Set SecurityContext; proceed to authorization"]
+    X --> L["Filter handles authentication failure"]
 ~~~
 
-Sơ đồ minh họa trường hợp sử dụng `DaoAuthenticationProvider`; xử lý người dùng không tồn tại có nhánh riêng và Spring Security mặc định che giấu loại lỗi này. Nếu dùng JWT, OAuth2 hoặc cơ chế xác thực khác, provider và bằng chứng cần kiểm tra cũng khác.
+The diagram illustrates the `DaoAuthenticationProvider` case; handling a non-existent user has its own branch, and Spring Security hides that error type by default. If you use JWT, OAuth2, or another authentication mechanism, the provider and credentials to verify will also differ.
 
-### Xác thực khác phân quyền
+### Authentication vs. Authorization
 
-Một tài khoản `lan` với vai trò `READER` có thể xác thực thành công nhưng bị từ chối truy cập `/api/admin` nếu endpoint yêu cầu `ADMIN`. Trong trường hợp phổ biến với HTTP Basic:
+An account `lan` with role `READER` can authenticate successfully yet be denied access to `/api/admin` if the endpoint requires `ADMIN`. In the common HTTP Basic case:
 
-- Tên người dùng/mật khẩu sai: **401 Unauthorized** — yêu cầu chưa xác thực thành công.
-- Đăng nhập đúng nhưng không đủ quyền: **403 Forbidden** — đã xác thực, nhưng không được phép truy cập.
+- Wrong username/password: **401 Unauthorized** — the request has not authenticated successfully.
+- Valid login but insufficient permissions: **403 Forbidden** — authenticated, but not permitted to access the resource.
 
-Mã HTTP cuối cùng còn phụ thuộc vào cấu hình `AuthenticationEntryPoint`, `AccessDeniedHandler` và kiểu đăng nhập. Ví dụ, form login có thể chuyển hướng thay vì trả về `401` trực tiếp. `AuthenticationProvider` tự nó không tạo mã trạng thái HTTP.
+The final HTTP status code also depends on the configured `AuthenticationEntryPoint`, `AccessDeniedHandler`, and login mechanism. For example, form login may redirect instead of returning `401` directly. `AuthenticationProvider` itself does not produce HTTP status codes.
 
-## 3. Ma trận kiểm thử thành phần
+## 3. Component Test Matrix
 
-Trước khi viết code, xác định hành vi mong đợi cho từng điều kiện:
+Before writing code, define the expected behavior for each condition:
 
-| Đầu vào/trạng thái | Kết quả mong đợi khi dùng DaoAuthenticationProvider |
+| Input / State | Expected Result with DaoAuthenticationProvider |
 | --- | --- |
-| Người dùng tồn tại, đang hoạt động, mật khẩu đúng | Trả về `Authentication` khác `null` với `isAuthenticated() == true` và quyền của người dùng |
-| Người dùng tồn tại, mật khẩu sai | Ném `BadCredentialsException` |
-| Người dùng không tồn tại | Mặc định ném `BadCredentialsException` để hạn chế làm lộ sự tồn tại của tài khoản |
-| Tài khoản bị vô hiệu hóa | Ném `DisabledException` |
-| Tài khoản bị khóa | Ném `LockedException` |
-| Tài khoản hết hạn | Ném `AccountExpiredException` |
-| Thông tin xác thực của tài khoản hết hạn | Ném `CredentialsExpiredException` |
-| Loại `Authentication` không được provider hỗ trợ | `supports(...)` trả về `false`; `ProviderManager` tìm provider khác, hoặc thất bại nếu không có provider nào xử lý |
+| Existing, active user with correct password | Returns non-`null` `Authentication` with `isAuthenticated() == true` and the user's authorities |
+| Existing user with wrong password | Throws `BadCredentialsException` |
+| Non-existent user | Throws `BadCredentialsException` by default to avoid leaking whether an account exists |
+| Disabled account | Throws `DisabledException` |
+| Locked account | Throws `LockedException` |
+| Expired account | Throws `AccountExpiredException` |
+| Expired account credentials | Throws `CredentialsExpiredException` |
+| `Authentication` type not supported by provider | `supports(...)` returns `false`; `ProviderManager` looks for another provider, or fails if none handles it |
 
-Các kiểm tra trạng thái tài khoản được thực hiện trước bước đối chiếu mật khẩu trong `DaoAuthenticationProvider`. Vì thế với tài khoản bị vô hiệu hóa, hãy dùng mật khẩu đúng khi kiểm tra `DisabledException` để ca kiểm thử tập trung vào một nguyên nhân.
+Account status checks run before password matching in `DaoAuthenticationProvider`. Therefore, for a disabled account, supply the correct password when testing `DisabledException` so the test isolates a single cause.
 
-Đối với một số triển khai `AuthenticationProvider` tùy chỉnh, `authenticate(...)` có thể trả về `null` để một provider khác thử tiếp. Không xem đó là dấu hiệu xác thực thành công.
+For some custom `AuthenticationProvider` implementations, `authenticate(...)` may return `null` so another provider can try next. Do not treat `null` as a sign of successful authentication.
 
-## 4. Thiết lập kiểm thử với provider thật
+## 4. Setting Up Tests with a Real Provider
 
-Ví dụ dưới đây dùng **JUnit Jupiter**, **AssertJ** và các lớp Spring Security Core. Không cần khởi động toàn bộ Spring Boot context: chính `DaoAuthenticationProvider`, `InMemoryUserDetailsManager` và `BCryptPasswordEncoder` sẽ thực hiện xác thực thực sự.
+The example below uses **JUnit Jupiter**, **AssertJ**, and Spring Security Core classes. You do not need to boot the full Spring Boot context: `DaoAuthenticationProvider`, `InMemoryUserDetailsManager`, and `BCryptPasswordEncoder` perform the real authentication directly.
 
-Với ứng dụng Spring Boot, các dependency thường dùng gồm `spring-boot-starter-security` (chức năng bảo mật), `spring-boot-starter-test` (JUnit/AssertJ) và `spring-security-test` (tiện ích MockMvc/WebTestClient và annotation mô phỏng người dùng). Hai dependency phục vụ test cần phạm vi `test`; mã kiểm thử provider trực tiếp chỉ sử dụng lớp từ Security Core và các thư viện assertion.
+For a Spring Boot application, typical dependencies include `spring-boot-starter-security` (security features), `spring-boot-starter-test` (JUnit/AssertJ), and `spring-security-test` (MockMvc/WebTestClient utilities and mock user annotations). The two testing dependencies belong in `test` scope; direct provider tests only use classes from Security Core and assertion libraries.
 
 ~~~java
 import java.util.List;
@@ -196,26 +196,26 @@ class DaoAuthenticationProviderComponentTest {
 }
 ~~~
 
-**Vì sao ví dụ này thực sự kiểm tra xác thực?**
+**Why does this example genuinely test authentication?**
 
-1. `UsernamePasswordAuthenticationToken.unauthenticated(...)` biểu diễn dữ liệu chưa được tin cậy. Không tạo token đã xác thực bằng constructor chứa danh sách quyền rồi dùng nó để chứng minh mật khẩu hợp lệ.
-2. `InMemoryUserDetailsManager` cung cấp người dùng có mật khẩu BCrypt thật; `DaoAuthenticationProvider` tự gọi bộ mã hóa để kiểm tra.
-3. Kiểm tra `isAuthenticated()` và `authorities` giúp phát hiện trường hợp provider trả kết quả sai dù không ném ngoại lệ.
-4. Kiểm tra **loại ngoại lệ** giúp phân biệt vi phạm mật khẩu với trạng thái tài khoản. Không phụ thuộc vào nguyên văn thông báo lỗi, vì thông báo có thể thay đổi.
-5. Ca `ProviderManager` kiểm tra việc xóa credentials trên kết quả trả về theo mặc định. Gọi `provider.authenticate(...)` trực tiếp và gọi qua `ProviderManager` là hai tầng khác nhau; không mặc định yêu cầu provider trực tiếp đã xóa credentials.
+1. `UsernamePasswordAuthenticationToken.unauthenticated(...)` represents untrusted input. Never construct an already-authenticated token using the constructor that takes an authorities list and use it to prove a password is valid.
+2. `InMemoryUserDetailsManager` provides users with real BCrypt passwords; `DaoAuthenticationProvider` calls the encoder itself to verify them.
+3. Checking `isAuthenticated()` and `authorities` catches cases where a provider returns an incorrect result without throwing an exception.
+4. Checking the **exception type** distinguishes password failures from account status failures. Do not depend on exact error message text, as messages can change.
+5. The `ProviderManager` test verifies that credentials are erased from the returned object by default. Calling `provider.authenticate(...)` directly and calling through `ProviderManager` are two different layers; do not assume a direct provider call has already erased credentials.
 
-> **Lưu ý về phiên bản:** Ví dụ dùng constructor `new DaoAuthenticationProvider(UserDetailsService)` trong các phiên bản Spring Security hiện đại. Nếu dự án sử dụng bản cũ hơn với API khởi tạo khác, điều chỉnh phần khởi tạo theo phiên bản đang dùng; ý nghĩa của các ca kiểm thử không thay đổi.
+> **Version note:** The example uses the `new DaoAuthenticationProvider(UserDetailsService)` constructor from modern Spring Security versions. If your project uses an older version with a different construction API, adjust the instantiation to match your version; the meaning of the test cases remains unchanged.
 
-## 5. Kiểm chứng thông qua HTTP bằng spring-security-test
+## 5. Verifying Over HTTP with spring-security-test
 
-Kiểm thử thành phần ở trên chứng minh cơ chế so khớp mật khẩu và xử lý trạng thái tài khoản. Nó **chưa chứng minh** rằng request đi qua đúng filter, endpoint đã được bảo vệ hay ứng dụng trả mã HTTP phù hợp.
+The component tests above prove password matching and account status handling. They **do not prove** that requests pass through the right filters, that endpoints are protected, or that the application returns appropriate HTTP status codes.
 
-Với ứng dụng **Servlet** dùng Spring MVC, có thể sử dụng `MockMvc` kết hợp `spring-security-test`. Ví dụ dưới đây giả định ứng dụng đã cấu hình:
+For a **Servlet** application using Spring MVC, you can use `MockMvc` combined with `spring-security-test`. The example below assumes the application has configured:
 
-- HTTP Basic với một `SecurityFilterChain` đang hoạt động.
-- `/api/profile` là endpoint tồn tại và yêu cầu người dùng đã xác thực.
-- `/api/admin` yêu cầu vai trò `ADMIN`.
-- `UserDetailsService`/`PasswordEncoder` trong test nhận tài khoản `lan`, mật khẩu `correct-password`, vai trò `READER`.
+- HTTP Basic with an active `SecurityFilterChain`.
+- `/api/profile` as an existing endpoint requiring an authenticated user.
+- `/api/admin` requiring the `ADMIN` role.
+- A `UserDetailsService`/`PasswordEncoder` in the test context recognizing user `lan`, password `correct-password`, role `READER`.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -261,34 +261,34 @@ class AuthenticationHttpTest {
 }
 ~~~
 
-Ở đây `httpBasic(...)` tạo header `Authorization: Basic ...` cho request. Header được xử lý qua chuỗi filter bảo mật của ứng dụng; provider được cấu hình sẽ kiểm tra mật khẩu. Vì vậy bài test có thể phát hiện cả lỗi tích hợp. Để kiểm tra vai trò của `AuthenticationProvider` thật, phải bảo đảm test context có cấu hình provider dự kiến và không thay thế nó bằng một cơ chế xác thực giả lập.
+Here `httpBasic(...)` creates an `Authorization: Basic ...` header on the request. That header flows through the application's security filter chain, and the configured provider verifies the password. Thus the test can catch integration issues as well. To test the role of the real `AuthenticationProvider`, make sure the test context configures the expected provider and does not replace it with a mock authentication mechanism.
 
-Nếu chỉ dùng `@WebMvcTest`, cần cung cấp các bean/cấu hình bảo mật liên quan một cách chủ ý; nếu thiếu, test slice có thể không mô phỏng cùng luồng xác thực như ứng dụng đầy đủ. Kiểm thử trên còn phụ thuộc endpoint và cấu hình HTTP Basic nêu trên, nên cần điều chỉnh cho dự án cụ thể.
+If you only use `@WebMvcTest`, you must deliberately supply the relevant security beans and configuration; otherwise, the test slice may not replicate the same authentication flow as the full application. The tests above also depend on the endpoints and HTTP Basic configuration noted earlier, so adapt them to your specific project.
 
-### Phân biệt với @WithMockUser
+### Distinguishing from @WithMockUser
 
-`@WithMockUser(username = "lan", roles = "READER")` đặt một `Authentication` giả lập vào `SecurityContext` để kiểm tra logic phân quyền. Nó **không** kiểm tra rằng `UserDetailsService` tìm được `lan`, `PasswordEncoder` đối chiếu mật khẩu đúng hay `DaoAuthenticationProvider` chấp nhận đăng nhập.
+`@WithMockUser(username = "lan", roles = "READER")` places a mock `Authentication` into the `SecurityContext` to test authorization logic. It **does not** check whether `UserDetailsService` finds `lan`, whether `PasswordEncoder` matches the password correctly, or whether `DaoAuthenticationProvider` accepts the login.
 
-Do đó:
+Therefore:
 
-| Mục tiêu | Phương pháp phù hợp |
+| Goal | Appropriate Approach |
 | --- | --- |
-| Kiểm tra mật khẩu đúng/sai và tài khoản bị khóa/vô hiệu hóa | Gọi `DaoAuthenticationProvider` thật |
-| Kiểm tra request HTTP Basic đi qua filter và trả `401/403` | `MockMvc` + `httpBasic(...)` + cấu hình security thực |
-| Kiểm tra endpoint có cho phép vai trò `ADMIN` không mà không quan tâm mật khẩu | `MockMvc` + `@WithMockUser` hoặc `user(...)` |
-| Kiểm tra JWT được giải mã, chữ ký/issuer/audience hợp lệ | Kiểm thử decoder và filter/resource server thực theo cấu hình |
-| Kiểm tra tài nguyên với JWT giả lập | `jwt()` trong `spring-security-test`; thích hợp cho phân quyền nhưng bỏ qua bước xác minh token thật |
+| Test valid/invalid passwords and locked/disabled accounts | Invoke the real `DaoAuthenticationProvider` |
+| Test HTTP Basic requests flowing through filters and returning `401/403` | `MockMvc` + `httpBasic(...)` + real security configuration |
+| Test whether an endpoint allows the `ADMIN` role without caring about passwords | `MockMvc` + `@WithMockUser` or `user(...)` |
+| Test JWT decoding and signature/issuer/audience validation | Test the real decoder and resource server/filter according to configuration |
+| Test resource access with a simulated JWT | `jwt()` from `spring-security-test`; suitable for authorization but skips real token verification |
 
-## 6. Với Reactive, JWT, OAuth2 và OIDC thì sao?
+## 6. What About Reactive, JWT, OAuth2, and OIDC?
 
-Phạm vi mô-đun bao gồm cả Servlet và Reactive, nên cần xác định đúng ranh giới API:
+The module scope covers both Servlet and Reactive applications, so it is important to recognize the API boundaries:
 
-- **Spring MVC/Servlet:** `AuthenticationProvider` và `ProviderManager` xử lý mô hình xác thực đồng bộ. `MockMvc` giúp kiểm chứng HTTP và filter chain.
-- **Spring WebFlux/Reactive:** cơ chế tương ứng thường dựa trên `ReactiveAuthenticationManager`, ví dụ `UserDetailsRepositoryReactiveAuthenticationManager` với `ReactiveUserDetailsService`. Dùng `WebTestClient` để kiểm thử HTTP Reactive; không đem `DaoAuthenticationProvider` gắn trực tiếp vào pipeline Reactive rồi giả định nó là cùng một contract.
-- **JWT bearer token:** bằng chứng đầu vào là bearer token; cần kiểm tra `JwtDecoder`, các validator liên quan và resource server nếu mục đích là kiểm chứng xác thực JWT thật. Các request postprocessor như `jwt()` tạo sẵn người dùng/token cho kiểm thử phân quyền, không chứng minh chữ ký JWT đã được xác minh.
-- **OAuth2 Login/OIDC:** luồng có redirect, callback, phiên đăng nhập và xử lý thông tin từ nhà cung cấp định danh. Tiện ích giả lập `oauth2Login()`/`oidcLogin()` phù hợp khi mục đích là kiểm thử logic phía ứng dụng sau khi người dùng đã đăng nhập; kiểm thử toàn bộ giao thức cần cấu hình và lớp kiểm thử khác.
+- **Spring MVC/Servlet:** `AuthenticationProvider` and `ProviderManager` handle the synchronous authentication model. `MockMvc` verifies HTTP and the filter chain.
+- **Spring WebFlux/Reactive:** the corresponding mechanism typically relies on `ReactiveAuthenticationManager`, such as `UserDetailsRepositoryReactiveAuthenticationManager` with `ReactiveUserDetailsService`. Use `WebTestClient` for Reactive HTTP tests; do not plug `DaoAuthenticationProvider` directly into a Reactive pipeline assuming it shares the same contract.
+- **JWT bearer token:** the input credential is a bearer token; test `JwtDecoder`, relevant validators, and the resource server if your goal is to verify real JWT authentication. Request post-processors like `jwt()` pre-populate a user/token for authorization tests and do not prove that JWT signatures were verified.
+- **OAuth2 Login/OIDC:** the flow involves redirects, callbacks, login sessions, and claims from an identity provider. Simulated helpers such as `oauth2Login()`/`oidcLogin()` are appropriate when testing application logic after a user has logged in; testing the full protocol requires different configuration and test classes.
 
-Ví dụ, trong WebFlux dùng HTTP Basic, kiểm thử thất bại ở tầng HTTP có thể viết như sau **khi ứng dụng đã cấu hình Reactive Security và endpoint tương ứng**:
+For example, in WebFlux using HTTP Basic, an HTTP-layer failure test can be written like this **when the application has configured Reactive Security and the corresponding endpoint**:
 
 ~~~java
 webTestClient.get()
@@ -298,28 +298,28 @@ webTestClient.get()
         .expectStatus().isUnauthorized();
 ~~~
 
-Đoạn trên là phương thức bên trong bài test đã được cấp một `WebTestClient` gắn với ứng dụng; không phải kiểm thử trực tiếp `DaoAuthenticationProvider`.
+The snippet above is a method inside a test that already has a `WebTestClient` bound to the application; it is not a direct test of `DaoAuthenticationProvider`.
 
-## 7. Những lỗi thường gặp khi kiểm thử
+## 7. Common Testing Pitfalls
 
-**Dùng @WithMockUser để kết luận chức năng đăng nhập hoạt động.** Bài test có thể xanh ngay cả khi mật khẩu hay provider cấu hình sai. Hãy bổ sung một bài test gọi provider thật và một bài HTTP đi qua filter đăng nhập thực tế.
+**Using @WithMockUser to conclude that login works.** A test can pass even when passwords or providers are misconfigured. Add a test that invokes the real provider and an HTTP test that passes through the actual login filter.
 
-**Tạo Authentication đã xác thực ngay từ đầu.** Constructor `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` biểu thị token đã tin cậy. Đối với kiểm thử đăng nhập bằng mật khẩu, hãy tạo token chưa xác thực và để provider quyết định kết quả.
+**Constructing an already-authenticated Authentication from the start.** The `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` constructor creates a trusted token. For password login tests, create an unauthenticated token and let the provider decide the outcome.
 
-**So sánh BCrypt hash theo chuỗi hoặc mock PasswordEncoder luôn trả true.** Hai lần băm cùng mật khẩu có thể tạo ra chuỗi khác nhau. Dùng `matches(...)` thông qua provider thật, với dữ liệu test được mã hóa một chiều.
+**Comparing BCrypt hashes as strings or mocking PasswordEncoder to always return true.** Hashing the same password twice produces different strings. Use `matches(...)` through the real provider with one-way encoded test data.
 
-**Coi mọi thất bại là 403.** Mật khẩu sai thường dẫn đến `401` khi sử dụng HTTP Basic, còn người dùng đã xác thực nhưng thiếu vai trò thường nhận `403`. Với form login, thất bại xác thực có thể chuyển hướng; cần xác nhận kiểu entry point trước khi đặt assertion.
+**Assuming every failure is 403.** A wrong password typically yields `401` with HTTP Basic, while an authenticated user lacking a role typically receives `403`. With form login, authentication failure may trigger a redirect; confirm the entry point type before writing assertions.
 
-**Chỉ kiểm tra ngoại lệ nhưng không kiểm tra quyền.** Provider có thể xác thực đúng người dùng nhưng trả về authorities sai. Với case thành công, luôn kiểm tra tên principal và quyền quan trọng.
+**Asserting only on exceptions without checking authorities.** A provider might authenticate the right user while returning the wrong authorities. On success cases, always assert both the principal name and key authorities.
 
-**Khẳng định người dùng không tồn tại phải ném UsernameNotFoundException.** Với `DaoAuthenticationProvider`, `hideUserNotFoundExceptions` mặc định được bật, khiến người dùng không tồn tại và mật khẩu sai đều biểu hiện thành `BadCredentialsException`. Không đặt yêu cầu tiết lộ người dùng có tồn tại hay không chỉ để làm test dễ viết hơn.
+**Asserting that a non-existent user must throw UsernameNotFoundException.** In `DaoAuthenticationProvider`, `hideUserNotFoundExceptions` is enabled by default, causing both missing users and wrong passwords to surface as `BadCredentialsException`. Do not require leaking user existence just to make tests easier to write.
 
-**Bỏ qua bảo mật ở tầng HTTP.** Một bài test provider xanh không chứng minh endpoint được bảo vệ; một bài HTTP `POST/PUT/DELETE` trả `403` cũng có thể do CSRF chứ không hẳn do thiếu quyền. Khi kiểm thử thay đổi trạng thái trên Servlet, xem xét token CSRF theo chính sách của ứng dụng, chẳng hạn dùng `csrf()` trong `spring-security-test`.
+**Ignoring HTTP-layer security.** A passing provider test does not prove an endpoint is protected; an HTTP `POST/PUT/DELETE` returning `403` can also be caused by CSRF rather than missing roles. When testing state-changing requests on Servlet, account for CSRF tokens according to application policy, such as using `csrf()` from `spring-security-test`.
 
-**Đưa bí mật thật vào dữ liệu test hay log.** Chỉ dùng tài khoản và mật khẩu giả lập; không in header Basic, token thật hoặc mật khẩu vào thông báo assertion và nhật ký.
+**Putting real secrets in test data or logs.** Use only dummy accounts and passwords; never print Basic headers, real tokens, or passwords in assertion messages or logs.
 
-## 8. Bài thực hành mở rộng
+## 8. Extended Practice
 
-Từ bài test thành phần ở mục 4, hãy bổ sung một tài khoản bị khóa `locked` bằng `User.withUsername(...).accountLocked(true)`, sau đó khẳng định `LockedException` xuất hiện kể cả khi mật khẩu được cung cấp là đúng. Tiếp theo, thêm endpoint chỉ cho `ADMIN` và viết bài MockMvc xác minh `lan` nhận `403`. Cuối cùng, thử thay `httpBasic(...)` bằng `@WithMockUser` rồi giải thích vì sao bài test sau không thể phát hiện mật khẩu sai.
+Starting from the component test in Section 4, add a locked account `locked` using `User.withUsername(...).accountLocked(true)`, then assert that `LockedException` is thrown even when the supplied password is correct. Next, add an endpoint restricted to `ADMIN` and write a `MockMvc` test verifying that `lan` receives `403`. Finally, try replacing `httpBasic(...)` with `@WithMockUser` and explain why the latter test cannot detect a wrong password.
 
-Khi hoàn thành, bộ kiểm thử cần bảo vệ ba điểm độc lập: **xác thực thực sự thành công hoặc thất bại đúng cách; người dùng nhận đúng authorities; HTTP filter và quy tắc truy cập phản hồi đúng hành vi người dùng**. Đây là nền tảng để tiếp tục kiểm thử các hình thức xác thực phức tạp hơn trong Spring Security.
+When finished, your test suite should protect three independent guarantees: **authentication genuinely succeeds or fails as expected; the user receives the right authorities; and HTTP filters and access rules respond accurately to user behavior**. This forms the foundation for testing more complex authentication mechanisms in Spring Security.

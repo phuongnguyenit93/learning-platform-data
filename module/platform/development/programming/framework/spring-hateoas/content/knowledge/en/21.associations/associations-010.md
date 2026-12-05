@@ -1,61 +1,61 @@
-# Thiết kế quan hệ ổn định
+# Designing Stable Relationships
 
-Trong REST API dùng Spring HATEOAS, quan hệ giữa các tài nguyên được công bố qua link và relation. Một đơn hàng có thể liên kết đến khách hàng, các dòng hàng, hóa đơn và lô giao hàng. Client đọc relation để hiểu ý nghĩa của liên kết, rồi dùng `href` để truy cập tài nguyên liên quan. Khi relation có tên và ý nghĩa ổn định, server có thể thay đổi cấu trúc database hoặc cách tổ chức endpoint mà client vẫn điều hướng theo cùng một hợp đồng.
+In a REST API using Spring HATEOAS, relationships between resources are exposed via links and relations. An order can link to its customer, line items, invoice, and shipment. Clients inspect the relation to understand a link's meaning, then use `href` to access the related resource. When relations have stable names and semantics, the server can change database schemas or endpoint organization while clients continue navigating under the same contract.
 
-Thiết kế quan hệ ổn định bắt đầu từ góc nhìn tài nguyên công khai. Quan hệ trong JPA như `@ManyToOne`, `@OneToMany` hoặc tên foreign key chỉ mô tả mô hình lưu trữ và domain. Chúng không tự quyết định relation mà API nên công bố. API cần chọn tên theo ý nghĩa nghiệp vụ, xác định cardinality, quy định khi quan hệ vắng mặt và tạo link đến đúng tài nguyên.
+Designing stable relationships starts from the public resource perspective. JPA relationships like `@ManyToOne`, `@OneToMany`, or foreign key names only describe storage and domain models. They do not dictate which relations the API should expose. The API must choose names based on business semantics, determine cardinality, define behavior when a relationship is absent, and build links to the right resources.
 
-## Quan hệ trong domain và quan hệ trong hypermedia
+## Relationships in the Domain vs. Relationships in Hypermedia
 
-Giả sử một đơn hàng có một khách hàng, nhiều dòng hàng và có thể có một hóa đơn. Ở tầng domain, các quan hệ này có thể được mô hình hóa bằng object reference hoặc foreign key. Ở tầng API, chúng được công bố thành các link có relation:
+Suppose an order has a customer, many line items, and optionally an invoice. At the domain layer, these relationships may be modeled as object references or foreign keys. At the API layer, they are exposed as links with relations:
 
 ```mermaid
 flowchart TD
     O[Order] -->|customer| C[Customer]
     O -->|items| I[Order items collection]
-    O -.->|invoice, nếu đã phát hành| V[Invoice]
+    O -.->|invoice, if issued| V[Invoice]
     O -->|self| O
 ```
 
-| Quan hệ nghiệp vụ | Cardinality thường gặp | Relation API gợi ý |
+| Business relationship | Common cardinality | Suggested API relation |
 | --- | --- | --- |
-| Đơn hàng thuộc về một khách hàng | Nhiều đơn hàng đến một khách hàng | `customer` |
-| Đơn hàng có nhiều dòng hàng | Một đến nhiều | `items` |
-| Đơn hàng có hóa đơn khi đã phát hành | Không hoặc một | `invoice` |
-| Một sản phẩm xuất hiện trong nhiều đơn hàng | Nhiều đến nhiều | `product` từ item; `orders` từ sản phẩm nếu use case cần |
+| An order belongs to a customer | Many orders to one customer | `customer` |
+| An order has many line items | One to many | `items` |
+| An order has an invoice once issued | Zero or one | `invoice` |
+| A product appears in many orders | Many to many | `product` from item; `orders` from product if use case needs it |
 
-Relation API diễn đạt ý nghĩa mà client cần hiểu, không nhất thiết phản chiếu tên thuộc tính Java. Nếu entity có trường `buyerAccount`, API vẫn có thể công bố relation `customer` nếu đó là thuật ngữ ổn định trong hợp đồng. Ngược lại, không nên tự động biến tên field `customerEntity` thành relation chỉ vì nó tồn tại trong code.
+API relations express the semantics clients need to understand, not necessarily Java property names. If an entity has a `buyerAccount` field, the API can still expose the `customer` relation if that is the stable contract term. Conversely, never automatically turn a field named `customerEntity` into a relation just because it exists in code.
 
-Một relation cũng không đồng nghĩa với embedded resource. Link trong `_links.customer` cho client URI để truy cập khách hàng. Nếu response cần kèm tên khách hàng, ứng dụng có thể thêm summary trong `_embedded.customer`. Quyết định embed hay chỉ cung cấp link là quyết định về payload; ý nghĩa của relation `customer` cần nhất quán trong cả hai trường hợp.
+A relation also does not mean an embedded resource. A link in `_links.customer` gives clients the URI to reach the customer. If the response also needs the customer's name, the application can add a summary in `_embedded.customer`. Deciding whether to embed or only provide a link is a payload decision; the meaning of the `customer` relation must remain consistent in both cases.
 
-## Các nguyên tắc giữ relation ổn định
+## Principles for Keeping Relations Stable
 
-Một relation tốt có ngữ nghĩa rõ, không phụ thuộc implementation và được dùng nhất quán:
+A good relation has clear semantics, is implementation-independent, and is used consistently:
 
-- **Theo nghiệp vụ:** dùng `customer`, `items`, `invoice` thay vì tên bảng hoặc tên foreign key.
-- **Ổn định qua refactor:** đổi class `BuyerEntity` thành `Account` không tự làm đổi relation công khai `customer`.
-- **Nhất quán:** cùng một relation luôn dẫn đến cùng một loại tài nguyên hoặc cùng một khả năng.
-- **Đúng cardinality:** relation đơn lẻ và relation collection phải có ý nghĩa rõ ràng.
-- **Không tái sử dụng sai nghĩa:** không đổi relation `customer` để trỏ sang tài khoản thanh toán chỉ vì hai khái niệm được hợp nhất trong database.
-- **Có thể tiến hóa:** thêm relation mới khi có khái niệm mới; không âm thầm đổi ý nghĩa relation mà client cũ đang dùng.
+- **Business-oriented:** use `customer`, `items`, `invoice` instead of table names or foreign key names.
+- **Stable across refactoring:** renaming `BuyerEntity` to `Account` does not silently change the public `customer` relation.
+- **Consistent:** the same relation always leads to the same kind of resource or capability.
+- **Accurate cardinality:** single-item relations and collection relations must have clear semantics.
+- **No semantic overloading:** do not repurpose `customer` to point to a billing account merely because two concepts were merged in the database.
+- **Evolvable:** add a new relation when introducing a new concept; never silently alter the meaning of a relation that existing clients rely on.
 
-Tên relation nên được xem như một phần hợp đồng API. Đổi tên relation có thể làm client không tìm thấy liên kết, dù URI đích vẫn hoạt động. Vì vậy, hãy xem xét thay đổi relation cẩn thận như thay đổi tên trường JSON hoặc media type.
+Relation names should be treated as part of the API contract. Renaming a relation can prevent clients from finding the link even though the target URI still works. Therefore, treat relation changes as carefully as JSON field renames or media type changes.
 
-## Chọn relation chuẩn hay relation mở rộng
+## Choosing Standard vs. Extension Relations
 
-Spring HATEOAS dùng `LinkRelation` để biểu diễn relation của một `Link`. Một số relation phổ biến đã được đăng ký trong IANA, chẳng hạn `self`, `next`, `prev`, `collection` và `item`. Khi ngữ nghĩa phù hợp, dùng relation chuẩn giúp client hiểu liên kết mà không cần tài liệu riêng của API.
+Spring HATEOAS uses `LinkRelation` to represent a `Link`'s relation. Common relations are registered with IANA, such as `self`, `next`, `prev`, `collection`, and `item`. When semantics match, using standard relations lets clients understand links without API-specific documentation.
 
-Với quan hệ đặc thù của domain như `customer`, `invoice` hoặc `items`, API có thể công bố relation mở rộng. Trong hợp đồng cần định danh toàn cục, relation mở rộng nên là URI; HAL CURIE cho phép biểu diễn URI relation bằng tên ngắn có namespace. Một token ngắn như `customer` cũng thường được dùng theo quy ước của API nội bộ, nhưng client chỉ hiểu nó khi hợp đồng đã định nghĩa ý nghĩa đó.
+For domain-specific relationships like `customer`, `invoice`, or `items`, the API can expose extension relations. In contracts needing global identifiers, extension relations should be URIs; HAL CURIEs let you represent URI relations as short namespaced tokens. A short token like `customer` is also commonly used by internal API conventions, though clients only understand it when the contract defines its meaning.
 
-| Loại relation | Ví dụ | Khi dùng |
+| Relation type | Example | When to use |
 | --- | --- | --- |
-| Relation chuẩn IANA | `self`, `next`, `prev` | Khi ý nghĩa đúng với định nghĩa chuẩn. |
-| Relation mở rộng theo quy ước API | `customer`, `items`, `invoice` | Khi domain có thuật ngữ ổn định và được tài liệu hóa. |
-| URI relation | `https://api.example.com/rels/customer` | Khi cần định danh mở rộng có namespace toàn cục. |
-| CURIE | `ex:customer` | Khi HAL cần biểu diễn ngắn gọn relation mở rộng có namespace. |
+| IANA standard relation | `self`, `next`, `prev` | When the meaning strictly matches the standard definition. |
+| API-convention extension relation | `customer`, `items`, `invoice` | When the domain has stable, documented terminology. |
+| URI relation | `https://api.example.com/rels/customer` | When globally namespaced extension identifiers are required. |
+| CURIE | `ex:customer` | When HAL needs concise shorthand for namespaced extension relations. |
 
-Không dùng relation chuẩn chỉ vì tên có vẻ gần nghĩa. Ví dụ, `item` và `collection` có ý nghĩa chuẩn cụ thể; không nên gán chúng cho bất kỳ link nào chỉ vì đích là một item hoặc collection. Hãy chọn relation theo ngữ nghĩa được định nghĩa.
+Do not use standard relations merely because the name sounds close. For instance, `item` and `collection` have specific standard definitions; do not assign them to arbitrary links just because the target happens to be an item or collection. Choose relations by their defined semantics.
 
-Ví dụ HAL có thể khai báo CURIE `ex` để rút gọn relation URI:
+Example HAL declaring a `ex` CURIE to shorten relation URIs:
 
 ```json
 {
@@ -77,13 +77,13 @@ Ví dụ HAL có thể khai báo CURIE `ex` để rút gọn relation URI:
 }
 ```
 
-Client có thể mở rộng `ex:customer` theo CURIE để biết URI relation đầy đủ. CURIE giúp tên relation ngắn gọn trong HAL; nó không thay đổi `href` của tài nguyên đích.
+Clients can expand `ex:customer` via the CURIE to discover the full relation URI. CURIEs keep relation names compact in HAL; they do not alter the target resource's `href`.
 
-## Link relation và embedded relation là hai việc khác nhau
+## Link Relations and Embedded Relations Are Separate Concerns
 
-`withRel("customer")` đặt relation cho một link trong `_links`. `@Relation(itemRelation = ..., collectionRelation = ...)` và `LinkRelationProvider` xác định tên resource khi nó được nhúng trong `_embedded` hoặc khi cần đặt tên collection. Annotation không tự tạo association link.
+`withRel("customer")` sets the relation for a link in `_links`. `@Relation(itemRelation = ..., collectionRelation = ...)` and `LinkRelationProvider` determine a resource's key when embedded inside `_embedded` or when naming a collection. The annotation does not create association links on its own.
 
-Ví dụ kiểu resource có thể khai báo relation cho trường hợp được nhúng:
+Example resource type declaring relations for embedding:
 
 ```java
 import java.util.UUID;
@@ -106,13 +106,13 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Trong khi đó, link đến một đơn hàng hoặc khách hàng vẫn được tạo riêng trong assembler bằng `withSelfRel()` hoặc `withRel("customer")`. Giữ hai cơ chế này tách biệt giúp tránh nhầm tên khóa `_embedded` với relation điều hướng trong `_links`.
+Meanwhile, links to an order or customer are still built explicitly in the assembler using `withSelfRel()` or `withRel("customer")`. Keeping these two mechanisms separate prevents confusing `_embedded` keys with navigation relations in `_links`.
 
-## Tạo association link bằng assembler
+## Building Association Links in Assemblers
 
-Spring HATEOAS cho phép tạo link từ mapping controller bằng `linkTo(...)` và `methodOn(...)`. Assembler chuyển domain object thành representation rồi thêm các link quan hệ.
+Spring HATEOAS builds links from controller mappings using `linkTo(...)` and `methodOn(...)`. An assembler converts a domain object into a representation and attaches relationship links.
 
-DTO đơn hàng chỉ chứa dữ liệu công khai:
+Order DTO containing only public data:
 
 ```java
 import java.math.BigDecimal;
@@ -126,7 +126,7 @@ public record OrderSummary(
 }
 ```
 
-Assembler công bố quan hệ đến khách hàng và collection dòng hàng:
+Assembler exposing relationships to the customer and line-item collection:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -165,36 +165,36 @@ class OrderAssembler
 }
 ```
 
-Các method `one(...)` và `allForOrder(...)` đại diện cho endpoint của ứng dụng. Assembler không ghép chuỗi URL; nó mô tả method controller để Spring HATEOAS tạo URI theo mapping hiện hành.
+The `one(...)` and `allForOrder(...)` methods represent application endpoints. The assembler does not concatenate URL strings; it references controller methods so Spring HATEOAS generates URIs from active mappings.
 
-Trong ví dụ, `customer` là quan hệ đơn lẻ, `items` là collection và `invoice` là quan hệ tùy chọn. Khi hóa đơn chưa được phát hành, link `invoice` không xuất hiện. Nếu hợp đồng cho phép, client hiểu rằng quan hệ hóa đơn hiện chưa khả dụng. Nếu cần phân biệt “chưa có hóa đơn” với “không được phép xem hóa đơn”, hãy mô hình hóa trạng thái rõ trong payload hoặc qua relation/hành động riêng; không nên buộc client suy ra quyền chỉ từ việc thiếu link.
+In this example, `customer` is a singular relationship, `items` is a collection, and `invoice` is an optional relationship. Before an invoice is issued, the `invoice` link does not appear. When the contract allows, clients understand that the invoice relationship is not yet available. If you need to distinguish "no invoice yet" from "not permitted to view invoice", model state explicitly in the payload or via dedicated relations/actions; do not force clients to infer permissions solely from a missing link.
 
-Assembler nên nhận domain object đã được service tải cùng dữ liệu cần thiết. Nếu gọi repository riêng cho từng association trong `toModel`, ánh xạ collection có thể tạo truy vấn N+1. Hãy dùng projection, fetch plan hoặc batch loading phù hợp.
+The assembler should receive domain objects already loaded with required data by the service. Calling separate repositories per association inside `toModel` can trigger N+1 queries when mapping collections. Use projections, fetch plans, or batch loading appropriately.
 
-## Cardinality và cách công bố quan hệ
+## Cardinality and How Relationships Are Exposed
 
-Cardinality của domain association ảnh hưởng đến hình dạng API, nhưng không bắt buộc API phải phản chiếu cấu trúc lưu trữ.
+Domain association cardinality influences API shape, yet does not force the API to mirror storage structures.
 
-| Cardinality | Cách công bố thường dùng | Hành vi khi không có dữ liệu |
+| Cardinality | Common exposure pattern | Behavior when data is absent |
 | --- | --- | --- |
-| Một đến một | Link đơn như `customer` hoặc `invoice`. | Bỏ link nếu association thực sự tùy chọn và hiện không có đích. |
-| Một đến nhiều | Link collection như `items`. | Có thể giữ link collection dù collection rỗng; endpoint trả collection rỗng. |
-| Nhiều đến một | Mỗi resource con có link đơn như `order` hoặc `customer`. | Theo quy tắc nghiệp vụ và quyền truy cập. |
-| Nhiều đến nhiều | Link đến collection liên quan; có thể có resource association riêng. | Collection có thể rỗng hoặc chỉ hiển thị phần người dùng được phép truy cập. |
+| One to one | Single link such as `customer` or `invoice`. | Omit link if association is genuinely optional and currently has no target. |
+| One to many | Collection link such as `items`. | Can retain collection link even when empty; endpoint returns empty collection. |
+| Many to one | Each child resource has a single link such as `order` or `customer`. | Follow business rules and access permissions. |
+| Many to many | Link to related collection; may have dedicated association resources. | Collection may be empty or show only items the user is authorized to access. |
 
-Đối với collection, việc không có phần tử thường không có nghĩa là không có quan hệ. Ví dụ, đơn hàng vẫn có collection `items` dù chưa có dòng hàng; client có thể theo link `items` và nhận một collection rỗng. Với association đơn lẻ tùy chọn như `invoice`, nếu chưa tồn tại hóa đơn thì thường không có URI đích để công bố.
+For collections, having zero elements usually does not mean the relationship is absent. For instance, an order still has an `items` collection even before line items are added; clients can follow the `items` link and receive an empty collection. For an optional singular association such as `invoice`, if no invoice exists yet, there is typically no target URI to expose.
 
-Phân biệt rõ ba trạng thái:
+Distinguish three states clearly:
 
-1. Quan hệ tồn tại và tài nguyên có thể truy cập.
-2. Quan hệ tồn tại nhưng hiện không có item, ví dụ collection rỗng.
-3. Quan hệ không tồn tại, không khả dụng hoặc người dùng hiện tại không được phép truy cập.
+1. The relationship exists and the resource is accessible.
+2. The relationship exists yet currently has no items, such as an empty collection.
+3. The relationship does not exist, is unavailable, or the current user is not authorized to access it.
 
-Đừng dùng cùng một cách biểu diễn cho mọi trạng thái nếu client cần phân biệt chúng. Với quan hệ tùy chọn, có thể thêm trường trạng thái như `invoiceStatus`; với collection, công bố link đến collection và để endpoint trả danh sách rỗng.
+Do not use the same representation for all states if clients need to tell them apart. For optional singular relationships, you can add a status field such as `invoiceStatus`; for collections, expose the link to the collection and let the endpoint return an empty list.
 
-## Association link trong HAL
+## Association Links in HAL
 
-Khi serialize dưới HAL, relation trở thành tên thuộc tính trong `_links`:
+When serialized as HAL, relations become property names inside `_links`:
 
 ```json
 {
@@ -218,37 +218,37 @@ Khi serialize dưới HAL, relation trở thành tên thuộc tính trong `_link
 }
 ```
 
-Client tìm relation `customer` thay vì giả định URL khách hàng luôn có dạng `/api/customers/{id}`. Server có thể đổi endpoint sang `/api/accounts/{id}` hoặc chuyển sang một dịch vụ khác mà client vẫn tìm link theo relation `customer`.
+Clients look up the `customer` relation instead of assuming customer URLs always look like `/api/customers/{id}`. The server can move the endpoint to `/api/accounts/{id}` or to a different service while clients continue locating the link via the `customer` relation.
 
-Nếu API đồng thời nhúng summary khách hàng, response có thể chứa `_embedded.customer` cùng `_links.customer`. Relation giống nhau giúp client nhận biết chúng cùng nói về một association: embedded content là bản tóm tắt, link là đường dẫn đến resource đầy đủ.
+If the API also embeds a customer summary, the response can contain `_embedded.customer` alongside `_links.customer`. Matching relation names tell clients both refer to the same association: embedded content is the summary, while the link points to the full resource.
 
-## Không để relation phụ thuộc schema database
+## Keeping Relations Independent of Database Schemas
 
-Giả sử database ban đầu lưu `order.customer_id`. Sau đó hệ thống thay đổi để khách hàng được quản lý bởi dịch vụ Account, và đơn hàng lưu `account_reference`. Nếu API đã công bố relation `customer`, client vẫn có thể theo relation đó sau khi backend thay đổi cách lưu.
+Suppose the database initially stores `order.customer_id`. Later the system evolves so customers are managed by an Account service, and orders store `account_reference`. Because the API exposed the `customer` relation, clients can still follow that relation after the backend changes its storage.
 
-Một số quy tắc hữu ích:
+Useful rules:
 
-- Không tạo relation trực tiếp từ tên foreign key như `customerId` hoặc `accountRef`.
-- Không công bố tên bảng như `order_customer` hoặc `invoice_record`.
-- Không để tên class persistence như `CustomerJpaEntity` trở thành tên relation.
-- Dùng mapper/assembler để ánh xạ domain association sang resource relation.
-- Giữ URI đích do server tạo và để client theo `href` thay vì tự ghép từ ID.
+- Do not derive relations directly from foreign key names such as `customerId` or `accountRef`.
+- Do not expose table names like `order_customer` or `invoice_record`.
+- Do not let persistence class names such as `CustomerJpaEntity` become relation names.
+- Use mappers/assemblers to translate domain associations into resource relations.
+- Keep target URIs server-generated and have clients follow `href` instead of constructing URIs from IDs.
 
-ID có thể xuất hiện trong payload để hiển thị hoặc tham chiếu, nhưng client không nên cần ID để tái tạo URI. Nếu định danh nội bộ thay đổi, self link và association link vẫn là nguồn điều hướng chính thức.
+IDs can appear in payloads for display or reference, yet clients should not need IDs to reconstruct URIs. Even if internal identifiers change, self links and association links remain the authoritative navigation mechanism.
 
-## Nested URI và canonical URI cho association
+## Nested URIs vs. Canonical URIs for Associations
 
-Một association collection có thể được truy cập qua URI lồng trong tài nguyên cha, ví dụ `/api/orders/{orderId}/items`. Tài nguyên item có thể có self link nested `/api/orders/{orderId}/items/{itemId}` hoặc canonical URI `/api/order-items/{itemId}`.
+An association collection can be accessed through a URI nested under the parent resource, such as `/api/orders/{orderId}/items`. Individual item resources can have a nested self link `/api/orders/{orderId}/items/{itemId}` or a canonical URI `/api/order-items/{itemId}`.
 
-Chọn nested URI khi item chỉ có ý nghĩa trong phạm vi parent hoặc định danh phụ thuộc parent. Chọn canonical URI khi item có vòng đời độc lập và được tham chiếu từ nhiều ngữ cảnh. Dù chọn cách nào, relation `items` từ đơn hàng vẫn giữ ý nghĩa là collection dòng hàng của đơn hàng đó.
+Choose nested URIs when items only make sense within the parent's scope or their identity depends on the parent. Choose canonical URIs when items have an independent lifecycle and are referenced from multiple contexts. Either way, the `items` relation from an order still means that order's collection of line items.
 
-Đổi route không nhất thiết phải đổi relation. Nếu collection items chuyển từ `/api/orders/{id}/items` sang `/api/order-items?orderId={id}`, assembler chỉ cần tạo `href` mới nhưng vẫn dùng relation `items`. Client tiếp tục theo relation mà không cần biết route đã thay đổi.
+Changing a route does not require changing a relation. If the items collection moves from `/api/orders/{id}/items` to `/api/order-items?orderId={id}`, the assembler simply generates the new `href` while keeping the `items` relation. Clients keep following the relation without needing to know the route changed.
 
-## Khi association tự nó là một resource
+## When an Association Itself Is a Resource
 
-Với quan hệ nhiều-nhiều đơn giản, link đến collection liên quan có thể đủ. Nhưng nếu bản thân mối quan hệ có thuộc tính hoặc vòng đời riêng, hãy cân nhắc mô hình hóa nó thành resource.
+For simple many-to-many relationships, a link to the related collection may be enough. However, when the relationship itself has attributes or its own lifecycle, consider modeling it as a resource.
 
-Ví dụ, quan hệ thành viên giữa dự án và người dùng có thể chứa vai trò, ngày tham gia, trạng thái lời mời và người cấp quyền. Thay vì chỉ liên kết `project` với `users`, API có thể công bố collection `memberships`:
+For example, membership between a project and a user can carry role, join date, invitation status, and granter. Instead of only linking `project` to `users`, the API can expose a `memberships` collection:
 
 ```json
 {
@@ -264,7 +264,7 @@ Ví dụ, quan hệ thành viên giữa dự án và người dùng có thể ch
 }
 ```
 
-Một membership có self link riêng và link đến hai đầu quan hệ:
+A membership has its own self link and links to both ends of the relationship:
 
 ```json
 {
@@ -285,17 +285,17 @@ Một membership có self link riêng và link đến hai đầu quan hệ:
 }
 ```
 
-Resource association giúp client đọc hoặc thay đổi thuộc tính của chính mối quan hệ mà không cần biết bảng nối trong database. Đây là lựa chọn phù hợp cho membership, subscription, assignment, enrollment hoặc các quan hệ có trạng thái và hành vi riêng.
+An association resource lets clients read or update properties of the relationship itself without knowing about join tables in the database. This is a clean fit for memberships, subscriptions, assignments, enrollments, or any relationship with its own state and behavior.
 
-## Relation không phải cơ chế phân quyền
+## Relations Are Not an Authorization Mechanism
 
-Assembler có thể chỉ công bố link hành động khi thao tác phù hợp với trạng thái và quyền của người dùng. Ví dụ, link `cancel` chỉ xuất hiện khi đơn hàng đang chờ xử lý và người dùng có quyền hủy. Tuy nhiên, việc không thấy link không thay thế kiểm tra bảo mật tại endpoint.
+Assemblers may expose action links only when operations match resource state and user permissions. For example, a `cancel` link appears only while the order is pending and the user is permitted to cancel. However, hiding a link does not replace security checks at the endpoint.
 
-Server phải xác thực, phân quyền và kiểm tra lại trạng thái mỗi khi client theo link. Quyền có thể thay đổi giữa lúc representation được tạo và lúc request được gửi. Không đưa association link đến dữ liệu nhạy cảm chỉ vì quan hệ tồn tại trong database; chỉ công bố resource mà người dùng hiện tại được phép khám phá.
+The server must authenticate, authorize, and re-check state whenever a client follows a link. Permissions can change between representation generation and request execution. Do not expose association links to sensitive data merely because a relationship exists in the database; only expose resources the current user is permitted to discover.
 
-## Kiểm thử hợp đồng association
+## Testing Association Contracts
 
-Kiểm thử response HAL nên xác nhận relation có mặt đúng lúc, trỏ đến tài nguyên đúng loại và giữ nguyên ý nghĩa qua các thay đổi implementation. Ví dụ với MockMvc:
+HAL response tests should assert that relations appear when expected, point to the right resource types, and preserve their semantics across implementation changes. Example with MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -338,38 +338,38 @@ class OrderAssociationTest {
 }
 ```
 
-Fixture cần có đơn hàng `o-42` với khách hàng và collection items, cùng đơn hàng `o-43` chưa có hóa đơn. Các test này kiểm tra relation, không khóa hợp đồng vào một hostname cụ thể. Có thể bổ sung bước đọc `href` từ response rồi gọi URI đó để xác nhận link dẫn đến tài nguyên đúng loại. Cách kiểm thử này xác minh cả relation lẫn khả năng điều hướng thực tế.
+Test fixtures need order `o-42` with a customer and items collection, plus order `o-43` without an invoice. These tests verify relations without locking the contract to a specific hostname. You can add a step that extracts `href` from the response and requests that URI to confirm the link leads to the right resource type. That verifies both the relation and actual navigation.
 
-Các kiểm thử nên có thêm:
+Additional tests to include:
 
-- Collection `items` rỗng vẫn có link nếu endpoint collection luôn tồn tại.
-- Relation `invoice` xuất hiện khi hóa đơn được phát hành và biến mất khi association không còn khả dụng.
-- Người dùng thiếu quyền không nhận link đến association nhạy cảm.
-- Thay đổi route không làm thay đổi relation công khai.
-- Relation mở rộng hoặc CURIE được serialize theo cấu hình HAL đã công bố.
-- Client có thể theo association link mà không tự ghép URI từ ID.
+- An empty `items` collection still has a link if the collection endpoint always exists.
+- The `invoice` relation appears once an invoice is issued and disappears when the association is unavailable.
+- Unauthorized users do not receive links to sensitive associations.
+- Changing routes does not change public relations.
+- Extension relations or CURIEs serialize according to the published HAL configuration.
+- Clients can follow association links without building URIs from IDs.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Fix |
 | --- | --- | --- |
-| Dùng tên field hoặc foreign key làm relation | Client phụ thuộc vào mô hình persistence. | Chọn relation theo thuật ngữ nghiệp vụ. |
-| Đổi relation khi refactor class | Client cũ không tìm được link. | Cố định relation bằng hợp đồng và test. |
-| Dùng cùng một relation cho hai ý nghĩa | Client không thể phân biệt tài nguyên đích. | Chọn relation riêng, không tái sử dụng sai nghĩa. |
-| Nhầm relation với `@Relation` của embedded model | Mong annotation tự tạo link trong `_links`. | Dùng `withRel` để tạo link; `@Relation` đặt tên embedded resource. |
-| Bỏ link collection khi collection rỗng | Client không thể khám phá endpoint collection. | Giữ link collection nếu endpoint vẫn tồn tại và được phép truy cập. |
-| Nhúng association thay vì công bố link trong mọi trường hợp | Response lớn và dữ liệu dễ lỗi thời. | Chọn embed theo nhu cầu; luôn cân nhắc link đến resource đầy đủ. |
-| Coi link là quyền truy cập | Endpoint có thể bị gọi trực tiếp trái quyền. | Kiểm tra quyền tại server cho từng request. |
+| Using field names or foreign keys as relations | Clients depend on the persistence model. | Choose relations based on business terminology. |
+| Changing relations when refactoring classes | Existing clients cannot find links. | Lock relations with contracts and tests. |
+| Reusing one relation for two meanings | Clients cannot distinguish target resources. | Pick distinct relations; never overload semantics. |
+| Confusing link relations with `@Relation` on embedded models | Expecting `@Relation` to emit links in `_links`. | Use `withRel` for links; `@Relation` names embedded resources. |
+| Omitting collection links when collections are empty | Clients cannot discover the collection endpoint. | Keep collection links if the endpoint still exists and is accessible. |
+| Embedding associations instead of exposing links everywhere | Large responses and easily stale data. | Embed based on need; always consider links to full resources. |
+| Treating links as access permissions | Endpoints can be called directly without authorization. | Enforce permissions on the server for every request. |
 
-## Nguyên tắc thiết kế
+## Design Guidelines
 
-- Đặt relation theo ý nghĩa nghiệp vụ, độc lập với entity, bảng và foreign key.
-- Giữ relation ổn định khi thay đổi route hoặc cấu trúc persistence.
-- Dùng relation chuẩn IANA khi ngữ nghĩa phù hợp; dùng relation mở rộng có quy ước hoặc URI namespace khi cần.
-- Phân biệt link relation trong `_links` với item/collection relation của `_embedded`.
-- Thể hiện cardinality và trạng thái tùy chọn nhất quán.
-- Mô hình hóa association thành resource riêng khi mối quan hệ có thuộc tính hoặc vòng đời riêng.
-- Tạo link bằng Spring HATEOAS và kiểm thử relation cùng khả năng theo link.
-- Chỉ công bố các quan hệ phù hợp với quyền hiện tại; endpoint luôn kiểm tra quyền lại.
+- Name relations by business meaning, independent of entities, tables, and foreign keys.
+- Keep relations stable when routes or persistence structures change.
+- Use standard IANA relations when semantics match; use documented extension relations or namespaced URIs when needed.
+- Distinguish link relations in `_links` from item/collection relations in `_embedded`.
+- Express cardinality and optional states consistently.
+- Model associations as standalone resources when the relationship has its own attributes or lifecycle.
+- Generate links with Spring HATEOAS and test both relations and link traversal.
+- Expose only relationships allowed by current permissions; endpoints must always re-check authorization.
 
-Thiết kế quan hệ ổn định giúp client hiểu đồ thị tài nguyên bằng ý nghĩa nghiệp vụ thay vì chi tiết triển khai. Khi relation giữ nguyên ngữ nghĩa và server công bố URI qua link, backend có thể đổi schema, class hoặc route mà client vẫn khám phá được các tài nguyên liên quan theo cùng một hợp đồng hypermedia.
+Designing stable relationships helps clients understand the resource graph through business semantics rather than implementation details. When relations preserve their meaning and the server publishes URIs via links, the backend can change schemas, classes, or routes while clients continue discovering related resources under the same hypermedia contract.

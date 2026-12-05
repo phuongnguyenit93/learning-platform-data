@@ -1,46 +1,46 @@
-# Connection pool cho metadata trong Spring Batch JobRepository
+# Connection Pool for Metadata in Spring Batch JobRepository
 
-Khi một Spring Batch job xử lý hàng triệu item, nhiều người tập trung vào `ItemReader`, `ItemProcessor`, `ItemWriter` và số worker mà quên rằng **JobRepository cũng phải truy cập database thường xuyên**. Mỗi lần tạo `JobExecution`, cập nhật `StepExecution`, ghi `ExecutionContext` hoặc tra cứu trạng thái đều có thể cần connection tới metadata database. Nếu connection pool dành cho repository bị cạn, toàn job có thể chậm, báo timeout hoặc không cập nhật được checkpoint **ngay cả khi database nghiệp vụ và worker vẫn đủ năng lực**.
+When a Spring Batch job processes millions of items, many developers focus on `ItemReader`, `ItemProcessor`, `ItemWriter`, and worker count while forgetting that **JobRepository must also access the database frequently**. Every `JobExecution` creation, `StepExecution` update, `ExecutionContext` write, or status lookup can require a connection to the metadata database. If the repository's connection pool is exhausted, the entire job can slow down, time out, or fail to persist checkpoints **even when the business database and workers still have plenty of capacity**.
 
-Bài thuộc chương **JobRepository** của module **SPRING_BATCH_SCALING_OPERATIONS**. Ta sẽ thiết kế và định cỡ connection pool cho metadata trong Spring Batch 5.x/Spring Boot 3.x, phân biệt pool metadata với pool nghiệp vụ, phân tích hành vi khi tăng multi-threaded step, parallel steps, local/remote partitioning, retry/restart, rồi xây dựng cách quan sát và kiểm thử dựa trên tải thực tế.
+This lesson belongs to the **JobRepository** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. We will design and size the metadata connection pool in Spring Batch 5.x/Spring Boot 3.x, distinguish the metadata pool from the business pool, analyze behavior as multi-threaded steps, parallel steps, local/remote partitioning, and retry/restart scale up, and establish observability and load testing based on realistic workloads.
 
-**Ý chính:** Pool metadata không cần “càng lớn càng tốt”; nó cần **đủ số connection đang được dùng đồng thời**, trong ngân sách database và với transaction/checkpoint nhất quán. Mọi con số trong ví dụ đều là số giả định để tính toán và phải đo lại trước production.
+**Key point:** A metadata pool does not need to be "the bigger, the better"; it needs **enough connections for actual concurrent usage**, within the database's connection budget and with consistent transactions/checkpoints. All numbers in examples are illustrative assumptions for calculation and must be measured before production.
 
-## 1. Metadata connection pool phục vụ những thao tác nào?
+## 1. Which operations does the metadata connection pool serve?
 
-`JobRepository` lưu trạng thái thực thi và dữ liệu checkpoint. Với repository JDBC, các thao tác này đọc/ghi các bảng metadata chuẩn của Spring Batch.
+`JobRepository` persists execution state and checkpoint data. With a JDBC repository, these operations read/write Spring Batch's standard metadata tables.
 
-| Nhóm thao tác | Ví dụ | Tác động lên pool |
+| Operation group | Examples | Impact on pool |
 | --- | --- | --- |
-| Khởi chạy job | Tìm/tạo `JobInstance`, tạo `JobExecution`, lưu parameters | Burst connection lúc scheduler kích hoạt nhiều job |
-| Tạo step | Tạo `StepExecution` và context ban đầu | Tăng theo số flow/partition |
-| Chạy chunk | Cập nhật counters/status và `ExecutionContext` gần các ranh giới commit | Tăng theo số chunk đã xử lý và cấu hình lưu state |
-| Kết thúc step/job | Cập nhật `BatchStatus`, `ExitStatus`, timestamp | Có thể bị trễ nếu hết connection |
-| Restart | Tìm execution trước, đọc checkpoint, tạo execution tiếp theo hợp lệ | Đòi metadata bền vững, đầy đủ |
-| Theo dõi tiến độ | `JobExplorer`, dashboard, API kiểm tra job | Tạo read load, có thể cùng tranh pool |
-| Remote partitioning | Nhiều worker đọc/update `StepExecution` và `ExecutionContext` | Tổng connection demand trên **nhiều JVM** |
+| Job launch | Look up/create `JobInstance`, create `JobExecution`, save parameters | Connection burst when schedulers trigger many jobs |
+| Step creation | Create `StepExecution` and initial context | Scales with number of flows/partitions |
+| Chunk execution | Update counters/status and `ExecutionContext` near commit boundaries | Scales with processed chunk count and state-saving settings |
+| Step/job completion | Update `BatchStatus`, `ExitStatus`, timestamps | Can stall if connections are exhausted |
+| Restart | Look up prior execution, read checkpoint, create next valid execution | Requires durable, complete metadata |
+| Progress monitoring | `JobExplorer`, dashboards, job inspection APIs | Generates read load, may contend for the same pool |
+| Remote partitioning | Multiple workers read/update `StepExecution` and `ExecutionContext` | Aggregate connection demand across **multiple JVMs** |
 
-Các bảng thường gặp:
+Common tables:
 
-- `BATCH_JOB_INSTANCE` — identity của job name + identifying JobParameters.
-- `BATCH_JOB_EXECUTION` và `BATCH_JOB_EXECUTION_PARAMS` — những lần chạy và tham số.
-- `BATCH_STEP_EXECUTION` — counters, status, timestamps của step/partition.
-- `BATCH_JOB_EXECUTION_CONTEXT` và `BATCH_STEP_EXECUTION_CONTEXT` — checkpoint/state phục vụ restart.
+- `BATCH_JOB_INSTANCE` — identity of job name + identifying JobParameters.
+- `BATCH_JOB_EXECUTION` and `BATCH_JOB_EXECUTION_PARAMS` — run attempts and parameters.
+- `BATCH_STEP_EXECUTION` — counters, status, timestamps of steps/partitions.
+- `BATCH_JOB_EXECUTION_CONTEXT` and `BATCH_STEP_EXECUTION_CONTEXT` — checkpoints/state for restarts.
 
-**Không đồng nhất một chunk với một connection mới.** Pool tái sử dụng các connection; số lần borrow/release phụ thuộc transaction manager, phạm vi transaction, JDBC driver và cách Spring Batch cập nhật metadata. Hãy đo *connection checkout duration* và *acquisition latency*, không chỉ đếm row trong các bảng.
+**Do not equate one chunk with one new connection.** Pools reuse connections; actual borrow/release frequency depends on the transaction manager, transaction scope, JDBC driver, and how Spring Batch updates metadata. Measure *connection checkout duration* and *acquisition latency*, rather than just counting table rows.
 
-## 2. Phân biệt database, DataSource, pool và transaction manager
+## 2. Distinguishing database, DataSource, pool, and transaction manager
 
-Bốn khái niệm liên quan nhưng không giống nhau:
+Four related but distinct concepts:
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 | --- | --- |
-| **Database** | Máy chủ/cluster lưu schema metadata, chịu giới hạn connections, CPU, IOPS, locks và transaction |
-| **DataSource** | Abstraction cung cấp JDBC Connection cho repository/ứng dụng |
-| **Connection pool** (ví dụ HikariCP) | Giữ và cấp lại một số lượng connection hữu hạn, quản lý timeout/lifetime |
-| **PlatformTransactionManager** | Mở/commit/rollback transaction và ràng buộc connection theo execution context/thread thích hợp |
+| **Database** | Server/cluster storing the metadata schema, constrained by connections, CPU, IOPS, locks, and transactions |
+| **DataSource** | Abstraction supplying JDBC Connections to the repository/application |
+| **Connection pool** (e.g., HikariCP) | Maintains and lends a bounded number of connections, managing timeouts/lifetimes |
+| **PlatformTransactionManager** | Begins/commits/rolls back transactions and binds connections to the appropriate execution context/thread |
 
-Trong Spring Batch 5.x, `JobRepository` dùng DataSource/transaction manager do hạ tầng được cấu hình. Còn `chunk(size, transactionManager)` lựa chọn transaction manager cho việc xử lý chunk; hai cấu hình **có thể trỏ cùng hoặc khác DataSource**.
+In Spring Batch 5.x, `JobRepository` uses the configured infrastructure DataSource/transaction manager. Meanwhile, `chunk(size, transactionManager)` selects the transaction manager for chunk processing; the two configurations **can point to the same or different DataSources**.
 
 ```mermaid
 flowchart TD
@@ -49,104 +49,104 @@ flowchart TD
     MDS --> MDB[("BATCH_* tables")]
     S["Chunk Step"] --> TM["Chunk transaction manager"]
     TM --> BDS["Business DataSource + pool"]
-    BDS --> BDB[("Bảng nghiệp vụ")]
+    BDS --> BDB[("Business tables")]
     S --> JR
 ```
 
-Sơ đồ diễn tả trường hợp **tách pool**. Trong hệ thống đơn giản, `MDS` và `BDS` có thể là cùng một DataSource/pool. Tên bean, loại transaction manager và việc dùng cùng physical DB phải được kiểm tra trong runtime, không suy từ tên repository.
+This diagram illustrates the **separate-pool** setup. In simpler systems, `MDS` and `BDS` can be the exact same DataSource/pool. Verify bean names, transaction manager types, and whether the same physical DB is shared at runtime rather than guessing from repository names.
 
-Một điều cần tránh: nếu bạn nghĩ đã tạo pool metadata riêng nhưng repository thực tế vẫn inject DataSource mặc định, mọi sizing và metric theo pool “riêng” sẽ gây kết luận sai.
+One pitfall to avoid: if you think you created a separate metadata pool while the repository actually still injects the default DataSource, all sizing and metrics on the "dedicated" pool will lead to false conclusions.
 
-## 3. Cách một pool JDBC hoạt động khi có nhiều step
+## 3. How a JDBC pool behaves with multiple steps
 
-Giả sử HikariCP có `maximumPoolSize=8`:
+Suppose HikariCP has `maximumPoolSize=8`:
 
-1. Khi một thao tác cần JDBC connection, thread yêu cầu từ Hikari.
-2. Nếu có connection rảnh, thread nhận connection và thực thi truy vấn/transaction.
-3. Nếu đã có 8 connection đang được dùng, thread đến sau **đợi connection được trả lại**.
-4. Nếu chờ quá `connectionTimeout`, pool có thể ném lỗi lấy connection (thường thấy thông báo kiểu “Connection is not available, request timed out”).
-5. Nếu connection được trả lại trước timeout, thread tiếp tục; connection không bị đóng/mở vật lý cho mỗi lần borrow.
+1. When an operation needs a JDBC connection, the thread requests one from Hikari.
+2. If an idle connection is available, the thread borrows it and runs the query/transaction.
+3. If all 8 connections are currently in use, subsequent threads **wait for a connection to be returned**.
+4. If waiting exceeds `connectionTimeout`, the pool throws a connection acquisition error (commonly messages like "Connection is not available, request timed out").
+5. If a connection returns before timeout, the thread proceeds; physical connections are not opened/closed on every borrow.
 
-Điều này đặt ra hai khái niệm:
+This introduces two concepts:
 
-- **Active connections**: connection đã được lấy khỏi pool; không nhất thiết đang chạy SQL. Một connection giữ trong transaction “idle in transaction” vẫn chiếm slot.
-- **Pending threads**: thread đang chờ pool cấp connection. Pending kéo dài cho thấy demand vượt khả năng cấp connection trong thời gian quan sát, nhưng chưa đủ kết luận có nên tăng pool.
+- **Active connections**: connections currently checked out from the pool; not necessarily executing SQL. A connection sitting "idle in transaction" still occupies a slot.
+- **Pending threads**: threads waiting for the pool to grant a connection. Sustained pending threads show demand exceeds pool supply during that window, though that alone is not enough to conclude you should enlarge the pool.
 
-Nếu pending lớn **và** database CPU/IO còn nhiều dư địa, pool có thể quá nhỏ hoặc connection bị giữ quá lâu. Nếu pending lớn **và** database đã bão hòa, tăng pool có thể khiến số query tranh tài nguyên nhiều hơn, latency tệ hơn.
+If pending is high **and** database CPU/IO has ample headroom, the pool may be too small or connections are held too long. If pending is high **and** the database is already saturated, increasing the pool can send more competing queries to the DB and worsen latency.
 
-**Pool timeout khác query timeout:** `connectionTimeout` đo thời gian đợi **mượn connection**. Nó không giới hạn tổng thời gian SQL chạy, lock wait, HTTP call, hay thời gian transaction giữ connection.
+**Pool timeout differs from query timeout:** `connectionTimeout` bounds the wait to **borrow a connection**. It does not cap total SQL execution time, lock waits, HTTP calls, or how long a transaction holds a connection.
 
-## 4. Metadata dùng chung pool với nghiệp vụ hay tách riêng?
+## 4. Should metadata share a pool with business logic or use a separate pool?
 
-Hai phương án đều hợp lệ, tùy tài nguyên và yêu cầu nhất quán.
+Both approaches are valid depending on resources and consistency needs.
 
-| Tiêu chí | Một pool dùng chung | Pool metadata riêng |
+| Criterion | Single shared pool | Dedicated metadata pool |
 | --- | --- | --- |
-| Độ phức tạp | Ít bean, dễ cấu hình | Phải quản lý hai DataSource/transaction managers |
-| Ngân sách connection | Một mức giới hạn chung | Có thể phân bổ riêng hạn mức metadata và nghiệp vụ |
-| Cô lập quá tải | Writer có thể chiếm pool khiến metadata không lấy được connection | Giảm tác động của writer saturation lên metadata |
-| Tính nhất quán transaction | Khi cùng DB/transaction manager, một số cập nhật có thể chia sẻ phạm vi transaction | Metadata và nghiệp vụ ở hai transaction độc lập nếu dùng hai DS/TM |
-| Quan sát | Khó tách acquisition latency metadata và business | Metrics/tên pool riêng rõ ràng |
-| Triển khai nhỏ | Thường đơn giản, đủ tốt | Có thể thêm phức tạp không đáng kể |
-| Triển khai nhiều partition/worker | Phải kiểm soát tác động chéo của concurrency | Có thể phân vùng pool theo loại workload |
+| Complexity | Fewer beans, simpler setup | Must manage two DataSources/transaction managers |
+| Connection budget | One shared cap | Separate quotas for metadata vs. business |
+| Overload isolation | Writers can monopolize the pool and starve metadata | Reduces impact of writer saturation on metadata |
+| Transaction consistency | When sharing DB/TM, updates can participate in one transaction scope | Metadata and business run in separate transactions if using two DS/TMs |
+| Observability | Hard to separate metadata vs. business acquisition latency | Distinct pool names and metrics |
+| Small deployments | Usually simple and sufficient | May add unnecessary complexity |
+| Multi-partition/worker deployments | Must control cross-workload concurrency impact | Can partition pool budgets by workload type |
 
-**Lợi ích của tách pool:** Có một ngưỡng riêng để JobRepository vẫn lấy connection khi pool writer đang bận. Chẳng hạn pool metadata 8 và pool business 24 giúp dashboard dễ phân biệt bottleneck.
+**Benefit of separating pools:** Keeps a dedicated reservation so JobRepository can still obtain connections when the writer pool is busy. For example, a metadata pool of 8 and a business pool of 24 make dashboard bottleneck diagnosis clear.
 
-**Giới hạn của tách pool:** Nếu cả hai DataSource vẫn trỏ về **cùng PostgreSQL server**, chúng vẫn chia sẻ CPU, IOPS, locks, WAL và `max_connections`. Tách pool không “tạo thêm” công suất database.
+**Limit of separating pools:** If both DataSources still point to **the same PostgreSQL server**, they still share CPU, IOPS, locks, WAL, and `max_connections`. Splitting pools does not "create" extra database capacity.
 
-**Đổi lại về transaction:** Khi metadata và data business đi qua hai connection/transaction manager độc lập, commit dữ liệu và commit checkpoint **không mặc nhiên nguyên tử**. Một chunk có thể đã ghi dữ liệu đích nhưng chưa cập nhật metadata; restart có thể xử lý lại. Vì vậy, quyết định tách pool phải đi cùng idempotent writer và kiểm thử recovery.
+**Transaction trade-off:** When metadata and business data go through two independent connections/transaction managers, data commits and checkpoint commits **are not automatically atomic**. A chunk may write target data before metadata updates; a restart can reprocess it. Therefore, separating pools must be paired with idempotent writers and recovery testing.
 
-## 5. Khi nào nên ưu tiên pool riêng cho JobRepository?
+## 5. When should a dedicated pool for JobRepository be preferred?
 
-Có thể xem xét pool riêng nếu:
+Consider a dedicated pool when:
 
-- Worker thực hiện SQL nghiệp vụ lâu, giữ nhiều connection trong transaction, làm metadata bị chờ.
-- Tốc độ cập nhật JobRepository khác rõ rệt so với tốc độ reader/writer hoặc có read-only dashboard poll thường xuyên.
-- Nhiều JobExecution/StepExecution chạy đồng thời và cần tránh “noisy neighbor” trên pool ứng dụng.
-- Có nhiều DataSource sẵn có và kiến trúc đã chuẩn hóa transaction manager riêng cho metadata.
-- Muốn đặt giới hạn và alert cho repository độc lập với hệ thống đích.
-- Remote partitioning có một metadata DB chung nhưng các worker lại sử dụng database nguồn/đích khác nhau.
+- Workers execute slow business SQL, holding many connections in transactions and starving metadata.
+- JobRepository update rates differ sharply from reader/writer patterns, or read-only dashboards poll frequently.
+- Multiple JobExecutions/StepExecutions run concurrently and must avoid "noisy neighbor" effects on the application pool.
+- Multiple DataSources already exist and the architecture standardizes a separate transaction manager for metadata.
+- You want separate limits and alerting for the repository independent of target systems.
+- Remote partitioning shares one metadata DB while workers read/write different source/target databases.
 
-Ngược lại, với job một thread, một database, commit interval đủ lớn và pool chưa từng có pending/timeout, **chưa có lý do bắt buộc** phải tách pool.
+Conversely, for a single-threaded, single-database job with a reasonable commit interval and zero pending/timeout waits, **there is no mandatory reason** to split pools.
 
-Tách pool cũng **không sửa được** tình huống cùng một row StepExecution bị nhiều thread cập nhật sai; đó có thể là vấn đề optimistic locking/thread safety. Không coi pool riêng là biện pháp bảo đảm exactly-once.
+Separating pools also **does not fix** multiple threads improperly updating the same StepExecution row; that is an optimistic locking/thread safety issue. Never treat a dedicated pool as a guarantee of exactly-once execution.
 
-## 6. Những tham số HikariCP liên quan nhất
+## 6. Most relevant HikariCP parameters
 
-Với HikariCP, cần hiểu thông số trước khi tối ưu:
+With HikariCP, understand each parameter before tuning:
 
-| Tham số | Ý nghĩa | Lưu ý thực hành |
+| Parameter | Meaning | Practical note |
 | --- | --- | --- |
-| `maximumPoolSize` | Số connection tối đa được pool quản lý, tính trên **mỗi JVM/pool instance** | Giới hạn concurrency, không phải throughput guarantee |
-| `minimumIdle` | Số connection idle pool cố gắng duy trì | Nếu không đặt, Hikari thường hoạt động gần kiểu fixed-size pool; điều chỉnh theo profile workload |
-| `connectionTimeout` | Thời gian tối đa chờ lấy connection từ pool | Không nhầm với SQL/query/transaction timeout |
-| `validationTimeout` | Giới hạn thời gian kiểm tra connection còn hợp lệ | Thường cần thấp hơn `connectionTimeout` |
-| `idleTimeout` | Khoảng idle trước khi connection thừa có thể bị thu hồi | Có ý nghĩa khi pool cho phép `minimumIdle < maximumPoolSize` |
-| `maxLifetime` | Giới hạn tuổi connection trước khi pool thay mới theo lifecycle | Nên ngắn hơn thời gian cắt connection của DB/proxy, có dư địa |
-| `keepaliveTime` | Tác vụ kiểm tra/giữ sống connection idle theo điều kiện của Hikari | Không thay thế cấu hình network timeout |
-| `poolName` | Tên pool để log/metric phân biệt | Đặt tên riêng metadata và business |
-| `leakDetectionThreshold` | Log cảnh báo connection bị giữ quá ngưỡng | Hữu ích khi chẩn đoán, có thể cảnh báo giả với transaction dài |
+| `maximumPoolSize` | Maximum connections managed by the pool **per JVM/pool instance** | Caps concurrency, not a throughput guarantee |
+| `minimumIdle` | Minimum idle connections the pool tries to maintain | When unset, Hikari typically behaves like a fixed-size pool; adjust per workload profile |
+| `connectionTimeout` | Max wait time to acquire a connection from the pool | Do not confuse with SQL/query/transaction timeouts |
+| `validationTimeout` | Timeout for validating whether a connection is alive | Normally must be lower than `connectionTimeout` |
+| `idleTimeout` | Idle duration before excess connections may be retired | Relevant only when `minimumIdle < maximumPoolSize` |
+| `maxLifetime` | Max connection age before lifecycle replacement | Should be shorter than DB/proxy idle/max cutoffs with headroom |
+| `keepaliveTime` | Periodic check/keepalive for idle connections per Hikari rules | Does not replace network timeout tuning |
+| `poolName` | Pool name distinguishing logs/metrics | Name metadata and business pools distinctly |
+| `leakDetectionThreshold` | Logs warning when a connection is held beyond threshold | Useful for diagnostics; can trigger false alarms on long transactions |
 
-**Không set số lớn tùy tiện.** `maximumPoolSize=200` trên 10 pod có thể tạo trần 2.000 database connections dù từng pod hiếm khi sử dụng hết. PostgreSQL còn cần connections cho ứng dụng khác, replication/maintenance, admin và các tác vụ hệ thống.
+**Do not set arbitrarily large numbers.** `maximumPoolSize=200` across 10 pods creates a ceiling of 2,000 database connections even if individual pods rarely use them all. PostgreSQL also reserves connections for other apps, replication/maintenance, admins, and system tasks.
 
-**Không đặt `maxLifetime` quá ngắn** khiến pool đóng/tạo lại liên tục, gây kết nối TLS/auth và CPU overhead. Ngược lại, lifetime quá dài so với timeout của DB/proxy có thể làm connection bị cắt từ phía server giữa hai lần dùng. Chọn theo hạ tầng thật, theo dõi connection creation/eviction và lỗi.
+**Do not set `maxLifetime` too short**, causing constant connection churn, TLS/auth handshakes, and CPU overhead. Conversely, a lifetime longer than DB/proxy timeouts lets the server drop connections mid-use. Match real infrastructure and monitor connection creation/eviction and errors.
 
-## 7. Công thức định cỡ sơ bộ bằng concurrency và Little's Law
+## 7. Preliminary sizing using concurrency and Little's Law
 
-Đặt:
+Let:
 
-- `λ_meta`: tốc độ các thao tác cần checkout connection cho metadata, giao dịch/giây.
-- `t_hold`: thời gian trung bình một connection bị giữ trong mỗi thao tác, giây.
-- `U_target`: mức sử dụng pool mục tiêu để chừa headroom (ví dụ 0,7).
-- `P`: số connection tối đa cho pool metadata ở **một JVM**.
+- `λ_meta`: rate of operations checking out a metadata connection, in transactions/sec.
+- `t_hold`: average time a connection is held per operation, in seconds.
+- `U_target`: target pool utilization leaving headroom (e.g., 0.7).
+- `P`: maximum metadata pool connections in **one JVM**.
 
-Với mô hình tải tương đối đều, số connection đồng thời đang được sử dụng trung bình xấp xỉ:
+For a relatively steady workload, the average number of concurrently active connections is roughly:
 
 \[
 L_{\mathrm{active}}\approx\lambda_{\mathrm{meta}}\times t_{\mathrm{hold}}
 \]
 
-Một điểm xuất phát để benchmark:
+A starting baseline for benchmarking:
 
 \[
 P_{\mathrm{baseline}}\gtrsim
@@ -154,60 +154,60 @@ P_{\mathrm{baseline}}\gtrsim
 {U_{\mathrm{target}}} \right\rceil
 \]
 
-Đây **không phải công thức bảo đảm không timeout**. Nó chưa phản ánh burst, P95/P99, các loại transaction khác nhau, connection giữ quá lâu hoặc nhiều thread lấy hơn một connection. Phải kiểm thử bằng phân phối tải và pool metrics thực tế.
+This is **not a zero-timeout guarantee formula**. It does not capture bursts, P95/P99 tails, varying transaction types, long-held connections, or threads borrowing more than one connection. Validate with realistic load distributions and pool metrics.
 
-### Ví dụ một pod
+### Single-pod example
 
-Đo được 240 lượt checkout metadata/giây, mỗi connection được giữ trung bình 25 ms:
-
-\[
-L_{\mathrm{active}}=240\times0,025=6
-\]
-
-Nếu mong muốn mức sử dụng trung bình không quá 75%:
+Suppose we measure 240 metadata checkouts/sec, each holding a connection for an average of 25 ms:
 
 \[
-P_{\mathrm{baseline}}\approx\lceil 6/0,75\rceil=8
+L_{\mathrm{active}}=240\times0.025=6
 \]
 
-Có thể bắt đầu thử `maximumPoolSize=8`, rồi benchmark ở 8, 10, 12 với cùng job/concurrency, theo dõi `pending`, acquisition P95, transaction duration và DB CPU/IO.
+If we target average utilization no higher than 75%:
 
-**Điều cần xác minh trước tiên:** `λ_meta` phải được đo ở **pool đó**, không lấy số chunk/giây từ toàn cluster rồi áp cho một JVM. Và `t_hold` phải tính thời gian connection thực sự bị checkout, không chỉ duration một câu SQL.
+\[
+P_{\mathrm{baseline}}\approx\lceil 6/0.75\rceil=8
+\]
 
-## 8. Ngân sách connection toàn cluster quan trọng hơn số ở một pod
+You can start testing with `maximumPoolSize=8`, then benchmark 8, 10, and 12 under identical job concurrency while tracking `pending`, acquisition P95, transaction duration, and DB CPU/IO.
 
-Nếu có nhiều instance cùng truy cập metadata DB, tổng trần connection từ ứng dụng:
+**Verify first:** `λ_meta` must be measured on **that specific pool**, not by taking cluster-wide chunks/sec and applying it to one JVM. And `t_hold` must measure full connection checkout duration, not just a single SQL statement duration.
+
+## 8. Cluster-wide connection budget matters more than one pod's number
+
+When multiple instances share the metadata DB, the total connection ceiling from the application tier is:
 
 \[
 P_{\mathrm{cluster,max}}=
 \sum_{i=1}^{n}N_i\times P_i
 \]
 
-Với `N_i` là số instance thuộc nhóm i và `P_i` là `maximumPoolSize` của pool metadata trong mỗi instance.
+where `N_i` is the number of instances in group `i` and `P_i` is `maximumPoolSize` of the metadata pool per instance.
 
-Ví dụ:
+Example:
 
-| Nhóm ứng dụng | Số instance | Pool metadata/instance | Tổng trần |
+| Application group | Instances | Metadata pool/instance | Total ceiling |
 | --- | ---: | ---: | ---: |
 | Manager pods | 4 | 6 | 24 |
 | Remote partition worker pods | 8 | 4 | 32 |
-| **Tổng** | **12** | | **56** |
+| **Total** | **12** | | **56** |
 
-Giả sử PostgreSQL có `max_connections=100` nhưng đã phải dự trù **30 connections** cho ứng dụng khác và **10** cho admin/vận hành/dự phòng: ngân sách cho batch metadata còn **60**. Trần **56** nằm dưới 60 nhưng vẫn còn rất ít headroom nếu rollout thêm canary hoặc worker tự động scale.
+Suppose PostgreSQL has `max_connections=100`, with **30 connections** reserved for other apps and **10** for admin/ops/headroom: the batch metadata budget is **60**. A ceiling of **56** fits under 60, yet leaves very little margin for canary rollouts or worker autoscaling.
 
-Nếu worker autoscale từ 8 lên 12 mà mỗi worker có pool 4:
+If workers autoscale from 8 to 12 with pool size 4 each:
 
 \[
 P_{\mathrm{cluster,max}}=4\times6+12\times4=72
 \]
 
-**72 vượt ngân sách 60**, dù từng worker chỉ dùng tối đa bốn connection. Cần giới hạn replica/pool, tăng công suất DB có kiểm soát, hoặc thiết kế kết nối phù hợp hơn; không thể xem cấu hình theo từng pod là độc lập.
+**72 exceeds the budget of 60**, even though each worker uses at most four connections. You must cap replicas/pools, scale DB capacity cleanly, or redesign connectivity; per-pod pool settings cannot be tuned in isolation.
 
-**Lưu ý topology:** Worker remote chunking chỉ tiêu thụ message và ghi đích có thể **không cần pool metadata** giống remote partition worker. Đừng cộng các pool không tồn tại; inventory rõ từng loại JVM và DataSource.
+**Topology note:** Remote chunking workers that only consume messages and write to target storage may **not need a metadata pool** like remote partition workers do. Do not add pools that do not exist; inventory each JVM role and its DataSources explicitly.
 
-### Cùng server nhưng nhiều pool
+### Multiple pools on the same server
 
-Nếu metadata và business cùng PostgreSQL instance, tổng budget phải tính:
+If metadata and business share the same PostgreSQL instance, the total budget must satisfy:
 
 \[
 P_{\mathrm{DB,max}} \ge
@@ -217,11 +217,11 @@ P_{\mathrm{other}}+
 P_{\mathrm{reserve}}
 \]
 
-Nếu các DataSource dùng hai database server độc lập, tính ngân sách **riêng trên từng server**. Với connection proxy (như PgBouncer), phải hiểu semantics pooling và transaction/session state trước khi thay đổi ngân sách.
+If DataSources use two separate database servers, budget **independently per server**. With connection proxies (such as PgBouncer), understand pooling modes and transaction/session state semantics before changing budgets.
 
-## 9. Cấu hình một DataSource chung bằng Spring Boot 3.x
+## 9. Configuring one shared DataSource in Spring Boot 3.x
 
-Trong hệ thống đơn giản dùng Spring Boot 3.x, `spring.datasource.hikari.*` điều chỉnh pool mặc định mà cả Spring Batch và code nghiệp vụ có thể sử dụng (nếu thật sự wiring vào cùng bean).
+In simple Spring Boot 3.x systems, `spring.datasource.hikari.*` configures the default pool shared by Spring Batch and business code (provided both genuinely wire to the same bean).
 
 ```yaml
 spring:
@@ -241,22 +241,22 @@ spring:
       initialize-schema: never
 ```
 
-Giải thích:
+Explanation:
 
-- `maximum-pool-size: 16` là giới hạn **cho một instance ứng dụng**. Không phải 16 cho cả cluster.
-- `connection-timeout: 3000` là **3 giây đợi checkout**, không phải timeout của query.
-- `max-lifetime: 1500000` là 25 phút, chỉ là ví dụ; phải so với chính sách timeout của DB, proxy và hạ tầng.
-- `initialize-schema: never` giả định schema metadata đã được quản lý bằng migration riêng; nếu chưa tạo schema, job sẽ lỗi. Đây không phải điều kiện bắt buộc cho mọi ứng dụng.
-- Không ghi credentials trong file chia sẻ; dùng secret manager/environment variables.
-- Trong trường hợp DataSource chung, đặt một pool name cụ thể là đủ; **đừng mặc định đã có hai pool** chỉ vì có JobRepository và business repository.
+- `maximum-pool-size: 16` is the limit **per application instance**, not 16 for the whole cluster.
+- `connection-timeout: 3000` is **3 seconds waiting to borrow**, not a query timeout.
+- `max-lifetime: 1500000` is 25 minutes, illustrative only; align with DB, proxy, and network timeout policies.
+- `initialize-schema: never` assumes the metadata schema is managed via separate migrations; if the schema is missing, the job will fail. This is not mandatory for every environment.
+- Never hardcode credentials in shared files; use a secret manager or environment variables.
+- With a shared DataSource, a single explicit pool name suffices; **do not assume two pools exist** merely because you have both JobRepository and business repositories.
 
-Nếu ứng dụng còn dùng JPA, asynchronous tasks, scheduled jobs hay API controllers, tất cả có thể cạnh tranh cùng pool. Phải tính concurrency **toàn ứng dụng**.
+If the application also uses JPA, async tasks, scheduled jobs, or API controllers, all of them compete for the same pool. Account for **application-wide** concurrency.
 
-**Cảnh báo Spring Boot:** Cấu hình tùy biến `@EnableBatchProcessing`/`DefaultBatchConfiguration` có thể làm Boot Batch auto-configuration back off. Trước khi suy rằng các property được áp dụng, hãy xác nhận DataSource, JobRepository và bean transaction manager đang chạy.
+**Spring Boot warning:** Customizing `@EnableBatchProcessing`/`DefaultBatchConfiguration` can cause Boot's Batch auto-configuration to back off. Before assuming YAML properties take effect, verify the actual DataSource, JobRepository, and transaction manager beans at runtime.
 
-## 10. Cấu hình tách pool metadata: DataSource + transaction manager
+## 10. Configuring a separate metadata pool: DataSource + transaction manager
 
-Spring Batch 5.x cho phép chỉ định DataSource và transaction manager cho hạ tầng batch. Ví dụ sau sử dụng `@EnableBatchProcessing` và bean Hikari riêng:
+Spring Batch 5.x lets you specify the DataSource and transaction manager for batch infrastructure. The example below uses `@EnableBatchProcessing` and a dedicated Hikari bean:
 
 ```java
 import javax.sql.DataSource;
@@ -290,7 +290,7 @@ public class BatchMetadataInfrastructure {
 }
 ```
 
-Properties tương ứng:
+Matching properties:
 
 ```yaml
 app:
@@ -308,21 +308,21 @@ app:
         max-lifetime: 1500000
 ```
 
-Các điểm phải kiểm tra:
+Items to verify:
 
-1. `batchMetadataDataSource` phải là DataSource repository thực sự dùng; kiểm tra bean tại runtime.
-2. `batchMetadataTransactionManager` phải quản lý **cùng DataSource** đó, không vô tình dùng business DataSource.
-3. Business DataSource và transaction manager phải được cấu hình rõ riêng, dùng `@Qualifier`/`@Primary` đúng nơi để không inject nhầm.
-4. Các bảng `BATCH_*` phải tồn tại trên metadata DB, được migration theo đúng Spring Batch version.
-5. `@EnableBatchProcessing` là một **cách cấu hình hạ tầng**, không nên trộn vô ý với cách kế thừa `DefaultBatchConfiguration` hay Boot auto-configuration.
-6. Với repository không dùng JDBC hoặc kiến trúc có schema/prefix đặc biệt, cần đối chiếu API/dialect tương ứng.
-7. Cấu hình `minimum-idle` không có trong ví dụ: Hikari có thể chạy kiểu fixed-size pool khi để mặc định; đo memory/connection budget và thời gian khởi tạo trước khi chọn chiến lược idle.
+1. `batchMetadataDataSource` must be the DataSource the repository actually uses; verify the wired bean at runtime.
+2. `batchMetadataTransactionManager` must manage **that same DataSource**, not accidentally point to the business DataSource.
+3. The business DataSource and transaction manager must be configured explicitly with `@Qualifier`/`@Primary` in the right places to avoid mis-injection.
+4. `BATCH_*` tables must exist on the metadata DB, migrated for the matching Spring Batch version.
+5. `@EnableBatchProcessing` is one **infrastructure configuration style**; do not accidentally mix it with subclassing `DefaultBatchConfiguration` or Boot auto-configuration.
+6. For non-JDBC repositories or custom schemas/prefixes, verify the corresponding API/dialect settings.
+7. `minimum-idle` is omitted in the example: Hikari behaves like a fixed-size pool by default; evaluate memory/connection budgets and startup time before choosing an idle strategy.
 
-Đây là **khung cấu hình**, chưa bao gồm business DataSource/transaction manager, Job/Step beans, migrations, credentials thực, monitoring và deployment. Spring Batch 6.x hoặc các phiên bản Spring Boot khác có thể thay đổi API/cách auto-config; dùng tài liệu đúng phiên bản.
+This is a **configuration skeleton**, excluding business DataSource/transaction manager, Job/Step beans, migrations, real credentials, monitoring, and deployment setup. Spring Batch 6.x or other Spring Boot versions may change APIs or auto-config behavior; consult version-matched docs.
 
-## 11. Tách transaction manager của step cho rõ ranh giới
+## 11. Separating the step's transaction manager for clear boundaries
 
-Dùng repository DataSource riêng không có nghĩa step phải dùng transaction manager đó để ghi dữ liệu nghiệp vụ.
+Using a dedicated repository DataSource does not mean the step must use that transaction manager to write business data.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -351,43 +351,43 @@ public Step importOrdersStep(
 }
 ```
 
-**Hãy phân biệt rõ:**
+**Keep these distinctions clear:**
 
-- `JobRepository` metadata dùng `batchMetadataDataSource` theo cấu hình mục 10.
-- `businessTransactionManager` điều khiển transaction ghi/đọc của step vào database nghiệp vụ.
-- Không có transaction 2PC mặc định bao trùm metadata DB và business DB. Cần idempotency, checkpoint đúng và thiết kế khôi phục khi chỉ một trong hai bên commit.
-- Nếu dữ liệu nghiệp vụ và metadata nằm trên **cùng database** nhưng dùng hai pool/TM khác nhau, vẫn có hai transaction JDBC độc lập, không mặc nhiên atomic.
-- `ItemReader` và `ItemWriter` phải dùng đúng DataSource; khi có nhiều DataSource, injection không explicit có thể trỏ nhầm.
+- `JobRepository` metadata uses `batchMetadataDataSource` per section 10.
+- `businessTransactionManager` drives the step's read/write transactions against the business database.
+- There is no default 2PC transaction spanning the metadata DB and business DB. You need idempotency, proper checkpoints, and recovery handling when only one side commits.
+- Even if business data and metadata reside on **the same database** but use two distinct pools/TMs, they still run two independent JDBC transactions and are not automatically atomic.
+- `ItemReader` and `ItemWriter` must inject the right DataSource; with multiple DataSources, unqualified injection can hit the wrong DB.
 
-Một test đơn giản sau startup nên in/log an toàn **tên pool và JDBC URL đã ẩn credentials**, kiểm tra repository đang thao tác vào schema metadata mong muốn. Không truy cập JDBC URL đầy đủ chứa secret lên log.
+A simple startup check can safely log the **pool name and redacted JDBC URL** to verify the repository targets the intended metadata schema. Never log full JDBC URLs containing credentials.
 
-## 12. Pool demand thay đổi khi tăng concurrency
+## 12. How pool demand changes as concurrency scales
 
-Các kiến trúc scale Spring Batch có nhu cầu metadata khác nhau:
+Different Spring Batch scaling topologies have different metadata demands:
 
-| Mô hình | Concurrency metadata điển hình | Điểm cần đo |
+| Model | Typical metadata concurrency | What to measure |
 | --- | --- | --- |
-| Một chunk step tuần tự | Một step đang cập nhật state/commit | Số commits/s, transaction hold time |
-| Multi-threaded step | Nhiều chunk xử lý đồng thời trong một StepExecution | Metadata synchronization, optimistic locking, pool acquisition |
-| Parallel steps | Nhiều StepExecution hoạt động trên các flow | Tổng số transaction metadata/update chạy đồng thời |
-| Local partitioning | Nhiều StepExecution trong một JVM | Grid size, pool cùng JVM, JobRepository update bursts |
-| Remote partitioning | Nhiều worker JVM, cùng metadata DB | Tổng pool trần, active partitions, DB connections, schema lock contention |
-| Remote chunking | Manager giữ step/read metadata; worker xử lý chunk request | Manager repository pool, reply/in-flight; worker có thể không cần repository metadata |
-| Nhiều scheduler/launcher | Burst tạo JobInstance/JobExecution | Isolation create transaction, pool chờ, duplicate launch |
+| Single sequential chunk step | One step updating state/commits | Commits/sec, transaction hold time |
+| Multi-threaded step | Multiple chunks running concurrently under one StepExecution | Metadata synchronization, optimistic locking, pool acquisition |
+| Parallel steps | Multiple StepExecutions active across flows | Total concurrent metadata/update transactions |
+| Local partitioning | Multiple StepExecutions inside one JVM | Grid size, shared JVM pool, JobRepository update bursts |
+| Remote partitioning | Multiple worker JVMs sharing one metadata DB | Aggregate pool ceiling, active partitions, DB connections, schema lock contention |
+| Remote chunking | Manager holds step/read metadata; workers process chunk requests | Manager repository pool, replies/in-flight; workers may not need metadata repository |
+| Multiple schedulers/launchers | Bursts creating JobInstance/JobExecution | Create transaction isolation, pool waits, duplicate launches |
 
-**Không mặc định** `gridSize=32` cần metadata pool 32 connections ở mỗi JVM. Pool sizing phụ thuộc các request metadata **thực sự đồng thời** và thời gian checkout; một thread xử lý CPU/HTTP nhiều giây có thể không giữ connection metadata suốt thời gian ấy.
+**Do not assume** `gridSize=32` needs a 32-connection metadata pool in every JVM. Pool sizing depends on **genuinely concurrent** metadata requests and checkout hold times; a thread spending seconds on CPU or HTTP calls is not necessarily holding a metadata connection the whole time.
 
-**Cũng không mặc định** một worker cần đúng một metadata connection. Nếu worker thực hiện nhiều bước hoặc transaction lồng nhau, cách wiring và pool checkout có thể khác. Dùng metrics và tracing để biết mức sử dụng thực.
+**Likewise, do not assume** one worker needs exactly one metadata connection. If a worker runs multiple steps or nested transactions, actual wiring and checkouts may differ. Use metrics and tracing to observe real usage.
 
-## 13. Remote partitioning: pool metadata trên từng worker
+## 13. Remote partitioning: metadata pools on each worker
 
-Trong remote partitioning, manager tạo các partition và `StepExecution`, còn worker chạy step thật, thường truy cập một **JobRepository JDBC chia sẻ** để lấy/cập nhật metadata partition.
+In remote partitioning, the manager creates partitions and `StepExecution` records, while workers execute the actual steps, typically accessing a **shared JDBC JobRepository** to read/update partition metadata.
 
 ```mermaid
 flowchart LR
     JM["Manager JVM"] --> MJP["Manager metadata pool"]
     MJP --> DB[("Shared JobRepository DB")]
-    JM --> MQ["Broker request/reply"]
+    JM --> MQ["Request/reply broker"]
     MQ --> W1["Worker 1"]
     MQ --> W2["Worker 2"]
     MQ --> W3["Worker N"]
@@ -397,110 +397,110 @@ flowchart LR
     P1 --> DB
     P2 --> DB
     P3 --> DB
-    W1 --> B["Nguồn/đích nghiệp vụ"]
+    W1 --> B["Business source / target"]
     W2 --> B
     W3 --> B
 ```
 
-Ở mô hình này:
+In this model:
 
-1. Mỗi worker JVM có **pool riêng**; tất cả pools cộng lại thành tải vào cùng metadata DB.
-2. Nhiều partition không nhất thiết đồng nghĩa nhiều *active connections* liên tục, nhưng sẽ có nhiều checkout khi commit/update.
-3. Worker phải được cấu hình **cùng logical repository schema/namespace** nếu giao thức remote partitioning yêu cầu, tránh worker update nhầm metadata.
-4. Thêm worker có thể tăng throughput xử lý nhưng cũng tăng update rate lên `BATCH_STEP_EXECUTION`/`ExecutionContext`.
-5. Nếu pool metadata worker hết connection, partition có thể chậm hoặc fail mặc dù business writer còn hoạt động.
+1. Each worker JVM has **its own pool**; all pools combine into aggregate load on the shared metadata DB.
+2. Many partitions do not necessarily mean many continuously *active connections*, though checkouts spike during commits/updates.
+3. Workers must be configured with **the same logical repository schema/namespace** as required by the remote partitioning protocol to avoid updating the wrong metadata.
+4. Adding workers can boost processing throughput while also increasing update rates to `BATCH_STEP_EXECUTION`/`ExecutionContext`.
+5. If a worker's metadata pool runs out of connections, its partition can stall or fail even while the business writer is healthy.
 
-**Remote chunking khác:** worker tiêu thụ `ChunkRequest`, process/write và trả `ChunkResponse`; trong mô hình chuẩn worker **không nhất thiết cần JobRepository chung** như remote partitioning. Đừng tự thêm metadata pool vào mọi worker remote chunking nếu không có nhu cầu nghiệp vụ/kiến trúc.
+**Remote chunking differs:** workers consume `ChunkRequest`, process/write, and return `ChunkResponse`; in the standard model, workers **do not necessarily need the shared JobRepository** the way remote partition workers do. Do not add metadata pools to remote chunking workers unless an architectural/business requirement demands it.
 
-## 14. Commit interval ảnh hưởng tới metadata load như thế nào?
+## 14. How does commit interval affect metadata load?
 
-Chunk size/commit interval ảnh hưởng số lần commit và cập nhật checkpoint. Với `N` item và commit interval `C`:
+Chunk size/commit interval affects commit frequency and checkpoint updates. With `N` items and commit interval `C`:
 
 \[
 M_{\mathrm{chunks}}\approx
 \left\lceil\frac{N}{C}\right\rceil
 \]
 
-Ví dụ một step có 2.400.000 item:
+Example for a step with 2,400,000 items:
 
-| Chunk size | Số chunk xấp xỉ | Kỳ vọng tác động |
+| Chunk size | Approx. chunks | Expected impact |
 | ---: | ---: | --- |
-| 10 | 240.000 | Nhiều commit/checkpoint và pool borrows hơn |
-| 100 | 24.000 | Ít metadata operations hơn |
-| 1.000 | 2.400 | Giảm commit overhead nhưng transaction dài hơn |
-| 10.000 | 240 | Rủi ro transaction/rollback, heap và lock tăng |
+| 10 | 240,000 | Many more commits/checkpoints and pool borrows |
+| 100 | 24,000 | Fewer metadata operations |
+| 1,000 | 2,400 | Lower commit overhead, longer transactions |
+| 10,000 | 240 | Higher transaction/rollback, heap, and lock risk |
 
-**Không khẳng định một chunk tương đương đúng một metadata transaction** trên mọi topology: khi metadata và business chia sẻ transaction manager, thao tác có thể tham gia transaction có sẵn; khi tách DataSource, metadata commits độc lập.
+**Do not assert that one chunk equals exactly one metadata transaction** across all topologies: when metadata and business share a transaction manager, operations may join an existing transaction; with separate DataSources, metadata commits independently.
 
-Tăng chunk size **có thể giảm tốc độ cập nhật repository**, nhưng cũng tăng rủi ro:
+Increasing chunk size **can reduce repository update rate**, yet increases risks:
 
-- Transaction giữ lock/connection lâu hơn.
-- Một rollback phải thực hiện lại nhiều item hơn.
-- Reader checkpoint xa hơn có thể khiến restart reprocess nhiều dữ liệu.
-- Memory/serialization và tail latency tăng.
-- Với remote chunking, message payload theo chunk lớn hơn.
+- Transactions hold locks and connections longer.
+- A rollback must reprocess more items.
+- Coarser reader checkpoints can reprocess more data on restart.
+- Memory usage, serialization, and tail latency grow.
+- In remote chunking, per-chunk message payloads grow larger.
 
-Để tuning, đo **Job duration và data correctness** cùng với metadata write rate và pool checkout, không chỉ nhìn số row cập nhật trong `BATCH_STEP_EXECUTION`.
+When tuning, measure **job duration and data correctness** alongside metadata write rates and pool checkouts—never look solely at row update counts in `BATCH_STEP_EXECUTION`.
 
-## 15. Dấu hiệu pool metadata nghẽn, phân biệt với database nghẽn
+## 15. Distinguishing metadata pool exhaustion from database bottlenecks
 
-Hai sự cố có thể trông giống nhau ở log Spring Batch nhưng cách xử lý khác nhau:
+Two incidents can look similar in Spring Batch logs yet require opposite fixes:
 
-| Tín hiệu | Nghi pool thiếu slot | Nghi database/transaction chậm |
+| Signal | Suspect pool lacks slots | Suspect slow database / transactions |
 | --- | --- | --- |
-| `hikaricp.connections.active` sát max | Thường có | Cũng có thể có |
-| `hikaricp.connections.pending` kéo dài | Có | Có |
-| `hikaricp.connections.timeout` tăng | Có | Có |
-| DB CPU/IO thấp, SQL metadata nhanh | Hợp lý với pool quá nhỏ/connection leak | Ít hợp lý hơn |
-| DB CPU/IO/lock waits cao | Tăng pool có thể tệ hơn | Giả thuyết DB bottleneck mạnh |
-| Connection usage P95 rất dài | Có thể giữ connection lâu hoặc leak | Query/transaction contention |
-| JobRepo create/update query P95 tăng | Có thể đợi connection trước SQL | Có thể SQL đang thật sự chậm |
-| Idle connection còn nhiều, pending cao | Cần kiểm tra metric/tag/snapshot; hiếm khi cùng pool ở trạng thái bền vững | Có thể quan sát sai pool hoặc thời điểm |
+| `hikaricp.connections.active` near max | Often yes | Can also happen |
+| `hikaricp.connections.pending` sustained | Yes | Yes |
+| `hikaricp.connections.timeout` rising | Yes | Yes |
+| DB CPU/IO low, metadata SQL fast | Consistent with undersized pool / connection leak | Less likely |
+| DB CPU/IO/lock waits high | Increasing pool can make it worse | Strong DB bottleneck hypothesis |
+| Connection usage P95 very long | Long-held connection or leak | Query/transaction contention |
+| JobRepo create/update query P95 rising | Could be waiting for pool before SQL | SQL itself may genuinely be slow |
+| Many idle connections yet high pending | Inspect metric tags/snapshots; rarely stable on one pool | Likely observing wrong pool or timing |
 
-**Chẩn đoán ba lớp:**
+**Three-layer diagnosis:**
 
-1. **Checkout:** chờ bao lâu mới mượn được connection?
-2. **Execution/transaction:** sau checkout, SQL/transaction mất bao lâu? Có lock wait, serialization failure hay deadlock?
-3. **Repository lifecycle:** `createJobExecution`, `updateStepExecution`, lưu context, dashboard polls có thực sự là nguồn tải?
+1. **Checkout:** how long does it take to borrow a connection?
+2. **Execution/transaction:** once borrowed, how long do SQL/transactions take? Are there lock waits, serialization failures, or deadlocks?
+3. **Repository lifecycle:** are `createJobExecution`, `updateStepExecution`, context saves, or dashboard polling the true load driver?
 
-Một connection pool lớn không giúp query `UPDATE BATCH_STEP_EXECUTION ...` bị chặn bởi lock kéo dài. Ngược lại, tăng DB CPU mà bỏ qua thread giữ connection do code ngoài metadata có thể làm đổ lỗi sai nơi.
+A larger connection pool will not speed up an `UPDATE BATCH_STEP_EXECUTION ...` query blocked by a long lock. Conversely, scaling DB CPU while ignoring threads holding connections during external I/O blames the wrong layer.
 
-## 16. Metrics HikariCP cần đưa vào dashboard
+## 16. HikariCP metrics to put on your dashboard
 
-Nếu dùng Micrometer/Actuator và Hikari metrics đã được cấu hình, có thể theo dõi:
+With Micrometer/Actuator and Hikari metrics enabled, track:
 
-| Metric Hikari/Micrometer | Diễn giải |
+| Hikari/Micrometer metric | Interpretation |
 | --- | --- |
-| `hikaricp.connections.active` | Số connection đang được checkout |
-| `hikaricp.connections.idle` | Connection rảnh |
-| `hikaricp.connections.pending` | Thread đang đợi connection |
-| `hikaricp.connections.max` | Giới hạn pool |
-| `hikaricp.connections.min` | Giá trị minimum idle được cấu hình |
-| `hikaricp.connections.acquire` | Phân phối thời gian chờ mượn connection |
-| `hikaricp.connections.usage` | Thời gian giữ connection sau checkout |
-| `hikaricp.connections.creation` | Thời gian tạo physical connection |
-| `hikaricp.connections.timeout` | Số lần checkout timeout |
+| `hikaricp.connections.active` | Currently checked-out connections |
+| `hikaricp.connections.idle` | Idle connections |
+| `hikaricp.connections.pending` | Threads waiting for a connection |
+| `hikaricp.connections.max` | Pool ceiling |
+| `hikaricp.connections.min` | Configured minimum idle |
+| `hikaricp.connections.acquire` | Distribution of connection acquisition wait time |
+| `hikaricp.connections.usage` | Time connections are held after checkout |
+| `hikaricp.connections.creation` | Time to establish physical connections |
+| `hikaricp.connections.timeout` | Count of checkout timeouts |
 
-Tên metric, tag và histogram/slo phụ thuộc version Micrometer, cách export Prometheus và cấu hình ứng dụng; trong Prometheus, tên có thể được chuyển đổi sang dạng underscore/suffix khác.
+Exact metric names, tags, and histograms/SLOs depend on Micrometer version, Prometheus exporter formatting, and app configuration; Prometheus often converts dots to underscores with suffixes.
 
-**Dashboard đề xuất:** Đặt biểu đồ metadata pool cạnh business pool, worker concurrency, chunk commits/s, DB CPU/lock waits và job SLA. Nếu metric có tag `pool`, dùng chính xác `pool-name` của Hikari để không trộn nhiều DataSource.
+**Recommended dashboard:** Place the metadata pool chart next to the business pool, worker concurrency, chunk commits/sec, DB CPU/lock waits, and job SLAs. When metrics carry a `pool` tag, filter explicitly by Hikari `pool-name` so DataSources are never mixed.
 
-Một bộ cảnh báo minh họa cần điều chỉnh theo baseline:
+Illustrative alerts to calibrate against your baseline:
 
-- `pending > 0` liên tục trên nhiều khoảng đo và acquisition P95 tăng.
-- Checkout timeout xuất hiện dù DB chưa đạt giới hạn công suất.
-- `active / max` duy trì gần 1 trong giờ cao điểm, cùng job throughput giảm.
-- `usage P95` tăng bất thường, cần tìm transaction giữ connection quá lâu.
-- `creation latency/errors` tăng đồng thời với DB/proxy connection failures.
-- Metadata errors tăng khi JobExplorer poll hoặc khi remote partitioning autoscale.
+- `pending > 0` sustained across multiple intervals with rising acquisition P95.
+- Checkout timeouts occurring while the DB still has capacity headroom.
+- `active / max` pinned near 1 during peak windows while job throughput drops.
+- Unusual spikes in `usage P95`, prompting checks for long-held transactions.
+- `creation latency/errors` rising alongside DB/proxy connection failures.
+- Metadata errors spiking during `JobExplorer` polling or remote partitioning autoscale.
 
-Không dùng một ngưỡng cố định như “pool 80% là lỗi” cho mọi hệ thống. Một pool cố định có thể ở mức sử dụng cao nhưng không có pending/timeout và vẫn đạt SLA; ngược lại một pool dùng trung bình thấp vẫn có spike ngắn gây timeout.
+Never enforce a rigid universal threshold like "80% pool usage is an error." A fixed pool can run at high utilization with zero pending/timeouts and meet SLAs; conversely, a pool with low average usage can still suffer brief bursts that trigger timeouts.
 
-## 17. Query PostgreSQL để quan sát phía server
+## 17. PostgreSQL queries for server-side observation
 
-Hikari chỉ biết tình trạng **bên client**. DBA cần kiểm tra database thật để tránh tăng pool khi server đã quá tải.
+Hikari only sees **the client side**. DBAs must inspect the actual database to avoid enlarging pools on an already overloaded server.
 
-### 17.1. Giới hạn kết nối
+### 17.1. Connection limits
 
 ```sql
 SHOW max_connections;
@@ -516,9 +516,9 @@ GROUP BY datname, application_name, state
 ORDER BY sessions DESC;
 ```
 
-Tùy JDBC driver, có thể đặt `application_name`/connection metadata để nhận diện worker/manager trong `pg_stat_activity`. Query chỉ quan sát sessions hiện tại, không phải trần connections mà pool **có thể mở**.
+Depending on the JDBC driver, set `application_name`/connection metadata to distinguish workers and managers in `pg_stat_activity`. This query inspects currently open sessions, not the maximum ceiling pools **could** open.
 
-### 17.2. Ai đang giữ connection trong transaction?
+### 17.2. Who is holding connections in transactions?
 
 ```sql
 SELECT
@@ -536,9 +536,9 @@ WHERE datname = current_database()
 ORDER BY xact_start ASC;
 ```
 
-Nếu xuất hiện nhiều session `idle in transaction` với tuổi cao, điều tra transaction scope, code giữ connection và lock trên DB. Đây là một nguyên nhân phổ biến làm pool cạn do **connection bị giữ**, không đơn giản vì pool quá nhỏ.
+If many sessions sit `idle in transaction` with high transaction age, investigate transaction scopes, code holding connections, and DB locks. This is a common cause of pool exhaustion from **held connections**, not simply an undersized pool.
 
-### 17.3. Kiểm tra blocking sessions
+### 17.3. Checking blocking sessions
 
 ```sql
 SELECT
@@ -553,217 +553,217 @@ WHERE cardinality(pg_blocking_pids(a.pid)) > 0
 ORDER BY a.query_start;
 ```
 
-Kết quả là **snapshot tại thời điểm truy vấn**. Khi deadlock được DB phát hiện và rollback victim, vòng chờ có thể biến mất. Cần kết hợp DB logs, SQLSTATE và trace của ứng dụng để phân biệt deadlock, pool saturation và slow query.
+This is a **point-in-time snapshot**. Once the DB detects a deadlock and rolls back a victim, the wait cycle vanishes. Combine with DB logs, SQLSTATEs, and application traces to distinguish deadlocks, pool saturation, and slow queries.
 
-Không log toàn bộ SQL chứa dữ liệu nhạy cảm lên dashboard; chỉ cấp quyền cần thiết khi truy cập metadata/DB admin views.
+Never log raw SQL containing sensitive data to dashboards; grant least-privilege access for metadata and DB admin views.
 
-## 18. Transaction scope: điều gì khiến connection bị giữ lâu?
+## 18. Transaction scope: what causes connections to be held too long?
 
-Một số nguyên nhân thường gặp:
+Common causes:
 
-- Gọi API HTTP bên trong một transaction đã lấy connection, giữ connection khi chờ mạng.
-- Đọc lượng dữ liệu lớn bằng cursor trong transaction kéo dài.
-- Dùng Spring `@Transactional` ở tầng service bao trùm thao tác khởi chạy job và các công việc khác.
-- Cấu hình transaction propagation làm method con tham gia transaction ngoài không mong muốn.
-- Writer thực hiện nhiều câu SQL/trigger không có index phù hợp.
-- Callback/listener giữ transaction hoặc tài nguyên lâu hơn dự kiến.
-- Connection không được đóng/trả lại khi dùng JDBC thủ công ngoài Spring quản lý.
-- Thao tác metadata có serialization/lock contention nhưng chỉ nhìn thấy timeout mượn connection ở lớp trên.
+- Calling HTTP APIs inside a transaction that already acquired a connection, holding it during network waits.
+- Streaming large datasets over cursors inside long-lived transactions.
+- Placing Spring `@Transactional` at a service layer wrapping job launch and other work.
+- Transaction propagation settings causing inner methods to join an unintended outer transaction.
+- Writers running multiple SQL statements/triggers lacking proper indexes.
+- Callbacks/listeners holding transactions or resources longer than expected.
+- Connections never closed/returned when using manual JDBC outside Spring management.
+- Metadata operations experiencing serialization/lock contention that surfaces above as pool acquisition timeouts.
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: transaction giữ connection trong lúc chờ I/O ngoài DB.
+// ANTI-PATTERN: transaction holds a connection while waiting on external I/O.
 @Transactional
 public void processOrder(Order order) {
     repository.updateStatus(order.id(), "PROCESSING");
-    remoteClient.callSlowService(order);   // Có thể chờ vài giây.
+    remoteClient.callSlowService(order);   // Can block for several seconds.
     repository.updateStatus(order.id(), "DONE");
 }
 ```
 
-Nếu transaction đầu tiên đã checkout connection, nó có thể bị giữ suốt lời gọi HTTP. Tách rõ ranh giới I/O, transaction, idempotency và workflow khi điều chỉnh. Không đơn giản cắt transaction thành hai phần nếu nghiệp vụ yêu cầu atomicity; cần thiết kế outbox/compensation phù hợp.
+Once the first repository call checks out a connection, it can remain pinned throughout the HTTP call. Separate I/O, transaction boundaries, idempotency, and workflow stages when refactoring. Never naively split a transaction in two if business rules require atomicity; design an outbox or compensation pattern instead.
 
-**Repository isolation khác pool timeout:** Cấu hình `isolationLevelForCreate` bảo vệ việc tạo JobInstance/JobExecution đồng thời; nó không trực tiếp tăng số connection. Tăng isolation có thể ảnh hưởng lock/serialization conflict, còn thay `maximumPoolSize` không sửa được optimistic locking conflict do hai thread sửa cùng StepExecution.
+**Repository isolation vs. pool timeouts:** `isolationLevelForCreate` protects concurrent JobInstance/JobExecution creation; it does not add connections. Raising isolation can affect lock/serialization conflicts, while changing `maximumPoolSize` will not fix optimistic locking conflicts caused by two threads modifying the same StepExecution.
 
-## 19. Hết connection trong lúc commit hoặc restart nguy hiểm thế nào?
+## 19. How dangerous is connection exhaustion during commit or restart?
 
-Những khoảng lỗi quan trọng cần kiểm chứng:
+Critical failure windows to verify:
 
-| Thời điểm lỗi | Điều có thể xảy ra | Cần làm |
+| Failure timing | What can happen | Required action |
 | --- | --- | --- |
-| Trước khi tạo JobExecution | Launcher không tạo được execution | Phân loại transient vs cấu hình, retry launch có kiểm soát |
-| Sau tạo execution nhưng caller không nhận response | Execution có thể tồn tại dù caller thấy timeout | Tra JobRepository bằng identity gốc trước khi tạo lại |
-| Khi lưu StepExecution/ExecutionContext | Metadata có thể trễ hoặc transaction fail | Đối chiếu checkpoint và DB nghiệp vụ |
-| Sau business commit nhưng metadata commit fail | Dữ liệu đích có thể đã ghi, state restart cũ | Idempotent writer, kiểm thử replay |
-| Trong remote partition worker | Worker chưa cập nhật được StepExecution | Tránh chạy song song hai worker cho cùng partition |
-| Trong cleanup/restart khi DB bận | Trạng thái nhìn qua JobExplorer có thể trễ | Chờ khôi phục DB, xác minh execution thực |
-| Database từ chối kết nối do hết max_connections | Pool có thể không tạo được connection mới | Giảm tổng pool/replica hoặc tăng capacity một cách có kiểm soát |
+| Before creating JobExecution | Launcher fails to create execution | Distinguish transient vs. config errors; bounded launch retry |
+| After creating execution, caller misses response | Execution may exist even though caller timed out | Query JobRepository by original identity before retrying |
+| While saving StepExecution/ExecutionContext | Metadata may lag or transaction fails | Reconcile checkpoints and business DB |
+| After business commit, metadata commit fails | Target data written while restart state is stale | Idempotent writers, replay testing |
+| Inside remote partition worker | Worker fails to update StepExecution | Prevent two workers from running the same partition concurrently |
+| During cleanup/restart while DB is busy | `JobExplorer` view may lag | Wait for DB recovery; verify real execution state |
+| DB refuses connections due to `max_connections` | Pool cannot open new connections | Reduce total pools/replicas or scale capacity cleanly |
 
-**Không tự chuyển JobExecution từ STARTED thành COMPLETED bằng SQL** chỉ để “giải phóng pool”. Điều này phá invariant lifecycle và có thể làm job thực vẫn chạy trong khi metadata cho biết đã xong.
+**Never flip JobExecution from STARTED to COMPLETED via SQL** just to "free the pool." Doing so breaks lifecycle invariants and lets real jobs keep running while metadata claims they finished.
 
-Cũng không chuyển từ repository JDBC bền vững sang repository in-memory riêng từng pod để tránh lỗi kết nối; làm vậy mất khả năng điều phối/restart tập trung.
+Likewise, never switch from a durable JDBC repository to per-pod in-memory repositories to avoid connection errors; you lose centralized coordination and restartability.
 
-## 20. Benchmark pool metadata theo workload đại diện
+## 20. Benchmarking the metadata pool on representative workloads
 
-Một vòng tuning có kiểm soát:
+A controlled tuning loop:
 
-1. **Chụp baseline:** số manager/worker JVM, pool sizes, DB max_connections, chunk size, partitions đang active, job duration, số item đã commit.
-2. **Đo acquisition và usage:** Hikari `pending`, `active`, `acquire P95`, `usage P95`, timeout và connection creation.
-3. **Đo phía DB:** CPU/IO/locks, active sessions, transaction age, query P95 và waits.
-4. **Xác định loại tải:** launch burst, update StepExecution sau chunk, JobExplorer polling hay remote partition worker restart.
-5. **Thay đúng một biến:** pool metadata size, worker concurrency, commit interval hoặc dashboard poll interval, giữ các biến khác ổn định.
-6. **Load test lỗi:** thử worker restart, metadata DB mất kết nối, connection exhaustion, job restart và business output reconciliation.
-7. **So sánh kết quả:** throughput đã commit, job completion, acquisition P95, timeout, DB CPU và tổng connections cluster.
-8. **Chốt guardrails:** giới hạn autoscale/replicas, pool max, alerts và runbook khôi phục.
+1. **Capture baseline:** manager/worker JVM counts, pool sizes, DB `max_connections`, chunk size, active partitions, job duration, committed item count.
+2. **Measure acquisition and usage:** Hikari `pending`, `active`, `acquire P95`, `usage P95`, timeouts, and connection creations.
+3. **Measure DB side:** CPU/IO/locks, active sessions, transaction age, query P95, and waits.
+4. **Identify load profile:** launch bursts, post-chunk `StepExecution` updates, `JobExplorer` polling, or remote partition worker restarts.
+5. **Change one variable at a time:** metadata pool size, worker concurrency, commit interval, or dashboard poll interval, holding everything else fixed.
+6. **Chaos/load test failures:** test worker restarts, metadata DB disconnects, connection exhaustion, job restarts, and business output reconciliation.
+7. **Compare results:** committed throughput, job completion, acquisition P95, timeouts, DB CPU, and total cluster connections.
+8. **Lock in guardrails:** autoscale/replica caps, pool maximums, alerts, and recovery runbooks.
 
-### Ma trận thử nghiệm minh họa
+### Illustrative test matrix
 
-| Lần chạy | Pool metadata mỗi pod | Worker đồng thời | Điều cần so |
+| Run | Metadata pool per pod | Concurrent workers | What to compare |
 | --- | ---: | ---: | --- |
-| A | 4 | 8 | Baseline pending/acquisition timeout |
-| B | 8 | 8 | Pool tăng có giúp metadata latency và job duration? |
-| C | 12 | 8 | DB đã chạm saturation chưa? Có lợi thêm không? |
-| D | 8 | 16 | Khi tăng worker, metadata và DB có chịu được không? |
-| E | 8 | 8 | Giảm dashboard polling, xem read load |
-| F | 8 | 8 | Mô phỏng metadata DB outage rồi restart |
+| A | 4 | 8 | Baseline pending / acquisition timeouts |
+| B | 8 | 8 | Does larger pool improve metadata latency and job duration? |
+| C | 12 | 8 | Has DB hit saturation? Any additional gain? |
+| D | 8 | 16 | When scaling workers, do metadata and DB hold up? |
+| E | 8 | 8 | Reduce dashboard polling; inspect read load |
+| F | 8 | 8 | Simulate metadata DB outage then restart |
 
-Các giá trị chỉ là **cấu hình thử**, không phải benchmark thực tế. Trong mỗi lần chạy phải dùng cùng dataset, cùng điều kiện hạ tầng và đo các biến theo thời gian; các con số đẹp ở trạng thái cache ấm có thể không đại diện production.
+These numbers are **test configurations**, not actual benchmark results. Keep the dataset and infrastructure identical across runs and track metrics over time; warm-cache numbers may not represent production.
 
-## 21. Case study: thêm worker nhưng JobRepository bắt đầu timeout
+## 21. Case study: adding workers causes JobRepository timeouts
 
-Một batch xử lý **4.800.000 record** qua remote partitioning. Ban đầu có 4 worker JVM, mỗi worker pool metadata 6 connections; manager pool 8 connections.
+A batch job processes **4,800,000 records** via remote partitioning. Initially there are 4 worker JVMs, each with a metadata pool of 6 connections; the manager pool has 8 connections.
 
-Sau khi tăng số worker từ 4 lên 16 để rút ngắn batch window, ta quan sát:
+After scaling workers from 4 to 16 to shrink the batch window, we observe:
 
-| Chỉ số | Trước | Sau |
+| Metric | Before | After |
 | --- | ---: | ---: |
-| Worker JVM | 4 | 16 |
-| Pool metadata mỗi worker | 6 | 6 |
-| Pool metadata manager | 8 | 8 |
-| Trần metadata connections của cluster | 32 | 104 |
+| Worker JVMs | 4 | 16 |
+| Metadata pool per worker | 6 | 6 |
+| Manager metadata pool | 8 | 8 |
+| Cluster metadata connection ceiling | 32 | 104 |
 | Database `max_connections` | 120 | 120 |
-| Connections hệ thống khác/dự phòng | 40 | 40 |
-| Ngân sách metadata khả dụng | 80 | 80 |
-| Hikari pending | Thấp | Cao tại nhiều worker |
-| DB CPU/locks | Bình thường | Cao |
-| Job duration | 58 phút | 64 phút |
+| Connections for other systems / reserve | 40 | 40 |
+| Available metadata budget | 80 | 80 |
+| Hikari pending | Low | High across many workers |
+| DB CPU/locks | Normal | High |
+| Job duration | 58 minutes | 64 minutes |
 
-### Câu hỏi 1 — Vì sao trần metadata connections tăng từ 32 lên 104?
+### Question 1 — Why did the metadata connection ceiling jump from 32 to 104?
 
-Ban đầu:
+Initially:
 
 \[
 P_{\mathrm{before}}=4\times6+8=32
 \]
 
-Sau khi scale:
+After scaling:
 
 \[
 P_{\mathrm{after}}=16\times6+8=104
 \]
 
-Ngân sách metadata chỉ 80. Hệ thống có thể chạm giới hạn database hoặc làm giảm tài nguyên dành cho dịch vụ khác. Tuy vậy, **trần 104 không đồng nghĩa luôn có 104 connection đang mở**; phải xem sessions thực và Hikari idle/active.
+The metadata budget is only 80. The system can hit database connection limits or starve other services. Still, **a ceiling of 104 does not mean 104 connections are always open**; check actual DB sessions and Hikari idle/active counts.
 
-### Câu hỏi 2 — Có nên tăng pool worker từ 6 lên 12?
+### Question 2 — Should we raise the worker pool from 6 to 12?
 
-Chưa. Khi DB CPU/lock wait đã cao và trần cluster vượt budget, tăng pool có thể tăng concurrency vào database, làm tình trạng tệ hơn. Phải kiểm tra slow metadata transactions, commit interval, worker count, pool usage và DB capacity.
+Not yet. When DB CPU/lock waits are already high and the cluster ceiling exceeds the budget, enlarging pools can push even more concurrency onto the database and worsen contention. Inspect slow metadata transactions, commit interval, worker count, pool usage, and DB capacity.
 
-### Câu hỏi 3 — Nếu giảm pool mỗi worker xuống 4?
+### Question 3 — What if we reduce each worker's pool to 4?
 
-Trần mới:
+New ceiling:
 
 \[
 P_{\mathrm{new}}=16\times4+8=72
 \]
 
-72 dưới ngân sách 80, nhưng **không bảo đảm hiệu năng**: pool 4 có thể tạo nhiều pending nếu mỗi worker cần >4 connection đồng thời, trong khi DB vẫn có lock contention. Cần benchmark cả pool wait và throughput committed, không kết luận từ phép tính trần.
+72 fits within the 80 budget, yet **does not guarantee performance**: a pool of 4 can produce heavy pending waits if each worker needs >4 concurrent connections while the DB still suffers lock contention. Benchmark both pool waits and committed throughput rather than relying solely on ceiling arithmetic.
 
-### Câu hỏi 4 — Làm sao xác định nên giảm concurrency hay tăng DB capacity?
+### Question 4 — How do we decide between reducing concurrency vs. scaling DB capacity?
 
-Nếu DB lock wait và CPU tăng mạnh khi thêm worker, còn throughput committed **giảm từ trước**, phải điều tra tranh chấp update metadata/DB nghiệp vụ và số step/chunk; có thể giảm số partition active, tăng commit interval hợp lý hoặc tách workload. Nếu DB còn dư địa nhưng pool acquisition P95 cao và DB response nhanh, có cơ sở tăng pool trong ngân sách.
+If DB lock waits and CPU surge as workers increase while committed throughput **drops**, investigate metadata/business DB update contention and step/chunk volume; consider lowering active partitions, increasing commit interval safely, or splitting workloads. If the DB has ample headroom while pool acquisition P95 is high and DB responses are fast, enlarging the pool within budget is justified.
 
-### Câu hỏi 5 — Metadata commit bị timeout sau writer commit, xử lý thế nào?
+### Question 5 — A metadata commit timed out after the writer committed; how to handle it?
 
-Không giả định chunk chưa ghi. Kiểm tra business operation keys và StepExecution/ExecutionContext, dùng idempotent write/restart theo JobRepository, tránh sửa status thủ công. Nếu worker cũ có thể còn chạy, cần xác minh trạng thái thật trước khi replay partition.
+Do not assume the chunk was not written. Check business operation keys and `StepExecution`/`ExecutionContext`, rely on idempotent writes and JobRepository restarts, and avoid manual status edits. If the old worker might still be running, verify its real state before replaying the partition.
 
-## 22. Runbook khi pool metadata cạn
+## 22. Runbook when the metadata pool is exhausted
 
-**Bước 1 — Xác nhận đúng pool.** Xem tên Hikari `poolName`, datasource URL/schema đã che secret, metric tags; không nhầm metadata với pool JDBC của business.
+**Step 1 — Confirm the right pool.** Check Hikari `poolName`, redacted datasource URL/schema, and metric tags; do not confuse the metadata pool with the business JDBC pool.
 
-**Bước 2 — Đo hiện trạng.** Thu `active/idle/pending/max`, checkout timeout, acquisition/usage P95 và error chain từ Spring `JobRepository`/JDBC.
+**Step 2 — Measure current state.** Collect `active/idle/pending/max`, checkout timeouts, acquisition/usage P95, and the error chain from Spring `JobRepository`/JDBC.
 
-**Bước 3 — Đối chiếu database.** Kiểm tra `max_connections`, sessions theo application_name, CPU, IO, lock waits, transaction age và lỗi SQLSTATE.
+**Step 3 — Reconcile with the database.** Inspect `max_connections`, sessions by `application_name`, CPU, IO, lock waits, transaction ages, and SQLSTATE errors.
 
-**Bước 4 — Kiểm tra tổng replica.** Nhân `maximumPoolSize` với số instance thật, tính canary/HPA và các pool khác cùng DB server.
+**Step 4 — Check total replicas.** Multiply `maximumPoolSize` by actual instance count, including canaries/HPA and other pools sharing the same DB server.
 
-**Bước 5 — Tìm connection giữ quá lâu.** Thread dumps, `idle in transaction`, slow SQL, callback/HTTP trong transaction, connection leak. Chỉ bật leak detection có kiểm soát để chẩn đoán.
+**Step 5 — Find long-held connections.** Inspect thread dumps, `idle in transaction` sessions, slow SQL, callbacks/HTTP inside transactions, and connection leaks. Enable leak detection carefully only for diagnostics.
 
-**Bước 6 — Giảm áp lực có chủ đích.** Hạn chế worker/partition active, giảm polling dashboard, tối ưu metadata query/serialization hoặc tăng commit interval nếu an toàn. Tránh chỉnh nhiều thứ cùng lúc.
+**Step 6 — Relieve pressure deliberately.** Cap active workers/partitions, throttle dashboard polling, optimize metadata queries/serialization, or increase commit interval if safe. Avoid changing many variables at once.
 
-**Bước 7 — Điều chỉnh pool nếu có căn cứ.** Chỉ tăng max khi database còn capacity và checkout wait là bottleneck thật; cân nhắc tách pool nếu writer chiếm toàn bộ slot của shared pool.
+**Step 7 — Tune pools with evidence.** Raise `maximumPoolSize` only when the DB has capacity headroom and checkout waits are the proven bottleneck; consider splitting pools if writers monopolize all slots in a shared pool.
 
-**Bước 8 — Phục hồi chính xác.** Kiểm tra jobs vẫn STARTED, worker sống/chết, checkpoint và dữ liệu đích; restart bằng cơ chế Spring Batch phù hợp, không chỉnh tay metadata.
+**Step 8 — Recover cleanly.** Inspect jobs still in `STARTED`, verify live/dead workers, checkpoints, and target data; restart using proper Spring Batch mechanisms without manually editing metadata.
 
-**Bước 9 — Kiểm thử sau sửa.** Load test job representative với worker/concurrency đúng mức production; đo pool metrics, DB và SLA.
+**Step 9 — Test after fixes.** Load test a representative job at production worker/concurrency levels; verify pool metrics, DB health, and SLAs.
 
-**Bước 10 — Cập nhật giới hạn vận hành.** Sửa autoscale max, pool budgets, dashboard và cảnh báo trước khi sự cố lặp lại.
+**Step 10 — Update operational guardrails.** Adjust autoscale limits, pool budgets, dashboards, and alerts before the incident recurs.
 
-## 23. Những sai lầm phổ biến
+## 23. Common mistakes
 
-1. **Chỉ nhìn maximumPoolSize của một pod:** quên tổng pool của nhiều manager/worker và rollout canary.
-2. **Tăng pool khi database đã bão hòa:** làm lock/CPU/IO contention tệ hơn.
-3. **Nhầm connectionTimeout với query timeout:** tăng thời gian chờ mượn connection không xử lý slow SQL.
-4. **Cho rằng mỗi thread luôn giữ một metadata connection suốt job:** sizing quá lớn, không dựa trên thời gian checkout thực.
-5. **Coi chunk size là số connection:** commit interval ảnh hưởng transaction rate, không quyết định trực tiếp pool size.
-6. **Dùng chung một pool quá nhỏ cho writer và repository:** metadata không cập nhật được khi writer giữ connection.
-7. **Tách pool nhưng quên transaction boundaries:** business commit thành công còn checkpoint fail, restart có thể replay.
-8. **Tạo metadata pool riêng nhưng repository thực tế vẫn dùng DataSource mặc định:** đo nhầm pool.
-9. **Trộn Boot auto-config với @EnableBatchProcessing không kiểm soát:** bean wiring hoặc schema initializer khác dự kiến.
-10. **Không định danh pool bằng tên riêng:** metric của metadata và business bị trộn.
-11. **Đặt minimumIdle/maximumPoolSize quá lớn ở nhiều JVM:** mở connection vượt budget DB.
-12. **Đặt maxLifetime quá thấp hoặc quá dài so với DB/proxy:** tạo connection churn hoặc broken connections.
-13. **Giữ transaction trong lúc gọi HTTP:** connection bị chiếm vì I/O ngoài DB.
-14. **Bỏ qua JobExplorer polling:** read load có thể tăng mạnh theo số dashboard/management queries.
-15. **Coi optimistic locking/deadlock là lỗi pool đơn thuần:** sai nguyên nhân, sửa không hiệu quả.
-16. **Sửa JobRepository status trực tiếp sau timeout:** phá lifecycle/restart và dễ tạo xử lý trùng.
-17. **Dùng repository in-memory trên mỗi remote partition worker:** không có metadata chung bền vững.
-18. **Chỉ đo active trung bình:** bỏ qua burst P95/P99, pending và checkout timeout.
+1. **Looking only at one pod's `maximumPoolSize`:** forgetting the aggregate across multiple managers/workers and canary rollouts.
+2. **Enlarging the pool when the DB is saturated:** worsening lock/CPU/IO contention.
+3. **Confusing `connectionTimeout` with query timeout:** increasing wait time to borrow a connection does not speed up slow SQL.
+4. **Assuming every thread holds one metadata connection for the entire job:** oversizing pools without measuring real checkout duration.
+5. **Treating chunk size as connection count:** commit interval drives transaction rate, not pool size directly.
+6. **Sharing an undersized pool between writers and repository:** metadata updates starve while writers hold connections.
+7. **Splitting pools while forgetting transaction boundaries:** business commits succeed while checkpoints fail, causing replays on restart.
+8. **Creating a dedicated metadata pool while the repository still uses the default DataSource:** monitoring the wrong pool.
+9. **Mixing Boot auto-config with `@EnableBatchProcessing` carelessly:** causing unexpected bean wiring or schema initialization.
+10. **Omitting distinct pool names:** mixing metadata and business metrics.
+11. **Setting oversized `minimumIdle`/`maximumPoolSize` across many JVMs:** exceeding DB connection budgets.
+12. **Setting `maxLifetime` too low or too high relative to DB/proxy:** causing connection churn or broken connections.
+13. **Holding transactions across HTTP calls:** pinning connections during non-DB I/O.
+14. **Ignoring `JobExplorer` polling:** read load can spike with dashboard/management queries.
+15. **Treating optimistic locking/deadlocks as mere pool errors:** misdiagnosing the root cause and applying ineffective fixes.
+16. **Editing JobRepository statuses directly after timeouts:** breaking lifecycle/restart invariants and inviting duplicate processing.
+17. **Using per-worker in-memory repositories in remote partitioning:** losing shared durable metadata.
+18. **Monitoring only average active connections:** missing P95/P99 bursts, pending threads, and checkout timeouts.
 
-## 24. Checklist trước production
+## 24. Pre-production checklist
 
-- [ ] Đã xác định repository JDBC sử dụng DataSource/pool/transaction manager nào ở runtime.
-- [ ] Đã quyết định shared pool hay dedicated metadata pool theo phép đo, tính cả consistency tradeoff.
-- [ ] Biết `maximumPoolSize` là giới hạn cho **mỗi JVM**, không phải toàn cluster.
-- [ ] Có ngân sách connection trên DB server sau khi trừ ứng dụng khác, admin/maintenance, autoscale/rollout.
-- [ ] Đã đo connection checkout rate, usage P95, pending và timeout theo tên pool.
-- [ ] Đã kiểm tra DB CPU/IO/locks và query latency trước khi tăng pool size.
-- [ ] `connectionTimeout`, `validationTimeout`, `maxLifetime` phù hợp DB/proxy/network.
-- [ ] Biết tác động của `minimumIdle`/`idleTimeout` tới số connection thường trực và burst.
-- [ ] Có metric Hikari/Micrometer và cảnh báo dựa trên baseline, không dùng chỉ active/max.
-- [ ] Có thông tin JobRepository create/update/checkpoint và `JobExplorer` polling.
-- [ ] Reader/writer dùng đúng transaction manager, metadata và business không bị trộn bean.
-- [ ] Nếu tách DataSource, có idempotency và test tình huống data commit thành công nhưng metadata fail.
-- [ ] Remote partition workers thấy cùng logical metadata repository và có pool budget theo số replicas.
-- [ ] Không cấp metadata pool không cần thiết cho remote chunking worker chỉ xử lý request.
-- [ ] Đã benchmark với số worker/partition, chunk size và batch window đại diện.
-- [ ] Đã thử metadata outage, pool exhaustion, worker crash và restart cùng JobInstance.
-- [ ] Có runbook kiểm tra JobExecution/StepExecution còn STARTED mà không đổi status thủ công.
-- [ ] Có quy trình migration/backup schema BATCH_*, retention, secret management và database access control.
+- [ ] Verified at runtime which DataSource/pool/transaction manager the JDBC repository actually uses.
+- [ ] Decided between shared vs. dedicated metadata pool based on measurements, including consistency trade-offs.
+- [ ] Accounted for `maximumPoolSize` being **per JVM**, not cluster-wide.
+- [ ] Calculated DB server connection budget after subtracting other apps, admin/maintenance, and autoscale/rollout headroom.
+- [ ] Measured connection checkout rate, usage P95, pending count, and timeouts per pool name.
+- [ ] Checked DB CPU/IO/locks and query latency before increasing pool size.
+- [ ] Aligned `connectionTimeout`, `validationTimeout`, and `maxLifetime` with DB/proxy/network timeouts.
+- [ ] Understood the effect of `minimumIdle`/`idleTimeout` on baseline open connections and bursts.
+- [ ] Configured Hikari/Micrometer metrics and baseline-calibrated alerts instead of relying solely on `active/max`.
+- [ ] Accounted for `JobRepository` create/update/checkpoint traffic and `JobExplorer` polling.
+- [ ] Verified readers/writers use the right transaction manager with no mis-wired metadata/business beans.
+- [ ] If DataSources are separate, verified idempotency and tested data-committed / metadata-failed scenarios.
+- [ ] Verified remote partition workers share the same logical metadata repository with pool budgets sized for max replicas.
+- [ ] Avoided provisioning unnecessary metadata pools on remote chunking workers that only process chunk requests.
+- [ ] Benchmarked with representative worker/partition counts, chunk sizes, and batch windows.
+- [ ] Tested metadata outages, pool exhaustion, worker crashes, and restarts of the same JobInstance.
+- [ ] Documented a runbook for inspecting `JobExecution`/`StepExecution` stuck in `STARTED` without manual status edits.
+- [ ] Established `BATCH_*` schema migration/backup procedures, retention, secret management, and DB access control.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): cấu hình JobRepository, DataSource và isolation.
-- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): schema metadata và trạng thái restart.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và remote chunking.
-- [Spring Batch Reference — Transaction Appendix](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): transaction và retry trong chunk processing.
-- [Spring Batch 5.2 API — EnableBatchProcessing](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/annotation/EnableBatchProcessing.html): `dataSourceRef`, `transactionManagerRef` và hạ tầng batch.
-- [Spring Batch 5.2 API — DefaultBatchConfiguration](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/support/DefaultBatchConfiguration.html): tùy biến DataSource/TM cho JobRepository.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): maximumPoolSize, minimumIdle, timeouts, lifetime và metrics.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): lý do pool quá lớn có thể làm database chậm hơn.
-- [Spring Boot Reference — Working with SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html): DataSource configuration và connection pooling.
-- [Micrometer Reference — Instrumentation Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): đo latency, counters và tags.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity` và lock/session diagnostics.
-- [PostgreSQL — Connection Settings](https://www.postgresql.org/docs/current/runtime-config-connection.html): `max_connections` và quản lý session.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): JobRepository, DataSource, and isolation configuration.
+- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata schema and restart state.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and remote chunking.
+- [Spring Batch Reference — Transaction Appendix](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): transactions and retries in chunk processing.
+- [Spring Batch 5.2 API — EnableBatchProcessing](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/annotation/EnableBatchProcessing.html): `dataSourceRef`, `transactionManagerRef`, and batch infrastructure.
+- [Spring Batch 5.2 API — DefaultBatchConfiguration](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/configuration/support/DefaultBatchConfiguration.html): customizing DataSource/TM for JobRepository.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): `maximumPoolSize`, `minimumIdle`, timeouts, lifetime, and metrics.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): why oversized pools can make databases slower.
+- [Spring Boot Reference — Working with SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html): DataSource configuration and connection pooling.
+- [Micrometer Reference — Instrumentation Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): measuring latency, counters, and tags.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity` and lock/session diagnostics.
+- [PostgreSQL — Connection Settings](https://www.postgresql.org/docs/current/runtime-config-connection.html): `max_connections` and session management.
 
-> **Ghi nhớ:** Connection pool cho metadata là **một tài nguyên hữu hạn phục vụ lifecycle và checkpoint của Spring Batch**, không phải nút tăng tốc tùy ý. Định cỡ bằng thời gian checkout, concurrency thực và ngân sách connections **trên toàn cluster**; phân biệt pool wait với database transaction chậm; tách pool metadata/nghiệp vụ khi có lý do đo được, nhưng phải kiểm soát consistency khi chúng commit độc lập. Một hệ thống scale tốt chỉ đạt mục tiêu khi **JobRepository giữ trạng thái đúng, job restart an toàn và throughput nghiệp vụ vẫn đáp ứng SLA**.
+> **Remember:** The metadata connection pool is **a bounded resource serving Spring Batch's lifecycle and checkpoints**, not an arbitrary speed dial. Size it using checkout hold times, real concurrency, and **cluster-wide** connection budgets; distinguish pool waits from slow database transactions; split metadata/business pools when measured evidence warrants it, while managing consistency when they commit independently. A well-scaled system succeeds only when **JobRepository preserves accurate state, jobs restart safely, and business throughput meets SLAs**.

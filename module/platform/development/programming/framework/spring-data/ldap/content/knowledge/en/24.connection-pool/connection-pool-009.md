@@ -1,30 +1,30 @@
-# Phối hợp pool với StartTLS và giao dịch bù trừ
+# Coordinating Pooling with StartTLS and Compensating Transactions
 
-Một ứng dụng Spring Boot kết nối tới LDAP bằng StartTLS. Mỗi request tạo một DirContext, nâng cấp kết nối lên TLS, bind bằng service account rồi thực hiện một vài thao tác. Cách này bảo vệ dữ liệu trên đường truyền nhưng tốn thời gian vì mỗi kết nối mới đều phải thực hiện TLS handshake. Nhóm phát triển bật connection pooling có sẵn của JNDI để giảm độ trễ, sau đó phát hiện một số request nhận lại context có trạng thái TLS không như mong đợi.
+A Spring Boot application connects to LDAP over StartTLS. Each request creates a `DirContext`, upgrades the connection to TLS, binds with a service account, and executes a few operations. This protects data in transit, yet incurs latency because every new connection must perform a TLS handshake. The development team enables built-in JNDI connection pooling to cut latency, only to discover that some requests receive contexts whose TLS state is unexpected.
 
-Một luồng nghiệp vụ khác cần tạo entry nhân viên rồi thêm DN của nhân viên vào nhóm. Nếu thao tác thứ hai thất bại, ứng dụng muốn hoàn tác thao tác đầu tiên. LDAP không cung cấp transaction ACID tổng quát cho chuỗi thao tác này; Spring LDAP hỗ trợ **compensating transaction** ở phía client bằng cách ghi nhận trạng thái và thực hiện thao tác bù khi rollback.
+Another business flow needs to create an employee entry and then add the employee's DN to a group. If the second operation fails, the application wants to undo the first operation. LDAP does not provide general ACID transactions across this sequence; Spring LDAP supports **compensating transactions** on the client side by recording state and executing compensating operations on rollback.
 
-Trong chương **Pool kết nối** của module **SPRING_DATA_LDAP**, bài này kết hợp ba thành phần: StartTLS để bảo vệ kết nối, Spring LDAP pool để tái sử dụng các context đã được bảo vệ, và ContextSourceTransactionManager để quản lý các thao tác bù trừ. Bạn sẽ hiểu vòng đời của một context, cách cấu hình pool, cách giữ cùng context trong một giao dịch, giới hạn của rollback và cách kiểm thử cả ba thành phần.
+In the **Connection Pool** chapter of the **SPRING_DATA_LDAP** module, this lesson brings together three components: StartTLS to secure connections, Spring LDAP pooling to reuse already-secured contexts, and `ContextSourceTransactionManager` to manage compensating operations. You will understand a context's lifecycle, how to configure the pool, how to hold the same context across a transaction, rollback limitations, and how to test all three components together.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời LDAP connection khi dùng StartTLS.
-2. Giải thích vì sao JNDI native connection pooling không phù hợp với context có trạng thái StartTLS.
-3. Cấu hình LdapContextSource với DefaultTlsDirContextAuthenticationStrategy.
-4. Dùng PooledContextSource của Spring LDAP để tái sử dụng context đã được nâng cấp TLS.
-5. Chọn giới hạn pool, validation, timeout và eviction phù hợp.
-6. Kết hợp pool với TransactionAwareContextSourceProxy và ContextSourceTransactionManager.
-7. Viết service dùng @Transactional để gom nhiều thao tác LDAP và kích hoạt compensation khi lỗi.
-8. Giải thích những tình huống compensation không thể khôi phục dữ liệu.
-9. Kiểm thử TLS handshake, pool reuse, pool exhaustion, rollback và lỗi kết nối.
+1. Describe the LDAP connection lifecycle when using StartTLS.
+2. Explain why native JNDI connection pooling is unsuitable for contexts carrying StartTLS state.
+3. Configure `LdapContextSource` with `DefaultTlsDirContextAuthenticationStrategy`.
+4. Use Spring LDAP's `PooledContextSource` to reuse TLS-upgraded contexts.
+5. Choose appropriate pool limits, validation, timeouts, and eviction settings.
+6. Combine pooling with `TransactionAwareContextSourceProxy` and `ContextSourceTransactionManager`.
+7. Write a service using `@Transactional` to group multiple LDAP operations and trigger compensation on error.
+8. Explain scenarios where compensation cannot restore data.
+9. Test TLS handshakes, pool reuse, pool exhaustion, rollbacks, and connection failures.
 
-## 2. StartTLS thay đổi trạng thái của một kết nối LDAP
+## 2. StartTLS mutates the state of an LDAP connection
 
-StartTLS là LDAP Extended Operation cho phép nâng cấp một kết nối LDAP đang dùng sang TLS mà không cần mở một socket LDAP-over-SSL riêng. Khác với LDAPS, StartTLS bắt đầu bằng URL ldap:// và yêu cầu client thực hiện TLS handshake trước khi gửi thông tin xác thực hoặc dữ liệu nhạy cảm.
+StartTLS is an LDAP Extended Operation that upgrades an active LDAP connection to TLS without opening a separate LDAP-over-SSL socket. Unlike LDAPS, StartTLS starts with an `ldap://` URL and requires the client to complete a TLS handshake before sending credentials or sensitive data.
 
-Vòng đời thông thường:
+Typical lifecycle:
 
 ~~~mermaid
 sequenceDiagram
@@ -36,54 +36,54 @@ sequenceDiagram
     CS->>LDAP: StartTLS ExtendedRequest
     LDAP-->>CS: StartTLS ExtendedResponse
     CS->>LDAP: TLS handshake + certificate validation
-    CS->>LDAP: Bind SIMPLE trên TLS
+    CS->>LDAP: SIMPLE Bind over TLS
     LDAP-->>CS: Bind success
     App->>LDAP: Search / Modify / Rename
     LDAP-->>App: LDAP result
     App->>CS: close DirContext
 ~~~
 
-Điểm quan trọng là **bind SIMPLE phải diễn ra sau khi TLS handshake thành công**. Nếu TLS handshake thất bại, ứng dụng phải dừng thao tác và đóng context; không tự động tiếp tục bind qua kết nối LDAP plaintext.
+The crucial point is that **SIMPLE bind must happen after the TLS handshake succeeds**. If the TLS handshake fails, the application must abort the operation and close the context; never automatically fall back to binding over a plaintext LDAP connection.
 
-### 2.1. StartTLS và LDAPS khác nhau ở thời điểm nâng cấp
+### 2.1. StartTLS and LDAPS differ in when the upgrade occurs
 
-| Đặc điểm | StartTLS | LDAPS |
+| Characteristic | StartTLS | LDAPS |
 | --- | --- | --- |
-| URL | ldap://host:389 | ldaps://host:636 |
-| Bắt đầu kết nối | LDAP connection thường, sau đó gửi StartTLS Extended Operation. | TLS handshake ngay khi mở socket. |
-| Thời điểm bind | Sau khi StartTLS handshake thành công. | Sau khi TLS handshake thành công. |
-| Trạng thái kết nối | Cùng một LDAP association được nâng cấp. | LDAP chạy bên trong TLS từ đầu. |
-| Pooling | Phải giữ và tái sử dụng đúng context đã được nâng cấp. | Cũng cần pool hỗ trợ TLS; không dùng JNDI native pooling theo cách không theo dõi trạng thái TLS. |
+| URL | `ldap://host:389` | `ldaps://host:636` |
+| Connection start | Plain LDAP connection, followed by StartTLS Extended Operation. | TLS handshake immediately upon opening the socket. |
+| Bind timing | After StartTLS handshake succeeds. | After TLS handshake succeeds. |
+| Connection state | The same LDAP association is upgraded. | LDAP runs inside TLS from the start. |
+| Pooling | Must retain and reuse the upgraded context cleanly. | Also requires TLS-aware pooling; never use native JNDI pooling blindly without tracking TLS state. |
 
-StartTLS không phải là một thao tác chỉ kiểm tra certificate rồi kết thúc. TLS session tiếp tục bảo vệ các LDAP operation trên chính connection đó cho đến khi TLS được đóng hoặc connection bị đóng.
+StartTLS is not a one-off certificate check that ends immediately. The TLS session continues protecting LDAP operations on that same connection until TLS is closed or the connection itself is closed.
 
-### 2.2. Không đóng TLS layer khi context còn được tái sử dụng
+### 2.2. Do not close the TLS layer while the context is still reused
 
-JNDI StartTlsResponse.close() đóng TLS layer và quay lại LDAP connection bên dưới. Sau lệnh này, các LDAP operation tiếp theo trên context có thể không còn được mã hóa. Vì vậy, khi Spring LDAP đang quản lý StartTLS và pool, không tự lấy StartTlsResponse rồi gọi close() ở cuối từng request.
+JNDI `StartTlsResponse.close()` shuts down the TLS layer and reverts to the underlying LDAP connection. After that call, subsequent LDAP operations on the context may no longer be encrypted. Therefore, when Spring LDAP manages StartTLS and pooling, never grab `StartTlsResponse` manually and call `close()` at the end of each request.
 
-Hãy để DirContextAuthenticationStrategy của Spring LDAP quản lý StartTLS và vòng đời context. Khi context được trả về pool, connection cần tiếp tục ở trạng thái bảo vệ TLS để lần mượn tiếp theo không sử dụng nhầm một kết nối plaintext.
+Let Spring LDAP's `DirContextAuthenticationStrategy` manage StartTLS and the context lifecycle. When a context returns to the pool, the connection must remain TLS-protected so the next borrower does not accidentally use a plaintext connection.
 
-## 3. Vì sao JNDI native pooling không phù hợp với StartTLS?
+## 3. Why is native JNDI pooling unsuitable for StartTLS?
 
-JNDI LDAP provider có cơ chế pooling tích hợp, thường bật bằng thuộc tính com.sun.jndi.ldap.connect.pool. Cơ chế này tái sử dụng connection nhưng không theo dõi mọi thay đổi trạng thái được thực hiện sau khi context đã được tạo.
+The JNDI LDAP provider has built-in pooling, typically enabled via `com.sun.jndi.ldap.connect.pool`. This mechanism reuses connections without tracking every state change performed after the context was created.
 
-Oracle JNDI cảnh báo không dùng native pooling cho context mà ứng dụng sẽ thay đổi trạng thái connection, ví dụ:
+Oracle JNDI warns against using native pooling on contexts where the application modifies connection state, such as:
 
-- Gọi StartTLS Extended Operation trên context.
-- Thay đổi java.naming.security.principal.
-- Thay đổi java.naming.security.protocol.
+- Invoking the StartTLS Extended Operation on the context.
+- Changing `java.naming.security.principal`.
+- Changing `java.naming.security.protocol`.
 
-Provider không quản lý các thay đổi trạng thái đó như một phần của pool key/lifecycle. Một connection đã được nâng cấp TLS hoặc thay đổi security properties có thể bị tái sử dụng trong trạng thái ngoài dự kiến.
+The provider does not manage those state transitions as part of its pool key or lifecycle. A connection upgraded to TLS or whose security properties changed may be reused in an unexpected state.
 
-Với Spring LDAP:
+With Spring LDAP:
 
-- Giữ native-pooling tắt (setPooled(false) trong Java configuration).
-- Dùng pool do Spring LDAP quản lý, tức PooledContextSource hoặc cấu hình namespace pooling tương ứng.
-- Đặt StartTLS authentication strategy ở LdapContextSource nền; pool lấy context đã được strategy xử lý.
+- Keep native pooling disabled (`setPooled(false)` in Java configuration).
+- Use Spring LDAP-managed pooling, i.e., `PooledContextSource` or the corresponding pooling namespace configuration.
+- Configure the StartTLS authentication strategy on the underlying `LdapContextSource`; the pool obtains contexts already processed by that strategy.
 
-Spring LDAP khuyến nghị dùng pool riêng của framework khi dùng TLS authentication strategy. Pool này biết context được tạo bởi ContextSource nào, hỗ trợ validation và quản lý thời điểm trả context về pool.
+Spring LDAP recommends using the framework's own pool whenever a TLS authentication strategy is used. That pool knows which `ContextSource` created each context, supports validation, and manages when contexts return to the pool.
 
-## 4. Vai trò của từng thành phần
+## 4. Role of each component
 
 ~~~text
 LdapTemplate
@@ -99,35 +99,35 @@ LdapContextSource
     |
     +-- URL ldap://...
     +-- StartTLS authentication strategy
-    +-- Bind service account sau TLS handshake
+    +-- Bind service account after TLS handshake
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| LdapContextSource | Tạo DirContext/LdapContext, mở kết nối LDAP và áp dụng authentication strategy. |
-| DefaultTlsDirContextAuthenticationStrategy | Gửi StartTLS, thương lượng TLS, kiểm tra certificate/hostname và bind SIMPLE trên kênh TLS. |
-| PooledContextSource | Giữ các DirContext đã được tạo, cho mượn và nhận lại context, kiểm tra context cũ và loại bỏ context hỏng. |
-| TransactionAwareContextSourceProxy | Giữ context được mượn trong suốt transaction và ghi nhận các thao tác sửa đổi để có thể bù trừ. |
-| ContextSourceTransactionManager | Điều phối transaction phía client, commit hoặc thực hiện compensation khi rollback. |
-| LdapTemplate | Thực hiện LDAP operation thông qua context source đã được cấu hình. |
+| `LdapContextSource` | Creates `DirContext`/`LdapContext`, opens the LDAP connection, and applies the authentication strategy. |
+| `DefaultTlsDirContextAuthenticationStrategy` | Sends StartTLS, negotiates TLS, verifies certificate/hostname, and performs SIMPLE bind over the TLS channel. |
+| `PooledContextSource` | Retains created `DirContext` instances, lends and reclaims contexts, validates idle/borrowed contexts, and evicts broken ones. |
+| `TransactionAwareContextSourceProxy` | Holds the borrowed context across the transaction and records modifying operations for potential compensation. |
+| `ContextSourceTransactionManager` | Coordinates client-side transactions, commits, or runs compensation on rollback. |
+| `LdapTemplate` | Executes LDAP operations through the configured context source. |
 
-Thứ tự bọc có ý nghĩa:
+The wrapping order matters:
 
-1. Cấu hình LdapContextSource với StartTLS.
-2. Bọc context source đó bằng PooledContextSource.
-3. Đưa pooled context source thật vào ContextSourceTransactionManager.
-4. Bọc pool bằng TransactionAwareContextSourceProxy.
-5. Cấu hình LdapTemplate dùng proxy transaction-aware.
+1. Configure `LdapContextSource` with StartTLS.
+2. Wrap that context source with `PooledContextSource`.
+3. Pass the real pooled context source into `ContextSourceTransactionManager`.
+4. Wrap the pool with `TransactionAwareContextSourceProxy`.
+5. Configure `LdapTemplate` to use the transaction-aware proxy.
 
-Transaction manager cần biết context source đích thực để quản lý transaction. LdapTemplate cần dùng proxy để các lần lấy/đóng context được nhận biết trong transaction.
+The transaction manager needs the real target context source to manage transactions. `LdapTemplate` needs the proxy so context acquisitions and closures are intercepted within the transaction.
 
-## 5. Cấu hình StartTLS và Spring LDAP pool
+## 5. Configuring StartTLS and Spring LDAP pooling
 
-Ví dụ sau dùng API của Spring LDAP 4.1.x với Commons Pool 2. Tên package của pool2 là org.springframework.ldap.pool2.
+The following example uses Spring LDAP 4.1.x APIs with Commons Pool 2. The pool2 package name is `org.springframework.ldap.pool2`.
 
-Đảm bảo Commons Pool 2 có trên classpath. Spring Boot LDAP starter/BOM có thể quản lý dependency theo phiên bản; nếu dùng Spring LDAP standalone, kiểm tra dependency graph và khai báo Commons Pool 2 phù hợp với phiên bản Spring LDAP đang dùng.
+Ensure Commons Pool 2 is on the classpath. The Spring Boot LDAP starter/BOM can manage dependency versions; if using standalone Spring LDAP, inspect the dependency graph and declare the Commons Pool 2 version compatible with your Spring LDAP version.
 
-### 5.1. Tạo context source có StartTLS
+### 5.1. Creating a context source with StartTLS
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -143,8 +143,8 @@ public class LdapConnectionConfiguration {
         DefaultTlsDirContextAuthenticationStrategy strategy =
                 new DefaultTlsDirContextAuthenticationStrategy();
 
-        // Mặc định là false. Chỉ đổi khi LDAP server yêu cầu
-        // TLS shutdown graceful và đã kiểm thử vòng đời với pool.
+        // Default is false. Change only when the LDAP server requires
+        // graceful TLS shutdown and lifecycle has been tested with the pool.
         strategy.setShutdownTlsGracefully(false);
 
         return strategy;
@@ -161,10 +161,10 @@ public class LdapConnectionConfiguration {
         source.setUserDn(properties.bindDn());
         source.setPassword(properties.bindPassword());
 
-        // Không dùng JNDI native pooling với StartTLS.
+        // Do not use native JNDI pooling with StartTLS.
         source.setPooled(false);
 
-        // StartTLS handshake diễn ra trước SIMPLE bind.
+        // StartTLS handshake occurs before SIMPLE bind.
         source.setAuthenticationStrategy(startTlsStrategy);
 
         return source;
@@ -172,13 +172,13 @@ public class LdapConnectionConfiguration {
 }
 ~~~
 
-DirectoryProperties là kiểu cấu hình do ứng dụng định nghĩa. Lấy bind password từ secret manager hoặc biến môi trường; không hard-code secret trong source code. Spring gọi lifecycle initialization của LdapContextSource khi quản lý bean.
+`DirectoryProperties` is an application-defined configuration type. Load the bind password from a secret manager or environment variables; never hardcode secrets in source code. Spring invokes `LdapContextSource` lifecycle initialization when managing the bean.
 
-DefaultTlsDirContextAuthenticationStrategy dùng SIMPLE authentication sau khi thương lượng TLS. Nếu server yêu cầu SASL EXTERNAL với client certificate, xem ExternalTlsDirContextAuthenticationStrategy và cấu hình keystore/client certificate tương ứng.
+`DefaultTlsDirContextAuthenticationStrategy` uses SIMPLE authentication after TLS negotiation. If the server requires SASL EXTERNAL with a client certificate, look at `ExternalTlsDirContextAuthenticationStrategy` and configure the corresponding keystore/client certificate.
 
-Theo mặc định, strategy dùng SSL socket factory của JSSE và hostname verification mặc định. Cấu hình CA tin cậy trong truststore của đúng JVM/container đang chạy ứng dụng; không dùng HostnameVerifier luôn trả true để bỏ qua SAN mismatch.
+By default, the strategy uses JSSE's SSL socket factory and default hostname verification. Configure trusted CAs in the truststore of the exact JVM/container running the application; never use a `HostnameVerifier` that always returns `true` to bypass SAN mismatches.
 
-### 5.2. Tạo pool với giới hạn và validation
+### 5.2. Creating a pool with limits and validation
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -207,7 +207,7 @@ public class LdapPoolConfiguration {
         PooledContextSource pool =
                 new PooledContextSource(ldapTargetContextSource, poolConfig);
 
-        // Cần validator khi bật testOnBorrow/testWhileIdle.
+        // Validator is required when testOnBorrow/testWhileIdle is enabled.
         pool.setDirContextValidator(new DefaultDirContextValidator());
 
         return pool;
@@ -215,90 +215,90 @@ public class LdapPoolConfiguration {
 }
 ~~~
 
-Đây là cấu hình khởi đầu để minh họa, không phải kích thước tối ưu cho mọi hệ thống. Các giá trị cần điều chỉnh theo giới hạn connection của directory server, số request đồng thời, thời lượng transaction và số instance ứng dụng.
+This is an illustrative starting configuration, not an optimal size for every system. Tune values according to the directory server's connection limits, concurrent requests, transaction durations, and application instance count.
 
-DefaultDirContextValidator thực hiện một search nhỏ với filter objectclass=*, giới hạn một kết quả và timeout mặc định ngắn. Nếu server không cho phép đọc objectClass ở base DN mặc định, hãy cấu hình validator riêng với base/filter mà bind account được phép dùng. Không tắt validation chỉ để làm test pass mà chưa xác định lý do context bị từ chối.
+`DefaultDirContextValidator` executes a lightweight search with filter `objectclass=*`, a limit of one result, and a short default timeout. If the server denies reading `objectClass` at the default base DN, configure a custom validator with a base/filter permitted for the bind account. Never disable validation just to make tests pass without diagnosing why contexts are rejected.
 
-### 5.3. Ý nghĩa các tham số pool
+### 5.3. Meaning of pool parameters
 
-| Tham số | Ý nghĩa | Cách chọn |
+| Parameter | Meaning | How to choose |
 | --- | --- | --- |
-| maxTotal | Tổng số context tối đa trong pool. | Giới hạn tổng connection đọc và ghi. |
-| maxTotalPerKey | Số context tối đa cho mỗi loại key. | Read-only và read-write có pool key riêng. |
-| maxIdlePerKey | Số context nhàn rỗi tối đa mỗi key. | Tránh giữ quá nhiều connection không dùng. |
-| maxWaitMillis | Thời gian chờ context khi pool hết chỗ. | Chọn timeout hữu hạn để request không treo vô thời hạn. |
-| testOnBorrow | Kiểm tra context trước khi giao cho caller. | Hữu ích khi server đóng connection nhàn rỗi. |
-| testWhileIdle | Kiểm tra context đang nhàn rỗi. | Cần kết hợp eviction run interval. |
-| timeBetweenEvictionRunsMillis | Chu kỳ kiểm tra context nhàn rỗi. | Điều chỉnh theo idle timeout phía server. |
+| `maxTotal` | Maximum total contexts in the pool. | Caps total read and write connections combined. |
+| `maxTotalPerKey` | Maximum contexts per key type. | Read-only and read-write have separate pool keys. |
+| `maxIdlePerKey` | Maximum idle contexts per key. | Avoid holding too many unused connections. |
+| `maxWaitMillis` | Wait time for a context when the pool is full. | Pick a finite timeout so requests do not hang indefinitely. |
+| `testOnBorrow` | Validates the context before handing to caller. | Useful when the server drops idle connections. |
+| `testWhileIdle` | Validates idle contexts. | Must be paired with an eviction run interval. |
+| `timeBetweenEvictionRunsMillis` | Interval for checking idle contexts. | Tune to match server-side idle timeouts. |
 
-Trong pool2, maxTotalPerKey giới hạn số object theo từng loại context; maxTotal giới hạn tổng object. Ví dụ maxTotal=32 và maxTotalPerKey=16 cho phép tối đa 16 context read-only và 16 context read-write nếu cả hai loại đều được dùng.
+In pool2, `maxTotalPerKey` limits objects per context type; `maxTotal` limits overall objects. For example, `maxTotal=32` and `maxTotalPerKey=16` allow up to 16 read-only and 16 read-write contexts if both types are active.
 
-Khi pool cạn, maxWaitMillis quyết định caller chờ bao lâu trước khi nhận lỗi mượn connection. Hãy đồng bộ timeout này với request timeout và transaction timeout. Không đặt maxWaitMillis quá dài nếu request HTTP có deadline ngắn.
+When the pool is exhausted, `maxWaitMillis` determines how long callers wait before receiving a borrow error. Align this timeout with request timeouts and transaction timeouts. Never set `maxWaitMillis` too high when HTTP requests have short deadlines.
 
-### 5.4. Validation không thay thế TLS certificate validation
+### 5.4. Validation does not replace TLS certificate validation
 
-testOnBorrow xác minh context có thể thực hiện một LDAP search. Nó không thay thế:
+`testOnBorrow` verifies that a context can run an LDAP search. It does not replace:
 
 - Certificate chain validation.
 - Hostname/SAN verification.
 - TLS protocol/cipher policy.
-- Kiểm tra StartTLS handshake đã hoàn tất trước bind.
+- Verifying the StartTLS handshake completed prior to bind.
 
-Certificate phải được xác minh ngay trong TLS handshake khi context được tạo. Validator chỉ kiểm tra context đã được tạo có còn sử dụng được hay không.
+Certificates must be verified right inside the TLS handshake when the context is created. The validator only checks whether an already-created context is still usable.
 
-## 6. Giữ TLS state an toàn trong pool
+## 6. Keeping TLS state safe inside the pool
 
-StartTLS là trạng thái của connection, không phải một cờ cấu hình chỉ tồn tại trong LdapTemplate. Khi PooledContextSource tạo context mới, StartTLS strategy được chạy. Khi caller đóng wrapper context, pool nhận lại context để tái sử dụng; connection vẫn cần ở trạng thái TLS đã thương lượng.
+StartTLS is connection state, not a configuration flag living only inside `LdapTemplate`. When `PooledContextSource` creates a new context, the StartTLS strategy executes. When the caller closes the context wrapper, the pool reclaims the context for reuse; the connection must remain in its negotiated TLS state.
 
-### 6.1. Không gọi StartTLS hai lần trên context đang được pool quản lý
+### 6.1. Never invoke StartTLS twice on a pool-managed context
 
-Nếu LdapContextSource đã dùng DefaultTlsDirContextAuthenticationStrategy, ứng dụng không cần gọi thêm:
+If `LdapContextSource` already uses `DefaultTlsDirContextAuthenticationStrategy`, the application must not also call:
 
 ~~~java
-// Không tự làm điều này trên context do PooledContextSource cấp:
+// Do not do this manually on a context issued by PooledContextSource:
 StartTlsResponse response =
         (StartTlsResponse) ldapContext.extendedOperation(new StartTlsRequest());
 response.negotiate();
 ~~~
 
-Gọi StartTLS lần nữa có thể gây lỗi protocol hoặc tạo trạng thái mà pool không biết cách quản lý. Hãy để strategy của Spring thực hiện handshake đúng một lần khi tạo context vật lý.
+Calling StartTLS a second time can cause protocol errors or produce state the pool does not know how to manage. Let Spring's strategy perform the handshake exactly once when creating the physical context.
 
-### 6.2. Không tự đóng TLS layer ở cuối request
+### 6.2. Never close the TLS layer manually at the end of a request
 
-StartTlsResponse.close() quay về LDAP association không mã hóa. Nếu ứng dụng gọi nó rồi trả context về pool, connection có thể bị tái sử dụng trong trạng thái không bảo vệ.
+`StartTlsResponse.close()` reverts to an unencrypted LDAP association. If the application calls it and then returns the context to the pool, the connection may be reused in an unprotected state.
 
-Đối với context được quản lý bởi Spring LDAP:
+For contexts managed by Spring LDAP:
 
-- Chỉ gọi DirContext.close() theo vòng đời do Spring cung cấp; khi dùng pool, thao tác này trả context về pool.
-- Không giữ DirContext sau khi method kết thúc.
-- Không lưu StartTlsResponse vào field hoặc cache.
-- Không thay đổi security properties của context đã được tạo.
-- Để pool loại bỏ connection khi context hỏng hoặc hết tuổi thọ.
+- Call `DirContext.close()` strictly via Spring's lifecycle; with a pool, this returns the context to the pool.
+- Never retain a `DirContext` past the end of a method.
+- Never store `StartTlsResponse` in a field or cache.
+- Never mutate security properties on an already-created context.
+- Let the pool evict the connection when a context breaks or expires.
 
-### 6.3. shutdownTlsGracefully
+### 6.3. `shutdownTlsGracefully`
 
-AbstractTlsDirContextAuthenticationStrategy có thuộc tính shutdownTlsGracefully, mặc định là false. Một số directory server yêu cầu đóng TLS layer một cách graceful trước khi đóng context; một số server khác không hỗ trợ hoặc phản hồi không đúng khi client yêu cầu shutdown này.
+`AbstractTlsDirContextAuthenticationStrategy` has a `shutdownTlsGracefully` property, defaulting to `false`. Some directory servers require shutting down the TLS layer gracefully before closing the context; others do not support it or respond improperly when the client requests graceful shutdown.
 
-Khi dùng pool, việc trả context về pool và việc hủy connection vật lý là hai thời điểm khác nhau. Hãy chọn giá trị theo server, kiểm thử cả việc trả context và lúc pool destroy/evict context. Không bật graceful shutdown chỉ dựa trên suy đoán; phải xác minh rằng connection được tái sử dụng vẫn ở trạng thái TLS và khi bị hủy server xử lý đúng.
+When using pooling, returning a context to the pool and destroying the physical connection happen at different times. Choose the setting according to your server, and test both context return and pool destroy/eviction. Never enable graceful shutdown based on guesswork; verify that reused connections stay in TLS state and that the server handles destruction properly.
 
-### 6.4. Không trộn credential người dùng tùy biến vào một pool service account chung
+### 6.4. Never mix custom per-user credentials into a shared service-account pool
 
-PooledContextSource giả định các context read-only cùng loại và các context read-write cùng loại có cùng environment xác thực. Nếu mỗi request thay đổi DN/password theo người dùng qua AuthenticationSource, pool có thể trả context được tạo bằng credential của người khác.
+`PooledContextSource` assumes read-only contexts share one authentication environment, and read-write contexts share one authentication environment. If every request changes DN/password per user via an `AuthenticationSource`, the pool may return a context created with another user's credentials.
 
-Với ứng dụng dùng service account cố định, pool theo từng loại context thường phù hợp. Nếu cần user-specific bind, hãy thiết kế pool/key tách biệt theo principal hoặc không dùng chung pool cho các credential khác nhau. Không để một context đã bind user A được trả cho request của user B.
+For applications using a fixed service account, pooling by context type is appropriate. When per-user binds are needed, design separate pools/keys per principal or avoid sharing pools across differing credentials. Never allow a context bound as user A to be handed to user B's request.
 
-## 7. Kết hợp pool với compensating transaction
+## 7. Combining pooling with compensating transactions
 
-LDAP không cung cấp transaction ACID tổng quát cho chuỗi thao tác mà Spring LDAP quản lý. ContextSourceTransactionManager thực hiện compensation ở phía client:
+LDAP does not offer general ACID transactions across the operation sequence Spring LDAP manages. `ContextSourceTransactionManager` performs client-side compensation:
 
-1. Ghi nhận trạng thái cần thiết trước thao tác thay đổi.
-2. Thực hiện thao tác LDAP.
-3. Khi transaction commit, hoàn tất các bước phụ trợ.
-4. Khi rollback, thực hiện thao tác bù để cố gắng khôi phục trạng thái trước đó.
+1. Records necessary state prior to modifying operations.
+2. Executes LDAP operations.
+3. On commit, finalizes auxiliary cleanup steps.
+4. On rollback, runs compensating operations to attempt restoring prior state.
 
-Spring LDAP cũng giữ **cùng một DirContext trong suốt transaction**. Context không được trả về pool ngay sau mỗi method của LdapTemplate; nó chỉ được giải phóng khi transaction hoàn tất.
+Spring LDAP also holds **the same `DirContext` throughout the transaction**. The context is not returned to the pool after each `LdapTemplate` method; it is released only when the transaction completes.
 
-### 7.1. Cấu hình proxy và transaction manager
+### 7.1. Configuring the proxy and transaction manager
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -331,22 +331,22 @@ public class LdapTransactionConfiguration {
     ContextSourceTransactionManager ldapTransactionManager(
             PooledContextSource pooledContextSource) {
 
-        // Truyền ContextSource thật, chưa bọc proxy.
+        // Pass the real ContextSource, not the proxy.
         return new ContextSourceTransactionManager(pooledContextSource);
     }
 }
 ~~~
 
-Hai đường dùng context phải được cấu hình đúng:
+Both context paths must be wired correctly:
 
-- ContextSourceTransactionManager nhận PooledContextSource thật.
-- LdapTemplate nhận TransactionAwareContextSourceProxy bọc quanh pool.
+- `ContextSourceTransactionManager` receives the real `PooledContextSource`.
+- `LdapTemplate` receives the `TransactionAwareContextSourceProxy` wrapping the pool.
 
-Proxy giúp LdapTemplate không đóng context đang được transaction sử dụng. Transaction manager dùng pool thật để quản lý context và ghi nhận các operation cần compensation.
+The proxy prevents `LdapTemplate` from closing the context currently in use by the transaction. The transaction manager uses the real pool to manage contexts and record operations needing compensation.
 
-### 7.2. Gắn transaction ở service layer
+### 7.2. Attaching transactions at the service layer
 
-Nên đặt transaction ở service method bao trọn một nghiệp vụ, thay vì chỉ đặt trên từng repository call:
+Place transactions on service methods encompassing a business workflow, rather than on individual repository calls:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -397,10 +397,10 @@ public class EmployeeProvisioningService {
                 .build()
                 .toString();
 
-        // Operation 1: tạo entry nhân viên.
+        // Operation 1: create employee entry.
         ldapTemplate.bind(employeeDn, null, employee);
 
-        // Operation 2: thêm DN nhân viên vào thuộc tính member của nhóm.
+        // Operation 2: add employee DN to the group's member attribute.
         ModificationItem addMember = new ModificationItem(
                 DirContext.ADD_ATTRIBUTE,
                 new BasicAttribute("member", employeeFullDn));
@@ -412,37 +412,37 @@ public class EmployeeProvisioningService {
 }
 ~~~
 
-Ví dụ giả định ContextSource có base DN là dc=example,dc=com, các OU ou=people và ou=groups đã tồn tại, và schema cho phép các object class/attribute trên. DN truyền vào LdapTemplate là relative DN theo base đã cấu hình; giá trị member là full DN của entry được tham chiếu.
+The example assumes `ContextSource` has base DN `dc=example,dc=com`, the `ou=people` and `ou=groups` OUs already exist, and the schema allows those object classes and attributes. DNs passed to `LdapTemplate` are relative to the configured base; the `member` value is the full DN of the referenced entry.
 
-LdapNameBuilder tạo RDN có escape giá trị đúng quy tắc DN. Không ghép chuỗi DN từ dữ liệu người dùng bằng toán tử + vì uid có thể chứa dấu phẩy, dấu cộng hoặc ký tự cần escape. Trong production, cần xác thực uid theo quy tắc định danh của hệ thống trước khi tạo entry.
+`LdapNameBuilder` constructs RDNs with proper DN escaping. Never concatenate DNs from user input with `+`, since `uid` could contain commas, plus signs, or characters requiring escaping. In production, validate `uid` against your system's identifier rules before creating the entry.
 
-Nếu bước thêm member thất bại, exception thoát khỏi method làm transaction rollback. Spring LDAP có thể bù trừ thao tác bind trước đó bằng unbind entry vừa tạo.
+If adding the member fails, the exception escaping the method triggers transaction rollback. Spring LDAP can compensate the prior bind by unbinding the newly created entry.
 
-Để @Transactional có hiệu lực, method phải được gọi qua Spring proxy (ví dụ từ bean/service khác); gọi nội bộ bằng this.method() không kích hoạt transaction interceptor theo proxy mode mặc định. Các thao tác phải đi qua LdapTemplate được cấu hình bằng transaction-aware context source.
+For `@Transactional` to take effect, the method must be invoked through a Spring proxy (e.g., from another bean/service); self-invocation via `this.method()` bypasses the transaction interceptor under default proxy mode. Operations must flow through the `LdapTemplate` configured with the transaction-aware context source.
 
-Ví dụ trên phát sinh DataAccessException (runtime exception) khi LDAP operation thất bại, nên rollback theo mặc định của Spring. Nếu service ném checked exception và muốn rollback, khai báo rollbackFor phù hợp trong @Transactional.
+The example throws `DataAccessException` (a runtime exception) when an LDAP operation fails, triggering Spring's default rollback behavior. If your service throws checked exceptions and needs rollback, configure `rollbackFor` appropriately on `@Transactional`.
 
-## 8. Spring LDAP bù trừ các thao tác như thế nào?
+## 8. How does Spring LDAP compensate operations?
 
-Spring LDAP ghi nhận thông tin trước khi thực hiện các thao tác sửa đổi được hỗ trợ: bind, unbind, rebind, modifyAttributes và rename.
+Spring LDAP records state before executing supported modifying operations: `bind`, `unbind`, `rebind`, `modifyAttributes`, and `rename`.
 
-| LDAP operation | Thao tác chuẩn bị | Compensation khi rollback |
+| LDAP operation | Preparation step | Compensation on rollback |
 | --- | --- | --- |
-| bind | Ghi lại DN, sau đó tạo entry. | unbind entry vừa tạo. |
-| rename | Ghi lại DN cũ và DN mới, sau đó rename. | Rename về DN ban đầu. |
-| unbind | Ghi DN gốc và tính temporary DN; rename entry tới vị trí tạm. | Rename entry từ vị trí tạm về DN ban đầu. |
-| rebind | Ghi DN gốc và attributes mới; di chuyển entry cũ tới DN tạm, sau đó bind entry mới. | Khôi phục entry cũ từ vị trí tạm. |
-| modifyAttributes | Ghi lại DN và tạo các modification ngược. | Thực hiện modification ngược để khôi phục giá trị cũ. |
+| `bind` | Records DN, then creates entry. | Unbinds the newly created entry. |
+| `rename` | Records old DN and new DN, then renames. | Renames back to the original DN. |
+| `unbind` | Records original DN and computes temporary DN; renames entry to temp location. | Renames entry from temp location back to original DN. |
+| `rebind` | Records original DN and new attributes; moves old entry to temp DN, then binds new entry. | Restores old entry from temp location. |
+| `modifyAttributes` | Records DN and builds inverse modifications. | Applies inverse modifications to restore prior values. |
 
-Một số operation cần temporary DN vì LDAP không phải lúc nào cũng cho đọc lại toàn bộ attribute của entry. Ví dụ khi unbind, Spring LDAP có thể rename entry sang vị trí tạm trước; đến commit mới xóa entry tạm. Nếu rollback, entry được rename về DN ban đầu.
+Some operations need a temporary DN because LDAP does not always allow reading back every attribute of an entry. For example, on `unbind`, Spring LDAP can rename the entry to a temporary location first, deleting the temporary entry only on commit. On rollback, the entry is renamed back to its original DN.
 
-### 8.1. Temporary DN và subtree
+### 8.1. Temporary DNs and subtrees
 
-DefaultTempEntryRenamingStrategy thêm suffix vào RDN cuối để tạo DN tạm. Cách này phù hợp với nhiều thao tác đơn giản.
+`DefaultTempEntryRenamingStrategy` appends a suffix to the trailing RDN to build a temporary DN. This works well for many simple operations.
 
-Tuy nhiên, không thể rename một entry cha khi nó vẫn còn child entry. Nếu cần xóa đệ quy một subtree trong transaction, chiến lược mặc định có thể thất bại. Spring LDAP cung cấp DifferentSubtreeTempEntryRenamingStrategy để di chuyển entry tạm sang một subtree khác. Subtree tạm đó phải tồn tại trước khi transaction chạy.
+However, a parent entry cannot be renamed while it still has child entries. If you need to recursively delete a subtree within a transaction, the default strategy may fail. Spring LDAP provides `DifferentSubtreeTempEntryRenamingStrategy` to move temporary entries into another subtree. That temporary subtree must exist before the transaction runs.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 dc=example,dc=com
@@ -451,23 +451,23 @@ dc=example,dc=com
 └── ou=tempEntries
 ~~~
 
-Nếu nghiệp vụ có thao tác subtree, cấu hình renaming strategy phù hợp với topology và kiểm thử cả rollback lẫn commit. Không tạo ou=tempEntries tùy tiện trong cùng transaction đang cần dùng nó để bù trừ.
+If business logic manipulates subtrees, configure a renaming strategy matching your topology and test both rollback and commit. Never lazily create `ou=tempEntries` inside the same transaction that needs it for compensation.
 
-### 8.2. Compensation không phải rollback nguyên tử
+### 8.2. Compensation is not an atomic rollback
 
-Spring LDAP transaction manager là cơ chế **client-side**, không phải transaction server-side:
+Spring LDAP's transaction manager is a **client-side** mechanism, not a server-side transaction:
 
-- LDAP server không biết transaction ID hay ranh giới commit/rollback của Spring.
-- Không có transaction isolation; client khác có thể đọc hoặc sửa entry giữa các bước.
-- Nếu network connection bị mất, client có thể không thực hiện được compensation.
-- Compensation có thể thất bại do ACL, schema constraint, uniqueness, entry đã bị client khác thay đổi hoặc server không còn sẵn sàng.
-- Một lỗi khi rollback có thể khiến trạng thái directory cần được kiểm tra và khôi phục thủ công.
+- The LDAP server knows nothing about Spring transaction IDs or commit/rollback boundaries.
+- There is no transaction isolation; other clients can read or modify entries between steps.
+- If the network connection drops, the client may be unable to execute compensation.
+- Compensation can fail due to ACLs, schema constraints, uniqueness rules, concurrent edits by another client, or server unavailability.
+- A rollback failure can leave the directory in a state requiring manual inspection and recovery.
 
-Vì vậy, không nên mô tả @Transactional LDAP như ACID database transaction. Đây là nỗ lực khôi phục trạng thái cũ bằng các operation ngược, với giới hạn của giao thức và trạng thái directory.
+Therefore, never describe LDAP `@Transactional` as an ACID database transaction. It is a best-effort attempt to restore prior state using inverse operations, subject to protocol and directory state constraints.
 
-## 9. Pool hoạt động ra sao trong một transaction?
+## 9. How does the pool behave inside a transaction?
 
-Giả sử pool read-write có maxTotalPerKey=16. Một transaction bắt đầu và gọi ldapTemplate.bind(...); context read-write được mượn từ pool. Transaction tiếp tục gọi modifyAttributes(...), rồi có thể rename(...). Spring transaction-aware proxy giữ cùng context trong toàn bộ transaction.
+Suppose the read-write pool has `maxTotalPerKey=16`. A transaction begins and calls `ldapTemplate.bind(...)`; a read-write context is borrowed from the pool. The transaction continues with `modifyAttributes(...)`, and possibly `rename(...)`. Spring's transaction-aware proxy keeps the same context for the entire transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -490,221 +490,221 @@ sequenceDiagram
     Proxy->>Pool: Return context
 ~~~
 
-Trong transaction, context được mượn vẫn chiếm một slot của pool. Nó không được trả về sau mỗi operation. Khi transaction kết thúc, proxy mới cho phép đóng context; với pooled context, việc đóng này trả context về pool để request khác có thể dùng.
+During the transaction, the borrowed context occupies a pool slot. It is not returned after each individual operation. Only when the transaction finishes does the proxy allow closing the context; with a pooled context, this close returns the context to the pool for other requests.
 
-### 9.1. Ảnh hưởng đến sizing
+### 9.1. Impact on pool sizing
 
-Pool phải đủ lớn cho số transaction đồng thời, không chỉ số query đơn lẻ. Ví dụ:
+The pool must be large enough for concurrent transactions, not just individual queries. For example:
 
-- 12 transaction ghi đồng thời có thể giữ 12 read-write context cho tới khi hoàn tất.
-- Một transaction kéo dài 10 giây sẽ giữ slot lâu hơn transaction chỉ chạy 100 ms.
-- Nếu pool chỉ có 8 read-write context, các transaction tiếp theo phải chờ hoặc nhận lỗi khi hết maxWaitMillis.
+- 12 concurrent write transactions can hold 12 read-write contexts until completion.
+- A transaction lasting 10 seconds holds a slot much longer than one running in 100 ms.
+- If the pool only allows 8 read-write contexts, subsequent transactions must wait or fail when `maxWaitMillis` expires.
 
-Giữ transaction ngắn. Không thực hiện HTTP call, gửi email, chờ người dùng, xử lý file lớn hoặc tính toán kéo dài khi đang giữ context LDAP trong transaction.
+Keep transactions short. Never perform HTTP calls, send emails, wait for user input, process large files, or run lengthy computations while holding an LDAP context inside a transaction.
 
-### 9.2. Tránh deadlock do pool cạn
+### 9.2. Avoiding deadlock from pool exhaustion
 
-Một luồng có thể giữ context trong transaction rồi gọi một service khác khiến service đó mượn thêm context từ cùng pool. Nếu mọi slot đều bị giữ bởi các transaction đang chờ slot thứ hai, ứng dụng có thể bị kẹt tới khi maxWaitMillis hết hạn.
+A thread might hold a context in a transaction and call another service that borrows a second context from the same pool. If every slot is held by transactions waiting for a second slot, the application can stall until `maxWaitMillis` expires.
 
-Giảm rủi ro bằng cách:
+Reduce risk by:
 
-- Không mở transaction lồng nhau nếu không cần.
-- Tránh gọi service có thể mượn context thứ hai bên trong transaction đang giữ context.
-- Giữ thứ tự truy cập resource nhất quán.
-- Đặt timeout hữu hạn cho pool và LDAP operation.
-- Theo dõi số context active và số thread đang chờ.
+- Avoiding nested transactions when unnecessary.
+- Avoiding calling services that borrow a second context while already inside a context-holding transaction.
+- Maintaining a consistent resource acquisition order.
+- Setting finite timeouts on both the pool and LDAP operations.
+- Monitoring active context counts and waiting threads.
 
-## 10. Kết hợp LDAP với database hoặc message broker
+## 10. Combining LDAP with databases or message brokers
 
-Spring LDAP 4.0 đã loại bỏ JDBC transaction integration cũ. ContextSourceTransactionManager quản lý compensation cho LDAP; nó không tạo XA transaction với database hoặc message broker.
+Spring LDAP 4.0 removed legacy JDBC transaction integration. `ContextSourceTransactionManager` manages compensation for LDAP only; it does not create an XA transaction across databases or message brokers.
 
-Ví dụ một nghiệp vụ cần:
+Suppose a workflow needs to:
 
-1. Tạo LDAP entry.
-2. Ghi user ID vào bảng SQL.
-3. Gửi event EmployeeCreated.
+1. Create an LDAP entry.
+2. Insert a user ID into a SQL table.
+3. Publish an `EmployeeCreated` event.
 
-Không nên giả định một annotation @Transactional sẽ làm cả ba resource commit/rollback nguyên tử. Một hướng thiết kế thường dùng là Saga/outbox:
+Never assume a single `@Transactional` annotation commits or rolls back all three resources atomically. A common design pattern is Saga/outbox:
 
-- Ghi trạng thái nghiệp vụ và outbox event trong SQL transaction.
-- Thực hiện LDAP provisioning theo một bước độc lập, có idempotency key.
-- Đánh dấu outbox/job thành công sau khi LDAP operation xác nhận.
-- Nếu LDAP thất bại, retry có giới hạn hoặc chạy compensation nghiệp vụ.
-- Có job reconciliation để phát hiện SQL/LDAP không đồng bộ.
+- Persist business state and an outbox event inside the SQL transaction.
+- Execute LDAP provisioning as an independent step with an idempotency key.
+- Mark the outbox/job completed once the LDAP operation is confirmed.
+- If LDAP fails, perform bounded retries or run business compensation.
+- Run a reconciliation job to detect SQL/LDAP drift.
 
-Nếu LDAP operation nằm trong một ContextSourceTransactionManager riêng, dùng rõ transaction manager đó trong @Transactional. Không đặt tên transaction manager mặc định chung rồi mong Spring tự suy ra resource.
+If LDAP operations run under a dedicated `ContextSourceTransactionManager`, specify that transaction manager explicitly in `@Transactional`. Never leave an ambiguous default transaction manager name expecting Spring to guess the resource.
 
-## 11. Xử lý lỗi và trạng thái không chắc chắn
+## 11. Handling errors and uncertain states
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common cause | Resolution |
 | --- | --- | --- |
-| TLS handshake failure | CA không tin cậy, certificate hết hạn, hostname không khớp hoặc server không hỗ trợ cấu hình TLS. | Kiểm tra truststore, SAN, protocol/cipher và server log; không fallback plaintext. |
-| Bind failure sau StartTLS | DN/password sai hoặc server policy từ chối. | Kiểm tra bind identity và quyền; xác nhận server log cho thấy TLS handshake thành công trước bind. |
-| CommunicationException | Connection bị ngắt, server restart hoặc network lỗi. | Loại context hỏng khỏi pool; kiểm tra non-transient exception handling và retry policy. |
-| Pool exhausted / DataAccessResourceFailureException (có thể bọc NoSuchElementException) | Tất cả slot đang được mượn hoặc maxWaitMillis hết hạn. | Kiểm tra transaction duration, concurrency, pool sizing và context leak. |
-| Validation failure | Context idle bị server đóng hoặc validator search không có quyền. | Xác minh ACL/base/filter của validator và idle timeout; không bỏ validation một cách mù quáng. |
-| Compensation failure | Network mất, ACL/constraint thay đổi hoặc dữ liệu đã bị client khác sửa. | Ghi nhận rollback failure, đưa operation vào hàng chờ reconciliation và kiểm tra directory. |
-| NameAlreadyBoundException khi compensation | Một client khác đã tạo entry tại DN cần khôi phục. | Xác minh trạng thái hiện tại trước khi sửa; không ghi đè tự động. |
-| NoPermissionException khi rollback | Bind identity không đủ quyền thực hiện thao tác ngược. | Cấp quyền cần thiết theo least privilege hoặc thiết kế compensation bằng service identity chuyên biệt. |
+| TLS handshake failure | Untrusted CA, expired certificate, hostname mismatch, or server rejects TLS config. | Check truststore, SANs, protocols/ciphers, and server logs; never fall back to plaintext. |
+| Bind failure after StartTLS | Wrong DN/password or rejected by server policy. | Verify bind identity and permissions; confirm server logs show TLS handshake succeeded before bind. |
+| `CommunicationException` | Connection dropped, server restarted, or network failure. | Evict broken context from pool; verify non-transient exception handling and retry policy. |
+| Pool exhausted / `DataAccessResourceFailureException` (may wrap `NoSuchElementException`) | All slots borrowed or `maxWaitMillis` expired. | Inspect transaction duration, concurrency, pool sizing, and context leaks. |
+| Validation failure | Idle context closed by server or validator search lacks permission. | Check validator ACL/base/filter and idle timeouts; never blindly disable validation. |
+| Compensation failure | Network drop, changed ACL/constraints, or concurrent edit by another client. | Log rollback failure, queue operation for reconciliation, and inspect the directory. |
+| `NameAlreadyBoundException` during compensation | Another client created an entry at the DN being restored. | Inspect current state before modifying; never overwrite automatically. |
+| `NoPermissionException` on rollback | Bind identity lacks permission for the inverse operation. | Grant least-privilege permission needed or design compensation with a dedicated service identity. |
 
-### 11.1. Không retry mù quáng khi kết quả transaction không rõ
+### 11.1. Never retry blindly when transaction outcome is unknown
 
-Nếu kết nối bị ngắt đúng lúc client gửi operation hoặc đang rollback, client có thể không biết server đã áp dụng operation hay chưa. Không gửi lại toàn bộ transaction mà không xác minh trạng thái:
+If the connection drops while sending an operation or during rollback, the client cannot tell whether the server applied the operation. Never replay the entire transaction without verifying state:
 
-1. Ghi nhận operation ID/correlation ID và trạng thái UNKNOWN.
-2. Đọc lại DN/attribute liên quan bằng một connection mới đã qua StartTLS.
-3. So sánh trạng thái thực tế với trạng thái mong đợi.
-4. Chỉ thực hiện bước còn thiếu nếu operation idempotent hoặc đã có điều kiện kiểm tra trước.
-5. Nếu không thể xác định, đưa vào reconciliation/manual review.
+1. Record the operation ID/correlation ID and `UNKNOWN` status.
+2. Re-read relevant DNs/attributes over a fresh StartTLS-protected connection.
+3. Compare actual state with expected state.
+4. Execute only missing steps if the operation is idempotent or pre-checked.
+5. If indeterminable, route to reconciliation/manual review.
 
-Một operation như bind không idempotent nếu DN đã tồn tại; một operation ADD_ATTRIBUTE có thể lỗi nếu giá trị đã được thêm. Thiết kế service cần kiểm tra trạng thái hoặc dùng giá trị/identifier giúp nhận biết thao tác đã chạy.
+An operation like `bind` is not idempotent if the DN already exists; an `ADD_ATTRIBUTE` operation can fail if the value was already added. Service logic must check state or use values/identifiers that reveal whether the step already ran.
 
-## 12. Quan sát pool và transaction
+## 12. Observing the pool and transactions
 
-Nên theo dõi ít nhất:
+Monitor at least:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ldap.pool.active.read | Số context read-only đang được mượn. |
-| ldap.pool.active.write | Số context read-write đang được mượn. |
-| ldap.pool.idle | Số context nhàn rỗi trong pool. |
-| ldap.pool.waiters | Số thread đang chờ mượn context. |
-| ldap.pool.borrow.duration | Thời gian mượn context, bao gồm chờ và validation. |
-| ldap.pool.validation.failure | Số context không vượt qua validation. |
-| ldap.starttls.handshake.failure | Số lần StartTLS handshake thất bại khi tạo context. |
-| ldap.transaction.duration | Thời lượng transaction LDAP. |
-| ldap.transaction.rollback | Số lần transaction cần compensation. |
-| ldap.transaction.compensation.failure | Số lần thao tác bù thất bại. |
+| `ldap.pool.active.read` | Read-only contexts currently borrowed. |
+| `ldap.pool.active.write` | Read-write contexts currently borrowed. |
+| `ldap.pool.idle` | Idle contexts in the pool. |
+| `ldap.pool.waiters` | Threads waiting to borrow a context. |
+| `ldap.pool.borrow.duration` | Context borrow duration, including wait and validation. |
+| `ldap.pool.validation.failure` | Contexts failing validation. |
+| `ldap.starttls.handshake.failure` | StartTLS handshake failures during context creation. |
+| `ldap.transaction.duration` | LDAP transaction duration. |
+| `ldap.transaction.rollback` | Transactions requiring compensation. |
+| `ldap.transaction.compensation.failure` | Failed compensating operations. |
 
-PooledContextSource cung cấp các số liệu như active/idle/waiters qua API; có thể đưa chúng vào Micrometer gauge. Không dùng DN, username, password hoặc filter làm metric label vì cardinality và dữ liệu nhạy cảm.
+`PooledContextSource` exposes metrics like active/idle/waiters via its API; you can register them as Micrometer gauges. Never use DNs, usernames, passwords, or filters as metric labels due to high cardinality and sensitive data.
 
-Log cần có correlation ID, operation type, directory alias, result category và transaction outcome. Không ghi bind password, raw TLS session, toàn bộ LDAP attribute hoặc payload nhạy cảm.
+Logs should include correlation ID, operation type, directory alias, result category, and transaction outcome. Never log bind passwords, raw TLS sessions, full LDAP attributes, or sensitive payloads.
 
-## 13. Kiểm thử tích hợp
+## 13. Integration testing
 
-Mock LdapTemplate có thể kiểm tra service gọi đúng method, nhưng không chứng minh StartTLS, pool reuse hoặc compensation hoạt động. Cần LDAP server test tương thích với StartTLS và cấu hình pool.
+Mocking `LdapTemplate` verifies that a service calls the right methods, yet cannot prove StartTLS, pool reuse, or compensation actually work. You need a test LDAP server supporting StartTLS and the pool configuration.
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test matrix
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| StartTLS handshake thành công | Dùng test server có certificate được trust. | Context được tạo, bind chỉ xảy ra sau handshake. |
-| CA không tin cậy | Dùng truststore không chứa CA của server. | Context creation thất bại; không bind plaintext. |
-| Hostname mismatch | URL dùng hostname không khớp SAN. | TLS negotiation thất bại. |
-| Native pooling bị tắt | Kiểm tra setPooled(false)/native-pooling=false. | Context StartTLS không đi qua JNDI native pool. |
-| Spring pool tái sử dụng context | Mượn context, thực hiện search, đóng, mượn lại; quan sát connection ID phía server. | Context/connection đã TLS được tái sử dụng theo pool. |
-| Context idle bị server đóng | Để context idle vượt idle timeout, bật validation. | Context lỗi bị loại và pool tạo context mới. |
-| Pool hết slot | Giữ đủ context đồng thời rồi mượn thêm. | Caller chờ tới maxWaitMillis rồi nhận lỗi có kiểm soát. |
-| Transaction giữ một context | Gọi nhiều LdapTemplate operation trong một transaction và quan sát pool. | Một context được giữ tới khi transaction hoàn tất. |
-| Rollback sau bind | Bind entry rồi cố tình ném runtime exception. | Compensation unbind entry vừa tạo. |
-| Rollback sau modify | Thay attribute rồi gây lỗi. | Compensation khôi phục giá trị cũ nếu điều kiện directory cho phép. |
-| Concurrent update | Hai client cùng sửa entry trong lúc transaction đang chạy. | Test thể hiện không có transaction isolation; không giả định kết quả serializable. |
-| Mất mạng khi rollback | Ngắt kết nối sau operation và trước compensation. | Rollback failure được ghi nhận; reconciliation cần xử lý. |
-| Temporary DN cho subtree | Xóa đệ quy fixture có child entries. | Dùng renaming strategy phù hợp và temporary subtree đã tồn tại. |
-| TLS shutdown behavior | Chạy với shutdownTlsGracefully theo từng server. | Context trả về pool và context bị destroy đều giữ đúng lifecycle bảo mật. |
+| StartTLS handshake succeeds | Use a test server with a trusted certificate. | Context created; bind occurs only after handshake. |
+| Untrusted CA | Use a truststore missing the server's CA. | Context creation fails; no plaintext bind. |
+| Hostname mismatch | URL hostname does not match SAN. | TLS negotiation fails. |
+| Native pooling disabled | Verify `setPooled(false)`/`native-pooling=false`. | StartTLS contexts bypass native JNDI pooling. |
+| Spring pool reuses contexts | Borrow, search, close, borrow again; inspect server-side connection IDs. | TLS-upgraded context/connection is reused by the pool. |
+| Idle context closed by server | Leave context idle past idle timeout with validation enabled. | Broken context is evicted and pool creates a new one. |
+| Pool exhausted | Hold all concurrent slots, then borrow one more. | Caller waits up to `maxWaitMillis`, then fails gracefully. |
+| Transaction holds one context | Call multiple `LdapTemplate` ops in one transaction and observe pool. | One context is held until the transaction finishes. |
+| Rollback after `bind` | Bind an entry, then deliberately throw a runtime exception. | Compensation unbinds the newly created entry. |
+| Rollback after `modify` | Modify an attribute, then trigger failure. | Compensation restores the prior value if directory constraints allow. |
+| Concurrent updates | Two clients modify the same entry while a transaction is running. | Test demonstrates lack of transaction isolation; do not assume serializable outcomes. |
+| Network drop during rollback | Cut connection after operation and before compensation. | Rollback failure recorded; reconciliation handles recovery. |
+| Temporary DN for subtree | Recursively delete a fixture with child entries. | Uses matching renaming strategy and pre-existing temporary subtree. |
+| TLS shutdown behavior | Test `shutdownTlsGracefully` per server type. | Both returned contexts and destroyed contexts maintain proper security lifecycle. |
 
-### 13.2. Kiểm tra không có bind trước TLS
+### 13.2. Verifying no bind occurs before TLS
 
-Đây là kiểm thử bảo mật quan trọng:
+This is a critical security test:
 
-1. Bật LDAP server test có log StartTLS request và Bind request.
-2. Tạo context mới qua LdapContextSource có DefaultTlsDirContextAuthenticationStrategy.
-3. Xác minh log cho thấy StartTLS handshake thành công trước Bind.
-4. Dùng certificate không hợp lệ và lặp lại.
-5. Xác minh handshake thất bại và server không nhận SIMPLE bind trên kết nối plaintext.
-6. Không bật packet/debug trace chứa password trong môi trường chia sẻ.
+1. Configure the test LDAP server to log StartTLS requests and Bind requests.
+2. Create a new context via `LdapContextSource` with `DefaultTlsDirContextAuthenticationStrategy`.
+3. Verify logs show StartTLS handshake completing before Bind.
+4. Repeat with an invalid certificate.
+5. Verify the handshake fails and the server never receives a SIMPLE bind on a plaintext connection.
+6. Never enable packet/debug traces containing passwords in shared environments.
 
-### 13.3. Kiểm tra pool reuse không làm mất TLS
+### 13.3. Verifying pool reuse preserves TLS
 
-1. Mượn context từ PooledContextSource.
-2. Thực hiện LDAP search thành công qua TLS.
-3. Đóng context để trả về pool.
-4. Mượn context tiếp theo cùng loại.
-5. Thực hiện operation và xác minh server vẫn ghi nhận kết nối TLS.
-6. Lặp lại sau khi connection idle và sau khi server đóng connection.
+1. Borrow a context from `PooledContextSource`.
+2. Execute a successful LDAP search over TLS.
+3. Close the context to return it to the pool.
+4. Borrow the next context of the same type.
+5. Run an operation and verify the server still records a TLS connection.
+6. Repeat after idle periods and after the server closes a connection.
 
-Nếu lần mượn lại sử dụng LDAP plaintext, dừng kiểm thử và kiểm tra lifecycle StartTLS, native pooling, việc gọi StartTlsResponse.close() và cách trả context về pool.
+If a subsequent borrow falls back to plaintext LDAP, stop testing and inspect StartTLS lifecycle, native pooling, any `StartTlsResponse.close()` calls, and how contexts return to the pool.
 
-### 13.4. Kiểm tra compensation
+### 13.4. Testing compensation
 
-Chuẩn bị một OU test riêng và hai operation có thể quan sát:
+Prepare a dedicated test OU and two observable operations:
 
-1. Service bind một employee entry.
-2. Service thêm DN employee vào member của group.
-3. Test làm operation thứ hai thất bại hoặc ném exception sau operation thứ nhất.
-4. Transaction manager thực hiện rollback.
-5. Search lại directory để xác minh entry employee đã được gỡ và group không còn member vừa thêm.
+1. Service binds an employee entry.
+2. Service adds the employee DN to a group's `member` attribute.
+3. Test makes the second operation fail or throws an exception after the first operation.
+4. Transaction manager triggers rollback.
+5. Re-search the directory to verify the employee entry was removed and the group no longer contains the added member.
 
-Chạy thêm một test ngắt network trong lúc rollback. Kỳ vọng hệ thống báo compensation failure/UNKNOWN và tạo tín hiệu reconciliation, không giả định trạng thái đã được khôi phục.
+Run an additional test dropping the network during rollback. Expect the system to report compensation failure/`UNKNOWN` and emit a reconciliation signal rather than assuming state was restored.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-release checklist
 
-- [ ] LdapContextSource dùng DefaultTlsDirContextAuthenticationStrategy hoặc strategy TLS phù hợp.
-- [ ] Certificate chain và hostname/SAN được xác minh.
-- [ ] Bind chỉ diễn ra sau khi StartTLS handshake thành công.
-- [ ] JNDI native pooling được tắt.
-- [ ] PooledContextSource của Spring LDAP được dùng cho context StartTLS.
-- [ ] Pool có maxTotal, maxTotalPerKey và maxWaitMillis hữu hạn, phù hợp tải.
-- [ ] Validator có quyền search trên base/filter được cấu hình.
-- [ ] testOnBorrow/testWhileIdle được chọn theo idle timeout của directory.
-- [ ] Pool không trộn context của nhiều user credential khác nhau.
-- [ ] ContextSourceTransactionManager dùng pooled context source thật.
-- [ ] LdapTemplate dùng TransactionAwareContextSourceProxy.
-- [ ] Transaction được đặt ở service layer và method được gọi qua Spring proxy.
-- [ ] Subtree delete/rebind đã chọn temporary DN strategy phù hợp.
-- [ ] Rollback failure và network uncertainty có quy trình reconciliation.
-- [ ] Không giả định LDAP compensation là ACID/XA hoặc có isolation.
-- [ ] Integration test xác minh TLS, pool reuse, pool exhaustion và compensation.
+- [ ] `LdapContextSource` uses `DefaultTlsDirContextAuthenticationStrategy` or an appropriate TLS strategy.
+- [ ] Certificate chain and hostname/SAN are verified.
+- [ ] Bind happens only after the StartTLS handshake succeeds.
+- [ ] Native JNDI pooling is disabled.
+- [ ] Spring LDAP's `PooledContextSource` is used for StartTLS contexts.
+- [ ] Pool has finite `maxTotal`, `maxTotalPerKey`, and `maxWaitMillis` sized for load.
+- [ ] Validator has search permission on the configured base/filter.
+- [ ] `testOnBorrow`/`testWhileIdle` match the directory's idle timeout.
+- [ ] Pool never mixes contexts with differing user credentials.
+- [ ] `ContextSourceTransactionManager` receives the real pooled context source.
+- [ ] `LdapTemplate` receives `TransactionAwareContextSourceProxy`.
+- [ ] Transactions are placed at the service layer and invoked through Spring proxies.
+- [ ] Subtree delete/rebind uses an appropriate temporary DN strategy.
+- [ ] Rollback failures and network uncertainty have a reconciliation procedure.
+- [ ] No assumptions that LDAP compensation provides ACID/XA or isolation.
+- [ ] Integration tests verify TLS, pool reuse, pool exhaustion, and compensation.
 
-## 15. Bài tập tình huống
+## 15. Case study exercise
 
-Một ứng dụng nhân sự kết nối tới OpenLDAP bằng StartTLS. Mỗi request tạo context mới và thực hiện hai thao tác: tạo entry nhân viên, sau đó thêm DN nhân viên vào group cn=employees. Nhóm muốn tăng hiệu năng bằng connection pooling và muốn tự động hoàn tác nếu bước cập nhật group thất bại.
+An HR application connects to OpenLDAP over StartTLS. Each request creates a new context and performs two operations: creating an employee entry, then adding the employee DN to the `cn=employees` group. The team wants to improve performance with connection pooling and automatically undo changes if the group update step fails.
 
-Một developer bật com.sun.jndi.ldap.connect.pool=true, tự gọi StartTLS trên context, sau đó gọi StartTlsResponse.close() ở cuối request. Developer cũng thêm @Transactional nhưng LdapTemplate vẫn dùng LdapContextSource trực tiếp, không qua transaction-aware proxy.
+A developer sets `com.sun.jndi.ldap.connect.pool=true`, invokes StartTLS manually on the context, and calls `StartTlsResponse.close()` at the end of the request. The developer also adds `@Transactional`, yet `LdapTemplate` still uses `LdapContextSource` directly without a transaction-aware proxy.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao JNDI native pooling không phù hợp với context có StartTLS?
-2. StartTLS khác LDAPS ở thời điểm TLS handshake như thế nào?
-3. Vì sao không được gọi StartTlsResponse.close() trước khi trả context về pool?
-4. Spring LDAP cần dùng class pool nào để tái sử dụng context StartTLS?
-5. DefaultTlsDirContextAuthenticationStrategy thực hiện bước nào trước SIMPLE bind?
-6. Vì sao cần giữ native-pooling=false khi dùng TLS strategy?
-7. testOnBorrow và testWhileIdle giúp xử lý vấn đề nào?
-8. maxTotalPerKey khác maxTotal như thế nào?
-9. Vì sao transaction dài làm pool nhanh cạn?
-10. ContextSourceTransactionManager và TransactionAwareContextSourceProxy có vai trò gì?
-11. Nếu operation tạo entry thành công nhưng operation thêm group member thất bại, Spring LDAP có thể bù trừ thế nào?
-12. Vì sao compensation không thể bảo đảm khôi phục nếu network mất trong lúc rollback?
-13. Vì sao transaction manager phải nhận pooled context source thật, còn LdapTemplate dùng proxy?
-14. Nếu cần xóa một subtree có nhiều child entries, vì sao DefaultTempEntryRenamingStrategy có thể không phù hợp?
-15. Hãy đề xuất test chứng minh connection được trả về pool vẫn ở trạng thái TLS.
+1. Why is native JNDI pooling unsuitable for contexts using StartTLS?
+2. How does StartTLS differ from LDAPS in TLS handshake timing?
+3. Why must `StartTlsResponse.close()` not be called before returning the context to the pool?
+4. Which Spring LDAP pool class should be used to reuse StartTLS contexts?
+5. What step does `DefaultTlsDirContextAuthenticationStrategy` execute before SIMPLE bind?
+6. Why must `native-pooling=false` be kept when using a TLS strategy?
+7. What problems do `testOnBorrow` and `testWhileIdle` help address?
+8. How does `maxTotalPerKey` differ from `maxTotal`?
+9. Why do long-running transactions quickly exhaust the pool?
+10. What roles do `ContextSourceTransactionManager` and `TransactionAwareContextSourceProxy` play?
+11. If creating the entry succeeds but adding the group member fails, how can Spring LDAP compensate?
+12. Why can't compensation guarantee recovery if the network drops during rollback?
+13. Why must the transaction manager receive the real pooled context source while `LdapTemplate` uses the proxy?
+14. If you need to delete a subtree containing child entries, why might `DefaultTempEntryRenamingStrategy` be unsuitable?
+15. Propose a test proving a connection returned to the pool remains in TLS state.
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-- JNDI native pool không theo dõi trạng thái connection thay đổi sau khi context được tạo, trong đó có StartTLS.
-- StartTLS mở LDAP connection thường rồi nâng cấp bằng Extended Operation; LDAPS dùng TLS ngay từ đầu socket.
-- StartTlsResponse.close() đóng TLS layer và quay về LDAP plaintext.
-- Dùng PooledContextSource/Spring LDAP pooling, không dùng native JNDI pooling.
-- TLS strategy gửi StartTLS, thương lượng TLS và sau đó mới áp dụng SIMPLE authentication.
-- Pool giữ connection đã nâng cấp TLS; native pooling không quản lý trạng thái đó.
-- Validation giúp loại context bị server đóng hoặc không còn hoạt động.
-- maxTotal giới hạn toàn pool; maxTotalPerKey giới hạn từng loại context như read-only/read-write.
-- Transaction giữ cùng context cho tới khi hoàn tất, do đó slot không được trả sớm.
-- Transaction manager điều phối compensation; proxy giúp LdapTemplate giữ context và ghi nhận operation trong transaction.
-- Bind có thể được bù bằng unbind; modifyAttributes có thể được bù bằng các modification ngược.
-- Network mất làm client không thể gửi thao tác bù tới directory; trạng thái cần reconciliation.
-- Manager cần context source thật để điều phối; template cần proxy để các thao tác được intercept.
-- Không thể rename entry cha khi còn child; chiến lược chuyển sang subtree tạm có thể phù hợp hơn.
-- Mượn, thao tác, trả context, mượn lại và xác minh server vẫn ghi nhận kết nối TLS; lặp lại với certificate không hợp lệ và xác minh không bind plaintext.
+- Native JNDI pooling does not track connection state transitions after context creation, including StartTLS.
+- StartTLS opens a plain LDAP connection and upgrades via an Extended Operation; LDAPS uses TLS from socket creation.
+- `StartTlsResponse.close()` closes the TLS layer and reverts to plaintext LDAP.
+- Use `PooledContextSource`/Spring LDAP pooling, not native JNDI pooling.
+- The TLS strategy sends StartTLS, negotiates TLS, and only then applies SIMPLE authentication.
+- The pool keeps the TLS-upgraded connection; native pooling does not manage that state.
+- Validation helps evict contexts closed by the server or no longer functional.
+- `maxTotal` caps the whole pool; `maxTotalPerKey` caps each context type such as read-only/read-write.
+- A transaction holds the same context until completion, so the slot is not released early.
+- The transaction manager coordinates compensation; the proxy lets `LdapTemplate` retain the context and record operations inside the transaction.
+- `bind` can be compensated with `unbind`; `modifyAttributes` can be compensated with inverse modifications.
+- Network loss prevents the client from sending compensating operations to the directory; state requires reconciliation.
+- The manager needs the real context source to coordinate; the template needs the proxy so operations are intercepted.
+- A parent entry cannot be renamed while child entries exist; a strategy moving to a temporary subtree may fit better.
+- Borrow, operate, return context, borrow again, and verify the server still records a TLS connection; repeat with an invalid certificate and verify no plaintext bind occurs.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**StartTLS thay đổi trạng thái của connection, vì vậy không dùng JNDI native pooling cho context StartTLS.** Spring LDAP cung cấp DefaultTlsDirContextAuthenticationStrategy để nâng cấp connection và bind sau TLS handshake; PooledContextSource của Spring LDAP giúp tái sử dụng context đã được bảo vệ, đồng thời hỗ trợ validation và eviction.
+**StartTLS mutates connection state, so never use native JNDI pooling for StartTLS contexts.** Spring LDAP provides `DefaultTlsDirContextAuthenticationStrategy` to upgrade the connection and bind after the TLS handshake; Spring LDAP's `PooledContextSource` safely reuses secured contexts while supporting validation and eviction.
 
-Để dùng compensation, ContextSourceTransactionManager phải quản lý pooled context source thật, còn LdapTemplate dùng TransactionAwareContextSourceProxy. Transaction giữ cùng DirContext đến khi hoàn tất; vì vậy thời lượng transaction ảnh hưởng trực tiếp tới số slot pool đang bị chiếm. Spring LDAP chỉ cung cấp compensating transaction phía client, không có isolation và không thể bảo đảm rollback khi network bị đứt. Hãy kiểm thử TLS lifecycle, pool reuse, pool exhaustion, rollback và reconciliation với đúng directory server/version trước khi phát hành.
+To use compensation, `ContextSourceTransactionManager` must manage the real pooled context source, while `LdapTemplate` uses `TransactionAwareContextSourceProxy`. Transactions hold the same `DirContext` until completion; therefore transaction duration directly affects occupied pool slots. Spring LDAP only provides client-side compensating transactions without isolation and cannot guarantee rollback if the network drops. Test the TLS lifecycle, pool reuse, pool exhaustion, rollback, and reconciliation against your exact directory server and version before releasing.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP 4.1 — Pooling Support](https://docs.spring.io/spring-ldap/reference/4.1/pooling.html)
 - [Spring LDAP 4.1 — Configuration and TLS Authentication](https://docs.spring.io/spring-ldap/reference/4.1/configuration.html)

@@ -1,117 +1,117 @@
-# Tránh cảnh báo nhiễu khi cỡ mẫu nhỏ hoặc dữ liệu đến chậm
+# Avoiding Alert Noise from Small Sample Sizes or Delayed Data
 
-## 1. Vì sao một tỷ lệ bất thường chưa đủ để phát cảnh báo?
+## 1. Why an Anomalous Ratio Alone Is Not Enough to Alert
 
-Một dashboard evaluation hiển thị factuality pass rate 0% trong 5 phút. Nhưng trong khoảng đó chỉ có một case được chấm và case này bị FAIL. Nếu hệ thống page on-call ngay, một mẫu đơn lẻ có thể tạo incident giả.
+An evaluation dashboard shows a 0% factuality pass rate over 5 minutes. Yet during that window only a single case was scored and it returned `FAIL`. If the system pages on-call immediately, a single sample can trigger a false incident.
 
-Một tình huống khác: evaluator xử lý queue chậm 10 phút. Dashboard chỉ nhận verdict sau khi worker hoàn tất. Nếu alert quality dùng cửa sổ 5 phút theo thời điểm xử lý, nó có thể thấy ít case hoặc không có case, rồi diễn giải nhầm thành chất lượng tăng, giảm hoặc bằng zero.
+Another scenario: an evaluator queue backs up by 10 minutes. The dashboard receives verdicts only after workers finish. If a quality alert evaluates a 5-minute processing-time window, it may see very few or zero cases and misinterpret that as quality spiking, dropping, or hitting zero.
 
-Hai nguồn gây nhiễu thường gặp:
+Two common sources of noise:
 
-- **Cỡ mẫu nhỏ:** tỷ lệ biến động mạnh khi denominator thấp; một event có thể làm tỷ lệ đổi hàng chục điểm phần trăm.
-- **Dữ liệu đến trễ:** event xảy ra trong một cửa sổ nhưng được ingest hoặc xử lý ở cửa sổ sau; query có thể đánh giá một cohort chưa đầy đủ.
+- **Small sample size:** ratios swing wildly when the denominator is small; one event can shift a percentage by dozens of percentage points.
+- **Delayed data:** an event happens in one window yet gets ingested or processed in a later window; a query ends up evaluating an incomplete cohort.
 
-Muốn alert đáng tin cậy, cần xem tỷ lệ cùng numerator, denominator, độ bất định, độ mới của dữ liệu và mức độ hoàn tất của pipeline. Khi thiếu dữ liệu, trạng thái đúng thường là “chưa đủ bằng chứng” hoặc “data delayed”, không phải “dịch vụ tốt”.
+For reliable alerts, inspect every ratio alongside its numerator, denominator, uncertainty, data freshness, and pipeline completeness. When data is missing, the accurate state is usually "insufficient evidence" or "data delayed", not "service healthy".
 
-Bài thuộc chương **Dashboard và cảnh báo** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Dashboards and Alerting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI applications with datasets, relevance and fact-checking criteria, and RAG/tool calling tests; while monitoring metrics, traces, cost, and latency to detect degradations across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết tỷ lệ không ổn định do denominator nhỏ.
-2. Đặt minimum sample và confidence rule cho quality/error alerts.
-3. Dùng Wilson interval và quy tắc lập kế hoạch sample size.
-4. Xử lý traffic thấp bằng cohort phù hợp và synthetic checks.
-5. Phân biệt event time, processing time và ingest time.
-6. Thiết kế watermark, grace period và late-arrival handling.
-7. Theo dõi freshness, completeness, queue lag và pending age.
-8. Viết PromQL/alert rules có điều kiện sample, no-data và data freshness.
-9. Tách quality regression khỏi evaluator/telemetry pipeline incident.
+1. Recognize unstable ratios caused by small denominators.
+2. Set minimum sample sizes and confidence rules for quality/error alerts.
+3. Apply Wilson intervals and sample-size planning formulas.
+4. Handle low-traffic routes via appropriate cohorts and synthetic checks.
+5. Distinguish event time, processing time, and ingest time.
+6. Design watermarks, grace periods, and late-arrival handling.
+7. Monitor freshness, completeness, queue lag, and pending age.
+8. Write PromQL/alert rules combining sample floors, no-data handling, and data freshness.
+9. Separate quality regressions from evaluator/telemetry pipeline incidents.
 
-## 2. Tỷ lệ phụ thuộc vào numerator và denominator
+## 2. Ratios Depend on Numerator and Denominator
 
-Một tỷ lệ thường có dạng:
+A ratio typically takes the form:
 
 \[
 Rate = \frac{Numerator}{Denominator}
 \]
 
-Ví dụ factuality pass rate:
+Example factuality pass rate:
 
 \[
 PassRate = \frac{PASS}{PASS + FAIL}
 \]
 
-Các outcome ERROR, INVALID, SKIPPED, NOT_APPLICABLE, INCONCLUSIVE và PENDING không nằm trong denominator này. Chúng cần được theo dõi bằng coverage và evaluator-health metrics riêng.
+Outcomes `ERROR`, `INVALID`, `SKIPPED`, `NOT_APPLICABLE`, `INCONCLUSIVE`, and `PENDING` stay out of this denominator. They must be tracked via separate coverage and evaluator-health metrics.
 
-Cùng một tỷ lệ 90% có thể mang ý nghĩa rất khác:
+The exact same 90% ratio can carry very different meanings:
 
-| PASS | FAIL | Pass rate | Cách diễn giải |
+| PASS | FAIL | Pass Rate | Interpretation |
 |---:|---:|---:|---|
-| 9 | 1 | 90% | Chỉ có 10 cases, bất định lớn |
-| 90 | 10 | 90% | Có 100 cases |
-| 900 | 100 | 90% | Có 1.000 cases, ước lượng ổn định hơn |
+| 9 | 1 | 90% | Only 10 cases, high uncertainty |
+| 90 | 10 | 90% | 100 cases |
+| 900 | 100 | 90% | 1,000 cases, much tighter estimate |
 
-Không hiển thị tỷ lệ mà thiếu số lượng. Panel nên có PASS, FAIL, evaluated count, eligible/selected count và cửa sổ thời gian.
+Never display a ratio without counts. Panels should show `PASS`, `FAIL`, evaluated count, eligible/selected count, and the time window.
 
-Một request error ratio cũng cần denominator là eligible requests. Nếu chỉ có một request trong cửa sổ và request đó lỗi, error ratio là 100%, nhưng chưa chắc cần page. Nếu không có request nào, tỷ lệ không xác định chứ không phải 0%.
+A request error ratio also needs eligible requests as its denominator. If only one request arrived in a window and failed, the error ratio is 100%, yet that does not automatically justify paging. If zero requests arrived, the ratio is undefined rather than 0%.
 
-## 3. Một event có thể làm tỷ lệ thay đổi bao nhiêu?
+## 3. How Much Can One Event Shift a Ratio?
 
-Với denominator nhỏ, một event có tác động lớn.
+With a small denominator, a single event has outsized impact.
 
-Ví dụ một cohort có 9 PASS và 1 FAIL. Pass rate là 90%. Nếu case tiếp theo PASS:
+Suppose a cohort has 9 `PASS` and 1 `FAIL`. Pass rate is 90%. If the next case returns `PASS`:
 
 \[
 \frac{10}{11} \approx 90.9\%
 \]
 
-Nếu case tiếp theo FAIL:
+If the next case returns `FAIL`:
 
 \[
 \frac{9}{11} \approx 81.8\%
 \]
 
-Chỉ một case mới có thể làm tỷ lệ đổi hơn 8 điểm phần trăm. Khi denominator là 10.000, một case thường không tạo thay đổi đáng kể.
+Just one new case can swing the ratio by over 8 percentage points. When the denominator is 10,000, a single case rarely moves the needle noticeably.
 
-Điều này không có nghĩa phải bỏ qua cohort nhỏ. Một case lỗi nghiêm trọng vẫn có thể cần điều tra. Nhưng alert về xu hướng thống kê cần phân biệt:
-- Một event cần review.
-- Một cohort có đủ bằng chứng cho thấy regression.
-- Một pipeline không tạo đủ dữ liệu để kết luận.
+This does not mean small cohorts should be ignored. One severe failing case may still warrant investigation. However, statistical trend alerts must distinguish between:
+- A single event needing review.
+- A cohort with enough evidence of a regression.
+- A pipeline not producing enough data to conclude anything.
 
-## 4. Minimum sample size: điều kiện tối thiểu trước khi đánh giá tỷ lệ
+## 4. Minimum Sample Size: A Floor Before Evaluating Ratios
 
-Một cách đơn giản là chỉ đánh giá tỷ lệ khi denominator đạt một ngưỡng tối thiểu:
+A straightforward safeguard is evaluating a ratio only once the denominator meets a minimum floor:
 
 \[
 N = PASS + FAIL
 \]
 
-Ví dụ quality alert chỉ được phép fire khi \(N \ge 200\) trong cửa sổ 24 giờ.
+For example, a quality alert may fire only when \(N \ge 200\) in a 24-hour window.
 
-Ngưỡng 200 chỉ là ví dụ. Không có một con số đúng cho mọi ứng dụng. Sample size phụ thuộc vào:
+200 is only an illustration. No single number fits every application. Sample size depends on:
 - Baseline pass/error rate.
-- Mức thay đổi cần phát hiện.
-- Độ tin cậy mong muốn.
-- Tần suất traffic.
-- Mức ảnh hưởng của false positive và false negative.
-- Số cohort được theo dõi song song.
+- Minimum shift you need to detect.
+- Desired confidence level.
+- Traffic frequency.
+- Cost of false positives versus false negatives.
+- Number of cohorts monitored in parallel.
 
-Minimum sample là điều kiện chống cảnh báo từ mẫu quá nhỏ; nó không tự chứng minh tỷ lệ đã suy giảm. Công thức sample size và Wilson interval ở trên giả định observations gần độc lập và sampling không bị lệch mạnh. Nếu nhiều cases đến từ cùng một session, tenant hoặc conversation, các observations có thể tương quan và effective sample size nhỏ hơn số case đếm được. Khi sample đạt ngưỡng, vẫn cần so với target, baseline và độ bất định.
+A minimum sample size guards against alerting on tiny samples; it does not by itself prove a ratio has degraded. Both sample-size formulas and the Wilson interval assume roughly independent observations and unbiased sampling. If many cases come from the same session, tenant, or conversation, observations may be correlated and the effective sample size is smaller than the raw case count. Once the sample reaches the floor, still evaluate against target, baseline, and uncertainty.
 
-## 5. Lập kế hoạch sample size theo sai số mong muốn
+## 5. Planning Sample Size from Desired Margin of Error
 
-Với một tỷ lệ \(\hat p\), công thức xấp xỉ cho sample size khi muốn sai số biên \(e\) ở confidence level tương ứng là:
+For a proportion \(\hat p\), an approximate sample size formula for a desired margin of error \(e\) at a chosen confidence level is:
 
 \[
 n \approx \frac{z^2 p(1-p)}{e^2}
 \]
 
-Trong đó:
-- \(p\) là tỷ lệ kỳ vọng từ baseline hoặc pilot.
-- \(z\) là quantile của phân phối chuẩn, ví dụ khoảng 1,96 cho 95%.
-- \(e\) là sai số biên mong muốn.
+Where:
+- \(p\) is the expected rate from a baseline or pilot.
+- \(z\) is the standard normal quantile, e.g., roughly 1.96 for 95%.
+- \(e\) is the desired margin of error.
 
-Ví dụ baseline factuality pass rate khoảng 95%, muốn sai số biên xấp xỉ 2 điểm phần trăm ở mức 95%:
+Example: baseline factuality pass rate is around 95%, and you want a margin of error near 2 percentage points at 95% confidence:
 
 \[
 n \approx
@@ -119,15 +119,15 @@ n \approx
 \approx 457
 \]
 
-Đây là ước lượng lập kế hoạch, không phải đảm bảo tuyệt đối. Khi sample size nhỏ, tỷ lệ gần 0/1, hoặc sampling không độc lập, cần dùng phương pháp phù hợp hơn như Wilson interval, exact binomial interval hoặc thiết kế phân tầng.
+This is a planning estimate, not an absolute guarantee. When sample sizes are small, rates sit near 0 or 1, or sampling is not independent, use better suited methods such as Wilson intervals, exact binomial intervals, or stratified designs.
 
-Nếu không biết \(p\), dùng \(p=0.5\) cho ước lượng bảo thủ nhất về sample size của tỷ lệ nhị phân.
+If \(p\) is unknown, use \(p=0.5\) for the most conservative sample-size estimate of a binary proportion.
 
-## 6. Wilson confidence interval cho tỷ lệ
+## 6. Wilson Confidence Interval for Proportions
 
-Wilson interval thường hoạt động tốt hơn xấp xỉ chuẩn đơn giản khi denominator nhỏ hoặc tỷ lệ gần 0/1.
+The Wilson interval generally behaves far better than a simple normal approximation when the denominator is small or the proportion is near 0 or 1.
 
-Với \(\hat p=x/n\), z-score \(z\), Wilson interval có tâm:
+Given \(\hat p=x/n\) and z-score \(z\), the Wilson interval has center:
 
 \[
 Center =
@@ -135,7 +135,7 @@ Center =
 {1+\frac{z^2}{n}}
 \]
 
-Và nửa độ rộng:
+And half-width:
 
 \[
 HalfWidth =
@@ -146,123 +146,123 @@ z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}
 }
 \]
 
-Khoảng tin cậy là:
+The confidence interval is:
 
 \[
 [Center-HalfWidth,\ Center+HalfWidth]
 \]
 
-Ví dụ 9/10 PASS cho point estimate 90%, nhưng interval rộng. Với 900/1.000 PASS, point estimate vẫn 90% nhưng interval hẹp hơn.
+For instance, 9/10 `PASS` yields a 90% point estimate with a wide interval. At 900/1,000 `PASS`, the point estimate stays 90% while the interval tightens considerably.
 
-Dashboard có thể hiển thị:
+Dashboards can display:
 - Point estimate.
 - Lower confidence bound.
 - Upper confidence bound.
 - Numerator/denominator.
-- Confidence level và method.
+- Confidence level and method.
 
-Đừng chỉ ghi “90% ± 2%” nếu chưa xác định cách tính interval và giả định sampling.
+Do not simply print "90% ± 2%" unless the interval calculation and sampling assumptions are explicitly defined.
 
-## 7. Dùng confidence bound để phân biệt regression với uncertainty
+## 7. Using Confidence Bounds to Separate Regressions from Uncertainty
 
-Giả sử quality SLO yêu cầu factuality pass rate ít nhất 95%.
+Suppose a quality SLO requires a factuality pass rate of at least 95%.
 
-Có ba tình huống:
+Consider three scenarios:
 
-1. Point estimate 90%, nhưng interval là 82–95%: dữ liệu chưa đủ mạnh để khẳng định true rate thấp hơn target.
-2. Point estimate 90%, interval là 87–93%: ngay cả upper bound cũng dưới 95%; có bằng chứng rõ hơn cho regression.
-3. Point estimate 97%, interval là 96–98%: dữ liệu hỗ trợ kết luận cohort đang trên target.
+1. Point estimate 90%, interval 82–95%: evidence is not yet strong enough to confirm the true rate is below target.
+2. Point estimate 90%, interval 87–93%: even the upper bound sits below 95%; there is clearer evidence of a regression.
+3. Point estimate 97%, interval 96–98%: data supports concluding the cohort is above target.
 
-Với mục tiêu tối thiểu \(T\), một policy bảo thủ có thể:
-- **Page/release block:** upper confidence bound thấp hơn \(T\), với minimum sample và coverage đạt.
-- **Warning/review:** point estimate thấp hơn \(T\), nhưng interval còn giao với \(T\).
-- **No conclusion:** sample quá nhỏ hoặc data incomplete.
+For a minimum target \(T\), a conservative policy might define:
+- **Page/release block:** upper confidence bound is below \(T\), with minimum sample and coverage satisfied.
+- **Warning/review:** point estimate is below \(T\), yet the interval still overlaps \(T\).
+- **No conclusion:** sample is too small or data is incomplete.
 
-Đây là policy ví dụ. Mức severity phụ thuộc risk appetite. Một criterion an toàn quan trọng có thể cần human review ngay cả khi sample nhỏ.
+This is an example policy. Severity depends on risk appetite. A safety-critical criterion may require human review even when sample size is small.
 
-Với error rate có giới hạn tối đa \(E\), bằng chứng mạnh cho vi phạm là lower confidence bound lớn hơn \(E\).
+For an error rate with an upper limit \(E\), strong evidence of a breach occurs when the lower confidence bound exceeds \(E\).
 
-## 8. Vì sao “0 lỗi” trên mẫu nhỏ không có nghĩa rủi ro bằng zero?
+## 8. Why "0 Errors" on a Small Sample Does Not Mean Zero Risk
 
-Nếu 10 requests đều thành công, observed error rate là 0%. Nhưng điều đó không chứng minh true error rate bằng zero.
+If 10 requests all succeed, the observed error rate is 0%. Yet that does not prove the true error rate is zero.
 
-Một quy tắc gần đúng thường dùng là “rule of three”: khi quan sát 0 failures trên \(n\) events độc lập, upper 95% bound của error probability xấp xỉ:
+A commonly used rule of thumb is the "rule of three": when observing 0 failures across \(n\) independent events, the approximate 95% upper bound on error probability is:
 
 \[
 UpperBound \approx \frac{3}{n}
 \]
 
-Ví dụ:
-- 0 lỗi trên 10 requests: upper bound gần 30%.
-- 0 lỗi trên 100 requests: upper bound gần 3%.
-- 0 lỗi trên 1.000 requests: upper bound gần 0,3%.
+Examples:
+- 0 errors in 10 requests: upper bound near 30%.
+- 0 errors in 100 requests: upper bound near 3%.
+- 0 errors in 1,000 requests: upper bound near 0.3%.
 
-Đây là xấp xỉ cho trường hợp zero failures và các observations độc lập. Với traffic phụ thuộc theo session/tenant hoặc có sampling bias, cần thận trọng hơn.
+This approximation assumes zero failures and independent observations. With session/tenant-correlated traffic or sampling bias, exercise extra caution.
 
-Không biến no-error-on-small-sample thành alert xanh “100% healthy”. Hiển thị sample size và trạng thái insufficient data.
+Never turn zero errors on a tiny sample into a green "100% healthy" signal. Display sample size and an `insufficient data` status.
 
-## 9. Minimum sample theo cohort
+## 9. Minimum Sample Size by Cohort
 
-Không nên dùng một minimum sample chung cho mọi cohort nếu traffic và rủi ro khác nhau.
+Do not enforce one global minimum sample across every cohort when traffic and risk differ.
 
-Ví dụ:
+Examples:
 
-| Cohort | Traffic | Cách xử lý |
+| Cohort | Traffic | Handling |
 |---|---:|---|
-| Chat tổng thể | Cao | Có thể áp dụng threshold 500 cases/24h |
-| RAG tiếng Việt | Trung bình | Theo dõi riêng nếu sample đủ |
-| Agent workflow hiếm | Thấp | Dùng cửa sổ dài hơn hoặc review theo run |
-| Prompt candidate canary 1% | Rất thấp | Dùng offline fixed dataset trước khi mở rộng |
-| Critical tool action | Rất thấp nhưng rủi ro cao | Event-level safety alert và human review |
+| Overall chat | High | Can apply a 500 cases/24h threshold |
+| Vietnamese RAG | Medium | Monitor separately when samples suffice |
+| Rare agent workflow | Low | Use longer windows or per-run reviews |
+| Prompt candidate 1% canary | Very low | Run fixed offline dataset before expanding |
+| Critical tool action | Very low yet high risk | Event-level safety alerts and human review |
 
-Các số lượng minh họa cần được hiệu chỉnh. Không gộp cohort chỉ để đạt minimum sample nếu chúng có behavior, rubric hoặc user promise khác nhau.
+These illustrative counts require tuning. Do not merge cohorts merely to reach a sample floor if they differ in behavior, rubric, or user promise.
 
-Có thể nhóm các cohort nhỏ theo route hoặc model family ở cấp cao hơn nếu định nghĩa chất lượng tương đương. Khi đó, vẫn giữ drill-down để phát hiện một subgroup bị che khuất.
+You may aggregate small cohorts by route or model family at a higher tier if quality definitions match. Keep drill-down views intact so a degraded subgroup is never hidden.
 
-## 10. Traffic thấp: dùng cửa sổ dài hơn hay synthetic checks?
+## 10. Low Traffic: Longer Windows or Synthetic Checks?
 
-Với route ít traffic, cửa sổ 5 phút thường không đủ sample.
+On low-traffic routes, a 5-minute window rarely collects enough samples.
 
-Các lựa chọn:
+Options:
 
-- Tăng cửa sổ lên 1 giờ, 6 giờ hoặc 24 giờ.
-- Gộp cohort tương đương đã được định nghĩa trước.
-- Chạy synthetic request định kỳ để kiểm tra availability/latency.
-- Chạy offline evaluation trên fixed dataset.
-- Dùng human review cho case rủi ro cao.
-- Đặt alert về data freshness thay vì quality ratio khi chưa đủ cases.
+- Extend the window to 1 hour, 6 hours, or 24 hours.
+- Aggregate pre-defined equivalent cohorts.
+- Run periodic synthetic requests to check availability/latency.
+- Run offline evaluation on a fixed dataset.
+- Use human review for high-risk cases.
+- Alert on data freshness rather than quality ratios until enough cases arrive.
 
-Synthetic check đo khả năng phục vụ một input kiểm soát. Nó không đại diện cho toàn bộ production traffic và không nên được cộng vào quality denominator của user traffic.
+A synthetic check tests serviceability on a controlled input. It does not represent live production traffic and must never be folded into the user-traffic quality denominator.
 
-Tách metric synthetic với production bằng label source hoặc traffic_type có danh mục hữu hạn.
+Separate synthetic metrics from production traffic via a bounded `source` or `traffic_type` label.
 
-## 11. Không dùng for để thay thế minimum sample
+## 11. Do Not Use `for` as a Substitute for Minimum Sample Size
 
-Prometheus for yêu cầu biểu thức tiếp tục ở trạng thái true trong một khoảng thời gian trước khi alert chuyển sang firing.
+Prometheus `for` requires an expression to stay true continuously for a duration before transitioning to firing.
 
-for hữu ích để lọc spike ngắn, nhưng nó không giải quyết sample size:
+`for` helps filter short spikes, but it does not solve sample size:
 
-- Một request lỗi có thể giữ error ratio ở mức 100% trong phần lớn cửa sổ query; việc không có traffic mới không làm tỷ lệ biến mất ngay.
-- Một tỷ lệ 90% từ 10 cases vẫn có thể giữ nguyên trong nhiều giờ.
-- Dữ liệu đến trễ có thể làm query thiếu sample dù for đã hết.
+- A single failed request can hold the error ratio at 100% across most of a query window; absence of new traffic does not immediately clear the ratio.
+- A 90% pass rate from 10 cases can sit unchanged for hours.
+- Delayed data can leave a query under-sampled even after `for` elapses.
 
-Dùng đồng thời:
+Combine simultaneously:
 - Minimum denominator.
 - Confidence/threshold policy.
-- for để chống dao động ngắn.
-- Data freshness và completeness checks.
+- `for` to dampen brief jitter.
+- Data freshness and completeness checks.
 
-Không tăng for vô hạn để che một query không có mẫu số đúng.
+Never lengthen `for` indefinitely to mask a query lacking a proper denominator guard.
 
-## 12. PromQL: chỉ alert khi đủ evaluated cases
+## 12. PromQL: Alert Only When Evaluated Cases Are Sufficient
 
-Giả sử counter:
+Assume the counter:
 
 ~~~text
 app_ai_eval_cases_total{criterion,outcome,source,route}
 ~~~
 
-Ví dụ point-estimate alert factuality dưới 90%, chỉ khi có ít nhất 200 PASS/FAIL trong 24 giờ:
+Example point-estimate alert for factuality below 90%, only when at least 200 `PASS`/`FAIL` cases exist over 24 hours:
 
 ~~~promql
 (
@@ -292,145 +292,145 @@ sum by (route) (
 ) >= 200
 ~~~
 
-Set operator and giữ lại series có cùng label set từ hai phía. Vì cả hai vế đều tổng hợp by route, điều kiện sample được áp dụng cho đúng route.
+The set operator `and` retains series sharing the same label set on both sides. Because both sides aggregate `by (route)`, the sample check applies per route.
 
-Nếu denominator dưới 200, expression không tạo alert quality regression. Cần panel/alert riêng cho insufficient sample hoặc low traffic nếu đó là vấn đề cần hành động.
+If the denominator is below 200, the expression suppresses the quality regression alert. Add a separate panel/alert for insufficient samples or low traffic if that requires action.
 
-## 13. Vì sao không nên dùng or vector(0) cho mọi query?
+## 13. Why You Should Not Use `or vector(0)` on Every Query
 
-Một số dashboard dùng or vector(0) để tránh ô trống. Cách này có thể hữu ích cho một counter tổng hợp đã biết chắc absent đồng nghĩa zero, nhưng nguy hiểm với tỷ lệ và data pipeline.
+Some dashboards append `or vector(0)` to avoid blank panels. That can work for an aggregate counter when absent truly means zero, yet it is dangerous for ratios and data pipelines.
 
-Ví dụ:
-- Không có PASS/FAIL vì chưa có traffic.
-- Metric chưa được scrape.
-- Evaluator đang outage.
-- Queue chưa xử lý xong.
-- Label mới chưa xuất hiện sau deployment.
+Examples:
+- Zero `PASS`/`FAIL` because no traffic arrived.
+- Metrics have not been scraped yet.
+- Evaluator is in an outage.
+- Queue has not finished processing.
+- A new label has not appeared after deployment.
 
-Nếu thay tất cả bằng zero, người xem có thể nhầm “không có dữ liệu” thành “0% pass” hoặc “0% error”.
+Replacing all of those with zero causes viewers to confuse "no data" with "0% pass" or "0% error".
 
-Quy tắc:
-- Count event có thể hiển thị zero nếu nguồn dữ liệu có heartbeat/freshness chứng minh pipeline đang hoạt động.
-- Ratio có denominator zero phải là N/A.
-- Metric absent cần data-availability alert riêng.
-- Không tạo một giá trị zero giả để làm dashboard trông đầy đủ.
+Rules:
+- Event counts may show zero if a heartbeat/freshness signal proves the pipeline is alive.
+- Ratios with zero denominator must render as N/A.
+- Absent metrics require a dedicated data-availability alert.
+- Never synthesize fake zeros just to make a dashboard look complete.
 
-## 14. Event time, processing time và ingest time
+## 14. Event Time, Processing Time, and Ingest Time
 
-Dữ liệu đến trễ cần ba timestamp rõ ràng:
+Delayed data requires tracking three distinct timestamps:
 
-| Timestamp | Ý nghĩa | Ví dụ |
+| Timestamp | Meaning | Example |
 |---|---|---|
-| Event time | Khi sự kiện nghiệp vụ thực sự xảy ra | Model trả response lúc 10:02 |
-| Processing time | Khi worker xử lý sự kiện | Evaluator chấm xong lúc 10:09 |
-| Ingest time | Khi event được ghi vào telemetry/store | Collector nhận lúc 10:10 |
+| Event time | When the business event actually occurred | Model returned response at 10:02 |
+| Processing time | When the worker processed the event | Evaluator finished scoring at 10:09 |
+| Ingest time | When the event was written to telemetry/store | Collector received it at 10:10 |
 
-Một evaluation case có thể được tạo lúc 10:02, chấm xong lúc 10:09 và lưu vào analytics lúc 10:10.
+An evaluation case can be generated at 10:02, scored at 10:09, and stored in analytics at 10:10.
 
-Nếu dashboard nhóm theo processing time, case sẽ xuất hiện trong cửa sổ 10:09. Nếu báo cáo theo event time, case thuộc cửa sổ 10:02.
+If a dashboard groups by processing time, the case lands in the 10:09 window. If it reports by event time, the case belongs to the 10:02 window.
 
-Hai góc nhìn trả lời câu hỏi khác nhau:
-- Event-time quality: chất lượng của traffic phát sinh trong thời kỳ nào?
-- Processing-time throughput: evaluator xử lý được bao nhiêu cases trong thời kỳ nào?
-- Ingest-time freshness: telemetry đến hệ thống quan sát chậm bao lâu?
+The two perspectives answer different questions:
+- Event-time quality: what was the quality of traffic generated in a given period?
+- Processing-time throughput: how many cases did the evaluator finish in a given period?
+- Ingest-time freshness: how late is telemetry arriving at the observability system?
 
-Đừng trộn ba timestamp vào cùng một denominator.
+Never mix these three timestamps inside the same denominator.
 
-## 15. Chọn timestamp cho từng SLI
+## 15. Choosing the Right Timestamp for Each SLI
 
-| Metric | Timestamp phù hợp |
+| Metric | Appropriate Timestamp |
 |---|---|
-| User request availability | Request terminal time hoặc event time ở serving boundary |
-| Request latency | Thời điểm bắt đầu/kết thúc request |
-| Evaluation quality theo production traffic | Original request/event time |
+| User request availability | Request terminal time or event time at serving boundary |
+| Request latency | Request start/end timestamps |
+| Evaluation quality on production traffic | Original request/event time |
 | Judge throughput | Evaluation completion/processing time |
-| Queue age | Current time trừ enqueue time |
-| Telemetry freshness | Ingest time trừ event time |
-| Cost ledger | Model operation/billing event time, kèm recorded_at |
+| Queue age | Current time minus enqueue time |
+| Telemetry freshness | Ingest time minus event time |
+| Cost ledger | Model operation/billing event time, plus `recorded_at` |
 
-Với async evaluation, nếu muốn biết factuality của traffic trong 10:00–10:15, phải nhóm theo timestamp request gốc, không phải timestamp judge hoàn tất.
+With async evaluation, if you want to know the factuality of traffic between 10:00 and 10:15, group by the original request timestamp, not when the judge finished.
 
-Đồng thời, cần báo evaluator throughput riêng để biết judge có đang xử lý backlog hay không.
+In parallel, report evaluator throughput separately so you know whether the judge is keeping up with its backlog.
 
-## 16. Watermark và allowed lateness
+## 16. Watermarks and Allowed Lateness
 
-Trong stream/batch processing, watermark biểu thị mốc event time mà hệ thống cho rằng dữ liệu trước mốc đó đã gần hoàn chỉnh.
+In stream/batch processing, a watermark marks the event-time threshold up to which the system expects data to be mostly complete.
 
-Ví dụ:
-- Event time hiện tại lớn nhất đã quan sát: 10:30.
-- Out-of-orderness bound/watermark lag: 5 phút.
+Example:
+- Highest observed event time: 10:30.
+- Out-of-orderness bound / watermark lag: 5 minutes.
 - Watermark: 10:25.
 
-Window 10:00–10:15 có thể phát kết quả lần đầu khi watermark vượt 10:15. Nếu cấu hình allowed lateness thêm 3 phút, pipeline tiếp tục chấp nhận late events cho window đó cho tới khi watermark vượt 10:18; sau đó window mới được finalize theo policy.
+The 10:00–10:15 window can emit initial results once the watermark passes 10:15. If `allowed lateness` is configured for 3 extra minutes, the pipeline continues accepting late events for that window until the watermark passes 10:18; only then is the window finalized per policy.
 
-Các thuật ngữ:
-- **Window:** khoảng event time cần tổng hợp.
-- **Out-of-orderness bound:** giả định về mức độ event có thể đến sai thứ tự; thường được dùng để tính watermark sau event time lớn nhất đã quan sát.
-- **Allowed lateness:** khoảng thời gian hệ thống tiếp tục chấp nhận late events sau khi watermark đã vượt window end; semantics cụ thể tùy stream processor.
-- **Grace period:** thời gian chờ bổ sung do ứng dụng quy định trước khi coi một kết quả vận hành là đủ ổn định để alert/báo cáo.
-- **Watermark:** tiến độ event time mà pipeline dùng để quyết định window có thể hoàn tất.
-- **Late event:** event đến sau khi window đã được emit/finalize theo policy.
+Terminology:
+- **Window:** the event-time interval being aggregated.
+- **Out-of-orderness bound:** assumption about how far events can arrive out of order; often subtracted from max observed event time to compute the watermark.
+- **Allowed lateness:** duration the system continues accepting late events after the watermark passes window end; exact semantics depend on the stream processor.
+- **Grace period:** extra application-defined wait before treating an operational result as stable enough to alert/report.
+- **Watermark:** event-time progress marker used by the pipeline to decide when a window can complete.
+- **Late event:** an event arriving after its window has already been emitted/finalized per policy.
 
-Watermark không đảm bảo không còn event đến trễ. Nó là chính sách vận hành dựa trên distribution độ trễ và trade-off giữa freshness với completeness.
+A watermark does not guarantee zero late events remain. It is an operational policy based on lag distributions and the trade-off between freshness and completeness.
 
-## 17. Thiết kế grace period theo độ trễ thực tế
+## 17. Designing Grace Periods from Measured Latency
 
-Không chọn grace period tùy ý. Hãy đo distribution:
+Do not pick a grace period arbitrarily. Measure the distribution:
 
 \[
 EventDelay = IngestTime - EventTime
 \]
 
-Theo dõi P50, P95, P99 và max delay theo source/route/region.
+Track P50, P95, P99, and max delay by source/route/region.
 
-Đồng bộ clock giữa producer, worker và collector bằng cơ chế time synchronization phù hợp. EventDelay âm thường là dấu hiệu clock skew hoặc timestamp sai, không phải telemetry đến trước thời điểm sự kiện.
+Synchronize clocks across producers, workers, and collectors using proper time synchronization. Negative `EventDelay` usually points to clock skew or malformed timestamps, not telemetry arriving before the event happened.
 
-Ví dụ:
-- P50: 3 giây.
-- P95: 20 giây.
-- P99: 90 giây.
-- Một số batch evaluator có thể trễ 10 phút.
+Example:
+- P50: 3 seconds.
+- P95: 20 seconds.
+- P99: 90 seconds.
+- Some batch evaluators can lag by 10 minutes.
 
-Nếu quality alert chạy mỗi 5 phút nhưng evaluator thường mất 8 phút, alert event-time sẽ thường xuyên thấy cohort chưa đủ dữ liệu.
+If a quality alert evaluates every 5 minutes while the evaluator routinely takes 8 minutes, an event-time alert will repeatedly see incomplete cohorts.
 
-Có thể chọn grace period gần P99 hoặc theo SLA hoàn tất evaluation. Tuy nhiên, grace period quá dài làm phát hiện quality regression chậm. Vì vậy cần tách:
-- Provisional quality view: dữ liệu hiện có, đánh dấu incomplete.
-- Finalized quality view: chỉ chốt sau watermark/grace period.
-- Pipeline lag alert: báo khi processing delay vượt mục tiêu.
+You can choose a grace period near P99 or aligned with evaluation completion SLAs. However, overly long grace periods delay regression detection. Therefore separate:
+- Provisional quality view: data available so far, marked `incomplete`.
+- Finalized quality view: locked in only after the watermark/grace period.
+- Pipeline lag alert: fires when processing delay exceeds target.
 
-## 18. Dữ liệu đến muộn cần được cập nhật thế nào?
+## 18. How Late-Arriving Data Should Update Aggregates
 
-Một pipeline event-time nên hỗ trợ late arrivals:
+An event-time pipeline should support late arrivals:
 
-1. Ghi event gốc bất biến với event_time và ingest_time.
-2. Ghi evaluation result với processed_at và reference tới event gốc.
-3. Tạo aggregate theo event-time window.
-4. Đánh dấu window provisional trước watermark.
-5. Khi watermark vượt window end, emit finalized snapshot.
-6. Nếu late event được chấp nhận sau finalize, cập nhật aggregate theo correction policy.
-7. Ghi audit để biết số liệu nào đã được điều chỉnh và khi nào.
+1. Write immutable raw events with `event_time` and `ingest_time`.
+2. Write evaluation results with `processed_at` and a reference to the original event.
+3. Aggregate by event-time window.
+4. Mark windows `provisional` prior to the watermark.
+5. Once the watermark passes window end, emit a `finalized` snapshot.
+6. If a late event is accepted post-finalization, update aggregates under an explicit correction policy.
+7. Maintain an audit log recording which metrics were adjusted and when.
 
-Không âm thầm ghi đè số liệu đã báo cáo mà không có audit trail. Với báo cáo release, nên lưu snapshot cùng evaluation run ID và dataset version.
+Never silently overwrite previously reported numbers without an audit trail. For release reports, store snapshots alongside the evaluation run ID and dataset version.
 
-## 19. Prometheus counter phản ánh thời điểm ghi nhận
+## 19. Prometheus Counters Reflect Recording Time
 
-Prometheus counter thường được scrape theo thời gian quan sát. Khi worker hoàn tất và increment counter, sample phản ánh processing/recording time, không tự động quay về event time gốc.
+Prometheus counters are scraped at observation time. When a worker completes and increments a counter, the sample timestamp reflects processing/recording time, not the original event time retroactively.
 
-Vì vậy:
-- Counter app_ai_eval_cases_total tăng khi evaluator ghi terminal outcome.
-- Counter đó phù hợp đo throughput/processing outcomes.
-- Nó không tự đủ để tạo event-time quality cohort nếu cases có độ trễ lớn hoặc thay đổi thứ tự.
+Therefore:
+- `app_ai_eval_cases_total` increments when the evaluator records a terminal outcome.
+- That counter works well for measuring throughput and processing outcomes.
+- It is insufficient on its own to construct event-time quality cohorts when cases experience heavy lag or reordering.
 
-Đối với event-time reporting, có thể dùng:
-- Evaluation/event store truy vấn theo event_time.
-- Stream processor có watermark và late-event semantics.
-- Periodic rollup được version hóa theo event-time windows.
+For event-time reporting, use:
+- An evaluation/event store queried by `event_time`.
+- A stream processor with watermark and late-event semantics.
+- Periodic rollups versioned by event-time windows.
 
-Prometheus vẫn phù hợp theo dõi processing throughput, queue, lag và operational health.
+Prometheus remains well suited for monitoring processing throughput, queues, lag, and operational health.
 
-## 20. Dùng query offset khi dữ liệu có độ trễ ổn định
+## 20. Using Query Offsets When Lag Is Steady
 
-Nếu telemetry thường đến trễ khoảng 2 phút, một query có thể đọc cửa sổ đã kết thúc cách hiện tại 2 phút:
+If telemetry consistently lags by roughly 2 minutes, a query can inspect a window ending 2 minutes ago:
 
 ~~~promql
 sum by (route) (
@@ -450,23 +450,23 @@ sum by (route) (
 )
 ~~~
 
-Query này đánh giá một cửa sổ processing/ingest-time đã lùi lại. Nó có thể hữu ích khi scrape hoặc remote-write samples được lưu với timestamp gốc nhưng đến Prometheus chậm, hoặc khi muốn chờ một cửa sổ processing-time kết thúc trước khi đánh giá.
+This query evaluates a shifted processing/ingest-time window. It helps when scraped or remote-written samples keep their original timestamps yet reach Prometheus late, or when you want a processing-time window to settle before evaluating.
 
-Nếu application counter chỉ được increment khi evaluator hoàn tất, counter phản ánh processing time. offset không thể chuyển các increments đó về event time gốc của request. Muốn báo cáo quality theo event-time window, cần event store hoặc stream rollup có event_time và watermark.
+If the application counter increments only upon evaluator completion, the counter reflects processing time. `offset` cannot move those increments back to the request's original event time. To report quality by event-time windows, you need an event store or stream rollup with `event_time` and watermarks.
 
-Trade-off là alert phát hiện muộn thêm 2 phút. offset không sửa được dữ liệu trễ không giới hạn, không thay thế watermark và không đảm bảo window đã complete.
+The trade-off is adding 2 minutes to alert detection latency. `offset` cannot fix unbounded lag, does not replace watermarks, and does not guarantee window completeness.
 
-Nếu delay thay đổi theo queue backlog, hãy theo dõi lag và đánh dấu quality result incomplete khi lag vượt ngưỡng.
+If lag fluctuates with queue backlogs, monitor lag and mark quality results `incomplete` whenever lag breaches threshold.
 
-## 21. Freshness SLI cho telemetry
+## 21. Freshness SLI for Telemetry
 
-Freshness đo dữ liệu mới nhất đã đến muộn bao lâu.
+Freshness measures how late the newest data is arriving.
 
 \[
 FreshnessLag = IngestTime - EventTime
 \]
 
-Một metric application/collector có thể là:
+Application/collector metrics might include:
 
 ~~~text
 app_ai_telemetry_event_lag_seconds{source,stream}
@@ -474,9 +474,9 @@ app_ai_telemetry_latest_event_lag_seconds{source,stream}
 app_ai_telemetry_last_success_timestamp_seconds{source,stream}
 ~~~
 
-Trong ví dụ này, event_lag_seconds là histogram để xem phân phối; latest_event_lag_seconds là gauge giữ độ trễ của event mới nhất đã nhận cho mỗi source/stream.
+In this example, `event_lag_seconds` is a histogram showing the lag distribution; `latest_event_lag_seconds` is a gauge holding the lag of the newest received event per `source`/`stream`.
 
-Ví dụ query lag P95 nếu metric histogram được instrument:
+Example P95 lag query when the histogram is instrumented:
 
 ~~~promql
 histogram_quantile(
@@ -487,28 +487,28 @@ histogram_quantile(
 )
 ~~~
 
-Nếu dùng gauge timestamp lần ingest thành công gần nhất:
+Using the gauge of the latest successful ingest timestamp:
 
 ~~~promql
 time() - app_ai_telemetry_last_success_timestamp_seconds
 ~~~
 
-Freshness target có thể là P95 lag dưới 60 giây cho serving telemetry và dưới 10 phút cho async evaluation. Các ngưỡng cần dựa trên pipeline thực tế.
+Freshness targets might be P95 lag under 60 seconds for serving telemetry and under 10 minutes for async evaluation. Tune thresholds to your actual pipeline.
 
-Freshness tốt không đồng nghĩa completeness tốt. Một số event mới có thể đến nhanh trong khi một partition hoặc một source bị mất dữ liệu.
+Good freshness does not guarantee good completeness. Fresh events may stream in rapidly while one partition or source is silently dropping data.
 
-## 22. Completeness và coverage cho dữ liệu đánh giá
+## 22. Completeness and Coverage for Evaluation Data
 
-Đối với evaluation pipeline, theo dõi:
+For the evaluation pipeline, track:
 
 - Eligible cases.
 - Selected cases.
 - Applicable cases.
-- Terminal PASS/FAIL.
-- ERROR/INVALID/SKIPPED/INCONCLUSIVE.
+- Terminal `PASS`/`FAIL`.
+- `ERROR`/`INVALID`/`SKIPPED`/`INCONCLUSIVE`.
 - Pending cases.
-- Expected vs received partitions/batches.
-- Event-time watermark và late-arrival count.
+- Expected vs. received partitions/batches.
+- Event-time watermark and late-arrival counts.
 
 Completion coverage:
 
@@ -517,13 +517,13 @@ Coverage =
 \frac{PASS + FAIL}{SelectedApplicableCases}
 \]
 
-Coverage phải được tính trên cùng cohort và run/window. Nếu denominator chưa ổn định vì event đến trễ, đánh dấu provisional thay vì chốt tỷ lệ.
+Coverage must be calculated over the same cohort and run/window. If the denominator has not stabilized due to delayed events, mark the status `provisional` instead of locking in the ratio.
 
-Một pipeline có freshness tốt nhưng coverage thấp có thể đang skip nhiều cases. Một pipeline coverage cao nhưng freshness thấp có thể hoàn tất nhưng quá muộn để hỗ trợ alert online.
+A pipeline with high freshness and low coverage may be skipping many cases. A pipeline with high coverage and poor freshness may finish accurately yet too late for online alerting.
 
-## 23. Theo dõi queue lag và oldest pending age
+## 23. Monitoring Queue Lag and Oldest Pending Age
 
-Với evaluator chạy async, cần metric riêng cho queue:
+For async evaluators, add dedicated queue metrics:
 
 ~~~text
 app_ai_eval_pending_cases{queue,source}
@@ -532,7 +532,7 @@ app_ai_eval_queue_lag_seconds{queue}
 app_ai_eval_processed_cases_total{queue,outcome}
 ~~~
 
-Các query gợi ý:
+Suggested queries:
 
 ~~~promql
 sum by (queue) (app_ai_eval_pending_cases)
@@ -551,13 +551,13 @@ histogram_quantile(
 )
 ~~~
 
-Pending count tăng cho biết backlog lớn; oldest age cho biết có task bị kẹt lâu; queue lag cho biết độ trễ xử lý. Cả ba bổ sung nhau.
+Rising pending count signals a growing backlog; oldest age reveals stuck tasks; queue lag measures processing delay. All three complement each other.
 
-Nếu queue rỗng nhưng source không phát heartbeat, pending gauge bằng zero vẫn có thể gây hiểu nhầm. Cần source heartbeat hoặc last-success timestamp.
+If the queue is empty while the upstream source stopped sending heartbeats, a pending gauge of zero can still mislead you. Pair queue metrics with source heartbeats or last-success timestamps.
 
-## 24. PromQL: minimum sample và freshness trong cùng alert
+## 24. PromQL: Minimum Sample and Freshness in the Same Alert
 
-Ví dụ quality alert chỉ fire khi đủ 200 cases và telemetry lag dưới 2 phút:
+Example quality alert firing only when at least 200 cases exist and telemetry lag is under 2 minutes:
 
 ~~~promql
 (
@@ -596,15 +596,15 @@ and on()
 )
 ~~~
 
-Ví dụ dùng and on() để áp dụng một điều kiện freshness tổng hợp cho từng route series. Metric lag gauge phải hiện diện và labels source/stream phải đúng contract. Khi lag series absent, biểu thức không trả alert quality; do đó phải có alert freshness/absence riêng. Nếu lag được đo riêng theo route, hãy giữ route trong phép tổng hợp và join theo route thay vì dùng freshness toàn cục.
+This example uses `and on()` to join a global freshness guard onto each route series. The lag gauge must be present, and `source`/`stream` labels must follow the contract. If the lag series is absent, the expression suppresses the quality alert; therefore configure a separate freshness/absence alert. If lag is tracked per route, keep `route` in the aggregation and join on `route` rather than using a global freshness check.
 
-Điều kiện freshness không chứng minh toàn bộ event-time window hoàn chỉnh. Nếu delay thay đổi mạnh, dùng watermark/rollup hoặc event store để xác định completeness.
+A freshness guard does not prove an entire event-time window is complete. Where lag varies widely, rely on watermarks/rollups or the event store to establish completeness.
 
-## 25. Alert riêng cho telemetry stale hoặc missing
+## 25. Separate Alerts for Stale or Missing Telemetry
 
-Không có sample quality có thể do ít traffic hoặc pipeline hỏng. Cần tách hai trường hợp.
+Missing quality samples can stem from low traffic or a broken pipeline. Separate the two cases.
 
-Ví dụ alert khi telemetry source không có event thành công trong 5 phút:
+Example alert when a telemetry source records no successful event for 5 minutes:
 
 ~~~yaml
 groups:
@@ -625,7 +625,7 @@ groups:
           description: "Check evaluator workers, queue lag and telemetry export."
 ~~~
 
-Ví dụ alert khi metric heartbeat hoàn toàn biến mất:
+Example alert when the heartbeat metric disappears completely:
 
 ~~~yaml
 - alert: AiEvaluationTelemetryMetricMissing
@@ -638,15 +638,15 @@ Ví dụ alert khi metric heartbeat hoàn toàn biến mất:
     description: "Verify scrape target, exporter and source pipeline."
 ~~~
 
-absent() chỉ phát hiện series không tồn tại theo selector. Với nhiều source/partition, nên có expected-source inventory hoặc heartbeat metric theo source/partition hữu hạn để phát hiện thiếu một phần.
+`absent()` only detects when zero series match the selector. Across multiple sources or partitions, maintain an expected-source inventory or bounded per-source/partition heartbeat metrics to catch partial dropouts.
 
-Lưu ý: increase() và rate() trong Prometheus ước lượng mức tăng dựa trên các samples scrape trong range; kết quả increase() có thể là số thập phân do extrapolation ở biên cửa sổ. Minimum count dùng trong alert vì thế là guard gần đúng. Nếu cần denominator nguyên chính xác cho báo cáo evaluation run hoặc release gate, truy vấn evaluation store theo event IDs/run ID.
+Note: `increase()` and `rate()` in Prometheus estimate growth from scraped samples in the range; `increase()` can return fractional values due to boundary extrapolation. Minimum count checks in alerts therefore serve as approximate guards. When you need exact integer denominators for evaluation run reports or release gates, query the evaluation store by event IDs/run ID.
 
-Không coi stale telemetry là quality pass rate 0% hoặc 100%. Đó là telemetry/pipeline health incident.
+Never treat stale telemetry as a 0% or 100% quality pass rate. It is a telemetry/pipeline health incident.
 
-## 26. Alert cho oldest pending age
+## 26. Alerting on Oldest Pending Age
 
-Ví dụ evaluator case bị pending hơn 10 phút:
+Example when evaluator cases stay pending over 10 minutes:
 
 ~~~yaml
 - alert: AiEvaluationOldestPendingTooHigh
@@ -660,21 +660,21 @@ Ví dụ evaluator case bị pending hơn 10 phút:
     description: "Inspect queue consumers, provider latency and retry backlog."
 ~~~
 
-Ngưỡng 600 giây là ví dụ. Nếu không có pending cases, gauge cần có semantics rõ: zero khi queue rỗng và series vẫn được scrape. Nếu metric biến mất khi queue rỗng, alert phải xử lý no-series riêng.
+600 seconds is an example. When zero cases are pending, the gauge needs clear semantics: emit zero while the queue is empty and keep the series scraped. If the metric vanishes on an empty queue, alerts must handle missing series explicitly.
 
-Đặt alert age theo SLA hoàn tất evaluation, không theo một con số tùy ý. Release gate có thể cần chờ lâu hơn online monitoring.
+Align the age alert with evaluation completion SLAs rather than an arbitrary number. Release gates may tolerate longer queues than online monitoring.
 
-## 27. Late arrival và backfill
+## 27. Late Arrivals and Backfills
 
-Có những nguồn dữ liệu đến trễ theo batch hoặc replay:
+Some data sources inherently arrive late in batches or replays:
 
-- Human review được nhập sau vài giờ.
-- Provider billing export đến ngày hôm sau.
-- Evaluation worker replay event sau outage.
-- Dataset import chạy theo batch.
-- Trace exporter retry sau mất kết nối.
+- Human reviews entered hours later.
+- Provider billing exports arriving the next day.
+- Evaluation workers replaying events after an outage.
+- Batch dataset imports.
+- Trace exporters retrying after network disconnects.
 
-Không nên dùng cùng một freshness target cho tất cả sources. Mỗi source cần:
+Do not force the same freshness target onto all sources. Each source needs:
 - Expected arrival cadence.
 - Maximum acceptable lag.
 - Completeness expectation.
@@ -682,15 +682,15 @@ Không nên dùng cùng một freshness target cho tất cả sources. Mỗi sou
 - Backfill window.
 - Owner.
 
-Backfill có thể làm thay đổi aggregate lịch sử. Ghi correction event hoặc snapshot version để giải thích tại sao báo cáo hôm qua khác với báo cáo hôm nay.
+Backfills can alter historical aggregates. Record correction events or snapshot versions to explain why yesterday's report differs from today's.
 
-Không increment lại counter như thể event mới vừa xảy ra nếu đang replay dữ liệu lịch sử. Dùng event store có idempotency key và metric riêng cho backfill/replay throughput.
+Never re-increment live counters as if historical replays just occurred now. Use an event store with idempotency keys and a separate metric for backfill/replay throughput.
 
-## 28. Idempotency khi nhận event trễ hoặc retry
+## 28. Idempotency for Late or Retried Events
 
-Một event có thể được gửi nhiều lần do broker redelivery hoặc worker retry. Cần idempotency để không đếm trùng.
+An event can be delivered multiple times due to broker redeliveries or worker retries. Idempotency prevents double counting.
 
-Một event record có thể có:
+An event record might include:
 
 ~~~json
 {
@@ -706,193 +706,193 @@ Một event record có thể có:
 }
 ~~~
 
-Schema là ví dụ ứng dụng đề xuất. Dùng unique event ID hoặc composite idempotency key phù hợp với semantics. Nếu một case được adjudicate và verdict thay đổi, tạo event/version mới có quan hệ supersedes; không ghi đè lịch sử mà không lưu audit.
+This schema is an illustrative application proposal. Use unique event IDs or composite idempotency keys matching your semantics. If a case undergoes adjudication and its verdict changes, emit a new event/version with a `supersedes` link; never overwrite history without an audit log.
 
-Metrics counter nên được cập nhật sau khi event đã được commit/idempotently accepted. Nếu database commit thành công nhưng metric update thất bại, có thể cần outbox hoặc reconciliation để tránh thiếu count.
+Metric counters should update only after the event commits/is idempotently accepted. If a database commit succeeds while the metric update fails, use an outbox pattern or reconciliation to prevent undercounting.
 
-## 29. Tách quality regression khỏi evaluator lag
+## 29. Separating Quality Regressions from Evaluator Lag
 
-Một dashboard evaluation nên có hai vùng riêng:
+An evaluation dashboard should separate these concerns:
 
-| Vùng | Metric | Khi xấu cần làm gì? |
+| Section | Metrics | What to Do When Unhealthy? |
 |---|---|---|
-| Quality | PASS/FAIL, pass rate, score distribution | Review failed cases và prompt/model |
-| Coverage | Selected, applicable, evaluated, skipped | Kiểm tra policy và completeness |
-| Evaluator health | Attempt errors, invalid output, latency | Kiểm tra judge/provider |
-| Pipeline freshness | Event lag, watermark age, last success | Kiểm tra telemetry/worker |
-| Queue | Pending count, oldest age, consumer lag | Tăng capacity hoặc xử lý stuck jobs |
-| Backfill | Late events, replay count, corrections | Đối soát aggregate và event IDs |
+| Quality | `PASS`/`FAIL`, pass rate, score distribution | Review failed cases and prompts/models |
+| Coverage | Selected, applicable, evaluated, skipped | Inspect policy and completeness |
+| Evaluator health | Attempt errors, invalid output, latency | Check judge/provider |
+| Pipeline freshness | Event lag, watermark age, last success | Check telemetry/workers |
+| Queue | Pending count, oldest age, consumer lag | Add capacity or clear stuck jobs |
+| Backfill | Late events, replay count, corrections | Reconcile aggregates and event IDs |
 
-Nếu quality pass rate giảm nhưng coverage/freshness/judge health ổn định, khả năng regression nội dung cao hơn.
+If quality pass rate falls while coverage, freshness, and judge health stay healthy, a content regression is much more likely.
 
-Nếu pass rate có vẻ cao nhưng coverage thấp, lag cao hoặc judge errors tăng, không kết luận quality đạt. Đánh dấu quality signal là incomplete.
+If pass rate looks high while coverage is low, lag is high, or judge errors climb, do not declare quality healthy. Mark the quality signal `incomplete`.
 
-## 30. Alertmanager grouping và inhibition để giảm noise
+## 30. Alertmanager Grouping and Inhibition to Reduce Noise
 
-Khi nhiều series cùng vi phạm, Alertmanager có thể group alerts theo service, route, criterion hoặc severity để giảm notification trùng.
+When multiple series breach together, Alertmanager can group alerts by service, route, criterion, or severity to reduce duplicate notifications.
 
-Ví dụ:
-- Group theo alertname, service, route.
-- Không group theo trace ID hoặc request ID.
-- Inhibit quality alerts chi tiết khi evaluator telemetry stale ở cùng source/route.
-- Vẫn giữ alert telemetry stale để người trực biết nguyên nhân dashboard quality không đáng tin.
+Examples:
+- Group by `alertname`, `service`, `route`.
+- Never group by `trace_id` or `request_id`.
+- Inhibit granular quality alerts when evaluator telemetry is stale for the same `source`/`route`.
+- Keep the telemetry-stale alert firing so responders know why quality dashboards cannot be trusted.
 
-Inhibition chỉ ngăn notification của alert phụ khi alert chính đang firing; nó không xóa alert state. Cấu hình matcher phải đủ chặt để không suppress các service/route khác.
+Inhibition suppresses notifications for secondary alerts while a primary alert fires; it does not erase alert state. Keep matchers tight enough so they do not silence unrelated services or routes.
 
-Không dùng inhibition để che tất cả alerts khi có một provider issue chung nếu một số alert còn phản ánh user impact độc lập.
+Never use inhibition to hide every alert during a shared provider outage if some alerts reflect distinct user impact.
 
-Tài liệu: [Alertmanager — Configuration](https://prometheus.io/docs/alerting/latest/configuration/).
+Documentation: [Alertmanager — Configuration](https://prometheus.io/docs/alerting/latest/configuration/).
 
-## 31. Ví dụ alert policy theo trạng thái dữ liệu
+## 31. Example Alert Policy by Data State
 
-| Trạng thái | Điều kiện | Hành động |
+| State | Condition | Action |
 |---|---|---|
-| Healthy evidence | Sample đủ, freshness đạt, coverage đạt, quality trên target | Hiển thị kết quả bình thường |
-| Low sample | Denominator dưới minimum | Không fire quality regression; tiếp tục thu thập |
-| Quality warning | Point estimate dưới target, interval còn giao target | Review cases và theo dõi |
-| Confirmed quality regression | Confidence bound vượt qua ngưỡng vi phạm, sample đủ | Alert quality owner/release owner |
-| Data stale | Lag vượt freshness target | Alert telemetry/evaluator owner |
-| Coverage low | Selected applicable không có verdict hợp lệ | Kiểm tra queue, skip và judge errors |
-| Source missing | Heartbeat/expected partition không có | Điều tra scrape/export/source outage |
-| Late correction | Backfill thay đổi aggregate lịch sử | Ghi audit và cập nhật report version |
+| Healthy evidence | Sufficient samples, freshness met, coverage met, quality above target | Display results normally |
+| Low sample | Denominator below minimum | Suppress quality regression alert; keep collecting |
+| Quality warning | Point estimate below target, interval still overlaps target | Review cases and monitor |
+| Confirmed quality regression | Confidence bound clears violation threshold with sufficient samples | Alert quality owner/release owner |
+| Data stale | Lag exceeds freshness target | Alert telemetry/evaluator owner |
+| Coverage low | Selected applicable cases lack valid verdicts | Inspect queues, skips, and judge errors |
+| Source missing | Heartbeat or expected partition missing | Investigate scrape/export/source outage |
+| Late correction | Backfill modifies historical aggregates | Log audit and bump report version |
 
-Đây là policy mẫu. Với một số criterion có rủi ro cao, có thể tạo human-review alert ngay cả khi sample nhỏ. Điều đó khác với việc tuyên bố đã có bằng chứng thống kê cho toàn cohort.
+This is a sample policy. High-risk criteria may still trigger human-review alerts on tiny samples. That differs from claiming statistical proof across an entire cohort.
 
-## 32. Runbook khi alert quality không đủ sample
+## 32. Runbook When Quality Alerts Lack Samples
 
-Khi quality alert không fire do sample thấp hoặc dashboard hiển thị N/A:
+When a quality alert does not fire due to low samples or dashboards show N/A:
 
-1. Xác nhận traffic thật của route/cohort.
-2. Kiểm tra eligible và selected counts.
-3. Kiểm tra sampling policy có thay đổi không.
-4. Xem source heartbeat và last-success timestamp.
-5. Kiểm tra pending count, oldest age và queue lag.
-6. Xem event-time/processing-time delay distribution.
-7. Nếu traffic thấp có chủ đích, chờ cửa sổ dài hơn hoặc chạy synthetic check cho serving health.
-8. Với release candidate, chạy fixed offline dataset thay vì chờ production traffic.
-9. Ghi trạng thái insufficient evidence trong dashboard/report.
-10. Không gán pass/fail giả để lấp dữ liệu thiếu.
+1. Verify live traffic for the route/cohort.
+2. Check eligible and selected counts.
+3. Check whether the sampling policy changed.
+4. Check source heartbeats and last-success timestamps.
+5. Check pending counts, oldest age, and queue lag.
+6. Inspect event-time/processing-time delay distributions.
+7. If low traffic is intentional, use a longer window or run synthetic checks for serving health.
+8. For release candidates, run the fixed offline dataset instead of waiting for production traffic.
+9. Display `insufficient evidence` status in dashboards/reports.
+10. Never invent fake `PASS`/`FAIL` entries to fill gaps.
 
-Nếu một tác vụ có rủi ro cao, thực hiện manual review theo policy ngay cả khi sample nhỏ.
+For high-risk tasks, conduct manual reviews per policy even when samples are small.
 
-## 33. Runbook khi dữ liệu đến trễ
+## 33. Runbook When Data Is Delayed
 
-Khi freshness alert fire:
+When a freshness alert fires:
 
-1. Xác định source, stream, partition và environment.
-2. So event time, processing time và ingest time.
-3. Kiểm tra queue depth, oldest message age và consumer lag.
-4. Kiểm tra evaluator/provider latency, rate limit và retry.
-5. Kiểm tra Collector/exporter, scrape target và storage ingestion.
-6. Xác định window đang provisional hay đã finalized.
-7. Kiểm tra late event count và watermark progress.
-8. Nếu cần replay/backfill, dùng idempotent event IDs và audit correction.
-9. Đối soát aggregate sau khi backlog được xử lý.
-10. Chỉ bỏ trạng thái incomplete khi freshness và completeness đạt target.
+1. Identify the affected source, stream, partition, and environment.
+2. Compare event time, processing time, and ingest time.
+3. Inspect queue depth, oldest message age, and consumer lag.
+4. Check evaluator/provider latency, rate limits, and retries.
+5. Check Collector/exporters, scrape targets, and storage ingestion.
+6. Verify whether the affected window is `provisional` or `finalized`.
+7. Check late-event counts and watermark progress.
+8. If replaying/backfilling, use idempotent event IDs and audit corrections.
+9. Reconcile aggregates once the backlog clears.
+10. Clear the `incomplete` state only after freshness and completeness recover to target.
 
-Không rollback prompt chỉ vì quality dashboard thiếu dữ liệu do evaluator đang chậm. Trước tiên xác định signal có đáng tin cậy không.
+Never roll back a prompt solely because a quality dashboard is missing data from a slow evaluator. Verify signal trustworthiness first.
 
-## 34. Những sai lầm thường gặp
+## 34. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Alert từ 1/1 failure | Page do mẫu quá nhỏ | Minimum sample và confidence policy |
-| 0/10 được xem là error rate zero đáng tin | Đánh giá thấp rủi ro | Hiển thị interval/sample count |
-| Dùng for thay minimum sample | Tỷ lệ nhỏ vẫn fire lâu dài | Kết hợp denominator guard |
-| Denominator zero thành 0% | No data bị hiểu là healthy | Hiển thị N/A và freshness alert |
-| Dùng processing time cho traffic quality | Cases đến trễ rơi sai cửa sổ | Nhóm theo event time |
-| Coi counter Prometheus là event-time store | Không thể xử lý late arrivals chính xác | Event store/watermark rollup |
-| Không đo queue age | Không biết cases bị kẹt | Oldest pending age |
-| Grace period quá dài | Phát hiện regression chậm | Đo lag distribution và đặt SLA |
-| Backfill increment counter lần nữa | Đếm trùng lịch sử | Idempotency và correction events |
-| Gộp cohort không tương đương | Che regression subgroup | Chỉ aggregate nhóm có cùng semantics |
-| Alert quality khi telemetry stale | False quality incident | Tách data freshness và quality alerts |
-| Chỉ dùng heartbeat tổng | Một partition mất dữ liệu bị che | Heartbeat theo source/partition |
+| Alerting on a 1/1 failure | Pages from tiny sample noise | Enforce minimum sample and confidence policy |
+| Treating 0/10 as reliable zero error rate | Underestimates risk | Show confidence intervals and sample counts |
+| Using `for` instead of minimum sample | Tiny samples still fire after `for` elapses | Pair with denominator guards |
+| Turning zero denominator into 0% | No data looks healthy | Show N/A and add freshness alerts |
+| Using processing time for traffic quality | Late cases land in wrong windows | Group by event time |
+| Treating Prometheus counters as event-time stores | Cannot handle late arrivals accurately | Use event store/watermark rollups |
+| Not measuring queue age | Stuck cases go unnoticed | Track oldest pending age |
+| Overly long grace period | Slow regression detection | Measure lag distribution and set SLAs |
+| Re-incrementing counters during backfills | Double-counts historical events | Use idempotency and correction events |
+| Merging non-equivalent cohorts | Masks subgroup regressions | Aggregate only cohorts with matching semantics |
+| Firing quality alerts on stale telemetry | False quality incidents | Separate data freshness from quality alerts |
+| Using only a global heartbeat | Partition dropouts go hidden | Track heartbeats per source/partition |
 
-## 35. Bài tập tự kiểm tra
+## 35. Self-Check Exercises
 
-### Bài 1 — Cỡ mẫu nhỏ
+### Exercise 1 — Small Sample Size
 
-Một cohort có 1 PASS và 1 FAIL. Pass rate là 50%. Có nên page vì quality regression không?
+A cohort has 1 `PASS` and 1 `FAIL`. Pass rate is 50%. Should you page for a quality regression?
 
-**Đáp án:** Chưa đủ bằng chứng cho xu hướng cohort. Ghi nhận hai cases, review nếu có rủi ro cao và chờ sample theo policy.
+**Answer:** Not enough evidence for a cohort trend. Record both cases, review manually if high risk, and wait for sufficient samples per policy.
 
-### Bài 2 — Minimum sample
+### Exercise 2 — Minimum Sample Floor
 
-Một alert yêu cầu tối thiểu 200 evaluated cases/24h. Cohort có 199 cases và pass rate 70%. Alert quality có fire không?
+An alert requires at least 200 evaluated cases/24h. A cohort has 199 cases and a 70% pass rate. Will the quality alert fire?
 
-**Đáp án:** Không theo rule đó. Dashboard cần hiển thị insufficient sample và theo dõi coverage/traffic/freshness riêng.
+**Answer:** No, under that rule. Dashboards should display `insufficient sample` and monitor coverage/traffic/freshness separately.
 
-### Bài 3 — Zero failures
+### Exercise 3 — Zero Failures
 
-Có 0 failures trên 20 requests. Có thể kết luận error probability bằng zero không?
+There are 0 failures across 20 requests. Can you conclude the error probability is zero?
 
-**Đáp án:** Không. Rule of three cho upper 95% bound xấp xỉ 3/20 = 15%.
+**Answer:** No. The rule of three gives a 95% upper bound of roughly 3/20 = 15%.
 
-### Bài 4 — Đến trễ
+### Exercise 4 — Delayed Data
 
-Một request xảy ra lúc 10:02, judge hoàn tất lúc 10:09 và event được ingest lúc 10:10. Nó thuộc quality event-time window nào?
+A request happens at 10:02, the judge finishes at 10:09, and the event is ingested at 10:10. Which quality event-time window does it belong to?
 
-**Đáp án:** Window chứa 10:02. Processing throughput thuộc window chứa 10:09; ingest freshness được tính từ 10:10 trừ 10:02.
+**Answer:** The window containing 10:02. Processing throughput belongs to the window containing 10:09; ingest freshness is measured as 10:10 minus 10:02.
 
-### Bài 5 — Queue backlog
+### Exercise 5 — Queue Backlog
 
-Quality pass rate hiện là 98%, nhưng oldest pending age tăng lên 20 phút và coverage giảm còn 50%. Có thể báo quality đạt không?
+Current quality pass rate is 98%, yet oldest pending age climbed to 20 minutes and coverage dropped to 50%. Can you report quality as passing?
 
-**Đáp án:** Không. Quality result incomplete; cần điều tra queue/evaluator lag và không suy diễn từ các cases đã chấm.
+**Answer:** No. Quality results are `incomplete`; investigate queue/evaluator lag instead of extrapolating from scored cases.
 
-### Bài 6 — Offset query
+### Exercise 6 — Offset Query
 
-Telemetry có delay ổn định 2 phút. Dùng [15m] offset 2m có tác dụng gì và trade-off nào?
+Telemetry has a steady 2-minute delay. What does `[15m] offset 2m` accomplish and what is its trade-off?
 
-**Đáp án:** Query đọc một cửa sổ đã lùi lại 2 phút để giảm thiếu dữ liệu mới đến. Đổi lại alert phát hiện muộn hơn và offset không xử lý được delay biến động.
+**Answer:** It reads a window shifted back 2 minutes to reduce missing newly arriving data. The trade-off is a 2-minute delay in alert detection, and `offset` cannot handle fluctuating delays.
 
-### Bài 7 — Backfill
+### Exercise 7 — Backfill
 
-Worker replay 1.000 evaluation events đã xử lý trước đó. Làm sao tránh tăng counter terminal outcome thêm 1.000 lần?
+A worker replays 1,000 previously processed evaluation events. How do you prevent incrementing the terminal outcome counter an extra 1,000 times?
 
-**Đáp án:** Idempotent event IDs/unique constraints; chỉ metric hóa events mới được commit. Ghi replay/correction metrics riêng.
+**Answer:** Use idempotent event IDs/unique constraints; emit metrics only for newly committed events. Track replay/correction metrics separately.
 
-### Bài 8 — Thiếu một partition
+### Exercise 8 — Missing Partition
 
-Heartbeat tổng vẫn có dữ liệu nhưng partition region-b không có event mới. Cần làm gì?
+The global heartbeat still reports data, yet partition `region-b` has zero new events. What is needed?
 
-**Đáp án:** Theo dõi heartbeat/last-success theo source và partition hữu hạn, so với expected partition inventory; không chỉ dùng heartbeat toàn cục.
+**Answer:** Track heartbeats/last-success timestamps per bounded source and partition against an expected partition inventory instead of relying solely on a global heartbeat.
 
-## 36. Checklist trước khi bật alert
+## 36. Pre-Alerting Checklist
 
-- [ ] Mọi ratio panel đều có numerator, denominator và sample size?
-- [ ] Quality denominator chỉ gồm PASS + FAIL?
-- [ ] ERROR, INVALID, SKIPPED, NOT_APPLICABLE và PENDING có panel riêng?
-- [ ] Có minimum sample phù hợp với baseline và risk?
-- [ ] Có confidence interval hoặc uncertainty policy?
-- [ ] Zero failures trên sample nhỏ không bị coi là zero risk?
-- [ ] Low-traffic route có long window hoặc synthetic checks?
-- [ ] Synthetic traffic tách khỏi production quality cohort?
-- [ ] for không bị dùng thay minimum sample?
-- [ ] Denominator zero hiển thị N/A/no data?
-- [ ] Event time, processing time và ingest time được lưu riêng?
-- [ ] Evaluation quality được nhóm theo event time?
-- [ ] Processing throughput được đo theo processing time?
-- [ ] Có watermark/grace period và late-arrival policy?
-- [ ] Có freshness, completeness, queue lag và oldest pending age?
-- [ ] Stale/missing telemetry có alert riêng?
-- [ ] Backfill/replay dùng idempotency và audit correction?
-- [ ] Alert quality chỉ fire khi data completeness đạt policy?
-- [ ] Có runbook cho insufficient sample và delayed data?
-- [ ] Alertmanager grouping/inhibition không che user-impact alerts?
+- [ ] Every ratio panel shows numerator, denominator, and sample size?
+- [ ] Quality denominator includes strictly `PASS + FAIL`?
+- [ ] `ERROR`, `INVALID`, `SKIPPED`, `NOT_APPLICABLE`, and `PENDING` have dedicated panels?
+- [ ] Minimum sample sizes align with baselines and risk?
+- [ ] Confidence intervals or uncertainty policies are in place?
+- [ ] Zero failures on small samples are not treated as zero risk?
+- [ ] Low-traffic routes have longer windows or synthetic checks?
+- [ ] Synthetic traffic is isolated from production quality cohorts?
+- [ ] `for` is never substituted for minimum sample size?
+- [ ] Zero denominators display N/A or no data?
+- [ ] Event time, processing time, and ingest time are stored separately?
+- [ ] Evaluation quality is grouped by event time?
+- [ ] Processing throughput is measured by processing time?
+- [ ] Watermarks/grace periods and late-arrival policies exist?
+- [ ] Freshness, completeness, queue lag, and oldest pending age are monitored?
+- [ ] Stale/missing telemetry has dedicated alerts?
+- [ ] Backfills/replays enforce idempotency and audit corrections?
+- [ ] Quality alerts fire only when data completeness meets policy?
+- [ ] Runbooks exist for insufficient samples and delayed data?
+- [ ] Alertmanager grouping/inhibition never hides independent user-impact alerts?
 
-## 37. Tài liệu tham khảo
+## 37. References
 
-1. [Prometheus — Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): range vectors, offset modifier và selectors.
-2. [Prometheus — Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase, absent, time và histogram quantiles.
-3. [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): for, keep_firing_for, labels và annotations.
-4. [Prometheus — Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/): grouping, routing, inhibition và notification.
-5. [Prometheus — Instrumentation practices](https://prometheus.io/docs/practices/instrumentation/): metric semantics và theo dõi failures/in-progress work.
-6. [NIST/SEMATECH — e-Handbook of Statistical Methods](https://www.itl.nist.gov/div898/handbook/): confidence intervals và phương pháp thống kê.
-7. [Brown, Cai, DasGupta — Interval Estimation for a Binomial Proportion](https://doi.org/10.1214/ss/1009213286): phân tích các phương pháp interval cho tỷ lệ nhị thức.
-8. [Apache Flink — Time and Order in Streams](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/): event time, processing time, watermarks và late events.
-9. [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): chọn cửa sổ alert và giảm cảnh báo nhiễu.
-10. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations và metrics cho ChatClient/ChatModel.
+1. [Prometheus — Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): range vectors, `offset` modifier, and selectors.
+2. [Prometheus — Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, `absent`, `time`, and histogram quantiles.
+3. [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): `for`, `keep_firing_for`, labels, and annotations.
+4. [Prometheus — Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/): grouping, routing, inhibition, and notifications.
+5. [Prometheus — Instrumentation practices](https://prometheus.io/docs/practices/instrumentation/): metric semantics and tracking failures/in-progress work.
+6. [NIST/SEMATECH — e-Handbook of Statistical Methods](https://www.itl.nist.gov/div898/handbook/): confidence intervals and statistical methods.
+7. [Brown, Cai, DasGupta — Interval Estimation for a Binomial Proportion](https://doi.org/10.1214/ss/1009213286): analysis of interval methods for binomial proportions.
+8. [Apache Flink — Time and Order in Streams](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/): event time, processing time, watermarks, and late events.
+9. [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): choosing alert windows and reducing alert noise.
+10. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations and metrics for ChatClient/ChatModel.
 
-*Các sample thresholds, grace periods, lag targets và PromQL trong bài là ví dụ. Hãy hiệu chỉnh bằng traffic, event-delay distribution, risk và SLA của từng pipeline. Khi dữ liệu chưa đủ hoặc chưa hoàn tất, thể hiện rõ trạng thái incomplete/insufficient evidence thay vì tự điền tỷ lệ zero hoặc kết luận quality đạt.*
+*Sample thresholds, grace periods, lag targets, and PromQL queries in this lesson are illustrative examples. Calibrate them using each pipeline's traffic, event-delay distribution, risk profile, and SLAs. Whenever data is insufficient or incomplete, clearly surface `incomplete`/`insufficient evidence` instead of filling in zeros or declaring quality healthy.*

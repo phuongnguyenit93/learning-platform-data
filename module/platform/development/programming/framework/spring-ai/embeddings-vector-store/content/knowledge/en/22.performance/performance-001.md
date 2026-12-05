@@ -1,28 +1,28 @@
-# Phân rã độ trễ thành đọc nguồn, tạo embeddings, ghi và truy vấn
+# Decomposing Latency into Source Reading, Embedding Generation, Writing, and Querying
 
-Một pipeline RAG có thể cho kết quả đúng nhưng vẫn chậm vì thời gian xử lý bị phân tán qua nhiều hệ thống: đọc tệp hoặc tải nội dung từ xa, phân tích và chia chunk, gọi dịch vụ tạo embeddings, ghi vector vào kho lưu trữ, rồi tạo embedding cho câu hỏi và tìm kiếm các vector phù hợp. Nếu chỉ đo thời gian toàn bộ request, ta biết người dùng phải chờ bao lâu nhưng chưa biết công đoạn nào tạo ra phần lớn độ trễ.
+A RAG pipeline can return accurate results and still be slow because processing time is spread across multiple systems: reading files or fetching remote content, parsing and chunking, calling the embedding service, writing vectors to the store, then generating an embedding for the query and searching for matching vectors. Measuring only the total request duration tells you how long the user had to wait, but not which stage accounts for most of the latency.
 
-Trong module Spring AI này, <code>EmbeddingModel</code> chịu trách nhiệm chuyển văn bản thành vector và <code>VectorStore</code> lưu trữ, lọc và tìm kiếm vector theo mức tương đồng ngữ nghĩa. Hai thành phần đó nằm giữa một quy trình rộng hơn gồm đọc nguồn, chuẩn bị tài liệu, ghi dữ liệu và truy xuất. Phân rã độ trễ giúp xác định đúng nút thắt, lựa chọn tối ưu phù hợp và kiểm chứng rằng thay đổi cải thiện trải nghiệm mà không làm giảm chất lượng truy xuất.
+In this Spring AI module, <code>EmbeddingModel</code> is responsible for converting text into vectors and <code>VectorStore</code> stores, filters, and searches vectors by semantic similarity. Those two components sit inside a broader workflow consisting of source reading, document preparation, data writing, and retrieval. Latency decomposition helps identify the true bottleneck, choose the right optimization, and verify that a change improves user experience without degrading retrieval quality.
 
-Bài học này xây dựng cách đo riêng từng giai đoạn của ingest và query, giải thích cách đọc số liệu khi Spring AI hoặc adapter gộp nhiều công đoạn vào một lời gọi, rồi đưa ra quy trình phân tích từ trace, metric và phép thử tải.
+This lesson establishes how to measure each stage of ingest and query separately, explains how to interpret metrics when Spring AI or an adapter bundles multiple stages into a single call, and presents an analysis workflow built from traces, metrics, and load tests.
 
-## 1. Hai luồng cần đo
+## 1. Two Flows to Measure
 
-Không nên xem ingest và query là cùng một request có cùng đặc tính. Ingest thường xử lý nhiều tài liệu, có thể chạy nền theo batch và chịu ảnh hưởng của kích thước nguồn. Query thường nằm trên đường phản hồi tương tác, xử lý một câu hỏi và có yêu cầu latency rõ ràng.
+Ingest and query should not be treated as the same type of request with identical characteristics. Ingest typically processes many documents, can run in the background in batches, and is affected by source size. Query usually sits on the interactive response path, processes a single question, and has strict latency requirements.
 
-### 1.1. Luồng ingest
+### 1.1. The Ingest Flow
 
-Một luồng nhập dữ liệu điển hình gồm:
+A typical data ingestion flow includes:
 
-1. Nhận job và chờ đến lượt xử lý.
-2. Đọc nguồn: lấy tệp từ object storage, đọc filesystem, gọi connector hoặc tải nội dung web.
-3. Phân tích và chuẩn hóa: giải mã định dạng, trích xuất văn bản, làm sạch nội dung.
-4. Chia chunk và tạo metadata.
-5. Tạo embeddings cho các chunk.
-6. Ghi tài liệu/vector vào <code>VectorStore</code>.
-7. Xác nhận trạng thái, cập nhật manifest hoặc checkpoint.
+1. Receiving the job and waiting for its turn to be processed.
+2. Reading the source: fetching files from object storage, reading the filesystem, calling a connector, or downloading web content.
+3. Parsing and normalization: decoding formats, extracting text, and cleaning content.
+4. Chunking and generating metadata.
+5. Generating embeddings for the chunks.
+6. Writing documents/vectors into <code>VectorStore</code>.
+7. Confirming status and updating the manifest or checkpoint.
 
-Có thể mô hình hóa thời gian của một job tuần tự như sau:
+The duration of a sequential job can be modeled as follows:
 
 \[
 T_{\text{ingest}} =
@@ -35,20 +35,20 @@ T_{\text{write}} +
 T_{\text{finalize}}
 \]
 
-Nếu các chunk được xử lý song song, tổng thời gian thực tế phụ thuộc đường găng của các nhánh, thời gian chờ tài nguyên và mức độ tranh chấp. Khi đó không thể cộng đơn giản thời gian CPU của mọi worker để suy ra thời gian người dùng phải chờ.
+If chunks are processed in parallel, the actual total duration depends on the critical path of the branches, resource wait times, and contention levels. In that case, you cannot simply sum the CPU time of all workers to infer how long the user has to wait.
 
-### 1.2. Luồng query
+### 1.2. The Query Flow
 
-Một truy vấn tìm kiếm ngữ nghĩa thường có các bước:
+A semantic search query typically consists of these steps:
 
-1. Xác thực người dùng và xác định tenant/quyền truy cập.
-2. Chuẩn bị câu hỏi, filter metadata và tham số tìm kiếm.
-3. Tạo embedding cho câu hỏi.
-4. Tìm vector gần nhất trong <code>VectorStore</code>.
-5. Áp dụng ngưỡng điểm, lọc quyền bổ sung, sắp xếp hoặc rerank.
-6. Chuẩn bị các đoạn tài liệu để chuyển sang bước tạo câu trả lời nếu ứng dụng có bước đó.
+1. Authenticating the user and determining tenant/access permissions.
+2. Preparing the question, metadata filters, and search parameters.
+3. Generating an embedding for the question.
+4. Finding the nearest vectors in <code>VectorStore</code>.
+5. Applying score thresholds, additional permission filtering, sorting, or reranking.
+6. Preparing document passages to pass to the answer generation step if the application includes one.
 
-Một mô hình phân rã thường dùng:
+A commonly used decomposition model:
 
 \[
 T_{\text{query}} =
@@ -58,9 +58,9 @@ T_{\text{vector-search}} +
 T_{\text{post-process}}
 \]
 
-Thời gian gọi LLM để sinh câu trả lời cần được đo thành giai đoạn riêng. Nếu gộp nó vào thời gian truy vấn vector, nhóm vận hành có thể tối ưu sai thành phần.
+Time spent calling the LLM to generate the answer should be measured as a separate stage. Merging it into vector query time can lead the operations team to optimize the wrong component.
 
-### 1.3. Sơ đồ quan sát
+### 1.3. Observability Diagram
 
 ~~~mermaid
 flowchart TD
@@ -79,84 +79,84 @@ flowchart TD
     PP --> R[Retrieved documents]
 ~~~
 
-Mỗi cạnh cần có ranh giới đo rõ ràng. Ví dụ, nếu timer bắt đầu trước lúc tải tệp và kết thúc sau khi chia chunk, metric đó là thời gian đọc cộng phân tích; nó không thể được gọi là thời gian đọc nguồn.
+Each edge needs a clear measurement boundary. For example, if a timer starts before downloading a file and ends after chunking, that metric represents read plus parse time; it cannot be labeled as source read time.
 
-## 2. Định nghĩa các mốc thời gian nhất quán
+## 2. Defining Consistent Timestamps
 
-Trước khi thêm metric, hãy thống nhất chính xác thời điểm bắt đầu và kết thúc của từng giai đoạn. Nếu mỗi nhóm tự định nghĩa một cách, dashboard sẽ không thể so sánh giữa các phiên bản.
+Before adding metrics, agree on the exact start and end points for each stage. If each team defines them differently, dashboards will not be comparable across versions.
 
-| Giai đoạn | Bắt đầu đo | Kết thúc đo | Điều cần phân biệt |
+| Stage | Start Measuring | Stop Measuring | What to Distinguish |
 |---|---|---|---|
-| Queue wait | Job được chấp nhận | Worker bắt đầu xử lý | Thời gian chờ lịch chạy, không phải thời gian đọc nguồn |
-| Source read | Bắt đầu lấy byte hoặc nội dung | Đã nhận đủ dữ liệu nguồn | Thời gian mạng, storage và retry |
-| Parse | Bắt đầu giải mã/trích xuất | Có văn bản chuẩn hóa | CPU parser, lỗi định dạng, bộ nhớ |
-| Chunk | Bắt đầu chia văn bản | Hoàn thành danh sách chunk | Số chunk, kích thước và quy tắc overlap |
-| Embedding | Gửi yêu cầu đến model | Nhận đủ vector | Queue nội bộ, mạng, provider và batch |
-| Vector write | Bắt đầu gửi dữ liệu lưu | Adapter xác nhận hoàn tất | Pool wait, DB, index và batch |
-| Query embedding | Bắt đầu mã hóa câu hỏi | Nhận query vector | Cache hit/miss và provider latency |
-| Vector search | Bắt đầu truy vấn backend | Nhận danh sách kết quả | Filter, index, topK và truyền dữ liệu |
-| Post-process | Bắt đầu xử lý kết quả | Có tập tài liệu cuối cùng | ACL bổ sung, threshold, rerank |
+| Queue wait | Job is accepted | Worker starts processing | Scheduling wait time, not source read time |
+| Source read | Start fetching bytes or content | Full source data received | Network, storage, and retry time |
+| Parse | Start decoding/extracting | Normalized text produced | Parser CPU, format errors, memory |
+| Chunk | Start splitting text | Chunk list completed | Chunk count, size, and overlap rules |
+| Embedding | Send request to model | All vectors received | Internal queue, network, provider, and batch |
+| Vector write | Start sending data to save | Adapter confirms completion | Pool wait, DB, index, and batch |
+| Query embedding | Start encoding question | Query vector received | Cache hit/miss and provider latency |
+| Vector search | Start querying backend | Result list received | Filter, index, topK, and data transfer |
+| Post-process | Start processing results | Final document set ready | Additional ACL, threshold, rerank |
 
-Một request có thể có nhiều lần thử. Nên ghi riêng thời gian của từng attempt và tổng thời gian của giai đoạn, đồng thời đếm số lần retry. Nếu chỉ ghi tổng thời gian, một lần gọi chậm do retry sẽ khó phân biệt với một lần gọi đơn lẻ thực sự chậm.
+A request may have multiple attempts. Record the duration of each attempt separately along with the total stage duration, and count the number of retries. Recording only the total duration makes a slow call caused by retries hard to distinguish from a genuinely slow single call.
 
-Dùng đồng hồ monotonic để đo khoảng thời gian trong một tiến trình. Không lấy hai timestamp wall-clock từ các máy khác nhau rồi trừ cho nhau nếu chưa xử lý sai lệch đồng hồ. Với distributed tracing, dựa vào span và quan hệ parent/child để đọc thời gian từng thành phần.
+Use a monotonic clock to measure elapsed time within a process. Do not take two wall-clock timestamps from different machines and subtract them without accounting for clock skew. With distributed tracing, rely on spans and parent/child relationships to read per-component durations.
 
-Cần phân biệt ba đại lượng:
+Distinguish three quantities:
 
-- **Latency:** thời gian hoàn thành một thao tác hoặc request.
-- **Throughput:** số tài liệu, chunk, batch hoặc query hoàn tất trong một đơn vị thời gian.
-- **Queue depth / wait:** lượng công việc đang chờ và thời gian chờ trước khi được xử lý.
+- **Latency:** time to complete an operation or request.
+- **Throughput:** number of documents, chunks, batches, or queries completed per unit of time.
+- **Queue depth / wait:** amount of pending work and wait time before being processed.
 
-Một worker có thể có latency mỗi batch thấp nhưng throughput tổng thể kém vì chỉ chạy một batch tại một thời điểm. Ngược lại, tăng concurrency có thể nâng throughput nhưng làm latency p95 tăng do provider throttling hoặc connection pool bị bão hòa.
+A worker can have low per-batch latency but poor overall throughput because it only runs one batch at a time. Conversely, increasing concurrency can raise throughput while increasing p95 latency due to provider throttling or connection pool saturation.
 
-## 3. Chọn metric để trả lời câu hỏi vận hành
+## 3. Choosing Metrics to Answer Operational Questions
 
-Không cần tạo hàng trăm metric ngay từ đầu. Hãy bắt đầu với một bộ đủ để trả lời: giai đoạn nào chậm, chậm với loại nguồn nào, khối lượng xử lý bao nhiêu và lỗi có tăng không.
+You do not need to create hundreds of metrics right away. Start with a set sufficient to answer: which stage is slow, which source type is slow, how much volume is processed, and whether errors are rising.
 
-### 3.1. Timer cho từng giai đoạn
+### 3.1. Timers for Each Stage
 
-Ví dụ tên metric:
+Example metric names:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| <code>rag.stage.duration</code> | Thời gian thực hiện một giai đoạn |
-| <code>rag.stage.items</code> | Số item đi qua giai đoạn |
-| <code>rag.embedding.tokens</code> | Lượng token gửi đến model nếu provider cung cấp |
-| <code>rag.embedding.batch.size</code> | Số văn bản trong một batch |
-| <code>rag.vectorstore.documents</code> | Số document được ghi hoặc trả về |
-| <code>rag.pipeline.failures</code> | Số lần thất bại theo giai đoạn và nhóm lỗi |
-| <code>rag.pipeline.retries</code> | Số lần retry |
-| <code>rag.queue.wait</code> | Thời gian chờ trước khi worker xử lý |
+| <code>rag.stage.duration</code> | Execution time of a stage |
+| <code>rag.stage.items</code> | Number of items passing through the stage |
+| <code>rag.embedding.tokens</code> | Number of tokens sent to the model if provided by the provider |
+| <code>rag.embedding.batch.size</code> | Number of texts in a batch |
+| <code>rag.vectorstore.documents</code> | Number of documents written or returned |
+| <code>rag.pipeline.failures</code> | Number of failures by stage and error group |
+| <code>rag.pipeline.retries</code> | Number of retries |
+| <code>rag.queue.wait</code> | Wait time before worker processing |
 
-Timer nên cung cấp count, total time và phân phối latency. Theo dõi p50, p95, p99 cùng số lượng mẫu. Average có thể hữu ích để tính tổng tài nguyên, nhưng dễ che khuất một nhóm request rất chậm.
+Timers should provide count, total time, and latency distribution. Track p50, p95, p99 alongside sample count. Averages can be useful for calculating total resource consumption, but they easily hide a group of very slow requests.
 
-Ví dụ, p50 embedding là 180 ms và p95 là 1.4 s cho thấy đa số yêu cầu hoàn tất nhanh nhưng phần đuôi có vấn đề. Hãy xem thêm batch size, token count, provider response, retry và concurrency để tìm nguyên nhân.
+For example, an embedding p50 of 180 ms and p95 of 1.4 s indicates that most requests complete quickly, but the tail has an issue. Inspect batch size, token count, provider responses, retries, and concurrency to find the root cause.
 
-### 3.2. Kích thước công việc đi cùng thời gian
+### 3.2. Work Size Alongside Duration
 
-Chỉ đo thời gian là chưa đủ. Một lần tạo embedding cho 8 chunk và một lần tạo embedding cho 128 chunk không thể so sánh trực tiếp. Gắn số lượng item, số ký tự hoặc token, số trang và kích thước byte vào log hoặc metric phù hợp.
+Measuring time alone is not enough. Generating embeddings for 8 chunks and generating embeddings for 128 chunks cannot be compared directly. Attach item count, character or token count, page count, and byte size to appropriate logs or metrics.
 
-Các phép đo hữu ích gồm:
+Useful measurements include:
 
-- Thời gian mỗi batch và số văn bản trong batch.
-- Thời gian trên mỗi chunk, nhưng phải ghi rõ đây là thời gian phân bổ hay thời gian thực.
-- Số token mỗi request và tổng token mỗi phút.
-- Byte tải về, số trang phân tích và số chunk sinh ra.
-- Số document ghi thành công và số document trả về trong query.
+- Duration per batch and number of texts in the batch.
+- Duration per chunk, explicitly noting whether it is amortized time or actual time.
+- Tokens per request and total tokens per minute.
+- Bytes downloaded, pages parsed, and chunks produced.
+- Documents successfully written and documents returned in a query.
 
-Không nên tạo metric label từ <code>document_id</code>, <code>source_id</code>, URL đầy đủ, query text, tenant ID hoặc các giá trị có vô hạn khả năng. Cardinality cao làm tăng bộ nhớ và chi phí hệ thống metrics. Dùng log hoặc trace có kiểm soát để tra cứu ID cụ thể; metric chỉ dùng các nhãn phân loại có số lượng giới hạn như <code>stage</code>, <code>source_type</code>, <code>provider</code>, <code>outcome</code> hoặc <code>operation</code>.
+Do not create metric labels from <code>document_id</code>, <code>source_id</code>, full URLs, query text, tenant IDs, or values with unbounded cardinality. High cardinality increases memory usage and metrics system cost. Use controlled logs or traces to look up specific IDs; metrics should only use bounded categorical labels such as <code>stage</code>, <code>source_type</code>, <code>provider</code>, <code>outcome</code>, or <code>operation</code>.
 
-### 3.3. Histogram và percentile
+### 3.3. Histograms and Percentiles
 
-Percentile giúp nhìn thấy độ trễ của phần lớn request và phần đuôi. p95 = 900 ms có nghĩa 95% mẫu quan sát không vượt quá 900 ms trong khoảng thống kê; nó không có nghĩa mọi request đều hoàn thành dưới mức đó.
+Percentiles show the latency of the majority of requests as well as the tail. p95 = 900 ms means 95% of observed samples do not exceed 900 ms within the statistical window; it does not mean every request completes below that threshold.
 
-Chọn cửa sổ thời gian đủ mẫu. Một p99 tính từ vài request không đáng tin. Khi so sánh hai phiên bản, giữ nguyên tải, dataset, cache state, batch size và cửa sổ quan sát.
+Choose a time window with enough samples. A p99 calculated from a handful of requests is unreliable. When comparing two versions, keep load, dataset, cache state, batch size, and observation window constant.
 
-Không cộng p95 của các stage để tạo p95 end-to-end. Percentile là thuộc tính của phân phối; các percentile riêng có thể đến từ những request khác nhau. Hãy đo thêm timer end-to-end cho mỗi job/query và dùng trace của cùng một request để xác định stage nào đóng góp vào latency của request đó.
+Do not sum stage p95 values to produce an end-to-end p95. Percentiles are properties of distributions; individual stage percentiles may come from different requests. Measure an additional end-to-end timer for each job/query and use traces of the same request to determine which stage contributed to that request's latency.
 
-## 4. Đo bằng Micrometer trong Spring Boot
+## 4. Measuring with Micrometer in Spring Boot
 
-Spring Boot thường dùng Micrometer để đưa metric vào hệ thống quan sát. Ta có thể bao một ranh giới nghiệp vụ bằng Timer để ghi nhận cả trường hợp thành công và lỗi. Ví dụ sau dùng một helper nhỏ để tránh lặp lại logic bắt đầu/kết thúc timer.
+Spring Boot typically uses Micrometer to export metrics to an observability system. You can wrap a business boundary with a Timer to record both success and failure cases. The following example uses a small helper to avoid repeating timer start/stop logic.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -194,9 +194,9 @@ public class StageMetrics {
 }
 ~~~
 
-Timer được dừng trong <code>finally</code>, vì vậy cả lần chạy thành công lẫn lần ném exception đều được tính vào phân phối thời gian. Hệ thống cần một metric riêng để đếm lỗi; timer tự nó không cho biết thao tác thất bại hay thành công.
+The timer is stopped in <code>finally</code>, so both successful runs and runs that throw exceptions are included in the duration distribution. The system needs a separate metric to count errors; a timer by itself does not indicate whether an operation succeeded or failed.
 
-Có thể đặt các ranh giới đo quanh phần code ứng dụng kiểm soát được:
+You can place measurement boundaries around application code you control:
 
 ~~~java
 List<RawSource> rawSources = metrics.record(
@@ -215,39 +215,39 @@ metrics.record(
 );
 ~~~
 
-Đây là ví dụ cấu trúc; <code>RawSource</code>, <code>sourceReader</code> và <code>documentProcessor</code> là abstraction của ứng dụng. Khi áp dụng vào code thật, hãy đặt ranh giới timer đúng với thời điểm bắt đầu và kết thúc đã thống nhất ở phần trước. Nếu <code>parseAndChunk</code> bao gồm cả đọc file, hãy tách hai thao tác ở tầng implementation để đo riêng.
+This is a structural example; <code>RawSource</code>, <code>sourceReader</code>, and <code>documentProcessor</code> are application abstractions. When applying this to real code, align timer boundaries with the start and end points agreed upon earlier. If <code>parseAndChunk</code> also includes file reading, separate the two operations at the implementation layer to measure them individually.
 
-### 4.1. Phân biệt thời gian add với thời gian embedding và ghi vector
+### 4.1. Distinguishing Add Time from Embedding and Vector Write Time
 
-Một điểm dễ gây hiểu nhầm là lời gọi <code>VectorStore.add(documents)</code>. Với nhiều adapter, thao tác này tự gọi <code>EmbeddingModel</code> để tạo vector rồi mới ghi xuống backend. Vì vậy, timer quanh <code>add</code> có thể bao gồm cả embedding, serialization, network và ghi vector.
+A common source of confusion is the <code>VectorStore.add(documents)</code> call. For many adapters, this operation calls <code>EmbeddingModel</code> internally to generate vectors before writing to the backend. Therefore, a timer around <code>add</code> may include embedding, serialization, network, and vector writing.
 
-Nếu chỉ có timer <code>vectorstore.add</code>, hãy đặt tên và diễn giải nó là latency tổng của thao tác add. Không kết luận đó là thời gian ghi database thuần túy.
+If you only have a <code>vectorstore.add</code> timer, name and interpret it as the total latency of the add operation. Do not conclude that it represents pure database write time.
 
-Để phân rã sâu hơn:
+To decompose further:
 
-1. Đo lời gọi <code>EmbeddingModel</code> ở đúng bean/decorator mà adapter sử dụng.
-2. Đo phần gửi lệnh và phản hồi từ backend bằng instrumentation của adapter, JDBC, HTTP client hoặc database.
-3. Dùng trace để xem embedding span và database span nằm bên trong thao tác add như thế nào.
-4. Kiểm tra adapter có thực hiện embedding theo batch, ghi theo batch hay flush/index bất đồng bộ không.
+1. Measure the <code>EmbeddingModel</code> call on the exact bean/decorator used by the adapter.
+2. Measure command dispatch and backend response using adapter, JDBC, HTTP client, or database instrumentation.
+3. Use traces to see how the embedding span and database span sit inside the add operation.
+4. Check whether the adapter performs batched embedding, batched writing, or asynchronous flushing/indexing.
 
-Một số kiến trúc tự gọi <code>EmbeddingModel.embed(...)</code> rồi gửi vector đến API lưu trữ cấp thấp. Trong kiến trúc đó có thể đo riêng embedding và write trực tiếp. Nhưng không gọi embed trước rồi tiếp tục gọi <code>VectorStore.add(documents)</code> nếu adapter lại tạo embedding lần nữa; thao tác đó làm tăng chi phí và khiến phép đo sai.
+Some architectures call <code>EmbeddingModel.embed(...)</code> explicitly and then send vectors to a lower-level storage API. In that architecture, embedding and writing can be measured directly and separately. However, do not call embed first and then call <code>VectorStore.add(documents)</code> if the adapter generates embeddings again; that increases cost and skews measurements.
 
-### 4.2. Đo riêng query embedding và vector search
+### 4.2. Measuring Query Embedding and Vector Search Separately
 
-Tương tự, <code>VectorStore.similaritySearch(searchRequest)</code> có thể tự tạo embedding cho câu hỏi trước khi truy vấn backend. Khi đó timer bên ngoài đo toàn bộ search flow, không chỉ thời gian truy vấn database.
+Similarly, <code>VectorStore.similaritySearch(searchRequest)</code> may generate the query embedding internally before querying the backend. In that case, an outer timer measures the entire search flow, not just the database query time.
 
-Muốn phân rã query:
+To decompose a query:
 
-- Đo <code>EmbeddingModel</code> mà adapter dùng để tạo query vector.
-- Dùng instrumentation của vector database hoặc adapter để đo thời gian thực thi tìm kiếm.
-- Nếu adapter hỗ trợ API truy vấn bằng vector đã có sẵn, đo hai ranh giới riêng theo đúng API đó.
-- Giữ thêm timer tổng quanh thao tác similarity search để biết latency người gọi thực sự trải nghiệm.
+- Measure the <code>EmbeddingModel</code> used by the adapter to create the query vector.
+- Use vector database or adapter instrumentation to measure search execution time.
+- If the adapter supports querying with a pre-computed vector API, measure those two boundaries separately around that API.
+- Keep an overall timer around the similarity search operation to know the latency actually experienced by the caller.
 
-Không lấy thời gian tổng trừ đi p95 embedding để ước lượng p95 database. Các percentile không thể trừ như vậy. Dùng span con của cùng trace hoặc histogram riêng và phép đo backend.
+Do not subtract embedding p95 from total duration to estimate database p95. Percentiles cannot be subtracted that way. Use child spans from the same trace or separate histograms and backend measurements.
 
-### 4.3. Đếm số item và kích thước batch
+### 4.3. Counting Items and Batch Sizes
 
-Có thể ghi số item đi qua stage bằng Counter hoặc DistributionSummary. Ví dụ:
+You can record the number of items passing through a stage using a Counter or DistributionSummary. For example:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -269,190 +269,190 @@ public class BatchMetrics {
 }
 ~~~
 
-Nên tạo meter một lần khi khởi tạo hoặc để Micrometer quản lý meter theo registry; tránh tạo cấu hình meter khác nhau cho mỗi request. Nếu cần số lượng item thành công, hãy tăng Counter sau khi stage hoàn tất. Nếu cần theo dõi item lỗi, ghi riêng số item thất bại hoặc trạng thái batch.
+Create meters once at initialization or let Micrometer manage meters via the registry; avoid creating different meter configurations per request. If you need the count of successful items, increment a Counter after the stage completes. If you need to track failed items, record failed item counts or batch status separately.
 
-## 5. Dùng trace để nhìn đường đi của một request
+## 5. Using Traces to Inspect a Request's Path
 
-Metric trả lời câu hỏi “điều gì đang xảy ra trên diện rộng?”. Trace trả lời “request này đã đi qua những bước nào và chờ ở đâu?”. Một trace ingest có thể chứa các span như:
+Metrics answer "what is happening at scale?". Traces answer "which steps did this request go through and where did it wait?". An ingest trace might contain spans such as:
 
-- <code>source.read</code>: tải nội dung từ storage hoặc connector.
-- <code>document.parse</code>: giải mã và trích xuất.
-- <code>document.chunk</code>: chia đoạn và tạo metadata.
-- <code>embedding.create</code>: gọi provider để tạo vector.
-- <code>vectorstore.write</code>: gửi dữ liệu đến kho vector.
-- <code>pipeline.finalize</code>: cập nhật trạng thái và checkpoint.
+- <code>source.read</code>: downloading content from storage or a connector.
+- <code>document.parse</code>: decoding and extracting.
+- <code>document.chunk</code>: splitting passages and creating metadata.
+- <code>embedding.create</code>: calling the provider to generate vectors.
+- <code>vectorstore.write</code>: sending data to the vector store.
+- <code>pipeline.finalize</code>: updating status and checkpoint.
 
-Với query, tạo span cho xác thực, query embedding, vector search và post-process. Dùng parent/child span để giữ quan hệ giữa request và các lời gọi hạ tầng.
+For queries, create spans for authentication, query embedding, vector search, and post-processing. Use parent/child spans to preserve the relationship between the request and infrastructure calls.
 
-Nếu một stage gọi nhiều dịch vụ, span con giúp phân biệt thời gian xử lý trong ứng dụng với thời gian chờ bên ngoài. Ví dụ <code>embedding.create</code> có thể có span HTTP client bên dưới. Khi đó cần xác định rõ span nào đo tổng thời gian và span nào đo thời gian mạng để tránh cộng trùng.
+If a stage calls multiple services, child spans help distinguish in-application processing time from external wait time. For example, <code>embedding.create</code> may have an underlying HTTP client span. In that case, clearly distinguish which span measures total duration and which measures network time to avoid double counting.
 
-Không đưa nội dung tài liệu, prompt, API key, access token hoặc URL có query chứa bí mật vào span attribute. Có thể ghi <code>source_type</code>, <code>provider</code>, <code>model_family</code>, batch size, số token và mã tương quan không nhạy cảm. Với mã nguồn hoặc document ID, dùng log được kiểm soát hoặc ID đã pseudonymize nếu cần tra cứu.
+Do not put document content, prompts, API keys, access tokens, or URLs with query strings containing secrets into span attributes. You can record <code>source_type</code>, <code>provider</code>, <code>model_family</code>, batch size, token count, and non-sensitive correlation IDs. For source identifiers or document IDs, use controlled logs or pseudonymized IDs if lookup is needed.
 
-Khi bật instrumentation của Spring AI, Spring Boot, Micrometer hoặc adapter, hãy kiểm tra phiên bản và thành phần thực tế có phát observation hay không. Không giả định mọi vector store đều xuất cùng một tập span. Nếu thiếu ranh giới cần đo, bổ sung instrumentation tại service hoặc adapter do ứng dụng quản lý.
+When enabling Spring AI, Spring Boot, Micrometer, or adapter instrumentation, verify whether the actual version and component emit observations. Do not assume every vector store exports the exact same set of spans. If a needed measurement boundary is missing, add instrumentation at the service or adapter managed by the application.
 
-## 6. Phân tích riêng từng công đoạn
+## 6. Analyzing Each Stage Individually
 
-### 6.1. Đọc nguồn
+### 6.1. Reading Sources
 
-Thời gian đọc nguồn có thể gồm DNS lookup, thiết lập TCP/TLS, xác thực connector, chờ storage, truyền byte và retry. Đo tổng thời gian đọc cùng kích thước dữ liệu, số lần gọi và số byte nhận được.
+Source read time may include DNS lookup, TCP/TLS handshake, connector authentication, storage wait, byte transfer, and retries. Measure total read time alongside data size, call count, and bytes received.
 
-Dấu hiệu thường gặp:
+Common signals:
 
-- p95 tăng theo kích thước file: băng thông, tải file hoặc storage throughput có thể là nút thắt.
-- Thời gian cao nhưng byte thấp: có thể đang chờ DNS, TLS, rate limit, connector hoặc metadata request.
-- Chỉ một loại nguồn chậm: kiểm tra riêng connector, vùng lưu trữ, giới hạn API và vị trí mạng.
-- Queue wait cao trong khi source read thấp: tăng tốc đọc nguồn không giải quyết được vấn đề; cần xem worker concurrency và lịch xử lý.
+- p95 increases with file size: bandwidth, file download, or storage throughput may be the bottleneck.
+- High duration but low byte count: may be waiting on DNS, TLS, rate limits, connector overhead, or metadata requests.
+- Only one source type is slow: inspect that connector, storage region, API limits, and network placement separately.
+- High queue wait while source read is low: speeding up source reads will not solve the problem; check worker concurrency and scheduling.
 
-Tối ưu phù hợp có thể là đọc theo luồng, tái sử dụng kết nối, tải song song có giới hạn hoặc đặt worker gần storage. Không tải đồng thời không giới hạn: điều đó có thể làm cạn socket, băng thông và quota của nguồn.
+Appropriate optimizations may include streaming reads, connection reuse, bounded parallel downloads, or placing workers close to storage. Do not download with unbounded concurrency: that can exhaust sockets, bandwidth, and source quotas.
 
-### 6.2. Phân tích và chunking
+### 6.2. Parsing and Chunking
 
-Parser có thể tốn CPU và bộ nhớ, đặc biệt với PDF nhiều trang, DOCX lớn, HTML phức tạp hoặc file có cấu trúc bất thường. Đo thời gian parse riêng với chunking, đồng thời ghi số trang, số ký tự và số chunk.
+Parsers can be CPU- and memory-intensive, especially for multi-page PDFs, large DOCX files, complex HTML, or malformed files. Measure parse time separately from chunking, while recording page count, character count, and chunk count.
 
-Nếu parse chiếm phần lớn thời gian, hãy xem định dạng nào chậm, có bước OCR hay không, parser có chạy đồng bộ trên request thread hay không và có thể xử lý theo luồng hay không. Nếu chunking tạo quá nhiều đoạn nhỏ, số lần gọi embedding và số vector cần ghi sẽ tăng. Nếu chunk quá lớn, chi phí token và độ trễ mỗi request embedding có thể tăng, đồng thời chất lượng retrieval có thể giảm.
+If parsing dominates the duration, inspect which formats are slow, whether an OCR step is running, whether the parser runs synchronously on the request thread, and whether streaming processing is possible. If chunking creates too many small segments, the number of embedding calls and vectors to write increases. If chunks are too large, token cost and per-request embedding latency can rise, while retrieval quality may drop.
 
-Không tối ưu chunk size chỉ dựa trên latency. Cần đo thêm recall/precision hoặc chỉ số đánh giá truy xuất của bộ dữ liệu đại diện để tránh đổi chất lượng lấy tốc độ mà không nhận ra.
+Do not optimize chunk size based solely on latency. Also measure recall/precision or retrieval evaluation metrics on a representative dataset to avoid unknowingly trading quality for speed.
 
-### 6.3. Tạo embeddings
+### 6.3. Generating Embeddings
 
-Đo thời gian mỗi request embedding, số văn bản, tổng token, kích thước batch, provider, model và số lần retry. Phân biệt thời gian chuẩn bị payload, thời gian chờ connection pool, thời gian gửi/nhận và thời gian provider xử lý nếu có dữ liệu tương ứng.
+Measure duration per embedding request, text count, total tokens, batch size, provider, model, and retry count. Separate payload preparation time, connection pool wait time, send/receive time, and provider processing time where corresponding data is available.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Batch quá nhỏ khiến overhead mạng chiếm tỷ trọng lớn.
-- Batch quá lớn làm tăng thời gian xử lý, kích thước payload hoặc vượt giới hạn provider.
-- Tăng concurrency khiến provider throttling hoặc queue chờ tăng.
-- Một số tài liệu dài tạo token count cao và kéo latency lên.
-- Retry làm tăng tổng thời gian và có thể nhân tải lên provider.
-- Cache embedding không có hiệu quả do khóa cache không ổn định hoặc nội dung thay đổi liên tục.
+- Batches that are too small cause network overhead to dominate.
+- Batches that are too large increase processing time, payload size, or exceed provider limits.
+- Increasing concurrency triggers provider throttling or increases queue wait time.
+- A few long documents produce high token counts and pull up latency.
+- Retries inflate total time and can multiply load on the provider.
+- Embedding caches are ineffective due to unstable cache keys or continuously changing content.
 
-Thử nhiều batch size và mức concurrency trên cùng tập dữ liệu. Đo throughput, p95, lỗi, token và chi phí song song. Chọn cấu hình đạt mục tiêu throughput mà vẫn giữ latency và tỷ lệ lỗi trong giới hạn.
+Test multiple batch sizes and concurrency levels on the same dataset. Measure throughput, p95, errors, tokens, and cost in parallel. Choose a configuration that meets throughput targets while keeping latency and error rates within limits.
 
-Nếu dùng cache, khóa phải phản ánh chính xác nội dung, model, cấu hình embedding và phiên bản chuẩn hóa. Không dùng kết quả của một model cho model khác hoặc tái sử dụng vector sau khi đổi preprocessing mà không có chính sách tương thích.
+If using caching, keys must accurately reflect content, model, embedding configuration, and normalization version. Do not reuse results from one model for another or reuse vectors after changing preprocessing without a compatibility policy.
 
-### 6.4. Ghi VectorStore
+### 6.4. Writing to VectorStore
 
-Thời gian ghi có thể bao gồm chuyển đổi document, serialize metadata/vector, chờ connection pool, network, transaction, index maintenance và xác nhận từ backend. Ghi số document trong batch, kích thước vector, kích thước metadata, số lần retry và số document thực sự được lưu.
+Write time can include document conversion, metadata/vector serialization, connection pool wait, network, transactions, index maintenance, and backend acknowledgment. Record document count in the batch, vector dimension, metadata size, retry count, and documents actually persisted.
 
-Với PGvector, cần xem cả thời gian ở ứng dụng lẫn phía PostgreSQL: connection pool wait, transaction, lock, WAL, index và truy vấn ghi. Khi index hoặc vacuum đang bận, latency có thể khác biệt so với môi trường thử nghiệm nhỏ. Dùng công cụ quan sát PostgreSQL và kế hoạch thực thi cho truy vấn liên quan khi cần; timer của ứng dụng không thể tự giải thích thời gian trong database.
+With PGvector, examine both application-side and PostgreSQL-side timings: connection pool wait, transactions, locks, WAL, indexes, and write queries. When indexing or vacuuming is active, latency can differ from a small test environment. Use PostgreSQL observability tools and execution plans for relevant queries when needed; application timers alone cannot explain time spent inside the database.
 
-Tăng batch size có thể giảm overhead mỗi document nhưng làm transaction lớn hơn, giữ connection lâu hơn và tăng rủi ro khi batch thất bại. Thử nghiệm với kích thước tăng dần, đo cả latency và khả năng phục hồi. Nếu backend xác nhận ghi trước khi index cập nhật hoàn tất, hãy đo riêng thời gian đến khi dữ liệu có thể truy vấn và mô tả rõ semantics của chỉ số.
+Increasing batch size can reduce per-document overhead, but it creates larger transactions, holds connections longer, and increases blast radius when a batch fails. Experiment with incrementally larger sizes, measuring both latency and recoverability. If the backend acknowledges writes before index updates finish, measure time-to-queryability separately and clearly document the metric semantics.
 
-### 6.5. Truy vấn vector
+### 6.5. Vector Querying
 
-Tách query embedding, thời gian backend search và post-process nếu adapter cho phép. Theo dõi <code>topK</code>, filter metadata, số kết quả trả về, thời gian pool wait, cache hit và kích thước tập dữ liệu.
+Separate query embedding, backend search time, and post-processing if the adapter allows. Track <code>topK</code>, metadata filters, returned result count, pool wait time, cache hits, and dataset size.
 
-Với PGvector, thời gian truy vấn phụ thuộc số vector, số chiều, index, cấu hình search, filter và phân bố dữ liệu. Một filter tenant có thể làm thay đổi số hàng ứng viên hoặc khả năng sử dụng index. So sánh query với cùng điều kiện filter và cùng topK; nếu bỏ filter để benchmark, kết quả có thể không phản ánh đường chạy production.
+With PGvector, query duration depends on vector count, dimensions, index type, search parameters, filters, and data distribution. A tenant filter can alter the number of candidate rows or index usability. Compare queries with the same filter conditions and the same topK; removing filters in a benchmark can produce results that do not reflect production paths.
 
-Nếu vector search nhanh nhưng query tổng chậm, xem query embedding, auth, pool wait, post-filter hoặc rerank. Nếu p95 search tăng khi dữ liệu lớn dần, kiểm tra kế hoạch truy vấn, index và cấu hình backend bằng dữ liệu gần với quy mô thật.
+If vector search is fast but total query time is slow, examine query embedding, auth, pool wait, post-filtering, or reranking. If search p95 grows as data scales, inspect query plans, indexes, and backend configuration using data close to production scale.
 
-## 7. Đọc số liệu bằng một ví dụ
+## 7. Reading Metrics Through an Example
 
-Giả sử một job ingest có các thời gian minh họa sau:
+Suppose an ingest job has the following illustrative timings:
 
-| Giai đoạn | Thời gian |
+| Stage | Duration |
 |---|---:|
 | Queue wait | 15 ms |
-| Đọc nguồn | 120 ms |
-| Parse và chunk | 40 ms |
-| Tạo embeddings | 600 ms |
-| Ghi VectorStore | 180 ms |
+| Read source | 120 ms |
+| Parse and chunk | 40 ms |
+| Create embeddings | 600 ms |
+| Write VectorStore | 180 ms |
 | Finalize | 25 ms |
-| **Tổng** | **980 ms** |
+| **Total** | **980 ms** |
 
-Trong ví dụ này, embedding chiếm phần lớn thời gian xử lý tuần tự. Nhóm có thể thử batch size, giảm overhead gọi provider hoặc giới hạn concurrency hợp lý. Tuy nhiên, cần đo lại p95 và throughput sau thay đổi; nếu provider bắt đầu throttling thì latency tổng có thể xấu đi dù batch lớn hơn.
+In this example, embedding accounts for most of the sequential processing time. The team can test batch sizes, reduce provider call overhead, or set reasonable concurrency limits. However, re-measure p95 and throughput after the change; if the provider begins throttling, total latency can worsen even with larger batches.
 
-Một query có thể có số liệu minh họa:
+A query might have illustrative numbers:
 
-| Giai đoạn | Thời gian |
+| Stage | Duration |
 |---|---:|
-| Auth và dựng filter | 20 ms |
+| Auth and filter construction | 20 ms |
 | Query embedding | 210 ms |
 | Vector search | 35 ms |
 | Post-process | 15 ms |
-| **Tổng** | **280 ms** |
+| **Total** | **280 ms** |
 
-Ở đây vector search chỉ chiếm một phần nhỏ. Tối ưu index PGvector có thể không cải thiện đáng kể latency tổng nếu query embedding mới là thành phần chi phối. Các số liệu trên chỉ minh họa cách đọc phép đo, không phải benchmark hay cam kết hiệu năng của Spring AI.
+Here vector search is only a small fraction. Optimizing the PGvector index may not significantly improve total latency if query embedding is the dominant component. These numbers only illustrate how to read measurements; they are not benchmarks or performance guarantees for Spring AI.
 
-## 8. Ma trận chẩn đoán nhanh
+## 8. Quick Diagnosis Matrix
 
-| Triệu chứng | Nơi cần kiểm tra | Hướng xử lý có thể thử |
+| Symptom | Where to Check | Actions to Try |
 |---|---|---|
-| Ingest chậm, source read cao | Storage, connector, DNS, mạng, retry | Đo byte và request; tái sử dụng kết nối; giới hạn tải song song |
-| Parse cao, embedding thấp | Parser, OCR, định dạng, CPU/memory | Tách parser theo định dạng; xử lý nền; tối ưu bước trích xuất |
-| Embedding cao, batch nhỏ | Network overhead, provider, batch size | Thử batch lớn hơn trong giới hạn; đo token và throughput |
-| Embedding p95 cao, p50 ổn | Tài liệu dài, throttling, retry, concurrency | Phân nhóm theo token; giảm tranh chấp; kiểm tra retry và quota |
-| Vector write cao | Connection pool, transaction, index, backend | Đo pool wait và DB time; thử batch; xem lock và index |
-| Query tổng cao, search thấp | Query embedding, auth, post-process | Đo các span con; xem cache và filter construction |
-| Search tăng theo dữ liệu | Index, dimension, filter, topK, query plan | Kiểm tra kế hoạch truy vấn và cấu hình index với dữ liệu thật |
-| Throughput thấp nhưng latency thấp | Worker concurrency, queue, batch scheduling | Tăng worker có giới hạn; kiểm tra downstream capacity |
-| p95 tăng khi tăng concurrency | Provider throttling, pool exhaustion, contention | Giảm concurrency; thêm backpressure; thử tải theo nấc |
-| Dashboard báo nhanh nhưng người dùng chờ lâu | Queue, frontend/network, bước LLM hoặc serialization bị bỏ sót | Đo end-to-end tại ranh giới request và trace toàn luồng |
+| Slow ingest, high source read | Storage, connector, DNS, network, retries | Measure bytes and requests; reuse connections; bound parallel downloads |
+| High parse, low embedding | Parser, OCR, formats, CPU/memory | Separate parsers by format; background processing; optimize extraction step |
+| High embedding, small batch | Network overhead, provider, batch size | Test larger batches within limits; measure tokens and throughput |
+| High embedding p95, stable p50 | Long documents, throttling, retries, concurrency | Group by token count; reduce contention; inspect retries and quotas |
+| High vector write | Connection pool, transaction, index, backend | Measure pool wait and DB time; test batching; inspect locks and indexes |
+| High total query, low search | Query embedding, auth, post-process | Measure child spans; check caching and filter construction |
+| Search grows with data size | Index, dimension, filter, topK, query plan | Inspect query plans and index settings with realistic data |
+| Low throughput despite low latency | Worker concurrency, queue, batch scheduling | Increase workers with bounds; check downstream capacity |
+| p95 increases as concurrency increases | Provider throttling, pool exhaustion, contention | Reduce concurrency; add backpressure; run stepped load tests |
+| Dashboard shows fast, user waits long | Queue, frontend/network, omitted LLM step or serialization | Measure end-to-end at request boundary and trace full flow |
 
-Đừng kết luận từ một biểu đồ đơn lẻ. Đối chiếu latency với số lượng công việc, kích thước dữ liệu, error rate, retry, queue depth và tải hệ thống tại cùng khoảng thời gian.
+Do not draw conclusions from a single chart. Correlate latency with work count, data size, error rate, retries, queue depth, and system load over the same time window.
 
-## 9. Thiết kế phép thử hiệu năng có thể lặp lại
+## 9. Designing Repeatable Performance Tests
 
-Một phép thử có ý nghĩa phải cố định hoặc ghi lại những yếu tố ảnh hưởng kết quả:
+A meaningful test must fix or record the factors that affect results:
 
-- Dataset đại diện cho loại tài liệu và kích thước thực tế.
-- Phiên bản ứng dụng, Spring AI, adapter, provider và model.
-- Chunk size, overlap, metadata và filter.
-- Batch size, worker concurrency và connection pool.
-- Cache warm/cold, trạng thái index và kích thước VectorStore.
-- TopK, filter và phân bố query.
-- Vùng mạng, cấu hình máy, giới hạn CPU/memory và quota provider.
+- A dataset representative of real document types and sizes.
+- Versions of the application, Spring AI, adapter, provider, and model.
+- Chunk size, overlap, metadata, and filters.
+- Batch size, worker concurrency, and connection pool settings.
+- Warm/cold cache, index state, and VectorStore size.
+- TopK, filters, and query distribution.
+- Network region, machine specs, CPU/memory limits, and provider quotas.
 
-Nên chạy theo các pha: warm-up, tải ổn định, tăng tải theo nấc, giữ tải ở mức mục tiêu và kiểm tra sau khi dừng tải. Tách thử ingest khỏi query trước để xác định đặc tính từng luồng; sau đó thử hỗn hợp để phát hiện tranh chấp CPU, connection pool, provider quota và I/O.
+Run tests in phases: warm-up, steady load, stepped load increase, sustained target load, and post-load verification. Test ingest and query separately first to characterize each flow; then run mixed workloads to uncover CPU, connection pool, provider quota, and I/O contention.
 
-Ghi p50/p95/p99, throughput, error rate, retry, queue wait và tài nguyên. Chạy đủ lâu để có số mẫu phù hợp, nhưng không dùng thời gian chạy dài để che giấu lỗi. Nếu provider hoặc dữ liệu ngoài không ổn định, ghi rõ giới hạn phép thử và lặp lại để xác nhận xu hướng.
+Record p50/p95/p99, throughput, error rate, retries, queue wait, and resource utilization. Run long enough to collect sufficient samples, but do not use long durations to mask errors. If external providers or data are unstable, document test limitations and repeat runs to confirm trends.
 
-Khi so sánh trước/sau, thay đổi một nhóm biến mỗi lần. Nếu cùng lúc thay batch size, chunk size, concurrency và index, sẽ khó biết yếu tố nào tạo ra cải thiện hoặc hồi quy.
+When comparing before and after, change one group of variables at a time. Changing batch size, chunk size, concurrency, and index settings simultaneously makes it hard to identify which factor caused an improvement or regression.
 
-## 10. Cảnh báo khi đọc và cộng số liệu
+## 10. Pitfalls When Reading and Aggregating Metrics
 
-Có một số lỗi đo lường thường khiến kết luận sai:
+Several measurement mistakes commonly lead to wrong conclusions:
 
-1. **Đặt timer quá rộng:** timer source read thực tế bao gồm parse hoặc retry.
-2. **Đếm trùng thời gian lồng nhau:** timer vectorstore add bao cả embedding; cộng thêm embedding timer sẽ đếm cùng một khoảng thời gian hai lần.
-3. **Cộng percentile:** p95 từng stage không cộng thành p95 end-to-end.
-4. **Không đo queue:** latency của worker thấp nhưng job vẫn chờ lâu trước khi bắt đầu.
-5. **Không phân loại kích thước:** batch 10 và batch 500 được gộp chung một phân phối.
-6. **Chỉ xem average:** một nhóm request chậm bị che bởi nhiều request nhanh.
-7. **Trộn warm-up và steady state:** cache, connection pool và JIT làm kết quả ban đầu khác với tải ổn định.
-8. **Gắn label có cardinality cao:** metric tăng không kiểm soát và dashboard khó hoạt động.
-9. **Đo thời gian method trả về thay vì công việc hoàn tất:** với <code>CompletableFuture</code> hoặc pipeline reactive, thời gian tạo future không phải thời gian xử lý xong.
-10. **Bỏ qua retry và lỗi:** chỉ đo request thành công có thể khiến hệ thống trông nhanh hơn thực tế.
+1. **Setting timers too wide:** a source read timer actually includes parsing or retries.
+2. **Double-counting nested durations:** a vectorstore add timer includes embedding; adding the embedding timer on top counts the same interval twice.
+3. **Summing percentiles:** stage p95s do not add up to end-to-end p95.
+4. **Not measuring queue wait:** worker latency is low while jobs sit waiting for a long time before starting.
+5. **Not bucketing by size:** batches of 10 and batches of 500 are mixed into a single distribution.
+6. **Looking only at averages:** a group of slow requests is masked by many fast ones.
+7. **Mixing warm-up and steady state:** caches, connection pools, and JIT make initial results differ from steady load.
+8. **Adding high-cardinality labels:** metrics grow uncontrollably and dashboards become sluggish.
+9. **Measuring method return instead of work completion:** with <code>CompletableFuture</code> or reactive pipelines, future creation time is not completion time.
+10. **Ignoring retries and failures:** measuring only successful requests can make the system look faster than it really is.
 
-Với xử lý bất đồng bộ, timer phải kết thúc khi stage thực sự hoàn tất. Với <code>CompletableFuture</code>, có thể gắn việc dừng timer vào <code>whenComplete</code>. Với reactive pipeline, dùng instrumentation tương thích Reactor và đảm bảo đo thời gian subscription đến terminal signal. Không gọi một timer quanh thao tác tạo publisher rồi xem đó là thời gian thực thi.
+For asynchronous processing, the timer must stop when the stage actually finishes. With <code>CompletableFuture</code>, you can attach stopping the timer inside <code>whenComplete</code>. With reactive pipelines, use Reactor-compatible instrumentation and ensure duration is measured from subscription to terminal signal. Do not wrap publisher creation in a timer and treat it as execution time.
 
-## 11. Quy trình tìm nút thắt trong production
+## 11. Workflow for Finding Bottlenecks in Production
 
-Khi latency tăng, thực hiện theo trình tự có thể kiểm chứng:
+When latency increases, follow a verifiable sequence:
 
-1. Xác định luồng bị ảnh hưởng: ingest, query hay cả hai; xác định thời điểm bắt đầu và phạm vi người dùng/loại nguồn.
-2. So sánh end-to-end p50/p95/p99 với baseline và kiểm tra số mẫu.
-3. Mở trace của request chậm để tìm span dài nhất trên đường găng.
-4. Đối chiếu metric của stage với batch size, token, byte, topK, retry và queue depth.
-5. Kiểm tra tài nguyên và dependency: CPU, memory, network, pool, provider quota, database lock/index.
-6. Đưa ra giả thuyết có thể đo, thay đổi một yếu tố trong môi trường thử nghiệm hoặc rollout giới hạn.
-7. Đo lại cùng dataset và tải; kiểm tra cả latency, throughput, lỗi và chất lượng retrieval.
-8. Giữ thay đổi khi đạt mục tiêu; nếu không, hoàn nguyên và ghi nhận kết quả để tránh lặp lại giả thuyết sai.
+1. Identify the affected flow: ingest, query, or both; determine start time and scope of users/source types.
+2. Compare end-to-end p50/p95/p99 against baseline and verify sample counts.
+3. Open traces of slow requests to find the longest span on the critical path.
+4. Correlate stage metrics with batch size, tokens, bytes, topK, retries, and queue depth.
+5. Check resources and dependencies: CPU, memory, network, pools, provider quotas, database locks/indexes.
+6. Formulate a measurable hypothesis and change one factor in a test environment or limited rollout.
+7. Re-measure with the same dataset and load; inspect latency, throughput, errors, and retrieval quality.
+8. Keep the change if targets are met; otherwise revert and document the result to avoid repeating invalid hypotheses.
 
-Đặt ngưỡng cảnh báo theo SLO của từng luồng và từng stage. Ví dụ, query tương tác có thể cần cảnh báo p95 theo cửa sổ ngắn, trong khi ingest nền cần theo dõi queue age và thời gian hoàn tất job. Chọn ngưỡng dựa trên baseline và yêu cầu sản phẩm; không dùng một con số latency chung cho mọi nguồn và mọi loại thao tác.
+Set alert thresholds according to the SLO of each flow and stage. For example, interactive queries may need p95 alerts over a short window, whereas background ingest needs monitoring on queue age and job completion time. Choose thresholds based on baselines and product requirements; do not apply one latency number across all sources and operation types.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Có timer end-to-end riêng cho ingest job và query.
-- [ ] Có ranh giới đo cho source read, parse/chunk, embedding, vector write và query.
-- [ ] Đo queue wait, retry và thời gian từng attempt.
-- [ ] Ghi số byte, số trang, số chunk, batch size và token count phù hợp.
-- [ ] Phân biệt latency của <code>VectorStore.add</code> tổng với thời gian embedding và ghi backend.
-- [ ] Xác minh adapter có tự tạo query embedding bên trong <code>similaritySearch</code> hay không.
-- [ ] Dùng metric percentile và throughput; không chỉ xem average.
-- [ ] Metric label có cardinality giới hạn và không chứa dữ liệu nhạy cảm.
-- [ ] Trace có span theo giai đoạn và không ghi prompt, tài liệu hay credential.
-- [ ] Phép thử hiệu năng dùng dataset, cấu hình, tải và cache state có thể lặp lại.
-- [ ] Sau tối ưu, đánh giá lại latency, throughput, error rate và chất lượng retrieval.
+- [ ] Separate end-to-end timers exist for ingest jobs and queries.
+- [ ] Measurement boundaries exist for source read, parse/chunk, embedding, vector write, and query.
+- [ ] Queue wait, retries, and per-attempt durations are measured.
+- [ ] Appropriate byte counts, page counts, chunk counts, batch sizes, and token counts are recorded.
+- [ ] Total <code>VectorStore.add</code> latency is distinguished from embedding and backend write time.
+- [ ] Verified whether the adapter generates query embeddings inside <code>similaritySearch</code>.
+- [ ] Percentile and throughput metrics are used rather than averages alone.
+- [ ] Metric labels have bounded cardinality and contain no sensitive data.
+- [ ] Traces include per-stage spans and do not record prompts, documents, or credentials.
+- [ ] Performance tests use repeatable datasets, configurations, loads, and cache states.
+- [ ] After optimization, latency, throughput, error rates, and retrieval quality are re-evaluated.
 
-Phân rã độ trễ giúp nhóm phát triển nhìn thấy chi phí thực của từng bước từ nguồn dữ liệu đến kết quả truy xuất. Khi đo đúng ranh giới, kết hợp timer với trace và kích thước công việc, ta có thể xác định liệu thời gian đang nằm ở đọc nguồn, xử lý tài liệu, tạo embeddings, ghi vector hay truy vấn. Với Spring AI, cần đặc biệt chú ý những adapter gộp embedding và thao tác vector vào cùng một lời gọi để không gán nhầm nguyên nhân. Các phép đo nhất quán và có thể lặp lại là cơ sở để tối ưu hiệu năng mà vẫn giữ chất lượng tìm kiếm ngữ nghĩa.
+Latency decomposition helps development teams see the real cost of every step from data source to retrieved results. When boundaries are measured accurately and timers are combined with traces and work sizes, you can determine whether time is spent in reading sources, processing documents, generating embeddings, writing vectors, or querying. In Spring AI, pay particular attention to adapters that bundle embedding and vector operations into a single call so causes are not misattributed. Consistent and repeatable measurements are the foundation for optimizing performance while preserving semantic search quality.

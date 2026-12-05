@@ -1,18 +1,18 @@
-# Màu ANSI và khả năng hỗ trợ của terminal
+# ANSI Colors and Terminal Capabilities
 
-Màu sắc giúp người dùng nhận biết nhanh trạng thái thành công, cảnh báo và lỗi trong CLI. Tuy nhiên, không phải mọi nơi chạy ứng dụng đều hiển thị màu giống nhau. Terminal có thể hỗ trợ 8 màu, 256 màu hoặc truecolor; một số môi trường chỉ hiển thị văn bản thuần; output được chuyển hướng vào file có thể giữ nguyên các mã điều khiển thay vì render chúng.
+Colors help users quickly recognize success, warning, and error states in a CLI. However, not every environment where the application runs displays colors the same way. A terminal may support 8 colors, 256 colors, or truecolor; some environments only display plain text; output redirected to a file may preserve control codes instead of rendering them.
 
-Spring Shell 4.x dùng JLine để làm việc với terminal và cung cấp hệ thống theme để định dạng nội dung. Để tạo CLI dễ dùng trên nhiều môi trường, cần hiểu ANSI SGR, cách JLine đọc capability của terminal, cách Spring Shell áp dụng theme, quy ước `NO_COLOR` và cách fallback khi không có màu.
+Spring Shell 4.x uses JLine to interact with the terminal and provides a theme system to format content. To build a CLI that works well across environments, you need to understand ANSI SGR, how JLine reads terminal capabilities, how Spring Shell applies themes, the `NO_COLOR` convention, and how to fall back when colors are unavailable.
 
-## 1. Màu ANSI là gì?
+## 1. What Are ANSI Colors?
 
-ANSI escape sequence là chuỗi điều khiển được gửi cùng output để yêu cầu terminal thay đổi cách hiển thị. Với màu văn bản, ứng dụng thường dùng nhóm SGR (Select Graphic Rendition). Một chuỗi SGR có dạng tổng quát:
+An ANSI escape sequence is a control string sent along with output to instruct the terminal to change how it displays text. For text color, applications typically use the SGR (Select Graphic Rendition) group. A general SGR sequence has the form:
 
 ```text
-ESC [ tham-số-m1 ; tham-số-m2 ; ... m
+ESC [ param-m1 ; param-m2 ; ... m
 ```
 
-`ESC` là ký tự Escape có mã `0x1B`. Trong Java có thể viết bằng `\u001B`. Ví dụ:
+`ESC` is the Escape character with code `0x1B`. In Java, it can be written as `\u001B`. For example:
 
 ```java
 String red = "\u001B[31m";
@@ -21,30 +21,30 @@ String reset = "\u001B[0m";
 System.out.println(red + "ERROR: Cannot connect" + reset);
 ```
 
-Terminal hiểu `31` là đặt màu chữ đỏ và `0` là đặt lại các thuộc tính hiển thị về mặc định. Khi terminal hỗ trợ ANSI, dòng chữ được tô màu. Nếu terminal không hiểu escape sequence, người dùng có thể nhìn thấy các ký tự điều khiển lẫn trong output.
+The terminal interprets `31` as setting red foreground text and `0` as resetting display attributes to default. When the terminal supports ANSI, the text is colored. If the terminal does not understand escape sequences, users may see control characters mixed into the output.
 
-### Các mã SGR thường gặp
+### Common SGR Codes
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| `0` | Đặt lại toàn bộ thuộc tính hiển thị |
-| `1` | Chữ đậm hoặc cường độ sáng cao |
-| `2` | Chữ mờ |
-| `3` | Chữ nghiêng nếu terminal hỗ trợ |
-| `4` | Gạch chân |
-| `7` | Đảo màu chữ và nền |
-| `22` | Tắt bold/faint |
-| `23` | Tắt italic |
-| `24` | Tắt underline |
-| `27` | Tắt inverse |
-| `30`–`37` | Màu chữ cơ bản: đen đến trắng |
-| `39` | Trả màu chữ về mặc định |
-| `40`–`47` | Màu nền cơ bản |
-| `49` | Trả màu nền về mặc định |
-| `90`–`97` | Màu chữ sáng |
-| `100`–`107` | Màu nền sáng |
+| `0` | Reset all display attributes |
+| `1` | Bold or high intensity |
+| `2` | Faint / dim |
+| `3` | Italic if supported by the terminal |
+| `4` | Underline |
+| `7` | Swap foreground and background colors (inverse) |
+| `22` | Turn off bold/faint |
+| `23` | Turn off italic |
+| `24` | Turn off underline |
+| `27` | Turn off inverse |
+| `30`–`37` | Basic foreground colors: black to white |
+| `39` | Reset foreground color to default |
+| `40`–`47` | Basic background colors |
+| `49` | Reset background color to default |
+| `90`–`97` | Bright foreground colors |
+| `100`–`107` | Bright background colors |
 
-Ví dụ kết hợp bold và màu chữ:
+Example combining bold and foreground color:
 
 ```java
 String style = "\u001B[1;31m";
@@ -52,63 +52,63 @@ String reset = "\u001B[0m";
 System.out.println(style + "ERROR" + reset + ": Invalid input");
 ```
 
-Nên luôn đặt lại style sau đoạn văn bản được định dạng. Nếu quên reset, những nội dung tiếp theo có thể tiếp tục mang màu hoặc thuộc tính cũ.
+You should always reset the style after formatted text. If you forget to reset, subsequent content may continue carrying the previous color or attributes.
 
-## 2. Các mức màu: 8/16, 256 và truecolor
+## 2. Color Levels: 8/16, 256, and Truecolor
 
-Không phải terminal nào cũng hỗ trợ cùng một bảng màu. Có thể chia khả năng hiển thị thành các mức phổ biến:
+Not all terminals support the same color palette. Display capabilities can be divided into common levels:
 
-| Mức | Cách biểu diễn thường gặp | Khi sử dụng |
+| Level | Common Representation | When Used |
 |---|---|---|
-| 8 màu | Mã chữ `30`–`37`, nền `40`–`47` | Terminal cơ bản, tương thích rộng |
-| 16 màu | Thêm dải sáng `90`–`97`, `100`–`107` | Phân biệt màu cơ bản và màu sáng |
-| 256 màu | `38;5;n` cho chữ, `48;5;n` cho nền | Terminal có bảng palette 256 màu |
-| Truecolor 24-bit | `38;2;r;g;b`, `48;2;r;g;b` | Terminal hỗ trợ RGB trực tiếp |
+| 8 colors | Foreground codes `30`–`37`, background `40`–`47` | Basic terminals, broad compatibility |
+| 16 colors | Adds bright range `90`–`97`, `100`–`107` | Distinguishing basic and bright colors |
+| 256 colors | `38;5;n` for text, `48;5;n` for background | Terminals with a 256-color palette |
+| 24-bit Truecolor | `38;2;r;g;b`, `48;2;r;g;b` | Terminals supporting direct RGB |
 
-Ví dụ các mã SGR mở rộng:
+Examples of extended SGR codes:
 
 ```text
-ESC[38;5;208m       Chữ màu cam trong palette 256 màu
-ESC[48;5;24m        Nền màu xanh trong palette 256 màu
-ESC[38;2;255;80;80m Chữ RGB (255, 80, 80)
-ESC[48;2;20;40;80m  Nền RGB (20, 40, 80)
-ESC[0m               Đặt lại style
+ESC[38;5;208m       Orange text in 256-color palette
+ESC[48;5;24m        Blue background in 256-color palette
+ESC[38;2;255;80;80m RGB text (255, 80, 80)
+ESC[48;2;20;40;80m  RGB background (20, 40, 80)
+ESC[0m               Reset style
 ```
 
-Các terminal hiện đại thường hỗ trợ 256 màu và nhiều terminal hỗ trợ truecolor, nhưng không nên suy luận chắc chắn chỉ từ tên terminal. `COLORTERM=truecolor` hoặc `COLORTERM=24bit` là dấu hiệu môi trường thường công bố; đây không phải bằng chứng tuyệt đối rằng mọi đường output đều render đúng.
+Modern terminals typically support 256 colors and many support truecolor, but you should not infer this with certainty from the terminal name alone. `COLORTERM=truecolor` or `COLORTERM=24bit` is a common environment signal; it is not absolute proof that every output path will render properly.
 
-Thiết kế theme nên dùng màu cơ bản làm fallback. Chỉ dùng RGB cho chi tiết trang trí khi có lý do rõ ràng; trạng thái quan trọng vẫn cần được thể hiện bằng nhãn như `ERROR`, `WARN` hoặc `SUCCESS`.
+Theme design should use basic colors as a fallback. Only use RGB for decorative details when there is a clear reason; important states still need to be conveyed by labels such as `ERROR`, `WARN`, or `SUCCESS`.
 
-## 3. Terminal capability khác với mã ANSI cố định
+## 3. Terminal Capabilities vs. Fixed ANSI Codes
 
-Mã ANSI mô tả một chuỗi điều khiển. Terminal capability mô tả terminal cụ thể có hỗ trợ thao tác đó hay không và cách tạo chuỗi điều khiển phù hợp.
+An ANSI code describes a control sequence. A terminal capability describes whether a specific terminal supports that operation and how to generate the appropriate control sequence.
 
-JLine cung cấp interface `Terminal` để truy cập capability dựa trên terminfo. Thay vì mặc định terminal nào cũng hiểu một mã escape giống nhau, ứng dụng có thể hỏi:
+JLine provides the `Terminal` interface to access capabilities based on terminfo. Instead of assuming every terminal understands the same escape code, the application can query:
 
-- Terminal có hỗ trợ màu không?
-- Terminal có bao nhiêu màu?
-- Terminal có chuỗi điều khiển đặt màu chữ hoặc màu nền không?
-- Terminal có hỗ trợ di chuyển con trỏ, xóa màn hình hoặc các thao tác khác không?
+- Does the terminal support color?
+- How many colors does the terminal have?
+- Does the terminal have control sequences to set foreground or background colors?
+- Does the terminal support cursor movement, clearing the screen, or other operations?
 
-Một số API quan trọng của JLine:
+Some important JLine APIs:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `terminal.getType()` | Lấy tên loại terminal, thường dựa trên `TERM` |
-| `getBooleanCapability(...)` | Kiểm tra capability dạng có/không |
-| `getNumericCapability(...)` | Đọc capability dạng số như số lượng màu tối đa |
-| `getStringCapability(...)` | Lấy chuỗi điều khiển tương ứng nếu capability có hỗ trợ |
-| `terminal.puts(...)` | Ghi chuỗi điều khiển đã được JLine định dạng |
-| `terminal.writer()` | Ghi văn bản ra terminal |
-| `terminal.flush()` | Đẩy output đang đệm ra terminal |
+| `terminal.getType()` | Get the terminal type name, typically based on `TERM` |
+| `getBooleanCapability(...)` | Check a boolean capability |
+| `getNumericCapability(...)` | Read a numeric capability such as maximum number of colors |
+| `getStringCapability(...)` | Get the corresponding control sequence if the capability is supported |
+| `terminal.puts(...)` | Write a control sequence formatted by JLine |
+| `terminal.writer()` | Write text to the terminal |
+| `terminal.flush()` | Flush buffered output to the terminal |
 
-JLine dùng tên terminal như `xterm-256color`, `screen-256color`, `ansi`, `windows-vtp` hoặc `dumb` để tra cứu capability. Terminal `dumb` có rất ít tính năng điều khiển và thường không hỗ trợ màu. `TERM` là tên loại terminal, không phải một cờ bật/tắt màu đơn giản.
+JLine uses terminal names such as `xterm-256color`, `screen-256color`, `ansi`, `windows-vtp`, or `dumb` to look up capabilities. A `dumb` terminal has very few control features and typically does not support colors. `TERM` is the terminal type name, not a simple color on/off flag.
 
-## 4. Kiểm tra khả năng hiển thị màu bằng JLine
+## 4. Checking Color Capability with JLine
 
-Spring Shell 4 tích hợp JLine và đăng ký `Terminal` trong Spring context khi dùng JLine shell runner. Có thể inject terminal bean vào một service để kiểm tra capability. Không cần tự tạo một `Terminal` thứ hai cho cùng phiên shell.
+Spring Shell 4 integrates JLine and registers `Terminal` in the Spring context when using the JLine shell runner. You can inject the terminal bean into a service to check capabilities. There is no need to create a second `Terminal` for the same shell session.
 
-Ví dụ kiểm tra capability màu:
+Example of checking color capabilities:
 
 ```java
 import org.jline.terminal.Terminal;
@@ -139,13 +139,13 @@ public class TerminalColorProbe {
 }
 ```
 
-`Capability.colors` cho biết terminal khai báo hỗ trợ màu. `max_colors` cho biết số màu tối đa nếu terminfo cung cấp giá trị. `set_a_foreground` là capability đặt màu chữ. Nên kiểm tra cả capability và chuỗi điều khiển cần dùng trước khi render.
+`Capability.colors` indicates whether the terminal declares color support. `max_colors` indicates the maximum number of colors if terminfo provides a value. `set_a_foreground` is the capability for setting foreground text color. You should check both the capability and the required control sequence before rendering.
 
-Giá trị `maxColors` có thể là `null` nếu terminfo không cung cấp thông tin. Không nên tự suy ra truecolor chỉ vì giá trị lớn hoặc vì tên terminal có chứa `256color`.
+The `maxColors` value may be `null` if terminfo does not provide that information. You should not infer truecolor simply because the value is large or because the terminal name contains `256color`.
 
-### Chọn màu và fallback trước khi ghi output
+### Choosing Colors and Fallbacks Before Writing Output
 
-Thêm các method sau vào `TerminalColorProbe` ở ví dụ trước:
+Add the following methods to `TerminalColorProbe` from the previous example:
 
 ```java
 public boolean supportsBasicColor() {
@@ -173,13 +173,13 @@ public void printStatus(boolean success, String message) {
 }
 ```
 
-Trong ví dụ, màu được dùng để nhấn mạnh nhãn. Nội dung và nhãn vẫn truyền tải đầy đủ ý nghĩa khi terminal không có màu. Với mã thực tế, nên tách phần chọn màu thành một policy hoặc renderer để không lặp logic ở từng command.
+In this example, color is used to emphasize the label. The message and label still convey full meaning when the terminal has no color. In production code, extract color selection into a policy or renderer so logic is not duplicated across commands.
 
-`Terminal` được Spring quản lý theo vòng đời của shell. Khi inject bean này, không tự đóng terminal sau mỗi lần in; việc đóng terminal thuộc về thành phần quản lý phiên shell.
+`Terminal` is managed by Spring according to the shell lifecycle. When injecting this bean, do not close the terminal after printing; closing the terminal belongs to the shell session manager.
 
-## 5. Xử lý `NO_COLOR` và tùy chọn bật/tắt màu
+## 5. Handling `NO_COLOR` and Color Toggle Options
 
-`NO_COLOR` là quy ước chung trong hệ sinh thái CLI. Khi biến môi trường này tồn tại và có giá trị không rỗng, chương trình nên tắt màu ANSI mặc định. Giá trị cụ thể không quan trọng; `NO_COLOR=1` và `NO_COLOR=true` đều được xem là bật quy ước.
+`NO_COLOR` is a widespread convention in the CLI ecosystem. When this environment variable exists and has a non-empty value, the program should disable ANSI colors by default. The specific value does not matter; both `NO_COLOR=1` and `NO_COLOR=true` are treated as enabling the convention.
 
 ```bash
 NO_COLOR=1 java -jar catalog-cli.jar
@@ -192,26 +192,26 @@ $env:NO_COLOR = "1"
 java -jar .\catalog-cli.jar
 ```
 
-Giá trị rỗng không kích hoạt quy ước:
+An empty value does not activate the convention:
 
 ```bash
 NO_COLOR= java -jar catalog-cli.jar
 ```
 
-Chuẩn `NO_COLOR` cho phép cấu hình người dùng hoặc tùy chọn command cụ thể ghi đè mặc định đó. Một chương trình có thể cung cấp `--color=always`, `--color=never` hoặc `--color=auto`.
+The `NO_COLOR` standard allows user configuration or specific command options to override that default. A program may provide `--color=always`, `--color=never`, or `--color=auto`.
 
-Thứ tự lựa chọn phù hợp:
+Appropriate order of precedence:
 
-1. Tùy chọn màu tường minh trên lần gọi hiện tại (`always` hoặc `never`).
-2. Cấu hình màu tường minh của ứng dụng.
-3. `NO_COLOR` không rỗng: tắt màu mặc định.
-4. Chế độ tự động: kiểm tra capability terminal và loại output.
+1. Explicit color option on the current invocation (`always` or `never`).
+2. Explicit application color configuration.
+3. Non-empty `NO_COLOR`: disable color by default.
+4. Auto mode: check terminal capabilities and output type.
 
-Không nên giả định Spring Shell tự động đọc `NO_COLOR` và tắt mọi theme. Nếu ứng dụng cần tuân thủ quy ước này, hãy áp dụng nó trong policy output hoặc cấu hình theme tương ứng.
+Do not assume Spring Shell automatically reads `NO_COLOR` and disables all themes. If the application needs to follow this convention, apply it in the output policy or corresponding theme configuration.
 
-`NO_COLOR` chỉ nói về màu sắc. Nó không yêu cầu tắt các thuộc tính không phải màu như bold, underline hoặc italic.
+`NO_COLOR` only concerns color. It does not require disabling non-color attributes such as bold, underline, or italic.
 
-Ví dụ hàm kiểm tra biến môi trường theo đúng quy ước:
+Example method to check the environment variable according to the convention:
 
 ```java
 private boolean noColorRequested() {
@@ -220,7 +220,7 @@ private boolean noColorRequested() {
 }
 ```
 
-Nếu command có `--color=always|never|auto`, hãy xử lý giá trị tường minh trước khi xét `NO_COLOR`:
+If a command has `--color=always|never|auto`, handle the explicit value before checking `NO_COLOR`:
 
 ```java
 public enum ColorMode {
@@ -228,7 +228,7 @@ public enum ColorMode {
 }
 ```
 
-Trong class policy, thêm method:
+In the policy class, add the method:
 
 ```java
 public boolean shouldUseColor(ColorMode mode) {
@@ -240,18 +240,18 @@ public boolean shouldUseColor(ColorMode mode) {
 }
 ```
 
-`ColorMode` là enum do ứng dụng định nghĩa. Với chế độ `AUTO`, `supportsBasicColor()` kiểm tra capability mà JLine nhận diện. Nếu ứng dụng ghi output qua một stream riêng thay vì terminal writer, cần xác định stream đó có gắn với TTY hay không trước khi bật màu.
+`ColorMode` is an enum defined by the application. For `AUTO` mode, `supportsBasicColor()` checks the capabilities detected by JLine. If the application writes output through a separate stream instead of the terminal writer, determine whether that stream is attached to a TTY before enabling colors.
 
-## 6. Dùng theme `dump` để tạo output không màu
+## 6. Using the `dump` Theme for Colorless Output
 
-Spring Shell 4 có hệ thống theming gồm hai phần:
+Spring Shell 4 has a theming system consisting of two parts:
 
-- **Style:** định dạng chữ như màu chữ, màu nền, bold, italic hoặc underline.
-- **Figure:** các ký tự biểu tượng như dấu tick, dấu lỗi, mũi tên hoặc checkbox.
+- **Style:** text formatting such as foreground color, background color, bold, italic, or underline.
+- **Figure:** symbolic characters such as checkmarks, error marks, arrows, or checkboxes.
 
-Hai phần được kết hợp thành một `Theme`. Theme mặc định có tên `default`. Spring Shell cũng cung cấp theme `dump`, không dùng styling màu và cố gắng không dùng các figure đặc biệt.
+Both parts combine into a `Theme`. The default theme is named `default`. Spring Shell also provides the `dump` theme, which uses no color styling and avoids special figures.
 
-Có thể chọn theme `dump` bằng cấu hình:
+You can select the `dump` theme via configuration:
 
 ```yaml
 spring:
@@ -260,17 +260,17 @@ spring:
       name: dump
 ```
 
-Hoặc dùng biến môi trường theo relaxed binding của Spring Boot:
+Or use an environment variable following Spring Boot relaxed binding:
 
 ```bash
 SPRING_SHELL_THEME_NAME=dump java -jar catalog-cli.jar
 ```
 
-Theme `dump` hữu ích khi output được ghi vào file, dùng trong CI, hoặc cần văn bản dễ đọc trên terminal giới hạn tính năng. Nó cũng là một fallback tốt khi người dùng muốn output không màu.
+The `dump` theme is useful when output is written to a file, used in CI, or needs readable text on feature-limited terminals. It is also a good fallback when users want colorless output.
 
-## 7. Tùy chỉnh theme của Spring Shell
+## 7. Customizing a Spring Shell Theme
 
-Nếu muốn giữ theme mặc định nhưng thay đổi màu nhấn, có thể kế thừa `StyleSettings`. Ví dụ dưới đây thay đổi style của nội dung được highlight:
+If you want to keep the default theme but change accent colors, you can extend `StyleSettings`. The example below changes the style of highlighted content:
 
 ```java
 import org.springframework.shell.jline.tui.style.StyleSettings;
@@ -284,9 +284,9 @@ public class BrandStyleSettings extends StyleSettings {
 }
 ```
 
-JLine style expression hỗ trợ tên màu cơ bản như `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white` và `black`; có thể dùng `bright-` hoặc `!` để chọn màu sáng. Với RGB, dùng dạng `fg-rgb:#ff3333` hoặc `bg-rgb:#203040`.
+JLine style expressions support basic color names such as `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and `black`; you can use `bright-` or `!` for bright colors. For RGB, use `fg-rgb:#ff3333` or `bg-rgb:#203040`.
 
-Có thể kết hợp style và figure thành theme riêng:
+You can combine styles and figures into a custom theme:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -317,7 +317,7 @@ public class TerminalThemeConfiguration {
 }
 ```
 
-Chọn theme mới:
+Select the new theme:
 
 ```yaml
 spring:
@@ -326,50 +326,50 @@ spring:
       name: brand
 ```
 
-Tên package của API theming trong Spring Shell 4 là `org.springframework.shell.jline.tui.style`. Hãy dùng đúng API của version Spring Shell trong dự án nếu đang nâng cấp từ thế hệ cũ.
+The package name of the theming API in Spring Shell 4 is `org.springframework.shell.jline.tui.style`. Use the API matching the Spring Shell version in your project if upgrading from an older generation.
 
-## 8. Phân biệt capability terminal với lựa chọn theme
+## 8. Distinguishing Terminal Capabilities from Theme Selection
 
-Theme mô tả ứng dụng muốn trình bày nội dung như thế nào. Capability mô tả terminal có thể thực hiện thao tác hiển thị đó hay không. Hai lớp này bổ trợ nhau.
+A theme describes how the application wants to present content. Capabilities describe whether the terminal can perform those display operations. These two layers complement each other.
 
-Ví dụ theme có thể yêu cầu `bold,fg:bright-cyan`, nhưng terminal chỉ hỗ trợ 8 màu hoặc không có chuỗi điều khiển màu. JLine chịu trách nhiệm chuyển attributed style thành output phù hợp với terminal. Nếu tự ghi ANSI sequence trực tiếp, ứng dụng phải tự quản lý fallback và reset style.
+For example, a theme might request `bold,fg:bright-cyan`, while the terminal only supports 8 colors or lacks color control sequences. JLine is responsible for translating attributed styles into output appropriate for the terminal. If writing ANSI sequences directly, the application must manage fallbacks and style resets itself.
 
-| Tình huống | Theme | Capability | Hành vi nên chọn |
+| Situation | Theme | Capability | Recommended Behavior |
 |---|---|---|---|
-| Terminal 256 màu | `default` hoặc theme thương hiệu | Có màu, nhiều màu | Render màu theo capability |
-| Terminal 8 màu | Theme có màu cơ bản | Có màu, palette nhỏ | Dùng màu cơ bản và bold |
-| Terminal `dumb` | `dump` | Không có màu | Chỉ in văn bản và ký hiệu ASCII |
-| Output được redirect | `dump` hoặc plain renderer | Không có terminal tương tác phù hợp | Không thêm escape sequence vào file |
-| Người dùng đặt `NO_COLOR` | `dump` hoặc policy no-color | Có thể vẫn hỗ trợ màu | Tôn trọng yêu cầu tắt màu mặc định |
-| Theme dùng RGB nhưng terminal không hỗ trợ | Fallback theme/style | Không đủ capability | Chọn màu cơ bản hoặc bỏ màu |
+| 256-color terminal | `default` or brand theme | Has color, many colors | Render colors according to capabilities |
+| 8-color terminal | Theme with basic colors | Has color, small palette | Use basic colors and bold |
+| `dumb` terminal | `dump` | No color | Print only text and ASCII symbols |
+| Redirected output | `dump` or plain renderer | No suitable interactive terminal | Do not add escape sequences into the file |
+| User sets `NO_COLOR` | `dump` or no-color policy | May still support color | Respect the request to disable default colors |
+| Theme uses RGB but terminal lacks support | Fallback theme/style | Insufficient capability | Choose basic colors or omit colors |
 
-Không nên tự kết luận rằng terminal hỗ trợ truecolor chỉ vì nó hỗ trợ ANSI. Mỗi mức màu cần được kiểm tra và có fallback riêng nếu ứng dụng trực tiếp tạo sequence.
+Do not assume a terminal supports truecolor just because it supports ANSI. Each color level needs to be checked and have its own fallback if the application generates sequences directly.
 
-## 9. Vì sao output chuyển hướng cần được xử lý riêng?
+## 9. Why Does Redirected Output Need Special Handling?
 
-Khi chạy:
+When running:
 
 ```bash
 java -jar catalog-cli.jar report-list > report.txt
 ```
 
-output được ghi vào file. File văn bản không tự diễn giải ANSI sequence như terminal. Nếu ứng dụng ghi `ESC[31m` vào file, người đọc có thể nhìn thấy ký tự điều khiển hoặc công cụ xử lý file bị ảnh hưởng.
+output is written to a file. Plain text files do not interpret ANSI sequences like a terminal does. If the application writes `ESC[31m` to a file, readers may see control characters or downstream file-processing tools may break.
 
-Tương tự, khi chạy qua pipe:
+Similarly, when running through a pipe:
 
 ```bash
 java -jar catalog-cli.jar report-list | grep FAILED
 ```
 
-escape sequence có thể làm nội dung không còn khớp với cách grep hoặc parser mong đợi. Trong chế độ automation, ưu tiên output thuần hoặc định dạng có cấu trúc như CSV/JSON.
+escape sequences can prevent content from matching what `grep` or a parser expects. In automation mode, prefer plain output or structured formats like CSV/JSON.
 
-JLine có thể nhận biết một số trường hợp không có TTY và chuyển sang terminal `dumb`. Tuy nhiên, ứng dụng vẫn cần kiểm thử đúng đường output của mình, đặc biệt khi stdout và stderr được chuyển hướng riêng hoặc command được chạy bên trong IDE.
+JLine can detect some non-TTY cases and fall back to a `dumb` terminal. However, the application still needs to test its actual output paths, especially when stdout and stderr are redirected separately or commands run inside an IDE.
 
-## 10. Màu sắc không được là cách duy nhất truyền tải trạng thái
+## 10. Color Must Not Be the Only Way to Convey Status
 
-Không phải người dùng nào cũng phân biệt được mọi màu. Terminal có thể dùng palette tùy chỉnh, nền sáng hoặc nền tối; màu đỏ có thể khó đọc trên một số theme.
+Not every user can distinguish all colors. Terminals may use custom palettes, light backgrounds, or dark backgrounds; red text can be hard to read on some themes.
 
-Hãy kết hợp màu với văn bản và cấu trúc:
+Combine color with text and structure:
 
 ```text
 [SUCCESS] Import completed: 120 records
@@ -377,35 +377,35 @@ Hãy kết hợp màu với văn bản và cấu trúc:
 [ERROR] Database connection failed
 ```
 
-Khi terminal hỗ trợ màu, có thể tô `SUCCESS` xanh, `WARNING` vàng và `ERROR` đỏ. Khi không hỗ trợ, nhãn vẫn thể hiện trạng thái.
+When the terminal supports color, you can color `SUCCESS` green, `WARNING` yellow, and `ERROR` red. When unsupported, the labels still express the status.
 
-Một số nguyên tắc thiết kế:
+Some design principles:
 
-- Dùng màu có mục đích: trạng thái, mức độ nghiêm trọng hoặc điểm cần chú ý.
-- Giữ độ tương phản đủ cao với cả nền sáng và nền tối.
-- Không tô màu toàn bộ output dài nếu chỉ cần nhấn mạnh một nhãn.
-- Không dùng riêng đỏ/xanh để biểu thị thất bại/thành công.
-- Không dựa vào emoji hoặc ký tự Unicode phức tạp khi terminal có thể thiếu font.
-- Luôn có phương án plain text.
+- Use color purposefully: status, severity, or points needing attention.
+- Maintain sufficient contrast on both light and dark backgrounds.
+- Do not color an entire long output when only a label needs emphasis.
+- Do not rely solely on red/green to indicate failure/success.
+- Do not rely on emoji or complex Unicode characters when terminals may lack fonts.
+- Always provide a plain text option.
 
-## 11. Kiểm thử màu và fallback
+## 11. Testing Colors and Fallbacks
 
-Kiểm thử trên một terminal duy nhất chưa đủ. Nên thử nhiều loại terminal và cách chạy khác nhau.
+Testing on a single terminal is not enough. Test across multiple terminal types and execution methods.
 
-| Môi trường | Điều cần kiểm tra |
+| Environment | What to Check |
 |---|---|
-| Linux terminal với `xterm-256color` | Màu cơ bản, palette và reset sequence |
-| macOS Terminal/iTerm2 | Màu, truecolor và Unicode |
-| Windows Terminal | ANSI/VT, palette và theme nền sáng/tối |
-| Windows console cũ | Khả năng hỗ trợ VT và fallback |
-| IDE terminal | Màu, ký tự đặc biệt, prompt và output redirect |
-| SSH/tmux/screen | Capability theo terminal type và phiên trung gian |
-| CI hoặc container không TTY | Không phát ANSI vào log nếu không được yêu cầu |
-| `NO_COLOR=1` | Output mặc định không chứa mã màu |
-| `TERM=dumb` | Không dùng thao tác điều khiển hoặc màu không được hỗ trợ |
-| `> output.txt` hoặc pipe | Nội dung thuần dễ đọc và xử lý |
+| Linux terminal with `xterm-256color` | Basic colors, palette, and reset sequences |
+| macOS Terminal/iTerm2 | Colors, truecolor, and Unicode |
+| Windows Terminal | ANSI/VT, palette, and light/dark background themes |
+| Legacy Windows console | VT support and fallback |
+| IDE terminal | Colors, special characters, prompt, and output redirection |
+| SSH/tmux/screen | Capabilities by terminal type and intermediate session |
+| Non-TTY CI or container | Do not emit ANSI into logs unless requested |
+| `NO_COLOR=1` | Default output contains no color codes |
+| `TERM=dumb` | Do not use unsupported control operations or colors |
+| `> output.txt` or pipe | Plain content easy to read and process |
 
-### Kiểm tra nhanh trên terminal
+### Quick Check in the Terminal
 
 Linux/macOS:
 
@@ -425,58 +425,58 @@ $env:COLORTERM
 $env:NO_COLOR
 ```
 
-Các lệnh này giúp kiểm tra terminal hiện tại có render màu và cung cấp thông tin môi trường hay không. Chúng không thay thế việc kiểm tra capability từ JLine trong ứng dụng.
+These commands check whether the current terminal renders colors and show environment information. They do not replace checking capabilities from JLine inside the application.
 
-### Kiểm tra tự động
+### Automated Testing
 
-Nên có test cho ít nhất các trường hợp:
+You should have tests for at least the following cases:
 
-1. Terminal hỗ trợ màu: renderer có thể tạo style màu phù hợp.
-2. Terminal không hỗ trợ màu: nội dung vẫn có nhãn trạng thái và không có escape sequence.
-3. `NO_COLOR` không rỗng: màu bị tắt theo policy mặc định.
-4. `NO_COLOR` rỗng: không kích hoạt quy ước tắt màu.
-5. `--color=never`: luôn tạo output thuần.
-6. `--color=always`: tôn trọng lựa chọn tường minh nếu ứng dụng cho phép.
-7. Output redirect: file không chứa escape sequence ngoài chủ đích.
+1. Color-capable terminal: the renderer can generate appropriate color styles.
+2. Colorless terminal: content still has status labels and no escape sequences.
+3. Non-empty `NO_COLOR`: colors are disabled under the default policy.
+4. Empty `NO_COLOR`: does not trigger the no-color convention.
+5. `--color=never`: always produces plain output.
+6. `--color=always`: respects the explicit choice if the application allows it.
+7. Output redirection: files contain no unintended escape sequences.
 
-Khi kiểm thử output, có thể kiểm tra các ký tự Escape hoặc chuỗi `\u001B[` để phát hiện ANSI sequence. Với test theme, kiểm tra cả nội dung hiển thị và style đã được gán; không chỉ so sánh chuỗi sau khi đã render.
+When testing output, you can check for Escape characters or `\u001B[` strings to detect ANSI sequences. For theme tests, check both the displayed content and the assigned styles; do not only compare rendered strings.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Terminal hiển thị `^[` hoặc `[31m` | Terminal không xử lý ANSI sequence | Kiểm tra capability và dùng plain fallback |
-| Màu chữ kéo dài sang dòng sau | Không reset style | Dùng `ESC[0m` hoặc capability reset trong `finally` |
-| Màu RGB bị đổi thành màu gần đúng | Terminal chỉ hỗ trợ palette nhỏ | Dùng màu cơ bản hoặc đọc số lượng màu từ terminfo |
-| CI log chứa mã escape | Output không gắn với TTY hoặc không có policy no-color | Dùng theme `dump` hoặc tắt màu khi redirect |
-| `TERM` không đúng | Biến môi trường khai báo sai loại terminal | Đặt `TERM` phù hợp với terminal emulator thực tế |
-| `TERM=dumb` nhưng ứng dụng vẫn in màu thủ công | Code bỏ qua capability | Kiểm tra JLine capability trước khi ghi ANSI |
-| Đã đặt `NO_COLOR` nhưng Spring Shell vẫn có màu | Theme không tự động ánh xạ biến này trong ứng dụng | Chọn `spring.shell.theme.name=dump` hoặc triển khai policy NO_COLOR |
-| Màu đỏ khó đọc trên nền tối | Palette terminal và theme không tương thích | Dùng màu sáng, kiểm tra contrast và thêm nhãn chữ |
-| Emoji hoặc biểu tượng bị lỗi | Font/terminal không hỗ trợ glyph | Chọn figure ASCII hoặc theme `dump` |
+| Terminal displays `^[` or `[31m` | Terminal does not process ANSI sequences | Check capabilities and use plain fallback |
+| Text color bleeds into subsequent lines | Style was not reset | Use `ESC[0m` or reset capability in `finally` |
+| RGB color shifts to an approximate color | Terminal only supports a smaller palette | Use basic colors or read max colors from terminfo |
+| CI logs contain escape codes | Output is not attached to a TTY or lacks a no-color policy | Use the `dump` theme or disable colors when redirected |
+| Incorrect `TERM` | Environment variable declares the wrong terminal type | Set `TERM` matching the actual terminal emulator |
+| `TERM=dumb` yet application still prints colors manually | Code ignores capabilities | Check JLine capabilities before writing ANSI |
+| `NO_COLOR` set yet Spring Shell still outputs colors | Theme does not automatically map this variable in the app | Choose `spring.shell.theme.name=dump` or implement a NO_COLOR policy |
+| Red text hard to read on dark background | Terminal palette and theme are incompatible | Use bright colors, check contrast, and add text labels |
+| Broken emoji or symbols | Font/terminal does not support the glyph | Choose ASCII figures or the `dump` theme |
 
-## 13. Checklist thiết kế output có màu
+## 13. Checklist for Designing Colored Output
 
-- [ ] Đã phân biệt ANSI SGR, terminal type và terminfo capability.
-- [ ] Dùng theme của Spring Shell cho định dạng output thông thường.
-- [ ] Kiểm tra `colors`, `max_colors` và capability đặt foreground khi ghi màu qua JLine.
-- [ ] Không giả định mọi terminal hỗ trợ 256 màu hoặc truecolor.
-- [ ] Có fallback plain text cho terminal `dumb`, output redirect và CI.
-- [ ] Tôn trọng `NO_COLOR` khi biến có giá trị không rỗng.
-- [ ] Có tùy chọn rõ ràng như `--color=auto|always|never` nếu sản phẩm cần điều khiển màu.
-- [ ] Có thể chọn theme `dump` bằng `spring.shell.theme.name=dump`.
-- [ ] Mọi đoạn ANSI trực tiếp đều có reset style.
-- [ ] Không dùng màu làm dấu hiệu duy nhất cho trạng thái.
-- [ ] Đã kiểm tra nền sáng, nền tối, Windows, IDE, SSH và CI.
-- [ ] Đã kiểm thử output file không có escape sequence ngoài dự kiến.
+- [ ] Distinguished ANSI SGR, terminal type, and terminfo capabilities.
+- [ ] Used Spring Shell's theme system for standard output formatting.
+- [ ] Checked `colors`, `max_colors`, and foreground capability when writing color via JLine.
+- [ ] Avoided assuming every terminal supports 256 colors or truecolor.
+- [ ] Provided a plain text fallback for `dumb` terminals, redirected output, and CI.
+- [ ] Respected `NO_COLOR` when the variable has a non-empty value.
+- [ ] Provided explicit options like `--color=auto|always|never` if the product needs color control.
+- [ ] Allowed selecting the `dump` theme via `spring.shell.theme.name=dump`.
+- [ ] Ensured every direct ANSI segment has a style reset.
+- [ ] Avoided using color as the sole indicator of status.
+- [ ] Tested on light backgrounds, dark backgrounds, Windows, IDEs, SSH, and CI.
+- [ ] Verified redirected output files contain no unexpected escape sequences.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Theming](https://docs.spring.io/spring-shell/reference/customization/styling.html) – theme mặc định, theme `dump`, `StyleSettings`, `FigureSettings`, `ThemeSettings` và `ThemeResolver`.
-2. [Spring Shell 4 – Theming Technical Introduction](https://docs.spring.io/spring-shell/reference/appendices/techintro/theming.html) – style expression của JLine, màu cơ bản, màu RGB và các thuộc tính văn bản.
-3. [Spring Shell 4 – `TerminalCustomizer` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/TerminalCustomizer.html) – tùy chỉnh `TerminalBuilder` khi cần cấu hình terminal.
-4. [JLine 3 – Terminal](https://jline.org/versions/3.x/docs/terminal/) – `Terminal`, `TerminalBuilder`, terminfo capability và màu terminal.
-5. [JLine 3 – Troubleshooting](https://jline.org/versions/3.x/docs/troubleshooting/) – terminal không hỗ trợ ANSI, Windows và output redirect.
-6. [NO_COLOR](https://no-color.org/) – quy ước tắt màu ANSI qua biến môi trường.
+1. [Spring Shell 4 – Theming](https://docs.spring.io/spring-shell/reference/customization/styling.html) – default theme, `dump` theme, `StyleSettings`, `FigureSettings`, `ThemeSettings`, and `ThemeResolver`.
+2. [Spring Shell 4 – Theming Technical Introduction](https://docs.spring.io/spring-shell/reference/appendices/techintro/theming.html) – JLine style expressions, basic colors, RGB colors, and text attributes.
+3. [Spring Shell 4 – `TerminalCustomizer` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/TerminalCustomizer.html) – customizing `TerminalBuilder` when terminal configuration is needed.
+4. [JLine 3 – Terminal](https://jline.org/versions/3.x/docs/terminal/) – `Terminal`, `TerminalBuilder`, terminfo capabilities, and terminal colors.
+5. [JLine 3 – Troubleshooting](https://jline.org/versions/3.x/docs/troubleshooting/) – non-ANSI terminals, Windows, and output redirection.
+6. [NO_COLOR](https://no-color.org/) – convention for disabling ANSI colors via an environment variable.
 
-Màu ANSI là một khả năng của đường output, không phải thuộc tính luôn có của mọi terminal. Hãy dùng theme của Spring Shell để định dạng nhất quán, kiểm tra capability bằng JLine khi cần điều khiển trực tiếp và luôn giữ nội dung dễ hiểu khi màu bị tắt hoặc terminal chỉ hỗ trợ văn bản thuần.
+ANSI color is a capability of the output channel, not a property always present in every terminal. Use Spring Shell's themes for consistent formatting, check capabilities with JLine when direct control is needed, and always keep content understandable when colors are turned off or the terminal only supports plain text.

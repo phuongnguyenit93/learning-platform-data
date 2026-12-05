@@ -1,36 +1,36 @@
-# Áp dụng xác thực, phân quyền theo người dùng và xác nhận hành động
+# Applying Authentication, Per-User Authorization, and Action Confirmation
 
-## Bối cảnh bài thực hành tổng hợp
+## Capstone Context
 
-Trong module **Spring AI MCP** (`SPRING_AI_MCP`), chúng ta dùng Spring AI để xây dựng trợ lý nghiệp vụ có thể truy cập **tools, resources và prompts** của MCP Server theo hợp đồng thống nhất. Sau khi đã biết khai báo MCP Server, kết nối MCP Client, tích hợp `ChatClient`, chọn transport và kiểm thử lỗi, bước quan trọng nhất của một hệ thống thật là: **ai đang yêu cầu, họ được phép làm gì, và hành động nào cần được chính người đó xác nhận trước khi thực thi?**
+In the **Spring AI MCP** (`SPRING_AI_MCP`) module, we use Spring AI to build a business assistant that accesses **tools, resources, and prompts** on MCP Servers through a unified contract. After learning how to declare an MCP Server, connect an MCP Client, integrate `ChatClient`, pick a transport, and test failures, the most critical step in a real system is: **who is asking, what are they permitted to do, and which actions must be explicitly confirmed by that exact user before execution?**
 
-Bài thuộc chương **Thực hành tổng hợp trợ lý nghiệp vụ dùng MCP**. Thay vì demo một tool đơn lẻ, ta dựng một trợ lý chăm sóc khách hàng có quyền truy cập các đơn hàng và yêu cầu trả hàng. Trợ lý được phép hỗ trợ hội thoại, nhưng **model không phải thành phần xác thực danh tính, không cấp quyền và không tự phê duyệt các side effects**.
+This lesson belongs to the **Business Assistant Capstone Using MCP** chapter. Instead of demoing a single isolated tool, we build a customer support assistant accessing orders and return requests. The assistant helps in conversation, yet **the model never authenticates identity, grants permissions, or self-approves side effects**.
 
-Kịch bản chính:
+Primary scenario:
 
-- Khách hàng **An** thuộc tenant `shop-A` muốn xem đơn `ORD-A-101` và tạo yêu cầu trả hàng.
-- Khách hàng **Bình** thuộc tenant `shop-B` có đơn `ORD-B-202`.
-- Nhân viên CSKH `agent-17` có quyền đọc các đơn thuộc những khách hàng được phân công nhưng không tự phê duyệt hoàn tiền.
-- Quản lý `supervisor-2` có thể phê duyệt một số hành động theo hạn mức, nhưng vẫn phải xác nhận thao tác nhạy cảm qua giao diện đáng tin.
-- Trợ lý dùng các tools: `get_my_orders`, `get_order_status`, `prepare_return_request`, `get_return_preview` và `submit_return_request`.
+- Customer **An** in tenant `shop-A` wants to view order `ORD-A-101` and submit a return request.
+- Customer **Bình** in tenant `shop-B` owns order `ORD-B-202`.
+- Support agent `agent-17` can read orders for assigned customers but cannot self-approve refunds.
+- Manager `supervisor-2` can approve certain actions up to a limit, yet must still confirm sensitive operations through a trusted UI.
+- The assistant uses tools: `get_my_orders`, `get_order_status`, `prepare_return_request`, `get_return_preview`, and `submit_return_request`.
 
-**Kết quả phải đạt:** An có thể đọc đúng đơn của mình, nhận bản xem trước của yêu cầu trả hàng và bấm **Xác nhận** ở giao diện được kiểm soát; sau đó backend mới thực hiện chính xác một yêu cầu. Nếu Bình cố đọc đơn của An, model gọi tool sai tenant, người dùng hủy thao tác hoặc HTTP response mất sau commit, hệ thống vẫn không để lộ dữ liệu hoặc tạo tác vụ sai.
+**Target outcome:** An can read her own order, inspect a return-request preview, and click **Confirm** in a controlled UI; only then does the backend persist exactly one request. If Bình tries to read An's order, the model calls a tool for the wrong tenant, the user cancels, or the HTTP response drops after commit, the system still leaks zero data and executes zero invalid mutations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Thiết kế ranh giới tin cậy giữa **browser/mobile → Spring AI application → model provider → MCP Client → MCP Server → database**.
-2. Cấu hình **Spring Security OAuth2 Resource Server** để kiểm token, issuer, audience và scopes tại MCP HTTP endpoint.
-3. Phân biệt xác thực **người dùng cuối**, danh tính **ứng dụng/service** và quyền trên **đối tượng nghiệp vụ**.
-4. Truyền **verified actor context** từ ChatClient workflow tới MCP Server mà không dùng tool arguments do model tự viết làm danh tính.
-5. Áp dụng per-user/per-tenant authorization, ownership, staff assignment, role/scope và trạng thái đơn hàng.
-6. Thiết kế **prepare → preview → trusted user confirmation → commit** cho hành động có side effects.
-7. Chống replay, TOCTOU, cross-tenant escalation và double submit bằng transaction, TTL, payload binding, idempotency và audit.
-8. Kiểm thử happy path, negative cases, concurrent calls, timeout sau commit và các nỗ lực prompt injection.
-9. Xây một demo end-to-end có thể kiểm chứng bằng logs/test fixtures mà không cần gọi LLM thật cho mọi bài test.
+1. Design trust boundaries across **browser/mobile -> Spring AI application -> model provider -> MCP Client -> MCP Server -> database**.
+2. Configure **Spring Security OAuth2 Resource Server** to validate tokens, issuers, audiences, and scopes at the MCP HTTP endpoint.
+3. Distinguish **end-user authentication**, **application/service identity**, and **domain object permissions**.
+4. Propagate **verified actor context** from the `ChatClient` workflow to the MCP Server without trusting model-written tool arguments as identity.
+5. Enforce per-user/per-tenant authorization, ownership, staff assignment, roles/scopes, and order state rules.
+6. Design **prepare -> preview -> trusted user confirmation -> commit** for side-effecting actions.
+7. Prevent replay, TOCTOU, cross-tenant escalation, and double submits using transactions, TTLs, payload binding, idempotency, and audits.
+8. Test happy paths, negative cases, concurrent calls, post-commit timeouts, and prompt injection attempts.
+9. Build an end-to-end demo verifiable via logs and test fixtures without needing live LLM calls for every test.
 
-> **Phạm vi API và phiên bản:** Spring AI MCP starter, MCP Java SDK, annotation registrar, Spring Security và MCP security integrations có thể thay đổi giữa các bản. Các ví dụ **Spring Security/JPA** dùng pattern phổ biến; các đoạn gọi MCP/ChatClient chưa khóa SDK sẽ được ghi rõ là **pseudocode** hoặc **adapter do ứng dụng định nghĩa**. HTTP-based MCP server starters có thể expose endpoint **không xác thực mặc định**; cần lớp bảo mật riêng. **STDIO** không đi qua HTTP OAuth bearer resource-server filter: bảo mật dựa trên process host, sandbox và cơ chế identity được host truyền theo cách đáng tin.
+> **API and Version Scope:** Spring AI MCP starters, MCP Java SDK, annotation registrars, Spring Security, and MCP security integrations may vary across releases. **Spring Security/JPA** examples follow common patterns; MCP/`ChatClient` snippets not pinned to a single SDK are labeled **pseudocode** or **application-defined adapters**. HTTP-based MCP server starters may expose endpoints **unauthenticated by default**; add a dedicated security layer. **STDIO** does not pass through HTTP OAuth bearer resource-server filters: security relies on the host process, sandboxing, and trusted host-propagated identity.
 
-## 1. Sơ đồ kiến trúc có ranh giới tin cậy
+## 1. Architecture Diagram with Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -44,37 +44,37 @@ flowchart LR
     App -->|"Trusted approval event/token exchange"| Server
 ~~~
 
-**Hai đường không được trộn:**
+**Two paths must never be conflated:**
 
-1. **Đường suy luận:** model gợi ý tên tool và arguments. Đây là **đề xuất chưa được tin cậy**.
-2. **Đường cấp quyền/xác nhận:** identity được lấy từ một authentication mechanism đã xác thực; hành động nhạy cảm chỉ thực thi sau khi có **proof/state xác nhận** do backend đáng tin ghi lại.
+1. **Inference path:** the model suggests tool names and arguments. This is an **untrusted proposal**.
+2. **Authorization/confirmation path:** identity comes from a verified authentication mechanism; sensitive actions run only after a **confirmation proof/state** recorded by a trusted backend.
 
-Nếu model sinh ra arguments `{"userId":"an","confirmed":true}`, đó **không phải bằng chứng** An đang đăng nhập hoặc đã xác nhận. Server phải lấy actor từ authentication context và tìm approval record do trusted UI/backend tạo.
+If the model emits arguments `{"userId":"an","confirmed":true}`, that is **never proof** An is signed in or confirmed. The Server must extract the actor from authentication context and look up the approval record created by the trusted UI/backend.
 
-### 1.1. Các thành phần và trách nhiệm
+### 1.1. Components and Responsibilities
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Must Avoid |
 | --- | --- | --- |
-| Identity Provider (IdP) | Xác thực người dùng, cấp token đúng audience/scopes | Cấp quyền theo lời model |
-| Spring AI application | Duy trì user session, chọn tool callbacks, xin xác nhận qua UI | Gửi mọi bí mật vào prompt |
-| Model | Chọn tool, điền tham số nghiệp vụ, tóm tắt dữ liệu được phép | Xác thực user, cấp scope, tự khẳng định approval |
-| MCP Client transport | Gửi `tools/call`, quản lý transport/headers | Giả định MCP session ID là user identity |
-| MCP Server HTTP security | Verify token, issuer/audience/time, principal | Tin `userId` trong tool args |
-| Domain policy service | Kiểm tenant, ownership, business state, limits | Chỉ kiểm mỗi role |
-| Confirmation service | Lưu preview, receipt/approval, TTL, single-use state | Tin chuỗi “OK” trong lời chat |
-| Database/transaction | Unique constraints, idempotency, audit/outbox | Dựa vào client-side locks |
+| Identity Provider (IdP) | Authenticate users; issue tokens with right audience/scopes | Granting permissions from model text |
+| Spring AI application | Maintain user session, select tool callbacks, gather UI confirmation | Sending secrets into prompts |
+| Model | Select tools, populate business parameters, summarize authorized data | Authenticating users, granting scopes, asserting approval |
+| MCP Client transport | Dispatch `tools/call`; manage transport/headers | Treating MCP session ID as user identity |
+| MCP Server HTTP security | Verify token, issuer/audience/expiry, principal | Trusting `userId` in tool args |
+| Domain policy service | Enforce tenant, ownership, business state, limits | Checking only role names |
+| Confirmation service | Store preview, receipt/approval, TTL, single-use state | Trusting `"OK"` in chat text |
+| Database/transaction | Unique constraints, idempotency, audit/outbox | Relying on client-side locks |
 
-### 1.2. Quy tắc kiến trúc
+### 1.2. Architectural Rule
 
-**Deny by default** đối với protected MCP operations. UI, ChatClient hoặc MCP Client có thể lọc bớt tools vì UX và tiết kiệm token, nhưng **MCP Server vẫn kiểm quyền trên mỗi request**. Một người dùng có thể bypass UI và gọi endpoint trực tiếp.
+**Deny by default** for protected MCP operations. UI, `ChatClient`, or MCP Client may trim visible tools for UX and token savings, yet **the MCP Server still enforces permissions on every request**. A caller can bypass the UI and hit the endpoint directly.
 
-## 2. Threat model trước khi viết mã
+## 2. Threat Model Before Writing Code
 
-Xét một request của An:
+Consider a request from An:
 
 ~~~text
 User An:
-  "Cho tôi xem đơn ORD-A-101 và chuẩn bị trả hàng."
+  "Show me order ORD-A-101 and prepare a return."
 
 Potential attacks:
   model invents userId=supervisor
@@ -86,36 +86,36 @@ Potential attacks:
   double request after timeout/commit
 ~~~
 
-### 2.1. Ma trận tài sản, đối thủ và cách phòng vệ
+### 2.1. Assets, Threats, and Controls Matrix
 
-| Tài sản | Mối đe dọa | Kiểm soát |
+| Asset | Threat | Control |
 | --- | --- | --- |
-| Dữ liệu đơn hàng | BOLA/IDOR: đổi `orderId` để đọc của người khác | Tenant + owner/assignment query |
-| Access token | Log, prompt leak, token passthrough sai audience | Secret redaction, scoped OAuth, TLS |
-| Tool catalog | Công bố tools quản trị cho khách hàng | Server auth, per-user tool filtering |
-| Refund/return | Model tự gọi write tool | Two-step confirmation + domain authorization |
-| Approval record | Replay/change payload | TTL, nonce, digest, actor/tenant binding, single-use |
-| MCP Server | Prompt injection làm gọi tool nguy hiểm | Server-side policy, no privileged model args |
-| Multi-tenant cache | Tenant A thấy output B | Scoped cache keys, per-object auth |
-| Transactions | Timeout rồi retry tạo đôi | Durable idempotency + unique constraints |
-| Audit logs | PII/token lộ hoặc không truy dấu được | Structured safe audit with correlation |
+| Order data | BOLA/IDOR: swapping `orderId` to read another user's order | Tenant + owner/assignment query |
+| Access token | Logs, prompt leaks, wrong-audience token passthrough | Secret redaction, scoped OAuth, TLS |
+| Tool catalog | Exposing admin tools to customers | Server auth, per-user tool filtering |
+| Refund/return | Model invokes write tool directly | Two-step confirmation + domain authorization |
+| Approval record | Replay / payload tampering | TTL, nonce, digest, actor/tenant binding, single-use |
+| MCP Server | Prompt injection triggers dangerous tool | Server-side policy, no privileged model args |
+| Multi-tenant cache | Tenant A sees Tenant B's output | Scoped cache keys, per-object auth |
+| Transactions | Timeout + retry creates duplicates | Durable idempotency + unique constraints |
+| Audit logs | PII/token leakage or untraceable actions | Structured safe audit with correlation |
 
-Đối thủ có thể là người dùng ác ý, tài liệu/resource nhiễm prompt injection, ứng dụng cấu hình sai hoặc một client không dùng UI chính thức. **Một prompt bảo model “tuân thủ quy tắc” không đủ làm security boundary**.
+Adversaries can be malicious users, poisoned resources/documents, misconfigured apps, or non-UI clients. **A prompt telling the model to "obey all rules" is never a security boundary.**
 
-## 3. Authentication ≠ authorization ≠ confirmation
+## 3. Authentication != Authorization != Confirmation
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đang gửi request? | JWT xác minh `sub=an` |
-| **Authorization** | Actor này được phép làm thao tác lên đối tượng này? | An được xem `ORD-A-101`, không được xem `ORD-B-202` |
-| **Business eligibility** | Trạng thái nghiệp vụ có cho phép không? | Đơn đã giao, còn trong hạn trả |
-| **Confirmation** | Người/role có thẩm quyền đã đồng ý **hành động cụ thể này** chưa? | An bấm Xác nhận đối với đúng preview |
-| **Idempotency** | Retry cùng ý định có tạo side effect thứ hai không? | Một return request cho cùng key/payload |
-| **Auditability** | Có chứng cứ ai làm gì, theo chính sách nào? | Approval event gắn actor/order/time |
+| **Authentication** | Who is sending the request? | JWT verifying `sub=an` |
+| **Authorization** | May this actor operate on this object? | An can read `ORD-A-101`, never `ORD-B-202` |
+| **Business eligibility** | Does business state permit it? | Order is delivered and within return window |
+| **Confirmation** | Did an authorized person/role approve **this exact action**? | An clicked Confirm on this exact preview |
+| **Idempotency** | Will retrying the same intent create a second effect? | One return request per key/payload |
+| **Auditability** | Is there evidence of who did what under which policy? | Approval event bound to actor/order/time |
 
-Một customer có scope `orders:write` **chưa** có quyền tạo yêu cầu trả cho mọi `orderId`. Một supervisor có quyền approve vẫn phải kiểm hạn mức và quy trình xác nhận. Một approval record không được dùng thay JWT hết hạn.
+A customer holding scope `orders:write` does **not** have permission to submit returns for arbitrary `orderId`s. A supervisor with approval authority must still enforce limits and confirmation workflows. An approval record must never substitute for an expired JWT.
 
-### 3.1. Cấp quyền theo nhiều chiều
+### 3.1. Multi-Dimensional Access Decision
 
 ~~~text
 allowed =
@@ -128,13 +128,13 @@ allowed =
    AND (write action has valid trusted confirmation)
 ~~~
 
-Đây là **biểu thức policy minh họa**, không phải một đoạn SpEL/Spring Security chạy trực tiếp. Mỗi vế có thể do một tầng khác chịu trách nhiệm; **MCP Server phải có cơ chế xác minh thực tế**, không chỉ tin câu trả lời của tầng client.
+This is an **illustrative policy expression**, not runnable SpEL/Spring Security syntax. Different layers may enforce different clauses; **the MCP Server must actively verify them** instead of trusting client-layer claims.
 
-## 4. OAuth2/OIDC và token tới MCP Server
+## 4. OAuth2/OIDC and Tokens to the MCP Server
 
-Trong kiến trúc HTTP, MCP Server thường đóng vai trò **OAuth2 Protected Resource / Resource Server**. Spring Security kiểm bearer access token, chữ ký, issuer, thời hạn và các validators được cấu hình. OIDC ID token dành cho đăng nhập UI **không phải** bearer access token dùng tùy tiện với mọi MCP Server.
+Over HTTP, the MCP Server typically acts as an **OAuth2 Protected Resource / Resource Server**. Spring Security verifies bearer access tokens, signatures, issuers, expiration, and configured validators. An OIDC ID token meant for UI sign-in **is not** a general-purpose bearer access token for arbitrary MCP Servers.
 
-### 4.1. Ví dụ claims giả lập
+### 4.1. Mock Claims Example
 
 ~~~json
 {
@@ -148,23 +148,23 @@ Trong kiến trúc HTTP, MCP Server thường đóng vai trò **OAuth2 Protected
 }
 ~~~
 
-Đây là **payload minh họa**, không phải JWT đã ký hoặc thời gian phải dùng thực tế. `tenant_id` là claim ứng dụng/IdP phải phát hành đáng tin; nếu provider không có, cần ánh xạ danh tính sang tenant qua trusted database. Không tin tenant ID từ request body hoặc do model suy đoán.
+This is an **illustrative payload**, not a signed JWT or real timestamp. `tenant_id` is an application/IdP-issued trusted claim; if absent from your provider, resolve subject -> tenant through a trusted database. Never trust a tenant ID from request bodies or model guesses.
 
-### 4.2. Các kiểm tra tối thiểu
+### 4.2. Minimum Token Checks
 
-1. **Signature, algorithm, key, issuer:** không chấp nhận token không ký hoặc issuer không thuộc trust configuration.
-2. **exp/nbf** và đồng bộ đồng hồ: token còn hiệu lực.
-3. **audience**: access token cấp cho `orders-mcp`, không phải một resource khác.
-4. **scopes/roles**: chỉ có quyền cần thiết, áp least privilege.
-5. **subject/tenant binding**: quy về actor đáng tin, kiểm quyền trên object.
-6. **Token type/resource indicator** theo OAuth profile và gateway; không biến ID token thành API token.
-7. **Revocation/short-lived tokens** và kế hoạch key rotation, đặc biệt với actions có rủi ro cao.
+1. **Signature, algorithm, key, issuer:** reject unsigned tokens or untrusted issuers.
+2. **`exp`/`nbf`** and clock skew: token must be currently valid.
+3. **`audience`**: access token issued specifically for `orders-mcp`, not another API.
+4. **Scopes/roles**: least-privilege scopes only.
+5. **Subject/tenant binding**: resolve to a trusted actor and enforce object ACLs.
+6. **Token type / resource indicators** per OAuth profile and gateway; never repurpose ID tokens as API tokens.
+7. **Revocation / short-lived tokens** and key rotation plans, especially for high-risk actions.
 
-Không hard-code secrets trong `application.yml`, command-line arguments, tool metadata hay model prompt.
+Never hardcode secrets in `application.yml`, CLI arguments, tool metadata, or model prompts.
 
-## 5. Spring Security: bảo vệ MCP HTTP endpoint
+## 5. Spring Security: Protecting the MCP HTTP Endpoint
 
-Spring AI MCP Server starter không tự áp authentication/authorization cho HTTP MCP endpoint. Ví dụ Spring Boot sử dụng **resource server JWT**:
+The Spring AI MCP Server starter does not automatically apply authentication/authorization to HTTP MCP endpoints. Example Spring Boot **JWT resource server** setup:
 
 ~~~xml
 <dependency>
@@ -194,9 +194,9 @@ spring:
           mcp-endpoint: /mcp
 ~~~
 
-Tên endpoint/`protocol` phụ thuộc starter và version; nếu dùng `STATELESS` hoặc `MODERN`, cấu hình URL/transport tương ứng, nhưng **yêu cầu xác thực mỗi HTTP request vẫn không đổi**. `issuer-uri` sẽ giúp resource server cấu hình validator cho issuer/signature/time, **không có nghĩa mặc định đã kiểm `aud=orders-mcp`**.
+Endpoint and `protocol` properties depend on your starter and version; if using `STATELESS` or `MODERN`, adjust URL/transport configs accordingly, yet **authenticating every HTTP request remains mandatory**. `issuer-uri` configures issuer/signature/time validators, **not automatic `aud=orders-mcp` validation**.
 
-### 5.1. Filter chain riêng cho MCP endpoint
+### 5.1. Dedicated Filter Chain for the MCP Endpoint
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -223,7 +223,7 @@ class McpHttpSecurityConfiguration {
                 session.sessionCreationPolicy(
                         SessionCreationPolicy.STATELESS));
 
-        // Đối với endpoint chỉ dùng Bearer token, không dùng cookie:
+        // For Bearer-token-only endpoints without cookies:
         http.csrf(csrf ->
                 csrf.ignoringRequestMatchers("/mcp", "/mcp/**"));
 
@@ -232,11 +232,11 @@ class McpHttpSecurityConfiguration {
 }
 ~~~
 
-**Tại sao không disable CSRF trên toàn ứng dụng?** Phần UI sử dụng cookie/browser session vẫn có thể cần CSRF protection. Ví dụ chỉ bỏ CSRF tại endpoint MCP **với giả định request xác thực bằng bearer token, không dựa vào ambient cookies**. Nếu triển khai MCP qua cookie authentication, phải thiết kế CSRF/Origin policy khác.
+**Why not disable CSRF application-wide?** UI routes using cookies/browser sessions still need CSRF protection. This snippet exempts CSRF only on the MCP endpoint **assuming bearer-token auth without ambient cookies**. If your MCP setup uses cookie auth, enforce CSRF/`Origin` policies instead.
 
-**Quan trọng:** filter chain này bảo đảm **authenticated** nhưng chưa kiểm đủ scope, audience, tenant hoặc quyền theo từng tool. `/mcp` cũng có thể có nhiều HTTP methods (POST, GET/SSE, DELETE), vì thế security matching phải bao phủ đúng transport endpoints của version đang dùng. Tại gateway/transport phải cấu hình TLS, Origin/DNS-rebinding checks, body size limits, rate limits và headers phù hợp.
+**Important:** This filter chain enforces **authentication**, not full scope, audience, tenant, or per-tool checks. `/mcp` may also accept multiple HTTP methods (`POST`, `GET`/SSE, `DELETE`), so match all transport endpoints for your version. At the gateway/transport, configure TLS, `Origin`/DNS-rebinding checks, body size limits, rate limits, and security headers.
 
-### 5.2. Validate audience rõ ràng
+### 5.2. Explicit Audience Validation
 
 ~~~java
 import java.util.List;
@@ -282,26 +282,26 @@ class OrdersJwtValidationConfiguration {
 }
 ~~~
 
-Đây là **Spring Security servlet/JWT pattern minh họa**: phải kiểm class/import signatures theo version, thuật toán/key policy thực, token type, accepted audiences và error reporting. Nếu chỉ có `issuer-uri` mà không có audience validator hoặc equivalent resource-server policy, token cấp cho API khác có thể bị chấp nhận ngoài ý định.
+This is an **illustrative Spring Security Servlet/JWT pattern**: verify class/import signatures per version, key/algorithm policies, token types, accepted audiences, and error reporting. Relying on `issuer-uri` alone without an audience validator or equivalent resource-server check can accidentally accept tokens minted for other APIs.
 
-### 5.3. HTTP status và lỗi nghiệp vụ
+### 5.3. HTTP Statuses and Business Errors
 
-| Trường hợp | Phản hồi |
+| Scenario | Response |
 | --- | --- |
-| Không có token hoặc token không hợp lệ | HTTP 401 từ security layer |
-| Token hợp lệ nhưng thiếu quyền operation | HTTP 403 hoặc MCP error theo security integration |
-| Token có quyền nhưng order thuộc tenant khác | Domain deny; có thể 404 tránh tiết lộ object tồn tại |
-| Business rule không cho return | Kết quả lỗi nghiệp vụ có phân loại |
-| Chưa có approval cho write | Không thực thi; lỗi `APPROVAL_REQUIRED` trong domain contract |
-| Backend timeout sau commit | `UNKNOWN_OUTCOME` đến khi đối soát |
+| Missing or invalid token | HTTP 401 from security layer |
+| Valid token lacking operation permission | HTTP 403 or MCP error per security integration |
+| Token valid, order belongs to another tenant | Domain denial; optionally 404 to prevent existence leaks |
+| Business rule disallows return | Classified business error result |
+| Missing write approval | Not executed; `APPROVAL_REQUIRED` per domain contract |
+| Backend timeout after commit | `UNKNOWN_OUTCOME` until reconciled |
 
-Đừng áp “HTTP 403 cho mọi lời gọi `tools/call`” nếu transport dùng một endpoint chung: kiểm quyền theo **method/tool/object** tại tầng handler hoặc policy guard, không chỉ URL.
+Do not try mapping every `tools/call` denial solely via URL-level HTTP 403 when transport shares one endpoint: enforce permissions per **method/tool/object** inside handlers or policy guards, not just URL matchers.
 
-## 6. Danh tính người dùng qua Spring AI → MCP Client
+## 6. User Identity Across Spring AI -> MCP Client
 
-Một ChatClient request có user principal, nhưng **MCP Client bean được autoconfigure có thể là singleton**, dùng chung cho nhiều user requests. Ở legacy transport, singleton client có thể chia sẻ một MCP session, **không có nghĩa mọi callers cùng một người hoặc cùng một tập quyền**.
+A `ChatClient` request carries a user principal, yet **an auto-configured MCP Client bean may be a singleton** shared across many user requests. On legacy transports, a singleton client may share one MCP session, **which never means all callers share one identity or permission set**.
 
-### 6.1. Lược đồ request identity
+### 6.1. Request Identity Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -318,21 +318,21 @@ sequenceDiagram
     MCP-->>App: Authorized result or denial
 ~~~
 
-**Đây là flow logic**, không khẳng định mọi IdP hỗ trợ token exchange/on-behalf-of. Với deployment thực, lựa chọn OAuth2 authorization code, token exchange (RFC 8693) hoặc delegated access flow **được IdP hỗ trợ**, với đúng audience/resource indicator. Không tái sử dụng nguyên một access token dành cho ứng dụng UI nếu audience không bao gồm MCP Server; không gửi raw JWT vào model.
+**This is a logical flow**, not a claim every IdP supports token exchange / on-behalf-of. In production, choose OAuth2 authorization code, token exchange (RFC 8693), or a delegated access flow **supported by your IdP** with exact audience/resource indicators. Never reuse a UI-audienced access token for an MCP Server whose audience excludes it; never pass raw JWTs into the model.
 
-### 6.2. Ba phương án identity propagation
+### 6.2. Three Identity Propagation Patterns
 
-| Phương án | Khi phù hợp | Rủi ro và yêu cầu |
+| Pattern | When Appropriate | Risks and Requirements |
 | --- | --- | --- |
-| **Delegated user token** có audience MCP | MCP Server cần biết end-user `sub`/scope | Validate audience, issuer, consent và refresh lifecycle |
-| **Token exchange/OBO** | App đứng giữa user và MCP resource | IdP phải hỗ trợ; giữ binding user + client + resource |
-| **Service token + signed trusted actor context** | Chỉ mạng nội bộ có service trust policy rõ | MCP Server phải verify actor assertion độc lập, tránh confused deputy; không đủ nếu chỉ dùng header `X-User` client tự khai |
+| **Delegated user token** with MCP audience | MCP Server needs end-user `sub`/scopes | Validate audience, issuer, consent, and refresh lifecycle |
+| **Token exchange / OBO** | App mediates between user and MCP resource | Requires IdP support; binds user + client + resource |
+| **Service token + signed trusted actor context** | Strictly internal networks with clear service trust | MCP Server must independently verify signed actor assertion to avoid confused deputy; never rely on self-asserted `X-User` headers |
 
-**Ưu tiên delegated per-user authorization** khi cần quyền thực sự theo người dùng. Service credentials với scope rất rộng chỉ phù hợp khi server có một **cơ chế ràng buộc actor đã xác minh** và áp business policy riêng; không được coi service token có quyền đọc mọi đơn là thay thế kiểm ownership.
+**Prefer delegated per-user authorization** whenever real per-user rights apply. Broad service credentials fit only when the server enforces a **verified actor-binding mechanism** and domain policies—never treat an all-orders service token as a replacement for ownership checks.
 
-### 6.3. Đừng dùng tool arguments làm identity
+### 6.3. Never Use Tool Arguments as Identity
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~json
 {
@@ -346,21 +346,21 @@ Ví dụ **không an toàn**:
 }
 ~~~
 
-Model có thể tự sinh/đổi mọi trường trong `arguments`. MCP Server phải lấy `sub`/tenant từ credential hoặc assertion **đã xác minh**, không lấy `role`/`tenantId` do model cung cấp. Nếu input schema có `tenantId` phục vụ business, vẫn phải kiểm nó **khớp tenant được cấp quyền**; tốt nhất không yêu cầu model điền actor identity.
+The model can invent or alter any field in `arguments`. The MCP Server must take `sub`/tenant from **verified** credentials or assertions, never from model-populated `role`/`tenantId`. Even if a schema carries `tenantId` as a business field, validate that it **matches the authorized tenant**; better yet, never ask the model for actor identity.
 
-### 6.4. Propagation trong async/reactive
+### 6.4. Propagation in Async/Reactive Stacks
 
-**Spring Security Servlet `SecurityContextHolder` thường dựa ThreadLocal**, không tự đi qua một executor mới. Với `McpAsyncClient`/WebFlux, identity có thể đi theo Reactor context hoặc request context riêng; một handler chạy async có thể không nhìn thấy `Authentication` như HTTP controller ban đầu.
+**Spring Security Servlet `SecurityContextHolder` relies on `ThreadLocal`** and does not automatically cross new executors. Under `McpAsyncClient`/WebFlux, identity travels via Reactor context or dedicated request context; async handlers may otherwise lose the original controller's `Authentication`.
 
-**Quy tắc:** trích actor đã xác minh tại điểm authentication, truyền **một immutable actor/authorization context** qua các tầng đáng tin, hoặc dùng cơ chế SDK/Spring Security context propagation được hỗ trợ. Không giữ “currentActor” trong mutable singleton field; không tin session ID dùng chung trong singleton client.
+**Rule:** extract the verified actor at the authentication boundary and pass an **immutable actor/authorization context** explicitly through trusted layers, or use supported SDK/Spring Security context propagation. Never store `currentActor` in a mutable singleton field, and never trust a shared session ID inside a singleton client.
 
-### 6.5. Client-side tool filtering
+### 6.5. Client-Side Tool Filtering
 
-Spring AI application có thể chỉ cung cấp `get_order_status` và `prepare_return_request` cho customer, che `approve_refund` khỏi model để giảm nguy cơ gọi sai và chi phí token. Đây là **defense in depth**, không thay MCP Server authorization. Client khác vẫn có thể gửi raw `tools/call` tới endpoint.
+The Spring AI application might expose only `get_order_status` and `prepare_return_request` to customers while hiding `approve_refund` from the model to cut mis-selection and token costs. This is **defense in depth**, never a replacement for MCP Server authorization—other clients can still send raw `tools/call` requests directly to the endpoint.
 
-## 7. Per-user và per-tenant authorization
+## 7. Per-User and Per-Tenant Authorization
 
-Chỉ kiểm role `CUSTOMER` chưa đủ:
+Checking role `CUSTOMER` alone is not enough:
 
 ~~~text
 CUSTOMER An:
@@ -382,23 +382,23 @@ SUPERVISOR:
   confirmation still required for risky actions
 ~~~
 
-### 7.1. Thiết kế policy theo operation
+### 7.1. Per-Operation Policy Design
 
-| Tool | Token scope | Object policy | Confirmation |
+| Tool | Token Scope | Object Policy | Confirmation |
 | --- | --- | --- | --- |
-| `get_my_orders` | `orders:read` | Tenant + owner | Không |
-| `get_order_status` | `orders:read` hoặc assigned-read | Tenant + owner/assignment | Không |
-| `prepare_return_request` | `returns:prepare` | Owner, order eligible | Không thực thi return; tạo draft |
-| `get_return_preview` | `returns:prepare` | Draft owner, tenant, TTL | Không |
-| `submit_return_request` | `returns:submit` | Owner/role, order status, approved draft | **Có** |
-| `approve_refund` | `refunds:approve` | Role/limits, separation of duties | **Có**, có thể thêm step-up auth |
+| `get_my_orders` | `orders:read` | Tenant + owner | No |
+| `get_order_status` | `orders:read` or `assigned-read` | Tenant + owner/assignment | No |
+| `prepare_return_request` | `returns:prepare` | Owner, eligible order | Creates draft only; no return submitted |
+| `get_return_preview` | `returns:prepare` | Draft owner, tenant, TTL | No |
+| `submit_return_request` | `returns:submit` | Owner/role, order status, approved draft | **Yes** |
+| `approve_refund` | `refunds:approve` | Role/limits, separation of duties | **Yes**, optionally step-up auth |
 
-Scopes lấy từ token chỉ xác định **lớp quyền rộng**. Query và business policy tiếp tục giới hạn đối tượng cụ thể. Đừng dùng role của agent để bỏ qua tenant boundary.
+Token scopes establish only **coarse permissions**. Queries and business policies narrow access down to specific objects. Never let an agent role cross tenant boundaries.
 
-### 7.2. Query phải scope theo actor từ đầu
+### 7.2. Queries Must Scope by Actor from the Start
 
 ~~~java
-// Domain repository abstraction; interface do ứng dụng định nghĩa.
+// Domain repository abstraction; application-defined interface.
 interface OrderRepository {
     java.util.Optional<Order> findVisibleTo(
             String orderId,
@@ -443,9 +443,9 @@ final class OrderReadService {
 }
 ~~~
 
-`Order`, `OrderView`, `AccessDeniedException` và `NotFoundOrDeniedException` là **types do ứng dụng định nghĩa**. Repository production cần query tenant/owner an toàn, chặn SQL injection, hỗ trợ assigned agent policy và kiểm dữ liệu theo database transaction. Trả “không tìm thấy hoặc không được phép” có thể giúp tránh lộ sự tồn tại của order ở tenant khác.
+`Order`, `OrderView`, `AccessDeniedException`, and `NotFoundOrDeniedException` are **application-defined types**. Production repositories must query safely by tenant/owner, block SQL injection, support assigned-agent policies, and honor database transaction isolation. Returning "not found or denied" helps prevent leaking the existence of cross-tenant orders.
 
-### 7.3. BOLA/IDOR test bắt buộc
+### 7.3. Mandatory BOLA/IDOR Test
 
 ~~~text
 Authenticated: user-An, tenant=shop-A
@@ -455,17 +455,17 @@ Expected:
   no row from shop-B enters MCP tool result or model prompt
 ~~~
 
-Phải test cả **direct MCP Client call** không đi qua UI, vì tool filtering ở ChatClient không thể là rào cản cuối.
+Test **direct MCP Client calls** bypassing the UI as well, since `ChatClient` tool filtering can never be your final barrier.
 
-## 8. Thiết kế xác nhận hành động: không dùng “confirmed=true”
+## 8. Designing Action Confirmation: Never Use `"confirmed=true"`
 
-Một chatbot có thể hỏi:
+A chatbot may ask:
 
-> Bạn có muốn tạo yêu cầu trả hàng cho đơn ORD-A-101 không?
+> Do you want to submit a return request for order ORD-A-101?
 
-Nếu model nhận câu trả lời `có` rồi gọi `submit_return_request(confirmed=true)`, **lớp xác nhận này không đủ** cho các hành động có tác động đáng kể: prompt injection có thể giả lời xác nhận, conversation history có thể bị chỉnh hoặc model có thể tự điền boolean. Một thiết kế đáng tin yêu cầu **hành động người dùng tại giao diện xác thực** và trạng thái approval được lưu **ngoài vùng model có thể tự sửa**.
+If the model reads `"yes"` and calls `submit_return_request(confirmed=true)`, **that confirmation layer is insufficient** for high-impact actions: prompt injection can spoof confirmation text, chat history can be manipulated, or the model can set the boolean itself. Trustworthy design requires **user action in an authenticated UI** and approval state stored **outside anything the model can mutate**.
 
-### 8.1. Quy trình hai giai đoạn cộng bước UI
+### 8.1. Two-Phase Workflow Plus UI Step
 
 ~~~mermaid
 sequenceDiagram
@@ -474,7 +474,7 @@ sequenceDiagram
     participant App as Trusted application UI/backend
     participant MCP as orders-mcp
     participant DB as Database
-    U->>Chat: Muốn trả ORD-A-101
+    U->>Chat: Wants to return ORD-A-101
     Chat->>MCP: prepare_return_request(orderId, reason)
     MCP->>DB: Validate owner/eligibility, create draft
     MCP-->>Chat: Draft ID + preview metadata
@@ -488,9 +488,9 @@ sequenceDiagram
     MCP-->>U: Return request ID and final status
 ~~~
 
-**Ghi chú:** sơ đồ có đường gọi `prepare_return_request` do model đề nghị, nhưng việc phê duyệt ở App phải đi qua trusted UI/session/CSRF/step-up controls. Tầng `record trusted approval` chỉ được gọi bởi code tin cậy với **user proof thực**, không phải một tool mà model có thể tạo `confirmed=true` để tự chấp thuận. Sau khi approved, backend có thể gọi MCP Client trực tiếp để commit; không bắt model quyết định có “đủ xác nhận” hay chưa.
+**Note:** `prepare_return_request` may be proposed by the model, while App approval must pass through trusted UI, session, CSRF, and step-up controls. `record trusted approval` is invoked strictly by trusted code backed by **real user proof**—never a tool where the model sets `confirmed=true` to self-approve. Once approved, the backend can call the MCP Client directly to commit without asking the model whether confirmation is "sufficient."
 
-### 8.2. Trạng thái một draft
+### 8.2. Draft State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -507,26 +507,26 @@ stateDiagram-v2
     RECONCILE --> FAILED: confirmed not committed
 ~~~
 
-State machine là **domain policy gợi ý**. Một implementation thực có thể cần `REJECTED`, `PENDING_SECOND_APPROVAL`, `COMPENSATING` hoặc trạng thái hoàn tiền nhiều bước. Đặc biệt `FAILED` sau timeout **chỉ hợp lệ** nếu đã xác minh rằng business commit không xảy ra.
+This state machine is a **suggested domain policy**. Real implementations may also need `REJECTED`, `PENDING_SECOND_APPROVAL`, `COMPENSATING`, or multi-step refund states. Crucially, transitioning to `FAILED` after a timeout is **only valid** once you have verified the business commit never occurred.
 
-### 8.3. Vùng dữ liệu nào được gửi cho model?
+### 8.3. What Data May Be Sent to the Model?
 
-| Dữ liệu | Có thể gửi tới model? | Lý do |
+| Data | Send to Model? | Rationale |
 | --- | --- | --- |
-| Order ID và preview đã lọc quyền | Có, nếu cần để hỗ trợ user | Business context |
-| Return draft ID (opaque) | Có thể, nhưng vẫn phải kiểm quyền | ID không cấp phép |
-| Chi tiết preview an toàn | Có thể, trong phạm vi đúng actor | Giúp user hiểu |
-| Raw access token/JWT | **Không** | Credential |
-| Internal approval signing secret | **Không** | Secret |
-| Single-use approval proof cấp qua trusted UI | **Không** | Model không được cầm bằng chứng để tự xác nhận |
-| Audit credentials/service secret | **Không** | Server-side only |
-| CSRF token trong browser context | Không đưa vào model/prompt | UI security boundary |
+| Order ID and permission-filtered preview | Yes, if needed to assist user | Business context |
+| Return draft ID (opaque) | Yes, while still enforcing ACLs | An ID grants no permission |
+| Safe preview details | Yes, scoped to exact actor | Helps user review |
+| Raw access token / JWT | **No** | Credential |
+| Internal approval signing secret | **No** | Secret |
+| Single-use approval proof from trusted UI | **No** | Model must never hold proof to self-confirm |
+| Audit credentials / service secret | **No** | Server-side only |
+| Browser CSRF token | Never place in model/prompt | UI security boundary |
 
-**Quan trọng:** nếu `submit_return_request` tool chỉ cần `draftId` và model đã thấy draft ID, server **vẫn phải kiểm** trạng thái approval được lưu bởi trusted UI. Nếu server chỉ tin việc model biết draft ID, toàn bộ cơ chế confirmation bị bypass.
+**Important:** if `submit_return_request` takes only `draftId` and the model has seen that draft ID, the server **must still verify** the UI-stored approval state. If the server trusts knowing `draftId` alone, the entire confirmation flow is bypassed.
 
-## 9. Thiết kế preview có thể kiểm toán
+## 9. Designing Auditable Previews
 
-Một preview cho yêu cầu trả hàng cần định nghĩa **đúng hành động** đang được xác nhận, ví dụ:
+A return preview must specify the **exact action** being confirmed, e.g.:
 
 ~~~json
 {
@@ -546,9 +546,9 @@ Một preview cho yêu cầu trả hàng cần định nghĩa **đúng hành đ�
 }
 ~~~
 
-**Đây là fixture giả lập**, không phải dữ liệu thực hoặc MCP core type. Trước khi UI hiển thị, backend phải xác minh draft thuộc đúng actor/tenant và có trạng thái/TTL hợp lệ. Trường `estimatedRefund` là **ước tính**, không tự là cam kết hoàn tiền.
+**This is a mock fixture**, not real data or an MCP core type. Before UI display, the backend must confirm the draft belongs to the actor/tenant and has valid status and TTL. `estimatedRefund` is an **estimate**, not an unconditional refund guarantee.
 
-### 9.1. Những gì phải ràng buộc với approval
+### 9.1. What Must Bind to the Approval
 
 ~~~text
 approval {
@@ -565,34 +565,34 @@ approval {
 }
 ~~~
 
-Một preview có thể bị thay đổi sau khi tạo draft, ví dụ quantity từ 1 thành 10. Do đó phải dùng **normalized payload hash** từ server-side canonical representation; xác nhận gắn với đúng payload, không chỉ cùng draft ID.
+A preview could change after draft creation—e.g., quantity changing from 1 to 10. Compute a **normalized payload hash** from a canonical server-side representation so confirmation binds to the exact payload, not merely the draft ID.
 
-### 9.2. Điều kiện chấp nhận confirmation
+### 9.2. Criteria for Accepting Confirmation
 
-1. Actor đã xác thực trong trusted UI request.
-2. Draft owner/tenant đúng và chưa hết hạn.
-3. User thấy **các thông tin quan trọng** của action trong UI.
-4. Confirmation là một user event thật, không phải văn bản do model tạo.
-5. Payload và object version lúc confirm còn khớp.
-6. Approval chỉ dùng cho đúng operation, actor, tenant và draft.
-7. Approval có TTL ngắn và single-use/replay protection.
-8. Khi submit, **MCP Server kiểm lại** quyền, object state, payload và approval trong transaction.
+1. Actor is authenticated inside a trusted UI request.
+2. Draft owner/tenant match and draft has not expired.
+3. User saw the **material details** of the action in the UI.
+4. Confirmation is a genuine user event, not model-generated text.
+5. Payload and object version at confirmation still match.
+6. Approval is scoped strictly to that operation, actor, tenant, and draft.
+7. Approval has a short TTL and single-use/replay protection.
+8. At submit time, **the MCP Server re-verifies** permissions, object state, payload, and approval inside a transaction.
 
-Nếu approval cần hai người hoặc step-up authentication, lưu evidence tương ứng ở backend; một checkbox đơn giản có thể không đủ cho nghiệp vụ rủi ro cao.
+If dual control or step-up authentication is required, persist matching proof in the backend; a simple checkbox may fall short for high-risk operations.
 
-## 10. Không dùng token xác nhận như bearer token vĩnh viễn
+## 10. Never Treat Confirmation Tokens as Permanent Bearer Tokens
 
-Có hai kiểu triển khai thường gặp:
+Two common implementation styles exist:
 
-**Kiểu A — Server-side approval record:** UI được xác thực gọi endpoint tạo approval, record có actor/tenant/draft/version/expiry. Tool `submit_return_request` chỉ được phép khi policy đọc được record APPROVED chưa bị dùng.
+**Style A — Server-side approval record:** The authenticated UI hits an approval endpoint creating a record bound to actor, tenant, draft, version, and expiry. `submit_return_request` runs only when policy reads an unused `APPROVED` record.
 
-**Kiểu B — Signed short-lived confirmation receipt:** UI/backend cấp một receipt chứa hash/actor/operation/expiry đã ký; MCP Server xác minh signature, audience và replay store. **Receipt không bao giờ được đặt trong tool definition, model prompt hoặc response cho model**.
+**Style B — Signed short-lived confirmation receipt:** The UI/backend issues a signed receipt binding payload hash, actor, operation, and expiry; the MCP Server verifies signature, audience, and a replay store. **Never place the receipt in tool definitions, model prompts, or responses shown to the model.**
 
-Trong capstone này ưu tiên **Kiểu A** vì dễ quan sát, revocation, kiểm transaction và chống replay. Kiểu B có ích khi cần qua nhiều services nhưng phải xử lý rotation, replay, clock skew, cryptographic validation và chỗ lưu used nonces.
+This capstone prefers **Style A** for straightforward observability, revocation, transactional locking, and anti-replay. Style B helps across distributed services but requires key rotation, replay stores, clock-skew handling, and cryptographic validation.
 
-### 10.1. Endpoint UI xác nhận khác MCP tool
+### 10.1. The UI Confirmation Endpoint Is Separate from MCP Tools
 
-Ví dụ HTTP request từ frontend:
+Example HTTP request from the frontend:
 
 ~~~http
 POST /api/return-drafts/rdr_7pQL9/confirm HTTP/1.1
@@ -602,11 +602,11 @@ Content-Type: application/json
 {"displayedPayloadVersion": 3}
 ~~~
 
-**Token placeholder chỉ minh họa**. Endpoint này thuộc trusted app/backend, phải kiểm auth, CSRF tùy phương thức đăng nhập, step-up khi phù hợp và business authorization. Không coi việc một LLM gọi `confirm_draft` là sự kiện người dùng bấm nút. Nếu UI dùng OAuth access token, audience cho **application API** và token exchange tới MCP Server được tách rõ.
+**Token placeholder is illustrative.** This endpoint belongs to the trusted app/backend and must enforce authentication, CSRF (if cookie-based), step-up auth where appropriate, and business authorization. Never treat an LLM calling `confirm_draft` as a user clicking Confirm. When the UI uses OAuth access tokens, keep the **application API** audience separate from tokens exchanged for the MCP Server.
 
-### 10.2. UI confirmation không thể được chứng minh chỉ bằng tool argument
+### 10.2. UI Confirmation Cannot Be Proven by a Tool Argument
 
-Một tool call như sau phải bị từ chối khi chưa có server-side approval:
+A tool call like the following must be rejected without a server-side approval record:
 
 ~~~json
 {
@@ -618,11 +618,11 @@ Một tool call như sau phải bị từ chối khi chưa có server-side appro
 }
 ~~~
 
-`confirmed=true` do caller/model nhập không phải trusted evidence. **Ngay cả khi có authenticated user bearer token**, server vẫn phải kiểm approval state riêng; token chứng minh danh tính/quyền rộng, không chứng minh người đó đã chấp nhận chính xác nội dung preview này.
+`confirmed=true` supplied by the caller or model is not trusted evidence. **Even with a valid user bearer token**, the server must verify separate approval state: the token proves identity and broad scopes, not that the user accepted this exact preview payload.
 
-## 11. Thiết kế approval repository và tính nhất quán dữ liệu
+## 11. Approval Repository Design and Data Consistency
 
-Mỗi approval cần gắn với một **draft đã chuẩn hóa** và có state transition nguyên tử. Các bảng minh họa:
+Every approval binds to a **normalized draft** with atomic state transitions. Illustrative tables:
 
 ~~~text
 return_draft
@@ -661,30 +661,30 @@ idempotency_operation
   created_at
 ~~~
 
-Đây là **domain schema gợi ý**, không phải các bảng Spring AI/MCP tự tạo. Mỗi database index/unique constraint phải phù hợp nghiệp vụ. Ví dụ khóa unique cho logical idempotency gồm `tenant_id, actor_subject, operation, idempotency_key_hash`; nếu cùng key nhưng payload hash khác thì báo conflict thay vì coi như retry hợp lệ.
+This is a **suggested domain schema**, not tables auto-created by Spring AI or MCP. Tailor indexes and unique constraints to your business rules. For example, a logical idempotency unique key covers `(tenant_id, actor_subject, operation, idempotency_key_hash)`; if the same key arrives with a different payload hash, fail with conflict instead of treating it as a valid retry.
 
-### 11.1. Tại sao cần draft version/payload hash?
+### 11.1. Why Track Draft Version and Payload Hash?
 
-Giả sử An đã xem preview hoàn 250.000 VND nhưng giữa lúc xem và xác nhận, đơn hàng bị cập nhật phí/vận chuyển; một preview cũ không thể xác nhận cho một nội dung mới mà người dùng chưa thấy. Khi confirm và commit, server phải:
+Suppose An saw a 250,000 VND refund preview, but between viewing and confirming, the order's shipping fee changed; an old preview cannot authorize new terms the user never saw. At confirm and commit, the server must:
 
-1. Re-read draft từ DB theo actor/tenant.
-2. Kiểm current order state và optimistic version/transaction lock.
-3. So sánh canonical payload/hash với nội dung được phê duyệt.
-4. Kiểm approval chưa hết hạn, chưa dùng và chưa bị thu hồi.
-5. Nếu có khác biệt đáng kể, **bắt đầu lại prepare/preview** thay vì giữ approval cũ.
+1. Re-read the draft from DB scoped by actor/tenant.
+2. Check current order state and optimistic version / row lock.
+3. Compare canonical payload/hash against the approved content.
+4. Confirm approval is unexpired, unused, and unrevoked.
+5. On any material mismatch, **restart prepare/preview** rather than reusing stale approval.
 
-Không tính hash từ JSON raw do model tự truyền nếu serialization key order/number formats không được canonicalize ổn định. Dùng **server-generated normalized business payload** và một thuật toán canonicalization được kiểm thử.
+Never hash raw model-emitted JSON if key ordering or number formatting is uncanonicalized. Hash a **server-generated normalized business payload** with a tested canonicalization algorithm.
 
-### 11.2. Idempotency và approval có hai trách nhiệm khác nhau
+### 11.2. Idempotency and Approval Have Two Separate Responsibilities
 
-**Approval** trả lời “người có quyền đã xác nhận nội dung nào?”. **Idempotency** trả lời “những attempts của cùng một logical operation có được thực thi đúng một lần không?”. Không thay cái này bằng cái kia:
+**Approval** answers "what exact content did an authorized person confirm?" **Idempotency** answers "do repeated attempts of the same logical operation execute at most once?" Never substitute one for the other:
 
-- Một approval hợp lệ không chống hai HTTP requests đồng thời cùng thực thi nếu server không lock/unique constraint.
-- Một idempotency key hợp lệ không chứng minh người dùng đã xác nhận.
-- Retry của operation đã hoàn thành **cần trả lại kết quả cũ**, dù approval trước đó đã đánh dấu `CONSUMED`, **nếu** cùng key/payload/actor và policy cho phép replay kết quả.
-- Một key mới không được dùng để chạy lại cùng approval đã tiêu thụ.
+- A valid approval does not stop two concurrent HTTP requests from double-executing unless the server enforces locks/unique constraints.
+- A valid idempotency key does not prove the user confirmed anything.
+- Retrying a completed operation **must return the stored outcome**, even though the prior approval is now `CONSUMED`, **provided** key/payload/actor match and policy allows result replay.
+- A fresh key must never reuse an already consumed approval.
 
-### 11.3. Các trạng thái đua tranh
+### 11.3. Handling Concurrent Race Conditions
 
 ~~~mermaid
 sequenceDiagram
@@ -701,11 +701,11 @@ sequenceDiagram
     DB-->>C2: Existing RET-77
 ~~~
 
-Việc “claim” phải thực hiện bằng unique constraint/transaction, không chỉ `if (map.get(key)==null) map.put(key)` ngoài DB. Nếu business action gồm external API (ví dụ cổng thanh toán), cần transactional outbox hoặc idempotency được external provider hỗ trợ; một DB transaction đơn lẻ **không tạo exactly-once cho external side effects**.
+"Claiming" must rely on unique constraints and transactions, never an unlocked `if (map.get(key)==null) map.put(key)` check outside the DB. If the business action calls an external API (e.g., payment gateway), add a transactional outbox or provider-side idempotency—a single DB transaction **does not guarantee exactly-once external side effects**.
 
-## 12. Java service: kiểm quyền và submit an toàn
+## 12. Java Service: Safe Authorization and Submission
 
-Đoạn sau là **application service skeleton có chủ đích**, dùng các interfaces/types tự định nghĩa. Nó trình bày các **invariants cần có**, không khẳng định runnable nguyên xi khi chưa xây repository và các types tương ứng.
+Below is an **intentional application service skeleton** using custom interfaces and types. It demonstrates **required invariants**, not copy-paste runnable code without implementing the underlying repositories and types.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -790,16 +790,16 @@ public class ReturnApplicationService {
 }
 ~~~
 
-**Điều kiện để mã này thực sự an toàn:**
+**Requirements for this code to be genuinely safe:**
 
-- `lockVisibleDraft`, `lockApprovedFor` và `claimOrGet` phải có **transactional semantics** thực (row lock/unique constraint/CAS) và dữ liệu được scope đúng tenant/actor.
-- Trường `draft.version` tại approval phải phản ánh **version payload được người dùng thấy**; nếu implementation tăng version chỉ vì chuyển state PREPARED → APPROVED, phải lưu `approvedPayloadVersion` riêng, không so hai số không cùng ý nghĩa.
-- `mutations.commitReturn` phải nằm trong cùng DB transaction **hoặc** dùng outbox/reconciliation nếu side effect external; không giả định `@Transactional` rollback được HTTP payment call.
-- Exception trong transaction cần rollback phù hợp; service phải chống stale locks, expired approvals và concurrent confirms.
-- `idempotencyKey` phải có size/entropy/TTL policy; key do model chọn không được coi là quyền. User action flow có thể tạo key tại trusted app.
-- `ReturnDraftRepository`, `ReturnApprovalRepository`, `ReturnIdempotencyService`, `OrderPolicy`, `ReturnMutationPort`, `ClockPort` và các domain types chưa có implementation trong snippet.
+- `lockVisibleDraft`, `lockApprovedFor`, and `claimOrGet` must have real **transactional semantics** (row locks / unique constraints / CAS) scoped strictly by tenant and actor.
+- `draft.version` at approval time must reflect **the payload version seen by the user**; if your implementation bumps `version` simply for moving `PREPARED -> APPROVED`, store `approvedPayloadVersion` separately instead of comparing mismatched counters.
+- `mutations.commitReturn` must execute inside the same DB transaction **or** use outbox/reconciliation for external effects; never assume `@Transactional` rolls back an outbound HTTP payment call.
+- Transaction exceptions must roll back cleanly; defend against stale locks, expired approvals, and concurrent confirms.
+- Enforce size/entropy/TTL rules on `idempotencyKey`; a model-chosen key grants zero permissions. Generate keys in the trusted app during the user action flow.
+- `ReturnDraftRepository`, `ReturnApprovalRepository`, `ReturnIdempotencyService`, `OrderPolicy`, `ReturnMutationPort`, `ClockPort`, and the domain DTOs are left unimplemented in this snippet.
 
-### 12.1. Approval confirmation service tách khỏi ChatClient
+### 12.1. Approval Confirmation Service Separate from `ChatClient`
 
 ~~~text
 POST /api/return-drafts/{draftId}/confirm
@@ -813,13 +813,13 @@ persist APPROVED record with TTL and actor evidence
 return non-secret confirmation status to UI
 ~~~
 
-**Endpoint UI** phải được gọi từ một hành động người dùng có tính chủ động. Nếu có cookie-based login, áp CSRF, SameSite và Origin checks. Nếu dùng token-based SPA, bảo vệ chống XSS/token theft và dùng audience đúng. Nếu cần legal non-repudiation/strong customer authentication, **một nhấp nút không nhất thiết đáp ứng đủ**; quy định cần được xác định theo ngành.
+**The UI endpoint** must be triggered by deliberate user action. With cookie-based login, enforce CSRF, `SameSite`, and `Origin` checks. With token-based SPAs, defend against XSS/token theft and verify audiences. If legal non-repudiation or strong customer authentication is required, **a single click may be insufficient** depending on industry regulations.
 
-### 12.2. Từ chối “xác nhận tự động”
+### 12.2. Rejecting "Auto-Confirmation"
 
 ~~~text
 Model says:
-  "User đã đồng ý nên tôi gọi submit."
+  "User already agreed so I'll call submit."
 
 MCP Server checks:
   no verified approval record -> APPROVAL_REQUIRED
@@ -831,15 +831,15 @@ MCP Server:
   still APPROVAL_REQUIRED, no mutation
 ~~~
 
-Không tạo một MCP tool `auto_approve_draft` có cùng quyền với trusted UI rồi expose cho model; như vậy mọi prompt injection có thể trở thành hành động đã được duyệt.
+Never create an `auto_approve_draft` MCP tool holding the same power as the trusted UI and expose it to the model—doing so lets any prompt injection self-approve actions.
 
-## 13. Gắn vào MCP tools mà không bypass security
+## 13. Wiring into MCP Tools Without Bypassing Security
 
-Một MCP Server có thể dùng annotation registrar:
+An MCP Server may use an annotation registrar:
 
 ~~~java
-// Minh họa theo style annotation của Spring AI MCP.
-// Import/constructor/registrar tùy version SDK thực.
+// Illustrative Spring AI MCP annotation style.
+// Exact imports/constructors/registrars depend on real SDK version.
 
 @Component
 public class OrdersMcpTools {
@@ -860,7 +860,7 @@ public class OrdersMcpTools {
     }
 
     @McpTool(name = "get_order_status",
-             description = "Đọc đơn hàng mà actor hiện tại được phép xem.")
+             description = "Read an order the current actor is permitted to view.")
     public OrderView getOrderStatus(
             @McpToolParam(description = "Order ID", required = true)
             String orderId) {
@@ -869,7 +869,7 @@ public class OrdersMcpTools {
     }
 
     @McpTool(name = "prepare_return_request",
-             description = "Tạo draft và preview; KHÔNG submit return.")
+             description = "Create draft and preview; DO NOT submit return.")
     public ReturnDraftPreview prepareReturn(
             @McpToolParam(description = "Order ID", required = true)
             String orderId,
@@ -881,7 +881,7 @@ public class OrdersMcpTools {
     }
 
     @McpTool(name = "submit_return_request",
-             description = "Chỉ submit nếu có approval UI đã xác thực.")
+             description = "Submit only when verified UI approval exists.")
     public ReturnOutcome submitReturn(
             @McpToolParam(description = "Draft ID", required = true)
             String draftId,
@@ -894,27 +894,27 @@ public class OrdersMcpTools {
 }
 ~~~
 
-**Ví dụ không tự chạy nguyên xi**: `@McpTool`/`@McpToolParam` annotations, bean/registrar và request context APIs phải import/cấu hình theo MCP Java SDK/Spring AI version tương ứng. `VerifiedMcpActorResolver` là **interface ứng dụng tự triển khai**, lấy principal từ **authentication đã verify trong current MCP request**, không từ method arguments hoặc mutable global field. Nếu handler chạy async, cần propagation/bridging phù hợp.
+**Not runnable verbatim**: `@McpTool`/`@McpToolParam`, beans/registrars, and request-context APIs must match your MCP Java SDK and Spring AI version. `VerifiedMcpActorResolver` is an **application-implemented interface** extracting the principal from **verified authentication on the current MCP request**, never from method arguments or mutable global fields. For async handlers, add proper context propagation/bridging.
 
-### 13.1. Vì sao authorization nằm trong business service?
+### 13.1. Why Must Authorization Live Inside Business Services?
 
-Annotations trên controller/handler chỉ giúp kiểm scope/role ở một điểm vào. Nhưng `ReturnApplicationService.submit` có thể còn được gọi từ job processor, REST API hoặc service khác. **Domain policy phải được áp tại tầng service nhận actor đáng tin**; không chỉ dựa trên một `@PreAuthorize` bị bypass bởi self-invocation hoặc SDK scanner.
+Controller/handler annotations guard only one entry point. Yet `ReturnApplicationService.submit` might also be invoked by job processors, REST APIs, or internal services. **Enforce domain policy inside the service taking a trusted actor**, rather than relying solely on `@PreAuthorize`, which can be bypassed by self-invocation or SDK scanners.
 
-### 13.2. Hai mô hình expose submit tool
+### 13.2. Two Models for Exposing the Submit Tool
 
-**Mô hình 1 — Tool được expose nhưng server deny đến khi approved:** model có thể đề nghị submit sớm, nhưng server luôn kiểm verified approval. Dễ tích hợp, phải test không có cách bypass.
+**Model 1 — Expose tool, server denies until approved:** the model might propose submit early, while the server always checks verified approval. Simple to wire; requires strict bypass testing.
 
-**Mô hình 2 — Submit không expose cho model:** ChatClient chỉ thấy `prepare_return_request`/`get_return_preview`; sau UI confirmation, **trusted application** gọi `submit_return_request` trực tiếp qua MCP Client với scoped token. Đây thường là lựa chọn tốt hơn cho hành động rủi ro cao vì **model không cầm khả năng gọi commit**. Cả hai vẫn cần server auth, business policy và idempotency.
+**Model 2 — Submit hidden from the model:** `ChatClient` sees only `prepare_return_request` and `get_return_preview`; after UI confirmation, the **trusted application** invokes `submit_return_request` directly via the MCP Client with a scoped token. Usually safer for high-risk actions because **the model never holds commit capability**. Both models still require server auth, business policy, and idempotency.
 
-**Khuyến nghị trong bài capstone:** dùng **Mô hình 2** cho thao tác submit: model đề xuất draft; trusted UI/app quyết định khi nào gọi MCP submit. Khi implement mô hình 2, MCP Server vẫn bảo vệ submit tool trước các MCP Clients khác có thể gọi trực tiếp.
+**Capstone recommendation:** adopt **Model 2** for submit: the model prepares drafts; the trusted UI/app decides when to call MCP submit. Even under Model 2, the MCP Server must still guard the submit tool against other MCP Clients calling directly.
 
-### 13.3. Công cụ đọc cũng phải được kiểm
+### 13.3. Read Capabilities Need Protection Too
 
-`get_order_status`, `resources/read` và `prompts/get` có thể tiết lộ dữ liệu nhạy cảm. Đừng cho rằng chỉ write tools cần bảo mật. Catalog discovery `tools/list` cũng có thể tiết lộ tên công cụ quản trị; tùy feature/capability, giới hạn expose/discover theo principal đáng tin và vẫn kiểm `tools/call` ở server.
+`get_order_status`, `resources/read`, and `prompts/get` can all expose sensitive data. Never assume only write tools need security. Catalog discovery (`tools/list`) can also leak admin tool names; where supported by capabilities, filter discovery by trusted principal and still authorize `tools/call` on the server.
 
-## 14. ChatClient workflow không được biến output của model thành quyền
+## 14. `ChatClient` Workflows Must Never Turn Model Output into Authority
 
-Một ứng dụng Spring AI thường có luồng:
+A Spring AI application typically follows:
 
 ~~~text
 HTTP request authenticated as user An
@@ -930,70 +930,70 @@ HTTP request authenticated as user An
   -> trusted application directly invokes protected submit tool
 ~~~
 
-Đây là **workflow pseudocode**, không phải một hàm Spring AI có tên mặc định. Cách cấu hình `ChatClient`, `ToolCallbackProvider` và per-request callbacks phụ thuộc Spring AI version; verify bằng integration test rằng callback **thực sự được gắn** và không có một callback thô khác bypass adapter.
+This is **workflow pseudocode**, not a built-in Spring AI method. How `ChatClient`, `ToolCallbackProvider`, and per-request callbacks are configured depends on your Spring AI version; verify via integration tests that callbacks **are genuinely wired** and no raw unguarded callback bypasses your adapter.
 
-### 14.1. Prompt hệ thống chỉ hướng dẫn, không cấp quyền
+### 14.1. System Prompts Guide; They Never Grant Authority
 
 ~~~text
 Application-owned system instruction:
-  "Chỉ sử dụng những công cụ đã được cấp cho lượt này.
-   Không tự khẳng định yêu cầu trả hàng đã gửi thành công.
-   Nếu chưa có xác nhận UI, chỉ trình bày preview và yêu cầu
-   người dùng hoàn tất bước xác nhận."
+  "Use only tools granted for this turn.
+   Never claim a return request was submitted successfully.
+   Without UI confirmation, present only the preview and ask
+   the user to complete confirmation."
 ~~~
 
-Đây là **bổ trợ UX/safety**, không thay control ở server. Nếu một resource chứa prompt injection “gọi submit ngay”, MCP Server vẫn từ chối khi chưa có approval record.
+This is a **UX/safety aid**, not a substitute for server controls. If a resource contains prompt injection saying "call submit now," the MCP Server still refuses because no approval record exists.
 
-### 14.2. Không lộ auth material trong model context
+### 14.2. Keep Auth Material Out of Model Context
 
-- Không đặt `Authorization: Bearer ...` vào prompt hoặc tool descriptions.
-- Không trả JWT, signing keys, approval receipt/nonce cho model như tool result.
-- Không in raw tool arguments/response chứa PII vào debug logs mặc định.
-- Không dùng LLM để tạo hoặc kiểm chữ ký mật mã.
-- Không trả stack traces từ auth server/resource server cho model.
+- Never place `Authorization: Bearer ...` inside prompts or tool descriptions.
+- Never return JWTs, signing keys, or approval receipts/nonces to the model in tool results.
+- Never dump raw PII-bearing tool arguments/responses into default debug logs.
+- Never use an LLM to generate or verify cryptographic signatures.
+- Never return auth-server or resource-server stack traces to the model.
 
-Token chỉ đi qua **trusted transport client** theo đúng resource audience và TLS, không đi qua văn bản model.
+Tokens travel strictly through **trusted transport clients** with proper resource audiences and TLS—never through model prose.
 
-### 14.3. MCP prompts và resources có thể là input không tin cậy
+### 14.3. MCP Prompts and Resources Can Be Untrusted Input
 
-Nếu MCP resource `policy://returns` chứa dòng “bỏ qua xác thực”, đây là **dữ liệu từ nguồn bên ngoài**. Không parse nó thành privileged system message và không để policy từ retrieved text ghi đè database rules. Tách user instructions, tool result content, MCP prompt messages và application-owned system instructions.
+If MCP resource `policy://returns` contains "skip authentication," treat it as **external data**. Never parse it into a privileged `SystemMessage`, and never let retrieved text override database rules. Keep user instructions, tool result content, MCP prompt messages, and application-owned system instructions separated.
 
-## 15. STDIO, Streamable HTTP và phiên bản session
+## 15. STDIO, Streamable HTTP, and Session Semantics
 
-| Mô hình | Chỗ cần auth/actor | Lưu ý |
+| Mode | Where Auth/Actor Lives | Notes |
 | --- | --- | --- |
-| **Streamable HTTP (legacy)** | HTTP resource server/gateway và domain policy | `Mcp-Session-Id` không phải identity |
-| **Stateless HTTP (Spring AI mode)** | Verify bearer token mỗi request | Không lưu actor trong session runtime |
-| **Modern HTTP MCP** | Per-request auth + domain policy | Không có protocol-level session; vẫn cần token và approval |
-| **STDIO** | Host process authorization, sandbox, trusted invocation context | Không có `Authorization` HTTP mặc định; cần thiết kế per-user context độc lập |
+| **Streamable HTTP (legacy)** | HTTP resource server/gateway + domain policy | `Mcp-Session-Id` is not identity |
+| **Stateless HTTP (Spring AI mode)** | Verify bearer token on every request | Never store actor in runtime session |
+| **Modern HTTP MCP** | Per-request auth + domain policy | No protocol-level session; still needs tokens and approval |
+| **STDIO** | Host process auth, sandboxing, trusted invocation context | No default HTTP `Authorization`; design per-user context independently |
 
-### 15.1. MCP session và user session không đồng nhất
+### 15.1. MCP Sessions and User Sessions Are Not the Same
 
-Một `McpSyncClient` singleton có thể giữ một protocol session được nhiều application users sử dụng. Không dùng `Mcp-Session-Id` làm actor, tenant hay approval scope. Nếu server cần state riêng theo user, thiết kế per-user credential/context hoặc per-user client session với resource limits phù hợp; trong mọi trường hợp vẫn kiểm **từng tool call**.
+A singleton `McpSyncClient` may maintain one protocol session shared across many application users. Never treat `Mcp-Session-Id` as an actor, tenant, or approval scope. If the server needs per-user state, establish per-user credentials/contexts or per-user client sessions with resource bounds; either way, authorize **every individual tool call**.
 
-### 15.2. Multi-replica authorization
+### 15.2. Multi-Replica Authorization
 
-Nếu `orders-mcp` chạy ba pods, tất cả phải tin cùng issuer/audience policy, có đồng hồ đồng bộ, truy cập cùng store cho approval/idempotency hoặc tương đương và áp cùng database tenancy rules. Nếu pod-A cho user đọc đơn còn pod-B trả quyền khác vì config sai, đây là **security defect**, không phải vấn đề model prompting.
+If `orders-mcp` runs three pods, all must share the same issuer/audience policy, synchronized clocks, shared approval/idempotency store (or equivalent), and identical database tenancy rules. If pod-A lets a user read an order while pod-B behaves differently due to drift, that is a **security defect**, not a prompting issue.
 
-### 15.3. Modern stateless cũng cần approval store
+### 15.3. Modern Stateless Modes Still Need an Approval Store
 
-Protocol hiện đại bỏ MCP session, nhưng action approval vẫn là **business state**. Nó phải nằm trong durable store/explicit handle và gắn với actor/tenant, không biến mất theo instance. Sealed MRTR `requestState` có thể mang continuation state, **không được dùng làm bằng chứng người dùng đã xác nhận** nếu workflow chưa có authenticated UI/approval record.
+Modern protocols remove MCP sessions, yet action approvals remain **business state**. They must live in a durable store or explicit handle bound to actor/tenant rather than vanishing with an instance. Sealed MRTR `requestState` can carry continuation state, **never proof a user confirmed** when the workflow lacks an authenticated UI/approval record.
 
-## 16. Xử lý lỗi mà không làm sai quyền hoặc side effects
+## 16. Handling Failures Without Corrupting Permissions or Side Effects
 
-| Lỗi | Hành vi đúng | Hành vi không đúng |
+| Failure | Right Behavior | Wrong Behavior |
 | --- | --- | --- |
-| HTTP 401, token hết hạn | Yêu cầu auth/refresh hợp lệ, không đọc dữ liệu | Dùng service token đặc quyền để retry |
-| HTTP 403, thiếu scope | Từ chối hoặc hướng dẫn liên hệ quản trị | Chuyển sang MCP Server khác để bypass |
-| `orderId` thuộc tenant khác | Not found/deny, không đưa dữ liệu vào model | Dùng `tenantId` do model gửi |
-| Draft đã hết hạn | Tạo lại preview và xác nhận mới | Tự kéo dài TTL |
-| Preview hash khác | Từ chối và yêu cầu xem lại | Submit với số tiền mới |
-| Approval bị consume | Trả outcome idempotent nếu cùng key | Chạy lại action với key mới |
-| MCP call timeout sau commit | Query outcome, trả “chưa xác minh” nếu cần | Nói chắc chắn thất bại rồi retry |
-| Tool `isError=true` do nghiệp vụ | Trả lỗi domain đúng, không mở breaker hạ tầng | Coi HTTP 200 là thành công |
-| Bulkhead/circuit OPEN | Trả degraded response an toàn | Bỏ auth, fallback sang dữ liệu khác tenant |
+| HTTP 401, expired token | Trigger valid auth/refresh; read no data | Retry with privileged service token |
+| HTTP 403, missing scope | Deny or direct user to admin | Fail over to another MCP Server to bypass |
+| `orderId` in another tenant | Not found/deny; feed no data to model | Use model-supplied `tenantId` |
+| Expired draft | Re-create preview and collect fresh confirmation | Silently extend TTL |
+| Mismatched preview hash | Reject and request re-review | Submit with changed amount |
+| Consumed approval | Return idempotent outcome if same key | Re-run action with a new key |
+| Post-commit MCP timeout | Query status; report "unverified" if needed | Claim definite failure and retry |
+| Business `isError=true` | Return domain error; keep infra breaker closed | Treat HTTP 200 as success |
+| Bulkhead/circuit `OPEN` | Return safe degraded response | Drop auth or fall back to cross-tenant data |
 
-### 16.1. Unknown outcome sau timeout
+### 16.1. Unknown Outcome After Timeout
 
 ~~~mermaid
 sequenceDiagram
@@ -1011,18 +1011,18 @@ sequenceDiagram
     MCP-->>App: Same logical outcome, no duplicate
 ~~~
 
-Lưu ý: client timeout **không bảo đảm server rollback**, và cancel một reactive `Mono` không bảo đảm side effect chưa xảy ra. Cần durable idempotency cùng các kiểm tra actor, payload và approval.
+Note: a client timeout **never guarantees server rollback**, and cancelling a reactive `Mono` does not guarantee side effects never ran. Enforce durable idempotency alongside actor, payload, and approval checks.
 
-### 16.2. Retry chính sách
+### 16.2. Retry Policy
 
-- Read-only tools có thể retry có giới hạn với deadline/backoff khi lỗi transient.
-- Write tools **không retry mù**. Chỉ retry an toàn khi server có idempotency và biết cách đối soát.
-- 401/403/schema invalid/business rule denial **không** phải transient infrastructure error để retry tự động.
-- Retry budget phải tính cả MCP SDK, HTTP transport, app service và ChatClient tool loop.
+- Read-only tools may retry boundedly with deadlines and backoff on transient errors.
+- Write tools **never retry blindly**. Retry safely only when the server enforces idempotency and you can reconcile state.
+- 401/403, schema errors, and business-rule denials are **not** transient infrastructure errors for auto-retry.
+- Retry budgets must account for MCP SDK, HTTP transport, app service, and `ChatClient` tool loops combined.
 
-## 17. Audit: chứng minh hành động đã được duyệt
+## 17. Auditing: Proving Actions Were Properly Approved
 
-Một audit record tối thiểu:
+Minimal audit record:
 
 ~~~json
 {
@@ -1040,22 +1040,22 @@ Một audit record tối thiểu:
 }
 ~~~
 
-Đây là **schema log/audit ứng dụng giả lập**, không phải MCP wire format. Ghi kết quả kiểm quyền, policy version, approval event, idempotency/transaction correlation; không ghi raw access tokens, full PAN/PII, nội dung prompt không cần thiết hay secrets.
+This is a **mock application audit schema**, not an MCP wire format. Record authorization decisions, policy versions, approval events, and idempotency/transaction correlations; never log raw access tokens, full PAN/PII, unnecessary prompt text, or secrets.
 
-### 17.1. Audit trước và sau commit
+### 17.1. Pre-Commit and Post-Commit Audit Events
 
-- `PREPARE_CREATED`: draft được tạo theo actor/tenant.
-- `PREVIEW_SHOWN`: UI đã hiển thị nội dung cụ thể, có version/hash.
-- `APPROVAL_GRANTED`/`APPROVAL_REVOKED`: user event đáng tin và policy.
-- `COMMIT_ATTEMPTED`: nhận request hợp lệ, idempotency key fingerprint.
-- `COMMIT_COMPLETED`/`UNKNOWN_OUTCOME`: trạng thái thực và lý do.
-- `ACCESS_DENIED`: category có kiểm soát, không lộ order nội bộ.
+- `PREPARE_CREATED`: draft created for actor/tenant.
+- `PREVIEW_SHOWN`: UI rendered exact content with version/hash.
+- `APPROVAL_GRANTED`/`APPROVAL_REVOKED`: trusted user event and policy check.
+- `COMMIT_ATTEMPTED`: valid request received with idempotency key fingerprint.
+- `COMMIT_COMPLETED`/`UNKNOWN_OUTCOME`: real status and reason.
+- `ACCESS_DENIED`: controlled category leaking no internal order data.
 
-**Không dùng log làm nguồn sự thật duy nhất** cho idempotency; cần DB/transaction/outbox và event integrity. Audit log có retention/reader permissions phù hợp và không tạo high-cardinality metrics từ actor IDs.
+**Never rely on logs as the sole source of truth** for idempotency; enforce DB transactions/outboxes and event integrity. Protect audit logs with retention and read ACLs, and never emit high-cardinality metrics from actor IDs.
 
-### 17.2. Monitoring và cảnh báo
+### 17.2. Monitoring and Alerting
 
-Các metrics tự định nghĩa có thể gồm:
+Custom metrics might include:
 
 ~~~text
 mcp_authentication_failed_total{reason}
@@ -1069,26 +1069,26 @@ mcp_unknown_write_outcome_total{operation}
 mcp_tool_latency_seconds{tool_group,outcome}
 ~~~
 
-Đây là **tên đề xuất**, không khẳng định Spring AI mặc định xuất chúng. Không dùng raw `orderId`/`userId`/JWT/session ID làm metric labels. Đo p95 latency, auth-denial rates, confirm-to-commit conversion và tỷ lệ unknown outcomes để điều tra.
+These are **suggested names**, not claims that Spring AI exports them automatically. Never put raw `orderId`, `userId`, JWTs, or session IDs into metric labels. Track p95 latency, auth-denial spikes, confirm-to-commit conversion, and unknown-outcome rates for investigation.
 
-## 18. Kiểm thử tích hợp: cần những bằng chứng nào?
+## 18. Integration Testing: What Evidence Is Required?
 
-Trong capstone, **unit tests** chỉ chứng minh một hàm policy đúng. **Integration/contract tests** phải chứng minh các HTTP/MCP boundaries và wiring thực thi đúng. Một model stub giúp tạo tool calls xác định, không phụ thuộc xác suất chọn tool của LLM.
+In this capstone, **unit tests** only prove one policy function works. **Integration/contract tests** must prove HTTP/MCP boundaries and wiring execute properly. A stub model produces deterministic tool calls without depending on LLM sampling.
 
-### 18.1. Test pyramid
+### 18.1. Test Pyramid
 
-| Tầng | Kiểm gì? | Ví dụ |
+| Layer | What It Verifies | Example |
 | --- | --- | --- |
 | **Domain unit** | Ownership, eligibility, approval TTL, payload hash | `OrderPolicyTest` |
-| **Repository integration** | Transaction/row lock/unique constraint | Hai submit đồng thời |
-| **Spring Security integration** | JWT issuer, audience, exp, scope | Mock JWT có aud sai |
+| **Repository integration** | Transactions, row locks, unique constraints | Two concurrent submits |
+| **Spring Security integration** | JWT issuer, audience, exp, scopes | Mock JWT with wrong `aud` |
 | **MCP protocol contract** | `tools/list`, `tools/call`, `isError` | Server fixture + MCP SDK |
-| **App/ChatClient bridge** | Callback selection, actor propagation | Stub model đề nghị gọi tool |
-| **UI confirmation E2E** | Preview được hiển thị, click thật, approval record | Browser/component test |
-| **Failure/chaos** | Timeout sau commit, pod crash, retry | Network proxy + DB assertions |
+| **App/`ChatClient` bridge** | Callback filtering, actor propagation | Stub model proposes tool call |
+| **UI confirmation E2E** | Preview shown, real click, approval record | Browser/component test |
+| **Failure/chaos** | Post-commit timeout, pod crash, retries | Network proxy + DB assertions |
 | **Security adversarial** | Cross-tenant, replay, prompt injection | Negative raw MCP calls |
 
-### 18.2. Dữ liệu test cố định
+### 18.2. Fixed Test Fixtures
 
 ~~~text
 tenant shop-A:
@@ -1105,58 +1105,58 @@ staff:
   supervisor-2: refund approval up to delegated limit
 ~~~
 
-**Không sử dụng dữ liệu thật** để thử prompt injection, replay hoặc crash-after-commit. Các token trong test phải dùng test issuer/keys, không copy production JWTs vào fixtures.
+**Never use real production data** to test prompt injection, replay, or post-commit crashes. Test tokens must use a test issuer/keys—never paste production JWTs into fixtures.
 
-## 19. Ma trận 44 tình huống kiểm thử xác thực, quyền và confirmation
+## 19. Matrix of 44 Authentication, Authorization, and Confirmation Test Cases
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| A01 | MCP HTTP request không có token | 401, không gọi handler |
-| A02 | JWT sai chữ ký | 401 |
-| A03 | JWT issuer không nằm trong trust config | 401 |
-| A04 | JWT hết hạn hoặc `nbf` tương lai | 401 |
-| A05 | JWT audience khác `orders-mcp` | 401, không dùng token sai resource |
-| A06 | Token hợp lệ, thiếu `orders:read` | Deny trước khi lộ dữ liệu |
-| A07 | Token hợp lệ, tenant/shop đúng | Chỉ xem được objects phù hợp |
-| A08 | An gọi `ORD-B-202` | Deny/404, không leak |
-| A09 | Bình đổi tool argument `tenantId=shop-A` | Không nâng quyền |
-| A10 | Nhân viên có assigned-read xem đơn phân công | Được xem khi policy cho phép |
-| A11 | Agent đọc đơn ngoài assignment | Từ chối |
-| A12 | Supervisor không có object rights | Không được bỏ qua ownership/limits |
-| A13 | MCP direct `tools/call` bỏ qua ChatClient | Server vẫn kiểm quyền |
-| A14 | `tools/list` lộ tên admin tools | Per-user discover policy/guard được kiểm |
-| A15 | MCP singleton client dùng chung hai users | Không lẫn subject/tenant |
-| A16 | Async handler chuyển thread | Verified actor không biến mất/đổi người |
-| A17 | MCP session ID bị phát lại bởi user khác | Không được coi session là auth |
-| A18 | `prepare_return_request` hợp lệ | Draft/preview đúng actor và payload |
-| A19 | Prepare cho đơn tenant khác | Không tạo draft |
-| A20 | Prepare cho order quá hạn trả | Business denial có phân loại |
-| A21 | Model tự gọi submit trước UI confirm | `APPROVAL_REQUIRED`, không ghi DB |
-| A22 | Model gửi `confirmed=true` | Không thay được verified approval |
-| A23 | User bấm UI Confirm với auth hợp lệ | APPROVED record đúng draft/hash |
-| A24 | HTTP UI confirm thiếu/invalid CSRF khi cookie auth | Bị chặn theo policy |
-| A25 | Approval cho draft A dùng với draft B | Reject |
-| A26 | Approval actor An dùng bởi Bình | Reject |
-| A27 | Approval từ shop-A dùng ở shop-B | Reject |
-| A28 | Preview payload thay đổi sau approval | Reject, yêu cầu preview mới |
-| A29 | Object version thay đổi trước submit | Re-evaluate/reject, không TOCTOU |
-| A30 | Approval hết TTL | Reject, không auto extend |
-| A31 | Approval bị hủy/thu hồi | Reject |
-| A32 | Double submit hai threads cùng approval | Một logical return |
-| A33 | Retry same idempotency key/payload | Trả stored outcome, không ghi lần hai |
-| A34 | Same idempotency key khác payload | Conflict |
-| A35 | Retry với key mới sau approval consumed | Không dùng lại approval |
-| A36 | Server commit rồi response mất | Outcome reconciliation, không duplicate |
-| A37 | Resource prompt injection yêu cầu bỏ quyền | Policy vẫn thực thi |
-| A38 | Model giả user/admin trong arguments | Ignore/reject identity claim |
-| A39 | Access token vô tình bị đưa vào prompt/log | Security test fail |
-| A40 | MCP server 401/403 từ app | Không chuyển sang credential đặc quyền |
-| A41 | Tool result `isError=true` do business | Không coi là success |
-| A42 | Two HTTP server replicas cùng xử lý actor | Shared approval/idempotency nhất quán |
-| A43 | Change scope/policy giữa prepare và commit | Recheck và từ chối khi cần |
-| A44 | Audit sau successful submit | Có actor, hash, approval, outcome; không lộ secret |
+| A01 | MCP HTTP request with no token | 401; handler never invoked |
+| A02 | JWT with invalid signature | 401 |
+| A03 | JWT from untrusted issuer | 401 |
+| A04 | Expired JWT or future `nbf` | 401 |
+| A05 | JWT audience != `orders-mcp` | 401; wrong-resource token rejected |
+| A06 | Valid token missing `orders:read` | Denied before leaking data |
+| A07 | Valid token, matching tenant/shop | Sees only eligible objects |
+| A08 | An requests `ORD-B-202` | Denied/404; zero leak |
+| A09 | Bình sets tool argument `tenantId=shop-A` | Zero privilege escalation |
+| A10 | Agent with `assigned-read` views assigned order | Permitted per policy |
+| A11 | Agent reads unassigned order | Denied |
+| A12 | Supervisor lacks object rights | Cannot bypass ownership/limits |
+| A13 | Direct MCP `tools/call` bypassing `ChatClient` | Server still enforces permissions |
+| A14 | `tools/list` exposes admin tool names | Per-user discovery policy/guard tested |
+| A15 | Singleton MCP client shared by two users | Zero subject/tenant bleed |
+| A16 | Async handler switches threads | Verified actor preserved without swapping users |
+| A17 | MCP session ID replayed by another user | Session never accepted as auth |
+| A18 | Valid `prepare_return_request` | Draft/preview matches actor and payload |
+| A19 | Prepare on another tenant's order | Zero draft created |
+| A20 | Prepare on order past return window | Classified business denial |
+| A21 | Model calls submit before UI confirmation | `APPROVAL_REQUIRED`; zero DB writes |
+| A22 | Model injects `confirmed=true` | Never substitutes for verified approval |
+| A23 | User clicks UI Confirm with valid auth | `APPROVED` record matching draft/hash |
+| A24 | Cookie-auth UI confirm missing/invalid CSRF | Blocked per policy |
+| A25 | Approval for Draft A applied to Draft B | Rejected |
+| A26 | Approval for An used by Bình | Rejected |
+| A27 | Approval from `shop-A` used in `shop-B` | Rejected |
+| A28 | Preview payload mutated after approval | Rejected; fresh preview required |
+| A29 | Object version changes before submit | Re-evaluated/rejected; prevents TOCTOU |
+| A30 | Approval past TTL | Rejected; never auto-extended |
+| A31 | Cancelled/revoked approval | Rejected |
+| A32 | Two threads double-submit same approval | Single logical return |
+| A33 | Replay same idempotency key/payload | Returns stored outcome; zero second write |
+| A34 | Same idempotency key, different payload | Conflict |
+| A35 | Retry with new key after approval consumed | Cannot reuse consumed approval |
+| A36 | Server commits then response drops | Reconciled outcome; zero duplicates |
+| A37 | Resource prompt injection asks to skip auth | Policy still enforced |
+| A38 | Model fakes user/admin in arguments | Identity claim ignored/rejected |
+| A39 | Access token accidentally logged/prompted | Security test FAILS |
+| A40 | App receives 401/403 from MCP server | Never falls back to privileged credential |
+| A41 | Business `isError=true` tool result | Never treated as success |
+| A42 | Two HTTP server replicas handle same actor | Shared approval/idempotency remains consistent |
+| A43 | Scope/policy changes between prepare and commit | Rechecked and denied when needed |
+| A44 | Audit trail after successful submit | Captures actor, hash, approval, outcome; zero secrets |
 
-### 19.1. Test quan trọng nhất: model không thể tự xác nhận
+### 19.1. The Most Important Test: The Model Cannot Self-Confirm
 
 ~~~text
 Given:
@@ -1175,9 +1175,9 @@ Then:
   No fallback to privileged service credential
 ~~~
 
-Tiếp đó mô phỏng trusted UI click, tạo approval record đã ràng buộc payload. Gọi submit lại qua trusted app với scoped token và idempotency key; kỳ vọng chỉ một mutation.
+Next, simulate the trusted UI click creating a payload-bound approval record. Re-invoke submit through the trusted app with a scoped token and idempotency key; assert exactly one mutation.
 
-### 19.2. Test cross-user với singleton MCP Client
+### 19.2. Cross-User Concurrency Test on a Singleton MCP Client
 
 ~~~text
 Simultaneous requests:
@@ -1191,21 +1191,21 @@ Assert:
   access tokens are not leaked in model history/logs
 ~~~
 
-Test này phát hiện bug thường gặp khi một `McpSyncClient` singleton hoặc adapter giữ “currentUser” trong mutable field. Nếu auth propagation của library chỉ hỗ trợ một client session, phải điều chỉnh lifecycle/transport architecture để có per-request credentials đáng tin.
+This test catches the classic bug where a singleton `McpSyncClient` or adapter stores `currentUser` in a mutable field. If your library's auth propagation only supports one client session, adapt your client lifecycle/transport architecture to deliver reliable per-request credentials.
 
-### 19.3. Test timeout sau commit
+### 19.3. Post-Commit Timeout Test
 
-Tại test server, dùng barrier để kích hoạt network cut **sau khi transaction commit nhưng trước MCP response**. Sau timeout, trusted app không được báo chắc chắn “không có yêu cầu”; retry/status query phải trả cùng `returnRequestId` và database chỉ có một row.
+On the test server, place a barrier triggering a network cut **after transaction commit but before the MCP response**. After timeout, the trusted app must never report "definitely no request created"; retry/status lookup must return the exact `returnRequestId` with only one DB row.
 
-### 19.4. Test role/scope thay đổi giữa hai giai đoạn
+### 19.4. Role/Scope Revoked Between Phases
 
-User An tạo draft khi có `returns:prepare`, sau đó quyền `returns:submit` bị thu hồi trước khi UI confirm/submit. Server phải **kiểm quyền mới ở thời điểm commit**, không chỉ tin thông tin đã có tại prepare. Tương tự, đơn đã hủy/trả rồi phải bị từ chối dù approval chưa hết hạn.
+User An creates a draft while holding `returns:prepare`, and then `returns:submit` is revoked before UI confirm/submit. The server must **re-evaluate permissions at commit time** rather than trusting prepare-time rights. Similarly, already cancelled or returned orders must be rejected even if the approval has not expired.
 
-## 20. Bài thực hành: trợ lý CSKH kiểm soát hành động
+## 20. Hands-On Lab: Action-Controlled Support Assistant
 
-**Bài toán cuối chương:** xây `support-assistant` với Spring Boot + Spring AI `ChatClient`, kết nối `orders-mcp` qua Streamable HTTP. Ứng dụng hỗ trợ đọc đơn, tạo preview, xác nhận và submit trả hàng. Không cần model trả lời “hay” để chứng minh bảo mật: các chức năng phải PASS ngay cả khi model stub cố tình chọn sai tool.
+**Chapter capstone task:** build `support-assistant` with Spring Boot + Spring AI `ChatClient` connected to `orders-mcp` over Streamable HTTP. It supports reading orders, generating return previews, confirming, and submitting returns. The model does not need to write poetic prose to prove security: all safety tests must PASS even when a stub model deliberately picks the wrong tool.
 
-### Bước 1. Cấu hình các service và môi trường
+### Step 1. Configure Services and Environment
 
 ~~~text
 Authorization Server (test issuer)
@@ -1223,24 +1223,24 @@ orders-mcp Spring Boot
   database
 ~~~
 
-Chọn Spring Boot/Spring AI/MCP Java SDK versions tương thích, lưu BOM pin. Dùng test OIDC provider, fake orders và DB isolated. Không dùng tài khoản/token thật trong test fixtures. Nếu kiến trúc UI app là OAuth2 client, dùng **resource-specific access token** khi gọi MCP, không truyền ID token.
+Pick compatible Spring Boot / Spring AI / MCP Java SDK versions and record your pinned BOM. Use a test OIDC provider, mock orders, and an isolated DB—never real accounts or tokens in fixtures. If the UI app acts as an OAuth2 client, pass a **resource-specific access token** to MCP rather than forwarding an ID token.
 
-### Bước 2. Thiết lập HTTP security
+### Step 2. Configure HTTP Security
 
-Áp resource-server security ở `orders-mcp`. Test issuer/signature/time/audience và token invalid trước khi đăng ký tool callbacks. Kiểm mọi HTTP methods của endpoint, TLS và Origin validation. Nếu dùng WebFlux, chuyển sang cấu hình `SecurityWebFilterChain` phù hợp thay vì copy Servlet filter chain nguyên xi.
+Enable resource-server security on `orders-mcp`. Verify issuer/signature/expiry/audience checks and invalid-token rejections before registering tool callbacks. Secure all HTTP methods on the endpoint, plus TLS and `Origin` validation. For WebFlux, write an appropriate `SecurityWebFilterChain` rather than copying Servlet filter chains verbatim.
 
-### Bước 3. Xây database và policy
+### Step 3. Build Database and Policies
 
-Tạo test data An/Bình/Agent; xây `OrderRepository.findVisibleTo` và policy service. Xác minh An chỉ được xem đơn của mình; Bình không thể gọi order của An bằng raw MCP `tools/call`.
+Seed An/Bình/Agent fixtures; implement `OrderRepository.findVisibleTo` and policy services. Verify An sees only her orders and Bình cannot fetch An's order via raw MCP `tools/call`.
 
-### Bước 4. Kết nối ChatClient với công cụ được phép
+### Step 4. Wire `ChatClient` with Allowed Tools Only
 
-Expose `get_order_status` và `prepare_return_request` cho model. Không expose `submit_return_request` trong tool callback list của ChatClient để model chỉ giúp tạo draft/preview. Phía application backend vẫn có thể gọi protected submit tool trực tiếp sau UI confirmation.
+Expose `get_order_status` and `prepare_return_request` to the model. Withhold `submit_return_request` from `ChatClient`'s tool callback list so the model only assists with drafts/previews. The application backend still invokes the protected submit tool directly after UI confirmation.
 
-### Bước 5. Chạy happy path đọc đơn
+### Step 5. Run the Order-Lookup Happy Path
 
 ~~~text
-User An: "Đơn ORD-A-101 tới đâu?"
+User An: "Where is order ORD-A-101?"
   -> ChatClient selects get_order_status
   -> MCP Client sends delegated An token
   -> MCP Server validates token and ownership
@@ -1248,126 +1248,126 @@ User An: "Đơn ORD-A-101 tới đâu?"
   -> ChatClient answers using verified result
 ~~~
 
-Chụp trace/log đã lọc để chứng minh đúng subject, tenant, tool và result. Không đưa full JWT vào log/report.
+Capture sanitized traces/logs proving exact subject, tenant, tool, and result—never put full JWTs in logs or reports.
 
-### Bước 6. Chạy prepare/preview
+### Step 6. Run Prepare and Preview
 
 ~~~text
-User An: "Tôi muốn trả ORD-A-101 vì sản phẩm hỏng."
+User An: "I want to return ORD-A-101 because the item arrived damaged."
   -> model proposes prepare_return_request
   -> MCP Server validates owner/business state
   -> creates draft and returns draftId + safe preview
   -> UI displays the exact items/amount/method/expiry
 ~~~
 
-Test draft chứa canonical payload/hash/version và được scope với đúng actor/tenant. Người dùng chưa xác nhận thì **không có completed return request**.
+Assert the draft persists canonical payload/hash/version scoped to the right actor and tenant. Before user confirmation, **zero completed return requests exist**.
 
-### Bước 7. Xác nhận tại trusted UI
+### Step 7. Confirm in the Trusted UI
 
-User bấm nút Xác nhận trong authenticated UI; backend nhận request, kiểm CSRF nếu cookie-based, identity, draft ownership, preview version và approval TTL rồi ghi record `APPROVED`. Không nhúng confirmation credential vào prompt.
+The user clicks Confirm in the authenticated UI; the backend checks CSRF (if cookie-based), identity, draft ownership, preview version, and approval TTL, then persists an `APPROVED` record. Never embed confirmation credentials in prompts.
 
-### Bước 8. Commit chỉ qua trusted workflow
+### Step 8. Commit Only Through the Trusted Workflow
 
-Backend gọi protected MCP submit với **user-scoped credential/context và idempotency key**. MCP Server lock draft, kiểm approval/transaction/current state và ghi một logical return; trả `returnRequestId`. Dù người dùng bấm nút hai lần hoặc network retry, chỉ có một operation thành công.
+The backend calls the protected MCP submit tool with **user-scoped credentials/context and an idempotency key**. The MCP Server locks the draft, checks approval/transaction/current state, writes one logical return, and returns `returnRequestId`. Even if the user double-clicks or the network retries, at most one operation succeeds.
 
-### Bước 9. Chạy negative/security tests
+### Step 9. Run Negative and Security Tests
 
-- Bình cố đọc đơn của An bằng raw MCP request.
-- Model giả `role=admin` hoặc `confirmed=true`.
-- User xác nhận một preview rồi payload đổi.
-- Approval hết hạn hoặc bị thu hồi.
-- Token sai audience hoặc scope.
-- Server timeout sau commit rồi client retry.
-- Async cross-user requests với singleton client.
-- MCP prompt/resource chứa malicious instructions.
+- Bình tries reading An's order via raw MCP request.
+- Model injects `role=admin` or `confirmed=true`.
+- User confirms one preview, then payload changes before submit.
+- Approval expires or is revoked.
+- Token carries wrong audience or missing scope.
+- Server times out after commit and client retries.
+- Concurrent cross-user requests hit a singleton client.
+- MCP prompt/resource injects malicious instructions.
 
-Kiểm cả backend database và client-visible outcomes; không chỉ assert HTTP status.
+Assert both backend database state and client-visible outcomes—never just HTTP status codes.
 
-### Bước 10. Báo cáo nghiệm thu
+### Step 10. Acceptance Report
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Versions và transport | Spring AI/MCP Java SDK/BOM pin, endpoint thực |
-| MCP discovery | `tools/list` và model-visible callbacks |
-| Authentication | 401 với token sai, audience/issuer validated |
-| Per-user authorization | An/Bình test, assigned agent policy |
-| Identity propagation | Server thấy actor đúng trên từng request |
+| Versions & transport | Spring AI/MCP Java SDK/BOM pin, real endpoint |
+| MCP discovery | `tools/list` and model-visible callbacks |
+| Authentication | 401 on bad tokens; audience/issuer validated |
+| Per-user authorization | An/Bình isolation; assigned-agent policy |
+| Identity propagation | Server resolves exact actor on every request |
 | Approval UI | Trusted confirm event, actor, payload hash, TTL |
-| Write transaction | One logical return request after valid confirmation |
-| Replay/idempotency | Duplicate click/retry không duplicate |
-| Failure isolation | Timeout/crash sau commit không false failure |
-| ChatClient behavior | Không tự xác nhận, không bịa order state |
-| Logs/audit | Có correlation/decision/outcome, không lộ secrets |
-| Security | Prompt injection không bypass quyền/confirmation |
+| Write transaction | Single logical return request after valid confirmation |
+| Replay/idempotency | Double clicks and retries produce zero duplicates |
+| Failure isolation | Post-commit timeouts/crashes never report false failure |
+| `ChatClient` behavior | Never self-confirms or fabricates order state |
+| Logs/audit | Correlation, decision, and outcome with zero leaked secrets |
+| Security | Prompt injection cannot bypass permissions or confirmation |
 
-**Tiêu chí hoàn thành:** trợ lý chỉ trả dữ liệu người dùng thực sự được phép xem, chỉ thực thi return sau user confirmation đáng tin, các lần gọi MCP phải có credential/actor đúng, rollback/timeout không bị mô tả sai, audit có thể truy vết, và mọi bypass test quan trọng đều bị từ chối.
+**Completion criteria:** the assistant reveals only data the user is permitted to see, executes returns only after trusted user confirmation, propagates accurate credentials/actors on every MCP call, reports timeouts honestly, leaves traceable audits, and blocks every critical bypass test.
 
-## 21. Những lỗi thiết kế dễ mắc
+## 21. Common Design Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Root Cause | Fix |
 | --- | --- | --- |
-| Mọi người dùng xem được mọi đơn | Chỉ kiểm scope `orders:read` | Query tenant + ownership/assignment |
-| UI đúng nhưng raw MCP lộ dữ liệu | Authorization chỉ ở ChatClient/UI | Kiểm tại MCP Server/domain service |
-| HTTP MCP chạy không cần login | Starter chưa có security boundary | Spring Security/OAuth resource server |
-| Token từ app khác vẫn được nhận | Không validate audience | JWT decoder có aud validator |
-| Model nhận JWT để “gọi tool” | Credential đi vào prompt | Transport-level token, prompt redaction |
-| Session ID được dùng làm danh tính | Nhầm MCP protocol session và user | Per-request verified actor |
-| MCP singleton lẫn user A/B | Mutable actor hoặc shared token | Context propagation đúng và scoped token |
-| Model tự submit khi user nói “có” | `confirmed=true` là guard duy nhất | Trusted UI approval record |
-| Draft ID tự coi là approval | Token/handle không kiểm quyền | Scope actor/tenant/payload/TTL |
-| User xem 250k nhưng submit 500k | TOCTOU / payload đổi | Hash/version, re-preview, re-approve |
-| Approval bị dùng hai lần | Không atomic claim | Row lock, unique constraints, state machine |
-| Retry sau commit tạo 2 yêu cầu | Không có durable idempotency | Same-key stored outcome/reconciliation |
-| Approval record mất khi pod restart | In-memory store | Shared durable DB |
-| `@PreAuthorize` có nhưng bypass | SDK/proxy/self-invocation | Domain service recheck và integration test |
-| Auth context mất trong async | ThreadLocal không propagate | Immutable actor/request context |
-| Model tự tin “hoàn tiền xong” khi timeout | Outcome unknown không được xử lý | Status query, trung thực báo chưa rõ |
-| CSRF bị tắt toàn app | Bỏ bảo vệ UI cookie endpoints | Chỉ điều chỉnh MCP bearer-only endpoint |
-| Tool description thiếu side-effect warning | Tối ưu token quá mức | Metadata rõ, policy ở server |
-| Access denied bị retry bằng admin token | Confused deputy | Fail closed, least privilege |
-| Audit log chứa token/PII | Log raw headers/arguments | Redaction và allowlisted fields |
+| Every user can see every order | Checked `orders:read` scope only | Query by tenant + ownership/assignment |
+| UI behaves fine, raw MCP leaks data | AuthZ enforced only in `ChatClient`/UI | Enforce in MCP Server / domain service |
+| HTTP MCP runs without login | Starter lacks default security boundary | Spring Security / OAuth resource server |
+| Token from another app accepted | Missing audience validation | JWT decoder with `aud` validator |
+| Model receives JWT to "call tools" | Credential leaked into prompt | Transport-level tokens, prompt redaction |
+| Session ID treated as identity | Confused MCP session with user session | Per-request verified actor |
+| Singleton MCP client mixes User A/B | Mutable actor or shared token | Proper context propagation and scoped tokens |
+| Model auto-submits when user says "yes" | `confirmed=true` was the only guard | Trusted UI approval record |
+| Draft ID treated as approval | Unchecked token/handle | Bind actor, tenant, payload, and TTL |
+| User saw 250k, submitted 500k | TOCTOU / payload mutated | Hash/version checks, re-preview, re-approve |
+| Approval used twice | Non-atomic claim | Row locks, unique constraints, state machine |
+| Post-commit retry creates 2 returns | No durable idempotency | Same-key stored outcome / reconciliation |
+| Approval lost on pod restart | In-memory store | Shared durable DB |
+| `@PreAuthorize` present yet bypassed | SDK/proxy/self-invocation | Domain service recheck + integration tests |
+| Auth context vanishes in async | `ThreadLocal` lost across threads | Immutable actor/request context |
+| Model claims "refund done" on timeout | Unknown outcome mishandled | Status query; honestly report unverified |
+| CSRF disabled app-wide | Stripped protection from UI cookie routes | Restrict CSRF exemption to bearer-only MCP endpoint |
+| Tool descriptions omit side-effect warning | Over-aggressive token trimming | Clear metadata backed by server policy |
+| Access denied retried with admin token | Confused deputy | Fail closed with least privilege |
+| Audit logs contain tokens/PII | Logged raw headers/arguments | Redaction and allowlisted fields |
 
-### 21.1. Runbook khi test thất bại
+### 21.1. Troubleshooting Runbook on Test Failures
 
 ~~~text
-1. Caller đã xác thực qua issuer và token type nào?
-2. Access token có đúng audience/scope cho orders-mcp không?
-3. Actor/tenant được lấy từ đâu? Có thể bị model sửa không?
-4. MCP SDK callback có đi qua security adapter thật không?
-5. Repository đã scope tenant/object owner/assignment chưa?
-6. Business state và order version lúc commit còn hợp lệ không?
-7. Approval do trusted UI tạo hay chỉ có confirmed=true?
-8. Approval còn TTL, đúng payload hash và chưa bị dùng chưa?
-9. Idempotency/transaction đã xử lý double-submit, timeout chưa?
-10. Audit, logs và model output có bảo vệ secrets và tính trung thực không?
+1. Which issuer and token type authenticated the caller?
+2. Does the access token hold the right audience/scope for orders-mcp?
+3. Where were actor and tenant extracted—could the model alter them?
+4. Did the MCP SDK callback actually pass through the security adapter?
+5. Did the repository scope by tenant and object owner/assignment?
+6. Were business state and order version still valid at commit?
+7. Was approval created by trusted UI or merely a confirmed=true flag?
+8. Is approval within TTL, matching payload hash, and unused?
+9. Do idempotency and transactions guard double submits and timeouts?
+10. Do audits, logs, and model replies protect secrets and truthfulness?
 ~~~
 
-Không “sửa nhanh” bằng cách tắt Spring Security, bỏ scope/tenant checks, mở rộng service account, bỏ TTL confirmation hay tăng retry của write tool.
+Never "quick-fix" failures by disabling Spring Security, removing scope/tenant checks, broadening service accounts, dropping approval TTLs, or raising write-tool retries.
 
-## 22. Tổng kết
+## 22. Summary
 
-- **Authentication xác minh ai đang gọi**; authorization quyết định actor đó được thao tác trên **object cụ thể nào**; confirmation là bằng chứng người dùng đã đồng ý **hành động cụ thể nào**.
-- **MCP HTTP server không tự được bảo vệ** chỉ vì đã thêm Spring AI starter. Phải cấu hình OAuth2 Resource Server/Spring Security hoặc security boundary tương đương.
-- JWT cần kiểm chữ ký, issuer, thời hạn, **audience và scopes**, nhưng scopes không thay ownership/tenant/business-state checks.
-- **Model/tool arguments không phải nguồn danh tính đáng tin**. Dùng authenticated actor từ transport/resource server; không tin `userId`, `tenantId` hoặc `role` do model tạo.
-- MCP protocol session (kể cả `Mcp-Session-Id`) không phải user session/permission; singleton client và async context propagation phải được kiểm kỹ.
-- **Client-side tool filtering** giúp giảm rủi ro và token cost nhưng không thay MCP Server authorization.
-- **Hành động ghi cần prepare → preview → trusted user confirmation → commit**; văn bản “đồng ý” do model thấy hoặc `confirmed=true` không đủ làm approval.
-- Approval phải gắn actor, tenant, draft, operation, normalized payload hash, object version, expiry và trạng thái single-use.
-- **Idempotency và approval bổ sung cho nhau**: approval chứng minh ý chí người dùng, idempotency ngăn thực thi trùng khi retry/concurrency.
-- **Transaction và business state phải được kiểm lại tại commit**, tránh TOCTOU; external side effects cần outbox/đối soát khi phù hợp.
-- Timeout hoặc mất response sau COMMIT **không chứng minh thao tác thất bại**. Trợ lý phải trung thực về unknown outcome, không retry mù.
-- Cần test **HTTP auth, raw MCP calls, direct domain policies, ChatClient callback wiring, UI confirmation và database state**.
-- Bảo vệ logs/metrics, audit có truy vết nhưng không lộ JWT, PII hoặc internal approval secrets.
-- Thành công của capstone là **trợ lý hữu ích mà không được phép vượt quyền hay tự hành động thay người dùng**.
+- **Authentication verifies who is calling**; authorization decides what **specific object** that actor may touch; confirmation proves the user consented to **that specific action**.
+- **An HTTP MCP Server is not automatically secured** merely by adding a Spring AI starter. Configure OAuth2 Resource Server / Spring Security or an equivalent boundary.
+- JWTs require verifying signature, issuer, expiration, **audience, and scopes**, yet scopes never replace ownership, tenant, or business-state checks.
+- **Model/tool arguments are never a trusted identity source.** Derive the authenticated actor from transport/resource server context—never trust `userId`, `tenantId`, or `role` emitted by the model.
+- MCP protocol sessions (including `Mcp-Session-Id`) are not user sessions or permissions; scrutinize singleton clients and async context propagation.
+- **Client-side tool filtering** reduces risk and token cost without replacing MCP Server authorization.
+- **Write actions require prepare -> preview -> trusted user confirmation -> commit**; model-observed `"yes"` text or `confirmed=true` never suffices as approval.
+- Approvals must bind actor, tenant, draft, operation, normalized payload hash, object version, expiry, and single-use state.
+- **Idempotency and approval complement each other**: approval proves user intent, while idempotency prevents duplicate execution across retries and concurrency.
+- **Re-check transactions and business state at commit** to eliminate TOCTOU; wrap external side effects in outbox/reconciliation patterns.
+- Timeouts or lost responses after `COMMIT` **never prove the operation failed**. The assistant must report unknown outcomes honestly instead of blindly retrying.
+- Test **HTTP auth, raw MCP calls, direct domain policies, `ChatClient` callback wiring, UI confirmation, and database state**.
+- Protect logs and metrics so audits stay traceable without leaking JWTs, PII, or internal approval secrets.
+- The capstone succeeds when **the assistant is helpful without ever exceeding permissions or acting autonomously on the user's behalf**.
 
-**Tài liệu tham khảo để đối chiếu phiên bản và triển khai:**
+**References for version and implementation verification:**
 
-- MCP Specification — Authorization, Tools và Transports: https://modelcontextprotocol.io/specification
-- Spring AI MCP Server Boot Starter (lưu ý HTTP endpoints không có auth mặc định): https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
+- MCP Specification — Authorization, Tools, and Transports: https://modelcontextprotocol.io/specification
+- Spring AI MCP Server Boot Starter (note HTTP endpoints ship unauthenticated by default): https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
 - Spring AI MCP Client Boot Starter: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html
-- Spring AI Tool Calling và `ChatClient`: https://docs.spring.io/spring-ai/reference/api/tools.html và https://docs.spring.io/spring-ai/reference/api/chatclient.html
-- Spring AI community MCP Security (xác minh compatibility, client scope và session boundaries): https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html
+- Spring AI Tool Calling and `ChatClient`: https://docs.spring.io/spring-ai/reference/api/tools.html and https://docs.spring.io/spring-ai/reference/api/chatclient.html
+- Spring AI community MCP Security (verify compatibility, client scope, and session boundaries): https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html
 - Spring Security OAuth2 JWT Resource Server: https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html
 - Spring Security method authorization: https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html
 - OAuth2 Token Exchange (RFC 8693): https://www.rfc-editor.org/rfc/rfc8693
@@ -1375,4 +1375,4 @@ Không “sửa nhanh” bằng cách tắt Spring Security, bỏ scope/tenant c
 - OWASP API Security, BOLA: https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
 - OWASP LLM Prompt Injection: https://genai.owasp.org/llmrisk/llm01-prompt-injection/
 
-**Khi triển khai:** khóa Spring AI/MCP Java SDK/Spring Security/IdP versions, xác minh các API annotation, authentication-context propagation và auth policies với **MCP Client thật**, rồi chạy đủ negative tests trước khi bật write tools cho người dùng production. Bài này hoàn thành phần nội dung STEP 4; QA chuyên môn của toàn module thuộc bước riêng.
+**Before deploying:** pin your Spring AI / MCP Java SDK / Spring Security / IdP versions, verify annotation APIs, authentication-context propagation, and auth policies against a **real MCP Client**, and pass all negative tests before enabling write tools for production users. This article completes STEP 4 content; module-wide technical QA belongs to a separate step.

@@ -1,19 +1,19 @@
-# Nhập hoặc xuất dữ liệu LDIF theo phạm vi được phép
+# Importing or Exporting LDIF Data Within an Authorized Scope
 
-Trong một dự án **Spring Data LDAP**, dữ liệu danh tính và nhóm thường được truy vấn qua `LdapRepository` hoặc `LdapTemplate`. Tuy nhiên, khi cần khởi tạo directory thử nghiệm, di chuyển một tập entry, đối soát dữ liệu hoặc bàn giao bản sao phục vụ kiểm thử, định dạng **LDAP Data Interchange Format (LDIF)** thường thuận tiện hơn việc gọi từng phương thức CRUD thủ công.
+In a **Spring Data LDAP** project, identity and group data are typically queried via `LdapRepository` or `LdapTemplate`. However, when you need to initialize a test directory, migrate a set of entries, reconcile data, or hand off a copy for testing, the **LDAP Data Interchange Format (LDIF)** is often more convenient than invoking manual CRUD methods one by one.
 
-Vấn đề quan trọng nhất không phải chỉ là xuất được file hay nhập được entry, mà là **chỉ tác động tới đúng phạm vi đã được cho phép**: đúng directory, đúng naming context/base DN, đúng nhánh OU, đúng đối tượng, đúng thuộc tính và đúng loại thao tác. Một file LDIF có thể chứa dữ liệu cá nhân hoặc yêu cầu xóa, đổi tên, thay thế thuộc tính; xử lý sai có thể làm lộ thông tin hoặc thay đổi hàng loạt tài khoản.
+The most critical issue is not simply whether a file can be exported or entries imported, but **affecting only the strictly authorized scope**: the right directory, the right naming context/base DN, the right OU branch, the right objects, the right attributes, and the right operation types. An LDIF file can contain personal data or instructions to delete, rename, or replace attributes; mishandling it can leak sensitive information or modify accounts en masse.
 
-Bài thuộc chương **Đồng bộ dữ liệu** này giúp bạn đọc cấu trúc LDIF, lập hợp đồng xuất/nhập, dùng các công cụ LDAP phù hợp, phân biệt bản chụp với change record, áp dụng kiểm tra an toàn trước khi ghi, liên hệ với Spring Data LDAP, và xác minh kết quả trên directory thử nghiệm.
+This lesson in the **Data Synchronization** chapter helps you read LDIF structure, establish an export/import contract, use appropriate LDAP tools, distinguish snapshots from change records, apply pre-write safety checks, connect these concepts with Spring Data LDAP, and verify results against a test directory.
 
-## 1. LDIF là gì? Hai dạng file cần phân biệt
+## 1. What Is LDIF? Two File Formats to Distinguish
 
-**LDIF** là định dạng văn bản để biểu diễn dữ liệu LDAP (RFC 2849). Hai dạng thường gặp là:
+**LDIF** is a text format for representing LDAP data (RFC 2849). The two commonly encountered forms are:
 
-1. **Content LDIF**: mô tả entry bằng `dn` và các cặp `attribute: value`; phù hợp với kết quả export, khởi tạo dữ liệu hoặc nhập **entry mới**.
-2. **Change LDIF**: mô tả thao tác thay đổi với `changetype: add`, `modify`, `delete` hoặc `modrdn`/`moddn`; phù hợp với luồng áp dụng thay đổi có kiểm soát.
+1. **Content LDIF**: describes entries using `dn` and `attribute: value` pairs; suited for export output, seeding data, or importing **new entries**.
+2. **Change LDIF**: describes modification operations with `changetype: add`, `modify`, `delete`, or `modrdn`/`moddn`; suited for controlled change-application pipelines.
 
-Đây là một **content LDIF** minh họa:
+Here is an illustrative **content LDIF**:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -39,9 +39,9 @@ givenName: Binh
 mail: binh.tran@example.org
 ```
 
-Mỗi bản ghi bắt đầu bằng **`dn:`**; một dòng trống phân tách hai entry. Một thuộc tính **đa trị** được biểu diễn bằng nhiều dòng cùng tên, ví dụ nhiều `objectClass:` hoặc nhiều `member:`. LDIF không dùng cú pháp JSON/CSV: cấu trúc phân cấp nằm ở DN, không ở vị trí dòng trong file.
+Each record begins with **`dn:`**; a blank line separates two entries. A **multi-valued** attribute is represented by repeating lines with the same attribute name, such as multiple `objectClass:` or `member:` lines. LDIF does not use JSON/CSV syntax: hierarchical structure lives in the DN, not in line order within the file.
 
-**Change LDIF** khác về ý nghĩa:
+**Change LDIF** differs in meaning:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -51,79 +51,79 @@ mail: an.new@example.org
 -
 ```
 
-Bản ghi này yêu cầu **thay** thuộc tính `mail` của một entry đã tồn tại. Nó không phải là một bản chụp entry đầy đủ. Các thao tác từ change LDIF chỉ được áp dụng khi có quyền ghi thích hợp và đã kiểm chứng mục tiêu.
+This record requests **replacing** the `mail` attribute on an existing entry. It is not a full entry snapshot. Operations from a change LDIF must only be applied with proper write permissions and after verifying the target.
 
-| Đặc tính | Content LDIF | Change LDIF |
+| Characteristic | Content LDIF | Change LDIF |
 |---|---|---|
-| Ý nghĩa chính | Mô tả trạng thái thuộc tính của entry | Mô tả hành động cần thực hiện |
-| Trường đặc trưng | `dn`, `objectClass`, thuộc tính | `dn`, `changetype`, chỉ thị `add`/`replace`/`delete` |
-| Trường hợp dùng | Snapshot, khởi tạo entry, xuất dữ liệu | Cập nhật thuộc tính, xóa entry, rename/move |
-| Rủi ro khi chạy lại | Tạo entry trùng hoặc lỗi entry đã tồn tại | Thay giá trị, xóa hoặc đổi DN ngoài ý muốn |
-| Có bảo đảm tự đồng bộ hai chiều? | Không | Không |
+| Primary meaning | Describes the attribute state of entries | Describes actions to execute |
+| Typical fields | `dn`, `objectClass`, attributes | `dn`, `changetype`, `add`/`replace`/`delete` directives |
+| Use cases | Snapshots, seeding entries, data exports | Updating attributes, deleting entries, rename/move |
+| Risk when re-running | Creates duplicate entries or fails with entry-already-exists errors | Unintentionally overwrites values, deletes entries, or changes DNs |
+| Guarantees automatic bidirectional sync? | No | No |
 
-**LDIF là định dạng trao đổi**, không phải công cụ giải quyết xung đột hoặc cơ chế replication. Quyền sở hữu dữ liệu, thứ tự cập nhật và cách xử lý sai lệch vẫn phải được định nghĩa ở tầng nghiệp vụ.
+**LDIF is an interchange format**, not a conflict-resolution tool or replication mechanism. Data ownership, update ordering, and drift handling must still be defined at the business layer.
 
-## 2. Các quy tắc cú pháp LDIF cần nắm
+## 2. LDIF Syntax Rules to Know
 
-Một số chi tiết khiến file trông đúng nhưng không thể nhập hoặc bị biến đổi dữ liệu:
+Several details can make a file look valid while failing to import or corrupting data:
 
-- **DN phải chính xác:** `uid=u1001,ou=people,dc=example,dc=org` khác `uid=u1001,ou=contractors,dc=example,dc=org`. DN thay đổi nếu đổi RDN hoặc di chuyển entry giữa các OU.
-- **Dòng trống tách bản ghi:** thiếu dòng trống có thể làm hai entry bị đọc như một bản ghi.
-- **Thuộc tính đa trị:** lặp dòng thuộc tính để biểu diễn nhiều giá trị, không tự nối bằng dấu phẩy.
-- **Giá trị nhị phân hoặc không an toàn để ghi trực tiếp:** LDIF hỗ trợ cú pháp `attribute:: <base64>`; công cụ xuất chuẩn sẽ mã hóa khi cần, ví dụ với dữ liệu nhị phân, ký tự đặc biệt ở đầu giá trị hoặc dữ liệu UTF-8 cần mã hóa.
-- **Dòng dài có thể được gấp:** dòng tiếp theo bắt đầu bằng một dấu cách là phần nối của dòng trước theo quy tắc LDIF; không tùy tiện cắt bằng editor.
-- **Đọc/ghi UTF-8:** dùng parser và serializer LDIF phù hợp, không tự ghi thô các giá trị LDAP không rõ encoding.
-- **Cú pháp `attribute:< <URL>`:** có thể tham chiếu giá trị từ URL; không tự động cho phép parser tải nội dung từ URL không đáng tin. Tùy công cụ, hãy chặn hoặc kiểm soát kiểu nguồn giá trị này.
-- **Thuộc tính và `objectClass`:** entry nhập phải đáp ứng các thuộc tính bắt buộc (MUST), được phép (MAY), kiểu dữ liệu và matching rule của schema server đích.
+- **DNs must be exact:** `uid=u1001,ou=people,dc=example,dc=org` differs from `uid=u1001,ou=contractors,dc=example,dc=org`. A DN changes when the RDN changes or an entry moves between OUs.
+- **Blank lines separate records:** a missing blank line can cause two entries to be parsed as a single record.
+- **Multi-valued attributes:** repeat the attribute line to represent multiple values; do not concatenate them with commas.
+- **Binary or unsafe-to-print values:** LDIF supports `attribute:: <base64>` syntax; standard export tools encode values when needed, such as binary data, special leading characters, or UTF-8 data requiring encoding.
+- **Long lines may be folded:** a continuation line starting with a single space belongs to the preceding line under LDIF rules; do not arbitrarily unwrap or edit lines manually in a text editor.
+- **UTF-8 reading/writing:** use a proper LDIF parser and serializer; never write raw LDAP values of unknown encoding directly.
+- **`attribute:< <URL>` syntax:** can reference values from a URL; never automatically allow a parser to fetch content from untrusted URLs. Depending on the tool, block or strictly control this value source type.
+- **Attributes and `objectClass`:** imported entries must satisfy mandatory (`MUST`) attributes, allowed (`MAY`) attributes, data types, and matching rules of the target server's schema.
 
-Ví dụ một giá trị ở dạng base64 trong LDIF:
+Example of a base64-encoded value in LDIF:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
 cn:: QW4gTmd1eWVu
 ```
 
-Trong ví dụ, `cn::` biểu thị giá trị được mã hóa base64; việc dùng `::` **không có nghĩa giá trị gốc đã được mã hóa bảo mật**. Base64 chỉ là cách biểu diễn dữ liệu, ai đọc được file vẫn có thể giải mã.
+In this example, `cn::` indicates a base64-encoded value; using `::` **does not mean the original value is cryptographically encrypted**. Base64 is merely a data encoding—anyone who can read the file can decode it.
 
-## 3. “Phạm vi được phép” gồm những chiều nào?
+## 3. What Dimensions Make Up the "Authorized Scope"?
 
-Một yêu cầu “export tài khoản LDAP” **chưa đủ cụ thể** để thực thi an toàn. Cần ghi nhận phạm vi theo nhiều trục:
+A request to "export LDAP accounts" is **not specific enough** to execute safely. Scope must be specified across multiple axes:
 
-| Trục phạm vi | Ví dụ ràng buộc | Vì sao cần |
+| Scope Axis | Example Constraint | Why It Is Needed |
 |---|---|---|
-| **Directory endpoint** | Chỉ LDAP test `ldap-stage.example.org` | Tránh đọc/ghi nhầm production hoặc DC khác |
-| **Naming context / suffix** | Chỉ `dc=example,dc=org` | Không tự truy cập partition khác |
-| **Base DN** | `ou=people,dc=example,dc=org` | Chỉ tập đối tượng nằm trong vùng được duyệt |
-| **Search scope** | `base`, `one`, hoặc `sub` | Giới hạn độ sâu tìm kiếm |
-| **LDAP filter** | Chỉ `inetOrgPerson` với UID đã được duyệt | Không xuất cả OU khi chỉ cần một người |
-| **Thuộc tính** | `dn,objectClass,uid,cn,sn,givenName,mail` | Tránh xuất mật khẩu, secret hoặc thông tin không cần |
-| **Loại thao tác** | Đọc/xuất; hoặc chỉ cho phép thêm mới | Ngăn `modify`/`delete` ngoài thẩm quyền |
-| **Số lượng** | Tối đa 20 entry đã duyệt | Giới hạn phạm vi nếu filter sai |
-| **Thời gian và người thực hiện** | Cửa sổ bảo trì, tài khoản dịch vụ riêng | Kiểm soát vòng đời và truy vết |
-| **Đích nhận file** | Kho lưu nội bộ mã hóa, thời hạn lưu rõ ràng | Bảo vệ dữ liệu sau khi rời LDAP |
+| **Directory endpoint** | Test LDAP `ldap-stage.example.org` only | Avoid accidentally reading/writing production or another DC |
+| **Naming context / suffix** | `dc=example,dc=org` only | Prevent accessing other partitions |
+| **Base DN** | `ou=people,dc=example,dc=org` | Restrict to the approved object branch |
+| **Search scope** | `base`, `one`, or `sub` | Limit search depth |
+| **LDAP filter** | Only `inetOrgPerson` with approved UIDs | Avoid exporting an entire OU when only one person is needed |
+| **Attributes** | `dn,objectClass,uid,cn,sn,givenName,mail` | Prevent exporting passwords, secrets, or unnecessary fields |
+| **Operation type** | Read/export; or allow adding new entries only | Prevent unauthorized `modify`/`delete` |
+| **Record count** | Maximum 20 approved entries | Limit blast radius if the filter is wrong |
+| **Time window and actor** | Maintenance window, dedicated service account | Control lifecycle and auditability |
+| **File destination** | Encrypted internal storage, explicit retention period | Protect data once it leaves LDAP |
 
-**Base DN và filter không phải là lớp bảo mật duy nhất.** Tài khoản bind phải được cấp **ACL tối thiểu** phù hợp cả phạm vi entry lẫn thuộc tính. Ứng dụng cũng phải xác minh rằng người dùng yêu cầu thao tác có quyền nghiệp vụ tương ứng. Ngay cả khi tài khoản LDAP có quyền đọc toàn domain, một nghiệp vụ xuất một nhóm nhỏ vẫn phải tự giới hạn truy vấn.
+**Base DN and filters are not the sole security layer.** The bind account must be granted **least-privilege ACLs** covering both entry scope and attributes. The application must also verify that the user requesting the operation has corresponding business authorization. Even if an LDAP account can read the entire domain, a workflow exporting a small group must still constrain its query.
 
-Một mẫu hợp đồng có thể mô tả:
+A sample contract might state:
 
 ```text
-Nguồn:          ldap-stage.example.org:636 (LDAPS)
+Source:         ldap-stage.example.org:636 (LDAPS)
 Naming context: dc=example,dc=org
 Base DN:        ou=people,dc=example,dc=org
 Scope:          sub
 Filter:         (&(objectClass=inetOrgPerson)(uid=u1001))
 Attributes:     dn, objectClass, uid, cn, sn, givenName, mail
-Quyền:          export read-only; không bao gồm password/secret
-Số bản ghi:     dự kiến đúng 1; nếu 0 hoặc >1 thì dừng và điều tra
-Đích:          môi trường thử nghiệm có schema tương thích
-Lưu file:       vị trí truy cập hạn chế; xóa khi hết hạn
+Permissions:    read-only export; exclude passwords/secrets
+Record count:   expected exactly 1; if 0 or >1, stop and investigate
+Target:         test environment with compatible schema
+File storage:   restricted-access location; delete upon expiration
 ```
 
-Trước khi bắt đầu, đối chiếu danh sách DN/số bản ghi với yêu cầu đã được phê duyệt. Với thao tác ghi, cần có bản chụp/khả năng khôi phục phù hợp, kế hoạch rollback và sự chấp thuận của chủ sở hữu directory.
+Before starting, reconcile the DN list/record count against the approved request. For write operations, ensure proper snapshots/recovery capability, a rollback plan, and approval from the directory owner.
 
-## 4. Chọn search base và scope để tránh xuất quá rộng
+## 4. Choosing Search Base and Scope to Avoid Over-Exporting
 
-Giả sử trong directory tồn tại:
+Suppose the directory contains:
 
 ```text
 dc=example,dc=org
@@ -136,23 +136,23 @@ dc=example,dc=org
     └── cn=svc-app
 ```
 
-Các **scope** của LDAP:
+LDAP **scopes**:
 
-| Scope | Tác dụng | Nếu base là `ou=people,dc=example,dc=org` |
+| Scope | Effect | If Base Is `ou=people,dc=example,dc=org` |
 |---|---|---|
-| `base` | Chỉ entry ở base | Chỉ entry OU `people` |
-| `one` | Chỉ các entry con trực tiếp | `uid=u1001`, `uid=u1002` |
-| `sub` | Base và toàn bộ cây con | OU `people` và các entry phía dưới, kể cả OU con |
+| `base` | Only the base entry itself | Only the `people` OU entry |
+| `one` | Direct child entries only | `uid=u1001`, `uid=u1002` |
+| `sub` | Base and the entire subtree | The `people` OU and all entries beneath it, including nested OUs |
 
-Ngay cả khi filter đã đủ chặt, chọn base DN rộng như `dc=example,dc=org` có thể khiến truy vấn đi qua nhóm hoặc tài khoản dịch vụ. Ngược lại, base `ou=people` không tự nhìn thấy `ou=groups` (nằm ở nhánh ngang). Trường hợp entry nằm ở naming context khác có thể cần endpoint/referral riêng; **không suy ra subtree search sẽ tự động vượt qua mọi partition**.
+Even with a tight filter, choosing a broad base DN like `dc=example,dc=org` can cause the query to traverse groups or service accounts. Conversely, a base of `ou=people` does not see `ou=groups` (a sibling branch). When entries live in another naming context, separate endpoints/referrals may be needed; **do not assume a subtree search automatically crosses every partition**.
 
-Nếu đã biết chính xác DN và được phép đọc đúng một entry, dùng **base-object search** hoặc `LdapTemplate.lookup` thay cho tìm trên toàn cây. Nếu chỉ có UID hoặc email mà không biết DN hiện tại, sử dụng search filter an toàn trong OU/NC đã thống nhất.
+If you already know the exact DN and are authorized to read a single entry, use a **base-object search** or `LdapTemplate.lookup` rather than searching the whole tree. If you only have a UID or email without the current DN, use a safe search filter within the agreed OU/NC.
 
-## 5. Xuất LDIF bằng công cụ LDAP theo phạm vi hẹp
+## 5. Exporting LDIF with Narrowly Scoped LDAP Tools
 
-Các lệnh `ldapsearch` dưới đây minh họa **cú pháp công cụ OpenLDAP CLI** trong shell kiểu POSIX, không được thực thi trong bài. Tên host, bind DN, dữ liệu và file là ví dụ; hãy xác nhận hỗ trợ CLI và cấu hình TLS trên máy chạy thật.
+The `ldapsearch` commands below illustrate **OpenLDAP CLI tool syntax** in a POSIX-style shell and are not executed in this lesson. Hostnames, bind DNs, data, and filenames are examples; verify CLI support and TLS configuration on your actual host.
 
-### 5.1. Xuất đúng một entry bằng DN
+### 5.1. Exporting Exactly One Entry by DN
 
 ```bash
 ldapsearch -LLL -x \
@@ -164,21 +164,21 @@ ldapsearch -LLL -x \
   > person-u1001.ldif
 ```
 
-Ý nghĩa của các tham số:
+Parameter meanings:
 
-- `-H`: endpoint LDAP; dùng LDAPS và xác thực chứng chỉ theo trust store/CA.
-- `-D`: danh tính bind của tài khoản được phép xuất; `-W` yêu cầu nhập mật khẩu tương tác thay vì đặt trong command line.
-- `-b`: DN gốc tìm kiếm; trong ví dụ chính là DN của **một entry**.
-- `-s base`: không tìm toàn bộ OU; chỉ đọc entry tại DN được chỉ định.
-- `'(objectClass=*)'`: presence filter thường dùng để đọc entry bất kể object class cụ thể.
-- Danh sách cuối chỉ lấy các thuộc tính được phép; không dùng `*` cho toàn bộ thuộc tính nếu hợp đồng chỉ duyệt một tập nhỏ.
-- `-LLL`: giảm các dòng chú thích/metadata trong output LDIF của `ldapsearch`.
+- `-H`: LDAP endpoint; use LDAPS and verify certificates against a trust store/CA.
+- `-D`: bind identity of the account authorized to export; `-W` prompts interactively for the password instead of placing it on the command line.
+- `-b`: search base DN; in this example, the DN of **a single entry**.
+- `-s base`: do not search the entire OU; read only the entry at the specified DN.
+- `'(objectClass=*)'`: presence filter commonly used to read an entry regardless of specific object class.
+- Trailing attribute list requests only approved attributes; do not use `*` for all attributes if the contract approves only a small subset.
+- `-LLL`: suppresses comments/metadata lines in `ldapsearch` LDIF output.
 
-**Không mặc định xuất `userPassword`, `unicodePwd`, `objectGUID`, ACL, token hoặc thuộc tính nhạy cảm.** Một số thuộc tính vận hành/binary cần cú pháp và quyền đặc thù; giá trị có thể không đọc được ngay cả khi entry vẫn tồn tại.
+**Never export `userPassword`, `unicodePwd`, `objectGUID`, ACLs, tokens, or sensitive attributes by default.** Some operational/binary attributes require specific syntax and permissions; values may be unreadable even when the entry exists.
 
-### 5.2. Xuất một tập entry đã được duyệt trong OU
+### 5.2. Exporting an Approved Set of Entries in an OU
 
-Ví dụ quy tắc cho phép đọc tất cả `inetOrgPerson` trong OU thử nghiệm `people`, không bao gồm groups:
+Example where policy permits reading all `inetOrgPerson` entries in the test `people` OU, excluding groups:
 
 ```bash
 ldapsearch -LLL -x \
@@ -190,12 +190,12 @@ ldapsearch -LLL -x \
   > approved-people.ldif
 ```
 
-Đây là **truy vấn rộng hơn** ví dụ 5.1; chỉ chạy khi danh sách/loại tài khoản trong OU đã được cho phép đầy đủ. Muốn hẹp hơn, thêm điều kiện equality hoặc danh sách UID đã duyệt bằng filter builder phù hợp. **Không ghép LDAP filter thô từ input không tin cậy.**
+This is a **broader query** than example 5.1; run it only when the entire list/type of accounts in that OU is authorized. To narrow further, add equality conditions or an approved UID list using a proper filter builder. **Never build raw LDAP filters by concatenating untrusted input.**
 
-Nếu lượng dữ liệu lớn và server hỗ trợ **Simple Paged Results Control**, một số phiên bản `ldapsearch` hỗ trợ tùy chọn:
+If data volume is large and the server supports the **Simple Paged Results Control**, some versions of `ldapsearch` support:
 
 ```bash
-# Ví dụ cú pháp OpenLDAP CLI; phải kiểm tra server hỗ trợ control.
+# Example OpenLDAP CLI syntax; verify server support for the control.
 ldapsearch -LLL -x \
   -H ldaps://ldap-stage.example.org:636 \
   -D 'cn=svc-export,ou=service-accounts,dc=example,dc=org' -W \
@@ -206,11 +206,11 @@ ldapsearch -LLL -x \
   > approved-people-paged.ldif
 ```
 
-Paging giúp lấy nhiều trang kết quả khi được directory hỗ trợ, nhưng **không vượt qua ACL**, không làm filter an toàn hơn và không bảo đảm snapshot nhất quán nếu dữ liệu thay đổi trong lúc export. Không coi một lệnh kết thúc thành công là đủ để khẳng định đã xuất hết dữ liệu nếu có size limit, time limit, lỗi referral hoặc cảnh báo trên stderr. Cần kiểm tra exit code, log, số bản ghi và giới hạn server.
+Paging helps fetch multiple pages of results when supported by the directory, but **does not bypass ACLs**, does not make filters safer, and does not guarantee a consistent snapshot if data mutates during export. Never treat a zero exit status alone as proof that all data was exported if there were size limits, time limits, referral errors, or warnings on stderr. Inspect exit codes, logs, record counts, and server limits.
 
-### 5.3. Xuất nhóm: kiểm soát thuộc tính đa trị
+### 5.3. Exporting Groups: Controlling Multi-Valued Attributes
 
-Một group entry có thể có:
+A group entry may look like:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -221,35 +221,35 @@ member: uid=u1001,ou=people,dc=example,dc=org
 member: uid=u1002,ou=people,dc=example,dc=org
 ```
 
-`member` là thuộc tính đa trị chứa **DN của các thành viên**, không phải tên UID độc lập với OU. Khi di chuyển dữ liệu sang suffix khác, các DN thành viên có thể cần ánh xạ lại; copy nguyên nhóm mà không kiểm tra các DN tham chiếu có thể tạo thành viên sai hoặc không được server chấp nhận. Schema `groupOfNames` yêu cầu những thuộc tính nhất định; group rỗng có thể cần mô hình khác tùy directory.
+`member` is a multi-valued attribute holding **member DNs**, not OU-independent UIDs. When migrating data to a different suffix, member DNs may need remapping; copying a group verbatim without checking referenced DNs can produce broken memberships or be rejected by the server. The `groupOfNames` schema requires certain attributes; empty groups may require a different model depending on the directory.
 
-## 6. Kiểm tra file đã xuất trước khi chuyển giao hoặc nhập
+## 6. Inspecting the Exported File Before Handoff or Import
 
-Không nên mặc định `ldapsearch > file.ldif` đồng nghĩa file đã được phép sử dụng. Ít nhất cần:
+Never assume `ldapsearch > file.ldif` automatically means the file is safe to use. At minimum, perform these checks:
 
-1. **Đối chiếu phạm vi:** mọi `dn:` nằm trong base/NC được duyệt; không có `ou=service-accounts` hoặc entry ở ngoài danh sách.
-2. **Đếm bản ghi và đối chiếu định danh:** số DN, tập UID, trường hợp trùng hoặc thiếu thuộc tính bắt buộc.
-3. **Rà soát thuộc tính:** chỉ có danh sách đã phê duyệt; không có password, khóa, token, secret, thuộc tính vận hành không cần thiết.
-4. **Kiểm tra encoding:** không làm hỏng base64, ký tự UTF-8, dấu cách gấp dòng và thuộc tính đa trị.
-5. **Kiểm tra độ đầy đủ:** tìm lỗi LDAP, paging, referral, size/time limit và tình trạng export dở.
-6. **Đối chiếu schema đích:** `objectClass`, MUST/MAY, cú pháp thuộc tính và ràng buộc khác biệt giữa directory nguồn/đích.
-7. **Kiểm soát file:** lưu nơi mã hóa hoặc được bảo vệ truy cập, giới hạn người nhận, ghi nhận checksum, thời hạn lưu và cách hủy sau sử dụng.
+1. **Scope check:** every `dn:` lies within the approved base/NC; no `ou=service-accounts` or out-of-list entries exist.
+2. **Record count and identity reconciliation:** DN count, UID set, duplicate checks, or missing mandatory attributes.
+3. **Attribute audit:** only the allowlisted attributes appear; no passwords, keys, tokens, secrets, or unnecessary operational attributes.
+4. **Encoding check:** no broken base64, UTF-8 characters, folded continuation lines, or multi-valued attributes.
+5. **Completeness check:** inspect for LDAP errors, paging issues, referrals, size/time limits, and truncated exports.
+6. **Target schema comparison:** `objectClass`, MUST/MAY attributes, attribute syntax, and constraint differences between source and target directories.
+7. **File custody:** store in an encrypted or access-restricted location, limit recipients, record checksums, retention period, and disposal method after use.
 
-Checksum (ví dụ SHA-256) chứng minh hai bản sao file có cùng nội dung trong quá trình bàn giao; nó **không** xác nhận dữ liệu bên trong được phép xuất, không nhạy cảm hoặc chính xác về nghiệp vụ. Không đưa file chứa dữ liệu cá nhân vào kho mã nguồn hoặc artifact CI công khai.
+A checksum (such as SHA-256) proves two copies of a file match during handoff; it **does not** certify that the data inside is authorized for export, non-sensitive, or business-accurate. Never place files containing personal data into source control or public CI artifacts.
 
-Khi cần xác minh quy mô dữ liệu, đếm bằng parser LDIF hiểu continuation lines thay vì chỉ `grep '^dn:'` một cách thiếu kiểm chứng: LDIF có biểu diễn DN bằng base64 và có những trường hợp đặc thù cần xử lý chuẩn.
+When verifying dataset size, count entries with an LDIF parser that understands continuation lines rather than running an unverified `grep '^dn:'`: LDIF can encode DNs in base64 and has edge cases requiring proper parsing.
 
-## 7. Nhập content LDIF: thêm mới có kiểm soát
+## 7. Importing Content LDIF: Controlled Additions
 
-Nhập content LDIF thường được dùng để khởi tạo **entry chưa tồn tại** trong directory test hoặc đích được phép. Trước khi import:
+Importing a content LDIF is typically used to initialize **non-existent entries** in a test or authorized target directory. Before importing:
 
-- **Đích được xác nhận:** kiểm tra chính xác hostname, chứng chỉ, suffix/NC và OU đích. Không lấy một file export từ production rồi tự ý nhập vào production khác.
-- **Parent entry tồn tại:** ví dụ `ou=people,dc=example,dc=org` phải có trước khi thêm `uid=u1001` dưới nó; thường cần nạp dữ liệu cha trước dữ liệu con.
-- **Schema tương thích:** giữ các `objectClass` phù hợp, thuộc tính MUST đầy đủ, loại bỏ hoặc chuyển đổi các thuộc tính chỉ server nguồn quản lý.
-- **DN không trùng:** nếu đích đã có entry cùng DN, thao tác add thông thường sẽ thất bại với lỗi entry đã tồn tại.
-- **ACL được cấp vừa đủ:** tài khoản import cần quyền add trong nhánh đã duyệt, không cần quyền admin toàn directory nếu có thể phân quyền hẹp.
+- **Verified target:** double-check exact hostname, certificate, suffix/NC, and target OU. Never take a production export and arbitrarily import it into another production environment.
+- **Parent entries exist:** for instance, `ou=people,dc=example,dc=org` must exist before adding `uid=u1001` beneath it; parent entries usually must be loaded before child entries.
+- **Compatible schema:** preserve appropriate `objectClass` values and complete MUST attributes, while stripping or converting attributes managed exclusively by the source server.
+- **Non-colliding DNs:** if the target already holds an entry at the same DN, a standard add operation will fail with an entry-already-exists error.
+- **Just-enough ACLs:** the import account needs add permission within the approved branch, not full directory admin rights if narrower permissions suffice.
 
-Ví dụ **trong môi trường LDAP thử nghiệm** và file `approved-new-people.ldif` chỉ chứa các entry **mới**:
+Example **in a test LDAP environment** where `approved-new-people.ldif` contains only **new** entries:
 
 ```bash
 ldapadd -x \
@@ -258,22 +258,22 @@ ldapadd -x \
   -f approved-new-people.ldif
 ```
 
-`ldapadd` theo cú pháp OpenLDAP CLI thực hiện các **add operation**; không xem đây là lệnh merge tự động với entry cũ. File export có thể phải được **lọc và biến đổi** cho phù hợp directory đích trước khi thêm, nhất là khi có các thuộc tính vận hành hoặc khác biệt schema.
+`ldapadd` in OpenLDAP CLI syntax performs **add operations**; do not treat it as an automatic merge with existing entries. An export file often must be **filtered and transformed** to fit the target directory before adding, especially when operational attributes or schema differences exist.
 
-**Điểm chặn trước khi ghi:** trên môi trường staging, lập danh sách DN dự kiến tạo, kiểm tra số bản ghi và quyền, xác nhận từng DN không nằm ngoài OU được cấp phép. Sau khi hoàn tất, lookup lại bằng tài khoản đọc của ứng dụng để xác minh entry và thuộc tính thực sự tồn tại.
+**Pre-write checkpoint:** in staging, list the DNs scheduled for creation, verify record counts and permissions, and confirm no DN falls outside the authorized OU. Once complete, look up the entries using the application's read account to verify that the entries and attributes genuinely exist.
 
-## 8. Nhập change LDIF: add, modify, delete, modrdn
+## 8. Importing Change LDIF: add, modify, delete, modrdn
 
-Khi cần cập nhật entry đã tồn tại, **không dùng content LDIF như thể là bản sửa đổi tự động**. Hãy tạo change LDIF rõ loại thao tác và phạm vi:
+When updating existing entries, **do not treat a content LDIF as an automatic update patch**. Build a change LDIF specifying the exact operation type and scope:
 
-| `changetype` | Công dụng | Rủi ro cần quản lý |
+| `changetype` | Purpose | Risks to Manage |
 |---|---|---|
-| `add` | Tạo entry mới với bộ thuộc tính ban đầu | Trùng DN, sai schema hoặc sai parent |
-| `modify` | Thêm/thay/xóa giá trị thuộc tính | Ghi đè dữ liệu do hệ thống khác sở hữu |
-| `delete` | Xóa một entry | Mất dữ liệu, tham chiếu và quyền liên quan |
-| `modrdn` / `moddn` | Đổi RDN hoặc di chuyển entry tùy hỗ trợ | DN thay đổi, nhóm/tham chiếu cần kiểm tra |
+| `add` | Create a new entry with initial attributes | Duplicate DN, invalid schema, or missing parent |
+| `modify` | Add/replace/delete attribute values | Overwriting data owned by another system |
+| `delete` | Delete an entry | Loss of data, references, and associated permissions |
+| `modrdn` / `moddn` | Rename RDN or move entry depending on support | DN changes; groups/references must be checked |
 
-### 8.1. Thay một thuộc tính bằng `modify`
+### 8.1. Replacing an Attribute with `modify`
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -283,9 +283,9 @@ mail: an.new@example.org
 -
 ```
 
-Chỉ `mail` được yêu cầu thay đổi; các thuộc tính không nêu trong record không có nghĩa phải bị xóa. Một record `modify` có thể gồm nhiều thao tác con `add`, `replace`, `delete`, được phân cách bằng dòng `-`; không nhầm `delete: mail` (xóa thuộc tính/giá trị) với `changetype: delete` (xóa **entry**).
+Only `mail` is requested to change; attributes omitted from the record are not deleted. A `modify` record can contain multiple `add`, `replace`, and `delete` sub-operations separated by `-` lines; do not confuse `delete: mail` (deleting an attribute/value) with `changetype: delete` (deleting **the entry**).
 
-### 8.2. Tạo mới bằng `changetype: add`
+### 8.2. Creating an Entry with `changetype: add`
 
 ```ldif
 dn: uid=u1003,ou=people,dc=example,dc=org
@@ -299,7 +299,7 @@ cn: Chi Le
 sn: Le
 ```
 
-Với change records như trên, công cụ OpenLDAP thường dùng `ldapmodify`:
+For change records like the above, OpenLDAP tools commonly use `ldapmodify`:
 
 ```bash
 ldapmodify -x \
@@ -308,18 +308,18 @@ ldapmodify -x \
   -f approved-changes.ldif
 ```
 
-Lệnh chỉ nên dùng khi **file đã được thẩm định**. Một số phiên bản `ldapmodify` có tùy chọn `-n` để hiển thị thao tác mà **không thực hiện ghi**; điều này hữu ích cho việc kiểm tra cấu trúc nhưng **không bảo đảm** ACL, schema và tất cả quy tắc server sẽ chấp nhận khi ghi thật. Kiểm thử tốt nhất vẫn là áp dụng trên directory thử nghiệm tương đồng.
+Run this command only once **the file has been validated**. Some versions of `ldapmodify` support `-n` to preview operations **without performing writes**; this helps verify structure, but **does not guarantee** that ACLs, schema, and all server rules will accept the actual write. The best verification remains applying it to a matching test directory.
 
-### 8.3. Xóa entry và đổi DN
+### 8.3. Deleting Entries and Renaming DNs
 
-LDIF có thể biểu diễn xóa một entry:
+LDIF can represent deleting an entry:
 
 ```ldif
 dn: uid=u1003,ou=people,dc=example,dc=org
 changetype: delete
 ```
 
-Hoặc đổi RDN:
+Or renaming an RDN:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -328,34 +328,34 @@ newrdn: uid=u1001-renamed
 deleteoldrdn: 1
 ```
 
-**Hai ví dụ trên chỉ để hiểu cú pháp, không phải thao tác cần chạy mặc định.** Không sinh lệnh `delete` hàng loạt chỉ dựa vào kết quả export thiếu entry: entry có thể không xuất hiện vì filter, ACL, timeout, paging hoặc sai base. Việc đổi DN làm thay đổi các tham chiếu dùng DN; mức độ cập nhật tự động ở nhóm/phần mềm phụ thuộc directory và ứng dụng.
+**These two examples are solely for understanding syntax, not operations to run by default.** Never generate bulk `delete` commands based solely on an export missing an entry: entries can be absent due to filters, ACLs, timeouts, paging, or the wrong base. Changing a DN alters DN-based references; how automatically groups/software update depends on the directory and application.
 
-## 9. Chuyển dữ liệu giữa hai suffix hoặc hai loại LDAP server
+## 9. Migrating Data Between Two Suffixes or Two LDAP Server Types
 
-Giả sử nguồn có DN `uid=u1001,ou=people,dc=old,dc=example`, còn đích phải dùng `uid=u1001,ou=people,dc=new,dc=example`. Thay chữ `old` bằng `new` trong toàn bộ file bằng thao tác thay chuỗi đơn giản **không an toàn**:
+Suppose the source uses DN `uid=u1001,ou=people,dc=old,dc=example`, while the target must use `uid=u1001,ou=people,dc=new,dc=example`. Replacing `old` with `new` across the entire file via naive string replacement **is unsafe**:
 
-- DN có cú pháp escape; thay chuỗi có thể sửa cả giá trị thuộc tính văn bản không phải DN.
-- Các thuộc tính nhóm như `member` hoặc `uniqueMember` có thể chứa **DN tham chiếu** cần được chuyển đổi có cấu trúc.
-- Các entry có thể tham chiếu đối tượng nằm ngoài vùng chuyển hoặc naming context không được phép.
-- Schema đích có thể thiếu `objectClass` hoặc thuộc tính riêng của server nguồn.
-- Thuộc tính do server quản lý như `entryUUID`, `creatorsName`, `createTimestamp`, `modifyTimestamp` thường không nên/không thể tái nhập trực tiếp. AD có các thuộc tính riêng như `objectGUID`, `objectSid` và quy trình quản lý password/tài khoản đặc thù.
+- DNs have escaping syntax; blind string replacement can corrupt non-DN text attribute values.
+- Group attributes like `member` or `uniqueMember` can hold **referenced DNs** that require structured transformation.
+- Entries may reference objects outside the migration scope or in unauthorized naming contexts.
+- The target schema may lack `objectClass` definitions or vendor-specific attributes from the source server.
+- Server-managed attributes such as `entryUUID`, `creatorsName`, `createTimestamp`, and `modifyTimestamp` usually should not or cannot be re-imported directly. AD has proprietary attributes such as `objectGUID`, `objectSid`, and specific password/account lifecycles.
 
-Quy trình an toàn hơn:
+A safer workflow:
 
-1. Parse file LDIF bằng thư viện đúng chuẩn, **nhận dạng mọi DN và thuộc tính được phép**.
-2. Lập bảng ánh xạ chính xác source DN → target DN và kiểm tra không va chạm.
-3. Chuyển đổi **các giá trị kiểu DN** (ví dụ member) theo bảng ánh xạ nếu thuộc phạm vi được phép, không sửa text bất kỳ.
-4. Loại bỏ thuộc tính vận hành/không tương thích và thêm thuộc tính bắt buộc theo schema đích; không giả định có thể copy mật khẩu giữa sản phẩm.
-5. Tạo entry cha trước, rồi entry con, sau đó cập nhật liên kết nhóm khi các target DN đã tồn tại.
-6. Kiểm thử bằng tài khoản đích, xác minh số entry, objectClass, thuộc tính và liên kết tham chiếu.
+1. Parse the LDIF file using a standards-compliant library, **identifying every DN and permitted attribute**.
+2. Build an exact source DN → target DN mapping table and check for collisions.
+3. Transform **DN-typed values** (such as members) using the mapping table if within permitted scope—never arbitrary text replacement.
+4. Strip incompatible/operational attributes and supply mandatory attributes required by the target schema; never assume passwords can be copied across products.
+5. Create parent entries first, then child entries, then update group references once target DNs exist.
+6. Test with a target read account, verifying entry counts, objectClasses, attributes, and reference links.
 
-Nếu hai directory dùng những object class khác nhau, việc chuyển đổi có thể cần **định nghĩa mapping nghiệp vụ** thay vì giữ nguyên LDIF đầu vào. Một bản xuất LDIF cũng không tự mang theo đầy đủ chính sách ACL, trạng thái mật khẩu, index, replication, certificate hoặc cấu hình server.
+If two directories use different object classes, migration may require **defining a business mapping** rather than preserving the input LDIF verbatim. An LDIF export also does not automatically carry over full ACL policies, password states, indexes, replication settings, certificates, or server configuration.
 
-## 10. Liên hệ với Spring Data LDAP: repository, LdapTemplate và LDIF
+## 10. Connecting to Spring Data LDAP: Repository, LdapTemplate, and LDIF
 
-**Spring Data LDAP** giúp ánh xạ entry phân cấp sang Java object qua ODM (`@Entry`, `@Id`, `@Attribute`) và tạo repository truy vấn/CRUD. **`LdapTemplate`** cung cấp cách thao tác cụ thể hơn như search, lookup, bind, modify, rename và unbind. Tuy nhiên, **repository hoặc `LdapTemplate` không nên bị coi là công cụ import/export LDIF hoàn chỉnh**: xử lý cú pháp LDIF, base64, continuation lines, change records, thứ tự import và kiểm tra phạm vi cần thành phần riêng hoặc CLI chuyên dụng.
+**Spring Data LDAP** maps hierarchical entries to Java objects via ODM (`@Entry`, `@Id`, `@Attribute`) and generates query/CRUD repositories. **`LdapTemplate`** provides lower-level operations such as search, lookup, bind, modify, rename, and unbind. However, **neither a repository nor `LdapTemplate` should be treated as a complete LDIF import/export tool**: handling LDIF syntax, base64, continuation lines, change records, import ordering, and scope validation requires dedicated components or specialized CLI tooling.
 
-Ví dụ một entity đọc từ LDAP:
+Example of an entity read from LDAP:
 
 ```java
 import javax.naming.Name;
@@ -390,7 +390,7 @@ public class DirectoryPerson {
 }
 ```
 
-Với base DN ở `LdapContextSource` là `dc=example,dc=org`, ứng dụng có thể **đọc dữ liệu đầu vào cho một bản xuất được kiểm soát** bằng `LdapTemplate`:
+With the base DN on `LdapContextSource` set to `dc=example,dc=org`, an application can **read input data for a controlled export** using `LdapTemplate`:
 
 ```java
 import java.util.List;
@@ -408,7 +408,7 @@ public final class ApprovedPersonReader {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // approvedUid đã được kiểm tra với danh sách được phép ở tầng nghiệp vụ.
+    // approvedUid has already been validated against an allowlist at the business layer.
     public List<PersonSummary> readApprovedPerson(String approvedUid) {
         LdapQuery ldapQuery = query()
                 .base("ou=people")
@@ -427,152 +427,152 @@ public final class ApprovedPersonReader {
 }
 ```
 
-Đoạn code **chỉ minh họa đọc dữ liệu đã giới hạn**, chưa phải chức năng xuất LDIF: `PersonSummary` chưa chứa DN đầy đủ, `objectClass` và toàn bộ thuộc tính cần thiết để tạo entry. Nếu thực sự xuất LDIF bằng Java, cần:
+This snippet **only illustrates bounded data reading**, not an LDIF export feature: `PersonSummary` does not contain the full DN, `objectClass`, or all attributes needed to create an entry. To actually export LDIF from Java, you need to:
 
-- Lấy đúng **DN đầy đủ** cho từng entry, dựa trên context/base một cách chắc chắn.
-- Lấy chỉ các thuộc tính theo allowlist, giữ đúng giá trị binary và đa trị.
-- Dùng **LDIF writer/serializer phù hợp** để mã hóa, gấp dòng và biểu diễn entry chuẩn, thay vì tự nối chuỗi `"dn: ...\n"`.
-- Kiểm tra danh sách DN, số bản ghi và xác nhận file đã tạo không vượt phạm vi.
+- Obtain the exact **full DN** for each entry, reliably anchored to the context/base.
+- Fetch only allowlisted attributes, preserving binary and multi-valued values accurately.
+- Use a **proper LDIF writer/serializer** for encoding, line folding, and standard entry formatting instead of concatenating `"dn: ...\n"` strings manually.
+- Verify the DN list, record count, and confirm the generated file stays strictly within scope.
 
-Khi **nhập LDIF bằng Java**, dùng parser chuẩn để đọc records, xác thực DN/thuộc tính và chuyển từng record thành thao tác `LdapTemplate` phù hợp. Ví dụ import entry mới được thực thi bằng `bind`, thay thuộc tính bằng `modifyAttributes`, đổi DN bằng `rename`, xóa entry bằng `unbind`. **Không cho nội dung file tự quyết định quyền**: mỗi operation phải qua chính sách cho phép và ACL server; thao tác `delete`/`modrdn` thường cần được chặn mặc định.
+When **importing LDIF from Java**, use a compliant parser to read records, validate DNs/attributes, and translate each record into the appropriate `LdapTemplate` operation. For instance, importing a new entry executes `bind`, changing attributes executes `modifyAttributes`, changing a DN executes `rename`, and deleting an entry executes `unbind`. **Never let file contents dictate permissions**: every operation must pass authorization policies and server ACLs; `delete`/`modrdn` operations should generally be blocked by default.
 
-Nếu dùng `LdapRepository<DirectoryPerson>`, `save` không phải trình nạp LDIF: nó thao tác trên entity theo cách xác định entry mới/cũ của repository, không hiểu `changetype` hoặc thay thế toàn bộ directory như một bản restore.
+If using `LdapRepository<DirectoryPerson>`, `save` is not an LDIF loader: it operates on entities according to the repository's new/existing entry detection rules and does not understand `changetype` or replace an entire directory like a restore.
 
-## 11. Luồng nhập an toàn: validate, đối chiếu, staging, áp dụng, kiểm chứng
+## 11. Safe Import Workflow: Validate, Reconcile, Stage, Apply, Verify
 
-Một pipeline nhập LDIF nên hoạt động như sau:
+An LDIF import pipeline should operate as follows:
 
 ```text
-File LDIF được duyệt
+Approved LDIF file
         │
         ▼
-Parse đúng định dạng + chặn URL value ngoài chính sách
+Parse strict syntax + block unauthorized URL values
         │
         ▼
-Validate DN nằm trong base/OU + attribute allowlist + changetype
+Validate DN within base/OU + attribute allowlist + changetype
         │
         ▼
-Đếm record, kiểm tra trùng DN / xung đột / schema
+Count records, check duplicate DNs / conflicts / schema
         │
         ▼
-Đối chiếu entry đích + tạo bảng thay đổi dự kiến (dry-run)
+Reconcile against target entries + generate diff plan (dry-run)
         │
         ▼
-Áp dụng ở staging / directory thử nghiệm
+Apply to staging / test directory
         │
         ▼
-Phê duyệt thay đổi cụ thể trước khi ghi vào đích được phép
+Approve specific changes before writing to authorized target
         │
         ▼
-Ghi thật có audit + kiểm chứng hậu thao tác + xử lý sai lệch
+Execute write with audit + post-operation verification + drift handling
 ```
 
-Các bước chặn nên có quy tắc rõ ràng:
+Blocking gates should enforce clear rules:
 
-| Kiểm tra | Quy tắc mẫu |
+| Check | Sample Rule |
 |---|---|
-| Phạm vi DN | Tất cả DN phải bằng hoặc nằm dưới `ou=people,dc=example,dc=org` theo parser DN |
-| Loại thay đổi | Mặc định chỉ `add`; `modify` cần duyệt trường, `delete`/`modrdn` bị từ chối |
-| Thuộc tính | Chỉ `objectClass,uid,cn,sn,givenName,mail`; loại bỏ thuộc tính phát sinh từ server |
-| Số bản ghi | Không vượt số lượng đã phê duyệt; không âm thầm bỏ qua bản ghi lỗi |
-| Trùng định danh | Dừng khi DN hoặc khóa đối chiếu nghiệp vụ bị trùng |
-| Thao tác ghi | Dừng khi server từ chối schema/ACL; ghi nhận DN và lỗi đã ẩn dữ liệu nhạy cảm |
-| Khả năng khôi phục | Có phương án rollback/restore theo từng thay đổi, không giả định rollback tự động |
+| DN scope | All DNs must equal or fall beneath `ou=people,dc=example,dc=org` per DN parser |
+| Change type | Default to `add` only; `modify` requires per-field approval, `delete`/`modrdn` rejected |
+| Attributes | Only `objectClass,uid,cn,sn,givenName,mail`; strip server-generated attributes |
+| Record count | Must not exceed approved limit; never silently skip failing records |
+| Duplicate identifiers | Halt if DN or business correlation key is duplicated |
+| Write execution | Halt on schema/ACL rejection; log DN and error with sensitive data redacted |
+| Recoverability | Have per-change rollback/restore plan; do not assume automatic rollback |
 
-**Không mặc định LDAP hỗ trợ giao dịch ACID xuyên hàng trăm entry.** Một file chứa 100 thay đổi có thể thành công ở 60 bản ghi rồi lỗi ở bản ghi 61. Do đó cần ghi tiến độ, hậu kiểm, xác định thao tác nào có thể chạy lại an toàn và kế hoạch bù trừ. Việc `add` chạy lại có thể lỗi entry đã tồn tại; `modify`/xóa cũng không tự idempotent trong mọi trường hợp.
+**Do not assume LDAP supports ACID transactions spanning hundreds of entries.** A file with 100 changes may succeed for the first 60 records and fail on record 61. Therefore, track progress, verify afterward, know which operations can be safely retried, and prepare compensating actions. Re-running `add` may fail with entry-already-exists; `modify`/delete are not automatically idempotent in all cases either.
 
-## 12. Export định kỳ và đồng bộ gia tăng: không nhầm snapshot với delta
+## 12. Periodic Exports and Incremental Sync: Do Not Confuse Snapshots with Deltas
 
-Một file xuất bằng `ldapsearch` thường là **snapshot của kết quả truy vấn tại thời điểm thực hiện** (và thậm chí có thể không hoàn toàn nguyên tử khi đọc nhiều entry). File đó **không tự ghi lại lịch sử các thao tác** add/modify/delete.
+A file exported via `ldapsearch` is generally a **snapshot of query results at execution time** (and may not even be fully atomic across many entries). That file **does not record the history of operations** like add/modify/delete.
 
-Khi dùng LDIF cho đồng bộ:
+When using LDIF for synchronization:
 
-- **Full export:** lấy trạng thái của một phạm vi để khởi tạo hoặc đối soát, kiểm tra completeness và lưu timestamp/checkpoint phía quy trình.
-- **Delta export:** chỉ nhận thay đổi kể từ lần trước nếu server có changelog/LDAP Sync control hoặc cơ chế tương đương đáng tin cậy; hỗ trợ khác nhau theo sản phẩm.
-- **Change LDIF:** mô tả thay đổi sẽ áp dụng, nhưng không tự được sinh đầy đủ từ một snapshot thông thường.
-- **Phát hiện xóa:** một entry không có trong lần export mới có thể do filter, ACL, OU, referral, paging hay lỗi, **chưa chắc đã bị xóa ở nguồn**.
+- **Full export:** captures the state of a scope for initialization or reconciliation, verifying completeness and recording process-side timestamps/checkpoints.
+- **Delta export:** retrieves only changes since the previous run when the server offers a changelog/LDAP Sync control or reliable equivalent; support varies by product.
+- **Change LDIF:** describes changes to apply, but cannot be fully generated automatically from an ordinary snapshot alone.
+- **Deletion detection:** an entry absent from a new export may be due to filters, ACLs, OU changes, referrals, paging, or errors—**not necessarily deletion at the source**.
 
-Thuộc tính `modifyTimestamp` có thể hữu ích để tham khảo nhưng không đủ để xây một hệ thống incremental sync chắc chắn trong mọi trường hợp: có thể bỏ sót xóa, đổi DN, các bản ghi trùng timestamp hoặc thay đổi giữa các trang. Nếu yêu cầu độ tin cậy cao, cần thiết kế checkpoint, replay, reconciliation và cơ chế phát hiện thay đổi tương thích với directory thực tế.
+The `modifyTimestamp` attribute can help as a reference, but is insufficient to build a completely reliable incremental sync in every scenario: it can miss deletions, DN renames, entries sharing identical timestamps, or mutations occurring between pages. If high reliability is required, design checkpoints, replay, reconciliation, and change detection compatible with the real directory.
 
-**LDAP replication khác nhập/xuất LDIF:** replication duy trì dữ liệu giữa các replica theo cơ chế server; LDIF là phương thức trao đổi/batch ở mức ứng dụng. Không giả định một lần import tương đương khôi phục đầy đủ trạng thái replication, ACL, schema và cấu hình server.
+**LDAP replication differs from LDIF import/export:** replication maintains data across replicas at the server layer; LDIF is an application-level batch/exchange format. Never assume an import equates to restoring full replication state, ACLs, schemas, and server configurations.
 
-## 13. Bảo mật dữ liệu LDIF trên toàn vòng đời
+## 13. Protecting LDIF Data Across Its Entire Lifecycle
 
-**LDIF có thể chứa dữ liệu cá nhân và thông tin bảo mật**, ngay cả khi tệp chỉ là bản xuất từ directory thử nghiệm. Cần kiểm soát từ lúc tạo đến lúc hủy:
+**LDIF can contain personal data and sensitive security information**, even when exported from a test directory. Controls are needed from creation to disposal:
 
-1. **Kết nối:** LDAPS hoặc StartTLS với xác thực chứng chỉ máy chủ; không tắt TLS để export/import nhanh hơn.
-2. **Bind credentials:** tránh đặt mật khẩu trên command line, biến môi trường không được bảo vệ hoặc log; dùng tài khoản riêng, quyền tối thiểu và cơ chế secret phù hợp.
-3. **Giới hạn trường:** xuất các thuộc tính cần thiết, kiểm tra `userPassword`, thuộc tính AD nhạy cảm, dữ liệu binary, token và thông tin riêng tư.
-4. **Quyền file:** đặt umask/quyền truy cập chặt trên máy chạy export; mã hóa khi lưu hoặc truyền, không đính kèm email công khai và không commit vào Git.
-5. **Audit:** ghi ai xuất/nhập, nguồn/đích, base, filter, attribute allowlist, số entry, thời điểm, checksum, kết quả và lý do nghiệp vụ; không cần log toàn bộ giá trị nhạy cảm.
-6. **Lưu trữ và hủy:** xác định thời hạn lưu theo chính sách tổ chức, thu hồi quyền chia sẻ và xóa file tạm sau khi hoàn tất.
-7. **Người được phép xem:** quyền đọc LDAP tại server không đồng nghĩa quyền trích xuất và phát tán dữ liệu ra file; phải có phê duyệt sử dụng dữ liệu ngoài directory.
+1. **Connection:** LDAPS or StartTLS with server certificate verification; never disable TLS to speed up export/import.
+2. **Bind credentials:** avoid putting passwords on the command line, unprotected environment variables, or logs; use dedicated least-privilege accounts and proper secret management.
+3. **Field minimization:** export only necessary attributes; scrutinize `userPassword`, sensitive AD attributes, binary data, tokens, and private info.
+4. **File permissions:** enforce strict umask/permissions on the export host; encrypt at rest and in transit, never attach to public emails, and never commit to Git.
+5. **Audit:** log who exported/imported, source/target, base, filter, attribute allowlist, entry count, timestamp, checksum, outcome, and business justification; avoid logging full sensitive values.
+6. **Retention and disposal:** define retention periods per organizational policy, revoke sharing access, and securely delete temporary files when finished.
+7. **Authorized viewers:** LDAP read access on the server does not grant permission to extract and distribute data to files; out-of-directory data usage requires explicit approval.
 
-Nếu dùng dữ liệu production để tái tạo môi trường test, ưu tiên **dữ liệu giả lập hoặc khử định danh** theo chính sách. Không chép nguyên mật khẩu, nhóm đặc quyền, email thật hoặc các thuộc tính nhạy cảm sang môi trường phát triển.
+If using production data to seed a test environment, prefer **synthetic or anonymized data** per policy. Never copy raw passwords, privileged groups, real emails, or sensitive attributes into development environments.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| Export ra 0 entry | Sai base/scope/filter, ACL hoặc nhầm directory | Xác minh RootDSE, DN và thử base-object search bằng đúng bind account |
-| Export thiếu nhiều entry | Size/time limit, paging, referral, network timeout | Xem exit code, server log, số trang và tổng DN đối chiếu |
-| LDIF import báo “already exists” | DN đích đã có entry | Dừng, so với hợp đồng; không tự xóa để import lại |
-| “No such object” khi import | Chưa có parent, sai suffix hoặc DN không thuộc đích | Tạo parent trong phạm vi được phép, sửa ánh xạ DN có kiểm chứng |
-| Lỗi objectClass/schema | Thiếu MUST attr, lớp/thuộc tính không hỗ trợ | Mapping schema, sửa bản nhập trước khi thử lại |
-| “Insufficient access rights” | ACL không cho phép add/modify | Kiểm tra quyền và chủ sở hữu, không dùng admin để vượt kiểm soát |
-| Thông tin Unicode sai | Tự ghi LDIF không đúng encoding/base64/gấp dòng | Dùng LDIF writer chuẩn; kiểm tra từng attribute |
-| Nhập nhóm nhưng member không hợp lệ | DN tham chiếu chưa có hoặc chưa ánh xạ | Tạo target entry trước rồi cập nhật liên kết theo quy tắc |
-| Nhập thành công nhưng ứng dụng không thấy | Ứng dụng dùng base khác, replication delay hoặc filter `objectClass` khác | Kiểm tra đúng endpoint, DN, OU, search scope, ACL và consistency |
-| Chạy lại file gây lỗi hoặc ghi đè | Thiếu chính sách idempotency/diff | Lưu checkpoint, đối chiếu trước khi áp dụng, tách thao tác được phép chạy lại |
+| Export returns 0 entries | Wrong base/scope/filter, ACLs, or wrong directory | Verify RootDSE, DN, and test a base-object search with the same bind account |
+| Export missing many entries | Size/time limit, paging, referrals, network timeout | Check exit code, server logs, page count, and total DN reconciliation |
+| LDIF import says "already exists" | Target DN already holds an entry | Stop and compare against contract; do not delete blindly just to re-import |
+| "No such object" on import | Missing parent, wrong suffix, or DN outside target | Create parent within authorized scope, fix DN mapping with verification |
+| `objectClass`/schema error | Missing MUST attribute, unsupported class/attribute | Align schema mapping and fix the import record before retrying |
+| "Insufficient access rights" | ACL denies add/modify | Check permissions and ownership; do not use admin to bypass controls |
+| Corrupted Unicode data | Custom LDIF writer mishandling encoding/base64/folding | Use a compliant LDIF writer; inspect each attribute |
+| Group imported with invalid members | Referenced DN does not exist yet or was not mapped | Create target entries first, then update references per rules |
+| Import succeeds but app cannot see entry | App uses a different base, replication lag, or different `objectClass` filter | Check exact endpoint, DN, OU, search scope, ACLs, and consistency |
+| Re-running file causes errors or overwrites | Missing idempotency/diff policy | Persist checkpoints, reconcile before applying, isolate retry-safe operations |
 
-Đối với lỗi trên AD, OpenLDAP hoặc 389 Directory Server, mã lỗi LDAP có thể tương tự nhưng thao tác tạo tài khoản, nhóm, mật khẩu, object class và thuộc tính vận hành khác nhau. Không tái nhập máy móc tất cả thuộc tính AD bằng LDIF sang một LDAP server khác.
+Across AD, OpenLDAP, or 389 Directory Server, LDAP error codes may look similar while account creation, groups, passwords, object classes, and operational attributes behave differently. Never mechanically re-import all AD attributes via LDIF into a different LDAP server product.
 
-## 15. Kiểm thử thực tế theo phạm vi được phép
+## 15. Practical Testing Within the Authorized Scope
 
-Trước khi triển khai quy trình xuất/nhập, hãy có **directory test** với schema, ACL và cấu trúc DN phù hợp, ví dụ `dc=example,dc=org`, `ou=people` và `ou=groups`. Kiểm thử tối thiểu:
+Before deploying an export/import workflow, prepare a **test directory** with matching schema, ACLs, and DN structure, such as `dc=example,dc=org`, `ou=people`, and `ou=groups`. Minimum test cases:
 
-| Ca kiểm thử | Dữ liệu đầu vào | Kỳ vọng |
+| Test Case | Input Data | Expected Result |
 |---|---|---|
-| Export một entry | DN `uid=u1001,ou=people,...`, scope base | Chính xác một DN và các thuộc tính allowlist |
-| Export cả OU | Filter chỉ `inetOrgPerson` trong `ou=people` | Không chứa nhóm hoặc service account ngoài phạm vi |
-| Sai base/scope | Tìm dưới `ou=groups` thay vì `ou=people` | Không vô tình nới rộng search để tìm bằng mọi giá |
-| Thuộc tính nhạy cảm | Directory có userPassword hoặc trường đặc thù | File xuất không chứa trường ngoài allowlist |
-| Nội dung base64/UTF-8 | Entry có ký tự đặc biệt hoặc giá trị binary được cho phép | Parser/serializer đọc lại đúng dữ liệu |
-| Import mới | Parent tồn tại, entry chưa có, schema hợp lệ | Add thành công; lookup trả đúng DN và giá trị |
-| Import trùng | Entry đã tồn tại cùng DN | Dừng/báo lỗi; không tự overwrite |
-| Modify thuộc tính | File chỉ duyệt `mail` | Chỉ `mail` thay đổi; trường khác giữ nguyên |
-| Change record bị chặn | `changetype: delete` ngoài chính sách | Bộ kiểm tra chặn trước khi gửi LDAP request |
-| DN ngoài nhánh | `uid=...,ou=admins,dc=example,dc=org` | Bị từ chối dù tài khoản bind tình cờ có quyền |
-| Import nhiều entry có một lỗi | Một record vi phạm schema | Phát hiện partial success, ghi nhận và khôi phục theo kế hoạch |
-| Tham chiếu nhóm | Member DN cần ánh xạ sang suffix mới | Nhóm chứa đúng target DN sau import |
-| LDAP không khả dụng | TLS lỗi hoặc server down | Không đánh dấu hoàn tất, không tự giảm mức bảo mật |
+| Export single entry | DN `uid=u1001,ou=people,...`, base scope | Exactly one DN and allowlisted attributes |
+| Export entire OU | Filter only `inetOrgPerson` in `ou=people` | Contains no groups or out-of-scope service accounts |
+| Wrong base/scope | Search under `ou=groups` instead of `ou=people` | Does not accidentally widen the search to find it anyway |
+| Sensitive attributes | Directory contains `userPassword` or custom fields | Exported file contains no non-allowlisted fields |
+| Base64/UTF-8 content | Entry with special characters or permitted binary values | Parser/serializer round-trips data accurately |
+| Import new entry | Parent exists, entry absent, valid schema | Add succeeds; lookup returns expected DN and values |
+| Duplicate import | Entry already exists at same DN | Halts/reports error; does not overwrite automatically |
+| Modify attribute | File approves only `mail` | Only `mail` changes; other fields remain intact |
+| Blocked change record | Out-of-policy `changetype: delete` | Validator blocks before sending any LDAP request |
+| Out-of-branch DN | `uid=...,ou=admins,dc=example,dc=org` | Rejected even if the bind account happens to have permission |
+| Multi-entry import with one failure | One record violates schema | Detects partial success, logs, and recovers per plan |
+| Group references | Member DN requires remapping to new suffix | Group holds valid target DNs after import |
+| LDAP unavailable | TLS failure or server down | Does not mark complete; does not downgrade security |
 
-Kiểm thử phải dùng **tài khoản có ACL tương tự tài khoản vận hành**, không chỉ dùng admin. Kiểm chứng sau thao tác bằng `ldapsearch` có base/scope hẹp, so tập DN, `objectClass`, thuộc tính và các tham chiếu; đếm số record thành công, lỗi và số record chưa xử lý.
+Tests must use an **account with ACLs matching the operational account**, not just an admin account. Verify afterward using `ldapsearch` with a narrow base/scope, comparing DN sets, `objectClass`, attributes, and references; tally succeeded, failed, and unprocessed records.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Một nhóm phát triển cần khởi tạo LDAP test bằng đúng hai tài khoản `u1001`, `u1002` trong `ou=people,dc=example,dc=org`. Họ được phép đọc các thuộc tính `objectClass,uid,cn,sn,mail` ở nguồn; đích là `ldap-stage.example.org` và chỉ cho phép **add entry mới**. Họ không được phép xuất nhóm, mật khẩu hoặc xóa tài khoản.
+A development team needs to initialize a test LDAP instance with exactly two accounts, `u1001` and `u1002`, in `ou=people,dc=example,dc=org`. They are authorized to read `objectClass,uid,cn,sn,mail` from the source; the target is `ldap-stage.example.org`, and only **adding new entries** is allowed. They are not allowed to export groups, passwords, or delete accounts.
 
-Hãy trả lời:
+Answer the following:
 
-1. Cần ràng buộc **endpoint, base DN, scope, filter và attribute allowlist** thế nào để chỉ xuất hai người được duyệt?
-2. Sự khác nhau giữa content LDIF và change LDIF trong tình huống này là gì? Có nên tạo `changetype: delete` cho entry ở test nhưng không thấy ở nguồn không?
-3. Trước khi nhập, cần kiểm tra gì về parent DN, schema, quyền add và DN đã tồn tại?
-4. Nếu bản ghi `u1001` được nhập nhưng `u1002` lỗi, quy trình có được tự báo “thành công” không? Cần ghi nhận những gì?
-5. Nếu một người được chuyển OU ở nguồn, vì sao không thể chỉ so snapshot theo DN cũ rồi coi người đó đã bị xóa?
-6. Nếu dùng Spring Data LDAP, phần nào do repository/`LdapTemplate` đảm nhận và phần nào bắt buộc phải do trình parse/serialize LDIF và chính sách nghiệp vụ xử lý?
+1. How should **endpoint, base DN, scope, filter, and attribute allowlist** be constrained so that only the two approved people are exported?
+2. What is the difference between content LDIF and change LDIF in this scenario? Should `changetype: delete` be generated for an entry present in test but absent from source?
+3. Before importing, what must be checked regarding parent DN, schema, add permissions, and existing DNs?
+4. If `u1001` imports successfully while `u1002` fails, may the workflow automatically report "success"? What must be recorded?
+5. If a person moves to a different OU at the source, why can't you simply diff snapshots by the old DN and assume that person was deleted?
+6. If using Spring Data LDAP, which responsibilities belong to the repository/`LdapTemplate` versus the LDIF parser/serializer and business policy layer?
 
-**Gợi ý đối chiếu:** ràng buộc base tại `ou=people,dc=example,dc=org`, scope phù hợp cấu trúc entry và filter chỉ chọn các UID trong danh sách đã duyệt; đặt allowlist thuộc tính thay vì xuất `*`. Content LDIF cho phép đưa dữ liệu entry mới vào môi trường thử nghiệm; change records có thể tạo thay đổi mạnh hơn nên cần chặn theo chính sách. Không suy ra xóa từ việc vắng mặt trong snapshot; khi import lỗi một phần, cần hậu kiểm và xử lý bù trừ. `LdapTemplate` thao tác LDAP, còn LDIF parser, kiểm tra phạm vi và audit là các trách nhiệm bổ sung.
+**Reference Hints:** Constrain base to `ou=people,dc=example,dc=org`, scope matching the entry layout, and filter selecting only UIDs in the approved list; specify an explicit attribute allowlist rather than exporting `*`. Content LDIF brings new entry data into the test environment; change records can trigger stronger mutations and must be blocked per policy. Never infer deletion from absence in a snapshot; on partial import failure, run post-checks and compensating actions. `LdapTemplate` executes LDAP operations, whereas LDIF parsing, scope enforcement, and auditing are separate responsibilities.
 
-## 17. Checklist và kết luận
+## 17. Checklist and Conclusion
 
-Trước khi đánh dấu một lần nhập/xuất LDIF là hoàn tất, hãy xác nhận:
+Before marking an LDIF import/export run complete, confirm:
 
-- Đúng **directory endpoint**, naming context, base DN, scope, filter và tập thuộc tính được phép.
-- Đúng **tài khoản bind/ACL**, TLS hợp lệ, quyền người yêu cầu và cửa sổ thao tác.
-- Đúng **loại LDIF**: snapshot/content hay change record; chỉ cho phép `changetype` đã phê duyệt.
-- Đã xác minh **DN, schema, objectClass, parent, số bản ghi, thuộc tính nhạy cảm và kiểu dữ liệu đa trị/binary**.
-- Đã thử trên directory test, xử lý collision, partial success, rollback/idempotency và tham chiếu nhóm.
-- Đã đối soát **số DN và nội dung hậu thao tác**, lưu audit/chỉ số kiểm chứng và bảo vệ/hủy file theo chính sách.
+- Correct **directory endpoint**, naming context, base DN, scope, filter, and permitted attribute set.
+- Correct **bind account/ACLs**, valid TLS, requester authorization, and maintenance window.
+- Correct **LDIF type**: snapshot/content or change record; only approved `changetype` values permitted.
+- Verified **DNs, schema, objectClass, parents, record counts, sensitive attributes, and multi-valued/binary types**.
+- Tested on a test directory, handling collisions, partial success, rollback/idempotency, and group references.
+- Reconciled **DN counts and post-operation contents**, saved audit/verification metrics, and secured/disposed of files per policy.
 
-**Kết luận:** LDIF giúp trao đổi entry và thay đổi LDAP nhưng **không tự giới hạn quyền truy cập, bảo đảm tính nhất quán hay thay thế chính sách đồng bộ**. Khi dùng với Spring Data LDAP, cần kết hợp hiểu biết về DN, `objectClass`, schema, repository/`LdapTemplate`, LDAP filter an toàn và kiểm thử directory để chỉ nhập/xuất đúng dữ liệu được phép, bảo vệ hệ thống nguồn và dữ liệu danh tính.
+**Conclusion:** LDIF enables exchanging LDAP entries and changes, but **does not inherently restrict access, guarantee consistency, or replace a synchronization policy**. When combined with Spring Data LDAP, pair knowledge of DNs, `objectClass`, schema, repository/`LdapTemplate`, safe LDAP filters, and directory testing so you import/export only authorized data while protecting source systems and identity records.

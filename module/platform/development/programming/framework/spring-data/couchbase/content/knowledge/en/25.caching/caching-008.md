@@ -1,25 +1,25 @@
-# Vô hiệu hóa cache sau cập nhật và ranh giới giao dịch
+# Cache Invalidation After Updates and Transaction Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **ghi dữ liệu nguồn thành công** không đồng nghĩa **cache đã được làm mới**, và xác định những cache key nào phải invalidation sau từng loại mutation.
-2. Phân biệt `@CacheEvict` mặc định **sau method**, `beforeInvocation=true` **trước method**, và eviction thực sự diễn ra **sau transaction commit** khi sử dụng transaction-aware cache phù hợp.
-3. Kết hợp `@CacheEvict`, `@Caching`, `@CachePut`, `Cache.evict(key)` và `CouchbaseCacheManager.transactionAware()` đúng phạm vi; tránh xóa toàn cache khi chỉ một document thay đổi.
-4. Thiết kế command service dùng repository/`CouchbaseTemplate` và `@Version`/CAS, đồng thời giữ **cache identity** nhất quán giữa reader, writer và consumer.
-5. Hiểu ranh giới Spring AOP, self-invocation, advice ordering, transaction propagation, rollback và các trường hợp một exception xảy ra **sau khi document nguồn đã ghi**.
-6. Phân tích failure matrix **source commit / cache eviction**, đọc cũ trong transaction, in-flight cache miss tái tạo stale entry, các writer ngoài ứng dụng và vấn đề nhiều instance.
-7. Chọn giải pháp invalidation phù hợp: annotation đơn giản cho một KV mutation, transaction-aware caching, after-commit event hoặc **transactional outbox** cho hệ thống phân tán.
-8. Viết kiểm thử commit/rollback, hit/miss, evict đúng key, evict failure, create/delete, transaction synchronization, race và giám sát vận hành.
+1. Explain why **succeeding at writing source data** does not mean **the cache is refreshed**, and identify which cache keys must be invalidated after each mutation type.
+2. Distinguish `@CacheEvict` default **post-method** execution, `beforeInvocation=true` **pre-method** execution, and eviction actually running **after transaction commit** when using a compatible transaction-aware cache.
+3. Combine `@CacheEvict`, `@Caching`, `@CachePut`, `Cache.evict(key)`, and `CouchbaseCacheManager.transactionAware()` properly; avoid wiping an entire cache when only one document changes.
+4. Design command services using repositories/`CouchbaseTemplate` and `@Version`/CAS while keeping **cache identity** consistent across readers, writers, and consumers.
+5. Understand Spring AOP boundaries, self-invocation, advice ordering, transaction propagation, rollbacks, and cases where exceptions occur **after the source document was already written**.
+6. Analyze the **source commit / cache eviction** failure matrix, intra-transaction stale reads, in-flight cache misses repopulating stale entries, external writers, and multi-instance concerns.
+7. Choose the right invalidation approach: simple annotations for single-KV mutations, transaction-aware caching, after-commit events, or a **transactional outbox** for distributed systems.
+8. Write tests for commits/rollbacks, hits/misses, exact-key eviction, eviction failures, creates/deletes, transaction synchronization, races, and operational monitoring.
 
-**Bối cảnh:** Module `SPRING_DATA_COUCHBASE` hướng dẫn xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++, gồm thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive. Trong chương **Bộ nhớ đệm**, Spring Cache có thể lưu kết quả đọc của các method trên Couchbase, nhưng **không tự biết mọi thay đổi của document nguồn**. Chủ đề này tập trung vào **thời điểm và phạm vi vô hiệu hóa bản sao**, nhất là khi thay đổi nguồn diễn ra trong giao dịch.
+**Context:** The `SPRING_DATA_COUCHBASE` module teaches how to build a Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++, covering buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices. In the **Caching** chapter, Spring Cache can store method read results in Couchbase, yet **never automatically learns about source document changes**. This topic focuses on **when and what to invalidate**, especially when source mutations happen inside transactions.
 
-> **Nguyên tắc:** Chỉ cho một bản sao cũ tiếp tục được phục vụ khi **business SLA chấp nhận stale**. Nếu yêu cầu đọc đúng ngay sau một commit, `@CacheEvict` và TTL không mặc nhiên bảo đảm điều đó; phải phân tích concurrency, transaction boundary và cả các đường ghi nguồn ngoài ứng dụng.
+> **Principle:** Only allow a stale cached copy to be served when **your business SLA tolerates staleness**. If immediate post-commit reads must see the update, `@CacheEvict` and TTL alone do not automatically guarantee it; analyze concurrency, transaction boundaries, and all external write paths.
 
-## 1. Bài toán: thay giá nguồn nhưng trang web vẫn hiển thị giá cũ
+## 1. Scenario: Source Price Updates Yet the Website Shows the Old Price
 
-Nguồn sản phẩm nằm tại:
+Product source data lives at:
 
 ```text
 Bucket: appdata
@@ -30,16 +30,16 @@ Document ID: product::tenant-42::P1001
 ProductDocument.priceCents = 159900
 ```
 
-Read model `ProductCard` được cache:
+Cached `ProductCard` read model:
 
 ```text
 Cache name: catalog.product-card.v1
 Logical key: tenant-42::P1001
-Cache value: ProductCard("P1001", "Bàn phím", 159900)
-TTL: 5 phút
+Cache value: ProductCard("P1001", "Keyboard", 159900)
+TTL: 5 minutes
 ```
 
-Admin thay giá còn 149900 và ghi nguồn bằng `repository.save(product)`. Nếu không invalidation, lần đọc `@Cacheable` sau đó có thể hit bản cũ:
+An admin lowers the price to 149900 and saves the source via `repository.save(product)`. Without invalidation, subsequent `@Cacheable` reads hit the stale entry:
 
 ```mermaid
 sequenceDiagram
@@ -49,11 +49,11 @@ sequenceDiagram
     participant D as Couchbase source
     U->>C: get product card
     C-->>U: hit 159900
-    Note over D: Admin cập nhật giá nguồn
+    Note over D: Admin updates source price
     D-->>D: commit price=149900
     U->>C: get product card
     C-->>U: hit 159900 (stale)
-    Note over C: TTL hết hoặc evict đúng key
+    Note over C: TTL expires or exact key evicted
     U->>C: get product card
     C-->>R: miss
     R->>D: findById
@@ -62,59 +62,59 @@ sequenceDiagram
     C-->>U: 149900
 ```
 
-Không chỉ có một vùng cache: một mutation giá có thể ảnh hưởng `productCard`, `pricePreview`, `categoryPriceSummary`, một trang kết quả tìm kiếm và những báo cáo tổng hợp. **Chọn key cần evict là một bài toán dependency**, không chỉ thêm annotation vào mọi method ghi.
+More than one cache region is often involved: a single price change can affect `productCard`, `pricePreview`, `categoryPriceSummary`, search result pages, and aggregate reports. **Choosing which keys to evict is a dependency problem**, not merely sprinkling annotations on write methods.
 
-### 1.1. Nguồn sự thật và cache có trách nhiệm khác nhau
+### 1.1. Source of Truth and Cache Have Distinct Responsibilities
 
-| Khía cạnh | Document nguồn trong Couchbase | Spring Cache entry trên Couchbase |
+| Aspect | Source Document in Couchbase | Spring Cache Entry in Couchbase |
 | --- | --- | --- |
-| Ý nghĩa | Trạng thái nghiệp vụ được quản lý bằng repository/Template | Bản sao của kết quả đọc/tính toán |
-| Định danh | Document ID, scope và collection | Cache name, logical key và prefix/keyspace |
-| Ghi | `save`, `insertById`, `replaceById` hoặc SDK đúng contract | `Cache.put`, `@CachePut`, `@Cacheable` khi miss |
-| Xóa | `repository.deleteById`, `removeById` | `Cache.evict`, `@CacheEvict`, TTL |
-| Concurrency | CAS/`@Version`, Couchbase Transactions khi phù hợp | Không mặc nhiên atomic với mutation nguồn |
-| Độ mới | Tùy read/write consistency của source | Phụ thuộc TTL, invalidation và các race |
-| Khi mất | Dữ liệu nghiệp vụ có thể bị mất | Read model thường có thể tái tạo |
+| Meaning | Business state managed via repository/Template | Copy of a read/computed result |
+| Identifier | Document ID, scope, and collection | Cache name, logical key, and prefix/keyspace |
+| Write | `save`, `insertById`, `replaceById`, or contract-compliant SDK | `Cache.put`, `@CachePut`, `@Cacheable` on miss |
+| Delete | `repository.deleteById`, `removeById` | `Cache.evict`, `@CacheEvict`, TTL |
+| Concurrency | CAS/`@Version`, Couchbase Transactions when appropriate | Not automatically atomic with source mutations |
+| Freshness | Depends on source read/write consistency | Depends on TTL, invalidation, and races |
+| On loss | Potential business data loss | Read models are normally recomputable |
 
-Cache entry có thể nằm ở `appdata.cache.entries`; source document ở `appdata.catalog.products`. Cùng cluster không khiến chúng tự tham gia một commit.
+Cache entries can reside in `appdata.cache.entries` while source documents reside in `appdata.catalog.products`. Sharing a cluster does not make them join the same commit automatically.
 
-## 2. Hợp đồng của @CacheEvict và những lựa chọn có ảnh hưởng đến tính đúng
+## 2. `@CacheEvict` Contract and Options That Affect Correctness
 
-`@CacheEvict` đánh dấu một method là tác nhân loại bỏ cache entry khi lời gọi đi qua Spring caching interceptor.
+`@CacheEvict` marks a method as triggering cache entry removal when invoked through Spring's caching interceptor.
 
-| Thuộc tính | Giá trị thông dụng | Ý nghĩa |
+| Attribute | Common Value | Meaning |
 | --- | --- | --- |
-| `cacheNames` | `"catalog.product-card.v1"` | Vùng cache logic phải invalidation |
-| `key` | `"#p0 + '::' + #p1"` | Logical key cần xóa |
-| `keyGenerator` | `"productCacheKey"` | Sinh key qua bean dùng chung; loại trừ với `key` |
-| `condition` | SpEL boolean | Chỉ evict khi condition true |
-| `allEntries` | `false` | Khi true, xóa **toàn bộ cache name** |
-| `beforeInvocation` | `false` | Mặc định evict **sau khi method thành công** |
-| `cacheManager` / `cacheResolver` | Tên bean cụ thể | Chọn backend khi có nhiều vùng/provider |
+| `cacheNames` | `"catalog.product-card.v1"` | Logical cache region(s) to invalidate |
+| `key` | `"#p0 + '::' + #p1"` | Logical key to evict |
+| `keyGenerator` | `"productCacheKey"` | Shared key-generator bean; mutually exclusive with `key` |
+| `condition` | Boolean SpEL | Evict only when condition evaluates to true |
+| `allEntries` | `false` | When true, clears the **entire cache name** |
+| `beforeInvocation` | `false` | Defaults to evicting **after method succeeds** |
+| `cacheManager` / `cacheResolver` | Specific bean name | Selects backend when multiple regions/providers exist |
 
-**Không có thuộc tính `unless` trên `@CacheEvict`.** Eviction có `condition`, nhưng không dùng `unless` như `@Cacheable`/`@CachePut`.
+**`@CacheEvict` has no `unless` attribute.** Eviction supports `condition`, not `unless` like `@Cacheable` or `@CachePut`.
 
-### 2.1. Mặc định: eviction sau khi method trả bình thường
+### 2.1. Default: Eviction After Normal Method Return
 
 ```java
 @CacheEvict(
         cacheNames = "catalog.product-card.v1",
         key = "#p0 + '::' + #p1")
 public void changePrice(String tenantId, String sku, long priceCents) {
-    // Validate, đọc source, repository.save(...)
+    // Validate, read source, repository.save(...)
 }
 ```
 
-Điểm quan trọng:
+Key facts:
 
-- `@CacheEvict` **không ghi document nguồn**. Body method phải tự mutation qua repository/Template.
-- Nếu method ném exception, eviction sau invocation mặc định thường **không chạy**.
-- Nếu body trả bình thường nhưng transaction bên ngoài **chưa commit**, thời điểm eviction có thể chưa đúng.
-- Nếu source đã ghi thành công nhưng phần code phía sau ném exception, eviction mặc định có thể **không chạy**, dù nguồn đã thay đổi.
-- Nếu cache eviction lỗi sau khi method/source hoàn thành, **nguồn có thể đã cập nhật** nhưng cache cũ vẫn tồn tại.
-- Lời gọi phải đi qua Spring bean proxy; self-invocation có thể bỏ qua caching advice.
+- `@CacheEvict` **never writes source documents**. Your method body must perform the repository/Template mutation.
+- If the method throws an exception, default post-invocation eviction does **not** execute.
+- If the method returns normally yet an outer transaction **has not committed**, eviction timing may be premature.
+- If the source write succeeded yet subsequent code in the method throws, default eviction does **not** run even though the source changed.
+- If cache eviction fails after source completion, **the source is updated** while the stale cache entry remains.
+- Calls must enter through the Spring bean proxy; self-invocation bypasses caching advice.
 
-### 2.2. beforeInvocation=true: xóa trước, kể cả method lỗi
+### 2.2. `beforeInvocation=true`: Evicting Before Execution, Even If the Method Throws
 
 ```java
 @CacheEvict(
@@ -122,45 +122,45 @@ public void changePrice(String tenantId, String sku, long priceCents) {
         key = "#p0 + '::' + #p1",
         beforeInvocation = true)
 public void resetBeforeRebuild(String tenantId, String sku) {
-    // Một tác vụ đã quyết định cache phải bị reset
-    // không phụ thuộc kết quả phần logic phía sau.
+    // A task already determined the cache must be reset
+    // regardless of the outcome of subsequent logic.
 }
 ```
 
-Với cấu hình không transaction-aware hoặc không có transaction đang hoạt động, eviction có thể diễn ra ngay **trước method**, kể cả method sau đó throw. Điều này phù hợp khi eviction là **mục đích chính của thao tác**, không cần chờ một mutation nguồn thành công.
+Without a transaction-aware cache or active transaction, eviction executes right **before the method**, even if the method later throws. This suits operations where clearing the cache is the **primary intent**, independent of whether subsequent work succeeds.
 
-**Không chọn beforeInvocation=true cho đường cập nhật giá mặc định:** Reader khác có thể miss sau eviction, tải giá cũ **trước source commit**, rồi put bản cũ trở lại; hoặc update rollback trong khi cache đã bị xóa. Khi dùng transaction-aware cache, một lệnh `evict` có thể được hoãn tới after-commit, do đó “beforeInvocation” của annotation **không đồng nghĩa KV eviction vật lý đã xảy ra trước method**. Phải phân biệt thời điểm advice **yêu cầu** eviction và thời điểm provider **thực thi**.
+**Never choose `beforeInvocation=true` as the default for price updates:** Another reader can miss right after eviction, load the old price **before the source commits**, and put the stale copy back; or the update can roll back after the cache was wiped. Under a transaction-aware cache, `evict` can still be deferred until after-commit, so annotation `beforeInvocation` **does not guarantee physical KV deletion occurs prior to the method**. Separate when advice **requests** eviction from when the provider **executes** it.
 
-### 2.3. allEntries=true chỉ dành cho invalidation phạm vi rộng
+### 2.3. `allEntries=true` Is Only for Broad Invalidation
 
 ```java
 @CacheEvict(
         cacheNames = "catalog.category-summary.v1",
         allEntries = true)
 public void invalidateAllCategorySummaries() {
-    // Tác vụ quản trị có kiểm soát.
+    // Controlled administrative task.
 }
 ```
 
-Với `allEntries=true`, không kết hợp `key` vì key riêng không có ý nghĩa. Cơ chế `Cache.clear()` có thể cần scan/query/index thích hợp trên Couchbase cache keyspace, gây tải cao, tăng miss đồng loạt và cache stampede. Không clear toàn cache mỗi lần một sản phẩm thay giá.
+With `allEntries=true`, `key` is ignored. `Cache.clear()` may require scans/queries/indexes on the Couchbase cache keyspace, causing high load, mass misses, and cache stampedes. Never wipe an entire cache every time one product's price changes.
 
-### 2.4. @CachePut khác @CacheEvict
+### 2.4. `@CachePut` vs. `@CacheEvict`
 
-| Tình huống | Nên cân nhắc | Lưu ý |
+| Scenario | Consider | Notes |
 | --- | --- | --- |
-| Ghi source rồi muốn lần đọc kế tiếp nạp DTO mới | `@CacheEvict` | Đơn giản; đổi thành cache miss |
-| Có sẵn DTO mới đã được xác minh, muốn ghi bản mới vào cache | `@CachePut` | Method luôn chạy, phải trả **đúng kiểu/value** và key |
-| Có nhiều read model phụ thuộc source | `@Caching(evict={…})` hoặc invalidation orchestrator | Đúng mọi key phụ thuộc |
-| Tác vụ bảo trì toàn vùng cache | `allEntries=true` / `Cache.clear()` | Quy trình vận hành, giới hạn phạm vi |
-| Writer nằm ngoài ứng dụng Spring | Event/outbox/invalidation consumer | Annotation local không tự chạy |
+| Write source and let next read reload DTO | `@CacheEvict` | Simple; turns next read into cache miss |
+| Verified new DTO already built and ready for cache | `@CachePut` | Method always executes; must return **exact type/value** and key |
+| Multiple read models depend on source | `@Caching(evict={...})` or invalidation orchestrator | Covers every dependent key |
+| Region-wide maintenance purge | `allEntries=true` / `Cache.clear()` | Operational procedure, restricted scope |
+| Writer lives outside the Spring app | Event/outbox/invalidation consumer | Local annotations do not fire |
 
-`@CachePut` không phải lệnh cập nhật source và có thể public hóa dữ liệu **trước commit** nếu dùng sai ranh giới; khi không chắc DTO mới đã đúng và được commit, ưu tiên evict để lượt đọc tiếp theo nạp nguồn.
+`@CachePut` is not a source-write command and can publish uncommitted values if placed on the wrong boundary; whenever uncertain whether a new DTO is committed and complete, prefer eviction so the next read reloads from source.
 
-## 3. Thiết kế cache key và dependency trước khi viết annotation
+## 3. Design Cache Keys and Dependencies Before Writing Annotations
 
-Một lỗi phổ biến là reader cache theo `tenant::sku` nhưng writer evict chỉ theo `sku`. Annotation hợp lệ nhưng entry không bị xóa.
+A classic bug is caching by `tenant::sku` while evicting by `sku` alone. The annotation is syntactically valid yet never removes the entry.
 
-Ví dụ quy ước:
+Example conventions:
 
 ```text
 ProductCard key: tenantId + "::" + sku
@@ -169,11 +169,11 @@ CategorySummary key: tenantId + "::" + categoryId
 SearchResultPage key: tenantId + filter + sort + cursor + schemaVersion
 ```
 
-Đây là các định danh **khác nhau**. Không thể chỉ evict product card rồi coi mọi category/SQL++ summary tự mới. Với filter/sort/page, một mutation có thể ảnh hưởng nhiều page khác nhau và cần chiến lược dependency hoặc versioned cache key.
+These are **distinct** identities. Evicting a product card never refreshes category or SQL++ summaries automatically. For filtered/sorted/paginated lists, one mutation can impact many pages and requires an explicit dependency strategy or versioned cache keys.
 
-### 3.1. Dùng KeyGenerator chia sẻ hợp đồng giữa reader và writer
+### 3.1. Share One `KeyGenerator` Contract Between Reader and Writer
 
-Khi có nguy cơ collision từ dấu phân tách hoặc nhiều method khác chữ ký, thay vì copy SpEL, tạo utility duy nhất:
+When delimiter collisions are a risk or multiple methods have different signatures, centralize key construction instead of duplicating SpEL:
 
 ```java
 package com.example.catalog.cache;
@@ -193,7 +193,7 @@ public final class ProductCacheKeys {
     private static String encode(String s) {
         if (s == null || s.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId/sku không được rỗng");
+                    "tenantId/sku must not be blank");
         }
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(
@@ -219,7 +219,7 @@ public class ProductKeyConfiguration {
                     || !(args[0] instanceof String tenant)
                     || !(args[1] instanceof String sku)) {
                 throw new IllegalArgumentException(
-                        "Cần tenantId và sku ở hai tham số đầu");
+                        "tenantId and sku required as first two parameters");
             }
             return ProductCacheKeys.product(tenant, sku);
         };
@@ -227,24 +227,24 @@ public class ProductKeyConfiguration {
 }
 ```
 
-Các method đọc và ghi đều phải có hai tham số đầu `(tenantId, sku)`. Tham số thứ ba như `newPriceCents` không ảnh hưởng danh tính cache của sản phẩm. Nếu một method thêm currency/locale làm khác result, **generator này chưa đủ**; tạo rule mới.
+Both read and write methods take `(tenantId, sku)` as their first two arguments. The third parameter `newPriceCents` does not belong in the product cache identity. If another method adds currency/locale affecting the DTO, **this generator is insufficient**—define a new rule.
 
-Base64 URL-safe giúp tách segment, **không mã hóa bí mật**. Tenant phải lấy từ security context đáng tin, và authorization phải chạy **trước cache hit** vì `@Cacheable` có thể bỏ qua method body.
+URL-safe Base64 separates segments cleanly; it **never encrypts secrets**. Derive tenants from a trusted security context and enforce authorization **before cache hits**, since `@Cacheable` skips the method body.
 
-### 3.2. Bảng dependency theo mutation
+### 3.2. Mutation Dependency Matrix
 
-| Mutation nguồn | `product-card` | `price-preview` | `category-summary` | `search-results` |
+| Source Mutation | `product-card` | `price-preview` | `category-summary` | `search-results` |
 | --- | --- | --- | --- | --- |
-| Đổi giá | Thường evict | Evict | Nếu summary dùng giá thì evict | Nếu sort/filter hoặc view có giá thì ảnh hưởng |
-| Đổi title | Evict | Có thể không cần | Nếu summary dùng title thì ảnh hưởng | Search text/sort có thể ảnh hưởng |
-| Đổi category | Evict | Tùy | Evict **category cũ và mới** | Có thể ảnh hưởng nhiều page |
-| Create | Có thể evict stale negative | Có thể evict | Evict category chứa sản phẩm | Invalidate những query liên quan |
-| Delete | Evict | Evict | Evict category chứa sản phẩm | Invalidate query có thể chứa ID |
-| Publish/unpublish | Evict public read model | Theo visibility | Đổi số lượng visible | Ảnh hưởng result list |
+| Price change | Typically evict | Evict | Evict if summary uses price | Affected if sorted/filtered/displayed with price |
+| Title change | Evict | Often unnecessary | Affected if summary uses title | Text search/sort affected |
+| Category change | Evict | Depends | Evict **both old and new category** | May affect multiple pages |
+| Create | Evict stale negative if any | May evict | Evict product's category | Invalidate matching queries |
+| Delete | Evict | Evict | Evict product's category | Invalidate queries possibly containing ID |
+| Publish/unpublish | Evict public read models | Per visibility | Changes visible count | Affects result lists |
 
-“Evict tất cả” không phải thiết kế dependency. Hãy liệt kê read model nào thực sự phụ thuộc từng field, xác minh key cần evict từ **nguồn sự thật** (ví dụ category cũ/new), rồi chọn TTL/fanout theo SLA.
+"Evict everything" is not dependency design. List which read models genuinely depend on each field, resolve affected keys from the **source of truth** (such as old/new category), and pick TTLs/fanout per SLA.
 
-### 3.3. @Caching cho hai cache có cùng danh tính key
+### 3.3. `@Caching` for Two Caches Sharing One Key Identity
 
 ```java
 import org.springframework.cache.annotation.CacheEvict;
@@ -260,15 +260,15 @@ import org.springframework.cache.annotation.Caching;
 })
 public void changePrice(
         String tenantId, String sku, long newPriceCents) {
-    // Source update trước eviction mặc định.
+    // Source update precedes default eviction.
 }
 ```
 
-Đây là snippet đại diện cho public method của Spring bean được quản lý. Hai cache name khác nhau có thể có TTL khác nhau; cache entries vẫn phải evict theo **cùng logical key** đã dùng lúc put. Không tin categoryId do client tùy ý gửi để invalidation category summary; đọc old/new category từ document nguồn.
+This snippet represents a public method on a Spring-managed bean. Two distinct cache names can hold separate TTLs while still evicting using the **exact logical key** used on put. Never trust a client-supplied `categoryId` to invalidate category summaries; read old and new categories from the source document.
 
-## 4. Spring Data Couchbase: entity nguồn, repository và DTO cache
+## 4. Spring Data Couchbase: Source Entity, Repository, and Cache DTO
 
-Trong ví dụ, source được lưu tại `appdata.catalog.products`:
+In this example, source data lives in `appdata.catalog.products`:
 
 ```java
 package com.example.catalog;
@@ -336,7 +336,7 @@ public class ProductDocument {
 }
 ```
 
-Repository nguồn:
+Source repository:
 
 ```java
 package com.example.catalog;
@@ -348,7 +348,7 @@ public interface ProductRepository
 }
 ```
 
-DTO chỉ chứa những trường UI cần, không phải entity chứa CAS:
+DTO holding only UI fields, not an entity with CAS:
 
 ```java
 package com.example.catalog;
@@ -366,9 +366,9 @@ Document ID:
 product::<tenantId>::<sku>
 ```
 
-Lưu ý dấu phân tách trong source ID cũng cần format canonical/escaping nếu tenant/SKU có thể chứa `::`. Không để Couchbase cache overwrite source collection bằng cùng physical ID.
+Notice that delimiters in source IDs also require canonicalization/escaping if tenant or SKU can contain `::`. Never let Couchbase caches overwrite the source collection with colliding physical IDs.
 
-### 4.1. Helper tạo ID nguồn
+### 4.1. Source ID Helper
 
 ```java
 package com.example.catalog;
@@ -381,17 +381,17 @@ public final class ProductIds {
         if (tenantId == null || tenantId.isBlank()
                 || sku == null || sku.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId và sku không được rỗng");
+                    "tenantId and sku must not be blank");
         }
-        // Chỉ dùng khi domain đã validate format để không va chạm.
+        // Use only when domain validates formats to prevent collisions.
         return "product::" + tenantId + "::" + sku;
     }
 }
 ```
 
-Trong production nên dùng canonical ID format có validation/encoding an toàn tương đương với key cache; tránh rò tenant ID trong logs hoặc metric labels.
+Production code should use canonical IDs with validation/encoding comparable to cache keys and avoid leaking tenant IDs in logs or metric labels.
 
-## 5. Reader có @Cacheable: nguồn đúng nhưng cached result có thể cũ
+## 5. Reader with `@Cacheable`: Authoritative Source vs. Potentially Stale Cached Result
 
 ```java
 package com.example.catalog;
@@ -421,12 +421,12 @@ public class ProductCardReader {
                 .orElseThrow(NoSuchElementException::new);
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         if (!doc.isPublished()) {
             throw new NoSuchElementException(
-                    "Sản phẩm chưa công bố");
+                    "Product is not published");
         }
 
         return new ProductCard(
@@ -437,18 +437,18 @@ public class ProductCardReader {
 }
 ```
 
-Mỗi lần cache miss, method đọc source, map thành DTO và có thể lưu entry. Khi cache hit, **body không chạy**, nên:
+On a cache miss, the method loads the source, maps the DTO, and stores the entry. On a cache hit, **the body does not execute**, meaning:
 
-- Không có kiểm tra `published` mới nhất.
-- Không có repository query mới và không có SQL++ scan consistency.
-- Không có CAS check mới.
-- Không có kiểm tra quyền nằm **chỉ trong body**.
+- No fresh `published` check runs.
+- No fresh repository query or SQL++ scan consistency runs.
+- No fresh CAS check runs.
+- No permission check placed **solely inside the body** runs.
 
-Phải xác thực tenant/permission tại ranh giới khác **trước cache lookup** (security filter/authorized facade). Cập nhật `published=false` phải evict cache dương, không để một card public được trả cho caller không còn quyền xem.
+Verify tenant and permissions at a boundary **before cache lookup** (security filter or authorized facade). Setting `published=false` must evict the positive cache so public cards are not served after unpublishing.
 
-## 6. Writer đơn document: @CacheEvict sau save thành công
+## 6. Single-Document Writer: `@CacheEvict` After Successful Save
 
-Với một document KV, Spring Data repository lưu qua CAS khi entity có `@Version`; đây là optimistic locking của **nguồn**, không phải khóa cache.
+For single KV documents, Spring Data repositories save with CAS when the entity carries `@Version`; that provides optimistic locking on the **source**, not a cache lock.
 
 ```java
 package com.example.catalog;
@@ -475,7 +475,7 @@ public class ProductPriceWriter {
 
         if (newPriceCents < 0) {
             throw new IllegalArgumentException(
-                    "priceCents không được âm");
+                    "priceCents must not be negative");
         }
 
         ProductDocument doc = repository
@@ -483,7 +483,7 @@ public class ProductPriceWriter {
                 .orElseThrow(NoSuchElementException::new);
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         doc.setPriceCents(newPriceCents);
@@ -492,62 +492,62 @@ public class ProductPriceWriter {
 }
 ```
 
-Giả sử method được gọi **qua Spring proxy**, không có transaction bao quanh ngoài ý muốn:
+Assuming the method is invoked **through the Spring proxy** with no unintended enclosing transaction:
 
-1. Method nhận tenant/SKU/price; ứng dụng **phải** kiểm tra quyền ghi ở facade/command boundary.
-2. Repository đọc source theo ID, entity có `@Version` lưu CAS.
-3. `save` thành công → body return bình thường.
-4. Spring Cache advice yêu cầu `evict` đúng `catalog.product-card.v1[productCacheKey(tenant,sku)]`.
-5. Lần `@Cacheable` sau có thể miss và tải giá mới.
+1. The method receives tenant/SKU/price; the app **must** verify write authorization at the facade/command boundary.
+2. The repository reads the source by ID; the `@Version` entity saves with CAS.
+3. `save` succeeds → body returns normally.
+4. Spring Cache advice invokes `evict` on `catalog.product-card.v1[productCacheKey(tenant, sku)]`.
+5. The next `@Cacheable` call misses and loads the updated price.
 
-**Giới hạn:** Ngay cả ở single-document case, đây không phải thao tác nguyên tử giữa source và cache. Một eviction timeout sau `save` có thể để cache stale. Một read miss khác có thể đang tải bản cũ và put lại sau eviction.
+**Limit:** Even in the single-document case, source write and cache eviction are not atomic. An eviction timeout after `save` leaves the cache stale. A concurrent read miss can still load the old version and write it back after eviction.
 
-### 6.1. CAS conflict có liên quan gì đến eviction?
+### 6.1. How Do CAS Conflicts Relate to Eviction?
 
-Giả sử hai admin cùng đọc document version cũ:
+Suppose two admins read the same prior document version:
 
 ```text
-A: read version=CAS-1; đổi giá 149900
-B: read version=CAS-1; đổi giá 139900
-A: save thành công -> CAS-2
-B: save thất bại do CAS mismatch
+A: read version=CAS-1; change price to 149900
+B: read version=CAS-1; change price to 139900
+A: save succeeded -> CAS-2
+B: save failed due to CAS mismatch
 ```
 
-Nếu method B ném `OptimisticLockingFailureException` thì `@CacheEvict` sau invocation mặc định không yêu cầu eviction cho B. A mới là writer có mutation thành công và phải invalidation.
+When method B throws `OptimisticLockingFailureException`, default post-invocation `@CacheEvict` skips eviction for B. A is the writer whose mutation succeeded and triggers invalidation.
 
-**Không retry mù:** Nếu lỗi CAS, cần đọc lại, kiểm tra business rule/authorization và retry giới hạn hoặc trả conflict. Nếu ứng dụng nuốt exception CAS rồi return như thành công, cache advice sẽ tin method đã thành công và có thể evict dù nguồn không thay đổi.
+**Never retry blindly:** On CAS failure, reload the document, re-check business rules/authorization, and perform bounded retries or return a conflict. If code swallows the CAS exception and returns normally, cache advice treats the method as successful and may evict even though the source did not change.
 
-### 6.2. Source ghi thành công nhưng method sau đó throw
+### 6.2. Source Write Succeeds Yet Subsequent Code Throws
 
 ```java
 @CacheEvict(cacheNames = "catalog.product-card.v1",
             keyGenerator = "productCacheKey")
 public void problematicUpdate(String tenantId, String sku,
                               long newPriceCents) {
-    // repository.save(doc);  // đã ghi thành công
-    // sendNotification();    // ném lỗi
-    // @CacheEvict sau method KHÔNG chạy vì method throw.
+    // repository.save(doc);  // already written successfully
+    // sendNotification();    // throws exception
+    // post-method @CacheEvict does NOT run because method threw.
 }
 ```
 
-Đây là một lỗi thiết kế phổ biến ở **mutation không có transaction thực sự**: nguồn có thể đã được ghi, nhưng cache không bị evict do lỗi ở bước khác. Cách khắc phục:
+This is a classic flaw in **non-transactional mutations**: the source was updated, yet cache eviction is skipped because a later step failed. Fixes:
 
-- Không trộn nhiệm vụ phụ dễ lỗi vào sau mutation nguồn trong cùng non-transactional method.
-- Đưa audit/outbox vào transaction đúng context nếu phải atomic với mutation.
-- Dùng event/outbox cho việc thông báo bên ngoài.
-- Đặt trách nhiệm invalidation tại commit/transaction boundary phù hợp; có retry/alert khi cache invalidation thất bại.
+- Do not mix fallible secondary side effects after a source mutation inside the same non-transactional method.
+- Put audits/outbox records inside a real transaction context when atomicity with the mutation is needed.
+- Use events/outbox for external notifications.
+- Place invalidation at the appropriate commit/transaction boundary with retries/alerts on cache failure.
 
-## 7. Ba thời điểm khác nhau: method return, commit và cache eviction vật lý
+## 7. Three Distinct Moments: Method Return, Commit, and Physical Eviction
 
-Đừng đánh đồng:
+Never conflate:
 
-- **Method return:** Method Java kết thúc bình thường; annotation caching có thể thực hiện after-invocation advice.
-- **Transaction commit:** Spring transaction manager/Couchbase Transactions đã xác nhận commit thành công theo contract.
-- **Physical eviction:** Cache provider thực sự gửi/hoàn thành thao tác xóa entry ở Couchbase cache collection.
+- **Method return:** The Java method completes normally; caching annotations can trigger after-invocation advice.
+- **Transaction commit:** The Spring transaction manager / Couchbase Transactions confirms commit per contract.
+- **Physical eviction:** The cache provider sends and completes deletion in the Couchbase cache collection.
 
-Một method có thể return **trước khi transaction bao ngoài commit**. Một cache eviction có thể được **lên lịch** sau commit rồi thất bại khi chạy thực tế. Ba sự kiện cần trace/metric riêng nếu nghiệp vụ quan trọng.
+A method can return **before an enclosing transaction commits**. A cache eviction can be **scheduled** after commit and fail during actual execution. Important workflows need separate traces/metrics for all three.
 
-### 7.1. Minh họa không có transaction-aware cache
+### 7.1. Illustration Without a Transaction-Aware Cache
 
 ```mermaid
 sequenceDiagram
@@ -556,18 +556,18 @@ sequenceDiagram
     participant S as Couchbase source
     participant C as Cache
     T->>W: updatePrice()
-    W->>S: save trong transaction
+    W->>S: save inside transaction
     S-->>W: mutation staged
-    W-->>T: method trả thành công
-    W->>C: evict (nếu advice chạy trong transaction)
-    Note over C: Entry đã mất khi source chưa commit
+    W-->>T: method returns normally
+    W->>C: evict (if advice runs inside transaction)
+    Note over C: Entry already removed before source commit
     T->>S: commit / rollback
-    Note over T,C: Race: reader có thể put dữ liệu cũ sau evict
+    Note over T,C: Race: reader may put stale data after evict
 ```
 
-Đây là một **timeline có thể xảy ra**, không phải thứ tự advice cố định của mọi dự án. Thứ tự `@Transactional` và `@CacheEvict` trên cùng method phụ thuộc proxy/advice ordering và cách transaction boundary được tổ chức. Vì vậy, phải xác minh transaction có đang active khi cache advice gọi `evict` hay không.
+This is one **possible timeline**, not a fixed advice ordering across all projects. Ordering between `@Transactional` and `@CacheEvict` on the same method depends on proxy/advice ordering and how transaction boundaries are structured. Always verify whether a transaction is active when cache advice invokes `evict`.
 
-### 7.2. Minh họa cache transaction-aware
+### 7.2. Illustration with a Transaction-Aware Cache
 
 ```mermaid
 sequenceDiagram
@@ -575,28 +575,28 @@ sequenceDiagram
     participant W as Writer
     participant C as Transaction-aware Cache
     participant S as Couchbase source
-    T->>W: gọi writer trong transaction
-    W->>S: ghi source
-    S-->>W: mutation trong transaction
+    T->>W: invoke writer inside transaction
+    W->>S: write source
+    S-->>W: mutation inside transaction
     W->>C: evict(key)
-    C-->>W: đăng ký afterCommit
+    C-->>W: register afterCommit
     W-->>T: return
-    alt Commit thành công
+    alt Commit succeeds
         T->>S: commit
         S-->>T: success
         T->>C: afterCommit callback
-        C->>C: thực hiện evict(key)
+        C->>C: execute evict(key)
     else Rollback
         T->>S: rollback
-        Note over C: Không thực hiện eviction đã hoãn
+        Note over C: Deferred eviction is not executed
     end
 ```
 
-Cũng cần phân biệt **yêu cầu evict đã được hoãn** với **thao tác evict chắc chắn thành công**. Spring transaction-aware decorator không biến cache thành một participant trong Couchbase transaction đã ghi nguồn.
+Also distinguish a **deferred eviction request** from a **guaranteed physical eviction success**. Spring's transaction-aware decorator does not enroll the cache as an atomic participant inside the Couchbase source transaction.
 
-## 8. Cấu hình CouchbaseCacheManager.transactionAware()
+## 8. Configuring `CouchbaseCacheManager.transactionAware()`
 
-Có thể tạo một `CouchbaseCacheManager` dùng scope/collection riêng cho cache và bật transaction-awareness:
+Create a `CouchbaseCacheManager` using a dedicated cache scope/collection with transaction-awareness enabled:
 
 ```groovy
 dependencies {
@@ -658,69 +658,69 @@ public class CatalogCacheConfiguration {
 }
 ```
 
-**Ý nghĩa:** `transactionAware()` yêu cầu những cache put/evict operation thích hợp đồng bộ với Spring-managed transaction **đang hoạt động**. Trong transaction bình thường, `put`, `evict` và `clear` có thể được thực thi ở phase **afterCommit**. Nếu không có transaction hoạt động, chúng chạy ngay như thường lệ.
+**Meaning:** `transactionAware()` tells eligible cache puts/evicts to synchronize with an **active** Spring-managed transaction. Within an active transaction, `put`, `evict`, and `clear` run during the **afterCommit** phase. Outside a transaction, they execute immediately.
 
-Các điều kiện:
+Prerequisites:
 
-1. `@EnableCaching` chỉ bật annotation interception, **không tự bật transaction management**.
-2. Couchbase transaction manager phù hợp phải được cấu hình và transaction thật sự active.
-3. Các source operations phải **tham gia đúng transaction context**; không giả định raw SDK call ngoài context được quản lý chỉ vì có `@Transactional`.
-4. Đây là **một bean CacheManager tự khai báo**. Nếu Spring Boot đang auto-configure cache, không thêm hai bean manager cạnh tranh mà chưa chọn đúng bean.
-5. Scope/collection `cache.entries` cần tồn tại và account có RBAC phù hợp.
-6. `transactionAware()` không đồng nghĩa `@CacheEvict` luôn diễn ra sau commit nếu method được gọi **ngoài** transaction; khi không có transaction, evict vẫn chạy ngay.
+1. `@EnableCaching` enables annotation interception; it **does not enable transaction management**.
+2. A compatible Couchbase transaction manager must be configured and a real transaction must be active.
+3. Source operations must **join the active transaction context**; never assume raw SDK calls outside the managed context participate solely because `@Transactional` is present.
+4. This is a **manually declared `CacheManager` bean**. Do not leave competing auto-configured managers active without explicit selection.
+5. Scope/collection `cache.entries` must exist and the account must hold appropriate RBAC permissions.
+6. `transactionAware()` does not defer `@CacheEvict` if the method runs **outside** a transaction; without a transaction, eviction executes immediately.
 
-### 8.1. Chính xác thao tác nào được hoãn?
+### 8.1. Which Operations Are Actually Deferred?
 
-Theo `TransactionAwareCacheDecorator` của Spring Framework:
+Per Spring Framework's `TransactionAwareCacheDecorator`:
 
-| Cache operation | Trong Spring-managed transaction | Ngoài transaction |
+| Cache Operation | Inside Spring-Managed Transaction | Outside Transaction |
 | --- | --- | --- |
-| `Cache.put(key,value)` | Có thể hoãn đến afterCommit | Thực hiện ngay |
-| `Cache.evict(key)` | Có thể hoãn đến afterCommit | Thực hiện ngay |
-| `Cache.clear()` | Có thể hoãn đến afterCommit | Thực hiện ngay |
-| `Cache.get(key)` | Vẫn đọc cache theo trạng thái provider | Vẫn đọc cache |
-| `Cache.putIfAbsent(key,value)` | Thao tác cần tính tức thời, không hoãn giống `put` | Thực hiện theo provider |
-| `Cache.evictIfPresent(key)` | Có thể thực hiện tức thời, không hoãn giống `evict` | Thực hiện theo provider |
-| `Cache.invalidate()` | Thao tác dọn cache tức thời theo contract | Thực hiện theo provider |
+| `Cache.put(key, value)` | Deferred until `afterCommit` | Executes immediately |
+| `Cache.evict(key)` | Deferred until `afterCommit` | Executes immediately |
+| `Cache.clear()` | Deferred until `afterCommit` | Executes immediately |
+| `Cache.get(key)` | Reads current provider cache state | Reads cache |
+| `Cache.putIfAbsent(key, value)` | Immediate contract; not deferred like `put` | Executes per provider |
+| `Cache.evictIfPresent(key)` | Immediate contract; not deferred like `evict` | Executes per provider |
+| `Cache.invalidate()` | Immediate cleanup per contract | Executes per provider |
 
-**Hệ quả quan trọng:** Trong transaction vừa yêu cầu `cache.evict(key)` nhưng chưa commit, một lời gọi `cache.get(key)` cùng transaction vẫn có thể thấy **value cũ**. Transaction-aware cache không cung cấp một transactional view riêng cho reader trong cùng transaction.
+**Critical consequence:** Inside a transaction that called `cache.evict(key)` yet has not committed, a `cache.get(key)` in the same transaction still sees the **old value**. Transaction-aware caching does not provide an isolated transactional view to intra-transaction readers.
 
-Không mặc định `putIfAbsent`, `evictIfPresent` và `invalidate` có cùng semantics hoãn như `put`/`evict`/`clear`. Đọc API/Javadoc của đúng Spring Framework và cache provider khi sử dụng các thao tác tức thời, nhất là trong code ở phase afterCommit.
+Never assume `putIfAbsent`, `evictIfPresent`, or `invalidate` defer like `put`/`evict`/`clear`. Check exact Spring Framework and provider Javadoc before using immediate operations, especially inside `afterCommit` callbacks.
 
-### 8.2. Không có transaction thì afterCommit không tồn tại
+### 8.2. Without a Transaction, `afterCommit` Does Not Exist
 
-Nếu service gọi `@CacheEvict` mà không có `@Transactional` và không nằm trong transaction của caller, `transactionAware()` **không làm phát sinh transaction tự động**. Lệnh evict thực thi ngay tại invocation caching advice; đây có thể là lựa chọn phù hợp cho mutation KV một document không cần transaction nhiều tài liệu.
+If a service invokes `@CacheEvict` without `@Transactional` and outside any caller transaction, `transactionAware()` **does not start a transaction automatically**. Eviction runs immediately during caching advice—which is often fine for single-document KV mutations that do not require multi-document transactions.
 
-### 8.3. transactionAware không khắc phục lỗi eviction sau commit
+### 8.3. `transactionAware()` Does Not Fix Post-Commit Eviction Failures
 
-Bốn khả năng:
+Four outcomes:
 
-| Source transaction | Eviction afterCommit | Kết quả |
+| Source Transaction | `afterCommit` Eviction | Outcome |
 | --- | --- | --- |
-| Commit thành công | Evict thành công | Cache miss mới có thể tải source mới |
-| Commit thành công | Evict thất bại | Source mới, cache cũ có thể stale |
-| Rollback | Evict đã được hoãn | Không thực hiện eviction được đăng ký đúng cách |
-| Transaction không thực sự active | Evict không được hoãn | Có thể evict trước outer commit mong muốn |
+| Commit succeeds | Eviction succeeds | Next miss reloads fresh source |
+| Commit succeeds | Eviction fails | Source is new; cache stays stale |
+| Rollback | Eviction was deferred | Registered eviction does not execute |
+| Transaction not genuinely active | Eviction was not deferred | May evict prematurely before intended outer commit |
 
-**Không có atomicity nguồn + cache.** Nếu yêu cầu có thể phục hồi sau crash giữa commit và eviction, cần durable invalidation mechanism như transactional outbox.
+**There is no source + cache atomicity.** When you must recover from crashes between commit and eviction, use a durable invalidation mechanism such as a transactional outbox.
 
-## 9. @Transactional: mutation nguồn nhiều document và rollback
+## 9. `@Transactional`: Multi-Document Source Mutations and Rollbacks
 
-Một thay đổi có thể phải cập nhật sản phẩm và tạo một audit document trong **cùng Couchbase transaction**. Lúc này “method không throw” chưa đủ để nói source đã commit nếu nó được gọi trong transaction bên ngoài.
+A change may need to update a product and insert an audit document in the **same Couchbase transaction**. Here, "the method did not throw" does not prove the source committed if called inside an outer transaction.
 
-### 9.1. Cấu hình Spring-managed Couchbase transaction
+### 9.1. Configuring Spring-Managed Couchbase Transactions
 
-Spring Data Couchbase hỗ trợ `@Transactional`, `CouchbaseTransactionManager` và operator tương ứng đối với những Template/repository operations được tích hợp. Cần xác minh dependency và server version, transaction manager bean, Spring transaction management và cách mỗi operation tham gia transaction.
+Spring Data Couchbase supports `@Transactional`, `CouchbaseTransactionManager`, and integrated Template/repository operations. Verify your dependency and server versions, transaction manager bean, Spring transaction management setup, and how each operation joins transactions.
 
-Những điều kiện đáng nhớ:
+Important conditions:
 
-- Các entity dùng trong Couchbase Transactions theo tài liệu Spring Data Couchbase cần có `@Version Long` để lưu CAS.
-- Repository/Template phải tham gia đúng transaction context; **raw SDK mutation không tự tham gia** chỉ vì method có `@Transactional`.
-- Couchbase Transactions dùng cơ chế riêng; không đồng nghĩa một JPA/Hibernate transaction hoặc một JDBC transaction.
-- Spring Data Couchbase có những giới hạn về rollback attribute/isolation so với Spring Transactions tổng quát (ví dụ tài liệu version nhất định nêu `rollbackFor`/`noRollbackFor` không được áp dụng như kỳ vọng). Hãy kiểm tra đúng phiên bản và kiểm thử commit/rollback.
-- Không tự kết luận mọi thao tác truy vấn SQL++/SDK/remote HTTP call được bao phủ bởi cùng Couchbase transaction.
+- Entities participating in Couchbase Transactions per Spring Data Couchbase docs require `@Version Long` for CAS.
+- Repositories/Templates must join the active transaction context; **raw SDK mutations do not auto-enlist** simply because `@Transactional` is on the method.
+- Couchbase Transactions have their own model, distinct from JPA/Hibernate or JDBC transactions.
+- Spring Data Couchbase has specific caveats on rollback attributes and isolation compared to generic Spring Transactions (e.g., certain versions note limitations on `rollbackFor`/`noRollbackFor`). Check your version's docs and test commits/rollbacks.
+- Never assume SQL++ queries, raw SDK calls, or remote HTTP calls automatically enlist in the Couchbase transaction.
 
-### 9.2. Audit document ví dụ
+### 9.2. Example Audit Document
 
 ```java
 package com.example.catalog;
@@ -790,9 +790,9 @@ public class PriceAuditDocument {
 }
 ```
 
-Collection `appdata.catalog.price_audits` phải được tạo riêng trước khi test. Hãy cấp quyền phù hợp và định nghĩa retention/audit policy; đừng xem cache entry TTL như audit record.
+Collection `appdata.catalog.price_audits` must be pre-created before testing. Grant appropriate permissions and define retention/audit policies; never treat cache entries with TTL as audit records.
 
-### 9.3. Service transaction + cache eviction
+### 9.3. Transactional Service + Cache Eviction
 
 ```java
 package com.example.catalog;
@@ -826,7 +826,7 @@ public class TransactionalPriceWriter {
             String tenantId, String sku, long newPriceCents) {
 
         if (newPriceCents < 0) {
-            throw new IllegalArgumentException("Giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid price");
         }
 
         ProductDocument doc = products
@@ -834,7 +834,7 @@ public class TransactionalPriceWriter {
                 .orElseThrow(NoSuchElementException::new);
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         long oldPrice = doc.getPriceCents();
@@ -851,34 +851,34 @@ public class TransactionalPriceWriter {
 }
 ```
 
-Trong hệ thống thật, phải kiểm tra quyền ghi từ security context, validate currency/rule về giá, định nghĩa idempotency của API và đảm bảo cả `products.save` lẫn `operations.insertById` **thực sự tham gia cùng Couchbase transaction**. Không trộn lệnh SDK raw ngoài transaction với thao tác Template rồi tin rollback sẽ undo cả hai.
+In production, verify write permissions from the security context, validate currency/pricing rules, define API idempotency, and confirm both `products.save` and `operations.insertById` **actually join the same Couchbase transaction**. Never mix raw out-of-transaction SDK writes with Template calls assuming rollback reverts both.
 
-**Ranh giới advice:** Nếu cache advice chạy **trong** transaction, cache manager `transactionAware()` giúp hoãn eviction đến afterCommit. Nếu cache advice chạy **ngoài** transaction advice, nó có thể evict ngay sau khi transaction advice hoàn thành (tức sau commit). Đây là hai cách đạt thời điểm hợp lý nhưng không thể suy ra thứ tự mà không kiểm thử. Nếu method được gọi từ **transaction cha** vẫn mở, việc evict khi method con return mà chưa commit cha là nguy hiểm khi cache không transaction-aware.
+**Advice boundary:** If cache advice runs **inside** the transaction, `transactionAware()` defers eviction until `afterCommit`. If cache advice runs **outside** the transaction advice, it evicts right after the transaction advice finishes (i.e., post-commit). Both achieve sound timing, yet you must test rather than guess ordering. If called from an **enclosing parent transaction** that stays open, evicting on inner return before parent commit is unsafe unless the cache is transaction-aware.
 
 ### 9.4. Rollback
 
-Giả sử insert audit thất bại sau khi products.save đã tham gia Couchbase transaction:
+Suppose the audit insert fails after `products.save` joined the Couchbase transaction:
 
-- Transaction manager phải đánh dấu rollback phù hợp.
-- Source price không được coi đã commit chỉ vì `products.save` không throw ngay.
-- Eviction đã đăng ký qua transaction-aware cache phải **không chạy** khi rollback.
-- Nếu cache đã bị evict quá sớm (manager không transaction-aware hoặc advice không ở đúng transaction), cache có thể miss và tải lại dữ liệu cũ.
-- Ngược lại, nếu mutation nguồn đã **bị thực thi ngoài transaction**, rollback không thể giả định đảo ngược nó; khi đó cache có thể stale do code sai ranh giới.
+- The transaction manager marks the transaction for rollback.
+- The source price must not be considered committed simply because `products.save` did not throw immediately.
+- Eviction registered with a transaction-aware cache must **not execute** on rollback.
+- If the cache evicted prematurely (non-transaction-aware manager or broken transaction context), caches miss and reload old data unnecessarily.
+- Conversely, if a source mutation ran **outside the transaction**, rollback cannot undo it—leaving the cache stale due to a boundary bug.
 
-Không viết unit test chỉ mock repository rồi kết luận transaction thật hoạt động. Cần integration test trên Couchbase test cluster với các operations đã hỗ trợ.
+Never mock the repository in unit tests and claim real transactions work. Run integration tests on a Couchbase test cluster with supported operations.
 
-## 10. Vì sao kết hợp @Transactional và @CacheEvict trên cùng method vẫn cần kiểm thử?
+## 10. Why Combining `@Transactional` and `@CacheEvict` Still Needs Testing
 
-Spring giao dịch và Spring Cache thông thường đều dùng advice/proxy. Ngoài vấn đề thứ tự, còn nhiều yếu tố:
+Both Spring transactions and Spring Cache typically rely on proxy advice. Beyond ordering, several pitfalls apply:
 
-### 10.1. Self-invocation và object không được Spring quản lý
+### 10.1. Self-Invocation and Non-Spring-Managed Objects
 
 ```java
 @Service
 public class BrokenUpdateFacade {
 
     public void outer(String tenant, String sku, long price) {
-        // this.changePrice(...) bỏ qua proxy advice ở changePrice.
+        // this.changePrice(...) bypasses proxy advice on changePrice.
         changePrice(tenant, sku, price);
     }
 
@@ -887,38 +887,38 @@ public class BrokenUpdateFacade {
         cacheNames = "catalog.product-card.v1",
         key = "#p0 + '::' + #p1")
     public void changePrice(String tenant, String sku, long price) {
-        // Mutation nguồn.
+        // Source mutation.
     }
 }
 ```
 
-Trong proxy mode thông thường, gọi annotated method qua `this` có thể **bỏ qua cả transaction lẫn caching**. Đưa command vào Spring bean riêng và inject bean đó vào facade; xác minh caller có đi qua bean proxy thật.
+In standard proxy mode, invoking an annotated method via `this` **bypasses both transaction and caching advice**. Move the command into a separate Spring bean, inject it into the facade, and verify callers pass through the real proxy.
 
-### 10.2. Method return trước transaction cha commit
+### 10.2. Method Returns Before the Parent Transaction Commits
 
 ```text
 OuterService @Transactional begin
-  ├── gọi InnerWriter.changePrice(...) có @CacheEvict
-  ├── InnerWriter return OK
-  ├── code outer còn xử lý
-  └── outer commit HOẶC rollback
+  ├── calls InnerWriter.changePrice(...) with @CacheEvict
+  ├── InnerWriter returns OK
+  ├── outer continues processing
+  └── outer commits OR rolls back
 ```
 
-Nếu chỉ tin “inner return OK” thì eviction có thể xảy ra trước quyết định của outer. Cache manager transaction-aware chỉ hoãn khi cache operation được thực hiện **trong một Spring-managed transaction/synchronization còn active**.
+Relying solely on "inner returned OK" can fire eviction before the outer transaction decides to commit or roll back. A transaction-aware cache manager defers eviction only when the cache operation runs **while a Spring-managed transaction synchronization is active**.
 
-### 10.3. REQUIRES_NEW và transaction lồng nhau
+### 10.3. `REQUIRES_NEW` and Nested Transactions
 
-Khi method con dùng `Propagation.REQUIRES_NEW`, transaction con có thể commit độc lập với transaction cha. Nếu outer rollback sau inner commit, mutation con **không tự bị rollback**. Cache invalidation phải khớp transaction **thực sự sở hữu mutation**.
+When an inner method uses `Propagation.REQUIRES_NEW`, the inner transaction commits independently of the outer one. If the outer rolls back after the inner commits, the inner mutation **is not rolled back**. Cache invalidation must bind to the transaction **actually owning the mutation**.
 
-Không tuyên bố “chỉ evict sau transaction lớn nhất” hoặc “chỉ evict sau inner return” cho mọi topology. Bài test phải bao phủ propagation được dùng. Trong một số version Spring Data Couchbase, các dạng transaction propagation/isolation không được hỗ trợ đầy đủ; đọc tài liệu đúng version.
+Never assume "evict only after the outermost transaction" or "evict only after inner return" fits every topology. Test the exact propagation used. In some Spring Data Couchbase versions, certain propagation/isolation options are unsupported—consult docs for your version.
 
-### 10.4. Khi nào @CacheEvict trước invocation được phép?
+### 10.4. When Is Pre-Invocation `@CacheEvict` Permitted?
 
-`beforeInvocation=true` có thể hữu ích cho hành động “invalidate cache bất kể tác vụ kế tiếp có thành công không”. Nó không phải công cụ để “bảo đảm xóa trước commit”. Nếu transaction-aware decorator hoãn `evict`, eviction vật lý vẫn có thể tới afterCommit.
+`beforeInvocation=true` is useful for "invalidate cache regardless of whether the subsequent step succeeds". It is not a mechanism to "guarantee pre-commit eviction". When a transaction-aware decorator intercepts `evict`, physical eviction may still be deferred until `afterCommit`.
 
-### 10.5. @CacheEvict(condition=…) phải dựa vào dữ liệu đủ tin cậy
+### 10.5. `@CacheEvict(condition=...)` Must Rely on Trustworthy Data
 
-Ví dụ:
+Example:
 
 ```java
 @CacheEvict(
@@ -931,17 +931,17 @@ public void changePrice(String tenantId, String sku,
 }
 ```
 
-Điều kiện này **không phải policy tốt** nếu giá 0 là hợp lệ: ghi price=0 sẽ không evict và entry cũ vẫn tồn tại. Chỉ dùng condition khi có cơ sở chắc chắn rằng mutation không ảnh hưởng cache. Nếu dependency phụ thuộc **source field cũ** thay vì một tham số đầu vào, hãy kiểm tra source và quyết định invalidation theo kết quả nghiệp vụ, không đoán bằng `#p2`.
+This condition is a **bad policy** if a price of 0 is valid: saving `price=0` skips eviction and leaves stale prices cached. Only use `condition` when a mutation genuinely cannot affect the cache. When dependency hinges on a **prior source field** rather than an input argument, inspect the source and invalidate based on business outcome instead of guessing from `#p2`.
 
-## 11. Thao tác immediate và listener sau commit: tránh hoãn hai lần
+## 11. Immediate Operations and After-Commit Listeners: Avoid Double Deferral
 
-Spring Framework transaction-aware cache decorator đồng bộ `put/evict/clear` với afterCommit. Nhưng đôi khi ứng dụng đã chủ động điều phối sự kiện sau commit bằng `@TransactionalEventListener(phase=AFTER_COMMIT)`.
+Spring Framework's transaction-aware cache decorator synchronizes `put`/`evict`/`clear` with `afterCommit`. Sometimes an app already coordinates post-commit events via `@TransactionalEventListener(phase=AFTER_COMMIT)`.
 
-**Không vô thức phối hợp cả hai như hai lớp hoãn độc lập.** Trong after-commit callback, transaction resource/synchronization có thể chưa được dọn hoàn toàn; nếu bạn gọi lại một phương thức `evict` trên decorator transaction-aware rồi nó đăng ký một afterCommit callback mới, hành vi có thể không như dự kiến. Phải test lifecycle hoặc dùng đường evict tức thời/adapter chạy ngoài transaction context.
+**Never stack both blindly as two independent deferral layers.** Inside an after-commit callback, transaction resources/synchronizations may still be tearing down; calling `evict` on a transaction-aware decorator that tries to register another `afterCommit` callback can behave unexpectedly. Test the lifecycle explicitly or route through an immediate eviction API/adapter outside the transaction context.
 
-### 11.1. Sự kiện sau commit trong cùng process
+### 11.1. In-Process After-Commit Events
 
-Ví dụ event chỉ chứa thông tin để invalidation:
+Event carrying only invalidation identifiers:
 
 ```java
 package com.example.catalog.cache;
@@ -952,12 +952,12 @@ public record ProductChanged(
 }
 ```
 
-Một component khác có thể phát sự kiện khi source mutation đang ở transaction:
+Command service publishes the event inside the transaction:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
 
-// Inject publisher vào command service.
+// Inject publisher into command service.
 publisher.publishEvent(new ProductChanged(tenantId, sku));
 ```
 
@@ -990,70 +990,70 @@ public class ProductCacheInvalidationListener {
                 "catalog.product-card.v1");
         if (cache == null) {
             throw new IllegalStateException(
-                    "Cache chưa được cấu hình");
+                    "Cache is not configured");
         }
 
         String key = ProductCacheKeys.product(
                 event.tenantId(), event.sku());
 
-        // Immediate operation theo Spring Cache contract,
-        // cần test đúng provider và callback context.
+        // Immediate operation per Spring Cache contract,
+        // must be tested against actual provider and callback context.
         cache.evictIfPresent(key);
     }
 }
 ```
 
-**Đây là lựa chọn khác với việc dùng `@CacheEvict` trên cùng mutation.** Không vừa đặt annotation evict vừa publish listener evict cho cùng key mà không có lý do (dù eviction thường idempotent, tăng chi phí và có thể nhiễu metric).
+**This is an alternative to `@CacheEvict` on the same mutation.** Do not combine `@CacheEvict` and a listener evicting the exact same key without justification (while eviction is usually idempotent, doing both adds overhead and skews metrics).
 
-Giới hạn:
+Limits:
 
-- `@TransactionalEventListener` với `fallbackExecution=false` mặc định chỉ chạy khi có transaction phù hợp. Nếu publish ngoài transaction, listener có thể **không chạy**.
-- Nó là callback trong process; JVM crash sau commit nhưng trước listener có thể khiến event mất.
-- Exception của listener sau commit **không làm nguồn trở về trạng thái trước commit**.
-- `cache.evictIfPresent` là lệnh immediate theo Spring Cache contract, không phải lệnh evict bị hoãn như `evict`; cần xác minh implementation của Couchbase provider và metrics khi thao tác lỗi.
-- Với after-commit callback, **không** giả định có thể mở rộng mutation vào transaction đã commit bằng lệnh repository mới; khi cần mutation mới phải tạo transaction mới có kiểm soát.
-- Event listener này không gửi thông báo tới các instance khác bằng bản thân Spring `ApplicationEventPublisher`; nếu cùng dùng shared Couchbase cache, một eviction thành công được các instance nhìn thấy qua backend, nhưng cách phát/lưu event vẫn là local.
+- With default `fallbackExecution=false`, `@TransactionalEventListener` runs only when a matching transaction is active; publishing outside a transaction **skips the listener**.
+- It is an in-process callback; a JVM crash between commit and listener execution loses the event.
+- An exception inside an after-commit listener **does not roll back the committed source**.
+- `cache.evictIfPresent` is immediate per Spring Cache's contract rather than deferred like `evict`; verify Couchbase provider implementation and error metrics.
+- Inside an `afterCommit` callback, **do not** assume you can append mutations to the committed transaction via repository calls; any new write requires a new controlled transaction.
+- `ApplicationEventPublisher` alone does not broadcast across instances; while a shared Couchbase cache makes a successful eviction visible cluster-wide, event dispatch/storage remains local.
 
-### 11.2. Khi nào không cần listener?
+### 11.2. When Is a Listener Unnecessary?
 
-Với một service Spring-managed, `@CacheEvict` và cache manager transaction-aware đã được kiểm thử có thể là lựa chọn đơn giản hơn. Chỉ dùng listener khi cần tách concern sau commit rõ ràng hoặc muốn gửi thông báo tới những subsystem khác.
+For a standard Spring-managed service, `@CacheEvict` with a tested transaction-aware cache manager is usually simpler. Use a listener only when cleanly decoupling post-commit concerns or notifying multiple subsystems.
 
-Khi event bắt buộc không được thất lạc, chuyển sang **durable outbox**, không xem `@TransactionalEventListener` như message broker có persistence.
+When events must never be lost, move to a **durable outbox**—never mistake `@TransactionalEventListener` for a persistent message broker.
 
-## 12. Transactional outbox: phục hồi khi commit xong nhưng eviction thất bại
+## 12. Transactional Outbox: Recovering When Commit Succeeds Yet Eviction Fails
 
-Một vấn đề không thể giải quyết chỉ bằng `transactionAware()`:
+A gap `transactionAware()` alone cannot close:
 
 ```text
-1. Source transaction commit thành công.
-2. Process crash, hoặc cache backend timeout.
-3. Cache chưa evict; entry stale còn đến TTL.
-4. Không có lịch sử bền vững về nhu cầu invalidation.
+1. Source transaction commits successfully.
+2. Process crashes, or cache backend times out.
+3. Cache is not evicted; stale entry persists until TTL.
+4. No durable record of the pending invalidation.
 ```
 
-**Transactional outbox** lưu một record “cần invalidation” **cùng transaction với source mutation**. Một worker/consumer sau commit xử lý record theo at-least-once delivery.
+A **transactional outbox** inserts an "invalidation needed" record **inside the same transaction as the source mutation**. A post-commit worker/consumer processes records with at-least-once delivery.
 
-### 12.1. Luồng chuẩn
+### 12.1. Standard Flow
 
 ```mermaid
 flowchart TD
     A["Product update command"] --> B["Couchbase Transaction"]
     B --> C["Update ProductDocument"]
     B --> D["Insert OutboxEventDocument"]
-    C --> E{"Commit cả hai?"}
+    C --> E{"Commit both?"}
     D --> E
-    E -- "Rollback" --> F["Không có update + outbox mới"]
+    E -- "Rollback" --> F["No update or new outbox event"]
     E -- "Commit" --> G["Outbox consumer/poller"]
     G --> H["Evict productCard, pricePreview, summaries"]
-    H --> I{"Eviction thành công?"}
-    I -- "Có" --> J["Ack/mark processed"]
-    I -- "Không" --> K["Retry có backoff + alert"]
+    H --> I{"Eviction succeeded?"}
+    I -- "Yes" --> J["Ack/mark processed"]
+    I -- "No" --> K["Retry with backoff + alert"]
     K --> G
 ```
 
-**Điều kiện bắt buộc:** Source update và outbox insert phải tham gia **cùng một Couchbase transaction được hỗ trợ**. Nếu bạn cập nhật source bằng raw SDK ngoài transaction còn outbox insert bằng Template trong transaction, outbox không bảo vệ tính nhất quán như mong đợi.
+**Mandatory requirement:** Both the source update and the outbox insert must join the **same supported Couchbase transaction**. Updating the source via out-of-transaction raw SDK calls while inserting the outbox via Template breaks transactional protection.
 
-### 12.2. Một schema outbox minh họa
+### 12.2. Illustrative Outbox Schema
 
 ```json
 {
@@ -1070,31 +1070,31 @@ flowchart TD
 }
 ```
 
-Đây là schema mô phỏng. `eventId` phải đủ duy nhất; event cần status/lease/attempt metadata theo thiết kế worker. Nếu cần chính sách thứ tự, bổ sung version/sequence có nghĩa nghiệp vụ. **CAS của Couchbase không phải một đồng hồ có thể sắp xếp tăng dần**; không dùng so sánh số CAS để suy ra thứ tự tuyệt đối giữa các event.
+This is a sample schema. `eventId` must be unique; workers need status/lease/attempt metadata. If ordering matters, include a domain version/sequence. **Couchbase CAS is not a monotonically increasing wall-clock order**—never compare CAS numbers numerically to order events.
 
-### 12.3. Consumer nên idempotent
+### 12.3. Consumers Must Be Idempotent
 
-Eviction của cùng một key có thể lặp lại nhiều lần mà không gây lỗi nghiệp vụ nghiêm trọng: evict một key đã mất thường không hại. Thiết kế consumer:
+Evicting the same key multiple times is harmless: evicting an already-absent key is normally a safe no-op. Consumer design:
 
-1. Nhận event từ outbox/broker với ID duy nhất.
-2. Xác định chính xác cache name và logical key của những read model bị ảnh hưởng.
-3. Evict; ghi metric kết quả/latency.
-4. Chỉ ack/mark event processed sau khi policy xử lý thành công.
-5. Khi timeout/unknown outcome, retry an toàn với backoff và giới hạn concurrency.
-6. Nếu nhiều lần lỗi, đưa vào backlog/dead-letter có alert và công cụ replay.
-7. Chống trùng event, quản lý ordering khi cần, không xóa một cache vùng rộng thay vì key cụ thể.
+1. Receive an outbox/broker event with a unique ID.
+2. Derive the exact cache names and logical keys for affected read models.
+3. Evict; emit outcome/latency metrics.
+4. Ack / mark processed only after policy-compliant completion.
+5. On timeouts or unknown outcomes, retry safely with backoff and bounded concurrency.
+6. After repeated failures, route to a dead-letter backlog with alerts and replay tooling.
+7. Deduplicate events, handle ordering when needed, and avoid broad wipes when targeted keys suffice.
 
-Việc **ack** một event không được dựa vào suy đoán cache evict đã thành công chỉ vì SDK request được gửi; cần theo contract trả về của provider và SLO.
+Never **ack** an event merely because an SDK request was dispatched; follow the provider's response contract and SLO.
 
-### 12.4. Outbox không hoàn toàn loại bỏ stale cache
+### 12.4. Outbox Does Not Completely Eliminate Stale Caches
 
-Ngay cả với durable event, vẫn có latency từ commit đến consumer evict. Một reader đang miss có thể put bản cũ sau consumer evict. Nếu phải đạt tính đúng mạnh, cần thêm **version fencing**, đọc source ở quyết định quan trọng, hoặc không cache đường đọc này.
+Even with durable events, latency exists between commit and consumer eviction, and an in-flight miss can still repopulate stale data after eviction. When absolute freshness is mandatory, add **version fencing**, read the source directly at critical decision points, or avoid caching that read path.
 
-Outbox tăng độ tin cậy **về khả năng thực hiện invalidation cuối cùng**, không phải phép màu bảo đảm linearizability.
+Outbox raises **eventual invalidation reliability**, not linearizability.
 
-## 13. Cạnh tranh đọc/ghi: stale repopulation sau eviction
+## 13. Read/Write Contention: Stale Repopulation After Eviction
 
-Một race cơ bản:
+A fundamental race:
 
 ```mermaid
 sequenceDiagram
@@ -1111,61 +1111,61 @@ sequenceDiagram
     B->>C: evict(key)
     C-->>B: evict complete
     A->>C: put old price=159900
-    Note over C: Stale entry tái xuất hiện
+    Note over C: Stale entry reappears
 ```
 
-**Điểm mấu chốt:** Evict đúng key, sau commit, không có nghĩa mọi request tiếp theo chắc chắn thấy giá mới nếu có request miss cũ đang chạy.
+**Core point:** Evicting the right key after commit does not guarantee every subsequent read sees the new price if an older miss was already in flight.
 
-### 13.1. Các lớp giảm thiểu
+### 13.1. Mitigation Layers
 
-| Biện pháp | Giúp gì? | Không bảo đảm |
+| Measure | What It Helps | What It Does Not Guarantee |
 | --- | --- | --- |
-| TTL ngắn | Giới hạn tuổi entry stale | Không loại bỏ race |
-| Evict afterCommit | Giảm reader nạp source cũ trước commit | Không chặn in-flight read từ trước |
-| Outbox + retry | Phục hồi khi evict lỗi/crash | Evict event vẫn có độ trễ |
-| Versioned cache key | Tách snapshot/source revision khi có version đủ tin cậy | Phải lấy đúng version và invalidation strategy |
-| CAS/`@Version` | Bảo vệ writer nguồn | Không khóa cache reader |
-| `@Cacheable(sync=true)` | Hạn chế stampede theo khả năng provider | Không phải distributed lock mặc định xuyên các pod |
-| Read-your-writes bypass | Caller vừa mutation có thể đọc nguồn | Không áp dụng tự động cho mọi caller |
-| Bỏ cache tại quyết định quan trọng | Tránh phụ thuộc stale view | Có thêm chi phí đọc nguồn |
+| Short TTL | Caps lifetime of stale entries | Does not prevent races |
+| `afterCommit` eviction | Stops readers from loading pre-commit data after eviction | Does not block earlier in-flight reads |
+| Outbox + retry | Recovers from eviction errors/crashes | Event delivery still has lag |
+| Versioned cache key | Isolates snapshots when reliable versions exist | Requires accurate version tracking & invalidation |
+| CAS / `@Version` | Protects source writers | Does not lock cache readers |
+| `@Cacheable(sync=true)` | Reduces stampedes per provider capability | Not a cross-pod distributed lock by default |
+| Read-your-writes bypass | Caller who just mutated reads source directly | Does not apply automatically to other callers |
+| Skip cache on critical decisions | Eliminates stale view risk | Adds source read cost |
 
-**Không hứa:** “Có `transactionAware()` thì không thể stale cache.” Nó chỉ điều phối một phần thời điểm thao tác cache so với commit, không đồng bộ các request cache miss độc lập.
+**Never promise:** "`transactionAware()` makes stale caches impossible." It aligns cache operations with commit timing, not across independent concurrent cache misses.
 
-### 13.2. @CachePut cũng có race thứ tự ghi
+### 13.2. `@CachePut` Also Has Write-Ordering Races
 
-Giả sử A cập nhật giá 149900 và B cập nhật 139900. Nếu cả hai code cùng `@CachePut` DTO trả về nhưng cache put xảy ra **không cùng thứ tự với commit nguồn**, put của A có thể đến sau put của B, làm cache chứa 149900 dù nguồn đang 139900.
+Suppose A updates the price to 149900 and B updates it to 139900. If both `@CachePut` their returned DTOs and cache puts arrive **out of order relative to source commits**, A's put can land after B's, leaving 149900 cached while the source holds 139900.
 
-Cân nhắc:
+Consider:
 
-- Evict thay vì put để buộc lần đọc sau tải nguồn.
-- Đặt source revision/version trong payload và có logic version fencing phù hợp.
-- Nếu phải write-through, dùng cơ chế ordering/compare-and-set trên cache entry được thiết kế và kiểm thử; không giả định SDK CAS của source tự bảo vệ cache entry khác.
-- Với giá cuối cùng hoặc tồn kho, đọc nguồn ngay tại thời điểm quyết định.
+- Evicting instead of putting so the next read loads the latest source.
+- Embedding source revision/version in payloads with version fencing.
+- If write-through is mandatory, enforcing ordering or compare-and-set on cache entries with tests—never assuming source SDK CAS protects a separate cache entry automatically.
+- Reading the source directly at decision time for final prices or inventory.
 
-### 13.3. Evict allEntries không giải quyết race một cách miễn phí
+### 13.3. `allEntries` Eviction Does Not Solve Races for Free
 
-Clear toàn cache có thể giảm một số stale entry đã tồn tại, nhưng một request cũ vẫn có thể put lại sau clear. Nó còn làm nhiều key đồng loạt miss, khiến SQL++ tổng hợp/remote dependency bị stampede. Khi thay đổi có phạm vi xác định, ưu tiên evict chính xác key và theo dõi delivery.
+Clearing an entire cache drops existing stale entries, yet an in-flight miss can still write stale data right after the clear. It also triggers mass misses and stampedes against SQL++ aggregations and remote dependencies. When mutations have scoped dependencies, prefer targeted key eviction with reliable delivery.
 
-## 14. Failure matrix: source và cache có thể thành công/thất bại độc lập
+## 14. Failure Matrix: Source and Cache Can Succeed or Fail Independently
 
-Một request có thể gặp exception từ cache **sau khi nguồn đã commit**. Nếu không phân biệt được, client retry mutation có thể gây duplicate side effects.
+A request can hit a cache exception **after the source already committed**. Without separating outcomes, client retries can trigger duplicate side effects.
 
-| Source | Eviction | Hệ quả và cách xử lý |
+| Source | Eviction | Consequence & Handling |
 | --- | --- | --- |
-| Chưa thay đổi | Không cần evict | Baseline |
-| Commit thành công | Evict thành công | Lần đọc mới có thể miss và nạp nguồn mới |
-| Commit thành công | Evict thất bại | Cache có thể stale; cần retry/event/metric/TTL |
-| Commit thành công | Không gọi evict do writer ngoài app | Thêm event/outbox hoặc giới hạn stale |
-| Rollback | Evict đã hoãn | Không evict đúng theo transaction-aware contract |
-| Rollback | Evict quá sớm | Có miss không cần thiết, có thể tái cache nguồn cũ |
-| Commit outcome ambiguous | Eviction không rõ | Xác minh idempotency/source trạng thái; không retry mù |
-| Commit + evict thành công | Reader cũ put lại bản cũ | Stale repopulation; thêm version fencing/TTL |
-| Một cache evict được, cache khác lỗi | Read models lệch nhau | Retry riêng theo cache name/key |
-| Cache timeout sau mutation | Không biết physical eviction hoàn tất không | Theo dõi và đối soát, không coi rollback nguồn |
+| Unchanged | No eviction needed | Baseline |
+| Commit succeeded | Eviction succeeded | Next read misses and reloads source |
+| Commit succeeded | Eviction failed | Cache can stay stale; needs retry/event/metrics/TTL |
+| Commit succeeded | Eviction skipped by external writer | Add event/outbox or bound staleness |
+| Rollback | Eviction deferred | Properly discarded per transaction-aware contract |
+| Rollback | Evicted prematurely | Unnecessary misses; risks re-caching old source |
+| Commit outcome ambiguous | Eviction unclear | Verify source state/idempotency; never retry blindly |
+| Commit + eviction succeeded | In-flight reader re-puts old copy | Stale repopulation; add version fencing/TTL |
+| One cache evicted, another failed | Read models diverge | Retry per cache name/key |
+| Cache timeout after mutation | Unknown if physical eviction completed | Monitor and reconcile; never assume source rolled back |
 
-### 14.1. Exception sau commit không rollback được document nguồn
+### 14.1. Post-Commit Exceptions Cannot Roll Back Committed Source Documents
 
-Khi commit đã thành công, một exception phát sinh từ eviction sau commit **không** khiến transaction nguồn bị đảo ngược. Cần phân biệt trong logs/traces:
+Once a commit succeeds, an exception thrown by post-commit eviction **does not** revert the source transaction. Distinguish them clearly in logs/traces:
 
 ```text
 source_commit_outcome  = SUCCESS | ROLLBACK | AMBIGUOUS
@@ -1173,23 +1173,23 @@ cache_evict_outcome    = SUCCESS | FAILURE | NOT_ATTEMPTED
 outbox_event_status    = PENDING | PROCESSED | RETRY
 ```
 
-Nếu client thấy lỗi sau commit rồi retry mutation, idempotency và xác minh outcome nguồn là bắt buộc, đặc biệt với những side effect không được thực hiện hai lần.
+If clients see a post-commit error and retry the mutation, idempotency and source outcome verification are mandatory—especially for non-repeatable side effects.
 
-### 14.2. Không đánh đồng timeout source với timeout cache
+### 14.2. Never Conflate Source Timeouts with Cache Timeouts
 
-- **KV mutation timeout:** Mutation có thể đã được áp dụng; kiểm tra outcome bằng idempotency/CAS/status.
-- **Cache eviction timeout:** Source có thể đã commit; cache cũ có thể tồn tại.
-- **SQL++ timeout sau miss:** Không có result hợp lệ để put cache; không chuyển thành not-found.
-- **Transaction commit timeout:** Có thể ambiguous; cần cơ chế verify/reconcile.
-- **Evict sau commit lỗi:** Không tự tuyên bố source rollback hoặc “chưa cập nhật”.
+- **KV mutation timeout:** Mutation may have succeeded; inspect via idempotency/CAS/status.
+- **Cache eviction timeout:** Source may have committed; stale cache may persist.
+- **SQL++ timeout after miss:** No valid result to cache; never turn into not-found.
+- **Transaction commit timeout:** Outcome may be ambiguous; verify and reconcile.
+- **Post-commit evict failure:** Never report the source rolled back or "not updated".
 
-Một `catch (RuntimeException e) { return Optional.empty(); }` chung là lỗi nghiêm trọng vì che sự cố hạ tầng thành 404 giả.
+A catch-all `catch (RuntimeException e) { return Optional.empty(); }` is a severe bug turning infrastructure errors into fake 404s.
 
-## 15. Kiểm thử transaction-aware caching đúng phạm vi
+## 15. Testing Transaction-Aware Caching Within Its True Scope
 
-Phải tách hai lớp kiểm tra: (1) Spring Cache có thật sự hoãn operation đến afterCommit/không chạy khi rollback; (2) mutation nguồn và audit có thật sự nằm trong Couchbase transaction.
+Verify two distinct layers: (1) whether Spring Cache actually defers operations until `afterCommit` and discards them on rollback; (2) whether source mutations and audits actually participate in the Couchbase transaction.
 
-### 15.1. Xác minh CacheManager thật
+### 15.1. Verifying the Real `CacheManager`
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1217,11 +1217,11 @@ class CacheProviderConfigurationTest {
 }
 ```
 
-Chỉ xác minh class manager chưa chứng minh có bật `transactionAware()`, đúng scope/collection/TTL và transaction synchronization thực. Kiểm tra thêm các điều kiện đó trong test tiếp theo.
+Checking the manager class alone does not prove `transactionAware()`, scope/collection/TTL, or live transaction synchronization. Verify those in the next tests.
 
-### 15.2. TransactionTemplate: commit và rollback
+### 15.2. `TransactionTemplate`: Commit and Rollback
 
-Test sau cần Spring context có `PlatformTransactionManager` phù hợp với Couchbase và một CacheManager đã bật transaction-awareness. **Không annotate chính test method bằng `@Transactional`** nếu nó được Spring Test rollback mặc định; để `TransactionTemplate` sở hữu commit.
+This test requires a Spring context with a Couchbase-compatible `PlatformTransactionManager` and a transaction-aware `CacheManager`. **Do not annotate the test method itself with `@Transactional`** if Spring Test rolls it back by default; let `TransactionTemplate` own the commit.
 
 ```java
 package com.example.catalog.cache;
@@ -1263,11 +1263,11 @@ class CacheEvictionTransactionTest {
 
         tx.executeWithoutResult(status -> {
             cache.evict(key);
-            // Eviction đã đăng ký nhưng chưa chạy vật lý.
+            // Eviction registered but not yet executed physically.
             assertThat(cache.get(key)).isNotNull();
         });
 
-        // TransactionTemplate đã commit.
+        // TransactionTemplate has committed.
         assertThat(cache.get(key)).isNull();
     }
 
@@ -1285,66 +1285,66 @@ class CacheEvictionTransactionTest {
 }
 ```
 
-**Điều kiện:** Cache DTO được serialize/deserialize bằng transcoder thực; manager có `transactionAware()`; test keyspace tách production; transaction synchronization active trong callback. Với manager không transaction-aware, assertion “trong transaction vẫn hit” thường không đúng.
+**Prerequisites:** The cached DTO serializes/deserializes cleanly via the real transcoder; the manager has `transactionAware()`; test keyspace is isolated from production; transaction synchronization is active. On a non-transaction-aware manager, asserting an intra-transaction hit will typically fail.
 
-### 15.3. Integration test nguồn/audit có rollback thực
+### 15.3. Integration Test for Source + Audit with Real Rollback
 
-Dùng entity `ProductDocument`, `PriceAuditDocument` và `TransactionalPriceWriter` ở phần 9:
+Using `ProductDocument`, `PriceAuditDocument`, and `TransactionalPriceWriter` from Section 9:
 
-1. Tạo product giá cũ và nạp card cache.
-2. Cố tình làm audit insert trong transaction thất bại sau product save.
-3. Xác minh product price và audit **không commit**, entry cache cũ vẫn được giữ khi rollback.
-4. Chạy command thành công, kiểm tra giá/audit commit theo cùng transaction.
-5. Xác minh eviction xảy ra sau commit rồi reader miss và tải giá mới.
+1. Create a product with the old price and warm the card cache.
+2. Intentionally fail the audit insert inside the transaction after `products.save`.
+3. Verify neither product price nor audit committed, and the prior cache entry remains intact upon rollback.
+4. Run the command cleanly and confirm both price and audit commit together.
+5. Verify eviction ran after commit and subsequent reads miss and load the new price.
 
-Cần fault injection vào **operation thật sự tham gia transaction**, không dùng raw SDK call ngoài transaction rồi giả định rollback bao phủ nó.
+Inject faults into **operations genuinely inside the transaction**—never use out-of-transaction raw SDK writes assuming rollback reverts them.
 
-### 15.4. Outer transaction và advice order
+### 15.4. Outer Transactions and Advice Ordering
 
-Kịch bản:
+Scenario:
 
 ```text
 OuterService @Transactional:
-  - gọi InnerWriter (có @CacheEvict)
-  - InnerWriter return thành công
-  - OuterService ném RuntimeException
-  - Outer transaction rollback
+  - calls InnerWriter (with @CacheEvict)
+  - InnerWriter returns normally
+  - OuterService throws RuntimeException
+  - Outer transaction rolls back
 ```
 
-Kỳ vọng khi cấu hình phù hợp: source rollback, cache eviction đã hoãn **không** chạy. Nếu cache bị xóa trước rollback, xem lại bean proxy, transaction synchronization, transaction manager, advice order và `REQUIRES_NEW`.
+Expected behavior when properly configured: source rolls back, and deferred cache eviction does **not** run. If the cache was cleared prior to rollback, inspect bean proxies, transaction synchronization, transaction manager, advice ordering, and `REQUIRES_NEW`.
 
-### 15.5. Immediate operation có contract riêng
+### 15.5. Immediate Operations Have Separate Contracts
 
-Test `Cache.evictIfPresent` và `Cache.invalidate` độc lập. Chúng không có semantics hoãn giống `Cache.evict`/`Cache.clear` trong Spring transaction-aware decorator. Nếu hệ thống cần defer, không thay thao tác bằng API immediate mà không có lý do và kiểm thử.
+Test `Cache.evictIfPresent` and `Cache.invalidate` independently. They do not carry deferred semantics like `Cache.evict`/`Cache.clear` in Spring's transaction-aware decorator. When deferral is required, never swap in immediate APIs without careful justification and testing.
 
-## 16. Ma trận kiểm thử nghiệp vụ, nhiều cache và nhiều instance
+## 16. Business, Multi-Cache, and Multi-Instance Test Matrix
 
-| Bài test | Kết quả cần xác nhận |
+| Test | Expected Verification |
 | --- | --- |
-| Reader lần đầu/lần hai | Miss → hit, source chỉ được gọi khi miss |
-| Writer đổi giá | Source mới, cache card cũ được evict |
-| Hai tenant cùng SKU | Evict A không xóa/lộ kết quả của B |
-| CAS conflict | Writer thất bại không bị báo thành công |
-| Method throw trước save | After-invocation evict mặc định không chạy |
-| Source save xong, thông báo throw | Phát hiện source đã đổi nhưng cache chưa evict |
-| `@Caching` hai cache | Product card/price preview đúng key, kể cả một cache evict lỗi |
-| Move category | Evict cả category cũ và mới |
-| Outer transaction rollback | Cache eviction được hoãn không thực thi |
-| Transaction commit | Cache evict sau commit |
-| `@CachePut` hai writer | Phát hiện out-of-order put làm stale |
-| Reader miss trước writer commit | Phát hiện stale repopulation sau evict |
-| External SDK/batch update | Annotation local không tự chạy; event/TTL chịu trách nhiệm |
-| Hai pod cùng cache keyspace | Pod B thấy thay đổi từ pod A qua backend |
-| Outbox crash/replay | Không mất event, consumer idempotent |
-| Đổi schema/cache name | Writer/reader v1/v2 không đọc nhầm DTO |
+| First / second reader call | Miss → hit; source queried only on miss |
+| Writer updates price | Source updated; old card cache evicted |
+| Two tenants with same SKU | Evicting A never deletes or leaks B |
+| CAS conflict | Failing writer does not report success |
+| Method throws before save | Default post-invocation eviction does not run |
+| Source saves, notification throws | Detects source changed while cache stayed un-evicted |
+| `@Caching` two caches | Both product card and preview keys evicted; tracks partial failure |
+| Move category | Evicts both old and new categories |
+| Outer transaction rollback | Deferred cache eviction discarded |
+| Transaction commit | Cache evicted after commit |
+| Two `@CachePut` writers | Detects out-of-order puts causing staleness |
+| Reader miss before writer commit | Reproduces stale repopulation after evict |
+| External SDK/batch update | Local annotations skipped; events/TTL govern staleness |
+| Two pods sharing cache keyspace | Pod B observes Pod A's eviction via backend |
+| Outbox crash/replay | Zero lost events; consumer idempotent |
+| Schema/cache name change | v1/v2 writers/readers never misread DTOs |
 
-### 16.1. Test annotation qua Spring bean
+### 16.1. Testing Annotations Through Spring Beans
 
 ```java
 @Autowired ProductCardReader reader;
 @Autowired ProductPriceWriter writer;
 
-// Pseudo-code: nguồn và quyền đã được setup.
+// Pseudo-code: source and permissions are already set up.
 var first = reader.card("tenant-42", "P1001");
 var hit = reader.card("tenant-42", "P1001");
 
@@ -1352,31 +1352,31 @@ writer.changePrice("tenant-42", "P1001", 149900);
 
 var reloaded = reader.card("tenant-42", "P1001");
 
-// Kiểm tra giá, cache miss lần cuối, repository invocation count.
+// Assert price, final cache miss, and repository invocation count.
 ```
 
-Lời gọi qua bean proxy là bắt buộc. `new ProductCardReader(repository)` hoặc `this.annotatedMethod()` trong cùng class có thể bỏ qua cache advice và transaction advice.
+Calling through the proxied Spring bean is mandatory. `new ProductCardReader(repository)` or `this.annotatedMethod()` inside the same class bypasses both caching and transaction advice.
 
-### 16.2. Test race có điều khiển
+### 16.2. Controlled Race Test
 
-Dùng latch/barrier, không dựa vào `Thread.sleep`:
+Use latches/barriers rather than `Thread.sleep`:
 
 ```text
-A: cache miss, đọc source giá 159900, tạm dừng trước cache put
-B: update giá 149900, commit và evict đúng key
-A: tiếp tục, put DTO cũ 159900 vào cache
-C: cache hit nhận 159900 -> stale
+A: cache miss, reads source price 159900, pauses before cache put
+B: updates price to 149900, commits, and evicts exact key
+A: resumes, puts old DTO 159900 into cache
+C: cache hit receives 159900 -> stale
 ```
 
-Test này minh họa **giới hạn** cache-aside, không phải yêu cầu các annotation tự giải quyết race. Nếu stale không thể chấp nhận, thêm version fencing hoặc bypass cache cho use case đó và kiểm thử giải pháp mới.
+This demonstrates the **limits** of cache-aside, not a failure of annotations to solve races by themselves. When staleness is unacceptable, add version fencing or bypass caching for that flow and test the solution.
 
-### 16.3. Test external writer
+### 16.3. Testing External Writers
 
-Sửa một document bằng Couchbase Java SDK/batch từ process khác. Cache advice trong Spring writer **không tự chạy**. Xác minh event/outbox/invalidation consumer xử lý được, hoặc ghi nhận stale window tới TTL theo SLA đã duyệt.
+Modify a document via the Couchbase Java SDK or a batch job from a separate process. Spring writer cache advice **does not run**. Verify your event/outbox/invalidation consumer handles it, or verify staleness remains within the approved TTL SLA.
 
-## 17. Read models từ SQL++: index, category cũ/mới và query cache
+## 17. Read Models from SQL++: Indexes, Old/New Categories, and Query Caches
 
-Một `category-summary` có thể được tạo từ SQL++:
+A `category-summary` may be computed with SQL++:
 
 ```sql
 SELECT p.categoryId, COUNT(*) AS total
@@ -1385,143 +1385,143 @@ WHERE p.tenantId = $tenantId AND p.published = TRUE
 GROUP BY p.categoryId;
 ```
 
-Query source cần secondary index phù hợp, có `EXPLAIN` và query consistency đáp ứng nghiệp vụ. Khi `categoryId` chuyển `keyboards → accessories`, phải invalidation cả:
+The source query needs a matching secondary index, `EXPLAIN` verification, and business-appropriate scan consistency. When `categoryId` changes `keyboards → accessories`, invalidate both:
 
 ```text
 categorySummary[tenant-42::keyboards]
 categorySummary[tenant-42::accessories]
 ```
 
-Nếu chỉ xóa cache của category mới, category cũ vẫn có thể đếm dư một item. Nên lưu old/new category từ document nguồn vào command outcome hoặc outbox event, không tin giá trị old category do client gửi.
+If you only evict the new category, the old category overcounts by one. Capture both old and new categories from the source document into the command outcome or outbox event—never trust an old category supplied by the client.
 
-**`REQUEST_PLUS` không tự refresh cache hit**: query SQL++ chỉ được thực thi khi method cacheable thật sự chạy. Tương tự, CAS bảo vệ source mutation, không tự evict một cache summary.
+**`REQUEST_PLUS` does not automatically refresh cache hits**: SQL++ runs only when the `@Cacheable` method executes. Similarly, CAS protects source mutations without automatically evicting summary caches.
 
-### 17.1. Danh sách phân trang/sort/filter
+### 17.1. Paginated / Sorted / Filtered Lists
 
-Một thay đổi title/price/published có thể khiến sản phẩm thay đổi vị trí trên nhiều page của query-result cache. Không phải lúc nào cũng xác định được một key cần evict. Cân nhắc:
+Changing title, price, or published status can shift an item across multiple pages of a cached query result. Identifying a single key to evict is not always straightforward. Consider:
 
-- TTL ngắn cho các query volatile.
-- Versioned query cache namespace với domain revision token rõ contract.
-- Dependency index nếu tập query/filter hữu hạn.
-- Event/outbox consumer tính những query key liên quan.
-- Không cache loại query mà invalidation vượt quá lợi ích.
+- Short TTLs for volatile list queries.
+- Versioned query-cache namespaces keyed by an explicit domain revision token.
+- Dependency tracking when filter/query spaces are bounded.
+- Event/outbox consumers computing affected query keys.
+- Not caching list queries whose invalidation cost exceeds caching benefits.
 
-Không dùng `allEntries=true` cho toàn bộ query cache mỗi khi một sản phẩm đổi, trừ khi phạm vi và chi phí đã được phê duyệt.
+Never run `allEntries=true` across all query caches on every product edit unless scope and cost are explicitly approved.
 
-## 18. Vận hành và xử lý sự cố sau commit
+## 18. Post-Commit Operations and Incident Handling
 
-| Metric/event | Mục đích |
+| Metric / Event | Purpose |
 | --- | --- |
-| `source_update_total{outcome}` | Phân biệt success/conflict/timeout |
-| `transaction_commit_total{outcome}` | Commit/rollback/ambiguous |
-| `cache_evict_total{cache_name,outcome}` | Biết key nào được yêu cầu xóa và lỗi |
-| `cache_evict_after_commit_delay_ms` | Lag sau commit đến eviction |
-| `cache_get_total{cache_name,outcome}` | Hit/miss/error |
-| `cache_stale_detected_total` | Phát hiện cached DTO khác nguồn |
-| `outbox_pending_count` | Số event đang tồn |
-| `outbox_oldest_pending_age_seconds` | Độ trễ backlog |
-| `outbox_retry_total{reason}` | Cảnh báo provider bị lỗi |
-| `source_load_after_miss_total` | Tải nguồn sau invalidation |
-| p95/p99 get/put/evict và source read | Đo hiệu năng và regression |
-| `cas_conflict_total` | Ghi đồng thời/retry |
-| `security_denied_total` | Tách lỗi quyền khỏi cache lỗi |
+| `source_update_total{outcome}` | Distinguish success, conflict, timeout |
+| `transaction_commit_total{outcome}` | Track commit, rollback, ambiguous |
+| `cache_evict_total{cache_name,outcome}` | Track eviction requests and failures |
+| `cache_evict_after_commit_delay_ms` | Lag between commit and eviction |
+| `cache_get_total{cache_name,outcome}` | Hit, miss, error |
+| `cache_stale_detected_total` | Detect cached DTOs diverging from source |
+| `outbox_pending_count` | Pending outbox events |
+| `outbox_oldest_pending_age_seconds` | Backlog lag |
+| `outbox_retry_total{reason}` | Alert on failing providers |
+| `source_load_after_miss_total` | Source load triggered by invalidations |
+| p95/p99 get/put/evict and source read | Measure latency and regressions |
+| `cas_conflict_total` | Concurrent writes / retries |
+| `security_denied_total` | Separate authorization denials from cache errors |
 
-Không đặt raw SKU, tenant, user ID hoặc cache key đầy đủ vào metric labels. Theo dõi cache name, version, operation, outcome và correlation ID an toàn.
+Never put raw SKUs, tenants, user IDs, or full cache keys into metric labels. Track cache name, version, operation, outcome, and safe correlation IDs.
 
-### 18.1. Playbook: nguồn đã đổi, cache vẫn cũ
+### 18.1. Runbook: Source Changed, Cache Still Stale
 
-1. Xác minh source document bằng KV read trong đúng bucket/scope/collection/tenant.
-2. Xác định commit outcome, tránh chỉ dựa vào HTTP status.
-3. Kiểm tra cache name/key/prefix/TTL của reader đã hit.
-4. Xác minh writer đi qua Spring proxy hay SDK/batch external.
-5. Kiểm tra `transactionAware()`, active transaction, advice order và outer transaction.
-6. Tìm cache eviction error, outbox pending event hoặc consumer backlog.
-7. Nếu key sai, sửa shared generator và thêm regression test.
-8. Nếu eviction lỗi, retry/replay event với backoff và idempotency.
-9. Nếu race, tái tạo timeline read miss/commit/evict/put; không chỉ clear rồi tuyên bố sửa xong.
-10. Nếu dữ liệu nhạy/thời điểm quan trọng, tạm bypass cache theo runbook.
+1. Verify the source document via a KV read in the exact bucket/scope/collection/tenant.
+2. Confirm the commit outcome rather than relying solely on HTTP status codes.
+3. Inspect cache name, key, prefix, and TTL used by the hitting reader.
+4. Check whether the writer went through a Spring proxy or an external SDK/batch path.
+5. Verify `transactionAware()`, active transactions, advice ordering, and outer transactions.
+6. Check for cache eviction errors, pending outbox events, or consumer backlogs.
+7. If keys mismatched, fix the shared generator and add a regression test.
+8. If eviction failed, retry/replay events with backoff and idempotency.
+9. If a race occurred, reproduce the miss/commit/evict/put timeline—never merely wipe the cache and declare it fixed.
+10. For sensitive or time-critical data, temporarily bypass caching per runbook.
 
-### 18.2. Không clear toàn vùng cache tùy tiện
+### 18.2. Never Clear Whole Cache Regions Carelessly
 
-Một `Cache.clear()` trên Couchbase có thể cần index, RBAC phù hợp và gây tải cho collection. Việc xóa tất cả entry còn khiến source phải nhận nhiều query SQL++ đồng thời. Ưu tiên `Cache.evict(key)` cho mutation có phạm vi xác định.
+`Cache.clear()` in Couchbase can require indexes and RBAC permissions while placing load on the collection. Clearing all entries also triggers simultaneous SQL++ miss storms against the source. Prefer `Cache.evict(key)` for scoped mutations.
 
-## 19. Checklist production
+## 19. Production Checklist
 
-- [ ] Đã xác định source-of-truth, read model và SLA stale cho từng cache.
-- [ ] Reader/writer/consumer dùng cùng key generator, cache name, tenant isolation.
-- [ ] Authorization chạy trước cache hit; không chỉ trong body `@Cacheable`.
-- [ ] Mọi source mutation đã liệt kê affected cache keys và read-model dependencies.
-- [ ] `@CacheEvict` được gọi qua Spring bean proxy; không self-invoke.
-- [ ] Eviction mặc định after-invocation được hiểu là **chưa chắc after-commit**.
-- [ ] Không dùng `beforeInvocation=true` cho mutation khi chưa đánh giá race/rollback.
-- [ ] `allEntries=true` chỉ dùng có chủ đích và kiểm tra tải/index/quyền.
-- [ ] `@CachePut` chỉ ghi đúng DTO sau outcome nguồn có thể công bố.
-- [ ] CAS conflict được xử lý; không retry không giới hạn.
-- [ ] Các mutation nhiều document dùng đúng Couchbase transaction context.
-- [ ] Cache manager là Couchbase thật, có `transactionAware()` nếu cần.
-- [ ] Test afterCommit, rollback, outer transaction, transaction propagation và advice order.
-- [ ] Không nhầm `Cache.evictIfPresent` với evict deferred.
-- [ ] Không phối hợp afterCommit listener + transaction-aware decorator thiếu test.
-- [ ] Có recovery khi source commit nhưng cache eviction lỗi.
-- [ ] Nếu invalidation phải bền vững, có outbox/consumer idempotent/retry/alert.
-- [ ] External writers, multi-instance, stale repopulation đã được kiểm thử.
-- [ ] Source consistency (CAS/SQL++ `REQUEST_PLUS`) không bị coi là cache invalidation.
-- [ ] Không dùng cached price/stock làm dữ liệu duy nhất ở điểm quyết định thanh toán.
-- [ ] Có metrics hit/miss, evict error, outbox lag, p95/p99 và runbook.
+- [ ] Source of truth, read models, and staleness SLAs are defined per cache.
+- [ ] Readers, writers, and consumers share identical key generators, cache names, and tenant isolation.
+- [ ] Authorization runs prior to cache hits, not solely inside `@Cacheable` bodies.
+- [ ] Every source mutation maps all affected cache keys and read-model dependencies.
+- [ ] `@CacheEvict` executes through Spring bean proxies without self-invocation.
+- [ ] Default post-invocation eviction is understood **not** to equal post-commit eviction automatically.
+- [ ] `beforeInvocation=true` is avoided on mutations unless race/rollback risks are evaluated.
+- [ ] `allEntries=true` is strictly deliberate with load, index, and permission checks completed.
+- [ ] `@CachePut` writes valid DTOs only after publishable source outcomes.
+- [ ] CAS conflicts are handled cleanly without unbounded retries.
+- [ ] Multi-document mutations share a valid Couchbase transaction context.
+- [ ] Active `CacheManager` is Couchbase-backed with `transactionAware()` where needed.
+- [ ] Tests cover `afterCommit`, rollbacks, outer transactions, propagation, and advice ordering.
+- [ ] `Cache.evictIfPresent` is never confused with deferred eviction.
+- [ ] `afterCommit` listeners are never blindly layered over transaction-aware decorators without testing.
+- [ ] Recovery exists when source commits succeed yet cache eviction fails.
+- [ ] Durable invalidation uses an idempotent outbox/consumer with retries and alerts.
+- [ ] External writers, multiple instances, and stale repopulation races are tested.
+- [ ] Source consistency (CAS / SQL++ `REQUEST_PLUS`) is never mistaken for cache invalidation.
+- [ ] Cached prices/stock are never the sole source at payment decision points.
+- [ ] Metrics exist for hits/misses, evict errors, outbox lag, p95/p99, plus an operational runbook.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Lab
 
-Dùng Couchbase test cluster riêng với `appdata.catalog.products`, `appdata.catalog.price_audits` và `appdata.cache.entries`; không chạy clear/fault injection trên production.
+Use a dedicated test Couchbase cluster with `appdata.catalog.products`, `appdata.catalog.price_audits`, and `appdata.cache.entries`; never run clears or fault injection in production.
 
-1. Tạo reader `@Cacheable` và chứng minh miss → hit.
-2. Tạo writer `@CacheEvict` mặc định, cập nhật giá và đọc mới.
-3. Thử hai tenant cùng SKU và kiểm tra eviction không ảnh hưởng tenant khác.
-4. Cho hai writer cùng source CAS version, kiểm tra optimistic locking conflict.
-5. Giả lập source save thành công rồi notification throw ở method không transaction: phát hiện cache stale.
-6. So sánh `beforeInvocation=true` và false khi method lỗi.
-7. Thử `allEntries=true` trong keyspace test và đo chi phí so với evict một key.
-8. Dùng `@Caching` evict card và preview, xác minh key của hai cache.
-9. Thêm audit document, chạy `@Transactional` và kiểm tra commit/rollback thật.
-10. Dùng `TransactionTemplate` kiểm tra evict deferred/rollback.
-11. Gọi writer trong outer transaction rồi rollback; kiểm tra cache.
-12. Trong version hỗ trợ, test `REQUIRES_NEW` và hiểu transaction nào commit thật.
-13. Tạo tình huống self-invocation bỏ qua cache/transaction advice rồi sửa bằng bean riêng.
-14. Thử `@TransactionalEventListener(AFTER_COMMIT)`; phân biệt callback local với durable event.
-15. Tạo outbox event cùng source mutation; mô phỏng consumer crash, replay và idempotent eviction.
-16. Mô phỏng cache evict của một trong hai cache lỗi, retry có metric.
-17. Điều phối reader miss/commit/evict/read put để tái hiện stale repopulation.
-18. So sánh `@CachePut` với evict khi hai writer put lệch thứ tự.
-19. Dùng SDK/batch ngoài app để sửa source; xác minh không có automatic local annotation eviction.
-20. Tạo summary theo category từ SQL++, evict cả old/new khi chuyển category.
-21. Cấu hình `REQUEST_PLUS` cho query miss, giải thích vì sao cache hit không chạy query.
-22. Tạo product sau negative NOT_FOUND hit, evict marker để tránh stale 404.
-23. Đo metric source commit, cache evict, outbox backlog và p95/p99.
-24. Viết bảng mutation → affected cache → policy → retry/alert cho một use case thật.
+1. Build a `@Cacheable` reader and demonstrate miss → hit.
+2. Build a default `@CacheEvict` writer, update a price, and read the fresh value.
+3. Test two tenants with identical SKUs and verify eviction does not affect or expose the other tenant.
+4. Have two writers race on the same source CAS version and observe optimistic locking conflicts.
+5. Simulate a successful source save followed by a notification exception in a non-transactional method: observe the stale cache.
+6. Compare `beforeInvocation=true` vs. `false` when the method throws.
+7. Test `allEntries=true` in the test keyspace and measure cost against single-key eviction.
+8. Use `@Caching` to evict both card and preview caches and verify keys in both caches.
+9. Add the audit document, enable `@Transactional`, and verify real commit and rollback behavior.
+10. Use `TransactionTemplate` to verify deferred eviction and rollback discard.
+11. Call the writer inside an outer transaction and roll back the outer transaction; inspect cache state.
+12. On supported versions, test `REQUIRES_NEW` and verify which transaction commits.
+13. Trigger self-invocation bypassing cache and transaction advice, then fix it with a separate bean.
+14. Test `@TransactionalEventListener(AFTER_COMMIT)` and contrast local callbacks with durable events.
+15. Write an outbox event alongside the source mutation; simulate consumer crash, replay, and idempotent eviction.
+16. Fail eviction on one of two caches and exercise metric-backed retries.
+17. Coordinate reader miss / commit / evict / stale put to reproduce stale repopulation.
+18. Compare `@CachePut` vs. eviction when two writers execute out-of-order puts.
+19. Update a source document via external SDK/batch and confirm local Spring annotations do not fire.
+20. Build a SQL++ category summary and evict both old and new categories upon category moves.
+21. Configure `REQUEST_PLUS` on miss queries and explain why cache hits skip the query.
+22. Create a product after a negative `NOT_FOUND` hit and evict the marker to prevent stale 404s.
+23. Measure source commits, cache evictions, outbox backlog, and p95/p99 latencies.
+24. Document a mutation → affected caches → policy → retry/alert table for a real workflow.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@CacheEvict` mặc định chạy sau method hay sau transaction commit?
-2. `beforeInvocation=true` có luôn xóa vật lý ngay khi cache manager transaction-aware không?
-3. `Cache.evict` khác `Cache.evictIfPresent` ở khả năng trì hoãn thế nào?
-4. Vì sao key giữa reader và writer phải tuyệt đối nhất quán?
-5. Khi đổi category, tại sao cần evict cả old/new category keys?
-6. `@CachePut` có thể làm cache stale vì out-of-order write ra sao?
-7. `@Transactional` và `@CacheEvict` trên cùng method chịu rủi ro advice order nào?
-8. Self-invocation có thể làm mất những advice nào?
-9. Nếu outer rollback sau inner return, cache nên ra sao?
-10. `REQUIRES_NEW` commit và outer rollback có ý nghĩa gì với invalidation?
-11. Source commit xong eviction lỗi có rollback source được không?
-12. `transactionAware()` có làm source/cache atomic tuyệt đối không?
-13. `@TransactionalEventListener(AFTER_COMMIT)` có bền vững nếu process crash không?
-14. Outbox có ưu thế gì so với callback local? Vì sao consumer cần idempotent?
-15. Vì sao outbox vẫn có thể gặp stale repopulation?
-16. Source `@Version`/CAS có tự xóa cache entry không?
-17. SQL++ `REQUEST_PLUS` có chạy khi `@Cacheable` đã hit không?
-18. Vì sao test commit/rollback cần transaction manager/Couchbase thật?
-19. Nên giám sát metric nào để phân biệt commit thất bại và evict thất bại?
-20. Khi nào nên bỏ cache thay vì cố bảo đảm invalidation phức tạp?
+1. Does default `@CacheEvict` run after the method returns or after transaction commit?
+2. Does `beforeInvocation=true` always delete immediately in Couchbase when the cache manager is transaction-aware?
+3. How do `Cache.evict` and `Cache.evictIfPresent` differ regarding deferral?
+4. Why must keys between readers and writers match identically?
+5. When changing a product's category, why must both old and new category keys be evicted?
+6. How can `@CachePut` leave a cache stale via out-of-order writes?
+7. What advice-ordering risks arise when `@Transactional` and `@CacheEvict` sit on the same method?
+8. Which advice layers can self-invocation bypass?
+9. If an outer transaction rolls back after an inner method returns, what should happen to the cache?
+10. What does `REQUIRES_NEW` commit vs. outer rollback imply for invalidation?
+11. If source commit succeeds and eviction fails, can the failure roll back the source?
+12. Does `transactionAware()` make source writes and cache updates strictly atomic?
+13. Is `@TransactionalEventListener(AFTER_COMMIT)` durable if the process crashes?
+14. What advantages does an outbox have over local callbacks, and why must consumers be idempotent?
+15. Why can an outbox still experience stale repopulation?
+16. Does source `@Version`/CAS automatically delete cache entries?
+17. Does SQL++ `REQUEST_PLUS` execute on `@Cacheable` hits?
+18. Why do commit/rollback tests require a real transaction manager and Couchbase cluster?
+19. Which metrics distinguish commit failures from eviction failures?
+20. When is skipping caching altogether better than maintaining complex invalidation?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Framework — Declarative Annotation-based Caching](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
 - [Spring Framework — Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html).
@@ -1538,4 +1538,4 @@ Dùng Couchbase test cluster riêng với `appdata.catalog.products`, `appdata.c
 - [Couchbase Java SDK — KV operations/CAS](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 - [Couchbase Java SDK — SQL++ Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html).
 
-> **Giới hạn:** Cú pháp và behavior phụ thuộc Spring Framework, Spring Boot, Spring Data Couchbase và Couchbase Java SDK/Server version; cần xác minh transaction manager, propagation/rollback attributes, advice ordering, cache immediate/deferred operations và reactive context trên dependency được khóa. Các snippet trong bài chưa được compile/integration test ở STEP 4. Hoàn tất biên soạn Knowledge **STEP 4** chưa thay thế **Content QA STEP 6**, kiểm thử transaction/concurrency và security review trong production.
+> **Limitations:** Syntax and behavior depend on Spring Framework, Spring Boot, Spring Data Couchbase, and Couchbase Java SDK/Server versions; verify transaction managers, propagation/rollback attributes, advice ordering, immediate vs. deferred cache operations, and reactive context behavior against your pinned dependencies. Snippets were not compiled or integration-tested during STEP 4. Completing **STEP 4** Knowledge authoring does not replace **Content QA STEP 6**, transaction/concurrency testing, or production security review.

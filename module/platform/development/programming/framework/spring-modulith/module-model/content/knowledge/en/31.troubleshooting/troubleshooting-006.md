@@ -1,14 +1,14 @@
-# allowedDependencies không khớp identifier
+# allowedDependencies Does Not Match the Identifier
 
-Khi Spring Modulith báo một dependency không được phép dù tên module có vẻ đúng, nguyên nhân thường nằm ở identifier mà mô hình module thực sự sử dụng. Giá trị trong allowedDependencies phải khớp với định danh logic của module đích và, nếu khai báo một named interface, phải khớp cả tên giao diện đó.
+When Spring Modulith reports a disallowed dependency even though the module name looks right, the cause usually lies in the identifier that the module model actually uses. Values in `allowedDependencies` must match the target module's logical identifier and, if declaring a named interface, must also match that interface's name.
 
-Ví dụ, module shipping muốn dùng API của inventory. Cấu hình inventory::api chỉ hợp lệ nếu mô hình phát hiện module đích có identifier inventory và module đó thực sự công khai named interface api. Tên hiển thị trên tài liệu, tên lớp Java, tên folder hoặc tên package mà nhóm tự suy đoán có thể khác với identifier mà Spring Modulith đang dùng.
+For example, the `shipping` module wants to use `inventory`'s API. Configuring `inventory::api` is valid only if the model detects the target module with identifier `inventory` and that module actually exposes a named interface `api`. Display names in documentation, Java class names, folder names, or package names guessed by the team may differ from the identifier Spring Modulith uses.
 
-Bài này trình bày cách xác định identifier thật, tìm lỗi sai phổ biến và sửa allowedDependencies mà không vô tình mở rộng quyền truy cập vào package nội bộ.
+This lesson explains how to determine the real identifier, spot common mistakes, and fix `allowedDependencies` without accidentally opening access to internal packages.
 
-## 1. Hiểu đúng cấu trúc của một dependency identifier
+## 1. Understand the structure of a dependency identifier
 
-Một application module có package gốc, một identifier logic và có thể có nhiều named interface. Ví dụ:
+An application module has a root package, a logical identifier, and optionally multiple named interfaces. For example:
 
 ~~~text
 com.example
@@ -26,16 +26,16 @@ com.example
     └── ShippingService.java
 ~~~
 
-Theo cách phát hiện module mặc định, package trực tiếp dưới package gốc của ứng dụng là package gốc của application module. Với cấu trúc trên, tên logic cục bộ của module thường là inventory hoặc shipping.
+Under default module detection, direct subpackages beneath the application's root package are application module root packages. With the structure above, the local logical names of the modules are typically `inventory` or `shipping`.
 
-Module inventory có API mặc định trong package gốc com.example.inventory. Package con api chỉ trở thành named interface khi được công khai rõ ràng:
+The `inventory` module has its default API in root package `com.example.inventory`. The `api` subpackage becomes a named interface only when explicitly exposed:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.inventory.api;
 ~~~
 
-Module tiêu thụ shipping khai báo phụ thuộc trong package-info.java của chính nó:
+The consumer module `shipping` declares dependencies in its own `package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -44,30 +44,30 @@ Module tiêu thụ shipping khai báo phụ thuộc trong package-info.java củ
 package com.example.shipping;
 ~~~
 
-Cú pháp có hai phần:
+The syntax has two parts:
 
-- Phần trước dấu :: là identifier của module cung cấp.
-- Phần sau dấu :: là tên named interface mà module tiêu thụ được phép sử dụng.
+- The part before `::` is the providing module's identifier.
+- The part after `::` is the name of the named interface the consumer module is allowed to use.
 
-Tên package api không tự động trở thành tên named interface chỉ vì package có tên api. Annotation phải được khai báo và tên trong annotation phải khớp với phần sau dấu ::.
+A package named `api` does not automatically become a named interface name just because the package is called `api`. The annotation must be declared and the name in the annotation must match the part after `::`.
 
-## 2. Phân biệt identifier, display name và package name
+## 2. Distinguish identifier, display name, and package name
 
-Ba giá trị này có mục đích khác nhau:
+These three values serve different purposes:
 
-| Giá trị | Ví dụ | Vai trò |
+| Value | Example | Role |
 |---|---|---|
-| Package gốc | com.example.inventory | Vị trí package của module |
-| Identifier logic | inventory | Định danh dùng trong allowedDependencies theo mặc định |
-| Display name | Quản lý tồn kho | Tên thân thiện để hiển thị trong tài liệu |
+| Root package | `com.example.inventory` | Package location of the module |
+| Logical identifier | `inventory` | Identifier used in `allowedDependencies` by default |
+| Display name | Inventory Management | Human-friendly name shown in documentation |
 
-Không dùng displayName để khai báo allowedDependencies. displayName phục vụ người đọc, còn identifier dùng để Spring Modulith nối các module trong mô hình kiến trúc.
+Do not use `displayName` to declare `allowedDependencies`. `displayName` is for readers, whereas the identifier is used by Spring Modulith to link modules in the architecture model.
 
-Trong cấu trúc mặc định, identifier cục bộ thường được suy ra từ tên package module. Vì thế, nếu package gốc là com.example.inventory thì giá trị inventory thường là identifier phù hợp. Tuy nhiên, có các cấu hình khiến identifier khác với tên segment cuối của package; cần kiểm tra mô hình thay vì đoán.
+In the default layout, the local identifier is usually derived from the module package name. Thus, if the root package is `com.example.inventory`, `inventory` is normally the right identifier. However, some configurations cause the identifier to differ from the last package segment; inspect the model instead of guessing.
 
-## 3. Xem identifier mà Spring Modulith thực sự phát hiện
+## 3. Inspect the identifier that Spring Modulith actually detects
 
-Trước khi sửa annotation, hãy in mô hình module để xem tên logic và package gốc mà Spring Modulith đã nhận diện:
+Before editing annotations, print the module model to see the logical names and root packages Spring Modulith recognized:
 
 ~~~java
 package com.example;
@@ -83,9 +83,9 @@ class InspectModules {
 }
 ~~~
 
-Biểu diễn mô hình module chứa thông tin về module, tên logic và package gốc. Đối chiếu các thông tin đó với giá trị ở allowedDependencies.
+The module model output contains details about each module, logical name, and root package. Compare those details against the values in `allowedDependencies`.
 
-Với API Spring Modulith hiện hành, có thể truy vấn một module theo tên và xem các named interface mà nó công khai:
+With the current Spring Modulith API, you can query a module by name and inspect the named interfaces it exposes:
 
 ~~~java
 var modules = ApplicationModules.of(Application.class);
@@ -97,21 +97,21 @@ modules.getModuleByName("inventory")
         });
 ~~~
 
-Nếu module đã được đổi identifier thành stock, hãy truy vấn bằng stock. API getIdentifier() có từ Spring Modulith 1.3; với phiên bản cũ hơn, tham khảo API đúng phiên bản dự án hoặc dùng biểu diễn mô hình modules để kiểm tra.
+If the module's identifier was changed to `stock`, query by `stock`. The `getIdentifier()` API was introduced in Spring Modulith 1.3; for older versions, consult the API for your project's version or inspect the `modules` model representation.
 
-Để chẩn đoán, hãy xác nhận lần lượt:
+To diagnose, confirm in order:
 
-1. Application.class nằm ở package gốc dự kiến.
-2. Module cung cấp thực sự được phát hiện.
-3. Identifier của module cung cấp có đúng với phần trước dấu :: không.
-4. Named interface có tồn tại và tên có đúng với phần sau dấu :: không.
-5. Module tiêu thụ khai báo dependency ở đúng package.
+1. `Application.class` sits in the expected root package.
+2. The providing module is actually detected.
+3. The providing module's identifier matches the part before `::`.
+4. The named interface exists and its name matches the part after `::`.
+5. The consumer module declares the dependency in the right package.
 
-## 4. Lỗi sai tên module
+## 4. Wrong module name errors
 
-Một lỗi thường gặp là dùng tên số nhiều hoặc tên nghiệp vụ tự đặt thay vì identifier logic.
+A frequent mistake is using a plural name or a custom business name instead of the logical identifier.
 
-Ví dụ module có package gốc com.example.inventory nhưng consumer khai báo:
+For instance, a module has root package `com.example.inventory`, yet the consumer declares:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -120,7 +120,7 @@ Ví dụ module có package gốc com.example.inventory nhưng consumer khai bá
 package com.example.shipping;
 ~~~
 
-Trong khi identifier thực tế là inventory. Sửa thành:
+While the actual identifier is `inventory`. Fix it to:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -129,7 +129,7 @@ Trong khi identifier thực tế là inventory. Sửa thành:
 package com.example.shipping;
 ~~~
 
-Nếu cần giới hạn vào named interface api, dùng:
+If you need to restrict to the `api` named interface, use:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -138,18 +138,18 @@ Nếu cần giới hạn vào named interface api, dùng:
 package com.example.shipping;
 ~~~
 
-Không thêm tên lớp StockRepository hoặc StockAvailability vào allowedDependencies. Thuộc tính này mô tả quan hệ module, không phải danh sách class được phép import.
+Do not add class names like `StockRepository` or `StockAvailability` to `allowedDependencies`. This attribute describes module relationships, not a list of classes allowed for import.
 
-## 5. Lỗi sai tên named interface
+## 5. Wrong named interface name errors
 
-Giả sử package api được khai báo:
+Suppose the `api` package is declared as:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.inventory.api;
 ~~~
 
-Consumer lại viết:
+Yet the consumer writes:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -158,7 +158,7 @@ Consumer lại viết:
 package com.example.shipping;
 ~~~
 
-Identifier module inventory là đúng, nhưng tên named interface public-api không tồn tại. Hãy sửa một phía sao cho thống nhất. Nếu muốn giữ tên api, consumer cần dùng:
+The module identifier `inventory` is right, but the named interface `public-api` does not exist. Update one side so they match. If you want to keep the name `api`, the consumer must use:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -167,25 +167,25 @@ Identifier module inventory là đúng, nhưng tên named interface public-api k
 package com.example.shipping;
 ~~~
 
-Nếu muốn named interface có tên public-api, đổi annotation ở package được công khai:
+If you want the named interface to be `public-api`, update the annotation on the exposed package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("public-api")
 package com.example.inventory.api;
 ~~~
 
-Khi đổi tên named interface, tìm và cập nhật tất cả consumer đang tham chiếu tên cũ. Tên package và tên named interface là hai khái niệm riêng; annotation value mới là tên được dùng trong cú pháp module::interface.
+When renaming a named interface, find and update all consumers referencing the old name. Package names and named interface names are separate concepts; the annotation value is what is used in `module::interface` syntax.
 
-## 6. Identifier tùy chỉnh bằng @ApplicationModule(id)
+## 6. Custom identifier via @ApplicationModule(id)
 
-Ở các phiên bản Spring Modulith hỗ trợ thuộc tính id trên @ApplicationModule, module có thể khai báo identifier ổn định thay cho tên logic mặc định. Ví dụ:
+In Spring Modulith versions supporting the `id` attribute on `@ApplicationModule`, a module can declare a stable identifier instead of the default logical name. For example:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(id = "stock")
 package com.example.inventory;
 ~~~
 
-Nếu module inventory có named interface api, consumer phải tham chiếu identifier stock:
+If the `inventory` module has an `api` named interface, consumers must reference the `stock` identifier:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -194,28 +194,28 @@ Nếu module inventory có named interface api, consumer phải tham chiếu ide
 package com.example.shipping;
 ~~~
 
-Trong trường hợp này, dùng inventory::api sẽ không khớp với identifier tùy chỉnh stock.
+In this case, using `inventory::api` will not match the custom identifier `stock`.
 
-Hãy phân biệt id với displayName:
+Distinguish `id` from `displayName`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
         id = "stock",
-        displayName = "Quản lý tồn kho"
+        displayName = "Inventory Management"
 )
 package com.example.inventory;
 ~~~
 
-- stock là identifier logic được dùng trong quan hệ module.
-- Quản lý tồn kho là tên hiển thị cho tài liệu và người đọc.
+- `stock` is the logical identifier used in module relationships.
+- `Inventory Management` is the display name for documentation and human readers.
 
-Không dùng chuỗi displayName trong allowedDependencies. Khi thay đổi id của một module, cần tìm tất cả nơi tham chiếu identifier cũ, bao gồm allowedDependencies và các cấu hình khác dùng tên module.
+Do not use the `displayName` string in `allowedDependencies`. When changing a module's `id`, search for every reference to the old identifier, including `allowedDependencies` and other configurations using module names.
 
-## 7. Local identifier và fully-qualified module name
+## 7. Local identifier and fully-qualified module name
 
-Mặc định, Spring Modulith sử dụng tên module cục bộ. Ví dụ, package com.example.inventory thường được định danh là inventory.
+By default, Spring Modulith uses local module names. For instance, `com.example.inventory` is typically identified as `inventory`.
 
-Nếu ứng dụng có nhiều package gốc được phát hiện thông qua additionalPackages và chúng chứa các module cùng tên cục bộ, có thể cấu hình sử dụng fully-qualified module names:
+If an application has multiple root packages detected via `additionalPackages` containing modules with the same local name, you can configure fully-qualified module names:
 
 ~~~java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -227,7 +227,7 @@ class Application {
 }
 ~~~
 
-Khi bật tùy chọn này, identifier mặc định được tạo từ package đầy đủ. Ví dụ dependency đến named interface api có thể phải viết:
+When this option is enabled, default identifiers are formed from full package names. For example, a dependency on the `api` named interface may need to be written as:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -236,15 +236,15 @@ Khi bật tùy chọn này, identifier mặc định được tạo từ package
 package com.example.shipping;
 ~~~
 
-Nếu consumer vẫn dùng inventory::api trong khi mô hình yêu cầu com.example.inventory::api, identifier sẽ không khớp.
+If the consumer still uses `inventory::api` while the model expects `com.example.inventory::api`, the identifier will not match.
 
-Chỉ bật fully-qualified names khi có lý do về cấu trúc nhiều package gốc hoặc xung đột tên module. Khi thay đổi tùy chọn này, rà soát toàn bộ allowedDependencies và các cấu hình tham chiếu module để chúng dùng cùng một quy ước.
+Enable fully-qualified names only when required by multiple root packages or module name collisions. When changing this option, review all `allowedDependencies` and module-referencing configurations so they follow the same convention.
 
-## 8. Kiểm tra module có được phát hiện hay không
+## 8. Check whether the module is detected
 
-Identifier không thể khớp nếu module đích chưa xuất hiện trong mô hình. Theo mặc định, Spring Modulith tìm application module trong các package con trực tiếp của package chứa lớp Spring Boot.
+An identifier cannot match if the target module does not yet appear in the model. By default, Spring Modulith looks for application modules in direct subpackages of the package containing the Spring Boot application class.
 
-Ví dụ, với lớp ứng dụng ở com.example, cấu trúc sau phù hợp với cách phát hiện mặc định:
+For instance, with the application class in `com.example`, the following structure matches default detection:
 
 ~~~text
 com.example
@@ -253,21 +253,21 @@ com.example
 └── shipping
 ~~~
 
-Nếu module nằm ngoài package gốc, được đặt sâu hơn dự kiến hoặc được quản lý bởi custom detection strategy, kiểm tra cách phát hiện module:
+If a module lies outside the root package, sits deeper than expected, or is managed by a custom detection strategy, inspect how modules are detected:
 
-- Đặt lớp ứng dụng ở đúng package gốc.
-- Nếu dùng @Modulithic(additionalPackages = ...), xác nhận package bổ sung đã được khai báo.
-- Nếu dùng detection strategy explicitly-annotated, bảo đảm package module được đánh dấu bằng @ApplicationModule hoặc annotation @Module của jMolecules.
-- Nếu dùng custom ApplicationModuleDetectionStrategy, xác nhận strategy được đăng ký và chọn đúng package gốc của module.
-- Nếu dùng nested modules, kiểm tra identifier của module cha và module con theo mô hình thực tế.
+- Place the application class in the right root package.
+- If using `@Modulithic(additionalPackages = ...)`, confirm the additional package is declared.
+- If using the `explicitly-annotated` detection strategy, ensure the module package is annotated with `@ApplicationModule` or jMolecules `@Module`.
+- If using a custom `ApplicationModuleDetectionStrategy`, confirm the strategy is registered and selects the right module root packages.
+- If using nested modules, check the parent and child module identifiers in the actual model.
 
-Đừng giải quyết lỗi module không được phát hiện bằng cách thêm một chuỗi phỏng đoán vào allowedDependencies. Trước hết phải làm cho module xuất hiện trong mô hình.
+Do not fix an undetected module error by adding a guessed string to `allowedDependencies`. First make the module appear in the model.
 
-## 9. Đặt allowedDependencies ở đúng phía
+## 9. Place allowedDependencies on the right side
 
-allowedDependencies được khai báo trên module tiêu thụ, tức module đang tạo ra dependency.
+`allowedDependencies` is declared on the consuming module, meaning the module creating the dependency.
 
-Ví dụ, shipping sử dụng inventory:
+For example, `shipping` uses `inventory`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -276,58 +276,58 @@ Ví dụ, shipping sử dụng inventory:
 package com.example.shipping;
 ~~~
 
-Đặt cấu hình này trong package-info.java của inventory sẽ có ý nghĩa ngược lại: nó quy định inventory được phép phụ thuộc vào module nào. Nó không cấp quyền cho shipping sử dụng inventory.
+Putting this configuration in `inventory`'s `package-info.java` has the opposite meaning: it specifies which modules `inventory` is allowed to depend on. It does not grant `shipping` permission to use `inventory`.
 
-Hãy đọc quan hệ theo hướng:
+Read the relationship directionally:
 
 ~~~text
 shipping  ─────depends on─────>  inventory::api
   consumer                         provider
-  khai báo                         cung cấp
+  declares                         provides
   allowedDependencies              named interface
 ~~~
 
-Nếu thông báo vi phạm nói module shipping không được phép phụ thuộc vào inventory, hãy kiểm tra annotation trên package gốc của shipping trước.
+If a violation message states that the `shipping` module is not allowed to depend on `inventory`, inspect the annotation on `shipping`'s root package first.
 
-## 10. Chọn phạm vi named interface chính xác
+## 10. Choose the exact named interface scope
 
-Khi khai báo dependency tường minh, có thể chỉ rõ phạm vi API mà consumer được phép sử dụng:
+When declaring explicit dependencies, you can specify the API scope that the consumer is allowed to use:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| inventory | Khai báo dependency đến module inventory theo identifier của module |
-| inventory::api | Cho phép named interface api |
-| inventory::* | Cho phép tất cả named interface được khai báo; không bao gồm package gốc |
-| inventory::** | Cho phép package gốc và tất cả named interface được khai báo |
+| `inventory` | Declares a dependency on the `inventory` module by module identifier |
+| `inventory::api` | Allows the `api` named interface |
+| `inventory::*` | Allows all declared named interfaces; excludes the root package |
+| `inventory::**` | Allows the root package and all declared named interfaces |
 
-Nếu consumer cần package gốc và một named interface cụ thể, hãy khai báo từng entry phù hợp hoặc dùng cú pháp bao phủ có chủ đích. Đừng dùng wildcard rộng chỉ để bỏ qua lỗi identifier; điều đó làm giảm khả năng kiểm soát bề mặt API.
+If the consumer needs the root package and a specific named interface, declare each appropriate entry or use a covering syntax intentionally. Do not use a broad wildcard just to silence identifier errors; doing so weakens control over the API surface.
 
-Một package có tên internal vẫn là nội bộ nếu nó không được công khai theo mô hình module. Thêm tên module vào allowedDependencies không biến mọi package con thành API công khai. Với module OPEN, quy tắc truy cập nội bộ có thể khác; chỉ dùng kiểu module đó khi dự án chủ ý áp dụng chiến lược chuyển đổi legacy tương ứng.
+A package named `internal` remains internal if it is not exposed according to the module model. Adding the module name to `allowedDependencies` does not turn every subpackage into a public API. With `OPEN` modules, internal access rules may differ; use that module type only when the project intentionally adopts the corresponding legacy migration strategy.
 
-## 11. Hiểu trạng thái mặc định và danh sách rỗng
+## 11. Understand the default state and empty lists
 
-Một điểm dễ nhầm là để thuộc tính allowedDependencies mặc định khác với khai báo một danh sách rỗng.
+A common point of confusion is that leaving `allowedDependencies` at its default differs from declaring an empty list.
 
-- Không khai báo allowedDependencies: không bật giới hạn danh sách dependency tường minh của module.
-- Khai báo allowedDependencies với danh sách rỗng: module không được phép phụ thuộc vào application module khác theo danh sách đó.
-- Khai báo một hoặc nhiều identifier: chỉ các dependency được khai báo phù hợp mới được cho phép.
+- Omitting `allowedDependencies`: does not enable an explicit module dependency allowlist restriction.
+- Declaring `allowedDependencies` with an empty list: the module is not allowed to depend on any other application module under that list.
+- Declaring one or more identifiers: only dependencies matching the declared entries are allowed.
 
-Vì vậy, nếu vô tình tạo annotation với allowedDependencies = {}, test có thể báo mọi dependency đều không được phép. Nếu mục tiêu là không giới hạn dependency bằng allowlist, hãy để thuộc tính ở giá trị mặc định. Nếu muốn bảo vệ module chặt chẽ, khai báo chính xác các dependency cần thiết.
+Therefore, if you accidentally write an annotation with `allowedDependencies = {}`, tests may report that all dependencies are disallowed. If the goal is not to restrict dependencies with an allowlist, leave the attribute at its default value. If you want strict module protection, declare the exact required dependencies.
 
-## 12. Quy trình chẩn đoán và sửa lỗi
+## 12. Troubleshooting and fixing workflow
 
-Khi verify báo allowedDependencies không khớp identifier, thực hiện theo trình tự:
+When `verify` reports that `allowedDependencies` does not match the identifier, follow this sequence:
 
-1. Đọc module nguồn trong thông báo vi phạm. Đây là module cần kiểm tra annotation allowedDependencies.
-2. In ApplicationModules.of(Application.class) để xem danh sách module và logical name.
-3. Xác nhận module đích tồn tại trong mô hình và xác định package gốc.
-4. Xác nhận module có id tùy chỉnh hay đang dùng local identifier hoặc fully-qualified identifier.
-5. Nếu dependency dùng module::interface, kiểm tra annotation @NamedInterface và tên chính xác.
-6. Kiểm tra allowedDependencies được khai báo trên consumer và đúng package-info.java.
-7. Chỉ sửa identifier hoặc named interface sau khi đã xác nhận mô hình thực tế.
-8. Chạy lại ApplicationModules.verify() và kiểm tra các dependency liên quan.
+1. Read the source module in the violation message. That is the module whose `allowedDependencies` annotation needs checking.
+2. Print `ApplicationModules.of(Application.class)` to view the module list and logical names.
+3. Confirm the target module exists in the model and identify its root package.
+4. Confirm whether the module has a custom `id` or uses a local or fully-qualified identifier.
+5. If the dependency uses `module::interface`, inspect the `@NamedInterface` annotation and exact name.
+6. Verify `allowedDependencies` is declared on the consumer and in the right `package-info.java`.
+7. Edit the identifier or named interface only after confirming the actual model.
+8. Re-run `ApplicationModules.verify()` and check related dependencies.
 
-Có thể giữ một test kiến trúc đơn giản:
+You can keep a simple architecture test:
 
 ~~~java
 package com.example;
@@ -344,22 +344,22 @@ class ModularityTests {
 }
 ~~~
 
-Nếu test vẫn thất bại, đọc toàn bộ danh sách vi phạm. Một consumer có thể có nhiều dependency sai identifier; sửa lỗi đầu tiên không đảm bảo các entry còn lại đã đúng.
+If the test still fails, read the entire violation list. A consumer may have multiple mismatched dependency identifiers; fixing the first error does not guarantee the remaining entries are correct.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-1. Tạo module inventory với package gốc com.example.inventory và named interface api.
-2. Khai báo @NamedInterface("api") trong package-info.java của package inventory.api.
-3. Khai báo shipping chỉ được phụ thuộc vào inventory::api.
-4. Cố ý đổi inventory thành inventories và chạy verify để quan sát lỗi.
-5. Khôi phục identifier đúng, sau đó đổi api thành public-api trong allowedDependencies để quan sát lỗi named interface.
-6. Thử đặt id tùy chỉnh stock trên module inventory và cập nhật consumer thành stock::api.
-7. Nếu dự án dùng fully-qualified module names, kiểm tra identifier hiển thị và cập nhật dependency tương ứng.
-8. Chạy architecture test và giải thích vì sao Java compile có thể thành công nhưng Spring Modulith verification vẫn thất bại.
+1. Create an `inventory` module with root package `com.example.inventory` and named interface `api`.
+2. Declare `@NamedInterface("api")` in `package-info.java` of package `inventory.api`.
+3. Declare that `shipping` may depend only on `inventory::api`.
+4. Intentionally change `inventory` to `inventories` and run `verify` to observe the error.
+5. Restore the correct identifier, then change `api` to `public-api` in `allowedDependencies` to observe the named interface error.
+6. Try setting custom `id = "stock"` on the `inventory` module and update the consumer to `stock::api`.
+7. If the project uses fully-qualified module names, inspect the displayed identifier and update dependencies accordingly.
+8. Run the architecture test and explain why Java compilation can succeed while Spring Modulith verification still fails.
 
-Sau bài tập, bạn cần phân biệt được module identifier, package name, display name và named-interface name; biết kiểm tra identifier thật từ mô hình ApplicationModules; và có thể sửa dependency theo đúng phía consumer mà không mở rộng nhầm API.
+After the exercise, you should be able to distinguish module identifier, package name, display name, and named-interface name; inspect the real identifier from the `ApplicationModules` model; and fix dependencies on the consumer side without accidentally widening APIs.
 
-## Tài liệu tham khảo
+## References
 
 - [Explicit Application Module Dependencies and Named Interfaces – Spring Modulith](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Verifying Application Module Structure – Spring Modulith](https://docs.spring.io/spring-modulith/reference/verification.html)

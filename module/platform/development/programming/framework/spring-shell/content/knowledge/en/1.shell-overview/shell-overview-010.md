@@ -1,35 +1,35 @@
-# Lộ trình học từ lệnh đầu tiên đến công cụ có thể phân phối và kiểm thử
+# Learning Path from First Command to Testable and Distributable Tool
 
-Spring Shell giúp biến một ứng dụng Spring thành công cụ dòng lệnh (CLI). Người dùng có thể mở shell để nhập lệnh tương tác, hoặc gọi lệnh từ terminal và script để tự động hóa công việc. Một CLI tốt cần nhiều hơn vài phương thức được gắn annotation: lệnh phải dễ nhớ, tham số phải rõ ràng, lỗi phải có hướng xử lý, output phải phù hợp với người đọc lẫn chương trình khác, và toàn bộ hành vi cần được kiểm thử trước khi phân phối.
+Spring Shell turns a Spring application into a command-line tool (CLI). Users can open the shell to enter commands interactively, or invoke commands from a terminal and scripts to automate work. A good CLI requires more than a few annotated methods: commands must be easy to remember, parameters must be clear, errors must be actionable, output must suit both human readers and downstream programs, and all behavior must be tested before distribution.
 
-Bài học này đi theo một dự án nhỏ xuyên suốt. Ở mỗi chặng, bạn sẽ tạo thêm một phần của CLI quản lý công việc, từ lệnh `hello` đầu tiên đến ứng dụng có thể chạy tự động, kiểm thử và đóng gói.
+This lesson follows a small project from start to finish. At each stage, you build another piece of a task-management CLI, from the first `hello` command to an application that can run automatically, be tested, and be packaged.
 
-## 1. Xác định công việc mà CLI cần giải quyết
+## 1. Define the work the CLI needs to solve
 
-Trước khi tạo command, hãy mô tả người dùng và công việc họ cần hoàn thành. CLI thường phù hợp với các tác vụ có đầu vào rõ ràng, lặp lại được, cần chạy nhanh hoặc cần tích hợp vào quy trình tự động. Ví dụ: tạo công việc, liệt kê công việc đang mở, đánh dấu một công việc đã hoàn thành và xuất báo cáo.
+Before creating commands, describe the users and the tasks they need to accomplish. CLIs are usually well suited for tasks with clear inputs, repeatability, fast execution, or integration into automated workflows. For example: creating tasks, listing open tasks, marking a task as done, and exporting a report.
 
-Viết trước một bản phác thảo cú pháp:
+Draft a syntax outline upfront:
 
-| Nhu cầu | Lệnh dự kiến | Kết quả mong đợi |
+| Need | Planned command | Expected outcome |
 | --- | --- | --- |
-| Tạo công việc | `task-add --title "Viết tài liệu"` | Tạo một công việc và trả về mã định danh |
-| Liệt kê công việc | `task-list --status OPEN` | Hiển thị các công việc đang mở |
-| Hoàn thành công việc | `task-done --id 42` | Cập nhật trạng thái công việc số 42 |
-| Xuất báo cáo | `task-export --format csv` | Xuất dữ liệu theo định dạng CSV |
+| Create task | `task-add --title "Write documentation"` | Creates a task and returns an identifier |
+| List tasks | `task-list --status OPEN` | Displays currently open tasks |
+| Complete task | `task-done --id 42` | Updates the status of task #42 |
+| Export report | `task-export --format csv` | Exports data in CSV format |
 
-Một command nên diễn đạt một hành động cụ thể. Dùng tên nhất quán, ưu tiên động từ và đối tượng; đặt tên option dễ hiểu; quy định rõ option nào bắt buộc, option nào có giá trị mặc định. Tránh để một lệnh vừa đọc dữ liệu, vừa sửa dữ liệu, vừa xuất báo cáo vì người dùng khó đoán tác động của nó.
+Each command should express a single clear action. Use consistent naming, favoring verbs and nouns; give options clear names; and clearly specify which options are required and which have default values. Avoid making a single command read data, mutate data, and export reports all at once, as users will struggle to predict its effects.
 
-Hãy quyết định ngay từ đầu lệnh sẽ được dùng theo những cách nào:
+Decide early how the commands will be used:
 
-- **Tương tác:** người dùng mở shell, xem lời nhắc, nhập lệnh và nhận gợi ý.
-- **Không tương tác:** một lệnh được truyền từ terminal, script hoặc hệ thống CI và trả kết quả rồi kết thúc.
-- **Theo kịch bản:** nhiều lệnh được thực thi theo một chuỗi đã chuẩn bị.
+- **Interactive:** users open the shell, see a prompt, type commands, and receive suggestions.
+- **Non-interactive:** a command is passed from the terminal, a script, or a CI system, returns output, and exits.
+- **Scripted:** multiple commands execute in a prepared sequence.
 
-Các cách chạy này nên dùng chung nghiệp vụ. Khác biệt chỉ nằm ở cách nhận đầu vào và trình bày kết quả.
+These execution modes should share the same business logic. The difference lies only in how input is received and how results are presented.
 
-## 2. Tạo ứng dụng Spring Shell và chạy command đầu tiên
+## 2. Create the Spring Shell application and run the first command
 
-Tạo một ứng dụng Spring Boot với JDK và phiên bản Spring Boot được Spring Shell release bạn chọn hỗ trợ. Thêm dependency `org.springframework.shell:spring-shell-starter` vào dự án. Với Maven, dependency có dạng:
+Create a Spring Boot application using a JDK and Spring Boot version supported by your chosen Spring Shell release. Add the `org.springframework.shell:spring-shell-starter` dependency to the project. With Maven, the dependency looks like:
 
 ```xml
 <dependency>
@@ -39,9 +39,9 @@ Tạo một ứng dụng Spring Boot với JDK và phiên bản Spring Boot đư
 </dependency>
 ```
 
-Khai báo thuộc tính `spring-shell.version` theo phiên bản Spring Shell tương thích với Spring Boot của dự án. Không ghép tùy ý các phiên bản chỉ vì chúng là bản mới nhất; hãy kiểm tra ma trận tương thích và hướng dẫn của release đang sử dụng.
+Declare the `spring-shell.version` property matching a Spring Shell version compatible with your project's Spring Boot version. Do not mix arbitrary versions merely because they are the latest; verify the compatibility matrix and release notes for the release you are using.
 
-Ứng dụng vẫn khởi động như một ứng dụng Spring Boot thông thường:
+The application still starts like a standard Spring Boot application:
 
 ```java
 @SpringBootApplication
@@ -53,37 +53,37 @@ public class TaskCliApplication {
 }
 ```
 
-Tạo một lớp command và đánh dấu bằng `@ShellComponent`. Mỗi phương thức có `@ShellMethod` sẽ được Spring Shell đăng ký thành một lệnh:
+Create a command class and annotate it with `@ShellComponent`. Each method annotated with `@ShellMethod` is registered by Spring Shell as a command:
 
 ```java
 @ShellComponent
 public class GreetingCommands {
 
-    @ShellMethod(key = "hello", value = "Gửi lời chào")
+    @ShellMethod(key = "hello", value = "Send a greeting")
     public String hello(
-            @ShellOption(value = {"--name", "-n"}, defaultValue = "bạn")
+            @ShellOption(value = {"--name", "-n"}, defaultValue = "friend")
             String name) {
-        return "Xin chào, " + name + "!";
+        return "Hello, " + name + "!";
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@ShellComponent` cho Spring Shell biết lớp này chứa command.
-- `@ShellMethod` khai báo command có tên `hello` và mô tả hiển thị trong phần trợ giúp.
-- `@ShellOption` khai báo option `--name`, bí danh ngắn `-n` và giá trị mặc định `bạn`.
-- Giá trị trả về là nội dung Spring Shell hiển thị cho người dùng.
+- `@ShellComponent` tells Spring Shell that this class contains commands.
+- `@ShellMethod` declares a command named `hello` along with the description displayed in help.
+- `@ShellOption` declares the `--name` option, its short alias `-n`, and the default value `friend`.
+- The return value is the content Spring Shell displays to the user.
 
-Khi shell đang chạy, nhập `hello` để dùng giá trị mặc định hoặc `hello --name Ada` để truyền tên. Có thể dùng `-n` thay cho `--name`. Thử gọi `help` và `help hello` để xem danh sách lệnh và hướng dẫn của command. Trợ giúp nên là một phần của thiết kế command, không phải tài liệu được viết bổ sung sau cùng.
+While the shell is running, enter `hello` to use the default value or `hello --name Ada` to pass a name. You can use `-n` instead of `--name`. Try invoking `help` and `help hello` to inspect the command list and command documentation. Help should be part of command design, not documentation tacked on at the end.
 
-**Kết quả cần đạt:** ứng dụng khởi động được, command xuất hiện trong trợ giúp, option nhận đúng giá trị và giá trị mặc định hoạt động như dự kiến.
+**Target outcome:** the application starts, the command appears in help, options receive the expected values, and default values work as intended.
 
-## 3. Thiết kế tham số và quy tắc validation
+## 3. Design parameters and validation rules
 
-Khi CLI phát triển, tham số thường gồm chuỗi, số, boolean, ngày tháng, đường dẫn hoặc danh sách giá trị. Spring Shell kết hợp cơ chế chuyển đổi kiểu của Spring để chuyển dữ liệu người dùng nhập thành kiểu Java tương ứng. Hãy khai báo kiểu dữ liệu cụ thể thay vì nhận mọi thứ dưới dạng `String` rồi tự phân tích ở nhiều nơi.
+As a CLI grows, parameters commonly include strings, numbers, booleans, dates, paths, or lists of values. Spring Shell works with Spring's type conversion mechanism to convert user input into the corresponding Java types. Declare concrete types instead of accepting everything as `String` and parsing manually in multiple places.
 
-Ví dụ, lệnh thêm công việc có thể nhận tiêu đề và mức ưu tiên:
+For example, the command to add a task can accept a title and a priority:
 
 ```java
 @ShellComponent
@@ -95,115 +95,115 @@ public class TaskCommands {
         this.taskService = taskService;
     }
 
-    @ShellMethod(key = "task-add", value = "Tạo một công việc mới")
+    @ShellMethod(key = "task-add", value = "Create a new task")
     public String add(
             @ShellOption(value = "--title") String title,
             @ShellOption(value = "--priority", defaultValue = "3") int priority) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("--title không được để trống");
+            throw new IllegalArgumentException("--title must not be blank");
         }
         if (priority < 1 || priority > 5) {
-            throw new IllegalArgumentException("--priority phải nằm trong khoảng 1 đến 5");
+            throw new IllegalArgumentException("--priority must be between 1 and 5");
         }
 
         Task task = taskService.add(title.trim(), priority);
-        return "Đã tạo công việc " + task.getId() + ": " + task.getTitle();
+        return "Created task " + task.getId() + ": " + task.getTitle();
     }
 }
 ```
 
-Ví dụ trên minh họa hai tầng kiểm tra. Spring Shell xử lý việc nhận và chuyển đổi tham số; command kiểm tra những điều kiện gắn với cách gọi CLI; `TaskService` vẫn phải bảo vệ quy tắc nghiệp vụ để những nơi gọi khác cũng không tạo được dữ liệu không hợp lệ. Nếu dự án dùng Jakarta Bean Validation, có thể bổ sung constraint và cấu hình method validation phù hợp, nhưng cần xác minh rằng validation thực sự được kích hoạt trong ứng dụng.
+This example illustrates two layers of checks. Spring Shell handles receiving and converting parameters; the command checks constraints tied to CLI invocation; `TaskService` must still protect business rules so other callers cannot create invalid data either. If the project uses Jakarta Bean Validation, you can add constraints and configure method validation appropriately, making sure to verify that validation is actually active in the application.
 
-Khi thiết kế option, hãy thống nhất các quy tắc sau:
+When designing options, apply these consistent rules:
 
-- Dùng option có tên cho tham số dễ nhầm lẫn hoặc có khả năng mở rộng, chẳng hạn `--from`, `--to` và `--format`.
-- Chỉ đặt giá trị mặc định khi giá trị đó an toàn và có ý nghĩa với hầu hết trường hợp.
-- Kiểm tra giới hạn số, định dạng ngày, đường dẫn tồn tại và quan hệ giữa nhiều tham số trước khi gọi nghiệp vụ.
-- Thông báo lỗi phải chỉ rõ tham số sai và cách sửa. Không buộc người dùng đọc stack trace để hiểu lỗi nhập liệu.
-- Không đặt bí mật như mật khẩu hoặc token trực tiếp trong option nếu lịch sử terminal hay danh sách tiến trình có thể làm lộ chúng. Ưu tiên biến môi trường, kho bí mật hoặc đầu vào bảo mật phù hợp.
+- Use named options for parameters that are easy to confuse or likely to grow, such as `--from`, `--to`, and `--format`.
+- Only set default values when those values are safe and meaningful in most scenarios.
+- Validate numeric bounds, date formats, existing paths, and cross-parameter relationships before calling business logic.
+- Error messages must clearly indicate the invalid parameter and how to fix it. Do not force users to read a stack trace to understand an input error.
+- Do not pass secrets such as passwords or tokens directly in options if terminal history or process listings could expose them. Prefer environment variables, secret stores, or secure input mechanisms.
 
-Với lệnh chỉ dùng được sau khi kết nối hoặc đăng nhập, Spring Shell có cơ chế kiểm soát khả dụng command. Có thể dùng `@ShellMethodAvailability` cùng kết quả `Availability` để đánh dấu lệnh sẵn sàng hay giải thích vì sao lệnh tạm thời chưa thể chạy. Điều kiện này giúp người dùng biết bước cần thực hiện trước khi gọi lệnh.
+For commands that are only usable after connecting or signing in, Spring Shell provides a command availability mechanism. You can use `@ShellMethodAvailability` with an `Availability` result to mark a command ready or explain why it cannot currently run. This condition lets users know which step they need to perform before invoking the command.
 
-## 4. Hoàn thiện trợ giúp và tự hoàn thành
+## 4. Refine help and auto-completion
 
-Tên command, mô tả và metadata của option tạo nên trải nghiệm trợ giúp. Mô tả nên bắt đầu bằng động từ, nói rõ tác động và tránh lặp lại tên lệnh. Với option, giải thích đơn vị, định dạng, giá trị mặc định và ví dụ khi cách dùng chưa hiển nhiên.
+Command names, descriptions, and option metadata shape the help experience. Descriptions should start with a verb, clearly state the impact, and avoid repeating the command name. For options, explain units, formats, default values, and examples when usage is not self-evident.
 
-Tự hoàn thành (tab completion) giúp người dùng khám phá cú pháp và giảm lỗi gõ. Spring Shell cho phép cung cấp gợi ý giá trị thông qua `ValueProvider` gắn với option. Ví dụ, option `--project` có thể gợi ý tên những dự án mà người dùng hiện tại được phép truy cập. Nguồn gợi ý nên lấy dữ liệu từ service, phản ánh trạng thái hiện tại và tránh hiển thị tài nguyên người dùng không có quyền xem.
+Auto-completion (tab completion) helps users discover syntax and reduces typing errors. Spring Shell lets you provide value suggestions via a `ValueProvider` attached to an option. For example, a `--project` option can suggest names of projects the current user is permitted to access. Suggestion sources should fetch data from a service, reflect the current state, and avoid exposing resources the user lacks permission to view.
 
-Không nên đưa toàn bộ dữ liệu vào danh sách gợi ý nếu danh sách có thể rất lớn. Hãy giới hạn hoặc lọc theo phần người dùng đã nhập. Với giá trị cố định, dùng danh sách gợi ý ngắn; với dữ liệu thay đổi, dùng provider truy vấn service khi cần.
+Avoid returning an entire dataset in the suggestion list if that list could be huge. Limit or filter results based on what the user has already typed. For fixed values, use a short list of suggestions; for dynamic data, use a provider that queries a service on demand.
 
-Kiểm tra trợ giúp và completion cùng với command thực tế. Một option có thể chạy đúng nhưng vẫn khó dùng nếu tên, mô tả hoặc gợi ý không phản ánh hành vi của nó.
+Test help and completion alongside the actual command. An option may function properly yet remain hard to use if its name, description, or suggestions fail to reflect its behavior.
 
-## 5. Xây dựng luồng tương tác và chế độ script
+## 5. Build interactive flows and script mode
 
-Không phải tác vụ nào cũng nên yêu cầu người dùng nhập từng câu trả lời. Hãy dùng prompt khi người dùng cần được hướng dẫn qua các lựa chọn hoặc khi việc chọn sai có thể gây hậu quả đáng kể. Với luồng nhiều bước, Spring Shell có các thành phần tương tác và `ComponentFlow` để tổ chức câu hỏi, lựa chọn, xác nhận và kết quả.
+Not every task should force the user to type answers one by one. Use interactive prompts when users need guidance through choices or when a wrong choice carries significant consequences. For multi-step flows, Spring Shell provides interactive components and `ComponentFlow` to organize questions, selections, confirmations, and results.
 
-Ví dụ, một luồng xóa dữ liệu có thể yêu cầu chọn phạm vi, hiển thị số bản ghi bị ảnh hưởng rồi hỏi xác nhận. Luồng nên trình bày rõ hành động sắp thực hiện và cho phép người dùng hủy. Với tác vụ thường xuyên được tự động hóa, cung cấp option tường minh để script truyền đủ dữ liệu và không phải chờ prompt.
+For instance, a data deletion flow might ask the user to choose a scope, display the count of affected records, and ask for confirmation. The flow should clearly state the impending action and allow the user to cancel. For tasks frequently automated, provide explicit options so scripts can supply all data without waiting on prompts.
 
-Một command nên hoạt động theo cùng quy tắc nghiệp vụ trong cả hai cách gọi:
+A command should obey the same business rules across both invocation modes:
 
 ```text
-# Trong phiên shell tương tác
-task-add --title "Viết tài liệu" --priority 2
+# Inside an interactive shell session
+task-add --title "Write documentation" --priority 2
 
-# Gọi từ terminal ở chế độ không tương tác đã cấu hình
-java -jar task-cli.jar task-add --title "Viết tài liệu" --priority 2
+# Invoked from the terminal in configured non-interactive mode
+java -jar task-cli.jar task-add --title "Write documentation" --priority 2
 ```
 
-Cú pháp khởi chạy không tương tác và script phụ thuộc vào cấu hình cũng như phiên bản Spring Shell. Khi triển khai, hãy xác nhận các thuộc tính bật/tắt chế độ tương ứng trong tài liệu của release đang dùng, sau đó ghi lại chính xác cách chạy trong README. Không giả định rằng một cấu hình script của phiên bản cũ vẫn đúng với phiên bản mới.
+Non-interactive and script invocation syntax depend on your Spring Shell configuration and version. When implementing, verify the corresponding properties to enable/disable modes in the documentation for your release, then document the exact invocation in the README. Do not assume that a script configuration from an older version still applies to a newer version.
 
-Khi thiết kế cho script:
+When designing for scripts:
 
-- Không yêu cầu nhập liệu thủ công nếu tất cả giá trị cần thiết đã có trong tham số.
-- Tránh prompt vô thời hạn khi standard input không được kết nối với terminal.
-- Dùng mã thoát để script phân biệt thành công và thất bại.
-- Giữ output ổn định, không trộn lời nhắc, banner hoặc thông báo chẩn đoán vào dữ liệu máy cần đọc.
-- Đảm bảo lệnh có thể chạy lại an toàn hoặc mô tả rõ tác động nếu chạy lặp tạo ra dữ liệu trùng.
+- Do not prompt for manual input if all required values are already present in parameters.
+- Avoid blocking indefinitely on prompts when standard input is not attached to a terminal.
+- Use exit codes so scripts can distinguish success from failure.
+- Keep output stable, without mixing prompts, banners, or diagnostic messages into machine-readable data.
+- Ensure commands are safe to re-run, or clearly document the impact if repeated runs produce duplicate data.
 
-## 6. Quy ước mã thoát và xử lý lỗi
+## 6. Exit code conventions and error handling
 
-Một command chạy trong terminal cần cho chương trình gọi nó biết kết quả. Quy ước phổ biến là mã `0` cho thành công và mã khác `0` cho thất bại. Dự án nên thống nhất ý nghĩa các mã còn lại, ví dụ:
+A command running in a terminal must communicate its outcome to the calling program. A common convention is exit code `0` for success and non-zero codes for failure. A project should standardize the meanings of remaining codes, for example:
 
-| Mã | Ý nghĩa đề xuất | Cách xử lý của script |
+| Code | Suggested meaning | How scripts should react |
 | --- | --- | --- |
-| `0` | Lệnh hoàn tất | Tiếp tục bước kế tiếp |
-| `1` | Lỗi thực thi không dự kiến | Dừng và ghi nhận lỗi |
-| `2` | Tham số hoặc cách gọi không hợp lệ | Hiển thị cách dùng và yêu cầu sửa đầu vào |
-| `3` | Dịch vụ phụ thuộc không khả dụng | Có thể thử lại theo chính sách của quy trình |
+| `0` | Command completed | Proceed to the next step |
+| `1` | Unexpected execution error | Stop and record the error |
+| `2` | Invalid parameters or invocation | Show usage and ask to fix input |
+| `3` | Dependent service unavailable | May retry according to workflow policy |
 
-Đây là quy ước của dự án, không phải bộ mã bắt buộc của Spring Shell. Hãy cấu hình cơ chế ánh xạ lỗi sang mã thoát theo API của phiên bản đang dùng và kiểm tra mã thoát ở cấp tiến trình. Không chỉ kiểm tra chuỗi thông báo trên màn hình vì script thường quyết định bước tiếp theo dựa vào exit code.
+This is a project convention, not a mandatory set of codes from Spring Shell. Configure the error-to-exit-code mapping mechanism using the API of your version and test exit codes at the process level. Do not check only displayed message strings, because scripts typically decide the next step based on exit codes.
 
-Phân loại lỗi để phản hồi đúng mức:
+Classify errors to respond at the right level:
 
-- **Lỗi đầu vào:** nêu option hoặc giá trị sai và cách sửa.
-- **Lỗi nghiệp vụ:** giải thích vì sao yêu cầu không được chấp nhận, chẳng hạn công việc đã hoàn thành.
-- **Lỗi phụ thuộc:** cho biết dịch vụ, cơ sở dữ liệu hoặc tệp cần thiết không truy cập được.
-- **Lỗi hệ thống:** ghi log đủ thông tin để điều tra, đồng thời hiển thị thông báo ngắn gọn cho người dùng.
+- **Input errors:** name the wrong option or value and how to correct it.
+- **Business errors:** explain why the request was rejected, such as a task already being completed.
+- **Dependency errors:** report that a required service, database, or file is unreachable.
+- **System errors:** log enough detail for investigation while displaying a concise message to the user.
 
-Không bắt mọi exception rồi trả về chuỗi thành công. Nếu lệnh thất bại, trạng thái tiến trình cũng phải thể hiện thất bại. Tránh để lớp command chứa toàn bộ chính sách retry, kết nối hoặc giao dịch; chuyển các thao tác đó vào service để dễ kiểm thử.
+Do not catch all exceptions and return a success string. If a command fails, the process status must also reflect failure. Avoid putting all retry, connection, or transaction policies inside the command layer; move those behaviors into services for easier testing.
 
-## 7. Thiết kế output cho người và chương trình
+## 7. Design output for humans and programs
 
-Output là một phần của hợp đồng CLI. Người dùng tương tác thường cần bảng dễ đọc, trạng thái rõ và thông báo xác nhận. Script cần dữ liệu có cấu trúc, ổn định và không phụ thuộc vào cách căn lề trên terminal.
+Output is part of the CLI contract. Interactive users usually need readable tables, clear statuses, and confirmation messages. Scripts need structured, stable data that does not depend on terminal column alignment.
 
-Chọn định dạng theo mục đích:
+Choose formats by purpose:
 
-| Định dạng | Trường hợp phù hợp | Lưu ý |
+| Format | Suitable use case | Notes |
 | --- | --- | --- |
-| Văn bản | Thông báo thành công, hướng dẫn và lỗi | Ngắn, nêu rõ hành động đã xảy ra |
-| Bảng | Liệt kê hoặc so sánh dữ liệu trong terminal | Có tiêu đề cột, giới hạn chiều rộng hợp lý |
-| JSON | Tích hợp với chương trình khác | Giữ tên field và kiểu dữ liệu ổn định |
-| CSV | Trao đổi dữ liệu bảng với công cụ khác | Xử lý dấu phẩy, dấu nháy và ký tự xuống dòng đúng chuẩn |
+| Plain text | Success messages, guidance, and errors | Concise, clearly stating the action taken |
+| Table | Listing or comparing data in a terminal | Include column headers and sensible width limits |
+| JSON | Integrating with other programs | Keep field names and data types stable |
+| CSV | Exchanging tabular data with other tools | Escape commas, quotes, and newlines properly |
 
-Với lệnh `task-list`, có thể hỗ trợ `--format table` cho người dùng và `--format json` cho pipeline. Với `task-export`, hãy định nghĩa rõ dữ liệu được ghi ra file hay standard output, cách xử lý file đã tồn tại và mã thoát khi không thể ghi.
+For `task-list`, you can support `--format table` for human users and `--format json` for pipelines. For `task-export`, clearly define whether data goes to a file or standard output, how existing files are handled, and what exit code is returned when writing fails.
 
-Tách dữ liệu kết quả khỏi log chẩn đoán. Nếu output được dùng làm đầu vào cho lệnh khác, log, banner, màu sắc và prompt không được làm hỏng dữ liệu. Đặt tên field nhất quán, sắp xếp kết quả ổn định khi phù hợp và ghi rõ đơn vị của các giá trị. Với output lớn, cân nhắc phân trang hoặc ghi trực tiếp ra file thay vì giữ toàn bộ nội dung trong bộ nhớ.
+Separate result data from diagnostic logs. If output is fed as input to another command, logs, banners, colors, and prompts must not corrupt the data. Use consistent field names, sort results deterministically when appropriate, and state units for values. For large outputs, consider pagination or streaming directly to a file instead of buffering everything in memory.
 
-## 8. Tổ chức mã để dễ mở rộng
+## 8. Organize code for extensibility
 
-Command là lớp tiếp nhận giao tiếp với terminal. Nó nên đọc tham số, kiểm tra điều kiện gắn với cú pháp CLI, gọi service và chuyển kết quả thành output. Nghiệp vụ không nên phụ thuộc vào Spring Shell.
+Commands form the interface layer communicating with the terminal. They should read parameters, validate CLI-syntax conditions, call services, and translate results into output. Business logic should not depend on Spring Shell.
 
-Một cấu trúc đơn giản có thể như sau:
+A simple structure might look like this:
 
 ```text
 src/main/java/com/example/taskcli/
@@ -223,15 +223,15 @@ src/test/java/com/example/taskcli/
 └── service/
 ```
 
-Khi dự án còn nhỏ, không cần tạo package cho mọi lớp. Hãy giữ ranh giới dễ hiểu: command phụ thuộc vào service; service xử lý quy tắc nghiệp vụ; domain biểu diễn dữ liệu; cấu hình shell tập trung các thiết lập dùng chung. Cách tổ chức này cho phép thay giao diện CLI hoặc gọi cùng nghiệp vụ từ một API khác mà không phải viết lại logic.
+While the project is small, there is no need to create a package for every single class. Keep boundaries understandable: commands depend on services; services enforce business rules; the domain models data; shell configuration centralizes shared settings. This structure lets you swap the CLI layer or invoke the same business logic from another API without rewriting logic.
 
-## 9. Kiểm thử từ phương thức đến tiến trình thực
+## 9. Test from individual methods to the real process
 
-Kiểm thử CLI cần bao phủ cả nghiệp vụ lẫn cách Spring Shell diễn giải command. Chia kiểm thử theo phạm vi để xác định lỗi nhanh.
+CLI testing needs to cover both business logic and how Spring Shell interprets commands. Partition tests by scope to locate failures quickly.
 
-**Unit test cho service** kiểm tra quy tắc nghiệp vụ mà không cần khởi động shell: tạo công việc, giới hạn mức ưu tiên, chuyển trạng thái, lọc và xuất dữ liệu. Đây là nơi phù hợp để kiểm tra nhiều trường hợp biên.
+**Unit tests for services** verify business rules without starting the shell: creating tasks, enforcing priority bounds, transitioning states, filtering, and exporting data. This is the right place to cover numerous edge cases.
 
-**Unit test cho command** kiểm tra việc chuyển kết quả service thành thông báo và cách command xử lý đầu vào đã được chuyển đổi. Ví dụ:
+**Unit tests for commands** verify translating service outcomes into messages and how commands handle already-converted inputs. For example:
 
 ```java
 class GreetingCommandsTest {
@@ -240,93 +240,93 @@ class GreetingCommandsTest {
     void greetsTheGivenName() {
         GreetingCommands commands = new GreetingCommands();
 
-        assertEquals("Xin chào, Ada!", commands.hello("Ada"));
+        assertEquals("Hello, Ada!", commands.hello("Ada"));
     }
 }
 ```
 
-Phương thức được gọi trực tiếp trong unit test nên test này không xác minh việc Spring Shell áp dụng giá trị mặc định hay phân tích option. Hãy kiểm tra các hành vi đó trong kiểm thử tích hợp.
+The method is called directly in this unit test, so the test does not verify whether Spring Shell applies default values or parses options. Verify those behaviors in integration tests.
 
-**Integration test với Spring Shell** khởi động Spring context và dùng `ShellTestClient` do Spring Shell cung cấp để chạy command trong môi trường gần với ứng dụng thật. Kiểm tra command được đăng ký, option được chuyển đổi, giá trị mặc định được áp dụng, trợ giúp hiển thị đúng, lỗi validation được báo và completion đưa ra gợi ý phù hợp. Cú pháp cụ thể của test client cần theo tài liệu của phiên bản Spring Shell trong dự án.
+**Integration tests with Spring Shell** boot the Spring context and use `ShellTestClient` provided by Spring Shell to run commands in an environment close to the real application. Verify that commands are registered, options are converted, default values apply, help renders accurately, validation errors are reported, and completion produces appropriate suggestions. Exact test client syntax should follow the documentation for your project's Spring Shell version.
 
-**End-to-end test** chạy JAR đã đóng gói như một tiến trình con bằng `ProcessBuilder`. Kiểm tra exit code, standard output, standard error, mã hóa tiếng Việt, xử lý đường dẫn có khoảng trắng và hành vi khi thiếu tham số. Đây là cách phát hiện những lỗi chỉ xuất hiện sau khi ứng dụng được đóng gói hoặc khi chạy trong môi trường terminal thật.
+**End-to-end tests** launch the packaged JAR as a child process using `ProcessBuilder`. Check exit codes, standard output, standard error, Vietnamese character encoding, handling of paths containing spaces, and behavior when parameters are missing. This catches defects that only surface after packaging or when running in a real terminal environment.
 
-Một ma trận kiểm thử tối thiểu nên có:
+A minimum test matrix should include:
 
-| Nhóm | Trường hợp cần kiểm tra |
+| Group | Cases to verify |
 | --- | --- |
-| Cú pháp | Lệnh hợp lệ, lệnh không tồn tại, thiếu option bắt buộc |
-| Chuyển đổi | Số, boolean, ngày tháng, đường dẫn và giá trị mặc định |
-| Validation | Chuỗi rỗng, giá trị ngoài giới hạn, tổ hợp tham số không hợp lệ |
-| Trợ giúp | Danh sách command, trợ giúp từng command và mô tả option |
-| Completion | Gợi ý tĩnh, gợi ý động và trường hợp không có kết quả |
-| Luồng tương tác | Chọn, xác nhận, hủy và xử lý khi không có terminal |
-| Script | Chạy nhiều lệnh, lỗi giữa chừng và mã thoát |
-| Output | Table, JSON, CSV, Unicode và dữ liệu rỗng |
-| Đóng gói | Chạy JAR trên môi trường sạch với cấu hình cần thiết |
+| Syntax | Valid commands, nonexistent commands, missing required options |
+| Conversion | Numbers, booleans, dates, paths, and default values |
+| Validation | Blank strings, out-of-range values, invalid parameter combinations |
+| Help | Command listing, per-command help, and option descriptions |
+| Completion | Static suggestions, dynamic suggestions, and empty-result cases |
+| Interactive flows | Selection, confirmation, cancellation, and behavior without a terminal |
+| Scripts | Multi-command execution, mid-run failures, and exit codes |
+| Output | Table, JSON, CSV, Unicode, and empty datasets |
+| Packaging | Running the JAR in a clean environment with required configuration |
 
-Không chỉ kiểm tra rằng command trả về một chuỗi. Hãy kiểm tra tác động lên dữ liệu, trạng thái tiến trình và khả năng tích hợp với chương trình gọi CLI.
+Do not merely assert that a command returns a string. Verify side effects on data, process status, and integration with programs invoking the CLI.
 
-## 10. Đóng gói và phân phối
+## 10. Package and distribute
 
-Khi kiểm thử đã đạt, đóng gói ứng dụng thành executable JAR bằng Spring Boot Maven Plugin. Với Maven Wrapper trên macOS/Linux:
+Once tests pass, package the application as an executable JAR using the Spring Boot Maven Plugin. With Maven Wrapper on macOS/Linux:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd clean verify
 ```
 
-Sau khi build thành công, chạy JAR được tạo trong thư mục `target`:
+After a successful build, run the JAR produced in the `target` directory:
 
 ```bash
 java -jar target/task-cli.jar
 ```
 
-Tên artifact thực tế phụ thuộc cấu hình Maven của dự án. Hãy dùng đúng tên file được tạo và kiểm tra rằng JAR chứa các dependency cần thiết. Chạy lại những command quan trọng từ JAR để bảo đảm kết quả không chỉ đúng khi chạy trong IDE.
+The actual artifact name depends on your project's Maven configuration. Use the exact generated filename and verify that the JAR contains the required dependencies. Re-run critical commands from the JAR to ensure behavior works outside the IDE as well.
 
-Một gói phân phối nên có:
+A distribution package should include:
 
-- Executable JAR và số phiên bản rõ ràng.
-- README mô tả yêu cầu JDK, cách cài đặt, cách khởi chạy, command, option và mã thoát.
-- Tệp cấu hình mẫu không chứa bí mật.
-- Script khởi chạy nếu cần chuẩn hóa tham số JVM, biến môi trường hoặc đường dẫn cấu hình.
-- Hướng dẫn nâng cấp và tương thích cấu hình giữa các phiên bản.
+- The executable JAR and a clear version number.
+- A README describing JDK requirements, installation steps, launch usage, commands, options, and exit codes.
+- A sample configuration file containing no secrets.
+- Launch scripts if you need to standardize JVM flags, environment variables, or configuration paths.
+- Upgrade notes and configuration compatibility guidance across versions.
 
-Nếu người dùng không muốn tự cài JDK hoặc cần môi trường chạy đồng nhất, có thể phân phối qua container. Nếu thời gian khởi động và dung lượng là yêu cầu quan trọng, có thể đánh giá native image sau khi bản JAR đã hoạt động ổn định; khi đó cần kiểm tra thêm khả năng tương thích của thư viện, reflection, resource và cấu hình build native. Đây là lựa chọn triển khai bổ sung, không phải điều kiện để hoàn thành một CLI Spring Shell thông thường.
+If users do not want to install a JDK themselves or need a uniform runtime environment, you can distribute via container. If startup time and footprint are strict requirements, you can evaluate native images once the JAR build works reliably; in that case, also verify library compatibility, reflection, resources, and native build configuration. This is an optional deployment choice, not a prerequisite for completing a standard Spring Shell CLI.
 
-Trước khi phát hành, thử cài và chạy gói trên một môi trường sạch tương tự máy người dùng. Xác nhận cấu hình, quyền truy cập file, encoding, log, mã thoát và cách hiển thị trợ giúp. Ghi lại phiên bản ứng dụng và cách báo lỗi để người dùng có thể cung cấp thông tin hữu ích khi cần hỗ trợ.
+Before releasing, test installing and running the package in a clean environment matching user machines. Verify configuration, file permissions, encoding, logs, exit codes, and help output. Record the application version and bug-reporting instructions so users can supply useful details when requesting support.
 
-## 11. Bài thực hành tổng hợp
+## 11. Capstone practice exercise
 
-Hãy hoàn thiện một CLI quản lý công việc với các yêu cầu sau:
+Build a complete task-management CLI meeting the following requirements:
 
-1. Tạo command `task-add` nhận `--title` và `--priority`; tiêu đề không được rỗng, mức ưu tiên nằm trong khoảng 1 đến 5.
-2. Tạo command `task-list` hỗ trợ lọc theo `--status` và giới hạn số dòng bằng `--limit`.
-3. Tạo command `task-done` nhận `--id`; nếu không tìm thấy công việc, trả thông báo rõ ràng và mã thoát thất bại.
-4. Bổ sung trợ giúp và completion cho trạng thái công việc hoặc tên dự án.
-5. Tạo luồng xác nhận trước một thao tác xóa hàng loạt; cung cấp cách truyền tham số đầy đủ để script không phải trả lời prompt.
-6. Cho phép `task-list` xuất bảng cho người dùng và JSON cho chương trình khác.
-7. Viết unit test cho service, integration test cho command và end-to-end test chạy JAR.
-8. Đóng gói, viết README và thử chạy trên một môi trường sạch.
+1. Create `task-add` accepting `--title` and `--priority`; title must not be blank, and priority must be between 1 and 5.
+2. Create `task-list` supporting filtering by `--status` and limiting row count with `--limit`.
+3. Create `task-done` accepting `--id`; if the task is not found, return a clear message and a failure exit code.
+4. Add help and auto-completion for task statuses or project names.
+5. Build a confirmation flow before a bulk delete operation; also provide a way to pass complete flags so scripts do not have to answer prompts.
+6. Allow `task-list` to output tables for humans and JSON for other programs.
+7. Write unit tests for services, integration tests for commands, and end-to-end tests running the JAR.
+8. Package the app, write a README, and test running it in a clean environment.
 
-Khi hoàn thành, bạn cần giải thích được mỗi command nhận dữ liệu thế nào, lỗi được chuyển thành thông báo và mã thoát ra sao, output nào dành cho người dùng hay script, test nào bảo vệ từng hành vi và người dùng cài đặt gói phát hành như thế nào.
+Upon completion, you should be able to explain how each command receives data, how errors map to messages and exit codes, which output targets humans vs. scripts, which tests guard each behavior, and how users install the release package.
 
-## 12. Tự đánh giá lộ trình
+## 12. Learning path self-assessment
 
-| Chặng | Tiêu chí hoàn thành |
+| Stage | Completion criteria |
 | --- | --- |
-| Command đầu tiên | Command được đăng ký và gọi được từ shell |
-| Tham số | Option, kiểu dữ liệu và giá trị mặc định hoạt động đúng |
-| Validation | Đầu vào sai bị từ chối với thông báo có ích |
-| Trợ giúp và completion | Người dùng khám phá được cú pháp và giá trị hợp lệ |
-| Tương tác và script | Cùng nghiệp vụ chạy được trong cả hai cách sử dụng |
-| Mã thoát và output | Script nhận biết kết quả; dữ liệu đầu ra có định dạng ổn định |
-| Kiểm thử | Unit, integration và end-to-end test bao phủ hành vi chính |
-| Phân phối | JAR cài đặt và chạy được trong môi trường sạch |
+| First command | Command is registered and callable from the shell |
+| Parameters | Options, data types, and default values work accurately |
+| Validation | Invalid input is rejected with helpful messages |
+| Help and completion | Users can discover syntax and valid values |
+| Interactive and script | Same business logic works across both usage modes |
+| Exit codes and output | Scripts detect outcomes; output has a stable format |
+| Testing | Unit, integration, and end-to-end tests cover key behaviors |
+| Distribution | JAR installs and runs in a clean environment |
 
-Hãy hoàn thành từng chặng trước khi tăng độ phức tạp. Khi một command có hợp đồng rõ ràng, lỗi dễ hiểu, output ổn định và test chạy được từ JAR, bạn đã có nền tảng để phát triển CLI thành công cụ đáng tin cậy cho người dùng và quy trình tự động hóa.
+Complete each stage before adding more complexity. Once a command has a clear contract, understandable errors, stable output, and tests running against the JAR, you have the foundation to grow the CLI into a dependable tool for both users and automated workflows.

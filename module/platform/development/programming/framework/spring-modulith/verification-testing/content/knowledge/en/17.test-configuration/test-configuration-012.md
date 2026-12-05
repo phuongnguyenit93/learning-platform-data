@@ -1,47 +1,47 @@
-# Dọn tài nguyên từ test configuration
+# Cleaning Up Resources from Test Configuration
 
-Trong một bài `@ApplicationModuleTest`, các bean test-only có thể tạo **HTTP server ở cổng động, PostgreSQL container, thread pool, file tạm hoặc bộ ghi trạng thái sự kiện**. Test hoàn tất không đồng nghĩa tài nguyên đó đã được đóng. Nếu một server bị dừng quá sớm trong khi Spring TestContext vẫn cache `ApplicationContext`, test tiếp theo có thể dùng client trỏ tới cổng không còn lắng nghe. Ngược lại, nếu giữ tài nguyên mãi mà không dọn dữ liệu, các test lại phụ thuộc lẫn nhau.
+In an `@ApplicationModuleTest`, test-only beans can create **dynamic-port HTTP servers, PostgreSQL containers, thread pools, temporary files, or event-state recorders**. Finishing a test does not automatically mean those resources have been closed. If a server stops too early while Spring TestContext still caches the `ApplicationContext`, the next test may use a client pointing at a port that is no longer listening. Conversely, keeping resources alive forever without cleaning up data causes tests to interfere with one another.
 
-Đây là bài **“Dọn tài nguyên từ test configuration”** trong chương **Test configuration** của `SPRING_MODULITH_VERIFICATION_TESTING`. Đích học tập là kiểm chứng được **ai sở hữu tài nguyên, khi nào phải dừng nó, và dữ liệu nào phải xóa riêng cho từng ca kiểm thử**, thay vì chỉ thêm `@AfterEach` hoặc `@DirtiesContext` một cách máy móc. Những kỹ thuật này giữ các bài `@ApplicationModuleTest`, kiểm thử event/database/tích hợp và quality gate CI ổn định; `ApplicationModules.verify()` vẫn là phép kiểm chứng kiến trúc độc lập.
+This is the **"Cleaning Up Resources from Test Configuration"** lesson in the **Test configuration** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The learning goal is verifying **who owns a resource, when it must stop, and which data must be cleared per test case**, rather than slapping `@AfterEach` or `@DirtiesContext` everywhere mechanically. These techniques keep `@ApplicationModuleTest`, event/database/integration tests, and CI quality gates stable; `ApplicationModules.verify()` remains an independent architectural check.
 
-## 1. Xác định chủ sở hữu và thời điểm dọn trước khi viết test
+## 1. Identify Owner and Cleanup Timing Before Writing Tests
 
-Tài nguyên test có **hai kiểu vòng đời** khác nhau: *infrastructure* tồn tại qua nhiều test method, và *fixture state* chỉ thuộc một kịch bản. Nếu trộn hai kiểu, cleanup thường làm hỏng test chạy sau.
+Test resources have **two different lifecycle styles**: *infrastructure* outliving individual test methods, and *fixture state* belonging to a single scenario. Mixing the two causes cleanup to break subsequent tests.
 
-| Tài nguyên | Ai tạo và sở hữu? | Khi nào dọn? | Cách làm |
+| Resource | Who creates and owns it? | When to clean up? | How to do it |
 | --- | --- | --- | --- |
-| `MockWebServer` khai báo bằng `@Bean` trong `@TestConfiguration` | Spring `ApplicationContext` | **Khi context được đóng** | `@Bean(destroyMethod = "shutdown")` |
-| `ExecutorService` test-only là Spring bean | Spring context | Khi context đóng, đợi/hủy task đúng quy tắc | Bean `close()`/`@PreDestroy` |
-| `@Container static` trong JUnit Testcontainers | JUnit Testcontainers extension | **Cuối test class** | Extension tự start/stop |
-| `PostgreSQLContainer` do Spring Boot quản lý như bean | Spring Boot test context | Khi context đóng | `@Bean` + `@ServiceConnection` |
-| HTTP request/response đang nằm trong queue của server | Từng test method | Trước/sau từng test method | Consume request, reset stub/journal |
-| Mockito stub / fake có mutable state | Test method / Spring TestContext | Giữa các test methods | Mockito reset phù hợp, `@BeforeEach` |
-| Bản ghi database do test **commit thật** | Test case/integration suite | Sau khi đã assert commit/event | Cleanup SQL hoặc schema/database riêng |
-| Dữ liệu tạo bằng `Scenario.stimulate(...)` | Scenario stimulus có transaction riêng | Sau Scenario, kể cả khi assertion lỗi | `andCleanup(...)` |
-| File/thư mục tạm | JUnit/test code | Sau test | `@TempDir` hoặc `try/finally` |
+| `MockWebServer` declared as `@Bean` in `@TestConfiguration` | Spring `ApplicationContext` | **When the context closes** | `@Bean(destroyMethod = "shutdown")` |
+| Test-only `ExecutorService` as a Spring bean | Spring context | When context closes, awaiting/canceling tasks properly | Bean `close()`/`@PreDestroy` |
+| `@Container static` in JUnit Testcontainers | JUnit Testcontainers extension | **End of test class** | Extension starts/stops automatically |
+| `PostgreSQLContainer` managed by Spring Boot as a bean | Spring Boot test context | When the context closes | `@Bean` + `@ServiceConnection` |
+| HTTP requests/responses sitting in a server's queue | Individual test method | Before/after each test method | Consume requests; reset stubs/journals |
+| Mockito stubs / mutable fakes | Test method / Spring TestContext | Between test methods | Appropriate Mockito reset, `@BeforeEach` |
+| Database rows **actually committed** by a test | Test case/integration suite | After asserting commit/events | Cleanup SQL or dedicated schema/database |
+| Data created by `Scenario.stimulate(...)` | Scenario stimulus with its own transaction | After Scenario, even if assertions fail | `andCleanup(...)` |
+| Temporary files/directories | JUnit/test code | After test | `@TempDir` or `try/finally` |
 
-Điểm phân biệt quan trọng: **Spring context không đóng sau mỗi `@Test`**. Spring TestContext lưu cache context để nhiều test có cùng cấu hình dùng lại. Khi context bị loại khỏi cache, bị đánh dấu `@DirtiesContext` hoặc JVM tắt, Spring mới chạy những bean destruction callbacks. Ngược lại, `@AfterEach` chạy sau **từng method**. <https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html>
+Crucial distinction: **the Spring context does not close after each `@Test`**. Spring TestContext caches contexts so tests with matching configurations reuse them. Only when a context is evicted from cache, marked `@DirtiesContext`, or the JVM shuts down does Spring invoke bean destruction callbacks. By contrast, `@AfterEach` runs after **every method**. <https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html>
 
 ```mermaid
 flowchart TB
-    BOOT["Spring tạo ApplicationContext"]
-    SERVER["@TestConfiguration tạo MockWebServer bean"]
+    BOOT["Spring creates ApplicationContext"]
+    SERVER["@TestConfiguration creates MockWebServer bean"]
     TEST1["Test 1: enqueue / request / assert"]
-    CLEAN1["Dọn queue + fixture test 1"]
+    CLEAN1["Clean queue + test 1 fixture"]
     TEST2["Test 2: enqueue / request / assert"]
-    CLEAN2["Dọn queue + fixture test 2"]
-    CLOSE["ApplicationContext đóng"]
-    STOP["destroyMethod shutdown server"]
+    CLEAN2["Clean queue + test 2 fixture"]
+    CLOSE["ApplicationContext closes"]
+    STOP["destroyMethod shuts down server"]
     BOOT --> SERVER --> TEST1 --> CLEAN1 --> TEST2 --> CLEAN2 --> CLOSE --> STOP
 ```
 
-**Quy tắc thực hành:** cơ chế nào **khởi tạo** tài nguyên thì cơ chế đó **chịu trách nhiệm đóng**. Không để JUnit `@AfterAll` tắt một server do bean Spring sở hữu, cũng không trông chờ `@AfterEach` xóa những bản ghi đã commit từ callback bất đồng bộ mà nó chưa chờ hoàn tất.
+**Practical rule:** whichever mechanism **initializes** a resource is **responsible for closing** it. Never let JUnit `@AfterAll` shut down a server owned by a Spring bean, and never expect `@AfterEach` to delete rows committed by an asynchronous callback it did not wait to finish.
 
-## 2. Dọn HTTP server giả lập bằng @TestConfiguration
+## 2. Cleaning Up a Mock HTTP Server via @TestConfiguration
 
-Giả sử module `orders` có cổng gọi hệ thống giao nhận. Đây là ví dụ nhỏ để kiểm tra **vòng đời server test**, không lặp lại toàn bộ HTTP client contract.
+Suppose the `orders` module has a port calling a shipping system. This is a compact example verifying **test server lifecycle**, without repeating the entire HTTP client contract.
 
-### 2.1. Mã cần kiểm thử
+### 2.1. Code under test
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -92,7 +92,7 @@ class HttpShipmentStatus implements ShipmentStatus {
                 .body(ShipmentResponse.class);
 
         if (response == null) {
-            throw new IllegalStateException("Shipping response rỗng");
+            throw new IllegalStateException("Empty shipping response");
         }
         return response.state();
     }
@@ -102,9 +102,9 @@ class HttpShipmentStatus implements ShipmentStatus {
 }
 ```
 
-`HttpShipmentStatus` là bean **thật của module `orders`**. Server ngoài không nằm trong application module và sẽ được thay bằng một `MockWebServer` chỉ tồn tại trong test.
+`HttpShipmentStatus` is a **real bean of the `orders` module**. The external server sits outside the application module and will be replaced by a test-only `MockWebServer`.
 
-### 2.2. Bean có start và shutdown đối xứng
+### 2.2. Bean with symmetric start and shutdown
 
 ```java
 // src/test/java/com/acme/shop/orders/ShipmentResourceLifecycleTest.java
@@ -172,31 +172,31 @@ class ShipmentResourceLifecycleTest {
 }
 ```
 
-Ví dụ giả định Java 17+, Spring Boot với `RestClient.Builder`/Jackson, Spring Framework **6.2+** (cho `DynamicPropertyRegistrar`), Spring Modulith test starter và OkHttp MockWebServer 4.x trên test classpath.
+The example assumes Java 17+, Spring Boot with `RestClient.Builder`/Jackson, Spring Framework **6.2+** (for `DynamicPropertyRegistrar`), Spring Modulith test starter, and OkHttp MockWebServer 4.x on the test classpath.
 
-**Điều cần hiểu ở đây không phải JSON**, mà là thứ tự và chủ sở hữu:
+**What matters here is not JSON**, but ordering and ownership:
 
-1. Spring tạo `StubInfrastructure` trong test context được bootstrap bởi `@ApplicationModuleTest`.
-2. Bean `MockWebServer` được tạo; Spring gọi `start()` theo `initMethod`.
-3. Bean `DynamicPropertyRegistrar` nhận server đã khởi động và đăng ký supplier trả `base-url` động.
-4. Khi `HttpShipmentStatus` được tạo, `@Value` nhận URL **của server đang chạy**.
-5. Sau test method, request đã được đọc khỏi queue, nhưng **server vẫn chạy** để context cached có thể được dùng tiếp.
-6. Khi context đóng, Spring gọi `shutdown()` theo `destroyMethod`.
+1. Spring instantiates `StubInfrastructure` in the test context bootstrapped by `@ApplicationModuleTest`.
+2. The `MockWebServer` bean is created; Spring invokes `start()` via `initMethod`.
+3. The `DynamicPropertyRegistrar` bean receives the started server and registers a supplier returning the dynamic `base-url`.
+4. When `HttpShipmentStatus` is instantiated, `@Value` gets the URL of **the running server**.
+5. After the test method, the request has been drained from the queue, while **the server stays running** so the cached context remains reusable.
+6. When the context closes, Spring calls `shutdown()` via `destroyMethod`.
 
-**Không thêm `@AfterEach void stop() { shippingServer.shutdown(); }`** vào bài này: nó đóng server ở cuối method trong khi `RestClient` và Spring context có thể được reuse.
+**Do not add `@AfterEach void stop() { shippingServer.shutdown(); }`** to this class: it stops the server at the end of the method while `RestClient` and the Spring context may still be reused.
 
-### 2.3. Vì sao khai báo destroyMethod tường minh?
+### 2.3. Why declare destroyMethod explicitly?
 
-Spring có thể suy ra phương thức `close()` hoặc `shutdown()` của một singleton `@Bean` và đăng ký callback tự động, nhưng việc ghi rõ `destroyMethod="shutdown"` cho external server giúp người đọc thấy **ai sẽ đóng socket**. `@TestConfiguration` chỉ giới hạn bean vào test context; **nó không bảo đảm mọi object test được tự đóng nếu bạn tự `new` bên ngoài container**.
+Spring can infer `close()` or `shutdown()` methods on a singleton `@Bean` and register automatic callbacks, yet explicitly writing `destroyMethod="shutdown"` on an external server shows readers **who will close the socket**. `@TestConfiguration` only scopes beans to the test context; **it does not guarantee arbitrary test objects auto-close if you `new` them outside the container**.
 
-Không cấu hình `destroyMethod=""` để né đóng server khi Spring context còn sở hữu nó; đây là cách dễ tạo socket/thread leak.
+Never set `destroyMethod=""` to skip shutting down a server owned by the Spring context; that easily leaks sockets and threads.
 
-## 3. Kiểm chứng destroy callback và hiểu đúng @DirtiesContext
+## 3. Verifying Destroy Callbacks and Properly Understanding @DirtiesContext
 
-Không thể kiểm tra `shutdown()` *sau mỗi method* nếu server còn thuộc Spring context đang cache. Nếu cần chứng minh Spring thực sự gọi cleanup, hãy viết một **test lifecycle độc lập** có quyền đóng **context do chính nó tạo**:
+You cannot test `shutdown()` *after every method* if the server belongs to a cached Spring context. To prove Spring actually invokes cleanup, write a **standalone lifecycle test** that owns closing **the context it created itself**:
 
 ```java
-// Test nhỏ của cơ chế hủy bean; không phải @ApplicationModuleTest.
+// Small test of the bean destruction mechanism; not an @ApplicationModuleTest.
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -241,12 +241,12 @@ class BeanCleanupContractTest {
 }
 ```
 
-**Giới hạn của phép kiểm tra:** nó chứng minh `AnnotationConfigApplicationContext.close()` chạy bean destruction callback theo cấu hình, **không** chứng minh JUnit luôn đóng `@ApplicationModuleTest` context sau từng test. Khi chạy test module thật, cơ chế đóng vẫn phụ thuộc context cache.
+**Limitation of this check:** it proves `AnnotationConfigApplicationContext.close()` runs the configured bean destruction callback, **not** that JUnit always closes `@ApplicationModuleTest` contexts after every test. When running real module tests, closure still depends on context caching.
 
-### Lúc nào @DirtiesContext có ích?
+### When is @DirtiesContext useful?
 
 ```java
-// Chỉ đặt khi thực sự cần ép đóng context ở cuối test class.
+// Place only when you truly need to force context closure at the end of a test class.
 @ApplicationModuleTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IsolatedExternalResourceTest {
@@ -254,15 +254,15 @@ class IsolatedExternalResourceTest {
 }
 ```
 
-`@DirtiesContext` đánh dấu context bị bẩn, khiến Spring TestContext **loại khỏi cache và đóng**, sau đó cần bootstrap context mới nếu lớp khác đòi cấu hình tương tự. Nó không thay `@BeforeEach`/`@AfterEach` để reset dữ liệu, không chủ động xóa database đã commit nếu DB là tài nguyên ngoài context. <https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html>
+`@DirtiesContext` marks the context dirty, causing Spring TestContext to **evict it from cache and close it**, forcing a fresh context bootstrap if another class needs a similar configuration. It does not replace `@BeforeEach`/`@AfterEach` for resetting data, and does not automatically clear committed database rows when the DB lives outside the context. <https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html>
 
-Nên ưu tiên **resource đúng vòng đời** và **fixture tự reset**; chỉ dùng `@DirtiesContext` khi test thật sự làm thay đổi cấu hình hoặc singleton state không thể phục hồi an toàn. Gắn vào tất cả module tests có thể làm CI rất chậm và che giấu lỗi chia sẻ trạng thái.
+Prefer **properly scoped resources** and **self-resetting fixtures**; use `@DirtiesContext` only when a test genuinely mutates configuration or singleton state that cannot be safely restored. Putting it on every module test makes CI very slow and hides state-sharing bugs.
 
-## 4. Testcontainers: tránh hai cơ chế cùng sở hữu một container
+## 4. Testcontainers: Avoid Two Mechanisms Owning the Same Container
 
-Ở database/broker integration tests, lỗi cleanup phổ biến không nằm ở lệnh `stop()` mà ở **thời điểm Spring context và container kết thúc khác nhau**.
+In database/broker integration tests, the common cleanup bug is not a missing `stop()` call, but **the Spring context and the container terminating at different times**.
 
-### 4.1. @Container static: vòng đời theo JUnit test class
+### 4.1. @Container static: lifecycle tied to JUnit test class
 
 ```java
 @Testcontainers
@@ -282,34 +282,34 @@ class OrdersWithJUnitContainerTest {
 }
 ```
 
-Đây là **mảnh cấu hình**, còn cần import từ Testcontainers/JUnit/Spring Test, JDBC driver, schema và những bean/module dependency của project. Theo Testcontainers Jupiter, `static @Container` được chia sẻ giữa test methods nhưng **bị dừng sau test class**. Nó **không** tự gắn thời gian sống container với cache của `ApplicationContext`. <https://java.testcontainers.org/test_framework_integration/junit_5/>
+This is a **configuration fragment**; it still requires imports from Testcontainers/JUnit/Spring Test, a JDBC driver, schema, and your project's beans/module dependencies. Under Testcontainers Jupiter, `static @Container` is shared across test methods yet **stopped after the test class**. It **does not** automatically bind container lifetime to the `ApplicationContext` cache. <https://java.testcontainers.org/test_framework_integration/junit_5/>
 
 ```text
 Test A:
   PostgreSQL container A -> jdbc:postgresql://localhost:49160/test
-  Context cached -> DataSource dùng port 49160
-  JUnit dừng container A sau class
+  Context cached -> DataSource uses port 49160
+  JUnit stops container A after class
 
 Test B:
-  Spring có thể reuse context A
-  DataSource vẫn dùng port 49160 -> Connection refused
-  Container B (nếu có) lại dùng port 49187
+  Spring may reuse context A
+  DataSource still uses port 49160 -> Connection refused
+  Container B (if any) uses port 49187 instead
 ```
 
-Rủi ro tăng khi nhiều test classes kế thừa cùng `@DynamicPropertySource` hoặc sử dụng cùng cache key nhưng lifecycle container khác. **Supplier trả một URL mới không làm `DataSource` đã tạo tự cấu hình lại**.
+The risk rises when multiple test classes inherit the same `@DynamicPropertySource` or share a cache key while having differing container lifecycles. **A supplier returning a new URL does not make an already-created `DataSource` reconfigure itself.**
 
-Ba lựa chọn hợp lý:
+Three sound options:
 
-1. Dùng một container ổn định xuyên suốt phạm vi **các Spring contexts chia sẻ nó**, quản lý start/stop minh bạch.
-2. Tách context và đánh dấu `@DirtiesContext(classMode = AFTER_CLASS)` có chọn lọc khi container của mỗi test class dừng sau class. Đổi lại là chi phí bootstrap.
-3. Nếu Spring Boot hỗ trợ, để **container làm Spring bean** và dùng `@ServiceConnection` để Spring Boot sở hữu lifecycle.
+1. Use one stable container spanning **all Spring contexts that share it**, with start/stop managed explicitly.
+2. Separate contexts and apply `@DirtiesContext(classMode = AFTER_CLASS)` selectively when each class's container stops after the class, trading off bootstrap cost.
+3. If supported by Spring Boot, declare the **container as a Spring bean** with `@ServiceConnection` so Spring Boot owns its lifecycle.
 
-### 4.2. @Bean + @ServiceConnection: vòng đời theo Spring context
+### 4.2. @Bean + @ServiceConnection: lifecycle tied to the Spring context
 
-Ví dụ cho Spring Boot đã tích hợp Testcontainers service connections:
+Example for Spring Boot with Testcontainers service connection integration:
 
 ```java
-// Mảnh nested test configuration trong một module test về DB.
+// Nested test configuration fragment inside a DB module test.
 @TestConfiguration(proxyBeanMethods = false)
 static class DatabaseTestInfrastructure {
 
@@ -321,44 +321,44 @@ static class DatabaseTestInfrastructure {
 }
 ```
 
-Đặt nó trong một `@ApplicationModuleTest` và import configuration khi cần:
+Place it inside an `@ApplicationModuleTest` and import the configuration where needed:
 
 ```java
 @ApplicationModuleTest
 @Import(OrdersDatabaseTest.DatabaseTestInfrastructure.class)
 class OrdersDatabaseTest {
-    // @Autowired JdbcTemplate, assertions về dữ liệu thật, ...
+    // @Autowired JdbcTemplate, assertions on real data, ...
 }
 ```
 
-Với `spring-boot-testcontainers` và các dependencies tương thích, **Spring Boot tự start/stop `Container` bean**. Khi test context còn được cache, container vẫn tồn tại theo context; khi context đóng, container được dừng. `@ServiceConnection` cung cấp `JdbcConnectionDetails` cho Spring Boot auto-configuration và giảm nhu cầu hard-code `spring.datasource.url`. <https://docs.spring.io/spring-boot/reference/testing/testcontainers.html>
+With `spring-boot-testcontainers` and compatible dependencies, **Spring Boot automatically starts and stops the `Container` bean**. While the test context stays cached, the container stays alive with the context; when the context closes, the container stops. `@ServiceConnection` supplies `JdbcConnectionDetails` to Spring Boot auto-configuration and avoids hard-coding `spring.datasource.url`. <https://docs.spring.io/spring-boot/reference/testing/testcontainers.html>
 
-**Không gắn đồng thời `@Container` của JUnit lên cùng bean Spring-managed rồi tự gọi `stop()` trong `@AfterAll`.** Đó là trường hợp hai bộ quản lý vòng đời cùng can thiệp một tài nguyên. Chọn một chủ sở hữu rõ ràng.
+**Do not attach JUnit's `@Container` to the same Spring-managed bean or manually call `stop()` in `@AfterAll`.** That is two lifecycle managers interfering over one resource. Pick one clear owner.
 
-### 4.3. Dừng container không xóa mọi dữ liệu test
+### 4.3. Stopping a container does not erase all test data
 
-Một PostgreSQL container có thể dùng volume/persistent store được cấu hình riêng; một broker có thể có message chưa xử lý, topic/group metadata hoặc state ngoài process. Ngay cả khi container dừng, **dữ liệu đã gửi tới hệ ngoài** (HTTP giả lập không hoàn toàn cô lập hoặc database dùng chung) cũng không tự được rollback.
+A PostgreSQL container may use a configured external volume/persistent store; a broker may retain unprocessed messages, topic/group metadata, or out-of-process state. Even when a container stops, **data sent to external systems** (an insufficiently isolated mock HTTP server or a shared database) is not automatically rolled back.
 
-Vì vậy cleanup phải xử lý **cả infrastructure lifetime và fixture state**. Nếu mục tiêu là transaction/event, kết quả commit phải được kiểm chứng trước rồi mới dọn; không được dựa vào “container sau cùng sẽ dừng” để bỏ qua các assertion dữ liệu.
+Cleanup must therefore handle **both infrastructure lifetimes and fixture state**. When testing transactions/events, verify commit outcomes first and clean up afterward; never rely on "the container will eventually stop" to skip data assertions.
 
-## 5. Dọn database: rollback test khác cleanup sau commit
+## 5. Cleaning Up the Database: Test Rollback Differs from Post-Commit Cleanup
 
-Một test `@Transactional` do Spring TestContext quản lý thường **rollback cuối test**. Điều đó tiện cho test repository thuần, nhưng không bao phủ mọi trường hợp: service có `REQUIRES_NEW`, một test `@Commit`, một callback async hoặc một `Scenario` có transaction riêng có thể để lại dữ liệu đã commit.
+A `@Transactional` test managed by Spring TestContext typically **rolls back at the end of the test**. That is handy for pure repository tests, yet does not cover every case: services using `REQUIRES_NEW`, `@Commit` tests, async callbacks, or `Scenario`s with separate transactions can leave committed data behind.
 
-| Kịch bản | Dữ liệu có tự rollback theo test transaction? | Hướng cleanup |
+| Scenario | Does data auto-roll back with the test transaction? | Cleanup approach |
 | --- | --- | --- |
-| `@Test @Transactional` ghi SQL bằng cùng transaction | **Thường có** | Rollback mặc định, nhưng verify constraint/flush phù hợp |
-| Test **không** có `@Transactional`, gọi service `@Transactional` | **Không**; service thường commit khi return | Xóa bằng fixture key, `@Sql` hoặc database/schema riêng |
-| Test `@Commit` hoặc `TestTransaction.flagForCommit()` | **Không** với phần đã commit | Cleanup ở transaction độc lập sau assertion |
-| Listener `@TransactionalEventListener(AFTER_COMMIT)` ghi DB | Không thể giả định bị rollback cùng test | Chờ xử lý hoàn tất, xóa record của listener |
-| `Scenario.stimulate(...)` | Stimulus chạy transaction mới, **không bị rollback bởi transaction bao ngoài** | `Scenario.andCleanup(...)` hoặc teardown tường minh |
+| `@Test @Transactional` running SQL in the same transaction | **Usually yes** | Default rollback, though flush/verify constraints properly |
+| Test **without** `@Transactional` calling a `@Transactional` service | **No**; service normally commits upon return | Delete by fixture key, `@Sql`, or separate database/schema |
+| `@Commit` test or `TestTransaction.flagForCommit()` | **No** for committed changes | Clean up in an independent transaction after assertions |
+| `@TransactionalEventListener(AFTER_COMMIT)` listener writing DB | Cannot assume rollback with the test | Wait for processing to finish; delete listener rows |
+| `Scenario.stimulate(...)` | Stimulus runs in a new transaction, **not rolled back by outer transaction** | `Scenario.andCleanup(...)` or explicit teardown |
 
-### Ví dụ dọn bằng @Sql sau method
+### Example cleanup with @Sql after the method
 
-Giả sử bảng `orders` có cột `fixture_key` và `order_notifications` có foreign key trỏ `orders.id`. Mỗi test tạo key bắt đầu bằng `TEST012-`, tách khỏi dữ liệu nền. Có thể dùng:
+Suppose the `orders` table has a `fixture_key` column and `order_notifications` has a foreign key referencing `orders.id`. Each test generates keys prefixed with `TEST012-`, isolated from baseline data. You can use:
 
 ```java
-// Đặt trên test class hoặc đúng test method cần cleanup.
+// Place on the test class or specific test method needing cleanup.
 @Sql(
     scripts = "classpath:/sql/cleanup-orders-test012.sql",
     executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD,
@@ -367,11 +367,11 @@ Giả sử bảng `orders` có cột `fixture_key` và `order_notifications` có
 )
 @Test
 void commitsAnOrderAndChecksAfterCommitDelivery() {
-    // Gọi service, chờ listener, assert DB đã commit.
+    // Call service, wait for listener, assert committed DB.
 }
 ```
 
-Nội dung script (ví dụ nằm ở `src/test/resources/sql/cleanup-orders-test012.sql`):
+Script content (e.g., at `src/test/resources/sql/cleanup-orders-test012.sql`):
 
 ```sql
 DELETE FROM order_notifications
@@ -383,32 +383,32 @@ DELETE FROM orders
  WHERE fixture_key LIKE 'TEST012-%';
 ```
 
-Mảnh này giả định các bảng/cột có thật, đã có `DataSource`/`PlatformTransactionManager` phù hợp và `@SqlConfig`/`Sql` được import từ `org.springframework.test.context.jdbc`. `TransactionMode.ISOLATED` chạy script trong **transaction riêng được commit**, thích hợp khi cần dọn bản ghi đã commit; không dùng tùy tiện trên database chia sẻ/production.
+This snippet assumes the tables/columns exist, `DataSource`/`PlatformTransactionManager` are present, and `@SqlConfig`/`Sql` are imported from `org.springframework.test.context.jdbc`. `TransactionMode.ISOLATED` runs the script in a **dedicated committed transaction**, suited for cleaning up committed records; never run it carelessly against shared/production databases.
 
-**Không xóa cả bảng bằng `DELETE FROM orders` nếu nhiều bài test chạy song song hoặc database chứa fixture của nhóm khác.** Dùng **khóa fixture riêng**, schema riêng, hoặc container/database riêng để phân tách.
+**Never wipe the entire table with `DELETE FROM orders` if tests run in parallel or the database holds fixtures from other groups.** Use **distinct fixture keys**, separate schemas, or separate containers/databases for isolation.
 
-### @AfterEach có nằm trong transaction test không?
+### Does @AfterEach run inside the test transaction?
 
-Với test method có `@Transactional`, Spring TestContext thường chạy JUnit `@BeforeEach` và `@AfterEach` **bên trong test-managed transaction**. Nếu `@AfterEach` tự xóa dữ liệu vừa được commit bởi transaction **khác**, lệnh xóa ấy có thể bị rollback khi test transaction kết thúc – và bản ghi vẫn còn. Với test `@Transactional`, `@AfterTransaction` (nếu phù hợp) chạy **sau** khi test transaction kết thúc và có thể dùng để quan sát/cleanup bằng transaction độc lập. <https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html>
+For `@Transactional` test methods, Spring TestContext normally runs JUnit `@BeforeEach` and `@AfterEach` **inside the test-managed transaction**. If `@AfterEach` deletes data committed by a **different** transaction, those delete statements can be rolled back when the test transaction ends — leaving the rows intact. For `@Transactional` tests, `@AfterTransaction` (when appropriate) runs **after** the test transaction finishes and can inspect or clean up using an independent transaction. <https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html>
 
-Đặc biệt với JPA/Hibernate, nếu test chỉ `save(...)` rồi để test-managed transaction tự rollback, một số constraint và listener mapping có thể chưa được thực thi cho tới `flush()`. Dùng `entityManager.flush()` khi muốn phát hiện lỗi SQL/constraint trong chính phép kiểm tra, không suy từ “không ném exception trước rollback” rằng mapping đã đúng.
+Specifically with JPA/Hibernate, if a test merely calls `save(...)` and lets the test-managed transaction roll back, some constraints and mapping listeners may not fire until `flush()`. Call `entityManager.flush()` to catch SQL/constraint errors during the test itself rather than assuming "no exception before rollback" proves the mapping is valid.
 
-### Cleanup phải chạy cả khi assertion fail
+### Cleanup must run even when assertions fail
 
-Một test có thể ném exception sau khi service đã commit. Khi test dùng cleanup thủ công, hãy đặt nó trong `try/finally` hoặc cấu hình `@Sql(AFTER_TEST_METHOD)`, thay vì đặt lệnh xóa **cuối method sau mọi assertion**; nếu assertion fail trước đó, lệnh xóa sẽ không bao giờ chạy.
+A test can throw an assertion error after the service has already committed. When using manual cleanup, put it in `try/finally` or configure `@Sql(AFTER_TEST_METHOD)`, rather than placing delete statements **at the end of the method after assertions**; if an earlier assertion fails, the deletes never execute.
 
-## 6. Scenario: cleanup dữ liệu do event transaction tạo ra
+## 6. Scenario: Cleaning Up Data Created by Event Transactions
 
-Spring Modulith `Scenario` được thiết kế cho test sự kiện và thay đổi trạng thái bất đồng bộ. `Scenario.publish(...)`/`stimulate(...)` tạo **transaction callback mới** để event được giao cho transactional listeners, **kể cả khi test bên ngoài có transaction**. Dữ liệu từ stimulus **không được rollback cùng test transaction**, nên tài liệu Spring Modulith cung cấp `andCleanup(...)`. <https://docs.spring.io/spring-modulith/reference/testing.html>
+Spring Modulith `Scenario` is designed for event and asynchronous state-change testing. `Scenario.publish(...)`/`stimulate(...)` starts a **new transaction callback** so events reach transactional listeners, **even when an outer test transaction exists**. Data from the stimulus **is not rolled back with the test transaction**, which is why Spring Modulith documentation provides `andCleanup(...)`. <https://docs.spring.io/spring-modulith/reference/testing.html>
 
-Ví dụ giả định module `orders` có:
+Suppose the `orders` module has:
 
-- `OrderOperations.place(String fixtureKey)` ghi một `orders` row rồi publish `OrderPlaced(fixtureKey, …)`.
-- Một listener cập nhật projection `order_notifications` sau commit.
-- Bean `JdbcTemplate` có thể query hai bảng để kiểm tra trạng thái.
+- `OrderOperations.place(String fixtureKey)` inserts an `orders` row and publishes `OrderPlaced(fixtureKey, ...)`.
+- A listener updates the `order_notifications` projection after commit.
+- A `JdbcTemplate` bean can query both tables to verify state.
 
 ```java
-// Mảnh method trong một @ApplicationModuleTest có bean orders và jdbc.
+// Method fragment inside an @ApplicationModuleTest with orders and jdbc beans.
 @Test
 void cleansScenarioDataAfterEventProcessing(Scenario scenario) {
     String fixtureKey = "TEST012-ORDER-42";
@@ -434,31 +434,31 @@ void cleansScenarioDataAfterEventProcessing(Scenario scenario) {
 }
 ```
 
-Đoạn này là **mảnh JUnit kiểm thử**, không phải code độc lập: cần `Scenario`, `@Test`, AssertJ, bean `OrderOperations orders`, `JdbcTemplate jdbc`, schema/transaction setup và listener của module đang được bootstrap. Khi dùng `STANDALONE`, listener phải thuộc **chính module đang nạp** hoặc test phải lựa chọn phạm vi phù hợp; chỉ có event class trên classpath không đủ để bootstrap consumer.
+This is a **JUnit test fragment**, not standalone code: it needs `Scenario`, `@Test`, AssertJ, `OrderOperations orders`, `JdbcTemplate jdbc`, schema/transaction setup, and the bootstrapped module's listener. Under `STANDALONE`, the listener must belong to **the loaded module itself** or the test must choose a broader scope; having the event class on the classpath alone does not bootstrap external consumers.
 
-**Lý do `andCleanup(...)` đáng dùng:** callback được đăng ký để chạy **sau khi Scenario hoàn tất, dù kết quả thành công hay lỗi**. Nó phù hợp với dữ liệu đã commit do stimulus và listener. Hãy xóa **bản ghi phụ thuộc trước, bản ghi gốc sau**, hoặc dùng cascade khi schema cho phép. Không gọi cleanup quá sớm khi listener vẫn đang viết DB; điểm chờ phải phản ánh **side effect cuối cùng** mà test cần.
+**Why `andCleanup(...)` is worth using:** the callback is registered to execute **after the Scenario completes, regardless of success or failure**. It matches data committed by both the stimulus and listeners. Delete **dependent rows first, root rows second**, or use cascades where the schema allows. Do not run cleanup too early while a listener is still writing to the DB; the wait condition must reflect the **final side effect** the test cares about.
 
-### Không gộp “event đã phát” với “consumer đã hoàn tất”
+### Do not equate "event published" with "consumer finished"
 
-`PublishedEvents` có thể ghi nhận producer gọi `ApplicationEventPublisher.publishEvent(...)`, nhưng nó **không chứng minh** consumer bất đồng bộ đã ghi projection hoặc email đã được gửi. Nếu chỉ dùng `PublishedEvents` rồi xóa ngay database fixture, listener còn chạy có thể gặp `EntityNotFound` hoặc tạo dữ liệu mới **sau khi cleanup**.
+`PublishedEvents` records that the producer called `ApplicationEventPublisher.publishEvent(...)`, yet **does not prove** an asynchronous consumer updated projections or sent emails. If you use `PublishedEvents` and immediately wipe database fixtures, a still-running listener can hit `EntityNotFound` or insert rows **after cleanup**.
 
-Khi cần dọn tài nguyên event:
+When cleaning up event resources:
 
-1. Chờ **đúng trạng thái nghiệp vụ** bằng `Scenario` hoặc cơ chế await có timeout.
-2. Kiểm tra kết quả.
-3. Cleanup bản ghi publication/projection thuộc test **theo ownership**.
-4. Không xóa dữ liệu registry của bài test khác, không giả định broker message tự biến mất khi DB rollback.
+1. Wait for the **intended business state** using `Scenario` or an await utility with timeouts.
+2. Verify the outcome.
+3. Clean up test-owned publication/projection rows **by ownership**.
+4. Never delete another test's registry rows, and never assume broker messages vanish when a DB rolls back.
 
-## 7. Dọn state giữa các method: fake, mock và queue không tự biến mất
+## 7. Cleaning State Between Methods: Fakes, Mocks, and Queues Do Not Vanish Automatically
 
-Một `@TestConfiguration` thường khai báo bean singleton. Nếu bean ấy là fake giữ danh sách request, lịch sử email hoặc sequence ID, Spring **có thể reuse nó giữa các test methods** cùng context. Bean `destroyMethod` chỉ chạy lúc context đóng, quá muộn để cô lập dữ liệu **giữa hai method**.
+A `@TestConfiguration` typically declares singleton beans. If that bean is a fake holding a request list, email history, or ID sequence, Spring **can reuse it across test methods** sharing the context. Bean `destroyMethod` runs only when the context closes — far too late to isolate data **between two methods**.
 
-### Fake tự định nghĩa phải có thao tác reset rõ ràng
+### Custom fakes must provide an explicit reset operation
 
-Ví dụ cổng `NotificationGateway` nằm ngoài module đang test; bean fake lưu lịch sử message:
+Suppose the `NotificationGateway` port lies outside the module under test; a fake bean records message history:
 
 ```java
-// Các khai báo đặt trong một test class hoặc test source file phù hợp.
+// Declarations placed inside a test class or appropriate test source file.
 interface NotificationGateway {
     void send(String recipient, String message);
 }
@@ -492,7 +492,7 @@ static class NotificationFixture {
 }
 ```
 
-Trong test:
+In the test:
 
 ```java
 @Autowired
@@ -505,41 +505,41 @@ void resetNotificationHistory() {
 
 @Test
 void recordsExactlyOneNotification() {
-    // Gọi use case thật của module với fake NotificationGateway.
-    // Kiểm tra notifications.snapshot() có đúng một message mong muốn.
+    // Call the module's real use case with the fake NotificationGateway.
+    // Verify notifications.snapshot() has the exact expected message.
 }
 ```
 
-Đây là **mảnh minh họa**, cần import `List`, `ArrayList`, `@Bean`, `@TestConfiguration` và JUnit tương ứng; nếu module đã có bean `NotificationGateway` thật, phải **chủ đích override** bằng `@TestBean`/`@MockitoBean` hoặc cấu hình bean candidate phù hợp, không chỉ thêm bean cùng kiểu. Khi dùng `STANDALONE` và interface ở module phụ thuộc không được bootstrap, fake có thể là bean duy nhất.
+This is an **illustrative fragment**, needing imports for `List`, `ArrayList`, `@Bean`, `@TestConfiguration`, and JUnit; if the module already has a real `NotificationGateway` bean, you must **intentionally override** it with `@TestBean`/`@MockitoBean` or configure candidate selection rather than merely adding a second bean of the same type. In `STANDALONE` when the dependent module's interface is not bootstrapped, the fake can serve as the sole bean.
 
-### Mock reset không thay fake reset
+### Mock resets do not replace fake resets
 
-`@MockitoBean` của Spring Framework có cơ chế reset Mockito mock theo TestContext lifecycle (thông thường sau test method). Điều đó **không áp dụng** cho danh sách trong `RecordingNotificationGateway`, mock HTTP server, database hoặc file tạm. Một `@AfterEach` xóa Mockito interactions cũng không xóa database row.
+Spring Framework's `@MockitoBean` includes TestContext lifecycle reset support for Mockito mocks (normally after each test method). That **does not apply** to lists inside `RecordingNotificationGateway`, mock HTTP servers, databases, or temporary files. An `@AfterEach` clearing Mockito interactions does not delete database rows either.
 
-### Đặc biệt với MockWebServer queue
+### Specifically for MockWebServer queues
 
-`MockWebServer.enqueue(...)` xếp response theo thứ tự; `takeRequest(...)` lấy request từ queue. Nếu method A enqueue hai response nhưng chỉ tạo một request, response dư có thể được method B tiêu thụ. Một `@AfterEach` chỉ gọi `takeRequest(...)` để “dọn cho sạch” cũng có thể đợi vô ích hoặc ăn mất request mà assertion cần đọc.
+`MockWebServer.enqueue(...)` queues responses in order; `takeRequest(...)` pulls requests from the queue. If method A enqueues two responses yet sends only one request, the extra response can be consumed by method B. An `@AfterEach` blindly calling `takeRequest(...)` to "drain cleanly" can block uselessly or consume a request an assertion needed.
 
-Hướng đáng tin cậy:
+Reliable approach:
 
-- Mỗi method **enqueue đúng số response** cho số request dự kiến.
-- Assert **đủ số request**, kiểm tra method/path/body và không để response dư.
-- Khi có retry hoặc request song song, dùng dispatcher/WireMock stub mapping theo request thay vì phụ thuộc queue thứ tự.
-- Không chạy song song test methods dùng chung mutable fake/server queue nếu chưa có isolation.
-- Nếu thật sự cần mỗi method một server khác, đổi thiết kế fixture sang **mỗi method tự tạo bằng JUnit extension/try-finally** và bảo đảm client cũng được tạo lại theo server, thay vì giữ Spring singleton client có base URL cũ.
+- Each method **enqueues the exact number of responses** for expected requests.
+- Assert **the exact number of requests**, inspecting method/path/body and leaving zero leftover responses.
+- With retries or concurrent requests, use a dispatcher/WireMock request-matching stubs instead of relying on queue order.
+- Never run test methods sharing a mutable fake/server queue in parallel without isolation.
+- If every method truly needs a separate server, change the fixture to **per-method creation via a JUnit extension/`try-finally`** and ensure clients are also recreated per server rather than keeping a Spring singleton client bound to an old base URL.
 
-**Dọn trạng thái per-method và đóng server theo context là hai thao tác khác nhau**. Làm cả hai đúng mới tránh test-order dependence.
+**Per-method state reset and context-scoped server shutdown are two different operations.** Getting both right prevents test-order dependence.
 
-## 8. Thread pool, file tạm và cấu hình JVM toàn cục
+## 8. Thread Pools, Temporary Files, and Global JVM Settings
 
-Không phải tài nguyên test nào cũng là database hay server. Một `@TestConfiguration` có thể tạo `ExecutorService` cho event async, hoặc một bean xuất dữ liệu ra thư mục tạm.
+Not every test resource is a database or server. A `@TestConfiguration` may create an `ExecutorService` for async events, or a bean may export files to a temporary directory.
 
-### Dừng executor: shutdown không bảo đảm task đã hoàn tất
+### Stopping executors: shutdown() does not guarantee tasks finished
 
-Nếu chỉ gọi `executor.shutdown()` khi context đóng, các task đã được submit vẫn có thể đang chạy, ghi database **sau khi test cleanup**, hoặc giữ thread làm JVM chậm thoát. Một wrapper test-only có thể chờ có giới hạn:
+Calling only `executor.shutdown()` when the context closes can leave already-submitted tasks running, writing to the database **after test cleanup**, or keeping threads alive that delay JVM exit. A test-only wrapper can await termination with a bound:
 
 ```java
-// Đặt trong test source set, dùng Java 17+.
+// Placed in test source set, using Java 17+.
 final class ManagedTestExecutor implements AutoCloseable {
 
     private final ExecutorService executor =
@@ -564,7 +564,7 @@ final class ManagedTestExecutor implements AutoCloseable {
 }
 ```
 
-Đăng ký vào Spring context:
+Register in the Spring context:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -577,7 +577,7 @@ static class AsyncFixture {
 }
 ```
 
-Khi một test cần bảo đảm side effect đã hoàn tất, hãy chờ **trong chính test method**:
+When a test must ensure side effects completed, wait **inside the test method itself**:
 
 ```java
 Future<?> task = testExecutor.submit(
@@ -587,9 +587,9 @@ task.get(2, TimeUnit.SECONDS);
 assertThat(resultStore.exists("TEST012-ASYNC-01")).isTrue();
 ```
 
-Đây là mảnh test giả định có bean `resultStore` và `testExecutor`, cần import `ExecutorService`, `Executors`, `Future`, `TimeUnit`, `InterruptedException` và JUnit/AssertJ phù hợp. **`close()` khi context đóng không thể thay chờ completion khi test còn đang assert/cleanup**.
+This is a test fragment assuming `resultStore` and `testExecutor` beans exist, needing `ExecutorService`, `Executors`, `Future`, `TimeUnit`, `InterruptedException`, and JUnit/AssertJ imports. **`close()` on context shutdown cannot substitute for awaiting completion while the test is still asserting/cleaning up.**
 
-### File/thư mục tạm: ưu tiên @TempDir
+### Temporary files/directories: prefer @TempDir
 
 ```java
 @Test
@@ -604,11 +604,11 @@ void writesExportOnlyInsideTestTempDir(@TempDir Path tempDir)
 }
 ```
 
-JUnit Jupiter `@TempDir` tạo và dọn temp directory theo cơ chế của JUnit, mặc định không cần viết `Files.walk(...)` để xóa thủ công. Nếu **đưa path ấy vào singleton bean được cache**, cần nhớ path có thể bị JUnit xóa **sau method** trong khi bean vẫn giữ đường dẫn cũ; hãy tạo path/bean lại đúng vòng đời hoặc truyền path theo từng lời gọi thay vì lưu ở singleton.
+JUnit Jupiter's `@TempDir` creates and deletes temporary directories automatically via JUnit's lifecycle without manual `Files.walk(...)` cleanup. If you **inject that path into a cached singleton bean**, remember JUnit can delete the directory **after the method** while the bean retains the stale path; recreate paths/beans per matching lifecycle or pass paths per invocation instead of caching them in singletons.
 
-### Không để lại System properties và ThreadLocal
+### Do not leave System properties and ThreadLocals behind
 
-Một test đổi `System.setProperty("shop.feature.enabled", "true")` làm thay đổi **cả JVM**, gây rò cấu hình sang các test khác. Nếu bắt buộc đổi, phải khôi phục giá trị cũ kể cả khi exception:
+A test calling `System.setProperty("shop.feature.enabled", "true")` mutates **the entire JVM**, leaking configuration into other tests. When unavoidable, restore the previous value even on exceptions:
 
 ```java
 String key = "shop.feature.enabled";
@@ -616,7 +616,7 @@ String previous = System.getProperty(key);
 
 try {
     System.setProperty(key, "true");
-    // Chạy phần code thuần cần giá trị này.
+    // Run pure code needing this value.
 } finally {
     if (previous == null) {
         System.clearProperty(key);
@@ -626,24 +626,24 @@ try {
 }
 ```
 
-Tốt hơn, với Spring context hãy dùng `@TestPropertySource`/profile/`DynamicPropertySource` thay vì sửa global JVM properties. Các ThreadLocal như MDC/security context cần được clear/restore bởi đúng test/framework owner; không nên chỉnh default timezone, locale hoặc static singleton toàn JVM rồi hy vọng `@DirtiesContext` sẽ sửa được.
+Better yet, for Spring contexts use `@TestPropertySource`/profiles/`DynamicPropertySource` instead of mutating global JVM properties. `ThreadLocal`s such as MDC or security contexts must be cleared/restored by their test/framework owner; never mutate JVM-wide default timezones, locales, or static singletons hoping `@DirtiesContext` will undo them.
 
-## 9. Kiểm chứng cleanup trong CI, không chỉ gọi teardown
+## 9. Verifying Cleanup in CI, Not Just Calling Teardown
 
-Một cleanup tốt phải được **quan sát và kiểm tra**, không phải chỉ ghi `@AfterEach` cho có. Với `SPRING_MODULITH_VERIFICATION_TESTING`, hãy tách quality gate thành **module architecture** và **runtime isolation**.
+Good cleanup must be **observable and verified**, not merely sprinkling `@AfterEach` for peace of mind. With `SPRING_MODULITH_VERIFICATION_TESTING`, split quality gates into **module architecture** and **runtime isolation**.
 
-| Phép kiểm tra | Assertion/quan sát | Lỗi phát hiện |
+| Verification | Assertion/observation | Bug caught |
 | --- | --- | --- |
-| Bean destruction | Test `AnnotationConfigApplicationContext` và `closeCount = 1` | Quên đăng ký `destroyMethod`/`close` |
-| HTTP server | Response/request được tiêu thụ đủ; port không bị hard-code | Response dư, test-order dependence |
-| Context cache | Chạy **hai class** dùng cấu hình tương đương trong một JVM; kiểm tra endpoint còn sống | Server dừng theo class nhưng context vẫn cache |
-| Testcontainers | Full suite không báo `Connection refused` khi chuyển class | Container lifetime không khớp DataSource/client |
-| Database | Query sau cleanup không còn `fixture_key` của test | Bản ghi commit tồn dư / `@AfterEach` rollback |
-| Event/Scenario | Sau state change, cleanup xóa projection và business row đúng scope | Async listener tạo row sau teardown |
-| Thread pool | Task awaited; executor close gọi đúng; không còn test threads mồ côi | Race/hanging JVM |
-| Architecture | `ApplicationModules.verify()` | Internal API import, vòng phụ thuộc, sai `allowedDependencies` |
+| Bean destruction | Test `AnnotationConfigApplicationContext` and `closeCount = 1` | Missing `destroyMethod`/`close` registration |
+| HTTP server | All responses/requests drained; ports never hard-coded | Leftover responses, test-order dependence |
+| Context cache | Run **two classes** with equivalent config in one JVM; check endpoint stays alive | Server stopped per class while context remains cached |
+| Testcontainers | Full suite reports zero `Connection refused` across classes | Container lifetime mismatched with DataSource/clients |
+| Database | Query after cleanup finds zero test `fixture_key` rows | Lingering committed rows / rolled-back `@AfterEach` |
+| Event/Scenario | After state change, cleanup removes projections and business rows properly | Async listener writing rows after teardown |
+| Thread pool | Tasks awaited; executor `close` invoked; no orphan test threads | Races/hanging JVMs |
+| Architecture | `ApplicationModules.verify()` | Internal API imports, dependency cycles, `allowedDependencies` violations |
 
-Một bài test kiến trúc **không cần database/broker**:
+An architectural test **needs no database/broker**:
 
 ```java
 package com.acme.shop;
@@ -660,52 +660,52 @@ class ArchitectureVerificationTest {
 }
 ```
 
-Một module test có thể chạy xanh dù dọn không sạch; một architecture test có thể xanh dù container leak. Vì vậy chạy **cả hai nhóm** là cần thiết.
+A module test can pass despite sloppy cleanup; an architecture test can pass despite container leaks. Running **both groups** is therefore essential.
 
-### Chẩn đoán theo dấu hiệu
+### Diagnosing by symptom
 
-| Dấu hiệu khi chạy suite | Cách tìm nguyên nhân trước |
+| Symptom during suite run | Where to look first |
 | --- | --- |
-| Test chạy riêng xanh, chạy chung `Connection refused` | So sánh lifecycle `@Container` với Spring context cache; endpoint đã dừng? |
-| Càng chạy nhiều test càng tăng thread/port | Có bean đóng bằng `destroyMethod`? Có external resource tự `new` không có teardown? |
-| Dữ liệu test trước xuất hiện ở test sau | `@Transactional` có thật sự bao transaction? Có commit/`REQUIRES_NEW`/`Scenario` không? |
-| Test consumer fail ngẫu nhiên sau cleanup | Listener async đã hoàn tất trước cleanup chưa? |
-| `@DirtiesContext` giúp hết lỗi nhưng suite rất chậm | Có thể reset singleton fake/request journal thay vì tạo lại toàn context? |
-| Lỗi chỉ khi test chạy song song | Có dùng chung response queue, fixture key, schema, consumer group hoặc mutable fake? |
+| Test passes alone, fails together with `Connection refused` | Compare `@Container` lifecycle against Spring context cache; did an endpoint stop? |
+| Thread/port usage climbs as more tests run | Do beans close via `destroyMethod`? Are external resources manually `new`ed without teardown? |
+| Previous test's data shows up in the next test | Does `@Transactional` truly wrap the transaction? Are there commits/`REQUIRES_NEW`/`Scenario`? |
+| Consumer test flakes after cleanup | Did the async listener finish before cleanup ran? |
+| `@DirtiesContext` fixes failures but suite crawls | Can singleton fakes/request journals be reset instead of rebuilding the whole context? |
+| Failures happen only when running tests in parallel | Shared response queues, fixture keys, schemas, consumer groups, or mutable fakes? |
 
-### Gợi ý quality gate CI
+### Suggested CI quality gate
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ArchitectureVerificationTest"]
-    ARCH --> A{"verify() đạt?"}
-    A -->|"Không"| STOP["Chặn merge"]
-    A -->|"Có"| MOD["Module tests + @TestConfiguration"]
-    MOD --> B{"Logic/event và reset fixture đúng?"}
-    B -->|"Không"| STOP
-    B -->|"Có"| FULL["DB/HTTP/broker integration suite"]
-    FULL --> C{"Commit, cleanup, lifecycle đạt?"}
-    C -->|"Không"| STOP
-    C -->|"Có"| PASS["Quality gate PASS"]
+    ARCH --> A{"verify() passes?"}
+    A -->|"No"| STOP["Block merge"]
+    A -->|"Yes"| MOD["Module tests + @TestConfiguration"]
+    MOD --> B{"Logic/events and fixture resets valid?"}
+    B -->|"No"| STOP
+    B -->|"Yes"| FULL["DB/HTTP/broker integration suite"]
+    FULL --> C{"Commits, cleanup, lifecycles valid?"}
+    C -->|"No"| STOP
+    C -->|"Yes"| PASS["Quality gate PASS"]
 ```
 
-Trong CI, chạy cả **test method độc lập** và **full suite cùng JVM** để dễ lộ context-cache/lifecycle bugs. Một nhóm test có thể dùng thứ tự khác nhau hoặc chạy song song có kiểm soát để phát hiện chia sẻ state, nhưng đừng bật parallelism mà các fixture chưa được thiết kế cho nó.
+In CI, run both **isolated test methods** and the **full suite in one JVM** to surface context-cache/lifecycle bugs. A test group can run in varied order or controlled parallelism to catch shared state, though never enable parallelism before fixtures are designed for it.
 
-Lệnh wrapper chỉ minh họa khi dự án đã gắn integration suites vào build:
+Wrapper commands are illustrative when the project wires integration suites into the build:
 
 ```bash
 ./mvnw verify
-# hoặc
+# or
 ./gradlew check
 ```
 
-**Không mặc định** các lệnh trên đã chạy mọi integration test: Maven Failsafe và Gradle test suites/tasks phải được cấu hình phù hợp. Trong bước biên soạn STEP 4 này **không chạy Gradle, Maven, Python, Docker hoặc vòng STEP 6 QA chuyên môn**.
+**Do not assume** these commands automatically run all integration tests: Maven Failsafe and Gradle test suites/tasks must be configured appropriately. During this STEP 4 authoring phase, **Gradle, Maven, Python, Docker, or specialized STEP 6 QA rounds are not executed**.
 
-## 10. Bài thực hành, đáp án và checklist
+## 10. Practice Exercise, Answers, and Checklist
 
-### Tình huống
+### Scenario
 
-Module `orders` dùng Spring JDBC, publish `OrderPlaced`, còn một test đặt:
+The `orders` module uses Spring JDBC, publishes `OrderPlaced`, and a test states:
 
 ```java
 @Testcontainers
@@ -733,55 +733,55 @@ class OrdersCleanupProblemTest {
 }
 ```
 
-Đây là **mảnh test giả định** có `OrderOperations orders` và `JdbcTemplate jdbc` được inject, migration cho bảng `orders` và imports tương ứng.
+This is a **hypothetical test fragment** assuming `OrderOperations orders` and `JdbcTemplate jdbc` are injected, with migrations for the `orders` table and corresponding imports.
 
-### Câu hỏi kiểm tra
+### Review Questions
 
-1. Sau khi JUnit chạy xong **test class** trên, container và Spring `ApplicationContext` chắc chắn cùng đóng một lúc không?
-2. Nếu test class thứ hai reuse context nhưng tạo container mới ở port khác, nguyên nhân của `Connection refused` là gì?
-3. Có thể thay `@Container` bằng `@Bean @ServiceConnection` theo vòng đời context không? Cần dependency nào?
-4. Nếu `orders.place(...)` tự commit, có thể dựa vào rollback mặc định của JUnit để dọn row không?
-5. Vì sao cleanup bằng `@AfterEach` có thể vô ích khi method có `@Transactional` nhưng row đã commit bởi transaction khác?
-6. Trong `Scenario.stimulate(...)`, tại sao cần `andCleanup(...)` ngay cả khi test method `@Transactional`?
-7. Khi listener sau commit chạy async, nên chờ tới điều kiện nào trước khi xóa bản ghi?
-8. Một bean `MockWebServer` được tạo bằng `@Bean(initMethod="start", destroyMethod="shutdown")` có nên bị `@AfterEach` shutdown không?
-9. Nếu `@TestConfiguration` tạo `ExecutorService`, `shutdown()` có chứng minh mọi task đã xong không?
-10. Vì sao `ApplicationModules.verify()` phải chạy dù tất cả cleanup tests đều xanh?
+1. After JUnit finishes running the **test class** above, are the container and Spring `ApplicationContext` guaranteed to close together?
+2. If a second test class reuses the context yet starts a new container on a different port, what causes `Connection refused`?
+3. Can `@Container` be replaced by `@Bean @ServiceConnection` tied to context lifecycle? Which dependency is needed?
+4. If `orders.place(...)` commits on its own, can you rely on JUnit's default rollback to remove the row?
+5. Why can `@AfterEach` cleanup be ineffective when the test method is `@Transactional` yet rows were committed by another transaction?
+6. In `Scenario.stimulate(...)`, why is `andCleanup(...)` needed even when the test method is `@Transactional`?
+7. When a post-commit listener runs asynchronously, which condition should you await before deleting rows?
+8. Should a `MockWebServer` bean created via `@Bean(initMethod="start", destroyMethod="shutdown")` be shut down in `@AfterEach`?
+9. If `@TestConfiguration` creates an `ExecutorService`, does `shutdown()` prove all tasks have finished?
+10. Why must `ApplicationModules.verify()` run even when every cleanup test passes?
 
-### Đáp án giải thích
+### Answers and Explanations
 
-1. **Không.** `@Container static` do JUnit quản lý theo class; context Spring có thể tiếp tục được cache.
-2. `DataSource` có thể giữ JDBC URL/port của container **đã dừng**, dù supplier của test khác trả URL mới; bean không tự refresh.
-3. **Có** với Spring Boot/Testcontainers tích hợp và `spring-boot-testcontainers` + driver/connector phù hợp. Spring Boot quản lý start/stop của Container bean; không dùng thêm JUnit `@Container` lên cùng bean.
-4. **Không.** Test không có test-level `@Transactional`; transaction của service có thể đã commit và cần cleanup thực.
-5. `@AfterEach` chạy trong test-managed transaction; lệnh cleanup có thể bị rollback cùng transaction test, còn dữ liệu đã commit ở transaction riêng vẫn còn.
-6. `Scenario` thực thi stimulus trong transaction callback mới để phục vụ transactional listeners; thay đổi DB của stimulus không bị rollback theo transaction ngoài.
-7. **Đợi side effect cuối cùng** (projection/status/database row hoặc event quan sát đủ điều kiện) với timeout, không chỉ đợi publisher gọi `publishEvent`.
-8. **Không.** Server thuộc Spring context và cần sống cho các test methods dùng chung context; Spring gọi `shutdown()` khi context đóng.
-9. **Không.** `shutdown()` ngăn nhận task mới nhưng task đã submit có thể vẫn chạy; cần await completion hoặc timeout rồi xử lý hủy.
-10. Vì cleanup nói về runtime isolation; `verify()` nói về **module dependency graph, internal API và giới hạn phụ thuộc**, hai nghĩa vụ độc lập.
+1. **No.** `@Container static` is managed by JUnit per class; the Spring context can stay cached.
+2. `DataSource` can hold the JDBC URL/port of the **already-stopped** container even if another test's supplier returns a new URL; the bean does not auto-refresh.
+3. **Yes**, with Spring Boot/Testcontainers integration and `spring-boot-testcontainers` + appropriate drivers/connectors. Spring Boot manages starting/stopping the `Container` bean; do not also attach JUnit's `@Container` to that same bean.
+4. **No.** The test has no test-level `@Transactional`; the service's transaction may have committed and requires real cleanup.
+5. `@AfterEach` runs inside the test-managed transaction; cleanup deletes can roll back along with the test transaction, leaving rows committed by a separate transaction intact.
+6. `Scenario` runs the stimulus in a new transaction callback to serve transactional listeners; DB changes from the stimulus are not rolled back by the outer transaction.
+7. **Wait for the final side effect** (projection/status/database row or matching observable event) with a timeout, not merely for the publisher to call `publishEvent`.
+8. **No.** The server belongs to the Spring context and must stay alive for test methods sharing that context; Spring calls `shutdown()` when the context closes.
+9. **No.** `shutdown()` stops accepting new tasks while already-submitted tasks may still run; await completion or timeout and handle cancellation.
+10. Because cleanup addresses runtime isolation; `verify()` addresses **module dependency graphs, internal APIs, and dependency limits** — two independent responsibilities.
 
-### Checklist trước khi merge
+### Pre-Merge Checklist
 
-- [ ] Đã chỉ rõ ai tạo tài nguyên và ai đóng nó: Spring, JUnit, Testcontainers hay test method.
-- [ ] Bean test-only có `destroyMethod`/`close()` phù hợp; không đóng ở `@AfterEach` nếu context còn cache.
-- [ ] `@Container` của JUnit và `Container` bean của Spring Boot không cùng quản lý một instance.
-- [ ] HTTP stub response/request queue và Mockito/fake state được dọn đúng giữa test methods.
-- [ ] Test database đã commit có cleanup theo fixture key hoặc database/schema isolation.
-- [ ] Test transaction rollback được phân biệt với service transaction, `REQUIRES_NEW` và `Scenario` transaction.
-- [ ] Event consumer async được chờ tới khi side effect hoàn tất rồi mới cleanup.
-- [ ] File tạm, thread pool, System properties và ThreadLocal không rò ra test khác.
-- [ ] `@DirtiesContext` chỉ dùng khi context thật sự bị thay đổi/không thể reset an toàn.
-- [ ] Có kiểm tra sau cleanup; full suite cùng JVM không lệ thuộc thứ tự chạy.
-- [ ] `ApplicationModules.of(...).verify()` vẫn là gate riêng trong CI.
+- [ ] Clearly identified who creates and closes each resource: Spring, JUnit, Testcontainers, or the test method.
+- [ ] Test-only beans have proper `destroyMethod`/`close()`; not closed in `@AfterEach` while the context stays cached.
+- [ ] JUnit `@Container` and Spring Boot `Container` beans never double-manage the same instance.
+- [ ] HTTP stub response/request queues and Mockito/fake state are cleared properly between test methods.
+- [ ] Committed database tests clean up by fixture key or use database/schema isolation.
+- [ ] Test transaction rollbacks are distinguished from service transactions, `REQUIRES_NEW`, and `Scenario` transactions.
+- [ ] Async event consumers are awaited until side effects complete before running cleanup.
+- [ ] Temporary files, thread pools, System properties, and ThreadLocals do not leak across tests.
+- [ ] `@DirtiesContext` is used only when the context is genuinely mutated and cannot be safely reset.
+- [ ] Post-cleanup verification exists; running the full suite in one JVM has no order dependence.
+- [ ] `ApplicationModules.of(...).verify()` remains a separate gate in CI.
 
-**Ghi nhớ:** cleanup đúng trong `@TestConfiguration` là **quản lý ownership theo vòng đời**, không phải thêm một `tearDown()` khổng lồ. **Infrastructure bean sống và chết cùng Spring context; state của từng ca kiểm thử được reset theo method; DB/event đã commit cần cleanup độc lập**. Giữ ba ranh giới đó rõ ràng giúp `@ApplicationModuleTest`, kiểm thử tích hợp và CI đáng tin cậy hơn.
+**Key takeaway:** proper cleanup in `@TestConfiguration` is **lifecycle-based ownership management**, not adding one giant `tearDown()`. **Infrastructure beans live and die with the Spring context; per-test state resets per method; committed DB/event data requires independent cleanup**. Keeping those three boundaries crisp makes `@ApplicationModuleTest`, integration tests, and CI far more trustworthy.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)
 - [Spring Framework — @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html)
-- [Spring Framework — @Bean lifecycle và destruction callbacks](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
+- [Spring Framework — @Bean lifecycle and destruction callbacks](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
 - [Spring Framework — Transactional Test Execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
 - [Spring Framework — @Sql script execution](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html)
 - [Spring Modulith — Testing Application Modules / Scenario](https://docs.spring.io/spring-modulith/reference/testing.html)

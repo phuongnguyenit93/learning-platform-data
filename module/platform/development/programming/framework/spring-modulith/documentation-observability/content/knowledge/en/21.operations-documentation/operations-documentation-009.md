@@ -1,8 +1,8 @@
-# Giữ tài liệu khớp cấu hình production
+# Keeping documentation aligned with production configuration
 
-## 1. Mục tiêu
+## 1. Goal
 
-Tài liệu vận hành phải phản ánh cấu hình mà ứng dụng Spring Boot thực sự sử dụng ở production, gồm property source, profile, secret reference, Actuator và revision triển khai.
+Operational documentation must reflect the configuration that the Spring Boot application actually uses in production, including property sources, profiles, secret references, Actuator, and deployment revision.
 
 ~~~yaml
 spring:
@@ -10,51 +10,51 @@ spring:
     active: prod
 ~~~
 
-Không kết luận file này là nguồn cấu hình cuối cùng: environment variables, JVM properties và command-line arguments có thể ghi đè giá trị trong file.
+Do not conclude this file is the final configuration source: environment variables, JVM properties, and command-line arguments can override values in the file.
 
-## 2. Ba lớp cấu hình cần được ghi nhận
+## 2. Three configuration layers to document
 
-| Lớp | Nội dung | Nguồn thường gặp | Câu hỏi cần trả lời |
+| Layer | Content | Common sources | Question to answer |
 | --- | --- | --- | --- |
-| **Declared configuration** | Default và cấu trúc property mà ứng dụng hỗ trợ | application.yaml, @ConfigurationProperties, metadata | Ứng dụng hiểu những property nào? |
-| **Deployed configuration** | Giá trị/nguồn được gắn vào workload của môi trường | Helm values, Deployment, ConfigMap, Secret reference | Release này định cung cấp cấu hình nào? |
-| **Effective configuration** | Giá trị Spring Environment và bean đã bind thực sự sử dụng | /actuator/env, /actuator/configprops, startup diagnostics | Instance đang chạy với giá trị nào và đến từ đâu? |
+| **Declared configuration** | Defaults and property structure supported by the application | `application.yaml`, `@ConfigurationProperties`, metadata | Which properties does the application understand? |
+| **Deployed configuration** | Values/sources attached to the environment workload | Helm values, Deployment, ConfigMap, Secret references | Which configuration does this release intend to supply? |
+| **Effective configuration** | Values actually used by Spring Environment and bound beans | `/actuator/env`, `/actuator/configprops`, startup diagnostics | Which value is the running instance using and where did it come from? |
 
-Tài liệu vận hành phải nối được cả ba lớp. Chỉ sao chép application.yaml vào wiki không đủ để mô tả production nếu deployment có override.
+Operational documentation must connect all three layers. Simply copying `application.yaml` into a wiki is insufficient to describe production if deployments apply overrides.
 
-Mỗi trang vận hành nên ghi service name, Spring Boot/Spring Modulith version, Java runtime, image digest, Git commit, Helm chart/deployment revision, profile active, thời điểm xác minh và team sở hữu cấu hình. Không dùng từ “latest” làm phiên bản duy nhất; người vận hành cần biết tài liệu đang mô tả binary và cấu hình của release nào.
+Every operational page should record service name, Spring Boot/Spring Modulith version, Java runtime, image digest, Git commit, Helm chart/deployment revision, active profiles, verification timestamp, and configuration owner team. Never use “latest” as the sole version; operators must know which release's binary and configuration the documentation describes.
 
-## 3. Hiểu thứ tự ưu tiên property của Spring Boot
+## 3. Understanding Spring Boot property precedence
 
-Spring Boot xây dựng Environment từ nhiều PropertySource. Nếu cùng một key có ở nhiều nguồn, nguồn có độ ưu tiên cao hơn sẽ quyết định giá trị cuối.
+Spring Boot builds the `Environment` from multiple `PropertySource` entries. If the same key exists in multiple sources, the higher-precedence source determines the final value.
 
-Ở mức khái quát, các nguồn thường gặp được sắp theo thứ tự ưu tiên tăng dần:
+At a high level, common sources are ordered by increasing precedence:
 
-1. Default properties đặt qua SpringApplication.
-2. @PropertySource trên configuration class.
-3. Config data như application.yaml, file profile và file được import.
-4. RandomValuePropertySource.
+1. Default properties set via `SpringApplication`.
+2. `@PropertySource` on configuration classes.
+3. Config data such as `application.yaml`, profile-specific files, and imported files.
+4. `RandomValuePropertySource`.
 5. OS environment variables.
-6. Java system properties (-D...).
-7. JNDI và servlet context/config parameters nếu ứng dụng chạy trong môi trường đó.
-8. SPRING_APPLICATION_JSON.
-9. Command-line arguments (--property=value).
-10. Test property sources trong test context.
+6. Java system properties (`-D...`).
+7. JNDI and servlet context/config parameters if the application runs in such an environment.
+8. `SPRING_APPLICATION_JSON`.
+9. Command-line arguments (`--property=value`).
+10. Test property sources in test contexts.
 
-Đây là bản rút gọn để định hướng điều tra; danh sách chính xác và chi tiết từng nhóm cần đối chiếu Spring Boot reference guide của phiên bản đang triển khai. Test property sources chỉ áp dụng cho test, không phải cấu hình production.
+This is a condensed list for guiding investigations; consult the Spring Boot reference guide for your deployed version for the exact order and details of each group. Test property sources apply only to tests, not production configuration.
 
-### 3.1. Thứ tự bên trong Config Data
+### 3.1. Ordering inside Config Data
 
-Các file config data thường được xử lý theo nhóm:
+Config data files are typically processed in groups:
 
-- File application đóng gói trong JAR.
-- File profile-specific đóng gói trong JAR.
-- File application ở ngoài JAR.
-- File profile-specific ở ngoài JAR.
+- Application files packaged inside the JAR.
+- Profile-specific files packaged inside the JAR.
+- Application files outside the JAR.
+- Profile-specific files outside the JAR.
 
-Các location group, spring.config.import, spring.config.location và spring.config.additional-location có thể thay đổi cách nhóm và ghi đè. Profile-specific files thường ghi đè file không gắn profile trong cùng quy tắc location; nếu nhiều profile active, quy tắc last-wins được áp dụng.
+Location groups, `spring.config.import`, `spring.config.location`, and `spring.config.additional-location` can alter grouping and overrides. Profile-specific files generally override non-profile files within the same location rule; if multiple profiles are active, a last-wins rule applies.
 
-Ví dụ các nguồn có thể cùng định nghĩa datasource URL:
+Example sources that may simultaneously define a datasource URL:
 
 ~~~text
 application.yaml
@@ -65,9 +65,9 @@ SPRING_DATASOURCE_URL
 --spring.datasource.url=...
 ~~~
 
-Không kết luận giá trị trong application-prod.yaml chắc chắn là giá trị cuối cùng. Environment variable hoặc command-line argument có thể ghi đè nó.
+Do not assume the value in `application-prod.yaml` is definitely the final value. An environment variable or command-line argument may override it.
 
-### 3.2. Profile là điều kiện kích hoạt, không phải bằng chứng của cấu hình hiệu lực
+### 3.2. Profiles are activation conditions, not proof of effective configuration
 
 ~~~yaml
 # application-prod.yaml
@@ -77,7 +77,7 @@ management:
       probability: 0.05
 ~~~
 
-Profile có thể được bật từ deployment:
+A profile can be activated by deployment configuration:
 
 ~~~yaml
 env:
@@ -85,98 +85,98 @@ env:
     value: prod
 ~~~
 
-spring.profiles.active tuân theo quy tắc ưu tiên property như các property khác. Không đặt nó trong profile-specific document hoặc document được kích hoạt bằng spring.config.activate.on-profile; hãy cấu hình profile active từ nguồn không phụ thuộc profile.
+`spring.profiles.active` follows property precedence rules like any other property. Do not place it inside a profile-specific document or a document activated by `spring.config.activate.on-profile`; configure active profiles from a profile-independent source.
 
-Tài liệu production cần ghi cả profile active và nguồn kích hoạt profile.
+Production documentation must record both the active profiles and the source activating them.
 
-## 4. Relaxed binding và tên biến môi trường
+## 4. Relaxed binding and environment variable names
 
-Với environment variable, quy tắc chuyển tên canonical property thường là:
+For environment variables, the canonical property conversion rules are typically:
 
-1. Thay dấu chấm bằng dấu gạch dưới.
-2. Bỏ dấu gạch ngang.
-3. Chuyển thành chữ hoa.
+1. Replace dots with underscores.
+2. Remove dashes.
+3. Convert to uppercase.
 
-| Property canonical | Environment variable |
+| Canonical property | Environment variable |
 | --- | --- |
-| spring.datasource.url | SPRING_DATASOURCE_URL |
-| spring.profiles.active | SPRING_PROFILES_ACTIVE |
-| management.endpoints.web.exposure.include | MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE |
-| management.tracing.sampling.probability | MANAGEMENT_TRACING_SAMPLING_PROBABILITY |
-| spring.task.execution.pool.max-size | SPRING_TASK_EXECUTION_POOL_MAXSIZE |
+| `spring.datasource.url` | `SPRING_DATASOURCE_URL` |
+| `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` |
+| `management.endpoints.web.exposure.include` | `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` |
+| `management.tracing.sampling.probability` | `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` |
+| `spring.task.execution.pool.max-size` | `SPRING_TASK_EXECUTION_POOL_MAXSIZE` |
 
-Giữ property canonical trong tài liệu và ghi tên biến môi trường ở cột riêng. Với collection, map và property có index, hãy kiểm tra binding thực tế thay vì tự đoán tên biến. Ví dụ list index thường được bao bằng dấu gạch dưới:
+Keep canonical property names in documentation and record environment variable names in a separate column. For collections, maps, and indexed properties, verify actual binding rather than guessing variable names. For example, list indexes are typically surrounded by underscores:
 
 ~~~text
 my.service[0].other
 MY_SERVICE_0_OTHER
 ~~~
 
-## 5. Tạo danh mục cấu hình production
+## 5. Creating a production configuration inventory
 
-Một configuration inventory nên có:
+A configuration inventory should contain:
 
-| Cột | Nội dung cần ghi |
+| Column | Content to record |
 | --- | --- |
-| Property key | Tên canonical theo Spring Boot |
-| Mục đích | Tác động tới hành vi nào |
-| Kiểu/đơn vị | Boolean, integer, URI, duration, bytes, enum... |
-| Default | Giá trị mặc định của ứng dụng/framework |
+| Property key | Canonical name per Spring Boot |
+| Purpose | Which behavior it affects |
+| Type/unit | Boolean, integer, URI, duration, bytes, enum... |
+| Default | Application/framework default value |
 | Production source | ConfigMap, Secret reference, environment variable, config tree, JVM argument... |
-| Effective value | Giá trị đã xác minh; secret chỉ ghi trạng thái hoặc reference |
-| Scope | Service, module, instance hay environment |
-| Restart/reload | Restart, rolling restart hay refresh mechanism cụ thể |
-| Validation | Ràng buộc hợp lệ và giới hạn vận hành |
-| Owner | Team chịu trách nhiệm |
-| Verification | Endpoint, command hoặc test dùng để xác minh |
-| Last reviewed | Revision và thời điểm đối chiếu gần nhất |
+| Effective value | Verified value; for secrets record only status or reference |
+| Scope | Service, module, instance, or environment |
+| Restart/reload | Restart, rolling restart, or specific refresh mechanism |
+| Validation | Validity constraints and operational limits |
+| Owner | Responsible team |
+| Verification | Endpoint, command, or test used to verify |
+| Last reviewed | Revision and latest cross-check date |
 
-Ví dụ danh mục rút gọn:
+Abbreviated inventory example:
 
-| Property | Mục đích | Production source | Xác minh |
+| Property | Purpose | Production source | Verification |
 | --- | --- | --- | --- |
-| spring.application.name | Service identity | Deployment env | /actuator/env |
-| spring.profiles.active | Bật profile production | Deployment env | Startup log và /actuator/env |
-| spring.datasource.url | JDBC endpoint | ConfigMap/secret reference | /actuator/env, không lộ credential |
-| spring.datasource.hikari.maximum-pool-size | Giới hạn connection pool | Helm values/ConfigMap | /actuator/configprops |
-| management.endpoints.web.exposure.include | Endpoint Actuator được expose | App config + deployment override | /actuator/env và route thực tế |
-| management.tracing.sampling.probability | Tỷ lệ trace được sample | Profile/ConfigMap | /actuator/env và trace backend |
-| Property exporter OTLP theo Boot version | Địa chỉ trace collector | ConfigMap | /actuator/env, không ghi credential |
+| `spring.application.name` | Service identity | Deployment env | `/actuator/env` |
+| `spring.profiles.active` | Enable production profile | Deployment env | Startup logs and `/actuator/env` |
+| `spring.datasource.url` | JDBC endpoint | ConfigMap/secret reference | `/actuator/env`, without exposing credentials |
+| `spring.datasource.hikari.maximum-pool-size` | Connection pool limit | Helm values/ConfigMap | `/actuator/configprops` |
+| `management.endpoints.web.exposure.include` | Exposed Actuator endpoints | App config + deployment override | `/actuator/env` and actual route |
+| `management.tracing.sampling.probability` | Trace sampling rate | Profile/ConfigMap | `/actuator/env` and trace backend |
+| OTLP exporter property per Boot version | Trace collector address | ConfigMap | `/actuator/env`, without recording credentials |
 
-Tên property của exporter có thể thay đổi giữa các dòng Spring Boot. Ghi key đúng với version của service; đừng dùng một bảng cấu hình chung cho mọi version.
+Exporter property names can change across Spring Boot lines. Record the exact key for the service's version; do not use a single generic configuration table across all versions.
 
-## 6. Quản lý default, override và secret riêng biệt
+## 6. Managing defaults, overrides, and secrets separately
 
-Một cách tổ chức thường dùng:
+A common organization pattern:
 
 ~~~text
 application.yaml
-  └── default an toàn, dùng được ở local
+  └── safe defaults usable locally
 
 application-prod.yaml
-  └── khác biệt không nhạy cảm của production
+  └── non-sensitive production differences
 
 Deployment / Helm values
-  └── profile, resource limits, non-secret environment variables
+  └── profiles, resource limits, non-secret environment variables
 
 ConfigMap
-  └── endpoint và cấu hình môi trường không bí mật
+  └── endpoints and non-secret environment configuration
 
 Secret manager / Kubernetes Secret
-  └── credential, token, certificate material
+  └── credentials, tokens, certificate material
 ~~~
 
-Không ghi secret thật trong Markdown, README, ví dụ lệnh, issue hoặc ảnh chụp Actuator. Tài liệu chỉ nên ghi tên secret/secret-manager path, key cần có, namespace/environment, team quản lý, quy trình rotate và cách xác minh binding mà không in giá trị.
+Never write real secrets into Markdown, READMEs, command examples, issues, or Actuator screenshots. Documentation should only record secret names/secret-manager paths, required keys, namespace/environment, managing team, rotation procedure, and how to verify binding without printing values.
 
-| Property | Secret reference | Ghi chú |
+| Property | Secret reference | Notes |
 | --- | --- | --- |
-| spring.datasource.username | shop-db-credentials / username | Secret do platform team cấp |
-| spring.datasource.password | shop-db-credentials / password | Không ghi giá trị vào tài liệu |
-| payment.provider.api-key | payment-provider / api-key | Rotate theo quy trình provider |
+| `spring.datasource.username` | `shop-db-credentials / username` | Secret provisioned by platform team |
+| `spring.datasource.password` | `shop-db-credentials / password` | Do not record value in documentation |
+| `payment.provider.api-key` | `payment-provider / api-key` | Rotate per provider procedure |
 
-### 6.1. Dùng configuration tree cho secret được mount thành file
+### 6.1. Using configuration trees for mounted secret files
 
-Spring Boot hỗ trợ configtree: để chuyển tên file trong thư mục mount thành property:
+Spring Boot supports `configtree:` to map filenames in a mounted directory to properties:
 
 ~~~yaml
 spring:
@@ -184,13 +184,13 @@ spring:
     import: "configtree:/run/secrets/"
 ~~~
 
-Nếu thư mục có các file spring.datasource.username, spring.datasource.password và payment.provider.api-key, nội dung từng file được bind thành property tương ứng. Với secret bắt buộc ở production, không dùng optional: chỉ để ứng dụng khởi động khi secret bị thiếu; hãy để validation/startup fail rõ ràng.
+If the directory contains files `spring.datasource.username`, `spring.datasource.password`, and `payment.provider.api-key`, each file's contents are bound to the corresponding property. For required production secrets, do not use `optional:` just to let the application start when a secret is missing; let validation/startup fail clearly.
 
-Config tree có thể dùng với Kubernetes Secret hoặc Docker secret được mount thành volume. Tài liệu phải ghi chính xác mount path và key names, không sao chép nội dung file secret.
+Config trees can be used with Kubernetes Secrets or Docker secrets mounted as volumes. Documentation must record the exact mount path and key names without copying secret file contents.
 
-## 7. Dùng @ConfigurationProperties làm hợp đồng cấu hình
+## 7. Using @ConfigurationProperties as a configuration contract
 
-Với cấu hình riêng của ứng dụng, nên gom các property liên quan vào một type thay vì rải nhiều @Value trong code. Type-safe configuration hỗ trợ relaxed binding, metadata và validation.
+For application-specific configuration, group related properties into a type instead of scattering `@Value` annotations across code. Type-safe configuration supports relaxed binding, metadata, and validation.
 
 ~~~java
 package com.example.shop.payments;
@@ -213,7 +213,7 @@ public record PaymentProperties(
 }
 ~~~
 
-Đăng ký property type bằng @ConfigurationPropertiesScan hoặc @EnableConfigurationProperties:
+Register the property type using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`:
 
 ~~~java
 @SpringBootApplication
@@ -222,7 +222,7 @@ public class ShopApplication {
 }
 ~~~
 
-Cần có Bean Validation implementation trên classpath để các constraint như @NotNull và @Min được thực thi. Với nested property cần cascade validation, đánh dấu field/record component tương ứng bằng @Valid.
+A Bean Validation implementation must be on the classpath for constraints like `@NotNull` and `@Min` to be enforced. For nested properties requiring cascade validation, annotate the corresponding field/record component with `@Valid`.
 
 ~~~yaml
 shop:
@@ -232,11 +232,11 @@ shop:
     max-attempts: 2
 ~~~
 
-Khi cấu hình thiếu hoặc không hợp lệ, ứng dụng nên fail ngay lúc startup thay vì đợi request đầu tiên mới phát hiện.
+When configuration is missing or invalid, the application should fail immediately at startup rather than waiting until the first request.
 
-### 7.1. Sinh configuration metadata
+### 7.1. Generating configuration metadata
 
-Khai báo spring-boot-configuration-processor ở annotation processor path để IDE và tooling có thể gợi ý các key được hỗ trợ. Ví dụ với Gradle:
+Declare `spring-boot-configuration-processor` on the annotation processor path so IDEs and tooling can autocomplete supported keys. Example with Gradle:
 
 ~~~groovy
 dependencies {
@@ -244,17 +244,17 @@ dependencies {
 }
 ~~~
 
-Với Maven, khai báo artifact trong annotationProcessorPaths của maven-compiler-plugin theo hướng dẫn Spring Boot. Metadata giúp phát hiện property do ứng dụng tự định nghĩa, mô tả field và giá trị mặc định có thể suy ra. Nó không thay thế tài liệu production: metadata không biết giá trị override ở Kubernetes, Secret Manager hoặc runtime.
+With Maven, declare the artifact in `annotationProcessorPaths` of `maven-compiler-plugin` per the Spring Boot guide. Metadata helps discover application-defined properties, field descriptions, and inferred defaults. It does not replace production documentation: metadata has no knowledge of override values in Kubernetes, Secret Manager, or runtime.
 
-## 8. Xác minh cấu hình hiệu lực bằng Actuator
+## 8. Verifying effective configuration with Actuator
 
-| Endpoint | Nội dung |
+| Endpoint | Content |
 | --- | --- |
-| /actuator/env | Property sources trong Spring Environment, property và nguồn đóng góp |
-| /actuator/configprops | Các bean @ConfigurationProperties đã bind và các property có thể bind |
-| /actuator/conditions | Điều kiện auto-configuration và lý do cấu hình có hoặc không được áp dụng |
+| `/actuator/env` | Property sources in Spring Environment, properties, and contributing origins |
+| `/actuator/configprops` | Bound `@ConfigurationProperties` beans and bindable properties |
+| `/actuator/conditions` | Auto-configuration conditions and why configurations matched or did not apply |
 
-Ví dụ truy vấn:
+Query examples:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/env/spring.profiles.active
@@ -262,9 +262,9 @@ curl -s http://localhost:8080/actuator/env/management.tracing.sampling.probabili
 curl -s http://localhost:8080/actuator/configprops
 ~~~
 
-Endpoint env giúp xác định property đến từ nguồn nào; configprops giúp xem bean đã bind; conditions giúp điều tra auto-configuration. Kết hợp ba nguồn này để tìm nguyên nhân thay vì chỉ đọc một file YAML.
+The `env` endpoint reveals which source contributed a property; `configprops` shows bound beans; `conditions` helps investigate auto-configuration. Combine these three sources to find root causes instead of reading only a single YAML file.
 
-### 8.1. Giữ endpoint nhạy cảm ở trạng thái an toàn
+### 8.1. Keeping sensitive endpoints safe
 
 ~~~yaml
 management:
@@ -279,83 +279,83 @@ management:
       show-values: never
 ~~~
 
-Trong production, không expose env và configprops rộng rãi chỉ để tiện debug. Nếu cần dùng, giới hạn mạng và quyền truy cập, đồng thời giữ show-values: never trừ khi có quy trình quản trị đặc biệt được phê duyệt. Các endpoint này vẫn có thể tiết lộ tên property, cấu trúc ứng dụng và nguồn cấu hình dù giá trị đã được sanitize.
+In production, do not broadly expose `env` and `configprops` purely for debugging convenience. If required, restrict network and access controls while keeping `show-values: never` unless an approved administrative workflow dictates otherwise. These endpoints can still reveal property names, application structure, and configuration sources even when values are sanitized.
 
-Nếu tổ chức cần cho admin xem giá trị không nhạy cảm, có thể dùng when-authorized với role được cấu hình rõ ràng; không dùng always trên production. Secret vẫn cần được sanitize bằng chính sách phù hợp.
+If an organization needs admins to view non-sensitive values, `when-authorized` with an explicitly configured role can be used; never use `always` in production. Secrets must still be sanitized by appropriate policies.
 
-Không đưa response nguyên vẹn của /actuator/env hoặc /actuator/configprops vào ticket công khai hay tài liệu version control. Khi lưu bằng chứng, loại bỏ credential, token, host nội bộ nhạy cảm và thông tin định danh cần bảo vệ.
+Do not place raw responses of `/actuator/env` or `/actuator/configprops` into public tickets or version-controlled documentation. When archiving evidence, strip credentials, tokens, sensitive internal hosts, and protected identifiers.
 
-## 9. Tài liệu hóa cấu hình observability của Spring Modulith
+## 9. Documenting Spring Modulith observability configuration
 
-Với service này, cấu hình production cần mô tả cả module architecture lẫn pipeline quan sát:
+For this service, production configuration must describe both the module architecture and the observability pipeline:
 
-| Hạng mục | Nội dung tài liệu phải ghi |
+| Item | Required documentation content |
 | --- | --- |
-| Modulith Insight | Dependency/starter và version được quản lý bởi BOM |
-| Module detection | Package/module arrangement và custom detection convention |
-| Module actuator | Endpoint /actuator/modulith, access policy và management port |
-| Module observations | Có instrument module entry hay không; metric/span handler được đăng ký ra sao |
-| Event metrics | Counter publication nào được bật, customizer có thêm tag nào |
-| Tracing | Bridge/exporter, endpoint collector, sampling và resource/service name |
-| Context propagation | Executor nào có task decorator; Reactor mode nếu ứng dụng reactive |
-| Prometheus | Scrape path, interval, histogram và relabel policy |
-| Logs | Correlation IDs, structured format và retention |
+| Modulith Insight | Dependency/starter and version managed by BOM |
+| Module detection | Package/module arrangement and custom detection conventions |
+| Module actuator | `/actuator/modulith` endpoint, access policy, and management port |
+| Module observations | Whether module entries are instrumented; how metric/span handlers are registered |
+| Event metrics | Which publication counters are enabled, and any customizer-added tags |
+| Tracing | Bridge/exporter, collector endpoint, sampling, and resource/service name |
+| Context propagation | Which executors have task decorators; Reactor mode if the app is reactive |
+| Prometheus | Scrape path, interval, histograms, and relabeling policies |
+| Logs | Correlation IDs, structured format, and retention |
 
-Spring Modulith Insight starter cung cấp Actuator và observability support; để gửi telemetry tới monitoring backend vẫn cần dependency/registry/exporter phù hợp. Tài liệu phải ghi rõ cả hai phần, không suy luận rằng chỉ thêm Insight starter là đã có đầy đủ remote trace export.
+The Spring Modulith Insight starter provides Actuator and observability support; sending telemetry to monitoring backends still requires appropriate registry/exporter dependencies. Documentation must clearly state both parts—never assume adding the Insight starter alone provides complete remote trace export.
 
-Nếu ứng dụng tùy biến cách phát hiện application modules, các tùy biến đó phải nằm trong production sources để actuator/observability runtime nhìn thấy cùng cấu trúc module như kiến trúc mà đội phát triển kiểm thử.
+If the application customizes application module detection, those customizations must reside in production sources so runtime actuator/observability sees the exact same module structure that the development team tests.
 
-### 9.1. Ghi property theo version
+### 9.1. Recording properties by version
 
-| Khái niệm | Property hoặc nguồn | Cần ghi |
+| Concept | Property or source | What to record |
 | --- | --- | --- |
-| Active profile | spring.profiles.active | Giá trị profile và nguồn cấp |
-| Actuator exposure | management.endpoints.web.exposure.include | Danh sách endpoint thực tế |
-| Sampling | management.tracing.sampling.probability | Giá trị, policy và môi trường |
-| OTLP endpoint | Property exporter theo Boot version | Protocol, host/path, TLS/auth reference |
-| Prometheus histogram | management.metrics.distribution.percentiles-histogram.* | Meter name, bucket và cardinality impact |
-| Module graph | /actuator/modulith | Module list, dependency types và version |
+| Active profile | `spring.profiles.active` | Profile values and supplying source |
+| Actuator exposure | `management.endpoints.web.exposure.include` | Actual endpoint list |
+| Sampling | `management.tracing.sampling.probability` | Value, policy, and environment |
+| OTLP endpoint | Exporter property per Boot version | Protocol, host/path, TLS/auth reference |
+| Prometheus histogram | `management.metrics.distribution.percentiles-histogram.*` | Meter name, buckets, and cardinality impact |
+| Module graph | `/actuator/modulith` | Module list, dependency types, and version |
 
-Tên property của tracing exporter và các module integration có thể đổi theo Spring Boot/Micrometer version. Ghi tên key được binder nhận trong chính version production; nếu nâng version, cập nhật bảng và kiểm tra lại bằng Actuator.
+Property names for tracing exporters and module integrations can change across Spring Boot/Micrometer versions. Record the exact key accepted by the binder in the production version; when upgrading versions, update the table and re-verify via Actuator.
 
-## 10. Giữ cấu hình và tài liệu trong cùng quy trình thay đổi
+## 10. Keeping configuration and documentation in the same change workflow
 
 ~~~mermaid
 flowchart TD
-    Change["Đề xuất thay đổi property"] --> Impact["Xác định module/service/environment"]
-    Impact --> Update["Cập nhật config source và documentation"]
+    Change["Propose property change"] --> Impact["Identify module/service/environment"]
+    Impact --> Update["Update config source and documentation"]
     Update --> Validate["CI: parse, bind, validate, policy checks"]
-    Validate --> Review["Review owner + operations"]
+    Validate --> Review["Owner + operations review"]
     Review --> Deploy["Deploy immutable release/config revision"]
-    Deploy --> Verify["Verify effective config và runtime behavior"]
-    Verify --> Record["Ghi revision, thời điểm và kết quả"]
-    Record --> Docs["Tài liệu production khớp runtime"]
+    Deploy --> Verify["Verify effective config and runtime behavior"]
+    Verify --> Record["Record revision, timestamp, and outcome"]
+    Record --> Docs["Production docs match runtime"]
 ~~~
 
-Trong pull request, mô tả property được thêm/đổi/xóa; default và production override; environment chịu tác động; restart/refresh behavior; thay đổi secret reference; rủi ro, dashboard/alert và điều kiện rollback; trang vận hành được cập nhật ở đâu.
+In a pull request, describe added/changed/removed properties; defaults and production overrides; affected environments; restart/refresh behavior; secret reference changes; risks, dashboards/alerts, and rollback conditions; and where operational docs were updated.
 
-Không merge một thay đổi property production mà không biết ai sở hữu key đó và cách xác minh sau deploy.
+Do not merge a production property change without knowing who owns the key and how to verify it post-deployment.
 
-## 11. Kiểm tra configuration drift trong CI
+## 11. Checking for configuration drift in CI
 
-CI không thể biết mọi giá trị runtime nếu chưa kết nối deployment system, nhưng có thể kiểm tra hợp đồng cấu hình và những khác biệt được quản lý trong Git.
+CI cannot know every runtime value without connecting to the deployment system, but it can validate configuration contracts and Git-managed differences.
 
-Các kiểm tra hữu ích:
+Useful checks:
 
-1. Parse YAML/Helm values và xác nhận schema.
-2. Build application để kiểm tra @ConfigurationProperties binding.
-3. Chạy test context với profile/environment fixture đại diện.
-4. Xác nhận property bắt buộc có mặt và nằm trong range hợp lệ.
-5. Kiểm tra key cũ đã deprecated hoặc bị xóa trong version hiện tại.
-6. So sánh property inventory với generated configuration metadata.
-7. Kiểm tra documentation chứa đúng property keys và source references.
-8. Phát hiện secret literal hoặc token pattern trong tài liệu và config được commit.
-9. Kiểm tra Helm render output hoặc Kubernetes manifest đã render trước khi deploy.
-10. Lưu image digest, chart version và config revision vào release record.
+1. Parse YAML/Helm values and validate schemas.
+2. Build the application to verify `@ConfigurationProperties` binding.
+3. Run test contexts with representative profile/environment fixtures.
+4. Confirm required properties are present and within valid ranges.
+5. Check for keys deprecated or removed in the current version.
+6. Compare the property inventory against generated configuration metadata.
+7. Verify documentation contains accurate property keys and source references.
+8. Detect literal secrets or token patterns in committed documentation and configs.
+9. Inspect Helm render output or rendered Kubernetes manifests before deploying.
+10. Record image digest, chart version, and config revision in the release record.
 
-### 11.1. Test binding và validation
+### 11.1. Binding and validation tests
 
-Một test context có thể xác minh cấu hình hợp lệ:
+A context test can verify valid configuration:
 
 ~~~java
 class PaymentPropertiesTest {
@@ -379,21 +379,21 @@ class PaymentPropertiesTest {
 }
 ~~~
 
-Đây là ví dụ test binding; cần khai báo ApplicationContextRunner, AssertJ và configuration class phù hợp với dự án. Test không chứng minh production đã dùng đúng ConfigMap/Secret; nó chứng minh ứng dụng hiểu và validate cấu hình theo hợp đồng.
+This is a binding test example; declare `ApplicationContextRunner`, AssertJ, and the configuration class matching your project. The test does not prove production used the right ConfigMap/Secret; it proves the application understands and validates configuration according to its contract.
 
-### 11.2. Kiểm tra drift sau deployment
+### 11.2. Checking drift after deployment
 
-| Revision | Lấy từ đâu? | Mục đích |
+| Revision | Obtained from | Purpose |
 | --- | --- | --- |
 | Git commit | Release artifact metadata | Code/default config |
-| Deployment/config revision | Helm release, GitOps commit hoặc manifest revision | Desired configuration |
-| Runtime identity | /actuator/info, deployment labels hoặc release metadata | Instance thực sự đang chạy |
+| Deployment/config revision | Helm release, GitOps commit, or manifest revision | Desired configuration |
+| Runtime identity | `/actuator/info`, deployment labels, or release metadata | Actual running instance |
 
-Nếu deployment revision không khớp GitOps source of truth, coi đó là drift cần điều tra. Không tự động ghi đè thay đổi thủ công trước khi xác định ai/automation nào đã thay đổi và vì sao.
+If the deployment revision does not match the GitOps source of truth, treat it as drift requiring investigation. Do not blindly overwrite manual changes before identifying who or which automation made them and why.
 
-## 12. Kubernetes, ConfigMap và Secret: xác minh mà không lộ giá trị
+## 12. Kubernetes, ConfigMaps, and Secrets: verifying without exposing values
 
-Một runbook có thể dùng các lệnh sau để kiểm tra nguồn cấu hình:
+A runbook can use the following commands to inspect configuration sources:
 
 ~~~bash
 kubectl get deployment shop-service -n production -o yaml
@@ -403,67 +403,67 @@ kubectl get secret shop-service-credentials -n production -o jsonpath='{.metadat
 kubectl rollout history deployment/shop-service -n production
 ~~~
 
-Các lệnh trên là ví dụ; thay namespace và resource name theo môi trường. Không chạy kubectl get secret -o yaml để sao chép secret value vào log/ticket. Chỉ kiểm tra metadata, key names, reference và quyền truy cập; giá trị secret phải được bảo vệ.
+These commands are examples; substitute namespace and resource names for your environment. Never run `kubectl get secret -o yaml` to copy secret values into logs or tickets. Inspect only metadata, key names, references, and access permissions; secret values must remain protected.
 
-Khi cần xác nhận env variable của container, đọc tên biến và nguồn configMapKeyRef/secretKeyRef trong Pod spec. Tránh in giá trị secret từ process environment.
+When verifying container environment variables, read variable names and `configMapKeyRef`/`secretKeyRef` sources in the Pod spec. Avoid printing secret values from process environments.
 
-### 12.1. ConfigMap thay đổi không có nghĩa ứng dụng đã nhận cấu hình mới
+### 12.1. A ConfigMap change does not mean the app received the new config
 
-- Environment variables được gán lúc container tạo; sửa ConfigMap không tự thay đổi environment của process đang chạy.
-- Volume mount từ ConfigMap/Secret có thể được cập nhật bởi Kubernetes theo cơ chế của volume, nhưng Spring Boot không tự động rebind mọi bean/property chỉ vì file thay đổi.
-- Nếu ứng dụng không có cơ chế refresh được thiết kế rõ, hãy dùng rollout/restart để process khởi động với cấu hình mới.
-- Nếu dùng Spring Cloud refresh hoặc config client, tài liệu phải ghi trigger, phạm vi bean được refresh và giới hạn của cơ chế đó.
+- Environment variables are assigned at container creation; editing a ConfigMap does not automatically update the environment of a running process.
+- Volume mounts from ConfigMaps/Secrets may be updated by Kubernetes according to volume mechanics, but Spring Boot does not automatically rebind all beans/properties merely because a file changed.
+- Unless the application has an explicitly designed refresh mechanism, use a rollout/restart so the process starts with the new configuration.
+- If using Spring Cloud refresh or a config client, documentation must record the trigger, scope of refreshed beans, and limitations of that mechanism.
 
-Đừng ghi “cấu hình tự reload” nếu ứng dụng chỉ đọc Config Data ở startup.
+Do not document “configuration auto-reloads” if the application only reads Config Data at startup.
 
-## 13. Quy trình rollout và rollback cấu hình
+## 13. Configuration rollout and rollback procedures
 
-### 13.1. Trước rollout
+### 13.1. Before rollout
 
-1. Xác nhận property key có trong version Spring Boot đang chạy.
-2. Kiểm tra default, override và property precedence.
-3. Xác nhận secret reference tồn tại và quyền mount đúng.
-4. Chạy validation/binding test và render manifest.
-5. Ghi lại cấu hình hiện tại và revision để rollback.
-6. Xác định dashboard/alert cần theo dõi.
-7. Thống nhất restart strategy và maintenance window nếu cần.
+1. Confirm property keys exist in the running Spring Boot version.
+2. Check defaults, overrides, and property precedence.
+3. Confirm secret references exist and mount permissions are correct.
+4. Run validation/binding tests and render manifests.
+5. Record the current configuration and revision for rollback.
+6. Identify dashboards/alerts to monitor.
+7. Agree on the restart strategy and maintenance window if required.
 
-### 13.2. Sau rollout
+### 13.2. After rollout
 
-1. Kiểm tra deployment rollout thành công và pod chạy image/config revision mong đợi.
-2. Kiểm tra startup log, active profile và application identity.
-3. Dùng /actuator/env hoặc /actuator/configprops trong phạm vi truy cập được phép để xác nhận property hiệu lực.
-4. Kiểm tra /actuator/health, /actuator/metrics, /actuator/prometheus và /actuator/modulith theo endpoint đã expose.
-5. Xác minh trace exporter, log correlation và module metrics vẫn hoạt động.
-6. Theo dõi latency, error ratio, connection pool, queue và các alert liên quan.
-7. Cập nhật release record với kết quả và thời điểm xác minh.
+1. Verify the deployment rollout succeeded and pods run the expected image/config revision.
+2. Check startup logs, active profiles, and application identity.
+3. Use `/actuator/env` or `/actuator/configprops` within authorized access to verify effective properties.
+4. Check `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus`, and `/actuator/modulith` per exposed endpoints.
+5. Verify trace exporters, log correlation, and module metrics remain functional.
+6. Monitor latency, error ratio, connection pools, queues, and related alerts.
+7. Update the release record with verification results and timestamp.
 
-### 13.3. Khi rollback
+### 13.3. During rollback
 
-- Rollback đồng bộ application image và configuration revision tương thích.
-- Không chỉ rollback ConfigMap nếu code mới yêu cầu property mới hoặc đã bỏ property cũ.
-- Nếu secret đã rotate, xác định ứng dụng phiên bản cũ có còn đọc được secret mới hay cần khôi phục version secret phù hợp.
-- Sau rollback, xác minh effective config và health/runtime behavior như một deployment mới.
-- Ghi lại nguyên nhân và cập nhật runbook nếu bước rollback thực tế khác tài liệu.
+- Roll back the application image and compatible configuration revision together.
+- Do not roll back only the ConfigMap if newer code requires new properties or removed old properties.
+- If secrets were rotated, determine whether the older application version can still read the new secret or whether the matching secret version must be restored.
+- After rollback, verify effective config and health/runtime behavior just like a fresh deployment.
+- Record the root cause and update the runbook if actual rollback steps differed from documentation.
 
-## 14. Cấu trúc trang tài liệu vận hành đề xuất
+## 14. Recommended operational documentation structure
 
-| Phần | Nội dung |
+| Section | Content |
 | --- | --- |
 | Service identity | Service name, owner, repository, version, environment |
 | Module architecture | Module list, dependency graph, public entry points |
-| Runtime topology | Replica, ports, dependencies, network paths |
+| Runtime topology | Replicas, ports, dependencies, network paths |
 | Configuration inventory | Property, source, default, override, validation, owner |
-| Secrets | Secret references, rotation owner, mount path; không ghi value |
-| Actuator and access | Endpoint được expose, management port, authorization |
-| Observability | Module metrics, traces, sampling, log correlation, exporter |
+| Secrets | Secret references, rotation owner, mount path; never record values |
+| Actuator and access | Exposed endpoints, management port, authorization |
+| Observability | Module metrics, traces, sampling, log correlation, exporters |
 | SLO and alerts | Availability, latency, error ratio, cardinality, event backlog |
 | Deployment | Image/chart version, rollout strategy, config revision |
-| Runbooks | Startup failure, config drift, database, collector, event listener |
+| Runbooks | Startup failure, config drift, database, collector, event listeners |
 | Recovery | Rollback, restore, secret recovery, incident escalation |
-| Change history | PR, deployment revision, reviewer, ngày xác minh |
+| Change history | PR, deployment revision, reviewer, verification date |
 
-### 14.1. Mẫu configuration inventory
+### 14.1. Configuration inventory template
 
 ~~~markdown
 | Property | Purpose | Default | Production source | Effective value/reference | Reload | Owner | Verification |
@@ -472,80 +472,80 @@ Khi cần xác nhận env variable của container, đọc tên biến và ngu�
 | shop.payment.api-key | Provider credential | none | Secret payment-provider/api-key | Secret reference only | Restart | Platform | Startup/health check |
 ~~~
 
-Không đưa secret value vào cột Effective value; ghi secret reference và kết quả kiểm tra binding thay thế.
+Never place secret values in the Effective value column; record the secret reference and binding verification outcome instead.
 
-## 15. Những dấu hiệu tài liệu đã lệch production
+## 15. Signs that documentation has drifted from production
 
-| Dấu hiệu | Rủi ro | Việc cần làm |
+| Sign | Risk | Action needed |
 | --- | --- | --- |
-| Tài liệu ghi profile prod, runtime chạy production | Profile-specific file không được kích hoạt như dự kiến | Xác minh spring.profiles.active và profile groups |
-| Property trong file khác /actuator/env | Có override từ nguồn ưu tiên cao hơn | Kiểm tra property source/origin |
-| /actuator/configprops không có bean mong đợi | ConfigurationProperties chưa được scan/register hoặc condition không match | Kiểm tra binding và /actuator/conditions |
-| Deployment env var không còn trong inventory | Tài liệu thiếu nguồn override | Cập nhật inventory từ manifest/source of truth |
-| ConfigMap revision thay đổi nhưng pod chưa restart | Process vẫn dùng cấu hình cũ | Rollout restart theo quy trình |
-| Tài liệu ghi endpoint Modulith nhưng /actuator không quảng bá link | Dependency/exposure/management context sai | Kiểm tra Insight/Actuator và security |
-| Tài liệu ghi OTLP endpoint cũ | Trace export có thể thất bại hoặc gửi sai collector | Kiểm tra effective property và exporter logs |
-| Property cũ còn trong tài liệu sau nâng version | Operator áp dụng key không còn tác dụng | Kiểm tra deprecation/migration guide và xóa hướng dẫn cũ |
-| Tài liệu chứa secret value | Có nguy cơ lộ credential lâu dài | Rotate secret, xử lý lịch sử lưu trữ và sửa tài liệu |
-| Runbook không ghi restart behavior | Thay đổi có thể không có hiệu lực | Ghi rõ startup-bound hay dynamic refresh |
+| Docs specify profile `prod`, runtime runs `production` | Profile-specific file is not activated as expected | Verify `spring.profiles.active` and profile groups |
+| Property in file differs from `/actuator/env` | Higher-precedence source is overriding it | Check property source/origin |
+| `/actuator/configprops` lacks expected bean | `@ConfigurationProperties` not scanned/registered or condition did not match | Check binding and `/actuator/conditions` |
+| Deployment env var missing from inventory | Documentation lacks an override source | Update inventory from manifests/source of truth |
+| ConfigMap revision changed but pods not restarted | Process still runs old configuration | Perform rollout restart per procedure |
+| Docs list Modulith endpoint but `/actuator` does not advertise link | Wrong dependency/exposure/management context | Check Insight/Actuator and security |
+| Docs list old OTLP endpoint | Trace export may fail or send to wrong collector | Check effective property and exporter logs |
+| Old properties remain in docs after version upgrade | Operators apply keys that no longer take effect | Check deprecation/migration guides and remove old guidance |
+| Docs contain secret values | Long-term credential exposure risk | Rotate secrets, purge history, and fix documentation |
+| Runbook omits restart behavior | Changes may not take effect | Document clearly whether startup-bound or dynamic refresh |
 
-## 16. Runbook: điều tra configuration drift
+## 16. Runbook: investigating configuration drift
 
-Khi hành vi production khác tài liệu, đi theo trình tự:
+When production behavior differs from documentation, follow this sequence:
 
-1. **Chốt instance:** ghi service name, pod, image digest, application version và deployment revision.
-2. **Chốt profile:** xác định profile active từ startup log và nguồn property.
-3. **Xác định key:** chọn một property cụ thể liên quan đến hành vi sai.
-4. **Kiểm tra Environment:** xem /actuator/env/{property} trong phạm vi được cấp quyền; ghi property source/origin, không sao chép secret.
-5. **Kiểm tra binding:** xem /actuator/configprops để xác nhận bean nhận property.
-6. **Kiểm tra condition:** nếu bean/feature không có, xem /actuator/conditions.
-7. **Đối chiếu desired config:** so với Helm/ConfigMap/Secret reference và GitOps revision.
-8. **Tìm override ngoài dự kiến:** environment variable, JVM argument, command line hoặc SPRING_APPLICATION_JSON.
-9. **Xác định thời điểm nạp:** startup-only, file mount update hay refresh mechanism.
-10. **Khắc phục source of truth:** đưa thay đổi đúng về Git/Config management, không để hotfix thủ công thành trạng thái không quản lý.
-11. **Rollout và xác minh:** restart/refresh theo thiết kế, kiểm tra effective config và metrics/log/traces.
-12. **Cập nhật tài liệu:** ghi revision, owner, kết quả và bước rollback.
+1. **Pin down the instance:** record service name, pod, image digest, application version, and deployment revision.
+2. **Pin down profiles:** determine active profiles from startup logs and property sources.
+3. **Identify the key:** pick a concrete property linked to the unexpected behavior.
+4. **Inspect Environment:** check `/actuator/env/{property}` within authorized access; record property source/origin without copying secrets.
+5. **Inspect binding:** check `/actuator/configprops` to confirm the bean receives the property.
+6. **Inspect conditions:** if a bean/feature is absent, inspect `/actuator/conditions`.
+7. **Compare desired config:** check against Helm/ConfigMap/Secret references and GitOps revision.
+8. **Hunt for unexpected overrides:** environment variables, JVM arguments, command line, or `SPRING_APPLICATION_JSON`.
+9. **Determine load timing:** startup-only, volume mount update, or refresh mechanism.
+10. **Fix the source of truth:** bring the proper change back into Git/config management; do not leave manual hotfixes in an unmanaged state.
+11. **Roll out and verify:** restart/refresh per design, verify effective config and metrics/logs/traces.
+12. **Update documentation:** record revision, owner, verification outcome, and rollback steps.
 
-Không kết luận “Spring Boot bỏ qua property” trước khi kiểm tra property source order, canonical key, profile activation và binding target.
+Do not conclude “Spring Boot ignored the property” before checking property source order, canonical keys, profile activation, and binding targets.
 
-## 17. Bài thực hành: đồng bộ tài liệu với production-like environment
+## 17. Hands-on exercise: synchronizing documentation with a production-like environment
 
-**Bối cảnh:** ứng dụng Spring Modulith có các module orders, payments và inventory. Local dùng default config; staging dùng profile riêng; production nhận một số giá trị từ environment variables, ConfigMap và mounted Secret.
+**Context:** a Spring Modulith application has modules `orders`, `payments`, and `inventory`. Local uses default config; staging uses a separate profile; production receives several values from environment variables, a ConfigMap, and mounted Secrets.
 
-Thực hiện:
+Tasks:
 
-1. Tạo configuration inventory cho spring.application.name, active profile, datasource pool, tracing sampling, OTLP endpoint, Actuator exposure và module observability.
-2. Đưa cấu hình nghiệp vụ riêng vào @ConfigurationProperties type có validation.
-3. Bật configuration metadata processor để IDE và reviewer nhận biết property hợp lệ.
-4. Tạo application.yaml cho default và application-prod.yaml cho khác biệt không nhạy cảm.
-5. Tạo manifest minh họa cung cấp SPRING_PROFILES_ACTIVE, SPRING_DATASOURCE_URL và Secret reference; không ghi credential thật.
-6. Nếu dùng mounted secret files, cấu hình spring.config.import với configtree: và xác minh property binding.
-7. Expose /actuator/env và /actuator/configprops chỉ trong môi trường thử nghiệm có bảo vệ; xác nhận values được sanitize.
-8. Cố ý đặt một property khác nhau ở file và environment variable; xác minh nguồn nào thắng bằng /actuator/env/{property}.
-9. Thay đổi ConfigMap trong môi trường thử nghiệm và quan sát process có nhận giá trị mới hay cần restart.
-10. Tạo CI check xác nhận property keys, validation, manifest render và documentation inventory cùng thay đổi.
-11. Thử một key sai hoặc thiếu và xác nhận ứng dụng fail startup với thông báo có thể hành động.
-12. Thực hiện rollout/rollback thử nghiệm, ghi image/config revision và kết quả xác minh.
-13. Đối chiếu /actuator/modulith, module metrics và trace exporter để chắc chắn tài liệu observability khớp cấu hình đang chạy.
+1. Create a configuration inventory for `spring.application.name`, active profile, datasource pool, tracing sampling, OTLP endpoint, Actuator exposure, and module observability.
+2. Move custom business configuration into a validated `@ConfigurationProperties` type.
+3. Enable the configuration metadata processor so IDEs and reviewers recognize valid properties.
+4. Create `application.yaml` for defaults and `application-prod.yaml` for non-sensitive differences.
+5. Create an illustrative manifest supplying `SPRING_PROFILES_ACTIVE`, `SPRING_DATASOURCE_URL`, and a Secret reference; do not include real credentials.
+6. If using mounted secret files, configure `spring.config.import` with `configtree:` and verify property binding.
+7. Expose `/actuator/env` and `/actuator/configprops` only in a protected test environment; confirm values are sanitized.
+8. Intentionally set different values for a property in a file and an environment variable; verify which source wins via `/actuator/env/{property}`.
+9. Update a ConfigMap in the test environment and observe whether the process picks up the new value or requires a restart.
+10. Add CI checks verifying property keys, validation, manifest rendering, and documentation inventory together with changes.
+11. Test a wrong or missing key and confirm the application fails startup with an actionable message.
+12. Perform a test rollout/rollback, recording image/config revisions and verification results.
+13. Cross-check `/actuator/modulith`, module metrics, and the trace exporter to ensure observability documentation matches the running configuration.
 
-Mẫu bảng nghiệm thu:
+Acceptance table template:
 
-| Kiểm tra | Kết quả cần đạt |
+| Check | Expected outcome |
 | --- | --- |
-| Configuration inventory | Có property, nguồn, owner, scope và reload behavior |
-| Property precedence | Xác định được nguồn thắng khi có override |
-| Profile | Profile active khớp deployment |
-| Validation | Key thiếu/sai làm startup fail rõ ràng |
-| Secret handling | Chỉ ghi reference, không lưu secret value |
-| Actuator | env/configprops được bảo vệ và sanitize |
-| Drift check | Phát hiện khác biệt giữa Git, manifest và runtime |
-| Rollout | Xác minh effective config sau deploy |
-| Rollback | Application/config revision được khôi phục đồng bộ |
-| Modulith observability | Module endpoint, metrics và traces đúng cấu hình production |
+| Configuration inventory | Includes property, source, owner, scope, and reload behavior |
+| Property precedence | Winning source identified when overrides exist |
+| Profile | Active profile matches deployment |
+| Validation | Missing/invalid key causes clear startup failure |
+| Secret handling | Only references recorded, no secret values stored |
+| Actuator | `env`/`configprops` protected and sanitized |
+| Drift check | Differences detected across Git, manifests, and runtime |
+| Rollout | Effective config verified post-deployment |
+| Rollback | Application/config revisions restored in sync |
+| Modulith observability | Module endpoint, metrics, and traces match production config |
 
-**Tiêu chí hoàn thành:** có thể giải thích nguồn tạo ra giá trị production, xác minh được giá trị đã bind, phát hiện drift, xử lý secret đúng cách và cập nhật tài liệu cùng release revision.
+**Completion criteria:** ability to explain which source produces each production value, verify bound values, detect drift, handle secrets properly, and update documentation alongside release revisions.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
 ~~~text
 DECLARED CONFIG
@@ -564,21 +564,21 @@ DOCUMENTATION UPDATE
   owner + revision + verification date + rollback
 ~~~
 
-Tài liệu vận hành phải cho biết **property nào được dùng, lấy từ nguồn nào, giá trị hiệu lực được xác minh ra sao, ai sở hữu và thay đổi có cần restart hay không**. Không ghi secret value, không giả định file cấu hình là nguồn cuối cùng và không để hotfix production nằm ngoài source of truth.
+Operational documentation must state **which property is used, which source supplies it, how the effective value is verified, who owns it, and whether changes require a restart**. Never record secret values, never assume config files are the final source, and never leave production hotfixes outside the source of truth.
 
-Với Spring Modulith, cần ghi thêm cấu trúc module, Insight/Actuator support, module observations, event metrics và tracing exporter theo đúng version. Khi cấu hình production đổi, cập nhật tài liệu trong cùng change/release và xác minh runtime sau deployment.
+For Spring Modulith, also document module structure, Insight/Actuator support, module observations, event metrics, and tracing exporters for the exact version. When production configuration changes, update documentation in the same change/release and verify runtime behavior after deployment.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — property source precedence, profile files, environment variables, configuration trees và type-safe binding.
-- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html) — active/default profiles và profile-specific configuration.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — endpoint exposure, access control và sanitization.
-- [Spring Boot — Production-ready Features](https://docs.spring.io/spring-boot/reference/actuator/index.html) — Actuator operations và runtime inspection.
-- [Spring Boot — Configuration Metadata Annotation Processor](https://docs.spring.io/spring-boot/specification/configuration-metadata/annotation-processor.html) — sinh metadata cho @ConfigurationProperties.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Insight starter, Modulith Actuator và observability.
-- [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — quản lý cấu hình không nhạy cảm.
-- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — cung cấp dữ liệu nhạy cảm cho workload.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — property source precedence, profile files, environment variables, configuration trees, and type-safe binding.
+- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html) — active/default profiles and profile-specific configuration.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — endpoint exposure, access control, and sanitization.
+- [Spring Boot — Production-ready Features](https://docs.spring.io/spring-boot/reference/actuator/index.html) — Actuator operations and runtime inspection.
+- [Spring Boot — Configuration Metadata Annotation Processor](https://docs.spring.io/spring-boot/specification/configuration-metadata/annotation-processor.html) — generating metadata for `@ConfigurationProperties`.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Insight starter, Modulith Actuator, and observability.
+- [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — managing non-sensitive configuration.
+- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — providing sensitive data to workloads.
 
-> **Lưu ý phiên bản:** property precedence, endpoint Actuator, cấu hình validation và tracing exporter có thể thay đổi theo Spring Boot/Spring Modulith version. Đối chiếu reference guide của đúng version production trước khi sửa runbook. Bài được soạn trong STEP 4; Content QA chuyên môn thuộc bước riêng.
+> **Version note:** property precedence, Actuator endpoints, validation configuration, and tracing exporters can change across Spring Boot/Spring Modulith versions. Consult the reference guide for your exact production version before editing runbooks. Drafted in STEP 4; technical Content QA belongs to a separate step.
 
-> **Lưu ý phiên bản:** property precedence, tên endpoint, show-values, starter và tracing exporter có thể thay đổi theo Spring Boot/Spring Modulith version. Đối chiếu reference guide của đúng version production; không sao chép property từ tài liệu version khác. Bài được soạn trong STEP 4; Content QA chuyên môn thuộc bước riêng.
+> **Version note:** property precedence, endpoint names, `show-values`, starters, and tracing exporters can change across Spring Boot/Spring Modulith versions. Consult the reference guide for your exact production version; do not copy properties from documentation of another version. Drafted in STEP 4; technical Content QA belongs to a separate step.

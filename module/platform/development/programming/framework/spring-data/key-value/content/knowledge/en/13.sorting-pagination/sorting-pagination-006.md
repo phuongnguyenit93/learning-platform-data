@@ -1,12 +1,12 @@
-# Đọc một khoảng dữ liệu bằng `findInRange`
+# Reading a Range of Data with `findInRange`
 
-Khi một keyspace chứa nhiều entity, ứng dụng thường chỉ cần đọc một phần kết quả tại một thời điểm. Spring Data KeyValue cung cấp `KeyValueTemplate.findInRange(...)` để lấy một khoảng kết quả theo vị trí bắt đầu và số lượng tối đa cần đọc. Phương thức này phù hợp để xây dựng các màn hình danh sách, xử lý theo lô hoặc chia dữ liệu thành từng phần.
+When a keyspace contains many entities, an application often only needs to read a subset of results at a time. Spring Data KeyValue provides `KeyValueTemplate.findInRange(...)` to retrieve a range of results by starting position and maximum count to read. This method is suitable for building list screens, batch processing, or splitting data into chunks.
 
-`findInRange` nhận một `KeyValueQuery`, kiểu entity, `offset` và `rows`. Query xác định những entity đủ điều kiện; `offset` chỉ định số kết quả cần bỏ qua từ đầu; `rows` giới hạn số kết quả tối đa trả về. Phương thức trả về `Iterable<T>`, không tự tạo đối tượng `Page` có metadata tổng số trang.
+`findInRange` takes a `KeyValueQuery`, an entity type, `offset`, and `rows`. The query determines which entities qualify; `offset` specifies how many results to skip from the beginning; `rows` limits the maximum number of results returned. The method returns an `Iterable<T>` and does not automatically construct a `Page` object with total page metadata.
 
-## 1. Chuẩn bị entity và query
+## 1. Preparing the Entity and Query
 
-Ví dụ sử dụng entity `Person` trong keyspace `people`:
+Example using a `Person` entity in the `people` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -39,7 +39,7 @@ public class Person {
 }
 ```
 
-Tạo một điều kiện truy vấn bằng `Criteria` và `KeyValueQuery`:
+Create a query condition using `Criteria` and `KeyValueQuery`:
 
 ```java
 import org.springframework.data.keyvalue.core.query.Criteria;
@@ -50,11 +50,11 @@ KeyValueQuery<Criteria> query = new KeyValueQuery<>(
 );
 ```
 
-Điều kiện trên chỉ chọn Person có `status` là `ACTIVE`. Tham số kiểu `Person.class` khi gọi template giúp Spring Data xác định metadata và keyspace `people`.
+This condition selects only `Person` records whose `status` is `ACTIVE`. Passing `Person.class` to the template lets Spring Data identify the entity metadata and the `people` keyspace.
 
-## 2. Cú pháp và ý nghĩa của `findInRange`
+## 2. Syntax and Meaning of `findInRange`
 
-Lời gọi có dạng:
+The call has the form:
 
 ```java
 Iterable<Person> people = keyValueTemplate.findInRange(
@@ -65,20 +65,20 @@ Iterable<Person> people = keyValueTemplate.findInRange(
 );
 ```
 
-Hai tham số cuối xác định khoảng kết quả:
+The last two parameters define the result range:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| `offset` | Số kết quả khớp điều kiện cần bỏ qua từ đầu | `20` bỏ qua 20 kết quả đầu |
-| `rows` | Số kết quả tối đa cần lấy | `10` lấy tối đa 10 kết quả tiếp theo |
+| `offset` | Number of matching results to skip from the beginning | `20` skips the first 20 results |
+| `rows` | Maximum number of results to retrieve | `10` retrieves at most the next 10 results |
 
-Ví dụ `offset = 20` và `rows = 10` yêu cầu khoảng kết quả từ vị trí thứ 21 đến tối đa vị trí thứ 30 trong tập kết quả đã lọc. `offset` bắt đầu từ 0.
+For example, `offset = 20` and `rows = 10` requests the result range from position 21 up to at most position 30 in the filtered result set. `offset` is zero-based.
 
-Nếu số kết quả còn lại ít hơn `rows`, phương thức chỉ trả về số entity thực sự còn lại. Nếu offset nằm sau cuối tập kết quả hoặc query không khớp entity nào, kết quả là iterable rỗng.
+If fewer than `rows` results remain, the method only returns the entities actually remaining. If `offset` is past the end of the result set or the query matches no entities, the result is an empty iterable.
 
-## 3. Đọc một khoảng kết quả
+## 3. Reading a Range of Results
 
-Ví dụ lấy 10 Person đang hoạt động, bỏ qua 20 kết quả đầu:
+Example retrieving 10 active `Person` entities, skipping the first 20 results:
 
 ```java
 Iterable<Person> people = keyValueTemplate.findInRange(
@@ -93,26 +93,26 @@ for (Person person : people) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `activePeopleQuery()` lọc các Person có trạng thái `ACTIVE`.
-2. `Person.class` xác định loại entity và keyspace.
-3. `20` bỏ qua 20 kết quả đầu của tập đã lọc.
-4. `10` giới hạn số entity trả về tối đa.
+1. `activePeopleQuery()` filters `Person` records with status `ACTIVE`.
+2. `Person.class` identifies the entity type and keyspace.
+3. `20` skips the first 20 results of the filtered set.
+4. `10` caps the maximum number of returned entities.
 
-`findInRange` không có nghĩa là lấy các ID từ 20 đến 30. Nó lấy một khoảng theo vị trí trong kết quả truy vấn. ID của entity có thể không liên tiếp hoặc không có quan hệ số học với offset.
+`findInRange` does not mean fetching IDs from 20 to 30. It retrieves a range by position in the query result. Entity IDs may be non-contiguous or have no arithmetic relationship with `offset`.
 
-## 4. Tính offset từ số trang và kích thước trang
+## 4. Calculating Offset from Page Number and Page Size
 
-Ở tầng ứng dụng, giao diện thường gửi số trang và kích thước trang. Có thể chuyển chúng thành offset và rows:
+At the application layer, the UI typically sends a page number and page size. You can convert them into `offset` and `rows`:
 
 ```java
 public Iterable<Person> findActivePeople(int pageNumber, int pageSize) {
     if (pageNumber < 0) {
-        throw new IllegalArgumentException("pageNumber không được âm");
+        throw new IllegalArgumentException("pageNumber must not be negative");
     }
     if (pageSize <= 0) {
-        throw new IllegalArgumentException("pageSize phải lớn hơn 0");
+        throw new IllegalArgumentException("pageSize must be greater than 0");
     }
 
     int offset = Math.multiplyExact(pageNumber, pageSize);
@@ -126,19 +126,19 @@ public Iterable<Person> findActivePeople(int pageNumber, int pageSize) {
 }
 ```
 
-Công thức là:
+The formula is:
 
 \[
 \text{offset} = \text{pageNumber} \times \text{pageSize}
 \]
 
-Với `pageNumber = 0` và `pageSize = 10`, offset là 0; trang đầu lấy tối đa 10 kết quả. Trang thứ hai có `pageNumber = 1`, offset là 10; trang thứ ba có offset là 20.
+With `pageNumber = 0` and `pageSize = 10`, offset is 0; the first page fetches up to 10 results. The second page has `pageNumber = 1`, offset 10; the third page has offset 20.
 
-API `findInRange` dùng số nguyên cho offset và số hàng trong chữ ký được sử dụng ở đây. Cần kiểm tra đầu vào và tránh phép nhân vượt giới hạn `int`; `Math.multiplyExact` giúp phát hiện tràn số thay vì âm thầm tạo offset sai.
+The `findInRange` API uses integers for offset and row count in the signature shown here. Validate inputs and avoid multiplication overflowing `int`; `Math.multiplyExact` detects overflow instead of silently producing a wrong offset.
 
-## 5. Phân trang có điều kiện
+## 5. Conditional Pagination
 
-`findInRange` nhận một query nên có thể kết hợp lọc và giới hạn khoảng trong cùng lời gọi:
+`findInRange` accepts a query, so filtering and range limiting can be combined in a single call:
 
 ```java
 private KeyValueQuery<Criteria> activeAdultsQuery() {
@@ -158,20 +158,20 @@ public Iterable<Person> findActiveAdults(int offset, int limit) {
 }
 ```
 
-Điều kiện query được áp dụng để xác định tập entity phù hợp; khoảng được chọn trên tập kết quả đó. Vì vậy, offset 10 ở đây có nghĩa bỏ qua 10 Person thỏa cả hai điều kiện, không phải bỏ qua 10 entity bất kỳ trong keyspace rồi mới lọc.
+Query criteria are applied to determine the matching entity set; the range is selected from that result set. Thus, an offset of 10 here means skipping 10 `Person` records that satisfy both conditions, not skipping 10 arbitrary entities in the keyspace and filtering afterward.
 
-Các toán tử trong `Criteria` cần được query engine và adapter đang sử dụng hỗ trợ. Ví dụ `greaterThan` minh họa điều kiện tuổi lớn hơn 18; hãy kiểm thử với adapter mục tiêu nếu dùng toán tử phức tạp.
+Operators used in `Criteria` must be supported by the query engine and adapter in use. For example, `greaterThan` demonstrates an age-greater-than-18 condition; test against the target adapter when using complex operators.
 
-## 6. `findInRange` trả về `Iterable`, không phải `Page`
+## 6. `findInRange` Returns `Iterable`, Not `Page`
 
-`findInRange` trả về `Iterable<T>`. Kết quả không tự chứa các thông tin như:
+`findInRange` returns `Iterable<T>`. The result does not automatically include information such as:
 
-- Tổng số entity khớp query.
-- Tổng số trang.
-- Số trang hiện tại.
-- Cờ cho biết còn trang tiếp theo.
+- Total number of entities matching the query.
+- Total number of pages.
+- Current page number.
+- Flag indicating whether a next page exists.
 
-Nếu API ứng dụng cần các thông tin này, có thể gọi `count(query, type)` riêng và kết hợp với khoảng kết quả:
+If the application API needs this information, call `count(query, type)` separately and combine it with the result range:
 
 ```java
 long total = keyValueTemplate.count(query, Person.class);
@@ -183,7 +183,7 @@ Iterable<Person> content = keyValueTemplate.findInRange(
 );
 ```
 
-Ví dụ DTO đơn giản:
+Simple DTO example:
 
 ```java
 public record RangeResult<T>(
@@ -208,70 +208,70 @@ public RangeResult<Person> searchActivePeople(int offset, int limit) {
 }
 ```
 
-Đoạn mã materialize iterable vào `List` để đưa vào DTO. Nếu chỉ cần duyệt kết quả, có thể giữ `Iterable` và tránh tạo collection bổ sung.
+This snippet materializes the iterable into a `List` to populate the DTO. If you only need to iterate over results, you can keep the `Iterable` and avoid allocating an extra collection.
 
-Hai lời gọi `findInRange` và `count` là hai thao tác riêng. Nếu dữ liệu thay đổi giữa hai lần gọi, số lượng và nội dung có thể phản ánh hai thời điểm khác nhau. Không nên coi chúng là một snapshot nhất quán nếu adapter không cung cấp cơ chế tương ứng.
+The two calls `findInRange` and `count` are separate operations. If data changes between the two calls, the count and content may reflect two different points in time. Do not treat them as a consistent snapshot unless the adapter provides a corresponding mechanism.
 
-## 7. Vì sao thứ tự kết quả quan trọng?
+## 7. Why Does Result Order Matter?
 
-Offset phân trang theo vị trí, do đó cần một thứ tự kết quả ổn định. Nếu tập kết quả không được sắp xếp theo một quy tắc xác định, các lần gọi ở những thời điểm khác nhau có thể trả về thứ tự khác nhau. Khi đó, một entity có thể xuất hiện ở hai trang hoặc bị bỏ qua khi người dùng chuyển trang.
+Offset paginates by position, so it requires a stable result order. If the result set is not sorted according to a deterministic rule, calls at different times may return different orders. In that case, an entity could appear on two pages or be skipped as users navigate pages.
 
-Ví dụ, giả sử 30 Person khớp điều kiện. Nếu lần đọc đầu trả về theo thứ tự A, B, C... và lần đọc tiếp theo trả về thứ tự khác do dữ liệu hoặc cách duyệt Map thay đổi, offset 10 không còn chỉ cùng ranh giới logic.
+For example, suppose 30 `Person` records match the criteria. If the first read returns them in order A, B, C... and the next read returns a different order due to data or Map iteration changes, offset 10 no longer points to the same logical boundary.
 
-Khi adapter/query engine hỗ trợ sắp xếp, hãy gắn một quy tắc sort rõ ràng vào query. Nên thêm thuộc tính phân biệt duy nhất làm tiêu chí phụ, chẳng hạn `id`, để xử lý các entity có cùng giá trị thuộc tính sắp xếp.
+When the adapter/query engine supports sorting, attach an explicit sort rule to the query. Add a unique distinguishing property as a secondary criterion, such as `id`, to handle entities sharing the same sort property value.
 
-Ví dụ về thứ tự mong muốn:
+Example of desired ordering:
 
 ```text
 ORDER BY name ASC, id ASC
 ```
 
-Đây là cách diễn đạt ý định sắp xếp. Cách cấu hình `Sort` trên query và các thuộc tính sort được hỗ trợ cần được xác nhận theo API của phiên bản Spring Data KeyValue và query engine đang dùng. Không nên giả định mọi adapter đều hỗ trợ mọi biểu thức sắp xếp.
+This expresses the sorting intent. How to configure `Sort` on a query and which sort properties are supported must be confirmed against the API of the Spring Data KeyValue version and query engine in use. Do not assume every adapter supports every sort expression.
 
-## 8. Phân trang offset có thể bị dịch chuyển
+## 8. Offset Pagination Can Shift
 
-Offset-based pagination dễ hiểu nhưng có thể thay đổi khi dữ liệu được thêm hoặc xóa giữa các lần đọc.
+Offset-based pagination is easy to understand, but results can shift when data is added or deleted between reads.
 
-Ví dụ:
+For example:
 
-1. Người dùng đọc trang đầu với offset 0 và limit 10.
-2. Một entity mới được thêm vào đầu thứ tự sắp xếp.
-3. Người dùng đọc trang hai với offset 10.
-4. Một entity đã xuất hiện ở trang đầu có thể bị lặp ở trang hai vì vị trí của các entity phía sau đã dịch chuyển.
+1. A user reads the first page with offset 0 and limit 10.
+2. A new entity is added at the beginning of the sort order.
+3. The user reads the second page with offset 10.
+4. An entity that appeared on the first page may repeat on the second page because positions of subsequent entities shifted.
 
-Tương tự, nếu entity bị xóa trước offset, trang sau có thể bỏ qua một entity mà người dùng chưa từng nhìn thấy. Đây là đặc tính của phân trang theo vị trí khi tập dữ liệu thay đổi, không phải lỗi riêng của `findInRange`.
+Similarly, if an entity is deleted before the offset, the next page may skip an entity the user never saw. This is a characteristic of position-based pagination when the dataset changes, not a bug specific to `findInRange`.
 
-Nếu use case yêu cầu duyệt ổn định trong khi dữ liệu liên tục thay đổi, hãy đánh giá cursor/keyset pagination hoặc snapshot do backend hỗ trợ. `findInRange` với offset/rows không tự cung cấp cursor hay snapshot.
+If a use case requires stable traversal while data changes continuously, evaluate cursor/keyset pagination or backend-supported snapshots. `findInRange` with offset/rows does not provide cursors or snapshots on its own.
 
-## 9. Chi phí offset và giới hạn của Map adapter
+## 9. Offset Cost and Limitations of the Map Adapter
 
-Map adapter hữu ích cho thực hành và dữ liệu tạm thời, nhưng không nên suy ra rằng phân trang bằng offset luôn có chi phí thấp.
+The Map adapter is useful for practice and temporary data, but do not assume offset pagination always has low cost.
 
-- Nếu điều kiện query phải duyệt nhiều value, engine có thể cần kiểm tra nhiều entity trước khi xác định khoảng kết quả.
-- Offset càng lớn có thể càng tốn công bỏ qua nhiều kết quả, tùy cách query engine thực thi.
-- Chuyển `Iterable` thành `List` làm tăng bộ nhớ sử dụng theo số entity materialize.
-- Map nằm trong JVM thường mất dữ liệu khi tiến trình dừng hoặc khởi động lại.
-- Nhiều instance ứng dụng có Map riêng nếu không có backend chia sẻ.
+- If the query criteria must scan many values, the engine may need to inspect many entities before determining the result range.
+- Larger offsets may incur more work skipping earlier results, depending on how the query engine executes.
+- Converting `Iterable` into `List` increases memory usage proportionally to the number of materialized entities.
+- In-JVM Maps generally lose data when the process stops or restarts.
+- Multiple application instances have separate Maps without a shared backend.
 
-Vì vậy, `findInRange` hữu ích để đọc theo từng đoạn, nhưng không biến Map adapter thành kho dữ liệu có index, phân trang vật lý, độ bền hoặc khả năng mở rộng vô hạn. Với tập dữ liệu lớn, hãy đánh giá adapter/backend có hỗ trợ truy vấn, sort, limit và phân trang phù hợp.
+Therefore, `findInRange` is useful for reading in chunks, but does not turn the Map adapter into a datastore with indexes, physical pagination, durability, or unlimited scalability. For large datasets, evaluate an adapter/backend that properly supports querying, sorting, limiting, and pagination.
 
-## 10. Xử lý khoảng rỗng và biên
+## 10. Handling Empty Ranges and Boundaries
 
-Ứng dụng nên định nghĩa rõ hành vi đầu vào trước khi gọi template:
+The application should clearly define input behavior before calling the template:
 
-| Trường hợp | Xử lý đề xuất |
+| Case | Recommended Handling |
 |---|---|
-| `offset < 0` | Từ chối tham số không hợp lệ |
-| `rows <= 0` | Từ chối hoặc xử lý theo hợp đồng API ứng dụng |
-| Offset bằng 0 | Bắt đầu từ kết quả đầu tiên |
-| Offset vượt số kết quả | Nhận iterable rỗng |
-| Số kết quả còn lại ít hơn `rows` | Trả phần còn lại |
-| Không có entity khớp query | Trả iterable rỗng |
-| Tính `pageNumber * pageSize` bị tràn | Phát hiện và trả lỗi đầu vào |
+| `offset < 0` | Reject invalid parameter |
+| `rows <= 0` | Reject or handle according to application API contract |
+| Offset equals 0 | Start from the first result |
+| Offset exceeds result count | Receive an empty iterable |
+| Remaining results fewer than `rows` | Return the remaining items |
+| No entities match the query | Return an empty iterable |
+| `pageNumber * pageSize` calculation overflows | Detect and return an input error |
 
-Không nên dựa vào hành vi ngầm của adapter cho các giá trị âm hoặc không hợp lệ. Validate đầu vào ở tầng service giúp API có phản hồi nhất quán giữa các adapter.
+Do not rely on implicit adapter behavior for negative or invalid values. Validating inputs at the service layer gives the API consistent responses across adapters.
 
-## 11. Ví dụ service hoàn chỉnh
+## 11. Complete Service Example
 
 ```java
 import java.util.ArrayList;
@@ -299,10 +299,10 @@ public class PersonRangeService {
 
     public List<Person> findActivePeople(int pageNumber, int pageSize) {
         if (pageNumber < 0) {
-            throw new IllegalArgumentException("pageNumber không được âm");
+            throw new IllegalArgumentException("pageNumber must not be negative");
         }
         if (pageSize <= 0) {
-            throw new IllegalArgumentException("pageSize phải lớn hơn 0");
+            throw new IllegalArgumentException("pageSize must be greater than 0");
         }
 
         int offset = Math.multiplyExact(pageNumber, pageSize);
@@ -320,11 +320,11 @@ public class PersonRangeService {
 }
 ```
 
-Service kiểm tra tham số, tính offset, gọi `findInRange` và chuyển kết quả thành `List` vì hợp đồng trả về của service cần collection. Nếu service chỉ cần stream qua các phần tử trong một lần xử lý, có thể trả về hoặc duyệt `Iterable` thay vì materialize.
+The service validates parameters, computes the offset, calls `findInRange`, and collects results into a `List` because the service's return contract requires a collection. If the service only needs to stream over elements in a single pass, it can return or iterate over `Iterable` instead of materializing.
 
-## 12. Kiểm thử `findInRange`
+## 12. Testing `findInRange`
 
-Kiểm thử nên xác minh giới hạn số dòng, offset, điều kiện lọc và các trường hợp vượt biên:
+Tests should verify row limits, offsets, filter conditions, and out-of-bounds cases:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -366,48 +366,48 @@ class PersonRangeTest {
 }
 ```
 
-Test trên minh họa việc yêu cầu hai kết quả sau khi bỏ qua một kết quả. Nếu cần xác minh chính xác entity nào xuất hiện, hãy cấu hình thứ tự ổn định được adapter hỗ trợ và assert theo ID. Không assert thứ tự ngầm của Map nếu chưa có hợp đồng sort.
+The test above demonstrates requesting two results after skipping one result. If you need to verify exactly which entities appear, configure a stable order supported by the adapter and assert by ID. Do not assert implicit Map order without a sort contract.
 
-Nên bổ sung các trường hợp:
+Additional cases worth testing:
 
-1. `offset = 0` lấy từ đầu tập kết quả.
-2. `rows` nhỏ hơn tổng số kết quả và giới hạn đúng số entity.
-3. Offset gần cuối tập kết quả chỉ trả phần còn lại.
-4. Offset vượt tổng số kết quả trả iterable rỗng.
-5. Query không khớp entity nào trả iterable rỗng.
-6. Điều kiện query được áp dụng trước khi chọn khoảng.
-7. Đầu vào âm, page size bằng 0 và phép nhân tràn được xử lý ở service.
-8. Sort ổn định được kiểm tra trên adapter thật nếu thứ tự là yêu cầu.
+1. `offset = 0` reads from the beginning of the result set.
+2. `rows` smaller than total results caps the exact entity count.
+3. Offset near the end of the result set returns only the remaining items.
+4. Offset exceeding total results returns an empty iterable.
+5. A query matching no entities returns an empty iterable.
+6. Query criteria are applied before selecting the range.
+7. Negative inputs, zero page size, and multiplication overflow are handled in the service.
+8. Stable sorting is tested on the actual adapter when order is required.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-**Nhầm offset với ID.** Offset là số kết quả bỏ qua, không phải ID bắt đầu hoặc số thứ tự ID.
+**Confusing offset with ID.** Offset is the number of results to skip, not a starting ID or ID sequence number.
 
-**Nhầm rows là tổng số kết quả.** `rows` là số kết quả tối đa trong lần đọc hiện tại.
+**Confusing rows with total result count.** `rows` is the maximum number of results in the current read.
 
-**Quên điều kiện query.** Khoảng được lấy trong tập kết quả thỏa query; thay đổi điều kiện có thể làm thay đổi nội dung từng trang.
+**Forgetting query criteria.** The range is taken from the result set matching the query; changing criteria alters the contents of each page.
 
-**Cho rằng kết quả là `Page`.** `findInRange` trả về `Iterable`; tổng số phần tử cần lấy riêng bằng `count` nếu ứng dụng cần.
+**Assuming the result is a `Page`.** `findInRange` returns `Iterable`; total element count must be fetched separately with `count` if needed by the application.
 
-**Không sắp xếp trước khi phân trang.** Thứ tự không ổn định làm ranh giới offset thay đổi giữa các lần gọi.
+**Not sorting before paginating.** Unstable ordering causes offset boundaries to change between calls.
 
-**Cho rằng offset pagination không bị ảnh hưởng khi dữ liệu thay đổi.** Thêm hoặc xóa entity trước vị trí offset có thể làm lặp hoặc bỏ qua kết quả.
+**Assuming offset pagination is unaffected by data changes.** Adding or deleting entities before the offset position can duplicate or skip results.
 
-**Dùng offset lớn trên tập dữ liệu rất lớn mà không đo hiệu năng.** Query engine có thể phải duyệt nhiều phần tử để bỏ qua kết quả trước offset.
+**Using large offsets on very large datasets without benchmarking.** The query engine may have to scan many elements to skip results prior to the offset.
 
-**Giả định Map adapter có độ bền.** `findInRange` chỉ giới hạn kết quả đọc; nó không thay đổi vòng đời dữ liệu trong bộ nhớ.
+**Assuming the Map adapter is durable.** `findInRange` only limits read results; it does not alter the in-memory lifecycle of data.
 
-## 14. Checklist trước khi dùng `findInRange`
+## 14. Checklist Before Using `findInRange`
 
-- Query xác định đúng kiểu entity và keyspace.
-- Điều kiện Criteria tham chiếu đúng property và được query engine hỗ trợ.
-- Offset bắt đầu từ 0 và không âm.
-- Rows lớn hơn 0 và phù hợp giới hạn API.
-- Phép tính offset từ page number không bị tràn số.
-- Có thứ tự ổn định nếu kết quả được chia trang cho người dùng.
-- Hiểu rằng phương thức trả `Iterable`, không có total count hoặc page metadata.
-- Nếu cần tổng số, gọi `count` và chấp nhận đây là thao tác riêng.
-- Đã đánh giá ảnh hưởng của dữ liệu thay đổi giữa các lần đọc.
-- Đã đo chi phí trên adapter và kích thước dữ liệu thực tế.
+- Query specifies the correct entity type and keyspace.
+- Criteria conditions reference valid properties and are supported by the query engine.
+- Offset is zero-based and non-negative.
+- Rows is greater than 0 and fits API limits.
+- Offset calculation from page number cannot overflow.
+- Stable ordering is in place if results are paginated for users.
+- Understood that the method returns `Iterable`, without total count or page metadata.
+- If total count is needed, call `count` and accept that it is a separate operation.
+- Evaluated the impact of data changing between reads.
+- Measured cost on the actual adapter and dataset size.
 
-`findInRange` giúp đọc một khoảng entity thỏa query bằng cách kết hợp điều kiện, offset và giới hạn số dòng. Để phân trang đáng tin cậy, ứng dụng cần xác định thứ tự ổn định, validate biên đầu vào, hiểu kết quả `Iterable` và đánh giá giới hạn của query engine cùng adapter đang sử dụng.
+`findInRange` helps read a range of entities matching a query by combining criteria, offset, and row limit. For reliable pagination, the application must establish a stable order, validate input boundaries, understand the `Iterable` return type, and evaluate limitations of the query engine and adapter in use.

@@ -1,54 +1,54 @@
-# Tạo FunctionToolCallback từ lambda hoặc method reference
+# Creating FunctionToolCallback from a Lambda or Method Reference
 
-Spring AI cho phép biến một hàm Java thành tool mà không cần tạo method có annotation `@Tool`. Với `FunctionToolCallback`, bạn có thể cung cấp trực tiếp một đối tượng thuộc nhóm functional interface như `Function`, `Supplier`, `Consumer` hoặc `BiFunction`. Đối tượng đó có thể được viết bằng lambda hoặc method reference.
+Spring AI lets you turn a Java function into a tool without creating a method annotated with `@Tool`. With `FunctionToolCallback`, you can directly supply an object belonging to a functional interface such as `Function`, `Supplier`, `Consumer`, or `BiFunction`. That object can be written using a lambda or a method reference.
 
-Cách làm này hữu ích khi logic đã nằm trong service hiện có, khi muốn tạo tool tại thời điểm cấu hình, hoặc khi cần ghép một hàm thuần túy thành callback. Spring AI đóng gói hàm cùng tên tool, mô tả và schema đầu vào thành một `ToolCallback`. Khi model yêu cầu gọi tool, ứng dụng giải mã JSON theo kiểu đầu vào, gọi hàm đã đăng ký rồi chuyển kết quả thành nội dung trả về cho model.
+This approach is useful when the logic already lives in an existing service, when you want to construct tools at configuration time, or when you need to wire a pure function into a callback. Spring AI packages the function together with the tool name, description, and input schema into a `ToolCallback`. When the model requests a tool call, the application decodes the JSON according to the input type, invokes the registered function, and converts the result into content returned to the model.
 
-## Sau bài học, bạn có thể
+## After this lesson, you can
 
-- Phân biệt `FunctionToolCallback` với `@Tool` và `MethodToolCallback`.
-- Tạo callback từ lambda và method reference.
-- Chọn `Function`, `Supplier`, `Consumer` hoặc `BiFunction` theo chữ ký hàm.
-- Khai báo tên, mô tả, kiểu đầu vào và schema cho callback.
-- Đăng ký callback trực tiếp với `ChatClient` hoặc cung cấp nó như Spring bean.
-- Dùng `ToolContext` để nhận ngữ cảnh do ứng dụng cung cấp.
-- Nhận biết giới hạn kiểu dữ liệu và kiểm thử callback độc lập với model.
+- Distinguish `FunctionToolCallback` from `@Tool` and `MethodToolCallback`.
+- Create callbacks from lambdas and method references.
+- Choose `Function`, `Supplier`, `Consumer`, or `BiFunction` based on the function signature.
+- Declare the name, description, input type, and schema for a callback.
+- Register callbacks directly with `ChatClient` or expose them as Spring beans.
+- Use `ToolContext` to receive context provided by the application.
+- Recognize data type limitations and test callbacks independently of the model.
 
-## FunctionToolCallback nằm ở đâu trong kiến trúc?
+## Where does FunctionToolCallback fit in the architecture?
 
-Spring AI cung cấp `ToolCallback` như hợp đồng chung của một tool. Callback mang hai phần:
+Spring AI provides `ToolCallback` as the common contract for a tool. A callback carries two parts:
 
-- **ToolDefinition:** tên, mô tả và JSON Schema mà model nhìn thấy để quyết định có gọi tool hay không và phải tạo đối số như thế nào.
-- **Logic thực thi:** hàm Java được gọi khi ứng dụng xử lý yêu cầu tool call.
+- **ToolDefinition:** the name, description, and JSON Schema that the model sees to decide whether to call the tool and how to construct arguments.
+- **Execution logic:** the Java function invoked when the application processes a tool call request.
 
-`FunctionToolCallback` là một implementation của `ToolCallback`, chuyên đóng gói các functional interface. Nó cho phép tái sử dụng service hoặc hàm Java có sẵn mà không cần viết một class riêng chỉ để đánh dấu method.
+`FunctionToolCallback` is a `ToolCallback` implementation specialized for wrapping functional interfaces. It lets you reuse existing Java services or functions without writing a separate class just to annotate a method.
 
 ~~~mermaid
 flowchart TD
-    A[Lambda hoặc method reference] --> B[FunctionToolCallback.builder]
+    A[Lambda or method reference] --> B[FunctionToolCallback.builder]
     C[Tool name, description, inputType] --> B
     B --> D[FunctionToolCallback]
-    D --> E[ToolDefinition và JSON Schema]
-    E --> F[ChatClient gửi tool definition cho model]
-    F --> G[Model yêu cầu tool call với JSON input]
-    G --> H[ToolCallback giải mã input và gọi hàm]
-    H --> I[Kết quả được chuyển thành String]
-    I --> J[Ứng dụng gửi tool result về model]
+    D --> E[ToolDefinition and JSON Schema]
+    E --> F[ChatClient sends tool definition to model]
+    F --> G[Model requests tool call with JSON input]
+    G --> H[ToolCallback decodes input and calls function]
+    H --> I[Result is converted to String]
+    I --> J[Application sends tool result back to model]
 ~~~
 
-Mô hình chỉ tạo yêu cầu gọi tool và đối số. Ứng dụng vẫn thực thi hàm, kiểm tra quyền và xử lý kết quả. Việc dùng lambda hoặc method reference không thay đổi ranh giới trách nhiệm này.
+The model only creates the tool call request and arguments. The application still executes the function, checks permissions, and handles the result. Using a lambda or method reference does not change this boundary of responsibility.
 
-## Tạo callback từ Function
+## Creating a callback from Function
 
-`Function<I, O>` nhận một đối tượng đầu vào kiểu `I` và trả về kết quả kiểu `O`. Đây là lựa chọn phổ biến khi tool cần nhận một DTO và trả về một DTO khác.
+`Function<I, O>` accepts an input object of type `I` and returns a result of type `O`. This is the common choice when a tool needs to take one DTO and return another DTO.
 
-Giả sử ứng dụng đã có service tra cứu thời tiết:
+Suppose the application already has a weather lookup service:
 
 ~~~java
 public record WeatherRequest(
-        @ToolParam(description = "Tên thành phố hoặc địa điểm cần tra cứu")
+        @ToolParam(description = "City or location name to look up")
         String location,
-        @ToolParam(description = "Đơn vị nhiệt độ: CELSIUS hoặc FAHRENHEIT")
+        @ToolParam(description = "Temperature unit: CELSIUS or FAHRENHEIT")
         TemperatureUnit unit) {
 }
 
@@ -73,17 +73,17 @@ public class WeatherService {
     }
 
     public WeatherResponse getWeather(WeatherRequest request) {
-        // Gọi nguồn dữ liệu thời tiết và trả về kết quả đã chuẩn hóa.
+        // Fetch weather data from the provider and return the normalized result.
         return weatherProvider.fetch(request);
     }
 }
 ~~~
 
-Các kiểu đầu vào và đầu ra được công bố cho function tool cần là kiểu public và có thể serialize thành JSON. Trong dự án thật, mỗi public top-level record/class đặt trong file Java riêng tương ứng.
+Input and output types exposed to a function tool should be public types that can be serialized to JSON. In a real project, each public top-level record/class is placed in its own corresponding Java file.
 
-### Dùng lambda
+### Using a lambda
 
-Có thể viết logic trực tiếp bằng lambda:
+You can write the logic directly with a lambda:
 
 ~~~java
 Function<WeatherRequest, WeatherResponse> weatherFunction =
@@ -91,24 +91,24 @@ Function<WeatherRequest, WeatherResponse> weatherFunction =
 
 ToolCallback weatherTool = FunctionToolCallback
         .builder("currentWeather", weatherFunction)
-        .description("Tra cứu thời tiết hiện tại tại một địa điểm và trả về nhiệt độ cùng trạng thái thời tiết")
+        .description("Look up the current weather at a location and return temperature and weather condition")
         .inputType(WeatherRequest.class)
         .build();
 ~~~
 
-Trong đó:
+Where:
 
-- `currentWeather` là tên duy nhất của tool trong tập tool được gửi cho một request.
-- `weatherFunction` là logic thực thi.
-- `description(...)` giúp model hiểu khi nào và vì sao nên gọi tool.
-- `inputType(WeatherRequest.class)` cho Spring AI biết kiểu đầu vào để sinh JSON Schema.
-- `build()` tạo đối tượng callback có thể đăng ký với `ChatClient`.
+- `currentWeather` is the unique tool name within the tool set sent for a request.
+- `weatherFunction` is the execution logic.
+- `description(...)` helps the model understand when and why to call the tool.
+- `inputType(WeatherRequest.class)` tells Spring AI the input type for generating the JSON Schema.
+- `build()` creates the callback object that can be registered with `ChatClient`.
 
-Khai báo biến có kiểu `Function<WeatherRequest, WeatherResponse>` trước khi truyền vào builder cũng giúp trình biên dịch hiểu rõ overload cần dùng. Điều này hữu ích vì `FunctionToolCallback.builder` có nhiều overload nhận các functional interface khác nhau.
+Declaring a variable typed as `Function<WeatherRequest, WeatherResponse>` before passing it to the builder also helps the compiler resolve the right overload. This is helpful because `FunctionToolCallback.builder` has multiple overloads accepting different functional interfaces.
 
-### Dùng method reference
+### Using a method reference
 
-Nếu service đã có method tương thích với chữ ký `Function<I, O>`, có thể truyền method reference trực tiếp:
+If the service already has a method compatible with the `Function<I, O>` signature, you can pass a method reference directly:
 
 ~~~java
 Function<WeatherRequest, WeatherResponse> weatherFunction =
@@ -116,54 +116,54 @@ Function<WeatherRequest, WeatherResponse> weatherFunction =
 
 ToolCallback weatherTool = FunctionToolCallback
         .builder("currentWeather", weatherFunction)
-        .description("Tra cứu thời tiết hiện tại tại một địa điểm")
+        .description("Look up the current weather at a location")
         .inputType(WeatherRequest.class)
         .build();
 ~~~
 
-`weatherService::getWeather` là bound method reference: nó giữ tham chiếu tới instance `weatherService` và gọi method `getWeather` khi function được thực thi. Không cần viết lại một lambda chỉ để chuyển tiếp cùng tham số.
+`weatherService::getWeather` is a bound method reference: it holds a reference to the `weatherService` instance and invokes `getWeather` when the function is executed. There is no need to rewrite a lambda just to forward the same parameter.
 
-Cũng có thể dùng static method reference:
+You can also use a static method reference:
 
 ~~~java
 Function<WeatherRequest, WeatherResponse> weatherFunction =
         WeatherFunctions::getWeather;
 ~~~
 
-Trong trường hợp này, `getWeather` là static method có chữ ký nhận `WeatherRequest` và trả về `WeatherResponse`. Cả lambda, bound method reference và static method reference đều được chuyển thành đối tượng `Function` trước khi đưa vào `FunctionToolCallback`.
+In this case, `getWeather` is a static method whose signature accepts `WeatherRequest` and returns `WeatherResponse`. Lambdas, bound method references, and static method references are all converted into a `Function` object before being passed into `FunctionToolCallback`.
 
-## Tạo callback từ các functional interface khác
+## Creating callbacks from other functional interfaces
 
-Spring AI hỗ trợ bốn dạng hàm cho function-based tool. Chọn dạng phù hợp với số lượng đầu vào và việc có cần kết quả trả về hay không.
+Spring AI supports four function forms for function-based tools. Choose the form that fits the number of inputs and whether a return result is needed.
 
-| Functional interface | Đầu vào | Kết quả | Trường hợp sử dụng |
+| Functional interface | Input | Result | Use case |
 |---|---|---|---|
-| `Function<I, O>` | Một object `I` | `O` | Tra cứu, tính toán hoặc chuyển đổi dữ liệu |
-| `BiFunction<I, ToolContext, O>` | Object `I` và ngữ cảnh | `O` | Tool cần dữ liệu ngữ cảnh do ứng dụng cung cấp |
-| `Consumer<I>` | Một object `I` | `Void` | Thực hiện thao tác như tạo yêu cầu hoặc ghi nhận sự kiện |
-| `Supplier<O>` | Không có đầu vào | `O` | Lấy trạng thái hoặc thông tin không cần tham số |
+| `Function<I, O>` | One object `I` | `O` | Lookup, calculation, or data transformation |
+| `BiFunction<I, ToolContext, O>` | Object `I` and context | `O` | Tool needing context data provided by the application |
+| `Consumer<I>` | One object `I` | `Void` | Performing an action such as creating a request or recording an event |
+| `Supplier<O>` | No input | `O` | Getting status or info requiring no parameters |
 
-### Supplier: tool không nhận tham số
+### Supplier: tool that takes no parameters
 
-`Supplier<O>` phù hợp khi tool không cần dữ liệu do model tạo ra, ví dụ đọc trạng thái hệ thống hiện tại:
+`Supplier<O>` is suitable when a tool does not need model-generated data, such as reading the current system status:
 
 ~~~java
 Supplier<SystemHealth> healthSupplier = healthService::currentHealth;
 
 ToolCallback healthTool = FunctionToolCallback
         .builder("getSystemHealth", healthSupplier)
-        .description("Lấy trạng thái tổng quan hiện tại của hệ thống")
+        .description("Get the current overall system status")
         .inputType(Void.class)
         .build();
 ~~~
 
-Với `Supplier`, đầu vào là `Void` vì model không cần tạo object JSON có trường dữ liệu. Kết quả `SystemHealth` cần là kiểu có thể serialize để gửi lại cho model.
+With `Supplier`, the input is `Void` because the model does not need to produce a JSON object with data fields. The `SystemHealth` result must be a serializable type to be sent back to the model.
 
-Không dùng Supplier cho một thao tác cần tham số mà chỉ vì muốn bỏ schema. Nếu model phải chọn một tài nguyên, mã định danh hoặc bộ lọc, hãy mô hình hóa đầu vào bằng một request DTO.
+Do not use `Supplier` for an operation that needs parameters just to skip defining a schema. If the model must pick a resource, identifier, or filter, model the input with a request DTO.
 
-### Consumer: tool thực hiện thao tác không cần kết quả
+### Consumer: tool that performs an action without needing a result
 
-`Consumer<I>` nhận một object và không trả về giá trị nghiệp vụ:
+`Consumer<I>` takes an object and returns no business value:
 
 ~~~java
 public record CreateTicketRequest(
@@ -177,18 +177,18 @@ Consumer<CreateTicketRequest> createTicket =
 
 ToolCallback createTicketTool = FunctionToolCallback
         .builder("createSupportTicket", createTicket)
-        .description("Tạo yêu cầu hỗ trợ mới với tiêu đề, mô tả và mức độ ưu tiên")
+        .description("Create a new support ticket with subject, description, and priority")
         .inputType(CreateTicketRequest.class)
         .build();
 ~~~
 
-Consumer phù hợp với thao tác có hiệu ứng phụ. Vì không có kết quả nghiệp vụ, callback không trả một object kết quả cho model. Nếu model cần biết mã ticket mới tạo hoặc trạng thái xử lý, nên dùng `Function<CreateTicketRequest, TicketCreated>` để trả một DTO kết quả rõ ràng.
+`Consumer` fits operations with side effects. Because there is no business return value, the callback does not return a result object to the model. If the model needs to know the newly created ticket ID or processing status, use `Function<CreateTicketRequest, TicketCreated>` to return an explicit result DTO.
 
-Với thao tác ghi dữ liệu, ứng dụng phải xác thực quyền, kiểm tra dữ liệu và xử lý tính lặp an toàn. Một tool call có thể được yêu cầu lại do retry hoặc do model tiếp tục hội thoại; cần có idempotency key hoặc cơ chế chống tạo bản ghi trùng khi nghiệp vụ yêu cầu.
+For data write operations, the application must verify permissions, validate data, and handle idempotency. A tool call may be requested again due to a retry or as the model continues the conversation; an idempotency key or duplicate-record prevention mechanism is needed when business rules require it.
 
-### BiFunction: nhận ToolContext
+### BiFunction: receiving ToolContext
 
-`BiFunction<I, ToolContext, O>` nhận thêm `ToolContext` bên cạnh đối số JSON. Context được ứng dụng cung cấp khi thực thi tool, không phải trường JSON do model tự khai báo.
+`BiFunction<I, ToolContext, O>` receives `ToolContext` in addition to the JSON arguments. The context is supplied by the application when executing the tool, not as a JSON field declared by the model.
 
 ~~~java
 public record AccountLookupRequest(String accountId) {
@@ -212,52 +212,52 @@ BiFunction<AccountLookupRequest, ToolContext, AccountSummary> accountLookup =
 
 ToolCallback accountTool = FunctionToolCallback
         .builder("getAccountSummary", accountLookup)
-        .description("Tra cứu thông tin tóm tắt của tài khoản trong tenant hiện tại")
+        .description("Look up summary information for an account within the current tenant")
         .inputType(AccountLookupRequest.class)
         .build();
 ~~~
 
-`ToolContext` hữu ích cho tenant, user ID đã xác thực, locale hoặc correlation ID. Ứng dụng phải tạo context từ nguồn đáng tin cậy. Không lấy danh tính hay quyền truy cập từ đối số mà model tạo ra. Dịch vụ nghiệp vụ vẫn phải kiểm tra người dùng hiện tại có được xem tài khoản hay không.
+`ToolContext` is useful for tenant ID, authenticated user ID, locale, or correlation ID. The application must construct the context from a trusted source. Do not take identity or access rights from arguments generated by the model. The business service still must verify whether the current user is permitted to view the account.
 
-## inputType và JSON Schema
+## inputType and JSON Schema
 
-Builder cần biết kiểu dữ liệu đầu vào để sinh schema. Với `Function`, `Consumer` và `BiFunction`, kiểu đầu vào thường là một DTO hoặc record. Với `Supplier`, đầu vào là `Void`.
+The builder needs to know the input data type to generate the schema. For `Function`, `Consumer`, and `BiFunction`, the input type is typically a DTO or record. For `Supplier`, the input is `Void`.
 
 ~~~java
 FunctionToolCallback.builder("currentWeather", weatherService::getWeather)
-        .description("Tra cứu thời tiết theo địa điểm")
+        .description("Look up weather by location")
         .inputType(WeatherRequest.class)
         .build();
 ~~~
 
-Spring AI dùng `inputType` để tạo JSON Schema. Model nhìn thấy tên property, kiểu dữ liệu và metadata được hỗ trợ từ các annotation trên kiểu dữ liệu, chẳng hạn `@ToolParam`, Jackson hoặc Swagger. Vì vậy, request DTO nên:
+Spring AI uses `inputType` to create the JSON Schema. The model sees property names, data types, and supported metadata from annotations on the type, such as `@ToolParam`, Jackson, or Swagger annotations. Therefore, a request DTO should:
 
-- Là kiểu public.
-- Có cấu trúc dữ liệu rõ ràng và có thể deserialize.
-- Dùng tên trường có ý nghĩa.
-- Mô tả định dạng, đơn vị và miền giá trị của từng trường.
-- Chỉ đánh dấu trường optional khi ứng dụng thật sự cho phép bỏ qua.
+- Be a public type.
+- Have a clear, deserializable data structure.
+- Use meaningful field names.
+- Describe the format, unit, and value domain of each field.
+- Only mark fields optional when the application genuinely allows omitting them.
 
-Nếu cần schema khác với schema được sinh từ kiểu đầu vào, builder có thể nhận `inputSchema(...)` để cung cấp JSON Schema tường minh. Khi dùng cách này, schema phải khớp với kiểu dữ liệu và logic function; ứng dụng vẫn cần validation ở phía server.
+If a schema different from the one generated from the input type is needed, the builder accepts `inputSchema(...)` to supply an explicit JSON Schema. When using this approach, the schema must match the data type and function logic; the application still needs server-side validation.
 
-Đối với kiểu generic, builder hỗ trợ truyền `ParameterizedTypeReference` vào `inputType(...)` để giữ thông tin kiểu khi Java type erasure làm mất tham số generic. Tuy nhiên, FunctionToolCallback vẫn có các giới hạn về kiểu dữ liệu đầu vào và đầu ra; không phải mọi kiểu generic đều được hỗ trợ.
+For generic types, the builder supports passing a `ParameterizedTypeReference` to `inputType(...)` to preserve type information when Java type erasure removes generic parameters. However, `FunctionToolCallback` still has limits on input and output data types; not all generic types are supported.
 
-## Đăng ký FunctionToolCallback với ChatClient
+## Registering FunctionToolCallback with ChatClient
 
-Sau khi tạo callback, có thể truyền trực tiếp vào request của `ChatClient`. Trong Spring AI 1.0, dùng `toolCallbacks(...)` cho callback đã tạo:
+After creating the callback, you can pass it directly to a `ChatClient` request. In Spring AI 1.0, use `toolCallbacks(...)` for an already constructed callback:
 
 ~~~java
 String answer = ChatClient.create(chatModel)
         .prompt()
-        .user("Thời tiết tại Đà Nẵng hiện nay thế nào?")
+        .user("What is the weather in Da Nang right now?")
         .toolCallbacks(weatherTool)
         .call()
         .content();
 ~~~
 
-Tool chỉ có hiệu lực với request này. Khi model yêu cầu gọi `currentWeather`, Spring AI tìm callback tương ứng, chuyển JSON đầu vào thành `WeatherRequest`, gọi function và gửi kết quả trở lại luồng hội thoại.
+The tool only applies to this request. When the model requests to call `currentWeather`, Spring AI locates the matching callback, converts the input JSON into `WeatherRequest`, invokes the function, and sends the result back into the conversation flow.
 
-Nếu muốn tái sử dụng callback trong nhiều request, có thể khai báo nó thành Spring bean:
+If you want to reuse the callback across multiple requests, you can declare it as a Spring bean:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -267,14 +267,14 @@ public class WeatherToolConfiguration {
     ToolCallback currentWeatherTool(WeatherService weatherService) {
         return FunctionToolCallback
                 .builder("currentWeather", weatherService::getWeather)
-                .description("Tra cứu thời tiết hiện tại tại một địa điểm")
+                .description("Look up the current weather at a location")
                 .inputType(WeatherRequest.class)
                 .build();
     }
 }
 ~~~
 
-Sau đó inject callback vào thành phần tạo hội thoại:
+Then inject the callback into the component building the conversation:
 
 ~~~java
 @Service
@@ -300,30 +300,30 @@ public class WeatherAssistant {
 }
 ~~~
 
-Đăng ký bean giúp Spring quản lý vòng đời callback và dependency được inject vào function. Khi dùng nhiều callback, có thể inject danh sách hoặc truyền tập callback phù hợp cho từng request. Chỉ cung cấp những tool cần thiết cho tác vụ hiện tại.
+Bean registration lets Spring manage the callback lifecycle and dependencies injected into the function. When using multiple callbacks, you can inject a list or pass the appropriate set of callbacks per request. Only provide the tools needed for the current task.
 
-## Tùy chỉnh mô tả, schema và kết quả
+## Customizing description, schema, and result
 
-Một callback cần tên duy nhất trong tập tool được cung cấp cho model. Tên nên mô tả hành động, dùng định dạng ổn định và tránh thay đổi tùy tiện vì model sẽ tham chiếu đến tên này trong yêu cầu tool call.
+A callback needs a unique name within the set of tools provided to the model. The name should describe the action, follow a stable format, and avoid arbitrary changes because the model references this name in tool call requests.
 
-Mô tả tool cần nói rõ:
+The tool description should clearly state:
 
-- Tool thực hiện hành động gì.
-- Khi nào nên dùng tool.
-- Dữ liệu đầu vào đại diện cho điều gì.
-- Các giới hạn quan trọng như đơn vị, phạm vi hoặc điều kiện.
+- What action the tool performs.
+- When the tool should be used.
+- What the input data represents.
+- Important constraints such as units, scope, or conditions.
 
-Builder hỗ trợ các cấu hình chính:
+The builder supports these key configurations:
 
-- `description(...)`: mô tả mục đích tool.
-- `inputType(...)`: kiểu dữ liệu đầu vào để sinh schema.
-- `inputSchema(...)`: schema JSON tường minh nếu cần.
-- `toolMetadata(...)`: metadata điều khiển cách xử lý kết quả, ví dụ `returnDirect`.
-- `toolCallResultConverter(...)`: converter tùy chỉnh để chuyển kết quả thành chuỗi gửi về model.
+- `description(...)`: describes the tool's purpose.
+- `inputType(...)`: input data type used to generate the schema.
+- `inputSchema(...)`: explicit JSON Schema if needed.
+- `toolMetadata(...)`: metadata controlling result handling, such as `returnDirect`.
+- `toolCallResultConverter(...)`: custom converter to turn the result into a string sent back to the model.
 
-Mặc định Spring AI dùng converter để serialize kết quả function thành chuỗi. Nếu trả về DTO, hãy giữ cấu trúc kết quả nhỏ, rõ nghĩa và không chứa dữ liệu nhạy cảm không cần thiết. Một kết quả có cấu trúc giúp model diễn giải đúng hơn và giúp ứng dụng kiểm thử dễ hơn.
+By default, Spring AI uses a converter to serialize the function result into a string. If returning a DTO, keep the result structure small, meaningful, and free of unnecessary sensitive data. A structured result helps the model interpret it more accurately and makes application testing easier.
 
-Ví dụ cấu hình trả kết quả trực tiếp cho caller:
+Example of configuring direct result return to the caller:
 
 ~~~java
 ToolMetadata metadata = ToolMetadata.builder()
@@ -332,31 +332,31 @@ ToolMetadata metadata = ToolMetadata.builder()
 
 ToolCallback weatherTool = FunctionToolCallback
         .builder("currentWeather", weatherService::getWeather)
-        .description("Tra cứu thời tiết hiện tại tại một địa điểm")
+        .description("Look up the current weather at a location")
         .inputType(WeatherRequest.class)
         .toolMetadata(metadata)
         .build();
 ~~~
 
-Mặc định tool result được gửi lại cho model để model tạo câu trả lời cuối. Với `returnDirect(true)`, kết quả được trả trực tiếp cho caller theo cơ chế điều phối của Spring AI. Chỉ bật khi luồng ứng dụng thực sự muốn kết thúc vòng suy luận tại kết quả tool.
+By default, the tool result is sent back to the model so it can generate the final answer. With `returnDirect(true)`, the result is returned directly to the caller via Spring AI's orchestration mechanism. Only enable this when the application flow genuinely wants to end the reasoning loop at the tool result.
 
-## Giới hạn kiểu dữ liệu của FunctionToolCallback
+## Data type limitations of FunctionToolCallback
 
-Trong Spring AI 1.0, input và output của function tool phải là `Void` hoặc POJO có thể serialize. Function và các kiểu input/output cần là public. Các kiểu sau hiện không được hỗ trợ làm input hoặc output của function tool:
+In Spring AI 1.0, function tool inputs and outputs must be `Void` or a serializable POJO. The function and input/output types must be public. The following types are currently not supported directly as function tool inputs or outputs:
 
-- Kiểu primitive trực tiếp như `int`, `long`, `boolean`; hãy bọc trong DTO hoặc dùng kiểu wrapper phù hợp.
+- Direct primitive types such as `int`, `long`, `boolean`; wrap them in a DTO or use an appropriate wrapper type.
 - `Optional`.
-- Các kiểu collection như `List`, `Map`, array hoặc `Set`.
-- Kiểu bất đồng bộ như `CompletableFuture` và `Future`.
-- Kiểu reactive như `Mono`, `Flux` và `Flow`.
+- Collection types such as `List`, `Map`, arrays, or `Set`.
+- Asynchronous types such as `CompletableFuture` and `Future`.
+- Reactive types such as `Mono`, `Flux`, and `Flow`.
 
-Ví dụ, không khai báo:
+For example, do not declare:
 
 ~~~java
 Function<String, List<Product>> searchProducts;
 ~~~
 
-Thay vào đó, bọc đầu vào và đầu ra bằng public DTO:
+Instead, wrap the input and output in public DTOs:
 
 ~~~java
 public record ProductSearchRequest(String keyword, Integer limit) {
@@ -369,26 +369,26 @@ Function<ProductSearchRequest, ProductSearchResponse> searchProducts =
         request -> productService.search(request);
 ~~~
 
-Cách bọc này giúp function có hợp đồng dữ liệu rõ ràng và có thể sinh schema phù hợp. Nếu use case cần collection hoặc primitive trực tiếp làm tham số/giá trị trả về, method-based tool qua `@Tool` hoặc `MethodToolCallback` có thể phù hợp hơn.
+This wrapping gives the function a clear data contract and enables generating an appropriate schema. If a use case requires collections or primitives directly as parameters/return values, a method-based tool via `@Tool` or `MethodToolCallback` may be more appropriate.
 
-## Khi nào nên dùng lambda, method reference hoặc @Tool?
+## When to use a lambda, method reference, or @Tool?
 
-| Cách khai báo | Phù hợp khi | Ưu điểm |
+| Declaration style | Best suited when | Advantage |
 |---|---|---|
-| Lambda | Cần viết logic ngắn tại nơi cấu hình hoặc kết hợp nhiều bước nhỏ | Dễ tùy biến và đóng gói logic |
-| Bound method reference | Service đã có method đúng chữ ký | Tái sử dụng method, ít mã chuyển tiếp |
-| Static method reference | Logic tiện ích không cần instance | Không cần giữ object service |
-| `@Tool` | Muốn đánh dấu trực tiếp method do mình quản lý | Dễ đọc, gắn schema với method |
-| `MethodToolCallback` | Cần tạo callback từ `java.lang.reflect.Method` | Kiểm soát method và object tường minh |
-| `FunctionToolCallback` | Muốn dùng functional interface, lambda hoặc method reference | Tạo tool từ logic hàm sẵn có |
+| Lambda | Writing short logic at configuration time or combining small steps | Easy to customize and encapsulate logic |
+| Bound method reference | Service already has a method with the matching signature | Reuses method with minimal forwarding code |
+| Static method reference | Utility logic requiring no instance | No need to hold a service object |
+| `@Tool` | Directly annotating a method you own | Readable, ties schema to the method |
+| `MethodToolCallback` | Building a callback from `java.lang.reflect.Method` | Explicit control over method and target object |
+| `FunctionToolCallback` | Using a functional interface, lambda, or method reference | Turns existing function logic into a tool |
 
-Hãy dùng lambda khi logic thực sự ngắn và thuộc riêng cấu hình tool. Nếu logic đã có trong service, method reference thường giúp tránh lặp lại. Nếu method có nhiều dependency, hãy để service được Spring quản lý rồi truyền bound method reference của service đó. Nếu method cần schema tham số phong phú, primitive hoặc collection, hãy cân nhắc method-based tool.
+Use a lambda when the logic is genuinely short and specific to the tool configuration. If the logic already lives in a service, a method reference usually avoids duplication. If the method has multiple dependencies, let Spring manage the service and pass a bound method reference to that service. If the method needs rich parameter schemas, primitives, or collections, consider a method-based tool.
 
-## Kiểm thử FunctionToolCallback
+## Testing FunctionToolCallback
 
-Không cần gọi model thật để kiểm tra function. Có thể kiểm thử function như một hàm Java, sau đó kiểm tra callback có tên, mô tả và schema như mong đợi.
+You do not need to call a real model to test the function. You can test the function as a plain Java function, then verify that the callback has the expected name, description, and schema.
 
-Ví dụ unit test cho logic service:
+Example unit test for service logic:
 
 ~~~java
 @Test
@@ -403,14 +403,14 @@ void shouldReturnWeatherForRequestedLocation() {
 }
 ~~~
 
-Có thể kiểm tra metadata callback:
+You can verify callback metadata:
 
 ~~~java
 @Test
 void shouldExposeToolDefinition() {
     ToolCallback callback = FunctionToolCallback
             .builder("currentWeather", weatherService::getWeather)
-            .description("Tra cứu thời tiết hiện tại tại một địa điểm")
+            .description("Look up the current weather at a location")
             .inputType(WeatherRequest.class)
             .build();
 
@@ -418,58 +418,57 @@ void shouldExposeToolDefinition() {
 
     assertThat(definition.name()).isEqualTo("currentWeather");
     assertThat(definition.description())
-            .contains("Tra cứu thời tiết");
+            .contains("Look up the current weather");
     assertThat(definition.inputSchema()).contains("location");
 }
 ~~~
 
-Một nhóm kiểm thử đầy đủ nên bao gồm:
+A thorough test suite should cover:
 
-- Đầu vào hợp lệ và kết quả function mong đợi.
-- Thiếu trường bắt buộc, sai kiểu hoặc giá trị ngoài phạm vi.
-- Callback được tạo đúng tên và mô tả.
-- Schema được sinh từ đúng `inputType`.
-- Function ném lỗi và lớp điều phối xử lý lỗi theo chính sách.
-- `ToolContext` cung cấp đúng tenant hoặc danh tính từ ứng dụng.
-- Tool không thể truy cập dữ liệu ngoài phạm vi quyền của người dùng.
-- Callback không tạo tác dụng phụ trùng lặp khi request bị retry.
+- Valid input and expected function output.
+- Missing required fields, wrong types, or out-of-range values.
+- Callback built with the correct name and description.
+- Schema generated from the right `inputType`.
+- Function throwing errors and the orchestration layer handling errors according to policy.
+- `ToolContext` supplying the correct tenant or identity from the application.
+- Tool being unable to access data outside the user's permission scope.
+- Callback not producing duplicate side effects when a request is retried.
 
-Integration test với model thật có thể xác minh model chọn tool và tạo đối số phù hợp. Tuy nhiên, unit test function và test callback vẫn cần độc lập để phân biệt lỗi nghiệp vụ với lỗi do model chọn tool hoặc sinh JSON.
+Integration tests with a real model can verify that the model selects the tool and generates proper arguments. However, function unit tests and callback tests must remain independent so business logic failures can be separated from model tool selection or JSON generation errors.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Quên `inputType(...)`:** builder cần kiểu đầu vào để sinh schema. Khai báo rõ kiểu DTO hoặc `Void.class` cho tool không có input.
-- **Dùng primitive hoặc collection trực tiếp:** function tool trong Spring AI 1.0 yêu cầu `Void` hoặc POJO có thể serialize. Hãy bọc dữ liệu vào DTO.
-- **Lambda không rõ kiểu:** builder có nhiều overload. Gán lambda vào biến có kiểu `Function`, `Consumer`, `Supplier` hoặc `BiFunction` trước khi truyền.
-- **Mô tả tool quá ngắn:** model có thể chọn sai hoặc không chọn tool. Viết mô tả về hành động, phạm vi và điều kiện sử dụng.
-- **Dùng method reference sai chữ ký:** kiểu tham số và kết quả của method phải tương thích với functional interface đã chọn.
-- **Trả về object quá lớn:** model nhận nhiều dữ liệu không cần thiết. Tạo DTO kết quả nhỏ và có cấu trúc.
-- **Đưa quyền vào input DTO:** model có thể tạo hoặc sửa userId, tenantId. Lấy danh tính từ ngữ cảnh do ứng dụng xác thực.
-- **Dùng Consumer cho thao tác cần xác nhận kết quả:** Consumer không có kết quả nghiệp vụ. Dùng Function nếu cần trả mã định danh hoặc trạng thái.
-- **Đăng ký quá nhiều tool mặc định:** tool có thể xuất hiện trong request không liên quan. Chọn callback theo từng tác vụ và kiểm tra quyền ở backend.
+- **Forgetting `inputType(...)`:** the builder needs the input type to generate the schema. Explicitly declare the DTO type or `Void.class` for tools with no input.
+- **Using primitives or collections directly:** function tools in Spring AI 1.0 require `Void` or a serializable POJO. Wrap data in a DTO.
+- **Untyped lambdas:** the builder has multiple overloads. Assign the lambda to a variable typed as `Function`, `Consumer`, `Supplier`, or `BiFunction` before passing it.
+- **Overly brief tool description:** the model might choose the wrong tool or fail to choose it. Write descriptions covering the action, scope, and usage conditions.
+- **Method reference with mismatched signature:** parameter and return types of the method must be compatible with the chosen functional interface.
+- **Returning overly large objects:** the model receives a lot of unnecessary data. Create a small, structured result DTO.
+- **Putting permissions into the input DTO:** the model can fabricate or modify `userId` or `tenantId`. Obtain identity from application-authenticated context.
+- **Using Consumer for operations needing result confirmation:** `Consumer` has no business return value. Use `Function` if you need to return an identifier or status.
+- **Registering too many default tools:** tools may appear in unrelated requests. Select callbacks per task and enforce authorization on the backend.
 
-## Checklist trước khi đăng ký tool
+## Checklist before registering a tool
 
-- [ ] Tên tool duy nhất trong tập tool của request.
-- [ ] Mô tả nói rõ hành động và khi nào nên dùng.
-- [ ] Functional interface khớp chữ ký lambda hoặc method reference.
-- [ ] `inputType` được khai báo và là kiểu được hỗ trợ.
-- [ ] Input/output là `Void` hoặc POJO public có thể serialize.
-- [ ] Schema thể hiện đúng trường bắt buộc, tùy chọn và định dạng.
-- [ ] Function gọi service nghiệp vụ, không chứa logic quyền bị bỏ qua.
-- [ ] Dữ liệu nhạy cảm được lấy từ principal hoặc ToolContext đáng tin cậy.
-- [ ] Kết quả trả về nhỏ, có cấu trúc và không lộ secret.
-- [ ] Có unit test cho function và test cho ToolDefinition/schema.
+- [ ] Tool name is unique within the request's tool set.
+- [ ] Description clearly states the action and when to use it.
+- [ ] Functional interface matches the lambda or method reference signature.
+- [ ] `inputType` is declared and is a supported type.
+- [ ] Input/output are `Void` or public serializable POJOs.
+- [ ] Schema accurately reflects required fields, optional fields, and formats.
+- [ ] Function calls the business service without bypassing authorization logic.
+- [ ] Sensitive data is retrieved from a trusted principal or `ToolContext`.
+- [ ] Return result is small, structured, and does not leak secrets.
+- [ ] Unit tests exist for the function and tests exist for `ToolDefinition`/schema.
 
-## Ghi nhớ khi thiết kế
+## Design takeaways
 
-`FunctionToolCallback` biến một functional interface thành tool có định nghĩa và logic thực thi. Với `Function`, `Consumer`, `Supplier` và `BiFunction`, builder nhận tên, function, mô tả và kiểu đầu vào để sinh JSON Schema. Lambda phù hợp khi cần ghép logic tại chỗ; method reference phù hợp khi muốn tái sử dụng method đã có trong service.
+`FunctionToolCallback` turns a functional interface into a tool with a definition and execution logic. For `Function`, `Consumer`, `Supplier`, and `BiFunction`, the builder takes the name, function, description, and input type to generate the JSON Schema. Lambdas fit inline wiring at configuration time; method references fit reusing existing service methods.
 
-Hãy ưu tiên DTO public có thể serialize, mô tả rõ mục đích tool, kiểm tra dữ liệu và quyền ở phía ứng dụng, rồi đăng ký callback theo đúng phạm vi request. Khi làm được điều đó, function hiện có có thể trở thành tool Spring AI mà không phải thay đổi trách nhiệm nghiệp vụ của nó.
+Prefer public serializable DTOs, describe tool purpose clearly, validate data and permissions on the application side, and register callbacks within the proper request scope. When you do that, existing functions can become Spring AI tools without altering their business responsibilities.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 Reference — Functions as Tools](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html#_functions_as_tools)
 - [Spring AI 1.0.1 API — FunctionToolCallback](https://docs.spring.io/spring-ai/docs/1.0.1/api/org/springframework/ai/tool/function/FunctionToolCallback.html)
 - [Spring AI 1.0.1 API — FunctionToolCallback.Builder](https://docs.spring.io/spring-ai/docs/1.0.1/api/org/springframework/ai/tool/function/FunctionToolCallback.Builder.html)
-

@@ -1,120 +1,120 @@
-# Kiểm thử cập nhật tài nguyên, refresh và bean được tái tạo
+# Testing Resource Updates, Refresh, and Recreated Beans
 
-## Mục tiêu và tình huống sử dụng
+## Objectives and Use Cases
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, việc kiểm thử cập nhật cấu hình phải đi xa hơn câu khẳng định “ConfigMap đã đổi”. Ta cần biết ứng dụng đã nạp giá trị mới chưa, consumer đang dùng giá trị nào và bean nào thực sự được tạo lại.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, testing configuration updates must go beyond stating “the ConfigMap changed”. We need to know whether the application loaded the new value, which value the consumer is using, and which beans were actually recreated.
 
-Ví dụ, `refresh-demo` đọc lời chào từ ConfigMap. Sau khi đổi `demo.greeting.prefix` từ một giá trị trước cập nhật sang giá trị sau cập nhật, bài kiểm thử cần chứng minh đồng thời:
+For example, `refresh-demo` reads a greeting from a ConfigMap. After changing `demo.greeting.prefix` from a pre-update value to a post-update value, the test must prove simultaneously:
 
-- Tài nguyên Kubernetes đã được cập nhật đúng nơi.
-- Spring Environment của ứng dụng phản ánh giá trị mới.
-- Target của bean `@RefreshScope` dùng giá trị mới và có định danh mới.
-- Với chiến lược refresh của bài, tiến trình và application context vẫn là phiên ban đầu.
+- The Kubernetes resource was updated in the right place.
+- The application's Spring `Environment` reflects the new value.
+- The `@RefreshScope` bean's target uses the new value and has a new identity.
+- Under this lesson's refresh strategy, the process and application context remain the original instances.
 
-Những kiểm tra này giúp phân biệt refresh với một lần Pod/container hoặc context khởi động lại. Chúng cũng giúp tách lỗi RBAC, đọc ConfigMap, Configuration Watcher, Actuator và lifecycle bean.
+These checks distinguish refresh from a Pod/container or context restart. They also separate RBAC errors, ConfigMap reading, Configuration Watcher, Actuator, and bean lifecycles.
 
-Ví dụ dùng Spring Boot 3.5.x, Spring Cloud Context thuộc dòng 4.3.x và Spring Cloud Kubernetes 3.3.x, chạy trên JVM. Cần chọn BOM tương thích với dự án và cố định phiên bản image watcher. Các mẫu không giả định cơ chế refresh JVM này dùng nguyên trạng cho AOT/native image.
+The examples use Spring Boot 3.5.x, Spring Cloud Context in the 4.3.x line, and Spring Cloud Kubernetes 3.3.x running on the JVM. Select a BOM compatible with your project and pin the watcher image version. The samples do not assume this JVM refresh mechanism works as-is for AOT/native images.
 
-## 1. Chuỗi hành vi cần kiểm tra
+## 1. The Chain of Behavior to Test
 
-Cập nhật cấu hình là một chuỗi nhiều bước, không phải một thao tác nguyên tử duy nhất:
+A configuration update is a multi-step sequence, not a single atomic operation:
 
 ```mermaid
 sequenceDiagram
     participant T as Test runner
     participant K as Kubernetes API
     participant W as Configuration Watcher
-    participant A as Ứng dụng
+    participant A as Application
     participant S as RefreshScope
     participant B as Target bean
 
-    T->>A: Đọc baseline và làm target hiện tại được sử dụng
-    T->>K: Sửa một khóa trong ConfigMap
-    K-->>T: Tài nguyên đã lưu, resourceVersion mới
-    K-->>W: Thông báo thay đổi tài nguyên
+    T->>A: Read baseline and exercise current target
+    T->>K: Patch one key in ConfigMap
+    K-->>T: Resource saved, new resourceVersion
+    K-->>W: Notify resource change
     W->>A: POST /actuator/refresh
-    A->>K: Nạp lại nguồn cấu hình theo cơ chế đã chọn
-    A->>A: Cập nhật Environment và phát sự kiện thay đổi
-    A->>S: Làm mất hiệu lực target đã cache
-    T->>A: Gọi consumer để quan sát
-    A->>S: Gọi phương thức qua proxy
-    S->>B: Tạo target mới khi cần sử dụng
-    B-->>T: Giá trị mới và targetId mới
+    A->>K: Reload config sources per configured mechanism
+    A->>A: Update Environment and publish change event
+    A->>S: Evict cached target
+    T->>A: Call consumer to observe
+    A->>S: Invoke method through proxy
+    S->>B: Instantiate new target on demand
+    B-->>T: New value and new targetId
 ```
 
-Sơ đồ minh họa đường **đọc ConfigMap bằng API và watcher gửi HTTP refresh**. Nếu dùng volume hoặc Spring Cloud Bus, đường truyền dữ liệu/thông báo khác đi, nhưng vẫn phải kiểm tra tới consumer.
+The diagram illustrates the **API ConfigMap read + watcher HTTP refresh** path. If using volumes or Spring Cloud Bus, data/notification paths differ, yet you must still verify all the way to the consumer.
 
-Các mốc có ý nghĩa khác nhau:
+Different milestones carry different meanings:
 
-| Mốc | Bằng chứng | Điều chưa được chứng minh |
+| Milestone | Evidence | What Remains Unproven |
 | --- | --- | --- |
-| Kubernetes lưu tài nguyên mới | Đọc lại data, UID và resourceVersion | Ứng dụng đã nhận thay đổi |
-| Watcher phát hiện sự kiện | Log hoặc telemetry của watcher | HTTP refresh đã thành công |
-| Refresh request được xử lý | Phản hồi HTTP/sự kiện phù hợp | Consumer đã dùng giá trị mới |
-| Environment có giá trị mới | Giá trị được đọc từ Environment | Singleton đã chụp giá trị lúc tạo sẽ tự thay đổi |
-| Target có giá trị và định danh mới | Quan sát bên trong target qua phương thức | Toàn bộ context đã được tạo lại |
-| Context/process marker giữ nguyên | Marker, Pod UID và thông tin container | Mọi bean khác đều được refresh hoặc toàn bộ hệ thống đổi đồng thời |
+| Kubernetes stores new resource | Re-read data, UID, and `resourceVersion` | Application received the change |
+| Watcher detects event | Watcher logs or telemetry | HTTP refresh succeeded |
+| Refresh request processed | Expected HTTP response/events | Consumer is using the new value |
+| Environment holds new value | Value read from `Environment` | A singleton that captured the value at creation updates automatically |
+| Target holds new value and identity | Observed inside target via method call | Whole context was recreated |
+| Context/process markers stay unchanged | Marker, Pod UID, and container info | Every other bean refreshed or entire system switched atomically |
 
-Theo [ContextRefresher 4.3.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java), thao tác refresh phối hợp việc cập nhật Environment, phát sự kiện thay đổi và làm mới refresh scope. Không nên suy ra mọi singleton đều bị thay thế.
+Per [ContextRefresher 4.3.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java), refresh coordinates updating the `Environment`, publishing change events, and refreshing refresh scope. Do not infer that every singleton is replaced.
 
-## 2. Phân biệt refresh, rebind và restart
+## 2. Distinguishing Refresh, Rebind, and Restart
 
-| Cơ chế | Hành vi điển hình | Kỳ vọng kiểm thử |
+| Mechanism | Typical Behavior | Test Expectation |
 | --- | --- | --- |
-| Rebind một bean cấu hình mutable | Giá trị thuộc tính được bind lại theo cơ chế hỗ trợ | Consumer đọc giá trị mới; không mặc định yêu cầu object identity đổi |
-| RefreshScope | Bỏ target đã cache; proxy tiếp tục làm điểm truy cập | Sau khi gọi phương thức, target mới có cấu hình mới |
-| Restart application context | Khởi tạo lại context theo cơ chế restart | Nhiều singleton có thể được tạo lại, context marker của fixture đổi |
-| Restart container hoặc thay Pod | Tiến trình khởi động lại và nạp cấu hình lúc bắt đầu | Process marker đổi; Pod UID có thể giữ nguyên nếu chỉ restart container |
-| Chỉ cập nhật ConfigMap | Thay tài nguyên phía Kubernetes | Chưa có kỳ vọng consumer tự đổi nếu không có cơ chế cập nhật tương ứng |
+| Rebinding a mutable config bean | Property values rebound per supported mechanism | Consumer reads new value; do not assume object identity changes |
+| RefreshScope | Drops cached target; proxy stays as entry point | After method invocation, new target holds new configuration |
+| Restart application context | Reinitializes context via restart mechanism | Many singletons may be recreated; fixture context marker changes |
+| Restart container or replace Pod | Process restarts and loads config at startup | Process marker changes; Pod UID may stay same on container restart |
+| ConfigMap update only | Resource changes on Kubernetes side | No expectation consumer auto-updates without an active update mechanism |
 
-Một bean dùng `@Value` và được tạo đúng một lần thường giữ giá trị đã tiêm lúc khởi tạo. Chỉ thay Environment không làm field đó tự được tiêm lại.
+A bean using `@Value` and instantiated once typically keeps the value injected at startup. Changing `Environment` alone does not re-inject that field.
 
-Với `@ConfigurationProperties`, cần xét loại bean, cách đăng ký và khả năng rebind của dòng phiên bản đang dùng. Không mặc định rằng record hoặc constructor-bound immutable object có cùng hành vi với bean mutable. Trong ví dụ chính, ta dùng một bean snapshot được tái tạo rõ ràng để quan sát lifecycle.
+With `@ConfigurationProperties`, check bean kind, registration style, and rebind behavior of your active version line. Never assume a record or constructor-bound immutable object behaves identically to a mutable bean. In the main example, we use an explicitly recreated snapshot bean to observe the lifecycle.
 
-`@RefreshScope` trên một lớp `@Configuration` không có nghĩa mọi `@Bean` bên trong tự vào refresh scope. Đặt annotation trực tiếp lên bean cần thay target sẽ rõ hơn. Các giới hạn và cách sử dụng nằm trong [Spring Cloud Context 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html).
+Putting `@RefreshScope` on a `@Configuration` class does not automatically put every `@Bean` inside into refresh scope. Placing the annotation directly on the bean whose target should swap is clearer. Limits and usage are covered in [Spring Cloud Context 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html).
 
-### Vì sao so sánh proxy dễ sai?
+### Why Comparing Proxies Is Misleading
 
-Spring thường tiêm một scoped proxy vào consumer. Proxy có thể giữ nguyên trong khi target phía sau đã đổi.
+Spring normally injects a scoped proxy into consumers. The proxy instance can stay identical even after the backing target swaps.
 
-Do đó, các cách sau không đủ:
+Therefore, the following checks are insufficient:
 
-- So sánh hai lần `context.getBean(...)` rồi yêu cầu chúng khác nhau.
-- Lấy identity hash của proxy để kết luận target đã được tạo lại.
-- Kiểm tra tên class proxy.
-- Chỉ kiểm tra bean vẫn tồn tại sau refresh.
+- Calling `context.getBean(...)` twice and expecting different references.
+- Checking the proxy's identity hash code to conclude the target was recreated.
+- Inspecting the proxy class name.
+- Checking only that the bean still exists after refresh.
 
-Bài sử dụng một UUID được tạo **trong target** và trả qua một phương thức của target. UUID đổi cùng giá trị mới là bằng chứng trực tiếp hơn về việc tạo target mới.
+This lesson generates a UUID **inside the target** and returns it from a target method. A changed UUID alongside the new value is direct evidence of target recreation.
 
-RefreshScope có ngữ nghĩa target được khởi tạo khi sử dụng. Vì vậy, sau refresh phải gọi phương thức để quan sát; không đòi constructor đã chạy xong chỉ vì request refresh vừa trả về. Xem [RefreshScope 4.3.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
+`RefreshScope` creates targets lazily upon use. Thus, after refresh you must invoke a method to observe; do not demand the constructor ran just because the refresh request returned. See [RefreshScope 4.3.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
 
-## 3. Đặt hợp đồng kiểm thử trước khi chọn công cụ
+## 3. Define the Test Contract Before Choosing Tools
 
-Bài thực hành chọn hợp đồng sau:
+This lab chooses the following contract:
 
-| Thành phần | Lựa chọn |
+| Component | Choice |
 | --- | --- |
-| Nguồn cấu hình | ConfigMap đọc bằng Kubernetes API |
-| Cơ chế thông báo | Configuration Watcher qua HTTP |
-| Chiến lược | Refresh trong cùng phiên ứng dụng |
-| Số replica ban đầu | Một replica, tránh lẫn kết quả giữa các Pod |
-| Khóa kiểm thử | `demo.greeting.prefix` |
-| Consumer | Bean snapshot có `@RefreshScope` |
-| Dữ liệu | Chuỗi thử nghiệm riêng cho mỗi lượt chạy |
-| Điều kiện đạt | Giá trị mới ở Environment và target; targetId đổi; context marker và Pod UID giữ nguyên |
+| Configuration source | ConfigMap read via Kubernetes API |
+| Notification mechanism | Configuration Watcher over HTTP |
+| Strategy | Refresh within the same application session |
+| Initial replica count | Single replica, avoiding cross-Pod mixing |
+| Test key | `demo.greeting.prefix` |
+| Consumer | `@RefreshScope` snapshot bean |
+| Data | Unique test string per run |
+| Pass condition | New value in Environment and target; `targetId` changes; context marker and Pod UID stay unchanged |
 
-Tách hai lớp kiểm thử:
+Separate two test layers:
 
-1. **Integration test trong JVM:** thay một property source do test kiểm soát, làm mất hiệu lực refresh scope và kiểm tra target.
-2. **Test với cluster:** sửa ConfigMap thật, không tự gọi refresh trong test, rồi chờ watcher và ứng dụng hoàn tất cả chuỗi.
+1. **In-JVM integration test:** mutate a test-controlled property source, invalidate refresh scope, and verify the target.
+2. **In-cluster test:** edit the real ConfigMap, never call refresh from the test, and wait for watcher and application to complete the chain.
 
-Lớp thứ nhất phản hồi nhanh, giúp phát hiện thiếu scope hoặc consumer chụp giá trị sai. Lớp thứ hai phát hiện lỗi namespace, label, RBAC, discovery của watcher, đường HTTP và nạp lại cấu hình.
+The first layer gives fast feedback and catches missing scope or consumers caching stale values. The second layer catches namespace, label, RBAC, watcher discovery, HTTP path, and config-reload errors.
 
-Không dùng `RefreshScope.refreshAll()` trong bài kiểm thử watcher để “hỗ trợ” ứng dụng cập nhật. Làm vậy có thể che một watcher hoàn toàn không hoạt động.
+Never call `RefreshScope.refreshAll()` in a watcher test to “help” the application update. Doing so can hide a completely broken watcher.
 
-## 4. Chuẩn bị fixture đọc ConfigMap
+## 4. Preparing the ConfigMap-Reading Fixture
 
-Dự án ứng dụng cần Spring Web, Actuator và starter cấu hình cùng họ client, ví dụ:
+The application project needs Spring Web, Actuator, and the config starter matching its client family, for example:
 
 ```xml
 <dependency>
@@ -133,9 +133,9 @@ Dự án ứng dụng cần Spring Web, Actuator và starter cấu hình cùng h
 </dependency>
 ```
 
-Đây là phần dependency trong một dự án đã quản lý phiên bản bằng Spring Boot và Spring Cloud BOM tương thích. Các lớp Java phía sau thuộc package ví dụ `com.example.refresh`, mỗi lớp public nằm trong file tương ứng.
+This dependency excerpt assumes a project already managing versions via compatible Spring Boot and Spring Cloud BOMs. The Java classes below belong to example package `com.example.refresh`, each public class in its own file.
 
-ConfigMap trong namespace riêng của lượt chạy:
+ConfigMap in the run's isolated namespace:
 
 ```yaml
 apiVersion: v1
@@ -149,11 +149,11 @@ data:
   demo.greeting.prefix: "before-example"
 ```
 
-Khi tự động hóa, bộ điều phối thay namespace và chuỗi `before-example` bằng giá trị riêng cho run ID. Runner phải biết chính xác giá trị khởi đầu để không vô tình chấp nhận một fallback.
+When automated, the orchestrator substitutes the namespace and `before-example` with values unique to the run ID. The runner must know the exact initial value so it never accidentally accepts a fallback.
 
-Không dùng ConfigMap immutable cho kịch bản cập nhật tại chỗ này. Test thay giá trị data, không chỉ đổi annotation hoặc gửi lại một nội dung giống hệt.
+Do not use an immutable ConfigMap for this in-place update scenario. The test mutates `data` values rather than merely editing annotations or re-applying identical content.
 
-Cấu hình `application-refresh-test.yml`:
+Configuration `application-refresh-test.yml`:
 
 ```yaml
 spring:
@@ -191,20 +191,20 @@ management:
       enabled: false
 ```
 
-Ứng dụng chỉ cần đọc ConfigMap; nó không cần DiscoveryClient để phục vụ endpoint quan sát. Watcher là một tiến trình khác và có cấu hình discovery riêng để tìm ứng dụng đích.
+The application only needs to read the ConfigMap; it does not need DiscoveryClient to serve the observation endpoint. Watcher is a separate process with its own discovery config to locate target applications.
 
-Ở dòng phiên bản minh họa, cơ chế reload bên trong ứng dụng đã bị deprecated. Bài để `reload.enabled=false` và dùng controller watcher, tránh hai đường cùng kích hoạt refresh. Xem [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+In the illustrative version line, in-app reload has been deprecated. The lesson sets `reload.enabled=false` and uses the watcher controller so two paths do not trigger refresh simultaneously. See [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-Config Data được bật bằng `spring.config.import`; không trộn với bootstrap trong fixture này. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Config Data is enabled via `spring.config.import`; do not mix with bootstrap in this fixture. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-### Service và danh tính Pod cần quan sát
+### Service and Pod Identity to Observe
 
-Service ứng dụng có tên `refresh-demo`, selector trỏ đúng Pod và có cổng HTTP tên `http` ở cổng ứng dụng, ví dụ 8080. Trong luồng đơn giản, tên ConfigMap, application name và Service đều trùng nhau để watcher tìm đúng đích.
+The application Service is named `refresh-demo`, its selector targets the Pod, and it exposes an HTTP port named `http` at the application port, e.g., 8080. In this simple flow, ConfigMap name, application name, and Service name match so watcher finds the target cleanly.
 
-Deployment chọn profile `refresh-test` và truyền:
+The Deployment selects profile `refresh-test` and passes:
 
 ```yaml
-# Trích phần env của container ứng dụng.
+# Excerpt of the application container's env.
 env:
   - name: SPRING_PROFILES_ACTIVE
     value: refresh-test
@@ -218,13 +218,13 @@ env:
         fieldPath: metadata.uid
 ```
 
-Cổng quản trị trong bài dùng cùng cổng HTTP để giảm biến số. Nếu dự án tách management port hoặc đổi Actuator path, watcher phải được cấu hình đúng đường đích đó.
+The management port in this lesson shares the HTTP port to reduce variables. If your project separates the management port or changes the Actuator base path, configure the watcher for that exact target path.
 
-Expose `refresh` không đồng nghĩa mọi caller được quyền gọi. Fixture phải cho watcher quyền truy cập đường quản trị theo cơ chế bảo vệ đã chọn; nếu có Spring Security, cần xét xác thực, phân quyền và CSRF cho request POST. Không mở endpoint quản trị ra Internet chỉ để test thuận tiện. Cách expose và kiểm soát endpoint được mô tả trong [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+Exposing `refresh` does not mean every caller is authorized to invoke it. Fixtures must grant the watcher access to the management path per the chosen security setup; if Spring Security is present, account for authentication, authorization, and CSRF on POST requests. Never expose management endpoints to the public Internet for testing convenience. Exposing and securing endpoints is described in [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-## 5. Tạo tín hiệu quan sát target bean
+## 5. Creating an Observable Signal for the Target Bean
 
-### Cấu hình snapshot và marker của context
+### Snapshot and Context Marker Configuration
 
 `SnapshotConfiguration.java`:
 
@@ -277,13 +277,13 @@ public class SnapshotConfiguration {
 }
 ```
 
-`GreetingSnapshot` và phương thức `read()` không final để phù hợp với proxy dựa trên class trong cấu hình này. Các record ở đây chỉ là DTO/marker; chúng không phải bean record `@ConfigurationProperties` đang được yêu cầu rebind.
+`GreetingSnapshot` and its `read()` method are non-final to work with class-based proxies in this setup. The records here are merely DTOs/markers; they are not `@ConfigurationProperties` record beans expected to rebind.
 
-Target chụp prefix đúng một lần ở constructor. Nếu chỉ Environment đổi mà target không được thay, nó vẫn trả prefix cũ. Đây là chủ đích của fixture để lỗi thiếu refresh không bị che.
+The target captures `prefix` once in its constructor. If only `Environment` changes without swapping the target, it still returns the old prefix. That is intentional so missing-refresh bugs are never masked.
 
-`RuntimeMarker` là singleton bình thường, không có refresh scope. Trong fixture này, marker giúp phát hiện một context mới hoặc một lần tiến trình được khởi động lại, thay vì chỉ thay target.
+`RuntimeMarker` is a regular singleton without refresh scope. In this fixture, the marker detects a fresh context or process restart rather than just a target swap.
 
-### Endpoint đọc kết quả qua consumer
+### Endpoint Reading Results Through the Consumer
 
 `RefreshObservationController.java`:
 
@@ -333,29 +333,29 @@ public class RefreshObservationController {
 }
 ```
 
-Ứng dụng fixture có lớp gốc `@SpringBootApplication` scan package trên. Endpoint chỉ phục vụ môi trường kiểm thử có kiểm soát, không phải giao diện production cần bổ sung đại trà.
+The fixture application has a root `@SpringBootApplication` scanning the package above. This endpoint serves controlled test environments only, not a production interface to expose broadly.
 
-Một phản hồi ban đầu có dạng:
+An initial response looks like:
 
 ```json
 {
   "environmentPrefix": "before-example",
   "target": {
     "prefix": "before-example",
-    "targetId": "uuid-target-truoc"
+    "targetId": "uuid-target-before"
   },
   "contextMarker": "uuid-context",
   "podUid": "uid-pod"
 }
 ```
 
-Gọi endpoint trước khi cập nhật bảo đảm target hiện tại đã được sử dụng. Nếu chưa từng dùng target trước đó, việc nó lần đầu được tạo sau cập nhật không chứng minh một target cũ đã bị thay.
+Calling the endpoint before updating ensures the current target was already instantiated. If the target was never exercised beforehand, seeing it created for the first time after the update does not prove an old target was replaced.
 
-Các trường Environment và target được đọc ở hai thời điểm rất gần nhau, không phải một giao dịch toàn cục. Trong lúc refresh đang diễn ra, một response có thể phản ánh trạng thái chuyển tiếp. Test sẽ chờ trạng thái hội tụ mà cả hai giá trị đều đúng.
+The `Environment` and target fields are read at two closely spaced moments, not inside a global transaction. Mid-refresh, one response may capture a transitional state. The test waits for convergence where both values align.
 
-## 6. Integration test nhanh cho refresh scope
+## 6. Fast Integration Test for Refresh Scope
 
-Bộ test này chỉ dùng một property source trong bộ nhớ và Spring context tối thiểu. Nó không đọc ConfigMap, không chạy watcher và không chứng minh Config Data đã được nạp lại.
+This test uses only an in-memory property source and a minimal Spring context. It does not read a ConfigMap, run the watcher, or prove Config Data reloaded.
 
 `SnapshotScopeIT.java`:
 
@@ -423,46 +423,46 @@ class SnapshotScopeIT {
 }
 ```
 
-Test có ba điểm kiểm chứng:
+The test verifies three things:
 
-1. Thay giá trị nguồn chưa tự thay target đã được khởi tạo.
-2. Sau khi scope bị làm mất hiệu lực, một lời gọi qua proxy lấy target mới.
-3. Proxy và singleton không thuộc refresh scope vẫn giữ nguyên.
+1. Changing the source value alone does not replace an already-instantiated target.
+2. After scope invalidation, a call through the proxy gets a fresh target.
+3. Both the proxy and non-refresh-scoped singletons remain the exact same instances.
 
-Đây là integration test của cách ứng dụng tạo snapshot với refresh scope. Nó không mô phỏng cả `ContextRefresher.refresh()` hoặc đường HTTP `/actuator/refresh`. Nếu cần kiểm tra việc nạp lại một nguồn Config Data cụ thể, phải có bài integration riêng cho nguồn đó hoặc dùng kịch bản cluster phía sau.
+This is an integration test of how the application constructs snapshots with refresh scope. It does not exercise `ContextRefresher.refresh()` or the `/actuator/refresh` HTTP path. To test reloading a specific Config Data source, write a dedicated integration test for that source or use the cluster scenario below.
 
-Test dùng các dependency kiểm thử như Spring Boot Starter Test và Spring Cloud Context đã có từ dependency ứng dụng. Tag/tên `*IT` cần được build tool chọn rõ ràng; không giả định annotation tự cấu hình lifecycle Maven.
+The test uses test dependencies like Spring Boot Starter Test and Spring Cloud Context already pulled in by application dependencies. Tags/`*IT` names must be selected explicitly by the build tool; never assume annotations configure the Maven lifecycle automatically.
 
-## 7. Chuẩn bị watcher và quyền cho kịch bản cluster
+## 7. Preparing Watcher and Permissions for the Cluster Scenario
 
-Trước khi chạy test tự động, fixture phải có watcher đã sẵn sàng và được cấu hình cho namespace của lượt chạy.
+Before running automated tests, the fixture must have a ready watcher configured for the run's namespace.
 
-Các điều kiện cần kiểm tra:
+Conditions to check:
 
-- Watcher theo dõi đúng namespace chứa ConfigMap.
-- ConfigMap có label `spring.cloud.kubernetes.config: "true"`.
-- Nếu bật chế độ lọc informer của phiên bản đang dùng, tài nguyên có thêm label lọc đúng yêu cầu.
-- Discovery của watcher tìm được instance của Service `refresh-demo`.
-- Port và đường Actuator khớp cấu hình thực tế.
-- Watcher dùng chiến lược refresh qua HTTP, không phải shutdown.
-- Request từ watcher tới ứng dụng được cho phép bởi mạng và cơ chế bảo vệ endpoint.
-- Không có một cơ chế reload khác trong ứng dụng cùng làm thay công việc của watcher.
+- Watcher watches the exact namespace holding the ConfigMap.
+- ConfigMap carries the label `spring.cloud.kubernetes.config: "true"`.
+- If informer filtering mode is enabled in your version, the resource carries any additional required filter labels.
+- Watcher's discovery finds the `refresh-demo` Service instance.
+- Port and Actuator path match actual configuration.
+- Watcher uses the HTTP refresh strategy, not shutdown.
+- Requests from watcher to the application are allowed by network policies and endpoint security.
+- No second reload mechanism inside the application is doing the watcher's job concurrently.
 
-Một số cấu hình watcher thuộc phạm vi namespace có thể được truyền qua biến môi trường như `SPRING_CLOUD_KUBERNETES_RELOAD_NAMESPACES_0`. Cấu hình discovery cũng cần cùng phạm vi phù hợp; phạm vi theo dõi tài nguyên và phạm vi tìm ứng dụng đích là hai việc phải đối chiếu riêng.
+Some namespace-scoped watcher settings can be passed via environment variables such as `SPRING_CLOUD_KUBERNETES_RELOAD_NAMESPACES_0`. Discovery configuration must also cover the matching scope; resource watch scope and target-application discovery scope are two settings to verify separately.
 
-Trong trường hợp tên ConfigMap không trùng ứng dụng đích, phải cấu hình ánh xạ ứng dụng theo cơ chế của watcher, thay vì mặc định mọi ConfigMap tự tìm đúng consumer. Chi tiết label, annotation và đường gửi HTTP nằm trong [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+When the ConfigMap name does not match the target application name, configure application mapping using the watcher's mechanism rather than assuming every ConfigMap automatically locates its consumer. Label, annotation, and HTTP path details are in [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-### Tách ba danh tính
+### Separating Three Identities
 
-| Danh tính | Quyền phục vụ bài test |
+| Identity | Permissions for the Test |
 | --- | --- |
-| Ứng dụng refresh-demo | Đọc ConfigMap qua API trong namespace, gồm các verb mà Config PropertySource yêu cầu |
-| Configuration Watcher | Đọc/theo dõi tài nguyên và dữ liệu discovery cần để tìm ứng dụng đích |
-| Test runner | Đọc và sửa ConfigMap riêng của fixture; gọi endpoint quan sát |
+| `refresh-demo` application | Read ConfigMaps via API in the namespace, including verbs required by Config PropertySource |
+| Configuration Watcher | Read/watch resources and discovery data needed to locate target applications |
+| Test runner | Read and update the fixture's dedicated ConfigMap; call observation endpoint |
 
-Ứng dụng không cần quyền ghi ConfigMap. Runner không cần quyền `cluster-admin`. Bộ điều phối có thể tạo namespace/Deployment và thu log bằng một danh tính riêng, không chuyển toàn bộ quyền đó vào Pod ứng dụng.
+The application does not need ConfigMap write permissions. The runner does not need `cluster-admin`. The orchestrator can create namespaces/Deployments and gather logs with a separate identity rather than granting those broad rights to the application Pod.
 
-Ví dụ phần rule cho runner chỉ sửa ConfigMap `refresh-demo` trong namespace riêng:
+Example rule excerpt for a runner that only edits the `refresh-demo` ConfigMap in its isolated namespace:
 
 ```yaml
 rules:
@@ -472,30 +472,30 @@ rules:
     verbs: ["get", "patch", "update"]
 ```
 
-RoleBinding của rule này phải trỏ đúng ServiceAccount của runner. Quyền tạo/xóa fixture do bộ điều phối xử lý riêng.
+The RoleBinding for this rule must bind to the runner's exact ServiceAccount. Creating/deleting fixtures is handled separately by the orchestrator.
 
-Quyền của watcher phải khớp image và chế độ thực tế. Nếu watcher vẫn khởi tạo informer Secret, cần xử lý cấu hình theo phiên bản trước khi thu hẹp quyền; không giả định rằng tắt Secret ở **ứng dụng** cũng tắt theo dõi Secret ở **watcher**. Bài chỉ cập nhật dữ liệu ConfigMap và không yêu cầu đưa Secret thật vào fixture.
+Watcher permissions must match the real image and active mode. If watcher still initializes a Secret informer, adjust configuration per your version before tightening permissions; do not assume disabling Secrets on the **application** disables Secret watching on the **watcher**. This lesson only updates ConfigMap data and does not require placing real Secrets into the fixture.
 
-## 8. Test toàn chuỗi bằng cập nhật ConfigMap thật
+## 8. End-to-End Test via Real ConfigMap Updates
 
-### Điều kiện đầu vào
+### Input Prerequisites
 
-Runner dưới đây chạy trong một Job cùng cluster và dùng ServiceAccount giới hạn quyền cho namespace test. Kubernetes client lấy cấu hình trong cluster của Job; không dựa vào kubeconfig quản trị trên máy developer.
+The runner below executes in a Job in the same cluster and uses a ServiceAccount scoped to the test namespace. The Kubernetes client picks up in-cluster config inside the Job without relying on an admin kubeconfig on a developer laptop.
 
-Các biến môi trường bắt buộc:
+Required environment variables:
 
-| Biến | Giá trị minh họa |
+| Variable | Illustrative Value |
 | --- | --- |
-| `TEST_NAMESPACE` | Namespace duy nhất của lượt chạy |
+| `TEST_NAMESPACE` | Unique namespace of the current run |
 | `CONFIGMAP_NAME` | `refresh-demo` |
 | `APP_BASE_URL` | `http://refresh-demo.<namespace>.svc.cluster.local:8080` |
-| `INITIAL_PREFIX` | Chuỗi khởi đầu được bộ điều phối ghi vào ConfigMap |
+| `INITIAL_PREFIX` | Initial string written to the ConfigMap by the orchestrator |
 
-Deployment ứng dụng có một replica và không được rollout trong thời gian test. Cả app và watcher phải Ready; dữ liệu discovery của watcher phải được khởi tạo trước khi gây thay đổi.
+The application Deployment has one replica and must not roll out during the test. Both the app and watcher must be Ready; watcher discovery data must be initialized before inducing changes.
 
-Runner cần JUnit Jupiter, AssertJ, Awaitility, Spring Web cho RestClient và Fabric8 Kubernetes Client. Quản lý phiên bản Fabric8 thống nhất với họ dependency đã chọn; không trộn các phiên bản tùy ý.
+The runner needs JUnit Jupiter, AssertJ, Awaitility, Spring Web for `RestClient`, and Fabric8 Kubernetes Client. Keep the Fabric8 version aligned with your chosen dependency family; never mix arbitrary versions.
 
-### Mã kiểm thử
+### Test Code
 
 `ResourceRefreshIT.java`:
 
@@ -558,7 +558,7 @@ class ResourceRefreshIT {
             assertThat(before.contextMarker()).isNotBlank();
             assertThat(before.podUid()).isNotBlank();
 
-            // Một thay đổi tài nguyên ở ngoài vòng polling.
+            // Single resource mutation outside the polling loop.
             kubernetes.configMaps()
                     .inNamespace(namespace)
                     .withName(configMapName)
@@ -580,9 +580,9 @@ class ResourceRefreshIT {
                     .isNotEqualTo(resourceBefore.getMetadata()
                             .getResourceVersion());
 
-            // Không gọi POST /actuator/refresh trong test watcher.
+            // Do not call POST /actuator/refresh in the watcher test.
             await()
-                    .alias("Watcher làm consumer dùng target mới")
+                    .alias("Watcher causes consumer to use new target")
                     .pollInterval(Duration.ofMillis(500))
                     .atMost(Duration.ofSeconds(90))
                     .ignoreException(ResourceAccessException.class)
@@ -633,7 +633,7 @@ class ResourceRefreshIT {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu biến môi trường bắt buộc: " + name);
+                    "Missing required environment variable: " + name);
         }
         return value;
     }
@@ -650,190 +650,190 @@ class ResourceRefreshIT {
 }
 ```
 
-Cách sửa ConfigMap bằng builder giữ nguyên các trường khác và nhãn của tài nguyên; xem [Fabric8 ConfigMap operations](https://github.com/fabric8io/kubernetes-client/blob/main/doc/CHEATSHEET.md#configmap).
+Editing the ConfigMap via the builder preserves other fields and resource labels; see [Fabric8 ConfigMap operations](https://github.com/fabric8io/kubernetes-client/blob/main/doc/CHEATSHEET.md#configmap).
 
-Test đọc lại tài nguyên sau khi sửa, trước khi chờ consumer. Nếu bước ghi bị 403 hoặc dữ liệu lưu không đúng, lỗi xuất hiện ở ranh giới API thay vì bị hiểu nhầm thành watcher timeout.
+The test reads back the resource after editing before waiting on the consumer. If the write fails with 403 or stores wrong data, the error surfaces at the API boundary instead of being misdiagnosed as a watcher timeout.
 
-`resourceVersion` được so sánh như chuỗi opaque, không chuyển sang số hay yêu cầu tăng một đơn vị. UID giữ nguyên giúp xác nhận đây là cập nhật cùng tài nguyên, không phải xóa rồi tạo lại. Ngữ nghĩa version và cập nhật được mô tả trong [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+`resourceVersion` is compared as an opaque string—never parsed as a number or required to increment by one. An unchanged UID confirms an in-place update of the same resource rather than delete-and-recreate. Version and update semantics are documented in [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-Vòng Awaitility chỉ đọc kết quả. Không sửa ConfigMap, phát sự kiện hoặc gọi refresh lại trong mỗi lần poll. Nếu gây tác động trong vòng assertion, test có thể liên tục làm mất hiệu lực target và không còn một chuyển đổi rõ ràng để đánh giá.
+The Awaitility loop only reads results. Never edit the ConfigMap, emit events, or re-trigger refresh inside each poll iteration. Causing side effects inside the assertion loop can repeatedly invalidate the target and eliminate any clean transition to evaluate.
 
-Thời hạn 90 giây là ngân sách minh họa của fixture, không phải cam kết mọi hệ thống phải hội tụ trong từng đó thời gian. Chọn ngân sách dựa trên cách nạp cấu hình, độ trễ watcher và môi trường CI. Cấu hình timeout từng request cũng cần hữu hạn. Xem [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
+The 90-second deadline is an illustrative fixture budget, not a guarantee that every system must converge in that time. Choose budgets based on config loading path, watcher latency, and CI environment. Per-request timeouts must also be finite. See [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
 
-### Test đã chứng minh gì?
+### What Did the Test Prove?
 
-Khi đạt, bài test cho thấy:
+When passing, the test demonstrates:
 
-- Đã đổi giá trị của ConfigMap mà ứng dụng được cấu hình sử dụng.
-- Environment và target đều phản ánh đúng giá trị riêng của lần cập nhật.
-- Target được quan sát trước đó đã được thay bằng target có UUID mới.
-- Trong quan sát này, context marker và Pod UID giữ nguyên.
+- The exact ConfigMap the application is configured to read changed value.
+- Both `Environment` and target reflect the unique value of this update.
+- The previously observed target was replaced by a target with a new UUID.
+- During this observation, the context marker and Pod UID stayed unchanged.
 
-Bộ điều phối nên đối chiếu thêm restart count của container trước/sau để lưu bằng chứng vận hành. Pod UID riêng lẻ không phát hiện được mọi lần container restart trong cùng Pod; context marker của fixture bổ sung lớp phát hiện đó.
+The orchestrator should also compare container restart counts before/after for operational evidence. Pod UID alone does not catch container restarts inside the same Pod; the fixture's context marker adds that detection layer.
 
-Nếu thiếu biến môi trường hoặc không gọi được API do sai quyền, test phải thất bại. Không dùng assumption để biến một job được giao nhiệm vụ kiểm thử cluster thành kết quả xanh do toàn bộ test bị bỏ qua.
+If required environment variables are missing or API calls fail due to permissions, the test must fail. Never use assumptions to turn a job tasked with cluster testing into a green pass because all tests were skipped.
 
-## 9. Tách test watcher khỏi test refresh thủ công
+## 9. Separating Watcher Tests from Manual Refresh Tests
 
-Khi chuỗi đầy đủ thất bại, một bài kiểm tra riêng có thể:
+When the full chain fails, a dedicated test can:
 
-1. Sửa ConfigMap.
-2. Gửi POST tới `/actuator/refresh` bằng caller đã được cấp quyền.
-3. Gọi consumer và xác nhận target dùng giá trị mới.
+1. Edit the ConfigMap.
+2. Send a POST to `/actuator/refresh` using an authorized caller.
+3. Call the consumer and confirm the target uses the new value.
 
-Bài này có ích để tách đường **nạp cấu hình + refresh bean** khỏi đường **watcher phát hiện và gửi thông báo**. Nhưng kết quả không chứng minh watcher đang hoạt động.
+This helps isolate the **reload config + refresh bean** path from the **watcher detection + notification** path. However, its pass does not prove the watcher works.
 
-Không gọi refresh thủ công như một fallback trong chính bài test watcher. Nếu test chỉ xanh sau khi fallback chạy, lỗi watcher đã bị che.
+Never invoke manual refresh as a fallback inside the watcher test itself. If the test only passes after the fallback runs, a broken watcher is masked.
 
-Các mức kiểm tra nên được đặt tên rõ:
+Test levels should be named clearly:
 
-| Bài kiểm tra | Tác động do test tạo | Phạm vi chứng minh |
+| Test | Action Triggered by Test | Scope Proven |
 | --- | --- | --- |
-| SnapshotScopeIT | Đổi property source trong bộ nhớ, invalidate scope | Target snapshot được thay đúng với scope |
-| Refresh thủ công với ConfigMap | Đổi tài nguyên, gửi POST refresh | Nạp lại nguồn và consumer qua refresh endpoint |
-| ResourceRefreshIT với watcher | Chỉ đổi tài nguyên | Toàn chuỗi watcher → refresh → consumer |
-| Restart/redeploy | Đổi tài nguyên rồi khởi động lại | Nạp cấu hình ở lần khởi động mới |
+| `SnapshotScopeIT` | Mutate in-memory property source, invalidate scope | Target snapshot swaps properly with scope |
+| Manual refresh with ConfigMap | Mutate resource, POST refresh | Source reload and consumer via refresh endpoint |
+| `ResourceRefreshIT` with watcher | Mutate resource only | Full chain: watcher → refresh → consumer |
+| Restart/redeploy | Mutate resource then restart | Config loading on fresh startup |
 
-Phản hồi HTTP 200 từ Actuator hoặc một danh sách changed keys chưa phải assertion cuối. Với refresh scope, cần gọi consumer để target được sử dụng và xác nhận kết quả nghiệp vụ/giá trị quan sát được.
+An HTTP 200 response from Actuator or a list of changed keys is not the final assertion. With refresh scope, you must invoke the consumer so the target is exercised and verify observable business/value output.
 
-## 10. Bổ sung các trường hợp dễ bỏ sót
+## 10. Adding Edge Cases That Are Easy to Miss
 
-### Thay giá trị nhiều lần
+### Updating Values Multiple Times
 
-Có thể kiểm tra chuỗi `v1 → v2 → v3`, nhưng phải chờ consumer hội tụ ở `v2` trước khi gửi `v3` nếu yêu cầu quan sát từng bước.
+You can test a sequence `v1 → v2 → v3`, provided you wait for the consumer to converge on `v2` before sending `v3` if every step must be observed.
 
-Kubernetes watch hoặc cơ chế refresh có thể gộp/chồng các thay đổi gần nhau. Nếu cập nhật rất nhanh, không mặc định mọi giá trị trung gian đều được consumer quan sát. Khi hợp đồng chỉ yêu cầu trạng thái cuối, assertion nên tập trung vào trạng thái cuối và thời hạn hội tụ.
+Kubernetes watch or refresh mechanisms can coalesce or overlap rapid changes. Under very fast updates, do not assume every intermediate value will be observed by the consumer. When the contract only requires final state, assertions should focus on final state and convergence deadline.
 
-### Không có thay đổi cấu hình hiệu lực
+### No Effective Configuration Change
 
-Thay annotation hoặc ghi lại cùng giá trị có thể tạo sự kiện tài nguyên mà không đổi giá trị hiệu lực trong Environment. Không dùng resourceVersion mới để suy ra changed keys nhất định không rỗng.
+Changing annotations or writing back the exact same value can emit a resource event without changing effective values in `Environment`. Never use a new `resourceVersion` to assume changed keys must be non-empty.
 
-Trong cơ chế ContextRefresher minh họa, refresh scope vẫn được làm mất hiệu lực khi thao tác refresh được thực hiện, kể cả khi tập key thay đổi rỗng. Vì vậy, không đặt quy tắc chung “không đổi key thì targetId chắc chắn giữ nguyên”.
+In the illustrative `ContextRefresher` mechanism, refresh scope is still invalidated whenever refresh runs, even if the changed-key set is empty. Therefore, do not enforce a blanket rule that “no key change guarantees `targetId` stays unchanged”.
 
-Cũng không yêu cầu constructor chạy đúng một lần sau mỗi thao tác patch. Sự kiện, retry hoặc refresh trùng lặp có thể làm số lần tái tạo khác đi. Với bài chính, điều quan trọng là giá trị cuối đúng và target cũ đã được thay trong cùng phiên ứng dụng.
+Also do not require the constructor to execute strictly once after each patch. Duplicate events, retries, or refreshes can alter recreation counts. For the main scenario, what matters is that the final value is right and the old target was replaced within the same application session.
 
-### Xóa khóa cấu hình
+### Deleting a Configuration Key
 
-Xóa một key không hoàn toàn tương đương cập nhật key sang một giá trị khác. Một nguồn có ưu tiên thấp hơn có thể lộ ra, hoặc khả năng rebind xóa giá trị của loại bean đang dùng có giới hạn.
+Deleting a key is not strictly equivalent to updating it to a different value. A lower-precedence source might become exposed, or rebind key-removal support for the active bean type may have limits.
 
-Nếu cần hỗ trợ xóa key, viết test riêng cho giá trị fallback/validation mong muốn. Không suy luận một field bắt buộc sẽ tự trở về null chỉ vì key không còn ở ConfigMap. Bài chính dùng thay giá trị của một key vẫn tồn tại để kiểm tra rõ hành vi refresh.
+If key deletion must be supported, write a dedicated test for the expected fallback/validation behavior. Do not assume a required field will automatically become null merely because the key vanished from the ConfigMap. The main lesson updates the value of a continuously present key to test refresh cleanly.
 
-### Giá trị mới bị nguồn khác ghi đè
+### New Value Overridden by Another Source
 
-ConfigMap có thể đã đổi đúng, nhưng biến môi trường, tham số chạy, Secret hoặc nguồn cấu hình khác vẫn thắng ở giá trị hiệu lực.
+The ConfigMap may have updated accurately, yet environment variables, startup flags, a Secret, or another source still win on the effective value.
 
-Đó là lý do fixture quan sát cả Environment và target, không chỉ đọc lại API. Khi có nhiều nguồn, test cần chỉ rõ dữ liệu nào được kỳ vọng thắng. Các quy tắc nguồn cấu hình và binding phải được đối chiếu với [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+That is why the fixture observes both `Environment` and the target rather than only reading back the API. When multiple sources exist, tests must specify which data is expected to win. Source rules and binding must match [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-### Giá trị sai hoặc tái tạo target thất bại
+### Invalid Values or Failed Target Recreation
 
-Nếu bean thực tế có validation, một cập nhật sai có thể làm lần tái tạo target thất bại. Không mặc định refresh có giao dịch rollback toàn cục hoặc tự giữ mọi bean ở cấu hình cũ.
+If the real bean carries validation, an invalid update can cause target recreation to fail. Do not assume refresh provides global transactional rollback or keeps every bean on old configuration automatically.
 
-Thiết kế một fixture có validation tương ứng rồi kiểm tra hợp đồng mong muốn: consumer báo lỗi, health thay đổi hoặc cơ chế phục hồi khi sửa lại cấu hình hợp lệ. Không bắt mọi lỗi để trả giá trị cũ thành công nếu ứng dụng chưa xác định rõ chính sách đó.
+Design a fixture with matching validation and test the desired contract: consumer errors, health changes, or recovery when valid configuration is restored. Do not catch all errors and silently return stale values unless the application explicitly defines that policy.
 
-Với bean quản lý connection pool, thread hoặc tài nguyên bên ngoài, cần kiểm tra callback hủy/khởi tạo và việc giải phóng tài nguyên khi thay target. Không gắn refresh scope cho mọi bean tài nguyên mà không kiểm tra loại đó có hỗ trợ refresh an toàn hay không.
+For beans managing connection pools, threads, or external resources, inspect destroy/init callbacks and resource release upon target replacement. Do not slap refresh scope onto every resource bean without checking whether that type supports safe refresh.
 
-### Tài nguyên không được theo dõi
+### Unwatched Resources
 
-Các trường hợp như sai namespace, thiếu label hoặc sai ánh xạ ứng dụng phải được kiểm tra bằng fixture riêng.
+Cases such as wrong namespace, missing label, or mismatched application mapping must be tested with dedicated fixtures.
 
-Một test “không thấy giá trị đổi” có thể xanh chỉ vì watcher chưa hoạt động. Cần có kiểm tra sẵn sàng và một positive control chứng minh đường watcher đang làm việc, rồi mới đánh giá hành vi bị loại trong một khoảng quan sát được xác định.
+A test asserting “no value changed” can stay green simply because the watcher is not working. Require readiness checks and a positive control proving the watcher pipeline works before evaluating exclusion behavior within a defined observation window.
 
-Không diễn giải việc không có thay đổi trong vài giây thành bằng chứng không bao giờ có sự kiện. Dùng cả log/phạm vi lọc và điều kiện của bài test để mô tả giới hạn kết luận.
+Do not interpret a few seconds without changes as proof no event will ever fire. Use logs/filter scopes and test conditions to bound conclusions accurately.
 
-## 11. Khi có nhiều replica
+## 11. When Multiple Replicas Exist
 
-Dùng Service cân bằng tải để lấy baseline ở Pod A rồi lấy kết quả sau ở Pod B có thể làm `targetId` khác nhau dù chưa có refresh. Vì vậy, bài chính cố định một replica.
+Using a load-balanced Service to fetch baseline from Pod A and post-update output from Pod B can show different `targetId`s even before refresh happens. Hence, the main scenario pins a single replica.
 
-Khi kiểm tra nhiều replica, cần giữ trạng thái theo từng Pod:
+When testing multiple replicas, track state per Pod:
 
 ```text
 podUid -> {
     contextMarker,
-    targetId trước cập nhật,
-    giá trị trước cập nhật
+    pre-update targetId,
+    pre-update value
 }
 ```
 
-Sau cập nhật, chờ **tất cả Pod thuộc tập kỳ vọng** dùng giá trị mới và target của từng Pod thay đổi so với chính baseline của nó.
+After the update, wait for **all Pods in the expected set** to use the new value and for each Pod's target to change relative to its own baseline.
 
-Không chỉ gọi Service cho tới khi tình cờ nhận một response mới rồi kết luận toàn bộ replica đã refresh. Có thể cần gọi trực tiếp từng endpoint được bộ điều phối xác định hoặc dùng một cơ chế quan sát theo Pod. Cách truy cập phải phù hợp đường mạng của runner.
+Never call the Service until one lucky response shows the new value and conclude all replicas refreshed. You may need to call each Pod endpoint directly as discovered by the orchestrator or use a per-Pod observation mechanism. Access methods must match the runner's network path.
 
-Đối chiếu thêm:
+Also check:
 
-- Có Pod nào bị thay thế hoặc container restart trong lúc test không?
-- Watcher có tìm được mọi instance cần gửi thông báo không?
-- Management port và path có giống nhau giữa các Pod không?
-- Một replica trả lỗi có bị lần gọi Service tiếp theo che mất không?
-- Yêu cầu của hệ thống là cuối cùng cùng hội tụ hay cần điều phối cấu hình theo phiên bản?
+- Was any Pod replaced or any container restarted during the test?
+- Did watcher discover every instance needing notification?
+- Are management ports and paths consistent across Pods?
+- Is one failing replica masked by subsequent Service calls?
+- Does the system require eventual convergence or coordinated versioned config rollout?
 
-Refresh không tự bảo đảm một thời điểm mọi request ở mọi replica cùng chuyển sang cấu hình mới. Nếu nghiệp vụ cần tính nhất quán mạnh hơn, cần thiết kế cơ chế phiên bản/điều phối và kiểm thử hợp đồng đó riêng.
+Refresh does not guarantee every request across every replica switches to the new config at the exact same instant. If business requirements demand stronger consistency, design a versioned/coordinated mechanism and test that contract separately.
 
-## 12. Phân biệt đường API, volume và biến môi trường
+## 12. Distinguishing API, Volume, and Environment Variable Paths
 
-| Nguồn dữ liệu | Khi tài nguyên đổi | Điều phải bổ sung trong kiểm thử |
+| Data Source | When Resource Changes | What Must Be Added in Tests |
 | --- | --- | --- |
-| Đọc ConfigMap bằng API | Cần cơ chế nạp lại để cập nhật Environment | Quyền API, lần nạp lại và consumer |
-| ConfigMap/Secret mount volume | File có thể cập nhật sau một khoảng truyền tải | Quan sát file đã cập nhật rồi đánh giá refresh/nạp lại của ứng dụng |
-| Mount bằng subPath | Không có cùng hành vi cập nhật tự động như mount volume thông thường | Kiểm tra đúng kiểu mount và cơ chế triển khai |
-| Biến môi trường lấy từ ConfigMap/Secret | Biến của tiến trình đang chạy không tự đổi theo tài nguyên | Kiểm tra rollout/restart nếu đó là cách áp dụng cấu hình |
+| ConfigMap read via API | Reload mechanism required to update Environment | API permissions, reload trigger, and consumer |
+| ConfigMap/Secret mounted volume | File may update after propagation delay | Observe updated file before evaluating app refresh/reload |
+| Mounted via `subPath` | Does not share regular volume auto-update behavior | Verify exact mount style and deployment mechanism |
+| Environment variable from ConfigMap/Secret | Running process env does not auto-update with resource | Test rollout/restart if that is how config updates apply |
 
-Watcher gửi thông báo quá sớm với nguồn volume có thể khiến ứng dụng đọc lại file cũ. Nếu kiểm thử đường này, phải xét độ trễ projected volume và cấu hình delay của watcher, không lấy timing của đường API làm chuẩn chung. Hành vi cấp ConfigMap được giải thích trong [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+A watcher firing too early on volume-mounted sources can cause the app to re-read the stale file. When testing that path, account for projected-volume propagation delay and watcher delay settings rather than copying API-path timings. ConfigMap delivery semantics are explained in [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Với Secret, giữ nguyên nguyên tắc kiểm tra từ tài nguyên tới consumer nhưng dùng dữ liệu thử nghiệm. Không trả credential thật hoặc giá trị Secret qua endpoint quan sát. Có thể dùng version marker không nhạy cảm hoặc kiểm tra một thao tác xác thực thử nghiệm thành công/thất bại.
+For Secrets, follow the same resource-to-consumer principle using synthetic test data. Never return real credentials or Secret values through observation endpoints. Use a non-sensitive version marker or test a synthetic authentication operation succeeding/failing.
 
-Không mặc định rằng test ConfigMap đã bao phủ Secret: đường đọc, precedence, quyền API và chính sách theo dõi của watcher có thể khác nhau.
+Do not assume ConfigMap tests cover Secrets: read paths, precedence, API permissions, and watcher watch policies can differ.
 
-## 13. Chẩn đoán theo điểm đứt của chuỗi
+## 13. Diagnosing by Chain Breakpoint
 
-| Quan sát khi test thất bại | Kiểm tra ưu tiên |
+| Failure Observation | Priority Check |
 | --- | --- |
-| Patch/get ConfigMap bị lỗi | Namespace, danh tính runner, resourceNames và verb get/patch/update |
-| API có giá trị mới nhưng watcher không thấy | Phạm vi namespace, label, informer/filter và RBAC của watcher |
-| Watcher thấy thay đổi nhưng không gửi đúng ứng dụng | Tên ConfigMap, Service/application name, annotation ánh xạ và dữ liệu discovery |
-| Watcher gọi refresh bị 401/403 | Xác thực/ủy quyền HTTP, CSRF và chính sách mạng theo cấu hình thực tế |
-| Refresh bị 404 | Endpoint chưa expose, sai Actuator path hoặc management port |
-| Refresh hoàn tất nhưng Environment còn giá trị cũ | Nguồn cấu hình, tên/namespace, precedence hoặc timing volume |
-| Environment mới nhưng target cũ | Thiếu refresh scope, bean không thuộc scope, consumer giữ bản sao giá trị hoặc chưa gọi qua proxy |
-| targetId mới nhưng prefix cũ | Target đã được tạo lại từ nguồn/giá trị hiệu lực chưa đúng |
-| Giá trị mới xuất hiện nhưng marker đổi | Có restart context/tiến trình hoặc request đã sang replica khác |
-| Nhiều replica có kết quả khác nhau | Chưa hội tụ đủ, discovery thiếu instance, HTTP lỗi ở một Pod hoặc test đọc nhầm baseline |
-| Test chỉ xanh khi tự POST refresh | Đường watcher chưa được chứng minh, fallback đang che lỗi |
+| Patch/get ConfigMap fails | Namespace, runner identity, `resourceNames`, and `get`/`patch`/`update` verbs |
+| API has new value yet watcher misses it | Namespace scope, labels, informer/filters, and watcher RBAC |
+| Watcher sees change yet fails to notify right app | ConfigMap name, Service/app name, mapping annotations, and discovery data |
+| Watcher refresh call gets 401/403 | HTTP authN/authZ, CSRF, and network policies per actual config |
+| Refresh gets 404 | Endpoint not exposed, wrong Actuator path, or wrong management port |
+| Refresh completes yet Environment keeps old value | Config sources, name/namespace, precedence, or volume timing |
+| New Environment yet old target | Missing refresh scope, bean outside scope, consumer copied value, or bypassed proxy |
+| New `targetId` yet old prefix | Target recreated from wrong source/effective value |
+| New value appears yet marker changed | Context/process restarted or request hit a different replica |
+| Different results across replicas | Incomplete convergence, missing discovery instance, HTTP error on one Pod, or mismatched baseline |
+| Test passes only with manual POST refresh | Watcher path unproven; fallback masking failure |
 
-Khi timeout, lưu tối thiểu:
+On timeout, retain at minimum:
 
-- UID/resourceVersion và giá trị đánh dấu không nhạy cảm của ConfigMap trước/sau.
-- Response baseline và response cuối cùng đọc được.
-- Pod UID, restart count, image digest và context marker.
-- Log watcher quanh sự kiện và kết quả gửi thông báo.
-- Log ứng dụng quanh refresh, binding hoặc lỗi tạo target.
-- Manifest đã render, namespace, cấu hình nguồn và phiên bản dependency/image.
+- UID/`resourceVersion` and non-sensitive ConfigMap marker values before/after.
+- Baseline response and last observed response.
+- Pod UID, restart count, image digest, and context marker.
+- Watcher logs around the event and notification delivery result.
+- Application logs around refresh, binding, or target creation errors.
+- Rendered manifests, namespace, source config, and dependency/image versions.
 
-Thu bằng chứng trước khi dọn namespace. Mỗi lượt chạy chỉ dọn tài nguyên nó sở hữu; không dùng một ConfigMap dùng chung cho các test chạy song song.
+Collect evidence before deleting the namespace. Each run cleans up only resources it owns; never share one ConfigMap across parallel tests.
 
-Không lưu kubeconfig, token hoặc toàn bộ nội dung Secret trong báo cáo CI. Không retry vô hạn để biến lỗi quyền hoặc sai cấu hình thành một lần chờ rất lâu.
+Never store kubeconfigs, tokens, or full Secret contents in CI reports. Never retry infinitely, turning permission or config errors into long waits.
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Exercise and Completion Criteria
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Tạo bean snapshot có định danh target và một singleton marker không thuộc refresh scope.
-2. Chạy integration test trong JVM, xác nhận đổi Environment đơn thuần chưa làm target snapshot đổi.
-3. Invalidate scope, gọi consumer và kiểm tra target mới trong khi proxy/marker giữ nguyên.
-4. Chuẩn bị namespace, ConfigMap, ứng dụng một replica, Service và watcher.
-5. Chụp baseline qua consumer để target ban đầu chắc chắn đã được sử dụng.
-6. Sửa một khóa ConfigMap một lần, đọc lại tài nguyên và chờ toàn chuỗi tự hội tụ.
-7. Kiểm tra đồng thời giá trị mới, targetId mới và dấu mốc ứng dụng không đổi.
-8. Thực hiện riêng một bài refresh thủ công hoặc một trường hợp âm để kiểm tra khả năng phân biệt nguyên nhân lỗi.
+1. Create a snapshot bean with a target ID and a non-refresh-scoped singleton marker.
+2. Run the in-JVM integration test confirming that changing `Environment` alone does not swap the target snapshot.
+3. Invalidate scope, call the consumer, and verify the new target while proxy/marker stay unchanged.
+4. Prepare namespace, ConfigMap, single-replica app, Service, and watcher.
+5. Capture baseline via the consumer so the initial target is definitely exercised.
+6. Update one ConfigMap key once, read back the resource, and wait for the full chain to converge automatically.
+7. Assert simultaneously the new value, new `targetId`, and unchanged application markers.
+8. Run a separate manual-refresh test or negative case to confirm failure-isolation capability.
 
-Bài đạt khi báo cáo trả lời rõ:
+The exercise passes when the report clearly answers:
 
 ```text
-Đã cập nhật tài nguyên nào, trong namespace nào?
-Consumer đã dùng đúng giá trị riêng của lần cập nhật chưa?
-Target cũ đã được thay hay chỉ mới được tạo lần đầu?
-Có bằng chứng ứng dụng không restart/context không bị thay không?
-Test có tự gọi refresh và vì vậy bỏ qua watcher hay không?
-Khi thất bại, xác định được chuỗi dừng ở bước nào không?
+Which resource was updated, and in which namespace?
+Is the consumer using the exact unique value of this update?
+Was the old target replaced, or merely created for the first time?
+Is there evidence the app did not restart and the context was not replaced?
+Did the test call refresh itself and thereby bypass the watcher?
+On failure, can you pinpoint which step in the chain stopped?
 ```
 
-Kết quả có giá trị là một chuỗi bằng chứng từ tài nguyên tới consumer. Việc tài nguyên đổi, refresh endpoint trả thành công và target bean được tái tạo là các điều kiện liên quan nhưng phải được quan sát riêng.
+Valuable results provide an unbroken chain of evidence from resource to consumer. Resource mutation, refresh endpoint success, and target bean recreation are related conditions that must each be observed individually.

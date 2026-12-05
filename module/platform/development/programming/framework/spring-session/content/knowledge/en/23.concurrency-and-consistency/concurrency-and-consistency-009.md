@@ -1,74 +1,74 @@
-# Phối hợp qua thao tác nguyên tử hoặc lưu trạng thái tại hệ thống phù hợp
+# Coordinating via Atomic Operations or Storing State in the Appropriate System
 
-Spring Session giúp nhiều instance dùng chung trạng thái phiên, nhưng việc đặt dữ liệu vào session không tự làm cho mọi thao tác đồng thời trở nên an toàn. Một trình duyệt có thể gửi nhiều request song song với cùng cookie; load balancer có thể chuyển chúng đến các node khác nhau. Nếu hai request cùng đọc một giá trị rồi cập nhật và lưu lại, lần ghi sau có thể ghi đè thay đổi của lần ghi trước.
+Spring Session enables multiple instances to share session state, yet placing data in the session does not automatically make concurrent operations safe. A browser can fire parallel requests with the same cookie; a load balancer can route them to different nodes. If two requests read the same value, update it, and save it back, the later write can overwrite the earlier write's changes.
 
-Để giữ dữ liệu nhất quán, cần chọn đúng nơi lưu và đúng cơ chế phối hợp. Session phù hợp để giữ định danh người dùng, trạng thái giao diện nhỏ hoặc tham chiếu đến quy trình. Dữ liệu nghiệp vụ cần tính đúng đắn như số dư, tồn kho, lượt sử dụng, trạng thái đơn hàng hoặc quyền được tiêu thụ một lần nên được quản lý trong kho dữ liệu có primitive nguyên tử, transaction, constraint hoặc cơ chế versioning phù hợp.
+To keep data consistent, you must choose the right storage location and the right coordination mechanism. Sessions suit user identifiers, small UI state, or workflow references. Business data requiring accuracy—such as balances, inventory, usage counts, order statuses, or single-use entitlements—should be managed in a datastore offering atomic primitives, transactions, constraints, or appropriate versioning mechanisms.
 
-Bài học này tập trung vào cách nhận diện race condition trong ứng dụng dùng Spring Session, sử dụng thao tác nguyên tử ở Redis/JDBC, thiết kế idempotency, khóa và version, cũng như cách kiểm thử khi nhiều request hoặc nhiều instance cùng thay đổi trạng thái.
+This lesson focuses on identifying race conditions in Spring Session applications, using atomic operations in Redis/JDBC, designing idempotency, locks, and versioning, as well as testing when multiple requests or instances mutate state concurrently.
 
-## 1. Vì sao dùng chung session chưa đủ để bảo đảm nhất quán?
+## 1. Why Is Sharing Sessions Not Enough to Guarantee Consistency?
 
-Spring Session đưa dữ liệu phiên ra khỏi bộ nhớ của một máy chủ. Nhờ đó, node A có thể ghi session và node B có thể đọc session đó. Kho dùng chung giải quyết khả năng truy cập dữ liệu giữa các node; nó không tự quyết định hai thao tác ghi cạnh tranh phải được hợp nhất như thế nào.
+Spring Session moves session data out of a single server's memory. As a result, Node A can write a session and Node B can read it. The shared store solves data accessibility across nodes; it does not decide how two competing writes must be merged.
 
-Giả sử session chứa số lượng sản phẩm đang chọn:
+Suppose the session holds the selected item quantity:
 
-1. Request A đọc giá trị 2 từ session.
-2. Request B gần như đồng thời cũng đọc giá trị 2.
-3. A tăng lên 3 và lưu session.
-4. B tăng lên 3 từ bản sao cũ và lưu sau A.
-5. Kết quả cuối cùng là 3 thay vì 4.
+1. Request A reads `2` from the session.
+2. Request B nearly simultaneously also reads `2`.
+3. A increments to `3` and saves the session.
+4. B increments to `3` from its stale copy and saves after A.
+5. The final result is `3` instead of `4`.
 
-Đây là lost update. Cả hai node đều đọc và ghi thành công, nhưng một cập nhật đã bị mất.
+This is a lost update. Both nodes read and wrote successfully, yet one update was lost.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A / Node A
-    participant S as Kho session dùng chung
+    participant S as Shared session store
     participant B as Request B / Node B
-    A->>S: Đọc quantity = 2
-    B->>S: Đọc quantity = 2
-    A->>A: Tính 2 + 1 = 3
-    B->>B: Tính 2 + 1 = 3
-    A->>S: Ghi quantity = 3
-    B->>S: Ghi quantity = 3
-    Note over S: Kết quả 3; một lần tăng bị mất
+    A->>S: Read quantity = 2
+    B->>S: Read quantity = 2
+    A->>A: Compute 2 + 1 = 3
+    B->>B: Compute 2 + 1 = 3
+    A->>S: Write quantity = 3
+    B->>S: Write quantity = 3
+    Note over S: Result is 3; one increment is lost
 ~~~
 
-Session repository có thể hỗ trợ đọc/ghi session trên nhiều node, nhưng không nên giả định một chuỗi read-modify-write trên object session là giao dịch nguyên tử. Hành vi lưu, flush, cập nhật thuộc tính và xử lý xung đột còn phụ thuộc repository và phiên bản. Nếu hai request cùng sửa một session, ứng dụng phải thiết kế chính sách nhất quán phù hợp.
+A session repository can support reading/writing sessions across multiple nodes, but you should not assume a read-modify-write sequence on a session object is an atomic transaction. Saving, flushing, attribute updates, and conflict behavior also depend on the repository and version. When two requests modify the same session, the application must design an appropriate consistency policy.
 
-## 2. Phân loại dữ liệu trước khi chọn cơ chế phối hợp
+## 2. Classify Data Before Choosing a Coordination Mechanism
 
-Không phải mọi dữ liệu đều cần cùng mức nhất quán. Hãy xác định nguồn dữ liệu có thẩm quyền và hậu quả nếu một cập nhật bị lặp, mất hoặc đến sai thứ tự.
+Not all data requires the same consistency level. Identify the authoritative data source and the consequences if an update is duplicated, lost, or arrives out of order.
 
-| Loại dữ liệu | Ví dụ | Nơi lưu phù hợp |
+| Data Type | Example | Appropriate Storage |
 |---|---|---|
-| Trạng thái giao diện tạm thời | Tab đang mở, bộ lọc, locale | Session hoặc client |
-| Tham chiếu quy trình | cartId, draftId, workflowId | Session giữ ID; trạng thái chính trong store nghiệp vụ |
-| Dữ liệu nghiệp vụ có giá trị | Số dư, tồn kho, hạn mức, đơn hàng | Database nghiệp vụ có transaction/constraint |
-| Bộ đếm hoặc tập hợp đơn giản | Số lượt, tập ID đã xử lý | Redis atomic operation hoặc database |
-| Chống xử lý lặp | Idempotency key của yêu cầu thanh toán | Database có unique constraint hoặc store atomic |
-| Trạng thái xác thực | SecurityContext, principal | Spring Security/Spring Session theo cấu hình |
-| Quyền cần thu hồi tức thời | Phiên bị thu hồi, version bảo mật tài khoản | Store có cơ chế tra cứu và cập nhật nhất quán |
+| Ephemeral UI state | Active tab, filters, locale | Session or client |
+| Workflow references | `cartId`, `draftId`, `workflowId` | Session holds ID; primary state in business store |
+| High-value business data | Balances, inventory, limits, orders | Business database with transactions/constraints |
+| Simple counters or sets | Usage counts, set of processed IDs | Redis atomic operations or database |
+| Deduplication guards | Idempotency key for payment requests | Database with unique constraint or atomic store |
+| Authentication state | `SecurityContext`, principal | Spring Security/Spring Session per config |
+| Immediately revocable permissions | Revoked sessions, account security versions | Store with consistent lookup and update |
 
-Một quy tắc hữu ích: session nên giữ dữ liệu nhỏ cần cho trải nghiệm request tiếp theo; nguồn dữ liệu có thẩm quyền của nghiệp vụ nên nằm trong hệ thống được thiết kế để bảo đảm invariant nghiệp vụ.
+A useful rule: sessions should hold small data needed for the next request's UX; authoritative business data belongs in a system designed to enforce business invariants.
 
-Ví dụ, thay vì giữ toàn bộ đối tượng Order trong session, chỉ lưu orderId. Khi người dùng xác nhận, service tải Order từ database, kiểm tra trạng thái hiện tại và thực hiện chuyển trạng thái trong transaction. Cách này tránh hai session hoặc hai node làm việc trên hai bản sao cũ của cùng một đơn hàng.
+For instance, instead of keeping the entire `Order` object in the session, store only `orderId`. When the user confirms, the service loads the `Order` from the database, checks its current status, and executes the state transition inside a transaction. This prevents two sessions or two nodes from working on stale copies of the same order.
 
-## 3. Xác định invariant và điểm nguyên tử
+## 3. Identify Invariants and the Atomicity Point
 
-Trước khi chọn Redis, JDBC hay distributed lock, hãy viết ra điều kiện luôn phải đúng.
+Before picking Redis, JDBC, or a distributed lock, write down the condition that must always remain true.
 
-Ví dụ:
+Examples:
 
-- Tồn kho không được âm.
-- Một mã thanh toán chỉ được áp dụng một lần.
-- Một đơn hàng chỉ chuyển từ PENDING sang CONFIRMED một lần.
-- Một mã giảm giá có giới hạn tổng lượt sử dụng.
-- Một session bị thu hồi không được dùng để thực hiện thao tác được bảo vệ.
+- Inventory must never go negative.
+- A payment voucher code may be applied only once.
+- An order transitions from `PENDING` to `CONFIRMED` at most once.
+- A promo code has a cap on total uses.
+- A revoked session must never authorize protected actions.
 
-Sau đó xác định thao tác nào phải xảy ra như một đơn vị không thể bị xen giữa. Điểm đó thường là một câu SQL có điều kiện, một lệnh Redis nguyên tử, một transaction hoặc một API duy nhất sở hữu trạng thái.
+Next, identify which operation must happen as an uninterruptible unit. That point is usually a conditional SQL statement, an atomic Redis command, a transaction, or a single API owning the state.
 
-Không đặt invariant chỉ trong Java code kiểu:
+Never enforce invariants solely in Java code like this:
 
 ~~~java
 if (inventory.getAvailable() > 0) {
@@ -77,11 +77,11 @@ if (inventory.getAvailable() > 0) {
 }
 ~~~
 
-Hai node có thể cùng đọc available bằng 1 và cùng đi qua điều kiện. Kiểm tra và cập nhật cần được thực hiện tại store bằng một thao tác có tính nguyên tử hoặc cơ chế khóa/version được kiểm soát.
+Two nodes can both read `available` as 1 and both pass the condition. Checking and updating must happen at the store via an atomic operation or a controlled locking/versioning mechanism.
 
-## 4. Dùng câu lệnh SQL có điều kiện để cập nhật nguyên tử
+## 4. Using Conditional SQL Statements for Atomic Updates
 
-Một cách đơn giản để trừ tồn kho là đưa điều kiện vào chính câu UPDATE:
+A simple way to deduct stock is putting the condition directly into the `UPDATE` statement:
 
 ~~~sql
 UPDATE INVENTORY
@@ -91,14 +91,14 @@ WHERE PRODUCT_ID = ?
   AND AVAILABLE > 0;
 ~~~
 
-Database thực hiện kiểm tra điều kiện và cập nhật trong cùng một statement. Hai request cùng tranh chấp sản phẩm cuối cùng không thể đều trừ thành công nếu database thực thi statement theo tính nhất quán của nó.
+The database evaluates the condition and updates within the same statement. Two requests competing for the last item cannot both deduct successfully if the database executes the statement consistently.
 
-Ứng dụng kiểm tra số dòng bị ảnh hưởng:
+The application checks the affected row count:
 
-- 1 dòng: thao tác giữ chỗ/trừ tồn kho thành công.
-- 0 dòng: sản phẩm không tồn tại hoặc không còn đủ tồn kho; cần phân biệt bằng truy vấn/logic phù hợp nếu nghiệp vụ cần thông báo riêng.
+- 1 row: reservation/stock deduction succeeded.
+- 0 rows: product does not exist or insufficient stock; distinguish via query/logic if business rules need distinct messages.
 
-Ví dụ với Spring JDBC:
+Example with Spring JDBC:
 
 ~~~java
 public boolean reserveOne(String productId) {
@@ -114,23 +114,23 @@ public boolean reserveOne(String productId) {
 }
 ~~~
 
-Đoạn mã minh họa thao tác nguyên tử ở database. Cần có primary key hoặc unique constraint trên PRODUCT_ID để mỗi sản phẩm chỉ khớp một dòng. Nếu thao tác còn phải tạo reservation/order, đặt các thay đổi liên quan trong cùng transaction JDBC khi chúng nằm trong cùng database.
+This snippet illustrates an atomic operation in the database. `PRODUCT_ID` needs a primary key or unique constraint so each product matches at most one row. If the operation must also create a reservation/order, place the related changes in the same JDBC transaction when they live in the same database.
 
-### 4.1. Không tách kiểm tra và cập nhật thành hai request
+### 4.1. Do Not Split Check and Update Across Two Steps
 
-Mẫu không an toàn:
+Unsafe pattern:
 
-1. SELECT AVAILABLE.
-2. Java kiểm tra AVAILABLE lớn hơn 0.
-3. UPDATE giảm AVAILABLE.
+1. `SELECT AVAILABLE`.
+2. Java checks `AVAILABLE` is greater than 0.
+3. `UPDATE` decrements `AVAILABLE`.
 
-Giữa bước 1 và bước 3, request khác có thể thay đổi số lượng. Dùng UPDATE có điều kiện sẽ đưa kiểm tra và cập nhật về một statement. Nếu nghiệp vụ cần nhiều bước, dùng transaction và khóa/version thích hợp.
+Between step 1 and step 3, another request can modify the quantity. Using a conditional `UPDATE` collapses check and update into one statement. If multiple steps are required, use a transaction and appropriate locking/versioning.
 
-## 5. Transaction và khóa hàng trong JDBC
+## 5. Transactions and Row Locks in JDBC
 
-Khi nhiều bảng phải thay đổi cùng nhau, transaction giúp commit hoặc rollback nhóm thao tác trong một database.
+When multiple tables must change together, a transaction commits or rolls back the group of operations within one database.
 
-Ví dụ: giữ tồn kho và tạo reservation phải cùng thành công hoặc cùng thất bại:
+Example: deducting inventory and creating a reservation must succeed or fail together:
 
 ~~~java
 @Service
@@ -152,7 +152,7 @@ public class ReservationService {
             """, productId);
 
         if (changed != 1) {
-            throw new IllegalStateException("Không còn tồn kho");
+            throw new IllegalStateException("Out of stock");
         }
 
         jdbcTemplate.update("""
@@ -163,15 +163,15 @@ public class ReservationService {
 }
 ~~~
 
-Nếu INSERT reservation thất bại, transaction có thể rollback cả UPDATE tồn kho. Cần để exception làm transaction rollback theo quy tắc Spring; nếu bắt exception rồi nuốt lỗi, transaction có thể commit thay đổi dở dang. Kiểm tra rollback rules nếu dùng checked exception hoặc tùy chỉnh transaction manager.
+If the `INSERT` into `RESERVATION` fails, the transaction can roll back the inventory `UPDATE` as well. Let exceptions trigger Spring's rollback rules; catching and swallowing exceptions can commit partial updates. Check rollback rules when using checked exceptions or custom transaction managers.
 
-Một cách khác là đọc hàng bằng SELECT ... FOR UPDATE trong transaction, sau đó kiểm tra và cập nhật. Database khóa hàng được chọn cho đến khi transaction kết thúc. Cách này hữu ích khi cần đọc nhiều trường để ra quyết định, nhưng khóa lâu sẽ giảm throughput và có thể tạo deadlock nếu các transaction lấy khóa theo thứ tự khác nhau.
+Another option is reading the row with `SELECT ... FOR UPDATE` inside a transaction, then checking and updating. The database locks the selected row until the transaction ends. This helps when inspecting multiple fields before deciding, though holding locks long reduces throughput and risks deadlocks if transactions lock rows in different orders.
 
-Chỉ dùng transaction manager cho resource mà nó quản lý. `@Transactional` với JDBC không tự làm cho một thao tác Redis trở thành một phần của cùng transaction. Nếu cùng một nghiệp vụ ghi JDBC và Redis, cần thiết kế nhất quán giữa hai hệ thống riêng.
+Only rely on a transaction manager for resources it actually manages. `@Transactional` with JDBC does not automatically fold a Redis operation into the same transaction. If one workflow writes to both JDBC and Redis, design cross-system consistency explicitly.
 
-## 6. Optimistic locking với version
+## 6. Optimistic Locking with Versioning
 
-Khi xung đột không thường xuyên, optimistic locking có thể giảm thời gian giữ khóa. Mỗi bản ghi có cột version. Khi cập nhật, ứng dụng chỉ ghi nếu version vẫn bằng giá trị đã đọc:
+When conflicts are infrequent, optimistic locking reduces lock hold times. Each record has a version column. On update, the application writes only if the version still matches the read value:
 
 ~~~sql
 UPDATE ACCOUNT_STATE
@@ -181,9 +181,9 @@ WHERE ACCOUNT_ID = ?
   AND VERSION = ?;
 ~~~
 
-Nếu số dòng cập nhật bằng 0, dữ liệu đã bị một transaction khác thay đổi hoặc bản ghi không tồn tại. Ứng dụng phải tải lại và quyết định retry, trả lỗi xung đột hoặc yêu cầu người dùng làm mới.
+If zero rows are updated, another transaction modified the data or the record does not exist. The application must reload and decide whether to retry, return a conflict error, or ask the user to refresh.
 
-Với JPA, có thể dùng `@Version`:
+With JPA, you can use `@Version`:
 
 ~~~java
 @Entity
@@ -199,44 +199,44 @@ public class WorkflowState {
 }
 ~~~
 
-Khi hai transaction cùng cập nhật một entity, provider dùng version để phát hiện cập nhật cạnh tranh và có thể ném OptimisticLockException. Cần xử lý lỗi ở tầng service và không tự retry vô hạn.
+When two transactions concurrently update an entity, the provider uses the version to detect competing writes and may throw `OptimisticLockException`. Handle this error at the service layer and never retry infinitely.
 
-Optimistic locking bảo vệ bản ghi trong database; nó không tự bảo vệ một object được deserialize từ HttpSession. Nếu session giữ bản sao WorkflowState cũ, vẫn phải tải state có thẩm quyền từ database hoặc kiểm tra version trước khi ghi.
+Optimistic locking protects records in the database; it does not automatically protect an object deserialized from `HttpSession`. If the session holds a stale `WorkflowState` copy, you must still load authoritative state from the database or verify the version before writing.
 
-## 7. Dùng Redis atomic operations
+## 7. Using Redis Atomic Operations
 
-Redis cung cấp nhiều lệnh nguyên tử hữu ích cho bộ đếm, tập hợp và khóa ngắn hạn. Ví dụ:
+Redis offers many atomic commands useful for counters, sets, and short-lived locks. Examples:
 
-- `INCR`/`DECR`: tăng hoặc giảm số nguyên.
-- `INCRBY`: tăng theo bước.
-- `HINCRBY`: tăng trường số trong hash.
-- `SADD`: thêm phần tử vào set; trả kết quả cho biết phần tử đã mới hay đã tồn tại.
-- `SET key value NX PX ttl`: chỉ tạo key nếu chưa tồn tại và đặt thời hạn.
+- `INCR`/`DECR`: increment or decrement an integer.
+- `INCRBY`: increment by a delta.
+- `HINCRBY`: increment a numeric field in a hash.
+- `SADD`: add an element to a set; returns whether the element was new or already present.
+- `SET key value NX PX ttl`: create a key only if absent and set an expiration.
 
-Nếu nghiệp vụ là tăng bộ đếm, không nên đọc giá trị rồi ghi giá trị mới từ Java. Dùng một lệnh atomic:
+If the operation is incrementing a counter, never read the value and write back a new one from Java. Use an atomic command:
 
 ~~~java
 Mono<Long> increment = redisTemplate.opsForValue()
     .increment("rate:account:42");
 ~~~
 
-Với ReactiveRedisTemplate, publisher phải được compose và subscribe bởi runtime reactive. Với RedisTemplate blocking, chỉ gọi ở luồng phù hợp; không đưa blocking call vào event loop WebFlux.
+With `ReactiveRedisTemplate`, the publisher must be composed and subscribed by the reactive runtime. With blocking `RedisTemplate`, invoke only on appropriate threads; never place blocking calls on the WebFlux event loop.
 
-### 7.1. Giới hạn của một lệnh atomic
+### 7.1. Limits of a Single Atomic Command
 
-Một lệnh Redis nguyên tử chỉ bảo vệ thao tác mà lệnh đó thực hiện. Nó không tự bảo đảm nhiều lệnh rời rạc hoặc cả quy trình liên quan đến database đều là một transaction nguyên tử.
+An atomic Redis command protects only the operation that command performs. It does not automatically make multiple separate commands or an entire workflow involving a database an atomic transaction.
 
-Ví dụ:
+Example:
 
-1. INCR bộ đếm Redis thành công.
-2. Ghi order vào database thất bại.
-3. Bộ đếm đã tăng dù order không được tạo.
+1. `INCR` on Redis counter succeeds.
+2. Writing the order to the database fails.
+3. The counter incremented even though no order was created.
 
-Nếu hai bước thuộc một invariant nghiệp vụ, cần xác định nguồn dữ liệu có thẩm quyền và thiết kế phục hồi, transaction/outbox hoặc workflow bù trừ. Không giả định transaction JDBC và Redis command tự commit/rollback cùng nhau.
+If two steps belong to one business invariant, define the authoritative datastore and design recovery, transaction/outbox patterns, or compensating workflows. Never assume JDBC transactions and Redis commands commit or roll back together automatically.
 
-## 8. Lua script cho thao tác nhiều bước trong Redis
+## 8. Lua Scripts for Multi-Step Redis Operations
 
-Khi cần kiểm tra và cập nhật nhiều key Redis như một đơn vị, Lua script chạy nguyên tử trên Redis trong thời gian script thực thi. Ví dụ giới hạn một bộ đếm không vượt ngưỡng:
+When you need to check and update Redis keys as a single unit, a Lua script executes atomically on Redis for the duration of the script. Example capping a counter below a threshold:
 
 ~~~lua
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -250,19 +250,19 @@ redis.call('INCR', KEYS[1])
 return 1
 ~~~
 
-Ứng dụng truyền key bộ đếm trong KEYS[1], ngưỡng trong ARGV[1]. Giá trị trả về 1 nghĩa là đã nhận một slot; 0 nghĩa là đã đạt giới hạn. Toàn bộ check-and-increment không bị một lệnh Redis khác xen vào giữa script.
+The application passes the counter key in `KEYS[1]` and the threshold in `ARGV[1]`. Returning `1` means a slot was granted; `0` means the limit was reached. No other Redis command can interleave between the check and the increment inside the script.
 
-Script trên là ví dụ tối giản. Production cần xác định TTL, cách reset theo cửa sổ thời gian, key namespace, kiểu dữ liệu, giới hạn script và cách hoàn tác khi bước nghiệp vụ sau đó thất bại. Nếu bộ đếm đại diện cho một nguồn dữ liệu có thẩm quyền khác, Redis script một mình chưa đủ để bảo đảm toàn bộ quy trình.
+The script above is a minimal example. Production needs TTLs, time-window resets, key namespaces, data types, script bounds, and rollback/compensation if a later business step fails. If the counter mirrors another authoritative datastore, a Redis script alone is not enough to protect the entire workflow.
 
-Không viết script đọc/ghi key nội bộ của Spring Session để thay thế repository. Dùng atomic primitive cho dữ liệu nghiệp vụ được thiết kế riêng; để Spring Session quản lý schema session của nó.
+Never write scripts reading/writing Spring Session's internal keys to bypass the repository. Use atomic primitives for dedicated business keys; let Spring Session manage its own session schema.
 
-## 9. Idempotency để chống request lặp
+## 9. Idempotency to Guard Against Duplicate Requests
 
-Atomic update ngăn một số race condition, nhưng client hoặc proxy vẫn có thể gửi lại cùng yêu cầu khi timeout. Ví dụ server đã tạo đơn hàng nhưng response bị mất; client retry có thể tạo đơn hàng thứ hai.
+Atomic updates prevent some race conditions, yet clients or proxies can still resend the same request on timeouts. For instance, the server created an order, the response was lost, and a client retry could create a second order.
 
-Idempotency key là mã duy nhất do client hoặc server cấp cho một thao tác nghiệp vụ. Server lưu kết quả đã xử lý cùng key và từ chối hoặc trả lại kết quả cũ khi nhận lại key đó.
+An idempotency key is a unique identifier issued by the client or server for a logical business operation. The server persists the processed outcome alongside the key and rejects or replays the prior outcome when seeing the key again.
 
-Một bảng đơn giản:
+A simple table:
 
 ~~~sql
 CREATE TABLE IDEMPOTENCY_RECORD (
@@ -274,66 +274,66 @@ CREATE TABLE IDEMPOTENCY_RECORD (
 );
 ~~~
 
-Unique constraint trên IDEMPOTENCY_KEY là điểm bảo vệ cuối cùng khi hai request cùng đến. Trong transaction, ứng dụng thử tạo record; nếu key đã tồn tại, đọc trạng thái/kết quả trước đó và kiểm tra request hash có giống nhau không.
+A unique constraint on `IDEMPOTENCY_KEY` acts as the final guard when two requests arrive concurrently. Inside a transaction, the application attempts to insert the record; if the key already exists, it reads the prior status/result and checks whether the request hash matches.
 
-Không chỉ lưu idempotency key trong HttpSession. Hai request có thể chạy trên hai node và cùng đọc session cũ. Key cần được ghi vào store dùng chung có uniqueness/atomicity để deduplicate trên toàn cụm.
+Never store idempotency keys solely in `HttpSession`. Two requests can run on two nodes and both read a stale session. The key must be stored in a shared store with uniqueness/atomicity to deduplicate cluster-wide.
 
-### 9.1. Phân biệt retry và yêu cầu mới
+### 9.1. Distinguishing Retries from New Requests
 
-Idempotency key phải đại diện cho một thao tác logic. Nếu người dùng chủ động tạo một đơn hàng mới, phải dùng key mới. Nếu client retry vì không biết kết quả lần trước, phải gửi lại cùng key.
+An idempotency key must represent a single logical operation. If a user intentionally places a new order, use a new key. If a client retries because it did not receive the previous result, resend the same key.
 
-Lưu request hash để ngăn cùng key bị tái sử dụng với payload khác. Không trả kết quả của một yêu cầu trước cho một payload mới chỉ vì key bị trùng.
+Store the request hash to prevent reusing the same key with a different payload. Never return a prior request's outcome for a new payload simply because the key collided.
 
-## 10. Distributed lock: khi nào cần và cần thận trọng gì?
+## 10. Distributed Locks: When Needed and What Precautions to Take
 
-Distributed lock có thể tuần tự hóa một đoạn công việc theo resource, ví dụ chỉ cho một worker xử lý workflow ID tại một thời điểm. Tuy nhiên, lock là cơ chế phối hợp có lease và failure mode, không phải bảo đảm tuyệt đối.
+A distributed lock can serialize work per resource—for example, allowing only one worker to process a workflow ID at a time. However, locks are coordination mechanisms with leases and failure modes, not absolute guarantees.
 
-Với Redis, một mẫu cơ bản là tạo lock key bằng:
+With Redis, a basic pattern creates a lock key via:
 
 ~~~text
 SET lock:workflow:W-100 token-unique NX PX 10000
 ~~~
 
-- NX chỉ tạo key nếu key chưa tồn tại.
-- PX 10000 đặt lease 10 giây.
-- token-unique là giá trị ngẫu nhiên duy nhất của chủ lock.
+- `NX` creates the key only if it does not exist.
+- `PX 10000` sets a 10-second lease.
+- `token-unique` is a unique random value identifying the lock holder.
 
-Chỉ chủ lock mới được giải phóng lock. Không dùng lệnh DEL vô điều kiện vì lease cũ có thể hết hạn, một worker mới đã lấy lock, rồi worker cũ xóa nhầm lock của worker mới. Việc giải phóng phải so sánh token và xóa trong cùng một thao tác atomic, thường bằng Lua script.
+Only the lock owner may release the lock. Never issue an unconditional `DEL` because an old lease may expire, a new worker acquires the lock, and then the old worker accidentally deletes the new worker's lock. Releasing must compare the token and delete in one atomic operation, typically via a Lua script.
 
-Lock còn có vấn đề worker bị pause lâu hơn lease. Lease hết hạn, worker khác lấy lock và bắt đầu xử lý; worker cũ tỉnh lại và vẫn tiếp tục ghi. Để chống stale worker, hệ thống cần fencing token tăng đơn điệu hoặc version ở resource đích. Resource đích từ chối lệnh mang fencing token cũ.
+Locks also suffer when a worker pauses longer than its lease. The lease expires, another worker acquires the lock and starts processing, and the old worker wakes up and keeps writing. To stop stale workers, the system needs monotonically increasing fencing tokens or versions checked at the target resource. The target resource rejects commands carrying an older fencing token.
 
-Vì vậy:
+Therefore:
 
-- Đặt lease dựa trên thời gian xử lý dự kiến và có chiến lược gia hạn an toàn nếu cần.
-- Dùng token duy nhất để release đúng lock.
-- Thiết kế timeout và retry có giới hạn.
-- Dùng fencing/version tại nơi ghi dữ liệu để ngăn worker cũ ghi sau worker mới.
-- Không giữ lock trong khi chờ người dùng hoặc gọi dịch vụ bên ngoài lâu không kiểm soát.
-- Không xem lock là thay thế transaction, unique constraint hoặc kiểm tra invariant tại database.
+- Size leases around expected processing durations and add safe renewal if needed.
+- Use unique tokens so releases delete only the caller's lock.
+- Configure bounded timeouts and retries.
+- Enforce fencing/versioning at the target write store so old workers cannot overwrite newer ones.
+- Never hold locks while waiting on users or making unbounded slow external calls.
+- Never treat locks as substitutes for transactions, unique constraints, or database invariant checks.
 
-Nếu database có thể thực hiện invariant bằng UPDATE có điều kiện hoặc khóa hàng, đó thường là điểm bảo vệ trực tiếp và đơn giản hơn một distributed lock riêng.
+If the database can enforce an invariant via a conditional `UPDATE` or row lock, that is usually a more direct and simpler protection point than a separate distributed lock.
 
-## 11. Không dùng session làm khóa phân tán
+## 11. Do Not Use the Session as a Distributed Lock
 
-Session ID không phải lock token và session attributes không phải cơ chế đồng bộ. Hai request cùng một session có thể chạy song song, kể cả khi sticky session gửi chúng đến cùng một node.
+A session ID is not a lock token, and session attributes are not a synchronization mechanism. Two requests for the same session can run in parallel, even when sticky sessions route them to the same node.
 
-Các cách không an toàn:
+Unsafe approaches:
 
-- Đọc cờ busy trong session, rồi đặt busy=true bằng hai thao tác riêng.
-- Giữ một biến Java static để ngăn hai node cùng xử lý.
-- Dựa vào synchronized trên bean singleton để bảo vệ dữ liệu dùng chung giữa nhiều instance.
-- Giữ lock bằng session attribute mà không có TTL, token và cơ chế phục hồi.
+- Reading a `busy` flag in the session and setting `busy=true` as two separate operations.
+- Keeping a Java `static` variable to stop two nodes from processing concurrently.
+- Relying on `synchronized` on a singleton bean to protect data shared across multiple instances.
+- Holding a lock via a session attribute without TTLs, tokens, or recovery mechanisms.
 
-Các cơ chế này chỉ có phạm vi local hoặc không nguyên tử. Nếu cần điều phối, dùng store/primitive có semantics rõ ràng và kiểm tra điều kiện tại resource có thẩm quyền.
+These mechanisms are either JVM-local or non-atomic. When coordination is required, use a store/primitive with clear semantics and enforce conditions at the authoritative resource.
 
-## 12. Đặt trạng thái ở hệ thống phù hợp
+## 12. Place State in the Appropriate System
 
-Session không nên trở thành database nghiệp vụ thứ hai. Một thiết kế thường gặp:
+The session should not become a second business database. A typical layout:
 
 ~~~text
 Browser
   |
-  | Cookie session ID
+  | Session ID cookie
   v
 Spring Session
   |-- principal / SecurityContext
@@ -350,142 +350,142 @@ Application service
          rate limit, counters, short-lived coordination
 ~~~
 
-Ví dụ:
+Examples:
 
-- Session giữ cartId; bảng CART và CART_ITEM giữ giỏ hàng có thẩm quyền.
-- Session giữ workflowId; bảng WORKFLOW_STATE giữ trạng thái và version.
-- Session giữ user identity; bảng account giữ trạng thái khóa/thu hồi tài khoản.
-- Redis giữ rate-limit counter; database nghiệp vụ vẫn quyết định giao dịch cuối cùng.
+- The session holds `cartId`; `CART` and `CART_ITEM` tables hold the authoritative cart.
+- The session holds `workflowId`; `WORKFLOW_STATE` holds status and version.
+- The session holds user identity; account tables hold lock/revocation status.
+- Redis holds rate-limit counters; the business database still decides final transactions.
 
-Nếu người dùng mở nhiều tab hoặc nhiều thiết bị, mỗi request vẫn tải trạng thái mới nhất từ service nghiệp vụ. Điều này giảm phụ thuộc vào snapshot cũ nằm trong session.
+Even if a user opens multiple tabs or devices, each request loads the latest state from the business service. This reduces reliance on stale snapshots sitting in the session.
 
-## 13. Kết hợp JDBC transaction và Redis: tránh giả định giao dịch phân tán
+## 13. Combining JDBC Transactions and Redis: Avoid Assuming Distributed Transactions
 
-Một phương thức có @Transactional và gọi RedisTemplate không tự động tạo transaction nguyên tử giữa JDBC và Redis. Transaction manager JDBC quản lý connection database; Redis connection là resource khác.
+A `@Transactional` method that calls `RedisTemplate` does not automatically create an atomic transaction spanning JDBC and Redis. The JDBC transaction manager manages the database connection; the Redis connection is a separate resource.
 
-Ví dụ không an toàn:
+Unsafe example:
 
-1. Tăng Redis counter.
+1. Increment Redis counter.
 2. Insert database record.
-3. Database insert thất bại.
-4. Redis counter vẫn tăng.
+3. Database insert fails.
+4. Redis counter remains incremented.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Để database là nguồn có thẩm quyền và cập nhật counter trong cùng transaction nếu counter thuộc cùng database.
-- Dùng transactional outbox: ghi business state và event vào cùng database transaction; worker phát event để cập nhật Redis sau commit.
-- Dùng saga/compensation khi quy trình nhiều hệ thống cần bước bù trừ có kiểm soát.
-- Chấp nhận eventual consistency nếu nghiệp vụ cho phép và có reconciliation.
+- Make the database authoritative and update the counter inside the same transaction if it lives in the same database.
+- Use a transactional outbox: write business state and an event inside the same database transaction; a worker publishes events to update Redis after commit.
+- Use sagas/compensation when multi-system workflows require controlled rollback steps.
+- Accept eventual consistency with reconciliation if business rules permit.
 
-Outbox giúp không mất event giữa commit database và gửi message, nhưng consumer vẫn cần idempotent vì event có thể được giao nhiều lần. Không giả định outbox khiến hai store cùng thay đổi tại đúng một thời điểm.
+An outbox prevents losing events between database commits and message publishing, though consumers must still be idempotent because events can be delivered more than once. Never assume an outbox makes two stores update at the exact same instant.
 
-## 14. Xử lý lỗi, retry và thứ tự thao tác
+## 14. Error Handling, Retries, and Operation Ordering
 
-Khi thao tác atomic hoặc transaction thất bại, ứng dụng cần phân biệt:
+When an atomic operation or transaction fails, the application must distinguish:
 
-- **Conflict có thể thử lại:** version không khớp; tải lại dữ liệu và quyết định retry.
-- **Điều kiện nghiệp vụ không đạt:** hết tồn kho hoặc vượt hạn mức; không retry vô hạn.
-- **Timeout không rõ kết quả:** client không biết server đã commit hay chưa; dùng idempotency key để tra kết quả.
-- **Store tạm thời không khả dụng:** áp dụng retry có backoff, giới hạn số lần và circuit breaker nếu phù hợp.
-- **Lỗi serialization/session:** không biến lỗi khôi phục session thành mặc định cấp quyền hoặc trạng thái nghiệp vụ.
+- **Retryable conflict:** version mismatch; reload data and decide whether to retry.
+- **Unmet business condition:** out of stock or over limit; do not retry infinitely.
+- **Uncertain timeout outcome:** client does not know if the server committed; use an idempotency key to look up the result.
+- **Temporary store unavailability:** apply bounded retries with backoff and circuit breakers where appropriate.
+- **Serialization/session failure:** never degrade a session restoration failure into default grants or assumed business state.
 
-Retry chỉ an toàn khi thao tác idempotent hoặc có cơ chế deduplication. Không retry mù một lệnh trừ tiền, tạo order hoặc gửi thông báo mà không có khóa idempotency.
+Retries are safe only when the operation is idempotent or backed by deduplication. Never blindly retry a debit, order creation, or notification without an idempotency key.
 
-Khi nhiều resource được khóa, thống nhất thứ tự lấy khóa để giảm deadlock. Giữ transaction ngắn; không gọi API mạng chậm trong khi đang khóa hàng database nếu có thể tách thành workflow.
+When locking multiple resources, enforce a consistent lock acquisition order to reduce deadlocks. Keep transactions short; avoid slow network API calls while holding database row locks whenever work can be split into a workflow.
 
-## 15. Đồng thời trong cùng session và giữa các session
+## 15. Concurrency Within the Same Session and Across Sessions
 
-Có hai loại cạnh tranh cần kiểm tra:
+There are two kinds of contention to test:
 
-1. **Cùng session:** hai tab hoặc request song song cùng gửi một cookie session ID và sửa các attribute khác nhau hoặc cùng một attribute.
-2. **Cùng principal, nhiều session:** người dùng đăng nhập trên nhiều trình duyệt/thiết bị, mỗi session có snapshot riêng nhưng cùng thay đổi một tài nguyên nghiệp vụ.
+1. **Same session:** two tabs or parallel requests send the same session ID cookie and modify either different attributes or the same attribute.
+2. **Same principal, multiple sessions:** a user logs in across multiple browsers/devices; each session has its own snapshot while modifying the same business resource.
 
-Loại thứ hai không thể được giải quyết bằng cách khóa một session ID. Cả hai session phải đi qua cùng service/database có thẩm quyền và cùng invariant.
+The second type cannot be solved by locking a session ID. Both sessions must pass through the same authoritative service/database and the same invariants.
 
-Ví dụ, hai session cùng đặt hàng sản phẩm cuối cùng. Database phải bảo đảm chỉ một reservation thành công. Việc session A và session B khác nhau không làm giảm nhu cầu atomic update.
+For example, two sessions try to order the last unit of a product. The database must ensure only one reservation succeeds. Having separate session A and session B does not eliminate the need for atomic updates.
 
-Đối với thuộc tính session không quan trọng, có thể chấp nhận last-write-wins nếu nghiệp vụ cho phép. Với dữ liệu quan trọng, không dựa vào thứ tự ghi session để hợp nhất.
+For non-critical session attributes, last-write-wins may be acceptable if business rules allow. For critical data, never rely on session write order to merge changes.
 
-## 16. Bảo vệ trạng thái xác thực và thu hồi quyền
+## 16. Protecting Authentication State and Permission Revocation
 
-SecurityContext có thể được lưu trong session, nhưng quyền người dùng có thể thay đổi trong database sau khi session được tạo. Nếu ứng dụng chỉ tin snapshot Authentication cho đến khi session hết hạn, thay đổi quyền hoặc khóa tài khoản có thể không được phản ánh ngay.
+`SecurityContext` may be stored in the session, yet user permissions can change in the database after the session was created. If the application trusts the cached `Authentication` snapshot until session expiration, permission changes or account locks may not take effect promptly.
 
-Tùy yêu cầu, có thể:
+Depending on requirements, you can:
 
-- Dùng session expiration ngắn hơn cho vùng nhạy cảm.
-- Kiểm tra trạng thái tài khoản hoặc security version từ store có thẩm quyền tại các thao tác quan trọng.
-- Khi thu hồi quyền, tìm và invalidate các session của principal qua repository/index hỗ trợ.
-- Dùng event để thông báo node và cache liên quan, nhưng vẫn kiểm tra nguồn có thẩm quyền khi cần bảo đảm tức thời.
+- Use shorter session expirations for sensitive areas.
+- Check account status or security version against the authoritative store during critical operations.
+- When revoking permissions, locate and invalidate the principal's sessions via supported repository/index APIs.
+- Use events to notify nodes and related caches, while still checking the authoritative store when immediate enforcement is needed.
 
-Không lưu một cờ revoked trong session rồi kỳ vọng mọi node tự nhận được thay đổi. Một session khác hoặc bản sao đã được tải trước đó có thể vẫn giữ giá trị cũ. Cơ chế thu hồi phải được thiết kế trên store dùng chung và đường xác thực.
+Never store a `revoked` flag in the session and expect all nodes to pick it up automatically. Another session or an earlier loaded copy may still hold the old value. Revocation must be designed across the shared store and authentication path.
 
-## 17. Kiểm thử tính nguyên tử và nhất quán
+## 17. Testing Atomicity and Consistency
 
-Unit test một request đơn lẻ không phát hiện đầy đủ race condition. Cần tạo tranh chấp có kiểm soát bằng nhiều thread, nhiều request và nhiều instance.
+Single-request unit tests do not uncover race conditions reliably. Create controlled contention using multiple threads, multiple requests, and multiple instances.
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to Test | Expected Outcome |
 |---|---|---|
-| Hai request cùng trừ tồn kho cuối | Gửi song song tới service/database | Chỉ một request thành công |
-| Hai cập nhật cùng version | Cùng đọc version rồi ghi | Một cập nhật thành công, cập nhật còn lại nhận conflict |
-| Retry cùng idempotency key | Gửi lại request nhiều lần | Chỉ một thao tác nghiệp vụ được ghi nhận |
-| Cùng key, payload khác | Tái sử dụng key với request hash khác | Từ chối, không trả kết quả sai |
-| Hai node cùng thao tác Redis | Gọi atomic primitive từ hai instance | Kết quả thỏa invariant |
-| Lock hết lease | Tạm dừng worker lâu hơn lease | Fencing/version ngăn worker cũ ghi đè |
-| JDBC commit, Redis lỗi | Mô phỏng lỗi sau commit | Outbox/reconciliation đưa hệ thống về trạng thái mong đợi |
-| Cùng session, hai tab | Hai request cập nhật attribute song song | Hành vi đúng theo chính sách được chọn |
-| Hai session cùng principal | Hai client cùng cập nhật tài nguyên | Invariant nghiệp vụ vẫn được bảo vệ |
-| Node restart giữa xử lý | Dừng node sau một bước | Retry không tạo tác dụng phụ trùng |
+| Two requests deduct last stock item | Send in parallel to service/database | Only one request succeeds |
+| Two updates on the same version | Both read version then write | One succeeds; the other receives a conflict |
+| Retry with same idempotency key | Resend request multiple times | Only one business operation is recorded |
+| Same key, different payload | Reuse key with different request hash | Rejected; never returns wrong result |
+| Two nodes operate on Redis | Invoke atomic primitive from two instances | Result satisfies invariant |
+| Lock lease expires | Pause worker longer than lease | Fencing/version blocks old worker from overwriting |
+| JDBC commits, Redis fails | Simulate failure after commit | Outbox/reconciliation converges system to expected state |
+| Same session, two tabs | Two requests update attributes in parallel | Behavior matches chosen policy |
+| Two sessions, same principal | Two clients update resource concurrently | Business invariant remains intact |
+| Node restarts mid-processing | Stop node after one step | Retries do not duplicate side effects |
 
-### 17.1. Kiểm thử bằng store thật
+### 17.1. Testing Against Real Stores
 
-Với Redis, dùng Redis instance/container để kiểm tra semantics của lệnh, Lua script, TTL, failover và serialization. Với JDBC, dùng cùng loại database với production để xác minh isolation level, row lock, unique constraint và deadlock behavior.
+For Redis, use a real Redis instance/container to test command semantics, Lua scripts, TTLs, failover, and serialization. For JDBC, use the same database engine as production to verify isolation levels, row locks, unique constraints, and deadlock behavior.
 
-Mock repository hữu ích cho unit test nhưng không chứng minh tính nguyên tử của Redis hoặc database. Các test concurrency cần có barrier/latch để nhiều request cùng bắt đầu, đồng thời kiểm tra invariant cuối cùng thay vì chỉ kiểm tra HTTP status.
+Mock repositories are useful for unit tests, but they do not prove Redis or database atomicity. Concurrency tests need barriers/latches so requests start together, and must assert final datastore invariants rather than HTTP status codes alone.
 
-## 18. Theo dõi xung đột và thao tác phối hợp
+## 18. Monitoring Conflicts and Coordination Operations
 
-Các metric vận hành có ích:
+Useful operational metrics:
 
-- Số optimistic-lock conflict và retry.
-- Số lần unique constraint từ chối duplicate.
-- Tỷ lệ idempotency replay.
-- Thời gian giữ row lock và số deadlock.
-- Số lần acquire lock thất bại, lock timeout và lease renewal thất bại.
-- Số lỗi Redis script/command và độ trễ.
-- Số request có kết quả không xác định do timeout.
-- Số event outbox chờ xử lý và tuổi event cũ nhất.
+- Optimistic-lock conflicts and retries.
+- Unique constraint rejections for duplicates.
+- Idempotency replay rate.
+- Row lock hold durations and deadlock counts.
+- Lock acquisition failures, lock timeouts, and lease renewal failures.
+- Redis script/command errors and latencies.
+- Requests with uncertain outcomes due to timeouts.
+- Pending outbox events and age of oldest pending event.
 
-Không dùng session ID hoặc principal nhạy cảm làm metric label. Dùng operation name, loại store, error class và phiên bản ứng dụng; liên kết trace bằng correlation ID đã được làm sạch.
+Never use session IDs or sensitive principals as metric labels. Use operation names, store types, error classes, and application versions; link traces via sanitized correlation IDs.
 
-Khi có xung đột tăng đột biến, kiểm tra xem có phải một tài nguyên nóng bị nhiều request tranh chấp, transaction quá dài, retry storm hoặc node bị pause. Tăng retry không giới hạn thường làm hệ thống quá tải hơn.
+When conflicts spike suddenly, check whether a hot resource is seeing heavy contention, transactions are running too long, a retry storm is occurring, or a node paused. Adding unbounded retries typically worsens overload.
 
-## 19. Các lỗi thường gặp
+## 19. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Bộ đếm trong session bị mất cập nhật | Read-modify-write cạnh tranh | Dùng atomic operation hoặc lưu counter ở store chuyên dụng |
-| Tồn kho âm hoặc bán vượt số lượng | Kiểm tra và cập nhật tách rời | UPDATE có điều kiện, constraint và transaction |
-| Hai đơn hàng được tạo khi client retry | Thiếu idempotency key/unique constraint | Deduplicate ở store dùng chung |
-| Node A và B có trạng thái khác nhau | Dựa vào snapshot session hoặc local memory | Tải state có thẩm quyền từ store chung |
-| Lock hết hạn nhưng worker cũ vẫn ghi | Không có fencing token/version | Kiểm tra fencing/version tại resource đích |
-| Redis và JDBC lệch trạng thái | Nghĩ @Transactional quản lý cả hai resource | Outbox, saga hoặc reconciliation |
-| Retry tạo tác dụng phụ nhiều lần | Thao tác không idempotent | Thiết kế key dedup và xử lý kết quả cũ |
-| Logout không thu hồi quyền ở node khác | Chỉ xóa trạng thái local hoặc session khác còn tồn tại | Invalidate qua repository chung và kiểm tra quyền theo nguồn có thẩm quyền |
-| Test đơn node pass nhưng production lỗi | Không kiểm tra request song song và nhiều instance | Integration test concurrency với store thật |
+| Session counter loses updates | Competing read-modify-write | Use atomic operations or store counters in a dedicated store |
+| Negative stock or overselling | Check and update separated | Conditional `UPDATE`, constraints, and transactions |
+| Two orders created on client retry | Missing idempotency key/unique constraint | Deduplicate in shared store |
+| Node A and B show different state | Relying on session snapshots or local memory | Load authoritative state from shared store |
+| Lock expired yet old worker still writes | Missing fencing token/version | Validate fencing/version at target resource |
+| Redis and JDBC state diverge | Assuming `@Transactional` manages both resources | Outbox, saga, or reconciliation |
+| Retries produce repeated side effects | Non-idempotent operation | Design deduplication keys and return prior results |
+| Logout fails to revoke access on another node | Cleared only local state or other sessions remain | Invalidate via shared repository and verify authoritative permissions |
+| Single-node tests pass but production fails | Parallel requests and multiple nodes untested | Concurrency integration tests against real stores |
 
-## 20. Quy trình chọn cơ chế phối hợp
+## 20. Process for Choosing a Coordination Mechanism
 
-Khi thiết kế một chức năng có trạng thái dùng chung:
+When designing a feature with shared state:
 
-1. Viết invariant nghiệp vụ và xác định hậu quả của lost update hoặc xử lý lặp.
-2. Chọn nguồn dữ liệu có thẩm quyền; chỉ giữ ID/tham chiếu nhỏ trong session.
-3. Nếu một statement đủ, dùng atomic SQL hoặc Redis command.
-4. Nếu nhiều bảng cùng thay đổi trong một database, dùng transaction và constraint/row lock phù hợp.
-5. Nếu xung đột ít, cân nhắc optimistic locking bằng version.
-6. Nếu cần deduplicate request, dùng idempotency key được bảo vệ bằng unique constraint hoặc thao tác atomic.
-7. Chỉ dùng distributed lock khi primitive tại resource đích không đủ; bổ sung lease, token và fencing.
-8. Nếu nhiều store tham gia, thiết kế outbox, saga hoặc eventual consistency có reconciliation.
-9. Kiểm thử request đồng thời, nhiều node, retry và node failure.
-10. Theo dõi conflict, retry, lock và độ trễ để điều chỉnh thiết kế.
+1. Write down the business invariant and the impact of lost updates or duplicate processing.
+2. Pick the authoritative datastore; keep only small IDs/references in the session.
+3. If one statement suffices, use atomic SQL or a Redis command.
+4. If multiple tables must change in one database, use transactions and appropriate constraints/row locks.
+5. If conflicts are rare, consider optimistic locking via version columns.
+6. If requests must be deduplicated, use idempotency keys protected by unique constraints or atomic operations.
+7. Use distributed locks only when target-resource primitives do not suffice; include leases, tokens, and fencing.
+8. If multiple stores participate, design outbox, saga, or eventual consistency with reconciliation.
+9. Test concurrent requests, multiple nodes, retries, and node failures.
+10. Monitor conflicts, retries, locks, and latency to tune the design.
 
-Spring Session là lớp quản lý phiên dùng chung, không phải cơ chế transaction cho mọi dữ liệu mà ứng dụng đặt trong session. Khi trạng thái nghiệp vụ được lưu ở database hoặc Redis phù hợp và được cập nhật qua thao tác nguyên tử, constraint, version hoặc idempotency, nhiều request và nhiều instance có thể phối hợp mà không làm mất cập nhật hay tạo tác dụng phụ lặp. Chọn đúng điểm có thẩm quyền và kiểm tra invariant tại chính store đó là nền tảng của tính nhất quán.
+Spring Session is a shared session management layer, not a transaction mechanism for arbitrary data an application puts in the session. When business state lives in an appropriate database or Redis store and updates via atomic operations, constraints, versions, or idempotency, multiple requests and instances can coordinate without losing updates or duplicating side effects. Choosing the right authority and enforcing invariants inside that store itself is the foundation of consistency.

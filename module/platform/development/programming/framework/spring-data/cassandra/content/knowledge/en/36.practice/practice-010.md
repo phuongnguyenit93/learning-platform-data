@@ -1,29 +1,29 @@
-# Xây dựng luồng WebFlux đọc và ghi sự kiện Cassandra
+# Building a WebFlux Flow to Read and Write Cassandra Events
 
-Trong bài thực hành này, chúng ta xây dựng một dịch vụ **Spring WebFlux** tiếp nhận sự kiện từ HTTP, lưu vào **Apache Cassandra** bằng **Spring Data Cassandra Reactive**, sau đó đọc các sự kiện theo tenant/ngày và trả dần kết quả dưới dạng **NDJSON**. Mục tiêu không chỉ là gọi được `insert()` và `select()`: ứng dụng phải truy vấn theo **partition key**, giới hạn dữ liệu đọc, tránh blocking trong luồng Reactor và hiểu các tình huống lỗi của cơ sở dữ liệu phân tán.
+In this practice, you will build a **Spring WebFlux** service that accepts events over HTTP, stores them in **Apache Cassandra** using **Spring Data Cassandra Reactive**, and then reads events by tenant/day and streams results back as **NDJSON**. The goal goes beyond merely calling `insert()` and `select()`: the application must query by **partition key**, bound read sizes, avoid blocking on Reactor threads, and understand failure modes of a distributed database.
 
-Bài thuộc chương **Bài thực hành** của module `SPRING_DATA_CASSANDRA`. Chúng ta kết hợp entity mapping, `ReactiveCassandraOperations` (biến thể reactive của `CassandraTemplate`), truy vấn CQL, phân trang/streaming, consistency và kiểm soát hiệu năng. Cuối bài có hướng kiểm thử tích hợp với Cassandra thật.
+This exercise belongs to the **Practice** chapter of the `SPRING_DATA_CASSANDRA` module. It combines entity mapping, `ReactiveCassandraOperations` (the reactive counterpart of `CassandraTemplate`), CQL queries, pagination/streaming, consistency, and performance control. At the end, we cover integration testing against real Cassandra.
 
-## 1. Đề bài và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Ứng dụng mẫu là một kho sự kiện đơn giản: khi thiết bị hoặc dịch vụ phát ra sự kiện, HTTP client ghi một sự kiện; màn hình giám sát đọc các sự kiện của **một tenant trong một ngày UTC**.
+The sample application is a simple event store: when a device or service emits an event, an HTTP client writes it; a monitoring screen reads events for **one tenant on one UTC day**.
 
-| API | Vai trò | Hợp đồng |
+| API | Role | Contract |
 | --- | --- | --- |
-| `POST /api/tenants/{tenantId}/events` | Ghi một sự kiện | Nhận `eventId`, `occurredAt`, `type`, `payload`; trả `201 Created` và sự kiện đã ghi |
-| `GET /api/tenants/{tenantId}/events?day=YYYY-MM-DD&limit=50` | Đọc sự kiện của một ngày | Trả tối đa 100 dòng theo thứ tự gần nhất trước, ở dạng `application/x-ndjson` |
+| `POST /api/tenants/{tenantId}/events` | Write an event | Accepts `eventId`, `occurredAt`, `type`, `payload`; returns `201 Created` with the written event |
+| `GET /api/tenants/{tenantId}/events?day=YYYY-MM-DD&limit=50` | Read events of a day | Returns at most 100 rows ordered newest-first as `application/x-ndjson` |
 
-Yêu cầu kỹ thuật:
+Technical requirements:
 
-1. Không dùng JDBC/JPA hoặc `Thread.sleep()`/`block()` trong controller và service.
-2. Các request truy cập Cassandra phải dùng **partition key**; không thêm `ALLOW FILTERING`.
-3. Mỗi sự kiện có ID và thời điểm ổn định do client cung cấp; gửi lại cùng bộ khóa không tạo thêm một hàng mới.
-4. Truy vấn đọc có giới hạn `limit` và chỉ nhắm tới **một bucket ngày**.
-5. Có test chứng minh ghi và đọc thông qua HTTP, đồng thời kiểm tra dữ liệu của tenant khác không bị trộn.
+1. Do not use JDBC/JPA or `Thread.sleep()`/`block()` inside controllers or services.
+2. Cassandra requests must use the **partition key**; never add `ALLOW FILTERING`.
+3. Each event has a client-supplied stable ID and timestamp; resending the same key tuple must not create a second row.
+4. Read queries apply `limit` and target **a single day bucket**.
+5. Include tests proving write and read over HTTP while verifying data from other tenants never leaks across.
 
-**Giới hạn của bài mẫu:** API chưa triển khai xác thực. `tenantId` trên URL chỉ được dùng trong môi trường học tập. Trong sản phẩm thật, phải kiểm tra quyền tenant dựa trên principal đã xác thực **trước** khi thực thi CQL.
+**Sample limitation:** the API does not implement authentication yet. `tenantId` in the URL is only for the learning environment. In production, enforce tenant authorization from the authenticated principal **before** executing CQL.
 
-### Kiến trúc tổng quan
+### Architecture Overview
 
 ```mermaid
 flowchart LR
@@ -32,24 +32,24 @@ flowchart LR
     C --> D[ReactiveCassandraOperations]
     D --> E[Reactive Cassandra Driver]
     E --> F[(Cassandra)]
-    F -. Rows theo partition .-> E
+    F -. Rows per partition .-> E
     E -. Reactive stream .-> D
     D -. Flux EventRow .-> C
     C -. Flux EventResponse .-> B
     B -. NDJSON .-> A
 ```
 
-Với lệnh ghi, service trả `Mono<EventResponse>` vì một request tạo một kết quả. Với lệnh đọc, service trả `Flux<EventResponse>` vì có thể có nhiều hàng; WebFlux serialize từng phần tử thành một dòng JSON. Reactive stream cho phép xử lý và gửi dữ liệu dần theo nhu cầu của downstream, nhưng **không tự giới hạn tổng số hàng** nếu không đặt `limit` hoặc ranh giới phân trang.
+For writes, the service returns `Mono<EventResponse>` because one request produces one result. For reads, the service returns `Flux<EventResponse>` because multiple rows may stream; WebFlux serializes each element as a JSON line. A reactive stream lets data process and flush incrementally on downstream demand, yet **does not automatically cap total rows** unless you apply `limit` or pagination bounds.
 
-## 2. Thiết kế bảng theo truy vấn trước khi viết Java
+## 2. Query-First Table Design Before Writing Java
 
-Truy vấn chính là “lấy các sự kiện gần đây của tenant T trong ngày D”. Ta chọn:
+The primary query is "fetch recent events for tenant T on day D." Choose:
 
-- **Partition key:** `(tenant_id, bucket_day)`, giới hạn truy vấn trong một tenant và một ngày UTC.
-- **Clustering key:** `(occurred_at, event_id)`, giúp sắp xếp theo thời gian và phân biệt những sự kiện có cùng timestamp.
-- **Cột thường:** `event_type`, `payload`.
+- **Partition key:** `(tenant_id, bucket_day)`, scoping queries to one tenant and one UTC day.
+- **Clustering key:** `(occurred_at, event_id)`, sorting chronologically and breaking ties for equal timestamps.
+- **Regular columns:** `event_type`, `payload`.
 
-Trong môi trường học tập với Cassandra một node:
+In a single-node Cassandra learning setup:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS event_lab
@@ -69,9 +69,9 @@ CREATE TABLE IF NOT EXISTS event_lab.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Keyspace sử dụng `SimpleStrategy` và replication factor 1 **chỉ dành cho môi trường thực hành**. Khi triển khai Cassandra nhiều datacenter, cần quy hoạch topology và replication (thường `NetworkTopologyStrategy`), đồng thời chọn consistency level phù hợp yêu cầu.
+Using `SimpleStrategy` with replication factor 1 is **strictly for the practice environment**. In multi-datacenter Cassandra deployments, plan topology and replication (typically `NetworkTopologyStrategy`), and select consistency levels matching requirements.
 
-Truy vấn đọc mục tiêu:
+Target read query:
 
 ```sql
 SELECT tenant_id, bucket_day, occurred_at, event_id,
@@ -81,31 +81,31 @@ WHERE tenant_id = ? AND bucket_day = ?
 LIMIT ?;
 ```
 
-Thứ tự mặc định tuân theo `CLUSTERING ORDER BY` đã khai báo; không cần sắp xếp lại toàn bộ tập kết quả trong bộ nhớ Java. Điều kiện `tenant_id` và `bucket_day` phải xuất hiện **cùng nhau**, vì chúng tạo thành partition key. `event_id` ở phần clustering key giúp phân biệt hàng khi `occurred_at` trùng nhau.
+Default ordering follows the declared `CLUSTERING ORDER BY`; no in-memory sorting of the entire result set in Java is needed. Both `tenant_id` and `bucket_day` must appear **together**, as they form the partition key. `event_id` in the clustering key differentiates rows sharing the same `occurred_at`.
 
-### 2.1. Vì sao bucket theo ngày?
+### 2.1. Why Bucket by Day?
 
-Nếu chỉ dùng `tenant_id` làm partition key, một tenant hoạt động nhiều năm có thể tạo partition rất lớn. Bucket theo ngày giới hạn lượng dữ liệu trong một partition theo thời gian. Tuy nhiên, bucket ngày **không bảo đảm kích thước partition luôn nhỏ**: tenant có hàng triệu sự kiện/ngày vẫn có thể cần bucket theo giờ hoặc một số shard được kiểm soát.
+Using only `tenant_id` as the partition key lets a long-lived tenant build an unboundedly huge partition. Daily bucketing caps partition growth over time. Still, daily buckets **do not guarantee small partitions**: a tenant producing millions of events per day may need hourly buckets or controlled sharding.
 
-Chúng ta chuyển `occurredAt` thành `bucketDay` theo **UTC** để tránh sự kiện ở ranh giới múi giờ bị ghi sai ngày:
+Convert `occurredAt` to `bucketDay` in **UTC** so events near timezone boundaries are not placed into the wrong day:
 
 ```java
 LocalDate bucketDay =
     event.occurredAt().atZone(ZoneOffset.UTC).toLocalDate();
 ```
 
-Không lấy ngày theo múi giờ mặc định của máy chủ vì các instance ở các vùng khác nhau có thể ghi cùng sự kiện sang partition khác nhau.
+Never derive the date from the server's default timezone, because instances in different regions could write the same event to different partitions.
 
-### 2.2. Hai giới hạn nghiệp vụ cần nhớ
+### 2.2. Two Business Constraints to Remember
 
-1. **Truy vấn nhiều ngày:** một request `GET?day=...` chỉ đọc một partition. Nếu muốn đọc khoảng 7 ngày, ứng dụng cần fan-out sang các partition tương ứng, giới hạn số ngày và xử lý hợp nhất thứ tự/độ trễ; không dùng truy vấn toàn bảng.
-2. **Duy nhất của event ID:** khóa chính gồm `occurred_at` và `event_id`. Việc gửi lại **cùng tất cả thành phần khóa** tạo upsert trên một hàng; gửi cùng `eventId` nhưng `occurredAt` khác vẫn có thể tạo **hai hàng**. Nếu yêu cầu dedup theo `eventId` toàn hệ thống, cần thiết kế ràng buộc/registry riêng, không coi khóa này đã bảo đảm điều đó.
+1. **Multi-day queries:** a single `GET?day=...` request reads one partition. Reading a 7-day range requires fanning out across corresponding partitions, capping days, and merging order/latency in the service—never scanning the whole table.
+2. **Event ID uniqueness:** the primary key includes both `occurred_at` and `event_id`. Resending **all key components identically** upserts a single row; resending the same `eventId` with a different `occurredAt` creates **two rows**. If system-wide deduplication by `eventId` is required, design a dedicated constraint/registry rather than assuming this key enforces it.
 
-## 3. Khởi tạo Spring Boot WebFlux và Cassandra Reactive
+## 3. Setting Up Spring Boot WebFlux and Cassandra Reactive
 
-Ví dụ dùng **Java 17+**, **Spring Boot 3.x**, **Spring Data Cassandra** tương thích với Boot, và Java Driver 4.x do dependency management của Spring Boot quản lý. Nếu dùng dòng phiên bản khác, hãy điều chỉnh imports/config theo API đang dùng.
+Examples use **Java 17+**, **Spring Boot 3.x**, Boot-compatible **Spring Data Cassandra**, and Java Driver 4.x managed by Spring Boot dependency management. For other version lines, adjust imports/configs to match your APIs.
 
-Trong `build.gradle` (Gradle Groovy), khi plugin Spring Boot và dependency management đã cấu hình:
+In `build.gradle` (Gradle Groovy), with the Spring Boot plugin and dependency management configured:
 
 ```groovy
 dependencies {
@@ -121,7 +121,7 @@ dependencies {
 }
 ```
 
-Cấu hình `application.yml` cho Cassandra chạy cục bộ:
+`application.yml` configuration for local Cassandra:
 
 ```yaml
 server:
@@ -144,13 +144,13 @@ management:
         include: health,info,metrics
 ```
 
-`local-datacenter` phải khớp tên datacenter của cluster đang kết nối; `datacenter1` chỉ là ví dụ thường gặp trong môi trường local. Cấu hình `schema-action: none` giúp ứng dụng **không tự động tạo/drop bảng**. Chạy CQL ở mục 2 bằng `cqlsh`/công cụ migration **trước** khi khởi động ứng dụng. Với cluster production, không chạy DDL từ mỗi instance ứng dụng.
+`local-datacenter` must match the connected cluster's datacenter name; `datacenter1` is just a common local example. Setting `schema-action: none` prevents the app from **auto-creating or dropping tables**. Execute the CQL from section 2 via `cqlsh`/migration tools **before** starting the application. In production clusters, never run DDL from every application instance.
 
-## 4. Entity mapping với khóa chính ghép
+## 4. Entity Mapping with a Composite Primary Key
 
-Ta tách khóa chính `EventKey` khỏi phần dữ liệu `EventRow`. Spring Data Cassandra dùng `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Table` và `@PrimaryKey` để ánh xạ sang bảng CQL.
+Separate the primary key `EventKey` from the row body `EventRow`. Spring Data Cassandra uses `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Table`, and `@PrimaryKey` to map to the CQL table.
 
-### 4.1. Khóa chính
+### 4.1. Primary Key
 
 ```java
 package example.events;
@@ -222,9 +222,9 @@ public class EventKey implements Serializable {
 }
 ```
 
-Thứ tự `ordinal` phản ánh thứ tự thành phần trong primary key CQL. Thứ tự sắp xếp `DESC/ASC` ở ví dụ được thiết lập bằng DDL; `schema-action: none` đảm bảo DDL đó là nguồn cấu hình schema, thay vì để framework tự suy ra thứ tự. Khi triển khai ứng dụng thật, cần kiểm tra tên cột, loại Java/CQL và mapping cùng dòng phiên bản Spring Data đang dùng.
+The `ordinal` attributes mirror the order of components in the CQL primary key. `DESC/ASC` ordering in this example is defined by the DDL; `schema-action: none` ensures the DDL remains the source of schema truth rather than letting the framework infer orderings. In real apps, verify column names, Java/CQL types, and mappings against your Spring Data release.
 
-### 4.2. Entity lưu sự kiện
+### 4.2. Event Entity
 
 ```java
 package example.events;
@@ -264,7 +264,7 @@ public class EventRow {
 }
 ```
 
-`EventKey` đại diện cho khóa ghép, còn `EventRow` có cột thường. Nếu muốn dùng repository cho thao tác theo primary key chính xác:
+`EventKey` represents the composite key, and `EventRow` holds the regular columns. To use a repository for exact primary-key operations:
 
 ```java
 import org.springframework.data.cassandra.repository.ReactiveCassandraRepository;
@@ -274,11 +274,11 @@ public interface EventRepository
 }
 ```
 
-`EventRepository.findById(key)` phù hợp khi biết **toàn bộ khóa**. Với truy vấn “tất cả sự kiện của một tenant trong một ngày”, ta dùng `ReactiveCassandraOperations` ở phần tiếp theo để biểu diễn CQL theo partition, tránh đoán tên method dẫn xuất cho các trường nằm trong khóa ghép.
+`EventRepository.findById(key)` fits when the **full key** is known. For "all events of a tenant on a day," the next section uses `ReactiveCassandraOperations` to express partition-scoped CQL directly rather than guessing derived method names for composite-key fields.
 
-## 5. DTO đầu vào và đầu ra
+## 5. Input and Output DTOs
 
-Ta phân biệt dữ liệu nhận từ client với entity lưu Cassandra. Ví dụ dùng Java record và Jakarta Bean Validation của Spring Boot 3:
+Keep client payloads distinct from the Cassandra entity. Example using Java records and Spring Boot 3's Jakarta Bean Validation:
 
 ```java
 package example.events;
@@ -314,13 +314,13 @@ public record EventResponse(
 ) { }
 ```
 
-Trong bài này, `payload` là chuỗi ngắn để đơn giản hóa mapping. Nếu payload là JSON tùy ý, hãy cân nhắc kiểu dữ liệu, giới hạn kích thước, schema version và kiểm soát thông tin nhạy cảm. **Không** nên lưu event body không giới hạn kích thước vào một partition Cassandra.
+Here `payload` is a short string to keep mapping simple. If payloads contain arbitrary JSON, consider data types, size limits, schema versioning, and sensitive-data controls. **Never** store unboundedly large event bodies inside a Cassandra partition.
 
-`eventId` và `occurredAt` được client gửi lên và **phải giữ nguyên khi retry cùng một sự kiện**. Ứng dụng thật cần xác minh độ tin cậy của thời gian sự kiện, giới hạn giá trị quá xa quá khứ/tương lai và xác thực tenant; validation annotation ở đây chỉ kiểm tra hình dạng dữ liệu.
+`eventId` and `occurredAt` come from the client and **must stay identical across retries of the same event**. Real apps must validate event timestamp trustworthiness, reject timestamps too far in the past/future, and authenticate tenants; validation annotations here only check shape.
 
-## 6. Service reactive: ghi bằng Mono, đọc bằng Flux
+## 6. Reactive Service: Writing with Mono, Reading with Flux
 
-`ReactiveCassandraOperations` cung cấp các thao tác query/insert không blocking theo giao diện Reactive Streams. Đây là phần cốt lõi của bài thực hành:
+`ReactiveCassandraOperations` exposes non-blocking query/insert operations using Reactive Streams. This is the core of the exercise:
 
 ```java
 package example.events;
@@ -384,29 +384,29 @@ public class EventService {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `insert(row)` trả về `Mono<EventRow>`. Khi subscription diễn ra, Spring Data chuyển entity sang CQL và Driver thực hiện thao tác ghi. Nếu lỗi, `Mono` phát tín hiệu lỗi; **không trả `201` trước khi nhận kết quả ghi**.
-- `readDay` dùng `tenant_id` và `bucket_day` là **tên cột cố định trong code**, còn `tenantId` và `day` là **giá trị được bind** thông qua query API của Spring Data. Mọi request đọc đều giới hạn một partition.
-- `limit` được kiểm tra tại controller (phần 7) trước khi truyền vào query. `LIMIT` giới hạn số hàng nhưng không giới hạn kích thước của một payload; phải kết hợp giới hạn kích thước khi nhận dữ liệu.
-- `map` chuyển từng `EventRow` sang DTO mà không thu gom toàn bộ Flux bằng `collectList()`.
+- `insert(row)` returns `Mono<EventRow>`. Upon subscription, Spring Data translates the entity to CQL and the Driver performs the write. On failure, `Mono` emits an error signal; **never return `201` before the write completes**.
+- `readDay` uses `tenant_id` and `bucket_day` as **code-controlled column names**, while `tenantId` and `day` are **bound values** via Spring Data's query API. Every read stays scoped to one partition.
+- `limit` is validated at the controller (section 7) before entering the query. `LIMIT` caps row count, not individual payload size; combine with payload size limits on ingestion.
+- `map` converts each `EventRow` to a DTO without collecting the entire Flux via `collectList()`.
 
-**Khác biệt cần nhớ:** `ReactiveCassandraOperations` dùng API template reactive. Nếu dùng `CassandraTemplate` đồng bộ và gọi nó trực tiếp trên luồng event-loop của WebFlux, request vẫn **blocking** dù method bao bên ngoài trả `Mono`. Không sửa bằng `Mono.just(blockingCall())`; điều đó chạy blocking call ngay tại lúc tạo publisher. Trong bài này, ta dùng Spring Data Cassandra Reactive thực sự.
+**Crucial distinction:** `ReactiveCassandraOperations` uses the reactive template API. Calling synchronous `CassandraTemplate` directly on WebFlux event-loop threads **blocks** even if wrapped in a method returning `Mono`. Never "fix" it with `Mono.just(blockingCall())`, which executes the blocking call eagerly during publisher assembly. Here we use true Spring Data Cassandra Reactive.
 
-### 6.1. Tính idempotent và kết quả không chắc chắn
+### 6.1. Idempotency and Indeterminate Outcomes
 
-Cassandra `INSERT` là upsert theo primary key. Nếu HTTP client gửi lại **cùng tenantId, ngày UTC, occurredAt và eventId**, việc ghi sẽ nhắm vào cùng một hàng. Tuy nhiên:
+Cassandra `INSERT` is a primary-key upsert. If the HTTP client resends **the exact same `tenantId`, UTC day, `occurredAt`, and `eventId`**, the write targets the same row. However:
 
-- Nếu client đổi `occurredAt` giữa hai lần retry, thành phần khóa thay đổi và có thể tạo hai hàng.
-- Nếu client dùng cùng khóa nhưng gửi `payload` khác, đây là một lần **ghi đè dữ liệu** chứ không phải đảm bảo bất biến của event log.
-- Nếu cần kiểm tra “chỉ chấp nhận lần ghi đầu”, có thể thiết kế điều kiện `IF NOT EXISTS` (LWT) trên cùng khóa và cách xử lý `applied=false`, nhưng phải cân nhắc chi phí, tính nhất quán và yêu cầu nghiệp vụ.
-- Một `WriteTimeoutException` không chứng minh Cassandra chưa ghi thành công. Không retry vô hạn hoặc kết luận có thể tạo lại ID mới để “sửa lỗi”.
+- If the client changes `occurredAt` across retries, a key component changes and two rows can be created.
+- If the client reuses the key with a different `payload`, that is a **data overwrite**, not an immutable event-log guarantee.
+- If you require "accept only the first write," design `IF NOT EXISTS` (LWT) on the same key and handle `applied=false`, weighing cost, consistency, and business requirements.
+- A `WriteTimeoutException` does not prove Cassandra failed to write. Never retry infinitely or assume you can generate a fresh ID to "fix the error."
 
-Đối với hệ thống sự kiện nghiêm ngặt, cần hợp đồng **event ID ổn định**, cùng payload cho lần gửi lại, cơ chế dedup phù hợp và quyết định rõ quyền ghi đè. Bài mẫu giải quyết mức **upsert cùng khóa**, chưa cung cấp exactly-once semantics toàn hệ thống.
+Strict event pipelines need a **stable event ID** contract, identical payloads on retry, appropriate deduplication, and explicit overwrite policies. This sample implements **same-key upsert**, not system-wide exactly-once semantics.
 
-## 7. WebFlux Controller: POST JSON và GET NDJSON
+## 7. WebFlux Controller: JSON POST and NDJSON GET
 
-Controller trả Publisher để WebFlux quản lý subscription và serialize kết quả. Dùng `application/x-ndjson` giúp client đọc từng JSON object trên một dòng, thay vì chờ server xây xong toàn bộ JSON array.
+The controller returns Publishers so WebFlux manages subscriptions and response serialization. Using `application/x-ndjson` lets clients stream each JSON object line by line rather than waiting for the server to assemble a full JSON array.
 
 ```java
 package example.events;
@@ -449,27 +449,27 @@ public class EventController {
             @RequestParam(defaultValue = "50") int limit) {
         if (limit < 1 || limit > 100) {
             throw new ResponseStatusException(
-                HttpStatus.BAD_REQUEST, "limit phải nằm trong khoảng 1..100");
+                HttpStatus.BAD_REQUEST, "limit must be between 1 and 100");
         }
         return service.readDay(tenantId, day, limit);
     }
 }
 ```
 
-Với Spring Boot 3.x, `jakarta.validation.Valid` cùng starter validation có thể được dùng cho nội dung request reactive. Hãy kiểm chứng trường hợp body rỗng, thiếu field, JSON lỗi và giá trị ngày sai trong integration test; cách Spring WebFlux trả chi tiết lỗi validation phụ thuộc phiên bản và cơ chế handler.
+With Spring Boot 3.x, `jakarta.validation.Valid` with the validation starter validates reactive request bodies. Verify empty bodies, missing fields, malformed JSON, and invalid dates in integration tests; exact validation error payloads depend on your Spring WebFlux version and exception handlers.
 
-**Lưu ý an toàn:** controller đang tin `tenantId` ở URL chỉ để dạy luồng reactive. Khi thêm Spring Security, phải xác định tenant từ principal hoặc kiểm tra quyền đối với tenant được chọn. `@PathVariable UUID tenantId` **không phải bằng chứng** caller có quyền đọc/ghi dữ liệu tenant đó.
+**Security note:** the controller trusts `tenantId` in the URL solely to teach the reactive flow. When adding Spring Security, derive the tenant from the principal or check permissions on the requested tenant. `@PathVariable UUID tenantId` **is not proof** that the caller is authorized to read/write that tenant's data.
 
-## 8. Chạy thử API
+## 8. Trying the API
 
-Sau khi tạo keyspace/bảng và khởi động Spring Boot, chọn tenant ID ví dụ:
+After creating the keyspace/table and starting Spring Boot, pick sample IDs:
 
 ```text
 tenantId = 11111111-1111-1111-1111-111111111111
 eventId  = 22222222-2222-2222-2222-222222222222
 ```
 
-Ghi một sự kiện:
+Write an event:
 
 ```bash
 curl -i -X POST \
@@ -483,7 +483,7 @@ curl -i -X POST \
   }'
 ```
 
-Kỳ vọng HTTP `201 Created` và body tương tự:
+Expected HTTP `201 Created` and a body similar to:
 
 ```json
 {
@@ -496,7 +496,7 @@ Kỳ vọng HTTP `201 Created` và body tương tự:
 }
 ```
 
-Đọc sự kiện cùng ngày:
+Read events for that day:
 
 ```bash
 curl --no-buffer -i \
@@ -504,15 +504,15 @@ curl --no-buffer -i \
   "http://localhost:8080/api/tenants/11111111-1111-1111-1111-111111111111/events?day=2026-11-25&limit=20"
 ```
 
-Phần body NDJSON có mỗi dòng là một object:
+The NDJSON response body has one JSON object per line:
 
 ```json
 {"tenantId":"11111111-1111-1111-1111-111111111111","bucketDay":"2026-11-25","eventId":"22222222-2222-2222-2222-222222222222","occurredAt":"2026-11-25T05:30:00Z","type":"DEVICE_ONLINE","payload":"{\"deviceId\":\"sensor-01\"}"}
 ```
 
-NDJSON **không phải một JSON array**; client cần parse từng dòng. Nếu không có sự kiện trong partition được chọn, body stream hoàn tất mà không có dòng dữ liệu. Một client HTTP có buffering hoặc proxy trung gian vẫn có thể gộp các chunk; `--no-buffer` giúp quan sát phản hồi trên `curl`, nhưng không bảo đảm từng dòng là một TCP packet riêng.
+NDJSON **is not a JSON array**; clients must parse line by line. If the target partition has no events, the body stream completes with zero lines. Buffering HTTP clients or proxies may still coalesce chunks; `--no-buffer` helps observe streaming in `curl`, though it does not guarantee each line arrives in a separate TCP packet.
 
-### 8.1. Kiểm tra trực tiếp bằng CQL
+### 8.1. Inspecting Directly with CQL
 
 ```sql
 SELECT event_id, occurred_at, event_type, payload
@@ -522,120 +522,120 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Tùy Cassandra/CQL phiên bản, literal ngày có thể được parse thành kiểu `date` ở điều kiện trên; khi gọi từ Java, luôn bind `LocalDate` như ở service. Nếu muốn tra cứu một sự kiện bằng đầy đủ khóa, cần cung cấp cả `occurred_at` và `event_id` (hoặc thiết kế một bảng lookup riêng phục vụ nhu cầu `eventId`-only).
+Depending on Cassandra/CQL version, a date string literal can be parsed as `date` in the predicate above; from Java, always bind `LocalDate` as shown in the service. To look up a single event by full key, supply both `occurred_at` and `event_id` (or design a dedicated lookup table for `eventId`-only queries).
 
-## 9. Backpressure, paging và giới hạn tải
+## 9. Backpressure, Paging, and Load Bounds
 
-`Flux` là luồng dữ liệu phản ứng; một subscriber có thể điều tiết nhu cầu qua `request(n)`. WebFlux truyền dữ liệu từng phần và Java Driver reactive có thể hỗ trợ lấy trang theo nhu cầu. Tuy nhiên, **không nên suy luận rằng mỗi request(1) tương ứng đúng một CQL request hoặc một packet mạng**; Driver có cơ chế prefetch/page size và Cassandra xử lý từng page.
+`Flux` is a reactive stream; subscribers pace demand via `request(n)`. WebFlux streams chunks downstream and the reactive Java Driver supports on-demand page fetching. However, **never assume each `request(1)` corresponds to exactly one CQL request or network packet**; the Driver prefetches pages by page size and Cassandra serves rows in pages.
 
-### 9.1. Phân biệt ba giới hạn
+### 9.1. Distinguishing Three Bounds
 
-| Giới hạn | Tác dụng | Không giải quyết |
+| Bound | Effect | What It Does Not Solve |
 | --- | --- | --- |
-| `Query.limit(100)` / CQL `LIMIT 100` | Giới hạn số hàng logic truy vấn trả về | Payload mỗi hàng có thể rất lớn |
-| Page size ở Driver | Số hàng mục tiêu lấy theo từng trang từ Cassandra | Không giới hạn tổng số hàng nếu client tiếp tục lấy hết các trang |
-| Sức chứa của subscriber/WebFlux | Điều tiết tốc độ xử lý và ghi response | Không sửa partition key/query pattern bị thiết kế sai |
+| `Query.limit(100)` / CQL `LIMIT 100` | Caps logical rows returned by the query | Individual row payloads can still be huge |
+| Driver page size | Target rows fetched per page from Cassandra | Does not cap total rows if the client keeps draining all pages |
+| Subscriber / WebFlux capacity | Paces processing and response writing | Does not fix poorly designed partition keys or query patterns |
 
-Một hàng có `payload` nhiều MB vẫn có thể gây ảnh hưởng dù `limit=1`. Vì thế ví dụ chỉ cho `payload` tối đa 4096 ký tự. Sản phẩm thật nên đặt giới hạn kích thước request body tại gateway/server và cân nhắc lưu payload lớn ở object storage, giữ metadata/URI phù hợp trong Cassandra.
+A single row with a multi-MB `payload` can still cause trouble even with `limit=1`. That is why the example caps `payload` at 4096 characters. Production systems should enforce request body size limits at the gateway/server and consider storing large payloads in object storage, keeping only metadata/URIs in Cassandra.
 
-### 9.2. Không thu gom Flux không giới hạn
+### 9.2. Avoid Unbounded Flux Collection
 
-Phần đọc của service thực hiện:
+The read path in the service does:
 
 ```java
 return cassandra.select(query, EventRow.class)
     .map(EventService::toResponse);
 ```
 
-Tránh cách sau nếu số hàng có thể lớn:
+Avoid the following when row counts can be large:
 
 ```java
-// Không phù hợp cho luồng sự kiện lớn:
+// Unsuitable for large event streams:
 return cassandra.select(query, EventRow.class)
     .collectList();
 ```
 
-`collectList()` phải đợi và giữ các phần tử trong bộ nhớ trước khi phát ra kết quả; cách này có thể hợp lý cho tập rất nhỏ và đã giới hạn chặt, nhưng mất lợi ích streaming của NDJSON. Tương tự, `sort()` trên một Flux yêu cầu thu gom đủ dữ liệu để sắp xếp; hãy dùng thứ tự clustering của Cassandra khi truy vấn cho phép.
+`collectList()` must wait for and buffer all elements in memory before emitting; while acceptable for tiny tightly bounded sets, it forfeits NDJSON streaming benefits. Similarly, calling `sort()` on a `Flux` buffers all elements to sort; rely on Cassandra clustering order whenever the query permits.
 
-### 9.3. Khi cần cursor phân trang qua nhiều request
+### 9.3. When Multi-Request Cursor Pagination Is Needed
 
-API mẫu chỉ trả **tối đa N sự kiện của một ngày**, không cung cấp trang tiếp theo. Nếu yêu cầu “load more”:
+This sample API returns **at most N events for one day**, without next-page pagination. To add "load more":
 
-1. Định nghĩa token phiên bản hóa chứa trạng thái cần thiết cho việc tiếp tục theo cùng **query shape**.
-2. Tùy chọn dùng paging state của Java Driver, hoặc keyset/cursor bằng các thành phần clustering key phù hợp.
-3. Cố định tenant, ngày, hướng sắp xếp và consistency policy của lần đọc tiếp theo.
-4. Không cho người dùng sửa token để chuyển sang tenant khác; token nên được xác thực tính toàn vẹn, gắn với identity/tenant và hết hạn hợp lý.
-5. Hiểu rằng các ghi/xóa xảy ra giữa hai lần đọc có thể làm tập kết quả thay đổi; Cassandra không tự cung cấp snapshot bất biến qua mọi trang.
+1. Define a versioned token containing the state required to continue the same **query shape**.
+2. Choose between Java Driver paging state or a keyset/cursor built from appropriate clustering key components.
+3. Pin tenant, day, sort direction, and consistency policy for subsequent reads.
+4. Prevent callers from tampering with tokens to access another tenant; verify token integrity, bind to identity/tenant, and enforce reasonable expiration.
+5. Understand that writes/deletes occurring between reads can alter results; Cassandra does not automatically provide an immutable cross-page snapshot.
 
-Spring Data template `select(query)` có thể trả một `Flux` gồm các hàng được Driver lấy qua nhiều page bên trong một subscription. Điều đó **không tự tạo HTTP cursor** cho client. Không tái sử dụng paging state nếu query hoặc các bind parameters thay đổi.
+Spring Data template `select(query)` can return a `Flux` spanning multiple Driver pages inside a single subscription. That **does not automatically create an HTTP cursor** for clients. Never reuse a paging state if the query or bind parameters change.
 
-## 10. Xử lý lỗi đúng với mô hình phân tán
+## 10. Error Handling Appropriate for a Distributed Model
 
-### 10.1. Đọc và ghi có những lỗi khác nhau
+### 10.1. Reads and Writes Have Distinct Errors
 
-| Lỗi | Hành vi cần xem xét |
+| Error | Behavior to Consider |
 | --- | --- |
-| JSON đầu vào sai hoặc `limit` không hợp lệ | Trả `400 Bad Request`, không gửi CQL |
-| Không có event trong ngày | Trả stream rỗng, không coi là lỗi Cassandra |
-| Kết nối Cassandra đứt hoặc không đủ replica | Trả lỗi hạ tầng có kiểm soát, ghi log/metric |
-| `ReadTimeoutException` hoặc client timeout khi đọc | Có thể retry có giới hạn với backoff nếu SLA cho phép |
-| `WriteTimeoutException` hoặc timeout sau khi gửi ghi | Kết quả **có thể đã ghi**; retry phải dùng cùng khóa và payload |
-| Overloaded/quá nhiều request | Hạn chế concurrency và giảm tải, không retry dồn dập |
-| Mapping entity/primary key sai | Sửa code và schema; retry cùng request không giải quyết |
+| Malformed input JSON or invalid `limit` | Return `400 Bad Request`, do not issue CQL |
+| No events on that day | Return empty stream; not a Cassandra error |
+| Cassandra connection lost or insufficient replicas | Return controlled infrastructure error, log/emit metrics |
+| `ReadTimeoutException` or client read timeout | Bounded retries with backoff may be appropriate if SLA permits |
+| `WriteTimeoutException` or post-send write timeout | Mutation **may have succeeded**; retries must reuse the exact key and payload |
+| Overloaded / excessive requests | Throttle concurrency and shed load; never aggressively retry |
+| Wrong entity/primary key mapping | Fix code and schema; retrying the same request never helps |
 
-Không nên dùng:
+Avoid this pattern:
 
 ```java
-// Sai: biến mọi lỗi đọc/ghi thành kết quả rỗng giả.
+// Wrong: turns every read/write error into a fake empty result.
 return cassandra.select(query, EventRow.class)
     .onErrorResume(error -> Flux.empty());
 ```
 
-Cách trên làm API trông như “không có sự kiện” ngay cả khi Cassandra đang lỗi. Cần phân biệt **không tìm thấy** với **không thể đọc dữ liệu**. Có thể dùng `@RestControllerAdvice` để biến exception thành mã HTTP ổn định và che chi tiết nội bộ, đồng thời log category/trace ID phù hợp.
+That makes the API look like "no events exist" even while Cassandra is failing. Distinguish **not found / empty** from **unable to read data**. Use `@RestControllerAdvice` to map exceptions to consistent HTTP status codes while hiding internal details and logging appropriate error categories/trace IDs.
 
-### 10.2. Retry ở đâu?
+### 10.2. Where Should Retries Live?
 
-- Retry của **Java Driver** xử lý một số tình huống ở tầng CQL theo policy và thuộc tính idempotent của statement.
-- Retry ở **Reactor/service** sẽ subscribe lại publisher, có thể khiến câu CQL được phát lại.
-- Nhiều tầng cùng retry có thể nhân số request thực tế, làm cluster quá tải nặng hơn.
+- **Java Driver** retries handle selected CQL-layer conditions according to retry policies and the statement's idempotency flag.
+- **Reactor/service** retries re-subscribe to the publisher, re-issuing the CQL statement.
+- Retrying at multiple layers multiplies actual request volume, worsening cluster overload.
 
-Nếu thử lại phép đọc, có thể dùng `Retry.backoff(...)` với số lần nhỏ, jitter và bộ lọc exception tạm thời. Với phép ghi, phải chứng minh khóa/side effect an toàn khi lặp lại, không đổi `eventId` hoặc `occurredAt` trong retry. Không gọi `retry()` không giới hạn cho cả POST và GET.
+For read retries, use `Retry.backoff(...)` with small attempt limits, jitter, and transient-exception filters. For writes, verify keys and side effects are safe to replay, never altering `eventId` or `occurredAt` during retries. Never call unbounded `retry()` on either POST or GET.
 
-### 10.3. Giữ tất cả công việc I/O theo hướng reactive
+### 10.3. Keep All I/O Reactive
 
-Trong Controller/Service **không gọi**:
+Inside Controller/Service, **never call**:
 
 ```java
-// Các ví dụ cần tránh trong pipeline WebFlux:
+// Examples to avoid inside a WebFlux pipeline:
 Mono.just(blockingCassandraTemplate.selectOne(...));
 service.append(tenantId, request).block();
 Thread.sleep(100);
 ```
 
-Nếu phải giao tiếp với một thư viện blocking trong một luồng khác của hệ thống, cần bọc và điều phối bằng scheduler dành cho blocking I/O một cách có kiểm soát; đó là phương án khác, không phải lý do để thay thế driver reactive bằng driver đồng bộ trong bài này.
+If an external blocking library must be called in another part of the system, isolate and offload it onto a dedicated blocking-I/O scheduler in a controlled manner; that is an exception path, not a reason to replace the reactive driver with a blocking one here.
 
-## 11. Kiểm thử từ HTTP tới Cassandra thật
+## 11. Testing End-to-End from HTTP to Real Cassandra
 
-Mock service có thể chứng minh controller gọi đúng method, nhưng không kiểm chứng được entity mapping, partition key, CQL và thứ tự hàng. Với bài thực hành này, kiểm thử tích hợp nên sử dụng Cassandra thật qua **Testcontainers**, kết hợp `WebTestClient` hoặc `StepVerifier`.
+Mocking the service verifies controller routing, but cannot verify entity mapping, partition keys, CQL, or row ordering. For this practice, integration tests should run against real Cassandra via **Testcontainers**, combined with `WebTestClient` or `StepVerifier`.
 
-### 11.1. Các trường hợp cần kiểm thử
+### 11.1. Cases to Test
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| POST một event hợp lệ | HTTP `201`, entity được lưu đúng khóa và payload |
-| GET đúng tenant/ngày | Trả event vừa ghi, đúng `bucketDay` UTC |
-| GET tenant khác cùng ngày | Không nhìn thấy event của tenant ban đầu |
-| Event xảy ra sát 00:00 UTC | Nằm đúng partition ngày UTC được tính |
-| Hai event trùng timestamp, khác eventId | Cả hai còn tồn tại theo clustering key |
-| POST lặp lại cùng đầy đủ khóa/payload | Không tăng số hàng |
-| POST trùng eventId nhưng thời điểm khác | Có thể tạo hàng khác; ghi nhận là giới hạn của mô hình |
-| GET `limit=0` hoặc `limit=101` | HTTP `400`, không truy vấn Cassandra |
-| Thiếu `eventId` hoặc `type` rỗng | Validation lỗi |
-| Cassandra dừng/không kết nối được | Trả lỗi hạ tầng, không giả kết quả rỗng |
+| POST a valid event | HTTP `201`, entity persisted with correct key and payload |
+| GET matching tenant/day | Returns the written event with UTC `bucketDay` |
+| GET different tenant on same day | Does not see the first tenant's event |
+| Event near 00:00 UTC | Lands in the computed UTC day partition |
+| Two events with identical timestamp, distinct `eventId` | Both coexist per clustering key |
+| Repeated POST with identical key/payload | Does not increase row count |
+| POST reusing `eventId` with different timestamp | May create another row; noted as model boundary |
+| GET `limit=0` or `limit=101` | HTTP `400`, does not query Cassandra |
+| Missing `eventId` or blank `type` | Validation error |
+| Cassandra stopped / unreachable | Returns infrastructure error, never fake empty result |
 
-### 11.2. Test với StepVerifier ở tầng Service
+### 11.2. Service-Layer Testing with StepVerifier
 
-Đoạn sau minh họa test tích hợp có một `EventService` đã được nối với Cassandra test:
+The snippet below illustrates an integration test with `EventService` wired to test Cassandra:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -647,8 +647,8 @@ import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
 class EventServiceIT {
-    // Trong test thực tế: inject EventService từ Spring context
-    // đã kết nối đến Cassandra Testcontainer.
+    // In real tests: inject EventService from a Spring context
+    // connected to a Cassandra Testcontainer.
     private EventService service;
 
     @Test
@@ -673,11 +673,11 @@ class EventServiceIT {
 }
 ```
 
-Đây là **phần thân test minh họa**, không phải lớp JUnit tự chạy độc lập vì `service` chưa được khởi tạo. Cần dùng `@SpringBootTest` hoặc cấu hình context/test bean để inject `EventService` và kết nối với Testcontainer. Nếu có event khác cùng tenant/ngày trong fixture, `expectNextMatches` cần thay bằng lọc có kiểm soát hoặc dùng tenant ID ngẫu nhiên như đoạn mã.
+This is an **illustrative test body**, not a standalone runnable JUnit class since `service` is uninitialized. Use `@SpringBootTest` or a test context configuration to inject `EventService` wired to Testcontainers. If other events exist in the same tenant/day fixture, use targeted assertions or a random `tenantId` as shown.
 
-### 11.3. Khởi động Cassandra Testcontainer trước khi tạo Spring context
+### 11.3. Starting the Cassandra Testcontainer Before Creating the Spring Context
 
-Ví dụ sơ đồ thiết lập cho **Testcontainers 1.x**:
+Setup template for **Testcontainers 1.x**:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -746,15 +746,15 @@ class EventApiIT {
     @Autowired
     WebTestClient client;
 
-    // Thêm @Test POST/GET ở phần tiếp theo.
+    // Add POST/GET @Test methods in the next section.
 }
 ```
 
-Tại đây, container được khởi động và schema được tạo **trước** khi Spring khởi tạo Cassandra session dùng keyspace `event_lab`. Nếu tạo keyspace ở `@BeforeAll` sau khi Spring context đã khởi tạo, kết nối của app có thể thất bại vì keyspace chưa tồn tại. Cách dựng context/Service Connection khác nhau theo Spring Boot và Testcontainers version; mẫu trên cố ý nêu rõ thứ tự tạo keyspace.
+Here the container starts and the schema is created **before** Spring initializes the Cassandra session pointing at keyspace `event_lab`. Creating the keyspace in `@BeforeAll` after the Spring context starts can fail because the keyspace does not yet exist. Context/Service Connection wiring varies across Spring Boot and Testcontainers versions; this template highlights keyspace initialization ordering explicitly.
 
-### 11.4. Kiểm thử HTTP POST và stream GET
+### 11.4. Testing HTTP POST and Streaming GET
 
-Trong lớp `EventApiIT` đã cấu hình ở trên, thêm:
+In the `EventApiIT` class configured above, add:
 
 ```java
 import java.time.Instant;
@@ -800,75 +800,75 @@ void postThenStreamEvents() {
 }
 ```
 
-Test này chạy toàn bộ đường **WebFlux → service → Spring Data Reactive → Cassandra**. Vì `tenant` mới được sinh cho test, kết quả GET dự kiến có một hàng. Để bổ sung kiểm thử isolation, POST thêm event của tenant B với cùng ngày rồi yêu cầu GET tenant A; kỳ vọng stream tenant A không chứa event B. Trước khi đưa production, còn cần test **authorization** để caller A không được tự chọn URL tenant B.
+This test exercises the full **WebFlux -> service -> Spring Data Reactive -> Cassandra** pipeline. Because `tenant` is freshly generated, GET expects one row. To strengthen isolation testing, POST an event for Tenant B on the same day, then GET Tenant A and verify Tenant B's event does not appear in Tenant A's stream. Before production, also test **authorization** so Caller A cannot arbitrarily request Tenant B's URL.
 
-## 12. Quan sát độ trễ và tránh tạo tải không cần thiết
+## 12. Observing Latency and Avoiding Unnecessary Load
 
-Một API reactive vẫn có thể làm Cassandra quá tải nếu mỗi request tạo quá nhiều CQL hoặc đọc partition quá lớn. Dùng **Spring Boot Actuator/Micrometer** cùng metrics của Java Driver (nếu bật) để theo dõi:
+A reactive API can still overload Cassandra if each request generates excessive CQL or reads oversized partitions. Use **Spring Boot Actuator/Micrometer** alongside Java Driver metrics (if enabled) to monitor:
 
-- `p50/p95/p99` latency cho POST và GET, tách thành công và lỗi.
-- Rate, client timeout, read/write timeout, unavailable/overloaded.
-- Số request **in-flight** và stream còn trống trong pool theo node; không nhầm với số request đang xếp hàng trước Driver.
-- Số request/giây, `limit` được sử dụng và kích thước payload; không đặt `tenantId`/`eventId` làm label metric có cardinality cao.
-- Partition size, tombstone scan, GC/disk/network của Cassandra khi dữ liệu tăng.
+- `p50/p95/p99` latency for POST and GET, separated by success vs. error.
+- Request rate, client timeouts, read/write timeouts, unavailable/overloaded responses.
+- **In-flight** request counts and available pool streams per node; do not confuse them with requests queued upstream of the Driver.
+- Requests/sec, `limit` values used, and payload sizes; never put high-cardinality `tenantId`/`eventId` into metric labels.
+- Cassandra partition sizes, tombstone scans, GC, disk, and network usage as data grows.
 
-Điểm cần đo:
+Where to measure:
 
 ```mermaid
 flowchart TD
-    A[POST/GET chậm] --> B{Chậm trước CQL hay tại CQL?}
-    B -- Trước CQL --> C[Kiểm tra event loop, validation, serialization, hàng đợi]
-    B -- Tại CQL --> D{Pool/driver đang bão hòa?}
-    D -- Có --> E[Giảm concurrency, kiểm tra retry/throttling]
-    D -- Không --> F[Kiểm tra partition size, query, replica, disk, GC]
-    E --> G[Đo lại latency và lỗi]
+    A[POST/GET slow] --> B{Slow before CQL or at CQL?}
+    B -- Before CQL --> C[Check event loop, validation, serialization, queues]
+    B -- At CQL --> D{Pool/driver saturated?}
+    D -- Yes --> E[Reduce concurrency, inspect retries/throttling]
+    D -- No --> F[Check partition size, query, replicas, disk, GC]
+    E --> G[Re-measure latency and errors]
     F --> G
 ```
 
-Không tăng page size, connection count hoặc retry count trước khi biết nút thắt. Với dữ liệu sự kiện lớn, ngoài tối ưu phần reactive còn cần thiết kế partition/bucket phù hợp và chính sách retention/TTL có tính đến tombstone.
+Do not increase page size, connection count, or retry count before identifying the bottleneck. For large event datasets, reactive tuning alone is insufficient without well-designed partitions/buckets and TTL/retention policies that account for tombstones.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-Khi hai API cơ bản hoạt động, hãy thực hiện lần lượt:
+Once both baseline APIs work, tackle these sequentially:
 
-1. **Thêm authorization theo tenant:** tích hợp Spring Security và xác minh người gọi được quyền đọc/ghi `tenantId` tương ứng; test truy cập chéo tenant bị từ chối.
-2. **Giới hạn thời gian sự kiện:** từ chối `occurredAt` quá xa quá khứ/tương lai; tránh client cố ghi vào partition bất kỳ hoặc làm dữ liệu sai thứ tự.
-3. **Tạo API GET một sự kiện:** dùng `ReactiveCassandraRepository.findById(new EventKey(...))` khi client biết đủ primary key; nếu chỉ có eventId, thiết kế thêm bảng lookup theo query.
-4. **Pagination nhiều trang:** xây cursor có phiên bản gắn với tenant/ngày/query shape, ký và xác minh token trước khi sử dụng.
-5. **Kiểm thử tính ổn định retry:** POST lặp lại cùng khóa/payload, xác minh một hàng; kiểm tra cùng event ID nhưng timestamp khác để hiểu giới hạn dedup.
-6. **Thêm retention:** thử TTL ở những cột phù hợp và test hết hạn; đánh giá tombstone khi nhiều event cùng một partition.
-7. **Reactive error mapping:** dùng handler trả HTTP status có kiểm soát cho lỗi hạ tầng, có metric timeout và không làm rỗng Flux khi Cassandra lỗi.
-8. **Load test có giới hạn:** đo p95/p99 và in-flight khi tăng concurrent POST/GET; kiểm tra có hot tenant/partition hay không.
+1. **Add tenant authorization:** integrate Spring Security and verify the caller is authorized to read/write the target `tenantId`; test that cross-tenant access is rejected.
+2. **Bound event timestamps:** reject `occurredAt` values too far in the past/future so clients cannot write into arbitrary partitions or skew ordering.
+3. **Add single-event GET API:** use `ReactiveCassandraRepository.findById(new EventKey(...))` when the client knows the full primary key; if only `eventId` is known, design a query-driven lookup table.
+4. **Multi-page pagination:** build a versioned cursor bound to tenant/day/query shape, sign it, and validate tokens before use.
+5. **Test retry stability:** POST the same key/payload twice and verify one row; test reusing `eventId` with a different timestamp to observe deduplication boundaries.
+6. **Add retention:** experiment with TTL on appropriate columns and test expiration; evaluate tombstones when many events share a partition.
+7. **Reactive error mapping:** add handlers returning controlled HTTP status codes for infra errors, tracking timeout metrics and never turning Cassandra failures into empty Fluxes.
+8. **Bounded load test:** measure p95/p99 and in-flight counts while ramping concurrent POST/GET load; check for hot tenants/partitions.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-| Hạng mục | Kết quả cần đạt |
+| Item | Required Outcome |
 | --- | --- |
-| Schema | Khóa phân vùng `(tenant_id, bucket_day)`, clustering theo thời gian và ID |
-| Ghi | POST trả `201` sau khi `Mono` hoàn tất; không dùng `block()` |
-| Đọc | GET dùng đủ partition key và `limit` hợp lệ |
-| Streaming | Response `application/x-ndjson`, mỗi hàng một JSON object |
-| Mapping | `EventKey`/`EventRow` đọc/ghi đúng các kiểu `UUID`, `LocalDate`, `Instant` |
-| Phân tách dữ liệu | Test tenant A không nhận hàng của tenant B |
-| Test tích hợp | Có ít nhất một ca POST → Cassandra → GET qua WebTestClient |
-| Ổn định vận hành | Giới hạn payload, có metric/nhận diện timeout, không retry vô hạn |
-| Bảo mật khi triển khai | Caller được xác thực và kiểm tra quyền tenant trước khi truy vấn |
+| Schema | Partition key `(tenant_id, bucket_day)`, clustered by time and ID |
+| Writes | POST returns `201` after `Mono` completes; zero `block()` calls |
+| Reads | GET uses full partition key and validated `limit` |
+| Streaming | `application/x-ndjson` response, one JSON object per line |
+| Mapping | `EventKey`/`EventRow` read/write `UUID`, `LocalDate`, and `Instant` properly |
+| Data isolation | Tests confirm Tenant A never receives Tenant B's rows |
+| Integration test | At least one POST -> Cassandra -> GET test via `WebTestClient` |
+| Operational stability | Payload bounds, timeout metrics/detection, no infinite retries |
+| Production security | Callers authenticated and tenant permissions checked prior to querying |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Tại sao không dùng `tenant_id` đơn lẻ làm partition key khi mỗi tenant có thể phát sự kiện nhiều năm?
-2. Tại sao `bucket_day` phải được tính nhất quán theo UTC trên mọi instance?
-3. Vai trò của `event_id` trong clustering key là gì nếu hai sự kiện có `occurred_at` trùng nhau?
-4. `Mono<EventResponse>` và `Flux<EventResponse>` tương ứng với hai API nào? Tại sao?
-5. Vì sao đặt `Flux` lên trên một `CassandraTemplate` đồng bộ không tự tạo truy vấn non-blocking?
-6. Vì sao `application/x-ndjson` phù hợp với kết quả streaming, và nó khác JSON array ở đâu?
-7. `limit=100` có bảo đảm trả không quá 100 KB dữ liệu không?
-8. Vì sao page size của Driver không phải giới hạn tổng lượng dữ liệu mà API đọc?
-9. Nếu POST bị write timeout, có thể kết luận hàng chưa được tạo không?
-10. Nếu POST lần hai giữ `eventId` nhưng đổi `occurredAt`, vì sao có thể có hai hàng?
-11. Khi client gửi tenant ID trên URL, bind value an toàn đã đủ để bảo đảm authorization chưa?
-12. Test mock repository và test Cassandra Testcontainers chứng minh những khía cạnh nào khác nhau?
-13. Nếu cần tra cứu event theo `eventId` mà không biết tenant/ngày, phải thay đổi thiết kế bảng hoặc đường query thế nào?
-14. Nếu GET nhiều ngày và cần sắp xếp toàn cục, vì sao không thể chỉ mở rộng `WHERE bucket_day IN (...)` tùy ý rồi mong Cassandra tự hợp nhất đúng?
+1. Why not use `tenant_id` alone as the partition key when a tenant can emit events over multiple years?
+2. Why must `bucket_day` be computed consistently in UTC across all instances?
+3. What role does `event_id` play in the clustering key if two events share the exact same `occurred_at`?
+4. Which APIs correspond to `Mono<EventResponse>` and `Flux<EventResponse>`, and why?
+5. Why does wrapping synchronous `CassandraTemplate` in a `Flux` fail to make queries non-blocking?
+6. Why does `application/x-ndjson` fit streaming results, and how does it differ from a JSON array?
+7. Does `limit=100` guarantee at most 100 KB of response data?
+8. Why is the Driver's page size not a cap on the total data volume an API reads?
+9. If a POST hits a write timeout, can we conclude the row was not created?
+10. If a second POST keeps `eventId` but changes `occurredAt`, why can two rows result?
+11. When a client sends tenant ID in the URL, is safe bind-value parameterization enough for authorization?
+12. What different aspects do mocked-repository tests vs. Cassandra Testcontainers tests prove?
+13. If event lookup by `eventId` alone is needed without tenant/day, how must table design or query paths change?
+14. If GET spans multiple days requiring global ordering, why can't you just add `WHERE bucket_day IN (...)` arbitrarily and expect Cassandra to merge order cleanly?
 
-**Ghi nhớ:** WebFlux giải quyết cách **xử lý I/O và truyền kết quả theo luồng**; Cassandra quyết định cách **phân vùng, sắp xếp và đọc dữ liệu**. Một hệ thống thực tế chỉ chạy tốt khi cả hai phía được thiết kế cùng nhau: reactive API không blocking, query theo partition key, giới hạn dữ liệu và payload, khóa ghi ổn định khi retry, kiểm tra quyền tenant và quan sát độ trễ/lỗi trên Cassandra.
+**Takeaway:** WebFlux solves how to **handle I/O and stream results**; Cassandra dictates how data is **partitioned, ordered, and read**. A real-world system performs reliably only when both sides are designed together: non-blocking reactive APIs, partition-key queries, bounded payloads and reads, retry-safe keys, tenant authorization, and latency/error observability on Cassandra.

@@ -1,33 +1,33 @@
-# Giữ ID ổn định và xử lý yêu cầu thay đổi khóa
+# Keeping IDs Stable and Handling Key Change Requests
 
-Trong Spring Data KeyValue, ID là một phần của địa chỉ dùng để tìm bản ghi. Khi một đối tượng đã được lưu, thay đổi ID có thể làm ứng dụng nhìn thấy dữ liệu ở một vị trí khác và để lại bản ghi tại vị trí cũ. Vì vậy, ID nên được xem là định danh ổn định trong suốt vòng đời của đối tượng. Nếu nghiệp vụ bắt buộc đổi khóa, hãy xử lý đó như một thao tác di chuyển dữ liệu có kiểm soát.
+In Spring Data KeyValue, the ID is part of the address used to look up a record. Once an object has been saved, changing its ID can cause the application to see data at a different slot while leaving the old record behind at the previous slot. Therefore, the ID should be treated as a stable identifier throughout the object's lifecycle. If business requirements strictly demand changing a key, handle it as a controlled data migration operation.
 
-Địa chỉ logic của một đối tượng gồm hai thành phần:
+An object's logical address consists of two components:
 
 ```text
 (keyspace, id)
 
-Ví dụ:
+Example:
 (products, P-100) -> Product
 (customers, C-100) -> Customer
 ```
 
-Keyspace xác định nhóm dữ liệu, còn ID xác định bản ghi trong nhóm. Một giá trị ID có thể xuất hiện ở keyspace khác nhau. Nhưng trong cùng một keyspace, ID phải xác định đúng một vị trí lưu trữ theo quy tắc của ứng dụng và adapter.
+The keyspace identifies the data group, while the ID identifies a record within that group. The same ID value can appear in different keyspaces. However, within a single keyspace, the ID must identify exactly one storage slot according to the application's and adapter's rules.
 
-## 1. ID là định danh, không phải thuộc tính mô tả
+## 1. An ID Is an Identifier, Not a Descriptive Property
 
-Một đối tượng thường có nhiều giá trị có thể thay đổi: tên, giá, trạng thái, địa chỉ, mã hiển thị hoặc thông tin phân loại. ID có vai trò khác. Nó giúp ứng dụng nhận diện cùng một đối tượng qua nhiều lần đọc và cập nhật.
+An object typically has many values that can change: name, price, status, address, display code, or classification metadata. The ID plays a different role. It lets the application recognize the same object across multiple reads and updates.
 
-Ví dụ, sản phẩm có thể đổi tên hoặc giá nhưng vẫn là sản phẩm `P-100`:
+For example, a product can change its name or price while still remaining product `P-100`:
 
-| Thời điểm | ID | Tên | Giá |
+| Point in Time | ID | Name | Price |
 |---|---|---|---:|
-| Ban đầu | `P-100` | Bàn phím cơ | 1.290.000 |
-| Sau cập nhật | `P-100` | Bàn phím cơ không dây | 1.590.000 |
+| Initial | `P-100` | Mechanical keyboard | 1.290.000 |
+| After update | `P-100` | Wireless mechanical keyboard | 1.590.000 |
 
-ID không đổi vì đối tượng nghiệp vụ vẫn là cùng một sản phẩm. Nếu dùng tên sản phẩm làm ID, đổi tên sẽ đồng thời thay đổi địa chỉ lưu trữ và làm các tham chiếu tới tên cũ mất hiệu lực.
+The ID does not change because the domain object is still the same product. If you used the product name as the ID, renaming the product would simultaneously change its storage address and invalidate references pointing to the old name.
 
-Trong Spring Data KeyValue, `@Id` đánh dấu thuộc tính định danh. `@KeySpace` xác định keyspace của kiểu miền:
+In Spring Data KeyValue, `@Id` marks the identifier property. `@KeySpace` defines the keyspace for the domain type:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -71,29 +71,29 @@ public class Product {
 }
 ```
 
-Trong ví dụ này, `id` là định danh lưu trữ; `sku` là mã sản phẩm có thể được nghiệp vụ cho phép thay đổi. Khi SKU thay đổi, ứng dụng cập nhật thuộc tính `sku` nhưng vẫn giữ nguyên `id`.
+In this example, `id` is the storage identifier; `sku` is a product code that business rules may allow to change. When the SKU changes, the application updates the `sku` property while keeping `id` intact.
 
-## 2. Chọn loại định danh phù hợp
+## 2. Choosing an Appropriate Identifier Type
 
-Có hai lựa chọn thường gặp khi thiết kế ID: dùng một định danh kỹ thuật ổn định, hoặc dùng một mã nghiệp vụ vốn đã có quy tắc duy nhất. Mỗi lựa chọn có chi phí khác nhau.
+There are two common options when designing an ID: using a stable technical identifier, or using a business code that already has uniqueness rules. Each option comes with different trade-offs.
 
-| Chiến lược | Ví dụ | Phù hợp khi | Điểm cần cân nhắc |
+| Strategy | Example | Suitable When | Considerations |
 |---|---|---|---|
-| UUID | `7d9a...` | Cần tạo ID ở nhiều tiến trình hoặc nhiều dịch vụ | Khó đọc bằng mắt; cần thống nhất cách biểu diễn |
-| Mã do ứng dụng cấp | `P-10025` | Ứng dụng có cơ chế cấp mã tập trung | Cần xử lý cấp số đồng thời và tránh trùng |
-| ID từ hệ thống nguồn | `ERP-58291` | Bản ghi đồng bộ từ hệ thống khác | Cần thêm namespace nếu nhiều nguồn có thể trùng mã |
-| Khóa nghiệp vụ tự nhiên | Mã ISBN, mã quốc gia | Giá trị có tính ổn định và quy tắc duy nhất rõ | Có thể thay đổi theo chính sách hoặc quy định bên ngoài |
-| Khóa ghép | `tenant + localId` | ID chỉ duy nhất trong phạm vi một tenant hoặc nguồn | Cần quy tắc mã hóa không nhập nhằng |
+| UUID | `7d9a...` | Need to generate IDs across multiple processes or services | Hard for humans to read; requires consistent representation |
+| Application-issued code | `P-10025` | Application has a centralized code-allocation mechanism | Must handle concurrent allocation and prevent duplicates |
+| Source-system ID | `ERP-58291` | Records synchronized from another system | Add a namespace if multiple sources can produce colliding codes |
+| Natural business key | ISBN, country code | Value is stable with clear uniqueness rules | May change due to external policies or regulations |
+| Composite key | `tenant + localId` | ID is unique only within a tenant or source | Requires unambiguous encoding rules |
 
-Với ứng dụng phân tán, UUID thường thuận tiện vì mỗi thành phần có thể tạo ID mà không cần hỏi một bộ đếm trung tâm. Với mã tăng dần, cần một cơ chế cấp số an toàn khi có nhiều request hoặc nhiều instance. Không nên tạo ID bằng `list.size() + 1`, `count() + 1` hoặc `hashCode()`: các cách này không bảo đảm duy nhất khi có xóa dữ liệu, ghi đồng thời, khởi động lại hoặc va chạm hash.
+In distributed applications, UUIDs are often convenient because each component can generate IDs without querying a central counter. For sequential codes, you need a safe allocator when handling multiple concurrent requests or multiple instances. Do not generate IDs using `list.size() + 1`, `count() + 1`, or `hashCode()`: these approaches do not guarantee uniqueness under deletions, concurrent writes, restarts, or hash collisions.
 
-Nếu ID đến từ nhiều hệ thống, hãy đưa nguồn vào phạm vi định danh hoặc tạo một ID nội bộ riêng. Chẳng hạn, `ERP:58291` và `CRM:58291` có thể là hai mã nguồn khác nhau. Khi ghép thành chuỗi, cần quy định cách escape dấu phân cách hoặc dùng một định dạng mã hóa có cấu trúc để tránh hai tổ hợp khác nhau tạo cùng chuỗi.
+If IDs come from multiple systems, include the source in the identifier scope or create a separate internal ID. For instance, `ERP:58291` and `CRM:58291` can come from two different source systems. When concatenating into strings, define how delimiters are escaped or use a structured encoding format so two different combinations cannot produce the same string.
 
-## 3. Giữ ID ổn định trong mô hình đối tượng
+## 3. Keeping the ID Stable in the Object Model
 
-Một cách giảm rủi ro là không cung cấp setter công khai cho ID. Các thuộc tính mô tả vẫn có thể thay đổi qua phương thức nghiệp vụ, nhưng định danh được gán khi tạo đối tượng.
+One way to reduce risk is omitting a public setter for the ID. Descriptive properties can still change through business methods, while the identifier is assigned upon object creation.
 
-Ví dụ dùng record để thể hiện ID bất biến:
+Example using a `record` to represent an immutable ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -116,62 +116,62 @@ public record Product(
 }
 ```
 
-Record yêu cầu phiên bản Java hỗ trợ record và phiên bản Spring Data tương thích với record mapping. Nếu dùng JavaBean, có thể giữ field `id` private và không cung cấp setter; hãy xác minh constructor mapping hoặc field access phù hợp với cấu hình Spring Data đang dùng.
+Java records require a Java version supporting records and a Spring Data version compatible with record mapping. If using a JavaBean, keep the `id` field private without a setter; verify that constructor mapping or field access matches your Spring Data configuration.
 
-Không phải mọi thuộc tính đều phải bất biến. Mục tiêu ở đây là giữ ổn định giá trị định danh. Việc đổi tên, giá hoặc trạng thái không nên vô tình làm thay đổi ID.
+Not every property has to be immutable. The goal here is keeping the identifier value stable. Updating a name, price, or status should not accidentally alter the ID.
 
-## 4. Điều gì xảy ra khi thay ID sau khi lưu?
+## 4. What Happens When Changing an ID After Saving?
 
-Giả sử ứng dụng đã lưu sản phẩm dưới địa chỉ `(products, P-100)`. Sau đó, mã chạy thay ID thành `P-900` và gọi `save`:
+Suppose the application already saved a product at address `(products, P-100)`. Later, code changes the ID to `P-900` and calls `save`:
 
 ```text
-Trước khi thay đổi:
+Before the change:
 products
 └── P-100 -> Product(id=P-100)
 
-Đối tượng trong bộ nhớ được đổi ID:
+In-memory object has its ID changed:
 Product(id=P-900)
 
-Sau khi ghi theo ID mới:
+After writing under the new ID:
 products
-├── P-100 -> Product(id=P-100)  (bản ghi cũ có thể vẫn còn)
-└── P-900 -> Product(id=P-900)  (vị trí mới)
+├── P-100 -> Product(id=P-100)  (old record may still remain)
+└── P-900 -> Product(id=P-900)  (new slot)
 ```
 
-Repository nhận đối tượng cùng ID hiện tại. Nó không tự biết ID cũ của đối tượng trước khi thay đổi, nên không thể suy ra rằng cần di chuyển hoặc xóa vị trí cũ. Với adapter dạng Map, thao tác ghi thường đặt giá trị tại keyspace và ID hiện tại; bản ghi cũ có thể vẫn tồn tại cho tới khi được xóa rõ ràng.
+The repository receives an object with its current ID. It has no automatic knowledge of the object's prior ID before the change, so it cannot infer that the old slot should be moved or deleted. With a Map-based adapter, the write operation typically stores the value at the current keyspace and ID; the old record may remain until explicitly deleted.
 
-Vì vậy, không nên coi việc đổi field ID rồi gọi `save` là một thao tác rename. Hành vi chi tiết còn phụ thuộc implementation và adapter, nhưng ứng dụng phải chủ động quản lý địa chỉ cũ, địa chỉ mới và các tham chiếu liên quan.
+Therefore, do not treat modifying the ID field and calling `save` as a rename operation. Exact behavior depends on the implementation and adapter, yet the application must actively manage the old address, the new address, and related references.
 
-## 5. Phân biệt đổi thuộc tính nghiệp vụ và đổi định danh
+## 5. Distinguishing Business Property Changes from Identity Changes
 
-Trước khi thực hiện yêu cầu “đổi mã”, cần xác định người dùng muốn đổi giá trị nào:
+Before fulfilling a "change code" request, identify which value the user intends to modify:
 
-| Yêu cầu | Thuộc tính nên thay đổi | ID có đổi không? |
+| Request | Property to Change | Does the ID Change? |
 |---|---|---|
-| Đổi tên sản phẩm | `name` | Không |
-| Đổi SKU theo chính sách mới | `sku` | Không, nếu ID kỹ thuật đã tách riêng |
-| Đổi trạng thái sản phẩm | `status` | Không |
-| Chuyển sản phẩm sang nhóm hiển thị khác | Thuộc tính phân loại | Thường không |
-| Thay mã định danh được các hệ thống khác sử dụng | `id` hoặc ánh xạ ID | Có thể, cần migration |
-| Chuyển kiểu miền sang keyspace khác | Keyspace trong mapping | Là thay đổi địa chỉ, cần migration |
+| Rename product | `name` | No |
+| Update SKU under new policy | `sku` | No, if the technical ID is separated |
+| Change product status | `status` | No |
+| Move product to another display group | Classification property | Usually no |
+| Replace identifier used by external systems | `id` or ID mapping | Possibly; requires migration |
+| Move domain type to another keyspace | Keyspace in mapping | Is an address change; requires migration |
 
-Một mô hình tốt thường tách ID kỹ thuật khỏi mã nghiệp vụ có thể thay đổi. Ví dụ, sản phẩm có ID `7d9a...` và SKU `KB-100`. Nếu bộ phận kinh doanh đổi SKU thành `KB-200`, các liên kết kỹ thuật vẫn trỏ tới cùng sản phẩm.
+A sound model usually separates the technical ID from mutable business codes. For example, a product has ID `7d9a...` and SKU `KB-100`. If the business changes the SKU to `KB-200`, technical links still point to the same product.
 
-Nếu nghiệp vụ yêu cầu ID chính là mã có thể thay đổi, hãy thừa nhận đây là một thay đổi định danh và thiết kế quy trình chuyển đổi ngay từ đầu. Không nên che giấu việc thay đổi đó bên trong setter thông thường.
+If business requirements dictate that the ID itself is a mutable code, acknowledge that changing it is an identity change and design a migration workflow from the outset. Do not hide such a change inside an ordinary setter.
 
-## 6. Quy trình thay đổi ID có kiểm soát
+## 6. Controlled ID Change Workflow
 
-Khi thực sự cần thay ID, hãy xử lý theo quy trình migration. Một trình tự cơ bản gồm:
+When an ID genuinely must change, handle it as a migration workflow. A basic sequence includes:
 
-1. Xác định keyspace, ID cũ và ID mới.
-2. Đọc bản ghi cũ và kiểm tra nó còn tồn tại.
-3. Kiểm tra ID mới chưa thuộc về một bản ghi khác.
-4. Tạo bản ghi mới với ID mới và cùng dữ liệu nghiệp vụ cần giữ.
-5. Ghi bản ghi mới, sau đó đọc lại để xác minh.
-6. Cập nhật các tham chiếu, cache, URL hoặc thông điệp tích hợp có lưu ID cũ.
-7. Xóa bản ghi cũ khi đã xác nhận việc chuyển đổi thành công và không còn bên sử dụng phụ thuộc vào ID cũ.
+1. Identify the keyspace, the old ID, and the new ID.
+2. Read the old record and verify that it still exists.
+3. Verify that the new ID does not already belong to another record.
+4. Create the new record with the new ID and the same business data to preserve.
+5. Write the new record, then read it back to verify.
+6. Update references, caches, URLs, or integration messages holding the old ID.
+7. Delete the old record once the transition is confirmed successful and no consumers still depend on the old ID.
 
-Ví dụ service minh họa với `Product` dạng record:
+Illustrative service using the `Product` record:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -221,39 +221,39 @@ public class ProductIdentityService {
 }
 ```
 
-`ProductRepository` trong ví dụ kế thừa `KeyValueRepository<Product, String>`. Đoạn code minh họa trình tự đọc, kiểm tra, ghi, xác minh và xóa; nó giả định không có luồng ghi cạnh tranh trong lúc di chuyển và adapter cung cấp hành vi đọc lại phù hợp. Kiểm tra `existsById` rồi `save` không phải thao tác nguyên tử: hai request đồng thời có thể cùng thấy ID mới chưa tồn tại. Với hệ thống có ghi đồng thời, cần khóa theo định danh, thao tác insert có điều kiện hoặc ràng buộc duy nhất do kho dữ liệu cung cấp.
+`ProductRepository` in this example extends `KeyValueRepository<Product, String>`. The code illustrates the read, check, write, verify, and delete sequence; it assumes no competing writes during migration and that the adapter provides consistent read-after-write behavior. Checking `existsById` followed by `save` is not an atomic operation: two concurrent requests may both observe that the new ID does not exist yet. For systems with concurrent writes, use identifier-level locking, conditional inserts, or uniqueness constraints provided by the data store.
 
-Annotation `@Transactional` chỉ có ý nghĩa khi transaction manager và adapter đang dùng thực sự hỗ trợ transaction cho các thao tác đó. Không thêm annotation rồi mặc định rằng việc ghi bản ghi mới và xóa bản ghi cũ luôn nguyên tử. Map adapter trong bộ nhớ không tự cung cấp bảo đảm transaction bền vững.
+The `@Transactional` annotation only takes effect when the transaction manager and adapter in use actually support transactions for those operations. Do not add the annotation and assume writing the new record and deleting the old record are always atomic. The in-memory Map adapter does not provide durable transactional guarantees.
 
-Nếu ứng dụng không thể thực hiện toàn bộ thay đổi trong một transaction, thứ tự ghi mới rồi xác minh rồi mới xóa cũ giúp giảm nguy cơ mất dữ liệu. Tuy nhiên, tiến trình có thể dừng giữa các bước và để lại hai bản ghi. Quy trình vận hành cần có thể phát hiện, tiếp tục hoặc hoàn tác trạng thái trung gian này.
+If the application cannot perform the entire change within a single transaction, writing the new record, verifying it, and only then deleting the old record reduces the risk of data loss. Even so, the process can halt between steps and leave two records behind. Operational procedures must be able to detect, resume, or roll back this intermediate state.
 
-## 7. Xử lý ID mới đã tồn tại
+## 7. Handling an Existing New ID
 
-Không được ghi đè một bản ghi khác chỉ vì người dùng yêu cầu đổi ID. Trước khi di chuyển, cần xác định ý nghĩa của bản ghi đang sở hữu ID mới.
+Never overwrite another record simply because a user requested an ID change. Before migrating, determine what the record currently owning the new ID represents.
 
-| Tình huống | Cách xử lý |
+| Scenario | How to Handle |
 |---|---|
-| ID mới chưa tồn tại | Có thể tiếp tục migration sau khi xác minh bản ghi cũ |
-| ID mới thuộc một đối tượng khác | Từ chối thay đổi hoặc yêu cầu quy trình hợp nhất dữ liệu riêng |
-| ID mới đã thuộc cùng đối tượng do lần chạy trước | Xác minh dữ liệu và tiếp tục migration theo cách idempotent |
-| Không tìm thấy ID cũ | Báo không tìm thấy hoặc kiểm tra trạng thái migration trước đó |
-| Có hai request đổi sang cùng ID mới | Dùng cơ chế đồng bộ hoặc ghi có điều kiện để chỉ một request thành công |
+| New ID does not exist yet | Safe to proceed with migration after verifying the old record |
+| New ID belongs to another object | Reject the change or require a dedicated data-merge workflow |
+| New ID already belongs to the same object from a prior run | Verify data and resume migration idempotently |
+| Old ID not found | Report not found or inspect prior migration status |
+| Two requests change to the same new ID | Use synchronization or conditional writes so only one request succeeds |
 
-Không nên giải quyết xung đột bằng cách tự động ghi đè bản ghi hiện có. Nếu hai bản ghi thực sự cần hợp nhất, đó là một nghiệp vụ riêng: phải xác định dữ liệu nào được giữ, cách kết hợp lịch sử và cách chuyển mọi tham chiếu.
+Do not resolve conflicts by automatically overwriting an existing record. If two records genuinely need to be merged, that is a separate business process: define which data is retained, how histories are combined, and how all references are transferred.
 
-## 8. Cập nhật tham chiếu tới ID cũ
+## 8. Updating References to the Old ID
 
-Đổi ID có thể ảnh hưởng tới nhiều thành phần ngoài repository:
+Changing an ID can affect many components outside the repository:
 
-- Đối tượng khác lưu ID của bản ghi này như một tham chiếu.
-- Cache dùng ID làm cache key.
-- URL công khai hoặc bookmark chứa ID.
-- Message queue, event log hoặc dữ liệu đồng bộ đã phát ID cũ.
-- Báo cáo, file xuất hoặc hệ thống tích hợp lưu ID cũ.
+- Other objects storing this record's ID as a reference.
+- Caches using the ID as a cache key.
+- Public URLs or bookmarks containing the ID.
+- Message queues, event logs, or synchronization feeds that already emitted the old ID.
+- Reports, exported files, or integrated systems storing the old ID.
 
-Trước khi xóa địa chỉ cũ, hãy xác định tất cả nơi lưu hoặc phát ID. Nếu không thể cập nhật ngay tất cả consumer, có thể duy trì bảng alias hoặc redirect từ ID cũ sang ID mới trong một giai đoạn chuyển tiếp.
+Before deleting the old address, identify every place that stores or emits the ID. If all consumers cannot be updated immediately, maintain an alias table or redirect from the old ID to the new ID during a transition period.
 
-Ví dụ cấu trúc alias:
+Example alias structure:
 
 ```text
 product-id-aliases
@@ -263,79 +263,79 @@ products
 └── P-900 -> Product(id=P-900)
 ```
 
-Alias cần có thời hạn, quy tắc truy vấn và kế hoạch xóa rõ ràng. Tránh tạo chuỗi alias dài như `P-100 -> P-900 -> P-950`; sau mỗi lần đổi, nên chuẩn hóa alias về ID đích cuối cùng. Alias cũng phải được kiểm soát quyền truy cập giống dữ liệu chính.
+Aliases need an expiration policy, lookup rules, and a clear cleanup plan. Avoid creating long alias chains such as `P-100 -> P-900 -> P-950`; after each change, normalize aliases to point directly to the final target ID. Aliases must also be subject to the same access control checks as primary data.
 
-Nếu ID xuất hiện trong event đã phát, không thể sửa lại lịch sử message một cách tùy tiện. Consumer cần biết quy tắc ánh xạ ID cũ hoặc nhận một event định danh mới có quan hệ rõ ràng với bản ghi trước đó.
+If an ID appears in already published events, historical messages cannot be rewritten arbitrarily. Consumers must either know the old-ID mapping rules or receive a new identity event clearly linked to the previous record.
 
-## 9. Thay đổi keyspace cũng là thay đổi địa chỉ
+## 9. Changing Keyspaces Is Also an Address Change
 
-Keyspace là thành phần đầu tiên trong cặp địa chỉ `(keyspace, id)`. Nếu đổi `products` thành `catalog-products`, cùng ID `P-100` sẽ được tra cứu trong một vùng logic khác.
+The keyspace is the first component in the `(keyspace, id)` address pair. Changing `products` to `catalog-products` causes the same ID `P-100` to be looked up in a different logical region.
 
 ```text
-Trước:
+Before:
 (products, P-100) -> Product
 
-Sau khi đổi mapping:
-(catalog-products, P-100) -> vị trí mới
+After changing mapping:
+(catalog-products, P-100) -> new slot
 ```
 
-Đổi annotation `@KeySpace` không tự chuyển các bản ghi đã được ghi trong keyspace cũ. Cần thực hiện migration tương tự thay ID: đọc vùng cũ, ghi vùng mới, xác minh, chuyển consumer và chỉ dọn vùng cũ khi đã an toàn. Nếu đổi cả keyspace lẫn ID, phải ghi nhận đầy đủ địa chỉ nguồn và địa chỉ đích.
+Changing the `@KeySpace` annotation does not automatically move records already written in the old keyspace. A migration similar to an ID change is required: read the old region, write the new region, verify, switch consumers, and clean up the old region only when safe. If both keyspace and ID change, record both the full source address and destination address.
 
-## 10. Thiết kế migration có thể chạy lại
+## 10. Designing Re-Runnable Migrations
 
-Migration dữ liệu có thể bị gián đoạn bởi lỗi mạng, tiến trình dừng hoặc timeout. Một quy trình tốt cần xác định được nó đã hoàn thành tới bước nào và có thể chạy lại mà không tạo thêm bản ghi sai.
+Data migrations can be interrupted by network errors, process crashes, or timeouts. A well-designed process must track which step completed and be safe to re-run without creating extra invalid records.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- **Idempotent:** chạy lại cùng một yêu cầu không làm nhân đôi dữ liệu hoặc ghi đè một đối tượng không liên quan.
-- **Có dấu vết:** lưu ID cũ, ID mới, thời điểm, trạng thái và kết quả xác minh của từng lần di chuyển.
-- **Có thể tiếp tục:** nếu bản ghi mới đã được ghi nhưng bản ghi cũ chưa xóa, lần chạy sau nhận diện và hoàn tất bước còn lại.
-- **Có thể đối soát:** so sánh nội dung quan trọng và số lượng bản ghi trước khi xóa nguồn.
-- **Có kế hoạch khôi phục:** biết cách quay lại hoặc giữ alias nếu consumer chưa chuyển xong.
-- **Có kiểm soát ghi đồng thời:** ngăn cập nhật mới làm bản sao đích trở nên lỗi thời trong khi migration đang chạy.
+- **Idempotent:** re-running the same request does not duplicate data or overwrite an unrelated object.
+- **Auditable:** store the old ID, new ID, timestamp, status, and verification result of each migration attempt.
+- **Resumable:** if the new record was written but the old record was not yet deleted, a subsequent run detects and completes the remaining step.
+- **Reconcilable:** compare key content and record counts before deleting the source.
+- **Recoverable:** know how to roll back or preserve aliases if consumers have not finished switching.
+- **Protected against concurrent writes:** prevent new updates from making the destination copy stale while migration is running.
 
-Một bản ghi theo dõi có thể chứa các trường như sau:
+A tracking record might include the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `migrationId` | Định danh duy nhất của yêu cầu di chuyển |
-| `keyspace` | Vùng dữ liệu đang di chuyển |
-| `oldId` | Địa chỉ nguồn |
-| `newId` | Địa chỉ đích |
-| `status` | `STARTED`, `COPIED`, `VERIFIED`, `COMPLETED` hoặc `FAILED` |
-| `updatedAt` | Thời điểm cập nhật trạng thái |
-| `error` | Thông tin lỗi cần xử lý nếu thất bại |
+| `migrationId` | Unique identifier for the migration request |
+| `keyspace` | Data region being migrated |
+| `oldId` | Source address |
+| `newId` | Destination address |
+| `status` | `STARTED`, `COPIED`, `VERIFIED`, `COMPLETED`, or `FAILED` |
+| `updatedAt` | Timestamp of the status update |
+| `error` | Error details requiring attention on failure |
 
-Các trạng thái chỉ là một mô hình gợi ý. Ứng dụng cần định nghĩa chuyển trạng thái hợp lệ, cách xử lý retry và cách tránh hai worker xử lý cùng một migration đồng thời.
+These statuses are only a suggested model. The application must define valid state transitions, retry handling, and how to prevent two workers from processing the same migration concurrently.
 
-## 11. Giới hạn của Map adapter khi đổi ID
+## 11. Limitations of the Map Adapter When Changing IDs
 
-Map adapter hữu ích để học cách repository định vị đối tượng bằng keyspace và ID. Tuy nhiên, dữ liệu của Map adapter thường chỉ tồn tại trong bộ nhớ của tiến trình. Vì vậy:
+The Map adapter is useful for learning how repositories locate objects by keyspace and ID. However, Map adapter data typically lives only in the process's memory. Consequently:
 
-- Dữ liệu có thể mất khi ứng dụng dừng hoặc khởi động lại.
-- Không có sẵn bản sao dự phòng để khôi phục một migration bị lỗi sau khi tiến trình kết thúc.
-- Nhiều instance có vùng nhớ riêng nếu không được cấu hình dùng chung một cấu trúc lưu trữ.
-- Không nên suy ra rằng kiểm tra ID rồi ghi mới là thao tác nguyên tử khi có nhiều luồng.
-- Transaction, khóa phân tán và tính bền vững phải được đánh giá theo adapter hoặc hệ thống lưu trữ thực tế.
+- Data may be lost when the application stops or restarts.
+- There is no built-in backup copy to recover a failed migration after the process terminates.
+- Multiple instances have separate memory spaces unless configured to share a storage structure.
+- Do not assume checking an ID and writing a new record is atomic across multiple threads.
+- Transactions, distributed locks, and durability must be evaluated against the actual production adapter or storage system.
 
-Trong bài thực hành với Map, có thể mô phỏng quy trình đổi ID để hiểu các bước và kiểm tra logic. Với dữ liệu quan trọng, hãy thực hiện migration trên adapter có độ bền, cơ chế sao lưu, đồng bộ và khả năng kiểm soát ghi phù hợp.
+In exercises using Map, you can simulate the ID change workflow to understand the steps and verify logic. For critical data, run migrations on an adapter with appropriate durability, backup mechanisms, synchronization, and write controls.
 
-## 12. Kiểm thử tính ổn định và quy trình đổi ID
+## 12. Testing Identity Stability and the ID Change Workflow
 
-Kiểm thử nên chứng minh ID ổn định khi thuộc tính nghiệp vụ thay đổi và migration xử lý đúng các tình huống biên.
+Tests should prove that the ID remains stable when business properties change and that migration handles edge cases properly.
 
-Ví dụ kiểm thử cập nhật tên nhưng giữ nguyên ID:
+Example test updating the name while preserving the ID:
 
 ```java
 @Test
 void changingProductNameDoesNotChangeItsIdentity() {
-    Product original = new Product("P-100", "KB-100", "Ban phim", "ACTIVE");
+    Product original = new Product("P-100", "KB-100", "Keyboard", "ACTIVE");
     products.save(original);
 
     Product renamed = new Product(
             original.id(),
             original.sku(),
-            "Ban phim co khong day",
+            "Wireless mechanical keyboard",
             original.status()
     );
     products.save(renamed);
@@ -343,73 +343,73 @@ void changingProductNameDoesNotChangeItsIdentity() {
     assertThat(products.findById("P-100"))
             .get()
             .extracting(Product::name)
-            .isEqualTo("Ban phim co khong day");
+            .isEqualTo("Wireless mechanical keyboard");
     assertThat(products.existsById("P-100")).isTrue();
 }
 ```
 
-Với quy trình đổi ID, cần kiểm tra ít nhất các trường hợp sau:
+For the ID change workflow, test at least the following scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| ID cũ tồn tại, ID mới chưa tồn tại | Bản ghi mới được ghi và xác minh; bản ghi cũ được dọn theo chính sách |
-| ID mới đã thuộc đối tượng khác | Migration bị từ chối, dữ liệu hiện tại không bị ghi đè |
-| ID cũ không tồn tại | Trả lỗi rõ ràng hoặc nhận diện migration đã hoàn tất |
-| ID cũ bằng ID mới | Không tạo thêm bản ghi hoặc xóa nhầm dữ liệu |
-| Lỗi sau khi ghi bản mới | Lần chạy lại có thể xác minh và tiếp tục an toàn |
-| Xóa bản cũ thất bại | Hai địa chỉ được ghi nhận để đối soát; không báo hoàn tất |
-| Có tham chiếu tới ID cũ | Tham chiếu được cập nhật hoặc alias vẫn hoạt động theo kế hoạch |
-| Hai request dùng cùng ID mới | Chỉ một request được phép hoàn tất theo cơ chế đồng bộ |
+| Old ID exists, new ID does not exist | New record is written and verified; old record is cleaned up per policy |
+| New ID already belongs to another object | Migration is rejected; existing data is not overwritten |
+| Old ID does not exist | Returns a clear error or detects an already-completed migration |
+| Old ID equals new ID | Does not create extra records or accidentally delete data |
+| Failure after writing the new record | Re-running can verify and continue safely |
+| Deleting the old record fails | Both addresses are recorded for reconciliation; do not report completion |
+| References to the old ID exist | References are updated or aliases continue working as planned |
+| Two requests target the same new ID | Only one request is allowed to complete under synchronization |
 
-Không chỉ kiểm tra `findById(newId)` trả về dữ liệu. Cần xác minh nội dung bản ghi, trạng thái bản ghi cũ, tham chiếu liên quan và kết quả khi chạy lại migration.
+Do not check only that `findById(newId)` returns data. Verify record contents, the state of the old record, related references, and behavior when re-running the migration.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-### Dùng thuộc tính có thể đổi làm ID
+### Using a Mutable Property as the ID
 
-Khi tên, email, SKU hoặc mã hiển thị thay đổi, địa chỉ bản ghi cũng thay đổi theo. Hãy tách định danh kỹ thuật ổn định khỏi thuộc tính nghiệp vụ có thể chỉnh sửa, nếu miền nghiệp vụ cho phép.
+When a name, email, SKU, or display code changes, the record's address changes along with it. Separate a stable technical identifier from editable business properties wherever the domain allows.
 
-### Đổi ID rồi chỉ gọi `save`
+### Changing the ID and Only Calling `save`
 
-Repository không có thông tin ID cũ khi nhận đối tượng đã mang ID mới. Bản ghi cũ có thể còn tồn tại. Hãy lưu lại ID cũ và thực hiện migration tường minh.
+The repository has no knowledge of the old ID when given an object already carrying a new ID. The old record may remain behind. Retain the old ID and run an explicit migration.
 
-### Ghi đè ID mới đang được sử dụng
+### Overwriting a New ID Already in Use
 
-Kiểm tra xung đột trước khi di chuyển và dùng cơ chế ghi có điều kiện khi có truy cập đồng thời. Không tự động ghi đè một bản ghi khác.
+Check for conflicts before migrating and use conditional writes under concurrent access. Never automatically overwrite another record.
 
-### Xóa bản ghi cũ trước khi xác minh bản mới
+### Deleting the Old Record Before Verifying the New Record
 
-Nếu ghi mới thất bại, dữ liệu có thể bị mất. Với quy trình không có transaction, hãy ghi và xác minh bản mới trước, sau đó mới xóa nguồn; đồng thời chuẩn bị cách xử lý trạng thái dở dang.
+If writing the new record fails, data can be lost. In non-transactional workflows, write and verify the new record first before deleting the source, and prepare handling for partial states.
 
-### Quên tham chiếu và cache
+### Forgetting References and Caches
 
-Di chuyển bản ghi trong repository chưa đủ nếu các hệ thống khác vẫn dùng ID cũ. Lập danh sách consumer và xác định cách cập nhật hoặc duy trì alias.
+Moving the record inside the repository is not enough if other systems still use the old ID. Inventory consumers and plan how to update them or maintain aliases.
 
-### Cho rằng `@Transactional` bảo đảm mọi adapter
+### Assuming `@Transactional` Protects Every Adapter
 
-Transaction chỉ có hiệu lực khi transaction manager và adapter hỗ trợ các thao tác tương ứng. Kiểm tra đặc tính của adapter trước khi dựa vào transaction để bảo vệ migration.
+Transactions only work when the transaction manager and adapter support the corresponding operations. Check the adapter's characteristics before relying on transactions to protect migrations.
 
-## 14. Checklist khi thiết kế ID
+## 14. Checklist When Designing IDs
 
-- [ ] ID đại diện cho danh tính ổn định của đối tượng.
-- [ ] ID được đánh dấu bằng `@Id` và có kiểu khớp với repository.
-- [ ] Keyspace được xác định rõ cho kiểu miền.
-- [ ] Quy tắc tạo ID tránh trùng khi chạy đồng thời và qua nhiều instance.
-- [ ] Mã nghiệp vụ có thể thay đổi được tách khỏi ID nếu phù hợp.
-- [ ] Không cho phép thay ID tùy tiện qua setter hoặc API cập nhật thông thường.
-- [ ] Nếu cần đổi ID, có quy trình migration, kiểm tra xung đột và xác minh.
-- [ ] Các tham chiếu, cache, URL và consumer được đưa vào kế hoạch chuyển đổi.
-- [ ] Có cách tiếp tục hoặc khôi phục khi migration dừng giữa chừng.
-- [ ] Transaction, độ bền và đồng bộ được xác nhận theo adapter thực tế.
+- [ ] The ID represents the object's stable identity.
+- [ ] The ID is annotated with `@Id` and its type matches the repository.
+- [ ] The keyspace is clearly defined for the domain type.
+- [ ] ID generation rules avoid collisions under concurrency and across multiple instances.
+- [ ] Mutable business codes are separated from the ID where appropriate.
+- [ ] Arbitrary ID changes through setters or standard update APIs are disallowed.
+- [ ] If IDs must change, a migration workflow, conflict checks, and verification exist.
+- [ ] References, caches, URLs, and consumers are included in the transition plan.
+- [ ] There is a way to resume or recover if migration halts partway through.
+- [ ] Transactions, durability, and synchronization are verified against the actual adapter.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. Vì sao tên sản phẩm hoặc SKU thường không phải lựa chọn tốt cho ID ổn định?
-2. Hai bản ghi ở hai keyspace khác nhau có thể dùng cùng ID không? Giải thích bằng địa chỉ `(keyspace, id)`.
-3. Điều gì có thể xảy ra nếu thay ID trong object rồi gọi `save` mà không xóa hoặc di chuyển bản ghi cũ?
-4. Vì sao `existsById(newId)` rồi `save` chưa đủ an toàn khi có nhiều request đồng thời?
-5. Tại sao cần cập nhật tham chiếu và cache khi thay ID?
-6. Vì sao đổi keyspace cũng cần được xem là một migration?
-7. Một migration idempotent cần xử lý thế nào nếu lần chạy trước đã ghi bản mới nhưng chưa xóa bản cũ?
+1. Why are product names or SKUs usually not good choices for a stable ID?
+2. Can two records in two different keyspaces share the same ID? Explain using the `(keyspace, id)` address.
+3. What can happen if you change an object's ID and call `save` without deleting or migrating the old record?
+4. Why is `existsById(newId)` followed by `save` unsafe under concurrent requests?
+5. Why do references and caches need to be updated when an ID changes?
+6. Why should changing a keyspace also be treated as a migration?
+7. How should an idempotent migration handle a prior run that wrote the new record without yet deleting the old record?
 
-**Gợi ý:** Hãy viết địa chỉ nguồn và đích cho từng tình huống, xác định các thành phần còn tham chiếu tới địa chỉ nguồn, rồi mô tả cách hệ thống phục hồi nếu tiến trình dừng sau mỗi bước.
+**Hint:** Write out the source and destination addresses for each scenario, identify all components still referencing the source address, and describe how the system recovers if the process stops after each step.

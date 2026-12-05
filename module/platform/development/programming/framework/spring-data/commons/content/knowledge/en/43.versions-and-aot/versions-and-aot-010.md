@@ -1,96 +1,96 @@
-# Kiểm thử nâng cấp dependency cùng với dữ liệu và truy vấn thực tế
+# Testing Dependency Upgrades Against Real Data and Queries
 
-Nâng cấp dependency của Spring Data không chỉ là đổi phiên bản rồi kiểm tra ứng dụng có khởi động hay không. Một repository vẫn có thể được tạo thành công trong khi truy vấn trả thiếu dữ liệu, thứ tự phân trang thay đổi, projection không ánh xạ được hoặc thao tác ghi không còn đáp ứng hợp đồng nghiệp vụ.
+Upgrading a Spring Data dependency is not just changing a version number and checking whether the application starts. A repository can still be instantiated successfully while a query returns missing data, pagination ordering shifts, projections fail to map, or write operations no longer honor business contracts.
 
-Trong module **SPRING_DATA_COMMONS**, các abstraction như `Repository`, CRUD, derived queries, phân trang, sắp xếp, projection và auditing là những điểm tiếp xúc cần được kiểm tra. Chương **Phiên bản và AOT** bổ sung một yêu cầu: nếu sản phẩm dùng AOT hoặc native image, kết quả trên JVM thông thường chưa đủ để kết luận về artifact triển khai.
+In the **SPRING_DATA_COMMONS** module, abstractions such as `Repository`, CRUD, derived queries, pagination, sorting, projections, and auditing are touchpoints that must be verified. The **Versions and AOT** chapter adds another requirement: if a product uses AOT or native image, results on a standard JVM are insufficient to draw conclusions about the deployment artifact.
 
-Bài này trình bày cách xây dựng bằng chứng nâng cấp bằng dữ liệu có tính đại diện và tập truy vấn thực sự được ứng dụng sử dụng. Mục tiêu là trả lời ba câu hỏi: hành vi nào phải được giữ nguyên, thay đổi nào được chấp nhận có chủ đích và đường thực thi nào chưa có đủ bằng chứng.
+This lesson explains how to build upgrade evidence using representative data and the actual queries used by the application. The goal is to answer three questions: which behaviors must remain unchanged, which changes are intentionally accepted, and which execution paths still lack sufficient evidence.
 
-## 1. Xác định đúng đối tượng được nâng cấp
+## 1. Identify Exactly What Is Being Upgraded
 
-### 1.1. Spring Data Commons nằm trong một tập dependency
+### 1.1. Spring Data Commons Lives Inside a Dependency Set
 
-Spring Data Commons cung cấp các hợp đồng và hạ tầng dùng chung. Module kho dữ liệu, driver, mapper hoặc provider mới là những thành phần tham gia vào việc thực thi cụ thể. Vì vậy, kết quả của một truy vấn có thể thay đổi dù chữ ký repository không đổi.
+Spring Data Commons provides shared contracts and infrastructure. Datastore modules, drivers, mappers, or providers are what participate in concrete execution. Therefore, a query's results can change even when the repository signature has not changed.
 
-Tùy ứng dụng, một đợt nâng cấp có thể liên quan đến:
+Depending on the application, an upgrade may involve:
 
-- Spring Framework, Spring Boot nếu dùng và tập phiên bản Spring Data được quản lý cùng nhau.
-- Module kho dữ liệu như JPA, JDBC, MongoDB hoặc một module khác.
-- ORM provider, database driver, thư viện truy vấn bổ sung và mapper.
-- JDK, Kotlin, công cụ AOT và công cụ build native nếu có.
-- Phiên bản máy chủ dữ liệu, cấu hình collation, múi giờ và extension liên quan.
+- Spring Framework, Spring Boot if used, and the Spring Data version set managed together.
+- Datastore modules such as JPA, JDBC, MongoDB, or another module.
+- ORM providers, database drivers, additional query libraries, and mappers.
+- JDK, Kotlin, AOT tooling, and native build tools if applicable.
+- Database server versions, collation settings, time zones, and related extensions.
 
-Khi sử dụng BOM hoặc cơ chế quản lý dependency của nền tảng, nên đánh giá bộ phiên bản được quản lý trước khi override một artifact riêng lẻ. Biên dịch thành công không chứng minh rằng một tổ hợp override bất kỳ là tổ hợp được hỗ trợ.
+When using a BOM or platform dependency management, evaluate the managed version set before overriding any individual artifact. Clean compilation does not prove that an arbitrary override combination is supported.
 
-### 1.2. Ghi nhận baseline và candidate
+### 1.2. Record the Baseline and Candidate
 
-**Baseline** là ứng dụng trước nâng cấp với bộ dependency và cấu hình đã xác định. **Candidate** là ứng dụng sau thay đổi đang được đánh giá. Hai phía cần được so sánh trong các điều kiện đủ giống nhau để giải thích được chênh lệch.
+The **baseline** is the application prior to the upgrade with a defined dependency set and configuration. The **candidate** is the application after the change under evaluation. Both sides must be compared under sufficiently similar conditions so differences can be explained.
 
-| Thành phần | Nội dung cần xác định |
+| Component | What to Identify |
 | --- | --- |
-| Mã ứng dụng | Revision và thay đổi mã cần thiết để nâng cấp |
-| Dependency thực tế | Phiên bản đã được resolve, gồm thành phần bắc cầu có ảnh hưởng |
-| Runtime | JDK, JVM hoặc native, cấu hình AOT nếu dùng |
-| Kho dữ liệu | Loại, phiên bản, schema, index, collation và timezone liên quan |
-| Dữ liệu | Bộ fixture hoặc snapshot, cách khôi phục và thời điểm lấy |
-| Cấu hình | Profile, converter, naming strategy, auditing và repository scanning |
+| Application code | Revision and code changes required for the upgrade |
+| Actual dependencies | Resolved versions, including influential transitive components |
+| Runtime | JDK, JVM or native, AOT configuration if used |
+| Datastore | Type, version, schema, indexes, collation, and relevant time zone |
+| Data | Fixture set or snapshot, restoration method, and capture time |
+| Configuration | Profiles, converters, naming strategies, auditing, and repository scanning |
 
-Nếu nâng Spring Data và đổi phiên bản database cùng lúc, cần phân biệt tác động của hai thay đổi. Khi có thể, tạo một bước trung gian chỉ đổi một nhóm biến. Khi không thể, kết luận phải phản ánh giới hạn đó thay vì quy toàn bộ khác biệt cho Commons.
+If upgrading Spring Data and changing the database version at the same time, separate the impact of the two changes. Whenever possible, create an intermediate step changing only one group of variables. When impossible, conclusions must reflect that limitation instead of attributing all differences to Commons.
 
-Không cần cố định những thứ không liên quan đến hành vi đang xét. Tuy nhiên, thay đổi timezone hoặc collation trong một phép so sánh có thể làm kết quả trông giống lỗi dependency dù nguyên nhân thực tế nằm ở cấu hình dữ liệu.
+You do not need to freeze factors unrelated to the behavior under test. However, changing time zone or collation during a comparison can make results look like a dependency bug when the real cause lies in data configuration.
 
-## 2. Bắt đầu từ hợp đồng nghiệp vụ của repository
+## 2. Start from the Repository's Business Contract
 
-Một truy vấn có nhiều khía cạnh hơn danh sách đối tượng trả về:
+A query has more aspects than just the returned list of objects:
 
-1. **Tập kết quả:** những bản ghi nào phải có mặt hoặc phải vắng mặt?
-2. **Hình dạng:** entity, DTO, interface projection hay wrapper nào được trả về?
-3. **Thứ tự:** thứ tự có được cam kết hay chỉ là hệ quả ngẫu nhiên của kế hoạch thực thi?
-4. **Biên:** giới hạn thời gian, giá trị `null`, chuỗi rỗng và điều kiện không có kết quả được hiểu thế nào?
-5. **Thông tin bổ sung:** tổng số phần tử, `hasNext`, trạng thái auditing và version có đúng không?
-6. **Tác động ghi:** dữ liệu được tạo, cập nhật hoặc xóa có đúng sau khi transaction kết thúc không?
-7. **Chi phí:** độ trễ, số lần truy cập dữ liệu và mức tài nguyên có còn trong ngưỡng chấp nhận không?
+1. **Result set:** which records must be present or absent?
+2. **Shape:** which entity, DTO, interface projection, or wrapper is returned?
+3. **Ordering:** is the ordering guaranteed or merely an accidental side effect of an execution plan?
+4. **Boundaries:** how are time boundaries, `null` values, empty strings, and no-result conditions interpreted?
+5. **Additional info:** are total element counts, `hasNext`, auditing state, and versions accurate?
+6. **Write effects:** is created, updated, or deleted data right after the transaction commits?
+7. **Cost:** do latency, data access counts, and resource usage stay within acceptable thresholds?
 
-Ví dụ, “lấy hai đơn đã thanh toán đầu tiên” là mô tả chưa đủ nếu không chỉ rõ thứ tự. Sau nâng cấp, một query planner khác có thể trả hai dòng khác mà vẫn đáp ứng một truy vấn không có `ORDER BY`.
+For example, "fetch the first two paid orders" is an underspecified description if ordering is not stated. After an upgrade, a different query planner may return two different rows while still satisfying a query without `ORDER BY`.
 
-Một hợp đồng kiểm tra tốt hơn là:
+A better test contract is:
 
-> Với dữ liệu cố định, lấy các đơn `PAID`, sắp xếp tăng dần theo `createdAt`, sau đó theo `id`; trang đầu gồm hai đơn có ID 101 và 102, tổng cộng có ba đơn phù hợp.
+> Given fixed data, fetch `PAID` orders sorted ascending by `createdAt`, then by `id`; the first page contains two orders with IDs 101 and 102, out of three matching orders in total.
 
-Hợp đồng này cho phép kiểm tra chính xác tập dữ liệu, thứ tự và phân trang mà không gắn chặt vào chuỗi SQL do provider sinh ra.
+This contract lets you test the exact dataset, ordering, and pagination without coupling tightly to the exact SQL string generated by a provider.
 
-## 3. Chọn dữ liệu đại diện cho hành vi cần bảo vệ
+## 3. Choose Data Representative of the Behavior to Protect
 
-### 3.1. Bộ dữ liệu nhỏ và bộ dữ liệu theo quy mô phục vụ hai mục đích
+### 3.1. Small Datasets and Scaled Datasets Serve Two Purposes
 
-Một bộ fixture nhỏ giúp xác định kết quả mong đợi bằng tay và phát hiện lỗi ngữ nghĩa. Một bộ dữ liệu lớn hơn giúp quan sát kế hoạch truy vấn, phân bố và chi phí ở quy mô gần thực tế.
+A small fixture set lets you determine expected answers by hand and catch semantic bugs. A larger dataset lets you observe query plans, data distribution, and cost at realistic scale.
 
-Không nên dùng một bộ dữ liệu rất lớn nhưng không biết chính xác đáp án để thay thế các ca kiểm tra nghiệp vụ. Ngược lại, năm dòng fixture không chứng minh được truy vấn phân trang còn đáp ứng thời gian phản hồi khi bảng có hàng triệu dòng.
+Do not use a huge dataset without known exact answers to replace business logic checks. Conversely, five fixture rows cannot prove a paginated query still meets response-time targets when a table holds millions of rows.
 
-| Loại dữ liệu | Dùng để kiểm tra | Giới hạn |
+| Data Type | Used to Verify | Limitations |
 | --- | --- | --- |
-| Fixture nhỏ, xác định được đáp án | Điều kiện lọc, thứ tự, mapping, nullability, biên thời gian | Ít phản ánh chi phí và độ lệch phân bố |
-| Snapshot đã xử lý phù hợp cho môi trường kiểm thử | Tổ hợp dữ liệu thực tế và các quan hệ ít gặp | Cần biết nguồn và cách tái lập |
-| Dữ liệu tổng hợp có phân bố chủ đích | Quy mô, cardinality, độ lệch và kịch bản tải | Có thể bỏ sót quy tắc lịch sử của dữ liệu thật |
+| Small fixture with deterministic answers | Filter predicates, ordering, mapping, nullability, time boundaries | Weakly reflects cost and distribution skew |
+| Sanitized snapshot suitable for test environments | Real data combinations and rare relationships | Requires knowing source and reproducibility |
+| Synthetic data with targeted distribution | Scale, cardinality, skew, and load scenarios | May miss historical quirks of real data |
 
-Chỉ đưa vào dữ liệu cần cho mục tiêu kiểm tra; với snapshot, giữ quan hệ và phân bố cần thiết sau khi xử lý thông tin nhạy cảm. Một bộ dữ liệu không giữ được quan hệ cha-con sẽ tạo lỗi khác với tình huống cần đánh giá.
+Include only data needed for the test goal; with snapshots, preserve necessary relationships and distributions after sanitizing sensitive information. A dataset that breaks parent-child relationships creates errors unrelated to the scenario under evaluation.
 
-### 3.2. Những lớp dữ liệu dễ làm lộ khác biệt sau nâng cấp
+### 3.2. Data Categories Likely to Expose Post-Upgrade Differences
 
-- Giá trị nullable, chuỗi rỗng và thuộc tính không xuất hiện, nếu kho dữ liệu phân biệt các trường hợp đó.
-- Chuỗi Unicode, dấu tiếng Việt, chữ hoa/thường và khoảng trắng có ý nghĩa với tìm kiếm.
-- Nhiều bản ghi có cùng khóa sắp xếp chính.
-- Thời điểm nằm ngay tại biên bắt đầu hoặc kết thúc khoảng truy vấn.
-- Số thập phân có scale khác nhau, giá trị 0 và các giới hạn được nghiệp vụ cho phép.
-- Dữ liệu có enum, converter, kiểu giá trị hoặc biểu diễn được tạo bởi phiên bản ứng dụng cũ.
-- Quan hệ rỗng, nhiều phần tử hoặc thiếu tham chiếu trong phạm vi dữ liệu mà hệ thống cho phép.
-- ID được gán trước, version ban đầu và trạng thái đối tượng mới theo cơ chế của module.
+- Nullable values, empty strings, and missing properties, if the datastore distinguishes those cases.
+- Unicode strings, Vietnamese diacritics, case sensitivity, and whitespace relevant to search.
+- Multiple records sharing the same primary sort key.
+- Timestamps landing right on the start or end boundary of a query range.
+- Decimals with varying scales, zero values, and limits allowed by business rules.
+- Data with enums, converters, value types, or representations written by older application versions.
+- Empty relationships, multi-element relationships, or missing references permitted within system rules.
+- Pre-assigned IDs, initial versions, and new-entity state according to the module's mechanism.
 
-Không phải hệ thống nào cũng cần mọi lớp dữ liệu trên. Chọn theo schema, query và hợp đồng thực tế; tránh tạo dữ liệu vi phạm ràng buộc rồi xem lỗi bị từ chối là regression.
+Not every system needs all data categories above. Select based on schema, queries, and real contracts; avoid creating data that violates constraints and then mistaking rejected writes for regressions.
 
-### 3.3. Một fixture minh họa có đáp án rõ ràng
+### 3.3. An Illustrative Fixture with Deterministic Answers
 
-Giả sử ứng dụng quản lý đơn hàng với các thuộc tính `id`, `externalRef`, `status`, `createdAt` và `total`. Các ví dụ tiếp theo giả định module kho dữ liệu hỗ trợ các chữ ký repository được dùng.
+Suppose an application manages orders with properties `id`, `externalRef`, `status`, `createdAt`, and `total`. The examples below assume the datastore module supports the repository signatures used.
 
 | id | externalRef | status | createdAt, UTC | total |
 | --- | --- | --- | --- | --- |
@@ -100,38 +100,38 @@ Giả sử ứng dụng quản lý đơn hàng với các thuộc tính `id`, `e
 | 104 | PO-D | DRAFT | 2026-01-01T09:00:00Z | 999.90 |
 | 105 | PO-E | CANCELLED | 2026-01-01T12:00:00Z | 50.00 |
 
-Từ fixture này có thể xác định:
+From this fixture we can determine:
 
-- Có ba đơn `PAID`.
-- Khi sắp xếp theo `createdAt ASC, id ASC`, các đơn `PAID` có thứ tự 101, 102, 103.
-- Trong khoảng nửa mở `[10:00, 11:00)`, chỉ các đơn 101 và 102 phù hợp.
-- Đơn 103 có tổng tiền bằng 0 vẫn là dữ liệu hợp lệ trong giả định nghiệp vụ của ví dụ.
+- There are three `PAID` orders.
+- Sorted by `createdAt ASC, id ASC`, the `PAID` orders are ordered 101, 102, 103.
+- In the half-open interval `[10:00, 11:00)`, only orders 101 and 102 match.
+- Order 103 having a total of 0 is still valid data under the example's business assumptions.
 
-Hai dòng 101 và 102 cố ý trùng `createdAt` để kiểm tra vai trò của khóa sắp xếp phụ. Nếu dữ liệu mẫu chỉ chứa thời điểm duy nhất, một truy vấn thiếu khóa phụ có thể vượt kiểm tra dù chưa ổn định.
+Rows 101 and 102 deliberately share `createdAt` to test the role of the secondary sort key. If sample data only contained unique timestamps, a query missing a tiebreaker key could pass checks despite being non-deterministic.
 
-## 4. Lập tập truy vấn từ đường sử dụng thực tế
+## 4. Build the Query Suite from Actual Usage Paths
 
-### 4.1. Không chỉ kiểm tra phương thức được gọi nhiều nhất
+### 4.1. Do Not Test Only the Most Frequently Called Methods
 
-Một tập truy vấn hữu ích cần bao phủ cả mức độ sử dụng và mức độ khác biệt về cơ chế. Nhiều phương thức derived query đơn giản có thể đi cùng một đường hạ tầng; một projection hiếm gặp lại có thể đi qua constructor hoặc proxy riêng.
+A useful query suite needs to cover both usage frequency and mechanism diversity. Many simple derived query methods may traverse the same infrastructure path; a rarely used projection may traverse its own constructor or proxy.
 
-Nên lấy đầu vào từ các màn hình, API, tác vụ nền và nghiệp vụ ghi đang sử dụng repository. Với mỗi phương thức, ghi rõ kiểu trả về, tham số đại diện, dữ liệu đầu vào và kết quả cần kiểm tra. Những dữ liệu này là thiết kế kiểm thử của dự án, không phải một định dạng bắt buộc của Spring Data.
+Draw inputs from screens, APIs, background jobs, and write workflows using repositories. For each method, document return types, representative parameters, input data, and expected checks. These artifacts are project test design, not a mandatory Spring Data format.
 
-| Nhóm | Ví dụ cần bao phủ | Lý do |
+| Group | Examples to Cover | Reason |
 | --- | --- | --- |
-| CRUD | Tạo mới, đọc lại, cập nhật, xóa | Kiểm tra entity state và persistence |
-| Derived query | Điều kiện kết hợp, khoảng thời gian, tồn tại | Kiểm tra diễn giải thuộc tính và toán tử |
-| Truy vấn khai báo hoặc tùy biến | Truy vấn nghiệp vụ quan trọng | Có thể phụ thuộc parser hoặc provider khác |
-| Pagination | Trang đầu, trang tiếp, trang rỗng | Kiểm tra dữ liệu và metadata phân trang |
-| Projection | DTO, interface, dynamic projection nếu dùng | Kiểm tra hình dạng và cách dựng kết quả |
-| Auditing | Tạo mới, cập nhật, người thực hiện | Kiểm tra callback và metadata kiểm toán |
-| Tích hợp bổ sung | Querydsl, coroutine hoặc reactive nếu dùng | Mỗi đường có cơ chế và lifecycle riêng |
+| CRUD | Create, re-read, update, delete | Verify entity state and persistence |
+| Derived queries | Combined predicates, time ranges, existence checks | Verify property resolution and operators |
+| Declared or custom queries | Critical business queries | May rely on different parsers or providers |
+| Pagination | First page, next page, empty page | Verify content and pagination metadata |
+| Projections | DTO, interface, dynamic projections if used | Verify result shape and construction |
+| Auditing | Creation, update, actor identity | Verify callbacks and audit metadata |
+| Additional integrations | Querydsl, coroutines, or reactive if used | Each path has distinct mechanisms and lifecycles |
 
-Với API chỉ trả một giá trị, cần kiểm tra trường hợp không có bản ghi và trường hợp nhiều bản ghi khi dữ liệu cho phép. Không mặc định rằng `Optional<T>` có nghĩa framework sẽ tự chọn một dòng tùy ý nếu truy vấn trả nhiều kết quả.
+For APIs returning a single value, test both no-record cases and multi-record cases where data permits. Do not assume `Optional<T>` means the framework picks an arbitrary row if a query returns multiple results.
 
-### 4.2. Repository minh họa
+### 4.2. Illustrative Repository
 
-Các kiểu domain và mapping phải được định nghĩa theo module kho dữ liệu của ứng dụng. Phần dưới chỉ mô tả hợp đồng repository; đây không phải cấu hình dùng chung nguyên trạng cho mọi module.
+Domain types and mappings must be defined according to your application's datastore module. The snippet below only describes the repository contract; it is not a universal configuration usable verbatim across all modules.
 
 ```java
 import java.time.Instant;
@@ -162,7 +162,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-DTO minh họa:
+Illustrative DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -176,13 +176,13 @@ public record OrderSummary(
 }
 ```
 
-Tên thành phần của DTO tương ứng thuộc tính domain. Khả năng ánh xạ DTO và chữ ký dynamic projection phải được xác nhận trong module và bộ phiên bản đang dùng. Khai báo generic không khiến mọi kiểu đích trở thành hợp lệ.
+The DTO component names match domain properties. DTO mapping support and the dynamic projection signature must be confirmed in the module and version set in use. Declaring generics does not make every target type valid.
 
-## 5. Viết assertion về kết quả thay vì chỉ kiểm tra không ném lỗi
+## 5. Write Assertions About Outcomes Instead of Only Checking No Error Was Thrown
 
-### 5.1. Kiểm tra phân trang bằng đáp án xác định
+### 5.1. Verify Pagination with Deterministic Answers
 
-Ví dụ JUnit và AssertJ sau giả định repository đã được nối với kho dữ liệu kiểm thử, fixture ở phần trước đã được nạp và không có tác vụ khác sửa dữ liệu. Hàm này có thể được gọi từ bài kiểm tra tích hợp của ứng dụng.
+The following JUnit and AssertJ example assumes the repository is connected to a test datastore, the fixture above is loaded, and no concurrent task modifies the data. This helper can be invoked from an application integration test.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -217,11 +217,11 @@ static void assertPaidOrderPagination(
 }
 ```
 
-Kiểm tra này bảo vệ cả nội dung trang và thông tin tổng số. Nó không yêu cầu provider phải tạo đúng một chuỗi SQL cố định hoặc phải thực hiện một số câu lệnh cố định trong mọi trường hợp. Một module có thể tối ưu việc xác định tổng số khi đã có đủ thông tin từ nội dung trang.
+This check protects both page content and total-count metadata. It does not require a provider to generate one fixed SQL string or execute a fixed number of statements in every situation. A module may optimize total-count determination when page content already provides enough information.
 
-Nếu ứng dụng dùng `Slice`, cần kiểm tra nội dung và `hasNext` theo hợp đồng `Slice`; không yêu cầu tổng số như `Page`. Nếu dùng cơ chế cuộn hoặc keyset pagination, cần kiểm tra vị trí tiếp tục và điều kiện sắp xếp theo API tương ứng, thay vì áp dụng nguyên bài kiểm tra offset pagination.
+If the application uses `Slice`, verify content and `hasNext` under the `Slice` contract; do not require totals like `Page`. If using scrolling or keyset pagination, check continuation positions and sort criteria per the corresponding API instead of applying offset pagination tests verbatim.
 
-### 5.2. Kiểm tra khoảng thời gian và các biên
+### 5.2. Verify Time Ranges and Boundaries
 
 ```java
 import java.time.Instant;
@@ -243,276 +243,276 @@ static void assertPaidOrdersInWindow(
 }
 ```
 
-Ở đây không cam kết thứ tự nên assertion kiểm tra tập phần tử. Giá trị 11:00 phải bị loại vì biên phải là exclusive. Nếu nghiệp vụ dùng ngày theo múi giờ địa phương, cần xác định cách chuyển ngày sang khoảng thời gian trước khi đối chiếu với giá trị lưu trữ.
+No order is guaranteed here, so the assertion checks element membership. The `11:00` value must be excluded because the upper bound is exclusive. If business logic uses dates in a local time zone, specify how dates convert into time intervals before comparing against stored values.
 
-Độ chính xác của timestamp cần phù hợp với kho dữ liệu. Một môi trường lưu microsecond và một môi trường lưu millisecond có thể làm khác biệt khi so sánh tại biên rất nhỏ. Hãy chọn giá trị kiểm tra theo hợp đồng lưu trữ hoặc kiểm tra rõ quy tắc làm tròn, thay vì bỏ qua toàn bộ sai khác thời gian.
+Timestamp precision must align with the datastore. One environment storing microseconds and another storing milliseconds can behave differently when comparing at tiny boundaries. Choose test values matching the storage contract or explicitly verify rounding rules instead of ignoring all timestamp differences.
 
-### 5.3. Kiểm tra số thập phân theo nghĩa nghiệp vụ
+### 5.3. Check Decimals by Business Meaning
 
-Nếu `100.0` và `100.00` có cùng ý nghĩa trong nghiệp vụ, phép so sánh nên dựa trên giá trị số. Nếu scale được dùng để bảo toàn một định dạng hoặc hợp đồng xuất dữ liệu, phải kiểm tra scale riêng.
+If `100.0` and `100.00` mean the same thing in the domain, compare by numeric value. If scale preserves formatting or an export contract, check scale separately.
 
 ```java
 assertThat(summary.total())
         .isEqualByComparingTo("100.00");
 ```
 
-Không chuẩn hóa mọi khác biệt một cách tự động. Việc biến `null` thành 0 để so sánh có thể che mất một regression mapping quan trọng.
+Do not normalize away all differences automatically. Turning `null` into `0` for comparison can hide an important mapping regression.
 
-## 6. CRUD cần được đọc lại từ trạng thái đã lưu
+## 6. CRUD Must Re-Read from Persisted State
 
-### 6.1. `save` không chỉ là phép gán vào bộ nhớ
+### 6.1. `save` Is Not Just an In-Memory Assignment
 
-Một bài kiểm tra ghi cần phân biệt đối tượng đầu vào, đối tượng trả về và dữ liệu thực sự lưu trong kho. Hãy sử dụng đối tượng mà `save` trả về theo hợp đồng của repository; một module có thể trả về đối tượng khác do cơ chế mapping hoặc persistence của nó.
+A write test must distinguish the input object, the returned object, and data actually stored in the datastore. Use the object returned by `save` per the repository contract; a module may return a different instance due to its mapping or persistence mechanism.
 
-Các ca cần xem xét gồm:
+Cases to examine include:
 
-- Tạo mới với ID và version ban đầu đúng mô hình.
-- Tạo mới có ID được gán trước nếu ứng dụng hỗ trợ; kiểm tra cơ chế nhận biết đối tượng mới.
-- Cập nhật một đối tượng hiện hữu và bảo toàn những thuộc tính không cần thay đổi.
-- Xóa rồi đọc lại bằng một đường truy cập phù hợp để xác nhận tác động.
-- Vi phạm ràng buộc nghiệp vụ hoặc ràng buộc dữ liệu và quan sát lỗi ở đúng ranh giới transaction.
+- Inserting with initial ID and version matching the model.
+- Inserting with a pre-assigned ID if supported by the application; verify new-entity detection.
+- Updating an existing object while preserving unrelated properties.
+- Deleting and re-reading through an appropriate access path to confirm the effect.
+- Violating business or data constraints and observing errors at the right transaction boundary.
 
-Không mặc định `save` luôn là insert hoặc luôn là update. Cơ chế xác định đối tượng mới có thể liên quan đến ID, version, `Persistable` hoặc metadata của module. Đây là vùng cần đưa vào kiểm tra nếu ứng dụng có ID tự gán hoặc trạng thái mới tùy biến.
+Do not assume `save` is always an insert or always an update. New-entity detection may involve IDs, versions, `Persistable`, or module metadata. This area needs explicit tests if the application uses assigned IDs or custom new-state detection.
 
-### 6.2. Tránh đọc lại từ cùng một cache rồi tưởng đã kiểm tra persistence
+### 6.2. Avoid Re-Reading from the Same Cache and Thinking Persistence Was Tested
 
-Với JPA, persistence context có thể giữ đối tượng đang quản lý. Sau khi ghi, một lần gọi đọc trong cùng context chưa chắc chứng minh được rằng dữ liệu có thể được tải lại đúng từ database.
+With JPA, the persistence context can hold managed objects. After writing, a read call in the same context does not necessarily prove data can be reloaded cleanly from the database.
 
-Tùy mục tiêu kiểm tra, có thể cần flush, clear hoặc dùng transaction/context mới. Với module khác, dùng cơ chế kiểm tra persistence tương ứng; không sao chép cách xử lý JPA sang MongoDB hay JDBC như một quy tắc chung.
+Depending on the test objective, you may need to flush, clear, or open a new transaction/context. With other modules, use their corresponding persistence verification mechanism; do not copy JPA handling onto MongoDB or JDBC as a universal rule.
 
-Cũng cần chú ý thời điểm lỗi xuất hiện. Lỗi ràng buộc có thể xuất hiện ở thao tác ghi, flush hoặc commit tùy cơ chế. Một bài kiểm tra rollback tự động trước khi đi qua đường cần kiểm tra có thể bỏ sót hành vi mà người dùng gặp khi transaction thực sự hoàn tất.
+Also pay attention to when errors surface. Constraint violations may surface on write, flush, or commit depending on the mechanism. A test that rolls back automatically before passing the checkpoint may miss behavior users encounter when a transaction actually commits.
 
-### 6.3. Kiểm tra optimistic locking bằng hai luồng trạng thái độc lập
+### 6.3. Test Optimistic Locking with Two Independent State Flows
 
-Nếu ứng dụng dùng version để chống ghi đè, một ca kiểm tra có ý nghĩa là:
+If the application uses versions to prevent lost updates, a meaningful test case is:
 
-1. Hai transaction hoặc context độc lập cùng đọc một bản ghi ở cùng version.
-2. Transaction thứ nhất cập nhật và hoàn tất thành công.
-3. Transaction thứ hai cố cập nhật từ trạng thái cũ.
-4. Xác nhận xung đột được báo theo hợp đồng của module và tầng ứng dụng xử lý đúng.
-5. Đọc lại để bảo đảm dữ liệu của lần ghi thắng không bị mất.
+1. Two independent transactions or contexts read the same record at the same version.
+2. The first transaction updates and completes successfully.
+3. The second transaction attempts to update from the stale state.
+4. Confirm conflict reporting per the module's contract and proper handling in the application layer.
+5. Re-read to ensure data from the winning write was not lost.
 
-Đọc hai lần trong cùng một persistence context có thể trả cùng một đối tượng và không mô phỏng được xung đột. Cần kiểm tra cả cơ chế persistence và phản hồi nghiệp vụ, ví dụ API trả lỗi xung đột thay vì ghi đè im lặng.
+Reading twice inside the same persistence context may return the same object and fail to simulate contention. Verify both the persistence mechanism and the business response—for instance, an API returning a conflict error instead of silently overwriting.
 
-## 7. Projection và query tùy biến cần được kiểm tra theo từng đường
+## 7. Projections and Custom Queries Must Be Tested per Path
 
-### 7.1. Đừng chỉ kiểm tra entity rồi suy ra DTO cũng đúng
+### 7.1. Do Not Test Only Entities and Assume DTOs Also Work
 
-Projection có thể dùng constructor, accessor proxy, biểu thức hoặc kết quả truy vấn được viết lại. Một entity đọc đúng chưa chứng minh các cơ chế đó đều đúng sau nâng cấp.
+Projections can use constructors, accessor proxies, expressions, or rewritten query results. Reading entities cleanly does not prove all those mechanisms still work after an upgrade.
 
-Với mỗi projection đang dùng, kiểm tra:
+For each projection in use, verify:
 
-- Kiểu kết quả và các trường quan trọng.
-- Giá trị nullable và hành vi khi không có kết quả.
-- Constructor được chọn đối với DTO có nhiều constructor.
-- Accessor lồng nhau hoặc biểu thức nếu projection có dùng.
-- Phân trang và truy vấn đếm nếu projection được bọc trong `Page`.
+- Result types and key fields.
+- Nullable values and behavior when no results exist.
+- Which constructor is chosen for DTOs with multiple constructors.
+- Nested accessors or expressions if the projection uses them.
+- Pagination and count queries if the projection is wrapped in a `Page`.
 
-Với interface projection, nên gọi các accessor trong bài kiểm tra. Chỉ kiểm tra danh sách không rỗng có thể chưa chạm đến nhánh xử lý xảy ra khi đọc một thuộc tính.
+For interface projections, invoke accessors in the test. Checking only a non-empty list may miss processing branches triggered when reading a property.
 
-Với dynamic projection, gọi riêng từng kiểu đích được ứng dụng cho phép. Một lần chạy với domain type không đại diện cho lần chạy với DTO hoặc interface projection.
+For dynamic projections, call each target type permitted by the application individually. Running with the domain type does not represent running with a DTO or interface projection.
 
-### 7.2. Querydsl và truy vấn khai báo cần dữ liệu đặc trưng
+### 7.2. Querydsl and Declared Queries Need Targeted Data
 
-Nếu ứng dụng dùng Querydsl, cần kiểm tra Q-types được sinh và biên dịch, nhưng đó mới là điều kiện đầu vào. Bài kiểm tra tích hợp vẫn phải thực thi predicate, projection và binding từ request nếu có.
+If the application uses Querydsl, check that Q-types are generated and compiled, yet that is only an input prerequisite. Integration tests must still execute predicates, projections, and request bindings if applicable.
 
-Với query khai báo trực tiếp hoặc custom repository fragment, chú ý:
+For directly declared queries or custom repository fragments, check:
 
-- Binding tham số và converter tương ứng.
-- Sự khác nhau giữa truy vấn lấy nội dung và truy vấn đếm.
-- Join hoặc truy vấn liên quan có thể tạo nhiều dòng cho cùng một đối tượng.
-- Alias và hình dạng kết quả dùng cho projection.
-- Truy vấn sửa dữ liệu và trạng thái của context hoặc cache sau đó.
+- Parameter binding and corresponding converters.
+- Differences between content queries and count queries.
+- Joins or related queries that may produce multiple rows for the same object.
+- Aliases and result shapes used for projections.
+- Modifying queries and subsequent context or cache state.
 
-Không mặc định một phương án đếm hoặc loại bỏ trùng lặp là đúng cho mọi mô hình. Hãy tạo fixture có một đối tượng liên quan đến nhiều dòng để kiểm tra hợp đồng “một đơn hàng xuất hiện một lần” nếu nghiệp vụ yêu cầu như vậy.
+Do not assume a count or deduplication strategy is right for every model. Create fixtures where one object relates to multiple rows to verify contracts like "each order appears once" if required by the business.
 
-## 8. Auditing và converter phải có đầu vào kiểm soát được
+## 8. Auditing and Converters Need Controllable Inputs
 
-### 8.1. Kiểm tra cả tạo mới lẫn cập nhật
+### 8.1. Test Both Creation and Updates
 
-Nếu ứng dụng dùng auditing, cần xác định hợp đồng cụ thể: trường nào được điền khi tạo mới, trường nào đổi khi cập nhật và người thực hiện được lấy từ đâu.
+If the application uses auditing, identify the exact contract: which fields are populated on creation, which change on update, and where the actor comes from.
 
-Để kiểm tra ổn định, nên cung cấp nguồn thời gian và nguồn người dùng xác định được qua cơ chế cấu hình mà ứng dụng đang sử dụng, chẳng hạn `DateTimeProvider` và `AuditorAware` trong những tích hợp thích hợp.
+For deterministic tests, supply deterministic time and user sources through the configuration mechanisms the application uses, such as `DateTimeProvider` and `AuditorAware` in appropriate integrations.
 
-| Thao tác | Kết quả cần đối chiếu theo cấu hình ứng dụng |
+| Operation | Outcome to Verify Against Application Config |
 | --- | --- |
-| Tạo mới | Thông tin tạo được thiết lập, thông tin sửa tuân theo cấu hình auditing |
-| Cập nhật | Thông tin tạo được giữ đúng, thông tin sửa phản ánh lần cập nhật |
-| Không có người dùng | Hành vi phù hợp hợp đồng của auditor và kiểu dữ liệu |
-| Tác vụ nền | Người thực hiện và thời gian theo mô hình của tác vụ nền |
+| Creation | Creation info is set; modification info follows auditing configuration |
+| Update | Creation info stays intact; modification info reflects the update |
+| No active user | Behavior matches the auditor contract and data types |
+| Background job | Actor and timestamp match the background job model |
 
-Không mặc định `lastModified` phải khác `created` khi tạo mới; một cấu hình auditing có thể điền cả hai ở cùng thời điểm. Bài kiểm tra cần bảo vệ cấu hình đã chọn, không áp đặt quy tắc ngầm.
+Do not assume `lastModified` must differ from `created` upon creation; an auditing configuration may populate both with the same timestamp. Tests should protect the chosen configuration rather than imposing implicit rules.
 
-### 8.2. Converter có thể làm khác biệt giữa dữ liệu cũ và mới
+### 8.2. Converters Can Differentiate Legacy Data from New Data
 
-Dữ liệu đã ghi trước nâng cấp cần đọc được nếu đó là cam kết tương thích của ứng dụng. Tạo mới dữ liệu bằng candidate rồi đọc lại chỉ kiểm tra vòng ghi-đọc của chính candidate, chưa bao phủ dữ liệu lịch sử.
+Data written before an upgrade must remain readable if that is part of the application's compatibility commitment. Creating fresh data with the candidate and reading it back only tests the candidate's own write-read cycle, without covering historical data.
 
-Với converter hoặc kiểu giá trị, nên có hai hướng kiểm tra:
+For converters or value types, test in two directions:
 
-1. Đọc các biểu diễn đã tồn tại trong kho trước nâng cấp.
-2. Ghi giá trị bằng candidate rồi đọc lại và xác nhận biểu diễn lưu trữ khi biểu diễn đó thuộc hợp đồng cần bảo vệ.
+1. Read representations already present in the datastore before the upgrade.
+2. Write values with the candidate, read them back, and verify the stored representation when that representation belongs to a protected contract.
 
-Nếu có migration, cần phân biệt lỗi chuyển đổi schema với lỗi mapping repository. Đừng để quá trình nạp fixture vô tình chuyển hết dữ liệu cũ sang định dạng mới trước khi bài kiểm tra tương thích chạy.
+If a migration exists, separate schema conversion errors from repository mapping errors. Do not let fixture loading accidentally convert all legacy data into the new format before compatibility tests run.
 
-## 9. Dùng kho dữ liệu phù hợp với mục tiêu kiểm tra
+## 9. Use a Datastore Appropriate for the Test Goal
 
-Một database nhúng hoặc fake repository hữu ích cho một số loại kiểm tra, nhưng không thay thế được việc kiểm tra ngữ nghĩa của engine triển khai thực tế. Khác biệt có thể xuất hiện ở collation, xử lý `null`, timezone, kiểu JSON, precision, join và index.
+An embedded database or fake repository is useful for certain checks, yet cannot replace testing semantics of the actual deployment engine. Differences can appear in collation, `null` handling, time zones, JSON types, precision, joins, and indexes.
 
-Nếu ứng dụng triển khai trên PostgreSQL, một bài kiểm tra chỉ chạy trên database nhúng không đủ làm bằng chứng về mọi truy vấn PostgreSQL. Tương tự, mô phỏng document store bằng một cấu trúc trong bộ nhớ không kiểm tra được pipeline và converter của máy chủ thật.
+If the application deploys on PostgreSQL, tests running only on an embedded database are insufficient evidence for all PostgreSQL queries. Similarly, simulating a document store with an in-memory structure does not test the real server's pipelines and converters.
 
-Có thể dùng môi trường dữ liệu tạm thời hoặc container kiểm thử để tái lập phiên bản engine. Việc lựa chọn phải phù hợp với module và hạ tầng của dự án. Điều quan trọng là hiểu môi trường đang mô phỏng điều gì, không phải bắt buộc mọi kiểm tra đều chạy cùng một loại môi trường.
+You can use ephemeral data environments or test containers to reproduce the engine version. Choose according to your module and project infrastructure. What matters is knowing what the environment simulates, not forcing every test into the same environment type.
 
-Các giá trị cấu hình cần khớp với mục tiêu gồm:
+Configuration values that must align with the target include:
 
-- Schema và index áp dụng khi chạy ứng dụng.
-- Timezone, collation và locale nếu ảnh hưởng đến truy vấn.
-- Transaction isolation và cơ chế consistency có liên quan.
-- Cấu hình converter, naming và mapping.
+- Schemas and indexes applied when running the application.
+- Time zones, collations, and locales if they affect queries.
+- Transaction isolation and relevant consistency mechanisms.
+- Converter, naming, and mapping configurations.
 
-Một bài kiểm tra có đáp án ổn định vẫn cần kiểm soát việc ghi đồng thời. Nếu dữ liệu thay đổi giữa truy vấn lấy nội dung và truy vấn đếm, khác biệt có thể đến từ ranh giới consistency, không nhất thiết từ dependency mới.
+Even a test with deterministic answers must control concurrent writes. If data changes between the content query and the count query, discrepancies can come from consistency boundaries rather than a new dependency.
 
-## 10. Tách regression chức năng khỏi regression hiệu năng
+## 10. Separate Functional Regressions from Performance Regressions
 
-### 10.1. Kết quả đúng nhưng đường truy cập đắt hơn
+### 10.1. Correct Results via a More Expensive Access Path
 
-Một truy vấn có thể trả cùng dữ liệu sau nâng cấp nhưng phát sinh N+1, dùng index kém hơn hoặc thực hiện truy vấn đếm tốn chi phí. Vì vậy, cần kiểm tra hiệu năng cho những đường quan trọng trên dữ liệu có phân bố phù hợp.
+A query can return the exact same data after an upgrade while introducing N+1 queries, using indexes worse, or running expensive count queries. Therefore, check performance on critical paths using data with realistic distributions.
 
-Các chỉ số nên liên hệ với nhu cầu sử dụng:
+Metrics should tie back to usage requirements:
 
-| Chỉ số | Cách diễn giải |
+| Metric | How to Interpret |
 | --- | --- |
-| Độ trễ theo phân vị | Người dùng hoặc tác vụ nền có còn đáp ứng mục tiêu không? |
-| Số lượt truy cập dữ liệu | Có xuất hiện truy vấn lặp theo số dòng hoặc số quan hệ không? |
-| Số dòng đọc so với số dòng trả | Kế hoạch truy vấn có xử lý quá nhiều dữ liệu không? |
-| CPU, bộ nhớ và allocation | Chi phí mapping, projection hoặc runtime có tăng đáng kể không? |
-| Chi phí truy vấn đếm | `Page` có làm chậm luồng sử dụng cụ thể không? |
+| Percentile latency | Do user or background flows still meet targets? |
+| Data access count | Do repeated queries appear per row or per relationship? |
+| Rows scanned vs. rows returned | Is the query plan processing excessive data? |
+| CPU, memory, and allocations | Did mapping, projection, or runtime overhead rise significantly? |
+| Count query cost | Does `Page` slow down a specific user flow? |
 
-Không đặt một số lượng query duy nhất làm hợp đồng cho mọi repository. Có thể dùng ngân sách truy vấn cho một flow cụ thể khi đã hiểu cache và chiến lược fetch. Một thay đổi hợp lệ ở cơ chế tối ưu count có thể làm số query khác đi mà vẫn cải thiện hành vi.
+Do not turn a single query count into a universal contract for every repository. You can use a query budget for a specific flow once caching and fetch strategies are understood. A valid optimization in count handling may change query counts while improving behavior.
 
-### 10.2. So sánh trong điều kiện kiểm soát được
+### 10.2. Compare Under Controlled Conditions
 
-Dùng cùng dữ liệu, tài nguyên và cấu hình giữa baseline và candidate. Phân biệt lần chạy lạnh với trạng thái đã warm-up, tránh so một phía có cache với một phía chưa có cache.
+Use identical data, resources, and configuration between baseline and candidate. Distinguish cold runs from warmed-up states, avoiding comparing a cached run against an uncached run.
 
-Nên chạy đủ lần để nhận diện nhiễu, nhưng không dùng một phép đo nhanh trên máy đang bận làm kết luận về regression. Khi thấy chênh lệch đáng kể, xem kế hoạch thực thi, số truy vấn và dữ liệu đọc để giải thích nguyên nhân.
+Run enough iterations to spot noise, rather than using a single quick measurement on a busy machine to declare a regression. When significant differences appear, inspect execution plans, query counts, and scanned data to explain the cause.
 
-Tối ưu hóa có thể thay đổi SQL hoặc hình dạng query mà không vi phạm hợp đồng. Vì vậy, snapshot chuỗi SQL thường là công cụ chẩn đoán có chọn lọc, không phải oracle mặc định cho mọi nâng cấp.
+Optimizations may change SQL or query shapes without violating contracts. Hence, SQL string snapshots are usually a selective diagnostic tool, not a default oracle for every upgrade.
 
-## 11. Bổ sung lớp kiểm tra AOT và native nếu sản phẩm sử dụng
+## 11. Add AOT and Native Checks When the Product Uses Them
 
-### 11.1. Kiểm tra theo các chế độ cần triển khai
+### 11.1. Test Across the Deployment Modes Required
 
-Nếu sản phẩm chỉ triển khai JVM thông thường, không cần xem native image như điều kiện bắt buộc chỉ vì chương này đề cập AOT. Nếu sản phẩm triển khai native, tập bằng chứng phải có native executable thực tế.
+If a product deploys only on a standard JVM, do not treat native image as mandatory just because this chapter covers AOT. If the product deploys natively, the evidence suite must include the actual native executable.
 
-| Chế độ | Điều kiểm tra được | Khoảng trống còn lại |
+| Mode | What Can Be Verified | Remaining Gaps |
 | --- | --- | --- |
-| JVM thông thường | Logic và mapping trong cấu hình JVM | Chưa chứng minh metadata và giới hạn native |
-| JVM dùng kết quả AOT, nếu toolchain hỗ trợ | Mã và cấu hình khởi tạo đã sinh | Chưa bao phủ đầy đủ native runtime |
-| Native executable | Các đường repository đã thực thi trên artifact đích | Chưa bao phủ nhánh hoặc cấu hình không được chạy |
+| Standard JVM | Logic and mapping in JVM configuration | Native metadata and limits remain unproven |
+| JVM using AOT output, if toolchain supports | Generated initialization code and configuration | Native runtime constraints not fully covered |
+| Native executable | Repository paths executed on the target artifact | Unexecuted branches or configurations remain uncovered |
 
-Một lần native build thành công hoặc health check trả thành công không thay thế các truy vấn có dữ liệu. Projection thứ hai chỉ được chọn ở một màn hình ít dùng vẫn có thể là nhánh chưa được bao phủ.
+A successful native build or passing health check does not substitute for data-backed queries. A second projection chosen only on a rarely visited screen may still be an uncovered branch.
 
-### 11.2. Các ca nên chạy trên artifact native
+### 11.2. Cases to Run on the Native Artifact
 
-Ưu tiên những đường có cơ chế khác biệt:
+Prioritize paths with distinct mechanisms:
 
-- Mỗi kiểu dynamic projection thực sự được cho phép.
-- DTO constructor, interface projection và accessor lồng nhau nếu dùng.
-- Querydsl hoặc custom repository fragment đang phục vụ nghiệp vụ.
-- Auditing khi ghi, không chỉ truy vấn đọc.
-- Kotlin constructor mapping, nullability và coroutine nếu ứng dụng dùng các cơ chế đó.
-- Phân trang có count và đường sắp xếp đang được công bố.
+- Each genuinely permitted dynamic projection type.
+- DTO constructors, interface projections, and nested accessors if used.
+- Querydsl or custom repository fragments serving business logic.
+- Auditing during writes, not only read queries.
+- Kotlin constructor mapping, nullability, and coroutines if the application uses them.
+- Pagination with counts and published sort paths.
 
-Dùng dữ liệu cũ đã lưu giúp phát hiện lỗi chỉ xuất hiện khi mapper gặp một kiểu hoặc một giá trị chưa được kích hoạt trong dữ liệu rỗng. Dùng đúng cấu hình build AOT giúp tránh nhầm giữa lỗi metadata và khác biệt do tập bean được tạo từ profile khác.
+Using previously persisted legacy data catches errors that surface only when mappers encounter a type or value never triggered by empty data. Using the right AOT build configuration avoids confusing metadata errors with differences caused by a bean set created under a different profile.
 
-Nếu JVM đúng nhưng native lỗi, hãy xác định nhánh, kiểu và thành phần chịu trách nhiệm trước khi thêm runtime hints. Hint không sửa được một query sai hoặc một tích hợp chưa hỗ trợ cơ chế runtime cần thiết.
+If the JVM works while native fails, identify the responsible branch, type, and component before adding runtime hints. Hints do not fix a broken query or an integration that does not yet support the needed runtime mechanism.
 
-## 12. Quy trình so sánh baseline với candidate
+## 12. Process for Comparing Baseline Against Candidate
 
-Một quy trình thực dụng có thể đi theo các bước sau:
+A pragmatic workflow can follow these steps:
 
-1. Xác định phạm vi nâng cấp và tiêu chí chấp nhận cho các flow quan trọng.
-2. Chốt dữ liệu, schema và cấu hình kiểm thử; chuẩn bị các môi trường độc lập khi có ghi dữ liệu.
-3. Chạy baseline để xác nhận fixture và assertion phản ánh đúng hợp đồng hiện tại.
-4. Chạy candidate với cùng đầu vào và thu các kết quả tương ứng.
-5. Phân loại khác biệt theo nghiệp vụ, mapping, transaction, hiệu năng hoặc chế độ runtime.
-6. Điều chỉnh mã hoặc cấu hình theo thay đổi đã hiểu, rồi chạy lại những đường bị ảnh hưởng.
-7. Kết luận riêng phần đã có bằng chứng và phần chưa được bao phủ.
+1. Define upgrade scope and acceptance criteria for critical flows.
+2. Lock down data, schemas, and test configurations; prepare isolated environments when writes occur.
+3. Run the baseline to confirm fixtures and assertions accurately reflect the current contract.
+4. Run the candidate with the same inputs and collect corresponding outputs.
+5. Classify differences across business logic, mapping, transactions, performance, or runtime modes.
+6. Adjust code or configuration based on understood changes, then re-run affected paths.
+7. Document separately what is backed by evidence and what remains uncovered.
 
-Không chạy baseline và candidate ghi nối tiếp lên cùng dữ liệu đã bị biến đổi rồi so sánh như hai phép thử tương đương. Cần khôi phục dữ liệu đầu vào hoặc dùng các bản sao độc lập. Với ID tự sinh, xác định cách đối chiếu bằng khóa nghiệp vụ thay vì mặc định hai lượt chạy phải sinh cùng ID.
+Do not run baseline and candidate writes sequentially against the same mutated data and compare them as equivalent tests. Restore input data or use independent copies. With generated IDs, define comparison using business keys instead of assuming two runs must produce identical IDs.
 
-### 12.1. Baseline không phải chân lý cho mọi trường hợp
+### 12.1. The Baseline Is Not Always Ground Truth
 
-Nếu baseline đang có lỗi, việc candidate khác baseline có thể là một cải thiện. Ngược lại, nếu cả hai đều sai theo yêu cầu nghiệp vụ, phép so sánh ngang bằng sẽ không phát hiện được.
+If the baseline had a bug, the candidate differing from baseline may be an improvement. Conversely, if both fail business requirements, parity comparison will not catch it.
 
-Nên kết hợp ba loại bằng chứng:
+Combine three kinds of evidence:
 
-- Kết quả mong đợi được xác định từ yêu cầu và fixture.
-- Hành vi baseline đã được ghi nhận.
-- Thay đổi được chủ động chấp nhận theo phạm vi nâng cấp.
+- Expected outcomes derived from requirements and fixtures.
+- Recorded baseline behavior.
+- Changes intentionally accepted under the upgrade scope.
 
-Ví dụ, một bản nâng cấp sửa cách diễn giải biên truy vấn có thể làm một ca cũ thay đổi. Cần xác nhận hợp đồng đúng rồi cập nhật bài kiểm tra có giải thích. Không cập nhật hàng loạt kết quả mong đợi chỉ vì candidate trả về kết quả mới.
+For example, an upgrade fixing how query boundaries are interpreted may alter an older test case. Confirm the right contract, then update the test with an explanation. Do not batch-update expected outputs merely because the candidate returns new values.
 
-### 12.2. Mẫu phân loại khác biệt
+### 12.2. Difference Classification Template
 
-| Quan sát | Câu hỏi cần trả lời | Hướng xử lý |
+| Observation | Question to Answer | Resolution Direction |
 | --- | --- | --- |
-| Khác tập ID | Điều kiện truy vấn, converter hay dữ liệu đã thay đổi? | Thu hẹp query và kiểm tra giá trị tại biên |
-| Cùng tập ID, khác thứ tự | Hợp đồng có thứ tự toàn phần không? | Bổ sung khóa phụ nếu nghiệp vụ cần ổn định |
-| Nội dung đúng, tổng số sai | Query count có cùng ngữ nghĩa lọc và loại trùng không? | Kiểm tra đường count và fixture có quan hệ nhiều dòng |
-| DTO lỗi, entity đúng | Constructor, alias hoặc proxy nào khác? | Kiểm tra riêng projection bị lỗi |
-| Ghi thành công nhưng đọc lại sai | Cache, converter, commit hay schema gây khác biệt? | Đọc từ context độc lập và quan sát giá trị lưu |
-| JVM đúng, native sai | Nhánh nào thiếu hỗ trợ hoặc metadata? | Kiểm tra artifact và cơ chế AOT cụ thể |
-| Kết quả đúng, độ trễ tăng | Tăng round-trip, đổi kế hoạch hay nhiễu đo? | Đo lại có kiểm soát và xem execution plan |
+| Different ID set | Did query conditions, converters, or data change? | Narrow the query and inspect boundary values |
+| Same ID set, different order | Does the contract guarantee total ordering? | Add a tiebreaker key if business needs determinism |
+| Content right, total wrong | Do the count query and data query share filter and deduplication semantics? | Check count path and fixtures with multi-row joins |
+| DTO fails, entity succeeds | Which constructor, alias, or proxy differs? | Test the failing projection in isolation |
+| Write succeeds yet re-read is wrong | Did cache, converter, commit, or schema cause the difference? | Read from an independent context and inspect stored values |
+| JVM works, native fails | Which branch lacks support or metadata? | Inspect the specific artifact and AOT mechanism |
+| Results right, latency increased | More round trips, plan change, or measurement noise? | Re-measure under control and check execution plans |
 
-## 13. Nâng cấp dependency và migration dữ liệu là hai trục khác nhau
+## 13. Dependency Upgrades and Data Migrations Are Two Separate Axes
 
-Có những đợt nâng cấp chỉ đổi thư viện, không đổi schema. Cũng có đợt cần migration schema hoặc dữ liệu. Hai loại thay đổi này cần được kiểm tra riêng khi có thể.
+Some upgrades change only libraries without altering schemas. Others require schema or data migrations. Separate these two kinds of changes in testing whenever possible.
 
-Nếu có migration, một chuỗi kiểm tra hữu ích là:
+When a migration exists, a helpful verification chain is:
 
 ```text
-Dữ liệu và schema hiện tại
-    -> bản sao dành cho kiểm thử
-    -> migration theo quy trình dự kiến
-    -> ứng dụng candidate
-    -> đọc dữ liệu lịch sử
-    -> ghi dữ liệu mới
-    -> đọc lại và chạy truy vấn nghiệp vụ
+Current data and schema
+    -> test copy
+    -> migration per planned procedure
+    -> candidate application
+    -> read historical data
+    -> write new data
+    -> re-read and run business queries
 ```
 
-Không chỉ kiểm tra database tạo mới từ đầu. Một schema sạch có thể hoạt động trong khi dữ liệu lâu năm thiếu giá trị mà mapper mới đang giả định là bắt buộc.
+Do not test only a freshly created database from scratch. A clean schema can succeed while long-lived data lacks values that a new mapper assumes are required.
 
-Nếu kế hoạch triển khai có chạy đồng thời hai phiên bản ứng dụng, cần kiểm tra tổ hợp đọc-ghi phù hợp với giai đoạn chuyển tiếp. Khả năng quay về phiên bản cũ cũng phụ thuộc schema và biểu diễn dữ liệu đã ghi; đổi lại dependency không tự đảo ngược migration.
+If the rollout plan runs two application versions concurrently, test read-write combinations matching the transition window. Rollback safety also depends on schemas and representations already written; reverting dependencies does not automatically reverse a migration.
 
-Độ sâu của phần kiểm tra này nên tương ứng với cách triển khai thực tế. Một ứng dụng không có giai đoạn chạy song song không cần giả định mọi tổ hợp đều là yêu cầu bắt buộc.
+The depth of this testing should correspond to actual deployment strategy. An application with no concurrent rollout phase does not need to treat every theoretical combination as mandatory.
 
-## 14. Tiêu chí chấp nhận phải gắn với phạm vi đã kiểm tra
+## 14. Acceptance Criteria Must Be Tied to Verified Scope
 
-Một quyết định nâng cấp có căn cứ thường dựa trên các điều kiện sau:
+A well-founded upgrade decision typically rests on these conditions:
 
-- Các hợp đồng repository quan trọng đã vượt kiểm tra bằng dữ liệu có đáp án xác định.
-- Dữ liệu lịch sử và các dạng giá trị ứng dụng thực sự lưu vẫn đọc được theo cam kết tương thích.
-- Các flow ghi, transaction và auditing đã được kiểm tra ở ranh giới phù hợp.
-- Pagination, projection và truy vấn tùy biến có bằng chứng riêng thay vì được suy ra từ CRUD cơ bản.
-- Hiệu năng của đường quan trọng nằm trong ngưỡng đã xác định hoặc có thay đổi được chấp nhận rõ ràng.
-- Các chế độ JVM, AOT hoặc native cần triển khai đã được kiểm tra tương ứng.
-- Mọi khác biệt còn lại có giải thích và người phụ trách biết ảnh hưởng của chúng.
+- Critical repository contracts passed tests using data with deterministic answers.
+- Historical data and stored value shapes actually persisted remain readable per compatibility commitments.
+- Write flows, transactions, and auditing were tested at appropriate boundaries.
+- Pagination, projections, and custom queries have dedicated evidence instead of being inferred from basic CRUD.
+- Critical-path performance stays within defined thresholds or exhibits clearly accepted changes.
+- Required JVM, AOT, or native deployment modes were tested correspondingly.
+- Any remaining differences are explained and owners understand their impact.
 
-Ví dụ, kết luận có thể là: “Candidate giữ đúng tập kết quả và thứ tự của các API danh sách, đọc được dữ liệu lịch sử và vượt kiểm tra projection trên native; chưa đánh giá tác vụ xuất báo cáo vì nó sử dụng một query riêng chưa nằm trong đợt này.” Cách ghi này thể hiện đúng mức bằng chứng và giúp xác định phần còn thiếu trước khi triển khai nếu báo cáo nằm trong phạm vi bắt buộc.
+For instance, a conclusion might state: "Candidate preserves result sets and ordering of list APIs, reads historical data, and passes projection checks on native; report export was not evaluated because it uses a separate query excluded from this wave." This phrasing states the exact evidence level and identifies gaps before release if reporting is mandatory.
 
-Không nên kết luận “nâng cấp an toàn” chỉ từ việc context khởi động, unit test dùng mock repository vượt kiểm tra hoặc một vài API trả HTTP 200. Những dấu hiệu đó có giá trị trong phạm vi hẹp nhưng chưa chứng minh ngữ nghĩa truy cập dữ liệu.
+Do not conclude "upgrade is safe" solely because the context boots, unit tests with mocked repositories pass, or a few APIs return HTTP 200. Those signals have value within narrow bounds yet do not prove data access semantics.
 
-## 15. Những lỗi thường gặp khi thiết kế bài kiểm tra nâng cấp
+## 15. Common Mistakes When Designing Upgrade Tests
 
-1. **Chỉ dùng bảng rỗng.** Không kích hoạt mapping, projection và các biên dữ liệu; cần fixture có kết quả thực.
-2. **Tự tạo lại toàn bộ dữ liệu bằng candidate.** Bỏ sót khả năng đọc dữ liệu lịch sử; cần giữ đầu vào từ định dạng cũ khi nó thuộc cam kết tương thích.
-3. **So thứ tự của một truy vấn không có sort.** Dễ báo regression giả; chỉ so thứ tự khi hợp đồng có thứ tự xác định.
-4. **Kiểm tra `Page` chỉ bằng số phần tử trong trang.** Có thể bỏ qua tổng số sai, thiếu dòng hoặc lặp dòng giữa các trang.
-5. **Đọc lại từ cùng context sau ghi.** Có thể chỉ nhìn thấy trạng thái trong bộ nhớ; cần kiểm tra persistence theo cơ chế module.
-6. **Dùng mock làm bằng chứng tích hợp.** Mock không thực thi parser, mapper, driver hoặc query engine.
-7. **Thay cả môi trường và dependency mà không ghi nhận.** Khó giải thích khác biệt; cần biết biến nào đã đổi.
-8. **Chỉ kiểm tra native startup.** Chưa chạy các nhánh repository và kiểu projection được người dùng sử dụng.
-9. **Cập nhật expected result để làm bài kiểm tra xanh.** Có thể hợp thức hóa lỗi; phải hiểu thay đổi trước khi chấp nhận.
-10. **Khóa chặt mọi chuỗi SQL.** Dễ báo lỗi cho tối ưu hóa hợp lệ; ưu tiên hợp đồng kết quả và ngân sách hiệu năng có ý nghĩa.
+1. **Using only empty tables.** Fails to trigger mapping, projections, and data boundaries; use fixtures yielding real results.
+2. **Recreating all test data with the candidate.** Misses historical data readability; keep inputs in legacy formats when compatibility is promised.
+3. **Comparing ordering of an unsorted query.** Easily produces false regressions; assert ordering only when the contract defines an order.
+4. **Checking `Page` only by element count on the page.** Can miss wrong totals, missing rows, or duplicates across pages.
+5. **Re-reading from the same context after writing.** May only observe in-memory state; verify persistence according to the module's mechanism.
+6. **Using mocks as integration proof.** Mocks do not execute parsers, mappers, drivers, or query engines.
+7. **Changing both environment and dependencies without tracking.** Hard to explain differences; know which variables changed.
+8. **Testing only native startup.** Leaves user-facing repository branches and projection types unexecuted.
+9. **Updating expected results just to make tests green.** Can legitimize bugs; understand changes before accepting them.
+10. **Locking down exact SQL strings everywhere.** Easily breaks valid optimizations; prefer outcome contracts and meaningful performance budgets.
 
-Kiểm thử nâng cấp Spring Data có giá trị khi nó nối được dependency với dữ liệu, truy vấn và hành vi mà ứng dụng cam kết. Hãy dùng fixture nhỏ để có đáp án chính xác, dữ liệu đại diện để quan sát thực tế, và artifact triển khai để kiểm tra những cơ chế chỉ xuất hiện trong môi trường đích.
+Spring Data upgrade testing delivers value when it connects dependencies to the data, queries, and behaviors the application promises. Use small fixtures for exact answers, representative data to observe reality, and deployment artifacts to verify mechanisms that appear only in the target environment.

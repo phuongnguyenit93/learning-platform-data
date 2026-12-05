@@ -1,39 +1,39 @@
-# Độ phân biệt giá trị, kích thước kết quả và chi phí truy vấn
+# Value Distinctiveness, Result Size, and Query Cost
 
-## 1. Vì sao một chỉ mục có thể tồn tại nhưng truy vấn vẫn chậm?
+## 1. Why Can an Index Exist Yet Queries Still Be Slow?
 
-Khi học **Spring Data Cassandra**, chúng ta thường bắt đầu với `@Table`, `@PrimaryKey`, repository, `CassandraTemplate` và truy vấn CQL theo partition key. Sau đó, yêu cầu nghiệp vụ mới xuất hiện: *“Tìm tất cả đơn hàng có trạng thái PAID”*, *“Tìm đơn theo mã tham chiếu bên ngoài”*, hoặc *“Hiển thị 20 đơn mới nhất của một trạng thái”*. Một phản ứng quen thuộc là thêm index lên cột cần lọc.
+When learning **Spring Data Cassandra**, we usually start with `@Table`, `@PrimaryKey`, repositories, `CassandraTemplate`, and CQL queries by partition key. Later, new business requirements arrive: *"Find all orders with status PAID"*, *"Look up an order by external reference code"*, or *"Display the 20 newest orders for a given status"*. A familiar reaction is to add an index on the filtered column.
 
-Nhưng **có chỉ mục** không đồng nghĩa **đọc ít dữ liệu**, và **trả ít kết quả** không đồng nghĩa **xử lý ít dữ liệu**. Độ trễ trong Apache Cassandra còn phụ thuộc vào số partition cần liên hệ, độ phổ biến của giá trị, số hàng phù hợp, lượng byte cần đọc, tombstone, replica, mức nhất quán, paging và tải hệ thống.
+However, **having an index** does not mean **reading little data**, and **returning few results** does not mean **processing little data**. Latency in Apache Cassandra also depends on the number of partitions contacted, value prevalence, matching row counts, bytes read, tombstones, replicas, consistency level, paging, and overall cluster load.
 
-Ba câu hỏi phải được trả lời riêng:
+Three questions must be answered separately:
 
-1. **Độ phân biệt giá trị (cardinality):** cột có bao nhiêu giá trị *khác nhau*?
-2. **Mức độ chọn lọc (selectivity):** một điều kiện cụ thể khớp bao nhiêu hàng so với tổng dữ liệu liên quan?
-3. **Chi phí truy vấn:** để có kết quả ấy, cluster phải làm bao nhiêu công việc — tìm index, đọc partition, lọc, truyền mạng, giải mã, phân trang và hòa giải dữ liệu từ replica?
+1. **Value distinctiveness (cardinality):** how many *distinct* values does the column have?
+2. **Selectivity:** how many rows match a specific condition relative to the relevant dataset?
+3. **Query cost:** to produce those results, how much work must the cluster perform—index lookups, partition reads, filtering, network transfer, decoding, paging, and replica reconciliation?
 
 ```mermaid
 flowchart TD
-    A["API yêu cầu 20 đơn PAID"] --> B["WHERE status = 'PAID'"]
-    B --> C["Cardinality của status"]
-    B --> D["Tỷ lệ hàng khớp PAID"]
-    B --> E["Partition và index phải truy cập"]
-    C --> F["Chi phí thực tế"]
+    A["API requests 20 PAID orders"] --> B["WHERE status = 'PAID'"]
+    B --> C["Cardinality of status"]
+    B --> D["Ratio of rows matching PAID"]
+    B --> E["Partitions and indexes to access"]
+    C --> F["Actual cost"]
     D --> F
     E --> F
     F --> G["p95/p99 latency, CPU, I/O, network"]
     B --> H["LIMIT 20"]
-    H -. "Giới hạn kết quả, không bảo đảm đọc rẻ" .-> F
+    H -. "Caps returned rows, does not guarantee cheap reads" .-> F
 ```
 
-**Điều cần nhớ:** Spring Data Cassandra không tự chuyển một câu CQL khó thành truy vấn hiệu quả. Repository `@Query`, `CassandraTemplate` và Java Driver đều chịu cùng những ràng buộc của Cassandra. Vì thế phải thiết kế đường truy cập dựa trên truy vấn, sau đó mới cân nhắc index là phần mở rộng phù hợp hay không.
+**Remember:** Spring Data Cassandra does not automatically transform a difficult CQL query into an efficient one. Repository `@Query`, `CassandraTemplate`, and the Java Driver are all subject to the exact same Cassandra constraints. Therefore, design access paths around queries first, and only then consider whether an index is an appropriate extension.
 
-## 2. Ví dụ nền tảng: bảng theo ID và các kiểu điều kiện
+## 2. Baseline Example: ID-Based Table and Condition Types
 
-Giả sử ứng dụng có bảng tra cứu đơn hàng theo ID:
+Suppose an application has a table to look up orders by ID:
 
 ```sql
--- Ví dụ thực hành local một node.
+-- Single-node local practice example.
 CREATE KEYSPACE IF NOT EXISTS shop_demo
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS shop_demo.orders_by_id (
 );
 ```
 
-`order_id` là **partition key**, đồng thời là toàn bộ primary key. Truy vấn sau có đường định vị trực tiếp:
+`order_id` is the **partition key**, and also the entire primary key. The following query has a direct routing path:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -59,10 +59,10 @@ FROM shop_demo.orders_by_id
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Ngược lại, những truy vấn sau **không tự nhiên có đường truy cập phù hợp** chỉ nhờ bảng `orders_by_id`:
+Conversely, the following queries **do not naturally have a suitable access path** on `orders_by_id` alone:
 
 ```sql
--- Không tự hợp lệ/hiệu quả nếu không có index hoặc mô hình đọc phù hợp:
+-- Not naturally valid/efficient without an index or suitable read model:
 SELECT order_id, status
 FROM shop_demo.orders_by_id
 WHERE status = 'PAID';
@@ -72,78 +72,78 @@ FROM shop_demo.orders_by_id
 WHERE external_ref = 'PAY-2026-000123';
 ```
 
-**Không dùng `ALLOW FILTERING` làm giải pháp mặc định.** Nó có thể cho phép Cassandra thực hiện một số truy vấn lọc rộng, nhưng không tự thêm đường định vị dữ liệu. Với bảng lớn, số hàng phải xem xét có thể tăng rất nhanh. Nếu endpoint thường xuyên đọc theo `status` hoặc `external_ref`, cần quyết định rõ giữa index và **bảng đọc theo truy vấn**.
+**Do not use `ALLOW FILTERING` as a default solution.** It may allow Cassandra to execute certain broad-filtering queries, but it does not add a data-locating path. On large tables, the number of rows inspected can grow rapidly. If an endpoint frequently reads by `status` or `external_ref`, make an explicit choice between an index and a **query-driven read table**.
 
-## 3. Cardinality: số giá trị khác nhau không phải số hàng
+## 3. Cardinality: Distinct Values Are Not Row Counts
 
-**Cardinality của một cột** là số giá trị phân biệt trong tập dữ liệu đang xét. Ví dụ một bảng có 20 triệu đơn:
+**Cardinality of a column** is the number of distinct values in the dataset under consideration. For example, in a table of 20 million orders:
 
-| Cột | Số giá trị phân biệt giả định | Nhận xét |
+| Column | Assumed Distinct Values | Assessment |
 | --- | ---: | --- |
-| `status` | 4 | **Cardinality thấp**: `PENDING`, `PAID`, `SHIPPED`, `CANCELLED` |
-| `region_code` | 30 | Thấp so với số hàng |
-| `customer_id` | 500.000 | Tương đối cao nhưng khách có thể không phân bố đều |
-| `external_ref` | 19.000.000 | Rất cao, gần như mỗi đơn một mã |
-| `order_id` | 20.000.000 | Rất cao, mỗi hàng một khóa |
+| `status` | 4 | **Low cardinality**: `PENDING`, `PAID`, `SHIPPED`, `CANCELLED` |
+| `region_code` | 30 | Low relative to row count |
+| `customer_id` | 500,000 | Relatively high, though customers may be unevenly distributed |
+| `external_ref` | 19,000,000 | Very high, almost one code per order |
+| `order_id` | 20,000,000 | Very high, one key per row |
 
-Các con số chỉ để phân tích; không phải dữ liệu đo từ một hệ thống thực.
+These numbers are for analysis only, not measurements from a live system.
 
-**Cardinality thấp không có nghĩa index luôn vô dụng.** Nó có nghĩa một giá trị đơn lẻ có thể tương ứng với nhiều hàng, nhưng *mức độ tập trung cụ thể* còn phụ thuộc vào phân bố. Ví dụ `status` có bốn giá trị, nhưng `PAID` chiếm 90% còn `CANCELLED` chỉ 0,1%: hai truy vấn trên cùng index có thể có hành vi khác nhau đáng kể.
+**Low cardinality does not mean an index is always useless.** It means a single value can correspond to many rows, yet the *actual concentration* still depends on distribution. For instance, `status` has four values, where `PAID` takes 90% and `CANCELLED` takes only 0.1%: two queries on the exact same index can behave markedly differently.
 
-**Cardinality cao không đồng nghĩa truy vấn nhanh.** Tìm một `external_ref` gần như duy nhất nghe có vẻ rất chọn lọc, nhưng nếu index phải liên hệ nhiều node và duy trì một lượng lớn mục index, chi phí vận hành có thể lớn hơn một bảng lookup theo khóa.
+**High cardinality does not guarantee fast queries.** Looking up a nearly unique `external_ref` sounds very selective, but if the index must contact many nodes and maintain a vast number of index entries, operational costs can exceed those of a key-based lookup table.
 
-### 3.1. Cardinality của tập dữ liệu nào?
+### 3.1. Cardinality of Which Dataset?
 
-Luôn nói rõ phạm vi:
+Always specify the scope:
 
-- **Toàn bảng:** có bao nhiêu giá trị `status` trong tất cả đơn?
-- **Trong một tenant:** có bao nhiêu trạng thái hoặc khách?
-- **Trong một partition/day bucket:** có bao nhiêu giá trị `event_type`?
-- **Theo thời gian:** tuần gần đây có khác dữ liệu lịch sử không?
+- **Table-wide:** how many `status` values exist across all orders?
+- **Within a tenant:** how many statuses or customers exist?
+- **Within a partition/day bucket:** how many `event_type` values exist?
+- **Over time:** does the recent week differ from historical data?
 
-Một trường có cardinality toàn bảng lớn vẫn có thể rất ít giá trị trong một partition cụ thể. Ngược lại, một partition nóng có thể chứa rất nhiều hàng của **cùng một giá trị ít phân biệt**.
+A field with high table-wide cardinality can still have very few values in a particular partition. Conversely, a hot partition can hold huge numbers of rows sharing **a single low-distinctiveness value**.
 
-### 3.2. Không chỉ đếm giá trị distinct
+### 3.2. Do Not Merely Count Distinct Values
 
-Cardinality không phản ánh **độ lệch phân bố**. Với 20 triệu đơn và 4 trạng thái, phép chia đều cho kết quả trung bình 5 triệu đơn/trạng thái. Nhưng thực tế có thể là:
+Cardinality does not reflect **distribution skew**. With 20 million orders and 4 statuses, even division gives an average of 5 million orders per status. In reality, it might be:
 
-| `status` | Số hàng giả định | Tỷ lệ |
+| `status` | Assumed Rows | Ratio |
 | --- | ---: | ---: |
-| `PAID` | 12.000.000 | 60% |
-| `SHIPPED` | 5.000.000 | 25% |
-| `CANCELLED` | 2.000.000 | 10% |
-| `PENDING` | 1.000.000 | 5% |
-| **Tổng** | **20.000.000** | **100%** |
+| `PAID` | 12,000,000 | 60% |
+| `SHIPPED` | 5,000,000 | 25% |
+| `CANCELLED` | 2,000,000 | 10% |
+| `PENDING` | 1,000,000 | 5% |
+| **Total** | **20,000,000** | **100%** |
 
-`status` vẫn có cardinality là **4**, nhưng truy vấn `status = 'PAID'` có phạm vi phù hợp tiềm năng lớn gấp 12 lần truy vấn `status = 'PENDING'`. Khi đánh giá một index, nên kiểm tra **tần suất từng giá trị**, không chỉ số lượng giá trị distinct.
+`status` still has cardinality **4**, yet querying `status = 'PAID'` has a potential match scope 12 times larger than querying `status = 'PENDING'`. When evaluating an index, check **per-value frequency**, not just distinct count.
 
-## 4. Selectivity: một điều kiện khớp bao nhiêu hàng?
+## 4. Selectivity: How Many Rows Does a Condition Match?
 
-Để tránh nhập nhằng thuật ngữ *selectivity* (một số tài liệu dùng quy ước càng chọn lọc thì selectivity càng cao), ở bài này định nghĩa rõ:
+To avoid ambiguity in the term *selectivity* (some sources treat higher selectivity as more selective), this lesson defines it explicitly:
 
 ```text
-N = tổng số hàng của tập dữ liệu đang xét
-M = số hàng khớp điều kiện
+N = total number of rows in the dataset under consideration
+M = number of rows matching the condition
 match_ratio = M / N
 ```
 
-- `match_ratio` **nhỏ**: điều kiện **chọn lọc cao**, ví dụ một external ID gần như duy nhất.
-- `match_ratio` **lớn**: điều kiện **chọn lọc thấp**, ví dụ `status = 'PAID'` khớp phần lớn đơn.
+- **Small** `match_ratio`: **high selectivity**, such as a nearly unique external ID.
+- **Large** `match_ratio`: **low selectivity**, such as `status = 'PAID'` matching most orders.
 
-Với bảng giả định 20 triệu hàng:
+For the hypothetical 20-million-row table:
 
-| Điều kiện | Hàng phù hợp giả định | `M / N` | Đánh giá |
+| Condition | Assumed Matching Rows | `M / N` | Assessment |
 | --- | ---: | ---: | --- |
-| `order_id = ?` | 1 | 0,000005% | Rất chọn lọc và **có partition key trực tiếp** |
-| `external_ref = ?` | 1 | 0,000005% | Rất chọn lọc, nhưng vẫn cần đường tra cứu |
-| `status = 'PENDING'` | 1.000.000 | 5% | Kém chọn lọc hơn |
-| `status = 'PAID'` | 12.000.000 | 60% | Chọn lọc rất thấp |
+| `order_id = ?` | 1 | 0.000005% | Highly selective and **has a direct partition key** |
+| `external_ref = ?` | 1 | 0.000005% | Highly selective, but still needs a lookup path |
+| `status = 'PENDING'` | 1,000,000 | 5% | Less selective |
+| `status = 'PAID'` | 12,000,000 | 60% | Very low selectivity |
 
-Từ đây, một index trên `external_ref` **có thể** hữu ích với một truy vấn trả rất ít kết quả; một index trên `status` phục vụ truy vấn `PAID` có thể phải quản lý tập khóa phù hợp rất lớn. Nhưng quyết định cuối cùng phải xét **loại index, cách dữ liệu phân phối, kết hợp điều kiện và workload thật**.
+From this, an index on `external_ref` **might** be useful for a query returning very few results, whereas an index on `status` serving `PAID` queries may have to manage a massive matching key set. Still, the final decision must weigh **index type, data distribution, combined predicates, and real workload**.
 
-### 4.1. Selectivity sau khi biết partition key
+### 4.1. Selectivity After Knowing the Partition Key
 
-Xét bảng:
+Consider the table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_demo.orders_by_customer_day (
@@ -157,73 +157,73 @@ CREATE TABLE IF NOT EXISTS shop_demo.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Nếu request cung cấp **đầy đủ** `(customer_id, day_bucket)`, Cassandra có thể định vị một partition. Trong phạm vi này, dù status chỉ có vài giá trị thì query đã tránh được tìm kiếm toàn bảng.
+If a request supplies the **full** `(customer_id, day_bucket)`, Cassandra can locate a single partition. Within this scope, even though `status` has only a few values, the query has already avoided a full-table scan.
 
-Tuy nhiên, `status` vẫn là **cột thường**: không thể tùy ý thêm `AND status = 'PAID'` rồi kỳ vọng CQL hợp lệ hoặc rẻ. Muốn lọc kết hợp theo status và customer/day thường xuyên, cần thiết kế thêm read model hoặc chọn chỉ mục được hỗ trợ với hiệu quả đo được.
+However, `status` is still a **regular column**: you cannot arbitrarily append `AND status = 'PAID'` and expect CQL to be valid or cheap. To filter frequently by status alongside customer/day, you need an additional read model or a supported index with measured efficiency.
 
-**Chọn lọc của một giá trị và khả năng định vị partition là hai vấn đề khác nhau.** Đây là lý do bảng được thiết kế theo truy vấn thường có lợi thế đối với các API có khóa truy cập rõ ràng.
+**Selectivity of a value and the ability to locate a partition are two distinct issues.** That is why query-driven tables usually hold an advantage for APIs with clear access keys.
 
-## 5. Kích thước kết quả không đồng nghĩa chi phí đọc
+## 5. Result Size Does Not Equal Read Cost
 
-Câu hỏi hay gặp: *“API chỉ cần 20 hàng, thêm `LIMIT 20` là đủ nhanh không?”* Câu trả lời là **không chắc**.
+A frequent question: *"The API only needs 20 rows—is adding `LIMIT 20` fast enough?"* The answer is **not necessarily**.
 
-Hãy phân biệt:
+Distinguish between:
 
-1. **Số hàng trả về** cho client (`rows returned`).
-2. **Số mục index hoặc ứng viên phải tìm/kiểm tra** trước khi có kết quả.
-3. **Số partition/replica cần liên hệ** để có kết quả.
-4. **Số byte và cột phải đọc**, gồm cả các cột lớn/collections.
-5. **Số tombstone hoặc bản dữ liệu hết hạn** ảnh hưởng quá trình đọc.
-6. **Số page/round trip**, concurrency và lượng dữ liệu trung gian.
+1. **Rows returned** to the client.
+2. **Index entries or candidates inspected** before producing results.
+3. **Partitions/replicas contacted** to obtain results.
+4. **Bytes and columns read**, including large columns/collections.
+5. **Tombstones or expired records** affecting read traversal.
+6. **Pages/round trips**, concurrency, and intermediate data volume.
 
 ```mermaid
 flowchart LR
-    A["Điều kiện WHERE"] --> B["Định vị partition / index"]
-    B --> C["Duyệt ứng viên & dữ liệu sống"]
-    C --> D["Áp giới hạn / paging"]
-    D --> E["20 hàng cho client"]
+    A["WHERE condition"] --> B["Locate partition / index"]
+    B --> C["Scan candidates & live data"]
+    C --> D["Apply limit / paging"]
+    D --> E["20 rows to client"]
     B -.-> F["CPU, I/O, network, coordinator"]
     C -.-> F
     D -.-> F
 ```
 
-`LIMIT 20` **giới hạn số hàng của kết quả CQL**, không cam kết Cassandra chỉ xử lý 20 hàng vật lý. Một index tốt có thể dừng sớm khi tìm đủ ứng viên; một điều kiện lọc nghèo nàn, nhiều tombstone hoặc các hàng phân tán có thể cần công việc lớn hơn nhiều. Không khẳng định hệ thống phải quét toàn bộ 12 triệu hàng để trả 20 kết quả; cũng không khẳng định nó chỉ chạm đúng 20 hàng.
+`LIMIT 20` **caps the number of rows in the CQL result**, without promising Cassandra only processes 20 physical rows. A good index may stop early once enough candidates are found; a poor filter condition, heavy tombstones, or widely scattered rows can require far more work. Do not assume the system scans all 12 million rows to return 20 results; nor should you assume it touches only 20 rows.
 
-### 5.1. Chi phí theo số byte, không chỉ số hàng
+### 5.1. Cost by Byte Volume, Not Just Row Count
 
-Hai truy vấn cùng trả 20 hàng có thể khác xa:
+Two queries returning 20 rows can differ dramatically:
 
 ```sql
--- Chỉ lấy cột cần cho danh sách.
+-- Fetch only columns needed for the list view.
 SELECT order_id, status, created_at
 FROM shop_demo.orders_by_id
 WHERE order_id = ?;
 
--- Nếu dùng SELECT *, có thể tải cả payload lớn hoặc collections.
+-- Using SELECT * may load large payloads or collections.
 SELECT *
 FROM shop_demo.orders_by_id
 WHERE order_id = ?;
 ```
 
-Với lookup theo ID, hai câu đều truy cập partition tương ứng, nhưng `SELECT *` có thể trả nhiều byte hơn. Trong một danh sách, projection chỉ lấy ID/trạng thái/thời gian thường giúp giảm network và Java mapping. **Projection không sửa được chi phí fan-out** nếu điều kiện WHERE vẫn bắt cluster tìm trong nhiều partition.
+With an ID lookup, both statements hit the same partition, yet `SELECT *` can transfer far more bytes. In a list view, projecting only ID/status/timestamp reduces network transfer and Java mapping overhead. **Projection does not fix fan-out cost**, however, if the `WHERE` clause still forces the cluster to search across many partitions.
 
-### 5.2. Không có sắp xếp toàn cục chỉ vì có index
+### 5.2. No Global Sorting Merely Because an Index Exists
 
-Index trên `status` không làm cho câu *“20 đơn PAID mới nhất trong cả hệ thống”* tự nhiên có thứ tự toàn cục theo `created_at`. Cassandra cho phép `ORDER BY` theo clustering order trong các phạm vi truy vấn được hỗ trợ; không nên suy ra có thể `ORDER BY created_at DESC` tùy ý trên một tập hàng trải nhiều partition.
+An index on `status` does not automatically give *"the 20 newest PAID orders system-wide"* a global order by `created_at`. Cassandra permits `ORDER BY` along clustering order within supported query scopes; do not assume you can arbitrarily run `ORDER BY created_at DESC` across rows spanning many partitions.
 
-Muốn xem danh sách theo thời gian, hãy thiết kế **partition và clustering columns** phục vụ thứ tự mong muốn, rồi giới hạn thời gian/shard của API.
+To view chronologically ordered lists, design **partition and clustering columns** to serve the desired order, then bound the API's time window/shard.
 
-## 6. Chỉ mục thứ cấp truyền thống (2i): có đường tìm nhưng không phải miễn phí
+## 6. Traditional Secondary Index (2i): A Lookup Path, Not Free
 
-Một secondary index kiểu truyền thống có thể được tạo, nếu phiên bản server đang dùng hỗ trợ cú pháp tương ứng:
+A traditional secondary index can be created if your server version supports the syntax:
 
 ```sql
--- Minh họa một secondary index truyền thống, không phải khuyến nghị mặc định.
+-- Illustrates a traditional secondary index, not a default recommendation.
 CREATE INDEX IF NOT EXISTS orders_status_2i
 ON shop_demo.orders_by_id (status);
 ```
 
-Sau khi index được xây dựng xong, Cassandra có thể chấp nhận truy vấn theo `status` mà bảng gốc không có partition key trong WHERE:
+Once the index finishes building, Cassandra can accept a query on `status` even though the base table's partition key is absent from `WHERE`:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -232,65 +232,65 @@ WHERE status = 'PAID'
 LIMIT 20;
 ```
 
-**Điều cần hiểu:** index cho phép thêm một đường tìm kiếm; nó không biến `status` thành partition key của bảng gốc, và không bảo đảm chi phí giống lookup `WHERE order_id = ?`. Các truy vấn trên index có thể liên quan nhiều node/partition tùy phân bố và cơ chế index.
+**Important to understand:** the index adds a search path; it does not turn `status` into the base table's partition key, nor does it guarantee cost comparable to `WHERE order_id = ?`. Indexed queries may touch multiple nodes/partitions depending on distribution and index mechanics.
 
-### 6.1. Những yếu tố làm 2i khó vận hành
+### 6.1. Factors Making 2i Hard to Operate
 
-- **Giá trị phổ biến:** `PAID` chứa hàng triệu đơn có thể tạo khối lượng mục index/kết quả phù hợp lớn.
-- **Dữ liệu phân tán:** không có một partition khóa nghiệp vụ để giới hạn tập đọc; có thể cần fan-out hoặc thêm công việc coordinator.
-- **Cập nhật giá trị được index:** đổi `PENDING → PAID` làm phát sinh công việc duy trì index, có thể tạo tombstone/index-entry lifecycle.
-- **Xóa và TTL:** việc ghi, hết hạn và xóa ảnh hưởng dữ liệu index, compaction và số lượng tombstone.
-- **Dữ liệu lớn:** xây index trên bảng đã có rất nhiều hàng cần tài nguyên và thời gian; phải quan sát trạng thái build trước khi chuyển traffic.
-- **Độ lệch dữ liệu:** cùng một index có thể chạy khác nhau giữa `status='PAID'` và `status='PENDING'`.
+- **Common values:** `PAID` spanning millions of orders can create huge volumes of index entries and matching candidates.
+- **Distributed data:** there is no business-key partition bounding the read set; fan-out or extra coordinator work may occur.
+- **Updates to indexed values:** changing `PENDING -> PAID` triggers index maintenance work and can generate tombstone/index-entry lifecycle overhead.
+- **Deletes and TTLs:** writes, expirations, and deletes affect index data, compaction, and tombstone counts.
+- **Large datasets:** building an index on a table already holding massive rows takes resources and time; monitor build completion before shifting traffic.
+- **Data skew:** the same index can perform differently for `status='PAID'` versus `status='PENDING'`.
 
-Không kết luận “2i luôn tệ” hoặc “index có sẵn nên không cần thiết kế bảng”. Việc sử dụng hợp lý phụ thuộc phiên bản Cassandra, phân bố dữ liệu, khối lượng update, độ trễ chấp nhận được và sự hiện diện của partition key trong truy vấn.
+Do not conclude "2i is always bad" or "indexes exist so table design is unnecessary." Proper usage depends on Cassandra version, data distribution, update volume, acceptable latency, and whether the partition key is present in queries.
 
-## 7. SAI: Storage-Attached Index và phạm vi áp dụng
+## 7. SAI: Storage-Attached Index and Scope of Applicability
 
-Với các môi trường hỗ trợ **Storage-Attached Index (SAI)** — chẳng hạn **Apache Cassandra 5.x** — có thể dùng một cơ chế index được tích hợp với định dạng lưu trữ và tối ưu hơn cho một số workload tìm kiếm theo cột. SAI có cách duy trì và tra cứu khác **legacy 2i**, vì vậy không đánh đồng hai loại chỉ mục khi đánh giá hiệu năng.
+In environments supporting **Storage-Attached Index (SAI)**—such as **Apache Cassandra 5.x**—you can use an indexing mechanism integrated with the storage format and better optimized for certain column-search workloads. SAI maintains and queries indexes differently from **legacy 2i**, so do not equate the two when evaluating performance.
 
-Ví dụ cú pháp tham khảo cho môi trường hỗ trợ SAI:
+Reference syntax example for environments supporting SAI:
 
 ```sql
--- Phương án thử nghiệm THAY THẾ 2i ở phần trước, không tạo cả hai chỉ
--- mục cùng mục đích trong một bài đo mà không kiểm soát biến thử nghiệm.
+-- Alternative experiment REPLACING 2i above; do not create both indexes
+-- for the same purpose in a single benchmark without isolating test variables.
 CREATE CUSTOM INDEX IF NOT EXISTS orders_status_sai
 ON shop_demo.orders_by_id (status)
 USING 'StorageAttachedIndex';
 ```
 
-**Phụ thuộc phiên bản và bản phân phối:** khả năng hỗ trợ SAI, cú pháp tạo index, các toán tử, cách kết hợp nhiều điều kiện, giới hạn collection và các tùy chọn vận hành cần đối chiếu tài liệu của **đúng Cassandra distribution/version đang chạy**. Không giả định mọi cụm Cassandra 3.x/4.x hoặc mọi bản triển khai tương thích CQL đều có SAI mặc định.
+**Version and distribution dependent:** SAI support, index creation syntax, operators, multi-condition combinations, collection limits, and operational options must be verified against documentation for **your exact Cassandra distribution and version**. Do not assume every Cassandra 3.x/4.x cluster or CQL-compatible deployment includes SAI by default.
 
-### 7.1. SAI giúp gì?
+### 7.1. What Does SAI Help With?
 
-Trong những use case phù hợp, SAI có thể cải thiện khả năng tìm kiếm theo cột so với kiểu secondary index cũ, hỗ trợ một số điều kiện có độ chọn lọc tốt và tránh phải tự thiết kế bảng phụ cho **mọi** bộ lọc đơn lẻ.
+In fitting use cases, SAI can improve column-search capabilities over older secondary indexes, support certain well-selective conditions, and avoid designing a separate auxiliary table for **every** individual filter.
 
-Nhưng SAI **không**:
+However, SAI **does not**:
 
-- Tự tạo một global sorted index cho mọi trường/tổ hợp `ORDER BY`.
-- Biến một điều kiện rất phổ biến thành truy vấn chỉ đọc vài byte.
-- Thay thế giới hạn partition, thiết kế bucket hoặc phân trang hợp lý.
-- Tự tạo transaction xuyên các bảng read model.
-- Bảo đảm mọi tổ hợp `AND`, range và collection query đều được hỗ trợ trên mọi phiên bản.
+- Automatically create a global sorted index for arbitrary fields or `ORDER BY` combinations.
+- Turn a very common condition into a query reading only a few bytes.
+- Replace partition sizing, bucketing design, or sensible pagination.
+- Automatically provide transactions across read model tables.
+- Guarantee every combination of `AND`, range, and collection query works across every version.
 
-### 7.2. 2i, SAI và bảng theo truy vấn
+### 7.2. 2i, SAI, and Query-Driven Tables
 
-| Lựa chọn | Điểm mạnh | Chi phí và giới hạn chính |
+| Option | Strengths | Key Costs and Limits |
 | --- | --- | --- |
-| **Lookup theo primary key** | Đường đọc rõ, định vị partition | Cần có đầy đủ key phù hợp với schema |
-| **Legacy 2i** | Thêm khả năng tìm theo một số cột không thuộc key | Fan-out, cập nhật/xóa index, hành vi phụ thuộc cardinality và phân bố |
-| **SAI (khi có hỗ trợ)** | Khả năng tìm theo cột linh hoạt hơn trong nhiều workload | Tăng chi phí ghi/lưu trữ, giới hạn kiểu query và phiên bản, không thay thế data modeling |
-| **Bảng đọc chuyên biệt** | Chủ động partition/clustering theo endpoint, dễ kiểm soát thứ tự và paging | Ghi nhân bản, đồng bộ dữ liệu, backfill, vận hành nhiều bảng |
+| **Primary-key lookup** | Clear read path, direct partition routing | Requires providing full schema-aligned keys |
+| **Legacy 2i** | Adds lookup ability for some non-key columns | Fan-out, index updates/deletes, behavior tied to cardinality and skew |
+| **SAI (where supported)** | More flexible column searches across many workloads | Higher write/storage cost, query/version limits, does not replace modeling |
+| **Dedicated read table** | Explicit partition/clustering per endpoint, controllable sort and paging | Duplicate writes, data syncing, backfills, operating multiple tables |
 
-Quyết định nên dựa trên **workload cụ thể**: mức độ chọn lọc, số hàng phù hợp, lượng dữ liệu trả, tần suất đọc/ghi, cập nhật các cột được index, latency SLO và chi phí duy trì.
+Base your decision on the **specific workload**: selectivity, matching row count, bytes returned, read/write ratio, update frequency of indexed columns, latency SLOs, and maintenance cost.
 
-## 8. Thiết kế bảng theo truy vấn để tránh index trên giá trị phổ biến
+## 8. Query-Driven Table Design to Avoid Indexing Common Values
 
-Giả sử yêu cầu thực tế là:
+Suppose the actual requirement is:
 
-> Hiển thị các đơn **PAID mới nhất trong một ngày**, tối đa 20 dòng, có thể tiếp tục xem những trang sau.
+> Show the **newest PAID orders for a single day**, up to 20 rows, with support for loading subsequent pages.
 
-Index trên `status` không tự tạo thứ tự `created_at DESC` toàn cụm. Ta có thể dùng một read model riêng:
+An index on `status` does not produce a cluster-wide `created_at DESC` ordering. We can introduce a dedicated read model:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_demo.orders_by_status_day (
@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS shop_demo.orders_by_status_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT order_id, created_at, customer_id, total_amount
@@ -314,13 +314,13 @@ WHERE status = 'PAID'
 LIMIT 20;
 ```
 
-Câu query biết **đầy đủ partition key** là `(status, day_bucket)` và đọc theo clustering `created_at DESC`. So với index chỉ theo status trên toàn bảng, phạm vi đã được thu hẹp vào **một status trong một ngày**.
+The query knows the **full partition key** `(status, day_bucket)` and reads along `created_at DESC` clustering order. Compared to a table-wide status index, the scope is narrowed to **one status on one day**.
 
-Tuy nhiên, chính status `PAID` là **cardinality thấp**. Nếu cả hệ thống có hàng triệu đơn PAID mỗi ngày, partition `(PAID, 2026-11-25)` có thể quá lớn và bị ghi nóng. Bảng được thiết kế theo truy vấn **cũng phải kiểm soát kích thước partition**, không tự nhiên luôn hiệu quả.
+Still, `status` itself has **low cardinality**. If the entire system processes millions of PAID orders per day, partition `(PAID, 2026-11-25)` can grow huge and hot on writes. Query-driven tables **must still bound partition size**—they are not automatically efficient in every case.
 
-### 8.1. Thêm shard khi một status/ngày quá lớn
+### 8.1. Adding Shards When a Status/Day Is Too Large
 
-Một biến thể dành cho workload lớn:
+A variant for high-volume workloads:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_demo.orders_by_status_day_shard (
@@ -335,9 +335,9 @@ CREATE TABLE IF NOT EXISTS shop_demo.orders_by_status_day_shard (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Tầng service tính `shard` ổn định, ví dụ một giá trị trong khoảng `0..7` được dẫn xuất từ `order_id` bằng hàm hash được chuẩn hóa trong toàn bộ ứng dụng. Số shard cần được chọn theo **tốc độ ghi, kích thước partition và giới hạn fan-out**, không lấy 8 làm hằng số tối ưu cho mọi hệ thống.
+The service layer computes a deterministic `shard`, e.g., a value in `0..7` derived from `order_id` using a hash function standardized across the application. The shard count must be chosen based on **write rate, partition size, and fan-out limits**, rather than treating 8 as a universal constant for every system.
 
-Query trên một shard:
+Querying a single shard:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -348,9 +348,9 @@ WHERE status = 'PAID'
 LIMIT 20;
 ```
 
-Để hiển thị **20 đơn PAID mới nhất của cả ngày**, service phải đọc nhiều shard (có giới hạn concurrency), **merge theo `(created_at DESC, order_id ASC)`** rồi chọn 20 kết quả. Không có cơ chế để Cassandra tự sắp xếp toàn cục các partition chỉ vì tất cả cùng có clustering order.
+To show the **20 newest PAID orders for the entire day**, the service must query multiple shards (with bounded concurrency), **merge by `(created_at DESC, order_id ASC)`**, and take the top 20 results. Cassandra has no mechanism to globally sort across partitions merely because they share a clustering order.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -361,14 +361,14 @@ flowchart TD
     C --> F["Merge + sort + top 20"]
     D --> F
     E --> F
-    F --> G["Response và cursor đa shard"]
+    F --> G["Response and multi-shard cursor"]
 ```
 
-Ưu điểm là phân bố tải và giới hạn partition tốt hơn; chi phí là nhiều truy vấn mỗi request và cursor/phân trang phức tạp hơn. Phải đo cả **chi phí đọc lẫn ghi**, không chỉ số lượng phần tử trên trang.
+The advantage is better load distribution and partition-size bounding; the cost is multiple queries per request and more complex cursors/pagination. You must measure both **read and write costs**, not just items per page.
 
-### 8.2. Đường tra cứu theo `external_ref`
+### 8.2. Lookup Path by `external_ref`
 
-Với mã tham chiếu gần như duy nhất:
+For a nearly unique reference code:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_demo.order_id_by_external_ref (
@@ -381,15 +381,15 @@ FROM shop_demo.order_id_by_external_ref
 WHERE external_ref = 'PAY-2026-000123';
 ```
 
-Sau đó ứng dụng đọc `orders_by_id` theo `order_id`, hoặc lưu các trường cần thiết vào read model để tránh lượt lookup thứ hai. Đây là **bảng tra cứu theo khóa**, cho phép độ trễ và số partition dự đoán tốt hơn khi workload chủ yếu tìm chính xác một external ID.
+The application then reads `orders_by_id` by `order_id`, or stores needed fields in the read model to skip the second lookup. This is a **key-based lookup table**, offering much more predictable latency and partition count when the workload primarily looks up an exact external ID.
 
-Nhưng sự tồn tại của bảng lookup **không tự bảo đảm uniqueness nghiệp vụ xuyên mọi hệ thống**. Nếu cần chỉ định một external reference cho đúng một order một cách có điều kiện cạnh tranh, phải thiết kế ghi idempotent/LWT và quy trình đồng bộ tương ứng.
+However, the existence of a lookup table **does not automatically enforce business uniqueness across all systems**. If you must bind one external reference to exactly one order under concurrent contention, design idempotent/LWT writes and corresponding synchronization workflows.
 
-## 9. Spring Data Cassandra có thay đổi quyết định chọn index không?
+## 9. Does Spring Data Cassandra Change Index Decisions?
 
-Không. Một interface repository có thể biểu diễn CQL có index nhưng vẫn chịu chi phí Cassandra.
+No. A repository interface can express indexed CQL while still paying Cassandra's underlying costs.
 
-Ví dụ entity đơn giản:
+Simple entity example:
 
 ```java
 import java.math.BigDecimal;
@@ -418,11 +418,11 @@ public class OrderById {
     protected OrderById() {
     }
 
-    // Bổ sung constructor/getters để triển khai thực tế.
+    // Add constructors/getters for actual deployment.
 }
 ```
 
-Khai báo repository có truy vấn theo index, **chỉ để minh họa** khi index tương ứng đã tồn tại và đã sẵn sàng:
+Repository declaration with an indexed query, **purely illustrative** when the corresponding index already exists and is ready:
 
 ```java
 import java.util.List;
@@ -443,9 +443,9 @@ public interface OrderByIdRepository
 }
 ```
 
-`?0`, `?1` là bind parameters; điều này giúp tránh nội suy literal và query-shape explosion. Nhưng **`findSomeByIndexedStatus("PAID", 20)` không có nghĩa “20 đơn PAID mới nhất”**, không bảo đảm index hữu ích cho một tập matching rất lớn, và không trả lời bài toán phân trang theo thời gian. Khi cần semantics “mới nhất”, hãy dùng bảng có clustering order và giới hạn partition rõ ràng như phần trước.
+`?0`, `?1` are bind parameters, avoiding literal interpolation and query-shape explosion. Still, **`findSomeByIndexedStatus("PAID", 20)` does not mean "20 newest PAID orders"**, does not guarantee the index works well for a huge match set, and does not solve chronological pagination. When "newest" semantics are needed, use a table with clustering order and clear partition bounds as shown earlier.
 
-Đối với bảng `orders_by_status_day_shard`, service hoặc persistence adapter có thể dùng prepared CQL:
+For `orders_by_status_day_shard`, a service or persistence adapter can use prepared CQL:
 
 ```java
 import java.time.LocalDate;
@@ -471,31 +471,31 @@ public final class OrderStatusShardReader {
 
     public void readPage(String status, LocalDate day, int shard, int limit) {
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit không hợp lệ");
+            throw new IllegalArgumentException("Invalid limit");
         }
         if (shard < 0 || shard >= 8) {
-            throw new IllegalArgumentException("shard không hợp lệ");
+            throw new IllegalArgumentException("Invalid shard");
         }
 
         var statement = readShard.bind(status, day, shard, limit)
             .setPageSize(Math.min(limit, 50));
 
         var resultSet = session.execute(statement);
-        // Chuyển Row thành DTO và quản lý paging state theo API thực tế.
-        // Không đưa ResultSet trực tiếp cho HTTP controller.
+        // Map Rows to DTOs and manage paging state per actual API design.
+        // Do not pass ResultSet directly to HTTP controllers.
     }
 }
 ```
 
-Ví dụ cho thấy một request biết đủ **partition key**; không hề cần index phụ. Trong production, không hardcode số shard ở nhiều nơi: đưa quy tắc shard thành cấu hình hoặc hợp đồng versioned, và kiểm thử migration khi số shard thay đổi.
+This example shows a request knowing the full **partition key**; no secondary index is needed at all. In production, do not hardcode the shard count in multiple places: make the sharding rule a configuration or versioned contract, and test migrations whenever shard counts change.
 
-`CassandraTemplate` và `CqlTemplate` cũng không vượt qua giới hạn CQL: cùng một câu `WHERE status = ?` trên bảng không có đường truy cập phù hợp vẫn có vấn đề tương tự. Chọn công cụ để biểu đạt/mapping query, **không dùng việc đổi API để chữa data model**.
+`CassandraTemplate` and `CqlTemplate` do not bypass CQL limits either: the same `WHERE status = ?` on a table without a proper access path hits the same issues. Pick tools to express and map queries; **never try to fix a data model by switching APIs**.
 
-## 10. Paging, COUNT và các kết quả lớn
+## 10. Paging, COUNT, and Large Results
 
-### 10.1. `LIMIT` không thay page size
+### 10.1. `LIMIT` Does Not Replace Page Size
 
-Ví dụ CQL:
+CQL example:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -504,91 +504,91 @@ WHERE status = 'PAID' AND day_bucket = '2026-11-25'
 LIMIT 200;
 ```
 
-Nếu driver đặt page size 50, một truy vấn có thể phải lấy nhiều page để duyệt đến 200 hàng. Với synchronous `ResultSet`, việc duyệt hết bằng vòng lặp có thể tự kích hoạt lấy thêm page; **không coi `setPageSize(50)` là hợp đồng trả đúng 50 hàng trong HTTP response**.
+If the driver sets a page size of 50, a single query may fetch multiple pages to traverse up to 200 rows. With a synchronous `ResultSet`, iterating through all rows can automatically trigger fetching subsequent pages; **do not treat `setPageSize(50)` as a contract returning exactly 50 rows in an HTTP response**.
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `LIMIT` | Giới hạn tổng số hàng trả về của câu query |
-| Driver page size | Kích thước page mục tiêu của cơ chế fetch |
-| Paging state | Trạng thái tiếp tục **cùng query và tham số tương ứng** |
+| `LIMIT` | Caps total rows returned by the query |
+| Driver page size | Target page size for the fetch mechanism |
+| Paging state | Continuation token for **the exact same query and parameters** |
 
-Đối với API danh sách lớn, nên trả cursor opaque, ràng buộc với tenant/status/day/shard/filter và phiên bản truy vấn. Không dùng paging state như một offset chung cho mọi phân vùng hoặc cơ chế phân quyền. Phân trang theo các shard cần **trạng thái nhiều partition** do service quản lý.
+For large listing APIs, return an opaque cursor bound to tenant/status/day/shard/filters and query version. Do not use paging state as a generic offset across partitions or as an authorization boundary. Paginating across shards requires **multi-partition state** managed by the service.
 
-### 10.2. Kích thước kết quả và tổng số kết quả khác nhau
+### 10.2. Result Size vs. Total Result Count
 
-Một trang chỉ có 20 đơn không cho biết tổng cộng có bao nhiêu đơn PAID. `COUNT(*)` trên nhiều partition hoặc một index predicate lớn có thể rất tốn kém; nó không tự được tối ưu thành một thao tác rẻ như trên một số cơ sở dữ liệu quan hệ.
+One page of 20 orders does not tell you how many PAID orders exist in total. `COUNT(*)` across many partitions or a broad index predicate can be very expensive; it is not automatically optimized into a cheap metadata lookup like in some relational databases.
 
-Nếu UI cần `totalCount`, cân nhắc:
+If the UI asks for `totalCount`, consider:
 
-- Chỉ hiển thị **có trang tiếp theo** thay vì tổng số trang.
-- Dùng số liệu tổng hợp đã được duy trì riêng nếu nghiệp vụ chấp nhận độ trễ/độ lệch.
-- Thiết kế pipeline thống kê riêng cho báo cáo lớn.
-- Tránh quét toàn bảng chỉ để cung cấp một con số trang trí trong API.
+- Showing only **whether a next page exists** instead of total page count.
+- Using separately maintained aggregate metrics if business rules tolerate lag/approximation.
+- Building a dedicated analytics pipeline for large reports.
+- Avoiding full-table scans just to render a decorative count in an API.
 
-### 10.3. Kết quả lớn cần giới hạn phạm vi trước
+### 10.3. Large Results Must Be Bounded Up Front
 
-Một endpoint `GET /orders?status=PAID` không giới hạn ngày hoặc tenant có thể tương ứng hàng triệu đơn. Index giúp tìm ứng viên, nhưng **không làm giảm nhu cầu nghiệp vụ đòi đọc hàng triệu hàng**. Nên yêu cầu cửa sổ thời gian, tenant hoặc một bộ lọc chính được hỗ trợ; hạn chế `LIMIT`/page size và lập kế hoạch export/analytics riêng nếu cần toàn bộ lịch sử.
+An endpoint `GET /orders?status=PAID` without a date or tenant bound can correspond to millions of orders. An index helps locate candidates, **not reduce a business demand to read millions of rows**. Require a time window, tenant, or primary supported filter; cap `LIMIT`/page size and plan separate export/analytics jobs if full history is required.
 
-## 11. Ghi, xóa và TTL làm thay đổi chi phí index
+## 11. Writes, Deletes, and TTLs Alter Index Cost
 
-Index không chỉ tăng chi phí đọc; nó còn ảnh hưởng **đường ghi**:
+Indexes do not just increase read cost; they also affect the **write path**:
 
 ```text
-Đơn mới: INSERT status = PENDING
-  -> ghi dữ liệu bảng gốc
-  -> duy trì thông tin index tương ứng
+New order: INSERT status = PENDING
+  -> write base table data
+  -> maintain corresponding index state
 
-Thanh toán: UPDATE status = PAID
-  -> ghi giá trị mới
-  -> xử lý index entry cho PENDING / PAID
+Payment: UPDATE status = PAID
+  -> write new value
+  -> update index entries for PENDING / PAID
 
-Hết TTL hoặc DELETE
-  -> dữ liệu không còn hiệu lực
-  -> tombstone / compaction / cập nhật trạng thái index theo cơ chế server
+TTL expiry or DELETE
+  -> data becomes invalid
+  -> tombstones / compaction / server-side index state updates
 ```
 
-Chi tiết implementation khác nhau giữa 2i và SAI, nhưng **write amplification, storage overhead và thời gian duy trì index** đều là yếu tố cần đo. Một index trên cột trạng thái thay đổi rất thường xuyên có thể tốn hơn index trên cột ít cập nhật.
+Implementation details differ between 2i and SAI, yet **write amplification, storage overhead, and index maintenance time** must all be measured. An index on a frequently changing status column can cost more than an index on a rarely updated column.
 
-Cũng phải nhớ tính chất **upsert** của Cassandra: `INSERT` và `UPDATE` có thể ghi đè giá trị theo primary key. Một cột `external_ref` thay đổi phải đồng bộ bảng tra cứu cũ/mới nếu dùng mô hình lookup riêng. Nếu update nhiều read models, service phải thiết kế **idempotency, retry, reconciliation và kỳ vọng eventual consistency**; không có annotation Spring nào tự biến các bảng Cassandra thành một transaction quan hệ.
+Also keep Cassandra's **upsert** behavior in mind: `INSERT` and `UPDATE` can overwrite values by primary key. Changing `external_ref` must synchronize old/new lookup table entries if a separate lookup model is used. When updating multiple read models, the service must design **idempotency, retries, reconciliation, and eventual consistency expectations**; no Spring annotation automatically turns multiple Cassandra tables into a relational transaction.
 
-## 12. Đo thực tế trước khi quyết định index
+## 12. Measure in Practice Before Committing to an Index
 
-Thay vì tranh luận *“SAI hay bảng phụ nhanh hơn?”* theo cảm giác, hãy đo trên dữ liệu và workload đại diện.
+Rather than debating *"Is SAI or an auxiliary table faster?"* by intuition, measure on representative data and workloads.
 
-### 12.1. Chuẩn bị tập thử nghiệm
+### 12.1. Preparing the Test Dataset
 
-Ít nhất có các nhóm:
+Include at least these categories:
 
-1. **Độ phân biệt thấp:** `status` có vài giá trị, với phân bố lệch như `PAID` 60%.
-2. **Độ phân biệt cao:** `external_ref` gần như duy nhất.
-3. **Hot key:** một tenant/khách hoặc một bucket được truy cập và cập nhật nhiều.
-4. **Dữ liệu có TTL và nhiều xóa:** để thấy ảnh hưởng tombstones.
-5. **Hàng rộng/hàng hẹp:** `SELECT *` so với projection những cột cần.
-6. **Bảng nhỏ và bảng lớn:** index đủ tốt khi dữ liệu nhỏ chưa chắc đáp ứng SLO ở quy mô tương lai.
+1. **Low distinctiveness:** `status` with a few values and skewed distribution such as 60% `PAID`.
+2. **High distinctiveness:** nearly unique `external_ref`.
+3. **Hot keys:** a tenant/customer or bucket heavily read and updated.
+4. **Data with TTLs and frequent deletes:** to expose tombstone impact.
+5. **Wide vs. narrow rows:** `SELECT *` compared to projecting needed columns.
+6. **Small vs. large tables:** an index that performs fine on small data may fail SLAs at future scale.
 
-So sánh tối thiểu ba phương án cho từng endpoint: **truy vấn theo primary key**, **index được hỗ trợ trên phiên bản đang chạy**, và **read model chuyên biệt** nếu use case đủ quan trọng.
+Compare at least three approaches per endpoint: **primary-key query**, **index supported on the running version**, and **dedicated read model** if the use case warrants it.
 
-### 12.2. Những số liệu cần theo dõi
+### 12.2. Metrics to Monitor
 
-| Chỉ số | Cho biết điều gì |
+| Metric | What It Reveals |
 | --- | --- |
-| p50/p95/p99 latency mỗi loại query | Độ trễ thông thường và tail latency |
-| Rows returned và bytes returned | Quy mô kết quả thực chuyển về client |
-| Số partition/node tham gia, fan-out | Chi phí phân tán không thể suy từ LIMIT |
-| CPU, memory, disk I/O, network trên replica/coordinator | Tài nguyên để tìm và trả kết quả |
-| Read/write throughput, latency ghi | Chi phí duy trì index và read model |
-| Tombstone scans/compaction pressure | Tác động của DELETE/TTL/cột thay đổi |
-| Query timeouts, retries, overload | Độ ổn định khi tải tăng |
-| Dung lượng index và thời gian build | Chi phí lưu trữ/triển khai index |
-| Hot partitions, partition size | Có nên thêm bucket/shard không |
+| p50/p95/p99 latency per query type | Typical latency and tail latency |
+| Rows returned and bytes returned | Actual result size sent to the client |
+| Partitions/nodes contacted, fan-out | Distributed cost that cannot be inferred from LIMIT |
+| CPU, memory, disk I/O, network on replicas/coordinators | Resources spent finding and returning results |
+| Read/write throughput, write latency | Cost of maintaining indexes and read models |
+| Tombstone scans/compaction pressure | Impact of DELETEs/TTLs/mutated columns |
+| Query timeouts, retries, overload | Stability under rising load |
+| Index disk size and build time | Storage and deployment cost of the index |
+| Hot partitions, partition size | Whether more bucketing or sharding is needed |
 
-Không phải mọi metric đều có cùng tên trong mọi Cassandra distribution, Java Driver hoặc hệ quan sát. Nên đối chiếu metrics/driver API của **phiên bản đang sử dụng** thay vì giả định một metric cụ thể luôn sẵn có.
+Not every metric carries the same name across all Cassandra distributions, Java Driver versions, or observability stacks. Check the metrics/driver API of **the version in use** instead of assuming a specific metric name is always present.
 
-### 12.3. CQL tracing và kiểm thử
+### 12.3. CQL Tracing and Testing
 
-Trong `cqlsh` có thể bật tracing khi thử một truy vấn hẹp:
+In `cqlsh`, you can enable tracing when testing a narrow query:
 
 ```sql
 TRACING ON;
@@ -600,79 +600,79 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111;
 TRACING OFF;
 ```
 
-`TRACING ON/OFF` là lệnh điều khiển của **cqlsh**; trace có overhead và không nên bật tràn lan cho toàn bộ production workload. Tracing giúp xem một phần đường đi của truy vấn; không thay thế benchmark p95/p99 dưới concurrency thực tế. Không suy ra Apache Cassandra có câu `EXPLAIN` giống các RDBMS rồi dựa vào nó để phán đoán query plan.
+`TRACING ON/OFF` are **cqlsh** control commands; tracing adds overhead and should not be enabled broadly across production workloads. Tracing reveals part of a query's execution path; it does not replace p95/p99 benchmarks under real concurrency. Do not assume Apache Cassandra has an RDBMS-style `EXPLAIN` command to inspect query plans.
 
-### 12.4. Thí nghiệm có kiểm soát
+### 12.4. Controlled Experiment
 
-1. **Baseline:** chạy query theo ID, query theo status (chỉ khi cú pháp hợp lệ), ghi nhận latency và lỗi.
-2. **Index thử nghiệm:** trên môi trường có dữ liệu đại diện, tạo index phù hợp (2i *hoặc* SAI), chờ hoàn tất xây dựng, đo query theo giá trị phổ biến và hiếm.
-3. **Đo write overhead:** cập nhật `status` nhiều lần, xóa/TTL và quan sát write p99 cùng compaction/index size.
-4. **Read model:** tạo bảng theo status/day hoặc status/day/shard; backfill với tốc độ có kiểm soát, đo read latency và write amplification.
-5. **Đánh giá nhiều mức tải:** so sánh concurrency, tỷ lệ read/write, số tenant, kích thước dataset, kết quả lớn/nhỏ.
-6. **Chọn theo SLO và tổng chi phí:** không chỉ nhìn một truy vấn chạy nhanh trong môi trường local RF=1.
+1. **Baseline:** run ID-based queries and status queries (only where syntax is valid), recording latency and errors.
+2. **Experimental index:** on an environment with representative data, create the appropriate index (2i *or* SAI), wait for index build completion, and measure queries for both common and rare values.
+3. **Measure write overhead:** update `status` repeatedly, run deletes/TTLs, and observe write p99 alongside compaction/index size.
+4. **Read model:** create a status/day or status/day/shard table; backfill at a controlled rate, and measure read latency and write amplification.
+5. **Evaluate across load levels:** compare concurrency, read/write ratios, tenant counts, dataset sizes, and large/small result sets.
+6. **Choose by SLO and total cost:** do not rely solely on one fast query in a local RF=1 setup.
 
-Lưu ý: tạo index trên bảng production lớn có chi phí và rủi ro riêng; cần kế hoạch vận hành và kiểm soát rollout. Đừng tạo/xóa index lặp lại để thử nghiệm trên cluster chính mà không có biện pháp bảo vệ.
+Note: creating an index on a large production table carries distinct costs and operational risks; prepare a rollout plan and safeguards. Do not repeatedly create and drop indexes on a main cluster just to experiment without protection.
 
-## 13. Ma trận lựa chọn cho từng use case
+## 13. Decision Matrix by Use Case
 
-| Use case | Cardinality/selectivity | Lựa chọn ưu tiên để đánh giá | Lý do |
+| Use Case | Cardinality / Selectivity | Priority Option to Evaluate | Reason |
 | --- | --- | --- | --- |
-| Tra cứu bằng `order_id` | Rất chọn lọc, ID duy nhất theo bảng | **Primary-key lookup** | Định vị partition trực tiếp |
-| Tra cứu bằng `external_ref` gần như duy nhất | Cao, số match thấp | **Lookup table** hoặc SAI nếu workload phù hợp | Tránh tìm toàn bảng, cân nhắc chi phí duy trì |
-| Liệt kê tất cả đơn `PAID` trong nhiều năm | Thấp, số match rất lớn | **Giới hạn API/analytics pipeline** | Index không biến yêu cầu tải hàng triệu hàng thành rẻ |
-| 20 đơn PAID mới nhất trong một ngày | Status thấp cardinality, cần thứ tự thời gian | **Bảng theo status + day + clustering** | CQL truy cập có phạm vi và thứ tự |
-| Nhóm `PAID` mỗi ngày có hàng triệu đơn | Partition nguy cơ lớn/hot | **Bucket nhỏ hơn hoặc shard có kiểm soát** | Phân bố tải, đánh đổi với merge/fan-out |
-| Bộ lọc phụ không thường xuyên, có tính chọn lọc | Tùy thuộc dữ liệu và phiên bản | **Thử SAI/index phù hợp**, đo thực nghiệm | Có thể không đáng tạo bảng riêng cho bộ lọc hiếm |
-| Tìm theo nhiều thuộc tính tùy ý | Nhiều tổ hợp lọc | **Đánh giá giới hạn index/search architecture** | Cassandra không phải engine SQL ad hoc toàn năng |
+| Lookup by `order_id` | Very selective, unique ID per table | **Primary-key lookup** | Direct partition routing |
+| Lookup by nearly unique `external_ref` | High, low match count | **Lookup table** or SAI if workload fits | Avoids full-table scan; weigh maintenance cost |
+| List all `PAID` orders across years | Low, huge match count | **API limits / analytics pipeline** | Indexes do not make loading millions of rows cheap |
+| 20 newest PAID orders in a day | Low-cardinality status, needs time ordering | **Table by status + day + clustering** | Scoped and ordered CQL access |
+| Daily `PAID` group has millions of orders | Risk of huge/hot partition | **Smaller buckets or controlled sharding** | Spreads load; trades off merge/fan-out |
+| Infrequent, selective auxiliary filter | Depends on data and version | **Test suitable SAI/index**, measure empirically | May not justify a dedicated table for rare filters |
+| Search across arbitrary multiple attributes | Many filter combinations | **Assess index/search architecture limits** | Cassandra is not a general ad-hoc SQL engine |
 
-**Không dùng cardinality làm quy tắc duy nhất.** Cột có một triệu giá trị distinct vẫn có thể tạo index đắt nếu truy vấn phải tìm trên nhiều node, hoặc nếu tần suất cập nhật và TTL rất cao. Ngược lại, một chỉ mục trên cột cardinality thấp vẫn có thể chấp nhận được nếu truy vấn luôn có partition restriction tốt và workload chứng minh latency/chi phí phù hợp.
+**Never use cardinality as the sole rule.** A column with one million distinct values can still make an expensive index if queries span many nodes, or if update and TTL rates are high. Conversely, an index on a low-cardinality column may still be acceptable if queries always include a strong partition restriction and workload measurements show acceptable latency and cost.
 
-## 14. Các lỗi tư duy và cách khắc phục
+## 14. Mental Traps and How to Fix Them
 
-| Nhận định sai | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “Status có 4 giá trị nên index chắc chắn nhanh” | Mỗi giá trị có thể khớp hàng triệu hàng | Đo phân bố và tỷ lệ khớp từng giá trị |
-| “External reference gần unique nên index luôn tối ưu” | Query có thể đi qua cơ chế index và nhiều node | So sánh SAI với bảng lookup theo primary key |
-| “LIMIT 20 tức là database chỉ đọc 20 hàng” | Có thể phải duyệt ứng viên, tombstone, nhiều partition | Đo work/latency và test giá trị phổ biến/hiếm |
-| “Có index thì ORDER BY toàn cluster được” | Cassandra sắp xếp chủ yếu theo clustering trong phạm vi hỗ trợ | Thiết kế read model theo thời gian |
-| “Chỉ cần dùng `ALLOW FILTERING`” | Có thể quét dữ liệu không giới hạn | Chọn partition key, index hay bảng đọc phù hợp |
-| “Index không ảnh hưởng ghi” | Phải duy trì index khi insert/update/delete/TTL | Benchmark read và write cùng nhau |
-| “SAI có ở mọi phiên bản Cassandra” | Hỗ trợ phụ thuộc version/distribution | Xác minh tính năng trên cluster thật |
-| “Ít hàng trả về thì ít byte xử lý” | `SELECT *` có thể tải payload/collection lớn | Projection đúng cột cần |
-| “Bảng status/day chắc chắn không hot” | Status ít giá trị; một ngày có thể chứa rất nhiều hàng | Đo partition size, bucket và shard |
-| “Spring repository tự tối ưu `findByStatus`” | Derived query không đổi giới hạn CQL | Bắt đầu từ schema/truy vấn, rồi chọn API |
-| “Một cursor dùng được cho mọi filter/query” | Paging state gắn với query và tham số | Cursor versioned, opaque, ràng buộc quyền và bộ lọc |
-| “COUNT(*) trên index luôn rẻ” | Đếm có thể phải xử lý tập dữ liệu lớn | Slice/cursor hoặc thống kê được duy trì riêng |
+| "Status has 4 values so an index will surely be fast" | A single value can match millions of rows | Measure distribution and per-value match ratio |
+| "External reference is nearly unique so an index is always optimal" | Queries still traverse index mechanics and multiple nodes | Compare SAI against a primary-key lookup table |
+| "LIMIT 20 means the database only reads 20 rows" | It may scan candidates, tombstones, and multiple partitions | Measure work/latency and test both common and rare values |
+| "Having an index enables cluster-wide ORDER BY" | Cassandra primarily sorts by clustering within supported scope | Design a time-ordered read model |
+| "Just use `ALLOW FILTERING`" | Can scan unbounded amounts of data | Choose proper partition keys, index, or read table |
+| "Indexes do not affect writes" | Indexes must be maintained on insert/update/delete/TTL | Benchmark reads and writes together |
+| "SAI exists in every Cassandra version" | Support depends on version/distribution | Verify features on the real cluster |
+| "Few rows returned means few bytes processed" | `SELECT *` can load huge payloads/collections | Project only needed columns |
+| "A status/day table can never get hot" | Status has few values; one day may hold huge row counts | Measure partition sizes, buckets, and shards |
+| "Spring repository auto-optimizes `findByStatus`" | Derived queries do not alter CQL constraints | Start from schema/queries, then choose APIs |
+| "One cursor works across any filter/query" | Paging state is tied to query and parameters | Use versioned, opaque cursors bound to auth and filters |
+| "`COUNT(*)` on an index is always cheap" | Counting may process large datasets | Use `Slice`/cursors or separately maintained stats |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Cardinality và selectivity.** Một bảng có 10 triệu hàng; `status` có 5 giá trị và `PAID` chiếm 70%. Tính số hàng khớp `PAID` và `match_ratio`. Vì sao câu `WHERE status='PAID' LIMIT 20` không đủ chứng minh truy vấn nhẹ?
+**Exercise 1 — Cardinality and Selectivity.** A table has 10 million rows; `status` has 5 values and `PAID` makes up 70%. Compute the matching rows for `PAID` and `match_ratio`. Why is `WHERE status='PAID' LIMIT 20` insufficient to prove the query is lightweight?
 
-**Bài 2 — Hai giá trị cùng một index.** `CANCELLED` chiếm 0,1% còn `PAID` chiếm 70%. Cùng index trên status, hãy đề xuất benchmark hai truy vấn, các chỉ số cần đo và lý do không nên suy thời gian chạy từ cardinality tổng.
+**Exercise 2 — Two Values on the Same Index.** `CANCELLED` accounts for 0.1% while `PAID` accounts for 70%. On the same status index, propose a benchmark for both queries, which metrics to collect, and why runtime should not be inferred from overall cardinality.
 
-**Bài 3 — SAI và 2i.** Trên một Cassandra cluster được xác minh hỗ trợ SAI, mô tả cách thử SAI trên `external_ref` và so sánh với bảng lookup. Những yếu tố nào cần đo ở cả đọc, ghi, index build và vận hành? Vì sao phải tách phép thử với legacy 2i?
+**Exercise 3 — SAI and 2i.** On a Cassandra cluster verified to support SAI, describe how to test SAI on `external_ref` and compare it with a lookup table. Which metrics should be measured across reads, writes, index builds, and operations? Why must the test be isolated from legacy 2i?
 
-**Bài 4 — Top 20 theo thời gian.** Từ yêu cầu “20 đơn PAID mới nhất của một ngày”, hãy thiết kế bảng có partition key theo status/day và clustering `created_at DESC`. Trả lời vì sao index chỉ theo status không tự có thứ tự toàn cục.
+**Exercise 4 — Top 20 by Time.** From the requirement "20 newest PAID orders of a day", design a table with partition key by status/day and clustering `created_at DESC`. Explain why an index solely on status does not automatically provide global ordering.
 
-**Bài 5 — Hot partition.** Một ngày có 4 triệu đơn PAID. Đề xuất chia theo shard hoặc bucket giờ; giải thích cách tính shard ổn định, số partition cần đọc cho API top 20, cách merge và cursor đa partition.
+**Exercise 5 — Hot Partitions.** One day sees 4 million PAID orders. Propose splitting by shard or hourly bucket; explain how to compute a deterministic shard, how many partitions must be read for the top-20 API, how to merge, and how multi-partition cursors work.
 
-**Bài 6 — Projection và paging.** So sánh `SELECT *` với chỉ chọn `order_id`, `created_at`, `status` ở một bảng có `note` và payload lớn. Chỉ ra chiều nào của chi phí giảm, chiều nào vẫn phụ thuộc partition/index.
+**Exercise 6 — Projection and Paging.** Compare `SELECT *` with selecting only `order_id`, `created_at`, `status` on a table with large `note` and payload fields. Identify which cost dimensions decrease and which still depend on partitions/indexes.
 
-**Bài 7 — Ghi và xóa.** Một cột indexed `status` thay đổi từ `PENDING` sang `PAID` nhiều lần, đồng thời hệ thống có TTL. Đề xuất test quan sát write p99, index maintenance và tombstone, cùng biện pháp đối soát khi dùng bảng read model riêng.
+**Exercise 7 — Writes and Deletes.** An indexed `status` column frequently changes from `PENDING` to `PAID` while the system also uses TTLs. Propose tests to observe write p99, index maintenance, and tombstones, plus reconciliation measures when using a separate read model table.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Cardinality, match ratio và số hàng trả về khác nhau như thế nào?
-2. Vì sao một cột có cardinality thấp vẫn có sự khác biệt lớn giữa hai giá trị?
-3. Điều kiện rất chọn lọc có tự bảo đảm truy vấn hiệu quả khi không có partition key không?
-4. `LIMIT` ràng buộc điều gì, và không bảo đảm điều gì về I/O/CPU?
-5. Vì sao secondary index không tự cấp khả năng `ORDER BY` toàn cục theo timestamp?
-6. SAI và legacy 2i có thể đánh giá như cùng một cơ chế index không?
-7. Khi nào nên thêm bảng `orders_by_status_day` thay vì chỉ thêm index trên `status`?
-8. Vì sao phân shard làm giảm hot partition nhưng tăng công việc merge và paging?
-9. `COUNT(*)` có phải thao tác nhẹ để hỗ trợ tổng số trang trên bảng lớn không?
-10. Khi benchmark index, cần đo gì ngoài p50 latency của một câu SELECT?
+1. How do cardinality, match ratio, and returned row count differ?
+2. Why can a low-cardinality column still behave vastly differently between two values?
+3. Does a highly selective condition automatically guarantee an efficient query without a partition key?
+4. What does `LIMIT` constrain, and what does it fail to guarantee regarding I/O and CPU?
+5. Why does a secondary index not automatically grant global `ORDER BY` by timestamp?
+6. Can SAI and legacy 2i be evaluated as the exact same index mechanism?
+7. When should you add an `orders_by_status_day` table instead of only indexing `status`?
+8. Why does sharding reduce hot partitions while increasing merge and paging work?
+9. Is `COUNT(*)` a lightweight operation for total page counts on large tables?
+10. When benchmarking an index, what must you measure beyond p50 latency of a single SELECT?
 
-## Kết luận
+## Conclusion
 
-Trong **Spring Data Cassandra**, đánh giá index phải bắt đầu từ **độ phân biệt giá trị**, **tỷ lệ hàng thực sự khớp**, **kích thước kết quả**, và đặc biệt là **công việc phân tán cần thực hiện để trả kết quả đó**. Một giá trị như `PAID` có thể rất phổ biến, khiến truy vấn qua index phải xử lý tập ứng viên lớn dù `LIMIT 20`; một mã gần như duy nhất thì chọn lọc hơn, nhưng vẫn phải cân nhắc chi phí tìm kiếm và duy trì index. Legacy 2i, SAI và bảng đọc theo truy vấn là những lựa chọn khác nhau, có đánh đổi riêng ở đọc, ghi, TTL, compaction và vận hành. Với endpoint quan trọng, hãy thiết kế partition/clustering theo đường truy cập, giới hạn dữ liệu và cursor, đo p95/p99 trên workload thật rồi mới quyết định cơ chế mở rộng phù hợp. **Index có thể hỗ trợ đường đọc; nó không thay thế việc thiết kế dữ liệu Cassandra theo truy vấn.**
+In **Spring Data Cassandra**, evaluating an index must start from **value distinctiveness**, **actual matching row ratio**, **result size**, and above all **the distributed work required to return those results**. A value like `PAID` can be very common, forcing an indexed query to process a massive candidate set even with `LIMIT 20`; a nearly unique code is more selective, yet still requires weighing lookup and index maintenance costs. Legacy 2i, SAI, and query-driven read tables are distinct options with different trade-offs across reads, writes, TTLs, compaction, and operations. For critical endpoints, design partition/clustering keys around the access path, bound data and cursors, measure p95/p99 on realistic workloads, and only then decide on the right extension mechanism. **An index can assist a read path; it does not replace query-driven Cassandra data modeling.**

@@ -1,76 +1,76 @@
-# Quan hệ giữa sức khỏe ứng dụng và khả năng truy cập API server
+# Relationship Between Application Health and API Server Reachability
 
-Trong chương **Actuator và sức khỏe** của module **SPRING_CLOUD_KUBERNETES**, cần phân biệt hai câu hỏi: ứng dụng có phục vụ được nghiệp vụ hay không, và tiến trình ứng dụng có thực hiện được một thao tác cụ thể với Kubernetes API server hay không. Hai câu trả lời có thể khác nhau.
+In the **Actuator and Health** chapter of the **SPRING_CLOUD_KUBERNETES** module, it is important to separate two questions: whether the application can serve business requests, and whether the application process can perform a specific operation against the Kubernetes API server. The two answers can differ.
 
-Một dịch vụ đặt hàng vẫn có thể xử lý yêu cầu khi API server tạm thời không truy cập được, nếu cấu hình đã nạp, các kết nối nghiệp vụ còn hoạt động và dữ liệu discovery hiện có vẫn đủ dùng. Ngược lại, một controller phải tạo tài nguyên Kubernetes cho mỗi yêu cầu sẽ bị ảnh hưởng trực tiếp. Chính quan hệ phụ thuộc này quyết định cách dùng Actuator, liveness, readiness và cảnh báo.
+An order service can still process requests when the API server is temporarily unreachable if configuration has already been loaded, business connections remain healthy, and existing discovery data is still usable. Conversely, a controller that must create Kubernetes resources for every request will be directly impacted. That dependency relationship determines how Actuator, liveness, readiness, and alerting should be designed.
 
-## 1. Mục tiêu và điều kiện thực hành
+## 1. Objectives and Practice Conditions
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao mất kết nối API server không đồng nghĩa JVM bị hỏng hoặc mọi nghiệp vụ đều dừng.
-- Phân biệt tín hiệu liveness, readiness, sức khỏe tổng hợp và kết quả truy cập Kubernetes API.
-- Xác định tác động đến DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap, Secret và Configuration Watcher.
-- Thiết kế probe tránh gây khởi động lại hàng loạt khi một phụ thuộc chung gặp sự cố.
-- Phân biệt lỗi mạng, TLS, xác thực và RBAC bằng một thao tác đọc có phạm vi rõ ràng.
-- Chọn bật hoặc tắt Kubernetes health contributor theo nhu cầu triển khai thực tế.
+- Explain why losing API server connectivity does not mean the JVM is broken or all business processing stops.
+- Distinguish liveness, readiness, aggregated health, and Kubernetes API reachability signals.
+- Identify the impact on DiscoveryClient, Spring Cloud LoadBalancer, ConfigMap, Secret, and Configuration Watcher.
+- Design probes that avoid mass restarts when a shared dependency has an outage.
+- Distinguish network, TLS, authentication, and RBAC errors using a well-scoped read check.
+- Decide whether to enable or disable the Kubernetes health contributor based on real deployment needs.
 
-Các ví dụ cấu hình dùng cách tổ chức Actuator của **Spring Boot 3.5.x**, kết hợp **Spring Cloud Kubernetes 3.3.x** trong một bộ phiên bản tương thích do Spring Cloud BOM quản lý. Đây là mốc tham chiếu cho ví dụ, không phải yêu cầu nâng cấp dự án. Nếu dùng dòng phiên bản khác, đối chiếu tài liệu tương ứng trước khi sao chép cấu hình.
+The configuration examples follow the Actuator conventions of **Spring Boot 3.5.x**, combined with **Spring Cloud Kubernetes 3.3.x** within a compatible version set managed by the Spring Cloud BOM. This serves as a reference baseline for the examples, not a project upgrade mandate. If using another release line, cross-check its documentation before copying configuration.
 
-Ứng dụng thực hành cần có Actuator và phần tích hợp Kubernetes đang sử dụng. Các lệnh `kubectl` giả định có namespace `health-lab`, Deployment `orders` và ServiceAccount `orders-sa`. Bạn thay các tên này bằng môi trường lab của mình.
+The practice application needs Actuator and the Kubernetes integration you are using. The `kubectl` commands assume a `health-lab` namespace, an `orders` Deployment, and an `orders-sa` ServiceAccount. Substitute names from your own lab environment.
 
-## 2. Hai luồng giao tiếp có thể hỏng độc lập
+## 2. Two Communication Paths That Can Fail Independently
 
-API server cung cấp giao diện để đọc, ghi và theo dõi tài nguyên Kubernetes. Nó thuộc control plane. Lưu lượng HTTP nghiệp vụ giữa các dịch vụ đi qua những thành phần mạng khác; API server thường không đứng giữa từng yêu cầu nghiệp vụ. Vai trò các thành phần được mô tả trong [Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/).
+The API server provides the interface to read, write, and watch Kubernetes resources. It belongs to the control plane. Business HTTP traffic between services flows over separate network paths; the API server does not typically sit in the middle of each business request. Component roles are described in [Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/).
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng"] --> Entry["Ingress / Gateway / Service"]
-    Entry --> App["Ứng dụng Spring Boot"]
-    App --> Business["Database / dịch vụ nghiệp vụ"]
+    User["User"] --> Entry["Ingress / Gateway / Service"]
+    Entry --> App["Spring Boot Application"]
+    App --> Business["Database / business services"]
 
-    Kubelet["kubelet trên node"] -->|"HTTP probe"| Actuator["Actuator trong ứng dụng"]
-    App -->|"đọc cấu hình / discovery / watch"| API["Kubernetes API server"]
-    Watcher["Configuration Watcher"] -->|"theo dõi thay đổi"| API
-    Watcher -->|"thông báo cập nhật"| App
+    Kubelet["kubelet on node"] -->|"HTTP probe"| Actuator["Actuator in application"]
+    App -->|"config read / discovery / watch"| API["Kubernetes API server"]
+    Watcher["Configuration Watcher"] -->|"watch changes"| API
+    Watcher -->|"notify update"| App
 ~~~
 
-Từ sự phân tách đó có thể suy ra một kịch bản: API server gián đoạn nhưng Pod đang chạy vẫn trả lời HTTP qua đường mạng đã thiết lập. Đây là khả năng cần kiểm chứng trong kiến trúc cụ thể, không phải cam kết rằng toàn bộ cluster tiếp tục vận hành bình thường.
+From that separation follows an important scenario: the API server is disrupted, yet running Pods still answer HTTP traffic over established network paths. This is a possibility to verify in your specific architecture, not a guarantee that the entire cluster continues operating normally.
 
-Khi control plane gián đoạn, việc cập nhật trạng thái, thay đổi tập endpoint, điều phối Pod mới hoặc nhận cấu hình mới có thể bị chậm hay dừng. Nếu đồng thời hỏng CNI, DNS, node hoặc database, tác động sẽ rộng hơn. Vì vậy, kết luận “API server lỗi nhưng ứng dụng không bị ảnh hưởng” cũng quá tuyệt đối.
+During a control plane disruption, status updates, endpoint set updates, scheduling new Pods, or delivering new configuration may stall or slow down. If CNI, DNS, nodes, or databases also fail simultaneously, the blast radius widens. Thus, claiming "when the API server fails, the application is unaffected" is also too absolute.
 
-Một chi tiết quan trọng: kubelet gọi HTTP probe của container từ node. Probe không cần gọi Kubernetes API server chỉ để gửi HTTP đến ứng dụng. Tuy nhiên, nếu chính mã xử lý health lại gọi API server, bạn đã đưa phụ thuộc đó vào đường đi của probe. Việc truyền trạng thái readiness và cập nhật định tuyến qua control plane còn có độ trễ; không nên giả định thay đổi readiness được mọi thành phần quan sát tức thì trong một sự cố control plane.
+One key detail: kubelet issues container HTTP probes from the node. A probe does not need to call the Kubernetes API server merely to send HTTP to the application. However, if the health handler itself calls the API server, you have placed that dependency into the probe path. Propagating readiness status and updating routing through the control plane also incurs latency; do not assume readiness changes are observed instantaneously by every component during a control plane incident.
 
-## 3. Sức khỏe là một tập tín hiệu, không phải một biến duy nhất
+## 3. Health Is a Set of Signals, Not a Single Variable
 
-Hãy coi sức khỏe ứng dụng là các chiều độc lập:
+Treat application health as independent dimensions:
 
-| Chiều đánh giá | Câu hỏi | Bằng chứng phù hợp |
+| Dimension | Question | Appropriate Evidence |
 | --- | --- | --- |
-| Liveness | Tiến trình có ở trạng thái cần được khởi động lại để phục hồi không? | Trạng thái nội bộ, khả năng tiến triển của tiến trình |
-| Readiness | Instance này có nên nhận thêm lưu lượng nghiệp vụ không? | Trạng thái sẵn sàng và các điều kiện thiết yếu của nghiệp vụ |
-| Kết nối API server | Từ vị trí này, thao tác Kubernetes nào vừa thành công hoặc thất bại? | Kết quả gọi API có timeout, danh tính và tài nguyên xác định |
-| Tính mới của dữ liệu | Cấu hình hoặc dữ liệu discovery đang dùng có còn phù hợp không? | Thời điểm đồng bộ thành công, phiên bản cấu hình, tình trạng watch |
-| Chất lượng nghiệp vụ | Người dùng có hoàn thành thao tác với độ trễ và độ đúng chấp nhận được không? | Tỷ lệ lỗi, độ trễ, kiểm thử giao dịch đại diện |
+| Liveness | Is the process in a state that needs a restart to recover? | Internal state, ability of the process to make progress |
+| Readiness | Should this instance receive more business traffic? | Readiness state and essential business conditions |
+| API server connectivity | From this location, which Kubernetes operation just succeeded or failed? | API call outcome with defined timeout, identity, and resource |
+| Data freshness | Are active configuration or discovery data still valid? | Last successful sync time, config version, watch status |
+| Business quality | Can users complete operations within acceptable latency and accuracy? | Error rates, latency, representative transaction checks |
 
-Ví dụ, một Pod có thể đồng thời **liveness UP**, **readiness UP**, **đọc Kubernetes API thất bại** và **đơn hàng vẫn xử lý thành công**. Điều này hợp lý nếu dữ liệu hiện có đủ phục vụ.
+For instance, a Pod can simultaneously show **liveness UP**, **readiness UP**, **Kubernetes API read failing**, and **orders still processing successfully**. That makes sense when existing cached/loaded data suffices to serve.
 
-Một Pod khác có thể đọc API server thành công nhưng readiness không đạt do thiếu cấu hình bắt buộc hoặc không hoàn thành bước khởi tạo. Kết nối API tốt không chứng minh ứng dụng đã sẵn sàng.
+Another Pod might read the API server successfully yet fail readiness because mandatory configuration is missing or initialization has not finished. Good API connectivity does not prove the application is ready.
 
-## 4. Đọc đúng ý nghĩa của Kubernetes health contributor
+## 4. Interpreting the Kubernetes Health Contributor Correctly
 
-Spring Cloud Kubernetes cung cấp Kubernetes health contributor, thường xuất hiện với tên `kubernetes` trong Actuator khi điều kiện tự cấu hình được đáp ứng. Tài liệu mô tả các thông tin như tên Pod, IP, namespace, ServiceAccount, node và cờ cho biết ứng dụng ở trong hay ngoài Kubernetes. Có thể tắt contributor bằng `management.health.kubernetes.enabled=false`. Xem [Pod Health Indicator của Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
+Spring Cloud Kubernetes provides a Kubernetes health contributor, typically appearing as `kubernetes` in Actuator when auto-configuration conditions are met. Documentation describes fields such as Pod name, IP, namespace, ServiceAccount, node, and a flag indicating whether the app runs inside or outside Kubernetes. You can disable this contributor via `management.health.kubernetes.enabled=false`. See [Spring Cloud Kubernetes 3.3 Pod Health Indicator](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
 
-Cần tránh diễn giải rộng hơn phạm vi đó:
+Avoid interpreting it beyond that scope:
 
-- Có metadata Pod không chứng minh mọi thao tác `get`, `list`, `watch` đều được cấp quyền.
-- Đọc Pod thành công không chứng minh đọc Secret hoặc theo dõi EndpointSlice thành công.
-- Một kết quả health không tự chứng minh dữ liệu DiscoveryClient hay cấu hình nghiệp vụ đang mới.
-- Không được mặc định mỗi lần gọi endpoint health đều thực hiện một yêu cầu mạng mới đến API server. Muốn kết luận về điều này phải đối chiếu triển khai, client và phiên bản đang chạy.
+- Having Pod metadata does not prove all `get`, `list`, and `watch` operations are authorized.
+- Reading a Pod successfully does not prove reading Secrets or watching EndpointSlices succeeds.
+- A health result does not by itself prove DiscoveryClient data or business configuration is fresh.
+- Do not assume every health endpoint call performs a fresh network request to the API server. To conclude that, inspect the implementation, client, and version in use.
 
-Khi điều tra, ghi rõ tên contributor đang lỗi. Kubernetes health contributor, health của DiscoveryClient và một indicator tự viết để kiểm tra API server là các tín hiệu khác nhau; không gom tất cả thành “Kubernetes hỏng”.
+During an investigation, name the exact failing contributor. The Kubernetes health contributor, DiscoveryClient health, and a custom API-server check indicator are distinct signals; do not lump them all together as "Kubernetes is down".
 
-Ví dụ JSON sau chỉ minh họa cách các tín hiệu có thể được tổng hợp, không mô tả đầu ra bắt buộc của contributor có sẵn:
+The following JSON example merely illustrates how signals might be aggregated; it does not describe a mandatory output of built-in contributors:
 
 ~~~json
 {
@@ -89,49 +89,49 @@ Ví dụ JSON sau chỉ minh họa cách các tín hiệu có thể được t�
 }
 ~~~
 
-Ở đây, `kubernetesApiAccess` là tên minh họa cho một contributor tùy biến. Nó không phải bean mặc định mà mọi ứng dụng Spring Cloud Kubernetes đều có.
+Here, `kubernetesApiAccess` is an illustrative name for a custom contributor. It is not a default bean present in every Spring Cloud Kubernetes application.
 
-## 5. Mức phụ thuộc vào API server quyết định tác động
+## 5. API Server Dependency Level Determines Impact
 
-Trước khi đưa kiểm tra API server vào readiness, hãy xem đường đi của một yêu cầu nghiệp vụ.
+Before adding an API server check to readiness, trace the path of a business request.
 
-| Cách ứng dụng dùng Kubernetes | Khi truy cập API server bị gián đoạn | Điều cần quan sát |
+| How the App Uses Kubernetes | When API Server Access Is Disrupted | What to Observe |
 | --- | --- | --- |
-| Cấu hình đã được nạp và giữ trong bộ nhớ | Có thể tiếp tục xử lý bằng cấu hình hiện tại | Cấu hình đó còn hợp lệ và an toàn trong bao lâu |
-| ConfigMap hoặc Secret được đưa vào qua biến môi trường | Giá trị trong tiến trình đang chạy không tự thay đổi | Cách triển khai bản cấu hình mới và nhu cầu khởi động lại |
-| Cấu hình được mount thành file | Đọc file đã có không phải mỗi lần đều gọi API từ ứng dụng | Việc cập nhật volume và việc ứng dụng đọc lại file |
-| DiscoveryClient lấy dữ liệu Kubernetes | Đồng bộ ban đầu hoặc cập nhật tiếp theo có thể bị ảnh hưởng | Client cụ thể, trạng thái đồng bộ và dữ liệu còn sử dụng được |
-| Spring Cloud LoadBalancer dùng instance từ discovery | Việc chọn đích phụ thuộc danh sách mà supplier đang cung cấp | Có đích hợp lệ hay chỉ còn địa chỉ đã lỗi thời |
-| Gọi dịch vụ qua DNS/ClusterIP | Ứng dụng thường không cần gọi API server cho từng request | DNS, đường mạng Service và khả năng cập nhật endpoint |
-| Configuration Watcher theo dõi ConfigMap/Secret | Thông báo thay đổi có thể đến chậm hoặc không đến | Lần đồng bộ thành công gần nhất và cơ chế phục hồi |
-| Xử lý yêu cầu phải tạo hoặc sửa tài nguyên Kubernetes | Nghiệp vụ đó có thể thất bại ngay | Timeout, phân quyền, tính lặp an toàn và cách trả lỗi |
+| Config loaded and held in memory | Can continue processing with current config | How long that config remains valid and safe |
+| ConfigMap or Secret injected via env vars | Values in running process do not change automatically | How new config is rolled out and restart needs |
+| Config mounted as files | Reading existing files does not call the API on every read | Volume updates and whether the app re-reads files |
+| DiscoveryClient fetches Kubernetes data | Initial sync or subsequent updates may be impacted | Specific client, sync state, and remaining usable data |
+| Spring Cloud LoadBalancer uses discovery instances | Target selection depends on the list provided by the supplier | Whether valid targets remain or only stale addresses |
+| Calling services via DNS/ClusterIP | App typically does not call API server per request | DNS, Service network path, and endpoint updates |
+| Configuration Watcher watches ConfigMap/Secret | Change notifications may arrive late or not at all | Last successful sync and recovery mechanism |
+| Request handling must create or modify Kubernetes resources | That business operation may fail immediately | Timeouts, permissions, idempotency, and error responses |
 
-Các hàng trên là phân tích tình huống, không khẳng định mọi client có cùng cơ chế cache hoặc retry. DiscoveryClient của Spring Cloud Kubernetes có các cách triển khai và cơ chế đồng bộ riêng; xem [DiscoveryClient cho Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html). DNS, ClusterIP và tập endpoint cũng có vai trò khác nhau như mô tả trong [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+The rows above analyze scenarios rather than asserting that every client shares the same caching or retry mechanism. Spring Cloud Kubernetes' DiscoveryClient has distinct implementations and sync behaviors; see [DiscoveryClient for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html). DNS, ClusterIP, and endpoint sets also play distinct roles as described in [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Cần tách **khởi động** khỏi **vận hành sau khởi động**. Một Pod đang phục vụ có thể dùng cấu hình và dữ liệu discovery đã nạp. Một Pod mới có thể chưa nạp được cùng dữ liệu đó và không thể sẵn sàng. Vì vậy, khởi động lại Pod đang hoạt động trong lúc API server lỗi có thể làm mất khả năng phục vụ vốn đang còn.
+Separate **startup** from **post-startup operation**. A running Pod can rely on already loaded configuration and discovery data. A new Pod may fail to load that same data and never become ready. Consequently, restarting a healthy running Pod during an API server outage can destroy working capacity that was still serving.
 
-Configuration Watcher cũng có thể chạy như một thành phần riêng. Watcher mất quyền truy cập API không đồng nghĩa đường HTTP nghiệp vụ trong mọi Pod cùng mất sức khỏe. Tín hiệu của Watcher nên được quan sát tại đúng thành phần và gắn với tác động “không nhận cấu hình mới”.
+Configuration Watcher can also run as a separate component. The watcher losing API access does not mean business HTTP paths in every Pod lose health simultaneously. Watcher signals should be observed on the watcher itself and tied to the impact "not receiving new configuration".
 
-## 6. Phân biệt endpoint tổng hợp, liveness và readiness
+## 6. Distinguishing Aggregated Endpoint, Liveness, and Readiness
 
-Spring Boot cung cấp các health group dành cho probe:
+Spring Boot provides health groups intended for probes:
 
-| Endpoint thông dụng | Mục đích | Tác động khi dùng làm probe |
+| Common Endpoint | Purpose | Impact When Wired to a Probe |
 | --- | --- | --- |
-| `/actuator/health` | Tổng hợp các contributor được chọn | Tùy cách bạn gắn endpoint này vào probe |
-| `/actuator/health/liveness` | Đánh giá liveness | Liveness thất bại đủ ngưỡng có thể làm container bị khởi động lại |
-| `/actuator/health/readiness` | Đánh giá readiness | Instance không sẵn sàng bị loại khỏi tập đích phục vụ thông thường |
-| `/actuator/health/platform` | Group tùy chọn do bạn cấu hình | Chỉ phục vụ chẩn đoán nếu không gắn vào probe |
+| `/actuator/health` | Aggregates selected contributors | Depends on which probe you point to this endpoint |
+| `/actuator/health/liveness` | Evaluates liveness | Repeated liveness failures can restart the container |
+| `/actuator/health/readiness` | Evaluates readiness | Unready instances are removed from normal Service targets |
+| `/actuator/health/platform` | Optional user-configured group | Diagnostic only unless attached to a probe |
 
-Theo mặc định của Spring Boot, `DOWN` và `OUT_OF_SERVICE` ánh xạ sang HTTP 503, còn `UNKNOWN` không mặc nhiên ánh xạ thành lỗi HTTP. Khi đã tùy biến ánh xạ, phải kiểm tra hành vi thực tế. Spring Boot không tự đưa các kiểm tra phụ thuộc bên ngoài vào liveness và readiness; xem [Actuator Endpoints của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+By Spring Boot defaults, `DOWN` and `OUT_OF_SERVICE` map to HTTP 503, whereas `UNKNOWN` does not map to an HTTP error by default. When customizing mappings, verify actual behavior. Spring Boot does not automatically include external dependency checks in liveness and readiness; see [Spring Boot 3.5 Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Điểm dễ gây sự cố là gắn cả liveness và readiness vào `/actuator/health`. Khi một contributor phụ thuộc API server làm health tổng hợp thành `DOWN`, kubelet có thể khởi động lại ứng dụng vẫn còn phục vụ được.
+A common pitfall is pointing both liveness and readiness to `/actuator/health`. When an API-server-dependent contributor flips aggregated health to `DOWN`, kubelet can restart an application that is still serving properly.
 
-Quy trình phản ứng của probe, các ngưỡng thất bại và cách startup probe trì hoãn probe còn lại được mô tả trong [cấu hình probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Probe evaluation loops, failure thresholds, and how startup probes defer the other probes are documented in [Kubernetes Configure Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-## 7. Cấu hình mẫu: giữ probe đúng phạm vi
+## 7. Sample Configuration: Keeping Probes Properly Scoped
 
-Ví dụ này dành cho dịch vụ `orders` đã xác định API server không phải phụ thuộc trực tiếp của từng yêu cầu nghiệp vụ. Kubernetes contributor đã tồn tại và được bật trong môi trường triển khai.
+This example targets an `orders` service where the API server is not a direct dependency of individual business requests. The Kubernetes contributor is present and enabled in the deployment environment.
 
 ~~~yaml
 management:
@@ -160,17 +160,17 @@ management:
       enabled: true
 ~~~
 
-Ý nghĩa của lựa chọn này:
+Meaning of these choices:
 
-- Liveness chỉ dùng `livenessState`.
-- Readiness dùng `readinessState`. Nếu có điều kiện nghiệp vụ thiết yếu khác, ứng dụng phải bổ sung hoặc cập nhật trạng thái tương ứng; cấu hình này không tự phát hiện mọi lỗi nghiệp vụ.
-- Group `platform` quan sát contributor `kubernetes` riêng.
-- `add-additional-paths` cung cấp `/livez` và `/readyz` trên cổng chính của ứng dụng.
-- `show-details: never` giữ phản hồi không hiển thị chi tiết. Khi chẩn đoán nội bộ có thể chọn chính sách chi tiết khác với kiểm soát truy cập phù hợp.
+- Liveness uses only `livenessState`.
+- Readiness uses `readinessState`. If other essential business conditions exist, the application must add or update corresponding state; this configuration does not auto-detect every business fault.
+- The `platform` group observes the `kubernetes` contributor separately.
+- `add-additional-paths` provides `/livez` and `/readyz` on the main application port.
+- `show-details: never` keeps responses free of internal details. For internal diagnostics, you can choose another detail policy with appropriate access controls.
 
-Nếu contributor `kubernetes` không được tạo, group `platform` tham chiếu nó có thể làm bước xác thực cấu hình group thất bại. Chỉ dùng group này khi contributor thực sự có mặt. Nếu tắt Kubernetes contributor, đồng thời bỏ hoặc sửa group tham chiếu nó.
+If the `kubernetes` contributor is not created, a `platform` group referencing it can cause group membership validation to fail. Use this group only when the contributor is actually present. If you disable the Kubernetes contributor, also remove or update any group referencing it.
 
-Tắt contributor là một lựa chọn khi ứng dụng không cần tín hiệu đó:
+Disabling the contributor is an option when the application does not need that signal:
 
 ~~~yaml
 management:
@@ -179,13 +179,13 @@ management:
       enabled: false
 ~~~
 
-Đây là **cấu hình thay thế**, không ghép nguyên xi với group `platform` phía trên. Tắt contributor không sửa lỗi RBAC, không phục hồi mạng và không tắt những chức năng discovery, config hoặc watch mà ứng dụng vẫn đang dùng.
+This is an **alternative configuration**, not something to combine verbatim with the `platform` group above. Disabling the contributor does not fix RBAC errors, restore networking, or disable discovery, config, or watch features that the application still uses.
 
-Nếu bổ sung indicator tự viết có tên `kubernetesApiAccess`, group chẩn đoán có thể chọn indicator đó. Không dùng tên này trong `include` trước khi bean tương ứng tồn tại.
+If you add a custom indicator named `kubernetesApiAccess`, the diagnostic group can select it. Do not reference that name in `include` before the corresponding bean exists.
 
-## 8. Gắn probe vào cổng phục vụ thực tế
+## 8. Binding Probes to the Actual Serving Port
 
-Đây là phần `spec.template.spec` của một Deployment, không phải manifest hoàn chỉnh. Ứng dụng dùng cổng 8080 và đã bật đường dẫn bổ sung ở phần trước.
+This is the `spec.template.spec` fragment of a Deployment, not a complete manifest. The application listens on port 8080 and has the additional paths enabled from the previous section.
 
 ~~~yaml
 serviceAccountName: orders-sa
@@ -224,59 +224,59 @@ containers:
       successThreshold: 1
 ~~~
 
-Thay image minh họa bằng image thực tế. Startup probe có ngân sách thời gian xấp xỉ 120 giây theo các tham số trên; đây là giá trị lab, cần điều chỉnh bằng số đo khởi động của ứng dụng. Startup probe dùng liveness không khẳng định các bước khởi tạo nghiệp vụ đã hoàn tất; readiness vẫn phải chặn lưu lượng cho đến khi ứng dụng sẵn sàng.
+Replace the illustrative image with a real image. The startup probe has an approximate 120-second budget under these parameters; this is a lab value and should be tuned against real application startup measurements. A startup probe targeting liveness does not confirm business initialization steps finished; readiness must still hold back traffic until the application is ready.
 
-Khi Actuator chạy trên cổng quản trị riêng, chỉ kiểm tra cổng đó có thể bỏ sót lỗi ở cổng nghiệp vụ. Đường dẫn bổ sung trên cổng chính giúp kiểm tra gần hơn với khả năng tiếp nhận HTTP của ứng dụng. Nếu có Spring Security tùy biến, bảo đảm kubelet được gọi đúng các đường dẫn probe mà không phải thực hiện đăng nhập.
+When Actuator runs on a dedicated management port, probing only that port can miss failures on the business port. Additional paths on the main port test closer to the application's HTTP intake path. With custom Spring Security, ensure kubelet can hit the exact probe paths without logging in.
 
-Ngay cả một HTTP probe thành công cũng không thay thế kiểm tra một giao dịch nghiệp vụ đại diện.
+Even a succeeding HTTP probe does not replace testing a representative business transaction.
 
-## 9. Khi nào nên cho khả năng truy cập API ảnh hưởng readiness?
+## 9. When Should API Reachability Affect Readiness?
 
-Chỉ đưa phụ thuộc API server vào readiness khi có lý do gắn với khả năng phục vụ của instance.
+Include an API server dependency in readiness only when there is a clear reason tied to the instance's ability to serve.
 
-Một quyết định hợp lý cần trả lời:
+A sound decision should answer:
 
-1. Yêu cầu nghiệp vụ nào bắt buộc dùng Kubernetes API?
-2. Khi API lỗi, ứng dụng có fallback hoặc dữ liệu hợp lệ để dùng tiếp không?
-3. Có thời hạn tối đa cho dữ liệu cũ không?
-4. Ngừng nhận lưu lượng toàn instance có phù hợp nếu chỉ một nhóm chức năng bị ảnh hưởng không?
-5. Nếu mọi replica cùng mất kết nối, hệ thống còn cách trả lỗi có kiểm soát hoặc phục vụ chức năng còn lại không?
+1. Which business requests strictly require the Kubernetes API?
+2. When the API fails, does the application have a fallback or valid cached data to continue with?
+3. Is there a maximum staleness limit for older data?
+4. Is pulling the entire instance from traffic appropriate if only one feature group is affected?
+5. If all replicas lose connectivity simultaneously, can the system still return controlled errors or serve remaining features?
 
-Hai chính sách minh họa:
+Two illustrative policies:
 
-| Ứng dụng | Chính sách khi API server tạm thời lỗi |
+| Application | Policy When API Server Temporarily Fails |
 | --- | --- |
-| Dịch vụ đọc danh mục, cấu hình đã nạp và còn hợp lệ | Giữ readiness nếu nghiệp vụ vẫn đạt yêu cầu; cảnh báo mất đồng bộ |
-| API cấp phát môi trường, mọi yêu cầu hợp lệ đều phải tạo tài nguyên Kubernetes | Cân nhắc readiness không đạt khi không còn khả năng phục vụ; liveness vẫn độc lập |
+| Catalog lookup service with valid loaded config | Keep readiness if business requests still meet requirements; alert on sync loss |
+| Environment provisioning API where every valid request must create Kubernetes resources | Consider failing readiness when unable to serve; keep liveness independent |
 
-Nếu chỉ chức năng cấp phát bị ảnh hưởng trong một ứng dụng có nhiều API, việc từ chối riêng chức năng đó có thể chính xác hơn việc loại toàn Pod khỏi Service. Quyết định phải dựa trên hợp đồng dịch vụ.
+If only provisioning is impaired in a multi-API application, rejecting just that feature can be more accurate than pulling the whole Pod from the Service. Base the decision on the service contract.
 
-Với cấu hình nhạy cảm, dữ liệu cũ không nhất thiết an toàn vô thời hạn. Chẳng hạn, một chính sách quyền truy cập đã hết thời hạn có thể buộc ứng dụng ngừng chấp nhận thao tác liên quan dù JVM vẫn khỏe. Đây là điều kiện nghiệp vụ, không chỉ là “kết nối API có thành công không”.
+For sensitive configuration, stale data is not necessarily safe indefinitely. For instance, an expired access policy might require stopping related operations even though the JVM stays healthy. That is a business condition, not merely "did the API connection succeed".
 
-Không đưa API server vào liveness chỉ vì nó quan trọng: khởi động lại tiến trình không khắc phục một phụ thuộc bên ngoài đang ngừng hoạt động.
+Do not put the API server into liveness simply because it is important: restarting the process does not fix a down external dependency.
 
-## 10. “Không truy cập được API” cần được phân loại
+## 10. "Cannot Reach API" Needs Classification
 
-Khả năng truy cập có nhiều lớp. Một phép thử tốt ghi rõ vị trí gọi, danh tính, tài nguyên, động từ, namespace, thời điểm và giới hạn thời gian.
+Reachability has multiple layers. A good test records caller location, identity, resource, verb, namespace, timestamp, and timeout bounds.
 
-| Hiện tượng | Điều đã biết | Hướng điều tra |
+| Symptom | What Is Known | Direction to Investigate |
 | --- | --- | --- |
-| Không phân giải được tên API server | Chưa thực hiện được kết nối bằng tên đó | DNS, cấu hình resolver, tên endpoint |
-| TCP timeout hoặc connection refused | Chưa có phản hồi API hợp lệ cho yêu cầu này | Đường mạng, egress, firewall, proxy, endpoint |
-| Lỗi chứng thư TLS | Quá trình thiết lập tin cậy TLS thất bại | CA, hostname, chứng thư và thời gian hệ thống |
-| HTTP 401 | Yêu cầu bị từ chối ở bước xác thực | Token, audience, thời hạn và cấu hình client |
-| HTTP 403 | Máy chủ đã phản hồi từ chối quyền cho yêu cầu | Danh tính thực tế, Role, RoleBinding và phạm vi |
-| HTTP 404 | Endpoint hoặc tài nguyên yêu cầu không tồn tại theo phản hồi | Tên tài nguyên, namespace, phiên bản API |
-| HTTP 429 | Yêu cầu đang bị giới hạn | Tần suất gọi, đồng thời, retry và tải |
-| HTTP 5xx | Máy chủ hoặc thành phần trung gian trả lỗi phía server | Log, độ trễ và sức khỏe control plane |
+| Cannot resolve API server hostname | Connection using that name has not started | DNS, resolver config, endpoint name |
+| TCP timeout or connection refused | No valid API response received for this request | Network path, egress, firewall, proxy, endpoint |
+| TLS certificate error | TLS trust establishment failed | CA, hostname, certificates, and system clock |
+| HTTP 401 | Request rejected during authentication | Token, audience, expiration, and client config |
+| HTTP 403 | Server responded denying authorization for request | Effective identity, Role, RoleBinding, and scope |
+| HTTP 404 | Requested endpoint or resource does not exist per response | Resource name, namespace, API version |
+| HTTP 429 | Requests are being rate-limited | Call rate, concurrency, retries, and load |
+| HTTP 5xx | Server or intermediary returned a server-side error | Logs, latency, and control plane health |
 
-Một `403` chứng minh có phản hồi HTTP cho yêu cầu đó; nó không chứng minh mạng bị đứt. Đồng thời, không nên mặc định `403` luôn đến từ ServiceAccount mong muốn: hãy xác minh client có gửi token hay đang bị nhận diện là danh tính khác.
+A `403` proves an HTTP response came back for that request; it proves the network is not severed. At the same time, do not assume a `403` always came from the intended ServiceAccount: verify whether the client sent a token or was authenticated as another identity.
 
-Lệnh `kubectl` chạy tốt từ máy quản trị cũng không chứng minh Pod truy cập tốt. Hai nơi có thể dùng tuyến mạng, CA, proxy, token và quyền khác nhau.
+`kubectl` working from an admin workstation does not prove a Pod can reach the API either. The two locations may use different network paths, CAs, proxies, tokens, and permissions.
 
-## 11. Ví dụ RBAC cho một phép đọc Pod
+## 11. RBAC Example for a Pod Read Check
 
-Giả sử phép chẩn đoán cần đọc đối tượng Pod trong namespace `health-lab`, còn ServiceAccount `orders-sa` đã tồn tại. Quyền cho thao tác minh họa có thể được mô tả bằng:
+Suppose diagnostics need to read a Pod object in namespace `health-lab`, and ServiceAccount `orders-sa` already exists. Permissions for that illustrative operation can be described as:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -304,11 +304,11 @@ roleRef:
   name: pod-diagnostic-reader
 ~~~
 
-Role này cho phép `get` các Pod trong namespace, không cho phép `list` hay `watch`. Đây là quyền cho **phép thử đọc Pod** trong bài, không phải bộ quyền đầy đủ của mọi tính năng Spring Cloud Kubernetes. Nếu cần giới hạn theo tên, có thể dùng `resourceNames`; tên Pod do Deployment tạo thay đổi qua rollout nên cần tính đến vòng đời của tên đó.
+This Role permits `get` on Pods in the namespace, not `list` or `watch`. This grants permission for the **Pod read test** in this lesson, not the full permission set for every Spring Cloud Kubernetes feature. If you need name-level restriction, you can use `resourceNames`; Deployment Pod names change across rollouts, so account for that name lifecycle.
 
-Discovery có thể cần quyền trên Service, Endpoints hoặc EndpointSlice tùy cấu hình. Đọc ConfigMap, đọc Secret và theo dõi thay đổi lại cần các quyền tương ứng. Không cấp quyền Secret chỉ để làm cho một kiểm tra Pod chuyển sang `UP`. Cách biểu diễn resource và verb được quy định trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Discovery may require permissions on Service, Endpoints, or EndpointSlice depending on configuration. Reading ConfigMaps, reading Secrets, and watching changes require their corresponding permissions. Do not grant Secret permissions just to make a Pod check turn `UP`. How resources and verbs are expressed is specified in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Từ máy quản trị có quyền impersonation, kiểm tra riêng từng thao tác:
+From an admin workstation with impersonation privileges, verify each operation separately:
 
 ~~~bash
 kubectl auth can-i get pods \
@@ -324,13 +324,13 @@ kubectl auth can-i watch endpointslices.discovery.k8s.io \
   --as system:serviceaccount:health-lab:orders-sa
 ~~~
 
-Đây là kiểm tra phân quyền, không kiểm tra đường mạng từ Pod. Nếu người chạy không được impersonate, lỗi của lệnh không tự chứng minh ServiceAccount thiếu quyền. Hơn nữa, quyền hiệu lực còn có thể đến từ RoleBinding khác; không suy ra toàn bộ quyền chỉ bằng một manifest.
+This checks authorization, not network connectivity from the Pod. If the caller is not allowed to impersonate, the command error does not by itself prove the ServiceAccount lacks permissions. Furthermore, effective permissions can come from other RoleBindings; do not infer total permissions from a single manifest.
 
-## 12. Kiểm tra một thao tác từ chính container
+## 12. Testing an Operation from Inside the Container
 
-Phép thử dưới đây dành cho shell bên trong container ứng dụng, có `curl` và shell POSIX. Nó giả định ServiceAccount token được mount ở đường dẫn chuẩn, cùng biến `POD_NAME` lấy từ Downward API như phần Deployment.
+The test below is for a shell inside the application container that has `curl` and a POSIX shell. It assumes the ServiceAccount token is mounted at the standard path, alongside the `POD_NAME` variable from the Downward API as in the Deployment snippet.
 
-Chỉ chạy thủ công trong lab hoặc khi được phép chẩn đoán. Không dùng shell tracing `set -x` vì có thể làm lộ token.
+Run manually only in a lab or when diagnostics are authorized. Do not enable shell tracing `set -x`, as that can leak the token.
 
 ~~~bash
 sa_dir=/var/run/secrets/kubernetes.io/serviceaccount
@@ -348,67 +348,67 @@ printf 'Authorization: Bearer %s\n' "$(cat "$sa_dir/token")" |
     "$api_server/api/v1/namespaces/$namespace/pods/$POD_NAME"
 ~~~
 
-Header được truyền qua stdin, không in token ra màn hình. Không thêm `-k` để bỏ xác minh chứng thư rồi coi kết quả đó là bằng chứng client thực tế đã được cấu hình đúng.
+The header is passed via stdin so the token is not printed to the screen. Do not add `-k` to skip certificate verification and treat the result as proof that the real client is configured properly.
 
-Cách đọc:
+How to interpret:
 
-- `200`: thao tác đọc Pod cụ thể đã thành công từ vị trí và danh tính này tại thời điểm kiểm tra.
-- `403`: kiểm tra token thực tế, namespace và quyền `get pods`.
-- `404`: kiểm tra `POD_NAME`, namespace và sự tồn tại của Pod.
-- Lỗi TLS hoặc timeout: đọc thông báo từ `curl` và mã thoát; `HTTP=000` không phải một mã HTTP do API server trả về.
+- `200`: this specific Pod read succeeded from this location and identity at the time of testing.
+- `403`: inspect the actual token, namespace, and `get pods` permission.
+- `404`: inspect `POD_NAME`, namespace, and whether the Pod exists.
+- TLS error or timeout: inspect `curl`'s error message and exit code; `HTTP=000` is not an HTTP status code returned by the API server.
 
-Lệnh không dùng `--fail` để bạn quan sát được mã HTTP lỗi; vì vậy không dùng riêng mã thoát thành công của `curl` để kết luận API trả `2xx`. Khi cấu hình `automountServiceAccountToken: false`, đường dẫn token có thể không tồn tại; đó là điều kiện triển khai cần xử lý, không phải bằng chứng API server ngừng hoạt động.
+The command omits `--fail` so you can observe HTTP error codes; therefore, do not rely solely on `curl`'s zero exit code to conclude the API returned `2xx`. When `automountServiceAccountToken: false` is set, the token path may not exist; that is a deployment condition to address, not proof the API server is down.
 
-Nếu container không có shell hoặc `curl`, dùng công cụ chẩn đoán được phê duyệt. Một Pod chẩn đoán khác không mặc nhiên có cùng danh tính hoặc chính sách mạng với Pod ứng dụng.
+If the container lacks a shell or `curl`, use an approved diagnostic tool. A separate diagnostic Pod does not automatically share the same identity or network policy as the application Pod.
 
-## 13. Nếu cần indicator kiểm tra API riêng
+## 13. If You Need a Custom API Check Indicator
 
-Không nên để mỗi HTTP probe đồng bộ gọi API server rồi chờ hết timeout. Với nhiều replica, cách đó vừa làm probe chậm vừa tạo thêm tải lên một phụ thuộc chung.
+Avoid having each synchronous HTTP probe call the API server and wait up to timeout. With many replicas, that both slows probes down and adds load to a shared dependency.
 
-Một thiết kế có thể áp dụng là:
+One workable design is:
 
 ~~~text
-Tác vụ nền có giới hạn đồng thời:
-  thực hiện thao tác đọc nhỏ, phù hợp với quyền đã cấp
-  đặt connect timeout và tổng thời gian tối đa
-  lưu kết quả cuối cùng, lastAttemptAt, lastSuccessAt và loại lỗi
-  giãn nhịp thử lại có backoff và jitter khi thất bại
+Background task with bounded concurrency:
+  perform a small read operation matching granted permissions
+  set connect timeout and maximum total duration
+  store last result, lastAttemptAt, lastSuccessAt, and error type
+  space retries with backoff and jitter on failure
 
 HealthIndicator:
-  đọc kết quả đã lưu
-  đánh giá kết quả có quá cũ theo chính sách hay không
-  trả về nhanh, không mở yêu cầu mạng mới
+  read the stored result
+  evaluate whether the result is stale according to policy
+  return quickly without opening a new network request
 ~~~
 
-Đây là thiết kế đề xuất cho mã tùy biến, không khẳng định contributor có sẵn hoạt động theo thuật toán này.
+This is a recommended design for custom code, not a claim that built-in contributors follow this exact algorithm.
 
-Có ba điều kiện cần làm rõ:
+Three conditions must be clarified:
 
-1. Chưa có kết quả ban đầu được biểu diễn thế nào, và có được phép nhận lưu lượng không?
-2. Một kết quả thành công cũ sau bao lâu không còn đủ chứng minh khả năng phục vụ?
-3. Mất kết nối và dữ liệu hết hạn có cùng tác động đến readiness hay cần hai chính sách khác nhau?
+1. How is "no initial result yet" represented, and is traffic allowed meanwhile?
+2. After how long does an old successful result stop proving serving capability?
+3. Do connectivity loss and expired data affect readiness identically, or do they need two separate policies?
 
-Nếu dùng trạng thái `UNKNOWN` cho tình huống chưa kiểm tra, nhớ rằng mặc định HTTP của trạng thái này không phải 503. Muốn nó chặn readiness, cần chính sách trạng thái và ánh xạ HTTP rõ ràng, rồi kiểm chứng phản hồi endpoint.
+If you use `UNKNOWN` for the "not yet checked" state, remember its default HTTP mapping is not 503. To make it block readiness, define an explicit status policy and HTTP mapping, then verify the endpoint response.
 
-Ví dụ về tải do probe, chỉ tính các lời gọi từ probe: 200 replica, hai probe mỗi 10 giây, mỗi probe gọi API một lần tạo khoảng `200 × 2 / 10 = 40` yêu cầu mỗi giây. Con số còn tăng khi có retry, scraper hoặc người kiểm tra thủ công. Giảm số lời gọi đồng bộ thường hữu ích hơn tăng timeout.
+As an example of probe load counting only probe calls: 200 replicas, two probes every 10 seconds, each probe calling the API once generates roughly `200 × 2 / 10 = 40` requests per second. That figure grows further with retries, scrapers, or manual checks. Reducing synchronous calls usually helps more than raising timeouts.
 
-Các số như chu kỳ kiểm tra 15 giây hoặc thời hạn dữ liệu 60 giây chỉ là tham số thiết kế minh họa. Chọn chúng theo nghiệp vụ, tải và thời gian phục hồi đã đo.
+Numbers like a 15-second check interval or a 60-second data expiration are purely illustrative design parameters. Choose them according to business requirements, load, and measured recovery times.
 
-## 14. Bài thực hành: chứng minh hai tín hiệu có thể khác nhau
+## 14. Hands-On Exercise: Demonstrating Two Signals Can Diverge
 
-Mục tiêu là quan sát ứng dụng phục vụ được trong khi một thao tác Kubernetes bị từ chối, sau đó quan sát quá trình phục hồi. Chỉ thực hiện thay đổi RBAC hoặc lỗi mạng trong môi trường lab do bạn quản lý.
+The goal is to observe the application continuing to serve while a Kubernetes operation is denied, and then observe recovery. Perform RBAC changes or network fault injection only in a lab environment you control.
 
-### Bước 1: Ghi trạng thái ban đầu
+### Step 1: Record the Baseline State
 
-Quan sát một yêu cầu nghiệp vụ đại diện, `/livez`, `/readyz` và số lần restart của container. Nếu có group `platform`, ghi thêm kết quả group này. Thực hiện phép đọc Pod từ container để có bằng chứng độc lập.
+Observe a representative business request, `/livez`, `/readyz`, and the container's restart count. If you have a `platform` group, record its result too. Run the Pod read check from inside the container for independent evidence.
 
-Có thể xem các endpoint từ máy quản trị bằng port-forward:
+You can inspect the endpoints from an admin workstation via port-forward:
 
 ~~~bash
 kubectl -n health-lab port-forward deployment/orders 18080:8080
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~bash
 curl --include http://127.0.0.1:18080/livez
@@ -416,45 +416,45 @@ curl --include http://127.0.0.1:18080/readyz
 curl --include http://127.0.0.1:18080/actuator/health/platform
 ~~~
 
-Port-forward phụ thuộc đường quản trị qua control plane. Nó phù hợp với bài thử RBAC của ServiceAccount; khi thử sự cố control plane thật, việc port-forward thất bại không chứng minh cổng nghiệp vụ cũng thất bại. Khi đó cần một đường quan sát độc lập.
+Port-forwarding relies on the control plane administrative path. It fits testing ServiceAccount RBAC; during a real control plane outage, port-forward failing does not prove the business port also failed. In that case, an independent observation path is needed.
 
-### Bước 2: Tạo lỗi RBAC có kiểm soát
+### Step 2: Introduce a Controlled RBAC Error
 
-Trong lab, làm cho ServiceAccount mất riêng quyền đọc Pod mà phép thử cần. Ghi lại cấu hình trước khi thay đổi để phục hồi. Không thay Role dùng chung với workload khác.
+In the lab, revoke only the Pod read permission required by the test from the ServiceAccount. Save the configuration beforehand so you can restore it. Do not modify a Role shared with other workloads.
 
-Xác nhận phép đọc trả `403`; nếu vẫn `200`, kiểm tra các binding khác trước khi kết luận. Lặp lại yêu cầu nghiệp vụ, liveness và readiness.
+Confirm the read returns `403`; if it still returns `200`, check other bindings before concluding. Repeat the business request, liveness, and readiness checks.
 
-Với kiến trúc dịch vụ `orders` đã nêu, kỳ vọng là:
+Under the `orders` architecture described, the expectations are:
 
-| Tín hiệu | Kỳ vọng |
+| Signal | Expectation |
 | --- | --- |
-| Đọc Pod bằng ServiceAccount | `403` nếu không còn nguồn cấp quyền nào khác |
-| `/livez` | Vẫn thành công nếu tiến trình không bị lỗi nội bộ |
-| `/readyz` | Vẫn thành công nếu ứng dụng tiếp tục nhận lưu lượng và nghiệp vụ không cần quyền đó |
-| Yêu cầu nghiệp vụ đại diện | Tiếp tục thành công trong các giả định của bài |
-| Kubernetes contributor có sẵn | Ghi nhận thực tế; không giả định luôn đổi trạng thái ngay |
-| Số lần restart | Không tăng vì một lỗi phân quyền riêng lẻ |
+| Pod read via ServiceAccount | `403` if no other permission source remains |
+| `/livez` | Still succeeds if the process has no internal error |
+| `/readyz` | Still succeeds if the app keeps accepting traffic and business flows do not need that permission |
+| Representative business request | Continues succeeding under the lesson's assumptions |
+| Built-in Kubernetes contributor | Record actual output; do not assume it always flips state immediately |
+| Restart count | Does not increase due to an isolated authorization error |
 
-Nếu Kubernetes contributor vẫn `UP`, điều đó không phủ nhận kết quả `403` của phép đọc trực tiếp. Hai phép đo có thể khác phạm vi và thời điểm lấy dữ liệu. Đây chính là lý do không dùng tên “health Kubernetes” như bằng chứng tổng quát về mọi quyền truy cập.
+If the Kubernetes contributor remains `UP`, that does not contradict the `403` from the direct read check. The two measurements may differ in scope and capture time. That is why you should not treat "Kubernetes health" as blanket proof of every access permission.
 
-### Bước 3: Khôi phục và quan sát
+### Step 3: Restore and Observe
 
-Khôi phục quyền ban đầu, xác nhận phép đọc lại thành công và kiểm tra nghiệp vụ. Với discovery hoặc watcher đang dùng thật, quan sát riêng việc đồng bộ lại; một lần đọc Pod thành công không chứng minh watch đã phục hồi.
+Restore the original permissions, confirm the read check succeeds again, and verify business traffic. For active discovery or watcher usage, observe resynchronization separately; one successful Pod read does not prove the watch recovered.
 
-Sau khi đã hiểu lỗi RBAC, có thể thực hiện bài thử chặn kết nối API trong lab cô lập. Đó là loại lỗi khác. Đích API, CNI, Service DNAT và cách thực thi NetworkPolicy ảnh hưởng kết quả; không sao chép một quy tắc egress bất kỳ rồi giả định đã cô lập đúng API server.
+Once you understand RBAC failures, you can run an API connection-blocking test in an isolated lab. That is a different fault class. API target IP, CNI, Service DNAT, and NetworkPolicy enforcement affect the outcome; do not copy an arbitrary egress rule and assume you isolated the API server cleanly.
 
-Bản ghi thực hành nên chứa thời điểm, loại lỗi, HTTP của từng probe, kết quả nghiệp vụ và chênh lệch restart count. Không ghi token hoặc nội dung Secret.
+Your lab record should capture timestamp, fault type, HTTP response of each probe, business request outcome, and restart count delta. Never record tokens or Secret contents.
 
-## 15. Những kết luận cần tránh khi vận hành
+## 15. Conclusions to Avoid in Operations
 
-| Kết luận vội vàng | Cách diễn giải chính xác hơn |
+| Hasty Conclusion | More Accurate Interpretation |
 | --- | --- |
-| “Health tổng hợp DOWN, phải restart ngay” | Xác định contributor lỗi và xem restart có sửa được nguyên nhân không |
-| “API server không truy cập được, mọi Pod đều chết” | Kiểm tra riêng control plane, mạng nghiệp vụ và tiến trình đang chạy |
-| “API server UP, ứng dụng chắc chắn sẵn sàng” | Kiểm tra khởi tạo, cấu hình và các điều kiện nghiệp vụ |
-| “Đọc Pod được thì RBAC đầy đủ” | Kiểm tra từng resource, verb và namespace mà tính năng cần |
-| “Watch mất kết nối nhưng health UP nên dữ liệu còn mới” | Quan sát lần đồng bộ thành công và giới hạn chấp nhận dữ liệu cũ |
-| “Tắt health contributor là sửa xong lỗi API” | Việc đó chỉ thay đổi tín hiệu quan sát; nguyên nhân truy cập vẫn còn |
-| “Tăng timeout sẽ làm probe đáng tin cậy hơn” | Timeout dài có thể giữ tài nguyên lâu và làm phản hồi probe không kịp |
+| "Aggregated health is DOWN, must restart immediately" | Identify the failing contributor and check whether restarting fixes its root cause |
+| "API server is unreachable, all Pods are dead" | Check control plane, business network, and running processes separately |
+| "API server is UP, app is definitely ready" | Verify startup initialization, configuration, and business conditions |
+| "Reading a Pod worked so RBAC is complete" | Verify each resource, verb, and namespace required by enabled features |
+| "Watch lost connection but health is UP so data is fresh" | Check last successful sync time and stale-data acceptance bounds |
+| "Disabling the health contributor fixed the API error" | That only alters the observation signal; the access issue remains |
+| "Increasing timeout makes probes more reliable" | Long timeouts tie up resources and delay probe responses |
 
-Một chính sách sức khỏe hữu ích phải nối **tín hiệu** với **hành động có khả năng phục hồi đúng**. Liveness dành cho tình trạng mà khởi động lại instance có thể giúp; readiness phản ánh khả năng nhận lưu lượng; chẩn đoán API phản ánh thao tác và độ mới của bằng chứng. Với Spring Cloud Kubernetes, hãy chọn những tính năng thực sự cần, cấp quyền đúng phạm vi và chỉ để một phụ thuộc điều khiển probe khi nghiệp vụ đòi hỏi điều đó.
+A sound health policy connects a **signal** to an **action likely to recover it properly**. Liveness is for conditions where restarting the instance can help; readiness reflects ability to receive traffic; API diagnostics reflect specific operations and evidence freshness. With Spring Cloud Kubernetes, enable only the features you truly need, grant tightly scoped permissions, and let a dependency govern probes only when the business contract requires it.

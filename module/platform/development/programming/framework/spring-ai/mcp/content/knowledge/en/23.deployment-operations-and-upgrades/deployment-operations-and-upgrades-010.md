@@ -1,71 +1,71 @@
-# Rà soát thay đổi package, starter, annotation và transport khi nâng cấp
+# Reviewing Package, Starter, Annotation, and Transport Changes During Upgrades
 
-> **Chương:** Triển khai, vận hành và nâng cấp  
+> **Chapter:** Deployment, Operations, and Upgrades  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI giúp ứng dụng AI dùng Model Context Protocol (MCP) để truy cập công cụ, tài nguyên và prompt qua một hợp đồng thống nhất. Khi nâng cấp Spring AI, Spring Boot hoặc MCP Java SDK, lỗi không chỉ nằm ở chỗ Java code không biên dịch: tên dependency, package annotations, JSON Schema, auto-configuration, transport và vòng đời MCP Client/Server đều có thể đổi. Một lần nâng cấp cần được kiểm theo **nhiều ranh giới** trước khi cho `ChatClient` gọi công cụ có dữ liệu thật hoặc side effect.
+> **Context:** Spring AI lets AI applications use the Model Context Protocol (MCP) to access tools, resources, and prompts under a unified contract. When upgrading Spring AI, Spring Boot, or the MCP Java SDK, breakages go far beyond Java compilation failures: dependency coordinates, annotation packages, JSON Schemas, auto-configuration, transports, and MCP Client/Server lifecycles can all shift. Every upgrade must be verified across **multiple boundaries** before letting `ChatClient` invoke tools backed by real data or side effects.
 
-Bài này lấy các thay đổi có tài liệu công khai từ **Spring AI 1.x → 2.0/2.1** và **MCP Java SDK 1.x → 2.x** làm ví dụ, đồng thời giải thích lựa chọn giữa MCP legacy và bản **2026-07-28 (MODERN)**. Không phải mọi ứng dụng đang dùng đúng các phiên bản đó; hãy lập bảng *phiên bản nguồn → phiên bản đích* trước khi sao chép bất cứ lệnh hay cấu hình nào.
+This lesson uses publicly documented changes from **Spring AI 1.x → 2.0/2.1** and **MCP Java SDK 1.x → 2.x** as examples, while explaining the choice between legacy MCP and **`2026-07-28` (`MODERN`)**. Not every application runs those exact versions; build a *source version → target version* table before copying any command or configuration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt việc nâng **Java dependencies**, đổi **source imports**, đổi **annotation scanner** và chuyển **giao thức/transport**.
-2. Lập danh mục Spring Boot, Spring AI BOM, MCP Java SDK, module/starter, cấu hình và các client/server liên quan.
-3. Rà soát cụ thể các package annotation `org.springaicommunity.mcp.*` chuyển vào `org.springframework.ai.mcp.annotation.*`.
-4. Nhận biết dịch chuyển nhóm Maven `mcp-spring-webflux` và `mcp-spring-webmvc` vào Spring AI, đồng thời kiểm các class transport đổi package.
-5. Chọn và xác minh các starters cho client chuẩn/WebFlux và server STDIO/WebMVC/WebFlux.
-6. Kiểm `@McpTool`, `@McpToolParam`, `@McpResource`, `@McpPrompt`, `@McpComplete`, registration và generated JSON Schema sau nâng cấp.
-7. Hiểu khác biệt giữa SSE legacy, Streamable HTTP, stateless transport và MCP 2026-07-28 `MODERN`.
-8. Điều chỉnh API customizer và hành vi validation của MCP SDK 2.x mà không làm sai header xác thực hoặc hợp đồng công cụ.
-9. Thiết kế bộ contract tests kiểm `tools/list`, `tools/call`, `resources/read`, `prompts/get`, sync/async, ACL và thất bại mạng.
-10. Triển khai thử theo canary/blue-green, giám sát kết quả, giữ bí mật và có phương án rollback thực tế.
+1. Distinguish upgrading **Java dependencies**, updating **source imports**, verifying **annotation scanners**, and migrating **protocols/transports**.
+2. Inventory Spring Boot, Spring AI BOM, MCP Java SDK, modules/starters, configurations, and connected clients/servers.
+3. Audit specifically how `org.springaicommunity.mcp.*` annotation packages moved into `org.springframework.ai.mcp.annotation.*`.
+4. Recognize the move of Maven artifacts `mcp-spring-webflux` and `mcp-spring-webmvc` into Spring AI, and inspect relocated transport classes.
+5. Select and verify starters for standard/WebFlux clients and STDIO/WebMVC/WebFlux servers.
+6. Verify `@McpTool`, `@McpToolParam`, `@McpResource`, `@McpPrompt`, `@McpComplete`, registration, and generated JSON Schemas post-upgrade.
+7. Understand differences among legacy SSE, Streamable HTTP, stateless transport, and MCP `2026-07-28` `MODERN`.
+8. Adapt customizer APIs and MCP SDK 2.x validation behavior without breaking auth headers or tool contracts.
+9. Design contract tests verifying `tools/list`, `tools/call`, `resources/read`, `prompts/get`, sync/async, ACLs, and network failures.
+10. Execute canary/blue-green rollouts, monitor results, protect secrets, and maintain viable rollback plans.
 
 ---
 
-## 1. Nâng cấp không phải chỉ thay một dòng version
+## 1. Upgrading Is More Than Changing One Version Line
 
-Một hệ thống có thể trông như sau:
+A typical system looks like this:
 
 ~~~mermaid
 flowchart LR
   A["Spring Boot + Spring AI ChatClient"] --> B["ToolCallbackProvider"]
   B --> C["MCP Client starter / SDK"]
-  C --> D["STDIO, SSE hoặc HTTP"]
+  C --> D["STDIO, SSE, or HTTP"]
   D --> E["MCP Server starter / SDK"]
   E --> F["@McpTool / @McpResource / @McpPrompt"]
   F --> G["Domain service / DB / external API"]
 ~~~
 
-Khi đổi dependency, có ít nhất năm loại thay đổi:
+When swapping dependencies, at least five categories of change occur:
 
-| Loại | Ví dụ | Nếu bỏ sót |
+| Category | Example | If Missed |
 | --- | --- | --- |
-| **Build/dependency** | Starter artifact đổi; transitive SDK khác | `ClassNotFoundException`, `NoSuchMethodError` |
-| **Source/package/API** | Import annotation và transport đổi | Compile error; callback/bean không chạy |
-| **Runtime auto-configuration** | Scanner, `SYNC`/`ASYNC`, capability defaults | Server khởi động nhưng `tools/list` trống |
-| **Wire protocol/transport** | SSE → Streamable HTTP; legacy → MODERN | Handshake/endpoint/response không tương thích |
-| **Hợp đồng và bảo mật** | `inputSchema`, auth headers, tenant scoping | Tool lỗi, mất quyền kiểm soát, ghi dữ liệu trùng |
+| **Build / dependency** | Starter artifact renamed; transitive SDK shifted | `ClassNotFoundException`, `NoSuchMethodError` |
+| **Source / package / API** | Annotation and transport imports relocated | Compile errors; callbacks/beans fail to run |
+| **Runtime auto-configuration** | Scanner, `SYNC`/`ASYNC`, capability defaults | Server boots yet `tools/list` is empty |
+| **Wire protocol / transport** | SSE → Streamable HTTP; legacy → `MODERN` | Incompatible handshakes, endpoints, or responses |
+| **Contracts & security** | `inputSchema`, auth headers, tenant scoping | Broken tools, lost access checks, duplicate writes |
 
-**Thành công biên dịch không đồng nghĩa thành công tích hợp.** Một annotation không được scanner đọc có thể để server khởi động bình thường nhưng công cụ biến mất. Một HTTP endpoint trả `200` vẫn có thể chứa `CallToolResult.isError=true`.
+**Compilation success does not equal integration success.** An annotation skipped by the scanner can let the server boot normally while every tool vanishes. An HTTP endpoint returning `200` can still carry `CallToolResult.isError=true`.
 
-### 1.1. Chọn một thay đổi chính cho mỗi đợt
+### 1.1. Pick One Primary Change per Rollout
 
-Tránh đồng thời:
+Avoid combining simultaneously:
 
-- Nâng Spring Boot major.
-- Nâng Spring AI major.
-- Thay MCP Java SDK qua vài major.
-- Đổi WebMVC ↔ WebFlux.
-- Chuyển SSE sang Streamable HTTP.
-- Chuyển protocol legacy sang `MODERN`.
-- Thay authentication và business tool schemas.
+- A Spring Boot major upgrade.
+- A Spring AI major upgrade.
+- Jumping multiple MCP Java SDK majors.
+- Switching WebMVC ↔ WebFlux.
+- Moving SSE to Streamable HTTP.
+- Switching legacy protocol to `MODERN`.
+- Changing authentication and business tool schemas.
 
-Khi tất cả đổi cùng lúc, một lỗi timeout hay mất tool không còn dễ khoanh vùng. Ưu tiên **nâng thư viện cho cùng giao thức đang dùng**, kiểm ổn định; sau đó mới cân nhắc chuyển transport/protocol. Nếu phụ thuộc yêu cầu đổi cùng lúc, phải tách thành các kiểm thử và deployment gates độc lập.
+When everything changes at once, a timeout or missing tool becomes impossible to isolate cleanly. Prefer **upgrading libraries while keeping the current protocol**, verifying stability, and only then migrating transports or protocols. If dependencies force simultaneous shifts, split them into independent test and deployment gates.
 
-## 2. Preflight: lập inventory trước khi sửa code
+## 2. Preflight: Inventory Before Touching Code
 
-Ghi một **baseline manifest** như sau. Giá trị bên dưới là **ví dụ**, không phải phiên bản thực của mọi dự án.
+Capture a **baseline manifest**. Values below are **examples**, not real versions for every project.
 
 ~~~yaml
 baseline:
@@ -91,54 +91,54 @@ baseline:
   releaseStrategy: "canary with tested rollback"
 ~~~
 
-Đối với dự án thật, bổ sung:
+For a real project, add:
 
-- Spring Boot patch và JDK baseline, OS/container base image.
-- Spring AI BOM version (và parent/dependencyManagement).
-- Phiên bản MCP SDK **được resolve thực**, không chỉ version ghi trong POM.
-- Artifact của annotations, MCP transport, model provider và WebFlux/WebMVC.
-- Tập clients bên ngoài nào gọi MCP Server (IDE host, agent, app nội bộ).
-- Endpoint, reverse proxy, TLS, Origin/CORS, authentication và timeouts.
-- Session/reconnect, SSE streaming, progress/logging/notifications/roots/sampling/elicitation.
-- Tên tools, URI templates, prompt names và các JSON schemas hiện tại.
-- Side effects, idempotency, quyền tenant, quota, audit, metrics.
-- Khả năng rollback dữ liệu nếu đã có migration database.
+- Spring Boot patch, JDK baseline, and OS/container base image.
+- Spring AI BOM version (plus parent/dependencyManagement).
+- **Actually resolved** MCP SDK version, not just what `pom.xml` suggests.
+- Coordinates for annotations, MCP transports, model providers, and WebFlux/WebMVC.
+- Which external clients call your MCP Server (IDE hosts, agents, internal apps).
+- Endpoints, reverse proxies, TLS, `Origin`/CORS, authentication, and timeouts.
+- Session/reconnect behavior, SSE streaming, progress/logging/notifications/roots/sampling/elicitation.
+- Current tool names, URI templates, prompt names, and JSON Schemas.
+- Side effects, idempotency, tenant permissions, quotas, audits, and metrics.
+- Data rollback feasibility if database migrations occur.
 
-### 2.1. Lấy dependency graph, không chỉ đọc `pom.xml`
+### 2.1. Inspect the Dependency Graph, Not Just `pom.xml`
 
-Các lệnh **dùng tại dự án của người học**, không được chạy trong bài STEP 4 này:
+Commands **for learners to run in their own projects**, not executed inside this STEP 4 lesson:
 
 ~~~bash
-# Maven, chạy trong project thật
+# Maven, run inside the real project
 mvn dependency:tree -Dincludes=org.springframework.ai,io.modelcontextprotocol.sdk
 mvn help:effective-pom
 
-# Gradle, chạy trong project thật
+# Gradle, run inside the real project
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency mcp --configuration runtimeClasspath
 ~~~
 
-Trong PowerShell hoặc Windows, dùng `gradlew.bat` nếu phù hợp. Khi một thư viện có version do BOM quản lý, phải đọc **resolved version** từ build output. Không tùy tiện ép MCP SDK mới hơn nếu Spring AI chưa tuyên bố tương thích.
+In PowerShell or Windows, use `gradlew.bat` where appropriate. When a BOM manages a version, read the **resolved version** from build output. Never force a newer MCP SDK version unless Spring AI explicitly declares compatibility.
 
-### 2.2. Lập ma trận thay đổi
+### 2.2. Build a Change Matrix
 
-| Kiểm kê | Baseline | Target | Bằng chứng |
+| Inventory Item | Baseline | Target | Evidence |
 | --- | --- | --- | --- |
-| Spring Boot | 3.x | Phiên bản đã chọn | Release notes + build |
+| Spring Boot | 3.x | Selected target | Release notes + build |
 | Spring AI BOM | 1.1.x | 2.x | Official upgrade notes |
 | MCP Java SDK | 1.x | 2.x | Resolved dependency tree |
-| Annotation package | `org.springaicommunity...` | `org.springframework.ai.mcp.annotation...` | Compile + scanner test |
-| Transport classes | Package SDK cũ | Package Spring AI mới | Compile + integration |
-| MCP protocol | Legacy | Giữ legacy hoặc `MODERN` | Actual wire test |
-| Server capability | Tools/resources/prompts | Giữ hợp đồng mong đợi | `tools/list`, `resources/list`, `prompts/list` |
-| Security | Filter/ACL hiện có | Chính sách tương đương hoặc chặt hơn | Authz tests |
-| Observability | Logs/traces/metrics | Không giảm coverage | Dashboard/smoke test |
+| Annotation package | `org.springaicommunity...` | `org.springframework.ai.mcp.annotation...` | Compile + scanner tests |
+| Transport classes | Legacy SDK packages | New Spring AI packages | Compile + integration |
+| MCP protocol | Legacy | Keep legacy or `MODERN` | Live wire tests |
+| Server capabilities | Tools/resources/prompts | Preserve expected contract | `tools/list`, `resources/list`, `prompts/list` |
+| Security | Existing filters/ACLs | Equivalent or stricter policy | AuthZ tests |
+| Observability | Logs/traces/metrics | Zero coverage loss | Dashboards/smoke tests |
 
-Không đóng dấu `READY` khi cột evidence còn trống.
+Never mark `READY` while any evidence cell stays blank.
 
-## 3. BOM và dependency compatibility
+## 3. BOM and Dependency Compatibility
 
-Spring AI BOM thường giúp quản lý versions của các module Spring AI và dependency liên quan. Với Maven, dùng một nguồn khai version trong `dependencyManagement`:
+The Spring AI BOM aligns versions across Spring AI modules and related dependencies. In Maven, declare one version source in `dependencyManagement`:
 
 ~~~xml
 <dependencyManagement>
@@ -161,7 +161,7 @@ Spring AI BOM thường giúp quản lý versions của các module Spring AI v�
 </dependencies>
 ~~~
 
-`${spring-ai.version}` là **property do dự án tự chọn**; không thay bằng một version đoán. Khi dùng Gradle:
+`${spring-ai.version}` is a **project-chosen property**; never replace it with a guessed version. In Gradle:
 
 ~~~groovy
 dependencies {
@@ -171,11 +171,11 @@ dependencies {
 }
 ~~~
 
-Gradle snippet chỉ mô tả cách quản lý phiên bản; cách khai property `springAiVersion` tùy build. Với các dự án dùng version catalogs hoặc Spring dependency-management plugin, theo cơ chế dự án để tránh khai trùng.
+This Gradle snippet only illustrates version alignment; how `springAiVersion` is declared depends on your build. With version catalogs or Spring's dependency-management plugin, follow your project's mechanism to avoid duplicate declarations.
 
-### 3.1. Một lỗi hay gặp: dependency được resolve thành nhiều version không tương thích
+### 3.1. Common Trap: Resolving Incompatible Versions
 
-Ví dụ: Spring AI BOM đã chọn MCP SDK version A, nhưng một plugin/transport thêm SDK version B. Kết quả có thể là:
+Example: Spring AI BOM picks MCP SDK version A, while a plugin or transport pulls SDK version B. You may see:
 
 ~~~text
 NoSuchMethodError: ...CallToolResult.builder(...)
@@ -183,35 +183,35 @@ ClassNotFoundException: ...McpClientCustomizer
 NoClassDefFoundError: ...McpSchema$...
 ```
 
-Đây chỉ là các **dạng lỗi minh họa**, không khẳng định mọi mismatch đều cho đúng message đó.
+These are **illustrative failure patterns**; not every mismatch prints these exact messages.
 
-Cách chẩn đoán:
+How to diagnose:
 
-1. Xem dependency tree của **runtime**.
-2. Tìm duplicates/overrides của `io.modelcontextprotocol.sdk`.
-3. Kiểm dependencies được Spring AI BOM quản lý.
-4. Kiểm class/package nào thực sự nằm trong JAR target.
-5. Đối chiếu compatibility statement của release.
-6. Sửa nguyên nhân version skew, không vá bằng cách thêm hàng loạt JAR cũ.
+1. Inspect the **runtime** dependency tree.
+2. Locate duplicates/overrides under `io.modelcontextprotocol.sdk`.
+3. Check dependencies managed by the Spring AI BOM.
+4. Inspect which classes/packages actually exist inside the target JAR.
+5. Cross-check the release compatibility statement.
+6. Fix the root version skew instead of piling on extra older JARs.
 
-### 3.2. Không trộn Spring Boot và Spring AI theo cảm tính
+### 3.2. Never Mix Spring Boot and Spring AI Versions by Guesswork
 
-Spring AI 2.1.x có thể có các yêu cầu Java/Spring Boot khác các dòng 1.x. Một ứng dụng vẫn đang ở Boot 3 không nên chỉ nâng Spring AI major khi chưa kiểm **support matrix** của release. Nếu bắt buộc nâng Boot major, test cả web server, Micrometer/Security và transport, không chỉ MCP tool code.
+Spring AI 2.1.x may have different Java/Spring Boot requirements than 1.x. An app still on Boot 3 should not jump a Spring AI major without checking the **release support matrix**. When a Boot major upgrade is required, test web servers, Micrometer/Security, and transports—not just MCP tool classes.
 
-## 4. Package migration: MCP annotations chuyển vào Spring AI
+## 4. Package Migration: MCP Annotations Move Into Spring AI
 
-Một thay đổi rõ trong Spring AI 2.0: thư viện annotation trước đó từ `org.springaicommunity:mcp-annotations` được tích hợp vào module Spring AI.
+A prominent change in Spring AI 2.0: the annotation library formerly under `org.springaicommunity:mcp-annotations` moved directly into Spring AI modules.
 
-| Vị trí cũ | Vị trí mới |
+| Old Location | New Location |
 | --- | --- |
 | `org.springaicommunity.mcp.annotation.*` | `org.springframework.ai.mcp.annotation.*` |
 | `org.springaicommunity.mcp.method.*` | `org.springframework.ai.mcp.annotation.method.*` |
 | `org.springaicommunity.mcp.provider.*` | `org.springframework.ai.mcp.annotation.provider.*` |
 
-Ví dụ cập nhật imports:
+Example import updates:
 
 ~~~java
-// BEFORE: dòng cũ có MCP annotations từ Spring AI Community
+// BEFORE: older line using Spring AI Community MCP annotations
 import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpPrompt;
 import org.springaicommunity.mcp.annotation.McpResource;
@@ -222,7 +222,7 @@ import org.springframework.ai.mcp.annotation.McpPrompt;
 import org.springframework.ai.mcp.annotation.McpResource;
 ~~~
 
-Nếu project khai trực tiếp:
+If the project directly declared:
 
 ~~~xml
 <dependency>
@@ -231,22 +231,22 @@ Nếu project khai trực tiếp:
 </dependency>
 ~~~
 
-thì phải xem xét bỏ khi chuyển sang module `org.springframework.ai:spring-ai-mcp-annotations`, hoặc để MCP Boot starters kéo module mới vào. **Không giữ hai nhóm annotation song song** để “hết lỗi compile”: scanner/registration có thể nhận sai annotation class, và build sẽ khó kiểm soát.
+remove it when moving to `org.springframework.ai:spring-ai-mcp-annotations`, or let the MCP Boot starters pull in the new module cleanly. **Never keep both annotation packages side-by-side** just "to clear compile errors": scanners and registration can bind the wrong annotation class and make builds brittle.
 
-### 4.1. Những lớp cần tìm khi refactor
+### 4.1. Types to Search When Refactoring
 
 - `@McpTool`, `@McpToolParam`.
 - `@McpResource`, `@McpPrompt`, `@McpComplete`.
 - `@McpSampling`, `@McpElicitation`, `@McpLogging`, `@McpProgress`.
-- Providers như `SyncMcpToolProvider` và `AsyncMcpPromptProvider`.
-- Các special parameters: request context, `McpMeta`, progress token, exchange/transport context.
-- Bean registration và any reflection-based/class-name strings trong code.
+- Providers such as `SyncMcpToolProvider` and `AsyncMcpPromptProvider`.
+- Special parameters: request contexts, `McpMeta`, progress tokens, exchange/transport contexts.
+- Bean registrations and any reflection-based or string class-name references.
 
-Đổi imports cần được xem như một **source migration** có kiểm thử, không chỉ replace chuỗi vì tên package mới có thể tương tự nhưng method signature đã thay.
+Treat import updates as a **tested source migration**, not a blind find-and-replace, because new packages may retain similar names while changing method signatures.
 
-### 4.2. `@McpTool` đúng import vẫn có thể không được đăng ký
+### 4.2. Properly Imported `@McpTool` Can Still Fail to Register
 
-Một tool:
+A tool definition:
 
 ~~~java
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -258,50 +258,50 @@ public class OrderReadTools {
 
     @McpTool(
         name = "get_order_status",
-        description = "Đọc trạng thái đơn theo quyền caller")
+        description = "Reads order status per caller permissions")
     public String getOrderStatus(
         @McpToolParam(
-            description = "ID đơn hàng",
+            description = "Order ID",
             required = true)
         String orderId) {
 
-        // Application-defined domain service sẽ kiểm caller/tenant;
-        // return cố định chỉ để minh họa cách khai báo.
+        // Application-defined domain service checks caller/tenant;
+        // static return only illustrates declaration syntax.
         return "STATUS_REQUIRES_DOMAIN_SERVICE";
     }
 }
 ~~~
 
-**Đây là skeleton về annotation, không phải implementation xử lý dữ liệu thật.** Hợp đồng security phải nằm ở service/adapter có verified caller, không tin `orderId` do model tự khai đủ quyền.
+**This is an annotation skeleton, not a real data handler.** Security enforcement belongs inside services/adapters using verified callers, never trusting model-supplied `orderId`s alone.
 
-Các nguyên nhân scanner không thấy tool sau nâng cấp:
+Reasons the scanner misses a tool post-upgrade:
 
-1. Bean không nằm trong component scan.
-2. Import annotation cũ còn tồn tại.
-3. Scanner bị tắt hoặc không được auto-configure.
-4. Server loại `SYNC`/`ASYNC` không phù hợp signature.
-5. Bean được đăng ký bằng đường khác và bị duplicate/conflict.
-6. Capability `tool` bị vô hiệu hoặc converter/filter bỏ qua.
-7. Ứng dụng tự override auto-configuration và làm mất provider.
+1. The bean sits outside component scanning.
+2. Old annotation imports still linger.
+3. The scanner is disabled or not auto-configured.
+4. Server `SYNC`/`ASYNC` mode mismatches the method signature.
+5. The bean is registered twice via another path, causing duplicates/conflicts.
+6. The `tool` capability is disabled or filtered out by a converter/filter.
+7. Custom auto-configuration overrides drop the provider.
 
-**Phải gọi MCP `tools/list` trên server thật** để chứng minh tool tồn tại, không chỉ unit-test method Java.
+**Invoke `tools/list` on the live server** to confirm registration—never rely solely on Java unit tests.
 
-## 5. Các transport module Spring MVC/WebFlux đổi group và package
+## 5. Spring MVC / WebFlux Transport Modules Changed Group and Package
 
-Spring AI 2.0 chuyển một số transport Spring-specific ra khỏi MCP Java SDK vào Spring AI.
+Spring AI 2.0 moved Spring-specific transports out of the MCP Java SDK into Spring AI.
 
-### 5.1. Maven group ID
+### 5.1. Maven Group IDs
 
-| Module | Trước (một số dòng cũ) | Sau khi chuyển sang Spring AI 2.x |
+| Module | Before (Older Lines) | After Moving to Spring AI 2.x |
 | --- | --- | --- |
 | `mcp-spring-webflux` | `io.modelcontextprotocol.sdk:mcp-spring-webflux` | `org.springframework.ai:mcp-spring-webflux` |
 | `mcp-spring-webmvc` | `io.modelcontextprotocol.sdk:mcp-spring-webmvc` | `org.springframework.ai:mcp-spring-webmvc` |
 
-Đây là thay đổi ở **modules transport Spring-specific**. Không nhầm với việc tất cả MCP Java SDK artifacts chuyển group sang Spring AI; nhiều class SDK cơ sở vẫn thuộc `io.modelcontextprotocol`.
+This applies to **Spring-specific transport modules**. Do not assume every MCP Java SDK artifact moved to Spring AI; core SDK classes remain under `io.modelcontextprotocol`.
 
-### 5.2. Các class import minh họa
+### 5.2. Illustrative Class Imports
 
-| Class | Package cũ | Package mới |
+| Class | Old Package | New Package |
 | --- | --- | --- |
 | `WebFluxSseServerTransportProvider` | `io.modelcontextprotocol.server.transport` | `org.springframework.ai.mcp.server.webflux.transport` |
 | `WebFluxStreamableServerTransportProvider` | `io.modelcontextprotocol.server.transport` | `org.springframework.ai.mcp.server.webflux.transport` |
@@ -310,43 +310,43 @@ Spring AI 2.0 chuyển một số transport Spring-specific ra khỏi MCP Java S
 | `WebFluxSseClientTransport` | `io.modelcontextprotocol.client.transport` | `org.springframework.ai.mcp.client.webflux.transport` |
 | `WebClientStreamableHttpTransport` | `io.modelcontextprotocol.client.transport` | `org.springframework.ai.mcp.client.webflux.transport` |
 
-Bảng này áp cho migration dòng được ghi trong Spring AI upgrade notes; không hứa package không đổi ở mọi minor tương lai. Khi dùng starter auto-configuration hoàn toàn và không import transport class trực tiếp, thường ít phải sửa Java source hơn.
+This table reflects the migration described in Spring AI upgrade notes; packages may still evolve in future releases. Applications relying purely on starter auto-configuration without importing transport classes directly usually require fewer Java edits.
 
-### 5.3. Dạng lỗi do import cũ
+### 5.3. Errors from Old Imports
 
 ~~~text
 package io.modelcontextprotocol.server.transport does not exist
 cannot find symbol WebFluxStreamableServerTransportProvider
 ```
 
-Sau khi sửa import, vẫn phải thử:
+Even after fixing imports, verify:
 
-- Endpoint path đúng.
-- Servlet/WebFlux runtime đúng.
-- SSE/Streamable HTTP headers và timeouts.
-- Request cancellation, buffering, reverse proxy.
-- Authentication filter và HTTP origin validation.
-- Streaming không bị chuyển sang blocking ngoài dự kiến.
+- Correct endpoint paths.
+- Proper Servlet/WebFlux runtime stack.
+- SSE/Streamable HTTP headers and timeouts.
+- Request cancellation, buffering, and reverse proxies.
+- Authentication filters and HTTP `Origin` validation.
+- Streaming does not silently degrade into blocking calls.
 
-**Sửa import chỉ là bước đầu**, không phải xác minh transport behavior.
+**Fixing imports is only step one**, not proof that transport behavior works.
 
-## 6. Rà soát Spring AI MCP starters
+## 6. Auditing Spring AI MCP Starters
 
-Tài liệu Spring AI 2.x liệt kê các starters chính:
+Spring AI 2.x documentation lists the main starters:
 
-| Vai trò | Starter | Ghi chú |
+| Role | Starter | Notes |
 | --- | --- | --- |
-| MCP Client tiêu chuẩn | `spring-ai-starter-mcp-client` | STDIO, HTTP/SSE, Streamable HTTP; JDK HttpClient cho legacy network |
-| MCP Client WebFlux | `spring-ai-starter-mcp-client-webflux` | WebFlux-based network transport cho legacy |
-| MCP Server STDIO | `spring-ai-starter-mcp-server` | Bật `spring.ai.mcp.server.stdio=true` |
-| MCP Server WebMVC | `spring-ai-starter-mcp-server-webmvc` | SSE/STREAMABLE/STATELESS/MODERN theo version |
-| MCP Server WebFlux | `spring-ai-starter-mcp-server-webflux` | Reactive HTTP transport |
+| Standard MCP Client | `spring-ai-starter-mcp-client` | STDIO, HTTP/SSE, Streamable HTTP; JDK `HttpClient` for legacy network |
+| WebFlux MCP Client | `spring-ai-starter-mcp-client-webflux` | WebFlux-based network transport for legacy |
+| STDIO MCP Server | `spring-ai-starter-mcp-server` | Enables `spring.ai.mcp.server.stdio=true` |
+| WebMVC MCP Server | `spring-ai-starter-mcp-server-webmvc` | `SSE` / `STREAMABLE` / `STATELESS` / `MODERN` per version |
+| WebFlux MCP Server | `spring-ai-starter-mcp-server-webflux` | Reactive HTTP transport |
 
-Đối với MCP 2026-07-28 modern, **tài liệu Spring AI 2.1** cho biết modern client dùng JDK `HttpClient` transport ở **cả hai** client starters. Không suy rằng chọn `-webflux` mặc định làm modern connection dùng cùng implementation WebFlux như legacy.
+For MCP `2026-07-28` modern, **Spring AI 2.1 docs** note that modern clients use JDK `HttpClient` transport across **both** client starters. Do not assume choosing `-webflux` automatically runs modern connections over WebFlux like legacy did.
 
-### 6.1. Starter names trong các bản cũ
+### 6.1. Starter Names in Older Releases
 
-Dòng Spring AI milestones đời trước đã có lần chuẩn hóa tên starter theo quy tắc:
+Earlier Spring AI milestone lines standardized starter names following:
 
 ~~~text
 spring-ai-mcp-{type}-spring-boot-starter
@@ -354,31 +354,31 @@ spring-ai-mcp-{type}-spring-boot-starter
 spring-ai-starter-mcp-{type}
 ~~~
 
-**Không áp công thức rename này vào mọi version.** Kiểm thực tế POM/Gradle baseline, vì các dòng GA 1.x có thể đã dùng tên mới. Cũng không thêm cả old và new starter để chờ một cái hoạt động.
+**Never apply this rename formula blindly across every version.** Check your baseline POM/Gradle files, since 1.x GA releases may already use the newer names. And never add both old and new starters hoping one works.
 
-### 6.2. WebMVC và WebFlux không được chọn tùy tiện
+### 6.2. Do Not Pick WebMVC and WebFlux Arbitrarily
 
-Nếu dự án có cả `spring-boot-starter-web` và `spring-boot-starter-webflux`, Spring Boot có thể ưu tiên servlet runtime theo classpath/config. Một server viết theo WebFlux nhưng chạy dưới ứng dụng servlet có thể không expose endpoint như mong đợi.
+If a project includes both `spring-boot-starter-web` and `spring-boot-starter-webflux`, Spring Boot may favor the servlet runtime based on classpath and config. A WebFlux-configured MCP server running inside a servlet app may fail to expose its endpoints as expected.
 
-Kiểm:
+Verify:
 
-- Runtime application type được tạo.
-- Transport bean của MVC/WebFlux.
-- Endpoint thực tế do starter cung cấp.
-- Threading/streaming behavior và proxy.
-- Không có duplicate auto-configuration làm hai MCP endpoints trùng path.
+- Resolved runtime application type.
+- MVC vs. WebFlux transport beans.
+- Actual endpoints exposed by the starter.
+- Threading/streaming behavior and proxies.
+- Zero duplicate auto-configurations binding two MCP endpoints on the same path.
 
-Đừng chọn `spring-ai-starter-mcp-server-webflux` chỉ vì tool trả `Mono`, khi toàn bộ app đang chạy MVC và chưa có thiết kế reactive phù hợp.
+Never add `spring-ai-starter-mcp-server-webflux` merely because one tool returns `Mono` while the rest of the app runs MVC without proper reactive design.
 
-## 7. Tách server type, protocol và transport
+## 7. Separating Server Type, Protocol, and Transport
 
-Có ba trục khác nhau:
+Three distinct axes exist:
 
-1. **Server type**: `SYNC` hay `ASYNC` để chọn programming model.
-2. **Transport**: STDIO, WebMVC/HTTP, WebFlux/HTTP.
-3. **Protocol**: legacy `SSE`, `STREAMABLE`, `STATELESS` hoặc 2026-07-28 `MODERN`.
+1. **Server type:** `SYNC` vs. `ASYNC` (chooses programming model).
+2. **Transport:** STDIO, WebMVC/HTTP, WebFlux/HTTP.
+3. **Protocol:** legacy `SSE`, `STREAMABLE`, `STATELESS`, or `2026-07-28` `MODERN`.
 
-### 7.1. Ví dụ server STDIO legacy
+### 7.1. Legacy STDIO Server Example
 
 ~~~yaml
 spring:
@@ -389,9 +389,9 @@ spring:
         type: SYNC
 ~~~
 
-Đi kèm `spring-ai-starter-mcp-server` theo Spring AI 2.x. Với STDIO cần **stdout chỉ chứa thông điệp MCP**, logs ra stderr, process lifecycle và child credentials được giới hạn. Không mở HTTP endpoint chỉ để tiện kiểm tra nếu không cần.
+Paired with `spring-ai-starter-mcp-server` in Spring AI 2.x. For STDIO, keep **`stdout` strictly for MCP messages**, send logs to `stderr`, and constrain process lifecycles and child credentials. Do not open an HTTP endpoint solely for easy debugging if unneeded.
 
-### 7.2. Server WebMVC Streamable HTTP
+### 7.2. WebMVC Streamable HTTP Server
 
 ~~~yaml
 spring:
@@ -404,9 +404,9 @@ spring:
           enabled: true
 ~~~
 
-Dùng `spring-ai-starter-mcp-server-webmvc`. Kiểm HTTP endpoint và reverse proxy thực tế; không dựa vào một URL cố định từ tutorial cũ.
+Uses `spring-ai-starter-mcp-server-webmvc`. Verify real HTTP endpoints and reverse proxies rather than trusting hardcoded URLs from old tutorials.
 
-### 7.3. Server WebFlux Streamable HTTP
+### 7.3. WebFlux Streamable HTTP Server
 
 ~~~yaml
 spring:
@@ -419,9 +419,9 @@ spring:
           enabled: true
 ~~~
 
-Dùng `spring-ai-starter-mcp-server-webflux` và **kiểm signature asynchronous của annotated methods** theo bản SDK. Các dòng legacy có thể bỏ qua methods không tương thích với server type mà chỉ ghi warning.
+Uses `spring-ai-starter-mcp-server-webflux`; **verify asynchronous signatures on annotated methods** against your SDK version. Legacy lines may silently skip incompatible methods with only a log warning.
 
-### 7.4. Server hiện đại MCP 2026-07-28
+### 7.4. Modern MCP `2026-07-28` Server
 
 ~~~yaml
 spring:
@@ -434,21 +434,21 @@ spring:
           mcp-endpoint: /mcp
 ~~~
 
-Đây là cấu hình ví dụ cho WebMVC/WebFlux modern trên Spring AI 2.1, không phải thay thế cho `STREAMABLE` legacy. Bản modern cần **MCP Java SDK dòng 2.2.0 hoặc mới hơn** theo tài liệu Spring AI 2.1; không chỉ sửa property và giữ SDK quá cũ.
+This illustrates WebMVC/WebFlux modern config in Spring AI 2.1—not a drop-in swap for legacy `STREAMABLE`. Modern requires **MCP Java SDK 2.2.0 or newer** per Spring AI 2.1 docs; never just flip the property while leaving an older SDK in place.
 
-### 7.5. `SYNC`/`ASYNC` cũng cần regression tests
+### 7.5. `SYNC`/`ASYNC` Also Needs Regression Tests
 
-Một khác biệt dễ gây nhầm là:
+A subtle difference that easily trips teams up:
 
-- Một số server annotation scanners legacy chỉ đăng ký methods khớp kiểu sync/async.
-- Tài liệu server modern mô tả async server có thể xử lý một số blocking methods thông qua scheduling phù hợp, trong khi sync server vẫn bỏ qua method trả `Mono`/`Publisher` không tương thích.
-- `Flux` nhiều phần tử không mặc nhiên là một MCP request trả vô số kết quả; request thường có **một result**. Với modern async, method khai trả `Flux` có thể bị từ chối đăng ký.
+- Some legacy annotation scanners register only methods matching exact sync/async signatures.
+- Modern server docs note that async servers can adapt certain blocking methods via appropriate scheduling, while sync servers still skip incompatible `Mono`/`Publisher` methods.
+- A multi-element `Flux` does not turn one MCP request into unlimited responses; requests typically yield **one result**. Under modern async, methods returning `Flux` may be rejected at registration.
 
-Do đó **xem tài liệu theo protocol và version**, rồi kiểm `tools/list`/`resources/list` sau khởi động; đừng kết luận cùng quy tắc registration cho mọi bản.
+Therefore **consult docs for your exact protocol and version**, and inspect `tools/list`/`resources/list` after startup rather than assuming identical registration rules across versions.
 
-## 8. Client: STDIO, SSE và Streamable HTTP
+## 8. Clients: STDIO, SSE, and Streamable HTTP
 
-Một MCP Client có thể kết nối nhiều server, mỗi kết nối có cấu hình khác nhau. Với Spring AI client starter:
+An MCP Client can connect to multiple servers with distinct settings. With the Spring AI client starter:
 
 ~~~yaml
 spring:
@@ -471,11 +471,11 @@ spring:
               endpoint: /mcp
 ~~~
 
-Đây là **mẫu hợp đồng deployment**. Đường dẫn và hostname chỉ minh họa; trong hệ thống thật không commit secrets vào YAML, xác minh khả năng đọc JAR và sandbox của child process.
+This is a **deployment contract template**. Paths and hostnames are illustrative; in real systems never commit secrets into YAML, verify JAR readability, and sandbox child processes.
 
-### 8.1. SSE legacy không phải Streamable HTTP
+### 8.1. Legacy SSE Is Not Streamable HTTP
 
-Với legacy SSE, một cấu hình client có thể dùng:
+For legacy SSE, a client config may look like:
 
 ~~~yaml
 spring:
@@ -489,7 +489,7 @@ spring:
               sse-endpoint: /sse
 ~~~
 
-Với Streamable HTTP:
+For Streamable HTTP:
 
 ~~~yaml
 spring:
@@ -503,46 +503,46 @@ spring:
               endpoint: /mcp
 ~~~
 
-`/sse` và `/mcp` không chỉ là hai cách gọi cùng endpoint. SSE legacy có đường stream/event và message endpoint riêng; Streamable HTTP dùng endpoint request/response khác, có thể sử dụng HTTP GET/SSE theo giao thức và implementation. Reverse proxy cần cấu hình buffering/timeouts tương ứng.
+`/sse` and `/mcp` are not two aliases for the same endpoint. Legacy SSE splits the stream/event path from the message POST endpoint; Streamable HTTP uses a distinct request/response endpoint with optional HTTP GET/SSE per protocol and implementation. Reverse proxies must configure buffering and timeouts accordingly.
 
-Trong Spring AI 2.1, server SSE được đánh dấu **deprecated** trong docs và khuyến nghị dùng Streamable HTTP; không có nghĩa mọi client legacy có thể lập tức nói được Streamable HTTP.
+In Spring AI 2.1, server SSE is marked **deprecated** in docs in favor of Streamable HTTP; that does not mean every legacy client immediately speaks Streamable HTTP.
 
-### 8.2. Chuyển client transport không có nghĩa đổi tool contract
+### 8.2. Switching Client Transport Should Not Break Tool Contracts
 
-Dù tên tool không đổi, cần test:
+Even when tool names stay identical, test:
 
-- Handshake/protocol version negotiation.
-- `tools/list` hoặc discovery thực tế.
-- `tools/call` với JSON Schema đúng.
-- Resource URI và prompt messages.
-- Error mapping, cancellation, progress và reconnect.
-- Authentication và Origin/CORS protections.
-- Streaming trong reverse proxy/load balancer.
-- Request timeout, retry idempotency và quota.
+- Handshake and protocol version negotiation.
+- Live `tools/list` or discovery.
+- `tools/call` with exact JSON Schemas.
+- Resource URIs and prompt messages.
+- Error mapping, cancellation, progress, and reconnects.
+- Authentication and `Origin`/CORS protections.
+- Streaming through reverse proxies and load balancers.
+- Request timeouts, retry idempotency, and quotas.
 
-Đổi transport mà quên proxy buffering có thể khiến request hoàn tất ở backend nhưng client timeout, sau đó **retry tool ghi** ngoài ý muốn.
+Changing transports while overlooking proxy buffering can let the backend finish while the client times out and **accidentally retries a write tool**.
 
-## 9. MCP 2026-07-28 MODERN là thay đổi giao thức lớn
+## 9. MCP `2026-07-28` `MODERN` Is a Major Protocol Shift
 
-Spring AI 2.1 có hỗ trợ MCP 2026-07-28 modern. Đây **không chỉ** là đặt `protocol: MODERN` trên server.
+Spring AI 2.1 supports modern MCP `2026-07-28`. It is **far more** than setting `protocol: MODERN` on the server.
 
-| Khía cạnh | Legacy Streamable/STATELESS | MODERN 2026-07-28 |
+| Aspect | Legacy `STREAMABLE` / `STATELESS` | `MODERN` `2026-07-28` |
 | --- | --- | --- |
-| Khởi tạo | Thường có `initialize`/capabilities handshake | **Không `initialize`**; dùng `server/discover` |
-| Trạng thái | Stateful hoặc stateless tùy transport | Stateless theo giao thức |
-| HTTP | Streamable HTTP có POST và GET/SSE tùy chức năng | Request POST; có short-lived event stream khi cần |
-| Thông tin phiên bản/capabilities | Tùy legacy lifecycle | Mỗi request có `_meta` tương ứng |
-| Server notifications | Theo session/transport hỗ trợ | Theo `subscriptions/listen` |
-| Elicitation/sampling/roots | Có thể là in-call server→client requests trong một số bản | Multi round-trip với `input_required` |
-| Logging | Notifications/log level theo legacy | Deprecation, theo request stream/opt-in |
-| Ping | Có thể được hỗ trợ | Không còn ping theo modern model |
+| Initialization | Typically `initialize` / capabilities handshake | **No `initialize`**; uses `server/discover` |
+| State | Stateful or stateless per transport | Protocol-level stateless |
+| HTTP | Streamable HTTP POST plus optional GET/SSE | POST requests; short-lived event streams when needed |
+| Version/capability info | Follows legacy lifecycle | Every request carries `_meta` |
+| Server notifications | Per session/transport support | Via `subscriptions/listen` |
+| Elicitation / sampling / roots | May be in-call server→client requests in some versions | Multi-round-trip via `input_required` |
+| Logging | Legacy notifications / log levels | Deprecated; per-request stream / opt-in |
+| Ping | Optionally supported | Removed in modern model |
 | Java types | Legacy `io.modelcontextprotocol.client.*` | Modern `io.modelcontextprotocol.modern.client.*` |
 
-Các đặc điểm cần được xác minh theo SDK/transport thực. **Không áp request/response fixtures của bản 2025 vào modern rồi kết luận server lỗi.**
+Verify characteristics against your actual SDK/transport. **Never replay 2025 request/response fixtures against a modern server and blame the server for failing.**
 
-### 9.1. Client hiện đại theo từng connection
+### 9.1. Modern Clients Configured per Connection
 
-Ví dụ Spring AI 2.1:
+Spring AI 2.1 example:
 
 ~~~yaml
 spring:
@@ -560,55 +560,55 @@ spring:
               protocol: LEGACY
 ~~~
 
-Tài liệu Spring AI cho biết legacy và modern connections có thể cùng tồn tại trong ứng dụng, nhưng **client objects/transport/metadata khác nhau**. Kiểm nếu provider tổng hợp tools thì tên trùng phải được giải quyết bằng prefix/filter chính sách.
+Spring AI docs note that legacy and modern connections can coexist inside one application, yet their **client objects, transports, and metadata differ**. When a provider aggregates tools across connections, resolve duplicate names via explicit prefixes and filters.
 
-### 9.2. `client-scope` là ranh giới bảo mật
+### 9.2. `client-scope` Is a Security Boundary
 
-Trong modern client có các chế độ:
+Modern clients offer scope modes:
 
-| Scope | Dùng khi nào | Nguy cơ |
+| Scope | When to Use | Risk |
 | --- | --- | --- |
-| `PER_REQUEST` | Mỗi request có identity riêng | Chi phí tạo/resolve client và context |
-| `SHARED` | Một danh tính service, kết quả không phụ thuộc user | Rò auth/tenant nếu dùng cho multi-user |
-| `CUSTOM` | Chính sách chọn client theo request/tenant | Phải tự bảo vệ identity và lifecycle |
+| `PER_REQUEST` | Each request carries distinct identity | Cost of creating/resolving per-request clients and contexts |
+| `SHARED` | Single service identity; user-independent data | Auth/tenant leakage if misused for multi-user workloads |
+| `CUSTOM` | Custom selection policy per request/tenant | Must manually safeguard identity and lifecycles |
 
-Không chuyển từ `PER_REQUEST` sang `SHARED` chỉ để giảm latency nếu tools chứa dữ liệu theo người dùng. Ngay cả khi tool list có thể cache, credential và ACL ở từng invocation vẫn phải đúng.
+Never switch from `PER_REQUEST` to `SHARED` just to shave latency if tools return user-scoped data. Even when tool lists are cached, credentials and ACLs on every invocation must stay strict.
 
-### 9.3. `request-timeout` khác `modern.call-timeout`
+### 9.3. `request-timeout` Differs from `modern.call-timeout`
 
-Modern có thể trải qua nhiều exchanges và chờ input. Tài liệu Spring AI phân biệt:
+Modern mode can span multiple exchanges while awaiting user input. Spring AI separates:
 
-- `spring.ai.mcp.client.request-timeout`: thời gian của **một exchange**.
-- `spring.ai.mcp.client.modern.call-timeout`: thời gian của **toàn bộ call** trong modern, kể cả nhiều vòng input.
+- `spring.ai.mcp.client.request-timeout`: timeout for **one exchange**.
+- `spring.ai.mcp.client.modern.call-timeout`: timeout for the **entire modern call**, including multiple input rounds.
 
-Không chọn timeout mới chỉ bằng cách copy một giá trị từ client legacy; đánh giá SLA của `ChatClient`, per-exchange, multi-round-trip và backend deadline.
+Never pick new timeouts merely by copying a legacy number; align `ChatClient` SLAs, per-exchange limits, multi-round-trip budgets, and backend deadlines.
 
-### 9.4. Input-required và idempotency
+### 9.4. `input_required` and Idempotency
 
-Ở modern, server có thể yêu cầu thêm dữ liệu qua `InputRequiredResult`. Client gửi lại operation với `inputResponses` và một `requestState` được server bảo vệ.
+In modern mode, servers can request extra input via `InputRequiredResult`. The client resubmits the operation with `inputResponses` and a server-sealed `requestState`.
 
-Nếu operation có side effect:
+If the operation has side effects:
 
-- Không thực hiện phần ghi trước khi đủ approval/capabilities.
-- Xác minh `requestState` không bị giả mạo và có TTL.
-- Nếu triển khai nhiều replicas, cấu hình `request-state-secret` nhất quán theo hướng dẫn.
-- Có business operation ID/idempotency để chống ghi trùng.
-- Test người dùng decline/cancel, timeout, sessionless load balancing.
+- Never execute mutations before required approvals and capabilities pass.
+- Verify `requestState` integrity and enforce TTLs.
+- Across multiple replicas, configure a consistent `request-state-secret` per docs.
+- Enforce business operation IDs and idempotency to prevent double-writes.
+- Test user declines/cancellations, timeouts, and sessionless load balancing.
 
-### 9.5. Điểm cắt chuyển giao thức cần kiểm
+### 9.5. Protocol Cutover Checkpoints
 
-Đừng đổi cả client và server 100% trong một đợt nếu còn external consumers:
+Never flip 100% of clients and servers in one shot if external consumers remain:
 
-1. Kiểm capability matrix của từng external client/SDK.
-2. Nếu server cần phục vụ cả legacy và modern, triển khai endpoints/versions phù hợp thay vì tự giả định one endpoint hỗ trợ cả hai.
-3. Canary một nhóm callers modern trước.
-4. Kiểm discovery, tool schemas, resources/prompts và auth scope.
-5. Giữ đường legacy đủ lâu cho rollback nếu chính sách cho phép.
-6. Chỉ đóng legacy khi mọi consumers đã được xác nhận.
+1. Audit the capability matrix of every external client/SDK.
+2. When serving both legacy and modern, deploy separate versioned endpoints rather than assuming one endpoint handles both.
+3. Canary a small cohort of modern callers first.
+4. Verify discovery, tool schemas, resources/prompts, and auth scopes.
+5. Keep legacy paths active through the rollback window if policy permits.
+6. Retire legacy only after all consumers confirm migration.
 
-## 10. Annotation scanner và đăng ký tool/resource/prompt
+## 10. Annotation Scanners and Tool/Resource/Prompt Registration
 
-Spring AI 2.x starter có hỗ trợ annotation scanner:
+Spring AI 2.x starters support annotation scanners:
 
 ~~~yaml
 spring:
@@ -622,84 +622,84 @@ spring:
           enabled: true
 ~~~
 
-Hai thuộc tính client/server áp cho **vai trò khác nhau**. Không nhầm việc bật client scanner với việc server đăng ký `@McpTool`.
+Client and server settings govern **different roles**. Never confuse enabling the client scanner with registering server `@McpTool` handlers.
 
-### 10.1. Các annotations chính
+### 10.1. Core Annotations
 
-| Annotation | Chức năng | Hợp đồng cần test |
+| Annotation | Role | Contract to Test |
 | --- | --- | --- |
-| `@McpTool` | Công bố tool/JSON schema | `tools/list`, `tools/call`, `inputSchema` |
-| `@McpToolParam` | Mô tả/required params | Types, required, descriptions |
-| `@McpResource` | Resource có URI/template | `resources/list`, `resources/templates/list`, `resources/read` |
+| `@McpTool` | Exposes tool + JSON schema | `tools/list`, `tools/call`, `inputSchema` |
+| `@McpToolParam` | Describes/marks required params | Types, required flags, descriptions |
+| `@McpResource` | Resource with URI/template | `resources/list`, `resources/templates/list`, `resources/read` |
 | `@McpPrompt` | Prompt template | `prompts/list`, `prompts/get` |
-| `@McpComplete` | Completion cho prompt/resource | Capability và completion request |
-| `@McpLogging` | Client nhận log khi hỗ trợ | Subscription/notification contract |
-| `@McpSampling` | Client sampling khi hỗ trợ | Authorization + capability gating |
-| `@McpElicitation` | Thu thập thông tin khi hỗ trợ | User consent/cancel và SDK capabilities |
+| `@McpComplete` | Completions for prompts/resources | Capability and completion requests |
+| `@McpLogging` | Client log receiver when supported | Subscription/notification contracts |
+| `@McpSampling` | Client sampling when supported | Authorization + capability gating |
+| `@McpElicitation` | Input collection when supported | User consent/cancel and SDK capabilities |
 
-Không nên giả định annotation names giống nhau đồng nghĩa tất cả lifecycle và method signatures giống nhau. Đặc biệt modern có thay đổi in-call sampling/elicitation/roots.
+Never assume identical annotation names mean identical lifecycles or signatures. Modern mode specifically alters in-call sampling, elicitation, and roots.
 
-### 10.2. Đổi request context API phải được kiểm theo phiên bản
+### 10.2. Verify Request Context API Changes by Version
 
-Một codebase cũ có thể nhận `McpSyncServerExchange`, `McpTransportContext` hoặc `McpMeta`. Dòng annotation mới cung cấp `McpSyncRequestContext`/`McpAsyncRequestContext` để truy cập request context thống nhất theo tài liệu phù hợp.
+Older codebases may accept `McpSyncServerExchange`, `McpTransportContext`, or `McpMeta`. Newer annotation releases provide `McpSyncRequestContext`/`McpAsyncRequestContext` for unified request context access per docs.
 
-Tuy nhiên, modern có `McpModernRequestContext` và những đặc điểm multi-round-trip khác. **Không chỉ thay tên class** nếu method trước đó gửi ping/sampling/elicitation ngay trong một handler.
+Meanwhile, modern introduces `McpModernRequestContext` and multi-round-trip semantics. **Never just rename the class** if the handler previously invoked in-call ping, sampling, or elicitation.
 
 Checklist:
 
-- Signature sync/async chính xác với server type.
-- Special params không vô tình trở thành tool JSON arguments.
-- Metadata/identity được đọc từ nguồn đáng tin.
-- Không có code giả định mọi context đều có session/exchange.
-- Progress/logging chỉ thực hiện khi protocol/client capabilities hỗ trợ.
-- Kết quả reactive có đúng **một result** theo contract.
+- Sync/async signature matches server type.
+- Special context parameters never leak into tool JSON schemas.
+- Metadata and identities are read from trusted sources.
+- No code assumes every context has a legacy session or exchange.
+- Progress/logging emits only when protocol and client capabilities allow.
+- Reactive handlers emit strictly **one result** per contract.
 
-### 10.3. Snapshot structural, không chỉ snapshot raw JSON
+### 10.3. Structural Snapshots, Not Just Raw JSON Diffs
 
-Một test nên so semantic fields:
+Tests should compare semantic fields:
 
 ~~~text
 tool name
-description/title nếu client dùng
+description/title if used by client
 inputSchema.type / properties / required / additionalProperties
-outputSchema nếu có
-annotations readOnly/idempotent hints
-requiredCapabilities nếu dùng
+outputSchema if present
+readOnly/idempotent hint annotations
+requiredCapabilities if used
 resource.uriTemplate / mimeType
 prompt name / required args
 ```
 
-Không phụ thuộc thứ tự JSON properties. Nếu title/description chỉ là text hiển thị, có thể cho thay đổi có chủ đích; nhưng đổi tên tool hoặc bỏ required param là breaking contract cần review.
+Do not depend on JSON key order. Intentional wording tweaks to display titles/descriptions may be acceptable, whereas renaming a tool or dropping a required parameter is a breaking contract change needing review.
 
-## 11. MCP SDK 2.x có thay đổi validation và JSON Schema
+## 11. MCP SDK 2.x Changes Validation and JSON Schema Handling
 
-Theo Spring AI 2.0 upgrade notes, MCP Java SDK nâng từ `1.1.x` lên `2.0.0`, với các thay đổi quan trọng:
+Per Spring AI 2.0 upgrade notes, upgrading MCP Java SDK from `1.1.x` to `2.0.0` introduces key changes:
 
-1. Server-side tool argument validation theo JSON Schema được bật theo mặc định.
-2. Khi validation thất bại, SDK có thể trả `CallToolResult` với `isError=true` thay vì gọi handler.
-3. `McpSchema.Tool.inputSchema()` và `outputSchema()` chuyển từ một `JsonSchema` record sang `Map<String,Object>`.
-4. Một số builder constructors và HTTP transport customizers đổi API.
-5. Một số sealed schema interfaces không còn sealed.
+1. Server-side JSON Schema validation of tool arguments is enabled by default.
+2. On validation failure, the SDK may return `CallToolResult` with `isError=true` instead of invoking your handler.
+3. `McpSchema.Tool.inputSchema()` and `outputSchema()` changed from a `JsonSchema` record to `Map<String,Object>`.
+4. Several builder constructors and HTTP transport customizers changed APIs.
+5. Several sealed schema interfaces are no longer sealed.
 
-### 11.1. Kiểm schema thật sau nâng cấp
+### 11.1. Checking Actual Schema Types Post-Upgrade
 
-Trước (dòng API cũ):
+Before (older API line):
 
 ~~~java
 McpSchema.JsonSchema input = tool.inputSchema();
 ~~~
 
-Sau (MCP SDK 2.x):
+After (MCP SDK 2.x):
 
 ~~~java
 Map<String, Object> input = tool.inputSchema();
 ~~~
 
-Cả hai là **snippet phụ thuộc SDK version**, không sử dụng đồng thời trong một source tree. Nếu project thao tác trực tiếp với schema, kiểm generics, type conversion, JSON serialization và `$ref` extensions.
+Both are **SDK-version-specific snippets**; never mix them in one codebase. If your project inspects schemas directly, audit generics, type conversions, JSON serialization, and `$ref` handling.
 
-### 11.2. Validation mới có thể làm lộ input không chuẩn
+### 11.2. Stricter Validation Can Expose Non-Conforming Inputs
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -711,38 +711,38 @@ Ví dụ:
 }
 ~~~
 
-Nếu `weightGrams` được công bố là JSON integer, giá trị `"1000"` là string và sẽ bị từ chối theo strict schema. Trước đây app có thể đã chấp nhận nhờ coercion.
+If `weightGrams` is declared as a JSON integer, passing string `"1000"` fails strict schema validation. Previously, loose type coercion may have let it slip through.
 
-Cách xử lý đúng:
+Proper fix:
 
-1. Xác nhận `tools/list.inputSchema` hiện tại.
-2. Sửa client arguments cho đúng schema.
-3. Sửa schema nếu server đã khai sai hợp đồng.
-4. Kiểm handler **không gây side effect** khi input sai.
-5. Kiểm `isError=true` được `ChatClient`/tool wrapper xử lý đúng.
-6. Không tắt validation chỉ để “đỡ lỗi” mà không có risk review.
+1. Inspect live `tools/list.inputSchema`.
+2. Fix client callers to send matching types.
+3. Fix the server schema if the contract was misdeclared.
+4. Confirm handlers cause **zero side effects** on invalid inputs.
+5. Confirm `isError=true` is handled cleanly by `ChatClient`/tool wrappers.
+6. Never disable validation merely "to quiet errors" without a security/risk review.
 
-Tài liệu SDK có builder option `validateToolInputs(false)` ở một số bản; đây là **ngoại lệ cần đánh giá**, không phải đường nâng cấp mặc định nên sử dụng.
+Some SDK releases offer a `validateToolInputs(false)` builder option—treat that as an **audited exception**, never a default upgrade workaround.
 
-### 11.3. Phân biệt lỗi protocol và lỗi thực thi tool
+### 11.3. Separating Protocol Errors from Tool Execution Errors
 
-| Tầng | Ví dụ | Phản ứng |
+| Layer | Example | Response |
 | --- | --- | --- |
-| HTTP | 401/403 do Security Filter | Xử lý auth, không retry mù |
-| JSON-RPC method | Method không hỗ trợ | Đúng protocol error, không gọi handler |
-| MCP tool | `CallToolResult.isError=true` | Không coi là thành công chỉ vì HTTP 200 |
-| Validation | Sai kiểu, thiếu required | Reject trước side effect |
-| Domain | Không đủ quyền/không tìm thấy order | Giữ thông điệp an toàn |
-| Transport | Timeout/reset sau request | Outcome có thể chưa rõ |
-| Model | Model gọi tên tool cũ | Làm mới discovery hoặc sửa prompt/policy |
+| HTTP | 401/403 from Security Filter | Fix auth; never blindly retry |
+| JSON-RPC method | Unsupported method | Proper protocol error; handler never runs |
+| MCP tool | `CallToolResult.isError=true` | Never treat HTTP 200 as success |
+| Validation | Wrong type or missing required field | Rejected prior to side effects |
+| Domain | Insufficient permissions or missing order | Return safe sanitized message |
+| Transport | Timeout or reset mid-request | Outcome may be unknown |
+| Model | Model calls obsolete tool name | Refresh discovery or fix prompt/policy |
 
-Khi SDK đổi cách mapping validation lỗi, **không hardcode mọi lỗi thành HTTP 400 hoặc JSON-RPC -32602**. Test chính xác bằng server/version đã khóa và kiểm không có business effect.
+When an SDK changes validation error mapping, **never hardcode assumptions that every failure becomes HTTP 400 or JSON-RPC `-32602`**. Test against your pinned server/version and assert zero business side effects.
 
-## 12. API customizer và header bảo mật cũng đổi
+## 12. Customizer APIs and Security Headers Also Changed
 
-Một thay đổi được ghi trong upgrade notes: `McpSyncClientCustomizer` và `McpAsyncClientCustomizer` được thay bằng generic `McpClientCustomizer<B>`.
+Upgrade notes document replacing `McpSyncClientCustomizer` and `McpAsyncClientCustomizer` with the generic `McpClientCustomizer<B>`.
 
-Mẫu khai báo theo tài liệu dòng tương ứng:
+Declaration pattern per release docs:
 
 ~~~java
 // Legacy style:
@@ -752,11 +752,11 @@ McpSyncClientCustomizer oldCustomizer;
 McpClientCustomizer<McpClient.SyncSpec> newCustomizer;
 ~~~
 
-Đây là **minh họa type migration**, không phải một Java source file có thể biên dịch độc lập. Khi ứng dụng dùng async hoặc transport builder, generic type khác.
+This illustrates **type migration**, not a standalone compilable file. Async or transport builders use their corresponding generic type parameter.
 
-### 12.1. Đổi API HTTP customization
+### 12.1. HTTP Customization API Changes
 
-Ở một số MCP Java SDK 2.x builders:
+In several MCP Java SDK 2.x builders:
 
 ~~~java
 // Before:
@@ -772,39 +772,39 @@ HttpClientSseClientTransport.builder(baseUrl)
     .build();
 ~~~
 
-**Không chèn bearer token cố định vào ví dụ production.** Trong ứng dụng đa user, token cần được lấy từ verified caller đúng tại thời điểm request, scope đúng MCP Server audience, có refresh hợp lệ và không bị cache/shared cho người khác.
+**Never hardcode static bearer tokens into production examples.** Multi-user apps must inject tokens from verified callers at request time, scoped to the target MCP Server audience, with valid refresh handling and zero cross-user caching.
 
-### 12.2. Một lỗi migration nguy hiểm: bean customizer không còn được gọi
+### 12.2. A Dangerous Migration Bug: Customizer Beans Silently Ignored
 
-Upgrade notes lưu ý một số bean `McpSyncHttpClientRequestCustomizer`/`McpAsyncHttpClientRequestCustomizer` không còn được auto-configuration transport áp dụng. Project có thể compile nhưng request **không còn header authentication**.
+Upgrade notes warn that certain `McpSyncHttpClientRequestCustomizer`/`McpAsyncHttpClientRequestCustomizer` beans are no longer applied automatically by transport auto-configuration. Code compiles cleanly while outbound requests **silently lose authentication headers**.
 
-Phải kiểm:
+Verify:
 
-- Header Authorization thực sự xuất hiện ở request cần thiết.
-- Token thuộc đúng caller/service identity.
-- Không gửi token của tenant A sang server B.
-- Origin/CORS/TLS và proxy path đúng.
-- Callback đăng ký bean đúng generic type và transport.
-- Không gắn secret vào logs/traces.
-- Token refresh và request timeout hoạt động.
+- `Authorization` headers actually appear on live outbound requests.
+- Tokens belong to the right caller/service identity.
+- Tenant A's token never reaches Server B.
+- `Origin`/CORS/TLS and proxy paths match expectations.
+- Customizer beans use the exact generic type and transport hook.
+- Zero secrets enter logs or traces.
+- Token refresh and request timeouts work properly.
 
-Đừng chỉ assert bean có trong Spring context. Dùng fake HTTP MCP Server ghi **sự hiện diện và tính đúng đắn của header qua test credential giả**, không log token thật.
+Never stop at asserting the bean exists in the Spring context. Use a fake HTTP MCP Server asserting **header presence and accuracy with mock credentials**, without logging real tokens.
 
-### 12.3. HTTP header normalization
+### 12.3. HTTP Header Normalization
 
-Upgrade notes cho WebMVC MCP transport đề cập việc header names gửi tới custom `ServerTransportSecurityValidator` được chuẩn hóa lowercase trong một số bản.
+WebMVC MCP transport upgrade notes mention normalizing header names passed to custom `ServerTransportSecurityValidator` instances to lowercase in certain releases.
 
-Nếu code cũ:
+Old code like:
 
 ~~~java
 headers.get("Authorization")
 ~~~
 
-có thể không tìm thấy khi map dùng `authorization`. HTTP header names vốn case-insensitive; custom validator nên truy vấn case-insensitive/theo SDK contract, không lệ thuộc case từ phía transport. **Đây là regression test về bảo mật**, không chỉ việc sửa test string.
+can fail to match when the map holds `"authorization"`. HTTP header names are case-insensitive by spec; custom validators must perform case-insensitive lookups or follow the SDK contract rather than assuming transport casing. **This is a security regression test**, not a trivial string tweak.
 
-## 13. ChatClient integration và thay đổi tool discovery
+## 13. `ChatClient` Integration and Tool Discovery Changes
 
-Một Spring AI app có thể cung cấp discovered MCP tools cho model:
+A Spring AI app supplies discovered MCP tools to the model via:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -821,178 +821,178 @@ public ChatClient createChatClient(
 }
 ~~~
 
-API ví dụ cần được đối chiếu dependency thực tế. Quan trọng hơn là ý nghĩa hợp đồng sau upgrade:
+Verify exact APIs against your dependencies. Even more critical is verifying the post-upgrade contract:
 
-- `ToolCallbackProvider` có thấy đủ MCP tools đúng caller không?
-- Tool name/prefix có thay đổi, làm model gọi sai tool?
-- Khi hai MCP servers cùng công bố `search`, có được lọc/prefix an toàn?
-- `toolcallback.enabled` có vô tình bị đổi?
-- `McpToolFilter` có bỏ mất tools hay expose thêm tools?
-- Khi server đổi catalog, client refresh tools đúng không?
-- Result/structuredContent/error có được model hiểu đúng?
-- Các tool ghi dữ liệu có còn guard/approval/idempotency không?
+- Does `ToolCallbackProvider` see the expected MCP tools for the caller?
+- Did tool names or prefixes shift, causing the model to call the wrong tool?
+- When two MCP servers expose `search`, are they filtered and prefixed safely?
+- Was `toolcallback.enabled` accidentally flipped?
+- Did `McpToolFilter` drop needed tools or expose restricted ones?
+- When servers update catalogs, do clients refresh tools cleanly?
+- Do models parse results, `structuredContent`, and errors accurately?
+- Do mutating tools retain guards, approvals, and idempotency?
 
-Một thay đổi tool prefix không làm server mất tool, nhưng **có thể phá tool name mà model và client đang gọi**.
+A changed tool prefix does not remove the tool from the server, yet **it breaks the name binding between model and client**.
 
-### 13.1. Kiểm nhiều client connections
+### 13.1. Checking Multiple Client Connections
 
-Spring AI MCP client starter có thể tạo một MCP Client cho từng connection và tổng hợp tools. Với modern có nhiều `client-scope` modes; không tự dùng SHARED cho mọi connections nếu tokens và resources theo user.
+The Spring AI MCP client starter creates an MCP Client per configured connection and aggregates tools. Modern mode supports multiple `client-scope` strategies; never default to `SHARED` across connections if tokens or resources are user-specific.
 
-Cần kiểm ACL ở **server-side**, không chỉ lọc danh sách tools ở client. Tool không xuất hiện trong list của user B không đủ để ngăn user B gửi `tools/call` trực tiếp.
+Enforce ACLs on the **server side**, not just via client-side tool filtering. Hiding a tool from user B's list does not stop user B from sending `tools/call` directly.
 
-## 14. Security khi nâng transport/server
+## 14. Security When Upgrading Transports and Servers
 
-Tài liệu Spring AI Server Boot Starter nêu rõ HTTP-based MCP endpoints **không tự được authentication/authorization chỉ nhờ starter**. Phải thêm Spring Security hoặc một security boundary tương đương.
+Spring AI Server Boot Starter docs explicitly warn that HTTP-based MCP endpoints **do not receive authentication/authorization automatically from the starter**. You must configure Spring Security or an equivalent boundary.
 
-### 14.1. Các điểm bắt buộc
+### 14.1. Mandatory Checkpoints
 
-1. Xác thực credential và audience cho HTTP MCP Server.
-2. Phân quyền từng tool, resource và prompt theo principal/tenant.
-3. Kiểm scope/ACL tại mỗi invocation, không dựa vào metadata do model tự khai.
-4. Kiểm Origin/DNS rebinding/CORS và giới hạn inbound requests.
-5. Chỉ forward headers đã được phép tại reverse proxy.
-6. Bảo vệ tokens qua TLS; không chứa trong query string, prompt hay log.
-7. Giới hạn JSON body, timeouts, concurrency và rate limits.
-8. Không bật public endpoint khi rollout chỉ nhằm thử nhanh.
-9. Với STDIO, giữ child process permissions, working directory và stdout sạch.
-10. Với modern, test `client-scope` đúng identity và caching private data.
+1. Authenticate credentials and audiences at the HTTP MCP Server.
+2. Authorize every tool, resource, and prompt by principal/tenant.
+3. Validate scopes/ACLs on every invocation—never trust model-supplied metadata.
+4. Enforce `Origin`, DNS-rebinding, and CORS guards and bound inbound requests.
+5. Forward only allowlisted headers at reverse proxies.
+6. Protect tokens with TLS; never put them in query strings, prompts, or logs.
+7. Bound JSON bodies, timeouts, concurrency, and rate limits.
+8. Never expose temporary unauthenticated endpoints during rollouts.
+9. For STDIO, lock down child process permissions, working directories, and clean `stdout`.
+10. For modern mode, test `client-scope` against identity isolation and private caching.
 
-### 14.2. Transport switch có thể tạo lại bề mặt tấn công
+### 14.2. Switching Transports Changes the Attack Surface
 
-STDIO không lộ HTTP listener; khi chuyển sang WebMVC/WebFlux HTTP, bề mặt tấn công thay đổi đáng kể. Một MCP Server chỉ cho localhost cũng có rủi ro từ ứng dụng web mở trong browser, tùy Origin/DNS rebinding policy.
+STDIO exposes no HTTP listener; switching to WebMVC/WebFlux HTTP expands your network attack surface dramatically. Even a localhost-only MCP Server faces threats from browser tabs via `Origin`/DNS-rebinding attacks.
 
-Không chỉ kiểm “curl endpoint trả 200”. Cần test **unauthenticated request bị chặn** và **cross-tenant request không đọc được dữ liệu**.
+Never stop at "`curl` returned 200". Test that **unauthenticated requests are blocked** and **cross-tenant reads return zero data**.
 
-## 15. Reverse proxy, session và streaming khi nâng
+## 15. Reverse Proxies, Sessions, and Streaming During Upgrades
 
-Với các transport legacy, reverse proxy/load balancer có thể ảnh hưởng:
+With legacy transports, reverse proxies and load balancers affect:
 
 - SSE response buffering.
-- Idle timeout và keepalive.
-- HTTP POST/GET route rewriting.
-- `Mcp-Session-Id` và tính nhất quán session routing.
-- TLS termination và Forwarded headers.
-- Authentication khi stream reconnect.
-- Backpressure và giới hạn connections.
-- Restart/drain khi rolling upgrade.
+- Idle timeouts and keepalives.
+- HTTP POST/GET path rewrites.
+- `Mcp-Session-Id` and session routing consistency.
+- TLS termination and `Forwarded` headers.
+- Re-authentication on stream reconnects.
+- Backpressure and connection caps.
+- Rolling-upgrade draining.
 
-Modern 2026 có thiết kế stateless nhưng **không loại bỏ** tất cả điều kiện hạ tầng: các multi-round-trip `requestState` cần secret/TTL đúng, `subscriptions/listen` có thể có stream lâu, và mỗi request vẫn cần auth.
+Modern `2026` is protocol-stateless yet **still requires infrastructure discipline**: multi-round-trip `requestState` needs consistent secrets/TTLs, `subscriptions/listen` holds open streams, and every request still requires auth.
 
-### 15.1. Không coi reconnect là replay tool
+### 15.1. Never Treat Reconnects as Safe Tool Replays
 
-Một SSE/HTTP connection bị ngắt không đồng nghĩa server chưa thực thi tool. Nếu trước đó gọi `refund_payment`, server có thể đã commit trước khi client timeout. Không tự retry tool ghi khi chuyển transport; cần backend idempotency key và reconciliation.
+A dropped SSE/HTTP connection does not prove the server skipped execution. If `refund_payment` was sent, the server may have committed before the timeout. Never auto-retry write tools during transport migrations; enforce backend idempotency keys and reconciliation.
 
-### 15.2. Nâng đồng thời nhiều replicas
+### 15.2. Upgrading Multiple Replicas Concurrently
 
-Khi rolling upgrade:
+During rolling updates:
 
-1. Một số MCP Server cũ, một số mới cùng nhận request.
-2. Client có thể giữ legacy session hoặc modern `requestState`.
-3. Load balancer có thể chuyển retry sang replica khác.
-4. Cache/discovery có thể giữ tool schemas cũ.
-5. Auth policy có thể chưa đồng nhất.
+1. Old and new MCP Servers handle traffic simultaneously.
+2. Clients may hold legacy sessions or modern `requestState`.
+3. Load balancers may route retries to a different replica.
+4. Discovery caches may hold older tool schemas.
+5. Auth policies may drift temporarily.
 
-Phải kiểm backward compatibility của **old client → new server**, **new client → old server** và **mixed server pool**. Nếu không tương thích, dùng blue-green endpoint routing và tránh đưa hai protocol versions vào cùng pool.
+Test **old client → new server**, **new client → old server**, and **mixed server pools**. When incompatible, use blue-green endpoint routing and avoid mixing incompatible protocol versions inside one pool.
 
-## 16. Lập kế hoạch nâng cấp theo từng bước
+## 16. Step-by-Step Upgrade Planning
 
-Một runbook ít rủi ro:
+A low-risk runbook:
 
 ~~~mermaid
 flowchart TD
-  A["Inventory + dependency graph"] --> B["Chọn target BOM/SDK/protocol"]
-  B --> C["Lập migration diff / compatibility matrix"]
-  C --> D["Sửa dependencies/packages/customizers"]
+  A["Inventory + dependency graph"] --> B["Pick target BOM/SDK/protocol"]
+  B --> C["Build migration diff / compatibility matrix"]
+  C --> D["Update dependencies/packages/customizers"]
   D --> E["Compile + unit tests"]
-  E --> F["MCP contract tests qua real transport"]
+  E --> F["MCP contract tests over real transport"]
   F --> G["Security/failure tests"]
   G --> H["Canary deployment"]
-  H --> I{"SLO và contract PASS?"}
-  I -- "Có" --> J["Mở rộng rollout theo giai đoạn"]
-  I -- "Không" --> K["Rollback/mitigate theo playbook"]
-  J --> L["Theo dõi sau release + dọn legacy"]
+  H --> I{"SLOs and contracts PASS?"}
+  I -- "Yes" --> J["Phased rollout expansion"]
+  I -- "No" --> K["Rollback/mitigate per playbook"]
+  J --> L["Post-release monitoring + legacy cleanup"]
 ~~~
 
-### Giai đoạn A — Baseline (trước thay đổi)
+### Phase A — Baseline (Before Changes)
 
-- Lưu inventory và dependency tree.
-- Chụp schema/catalog **semantic snapshots** cho tools/resources/prompts.
-- Ghi đường đi HTTP/STDIO, endpoint và server type.
-- Chạy smoke tests trên bản cũ để có baseline.
-- Ghi P50/P95 latency, tool error rate, timeout/reconnect, resource access errors.
-- Kiểm có bản deploy/image cũ và credential config rollback được.
-- Xác định các data migrations có khả năng không đảo ngược.
+- Save inventory and dependency trees.
+- Capture **semantic snapshots** of tool/resource/prompt schemas and catalogs.
+- Document HTTP/STDIO paths, endpoints, and server types.
+- Run smoke tests against the current version as a baseline.
+- Record P50/P95 latency, tool error rates, timeouts/reconnects, and resource errors.
+- Confirm old artifacts/images and rollback configs remain deployable.
+- Flag any non-reversible database migrations.
 
-### Giai đoạn B — Nâng dependencies và source
+### Phase B — Dependency and Source Upgrades
 
-- Cập nhật Spring AI BOM theo support matrix.
-- Xem MCP SDK được resolve, tránh override không tương thích.
-- Thay imports annotation và Spring transport classes.
-- Xóa direct dependency annotation/community đã được thay thế.
-- Sửa customizer generic types/HTTP request hooks.
-- Rà soát `Tool.inputSchema()` và builder signatures.
-- Kiểm `SYNC`/`ASYNC` server method registration.
-- Giữ nguyên protocol/transport trước khi tạo bước chuyển riêng.
+- Update Spring AI BOM per support matrix.
+- Check resolved MCP SDK versions; avoid incompatible overrides.
+- Update annotation and Spring transport imports.
+- Remove replaced direct community/annotation dependencies.
+- Update customizer generic types and HTTP request hooks.
+- Update `Tool.inputSchema()` callers and builder signatures.
+- Verify `SYNC`/`ASYNC` server method registration.
+- Keep existing protocol/transport unchanged until libraries stabilize before attempting a separate protocol migration.
 
-### Giai đoạn C — Test contract và security
+### Phase C — Contract and Security Testing
 
-- Khởi động MCP Server thật trong test.
-- Gọi `tools/list`, `resources/templates/list`, `prompts/list`.
-- Gọi known-valid và known-invalid tool requests.
-- Kiểm JSON schema, generated hints, ACL/tenant.
-- Gửi request trực tiếp, không chỉ qua ChatClient.
-- Chạy qua transport mục tiêu với real client.
-- Kiểm auth headers, HTTP Origin, session, stream, timeout.
-- Kiểm tool ghi không tạo action trùng sau lost response.
+- Boot the real MCP Server in tests.
+- Call `tools/list`, `resources/templates/list`, and `prompts/list`.
+- Send known-valid and known-invalid tool calls.
+- Verify JSON Schemas, hints, and ACL/tenant rules.
+- Send requests directly via MCP Client, not only through `ChatClient`.
+- Run through target transports with real clients.
+- Verify auth headers, HTTP `Origin`, sessions, streams, and timeouts.
+- Verify write tools never duplicate actions after dropped responses.
 
-### Giai đoạn D — Canary/rollout
+### Phase D — Canary / Rollout
 
-- Chọn nhóm callers nhỏ có dữ liệu test/ít rủi ro.
-- Canh dashboard: error rate, missing tools, P95, auth denials, reconnect.
-- Không mở mọi user hoặc payment tool ngay.
-- So sánh result semantics giữa baseline và target.
-- Chỉ mở rộng khi có bằng chứng ổn định và rollback vẫn khả thi.
+- Target a small cohort of low-risk/test callers.
+- Watch dashboards: error rates, missing tools, P95 latency, auth denials, reconnects.
+- Keep high-risk or payment write tools disabled/restricted until idempotency passes.
+- Diff response semantics between baseline and target.
+- Expand only with stability evidence and an intact rollback path.
 
-### Giai đoạn E — Sau release
+### Phase E — Post-Release
 
-- Theo dõi các lỗi có độ trễ: cache, subscriptions, long-lived sessions.
-- Xóa config/dependency legacy có chủ đích, không để duplicate classes.
-- Cập nhật runbook, dependency inventory, security controls.
-- Ghi thay đổi API và hạn mức tương thích cho lần nâng tiếp.
+- Watch for delayed regressions: caches, subscriptions, long-lived sessions.
+- Clean up obsolete legacy configs/dependencies to eliminate duplicate classes.
+- Update runbooks, dependency inventories, and security controls.
+- Document API and compatibility changes for future upgrades.
 
-## 17. OpenRewrite giúp sửa code, không thay được contract test
+## 17. OpenRewrite Automates Code Edits, Not Contract Tests
 
-Spring AI có những OpenRewrite recipes trong upgrade notes để di chuyển annotations/transports/customizers. Sử dụng chúng có thể giúp:
+Spring AI upgrade notes provide OpenRewrite recipes to migrate annotations, transports, and customizers. Running them helps:
 
-- Đổi nhóm Maven dependencies.
-- Đổi Java import packages.
-- Chuyển interfaces customizer.
-- Chuẩn hóa những cú pháp đã được recipe hỗ trợ.
+- Update Maven dependency groups.
+- Update Java import packages.
+- Migrate customizer interfaces.
+- Standardize syntax covered by the recipe.
 
-Nhưng **recipe có thể không sửa**:
+However, **recipes often cannot fix**:
 
-- Custom HTTP auth hook phức tạp.
-- Dynamic tool names/prefix logic.
-- JSON Schema bị đổi semantic.
-- Proxy route, CORS/Origin, timeouts.
-- Authorization/tenant handling.
-- Behavioral differences của modern protocol.
-- Database idempotency/rollback.
+- Complex custom HTTP auth hooks.
+- Dynamic tool naming or prefix logic.
+- Semantic changes in JSON Schemas.
+- Proxy routes, CORS/`Origin`, and timeouts.
+- Authorization and tenant isolation logic.
+- Modern protocol behavioral differences.
+- Database idempotency and rollback safety.
 
-Một quy trình an toàn khi dùng recipe:
+Safe workflow when using recipes:
 
-1. Commit/backup và khóa branch migration.
-2. Chọn **recipe phù hợp version đích**, không dùng URL branch `main` một cách mù quáng nếu đã thay đổi.
-3. Chạy recipe trong môi trường phát triển/test, xem diff.
-4. Review từng import/dependency change.
-5. Compile và chạy unit/contract/security suites.
-6. Đừng merge chỉ vì recipe báo success.
+1. Commit/back up and isolate a migration branch.
+2. Pick the **recipe matching your target version**—never blindly run an unpinned `main` branch URL.
+3. Run in dev/test and inspect the full diff.
+4. Review every dependency and import change manually.
+5. Compile and run unit, contract, and security suites.
+6. Never merge merely because the recipe exited cleanly.
 
-**Bài STEP 4 này không chạy OpenRewrite, Maven, Gradle hay chỉnh bất kỳ file dự án nào ngoài Markdown/YAML được giao.** Những lệnh trong tài liệu là thực hành cho dự án độc lập.
+**This STEP 4 lesson does not run OpenRewrite, Maven, Gradle, or edit any project files outside the assigned Markdown/YAML.** All commands shown are exercises for independent project repos.
 
-## 18. Golden contract fixtures và test theo từng layer
+## 18. Golden Contract Fixtures and Layered Tests
 
-### 18.1. Một snapshot tool contract có thể lưu như sau
+### 18.1. Sample Tool Contract Snapshot
 
 ~~~json
 {
@@ -1007,18 +1007,18 @@ Một quy trình an toàn khi dùng recipe:
 }
 ~~~
 
-Đây là **fixture rút gọn của ứng dụng**, không phải toàn bộ MCP `tools/list` response. Khi so fixtures, nên:
+This is an **abbreviated application fixture**, not a full MCP `tools/list` response. When diffing fixtures:
 
-- So tool name, schema type/properties/required và hints quan trọng.
-- Không phụ thuộc thứ tự key JSON.
-- Không cứng request IDs, timestamps hay opaque cursors.
-- Chấp nhận description/title có chủ đích nếu không phải protocol contract.
-- Xác nhận không tool mới nào được expose trái chính sách.
-- Phân biệt field optional trong protocol với field bắt buộc do ứng dụng đã cam kết.
+- Compare tool names, schema types/properties/required fields, and critical hints.
+- Ignore JSON key ordering.
+- Ignore ephemeral request IDs, timestamps, and opaque cursors.
+- Permit intentional description/title edits if non-contractual.
+- Confirm zero unauthorized tools appeared.
+- Distinguish optional protocol fields from mandatory application commitments.
 
-### 18.2. Kiểm lỗi SDK 2.x sau khi đổi schema
+### 18.2. Verifying SDK 2.x Errors After Schema Changes
 
-Mẫu request sai kiểu:
+Wrong-type request example:
 
 ~~~json
 {
@@ -1032,11 +1032,11 @@ Mẫu request sai kiểu:
 }
 ~~~
 
-Nếu `orderId` được công bố string, test phải kiểm rejection theo **SDK/protocol version**, không chỉ kiểm HTTP status. Theo Spring AI 2.0 notes, server-side validation mới có thể trả `CallToolResult.isError=true`; không đưa request xấu vào domain service.
+If `orderId` is declared as a string, verify rejection per **your SDK/protocol version**, not just HTTP status. Per Spring AI 2.0 notes, server-side validation may return `CallToolResult.isError=true` without invoking the domain service.
 
-### 18.3. Kiểm tool gọi từ ChatClient
+### 18.3. Testing Tool Calls Through `ChatClient`
 
-Một integration test dùng **fake ChatModel**:
+Integration test using a **fake `ChatModel`**:
 
 ~~~text
 ChatClient + fake model
@@ -1048,72 +1048,72 @@ ChatClient + fake model
   -> ChatClient receives tool result and completes
 ~~~
 
-Không dựa vào LLM thật để kiểm migration vì model có thể thay tool selection. Dùng model thật cho evaluation ở bước khác.
+Never rely on a live LLM for migration verification, as non-determinism alters tool choices. Run live-model evaluations separately.
 
-## 19. Contract test matrix khi nâng cấp
+## 19. Upgrade Contract Test Matrix
 
-| ID | Tình huống | Bằng chứng phải có |
+| ID | Scenario | Required Evidence |
 | --- | --- | --- |
-| P1 | Spring AI BOM resolved đúng target | Dependency tree |
-| P2 | Không có duplicate MCP SDK versions | Dependency conflict check |
-| P3 | Annotation community dependency đã được xử lý | Compile + dependency tree |
-| P4 | Imports annotation mới | Source compile |
-| P5 | Spring WebMVC transport imports đúng | Compile + endpoint test |
-| P6 | Spring WebFlux transport imports đúng | Compile + endpoint test |
-| P7 | Client customizer generic API đúng | Bean + transport test |
-| P8 | Auth header customizer còn hoạt động | Fake authenticated server |
-| P9 | SecurityValidator không lệ thuộc header case | Header tests |
-| P10 | Tool scanner enabled + đúng component scan | `tools/list` |
-| P11 | `@McpToolParam(required=true)` còn required | `tools/list.inputSchema` |
-| P12 | Optional/default/null semantics không đổi ngoài ý muốn | Bad arguments tests |
-| P13 | SDK 2.x server-side validation | Handler not invoked on invalid input |
-| P14 | `Tool.inputSchema()` Map conversion | Compile + schema assertions |
-| P15 | Output/structuredContent/result không đổi contract | MCP client parse |
-| P16 | `@McpResource` URI/template | `resources/templates/list` + `resources/read` |
+| P1 | Spring AI BOM resolves target versions | Dependency tree |
+| P2 | Zero duplicate MCP SDK versions | Dependency conflict check |
+| P3 | Community annotation dependency resolved | Compile + dependency tree |
+| P4 | Updated annotation imports | Clean compile |
+| P5 | Spring WebMVC transport imports valid | Compile + endpoint test |
+| P6 | Spring WebFlux transport imports valid | Compile + endpoint test |
+| P7 | Generic `McpClientCustomizer<B>` API works | Bean + transport test |
+| P8 | Auth header customizer still fires | Fake authenticated server |
+| P9 | `SecurityValidator` handles lowercase headers | Case-insensitive header tests |
+| P10 | Tool scanner enabled + right package scan | `tools/list` |
+| P11 | `@McpToolParam(required=true)` remains required | `tools/list.inputSchema` |
+| P12 | Optional/default/null semantics preserved | Bad-argument tests |
+| P13 | SDK 2.x server-side validation active | Handler skipped on invalid input |
+| P14 | `Tool.inputSchema()` `Map` conversion | Compile + schema assertions |
+| P15 | Output/`structuredContent`/result contract intact | MCP client parsing |
+| P16 | `@McpResource` URI/templates | `resources/templates/list` + `resources/read` |
 | P17 | `@McpPrompt` args/messages | `prompts/list` + `prompts/get` |
 | P18 | `@McpComplete` capability | Completion request test |
-| P19 | Annotation sync method ở SYNC server | Handler đăng ký |
-| P20 | Async method ở ASYNC server | Handler đăng ký/chạy |
-| P21 | Method signature không tương thích | Bị cảnh báo/skip đúng, CI phát hiện |
-| P22 | Client `toolcallback.enabled` | Callback provider có tools |
-| P23 | Tool names/prefix không đổi ngoài dự kiến | ChatClient fake-model test |
-| P24 | Multiple servers trùng tool name | Filter/prefix theo policy |
-| P25 | STDIO stdout sạch | Protocol framing test |
+| P19 | Sync method on `SYNC` server | Handler registered |
+| P20 | Async method on `ASYNC` server | Handler registered and executes |
+| P21 | Incompatible method signature | Warned/skipped cleanly and caught in CI |
+| P22 | Client `toolcallback.enabled` | Provider exposes tools |
+| P23 | Tool names/prefixes unchanged unexpectedly | `ChatClient` fake-model test |
+| P24 | Multiple servers sharing tool name | Filter/prefix matches policy |
+| P25 | STDIO `stdout` clean | Protocol framing test |
 | P26 | STDIO child restart/exit | Lifecycle and cleanup |
-| P27 | SSE legacy endpoint | Handshake + stream |
-| P28 | Streamable HTTP endpoint | POST/GET theo protocol |
-| P29 | Proxy buffering disabled khi cần | Streaming/TTFB test |
+| P27 | Legacy SSE endpoint | Handshake + stream |
+| P28 | Streamable HTTP endpoint | POST/GET per protocol |
+| P29 | Proxy buffering disabled where needed | Streaming/TTFB test |
 | P30 | Legacy stateful session | Routing/session consistency |
 | P31 | Modern `server/discover` | Discovery contract |
-| P32 | Modern `_meta` per request | Version/capability fields |
+| P32 | Modern per-request `_meta` | Version/capability fields |
 | P33 | Modern `client-scope=PER_REQUEST` | Tenant isolation |
-| P34 | Modern `client-scope=SHARED` chỉ khi hợp lệ | No cross-user leakage |
-| P35 | Modern input-required/approval | Multi round-trip safety |
-| P36 | Modern requestState qua nhiều replicas | Secret/TTL/load balancing |
-| P37 | `subscriptions/listen` nếu dùng | Notification/caching behavior |
-| P38 | HTTP endpoint không có auth | 401/403 hoặc blocked theo policy |
-| P39 | Cross-tenant tool call | Denied + no data leakage |
-| P40 | Cross-tenant resource read | Denied + cache isolated |
-| P41 | Origin/CORS/DNS rebinding defense | Negative security tests |
-| P42 | Client token refresh | Không dùng credential admin bất ngờ |
-| P43 | Tool write timeout sau commit | Không duplicate action |
-| P44 | HTTP 200 + `isError=true` | Được nhận là tool error |
-| P45 | Model gọi unknown old tool | No silent fallback dangerous tool |
-| P46 | MCP Server unavailable | Timeout/fallback đúng |
-| P47 | SSE disconnect/reconnect | Không replay tool ghi |
-| P48 | Retry budgets/circuit breaker | Không retry storm |
-| P49 | Metrics/spans/logs sau upgrade | Không mất observability |
-| P50 | Raw prompt/token không lộ logs | Sensitive canary test |
-| P51 | Legacy client → new server | Explicit compatibility result |
-| P52 | New client → legacy server | Explicit compatibility result |
-| P53 | Mixed old/new server replicas | Không routing bất tương thích |
-| P54 | Rollback image/config | Khả thi, có smoke tests |
-| P55 | Non-reversible DB/schema migration | Có mitigation trước release |
-| P56 | Canary error/latency SLO | Release gate đạt |
+| P34 | Modern `client-scope=SHARED` only when valid | Zero cross-user leakage |
+| P35 | Modern input-required/approval | Multi-round-trip safety |
+| P36 | Modern `requestState` across replicas | Secret/TTL/load balancing |
+| P37 | `subscriptions/listen` if used | Notification/caching behavior |
+| P38 | Unauthenticated HTTP endpoint call | 401/403 or blocked per policy |
+| P39 | Cross-tenant tool call | Denied with zero data leaks |
+| P40 | Cross-tenant resource read | Denied with isolated caches |
+| P41 | `Origin`/CORS/DNS-rebinding defenses | Negative security tests |
+| P42 | Client token refresh | Zero accidental admin fallback |
+| P43 | Write tool timeout after commit | Zero duplicate actions |
+| P44 | HTTP 200 + `isError=true` | Treated as tool error |
+| P45 | Model calls obsolete unknown tool | Zero silent fallback to dangerous tools |
+| P46 | MCP Server unavailable | Proper timeouts/fallbacks |
+| P47 | SSE disconnect/reconnect | Zero write-tool replays |
+| P48 | Retry budgets / circuit breakers | Zero retry storms |
+| P49 | Metrics/spans/logs post-upgrade | Observability preserved |
+| P50 | Raw prompts/tokens kept out of logs | Sensitive canary check |
+| P51 | Legacy client → new server | Explicit compatibility verdict |
+| P52 | New client → legacy server | Explicit compatibility verdict |
+| P53 | Mixed old/new server replicas | Zero incompatible routing |
+| P54 | Rollback image/config | Viable with smoke tests |
+| P55 | Non-reversible DB/schema migration | Mitigated prior to release |
+| P56 | Canary error/latency SLO | Release gate passed |
 
-### 19.1. Bằng chứng mạnh hơn “server start thành công”
+### 19.1. Evidence Stronger Than "Server Started"
 
-Một server có thể khởi động nhưng tool đã biến mất. Kiểm:
+A server can boot cleanly while every tool vanished. Assert:
 
 ~~~text
 Application context starts
@@ -1125,41 +1125,41 @@ AND ChatClient receives expected result
 AND HTTP/STDIO transport works from real client
 ```
 
-### 19.2. Test version matrix thay vì test một chiều
+### 19.2. Test a Version Matrix, Not One Happy Path
 
-Ví dụ bảng kết quả:
+Sample result table:
 
-| Client | Server | Protocol | Kỳ vọng |
+| Client | Server | Protocol | Expectation |
 | --- | --- | --- | --- |
-| Legacy cũ | Legacy cũ | Legacy | Baseline PASS |
-| Legacy cũ | Server mới | Legacy | PASS nếu server vẫn hỗ trợ version |
-| Client mới | Legacy cũ | Legacy | PASS nếu negotiated transport tương thích |
-| Client modern | Server modern | MODERN | PASS sau discovery và metadata test |
-| Client legacy | Server modern-only | Khác contract | Có thể FAIL có kiểm soát, không tự fallback |
-| Client modern | Server legacy-only | Khác contract | Không tự cho là compatible |
+| Old legacy | Old legacy | Legacy | Baseline PASS |
+| Old legacy | New server | Legacy | PASS if server retains version support |
+| New client | Old legacy | Legacy | PASS if negotiated transport compatible |
+| Modern client | Modern server | `MODERN` | PASS after discovery and metadata tests |
+| Legacy client | Modern-only server | Different contract | Controlled FAIL; zero silent fallback |
+| Modern client | Legacy-only server | Different contract | Never assumed compatible |
 
-Không được ghi “PASS” chỉ vì đôi bên có chữ Streamable HTTP. **Giao thức modern và legacy khác message/lifecycle**, cần một test request thật.
+Never write "PASS" simply because both sides mention Streamable HTTP. **Modern and legacy differ in wire messages and lifecycles**—run live test requests.
 
-## 20. Observability và tiêu chí release gate
+## 20. Observability and Release Gate Criteria
 
-Một dashboard nên có:
+A release dashboard should track:
 
-| Chỉ số | Vì sao quan trọng |
+| Signal | Why It Matters |
 | --- | --- |
-| `tools/list` count / missing tools | Phát hiện scanner/registration mất tool |
-| `tools/call` success vs `isError` | Tách business và transport outcomes |
-| HTTP 401/403 | Phát hiện auth header customizer bị mất |
-| P95/P99 tool latency | Phát hiện WebFlux/HTTP/proxy regressions |
-| Connect/initialize/discover failures | Phát hiện protocol mismatch |
-| SSE disconnects / modern listen errors | Phát hiện streaming/reconnect problems |
-| Resource/prompt read failures | Phát hiện URI/template/schema breaks |
-| Retry attempts và ambiguous writes | Phát hiện side effect risk |
-| Tenant authorization denials | Phát hiện quyền bị đổi |
-| Heap/threads/connections | Phát hiện leaks/hanging child processes |
+| `tools/list` count / missing tools | Catches scanner/registration tool drops |
+| `tools/call` success vs. `isError` | Separates business from transport outcomes |
+| HTTP 401/403 | Catches dropped auth header customizers |
+| P95/P99 tool latency | Catches WebFlux/HTTP/proxy regressions |
+| Connect/initialize/discover failures | Catches protocol mismatches |
+| SSE disconnects / modern listen errors | Catches streaming/reconnect issues |
+| Resource/prompt read failures | Catches URI/template/schema breaks |
+| Retry attempts and ambiguous writes | Catches duplicate side-effect risks |
+| Tenant authorization denials | Catches altered permission rules |
+| Heap/threads/connections | Catches leaks and hanging child processes |
 
-Tên metric cụ thể phụ thuộc Spring AI/SDK/Micrometer instrumentation; những dòng này là **mục tiêu quan sát**, không phải tên meter mặc định.
+Exact metric names depend on Spring AI/SDK/Micrometer instrumentation; these rows are **observability goals**, not fixed default meter names.
 
-### 20.1. Ví dụ release gate do ứng dụng tự đặt
+### 20.1. Illustrative Application-Defined Release Gate
 
 ~~~yaml
 releaseGate:
@@ -1173,157 +1173,157 @@ releaseGate:
   rollbackImageVerified: true
 ~~~
 
-Đây là **schema release policy do tổ chức lựa chọn**, không phải Spring AI properties. Một hệ thống tài chính có thể yêu cầu SLO chặt hơn và manual sign-off.
+This is an **organization-defined release policy schema**, not Spring AI properties. Financial systems may require stricter SLOs and manual approvals.
 
-## 21. Canary, blue-green và rollback
+## 21. Canary, Blue-Green, and Rollbacks
 
 ### 21.1. Canary
 
-- Triển khai version mới cho một subset traffic hoặc test tenants.
-- Theo dõi tool names, permissions, errors và latency.
-- Không bật tool ghi nguy hiểm trước khi test idempotency.
-- Dừng mở rộng khi `tools/list` thiếu một capability quan trọng hoặc tool error rate tăng.
-- Ghi lại target image digest và config version.
+- Route a small traffic subset or test tenants to the new version.
+- Monitor tool names, permissions, errors, and latencies.
+- Keep risky write tools disabled until idempotency checks pass.
+- Halt expansion immediately if `tools/list` loses a critical capability or tool errors climb.
+- Record the exact target image digest and config version.
 
-### 21.2. Blue-green
+### 21.2. Blue-Green
 
-Phù hợp khi legacy và modern không thể phục vụ trên cùng route theo cùng protocol. Giữ hai endpoints có policy/security tương đương, cho clients chuyển theo giai đoạn. Không dùng shared session ID giữa hai môi trường nếu SDK/transport không hỗ trợ.
+Ideal when legacy and modern cannot share the same route/protocol. Maintain two endpoints with equivalent security policies and migrate clients in cohorts. Never share session IDs across environments unless explicitly supported by SDK/transport.
 
-### 21.3. Rollback chỉ khả thi nếu dữ liệu tương thích
+### 21.3. Rollback Works Only If Data Remains Compatible
 
-Một rollback cần:
+A safe rollback requires:
 
-1. Artifacts/container images cũ còn sẵn.
-2. Config cũ (endpoint/protocol, secrets, flags) còn triển khai được.
-3. Clients được route về endpoint/protocol cũ.
-4. Database schema sau upgrade vẫn tương thích hoặc có kế hoạch khôi phục.
-5. Idempotency keys và pending jobs được xử lý, không tạo action trùng.
-6. External clients có cơ chế chuyển đường cũ.
-7. Smoke tests chạy lại sau rollback.
+1. Prior artifacts/container images still available.
+2. Prior configs (endpoints/protocols, secrets, flags) still deployable.
+3. Clients can route back to the prior endpoint/protocol.
+4. Post-upgrade DB schemas remain backward-compatible or have a recovery plan.
+5. Idempotency keys and pending jobs resolve without duplicate actions.
+6. External clients have a clean fallback path.
+7. Smoke tests re-run immediately post-rollback.
 
-**Không hứa rollback chỉ là đổi image tag** nếu migration đã đổi dữ liệu không thể đảo ngược.
+**Never promise rollback is "just swapping the image tag"** if migrations altered data irreversibly.
 
-### 21.4. Bảng quyết định khi lỗi canary
+### 21.4. Canary Failure Decision Table
 
-| Triệu chứng | Ưu tiên điều tra | Hành động an toàn |
+| Symptom | Priority Investigation | Safe Action |
 | --- | --- | --- |
-| `tools/list` thiếu tool | Annotation package/scanner/type/capability | Không mở rộng rollout |
-| HTTP 401 tăng | Auth customizer/credential | Dừng canary, sửa security |
-| 403 tăng | ACL/tenant policy | Đối chiếu thay đổi authorization |
-| Connection refused | Host/port/proxy/process | Kiểm deployment và network |
-| `method not found` | Protocol/version/route | Kiểm legacy vs modern |
-| Tool schema violation tăng | SDK input validation mới | Sửa clients/schema, không tắt validation mù |
-| SSE disconnect | Proxy buffering/idle timeout | Test stream; giữ legacy nếu cần |
-| Response đúng nhưng chậm | Threading, WebFlux, model/tool latency | Kiểm critical path |
-| Dữ liệu tenant sai | Client-scope/cache/ACL | **Dừng ngay** và xử lý sự cố |
-| Duplicate write | Retry/idempotency | **Dừng tool ghi**, reconcile operations |
-| Unknown tool sau rename | Discovery/prefix/tool catalog | Khôi phục contract hoặc version endpoint |
+| `tools/list` missing tools | Annotation package/scanner/type/capability | Halt rollout expansion |
+| Rising HTTP 401 | Auth customizer / credentials | Pause canary; fix security |
+| Rising 403 | ACL / tenant policy | Diff authorization changes |
+| Connection refused | Host/port/proxy/process | Check deployment and networking |
+| `method not found` | Protocol/version/route | Check legacy vs. modern |
+| Rising tool schema violations | New SDK input validation | Fix clients/schemas; never blind-disable validation |
+| SSE disconnects | Proxy buffering / idle timeout | Test streaming; retain legacy if needed |
+| Accurate yet slow responses | Threading, WebFlux, model/tool latency | Inspect critical path |
+| Wrong tenant data | `client-scope` / cache / ACL | **Halt immediately** and declare security incident |
+| Duplicate writes | Retries / idempotency | **Freeze write tool** and reconcile |
+| Unknown tool after rename | Discovery / prefix / tool catalog | Restore contract or version endpoint |
 
-## 22. Những anti-pattern khi nâng cấp
+## 22. Upgrade Anti-Patterns
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-Pattern | Why It Fails | Fix |
 | --- | --- | --- |
-| Nâng BOM xong coi như hoàn thành | Chưa kiểm wire/runtime | Chạy client/server contract tests |
-| Giữ cả annotation artifacts cũ mới | Classpath và scanner có thể lệch | Chọn một dependency phù hợp |
-| Sửa mọi import bằng replace vô điều kiện | Có thể đổi API semantics | Review từng diff + compile |
-| Dùng SDK version riêng không theo BOM | Version skew | Xác minh resolved dependency |
-| Chuyển SSE → MODERN chỉ bằng endpoint | Protocol/lifecycle khác | Discovery/metadata test riêng |
-| Dùng `client-scope=SHARED` cho multi-tenant | Có thể rò credential/ACL | PER_REQUEST/CUSTOM thích hợp |
-| Coi HTTP 200 = tool success | `isError=true` vẫn là lỗi | Kiểm MCP outcome |
-| Tắt schema validation để hết test đỏ | Che input sai và nguy cơ | Sửa contract/clients |
-| Customizer bean tồn tại nên cho là hoạt động | Header hook có thể không được gọi | Wire-level auth test |
-| Bật HTTP MCP starter nhưng quên Security | Endpoint có thể mở không auth | Xây security boundary |
-| Retry write tool sau timeout | Commit có thể đã thành công | Idempotency + reconciliation |
-| Log raw request để debug | Lộ tokens/PII | Telemetry có redaction |
-| Không giữ artifact/config cũ | Rollback không làm được | Kiểm rollback trước release |
-| Dùng LLM thật làm contract test | Tool calls không deterministic | Fake ChatModel + MCP Client thật |
+| Bumping BOM and declaring done | Unverified wire/runtime behavior | Run client/server contract tests |
+| Keeping both old and new annotation artifacts | Classpath and scanner conflicts | Keep strictly one aligned dependency |
+| Blind find-and-replace on all imports | Misses API semantic shifts | Review every diff + compile |
+| Overriding SDK off the BOM | Version skew | Verify resolved dependencies |
+| Switching SSE → `MODERN` via URL only | Different protocol/lifecycle | Dedicated discovery/metadata tests |
+| Using `client-scope=SHARED` multi-tenant | Leaks credentials/ACLs | Use `PER_REQUEST` or vetted `CUSTOM` |
+| Equating HTTP 200 with tool success | Misses `isError=true` | Inspect MCP outcomes |
+| Disabling schema validation to pass red tests | Masks bad inputs and risks | Fix contracts and clients |
+| Assuming customizer bean works because it exists | Header hook may go uncalled | Wire-level auth tests |
+| Enabling HTTP MCP starter without Security | Leaves endpoints unauthenticated | Build explicit security boundary |
+| Retrying write tools after timeouts | Commit may already have succeeded | Idempotency + reconciliation |
+| Logging raw requests for debugging | Exposes tokens and PII | Redacted telemetry |
+| Discarding old artifacts/configs | Blocks rollback | Verify rollback pre-release |
+| Using a real LLM for contract tests | Non-deterministic tool calls | Fake `ChatModel` + real MCP Client |
 
-## 23. Bài thực hành: chuẩn bị PR nâng Spring AI MCP có kiểm chứng
+## 23. Hands-On Exercise: Preparing a Verified Spring AI MCP Upgrade PR
 
-**Bối cảnh:** Một ứng dụng Spring Boot dùng `ChatClient` và MCP Client để gọi MCP Server quản lý đơn. MCP Server có:
+**Context:** A Spring Boot app uses `ChatClient` and MCP Client to call an order-management MCP Server exposing:
 
-- Tool đọc: `get_order_status(orderId)`.
-- Tool ghi: `create_return_request(orderId, reason)`.
+- Read tool: `get_order_status(orderId)`.
+- Write tool: `create_return_request(orderId, reason)`.
 - Resource: `kb://policies/{policyId}`.
 - Prompt: `explain-return-policy`.
-- Client HTTP và một client STDIO nội bộ.
+- One HTTP client and one local STDIO client.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Ghi baseline Java, Boot, Spring AI BOM, MCP SDK và dependency graph.
-2. Chọn target Spring AI 2.x phù hợp support matrix, không tự ép SDK version.
-3. Lập bảng package imports cũ/mới cho annotation và transport classes.
-4. Thay community annotation dependency bằng module Spring AI hoặc starter phù hợp.
-5. Kiểm `McpClientCustomizer<B>` và HTTP auth hooks hoạt động.
-6. Chạy compile/unit tests; không chỉ sửa cho build xanh.
-7. Khởi động MCP Server legacy với cùng transport, so `tools/list`, `resources/templates/list`, `prompts/list`.
-8. Gửi known-valid và wrong-type `tools/call`, kiểm generated JSON Schema và side effects.
-9. Kiểm `ChatClient` qua fake ChatModel và `ToolCallbackProvider`.
-10. Kiểm tenant A/B không đọc đơn của nhau qua raw MCP Client.
-11. Kiểm STDIO stdout không có debug logs, child process cleanup.
-12. Kiểm SSE/Streamable HTTP endpoint/proxy/timeouts nếu đang dùng.
-13. Nếu chuyển sang `MODERN`, làm bước riêng: `server/discover`, request `_meta`, client scope, `subscriptions/listen` và input-required.
-14. Test timeout sau commit và idempotency key cho tool ghi.
-15. Tạo test matrix các cặp old/new clients và servers.
-16. Thiết lập canary metrics, SLO và rollback image/config.
-17. Dùng traffic test không chứa token, đơn hoặc PII thật.
-18. Viết migration report: changes, validation evidence, compatibility gaps, risks, rollback.
+1. Document baseline Java, Boot, Spring AI BOM, MCP SDK, and dependency graph.
+2. Select a Spring AI 2.x target matching the support matrix without arbitrary SDK overrides.
+3. Map old vs. new package imports for annotation and transport classes.
+4. Replace the community annotation dependency with the Spring AI module/starter.
+5. Verify `McpClientCustomizer<B>` and HTTP auth hooks fire cleanly.
+6. Run compile and unit tests—never stop at green compilation.
+7. Boot the legacy MCP Server over the same transport and compare `tools/list`, `resources/templates/list`, and `prompts/list`.
+8. Send known-valid and wrong-type `tools/call` payloads; verify generated JSON Schemas and side effects.
+9. Test `ChatClient` with a fake `ChatModel` and `ToolCallbackProvider`.
+10. Verify Tenants A and B cannot read each other's orders via raw MCP Client.
+11. Verify STDIO `stdout` has zero debug logs and child processes clean up cleanly.
+12. Test SSE/Streamable HTTP endpoints, proxies, and timeouts if used.
+13. If adopting `MODERN`, execute dedicated tests for `server/discover`, request `_meta`, `client-scope`, `subscriptions/listen`, and `input_required`.
+14. Test timeout-after-commit and write-tool idempotency keys.
+15. Build a compatibility test matrix across old/new clients and servers.
+16. Define canary metrics, SLOs, and verified rollback images/configs.
+17. Run all tests with mock tokens, orders, and zero real PII.
+18. Write a migration report: changes, validation evidence, compatibility gaps, risks, and rollback.
 
-**Tiêu chí hoàn thành:** dependency graph nhất quán; packages và annotation scanner hoạt động; tools/resources/prompts trên wire vẫn đúng hợp đồng; auth/tenant không suy giảm; protocol/transport đã được kiểm từ client thật; tool ghi không duplicate; rollout/rollback có bằng chứng.
+**Completion criteria:** consistent dependency graph; working packages and annotation scanner; wire-compliant tools/resources/prompts; preserved auth/tenant isolation; real-client transport verification; zero duplicate writes; and proven rollout/rollback plans.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Nâng Spring AI BOM thành công đã chứng minh MCP Server tương thích chưa?  
-**Đáp án:** Chưa. Cần compile, chạy transport thực, xem catalog, gọi tool/resource/prompt và kiểm bảo mật.
+**Q1.** Does successfully bumping the Spring AI BOM prove the MCP Server is compatible?  
+**Answer:** No. You must compile, exercise live transports, verify catalogs, call tools/resources/prompts, and verify security.
 
-**Câu 2.** Package mới của `@McpTool` khi chuyển annotation community sang Spring AI 2.x là gì?  
-**Đáp án:** `org.springframework.ai.mcp.annotation.McpTool`.
+**Q2.** What is the new package for `@McpTool` when moving from community annotations to Spring AI 2.x?  
+**Answer:** `org.springframework.ai.mcp.annotation.McpTool`.
 
-**Câu 3.** `mcp-spring-webflux` đổi thế nào?  
-**Đáp án:** Từ nhóm `io.modelcontextprotocol.sdk` sang `org.springframework.ai` ở migration được mô tả; Spring-specific transport classes cũng đổi package.
+**Q3.** How did `mcp-spring-webflux` change?  
+**Answer:** From group `io.modelcontextprotocol.sdk` to `org.springframework.ai` in the documented migration; Spring-specific transport classes also moved packages.
 
-**Câu 4.** Chọn `spring-ai-starter-mcp-client-webflux` có đảm bảo modern MCP dùng WebFlux transport không?  
-**Đáp án:** Không. Tài liệu Spring AI 2.1 nói modern connections dùng JDK HttpClient ở cả hai client starters.
+**Q4.** Does picking `spring-ai-starter-mcp-client-webflux` guarantee modern MCP uses WebFlux transport?  
+**Answer:** No. Spring AI 2.1 docs specify modern connections use JDK `HttpClient` across both client starters.
 
-**Câu 5.** `spring.ai.mcp.server.type=ASYNC` và `protocol=MODERN` có cùng ý nghĩa?  
-**Đáp án:** Không. Một thuộc tính chọn programming model, thuộc tính kia chọn giao thức.
+**Q5.** Do `spring.ai.mcp.server.type=ASYNC` and `protocol=MODERN` mean the same thing?  
+**Answer:** No. One chooses the programming model; the other chooses the wire protocol.
 
-**Câu 6.** `inputSchema()` có còn luôn trả `McpSchema.JsonSchema` trong SDK 2.x?  
-**Đáp án:** Không. Tài liệu nâng cấp ghi chuyển sang `Map<String,Object>`.
+**Q6.** Does `inputSchema()` still return `McpSchema.JsonSchema` in SDK 2.x?  
+**Answer:** No. Upgrade notes document changing it to `Map<String,Object>`.
 
-**Câu 7.** Vì sao code `@McpTool` compile được nhưng `tools/list` không có tool?  
-**Đáp án:** Có thể scanner/bean/capability/type/signature không phù hợp hoặc import/register bị lệch.
+**Q7.** Why can `@McpTool` code compile while `tools/list` stays empty?  
+**Answer:** Scanner settings, bean scanning, capability flags, `SYNC`/`ASYNC` types, method signatures, or mismatched annotation imports.
 
-**Câu 8.** HTTP 200 có nghĩa tool call thành công?  
-**Đáp án:** Không. MCP tool result có thể mang `isError=true`.
+**Q8.** Does HTTP 200 mean a tool call succeeded?  
+**Answer:** No. An MCP tool result can carry `isError=true`.
 
-**Câu 9.** Khi chuyển từ legacy sang MCP 2026 modern có còn bắt tay `initialize` không?  
-**Đáp án:** Theo modern 2026-07-28, không; dùng `server/discover`, mỗi request mang metadata phiên bản/capabilities.
+**Q9.** When migrating from legacy to modern MCP 2026, is an `initialize` handshake still used?  
+**Answer:** Under `2026-07-28` modern, no; it uses `server/discover`, with each request carrying version/capability metadata.
 
-**Câu 10.** Có nên dùng `client-scope=SHARED` cho nhiều users để tiết kiệm client objects?  
-**Đáp án:** Chỉ khi có một service identity và không có dữ liệu phụ thuộc user. Với nhiều quyền/tenants, cần PER_REQUEST hoặc CUSTOM theo policy.
+**Q10.** Should `client-scope=SHARED` be used across multiple users to save client instances?  
+**Answer:** Only for a single service identity with user-independent data. Multi-user/tenant workloads require `PER_REQUEST` or policy-vetted `CUSTOM`.
 
-**Câu 11.** Có thể tắt SDK validation vì nhiều requests sai kiểu sau upgrade?  
-**Đáp án:** Không nên mặc định. Phải sửa schema/clients, kiểm side effects và đánh giá rủi ro trước mọi ngoại lệ.
+**Q11.** Can you disable SDK validation because requests fail type checks after an upgrade?  
+**Answer:** Not by default. Fix schemas/clients, verify side effects, and assess risks before granting any exception.
 
-**Câu 12.** Việc đổi customizer API có liên quan tới security không?  
-**Đáp án:** Có. Auth headers có thể bị mất khi bean cũ không còn được apply, dù build vẫn chạy.
+**Q12.** Do customizer API changes affect security?  
+**Answer:** Yes. Auth headers can vanish silently if old customizer beans stop getting applied even while builds pass.
 
-**Câu 13.** SSE và Streamable HTTP chỉ khác tên endpoint?  
-**Đáp án:** Không. Chúng có luồng/request patterns khác, đòi kiểm handshake, stream, proxy, timeout và reconnect.
+**Q13.** Do SSE and Streamable HTTP differ only by endpoint path?  
+**Answer:** No. They differ in message flows and request patterns, requiring handshake, streaming, proxy, timeout, and reconnect tests.
 
-**Câu 14.** Retry một tool ghi sau timeout có an toàn nếu log ghi “request failed”?  
-**Đáp án:** Chưa. Server có thể đã commit rồi response bị mất; cần idempotency/reconciliation.
+**Q14.** Is retrying a write tool after a timeout safe if logs say `"request failed"`?  
+**Answer:** Not without checks. The server may have committed before the response dropped; use idempotency and reconciliation.
 
-**Câu 15.** Khi rollback chỉ cần redeploy image cũ?  
-**Đáp án:** Không luôn. Phải xét database/schema, protocol endpoint, pending jobs, session/requestState và client routing.
+**Q15.** Is redeploying the old image enough for a rollback?  
+**Answer:** Not always. Check database/schemas, protocol endpoints, pending jobs, sessions/`requestState`, and client routing.
 
-## 25. Tài liệu đối chiếu theo phiên bản
+## 25. Version-Specific Reference Documentation
 
-Các tài liệu sau nên được đọc khi lập migration PR:
+Consult these references when preparing a migration PR:
 
-- Spring AI — Upgrade Notes (đặc biệt 1.1 → 2.0/2.1): https://docs.spring.io/spring-ai/reference/upgrade-notes.html
-- Spring AI — MCP Overview và di chuyển Spring transports: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html
+- Spring AI — Upgrade Notes (especially 1.1 → 2.0/2.1): https://docs.spring.io/spring-ai/reference/upgrade-notes.html
+- Spring AI — MCP Overview and Spring Transport Migration: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html
 - Spring AI — MCP Client Starter: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html
 - Spring AI — MCP Server Starter: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
 - Spring AI — MCP Server Annotations: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html
@@ -1332,8 +1332,8 @@ Các tài liệu sau nên được đọc khi lập migration PR:
 - MCP Java SDK: https://java.sdk.modelcontextprotocol.io/
 - Model Context Protocol Specification: https://modelcontextprotocol.io/specification/
 
-**Ghi chú học thuật:** các ví dụ về package/group, properties, customizer và modern protocol dựa trên tài liệu Spring AI 2.x, đặc biệt trang Spring AI 2.1.0 được tra cứu trong tháng 11/2026. Khi codebase sử dụng một phiên bản khác, cần xem documentation **đúng version đó** và resolved dependencies; không tự suy rằng mọi tính năng 2.1 đều có trong 1.0/1.1.
+**Academic note:** package/group, property, customizer, and modern protocol examples are grounded in Spring AI 2.x docs—specifically Spring AI 2.1.0 consulted in November 2026. When working on another version, check documentation **for that exact version** and resolved dependencies; never assume every 2.1 feature exists in 1.0/1.1.
 
-## Ghi nhớ
+## Remember
 
-**Nâng cấp Spring AI MCP an toàn cần kiểm bốn lớp độc lập:** **package/import và dependency**, **starter/auto-configuration**, **annotation/schema và client tool discovery**, cuối cùng là **transport/protocol và security**. Spring AI 2.x chuyển annotation community vào `org.springframework.ai.mcp.annotation`, dịch chuyển các transport Spring-specific, thay một số MCP client customizer APIs và đi cùng MCP SDK có validation chặt hơn. SSE, Streamable HTTP và MCP 2026 `MODERN` **không tương đương**; hãy giữ protocol rõ, kiểm discovery/metadata và chỉ chuyển khi clients tương thích. Không được dùng compiler xanh thay cho `tools/list`, `tools/call`, `resources/read`, `prompts/get`, auth tests, error/fault tests và canary. Đặc biệt, **bất kỳ thay đổi nào làm mất auth header, lộ tool trái quyền hoặc lặp hành động ghi sau timeout đều phải chặn release**. Kết thúc một đợt nâng cấp chỉ khi có bằng chứng contract đúng, giám sát tốt và rollback thực sự khả thi.
+**Safely upgrading Spring AI MCP requires verifying four independent layers:** **packages/imports and dependencies**, **starters/auto-configuration**, **annotations/schemas and client tool discovery**, and **transports/protocols and security**. Spring AI 2.x moves community annotations into `org.springframework.ai.mcp.annotation`, relocates Spring-specific transports, updates MCP client customizer APIs, and pairs with stricter MCP SDK validation. SSE, Streamable HTTP, and MCP 2026 `MODERN` **are not interchangeable**; keep protocols explicit, verify discovery/metadata, and migrate only when clients are compatible. Never substitute a green compiler for `tools/list`, `tools/call`, `resources/read`, `prompts/get`, auth tests, fault tests, and canaries. Above all, **any change that drops auth headers, exposes unauthorized tools, or duplicates write operations after timeouts must block the release**. Close an upgrade only with verified contracts, solid monitoring, and a genuinely runnable rollback.

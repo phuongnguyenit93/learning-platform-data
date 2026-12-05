@@ -1,74 +1,74 @@
-# Đối chiếu server/discover và capabilities theo request của đặc tả mới
+# Comparing server/discover and Per-Request Capabilities in Newer Specifications
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Model Context Protocol (MCP) giúp một ứng dụng AI trao đổi với các server cung cấp **tools**, **resources** và **prompts** theo một hợp đồng chung. Khi tích hợp bằng Spring AI, một câu hỏi quan trọng xuất hiện ngay khi server hoặc client nâng phiên bản: **ứng dụng khám phá được server có gì, nhưng liệu lời gọi cụ thể của người dùng hiện tại có được sử dụng tính năng đó hay không?**
+The Model Context Protocol (MCP) allows an AI application to communicate with servers that provide **tools**, **resources**, and **prompts** under a shared contract. When integrating with Spring AI, a critical question arises as soon as a server or client upgrades its version: **the application discovers what the server has, but is the current user's specific call allowed to use that feature?**
 
-Bài này tập trung vào việc đối chiếu khái niệm **server/discover** với **capabilities theo từng request**, dựa trên vòng đời MCP và cách Spring AI tích hợp MCP Server, MCP Client, ChatClient. Sau bài học, bạn có thể:
+This lesson focuses on comparing the concept of **server/discover** with **per-request capabilities**, grounded in the MCP lifecycle and how Spring AI integrates MCP Server, MCP Client, and ChatClient. After this lesson, you will be able to:
 
-1. Phân biệt khám phá endpoint/server, đàm phán giao thức, khai báo capabilities và liệt kê công cụ.
-2. Đọc đúng các thông điệp khởi tạo và catalog, đồng thời nhận ra những phần cần kiểm tra theo phiên bản đặc tả.
-3. Thiết kế capability/authorization theo *ngữ cảnh từng request* mà không nhầm lẫn với khả năng đã công bố ở cấp phiên.
-4. Tích hợp Spring AI MCP Server và Client, lựa chọn transport, xử lý thay đổi danh sách công cụ và lỗi tương thích.
-5. Kiểm chứng rằng một công cụ được nhìn thấy không tự động đồng nghĩa với quyền thực thi công cụ ấy.
+1. Distinguish endpoint/server discovery, protocol negotiation, capability declarations, and tool listing.
+2. Accurately read initialization and catalog messages while identifying parts that must be checked against the specification version.
+3. Design capabilities/authorization based on *per-request context* without confusing them with session-level advertised capabilities.
+4. Integrate Spring AI MCP Server and Client, choose a transport, and handle tool-list changes and compatibility errors.
+5. Verify that a visible tool does not automatically imply permission to execute that tool.
 
-> **Lưu ý về hợp đồng phiên bản:** Cụm từ **server/discover** có thể được dùng để chỉ việc tìm server trong một registry, cơ chế khám phá của một nền tảng, hoặc một method/extension được đề xuất cho một phiên bản đặc tả. Không được suy từ tên gọi rằng mọi MCP Server đều hỗ trợ method JSON-RPC tên **server/discover**. Các ví dụ hợp đồng cơ sở dưới đây sử dụng **initialize**, **tools/list**, **resources/list**, **prompts/list** và **tools/call**. Nếu hệ thống có định nghĩa **server/discover** hay cấu trúc **capabilities theo request** riêng, hãy đối chiếu đúng phiên bản/schema mà hai phía thực sự thỏa thuận trước khi sử dụng. Tài liệu này không tự gán một cấu trúc request chưa được xác minh thành chuẩn MCP.
+> **Version contract note:** The term **server/discover** may refer to finding servers in a registry, a platform discovery mechanism, or a method/extension proposed in a specification version. Never infer from the name alone that every MCP Server supports a JSON-RPC method named **server/discover**. The baseline contract examples below use **initialize**, **tools/list**, **resources/list**, **prompts/list**, and **tools/call**. If your system defines **server/discover** or a custom **per-request capabilities** structure, verify the exact version and schema both sides actually agreed on before using it. This document does not treat an unverified request structure as an MCP standard.
 
-## 1. Bốn tầng dễ bị nhầm là một
+## 1. Four Layers Commonly Mistaken for One
 
-Giả sử ứng dụng trợ lý bán hàng cần tìm server quản lý đơn hàng rồi gọi công cụ xem trạng thái đơn. Có ít nhất bốn câu hỏi khác nhau:
+Suppose a sales assistant application needs to find the order-management server and then call a tool to check an order's status. There are at least four separate questions:
 
-| Tầng | Câu hỏi cần trả lời | Nơi có thông tin | Phạm vi |
+| Layer | Question to Answer | Where Information Lives | Scope |
 | --- | --- | --- | --- |
-| **Khám phá server** | Server nào có thể kết nối? Ở URL hay tiến trình nào? | Cấu hình ứng dụng, service registry, danh mục server hoặc extension khám phá | Trước khi kết nối hoặc khi cấu hình thay đổi |
-| **Đàm phán phiên MCP** | Client và server nói cùng phiên bản, hỗ trợ những nhóm chức năng nào? | **initialize** và phản hồi chứa **protocolVersion**, **capabilities** | Phiên kết nối/khởi tạo |
-| **Khám phá đối tượng** | Những tool, resource, prompt cụ thể nào đang được công bố? | **tools/list**, **resources/list**, **prompts/list**; có thể phân trang | Thời điểm truy vấn catalog; có thể thay đổi |
-| **Đánh giá từng request** | Người dùng A có được gọi công cụ X với tham số Y, trên dữ liệu Z hay không? | Xác thực, phân quyền, chính sách nghiệp vụ và ngữ cảnh lời gọi | **Mỗi lần gọi**, kể cả khi cùng phiên |
+| **Server discovery** | Which servers can be connected to? At which URL or process? | Application config, service registry, server catalog, or discovery extension | Before connecting or when config changes |
+| **MCP session negotiation** | Do client and server speak the same version and support which feature groups? | **initialize** and response containing **protocolVersion**, **capabilities** | Connection/initialization session |
+| **Object discovery** | Which concrete tools, resources, and prompts are currently exposed? | **tools/list**, **resources/list**, **prompts/list**; may be paginated | Time of catalog query; may change |
+| **Per-request evaluation** | Is user A allowed to invoke tool X with parameters Y on data Z? | Authentication, authorization, business policy, and invocation context | **Every invocation**, even within the same session |
 
-Một server có thể khai báo hỗ trợ **tools** trong **initialize** nhưng trả catalog rỗng cho một vai trò nhất định. Ngay cả khi catalog có công cụ **approveRefund**, server vẫn cần xét quyền ở lúc xử lý **tools/call**. Đây là khác biệt cốt lõi giữa *khả năng được công bố* và *quyền được thực hiện*.
+A server can declare support for **tools** during **initialize** yet return an empty catalog for a specific role. Even when the catalog includes **approveRefund**, the server still needs to check permissions when handling **tools/call**. This is the core difference between *declared capability* and *permitted execution*.
 
-### 1.1. Vị trí của server/discover
+### 1.1. Where server/discover Fits
 
-Khi gặp tên **server/discover**, hãy đặt ba câu hỏi trước:
+When encountering the name **server/discover**, ask three questions first:
 
-- Đây là tên **method MCP đã được định nghĩa trong đặc tả/phiên bản đang dùng**, hay là API khám phá server riêng của tổ chức?
-- Nó trả về **địa chỉ và metadata của server**, **tập capabilities**, hay **danh sách tool/resource/prompt**? Ba loại dữ liệu có vòng đời và ý nghĩa khác nhau.
-- Nó được kiểm soát bởi **một request xác thực cụ thể** hay chỉ cung cấp thông tin công khai? Nếu trả kết quả theo người dùng, cache phải tách theo ngữ cảnh quyền.
+- Is it an **MCP method defined in the specification/version in use**, or an organization-specific server discovery API?
+- Does it return **server addresses and metadata**, a **set of capabilities**, or a **list of tools/resources/prompts**? These three data types have different lifecycles and meanings.
+- Is it governed by **a specific authenticated request** or does it only expose public information? If results vary by user, caching must be partitioned by permission context.
 
-Ví dụ, hệ thống có thể có **catalog service** trả về các MCP endpoint phù hợp với tenant; sau đó client mới khởi tạo phiên MCP với endpoint đã chọn. Việc catalog service dùng đường dẫn hoặc tên hành động “server/discover” **không thay thế** quy trình **initialize** và các method liệt kê chính thức của server MCP đích.
+For instance, a system may have a **catalog service** returning MCP endpoints appropriate for a tenant; the client then initializes an MCP session with the chosen endpoint. The catalog service using a path or action named "server/discover" **does not replace** the **initialize** flow and official listing methods of the target MCP server.
 
-### 1.2. Sơ đồ luồng
+### 1.2. Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng Spring AI
+    participant U as User
+    participant A as Spring AI Application
     participant R as Registry / Discovery
     participant S as MCP Server
-    participant P as Policy và nghiệp vụ
+    participant P as Policy and Business Logic
 
-    U->>A: Yêu cầu tra cứu đơn hàng
-    A->>R: Tìm endpoint được phép dùng (nếu có registry)
+    U->>A: Request order status lookup
+    A->>R: Find allowed endpoint (if registry exists)
     R-->>A: Endpoint + metadata
     A->>S: initialize (version, client capabilities)
     S-->>A: protocolVersion + server capabilities
     A->>S: notifications/initialized
     A->>S: tools/list
-    S-->>A: Danh sách tools khả dụng tại thời điểm liệt kê
-    A->>S: tools/call (tên tool, arguments)
-    S->>P: Xác thực và kiểm quyền request + dữ liệu đích
-    P-->>S: Cho phép hoặc từ chối
-    S-->>A: Kết quả hoặc lỗi có kiểm soát
-    A-->>U: Câu trả lời / yêu cầu quyền phù hợp
+    S-->>A: Available tools list at listing time
+    A->>S: tools/call (tool name, arguments)
+    S->>P: Authenticate and authorize request + target data
+    P-->>S: Allow or deny
+    S-->>A: Result or controlled error
+    A-->>U: Answer / appropriate permission prompt
 ~~~
 
-Discovery có thể bị bỏ qua nếu client được cấu hình endpoint trực tiếp. Việc gọi lại **initialize** cũng không diễn ra trước *mọi* lời gọi công cụ; còn kiểm quyền nghiệp vụ cần thực hiện với *mọi* lời gọi có tác động đến tài nguyên.
+Discovery can be skipped if the client is configured directly with an endpoint. Calling **initialize** also does not repeat before *every* tool call; however, business authorization checks must run for *every* call affecting resources.
 
-## 2. Đọc hợp đồng MCP ở cấp phiên
+## 2. Reading the MCP Contract at the Session Level
 
-### 2.1. Khởi tạo và đàm phán phiên bản
+### 2.1. Initialization and Version Negotiation
 
-Một client bắt đầu bằng yêu cầu JSON-RPC **initialize**. Ví dụ sau minh họa một *phiên bản cụ thể*; số phiên bản thực tế phải nằm trong tập mà client/server bạn triển khai hỗ trợ:
+A client starts with a JSON-RPC **initialize** request. The following example illustrates a *specific version*; the actual version number must be within the set supported by the client/server you deploy:
 
 ~~~json
 {
@@ -89,7 +89,7 @@ Một client bắt đầu bằng yêu cầu JSON-RPC **initialize**. Ví dụ sa
 }
 ~~~
 
-Server trả về phiên bản nó chọn cùng các nhóm chức năng server thực sự hỗ trợ:
+The server returns its selected version along with the feature groups the server actually supports:
 
 ~~~json
 {
@@ -110,7 +110,7 @@ Server trả về phiên bản nó chọn cùng các nhóm chức năng server t
 }
 ~~~
 
-Client hoàn tất bước khởi tạo bằng thông báo:
+The client completes the initialization step with a notification:
 
 ~~~json
 {
@@ -119,19 +119,19 @@ Client hoàn tất bước khởi tạo bằng thông báo:
 }
 ~~~
 
-Một vài nhận xét quan trọng:
+A few important observations:
 
-- **protocolVersion** là phiên bản *hợp đồng giao thức*, không phải **serverInfo.version** (phiên bản bản phát hành ứng dụng server).
-- **capabilities** của client và server có **hướng** riêng: ví dụ client có thể hỗ trợ **roots/sampling**, server có thể hỗ trợ **tools/resources/prompts**. Không hoán đổi hai phía.
-- **tools: {}** ở phản hồi khởi tạo thể hiện hỗ trợ nhóm tính năng tools; nó không mô tả tên từng công cụ, quyền người dùng hoặc cấu trúc input.
-- **listChanged: true** cho biết phía phát hỗ trợ cơ chế báo thay đổi catalog tương ứng; client cần xử lý notification và nạp lại danh sách thay vì coi dữ liệu cũ còn đúng mãi.
-- Nếu phiên bản phản hồi không được client hỗ trợ, client phải dừng/đàm phán theo cơ chế đặc tả tương ứng, không tự gửi lời gọi của phiên bản mới và hy vọng server hiểu.
+- **protocolVersion** is the *protocol contract* version, not **serverInfo.version** (the server application's release version).
+- Client and server **capabilities** are **directional**: for example, the client may support **roots/sampling**, while the server supports **tools/resources/prompts**. Never swap the two sides.
+- **tools: {}** in the initialization response indicates support for the tools feature group; it does not describe individual tool names, user permissions, or input structures.
+- **listChanged: true** indicates the sender supports emitting catalog-change notifications for that group; the client needs to handle the notification and reload the list rather than treating stale data as valid forever.
+- If the returned version is not supported by the client, the client must stop or negotiate per the corresponding specification mechanism, rather than firing calls from a newer version hoping the server understands.
 
-**Quy tắc tương thích:** Kiểm tra đồng thời **protocolVersion**, **nhóm capability** và **khả năng của SDK/transport**. Cùng tên property ở hai bản đặc tả không đảm bảo có cùng cú pháp hoặc ngữ nghĩa.
+**Compatibility rule:** Simultaneously verify **protocolVersion**, **capability groups**, and **SDK/transport support**. Having the same property name in two specification versions does not guarantee identical syntax or semantics.
 
-### 2.2. Khám phá tools, resources và prompts
+### 2.2. Discovering Tools, Resources, and Prompts
 
-Sau khởi tạo, client mới truy vấn catalog được server hỗ trợ. Ví dụ:
+After initialization, the client queries the catalogs supported by the server. For example:
 
 ~~~json
 {
@@ -150,13 +150,13 @@ Sau khởi tạo, client mới truy vấn catalog được server hỗ trợ. V�
     "tools": [
       {
         "name": "get_order_status",
-        "description": "Xem trạng thái đơn hàng có quyền truy cập",
+        "description": "View order status with authorized access",
         "inputSchema": {
           "type": "object",
           "properties": {
             "orderId": {
               "type": "string",
-              "description": "Mã đơn hàng"
+              "description": "Order ID"
             }
           },
           "required": ["orderId"]
@@ -167,36 +167,36 @@ Sau khởi tạo, client mới truy vấn catalog được server hỗ trợ. V�
 }
 ~~~
 
-Các phương thức tương ứng khác thường gặp là **resources/list**, **resources/read**, **resources/templates/list**, **prompts/list**, **prompts/get** và **tools/call**, tùy nhóm capability đã công bố. Catalog có thể hỗ trợ **cursor/nextCursor**; client phải phân trang khi server trả dấu hiệu còn dữ liệu. Một kết quả liệt kê không được coi là chứng nhận quyền sử dụng trong tương lai.
+Other common corresponding methods are **resources/list**, **resources/read**, **resources/templates/list**, **prompts/list**, **prompts/get**, and **tools/call**, depending on declared capability groups. Catalogs may support **cursor/nextCursor**; the client must paginate when the server indicates more data exists. A listing result must not be treated as proof of future usage permission.
 
-Trong ứng dụng thực tế, danh sách công cụ có thể thay đổi do triển khai phiên bản mới, feature flag hoặc quyền người dùng. Khi nhận **notifications/tools/list_changed**, client nên làm mới **tools/list** và đối chiếu lại tool definition trước khi xây dựng lời gọi tiếp theo. Việc cập nhật catalog không làm mất trách nhiệm kiểm quyền ở phía server.
+In real applications, the tool list can change due to new deployments, feature flags, or user permissions. Upon receiving **notifications/tools/list_changed**, the client should refresh **tools/list** and reconcile tool definitions before constructing subsequent calls. Refreshing the catalog does not remove the server's responsibility to check permissions.
 
-## 3. Đối chiếu server/discover với capabilities theo request
+## 3. Comparing server/discover with Per-Request Capabilities
 
-### 3.1. Bảng đối chiếu hợp đồng
+### 3.1. Contract Comparison Table
 
-| Tiêu chí | Server discovery / server/discover | Capabilities khai báo trong initialize | Capabilities và quyền áp dụng theo request |
+| Criterion | Server discovery / server/discover | Capabilities declared in initialize | Capabilities and permissions applied per request |
 | --- | --- | --- | --- |
-| Đối tượng | Server/endpoint/metadata kết nối; có thể là một extension | Nhóm hành vi hai phía hỗ trợ | Phần chức năng và dữ liệu hợp lệ cho một principal và lời gọi |
-| Thời điểm | Trước khi kết nối; có thể gọi lại khi registry thay đổi | Khởi tạo phiên MCP | Mỗi lời gọi nghiệp vụ hoặc yêu cầu liệt kê nhạy cảm |
-| Kết quả điển hình | Endpoint, transport, định danh server, metadata | **protocolVersion**, **capabilities**, **serverInfo** | Cho phép/từ chối, lọc dữ liệu, điều kiện duyệt bổ sung |
-| Bảo đảm | Tìm được một server ứng viên | Server nói rằng nó hỗ trợ một nhóm method | Server thực sự kiểm tra thao tác và đối tượng dữ liệu |
-| Có thể cache? | Có, theo TTL và quyền khám phá | Theo vòng đời phiên | Rất thận trọng; phải xét actor, tenant, scope, resource, thời hạn và thay đổi quyền |
-| Sai lầm thường gặp | Xem tên method của registry là method MCP chuẩn | Hiểu **tools** nghĩa là mọi user được gọi mọi tool | Chỉ lọc UI/catalog mà bỏ kiểm tra ở **tools/call** |
+| Subject | Server/endpoint/connection metadata; may be an extension | Behavior groups supported by both sides | Functions and data valid for a given principal and invocation |
+| Timing | Before connecting; can be re-called when registry changes | MCP session initialization | Every business call or sensitive listing request |
+| Typical output | Endpoint, transport, server identity, metadata | **protocolVersion**, **capabilities**, **serverInfo** | Allow/deny, data filtering, extra approval conditions |
+| Guarantee | Finds a candidate server | Server states it supports a method group | Server actually verifies the operation and target data object |
+| Cacheable? | Yes, by TTL and discovery permissions | For the session lifetime | Very carefully; must account for actor, tenant, scope, resource, expiry, and permission changes |
+| Common mistake | Treating a registry method name as a standard MCP method | Reading **tools** as every user can call every tool | Filtering only the UI/catalog while skipping checks in **tools/call** |
 
-**Ví dụ:** Hệ thống khám phá thấy server **finance-mcp**. Server trả **tools** trong **initialize**. Người dùng Alice gọi **tools/list** và thấy **get_invoice**. Điều này chỉ có nghĩa ứng dụng đã tìm đúng server, server hỗ trợ tools và Alice được thấy công cụ tại thời điểm đó. Muốn đọc hóa đơn **INV-2001**, server vẫn phải xác minh Alice có quyền với *hóa đơn cụ thể ấy*.
+**Example:** The system discovers server **finance-mcp**. The server returns **tools** in **initialize**. User Alice calls **tools/list** and sees **get_invoice**. This only means the application found the right server, the server supports tools, and Alice was permitted to see the tool at that moment. To read invoice **INV-2001**, the server must still verify that Alice has permission for *that specific invoice*.
 
-### 3.2. Capabilities theo request không đồng nhất với object capabilities khi initialize
+### 3.2. Per-Request Capabilities Are Not Identical to the initialize Capabilities Object
 
-Hãy phân biệt hai lớp:
+Keep two layers distinct:
 
-**Lớp hợp đồng giao thức:** Các property trong **initialize.capabilities** và phản hồi **initialize** được quy định bởi phiên bản MCP đã đàm phán. Chúng trả lời “phía này biết thực hiện loại hành vi nào?”.
+**Protocol contract layer:** Properties in **initialize.capabilities** and the **initialize** response are defined by the negotiated MCP version. They answer "what kind of behaviors does this side know how to perform?".
 
-**Lớp quyết định theo request:** Ứng dụng kiểm tra ngữ cảnh mỗi lần truy cập: danh tính, scope, tenant, vai trò, tài nguyên, tham số, chính sách và trạng thái nghiệp vụ. Lớp này trả lời “request cụ thể này được làm gì?”.
+**Per-request decision layer:** The application inspects context on each access: identity, scope, tenant, role, resource, parameters, policy, and business state. This layer answers "what is this specific request permitted to do?".
 
-Một đặc tả hoặc extension mới có thể cung cấp cách **công bố/lọc capabilities theo request**. Chỉ dùng những trường trên wire khi phiên bản tương ứng thực sự định nghĩa chúng và SDK hai bên hỗ trợ. Trong mọi trường hợp, sự có mặt của thông tin quyền trong request **không thể thay thế** kiểm quyền phía server, vì client hoặc mô hình AI không phải nguồn tin cậy về quyền truy cập.
+A newer specification or extension may provide a way to **declare/filter capabilities per request**. Only use such fields on the wire when the corresponding version actually defines them and both sides' SDKs support them. In all cases, the presence of permission metadata in a request **cannot replace** server-side authorization checks, because neither the client nor the AI model is a trusted authority on access rights.
 
-Mô hình quyết định ở phía ứng dụng có thể biểu diễn như sau (đây là cấu trúc nội bộ minh họa, **không phải schema MCP chuẩn**):
+The application-side decision model can be expressed as follows (this is an illustrative internal structure, **not a standard MCP schema**):
 
 ~~~text
 RequestContext
@@ -213,26 +213,26 @@ Policy:
   AND sameTenant(actor, resource)
   AND permittedByBusinessRules(actor, resource)
 
-Result: ALLOW hoặc DENY
+Result: ALLOW or DENY
 ~~~
 
-Nếu Alice đăng xuất, scope bị thu hồi hoặc đơn chuyển sang tenant khác giữa lúc liệt kê và lúc gọi, quyết định mới phải được áp dụng **ngay ở request hiện tại**.
+If Alice logs out, her scope is revoked, or the order moves to another tenant between listing and invocation, the new decision must take effect **immediately on the current request**.
 
-### 3.3. Kiểm thử tính đúng đắn của method server/discover
+### 3.3. Testing the Correctness of a server/discover Method
 
-Với một triển khai quảng bá method **server/discover**, đừng đoán schema. Làm theo thứ tự:
+For an implementation advertising a **server/discover** method, do not guess the schema. Proceed in order:
 
-1. Xác định tài liệu đặc tả, phiên bản, trạng thái chuẩn/experimental và phạm vi hỗ trợ của server.
-2. Kiểm tra method thuộc **giao thức MCP**, một **extension** hay **API registry riêng**; chọn đúng kênh gọi.
-3. Đối chiếu tên field, kiểu dữ liệu, cách xác thực, lỗi và quyền cache theo hợp đồng **đã công bố**.
-4. Thử với server **có** và **không có** hỗ trợ method. Phản hồi JSON-RPC **-32601 Method not found** cho một method không được hỗ trợ là tín hiệu để sử dụng đường tương thích đã thiết kế; không tự chế payload khác.
-5. Sau khi tìm được endpoint, vẫn thực hiện **initialize** và các bước liệt kê của server đích. Không coi metadata từ registry là quyền gọi tool.
+1. Identify the specification document, version, standard/experimental status, and server support scope.
+2. Check whether the method belongs to the **MCP protocol**, an **extension**, or a **custom registry API**; choose the right call channel.
+3. Verify field names, data types, authentication method, errors, and caching rules against the **published** contract.
+4. Test against servers that **do** and **do not** support the method. A JSON-RPC **-32601 Method not found** response for an unsupported method is the signal to take the designed compatibility path; do not improvise an alternative payload.
+5. After finding the endpoint, still run **initialize** and the target server's listing steps. Do not treat registry metadata as authorization to call a tool.
 
-Nếu hệ thống chỉ triển khai MCP cơ sở không định nghĩa **server/discover** cho phiên đó, hãy dùng cấu hình endpoint hoặc registry ở tầng ứng dụng và khả năng khám phá công cụ của MCP hiện hữu. Cách làm này giữ rõ ranh giới, tránh phụ thuộc vào tên method chưa có hợp đồng tương thích.
+If the system only implements baseline MCP without **server/discover** defined for that version, use application-layer endpoint config or a registry alongside existing MCP tool discovery. This preserves clear boundaries and avoids depending on a method name lacking a compatible contract.
 
-## 4. Từ tools/list đến tools/call: nơi quyền được thực thi
+## 4. From tools/list to tools/call: Where Permissions Are Enforced
 
-Client gọi công cụ bằng JSON-RPC theo tên và tham số công cụ đã liệt kê:
+The client calls a tool via JSON-RPC using the listed tool name and parameters:
 
 ~~~json
 {
@@ -248,7 +248,7 @@ Client gọi công cụ bằng JSON-RPC theo tên và tham số công cụ đã 
 }
 ~~~
 
-Một kết quả thành công có thể là:
+A successful result might look like:
 
 ~~~json
 {
@@ -258,7 +258,7 @@ Một kết quả thành công có thể là:
     "content": [
       {
         "type": "text",
-        "text": "Đơn ORD-1009 đang được vận chuyển."
+        "text": "Order ORD-1009 is in transit."
       }
     ],
     "isError": false
@@ -266,51 +266,51 @@ Một kết quả thành công có thể là:
 }
 ~~~
 
-Khi xử lý **tools/call**, server cần:
+When processing **tools/call**, the server must:
 
-1. **Xác thực nguồn yêu cầu** theo transport và cơ chế ủy quyền đang sử dụng; tránh dùng một token hệ thống chung để đại diện sai cho nhiều người dùng.
-2. **Kiểm quyền thực thi công cụ**, sau đó **kiểm quyền trên tài nguyên đích** từ chính tham số request; kiểm tra tenant/scope/ràng buộc nghiệp vụ.
-3. **Xác thực input** theo schema, giới hạn độ dài/số lượng, kiểm tra dữ liệu thực tế và chống gọi các hệ thống ngoài phạm vi cho phép.
-4. **Thực thi, giới hạn thời gian, ghi audit** với correlation ID và lượng thông tin nhạy cảm tối thiểu.
-5. **Trả lỗi có kiểm soát** khi từ chối, tránh tiết lộ dữ liệu về tài nguyên mà người dùng không được truy cập.
+1. **Authenticate the request source** according to the active transport and authorization mechanism; avoid using a single shared system token that misrepresents multiple users.
+2. **Authorize tool execution**, and then **authorize the target resource** from the request parameters themselves; check tenant/scope/business constraints.
+3. **Validate input** against the schema, enforce length/count bounds, validate real data, and prevent calls to out-of-scope systems.
+4. **Execute, enforce timeouts, and write audit logs** with correlation IDs and minimal sensitive data.
+5. **Return controlled errors** on denial without leaking data about resources the user is not allowed to access.
 
-Ẩn công cụ trong **tools/list** giúp giảm nhầm lẫn cho mô hình và người dùng nhưng **không đủ bảo vệ**: một client có thể tự tạo **tools/call** với tên công cụ đã đoán được. Server phải tự từ chối request trái phép.
+Hiding a tool in **tools/list** reduces confusion for the model and user, but **is not sufficient protection**: a client can craft a **tools/call** directly with a guessed tool name. The server must reject unauthorized requests itself.
 
-### Ví dụ hai người dùng cùng một server
+### Example with Two Users on the Same Server
 
-| Tình huống | Người dùng có scope **orders:read** | Quản trị viên có scope **orders:read** và **refund:approve** |
+| Scenario | User with scope **orders:read** | Admin with scopes **orders:read** and **refund:approve** |
 | --- | --- | --- |
-| Nhìn capability **tools** trong initialize | Có | Có |
-| Liệt kê **get_order_status** | Có | Có |
-| Liệt kê **approve_refund** | Có thể bị ẩn | Có thể hiển thị |
-| Gọi **get_order_status** trên đơn cùng tenant | Cho phép nếu đúng quyền dữ liệu | Cho phép nếu đúng quyền dữ liệu |
-| Gọi **approve_refund** bằng tên đoán được | **Từ chối ở server** | Kiểm tra thêm trạng thái hoàn tiền, ngưỡng giá trị, quy trình duyệt |
-| Quyền bị thu hồi sau tools/list | Request mới bị từ chối | Request mới bị từ chối nếu không còn điều kiện |
+| Sees **tools** capability in initialize | Yes | Yes |
+| Lists **get_order_status** | Yes | Yes |
+| Lists **approve_refund** | May be hidden | May be visible |
+| Calls **get_order_status** on same-tenant order | Allowed if data permissions match | Allowed if data permissions match |
+| Calls **approve_refund** with guessed name | **Rejected on server** | Additionally checks refund status, value threshold, approval workflow |
+| Permission revoked after tools/list | New request rejected | New request rejected if conditions no longer met |
 
-Không gộp dữ liệu khám phá của nhiều người dùng vào một cache chỉ khóa theo URL server. Với kết nối HTTP có phiên lâu dài, luôn kiểm tra ranh giới principal/tenant tại request; đừng dựa vào quyền tại thời điểm phiên được tạo.
+Do not merge discovery data from multiple users into a cache keyed solely by server URL. On long-lived HTTP sessions, always validate principal/tenant boundaries per request; do not rely on permissions from when the session was created.
 
-## 5. Thực hành với Spring AI
+## 5. Hands-On with Spring AI
 
-### 5.1. Kiến trúc mẫu
+### 5.1. Sample Architecture
 
-Ứng dụng **orders-mcp** công bố một công cụ đọc trạng thái đơn hàng. Ứng dụng trợ lý dùng Spring AI MCP Client lấy tool và cung cấp cho **ChatClient**. Việc phân quyền nằm trong service nghiệp vụ của server.
+The **orders-mcp** application exposes a tool to read order status. The assistant application uses Spring AI MCP Client to fetch the tool and supply it to **ChatClient**. Authorization lives inside the server's business service.
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng"] --> Chat["Ứng dụng ChatClient"]
+    User["User"] --> Chat["ChatClient Application"]
     Chat --> Client["Spring AI MCP Client"]
-    Client --> Transport["STDIO hoặc Streamable HTTP"]
+    Client --> Transport["STDIO or Streamable HTTP"]
     Transport --> Server["Spring AI MCP Server"]
     Server --> Tool["get_order_status"]
-    Tool --> Policy["Kiểm quyền theo request"]
+    Tool --> Policy["Per-request authorization"]
     Policy --> DB[("Orders DB")]
 ~~~
 
-Tùy bản Spring AI, starter, tên property và interface trong ví dụ có thể thay đổi. Khóa phiên bản bằng Spring AI BOM tương thích với Spring Boot và kiểm tra tài liệu của đúng bản đang chạy. Đoạn code dưới đây minh họa cấu trúc tích hợp; các service nghiệp vụ là thành phần bạn cần tự xây dựng.
+Depending on the Spring AI release, starters, property names, and interfaces in the example may change. Pin versions with a Spring AI BOM compatible with Spring Boot and check the documentation for the exact release you run. The code below illustrates the integration structure; the business services are components you must build yourself.
 
-### 5.2. Tạo MCP Server
+### 5.2. Creating the MCP Server
 
-Với ứng dụng Spring Boot hỗ trợ HTTP, dùng starter MCP Server phù hợp cho Spring WebMVC:
+For an HTTP-capable Spring Boot application, use the appropriate MCP Server starter for Spring WebMVC:
 
 ~~~xml
 <dependency>
@@ -319,7 +319,7 @@ Với ứng dụng Spring Boot hỗ trợ HTTP, dùng starter MCP Server phù h�
 </dependency>
 ~~~
 
-Một cách khai báo công cụ thường gặp trong Spring AI là **@Tool** và **MethodToolCallbackProvider**:
+A common way to declare tools in Spring AI is **@Tool** and **MethodToolCallbackProvider**:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -345,9 +345,9 @@ class OrderTools {
         this.actors = actors;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng được phép xem")
+    @Tool(description = "Look up status of an order permitted to view")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
 
         RequestActor actor = actors.currentRequired();
         policy.requireCanReadOrder(actor, orderId);
@@ -367,9 +367,9 @@ class McpToolConfiguration {
 }
 ~~~
 
-**OrderPolicy**, **OrderRepository**, **RequestActorProvider** và **RequestActor** là các abstraction minh họa, không phải lớp có sẵn của Spring AI. Bạn cần triển khai chúng với hệ thống bảo mật/nghiệp vụ thực tế. Đặc biệt, **RequestActorProvider** phải lấy đúng principal của *lời gọi đang xử lý* qua cơ chế xác thực/ủy quyền đáng tin cậy, không lấy từ một tham số do mô hình sinh ra. Với xử lý bất đồng bộ, phải truyền ngữ cảnh bảo mật an toàn qua đúng boundary thực thi.
+**OrderPolicy**, **OrderRepository**, **RequestActorProvider**, and **RequestActor** are illustrative abstractions, not built-in Spring AI classes. You must implement them against your actual security/business system. In particular, **RequestActorProvider** must obtain the true principal of *the request currently being handled* via a trusted authentication/authorization mechanism, never from a model-generated parameter. Under asynchronous execution, propagate the security context safely across execution boundaries.
 
-Một cấu hình kiểu minh họa cho HTTP transport:
+An illustrative configuration for HTTP transport:
 
 ~~~yaml
 spring:
@@ -382,11 +382,11 @@ spring:
         protocol: STREAMABLE
 ~~~
 
-Kiểm tra key cấu hình và endpoint thực tế theo phiên bản starter đang dùng. Khi triển khai ở môi trường production, kết hợp xác thực/ủy quyền HTTP, TLS, giới hạn request và logging phù hợp.
+Verify the actual config keys and endpoints for your starter version. In production, pair this with HTTP authentication/authorization, TLS, request limits, and appropriate logging.
 
-### 5.3. MCP Client tích hợp ChatClient
+### 5.3. MCP Client Integrated with ChatClient
 
-Ở phía trợ lý, dùng MCP Client starter của bản Spring AI tương ứng:
+On the assistant side, use the MCP Client starter for the matching Spring AI version:
 
 ~~~xml
 <dependency>
@@ -395,7 +395,7 @@ Kiểm tra key cấu hình và endpoint thực tế theo phiên bản starter đ
 </dependency>
 ~~~
 
-Client có thể kết nối tới một hoặc nhiều MCP Server đã cấu hình; với Streamable HTTP, hình thức thường gặp là:
+The client can connect to one or more configured MCP Servers; for Streamable HTTP, a common form is:
 
 ~~~yaml
 spring:
@@ -408,9 +408,9 @@ spring:
               url: https://orders.example.com
 ~~~
 
-Thêm cấu hình bảo mật, đường dẫn MCP và tùy chọn session theo chính bản starter/transport mà hệ thống chọn. URL trên chỉ là địa chỉ minh họa.
+Add security configuration, MCP paths, and session options according to the exact starter/transport chosen by your system. The URL above is illustrative only.
 
-Spring AI có thể cung cấp tool callbacks lấy từ MCP Client cho **ChatClient**. Ý tưởng kết nối:
+Spring AI can supply tool callbacks obtained from the MCP Client to **ChatClient**. Wiring concept:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -432,31 +432,31 @@ class ChatConfiguration {
 }
 ~~~
 
-Nếu ứng dụng có nhiều **ToolCallbackProvider**, hãy chọn chính provider lấy từ MCP thay vì tiêm mơ hồ. Khi có nhiều server, cần quy định server nào được cấp cho mỗi ngữ cảnh người dùng và cách refresh callback khi catalog thay đổi.
+If the application has multiple **ToolCallbackProvider** beans, explicitly select the one backed by MCP instead of injecting ambiguously. When multiple servers exist, define which servers are exposed per user context and how callbacks refresh when the catalog changes.
 
-**ChatClient không phải cơ chế phân quyền.** Prompt có thể hướng dẫn model khi nào nên chọn công cụ, nhưng model vẫn có thể đề xuất lời gọi ngoài chính sách. Phía server hoặc tầng thực thi được tin cậy phải đưa ra quyết định cuối cùng.
+**ChatClient is not an authorization mechanism.** Prompts can guide the model on when to pick tools, yet the model may still propose calls outside policy. The server or a trusted execution layer must make the final decision.
 
-### 5.4. Chọn transport đúng ngữ cảnh
+### 5.4. Choosing the Right Transport for the Context
 
-| Transport | Phù hợp khi | Điều cần kiểm tra |
+| Transport | Suitable When | What to Check |
 | --- | --- | --- |
-| **STDIO** | Khởi chạy MCP Server như tiến trình con cục bộ | Quản lý vòng đời tiến trình, quyền của user hệ điều hành, luồng stdin/stdout; không in log tùy ý ra stdout giao thức |
-| **Streamable HTTP** | MCP Server chạy từ xa, nhiều ứng dụng/client truy cập | TLS, xác thực token, header/session, timeout, khả năng scale và cách quản lý principal |
-| **HTTP+SSE kiểu cũ** | Cần tương thích client/server cũ | Hỗ trợ thực tế của phiên bản SDK; có phương án chuyển đổi sang transport mới |
+| **STDIO** | Launching the MCP Server as a local child process | Process lifecycle management, OS user permissions, stdin/stdout streams; never print arbitrary logs to protocol stdout |
+| **Streamable HTTP** | MCP Server runs remotely, accessed by multiple apps/clients | TLS, token authentication, headers/sessions, timeouts, scalability, and how principals are propagated |
+| **Legacy HTTP+SSE** | Compatibility with older clients/servers is required | Actual support in your SDK version; migration plan to newer transport |
 
-Không đánh đồng transport với capability. Một nhóm tool có thể được công bố trên nhiều transport, nhưng quản lý danh tính và session khác nhau. Cũng không sử dụng một bearer token có quyền toàn hệ thống cho mọi người dùng nếu quyền cần được kiểm theo request.
+Do not equate transport with capability. A group of tools can be exposed over multiple transports, while identity and session management differ. Also never use a single system-wide bearer token for all users if permissions must be checked per request.
 
-## 6. Cơ chế tương thích khi đặc tả thay đổi
+## 6. Compatibility Mechanisms When the Specification Changes
 
-### 6.1. Quy tắc feature detection
+### 6.1. Feature Detection Rules
 
-Mỗi nâng cấp MCP nên tách thành ba quyết định:
+Every MCP upgrade should be split into three decisions:
 
-1. **Phiên bản giao thức:** đọc **protocolVersion** được thương lượng, xác nhận client và server cùng hiểu cú pháp và lifecycle.
-2. **Capability đã quảng bá:** chỉ gọi nhóm method hợp lệ theo capabilities thực tế và điều kiện phụ của method đó.
-3. **Quyền của request hiện tại:** trước khi thực thi tool hoặc đọc resource, xác thực lại principal và các chính sách; không dùng kết quả từ phiên khác.
+1. **Protocol version:** read the negotiated **protocolVersion**, confirming client and server agree on syntax and lifecycle.
+2. **Advertised capabilities:** only call valid method groups matching actual capabilities and those methods' preconditions.
+3. **Current request permissions:** before executing a tool or reading a resource, re-verify the principal and policies; never reuse decisions from another session.
 
-Trường hợp một triển khai mới bổ sung **server/discover** hoặc metadata capability mới, xây một **adapter theo phiên bản**:
+If a newer implementation adds **server/discover** or new capability metadata, build a **versioned adapter**:
 
 ~~~text
 if discoveryContractSupportedByBothSides:
@@ -473,89 +473,89 @@ for each requested tool invocation:
     executeOrDeny()
 ~~~
 
-Đây là thuật toán diễn giải, không phải source code của thư viện MCP. Tuyệt đối không gửi một trường **capabilities** tùy ý kèm theo **tools/call** rồi kỳ vọng server hiểu; chỉ dùng phần mở rộng nếu hợp đồng wire của bản đặc tả đang chạy định nghĩa nó.
+This is an explanatory algorithm, not MCP library source code. Never attach an arbitrary **capabilities** field onto **tools/call** expecting the server to understand it; use extensions only if the active specification's wire contract defines them.
 
-### 6.2. Những thay đổi cần quản lý khi nâng phiên bản
+### 6.2. Changes to Manage When Upgrading Versions
 
-- **Tên method và schema:** method mới, field bắt buộc mới, ý nghĩa field thay đổi, nội dung kết quả và phân trang.
-- **Lifecycle và transport:** vị trí thực hiện initialization, thông tin session, cách đóng kết nối, HTTP endpoint, khả năng resume.
-- **Danh sách công cụ động:** hỗ trợ notification **list_changed**, cache danh sách và thời điểm client refresh.
-- **Chính sách bảo mật:** cách chuyển danh tính từ client đến server, ranh giới tenant, phạm vi OAuth token, audit và giới hạn truy cập.
-- **Phụ thuộc Spring AI:** bản BOM, MCP Java SDK bên dưới, starter và API callback có thể thay đổi độc lập với nội dung business tool.
+- **Method names and schemas:** new methods, new required fields, changed field semantics, result payloads, and pagination.
+- **Lifecycle and transport:** where initialization happens, session details, connection teardown, HTTP endpoints, and resumption support.
+- **Dynamic tool lists:** support for **list_changed** notifications, catalog caching, and when the client refreshes.
+- **Security policies:** how identity is passed from client to server, tenant boundaries, OAuth token scopes, auditing, and rate/access limits.
+- **Spring AI dependencies:** BOM version, underlying MCP Java SDK, starters, and callback APIs can change independently of business tool logic.
 
-Không suy luận rằng phiên bản có ngày lớn hơn đương nhiên tương thích ngược với phiên bản cũ. Nếu hai phía không có giao thức chung đã xác nhận, lỗi kết nối sớm tốt hơn việc gửi các lời gọi mang ý nghĩa khác nhau.
+Do not assume a version with a newer date is automatically backward compatible with older versions. If both sides lack a confirmed common protocol, failing fast at connection time is better than sending calls with mismatched semantics.
 
-## 7. Tình huống lỗi và phương pháp kiểm thử
+## 7. Failure Scenarios and Testing Methodology
 
-| Tình huống | Quan sát hoặc tín hiệu | Cách xử lý nên có |
+| Scenario | Signal or Observation | Recommended Handling |
 | --- | --- | --- |
-| Client và server không thống nhất phiên bản | Phiên bản trả về không hỗ trợ hoặc khởi tạo lỗi | Dừng phiên/đàm phán theo spec; báo rõ phiên bản của hai phía |
-| Client tự gọi **server/discover** nhưng server không có method đó | JSON-RPC **-32601 Method not found** | Dùng đường khám phá đã cấu hình; đánh dấu extension không hỗ trợ |
-| Server không quảng bá nhóm **tools** | Thiếu nhóm capability thích hợp | Không giả định **tools/list** hay **tools/call** khả dụng |
-| Tool vừa bị xóa/đổi schema | Có **list_changed**, catalog cũ hoặc lỗi khi gọi | Tải lại catalog, đối chiếu schema; chỉ retry thao tác an toàn |
-| Client đưa sai argument | Không khớp **inputSchema**; có thể gặp **-32602 Invalid params** ở lớp RPC tùy vị trí kiểm tra | Sửa đầu vào; phân biệt lỗi giao thức với lỗi thực thi tool |
-| User thiếu xác thực trên HTTP | HTTP **401** khi cơ chế auth áp dụng | Yêu cầu đăng nhập/token hợp lệ; không cấp token hệ thống thay user |
-| User có token nhưng không đủ quyền | HTTP **403** hoặc kết quả lỗi có kiểm soát, tùy tầng từ chối | Từ chối thực thi; không tiết lộ dữ liệu tài nguyên |
-| Tool chạy lỗi nghiệp vụ | Kết quả tool có **isError: true** khi lỗi được biểu diễn ở mức tool | Không coi đó là phản hồi thành công; hiển thị lỗi phù hợp |
-| Hai user chia sẻ cache catalog | User A nhìn thấy/có thể gọi tool dành cho B | Tách cache theo principal/tenant/policy hoặc không cache phần nhạy cảm |
-| Token bị thu hồi sau lúc liệt kê | **tools/list** cũ vẫn hiện tool | **tools/call** hiện tại phải bị chặn; cập nhật lại catalog khi thích hợp |
-| Server discovery trỏ URL không tin cậy | Server giả hoặc endpoint ngoài allowlist | Xác minh endpoint/nguồn registry; chặn SSRF và không phát tán token |
-| Timeout hoặc đứt kết nối khi thực thi | Không chắc nghiệp vụ đã hoàn thành | Dùng request ID/idempotency khi phù hợp; không tự retry thao tác có tác dụng phụ |
+| Client and server cannot agree on version | Returned version unsupported or initialization fails | Stop session/negotiate per spec; clearly report both sides' versions |
+| Client calls **server/discover** but server lacks that method | JSON-RPC **-32601 Method not found** | Fall back to configured discovery path; mark extension unsupported |
+| Server does not advertise **tools** group | Missing appropriate capability group | Do not assume **tools/list** or **tools/call** are available |
+| Tool was just deleted or schema changed | Received **list_changed**, stale catalog, or invocation error | Reload catalog, reconcile schema; retry only safe operations |
+| Client passes invalid argument | Does not match **inputSchema**; may receive **-32602 Invalid params** at RPC layer depending on validation point | Fix input; distinguish protocol errors from tool execution errors |
+| User unauthenticated over HTTP | HTTP **401** when auth is enforced | Require login/valid token; never substitute a system token for the user |
+| User has token but lacks permission | HTTP **403** or controlled error result, depending on enforcement layer | Deny execution; do not leak resource data |
+| Tool encounters business error | Tool result has **isError: true** when errors are modeled at tool level | Do not treat as success; surface an appropriate error |
+| Two users share a catalog cache | User A sees/can invoke tools meant for B | Partition cache by principal/tenant/policy or avoid caching sensitive parts |
+| Token revoked after listing | Stale **tools/list** still shows tool | Current **tools/call** must be blocked; refresh catalog when appropriate |
+| Server discovery points to untrusted URL | Fake server or endpoint outside allowlist | Verify endpoint/registry source; block SSRF and never leak tokens |
+| Timeout or disconnect mid-execution | Unclear whether business action completed | Use request IDs/idempotency where appropriate; do not auto-retry side-effecting operations |
 
-Phân biệt **lỗi JSON-RPC**, **lỗi HTTP/transport** và **lỗi nghiệp vụ của tool** để xử lý và đo lường đúng. Chẳng hạn, **-32601** nói rằng *method* không tồn tại; nó không nhất thiết có nghĩa một *tool name* không tồn tại bên trong một method hợp lệ. Tương tự, một tool trả **isError: true** khác với việc kết nối HTTP bị từ chối ngay từ đầu.
+Distinguish **JSON-RPC errors**, **HTTP/transport errors**, and **tool business errors** for proper handling and metrics. For example, **-32601** means a *method* does not exist; it does not necessarily mean a *tool name* is missing inside a valid method. Similarly, a tool returning **isError: true** differs from an HTTP connection being rejected upfront.
 
-### 7.1. Bộ kiểm thử tích hợp tối thiểu
+### 7.1. Minimum Integration Test Suite
 
-Chuẩn bị hai tài khoản: **reader** chỉ có **orders:read** và **approver** có thêm **refund:approve**. Dữ liệu đơn hàng thuộc hai tenant khác nhau. Sau đó kiểm tra:
+Prepare two accounts: **reader** with only **orders:read** and **approver** with **refund:approve** as well. Order data belongs to two different tenants. Then verify:
 
-1. **Handshake:** client và server đồng ý **protocolVersion**; kiểm tra đúng nhóm **capabilities** trong phản hồi.
-2. **Discovery:** client tìm đúng endpoint; nếu **server/discover** không được hỗ trợ thì fallback không làm hỏng khởi tạo MCP.
-3. **Catalog:** **tools/list** trả schema đúng, không làm lộ tool nhạy cảm nếu hệ thống có chính sách lọc catalog.
-4. **Request hợp lệ:** reader đọc đơn thuộc tenant mình và nhận kết quả chuẩn.
-5. **Vượt quyền:** reader gọi thẳng **approve_refund** bằng raw **tools/call**, kể cả khi tool không hiện trong catalog; server phải từ chối.
-6. **Truy cập chéo tenant:** reader sửa **orderId** trỏ đến tenant khác; server phải từ chối ngay cả khi tool và scope đúng.
-7. **Thay đổi quyền:** thu hồi scope sau lần gọi **tools/list**, sau đó thử **tools/call** với cùng phiên; kết quả phải bị từ chối.
-8. **Thay đổi catalog:** server phát **notifications/tools/list_changed** nếu hỗ trợ; client làm mới danh sách và không dùng schema cũ.
-9. **Sai phiên bản/field:** thử client không hỗ trợ method mới, body sai hoặc tham số thiếu để xác nhận lỗi có thể chẩn đoán.
-10. **Gián đoạn và retry:** thử timeout với thao tác có tác dụng phụ; bảo đảm không thực hiện hai lần chỉ vì client thử lại.
+1. **Handshake:** client and server agree on **protocolVersion**; verify exact **capabilities** groups in response.
+2. **Discovery:** client finds the right endpoint; if **server/discover** is unsupported, fallback does not break MCP initialization.
+3. **Catalog:** **tools/list** returns valid schemas and does not leak sensitive tools if the system filters catalogs.
+4. **Valid request:** reader reads an order in their own tenant and receives the expected result.
+5. **Privilege escalation:** reader calls **approve_refund** directly via raw **tools/call**, even when hidden from the catalog; server must deny.
+6. **Cross-tenant access:** reader alters **orderId** to point to another tenant; server must deny even though tool and scope are valid.
+7. **Permission change:** revoke scope after **tools/list**, then attempt **tools/call** in the same session; result must be denied.
+8. **Catalog change:** server emits **notifications/tools/list_changed** if supported; client refreshes list and stops using stale schemas.
+9. **Wrong version/field:** test a client lacking a new method, malformed body, or missing parameter to verify errors are diagnosable.
+10. **Disruption and retry:** simulate timeout on a side-effecting operation; ensure it does not execute twice merely due to client retries.
 
-Ví dụ về hai kiểm tra có giá trị nhất ở tầng service (pseudocode, độc lập framework test):
+Example of the two highest-value service-layer tests (pseudocode, test-framework agnostic):
 
 ~~~text
 given actor = reader(tenant=A, scopes=[orders:read])
-when  call("get_order_status", orderId thuộc tenant=B)
+when  call("get_order_status", orderId belonging to tenant=B)
 then  result = DENIED
-and   repository không trả dữ liệu đơn của tenant=B
+and   repository does not return order data for tenant=B
 
 given actor = reader(tenant=A, scopes=[orders:read])
-when  call("approve_refund", orderId thuộc tenant=A)
+when  call("approve_refund", orderId belonging to tenant=A)
 then  result = DENIED
-and   không có bản ghi hoàn tiền nào được tạo
+and   no refund record is created
 ~~~
 
-Việc chạy bộ kiểm thử này qua chính transport MCP đã chọn giúp phát hiện lỗi truyền principal, caching hoặc lifecycle mà unit test của một lớp nghiệp vụ đơn lẻ có thể bỏ sót.
+Running this suite over the actual chosen MCP transport catches principal propagation, caching, or lifecycle bugs that isolated unit tests of a single business class can miss.
 
-## 8. Bài thực hành mở rộng
+## 8. Extended Practice Exercise
 
-**Bài toán:** Một trợ lý chăm sóc khách hàng có hai MCP Server: **orders-mcp** cung cấp **get_order_status**, **refunds-mcp** cung cấp **approve_refund**. Ứng dụng Spring AI phải chọn endpoint phù hợp, cho model khám phá công cụ và kiểm quyền ở từng yêu cầu.
+**Problem:** A customer care assistant has two MCP Servers: **orders-mcp** providing **get_order_status**, and **refunds-mcp** providing **approve_refund**. The Spring AI application must choose the right endpoints, let the model discover tools, and enforce authorization on every request.
 
-Hãy triển khai theo thứ tự:
+Implement in sequence:
 
-1. Dùng cấu hình endpoint hoặc một registry nhỏ để tìm hai server. Nếu đang thử một extension **server/discover**, viết rõ contract và điều kiện hỗ trợ; kiểm tra trường hợp không hỗ trợ.
-2. Khởi tạo MCP Client tới mỗi server. Ghi lại **protocolVersion** và các nhóm **capabilities** đã được thỏa thuận.
-3. Lấy danh sách tools và truyền các callback phù hợp vào **ChatClient**. Tách catalog theo ngữ cảnh quyền nếu cần.
-4. Trên server, yêu cầu **orders:read** và kiểm tra tenant khi đọc đơn; yêu cầu **refund:approve** và điều kiện nghiệp vụ khi duyệt hoàn tiền.
-5. Chạy toàn bộ ma trận kiểm thử ở mục 7.1, đặc biệt trường hợp trực tiếp gọi một tool bị ẩn và trường hợp scope bị thu hồi.
-6. Mô phỏng server nâng bản, thay đổi catalog hoặc thay đổi contract của extension; quan sát điểm client cần refresh hoặc dừng vì không tương thích.
+1. Use endpoint configuration or a small registry to locate both servers. If experimenting with a **server/discover** extension, document its contract and support conditions clearly; test the unsupported case.
+2. Initialize an MCP Client to each server. Record the agreed **protocolVersion** and **capabilities** groups.
+3. Fetch tool lists and supply appropriate callbacks to **ChatClient**. Partition catalogs by permission context if needed.
+4. On the server, require **orders:read** and check tenant when reading orders; require **refund:approve** and business preconditions when approving refunds.
+5. Run the entire test matrix from Section 7.1, especially directly calling a hidden tool and revoking a scope mid-session.
+6. Simulate a server upgrade, catalog change, or extension contract change; observe where the client must refresh or halt due to incompatibility.
 
-**Tiêu chí hoàn thành:** Hai user có thể dùng cùng hệ thống MCP nhưng chỉ nhận dữ liệu và thực hiện hành động được cấp quyền tại **thời điểm request**; việc thêm hoặc rút capabilities không khiến client gọi nhầm method; khi gặp phiên bản hoặc **server/discover** không tương thích, ứng dụng có lỗi rõ ràng và đường fallback được thiết kế trước.
+**Completion criteria:** Two users can use the same MCP system yet only receive data and execute actions authorized at **request time**; adding or removing capabilities does not cause the client to call the wrong method; when facing an incompatible version or **server/discover**, the application surfaces a clear error and follows a pre-designed fallback path.
 
-## 9. Ghi nhớ khi thiết kế hợp đồng
+## 9. Contract Design Takeaways
 
-- **Server discovery** trả lời “kết nối vào đâu”; **initialize.capabilities** trả lời “hai phía biết làm gì”; **tools/list** trả lời “những công cụ nào đang công bố”; **authorization theo request** trả lời “lời gọi hiện tại có được làm không”.
-- **server/discover** chỉ được xem là MCP method khi đúng đặc tả/extension và phiên bản triển khai định nghĩa nó; tên gọi discovery chung không đủ để xác nhận hợp đồng wire.
-- **Có capability không đồng nghĩa có quyền**. Quyền phải kiểm ở server khi xử lý từng lời gọi và tài nguyên cụ thể.
-- Spring AI giúp đưa công cụ MCP vào **ChatClient**, nhưng chính sách xác thực, phân quyền, transport, version negotiation và xử lý lỗi vẫn là trách nhiệm của hệ thống.
-- Khi thay phiên bản, hãy kiểm tra hợp đồng thực tế, notification và các trường hợp thất bại, không dựa duy nhất vào tên method hoặc phiên bản thư viện.
+- **Server discovery** answers "where to connect"; **initialize.capabilities** answers "what both sides know how to do"; **tools/list** answers "which tools are currently exposed"; **per-request authorization** answers "is the current call allowed".
+- **server/discover** should only be treated as an MCP method when the exact specification/extension and deployed version define it; a generic discovery name is not enough to confirm the wire contract.
+- **Having a capability does not mean having permission**. Permissions must be checked on the server when handling each concrete call and resource.
+- Spring AI helps wire MCP tools into **ChatClient**, but authentication, authorization, transport, version negotiation, and error-handling policies remain the system's responsibility.
+- When changing versions, verify the actual contract, notifications, and failure cases rather than relying solely on method names or library versions.
 
-**Nguồn tra cứu khi triển khai:** Đặc tả MCP chính thức tại https://modelcontextprotocol.io/specification (nhất là phần lifecycle, tools, resources, authorization và phần thay đổi giữa các phiên bản); tài liệu Spring AI MCP tại https://docs.spring.io/spring-ai/reference/api/mcp.html. Đối chiếu các đoạn cấu hình và API với đúng phiên bản dependency mà dự án đã khóa.
+**Implementation references:** Official MCP specification at https://modelcontextprotocol.io/specification (especially lifecycle, tools, resources, authorization, and version changelogs); Spring AI MCP documentation at https://docs.spring.io/spring-ai/reference/api/mcp.html. Verify configuration snippets and APIs against the exact dependency version pinned in your project.

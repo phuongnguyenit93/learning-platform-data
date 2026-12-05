@@ -1,48 +1,48 @@
-# Hệ thống ngoại lệ Spring Data và ngoại lệ gốc từ Driver
+# Spring Data Exception Hierarchy and Underlying Driver Exceptions
 
-**Chương: Xử lý lỗi** — Spring Data Cassandra.
+**Chapter: Error Handling** — Spring Data Cassandra.
 
-Khi dùng **Spring Data Cassandra** để truy cập Apache Cassandra, một lỗi có thể xuất hiện dưới tên lớp của Spring hoặc của Java Driver. Hai tên đó thường mô tả **cùng một sự cố ở hai tầng trừu tượng**. Chẳng hạn, Cassandra trả về lỗi đọc quá thời gian; Driver nhận `ReadTimeoutException`, còn tầng truy cập dữ liệu của Spring có thể chuyển thành `CassandraReadTimeoutException` để mã ứng dụng xử lý theo hệ thống `DataAccessException`.
+When using **Spring Data Cassandra** to access Apache Cassandra, an error may appear under a Spring class name or a Java Driver class name. Those two names usually describe **the same incident at two layers of abstraction**. For example, Cassandra returns a read timeout error; the Driver receives `ReadTimeoutException`, while Spring's data access layer may translate it into `CassandraReadTimeoutException` so application code can handle it under the `DataAccessException` hierarchy.
 
-Hiểu rõ các tầng này giúp trả lời ba câu hỏi quan trọng: **đã hỏng ở đâu, dữ liệu đã được ghi hay chưa, và có an toàn để thử lại không?** Với hệ thống phân tán, việc chỉ nhìn thông báo “timeout” rồi retry mọi yêu cầu có thể tạo ghi trùng, tăng tải lên cụm Cassandra hoặc che giấu thiết kế bảng chưa phù hợp với truy vấn.
+Understanding these layers clearly helps answer three critical questions: **where did it fail, was the data written yet, and is it safe to retry?** In a distributed system, simply seeing a "timeout" message and retrying every request can cause duplicate writes, increase load on the Cassandra cluster, or mask a table design that does not fit the query.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `DataAccessException` của Spring, ngoại lệ trong `org.springframework.data.cassandra` và `DriverException` của Java Driver.
-- Giải thích cơ chế dịch ngoại lệ ở `CassandraRepository`, `CassandraTemplate`, `CqlTemplate` và trường hợp gọi `CqlSession` trực tiếp.
-- Nhận diện khác biệt giữa timeout ở Driver, timeout do coordinator trả về, thiếu replica, không kết nối được node và truy vấn CQL không hợp lệ.
-- Lần theo `cause`, kiểm tra lỗi trên từng node khi gặp `AllNodesFailedException` và chọn hành động xử lý phù hợp.
-- Xây dựng xử lý lỗi nhất quán cho API đồng bộ hoặc reactive, giữ nguyên nguyên nhân gốc để quan sát và điều tra.
+- Distinguish between Spring's `DataAccessException`, exceptions in `org.springframework.data.cassandra`, and the Java Driver's `DriverException`.
+- Explain the exception translation mechanism in `CassandraRepository`, `CassandraTemplate`, `CqlTemplate`, and when calling `CqlSession` directly.
+- Identify differences between Driver-side timeouts, coordinator-returned timeouts, insufficient replicas, unreachable nodes, and invalid CQL queries.
+- Trace `cause`, inspect per-node errors when encountering `AllNodesFailedException`, and choose appropriate handling actions.
+- Build consistent error handling for synchronous or reactive APIs, preserving the root cause for observability and investigation.
 
-## 2. Hai tầng ngoại lệ: Spring và Cassandra Java Driver
+## 2. Two Exception Layers: Spring and Cassandra Java Driver
 
-### 2.1. Đường đi của một truy vấn
+### 2.1. Path of a Query
 
 ~~~mermaid
 flowchart TD
     A["Service / API"] --> B["CassandraRepository / CassandraTemplate / CqlTemplate"]
     B --> C["Cassandra Java Driver 4.x"]
-    C --> D["Coordinator và các replica Cassandra"]
-    D -->|"Phản hồi lỗi CQL / consistency"| C
-    C -->|"DriverException hoặc lỗi khác"| E["Bộ dịch ngoại lệ của Spring Data"]
-    E -->|"Nếu dịch được"| F["DataAccessException (Spring)"]
-    E -->|"Không thuộc diện dịch"| G["Ngoại lệ gốc / ngoại lệ ở tầng khác"]
+    C --> D["Coordinator and Cassandra replicas"]
+    D -->|"CQL / consistency error response"| C
+    C -->|"DriverException or other error"| E["Spring Data Exception Translator"]
+    E -->|"If translatable"| F["DataAccessException (Spring)"]
+    E -->|"Not eligible for translation"| G["Original exception / exception from another layer"]
     F --> A
     G --> A
 ~~~
 
-Sơ đồ mô tả luồng thường gặp khi truy vấn đi qua **API truy cập dữ liệu do Spring Data cung cấp**. Không phải mọi ngoại lệ đều bắt nguồn từ Cassandra server: sai định dạng dữ liệu khi ánh xạ entity, cấu hình ứng dụng, lỗi mã Java hoặc sử dụng API không đúng có thể xảy ra ngay tại client.
+The diagram illustrates the typical flow when a query goes through the **data access API provided by Spring Data**. Not all exceptions originate from the Cassandra server: malformed data during entity mapping, application configuration, Java code bugs, or improper API usage can occur right on the client.
 
-| Tầng | Vai trò | Nhóm kiểu thường gặp | Ứng dụng nên làm gì? |
+| Layer | Role | Common Type Groups | What should the application do? |
 |---|---|---|---|
-| Cassandra server | Kiểm tra CQL, tính nhất quán và thực thi đọc/ghi | Mã lỗi như `READ_TIMEOUT`, `WRITE_TIMEOUT`, `UNAVAILABLE`, `INVALID` | Hiểu trạng thái thực thi và replica |
-| Java Driver 4.x | Giao tiếp cluster, chọn node, giải mã lỗi và áp dụng retry policy | `DriverException`, `ReadTimeoutException`, `AllNodesFailedException` | Dùng khi cần thông tin kỹ thuật chuyên sâu |
-| Spring Data Cassandra | Dịch ngoại lệ phù hợp với hợp đồng truy cập dữ liệu Spring | `CassandraReadTimeoutException`, `CassandraInvalidQueryException`, ... | Thường bắt ngoại lệ ở biên repository/service |
-| Spring DAO | Cung cấp cây ngoại lệ độc lập công nghệ lưu trữ | `DataAccessException`, `QueryTimeoutException`, `InvalidDataAccessApiUsageException` | Xây dựng xử lý lỗi chung cho tầng nghiệp vụ |
+| Cassandra server | Validates CQL, consistency, and executes reads/writes | Error codes such as `READ_TIMEOUT`, `WRITE_TIMEOUT`, `UNAVAILABLE`, `INVALID` | Understand execution state and replicas |
+| Java Driver 4.x | Cluster communication, node selection, error decoding, and applying retry policies | `DriverException`, `ReadTimeoutException`, `AllNodesFailedException` | Use when deep technical details are needed |
+| Spring Data Cassandra | Translates exceptions to align with Spring's data access contract | `CassandraReadTimeoutException`, `CassandraInvalidQueryException`, ... | Usually catch exceptions at the repository/service boundary |
+| Spring DAO | Provides a storage-technology-agnostic exception hierarchy | `DataAccessException`, `QueryTimeoutException`, `InvalidDataAccessApiUsageException` | Build generic error handling for the business layer |
 
-Ví dụ một chuỗi nguyên nhân có thể trông như sau:
+An example cause chain might look like this:
 
 ~~~text
 org.springframework.data.cassandra.CassandraReadTimeoutException
@@ -50,11 +50,11 @@ org.springframework.data.cassandra.CassandraReadTimeoutException
     consistency=LOCAL_QUORUM, received=1, blockFor=2
 ~~~
 
-Đây là **ví dụ minh họa**, không phải định dạng stack trace bắt buộc. Thông báo và lớp bọc thực tế phụ thuộc phiên bản Driver, Spring Data, loại API đang gọi và vị trí sự cố.
+This is an **illustrative example**, not a mandatory stack trace format. The actual message and wrapper classes depend on the Driver version, Spring Data version, the API being invoked, and where the failure occurs.
 
-### 2.2. Cây ngoại lệ của Spring
+### 2.2. Spring's Exception Hierarchy
 
-Lớp gốc để ứng dụng Spring xử lý lỗi truy cập dữ liệu là `org.springframework.dao.DataAccessException`, một `RuntimeException`. Các nhóm con diễn tả tính chất của lỗi, chứ không bảo đảm một chiến lược retry luôn đúng.
+The root class for Spring applications to handle data access errors is `org.springframework.dao.DataAccessException`, which is a `RuntimeException`. The subgroups describe the nature of the error, rather than guaranteeing that a given retry strategy is always correct.
 
 ~~~text
 DataAccessException
@@ -73,82 +73,82 @@ DataAccessException
             └── CassandraConnectionFailureException
 ~~~
 
-Các tên bắt đầu bằng `Cassandra...` trong sơ đồ thuộc gói `org.springframework.data.cassandra`; phần còn lại thuộc `org.springframework.dao`. Sơ đồ chỉ trích các nhánh tiêu biểu, không trình bày toàn bộ cây kế thừa. Đặc biệt, `CassandraConnectionFailureException` kế thừa `DataAccessResourceFailureException` mặc dù nguyên nhân kết nối trong thực tế đôi khi chỉ tạm thời. **Không được mặc định rằng mọi lỗi có chữ “Transient” đều nên retry, hoặc lỗi “NonTransient” luôn không thể phục hồi.**
+Names starting with `Cassandra...` in the diagram belong to the `org.springframework.data.cassandra` package; the rest belong to `org.springframework.dao`. The diagram only extracts representative branches and does not show the entire inheritance tree. In particular, `CassandraConnectionFailureException` extends `DataAccessResourceFailureException` even though connection failures in practice are sometimes only transient. **Never assume that every error labeled "Transient" should be retried, or that "NonTransient" errors are always unrecoverable.**
 
-### 2.3. Cây ngoại lệ của Java Driver
+### 2.3. Java Driver's Exception Hierarchy
 
-Với Java Driver 4.x, các ngoại lệ do Driver phát sinh thường kế thừa `com.datastax.oss.driver.api.core.DriverException`. Những nhóm cần nhớ:
+With Java Driver 4.x, exceptions raised by the Driver typically extend `com.datastax.oss.driver.api.core.DriverException`. Groups to remember:
 
-- **Lỗi trả về từ coordinator:** `com.datastax.oss.driver.api.core.servererrors.ReadTimeoutException`, `WriteTimeoutException`, `UnavailableException`, `InvalidQueryException`, `SyntaxError`, `UnauthorizedException`.
-- **Lỗi timeout phía client:** `com.datastax.oss.driver.api.core.DriverTimeoutException` — Driver không nhận được kết quả trong hạn chờ của yêu cầu; khác với timeout được server chủ động báo.
-- **Lỗi sau khi thử các node:** `com.datastax.oss.driver.api.core.AllNodesFailedException`; `NoNodeAvailableException` là một trường hợp thuộc nhóm này.
-- **Lỗi khác phía client:** cấu hình/codec/ánh xạ có thể phát sinh các ngoại lệ riêng hoặc ngoại lệ Java thông thường, và không nhất thiết được bộ dịch ngoại lệ Cassandra chuyển đổi.
+- **Errors returned by the coordinator:** `com.datastax.oss.driver.api.core.servererrors.ReadTimeoutException`, `WriteTimeoutException`, `UnavailableException`, `InvalidQueryException`, `SyntaxError`, `UnauthorizedException`.
+- **Client-side timeout errors:** `com.datastax.oss.driver.api.core.DriverTimeoutException` — the Driver did not receive a result within the request timeout; distinct from a timeout actively reported by the server.
+- **Errors after trying nodes:** `com.datastax.oss.driver.api.core.AllNodesFailedException`; `NoNodeAvailableException` is a case within this group.
+- **Other client-side errors:** configuration/codecs/mapping can raise their own exceptions or standard Java exceptions, and are not necessarily converted by the Cassandra exception translator.
 
-Từ Java Driver 4.x, phần lớn lớp Driver nằm trong gói `com.datastax.oss.driver.api.core...`. Ví dụ cũ viết với `com.datastax.driver.core...` thuộc Driver 3.x; tránh trộn hai hệ package khi tìm tài liệu hoặc xử lý ngoại lệ.
+Starting from Java Driver 4.x, most Driver classes reside in `com.datastax.oss.driver.api.core...`. Older examples written with `com.datastax.driver.core...` belong to Driver 3.x; avoid mixing the two package hierarchies when looking up documentation or handling exceptions.
 
-## 3. Spring Data dịch ngoại lệ như thế nào?
+## 3. How Does Spring Data Translate Exceptions?
 
-Spring Data Cassandra cung cấp `org.springframework.data.cassandra.core.cql.CassandraExceptionTranslator`, thực thi hợp đồng `CqlExceptionTranslator` / `PersistenceExceptionTranslator`. Bộ dịch này cố gắng ánh xạ một ngoại lệ từ Driver thành ngoại lệ tương ứng trong hệ thống Spring DAO:
+Spring Data Cassandra provides `org.springframework.data.cassandra.core.cql.CassandraExceptionTranslator`, implementing the `CqlExceptionTranslator` / `PersistenceExceptionTranslator` contract. This translator attempts to map a Driver exception to a corresponding exception in the Spring DAO hierarchy:
 
-1. Nếu đầu vào đã là `DataAccessException`, ngoại lệ đó được giữ nguyên.
-2. Nếu đầu vào là `DriverException` được nhận diện, Spring chọn một `DataAccessException` cụ thể và giữ ngoại lệ Driver trong chuỗi nguyên nhân khi có thể.
-3. Với `DriverException` chưa có quy tắc chi tiết, có thể dùng `CassandraUncategorizedException`.
-4. Với một `RuntimeException` không thuộc nhóm Driver cần dịch, phương thức `translateExceptionIfPossible(...)` có thể trả về `null`; không có bảo đảm mọi lỗi Java đều biến thành `DataAccessException`.
+1. If the input is already a `DataAccessException`, that exception is preserved as-is.
+2. If the input is a recognized `DriverException`, Spring selects a specific `DataAccessException` and preserves the Driver exception in the cause chain when possible.
+3. For a `DriverException` without a detailed mapping rule, `CassandraUncategorizedException` may be used.
+4. For a `RuntimeException` outside the Driver group requiring translation, `translateExceptionIfPossible(...)` may return `null`; there is no guarantee that every Java error becomes a `DataAccessException`.
 
-Điều này giúp tầng service bắt `QueryTimeoutException` hoặc `DataAccessException` mà không phụ thuộc trực tiếp Driver. Tuy nhiên, khi phân tích replica, consistency, node coordinator hay write type, vẫn cần xem `cause` là lớp Driver cụ thể nào.
+This allows the service layer to catch `QueryTimeoutException` or `DataAccessException` without directly depending on the Driver. However, when analyzing replicas, consistency, coordinator node, or write type, you still need to inspect which specific Driver class is in `cause`.
 
-**Phạm vi áp dụng:** thao tác qua repository, `CassandraTemplate`, `CqlTemplate` và các thành phần Spring Data thường tham gia cơ chế chuyển đổi. Nếu tự inject `CqlSession` rồi gọi `session.execute(...)`, ngoại lệ có thể đi ra trực tiếp từ Driver; **đừng giả định** rằng chỉ vì lớp của bạn có `@Repository` thì mọi lời gọi Driver đều được dịch. Với bean repository tùy biến, cơ chế dịch qua AOP còn phụ thuộc cấu hình `PersistenceExceptionTranslationPostProcessor` và translator thích hợp.
+**Scope of application:** operations through repositories, `CassandraTemplate`, `CqlTemplate`, and Spring Data components typically participate in the translation mechanism. If you inject `CqlSession` directly and call `session.execute(...)`, exceptions may emerge directly from the Driver; **do not assume** that simply annotating your class with `@Repository` causes every Driver call to be translated. For custom repository beans, AOP-based translation also depends on configuring `PersistenceExceptionTranslationPostProcessor` and an appropriate translator.
 
-### 3.1. Bảng đối chiếu để đọc stack trace
+### 3.1. Reference Table for Reading Stack Traces
 
-| Nguyên nhân / lớp Driver | Lớp Spring Data thường gặp | Ý nghĩa cần kiểm tra | Hướng xử lý ban đầu |
+| Cause / Driver Class | Common Spring Data Class | Meaning to Inspect | Initial Handling Approach |
 |---|---|---|---|
-| `ReadTimeoutException` | `CassandraReadTimeoutException` | Coordinator chờ phản hồi đọc từ replica quá hạn | Kiểm tra `received`, `blockFor`, `dataPresent`, latency, tải replica |
-| `WriteTimeoutException` | `CassandraWriteTimeoutException` | Coordinator không nhận đủ xác nhận ghi đúng hạn | **Không kết luận ghi thất bại**; xem `writeType` và tính idempotent |
-| `DriverTimeoutException` | `CassandraDriverTimeoutException` | Client hết hạn chờ phản hồi Driver | Kiểm tra network, request timeout, coordinator quá tải; phân biệt với server timeout |
-| `UnavailableException` | `CassandraInsufficientReplicasAvailableException` | Không đủ replica sẵn sàng cho consistency yêu cầu | Kiểm tra RF, CL, node/down, DC, repair/topology |
-| `AllNodesFailedException` / `NoNodeAvailableException` | Có thể được ánh xạ thành lỗi kết nối như `CassandraConnectionFailureException` tùy tình huống | Các node được thử đều thất bại | Xem lỗi **trên từng node** trước khi kết luận |
-| `InvalidQueryException` | `CassandraInvalidQueryException` | CQL đúng cú pháp nhưng không hợp lệ với schema/quy tắc truy vấn | Sửa query, mô hình bảng, khóa phân vùng hoặc binding |
-| `SyntaxError` | `CassandraQuerySyntaxException` | Sai cú pháp CQL | Sửa CQL, kiểm tra tên định danh và câu lệnh sinh ra |
-| `UnauthorizedException` | `CassandraUnauthorizedException` | Tài khoản không có quyền thao tác | Kiểm tra grant/role và nguyên tắc quyền tối thiểu |
-| `AlreadyExistsException` | `CassandraTableExistsException` / `CassandraKeyspaceExistsException` | Tạo schema đã tồn tại | Làm rõ trạng thái migration/schema, tránh tạo lặp |
+| `ReadTimeoutException` | `CassandraReadTimeoutException` | Coordinator waited past timeout for read responses from replicas | Check `received`, `blockFor`, `dataPresent`, latency, replica load |
+| `WriteTimeoutException` | `CassandraWriteTimeoutException` | Coordinator did not receive enough write acknowledgments on time | **Do not conclude the write failed**; inspect `writeType` and idempotency |
+| `DriverTimeoutException` | `CassandraDriverTimeoutException` | Client exceeded timeout waiting for Driver response | Check network, request timeout, overloaded coordinator; distinguish from server timeout |
+| `UnavailableException` | `CassandraInsufficientReplicasAvailableException` | Insufficient available replicas for the requested consistency | Check RF, CL, node up/down, DC, repair/topology |
+| `AllNodesFailedException` / `NoNodeAvailableException` | May be mapped to a connection error like `CassandraConnectionFailureException` depending on the situation | All attempted nodes failed | Inspect errors **per node** before concluding |
+| `InvalidQueryException` | `CassandraInvalidQueryException` | Syntactically valid CQL, but invalid for the schema/query rules | Fix query, table model, partition key, or binding |
+| `SyntaxError` | `CassandraQuerySyntaxException` | CQL syntax error | Fix CQL, check identifiers and generated statements |
+| `UnauthorizedException` | `CassandraUnauthorizedException` | Account lacks permission for the operation | Check grants/roles and least-privilege principle |
+| `AlreadyExistsException` | `CassandraTableExistsException` / `CassandraKeyspaceExistsException` | Creating a schema object that already exists | Clarify migration/schema state, avoid duplicate creation |
 
-Bảng là **bản đồ chẩn đoán**, không phải cam kết ánh xạ một-một cho mọi phiên bản. Một ngoại lệ Driver có thể bị gói trong `AllNodesFailedException` hoặc một ngoại lệ Java khác; nếu lỗi xảy ra trước tầng dịch, service cũng có thể nhìn thấy kiểu khác. Khi cần catch theo lớp cụ thể, xác nhận trên bộ phiên bản Spring Data/Driver thực tế của dự án.
+This table is a **diagnostic map**, not a guarantee of a one-to-one mapping across all versions. A Driver exception may be wrapped inside `AllNodesFailedException` or another Java exception; if the error occurs before the translation layer, the service may also see a different type. When catching specific classes, verify against your project's actual Spring Data/Driver versions.
 
-## 4. Phân biệt các tình huống lỗi dễ nhầm
+## 4. Distinguishing Easily Confused Error Scenarios
 
-### 4.1. Timeout do coordinator và timeout do Driver
+### 4.1. Coordinator Timeout vs. Driver Timeout
 
-**Server-side read timeout:** Coordinator đã nhận lệnh truy vấn nhưng không thu đủ phản hồi cần thiết trước thời hạn chờ nội bộ. Driver nhận `ReadTimeoutException`. Các thông tin quan trọng gồm:
+**Server-side read timeout:** The coordinator received the query command but did not gather enough required responses before its internal timeout. The Driver receives `ReadTimeoutException`. Key details include:
 
-- `getConsistencyLevel()`: mức nhất quán của yêu cầu.
-- `getReceived()` và `getBlockFor()`: số phản hồi nhận được và số phản hồi cần có.
-- `wasDataPresent()`: có nhận được dữ liệu thực hay chỉ các phản hồi dạng digest; đặc biệt hữu ích khi phân tích read timeout.
+- `getConsistencyLevel()`: the consistency level of the request.
+- `getReceived()` and `getBlockFor()`: number of responses received and number of responses required.
+- `wasDataPresent()`: whether actual data was received or only digest responses; especially useful when analyzing read timeouts.
 
-**Server-side write timeout:** Coordinator không thu đủ xác nhận ghi. `WriteTimeoutException` có thể mang thêm `getWriteType()`. Không thể suy ra rằng mọi replica đều chưa ghi: một số đã áp dụng mutation trước khi coordinator báo timeout.
+**Server-side write timeout:** The coordinator did not gather enough write acknowledgments. `WriteTimeoutException` can also carry `getWriteType()`. You cannot infer that no replicas wrote the data: some may have already applied the mutation before the coordinator reported a timeout.
 
-**Driver-side timeout:** `DriverTimeoutException` xuất hiện khi Driver không hoàn tất yêu cầu trong hạn chờ của chính nó, ví dụ coordinator chưa phản hồi tới client. Khi đó không nhất thiết có một phản hồi lỗi `READ_TIMEOUT`/`WRITE_TIMEOUT` từ server.
+**Driver-side timeout:** `DriverTimeoutException` occurs when the Driver does not complete the request within its own timeout budget, for example when the coordinator has not responded to the client. In this case, there is not necessarily a `READ_TIMEOUT`/`WRITE_TIMEOUT` error response from the server.
 
-Ví dụ cùng hiển thị “timeout” trên dashboard nhưng cách điều tra khác nhau:
+For example, both may show up as "timeout" on a dashboard, but the investigation differs:
 
-| Tình huống | Quan sát hữu ích | Rủi ro khi xử lý sai |
+| Scenario | Useful Observations | Risk of Mishandling |
 |---|---|---|
-| Read timeout từ server | Consistency, `received/blockFor`, `wasDataPresent`, metric replica | Retry hàng loạt làm cụm càng nghẽn |
-| Write timeout từ server | Write type, thời điểm và khóa của mutation, độ idempotent | Ghi trùng hoặc tác dụng phụ lặp |
-| Driver timeout | Timeout budget ở client, network, pool, coordinator, tracing | Tăng timeout che mất nút nghẽn hoặc làm request chồng chất |
+| Server-side read timeout | Consistency, `received/blockFor`, `wasDataPresent`, replica metrics | Mass retries further congest the cluster |
+| Server-side write timeout | Write type, mutation timestamp and key, idempotency | Duplicate writes or repeated side effects |
+| Driver timeout | Client timeout budget, network, pool, coordinator, tracing | Raising timeouts hides bottlenecks or piles up requests |
 
-### 4.2. `UNAVAILABLE` khác `READ_TIMEOUT`
+### 4.2. `UNAVAILABLE` vs. `READ_TIMEOUT`
 
-Giả sử keyspace có **replication factor 3**, yêu cầu `LOCAL_QUORUM` cần **2 replica** của local DC xác nhận:
+Suppose a keyspace has **replication factor 3**, and a `LOCAL_QUORUM` request requires **2 replicas** in the local DC to confirm:
 
-- Chỉ có 1 replica được nhận biết là sẵn sàng ngay khi xử lý → coordinator có thể trả `UNAVAILABLE` (`UnavailableException`).
-- Có đủ replica để bắt đầu, nhưng quá hạn vẫn chỉ nhận 1 phản hồi → có thể nhận `READ_TIMEOUT` (`ReadTimeoutException`).
+- Only 1 replica is known to be available at the moment of processing → the coordinator may return `UNAVAILABLE` (`UnavailableException`).
+- Enough replicas are available to start, but after the timeout only 1 response has been received → you may receive `READ_TIMEOUT` (`ReadTimeoutException`).
 
-Hai trường hợp dẫn đến quyết định vận hành khác nhau. Với `UNAVAILABLE`, kiểm tra trạng thái node, topology, datacenter và mức consistency. Với timeout, còn phải xem tải, các partition nóng, truy vấn quá rộng, tombstone, disk/GC và network. Không hạ consistency chỉ để làm lỗi biến mất nếu điều đó phá vỡ yêu cầu đúng đắn dữ liệu.
+The two cases lead to different operational decisions. For `UNAVAILABLE`, check node status, topology, datacenter, and consistency level. For timeouts, also look at load, hot partitions, overly broad queries, tombstones, disk/GC, and network. Do not lower consistency just to make errors disappear if doing so breaks data correctness requirements.
 
-### 4.3. `AllNodesFailedException` không chỉ là “cluster down”
+### 4.3. `AllNodesFailedException` Does Not Just Mean "Cluster Down"
 
-Driver có thể thử nhiều coordinator. Khi tất cả đường thử đều lỗi, ngoại lệ bề ngoài có thể là `AllNodesFailedException` thay vì từng lỗi riêng lẻ. Trong Java Driver 4.x hiện đại, `getAllErrors()` trả về bản đồ từ node đến danh sách lỗi tương ứng.
+The Driver may try multiple coordinators. When all attempted paths fail, the outer exception may be `AllNodesFailedException` instead of individual errors. In modern Java Driver 4.x, `getAllErrors()` returns a map from node to its corresponding list of errors.
 
 ~~~java
 import com.datastax.oss.driver.api.core.AllNodesFailedException;
@@ -160,8 +160,8 @@ void inspectNodeFailures(AllNodesFailedException ex) {
     for (Map.Entry<Node, List<Throwable>> entry : ex.getAllErrors().entrySet()) {
         Node node = entry.getKey();
         for (Throwable failure : entry.getValue()) {
-            // Ghi log an toàn: loại lỗi và định danh node phù hợp;
-            // không ghi token, mật khẩu hoặc toàn bộ dữ liệu truy vấn.
+            // Log safely: error type and appropriate node identifier;
+            // do not log tokens, passwords, or full query data.
             System.out.printf("node=%s, error=%s%n",
                     node.getHostId(),
                     failure.getClass().getSimpleName());
@@ -170,11 +170,11 @@ void inspectNodeFailures(AllNodesFailedException ex) {
 }
 ~~~
 
-Trong một số phiên bản Driver cũ hơn, API chi tiết khác (`getErrors()` thay vì `getAllErrors()`); đối chiếu Javadoc đúng phiên bản. Nếu ngoại lệ đã bị Spring bọc, trước hết tìm `AllNodesFailedException` trong chuỗi `cause` rồi mới xem các lỗi theo node. Một node có thể lỗi kết nối, node khác có thể quá tải; đừng chẩn đoán toàn cụm chỉ từ tên lớp bọc.
+In some older Driver versions, the detailed API differs (`getErrors()` instead of `getAllErrors()`); check the Javadoc for your exact version. If the exception has already been wrapped by Spring, first find `AllNodesFailedException` in the `cause` chain before inspecting per-node errors. One node might have a connection error while another is overloaded; do not diagnose the entire cluster solely from the wrapper class name.
 
-### 4.4. Truy vấn CQL sai có thể là vấn đề thiết kế dữ liệu
+### 4.4. Invalid CQL Queries Can Be a Data Modeling Issue
 
-Xét bảng thiết kế theo truy vấn lấy hồ sơ theo ID:
+Consider a table designed for looking up a profile by ID:
 
 ~~~sql
 CREATE TABLE profiles_by_id (
@@ -183,30 +183,30 @@ CREATE TABLE profiles_by_id (
     email text
 );
 
--- Đúng với partition key:
+-- Valid with partition key:
 SELECT profile_id, display_name
 FROM profiles_by_id
 WHERE profile_id = ?;
 
--- Không phù hợp với khóa của bảng nếu không có index/cơ chế hỗ trợ:
+-- Incompatible with the table's key without an index/supporting mechanism:
 SELECT profile_id, display_name
 FROM profiles_by_id
 WHERE email = ?;
 ~~~
 
-Truy vấn thứ hai có thể bị từ chối hoặc yêu cầu lọc ngoài khả năng của mô hình hiện tại. `InvalidQueryException` được dịch thành `CassandraInvalidQueryException` không phải sự cố tạm thời: retry cùng câu truy vấn sẽ không làm cấu trúc bảng thay đổi. Cách sửa thường là bảng tra cứu theo `email`/một truy vấn cụ thể, index phù hợp với workload, hoặc thay đổi điều kiện truy vấn; tránh dùng `ALLOW FILTERING` như giải pháp mặc định cho truy vấn sản xuất.
+The second query may be rejected or require filtering beyond the current model's capability. `InvalidQueryException` translated into `CassandraInvalidQueryException` is not a transient issue: retrying the same query will not change the table structure. The fix is usually a lookup table by `email`/a query-specific table, an index suited to the workload, or changing the query condition; avoid using `ALLOW FILTERING` as a default solution for production queries.
 
-Tương tự, `SyntaxError` thường do cú pháp sai, còn lỗi mapping/conversion có thể xuất hiện **trước hoặc sau** truy vấn và không nhất thiết thuộc nhánh `DriverException`. Hãy phân biệt “CQL sai” với “entity Java không đọc được kết quả CQL”.
+Similarly, `SyntaxError` usually stems from invalid syntax, whereas mapping/conversion errors can occur **before or after** the query and do not necessarily belong to the `DriverException` hierarchy. Distinguish between "invalid CQL" and "Java entity cannot read the CQL result".
 
-Với truy vấn **paging**, page size quá lớn hoặc một partition quá rộng có thể làm tăng độ trễ và dẫn đến timeout. Paging state cũng gắn với truy vấn và tiến trình phân trang; không tái sử dụng tùy tiện cho câu lệnh hay tham số khác. Lỗi lúc lấy trang sau cần được đánh giá như lỗi truy cập dữ liệu thực, không được âm thầm coi là “đã hết dữ liệu”.
+With **paging** queries, an overly large page size or an overly wide partition can increase latency and lead to timeouts. Paging state is also tied to the query and pagination progress; do not arbitrarily reuse it for different statements or parameters. An error while fetching a subsequent page must be treated as a real data access error, not silently treated as "end of data".
 
-## 5. Bắt ngoại lệ ở tầng ứng dụng
+## 5. Catching Exceptions at the Application Layer
 
-Nguyên tắc thực hành: tầng truy cập dữ liệu giữ thông tin kỹ thuật; tầng service quyết định có thể chuyển sang lỗi nghiệp vụ hay lỗi hạ tầng; tầng API mã hóa kết quả theo hợp đồng của hệ thống. Không nên để controller biết mọi package ngoại lệ của Driver.
+Practical principle: the data access layer retains technical details; the service layer decides whether to translate into a business or infrastructure error; the API layer encodes the result according to the system contract. Controllers should not know every Driver exception package.
 
-### 5.1. Ví dụ với Spring Data Repository
+### 5.1. Example with Spring Data Repository
 
-Giả sử đã ánh xạ `CustomerProfile` cho bảng `profiles_by_id`:
+Suppose `CustomerProfile` is mapped to the `profiles_by_id` table:
 
 ~~~java
 import java.util.UUID;
@@ -223,7 +223,7 @@ public class CustomerProfile {
     @Column("display_name")
     private String displayName;
 
-    // Constructor và getter/setter được lược bỏ để tập trung vào xử lý lỗi.
+    // Constructor and getters/setters omitted to focus on error handling.
 }
 
 interface CustomerProfileRepository
@@ -231,7 +231,7 @@ interface CustomerProfileRepository
 }
 ~~~
 
-Ở tầng service, bắt các nhánh mà service thực sự xử lý được. Ví dụ sau phân loại timeout và sự cố replica/kết nối thành lỗi tạm thời của chức năng đọc hồ sơ, trong khi lỗi API/query sai được giữ lại để điều tra:
+At the service layer, catch the branches that the service can actually handle. The following example classifies timeouts and replica/connection issues as transient errors of the profile lookup feature, while API/invalid query errors are preserved for investigation:
 
 ~~~java
 import java.util.Optional;
@@ -267,7 +267,7 @@ public class ProfileService {
             throw new ProfileStoreUnavailableException("Profile store unavailable", ex);
         } catch (InvalidDataAccessApiUsageException ex) {
             log.error("Invalid Cassandra query or data access API usage", ex);
-            throw ex; // Đây thường là lỗi cần sửa trong mã/schema.
+            throw ex; // This is usually a bug that needs fixing in code/schema.
         }
     }
 
@@ -279,13 +279,13 @@ public class ProfileService {
 }
 ~~~
 
-Các kiểu lỗi cụ thể trong đoạn trên thuộc Spring. Vì `CassandraReadTimeoutException`, `CassandraWriteTimeoutException` và `CassandraDriverTimeoutException` đều là con của `QueryTimeoutException`, một nhánh catch chung đã xử lý được chúng; muốn hành vi khác nhau, hãy kiểm tra lớp con hoặc cause.
+The specific error types above belong to Spring. Because `CassandraReadTimeoutException`, `CassandraWriteTimeoutException`, and `CassandraDriverTimeoutException` are all subclasses of `QueryTimeoutException`, a single shared catch branch handles them; if you want different behavior, inspect the subclass or cause.
 
-**Lưu ý về dữ liệu trả về:** `Optional.empty()` từ `findById` là kết quả “không có bản ghi”; nó **không** đồng nghĩa với Cassandra timeout hoặc lỗi kết nối. Chuyển mọi lỗi Cassandra thành “không tìm thấy” sẽ làm API trả dữ liệu sai cho người dùng.
+**Note on return values:** `Optional.empty()` from `findById` means "no record found"; it is **not** synonymous with a Cassandra timeout or connection error. Turning every Cassandra error into "not found" will cause the API to return incorrect data to users.
 
-### 5.2. Truy cập Driver trực tiếp: phải hiểu ranh giới của bộ dịch
+### 5.2. Direct Driver Access: Understanding the Translator Boundary
 
-Khi gọi `CqlSession`, có thể xử lý ngoại lệ Driver trực tiếp hoặc chủ động dùng `CassandraExceptionTranslator` nếu muốn thống nhất hợp đồng của Spring. Ví dụ minh họa:
+When calling `CqlSession`, you can handle Driver exceptions directly or explicitly use `CassandraExceptionTranslator` if you want to unify with Spring's contract. Illustrative example:
 
 ~~~java
 import java.util.UUID;
@@ -321,11 +321,11 @@ public class NativeProfileReader {
 }
 ~~~
 
-Đây chỉ là cách minh họa việc gọi translator; trong ứng dụng thật nên ưu tiên cơ chế truy cập dữ liệu thống nhất của dự án và tránh tự dịch cùng một lỗi nhiều lần. Nếu xảy ra lỗi mapping/codec ngoài `DriverException`, khối catch này không bảo đảm sẽ bắt được nó.
+This only illustrates how to invoke the translator; in real applications, prefer the project's consistent data access mechanism and avoid manually translating the same error multiple times. If a mapping/codec error occurs outside `DriverException`, this catch block is not guaranteed to intercept it.
 
-### 5.3. Reactive: lỗi xuất hiện khi subscribe
+### 5.3. Reactive: Errors Surface Upon Subscription
 
-Với `ReactiveCassandraRepository`, phương thức có thể trả về `Mono` trước khi thực thi truy vấn. Vì vậy `try/catch` chỉ quanh thao tác *tạo* `Mono` thường không bắt lỗi I/O bất đồng bộ. Đặt xử lý ngay trên luồng reactive:
+With `ReactiveCassandraRepository`, a method can return a `Mono` before executing the query. Therefore, a `try/catch` merely around *creating* the `Mono` usually does not catch asynchronous I/O errors. Place error handling directly on the reactive pipeline:
 
 ~~~java
 import java.util.UUID;
@@ -353,21 +353,21 @@ class ReactiveProfileService {
 }
 ~~~
 
-Một `Mono.empty()` vẫn có nghĩa là “không có kết quả”; tín hiệu lỗi truyền qua `onError`. Chỉ dùng `retryWhen` sau khi đã kiểm tra loại lỗi, giới hạn số lần thử, độ idempotent và retry policy của Driver. Retry tại nhiều tầng chồng nhau có thể nhân số request lên đáng kể.
+A `Mono.empty()` still means "no result"; error signals propagate through `onError`. Only use `retryWhen` after checking the error type, attempt limits, idempotency, and the Driver's retry policy. Stacking retries across multiple layers can multiply request volume significantly.
 
-## 6. Quy trình lần theo nguyên nhân gốc
+## 6. Procedure for Tracing the Root Cause
 
-Khi gặp một exception trong log hoặc alert, nên điều tra theo trình tự:
+When encountering an exception in logs or alerts, investigate in sequence:
 
-1. **Xác định thao tác:** đọc hay ghi; service nào; bảng/keyspace nào; query shape nào; mức consistency; timeout budget; thời điểm bắt đầu và kết thúc. Ghi lại request/trace ID nếu có.
-2. **Đọc lớp ngoài cùng:** `DataAccessException` cụ thể nào, hay `DriverException` trực tiếp? Có lỗi nghiệp vụ bọc thêm bên ngoài không?
-3. **Theo `cause`:** dùng `getCause()`, `getRootCause()` hoặc `getMostSpecificCause()` từ Spring, rồi tìm `DriverException` liên quan. Không chỉ so khớp chuỗi thông báo.
-4. **Nếu gặp `AllNodesFailedException`:** kiểm tra `getAllErrors()` theo node; phân biệt timeout, handshake/TLS, authentication, host down, network, overload.
-5. **Nếu là lỗi server consistency:** đọc `received`, `blockFor`, `consistency` và write type; so với RF, số replica sống và topology trong DC đang phục vụ.
-6. **Nếu là truy vấn/mapping:** kiểm tra khóa phân vùng, clustering key, dữ liệu bind, codec, cột/tên bảng và schema triển khai. Một truy vấn sai không trở nên đúng khi retry.
-7. **Chỉ sau đó quyết định:** trả lỗi nghiệp vụ/API phù hợp, thực hiện retry có giới hạn, thay đổi query/schema, hoặc xử lý vấn đề hạ tầng.
+1. **Identify the operation:** read or write; which service; which table/keyspace; which query shape; consistency level; timeout budget; start and end times. Record the request/trace ID if available.
+2. **Read the outermost class:** which specific `DataAccessException`, or a direct `DriverException`? Is there a business exception wrapping it on the outside?
+3. **Follow `cause`:** use `getCause()`, `getRootCause()`, or `getMostSpecificCause()` from Spring, then locate the relevant `DriverException`. Do not rely solely on matching message strings.
+4. **If encountering `AllNodesFailedException`:** inspect `getAllErrors()` per node; distinguish timeout, handshake/TLS, authentication, host down, network, and overload.
+5. **If it is a server consistency error:** read `received`, `blockFor`, `consistency`, and write type; compare with RF, number of live replicas, and topology in the serving DC.
+6. **If it is a query/mapping issue:** check partition key, clustering key, bound data, codecs, column/table names, and deployed schema. An invalid query does not become valid on retry.
+7. **Only then decide:** return an appropriate business/API error, perform a bounded retry, change the query/schema, or address the infrastructure issue.
 
-Ví dụ hàm nhỏ tìm nguyên nhân thuộc một kiểu cụ thể trong chuỗi exception:
+Example small helper function to find a cause of a specific type in an exception chain:
 
 ~~~java
 import java.util.Optional;
@@ -384,7 +384,7 @@ static <T extends Throwable> Optional<T> findCause(Throwable error, Class<T> typ
 }
 ~~~
 
-Sử dụng ví dụ:
+Example usage:
 
 ~~~java
 import com.datastax.oss.driver.api.core.servererrors.ReadTimeoutException;
@@ -397,71 +397,71 @@ findCause(error, ReadTimeoutException.class).ifPresent(cause -> {
 });
 ~~~
 
-Hàm trên chỉ duyệt `cause` tuyến tính. Nó không tự duyệt các danh sách con của `AllNodesFailedException`, vì vậy cần thêm bước xem `getAllErrors()` khi gặp loại lỗi ấy. Với log sản xuất, tránh ghi toàn bộ CQL đã bind, token, mật khẩu, thông tin cá nhân hoặc dữ liệu nhạy cảm.
+The function above only traverses `cause` linearly. It does not automatically traverse the sublists inside `AllNodesFailedException`, so you need an extra step to inspect `getAllErrors()` when encountering that error type. In production logs, avoid logging full bound CQL, tokens, passwords, personal information, or sensitive data.
 
-## 7. Quyết định retry, consistency và phản hồi API
+## 7. Retry Decisions, Consistency, and API Responses
 
-Phân loại ngoại lệ giúp quyết định xử lý, nhưng **tên lớp không tự quyết định khả năng retry an toàn**.
+Exception classification helps guide handling decisions, but **the class name alone does not determine whether retrying is safe**.
 
-| Nhóm sự cố | Có nên tự động retry? | Phương án ưu tiên |
+| Incident Group | Should Auto-Retry? | Preferred Approach |
 |---|---|---|
-| `InvalidQueryException`, `SyntaxError` | Không | Sửa query/schema/mapping, kiểm thử truy vấn |
-| Authentication/unauthorized | Không với cùng thông tin xác thực | Kiểm tra credential/role/grant, không retry dồn dập |
-| `UnavailableException` | Có điều kiện, thường cần khôi phục replica trước | Điều tra RF, CL, DC, trạng thái node; hạn chế retry |
-| Read timeout | Có thể nếu đọc an toàn và ngân sách còn | Retry giới hạn, backoff có jitter; tối ưu query/partition |
-| Write timeout / Driver timeout của lệnh ghi | **Chỉ khi bảo đảm thao tác idempotent hoặc có cơ chế chống ghi trùng** | Xác định mức độ đã áp dụng; cân nhắc reconciliation |
-| Tất cả node thất bại | Không suy ra chỉ từ lớp ngoài cùng | Xem `getAllErrors()` để chọn hướng xử lý |
-| Mapping/codec sai | Không | Sửa entity, bộ chuyển đổi hoặc schema |
+| `InvalidQueryException`, `SyntaxError` | No | Fix query/schema/mapping, test the query |
+| Authentication/unauthorized | No with the same credentials | Check credentials/roles/grants, do not hammer with retries |
+| `UnavailableException` | Conditionally, usually requires restoring replicas first | Investigate RF, CL, DC, node status; limit retries |
+| Read timeout | Possibly if the read is safe and budget remains | Bounded retry with jittered backoff; optimize query/partition |
+| Write timeout / Driver timeout on a write | **Only when idempotency or duplicate-write protection is guaranteed** | Determine how far it was applied; consider reconciliation |
+| All nodes failed | Do not infer from the outer class alone | Inspect `getAllErrors()` to choose the handling direction |
+| Incorrect mapping/codec | No | Fix entity, converter, or schema |
 
-**Idempotent** nghĩa là thực thi lại cùng thao tác không làm kết quả nghiệp vụ thay đổi ngoài ý muốn. Chẳng hạn, `INSERT`/`UPDATE` gán một giá trị cố định cho cùng khóa thường dễ kiểm soát hơn tăng counter, tạo khóa mới mỗi lần hoặc phát sinh sự kiện bên ngoài. Với các thao tác ghi làm thay đổi nhiều hệ thống, chỉ dựa vào tính “upsert” của Cassandra là chưa đủ; có thể cần mã yêu cầu duy nhất, idempotency key hoặc cơ chế đối soát.
+**Idempotent** means re-executing the same operation does not cause unintended changes to the business outcome. For example, an `INSERT`/`UPDATE` assigning a fixed value to the same key is usually easier to control than incrementing a counter, generating a new key each time, or emitting external events. For writes that mutate multiple systems, relying solely on Cassandra's "upsert" nature is not enough; you may need a unique request ID, idempotency key, or reconciliation mechanism.
 
-Driver 4.x có retry policy của riêng nó và có thể tự thực hiện một số retry trước khi lỗi đến Spring. Vì vậy service không nên thêm vòng retry vô hạn ở ngoài. Cần định nghĩa tổng ngân sách thời gian, số lần thử, backoff, điều kiện idempotent và cơ chế quan sát số lần retry.
+Driver 4.x has its own retry policy and may perform some retries automatically before an error reaches Spring. Therefore, the service should not wrap an unbounded retry loop on the outside. Define a total time budget, attempt count, backoff, idempotency conditions, and observability for retry counts.
 
-Khi trả lỗi qua HTTP, nên phân biệt: kết quả không tìm thấy bản ghi, lỗi đầu vào nghiệp vụ, lỗi CQL do mã ứng dụng, timeout hay mất khả dụng của hạ tầng. Ví dụ, một truy vấn sai trong mã backend thường là lỗi server cần sửa; không tự động trả HTTP 400 cho người dùng chỉ vì có từ “invalid” trong `CassandraInvalidQueryException`. Mã HTTP cụ thể (503/504/500...) phụ thuộc hợp đồng API và vai trò gateway của hệ thống.
+When returning errors over HTTP, distinguish between: record not found, business input error, CQL error caused by application code, timeout, or infrastructure unavailability. For instance, an invalid query in backend code is usually a server bug to fix; do not automatically return HTTP 400 to the user simply because the word "invalid" appears in `CassandraInvalidQueryException`. Specific HTTP codes (503/504/500...) depend on the API contract and the system's gateway role.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm tốt hơn |
+| Mistake | Why Is It Dangerous? | Better Practice |
 |---|---|---|
-| `catch (Exception e) { return Optional.empty(); }` | Biến outage thành “không có dữ liệu”, che mất lỗi vận hành | Tách kết quả trống với nhánh exception |
-| Catch mọi `DataAccessException` rồi retry | Có cả lỗi cú pháp, query và quyền truy cập không thể sửa bằng retry | Phân loại dựa trên nguyên nhân và idempotency |
-| Xem `WriteTimeoutException` là “ghi chắc chắn thất bại” | Một số replica có thể đã ghi | Xác định semantics của mutation và phương án đối soát |
-| Chỉ xem `AllNodesFailedException` | Bỏ qua lỗi khác nhau trên từng node | Kiểm tra `getAllErrors()` |
-| Luôn tăng timeout hoặc hạ consistency | Che giấu query tốn tài nguyên hoặc giảm bảo đảm nhất quán | Đo p95/p99, xác định hotspot, cân đối RF/CL và tối ưu mô hình |
-| Trộn import Driver 3.x và 4.x | Bắt sai lớp, phụ thuộc thư viện không khớp | Dùng package phù hợp dependency đang chạy |
-| Bỏ `cause` khi đổi sang lỗi nghiệp vụ | Mất dấu vết để phân tích | Dùng constructor có `Throwable cause` |
-| Bắt lỗi reactive bằng `try/catch` quanh `Mono` | Lỗi chạy sau khi subscribe, ngoài khối catch | Dùng `onErrorMap`, `doOnError` hoặc operator thích hợp |
+| `catch (Exception e) { return Optional.empty(); }` | Turns an outage into "no data", masking operational failures | Separate empty results from exception branches |
+| Catching all `DataAccessException` and retrying | Includes syntax, query, and permission errors that cannot be fixed by retrying | Classify based on root cause and idempotency |
+| Treating `WriteTimeoutException` as "write definitely failed" | Some replicas may have already written | Clarify mutation semantics and reconciliation plan |
+| Looking only at `AllNodesFailedException` | Misses differing errors across individual nodes | Inspect `getAllErrors()` |
+| Always increasing timeouts or lowering consistency | Masks expensive queries or weakens consistency guarantees | Measure p95/p99, identify hotspots, balance RF/CL, and optimize the model |
+| Mixing Driver 3.x and 4.x imports | Catches the wrong classes, mismatched library dependencies | Use packages matching the active dependency |
+| Dropping `cause` when converting to a business error | Loses the trail needed for analysis | Use a constructor accepting `Throwable cause` |
+| Catching reactive errors with `try/catch` around `Mono` | Errors execute after subscription, outside the catch block | Use `onErrorMap`, `doOnError`, or an appropriate operator |
 
-## 9. Tình huống tự kiểm tra
+## 9. Self-Check Scenarios
 
-**Tình huống A.** Một yêu cầu đọc ở `LOCAL_QUORUM` lỗi `CassandraReadTimeoutException`; nguyên nhân ghi `received=1`, `blockFor=2`. Đã có dữ liệu đọc được hay chưa? Có nên tăng timeout ngay?
+**Scenario A.** A read request at `LOCAL_QUORUM` fails with `CassandraReadTimeoutException`; the cause reports `received=1`, `blockFor=2`. Has readable data been received yet? Should the timeout be increased immediately?
 
-**Gợi ý:** Không thể kết luận đầy đủ chỉ từ hai số này; kiểm tra thêm `wasDataPresent()`, latency, trạng thái replica và truy vấn. Tăng timeout chỉ có ý nghĩa sau khi hiểu nguyên nhân và ngân sách độ trễ của ứng dụng.
+**Hint:** You cannot draw a full conclusion from these two numbers alone; also inspect `wasDataPresent()`, latency, replica status, and the query. Increasing the timeout only makes sense after understanding the root cause and the application's latency budget.
 
-**Tình huống B.** Service gửi lệnh ghi, nhận `CassandraWriteTimeoutException` và người dùng nhấn gửi lại. Có chắc lần đầu không ghi?
+**Scenario B.** A service sends a write command, receives `CassandraWriteTimeoutException`, and the user clicks submit again. Is it certain the first attempt did not write?
 
-**Gợi ý:** Không. Thiết kế luồng ghi để retry an toàn hoặc có thể đối soát; đặc biệt thận trọng với counter, thao tác sinh ID mới và tác dụng phụ bên ngoài Cassandra.
+**Hint:** No. Design write flows to be retry-safe or reconcilable; be especially cautious with counters, operations generating new IDs, and side effects outside Cassandra.
 
-**Tình huống C.** Log cho thấy `CassandraInvalidQueryException` khi lọc bằng cột không nằm trong khóa chính và không có index thích hợp. Retry sau 200 ms có giúp không?
+**Scenario C.** Logs show `CassandraInvalidQueryException` when filtering by a column not in the primary key and without a suitable index. Will retrying after 200 ms help?
 
-**Gợi ý:** Không. Đây là tín hiệu phải xem lại mô hình bảng theo truy vấn, index hoặc mã tạo CQL.
+**Hint:** No. This is a signal to review the query-driven table model, indexes, or CQL-generating code.
 
-**Tình huống D.** Với `AllNodesFailedException`, lỗi node A là connection refused còn node B là request timeout. Có nên ghi “Cassandra cluster down” vào báo cáo?
+**Scenario D.** With `AllNodesFailedException`, the error on node A is connection refused while node B is request timeout. Should "Cassandra cluster down" be written in the report?
 
-**Gợi ý:** Chưa đủ căn cứ. Phân tích riêng node A và B, định tuyến mạng, khả năng node quá tải và metric tại thời điểm xảy ra lỗi.
+**Hint:** Not enough evidence. Analyze nodes A and B separately, network routing, potential node overload, and metrics at the time of the failure.
 
-## 10. Tóm tắt kiến thức cần nhớ
+## 10. Key Takeaways
 
-- **Spring DAO** cho mã ứng dụng một hệ `DataAccessException` nhất quán; **Cassandra Java Driver** giữ dữ liệu kỹ thuật gần server/coordinator.
-- `CassandraExceptionTranslator` giúp nối hai thế giới, nhưng phạm vi dịch phụ thuộc luồng truy cập. Lời gọi `CqlSession` trực tiếp có thể phát ra `DriverException`.
-- **Read timeout**, **write timeout**, **driver timeout**, **unavailable** và **all nodes failed** là các hiện tượng khác nhau; cần đọc `cause` và metadata trước khi quyết định.
-- Lỗi CQL do thiết kế schema/query không được sửa bằng retry. Với Cassandra, thiết kế bảng **theo truy vấn và partition key** ảnh hưởng trực tiếp đến cả độ đúng lẫn hiệu năng.
-- Retry chỉ hợp lý khi tính idempotent, consistency, ngân sách thời gian và retry sẵn có của Driver đều được cân nhắc; luôn bảo toàn nguyên nhân gốc để điều tra.
+- **Spring DAO** gives application code a consistent `DataAccessException` hierarchy; **Cassandra Java Driver** preserves technical details close to the server/coordinator.
+- `CassandraExceptionTranslator` bridges the two worlds, though translation scope depends on the access path. Direct `CqlSession` calls can emit `DriverException`.
+- **Read timeout**, **write timeout**, **driver timeout**, **unavailable**, and **all nodes failed** are distinct phenomena; read `cause` and metadata before deciding.
+- CQL errors due to schema/query design cannot be fixed by retrying. With Cassandra, designing tables **around queries and partition keys** directly affects both correctness and performance.
+- Retrying is only sensible when idempotency, consistency, time budgets, and the Driver's built-in retries are all accounted for; always preserve the root cause for investigation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — CassandraExceptionTranslator API (4.5)](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/cql/CassandraExceptionTranslator.html)
-- [Spring Data Cassandra — Các lớp ngoại lệ Cassandra (4.5)](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/package-summary.html)
+- [Spring Data Cassandra — Cassandra Exception Classes (4.5)](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/package-summary.html)
 - [DataStax Java Driver — DriverException](https://docs.datastax.com/en/latest-java-driver-api/com/datastax/oss/driver/api/core/DriverException.html)
-- [DataStax Java Driver — AllNodesFailedException và getAllErrors](https://docs.datastax.com/en/latest-java-driver-api/com/datastax/oss/driver/api/core/AllNodesFailedException.html)
+- [DataStax Java Driver — AllNodesFailedException and getAllErrors](https://docs.datastax.com/en/latest-java-driver-api/com/datastax/oss/driver/api/core/AllNodesFailedException.html)
 - [DataStax Java Driver — Retries](https://docs.datastax.com/en/developer/java-driver/4.11/manual/core/retries/index.html)

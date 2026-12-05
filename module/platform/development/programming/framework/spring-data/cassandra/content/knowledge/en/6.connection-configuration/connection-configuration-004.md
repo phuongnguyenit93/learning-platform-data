@@ -1,63 +1,63 @@
-# CqlSession và vòng đời tài nguyên kết nối
+# CqlSession and connection resource lifecycle
 
-Khi ứng dụng Spring truy cập Apache Cassandra, **`CqlSession`** là đối tượng trung tâm của Java Driver dùng để gửi CQL, nhận kết quả và quản lý tài nguyên kết nối đến cluster. Trong **Spring Data Cassandra**, `CassandraRepository` và `CassandraTemplate` hoạt động trên hạ tầng kết nối này. Hiểu `CqlSession` giúp bạn cấu hình đúng cluster, dùng lại tài nguyên an toàn, xử lý sự cố kết nối và dừng ứng dụng mà không tạo rò rỉ socket hoặc luồng xử lý.
+When a Spring application accesses Apache Cassandra, **`CqlSession`** is the Java Driver's central object used to send CQL, receive results, and manage connection resources to the cluster. In **Spring Data Cassandra**, `CassandraRepository` and `CassandraTemplate` operate on top of this connection infrastructure. Understanding `CqlSession` helps you configure the cluster properly, share resources safely, troubleshoot connection issues, and shut down the application without leaking sockets or threads.
 
-Bài học thuộc chương **Cấu hình kết nối** của module **`SPRING_DATA_CASSANDRA`**. Bối cảnh học tập là truy cập Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL; thiết kế bảng theo truy vấn, partition key, consistency level và paging vẫn quyết định phần lớn hiệu năng ở tầng dữ liệu phân tán. Cấu hình phiên kết nối tốt phải hỗ trợ đúng những đặc điểm đó.
+This lesson belongs to the **Connection Configuration** chapter of the **`SPRING_DATA_CASSANDRA`** module. The learning context is accessing Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL; query-driven table design, partition keys, consistency levels, and paging still determine most performance at the distributed data layer. Good session configuration must support those characteristics accurately.
 
-**Mục tiêu sau bài học:**
+**Objectives after this lesson:**
 
-1. Phân biệt `CqlSession` với một kết nối TCP, một truy vấn CQL và một Spring repository.
-2. Hiểu các giai đoạn **khởi tạo → khám phá cluster → sử dụng chung → dừng → đóng**.
-3. Cấu hình Spring Boot hoặc tự khai báo bean `CqlSession` và xác định ai sở hữu trách nhiệm đóng.
-4. Sử dụng prepared statement, token-aware routing, paging và consistency level mà không tạo session cho mỗi request.
-5. Nhận diện lỗi cấu hình datacenter, keyspace, timeout, quá tải và tài nguyên bị đóng sớm.
+1. Distinguish `CqlSession` from a TCP connection, a CQL query, and a Spring repository.
+2. Understand the lifecycle phases: **initialization → cluster discovery → shared usage → shutdown → close**.
+3. Configure Spring Boot or declare a `CqlSession` bean manually, and identify who owns the responsibility for closing it.
+4. Use prepared statements, token-aware routing, paging, and consistency levels without creating a session per request.
+5. Recognize configuration errors involving datacenter, keyspace, timeouts, overload, and prematurely closed resources.
 
-## 1. `CqlSession` là gì?
+## 1. What is `CqlSession`?
 
-`CqlSession` thuộc Java Driver 4.x cho Cassandra, thường dùng qua các lớp trong package `com.datastax.oss.driver.api.core`. Nó là **đầu mối giao tiếp logic với cluster**, không đồng nghĩa với một socket duy nhất.
+`CqlSession` belongs to the Java Driver 4.x for Cassandra, typically accessed through classes in the `com.datastax.oss.driver.api.core` package. It is **a logical communication hub with the cluster**, not synonymous with a single socket.
 
-Sau khi được xây dựng, session phối hợp những phần việc như:
+Once built, a session coordinates responsibilities such as:
 
-- Dùng **contact points** để khởi đầu việc tìm node và đọc metadata topology.
-- Theo dõi node nào đang khả dụng; dùng **load-balancing policy** và thông tin token/replica để chọn nơi gửi request.
-- Quản lý các kết nối mạng đến node theo cấu hình driver, thực thi CQL đồng bộ hoặc bất đồng bộ.
-- Dùng thông tin keyspace, loại dữ liệu, codec và metadata để mã hóa giá trị, giải mã kết quả.
-- Áp dụng timeout, retry policy, consistency level và execution profile theo cấu hình từng thao tác.
-- Đóng những tài nguyên mà chính session/driver đã tạo khi hết vòng đời.
+- Using **contact points** to bootstrap node discovery and read topology metadata.
+- Tracking which nodes are available; using the **load-balancing policy** and token/replica metadata to choose where to send requests.
+- Managing network connections to nodes according to driver configuration, executing CQL synchronously or asynchronously.
+- Using keyspace, data type, codec, and metadata information to encode values and decode results.
+- Applying timeouts, retry policies, consistency levels, and execution profiles according to each operation's configuration.
+- Closing resources created by the session/driver itself at the end of its lifecycle.
 
-Trong khi đó, **Spring Data Cassandra** bổ sung mapping giữa entity Java và bảng CQL, chuyển các thao tác repository/template thành câu lệnh driver. Nó **không thay đổi** cách Cassandra tính token từ partition key, chọn replica hay thu hồi tombstone.
+Meanwhile, **Spring Data Cassandra** adds mapping between Java entities and CQL tables, translating repository/template operations into driver statements. It **does not change** how Cassandra hashes partition keys into tokens, chooses replicas, or reclaims tombstones.
 
-| Thành phần | Vai trò | Vòng đời phù hợp |
+| Component | Role | Appropriate lifecycle |
 | --- | --- | --- |
-| `CqlSession` | Đầu mối kết nối logic tới một cluster, quản lý driver và pool tài nguyên | Thường **một bean dùng chung** cho một kết nối cluster trong Spring context |
-| Kết nối TCP bên dưới | Truyền request/response đến các node theo quyết định của driver | Driver tự tạo, tái sử dụng và thay thế khi cần |
-| `PreparedStatement` | Mô tả câu CQL đã prepare và metadata tham số | Chuẩn bị một lần, tái sử dụng cho nhiều request thích hợp |
-| `BoundStatement` | Statement gắn giá trị thực, tùy chọn per-request | Tạo theo từng thao tác; không thay `CqlSession` |
-| `CassandraTemplate` | API thao tác dữ liệu có mapping và truy vấn CQL | Bean Spring dùng lại infrastructure kết nối |
-| `CassandraRepository` | Trừu tượng repository dựa trên entity/key | Bean Spring dùng lại infrastructure kết nối |
+| `CqlSession` | Logical connection hub to a cluster, managing the driver and resource pools | Typically **one shared bean** per cluster connection in the Spring context |
+| Underlying TCP connections | Transmit requests/responses to nodes as decided by the driver | Created, reused, and replaced automatically by the driver as needed |
+| `PreparedStatement` | Represents a prepared CQL statement and parameter metadata | Prepared once, reused across many matching requests |
+| `BoundStatement` | Statement bound with concrete values and per-request options | Created per operation; does not replace `CqlSession` |
+| `CassandraTemplate` | Data-access API providing mapping and CQL querying | Spring bean reusing the connection infrastructure |
+| `CassandraRepository` | Repository abstraction based on entity and key | Spring bean reusing the connection infrastructure |
 
-**Hệ quả thực tế:** việc tạo `CqlSession` có chi phí thiết lập kết nối, đọc metadata, dựng tài nguyên I/O và khám phá node. Nếu mở một session trong mỗi API request, ứng dụng vừa tốn thời gian vừa làm số socket, luồng và công việc điều phối tăng nhanh. `CqlSession` được thiết kế để **dùng chung giữa nhiều luồng**.
+**Practical consequence:** creating a `CqlSession` incurs the cost of establishing connections, reading metadata, initializing I/O resources, and discovering nodes. Opening a session per API request wastes time while rapidly multiplying sockets, threads, and coordination overhead. `CqlSession` is designed to be **shared across multiple threads**.
 
-## 2. Sơ đồ đường đi từ Spring đến replica
+## 2. Diagram of the path from Spring to replicas
 
 ```mermaid
 flowchart TD
-    A["HTTP / batch / message consumer"] --> B["Service của ứng dụng Spring"]
+    A["HTTP / batch / message consumer"] --> B["Spring application service"]
     B --> C["CassandraRepository / CassandraTemplate"]
-    B --> D["CqlSession cho CQL trực tiếp"]
-    C --> E["Spring Data mapping và Cassandra infrastructure"]
+    B --> D["CqlSession for direct CQL"]
+    C --> E["Spring Data mapping and Cassandra infrastructure"]
     E --> D
     D --> F["Java Driver: metadata, routing, retry, pooling"]
-    F --> G["Coordinator được chọn"]
-    G --> H["Replica của partition theo token và RF"]
+    F --> G["Selected coordinator"]
+    G --> H["Partition replicas by token and RF"]
     H --> G
     G --> F
     F --> D
 ```
 
-**Contact point không phải một node duy nhất phải xử lý mọi request.** Đó là địa chỉ giúp driver khởi tạo liên hệ với cluster. Sau khi tìm topology, driver có thể chọn node phù hợp cho từng truy vấn. Với token-aware routing, khả năng suy ra đúng routing key — thường từ **đầy đủ partition key** — giúp driver ưu tiên replica của partition.
+**A contact point is not a single node that must handle every request.** It is merely an address enabling the driver to establish initial contact with the cluster. After discovering the topology, the driver can pick an appropriate node per query. With token-aware routing, being able to derive the routing key—usually from the **full partition key**—lets the driver prefer a replica of that partition.
 
-Ví dụ bảng:
+Example table:
 
 ```sql
 CREATE TABLE bookings_by_customer_day (
@@ -70,7 +70,7 @@ CREATE TABLE bookings_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, booking_id ASC);
 ```
 
-Truy vấn phù hợp với khóa:
+Query matching the key:
 
 ```sql
 SELECT created_at, booking_id, status
@@ -80,53 +80,53 @@ WHERE customer_id = 4a8be92e-4ad0-49c5-8eef-df547d2c5c3d
 LIMIT 30;
 ```
 
-Ở đây `(customer_id, booking_day)` xác định partition. Các cột clustering sắp xếp hàng trong partition. **Session giúp chuyển và điều phối câu lệnh**; việc thiết kế partition đúng vẫn do tác giả schema và query quyết định. Nếu ứng dụng cố tìm tất cả đơn hàng của mọi khách bằng một truy vấn không có partition key phù hợp, mở thêm session không giải quyết được lỗi mô hình dữ liệu.
+Here `(customer_id, booking_day)` identifies the partition. Clustering columns order rows within the partition. **The session transports and coordinates the statement**; proper partition design still rests with the schema and query author. If an application tries to fetch all bookings across all customers with a query lacking a proper partition key, opening more sessions will not fix that data modeling mistake.
 
-## 3. Vòng đời tài nguyên: từ startup đến shutdown
+## 3. Resource lifecycle: from startup to shutdown
 
-Một vòng đời tiêu biểu trong ứng dụng Spring Boot gồm các bước sau:
+A typical lifecycle in a Spring Boot application follows these stages:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Config: Đọc application.yml / env
-    Config --> Build: Spring tạo CqlSession bean
-    Build --> Discover: Kết nối contact points + khám phá topology
-    Discover --> Ready: Session sẵn sàng cho truy vấn
+    [*] --> Config: Read application.yml / env
+    Config --> Build: Spring creates CqlSession bean
+    Build --> Discover: Connect to contact points + discover topology
+    Discover --> Ready: Session ready for queries
     Ready --> Ready: Repository / Template / execute
-    Ready --> Shutdown: Spring context bắt đầu dừng
-    Shutdown --> Closed: Đóng CqlSession + tài nguyên driver
+    Ready --> Shutdown: Spring context starts stopping
+    Shutdown --> Closed: Close CqlSession + driver resources
     Closed --> [*]
 ```
 
-### 3.1. Khởi tạo
+### 3.1. Initialization
 
-Khi xây dựng session, driver cần biết cách tìm node, **local datacenter** cho chính sách định tuyến, cùng thông tin xác thực/TLS nếu cluster yêu cầu. Quá trình kết nối có thể thất bại nếu:
+When building a session, the driver must know how to locate nodes, the **local datacenter** for routing policies, and authentication/TLS details if the cluster requires them. Connection setup can fail if:
 
-- DNS/địa chỉ/port sai, node chưa chạy hoặc firewall chặn cổng CQL (thường `9042`).
-- Local datacenter cấu hình không khớp topology mà driver nhìn thấy.
-- Username/password, chứng chỉ TLS hoặc cấu hình bảo mật sai.
-- Keyspace dùng làm mặc định chưa tồn tại, hoặc tên keyspace viết không đúng.
-- Node seed liên hệ được nhưng không đủ thông tin/khả năng kết nối các node còn lại.
+- DNS/address/port is wrong, nodes are not running, or a firewall blocks the CQL port (commonly `9042`).
+- The configured local datacenter does not match the topology seen by the driver.
+- Username/password, TLS certificates, or security configuration are incorrect.
+- The default keyspace does not exist yet, or the keyspace name is misspelled.
+- Seed nodes are reachable, but information or network reachability to remaining nodes is insufficient.
 
-**Startup tạo session là hoạt động có thể tốn thời gian** và phụ thuộc vào trạng thái cluster. Đừng tự bỏ qua lỗi startup rồi cho ứng dụng báo “ready” dù không phục vụ được các API cần Cassandra.
+**Creating a session at startup can take noticeable time** and depends on cluster health. Do not swallow startup errors and let the application report "ready" when it cannot serve Cassandra-dependent APIs.
 
-### 3.2. Trong thời gian ứng dụng chạy
+### 3.2. During application runtime
 
-Sau khi session sẵn sàng, nhiều service và repository có thể sử dụng **cùng session** đồng thời. Driver tự quản lý pool, node selection và tài nguyên I/O. Những request đang thực thi có thể dùng các kết nối khác nhau trong session đó.
+Once the session is ready, multiple services and repositories can use **the same session** concurrently. The driver manages connection pools, node selection, and I/O resources automatically. Concurrent requests may use different underlying connections within that session.
 
-Một thao tác thường đi theo chuỗi: tạo statement → gắn tham số → chọn consistency/profile → `execute` hoặc `executeAsync` → đọc kết quả/paging state. Việc tạo statement mới rất khác việc tạo session mới: **statement có thể tạo theo request; session nên được dùng lại**.
+An operation typically follows: create statement → bind parameters → set consistency/profile → `execute` or `executeAsync` → read results/paging state. Creating a new statement is very different from creating a new session: **statements may be created per request; the session should be reused**.
 
-### 3.3. Khi ứng dụng dừng
+### 3.3. During application shutdown
 
-Ứng dụng cần ngừng nhận thêm công việc phù hợp với luồng shutdown, cho các tác vụ đang chạy cơ hội hoàn tất trong thời gian được cho phép, rồi để **Spring context đóng bean quản lý session**. Việc gọi `close()` hoặc `closeAsync()` trên session giải phóng tài nguyên driver; sau khi đóng không được tiếp tục gửi query qua session đó.
+The application should stop accepting new work according to its shutdown flow, give in-flight tasks a chance to complete within the allowed window, and then let **the Spring context close the session-managing bean**. Calling `close()` or `closeAsync()` on the session releases driver resources; once closed, no further queries may be submitted on that session.
 
-Chỉ gọi `close()` trong code nếu code **tự sở hữu** session và chịu trách nhiệm vòng đời của nó. Không gọi `session.close()` trong `finally` của mỗi request hoặc trong một service bất kỳ khi session đang là bean dùng chung, vì các request khác vẫn cần sử dụng.
+Only call `close()` in code if that code **owns** the session and is responsible for its lifecycle. Never call `session.close()` in a per-request `finally` block or inside an arbitrary service when the session is a shared bean, because other requests still need it.
 
-## 4. Cấu hình bằng Spring Boot: để container sở hữu session
+## 4. Configuring via Spring Boot: letting the container own the session
 
-Với ứng dụng Spring Boot có Spring Data Cassandra starter, cách thông dụng là khai báo cấu hình và **tiêm `CqlSession` được tự động cấu hình** vào bean cần dùng.
+In a Spring Boot application with a Spring Data Cassandra starter, the standard approach is declaring configuration and **injecting the auto-configured `CqlSession`** wherever needed.
 
-Ví dụ phụ thuộc Maven:
+Maven dependency example:
 
 ```xml
 <dependency>
@@ -135,7 +135,7 @@ Ví dụ phụ thuộc Maven:
 </dependency>
 ```
 
-Ví dụ `application.yml` cho một **cluster phát triển**, theo kiểu cấu hình `spring.cassandra.*` ở Spring Boot 3.x:
+Example `application.yml` for a **development cluster**, using Spring Boot 3.x `spring.cassandra.*` properties:
 
 ```yaml
 spring:
@@ -147,16 +147,16 @@ spring:
     keyspace-name: rental_demo
 ```
 
-**Ý nghĩa các trường:**
+**Meaning of fields:**
 
-| Cấu hình | Ý nghĩa | Kiểm tra |
+| Setting | Meaning | Verification |
 | --- | --- | --- |
-| `contact-points` | Các địa chỉ bootstrap để driver biết cách liên lạc cluster | Reachable từ môi trường chạy ứng dụng, không chỉ từ máy lập trình |
-| `port` | Cổng CQL của contact point | Khớp `native_transport_port`/cổng được expose |
-| `local-datacenter` | Data center mà driver coi là cục bộ để ưu tiên routing | Khớp tên DC được cluster công bố, phân biệt chính tả |
-| `keyspace-name` | Keyspace mặc định cho câu CQL không ghi tên keyspace | Keyspace phải tồn tại trước khi ứng dụng sử dụng |
+| `contact-points` | Bootstrap addresses telling the driver how to contact the cluster | Reachable from the application runtime environment, not just the developer's laptop |
+| `port` | CQL port of contact points | Matches `native_transport_port`/exposed port |
+| `local-datacenter` | Datacenter the driver treats as local to prioritize routing | Matches the DC name published by the cluster, exact spelling |
+| `keyspace-name` | Default keyspace for CQL statements omitting a keyspace name | Keyspace must exist before the application uses it |
 
-Ví dụ trên không chứa tên người dùng hay mật khẩu vì cluster local minh họa có thể không yêu cầu xác thực. Khi dùng cluster có authentication, lấy bí mật từ secret manager hoặc biến môi trường:
+The example above omits username and password because an illustrative local cluster may not require authentication. For a cluster with authentication enabled, retrieve secrets from a secret manager or environment variables:
 
 ```yaml
 spring:
@@ -165,13 +165,13 @@ spring:
     password: ${CASSANDRA_PASSWORD}
 ```
 
-Đoạn cấu hình credentials này **bổ sung** cho phần contact points/port/datacenter/keyspace ở trên, không phải một file YAML hoàn chỉnh đứng độc lập. Với môi trường production, kiểm tra TLS, xác minh chứng chỉ, quyền truy cập keyspace, secret rotation và cấu hình driver đúng theo phiên bản đang dùng.
+This credentials snippet **supplements** the contact points/port/datacenter/keyspace block above; it is not a standalone complete YAML file. In production, verify TLS, certificate validation, keyspace permissions, secret rotation, and driver settings for your exact version.
 
-**Lưu ý phiên bản:** tùy thế hệ Spring Boot, tiền tố và các property có thể khác (nhiều dự án Boot cũ dùng `spring.data.cassandra.*`). Khi nâng cấp, tra cứu metadata cấu hình của **đúng phiên bản Spring Boot**; không sao chép đồng thời hai tiền tố với hy vọng cả hai có tác dụng.
+**Version note:** depending on the Spring Boot generation, property prefixes and names may differ (many older Boot projects use `spring.data.cassandra.*`). When upgrading, consult configuration metadata for **your exact Spring Boot version**; never copy both prefixes hoping both take effect.
 
-### Keyspace phải được chuẩn bị trước
+### The keyspace must be prepared beforehand
 
-`CqlSession` được cấu hình với `keyspace-name` sẽ cần keyspace đó tồn tại. Ứng dụng production thường tạo/migrate keyspace và bảng trong một quy trình deploy được kiểm soát. Ví dụ CQL chỉ dành cho **môi trường học tập một DC**:
+A `CqlSession` configured with `keyspace-name` requires that keyspace to exist. Production applications normally create/migrate keyspaces and tables during a controlled deployment pipeline. Illustrative CQL for a **single-DC learning environment only**:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS rental_demo
@@ -181,11 +181,11 @@ WITH replication = {
 };
 ```
 
-Trong ví dụ phát triển một node, RF = 1 có thể đủ để chạy thử. **Không lấy RF = 1 làm mặc định production**: replication factor, data center và consistency level là quyết định triển khai phải dựa trên topology và yêu cầu chịu lỗi. Tạo bảng `bookings_by_customer_day` trong keyspace `rental_demo` trước khi truy vấn.
+In a single-node development setup, RF = 1 may suffice for testing. **Do not take RF = 1 as a production default**: replication factor, datacenters, and consistency level are deployment decisions grounded in topology and fault-tolerance requirements. Create the `bookings_by_customer_day` table in `rental_demo` before querying.
 
-## 5. Tiêm bean: một session dùng chung cho nhiều service
+## 5. Bean injection: one shared session across services
 
-Ví dụ truy vấn CQL trực tiếp từ một service, tái sử dụng prepared statement:
+Example of querying CQL directly from a service while reusing a prepared statement:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -237,22 +237,22 @@ public class BookingQueries {
 }
 ```
 
-Đây là ví dụ cho Java hỗ trợ text block và hệ Spring sử dụng `jakarta.annotation.PostConstruct` (chẳng hạn Spring Boot 3.x). Các import và API phải khớp dependency driver được Spring Boot quản lý.
+This example targets Java with text blocks and a Spring stack using `jakarta.annotation.PostConstruct` (such as Spring Boot 3.x). Imports and APIs must match the driver dependency managed by Spring Boot.
 
-**Phân tích trách nhiệm:**
+**Responsibility breakdown:**
 
-- Spring tạo `BookingQueries` và tiêm **bean `CqlSession` dùng chung**, không tạo session trong constructor.
-- `@PostConstruct` prepare câu truy vấn sau khi bean được tạo. `PreparedStatement` có thể tái sử dụng giữa các request.
-- `bind(customerId, day)` gắn **đầy đủ partition key**, giúp truy vấn phù hợp data model và tạo cơ sở cho token-aware routing.
-- `LOCAL_QUORUM` là consistency level **minh họa**, cần chọn dựa trên replication strategy/RF, nhiều DC và mục tiêu nhất quán của hệ thống.
-- `setPageSize(30)` quy định số dòng một lần fetch của driver; `LIMIT 30` giới hạn tổng số hàng câu truy vấn, đây là **hai khái niệm khác nhau**.
-- Không có `try-with-resources` hoặc `close()` cho `session` trong phương thức vì Spring quản lý vòng đời của bean.
+- Spring instantiates `BookingQueries` and injects the **shared `CqlSession` bean**, without creating a session inside the constructor.
+- `@PostConstruct` prepares the query once after the bean is created. `PreparedStatement` can be reused across requests.
+- `bind(customerId, day)` binds the **full partition key**, aligning the query with the data model and enabling token-aware routing.
+- `LOCAL_QUORUM` is an **illustrative** consistency level; choose based on replication strategy/RF, multi-DC topology, and consistency goals.
+- `setPageSize(30)` controls how many rows the driver fetches per page; `LIMIT 30` caps the total rows returned by the query—these are **two distinct concepts**.
+- There is no `try-with-resources` or `close()` on `session` in the method because Spring manages the bean's lifecycle.
 
-**Tối ưu cho dự án thực:** nếu cần trả về dữ liệu có thứ tự và nhiều cột, định nghĩa DTO thay vì `List<String>`; code trên chủ ý tối giản để tập trung vào session. Với workload lớn, không nên lặp qua mọi hàng của một `ResultSet` không giới hạn: iterator đồng bộ có thể fetch các trang tiếp theo và khiến request kéo dài. Dùng paging state do driver/Spring Data cung cấp để kiểm soát số hàng và số trang mỗi API.
+**Production refinement:** if you need to return ordered multi-column data, define a DTO instead of `List<String>`; the snippet above is intentionally minimal to highlight the session. Under heavy workloads, avoid iterating over all rows of an unbounded `ResultSet`: the synchronous iterator automatically fetches subsequent pages and can prolong requests. Use paging state provided by the driver or Spring Data to bound rows and pages per API call.
 
-### `CassandraTemplate` và repository có cần session riêng không?
+### Do `CassandraTemplate` and repositories need separate sessions?
 
-Không. Khi Spring Boot tự cấu hình Spring Data Cassandra, repository và template sử dụng hạ tầng Cassandra đã được cấu hình từ session trong application context. Bạn có thể tiêm `CassandraTemplate` hoặc repository vào service mà **không phải tự mở session**:
+No. When Spring Boot auto-configures Spring Data Cassandra, repositories and templates use the Cassandra infrastructure configured from the session in the application context. You can inject `CassandraTemplate` or a repository into a service **without opening a session yourself**:
 
 ```java
 @Service
@@ -263,18 +263,18 @@ public class BookingService {
         this.cassandraTemplate = cassandraTemplate;
     }
 
-    // Dùng cassandraTemplate.select(...), insert(...), update(...)
-    // theo entity mapping và partition key của bảng.
+    // Use cassandraTemplate.select(...), insert(...), update(...)
+    // following entity mapping and the table's partition key.
 }
 ```
 
-Để code trên hoạt động, cần có entity mapping phù hợp với bảng và import `org.springframework.data.cassandra.core.CassandraTemplate`. Repository/template thêm lợi ích ánh xạ dữ liệu; CQL thủ công bằng `CqlSession` hữu ích với những câu truy vấn đặc thù hoặc thao tác cần toàn quyền kiểm soát statement.
+For this snippet to work, you need entity mapping matching the table and an import for `org.springframework.data.cassandra.core.CassandraTemplate`. Repositories/templates add entity-mapping benefits; raw CQL via `CqlSession` is useful for specialized queries or operations needing full statement-level control.
 
-**Tránh trùng lặp:** nếu có một `CqlSession` do Boot tạo và bạn lại tạo session mới trong từng repository/service, ứng dụng sẽ quản lý nhiều cluster connection/pool độc lập không cần thiết, làm việc giám sát và shutdown phức tạp.
+**Avoid duplication:** if Boot already creates a `CqlSession` and you create additional sessions inside individual repositories/services, the application ends up managing multiple unnecessary cluster connections/pools, complicating monitoring and shutdown.
 
-## 6. Khi cần tự khai báo `CqlSession` bean
+## 6. When you need to declare a `CqlSession` bean manually
 
-Trong những ứng dụng không dùng auto-configuration, hoặc cần tuỳ biến sâu ở mức driver, bạn có thể để Spring sở hữu session bằng một `@Bean`. Ví dụ sau là **phương án thay thế** phần auto-configuration, không nên copy chung với một cấu hình Boot đã có bean session khác:
+In applications not using auto-configuration, or needing deep driver-level customization, you can let Spring own the session via a `@Bean`. The following example is an **alternative** to auto-configuration and should not be copied alongside a Boot configuration that already defines another session bean:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -298,18 +298,18 @@ class CassandraSessionConfiguration {
 }
 ```
 
-`destroyMethod = "close"` biểu đạt rõ Spring chịu trách nhiệm gọi phương thức đóng khi bean bị hủy. Một số phiên bản Spring có thể tự suy ra phương thức đóng của bean nếu không khai báo, nhưng chỉ nên dựa vào hành vi đó khi đã hiểu cấu hình project.
+`destroyMethod = "close"` explicitly declares that Spring is responsible for calling the close method when the bean is destroyed. Some Spring versions can infer a bean's close method automatically even if omitted, though you should only rely on that behavior once you understand your project's setup.
 
-Các điểm cần quyết định trước khi tự tạo bean:
+Decisions to make before declaring the bean manually:
 
-1. **Sở hữu:** ai tạo, ai đóng và khi nào đóng session? Nếu Boot quản lý thì để Boot làm trọn vòng đời; nếu Spring config tự tạo thì để context quản lý.
-2. **Cấu hình:** port, DC, keyspace, authentication, TLS, policy/profile/metrics phải nhất quán giữa môi trường.
-3. **Tùy biến:** tạo session có thể làm các cơ chế tự cấu hình của framework thay đổi; các bean template/repository phải tham chiếu đến đúng session.
-4. **Nhiều cluster:** có thể cần nhiều session có tên/qualifier khác nhau, tương ứng nhiều cấu hình và tài nguyên; phải gắn từng template/service đúng session. Không nên tạo session vô danh tại chỗ khi không có mô hình sở hữu rõ ràng.
+1. **Ownership:** who creates, who closes, and when is the session closed? If Boot manages it, let Boot handle the entire lifecycle; if your `@Configuration` creates it, let the Spring context manage it.
+2. **Configuration:** port, DC, keyspace, authentication, TLS, and policies/profiles/metrics must be consistent across environments.
+3. **Customization:** defining a custom session bean may alter framework auto-configuration; template/repository beans must reference the right session.
+4. **Multiple clusters:** you may need multiple named/qualified `CqlSession` beans corresponding to separate configurations and resources; bind each template/service to the right session. Avoid creating anonymous ad-hoc sessions without clear ownership.
 
-### Ứng dụng độc lập, không có Spring
+### Standalone applications without Spring
 
-Chỉ đối với **lệnh CLI, ứng dụng ngắn hạn hoặc mã tự quản lý vòng đời**, có thể dùng `try-with-resources`:
+Only for **CLI tools, short-lived scripts, or code managing its own lifecycle** should you use `try-with-resources`:
 
 ```java
 try (CqlSession session = CqlSession.builder()
@@ -325,33 +325,33 @@ try (CqlSession session = CqlSession.builder()
 }
 ```
 
-`try-with-resources` ở ví dụ này **đóng session khi kết thúc khối**. Nếu đặt khối tương tự vào mỗi HTTP request, các request sẽ liên tục mở/đóng kết nối, làm tăng latency và chi phí driver.
+`try-with-resources` in this example **closes the session at the end of the block**. Putting a similar block inside every HTTP request forces requests to constantly open/close connections, inflating latency and driver overhead.
 
-## 7. Phân biệt session, statement, execution profile và consistency
+## 7. Distinguishing session, statement, execution profile, and consistency
 
-Một **session** có thể thực thi nhiều **statement** đồng thời với các tùy chọn khác nhau. Không nên nhân số session theo số consistency level hoặc số query shape nếu cùng cluster và cùng danh tính kết nối.
+One **session** can execute many **statements** concurrently with different options. Do not multiply sessions for different consistency levels or query shapes when targeting the same cluster and connection identity.
 
-| Yếu tố | Phạm vi áp dụng | Tác dụng |
+| Factor | Scope | Effect |
 | --- | --- | --- |
-| Contact points và local DC | Khởi tạo/cấu hình session | Bootstrap và đặt phạm vi node hợp lệ |
-| Keyspace mặc định | Session/câu lệnh không ghi tên keyspace | Giúp phân giải bảng, không phải cơ chế cách ly tenant |
-| Prepared/bound statement | Từng kiểu truy vấn và lần thực thi | Gắn tham số, routing key, giảm parse/prepare lặp lại |
-| Consistency level | Mặc định profile hoặc override per-statement | Quy định mức xác nhận cần từ replica |
-| Request timeout | Profile/cấu hình thực thi | Giới hạn thời gian chờ; không tự sửa bottleneck |
-| Page size / paging state | Từng statement và chuỗi trang | Giới hạn trang trả về; không phải offset truyền thống |
-| Retry/speculative execution policy | Cấu hình driver/profile | Có thể thử lại request theo chính sách; cần tránh khuếch đại tải |
+| Contact points and local DC | Session initialization/config | Bootstraps and defines the valid node scope |
+| Default keyspace | Session / statements without a keyspace prefix | Resolves table names; not a tenant-isolation mechanism |
+| Prepared/bound statement | Per query shape and execution | Binds parameters, routing key, avoids repeated parsing/preparing |
+| Consistency level | Profile default or per-statement override | Defines acknowledgment quorum required from replicas |
+| Request timeout | Execution profile/config | Caps wait time; does not fix underlying bottlenecks |
+| Page size / paging state | Per statement and page chain | Bounds returned pages; not traditional integer offsets |
+| Retry/speculative execution policy | Driver/profile config | May retry requests per policy; must avoid load amplification |
 
-### Consistency level gắn với mô hình replica
+### Consistency level ties to the replica model
 
-Ví dụ RF = 3 trong một DC, `LOCAL_QUORUM` cần hai replica cục bộ đáp ứng đối với đọc/ghi theo quy tắc consistency. Trong cluster có nhiều DC, số replica cần phản hồi được tính theo **RF ở DC cục bộ**. Consistency level không làm Cassandra tái băm partition key và không làm session tự tách một hot partition.
+For example, with RF = 3 in one DC, `LOCAL_QUORUM` requires two local replicas to respond for reads/writes per consistency rules. In a multi-DC cluster, the required replica count is calculated from **the RF in the local DC**. Consistency level does not make Cassandra re-hash partition keys or split a hot partition.
 
-Đừng giải quyết timeout bằng cách hạ consistency level tùy ý: điều này có thể thay đổi bảo đảm đọc/ghi mà nghiệp vụ đang dựa vào. Khi tối ưu, so sánh cùng topology, RF, consistency, dataset và query shape.
+Do not resolve timeouts by arbitrarily lowering consistency level: doing so can alter the read/write guarantees your business logic relies on. When optimizing, compare under the same topology, RF, consistency, dataset, and query shape.
 
-### Prepared statement và tính an toàn khi dùng chung
+### Prepared statements and safe sharing
 
-`PreparedStatement` nên được tái sử dụng cho câu CQL lặp lại; mỗi thao tác `bind` tạo một `BoundStatement` mang giá trị cụ thể. Không dùng chuỗi nối trực tiếp giá trị người dùng vào CQL nếu có thể bind tham số.
+`PreparedStatement` should be reused for repeated CQL queries; each `bind` call produces a `BoundStatement` carrying concrete values. Never concatenate user input directly into CQL strings when parameters can be bound.
 
-Ví dụ:
+Example:
 
 ```java
 PreparedStatement byCustomer = session.prepare(
@@ -364,33 +364,33 @@ BoundStatement query = byCustomer.bind(customerId, bookingDay)
 ResultSet result = session.execute(query);
 ```
 
-Đặc điểm **đủ partition key** còn hữu ích cho token-aware routing. Nếu câu CQL cần truy vấn theo cột khác hoàn toàn, phải đánh giá thêm bảng được thiết kế theo chiều truy vấn đó, chứ không phụ thuộc vào session hoặc `ALLOW FILTERING` để bù một data model không phù hợp.
+Having the **complete partition key** also enables token-aware routing. If a CQL query needs to filter by entirely different columns, evaluate adding a dedicated table designed for that access path rather than relying on the session or `ALLOW FILTERING` to compensate for an ill-fitting data model.
 
-## 8. Phân trang đúng cách mà không kéo dài vòng đời session
+## 8. Paging properly without extending session creation
 
-Phân trang Cassandra và vòng đời connection là hai vấn đề khác nhau:
+Cassandra paging and connection lifecycle are two separate concerns:
 
-- **Session** sống theo vòng đời ứng dụng.
-- **Paging state** sống theo chuỗi truy vấn phân trang tương ứng, cần dùng đúng câu truy vấn và tham số.
-- **ResultSet/AsyncResultSet** mô tả kết quả một lần thực thi và các trang dữ liệu, không yêu cầu mở session mới cho trang tiếp theo.
+- **Session** lives for the lifetime of the application.
+- **Paging state** lives for the corresponding paginated query sequence and must use the exact same query and parameters.
+- **ResultSet/AsyncResultSet** represents one execution's results and pages, never requiring a new session for the next page.
 
-Với driver đồng bộ, duyệt toàn bộ `ResultSet` có thể tự động tải trang tiếp theo. Với driver bất đồng bộ, cần chủ động lấy trang kế tiếp từ `AsyncResultSet` theo API driver. Tại tầng Spring Data, các API `Slice`/paging hỗ trợ trả về từng phần; hành vi chi tiết tùy phiên bản.
+With the synchronous driver, iterating through the full `ResultSet` can automatically fetch subsequent pages. With the asynchronous driver, fetch the next page explicitly from `AsyncResultSet` via driver APIs. At the Spring Data layer, `Slice`/paging APIs return partial results; exact behavior depends on the version.
 
-Khi xây API “trang tiếp”, nên:
+When building a "next page" API:
 
-1. Giữ cùng câu truy vấn, partition key, sort, tham số và tùy chọn paging tương ứng.
-2. Trả về **opaque paging state** (token trạng thái phân trang do driver cấp) qua một cơ chế an toàn; không tự xem nó như offset số nguyên.
-3. Giới hạn page size, số truy vấn fan-out và lượng dữ liệu được nạp vào bộ nhớ.
-4. Kiểm soát lifetime của paging token, dữ liệu bị thay đổi giữa các lần lấy trang và lỗi khi token không còn phù hợp.
-5. Không đưa session object vào HTTP session và không tạo `CqlSession` mới chỉ để xử lý trang tiếp theo.
+1. Keep the same query, partition key, sort order, parameters, and paging options.
+2. Return the **opaque paging state** (the driver-issued pagination token) through a safe mechanism; do not treat it as an integer offset.
+3. Bound page size, fan-out queries, and data loaded into memory.
+4. Control paging token lifetime, concurrent mutations between page fetches, and errors when a token is no longer valid.
+5. Never store the session object in an HTTP session and never create a new `CqlSession` just to fetch the next page.
 
-Nếu phải đọc nhiều partition (ví dụ lịch sử nhiều ngày), mỗi đường truy vấn có thể có trạng thái phân trang riêng. Ứng dụng cần hợp nhất dữ liệu có trật tự và lưu đủ trạng thái để phục vụ trang sau; một token của driver không tự biến truy vấn nhiều partition thành phân trang global có offset.
+If you must read multiple partitions (e.g., multi-day history), each query path can have its own paging state. The application must merge data in order and persist enough state to serve the next page; a single driver token does not turn a multi-partition query into global offset pagination.
 
-## 9. Bất đồng bộ, reactive và giới hạn đồng thời
+## 9. Asynchronous, reactive, and concurrency limits
 
-`CqlSession.executeAsync(...)` cho phép gửi request không chặn luồng gọi trong thời gian chờ I/O theo cách dùng driver. Spring Data Cassandra cũng có API reactive trong các cấu hình phù hợp. Dù theo mô hình nào, **session vẫn cần được dùng chung** và mỗi request chỉ tạo các statement/công việc cần thiết.
+`CqlSession.executeAsync(...)` allows sending requests without blocking the calling thread while waiting on I/O, depending on driver usage. Spring Data Cassandra also offers reactive APIs in appropriate configurations. Regardless of model, **the session must still be shared** and each request only creates the statements/work it needs.
 
-Ví dụ API bất đồng bộ ở mức driver:
+Driver-level async API example:
 
 ```java
 CompletionStage<AsyncResultSet> stage = session.executeAsync(
@@ -400,40 +400,40 @@ CompletionStage<AsyncResultSet> stage = session.executeAsync(
 
 stage.thenAccept(page -> {
     for (Row row : page.currentPage()) {
-        // Xử lý các hàng có trong trang hiện tại.
+        // Process the rows in the current page.
     }
-    // Nếu cần trang tiếp theo, dùng API fetchNextPage() có kiểm soát.
+    // If the next page is needed, use the fetchNextPage() API in a controlled way.
 });
 ```
 
-Ví dụ giả định đã khai báo `byCustomer` là `PreparedStatement` và import các kiểu liên quan. Không được gọi `session.close()` ngay sau `executeAsync` rồi vẫn kỳ vọng các callback sau đó luôn hoạt động.
+The example assumes `byCustomer` is already declared as a `PreparedStatement` with relevant types imported. Never call `session.close()` immediately after `executeAsync` and still expect downstream callbacks to work.
 
-**Bất đồng bộ không có nghĩa là tài nguyên vô hạn.** Nếu nhận 100.000 request cùng lúc, driver/cluster vẫn chịu giới hạn số request in-flight, số kết nối, CPU, bộ nhớ và khả năng xử lý trên replica. Cần giới hạn concurrency, timeout hợp lý, backpressure và phương án xử lý khi cluster chậm. Retry hàng loạt có thể làm tình trạng quá tải nặng thêm.
+**Asynchronous does not mean infinite resources.** If 100,000 requests arrive at once, the driver/cluster is still constrained by in-flight request limits, connections, CPU, memory, and replica capacity. You must enforce concurrency bounds, reasonable timeouts, backpressure, and graceful degradation when the cluster slows down. Mass retries can worsen overload.
 
-## 10. Dừng ứng dụng an toàn và tránh đóng session quá sớm
+## 10. Shutting down safely and avoiding premature session close
 
-Ví dụ một request đang đọc trang 1 trong khi ứng dụng được yêu cầu shutdown:
+Consider a request reading page 1 when the application receives a shutdown signal:
 
-1. Tầng HTTP/consumer ngừng tiếp nhận công việc mới theo chính sách graceful shutdown của ứng dụng.
-2. Các request đang chạy được phép hoàn tất trong giới hạn thời gian cấu hình; tác vụ vượt thời hạn cần có xử lý lỗi/hủy thích hợp.
-3. Spring context hủy các bean; với session được quản lý, nó gọi đường đóng tài nguyên tương ứng.
-4. Sau khi đóng, mọi yêu cầu `execute` mới trên session cũ đều không hợp lệ.
+1. The HTTP/consumer layer stops accepting new work according to the application's graceful shutdown policy.
+2. In-flight requests are allowed to finish within a configured grace period; tasks exceeding the deadline need proper error/cancellation handling.
+3. The Spring context destroys beans; for the managed session, it invokes the resource closing path.
+4. Once closed, any new `execute` call on the old session is invalid.
 
-Nếu code tự gọi `closeAsync()` trong một công cụ không dùng Spring:
+If standalone non-Spring code calls `closeAsync()` itself:
 
 ```java
 CompletionStage<Void> closing = session.closeAsync();
 closing.toCompletableFuture().join();
 ```
 
-Đợi hoàn thành `closeAsync()` bảo đảm đường đóng của driver đã hoàn thành. Nó **không thay thế** việc phối hợp ngừng request mới hoặc xử lý các thao tác đang chạy ở tầng ứng dụng. Trong bean do Spring quản lý, ưu tiên để lifecycle của context thực hiện việc đóng.
+Waiting for `closeAsync()` ensures the driver's shutdown sequence completes. It **does not replace** coordinating the stop of incoming requests or draining in-flight operations at the application layer. For Spring-managed beans, prefer letting the context lifecycle perform closing.
 
-### Những mẫu code cần tránh
+### Code patterns to avoid
 
-**Sai: tạo session cho mỗi request**
+**Wrong: creating a session per request**
 
 ```java
-// Không áp dụng trong controller/service của Spring:
+// Do not do this inside a Spring controller/service:
 try (CqlSession session = CqlSession.builder()
         .addContactPoint(new InetSocketAddress("127.0.0.1", 9042))
         .withLocalDatacenter("datacenter1")
@@ -442,187 +442,187 @@ try (CqlSession session = CqlSession.builder()
 }
 ```
 
-**Sai: đóng bean dùng chung trong service**
+**Wrong: closing a shared bean inside a service**
 
 ```java
-// Session được Spring inject, các request khác vẫn cần nó:
+// The session is injected by Spring; other requests still need it:
 public void lookup() {
     try {
         session.execute("SELECT release_version FROM system.local");
     } finally {
-        session.close(); // Làm các truy vấn sau của toàn ứng dụng lỗi.
+        session.close(); // Causes subsequent queries across the whole application to fail.
     }
 }
 ```
 
-**Đúng:** tiêm session/template từ Spring, tạo statement theo request, xử lý kết quả, để Spring đóng session khi context dừng.
+**Right:** inject the session/template from Spring, create statements per request, process results, and let Spring close the session when the context stops.
 
-### Điều chỉnh timeout shutdown
+### Tuning shutdown timeouts
 
-Với ứng dụng Spring Boot có graceful shutdown, thời hạn shutdown của các pha Spring lifecycle có thể cấu hình qua `spring.lifecycle.timeout-per-shutdown-phase`. Việc ngừng listener, xử lý request, đóng tài nguyên phải phối hợp với thời gian timeout và giao thức triển khai (container orchestrator, load balancer, consumer) để tránh cắt giữa chừng tác vụ quan trọng.
+In Spring Boot applications with graceful shutdown, the timeout for Spring lifecycle shutdown phases can be configured via `spring.lifecycle.timeout-per-shutdown-phase`. Stopping listeners, finishing requests, and closing resources must coordinate with timeouts and deployment protocols (container orchestrator, load balancer, message consumers) to avoid cutting off critical work mid-flight.
 
-## 11. Session dùng chung vẫn có thể cần nhiều cấu hình
+## 11. Shared sessions may still need multiple configurations
 
-Một ứng dụng có thể truy cập:
+An application may access:
 
-- Cùng cluster nhưng nhiều keyspace.
-- Nhiều cluster độc lập.
-- Nhiều danh tính xác thực hoặc execution profile khác nhau.
+- The same cluster across multiple keyspaces.
+- Multiple independent clusters.
+- Different authentication identities or execution profiles.
 
-**Cùng cluster, cùng cấu hình kết nối:** ưu tiên dùng chung session và định danh bảng bằng `keyspace.table` khi cần truy vấn sang keyspace khác đã được cấp quyền. Hạn chế chạy `USE other_keyspace` trong luồng request của một session dùng chung: đổi keyspace mặc định có thể ảnh hưởng các truy vấn đồng thời vốn giả định một keyspace cố định.
+**Same cluster, same connection settings:** prefer sharing one session and qualifying tables as `keyspace.table` when querying another authorized keyspace. Avoid running `USE other_keyspace` inside request flows on a shared session: mutating the default keyspace can break concurrent queries assuming a fixed keyspace.
 
-**Nhiều cluster hoặc đặc quyền kết nối riêng biệt:** có thể cần nhiều `CqlSession` bean có tên rõ ràng và `@Qualifier` cho từng consumer. Khi đó mỗi session có tài nguyên, cấu hình và vòng đời đóng riêng; cần đo mức tiêu thụ và không tạo trùng lặp không cần thiết.
+**Multiple clusters or distinct connection privileges:** you may need multiple clearly named `CqlSession` beans with `@Qualifier` for each consumer. Each session then has its own resources, config, and close lifecycle; measure resource consumption and avoid unnecessary duplication.
 
-**Nhiều workload với timeout/consistency khác nhau trên cùng cluster:** trước khi mở session mới, cân nhắc execution profile hoặc per-statement override của driver. Một session có thể phục vụ nhiều query shape an toàn nếu đã có giới hạn tải phù hợp.
+**Multiple workloads with different timeouts/consistency on the same cluster:** before opening another session, consider driver execution profiles or per-statement overrides. One session can safely serve multiple query shapes when appropriate load limits are in place.
 
-## 12. Xử lý lỗi cấu hình và lỗi vận hành
+## 12. Handling configuration and operational errors
 
-Không phải mọi lỗi request đều nghĩa là session “bị hỏng”. Phân loại đúng sẽ tránh hành động mở session mới liên tục gây thêm tải.
+Not every request error means the session is "broken." Proper classification prevents repeatedly opening new sessions and worsening load.
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to check | Resolution direction |
 | --- | --- | --- |
-| Startup không kết nối được bất kỳ node nào | Contact points, DNS, mạng, cổng CQL, TLS, authentication | Kiểm tra kết nối từ **môi trường chạy app**, log driver và cấu hình cluster |
-| Driver không tìm thấy node phù hợp trong local DC | `local-datacenter` sai tên hoặc metadata topology/driver config không khớp | So sánh tên DC cluster công bố với cấu hình ứng dụng |
-| Lỗi keyspace không tồn tại | `keyspace-name` sai hoặc migration chạy sau lúc session được tạo | Chuẩn bị keyspace/schema trước khi khởi động service phụ thuộc |
-| Lỗi quyền truy cập | Account không có quyền trên keyspace/table | Cấp quyền tối thiểu cần dùng, kiểm tra identity đang hoạt động |
-| Query timeout khi cao điểm | Hot partition, replica chậm, I/O/CPU, request in-flight, truy vấn quét rộng | Đo p95/p99, retry, metrics driver và cluster; tối ưu truy vấn/tải |
-| Exception vì session đã đóng | Bean dùng chung bị đóng trong service/test hoặc context đã shutdown | Chuyển trách nhiệm đóng về đúng owner; kiểm tra vòng đời job |
-| Số thread/socket tăng theo số request | Code tạo `CqlSession` mới cho mỗi request hoặc không đóng session tự quản lý | Dùng singleton bean theo context, rà soát session ownership |
-| Client không thấy dữ liệu mới như kỳ vọng | Consistency, replica, TTL/tombstone, timestamp, schema/query | Điều tra ở mô hình dữ liệu và consistency, không tự rebuild session |
-| Quá nhiều retry/tải tăng khi node lỗi | Retry policy, timeout, số request đồng thời, topology | Giới hạn retry/backoff, backpressure và cảnh báo; tránh vòng lặp vô hạn |
+| Startup fails to connect to any node | Contact points, DNS, network, CQL port, TLS, authentication | Check connectivity from **the app runtime**, driver logs, and cluster config |
+| Driver finds no matching nodes in local DC | Wrong `local-datacenter` name or topology/driver config mismatch | Compare cluster-published DC name against app config |
+| Keyspace does not exist error | Wrong `keyspace-name` or migrations ran after session creation | Provision keyspace/schema before starting dependent services |
+| Access denied error | Account lacks privileges on keyspace/table | Grant least-privilege permissions and verify active identity |
+| Query timeouts during peak traffic | Hot partition, slow replica, I/O/CPU, in-flight saturation, wide scan | Measure p95/p99, retries, driver/cluster metrics; optimize queries/load |
+| Exception because session is closed | Shared bean closed in service/test or context already shut down | Return close responsibility to owner; check job lifecycle |
+| Threads/sockets grow with request count | Code creates a new `CqlSession` per request or leaks self-managed sessions | Use a context singleton bean and audit session ownership |
+| Clients do not see expected recent data | Consistency, replicas, TTL/tombstones, timestamps, schema/query | Investigate data model and consistency instead of rebuilding the session |
+| Excessive retries/load spike during node failure | Retry policy, timeouts, concurrent request volume, topology | Bound retries/backoff, apply backpressure and alerts; avoid infinite loops |
 
-**Một cách điều tra có thứ tự:**
+**An ordered diagnostic approach:**
 
-1. Xác nhận ứng dụng dùng **đúng một nhóm session mong đợi**, không sinh session khi nhận request.
-2. Kiểm tra connection/bootstrap errors, local DC, keyspace và authentication.
-3. Lấy số liệu latency, timeout, retry, throughput trên phía ứng dụng/driver.
-4. So với tình trạng node/replica, partition key, compaction, kích thước partition và truy vấn thực tế.
-5. Thay đổi **một biến một lần** (timeout, concurrency, query shape, tải) và đo lại dưới dataset đại diện.
+1. Confirm the application uses **only the expected set of sessions**, never spawning sessions on incoming requests.
+2. Check connection/bootstrap errors, local DC, keyspace, and authentication.
+3. Gather latency, timeout, retry, and throughput metrics on the app/driver side.
+4. Correlate with node/replica health, partition keys, compaction, partition sizes, and actual queries.
+5. Change **one variable at a time** (timeout, concurrency, query shape, load) and re-measure on a representative dataset.
 
-Không nên sửa mọi timeout/retry bằng cách tăng giá trị rất lớn: điều đó có thể giữ nhiều request chờ, làm tiêu thụ bộ nhớ và che khuất nguyên nhân chậm ở cluster.
+Do not fix every timeout/retry by setting huge values: doing so holds many requests in memory and masks the root cause of cluster slowness.
 
-## 13. Quan sát sức khỏe kết nối và truy vấn
+## 13. Observing connection and query health
 
-Một ứng dụng đã tạo session thành công lúc startup vẫn có thể mất kết nối với node hoặc bị suy giảm độ trễ trong quá trình chạy. Vì thế cần phân biệt:
+An application that built its session successfully at startup can still lose node connections or suffer latency degradation during runtime. Therefore distinguish:
 
-- **Liveness:** process và các thành phần nội bộ còn hoạt động.
-- **Readiness:** service có đủ điều kiện để nhận traffic phụ thuộc Cassandra.
-- **Hiệu năng đường truy vấn:** p95/p99 và error rate khi truy vấn dataset thực tế.
+- **Liveness:** the process and internal components are still alive.
+- **Readiness:** the service meets the conditions to receive Cassandra-dependent traffic.
+- **Query path performance:** p95/p99 latency and error rates when querying real datasets.
 
-Spring Boot Actuator có thể cung cấp health integration với Cassandra nếu dependency và cấu hình tương ứng có mặt. Kiểm tra hành vi cụ thể theo phiên bản Boot, không mặc định mọi health probe đều kiểm tra đầy đủ tất cả query shape hoặc replica. Đừng chạy truy vấn nặng mỗi giây chỉ để báo health.
+Spring Boot Actuator can provide Cassandra health integration when the corresponding dependencies and configuration are present. Verify specific behavior for your Boot version rather than assuming every health probe tests all query shapes or replicas. Never run heavy queries every second just to report health.
 
-Các nhóm metric nên theo dõi:
+Metric groups to monitor:
 
-| Nhóm | Ví dụ thông tin cần thu |
+| Group | Example metrics to collect |
 | --- | --- |
-| Kết nối/driver | Node up/down, pool và số request in-flight, lỗi transport/auth/TLS |
-| Request | Throughput, p50/p95/p99 latency, timeout, lỗi, retry |
-| Topology | Local DC, contact points, RF, consistency level, route của request |
-| Data model | Partition hot, kích thước partition, số tombstone phải đọc |
-| Cluster | CPU, I/O, disk, compaction backlog, tình trạng replica |
-| Vòng đời app | Thời gian tạo session, readiness sau startup, thời gian shutdown và lỗi sau đóng |
+| Connection/driver | Nodes up/down, pool and in-flight requests, transport/auth/TLS errors |
+| Request | Throughput, p50/p95/p99 latency, timeouts, errors, retries |
+| Topology | Local DC, contact points, RF, consistency level, request routing |
+| Data model | Hot partitions, partition size, number of tombstones read |
+| Cluster | CPU, I/O, disk, compaction backlog, replica health |
+| App lifecycle | Session build duration, post-startup readiness, shutdown duration, post-close errors |
 
-Một số metric cần bật riêng ở driver, Spring/Micrometer hoặc tầng giám sát phù hợp; đừng giả định tất cả tự động được xuất ngay khi thêm starter. Để kiểm tra trạng thái cluster ở môi trường quản trị có thể dùng `nodetool status` và các chỉ số Cassandra phù hợp; chúng không thay thế latency ở tầng ứng dụng.
+Some metrics must be explicitly enabled in the driver, Spring/Micrometer, or monitoring layer; do not assume all metrics are exported automatically simply by adding the starter. For cluster health in administrative workflows, use `nodetool status` and Cassandra metrics; they do not replace application-level latency measurements.
 
-### Bài kiểm tra kết nối tối thiểu
+### Minimal connection check
 
-Trong môi trường học tập, sau khi chuẩn bị keyspace và khởi động ứng dụng, một truy vấn nhẹ có thể xác nhận session thực thi được CQL:
+In a learning environment, after preparing the keyspace and starting the application, a lightweight query can confirm the session executes CQL:
 
 ```sql
 SELECT release_version FROM system.local;
 ```
 
-Truy vấn thành công cho thấy **ít nhất một đường CQL hợp lệ tại thời điểm kiểm tra**. Nó không chứng minh mọi node khỏe, mọi replica đồng bộ, schema nghiệp vụ đã đúng hay p99 dưới tải đạt mục tiêu. Tiếp theo phải thử một query thật **đủ partition key** qua repository/template và kiểm tra kết quả trả về.
+A successful query shows **at least one valid CQL path at the time of the check**. It does not prove every node is healthy, all replicas are in sync, the business schema is right, or p99 under load meets targets. Next, test a real query **with a full partition key** via a repository/template and inspect the returned result.
 
-## 14. Tình huống vận hành: một API chậm sau khi tăng số người dùng
+## 14. Operational scenario: an API slows down after user growth
 
-Một API `GET /customers/{id}/bookings?day=...` có p99 tăng từ 80 ms lên 900 ms trong giờ cao điểm. Nhóm phát triển dự định khởi tạo `CqlSession` mới cho từng request để “mỗi request có kết nối riêng”.
+An API `GET /customers/{id}/bookings?day=...` sees p99 rise from 80 ms to 900 ms during peak hours. The development team plans to create a new `CqlSession` per request so "each request gets its own connection."
 
-Hành động đó thường khiến sự cố nặng hơn:
+That change usually worsens the incident:
 
-1. Từng request phải chờ khởi tạo session và metadata, làm tăng latency.
-2. Driver tạo thêm kết nối và tài nguyên I/O; tổng tải lên cluster và máy ứng dụng tăng.
-3. Các session mới không thay đổi partition key hoặc tập replica của một hot partition.
-4. Nếu resource không được đóng đúng, lỗi socket/thread còn tích lũy theo thời gian.
+1. Every request pays session and metadata initialization overhead, raising latency.
+2. The driver opens additional connections and I/O resources; total load on both cluster and app hosts rises.
+3. New sessions do not change the partition key or replica set of a hot partition.
+4. If resources are not closed cleanly, socket/thread leaks accumulate over time.
 
-Quy trình hợp lý là:
+A sound workflow is:
 
-- Xác nhận Spring đang dùng **một session bean dùng chung** và không tự đóng trong request.
-- Đo QPS theo khách/ngày, p99 theo query shape và số request đồng thời.
-- Kiểm tra kích thước partition `(customer_id, booking_day)`, clustering order, các lần cập nhật/xóa/tombstone.
-- Xác minh driver có đủ routing key, đang dùng local DC/consistency đúng và không retry quá mức.
-- So sánh metrics của node/replica nóng với các node khác; kiểm tra có cần bucket theo giờ hoặc shard có kiểm soát không.
-- Chỉ chỉnh timeout/pool/concurrency dựa trên phép đo, có giới hạn và tải thử đại diện.
+- Confirm Spring is using **one shared session bean** and never closing it inside requests.
+- Measure QPS per customer/day, p99 per query shape, and concurrent requests.
+- Inspect the size of partition `(customer_id, booking_day)`, clustering order, and updates/deletes/tombstones.
+- Verify the driver has the full routing key, uses the right local DC/consistency, and is not retrying excessively.
+- Compare metrics of hot nodes/replicas against other nodes; check whether hourly bucketing or controlled sharding is needed.
+- Tune timeouts/pools/concurrency only based on measurements, with bounds and representative load tests.
 
-Như vậy **vòng đời session ổn định** giúp giảm chi phí kết nối, còn **thiết kế dữ liệu và truy vấn** xử lý nguyên nhân tiềm ẩn của hot partition.
+Thus **a stable session lifecycle** minimizes connection overhead, while **data and query design** address the underlying cause of hot partitions.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-| Nhận định | Giải thích đúng |
+| Claim | Accurate explanation |
 | --- | --- |
-| “Mỗi truy vấn phải mở `CqlSession` mới.” | Session dùng chung, statement tạo theo truy vấn. |
-| “`CqlSession` là một socket TCP.” | Session là đối tượng logic, driver có thể quản lý nhiều kết nối tới nhiều node. |
-| “Contact point nhận mọi request.” | Contact point dùng bootstrap; routing dựa trên topology, chính sách và khả năng xác định partition. |
-| “`CassandraTemplate` và repository mỗi cái cần session riêng.” | Chúng dùng chung infrastructure nếu cấu hình chung một Spring context. |
-| “Có `try-with-resources` ở service thì luôn an toàn.” | Chỉ đúng khi service tự sở hữu session; đóng bean được inject làm hỏng consumer khác. |
-| “Session càng nhiều thì hot partition càng phân tán.” | Cùng partition key vẫn map vào tập replica tương ứng. |
-| “Tăng page size nghĩa là phân trang theo offset.” | Page size và paging state của Cassandra không phải OFFSET. |
-| “Hạ consistency level sửa được mọi timeout.” | Có thể thay đổi bảo đảm nhất quán và không sửa nguyên nhân mất cân bằng/đọc quá nhiều. |
-| “Health query thành công nghĩa là cluster luôn khỏe.” | Chỉ cho thấy một đường truy vấn chạy được tại thời điểm đo. |
-| “Spring tự động đóng mọi session mình tạo thủ công.” | Chỉ những tài nguyên thuộc vòng đời container và được cấu hình lifecycle phù hợp mới được Spring đóng. |
+| "Every query must open a new `CqlSession`." | Sessions are shared; statements are created per query. |
+| "`CqlSession` is a single TCP socket." | A session is a logical object; the driver may manage multiple connections across multiple nodes. |
+| "Contact points receive every request." | Contact points bootstrap discovery; routing relies on topology, policies, and partition derivation. |
+| "`CassandraTemplate` and repositories each need their own session." | They share the same infrastructure when configured in one Spring context. |
+| "Using `try-with-resources` in a service is always safe." | Only true when the service owns the session; closing an injected bean breaks other consumers. |
+| "More sessions spread out a hot partition." | The same partition key still maps to the same replica set. |
+| "Increasing page size means offset pagination." | Cassandra page size and paging state are not OFFSET. |
+| "Lowering consistency level fixes all timeouts." | It can weaken consistency guarantees without fixing imbalance or excessive reads. |
+| "A passing health query means the cluster is always healthy." | It only proves one query path worked at the moment of measurement. |
+| "Spring automatically closes every session I create manually." | Only resources participating in the container lifecycle with proper lifecycle config are closed by Spring. |
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Câu 1.** Một service khởi tạo `CqlSession` trong mỗi phương thức `findById` rồi đóng bằng `finally`. Khi QPS tăng, hậu quả có thể là gì?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Mỗi request phải trả chi phí khởi tạo/đóng kết nối, driver metadata và tài nguyên I/O. Lượng socket/thread và công việc bootstrap tăng theo tải, trong khi các partition vẫn giữ nguyên cách phân phối. Tạo một session bean dùng chung trong Spring sẽ phù hợp hơn.
-</details>
-
-**Câu 2.** Vì sao không nên gọi `close()` lên session được inject khi một truy vấn gặp timeout?
+**Question 1.** A service creates a `CqlSession` inside every `findById` call and closes it in `finally`. As QPS grows, what are the likely consequences?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer hint</summary>
 
-Timeout của một request không có nghĩa session dùng chung đã hết hiệu lực. Đóng session làm mọi request khác và những lần gọi sau thất bại. Cần điều tra nguyên nhân timeout, xử lý lỗi ở tầng statement và để Spring quản lý session theo vòng đời context.
+Every request pays the cost of opening/closing connections, fetching driver metadata, and allocating I/O resources. Socket/thread counts and bootstrap traffic scale with load, while partitions remain distributed identically. Using one shared Spring session bean is much more appropriate.
 </details>
 
-**Câu 3.** Truy vấn bằng `CassandraTemplate` bị chậm dù driver đã bật token-aware routing. Cần xem gì trước khi mở thêm session?
+**Question 2.** Why should you not call `close()` on an injected session when a single query times out?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer hint</summary>
 
-Kiểm tra truy vấn có đủ partition key không, kích thước/hotness của partition, mức fan-out, tombstone, QPS, consistency và tình trạng replica. Token-aware routing giảm bước điều phối khi có routing key, nhưng không sửa được mô hình truy vấn hoặc hot partition.
+A single request timing out does not mean the shared session is invalid. Closing the session breaks all concurrent and future queries. Investigate the cause of the timeout, handle errors at the statement layer, and let Spring manage the session across the context lifecycle.
 </details>
 
-**Câu 4.** `setPageSize(50)` và `LIMIT 50` có khác nhau không?
+**Question 3.** A query via `CassandraTemplate` is slow even though the driver has token-aware routing enabled. What should you inspect before opening additional sessions?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer hint</summary>
 
-Có. `LIMIT 50` giới hạn tổng số hàng có thể được trả về theo câu CQL; `setPageSize(50)` điều khiển số dòng mỗi trang fetch của driver. Một truy vấn không có LIMIT nhưng page size 50 có thể tiếp tục lấy các trang sau, nên phải quản lý paging.
+Check whether the query provides the full partition key, partition size/hotness, fan-out, tombstones, QPS, consistency level, and replica health. Token-aware routing eliminates coordinator hops when a routing key is available, but cannot fix a flawed query model or hot partition.
 </details>
 
-**Câu 5.** Khi dùng nhiều keyspace trên cùng cluster, có nên chạy `USE keyspace` trước mỗi truy vấn trên một session dùng chung?
+**Question 4.** Are `setPageSize(50)` and `LIMIT 50` different?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer hint</summary>
 
-Không nên vì session có thể được sử dụng đồng thời và keyspace mặc định không phải trạng thái an toàn để thay đổi tùy tiện theo request. Ưu tiên dùng tên bảng có keyspace hoặc cấu hình hạ tầng/session riêng khi thật sự cần quyền/tách biệt kết nối.
+Yes. `LIMIT 50` caps the total number of rows the CQL query can return; `setPageSize(50)` controls how many rows the driver fetches per page. A query without LIMIT and page size 50 can keep fetching additional pages, so paging must still be managed.
 </details>
 
-## 17. Ghi nhớ khi làm việc với Spring Data Cassandra
+**Question 5.** When working with multiple keyspaces on the same cluster, should you run `USE keyspace` before each query on a shared session?
 
-- **`CqlSession` là tài nguyên cấp ứng dụng/cluster**, được thiết kế cho nhiều request và nhiều luồng; để Spring quản lý việc tạo và đóng khi có thể.
-- **Statement là tài nguyên cấp truy vấn**; `PreparedStatement` có thể dùng lại, `BoundStatement` chứa giá trị và tùy chọn cho lần thực thi cụ thể.
-- Khai báo contact points, local datacenter, keyspace, authentication và TLS đúng với môi trường; chuẩn bị keyspace/schema trước khi phục vụ request.
-- Repository, `CassandraTemplate` và CQL trực tiếp có thể cùng dựa trên một session, nhưng **partition key, consistency và paging** phải được thiết kế đúng ngay từ đầu.
-- Phân biệt lỗi connection/bootstrap với lỗi truy vấn, replica hoặc dữ liệu; mở thêm session hiếm khi là cách chữa hiệu năng.
-- Khi shutdown, **owner tạo session cũng là owner đóng session**. Với bean Spring được quản lý, để lifecycle của container đảm trách.
+<details>
+<summary>Answer hint</summary>
 
-### Tài liệu tham khảo
+No, because the session may be used concurrently and the default keyspace is not safe state to mutate per request. Prefer keyspace-qualified table names or separate session/infrastructure configuration when distinct permissions or isolation are genuinely required.
+</details>
+
+## 17. Key takeaways when working with Spring Data Cassandra
+
+- **`CqlSession` is an application/cluster-level resource**, designed for many requests and many threads; let Spring manage its creation and closing whenever possible.
+- **Statements are query-level resources**; `PreparedStatement` can be reused, while `BoundStatement` holds parameters and options for a specific execution.
+- Configure contact points, local datacenter, keyspace, authentication, and TLS accurately for the environment; prepare the keyspace/schema before serving requests.
+- Repositories, `CassandraTemplate`, and direct CQL can share one session, but **partition keys, consistency, and paging** must be designed properly from the start.
+- Separate connection/bootstrap errors from query, replica, or data issues; opening more sessions is rarely a fix for performance.
+- At shutdown, **the owner that created the session is also the owner that closes it**. For Spring-managed beans, let the container lifecycle handle it.
+
+### References
 
 - [Apache Cassandra Java Driver – Core driver manual](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/)
 - [Apache Cassandra Java Driver – Connection pooling](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/pooling/)

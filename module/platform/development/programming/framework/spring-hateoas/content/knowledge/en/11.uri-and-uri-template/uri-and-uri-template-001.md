@@ -1,14 +1,14 @@
-# URI trong hypermedia
+# URIs in Hypermedia
 
-Trong một API hypermedia, URI là địa chỉ định danh tài nguyên mà client có thể điều hướng tới thông qua các liên kết do server công bố. Client thường chỉ cần biết điểm vào ban đầu, sau đó đọc `href` từ những relation như `self`, `orders`, `next` hoặc `customer` để khám phá bước tiếp theo. Cách thiết kế này giảm sự phụ thuộc của client vào cấu trúc đường dẫn nội bộ của server.
+In a hypermedia API, a URI is the identifier address of a resource that a client can navigate to through links published by the server. Typically, the client only needs to know the initial entry point, then reads `href` from relations such as `self`, `orders`, `next`, or `customer` to discover the next step. This design reduces the client's coupling to the server's internal path structure.
 
-Spring HATEOAS hỗ trợ tạo URI từ mapping của Spring MVC, biểu diễn liên kết bằng `Link` và công bố URI template khi client cần cung cấp tham số. Để sử dụng đúng, cần hiểu cấu trúc URI, sự khác nhau giữa URI cụ thể và URI template, cách mã hóa tham số và cách giữ liên kết ổn định khi API thay đổi.
+Spring HATEOAS supports generating URIs from Spring MVC mappings, representing links with `Link`, and publishing URI templates when the client needs to supply parameters. To use it properly, you need to understand URI structure, the difference between a concrete URI and a URI template, how parameter encoding works, and how to keep links stable as the API evolves.
 
-## 1. URI có vai trò gì trong hypermedia?
+## 1. What Role Does a URI Play in Hypermedia?
 
-URI (Uniform Resource Identifier) là chuỗi định danh một tài nguyên. Trong hypermedia, URI thường được đặt trong thuộc tính `href` của một liên kết. Client đọc relation để hiểu ý nghĩa liên kết, rồi dùng URI đích để truy cập tài nguyên hoặc thực hiện bước tiếp theo theo hợp đồng API.
+A URI (Uniform Resource Identifier) is a string that identifies a resource. In hypermedia, the URI is typically placed in the `href` attribute of a link. The client reads the relation to understand the meaning of the link, and then uses the target URI to access the resource or perform the next step according to the API contract.
 
-Ví dụ một representation đơn hàng:
+Example of an order representation:
 
 ```json
 {
@@ -28,18 +28,18 @@ Ví dụ một representation đơn hàng:
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `href` trong relation `self` định danh URI của chính đơn hàng.
-- `customer` dẫn tới tài nguyên khách hàng liên quan.
-- `cancel` chỉ ra một đường dẫn gắn với khả năng hủy đơn.
-- Relation cho client biết ý nghĩa của link; URI cho biết đích mà client có thể truy cập.
+- `href` in the `self` relation identifies the URI of the order itself.
+- `customer` leads to the related customer resource.
+- `cancel` points to a path associated with the ability to cancel the order.
+- The relation tells the client the meaning of the link; the URI tells the client the target it can access.
 
-URI không tự mô tả toàn bộ cách gọi endpoint. Client vẫn cần hợp đồng về HTTP method, request body, media type, quyền truy cập và lỗi có thể xảy ra. Một liên kết `cancel` trong HAL cơ bản chẳng hạn không tự nói rằng client phải gửi `POST` với body nào.
+A URI does not by itself describe the entire way to call an endpoint. The client still needs a contract for the HTTP method, request body, media type, access permissions, and possible errors. A `cancel` link in basic HAL, for example, does not by itself state that the client must send a `POST` or what body to send.
 
-## 2. Cấu trúc của một URI
+## 2. Structure of a URI
 
-Một URI tuyệt đối có thể gồm scheme, authority, path, query và fragment:
+An absolute URI can consist of a scheme, authority, path, query, and fragment:
 
 ```text
 https://api.example.com:8443/orders/42?expand=items#details
@@ -47,37 +47,37 @@ https://api.example.com:8443/orders/42?expand=items#details
 scheme       authority          path       query       fragment
 ```
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Scheme | Cách xác định cơ chế truy cập. | `https` |
-| Authority | Host và có thể có port hoặc thông tin authority khác. | `api.example.com:8443` |
-| Path | Đường dẫn tới tài nguyên. | `/orders/42` |
-| Query | Tham số bổ sung cho truy vấn hoặc biểu diễn. | `?status=PENDING&page=0` |
-| Fragment | Phần định vị trong biểu diễn hoặc tài liệu. | `#details` |
+| Scheme | Identifies the access mechanism. | `https` |
+| Authority | Host and optionally port or other authority information. | `api.example.com:8443` |
+| Path | Path to the resource. | `/orders/42` |
+| Query | Additional parameters for querying or representation. | `?status=PENDING&page=0` |
+| Fragment | Locates a section within a representation or document. | `#details` |
 
-Trong HTTP API, server nhận scheme, authority, path và query theo request target hoặc thông tin request tương ứng. Fragment thường được xử lý ở phía client và không được gửi trong HTTP request tới server. Vì vậy, không nên dùng fragment làm tham số mà server cần đọc để xử lý request.
+In an HTTP API, the server receives the scheme, authority, path, and query via the request target or corresponding request information. The fragment is normally handled on the client side and is not sent in the HTTP request to the server. Therefore, you should not use a fragment as a parameter that the server needs to read to process the request.
 
-## 3. Phân biệt URI và URL
+## 3. Distinguishing Between URI and URL
 
-URL (Uniform Resource Locator) là một dạng URI có thông tin định vị tài nguyên. Trong trao đổi REST API, mọi URL đều là URI, nhưng không phải mọi URI đều là URL theo nghĩa hẹp. Trong giao tiếp hằng ngày, hai thuật ngữ đôi khi được dùng thay thế nhau; khi thiết kế API, có thể dùng từ URI để nói về định danh được đặt trong `href`.
+A URL (Uniform Resource Locator) is a form of URI that includes resource location information. In REST API discussions, every URL is a URI, but not every URI is a URL in the strict sense. In everyday communication, the two terms are sometimes used interchangeably; when designing APIs, you can use the term URI to refer to the identifier placed in `href`.
 
-Ví dụ:
+Examples:
 
-- `https://api.example.com/orders/42` là URI tuyệt đối và cũng là URL.
-- `/orders/42` là URI reference dạng đường dẫn tuyệt đối, chưa chứa scheme và authority.
-- `urn:isbn:9780132350884` là URI dạng URN, dùng để định danh theo namespace chứ không chỉ vị trí HTTP.
+- `https://api.example.com/orders/42` is an absolute URI and also a URL.
+- `/orders/42` is a URI reference in absolute-path form, without a scheme or authority.
+- `urn:isbn:9780132350884` is a URN-form URI, used to identify by namespace rather than only an HTTP location.
 
-Với Spring HATEOAS, điều quan trọng là URI hoặc URI reference trong `Link` phải có ý nghĩa rõ ràng và có thể được client giải quyết trong ngữ cảnh API. Không cần buộc mọi link phải chứa host nếu hợp đồng cho phép dùng URI tương đối.
+With Spring HATEOAS, what matters is that the URI or URI reference in `Link` has a clear meaning and can be resolved by the client within the API context. You do not need to force every link to include the host if the contract allows relative URIs.
 
-## 4. URI tuyệt đối và URI tương đối
+## 4. Absolute URIs vs. Relative URIs
 
-URI tuyệt đối chứa scheme và authority, ví dụ:
+An absolute URI contains a scheme and authority, for example:
 
 ```text
 https://api.example.com/orders/42
 ```
 
-URI reference tương đối có thể là:
+A relative URI reference can be:
 
 ```text
 /orders/42
@@ -85,17 +85,17 @@ orders/42
 ../customers/7
 ```
 
-Client giải quyết URI reference tương đối dựa trên URI cơ sở của tài liệu chứa liên kết theo quy tắc phân giải URI. Ví dụ `/orders/42` là đường dẫn bắt đầu từ root của authority hiện tại; `orders/42` được giải quyết tương đối theo path hiện tại và có thể cho kết quả khác.
+The client resolves a relative URI reference against the base URI of the document containing the link according to URI resolution rules. For example, `/orders/42` is a path starting from the root of the current authority; `orders/42` is resolved relative to the current path and may yield a different result.
 
-URI tuyệt đối hữu ích khi cần công bố đích rõ ràng giữa nhiều host hoặc dịch vụ. URI tương đối có thể giúp representation dùng được ở nhiều host, môi trường hoặc context path. Tuy nhiên, client và server cần thống nhất cách giải quyết URI reference.
+Absolute URIs are useful when you need to publish an explicit target across multiple hosts or services. Relative URIs can allow a representation to work across multiple hosts, environments, or context paths. However, the client and server must agree on how URI references are resolved.
 
-Khi tạo link trong Spring MVC, `WebMvcLinkBuilder` thường sử dụng thông tin mapping và request hiện tại để dựng URI. Nếu ứng dụng chạy sau reverse proxy, ingress hoặc load balancer, hãy kiểm tra cấu hình forwarded headers để link được tạo ra phản ánh địa chỉ công khai mà client truy cập. Tránh công bố hostname nội bộ hoặc port chỉ tồn tại trong mạng triển khai.
+When building links in Spring MVC, `WebMvcLinkBuilder` normally uses the controller mapping and current request information to construct the URI. If the application runs behind a reverse proxy, ingress, or load balancer, check your forwarded headers configuration so that generated links reflect the public address accessed by clients. Avoid exposing internal hostnames or ports that only exist within the deployment network.
 
-## 5. Tạo URI từ mapping controller bằng Spring HATEOAS
+## 5. Creating URIs from Controller Mappings with Spring HATEOAS
 
-Trong Spring MVC, cách phổ biến để tạo URI là dùng `WebMvcLinkBuilder` cùng `linkTo(...)` và `methodOn(...)`. Cách này gắn liên kết với mapping của controller, giúp giảm lỗi khi đường dẫn thay đổi.
+In Spring MVC, the common way to build URIs is to use `WebMvcLinkBuilder` with `linkTo(...)` and `methodOn(...)`. This ties the link to the controller mapping, reducing errors when paths change.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 @RestController
@@ -104,39 +104,39 @@ class OrderController {
 
     @GetMapping("/{id}")
     EntityModel<OrderView> one(@PathVariable UUID id) {
-        // Tải đơn hàng và tạo representation.
+        // Load the order and build the representation.
     }
 
     @PostMapping("/{id}/cancel")
     ResponseEntity<Void> cancel(@PathVariable UUID id) {
-        // Thực hiện quy tắc hủy đơn.
+        // Execute the order cancellation rules.
     }
 }
 ```
 
-Tạo link `self` tới method đọc đơn hàng:
+Creating a `self` link to the method that reads an order:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(orderId))
         .withSelfRel();
 ```
 
-Tạo link cho thao tác hủy:
+Creating a link for the cancel action:
 
 ```java
 Link cancel = linkTo(methodOn(OrderController.class).cancel(orderId))
         .withRel("cancel");
 ```
 
-`methodOn` tạo tham chiếu để Spring HATEOAS phân tích mapping và tham số. Nó không gọi method controller để thực thi nghiệp vụ. Khi `@RequestMapping` hoặc `@PathVariable` thay đổi, link được dựng dựa trên mapping mới.
+`methodOn` creates a proxy reference so Spring HATEOAS can inspect the mapping and parameters. It does not invoke the controller method to execute business logic. When `@RequestMapping` or `@PathVariable` changes, the link is built based on the new mapping.
 
-Các ví dụ giả định `orderId` đã có và controller được cấu hình trong Spring MVC. Nếu ứng dụng dùng WebFlux, hãy dùng cơ chế link builder phù hợp với stack WebFlux thay vì `WebMvcLinkBuilder`.
+The examples assume `orderId` is already available and the controller is configured in Spring MVC. If the application uses WebFlux, use the link builder mechanism suited to the WebFlux stack instead of `WebMvcLinkBuilder`.
 
-## 6. Tạo URI có query parameter
+## 6. Creating URIs with Query Parameters
 
-Query parameter thường dùng cho tìm kiếm, lọc, sắp xếp và phân trang. Khi biết giá trị cụ thể ở server, có thể truyền tham số qua mapping controller hoặc dùng `UriComponentsBuilder` để tạo URI có mã hóa phù hợp.
+Query parameters are commonly used for searching, filtering, sorting, and pagination. When concrete values are known on the server, you can pass parameters through a controller mapping or use `UriComponentsBuilder` to build a properly encoded URI.
 
-Ví dụ tạo URI tìm kiếm đơn hàng:
+Example of building an order search URI:
 
 ```java
 URI searchUri = UriComponentsBuilder.fromPath("/orders")
@@ -148,21 +148,21 @@ URI searchUri = UriComponentsBuilder.fromPath("/orders")
         .toUri();
 ```
 
-Kết quả tương đương một URI có path `/orders` và query gồm `status`, `page`, `size`. Có thể gắn URI này vào link:
+The result corresponds to a URI with path `/orders` and query parameters `status`, `page`, and `size`. You can attach this URI to a link:
 
 ```java
 Link search = Link.of(searchUri.toString(), "search");
 ```
 
-Khi có thể, nên tạo link dựa trên mapping controller để tránh lặp lại tên path hoặc query parameter trong nhiều nơi. `UriComponentsBuilder` hữu ích khi cần xây dựng URI động từ dữ liệu hoặc tham số mà mapping không biểu diễn thuận tiện.
+When possible, build links from controller mappings to avoid duplicating path or query parameter names in multiple places. `UriComponentsBuilder` is useful when you need to construct a dynamic URI from data or parameters that a mapping does not conveniently express.
 
-Không nên nối chuỗi trực tiếp để tạo query string, ví dụ `"/orders?status=" + status`, vì giá trị có ký tự đặc biệt có thể làm URI sai hoặc thay đổi ý nghĩa. Hãy dùng API dựng URI và mã hóa tham số. Đồng thời, không đưa mật khẩu, token bí mật hoặc dữ liệu nhạy cảm vào query string vì URI thường được ghi trong log, lịch sử trình duyệt và hệ thống trung gian.
+Do not concatenate strings directly to build a query string, such as `"/orders?status=" + status`, because values containing special characters can break the URI or alter its meaning. Use the URI builder API and encode parameters. Also, never put passwords, secret tokens, or sensitive data into the query string, because URIs are often recorded in logs, browser history, and intermediary systems.
 
-## 7. URI template là gì?
+## 7. What Is a URI Template?
 
-URI cụ thể chỉ tới một đích đã xác định, còn URI template mô tả một mẫu URI có biến mà client có thể điền khi cần. URI template hữu ích khi server muốn công bố một điểm tìm kiếm hoặc một tài nguyên có tham số do client lựa chọn.
+A concrete URI points to a specific, determined target, whereas a URI template describes a URI pattern with variables that the client can fill in when needed. URI templates are useful when the server wants to advertise a search endpoint or a resource with client-chosen parameters.
 
-Ví dụ:
+Examples:
 
 ```text
 /orders/42
@@ -170,30 +170,30 @@ Ví dụ:
 /orders{?status,page,size}
 ```
 
-- `/orders/42` là URI cụ thể.
-- `/orders/{id}` là template có biến path `id`.
-- `/orders{?status,page,size}` là template có nhóm query parameter tùy chọn.
+- `/orders/42` is a concrete URI.
+- `/orders/{id}` is a template with a path variable `id`.
+- `/orders{?status,page,size}` is a template with a group of optional query parameters.
 
-URI template theo RFC 6570 định nghĩa cú pháp mở rộng biến. Một số biểu thức thường gặp:
+URI templates per RFC 6570 define variable expansion syntax. Some common expressions:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `{id}` | Mở rộng biến vào vị trí path hoặc thành phần template tương ứng. |
-| `{/id}` | Thêm biến dưới dạng path segment. |
-| `{?page,size}` | Thêm query string với các biến `page` và `size`. |
-| `{&sort}` | Bổ sung query parameter vào query string đã có. |
+| `{id}` | Expands the variable into the corresponding path position or template component. |
+| `{/id}` | Appends the variable as a path segment. |
+| `{?page,size}` | Appends a query string with the `page` and `size` variables. |
+| `{&sort}` | Appends a query parameter to an existing query string. |
 
-Client cần mở rộng template bằng giá trị biến trước khi gửi request. Template chưa mở rộng không phải URI đích hoàn chỉnh để gọi trực tiếp.
+The client must expand the template with variable values before sending the request. An unexpanded template is not a complete target URI to call directly.
 
-## 8. Công bố URI template bằng Link
+## 8. Publishing URI Templates with Link
 
-Spring HATEOAS hỗ trợ URI template trong `Link`. Ví dụ, API có thể công bố một link tìm kiếm với các tham số do client chọn:
+Spring HATEOAS supports URI templates in `Link`. For example, an API can publish a search link with client-selected parameters:
 
 ```java
 Link search = Link.of("/orders{?status,page,size}", "search");
 ```
 
-Khi tuần tự hóa theo HAL, một link template được đánh dấu bằng thuộc tính `templated`:
+When serialized as HAL, a template link is marked with the `templated` attribute:
 
 ```json
 {
@@ -206,67 +206,67 @@ Khi tuần tự hóa theo HAL, một link template được đánh dấu bằng 
 }
 ```
 
-Client đọc `templated: true` để biết `href` là mẫu cần mở rộng. Client có thể điền `status=PENDING`, `page=0` và `size=20`, sau đó gọi URI cụ thể tương ứng.
+The client reads `templated: true` to know that `href` is a pattern that needs expansion. The client can fill in `status=PENDING`, `page=0`, and `size=20`, then call the resulting concrete URI.
 
-URI template nên công bố đúng những biến mà endpoint hỗ trợ. Nếu API yêu cầu `status` nhưng template không mô tả biến đó, client có thể không biết cách tạo request hợp lệ. Ngược lại, không nên công bố các biến mà server không nhận hoặc không sử dụng.
+A URI template should publish the exact variables that the endpoint supports. If the API requires `status` but the template does not describe that variable, the client may not know how to form a valid request. Conversely, you should not publish variables that the server does not accept or use.
 
-## 9. Khi nào dùng URI cụ thể, khi nào dùng URI template?
+## 9. When to Use Concrete URIs vs. URI Templates?
 
-| Tình huống | Cách phù hợp | Ví dụ |
+| Situation | Appropriate Approach | Example |
 | --- | --- | --- |
-| Server đã biết mã tài nguyên cần trỏ tới | URI cụ thể | `/orders/42` |
-| Server công bố liên kết tới tài nguyên hiện tại | URI cụ thể qua `self` | `linkTo(methodOn(...))` |
-| Client tự chọn điều kiện lọc | URI template | `/orders{?status}` |
-| Client tự chọn trang và kích thước trang | URI template hoặc link phân trang cụ thể | `/orders{?page,size}` hoặc `/orders?page=1&size=20` |
-| Server đã xác định trang tiếp theo | URI cụ thể | `/orders?page=2&size=20` |
-| Client cần cung cấp mã định danh để truy vấn | URI template | `/customers/{id}` |
+| Server already knows the ID of the target resource | Concrete URI | `/orders/42` |
+| Server publishes a link to the current resource | Concrete URI via `self` | `linkTo(methodOn(...))` |
+| Client chooses filter criteria | URI template | `/orders{?status}` |
+| Client chooses page and page size | URI template or concrete pagination links | `/orders{?page,size}` or `/orders?page=1&size=20` |
+| Server already determined the next page | Concrete URI | `/orders?page=2&size=20` |
+| Client needs to provide an identifier to query | URI template | `/customers/{id}` |
 
-Không cần dùng URI template cho mọi link. Khi server đã biết tài nguyên hoặc trang kế tiếp, một URI cụ thể thường đơn giản hơn. Template phù hợp khi client cần điền biến mà server muốn công bố rõ.
+You do not need to use URI templates for every link. When the server already knows the target resource or the next page, a concrete URI is usually simpler. Templates are appropriate when the client needs to supply variables that the server wants to advertise explicitly.
 
-## 10. Mã hóa URI và xử lý ký tự đặc biệt
+## 10. URI Encoding and Handling Special Characters
 
-URI có quy tắc ký tự hợp lệ và mã hóa phần trăm (percent-encoding). Những giá trị chứa dấu cách, dấu tiếng Việt, dấu `&`, `?`, `#` hoặc ký tự dành riêng cần được xử lý đúng theo thành phần URI mà chúng thuộc về.
+URIs have rules for valid characters and percent-encoding. Values containing spaces, non-ASCII characters, `&`, `?`, `#`, or reserved characters must be handled appropriately for the URI component to which they belong.
 
-Ví dụ, nếu giá trị tìm kiếm là `cà phê & trà`, không nên nối trực tiếp vào URI. Hãy đưa giá trị vào query parameter qua builder:
+For example, if the search value is `café & tea`, do not concatenate it directly into the URI. Pass the value into a query parameter via the builder:
 
 ```java
 URI uri = UriComponentsBuilder.fromPath("/products")
-        .queryParam("q", "cà phê & trà")
+        .queryParam("q", "café & tea")
         .build()
         .encode()
         .toUri();
 ```
 
-Khi xây path, phân biệt một path segment với toàn bộ path. Nếu mã tài nguyên là một giá trị do người dùng cung cấp, hãy dùng cơ chế thêm segment hoặc biến path có mã hóa, không để dấu `/` trong giá trị vô tình tạo thêm cấp đường dẫn.
+When building paths, distinguish a single path segment from the full path. If a resource identifier is user-supplied, use a mechanism that adds a segment or an encoded path variable so that `/` characters in the value do not accidentally create extra path levels.
 
-Không mã hóa toàn bộ URI như một chuỗi đơn. Scheme, authority, path, query và fragment có quy tắc riêng. Dùng `URI`, `UriComponentsBuilder` hoặc API URI template để xử lý đúng thành phần cần mã hóa.
+Do not encode an entire URI as a single plain string. Scheme, authority, path, query, and fragment each have their own rules. Use `URI`, `UriComponentsBuilder`, or a URI template API to handle the specific component that needs encoding.
 
-## 11. Ổn định URI và khả năng tiến hóa API
+## 11. URI Stability and API Evolvability
 
-HATEOAS giúp client giảm phụ thuộc vào URI cụ thể nếu client thực sự đi theo các link được server công bố. Server có thể đổi mapping từ `/orders/{id}` sang một cấu trúc khác mà client vẫn hoạt động nếu relation và các quy tắc representation được giữ ổn định.
+HATEOAS helps reduce client coupling to concrete URIs if clients actually follow the links published by the server. The server can change a mapping from `/orders/{id}` to a different structure and clients will still work if relations and representation rules remain stable.
 
-Để đạt điều đó:
+To achieve this:
 
-- Dùng relation có ý nghĩa ổn định, ví dụ `self`, `next`, `customer` hoặc relation nghiệp vụ được định nghĩa rõ.
-- Tạo link từ mapping controller hoặc một thành phần link builder dùng chung.
-- Không yêu cầu client tự ghép URI từ ID và tên endpoint.
-- Giữ URI template đồng bộ với tham số mà endpoint thực sự nhận.
-- Kiểm thử client traversal sau khi thay đổi mapping.
-- Xem thay đổi relation, media type và ngữ nghĩa dữ liệu là thay đổi hợp đồng cần quản lý.
+- Use relations with stable semantics, such as `self`, `next`, `customer`, or well-defined business relations.
+- Generate links from controller mappings or a shared link builder component.
+- Do not require clients to construct URIs manually from IDs and endpoint names.
+- Keep URI templates synchronized with the parameters the endpoint actually accepts.
+- Test client traversal after changing mappings.
+- Treat changes to relations, media types, and data semantics as contract changes that must be managed.
 
-HATEOAS không làm mọi thay đổi tự động tương thích ngược. Nếu client bỏ qua link và lưu cứng URI, client vẫn bị ảnh hưởng khi mapping đổi. Nếu server đổi relation mà client đang tìm, khả năng khám phá cũng bị phá vỡ.
+HATEOAS does not make every change automatically backward-compatible. If clients ignore links and hardcode URIs, they will still break when mappings change. If the server changes a relation that clients look for, discoverability also breaks.
 
-## 12. Bảo mật và độ tin cậy của URI
+## 12. Security and Reliability of URIs
 
-URI được công bố trong representation là dữ liệu mà client có thể nhìn thấy. Không đưa thông tin bí mật vào URI hoặc query string. Không giả định việc ẩn một link sẽ bảo vệ endpoint; server vẫn phải xác thực, phân quyền và kiểm tra trạng thái ở mỗi request.
+URIs published in a representation are data visible to the client. Do not place secrets into URIs or query strings. Do not assume that hiding a link protects an endpoint; the server must still enforce authentication, authorization, and state checks on every request.
 
-Với URI tuyệt đối, cần tránh công bố hostname hoặc port nội bộ. Trong môi trường proxy, cấu hình forwarded headers và trusted proxy phù hợp để Spring tạo link theo địa chỉ công khai. Không tin các header forwarded từ nguồn không đáng tin cậy vì chúng có thể làm ứng dụng sinh URI giả mạo.
+For absolute URIs, avoid exposing internal hostnames or ports. In proxy environments, configure forwarded headers and trusted proxies appropriately so Spring generates links with the public address. Do not trust forwarded headers from untrusted sources, as they can cause the application to generate forged URIs.
 
-Nếu một link dẫn tới tài nguyên cần quyền truy cập, việc có thể nhìn thấy URI không đồng nghĩa người dùng được phép truy cập. Endpoint đích vẫn phải áp dụng chính sách bảo mật độc lập với cách client khám phá link.
+If a link points to a resource requiring access permissions, being able to see the URI does not mean the user is allowed to access it. The target endpoint must still apply security policies independently of how the client discovered the link.
 
-## 13. Kiểm thử URI và URI template
+## 13. Testing URIs and URI Templates
 
-Kiểm thử link cần xác nhận cả relation và đích. Với model trong bộ nhớ:
+Testing links should verify both the relation and the target. For an in-memory model:
 
 ```java
 Link self = model.getRequiredLink("self");
@@ -276,7 +276,7 @@ assertThat(self.getHref()).endsWith("/orders/42");
 assertThat(self.isTemplated()).isFalse();
 ```
 
-Với link template:
+For a template link:
 
 ```java
 Link search = Link.of("/orders{?status,page,size}", "search");
@@ -285,7 +285,7 @@ assertThat(search.isTemplated()).isTrue();
 assertThat(search.getHref()).contains("{?status,page,size}");
 ```
 
-Với Spring MVC, MockMvc có thể xác nhận URI cuối cùng được tạo từ mapping:
+With Spring MVC, MockMvc can verify the final URI generated from a mapping:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -295,28 +295,28 @@ mockMvc.perform(get("/orders/{id}", orderId)
             endsWith("/orders/" + orderId)));
 ```
 
-Với URI template trong HAL, kiểm tra `templated: true` và các biến được công bố đúng. Nên có thêm một test client mở rộng template với giá trị thực rồi gọi URI nhận được. Khi test URI có query parameter, phân tích URI và kiểm tra từng tham số thay vì phụ thuộc thứ tự query string.
+For URI templates in HAL, verify `templated: true` and that the advertised variables are accurate. You should also add a test where a client expands the template with real values and calls the resulting URI. When testing URIs with query parameters, parse the URI and assert each parameter individually rather than relying on query string ordering.
 
-Các trường hợp nên kiểm tra gồm:
+Cases to test include:
 
-- Path variable chứa ký tự cần mã hóa.
-- Query parameter có dấu cách hoặc ký tự dành riêng.
-- URI tương đối được giải quyết đúng theo URI cơ sở.
-- URI tuyệt đối dùng host công khai trong môi trường proxy.
-- Mapping controller thay đổi nhưng relation vẫn ổn định.
-- Template chỉ chứa các biến endpoint thực sự hỗ trợ.
+- Path variables containing characters that require encoding.
+- Query parameters with spaces or reserved characters.
+- Relative URIs resolved properly against the base URI.
+- Absolute URIs using the public host in a proxy environment.
+- Controller mapping changes while relations remain stable.
+- Templates containing only variables that the endpoint actually supports.
 
-## 14. Bài tập thực hành và tiêu chí hoàn thành
+## 14. Practice Exercise and Completion Criteria
 
-Hãy mở rộng API quản lý đơn hàng với các yêu cầu:
+Extend the order management API with the following requirements:
 
-1. Tạo link `self` từ mapping controller cho một đơn hàng.
-2. Tạo link `customer` tới tài nguyên khách hàng liên quan.
-3. Tạo link `search` bằng URI template `/orders{?status,page,size}`.
-4. Gửi request tìm kiếm với `status`, `page` và `size`; kiểm tra các tham số được mã hóa đúng.
-5. So sánh URI tuyệt đối và URI tương đối trong response HAL, rồi xác định chính sách mà API sử dụng.
-6. Thử thay đổi mapping controller và xác nhận link được tạo theo mapping mới.
-7. Viết kiểm thử để client đọc relation và đi theo `href` thay vì tự ghép đường dẫn.
-8. Kiểm tra không có thông tin bí mật trong URI và endpoint đích vẫn kiểm tra quyền.
+1. Create a `self` link from the controller mapping for an order.
+2. Create a `customer` link to the related customer resource.
+3. Create a `search` link using the URI template `/orders{?status,page,size}`.
+4. Send a search request with `status`, `page`, and `size`; verify that the parameters are properly encoded.
+5. Compare absolute URIs and relative URIs in the HAL response, and define the policy used by the API.
+6. Try changing the controller mapping and verify that the generated link reflects the new mapping.
+7. Write tests so the client reads the relation and follows `href` instead of manually assembling paths.
+8. Verify that no secret information appears in URIs and that the target endpoint still enforces authorization.
 
-Bạn đã nắm được URI trong hypermedia khi có thể phân biệt URI cụ thể với URI template, hiểu vai trò của `href` và relation, tạo URI từ mapping Spring MVC, công bố template cho tham số client cần cung cấp, mã hóa query/path đúng cách và kiểm thử khả năng client điều hướng khi cấu trúc URI thay đổi. Đây là nền tảng để xây dựng API Spring HATEOAS dễ khám phá và có thể tiến hóa theo hợp đồng hypermedia.
+You have mastered URIs in hypermedia when you can distinguish concrete URIs from URI templates, understand the roles of `href` and relations, generate URIs from Spring MVC mappings, advertise templates for client-supplied parameters, properly encode queries and paths, and test client navigation when URI structures change. This forms the foundation for building discoverable Spring HATEOAS APIs that can evolve according to the hypermedia contract.

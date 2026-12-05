@@ -1,159 +1,159 @@
-# Cô lập fixture, làm sạch dữ liệu và kiểm chứng trạng thái sau commit
+# Isolating Fixtures, Cleaning Up Data, and Verifying Post-Commit State
 
-Một kiểm thử repository có thể vượt qua khi chạy riêng nhưng thất bại trong cả bộ test vì dữ liệu từ ca trước còn tồn tại. Nó cũng có thể báo thành công dù chưa từng commit: entity vẫn nằm trong persistence context, hoặc mọi assertion đều chạy bên trong transaction mà framework sẽ rollback sau khi phương thức test kết thúc.
+A repository test can pass when run alone yet fail inside the full suite because data from an earlier test still exists. It can also report success despite never committing: the entity still sits in the persistence context, or every assertion runs inside a transaction that the framework rolls back after the test method finishes.
 
-Trong chương **Kiểm thử** của module **SPRING_DATA_COMMONS**, bài học này trình bày cách quản lý fixture, chọn phạm vi làm sạch và quan sát dữ liệu sau commit. Các abstraction Repository, CRUD, truy vấn, phân trang và auditing đều chịu ảnh hưởng của trạng thái dữ liệu dùng chung. Cơ chế cô lập phải phù hợp với transaction manager, store và tài nguyên mà từng bài kiểm thử thực sự sử dụng.
+In the **Testing** chapter of the **SPRING_DATA_COMMONS** module, this lesson covers managing fixtures, choosing cleanup scopes, and observing post-commit data. Repository, CRUD, query, pagination, and auditing abstractions are all affected by shared data state. Isolation mechanisms must match the transaction manager, store, and resources each test actually uses.
 
-## 1. Xác định thứ cần cô lập
+## 1. Identify What Needs to Be Isolated
 
-**Fixture** là trạng thái đầu vào được chuẩn bị để một ca kiểm thử có thể thực hiện và quan sát hành vi mong muốn. Nó có thể bao gồm dữ liệu nền, entity nghiệp vụ, tài khoản, thời gian giả lập, cache hoặc thông điệp chờ xử lý.
+A **fixture** is the input state prepared so a test case can execute and observe the desired behavior. It can include reference data, business entities, accounts, simulated clocks, caches, or pending messages.
 
-Không phải mọi trạng thái đều được rollback cùng một transaction cơ sở dữ liệu.
+Not every kind of state is rolled back alongside a single database transaction.
 
-| Loại trạng thái | Ví dụ | Cách quản lý thường cần xem xét |
+| State type | Example | Management typically required |
 | --- | --- | --- |
-| Dữ liệu trong transaction test | Customer vừa lưu bằng repository cùng tài nguyên | Rollback nếu toàn bộ thao tác thực sự tham gia transaction đó |
-| Dữ liệu đã commit | Đơn hàng được tạo để kiểm tra sau commit | Cleanup được commit hoặc hủy kho test riêng |
-| Dữ liệu ở transaction độc lập | Lần ghi dùng `REQUIRES_NEW` | Dọn trong phạm vi riêng phù hợp |
-| Dữ liệu nền | Danh mục hoặc cấu hình đọc chung | Chỉ đọc hoặc tạo lại có kiểm soát |
-| Cache và trạng thái trong bộ nhớ | Cache ứng dụng, bộ đếm, event collector | Reset hoặc namespace riêng theo thiết kế |
-| Hệ thống ngoài | Broker, object storage, dịch vụ HTTP giả lập | Vòng đời và cleanup riêng |
+| Data in test transaction | `Customer` just saved via repository sharing the same resource | Rolls back if all operations genuinely enlist in that transaction |
+| Committed data | Order created for post-commit inspection | Committed cleanup or tearing down an isolated test store |
+| Data in independent transaction | Write using `REQUIRES_NEW` | Clean up in a separate appropriate scope |
+| Reference data | Read-only shared catalog or configuration | Read-only or controlled recreation |
+| Cache and in-memory state | Application caches, counters, event collectors | Reset or dedicated namespace by design |
+| External systems | Brokers, object storage, mock HTTP services | Separate lifecycle and cleanup |
 
-Mỗi ca kiểm thử cần biết mình sở hữu dữ liệu nào. Một bộ test chỉ nên xóa toàn bộ bảng khi nó thực sự có quyền sử dụng độc quyền phạm vi đó, ví dụ một database riêng của worker test.
+Each test case needs to know what data it owns. A test suite should wipe an entire table only when it truly has exclusive ownership of that scope, such as a dedicated per-worker test database.
 
-## 2. Tách ba câu hỏi: đã lưu, đã flush hay đã commit?
+## 2. Separate Three Questions: Saved, Flushed, or Committed?
 
-Xét một ví dụ JPA:
+Consider a JPA example:
 
 ```java
 PurchaseOrder saved = orders.save(order);
 PurchaseOrder loaded = orders.findById(saved.getId()).orElseThrow();
 ```
 
-Nếu cùng persistence context, đối tượng `loaded` có thể được cung cấp từ trạng thái đang được quản lý. Đoạn này chưa tự chứng minh rằng transaction đã commit.
+Within the same persistence context, `loaded` may be served straight from managed state. This snippet does not by itself prove the transaction committed.
 
-### 2.1. `save` thể hiện yêu cầu lưu qua repository
+### 2.1. `save` Expresses a Repository Save Request
 
-Implementation có thể tạo hoặc cập nhật entity theo chiến lược của store. ID có thể đã được cấp trước khi transaction hoàn tất. Không dùng sự tồn tại của ID làm bằng chứng duy nhất về commit.
+The implementation may insert or update the entity per the store's strategy. An ID may already be assigned before the transaction finishes. Never use ID presence as sole proof of commit.
 
-### 2.2. `flush` đồng bộ thay đổi nhưng chưa kết thúc transaction
+### 2.2. `flush` Synchronizes Changes Without Ending the Transaction
 
-Trong JPA, flush có thể làm các câu lệnh cần thiết được gửi tới cơ sở dữ liệu và giúp phát hiện sớm một số lỗi mapping hoặc ràng buộc. Nếu transaction rollback sau đó, những thay đổi trong phạm vi đó vẫn bị hủy.
-
-```text
-save -> flush -> nhìn thấy trong cùng transaction -> rollback
-
-Kết quả cuối: không có dữ liệu được commit từ lần ghi đó.
-```
-
-### 2.3. `clear` bỏ ảnh hưởng persistence context hiện tại
-
-`EntityManager.clear()` tách các entity đang được quản lý, giúp một lần đọc sau không chỉ lấy lại cùng đối tượng từ persistence context cấp một. Nó không commit và cũng không tự giải quyết cache cấp hai hoặc query cache.
-
-### 2.4. Commit cần được quan sát qua ranh giới thích hợp
-
-Một cách tổ chức kiểm thử sau commit:
+In JPA, flushing sends pending statements to the database and helps surface certain mapping or constraint errors early. If the transaction rolls back afterward, changes within that scope are still discarded.
 
 ```text
-Transaction ghi
-    chuẩn bị dữ liệu cần ghi
-    thực hiện thao tác
-    kết thúc và commit thành công
-                |
-                v
-Transaction đọc mới
-    đọc bằng định danh hoặc request key
-    tạo snapshot dữ liệu cần kiểm tra
-    kết thúc transaction đọc
-                |
-                v
-Assertion trên snapshot
-                |
-                v
-Transaction cleanup riêng, commit việc xóa
+save -> flush -> visible in same transaction -> rollback
+
+Final result: no data committed from that write.
 ```
 
-“Transaction mới” là một ranh giới giao dịch mới; không bắt buộc pool phải cấp một connection vật lý chưa từng được sử dụng. Điều quan trọng là không tiếp tục đọc bằng chính trạng thái chưa commit của lần ghi.
+### 2.3. `clear` Drops the Current Persistence Context's Influence
 
-## 3. Hiểu rollback mặc định của kiểm thử Spring
+`EntityManager.clear()` detaches currently managed entities so a subsequent read does not merely retrieve the same object from the first-level persistence context. It does not commit, nor does it clear second-level caches or query caches on its own.
 
-Trong Spring TestContext với transaction imperative được cấu hình, `@Transactional` trên lớp hoặc phương thức test thường tạo test-managed transaction và mặc định rollback sau khi test kết thúc. Các lifecycle method như `@BeforeEach` và `@AfterEach` thường chạy bên trong transaction đó. Xem [transaction management trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
+### 2.4. Commits Must Be Observed Across an Appropriate Boundary
 
-Điều này hữu ích để giữ nhiều ca kiểm thử repository độc lập, nhưng phải phân biệt:
-
-- Test-managed transaction do hạ tầng kiểm thử quản lý.
-- Transaction do service của ứng dụng mở hoặc tham gia.
-- Transaction do code kiểm thử chủ động quản lý bằng API theo chương trình.
-
-Nếu service dùng propagation thông thường và cùng manager, nó có thể tham gia test transaction. Nếu service mở transaction độc lập, thay đổi đã commit ở transaction đó không tự bị rollback theo transaction test bên ngoài.
-
-### 3.1. Cleanup bên trong transaction rollback có thể không dọn gì bền vững
-
-Giả sử ca trước để lại một bản ghi đã commit. Ca sau xóa nó trong `@BeforeEach`, nhưng transaction của ca sau cuối cùng rollback:
+One way to organize a post-commit test:
 
 ```text
-Trước test: bản ghi cũ tồn tại
-Trong test: DELETE bản ghi cũ
-Cuối test: ROLLBACK cả DELETE
-Sau test: bản ghi cũ lại tồn tại
+Write transaction
+    prepare data to write
+    perform operation
+    finish and commit successfully
+                |
+                v
+New read transaction
+    read by identifier or request key
+    create snapshot of data to check
+    finish read transaction
+                |
+                v
+Assertions on snapshot
+                |
+                v
+Separate cleanup transaction, commit deletion
 ```
 
-Vì vậy, không mặc định `deleteAll()` trong một lifecycle method đã làm sạch bền vững dữ liệu từ các lần chạy trước.
+A “new transaction” means a fresh transaction boundary; the pool is not required to allocate a brand-new physical connection. What matters is not continuing to read through the uncommitted state of the write.
 
-### 3.2. Gọi HTTP thật có thể tạo ranh giới khác
+## 3. Understand Spring Test's Default Rollback
 
-Nếu test gọi một server đang chạy qua HTTP, phần ghi của server thường diễn ra ở luồng và transaction riêng. Transaction bao quanh phương thức test phía client không tự bao được phần xử lý server.
+In Spring TestContext with imperative transactions configured, `@Transactional` on a test class or method normally creates a test-managed transaction and rolls back by default after the test finishes. Lifecycle methods such as `@BeforeEach` and `@AfterEach` typically run inside that transaction. See [Spring TestContext transaction management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
 
-Tương tự, một tác vụ chạy ở luồng khác không tự mang test-managed transaction imperative sang đó. Cần thiết kế dữ liệu test và cleanup theo phạm vi thực tế.
+This helps keep many repository tests independent, yet you must distinguish:
 
-### 3.3. Timeout kiểu preemptive có thể làm thay đổi phạm vi
+- A test-managed transaction managed by the test infrastructure.
+- A transaction opened or joined by an application service.
+- A transaction explicitly managed by test code via programmatic APIs.
 
-Công cụ timeout chạy thân test trên một luồng khác có thể khiến thao tác không tham gia transaction đang gắn với luồng test ban đầu. Đây là trường hợp được Spring nêu rõ với các cơ chế như `assertTimeoutPreemptively`.
+If a service uses standard propagation with the same manager, it may join the test transaction. If the service opens an independent transaction, changes committed in that transaction do not automatically roll back with the outer test transaction.
 
-Không kết luận “framework sẽ rollback mọi thứ” nếu đã thay đổi mô hình thực thi bằng luồng riêng, HTTP hoặc tác vụ bất đồng bộ.
+### 3.1. Cleanup Inside a Rolled-Back Transaction Can Leave Nothing Persisted
 
-## 4. Chọn chiến lược cô lập theo mục tiêu kiểm thử
+Suppose the previous case left a committed record behind. The next case deletes it in `@BeforeEach`, yet the next case's transaction eventually rolls back:
 
-| Chiến lược | Phù hợp khi | Giới hạn cần xử lý |
+```text
+Before test: old record exists
+During test: DELETE old record
+End of test: ROLLBACK includes the DELETE
+After test: old record exists again
+```
+
+Therefore, never assume `deleteAll()` inside a lifecycle method durably cleans up data from prior runs.
+
+### 3.2. Real HTTP Calls Can Cross Different Boundaries
+
+If a test calls a running server over HTTP, server-side writes typically happen on a separate thread and transaction. A transaction wrapping the client-side test method does not wrap server processing.
+
+Similarly, work running on another thread does not automatically carry the imperative test-managed transaction over to it. Design test data and cleanup around the actual execution scope.
+
+### 3.3. Preemptive Timeouts Can Change the Scope
+
+Timeout utilities that run the test body on another thread can prevent operations from joining the transaction bound to the original test thread. Spring explicitly notes this for mechanisms such as `assertTimeoutPreemptively`.
+
+Never conclude “the framework rolls everything back” if you changed the execution model with separate threads, HTTP, or asynchronous tasks.
+
+## 4. Choose an Isolation Strategy Matching the Test Goal
+
+| Strategy | Suitable when | Limitations to manage |
 | --- | --- | --- |
-| Rollback mỗi test | Kiểm tra thao tác trong cùng transaction, không cần commit thật | Không kiểm chứng after-commit; không bao tài nguyên hoặc transaction ngoài phạm vi |
-| Database hoặc schema riêng cho mỗi worker | Test song song, cần dữ liệu độc lập | Chi phí khởi tạo, cấu hình và hủy tài nguyên |
-| Dữ liệu có request key hoặc namespace riêng | Cần chạy nhiều ca trên hạ tầng dùng chung có kiểm soát | Mọi truy vấn và cleanup phải lọc đúng phạm vi |
-| Reset toàn bộ dữ liệu test | Môi trường được dùng độc quyền | Không chạy đồng thời với các ca cần giữ dữ liệu trong cùng phạm vi |
-| Tạo rồi commit, đọc mới, cleanup commit | Kiểm chứng dữ liệu sau commit | Phải cleanup cả khi assertion thất bại |
+| Per-test rollback | Verifying operations in the same transaction without needing real commit | Does not test after-commit; excludes out-of-scope resources or transactions |
+| Dedicated database or schema per worker | Parallel tests needing independent data | Startup, configuration, and teardown overhead |
+| Data with unique request key or namespace | Running multiple cases on controlled shared infrastructure | Every query and cleanup must filter by the exact scope |
+| Reset all test data | Environment is exclusively owned | Cannot run concurrently with cases retaining data in the same scope |
+| Create and commit, fresh read, commit cleanup | Verifying post-commit data | Must clean up even when assertions fail |
 
-Một bộ test có thể phối hợp nhiều chiến lược. Ví dụ, dữ liệu danh mục bất biến được nạp một lần, còn dữ liệu đơn hàng của mỗi test mang request key riêng.
+A test suite can combine strategies. For instance, immutable catalog reference data is loaded once, while each test's order data carries its own request key.
 
-### 4.1. Đặt tên giúp nhận diện quyền sở hữu
+### 4.1. Naming Helps Track Ownership
 
-Ví dụ request key:
+Example request key:
 
 ```java
 String requestKey = "commit-test-" + UUID.randomUUID();
 ```
 
-Nếu request key là thuộc tính nghiệp vụ có sẵn, có thể dùng nó để liên kết và dọn dữ liệu của một ca. Không nhất thiết phải thêm một cột chỉ phục vụ test vào mọi entity.
+If a request key is already a business property, use it to correlate and clean up a test case's data. You do not need to add a test-only column to every entity.
 
-Key duy nhất giảm xung đột giữa các ca, nhưng không tự cô lập những truy vấn toàn bảng, thao tác `deleteAll`, tài nguyên ngoài hoặc dữ liệu nền vẫn được sửa chung.
+Unique keys reduce collisions across cases, yet do not automatically isolate full-table queries, `deleteAll` calls, external resources, or shared mutable reference data.
 
-### 4.2. Dữ liệu cố định chỉ nên cố định những gì cần kiểm tra
+### 4.2. Fixed Data Should Only Pin What Needs Testing
 
-Có thể cố định trạng thái, số lượng và thời điểm nghiệp vụ, nhưng tránh ép generated ID đầu tiên phải bằng 1 hoặc sequence phải liên tục. Rollback không bảo đảm mọi bộ sinh ID sẽ quay lại giá trị trước đó.
+You can fix business statuses, quantities, and timestamps, but avoid forcing the first generated ID to equal 1 or sequences to stay contiguous. Rollbacks do not guarantee every ID generator resets to its prior value.
 
-Với auditing, nên dùng nguồn thời gian và người dùng kiểm thử có thể điều khiển, thay vì assertion dựa vào thời điểm thực đang thay đổi giữa các môi trường.
+For auditing, use controllable test time and actor sources rather than assertions depending on wall-clock time shifting across runs.
 
-## 5. Ví dụ kiểm chứng sau commit bằng TransactionTemplate
+## 5. Example Post-Commit Verification with `TransactionTemplate`
 
-### 5.1. Giả định và hợp đồng ví dụ
+### 5.1. Example Assumptions and Contract
 
-Ví dụ chọn Spring Data JPA với một cơ sở dữ liệu quan hệ và `PlatformTransactionManager` tên `orderTransactionManager`. Repository và manager dùng đúng cùng tài nguyên.
+The example selects Spring Data JPA with a relational database and a `PlatformTransactionManager` named `orderTransactionManager`. Both the repository and manager share the exact same resource.
 
-Entity `PurchaseOrder` có:
+Entity `PurchaseOrder` has:
 
-- Generated ID kiểu `Long`.
-- `requestKey` duy nhất.
-- `status` và `quantity`.
-- Factory `pending(requestKey, quantity)` tạo đơn mới có trạng thái `PENDING`.
+- A `Long` generated ID.
+- A unique `requestKey`.
+- `status` and `quantity`.
+- Factory `pending(requestKey, quantity)` creating a new order with status `PENDING`.
 
 Repository:
 
@@ -171,11 +171,11 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Các derived query ở đây được giả định hỗ trợ bởi module JPA và mapping trong ví dụ. Bài không triển khai đầy đủ entity hoặc cấu hình kết nối.
+These derived queries are assumed to be supported by the JPA module and mapping in the example. This lesson does not spell out the full entity or connection configuration.
 
-Mục tiêu ca kiểm thử: sau khi transaction ghi kết thúc thành công, một transaction mới nhìn thấy đúng một đơn có request key và thuộc tính đã lưu. Cấu hình test không dùng cache cấp hai hoặc query cache để che mất việc đọc trạng thái lưu trữ, và đọc từ nguồn dữ liệu chính phù hợp, không phải replica có độ trễ.
+Test case goal: after the write transaction finishes successfully, a fresh transaction sees exactly one order with the saved request key and properties. Test configuration disables second-level caching and query caching so stored-state reads are not masked, and reads from an appropriate primary data source rather than a lagging replica.
 
-### 5.2. Lớp test với cleanup trong transaction riêng
+### 5.2. Test Class with Cleanup in a Separate Transaction
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -275,23 +275,23 @@ class PurchaseOrderCommitTest {
 }
 ```
 
-`OrderCommitTestConfiguration` là cấu hình do dự án cung cấp để tạo repository, entity manager và transaction manager thích hợp. Lớp test này không có `@Transactional` bao ngoài; assertion đầu xác nhận điều đó tại thời điểm chuẩn bị.
+`OrderCommitTestConfiguration` is a project-provided configuration creating the repository, entity manager, and appropriate transaction manager. This test class has no outer `@Transactional`; the first assertion confirms that during setup.
 
-Mỗi lần `execute` tạo một ranh giới transaction mới theo cấu hình. Khi callback ghi trả về và bước commit của template hoàn tất bình thường, test mới chuyển sang transaction đọc. Snapshot được tạo bên trong transaction đọc để không phải mang một đồ thị entity lazy ra ngoài rồi vô tình phát sinh truy vấn khác.
+Each `execute` call creates a fresh transaction boundary per configuration. Only after the write callback returns and the template's commit step finishes normally does the test move to the read transaction. A snapshot is constructed inside the read transaction so lazy entity graphs are not carried outside where they might accidentally trigger extra queries.
 
-`@AfterEach` không nằm trong test-managed transaction ở thiết kế này, nên transaction cleanup do template quản lý được kết thúc và commit riêng. Nó vẫn được thực thi khi phần assertion của test thông thường thất bại. Nếu tiến trình bị dừng đột ngột, lifecycle method không phải bảo đảm tuyệt đối; môi trường test cần cơ chế hủy hoặc reset phạm vi chạy tương ứng.
+`@AfterEach` does not sit inside a test-managed transaction in this design, so the template-managed cleanup transaction finishes and commits on its own. It still runs when ordinary test assertions fail. If the process terminates abruptly, lifecycle methods are not an absolute guarantee; the test environment needs an appropriate teardown or scope-reset mechanism.
 
-### 5.3. Điều ví dụ chưa chứng minh
+### 5.3. What the Example Still Does Not Prove
 
-Đây là kiểm thử persistence sau commit của thao tác được template bao quanh. Nó chưa chứng minh một service nhiều bước tự đặt đúng transaction boundary: template trong test có thể đang tạo một ranh giới mà service thực tế không có.
+This tests post-commit persistence for operations wrapped by the template. It does not prove a multi-step service places its own transaction boundary properly: the test's template could be supplying a boundary the real service lacks.
 
-Muốn kiểm tra service, hãy gọi bean service thật qua proxy trong bối cảnh không có transaction test bao ngoài, gây lỗi ở vị trí nghiệp vụ cần kiểm tra, rồi đọc kết quả bằng transaction quan sát riêng. Không vô tình dùng transaction của test để che việc service thiếu ranh giới nguyên tử.
+To test a service, invoke the real service bean through its proxy without an outer test transaction, trigger a failure at the business step under test, and read the outcome using a separate observation transaction. Never accidentally use a test transaction to mask a service lacking an atomic boundary.
 
-Một lỗi xuất hiện sau khi commit, chẳng hạn lỗi callback, cũng không tự chứng minh dữ liệu đã rollback. Khi yêu cầu liên quan tới trạng thái cuối, cần quan sát trạng thái lưu trữ theo hợp đồng thay vì chỉ dựa vào việc bên gọi nhận exception.
+An exception thrown after commit, such as a callback error, also does not automatically prove data rolled back. When requirements concern final state, observe stored state per contract rather than relying solely on the caller catching an exception.
 
-## 6. Khi đã có test-managed transaction: kết thúc nó một cách rõ ràng
+## 6. When a Test-Managed Transaction Already Exists: End It Explicitly
 
-Spring cung cấp `TestTransaction` để tương tác với test-managed transaction. Sau khi chuẩn bị và thao tác trong transaction hiện tại, có thể yêu cầu commit rồi kết thúc:
+Spring provides `TestTransaction` to interact with test-managed transactions. After preparing and acting inside the current transaction, you can request a commit and end it:
 
 ```java
 import org.springframework.test.context.transaction.TestTransaction;
@@ -300,41 +300,41 @@ TestTransaction.flagForCommit();
 TestTransaction.end();
 ```
 
-`flagForCommit()` chỉ đặt ý định; `end()` mới kết thúc transaction hiện tại và thực hiện bước commit hoặc rollback tương ứng.
+`flagForCommit()` only sets the intent; `end()` terminates the current transaction and executes the corresponding commit or rollback.
 
-Sau đó có thể đọc trong một transaction mới được quản lý rõ ràng, hoặc dùng `TestTransaction.start()` nếu phù hợp cấu trúc test. Phải xử lý đầy đủ vòng đời: không gọi start khi transaction cũ vẫn còn active, không coi dữ liệu đã commit sẽ tự bị xóa bởi một transaction đọc được rollback sau đó.
+Afterward, you can read in a new explicitly managed transaction, or call `TestTransaction.start()` when suited to the test structure. Manage the full lifecycle carefully: do not call `start` while the old transaction is still active, and do not assume already-committed data will disappear when a subsequent read transaction rolls back.
 
-Dữ liệu commit trong cách này vẫn cần cleanup riêng. Có thể sử dụng một template cleanup được cấu hình phù hợp như ví dụ trước, với `try/finally` hoặc lifecycle method chạy ngoài transaction đã kết thúc.
+Committed data in this pattern still needs separate cleanup. Use an appropriately configured cleanup template as in the previous example, with `try/finally` or a lifecycle method running outside the ended transaction.
 
-### 6.1. Vì sao chỉ thêm `@Commit` chưa đủ cho assertion sau commit?
+### 6.1. Why Adding `@Commit` Alone Is Not Enough for Post-Commit Assertions
 
-`@Commit` cấu hình việc kết thúc test-managed transaction theo hướng commit. Assertion nằm trong thân phương thức test thường vẫn chạy trước thời điểm framework kết thúc transaction đó.
+`@Commit` configures the test-managed transaction to commit when it ends. Assertions inside the test method body still run before the framework ends that transaction.
 
-Do đó:
+Therefore:
 
 ```text
-Thân test chạy assertion
+Test body runs assertions
         |
         v
-Phương thức test kết thúc
+Test method exits
         |
         v
-Hạ tầng test mới xử lý commit
+Test infrastructure handles commit
 ```
 
-Đừng đặt tên ca là “quan sát sau commit” chỉ vì có annotation `@Commit` trong khi toàn bộ lần đọc vẫn ở trong transaction chưa kết thúc.
+Never name a test “post-commit observation” merely because `@Commit` is present while all reads still happen inside the unfinished transaction.
 
-### 6.2. Lifecycle bên ngoài transaction
+### 6.2. Lifecycle Outside Transactions
 
-`@BeforeTransaction` và `@AfterTransaction` của Spring hỗ trợ chạy logic trước và sau test-managed transaction. Chúng phù hợp với một số thiết kế chuẩn bị hoặc kiểm chứng trạng thái bên ngoài transaction test.
+Spring's `@BeforeTransaction` and `@AfterTransaction` support running logic before and after test-managed transactions. They suit certain designs that prepare or verify state outside the test transaction.
 
-Cần chọn thiết kế dễ đọc nhất giữa template chủ động, `TestTransaction` và các callback lifecycle, thay vì trộn mọi cơ chế trong cùng một ca mà không còn biết transaction nào đang hoạt động.
+Choose the clearest design among explicit templates, `TestTransaction`, and lifecycle callbacks instead of mixing every mechanism in one test until nobody can tell which transaction is active.
 
-## 7. Làm sạch dữ liệu theo đồ thị quan hệ
+## 7. Cleaning Up Data Following the Relationship Graph
 
-Dữ liệu thực thường không chỉ có một bảng đơn hàng. Có thể tồn tại order line, bản ghi giữ hàng, outbox và metadata liên quan.
+Real data rarely consists of only a single order table. Order lines, inventory reservations, outbox rows, and related metadata may exist.
 
-Khi không có cascade phù hợp, cleanup thường phải xóa bản ghi phụ thuộc trước bản ghi cha. Ví dụ SQL theo phạm vi request key:
+Without appropriate cascading, cleanup normally must delete dependent rows before parent rows. Example SQL scoped by request key:
 
 ```sql
 DELETE FROM order_line
@@ -349,107 +349,107 @@ DELETE FROM purchase_order
 WHERE request_key = ?;
 ```
 
-Đây là minh họa thứ tự và phạm vi, giả định schema tương ứng. Giá trị tham số phải được bind theo API truy cập dữ liệu sử dụng; không ghép trực tiếp request key vào chuỗi SQL.
+This illustrates ordering and scope, assuming the matching schema. Bind parameter values using the data-access API in use; never concatenate request keys directly into SQL strings.
 
-### 7.1. Phân biệt cleanup kỹ thuật với hành vi xóa nghiệp vụ
+### 7.1. Distinguish Technical Cleanup from Business Deletion Behavior
 
-Gọi repository để cleanup có thể kích hoạt callback, cascade hoặc cơ chế auditing theo module. Bulk delete hoặc SQL trực tiếp có thể bỏ qua một phần vòng đời entity và để persistence context đang mở chứa dữ liệu cũ.
+Calling a repository for cleanup may trigger callbacks, cascades, or module auditing. Bulk deletes or direct SQL may bypass part of the entity lifecycle and leave an open persistence context holding stale data.
 
-Nếu mục tiêu là dọn hạ tầng test, hãy chọn cơ chế rõ ràng và phù hợp phạm vi. Nếu mục tiêu là kiểm thử xóa nghiệp vụ, phải đi qua đúng API nghiệp vụ cần xác nhận, không dùng cleanup SQL rồi kết luận hành vi xóa của repository đúng.
+If the goal is test infrastructure cleanup, pick a clear, scope-appropriate mechanism. If the goal is testing business deletion, go through the exact business API to verify—never run cleanup SQL and conclude repository deletion works.
 
-### 7.2. `TRUNCATE` và reset sequence không phải công cụ chung cho mọi store
+### 7.2. `TRUNCATE` and Sequence Resets Are Not Universal Across Stores
 
-Hành vi khóa, foreign key, transaction và bộ sinh ID khi truncate phụ thuộc cơ sở dữ liệu. Không áp dụng một script reset cho mọi môi trường mà không xét các khác biệt đó.
+Locking, foreign keys, transactions, and ID generator behavior during truncation depend on the database. Never apply one reset script across all environments without accounting for those differences.
 
-Ngay cả khi test cần khôi phục bảng rỗng, không phải lúc nào cũng cần reset sequence. Thường chỉ cần lấy ID trả về từ lần lưu và dùng nó trong assertion.
+Even when tests need an empty table restored, resetting sequences is not always necessary. Usually it is enough to capture the ID returned on save and use it in assertions.
 
-### 7.3. Không che lỗi cleanup
+### 7.3. Never Swallow Cleanup Errors
 
-Nếu cleanup lỗi, bộ test phải thể hiện rằng môi trường có thể còn dữ liệu. Không bắt exception rồi chỉ ghi log thành công hoặc bỏ qua toàn bộ.
+If cleanup fails, the test suite must make clear that leftover data may remain in the environment. Never catch the exception and log success or ignore it completely.
 
-Thông tin chẩn đoán hữu ích gồm request key, nhóm tài nguyên được dọn và bước thất bại. Phải giữ được lỗi nghiệp vụ ban đầu cùng thông tin cleanup để tránh trường hợp lỗi phụ làm người đọc mất dấu nguyên nhân chính.
+Useful diagnostics include the request key, the resource group being cleaned, and the failing step. Preserve the original business failure alongside cleanup details so a secondary error does not obscure the primary root cause.
 
-## 8. SQL fixture cần có transaction và thời điểm thực thi rõ ràng
+## 8. SQL Fixtures Need Explicit Transactions and Timing
 
-Spring TestContext hỗ trợ `@Sql` để chạy câu lệnh hoặc script trước và sau test. Có thể cấu hình transaction mode và chọn manager phù hợp; xem [thực thi SQL script trong kiểm thử](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html).
+Spring TestContext supports `@Sql` to run statements or scripts before and after tests. Transaction modes and managers can be configured; see [executing SQL scripts in tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html).
 
-Tuy nhiên, nhãn “sau test” chưa đủ để biết script có dọn dữ liệu bền vững không. Cần xác định:
+However, an “after test” label alone does not tell whether the script cleans up data durably. Determine:
 
-1. Script chạy khi transaction nào đang active?
-2. Nó tham gia transaction test hay transaction riêng?
-3. Transaction đó cuối cùng commit hay rollback?
-4. Nó có bị tranh chấp khóa với transaction test chưa kết thúc không?
-5. Nó có chọn đúng datasource và transaction manager khi ứng dụng có nhiều store không?
+1. Which transaction is active when the script runs?
+2. Does it join the test transaction or run in a separate transaction?
+3. Does that transaction eventually commit or roll back?
+4. Can it suffer lock contention against an unfinished test transaction?
+5. Does it select the right datasource and transaction manager when the application uses multiple stores?
 
-Script cleanup ở transaction riêng có thể cần đợi hoặc bị khóa bởi transaction khác chưa kết thúc. Vì vậy, không chỉ bật một tùy chọn isolated rồi bỏ qua thứ tự lifecycle.
+A cleanup script in a separate transaction may have to wait or block on another unfinished transaction. Therefore, do not simply toggle an isolated option and ignore lifecycle ordering.
 
-Không trộn việc tạo schema, nạp dữ liệu nền và xóa dữ liệu của từng ca vào một cơ chế khó suy luận. Chọn phạm vi phù hợp: schema theo môi trường, dữ liệu nền theo bộ test, dữ liệu biến đổi theo ca hoặc namespace.
+Do not mix schema creation, reference data seeding, and per-case data deletion into one hard-to-reason-about mechanism. Choose matching scopes: schema per environment, reference data per suite, mutable data per case or namespace.
 
-## 9. Chạy song song: dữ liệu riêng và thao tác riêng
+## 9. Running in Parallel: Isolated Data and Isolated Operations
 
-Hai test dùng request key khác nhau vẫn có thể tác động nhau nếu một test gọi `deleteAll()` hoặc đếm toàn bộ bảng.
+Two tests using different request keys can still interfere if one calls `deleteAll()` or counts the entire table.
 
 ```text
-Test A tạo đơn request-A
-Test B tạo đơn request-B
-Test A xóa toàn bộ bảng
-Test B đọc lại request-B -> không còn dữ liệu
+Test A creates order request-A
+Test B creates order request-B
+Test A wipes the entire table
+Test B reads back request-B -> data is gone
 ```
 
-Một thiết kế chạy song song cần xét đồng thời:
+A parallel-safe design must examine simultaneously:
 
-- Phạm vi dữ liệu ghi và đọc của mỗi test.
-- Phạm vi thao tác cleanup.
-- Dữ liệu nền dùng chung có bị sửa không.
-- Những job nền nào có thể xử lý fixture.
-- Tài nguyên ngoài và các key cache có cùng namespace không.
+- Each test's write and read data scope.
+- Cleanup operation scope.
+- Whether shared reference data is mutated.
+- Which background jobs might process fixtures.
+- Whether external resources and cache keys share namespaces.
 
-Có thể cấp database hoặc schema riêng cho từng worker, hoặc lọc dữ liệu theo key thuộc quyền sở hữu. Không dùng thứ tự chạy test như cách sửa sự phụ thuộc dữ liệu.
+You can assign separate databases or schemas per worker, or filter data by owned keys. Never rely on test execution order as a fix for data dependencies.
 
-`@DirtiesContext` đánh dấu việc phải xây dựng lại Spring ApplicationContext, nhưng không tự xóa dữ liệu đã commit trong database bên ngoài. Reset object trong bộ nhớ và reset tài nguyên lưu trữ là hai công việc khác nhau.
+`@DirtiesContext` flags that the Spring `ApplicationContext` must be rebuilt, yet does not automatically delete committed data in an external database. Resetting in-memory objects and resetting storage resources are two different jobs.
 
-## 10. After-commit, bất đồng bộ và store ngoài phạm vi
+## 10. After-Commit, Asynchronous Work, and Out-of-Scope Stores
 
-### 10.1. Listener sau commit cần một commit thật
+### 10.1. Post-Commit Listeners Need a Real Commit
 
-`@TransactionalEventListener` có thể gắn xử lý với các pha của transaction; pha mặc định là `AFTER_COMMIT`. Một test chỉ rollback sẽ không kích hoạt hành vi sau commit theo cùng ý nghĩa. Xem [transaction-bound events của Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+`@TransactionalEventListener` binds handlers to transaction phases; the default phase is `AFTER_COMMIT`. A test that only rolls back will not trigger post-commit behavior in the same way. See [Spring transaction-bound events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-Nếu listener ghi dữ liệu mới sau commit, cần xác định transaction thích hợp cho lần ghi đó; không mặc định transaction đã hoàn tất sẽ commit thêm một lần nữa cho mọi thay đổi mới.
+If a post-commit listener writes new data, specify an appropriate transaction for that write; never assume the already-completed transaction will commit a second time for new changes.
 
-### 10.2. Commit không đồng nghĩa mọi tác vụ nền đã hoàn tất
+### 10.2. Commit Does Not Mean All Background Tasks Finished
 
-Commit thành công có thể mới chỉ tạo bản ghi outbox. Consumer gửi thông điệp hoặc cập nhật hệ thống khác có thể chạy sau đó.
+A successful commit may only have inserted an outbox row. Consumers dispatching messages or updating other systems may run afterward.
 
-Đối với tác vụ bất đồng bộ, nên chờ một điều kiện quan sát được với thời hạn rõ ràng, chẳng hạn trạng thái outbox hoặc sự kiện được collector kiểm thử ghi nhận. Không dùng một khoảng ngủ cố định rồi giả định mọi môi trường đều đủ nhanh.
+For asynchronous tasks, await an observable condition with an explicit deadline, such as outbox status or events recorded by a test collector. Never use a fixed sleep and assume every environment is fast enough.
 
-Cleanup cũng cần phối hợp với tác vụ đang chạy. Nếu xóa fixture khi worker nền vẫn đang xử lý nó, worker có thể tạo lại dữ liệu sau cleanup và làm các ca sau thất bại.
+Cleanup must also coordinate with active background work. Deleting a fixture while a background worker is still processing it can cause the worker to recreate data after cleanup and break later tests.
 
-### 10.3. Đọc từ replica hoặc search index là hợp đồng khác
+### 10.3. Reading from a Replica or Search Index Is a Different Contract
 
-Một lần đọc từ transaction mới trên nguồn dữ liệu chính khác với một lần đọc từ replica hoặc search index cập nhật bất đồng bộ. Nếu mục tiêu là kiểm tra khả năng quan sát cuối cùng, phải chỉ rõ điều kiện và giới hạn thời gian mong muốn, không nhầm độ trễ đồng bộ với việc transaction gốc chưa commit.
+Reading in a fresh transaction on the primary data source differs from reading an asynchronously updated replica or search index. When the goal is testing eventual visibility, specify the desired condition and timeout explicitly instead of confusing replication lag with an uncommitted original transaction.
 
-### 10.4. Reactive cần quản lý vòng đời publisher
+### 10.4. Reactive Flows Require Managing Publisher Lifecycles
 
-Với store reactive, transaction dựa vào ngữ cảnh reactive và pipeline thực thi. Không tự áp rollback của test imperative lên một subscription riêng rồi kết luận dữ liệu sẽ được dọn.
+With reactive stores, transactions rely on the reactive context and execution pipeline. Do not apply an imperative test rollback to an independent subscription and conclude data will be cleaned up.
 
-Cần chờ publisher ghi transactional hoàn tất theo hạ tầng tương ứng, sau đó nối bước đọc trong phạm vi quan sát thích hợp và phối hợp cleanup cũng bằng công việc được subscribe, chờ và kiểm tra lỗi. Gọi `.subscribe()` để cleanup rồi kết thúc test ngay có thể để cleanup chưa chạy xong.
+Await completion of the transactional write publisher per the corresponding infrastructure, chain the read step in an appropriate observation scope, and perform cleanup with subscribed, awaited, and error-checked work as well. Firing `.subscribe()` for cleanup and returning immediately from the test can leave cleanup unfinished.
 
-Khả năng transaction và cleanup còn tùy store: không giả định mọi kho đều có flush, foreign key, isolation và commit nhiều bản ghi như ví dụ JPA.
+Transaction and cleanup capabilities also depend on the store: do not assume every store has flushing, foreign keys, isolation, and multi-record commits like the JPA example.
 
-## 11. Các ca kiểm thử giúp đánh giá chính fixture lifecycle
+## 11. Test Cases That Evaluate the Fixture Lifecycle Itself
 
-| Tình huống | Kỳ vọng cần quan sát |
+| Scenario | Expected observation |
 | --- | --- |
-| Chạy một test hai lần liên tiếp | Lần sau không phụ thuộc dữ liệu còn lại từ lần trước |
-| Assertion thất bại sau khi đã commit | Lifecycle cleanup vẫn được thực thi trong tiến trình test bình thường |
-| Một bước ghi rollback | Transaction đọc riêng không thấy thay đổi bị hủy |
-| Ghi thành công và commit | Transaction đọc mới thấy đúng snapshot theo key |
-| Dữ liệu có bản ghi con | Cleanup xử lý đủ các quan hệ và không để dữ liệu mồ côi |
-| Hai test chạy đồng thời | Cleanup của test này không xóa dữ liệu test kia |
-| Tác vụ after-commit được kích hoạt | Quan sát được bằng cơ chế đồng bộ và điều kiện kết thúc rõ ràng |
-| Môi trường có cache | Assertion không chỉ quan sát object cũ trong bộ nhớ |
-| Có nhiều transaction manager | Ghi, đọc và cleanup dùng đúng tài nguyên cần kiểm chứng |
+| Run a test twice consecutively | The second run does not depend on leftover data from the first |
+| Assertion fails after commit | Lifecycle cleanup still runs in normal test execution |
+| A write step rolls back | Separate read transaction does not see discarded changes |
+| Write succeeds and commits | Fresh read transaction sees the exact snapshot by key |
+| Data has child records | Cleanup handles all relationships and leaves no orphans |
+| Two tests run concurrently | One test's cleanup does not delete the other test's data |
+| After-commit task is triggered | Observed via synchronization mechanism and clear completion condition |
+| Cached environment | Assertions do not merely observe stale in-memory objects |
+| Multiple transaction managers exist | Writes, reads, and cleanup use the exact resource under test |
 
-Nếu test chỉ xanh khi chạy đúng một thứ tự, hãy kiểm tra lại quyền sở hữu fixture và ranh giới cleanup trước khi thêm retry. Nếu test chỉ xanh khi bỏ commit thật, hãy kiểm tra thời điểm phát sinh ràng buộc, callback và lỗi ở giai đoạn kết thúc transaction.
+If a test only passes in one specific execution order, inspect fixture ownership and cleanup boundaries before adding retries. If a test only passes when skipping real commits, inspect when constraints, callbacks, and transaction-completion errors fire.
 
-Một ca kiểm thử đáng tin cậy phải giải thích được dữ liệu đến từ đâu, ai được phép thay đổi nó, khi nào commit hoàn tất, cách một bên quan sát mới đọc được kết quả và cách toàn bộ trạng thái thuộc ca được thu hồi. Khi các ranh giới này rõ ràng, kiểm thử repository, derived query, phân trang, projection và auditing sẽ ít phụ thuộc vào thứ tự chạy và phản ánh hành vi lưu trữ chính xác hơn.
+A trustworthy test must account for where data comes from, who is allowed to change it, when commits complete, how a fresh observer reads the outcome, and how all state belonging to the case is reclaimed. When these boundaries are clear, repository, derived query, pagination, projection, and auditing tests become far less order-dependent and reflect storage behavior accurately.

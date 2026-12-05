@@ -1,86 +1,86 @@
-# Mở rộng consumer trong production
+# Scaling Consumers in Production
 
-Khi lưu lượng application event tăng, consumer có thể không xử lý kịp tốc độ producer phát message. Queue bắt đầu dài ra, tuổi event tăng, listener chiếm nhiều thread và database hoặc dịch vụ downstream bị quá tải. Trong hệ thống Spring Modulith, mở rộng consumer cần được thiết kế cùng với publisher, listener, transaction, Event Publication Registry và broker để tăng throughput mà vẫn giữ được thứ tự nghiệp vụ, idempotency và khả năng phục hồi.
+When application event traffic grows, consumers may fall behind the producer's publishing rate. Queues start backing up, event age rises, listeners saturate threads, and databases or downstream services become overloaded. In a Spring Modulith system, scaling consumers must be designed alongside publishers, listeners, transactions, the Event Publication Registry, and the broker to raise throughput while preserving business ordering, idempotency, and recoverability.
 
-Module `SPRING_MODULITH_APPLICATION_EVENTS` tổ chức giao tiếp giữa các module bằng application event nhằm giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Trong production, cần phân biệt listener nội bộ chạy trong application context với consumer phân tán đọc từ Kafka hoặc RabbitMQ. Hai mô hình có cách mở rộng khác nhau: tăng executor concurrency trong một process không tương đương với thêm consumer instance trong một broker consumer group.
+The `SPRING_MODULITH_APPLICATION_EVENTS` module organizes inter-module communication using application events to reduce direct coupling and protect business boundaries. In production, distinguish internal listeners running inside the application context from distributed consumers reading from Kafka or RabbitMQ. The two models scale differently: raising executor concurrency within a single process is not equivalent to adding consumer instances in a broker consumer group.
 
-## 1. Khi nào cần mở rộng consumer?
+## 1. When should you scale consumers?
 
-Không nên tăng số thread hoặc replica chỉ vì CPU đang cao. Cần xác định dấu hiệu cho thấy năng lực xử lý event thấp hơn nhu cầu thực tế.
+Do not increase thread counts or replicas solely because CPU is high. Identify signals indicating that event processing capacity is below actual demand.
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Queue depth hoặc consumer lag tăng liên tục trong giờ tải bình thường.
-- Tuổi message cũ nhất vượt SLO xử lý.
-- Tốc độ event đến cao hơn tốc độ consumer hoàn tất.
-- Thread pool của listener thường xuyên bão hòa hoặc queue nội bộ đầy.
-- Thời gian chờ connection database tăng.
-- Retry làm tăng số lần xử lý và kéo dài backlog.
-- Một consumer hoặc partition trở thành điểm nghẽn trong khi các consumer khác nhàn rỗi.
-- Consumer hoàn thành event chậm dù CPU còn thấp, thường do I/O hoặc dependency bên ngoài.
+- Queue depth or consumer lag climbs steadily during normal traffic hours.
+- The age of the oldest message exceeds the processing SLO.
+- The event arrival rate exceeds the consumer completion rate.
+- Listener thread pools are frequently saturated or internal queues are full.
+- Database connection wait times increase.
+- Retries inflate invocation counts and prolong the backlog.
+- One consumer or partition becomes a bottleneck while other consumers sit idle.
+- Consumers finish events slowly even though CPU remains low, typically due to I/O or external dependencies.
 
-Backlog tăng trong một đợt ngắn chưa chắc là sự cố. Nếu consumer vẫn xử lý đều và backlog giảm sau khi đợt tải kết thúc, có thể hệ thống đã có đủ năng lực dự phòng. Hãy xem xu hướng trong một cửa sổ đủ dài, tuổi event và SLO trước khi quyết định scale.
+A brief backlog spike during a burst is not necessarily an incident. If consumers keep processing steadily and the backlog drains after the burst ends, the system may already have sufficient headroom. Evaluate trends over a sufficiently long window, event age, and SLOs before deciding to scale.
 
-## 2. Phân biệt listener nội bộ với consumer qua broker
+## 2. Distinguishing internal listeners from broker-based consumers
 
-Đây là quyết định đầu tiên vì nó xác định cơ chế scale.
+This is the first decision because it determines the scaling mechanism.
 
-| Mô hình | Cách nhận event | Cách mở rộng chính |
+| Model | How events are received | Primary scaling lever |
 | --- | --- | --- |
-| Spring application listener nội bộ | `ApplicationEventPublisher` dispatch trong application context của process phát event | Điều chỉnh executor/concurrency và tài nguyên của process |
-| `@ApplicationModuleListener` | Listener theo cơ chế Spring Modulith, thường bất đồng bộ và gắn với transaction semantics | Điều chỉnh executor thực tế được async infrastructure sử dụng; giới hạn concurrency |
-| Consumer Kafka | Đọc record từ topic trong một consumer group | Tăng consumer instance, phân bổ partition và tối ưu xử lý theo partition |
-| Consumer RabbitMQ | Đọc message từ queue | Tăng số consumer cạnh tranh trên queue, điều chỉnh prefetch và concurrency |
-| Consumer service độc lập | Nhận externalized event qua adapter/broker | Scale service theo lag, queue age và năng lực downstream |
+| Internal Spring application listener | `ApplicationEventPublisher` dispatches within the publishing process's application context | Adjust process executor/concurrency and host resources |
+| `@ApplicationModuleListener` | Listener managed by Spring Modulith semantics, typically asynchronous and transaction-bound | Adjust the actual executor used by async infrastructure; cap concurrency |
+| Kafka consumer | Reads records from a topic within a consumer group | Add consumer instances, allocate partitions, and optimize per-partition processing |
+| RabbitMQ consumer | Reads messages from a queue | Add competing consumers on the queue, tune prefetch and concurrency |
+| Standalone consumer service | Receives externalized events via adapter/broker | Scale the service based on lag, queue age, and downstream capacity |
 
-Event nội bộ được dispatch trong process không tự trở thành một hàng đợi phân tán dùng chung giữa các replica. Nếu một ứng dụng có nhiều instance, mỗi instance có application context và event dispatch cục bộ của nó. Thêm replica không tự động phân phối một event nội bộ đang chờ trong executor của instance A sang instance B.
+An internal event dispatched in-process does not automatically become a distributed queue shared across replicas. If an application runs multiple instances, each instance has its own application context and local event dispatch. Adding replicas does not automatically redistribute an internal event queued in instance A's executor over to instance B.
 
-Nếu cần nhiều service hoặc nhiều instance cùng chia sẻ một luồng công việc, hãy externalize event qua broker phù hợp và thiết kế consumer group/queue rõ ràng. Event Publication Registry giúp theo dõi publication tới listener và phục hồi publication chưa hoàn tất theo cơ chế hỗ trợ; không nên xem registry là một distributed work queue tổng quát hoặc giả định nó tự cân bằng tải giữa mọi replica.
+If multiple services or instances must share a single work stream, externalize events via an appropriate broker and design explicit consumer groups/queues. The Event Publication Registry helps track publications to listeners and recover incomplete publications through supported mechanisms; do not treat the registry as a general-purpose distributed work queue or assume it load-balances across replicas.
 
-## 3. Đo tải trước khi tăng concurrency
+## 3. Measuring load before increasing concurrency
 
-Mở rộng cần dựa trên tốc độ event đến và thời gian xử lý thực tế. Gọi:
+Scaling must be grounded in actual event arrival rates and processing times. Let:
 
-- \(\lambda\): tốc độ event đến, tính bằng event/giây.
-- \(\mu\): tốc độ xử lý trung bình của một consumer instance khi chạy ở concurrency đã chọn.
-- \(n\): số consumer instance hoạt động.
-- \(B\): số event đang chờ trong backlog.
+- \(\lambda\): event arrival rate, in events/second.
+- \(\mu\): average processing rate of one consumer instance at the chosen concurrency.
+- \(n\): number of active consumer instances.
+- \(B\): number of events waiting in the backlog.
 
-Trong mô hình đơn giản, hệ thống chỉ có thể duy trì backlog ổn định khi tổng năng lực xử lý lớn hơn tốc độ event đến:
+In a simple model, the system can only keep the backlog stable when total processing capacity exceeds the event arrival rate:
 
 \[
 n\mu > \lambda
 \]
 
-Nếu tổng năng lực chỉ vừa bằng tốc độ đến, hệ thống không có dư địa cho burst, retry hoặc dao động thời gian xử lý. Cần một khoảng dự phòng phù hợp với SLO và đặc điểm tải thực tế.
+If total capacity only matches the arrival rate, the system has no headroom for bursts, retries, or processing-time variance. Maintain headroom appropriate to your SLO and real traffic profile.
 
-Nếu backlog đang có và năng lực xử lý lớn hơn tốc độ đến, thời gian gần đúng để xóa backlog là:
+If a backlog already exists and processing capacity exceeds the arrival rate, the approximate time to drain the backlog is:
 
 \[
 T_{drain} \approx \frac{B}{n\mu - \lambda}
 \]
 
-Đây chỉ là ước lượng khi tốc độ đến và xử lý tương đối ổn định. Nó không tính phân phối tải lệch, partition nóng, retry, batch, thời gian khởi động consumer hoặc giới hạn downstream.
+This is only an estimate assuming relatively steady arrival and processing rates. It does not account for skewed load distribution, hot partitions, retries, batching, consumer startup warm-up, or downstream limits.
 
-Định luật Little cũng giúp liên hệ số lượng event đang nằm trong hệ thống với throughput và thời gian chờ:
+Little's Law also relates the number of in-system events to throughput and wait time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó \(L\) là số công việc trung bình trong hệ thống và \(W\) là thời gian trung bình một công việc ở trong hệ thống. Nếu throughput không đổi nhưng số event tồn đọng tăng, thời gian chờ thường cũng tăng.
+Where \(L\) is the average number of items in the system and \(W\) is the average time an item spends in the system. If throughput stays constant while the backlog grows, waiting time generally rises as well.
 
-### Ví dụ tính năng lực
+### Capacity calculation example
 
-Giả sử một consumer instance xử lý ổn định 40 event/giây. Producer phát trung bình 120 event/giây và có burst cao hơn. Ba instance chỉ đạt khoảng 120 event/giây trong điều kiện lý tưởng, không có dự phòng. Bốn instance tạo thêm khoảng trống năng lực, nhưng chỉ hữu ích nếu broker có đủ partition/queue throughput và database cùng dependency chịu được concurrency bổ sung.
+Suppose one consumer instance steadily processes 40 events/second. The producer emits an average of 120 events/second with higher bursts. Three instances yield about 120 events/second under ideal conditions with zero headroom. Four instances provide extra capacity headroom, but only help if the broker offers enough partition/queue throughput and the database and dependencies can handle the added concurrency.
 
-Không lấy throughput trong unit test làm số liệu capacity. Hãy đo bằng tải gần với payload, transaction, database, network và dependency thật của production.
+Never treat unit-test throughput as capacity data. Measure under load resembling production payloads, transactions, databases, networks, and real dependencies.
 
-## 4. Tăng concurrency trong listener nội bộ
+## 4. Increasing concurrency in internal listeners
 
-`@ApplicationModuleListener` phù hợp với listener cần xử lý theo cơ chế module và transaction riêng. Khi listener được thực thi bất đồng bộ, executor quyết định số tác vụ có thể chạy đồng thời và số tác vụ có thể chờ.
+`@ApplicationModuleListener` suits listeners requiring module semantics and separate transactions. When a listener executes asynchronously, the executor determines how many tasks can run concurrently and how many can queue.
 
-Một executor cần được cấu hình có giới hạn:
+An executor should be configured with explicit bounds:
 
 ```java
 @Configuration
@@ -100,9 +100,9 @@ class EventListenerExecutionConfiguration {
 }
 ```
 
-Các con số trên chỉ minh họa. Tên bean và cách chọn executor phải phù hợp với async infrastructure thực tế của ứng dụng. `@ApplicationModuleListener` sử dụng cơ chế bất đồng bộ của Spring; hãy xác nhận executor nào đang được chọn trong cấu hình hiện tại, tránh tạo thêm một bean nhưng listener vẫn chạy trên executor khác.
+The numbers above are illustrative. Bean names and executor selection must match the application's actual async infrastructure. `@ApplicationModuleListener` uses Spring's async mechanism; confirm which executor is actually selected in the current configuration rather than adding a bean while listeners continue running on a different executor.
 
-Ví dụ listener:
+Listener example:
 
 ```java
 @Component
@@ -121,27 +121,27 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-Tăng pool size giúp nhiều listener chạy đồng thời, nhưng cũng làm tăng số transaction, connection database và lời gọi dependency ngoài. Nếu một listener giữ transaction trong thời gian dài, tăng thread có thể khiến connection pool cạn nhanh hơn. Hãy tăng từng bước và quan sát thời gian chờ database cùng downstream.
+Increasing pool size lets more listeners run simultaneously, but it also increases active transactions, database connections, and external dependency calls. If a listener holds a transaction open for a long time, adding threads can exhaust the connection pool faster. Scale incrementally while monitoring database and downstream wait times.
 
-### Chọn queue capacity có chủ đích
+### Choosing queue capacity intentionally
 
-Executor queue là một buffer trong process. Queue quá nhỏ có thể từ chối tác vụ khi burst ngắn; queue quá lớn có thể giữ nhiều event trong RAM và làm tuổi xử lý tăng mà không tạo thêm throughput.
+An executor queue is an in-process buffer. A queue that is too small can reject tasks during brief bursts; a queue that is too large can hold many events in RAM and raise processing latency without adding throughput.
 
-Nên chọn queue capacity dựa trên:
+Size queue capacity based on:
 
-- Burst có thể chấp nhận và thời gian cần để consumer hấp thụ burst.
-- Kích thước object/event và bộ nhớ heap.
-- Thời gian chờ tối đa trước khi event phải được xử lý.
-- Hành vi khi executor bão hòa: reject, retry hoặc cơ chế lưu bền vững.
-- Khả năng phục hồi publication khi việc submit tác vụ thất bại.
+- Acceptable burst size and how long consumers need to absorb it.
+- Event/object size and heap memory budget.
+- Maximum wait time before an event must be processed.
+- Behavior when the executor saturates: reject, retry, or durable persistence fallback.
+- Recoverability of publications when task submission fails.
 
-Không dùng queue vô hạn để che giấu thiếu capacity. Khi buffer tăng không giới hạn, ứng dụng có thể dùng hết heap và bị dừng trước khi backlog được xử lý.
+Never use an unbounded queue to mask insufficient capacity. When buffers grow without limit, the application can run out of heap and crash before the backlog is processed.
 
-## 5. Tăng số consumer instance cho Kafka
+## 5. Scaling Kafka consumer instances
 
-Kafka phân chia topic thành partition. Trong cùng một consumer group, mỗi partition tại một thời điểm được gán cho tối đa một consumer trong group. Vì vậy, số partition giới hạn mức song song đọc của một group.
+Kafka divides a topic into partitions. Within a single consumer group, each partition is assigned to at most one consumer in the group at a time. Therefore, the partition count caps the read parallelism of a group.
 
-Ví dụ topic có 6 partition:
+Example topic with 6 partitions:
 
 ```text
 Topic: order-events
@@ -153,31 +153,31 @@ Consumer group: analytics
   instance C -> P4, P5
 ```
 
-Nếu tăng lên 8 instance nhưng topic vẫn có 6 partition, ít nhất 2 instance không được gán partition trong trạng thái ổn định. Thêm replica không tự tăng throughput khi số partition là giới hạn.
+If you scale to 8 instances while the topic still has 6 partitions, at least 2 instances sit idle with no assigned partitions in steady state. Adding replicas cannot increase throughput when partition count is the ceiling.
 
-Trước khi tăng partition, hãy đánh giá:
+Before increasing partition count, evaluate:
 
-- Throughput cần đạt và mức song song mong muốn.
-- Key strategy và thứ tự cần giữ theo aggregate.
-- Số lượng consumer group đang đọc topic.
-- Tác động tới phân phối dữ liệu và tải broker.
-- Khả năng thay đổi partition count trong vòng đời topic.
+- Target throughput and desired parallelism.
+- Key strategy and per-aggregate ordering requirements.
+- Number of consumer groups reading the topic.
+- Impact on data distribution and broker load.
+- Implications of changing partition counts over the topic's lifecycle.
 
-### Chọn message key để giữ thứ tự
+### Choosing message keys to preserve ordering
 
-Nếu cần thứ tự theo đơn hàng, dùng `orderId` làm key để các event của cùng aggregate được route vào cùng partition. Khi đó Kafka bảo đảm thứ tự record trong partition. Không có thứ tự toàn cục giữa nhiều partition.
+If per-order ordering is required, use `orderId` as the key so events for the same aggregate route to the same partition. Kafka then guarantees record order within that partition. There is no global ordering across multiple partitions.
 
-Nếu key phân phối không đều, một partition có thể nóng trong khi partition khác ít tải. Hãy theo dõi lag theo partition, không chỉ tổng lag của consumer group. Một aggregate có lưu lượng rất cao có thể trở thành điểm nghẽn do yêu cầu giữ thứ tự theo key.
+If keys distribute unevenly, one partition can run hot while others remain lightly loaded. Monitor lag per partition rather than only aggregate consumer group lag. A single high-volume aggregate can become a bottleneck due to key-based ordering constraints.
 
-### Consumer group và offset
+### Consumer groups and offsets
 
-Mỗi nhóm consumer có group ID riêng nếu cần nhận toàn bộ bản sao event độc lập. Các instance trong cùng group chia partition và cùng tiến offset. Nếu nhiều ứng dụng cần nhận cùng event, không cho chúng dùng chung một group ID trừ khi mục tiêu là chia tải giữa chúng.
+Each consumer group gets its own group ID if it needs an independent copy of every event. Instances within the same group split partitions and advance shared offsets. If multiple applications need the same events, do not put them in the same group ID unless the goal is to split the workload among them.
 
-Offset chỉ có ý nghĩa trong một partition. Khi xử lý database, thường cần commit database trước rồi mới commit offset để tránh mất thay đổi nếu tiến trình dừng. Điều này có thể tạo redelivery nếu database commit xong nhưng offset chưa commit; consumer phải idempotent.
+Offsets are meaningful only within a partition. When updating a database, typically commit the database before committing the offset to avoid losing changes on process crash. This can cause redelivery if the database commits but the offset commit fails; consumers must be idempotent.
 
-## 6. Tăng consumer concurrency cho RabbitMQ
+## 6. Increasing RabbitMQ consumer concurrency
 
-Với RabbitMQ, nhiều consumer có thể cùng consume một queue theo mô hình competing consumers. Broker phân phối message cho các consumer đang đăng ký; throughput phụ thuộc số consumer, thời gian xử lý, prefetch, loại queue, tốc độ acknowledgement và tài nguyên broker.
+With RabbitMQ, multiple consumers can consume from the same queue in a competing-consumers model. The broker distributes messages across registered consumers; throughput depends on consumer count, processing time, prefetch, queue type, acknowledgement speed, and broker resources.
 
 ```text
 Exchange: orders.events
@@ -190,97 +190,97 @@ Queue: analytics.order-completed
        +----> Consumer instance C
 ```
 
-Mỗi message trong queue được giao cho một consumer theo cơ chế phân phối của queue; các consumer không phải mỗi người nhận một bản sao. Nếu nhiều hệ thống cần bản sao độc lập, tạo queue riêng cho từng nhóm consumer và bind các queue đó vào exchange.
+Each message in the queue is delivered to one consumer according to the queue's dispatch policy; consumers do not each receive a copy. If multiple systems need independent copies, create a separate queue for each consumer group and bind those queues to the exchange.
 
-### Điều chỉnh prefetch
+### Tuning prefetch
 
-Prefetch giới hạn số message chưa được acknowledge mà broker có thể giao trước cho consumer/channel theo cấu hình. Prefetch quá thấp có thể làm consumer thường xuyên chờ round trip; quá cao có thể giữ nhiều message chưa xử lý trong một instance, tăng bộ nhớ và làm phân phối tải lệch.
+Prefetch caps the number of unacknowledged messages the broker may dispatch ahead to a consumer/channel as configured. A prefetch that is too low can leave consumers frequently waiting on network round trips; a prefetch that is too high can buffer many unprocessed messages on one instance, increasing memory pressure and skewing load distribution.
 
-Hãy đo thời gian xử lý, số message unacked, memory và phân phối giữa consumer khi thay đổi prefetch. Nếu listener xử lý lâu hoặc có side effect nặng, mức prefetch thấp hơn có thể giúp kiểm soát lượng công việc đang giữ. Nếu xử lý nhanh và ổn định, có thể tăng dần để giảm overhead giao nhận.
+Measure processing time, unacked message counts, memory, and distribution across consumers when adjusting prefetch. If listeners are slow or perform heavy side effects, a lower prefetch helps bound in-flight work. If processing is fast and steady, you can raise it gradually to reduce delivery overhead.
 
-### Ordering với nhiều consumer
+### Ordering with multiple consumers
 
-Một queue có thể giữ thứ tự message được enqueue, nhưng khi nhiều consumer xử lý song song, thứ tự hoàn tất xử lý không được bảo đảm. Requeue, retry và acknowledgement cũng có thể làm thứ tự quan sát thay đổi. Nếu nghiệp vụ cần thứ tự theo aggregate, cân nhắc phân vùng queue, serialize xử lý theo key hoặc dùng sequence/version để từ chối event cũ.
+A queue can preserve enqueue order, but when multiple consumers process concurrently, completion order is not guaranteed. Requeues, retries, and acknowledgements can also alter observed order. If business logic requires per-aggregate ordering, consider sharded queues, per-key serialized execution, or sequence/version checks to reject stale events.
 
-## 7. Chọn concurrency theo bottleneck
+## 7. Sizing concurrency to the bottleneck
 
-Concurrency nên được giới hạn bởi tài nguyên chậm nhất trong đường xử lý, không chỉ bởi số core CPU.
+Concurrency should be bounded by the slowest resource on the processing path, not merely by CPU core count.
 
-| Bottleneck | Dấu hiệu | Hướng xử lý |
+| Bottleneck | Symptoms | Direction |
 | --- | --- | --- |
-| CPU | CPU cao, processing time tăng dù dependency nhanh | Tối ưu xử lý, batch phù hợp hoặc tăng CPU/instance |
-| Database | Connection pool chờ, query latency cao, lock contention | Tối ưu query/index/transaction; giới hạn listener concurrency |
-| HTTP dependency | Timeout, rate limit, connection saturation | Bulkhead, connection pool, rate limit và concurrency cap |
-| Broker | Publish/deliver latency, disk/network hoặc queue throughput cao | Kiểm tra broker capacity, partition/queue topology và payload size |
-| Serialization | CPU cao, payload lớn, GC nhiều | Giảm payload, tối ưu schema/converter và tránh serialize thừa |
-| Executor | Active threads đạt max, queue tăng, task bị reject | Điều chỉnh pool/queue sau khi kiểm tra downstream |
-| Partition nóng | Lag một vài partition cao hơn hẳn | Xem lại key distribution và workload theo aggregate |
+| CPU | High CPU, rising processing time even with fast dependencies | Optimize processing, batch appropriately, or add CPU/instances |
+| Database | Connection pool waits, high query latency, lock contention | Optimize queries/indexes/transactions; cap listener concurrency |
+| HTTP dependency | Timeouts, rate limits, connection saturation | Bulkheads, connection pools, rate limits, and concurrency caps |
+| Broker | High publish/deliver latency, disk/network or queue throughput limits | Inspect broker capacity, partition/queue topology, and payload sizes |
+| Serialization | High CPU, large payloads, heavy GC | Shrink payloads, optimize schemas/converters, avoid redundant serialization |
+| Executor | Active threads at max, growing queue, rejected tasks | Tune pool/queue after verifying downstream headroom |
+| Hot partition | Lag on a few partitions vastly exceeds others | Review key distribution and per-aggregate workload |
 
-Tăng concurrency khi database đang quá tải thường làm hệ thống tệ hơn. Trong trường hợp đó, giới hạn số listener chạy đồng thời có thể giúp giảm contention và làm throughput ổn định hơn.
+Raising concurrency when the database is already overloaded usually makes the system worse. In that case, capping concurrent listeners can reduce contention and stabilize throughput.
 
-## 8. Backpressure và giới hạn hàng đợi
+## 8. Backpressure and queue bounds
 
-Backpressure là cách hệ thống phản ứng khi tốc độ event đến vượt năng lực xử lý. Mục tiêu là giữ lượng công việc trong giới hạn kiểm soát được và tránh để producer, executor, broker hoặc database sụp đổ do backlog vô hạn.
+Backpressure is how the system reacts when event arrival outpaces processing capacity. The objective is to keep in-flight work within controllable bounds and prevent producers, executors, brokers, or databases from collapsing under an unbounded backlog.
 
-Các lớp kiểm soát có thể gồm:
+Control layers can include:
 
-- Giới hạn queue của executor nội bộ.
-- Broker queue/topic retention và quota phù hợp.
-- Prefetch/maximum poll records và số tác vụ in-flight.
-- Giới hạn concurrency của consumer.
-- Rate limit khi gọi dependency ngoài.
-- Giảm tốc producer hoặc tạm hoãn loại công việc ít quan trọng khi có cơ chế nghiệp vụ cho phép.
-- Tách luồng quan trọng và không quan trọng bằng destination/queue riêng.
+- Internal executor queue limits.
+- Appropriate broker queue/topic retention and quotas.
+- Prefetch/maximum poll records and in-flight task caps.
+- Consumer concurrency limits.
+- Rate limits when calling external dependencies.
+- Throttling producers or deferring lower-priority work when business rules permit.
+- Separating critical and non-critical flows onto distinct destinations/queues.
 
-Không nên tự ý drop event nghiệp vụ quan trọng để giảm backlog. Nếu cần bỏ hoặc gộp event, phải có quy tắc nghiệp vụ rõ ràng, ví dụ event snapshot mới thay thế event cập nhật trạng thái trung gian. Với event tài chính hoặc tồn kho, bỏ message có thể làm sai dữ liệu.
+Never arbitrarily drop critical business events to shrink a backlog. If events are dropped or coalesced, it must follow an explicit business rule—for example, a newer snapshot event superseding intermediate state-update events. For financial or inventory events, dropping messages can corrupt data.
 
-### Bounded queue và overload policy
+### Bounded queues and overload policies
 
-Khi executor queue đầy, ứng dụng cần hành vi xác định: từ chối submit, chạy trên caller thread hoặc dùng một cơ chế lưu bền vững khác. Mỗi lựa chọn có hệ quả:
+When an executor queue fills up, the application needs deterministic behavior: reject submission, run on the caller thread, or fall back to another durable storage mechanism. Each option carries consequences:
 
-- Reject có thể làm lộ tình trạng quá tải sớm; cần bảo đảm lỗi được quan sát và publication còn khả năng phục hồi.
-- Caller-runs có thể tạo backpressure lên thread phát event nhưng làm thay đổi latency và ngữ cảnh xử lý của publisher.
-- Queue vô hạn che giấu quá tải và có nguy cơ hết bộ nhớ.
+- Reject surfaces overload early; ensure failures are observable and publications remain recoverable.
+- Caller-runs applies backpressure back onto the event-publishing thread, but alters publisher latency and execution context.
+- Unbounded queues hide overload and risk out-of-memory crashes.
 
-Chọn policy theo transaction semantics và cách Spring Modulith ghi nhận publication. Không cấu hình rejection policy chỉ để tránh log lỗi mà chưa xác nhận event vẫn được xử lý hoặc có thể resubmit.
+Select the policy based on transaction semantics and how Spring Modulith records publications. Never configure a rejection policy just to silence error logs without verifying events are still processed or resubmittable.
 
-## 9. Tách luồng theo mức độ quan trọng
+## 9. Separating streams by criticality
 
-Nếu consumer báo cáo có thể chậm nhưng consumer thanh toán phải xử lý nhanh, không nên để cả hai tranh cùng một executor hoặc queue mà không có giới hạn. Có thể tách destination, executor hoặc service theo mức độ quan trọng và đặc tính xử lý.
+If reporting consumers can tolerate delay while payment consumers must stay fast, do not let both contend for the same executor or queue without isolation. Separate destinations, executors, or services by criticality and processing profile.
 
-Ví dụ:
+Example:
 
-| Luồng | Đặc điểm | Chiến lược |
+| Stream | Characteristics | Strategy |
 | --- | --- | --- |
-| Payment events | Tác động trực tiếp tới giao dịch | SLO nghiêm, concurrency và alert riêng |
-| Inventory events | Cần đúng thứ tự theo aggregate ở một số thao tác | Partition/key hoặc serialization theo aggregate |
-| Analytics events | Có thể xử lý trễ và theo batch | Consumer pool riêng, batch và backlog dài hơn có kiểm soát |
-| Notifications | Phụ thuộc provider bên ngoài | Rate limit, retry và DLQ riêng |
+| Payment events | Direct transaction impact | Strict SLO, dedicated concurrency and alerts |
+| Inventory events | Requires per-aggregate ordering for certain operations | Partitioning/keys or per-aggregate serialization |
+| Analytics events | Tolerates delay and batch processing | Dedicated consumer pool, batching, and controlled longer backlogs |
+| Notifications | Relies on external providers | Dedicated rate limits, retries, and DLQ |
 
-Bulkhead giúp lỗi hoặc tải cao ở một nhóm consumer không làm cạn toàn bộ thread, connection hoặc queue của nhóm khác. Tuy nhiên, tách luồng làm tăng số thành phần cần quan sát và vận hành; chỉ tách khi có khác biệt thật về SLO, tải hoặc failure mode.
+Bulkheads prevent failures or traffic spikes in one consumer group from exhausting all threads, connections, or queues of another group. However, splitting streams increases operational and observability surface area; split only when SLOs, load profiles, or failure modes genuinely differ.
 
-## 10. Batch processing và hiệu quả mỗi lần gọi
+## 10. Batch processing and per-call efficiency
 
-Nếu event độc lập và thao tác lưu trữ hỗ trợ batch, xử lý theo lô có thể giảm số lần round trip tới database hoặc broker. Ví dụ consumer nhận một nhóm event rồi ghi nhiều bản ghi projection trong một transaction.
+If events are independent and storage operations support batching, batch processing can cut database or broker round trips. For instance, a consumer receives a batch of events and writes multiple projection records in one transaction.
 
-Batch cần giới hạn:
+Batches require bounds on:
 
-- Kích thước tối đa của batch.
-- Thời gian chờ gom batch.
-- Kích thước payload và bộ nhớ.
-- Thời gian transaction và lock duration.
-- Cách xác định event lỗi trong batch.
-- Cách retry phần thành công và phần thất bại.
+- Maximum batch size.
+- Maximum batch collection wait time.
+- Payload size and memory footprint.
+- Transaction duration and lock duration.
+- How failed events inside a batch are identified.
+- How succeeded vs. failed subsets are retried.
 
-Batch quá lớn có thể tăng latency và khiến một lỗi nhỏ làm rollback nhiều event. Batch quá nhỏ có thể không giảm overhead. Cần đo throughput và p95/p99 latency khi thay đổi kích thước.
+Batches that are too large raise latency and allow one small error to roll back many events. Batches that are too small may fail to reduce overhead. Measure throughput and p95/p99 latency when tuning batch size.
 
-Nếu event có quan hệ thứ tự, không gom batch theo cách đảo thứ tự. Với thao tác delta, cần idempotency theo event hoặc sequence để retry batch không cộng dồn hai lần.
+If events have ordering relationships, never batch in a way that reorders them. For delta operations, enforce event-level or sequence-based idempotency so batch retries do not double-count.
 
-## 11. Idempotency khi tăng số consumer
+## 11. Idempotency when scaling out consumers
 
-Tăng concurrency làm tăng khả năng hai instance nhận các event liên quan gần nhau hoặc một event được giao lại sau timeout. Consumer phải idempotent trước khi scale mạnh.
+Raising concurrency increases the chance that two instances receive related events close together or that an event is redelivered after a timeout. Consumers must be idempotent before scaling aggressively.
 
-Một inbox table có thể dùng khóa `(consumer_name, event_id)`:
+An inbox table can key on `(consumer_name, event_id)`:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -291,249 +291,249 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-Trong transaction:
+Within a transaction:
 
-1. Thử insert inbox entry bằng thao tác nguyên tử.
-2. Nếu khóa đã tồn tại, bỏ qua lần giao lặp.
-3. Nếu insert thành công, cập nhật dữ liệu nghiệp vụ/read model.
-4. Commit inbox và dữ liệu cùng nhau.
+1. Attempt an atomic insert of the inbox entry.
+2. If the key already exists, skip the duplicate delivery.
+3. If the insert succeeds, update business data/read models.
+4. Commit the inbox entry and business data together.
 
-Unique constraint bảo vệ race condition khi nhiều instance xử lý cùng một event. Không chỉ `SELECT` kiểm tra rồi `INSERT` ở hai bước không có khóa.
+The unique constraint prevents race conditions when multiple instances process the same event. Never perform an unlocked two-step `SELECT`-then-`INSERT`.
 
-Nếu hai event khác `eventId` cùng đại diện cho một hành động nghiệp vụ, cần business operation key. Ví dụ, hai `PaymentRequested` có event ID khác nhau nhưng cùng `paymentAttemptId` chỉ được tạo một lần thu tiền.
+If two events with different `eventId` values represent the same business action, enforce a business operation key. For example, two `PaymentRequested` events with distinct event IDs but the same `paymentAttemptId` must trigger only one charge.
 
-Đối với side effect bên ngoài, sử dụng idempotency key do provider hỗ trợ nếu có. Database transaction nội bộ không thể rollback một email đã gửi hoặc một khoản thanh toán đã được provider ghi nhận.
+For external side effects, use provider-supported idempotency keys where available. A local database transaction cannot roll back an email already sent or a payment already captured by a provider.
 
-## 12. Giữ thứ tự khi tăng concurrency
+## 12. Preserving ordering while scaling concurrency
 
-Tăng số consumer có thể làm thứ tự hoàn tất xử lý khác thứ tự nhận message. Trước khi scale, hãy xác định thứ tự nào là invariant:
+Adding consumers can cause completion order to diverge from arrival order. Before scaling, clarify which ordering invariant actually holds:
 
-- Thứ tự publish trong một transaction.
-- Thứ tự event theo một aggregate.
-- Thứ tự message trong một partition/queue.
-- Thứ tự hoàn tất side effect.
-- Thứ tự cập nhật read model.
+- Publish order within a single transaction.
+- Event order per aggregate.
+- Message order within a partition/queue.
+- Side-effect completion order.
+- Read-model update order.
 
-Nếu chỉ cần thứ tự theo aggregate, hãy dùng aggregate ID làm partition key hoặc phân vùng xử lý theo aggregate. Consumer có thể xử lý các aggregate khác nhau song song nhưng serialize event của cùng aggregate.
+If only per-aggregate ordering is required, use the aggregate ID as the partition key or shard processing by aggregate. Consumers can process different aggregates in parallel while serializing events for the same aggregate.
 
-Nếu event mang version, projector có thể từ chối event cũ và phát hiện gap. Không dùng timestamp làm sequence duy nhất vì đồng hồ có thể lệch và nhiều event có cùng timestamp.
+If events carry a version, projectors can reject stale events and detect gaps. Never rely on wall-clock timestamps as a unique sequence because clocks skew and multiple events can share the same timestamp.
 
-Với workflow nhiều nhánh độc lập, không áp đặt thứ tự toàn cục. Hãy mô hình hóa dependency giữa các bước và chỉ đồng bộ tại điểm hội tụ thực sự cần thiết.
+For workflows with multiple independent branches, avoid imposing global ordering. Model dependencies between steps and synchronize only at true convergence points.
 
-## 13. Retry, poison event và dead-letter queue
+## 13. Retries, poison events, and dead-letter queues
 
-Retry làm tăng tải. Khi consumer chậm vì dependency đang lỗi, retry quá nhanh có thể tạo retry storm và làm backlog lớn hơn.
+Retries add load. When a consumer slows down because a dependency is failing, retrying too aggressively triggers a retry storm and worsens the backlog.
 
-Một chính sách retry nên phân loại lỗi:
+A retry policy should classify failures:
 
-- **Transient:** timeout ngắn, kết nối tạm mất, rate limit có thể phục hồi; retry có exponential backoff và jitter.
-- **Permanent:** schema không hợp lệ, dữ liệu thiếu trường bắt buộc, vi phạm invariant; không retry vô hạn.
-- **Unknown outcome:** side effect ngoài có thể đã xảy ra nhưng response bị mất; đối soát hoặc dùng cùng idempotency key trước khi retry.
+- **Transient:** brief timeouts, temporary connection drops, recoverable rate limits; retry with exponential backoff and jitter.
+- **Permanent:** invalid schema, missing required fields, invariant violations; do not retry indefinitely.
+- **Unknown outcome:** an external side effect may have occurred while the response was lost; reconcile or reuse the same idempotency key before retrying.
 
-Sau số lần retry hữu hạn, poison event có thể được chuyển sang DLQ/quarantine để các event khác tiếp tục tiến triển. DLQ cần có owner, alert, retention và quy trình replay có kiểm soát.
+After a bounded number of attempts, move poison events to a DLQ/quarantine so healthy events can keep flowing. DLQs need an owner, alerts, retention rules, and a controlled replay procedure.
 
-Khi tăng số consumer, hãy kiểm tra retry traffic riêng. Nếu mỗi event lỗi được thử lại nhiều lần, tốc độ xử lý hữu ích có thể thấp hơn nhiều so với số lần handler được gọi.
+When scaling consumers, inspect retry traffic separately. If each failing event retries many times, useful throughput may be far lower than total handler invocations suggest.
 
-## 14. Giới hạn tải lên database và dependency ngoài
+## 14. Limiting load on databases and external dependencies
 
-Consumer thường dùng database connection trong transaction và có thể gọi dịch vụ HTTP. Tổng concurrency của tất cả replica phải nằm trong giới hạn các dependency đó.
+Consumers typically hold database connections inside transactions and may call HTTP services. Combined concurrency across all replicas must stay within those dependencies' limits.
 
-Ví dụ, nếu mỗi instance chạy 16 listener đồng thời và có 8 replica, hệ thống có thể tạo tới 128 tác vụ xử lý song song, chưa tính request HTTP và background job khác. Nếu mỗi tác vụ giữ một connection database, connection pool và database server phải chịu được tải này cùng các workload khác.
+For example, if each instance runs 16 concurrent listeners across 8 replicas, the system can spawn up to 128 parallel tasks, excluding HTTP requests and other background jobs. If each task holds a database connection, the connection pool and database server must sustain that load alongside other workloads.
 
-Hãy tính tổng theo toàn hệ thống:
+Compute the system-wide total:
 
 \[
 \text{Potential concurrency} = \text{replica count} \times \text{per-instance concurrency}
 \]
 
-Đây là giới hạn lý thuyết; số thực tế còn phụ thuộc executor, số listener, partition/queue và thời gian chờ. Tuy nhiên, nó giúp tránh việc mỗi nhóm tự tăng pool mà không xem tổng tải.
+This is a theoretical ceiling; actual concurrency depends on executors, listener counts, partitions/queues, and wait times. Nonetheless, it prevents teams from blindly raising pools without checking aggregate load.
 
-Các biện pháp bảo vệ:
+Safeguards:
 
-- Giới hạn listener concurrency theo connection pool và năng lực database.
-- Giữ transaction ngắn; không gọi HTTP chậm trong khi giữ database lock nếu có thể tách bước.
-- Đặt timeout cho HTTP/database và connection pool.
-- Dùng bulkhead riêng cho dependency dễ quá tải.
-- Dùng rate limit theo quota của provider.
-- Theo dõi connection acquisition time, lock wait và downstream latency.
-- Không tăng replica nếu database đã là bottleneck.
+- Bound listener concurrency to connection pool and database capacity.
+- Keep transactions short; avoid slow HTTP calls while holding database locks when steps can be split.
+- Configure timeouts on HTTP/database calls and connection pools.
+- Use dedicated bulkheads for fragile dependencies.
+- Apply rate limits aligned with provider quotas.
+- Monitor connection acquisition time, lock waits, and downstream latency.
+- Do not add replicas if the database is already the bottleneck.
 
-## 15. Autoscaling theo tín hiệu event
+## 15. Autoscaling on event signals
 
-CPU không phải tín hiệu đủ tốt cho mọi consumer. Consumer bị chờ I/O có thể có CPU thấp nhưng backlog vẫn tăng. Ngược lại, CPU cao ngắn hạn có thể không ảnh hưởng SLO nếu queue vẫn được xử lý kịp.
+CPU alone is an inadequate signal for many consumers. An I/O-bound consumer may show low CPU while its backlog climbs. Conversely, brief CPU spikes may not threaten SLOs if queues continue draining on time.
 
-Các tín hiệu autoscaling phù hợp:
+Appropriate autoscaling signals:
 
-- Kafka consumer lag theo group và partition.
-- RabbitMQ queue depth và tuổi message cũ nhất.
-- Tốc độ event đến so với tốc độ xử lý thành công.
-- Backlog growth rate trong một cửa sổ thời gian.
+- Kafka consumer lag per group and partition.
+- RabbitMQ queue depth and age of the oldest message.
+- Event arrival rate relative to successful completion rate.
+- Backlog growth rate over a time window.
 - Processing duration p95/p99.
-- Mức sử dụng thread pool và queue executor.
-- Giới hạn concurrency của database/dependency ngoài.
+- Thread pool and executor queue utilization.
+- Database/external dependency concurrency limits.
 
-Autoscaler phải biết giới hạn song song của nguồn. Với Kafka, số replica consumer hữu ích trong group thường không vượt số partition có thể xử lý song song. Với RabbitMQ, thêm consumer có thể tăng throughput nhưng phải giới hạn theo broker, prefetch và downstream.
+Autoscalers must respect the source's parallelism ceiling. For Kafka, useful consumer replicas in a group generally cannot exceed the number of partitions available for parallel processing. For RabbitMQ, adding consumers can raise throughput, but must be bounded by the broker, prefetch, and downstream capacity.
 
-### Tránh scale dao động
+### Avoiding scaling oscillation
 
-Scale up/down quá nhanh có thể gây rebalance liên tục, tạo thêm connection và làm consumer mất thời gian khởi động. Dùng cooldown, stabilization window và mức tăng/giảm có giới hạn. Scale down nên chậm hơn scale up nếu event đang có backlog hoặc consumer cần hoàn tất công việc đang nhận.
+Scaling up/down too rapidly causes frequent rebalances, churns connections, and wastes consumer warm-up time. Use cooldowns, stabilization windows, and bounded step sizes. Scale down more slowly than scaling up if backlogs remain or consumers need time to finish in-flight work.
 
-Không đặt autoscaling target chỉ dựa trên tổng backlog mà bỏ qua tuổi event. Một backlog lớn nhưng đang giảm nhanh có thể không cần thêm replica; backlog nhỏ nhưng event cũ nhất đã vượt SLO vẫn cần điều tra.
+Never set autoscaling targets on total backlog alone while ignoring event age. A large backlog that is draining rapidly may not need extra replicas; a small backlog whose oldest event already breaches the SLO still demands investigation.
 
-## 16. Graceful shutdown và rolling deployment
+## 16. Graceful shutdown and rolling deployments
 
-Khi scale down hoặc deploy phiên bản mới, consumer cần dừng nhận công việc mới và hoàn tất hoặc trả lại công việc đang xử lý theo semantics của broker.
+When scaling down or deploying a new version, consumers must stop accepting new work and finish or return in-flight work according to broker semantics.
 
-Một trình tự shutdown an toàn thường là:
+A safe shutdown sequence typically includes:
 
-1. Đánh dấu instance không nhận thêm traffic/công việc mới.
-2. Ngừng poll hoặc ngừng đăng ký consumer mới.
-3. Chờ tác vụ in-flight hoàn tất trong thời gian shutdown cho phép.
-4. Commit database trước acknowledgement/offset theo thiết kế.
-5. Nếu không hoàn tất kịp, để message có thể được giao lại và dựa vào idempotency.
-6. Đóng connection và executor sau khi xử lý xong hoặc timeout có kiểm soát.
+1. Marking the instance to stop receiving new traffic/work.
+2. Stopping polling or unregistering active consumers.
+3. Waiting for in-flight tasks to finish within the allowed shutdown grace period.
+4. Committing database changes before acknowledgements/offsets per design.
+5. Letting unfinished messages be redelivered and relying on idempotency if they do not complete in time.
+6. Closing connections and executors after completion or controlled timeout.
 
-Với Kafka, shutdown và rebalance cần bảo đảm offset chỉ được commit cho record đã xử lý an toàn. Với RabbitMQ, message chưa acknowledge có thể được redeliver khi channel/connection đóng; consumer phải chịu được duplicate.
+With Kafka, shutdown and rebalances must ensure offsets are committed only for safely processed records. With RabbitMQ, unacknowledged messages can be redelivered when channels/connections close; consumers must tolerate duplicates.
 
-Với listener nội bộ, executor nên có chính sách chờ tác vụ đang chạy trong giới hạn thời gian shutdown. Persistent Event Publication Registry giúp theo dõi publication chưa hoàn tất theo cấu hình, nhưng không thay thế việc thiết kế shutdown cho executor và transaction.
+For internal listeners, executors should enforce a policy to wait for running tasks within the shutdown timeout. A persistent Event Publication Registry tracks incomplete publications as configured, but does not replace proper shutdown design for executors and transactions.
 
-Khi triển khai rolling update, consumer mới nên đọc được payload do producer cũ phát và ngược lại trong khoảng thời gian triển khai hỗn hợp. Thay đổi schema breaking cần quy trình migration riêng.
+During rolling updates, new consumers should be able to read payloads emitted by old producers and vice versa throughout the mixed-version window. Breaking schema changes require a dedicated migration procedure.
 
-## 17. Health, readiness và liveness
+## 17. Health, readiness, and liveness
 
-Health check cần phản ánh khả năng nhận và xử lý công việc, nhưng không nên restart consumer chỉ vì backlog cao. Backlog là tín hiệu tải; restart liên tục có thể làm giảm throughput hơn nữa.
+Health checks should reflect readiness to accept and process work, but must not restart consumers solely because a backlog is high. Backlog is a load signal; continuous restarts only degrade throughput further.
 
-Nên phân biệt:
+Distinguish:
 
-- **Liveness:** process còn hoạt động và không bị treo nghiêm trọng.
-- **Readiness:** instance đã sẵn sàng tham gia nhận công việc, connection và cấu hình cần thiết đã được thiết lập.
-- **Consumer progress:** consumer có đang xử lý hoặc tiến offset/checkpoint hay không.
-- **Backlog/SLO alert:** event có đang chờ quá lâu hoặc lag tăng hay không.
+- **Liveness:** the process is alive and not deadlocked.
+- **Readiness:** the instance is ready to take work, with required connections and configuration established.
+- **Consumer progress:** whether the consumer is actively processing or advancing offsets/checkpoints.
+- **Backlog/SLO alerts:** whether events are waiting too long or lag is climbing.
 
-Nếu broker tạm mất kết nối, readiness có thể chuyển trạng thái theo chiến lược của ứng dụng; liveness không nhất thiết phải thất bại ngay. Tránh cấu hình liveness khiến orchestrator liên tục restart mọi replica trong lúc broker outage.
+If the broker temporarily drops connectivity, readiness can transition according to the application's strategy; liveness does not necessarily need to fail immediately. Avoid liveness configurations that cause the orchestrator to continuously restart every replica during a broker outage.
 
-## 18. Observability khi mở rộng consumer
+## 18. Observability when scaling consumers
 
-Cần quan sát cả năng lực, độ trễ và lỗi. Một dashboard hữu ích có thể gồm:
+Observe capacity, latency, and errors together. A useful dashboard includes:
 
-| Nhóm | Metric/tín hiệu | Dùng để trả lời |
+| Category | Metric/signal | Question answered |
 | --- | --- | --- |
-| Arrival | Event publish rate | Producer phát nhanh tới mức nào? |
-| Throughput | Event processed/acknowledged rate | Consumer hoàn tất được bao nhiêu? |
-| Backlog | Queue depth, incomplete publication count | Có bao nhiêu việc đang chờ? |
-| Age/lag | Oldest message age, consumer lag | Event cũ nhất đang chờ bao lâu? |
-| Latency | Processing duration p50/p95/p99 | Một event mất bao lâu để xử lý? |
-| Executor | Active threads, queue size, rejected tasks | Listener pool có bị bão hòa không? |
-| Database | Pool active/idle, acquisition time, lock wait | Database có là bottleneck không? |
-| Retry/DLQ | Retry count, failure rate, DLQ depth | Có lỗi lặp hoặc poison event không? |
-| Resource | CPU, memory, GC, network | Instance còn dư tài nguyên không? |
-| Progress | Last successful completion/checkpoint | Consumer có tiếp tục tiến triển không? |
+| Arrival | Event publish rate | How fast are producers emitting events? |
+| Throughput | Event processed/acknowledged rate | How many events are consumers completing? |
+| Backlog | Queue depth, incomplete publication count | How much work is waiting? |
+| Age/lag | Oldest message age, consumer lag | How long has the oldest event been waiting? |
+| Latency | Processing duration p50/p95/p99 | How long does one event take to process? |
+| Executor | Active threads, queue size, rejected tasks | Is the listener pool saturated? |
+| Database | Pool active/idle, acquisition time, lock waits | Is the database the bottleneck? |
+| Retry/DLQ | Retry count, failure rate, DLQ depth | Are there repeated failures or poison events? |
+| Resource | CPU, memory, GC, network | Does the instance have headroom? |
+| Progress | Last successful completion/checkpoint | Is the consumer still making progress? |
 
-Metric nên có label hữu hạn như `consumer`, `event_type`, `destination`, `partition` và `result` khi tập giá trị được kiểm soát. Không đưa `eventId`, `aggregateId`, email hoặc payload vào label metric vì cardinality sẽ tăng nhanh. Định danh cụ thể nên nằm trong log/trace có quyền truy cập phù hợp.
+Metrics should use bounded labels such as `consumer`, `event_type`, `destination`, `partition`, and `result` with controlled value sets. Never put `eventId`, `aggregateId`, email, or payloads into metric labels because cardinality explodes quickly. Specific identifiers belong in logs/traces with appropriate access controls.
 
-Log nên có event ID, correlation ID, consumer name, destination và kết quả xử lý. Không ghi toàn bộ payload chứa dữ liệu cá nhân. Trace có thể giúp xác định thời gian ở publisher, broker, consumer, database và dependency ngoài nếu context propagation được cấu hình đúng.
+Logs should include event ID, correlation ID, consumer name, destination, and processing outcome. Never log full payloads containing personal data. Traces can pinpoint time spent across publisher, broker, consumer, database, and external dependencies when context propagation is configured properly.
 
-## 19. Alert và SLO cho consumer
+## 19. Alerts and SLOs for consumers
 
-Một consumer có thể có SLO về độ trễ xử lý, tỷ lệ thành công hoặc thời gian backlog được xóa sau burst. Ví dụ:
+A consumer can have SLOs for processing latency, success rate, or backlog drain time after a burst. Examples:
 
-- 99% event `OrderCompleted` được consumer billing xử lý trong một khoảng thời gian nghiệp vụ đã thống nhất.
-- Consumer analytics bắt kịp nguồn trong thời gian cho phép sau một đợt replay.
-- DLQ không tăng liên tục mà không có người chịu trách nhiệm.
-- Publication incomplete lâu nhất không vượt ngưỡng vận hành.
+- 99% of `OrderCompleted` events are processed by the billing consumer within an agreed business timeframe.
+- The analytics consumer catches up to the source within the allowed window after a replay.
+- The DLQ does not grow continuously without an assigned owner.
+- The oldest incomplete publication does not exceed operational thresholds.
 
-Alert nên kết hợp nhiều tín hiệu:
+Alerts should combine multiple signals:
 
-- Lag/queue age vượt SLO trong một khoảng thời gian liên tục.
-- Backlog tăng và completion rate thấp hơn arrival rate.
-- Consumer count bằng 0 hoặc partition không có owner.
-- Thread pool queue đầy hoặc reject tăng.
-- Database connection wait và downstream latency tăng.
-- Retry/DLQ tăng nhanh.
+- Lag/queue age breaches the SLO continuously over a sustained window.
+- Backlog grows while completion rate stays below arrival rate.
+- Consumer count drops to 0 or a partition has no owner.
+- Thread pool queues fill up or rejections climb.
+- Database connection waits and downstream latency spike.
+- Retry/DLQ rates rise rapidly.
 
-Không tạo paging chỉ vì CPU hoặc queue depth tăng trong vài giây. Cần có thời gian `for`, ngưỡng theo event criticality và runbook chỉ ra bước điều tra đầu tiên.
+Avoid paging solely because CPU or queue depth spiked for a few seconds. Include a `for` duration, criticality-based thresholds, and a runbook pointing to the first investigation step.
 
-## 20. Kiểm thử capacity và scale trước production
+## 20. Capacity and scale testing before production
 
-Một cấu hình concurrency có thể chạy tốt trong test nhỏ nhưng thất bại khi payload lớn, dependency chậm hoặc có burst. Nên kiểm thử nhiều kiểu tải:
+A concurrency setting that passes small tests can fail under large payloads, slow dependencies, or bursts. Test across multiple load profiles:
 
-| Kiểu test | Mục tiêu |
+| Test type | Objective |
 | --- | --- |
-| Baseline | Đo throughput/latency với cấu hình hiện tại |
-| Load test | Đo hành vi ở tải mục tiêu ổn định |
-| Stress test | Tìm giới hạn và cách hệ thống suy giảm khi quá tải |
-| Burst test | Xác nhận khả năng hấp thụ đợt tăng event ngắn |
-| Soak test | Phát hiện memory leak, queue tăng dần và connection rò rỉ |
-| Dependency degradation | Xác nhận backpressure khi database/provider chậm |
-| Redelivery/retry | Kiểm tra idempotency và retry storm |
-| Rebalance/shutdown | Kiểm tra Kafka rebalance, RabbitMQ redelivery và graceful shutdown |
-| Scale up/down | Đo thời gian bắt kịp và tác động khi thay đổi replica |
+| Baseline | Measure throughput/latency with the current configuration |
+| Load test | Measure behavior under steady target load |
+| Stress test | Find limits and how the system degrades under overload |
+| Burst test | Verify ability to absorb short event spikes |
+| Soak test | Detect memory leaks, creeping queues, and connection leaks |
+| Dependency degradation | Verify backpressure when databases/providers slow down |
+| Redelivery/retry | Verify idempotency and absence of retry storms |
+| Rebalance/shutdown | Verify Kafka rebalances, RabbitMQ redelivery, and graceful shutdown |
+| Scale up/down | Measure catch-up time and side effects when changing replicas |
 
-Đo throughput hữu ích, không chỉ số lần handler được gọi. Một consumer có thể có throughput cao nhưng phần lớn là retry hoặc duplicate. Hãy theo dõi số event nghiệp vụ hoàn tất, độ trễ và sai lệch dữ liệu.
+Measure useful throughput, not just handler invocation counts. A consumer can show high invocation rates mostly driven by retries or duplicates. Track completed business events, latency, and data accuracy.
 
-## 21. Rollout thay đổi concurrency an toàn
+## 21. Safe rollout of concurrency changes
 
-Không nên tăng pool size hoặc replica hàng loạt mà không có baseline. Có thể triển khai theo từng bước:
+Never jump pool sizes or replicas wholesale without a baseline. Roll out incrementally:
 
-1. Ghi nhận arrival rate, processing rate, lag/queue age và bottleneck hiện tại.
-2. Xác định mô hình consumer: listener nội bộ, Kafka hay RabbitMQ.
-3. Xác định SLO, thứ tự cần giữ, idempotency và giới hạn downstream.
-4. Thay đổi một tham số mỗi lần: pool size, prefetch, partition, batch hoặc replica.
-5. Theo dõi throughput, p95/p99, DB pool, retry và error rate.
-6. Giữ cấu hình nếu throughput tăng mà SLO và dependency vẫn ổn định.
-7. Rollback tham số nếu database, broker hoặc dependency bị quá tải.
-8. Ghi lại capacity thực tế và giới hạn đã xác định để làm cơ sở autoscaling.
+1. Record current arrival rate, processing rate, lag/queue age, and bottlenecks.
+2. Confirm the consumer model: internal listener, Kafka, or RabbitMQ.
+3. Confirm SLOs, ordering requirements, idempotency, and downstream limits.
+4. Change one parameter at a time: pool size, prefetch, partitions, batch size, or replicas.
+5. Monitor throughput, p95/p99, DB pool, retries, and error rates.
+6. Keep the configuration if throughput rises while SLOs and dependencies stay healthy.
+7. Roll back the parameter if databases, brokers, or dependencies become overloaded.
+8. Document confirmed capacity and limits as the baseline for autoscaling.
 
-Với thay đổi partition hoặc topology broker, cần kế hoạch riêng vì có thể ảnh hưởng key distribution, ordering và consumer assignment. Không coi thay đổi partition count là thao tác scale không có tác động.
+Partition or broker topology changes need separate planning because they affect key distribution, ordering, and consumer assignments. Never treat changing partition counts as a zero-impact scaling action.
 
-## 22. Runbook khi consumer không theo kịp
+## 22. Runbook when consumers fall behind
 
-Khi queue age hoặc consumer lag vượt ngưỡng, người vận hành có thể điều tra theo trình tự:
+When queue age or consumer lag crosses thresholds, operators can investigate in order:
 
-1. Xác định event type, consumer group/queue, partition và thời điểm backlog bắt đầu tăng.
-2. So sánh arrival rate với completion/acknowledgement rate.
-3. Kiểm tra consumer instance còn hoạt động và có được gán partition/queue không.
-4. Xem processing time, thread pool, executor queue và rejected task.
-5. Kiểm tra database connection pool, lock wait, query latency và downstream timeout.
-6. Kiểm tra retry rate, poison event và DLQ để xác định tải lặp.
-7. Nếu bottleneck là consumer compute, tăng concurrency/replica trong giới hạn partition và tài nguyên.
-8. Nếu bottleneck là database hoặc provider, giới hạn concurrency và xử lý dependency trước.
-9. Nếu một partition/key nóng, kiểm tra phân phối key và workload của aggregate.
-10. Theo dõi backlog drain, tuổi event và SLO cho tới khi phục hồi.
-11. Chỉ resubmit/replay event sau khi xác định lỗi và bảo đảm idempotency.
+1. Identify the event type, consumer group/queue, partition, and when the backlog began growing.
+2. Compare the arrival rate with the completion/acknowledgement rate.
+3. Verify consumer instances are alive and assigned partitions/queues.
+4. Inspect processing time, thread pools, executor queues, and rejected tasks.
+5. Check the database connection pool, lock waits, query latency, and downstream timeouts.
+6. Inspect retry rates, poison events, and DLQs to spot repeat load.
+7. If consumer compute is the bottleneck, increase concurrency/replicas within partition and resource limits.
+8. If the database or a provider is the bottleneck, cap concurrency and resolve the dependency first.
+9. If a partition/key is hot, inspect key distribution and aggregate workloads.
+10. Monitor backlog drain, event age, and SLOs until recovered.
+11. Only resubmit/replay events after identifying the root cause and verifying idempotency.
 
-Không xóa queue hoặc publication incomplete để giảm số liệu. Không tăng replica vô hạn khi downstream đã quá tải. Nếu backlog đến từ poison event, cách ly event lỗi theo chính sách để phần còn lại có thể tiến triển.
+Never delete queues or incomplete publications just to lower metrics. Never scale replicas indefinitely when downstream dependencies are already saturated. If the backlog stems from poison events, isolate the failing events per policy so healthy traffic can resume flowing.
 
-## 23. Những lỗi thường gặp khi mở rộng consumer
+## 23. Common mistakes when scaling consumers
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tăng replica cho listener nội bộ nhưng mong event được chia giữa các instance | Event dispatch cục bộ không trở thành distributed queue | Externalize qua broker nếu cần scale-out phân tán |
-| Tăng Kafka consumer vượt số partition | Instance dư không nhận partition | Thiết kế partition count và key strategy phù hợp |
-| Dùng chung Kafka group cho hai ứng dụng cần nhận bản sao | Hai ứng dụng chia nhau message thay vì mỗi ứng dụng nhận đủ | Dùng group riêng cho từng consumer độc lập |
-| Tăng RabbitMQ prefetch quá cao | Nhiều message unacked, tải lệch và memory tăng | Đo và điều chỉnh prefetch |
-| Dùng queue executor vô hạn | Heap tăng và event chờ lâu không giới hạn | Bounded queue và overload policy rõ ràng |
-| Tăng concurrency khi database đã bão hòa | Connection wait và lock contention tăng | Giới hạn consumer, tối ưu database trước |
-| Không idempotent khi scale | Duplicate/redelivery tạo side effect trùng | Inbox, business key và unique constraint |
-| Không xét thứ tự khi xử lý song song | Event cũ ghi đè trạng thái mới | Partition/key, sequence và checkpoint |
-| Retry quá nhanh | Retry storm làm backlog nặng hơn | Backoff, jitter, retry cap và DLQ |
-| Autoscale chỉ theo CPU | Không phát hiện consumer bị chờ I/O | Dùng lag, queue age và completion rate |
-| Scale down đột ngột | Message bị redeliver hoặc offset không an toàn | Graceful shutdown và commit/ack đúng thứ tự |
-| Chỉ đo handler invocation | Throughput có thể bị thổi phồng bởi retry/duplicate | Đo business completion và latency |
+| Adding replicas for internal listeners expecting shared distribution | Local dispatch does not become a distributed queue | Externalize via a broker when distributed scale-out is needed |
+| Scaling Kafka consumers past partition count | Extra instances receive no partitions | Design partition counts and key strategies appropriately |
+| Sharing one Kafka group across two apps that each need all events | The two apps split messages instead of each receiving every copy | Assign distinct group IDs per independent consumer |
+| Setting RabbitMQ prefetch too high | Many unacked messages, skewed load, and higher memory usage | Measure and tune prefetch |
+| Using unbounded executor queues | Heap grows and events queue indefinitely | Use bounded queues and explicit overload policies |
+| Raising concurrency when the database is saturated | Connection waits and lock contention worsen | Cap consumers and optimize the database first |
+| Lacking idempotency when scaling | Duplicates/redeliveries produce duplicate side effects | Use an inbox, business keys, and unique constraints |
+| Ignoring ordering under parallel execution | Stale events overwrite newer state | Partition/key, sequence numbers, and checkpoints |
+| Retrying too fast | Retry storms amplify the backlog | Backoff, jitter, retry caps, and DLQs |
+| Autoscaling on CPU alone | Misses I/O-bound consumers falling behind | Scale on lag, queue age, and completion rate |
+| Abruptly scaling down | Messages redeliver or offsets become unsafe | Graceful shutdown and proper commit/ack ordering |
+| Measuring only handler invocations | Throughput appears inflated by retries/duplicates | Measure business completions and latency |
 
-## 24. Quy trình mở rộng consumer trong production
+## 24. Production consumer scaling workflow
 
-Khi cần tăng năng lực xử lý event, hãy thực hiện theo thứ tự:
+When event processing capacity needs to grow, follow this sequence:
 
-1. Phân biệt listener nội bộ với consumer qua broker.
-2. Đo arrival rate, completion rate, backlog, age/lag và processing duration.
-3. Xác định bottleneck thực tế: CPU, executor, database, broker hay dependency ngoài.
-4. Chọn cách scale phù hợp: pool concurrency, Kafka partitions/instances hoặc RabbitMQ consumers/prefetch.
-5. Giới hạn queue, in-flight messages và concurrency theo tài nguyên downstream.
-6. Bảo đảm idempotency, thứ tự theo aggregate và retry/DLQ trước khi tăng song song.
-7. Thiết kế autoscaling theo lag/queue age và stabilization window.
-8. Cấu hình graceful shutdown, readiness và rolling deployment.
-9. Load/stress/soak test với dependency degradation và redelivery.
-10. Rollout từng bước, theo dõi SLO và ghi lại capacity đã xác nhận.
+1. Distinguish internal listeners from broker-based consumers.
+2. Measure arrival rate, completion rate, backlog, age/lag, and processing duration.
+3. Identify the real bottleneck: CPU, executor, database, broker, or external dependency.
+4. Choose the right scaling lever: pool concurrency, Kafka partitions/instances, or RabbitMQ consumers/prefetch.
+5. Bound queues, in-flight messages, and concurrency to downstream capacity.
+6. Ensure idempotency, per-aggregate ordering, and retry/DLQ handling before raising parallelism.
+7. Design autoscaling around lag/queue age and stabilization windows.
+8. Configure graceful shutdown, readiness probes, and rolling deployments.
+9. Run load/stress/soak tests including dependency degradation and redelivery.
+10. Roll out incrementally, monitor SLOs, and document validated capacity.
 
-Mở rộng consumer là bài toán cân bằng giữa tốc độ event đến, khả năng xử lý và giới hạn của các dependency. Khi phân biệt đúng listener nội bộ với consumer phân tán, đo backlog và latency, chọn concurrency theo bottleneck, đồng thời bảo vệ idempotency, ordering và graceful shutdown, hệ thống Spring Modulith có thể tăng throughput mà vẫn duy trì tính đúng đắn của giao tiếp nghiệp vụ trong production.
+Scaling consumers is a balancing act among event arrival rate, processing throughput, and dependency limits. When teams distinguish internal listeners from distributed consumers, measure backlog and latency, size concurrency to the actual bottleneck, and protect idempotency, ordering, and graceful shutdown, a Spring Modulith system can raise throughput while preserving business communication correctness in production.

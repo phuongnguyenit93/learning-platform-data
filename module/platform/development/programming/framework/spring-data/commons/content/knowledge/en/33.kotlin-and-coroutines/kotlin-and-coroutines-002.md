@@ -1,46 +1,46 @@
-# Nullability Kotlin và metadata phản chiếu
+# Kotlin Nullability and Reflective Metadata
 
-Trong Kotlin, `Member` và `Member?` là hai hợp đồng khác nhau. Khác biệt này ảnh hưởng trực tiếp tới repository: không tìm thấy dữ liệu có thể là một kết quả hợp lệ được biểu diễn bằng `null`, hoặc là việc vi phạm cam kết phải trả về một thực thể. Tuy nhiên, khi mã Kotlin được biên dịch sang JVM, không thể khôi phục toàn bộ hợp đồng đó chỉ bằng `Class<?>` mà Java reflection nhìn thấy.
+In Kotlin, `Member` and `Member?` are two distinct contracts. This distinction directly affects repositories: missing data can be a valid result represented by `null`, or a violation of a commitment to return an entity. However, when Kotlin code compiles to the JVM, that entire contract cannot be recovered solely from the `Class<?>` seen by Java reflection.
 
-Trong phần **Kotlin và coroutine** của **Spring Data Commons**, bài học này giải thích cách nullability được biểu diễn bằng metadata Kotlin, vai trò của `kotlin-reflect`, và cách thông tin đó tham gia vào hợp đồng repository cùng quá trình mapping. Mục tiêu là sử dụng đúng abstraction chung mà vẫn tôn trọng khả năng của từng module lưu trữ, không đồng nhất kiểu Kotlin với ràng buộc của cơ sở dữ liệu.
+Within the **Kotlin and Coroutines** section of **Spring Data Commons**, this lesson explains how nullability is represented by Kotlin metadata, the role of `kotlin-reflect`, and how that information participates in repository contracts and mapping. The goal is to use shared abstractions properly while respecting each store module's capabilities, without equating Kotlin types with database constraints.
 
-## 1. Nullability là hợp đồng về giá trị, không phải trạng thái dữ liệu
+## 1. Nullability Is a Value Contract, Not a Data State
 
-Kotlin phân biệt rõ một kiểu chấp nhận `null` với một kiểu không chấp nhận `null`:
+Kotlin clearly distinguishes a type that accepts `null` from one that does not:
 
 ```kotlin
 val requiredName: String = "Linh"
 val optionalName: String? = null
 ```
 
-Trong mã Kotlin được kiểm tra kiểu đầy đủ:
+In fully type-checked Kotlin code:
 
-- Không thể gán `null` trực tiếp cho `String`.
-- Có thể gán `null` cho `String?`.
-- Truy cập thành viên của giá trị nullable cần xử lý nhánh vắng mặt.
+- You cannot assign `null` directly to `String`.
+- You can assign `null` to `String?`.
+- Accessing members of a nullable value requires handling the absent branch.
 
-Ví dụ:
+For example:
 
 ```kotlin
 fun displayName(nickname: String?): String =
-    nickname?.takeIf { it.isNotBlank() } ?: "Chưa đặt tên"
+    nickname?.takeIf { it.isNotBlank() } ?: "Unnamed"
 ```
 
-Nhưng những điều này không tự chứng minh rằng:
+However, these rules do not by themselves prove that:
 
-- Cột trong cơ sở dữ liệu đã có `NOT NULL`.
-- Dữ liệu cũ không chứa giá trị rỗng.
-- Một truy vấn luôn tìm thấy bản ghi.
-- Java caller không bao giờ truyền vào `null`.
-- Một mapper hoặc projection luôn cung cấp đúng field.
+- The database column has `NOT NULL`.
+- Legacy data contains no null values.
+- A query always finds a record.
+- A Java caller never passes `null`.
+- A mapper or projection always provides the right field.
 
-Kiểu Kotlin mô tả hợp đồng của chương trình. Schema, truy vấn và mapping phải đáp ứng hợp đồng đó bằng các cơ chế riêng.
+Kotlin types describe the program's contract. Schema, queries, and mapping must satisfy that contract through their own mechanisms.
 
-## 2. JVM nhìn thấy gì sau khi Kotlin biên dịch?
+## 2. What Does the JVM See After Kotlin Compiles?
 
-### 2.1. Kiểu tham chiếu đơn thuần không mang đủ thông tin
+### 2.1. Plain Reference Types Do Not Carry Enough Information
 
-Hai phương thức Kotlin có thể trả về cùng một class JVM dù nullability khác nhau:
+Two Kotlin methods can return the same JVM class despite different nullability:
 
 ```kotlin
 fun requiredEmail(): String = "linh@example.test"
@@ -48,52 +48,52 @@ fun requiredEmail(): String = "linh@example.test"
 fun optionalEmail(): String? = null
 ```
 
-Ở mức Java reflection thông thường, `getReturnType()` của cả hai đều nhận diện `java.lang.String`. Chỉ kiểm tra class trả về không cho biết phương thức thứ hai cho phép `null`.
+At the level of standard Java reflection, `getReturnType()` for both sees `java.lang.String`. Inspecting the return class alone does not indicate that the second method allows `null`.
 
-Đối với một số kiểu giá trị, boxing có thể tạo khác biệt, chẳng hạn `Long` không nullable và `Long?` có thể dùng biểu diễn JVM khác nhau. Tuy vậy, suy luận nullability từ primitive hay wrapper không đủ để thay thế metadata ngôn ngữ cho mọi kiểu, generic, constructor và phương thức.
+For certain value types, boxing can create differences, such as non-nullable `Long` and `Long?` potentially using different JVM representations. Still, inferring nullability from primitives or wrappers is insufficient to replace language metadata across all types, generics, constructors, and methods.
 
-### 2.2. Metadata Kotlin lưu thông tin ngôn ngữ
+### 2.2. Kotlin Metadata Stores Language Information
 
-Kotlin compiler ghi metadata vào class thông qua annotation `kotlin.Metadata`. Metadata mô tả các khái niệm Kotlin mà chữ ký JVM không biểu diễn đầy đủ, trong đó có thông tin cần thiết để hiểu nullability và chữ ký logic của khai báo Kotlin.
+The Kotlin compiler writes metadata into classes via the `kotlin.Metadata` annotation. Metadata describes Kotlin concepts that JVM signatures do not fully express, including the information needed to understand nullability and logical signatures of Kotlin declarations.
 
-Compiler cũng có thể phát các annotation nullability cho công cụ và khả năng tương tác Java. Không nên giả định rằng mọi annotation đó đều có thể được đọc bằng `getAnnotations()` lúc chạy: mục tiêu annotation và chính sách lưu giữ của từng loại có thể khác nhau.
+The compiler may also emit nullability annotations for tooling and Java interop. Do not assume all such annotations can be read via `getAnnotations()` at runtime: annotation targets and retention policies vary by type.
 
-Điểm cần nhớ là:
+Key points to remember:
 
 ```text
-Class JVM
-    cho biết kiểu thực thi ở JVM
+JVM Class
+    indicates the runtime type on the JVM
 
-Metadata Kotlin
-    giúp khôi phục hợp đồng và cấu trúc ngôn ngữ Kotlin
+Kotlin Metadata
+    helps recover Kotlin language contracts and structure
 
-Kotlin reflection
-    cung cấp API để đọc các thông tin đó ở mức Kotlin
+Kotlin Reflection
+    provides APIs to read that information at the Kotlin level
 ```
 
-`@Metadata` không phải annotation persistence. Nó không xác định tên bảng, tên collection hay cột khóa chính.
+`@Metadata` is not a persistence annotation. It does not specify table names, collection names, or primary key columns.
 
-### 2.3. Vai trò của kotlin-reflect
+### 2.3. Role of kotlin-reflect
 
-Spring Data sử dụng hỗ trợ Kotlin để hiểu các đặc điểm của khai báo Kotlin, bao gồm ràng buộc nullability trong repository. `kotlin-reflect` cần có trong classpath phù hợp để hỗ trợ đầy đủ việc đọc metadata phản chiếu mà các tính năng Kotlin tương ứng yêu cầu.
+Spring Data uses Kotlin support to understand characteristics of Kotlin declarations, including nullability constraints in repositories. `kotlin-reflect` must be present on the appropriate classpath to fully support reading the reflective metadata required by the corresponding Kotlin features.
 
-Các thành phần có trách nhiệm khác nhau:
+Components have distinct responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Kotlin compiler | Kiểm tra kiểu lúc biên dịch và tạo bytecode/metadata |
-| `kotlin-stdlib` | Thư viện runtime cơ bản của Kotlin |
-| `kotlin-reflect` | API và hỗ trợ phản chiếu ở mức khai báo Kotlin |
-| Spring Data Commons | Hợp đồng repository và hạ tầng nhận diện metadata dùng chung |
-| Module Spring Data | Query execution, mapping và hành vi lưu trữ cụ thể |
+| Kotlin compiler | Compile-time type checking and bytecode/metadata generation |
+| `kotlin-stdlib` | Core Kotlin runtime library |
+| `kotlin-reflect` | Reflection APIs and support at the Kotlin declaration level |
+| Spring Data Commons | Shared repository contracts and metadata-recognition infrastructure |
+| Spring Data Module | Query execution, mapping, and store-specific persistence behavior |
 
-Chỉ có `kotlin-stdlib` không đồng nghĩa mọi tính năng reflection đã sẵn sàng. Khi đóng gói ứng dụng, cần giữ dependency và metadata phù hợp, không chỉ bảo đảm mã nguồn Kotlin biên dịch thành công.
+Having only `kotlin-stdlib` does not mean all reflection features are ready. When packaging an application, preserve the required dependencies and metadata, rather than merely ensuring Kotlin source compiles.
 
-Các thư viện Kotlin và Spring phải nằm trong bộ phiên bản tương thích của ứng dụng. Không nên giải quyết lỗi reflection bằng cách thêm một phiên bản `kotlin-reflect` ngẫu nhiên khác xa bộ Kotlin đang dùng.
+Kotlin and Spring libraries must belong to the application's compatible version set. Do not resolve reflection errors by adding an arbitrary `kotlin-reflect` version far removed from the Kotlin version in use.
 
-## 3. Nullability thay đổi hợp đồng repository như thế nào?
+## 3. How Does Nullability Change Repository Contracts?
 
-Xét repository truy vấn đơn giá trị:
+Consider a single-value query repository:
 
 ```kotlin
 import org.springframework.data.repository.Repository
@@ -108,41 +108,41 @@ interface MemberRepository : Repository<Member, Long> {
 }
 ```
 
-`Member` là domain type được mapping theo module thực tế. Những phương thức trên giả định module hỗ trợ derived query tương ứng. Với truy vấn đơn giá trị, mô hình dữ liệu và ràng buộc duy nhất cũng phải phù hợp nếu nghiệp vụ mong đợi tối đa một kết quả.
+`Member` is a domain type mapped according to the actual module. The methods above assume the module supports the corresponding derived queries. For single-value queries, the data model and uniqueness constraints must also align if the business expects at most one result.
 
-Khi hạ tầng repository có hỗ trợ kiểm tra nullability Kotlin và được cấu hình đầy đủ, cách đọc hợp đồng là:
+When repository infrastructure supports Kotlin nullability checking and is properly configured, contracts are read as follows:
 
-| Khai báo | Không tìm thấy bản ghi | Ý nghĩa |
+| Declaration | No Record Found | Meaning |
 |---|---|---|
-| `findByEmail(...): Member` | Vi phạm cam kết có kết quả; query method thông thường có thể phát `EmptyResultDataAccessException` | Bên gọi không nhận `null` như kết quả bình thường |
-| `findByNickname(...): Member?` | Trả `null` | Vắng mặt là một kết quả được hợp đồng cho phép |
-| `findAllByActive(...): List<Member>` | Trả danh sách rỗng | Không cần một List nullable chỉ để biểu diễn không có phần tử |
+| `findByEmail(...): Member` | Violates the result commitment; standard query methods may throw `EmptyResultDataAccessException` | Caller does not receive `null` as a normal result |
+| `findByNickname(...): Member?` | Returns `null` | Absence is an outcome permitted by the contract |
+| `findAllByActive(...): List<Member>` | Returns an empty list | No need for a nullable List just to represent zero elements |
 
-Một kết quả có nhiều bản ghi cho phương thức đơn giá trị là vấn đề khác. Đổi `Member` thành `Member?` không làm truy vấn cho phép nhiều kết quả; nullability mô tả khả năng vắng mặt, không thay đổi cardinality thành một collection.
+Receiving multiple records for a single-value method is a separate issue. Changing `Member` to `Member?` does not allow a query to match multiple records; nullability describes possible absence, not cardinality as a collection.
 
-### 3.1. Nullable return không làm tham số trở thành nullable
+### 3.1. A Nullable Return Does Not Make Parameters Nullable
 
-Trong phương thức:
+In the method:
 
 ```kotlin
 fun findByNickname(nickname: String): Member?
 ```
 
-Kết quả cho phép `null`, nhưng tham số `nickname` vẫn không cho phép `null`. Kotlin caller không thể truyền `null` trực tiếp. Nếu một lời gọi qua Java hoặc reflection vi phạm hợp đồng, hạ tầng kiểm tra nullability của repository có thể từ chối với `IllegalArgumentException` thay vì coi đó là một bộ lọc hợp lệ.
+The result allows `null`, but the `nickname` parameter remains non-null. Kotlin callers cannot pass `null` directly. If a call from Java or reflection violates the contract, repository nullability-checking infrastructure may reject it with `IllegalArgumentException` instead of treating it as a valid filter.
 
-Nếu muốn tham số chấp nhận `null`, phải khai báo điều đó riêng:
+If you want a parameter to accept `null`, declare it explicitly:
 
 ```kotlin
 fun findByNickname(nickname: String?): Member?
 ```
 
-Sau đó vẫn phải xác định ý nghĩa của tham số `null` theo query và module. Nó có thể được diễn giải thành một điều kiện tìm field có giá trị null trong một số kiểu truy vấn; không mặc định rằng `null` nghĩa là bỏ qua điều kiện tìm kiếm.
+Then you must still determine what a `null` parameter means for the query and module. In some query types it may be interpreted as matching fields whose value is null; do not assume `null` means ignoring the search condition.
 
-### 3.2. Bắt buộc có kết quả cần xuất phát từ nghiệp vụ
+### 3.2. Requiring a Result Should Stem from Business Logic
 
-Không nên khai báo return non-null chỉ vì muốn tránh viết một nhánh kiểm tra. Nếu không tìm thấy là tình huống bình thường, chẳng hạn tìm tài khoản theo mã tùy chọn, `Member?` thường phản ánh hợp đồng rõ hơn.
+Do not declare a non-null return just to avoid writing a check branch. If not finding a record is a normal situation—such as looking up an account by an optional code—`Member?` usually reflects the contract more accurately.
 
-Ngược lại, khi một service có quy tắc bắt buộc tồn tại, có thể xử lý tường minh:
+Conversely, when a service enforces an existence rule, handle it explicitly:
 
 ```kotlin
 fun requireMemberByNickname(nickname: String): Member =
@@ -150,11 +150,11 @@ fun requireMemberByNickname(nickname: String): Member =
         ?: throw MemberNotFoundException(nickname)
 ```
 
-Ví dụ giả định ứng dụng có `MemberNotFoundException` và biến `repository` phù hợp. Exception này thể hiện ý nghĩa nghiệp vụ, thay vì để một toán tử `!!` tạo lỗi null không có ngữ cảnh.
+The example assumes the application has `MemberNotFoundException` and an appropriate `repository` variable. This exception conveys business meaning rather than letting a `!!` operator produce a contextless null error.
 
-## 4. Đọc metadata bằng Kotlin reflection
+## 4. Reading Metadata with Kotlin Reflection
 
-Kotlin reflection cho phép xem nullability ở mức kiểu Kotlin:
+Kotlin reflection lets you inspect nullability at the Kotlin type level:
 
 ```kotlin
 import kotlin.reflect.full.memberFunctions
@@ -169,11 +169,11 @@ println(requiredQuery.returnType.isMarkedNullable) // false
 println(optionalQuery.returnType.isMarkedNullable) // true
 ```
 
-Ví dụ dùng repository không có overload trùng tên. Trong công cụ tổng quát, cần phân biệt phương thức bằng đầy đủ chữ ký, không chỉ tên.
+The example uses a repository without overloaded method names. In general tooling, distinguish methods by full signature, not name alone.
 
-Điều này khác với chỉ kiểm tra class trả về qua Java reflection. `KType` biểu diễn thêm thông tin ngôn ngữ, còn `isMarkedNullable` cho biết kiểu đó có được đánh dấu nullable hay không.
+This differs from inspecting only the return class via Java reflection. `KType` represents additional language information, and `isMarkedNullable` indicates whether that type is marked nullable.
 
-### 4.1. Nullability ở ngoài và ở phần tử là hai tầng
+### 4.1. Outer Nullability and Element Nullability Are Two Layers
 
 ```kotlin
 data class ResultShapes(
@@ -183,15 +183,15 @@ data class ResultShapes(
 )
 ```
 
-Ba thuộc tính có nghĩa khác nhau:
+The three properties have different meanings:
 
-| Kiểu | Collection có thể null? | Phần tử có thể null? |
+| Type | Can Collection Be Null? | Can Elements Be Null? |
 |---|---|---|
-| `List<Member>` | Không | Không |
-| `List<Member?>` | Không | Có |
-| `List<Member>?` | Có | Không theo khai báo phần tử |
+| `List<Member>` | No | No |
+| `List<Member?>` | No | Yes |
+| `List<Member>?` | Yes | No per element declaration |
 
-Có thể quan sát hai tầng metadata:
+You can inspect both metadata layers:
 
 ```kotlin
 import kotlin.reflect.full.memberProperties
@@ -203,21 +203,21 @@ println(property.returnType.isMarkedNullable) // false
 println(property.returnType.arguments.single().type?.isMarkedNullable) // true
 ```
 
-Khả năng biểu diễn một kiểu trong Kotlin không đồng nghĩa mọi kiểu trả về đó đều được một query engine hỗ trợ với cùng cách chuyển đổi. Repository trả các entity thông thường nên dùng collection không nullable và để collection rỗng biểu diễn không có kết quả.
+Being able to express a type in Kotlin does not mean every such return type is supported by a query engine with the same conversion. Repositories returning regular entities should use non-nullable collections and let an empty collection represent no results.
 
-### 4.2. isMarkedNullable không phải thuật toán kiểm tra mọi kiểu
+### 4.2. isMarkedNullable Is Not a Universal Validation Algorithm
 
-Với type parameter chưa có ràng buộc chặt, star projection hoặc kiểu đến từ Java, thông tin có thể cần được giải thích thêm. Ví dụ `T` mặc định có thể có upper bound cho phép null dù nó không được viết trực tiếp thành `T?`.
+With unconstrained type parameters, star projections, or types coming from Java, information may require further interpretation. For example, an unconstrained `T` has a default upper bound that allows null even though it is not written directly as `T?`.
 
-Một kiểu như `List<*>` cũng không cung cấp một đối số kiểu cụ thể để công cụ tự kết luận nullability của mọi phần tử. Khi đọc `KTypeProjection`, `type` có thể vắng mặt.
+A type like `List<*>` also provides no concrete type argument for tooling to automatically infer element nullability. When reading `KTypeProjection`, `type` can be absent.
 
-Vì vậy, không nên tự viết một bộ kiểm tra persistence chỉ bằng quy tắc “`isMarkedNullable == false` thì mọi trường hợp đều không thể có null”. Các framework phải xử lý cả metadata, generic và hợp đồng của API cụ thể.
+Therefore, do not build a custom persistence checker solely on the rule "`isMarkedNullable == false` means null is impossible in every case." Frameworks must account for metadata, generics, and specific API contracts.
 
-Các ví dụ reflection trong bài dùng để quan sát cơ chế. Mã nghiệp vụ thông thường nên sử dụng hạ tầng repository/mapping đã có, thay vì phản chiếu lại toàn bộ chữ ký trên mỗi lần truy vấn.
+The reflection examples in this lesson are for observing the mechanism. Normal business code should use existing repository/mapping infrastructure rather than re-reflecting entire signatures on every query.
 
-## 5. Metadata constructor: nullable khác với có giá trị mặc định
+## 5. Constructor Metadata: Nullable Differs from Having a Default Value
 
-Một domain type Kotlin có thể khai báo:
+A Kotlin domain type may declare:
 
 ```kotlin
 import org.springframework.data.annotation.Id
@@ -230,18 +230,18 @@ data class Member(
 )
 ```
 
-Ở đây có hai chiều độc lập:
+There are two independent dimensions here:
 
-- `Long?` hoặc `String?` cho phép giá trị null.
-- `= null` hoặc `= true` cung cấp giá trị mặc định khi một đối số được bỏ qua theo cơ chế Kotlin.
+- `Long?` or `String?` allows a null value.
+- `= null` or `= true` supplies a default value when an argument is omitted under Kotlin mechanisms.
 
-Có thể quan sát constructor:
+You can inspect the constructor:
 
 ```kotlin
 import kotlin.reflect.full.primaryConstructor
 
 val constructor = Member::class.primaryConstructor
-    ?: error("Không có primary constructor")
+    ?: error("No primary constructor")
 
 constructor.parameters.forEach { parameter ->
     println(
@@ -252,93 +252,93 @@ constructor.parameters.forEach { parameter ->
 }
 ```
 
-Kết quả về mặt ý nghĩa:
+Semantic output:
 
-| Tham số | Nullable | Có đối số mặc định |
+| Parameter | Nullable | Has Default Argument |
 |---|---|---|
-| `id` | Có | Có |
-| `email` | Không | Không |
-| `nickname` | Có | Có |
-| `active` | Không | Có |
+| `id` | Yes | Yes |
+| `email` | No | No |
+| `nickname` | Yes | Yes |
+| `active` | No | Yes |
 
-`isOptional` của tham số phản ánh khả năng bỏ qua đối số theo cơ chế gọi hỗ trợ defaulting; nó không có nghĩa thuộc tính nhận `null`, cũng không phải `java.util.Optional`.
+A parameter's `isOptional` reflects whether the argument can be omitted in a call supporting defaulting; it does not mean the property accepts `null`, nor is it `java.util.Optional`.
 
-## 6. Mapping gặp dữ liệu thiếu hoặc null sẽ ra sao?
+## 6. What Happens When Mapping Encounters Missing or Null Data?
 
-### 6.1. Tham số bắt buộc không có default
+### 6.1. Required Parameter Without a Default
 
-Nếu kho dữ liệu cung cấp null cho `email: String`, trong khi mapper cần dựng `Member` qua constructor trên, dữ liệu không đáp ứng hợp đồng. Quá trình materialize có thể thất bại với lỗi mapping/khởi tạo thực thể, thay vì tạo một `Member` hợp lệ chứa email null.
+If the data store supplies null for `email: String` while the mapper needs to construct `Member` via the constructor above, the data fails the contract. Materialization can fail with a mapping/entity instantiation error rather than producing a valid `Member` containing a null email.
 
-Đây là lỗi **nội dung bản ghi hoặc mapping**, khác với trường hợp query không tìm thấy bản ghi nào:
+This is a **record content or mapping error**, distinct from the case where a query finds no records:
 
 ```text
-Không tìm thấy hàng:
-    xét hợp đồng kết quả của repository.
+No row found:
+    examine the repository's result contract.
 
-Tìm thấy hàng nhưng email null:
-    xét khả năng dựng domain object hợp lệ.
+Row found but email is null:
+    examine the ability to construct a valid domain object.
 ```
 
-Khai báo return `Member?` không tự sửa được hàng có `email = null`. Dấu `?` cho phép không có đối tượng kết quả, không cho phép mọi thuộc tính bên trong đối tượng vi phạm kiểu của chúng.
+Declaring a `Member?` return type does not fix a row with `email = null`. The `?` allows the absence of a result object; it does not allow properties inside the object to violate their types.
 
-### 6.2. Tham số có default
+### 6.2. Parameter with a Default
 
-Spring Data có hỗ trợ constructor defaulting của Kotlin trong các đường mapping tương ứng. Khi phát hiện tham số có giá trị mặc định, hạ tầng có thể để đối số vắng mặt nếu nguồn không cung cấp giá trị hoặc trả null, để Kotlin áp dụng mặc định.
+Spring Data supports Kotlin constructor defaulting in corresponding mapping paths. When a parameter has a default value, the infrastructure may omit the argument if the source provides no value or returns null, letting Kotlin apply the default.
 
-Ví dụ:
+For example:
 
 ```kotlin
 data class LegacyProfile(
-    val displayName: String = "Chưa đặt tên"
+    val displayName: String = "Unnamed"
 )
 ```
 
-Trong một đường mapping hỗ trợ cơ chế đó, dữ liệu thiếu `displayName` hoặc trả null có thể dẫn tới giá trị mặc định, thay vì một lỗi null. Điều này không có nghĩa mã Kotlin có thể gọi trực tiếp `LegacyProfile(null)`; lời gọi đó vẫn không hợp lệ theo kiểu nguồn.
+In a mapping path supporting that mechanism, data missing `displayName` or returning null may result in the default value instead of a null error. This does not mean Kotlin code can directly call `LegacyProfile(null)`; that call remains invalid under source typing.
 
-Cần xác định hành vi của module và mapper thực tế, đặc biệt khi nghiệp vụ phân biệt:
+Verify the behavior of the actual module and mapper, especially when business rules distinguish:
 
-- Field không tồn tại.
-- Field có tồn tại nhưng mang giá trị null.
-- Field có chuỗi rỗng.
-- Field có giá trị mặc định do ứng dụng tạo.
+- Field does not exist.
+- Field exists with a null value.
+- Field has an empty string.
+- Field has an application-generated default value.
 
-Không dùng default như một cách vô tình che dữ liệu hỏng. Nếu email bắt buộc phải tồn tại, mặc định `email = ""` có thể chỉ chuyển lỗi mapping thành lỗi nghiệp vụ khó phát hiện hơn.
+Do not use defaults to accidentally mask corrupted data. If email is strictly required, defaulting `email = ""` may simply convert a mapping error into a harder-to-detect business bug.
 
-### 6.3. Không phải module nào cũng dựng entity cùng cách
+### 6.3. Not Every Module Constructs Entities the Same Way
 
-Mapper dùng constructor, JPA provider, converter tùy biến và một driver đọc tài liệu có thể có những yêu cầu khác nhau. Không lấy khả năng Kotlin object mapping của Commons làm cam kết rằng mọi module bỏ qua được quy tắc constructor hoặc yêu cầu đặc thù của nó.
+Constructor-based mappers, JPA providers, custom converters, and document-reading drivers can have different requirements. Do not treat Commons' Kotlin object mapping capability as a guarantee that every module bypasses its own constructor rules or specific requirements.
 
-Khi chọn mô hình immutable/data class, cần đối chiếu module thực tế về constructor được chọn, cập nhật thuộc tính, ID sinh tự động và cách trả instance sau lưu.
+When choosing an immutable/data class model, cross-check the actual module regarding constructor selection, property updates, auto-generated IDs, and how instances are returned after saving.
 
-## 7. Annotation persistence và use-site target của Kotlin
+## 7. Persistence Annotations and Kotlin Use-Site Targets
 
-Kotlin có các khái niệm property, field, getter và constructor parameter. Một annotation nhìn như được đặt “trên thuộc tính” trong mã nguồn có thể nằm ở một vị trí cụ thể sau biên dịch.
+Kotlin has concepts of property, field, getter, and constructor parameter. An annotation that appears placed "on a property" in source code may end up at a specific location after compilation.
 
-Ví dụ:
+For example:
 
 ```kotlin
 @field:Id
 val id: Long? = null
 ```
 
-`@field:` biểu đạt rõ annotation áp dụng lên backing field. Với API khác, có thể cần `@get:` hoặc `@param:` theo mục tiêu mà annotation và framework hỗ trợ.
+`@field:` explicitly states the annotation applies to the backing field. With other APIs, `@get:` or `@param:` may be needed depending on the targets supported by the annotation and framework.
 
-Không có một use-site target đúng cho mọi annotation:
+There is no single use-site target that works for every annotation:
 
-- Mapping theo field cần nhận diện annotation ở field.
-- Mapping theo accessor có thể quan tâm getter.
-- Validation trên constructor parameter có thể khác validation trên field.
-- Kotlin reflection đọc annotation của property không nhất thiết thấy annotation chỉ được đặt ở Java field.
+- Field-based mapping needs to recognize annotations on the field.
+- Accessor-based mapping may inspect the getter.
+- Validation on a constructor parameter can differ from validation on a field.
+- Kotlin reflection reading property annotations does not necessarily see annotations placed only on the Java field.
 
-Vì vậy, khi một annotation không được nhận diện, phải xác định cả mục tiêu đặt annotation và cách framework đọc nó. Metadata nullability không tự sửa annotation ID đặt sai vị trí.
+Thus, when an annotation goes unrecognized, check both where the annotation is placed and how the framework reads it. Nullability metadata does not fix a misplaced ID annotation.
 
-Tương tự, `@NotNull` hoặc `@NotBlank` của Bean Validation có trách nhiệm khác với kiểu Kotlin. Chúng không tự được thực thi ở mọi thao tác repository nếu ứng dụng chưa có cơ chế validation phù hợp. Ràng buộc schema cũng phải được thiết kế riêng.
+Similarly, Bean Validation's `@NotNull` or `@NotBlank` has a different responsibility from Kotlin types. They are not automatically enforced on every repository operation unless the application has suitable validation mechanisms enabled. Schema constraints must also be designed separately.
 
-## 8. Java interop và platform type
+## 8. Java Interop and Platform Types
 
-Kotlin có thể tiếp nhận một giá trị từ Java mà thông tin nullability chưa được diễn đạt đầy đủ. IDE thường hiển thị platform type bằng dạng như `String!`; đây là cách mô tả của công cụ, không phải kiểu bạn viết trực tiếp trong mã Kotlin.
+Kotlin can receive values from Java where nullability information is not fully expressed. IDEs often display platform types using notation like `String!`; this is a tooling description, not a type you write directly in Kotlin code.
 
-Ví dụ một API Java không có hợp đồng nullability rõ:
+Example of a Java API without an explicit nullability contract:
 
 ```java
 public interface LegacyDirectory {
@@ -346,26 +346,26 @@ public interface LegacyDirectory {
 }
 ```
 
-Bên Kotlin cần quyết định cách xử lý giá trị mà API thực tế có thể trả:
+The Kotlin side should decide how to handle values the API may actually return:
 
 ```kotlin
 val email: String? = legacyDirectory.findEmail(externalId)
 
 val requiredEmail = email
-    ?: throw IllegalStateException("Directory không cung cấp email")
+    ?: throw IllegalStateException("Directory did not provide an email")
 ```
 
-Nếu API Java có annotation nullability mà compiler/hạ tầng hiểu, Kotlin có thể nhận được hợp đồng chặt hơn. Tuy nhiên, việc này không thay thế yêu cầu API Java phải thực hiện đúng hợp đồng lúc chạy.
+If the Java API has nullability annotations understood by the compiler/infrastructure, Kotlin can receive a stricter contract. However, this does not replace the requirement that the Java API honors that contract at runtime.
 
-Các nguồn dữ liệu qua reflection, Java, serializer hoặc converter có thể đi vào chương trình ngoài phạm vi kiểm tra tĩnh thuần Kotlin. Vì vậy, “đã dùng Kotlin nên không thể có lỗi null” là nhận định quá rộng.
+Data sources via reflection, Java, serializers, or converters can enter the program outside pure Kotlin static checks. Therefore, "we use Kotlin so null errors are impossible" is an overly broad claim.
 
-Không dùng `!!` như cách mặc định để xử lý những ranh giới này. Hãy xác định null là kết quả hợp lệ, lỗi tích hợp hay dữ liệu không hợp lệ, rồi chuyển thành hành vi có ý nghĩa.
+Do not use `!!` as a default way to handle these boundaries. Determine whether null is a valid outcome, an integration error, or invalid data, and convert it into meaningful behavior.
 
-## 9. Optional của Java không tự biến thành nullable của Kotlin
+## 9. Java's Optional Does Not Automatically Become Kotlin Nullable
 
-Một repository kế thừa API Java có thể vẫn sử dụng wrapper của Java. Chẳng hạn `CrudRepository.findById` có hợp đồng trả `Optional<T>`; Kotlin không tự đổi mọi lời gọi đó thành `T?` chỉ vì caller viết bằng Kotlin.
+A repository extending a Java API may still use Java wrappers. For example, `CrudRepository.findById` has a contract returning `Optional<T>`; Kotlin does not automatically turn all such calls into `T?` just because the caller is written in Kotlin.
 
-Có thể dùng extension Kotlin của Spring Data cho trường hợp phù hợp:
+You can use Spring Data's Kotlin extension where appropriate:
 
 ```kotlin
 import org.springframework.data.repository.CrudRepository
@@ -377,15 +377,15 @@ fun findMember(repository: MemberCrudRepository, id: Long): Member? =
     repository.findByIdOrNull(id)
 ```
 
-Extension này giúp biểu diễn vắng mặt theo cách quen thuộc của Kotlin ở API tương ứng. Nó không thay đổi truy vấn thành một loại repository khác và không sửa dữ liệu có null bên trong một entity.
+This extension represents absence in a familiar Kotlin style for that API. It does not change the query into another repository kind and does not fix null data inside an entity.
 
-Đối với query method Kotlin tự khai báo, nên chọn một quy ước vắng mặt rõ. Tránh tạo nhiều tầng như `Optional<Member>?` nếu nghiệp vụ không có lý do thực sự để phân biệt từng tầng đó.
+For Kotlin query methods you declare yourself, pick one clear absence convention. Avoid stacking layers like `Optional<Member>?` unless business logic truly needs to distinguish each layer.
 
-## 10. Coroutine: chữ ký logic khác chữ ký JVM
+## 10. Coroutines: Logical Signatures Differ from JVM Signatures
 
-### 10.1. suspend không làm nullability biến mất
+### 10.1. suspend Does Not Eliminate Nullability
 
-Một coroutine repository có thể khai báo:
+A coroutine repository may declare:
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -400,41 +400,41 @@ interface CoroutineMemberRepository
 }
 ```
 
-Module phải hỗ trợ coroutine repository và hạ tầng truy cập dữ liệu tương ứng. Chỉ thêm `suspend` không tự tạo implementation và không biến JDBC/JPA thành I/O không chặn.
+The module must support coroutine repositories and corresponding data access infrastructure. Simply adding `suspend` does not generate an implementation and does not turn JDBC/JPA into non-blocking I/O.
 
-Hợp đồng vẫn có các tầng rõ ràng:
+Contracts still retain clear layers:
 
-- `suspend fun ...: Member?` cho phép lời gọi hoàn tất với null.
-- `Flow<Member>` không có phần tử là một flow rỗng, không phải null.
-- `Flow<Member?>` cho phép phần tử null về mặt kiểu Kotlin; điều đó khác flow rỗng và còn phụ thuộc khả năng trả về của API repository.
+- `suspend fun ...: Member?` allows the call to complete with null.
+- `Flow<Member>` with no elements is an empty flow, not null.
+- `Flow<Member?>` allows null elements at the Kotlin type level; that differs from an empty flow and also depends on what the repository API supports returning.
 
-Với phương thức suspend non-null, ứng dụng phải có hành vi phù hợp khi nguồn không có kết quả, thay vì kỳ vọng compiler tự sinh ra một thực thể. Khi quy ước cần rõ ở mức service, có thể nhận nullable từ repository rồi chuyển thành exception nghiệp vụ bằng Elvis operator.
+For non-null suspend methods, the application must have appropriate behavior when the source yields no result, rather than expecting the compiler to conjure an entity. When the convention needs to be explicit at the service level, receive a nullable result from the repository and convert it to a business exception using the Elvis operator.
 
-### 10.2. Java reflection không nhìn thấy chữ ký nguồn nguyên vẹn
+### 10.2. Java Reflection Does Not See the Intact Source Signature
 
-Một hàm suspend được compiler biến đổi thành dạng JVM có tham số continuation và kiểu trả về phục vụ giao thức coroutine. Nhìn `Method.getReturnType()` đơn thuần có thể thấy `Object`, không phải kiểu domain mà lập trình viên khai báo trong Kotlin.
+A suspend function is transformed by the compiler into a JVM form with a continuation parameter and a return type serving the coroutine protocol. Looking at `Method.getReturnType()` alone may show `Object`, not the domain type declared in Kotlin.
 
-Mô tả rút gọn về ý tưởng:
+Simplified conceptual view:
 
 ```text
 Kotlin source:
     suspend fun findByEmail(email: String): Member?
 
 JVM representation:
-    phương thức có thêm Continuation và kiểu trả về theo cơ chế coroutine
+    method with added Continuation and return type per coroutine mechanism
 ```
 
-Metadata Kotlin cùng hạ tầng hiểu coroutine giúp framework nhận diện chữ ký logic. Vì vậy, một công cụ tự viết dựa hoàn toàn trên kiểu trả về Java có thể diễn giải sai cả cardinality lẫn nullability của phương thức suspend.
+Kotlin metadata together with coroutine-aware infrastructure enables the framework to recognize the logical signature. Consequently, a custom tool relying purely on Java return types can misinterpret both cardinality and nullability of suspend methods.
 
-### 10.3. Nullable bên trong không đồng nghĩa publisher có thể phát null
+### 10.3. Inner Nullability Does Not Mean Publishers Can Emit Null
 
-Nếu có cầu nối tới Reactor hoặc Reactive Streams, cần tôn trọng hợp đồng của nó. Một `Mono<Member>` có thể hoàn tất rỗng nhưng không phát `null` như một phần tử hợp lệ. Khi chuyển sang lời gọi suspend nullable, sự hoàn tất rỗng có thể được biểu diễn bằng null qua cơ chế chuyển đổi thích hợp.
+When bridging to Reactor or Reactive Streams, respect their contracts. A `Mono<Member>` can complete empty, but cannot emit `null` as a valid element. When adapted to a nullable suspend call, empty completion can be represented as null through the appropriate conversion mechanism.
 
-Điều đó khác với `Flow`, nơi hệ kiểu Kotlin có thể cho phép phần tử null nếu khai báo `Flow<Member?>`. Không suy luận trực tiếp rằng mọi wrapper và bridge đều biểu diễn vắng mặt giống nhau.
+This differs from `Flow`, where Kotlin's type system can permit null elements if declared as `Flow<Member?>`. Do not directly assume every wrapper and bridge represents absence in the same way.
 
-## 11. Nullability trong projection và DTO
+## 11. Nullability in Projections and DTOs
 
-Một projection Kotlin có thể mô tả field tùy chọn:
+A Kotlin projection can describe optional fields:
 
 ```kotlin
 interface MemberSummary {
@@ -443,90 +443,90 @@ interface MemberSummary {
 }
 ```
 
-Nếu truy vấn thực tế có thể trả null cho `nickname`, khai báo nullable phản ánh điều đó. Nếu `email` là kết quả của một outer join hoặc biểu thức có thể null, khai báo non-null cần được xem lại hoặc truy vấn phải bảo đảm giá trị hợp lệ.
+If the actual query can return null for `nickname`, the nullable declaration reflects that. If `email` comes from an outer join or nullable expression, the non-null declaration should be reviewed or the query must guarantee valid values.
 
-Metadata không tự biến một outer join thành inner join và không tự thêm giá trị mặc định cho mọi projection. Alias, constructor DTO và kiểu giá trị do driver trả phải khớp cơ chế projection của module.
+Metadata does not automatically convert an outer join into an inner join or supply default values for every projection. Aliases, DTO constructors, and value types returned by the driver must match the module's projection mechanism.
 
-Các tình huống dễ nhầm:
+Commonly confused situations:
 
-| Tình huống | Cách hiểu đúng |
+| Situation | Accurate Understanding |
 |---|---|
-| Query không có hàng kết quả | Xét cardinality và nullability ở kết quả repository |
-| Có hàng nhưng một cột null | Xét nullability của thuộc tính/constructor/projection |
-| Projection không chọn một field | Không mặc định field đó luôn có giá trị khi dựng entity đầy đủ |
-| Join làm field phía liên kết vắng mặt | Hợp đồng DTO/projection phải phản ánh khả năng đó |
-| Chuỗi rỗng thay cho null | Không còn là vấn đề nullability đơn thuần; cần validation nghiệp vụ |
+| Query returns no rows | Examine cardinality and nullability on the repository return type |
+| Row exists but a column is null | Examine nullability of the property/constructor/projection |
+| Projection omits a field | Do not assume that field always has a value when constructing a full entity |
+| Join causes linked-side fields to be absent | The DTO/projection contract must reflect that possibility |
+| Empty string instead of null | No longer purely a nullability issue; requires business validation |
 
-Projection chỉ phục vụ đọc cũng không nên được coi là aggregate đầy đủ để cập nhật. Nếu nó không chứa version hoặc metadata tạo, dựng entity cập nhật từ projection có thể làm mất thông tin persistence dù các thuộc tính còn lại không nullable.
+A read-only projection should also not be treated as a full aggregate for updates. If it lacks version or creation metadata, building an update entity from a projection can lose persistence information even when the remaining properties are non-nullable.
 
-## 12. ID nullable không đồng nghĩa thực thể luôn không hợp lệ
+## 12. A Nullable ID Does Not Mean the Entity Is Always Invalid
 
-Trong ví dụ `Member`, `id: Long? = null` có thể biểu diễn giai đoạn trước khi kho dữ liệu cấp ID. Sau lưu, bên gọi nên dùng thực thể kết quả:
+In the `Member` example, `id: Long? = null` can represent the phase before the data store assigns an ID. After saving, callers should use the returned entity:
 
 ```kotlin
 val draft = Member(email = "linh@example.test")
 val saved = repository.save(draft)
 val savedId = requireNotNull(saved.id) {
-    "Thực thể lưu thành công nhưng không có ID theo hợp đồng mong đợi"
+    "Saved entity succeeded but has no ID per expected contract"
 }
 ```
 
-Đoạn mã giả định `repository` là `MemberCrudRepository` imperative và module dùng chiến lược sinh ID tương ứng. Nó không phải ví dụ gọi coroutine repository ngoài coroutine.
+This snippet assumes `repository` is an imperative `MemberCrudRepository` and the module uses a matching ID generation strategy. It is not an example of calling a coroutine repository outside a coroutine.
 
-`id` nullable là lựa chọn mô hình cho một vòng đời cụ thể, không phải lý do làm mọi thuộc tính nghiệp vụ nullable. Nếu dùng ID do ứng dụng cấp, có thể có thiết kế khác phù hợp hơn.
+A nullable `id` is a modeling choice for a specific lifecycle, not a reason to make every business property nullable. If using application-assigned IDs, another design may fit better.
 
-Tương tự, version nullable có thể mang ý nghĩa trạng thái chưa lưu theo chiến lược module. Không tùy tiện đổi version sang non-null với mặc định `0` chỉ để loại dấu `?`; thay đổi đó có thể ảnh hưởng nhận biết thực thể mới và optimistic locking.
+Similarly, a nullable version may signify an unsaved state per the module's strategy. Do not arbitrarily change version to non-null with default `0` just to remove `?`; that change can affect new-entity detection and optimistic locking.
 
-Nullability vì vậy cần được đặt theo ý nghĩa từng thuộc tính, không phải theo mục tiêu làm mã nhìn đồng nhất.
+Nullability should therefore be assigned according to each property's semantics, not to make code look uniform.
 
-## 13. Khi metadata không được nhận diện
+## 13. When Metadata Goes Unrecognized
 
-Những vấn đề runtime có thể xuất hiện dù source code đúng:
+Runtime issues can appear even when source code is valid:
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Cause to Investigate | Resolution |
 |---|---|---|
-| Framework không hiểu đầy đủ chữ ký Kotlin | Thiếu hỗ trợ reflection hoặc dependency không tương thích | Kiểm tra bộ Kotlin runtime/reflection và phiên bản framework |
-| Kết quả kiểm tra chỉ có class JVM | Công cụ chỉ dùng Java reflection cơ bản | Dùng hạ tầng nhận diện Kotlin thay vì suy luận từ class |
-| Chạy development được nhưng bản đóng gói lỗi | Dependency hoặc metadata bị loại bỏ khi packaging/shrinking | Kiểm tra artifact triển khai giữ thông tin cần thiết |
-| Không nhận ra field ID | Annotation ở sai use-site target so với mapping | Đối chiếu field/getter/parameter mà module đọc |
-| Entity non-null vẫn lỗi khi đọc | Hàng có null, thiếu field hoặc converter sai | Kiểm tra dữ liệu và constructor được chọn |
-| Null được thay bằng default ngoài dự kiến | Đường mapping áp dụng Kotlin defaulting | Quy định rõ chính sách missing/null/default |
-| Hàm suspend bị coi là trả Object | Công cụ chỉ đọc chữ ký JVM đã biến đổi | Dùng hỗ trợ metadata/coroutine tương ứng |
+| Framework does not fully understand Kotlin signatures | Missing reflection support or incompatible dependencies | Check Kotlin runtime/reflection set and framework versions |
+| Inspection only sees JVM classes | Tooling uses only basic Java reflection | Use Kotlin-aware infrastructure instead of inferring from classes |
+| Works in development but packaged build fails | Dependencies or metadata stripped during packaging/shrinking | Verify deployment artifact retains required information |
+| ID field not recognized | Annotation on wrong use-site target for mapping | Cross-check whether module reads field, getter, or parameter |
+| Non-null entity still fails on read | Row has null, missing field, or wrong converter | Check data and chosen constructor |
+| Null unexpectedly replaced by default | Mapping path applies Kotlin defaulting | Explicitly define missing/null/default policy |
+| Suspend function seen as returning Object | Tooling only reads transformed JVM signature | Use corresponding metadata/coroutine support |
 
-Thêm `kotlin-reflect` không tái tạo được metadata đã bị công cụ đóng gói loại bỏ. Ngược lại, giữ metadata mà thiếu hạ tầng đọc phù hợp cũng chưa chắc đáp ứng toàn bộ tính năng cần dùng.
+Adding `kotlin-reflect` cannot recreate metadata already stripped by packaging tools. Conversely, keeping metadata without suitable reading infrastructure may still fail to support all required features.
 
-Khi phân tích, hãy tách ba câu hỏi: metadata có còn không, hạ tầng có đọc được không, và dữ liệu thực tế có thỏa hợp đồng không. Chúng là ba nguyên nhân khác nhau, không nên chữa tất cả bằng cách đổi mọi kiểu thành nullable.
+When diagnosing, separate three questions: does metadata still exist, can the infrastructure read it, and does actual data satisfy the contract? These are three distinct causes and should not all be "fixed" by making every type nullable.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Tình huống 1: Query đơn giá trị không tìm thấy thành viên
+### Scenario 1: Single-Value Query Finds No Member
 
-Một query method Kotlin trả `Member`, hạ tầng kiểm tra nullability của repository hoạt động đầy đủ, nhưng truy vấn không tìm thấy bản ghi.
+A Kotlin query method returns `Member`, repository nullability checking is fully active, and the query finds no matching record.
 
-**Phân tích:** kết quả vắng mặt không thỏa return non-null. Với query method đơn giá trị thông thường, cần dự kiến lỗi như `EmptyResultDataAccessException`, không phải một `Member` có field rỗng. Nếu vắng mặt là bình thường, hợp đồng `Member?` nên được cân nhắc.
+**Analysis:** an absent result does not satisfy the non-null return. For standard single-value query methods, expect an error such as `EmptyResultDataAccessException`, not a `Member` with empty fields. If absence is normal, consider a `Member?` contract.
 
-### Tình huống 2: Return nullable nhưng cột email null
+### Scenario 2: Nullable Return but Email Column Is Null
 
-Repository trả `Member?`. Query tìm thấy một hàng có `email = null`, trong khi constructor yêu cầu `email: String` và không có default.
+The repository returns `Member?`. The query finds a row with `email = null`, while the constructor requires `email: String` with no default.
 
-**Phân tích:** dấu `?` ở kết quả không cho phép thuộc tính bên trong vi phạm constructor. Mapping vẫn có thể thất bại. Cần sửa dữ liệu, mapping hoặc mô hình theo đúng nghiệp vụ.
+**Analysis:** the `?` on the return type does not permit inner properties to violate the constructor. Mapping can still fail. Fix the data, mapping, or model according to business rules.
 
-### Tình huống 3: Constructor có default cho tên hiển thị
+### Scenario 3: Constructor Has a Default for Display Name
 
-Mapper hỗ trợ Kotlin defaulting đọc một record thiếu tên hiển thị, trong khi constructor có `displayName: String = "Chưa đặt tên"`.
+A mapper supporting Kotlin defaulting reads a record missing the display name, while the constructor has `displayName: String = "Unnamed"`.
 
-**Phân tích:** mapper có thể để đối số vắng mặt để Kotlin dùng mặc định. Cần xác nhận ứng dụng có muốn cách xử lý đó cho cả missing/null ở đường mapping đang dùng hay không.
+**Analysis:** the mapper can omit the argument so Kotlin uses the default. Confirm whether the application wants that handling for both missing and null values on the mapping path in use.
 
-### Tình huống 4: Công cụ reflection thấy Object cho hàm suspend
+### Scenario 4: Reflection Tool Sees Object for a Suspend Function
 
-Một công cụ kiểm tra repository dùng `Method.getReturnType()` và kết luận hàm suspend không có kiểu domain.
+A repository inspection tool uses `Method.getReturnType()` and concludes the suspend function lacks a domain type.
 
-**Phân tích:** công cụ đang nhìn chữ ký JVM phục vụ coroutine. Cần đọc chữ ký Kotlin logic bằng hạ tầng hiểu metadata và coroutine, không sửa repository chỉ để làm Java reflection cơ bản thấy kiểu mong muốn.
+**Analysis:** the tool is inspecting the JVM signature used for coroutines. Read the logical Kotlin signature via metadata- and coroutine-aware infrastructure rather than altering the repository just to make basic Java reflection see the desired type.
 
-### Tình huống 5: Danh sách rỗng bị đổi thành null
+### Scenario 5: Empty List Converted to Null
 
-Một query nhiều kết quả trả `List<Member>`, nhưng tầng adapter tự đổi List rỗng thành null để biểu diễn “không có dữ liệu”.
+A multi-result query returns `List<Member>`, but an adapter layer converts an empty List into null to represent "no data."
 
-**Phân tích:** adapter làm sai hợp đồng collection. Không có phần tử đã được biểu diễn bằng List rỗng; không cần thêm một tầng nullability cho cùng một ý nghĩa.
+**Analysis:** the adapter breaks the collection contract. Zero elements is already represented by an empty List; do not add a second nullability layer for the same meaning.
 
-Kotlin nullability giúp hợp đồng repository và domain rõ hơn khi thông tin ngôn ngữ được giữ và được framework đọc đúng. Metadata phản chiếu nối mã nguồn Kotlin với cách Spring Data thực thi ở JVM; schema, mapping và dữ liệu thực tế vẫn phải được thiết kế để đáp ứng hợp đồng đó.
+Kotlin nullability clarifies repository and domain contracts when language metadata is preserved and read properly by the framework. Reflective metadata bridges Kotlin source code with how Spring Data executes on the JVM; schema, mapping, and actual data must still be designed to fulfill that contract.

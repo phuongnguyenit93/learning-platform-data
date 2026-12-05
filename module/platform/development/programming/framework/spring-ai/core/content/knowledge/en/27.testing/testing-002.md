@@ -1,29 +1,29 @@
-# Kiểm thử đơn vị lớp dịch vụ bằng ChatModel giả lập
+# Unit Testing the Service Layer with a Mocked ChatModel
 
-Lớp dịch vụ sử dụng Spring AI thường nhận yêu cầu từ controller, xây dựng `Prompt`, gọi `ChatModel` hoặc `ChatClient`, rồi kiểm tra và chuyển kết quả thành dữ liệu nghiệp vụ. Khi kiểm thử đơn vị, không cần gọi provider thật cho mỗi trường hợp. Có thể giả lập `ChatModel` bằng Mockito để kiểm soát response, xác minh prompt được tạo đúng và kiểm tra cách service xử lý lỗi.
+A service layer using Spring AI typically receives requests from a controller, builds a `Prompt`, calls `ChatModel` or `ChatClient`, and then validates and converts the result into business data. In unit testing, there is no need to call a real provider for each test case. You can mock `ChatModel` with Mockito to control responses, verify that prompts are built correctly, and check how the service handles errors.
 
-Kiểm thử đơn vị tập trung vào logic của service và hợp đồng giữa service với model. Nó không đo chất lượng câu trả lời của model thật, không xác minh credential hoặc network tới provider, và không thay thế integration test. Tách các mục tiêu này giúp test chạy nhanh, ổn định và không phát sinh chi phí API.
+Unit testing focuses on the service's logic and the contract between the service and the model. It does not measure the answer quality of a real model, does not verify credentials or network connectivity to the provider, and does not replace integration tests. Separating these goals keeps tests fast, deterministic, and free of API costs.
 
-## 1. Vì sao nên giả lập ChatModel?
+## 1. Why Mock ChatModel?
 
-Một lời gọi model thật có thể thay đổi theo prompt, model version, sampling, trạng thái provider và dữ liệu đầu vào. Nó cũng cần credential, mạng và quota. Nếu dùng model thật trong mọi unit test, kết quả dễ không ổn định và test khó chạy lặp.
+A real model call can vary depending on the prompt, model version, sampling, provider state, and input data. It also requires credentials, network access, and quota. Using a real model in every unit test easily leads to unstable results and makes tests hard to repeat reliably.
 
-Mock `ChatModel` giúp service test được các tình huống xác định:
+Mocking `ChatModel` enables the service to be tested under deterministic scenarios:
 
-- Model trả về nội dung mong đợi.
-- Model trả response rỗng hoặc thiếu dữ liệu.
-- Model ném exception do timeout, rate limit hoặc lỗi provider.
-- Service tạo đúng system message và user message.
-- Service gọi model đúng số lần.
-- Service kiểm tra đầu vào trước khi gọi model.
+- The model returns the expected content.
+- The model returns an empty or incomplete response.
+- The model throws an exception due to timeout, rate limit, or provider failure.
+- The service creates the right system message and user message.
+- The service calls the model the expected number of times.
+- The service validates input before calling the model.
 
-`ChatModel` là abstraction mà service có thể phụ thuộc qua constructor. Khi test, truyền mock vào thay cho implementation kết nối provider.
+`ChatModel` is an abstraction that the service can depend on via its constructor. During testing, pass a mock in place of the provider-connected implementation.
 
-## 2. Thiết kế service để dễ kiểm thử
+## 2. Designing Services for Testability
 
-Ưu tiên constructor injection. Service chỉ cần biết `ChatModel` và quy tắc nghiệp vụ của nó; không cần tự khởi tạo provider hoặc đọc credential từ môi trường.
+Prefer constructor injection. The service only needs to know about `ChatModel` and its own business rules; it does not need to instantiate a provider itself or read credentials from the environment.
 
-Ví dụ service tóm tắt nội dung:
+Example of a content summarization service:
 
 ```java
 package example.ai;
@@ -48,11 +48,11 @@ public class SummaryService {
 
     public String summarize(String sourceText) {
         if (sourceText == null || sourceText.isBlank()) {
-            throw new IllegalArgumentException("Nội dung cần tóm tắt không được để trống.");
+            throw new IllegalArgumentException("Content to summarize must not be blank.");
         }
 
         Prompt prompt = new Prompt(List.of(
-                new SystemMessage("Tóm tắt ngắn gọn, giữ lại dữ kiện và kết luận quan trọng."),
+                new SystemMessage("Summarize concisely, keeping important facts and conclusions."),
                 new UserMessage(sourceText)
         ));
 
@@ -60,18 +60,18 @@ public class SummaryService {
         try {
             response = chatModel.call(prompt);
         } catch (RuntimeException ex) {
-            throw new AiServiceException("Không thể tạo bản tóm tắt lúc này.", ex);
+            throw new AiServiceException("Unable to generate summary at this time.", ex);
         }
 
         if (response == null
                 || response.getResult() == null
                 || response.getResult().getOutput() == null) {
-            throw new AiServiceException("Model không trả về nội dung.");
+            throw new AiServiceException("Model did not return any content.");
         }
 
         String summary = response.getResult().getOutput().getText();
         if (summary == null || summary.isBlank()) {
-            throw new AiServiceException("Bản tóm tắt rỗng.");
+            throw new AiServiceException("Summary is empty.");
         }
 
         return summary;
@@ -79,7 +79,7 @@ public class SummaryService {
 }
 ```
 
-Exception nghiệp vụ do ứng dụng định nghĩa:
+Application-defined business exception:
 
 ```java
 package example.ai;
@@ -96,15 +96,15 @@ public class AiServiceException extends RuntimeException {
 }
 ```
 
-Service kiểm tra input trước khi gọi model, tạo `Prompt` tường minh và kiểm tra response trước khi trả kết quả. Việc bọc exception giúp tầng controller xử lý lỗi AI theo hợp đồng ứng dụng mà vẫn giữ nguyên nguyên nhân gốc để chẩn đoán nội bộ.
+The service validates input before calling the model, constructs an explicit `Prompt`, and validates the response before returning the result. Wrapping exceptions helps the controller layer handle AI failures according to the application contract while preserving the root cause for internal diagnostics.
 
-Trong dự án thực tế, package `example.ai` cần thay bằng package của ứng dụng. Nếu service có thêm repository, moderation hoặc validator, hãy inject chúng qua constructor và mock từng dependency trong test tương ứng.
+In a real project, replace the `example.ai` package with your application's package. If the service also has a repository, moderation component, or validator, inject them via constructor and mock each dependency in the corresponding tests.
 
-## 3. Chuẩn bị JUnit 5 và Mockito
+## 3. Setting Up JUnit 5 and Mockito
 
-Trong dự án Spring Boot, dependency `spring-boot-starter-test` thường cung cấp JUnit Jupiter, Mockito và các thư viện assertion cần thiết. Nếu dự án không dùng starter này, hãy khai báo các dependency test tương ứng theo BOM và phiên bản đang sử dụng.
+In a Spring Boot project, the `spring-boot-starter-test` dependency typically provides JUnit Jupiter, Mockito, and the necessary assertion libraries. If the project does not use this starter, declare the corresponding test dependencies according to your BOM and version in use.
 
-Test đơn vị không cần khởi tạo toàn bộ Spring context. Dùng Mockito extension để tạo mock:
+Unit tests do not need to start the entire Spring context. Use the Mockito extension to create mocks:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -146,52 +146,52 @@ class SummaryServiceTest {
 }
 ```
 
-`@Mock` tạo `ChatModel` giả. `SummaryService` được khởi tạo trực tiếp với mock, nên test không cần `@SpringBootTest`, không khởi động web server và không kết nối provider.
+`@Mock` creates a fake `ChatModel`. `SummaryService` is instantiated directly with the mock, so the test does not need `@SpringBootTest`, does not start a web server, and does not connect to a provider.
 
-## 4. Tạo ChatResponse giả lập
+## 4. Creating a Mock ChatResponse
 
-`ChatModel.call(Prompt)` trả về `ChatResponse`. Một response đơn giản có thể được tạo từ danh sách `Generation`, mỗi generation chứa `AssistantMessage`:
+`ChatModel.call(Prompt)` returns a `ChatResponse`. A simple response can be constructed from a list of `Generation` objects, each containing an `AssistantMessage`:
 
 ```java
 ChatResponse response = new ChatResponse(List.of(
-        new Generation(new AssistantMessage("Bản tóm tắt mẫu."))
+        new Generation(new AssistantMessage("Sample summary."))
 ));
 ```
 
-Helper `responseWith(...)` trong test giúp tái sử dụng fixture. Khi service chỉ cần generation đầu tiên, fixture một generation là đủ. Nếu service có logic xử lý nhiều candidate, hãy tạo response có nhiều generation và kiểm tra chính sách chọn kết quả tương ứng.
+The `responseWith(...)` helper in the test allows reusing fixtures. When the service only needs the first generation, a single-generation fixture is sufficient. If the service contains logic for handling multiple candidates, create a response with multiple generations and test the corresponding selection policy.
 
-Mock response là dữ liệu do test kiểm soát. Không cần giả lập toàn bộ HTTP payload hoặc nội bộ của provider nếu mục tiêu chỉ là kiểm tra service đọc nội dung từ `ChatResponse`.
+A mock response is test-controlled data. There is no need to simulate the entire HTTP payload or provider internals if the goal is merely to verify that the service reads content from `ChatResponse`.
 
-## 5. Kiểm thử trường hợp thành công
+## 5. Testing the Success Path
 
-Dùng Mockito để quy định model trả response cụ thể, sau đó xác minh service trả đúng nội dung:
+Use Mockito to specify that the model returns a specific response, then verify that the service returns the expected content:
 
 ```java
 @Test
 void returnsSummaryWhenModelResponds() {
     when(chatModel.call(any(Prompt.class)))
-            .thenReturn(responseWith("Spring AI giúp tích hợp model vào Spring Boot."));
+            .thenReturn(responseWith("Spring AI helps integrate models into Spring Boot."));
 
-    String result = summaryService.summarize("Nội dung nguồn dài cần tóm tắt.");
+    String result = summaryService.summarize("Long source content to summarize.");
 
-    assertEquals("Spring AI giúp tích hợp model vào Spring Boot.", result);
+    assertEquals("Spring AI helps integrate models into Spring Boot.", result);
     verify(chatModel, times(1)).call(any(Prompt.class));
     verifyNoMoreInteractions(chatModel);
 }
 ```
 
-Test này kiểm tra đường đi thành công và số lần gọi model. `verifyNoMoreInteractions` hữu ích khi service được kỳ vọng chỉ gọi một lần; nếu service có nhiều tương tác hợp lệ trong tương lai, hãy điều chỉnh test để tránh khóa chặt implementation không cần thiết.
+This test checks the happy path and the number of model invocations. `verifyNoMoreInteractions` is useful when the service is expected to call the model only once; if the service legitimately has multiple interactions in the future, adjust the test to avoid unnecessarily locking down implementation details.
 
-## 6. Kiểm tra Prompt được tạo đúng
+## 6. Verifying That the Prompt Is Built Correctly
 
-Không chỉ kiểm tra kết quả trả về. Cần xác minh service gửi đúng nội dung và role cho model. Dùng `ArgumentCaptor<Prompt>` để lấy đối tượng thực tế được truyền vào mock:
+Do not check only the returned result. You should verify that the service sends the right content and roles to the model. Use `ArgumentCaptor<Prompt>` to capture the actual object passed to the mock:
 
 ```java
 @Test
 void sendsSystemAndUserMessagesToModel() {
-    String source = "Khách hàng cần đổi lịch giao hàng.";
+    String source = "Customer needs to reschedule delivery.";
     when(chatModel.call(any(Prompt.class)))
-            .thenReturn(responseWith("Khách hàng muốn đổi lịch giao hàng."));
+            .thenReturn(responseWith("Customer wants to reschedule delivery."));
 
     summaryService.summarize(source);
 
@@ -203,19 +203,19 @@ void sendsSystemAndUserMessagesToModel() {
 
     assertEquals(2, messages.size());
     assertEquals(
-            "Tóm tắt ngắn gọn, giữ lại dữ kiện và kết luận quan trọng.",
+            "Summarize concisely, keeping important facts and conclusions.",
             messages.get(0).getText());
     assertEquals(source, messages.get(1).getText());
 }
 ```
 
-Việc kiểm tra prompt giúp phát hiện lỗi như bỏ mất system instruction, truyền nhầm input hoặc đảo thứ tự message. Nếu service dùng template, options hoặc tool definitions, có thể capture `Prompt` và kiểm tra các thành phần tương ứng theo API của phiên bản Spring AI.
+Checking the prompt helps catch bugs such as missing system instructions, passing the wrong input, or reversing message order. If the service uses templates, options, or tool definitions, you can capture the `Prompt` and inspect the corresponding components according to your Spring AI version's API.
 
-Không nên kiểm tra prompt bằng cách so sánh một chuỗi đã serialize tùy tiện nếu điều quan trọng là role, message order hoặc options. Kiểm tra cấu trúc giúp test ít phụ thuộc chi tiết định dạng nội bộ hơn.
+Do not verify prompts by comparing an arbitrarily serialized string when what matters are roles, message order, or options. Inspecting structure makes tests less coupled to internal formatting details.
 
-## 7. Kiểm thử input không hợp lệ
+## 7. Testing Invalid Input
 
-Input rỗng phải bị từ chối trước khi gọi model:
+Blank or null input must be rejected before calling the model:
 
 ```java
 @Test
@@ -239,11 +239,11 @@ void rejectsNullInputWithoutCallingModel() {
 }
 ```
 
-`verifyNoInteractions` chứng minh service dừng trước ranh giới model. Có thể bổ sung kiểm tra độ dài tối đa, loại dữ liệu, quyền truy cập hoặc moderation nếu đó là trách nhiệm của service đang test.
+`verifyNoInteractions` proves the service stops before crossing the model boundary. You can add checks for maximum length, data type, access permissions, or moderation if those are responsibilities of the service under test.
 
-## 8. Kiểm thử response rỗng hoặc không hợp lệ
+## 8. Testing Empty or Invalid Responses
 
-Provider hoặc adapter có thể trả response không có nội dung theo cách ứng dụng mong đợi. Mock các tình huống này để bảo đảm service không trả chuỗi null hoặc lưu kết quả rỗng:
+A provider or adapter may return a response without the content expected by the application. Mock these scenarios to ensure the service does not return null strings or persist empty results:
 
 ```java
 @Test
@@ -252,7 +252,7 @@ void rejectsNullResponse() {
 
     assertThrows(
             AiServiceException.class,
-            () -> summaryService.summarize("Nội dung nguồn")
+            () -> summaryService.summarize("Source content")
     );
 }
 
@@ -262,16 +262,16 @@ void rejectsBlankModelOutput() {
 
     assertThrows(
             AiServiceException.class,
-            () -> summaryService.summarize("Nội dung nguồn")
+            () -> summaryService.summarize("Source content")
     );
 }
 ```
 
-Nếu service xử lý structured output, cần thêm test JSON không parse được, thiếu trường, sai kiểu, giá trị ngoài miền và validation thất bại. Không nên chỉ test rằng converter tạo được DTO; hãy kiểm tra quy tắc nghiệp vụ sau chuyển đổi.
+If the service handles structured output, add tests for unparseable JSON, missing fields, wrong types, out-of-range values, and validation failures. Do not only test that the converter produces a DTO; verify business rules after conversion as well.
 
-## 9. Kiểm thử lỗi từ ChatModel
+## 9. Testing Errors from ChatModel
 
-Mock có thể ném exception để kiểm tra cách service chuyển lỗi provider thành exception nghiệp vụ:
+The mock can throw an exception to test how the service translates provider failures into business exceptions:
 
 ```java
 @Test
@@ -281,20 +281,20 @@ void wrapsModelFailureAndPreservesCause() {
 
     AiServiceException thrown = assertThrows(
             AiServiceException.class,
-            () -> summaryService.summarize("Nội dung nguồn")
+            () -> summaryService.summarize("Source content")
     );
 
-    assertEquals("Không thể tạo bản tóm tắt lúc này.", thrown.getMessage());
+    assertEquals("Unable to generate summary at this time.", thrown.getMessage());
     assertSame(providerFailure, thrown.getCause());
     verify(chatModel, times(1)).call(any(Prompt.class));
 }
 ```
 
-Đây là lỗi giả lập, không phải exception cụ thể của một provider. Nếu service có chính sách retry, test riêng số lần gọi và loại lỗi được retry. Không retry lỗi validation hoặc request sai cấu hình như thể đó là lỗi mạng tạm thời.
+This is a simulated failure, not a provider-specific exception. If the service has a retry policy, separately test the invocation count and the types of errors that are retried. Do not retry validation errors or misconfigured requests as if they were transient network errors.
 
-## 10. Toàn bộ lớp test mẫu
+## 10. Complete Sample Test Class
 
-Các test trước có thể được đặt trong cùng `SummaryServiceTest`. Dưới đây là bản rút gọn tập trung vào những hành vi chính:
+The previous tests can be placed inside the same `SummaryServiceTest`. Below is a concise version focusing on the core behaviors:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -313,9 +313,9 @@ class SummaryServiceTest {
     @Test
     void returnsSummary() {
         when(chatModel.call(any(Prompt.class)))
-                .thenReturn(responseWith("Bản tóm tắt."));
+                .thenReturn(responseWith("Summary text."));
 
-        assertEquals("Bản tóm tắt.", service.summarize("Nội dung nguồn."));
+        assertEquals("Summary text.", service.summarize("Source content."));
         verify(chatModel).call(any(Prompt.class));
     }
 
@@ -332,7 +332,7 @@ class SummaryServiceTest {
                 .thenReturn(responseWith(""));
 
         assertThrows(AiServiceException.class,
-                () -> service.summarize("Nội dung nguồn."));
+                () -> service.summarize("Source content."));
     }
 
     @Test
@@ -341,7 +341,7 @@ class SummaryServiceTest {
                 .thenThrow(new RuntimeException("provider unavailable"));
 
         assertThrows(AiServiceException.class,
-                () -> service.summarize("Nội dung nguồn."));
+                () -> service.summarize("Source content."));
     }
 
     private ChatResponse responseWith(String text) {
@@ -351,64 +351,64 @@ class SummaryServiceTest {
 }
 ```
 
-Bản rút gọn vẫn cần các import tương tự ví dụ trước và phải nằm trong package test tương ứng. Không khai báo đồng thời hai lớp `SummaryServiceTest` trong cùng project; hãy gộp các phương thức vào một lớp.
+The concise version still requires the same imports as the earlier example and must live in the corresponding test package. Do not declare two `SummaryServiceTest` classes simultaneously in the same project; combine all methods into a single class.
 
-## 11. Khi service dùng ChatClient thay vì ChatModel
+## 11. When the Service Uses ChatClient Instead of ChatModel
 
-Một service có thể phụ thuộc `ChatClient` để tận dụng fluent API, advisors, memory hoặc tool callbacks. Khi đó có thể mock `ChatClient` và các đối tượng fluent như `ChatClient.ChatClientRequestSpec`, `ChatClient.CallResponseSpec`, nhưng chuỗi builder có nhiều bước và dễ làm test gắn chặt với cách triển khai.
+A service may depend on `ChatClient` to leverage its fluent API, advisors, memory, or tool callbacks. In that case, you can mock `ChatClient` and fluent objects like `ChatClient.ChatClientRequestSpec` and `ChatClient.CallResponseSpec`, though the multi-step builder chain tends to couple tests tightly to the implementation.
 
-Nếu logic cần kiểm thử chủ yếu là xây dựng prompt và gọi model, có thể tách một adapter nhỏ phụ thuộc `ChatModel` hoặc một interface ứng dụng như `SummaryGenerator`. Service test interface đó; adapter riêng chịu trách nhiệm tích hợp Spring AI. Nếu cần kiểm tra cấu hình `ChatClient`, viết một test cấu hình hoặc integration test riêng.
+If the logic under test is primarily prompt construction and model invocation, you can extract a small adapter that depends on `ChatModel` or an application interface such as `SummaryGenerator`. The service is tested against that interface, while the separate adapter owns the Spring AI integration. If you need to verify `ChatClient` configuration, write a separate configuration or integration test.
 
-Không nên mock quá sâu toàn bộ chuỗi fluent nếu test không mang thêm giá trị. Mock ở ranh giới ổn định thường giúp test dễ đọc và ít phải sửa khi refactor.
+Avoid deeply mocking an entire fluent chain if it adds no real value. Mocking at a stable boundary usually keeps tests readable and reduces churn during refactoring.
 
-## 12. Phân biệt unit test, Spring context test và integration test
+## 12. Distinguishing Unit Tests, Spring Context Tests, and Integration Tests
 
-| Loại test | Thành phần thật | Thành phần giả lập | Mục tiêu |
+| Test Type | Real Components | Mocked Components | Goal |
 | --- | --- | --- | --- |
-| Unit test service | Logic service | `ChatModel`, repository hoặc dependency ngoài | Kiểm tra prompt, nhánh logic và xử lý lỗi |
-| Spring context test | Bean wiring và cấu hình Spring | Provider/model có thể được mock | Xác minh bean, qualifier và cấu hình ứng dụng |
-| Integration test với HTTP mock | Adapter/provider client và serialization | HTTP server/provider endpoint | Kiểm tra request/response mapping, header và lỗi HTTP |
-| Integration test provider thật | Provider và model thật | Thường không mock model | Đánh giá khả năng tích hợp và chất lượng thực tế |
+| Service unit test | Service logic | `ChatModel`, repositories, or external dependencies | Verify prompts, logic branches, and error handling |
+| Spring context test | Bean wiring and Spring configuration | Provider/model can be mocked | Verify beans, qualifiers, and application config |
+| Integration test with HTTP mock | Adapter/provider client and serialization | HTTP server/provider endpoint | Verify request/response mapping, headers, and HTTP errors |
+| Real provider integration test | Real provider and model | Usually do not mock the model | Evaluate real integration capability and output quality |
 
-Unit test không cần `@SpringBootTest`. Nếu mục tiêu là xác minh hai `ChatModel` bean được cấu hình đúng và inject bằng `@Qualifier`, dùng context test. Nếu cần kiểm tra HTTP request do provider integration tạo, dùng mock HTTP server hoặc integration test phù hợp. Chỉ gọi model thật khi có lý do và ngân sách rõ ràng.
+Unit tests do not require `@SpringBootTest`. If the goal is to verify that two `ChatModel` beans are configured properly and injected via `@Qualifier`, use a context test. If you need to verify the HTTP requests generated by a provider integration, use a mock HTTP server or appropriate integration test. Only call a real model when there is a clear reason and budget.
 
-## 13. Kiểm thử không tất định mà không phụ thuộc câu trả lời cố định
+## 13. Testing Non-Determinism Without Relying on Fixed Answers
 
-Trong unit test, response được mock nên kết quả có tính xác định. Với integration test dùng model thật, không nên yêu cầu output phải giống chính xác một câu mẫu qua mọi lần chạy.
+In unit tests, responses are mocked so results are deterministic. For integration tests using a real model, do not require the output to match an exact sample sentence across every run.
 
-Thay vào đó, kiểm tra các điều kiện ổn định:
+Instead, verify stable conditions:
 
-- Response không rỗng và nằm trong giới hạn độ dài.
-- Structured output parse được và đạt schema/domain validation.
-- Câu trả lời có các trường hoặc ý bắt buộc theo rubric.
-- Nội dung bám nguồn và không đưa ra dữ kiện ngoài dữ liệu cho phép.
-- Tool được gọi đúng trong các trường hợp cần thiết và không vượt quyền.
-- Finish reason, usage và trạng thái lỗi được xử lý đúng.
+- The response is non-empty and within length limits.
+- Structured output parses cleanly and passes schema/domain validation.
+- The answer contains the required fields or points specified in the rubric.
+- Content stays grounded in the source and does not introduce facts outside allowed data.
+- Tools are invoked properly when needed and do not exceed permissions.
+- Finish reason, usage, and error states are handled properly.
 
-Nếu dùng bộ dữ liệu đánh giá, chạy nhiều lần và đo tỷ lệ đạt tiêu chí. Ghi lại model/version, prompt version, options và thời điểm chạy để giải thích biến động.
+If using an evaluation dataset, run multiple iterations and measure the criteria pass rate. Record the model/version, prompt version, options, and timestamp to explain variations.
 
-## 14. Các lỗi thường gặp khi mock ChatModel
+## 14. Common Mistakes When Mocking ChatModel
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Test gọi API thật | Service tự tạo provider hoặc lấy bean từ static/global context | Inject `ChatModel` qua constructor |
-| Mockito không khớp lời gọi | Stub một `Prompt` cụ thể nhưng service tạo object khác | Dùng `any(Prompt.class)` rồi capture để kiểm tra nội dung |
-| Response fixture quá phức tạp | Test mô phỏng HTTP/provider internals dù chỉ cần text | Tạo `ChatResponse` tối thiểu từ `Generation` và `AssistantMessage` |
-| Test chỉ kiểm tra output | Không phát hiện prompt thiếu system message hoặc input sai | Capture `Prompt` và kiểm tra message/role/order |
-| Test flaky | Dùng provider thật hoặc thời gian chờ tùy tiện | Mock model cho unit test; dùng timeout có chủ đích trong integration test |
-| Mock quá nhiều tầng | Test phụ thuộc chi tiết fluent chain | Tạo adapter/interface nhỏ ở ranh giới model |
-| Không kiểm tra số lần gọi | Service vô tình gọi model nhiều lần | Dùng `verify` và kiểm tra retry policy |
-| Không kiểm tra cause | Service che mất lỗi gốc | Giữ cause trong exception nghiệp vụ và xác minh bằng `assertSame` |
+| Test calls real API | Service instantiates provider directly or pulls bean from static/global context | Inject `ChatModel` via constructor |
+| Mockito does not match invocation | Stubbed a specific `Prompt` instance while the service creates a different object | Use `any(Prompt.class)` then capture to inspect contents |
+| Overly complex response fixture | Test simulates HTTP/provider internals when only text is needed | Build a minimal `ChatResponse` from `Generation` and `AssistantMessage` |
+| Test only checks output | Fails to detect missing system message or wrong input in prompt | Capture `Prompt` and check messages/roles/order |
+| Flaky tests | Uses real provider or arbitrary sleep/wait times | Mock the model for unit tests; use intentional timeouts in integration tests |
+| Mocking too many layers | Test depends on fluent chain details | Create a small adapter/interface at the model boundary |
+| Not checking invocation count | Service accidentally calls the model multiple times | Use `verify` and inspect retry policy |
+| Not checking cause | Service hides the original error | Preserve the cause in the business exception and verify with `assertSame` |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao mock `ChatModel` giúp unit test ổn định và không cần credential provider?
-2. `ChatModel.call(Prompt)` nhận và trả về những kiểu dữ liệu nào?
-3. Vì sao nên dùng constructor injection trong service?
-4. `ArgumentCaptor<Prompt>` giúp xác minh điều gì ngoài nội dung trả về?
-5. Khi nào dùng `verifyNoInteractions(chatModel)`?
-6. Vì sao response fixture có thể được tạo từ `Generation` và `AssistantMessage`?
-7. Unit test service khác integration test provider thật như thế nào?
-8. Làm sao kiểm tra hành vi ổn định khi model thật tạo output không tất định?
+1. Why does mocking `ChatModel` keep unit tests stable and free from provider credentials?
+2. What data types does `ChatModel.call(Prompt)` accept and return?
+3. Why should constructor injection be used in services?
+4. What does `ArgumentCaptor<Prompt>` help verify beyond the returned content?
+5. When should `verifyNoInteractions(chatModel)` be used?
+6. Why can a response fixture be constructed from `Generation` and `AssistantMessage`?
+7. How do service unit tests differ from real provider integration tests?
+8. How do you test stable behavior when a real model produces non-deterministic output?
 
-Giả lập `ChatModel` giúp kiểm thử logic dịch vụ một cách nhanh và xác định: service tạo đúng prompt, gọi model đúng số lần, xử lý response rỗng và ánh xạ lỗi phù hợp. Hãy giữ unit test tập trung vào hợp đồng service, còn việc kiểm tra cấu hình Spring và hành vi provider được thực hiện ở các tầng integration test riêng.
+Mocking `ChatModel` allows testing service logic quickly and deterministically: the service builds the right prompt, calls the model the expected number of times, handles empty responses, and maps errors appropriately. Keep unit tests focused on the service contract, while verifying Spring configuration and provider behavior in separate integration test layers.

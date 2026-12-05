@@ -1,50 +1,50 @@
-# MultiItemSelector cho nhiều lựa chọn
+# MultiItemSelector for Multiple Selections
 
-Khi một command cần người dùng chọn nhiều giá trị từ một danh sách, nhập một chuỗi phân tách bằng dấu phẩy thường dễ sai và khó khám phá. Spring Shell 3.x cung cấp `MultiItemSelector` để hiển thị danh sách tương tác, cho phép di chuyển qua các mục, đánh dấu nhiều mục và xác nhận tập lựa chọn.
+When a command needs the user to select multiple values from a list, asking them to type a comma-separated string is error-prone and hard to discover. Spring Shell 3.x provides `MultiItemSelector` to display an interactive list, allowing users to move through items, toggle multiple selections, and confirm the selected set.
 
-`MultiItemSelector` là component terminal thuộc package `org.springframework.shell.component`. Nó nhận một `Terminal`, danh sách item, tên hiển thị và comparator tùy chọn; sau khi chạy, component trả về `MultiItemSelectorContext` chứa các item đã chọn. Bài viết hướng dẫn cách tạo item, chạy selector trong command, đọc kết quả có kiểu, xử lý hủy và các trường hợp biên.
+`MultiItemSelector` is a terminal component in the `org.springframework.shell.component` package. It takes a `Terminal`, a list of items, a display name, and an optional comparator; after running, the component returns a `MultiItemSelectorContext` containing the selected items. This article covers creating items, running the selector in a command, reading typed results, handling cancellation, and edge cases.
 
-## 1. Khi nào nên dùng MultiItemSelector?
+## 1. When should you use MultiItemSelector?
 
-Multi-item selection phù hợp khi người dùng cần chọn một tập con từ danh sách có sẵn, ví dụ:
+Multi-item selection is useful when the user needs to choose a subset from an existing list, for example:
 
-- Chọn nhiều quyền cần gán cho một tài khoản.
-- Chọn nhiều module cần bật trong một lần triển khai.
-- Chọn nhiều file hoặc tác vụ cần đưa vào hàng đợi.
-- Chọn nhiều môi trường hoặc nhóm tài nguyên để áp dụng một thao tác.
-- Chọn nhiều mục cấu hình để xuất báo cáo.
+- Selecting multiple permissions to assign to an account.
+- Selecting multiple modules to enable in a deployment.
+- Selecting multiple files or tasks to enqueue.
+- Selecting multiple environments or resource groups to apply an operation to.
+- Selecting multiple configuration items for exporting a report.
 
-Nếu chỉ có một lựa chọn, `SingleItemSelector` đơn giản hơn. Nếu dữ liệu chỉ có vài giá trị và người dùng đã biết chúng, một option dạng list hoặc enum có thể đủ. `MultiItemSelector` phù hợp khi cần khám phá danh sách trực tiếp trên terminal và chọn nhiều item bằng thao tác tương tác.
+If there is only one choice, `SingleItemSelector` is simpler. If the data has only a few values and the user already knows them, a list or enum option may suffice. `MultiItemSelector` fits when users need to explore the list directly in the terminal and pick multiple items interactively.
 
-## 2. Các kiểu dữ liệu của MultiItemSelector
+## 2. Data types of MultiItemSelector
 
-Khai báo tổng quát của component:
+Generic declaration of the component:
 
 ```java
 MultiItemSelector<T, I>
 ```
 
-Trong đó:
+Where:
 
-- `T` là kiểu dữ liệu nghiệp vụ được lưu trong mỗi item, ví dụ `String`, `Permission` hoặc `DeploymentTarget`.
-- `I` là kiểu item hiển thị và tương tác. Kiểu này phải triển khai `Nameable`, `Matchable`, `Enableable`, `Selectable` và `Itemable<T>`.
-- `SelectorItem<T>` là implementation có sẵn, đáp ứng các interface trên và có factory method `of(...)` để tạo item.
+- `T` is the business data type stored in each item, such as `String`, `Permission`, or `DeploymentTarget`.
+- `I` is the display and interaction item type. This type must implement `Nameable`, `Matchable`, `Enableable`, `Selectable`, and `Itemable<T>`.
+- `SelectorItem<T>` is a built-in implementation satisfying those interfaces and providing the `of(...)` factory method to create items.
 
-Các thành phần chính:
+Main parts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Terminal` | Nhận input bàn phím và render giao diện |
-| `List<I>` | Danh sách item người dùng có thể duyệt |
-| `name` | Tiêu đề hoặc tên của selector |
-| `Comparator<I>` | Thứ tự sắp xếp item; có thể truyền `null` nếu không cần comparator riêng |
-| `MultiItemSelectorContext<T,I>` | Trạng thái và kết quả sau khi component chạy |
+| `Terminal` | Reads keyboard input and renders the UI |
+| `List<I>` | List of items the user can browse |
+| `name` | Title or name of the selector |
+| `Comparator<I>` | Item sort order; `null` may be passed if no custom comparator is needed |
+| `MultiItemSelectorContext<T,I>` | State and results after the component runs |
 
-`MultiItemSelector` kế thừa `AbstractSelectorComponent`, vì vậy có thêm các khả năng chung như đặt resource loader, template executor, renderer, giới hạn số item hiển thị và handler trước/sau khi chạy.
+`MultiItemSelector` extends `AbstractSelectorComponent`, gaining shared capabilities such as setting resource loader, template executor, renderer, limiting displayed items, and pre/post-run handlers.
 
-## 3. Tạo danh sách SelectorItem
+## 3. Creating a list of SelectorItem
 
-`SelectorItem.of(name, item)` tạo item có tên hiển thị và giá trị nghiệp vụ. Ví dụ danh sách quyền:
+`SelectorItem.of(name, item)` creates an item with a display name and a business value. Example list of permissions:
 
 ```java
 import java.util.List;
@@ -59,27 +59,27 @@ List<SelectorItem<String>> permissions = List.of(
 );
 ```
 
-Hai giá trị trong mỗi item có mục đích khác nhau:
+The two values in each item serve different purposes:
 
-- `name` là nhãn dễ đọc được hiển thị trong danh sách.
-- `item` là giá trị được trả về cho command sau khi người dùng chọn.
+- `name` is the human-readable label displayed in the list.
+- `item` is the value returned to the command after the user selects it.
 
-Nên dùng mã nghiệp vụ ổn định làm `item`, chẳng hạn permission code hoặc ID. Không nên dùng nhãn hiển thị làm định danh nếu nhãn có thể đổi theo ngôn ngữ hoặc quy tắc sản phẩm.
+Use stable business codes for `item`, such as permission codes or IDs. Do not use the display label as an identifier if the label can change by language or product copy rules.
 
-### Trạng thái enabled và selected ban đầu
+### Initial enabled and selected states
 
-Factory method thứ hai nhận thêm hai cờ:
+The second factory method accepts two extra flags:
 
 ```java
 SelectorItem.of(name, item, enabled, selected)
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `enabled` | `true` nếu người dùng có thể thay đổi trạng thái chọn của item |
-| `selected` | `true` nếu item được đánh dấu chọn ngay khi selector bắt đầu |
+| `enabled` | `true` if the user can toggle the item's selection state |
+| `selected` | `true` if the item is marked selected as soon as the selector starts |
 
-Ví dụ:
+Example:
 
 ```java
 List<SelectorItem<String>> permissions = List.of(
@@ -89,11 +89,11 @@ List<SelectorItem<String>> permissions = List.of(
 );
 ```
 
-Trong ví dụ này, `Read reports` được chọn sẵn, `Export reports` chưa được chọn nhưng có thể thay đổi, còn `Manage users` bị vô hiệu hóa. Giá trị `selected` chỉ là trạng thái ban đầu của giao diện; service vẫn phải kiểm tra lại quy tắc nghiệp vụ khi nhận kết quả.
+In this example, `Read reports` is pre-selected, `Export reports` is unselected and toggleable, and `Manage users` is disabled. The `selected` value is only the initial UI state; the service must still re-validate business rules when receiving the result.
 
-## 4. Chạy MultiItemSelector trong command
+## 4. Running MultiItemSelector in a command
 
-Một cách đơn giản trong Spring Shell 3.x là tạo command bean kế thừa `AbstractShellComponent`. Lớp cơ sở này cung cấp `getTerminal()`, `getResourceLoader()` và `getTemplateExecutor()` để khởi tạo component.
+A straightforward approach in Spring Shell 3.x is to create a command bean extending `AbstractShellComponent`. This base class provides `getTerminal()`, `getResourceLoader()`, and `getTemplateExecutor()` to initialize the component.
 
 ```java
 import java.util.List;
@@ -143,47 +143,47 @@ public class PermissionCommands extends AbstractShellComponent {
 }
 ```
 
-Ví dụ dùng `Collectors.toList()`; với Java 17 có thể thay bằng `.toList()` nếu muốn.
+The example uses `Collectors.toList()`; with Java 17 you can replace it with `.toList()` if preferred.
 
-Các bước khởi tạo quan trọng:
+Key initialization steps:
 
-1. Tạo danh sách `SelectorItem`.
-2. Khởi tạo `MultiItemSelector` với terminal, danh sách, tiêu đề và comparator.
-3. Gắn `ResourceLoader` và `TemplateExecutor` của Spring Shell để component tải template mặc định.
-4. Gọi `run(MultiItemSelectorContext.empty())` để mở giao diện và nhận context kết quả.
-5. Kiểm tra `isResult()` trước khi đọc và sử dụng lựa chọn.
+1. Create the list of `SelectorItem`.
+2. Initialize `MultiItemSelector` with the terminal, list, title, and comparator.
+3. Attach Spring Shell's `ResourceLoader` and `TemplateExecutor` so the component loads the default template.
+4. Call `run(MultiItemSelectorContext.empty())` to open the UI and receive the result context.
+5. Check `isResult()` before reading and using the selections.
 
-## 5. Thao tác trong danh sách nhiều lựa chọn
+## 5. Interacting inside a multi-selection list
 
-Selector hiển thị các item và trạng thái đã chọn. Người dùng di chuyển con trỏ, bật/tắt trạng thái của item hiện tại rồi xác nhận tập lựa chọn.
+The selector displays items and their selection states. The user moves the cursor, toggles the state of the current item, and then confirms the selection set.
 
-Các thao tác bàn phím thường dùng trong giao diện selector:
+Common keyboard actions in the selector UI:
 
-| Phím | Hành động |
+| Key | Action |
 |---|---|
-| Mũi tên lên/xuống | Di chuyển con trỏ giữa các item |
-| Space | Bật hoặc tắt trạng thái chọn của item đang đứng |
-| Enter | Xác nhận tập lựa chọn |
-| Phím thoát của component (thường là Esc) | Rời thao tác mà không xác nhận kết quả |
+| Up/Down arrows | Move the cursor between items |
+| Space | Toggle the selection state of the focused item |
+| Enter | Confirm the selection set |
+| Component exit key (usually Esc) | Leave the operation without confirming a result |
 
-Key map và cách hiển thị hướng dẫn có thể phụ thuộc template, JLine và terminal. Hãy thử trên terminal mục tiêu của ứng dụng và để người dùng nhìn thấy hướng dẫn phím khi giao diện được mở.
+Key maps and how instructions are displayed may depend on the template, JLine, and terminal. Test on your application's target terminal and make key instructions visible to the user when the UI opens.
 
-`enabled=false` khiến item không thể được chọn hoặc bỏ chọn bằng thao tác thông thường. Điều này hữu ích khi muốn hiển thị các lựa chọn bị khóa để người dùng hiểu vì sao chúng không thể thay đổi.
+`enabled=false` prevents an item from being selected or deselected via normal interaction. This is useful when you want to show locked choices so users understand why they cannot be changed.
 
-## 6. Đọc kết quả từ MultiItemSelectorContext
+## 6. Reading results from MultiItemSelectorContext
 
-Sau khi component kết thúc, context cung cấp nhiều cách truy cập dữ liệu:
+After the component finishes, the context offers several ways to access data:
 
-| Phương thức | Dữ liệu |
+| Method | Data |
 |---|---|
-| `isResult()` | `true` nếu context đang chứa kết quả đã xác nhận |
-| `getResultItems()` | Danh sách item đã chọn, giữ nguyên kiểu `I` |
-| `getValues()` | Danh sách giá trị dạng `String` được ánh xạ từ các item |
-| `getItems()` | Danh sách item nguồn của selector |
-| `getItemStates()` | Trạng thái của các item trong selector |
-| `getCursorRow()` | Vị trí hàng con trỏ hiện tại |
+| `isResult()` | `true` if the context currently holds a confirmed result |
+| `getResultItems()` | List of selected items, preserving type `I` |
+| `getValues()` | List of `String` values mapped from the items |
+| `getItems()` | Source list of items in the selector |
+| `getItemStates()` | States of items in the selector |
+| `getCursorRow()` | Current cursor row position |
 
-Khi item chứa object nghiệp vụ, ưu tiên `getResultItems()` để không mất kiểu dữ liệu:
+When items hold business objects, prefer `getResultItems()` so type information is not lost:
 
 ```java
 List<Permission> selectedPermissions = context.getResultItems().stream()
@@ -191,31 +191,31 @@ List<Permission> selectedPermissions = context.getResultItems().stream()
         .collect(Collectors.toList());
 ```
 
-Khi item chỉ chứa chuỗi và cần danh sách giá trị nhanh, có thể dùng:
+When items only hold strings and a quick list of values is needed, you can use:
 
 ```java
 List<String> values = context.getValues();
 ```
 
-Không nên xử lý kết quả trước khi kiểm tra `context.isResult()`. Hủy selector và xác nhận một danh sách rỗng là hai tình huống khác nhau:
+Do not process results before checking `context.isResult()`. Cancelling the selector and confirming an empty list are two distinct scenarios:
 
-- **Cancelled:** người dùng rời thao tác mà không xác nhận.
-- **Confirmed but empty:** người dùng xác nhận nhưng không chọn item nào.
+- **Cancelled:** the user exited the interaction without confirming.
+- **Confirmed but empty:** the user confirmed without selecting any item.
 
-Ứng dụng có thể xử lý hai tình huống này khác nhau, ví dụ hủy toàn bộ command ở trường hợp đầu và yêu cầu chọn ít nhất một item ở trường hợp thứ hai.
+The application can handle these two scenarios differently, such as aborting the entire command in the first case and requiring at least one item in the second case.
 
-## 7. Dùng object nghiệp vụ thay vì chỉ dùng String
+## 7. Using business objects instead of only Strings
 
-`MultiItemSelector` có generic type `T`, vì vậy item có thể giữ object domain thay vì mã chuỗi. Cách này tránh phải tra cứu lại object sau khi người dùng chọn.
+`MultiItemSelector` has generic type `T`, so items can hold domain objects instead of string codes. This avoids having to look up objects again after the user selects them.
 
-Ví dụ model:
+Example model:
 
 ```java
 public record DeploymentTarget(String id, String environment, String region) {
 }
 ```
 
-Tạo selector item:
+Creating selector items:
 
 ```java
 List<SelectorItem<DeploymentTarget>> targets = deployments.stream()
@@ -238,11 +238,11 @@ if (context.isResult()) {
 }
 ```
 
-Nhãn hiển thị có thể chứa tên môi trường và region, trong khi giá trị trả về vẫn là object `DeploymentTarget` đầy đủ. Không đưa token, password hoặc dữ liệu bí mật vào nhãn vì nội dung selector được hiển thị trên terminal.
+The display label can include the environment name and region, while the returned value remains the full `DeploymentTarget` object. Do not put tokens, passwords, or secret data into labels because selector content is rendered on the terminal.
 
-## 8. Sắp xếp danh sách và giới hạn số item hiển thị
+## 8. Sorting the list and limiting displayed items
 
-Constructor nhận `Comparator<I>` để sắp xếp item. Có thể truyền `null` để dùng hành vi sắp xếp mặc định của component. Nếu muốn sắp xếp theo nhãn không phân biệt chữ hoa/chữ thường:
+The constructor accepts a `Comparator<I>` to sort items. You can pass `null` to use the component's default sorting behavior. If you want to sort by label case-insensitively:
 
 ```java
 Comparator<SelectorItem<DeploymentTarget>> byName =
@@ -254,19 +254,19 @@ MultiItemSelector<DeploymentTarget, SelectorItem<DeploymentTarget>> selector =
         new MultiItemSelector<>(getTerminal(), targets, "Choose targets", byName);
 ```
 
-Selector kế thừa `setMaxItems(int)`, cho phép giới hạn số item được hiển thị trong vùng danh sách tại một thời điểm:
+The selector inherits `setMaxItems(int)`, allowing you to limit the number of items displayed in the list area at once:
 
 ```java
 selector.setMaxItems(8);
 ```
 
-Lưu ý: `setMaxItems(8)` là giới hạn số item hiển thị trong danh sách, không phải giới hạn tổng số lựa chọn mà người dùng được phép chọn. Nếu nghiệp vụ chỉ cho phép tối đa ba mục, hãy kiểm tra số phần tử trong `getResultItems()` sau khi người dùng xác nhận và thông báo lỗi nếu vượt giới hạn.
+Note: `setMaxItems(8)` limits the number of items rendered in the list, not the total number of choices the user is allowed to select. If business rules allow at most three items, check the size of `getResultItems()` after confirmation and report an error if exceeded.
 
-## 9. Kiểm tra kết quả theo quy tắc nghiệp vụ
+## 9. Validating results against business rules
 
-Selector chịu trách nhiệm thu thập lựa chọn. Command hoặc service vẫn phải xác thực kết quả trước khi thực hiện side effect.
+The selector is responsible for collecting choices. The command or service must still validate results before performing side effects.
 
-Ví dụ chỉ cho phép chọn tối đa ba môi trường:
+Example allowing at most three environments to be selected:
 
 ```java
 if (!context.isResult()) {
@@ -288,21 +288,21 @@ if (selectedTargets.size() > 3) {
 deploymentService.deploy(selectedTargets);
 ```
 
-Với thao tác nhạy cảm, kiểm tra thêm:
+For sensitive operations, verify additionally:
 
-- Item có còn tồn tại tại thời điểm thực thi không?
-- Người dùng có quyền trên từng item không?
-- Các item có thuộc cùng tenant hoặc cùng nhóm tài nguyên không?
-- Tập lựa chọn có vi phạm quy tắc loại trừ hoặc phụ thuộc lẫn nhau không?
-- Trạng thái tài nguyên có thay đổi kể từ khi danh sách được tải không?
+- Does each item still exist at execution time?
+- Does the user have permission on each item?
+- Do the items belong to the same tenant or resource group?
+- Does the selected set violate mutual exclusion or dependency rules?
+- Has the resource state changed since the list was loaded?
 
-Không xem một item xuất hiện trong selector là bằng chứng người dùng được phép thực hiện thao tác trên item đó. Danh sách có thể cũ và quyền có thể thay đổi trong lúc người dùng đang chọn.
+Do not treat an item's appearance in the selector as proof that the user is authorized to act on that item. The list could be stale and permissions can change while the user is making selections.
 
-## 10. Tích hợp với ComponentFlow
+## 10. Integrating with ComponentFlow
 
-Spring Shell 3.x còn có `ComponentFlow` để ghép nhiều thành phần nhập liệu thành một wizard. Khi command cần vừa nhập thông tin, vừa chọn nhiều item, có thể dùng builder `withMultiItemSelector(...)` thay vì tự chạy một component độc lập.
+Spring Shell 3.x also includes `ComponentFlow` to compose multiple input components into a wizard. When a command needs both text input and multi-item selection, you can use the `withMultiItemSelector(...)` builder instead of running a standalone component manually.
 
-Ví dụ khung cấu hình flow:
+Example flow configuration skeleton:
 
 ```java
 import java.util.List;
@@ -340,103 +340,103 @@ public class PermissionWizard {
 }
 ```
 
-`MultiItemSelectorSpec` trong flow cho phép cấu hình danh sách `SelectItem`, tên, comparator, renderer, template, pre/post handler, `resultMode`, `resultValues` và số item hiển thị. Kết quả được lưu trong `ComponentFlowResult` theo ID của component nếu cấu hình lưu kết quả được bật.
+`MultiItemSelectorSpec` in a flow lets you configure the `SelectItem` list, name, comparator, renderer, template, pre/post handlers, `resultMode`, `resultValues`, and visible item count. The result is stored in `ComponentFlowResult` under the component's ID if result storage is enabled.
 
-Với cấu hình mặc định `storeResult(true)`, flow lưu kết quả selector vào context theo ID `permissions`. Có thể đọc context sau khi `run()` trả về:
+With the default `storeResult(true)` setting, the flow saves the selector result into the context under the `permissions` ID. You can read the context after `run()` returns:
 
 ```java
 Object selectedPermissions = result.getContext().get("permissions");
 ```
 
-Kiểu dữ liệu thực tế phụ thuộc cấu hình `resultMode` và `resultValues`; hãy kiểm tra hoặc chuyển đổi kiểu trước khi dùng. Nếu cần làm việc trực tiếp với `MultiItemSelectorContext` và item domain có kiểu, cách khởi tạo selector độc lập ở các phần trước rõ ràng hơn.
+The actual data type depends on `resultMode` and `resultValues` configuration; check or cast the type before using it. If you need to work directly with `MultiItemSelectorContext` and strongly typed domain items, the standalone selector initialization shown in earlier sections is clearer.
 
-Chọn cách dùng:
+Choosing which approach to use:
 
-- Dùng trực tiếp `MultiItemSelector` khi một command chỉ cần một màn hình chọn nhiều item.
-- Dùng `ComponentFlow` khi cần nhiều bước nhập liệu và điều hướng giữa các bước.
+- Use `MultiItemSelector` directly when a command only needs a single multi-item selection screen.
+- Use `ComponentFlow` when you need multiple input steps and branching between steps.
 
-Không trộn API của `MultiItemSelector` trực tiếp với builder `MultiItemSelectorSpec`. Hai API có mục đích liên quan nhưng cách khởi tạo và kiểu context khác nhau.
+Do not mix the direct `MultiItemSelector` API with the `MultiItemSelectorSpec` builder. The two APIs serve related goals but have different initialization patterns and context types.
 
-## 11. Terminal và giới hạn của interactive component
+## 11. Terminal and limitations of interactive components
 
-`MultiItemSelector` cần đọc input từ terminal và render giao diện tương tác. Vì vậy, nó phù hợp với interactive shell có TTY.
+`MultiItemSelector` requires reading input from a terminal and rendering an interactive UI. Therefore, it fits an interactive shell with a TTY.
 
-Không nên gọi selector trong:
+Do not invoke the selector in:
 
-- Command chạy non-interactive trong CI hoặc cron.
-- Script cần chạy hoàn toàn không có input của người dùng.
-- Pipeline nơi stdin/stdout được chuyển hướng và không có terminal tương tác.
-- Automated test tạo application context nhưng không cấp dữ liệu bàn phím cho component.
+- Non-interactive commands running in CI or cron.
+- Scripts that must execute completely without user input.
+- Pipelines where stdin/stdout are redirected and no interactive terminal exists.
+- Automated tests that spin up an application context without feeding keyboard input to the component.
 
-Với automation, cung cấp lựa chọn bằng command option, file cấu hình hoặc dữ liệu đầu vào có cấu trúc. Có thể dùng cùng một service cho cả hai đường: interactive command thu thập danh sách bằng selector, còn non-interactive command nhận danh sách ID từ option/file rồi gọi service.
+For automation, supply choices via command options, configuration files, or structured input data. You can share the same service across both paths: the interactive command gathers the list via the selector, while the non-interactive command receives the ID list from an option/file and calls the service.
 
-Ví dụ hai command có thể cùng gọi `permissionService.assign(...)`:
+For example, two commands can both call `permissionService.assign(...)`:
 
-- `permission select`: mở selector để người dùng chọn.
-- `permission assign --codes=reports:read,reports:export`: nhận danh sách mã từ script.
+- `permission select`: opens the selector for the user to choose.
+- `permission assign --codes=reports:read,reports:export`: receives the code list from a script.
 
-Như vậy, logic nghiệp vụ không phụ thuộc vào việc dữ liệu được thu thập từ giao diện tương tác hay từ automation.
+Thus, business logic does not depend on whether data was collected from an interactive UI or automation.
 
-## 12. Kiểm thử MultiItemSelector
+## 12. Testing MultiItemSelector
 
-Nên tách kiểm thử dữ liệu và quy tắc nghiệp vụ khỏi kiểm thử bàn phím/terminal.
+Separate data and business-rule tests from keyboard/terminal tests.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Danh sách có nhiều item | Mọi item hiển thị và có thể duyệt |
-| Item chọn sẵn | Trạng thái ban đầu được phản ánh đúng |
-| Item bị disable | Người dùng không thể thay đổi trạng thái chọn |
-| Chọn nhiều item | `getResultItems()` chứa đúng các item đã xác nhận |
-| Xác nhận danh sách rỗng | `isResult()` đúng và danh sách kết quả rỗng |
-| Hủy selector | Command không gọi service có side effect |
-| Danh sách dài | Cuộn/giới hạn hiển thị hoạt động đúng |
-| Comparator | Danh sách hiển thị theo thứ tự mong muốn |
-| Object nghiệp vụ | Kết quả giữ đúng object và định danh |
-| Không có TTY | Command không cố mở selector trong non-interactive mode |
-| Quyền bị thu hồi | Service từ chối item không còn được phép truy cập |
-| Vượt giới hạn lựa chọn | Validation từ chối trước khi thực hiện nghiệp vụ |
+| List with multiple items | All items display and can be navigated |
+| Pre-selected items | Initial state is reflected accurately |
+| Disabled items | User cannot toggle selection state |
+| Selecting multiple items | `getResultItems()` contains the exact confirmed items |
+| Confirming empty list | `isResult()` is true and result list is empty |
+| Cancelling selector | Command does not call services with side effects |
+| Long list | Scrolling/display limit works properly |
+| Comparator | List displays in the expected order |
+| Business objects | Result preserves objects and identifiers |
+| No TTY | Command does not attempt to open selector in non-interactive mode |
+| Revoked permission | Service rejects items no longer accessible |
+| Exceeding selection limit | Validation rejects before executing business logic |
 
-Với test tương tác, dùng công cụ kiểm thử terminal của Spring Shell 3.x để cấp chuỗi phím và kiểm tra màn hình/kết quả. Với unit test service, truyền trực tiếp danh sách item đã chọn để kiểm tra giới hạn, quyền và quy tắc nghiệp vụ mà không cần mở terminal.
+For interactive tests, use Spring Shell 3.x terminal test utilities to feed key sequences and inspect screen output/results. For service unit tests, pass a list of selected items directly to test limits, permissions, and business rules without opening a terminal.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Không hiển thị selector | Chưa cung cấp `ResourceLoader` hoặc `TemplateExecutor` | Gắn hai dependency từ `AbstractShellComponent` |
-| Không đọc được kết quả | Chỉ đọc `getValues()` trong khi cần object gốc | Dùng `getResultItems()` và `SelectorItem.getItem()` |
-| Người dùng hủy nhưng command vẫn ghi dữ liệu | Không kiểm tra `context.isResult()` | Phân biệt cancel và confirmed result trước khi gọi service |
-| Danh sách rỗng gây lỗi | Giả định luôn có item được chọn | Kiểm tra `getResultItems().isEmpty()` |
-| Item bị khóa vẫn xuất hiện | `enabled=false` chỉ vô hiệu hóa lựa chọn, không ẩn item | Hiển thị lý do hoặc lọc khỏi danh sách nếu không muốn người dùng thấy |
-| `setMaxItems(5)` nhưng vẫn chọn được nhiều hơn năm mục | Nhầm số item hiển thị với số item được chọn | Tự kiểm tra số kết quả sau khi xác nhận |
-| Thứ tự item không ổn định | Danh sách đầu vào không có thứ tự hoặc comparator không rõ | Sắp xếp dữ liệu trước hoặc truyền comparator |
-| CI bị treo khi chạy command | Component chờ input từ TTY | Dùng option/file cho non-interactive mode |
-| Quyền sai vẫn được áp dụng | Tin rằng item trong selector luôn hợp lệ | Kiểm tra quyền và trạng thái tài nguyên tại service |
-| Giao diện khó dùng với danh sách lớn | Nạp quá nhiều item hoặc nhãn quá dài | Lọc trước, sắp xếp, giới hạn vùng hiển thị và dùng nhãn ngắn |
+| Selector does not appear | `ResourceLoader` or `TemplateExecutor` not provided | Attach both dependencies from `AbstractShellComponent` |
+| Cannot read results | Only reading `getValues()` when original objects are needed | Use `getResultItems()` and `SelectorItem.getItem()` |
+| User cancels but command still writes data | Not checking `context.isResult()` | Distinguish cancel from confirmed result before calling service |
+| Empty list causes errors | Assuming items are always selected | Check `getResultItems().isEmpty()` |
+| Locked items still show up | `enabled=false` only disables selection, does not hide items | Display a reason or filter out of the list if users should not see them |
+| `setMaxItems(5)` still lets user pick more than five items | Confusing displayed item count with maximum allowed selections | Check result count yourself after confirmation |
+| Unstable item order | Unordered input list or unclear comparator | Pre-sort data or pass a comparator |
+| CI hangs running command | Component waits for TTY input | Use options/files for non-interactive mode |
+| Wrong permissions still applied | Trusting that items in the selector are always valid | Check permissions and resource state in the service |
+| UI hard to use on large lists | Loading too many items or overly long labels | Pre-filter, sort, bound display window, and use short labels |
 
-## 14. Checklist trước khi sử dụng MultiItemSelector
+## 14. Pre-use checklist for MultiItemSelector
 
-- [ ] Đã xác định đây là command cần tương tác trên TTY.
-- [ ] Đã tạo `SelectorItem` với nhãn dễ đọc và giá trị nghiệp vụ ổn định.
-- [ ] Đã xác định rõ item nào enabled và item nào được chọn sẵn.
-- [ ] Đã truyền terminal, danh sách, tên selector và comparator phù hợp.
-- [ ] Đã gắn `ResourceLoader` và `TemplateExecutor`.
-- [ ] Đã gọi `run(MultiItemSelectorContext.empty())`.
-- [ ] Đã kiểm tra `context.isResult()` trước khi đọc kết quả.
-- [ ] Đã dùng `getResultItems()` nếu cần object nghiệp vụ có kiểu.
-- [ ] Đã phân biệt cancel với xác nhận danh sách rỗng.
-- [ ] Không nhầm `setMaxItems()` với giới hạn số lựa chọn.
-- [ ] Đã kiểm tra quyền và trạng thái item tại service.
-- [ ] Đã có đường chạy non-interactive không phụ thuộc selector.
-- [ ] Đã kiểm thử chọn nhiều mục, item disabled, cancel, danh sách dài và không có TTY.
+- [ ] Confirmed this is a command requiring TTY interaction.
+- [ ] Created `SelectorItem` instances with readable labels and stable business values.
+- [ ] Explicitly specified which items are enabled and which are pre-selected.
+- [ ] Passed the terminal, item list, selector name, and appropriate comparator.
+- [ ] Attached `ResourceLoader` and `TemplateExecutor`.
+- [ ] Called `run(MultiItemSelectorContext.empty())`.
+- [ ] Checked `context.isResult()` before reading results.
+- [ ] Used `getResultItems()` if typed business objects are needed.
+- [ ] Distinguished cancellation from confirming an empty list.
+- [ ] Did not confuse `setMaxItems()` with a maximum selection limit.
+- [ ] Verified permissions and item state in the service.
+- [ ] Provided a non-interactive path independent of the selector.
+- [ ] Tested multi-selection, disabled items, cancellation, long lists, and no-TTY cases.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 3.3 – MultiItemSelector API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/MultiItemSelector.html) – constructor, generic type và context của multi-item selector.
-2. [Spring Shell 3.3 – MultiItemSelectorContext API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/MultiItemSelector.MultiItemSelectorContext.html) – `getValues()` và context khởi tạo rỗng.
-3. [Spring Shell 3.3 – SelectorItem API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/SelectorItem.html) – tạo item, enabled state, selected state và giá trị gốc.
-4. [Spring Shell 3.3 – AbstractSelectorComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractSelectorComponent.html) – selector context, item state, giới hạn item hiển thị và default expose.
-5. [Spring Shell 3.3 – AbstractComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractComponent.html) – `run()`, terminal, renderer, resource loader và template executor.
-6. [Spring Shell 3.3 – AbstractShellComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/AbstractShellComponent.html) – các tiện ích truy cập terminal và template trong command bean.
-7. [Spring Shell 3.0.2 – Reference Documentation](https://docs.spring.io/spring-shell/docs/3.0.2/docs/index.html) – phần Multi Select minh họa tạo item, chạy `MultiItemSelector` và đọc kết quả.
+1. [Spring Shell 3.3 – MultiItemSelector API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/MultiItemSelector.html) – constructors, generic types, and context of the multi-item selector.
+2. [Spring Shell 3.3 – MultiItemSelectorContext API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/MultiItemSelector.MultiItemSelectorContext.html) – `getValues()` and creating an empty context.
+3. [Spring Shell 3.3 – SelectorItem API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/SelectorItem.html) – creating items, enabled state, selected state, and underlying value.
+4. [Spring Shell 3.3 – AbstractSelectorComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractSelectorComponent.html) – selector context, item state, max displayed items, and default expose.
+5. [Spring Shell 3.3 – AbstractComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractComponent.html) – `run()`, terminal, renderer, resource loader, and template executor.
+6. [Spring Shell 3.3 – AbstractShellComponent API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/AbstractShellComponent.html) – utilities for accessing terminal and templates inside command beans.
+7. [Spring Shell 3.0.2 – Reference Documentation](https://docs.spring.io/spring-shell/docs/3.0.2/docs/index.html) – Multi Select section demonstrating creating items, running `MultiItemSelector`, and reading results.
 
-`MultiItemSelector` giúp command thu thập nhiều lựa chọn bằng một giao diện terminal có trạng thái rõ ràng. Hãy tách nhãn hiển thị khỏi giá trị nghiệp vụ, đọc kết quả qua context, xử lý riêng thao tác hủy và luôn kiểm tra lại quy tắc nghiệp vụ trước khi áp dụng lựa chọn.
+`MultiItemSelector` helps commands gather multiple choices using a stateful terminal UI. Separate display labels from business values, read results through the context, handle cancellation distinctly, and always re-validate business rules before applying selections.

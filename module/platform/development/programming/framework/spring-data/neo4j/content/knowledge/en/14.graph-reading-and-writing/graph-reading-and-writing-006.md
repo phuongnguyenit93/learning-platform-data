@@ -1,12 +1,12 @@
-# Phân biệt thuộc tính chưa được tải, null và collection rỗng
+# Distinguishing Unloaded Properties, Null, and Empty Collections
 
-Bài học này thuộc chương **Đọc và ghi đồ thị** của module **SPRING_DATA_NEO4J**. Khi đọc dữ liệu từ Neo4j, một thuộc tính Java có thể đang chứa `null`, một collection rỗng hoặc dữ liệu đã được tải. Ba trạng thái này trông có vẻ gần nhau nhưng mang ý nghĩa khác nhau. Nhầm lẫn chúng có thể khiến API trả lời sai, hoặc khiến một thao tác `save` vô tình xóa relationship mà ứng dụng chưa từng tải.
+This lesson belongs to the **Graph Reading and Writing** chapter of the **SPRING_DATA_NEO4J** module. When reading data from Neo4j, a Java property may hold `null`, an empty collection, or loaded data. These three states look similar on the surface but carry different meanings. Confusing them can cause an API to return wrong answers or cause a `save` operation to accidentally delete relationships that the application never loaded.
 
-Trong Neo4j, node và relationship lưu dữ liệu theo mô hình property graph. Property không lưu giá trị `null`; khi gán `null`, property được xóa. Relationship cũng không có trạng thái “collection rỗng” được lưu trên node. Một collection trong entity là cách Java biểu diễn các relationship mà truy vấn đã đưa vào kết quả. Vì vậy, **chưa được tải là trạng thái của dữ liệu trong lần đọc hoặc read model; `null` và collection rỗng là trạng thái của object Java**.
+In Neo4j, nodes and relationships store data using the property graph model. Properties do not store `null` values; assigning `null` removes the property. Relationships likewise do not have an "empty collection" state stored on the node. A collection on an entity is Java's representation of the relationships that a query included in its result. Therefore, **unloaded is a state of the data in a given read or read model; `null` and an empty collection are states of the Java object**.
 
-## 1. Ba trạng thái cần phân biệt
+## 1. Three States to Distinguish
 
-Giả sử entity `Team` có thuộc tính tên và danh sách thành viên:
+Suppose the `Team` entity has a name property and a list of members:
 
 ```java
 import java.util.ArrayList;
@@ -29,79 +29,79 @@ public class Team {
 }
 ```
 
-Ba khái niệm cần hiểu như sau:
+The three concepts should be understood as follows:
 
-| Trạng thái | Ý nghĩa trong Java | Có thể kết luận gì về graph? |
+| State | Meaning in Java | What Can Be Concluded About the Graph? |
 |---|---|---|
-| Chưa được tải | Truy vấn hoặc projection chưa cung cấp dữ liệu cho trường đó | Chưa thể kết luận có hay không có property/relationship |
-| `null` | Tham chiếu Java không trỏ tới giá trị nào | Với scalar, property có thể không tồn tại; với relationship, không thể suy ra nếu truy vấn chưa tải quan hệ |
-| Collection rỗng | Collection tồn tại nhưng có 0 phần tử | Chỉ kết luận không có phần tử phù hợp nếu truy vấn đã tải đầy đủ đúng relationship cần xét |
+| Unloaded | The query or projection did not provide data for that field | Cannot conclude whether the property/relationship exists or not |
+| `null` | The Java reference does not point to any value | For scalars, the property may not exist; for relationships, nothing can be inferred if the query did not load the relation |
+| Empty collection | The collection exists and has 0 elements | You can conclude there are no matching elements only if the query fully loaded the exact relationships under consideration |
 
-Ví dụ, một `Team` có thể thực sự không có thành viên. Nếu truy vấn đã tải toàn bộ `HAS_MEMBER` và không tìm thấy cạnh nào, `members` rỗng là kết quả hợp lý. Nhưng nếu một custom query chỉ trả về node `Team` mà không trả relationship, collection được khởi tạo sẵn thành `new ArrayList<>()` cũng có thể vẫn rỗng. Trong trường hợp thứ hai, collection rỗng không chứng minh rằng team không có thành viên.
+For example, a `Team` might genuinely have no members. If the query loaded all `HAS_MEMBER` relationships and found no edges, an empty `members` list is an accurate result. But if a custom query returns only the `Team` node without returning relationships, a field pre-initialized as `new ArrayList<>()` may also remain empty. In the second case, an empty collection does not prove that the team has no members.
 
-## 2. Neo4j không lưu property có giá trị null
+## 2. Neo4j Does Not Store Null-Valued Properties
 
-Property của node hoặc relationship chỉ tồn tại khi có giá trị hợp lệ. Cypher không lưu `null` như một property độc lập. Ví dụ:
+A node or relationship property only exists when it has a valid value. Cypher does not store `null` as a standalone property. For example:
 
 ```cypher
 MATCH (c:Customer {id: $id})
 SET c.nickname = null;
 ```
 
-Câu lệnh trên xóa property `nickname` khỏi node. Khi đọc:
+This statement removes the `nickname` property from the node. When reading:
 
 ```cypher
 MATCH (c:Customer {id: $id})
 RETURN c.nickname AS nickname;
 ```
 
-nếu property không tồn tại, biểu thức `c.nickname` trả về `null`. Vì vậy, với một node đã được đọc đầy đủ, field Java `String nickname` có giá trị `null` thường biểu diễn việc property tương ứng không có trong graph.
+if the property does not exist, the expression `c.nickname` returns `null`. Thus, for a fully read node, a Java field `String nickname` with value `null` typically represents that the corresponding property is absent in the graph.
 
-Tuy nhiên, cần phân biệt trường hợp node không tồn tại. Truy vấn:
+However, distinguish the case where the node itself does not exist. The query:
 
 ```cypher
 MATCH (c:Customer {id: $id})
 RETURN c;
 ```
 
-không trả record nào nếu không tìm thấy customer. Đây là kết quả `Optional.empty()` ở tầng repository, khác với một customer tồn tại nhưng thiếu property `nickname`.
+returns no records if no customer is found. At the repository layer, this becomes `Optional.empty()`, which is distinct from an existing customer missing the `nickname` property.
 
-Với relationship, nếu không có cạnh nối tới node khác thì không có relationship object để ánh xạ. Không có một property `members = null` hoặc `members = []` được ghi vào node `Team`; đó chỉ là cách object Java biểu diễn kết quả đọc.
+For relationships, if there are no edges connecting to other nodes, there are no relationship objects to map. No `members = null` or `members = []` property is stored on the `Team` node; that is solely how the Java object represents the read result.
 
-## 3. Collection rỗng có ý nghĩa khi đã tải đầy đủ
+## 3. An Empty Collection Is Meaningful Only When Fully Loaded
 
-Giả sử graph chứa:
+Suppose the graph contains:
 
 ```text
 (Team:Platform)-[:HAS_MEMBER]->(Person:An)
-(Team:Platform)-[:HAS_MEMBER]->(Person:Bình)
+(Team:Platform)-[:HAS_MEMBER]->(Person:Binh)
 ```
 
-Nếu truy vấn đã lấy đầy đủ relationship `HAS_MEMBER`, `members` cần có hai phần tử. Nếu team thực sự không có relationship loại này, collection được tải đầy đủ sẽ không có phần tử.
+If the query fetched all `HAS_MEMBER` relationships, `members` must contain two elements. If the team genuinely has no relationships of this type, the fully loaded collection will have zero elements.
 
-Collection rỗng có thể diễn đạt hai tình huống khác nhau tùy hợp đồng truy vấn:
+An empty collection can express two different situations depending on the query contract:
 
-- **Đã tải và không có kết quả:** truy vấn kiểm tra toàn bộ `HAS_MEMBER` của team, nhưng không tìm thấy relationship phù hợp.
-- **Chưa tải:** truy vấn chỉ lấy node gốc hoặc chỉ lấy một projection không chứa `members`; collection rỗng có thể chỉ là giá trị khởi tạo trong Java.
+- **Loaded with no results:** the query inspected all `HAS_MEMBER` relationships of the team, but found no matching relationships.
+- **Unloaded:** the query fetched only the root node or a projection omitting `members`; the empty collection may simply be the Java field's initial value.
 
-Ngoài ra, một collection có thể được tải theo bộ lọc. Ví dụ, truy vấn chỉ lấy thành viên đang hoạt động. Collection rỗng khi đó có nghĩa “không có thành viên đang hoạt động phù hợp với điều kiện”, không có nghĩa “team không có bất kỳ thành viên nào”.
+Additionally, a collection may be loaded with a filter. For example, a query only fetches active members. An empty collection then means "no active members match the condition," not "the team has no members at all."
 
-Do đó, đừng diễn giải `isEmpty()` như một sự thật về toàn bộ graph nếu chưa biết dữ liệu được tải bằng truy vấn nào và điều kiện lọc ra sao.
+Therefore, do not interpret `isEmpty()` as a fact about the entire graph unless you know which query loaded the data and what filter conditions applied.
 
-## 4. Spring Data Neo4j tải graph theo kết quả truy vấn
+## 4. Spring Data Neo4j Loads the Graph from Query Results
 
-Spring Data Neo4j ánh xạ node và relationship dựa trên metadata của entity cùng dữ liệu mà truy vấn trả về. Các finder được tạo tự động từ repository sử dụng mapping metadata để lấy những relationship đã khai báo trong entity.
+Spring Data Neo4j maps nodes and relationships based on entity metadata together with the data returned by the query. Repository-derived finders use mapping metadata to fetch the relationships declared on the entity.
 
-Với custom query, ứng dụng chịu trách nhiệm trả đủ dữ liệu để SDN có thể hydrate entity. Một truy vấn chỉ trả node gốc:
+With custom queries, the application is responsible for returning enough data for SDN to hydrate the entity. A query returning only the root node:
 
 ```cypher
 MATCH (t:Team {id: $id})
 RETURN t;
 ```
 
-không mang theo tập relationship `HAS_MEMBER` trong record. Không được xem collection chưa được cung cấp là bằng chứng rằng graph không có thành viên.
+does not carry the `HAS_MEMBER` relationship set in the record. An unprovided collection must not be treated as proof that the graph has no members.
 
-Khi muốn ánh xạ một team cùng các thành viên, custom query cần trả node gốc, relationship và các node liên quan trong cùng một record. Ví dụ:
+When you want to map a team together with its members, the custom query must return the root node, relationships, and related nodes in the same record. For example:
 
 ```cypher
 MATCH (t:Team {id: $id})
@@ -109,9 +109,9 @@ OPTIONAL MATCH (t)-[r:HAS_MEMBER]->(p:Person)
 RETURN t, collect(r), collect(p);
 ```
 
-`OPTIONAL MATCH` giữ lại team ngay cả khi không có thành viên. `collect()` gom các relationship và node đích vào một record cho mỗi team; khi không có kết quả phù hợp, các collection được gom là rỗng. Hình dạng kết quả này giúp SDN có đủ thông tin để ánh xạ collection relationship.
+`OPTIONAL MATCH` preserves the team even when it has no members. `collect()` gathers the relationships and target nodes into one record per team; when there are no matches, the collected lists are empty. This result shape gives SDN sufficient information to map the relationship collection.
 
-Trong repository, có thể khai báo truy vấn này như sau:
+In a repository, this query can be declared as:
 
 ```java
 import java.util.Optional;
@@ -131,33 +131,33 @@ public interface TeamRepository extends Neo4jRepository<Team, String> {
 }
 ```
 
-Nếu truy vấn trả nhiều record cho cùng một root node, chẳng hạn một record cho mỗi thành viên, việc ánh xạ có thể tạo root trùng hoặc không gom đầy đủ relationship như mong đợi. Tài liệu SDN khuyến nghị thu thập các relationship và node liên quan để có một record cho mỗi root node.
+If a query returns multiple records for the same root node, such as one record per member, mapping may create duplicate root instances or fail to aggregate relationships as expected. SDN documentation recommends collecting relationships and related nodes so there is one record per root node.
 
-## 5. Không có cờ unloaded tự động trong collection Java
+## 5. There Is No Automatic Unloaded Flag on Java Collections
 
-Một entity Java thông thường không tự mang theo thông tin cho biết mỗi relationship collection đã được tải đầy đủ hay chưa. Ví dụ:
+A plain Java entity does not carry metadata indicating whether each relationship collection has been completely loaded. For example:
 
 ```java
 @Relationship(type = "HAS_MEMBER")
 private List<Person> members = new ArrayList<>();
 ```
 
-Sau khi tạo object mới, `members` đã rỗng dù chưa truy vấn Neo4j. Nếu một truy vấn tùy biến chỉ trả node `Team`, field vẫn có thể giữ collection rỗng đã khởi tạo. Từ riêng giá trị `members.isEmpty()`, code không thể biết collection rỗng vì không có relationship hay vì query không đưa relationship vào kết quả.
+Right after constructing a new object, `members` is already empty before Neo4j is even queried. If a custom query returns only the `Team` node, the field may still retain that initialized empty collection. From `members.isEmpty()` alone, code cannot tell whether the collection is empty because no relationships exist or because the query omitted relationships from its result.
 
-Tương tự, nếu field không được khởi tạo:
+Similarly, if the field is left uninitialized:
 
 ```java
 @Relationship(type = "HAS_MEMBER")
 private List<Person> members;
 ```
 
-giá trị `null` chỉ cho biết tham chiếu Java hiện không có collection. Nó không phải một cờ được SDN đảm bảo để biểu thị “chưa tải”. Constructor, factory, mapper tùy chỉnh hoặc logic ứng dụng đều có thể ảnh hưởng tới giá trị này.
+a `null` value only tells you the Java reference currently holds no collection. It is not a flag guaranteed by SDN to mean "unloaded." Constructors, factories, custom mappers, or application logic can all affect this value.
 
-Vì vậy, hãy xác định trạng thái tải từ hợp đồng của phương thức đọc, projection hoặc DTO. Không suy đoán trạng thái tải chỉ từ `null` hay `isEmpty()`.
+Therefore, determine loading state from the contract of the read method, projection, or DTO. Do not guess loading state solely from `null` or `isEmpty()`.
 
-## 6. Dùng read model để biểu diễn rõ dữ liệu đã tải
+## 6. Using a Read Model to Explicitly Represent Loaded Data
 
-Nếu một use case chỉ cần một phần graph, nên tạo projection hoặc DTO dành riêng cho thao tác đọc. Ví dụ:
+If a use case only needs part of the graph, create a projection or DTO dedicated to the read operation. For example:
 
 ```java
 import java.util.List;
@@ -174,7 +174,7 @@ public record TeamMembersView(
 }
 ```
 
-Service có thể dùng `Neo4jClient` để trả một read model với danh sách thành viên đã được tải:
+A service can use `Neo4jClient` to return a read model with a loaded member list:
 
 ```java
 import java.util.Optional;
@@ -204,17 +204,17 @@ public Optional<TeamMembersView> findTeamWithMembers(String teamId) {
 }
 ```
 
-Với phương thức này:
+With this method:
 
-- `Optional.empty()` nghĩa là không tìm thấy team.
-- `Optional` có giá trị và `members` rỗng nghĩa là team tồn tại, truy vấn đã kiểm tra relationship `HAS_MEMBER`, nhưng không có thành viên phù hợp.
-- `membersLoaded = true` cho biết read model này đã tải danh sách thành viên theo đúng hợp đồng truy vấn.
+- `Optional.empty()` means the team was not found.
+- A present `Optional` with an empty `members` list means the team exists, the query checked `HAS_MEMBER` relationships, and there are no matching members.
+- `membersLoaded = true` explicitly indicates that this read model loaded the member list according to the query contract.
 
-Nếu một use case khác chỉ lấy thông tin cơ bản của team, có thể dùng DTO khác không chứa `members`, hoặc thêm trạng thái tải rõ ràng. Không nên dùng một entity ghi chung cho mọi read shape nếu các truy vấn chỉ tải những phần graph khác nhau.
+If another use case only needs basic team details, use a separate DTO without `members`, or include an explicit loaded flag. Avoid reusing a single write entity for every read shape if different queries load different parts of the graph.
 
-## 7. Dùng @ReadOnlyProperty cho association chỉ đọc
+## 7. Using @ReadOnlyProperty for Read-Only Associations
 
-Nếu entity cần hiển thị một relationship nhưng ứng dụng không muốn persistence của entity đó ghi collection này, có thể đánh dấu `@ReadOnlyProperty`:
+If an entity needs to display a relationship but the application does not want persisting that entity to write that collection, you can annotate it with `@ReadOnlyProperty`:
 
 ```java
 import org.springframework.data.annotation.ReadOnlyProperty;
@@ -225,35 +225,35 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 private List<Person> members = new ArrayList<>();
 ```
 
-`@ReadOnlyProperty` cho phép property được hydrate khi đọc nhưng không tham gia ghi như property thông thường. Khi áp dụng lên relationship, cần lưu ý các node liên quan trong collection sẽ không được persist thông qua association này nếu chúng không được liên kết ở nơi khác.
+`@ReadOnlyProperty` allows the property to be hydrated on read while excluding it from writes like a normal property. When applied to a relationship, note that related nodes in the collection will not be persisted through this association if they are not linked elsewhere.
 
-Annotation này phù hợp với association dùng để hiển thị hoặc đọc báo cáo. Nó không phải lazy-loading marker và cũng không tự ghi nhận collection đã được tải hay chưa. Nếu use case cần cập nhật thành viên, hãy dùng một mô hình ghi riêng hoặc câu lệnh Cypher rõ ràng.
+This annotation is suited for associations used for display or reporting. It is not a lazy-loading marker and does not track whether the collection was loaded. If a use case needs to update members, use a separate write model or an explicit Cypher statement.
 
-## 8. Vì sao lưu entity chưa tải đầy đủ có thể làm mất relationship?
+## 8. Why Saving a Partially Loaded Entity Can Lose Relationships
 
-`save()` của repository hoặc `Neo4jTemplate` lưu entity cùng các relationship mà object graph mô tả. Nếu một entity được đọc bằng custom query không tải đủ relationship, rồi ứng dụng thay đổi một field và gọi `save()` trên object đó, collection chưa tải có thể bị hiểu như trạng thái collection mà object muốn ghi.
+Repository or `Neo4jTemplate` `save()` persists the entity along with the relationships described by the object graph. If an entity is read via a custom query that does not load all relationships, and the application modifies a field and calls `save()` on that object, the unloaded collection may be treated as the collection state the object intends to write.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 Team team = teamRepository.findSummaryById(teamId)
-    .orElseThrow(); // Query chỉ trả node Team, không tải HAS_MEMBER
+    .orElseThrow(); // Query returns only the Team node, without loading HAS_MEMBER
 
 team.setName("Platform Engineering");
-teamRepository.save(team); // Không nên giả định các relationship chưa tải được giữ nguyên
+teamRepository.save(team); // Do not assume unloaded relationships are preserved
 ```
 
-Vấn đề nằm ở chỗ object `team` không đại diện đầy đủ graph nhưng lại được dùng như một entity ghi toàn bộ. Tài liệu Spring Data Neo4j cảnh báo các entity được hydrate một phần nếu tái sử dụng cho thao tác lưu tiếp theo có thể gây mất dữ liệu.
+The problem is that the `team` object does not represent the full graph yet is used as a full write entity. Spring Data Neo4j documentation warns that reusing partially hydrated entities for subsequent save operations can cause data loss.
 
-Các cách xử lý phù hợp:
+Appropriate ways to handle this:
 
-1. **Tải đầy đủ aggregate trước khi ghi.** Dùng finder hoặc custom query trả đủ các relationship thuộc phạm vi quản lý, sau đó thay đổi và lưu.
-2. **Dùng read model riêng.** DTO/projection chỉ phục vụ đọc, không chuyển ngược thành entity rồi gọi `save()`.
-3. **Cập nhật trực tiếp thuộc tính cần đổi bằng Cypher.** Cách này tránh ghi lại các association không liên quan.
-4. **Dùng `@ReadOnlyProperty` cho association chỉ đọc.** Chỉ áp dụng khi collection đó không được quản lý bởi thao tác save của entity.
-5. **Dùng projection có chủ đích khi lưu.** `saveAs` và `saveAllAs` cho phép giới hạn phần graph được ghi; cần hiểu rõ projection và không tái sử dụng instance trả về như một aggregate đã hydrate đầy đủ.
+1. **Load the full aggregate before writing.** Use a finder or custom query returning all relationships within the managed scope, then modify and save.
+2. **Use a dedicated read model.** Keep DTOs/projections read-only; do not convert them back into entities and call `save()`.
+3. **Update the target property directly with Cypher.** This avoids rewriting unrelated associations.
+4. **Use `@ReadOnlyProperty` for read-only associations.** Apply only when the collection is not managed by the entity's save operation.
+5. **Use deliberate projections when saving.** `saveAs` and `saveAllAs` allow restricting which part of the graph is written; understand the projection clearly and do not reuse the returned instance as a fully hydrated aggregate.
 
-Ví dụ cập nhật riêng tên team bằng Cypher:
+Example of updating only the team name with Cypher:
 
 ```java
 neo4jClient.query("""
@@ -265,11 +265,11 @@ neo4jClient.query("""
     .run();
 ```
 
-Với thao tác cập nhật nhiều node hoặc relationship phải thành công cùng nhau, đặt câu lệnh trong transaction phù hợp.
+For updates involving multiple nodes or relationships that must succeed together, place the statements inside an appropriate transaction.
 
-## 9. Collection được lọc không đại diện cho toàn bộ relationship
+## 9. Filtered Collections Do Not Represent All Relationships
 
-Một truy vấn có thể chỉ tải các thành viên đang hoạt động:
+A query might load only active members:
 
 ```cypher
 MATCH (t:Team {id: $id})
@@ -278,51 +278,51 @@ WHERE p.active = true
 RETURN t, collect(p) AS activeMembers;
 ```
 
-Collection kết quả mô tả các thành viên thỏa điều kiện `active = true`. Nếu danh sách rỗng, vẫn có thể tồn tại các thành viên không hoạt động. Do đó, không dùng danh sách lọc làm collection đầy đủ để thay thế quan hệ `HAS_MEMBER` trong entity rồi lưu lại.
+The resulting collection describes members satisfying `active = true`. If the list is empty, inactive members may still exist. Therefore, do not use a filtered list as the complete collection to replace the `HAS_MEMBER` relationships on an entity and save it.
 
-Phân trang cũng tạo ra vấn đề tương tự. Một trang đầu tiên chỉ chứa một phần relationship; nó không phải toàn bộ collection. Nếu cần chỉnh sửa aggregate, hãy tải đầy đủ phần quan hệ thuộc quyền quản lý hoặc thực hiện lệnh ghi nhắm đúng relationship cần thay đổi.
+Pagination creates the same issue. A first page contains only a subset of relationships; it is not the entire collection. If you need to edit the aggregate, load the full managed relationship scope or issue a write command targeting the specific relationship to change.
 
-## 10. Phân biệt trong service và API
+## 10. Distinguishing States in Services and APIs
 
-Hãy đặt hợp đồng rõ ràng cho từng phương thức:
+Define a clear contract for each method:
 
-| Hợp đồng | Kết quả khi không có dữ liệu liên quan | Ý nghĩa |
+| Contract | Result When No Related Data Exists | Meaning |
 |---|---|---|
-| `findTeamById` tải đầy đủ `members` | `members = []` | Team tồn tại và không có thành viên |
-| `findTeamSummary` không tải `members` | Không có field `members` trong DTO | Use case không yêu cầu tải thành viên |
-| `findActiveMembers` tải theo điều kiện active | Danh sách rỗng | Không có thành viên phù hợp điều kiện, không khẳng định không có thành viên khác |
-| `findTeamById` không tìm thấy root | `Optional.empty()` | Team không tồn tại |
-| Scalar property `nickname` không tồn tại trên node đã đọc | `nickname = null` | Node tồn tại nhưng property không được lưu |
+| `findTeamById` loads full `members` | `members = []` | The team exists and has no members |
+| `findTeamSummary` does not load `members` | No `members` field in the DTO | The use case does not request loading members |
+| `findActiveMembers` loads with active filter | Empty list | No members match the filter; does not claim no other members exist |
+| `findTeamById` finds no root | `Optional.empty()` | The team does not exist |
+| Scalar property `nickname` absent on loaded node | `nickname = null` | The node exists, but the property is not stored |
 
-Nếu API cần phân biệt “chưa yêu cầu tải” với “đã tải nhưng rỗng”, hãy thể hiện điều đó trong kiểu response hoặc metadata. Không nên để client suy luận từ `null` một cách ngầm định nếu hợp đồng API không quy định rõ.
+If an API needs to distinguish "loading not requested" from "loaded and empty," express that in the response type or metadata. Avoid letting clients infer this implicitly from `null` if the API contract does not specify it clearly.
 
-## 11. Kiểm tra hành vi bằng integration test
+## 11. Verifying Behavior with Integration Tests
 
-Nên tạo các trường hợp riêng để tránh test chỉ kiểm tra collection không null:
+Write separate test cases instead of only asserting that a collection is non-null:
 
-1. **Team không có thành viên:** tạo node `Team` không có `HAS_MEMBER`, dùng truy vấn tải đầy đủ và xác nhận collection rỗng.
-2. **Team có thành viên:** tạo hai relationship, tải đầy đủ và xác nhận collection có hai phần tử.
-3. **Chỉ tải node gốc:** dùng custom query không trả relationship và xác nhận read model không tuyên bố rằng danh sách đã được tải đầy đủ.
-4. **Collection lọc:** truy vấn chỉ lấy thành viên hoạt động, xác nhận kết quả không được dùng để kết luận tổng số thành viên.
-5. **Scalar property vắng mặt:** đọc node không có `nickname`, xác nhận field reference là `null` trong mapping đầy đủ.
-6. **Không tìm thấy node:** xác nhận repository trả `Optional.empty()` thay vì một entity có field null.
-7. **Không làm mất relationship khi cập nhật:** đọc một read model rút gọn, cập nhật scalar bằng Cypher hoặc tải đầy đủ aggregate trước khi save, rồi xác nhận relationship vẫn còn.
+1. **Team with no members:** create a `Team` node without `HAS_MEMBER`, run the full-load query, and verify the collection is empty.
+2. **Team with members:** create two relationships, load fully, and verify the collection has two elements.
+3. **Root node only:** use a custom query that does not return relationships and verify the read model does not claim the list was fully loaded.
+4. **Filtered collection:** query only active members and verify the result is not used to conclude total member count.
+5. **Absent scalar property:** read a node without `nickname` and verify the field reference is `null` in a full mapping.
+6. **Node not found:** verify the repository returns `Optional.empty()` rather than an entity with null fields.
+7. **Preserving relationships on update:** read a compact read model, update a scalar via Cypher or load the full aggregate before saving, and verify relationships remain intact.
 
-Với custom query có relationship, hãy kiểm tra record shape. Spring Data Neo4j làm việc theo record; query nên trả một record cho mỗi root node và gom các relationship cùng node liên quan bằng `collect()` khi cần ánh xạ collection.
+For custom queries with relationships, verify the record shape. Spring Data Neo4j operates per record; queries should return one record per root node and gather relationships together with related nodes using `collect()` when mapping collections.
 
-## 12. Nguyên tắc cần nhớ
+## 12. Key Principles to Remember
 
-- Neo4j không lưu property có giá trị `null`; gán `null` sẽ xóa property.
-- Relationship không được lưu dưới dạng property collection trên node; collection Java biểu diễn các relationship được ánh xạ.
-- `null` là trạng thái tham chiếu Java, không phải cờ unloaded do SDN bảo đảm.
-- Collection rỗng chỉ chứng minh không có kết quả khi truy vấn đã tải đầy đủ đúng relationship và điều kiện lọc đã được hiểu rõ.
-- Custom query phải trả đủ dữ liệu để hydrate entity; với nhiều relationship, thường cần `collect()` để có một record cho mỗi root.
-- Không lưu lại entity hydrate một phần như thể nó là toàn bộ aggregate.
-- Dùng DTO/projection cho read model, `@ReadOnlyProperty` cho association chỉ đọc, và Cypher nhắm mục tiêu cho cập nhật cục bộ.
+- Neo4j does not store properties with a `null` value; setting `null` deletes the property.
+- Relationships are not stored as collection properties on nodes; Java collections represent mapped relationships.
+- `null` is a Java reference state, not an unloaded flag guaranteed by SDN.
+- An empty collection proves there are no results only when the query fully loaded the right relationships and filter conditions are understood.
+- Custom queries must return sufficient data to hydrate the entity; for multiple relationships, `collect()` is typically needed to yield one record per root.
+- Do not save a partially hydrated entity as if it were the entire aggregate.
+- Use DTOs/projections for read models, `@ReadOnlyProperty` for read-only associations, and targeted Cypher for local updates.
 
-Khi nhìn thấy `null` hoặc collection rỗng, hãy kiểm tra hợp đồng truy vấn trước khi kết luận về graph. Chỉ khi biết field đã được tải đầy đủ, phạm vi lọc và node gốc được xác định rõ, ứng dụng mới có thể diễn giải trạng thái Java thành ý nghĩa dữ liệu chính xác.
+Whenever you see `null` or an empty collection, check the query contract before drawing conclusions about the graph. Only when you know the field was fully loaded, the filter scope, and the root node identity can the application translate Java state into accurate data meaning.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Custom queries](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j – Metadata-based mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

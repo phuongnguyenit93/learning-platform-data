@@ -1,12 +1,12 @@
-# Truy xuất cấu hình dưới dạng YAML hoặc properties
+# Retrieving Configuration as YAML or Properties
 
-Spring Cloud Config Server cung cấp cấu hình qua HTTP để ứng dụng, pipeline triển khai hoặc người vận hành có thể lấy cấu hình theo tên ứng dụng, profile và label. Ngoài endpoint Environment mặc định trả về JSON, Config Server còn có các endpoint đuôi `.yml`, `.yaml` và `.properties` để biểu diễn cấu hình dưới dạng YAML hoặc Java properties.
+Spring Cloud Config Server exposes configuration over HTTP so applications, deployment pipelines, or operators can fetch configuration by application name, profile, and label. In addition to the default Environment endpoint returning JSON, Config Server provides `.yml`, `.yaml`, and `.properties` endpoints to represent configuration in YAML or Java properties format.
 
-Khả năng này hữu ích khi cần xem nhanh cấu hình hiệu lực của một ứng dụng, tạo file cấu hình cho công cụ khác, kiểm tra thay đổi trong pipeline hoặc hỗ trợ chẩn đoán mà không phải clone repository Git trên máy đang truy vấn. Cần phân biệt endpoint trả về cấu hình đã được Config Server phân giải với endpoint phục vụ một file nguyên bản trong repository; hai loại endpoint phục vụ mục đích khác nhau.
+This capability is useful when you need to quickly view an application's effective configuration, generate configuration files for another tool, inspect changes in a pipeline, or assist with troubleshooting without cloning the Git repository on the querying machine. Distinguish between endpoints returning configuration resolved by Config Server and endpoints serving an original raw file from the repository; the two types serve different purposes.
 
-## 1. Chuẩn bị Config Server và kho cấu hình
+## 1. Preparing Config Server and the Configuration Repository
 
-Config Server đọc repository và cung cấp HTTP API. Ví dụ repository:
+Config Server reads a repository and exposes an HTTP API. Example repository:
 
 ```text
 config-repo/
@@ -15,7 +15,7 @@ config-repo/
 └── orders-service-prod.yml
 ```
 
-`application.yml` chứa thuộc tính dùng chung:
+`application.yml` contains shared properties:
 
 ```yaml
 platform:
@@ -23,7 +23,7 @@ platform:
   connect-timeout: 2s
 ```
 
-`orders-service.yml` chứa cấu hình mặc định riêng cho dịch vụ:
+`orders-service.yml` contains service-specific default configuration:
 
 ```yaml
 orders:
@@ -33,7 +33,7 @@ orders:
     max-attempts: 2
 ```
 
-`orders-service-prod.yml` điều chỉnh giá trị cho production:
+`orders-service-prod.yml` adjusts values for production:
 
 ```yaml
 orders:
@@ -43,7 +43,7 @@ orders:
     max-attempts: 4
 ```
 
-Config Server có thể cấu hình Git backend như sau:
+Config Server can configure a Git backend as follows:
 
 ```yaml
 server:
@@ -61,7 +61,7 @@ spring:
           clone-on-start: true
 ```
 
-Ứng dụng server cần bật `@EnableConfigServer`:
+The server application needs `@EnableConfigServer` enabled:
 
 ```java
 @SpringBootApplication
@@ -73,29 +73,29 @@ public class ConfigServerApplication {
 }
 ```
 
-Config Server cần có quyền đọc repository. Với repository riêng tư, cấp credential qua secret hoặc cơ chế quản lý thông tin xác thực của môi trường triển khai; không ghi token hay private key trực tiếp vào file cấu hình được commit.
+Config Server needs read permission to the repository. For private repositories, supply credentials through secrets or the deployment environment's credential management mechanism; do not write tokens or private keys directly into committed configuration files.
 
-## 2. Endpoint Environment mặc định trả JSON
+## 2. Default Environment Endpoint Returning JSON
 
-Endpoint phổ biến nhất có dạng:
+The most common endpoint has the form:
 
 ```text
 /{application}/{profile}[/{label}]
 ```
 
-Trong đó:
+Where:
 
-- `application` là tên ứng dụng, thường trùng với `spring.application.name` của Config Client.
-- `profile` là một hoặc nhiều profile mà server cần tìm cấu hình, ví dụ `dev` hoặc `prod`.
-- `label` là branch, tag hoặc revision của repository. Nếu bỏ qua, Config Server dùng label mặc định đã cấu hình.
+- `application` is the application name, typically matching the Config Client's `spring.application.name`.
+- `profile` is one or more profiles for which the server should look up configuration, such as `dev` or `prod`.
+- `label` is a repository branch, tag, or revision. If omitted, Config Server uses the configured default label.
 
-Ví dụ lấy cấu hình production của `orders-service` ở branch `main`:
+Example fetching production configuration of `orders-service` on the `main` branch:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main
 ```
 
-Endpoint này trả về một đối tượng Environment dạng JSON. Response thường chứa tên ứng dụng, các profile, label, revision và danh sách property source. Ví dụ rút gọn:
+This endpoint returns an Environment object in JSON format. The response typically contains the application name, profiles, label, revision, and list of property sources. Condensed example:
 
 ```json
 {
@@ -122,13 +122,13 @@ Endpoint này trả về một đối tượng Environment dạng JSON. Response
 }
 ```
 
-Đây là response minh họa rút gọn. Tên property source, thứ tự và trường revision thực tế phụ thuộc backend và cấu hình server. Mỗi phần tử trong `propertySources` cho biết nguồn và các key-value mà nguồn đó cung cấp. Khi có key trùng nhau, thứ tự property source là thông tin quan trọng để hiểu giá trị hiệu lực.
+This is a condensed illustrative response. Actual property source names, order, and revision fields depend on the backend and server configuration. Each element in `propertySources` indicates the source and the key-value pairs it provides. When duplicate keys exist, property source order is critical for understanding the effective value.
 
-Endpoint JSON phù hợp khi cần kiểm tra nguồn gốc, profile, label và revision. Nó cũng hữu ích cho công cụ tự động muốn phân tích response thành cấu trúc dữ liệu.
+The JSON endpoint is suitable when you need to inspect provenance, profiles, label, and revision. It is also useful for automated tools that want to parse the response into structured data.
 
-## 3. Lấy cấu hình dưới dạng YAML
+## 3. Fetching Configuration as YAML
 
-Để nhận cấu hình đã được phân giải dưới dạng YAML, thêm đuôi `.yml` hoặc `.yaml` vào endpoint:
+To receive resolved configuration as YAML, append `.yml` or `.yaml` to the endpoint:
 
 ```text
 /{application}-{profile}.yml
@@ -137,19 +137,19 @@ Endpoint JSON phù hợp khi cần kiểm tra nguồn gốc, profile, label và 
 /{label}/{application}-{profile}.yaml
 ```
 
-Ví dụ lấy cấu hình production của `orders-service` từ label mặc định:
+Example fetching production configuration of `orders-service` from the default label:
 
 ```bash
 curl http://localhost:8888/orders-service-prod.yml
 ```
 
-Hoặc chỉ định rõ label:
+Or specifying the label explicitly:
 
 ```bash
 curl http://localhost:8888/main/orders-service-prod.yml
 ```
 
-Kết quả là biểu diễn YAML của các thuộc tính đã được Config Server tổng hợp cho application và profile tương ứng. Một response minh họa:
+The result is a YAML representation of the properties aggregated by Config Server for the corresponding application and profile. An illustrative response:
 
 ```yaml
 platform:
@@ -162,25 +162,25 @@ orders:
     max-attempts: 4
 ```
 
-Endpoint YAML thuận tiện cho người đọc và các công cụ nhận đầu vào YAML. Cấu trúc cụ thể trong response do bộ chuyển đổi định dạng tạo ra từ các property source; không nên dựa vào thứ tự key trong YAML để suy luận thứ tự ưu tiên. Nếu cần biết nguồn nào cung cấp một giá trị, hãy dùng endpoint Environment JSON.
+The YAML endpoint is convenient for human readers and tools that accept YAML input. The specific structure in the response is generated by the format converter from property sources; do not rely on key order in YAML to infer precedence order. If you need to know which source provides a value, use the Environment JSON endpoint.
 
-## 4. Lấy cấu hình dưới dạng Java properties
+## 4. Fetching Configuration as Java Properties
 
-Endpoint tương ứng cho định dạng properties:
+The corresponding endpoints for properties format:
 
 ```text
 /{application}-{profile}.properties
 /{label}/{application}-{profile}.properties
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl http://localhost:8888/orders-service-prod.properties
 curl http://localhost:8888/main/orders-service-prod.properties
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```properties
 platform.region=ap-southeast-1
@@ -189,87 +189,87 @@ orders.http.read-timeout=10s
 orders.retry.max-attempts=4
 ```
 
-Định dạng properties phù hợp với công cụ Java, script hoặc hệ thống triển khai đang mong đợi key-value dạng dòng. Các thuộc tính lồng nhau thường được biểu diễn bằng tên key có dấu chấm. Nếu giá trị chứa ký tự đặc biệt, khoảng trắng, dấu `=` hoặc ký tự xuống dòng, cần chú ý quy tắc escape của Java properties khi xử lý response.
+The properties format suits Java tools, scripts, or deployment systems expecting line-based key-value pairs. Nested properties are typically represented with dotted key names. If values contain special characters, whitespace, `=` signs, or newlines, pay attention to Java properties escaping rules when processing the response.
 
-Không cần đổi file nguồn trong Git từ YAML sang properties để yêu cầu endpoint properties. Config Server phân tích các nguồn cấu hình rồi cung cấp kết quả theo định dạng được yêu cầu. Tương tự, repository có thể chứa file properties nhưng client hoặc công cụ truy vấn vẫn có thể yêu cầu biểu diễn YAML.
+There is no need to convert source files in Git from YAML to properties to request the properties endpoint. Config Server parses the configuration sources and serves the result in the requested format. Likewise, a repository can contain properties files while clients or querying tools can still request a YAML representation.
 
-## 5. So sánh các dạng endpoint
+## 5. Comparing Endpoint Forms
 
-| Mục đích | Ví dụ endpoint | Dữ liệu nhận được |
+| Purpose | Example Endpoint | Data Received |
 | --- | --- | --- |
-| Xem Environment và property source | `/orders-service/prod/main` | JSON có metadata và danh sách nguồn |
-| Nhận cấu hình YAML | `/orders-service-prod.yml` | Thuộc tính đã tổng hợp dưới dạng YAML |
-| Nhận cấu hình properties | `/orders-service-prod.properties` | Thuộc tính đã tổng hợp dưới dạng Java properties |
-| Ghim revision Git | `/main/orders-service-prod.yml` | YAML từ label `main` |
-| Kiểm tra revision khác | `/release-2026.11/orders-service-prod.properties` | Properties từ label phát hành |
+| View Environment and property sources | `/orders-service/prod/main` | JSON with metadata and source list |
+| Get YAML configuration | `/orders-service-prod.yml` | Aggregated properties in YAML format |
+| Get properties configuration | `/orders-service-prod.properties` | Aggregated properties in Java properties format |
+| Pin a Git revision | `/main/orders-service-prod.yml` | YAML from label `main` |
+| Inspect another revision | `/release-2026.11/orders-service-prod.properties` | Properties from the release label |
 
-Ba loại endpoint đầu tiên có thể dùng chung application và profile nhưng khác mục đích. JSON hữu ích để quan sát metadata và property source; YAML/properties thuận tiện để đọc hoặc chuyển tiếp cấu hình đã được phân giải.
+The first three endpoint types can share the same application and profile while serving different purposes. JSON is useful for observing metadata and property sources; YAML/properties are convenient for reading or forwarding resolved configuration.
 
-Các endpoint đuôi mở rộng có dạng rút gọn, không mang đầy đủ metadata như endpoint Environment. Khi điều tra sự cố hoặc so sánh nguồn, hãy gọi thêm endpoint JSON để biết server đã chọn profile, label và property source nào.
+Extension-based endpoints have a condensed format and do not carry full metadata like the Environment endpoint. When troubleshooting or comparing sources, also call the JSON endpoint to see which profiles, label, and property sources the server selected.
 
-## 6. Truy vấn nhiều profile
+## 6. Querying Multiple Profiles
 
-Config Server hỗ trợ yêu cầu nhiều profile trong cùng một request bằng cách phân tách tên profile bằng dấu phẩy. Ví dụ:
+Config Server supports requesting multiple profiles in a single request by separating profile names with commas. Example:
 
 ```bash
 curl "http://localhost:8888/orders-service/dev,prod/main"
 ```
 
-Có thể dùng cùng cách biểu diễn ở endpoint đuôi mở rộng khi cần lấy cấu hình theo tổ hợp profile:
+The same notation can be used with extension-based endpoints when fetching configuration for a combination of profiles:
 
 ```bash
 curl "http://localhost:8888/orders-service-dev,prod.yml"
 ```
 
-Kết quả phụ thuộc thứ tự và cách Spring xử lý các profile đang hoạt động. Nếu nhiều profile cùng định nghĩa một key, property source có độ ưu tiên cao hơn sẽ quyết định giá trị cuối cùng. Hãy kiểm tra endpoint Environment JSON để thấy danh sách profile và property source được trả về; tránh dựa vào một file riêng lẻ để kết luận giá trị cuối cùng.
+The result depends on the order and how Spring processes active profiles. If multiple profiles define the same key, the higher-precedence property source determines the final value. Check the Environment JSON endpoint to see the returned profile list and property sources; avoid relying on a single file to deduce the final value.
 
-Trong triển khai thực tế, nên giữ tổ hợp profile đơn giản. Nếu một profile group luôn đi cùng nhau, có thể cấu hình profile group ở ứng dụng client. Cần phân biệt profile group của Spring Boot với việc truyền một danh sách profile trong URL Config Server: group được client mở rộng khi kích hoạt, còn URL biểu diễn trực tiếp các profile mà server nhận được.
+In real deployments, keep profile combinations simple. If a profile group always travels together, you can configure a profile group on the client application. Distinguish Spring Boot profile groups from passing a comma-separated profile list in the Config Server URL: a group is expanded by the client when activated, whereas the URL directly represents the profiles received by the server.
 
-## 7. Chỉ định label và xử lý tên branch
+## 7. Specifying Labels and Handling Branch Names
 
-Label có thể là branch, tag hoặc commit SHA. Nếu không truyền label trong endpoint, server dùng `spring.cloud.config.server.git.default-label`. Khi cần kiểm tra một bản cấu hình cụ thể, hãy truyền label rõ ràng.
+A label can be a branch, tag, or commit SHA. If no label is passed in the endpoint, the server uses `spring.cloud.config.server.git.default-label`. When you need to inspect a specific configuration version, pass the label explicitly.
 
-Ví dụ với tag:
+Example with a tag:
 
 ```bash
 curl http://localhost:8888/config-v2.4.0/orders-service-prod.yml
 ```
 
-Ví dụ với branch có dấu gạch chéo như `release/2026.11`, phần label trong URL path cần được biểu diễn theo quy tắc của Config Server. Spring Cloud Config hỗ trợ cách thay dấu `/` bằng `(_)` trong path:
+Example with a branch containing a slash such as `release/2026.11`: the label part in the URL path must follow Config Server's convention. Spring Cloud Config supports replacing `/` with `(_)` in the path:
 
 ```bash
 curl "http://localhost:8888/release(_)2026.11/orders-service-prod.yml"
 ```
 
-Khi sử dụng label là commit SHA, response Environment JSON có thể giúp xác nhận revision server đã đọc. Branch có thể tiến lên theo thời gian, vì vậy cùng một URL dùng branch `main` có thể trả cấu hình khác sau một commit mới. Với production, ưu tiên tag bất biến hoặc commit đã được phê duyệt và lưu lại revision thực tế.
+When using a commit SHA as the label, the Environment JSON response helps confirm the revision the server read. Branches can advance over time, so the same URL using the `main` branch can return different configuration after a new commit. For production, prefer immutable tags or approved commits and record the actual revision.
 
-## 8. Phân biệt cấu hình đã phân giải và file nguyên bản
+## 8. Distinguishing Resolved Configuration from Raw Files
 
-Config Server còn có endpoint phục vụ file theo đường dẫn:
+Config Server also provides an endpoint to serve files by path:
 
 ```text
 /{application}/{profile}/{label}/{path}
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main/banner.txt
 ```
 
-Endpoint này dùng để lấy một resource theo đường dẫn từ repository và trả nội dung file. Nếu file là YAML hoặc properties, nội dung nhận được là file resource đó, không phải Environment đã hợp nhất các property source của application và profile.
+This endpoint retrieves a resource by path from the repository and returns the file content. If the file is YAML or properties, the returned content is that raw resource file, not the Environment merged from the application's and profile's property sources.
 
-Sự khác biệt rất quan trọng:
+The distinction is very important:
 
-- Dùng `/{application}-{profile}.yml` hoặc `.properties` khi cần cấu hình đã được Config Server phân giải theo application/profile.
-- Dùng `/{application}/{profile}/{label}/{path}` khi cần đọc một file cụ thể trong repository.
-- Dùng `/{application}/{profile}/{label}` khi cần metadata, property source và revision của Environment.
+- Use `/{application}-{profile}.yml` or `.properties` when you need configuration resolved by Config Server for the application/profile.
+- Use `/{application}/{profile}/{label}/{path}` when you need to read a specific file in the repository.
+- Use `/{application}/{profile}/{label}` when you need metadata, property sources, and revision of the Environment.
 
-Không dùng endpoint resource để suy ra giá trị cuối cùng của một key nếu key đó có thể xuất hiện trong nhiều file hoặc nhiều nguồn.
+Do not use the resource endpoint to infer the final value of a key if that key can appear in multiple files or multiple sources.
 
-## 9. Dùng curl để lưu kết quả vào file
+## 9. Using curl to Save Output to a File
 
-Có thể lưu response YAML hoặc properties vào file để kiểm tra, so sánh hoặc chuyển cho một công cụ khác. Ví dụ:
+You can save YAML or properties responses to a file for inspection, comparison, or passing to another tool. Example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -281,22 +281,22 @@ curl --fail --silent --show-error \
   --output orders-service-prod.properties
 ```
 
-Các tùy chọn có ý nghĩa:
+Meaning of the flags:
 
-- `--fail` làm curl trả lỗi khi HTTP response là mã lỗi, thay vì lưu trang lỗi như nội dung thành công.
-- `--silent` giảm thông tin tiến trình.
-- `--show-error` vẫn hiển thị thông báo lỗi khi kết hợp với silent.
-- `--output` ghi body vào file đã chỉ định.
+- `--fail` causes curl to return an error when the HTTP response is an error status code, instead of saving an error page as successful content.
+- `--silent` reduces progress output.
+- `--show-error` still displays error messages when combined with silent.
+- `--output` writes the body to the specified file.
 
-Nếu cần kiểm tra status code và header, dùng:
+If you need to inspect the status code and headers, use:
 
 ```bash
 curl --include http://localhost:8888/orders-service-prod.yml
 ```
 
-Header giúp kiểm tra HTTP status, content type và thông tin cache nếu server gửi. Không nên chỉ dựa vào việc file đã được tạo để kết luận truy vấn thành công; cần kiểm tra mã HTTP và nội dung nhận được.
+Headers help inspect the HTTP status, content type, and cache information if sent by the server. Do not rely solely on the file being created to conclude the query succeeded; check both the HTTP code and the received content.
 
-Có thể dùng `diff` để so sánh hai revision:
+You can use `diff` to compare two revisions:
 
 ```bash
 curl --fail --silent --show-error \
@@ -310,54 +310,53 @@ curl --fail --silent --show-error \
 diff -u previous.properties current.properties
 ```
 
-Kết quả so sánh giúp review thay đổi cấu hình giữa hai bản phát hành. Nếu file có chứa thông tin nhạy cảm, không đưa nội dung vào log CI hoặc lưu artifact có phạm vi truy cập rộng.
+The diff output helps review configuration changes between two releases. If the files contain sensitive information, do not print their contents to CI logs or store artifacts with broad access scope.
 
-## 10. Xử lý lỗi khi truy xuất
+## 10. Handling Retrieval Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| HTTP 404 | Sai application, profile, label hoặc đường dẫn endpoint | Gọi endpoint JSON và kiểm tra Git ref/file |
-| HTTP 401 hoặc 403 | Config Server yêu cầu xác thực hoặc tài khoản không có quyền | Kiểm tra credential và quyền truy cập |
-| HTTP 5xx | Server không đọc được repository hoặc lỗi backend | Kiểm tra log Config Server, Git URI và kết nối |
-| YAML/properties thiếu key | Key không tồn tại ở profile/label đang yêu cầu hoặc bị nguồn khác ghi đè | Xem Environment JSON và property source |
-| Kết quả khác với file Git | Nhiều file cùng khai báo key hoặc đang dùng label khác | Xác nhận application/profile/label và thứ tự nguồn |
-| Kết quả vẫn là revision cũ | Branch/tag, cache hoặc thời điểm fetch Git chưa như mong đợi | Kiểm tra revision, fetch policy và gọi lại endpoint |
-| Không phân tích được response | Nhầm endpoint Environment với endpoint định dạng hoặc resource | Kiểm tra URL và Content-Type/body |
+| HTTP 404 | Wrong application, profile, label, or endpoint path | Call the JSON endpoint and check the Git ref/files |
+| HTTP 401 or 403 | Config Server requires authentication or account lacks permission | Check credentials and access permissions |
+| HTTP 5xx | Server cannot read repository or backend error | Check Config Server logs, Git URI, and connectivity |
+| YAML/properties missing key | Key does not exist in requested profile/label or is overridden by another source | Check Environment JSON and property sources |
+| Output differs from Git file | Multiple files declare the key or a different label is in use | Verify application/profile/label and source order |
+| Output still shows old revision | Branch/tag, cache, or Git fetch timing is not as expected | Check revision, fetch policy, and re-call the endpoint |
+| Unable to parse response | Confused Environment endpoint with format or resource endpoint | Check URL and Content-Type/body |
 
-Khi chẩn đoán, nên thực hiện theo thứ tự:
+When diagnosing, follow this order:
 
-1. Xác nhận Config Server có thể truy cập và trả HTTP status phù hợp.
-2. Gọi endpoint JSON `/{application}/{profile}/{label}` để kiểm tra metadata và property source.
-3. Gọi endpoint `.yml` hoặc `.properties` cho cùng application/profile/label để so sánh nội dung.
-4. Kiểm tra revision Git và các file nguồn trong repository nếu response không đúng mong đợi.
-5. Nếu client nhận giá trị khác, kiểm tra thêm property source ở phía Spring Environment của client; nguồn cục bộ, biến môi trường hoặc tham số dòng lệnh có thể ảnh hưởng kết quả cuối cùng.
+1. Confirm Config Server is reachable and returns an appropriate HTTP status.
+2. Call the JSON endpoint `/{application}/{profile}/{label}` to inspect metadata and property sources.
+3. Call the `.yml` or `.properties` endpoint for the same application/profile/label to compare content.
+4. Check the Git revision and source files in the repository if the response does not match expectations.
+5. If the client receives a different value, also inspect property sources on the client's Spring Environment; local sources, environment variables, or command-line arguments can affect the final result.
 
-Không nên xử lý mọi lỗi 404 bằng cách đổi profile tùy ý. Hãy xác nhận tên file và label tồn tại trong repository trước, sau đó kiểm tra chính xác URL mà client hoặc người vận hành đã gọi.
+Do not handle every 404 error by changing profiles arbitrarily. Confirm that the file name and label exist in the repository first, then verify the exact URL called by the client or operator.
 
-## 11. Bảo vệ API cấu hình
+## 11. Securing the Configuration API
 
-API Config Server có thể trả về endpoint, địa chỉ dịch vụ, feature flag và các thông tin vận hành. Nếu repository có dữ liệu nhạy cảm hoặc server hỗ trợ giải mã secret, quyền truy cập API cần được kiểm soát nghiêm ngặt.
+The Config Server API can return endpoints, service addresses, feature flags, and operational information. If the repository contains sensitive data or the server supports secret decryption, API access must be strictly controlled.
 
-Các nguyên tắc cơ bản:
+Core principles:
 
-- Bật HTTPS hoặc TLS ở lớp ingress/reverse proxy và bảo vệ kết nối nội bộ theo yêu cầu.
-- Yêu cầu xác thực và phân quyền cho client, pipeline và người vận hành.
-- Chỉ cấp quyền đọc những ứng dụng hoặc môi trường mà caller cần.
-- Không expose Config Server trực tiếp ra internet nếu không có lớp bảo vệ phù hợp.
-- Không lưu secret dạng rõ trong Git; dùng secret manager hoặc cơ chế mã hóa được quản lý an toàn.
-- Giới hạn log truy vấn và không ghi body chứa secret vào log hoặc artifact CI.
-- Bảo vệ các endpoint quản trị và endpoint hỗ trợ mã hóa/giải mã riêng biệt.
+- Enable HTTPS or TLS at the ingress/reverse proxy layer and secure internal connections as required.
+- Require authentication and authorization for clients, pipelines, and operators.
+- Grant read permissions only for the applications or environments that the caller needs.
+- Do not expose Config Server directly to the public internet without appropriate protection layers.
+- Do not store plaintext secrets in Git; use a secret manager or a securely managed encryption mechanism.
+- Restrict query logging and do not write bodies containing secrets into logs or CI artifacts.
+- Protect administrative endpoints and encryption/decryption endpoints separately.
 
-Endpoint YAML hoặc properties không tự động an toàn hơn endpoint JSON. Cả ba đều có thể cung cấp dữ liệu cấu hình; lựa chọn định dạng không thay thế xác thực và phân quyền. Cũng cần xem xét việc file đã lưu xuống máy người dùng hoặc artifact pipeline được bảo vệ như thế nào.
+YAML or properties endpoints are not automatically safer than the JSON endpoint. All three can serve configuration data; choosing a format does not replace authentication and authorization. Also consider how files saved to user machines or pipeline artifacts are protected.
 
-## 12. Chọn định dạng theo mục đích
+## 12. Choosing a Format by Purpose
 
-- Chọn **JSON Environment** khi cần metadata, revision, profile và danh sách property source để chẩn đoán hoặc tự động hóa.
-- Chọn **YAML** khi người vận hành cần đọc cấu hình phân cấp hoặc công cụ nhận YAML.
-- Chọn **properties** khi hệ thống tích hợp cần key-value dạng Java properties.
-- Chọn **resource endpoint** khi cần nội dung nguyên bản của một file cụ thể trong repository.
+- Choose **JSON Environment** when you need metadata, revision, profiles, and the list of property sources for diagnostics or automation.
+- Choose **YAML** when operators need to read hierarchical configuration or tools accept YAML.
+- Choose **properties** when integrating systems need Java properties key-value lines.
+- Choose **resource endpoint** when you need the raw content of a specific file in the repository.
 
-Các định dạng chỉ là những cách trình bày hoặc truy cập khác nhau của dữ liệu cấu hình. Application, profile và label vẫn xác định tập cấu hình được chọn. Property source và thứ tự ưu tiên quyết định giá trị hiệu lực; revision Git cho biết phiên bản cấu hình đã được dùng.
+Formats are simply different ways to present or access configuration data. Application, profile, and label still determine the selected configuration set. Property sources and precedence order determine the effective value; the Git revision indicates which configuration version was used.
 
-Khi cần truy vết một giá trị, hãy bắt đầu từ endpoint Environment JSON để thấy nguồn và revision, sau đó dùng YAML hoặc properties nếu cần lưu hoặc chia sẻ kết quả đã phân giải. Cách làm này giúp người vận hành hiểu rõ dữ liệu được lấy từ đâu và tránh nhầm lẫn giữa một file riêng lẻ với cấu hình tổng hợp mà ứng dụng thực sự nhận.
-
+When tracing a value, start from the Environment JSON endpoint to see the source and revision, then use YAML or properties if you need to save or share the resolved result. This approach helps operators understand where data comes from and avoids confusing an individual file with the aggregated configuration the application actually receives.

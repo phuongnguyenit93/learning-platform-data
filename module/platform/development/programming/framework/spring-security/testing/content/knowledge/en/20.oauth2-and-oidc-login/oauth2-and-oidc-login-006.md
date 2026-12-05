@@ -1,63 +1,63 @@
-# Đối tượng `OAuth2AuthenticationToken` và tên registration
+# The `OAuth2AuthenticationToken` Object and Registration Name
 
-## 1. Vì sao cần hiểu `OAuth2AuthenticationToken`?
+## 1. Why Understand `OAuth2AuthenticationToken`?
 
-Khi ứng dụng Spring Security cho phép người dùng đăng nhập qua GitHub, Google hoặc nhà cung cấp OpenID Connect (OIDC) của doanh nghiệp, thông tin xác thực được lưu trong `SecurityContext` sau đăng nhập thành công thường là một đối tượng **`OAuth2AuthenticationToken`**. Đối tượng này chứa danh tính đã xác thực, quyền của người dùng và **tên client registration** đã được sử dụng.
+When a Spring Security application allows users to log in through GitHub, Google, or an enterprise OpenID Connect (OIDC) provider, the authentication stored in `SecurityContext` after a successful login is typically an **`OAuth2AuthenticationToken`**. This object holds the authenticated identity, the user's authorities, and the **client registration name** that was used.
 
-Trong kiểm thử của module `SPRING_SECURITY_TESTING`, người học sử dụng `spring-security-test`, `MockMvc`, `WebTestClient` và các authentication giả lập để xác nhận ứng dụng phân biệt đúng người dùng, nhà cung cấp đăng nhập và quyền HTTP. Với luồng **Servlet OAuth2/OIDC Login**, có hai câu hỏi đặc biệt quan trọng:
+In testing within the `SPRING_SECURITY_TESTING` module, learners use `spring-security-test`, `MockMvc`, `WebTestClient`, and mock authentications to confirm that the application properly distinguishes users, login providers, and HTTP permissions. For the **Servlet OAuth2/OIDC Login** flow, two questions are especially important:
 
-1. `OAuth2AuthenticationToken` đại diện cho thông tin gì, và khác gì với access token hoặc ID token?
-2. `getAuthorizedClientRegistrationId()` trả về giá trị nào, và phải kiểm tra giá trị đó như thế nào khi dùng `oauth2Login()` hoặc `oidcLogin()` trong MockMvc?
+1. What information does `OAuth2AuthenticationToken` represent, and how does it differ from an access token or an ID token?
+2. What value does `getAuthorizedClientRegistrationId()` return, and how should you assert that value when using `oauth2Login()` or `oidcLogin()` in MockMvc?
 
-Ví dụ xuyên suốt sử dụng hai registration: `github` dành cho OAuth2 login và `corp-oidc` dành cho OIDC login. Một endpoint `GET /api/session` sẽ trả lại tên registration và tên principal để test xác nhận.
+The running example uses two registrations: `github` for OAuth2 login and `corp-oidc` for OIDC login. A `GET /api/session` endpoint will return the registration name and principal name for tests to assert.
 
-## 2. Bản chất của `OAuth2AuthenticationToken`
+## 2. Nature of `OAuth2AuthenticationToken`
 
-`OAuth2AuthenticationToken` là một implementation của `Authentication`, kế thừa `AbstractAuthenticationToken`, thường được tạo khi **đăng nhập OAuth2/OIDC** qua Spring Security. Những thành phần chính:
+`OAuth2AuthenticationToken` is an `Authentication` implementation extending `AbstractAuthenticationToken`, typically created during **OAuth2/OIDC login** in Spring Security. Key members:
 
-| Thành phần/API | Ý nghĩa | Ví dụ |
+| Member / API | Meaning | Example |
 | --- | --- | --- |
-| `getPrincipal()` | Đối tượng người dùng OAuth2 đã được tạo sau login; kiểu `OAuth2User` hoặc `OidcUser` | `DefaultOAuth2User`, `DefaultOidcUser` |
-| `getName()` | Tên định danh của principal theo chiến lược `OAuth2User.getName()` | `"u-42"`, `"employee-9"` |
-| `getAuthorities()` | Danh sách authorities có trong authentication | `OAUTH2_USER`, `OIDC_USER` hoặc quyền được ánh xạ |
-| `isAuthenticated()` | Cờ cho biết authentication đã được đánh dấu xác thực | `true` sau login thành công |
-| **`getAuthorizedClientRegistrationId()`** | **Khóa registration của client đã dùng cho login** | `"github"`, `"corp-oidc"` |
+| `getPrincipal()` | The OAuth2 user object created after login; of type `OAuth2User` or `OidcUser` | `DefaultOAuth2User`, `DefaultOidcUser` |
+| `getName()` | Identifying name of the principal per `OAuth2User.getName()` strategy | `"u-42"`, `"employee-9"` |
+| `getAuthorities()` | List of authorities contained in the authentication | `OAUTH2_USER`, `OIDC_USER`, or mapped permissions |
+| `isAuthenticated()` | Flag indicating whether the authentication is marked authenticated | `true` after successful login |
+| **`getAuthorizedClientRegistrationId()`** | **Registration key of the client used for login** | `"github"`, `"corp-oidc"` |
 
-Chữ **`Authentication`** trong tên class phản ánh thông tin xác thực của người dùng hiện tại. Nó **không phải** đối tượng giữ chuỗi access token thô và **không phải** `JwtAuthenticationToken` thường được tạo bởi một **OAuth2 Resource Server** khi nhận Bearer JWT.
+The word **`Authentication`** in the class name reflects the current user's authentication state. It is **not** an object holding a raw access token string and is **not** a `JwtAuthenticationToken` typically created by an **OAuth2 Resource Server** when receiving a Bearer JWT.
 
 ~~~mermaid
 flowchart TD
-    A["Đăng nhập qua OAuth2 / OIDC"] --> B["OAuth2AuthenticationToken"]
-    B --> C["principal: OAuth2User hoặc OidcUser"]
+    A["Login via OAuth2 / OIDC"] --> B["OAuth2AuthenticationToken"]
+    B --> C["principal: OAuth2User or OidcUser"]
     B --> D["authorities: Collection<GrantedAuthority>"]
     B --> E["registrationId: github / corp-oidc"]
     B --> F["name: OAuth2User.getName()"]
     G["OAuth2AuthorizedClient"] --> H["clientRegistration"]
-    G --> I["accessToken và có thể refreshToken"]
-    E -. "Khóa liên hệ khi tra authorized client" .-> G
+    G --> I["accessToken and possibly refreshToken"]
+    E -. "Linkage key when looking up authorized client" .-> G
 ~~~
 
-### 2.1. Phân biệt ba đối tượng dễ nhầm
+### 2.1. Distinguishing Three Easily Confused Objects
 
-**`OAuth2AuthenticationToken`** biểu diễn danh tính đã đăng nhập của người dùng. Nó có `principal`, `authorities` và `authorizedClientRegistrationId`. Một HTTP request sau login có thể truy cập đối tượng này qua `Authentication` hoặc `SecurityContextHolder`.
+**`OAuth2AuthenticationToken`** represents the user's logged-in identity. It holds `principal`, `authorities`, and `authorizedClientRegistrationId`. An HTTP request after login can access this object via `Authentication` or `SecurityContextHolder`.
 
-**`ClientRegistration`** là cấu hình cho **ứng dụng khách OAuth2**: `registrationId`, `clientId`, `clientSecret`, `authorizationGrantType`, provider endpoints, scopes, redirect URI... Một ứng dụng có thể có nhiều `ClientRegistration` dù chúng cùng trỏ tới một nhà cung cấp.
+**`ClientRegistration`** is the configuration for an **OAuth2 client application**: `registrationId`, `clientId`, `clientSecret`, `authorizationGrantType`, provider endpoints, scopes, redirect URI, etc. An application can have multiple `ClientRegistration`s even if they point to the same provider.
 
-**`OAuth2AuthorizedClient`** chứa thông tin về một client đã được ủy quyền thay mặt một principal, bao gồm `ClientRegistration`, tên principal, `OAuth2AccessToken` và có thể `OAuth2RefreshToken`. Nó thường được quản lý bởi `OAuth2AuthorizedClientRepository` hoặc `OAuth2AuthorizedClientService`. Việc có `OAuth2AuthenticationToken` không tự đảm bảo test đã trao đổi authorization code lấy access token thật.
+**`OAuth2AuthorizedClient`** holds information about a client authorized on behalf of a principal, including `ClientRegistration`, principal name, `OAuth2AccessToken`, and possibly `OAuth2RefreshToken`. It is typically managed by `OAuth2AuthorizedClientRepository` or `OAuth2AuthorizedClientService`. Having an `OAuth2AuthenticationToken` does not automatically guarantee that a test exchanged an authorization code for a real access token.
 
-| Câu hỏi | Đọc từ đâu? |
+| Question | Where to Read From? |
 | --- | --- |
-| Ai đang đăng nhập? | `OAuth2AuthenticationToken.getPrincipal()` và `getName()` |
-| Dùng registration nào? | `getAuthorizedClientRegistrationId()` |
-| Client ID cấu hình với provider là gì? | `ClientRegistration.getClientId()` |
-| Access token để gọi API downstream là gì? | `OAuth2AuthorizedClient.getAccessToken()` |
-| Người dùng OIDC có claim `sub` và `iss` nào? | `OidcUser.getIdToken()` cùng các claim liên quan |
+| Who is logged in? | `OAuth2AuthenticationToken.getPrincipal()` and `getName()` |
+| Which registration was used? | `getAuthorizedClientRegistrationId()` |
+| What is the client ID configured with the provider? | `ClientRegistration.getClientId()` |
+| What is the access token for calling downstream APIs? | `OAuth2AuthorizedClient.getAccessToken()` |
+| Which `sub` and `iss` claims does an OIDC user have? | `OidcUser.getIdToken()` and related claims |
 
-## 3. `registrationId` là gì?
+## 3. What Is `registrationId`?
 
-`registrationId` là **tên khóa do ứng dụng cấu hình cho một OAuth2/OIDC client**, không phải tên người dùng, không phải `client_id` do Identity Provider cấp, cũng không phải giá trị claim `iss` hay `sub`.
+`registrationId` is **the key name configured by the application for an OAuth2/OIDC client**, not the username, not the `client_id` issued by the Identity Provider, and not the `iss` or `sub` claim value.
 
-Ví dụ cấu hình minh họa của Spring Boot:
+Illustrative Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -81,32 +81,32 @@ spring:
             issuer-uri: https://identity.example.test
 ~~~
 
-Đây là cấu hình để giải thích tên registration; domain và secrets chỉ là giá trị mẫu, không dùng để kết nối thật. Hai khóa bên dưới `registration` là **`github`** và **`corp-oidc`**; khóa `corp-provider` bên dưới `provider` chỉ là tên cấu hình provider được registration tham chiếu.
+This configuration is for explaining registration names; domains and secrets are sample values only, not for real connections. The two keys under `registration` are **`github`** and **`corp-oidc`**; the `corp-provider` key under `provider` is just the provider configuration name referenced by the registration.
 
-Thông thường Spring Security sử dụng các đường dẫn mặc định:
+Typically Spring Security uses default paths:
 
-- `GET /oauth2/authorization/github` để khởi động login bằng registration `github`.
-- `GET /oauth2/authorization/corp-oidc` để khởi động login bằng registration `corp-oidc`.
-- `/login/oauth2/code/{registrationId}` là mẫu redirect URI để xử lý callback authorization code khi cấu hình mặc định được sử dụng.
+- `GET /oauth2/authorization/github` to initiate login with the `github` registration.
+- `GET /oauth2/authorization/corp-oidc` to initiate login with the `corp-oidc` registration.
+- `/login/oauth2/code/{registrationId}` is the redirect URI template for handling the authorization code callback when the default configuration is used.
 
-`OAuth2AuthenticationToken.getAuthorizedClientRegistrationId()` sẽ cho biết registration đã được hệ thống gắn với kết quả login, ví dụ `github`. Giá trị này vẫn là `github` dù thông tin người dùng đến từ thuộc tính `id`, `login`, `name` hay `email`.
+`OAuth2AuthenticationToken.getAuthorizedClientRegistrationId()` indicates which registration was bound to the login result, such as `github`. This value remains `github` regardless of whether user info comes from `id`, `login`, `name`, or `email`.
 
-### 3.1. Tên registration không đồng nhất với provider
+### 3.1. Registration Name Is Not Identical to Provider
 
-Một ứng dụng có thể tạo hai registrations `github-personal` và `github-work`, cùng dùng một provider GitHub nhưng có client ID, scopes hoặc chính sách khác nhau. Sau login, `getAuthorizedClientRegistrationId()` trả về chính xác `github-personal` hoặc `github-work` tương ứng, **không tự chuẩn hóa thành `github`**.
+An application can define two registrations `github-personal` and `github-work`, both using the same GitHub provider but with different client IDs, scopes, or policies. After login, `getAuthorizedClientRegistrationId()` returns the exact `github-personal` or `github-work` respectively; **it does not normalize to `github`**.
 
-Ngược lại, tên `corp-oidc` có thể dùng provider được cấu hình dưới khóa `corp-provider`; `getAuthorizedClientRegistrationId()` vẫn trả về `corp-oidc`, không trả về `corp-provider`.
+Conversely, `corp-oidc` may use a provider configured under `corp-provider`; `getAuthorizedClientRegistrationId()` still returns `corp-oidc`, not `corp-provider`.
 
-## 4. Principal OAuth2 và principal OIDC
+## 4. OAuth2 Principal and OIDC Principal
 
-Hai loại login thường sử dụng cùng class `OAuth2AuthenticationToken` nhưng **kiểu principal khác nhau**.
+Both login types typically use the same `OAuth2AuthenticationToken` class, but **different principal types**.
 
 ### 4.1. OAuth2 Login
 
-Một login OAuth2 thông thường tạo principal kiểu `OAuth2User` (chẳng hạn `DefaultOAuth2User`). Principal có thuộc tính từ user-info endpoint và một khóa được cấu hình làm tên người dùng.
+A standard OAuth2 login creates a principal of type `OAuth2User` (such as `DefaultOAuth2User`). The principal has attributes from the user-info endpoint and a key configured as the username.
 
 ~~~java
-OAuth2AuthenticationToken auth = /* lấy từ SecurityContext */;
+OAuth2AuthenticationToken auth = /* obtained from SecurityContext */;
 OAuth2User oauth2User = auth.getPrincipal();
 
 String registrationId = auth.getAuthorizedClientRegistrationId();
@@ -114,39 +114,39 @@ String principalName = auth.getName();
 Map<String, Object> attributes = oauth2User.getAttributes();
 ~~~
 
-Trong GitHub, một số cấu hình dùng thuộc tính `id` làm tên principal; ví dụ `principalName = "u-42"`. Trong test giả lập, tên này do `OAuth2User` được dựng cho test quyết định.
+With GitHub, some configurations use the `id` attribute as the principal name; for example, `principalName = "u-42"`. In mock tests, this name is determined by the `OAuth2User` constructed for the test.
 
 ### 4.2. OIDC Login
 
-OIDC bổ sung một lớp xác thực danh tính trên OAuth2. Principal thường là `OidcUser`, mở rộng `OAuth2User` và cho phép truy cập `OidcIdToken` cùng user info (nếu có).
+OIDC adds an identity authentication layer on top of OAuth2. The principal is typically `OidcUser`, which extends `OAuth2User` and gives access to `OidcIdToken` along with user info (if present).
 
 ~~~java
-OAuth2AuthenticationToken auth = /* lấy từ SecurityContext */;
+OAuth2AuthenticationToken auth = /* obtained from SecurityContext */;
 
 if (auth.getPrincipal() instanceof OidcUser oidcUser) {
-    String subject = oidcUser.getSubject();       // claim "sub"
+    String subject = oidcUser.getSubject();       // "sub" claim
     String issuer = oidcUser.getIdToken()
                             .getIssuer().toString();
     String registrationId = auth.getAuthorizedClientRegistrationId();
 }
 ~~~
 
-Với OIDC, định danh người dùng nên được hiểu trong ngữ cảnh issuer; cặp `iss` và `sub` mới cung cấp ngữ cảnh danh tính rõ hơn. `registrationId` là tên cấu hình client của **ứng dụng**, không phải một claim có chữ ký trong ID token.
+With OIDC, a user's identifier should be interpreted in the issuer's context; the `iss` and `sub` pair provides clearer identity context. `registrationId` is the **application's** client configuration name, not a signed claim inside the ID token.
 
-| Khía cạnh | OAuth2 Login | OIDC Login |
+| Aspect | OAuth2 Login | OIDC Login |
 | --- | --- | --- |
-| Đối tượng authentication sau login Servlet | `OAuth2AuthenticationToken` | `OAuth2AuthenticationToken` |
-| Kiểu principal | `OAuth2User` | `OidcUser` |
-| Nguồn thuộc tính | User info do provider trả về | ID token và có thể UserInfo |
-| Tên principal | Phụ thuộc `userNameAttributeName` hoặc principal custom | Thường là `sub`, có thể tùy chỉnh |
-| Tên registration | `getAuthorizedClientRegistrationId()` | Cũng `getAuthorizedClientRegistrationId()` |
-| Kiểm thử MockMvc phù hợp | `oauth2Login()` | `oidcLogin()` |
+| Authentication object after Servlet login | `OAuth2AuthenticationToken` | `OAuth2AuthenticationToken` |
+| Principal type | `OAuth2User` | `OidcUser` |
+| Attribute source | User info returned by provider | ID token and optionally UserInfo |
+| Principal name | Depends on `userNameAttributeName` or custom principal | Usually `sub`, customizable |
+| Registration name | `getAuthorizedClientRegistrationId()` | Also `getAuthorizedClientRegistrationId()` |
+| Appropriate MockMvc helper | `oauth2Login()` | `oidcLogin()` |
 
-**Đừng suy ra OIDC chỉ từ tên registration.** Một registration có chữ `oidc` trong tên chưa tự chứng minh rằng request đã đi qua việc xác minh ID token. Khi dùng mock test, đặc biệt phải phân biệt dữ liệu giả và giao thức xác thực thực.
+**Do not infer OIDC solely from the registration name.** A registration with `oidc` in its name does not prove the request went through ID token verification. When using mock tests, take special care to distinguish fake data from real authentication protocol execution.
 
-## 5. Tự tạo `OAuth2AuthenticationToken` để hiểu từng trường
+## 5. Constructing `OAuth2AuthenticationToken` Manually to Understand Each Field
 
-Đoạn code nhỏ sau là ví dụ minh họa lớp Java, không thực hiện login HTTP:
+The short snippet below is a Java-level illustration, not an HTTP login:
 
 ~~~java
 import java.util.List;
@@ -173,13 +173,13 @@ assert authentication.getPrincipal() == principal;
 assert authentication.isAuthenticated();
 ~~~
 
-Hai chuỗi `"github"` và `"u-42"` đến từ **hai nguồn khác nhau**. `"github"` là registration ID được truyền vào constructor; `"u-42"` là giá trị thuộc tính `id` theo quy ước tên của `DefaultOAuth2User`. Đổi tên người dùng không làm registration ID tự đổi; đổi registration ID cũng không tự đổi principal.
+The two strings `"github"` and `"u-42"` come from **two different sources**. `"github"` is the registration ID passed to the constructor; `"u-42"` is the value of the `id` attribute per `DefaultOAuth2User`'s naming convention. Changing the username does not change the registration ID; changing the registration ID does not change the principal.
 
-Trong ứng dụng thật, authentication phải được tạo bởi luồng OAuth2/OIDC Login đã xác thực thành công. Đừng đưa constructor trên vào controller để tự công nhận một người dùng đến từ tham số HTTP.
+In a real application, authentication must be produced by a successfully verified OAuth2/OIDC Login flow. Never put the constructor above in a controller to self-authenticate a user from HTTP parameters.
 
-## 6. Ví dụ endpoint đọc `OAuth2AuthenticationToken`
+## 6. Example Endpoint Reading `OAuth2AuthenticationToken`
 
-Giả sử ứng dụng có API Servlet nội bộ trả về ngữ cảnh login đã xác thực:
+Suppose the application has an internal Servlet API returning the authenticated login context:
 
 ~~~java
 import java.util.Map;
@@ -212,7 +212,7 @@ class SessionController {
 }
 ~~~
 
-Một cấu hình security chain tối giản:
+A minimal security chain configuration:
 
 ~~~java
 @Configuration
@@ -231,9 +231,9 @@ class LoginSecurityConfiguration {
 }
 ~~~
 
-Các import cấu hình gồm `@Configuration`, `@Bean`, `@EnableWebSecurity`, `HttpSecurity`, `SecurityFilterChain` và `Customizer`. Với demo production, cần cung cấp `ClientRegistrationRepository` và các registrations hợp lệ. **Security chain có `oauth2Login()` cần repository được đăng ký khi khởi tạo application context**; chỉ tạo một `ClientRegistration` trong phương thức test chưa đủ để thay thế bean này. Phần 7 sẽ dựng cả registration mẫu và một repository thử nghiệm cho `@SpringBootTest`.
+Configuration imports include `@Configuration`, `@Bean`, `@EnableWebSecurity`, `HttpSecurity`, `SecurityFilterChain`, and `Customizer`. For a production demo, a `ClientRegistrationRepository` and valid registrations must be supplied. **A security chain with `oauth2Login()` requires the repository bean to be registered when the application context starts**; merely creating a `ClientRegistration` inside a test method is not enough to replace this bean. Section 7 sets up both sample registrations and a test repository for `@SpringBootTest`.
 
-Đầu ra tham khảo khi người dùng mock đăng nhập qua GitHub:
+Reference output when a mock user logs in via GitHub:
 
 ~~~json
 {
@@ -244,13 +244,13 @@ Các import cấu hình gồm `@Configuration`, `@Bean`, `@EnableWebSecurity`, `
 }
 ~~~
 
-Endpoint ví dụ không trả access token, ID token hoặc dữ liệu bí mật ra HTTP. Trong ứng dụng thật, chỉ công khai những trường phù hợp với hợp đồng API; không mặc định mọi thông tin trong principal đều được phép trả về.
+The example endpoint does not return access tokens, ID tokens, or secret data over HTTP. In a real application, expose only fields permitted by the API contract; do not assume all information on the principal is safe to return.
 
-## 7. Kiểm thử `registrationId` bằng `MockMvc.oauth2Login()`
+## 7. Testing `registrationId` with `MockMvc.oauth2Login()`
 
-### 7.1. Chuẩn bị dependency và client registration mẫu
+### 7.1. Preparing Dependencies and Sample Client Registrations
 
-Ví dụ Spring Boot Servlet cần:
+A Servlet Spring Boot example needs:
 
 ~~~groovy
 dependencies {
@@ -263,7 +263,7 @@ dependencies {
 }
 ~~~
 
-Trong lớp test tích hợp, tạo một `ClientRegistration` đủ trường cho test. Tên registration là tham số truyền vào factory:
+In the integration test class, create a `ClientRegistration` with all fields needed for the test. The registration name is passed as a parameter to the factory:
 
 ~~~java
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -290,11 +290,11 @@ static ClientRegistration registration(String registrationId, boolean oidc) {
 }
 ~~~
 
-Các URL ở đây là giá trị mô phỏng. Test dùng `oauth2Login()` / `oidcLogin()`, vì vậy **không trao đổi authorization code hay gọi trực tiếp những URL trên**. Đừng dùng factory này làm cấu hình production.
+The URLs here are mock values. The tests use `oauth2Login()` / `oidcLogin()`, so they **do not exchange authorization codes or call those URLs directly**. Do not use this factory as a production configuration.
 
-### 7.2. Test tên registration của OAuth2 Login
+### 7.2. Testing the Registration Name of OAuth2 Login
 
-Tạo principal giả có tên `u-42` và gắn với registration `github`:
+Create a mock principal named `u-42` and attach it to the `github` registration:
 
 ~~~java
 import java.util.List;
@@ -335,7 +335,7 @@ class OAuth2RegistrationTests {
     @Autowired
     MockMvc mockMvc;
 
-    // Đặt hàm registration(...) từ mục 7.1 trong lớp test này.
+    // Place the registration(...) method from section 7.1 in this test class.
 
     @Test
     void oauth2LoginCarriesRegistrationId() throws Exception {
@@ -359,18 +359,18 @@ class OAuth2RegistrationTests {
 }
 ~~~
 
-Trong lớp test này cần thêm import `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Import`, `org.springframework.security.oauth2.client.registration.ClientRegistrationRepository` và `org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository`. `TestClientRegistrations` cung cấp bean repository cho security chain khi ứng dụng chưa có bean này; **nếu test context đã cấu hình repository thật, hãy dùng repository đó hoặc thay thế có chủ đích để tránh hai bean cạnh tranh**. Đoạn ví dụ giả định test context cũng nạp `LoginSecurityConfiguration` và `SessionController` của mục 6.
+In this test class, also import `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Import`, `org.springframework.security.oauth2.client.registration.ClientRegistrationRepository`, and `org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository`. `TestClientRegistrations` supplies the repository bean for the security chain when the application does not already have one; **if the test context already configures a real repository, use that repository or replace it intentionally to avoid competing beans**. The example assumes the test context also loads `LoginSecurityConfiguration` and `SessionController` from section 6.
 
-**Giải thích:** `oauth2Login()` đặt authentication đã được giả lập cho yêu cầu MockMvc. `clientRegistration(github)` cho matcher/controller biết tên registration là `github`. `oauth2User(learner)` đặt danh tính người dùng giả `u-42`. Vì vậy hai assertion:
+**Explanation:** `oauth2Login()` sets a mock authentication on the MockMvc request. `clientRegistration(github)` tells matchers/controllers that the registration name is `github`. `oauth2User(learner)` sets the mock user identity `u-42`. Therefore, the two assertions:
 
 - `$.registrationId == "github"`
 - `$.principalName == "u-42"`
 
-kiểm tra **hai giá trị riêng biệt**. Không nên kiểm tra `authentication.getName()` rồi kết luận ứng dụng đã xác định chính xác registration.
+verify **two separate values**. You should not assert `authentication.getName()` and conclude that the application identified the registration properly.
 
-### 7.3. Kiểm thử hai registration cùng provider
+### 7.3. Testing Two Registrations Sharing a Provider
 
-Thêm vào lớp test ở mục 7.2:
+Add to the test class in section 7.2:
 
 ~~~java
 @Test
@@ -399,11 +399,11 @@ void registrationIdComesFromSelectedClientRegistration() throws Exception {
 }
 ~~~
 
-Hai request có **cùng principal name** nhưng **khác registration ID**. Đó là ví dụ cho thấy registration ID được gắn với client configuration chứ không suy ra từ tên người dùng. Factory minh họa dùng cùng endpoint provider để mô phỏng hai registrations; trong sản phẩm thật, client ID và phạm vi cấp quyền có thể khác nhau.
+The two requests have the **same principal name** but **different registration IDs**. This demonstrates that the registration ID is bound to the client configuration rather than inferred from the username. The illustrative factory uses the same provider endpoints to simulate two registrations; in production, client IDs and granted scopes may differ.
 
-## 8. Kiểm thử OIDC với `oidcLogin()`
+## 8. Testing OIDC with `oidcLogin()`
 
-Trong OIDC, `oidcLogin()` tạo một `OidcUser` giả và gắn vào `OAuth2AuthenticationToken`. Nó phù hợp khi controller cần các thuộc tính OIDC như `sub` hoặc `idToken`. Dùng cùng endpoint `GET /api/session`:
+In OIDC, `oidcLogin()` creates a mock `OidcUser` and attaches it to `OAuth2AuthenticationToken`. It is appropriate when a controller needs OIDC attributes such as `sub` or `idToken`. Using the same `GET /api/session` endpoint:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -427,26 +427,26 @@ void oidcLoginCarriesRegistrationAndOidcPrincipal() throws Exception {
 }
 ~~~
 
-**Kỳ vọng:** authentication sau post-processor vẫn có thể được đọc qua `OAuth2AuthenticationToken`. Sự khác biệt là `getPrincipal()` cung cấp `OidcUser` có ID token giả. `getAuthorizedClientRegistrationId()` cho biết `corp-oidc`; tên principal đến từ `sub` của ID token giả.
+**Expected behavior:** the authentication after the post-processor can still be read as `OAuth2AuthenticationToken`. The difference is that `getPrincipal()` provides an `OidcUser` with a mock ID token. `getAuthorizedClientRegistrationId()` reports `corp-oidc`; the principal name comes from `sub` in the mock ID token.
 
-Các phép khẳng định trên **không chứng minh** ID token đã được ký hợp lệ, issuer đã được xác minh, nonce đã khớp hay toàn bộ OAuth2 authorization-code flow đã chạy. `oidcLogin()` cố ý tạo trạng thái đã đăng nhập để kiểm thử logic ở phía ứng dụng.
+These assertions **do not prove** that the ID token was validly signed, that the issuer was verified, that the nonce matched, or that the full OAuth2 authorization-code flow executed. `oidcLogin()` intentionally creates an already-logged-in state to test application-side logic.
 
-### 8.1. Không nhầm `OAuth2AuthenticationToken` với `JwtAuthenticationToken`
+### 8.1. Do Not Confuse `OAuth2AuthenticationToken` with `JwtAuthenticationToken`
 
-Một yêu cầu được xác thực bởi OAuth2 Resource Server thông qua JWT Bearer thường có `JwtAuthenticationToken`, ví dụ khi gọi:
+A request authenticated by an OAuth2 Resource Server via a Bearer JWT typically has a `JwtAuthenticationToken`, such as when calling:
 
 ~~~http
 GET /api/reports HTTP/1.1
 Authorization: Bearer <signed-access-token>
 ~~~
 
-Trong trường hợp đó, `JwtAuthenticationToken` biểu diễn token của resource server và không có API `getAuthorizedClientRegistrationId()` như `OAuth2AuthenticationToken`. Nếu một endpoint chấp nhận cả session OAuth2/OIDC Login lẫn bearer JWT, code cần phân nhánh an toàn theo kiểu `Authentication`; đừng ép cast vô điều kiện.
+In that case, `JwtAuthenticationToken` represents a resource server token and does not have `getAuthorizedClientRegistrationId()` like `OAuth2AuthenticationToken`. If an endpoint accepts both OAuth2/OIDC Login sessions and bearer JWTs, code must branch safely on the `Authentication` type; never cast unconditionally.
 
-Tương tự, `@WithMockUser` tạo một principal được xác thực để kiểm thử quyền thông thường; nó không tạo client registration và không thay thế `oauth2Login()` khi cần kiểm tra `getAuthorizedClientRegistrationId()`.
+Similarly, `@WithMockUser` creates an authenticated principal for general authority testing; it does not create a client registration and does not replace `oauth2Login()` when you need to check `getAuthorizedClientRegistrationId()`.
 
-## 9. Khi nào nên xác nhận trực tiếp authentication bằng result matcher?
+## 9. When Should You Assert Authentication Directly with a Result Matcher?
 
-Nếu không muốn tạo endpoint chỉ để hiển thị thông tin bảo mật, Spring Security Test có thể kiểm tra trạng thái authenticated. Khi cần xem sâu bên trong authentication, dùng matcher tương ứng:
+If you do not want to create an endpoint just to expose security details, Spring Security Test can inspect the authenticated state directly. When you need to look inside the authentication, use the matching result matcher:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -469,90 +469,90 @@ void canInspectRegistrationDirectly() throws Exception {
 }
 ~~~
 
-Kiểu matcher này dùng cho kết quả một request MockMvc cụ thể. Không nên lấy `SecurityContextHolder.getContext().getAuthentication()` **sau khi** `mockMvc.perform(...)` kết thúc rồi suy luận rằng đó vẫn là authentication của request trước: Spring Security thường dọn context ở cuối vòng đời request để tránh rò rỉ giữa các test.
+This matcher applies to the result of a single MockMvc request. Do not read `SecurityContextHolder.getContext().getAuthentication()` **after** `mockMvc.perform(...)` finishes and assume it still holds the previous request's authentication: Spring Security clears the context at the end of the request lifecycle to prevent leakage between tests.
 
-Khi muốn kiểm tra session thật sau redirect login, phải chạy một **flow đăng nhập thực** hoặc tích hợp phù hợp và giữ session/cookie từ request trước; `oauth2Login()` vẫn là helper gắn authentication giả vào request mà nó xử lý.
+When you want to verify a real session after a login redirect, you must run a **real login flow** or an appropriate integration test and retain the session/cookie from the prior request; `oauth2Login()` remains a helper that attaches a mock authentication to the request it processes.
 
-## 10. Giá trị của `registrationId` trong ứng dụng thực tế
+## 10. Value of `registrationId` in Real Applications
 
-Tên registration giúp chọn đúng cấu hình khi:
+The registration name helps select the right configuration when:
 
-- Ứng dụng có nhiều phương thức đăng nhập OAuth2/OIDC và cần hiển thị nguồn đăng nhập.
-- Chọn chiến lược ánh xạ tài khoản nội bộ dựa trên registration đã được hệ thống tin cậy xác lập.
-- Tra `OAuth2AuthorizedClient` phù hợp bằng registration ID và principal khi gọi API downstream.
-- Phân tách các client registrations có scopes, client ID hoặc chính sách riêng.
-- Ghi log kiểm thử và chuẩn đoán luồng login, với điều kiện không ghi access token hay dữ liệu bí mật.
+- The application has multiple OAuth2/OIDC login methods and needs to display the login source.
+- Choosing an internal account-mapping strategy based on a registration established by the trusted system.
+- Looking up the right `OAuth2AuthorizedClient` by registration ID and principal when calling downstream APIs.
+- Separating client registrations that have distinct scopes, client IDs, or policies.
+- Logging tests and diagnosing login flows, provided access tokens or secrets are not logged.
 
-### 10.1. Không dùng registration ID thay thế bằng chứng danh tính
+### 10.1. Do Not Use Registration ID as Proof of Identity
 
-`getAuthorizedClientRegistrationId() == "corp-oidc"` không đủ để tự kết luận:
+`getAuthorizedClientRegistrationId() == "corp-oidc"` is not enough on its own to conclude:
 
-- User thực sự thuộc một tenant được cấp phép.
-- ID token có issuer `iss` và audience `aud` hợp lệ.
-- Email đã được xác minh.
-- Người dùng có role hoặc permission nội bộ.
-- Access token đã được cấp đúng scopes hoặc vẫn còn hạn.
+- The user actually belongs to an authorized tenant.
+- The ID token has a valid issuer `iss` and audience `aud`.
+- The email has been verified.
+- The user holds internal roles or permissions.
+- The access token was issued with the right scopes or is still unexpired.
 
-Đối với OIDC, danh tính dựa trên claim đã được validator chấp nhận, thường gồm cặp `iss` + `sub`, và các kiểm tra nghiệp vụ khác. Chỉ kiểm tra tên registration rồi cấp quyền quản trị là nguy hiểm, nhất là khi có nhiều cấu hình provider, account linking hoặc tenant.
+For OIDC, identity relies on claims accepted by validators—typically the `iss` + `sub` pair—plus business checks. Checking only the registration name and granting admin privileges is dangerous, especially when multiple provider configurations, account linking, or tenants exist.
 
-**Trong MockMvc với `oidcLogin()`, tên registration và claims là dữ liệu test tự đặt.** Vì vậy test chỉ chứng minh phần code phía sau authentication xử lý các giá trị đó đúng; nó không xác minh độ tin cậy của chúng.
+**In MockMvc with `oidcLogin()`, the registration name and claims are test-supplied data.** Thus the test only proves that code downstream of authentication processes those values properly; it does not verify their trustworthiness.
 
-### 10.2. Đổi tên registration có thể làm thay đổi hành vi
+### 10.2. Renaming a Registration Can Change Behavior
 
-Nếu đổi cấu hình từ `corp-oidc` sang `corporate`, các nơi dùng `getAuthorizedClientRegistrationId()`, link `/oauth2/authorization/...`, key lưu authorized client và test mong đợi tên cũ có thể cần cập nhật tương ứng. Nên dùng tên ổn định và được kiểm soát; test một cách rõ ràng để nhận ra thay đổi ngoài ý muốn.
+If you rename a configuration from `corp-oidc` to `corporate`, places using `getAuthorizedClientRegistrationId()`, `/oauth2/authorization/...` links, authorized-client storage keys, and tests expecting the old name may all need updates. Use stable, controlled names and test explicitly to catch unintended changes.
 
-## 11. Phân biệt test giả lập và kiểm thử OAuth2/OIDC đầy đủ
+## 11. Distinguishing Mock Tests from Full OAuth2/OIDC Testing
 
-Một test sử dụng `oauth2Login()` hay `oidcLogin()` **không tự thực hiện** các bước:
+A test using `oauth2Login()` or `oidcLogin()` **does not automatically execute** these steps:
 
-1. Redirect trình duyệt đến authorization endpoint của provider.
-2. Tạo và lưu authorization request, kiểm tra tham số `state`.
-3. Nhận authorization code tại callback và đổi code lấy token.
-4. Xác minh chữ ký ID token, thời gian hiệu lực, issuer, audience và nonce theo yêu cầu OIDC.
-5. Lấy UserInfo và liên kết tài khoản theo cấu hình ứng dụng.
-6. Lưu authorized client/session thật và kiểm thử logout hoặc token refresh.
+1. Redirecting the browser to the provider's authorization endpoint.
+2. Creating and storing the authorization request, and verifying the `state` parameter.
+3. Receiving the authorization code at the callback and exchanging it for tokens.
+4. Verifying the ID token signature, validity window, issuer, audience, and nonce as required by OIDC.
+5. Fetching UserInfo and linking the account per application configuration.
+6. Persisting a real authorized client/session and testing logout or token refresh.
 
-Test MockMvc giả lập nên dùng để kiểm tra **mapping và phân quyền sau khi đã có authentication**, chẳng hạn:
+Mock MockMvc tests should be used to verify **mapping and authorization once an authentication exists**, for example:
 
-| Mục tiêu | Công cụ hợp lý | Điều có thể kết luận |
+| Goal | Reasonable Tool | What Can Be Concluded |
 | --- | --- | --- |
-| Controller đọc tên registration chính xác | `oauth2Login().clientRegistration(...)` | Mapping `OAuth2AuthenticationToken` đúng |
-| Controller xử lý `OidcUser` và `sub` | `oidcLogin().idToken(...)` | Logic sử dụng principal OIDC đúng |
-| Quyền truy cập phụ thuộc authorities | `oauth2Login().authorities(...)` hoặc principal tùy chỉnh | Quy tắc phân quyền với danh tính giả đúng |
-| OAuth2 callback xử lý `state` và authorization code | Integration test với IdP/authorization server thử nghiệm | Flow code thực hoạt động theo cấu hình |
-| ID token OIDC sai chữ ký, sai `iss`, sai `nonce` bị từ chối | Integration test với validator/IdP phù hợp | Các ràng buộc ID token đã chạy |
-| Access token bị thu hồi sau logout | Integration test với cơ chế revocation tương ứng | Token cũ không còn sử dụng theo hợp đồng |
+| Controller reads the right registration name | `oauth2Login().clientRegistration(...)` | `OAuth2AuthenticationToken` mapping works |
+| Controller handles `OidcUser` and `sub` | `oidcLogin().idToken(...)` | Logic using the OIDC principal works |
+| Access permissions depend on authorities | `oauth2Login().authorities(...)` or custom principal | Authorization rules with mock identity work |
+| OAuth2 callback handles `state` and authorization code | Integration test with test IdP/authorization server | Real code flow works per configuration |
+| OIDC ID token with wrong signature, `iss`, or `nonce` is rejected | Integration test with appropriate validator/IdP | ID token constraints are enforced |
+| Access token is revoked after logout | Integration test with corresponding revocation mechanism | Old tokens can no longer be used per contract |
 
-Đối với hệ thống có yêu cầu mạnh về bảo mật, nên kết hợp kiểm thử controller bằng principal giả với kiểm thử luồng OAuth2/OIDC có nhà cung cấp danh tính thử nghiệm (hoặc môi trường tích hợp được kiểm soát).
+For systems with strong security requirements, combine controller tests using mock principals with OAuth2/OIDC flow tests against a test identity provider (or a controlled integration environment).
 
-## 12. Một số lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and Fixes
 
-| Lỗi | Vì sao sai | Cách làm phù hợp |
+| Pitfall | Why It Is Wrong | Appropriate Approach |
 | --- | --- | --- |
-| So `getName()` với `"github"` để nhận biết provider | `getName()` là tên principal, không phải registration | Dùng `getAuthorizedClientRegistrationId()` |
-| So `getAuthorizedClientRegistrationId()` với `clientId` | Registration ID là tên local; client ID do provider cấp | Đọc hai trường từ đúng đối tượng |
-| Cho rằng `providerId` bằng `registrationId` | Hai khóa có thể khác nhau theo cấu hình | Kiểm tra `ClientRegistration` tương ứng |
-| Test OIDC bằng `oauth2Login()` rồi cast principal sang `OidcUser` | `oauth2Login()` thông thường tạo `OAuth2User` | Dùng `oidcLogin()` cho OIDC |
-| Dùng `@WithMockUser` rồi gọi `getAuthorizedClientRegistrationId()` | Principal mock thường không phải `OAuth2AuthenticationToken` | Dùng OAuth2/OIDC login test post-processor |
-| Dùng `oauth2Login()` rồi nói đã kiểm tra OAuth callback | Helper bỏ qua luồng chuyển hướng và trao đổi code | Viết integration test riêng cho callback |
-| Dùng `oidcLogin()` rồi nói ID token có chữ ký đúng | ID token và principal được tạo giả | Dùng validator/IdP test thật |
-| Dùng registration ID để cấp đặc quyền quản trị | Nó không tự xác minh tenant, role hoặc danh tính | Kết hợp danh tính, issuer và luật phân quyền đã kiểm chứng |
-| Truy xuất access token từ `OAuth2AuthenticationToken` | Object này không sở hữu API trả access token | Dùng `OAuth2AuthorizedClient` qua repository/service |
-| Không bật security filter chain khi kiểm tra endpoint | Test có thể chạy ngoài cơ chế bảo vệ HTTP | Dùng `@AutoConfigureMockMvc` hoặc `apply(springSecurity())` phù hợp |
+| Comparing `getName()` to `"github"` to identify the provider | `getName()` is the principal name, not the registration | Use `getAuthorizedClientRegistrationId()` |
+| Comparing `getAuthorizedClientRegistrationId()` to `clientId` | Registration ID is local; client ID is issued by the provider | Read each field from the right object |
+| Assuming `providerId` equals `registrationId` | The two keys can differ in configuration | Check the corresponding `ClientRegistration` |
+| Testing OIDC with `oauth2Login()` then casting principal to `OidcUser` | Standard `oauth2Login()` creates `OAuth2User` | Use `oidcLogin()` for OIDC |
+| Using `@WithMockUser` then calling `getAuthorizedClientRegistrationId()` | Mock principal is usually not an `OAuth2AuthenticationToken` | Use the OAuth2/OIDC login test post-processor |
+| Using `oauth2Login()` then claiming the OAuth callback was tested | Helper bypasses redirects and code exchange | Write a separate integration test for the callback |
+| Using `oidcLogin()` then claiming ID token signature is valid | ID token and principal are mocked | Use real validator/IdP tests |
+| Using registration ID to grant admin privileges | It does not verify tenant, role, or identity on its own | Combine verified identity, issuer, and authorization rules |
+| Reading access token from `OAuth2AuthenticationToken` | This object does not own an API returning access tokens | Use `OAuth2AuthorizedClient` via repository/service |
+| Not enabling the security filter chain when testing endpoints | Tests may bypass HTTP protection | Use `@AutoConfigureMockMvc` or `apply(springSecurity())` properly |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1: Đọc đúng registration
+### Exercise 1: Reading the Right Registration
 
-Thêm một registration `github-work` vào test, tạo principal có `id = "u-42"`, kiểm tra JSON trả về `registrationId = "github-work"` và `principalName = "u-42"`. Sau đó đổi registration thành `github-personal` nhưng giữ principal không đổi. Giải thích vì sao tên principal không thay đổi.
+Add a `github-work` registration to the test, create a principal with `id = "u-42"`, and verify the JSON returns `registrationId = "github-work"` and `principalName = "u-42"`. Then switch the registration to `github-personal` while keeping the principal unchanged. Explain why the principal name does not change.
 
-### Bài 2: Phân biệt OAuth2 và OIDC
+### Exercise 2: Distinguishing OAuth2 and OIDC
 
-Viết một test `oauth2Login()` và một test `oidcLogin()` đi qua cùng `/api/session`. Khẳng định `principalKind` tương ứng là `OAuth2` và `OIDC`. Trong OIDC test, đặt claim `sub = "employee-9"`; giải thích vì sao `registrationId` vẫn là `corp-oidc`.
+Write one `oauth2Login()` test and one `oidcLogin()` test hitting the same `/api/session`. Assert `principalKind` is `OAuth2` and `OIDC` respectively. In the OIDC test, set claim `sub = "employee-9"`; explain why `registrationId` remains `corp-oidc`.
 
-### Bài 3: Nhận diện giới hạn của test
+### Exercise 3: Recognizing Test Boundaries
 
-Giả sử test sau thành công:
+Suppose the following test passes:
 
 ~~~java
 mockMvc.perform(get("/api/session")
@@ -562,22 +562,22 @@ mockMvc.perform(get("/api/session")
        .andExpect(jsonPath("$.registrationId").value("corp-oidc"));
 ~~~
 
-Hãy xác định điều gì **đã được kiểm tra** (application xử lý authentication giả có registration này) và điều gì **chưa được kiểm tra** (OIDC code flow, chữ ký ID token, issuer, audience, nonce, token exchange). Sau đó đề xuất một ca integration test thật cho một trong các ràng buộc chưa được kiểm tra.
+Identify what **has been tested** (the application handles a mock authentication with this registration) and what **has not been tested** (OIDC code flow, ID token signature, issuer, audience, nonce, token exchange). Then propose one real integration test case for one of the untested constraints.
 
-### Bài 4: Thiết kế quyền an toàn
+### Exercise 4: Safe Authorization Design
 
-Một controller chỉ cho phép truy cập khi `registrationId.equals("corp-oidc")`. Đề xuất bổ sung kiểm tra nào để tránh dùng registration ID làm bằng chứng duy nhất cho người dùng thuộc doanh nghiệp? Gợi ý: issuer + subject đã xác minh, ánh xạ user nội bộ và quyền nghiệp vụ.
+A controller allows access only when `registrationId.equals("corp-oidc")`. Propose additional checks to avoid relying on the registration ID as sole proof of an enterprise user. Hint: verified issuer + subject, internal user mapping, and business permissions.
 
-## 14. Kết luận học tập
+## 14. Learning Summary
 
-Một phiên đăng nhập OAuth2/OIDC Servlet được biểu diễn bằng `OAuth2AuthenticationToken`, trong đó **`getAuthorizedClientRegistrationId()` trả về tên cấu hình đăng nhập** còn **`getName()` trả về tên của principal**. Với OIDC, principal thường là `OidcUser` và có thêm ID token; với OAuth2 login thông thường, principal là `OAuth2User`. Các thông tin này liên quan nhưng không được đánh đồng.
+A Servlet OAuth2/OIDC login session is represented by `OAuth2AuthenticationToken`, where **`getAuthorizedClientRegistrationId()` returns the login configuration name** and **`getName()` returns the principal's name**. For OIDC, the principal is typically `OidcUser` and includes an ID token; for standard OAuth2 login, the principal is `OAuth2User`. These pieces of information are related but must not be conflated.
 
-`oauth2Login()` và `oidcLogin()` của Spring Security Test giúp xác nhận application đọc đúng registration và danh tính giả trong MockMvc. Muốn xác minh **quá trình đăng nhập và token thật**, cần bổ sung kiểm thử tích hợp cho authorization code, callback, state, token validation và các chính sách bảo mật thực tế.
+Spring Security Test's `oauth2Login()` and `oidcLogin()` help confirm that the application reads the right registration and mock identity in MockMvc. To verify **the real login process and tokens**, add integration tests for the authorization code, callback, state, token validation, and real security policies.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring Security — OAuth 2.0 Login (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): các thành phần và luồng đăng nhập OAuth2.
-- [Spring Security — Testing OAuth2 Login với MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Login()` và `oidcLogin()`.
-- [Spring Security — OAuth2AuthenticationToken API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/authentication/OAuth2AuthenticationToken.html): `getAuthorizedClientRegistrationId()`, principal và authorities.
-- [Spring Security — Core Interfaces and Classes](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `Authentication` và `SecurityContextHolder`.
-- [Spring Security — OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): `ClientRegistration` và `OAuth2AuthorizedClient`.
+- [Spring Security — OAuth 2.0 Login (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): OAuth2 login components and flow.
+- [Spring Security — Testing OAuth2 Login with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Login()` and `oidcLogin()`.
+- [Spring Security — OAuth2AuthenticationToken API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/authentication/OAuth2AuthenticationToken.html): `getAuthorizedClientRegistrationId()`, principal, and authorities.
+- [Spring Security — Core Interfaces and Classes](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `Authentication` and `SecurityContextHolder`.
+- [Spring Security — OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): `ClientRegistration` and `OAuth2AuthorizedClient`.

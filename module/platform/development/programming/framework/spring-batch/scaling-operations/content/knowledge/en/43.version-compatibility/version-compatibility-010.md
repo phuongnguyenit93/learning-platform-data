@@ -1,131 +1,131 @@
-# Chiến lược rollback phiên bản trong Spring Batch
+# Version Rollback Strategies in Spring Batch
 
-> **Chương:** Tương thích phiên bản  
-> **Phạm vi module:** `SPRING_BATCH_SCALING_OPERATIONS` — mở rộng Spring Batch cho workload dữ liệu lớn với multi-threaded step, parallel steps, partitioning và xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart và vận hành job trên tài nguyên thực tế.
+> **Chapter:** Version Compatibility  
+> **Module scope:** `SPRING_BATCH_SCALING_OPERATIONS` — scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed processing; measuring bottlenecks, ensuring thread safety, retry/restart, and operating jobs within real resource limits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **rollback phiên bản ứng dụng**, **restart job**, **khôi phục dữ liệu** và **compensation** khi một release Spring Batch gặp sự cố.
-2. Đánh giá tương thích hai chiều của `JobRepository`, `ExecutionContext`, schema nghiệp vụ, giao thức message và các side effect ngoài transaction.
-3. Lựa chọn chiến lược rollback cho scheduled job, long-running job, multi-threaded step, parallel steps, remote chunking và remote partitioning.
-4. Thiết kế quy trình **stop dispatch → drain → chuyển route/phiên bản → restart có kiểm soát → đối soát**, có điều kiện go/no-go và phương án khi không thể quay về bản cũ.
-5. Kiểm thử rollback trên môi trường gần production, bao gồm worker chết sau commit, job restart từ checkpoint cũ và dữ liệu do phiên bản mới tạo ra.
+1. Distinguish **application version rollback**, **job restart**, **data recovery**, and **compensation** when a Spring Batch release fails.
+2. Evaluate bidirectional compatibility of `JobRepository`, `ExecutionContext`, business schemas, message protocols, and out-of-transaction side effects.
+3. Choose rollback strategies for scheduled jobs, long-running jobs, multi-threaded steps, parallel steps, remote chunking, and remote partitioning.
+4. Design a **stop dispatch → drain → switch route/version → controlled restart → reconcile** workflow with go/no-go criteria and options when reverting to the old version is impossible.
+5. Test rollback in a production-like environment, including worker crashes after commit, job restarts from old checkpoints, and data created by the new version.
 
-## 1. Rollback phiên bản giải quyết vấn đề gì?
+## 1. What Problem Does Version Rollback Solve?
 
-Giả sử đêm nay nhóm triển khai `settlement-batch:2.8.0` thay cho `2.7.3`. Bản mới có thuật toán partition nhanh hơn và một thay đổi schema. Sau 20 phút, metric cho thấy retry tăng mạnh, một số partition đã ghi dữ liệu nhưng manager chưa nhận đủ reply. Nếu thay image về `2.7.3` ngay, hệ thống có thể tiếp tục gặp lỗi vì:
+Suppose tonight the team deploys `settlement-batch:2.8.0` replacing `2.7.3`. The new release has a faster partitioning algorithm and a schema change. After 20 minutes, metrics show retries spiking; several partitions wrote data yet the manager has not received all replies. If you immediately swap the image back to `2.7.3`, the system may keep failing because:
 
-- Job đang chạy giữ state trong `ExecutionContext` theo định dạng của phiên bản mới.
-- `JobRepository` đã được cập nhật bởi bản mới hoặc vừa qua một đợt migration không tương thích.
-- Worker mới đã commit kết quả nghiệp vụ; thay image không tự hoàn nguyên những bản ghi này.
-- Broker còn request/reply được serialize theo hợp đồng mới, có thể bị bản cũ tiêu thụ.
-- Một số worker còn transaction đang chạy; dừng đột ngột có thể gây redelivery.
+- Running jobs hold state in `ExecutionContext` formatted by the new version.
+- `JobRepository` was updated by the new version or just went through an incompatible migration.
+- New workers already committed business results; swapping the image does not undo those rows.
+- The broker holds requests/replies serialized under the new contract, which the old version could consume.
+- Some workers still have active transactions; abrupt termination can trigger redelivery.
 
-Vì vậy, **rollback trong batch là khôi phục một trạng thái xử lý an toàn có thể kiểm chứng**, không đơn thuần là đưa container image cũ trở lại.
+Therefore, **rollback in batch means restoring a verifiable safe processing state**, not merely putting the old container image back.
 
-### 1.1. Bốn thao tác dễ bị nhầm lẫn
+### 1.1. Four Operations Frequently Confused
 
-| Thao tác | Mục đích | Việc nó không tự giải quyết |
+| Operation | Purpose | What It Does Not Solve Automatically |
 |---|---|---|
-| **Application rollback** | Chuyển code, image, cấu hình hoặc route về release trước | Không hoàn tác business row hoặc message đã phát |
-| **Spring Batch restart** | Tiếp tục một `JobInstance` thất bại/đã dừng bằng `JobExecution` mới từ checkpoint hợp lệ | Không bảo đảm code cũ đọc được state mới |
-| **Data restore / repair** | Khôi phục, sửa hoặc replay dữ liệu nghiệp vụ theo bằng chứng | Không tự sửa tương thích runtime/message |
-| **Compensation** | Phát hành thao tác nghiệp vụ bù trừ cho side effect đã xảy ra | Không tương đương transaction rollback kỹ thuật |
+| **Application rollback** | Reverts code, image, config, or routing to the prior release | Does not undo committed business rows or emitted messages |
+| **Spring Batch restart** | Resumes a failed/stopped `JobInstance` with a new `JobExecution` from a valid checkpoint | Does not guarantee old code can read new state |
+| **Data restore / repair** | Restores, repairs, or replays business data based on evidence | Does not fix runtime/message compatibility by itself |
+| **Compensation** | Issues a compensating business action for side effects that already occurred | Not equivalent to a technical transaction rollback |
 
-Ví dụ: worker gọi API thanh toán, phía nhận đã thực hiện lệnh nhưng response mất. Rollback image có thể làm việc xử lý lại trên phiên bản cũ; chỉ **idempotency key và đối soát phía nhận** mới giúp tránh tạo giao dịch thứ hai. Trường hợp phải đảo giao dịch, cần một quy trình compensation được nghiệp vụ cho phép.
+For example: a worker calls a payment API, the receiver executes the command, yet the response is lost. Rolling back the image may reprocess the item on the old version; only an **idempotency key and receiver-side reconciliation** prevent creating a second transaction. If the transaction must be reversed, a business-approved compensation workflow is required.
 
-### 1.2. Trạng thái Spring Batch khác trạng thái release
+### 1.2. Spring Batch Statuses Differ from Release Statuses
 
-`BatchStatus.COMPLETED`, `FAILED`, `STOPPED` và các trạng thái thực thi khác thuộc một `JobExecution`/`StepExecution`. “Blue”, “green”, “canary”, “rollback” là nhãn **phiên bản triển khai** do hệ thống vận hành quản lý. Một bản blue có thể còn job `STARTED`, còn green đã nhận những job mới.
+`BatchStatus.COMPLETED`, `FAILED`, `STOPPED`, and other execution statuses belong to a `JobExecution`/`StepExecution`. “Blue”, “green”, “canary”, and “rollback” are **deployment version** labels managed by operations. Blue may still hold a `STARTED` job while green already accepted new jobs.
 
-Một `JobInstance` được xác định bởi tên job và bộ `JobParameters` có thuộc tính *identifying*. Khi restart, Spring Batch có thể tạo một `JobExecution` mới cho cùng `JobInstance`. Tự thêm tham số kiểu `run.id` để “chạy lại từ đầu” có thể tạo **instance khác**, dẫn đến xử lý dữ liệu trùng nếu không có khóa idempotency.
+A `JobInstance` is identified by job name and *identifying* `JobParameters`. On restart, Spring Batch can create a new `JobExecution` for the same `JobInstance`. Adding a parameter like `run.id` just to “run from scratch” can create a **different instance**, leading to duplicate data processing without an idempotency key.
 
-## 2. Bản đồ những thứ phải tương thích khi rollback
+## 2. Map of Everything That Must Be Compatible During Rollback
 
-Quyết định quay về bản trước cần đánh giá theo **phiên bản cũ đọc/ghi được trạng thái đã được bản mới để lại hay không**.
+The decision to revert to a previous release hinges on **whether the old version can read/write the state left behind by the new version**.
 
-| Ranh giới | Câu hỏi rollback phải trả lời | Rủi ro khi không tương thích |
+| Boundary | Question Rollback Must Answer | Risk If Incompatible |
 |---|---|---|
-| **Binary / runtime** | Image cũ có chạy với Java, Spring Boot, driver và cấu hình hiện tại? | Không khởi động được hoặc lỗi runtime |
-| **JobRepository** | Schema metadata hiện tại có được bản cũ hỗ trợ và đọc/ghi đúng? | Không truy vấn được job, mất khả năng restart |
-| **`ExecutionContext`** | Serializer và các field checkpoint có được code cũ đọc/hiểu? | Reader restart sai vị trí, `ClassNotFoundException`/deserialize lỗi |
-| **Job/step identity** | Tên job, step, partition và identifying parameters còn ổn định? | Step bị nhận thành step mới hoặc không tìm được state cũ |
-| **Business schema** | Bản cũ có đọc/ghi được bảng sau migration? | Cột bị đổi tên/xóa, dữ liệu mới ngoài phạm vi hiểu của bản cũ |
-| **Business semantics** | Kết quả do bản mới ghi còn hợp lệ với quy tắc bản cũ? | Ghi đè, bỏ sót, tính toán theo hai phiên bản khác nhau |
-| **Message request/reply** | Bản cũ có deserialize, xử lý và correlate message còn trong queue? | Poison message, retry vô hạn, mất phản hồi |
-| **Broker topology** | Queue, topic, consumer group, routing key còn tương thích? | Nhận nhầm việc hoặc mất đường trả lời |
-| **External systems** | API, file format, object store, downstream contract có còn tương thích? | Không thể dùng bản cũ để hoàn thành luồng xử lý |
-| **Idempotency** | Cùng business operation key có dùng được xuyên release? | Redelivery/restart gây hiệu ứng trùng |
+| **Binary / runtime** | Does the old image run with current Java, Spring Boot, drivers, and config? | Fails to boot or crashes at runtime |
+| **JobRepository** | Is the current metadata schema supported and read/written cleanly by the old version? | Cannot query jobs, loses restart capability |
+| **`ExecutionContext`** | Can old code read/understand the serializer and checkpoint fields? | Reader restarts at wrong offset, `ClassNotFoundException`/deserialization failures |
+| **Job/step identity** | Are job, step, partition names, and identifying parameters still stable? | Step treated as new or fails to locate old state |
+| **Business schema** | Can the old version read/write tables after migration? | Columns renamed/dropped, new data outside old version's comprehension |
+| **Business semantics** | Are results written by the new version valid under old rules? | Overwrites, omissions, divergent calculations across two versions |
+| **Message request/reply** | Can the old version deserialize, process, and correlate queued messages? | Poison messages, infinite retries, lost replies |
+| **Broker topology** | Are queues, topics, consumer groups, and routing keys still compatible? | Misrouted work or broken reply paths |
+| **External systems** | Are APIs, file formats, object stores, and downstream contracts still compatible? | Old version cannot complete the processing pipeline |
+| **Idempotency** | Can the same business operation key work across releases? | Redelivery/restart produces duplicate side effects |
 
-**Rollback readiness** phải là một thuộc tính đã được kiểm thử cho **cặp release cụ thể**. “Version trước đã từng chạy ổn định” không chứng minh rằng version trước tương thích với schema, message hoặc dữ liệu do version mới tạo.
+**Rollback readiness** must be a tested property for a **specific release pair**. “The previous version used to run fine” does not prove it is compatible with schemas, messages, or data produced by the new version.
 
-### 2.1. Ma trận quyết định
+### 2.1. Decision Matrix
 
-| Điều kiện quan sát | Hướng xử lý ưu tiên |
+| Observed Condition | Preferred Action |
 |---|---|
-| Green chưa nhận production work, schema/config vẫn tương thích | Chuyển routing/scheduler về blue rồi xác minh |
-| Green đã nhận work nhưng chưa commit side effect, có thể drain | Ngừng dispatch, drain, rollback app và restart phần việc hợp lệ |
-| Green đã commit nhưng output idempotent và blue hiểu state/data | Quay route việc mới về blue; với execution cũ, chọn phiên bản restart đã kiểm thử |
-| Green đã ghi dữ liệu hoặc metadata **không tương thích** với blue | Dừng cutover, cô lập phạm vi ảnh hưởng; ưu tiên fix-forward/khôi phục có kế hoạch |
-| Hệ thống ngoài đã thực hiện side effect không đảo ngược tự động | Đối soát external receipt và chạy compensation nghiệp vụ khi được phê duyệt |
-| Không xác định được in-flight state hoặc kết quả nghiệp vụ | Giữ trạng thái `UNKNOWN/INCONCLUSIVE`, chặn xử lý tiếp và điều tra trước khi replay |
+| Green has not taken production work; schema/config remain compatible | Switch routing/scheduler back to blue and verify |
+| Green took work without committing side effects and can drain | Stop dispatch, drain, roll back app, and restart valid work |
+| Green committed idempotent output and blue understands state/data | Route new work back to blue; for existing executions, choose the tested restart version |
+| Green wrote data or metadata **incompatible** with blue | Halt cutover, isolate blast radius; prefer planned fix-forward/recovery |
+| External systems executed non-auto-reversible side effects | Reconcile external receipts and run business-approved compensation |
+| In-flight state or business outcomes cannot be determined | Mark `UNKNOWN/INCONCLUSIVE`, block further processing, and investigate before replay |
 
-Không được dùng “rollback thành công” làm nhãn cho một tình huống chỉ có image chạy lại nhưng dữ liệu chưa được đối soát.
+Never label a situation “rollback succeeded” merely because the old image booted while data remains unreconciled.
 
-## 3. Thiết kế phiên bản để còn đường rollback
+## 3. Designing Releases to Keep a Rollback Path Open
 
-Rollback hiệu quả nhất khi **được thiết kế trước khi release mới ghi dữ liệu**.
+Rollback works best when **designed before the new release writes any data**.
 
-### 3.1. Giữ artifact và cấu hình có thể tái tạo
+### 3.1. Keep Artifacts and Configuration Reproducible
 
-Lưu chính xác image digest/build, dependency lock, biến cấu hình, cấu trúc queue, database migration version và feature flags của bản đang chạy. Nếu dùng image tag có thể bị ghi đè, rollback về một tag không bảo đảm quay về đúng mã nguồn cũ. Ưu tiên **immutable image digest** cùng manifest cấu hình đã kiểm thử.
+Record the exact image digest/build, dependency locks, config variables, queue topology, database migration version, and feature flags of the running version. If using mutable image tags, rolling back to a tag does not guarantee reverting to the exact old source code. Prefer **immutable image digests** alongside a tested config manifest.
 
-Không mang theo mọi cấu hình hiện tại khi lùi image: ví dụ release mới có serializer mặc định hoặc batch size khác, bản cũ có thể không hiểu. “Release” nên bao gồm **artifact + config + migration compatibility + messaging contract**, không chỉ image.
+Do not blindly carry over all current configs when reverting an image: for example, if the new release changed the default serializer or batch size, the old release may misbehave. A “release” should encompass **artifact + config + migration compatibility + messaging contract**, not just an image.
 
-### 3.2. Database migration theo expand → migrate → contract
+### 3.2. Database Migrations via Expand → Migrate → Contract
 
-Giả sử bản mới cần một trường `risk_category` trong bảng kết quả. Chiến lược cho phép rollback:
+Suppose the new release needs a `risk_category` field in the results table. A rollback-friendly strategy:
 
-1. **Expand:** thêm cột mới dưới dạng nullable hoặc có default phù hợp; giữ cột cũ và kiểu dữ liệu mà cả hai version đọc được.
-2. **Migrate:** backfill và/hoặc dual read/write theo kế hoạch, bảo đảm bản cũ và mới cùng hoạt động được trong cửa sổ rollback.
-3. **Switch:** đưa bản mới chạy theo feature flag hoặc cohort đã được kiểm thử.
-4. **Contract:** chỉ xóa cột cũ, đổi tên bắt buộc hoặc áp constraint không tương thích **sau khi hết nhu cầu rollback** và đã xác nhận các execution cũ không còn phải restart.
+1. **Expand:** add the new column as nullable or with a suitable default; keep old columns and types readable by both versions.
+2. **Migrate:** backfill and/or dual-read/write as planned, ensuring both old and new versions operate cleanly throughout the rollback window.
+3. **Switch:** roll out the new version via feature flag or tested cohort.
+4. **Contract:** drop old columns, apply forced renames, or enforce incompatible constraints **only after rollback is no longer needed** and old executions no longer need restarts.
 
-Ví dụ migration PostgreSQL mở rộng:
+Example PostgreSQL expand migration:
 
 ~~~sql
 ALTER TABLE settlement_result
     ADD COLUMN risk_category VARCHAR(32);
 
--- Khi cần cập nhật dữ liệu cũ, backfill theo batch nhỏ có kiểm soát.
--- Chưa DROP hoặc RENAME các cột đang được release cũ sử dụng.
+-- When historical rows need updates, backfill in small controlled batches.
+-- Do not DROP or RENAME columns still used by the old release.
 ~~~
 
-Việc thêm cột nullable thường dễ tương thích hơn xóa hoặc đổi tên cột, nhưng vẫn phải kiểm tra kiểu câu lệnh SQL/ORM, constraint, trigger và performance trên schema thực tế. Một migration “có lệnh DOWN” không có nghĩa rollback an toàn: chạy DOWN có thể **làm mất dữ liệu** mà version mới đã ghi hoặc phá những execution còn hoạt động.
+Adding a nullable column is usually easier to keep compatible than dropping or renaming columns, yet you must still verify SQL/ORM queries, constraints, triggers, and performance on the real schema. A migration “having a DOWN script” does not make rollback safe: running DOWN can **destroy data** written by the new version or break active executions.
 
-### 3.3. JobRepository không phải bảng nghiệp vụ để sửa bằng tay
+### 3.3. JobRepository Is Not a Business Table for Manual Edits
 
-Các bảng metadata của Spring Batch lưu định danh và trạng thái job/step, execution parameters và context phục vụ restart. Khi nâng phiên bản Spring Batch, **schema, serializer hoặc quy ước metadata có thể thay đổi**. Cần tra migration guide và chạy thử trên bản sao metadata hợp lệ của chính hệ thống trước khi triển khai.
+Spring Batch metadata tables store job/step identities and statuses, execution parameters, and contexts for restarts. When upgrading Spring Batch, **schemas, serializers, or metadata conventions can change**. Check the migration guide and test on a valid copy of your system's metadata before deploying.
 
-Không tự sửa trực tiếp `BATCH_JOB_EXECUTION.STATUS` thành `FAILED`/`COMPLETED` để “mở khóa” rollback. Trạng thái này liên quan tới step execution, checkpoint và transaction; sửa một cột có thể che giấu việc vẫn còn worker chạy và gây xử lý trùng. Dùng API/đường vận hành hợp lệ, đối chiếu thực tế rồi xử lý các execution treo theo runbook.
+Never manually edit `BATCH_JOB_EXECUTION.STATUS` to `FAILED`/`COMPLETED` to “unblock” a rollback. That status ties to step executions, checkpoints, and transactions; editing one column can mask still-running workers and cause duplicate processing. Use valid APIs/operational procedures, reconcile real state, and resolve stuck executions per runbook.
 
-Nếu migration metadata không tương thích ngược, **không chạy song song hai phiên bản trên cùng JobRepository** trừ khi đã có bằng chứng tương thích và chính sách hỗ trợ. Có thể cần giai đoạn nâng cấp một chiều có downtime được kiểm soát, backup/restore theo kế hoạch hoặc giữ toàn bộ execution cũ ở phiên bản cũ đến khi hoàn tất.
+If metadata migration is not backward-compatible, **never run two versions concurrently against the same JobRepository** without proven compatibility and support policy. You may need a one-way upgrade window with controlled downtime, planned backup/restore, or holding all old executions on the old version until completion.
 
-### 3.4. Bảo vệ `ExecutionContext` và checkpoint
+### 3.4. Protecting `ExecutionContext` and Checkpoints
 
-Một bản mới có thể đổi field lưu trong `ExecutionContext` từ `lastProcessedId` thành một object Java mới. Nếu bản cũ phải restart từ checkpoint đó, nó có thể không deserialize được hoặc tiếp tục sai con trỏ.
+A new release might change a field stored in `ExecutionContext` from `lastProcessedId` to a new Java object. If the old release must restart from that checkpoint, it may fail to deserialize or resume from the wrong cursor.
 
-Khuyến nghị:
+Recommendations:
 
-- Lưu checkpoint bằng **giá trị nhỏ, ổn định, có version schema** như cursor, sort key, partition range và source snapshot ID.
-- Tránh lưu entity ORM, object không ổn định theo class name hoặc dữ liệu cá nhân thô trong `ExecutionContext`.
-- Giữ tương thích đọc ngược trong cửa sổ rollback hoặc **pin execution đang chạy** vào release ban đầu.
-- Dùng khóa sắp xếp ổn định/duy nhất cho paging reader; bảo đảm dữ liệu nguồn giữ cùng snapshot khi restart.
-- Test restart thật qua các phiên bản, không chỉ test deserialize một object riêng lẻ.
+- Store checkpoints as **small, stable, schema-versioned values** such as cursors, sort keys, partition ranges, and source snapshot IDs.
+- Avoid storing ORM entities, class-name-fragile objects, or raw personal data inside `ExecutionContext`.
+- Preserve backward-read compatibility during the rollback window or **pin active executions** to their originating release.
+- Use stable/unique sort keys for paging readers; ensure source data keeps the same snapshot across restarts.
+- Test real cross-version restarts, not just standalone object deserialization.
 
-Ví dụ context logic tự thiết kế:
+Example self-designed logical context:
 
 ~~~json
 {
@@ -137,13 +137,13 @@ Ví dụ context logic tự thiết kế:
 }
 ~~~
 
-Đây là **hợp đồng checkpoint minh họa**, không phải định dạng mặc định của Spring Batch. Muốn rollback an toàn, bản cũ phải biết đọc/hiểu các key được sử dụng và cách ranh giới transaction liên hệ tới `lastCommittedBusinessKey`.
+This is an **illustrative checkpoint contract**, not Spring Batch's default format. For safe rollback, the old version must read/understand the keys used and how transaction boundaries relate to `lastCommittedBusinessKey`.
 
-### 3.5. Message contract phải được version hóa
+### 3.5. Message Contracts Must Be Versioned
 
-Trong remote chunking, manager có thể gửi `ChunkRequest` chứa danh sách item; worker xử lý/ghi và phản hồi. Trong remote partitioning, manager gửi work cho partition và worker cập nhật đúng `StepExecution`. Khi đổi serializer, DTO, tên step hoặc reply routing, request còn trong broker có thể không tương thích với bản cũ.
+In remote chunking, the manager may send a `ChunkRequest` containing item lists; workers process/write and reply. In remote partitioning, the manager dispatches partition work and workers update the corresponding `StepExecution`. Changing serializers, DTOs, step names, or reply routing can make queued broker requests incompatible with the old version.
 
-Ví dụ envelope minh họa do **ứng dụng định nghĩa**, không phải wire format bắt buộc của Spring Batch:
+Illustrative envelope defined by the **application**, not Spring Batch's mandatory wire format:
 
 ~~~json
 {
@@ -157,34 +157,34 @@ Ví dụ envelope minh họa do **ứng dụng định nghĩa**, không phải w
 }
 ~~~
 
-Khi rollback, cần biết message nào **đã được cấp cho green**, message nào chưa nhận, đang prefetch, đã commit nhưng chưa ack hoặc còn trong DLQ. `releaseRoute` giúp vận hành định tuyến, nhưng **không tự chống replay**; khóa idempotency phải mang ý nghĩa nghiệp vụ ổn định qua các version.
+During rollback, you must know which messages **were already dispatched to green**, which remain unreceived, prefetched, committed-but-unacked, or sitting in DLQ. `releaseRoute` aids operational routing, yet **does not prevent replay by itself**; idempotency keys must carry stable business meaning across versions.
 
-## 4. Chọn ranh giới rollback theo mô hình scaling
+## 4. Choosing Rollback Boundaries by Scaling Pattern
 
-Chiến lược thay đổi tùy nơi đặt state và cách công việc được phân phối.
+Strategy depends on where state resides and how work is distributed.
 
-| Mô hình | Ranh giới chuyển phiên bản ưu tiên | Điều phải kiểm tra trước rollback |
+| Pattern | Preferred Version Switch Boundary | Pre-Rollback Checks |
 |---|---|---|
-| **Scheduled single-process job** | Giữa hai lần khởi chạy job | Scheduler ownership, JobInstance mới, output của kỳ vừa chạy |
-| **Multi-threaded step** | Khi mọi thread hoàn tất chunk/step, hoặc sau stop hợp lệ | Thread safety, checkpoint và side effect ngoài transaction |
-| **Parallel steps** | Khi các nhánh đang chạy đạt trạng thái cuối | Phụ thuộc giữa nhánh, output trung gian, step statuses |
-| **Local partitioning** | Giữa các JobExecution hoặc sau drain partition | Coverage/overlap partition, restart của partition |
-| **Remote chunking** | Sau khi manager ngừng dispatch, drain request/reply còn treo | Queue unacked, worker commits, reply correlation, serializer |
-| **Remote partitioning** | Theo cohort/JobExecution với version affinity | Partition ownership, StepExecution metadata, worker protocol |
+| **Scheduled single-process job** | Between job launches | Scheduler ownership, new JobInstance, output of latest run |
+| **Multi-threaded step** | When all threads finish chunks/step, or after valid stop | Thread safety, checkpoints, and out-of-transaction side effects |
+| **Parallel steps** | When active branches reach terminal states | Branch dependencies, intermediate outputs, step statuses |
+| **Local partitioning** | Between JobExecutions or after partition drain | Partition coverage/overlap, partition restarts |
+| **Remote chunking** | After manager stops dispatch and pending requests/replies drain | Unacked queue, worker commits, reply correlation, serializers |
+| **Remote partitioning** | By cohort/JobExecution with version affinity | Partition ownership, StepExecution metadata, worker protocol |
 
-### 4.1. Ranh giới ít rủi ro nhất: một release cho một JobExecution
+### 4.1. Lowest-Risk Boundary: One Release Per JobExecution
 
-Nếu có thể, cho tất cả worker của một `JobExecution` sử dụng cùng bộ logic/contract đã chốt; chỉ chuyển **JobExecution kế tiếp** sang release mới. Việc trộn green và blue trong cùng một execution chỉ nên thực hiện khi hai phiên bản đã được kiểm chứng tương thích hoàn toàn về dữ liệu, serializer, metadata và kết quả.
+Whenever possible, keep all workers of a single `JobExecution` on the same locked logic/contract; only switch the **next JobExecution** to the new release. Mixing green and blue inside one execution should happen only when both versions are proven fully compatible in data, serializers, metadata, and outputs.
 
-Nếu một execution dài 6 giờ vẫn dùng blue trong lúc green nhận những execution độc lập khác, rollback green có thể chỉ là **ngừng nhận job mới ở green** và giữ blue xử lý execution đã sở hữu. Cần có cơ chế lưu `releaseAffinity` theo execution trong một control store bền vững do ứng dụng quản lý.
+If a 6-hour execution remains on blue while green picks up independent executions, rolling back green can be as simple as **stopping new job admission on green** and letting blue finish its owned executions. Store `releaseAffinity` per execution in a durable application-managed control store.
 
-### 4.2. Blue-green và route riêng
+### 4.2. Blue-Green and Dedicated Routes
 
 ~~~mermaid
 flowchart LR
     SCH[Scheduler / launcher] --> M[Manager]
     M --> AFF[(Execution-to-release affinity)]
-    AFF --> ROUTE{Route công việc}
+    AFF --> ROUTE{Route work}
     ROUTE -->|blue| QB[(work.blue)]
     ROUTE -->|green| QG[(work.green)]
     QB --> WB[Blue workers]
@@ -197,157 +197,157 @@ flowchart LR
     WG -. reply .-> M
 ~~~
 
-Sơ đồ chỉ là một kiến trúc khả thi; `work.blue` và `work.green` không phải queue mặc định của Spring Batch. Phải tự hiện thực route/affinity phù hợp với broker và cấu hình Spring Integration. **Đổi Kubernetes Service selector không tự dừng Kafka/RabbitMQ consumer** đang kéo message từ broker.
+This diagram shows one feasible architecture; `work.blue` and `work.green` are not Spring Batch built-in queues. You must implement routing/affinity matching your broker and Spring Integration config. **Flipping a Kubernetes Service selector does not stop Kafka/RabbitMQ consumers** actively polling messages from a broker.
 
-Với **queue chung**, hai version có thể cùng nhận message nếu consumer chạy đồng thời. Khi message contract không tương thích, phải ngừng cấp mới cho bản cần rút, drain in-flight, rồi chuyển quyền tiêu thụ một cách điều phối. Không dùng thao tác thay replica để giả định broker đã ngừng giao message.
+With a **shared queue**, both versions can pull messages if consumers run concurrently. When message contracts are incompatible, stop issuing new work to the retiring version, drain in-flight work, and hand over consumption deliberately. Never rely on scaling replicas to assume the broker stopped delivering messages.
 
-### 4.3. Version affinity cho remote partitioning
+### 4.3. Version Affinity for Remote Partitioning
 
-Giả sử một `JobExecution` có 64 partition, bản green đang xử lý 20 partition. Nếu rollback route toàn bộ về blue, những partition đã gán cho green có thể bị blue restart trong một môi trường chưa tương thích. Giải pháp an toàn thường là:
+Suppose a `JobExecution` has 64 partitions, and green is processing 20 of them. If you blindly route everything back to blue, partitions already assigned to green might be restarted by blue in an incompatible environment. The safer path is usually:
 
-1. Ghi lại partition nào đã bắt đầu, hoàn tất, thất bại; và release sở hữu.
-2. Ngừng phân phối partition mới sang green.
-3. Để partition đã commit được công nhận chính xác; chờ partition chưa xong drain hoặc đánh dấu theo quy trình lỗi hợp lệ.
-4. Giữ bản green đủ lâu để hoàn tất/restart những partition cần cùng semantics, hoặc chỉ chuyển chúng về blue sau khi đã kiểm thử restart cross-version.
-5. Đối soát đầu vào/đầu ra từng partition và toàn bộ job theo business key.
+1. Record which partitions started, completed, or failed, and which release owns them.
+2. Stop dispatching new partitions to green.
+3. Let already-committed partitions register accurately; wait for unfinished partitions to drain or mark them via valid error procedures.
+4. Keep green alive long enough to finish/restart partitions needing identical semantics, or hand them to blue only after testing cross-version restarts.
+5. Reconcile inputs/outputs per partition and across the whole job by business key.
 
-Mục tiêu là không có partition bị chạy hai lần với kết quả mâu thuẫn hoặc bị bỏ sót vì đổi manager/worker giữa chừng.
+The goal is ensuring no partition runs twice with conflicting outcomes or gets skipped due to mid-flight manager/worker switching.
 
-## 5. Thiết lập điều kiện go/no-go trước khi release
+## 5. Establishing Go/No-Go Criteria Before Release
 
-Rollback cần các tiêu chí có thể đo, xác nhận được trong lúc sự cố. Thiết kế trước khi triển khai:
+Rollback needs measurable criteria verifiable during an incident. Design them before deploying:
 
-| Nhóm | Điều kiện tối thiểu | Bằng chứng |
+| Group | Minimum Requirement | Evidence |
 |---|---|---|
-| Artifact | Có image/config của bản ổn định trước, có thể khởi động | Immutable digest, smoke test |
-| Metadata | Bản cũ đọc được `JobRepository` sau migration hoặc execution đã cách ly | Thử restart trên bản sao metadata |
-| Data schema | Bản cũ đọc/ghi được dữ liệu do bản mới đã ghi | Migration compatibility test |
-| Messaging | Request/reply còn trong queue có route hoặc decoder tương thích | Contract + retry/DLQ test |
-| In-flight | Có phép đo và thao tác ngừng nhận việc mới, drain | Dashboard inflight, unacked, reply lag |
-| Idempotency | Redelivery/restart không sinh business side effect trùng | Unique key, replay test |
-| Data correctness | Có manifest/snapshot và phép đối soát độc lập | Count, control totals, key diff |
-| Operations | Biết người có quyền quyết định, trigger, timeout, kế hoạch B | Runbook đã diễn tập |
+| Artifact | Image/config of previous stable release available and bootable | Immutable digest, smoke test |
+| Metadata | Old version reads `JobRepository` post-migration or executions are isolated | Restart test on metadata copy |
+| Data schema | Old version reads/writes data written by new version | Migration compatibility test |
+| Messaging | Queued requests/replies have compatible routes or decoders | Contract + retry/DLQ tests |
+| In-flight | Observability and controls to halt new work and drain | Dashboard for in-flight, unacked, reply lag |
+| Idempotency | Redelivery/restart produces zero duplicate business side effects | Unique keys, replay tests |
+| Data correctness | Manifest/snapshot and independent reconciliation exist | Counts, control totals, key diffs |
+| Operations | Decision owner, triggers, timeouts, and Plan B are clear | Rehearsed runbook |
 
-Không có cách đo in-flight và dữ liệu đích thì không nên hứa có thể rollback “không mất dữ liệu” trong mọi trường hợp.
+Without ways to measure in-flight work and target data, never promise “zero-data-loss” rollback in every scenario.
 
-### 5.1. Trigger rollback
+### 5.1. Rollback Triggers
 
-Ngưỡng phụ thuộc SLO của từng hệ thống. Ví dụ **minh họa**, cần hiệu chỉnh từ baseline:
+Thresholds depend on each system's SLOs. **Illustrative** examples to calibrate from your baseline:
 
-- `failed_partition_rate` hoặc `chunk_retry_rate` tăng bất thường so với bản ổn định trên workload tương đương.
-- `p95_chunk_latency` vượt ngưỡng trong cửa sổ quan sát đã định và queue lag tăng liên tục.
-- Phát hiện record trùng, missing key, sai tổng tiền hoặc external side effect không đúng.
-- Không đạt điều kiện bảo mật/authorization, chẳng hạn worker mới có quyền truy cập vượt phạm vi.
-- Có lỗi deserialize `ExecutionContext` hoặc message từ release đang chạy.
+- `failed_partition_rate` or `chunk_retry_rate` spikes abnormally relative to the stable release on comparable workloads.
+- `p95_chunk_latency` breaches thresholds over a defined observation window while queue lag climbs continuously.
+- Duplicate records, missing keys, wrong monetary totals, or invalid external side effects are detected.
+- Security/authorization violations appear, such as a new worker gaining overly broad access.
+- `ExecutionContext` or message deserialization errors occur from the active release.
 
-Với lỗi ảnh hưởng tính đúng đắn dữ liệu, nên **ngừng dispatch ngay** và phân loại phạm vi ảnh hưởng; không đợi vượt ngưỡng hiệu năng. Với lỗi chỉ liên quan throughput, cân nhắc giảm concurrency, giới hạn workload hoặc rollback theo runbook.
+For data-correctness bugs, **halt dispatch immediately** and scope the blast radius rather than waiting for performance thresholds. For throughput-only regressions, consider lowering concurrency, throttling load, or rolling back per runbook.
 
-## 6. Runbook rollback phiên bản
+## 6. Version Rollback Runbook
 
-### Pha 0 — Ghi nhận phạm vi sự cố
+### Phase 0 — Capture Incident Scope
 
-Trước khi thay đổi hệ thống, chốt:
+Before changing the system, lock down:
 
-- Release/build digest hiện tại và release dự định quay lại.
-- `jobName`, `JobInstance`, `JobExecution`, `StepExecution` đang chạy; các partition/worker gắn với chúng.
-- `batchId`/snapshot/watermark, kết quả đã commit, ngoại lệ đã được chấp thuận.
-- Trạng thái broker: queued, unacked, in-flight, pending replies, DLQ.
-- Mốc schema migration, dạng `ExecutionContext` và protocol version.
+- Current release/build digest and intended target rollback release.
+- Running `jobName`, `JobInstance`, `JobExecution`, `StepExecution`, and their assigned partitions/workers.
+- `batchId`/snapshot/watermark, committed results, and approved exceptions.
+- Broker state: queued, unacked, in-flight, pending replies, DLQ.
+- Schema migration point, `ExecutionContext` format, and protocol version.
 
-Lưu lại dữ liệu điều tra đủ để đối soát và audit; tránh đưa PII thô vào log hoặc ticket.
+Preserve enough investigative data for reconciliation and audit; avoid putting raw PII into logs or tickets.
 
-### Pha 1 — Fencing: ngăn sinh việc mới
+### Phase 1 — Fencing: Prevent New Work Generation
 
-1. Tắt/giành lại quyền scheduler/JobLauncher để không khởi chạy job trùng trong lúc rollback.
-2. Ngừng manager phân phối chunk/partition mới cho release lỗi. Nếu có nhiều manager, sử dụng cơ chế **một chủ sở hữu dispatch** hoặc fencing để chặn instance cũ tiếp tục gửi sau khi mất quyền.
-3. Ngăn green consumer nhận message mới bằng route/queue hoặc listener stop/pause được thiết kế cho broker đang dùng; bảo toàn message và trạng thái unacked.
-4. Phân biệt thao tác “ngừng nhận mới” với “hủy công việc đã commit hoặc đang chạy”.
+1. Disable/reclaim scheduler and JobLauncher control so duplicate jobs do not launch mid-rollback.
+2. Stop the manager from dispatching new chunks/partitions to the faulty release. With multiple managers, enforce **single dispatch owner** or fencing to block stale instances from sending after losing leadership.
+3. Prevent green consumers from taking new messages using broker-appropriate routing/queues or listener stop/pause; preserve queued messages and unacked states.
+4. Clearly distinguish “stop accepting new work” from “abort already-committed or active work”.
 
-Khi `JobOperator.stop(executionId)` được sử dụng trong Spring Batch, lệnh có thể yêu cầu dừng **bất đồng bộ**; chỉ tiếp tục khi trạng thái execution/worker và checkpoint đã được xác minh. Một số step không thể dừng tức thì hoặc không restartable; kiểm tra implementation cụ thể.
+When `JobOperator.stop(executionId)` is used in Spring Batch, the command may request an **asynchronous** stop; proceed only once execution/worker termination and checkpoints are verified. Some steps cannot stop immediately or are not restartable; check your specific implementation.
 
-### Pha 2 — Drain và xác nhận in-flight
+### Phase 2 — Drain and Confirm In-Flight State
 
-Để các transaction/chunk/partition đang xử lý đạt trạng thái xác định. Đối chiếu:
+Let in-progress transactions/chunks/partitions reach a deterministic state. Verify:
 
 ~~~text
-dispatch mới đến green = 0
-queued work được gán cho green = đã phân loại rõ
-in-flight/unacked work = 0 hoặc đã bàn giao theo quy trình retry
-pending replies = 0 hoặc đã xử lý/correlate theo execution
-step executions = terminal hoặc được xử lý riêng với nguyên nhân cụ thể
-business commits = đã ghi nhận và có khóa đối soát
+new dispatches to green = 0
+queued work assigned to green = clearly categorized
+in-flight/unacked work = 0 or handed off under retry workflow
+pending replies = 0 or correlated per execution
+step executions = terminal or handled individually with specific causes
+business commits = recorded with reconciliation keys
 ~~~
 
-**Không dùng một chỉ báo duy nhất** như queue depth bằng 0 hoặc Kubernetes pod `Ready=false` để kết luận drain xong: worker có thể đang giữ message prefetch, đã commit mà chưa reply, hoặc broker còn pending acknowledgment.
+**Never rely on a single indicator** like queue depth = 0 or Kubernetes pod `Ready=false` to declare drain complete: workers may still hold prefetched messages, have committed without replying, or the broker may still hold pending acknowledgments.
 
-Nếu hết thời hạn drain, chuyển tình huống sang điều tra có kiểm soát. Có thể cần giữ worker green sống để hoàn tất partition hoặc để message được redeliver vào route phù hợp. Không tuyên bố thành công chỉ vì hết timeout.
+If the drain timeout expires, escalate to controlled investigation. You may need to keep green workers alive to finish partitions or let messages redeliver onto an appropriate route. Never declare drain successful simply because the timer elapsed.
 
-### Pha 3 — Đánh giá điểm khôi phục
+### Phase 3 — Evaluate Recovery Point
 
-Sử dụng ma trận tương thích ở phần 2 để trả lời:
+Use the compatibility matrix in Section 2 to answer:
 
-1. **Có thể chạy code blue trên metadata/database hiện tại?** Nếu có, tiếp tục rollback ứng dụng.
-2. **Job green đã commit gì?** Nếu có, dữ liệu được bảo toàn theo business key hay cần remediation?
-3. **Những execution hiện tại có thể restart trên blue?** Nếu chưa được kiểm thử, pin về green để hoàn thành hoặc sửa/fix-forward.
-4. **Message còn lại thuộc protocol nào?** Định tuyến đúng consumer hoặc chuyển đổi message theo kế hoạch đã kiểm thử.
-5. **Có external side effect không?** Xác minh receipt và idempotency key trước khi gửi lại.
+1. **Can blue code run on the current metadata/database?** If yes, proceed with application rollback.
+2. **What did green already commit?** If anything, is data preserved by business key or does it require remediation?
+3. **Can active executions restart on blue?** If untested, pin them to green to finish or fix-forward.
+4. **Which protocol do remaining messages belong to?** Route to matching consumers or convert messages per tested plan.
+5. **Did external side effects occur?** Verify receipts and idempotency keys before resending.
 
-Nếu một câu hỏi trọng yếu chưa có bằng chứng, trạng thái rollback phải là **chưa đủ điều kiện**. Không tự động phát lại toàn bộ dữ liệu bằng cách tạo `JobInstance` mới.
+If any critical question lacks evidence, rollback readiness must remain **ineligible**. Never blindly replay entire datasets by creating a new `JobInstance`.
 
-### Pha 4 — Chuyển phiên bản
+### Phase 4 — Switch Version
 
-Khi đủ điều kiện, khởi động release blue từ artifact/config đã chốt, health check, xác minh kết nối tới JobRepository/broker/database và cấp **một phạm vi công việc nhỏ có kiểm soát**. Sau đó chuyển scheduler/manager/route cho **công việc mới** về blue. Với execution đang chạy, tuân theo `releaseAffinity` đã xác định thay vì thay image cho mọi worker cùng lúc.
+Once eligible, boot the blue release from its pinned artifact/config, run health checks, verify connectivity to JobRepository/broker/database, and admit **a small controlled scope of work**. Then switch schedulers/managers/routes for **new work** back to blue. For active executions, follow established `releaseAffinity` instead of swapping images across all workers at once.
 
-Không áp dụng tự động một migration `DOWN` cho business DB hoặc bảng metadata. Chỉ thực hiện nếu tương thích, tác động dữ liệu và kế hoạch phục hồi đã được kiểm chứng.
+Never automatically apply a `DOWN` migration to the business DB or metadata tables. Do so only if compatibility, data impact, and recovery plans have been verified.
 
-### Pha 5 — Restart/replay theo đúng trạng thái
+### Phase 5 — State-Accurate Restart/Replay
 
-Nếu một `JobInstance` chưa hoàn tất và được đánh giá restartable, thực hiện restart bằng API/vận hành Spring Batch tương thích với phiên bản sở hữu metadata, sau khi đã xác nhận không còn process cũ tiếp tục ghi.
+If an incomplete `JobInstance` is assessed as restartable, restart via Spring Batch APIs/operations compatible with the version owning metadata, only after confirming no old processes are still writing.
 
-Ví dụ **pseudocode vận hành**, không phải lệnh shell/CLI hoàn chỉnh:
+**Operational pseudocode** example (not a complete shell/CLI command):
 
 ~~~java
-// Chỉ chạy sau khi hoàn tất fencing, drain và kiểm tra tương thích.
+// Run only after completing fencing, drain, and compatibility checks.
 Long executionId = incident.getFailedOrStoppedExecutionId();
 
-// Yêu cầu dừng có thể bất đồng bộ; cần chờ trạng thái thật.
+// Stop requests can be asynchronous; wait for real terminal/stopped state.
 jobOperator.stop(executionId);
 verifyStepAndWorkerTermination(executionId);
 verifyCheckpointCompatibility(executionId, targetRelease);
 verifyBusinessIdempotency(incident.getBatchId());
 
-// Chỉ restart khi trạng thái JobInstance cho phép,
-// không có writer cũ còn chạy và release mục tiêu đọc được checkpoint.
+// Restart only when JobInstance status allows,
+// no old writers remain active, and target release can read checkpoints.
 jobOperator.restart(executionId);
 ~~~
 
-Đoạn trên mang tính mô tả trình tự, không nên copy vào production như một thủ tục tự động vô điều kiện: một execution đã ở trạng thái cuối có thể không cần gọi `stop`; restart có điều kiện trạng thái, có thể lỗi hoặc bị cấm; các hàm `verify...` là kiểm tra ứng dụng tự xây dựng. Khi rollback cần phân biệt **đường restart có metadata** với **replay dữ liệu có kiểm soát**; replay có thể tạo job instance mới và phải dùng idempotency/đối soát độc lập.
+This snippet illustrates sequence rather than code to copy unconditionally into production: an execution already in a terminal state may not need `stop`; restart depends on status constraints and can fail or be disallowed; `verify...` methods are application-built checks. During rollback, distinguish **metadata-backed restart** from **controlled data replay**; replays can create new job instances and require independent idempotency/reconciliation.
 
-### Pha 6 — Đối soát trước khi đóng sự cố
+### Phase 6 — Reconcile Before Closing the Incident
 
-Xác minh ít nhất:
+Verify at minimum:
 
-- Input snapshot theo `batchId` và output business key có đúng tập khóa mong đợi.
-- Không có duplicate, missing item, extra item, số tiền sai, ngoại lệ chưa phê duyệt.
-- Trạng thái step/partition theo `JobRepository` phản ánh đúng các lần xử lý.
-- Broker không còn request/reply hoặc DLQ chưa phân loại thuộc release lỗi.
-- External sink có receipt/watermark tương ứng, hoặc đang ở trạng thái `INCONCLUSIVE` cần điều tra.
-- Throughput, latency, CPU/heap/DB pool và retry sau rollback đạt ngưỡng đủ an toàn.
+- Input snapshot by `batchId` and output business keys match the expected key set.
+- Zero duplicates, missing items, extra items, wrong monetary values, or unapproved exceptions.
+- Step/partition statuses in `JobRepository` accurately reflect processing runs.
+- Broker holds zero uncategorized requests/replies or DLQ messages from the faulty release.
+- External sinks have matching receipts/watermarks, or are flagged `INCONCLUSIVE` for investigation.
+- Post-rollback throughput, latency, CPU/heap/DB pools, and retries meet safe operating thresholds.
 
-Chỉ mở lịch batch tiếp theo hoặc phát hành dữ liệu khi những kiểm soát bắt buộc đạt. Ghi lại thời điểm chuyển route, quyết định rollback/fix-forward, evidence và người chịu trách nhiệm.
+Open subsequent batch schedules or publish downstream data only after mandatory checks pass. Record route-switch timestamps, rollback/fix-forward decisions, evidence, and accountable owners.
 
-## 7. Minh họa cách route theo phiên bản
+## 7. Illustrating Version-Based Routing
 
-Để tránh thay đổi logic cho một execution đang chạy, manager có thể chốt route khi tạo logical job:
+To avoid changing logic mid-flight for a running execution, the manager can lock routing when creating the logical job:
 
 ~~~java
-// Pseudocode: ExecutionRouteStore và WorkPublisher do ứng dụng xây dựng.
+// Pseudocode: ExecutionRouteStore and WorkPublisher are application-built.
 void dispatch(PartitionWork work) {
     ReleaseRoute route = executionRouteStore.getRequired(
             work.jobExecutionId()
     );
 
-    // Một JobExecution giữ route ổn định qua retry.
+    // One JobExecution keeps a stable route across retries.
     String destination = switch (route.release()) {
         case "blue" -> "settlement.work.blue";
         case "green" -> "settlement.work.green";
@@ -360,12 +360,12 @@ void dispatch(PartitionWork work) {
 }
 ~~~
 
-`ExecutionRouteStore` cần lưu bền vững, có xử lý cạnh tranh và phân biệt **job logical key** với từng lần restart. Khi `JobExecution` thay đổi do restart của cùng `JobInstance`, phải giữ được chính sách version affinity đã chốt hoặc chủ động migrate có kiểm thử. Mã trên không tự bảo đảm transaction giữa lưu route, gửi message và cập nhật Batch metadata; hệ thống thực cần cơ chế outbox/inbox hoặc retry/reconciliation khi có mất kết nối.
+`ExecutionRouteStore` must be durable, concurrency-safe, and distinguish a **logical job key** from individual restart executions. When `JobExecution` changes on restart of the same `JobInstance`, either preserve the pinned version affinity or deliberately migrate with testing. This code does not automatically make route storage, message publishing, and Batch metadata updates atomic; real systems need outbox/inbox patterns or retry/reconciliation on disconnects.
 
-### Ví dụ cấu hình deploy
+### Deployment Configuration Example
 
 ~~~yaml
-# Trích đoạn minh họa; phải kết hợp vào manifest Kubernetes hoàn chỉnh.
+# Illustrative excerpt; must be integrated into a complete Kubernetes manifest.
 metadata:
   labels:
     app: settlement-worker
@@ -386,27 +386,27 @@ spec:
               value: settlement.work.blue
 ~~~
 
-Đây là **mẫu cấu hình**, chưa phải manifest `Deployment` deploy được trực tiếp. `WORK_REQUEST_QUEUE` là biến do ứng dụng tự định nghĩa và phải được ánh xạ tới listener của broker tương ứng; Spring Batch không mặc định hiểu biến này. `terminationGracePeriodSeconds` là khoảng chờ dừng container, **không bảo đảm** mọi partition hoàn thành trước hạn. Với worker kéo message, cần ngừng listener và xử lý acknowledgment đúng cách; không chỉ đổi Kubernetes `Service`.
+This is a **configuration template**, not a directly deployable `Deployment` manifest. `WORK_REQUEST_QUEUE` is an application-defined variable that must map to your broker listener; Spring Batch does not interpret it automatically. `terminationGracePeriodSeconds` is a container shutdown grace window and **does not guarantee** every partition completes in time. For message-pulling workers, stop listeners and handle acknowledgments cleanly rather than merely changing a Kubernetes `Service`.
 
-## 8. Xử lý dữ liệu đã ghi và side effect
+## 8. Handling Already-Written Data and Side Effects
 
-Đối với workload lớn, rollback binary thường xảy ra **sau một phần dữ liệu đã commit**. Tính đúng đắn phụ thuộc thiết kế giao dịch và idempotency.
+For large workloads, binary rollback usually happens **after part of the data has already committed**. Correctness depends on transaction design and idempotency.
 
-### 8.1. Ma trận lỗi quanh commit
+### 8.1. Failure Matrix Around Commit
 
-| Điểm thất bại | Có thể đã xảy ra | Hành động an toàn |
+| Failure Point | What May Have Happened | Safe Action |
 |---|---|---|
-| Trước business DB commit | Chưa có kết quả bền vững từ transaction đó | Rollback transaction, retry/restart hợp lệ |
-| Sau DB commit, trước broker ack/reply | Đã có kết quả nhưng message có thể redeliver | Idempotent writer, kiểm tra output trước khi replay |
-| Sau reply, trước JobRepository update | Worker hoàn thành nhưng metadata/manager còn nghi ngờ | Correlate reply, đối soát metadata và output |
-| Sau gọi external API, trước nhận response | Phía nhận có thể đã thực hiện side effect | Tra cứu receipt/idempotency key phía nhận; tránh gửi lại mù quáng |
-| Sau schema migration không tương thích | Blue không hiểu dữ liệu/metadata mới | Dừng rollback binary, thiết kế fix-forward hoặc restore có kiểm soát |
+| Before business DB commit | No durable result from that transaction | Transaction rolls back, valid retry/restart |
+| After DB commit, before broker ack/reply | Results exist yet message may redeliver | Idempotent writer, check output before replay |
+| After reply, before JobRepository update | Worker finished yet metadata/manager uncertain | Correlate reply, reconcile metadata and output |
+| After external API call, before response | Receiver may have executed side effect | Query receiver receipt/idempotency key; avoid blind resends |
+| After incompatible schema migration | Blue cannot understand new data/metadata | Halt binary rollback, design fix-forward or controlled restore |
 
-Một message được broker giao lại **không đồng nghĩa** business transaction lần trước đã thất bại. Không dựa vào “exactly once” chỉ từ queue, Spring Batch hoặc Kubernetes. Thiết kế writer idempotent theo khóa nghiệp vụ ổn định.
+A broker-redelivered message **does not mean** the previous business transaction failed. Never rely on “exactly once” from queues, Spring Batch, or Kubernetes alone. Design idempotent writers keyed by stable business keys.
 
-### 8.2. Ví dụ ghi idempotent
+### 8.2. Idempotent Write Example
 
-Với nghiệp vụ cho phép duy nhất một kết quả settlement trên mỗi giao dịch của một kỳ:
+For business logic allowing at most one settlement result per transaction in a period:
 
 ~~~sql
 CREATE TABLE settlement_result (
@@ -417,7 +417,7 @@ CREATE TABLE settlement_result (
     PRIMARY KEY (settlement_date, transaction_id)
 );
 
--- Ví dụ PostgreSQL: chống tạo dòng trùng khi chunk bị phát lại.
+-- PostgreSQL example: prevent duplicate rows when chunks are replayed.
 INSERT INTO settlement_result (
     settlement_date, transaction_id, amount, calculation_version
 ) VALUES (
@@ -426,159 +426,159 @@ INSERT INTO settlement_result (
 ON CONFLICT (settlement_date, transaction_id) DO NOTHING;
 ~~~
 
-`DO NOTHING` chỉ là biện pháp chặn trùng dòng; nếu release mới tính `amount` khác với bản cũ, bỏ qua xung đột có thể **che giấu sai lệch nghiệp vụ**. Trong hệ thống thật, cần kiểm tra giá trị hiện có, calculation version và rule; nếu không tương đương, đưa vào trạng thái conflict để điều tra hoặc dùng adjustment đã được phê duyệt.
+`DO NOTHING` only blocks duplicate rows; if the new release calculates a different `amount` than the old release, silently ignoring conflicts can **mask business discrepancies**. In real systems, inspect existing values, calculation versions, and rules; on mismatch, flag a conflict for investigation or apply an approved adjustment.
 
-### 8.3. Restore database không phải lựa chọn mặc định
+### 8.3. Full Database Restore Is Not the Default Choice
 
-Khôi phục toàn bộ database về thời điểm cũ có thể xóa những giao dịch hợp lệ phát sinh sau thời điểm backup, làm sai quan hệ với message đã ack và hệ thống ngoài. Cần kiểm soát write freeze, replication/PITR point, phạm vi tác động, downstream coordination và reconciliation. Khi đã có lệnh thanh toán/email/API hoàn tất, backup DB không tự đảo chúng.
+Restoring the entire database to an earlier point can wipe valid transactions committed after the backup, breaking consistency with acked messages and external systems. You must control write freezes, replication/PITR points, blast radius, downstream coordination, and reconciliation. Once payments/emails/APIs have fired, a DB backup does not reverse them.
 
-Với dữ liệu nghiệp vụ đã sai nhưng vẫn có đủ metadata, thường cần **repair/compensation chọn lọc theo business key**; thực hiện bởi quy trình có quyền phù hợp và lưu bằng chứng audit. Chỉ restore toàn hệ thống khi đã hiểu và kiểm soát nhất quán xuyên các thành phần.
+When business data is wrong yet metadata remains intact, you typically need **targeted repair/compensation by business key**, executed through authorized procedures with audit trails. Perform a full system restore only when cross-component consistency is understood and controlled.
 
-## 9. Ví dụ thực tế: rollback đợt scale remote partitioning
+## 9. Real-World Example: Rolling Back a Remote Partitioning Scale-Out
 
-Một hệ thống đối soát giao dịch xử lý **12 triệu bản ghi mỗi đêm**. Release blue `3.4` chia 48 partition, green `3.5` dùng 96 partition và bổ sung field kết quả. Nhóm triển khai theo phương án **expand schema, không xóa cột cũ**, đồng thời giữ hai release và queue riêng.
+A transaction reconciliation system processes **12 million records nightly**. Blue release `3.4` splits into 48 partitions; green `3.5` uses 96 partitions and adds a result field. The team deploys with **schema expansion without dropping old columns**, keeping two separate releases and queues.
 
-### Trước cutover
+### Before Cutover
 
-1. Green được thử trên bản sao JobRepository, snapshot input và message hợp lệ, gồm một kịch bản restart từ checkpoint của blue.
-2. Các execution blue còn chạy được pin vào blue; green nhận execution của một phạm vi ngày/kỳ nghiệp vụ khác.
-3. Writer dùng business key `(businessDate, transactionId)` để chặn xử lý trùng; báo cáo reconciliation kiểm tra key set và tổng tiền.
-4. Release store ghi image digest, config và schema version; bảng phân tuyến ghi `JobExecution → release`.
+1. Green is tested on a copy of JobRepository, input snapshot, and valid messages, including a restart scenario from a blue checkpoint.
+2. Still-running blue executions are pinned to blue; green receives executions for a separate business date/period.
+3. Writers use business key `(businessDate, transactionId)` to prevent duplicate processing; reconciliation reports check key sets and monetary totals.
+4. The release store records image digests, configs, and schema versions; a routing table records `JobExecution → release`.
 
-### Sự cố
+### Incident
 
-Sau khi green xử lý 15 partition, các partition tiếp theo lỗi timeout do connection pool thiếu. Tăng replicas không giải quyết được vì DB đã sát giới hạn connection. Các partition đầu đã commit một phần kết quả; một số response chưa được manager ghi nhận.
+After green processes 15 partitions, subsequent partitions hit connection pool timeouts. Adding replicas fails to help because the DB is already near its connection limit. The first partitions committed partial results; several responses have not yet been recorded by the manager.
 
-### Quyết định rollback
+### Rollback Decision
 
-1. Ngừng phân phối partition mới cho green, không tạo thêm `JobInstance` bằng `run.id` để chạy lại 12 triệu dòng.
-2. Kiểm tra 15 partition đã commit và message pending/reply; giữ worker green cho những partition cần drain.
-3. Nếu blue tương thích với checkpoint và dữ liệu của execution này, có thể cân nhắc restart theo kế hoạch; nếu chưa có bằng chứng, giữ execution green cho đến khi kết thúc hoặc sửa cấu hình pool tại green (**fix-forward**).
-4. Chuyển **execution mới** trở về blue, giữ tương thích schema đã expand và tạm ngừng rollout green.
-5. Đối soát snapshot với business sink theo `transactionId`, sum, missing/extra và các partition ranges. Chỉ công bố kỳ batch hoàn tất khi dữ liệu khớp.
+1. Stop dispatching new partitions to green; do not create a new `JobInstance` with `run.id` to rerun all 12 million rows.
+2. Inspect the 15 committed partitions and pending messages/replies; keep green workers running for partitions needing to drain.
+3. If blue is compatible with this execution's checkpoints and data, consider a planned restart; without proof, keep this execution on green to finish or fix green's pool config (**fix-forward**).
+4. Route **new executions** back to blue, keeping the expanded schema compatible, and pause green rollout.
+5. Reconcile snapshot against business sink by `transactionId`, sums, missing/extra keys, and partition ranges. Only declare the batch period complete once data matches.
 
-**Bài học:** rollback phiên bản không nhất thiết buộc mọi worker lập tức về bản cũ. Giữ version affinity cho những execution cũ và chuyển việc mới sang release ổn định thường bảo toàn checkpoint và dữ liệu tốt hơn.
+**Lesson:** rolling back a version does not require forcing every worker immediately onto the old release. Preserving version affinity for active executions while routing new work to the stable release protects checkpoints and data far better.
 
-### Nếu lỗi do schema mới
+### If the Failure Came from a New Schema
 
-Giả sử green đã ghi một giá trị `risk_category` mà blue không hiểu, hoặc xóa/đổi schema cũ. Khi đó phải dừng rollback tự động, cô lập cohort dữ liệu và chọn:
+Suppose green wrote a `risk_category` value blue does not understand, or dropped/altered the old schema. You must halt automated rollback, isolate the affected data cohort, and choose:
 
-- **Fix-forward:** sửa green để tiếp tục xử lý trên schema hiện tại, rồi sau đó lên lịch quay lại chiến lược tương thích.
-- **Migration tương thích ngược:** nếu có thể chuyển đổi dữ liệu an toàn, cung cấp lại contract mà blue đọc được.
-- **Restore có kiểm soát:** khi đã xác định rõ phạm vi và side effect xuyên hệ thống, có backup hợp lệ và kế hoạch đồng bộ lại.
+- **Fix-forward:** patch green to continue processing on the current schema, then schedule a return to compatibility strategies later.
+- **Backward-compatible migration:** if data can be safely transformed, restore a contract blue can read.
+- **Controlled restore:** once cross-system scope and side effects are mapped, with valid backups and a resynchronization plan.
 
-Không cố cưỡng bức image blue chạy trên schema không tương thích chỉ vì cần khôi phục nhanh.
+Never force a blue image onto an incompatible schema just for the sake of a quick recovery.
 
-## 10. Kiểm thử rollback trước production
+## 10. Pre-Production Rollback Testing
 
-Rollback chỉ đáng tin khi đã **diễn tập từ trạng thái mà phiên bản mới đã tạo ra**, không chỉ “deploy blue lên môi trường sạch”.
+Rollback is trustworthy only when **rehearsed from state actually produced by the new version**, not just “deploying blue onto a clean environment”.
 
-| Kiểm thử | Cách tạo tình huống | Kỳ vọng |
+| Test | How to Set Up Scenario | Expectation |
 |---|---|---|
-| **Binary + config** | Deploy green, sau đó nạp lại image/config blue | Blue khởi động và kết nối các phụ thuộc hiện tại |
-| **Metadata migration** | Chạy green trên bản sao JobRepository thật, thử blue đọc metadata | Không lỗi schema/serializer trong tình huống cho phép rollback |
-| **Checkpoint restart** | Dừng giữa chunk/partition, thử restart trên release mục tiêu | Không đọc thiếu, đọc sai con trỏ hoặc tạo side effect trùng |
-| **Message compatibility** | Để request/reply của green tồn trong broker khi đổi route | Không poison message, correlation đúng, DLQ được phân loại |
-| **Crash after commit** | Worker commit DB rồi chết trước ack/reply | Redelivery không làm trùng output |
-| **Concurrent scheduler** | Cho blue/green cùng có khả năng launch job | Có cơ chế ownership/fencing, không khởi chạy lặp logic |
-| **Schema dual compatibility** | Green ghi dữ liệu mới rồi blue đọc/ghi tiếp | Dữ liệu giữ nguyên ý nghĩa và ràng buộc |
-| **External side effect** | API bên ngoài thành công nhưng trả timeout | Retry dùng operation key không tạo giao dịch thứ hai |
-| **Partition coverage** | Cố tình tạo gap/overlap khi thay grid size | Đối soát phát hiện thiếu/thừa theo key |
-| **Drain timeout** | Giữ một worker treo lâu hơn grace period | Kết quả được phân loại, không tuyên bố drain thành công |
-| **Load rollback** | Chuyển về blue dưới backlog thực tế | Pool/throughput/latency đạt mức vận hành cho phép |
-| **Data reconciliation** | Tạo missing key, extra key và wrong amount bù trừ | Báo cáo vẫn phát hiện sai dù count/sum tổng nhìn đúng |
+| **Binary + config** | Deploy green, then reload blue image/config | Blue boots and connects cleanly to current dependencies |
+| **Metadata migration** | Run green on a copy of real JobRepository, test blue reading metadata | No schema/serializer errors in rollback-supported cases |
+| **Checkpoint restart** | Stop mid-chunk/partition, test restart on target release | No missed reads, wrong cursors, or duplicate side effects |
+| **Message compatibility** | Leave green requests/replies in broker when switching routes | No poison messages, intact correlation, DLQ categorized |
+| **Crash after commit** | Worker commits DB then dies before ack/reply | Redelivery produces zero duplicate outputs |
+| **Concurrent scheduler** | Allow both blue/green potential job-launch capability | Ownership/fencing prevents duplicate logical launches |
+| **Schema dual compatibility** | Green writes new data then blue reads/writes afterward | Data preserves meaning and constraints |
+| **External side effect** | External API succeeds yet returns timeout | Retry with operation key creates no second transaction |
+| **Partition coverage** | Intentionally induce gap/overlap when changing grid size | Reconciliation catches missing/extra keys |
+| **Drain timeout** | Hang one worker past grace period | Outcome classified cleanly; drain never falsely declared complete |
+| **Load rollback** | Switch back to blue under realistic backlog | Pools/throughput/latency stay within operating limits |
+| **Data reconciliation** | Inject offsetting missing keys, extra keys, and wrong amounts | Reports still catch errors even when aggregate counts/sums look right |
 
-Với Spring Batch nâng major version, không nên suy đoán khả năng downgrade/restart từ tên phiên bản; kiểm tra **migration guide đúng version** và thử trên bản sao metadata, payload và dữ liệu thực tế đã được ẩn danh/phân quyền. Không chạy các thử nghiệm phá dữ liệu trực tiếp trên JobRepository production.
+For Spring Batch major upgrades, never guess downgrade/restart capability from version names; read the **exact version's migration guide** and test on anonymized/authorized copies of real metadata, payloads, and data. Never run destructive tests directly on the production JobRepository.
 
-## 11. Chỉ số và cảnh báo phục vụ rollback
+## 11. Metrics and Alerts for Rollback
 
-| Nhóm | Chỉ số gợi ý | Dùng để |
+| Group | Suggested Metrics | Used To |
 |---|---|---|
-| Batch metadata | Job/step executions theo status, duration, read/write/filter/skip/retry | Khoanh vùng execution và lỗi |
-| Dispatch & messaging | Queue depth, unacked, pending replies, redelivery, DLQ | Đo drain và nguy cơ replay |
-| Worker runtime | Số active threads, chunk p95, partition p95, GC, heap, CPU | Phát hiện resource bottleneck |
-| Pool & external | JDBC active/wait, broker connections, API timeout, error rate | Phân biệt lỗi release với nghẽn hạ tầng |
-| Data correctness | Missing, extra, duplicates, value mismatch, control total | Chứng minh kết quả đúng |
-| Rollback progress | Thời điểm fence, route change, active release, remaining old executions | Chứng minh rollback đã hoàn tất đúng phạm vi |
+| Batch metadata | Job/step executions by status, duration, read/write/filter/skip/retry | Isolate executions and errors |
+| Dispatch & messaging | Queue depth, unacked, pending replies, redelivery, DLQ | Measure drain and replay risk |
+| Worker runtime | Active threads, chunk p95, partition p95, GC, heap, CPU | Spot resource bottlenecks |
+| Pool & external | JDBC active/wait, broker connections, API timeouts, error rates | Separate release bugs from infra saturation |
+| Data correctness | Missing, extra, duplicates, value mismatches, control totals | Prove output accuracy |
+| Rollback progress | Fence timestamp, route switches, active release, remaining old executions | Prove rollback finished within scope |
 
-Gắn nhãn `release`, `jobName`, `stepName` và loại lỗi với độ phân biệt hợp lý. `jobExecutionId` và `correlationId` nên có trong log/tracing có quyền kiểm soát khi cần, **không** dùng business ID/PII hoặc ID có cardinality quá cao làm metric labels.
+Tag metrics with `release`, `jobName`, `stepName`, and error type at reasonable cardinality. Include `jobExecutionId` and `correlationId` in access-controlled logs/tracing when needed, and **never** use business IDs/PII or high-cardinality IDs as metric labels.
 
-### Các điều kiện đóng rollback
+### Rollback Closure Conditions
 
-Một quy trình có thể định nghĩa:
+A workflow can define:
 
 ~~~text
 ROLLBACK_REQUESTED
     -> DISPATCH_FENCED
-    -> INFLIGHT_DRAINED (hoặc PENDING_RECOVERY được ghi nhận)
+    -> INFLIGHT_DRAINED (or PENDING_RECOVERY recorded)
     -> OLD_RELEASE_ACTIVE_FOR_NEW_WORK
     -> DATA_RECONCILED
     -> INCIDENT_CLOSED
 ~~~
 
-Đây là trạng thái **runbook do ứng dụng định nghĩa**, không phải `BatchStatus` mặc định. Nếu chưa đạt `DATA_RECONCILED`, trạng thái vận hành vẫn cần thể hiện **PENDING/INCONCLUSIVE**; không chỉ dựa vào “pod blue đã Ready” để đóng incident.
+These are **application-defined runbook states**, not built-in `BatchStatus` values. Until `DATA_RECONCILED` is reached, operational status must remain **PENDING/INCONCLUSIVE**; never close an incident solely because “blue pods are Ready”.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Nguy cơ | Cách xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Rollback image nhưng giữ cấu hình/serializer mới | Runtime lỗi hoặc đọc message sai | Rollback theo release manifest và contract đã kiểm thử |
-| Chạy migration `DOWN` tự động | Mất dữ liệu mới, phá rollback window | Expand/contract, kiểm tra ảnh hưởng rồi mới contract |
-| Sửa tay `BATCH_JOB_EXECUTION` để đổi status | Metadata và business state mất nhất quán | Dùng quy trình Batch hợp lệ và xác minh worker |
-| Restart bằng `run.id` mới cho nhanh | Tạo `JobInstance` mới, xử lý dữ liệu trùng | Restart đúng instance hoặc replay có idempotency |
-| Scale worker green về 0 ngay lập tức | Bỏ dở transaction và request đang unacked | Fencing, drain rồi thu hồi |
-| Tin Kubernetes Service chuyển được broker consumer | Consumer vẫn nhận message trực tiếp từ broker | Điều phối listener, route và consumer group |
-| Quay lại blue để xử lý toàn bộ partition green đã commit | Duplicate/khác semantics | Version affinity, checkpoint test và business key |
-| Chỉ dựa vào `writeCount` | Không phát hiện thiếu/thừa bù trừ và output sai | Đối soát snapshot, key set, value và totals |
-| Quên reply/error/DLQ | Message cũ gây poison hoặc phát lại sau rollback | Kiểm kê và xử lý tất cả messaging path |
-| Tuyên bố rollback xong khi pod healthy | External side effect và output vẫn sai | Reconciliation trước khi đóng sự cố |
+| Rolling back image while keeping new config/serializer | Runtime failures or misparsed messages | Roll back via tested release manifest and contract |
+| Running `DOWN` migrations automatically | Destroys new data, breaks rollback window | Expand/contract; assess impact before contracting |
+| Manually editing `BATCH_JOB_EXECUTION` status | Metadata and business state diverge | Use valid Batch procedures and verify workers |
+| Restarting with a new `run.id` for speed | Creates a new `JobInstance`, duplicates processing | Restart the right instance or replay with idempotency |
+| Scaling green workers to 0 immediately | Aborts active transactions and unacked requests | Fence, drain, then scale down |
+| Trusting Kubernetes Service to switch broker consumers | Consumers still pull directly from broker | Coordinate listeners, routes, and consumer groups |
+| Reverting to blue to reprocess all green-committed partitions | Duplicates / divergent semantics | Version affinity, checkpoint tests, and business keys |
+| Relying solely on `writeCount` | Misses offsetting omissions/extras and bad values | Reconcile snapshots, key sets, values, and totals |
+| Forgetting reply/error/DLQ channels | Old messages become poison or replay post-rollback | Inventory and handle every messaging path |
+| Declaring rollback done when pods are healthy | External side effects and outputs remain wrong | Reconcile before closing the incident |
 
-## 13. Checklist cho release manager và batch operator
+## 13. Checklist for Release Managers and Batch Operators
 
-### Trước khi nâng phiên bản
+### Before Upgrading Versions
 
-- [ ] Có image digest, config, dependency/runtime và thông tin schema của bản đang ổn định.
-- [ ] Đã thử tương thích `JobRepository` và `ExecutionContext` theo **hai chiều cần thiết** trong cửa sổ rollback.
-- [ ] Migration nghiệp vụ thực hiện theo expand/migrate/contract, chưa loại bỏ contract cũ quá sớm.
-- [ ] Đã ghi nhận mọi thay đổi job/step names, identifying parameters, serialization và message topology.
-- [ ] Có cơ chế chọn một chủ sở hữu scheduler/manager và version affinity theo execution.
-- [ ] Writer/downstream xử lý được redelivery bằng business idempotency key.
-- [ ] Có snapshot/manifest đầu vào và phép đối soát độc lập ở business sink.
-- [ ] Đã diễn tập crash sau commit, rollback khi queue còn request và restart với checkpoint cũ.
+- [ ] Captured image digest, config, dependency/runtime versions, and schema info of the stable release.
+- [ ] Tested `JobRepository` and `ExecutionContext` compatibility in **both required directions** within the rollback window.
+- [ ] Business migrations follow expand/migrate/contract without dropping old contracts prematurely.
+- [ ] Documented all changes to job/step names, identifying parameters, serialization, and message topology.
+- [ ] Single scheduler/manager dispatch ownership and per-execution version affinity mechanisms are in place.
+- [ ] Writers/downstream handle redelivery via business idempotency keys.
+- [ ] Input snapshots/manifests and independent business-sink reconciliation are ready.
+- [ ] Rehearsed post-commit crashes, rollbacks with queued requests, and restarts from old checkpoints.
 
-### Khi xảy ra sự cố
+### During an Incident
 
-- [ ] Đã chốt phạm vi release, batch, job/step/partition và dữ liệu đã commit.
-- [ ] Scheduler/manager đã bị fencing, worker release lỗi không nhận work mới.
-- [ ] In-flight, unacked, pending replies và DLQ đã được drain hoặc phân loại.
-- [ ] Đã đánh giá tương thích metadata, DB, message và external side effect trước khi đổi image.
-- [ ] Mỗi execution có kế hoạch tiếp tục/restart/repair cụ thể và người chịu trách nhiệm.
-- [ ] Không phát lại toàn bộ bằng cách tạo instance mới khi chưa kiểm tra dữ liệu.
-- [ ] Có kết quả đối soát input/output sau khôi phục; mismatch vẫn được giữ mở.
-- [ ] Đã lưu timeline, config version, bằng chứng và quyết định go/no-go.
+- [ ] Locked down release, batch, job/step/partition scope, and committed data.
+- [ ] Fenced schedulers/managers; faulty-release workers receive zero new work.
+- [ ] In-flight, unacked, pending replies, and DLQ drained or categorized.
+- [ ] Evaluated metadata, DB, message, and external side-effect compatibility before swapping images.
+- [ ] Every execution has a concrete resume/restart/repair plan and an accountable owner.
+- [ ] Never replay the full dataset by creating a new instance without checking data first.
+- [ ] Post-recovery input/output reconciliation verified; mismatches keep the incident open.
+- [ ] Recorded timeline, config versions, evidence, and go/no-go decisions.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Blue chạy được trên image cũ sau khi rollback. Điều đó có chứng minh rollback thành công không?
+**Q1.** Blue starts cleanly on the old image after rollback. Does that prove rollback succeeded?
 
-*Gợi ý:* Chưa. Phải kiểm tra metadata, message còn treo, business outputs và side effect ngoài transaction; một pod khỏe không bảo đảm dữ liệu đúng.
+*Hint:* Not yet. You must check metadata, lingering messages, business outputs, and out-of-transaction side effects; a healthy pod does not guarantee accurate data.
 
-**Câu 2.** Bản green thêm field vào `ExecutionContext`, sau đó rollback blue và restart job. Rủi ro là gì?
+**Q2.** Green adds a field to `ExecutionContext`, then you roll back to blue and restart the job. What is the risk?
 
-*Gợi ý:* Bản cũ có thể không deserialize hoặc không hiểu checkpoint; cần compatibility test hoặc giữ execution đó trên green.
+*Hint:* The old version may fail to deserialize or misread the checkpoint; you need compatibility testing or to keep that execution on green.
 
-**Câu 3.** Worker commit dữ liệu rồi crash trước khi gửi reply, sau rollback broker phát lại work item. Cần điều gì?
+**Q3.** A worker commits data then crashes before sending its reply; after rollback the broker redelivers the work item. What is required?
 
-*Gợi ý:* Business idempotency key ổn định, writer nhận diện kết quả đã commit và đối soát theo business key.
+*Hint:* A stable business idempotency key, a writer recognizing already-committed results, and reconciliation by business key.
 
-**Câu 4.** Release mới đã xóa một cột mà release cũ cần. Có nên chạy migration `DOWN` ngay không?
+**Q4.** The new release dropped a column the old release needs. Should you run the `DOWN` migration immediately?
 
-*Gợi ý:* Không được coi là giải pháp mặc định. Đánh giá dữ liệu đã ghi, tính tương thích, side effect và khả năng restore; có thể cần fix-forward.
+*Hint:* Never treat it as the default fix. Evaluate already-written data, compatibility, side effects, and restore capability; a fix-forward may be necessary.
 
-**Câu 5.** Tại sao không nên chia một JobExecution đang chạy cho cả blue lẫn green tùy số worker sẵn có?
+**Q5.** Why should you avoid splitting a single running `JobExecution` across both blue and green based on available worker capacity?
 
-*Gợi ý:* Hai phiên bản có thể khác checkpoint, business rule, message contract và serializer. Phải kiểm chứng tương thích hoặc gắn version affinity.
+*Hint:* The two versions may differ in checkpoints, business rules, message contracts, and serializers. Prove compatibility first or bind version affinity.
 
-## Kết luận
+## Conclusion
 
-**Chiến lược rollback phiên bản** trong Spring Batch là quản lý an toàn **trạng thái đã tồn tại qua nhiều bước thực thi**, đặc biệt khi workload được phân phối qua nhiều thread, partition, process hoặc broker. Muốn có đường quay về bản ổn định, cần bảo vệ tương thích của `JobRepository`, `ExecutionContext`, schema nghiệp vụ, message và idempotency ngay từ khi thiết kế release. Khi sự cố xảy ra, thứ tự xử lý là **chặn việc mới, drain công việc cũ, đánh giá tương thích, chuyển release theo execution, khôi phục có kiểm soát và đối soát dữ liệu**. Nếu code cũ không thể hiểu trạng thái mới, fix-forward hoặc remediation có kế hoạch an toàn hơn việc ép rollback binary.
+**Version rollback strategies** in Spring Batch are about safely managing **state that persists across multiple execution steps**, especially when workloads spread across threads, partitions, processes, or brokers. To preserve a path back to a stable release, design compatibility into `JobRepository`, `ExecutionContext`, business schemas, messages, and idempotency from the start. When an incident hits, follow the sequence: **fence new work, drain old work, evaluate compatibility, switch releases per execution, recover under control, and reconcile data**. If old code cannot understand new state, a planned fix-forward or remediation is safer than forcing a binary rollback.

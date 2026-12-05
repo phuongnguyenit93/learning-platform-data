@@ -1,33 +1,33 @@
-# Phương thức toCollectionModel trong Spring HATEOAS
+# The toCollectionModel Method in Spring HATEOAS
 
-Khi một endpoint trả về nhiều tài nguyên, Spring HATEOAS cần chuyển từng phần tử thành representation model và gom chúng vào một representation ở cấp collection. `RepresentationModelAssembler` cung cấp phương thức `toCollectionModel(...)` để thực hiện phần chuyển đổi này. Phương thức sử dụng `toModel(...)` cho từng phần tử, sau đó tạo `CollectionModel` chứa các model đã chuyển đổi.
+When an endpoint returns multiple resources, Spring HATEOAS needs to convert each element into a representation model and collect them into a collection-level representation. `RepresentationModelAssembler` provides the `toCollectionModel(...)` method to perform this conversion. The method calls `toModel(...)` for each element and then creates a `CollectionModel` containing the converted models.
 
-`toCollectionModel` giúp giữ cách biểu diễn item nhất quán giữa endpoint chi tiết và endpoint danh sách. Nếu `toModel` đã thêm self link và các relation nghiệp vụ cho từng item, collection được tạo ra sẽ mang các link đó theo từng phần tử. Tuy nhiên, link của chính collection như `self`, `next` hoặc `prev` vẫn cần được bổ sung theo hợp đồng API. Bài học này tập trung vào cách dùng phương thức, cách tổ chức assembler và những điều cần kiểm thử.
+`toCollectionModel` helps keep item representations consistent between detail endpoints and list endpoints. If `toModel` already adds a self link and business relations for each item, the resulting collection carries those links per item. However, the collection's own links such as `self`, `next`, or `prev` still need to be added according to the API contract. This lesson focuses on how to use the method, how to organize the assembler, and what to test.
 
-## 1. Vai trò của toCollectionModel
+## 1. Role of toCollectionModel
 
-Một assembler thường chịu trách nhiệm chuyển domain object thành representation model. Với một tài nguyên đơn lẻ, phương thức `toModel(T entity)` tạo một model. Với nhiều tài nguyên, `toCollectionModel(Iterable<? extends T> entities)` chuyển toàn bộ phần tử thành các model rồi trả về một `CollectionModel<D>`.
+An assembler is typically responsible for converting a domain object into a representation model. For a single resource, the `toModel(T entity)` method creates one model. For multiple resources, `toCollectionModel(Iterable<? extends T> entities)` converts all elements into models and returns a `CollectionModel<D>`.
 
-| Phương thức | Đầu vào | Kết quả | Mục đích |
+| Method | Input | Result | Purpose |
 | --- | --- | --- | --- |
-| `toModel(entity)` | Một domain object | Một representation model | Chuyển đổi một item và tạo link của item. |
-| `toCollectionModel(entities)` | Một `Iterable` domain object | `CollectionModel` chứa nhiều representation model | Chuyển đổi một tập hợp item theo cùng quy tắc. |
+| `toModel(entity)` | One domain object | One representation model | Converts one item and creates the item's links. |
+| `toCollectionModel(entities)` | An `Iterable` of domain objects | `CollectionModel` containing multiple representation models | Converts a collection of items using the same rules. |
 
-Ví dụ với API đơn hàng:
+For example, with an order API:
 
-- `toModel(order)` tạo `EntityModel<OrderView>` cho một đơn hàng.
-- `toCollectionModel(orders)` gọi quy tắc chuyển đổi item cho các đơn hàng trong tập hợp và trả `CollectionModel<EntityModel<OrderView>>`.
+- `toModel(order)` creates an `EntityModel<OrderView>` for one order.
+- `toCollectionModel(orders)` applies the item-conversion rule to the orders in the collection and returns `CollectionModel<EntityModel<OrderView>>`.
 
-Điểm quan trọng là collection model chứa các representation đã được tạo. Nó không thay thế logic chuyển đổi của từng item và cũng không tự quyết định các quy tắc nghiệp vụ như đơn nào có thể hủy.
+The key point is that the collection model holds the already-created representations. It does not replace the conversion logic for individual items, nor does it decide business rules such as which orders can be cancelled.
 
-## 2. Hiểu kiểu generic của RepresentationModelAssembler
+## 2. Understanding RepresentationModelAssembler Generics
 
-Interface `RepresentationModelAssembler<T, D>` có hai tham số kiểu chính:
+The `RepresentationModelAssembler<T, D>` interface has two main type parameters:
 
-- `T` là kiểu dữ liệu đầu vào, thường là domain object hoặc entity được service trả về.
-- `D` là kiểu representation model đầu ra, chẳng hạn `EntityModel<OrderView>` hoặc một class kế thừa `RepresentationModel`.
+- `T` is the input data type, usually a domain object or entity returned by a service.
+- `D` is the output representation model type, such as `EntityModel<OrderView>` or a class extending `RepresentationModel`.
 
-Ví dụ khai báo assembler:
+Example assembler declaration:
 
 ```java
 @Component
@@ -36,26 +36,26 @@ class OrderModelAssembler
 
     @Override
     public EntityModel<OrderView> toModel(Order order) {
-        // Chuyển một Order thành EntityModel<OrderView>.
+        // Convert an Order into EntityModel<OrderView>.
     }
 }
 ```
 
-Với khai báo này, `toCollectionModel(...)` nhận một tập hợp `Order` và tạo `CollectionModel<EntityModel<OrderView>>`. Kiểu generic cho biết rõ mỗi phần tử trong collection là representation nào.
+With this declaration, `toCollectionModel(...)` accepts a collection of `Order` objects and produces `CollectionModel<EntityModel<OrderView>>`. The generic types clearly specify which representation each element in the collection has.
 
-Nếu ứng dụng dùng `OrderModel extends RepresentationModel<OrderModel>`, assembler có thể khai báo `RepresentationModelAssembler<Order, OrderModel>`. Khi đó kết quả collection là `CollectionModel<OrderModel>`. Hãy giữ kiểu đầu ra nhất quán với model thực tế mà `toModel` trả về.
+If the application uses `OrderModel extends RepresentationModel<OrderModel>`, the assembler can declare `RepresentationModelAssembler<Order, OrderModel>`. In that case, the collection result is `CollectionModel<OrderModel>`. Keep the output type consistent with the actual model returned by `toModel`.
 
-## 3. Xây dựng toModel trước khi dùng toCollectionModel
+## 3. Building toModel Before Using toCollectionModel
 
-`toCollectionModel` dựa trên phương thức chuyển đổi một phần tử. Vì vậy, hãy hoàn thiện `toModel` trước: xác định dữ liệu công khai, tạo model và thêm link cho item.
+`toCollectionModel` relies on the single-element conversion method. Therefore, complete `toModel` first: define the public data, build the model, and add links for the item.
 
-Giả sử API có DTO:
+Suppose the API has a DTO:
 
 ```java
 public record OrderView(UUID id, String status, BigDecimal total) {}
 ```
 
-Assembler có thể chuyển `Order` thành `EntityModel<OrderView>` như sau:
+The assembler can convert `Order` into `EntityModel<OrderView>` as follows:
 
 ```java
 @Component
@@ -79,13 +79,13 @@ class OrderModelAssembler
 }
 ```
 
-Mỗi item được tạo có dữ liệu của đơn hàng và self link tới GET endpoint chi tiết. Có thể thêm các relation khác như `customer` hoặc `cancel` nếu hợp đồng API cần và điều kiện nghiệp vụ cho phép.
+Each generated item contains the order data and a self link to the detail GET endpoint. Additional relations such as `customer` or `cancel` can be added if the API contract requires them and business conditions allow.
 
-Khi `toModel` được gọi riêng cho endpoint chi tiết hoặc được dùng trong `toCollectionModel`, cùng một quy tắc biểu diễn sẽ được áp dụng. Điều này tránh việc endpoint chi tiết và endpoint danh sách tạo hai kiểu item khác nhau.
+When `toModel` is called standalone for the detail endpoint or used inside `toCollectionModel`, the same representation rules are applied. This avoids having the detail endpoint and the list endpoint produce two different item shapes.
 
-## 4. Gọi toCollectionModel trong controller
+## 4. Calling toCollectionModel in a Controller
 
-Khi service trả về một `List<Order>` hoặc một kiểu `Iterable<Order>`, controller có thể truyền trực tiếp kết quả cho assembler:
+When the service returns a `List<Order>` or any `Iterable<Order>`, the controller can pass the result directly to the assembler:
 
 ```java
 @RestController
@@ -116,25 +116,25 @@ class OrderController {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `orderService.findAll()` tải tập hợp domain object.
-2. `toCollectionModel(...)` chuyển từng `Order` bằng `toModel(...)`.
-3. Mỗi item có self link riêng do assembler tạo.
-4. Controller bổ sung self link ở cấp collection.
-5. Controller trả `CollectionModel` để Spring HATEOAS tuần tự hóa theo media type đã cấu hình.
+1. `orderService.findAll()` loads the collection of domain objects.
+2. `toCollectionModel(...)` converts each `Order` via `toModel(...)`.
+3. Each item gets its own self link created by the assembler.
+4. The controller adds the collection-level self link.
+5. The controller returns the `CollectionModel` for Spring HATEOAS to serialize according to the configured media type.
 
-Link cấp collection cần được tạo riêng vì `toModel` chỉ biết một item. Assembler không thể tự suy ra URI của collection từ URI của từng item trong mọi API.
+The collection-level link must be created separately because `toModel` only knows about a single item. An assembler cannot automatically infer the collection URI from an individual item's URI across all APIs.
 
-## 5. Điều gì xảy ra bên trong toCollectionModel?
+## 5. What Happens Inside toCollectionModel?
 
-Về mặt sử dụng, có thể hiểu `toCollectionModel` thực hiện ba bước:
+From a usage perspective, `toCollectionModel` performs three steps:
 
-1. Nhận một `Iterable` các đối tượng đầu vào.
-2. Gọi `toModel` cho từng phần tử để tạo representation model.
-3. Gom các model đó vào `CollectionModel` và trả kết quả.
+1. Receives an `Iterable` of input objects.
+2. Calls `toModel` for each element to build a representation model.
+3. Collects those models into a `CollectionModel` and returns the result.
 
-Có thể hình dung luồng chuyển đổi:
+You can visualize the conversion flow:
 
 ```mermaid
 flowchart TD
@@ -145,17 +145,17 @@ flowchart TD
     C --> F[CollectionModel]
     D --> F
     E --> F
-    F --> G[Thêm link cấp collection]
+    F --> G[Add collection-level links]
     G --> H[HAL representation]
 ```
 
-Điều này có nghĩa là các quy tắc trong `toModel` được áp dụng cho từng phần tử. Nếu `toModel` thêm self link, mọi item trong collection sẽ nhận self link. Nếu `toModel` thêm link `customer`, mỗi item có thể trỏ tới khách hàng tương ứng.
+This means that the rules inside `toModel` are applied to every element. If `toModel` adds a self link, every item in the collection receives a self link. If `toModel` adds a `customer` link, each item can point to its corresponding customer.
 
-Phương thức không tự thêm link `self` của collection, không tự tạo link phân trang và không tự thêm relation nghiệp vụ cấp danh sách. Những liên kết đó cần được bổ sung tại nơi có đủ thông tin về collection và request.
+The method does not automatically add a collection `self` link, does not automatically create pagination links, and does not automatically add list-level business relations. Those links must be added where sufficient information about the collection and request is available.
 
-## 6. Thêm link ở cấp collection sau khi chuyển đổi
+## 6. Adding Collection-Level Links After Conversion
 
-Sau khi gọi `toCollectionModel`, kết quả là một `CollectionModel` có thể nhận thêm các link cấp collection bằng `add(...)`:
+After calling `toCollectionModel`, the result is a `CollectionModel` to which you can attach collection-level links using `add(...)`:
 
 ```java
 CollectionModel<EntityModel<OrderView>> collection =
@@ -164,15 +164,15 @@ CollectionModel<EntityModel<OrderView>> collection =
 collection.add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Link `self` trỏ tới collection. Nếu API có endpoint tìm kiếm, có thể bổ sung relation `search` bằng cách tham chiếu đúng method và mapping của endpoint đó. Nếu query parameter có giá trị cụ thể, hãy truyền giá trị đó để tạo URI cụ thể; nếu client cần tự chọn giá trị, cân nhắc URI template.
+The `self` link points to the collection. If the API has a search endpoint, you can add a `search` relation by referencing that endpoint's method and mapping. If a query parameter has a concrete value, pass that value to generate a concrete URI; if the client needs to choose the value itself, consider a URI template.
 
-Không thêm self link của item lần nữa sau khi `toCollectionModel` đã gọi `toModel`. Nếu assembler đã tạo self link cho từng item, controller chỉ nên bổ sung link ở cấp collection. Quy tắc này giúp tránh duplicate self relation.
+Do not add an item's self link again after `toCollectionModel` has called `toModel`. If the assembler already creates the self link for each item, the controller should only add collection-level links. This rule prevents duplicate `self` relations.
 
-## 7. CollectionModel và relation của phần tử nhúng
+## 7. CollectionModel and Embedded Item Relations
 
-Khi collection được tuần tự hóa thành HAL, các item thường được đặt trong `_embedded`; các link cấp collection nằm trong `_links` ở ngoài cùng.
+When a collection is serialized to HAL, items are typically placed inside `_embedded`; collection-level links reside in the top-level `_links`.
 
-Ví dụ response rút gọn:
+Abbreviated response example:
 
 ```json
 {
@@ -208,13 +208,13 @@ Ví dụ response rút gọn:
 }
 ```
 
-Relation `orders` trong `_embedded` là tên collection relation mà relation provider của Spring HATEOAS xác định. Nếu cần tên cụ thể, cấu hình relation cho model bằng `@Relation` hoặc cơ chế relation provider tương ứng và kiểm tra response thực tế.
+The `orders` relation inside `_embedded` is the collection relation name determined by Spring HATEOAS's relation provider. If a specific name is needed, configure the relation for the model using `@Relation` or the corresponding relation provider mechanism and inspect the actual response.
 
-Client cần phân biệt link cấp collection với link trong từng item. Không dùng URI `/orders` để thay cho self link của item `/orders/42`; cũng không giả định mỗi item có cùng một `href`.
+Clients must distinguish collection-level links from links inside each item. Do not use the `/orders` URI in place of an item's self link `/orders/42`; and do not assume every item shares the same `href`.
 
-## 8. Xử lý collection rỗng
+## 8. Handling Empty Collections
 
-Service có thể trả về một tập hợp rỗng. `toCollectionModel` vẫn tạo collection model với content không có phần tử. Controller vẫn có thể thêm self link của collection:
+A service may return an empty collection. `toCollectionModel` still creates a collection model with empty content. The controller can still add the collection's self link:
 
 ```java
 CollectionModel<EntityModel<OrderView>> collection =
@@ -224,15 +224,15 @@ collection.add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 return collection;
 ```
 
-Collection rỗng là kết quả hợp lệ, chẳng hạn người dùng chưa tạo đơn hàng nào hoặc bộ lọc không tìm thấy kết quả. Client nên xử lý trường hợp không có item và không phụ thuộc vào việc `_embedded` luôn xuất hiện.
+An empty collection is a valid result, for example when a user has not created any orders yet or a filter finds no matches. Clients should handle the case where there are no items and should not rely on `_embedded` always being present.
 
-Khi HAL không có phần tử để suy luận relation của embedded collection, cấu trúc `_embedded` hoặc tên relation có thể không xuất hiện như trường hợp collection có dữ liệu. Nếu hợp đồng yêu cầu một relation ổn định cả khi rỗng, hãy cấu hình fallback type hoặc relation phù hợp với phiên bản Spring HATEOAS đang dùng và viết kiểm thử cho response rỗng.
+When HAL has no elements from which to infer the embedded collection's relation, the `_embedded` structure or relation name may not appear the same way as when the collection has data. If the contract requires a stable relation even when empty, configure a fallback type or relation suitable for your Spring HATEOAS version and write tests for empty responses.
 
-## 9. Giữ ranh giới giữa collection và phân trang
+## 9. Keeping Boundaries Between Collection and Pagination
 
-`toCollectionModel` chuyển đổi một tập hợp thành `CollectionModel`. Phương thức không tự tạo metadata phân trang như số trang hiện tại, kích thước trang, tổng số phần tử hay tổng số trang. Nó cũng không tự quyết định `prev` và `next`.
+`toCollectionModel` converts a collection into a `CollectionModel`. The method does not generate pagination metadata such as current page number, page size, total elements, or total pages. Nor does it decide `prev` and `next`.
 
-Nếu service trả về `Page<Order>`, có thể dùng `PagedResourcesAssembler` để tạo `PagedModel`:
+If the service returns `Page<Order>`, you can use `PagedResourcesAssembler` to build a `PagedModel`:
 
 ```java
 @GetMapping
@@ -245,19 +245,19 @@ PagedModel<EntityModel<OrderView>> all(
 }
 ```
 
-`PagedResourcesAssembler` dùng `Page` cùng `RepresentationModelAssembler` để tạo representation có metadata và link điều hướng trang. Không nên chỉ lấy `page.getContent()` rồi gọi `toCollectionModel` nếu client cần biết metadata phân trang; cách đó chỉ giữ các item của trang hiện tại và làm mất thông tin trang nếu không bổ sung riêng.
+`PagedResourcesAssembler` uses the `Page` together with `RepresentationModelAssembler` to build a representation with metadata and page navigation links. Do not simply take `page.getContent()` and call `toCollectionModel` if clients need pagination metadata; that approach only keeps the current page's items and loses page information unless added separately.
 
-## 10. Khác biệt với reactive assembler
+## 10. Differences from the Reactive Assembler
 
-`RepresentationModelAssembler.toCollectionModel(...)` nhận một `Iterable` và trả về `CollectionModel` đồng bộ. Phương thức này phù hợp với luồng Spring MVC hoặc dữ liệu đã có sẵn dưới dạng collection đồng bộ.
+`RepresentationModelAssembler.toCollectionModel(...)` takes an `Iterable` and returns a synchronous `CollectionModel`. This method suits Spring MVC flows or data already available as a synchronous collection.
 
-Trong Spring WebFlux, dữ liệu thường là `Flux<T>`. Spring HATEOAS cung cấp `ReactiveRepresentationModelAssembler` với phương thức `toCollectionModel(Flux<? extends T>, ServerWebExchange)` trả về `Mono<CollectionModel<D>>`. Đây là API riêng cho luồng reactive.
+In Spring WebFlux, data is commonly a `Flux<T>`. Spring HATEOAS provides `ReactiveRepresentationModelAssembler` with the method `toCollectionModel(Flux<? extends T>, ServerWebExchange)` returning `Mono<CollectionModel<D>>`. This is a dedicated API for reactive streams.
 
-Không truyền trực tiếp `Flux<T>` vào `RepresentationModelAssembler.toCollectionModel(...)` và cũng không gọi `.block()` để biến `Mono<CollectionModel<D>>` thành kết quả đồng bộ trong WebFlux. Hãy dùng reactive assembler và kết hợp publisher trong pipeline.
+Do not pass `Flux<T>` directly into `RepresentationModelAssembler.toCollectionModel(...)`, and do not call `.block()` to turn a `Mono<CollectionModel<D>>` into a synchronous result in WebFlux. Use the reactive assembler and compose the publisher within the pipeline.
 
-## 11. Kiểm thử toCollectionModel
+## 11. Testing toCollectionModel
 
-Nên kiểm thử cả số lượng phần tử, dữ liệu sau chuyển đổi và link trên từng item. Ví dụ với JUnit và AssertJ:
+You should test the element count, converted data, and links on each item. Example with JUnit and AssertJ:
 
 ```java
 @Test
@@ -278,9 +278,9 @@ void convertsEveryOrderToAnEntityModel() {
 }
 ```
 
-Ví dụ giả định `OrderView` là record có accessor `id()` và assembler tạo self link. Nếu DTO là class thông thường, dùng getter tương ứng. Khi kiểm tra URI, xác nhận mỗi item có `href` đúng ID của nó.
+The example assumes `OrderView` is a record with an `id()` accessor and that the assembler creates a self link. If the DTO is a regular class, use the corresponding getter. When checking URIs, verify that each item has an `href` matching its own ID.
 
-Kiểm thử collection rỗng:
+Testing an empty collection:
 
 ```java
 @Test
@@ -292,7 +292,7 @@ void createsAnEmptyCollectionModel() {
 }
 ```
 
-Ngoài unit test, kiểm thử HTTP bằng MockMvc để xác nhận HAL serialization:
+Beyond unit tests, perform HTTP tests with MockMvc to verify HAL serialization:
 
 ```java
 mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
@@ -302,37 +302,37 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-Tên `orders` cần khớp relation được cấu hình trong ứng dụng. Hãy có test cho collection rỗng, một item và nhiều item. Nếu API có phân trang, kiểm thử `PagedResourcesAssembler` riêng cho trang đầu, trang giữa và trang cuối.
+The name `orders` must match the relation configured in the application. Include tests for empty collections, single items, and multiple items. If the API uses pagination, test `PagedResourcesAssembler` separately for the first, middle, and last pages.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-**Nghĩ rằng toCollectionModel tự tạo self link của collection.** Phương thức chuyển đổi item và gom chúng vào collection; link cấp collection cần được thêm riêng.
+**Assuming toCollectionModel creates the collection's self link automatically.** The method converts items and collects them into a collection; collection-level links must be added separately.
 
-**Không định nghĩa toModel đầy đủ.** Nếu `toModel` thiếu self link hoặc trường dữ liệu, mọi item được chuyển qua `toCollectionModel` đều thiếu cùng phần đó.
+**Not defining toModel completely.** If `toModel` is missing a self link or data field, every item converted via `toCollectionModel` will be missing that same part.
 
-**Thêm self link item hai lần.** Assembler đã tạo self link cho từng item; controller không nên lặp qua content để thêm lại relation này.
+**Adding item self links twice.** The assembler already creates the self link for each item; the controller should not iterate over the content to add this relation again.
 
-**Dùng toCollectionModel cho phân trang mà bỏ metadata.** `CollectionModel` không phải `PagedModel`. Dùng `PagedResourcesAssembler` khi cần metadata và link trang.
+**Using toCollectionModel for pagination and losing metadata.** `CollectionModel` is not `PagedModel`. Use `PagedResourcesAssembler` when page metadata and links are needed.
 
-**Truyền Flux vào assembler đồng bộ.** `toCollectionModel` của `RepresentationModelAssembler` nhận `Iterable`; với WebFlux, dùng `ReactiveRepresentationModelAssembler`.
+**Passing a Flux to a synchronous assembler.** `toCollectionModel` on `RepresentationModelAssembler` accepts an `Iterable`; for WebFlux, use `ReactiveRepresentationModelAssembler`.
 
-**Bỏ qua collection rỗng.** Test chỉ có dữ liệu có thể bỏ sót lỗi relation hoặc cấu trúc HAL khi không có item.
+**Ignoring empty collections.** Tests with only populated data can miss relation or HAL structure issues when no items exist.
 
-**Để assembler truy vấn database cho từng item.** Assembler nên chuyển đổi dữ liệu đã được service tải. Tránh tạo N+1 query do truy cập quan hệ lazy trong `toModel`.
+**Letting the assembler query the database for each item.** The assembler should convert data already loaded by the service. Avoid causing N+1 queries by accessing lazy relationships inside `toModel`.
 
-## 13. Bài tập thực hành và tiêu chí hoàn thành
+## 13. Practice Exercise and Completion Criteria
 
-Hãy hoàn thiện endpoint `GET /orders` bằng `toCollectionModel`:
+Complete the `GET /orders` endpoint using `toCollectionModel`:
 
-1. Tạo `OrderView` chứa các trường API cần công bố.
-2. Viết `OrderModelAssembler implements RepresentationModelAssembler<Order, EntityModel<OrderView>>`.
-3. Trong `toModel`, tạo DTO và self link cho từng đơn hàng.
-4. Gọi `toCollectionModel(orderService.findAll())` trong controller.
-5. Bổ sung self link cấp collection sau khi chuyển đổi.
-6. Xác nhận mỗi item có một self link riêng và không bị trùng.
-7. Kiểm tra response HAL có relation collection và các item trong `_embedded`.
-8. Kiểm tra collection rỗng và xác định relation cần công bố khi không có item.
-9. Nếu service trả `Page<Order>`, dùng `PagedResourcesAssembler` và kiểm tra metadata trang.
-10. Nếu ứng dụng dùng WebFlux, thử chuyển đổi tương tự bằng `ReactiveRepresentationModelAssembler`.
+1. Create `OrderView` containing the fields the API needs to expose.
+2. Write `OrderModelAssembler implements RepresentationModelAssembler<Order, EntityModel<OrderView>>`.
+3. In `toModel`, build the DTO and self link for each order.
+4. Call `toCollectionModel(orderService.findAll())` in the controller.
+5. Add the collection-level self link after conversion.
+6. Verify that each item has its own self link without duplicates.
+7. Verify that the HAL response has the collection relation and items inside `_embedded`.
+8. Test empty collections and decide which relation should be exposed when there are no items.
+9. If the service returns `Page<Order>`, use `PagedResourcesAssembler` and verify page metadata.
+10. If the application uses WebFlux, try a similar conversion using `ReactiveRepresentationModelAssembler`.
 
-Bạn đã nắm được `toCollectionModel` khi có thể giải thích cách phương thức dùng `toModel` cho từng phần tử, tạo collection model từ `Iterable`, phân biệt link của item và collection, xử lý collection rỗng và chọn đúng API cho phân trang hoặc reactive stream. Đây là cơ sở để các endpoint danh sách áp dụng cùng một hợp đồng hypermedia cho mọi item.
+You have mastered `toCollectionModel` when you can explain how the method applies `toModel` to each element, builds a collection model from an `Iterable`, distinguishes item links from collection links, handles empty collections, and chooses the right API for pagination or reactive streams. This is the basis for list endpoints to apply the same hypermedia contract across all items.

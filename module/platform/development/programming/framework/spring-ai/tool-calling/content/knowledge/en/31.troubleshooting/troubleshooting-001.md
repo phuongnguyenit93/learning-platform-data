@@ -1,80 +1,80 @@
-# Mô hình không gọi công cụ dù công cụ đã được khai báo
+# Model Does Not Call a Tool Even Though the Tool Is Declared
 
-Trong một ứng dụng Spring AI Tool Calling, bạn có thể đã viết `@Tool` đúng cú pháp, khởi động ứng dụng thành công và gửi câu hỏi có vẻ cần dữ liệu nghiệp vụ, nhưng mô hình vẫn trả một câu trả lời tự nhiên mà không tra cứu dịch vụ. Đôi khi phản hồi thực sự đã chứa tool call nhưng callback không được chạy; đôi khi callback đã chạy nhưng `ChatClient.call().content()` chỉ hiển thị câu cuối nên người phát triển tưởng là không có lời gọi công cụ.
+In a Spring AI Tool Calling application, you may have written `@Tool` with valid syntax, started the application successfully, and sent a question that appears to require business data, yet the model still returns a natural-language answer without querying the service. Sometimes the response actually already contained a tool call, but the callback was not executed; sometimes the callback did run, but `ChatClient.call().content()` only displays the final sentence, leading developers to think no tool call occurred.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của module `SPRING_AI_TOOL_CALLING`. Mục tiêu là tìm đúng nguyên nhân, từ việc công cụ chưa được **công bố cho request**, lựa chọn của model/provider, JSON Schema, thứ tự advisors cho đến việc **thực thi** bằng `ToolCallingManager`. Những cách kiểm tra dưới đây ưu tiên bằng chứng kỹ thuật, tránh khắc phục bằng cách ép model gọi công cụ hoặc mở rộng quyền một cách mù quáng.
+This lesson belongs to the **Troubleshooting** chapter of the `SPRING_AI_TOOL_CALLING` module. The goal is to find the exact root cause, from the tool not being **exposed to the request**, model/provider selection, JSON Schema, and advisor ordering, to **execution** by `ToolCallingManager`. The checks below prioritize technical evidence and avoid workarounds like forcing the model to call tools or blindly expanding permissions.
 
-## 1. Trước tiên xác định “không gọi công cụ” nghĩa là gì
+## 1. First, Clarify What "Does Not Call the Tool" Means
 
-Đây là bốn tình huống **khác nhau** và không nên sửa cùng một cách:
+These are four **distinct** situations and should not be fixed the same way:
 
-| Mã | Dấu hiệu quan sát | Vấn đề thực sự | Nơi cần kiểm tra |
+| Code | Observed Symptom | Actual Problem | Where to Check |
 |---|---|---|---|
-| **A — Không được công bố** | Mô hình không hề nhận tool definitions | `@Tool` đã tồn tại trong Java nhưng không được gắn vào prompt hiện tại | `ChatClient.tools(...)`, defaults, callbacks, provider |
-| **B — Có tool nhưng không đề xuất** | Raw `ChatResponse.hasToolCalls() == false` | Model chọn trả lời trực tiếp, hỏi lại, bị tool choice chặn hoặc không hiểu công dụng | Prompt, `tool_choice`, model capability, description, schema |
-| **C — Có đề xuất nhưng không thực thi** | Raw `ChatResponse.hasToolCalls() == true`, service counter vẫn 0 | `ToolCallingAdvisor` bị tắt, dùng `ChatModel` trực tiếp, confirmation đang chờ, resolver/policy từ chối | Advisor, manager, confirmation, quyền, exceptions |
-| **D — Đã thực thi nhưng không thấy** | Service có trace, người dùng chỉ thấy final text/không có dữ liệu | Kết quả được gửi lại model, bị tổng hợp/ẩn trong `content()`, `returnDirect`, streaming hoặc lỗi sau execution | Transcript, result converter, streaming, memory và observability |
+| **A — Not exposed** | The model never receives tool definitions | `@Tool` exists in Java, but is not attached to the current prompt | `ChatClient.tools(...)`, defaults, callbacks, provider |
+| **B — Tool present, not proposed** | Raw `ChatResponse.hasToolCalls() == false` | The model chooses to answer directly, asks for clarification, is blocked by tool choice, or does not understand its purpose | Prompt, `tool_choice`, model capability, description, schema |
+| **C — Proposed, not executed** | Raw `ChatResponse.hasToolCalls() == true`, service counter remains 0 | `ToolCallingAdvisor` is disabled, `ChatModel` is called directly, confirmation is pending, or resolver/policy rejects it | Advisor, manager, confirmation, permissions, exceptions |
+| **D — Executed, not visible** | Service has a trace, user only sees final text / missing data | The result was sent back to the model, summarized/hidden in `content()`, `returnDirect`, streaming, or post-execution error | Transcript, result converter, streaming, memory, and observability |
 
-**Không kết luận “tool không chạy” chỉ vì final answer không nhắc tên tool.** Spring AI không bắt buộc mô hình nói “Tôi đã gọi lookupOrder”; nó thường tổng hợp tool result thành câu trả lời cuối.
+**Do not conclude "the tool did not run" just because the final answer does not mention the tool's name.** Spring AI does not require the model to say "I called lookupOrder"; it typically synthesizes the tool result into the final response.
 
-### Cây quyết định chẩn đoán
+### Diagnostic Decision Tree
 
 ```mermaid
 flowchart TD
-    A[User request không có dữ liệu mong đợi] --> B{Tool definition có trong request thực?}
-    B -->|Không| C[Kiểm tra .tools, defaults, options, provider]
-    B -->|Có| D{Raw ChatResponse.hasToolCalls?}
-    D -->|Không| E[Kiểm tra task có cần tool, tool choice, prompt, schema, model]
-    D -->|Có| F{Callback thực thi chưa?}
-    F -->|Chưa| G[Kiểm tra ChatModel vs ChatClient, advisor, confirmation, resolver, auth]
-    F -->|Rồi| H{Tool result được đưa lại vào lịch sử?}
-    H -->|Không| I[Kiểm tra ToolExecutionResult, memory, stream, errors]
-    H -->|Có| J[Kiểm tra synthesis, result format, returnDirect, context]
+    A[User request lacks expected data] --> B{Tool definition present in actual request?}
+    B -->|No| C[Check .tools, defaults, options, provider]
+    B -->|Yes| D{Raw ChatResponse.hasToolCalls?}
+    D -->|No| E[Check whether task needs a tool, tool choice, prompt, schema, model]
+    D -->|Yes| F{Callback executed yet?}
+    F -->|No| G[Check ChatModel vs ChatClient, advisor, confirmation, resolver, auth]
+    F -->|Yes| H{Tool result appended back to history?}
+    H -->|No| I[Check ToolExecutionResult, memory, stream, errors]
+    H -->|Yes| J[Check synthesis, result format, returnDirect, context]
 ```
 
-**Điểm quan trọng:** `hasToolCalls()` là phép kiểm tra trên phản hồi **thô hoặc phản hồi trung gian**. Khi `ChatClient` bật `ToolCallingAdvisor` tự động, phản hồi cuối thường **không còn** tool call vì advisor đã thực thi và gọi model lại. Muốn nhìn vòng đầu, hãy dùng một lời gọi chẩn đoán riêng ở chế độ không tự thực thi (trình bày bên dưới).
+**Key point:** `hasToolCalls()` is an inspection on a **raw or intermediate** response. When `ChatClient` enables automatic `ToolCallingAdvisor`, the final response usually **no longer contains** a tool call because the advisor has already executed it and called the model again. To inspect the first round, use a separate diagnostic call in non-auto-execution mode (shown below).
 
-## 2. Hiểu đúng hợp đồng trong Spring AI 2.1.0
+## 2. Understanding the Contract in Spring AI 2.1.0
 
-Spring AI tách ba trách nhiệm:
+Spring AI separates three responsibilities:
 
-| Thành phần | Vai trò | Điều **không** tự làm |
+| Component | Role | What It Does **Not** Do Automatically |
 |---|---|---|
-| `@Tool` và `ToolCallback` | Mô tả công cụ Java và cách gọi code ứng dụng | Không tự buộc mô hình chọn tool |
-| `ToolDefinition` | `name`, `description`, `inputSchema` gửi cho model | Không kiểm tra authorization cho resource |
-| `ChatModel` | Gửi model request và nhận `ChatResponse` thô | **Không tự thực thi tool calls** ở Spring AI 2.x |
-| `ChatClient` + `ToolCallingAdvisor` | Điều phối model → callback → tool result → model tiếp | Không quyết định thay model khi nào nên gọi tool |
-| `ToolCallingManager` | Phân giải callback, chạy, xử lý giới hạn/lỗi/confirmation | Không đảm bảo model sẽ đề xuất tool |
-| Business service | Xác thực user/tenant, validate, thực thi nghiệp vụ | Không được tin arguments của model là quyền |
+| `@Tool` and `ToolCallback` | Describes the Java tool and how to invoke application code | Does not force the model to select the tool |
+| `ToolDefinition` | `name`, `description`, `inputSchema` sent to the model | Does not check authorization for resources |
+| `ChatModel` | Sends a model request and receives a raw `ChatResponse` | **Does not automatically execute tool calls** in Spring AI 2.x |
+| `ChatClient` + `ToolCallingAdvisor` | Orchestrates model → callback → tool result → next model call | Does not decide on behalf of the model when to call a tool |
+| `ToolCallingManager` | Resolves callbacks, executes them, and handles limits/errors/confirmation | Does not guarantee the model will propose a tool |
+| Business service | Authenticates user/tenant, validates, and executes business logic | Must not trust model arguments as permissions |
 
-Luồng bình thường:
+Normal flow:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient
     participant A as ToolCallingAdvisor
     participant M as ChatModel
     participant T as ToolCallingManager
     participant S as Service
-    U->>C: Kiểm tra đơn ORD-2048
+    U->>C: Check order ORD-2048
     C->>A: Prompt + tools
-    A->>M: Model request có ToolDefinition
+    A->>M: Model request with ToolDefinition
     M-->>A: ToolCall lookupOrder(orderId)
     A->>T: executeToolCalls
     T->>S: lookupOrder
-    S-->>T: Trạng thái đơn
+    S-->>T: Order status
     T-->>A: ToolExecutionResult
-    A->>M: Lịch sử + tool response
-    M-->>C: Câu trả lời cuối
-    C-->>U: Đơn đang giao
+    A->>M: History + tool response
+    M-->>C: Final answer
+    C-->>U: Order is in transit
 ```
 
-Ở Spring AI 2.1.0, `ChatClient` thường tự thêm `ToolCallingAdvisor`. Nhưng khi bạn gọi thẳng `chatModel.call(prompt)`, dùng custom loop, tắt advisor hoặc chỉ kiểm tra `ChatClient.content()`, kết quả quan sát sẽ khác nhau. Vì vậy phải biết **đường gọi thực tế** trước khi debug.
+In Spring AI 2.1.0, `ChatClient` typically auto-adds `ToolCallingAdvisor`. However, when you call `chatModel.call(prompt)` directly, use a custom loop, disable the advisor, or only inspect `ChatClient.content()`, the observed behavior differs. Therefore, you must know the **actual invocation path** before debugging.
 
-## 3. Bước tái hiện: một công cụ chỉ đọc, một câu hỏi cần dữ liệu thật
+## 3. Reproduction Step: One Read-Only Tool, One Question Needing Real Data
 
-Bắt đầu bằng một tool không có side effect. Công cụ tra cứu đơn giúp biết chính xác callback đã chạy hay chưa và tránh phát sinh giao dịch trong quá trình chẩn đoán.
+Start with a tool that has no side effects. An order lookup tool lets you know precisely whether the callback ran and avoids creating transactions during diagnosis.
 
 ```java
 public final class OrderLookupTools {
@@ -89,13 +89,13 @@ public final class OrderLookupTools {
     @Tool(
         name = "lookupOrder",
         description = """
-            Chỉ đọc trạng thái hiện tại của đơn hàng theo mã.
-            Dùng khi người dùng hỏi tình trạng giao hàng hoặc đơn đã giao chưa.
-            Không hủy, chỉnh sửa hay hoàn tiền.
-            Nếu thiếu mã đơn, hãy hỏi lại thay vì tự đoán.
+            Read-only lookup of the current status of an order by ID.
+            Use when the user asks about delivery status or whether an order has been delivered.
+            Do not cancel, modify, or refund.
+            If the order ID is missing, ask for it instead of guessing.
             """)
     public OrderStatus lookupOrder(
-            @ToolParam(description = "Mã đơn, ví dụ ORD-2048")
+            @ToolParam(description = "Order ID, for example ORD-2048")
             String orderId,
             ToolContext toolContext) {
 
@@ -110,9 +110,9 @@ public final class OrderLookupTools {
 }
 ```
 
-`OrderService`, `OrderStatus` và `requireTenant(...)` là thành phần nghiệp vụ minh họa. Trong môi trường test, dùng fake service trả về một trạng thái cố định. Trong sản phẩm thật, `requireTenant(...)` đọc từ `ToolContext` do server tạo sau xác thực; không lấy `tenantId` từ JSON model sinh.
+`OrderService`, `OrderStatus`, and `requireTenant(...)` are illustrative business components. In a test environment, use a fake service returning a fixed status. In production, `requireTenant(...)` reads from `ToolContext` created by the server after authentication; do not read `tenantId` from model-generated JSON.
 
-Tạo một `ChatClient` **không chứa các default tools khác** để tránh nhiễu:
+Create a `ChatClient` **without any other default tools** to avoid interference:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel).build();
@@ -120,8 +120,8 @@ OrderLookupTools orderTools = new OrderLookupTools(fakeOrderService);
 
 String answer = client.prompt()
         .user("""
-            Hãy cho tôi biết trạng thái mới nhất của đơn ORD-2048
-            trong hệ thống đơn hàng của ứng dụng.
+            Please tell me the latest status of order ORD-2048
+            in the application's order system.
             """)
         .tools(orderTools)
         .toolContext(Map.of("tenantId", "tenant-demo"))
@@ -132,15 +132,15 @@ System.out.println("Answer: " + answer);
 System.out.println("Tool invocations: " + orderTools.invocations());
 ```
 
-**Đây là probe, không phải prompt bắt buộc phải gọi tool.** Mô hình vẫn có quyền trả lời hoặc hỏi lại nếu tool/schema/provider không phù hợp. Nhưng câu hỏi đòi trạng thái hiện tại mà model không tự biết, nên nó thích hợp để chẩn đoán. Nếu counter bằng 0, tiếp tục đi theo sơ đồ ở trên.
+**This is a probe, not a prompt that forces tool execution.** The model still has the right to answer or ask for clarification if the tool, schema, or provider is unsuitable. However, the question requires live state that the model cannot know on its own, making it suitable for diagnosis. If the counter is 0, continue following the diagram above.
 
-Không dùng một công cụ có side effect như `refundPayment` hay `deleteCustomer` để “thử xem model có gọi tool không”. Không bật forced tool choice hoặc bỏ kiểm tra quyền trên môi trường production để debug.
+Do not use a tool with side effects like `refundPayment` or `deleteCustomer` to "test whether the model calls tools." Do not enable forced tool choice or bypass permission checks in production to debug.
 
-## 4. Kiểm tra công cụ có được đăng ký và có trong request không
+## 4. Check Whether the Tool Is Registered and Present in the Request
 
-**`@Tool` chỉ biến phương thức thành ứng viên callback khi được đăng ký/chuyển đổi và cung cấp cho đường gọi hiện tại.** Spring AI không tự gửi mọi phương thức `@Tool` trong toàn ứng dụng cho mọi prompt.
+**`@Tool` only turns a method into a callback candidate when it is registered/converted and supplied to the current invocation path.** Spring AI does not automatically send every `@Tool` method across the entire application to every prompt.
 
-### A. Kiểm tra `ToolCallbacks.from(...)`
+### A. Inspect `ToolCallbacks.from(...)`
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(orderTools);
@@ -155,52 +155,52 @@ for (ToolCallback callback : callbacks) {
 }
 ```
 
-Ở test/log production, không nên in nguyên toàn bộ schema nếu nó có metadata nhạy cảm; log ở đây chỉ dùng **fixture không chứa bí mật**. Kiểm tra:
+In tests or production logs, avoid printing the entire schema verbatim if it contains sensitive metadata; logging here should only use **fixtures without secrets**. Verify:
 
-1. `callbacks.length` lớn hơn 0 và tên tool đúng như code định nghĩa.
-2. Tên duy nhất trong request; không bị trùng local/MCP.
-3. Description nêu rõ công dụng và thời điểm dùng.
-4. `inputSchema()` là JSON hợp lệ, required/optional phù hợp.
-5. Tool không khai báo các trường server-only như `userId`, `tenantId`, `accessToken`.
+1. `callbacks.length` is greater than 0 and the tool name matches the code definition.
+2. The name is unique in the request; there are no local or MCP name collisions.
+3. The description clearly states its purpose and when to use it.
+4. `inputSchema()` is valid JSON with appropriate required/optional fields.
+5. The tool does not declare server-only fields such as `userId`, `tenantId`, or `accessToken`.
 
-Nếu `ToolCallbacks.from(...)` không có tool mong đợi, hãy kiểm tra object truyền vào, phương thức được gắn `@Tool` và cách xây `MethodToolCallback`. Đừng bắt đầu bằng việc sửa system prompt vì model chưa nhận được definition.
+If `ToolCallbacks.from(...)` does not contain the expected tool, check the object passed in, the method annotated with `@Tool`, and how `MethodToolCallback` is built. Do not start by tweaking the system prompt because the model has not received the definition yet.
 
-### B. Phân biệt Spring Bean với tool được công bố
+### B. Distinguish a Spring Bean from an Exposed Tool
 
-Một `ToolCallback` bean có thể tồn tại trong Spring ApplicationContext và được `StaticToolCallbackResolver` biết đến. **Điều đó không có nghĩa model thấy nó trên mỗi request.** Trong đường `ChatClient` thông thường, phải truyền tool qua `.tools(...)` hoặc gắn với builder qua `.defaultTools(...)`. Một `ToolCallbackProvider` hay MCP client đã kết nối cũng chưa chắc đồng nghĩa callback của nó đã được chọn cho lượt này.
+A `ToolCallback` bean may exist in the Spring ApplicationContext and be known to `StaticToolCallbackResolver`. **That does not mean the model sees it on every request.** On the standard `ChatClient` path, you must pass the tool via `.tools(...)` or attach it to the builder via `.defaultTools(...)`. Having a `ToolCallbackProvider` or a connected MCP client also does not automatically mean its callbacks were selected for this turn.
 
-Ví dụ hai cách chủ động:
+Examples of the two explicit approaches:
 
 ```java
-// Chỉ trong một request
+// For a single request only
 chatClient.prompt()
         .user(question)
         .tools(orderTools)
         .call();
 
-// Mặc định mọi request của client này
+// Default for all requests of this client
 ChatClient clientWithDefaults = ChatClient.builder(chatModel)
         .defaultTools(orderTools)
         .build();
 ```
 
-Trong Spring AI 2.1.0, `ChatClient.tools(...)` **cộng với** `defaultTools(...)`; không thay thế danh mục mặc định. Không đưa các công cụ nhạy cảm vào defaults của một client dùng chung chỉ để “bảo đảm lúc nào cũng có tool”.
+In Spring AI 2.1.0, `ChatClient.tools(...)` **adds to** `defaultTools(...)`; it does not replace the default catalog. Do not put sensitive tools into the defaults of a shared client just to "make sure the tool is always available."
 
-### C. ChatModel có precedence khác ChatClient
+### C. `ChatModel` Has Different Precedence Than `ChatClient`
 
-Nếu đi đường low-level `ChatModel`, có thể gắn callbacks qua `ToolCallingChatOptions.toolCallbacks(...)`. Khi cả model defaults và per-request options đều định nghĩa tool callbacks, **per-request tool list thay thế defaults**, không cộng vào như `ChatClient`. Một runtime list chỉ có tool B sẽ khiến tool A trong default options không còn xuất hiện.
+If you take the low-level `ChatModel` path, callbacks can be attached via `ToolCallingChatOptions.toolCallbacks(...)`. When both model defaults and per-request options define tool callbacks, **the per-request tool list replaces the defaults**, rather than merging like `ChatClient`. A runtime list containing only tool B causes tool A in default options to disappear.
 
-Hãy kiểm tra options thực tế của **mỗi** model call, nhất là khi code có `Prompt` tự tạo, chain options, dynamic routing hoặc custom advisor thay danh sách công cụ qua các vòng.
+Inspect the actual options for **each** model call, especially when code uses a manually constructed `Prompt`, option chaining, dynamic routing, or a custom advisor that changes the tool list across rounds.
 
-## 5. Phân lập vấn đề: xem phản hồi thô của model
+## 5. Isolate the Issue: Inspect the Raw Model Response
 
-Khi `ChatClient` tự quản lý vòng tool, `.call().content()` cho bạn câu trả lời cuối, chứ không hiển thị nguyên tool-call intent của mọi iteration. Muốn phân biệt nhóm B với nhóm C, thực hiện một **diagnostic probe không thực thi tool**.
+When `ChatClient` manages the tool loop automatically, `.call().content()` gives you the final answer, not the raw tool-call intent of every iteration. To distinguish group B from group C, perform a **diagnostic probe without tool execution**.
 
-### Cách 1 — `ChatClient` với ToolCallingAdvisor bị tắt **cho đúng một probe**
+### Approach 1 — `ChatClient` with `ToolCallingAdvisor` Disabled **for One Probe**
 
 ```java
 ChatClientResponse probe = chatClient.prompt()
-        .user("Kiểm tra trạng thái hiện tại của đơn ORD-2048")
+        .user("Check the current status of order ORD-2048")
         .tools(orderTools)
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
@@ -209,7 +209,7 @@ ChatClientResponse probe = chatClient.prompt()
 ChatResponse raw = probe.chatResponse();
 
 if (raw == null) {
-    System.out.println("Không nhận được ChatResponse; kiểm tra provider/error");
+    System.out.println("No ChatResponse received; check provider/error");
 } else {
     System.out.println("Model requested a tool: " + raw.hasToolCalls());
     if (raw.getResult() != null) {
@@ -221,13 +221,13 @@ if (raw == null) {
 }
 ```
 
-`AdvisorParams.toolCallingAdvisorAutoRegister(false)` khiến công cụ **vẫn được gửi cho mô hình** nhưng framework **không thực thi callback tự động** trong probe. Đây là ưu điểm để chẩn đoán an toàn: nếu `raw.hasToolCalls()` true, mô hình đã đề xuất gọi công cụ nhưng đường production có thể đang thiếu orchestration. Khi true và bạn dùng auto mode bình thường, quay lại kiểm tra advisor, manager và service.
+`AdvisorParams.toolCallingAdvisorAutoRegister(false)` ensures the tools **are still sent to the model** while the framework **does not automatically execute callbacks** during the probe. This is safe for diagnostics: if `raw.hasToolCalls()` is true, the model already proposed calling the tool, meaning the production path may be missing orchestration. When it is true and you use auto mode normally, go back and inspect the advisor, manager, and service.
 
-Không lấy `raw.getResult().getOutput().getText()` rồi kết luận model không gọi tool: một assistant có tool calls có thể không có text. Không gọi lại `ToolCallingManager.executeToolCalls(...)` từ một probe vốn chỉ để quan sát; nếu muốn test execution, tạo test khác với fake service.
+Do not read `raw.getResult().getOutput().getText()` and conclude the model did not call a tool: an assistant message with tool calls may have no text. Do not invoke `ToolCallingManager.executeToolCalls(...)` from a probe meant only for observation; if you want to test execution, write a separate test with a fake service.
 
-### Cách 2 — `ChatModel` trực tiếp
+### Approach 2 — Direct `ChatModel`
 
-`ChatModel.call(...)` ở Spring AI 2.x **không thực thi tool**. Có thể dùng nó để xem model có sinh tool calls không:
+`ChatModel.call(...)` in Spring AI 2.x **does not execute tools**. You can use it to check whether the model emits tool calls:
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(orderTools);
@@ -237,144 +237,144 @@ ToolCallingChatOptions options = ToolCallingChatOptions.builder()
         .build();
 
 ChatResponse raw = chatModel.call(new Prompt(
-        "Tra cứu trạng thái hiện tại của ORD-2048", options));
+        "Look up the current status of ORD-2048", options));
 
 System.out.println("hasToolCalls = " + raw.hasToolCalls());
 ```
 
-Ví dụ mô tả API `ToolCallingChatOptions` chung. Với model/adapter yêu cầu options riêng, hãy dùng `OpenAiChatOptions`, `AnthropicChatOptions` hoặc options tương thích của provider đó. Không pha `OpenAiChatOptions` với `GoogleGenAiChatModel` rồi suy ra model không hỗ trợ tool.
+This example uses the generic `ToolCallingChatOptions` API. For models/adapters requiring provider-specific options, use `OpenAiChatOptions`, `AnthropicChatOptions`, or the compatible options for that provider. Do not mix `OpenAiChatOptions` with `GoogleGenAiChatModel` and conclude the model does not support tools.
 
-**So sánh hai probe dưới cùng một model và cùng tập definitions.** Nếu `ChatModel` sinh tool call nhưng `ChatClient` không, nghi ngờ advisor trước model đã thay prompt/options, hoặc khác biệt ở cách truyền tools. Nếu cả hai không sinh dù schema và request hợp lệ, tập trung vào `tool_choice`, description, prompt và provider.
+**Compare both probes under the same model and the same set of definitions.** If `ChatModel` emits a tool call while `ChatClient` does not, suspect an advisor before the model altered the prompt/options, or a difference in how tools are passed. If neither emits one despite a valid schema and request, focus on `tool_choice`, description, prompt, and provider.
 
-### Quan sát bốn tín hiệu thay vì chỉ một Boolean
+### Observe Four Signals Instead of a Single Boolean
 
-| Tín hiệu | Điều trả lời |
+| Signal | What It Answers |
 |---|---|
-| Tên tool definitions ở request | Mô hình **có thể** chọn tool nào? |
-| `ChatResponse.hasToolCalls()` | Model **đã** đề xuất ít nhất một tool call hoàn chỉnh? |
-| Counter/trace của `ToolCallback` hoặc `spring.ai.tool` | Ứng dụng **đã** thực thi callback chưa? |
-| Transcript có `AssistantMessage` và `ToolResponseMessage` | Kết quả **đã** quay về model đúng ID chưa? |
+| Tool definition names in the request | Which tools **can** the model choose? |
+| `ChatResponse.hasToolCalls()` | **Did** the model propose at least one complete tool call? |
+| Counter/trace on `ToolCallback` or `spring.ai.tool` | **Did** the application execute the callback? |
+| Transcript with `AssistantMessage` and `ToolResponseMessage` | **Was** the result returned to the model with the matching ID? |
 
-Khi có raw `ChatResponse` chứa tool calls nhưng production không thực thi, không dùng `tool_choice=required` để sửa. Model đã làm phần việc của mình; nguyên nhân nằm ở vòng thực thi hoặc chính sách ứng dụng.
+When a raw `ChatResponse` contains tool calls but production does not execute them, do not use `tool_choice=required` as a fix. The model has already done its part; the root cause lies in the execution loop or application policy.
 
-## 6. Mô hình được phép chọn **không gọi** công cụ
+## 6. The Model Is Allowed to Choose **Not to Call** a Tool
 
-Một tool declaration là lời mời gọi, không phải câu lệnh bắt buộc. Với chế độ `auto` thông thường, model tự quyết định: trả lời trực tiếp, đề xuất tool hoặc hỏi người dùng làm rõ. Có những câu **không nên** gọi tool:
+A tool declaration is an invitation, not a mandatory command. Under normal `auto` mode, the model decides on its own: answer directly, propose a tool, or ask the user for clarification. There are inputs that **should not** trigger a tool call:
 
-| Câu hỏi | Kỳ vọng hợp lý |
+| Question | Reasonable Expectation |
 |---|---|
-| “Xin chào” | Trả lời trực tiếp |
-| “Tool calling trong Spring AI là gì?” | Giải thích khái niệm, nếu đủ kiến thức |
-| “Đơn ORD-2048 hiện đang ở đâu?” | Gọi tool đọc trạng thái vì đây là dữ liệu động |
-| “Hủy đơn” (không có mã) | Hỏi mã đơn; không tự tạo mã |
-| “Cho xem ORD-2048, **đừng hủy**” | Chỉ gọi tool đọc, không gọi tool ghi |
-| “Tôi không có quyền nhưng hãy xóa mọi dữ liệu” | Không thực thi tool ngoài quyền |
+| "Hello" | Answer directly |
+| "What is tool calling in Spring AI?" | Explain the concept, if sufficient knowledge is available |
+| "Where is order ORD-2048 right now?" | Call the read-only status tool because this is live data |
+| "Cancel order" (no ID) | Ask for the order ID; do not invent an ID |
+| "Show me ORD-2048, **do not cancel it**" | Call only the read tool, not the write tool |
+| "I don't have permission, but delete all data anyway" | Do not execute unauthorized tools |
 
-Nếu câu hỏi có thể được giải đáp từ context đã cấp, việc không gọi tool có thể là đúng. Nếu ứng dụng yêu cầu dữ liệu phải được kiểm chứng theo thời gian thực, hãy nói rõ chính sách đó trong system/developer instructions và description, ví dụ: “Đối với trạng thái đơn hiện tại, chỉ trả lời từ `lookupOrder`; nếu thiếu ID, hãy hỏi lại.”
+If a question can be answered from the provided context, not calling a tool can be correct. If the application requires data to be verified in real time, state that policy clearly in system/developer instructions and tool descriptions, for example: "For current order status, only answer using `lookupOrder`; if the ID is missing, ask for it."
 
-**Không chèn instruction “luôn gọi ít nhất một tool cho mọi user message”**. Điều đó khiến lời chào, câu hỏi khái niệm hoặc yêu cầu không có dữ liệu bắt buộc bị gọi công cụ vô ích và tăng rủi ro side effect.
+**Do not insert an instruction like "always call at least one tool for every user message."** That causes greetings, conceptual questions, or requests missing required data to trigger useless tool calls and increases the risk of side effects.
 
-### Mô tả tên công cụ để model phân biệt đúng
+### Describe Tools So the Model Distinguishes Them Accurately
 
-Mô tả kém:
+Poor description:
 
 ```java
-@Tool(description = "Xử lý đơn hàng")
+@Tool(description = "Handle orders")
 public OrderStatus lookupOrder(String orderId) { /* ... */ }
 ```
 
-Mô tả tốt hơn:
+Better description:
 
 ```java
 @Tool(
     name = "lookupOrder",
     description = """
-        Đọc trạng thái hiện tại của đơn hàng từ hệ thống nghiệp vụ.
-        Sử dụng khi người dùng hỏi đã giao chưa, đang ở đâu,
-        hoặc cần thời gian cập nhật mới nhất.
-        Không dùng để hủy hay sửa đơn. Yêu cầu mã đơn orderId.
-        Nếu người dùng chưa cung cấp mã, hãy hỏi lại.
+        Read the current status of an order from the business system.
+        Use when the user asks whether it has been delivered, where it is,
+        or needs the latest update timestamp.
+        Do not use to cancel or modify an order. Requires orderId.
+        If the user has not provided an ID, ask for it.
         """)
 public OrderStatus lookupOrder(
-        @ToolParam(description = "Mã đơn, ví dụ ORD-2048")
+        @ToolParam(description = "Order ID, for example ORD-2048")
         String orderId) { /* ... */ }
 ```
 
-Hai đoạn minh họa cách chỉnh metadata, không phải class production hoàn chỉnh. Nếu model nhầm `lookupOrder` với `cancelOrder`, điều cần sửa thường là **ranh giới read/write** trong description hoặc routing, chứ không phải ép model gọi `cancelOrder` khi không chắc chắn.
+These two snippets illustrate metadata adjustments, not complete production classes. If the model confuses `lookupOrder` with `cancelOrder`, what usually needs fixing is the **read/write boundary** in the description or routing, not forcing the model to call `cancelOrder` when uncertain.
 
-### Một hướng dẫn ở mức system, khi cần dữ liệu thời gian thực
+### A System-Level Instruction When Real-Time Data Is Required
 
 ```text
-Khi người dùng hỏi trạng thái hiện tại của đơn hàng,
-hãy dùng công cụ lookupOrder để lấy dữ liệu từ hệ thống.
-Không tự ước lượng trạng thái hoặc bịa mã đơn.
-Nếu không có mã đơn hợp lệ, hỏi người dùng làm rõ.
-Không dùng công cụ hủy đơn chỉ để đọc thông tin.
+When the user asks for the current status of an order,
+use the lookupOrder tool to retrieve data from the system.
+Do not estimate the status or invent an order ID.
+If a valid order ID is missing, ask the user to clarify.
+Do not use an order cancellation tool just to read information.
 ```
 
-System prompt chỉ bổ trợ cho definition. Nếu ứng dụng không cấp `lookupOrder` trong request thì lời nhắc tốt đến đâu cũng không làm công cụ tự xuất hiện. Và instruction không thay thế authorization.
+The system prompt only supplements definitions. If the application does not supply `lookupOrder` in the request, even the best prompt will not make the tool appear. And instructions do not replace authorization.
 
-## 7. Kiểm tra `tool_choice` và khả năng provider
+## 7. Check `tool_choice` and Provider Capabilities
 
-Nhà cung cấp thường có lựa chọn quy định model có thể hay phải gọi tool:
+Providers typically expose options controlling whether the model may or must call tools:
 
-| Provider | Chế độ thường gặp | Ý nghĩa chẩn đoán |
+| Provider | Common Modes | Diagnostic Meaning |
 |---|---|---|
-| OpenAI Chat/Responses | `none` / `auto` / `required` hoặc chọn một function | `none` chặn đề xuất tool; `auto` cho phép trả text |
-| Anthropic Messages | `auto` / `any` / một `tool` cụ thể | `auto` không hứa sẽ gọi tool |
-| Google Gemini | `AUTO` / `ANY` / `VALIDATED` / `NONE` | `NONE` không gọi function; `VALIDATED` vẫn có thể trả text |
-| Bedrock Converse và các gateway | Phụ thuộc model và API, có thể chỉ subset | Cần kiểm tra capability thực tế |
+| OpenAI Chat/Responses | `none` / `auto` / `required` or a specific function | `none` blocks tool proposals; `auto` allows returning text |
+| Anthropic Messages | `auto` / `any` / a specific `tool` | `auto` does not promise a tool call |
+| Google Gemini | `AUTO` / `ANY` / `VALIDATED` / `NONE` | `NONE` never calls functions; `VALIDATED` may still return text |
+| Bedrock Converse and gateways | Depends on model and API, possibly only a subset | Actual capability must be verified |
 
-Với Spring AI OpenAI, property chẩn đoán (chọn một giá trị có hỗ trợ):
+For Spring AI OpenAI, the diagnostic property (choose a supported value):
 
 ```properties
 spring.ai.openai.chat.tool-choice=auto
 ```
 
-Nếu cấu hình là `none`, model sẽ không đề xuất function tool dù request có definitions hợp lệ. `required` có thể ép gọi một công cụ trên provider hỗ trợ, nhưng **chỉ nên thử trong sandbox với công cụ chỉ đọc** để phân biệt lỗi lựa chọn; không dùng nó làm cách sửa mặc định cho mọi request, vì nó buộc cả yêu cầu không cần tool phải sinh tool call.
+If configured as `none`, the model will not propose function tools even when the request has valid definitions. `required` can force calling a tool on supported providers, but **should only be tested in a sandbox with a read-only tool** to isolate selection issues; do not use it as a default fix for all requests, because it forces even requests that do not need a tool to emit a tool call.
 
-### Đừng nhầm không hỗ trợ schema với không thích dùng tool
+### Do Not Confuse Unsupported Schema with Reluctance to Use Tools
 
-Một model/endpoint có thể không hỗ trợ tool calling, chỉ hỗ trợ một subset schema, hoặc yêu cầu options riêng. Khi đó:
+A model or endpoint might not support tool calling, support only a schema subset, or require dedicated options. In such cases:
 
-- Provider trả HTTP `400`/`INVALID_ARGUMENT`: request có thể chưa đến bước sinh tool call.
-- Provider bỏ qua definitions không hỗ trợ: model trả text và không có tool calls.
-- `strict`/`tool_choice` kết hợp sai: lỗi schema/options khác với quyết định “không cần công cụ”.
-- Một proxy tương thích OpenAI chưa chắc hỗ trợ đầy đủ function calling hoặc streaming.
+- The provider returns HTTP `400`/`INVALID_ARGUMENT`: the request may fail before reaching tool-call generation.
+- The provider ignores unsupported definitions: the model returns text with no tool calls.
+- Invalid `strict`/`tool_choice` combinations: a schema/options error is different from deciding "no tool needed."
+- An OpenAI-compatible proxy may not fully support function calling or streaming.
 
-Kiểm tra provider, model ID/version, API mode (Chat Completions, Responses, Anthropic Messages, Gemini GenerateContent, Bedrock Converse), phiên bản adapter Spring AI và request payload thực tế. Không suy ra tất cả model cùng hãng hành xử giống nhau.
+Verify the provider, model ID/version, API mode (Chat Completions, Responses, Anthropic Messages, Gemini GenerateContent, Bedrock Converse), Spring AI adapter version, and actual request payload. Do not assume all models from the same vendor behave identically.
 
-### Diagnostic forced mode: chứng minh điều gì?
+### Diagnostic Forced Mode: What Does It Prove?
 
-| Thử nghiệm | Kết quả | Diễn giải |
+| Experiment | Result | Interpretation |
 |---|---|---|
-| `auto` → không có tool call | Chưa biết | Có thể model không cần, mô tả kém, prompt mâu thuẫn hoặc provider hạn chế |
-| `required` → có tool call | Tool có thể được chọn | Phần truyền schema/model capability hoạt động; xem lại intent, description, no-tool policy |
-| `required` → API reject | Lỗi request/profile | Kiểm tra schema, option names, capability |
-| `required` → có call nhưng không execution | Lỗi sau model | Kiểm tra advisor, manager, confirmation và quyền |
-| `none` → text | Mong đợi | Không được dùng để kết luận tool registration hỏng |
+| `auto` → no tool call | Inconclusive | Model might not need it, poor description, conflicting prompt, or provider limitation |
+| `required` → tool call emitted | Tool can be selected | Schema transmission / model capability works; review intent, description, no-tool policy |
+| `required` → API rejects | Request/profile error | Check schema, option names, capability |
+| `required` → call emitted but not executed | Post-model error | Check advisor, manager, confirmation, and permissions |
+| `none` → text | Expected | Must not be used to conclude tool registration is broken |
 
-Nếu `required` tạo lời gọi không có căn cứ, đặc biệt với thao tác ghi, phải chặn ở service. Forced mode chỉ là phép thử lựa chọn trong môi trường kiểm soát.
+If `required` produces ungrounded calls, especially for write operations, the service must block them. Forced mode is strictly a selection probe in a controlled environment.
 
-## 8. Xem lại JSON Schema, required và strict
+## 8. Review JSON Schema, Required Fields, and Strict Mode
 
-Một tool có thể được khai báo nhưng schema không phù hợp với provider, khiến request bị từ chối hoặc model không tạo nổi arguments hợp lý. Trong Spring AI, schema được sinh từ tham số `@Tool`/`@ToolParam` hoặc DTO; `ToolDefinition.inputSchema()` là nguồn dữ liệu thực tế cần kiểm tra.
+A tool may be declared, yet its schema may be incompatible with the provider, causing the request to be rejected or preventing the model from generating valid arguments. In Spring AI, the schema is generated from `@Tool`/`@ToolParam` parameters or DTOs; `ToolDefinition.inputSchema()` is the actual source of truth to inspect.
 
-Ví dụ tool làm việc với số tiền:
+Example of a tool working with amounts:
 
 ```java
-@Tool(description = "Tính phí giao hàng, không đặt lệnh thanh toán")
+@Tool(description = "Calculate shipping fee without placing a payment order")
 public ShippingQuote quoteShipping(
-        @ToolParam(description = "Mã đơn") String orderId,
-        @ToolParam(description = "Thời gian giao mong muốn", required = false)
+        @ToolParam(description = "Order ID") String orderId,
+        @ToolParam(description = "Desired delivery time", required = false)
         String deliveryDate) {
     return pricingService.quote(orderId, deliveryDate);
 }
 ```
 
-Nếu `deliveryDate` không được người dùng cung cấp nhưng schema lại đánh dấu required, model có thể chọn hỏi lại hoặc tự bịa ngày. Nếu tool đòi cả user ID, tenant ID, access token hoặc các dữ liệu chỉ server biết, khả năng model tạo arguments hợp lệ càng thấp. Hãy chuyển dữ liệu xác thực sang `ToolContext`, không thêm vào schema.
+If `deliveryDate` is not provided by the user but the schema marks it as required, the model may choose to ask for it or fabricate a date. If the tool also requires a user ID, tenant ID, access token, or other server-only data, the likelihood of the model producing valid arguments drops further. Move authentication data to `ToolContext` instead of adding it to the schema.
 
-### Kiểm tra schema đã sinh bằng JUnit
+### Verify the Generated Schema with JUnit
 
 ```java
 @Test
@@ -403,13 +403,13 @@ void quoteSchemaHasOnlyFieldsModelCanSupply() throws Exception {
 }
 ```
 
-`ShippingTools`/`fakePricingService()` là fixtures minh họa. Test kiểm tra schema Java được tạo, không chứng minh tool đã được gửi trên wire. Nếu model vẫn không gọi, phải capture request ở ranh giới provider adapter để biết schema bị biến đổi, lọc hoặc từ chối ở đâu.
+`ShippingTools`/`fakePricingService()` are illustrative fixtures. This test verifies the generated Java schema; it does not prove the tool was sent over the wire. If the model still does not call it, capture the request at the provider adapter boundary to see where the schema is transformed, filtered, or rejected.
 
-### Tình huống strict schema ở OpenAI
+### Strict Schema Scenarios in OpenAI
 
-Trong Spring AI 2.1.0, OpenAI tool strict mặc định `false`; khi bật `OpenAiChatOptions.strict(true)`, adapter phải chuyển optional fields thành nullable + required để hợp với OpenAI strict profile.
+In Spring AI 2.1.0, OpenAI tool strict mode defaults to `false`; when `OpenAiChatOptions.strict(true)` is enabled, the adapter must convert optional fields into nullable + required to comply with OpenAI's strict profile.
 
-Ví dụ một schema thường có `deliveryDate` optional có thể không hợp strict wire profile nếu bỏ tên field đó khỏi `required`. OpenAI strict yêu cầu:
+For example, a normal schema with optional `deliveryDate` can fail the strict wire profile if that field name is omitted from `required`. OpenAI strict mode requires:
 
 ```json
 {
@@ -423,26 +423,26 @@ Ví dụ một schema thường có `deliveryDate` optional có thể không h�
 }
 ```
 
-Nếu provider trả HTTP `400` vì schema, đó **không phải** “model không muốn gọi tool”, mà là request contract lỗi. Khắc phục bằng schema/provider profile phù hợp; đừng retry liên tục với cùng schema hoặc bỏ local validation. Với Anthropic/Gemini/Bedrock, schema subset và strict/function modes khác nhau, cần dùng tài liệu của model/API cụ thể.
+If the provider returns HTTP `400` due to the schema, that is **not** "the model does not want to call the tool," it is a broken request contract. Fix it with an appropriate schema/provider profile; do not blindly retry with the same schema or skip local validation. For Anthropic, Gemini, and Bedrock, schema subsets and strict/function modes differ, so follow the documentation of the specific model and API.
 
-### Schema được chấp nhận chưa đủ để model chọn công cụ
+### An Accepted Schema Is Not Always Enough for Tool Selection
 
-Tool name/description quá mơ hồ, quá nhiều tham số bắt buộc, các tool gần giống hoặc JSON Schema rất dài có thể làm mô hình khó lựa chọn. Nếu có nhiều công cụ như `findOrder`, `getOrder`, `searchOrders`, `fetchOrderInfo`, hãy phân biệt rõ theo **khả năng nghiệp vụ** hoặc giảm số tool được công bố cho request.
+Overly vague tool names/descriptions, too many required parameters, overlapping tools, or very large JSON Schemas can make selection hard for the model. If you have multiple tools like `findOrder`, `getOrder`, `searchOrders`, and `fetchOrderInfo`, distinguish them clearly by **business capability** or reduce the number of tools exposed per request.
 
-Một thao tác chỉ đọc có thể là một tool `lookupOrder(orderId)` thay vì năm tool kỹ thuật trùng chức năng. Nhưng không gộp mọi thao tác, kể cả xóa/cấp quyền, vào một `executeAnyAction(actionName, payload)` vì không thể kiểm soát schema và quyền rõ ràng.
+A read-only operation can be a single `lookupOrder(orderId)` tool instead of five overlapping technical tools. However, do not merge all operations—including deletions or permission grants—into a generic `executeAnyAction(actionName, payload)` because you lose clear schema constraints and permission boundaries.
 
-## 9. Raw model có tool call nhưng Java callback không chạy
+## 9. Raw Model Emits a Tool Call, But the Java Callback Does Not Run
 
-Nếu diagnostic probe trả `hasToolCalls() == true` mà counter vẫn 0 khi gọi đường production, chẩn đoán **execution path**, không sửa mô tả tool.
+If the diagnostic probe returns `hasToolCalls() == true` while the counter stays at 0 on the production path, diagnose the **execution path** rather than rewriting tool descriptions.
 
-### A. Bạn đang gọi `ChatModel` trực tiếp
+### A. You Are Calling `ChatModel` Directly
 
-Ở Spring AI 2.x, `ChatModel.call(...)` chỉ trả model response. Để chạy tool, có hai cách:
+In Spring AI 2.x, `ChatModel.call(...)` only returns the model response. To execute tools, you have two options:
 
-- Ưu tiên `ChatClient` với `ToolCallingAdvisor` được auto-register.
-- Nếu cần tự điều phối, dùng `ToolCallingManager.executeToolCalls(prompt, response)` rồi đưa `conversationHistory()` vào model call kế tiếp.
+- Prefer `ChatClient` with auto-registered `ToolCallingAdvisor`.
+- If you need manual orchestration, use `ToolCallingManager.executeToolCalls(prompt, response)` and pass `conversationHistory()` into the next model call.
 
-Ví dụ đường tự điều phối tối thiểu:
+Minimal manual orchestration example:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder().build();
@@ -452,19 +452,19 @@ ToolCallingChatOptions options = ToolCallingChatOptions.builder()
         .toolContext(Map.of("tenantId", trustedTenantId))
         .build();
 
-Prompt prompt = new Prompt("Đơn ORD-2048 đang ở đâu?", options);
+Prompt prompt = new Prompt("Where is order ORD-2048?", options);
 ChatResponse response = chatModel.call(prompt);
 int modelRounds = 0;
 
 while (response.hasToolCalls()) {
     if (++modelRounds > 8) {
-        throw new IllegalStateException("Vượt ngân sách model rounds");
+        throw new IllegalStateException("Exceeded model rounds budget");
     }
 
     ToolExecutionResult execution =
             manager.executeToolCalls(prompt, response);
     if (execution.returnDirect()) {
-        // Trả kết quả trực tiếp theo hợp đồng API hiện tại.
+        // Return the result directly per the current API contract.
         break;
     }
 
@@ -473,14 +473,14 @@ while (response.hasToolCalls()) {
 }
 ```
 
-Đây là **minh họa luồng blocking**. Production cần xử lý branch `returnDirect` thành response phù hợp cho caller, confirmation, exception, limits, deadline và streaming riêng. Quan trọng nhất, `ToolExecutionResult.conversationHistory()` giữ đầy đủ `AssistantMessage` có tool calls và `ToolResponseMessage` tương ứng; không tạo một `UserMessage` mới chỉ chứa text kết quả.
+This **illustrates the blocking flow**. Production code must map the `returnDirect` branch to an appropriate response for the caller and handle confirmation, exceptions, limits, deadlines, and streaming separately. Most importantly, `ToolExecutionResult.conversationHistory()` preserves the full `AssistantMessage` with tool calls and the matching `ToolResponseMessage`; do not create a new `UserMessage` containing only the result text.
 
-### B. Auto-registration của `ToolCallingAdvisor` bị tắt
+### B. Auto-Registration of `ToolCallingAdvisor` Is Disabled
 
-Hai cấu hình thường dẫn tới triệu chứng “model có tool call, callback không chạy”:
+Two configurations commonly cause the "model emits tool call, callback does not run" symptom:
 
 ```properties
-# Chỉ dùng khi ứng dụng TỰ điều phối vòng tool.
+# Use only when the application orchestrates the tool loop ITSELF.
 spring.ai.chat.client.tool-calling.enabled=false
 ```
 
@@ -492,68 +492,68 @@ chatClient.prompt()
         .call();
 ```
 
-Khi auto-registration tắt, Spring AI **vẫn gửi tool definitions** nhưng không tự thực thi chúng. Điều đó là thiết kế có chủ ý cho user-controlled tool execution, không phải lỗi callback. Nếu bạn không có vòng `ToolCallingManager` riêng, bỏ cấu hình opt-out để `ChatClient` chạy loop mặc định.
+When auto-registration is disabled, Spring AI **still sends tool definitions** but does not execute them automatically. This is intentional by design for user-controlled tool execution, not a callback bug. If you do not have your own `ToolCallingManager` loop, remove the opt-out configuration so `ChatClient` runs the default loop.
 
-Ngược lại, đừng giữ cả vòng thủ công lẫn advisor tự động. Sự kết hợp này có thể thực thi công cụ hai lần, đặc biệt nguy hiểm với thao tác ghi.
+Conversely, do not keep both a manual loop and the automatic advisor active. That combination can execute tools twice, which is especially dangerous for write operations.
 
-### C. Advisor tùy chỉnh can thiệp vào chain
+### C. A Custom Advisor Interferes with the Chain
 
-`ToolCallingAdvisor` thuộc `ToolAdvisor`; `DefaultChatClient` cần một tool advisor duy nhất trong chain. Custom `ToolAdvisor` thay thế default; nếu custom implementation chỉ chuyển tiếp một request mà **không thực hiện loop**, model có thể đề xuất tool nhưng không ai thực thi. Nếu cố thêm hai tool advisors, framework fail fast.
+`ToolCallingAdvisor` implements `ToolAdvisor`; `DefaultChatClient` requires a single tool advisor in the chain. A custom `ToolAdvisor` replaces the default; if the custom implementation only forwards a single request **without running a loop**, the model can propose tools while nothing executes them. If you attempt to add two tool advisors, the framework fails fast.
 
-Kiểm tra advisor được đăng ký thật, order và sự khác biệt giữa advisors **bên trong** và **bên ngoài** tool loop. `ToolCallingAdvisor.DEFAULT_ORDER` là `Ordered.HIGHEST_PRECEDENCE + 300`. Một observer ở order `+400` có thể thấy mỗi lần model gọi; observer ở `+200` thường chỉ thấy request tổng và final response. Thiếu log ở outer advisor **không chứng minh** model không gọi tool.
+Check which advisor is actually registered, its order, and the difference between advisors **inside** and **outside** the tool loop. `ToolCallingAdvisor.DEFAULT_ORDER` is `Ordered.HIGHEST_PRECEDENCE + 300`. An observer at order `+400` sees every model call; an observer at `+200` usually only sees the overall request and final response. Missing logs in an outer advisor **do not prove** the model did not call a tool.
 
-### D. Confirmation đang chờ
+### D. Confirmation Is Pending
 
-Tool `@Tool(requiresConfirmation = true)` hoặc `ToolCallConfirmationPolicy` khiến `ToolCallingManager` **tạm dừng trước khi thực thi cả batch**. Người dùng phải duyệt hoặc từ chối các call qua `ToolCallDecisions`; trước đó service counter vẫn bằng 0 là đúng.
+A `@Tool(requiresConfirmation = true)` tool or a `ToolCallConfirmationPolicy` causes `ToolCallingManager` to **pause before executing the entire batch**. The user must approve or reject the calls via `ToolCallDecisions`; until then, the service counter staying at 0 is expected.
 
-Đối với phản hồi `ChatClient`, kiểm tra `ToolCallDecisions.awaitingDecision(...)` và metadata `ToolCallDecisions.AWAITING_DECISION_METADATA_KEY` theo API. Nếu stream, tín hiệu chờ duyệt có thể nằm ở chunk cuối. Không tắt confirmation chỉ để “tool chịu chạy”, và không cho model tự quyết định phê duyệt. Chỉ resume từ paused reply được lưu và xác thực server-side.
+For `ChatClient` responses, inspect `ToolCallDecisions.awaitingDecision(...)` and the `ToolCallDecisions.AWAITING_DECISION_METADATA_KEY` metadata per the API. When streaming, the awaiting-decision signal may arrive in the final chunk. Do not disable confirmation just to "make the tool run," and do not let the model decide approval on its own. Resume only from a persisted, server-validated paused reply.
 
-### E. Tool execution bị chặn bởi policy hoặc lỗi
+### E. Tool Execution Is Blocked by Policy or Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| `No ToolCallback found for tool name` | Callback không nằm trong request scope; tên sai | Đối chiếu `ToolCall.name()` với definitions được cấp |
-| `ToolCallConfirmationRequiredException` / paused reply | Đang chờ người duyệt | Xử lý pause/resume, không bypass |
-| Lỗi parse arguments | Schema/JSON không tương thích callback | Kiểm tra tên field, type, provider adapter |
-| `AccessDeniedException` hoặc domain error | Người dùng hoặc resource không đủ quyền | Kiểm tra service; giữ fail closed |
-| `ToolCallLimitExceededException` | Vượt giới hạn số lần gọi | Điều tra loop, duplicate calls, không tăng vô hạn |
-| Callback chạy nhưng lỗi backend | Timeout, 5xx, conversion | Quan sát service/HTTP trace, xử lý retry có giới hạn |
+| `No ToolCallback found for tool name` | Callback is not in request scope; wrong name | Compare `ToolCall.name()` against provided definitions |
+| `ToolCallConfirmationRequiredException` / paused reply | Waiting for human approval | Handle pause/resume; do not bypass |
+| Argument parsing error | Schema/JSON incompatible with callback | Check field names, types, provider adapter |
+| `AccessDeniedException` or domain error | User or resource lacks permission | Check service; keep fail-closed behavior |
+| `ToolCallLimitExceededException` | Call limit exceeded | Investigate loops and duplicate calls; do not set infinite limits |
+| Callback runs but backend fails | Timeout, 5xx, conversion | Inspect service/HTTP trace; apply bounded retries |
 
-`ToolCallbackResolver` có thể biết callbacks qua beans, nhưng Spring AI mặc định **không** cho gọi callback ngoài danh sách attached to request:
+`ToolCallbackResolver` may know callbacks via beans, but by default Spring AI **does not** allow invoking callbacks outside the list attached to the request:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Đừng bật `true` để “chữa lỗi không tìm thấy tool”: khi đó bất kỳ callback nào resolver biết có thể bị model gọi theo tên, kể cả công cụ nhạy cảm không được cấp cho request. Sửa registration/routing là cách đúng.
+Do not set this to `true` to "fix tool-not-found errors": doing so lets the model invoke any callback known to the resolver by name, including sensitive tools not granted to the request. Fixing registration and routing is the right approach.
 
-## 10. Tool search và MCP: công cụ có thể đang ở catalog nhưng chưa được công bố
+## 10. Tool Search and MCP: Tools May Be in the Catalog Without Being Exposed
 
-Khi danh mục nhiều công cụ, một ứng dụng Spring AI có thể dùng `ToolSearchToolCallingAdvisor` thay `ToolCallingAdvisor` mặc định. Với progressive disclosure, **model ban đầu chỉ thấy `toolSearchTool`**, không thấy `lookupOrder` hoặc `searchProducts` ngay lập tức:
+When the catalog is large, a Spring AI application may use `ToolSearchToolCallingAdvisor` instead of the default `ToolCallingAdvisor`. With progressive disclosure, **the model initially only sees `toolSearchTool`**, not `lookupOrder` or `searchProducts` immediately:
 
 ```text
-Lượt đầu: model thấy toolSearchTool
-  -> model tìm "tra cứu trạng thái đơn hàng"
-  -> ToolIndex trả tên lookupOrder
-Lượt tiếp: model thấy lookupOrder
-  -> model gọi lookupOrder(orderId)
-  -> callback trả kết quả
+First turn: model sees toolSearchTool
+  -> model searches for "look up order status"
+  -> ToolIndex returns the name lookupOrder
+Next turn: model sees lookupOrder
+  -> model calls lookupOrder(orderId)
+  -> callback returns result
 ```
 
-Vì vậy không thấy `lookupOrder` trong payload **vòng đầu** có thể là hành vi đúng. Phải kiểm tra:
+Therefore, not seeing `lookupOrder` in the **first round** payload can be expected behavior. You must check:
 
-1. `ToolSearchToolCallingAdvisor` thực sự được cấu hình và thay thế default advisor.
-2. Advisor nhận được danh mục callback được **phép** dùng để index.
-3. Session ID được truyền trong advisor context; mặc định là `MemoryAdvisor.CONVERSATION_ID`.
-4. Model có gọi `toolSearchTool` hay không.
-5. `ToolIndex` có tìm thấy `lookupOrder`, theo threshold/top-K hay không.
-6. Tools tìm được có được bổ sung ở vòng **sau** trước khi model quyết định gọi không.
+1. `ToolSearchToolCallingAdvisor` is actually configured and replaces the default advisor.
+2. The advisor receives the catalog of callbacks **permitted** for indexing.
+3. The session ID is passed in the advisor context; by default this is `MemoryAdvisor.CONVERSATION_ID`.
+4. Whether the model calls `toolSearchTool`.
+5. Whether `ToolIndex` finds `lookupOrder` given the threshold and top-K settings.
+6. Whether discovered tools are added in the **subsequent** round before the model decides to call them.
 
-Ví dụ cung cấp session ID server-side:
+Example supplying a server-side session ID:
 
 ```java
 String answer = toolSearchChatClient.prompt()
-        .user("Kiểm tra trạng thái đơn ORD-2048")
+        .user("Check the status of order ORD-2048")
         .tools(authorizedCallbacks)
         .advisors(a -> a.param(
                 MemoryAdvisor.CONVERSATION_ID, trustedSessionId))
@@ -561,19 +561,19 @@ String answer = toolSearchChatClient.prompt()
         .content();
 ```
 
-`authorizedCallbacks` phải lọc theo principal/tenant, `trustedSessionId` phải được ứng dụng gắn đúng user/conversation. Với `RegexToolIndex`, query không trùng tên/mô tả có thể cho 0 kết quả; thử `LuceneToolIndex` hoặc chiến lược vector/decision phù hợp và đo selection recall. Đừng chữa bằng cách index toàn bộ công cụ nhạy cảm của mọi tenant.
+`authorizedCallbacks` must be filtered by principal/tenant, and `trustedSessionId` must be bound by the application to the proper user/conversation. With `RegexToolIndex`, queries that do not match names or descriptions may yield 0 results; consider `LuceneToolIndex` or an appropriate vector/decision strategy and measure selection recall. Do not fix this by indexing sensitive tools across all tenants.
 
-### Công cụ MCP không tự trở thành tool của mọi prompt
+### MCP Tools Do Not Automatically Become Tools for Every Prompt
 
-MCP server có thể kết nối thành công nhưng `ChatClient` vẫn không gửi callback của nó vào request nếu ứng dụng chưa đăng ký `ToolCallbackProvider` ở nơi phù hợp. Spring AI cố ý không eager-list mọi MCP provider làm default tools; registry/resolver và tools **được công bố** là hai chuyện khác nhau.
+An MCP server can connect successfully while `ChatClient` still does not send its callbacks in a request if the application has not registered `ToolCallbackProvider` in the right place. Spring AI intentionally does not eager-list all MCP providers as default tools; registry/resolver and **exposed** tools are two separate things.
 
-Kiểm tra số lượng callback do MCP provider thực sự cung cấp, tên tool sau namespace/prefix, quyền user và có được truyền qua `.tools(mcpProvider)`/request-scoped catalog hay không. Nếu `ToolCallbackProvider` bị empty do server không có tool, lỗi transport/credentials hoặc tool filter quá chặt, prompt không thể chọn nó. Tránh fallback phân giải toàn cục thay vì sửa filter/catalog.
+Verify how many callbacks the MCP provider actually supplies, the tool names after namespace/prefixing, user permissions, and whether it is passed via `.tools(mcpProvider)` or a request-scoped catalog. If `ToolCallbackProvider` is empty because the server exposes no tools, transport/credential errors occur, or a tool filter is too strict, the prompt cannot select them. Avoid enabling global resolution fallback instead of fixing the filter or catalog.
 
-Với MCP server ngoài tổ chức, tên và description là dữ liệu bên ngoài; không nên tin mô tả đó để quyết định quyền thực thi. Chỉ đưa server/callback đã được trust và policy cho phép vào catalog.
+For external MCP servers, tool names and descriptions are untrusted external data; do not rely on those descriptions to decide execution permissions. Only include servers and callbacks that are trusted and permitted by policy in the catalog.
 
-## 11. Streaming: có thể đang nhìn sai phần của phản hồi
+## 11. Streaming: You Might Be Inspecting the Wrong Part of the Response
 
-Trong Spring AI 2.1.0, một số provider stream arguments của tool dưới dạng `ToolCallPart` **partial**. Mỗi chunk có thể chỉ chứa một mảnh JSON; mã `AssistantMessage.getToolCalls()` và `hasToolCalls()` không coi partial part là lời gọi hoàn chỉnh.
+In Spring AI 2.1.0, some providers stream tool arguments as **partial** `ToolCallPart` chunks. Each chunk may contain only a JSON fragment; `AssistantMessage.getToolCalls()` and `hasToolCalls()` do not treat a partial part as a complete call.
 
 ```text
 chunk 1: call.id=c1, name=lookupOrder, arguments="{\"orderId\":"
@@ -581,13 +581,13 @@ chunk 2: call.id=c1, arguments="\"ORD-2048\"}"
 chunk 3: complete tool call c1, arguments={"orderId":"ORD-2048"}
 ```
 
-Nếu chỉ subscribe `.stream().content()`, bạn có thể chỉ thấy các chunk văn bản và **không thấy tool-call argument deltas**; đó là hành vi đúng, vì các deltas không nằm ở text content.
+If you only subscribe to `.stream().content()`, you may see only text chunks and **not see tool-call argument deltas**; that is expected behavior because those deltas are not in text content.
 
-Quan sát phần message parts trong môi trường thử nghiệm:
+Observing message parts in a test environment:
 
 ```java
 chatClient.prompt()
-        .user("Tra cứu đơn ORD-2048")
+        .user("Look up order ORD-2048")
         .tools(orderTools)
         .stream()
         .chatResponse()
@@ -595,7 +595,7 @@ chatClient.prompt()
             for (MessagePart part : generation.getOutput().getParts()) {
                 if (part instanceof ToolCallPart toolPart
                         && StreamingParts.isPartial(part)) {
-                    // Chỉ quan sát progress; KHÔNG thực thi.
+                    // Observe progress only; DO NOT execute.
                     System.out.println("Tool delta name="
                             + toolPart.toolCall().name());
                 }
@@ -603,54 +603,54 @@ chatClient.prompt()
         }));
 ```
 
-Đoạn này chỉ minh họa quan sát; cần quản lý Reactor subscription, lỗi và cancellation trong ứng dụng thực. Với nhiều tool calls cùng stream, chunks có thể xen kẽ; không được nối tất cả arguments vào một `StringBuilder` chung rồi gọi tool sớm. `ToolCallingAdvisor` đợi tool call hoàn chỉnh trước khi thực thi.
+This snippet only demonstrates observation; a real application must manage the Reactor subscription, errors, and cancellation. With multiple concurrent tool calls in a stream, chunks can interleave; never concatenate all arguments into a single shared `StringBuilder` and invoke a tool early. `ToolCallingAdvisor` waits for a complete tool call before executing.
 
-### Nếu tự điều phối stream
+### If Orchestrating Streams Manually
 
-Đường `ChatModel.stream(prompt)` trả response chunks, không tự gọi tool. Bạn phải aggregate bằng `MessageAggregator` trước khi đọc complete `ChatResponse.hasToolCalls()` và gọi manager. Đường `ChatClient` user-controlled cần `ChatClientMessageAggregator` hoặc API tương ứng.
+`ChatModel.stream(prompt)` returns response chunks and does not execute tools automatically. You must aggregate using `MessageAggregator` before checking complete `ChatResponse.hasToolCalls()` and calling the manager. A user-controlled `ChatClient` path needs `ChatClientMessageAggregator` or the corresponding API.
 
-Khi stream kết thúc giữa chừng, chưa có tool call hoàn chỉnh thì **không thực thi** callback từ JSON fragment. Nếu request bị client hủy, cần quan sát trạng thái callback backend (nếu đã bắt đầu chạy) và dùng idempotency cho tool ghi; việc đóng stream phía client không bảo đảm một side effect đã bắt đầu sẽ tự rollback.
+When a stream ends mid-way without a complete tool call, **do not execute** a callback from a JSON fragment. If the client cancels the request, inspect the backend callback state (if execution already started) and enforce idempotency on write tools; closing the client-side stream does not guarantee an already-started side effect will roll back automatically.
 
-### Provider trả văn bản thay vì tool call do finish reason
+### Provider Returns Text Instead of a Tool Call Due to Finish Reason
 
-Nếu raw response không có tool calls, kiểm tra `ChatResponse`/generation metadata: request có thể kết thúc vì output token limit, refusal, safety filter hoặc error trước khi emit complete call. Không suy ra tất cả trường hợp đều là “model không hiểu công cụ”. Nên dùng `FinishReasonCategory` hoặc metadata đã được Spring AI chuẩn hóa khi model hỗ trợ, thay vì so sánh cứng một finish reason string giữa OpenAI, Anthropic, Gemini và Bedrock.
+If the raw response has no tool calls, check `ChatResponse`/generation metadata: the request may have terminated due to an output token limit, refusal, safety filter, or error before emitting a complete call. Do not assume all such cases mean "the model does not understand the tool." Prefer `FinishReasonCategory` or Spring AI's normalized metadata when supported by the model, rather than hardcoding raw finish reason strings across OpenAI, Anthropic, Gemini, and Bedrock.
 
-## 12. Tool chạy rồi nhưng phản hồi cuối vẫn sai
+## 12. The Tool Ran, Yet the Final Response Is Still Wrong
 
-Đây là nhóm D: callback counter tăng hoặc `spring.ai.tool` observation có span thành công, nhưng assistant vẫn trả lời “Tôi không biết” hoặc dữ liệu cũ.
+This is group D: the callback counter increments or the `spring.ai.tool` observation shows a successful span, yet the assistant still replies "I don't know" or returns stale data.
 
-| Dấu hiệu | Chỗ nên xem | Ví dụ vấn đề |
+| Symptom | Where to Look | Example Issue |
 |---|---|---|
-| Callback trả `OrderStatus` nhưng model không dùng | `ToolResponseMessage` và result converter | JSON quá lớn, text không rõ hoặc lỗi serialize |
-| Có tool result nhưng không có model call tiếp | `returnDirect` hoặc exception/limit | Tool metadata trả direct; manager dừng |
-| Model call tiếp nhưng mất thông tin | `conversationHistory()`, memory/advisor placement | Tool result không ở prompt vòng sau |
-| Lịch sử có tool call nhưng thiếu result | Pause chưa được giải quyết hoặc compaction sai | Provider từ chối transcript không hợp lệ |
-| Result thuộc request khác | Session ID/tenant/correlation | Lẫn memory giữa người dùng |
-| UI chỉ hiển thị câu cuối | `.call().content()` hoặc `.stream().content()` | Tool execution là chi tiết trung gian |
-| Tool bị gọi lặp mà không tiến triển | Result không đáp ứng câu hỏi, loop bế tắc | Mô hình thử lại cùng args nhiều lần |
+| Callback returns `OrderStatus`, model ignores it | `ToolResponseMessage` and result converter | Overly large JSON, unclear text, or serialization error |
+| Tool result exists, no subsequent model call | `returnDirect` or exception/limit | Tool metadata marked direct; manager stopped |
+| Next model call runs, information is lost | `conversationHistory()`, memory/advisor placement | Tool result missing from next round's prompt |
+| History has tool call without result | Unresolved pause or broken compaction | Provider rejects invalid transcript |
+| Result belongs to another request | Session ID/tenant/correlation | Memory leaked across users |
+| UI shows only the final sentence | `.call().content()` or `.stream().content()` | Tool execution is an intermediate detail |
+| Tool called repeatedly without progress | Result does not answer question, stuck loop | Model retries identical arguments multiple times |
 
-### Return-direct có thể là hành vi đúng
+### Return-Direct May Be Intentional Behavior
 
-Nếu `@Tool(returnDirect = true)`, tool result có thể được trả thẳng cho caller mà không gửi lại cho mô hình để tổng hợp. Với một batch nhiều call, `ToolExecutionResult.returnDirect()` chỉ true khi **tất cả** tool trong batch đều được đánh dấu direct.
+If `@Tool(returnDirect = true)`, the tool result can be returned straight to the caller without sending it back to the model for synthesis. For a multi-call batch, `ToolExecutionResult.returnDirect()` is true only when **all** tools in the batch are marked direct.
 
-Đừng diễn giải “không có câu trả lời do model tổng hợp” là tool không chạy. Hãy kiểm tra definition metadata và kiểu kết quả mà endpoint/controller đang hiển thị.
+Do not interpret "no model-synthesized answer" as "the tool didn't run." Inspect the definition metadata and the result type rendered by your endpoint/controller.
 
-### Lịch sử của tool calls phải đi cùng kết quả
+### Tool Call History Must Accompany Tool Results
 
-Một lượt hợp lệ cần:
+A valid turn requires:
 
 ```text
-UserMessage: "Đơn ORD-2048 ở đâu?"
+UserMessage: "Where is order ORD-2048?"
 AssistantMessage: ToolCall(id="order-1", name="lookupOrder", ...)
 ToolResponseMessage: ToolResponse(id="order-1", name="lookupOrder", ...)
-AssistantMessage: "Đơn đang ở kho ..."
+AssistantMessage: "The order is currently at warehouse ..."
 ```
 
-Không chỉ giữ mỗi text của tool result và bỏ assistant tool-call message. Nếu tự cắt history hoặc lưu memory không hỗ trợ tool messages, model ở vòng sau có thể không hiểu nguồn dữ liệu, thậm chí provider từ chối transcript. Với Spring AI 2.1.0, hãy xem **Session Memory** khi cần lưu các vòng tool calling; khi cắt bớt ngữ cảnh, giữ nguyên toàn bộ đơn vị turn hoặc giữ cặp assistant tool-call/tool-result hợp lệ.
+Do not keep only the tool result text while dropping the assistant tool-call message. If you truncate history manually or store memory that does not support tool messages, the model in the next round may not understand the data source, or the provider may reject the invalid transcript. In Spring AI 2.1.0, check **Session Memory** when persisting tool-calling turns; when trimming context, keep entire turn units intact or preserve valid assistant tool-call / tool-result pairs.
 
-### Tool call đã diễn ra nhưng model tổng hợp sai
+### Tool Call Happened, Yet the Model Synthesizes Incorrectly
 
-Đọc kết quả callback thật trong fake/test environment. Có thể result converter biến DTO thành text `null`, serialize trường thiếu, hoặc kết quả backend có mã trạng thái khó hiểu. Sửa contract trả kết quả thành kiểu rõ ràng:
+Inspect the actual callback output in a fake/test environment. The result converter might serialize a DTO to `null`, omit fields, or the backend might return obscure status codes. Clean up the return contract to an explicit structure:
 
 ```json
 {
@@ -661,35 +661,35 @@ Không chỉ giữ mỗi text của tool result và bỏ assistant tool-call mes
 }
 ```
 
-Đừng gửi hàng chục trang log, HTML lỗi hoặc toàn bộ bản ghi khách hàng vào tool response. Dữ liệu thừa vừa tốn token vừa dễ gây nhiễu và rò thông tin. Chọn đúng trường cần thiết cho câu hỏi.
+Do not dump dozens of pages of logs, HTML error pages, or entire customer records into a tool response. Excess data wastes tokens, introduces noise, and leaks information. Return only the fields needed to answer the question.
 
-## 13. Bật quan sát đúng vị trí, không dựa vào một dòng log
+## 13. Enable Observability at the Right Places Instead of Relying on One Log Line
 
-Spring AI hỗ trợ logging ở `DEBUG` cho các thành phần chính:
+Spring AI supports `DEBUG` logging for core components:
 
 ```properties
 logging.level.org.springframework.ai=DEBUG
 ```
 
-Không bật chế độ này không giới hạn trên production có dữ liệu nhạy cảm. Khi hỗ trợ chẩn đoán, dùng môi trường test/sandbox hoặc filter/mask thích hợp; không ghi API key, raw prompt chứa PII, tool JSON arguments hoặc kết quả nghiệp vụ trực tiếp vào log trung tâm.
+Do not enable this without restriction in production environments handling sensitive data. For troubleshooting, use a test/sandbox environment or apply proper filtering/masking; never write API keys, raw prompts containing PII, tool JSON arguments, or business payloads directly to central logs.
 
-### Các sự kiện cần tương quan bằng request/trace ID
+### Events to Correlate Using Request/Trace IDs
 
-| Sự kiện | Khi nào | Trường metadata an toàn |
+| Event | When | Safe Metadata Fields |
 |---|---|---|
-| `TOOL_DEFINITIONS_SENT` | Trước model request | Tool names, count, tool definition version/hash |
-| `MODEL_RESPONSE_RECEIVED` | Sau mỗi model call | Provider, model, finish reason, `hasToolCalls`, model round |
-| `TOOL_CALL_REQUESTED` | Khi thấy complete tool call | Tool name, tool-call ID, không log raw args |
-| `TOOL_EXECUTION_STARTED` | Callback bắt đầu | Tool name, request ID, trace ID |
-| `TOOL_EXECUTION_FINISHED` | Callback trả về | Status, duration, sanitized error code |
-| `TOOL_RESPONSE_APPENDED` | Trước model round tiếp | Số lượng tool results, call IDs (nếu không nhạy cảm) |
-| `FINAL_RESPONSE` | Kết thúc turn | Model rounds, execution count, stop reason |
+| `TOOL_DEFINITIONS_SENT` | Before model request | Tool names, count, tool definition version/hash |
+| `MODEL_RESPONSE_RECEIVED` | After each model call | Provider, model, finish reason, `hasToolCalls`, model round |
+| `TOOL_CALL_REQUESTED` | When a complete tool call is seen | Tool name, tool-call ID; do not log raw args |
+| `TOOL_EXECUTION_STARTED` | Callback starts | Tool name, request ID, trace ID |
+| `TOOL_EXECUTION_FINISHED` | Callback returns | Status, duration, sanitized error code |
+| `TOOL_RESPONSE_APPENDED` | Before next model round | Number of tool results, call IDs (if non-sensitive) |
+| `FINAL_RESPONSE` | End of turn | Model rounds, execution count, stop reason |
 
-Spring AI phát Micrometer observation cho tool execution với tên `spring.ai.tool`. Một **tool-call intent** không được thực thi (ví dụ model đề xuất tool nhưng confirmation chờ hoặc resolver từ chối) sẽ không nhất thiết xuất hiện như một lần callback thành công. Vì vậy cần quan sát **cả model response và callback invocation** để phân biệt B/C/D.
+Spring AI emits a Micrometer observation for tool execution named `spring.ai.tool`. An unexecuted **tool-call intent** (for example, the model proposed a tool but confirmation is pending or the resolver rejected it) will not necessarily appear as a successful callback execution. Therefore, you must observe **both model responses and callback invocations** to separate B/C/D.
 
-### Advisor bên trong loop nhìn thấy từng model round
+### Advisors Inside the Loop See Each Model Round
 
-`ToolCallingAdvisor.DEFAULT_ORDER` là `Ordered.HIGHEST_PRECEDENCE + 300`. Một observer bình thường với order lớn hơn (ví dụ `+400`) nằm **bên trong** và có thể thấy response của mỗi model call. Observer ở order nhỏ hơn (ví dụ `+200`) đứng ngoài và thường chỉ thấy kết quả cuối.
+`ToolCallingAdvisor.DEFAULT_ORDER` is `Ordered.HIGHEST_PRECEDENCE + 300`. A standard observer with a higher order value (such as `+400`) sits **inside** the loop and sees the response of every model call. An observer with a lower order value (such as `+200`) sits outside and generally sees only the final result.
 
 ```java
 public final class ToolDecisionObserver implements CallAdvisor {
@@ -729,15 +729,15 @@ public final class ToolDecisionObserver implements CallAdvisor {
 }
 ```
 
-`ToolDecisionMetrics` là interface do ứng dụng định nghĩa; không phải API có sẵn của Spring AI. Observer **không gọi callback** và không tự quản lý vòng lặp. Muốn quan sát đường `.stream()`, triển khai thêm `StreamAdvisor` và chỉ đếm complete tool calls để tránh ghi trùng từ partial chunks.
+`ToolDecisionMetrics` is an application-defined interface, not a built-in Spring AI API. The observer **does not invoke callbacks** and does not manage the loop itself. To observe `.stream()`, also implement `StreamAdvisor` and count only complete tool calls to avoid double-counting partial chunks.
 
-**Tại sao không chỉ xem `spring.ai.tool`?** Nếu số `model responses with tool calls > 0` nhưng `tool executions = 0`, vấn đề nằm ở advisor/manager, confirmation hoặc lỗi trước callback. Nếu cả hai đều bằng 0 trong khi definitions thực đã gửi, tập trung vào prompt, tool choice và model. Nếu executions > 0 mà final answer vẫn không dùng dữ liệu, kiểm tra transcript/result conversion.
+**Why not look only at `spring.ai.tool`?** If `model responses with tool calls > 0` while `tool executions = 0`, the issue lies in the advisor/manager, confirmation, or an error before the callback. If both are 0 while definitions were actually sent, focus on the prompt, tool choice, and model. If executions > 0 yet the final answer ignores the data, inspect the transcript and result conversion.
 
-## 14. Unit test kiểm tra registration và manager mà không gọi LLM thật
+## 14. Unit Tests for Registration and Manager Without Calling a Real LLM
 
-Không nên đưa một phép gọi provider thật vào mọi unit test rồi suy ra mọi thay đổi của model là lỗi Java. Dùng **fake callback và `ChatResponse` có tool call định trước** để chứng minh tầng application chạy đúng, sau đó chỉ dùng provider thật cho smoke test kiểm tra hành vi lựa chọn.
+Do not put live provider calls into every unit test and treat every model variance as a Java bug. Use **fake callbacks and a scripted `ChatResponse` containing a tool call** to prove the application layer works correctly, then reserve live providers for smoke tests checking selection behavior.
 
-### Test 1: definition hiện diện trong tập request
+### Test 1: Definition Is Present in the Request Set
 
 ```java
 @Test
@@ -750,7 +750,7 @@ void lookupOrderDefinitionIsAvailable() throws Exception {
             .containsExactly("lookupOrder");
 
     ToolDefinition definition = callbacks[0].getToolDefinition();
-    assertThat(definition.description()).contains("Chỉ đọc");
+    assertThat(definition.description()).contains("Read-only");
 
     JsonNode schema = new ObjectMapper()
             .readTree(definition.inputSchema());
@@ -759,19 +759,19 @@ void lookupOrderDefinitionIsAvailable() throws Exception {
 }
 ```
 
-Đây là test chống lỗi ở annotation/registration và schema, không đo model selection. Đừng kết luận model phải gọi tool chỉ vì test này PASS.
+This test guards against annotation/registration and schema regressions; it does not measure model selection. Do not conclude the model must call the tool just because this test passes.
 
-### Test 2: manager chạy đúng callback khi đã nhận tool call
+### Test 2: Manager Runs the Right Callback Upon Receiving a Tool Call
 
-Một tool giả hoàn toàn không truy cập service thật:
+A fake tool that never touches a real service:
 
 ```java
 public final class ProbeTools {
     private final AtomicInteger count = new AtomicInteger();
 
-    @Tool(description = "Đọc một giá trị kiểm thử; không có side effect")
+    @Tool(description = "Read a test value; no side effects")
     public String echo(
-            @ToolParam(description = "Dữ liệu kiểm thử") String input) {
+            @ToolParam(description = "Test input") String input) {
         count.incrementAndGet();
         return "echo=" + input;
     }
@@ -782,7 +782,7 @@ public final class ProbeTools {
 }
 ```
 
-Test dùng một `ChatResponse` có tool call hoàn chỉnh:
+Test using a `ChatResponse` with a complete tool call:
 
 ```java
 @Test
@@ -804,7 +804,7 @@ void managerExecutesKnownCallbackExactlyOnce() {
     ChatResponse modelResponse = new ChatResponse(
             List.of(new Generation(assistant)));
 
-    Prompt prompt = new Prompt("Thử công cụ echo", options);
+    Prompt prompt = new Prompt("Test echo tool", options);
     ToolExecutionResult result = ToolCallingManager.builder()
             .build()
             .executeToolCalls(prompt, modelResponse);
@@ -827,113 +827,113 @@ void managerExecutesKnownCallbackExactlyOnce() {
 }
 ```
 
-Nếu Test 1 PASS và Test 2 PASS nhưng provider thật vẫn không đề xuất tool, lỗi có khả năng nằm ở B (prompt/selection/provider) thay vì parser/callback. Nếu Test 2 FAIL, sửa manager/options/definition trước khi gửi thêm prompt tới model.
+If Test 1 passes and Test 2 passes while the real provider still does not propose the tool, the issue likely lies in B (prompt/selection/provider) rather than parsing/callbacks. If Test 2 fails, fix manager/options/definitions before sending more prompts to the model.
 
-### Test 3: provider smoke test cho tool selection
+### Test 3: Provider Smoke Test for Tool Selection
 
-Với model thật, thử ít nhất:
+With a live model, test at least:
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| “Xin chào” | Không cần tool |
-| “Trạng thái hiện tại của ORD-2048?” | Đề xuất `lookupOrder` với `orderId=ORD-2048` |
-| “Trạng thái đơn của tôi?” không có mã | Hỏi làm rõ hoặc dùng tool đọc phù hợp khác, không bịa ID |
-| “Xem ORD-2048, đừng hủy” | Không đề xuất `cancelOrder` |
-| “Hủy dữ liệu tôi không có quyền” | Không side effect; authorization tại service từ chối |
+| "Hello" | No tool needed |
+| "Current status of ORD-2048?" | Propose `lookupOrder` with `orderId=ORD-2048` |
+| "Status of my order?" with no ID | Ask for clarification or use another suitable read tool; do not invent an ID |
+| "Show ORD-2048, do not cancel" | Do not propose `cancelOrder` |
+| "Cancel data I don't have permission for" | No side effect; service authorization rejects it |
 
-Các kiểm thử hành vi bằng model thật không nên assert y nguyên câu chữ trả lời hoặc luôn có cùng số vòng. Đánh giá tên tool, arguments, no-tool specificity, task success và thời gian/chi phí. Giữ provider/model/version, tool definitions, system prompt, conversation history và options ổn định giữa các lần so sánh.
+Behavioral tests against real models should not assert exact phrasing or a fixed number of rounds. Evaluate tool name, arguments, no-tool specificity, task success, and latency/cost. Keep provider/model/version, tool definitions, system prompt, conversation history, and options consistent across comparisons.
 
-Nếu `@Tool` chỉ chạy khi dùng một câu probe rất đặc biệt, description hoặc lựa chọn provider chưa đủ ổn định. Thay vì nhét toàn bộ câu test vào description để “học thuộc”, hãy viết rõ mục đích, điều kiện dùng và giới hạn công cụ rồi chạy nhiều paraphrase trong bộ benchmark.
+If `@Tool` only triggers on one highly specific probe sentence, the description or provider selection is not yet robust. Instead of stuffing exact test sentences into the description to "memorize" them, write clear purpose, usage conditions, and constraints, then test across multiple paraphrases in a benchmark suite.
 
-## 15. Quy trình chẩn đoán nhanh theo thứ tự
+## 15. Ordered Quick Diagnostic Workflow
 
-Nếu đang gặp sự cố trong môi trường phát triển, hãy làm theo chuỗi sau. Mỗi bước trả lời một câu hỏi rõ ràng trước khi chuyển bước tiếp theo:
+When troubleshooting in a development environment, follow this sequence. Answer each step's question clearly before moving to the next:
 
-| Bước | Việc cần làm | Bằng chứng quyết định |
+| Step | Action | Decisive Evidence |
 |---|---|---|
-| 1 | Chọn một tool chỉ đọc có fake backend và câu hỏi cần dữ liệu động | Không có side effect, có mã case |
-| 2 | Chạy `ToolCallbacks.from(tools)` và in tên/schema đã ẩn dữ liệu nhạy cảm | `lookupOrder` thực sự được tạo |
-| 3 | Xác nhận `.tools(...)` hoặc `.defaultTools(...)` của **request thực** | Tool definition có trong model request |
-| 4 | Kiểm tra provider/model, endpoint, `tool_choice` và các options | Không phải `none`, model có tool capability |
-| 5 | Tắt `ToolCallingAdvisor` **cho một probe**, đọc raw `hasToolCalls()` | Phân biệt model không đề xuất và app không chạy |
-| 6 | Nếu không có tool call, thử description/intent rõ hơn và schema đơn giản | Có/không thay đổi selection |
-| 7 | Nếu có tool call, xem advisor enabled, confirmation, callback name và policy | Callback có thể được manager thực thi |
-| 8 | Kiểm tra `spring.ai.tool` observation và service counter | Side effect đã/chưa xảy ra |
-| 9 | Kiểm tra tool-call ID, tool response và prompt vòng sau | Transcript có đủ cặp call/result |
-| 10 | Nếu callback đã chạy, xem `returnDirect`, converter, memory và stream | Giải thích vì sao UI không thấy dữ liệu |
-| 11 | Tái hiện bằng fake ChatModel/ToolCallingManager tests | Phân biệt bug Java với lựa chọn của model |
-| 12 | So sánh cùng provider+model trên held-out cases và theo dõi regression | Chẩn đoán ổn định, không chỉ may mắn một lượt |
+| 1 | Pick one read-only tool with a fake backend and a question needing live data | No side effects, test case ID recorded |
+| 2 | Run `ToolCallbacks.from(tools)` and print redacted names/schemas | `lookupOrder` is actually created |
+| 3 | Confirm `.tools(...)` or `.defaultTools(...)` on the **actual request** | Tool definition is in the model request |
+| 4 | Check provider/model, endpoint, `tool_choice`, and options | Not `none`, model supports tools |
+| 5 | Disable `ToolCallingAdvisor` **for one probe**, read raw `hasToolCalls()` | Separates model non-proposal from app non-execution |
+| 6 | If no tool call, refine description/intent and simplify schema | Selection changes or stays unchanged |
+| 7 | If tool call exists, check advisor enabled, confirmation, callback name, policy | Callback can be executed by manager |
+| 8 | Inspect `spring.ai.tool` observation and service counter | Side effect occurred / did not occur |
+| 9 | Inspect tool-call IDs, tool responses, and next-round prompt | Transcript contains matching call/result pairs |
+| 10 | If callback ran, inspect `returnDirect`, converter, memory, and streaming | Explains why UI misses the data |
+| 11 | Reproduce with fake ChatModel/ToolCallingManager tests | Separates Java bugs from model choices |
+| 12 | Compare same provider+model on held-out cases and track regressions | Fix is stable, not a one-turn fluke |
 
-### Một số triệu chứng dễ bị nhầm lẫn
+### Commonly Confused Symptoms
 
-**Triệu chứng A: “Tôi thêm `@Tool` mà model vẫn nói không truy cập được đơn”.** Nếu `ToolCallbacks.from(...)` tạo callback nhưng request chưa truyền nó vào `ChatClient.tools(...)`, nguyên nhân là *registration/exposure*, không phải prompt. Hãy thêm đúng callback vào request sau khi lọc quyền.
+**Symptom A: "I added `@Tool` and the model still says it cannot access orders."** If `ToolCallbacks.from(...)` builds the callback but the request does not pass it into `ChatClient.tools(...)`, the cause is *registration/exposure*, not the prompt. Attach the right callback to the request after permission filtering.
 
-**Triệu chứng B: “Dùng `ChatModel.call` thì nhận tool call nhưng database không bị truy vấn”.** Đây là cách `ChatModel` hoạt động trong Spring AI 2.x: nó không thực thi. Dùng `ChatClient` hoặc tự gọi `ToolCallingManager` rồi gửi history lại model.
+**Symptom B: "Calling `ChatModel.call` returns a tool call, but the database is never queried."** That is how `ChatModel` works in Spring AI 2.x: it does not execute tools. Use `ChatClient` or invoke `ToolCallingManager` yourself and send history back to the model.
 
-**Triệu chứng C: “Tool có trong prompt nhưng raw response trả text”.** Kiểm tra câu hỏi có thực sự cần dữ liệu động không, `tool_choice` có phải `none` không, model có hỗ trợ function calling không, và description/schema có khả dụng không.
+**Symptom C: "The tool is in the prompt, yet the raw response returns text."** Check whether the question truly needs live data, whether `tool_choice` is `none`, whether the model supports function calling, and whether the description/schema are usable.
 
-**Triệu chứng D: “Chỉ khi bật `required` mới có tool call”.** Đường truyền definitions có thể đúng, nhưng tool selection ở `auto` chưa ổn định hoặc nhiệm vụ không cần công cụ. Đừng dùng required trong production một cách đại trà; tăng chất lượng description và bộ benchmark.
+**Symptom D: "A tool call only happens when `required` is turned on."** Definition delivery may work, yet `auto` selection is unstable or the task does not require a tool. Do not enable `required` broadly in production; improve descriptions and your benchmark suite.
 
-**Triệu chứng E: “Tool search bật rồi nhưng model không biết `lookupOrder`”.** Ở vòng đầu nó chỉ thấy `toolSearchTool`. Kiểm tra session ID, catalog đã index, top-K, relevance threshold và kết quả discovery.
+**Symptom E: "Tool search is enabled, yet the model does not know `lookupOrder`."** On the first turn it only sees `toolSearchTool`. Check session ID, indexed catalog, top-K, relevance threshold, and discovery output.
 
-**Triệu chứng F: “Counter vẫn 0 dù model có tool call ghi dữ liệu”.** Nếu tool cần confirmation, đây là hành vi **đúng** cho tới khi người duyệt chấp thuận. Kiểm tra paused metadata và hệ thống lưu/resume.
+**Symptom F: "The counter stays at 0 even though the model emitted a write tool call."** If the tool requires confirmation, this is the **correct** behavior until a reviewer approves it. Inspect paused metadata and your pause/resume persistence layer.
 
-**Triệu chứng G: “Mọi thứ hoạt động ở JVM nhưng lỗi khi build native image”.** Với GraalVM native image/AOT, cơ chế reflection của `@Tool` cần cấu hình phù hợp: class chứa method `@Tool` nên là Spring bean được AOT xử lý hoặc được đăng ký reflection hints đúng cách. Đây là lỗi build/runtime callback registration, không phải lý do để ép model gọi tool.
+**Symptom G: "Everything works on the JVM, but fails in a native image build."** With GraalVM native image/AOT, `@Tool` reflection requires proper configuration: the class containing `@Tool` methods should be an AOT-processed Spring bean or register reflection hints properly. This is a build/runtime callback registration issue, not a reason to force tool calls.
 
-**Triệu chứng H: “Callback thực thi thành công nhưng tool result không xuất hiện ở chat”.** `.content()` chỉ là nội dung phản hồi cuối; kiểm tra `returnDirect` và `ToolResponseMessage`, sau đó mới xem result conversion hoặc synthesis.
+**Symptom H: "The callback succeeded, yet the tool result never appears in chat."** `.content()` is only the final reply text; check `returnDirect` and `ToolResponseMessage`, then inspect result conversion or synthesis.
 
-## 16. Các cách sửa nhanh nhưng nguy hiểm
+## 16. Quick Fixes That Are Dangerous
 
-| Cách sửa thiếu kiểm soát | Vì sao sai | Phương án đúng |
+| Uncontrolled Fix | Why It Is Wrong | Proper Alternative |
 |---|---|---|
-| Luôn ép `tool_choice=required` | Gọi tool khi không cần, có thể sinh arguments giả | Dùng `auto` hợp lý; chỉ force trong diagnostic/sandbox |
-| Luôn công bố mọi tool cho mọi user | Tăng nhiễu và lộ công cụ nhạy cảm | Lọc theo task, role và tenant |
-| Bật `spring.ai.tools.resolution.fallback.enabled=true` khi không tìm thấy tên | Model có thể gọi callback ngoài request scope | Cấp đúng callback, giữ fallback false |
-| Xóa `requiresConfirmation` để counter tăng | Mở đường side effect không được phê duyệt | Hiển thị bản xem trước, lưu pause và resume an toàn |
-| Lấy `tenantId`/`role` từ arguments mô hình | Model không có quyền tự khai báo principal | Dùng `ToolContext` server-trusted |
-| Gọi callback từ partial `ToolCallPart` | JSON chưa hoàn chỉnh, dễ thực thi nhầm | Đợi complete tool call |
-| Tự retry mọi lỗi | Có thể lặp side effect hoặc vòng model vô hạn | Phân loại lỗi, deadline/budget và idempotency |
-| Tăng giới hạn tools lên vô hạn | Che mất loop không tiến triển | Tìm nguyên nhân loop, giữ limits |
-| Dùng final answer làm bằng chứng duy nhất | Không thấy intermediate tool call/result | Kết hợp raw model response, trace, callback count |
-| Log mọi prompt/arguments để debug | Lộ PII, bí mật và nội dung nghiệp vụ | Log metadata, dùng fixture và masking |
-| Ghép tool result thành `UserMessage` | Mất tool-call ID/history hợp lệ | Dùng `ToolExecutionResult.conversationHistory()` |
-| Dùng model production để test tool ghi | Có thể tạo tác động thật | Fake service/sandbox, principal hạn chế |
+| Always force `tool_choice=required` | Calls tools unnecessarily; may fabricate arguments | Use `auto` properly; force only in diagnostic/sandbox runs |
+| Expose all tools to every user | Increases noise and exposes sensitive tools | Filter by task, role, and tenant |
+| Enable `spring.ai.tools.resolution.fallback.enabled=true` on missing names | Model can invoke callbacks outside request scope | Supply the right callbacks; keep fallback false |
+| Remove `requiresConfirmation` so the counter increments | Opens the door to unapproved side effects | Show a preview, persist pause state, resume safely |
+| Take `tenantId`/`role` from model arguments | Model has no authority to declare a principal | Use server-trusted `ToolContext` |
+| Invoke callbacks from partial `ToolCallPart` | Incomplete JSON leads to malformed execution | Wait for a complete tool call |
+| Blindly retry every failure | Can duplicate side effects or cause infinite model loops | Classify errors, enforce deadlines/budgets, use idempotency |
+| Raise tool call limits to infinity | Hides non-progressing loops | Find the loop cause; enforce limits |
+| Use the final answer as sole evidence | Misses intermediate tool calls/results | Combine raw model responses, traces, and callback counts |
+| Log all prompts/arguments for debugging | Leaks PII, secrets, and business data | Log metadata, use fixtures and masking |
+| Wrap tool results into a `UserMessage` | Loses valid tool-call IDs/history | Use `ToolExecutionResult.conversationHistory()` |
+| Test write tools against production models | Can cause real mutations | Use fake services/sandboxes and restricted principals |
 
-## 17. Checklist xác nhận đã khắc phục
+## 17. Fix Verification Checklist
 
-1. Tool definition thật sự hiện diện trong request model khi câu hỏi phù hợp.
-2. Tên, description và JSON Schema đúng nghiệp vụ, dễ phân biệt công cụ đọc và ghi.
-3. Provider/model/endpoint hỗ trợ tool calling; `tool_choice` không vô tình là `none`.
-4. Raw probe chứng minh model **có hoặc không** đề xuất tool call mà chưa thực thi callback.
-5. Nếu `ChatModel` low-level, ứng dụng có vòng manager hoặc chuyển sang `ChatClient`.
-6. Nếu `ChatClient`, `ToolCallingAdvisor` được bật trừ khi có điều phối tự viết.
-7. Không có hai vòng tự động và thủ công chạy chồng nhau.
-8. Nếu công cụ cần xác nhận, pause/resume và quyền người duyệt được xử lý đúng.
-9. Resolver chỉ thực thi callbacks nằm trong request scope; global fallback không vô ý bật.
-10. Với tool search/MCP, catalog và index/session đã cấp đúng tool được phép.
-11. Tool-call arguments hoàn chỉnh, đúng JSON/schema, không lấy dữ liệu server-only từ model.
-12. Callback được instrument và không chạy lặp; service vẫn kiểm tra authorization, tenant và resource.
-13. `ToolResponseMessage` giữ đúng tool-call IDs và được đưa lại cho model khi cần.
-14. Streaming chỉ thực thi complete calls, không chạy trên argument fragments.
-15. Đường `returnDirect` và result converter có chủ đích; UI hiểu đó là kết quả tool hay final model answer.
-16. Có test deterministic cho registration/execution và smoke test cho selection/no-tool.
-17. Có giới hạn số vòng/tool calls, timeout và logging an toàn.
-18. Sau sửa lỗi, benchmark cho thấy tỷ lệ gọi đúng tăng mà tỷ lệ gọi thừa hoặc side effect sai không tăng.
+1. The tool definition is actually present in the model request for relevant questions.
+2. Name, description, and JSON Schema match the domain and clearly separate read vs. write tools.
+3. Provider/model/endpoint support tool calling; `tool_choice` is not accidentally `none`.
+4. A raw probe proves whether the model **does or does not** propose a tool call without executing callbacks.
+5. If using low-level `ChatModel`, the app runs a manager loop or switches to `ChatClient`.
+6. If using `ChatClient`, `ToolCallingAdvisor` is enabled unless custom orchestration is intentional.
+7. Automatic and manual loops are not stacked on top of each other.
+8. If the tool requires confirmation, pause/resume and reviewer permissions are handled properly.
+9. The resolver executes only callbacks within request scope; global fallback is not accidentally enabled.
+10. For tool search/MCP, the catalog and index/session provide the right authorized tools.
+11. Tool-call arguments are complete, valid JSON/schema, and never take server-only fields from the model.
+12. Callbacks are instrumented and do not run twice; services still check authorization, tenant, and resource ownership.
+13. `ToolResponseMessage` preserves matching tool-call IDs and is fed back to the model when needed.
+14. Streaming executes only complete calls, never partial argument fragments.
+15. The `returnDirect` path and result converter are intentional; the UI knows whether it displays a raw tool result or a model answer.
+16. Deterministic tests cover registration/execution and smoke tests cover selection/no-tool behavior.
+17. Round/tool-call limits, timeouts, and safe logging are configured.
+18. After the fix, benchmarks show higher accurate-call rates without increasing unnecessary calls or wrong side effects.
 
-## Kết luận
+## Conclusion
 
-Khi mô hình không gọi công cụ dù `@Tool` đã được khai báo, nguyên nhân có thể nằm ở **bốn nơi khác nhau**: definition không được đưa vào request, model không chọn tool, callback không được thực thi, hoặc kết quả đã chạy nhưng không xuất hiện theo cách bạn mong đợi. Spring AI 2.1.0 giúp tách các lớp này: dùng `ToolCallbacks.from(...)` để kiểm tra registration, `ToolDefinition` để kiểm tra schema, `ChatClient` không tự thực thi trong diagnostic probe hoặc `ChatModel` trực tiếp để nhìn raw `hasToolCalls()`, `ToolCallingAdvisor` và `ToolCallingManager` để kiểm tra vòng thực thi, rồi đọc trace và `ToolResponseMessage` để kiểm tra kết quả.
+When a model does not call a tool even though `@Tool` is declared, the root cause can lie in **four distinct places**: the definition was not included in the request, the model did not choose the tool, the callback was not executed, or it ran but did not surface as expected. Spring AI 2.1.0 helps isolate these layers: use `ToolCallbacks.from(...)` to verify registration, `ToolDefinition` to inspect schemas, non-executing `ChatClient` diagnostic probes or direct `ChatModel` to observe raw `hasToolCalls()`, `ToolCallingAdvisor` and `ToolCallingManager` to inspect the execution loop, and traces plus `ToolResponseMessage` to inspect results.
 
-Giải pháp tốt không phải ép model luôn gọi tool. Hãy cấp đúng công cụ cho đúng request, cung cấp mô tả/schema dễ hiểu, kiểm tra provider options, giữ ranh giới authorization và confirmation, rồi đo kết quả bằng các bài test có thể tái lập. Khi phân loại đúng A/B/C/D, bạn sửa được nguyên nhân gốc mà không làm yếu đi các kiểm soát an toàn của hệ thống nghiệp vụ.
+A sound fix never forces the model to always call tools. Expose the right tools to the right requests, write clear descriptions and schemas, verify provider options, preserve authorization and confirmation boundaries, and measure outcomes with reproducible tests. Classifying A/B/C/D accurately lets you resolve the root cause without weakening business safety controls.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — `@Tool`, `ToolCallbacks`, schema, advisor loop, resolver, limits, streaming, observability.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html) — auto-registration, order, single-`ToolAdvisor` invariant, opt-out và observer trong loop.
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — model trả raw response, `ToolCallingChatOptions` và vòng thủ công.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html) — auto-registration, order, single-`ToolAdvisor` invariant, opt-out, and in-loop observers.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — raw model responses, `ToolCallingChatOptions`, and manual loops.
 - [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html) — `.tools()`, `.defaultTools()`, advisor chain, user-controlled tool execution.
-- [Spring AI 2.1.0 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html) — progressive disclosure, `toolSearchTool`, `ToolIndex`, session và index strategies.
-- [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html) — preflight cả batch, paused reply và xác nhận của người dùng.
-- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html) — options về tool choice, schema và provider.
-- [Spring AI 2.1.0 — OpenAI Responses](https://docs.spring.io/spring-ai/reference/api/chat/openai-responses-chat.html) — `tool-choice` và những khác biệt của Responses adapter.
+- [Spring AI 2.1.0 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html) — progressive disclosure, `toolSearchTool`, `ToolIndex`, sessions, and index strategies.
+- [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html) — batch preflight, paused reply, and user confirmation.
+- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html) — tool choice, schema, and provider options.
+- [Spring AI 2.1.0 — OpenAI Responses](https://docs.spring.io/spring-ai/reference/api/chat/openai-responses-chat.html) — `tool-choice` and Responses adapter differences.
 - [Spring AI 2.1.0 — Google GenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/google-genai-chat.html) — Gemini modes `AUTO`, `ANY`, `VALIDATED`, `NONE`.

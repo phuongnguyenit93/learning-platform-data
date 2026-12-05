@@ -1,16 +1,16 @@
-# Theo link template với Spring HATEOAS
+# Following Templated Links with Spring HATEOAS
 
-Trong hypermedia API, một link có thể trỏ trực tiếp tới URI hoàn chỉnh hoặc mô tả một **URI template** còn chứa biến. Client đọc template từ representation, cung cấp giá trị cho các biến rồi mở rộng thành URI có thể gửi request. Cách này đặc biệt hữu ích với search endpoint, filter, phân trang và tài nguyên có path parameter.
+In a hypermedia API, a link can point directly to a complete URI or describe a **URI template** containing variables. The client reads the template from the representation, supplies values for the variables, and expands it into a URI that can be requested. This is especially useful for search endpoints, filters, pagination, and resources with path parameters.
 
-Spring HATEOAS hỗ trợ hai mức xử lý. Lớp `Link` và `UriTemplate` cho phép client đọc biến và mở rộng template. `Traverson` hỗ trợ điều hướng qua các link relation, tự tìm link trong representation HAL và mở rộng template trong quá trình đi qua API.
+Spring HATEOAS supports two levels of handling. The `Link` and `UriTemplate` classes allow clients to inspect variables and expand templates. `Traverson` supports navigating across link relations, automatically locating links in HAL representations and expanding templates while traversing the API.
 
-Bài này sử dụng một API đơn hàng để minh họa cách khám phá link `search`, truyền các tiêu chí tìm kiếm và theo link được server công bố mà không tự ghép đường dẫn.
+This lesson uses an order API to illustrate how to discover a `search` link, pass search criteria, and follow links published by the server without constructing paths manually.
 
-## 1. URI template là gì?
+## 1. What Is a URI Template?
 
-URI template là một URI có chứa các biểu thức biến theo quy tắc RFC 6570. Biến cho phép client cung cấp một phần của URI tại thời điểm sử dụng.
+A URI template is a URI containing variable expressions according to RFC 6570 rules. Variables allow the client to supply parts of the URI at the time of use.
 
-Ví dụ:
+Examples:
 
 ~~~text
 /orders/{orderId}
@@ -18,29 +18,29 @@ Ví dụ:
 /orders/{orderId}{?projection}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `/orders/{orderId}` có biến path `orderId`.
-- `/orders{?status,page,size}` có các query parameter tùy chọn.
-- `/orders/{orderId}{?projection}` kết hợp biến path và query.
+- `/orders/{orderId}` has a path variable `orderId`.
+- `/orders{?status,page,size}` has optional query parameters.
+- `/orders/{orderId}{?projection}` combines path and query variables.
 
-Nếu client cung cấp `orderId=42`, URI đầu tiên được mở rộng thành:
+If the client supplies `orderId=42`, the first URI expands to:
 
 ~~~text
 /orders/42
 ~~~
 
-Nếu client cung cấp `status=PAID` và `page=0` cho template thứ hai, URI được tạo thành:
+If the client supplies `status=PAID` and `page=0` for the second template, the resulting URI is:
 
 ~~~text
 /orders?status=PAID&page=0
 ~~~
 
-Template không phải endpoint riêng. Nó là mô tả cách tạo URI từ những giá trị đầu vào.
+A template is not a separate endpoint. It is a specification for constructing a URI from input values.
 
-## 2. Vì sao server công bố template thay vì client tự ghép URL?
+## 2. Why Does the Server Publish Templates Instead of Clients Building URLs?
 
-Giả sử client cần tìm các đơn hàng đã thanh toán. Nếu API chỉ công bố link collection:
+Suppose a client needs to find paid orders. If the API only publishes a collection link:
 
 ~~~json
 {
@@ -52,9 +52,9 @@ Giả sử client cần tìm các đơn hàng đã thanh toán. Nếu API chỉ 
 }
 ~~~
 
-client vẫn phải biết tên query parameter, chẳng hạn `status`, `page` và `size`. Khi server đổi tên parameter hoặc chuyển route, client có thể tiếp tục gửi request theo quy ước cũ.
+the client still has to know the query parameter names, such as `status`, `page`, and `size`. When the server renames a parameter or moves a route, the client may keep sending requests under the old convention.
 
-Nếu server công bố link templated:
+If the server publishes a templated link:
 
 ~~~json
 {
@@ -67,22 +67,22 @@ Nếu server công bố link templated:
 }
 ~~~
 
-client có thể khám phá tên biến từ chính link. Server kiểm soát URI đích và công bố các biến mà endpoint hỗ trợ.
+the client can discover the variable names from the link itself. The server controls the target URI and advertises the variables supported by the endpoint.
 
-Lợi ích chính:
+Key benefits:
 
-- Client không phải tự đoán cấu trúc URI.
-- Server có thể thay đổi route mà không buộc client ghép URL mới.
-- Một link có thể mô tả nhiều request dựa trên các giá trị khác nhau.
-- Các tham số tìm kiếm và phân trang trở thành một phần có thể khám phá của contract hypermedia.
+- Clients do not have to guess the URI structure.
+- The server can change routes without forcing clients to assemble new URLs.
+- A single link can describe multiple requests based on different values.
+- Search and pagination parameters become a discoverable part of the hypermedia contract.
 
-Template chỉ công bố hình dạng URI. Nó không tự mô tả đầy đủ kiểu dữ liệu, giới hạn, ý nghĩa nghiệp vụ hoặc quyền truy cập của từng biến. Nếu client cần metadata form như kiểu input, required, options hay HTTP method, API có thể công bố thêm affordance HAL-FORMS hoặc tài liệu profile.
+A template only advertises the URI shape. It does not by itself fully describe data types, limits, business meaning, or access permissions for each variable. If the client needs form metadata such as input types, required flags, options, or HTTP methods, the API can additionally publish HAL-FORMS affordances or profile documentation.
 
-## 3. Nhận biết templated link trong HAL
+## 3. Identifying Templated Links in HAL
 
-Trong HAL, link template được biểu diễn bằng thuộc tính `templated: true`.
+In HAL, a templated link is indicated by the `templated: true` property.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -95,55 +95,55 @@ Ví dụ:
 }
 ~~~
 
-Client cần kiểm tra thuộc tính này trước khi quyết định có mở rộng link hay không. Một link thông thường không chứa biến thì có thể được sử dụng trực tiếp.
+The client needs to check this property before deciding whether to expand the link. A plain link containing no variables can be used directly.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-| Link | Ý nghĩa |
+| Link | Meaning |
 |---|---|
-| Link thông thường | `href` đã là URI có thể sử dụng |
-| Templated link | `href` còn chứa biến cần được mở rộng |
+| Plain link | `href` is already a usable URI |
+| Templated link | `href` contains variables that must be expanded |
 
-Không nên tự suy luận rằng mọi href có dấu ngoặc nhọn đều là template hợp lệ. Hãy dựa vào metadata link do media type cung cấp và dùng thư viện hypermedia để đọc nó.
+Do not assume every `href` containing braces is a valid template. Rely on the link metadata provided by the media type and use a hypermedia library to parse it.
 
-## 4. Các biểu thức template thường gặp
+## 4. Common Template Expressions
 
-RFC 6570 định nghĩa các toán tử mở rộng khác nhau. Khi làm việc với API Spring, các dạng thường gặp nhất là biến path và query.
+RFC 6570 defines various expansion operators. When working with Spring APIs, the most common forms are path and query variables.
 
-| Biểu thức | Mục đích | Ví dụ sau khi mở rộng |
+| Expression | Purpose | Example after expansion |
 |---|---|---|
-| `{id}` | Chèn biến vào URI | `/orders/42` |
-| `{/id}` | Thêm path segment | `/orders/42` |
-| `{?status,page}` | Tạo query string | `/orders?status=PAID&page=0` |
-| `{&size}` | Bổ sung query parameter | `/orders?status=PAID&size=20` |
-| `{?tag*}` | Mở rộng collection thành nhiều parameter | `/orders?tag=urgent&tag=gift` |
+| `{id}` | Inserts variable into the URI | `/orders/42` |
+| `{/id}` | Appends a path segment | `/orders/42` |
+| `{?status,page}` | Builds a query string | `/orders?status=PAID&page=0` |
+| `{&size}` | Appends query parameters | `/orders?status=PAID&size=20` |
+| `{?tag*}` | Expands a collection into multiple parameters | `/orders?tag=urgent&tag=gift` |
 
-Ví dụ template kết hợp:
+Combined template example:
 
 ~~~text
 /orders/{orderId}{?projection,locale}
 ~~~
 
-Với `orderId=42`, `projection=summary` và `locale=vi`, URI có dạng:
+With `orderId=42`, `projection=summary`, and `locale=vi`, the URI becomes:
 
 ~~~text
 /orders/42?projection=summary&locale=vi
 ~~~
 
-Nên dùng những biểu thức phổ biến mà client và server cùng hỗ trợ. Đừng tự đặt cú pháp placeholder như `:id` hoặc `[status]` rồi kỳ vọng Spring HATEOAS hiểu chúng như RFC 6570.
+Stick to common expressions supported by both client and server. Do not invent placeholder syntax such as `:id` or `[status]` and expect Spring HATEOAS to interpret them as RFC 6570.
 
-## 5. Link và UriTemplate trong Spring HATEOAS
+## 5. Link and UriTemplate in Spring HATEOAS
 
-`Link` là value object chứa href, relation và metadata của liên kết. Khi href là URI template, Spring HATEOAS có thể:
+`Link` is a value object containing the href, relation, and link metadata. When the href is a URI template, Spring HATEOAS can:
 
-- Kiểm tra link có phải template hay không bằng `isTemplated()`.
-- Đọc tên biến bằng `getVariableNames()`.
-- Lấy các `TemplateVariable` chi tiết bằng `getVariables()`.
-- Mở rộng link bằng `expand(...)`.
+- Check whether the link is a template using `isTemplated()`.
+- Read variable names using `getVariableNames()`.
+- Retrieve detailed `TemplateVariable` objects using `getVariables()`.
+- Expand the link using `expand(...)`.
 
-`UriTemplate` biểu diễn template độc lập và cung cấp `expand(...)` để tạo URI.
+`UriTemplate` represents a standalone template and provides `expand(...)` to produce a URI.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -156,11 +156,11 @@ Link searchLink = Link.of(
 );
 ~~~
 
-Trong ví dụ, link mang relation `search` và href là URI template. Client có thể đọc metadata hoặc mở rộng nó khi cần thực hiện truy vấn.
+In this example, the link carries the `search` relation and its href is a URI template. The client can inspect metadata or expand it when executing a query.
 
-## 6. Đọc tên biến trước khi mở rộng
+## 6. Reading Variable Names Before Expanding
 
-Không nên hard-code tên biến trong client nếu client có thể khám phá chúng từ link.
+Do not hardcode variable names in the client when the client can discover them from the link.
 
 ~~~java
 Link searchLink = Link.of(
@@ -175,19 +175,19 @@ if (searchLink.isTemplated()) {
 }
 ~~~
 
-Kết quả có thể là:
+The output may be:
 
 ~~~text
 [status, createdFrom, page, size, sort]
 ~~~
 
-Ứng dụng có thể dùng danh sách này để kiểm tra khả năng của endpoint hoặc tạo giao diện tìm kiếm đơn giản.
+The application can use this list to inspect endpoint capabilities or build a simple search UI.
 
-`getVariableNames()` chỉ cho biết tên biến. Nó không cho biết chắc chắn biến có bắt buộc hay không, kiểu dữ liệu mong đợi là gì, hoặc giá trị nào được server chấp nhận. Muốn có metadata đó, cần contract bổ sung.
+`getVariableNames()` only reveals variable names. It does not definitively tell whether a variable is required, what data type is expected, or which values are accepted by the server. For such metadata, an additional contract is needed.
 
-## 7. Mở rộng Link bằng Map
+## 7. Expanding a Link with a Map
 
-Cách phổ biến là truyền một `Map<String, ?>` vào `Link.expand`.
+A common approach is passing a `Map<String, ?>` to `Link.expand`.
 
 ~~~java
 import java.util.Map;
@@ -201,33 +201,33 @@ Map<String, Object> parameters = Map.of(
 Link expanded = searchLink.expand(parameters);
 ~~~
 
-Với template:
+Given the template:
 
 ~~~text
 /api/orders{?status,page,size}
 ~~~
 
-link sau khi mở rộng có href tương đương:
+the expanded link has an href equivalent to:
 
 ~~~text
 /api/orders?status=PAID&page=0&size=20
 ~~~
 
-Có thể chuyển link đã mở rộng thành `URI`:
+You can convert the expanded link to a `URI`:
 
 ~~~java
 URI requestUri = expanded.toUri();
 ~~~
 
-Sau khi mở rộng đủ biến cần thiết, link không còn là template. Client có thể đưa URI này cho HTTP client như `RestClient`, `RestTemplate` hoặc `WebClient`.
+Once all required variables are expanded, the link is no longer templated. The client can pass this URI to an HTTP client such as `RestClient`, `RestTemplate`, or `WebClient`.
 
-Dùng Map giúp code dễ đọc và không phụ thuộc thứ tự khai báo biến trong template. Cách truyền tham số dạng varargs yêu cầu giá trị được cung cấp theo thứ tự biến mà template phát hiện.
+Using a Map makes the code readable and independent of the declaration order of variables in the template. Passing arguments as varargs requires values to be supplied in the exact variable order discovered in the template.
 
-Với biến query tùy chọn, có thể bỏ hẳn key khỏi Map nếu không muốn gửi parameter đó. `Map.of(...)` không nhận giá trị `null`; vì vậy hãy chỉ đưa các filter mà client thực sự muốn áp dụng vào map.
+For optional query variables, you can omit the key from the Map entirely if you do not want to send that parameter. `Map.of(...)` does not accept `null` values; therefore, only place filters that the client actually wants to apply into the map.
 
-## 8. Mở rộng UriTemplate trực tiếp
+## 8. Expanding UriTemplate Directly
 
-Khi chỉ cần URI và không cần giữ relation hoặc metadata link, có thể mở rộng `UriTemplate` trực tiếp.
+When you only need a URI and do not need to keep the relation or link metadata, you can expand `UriTemplate` directly.
 
 ~~~java
 import java.net.URI;
@@ -245,47 +245,47 @@ URI uri = template.expand(Map.of(
 ));
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 /api/orders/42?projection=summary
 ~~~
 
-Sử dụng `Link.expand` khi cần giữ relation và metadata hypermedia. Dùng `UriTemplate.expand` khi chỉ cần tạo URI từ một template đã có.
+Use `Link.expand` when you need to preserve the relation and hypermedia metadata. Use `UriTemplate.expand` when you only need to generate a URI from an existing template.
 
-## 9. Biến tùy chọn và biến bắt buộc
+## 9. Optional Variables and Required Variables
 
-Một template có thể chứa các biến query tùy chọn hoặc biến cần thiết để tạo URI hợp lệ.
+A template can contain optional query variables or variables required to form a valid URI.
 
-Ví dụ:
+Example:
 
 ~~~text
 /orders{?status,page,size}
 ~~~
 
-Đây là query template. Client có thể cung cấp một số biến phù hợp với contract.
+This is a query template. The client can provide a subset of variables matching the contract.
 
-Ví dụ path:
+Path example:
 
 ~~~text
 /orders/{orderId}
 ~~~
 
-`orderId` cần có giá trị để tạo URI hoàn chỉnh. Nếu thiếu biến bắt buộc, quá trình mở rộng có thể thất bại.
+`orderId` must have a value to produce a complete URI. If a required variable is missing, expansion can fail.
 
-Spring HATEOAS `Link.toUri()` mở rộng link mà không truyền tham số. Các biến tùy chọn sẽ bị bỏ qua; nếu template còn biến bắt buộc, việc tạo URI sẽ ném `IllegalStateException`.
+Spring HATEOAS's `Link.toUri()` expands a link without passing any arguments. Optional variables are omitted; if the template still has required variables, creating the URI throws `IllegalStateException`.
 
-Vì vậy, không gọi `toUri()` trực tiếp trên template còn biến bắt buộc. Hãy mở rộng link với đủ giá trị trước:
+Therefore, do not call `toUri()` directly on a template that still has required variables. Expand the link with all necessary values first:
 
 ~~~java
 URI uri = link.expand(Map.of("orderId", 42)).toUri();
 ~~~
 
-Đừng xem việc một biến xuất hiện trong query template là bằng chứng rằng giá trị đó bắt buộc. Hãy dựa vào contract của endpoint hoặc metadata affordance để hiểu quy tắc đầu vào.
+Do not treat the presence of a variable in a query template as proof that the value is required. Rely on the endpoint contract or affordance metadata to understand input rules.
 
-## 10. Giá trị được encode khi mở rộng
+## 10. Values Are Encoded During Expansion
 
-Giá trị biến phải được đưa vào URI theo quy tắc encoding. Ví dụ từ khóa có dấu cách hoặc ký tự đặc biệt:
+Variable values must be inserted into the URI following encoding rules. For example, a keyword containing spaces or special characters:
 
 ~~~java
 Link search = Link.of(
@@ -298,21 +298,21 @@ Link expanded = search.expand(
 );
 ~~~
 
-Client không nên nối chuỗi:
+The client should not concatenate strings:
 
 ~~~java
 String uri = "/orders?customer=" + customer;
 ~~~
 
-Vì giá trị có thể chứa dấu `&`, `+`, dấu cách, ký tự Unicode hoặc ký tự có ý nghĩa đặc biệt trong URI. Nối thủ công có thể làm sai cấu trúc query string hoặc thay đổi giá trị thực sự mà server nhận.
+Because the value may contain `&`, `+`, spaces, Unicode characters, or characters with special meaning in URIs. Manual concatenation can corrupt the query string structure or alter the actual value received by the server.
 
-Hãy dùng `Link.expand`, `UriTemplate.expand` hoặc URI builder phù hợp. Cũng không encode toàn bộ href trước khi mở rộng, vì điều đó có thể biến các dấu phân cách template thành dữ liệu thông thường.
+Use `Link.expand`, `UriTemplate.expand`, or an appropriate URI builder. Also do not encode the entire href before expanding, as doing so can turn template delimiters into literal data.
 
-## 11. Theo link template bằng Traverson
+## 11. Following Templated Links with Traverson
 
-`Traverson` là client-side API của Spring HATEOAS để điều hướng qua các link relation. Nó nhận URI gốc và media type, tìm link trong representation, theo relation và mở rộng template khi cần.
+`Traverson` is Spring HATEOAS's client-side API for navigating across link relations. It takes a root URI and media types, locates links in representations, follows relations, and expands templates as needed.
 
-Ví dụ API công bố:
+Suppose the API publishes:
 
 Root resource:
 
@@ -326,7 +326,7 @@ Root resource:
 }
 ~~~
 
-Collection orders:
+Orders collection:
 
 ~~~json
 {
@@ -342,7 +342,7 @@ Collection orders:
 }
 ~~~
 
-Client cần lấy đơn hàng có trạng thái PAID:
+The client needs to fetch orders with status `PAID`:
 
 ~~~java
 import java.net.URI;
@@ -367,20 +367,20 @@ Object totalElements = traverson
     .toObject("$.page.totalElements");
 ~~~
 
-Quá trình diễn ra:
+What happens:
 
-1. Traverson gửi GET tới API root.
-2. Nó tìm relation `orders` và theo href của link đó.
-3. Nó đọc representation collection orders.
-4. Nó tìm relation `search`.
-5. Vì link search là template, Traverson mở rộng bằng các tham số đã cung cấp.
-6. Nó gửi request tới URI đã mở rộng và đọc `page.totalElements` từ response cuối.
+1. Traverson sends a GET request to the API root.
+2. It finds the `orders` relation and follows that link's href.
+3. It reads the orders collection representation.
+4. It finds the `search` relation.
+5. Because the search link is templated, Traverson expands it with the supplied parameters.
+6. It sends a request to the expanded URI and reads `page.totalElements` from the final response.
 
-Mỗi relation trong `follow(...)` tương ứng với một chặng điều hướng và cần request để khám phá representation tiếp theo. Client không phải tự parse HAL JSON hoặc nối href.
+Each relation in `follow(...)` corresponds to a navigation hop and requires a request to discover the next representation. The client does not have to parse HAL JSON or concatenate hrefs manually.
 
-## 12. Truyền tham số cho toàn bộ traversal
+## 12. Passing Parameters for the Entire Traversal
 
-`withTemplateParameters(Map)` thêm một map tham số vào traversal. Nếu traversal gặp templated link, map đó được dùng để mở rộng link.
+`withTemplateParameters(Map)` attaches a parameter map to the traversal. Whenever the traversal encounters a templated link, that map is used to expand the link.
 
 ~~~java
 Map<String, Object> parameters = Map.of(
@@ -395,13 +395,13 @@ Object total = traverson
     .toObject("$.page.totalElements");
 ~~~
 
-Cách này ngắn gọn khi các template trong hành trình sử dụng cùng bộ biến hoặc khi map chỉ chứa các biến liên quan tới những template đó.
+This approach is concise when templates along the journey use the same set of variables or when the map only contains variables relevant to those templates.
 
-Lưu ý: tham số ở cấp traversal được áp dụng cho mọi templated link mà traversal gặp. Nếu hai chặng có template khác nhau và cần giá trị riêng, dùng `Hop` để gắn tham số vào đúng relation.
+Note: traversal-level parameters apply to every templated link encountered during the traversal. If two hops have different templates and need separate values, use `Hop` to attach parameters to the specific relation.
 
-## 13. Dùng Hop để truyền tham số riêng cho từng chặng
+## 13. Using Hop to Pass Parameters for Individual Hops
 
-`Hop` đại diện cho một bước điều hướng tùy chỉnh. Nó cho phép gắn query parameter hoặc header vào đúng relation.
+`Hop` represents a customized navigation step. It lets you attach query parameters or headers to a specific relation.
 
 ~~~java
 import static org.springframework.hateoas.client.Hop.rel;
@@ -417,7 +417,7 @@ Object total = traverson
     .toObject("$.page.totalElements");
 ~~~
 
-Nếu cần truyền nhiều tham số, có thể dùng `withParameters(Map)`:
+If you need to pass multiple parameters, you can use `withParameters(Map)`:
 
 ~~~java
 Hop searchHop = rel("search").withParameters(Map.of(
@@ -432,13 +432,13 @@ Object total = traverson
     .toObject("$.page.totalElements");
 ~~~
 
-`Hop` phù hợp khi mỗi chặng có bộ tham số hoặc header khác nhau. Nó giúp tránh việc đưa tất cả giá trị vào một map toàn cục rồi vô tình áp dụng chúng cho các template không liên quan.
+`Hop` is appropriate when each hop has a different set of parameters or headers. It avoids putting all values into a global map and accidentally applying them to unrelated templates.
 
-## 14. Lấy templated link mà chưa thực hiện request cuối
+## 14. Retrieving a Templated Link Without Executing the Final Request
 
-Đôi khi client muốn khám phá link template trước, hiển thị form cho người dùng, rồi mới gửi request khi người dùng chọn điều kiện.
+Sometimes the client wants to discover the templated link first, show a form to the user, and only send the request once the user picks criteria.
 
-Traverson cung cấp `asTemplatedLink()` để lấy link template ở relation cuối của traversal:
+Traverson provides `asTemplatedLink()` to retrieve the templated link at the final relation of the traversal:
 
 ~~~java
 Link searchTemplate = traverson
@@ -447,13 +447,13 @@ Link searchTemplate = traverson
     .asTemplatedLink();
 ~~~
 
-Sau đó client có thể đọc biến:
+Then the client can inspect the variables:
 
 ~~~java
 List<String> variableNames = searchTemplate.getVariableNames();
 ~~~
 
-Khi người dùng nhập tiêu chí tìm kiếm, client mở rộng link:
+When the user enters search criteria, the client expands the link:
 
 ~~~java
 Link requestLink = searchTemplate.expand(Map.of(
@@ -465,15 +465,15 @@ Link requestLink = searchTemplate.expand(Map.of(
 URI requestUri = requestLink.toUri();
 ~~~
 
-`asTemplatedLink()` hữu ích khi muốn giữ template để dùng nhiều lần với các giá trị khác nhau. `asLink()` trả về link cuối sau khi áp dụng các tham số template được cung cấp cho traversal.
+`asTemplatedLink()` is useful when you want to keep the template and reuse it multiple times with different values. `asLink()` returns the final link after applying the template parameters provided to the traversal.
 
-Không gọi `asTemplatedLink()` nếu mục tiêu là lấy nội dung representation cuối; trong trường hợp đó dùng `toObject(...)` hoặc `toEntity(...)`.
+Do not call `asTemplatedLink()` if the goal is to fetch the content of the final representation; in that case use `toObject(...)` or `toEntity(...)`.
 
-## 15. Đọc kết quả bằng kiểu Java thay vì JSONPath
+## 15. Reading Results into Java Types Instead of JSONPath
 
-`toObject(String jsonPath)` hữu ích khi chỉ cần một phần dữ liệu trong representation cuối. Nếu cần deserialize toàn bộ response thành kiểu Java, có thể dùng `toObject(Class<T>)` hoặc `toObject(ParameterizedTypeReference<T>)`.
+`toObject(String jsonPath)` is useful when you only need part of the data in the final representation. If you need to deserialize the entire response into a Java type, you can use `toObject(Class<T>)` or `toObject(ParameterizedTypeReference<T>)`.
 
-Ví dụ lấy một giá trị đơn:
+Example of reading a single value:
 
 ~~~java
 Integer totalPages = traverson
@@ -486,7 +486,7 @@ Integer totalPages = traverson
     .toObject("$.page.totalPages");
 ~~~
 
-Ví dụ lấy response dưới dạng object có generic:
+Example of reading the response as a generic object:
 
 ~~~java
 ParameterizedTypeReference<PagedModel<EntityModel<OrderDto>>> responseType =
@@ -502,13 +502,13 @@ PagedModel<EntityModel<OrderDto>> result = traverson
     .toObject(responseType);
 ~~~
 
-Kiểu dữ liệu đích phải phù hợp với representation thực tế và message converter được cấu hình cho media type đó. Nếu client chỉ cần link hoặc HTTP headers của response cuối, dùng `toEntity(...)`.
+The target type must match the actual representation and the message converter configured for that media type. If the client only needs the links or HTTP headers of the final response, use `toEntity(...)`.
 
-## 16. Gửi header khi theo link template
+## 16. Sending Headers When Following Templated Links
 
-Một số API yêu cầu authentication hoặc header bổ sung. Traverson hỗ trợ truyền header cho traversal hoặc cho từng hop.
+Some APIs require authentication or additional headers. Traverson supports passing headers for the entire traversal or for an individual hop.
 
-Header cho traversal:
+Headers for the traversal:
 
 ~~~java
 HttpHeaders headers = new HttpHeaders();
@@ -525,7 +525,7 @@ PagedModel<EntityModel<OrderDto>> result = traverson
     .toObject(responseType);
 ~~~
 
-Header cho một hop cụ thể:
+Headers for a specific hop:
 
 ~~~java
 Hop authenticatedSearch = rel("search")
@@ -538,11 +538,11 @@ Object total = traverson
     .toObject("$.page.totalElements");
 ~~~
 
-Không đặt access token trong URI template hoặc query parameter. Token nên được gửi bằng header thích hợp. Chỉ tin forwarded headers hoặc thông tin host do hạ tầng proxy đáng tin cậy cung cấp.
+Do not place access tokens inside URI templates or query parameters. Tokens should be sent via appropriate headers. Only trust forwarded headers or host information provided by trusted proxy infrastructure.
 
-## 17. Tùy chỉnh HTTP client và LinkDiscoverer
+## 17. Customizing the HTTP Client and LinkDiscoverer
 
-Traverson mặc định sử dụng một `RestTemplate` và `HalLinkDiscoverer` cho HAL. Có thể thay đổi `RestOperations` khi ứng dụng cần timeout, proxy, interceptor hoặc authentication configuration riêng.
+By default, Traverson uses a `RestTemplate` and `HalLinkDiscoverer` for HAL. You can replace `RestOperations` when the application needs custom timeouts, proxies, interceptors, or authentication configuration.
 
 ~~~java
 Traverson traverson = new Traverson(
@@ -557,80 +557,80 @@ RestTemplate restTemplate = new RestTemplate(
 traverson.setRestOperations(restTemplate);
 ~~~
 
-Khi tự tạo `RestTemplate`, cần bảo đảm nó có message converter hiểu HAL. `getDefaultMessageConverters(...)` cung cấp các converter mặc định phù hợp với media type được truyền vào; nếu ứng dụng đã có cấu hình converter riêng, hãy giữ lại cấu hình đó và bổ sung hỗ trợ hypermedia tương ứng.
+When creating a `RestTemplate` manually, make sure it has message converters that understand HAL. `getDefaultMessageConverters(...)` provides default converters suitable for the passed media types; if the application already has its own converter configuration, preserve that configuration and add the corresponding hypermedia support.
 
-Nếu API dùng một media type hypermedia khác, client cần một `LinkDiscoverer` phù hợp để đọc link relation từ representation đó.
+If the API uses another hypermedia media type, the client needs a matching `LinkDiscoverer` to read link relations from that representation.
 
 ~~~java
 traverson.setLinkDiscoverers(customLinkDiscoverers);
 ~~~
 
-Chỉ thay link discoverer khi media type thực sự yêu cầu. Với HAL JSON thông thường, discoverer mặc định của Traverson đã được đăng ký.
+Only replace the link discoverer when the media type actually requires it. For standard HAL JSON, Traverson's default discoverer is already registered.
 
-## 18. Xử lý template có collection parameter
+## 18. Handling Templates with Collection Parameters
 
-Một query parameter có thể nhận nhiều giá trị. Ví dụ API cho phép lọc nhiều trạng thái:
+A query parameter can accept multiple values. For instance, an API allows filtering by multiple statuses:
 
 ~~~text
 /orders{?status*}
 ~~~
 
-Nếu biến `status` là collection gồm `PAID` và `SHIPPED`, dạng mở rộng theo explode có thể tạo query lặp:
+If the `status` variable is a collection containing `PAID` and `SHIPPED`, exploded expansion can generate repeated query parameters:
 
 ~~~text
 /orders?status=PAID&status=SHIPPED
 ~~~
 
-Điều này phù hợp với endpoint nhận nhiều giá trị cùng tên query parameter.
+This fits endpoints that accept multiple values under the same query parameter name.
 
-Không nên giả định mọi API dùng cùng một quy ước collection. Một API khác có thể yêu cầu comma-separated:
+Do not assume every API uses the same collection convention. Another API may require comma-separated values:
 
 ~~~text
 /orders?status=PAID,SHIPPED
 ~~~
 
-Client phải tuân theo template và contract mà server công bố. Nếu template chỉ có `{?status}`, hãy xác minh cách server định nghĩa giá trị collection trước khi truyền một List.
+The client must follow the template and contract published by the server. If the template only has `{?status}`, verify how the server defines collection values before passing a List.
 
-## 19. Template không thay thế validation và authorization
+## 19. Templates Do Not Replace Validation and Authorization
 
-Một templated link cho biết cách tạo URI, không bảo đảm mọi giá trị đều hợp lệ hoặc người gọi có quyền truy cập.
+A templated link specifies how to build a URI, not a guarantee that every value is valid or that the caller has access permissions.
 
-Ví dụ template:
+For example, the template:
 
 ~~~text
 /orders{?status,page,size,sort}
 ~~~
 
-vẫn có thể nhận giá trị không hợp lệ:
+can still receive invalid values:
 
-- `status=UNKNOWN` không tồn tại trong enum.
-- `page=-1` nằm ngoài phạm vi.
-- `size=1000000` vượt giới hạn server.
-- `sort=internalSecretField,desc` không được phép.
-- Người gọi không có quyền xem các đơn hàng thuộc tenant khác.
+- `status=UNKNOWN` does not exist in the enum.
+- `page=-1` is out of range.
+- `size=1000000` exceeds the server limit.
+- `sort=internalSecretField,desc` is not allowed.
+- The caller is not permitted to view orders belonging to another tenant.
 
-Server vẫn phải validate từng request, giới hạn page size, allow-list sort key và kiểm tra authorization theo tài nguyên. Client cũng nên xử lý lỗi HTTP như `400 Bad Request`, `401 Unauthorized`, `403 Forbidden` và `404 Not Found`.
+The server must still validate every request, cap page size, allow-list sort keys, and enforce resource-level authorization. The client should also handle HTTP errors such as `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, and `404 Not Found`.
 
-Không coi template là schema xác thực đầu vào. Nó chỉ mô tả cách hình thành URI.
+Do not treat a template as an input validation schema. It only describes how a URI is formed.
 
-## 20. Những lỗi thường gặp khi theo link template
+## 20. Common Mistakes When Following Templated Links
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Bỏ qua `templated: true` | Client gửi nguyên template như URI | Kiểm tra `Link.isTemplated()` hoặc dùng Traverson |
-| Tự ghép query string | Sai encoding hoặc trùng dấu phân cách | Dùng `Link.expand` hoặc `UriTemplate.expand` |
-| Đoán tên biến | Request không khớp contract | Đọc `getVariableNames()` |
-| Gọi `toUri()` khi còn biến bắt buộc | Có thể ném `IllegalStateException` | Cung cấp đủ biến trước khi tạo URI |
-| Dùng một map cho mọi hop dù biến khác nhau | Giá trị bị áp dụng nhầm chặng | Dùng `Hop.withParameter(...)` |
-| Nghĩ `follow()` chỉ tạo một request | Đánh giá sai số lần gọi mạng | Mỗi relation cần được khám phá qua một request |
-| Dùng JSONPath không khớp response | Không đọc được kết quả | Kiểm tra cấu trúc representation thực tế |
-| Gửi token trong query | Token có thể xuất hiện trong log hoặc history | Gửi credential bằng header |
-| Cho rằng template đảm bảo input hợp lệ | Server vẫn nhận giá trị sai hoặc không có quyền | Validate và authorize ở server |
-| Không cấu hình LinkDiscoverer cho media type riêng | Traverson không tìm thấy relation | Đăng ký discoverer tương ứng |
+| Ignoring `templated: true` | Client sends the raw template as a URI | Check `Link.isTemplated()` or use Traverson |
+| Building query strings manually | Incorrect encoding or duplicate delimiters | Use `Link.expand` or `UriTemplate.expand` |
+| Guessing variable names | Request does not match contract | Read `getVariableNames()` |
+| Calling `toUri()` when required variables remain | May throw `IllegalStateException` | Provide all required variables before creating the URI |
+| Using one map for all hops despite differing variables | Values get applied to the wrong hop | Use `Hop.withParameter(...)` |
+| Thinking `follow()` makes only one request | Underestimates network call count | Each relation must be discovered through a request |
+| Using a JSONPath that mismatches the response | Cannot extract the result | Inspect the actual representation structure |
+| Sending tokens in query parameters | Tokens may appear in logs or history | Send credentials in headers |
+| Assuming templates guarantee valid input | Server still receives bad values or unauthorized calls | Validate and authorize on the server |
+| Not configuring LinkDiscoverer for a custom media type | Traverson fails to find relations | Register the corresponding discoverer |
 
-## 21. Kiểm thử việc mở rộng template
+## 21. Testing Template Expansion
 
-Có thể kiểm thử `Link` độc lập mà không cần gọi HTTP server:
+You can test `Link` independently without calling an HTTP server:
 
 ~~~java
 @Test
@@ -656,36 +656,36 @@ void expandsSearchLink() {
 }
 ~~~
 
-Có thể kiểm thử API tích hợp bằng mock HTTP server hoặc `MockRestServiceServer` để xác nhận Traverson:
+You can test the integrated API using a mock HTTP server or `MockRestServiceServer` to verify that Traverson:
 
-- Gửi request tới đúng API root.
-- Tìm relation từ representation HAL.
-- Theo đúng thứ tự relation.
-- Mở rộng template với các giá trị được cung cấp.
-- Gửi đúng `Accept` header.
-- Deserialize response cuối thành kiểu Java hoặc JSONPath.
-- Trả lỗi rõ ràng khi relation hoặc biến không tồn tại.
+- Sends the request to the right API root.
+- Finds the relation in the HAL representation.
+- Follows relations in the right order.
+- Expands templates with the provided values.
+- Sends the right `Accept` header.
+- Deserializes the final response into the Java type or JSONPath value.
+- Reports clear errors when a relation or variable does not exist.
 
-Kiểm thử cả URI sau mở rộng và request cuối giúp phát hiện lỗi encoding, tên biến hoặc cấu trúc relation.
+Testing both the expanded URI and the final request helps catch encoding bugs, variable name mismatches, or relation structure errors.
 
-## 22. Quy trình theo một link template
+## 22. Workflow for Following a Templated Link
 
-Khi client cần dùng một templated link, hãy thực hiện theo trình tự:
+When a client needs to use a templated link, follow this sequence:
 
-1. Nhận representation hypermedia từ server.
-2. Tìm link theo relation cần dùng, chẳng hạn `search`.
-3. Kiểm tra link có phải template hay không.
-4. Đọc tên biến và metadata mà API công bố.
-5. Thu thập giá trị phù hợp từ client hoặc người dùng.
-6. Mở rộng link bằng `Link.expand` hoặc `UriTemplate.expand`.
-7. Nếu cần đi qua nhiều resource, dùng `Traverson.follow`.
-8. Dùng `withTemplateParameters` cho bộ tham số chung hoặc `Hop` cho từng chặng.
-9. Gửi request bằng HTTP client và đọc representation cuối.
-10. Xử lý lỗi, validate dữ liệu và không giả định template đảm bảo quyền truy cập.
+1. Receive the hypermedia representation from the server.
+2. Find the link by the needed relation, such as `search`.
+3. Check whether the link is templated.
+4. Read the variable names and metadata published by the API.
+5. Collect appropriate values from the client or user.
+6. Expand the link using `Link.expand` or `UriTemplate.expand`.
+7. If you need to traverse multiple resources, use `Traverson.follow`.
+8. Use `withTemplateParameters` for a shared parameter set or `Hop` for per-hop parameters.
+9. Send the request using an HTTP client and read the final representation.
+10. Handle errors, validate data, and never assume a template guarantees access permissions.
 
-Theo link template giúp client tạo request từ thông tin server công bố. Spring HATEOAS cung cấp `Link` và `UriTemplate` cho việc đọc biến, mở rộng URI; `Traverson` giúp theo relation và tự xử lý templated link trong quá trình điều hướng. Khi client dựa trên relation và template thay vì ghép URL, hai phía có thể tiến hóa route và query contract có kiểm soát hơn.
+Following templated links lets clients construct requests from information published by the server. Spring HATEOAS provides `Link` and `UriTemplate` for reading variables and expanding URIs; `Traverson` helps follow relations and automatically handle templated links during navigation. When clients rely on relations and templates instead of assembling URLs, both sides can evolve routes and query contracts in a more controlled way.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.uri-templates)
 - [Spring HATEOAS Reference — Client-side support and Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson)

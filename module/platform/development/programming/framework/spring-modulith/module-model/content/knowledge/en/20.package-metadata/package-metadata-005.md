@@ -1,32 +1,32 @@
-# Package metadata khác Java module system thế nào?
+# How Package Metadata Differs from the Java Module System
 
-Spring Modulith và Java Platform Module System (JPMS) đều giúp tổ chức code thành các phần có ranh giới, nhưng chúng mô tả hai loại ranh giới khác nhau. Spring Modulith dùng metadata ở cấp package, thường khai báo trong `package-info.java`, để mô hình hóa application module bên trong một ứng dụng Spring Boot. JPMS dùng descriptor `module-info.java` để định nghĩa một Java module, các module mà nó yêu cầu và những package được export hoặc mở cho reflection.
+Spring Modulith and the Java Platform Module System (JPMS) both help organize code into bounded parts, but they describe two different kinds of boundaries. Spring Modulith uses package-level metadata, typically declared in `package-info.java`, to model application modules inside a Spring Boot application. JPMS uses the `module-info.java` descriptor to define a Java module, the modules it requires, and the packages it exports or opens for reflection.
 
-Một dự án có thể dùng cả hai cơ chế. JPMS quản lý khả năng đọc và truy cập package giữa các Java module; Spring Modulith mô tả và kiểm chứng ranh giới nghiệp vụ giữa các application module, thường nằm trong cùng một ứng dụng và cùng một Java module. Không nên xem `@ApplicationModule` là một cách viết khác của `module-info.java`, hoặc xem `@NamedInterface` tương đương hoàn toàn với `exports`.
+A project can use both mechanisms. JPMS manages readability and package access between Java modules; Spring Modulith describes and verifies business boundaries between application modules, which typically reside within the same application and the same Java module. Do not treat `@ApplicationModule` as an alternate syntax for `module-info.java`, or `@NamedInterface` as completely equivalent to `exports`.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, việc phân biệt hai cơ chế giúp nhóm chọn đúng công cụ để xác định API công khai, kiểm soát dependency và kiểm chứng kiến trúc modular monolith.
+Within **SPRING_MODULITH_MODULE_MODEL**, distinguishing the two mechanisms helps teams choose the right tool to define public APIs, control dependencies, and verify modular monolith architecture.
 
-## 1. Hai cơ chế giải quyết hai bài toán khác nhau
+## 1. Two Mechanisms Solving Two Different Problems
 
-Spring Modulith tập trung vào cấu trúc module nghiệp vụ trong một ứng dụng Spring. JPMS tập trung vào cấu trúc module của nền tảng Java và khả năng truy cập ở cấp JVM.
+Spring Modulith focuses on business module structure within a Spring application. JPMS focuses on Java platform module structure and JVM-level accessibility.
 
-| Tiêu chí | Spring Modulith package metadata | Java Platform Module System (JPMS) |
+| Criterion | Spring Modulith package metadata | Java Platform Module System (JPMS) |
 |---|---|---|
-| Đơn vị được mô tả | Application module trong một ứng dụng Spring Boot | Java module có tên |
-| File metadata chính | `package-info.java` | `module-info.java` |
-| Annotation/cú pháp | `@ApplicationModule`, `@NamedInterface` | `requires`, `exports`, `opens`, `uses`, `provides` |
-| Phạm vi | Package gốc và các package con của module nghiệp vụ | Toàn bộ package thuộc Java module |
-| Mục tiêu | Ranh giới nghiệp vụ, API module và dependency giữa các application module | Readability, package accessibility và reflective access giữa các Java module |
-| Cách kiểm tra | `ApplicationModules.verify()` và các test kiến trúc | Java compiler, module resolution và quy tắc truy cập của JVM |
-| Có tự tạo JAR/module riêng không? | Không | Java module có thể được đóng gói thành modular JAR hoặc chạy trong module path |
+| Unit described | Application module in a Spring Boot application | Named Java module |
+| Primary metadata file | `package-info.java` | `module-info.java` |
+| Annotations/syntax | `@ApplicationModule`, `@NamedInterface` | `requires`, `exports`, `opens`, `uses`, `provides` |
+| Scope | Base package and subpackages of a business module | All packages belonging to the Java module |
+| Goal | Business boundaries, module APIs, and dependencies between application modules | Readability, package accessibility, and reflective access between Java modules |
+| Verification method | `ApplicationModules.verify()` and architecture tests | Java compiler, module resolution, and JVM access rules |
+| Creates separate JAR/module? | No | A Java module can be packaged as a modular JAR or run on the module path |
 
-Spring Modulith có thể chia một ứng dụng thành `orders`, `inventory` và `customers` mà không cần tạo ba JAR hoặc ba tiến trình. JPMS có thể định nghĩa một Java module chứa toàn bộ ứng dụng đó, rồi quản lý package nào được các Java module khác đọc.
+Spring Modulith can split an application into `orders`, `inventory`, and `customers` without creating three JARs or three processes. JPMS can define one Java module containing that entire application, and then govern which packages other Java modules can read.
 
-## 2. package-info.java lưu metadata ở cấp package
+## 2. `package-info.java` Stores Package-Level Metadata
 
-Trong Java, `package-info.java` là file dành cho Javadoc và package annotation. Khi biên dịch, compiler tạo `package-info.class` để lưu metadata package. Spring Modulith sử dụng package annotation để biết package nào là application module và package nào là API được công khai.
+In Java, `package-info.java` is the file dedicated to Javadoc and package annotations. During compilation, the compiler generates `package-info.class` to store package metadata. Spring Modulith uses package annotations to determine which package is an application module and which package is an exposed API.
 
-Ví dụ, `orders/package-info.java`:
+For example, `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -35,22 +35,22 @@ Ví dụ, `orders/package-info.java`:
 package com.acme.shop.orders;
 ```
 
-File trên gắn metadata cho package `com.acme.shop.orders`. Nó khai báo rằng module `orders` chỉ được phụ thuộc vào named interface `api` của module `inventory` theo quy tắc được nêu.
+This file attaches metadata to the `com.acme.shop.orders` package. It declares that the `orders` module may only depend on the `api` named interface of the `inventory` module according to the stated rules.
 
-Một package con có thể được công khai bằng named interface trong `inventory/api/package-info.java`:
+A subpackage can be exposed via a named interface in `inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Spring Modulith đọc metadata này khi xây dựng mô hình `ApplicationModules`. Nó không làm thay đổi Java package name, không tạo Java module mới và không tự đóng gói code thành một artifact riêng.
+Spring Modulith reads this metadata when building the `ApplicationModules` model. It does not change Java package names, create new Java modules, or package code into a separate artifact.
 
-## 3. module-info.java là descriptor của JPMS
+## 3. `module-info.java` Is the JPMS Descriptor
 
-JPMS được giới thiệu trong Java 9. Một Java module được mô tả bằng `module-info.java` ở gốc source/module. Descriptor khai báo tên module, các module mà nó cần đọc và những package được export hoặc mở.
+JPMS was introduced in Java 9. A Java module is described by `module-info.java` at the source/module root. The descriptor declares the module name, the modules it needs to read, and the packages that are exported or opened.
 
-Ví dụ:
+For example:
 
 ```java
 module com.acme.shop {
@@ -63,44 +63,44 @@ module com.acme.shop {
 }
 ```
 
-Ý nghĩa của các directive trong ví dụ:
+Meaning of the directives in the example:
 
-- `requires java.sql` khai báo Java module này cần đọc module `java.sql`.
-- `exports com.acme.shop.orders.api` cho phép các Java module đọc module này truy cập các public type trong package được export.
-- `opens com.acme.shop.orders.persistence` cho phép truy cập reflective sâu vào package đó theo quy tắc JPMS; nó không phải lời khai báo API compile-time tương đương với `exports`.
+- `requires java.sql` declares that this Java module needs to read the `java.sql` module.
+- `exports com.acme.shop.orders.api` allows Java modules that read this module to access public types in the exported package.
+- `opens com.acme.shop.orders.persistence` allows deep reflective access to that package under JPMS rules; it is not a compile-time API declaration equivalent to `exports`.
 
-JPMS còn có `uses` và `provides ... with ...` để mô tả việc sử dụng và cung cấp service theo Java Service Loader. Đây là cơ chế ở cấp Java module, không phải cách khai báo Spring Modulith application event hoặc module dependency.
+JPMS also has `uses` and `provides ... with ...` to describe consuming and providing services via Java Service Loader. This is a Java module-level mechanism, not how Spring Modulith application events or module dependencies are declared.
 
-## 4. @NamedInterface không giống exports
+## 4. `@NamedInterface` Is Not the Same as `exports`
 
-Hai cơ chế có vẻ tương tự vì đều chỉ định package API, nhưng ngữ nghĩa khác nhau.
+The two mechanisms look similar because both designate API packages, but their semantics differ.
 
-`@NamedInterface("api")` nói với Spring Modulith rằng package được đánh dấu là một named interface của application module. Consumer có thể tham chiếu nó bằng qualified dependency, ví dụ `inventory::api`.
+`@NamedInterface("api")` tells Spring Modulith that the annotated package is a named interface of an application module. Consumers can reference it using a qualified dependency, such as `inventory::api`.
 
-`exports` nói với JPMS rằng package được export từ một Java module để các Java module khác có quyền đọc module đó có thể truy cập các public type trong package.
+`exports` tells JPMS that a package is exported from a Java module so that other Java modules permitted to read that module can access public types in the package.
 
-| Câu hỏi | `@NamedInterface("api")` | `exports ...` |
+| Question | `@NamedInterface("api")` | `exports ...` |
 |---|---|---|
-| Thuộc hệ thống nào? | Spring Modulith | JPMS |
-| Đơn vị sở hữu | Application module | Java module |
-| Cách tham chiếu | `inventory::api` | Tên package được export, cùng Java module readability |
-| Mục đích | Xác định bề mặt API của application module | Cho phép Java module khác truy cập public type trong package |
-| Có kiểm tra dependency nghiệp vụ không? | Có thể tham gia `ApplicationModules.verify()` | Không hiểu khái niệm nghiệp vụ của Spring Modulith |
+| Which system does it belong to? | Spring Modulith | JPMS |
+| Owning unit | Application module | Java module |
+| How is it referenced? | `inventory::api` | Exported package name, along with Java module readability |
+| Purpose | Defines the API surface of an application module | Allows other Java modules to access public types in the package |
+| Checks business dependencies? | Can participate in `ApplicationModules.verify()` | Unaware of Spring Modulith business concepts |
 
-Nếu dự án dùng cả hai cơ chế, một package có thể cần cả `@NamedInterface("api")` trong `package-info.java` và `exports com.acme.shop.inventory.api` trong `module-info.java`, tùy vào consumer và cách triển khai. Annotation Spring Modulith không tự export package cho JPMS; directive `exports` cũng không tự tạo named interface trong mô hình Spring Modulith.
+If a project uses both mechanisms, a package may need both `@NamedInterface("api")` in `package-info.java` and `exports com.acme.shop.inventory.api` in `module-info.java`, depending on consumers and deployment setup. The Spring Modulith annotation does not automatically export a package for JPMS; the `exports` directive does not automatically create a named interface in the Spring Modulith model either.
 
-## 5. OPEN của Spring Modulith không giống opens của JPMS
+## 5. Spring Modulith's `OPEN` Is Not the Same as JPMS's `opens`
 
-Đây là cặp thuật ngữ rất dễ nhầm:
+This pair of terms is very easy to confuse:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `@ApplicationModule(type = OPEN)` | Nới lỏng ranh giới kiến trúc của application module; các kiểu trong module được đưa vào unnamed interface, trừ kiểu đã được gán vào named interface riêng; module khác có thể truy cập internal types theo mô hình Spring Modulith |
-| `opens package.name` trong `module-info.java` | Cho phép truy cập reflective sâu vào package của Java module theo quy tắc JPMS |
+| `@ApplicationModule(type = OPEN)` | Relaxes architectural boundaries of the application module; types in the module are placed into the unnamed interface, except types explicitly assigned to a separate named interface; other modules can access internal types in the Spring Modulith model |
+| `opens package.name` in `module-info.java` | Allows deep reflective access to a Java module's package under JPMS rules |
 
-`OPEN` không tự cấp quyền reflection cho framework trên module path. `opens` không làm package trở thành API công khai của Spring Modulith và không làm `ApplicationModules.verify()` chấp nhận dependency nội bộ.
+`OPEN` does not grant reflection permissions for frameworks on the module path. `opens` does not make a package a public Spring Modulith API and does not make `ApplicationModules.verify()` accept internal dependencies.
 
-Ví dụ, nếu module `inventory` là `CLOSED` nhưng JPMS mở package persistence cho reflection:
+For example, if the `inventory` module is `CLOSED` while JPMS opens the persistence package for reflection:
 
 ```java
 // module-info.java
@@ -109,13 +109,13 @@ module com.acme.shop {
 }
 ```
 
-Spring Modulith vẫn có thể xem `inventory.persistence` là nội bộ và từ chối một module khác tham chiếu trực tiếp vào type ở đó. Directive `opens` chỉ giải quyết nhu cầu reflective access của framework hoặc thư viện trong bối cảnh JPMS.
+Spring Modulith will still treat `inventory.persistence` as internal and reject another module directly referencing types there. The `opens` directive only satisfies framework or library reflective access needs in a JPMS context.
 
-Ngược lại, nếu application module được đánh dấu `OPEN`, điều đó không tự làm cho package internal được export sang một Java module khác. JPMS vẫn yêu cầu directive phù hợp và các quy tắc Java visibility vẫn có hiệu lực.
+Conversely, marking an application module `OPEN` does not automatically export internal packages to another Java module. JPMS still requires the appropriate directives, and Java visibility rules remain in effect.
 
-## 6. Hai cơ chế có thể cùng tồn tại
+## 6. Both Mechanisms Can Coexist
 
-Một ứng dụng modular monolith có thể dùng một Java module duy nhất nhưng chia thành nhiều Spring Modulith application module:
+A modular monolith application can use a single Java module while being split into multiple Spring Modulith application modules:
 
 ```text
 Java module: com.acme.shop
@@ -134,40 +134,40 @@ Java module: com.acme.shop
     └── com.acme.shop.customers.internal
 ```
 
-Trong cách tổ chức này:
+In this organization:
 
-- `module-info.java` quản lý khả năng đọc/truy cập của `com.acme.shop` đối với các Java module khác.
-- Các `package-info.java` quản lý metadata của `orders`, `inventory`, `customers` và named interfaces.
-- `ApplicationModules.verify()` kiểm tra dependency giữa các application module trong ứng dụng.
-- Java compiler và JVM vẫn áp dụng JPMS nếu ứng dụng được biên dịch/chạy như named module trên module path.
+- `module-info.java` manages readability/access of `com.acme.shop` with respect to other Java modules.
+- `package-info.java` files manage metadata for `orders`, `inventory`, `customers`, and named interfaces.
+- `ApplicationModules.verify()` checks dependencies between application modules within the application.
+- The Java compiler and JVM still enforce JPMS if the application is compiled/run as a named module on the module path.
 
-Hai cơ chế bổ sung cho nhau. JPMS không thay thế việc mô hình hóa ranh giới nghiệp vụ ở cấp package. Spring Modulith cũng không thay thế Java module descriptor khi dự án cần kiểm soát readability, exports hoặc reflection ở cấp nền tảng.
+The two mechanisms complement each other. JPMS does not replace modeling business boundaries at the package level. Nor does Spring Modulith replace the Java module descriptor when a project needs platform-level control over readability, exports, or reflection.
 
-## 7. JPMS không tự tạo ranh giới nghiệp vụ bên trong cùng một Java module
+## 7. JPMS Does Not Create Business Boundaries Within the Same Java Module
 
-Giả sử `orders` và `inventory` đều nằm trong Java module `com.acme.shop`. Trong cùng một Java module, code có thể tham chiếu public type của package khác dù package đó không được `exports` ra ngoài Java module. `exports` chủ yếu kiểm soát truy cập từ Java module khác, không chia nhỏ quyền truy cập giữa các package bên trong cùng một Java module.
+Suppose `orders` and `inventory` both live in the `com.acme.shop` Java module. Within the same Java module, code can reference public types in another package even if that package is not `exports`-ed outside the Java module. `exports` primarily controls access from other Java modules, not fine-grained access between packages inside the same Java module.
 
-Do đó, nếu `orders` import `com.acme.shop.inventory.internal.InventoryRepository`, JPMS có thể không ngăn việc này khi cả hai package thuộc cùng `com.acme.shop`. Spring Modulith có thể phát hiện dependency đó và từ chối nếu `inventory` là `CLOSED`.
+Therefore, if `orders` imports `com.acme.shop.inventory.internal.InventoryRepository`, JPMS may not prevent it when both packages belong to the same `com.acme.shop`. Spring Modulith can detect that dependency and reject it if `inventory` is `CLOSED`.
 
-Đây là lý do Spring Modulith hữu ích trong modular monolith: nó kiểm tra các ranh giới logic nhỏ hơn ranh giới của một Java module hoặc một JAR.
+This is why Spring Modulith is useful in a modular monolith: it checks logical boundaries finer than the boundary of a Java module or a JAR.
 
-## 8. So sánh enforcement và thời điểm phát hiện vi phạm
+## 8. Comparing Enforcement and When Violations Are Detected
 
-Hai cơ chế khác nhau cả về nơi và thời điểm kiểm tra:
+The two mechanisms differ in both where and when checks occur:
 
-| Tình huống | JPMS | Spring Modulith |
+| Scenario | JPMS | Spring Modulith |
 |---|---|---|
-| Consumer không `requires` Java module cần dùng | Compiler/module resolution báo lỗi readability | Không áp dụng quy tắc `requires` của JPMS |
-| Consumer truy cập package không được export từ Java module khác | Compiler/runtime từ chối theo JPMS | Có thể không liên quan nếu package vẫn là API hợp lệ ở cấp application module |
-| Consumer trong cùng Java module truy cập package internal của application module khác | JPMS thường không chặn chỉ vì package không export | `verify()` có thể phát hiện vi phạm nếu module đích là `CLOSED` |
-| Consumer phụ thuộc vào named interface không được phép | JPMS không biết `allowedDependencies` của Modulith | `verify()` kiểm tra quy tắc application module |
-| Framework cần reflection sâu vào package trên module path | Cần `opens` phù hợp | `@ApplicationModule(type = OPEN)` không giải quyết việc này |
+| Consumer does not `requires` a needed Java module | Compiler/module resolution reports readability error | Does not apply JPMS `requires` rules |
+| Consumer accesses an unexported package from another Java module | Compiler/runtime rejects per JPMS | May be irrelevant if the package is still a valid API at the application module level |
+| Consumer in the same Java module accesses an internal package of another application module | JPMS typically does not block merely because the package is unexported | `verify()` can detect a violation if the target module is `CLOSED` |
+| Consumer depends on a disallowed named interface | JPMS is unaware of Modulith's `allowedDependencies` | `verify()` checks application module rules |
+| Framework needs deep reflection into a package on the module path | Requires appropriate `opens` | `@ApplicationModule(type = OPEN)` does not solve this |
 
-Spring Modulith thường được dùng như kiểm tra kiến trúc trong test hoặc build verification. Nó không thay thế compiler enforcement của JPMS. Ngược lại, JPMS không hiểu `ApplicationModule`, `NamedInterface`, `allowedDependencies` hoặc dependency event giữa các application module.
+Spring Modulith is typically used as an architecture check in tests or build verification. It does not replace JPMS compiler enforcement. Conversely, JPMS does not understand `ApplicationModule`, `NamedInterface`, `allowedDependencies`, or event dependencies between application modules.
 
-## 9. Ví dụ một module dùng đồng thời hai loại metadata
+## 9. Example of a Module Using Both Types of Metadata
 
-Một package gốc application module có thể khai báo metadata Spring Modulith trong `package-info.java`:
+An application module base package can declare Spring Modulith metadata in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -176,14 +176,14 @@ Một package gốc application module có thể khai báo metadata Spring Modul
 package com.acme.shop.orders;
 ```
 
-Package API của `customers`:
+`customers` API package:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.customers.api;
 ```
 
-Java module descriptor có thể export package API mà Java module khác cần truy cập:
+The Java module descriptor can export API packages that other Java modules need to access:
 
 ```java
 module com.acme.shop {
@@ -192,13 +192,13 @@ module com.acme.shop {
 }
 ```
 
-Trong ví dụ này, `allowedDependencies` kiểm soát dependency giữa application module `orders` và named interface `customers::api`. `exports` kiểm soát package nào được Java module khác truy cập. Hai khai báo có thể cùng cần thiết nếu có consumer ở cả hai cấp, nhưng chúng không tự đồng bộ với nhau.
+In this example, `allowedDependencies` controls the dependency between the `orders` application module and the `customers::api` named interface. `exports` controls which packages are accessible to other Java modules. Both declarations may be needed if consumers exist at both levels, but they do not stay in sync automatically.
 
-Nếu tất cả application module nằm trong cùng Java module và không có Java module consumer bên ngoài, việc export package chỉ để các package nội bộ gọi nhau thường không cần thiết. Spring Modulith vẫn có thể kiểm tra ranh giới giữa các application module bên trong.
+If all application modules reside in the same Java module and there are no external Java module consumers, exporting packages solely so internal packages can call each other is usually unnecessary. Spring Modulith can still check boundaries between internal application modules.
 
-## 10. Cách kiểm tra Spring Modulith và JPMS
+## 10. How to Verify Spring Modulith and JPMS
 
-Với Spring Modulith, tạo mô hình từ lớp ứng dụng và xác minh dependency:
+For Spring Modulith, build the model from the application class and verify dependencies:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -206,34 +206,34 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Với JPMS, kiểm tra `module-info.java` và biên dịch/chạy ứng dụng trong module path. Có thể dùng công cụ Java như `jdeps` để phân tích dependency ở cấp module/package và kiểm tra descriptor được đóng gói trong modular JAR.
+For JPMS, inspect `module-info.java` and compile/run the application on the module path. You can use Java tools like `jdeps` to analyze module/package-level dependencies and inspect the descriptor packaged in the modular JAR.
 
-Một quy trình kiểm tra dự án dùng cả hai cơ chế có thể gồm:
+A verification workflow for a project using both mechanisms might include:
 
-1. Chạy compile hoặc test trên module path để xác nhận `requires`, `exports` và `opens` phù hợp.
-2. Chạy `ApplicationModules.verify()` để xác nhận ranh giới application module và `allowedDependencies`.
-3. Kiểm tra các package API được công khai đúng ở cả hai lớp nếu consumer cần chúng.
-4. Kiểm thử Spring reflection, configuration binding và bean creation nếu ứng dụng chạy trên JPMS module path.
-5. Rà soát các thay đổi `package-info.java` và `module-info.java` cùng nhau khi di chuyển package hoặc đổi API.
+1. Run compilation or tests on the module path to confirm `requires`, `exports`, and `opens` are appropriate.
+2. Run `ApplicationModules.verify()` to confirm application module boundaries and `allowedDependencies`.
+3. Verify that API packages are exposed appropriately at both layers if consumers need them.
+4. Test Spring reflection, configuration binding, and bean creation if the application runs on the JPMS module path.
+5. Review `package-info.java` and `module-info.java` changes together when moving packages or changing APIs.
 
-Không nên xem một lần compile thành công là bằng chứng rằng ranh giới Spring Modulith đúng. Cũng không nên xem `ApplicationModules.verify()` thành công là bằng chứng rằng JPMS readability hoặc reflective access đã được cấu hình đúng.
+A successful compilation should not be treated as proof that Spring Modulith boundaries are valid. Likewise, a passing `ApplicationModules.verify()` run should not be treated as proof that JPMS readability or reflective access is configured properly.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **“`package-info.java` là Java module descriptor.”** Không đúng. Đây là file metadata/Javadoc ở cấp package; JPMS descriptor là `module-info.java`.
-- **“`@ApplicationModule` tạo một Java module.”** Nó đánh dấu application module trong mô hình Spring Modulith, không tạo module-info hoặc modular JAR.
-- **“`@NamedInterface` tương đương `exports`.”** Một bên định danh API của application module, bên kia export package từ Java module.
-- **“`type = OPEN` tương đương `opens`.”** OPEN nới lỏng ranh giới kiến trúc Spring Modulith; opens cho phép reflective access theo JPMS.
-- **“JPMS đã chia module thì không cần Spring Modulith.”** Nếu nhiều application module cùng nằm trong một Java module, JPMS không kiểm soát dependency nội bộ giữa chúng theo cách Spring Modulith làm.
-- **“Spring Modulith thay thế `requires`.”** Spring Modulith không quản lý readability giữa các Java module.
-- **“Export package là đủ để dependency được phép.”** Package được export ở JPMS vẫn có thể vi phạm `allowedDependencies` hoặc module boundary của Spring Modulith.
-- **“Một ứng dụng chỉ được chọn một trong hai.”** Hai cơ chế có thể cùng tồn tại, miễn là build/runtime và metadata được cấu hình đúng cho từng lớp.
+- **“`package-info.java` is a Java module descriptor.”** Incorrect. It is a package-level metadata/Javadoc file; the JPMS descriptor is `module-info.java`.
+- **“`@ApplicationModule` creates a Java module.”** It marks an application module in the Spring Modulith model, not a module-info or modular JAR.
+- **“`@NamedInterface` is equivalent to `exports`.”** One identifies an application module's API; the other exports a package from a Java module.
+- **“`type = OPEN` is equivalent to `opens`.”** `OPEN` relaxes Spring Modulith architectural boundaries; `opens` allows reflective access under JPMS.
+- **“If JPMS splits modules, Spring Modulith is unnecessary.”** If multiple application modules live inside one Java module, JPMS does not govern internal dependencies between them the way Spring Modulith does.
+- **“Spring Modulith replaces `requires`.”** Spring Modulith does not manage readability between Java modules.
+- **“Exporting a package is enough for a dependency to be allowed.”** A package exported in JPMS can still violate Spring Modulith's `allowedDependencies` or module boundaries.
+- **“An application must choose only one of the two.”** Both mechanisms can coexist as long as build/runtime and metadata are configured properly for each layer.
 
-## Kết luận
+## Conclusion
 
-Package metadata của Spring Modulith và Java module descriptor của JPMS phục vụ hai cấp ranh giới khác nhau. `package-info.java` cùng `@ApplicationModule` và `@NamedInterface` mô tả application module, API và dependency trong một ứng dụng Spring Boot. `module-info.java` cùng `requires`, `exports` và `opens` mô tả readability, package access và reflective access giữa các Java module. Hai cơ chế có thể cùng tồn tại: JPMS bảo vệ ranh giới ở cấp Java module, còn Spring Modulith kiểm tra các ranh giới nghiệp vụ nhỏ hơn bên trong ứng dụng. Hãy dùng đúng cơ chế cho từng mục tiêu và kiểm chứng cả hai nếu dự án sử dụng đồng thời.
+Spring Modulith package metadata and JPMS Java module descriptors serve two different boundary levels. `package-info.java` with `@ApplicationModule` and `@NamedInterface` describes application modules, APIs, and dependencies within a Spring Boot application. `module-info.java` with `requires`, `exports`, and `opens` describes readability, package access, and reflective access between Java modules. Both mechanisms can coexist: JPMS guards boundaries at the Java module level, while Spring Modulith checks finer-grained business boundaries inside the application. Use the right mechanism for each goal and verify both if the project uses them together.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — ApplicationModule annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

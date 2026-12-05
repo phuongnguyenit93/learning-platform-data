@@ -1,23 +1,23 @@
-# Cấu hình nhiều URL và kiểm tra hành vi chuyển máy chủ
+# Configuring Multiple URLs and Testing Failover Behavior
 
-Một ứng dụng Spring Boot dùng **Spring Data LDAP** để đọc hồ sơ người dùng, tìm nhóm và đôi khi cập nhật entry trong dịch vụ thư mục. Nếu ứng dụng chỉ cấu hình `ldaps://ldap-a.example.org:636` mà máy chủ đó ngừng hoạt động, các truy vấn qua `LdapRepository` và `LdapTemplate` có thể thất bại dù tổ chức vẫn còn một LDAP server khác đang chạy. Cấu hình **nhiều URL LDAP** giúp ứng dụng có thêm endpoint để thử khi thiết lập kết nối. Tuy nhiên, cần hiểu chính xác khi nào quá trình chuyển máy chủ có thể xảy ra, những trường hợp không được bảo đảm tự động khôi phục và cách kiểm thử bằng lỗi thực tế.
+A Spring Boot application uses **Spring Data LDAP** to read user profiles, search for groups, and occasionally update entries in a directory service. If the application only configures `ldaps://ldap-a.example.org:636` and that server goes down, queries via `LdapRepository` and `LdapTemplate` may fail even though the organization still has another LDAP server running. Configuring **multiple LDAP URLs** gives the application additional endpoints to try when establishing a connection. However, you need to understand exactly when server switching can occur, which cases are not guaranteed to recover automatically, and how to test using real failure scenarios.
 
-Bài **Kết nối** này tập trung vào `spring.ldap.urls`, cách `LdapContextSource`/JNDI xử lý danh sách endpoint, điều kiện để máy chủ dự phòng dùng được, giới hạn chuyển đổi khi mất kết nối đang hoạt động, cùng chiến lược timeout, TLS, retry, quan sát và kiểm thử. Các ví dụ nằm trong phạm vi **Spring Data LDAP**: repository và `LdapTemplate` dùng cùng kết nối để truy vấn entry phân cấp, ánh xạ thuộc tính theo `objectClass`/schema, thực hiện CRUD và filter an toàn.
+This **Connections** lesson focuses on `spring.ldap.urls`, how `LdapContextSource`/JNDI handles an endpoint list, conditions for a backup server to be usable, limits of switching when an active connection drops, as well as strategies for timeouts, TLS, retries, observability, and testing. Examples stay within the scope of **Spring Data LDAP**: repositories and `LdapTemplate` sharing the same connection to query hierarchical entries, map attributes by `objectClass`/schema, and perform CRUD and safe filtering.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Cấu hình nhiều URL LDAP trong Spring Boot, giữ riêng URL, base DN và tài khoản bind.
-2. Giải thích sự khác nhau giữa **chọn endpoint khi tạo context**, **khôi phục sau lỗi đang đọc/ghi**, **load balancing** và **failover do hạ tầng cung cấp**.
-3. Xác minh hai LDAP server có cùng dữ liệu, schema, quyền đọc và trạng thái replication phù hợp.
-4. Thiết lập timeout kết nối/đọc để việc thử endpoint dự phòng không bị treo quá lâu.
-5. Kiểm thử các tình huống mất kết nối, server dự phòng không đồng bộ, chứng chỉ TLS lỗi, bind thất bại và ghi dữ liệu bị gián đoạn.
-6. Xây chiến lược retry giới hạn, chú ý **idempotency** và tính nhất quán của các thao tác LDAP.
+1. Configure multiple LDAP URLs in Spring Boot while keeping URL, base DN, and bind account separate.
+2. Explain the difference between **endpoint selection at context creation**, **recovery after an error during read/write**, **load balancing**, and **infrastructure-provided failover**.
+3. Verify that two LDAP servers share the same data, schema, read permissions, and appropriate replication status.
+4. Set connection/read timeouts so trying a backup endpoint does not hang for too long.
+5. Test scenarios including connection loss, out-of-sync backup server, invalid TLS certificates, bind failures, and interrupted writes.
+6. Build a bounded retry strategy with attention to **idempotency** and consistency of LDAP operations.
 
-## 2. Sơ đồ một ứng dụng và hai LDAP endpoint
+## 2. Diagram of One Application and Two LDAP Endpoints
 
-Ví dụ tổ chức triển khai hai máy chủ cùng phục vụ một không gian thư mục:
+Suppose an organization deploys two servers serving the same directory namespace:
 
 ~~~text
                       Spring Boot
@@ -42,22 +42,22 @@ Ví dụ tổ chức triển khai hai máy chủ cùng phục vụ một không 
                 ou=groups
 ~~~
 
-Danh sách URL chỉ định **các đích có thể thử**. Nó không tự tạo replication giữa hai server, không làm các server chia sẻ transaction, không kiểm tra rằng dữ liệu là giống nhau và không bảo đảm yêu cầu LDAP đang chạy trên A sẽ được thực hiện lại trên B.
+The URL list specifies **candidate targets to try**. It does not create replication between the two servers, does not make the servers share transactions, does not verify that data is identical, and does not guarantee that an in-flight LDAP request on A will be re-executed on B.
 
-Để chuyển sang B mà vẫn đúng nghiệp vụ, B phải phục vụ **cùng base DN hoặc quy tắc định danh tương đương**, nhận cùng thông tin bind, có schema/ACL phù hợp và chứa dữ liệu đủ mới đối với chức năng ứng dụng.
+To switch to B while remaining functionally correct, B must serve the **same base DN or equivalent naming convention**, accept the same bind credentials, have compatible schema/ACLs, and hold sufficiently fresh data for the application's features.
 
-### Bốn khái niệm cần phân biệt
+### Four Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Có được bảo đảm chỉ nhờ nhiều URL? |
+| Concept | Meaning | Guaranteed solely by multiple URLs? |
 | --- | --- | --- |
-| **Kết nối mới thử URL khác** | Khi tạo một LDAP context mới, provider có thể thử endpoint còn lại nếu endpoint trước không dùng được. | Có thể được hỗ trợ bởi JNDI/provider, cần kiểm thử trên stack thực tế. |
-| **Failover khi request đang chạy** | Một truy vấn/ghi đã gửi sang A tự tiếp tục trên B khi A mất kết nối. | **Không** mặc định được bảo đảm. |
-| **Load balancing** | Phân phối tải giữa nhiều server theo chính sách round robin, sức khỏe hoặc tải. | **Không** suy ra từ danh sách URL. |
-| **Replication/nhất quán dữ liệu** | Server B có cùng entry, schema và trạng thái cập nhật như server A. | **Không**; do directory/hạ tầng quản lý. |
+| **Trying another URL for a new connection** | When creating a new LDAP context, the provider may try the remaining endpoint if the previous one is unavailable. | May be supported by JNDI/provider; must be tested on the actual stack. |
+| **In-flight request failover** | A query/write already sent to A automatically continues on B when A disconnects. | **Not** guaranteed by default. |
+| **Load balancing** | Distributing load across multiple servers by round-robin, health, or load policy. | **Not** implied by a URL list. |
+| **Replication/data consistency** | Server B has the same entries, schema, and update state as server A. | **No**; managed by the directory/infrastructure. |
 
-## 3. Cấu hình nhiều URL bằng `application.yml`
+## 3. Configuring Multiple URLs via `application.yml`
 
-Với Spring Boot dùng Spring Data LDAP starter:
+With Spring Boot using the Spring Data LDAP starter:
 
 ~~~kotlin
 dependencies {
@@ -65,7 +65,7 @@ dependencies {
 }
 ~~~
 
-Khai báo danh sách URL:
+Declare the URL list:
 
 ~~~yaml
 spring:
@@ -78,7 +78,7 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Hoặc cấu hình URL qua biến môi trường dành riêng cho từng endpoint:
+Or configure URLs via dedicated environment variables for each endpoint:
 
 ~~~yaml
 spring:
@@ -91,16 +91,16 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các giá trị trên đều là **ví dụ**. Chúng chỉ hoạt động khi có server, nhánh directory, tài khoản bind và secret tương ứng. Không ghi mật khẩu thật vào file nguồn.
+All values above are **examples**. They only work when corresponding servers, directory branches, bind account, and secret exist. Never write real passwords into source files.
 
-| Thuộc tính | Vai trò | Lỗi thường gặp |
+| Property | Role | Common Mistake |
 | --- | --- | --- |
-| `spring.ldap.urls` | Danh sách endpoint LDAP có thứ tự. | Nhầm cổng hoặc trộn endpoint của hai directory không tương đương. |
-| `spring.ldap.base` | Gốc các DN tương đối khi Spring LDAP tìm kiếm/thao tác. | A dùng gốc đúng, B không phục vụ gốc đó. |
-| `spring.ldap.username` | Danh tính tài khoản dịch vụ để bind. | DN chỉ tồn tại trên A, hoặc B chưa đồng bộ account. |
-| `spring.ldap.password` | Credential của tài khoản bind. | Secret chưa cập nhật đồng đều giữa các server. |
+| `spring.ldap.urls` | Ordered list of LDAP endpoints. | Mixing up ports or combining endpoints from two non-equivalent directories. |
+| `spring.ldap.base` | Root of relative DNs when Spring LDAP searches/operates. | A serves the right root, B does not serve that root. |
+| `spring.ldap.username` | Service account identity for binding. | DN exists only on A, or B has not synced the account yet. |
+| `spring.ldap.password` | Credential of the bind account. | Secret not updated consistently across servers. |
 
-Trong `application.properties`, có thể thể hiện danh sách theo chỉ số để rõ thứ tự:
+In `application.properties`, you can express the list by index to make the order explicit:
 
 ~~~properties
 spring.ldap.urls[0]=ldaps://ldap-a.example.org:636
@@ -110,57 +110,57 @@ spring.ldap.username=cn=app-reader,ou=services,dc=example,dc=org
 spring.ldap.password=${LDAP_BIND_PASSWORD}
 ~~~
 
-**Lưu ý cấu hình:** một danh sách URL trong Spring Boot thường được truyền vào `LdapContextSource`. Khi làm việc qua Java Naming and Directory Interface (**JNDI**) của JVM, các provider URL có thể được biểu diễn thành danh sách trong thuộc tính môi trường `java.naming.provider.url`. Chi tiết thứ tự thử, mở kết nối và tái sử dụng kết nối phụ thuộc provider, phiên bản và cách cấu hình context; kiểm thử hành vi thực tế là bước bắt buộc.
+**Configuration note:** a URL list in Spring Boot is typically passed into `LdapContextSource`. When working through the JVM's Java Naming and Directory Interface (**JNDI**), provider URLs can be represented as a list in the `java.naming.provider.url` environment property. Specific details of trial order, opening connections, and connection reuse depend on the provider, version, and context configuration; testing actual behavior is mandatory.
 
-## 4. Chuyển máy chủ xảy ra tại thời điểm nào?
+## 4. When Does Server Switching Happen?
 
-### 4.1. Thử endpoint khác khi tạo context
+### 4.1. Trying Another Endpoint When Creating a Context
 
-Luồng minh họa của một provider hỗ trợ danh sách URL:
+Illustrative flow of a provider that supports a URL list:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần LDAP context mới"] --> B["Thử endpoint A"]
-    B --> C{"Tạo kết nối / context thành công?"}
-    C -- "Có" --> D["Thực hiện bind và thao tác với A"]
-    C -- "Không, lỗi thuộc loại có thể thử URL kế tiếp" --> E["Thử endpoint B"]
-    E --> F{"Tạo context thành công?"}
-    F -- "Có" --> G["Thực hiện thao tác với B"]
-    F -- "Không" --> H["Báo lỗi cho ứng dụng"]
-    C -- "Lỗi không thuộc loại chuyển tiếp" --> H
+    A["Application needs a new LDAP context"] --> B["Try endpoint A"]
+    B --> C{"Connection / context created?"}
+    C -- "Yes" --> D["Perform bind and operations on A"]
+    C -- "No, error type allows trying next URL" --> E["Try endpoint B"]
+    E --> F{"Context created?"}
+    F -- "Yes" --> G["Perform operations on B"]
+    F -- "No" --> H["Report error to application"]
+    C -- "Non-failover error type" --> H
 ~~~
 
-Đây là **mô hình để suy nghĩ và kiểm thử**, không phải cam kết rằng mọi lỗi JNDI đều được chuyển tiếp sang URL kế tiếp. Một số lỗi, chẳng hạn credential không hợp lệ, chứng chỉ TLS không tin cậy hoặc lỗi dữ liệu, cần được coi là lỗi cấu hình/xác thực và **không được mặc nhiên giả định sẽ chuyển máy chủ**.
+This is **a mental model for reasoning and testing**, not a guarantee that every JNDI error will roll over to the next URL. Certain errors—such as invalid credentials, untrusted TLS certificates, or data errors—must be treated as configuration/authentication errors and **must not be assumed to trigger failover**.
 
-Đối với một số JNDI LDAP service provider, danh sách provider URL được xem xét trong quá trình tạo **initial context**. Nếu context đã kết nối với A, một exception khi thực hiện search hoặc modify **không có nghĩa** framework tự chuyển thao tác đang chạy sang B. Ứng dụng phải quyết định có lấy context mới, thử lại thao tác nào và giới hạn thử lại ra sao.
+For some JNDI LDAP service providers, the provider URL list is evaluated during **initial context** creation. If a context is already connected to A, an exception during a search or modify operation **does not mean** the framework automatically switches the in-flight operation to B. The application must decide whether to obtain a new context, which operations to retry, and how to bound retries.
 
-### 4.2. Một connection đang mở mất giữa chừng
+### 4.2. An Open Connection Drops Mid-Operation
 
-Giả sử:
+Suppose:
 
-1. `PersonRepository.findByUid("lan")` đã dùng một LDAP context đang kết nối với A.
-2. A ngừng phục vụ ngay trước hoặc trong khi truyền kết quả.
-3. Caller nhận lỗi kết nối/đọc.
+1. `PersonRepository.findByUid("lan")` is using an LDAP context connected to A.
+2. A stops serving right before or while streaming results.
+3. The caller receives a connection/read error.
 
-Trong trường hợp này, danh sách URL **không bảo đảm lệnh search tự được tiếp tục trên B**. Tùy tình trạng context, việc tạo context mới trong lần gọi tiếp theo có thể thử endpoint khác. Không nên quảng bá “zero downtime” chỉ bằng cấu hình `spring.ldap.urls`.
+In this case, the URL list **does not guarantee the search command will automatically resume on B**. Depending on context state, creating a new context on the next call may try another endpoint. Never advertise "zero downtime" solely by configuring `spring.ldap.urls`.
 
-Đối với đọc, retry có kiểm soát thường dễ lập luận hơn nếu kết quả không gây side effect. Đối với ghi, có thể server A đã áp dụng thay đổi nhưng phản hồi thất lạc; tự động thử lại trên B có thể gây lỗi trùng entry hoặc thao tác ghi lặp.
+For reads, controlled retries are usually easier to reason about if the operation has no side effects. For writes, server A may have already applied the change while the response was lost; automatically retrying on B could cause duplicate entry errors or repeated writes.
 
-### 4.3. Chuyển hướng không đồng nghĩa chia tải
+### 4.3. Failover Does Not Mean Load Balancing
 
-Khi mọi URL đều khả dụng, provider có thể ưu tiên endpoint nhất định theo hành vi triển khai; đừng kết luận các yêu cầu sẽ chia đều 50/50. Muốn chia tải và quản lý sức khỏe endpoint một cách có chủ ý, cân nhắc dịch vụ LDAP VIP/load balancer hoặc lớp routing do hạ tầng quản lý và **kiểm thử chính sách thật**.
+When all URLs are available, the provider may prefer a specific endpoint based on its implementation behavior; do not conclude requests are split evenly 50/50. If you want intentional load distribution and endpoint health management, consider an LDAP VIP/load balancer service or an infrastructure-managed routing layer and **test the actual policy**.
 
-### 4.4. Đổi DNS hoặc cấu hình URL khi ứng dụng đang chạy
+### 4.4. Changing DNS or URL Configuration While the Application Is Running
 
-DNS failover, load balancer và danh sách URL cấp ứng dụng có những chu kỳ cache/tái kết nối khác nhau. Thay đổi địa chỉ DNS hoặc giá trị biến môi trường không tự bảo đảm một context đang sống chuyển đích ngay; cấu hình Spring Boot thông thường cũng không tự nạp lại mọi thuộc tính môi trường nếu không có cơ chế refresh được thiết kế riêng.
+DNS failover, load balancers, and application-level URL lists have different caching and reconnection cycles. Changing a DNS record or an environment variable value does not guarantee a live context will immediately switch targets; standard Spring Boot configuration also does not automatically reload all environment properties without a specifically designed refresh mechanism.
 
-## 5. Những điều kiện để máy chủ B thực sự thay thế được A
+## 5. Conditions for Server B to Truly Replace A
 
-Một endpoint “trả lời cổng 636” chưa chắc đủ điều kiện làm server dự phòng.
+An endpoint that simply "answers on port 636" is not necessarily qualified to be a backup server.
 
-### 5.1. Cùng namespace và dữ liệu thiết yếu
+### 5.1. Same Namespace and Essential Data
 
-Nếu A có entry:
+If A contains the entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -174,11 +174,11 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-thì B phải phục vụ nhánh tương ứng và có dữ liệu phù hợp cho nhu cầu của ứng dụng. Nếu dữ liệu được replication bất đồng bộ, B có thể chưa nhận bản cập nhật mới nhất. Ứng dụng có thể tìm được `uid=lan` trên A nhưng nhận danh sách rỗng trên B ngay sau khi vừa tạo entry; điều này là vấn đề **độ trễ replica**, không nhất thiết do filter hay mapper.
+then B must serve the corresponding branch and hold data suitable for the application's needs. If data is replicated asynchronously, B may not yet have received the latest update. The application might find `uid=lan` on A yet receive an empty list on B right after creating the entry; this is a **replica lag** issue, not necessarily a filter or mapper bug.
 
-### 5.2. Cùng schema và cách ánh xạ
+### 5.2. Same Schema and Mapping
 
-Với entity Spring Data LDAP:
+With a Spring Data LDAP entity:
 
 ~~~java
 import javax.naming.Name;
@@ -205,23 +205,23 @@ public class PersonEntry {
 }
 ~~~
 
-Ứng dụng sẽ thất bại hoặc ánh xạ sai nếu B không có cùng `objectClass`/attribute cần thiết, hoặc ACL khiến các trường quan trọng không được trả về. Nếu A là OpenLDAP còn B là Active Directory không được thiết kế chung namespace/schema, việc liệt kê cả hai URL **không biến chúng thành replica tương đương**.
+The application will fail or map incorrectly if B lacks the same required `objectClass`/attributes, or if ACLs prevent key fields from being returned. If A is OpenLDAP and B is Active Directory not designed with a shared namespace/schema, listing both URLs **does not turn them into equivalent replicas**.
 
-### 5.3. Cùng khả năng bind và ACL
+### 5.3. Same Bind Capability and ACLs
 
-Tài khoản `cn=app-reader,ou=services,dc=example,dc=org` phải có thể bind và đọc đúng nhánh trên cả A lẫn B. Trong một cụm có replication, các thay đổi mật khẩu, khóa tài khoản, ACL và nhóm có thể có độ trễ. Không sử dụng bind ẩn danh làm phương án thay thế khi bind bằng tài khoản dịch vụ lỗi.
+The account `cn=app-reader,ou=services,dc=example,dc=org` must be able to bind and read the right branches on both A and B. In a replicated cluster, password changes, account locks, ACLs, and group memberships can experience lag. Do not use anonymous bind as a fallback when service account bind fails.
 
-### 5.4. Đọc và ghi có thể có chính sách khác nhau
+### 5.4. Reads and Writes May Have Different Policies
 
-Hệ thống directory có thể tổ chức replica chỉ đọc hoặc chính sách ghi chỉ qua một máy chủ/đầu mối nhất định. Trong trường hợp đó, liệt kê endpoint read-only làm URL dự phòng cho **CRUD** có thể khiến thao tác `save(...)` hoặc `delete(...)` thất bại dù `findByUid(...)` vẫn hoạt động.
+A directory system may organize read-only replicas or restrict writes to a single server/primary node. In that case, listing a read-only endpoint as a backup URL for **CRUD** may cause `save(...)` or `delete(...)` to fail even though `findByUid(...)` still works.
 
-Nếu ứng dụng có ghi LDAP, phải xác nhận topology cho phép cập nhật trên endpoint nào, cách replication hoạt động, các ràng buộc schema/ACL và chính sách giải quyết xung đột. Không suy ra có thể ghi vào B chỉ từ việc tìm kiếm thành công.
+If the application writes to LDAP, confirm which endpoints the topology permits updates on, how replication works, schema/ACL constraints, and conflict resolution policies. Do not infer you can write to B merely because search succeeds.
 
-## 6. Timeout kết nối và timeout đọc
+## 6. Connection Timeout and Read Timeout
 
-Khi A không phản hồi nhưng cổng không đóng ngay, quá trình thử kết nối có thể chờ lâu. Một chiến lược chuyển endpoint có ích khi ứng dụng đặt timeout hợp lý và hiểu tổng thời gian chờ.
+When A does not respond and the port does not close immediately, a connection attempt can wait for a long time. An endpoint switching strategy is only useful when the application sets sensible timeouts and understands the total wait time.
 
-Với JNDI LDAP provider của JVM hỗ trợ các thuộc tính sau, có thể truyền chúng qua `spring.ldap.base-environment`:
+For a JVM JNDI LDAP provider supporting the following properties, you can pass them via `spring.ldap.base-environment`:
 
 ~~~yaml
 spring:
@@ -237,33 +237,33 @@ spring:
       com.sun.jndi.ldap.read.timeout: "5000"
 ~~~
 
-Các giá trị **3000 ms** và **5000 ms** là ví dụ để thực hành, không phải thời hạn mặc định hay khuyến nghị phù hợp mọi môi trường. Đo độ trễ mạng, thời gian xử lý của directory và mức chịu lỗi của ứng dụng trước khi chọn giá trị.
+The values **3000 ms** and **5000 ms** are examples for practice, not defaults or recommendations suitable for every environment. Measure network latency, directory processing time, and application error tolerance before choosing values.
 
-| Thuộc tính JNDI | Mục đích | Điều cần chú ý |
+| JNDI Property | Purpose | What to Watch Out For |
 | --- | --- | --- |
-| `com.sun.jndi.ldap.connect.timeout` | Giới hạn thời gian chờ thiết lập kết nối theo hành vi provider hỗ trợ. | Không phải timeout cho toàn bộ HTTP request hay cả chuỗi URL. |
-| `com.sun.jndi.ldap.read.timeout` | Giới hạn thời gian chờ phản hồi thao tác LDAP theo provider. | Không tự bảo đảm request được retry trên server khác. |
-| `spring.ldap.base-environment` | Đưa map thuộc tính môi trường bổ sung vào context. | Tác dụng cụ thể phụ thuộc JNDI/provider được sử dụng. |
+| `com.sun.jndi.ldap.connect.timeout` | Limits wait time for connection establishment per provider behavior. | Not a timeout for the entire HTTP request or the whole URL list. |
+| `com.sun.jndi.ldap.read.timeout` | Limits wait time for an LDAP operation response per provider behavior. | Does not automatically ensure the request is retried on another server. |
+| `spring.ldap.base-environment` | Passes a map of additional environment properties into the context. | Exact effect depends on the JNDI/provider in use. |
 
-Với hai endpoint, thời gian chờ tích lũy có thể lớn hơn timeout của một endpoint. Một số thao tác như DNS resolution, TLS handshake, bind, retry hoặc các lớp proxy có thời gian chờ riêng; hãy kiểm thử **độ trễ quan sát được**, không tính đơn giản `3 s + 5 s` rồi coi đó là SLA.
+With two endpoints, cumulative wait time can exceed a single endpoint's timeout. Operations such as DNS resolution, TLS handshake, bind, retries, or proxy layers have their own timeouts; measure **observed latency** rather than simply adding `3 s + 5 s` and treating that as an SLA.
 
-Không đặt timeout quá ngắn khiến mạng có độ trễ tự nhiên bị xem là lỗi; cũng không để timeout vô hạn làm worker thread và pool kết nối bị giữ mãi. Ứng dụng HTTP nên có **ngân sách thời gian tổng** và chiến lược trả lỗi rõ ràng khi directory không đáp ứng.
+Do not set timeouts so short that normal network latency is treated as failure; nor leave timeouts unbounded so worker threads and connection pools get held indefinitely. An HTTP application should have an **overall time budget** and a clear error-handling strategy when the directory is unresponsive.
 
-## 7. TLS và an toàn khi chuyển endpoint
+## 7. TLS and Safety When Switching Endpoints
 
-Các máy chủ dự phòng phải được cấu hình bảo mật tương đương:
+Backup servers must have equivalent security configuration:
 
-- **LDAPS:** mỗi URL `ldaps://host:636` thiết lập TLS từ đầu; chứng chỉ của A và B phải hợp lệ đối với hostname tương ứng và chuỗi chứng chỉ phải được JVM tin cậy.
-- **StartTLS:** dùng `ldap://` rồi nâng cấp TLS theo cấu hình cụ thể; việc liệt kê nhiều `ldap://` URL không tự bật StartTLS. Cần bảo đảm chiến lược StartTLS được áp dụng cho **mọi context mới**, gồm kết nối sang B.
-- **Xác minh chứng chỉ:** không tắt hostname verification hoặc tin cậy mọi chứng chỉ để “sửa” lỗi chuyển máy chủ. Cấu hình CA/truststore hoặc SSL bundle đúng cho môi trường.
-- **Tài khoản dịch vụ:** credential có thể được gửi đến bất kỳ endpoint nào được cấu hình; chỉ thêm những máy chủ thuộc miền quản trị tin cậy và cùng chính sách xác thực.
-- **Filter và DN:** chuyển sang B không làm filter đã nối chuỗi trở nên an toàn. Dùng `LdapQueryBuilder` để escape giá trị filter và API như `LdapNameBuilder` để xây DN từ đầu vào động.
+- **LDAPS:** each `ldaps://host:636` URL establishes TLS from the start; both A's and B's certificates must be valid for their respective hostnames and their certificate chains must be trusted by the JVM.
+- **StartTLS:** uses `ldap://` and then upgrades to TLS per specific configuration; listing multiple `ldap://` URLs does not automatically enable StartTLS. Ensure the StartTLS strategy is applied to **every new context**, including connections to B.
+- **Certificate verification:** never disable hostname verification or trust all certificates to "fix" failover errors. Configure the proper CA/truststore or SSL bundle for the environment.
+- **Service account:** credentials may be sent to any configured endpoint; only add servers belonging to a trusted administrative domain with the same authentication policy.
+- **Filters and DNs:** switching to B does not make a string-concatenated filter safe. Use `LdapQueryBuilder` to escape filter values and APIs such as `LdapNameBuilder` to construct DNs from dynamic input.
 
-Ví dụ, A có chứng chỉ hợp lệ nhưng B dùng chứng chỉ tự ký chưa được tin cậy. Lúc A ngừng phục vụ, ứng dụng có thể nhận `SSLHandshakeException` khi thử B. Đây là lỗi **TLS của endpoint dự phòng**, không phải bằng chứng framework không hỗ trợ URL list.
+For example, A has a valid certificate while B uses an untrusted self-signed certificate. When A stops serving, the application may throw `SSLHandshakeException` when trying B. This is a **backup endpoint TLS error**, not proof that the framework does not support URL lists.
 
-## 8. Truy vấn repository và `LdapTemplate` sau khi cấu hình
+## 8. Repository and `LdapTemplate` Queries After Configuration
 
-Khai báo repository:
+Repository declaration:
 
 ~~~java
 import java.util.Optional;
@@ -274,7 +274,7 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Service truy vấn bằng `LdapTemplate`, dùng filter builder:
+Service querying via `LdapTemplate` using the filter builder:
 
 ~~~java
 import java.util.List;
@@ -307,23 +307,23 @@ public class DirectoryLookupService {
 }
 ~~~
 
-Với `spring.ldap.base=dc=example,dc=org`, base tương đối `ou=people` tìm dưới `ou=people,dc=example,dc=org`. Khi B thay A, repository và template vẫn sử dụng base DN và filter này; B cần phục vụ cùng dữ liệu và schema tương ứng. Trong ví dụ, mapper giả định `cn` có mặt và được ACL cho đọc; code production phải xử lý thiếu thuộc tính phù hợp.
+With `spring.ldap.base=dc=example,dc=org`, the relative base `ou=people` searches under `ou=people,dc=example,dc=org`. When B replaces A, both the repository and template still use this base DN and filter; B needs to serve the same data and matching schema. In the example, the mapper assumes `cn` is present and readable by ACL; production code must handle missing attributes appropriately.
 
-**Phân định trách nhiệm:** `DirectoryLookupService` gọi `LdapTemplate`; việc chọn endpoint là trách nhiệm cấu hình context và provider. Không cần viết hai `PersonRepository` rồi tự chọn repository theo URL trong mỗi phương thức chỉ để bật danh sách nhiều URL. Nếu ứng dụng có yêu cầu routing cụ thể theo read/write hoặc vùng địa lý, có thể thiết kế nhiều `ContextSource` riêng, nhưng đó là **kiến trúc tùy biến khác** và cần kiểm thử riêng.
+**Separation of responsibilities:** `DirectoryLookupService` calls `LdapTemplate`; endpoint selection is the responsibility of context configuration and the provider. You do not need to write two `PersonRepository` interfaces and manually pick one by URL in every method just to enable a multi-URL list. If the application has specific routing requirements by read/write or geographic region, you can design multiple separate `ContextSource` beans, but that is a **different custom architecture** and requires separate testing.
 
-## 9. Cách kiểm tra từng server trước khi thử failover
+## 9. How to Verify Each Server Before Testing Failover
 
-Trước khi cấu hình cả hai URL cùng lúc, hãy truy cập **từng endpoint độc lập** bằng một công cụ LDAP. Với OpenLDAP command-line client:
+Before configuring both URLs together, access **each endpoint independently** using an LDAP tool. With the OpenLDAP command-line client:
 
 ~~~bash
-# Endpoint A: kiểm tra bind và entry gốc.
+# Endpoint A: verify bind and root entry.
 ldapsearch -LLL -x \
   -H "ldaps://ldap-a.example.org:636" \
   -D "cn=app-reader,ou=services,dc=example,dc=org" -W \
   -b "dc=example,dc=org" -s base \
   "(objectClass=*)" dn
 
-# Endpoint B: kiểm tra cùng base DN và tài khoản.
+# Endpoint B: verify the same base DN and account.
 ldapsearch -LLL -x \
   -H "ldaps://ldap-b.example.org:636" \
   -D "cn=app-reader,ou=services,dc=example,dc=org" -W \
@@ -331,7 +331,7 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn
 ~~~
 
-`-W` hỏi mật khẩu qua prompt, tránh đặt mật khẩu trực tiếp vào tham số lệnh. Sau đó kiểm tra **cùng filter** và **cùng attribute** ở hai nơi:
+`-W` prompts for the password interactively, avoiding placing passwords directly in command arguments. Next, test the **same filter** and **same attributes** on both servers:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -347,105 +347,105 @@ ldapsearch -LLL -x \
   "(uid=lan)" dn uid cn mail
 ~~~
 
-Đối chiếu DN và các thuộc tính quan trọng. Nếu B chưa có entry mới được tạo trên A, ghi nhận **replication lag** trước khi thử tình huống sự cố. Hai lệnh đơn lẻ chứng minh endpoint có thể đọc dữ liệu, **không tự chứng minh cơ chế failover của ứng dụng Java**. `ldapsearch` có thể dùng thư viện TLS và chính sách tin cậy khác với JVM; việc công cụ này chạy thành công chưa bảo đảm Java tin cậy chứng chỉ của cả hai endpoint.
+Compare the DNs and key attributes. If B does not yet have an entry newly created on A, note the **replication lag** before testing failure scenarios. Two standalone commands prove each endpoint can serve reads, **not the Java application's failover mechanism itself**. `ldapsearch` may use a different TLS library and trust policy than the JVM; success with this tool does not guarantee Java trusts the certificates of both endpoints.
 
-## 10. Kiểm thử hành vi chuyển máy chủ thực tế
+## 10. Testing Actual Failover Behavior
 
-Thực hiện trên **directory thử nghiệm hoặc môi trường được phép tạo sự cố**, với hai endpoint hoạt động và có entry canary `uid=lan` trên cả hai. Dùng tài khoản dịch vụ chỉ đọc cho các test search.
+Run tests on a **staging/test directory or an environment authorized for fault injection**, with two active endpoints and a canary entry `uid=lan` present on both. Use a read-only service account for search tests.
 
-### 10.1. Chuẩn bị
+### 10.1. Preparation
 
-1. Xác minh A và B bind được bằng cùng tài khoản; schema/ACL và dữ liệu canary tương đương.
-2. Chạy ứng dụng Spring Boot với URL list A trước, B sau và timeout đã cấu hình.
-3. Cung cấp một thao tác gọi `findByUid("lan")` hoặc `findNames("lan")`, ghi nhận kết quả, lỗi và thời gian phản hồi.
-4. Theo dõi log phía LDAP server, proxy/load balancer hoặc mạng để biết ứng dụng **thực sự kết nối máy nào**. Spring Data LDAP không cung cấp một cam kết chung rằng mọi kết quả repository đều có nhãn hostname endpoint đã phục vụ.
+1. Verify A and B can bind with the same account; schema/ACL and canary data are equivalent.
+2. Run the Spring Boot application with URL list A first, B second, and timeouts configured.
+3. Provide an operation calling `findByUid("lan")` or `findNames("lan")`, recording results, errors, and response times.
+4. Monitor LDAP server, proxy/load balancer, or network logs to know **which machine the application actually connects to**. Spring Data LDAP provides no general guarantee that repository results carry a label indicating which endpoint hostname served them.
 
-### 10.2. Ma trận kiểm thử
+### 10.2. Test Matrix
 
-| Kịch bản | Cách tiến hành an toàn | Điều cần xác minh |
+| Scenario | Safe Execution Method | What to Verify |
 | --- | --- | --- |
-| **Cả A và B hoạt động** | Gọi truy vấn canary nhiều lần từ ứng dụng. | Kết quả đúng; ghi nhận endpoint thực sự, không giả định chia tải đều. |
-| **A không khả dụng trước khi tạo context mới** | Chặn A ở mạng thử nghiệm hoặc dừng A trước khi khởi tạo kết nối mới. | Ứng dụng có thử B và đọc được canary không? Tổng thời gian chờ là bao nhiêu? |
-| **A mất khi đã có context/đang search** | Thiết lập kết nối, sau đó ngắt A trong lúc gọi search. | Lời gọi hiện tại nhận lỗi hay phục hồi? Request kế tiếp có tạo context mới và chuyển sang B được không? |
-| **B cũng không khả dụng** | Dừng hoặc chặn cả hai endpoint. | Lỗi trả về đúng, không treo vô hạn; ứng dụng không báo giả là entry không tồn tại. |
-| **B thiếu entry/replication chậm** | Cho B chậm đồng bộ dữ liệu canary trong môi trường test. | Ứng dụng nhận biết dữ liệu cũ/không thấy entry, không tự tạo bản sao hay xóa dữ liệu nghiệp vụ vì kết quả rỗng. |
-| **B có chứng chỉ không được tin cậy** | Dùng chứng chỉ test chưa có trong truststore JVM. | Báo lỗi TLS rõ ràng; không âm thầm tắt xác minh TLS. |
-| **B từ chối bind/thiếu ACL** | Chỉnh ACL hoặc credential trên B trong môi trường test. | Lỗi xác thực/quyền được phân biệt với server down; không giả định fallback qua mọi lỗi. |
-| **B chỉ đọc, A cho phép ghi** | Thực hiện thay đổi trên entry test có quyền và backup. | Read thành công nhưng write có thể bị từ chối; chính sách routing ghi được xác minh. |
-| **Đổi thứ tự URL** | Cấu hình B trước A, khởi tạo kết nối mới. | Xác minh cách provider thật xử lý thứ tự; kết luận dựa trên quan sát. |
+| **Both A and B healthy** | Invoke the canary query multiple times from the application. | Correct result; record actual endpoint used without assuming even load distribution. |
+| **A unavailable before new context creation** | Block A on the test network or stop A before initializing a new connection. | Does the application try B and read the canary? What is the total wait time? |
+| **A drops while context is open / searching** | Establish a connection, then disconnect A during a search call. | Does the current call receive an error or recover? Can the next request create a new context and switch to B? |
+| **B also unavailable** | Stop or block both endpoints. | Proper error returned, no infinite hang; application does not falsely report entry not found. |
+| **B missing entry / slow replication** | Delay canary data sync to B in the test environment. | Application handles stale data/missing entry properly without creating duplicate business records or deleting data due to empty results. |
+| **B has untrusted certificate** | Use a test certificate not in the JVM truststore. | Clear TLS error reported; TLS verification is not silently disabled. |
+| **B rejects bind / lacks ACL** | Adjust ACL or credentials on B in the test environment. | Authentication/permission error is distinguished from server down; fallback is not assumed across every error. |
+| **B read-only, A writable** | Modify a test entry with proper permissions and backup. | Reads succeed while writes may be rejected; write routing policy is verified. |
+| **Reverse URL order** | Configure B before A and initialize a new connection. | Verify how the real provider processes order; draw conclusions from observation. |
 
-**Bài kiểm thử chỉ đạt yêu cầu khi có bằng chứng endpoint thực sự được sử dụng.** Chỉ thấy kết quả search thành công khi A bị dừng chưa đủ nếu ứng dụng đang dùng cache, load balancer hoặc kết nối còn mở tới A theo cách nào đó. Trong trường hợp không có quyền đọc log server, dùng packet capture/quan sát proxy được phép trên hệ thống test.
+**A test passes only when there is evidence of which endpoint was actually used.** Seeing a successful search result when A is stopped is not enough if the application was using a cache, load balancer, or an existing open connection to A in some way. If you do not have access to server logs, use authorized packet capture or proxy inspection in the test environment.
 
-### 10.3. Chú ý “kết nối mới”
+### 10.3. Note on "New Connections"
 
-Nếu muốn thử **failover lúc tạo context**, hãy bảo đảm request thực sự cần tạo context mới: kiểm tra pool, đóng các context test thích hợp hoặc khởi động lại ứng dụng thử nghiệm sau khi dừng A. Nếu không, ứng dụng có thể tiếp tục dùng context cũ hoặc kết nối qua proxy, khiến kết luận về cơ chế fallback bị sai.
+If you want to test **failover during context creation**, ensure the request genuinely needs to create a new context: check pooling, close relevant test contexts, or restart the test application after stopping A. Otherwise, the application may keep using an old context or connect through a proxy, leading to wrong conclusions about fallback behavior.
 
-Với **JNDI connection pooling** hoặc pool khác, kết nối được tái sử dụng có thể vẫn trỏ tới endpoint cũ; kiểm tra tính phù hợp của pool, việc loại bỏ connection lỗi và cơ chế TLS/StartTLS. Pooling **không đồng nghĩa** với kiểm tra sức khỏe hoặc tự chuyển mọi kết nối lỗi sang endpoint khác.
+With **JNDI connection pooling** or another pool, a reused connection may still point to the old endpoint; verify pool suitability, eviction of broken connections, and TLS/StartTLS handling. Pooling **does not equate** to health checking or automatically migrating broken connections to another endpoint.
 
-## 11. Xử lý lỗi đúng ở tầng ứng dụng
+## 11. Proper Error Handling at the Application Layer
 
-Khi một request LDAP lỗi, trước hết cần phân loại:
+When an LDAP request fails, first classify it:
 
-| Loại lỗi | Ví dụ | Hành động ưu tiên |
+| Error Category | Example | Priority Action |
 | --- | --- | --- |
-| **Kết nối/timeout** | A không nghe cổng, socket bị reset, vượt read timeout. | Đánh dấu lỗi hệ thống, cân nhắc thử lại bounded trên context mới cho thao tác phù hợp. |
-| **TLS** | Chứng chỉ sai hostname, CA chưa được tin cậy. | Sửa truststore/chứng chỉ và cấu hình endpoint; không hạ mức bảo mật. |
-| **Xác thực** | LDAP result code `49` – invalid credentials. | Kiểm tra bind DN, secret, trạng thái tài khoản, sự nhất quán giữa server. |
-| **Quyền** | LDAP result code `50` – insufficient access rights. | Kiểm tra ACL của danh tính bind và loại thao tác. |
-| **DN/schema/filter** | Code `32` noSuchObject, schema violation, filter sai. | Kiểm tra base DN, schema `objectClass`, tên attribute, filter và dữ liệu đầu vào. |
-| **Dữ liệu chưa đồng bộ** | Entry có trên A nhưng chưa có trên B. | Kiểm tra replication và tính nhất quán; không quy lỗi thành “user bị xóa”. |
+| **Connection/timeout** | A not listening on port, socket reset, read timeout exceeded. | Mark as system error; consider bounded retry on a new context for appropriate operations. |
+| **TLS** | Certificate hostname mismatch, untrusted CA. | Fix truststore/certificate and endpoint config; never lower security. |
+| **Authentication** | LDAP result code `49` – invalid credentials. | Check bind DN, secret, account status, and consistency across servers. |
+| **Authorization** | LDAP result code `50` – insufficient access rights. | Check ACLs for the bind identity and operation type. |
+| **DN/schema/filter** | Code `32` noSuchObject, schema violation, invalid filter. | Check base DN, `objectClass` schema, attribute names, filter, and input data. |
+| **Unsynchronized data** | Entry exists on A but not yet on B. | Check replication and consistency; do not misinterpret as "user was deleted". |
 
-### Khi nào nên retry?
+### When Should You Retry?
 
-Với **tìm kiếm chỉ đọc**, có thể thiết kế retry giới hạn cho các lỗi kết nối tạm thời, chẳng hạn thử tối đa một hoặc hai lần với delay ngắn và jitter, trong một **time budget tổng**. Phải tạo cơ hội sử dụng context mới theo cách thư viện quản lý, đồng thời có giới hạn tránh làm sự cố nghiêm trọng hơn.
+For **read-only searches**, you can design bounded retries for transient connection errors—for example, at most one or two retries with a short delay and jitter within an **overall time budget**. You must allow a new context to be obtained in the manner managed by the library, with limits to avoid amplifying an outage.
 
-Với **CRUD/ghi**, không tự động retry tất cả các lệnh. Ví dụ, `ldapTemplate.bind(...)` tạo entry: A có thể đã tạo thành công nhưng phản hồi bị mất. Nếu retry trên B trước khi replication hoàn tất, hệ thống có thể tạo trùng hoặc gặp `entryAlreadyExists`. `modify` nhiều thuộc tính và `delete` cũng có những tình huống kết quả không chắc chắn.
+For **CRUD/writes**, do not automatically retry all commands. For instance, `ldapTemplate.bind(...)` creating an entry: A may have created it successfully while the response was lost. Retrying on B before replication completes can create duplicates or hit `entryAlreadyExists`. Multi-attribute `modify` and `delete` operations also have uncertain-outcome scenarios.
 
-Trước khi retry ghi, cần thiết kế **idempotency, kiểm tra trạng thái theo DN hoặc stable ID, quy trình đối soát và thứ tự replication**. Nếu không chứng minh được thao tác có thể lặp lại an toàn, trả lỗi có thể xử lý và đối soát thay vì thực hiện lại mù quáng.
+Before retrying writes, design **idempotency, state verification by DN or stable ID, reconciliation workflows, and replication ordering**. If an operation cannot be proven safe to repeat, return a handleable error and reconcile rather than blindly retrying.
 
-### Khi không nên retry?
+### When Should You Not Retry?
 
-Đừng retry liên tục khi credential sai, thiếu ACL, schema không hợp lệ hoặc filter sai. Chuyển endpoint cũng không giải quyết nguyên nhân dữ liệu đầu vào không hợp lệ. Cần giữ riêng **lỗi hệ thống** và **“không tìm thấy entry”**: search trả danh sách rỗng là một kết quả, còn exception timeout là lỗi chưa có kết luận về entry.
+Do not keep retrying on invalid credentials, missing ACLs, invalid schema, or malformed filters. Switching endpoints also will not fix invalid input data. Keep **system errors** separate from **"entry not found"**: a search returning an empty list is a valid result, whereas a timeout exception is an error with no conclusion about the entry.
 
-## 12. Kết nối nhiều URL trong hệ thống lớn
+## 12. Multi-URL Connections in Large Systems
 
-### 12.1. Danh sách URL và load balancer
+### 12.1. URL List vs. Load Balancer
 
-Có hai cách phổ biến:
+There are two common approaches:
 
 ~~~text
-Phương án A: nhiều URL ứng dụng
-Spring -> ldap-a, ldap-b (danh sách trong ContextSource)
+Option A: Multiple application URLs
+Spring -> ldap-a, ldap-b (list in ContextSource)
 
-Phương án B: một endpoint logic
+Option B: Single logical endpoint
 Spring -> ldaps://directory.example.org:636 -> LB/VIP -> ldap-a, ldap-b
 ~~~
 
-Với phương án B, hạ tầng cân bằng tải chịu trách nhiệm kiểm tra sức khỏe và chọn backend, nhưng phải bảo toàn TLS, chính sách bind, thời gian chờ và hỗ trợ LDAP/LDAPS đúng cách. Khả năng chuyển backend của một kết nối đang hoạt động vẫn cần xác minh; TCP connection bị ngắt không có nghĩa LDAP operation có thể tự tiếp tục trên backend khác.
+With Option B, the load balancing infrastructure handles health checks and backend selection, but it must preserve TLS, bind policies, timeouts, and LDAP/LDAPS protocol semantics properly. Backend switching for an active connection still needs verification; a dropped TCP connection does not mean an LDAP operation can automatically resume on another backend.
 
-Có thể kết hợp nhiều VIP ở các vùng dự phòng nếu cần, nhưng độ phức tạp và nguy cơ đọc replica chậm sẽ tăng. Thiết kế cụ thể phụ thuộc SLO, topology replication và quy tắc ghi.
+Multiple VIPs across standby regions can be combined if needed, though complexity and the risk of reading lagging replicas increase. The exact design depends on SLOs, replication topology, and write rules.
 
-### 12.2. Giao thức và vấn đề consistency
+### 12.2. Protocol and Consistency Considerations
 
-Hai server có thể đạt **availability** tốt hơn nhưng tạo ra **độ trễ dữ liệu**. Ví dụ vừa đổi nhóm của user trên A mà B chưa nhận cập nhật; truy vấn qua B có thể trả membership cũ. Nếu group LDAP được dùng để đưa ra quyết định phân quyền, đây là rủi ro cần thiết kế rõ: độ trễ chấp nhận được, thời điểm quyền bị thu hồi, cơ chế xác thực nguồn có thẩm quyền và thời gian cache.
+Two servers can provide better **availability** while introducing **data lag**. For example, after updating a user's group on A before B receives the update, querying B may return stale membership. If LDAP groups drive authorization decisions, this is a risk requiring explicit design: acceptable lag, when permissions take effect/revoke, authoritative source verification, and cache TTLs.
 
-Đối với một số nghiệp vụ như vô hiệu hóa tài khoản ngay lập tức hoặc kiểm tra quyền nhạy cảm, đọc replica không đồng bộ có thể không đáp ứng yêu cầu. Khi đó cần tuyến đọc có tính nhất quán mạnh hơn hoặc kiểm tra trực tiếp với nguồn có thẩm quyền tùy khả năng directory.
+For workflows such as immediate account deactivation or sensitive permission checks, reading from an asynchronous replica may not meet requirements. In those cases, use a strongly consistent read path or query the authoritative source directly depending on directory capabilities.
 
-### 12.3. Đo đạc và quan sát
+### 12.3. Metrics and Observability
 
-Nên ghi nhận:
+You should record:
 
-- Số lượng truy vấn LDAP thành công/thất bại theo loại thao tác (search, bind, modify).
-- Thời gian mở kết nối, thời gian phản hồi search, tỉ lệ timeout và số lần retry.
-- Tỉ lệ lỗi TLS, lỗi bind, lỗi ACL và lỗi schema.
-- Độ trễ replication/độ mới của entry canary được phép sử dụng.
-- Khả năng phục hồi sau khi một endpoint không khả dụng, dựa trên log/proxy/server có thể kiểm chứng.
+- LDAP query success/failure counts by operation type (search, bind, modify).
+- Connection open duration, search response time, timeout rate, and retry count.
+- TLS error, bind error, ACL error, and schema error rates.
+- Replication lag / freshness of an authorized canary entry.
+- Recovery behavior after an endpoint becomes unavailable, based on verifiable server/proxy logs.
 
-Không ghi mật khẩu, DN nhạy cảm hoặc toàn bộ attribute cá nhân vào log. Khi theo dõi kết nối ở nhiều server, bảo đảm metric chỉ hiển thị những endpoint mà ứng dụng thật sự sử dụng; không suy ra URL đã chọn từ thứ tự cấu hình.
+Never log passwords, sensitive DNs, or full personal attributes. When monitoring connections across multiple servers, ensure metrics show only endpoints the application actually used; never infer the chosen URL from configuration order.
 
-## 13. Bài tập thực hành
+## 13. Hands-on Exercise
 
-Một ứng dụng quản lý nhân sự có:
+An HR application has:
 
 ~~~text
 URL 1: ldaps://ldap-hcm.example.org:636
@@ -455,34 +455,34 @@ Bind:  cn=hr-reader,ou=services,dc=company,dc=internal
 Data:  ou=employees,dc=company,dc=internal
 ~~~
 
-Hai server đồng bộ bất đồng bộ và tài khoản `hr-reader` chỉ có quyền đọc.
+The two servers synchronize asynchronously and the `hr-reader` account has read-only permissions.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết `application.yml` khai báo hai URL theo thứ tự HCM trước Hà Nội, cấu hình base DN, tài khoản bind và mật khẩu lấy từ biến môi trường.
-2. Cấu hình timeout kết nối 2.000 ms và timeout đọc 4.000 ms bằng JNDI base environment, giải thích vì sao chúng không phải tổng thời gian chờ của toàn request.
-3. Trình bày cách kiểm tra `uid=mai` với cùng base/filter trên từng endpoint trước khi cho ứng dụng sử dụng chung danh sách URL.
-4. Dừng server HCM **trước khi tạo context mới** trong môi trường thử nghiệm. Nêu kết quả kỳ vọng, bằng chứng cần thu thập và lý do không kết luận chỉ dựa vào phản hồi thành công.
-5. Đang thực hiện `modify` trên HCM thì mạng bị ngắt. Vì sao không nên lập tức thực hiện lại lệnh trên Hà Nội?
-6. Nếu server Hà Nội trả dữ liệu nhóm quyền cũ, bạn cần điều chỉnh điều gì trước khi dùng kết quả cho phân quyền nhạy cảm?
-7. Phân biệt ba lỗi: bind credential sai, TLS certificate B không được JVM tin cậy, và A ngừng phục vụ. Lỗi nào không thể khắc phục bằng filter repository?
+1. Write `application.yml` declaring both URLs in order HCM before Hanoi, configuring base DN, bind account, and password from an environment variable.
+2. Configure a 2,000 ms connection timeout and 4,000 ms read timeout via JNDI base environment, and explain why they are not the total wait time of the entire request.
+3. Describe how to verify `uid=mai` with the same base/filter on each endpoint before letting the application use the shared URL list.
+4. Stop the HCM server **before creating a new context** in a test environment. State the expected result, evidence to collect, and why you cannot conclude solely from a successful response.
+5. While performing a `modify` on HCM, the network drops. Why should you not immediately re-execute the command on Hanoi?
+6. If the Hanoi server returns stale role-group data, what must you adjust before using the result for sensitive authorization?
+7. Distinguish three errors: wrong bind credentials, B's TLS certificate untrusted by the JVM, and A down. Which error cannot be resolved by repository filters?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Sử dụng `spring.ldap.urls` dạng danh sách, `spring.ldap.base`, `username` và `password: ${LDAP_BIND_PASSWORD}`. Trong `base-environment` đặt `com.sun.jndi.ldap.connect.timeout: "2000"` và `com.sun.jndi.ldap.read.timeout: "4000"`.
-- Gọi `ldapsearch` riêng ở HCM và Hà Nội với tài khoản dịch vụ, search base `ou=employees,dc=company,dc=internal`, filter `(uid=mai)`, đối chiếu DN và thuộc tính cần thiết.
-- Khi A không sẵn sàng lúc tạo context, một provider hỗ trợ URL list có thể thử B; phải chứng minh B được kết nối qua log server/proxy và đo thời gian chờ. Nếu context đã kết nối A trước đó, không suy ra hành vi tương tự.
-- Mất phản hồi sau modify không chứng minh A chưa ghi; retry trên B có nguy cơ cập nhật lặp hoặc xung đột replication. Cần đối soát trạng thái và chính sách idempotency.
-- Với quyền nhạy cảm, xác định giới hạn độ trễ replica và truy vấn nguồn có thẩm quyền hoặc cơ chế đảm bảo dữ liệu đủ mới.
-- Credential, TLS và lỗi mạng nằm ở lớp kết nối/xác thực; sửa filter trong repository không xử lý được.
+- Use `spring.ldap.urls` as a list, `spring.ldap.base`, `username`, and `password: ${LDAP_BIND_PASSWORD}`. In `base-environment`, set `com.sun.jndi.ldap.connect.timeout: "2000"` and `com.sun.jndi.ldap.read.timeout: "4000"`.
+- Run `ldapsearch` separately against HCM and Hanoi using the service account, search base `ou=employees,dc=company,dc=internal`, filter `(uid=mai)`, and compare DNs and required attributes.
+- When A is unavailable during context creation, a provider supporting URL lists may try B; you must prove B was connected via server/proxy logs and measure wait time. If a context was already connected to A beforehand, do not assume identical behavior.
+- Losing the response after modify does not prove A did not commit the write; retrying on B risks duplicate updates or replication conflicts. State reconciliation and an idempotency policy are required.
+- For sensitive permissions, define replica lag bounds and query an authoritative source or a mechanism guaranteeing sufficiently fresh data.
+- Credentials, TLS, and network failures sit at the connection/authentication layer; modifying repository filters cannot fix any of them.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Nhiều LDAP URL giúp client có lựa chọn khi thiết lập kết nối**, nhưng không tự bảo đảm failover cho thao tác đang chạy, chia tải, replication hay tính nhất quán. Khi dùng Spring Data LDAP, hãy cấu hình `spring.ldap.urls` cùng base DN và tài khoản bind phù hợp; kiểm tra từng endpoint về TLS, schema, ACL và dữ liệu; đo timeout thực tế và thực hiện thử nghiệm có ngắt kết nối trước cũng như trong một request.
+**Multiple LDAP URLs give the client options when establishing a connection**, but do not automatically guarantee in-flight operation failover, load balancing, replication, or consistency. When using Spring Data LDAP, configure `spring.ldap.urls` along with the appropriate base DN and bind account; inspect each endpoint for TLS, schema, ACLs, and data; measure real timeouts; and run tests with disconnections both before and during a request.
 
-Với thao tác đọc, cân nhắc retry có giới hạn khi lỗi hạ tầng tạm thời. Với thao tác ghi, phải xác định có khả năng **đã ghi thành công nhưng mất phản hồi** trước khi quyết định thử lại. Thành công của một triển khai dự phòng được đo bằng hành vi quan sát được khi có sự cố, không chỉ bằng việc file cấu hình chứa hai URL.
+For reads, consider bounded retries on transient infrastructure failures. For writes, account for the possibility that **the write succeeded while the response was lost** before deciding to retry. The success of a redundant deployment is measured by observed behavior during failures, not merely by having two URLs in a configuration file.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot Reference — Working with LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)

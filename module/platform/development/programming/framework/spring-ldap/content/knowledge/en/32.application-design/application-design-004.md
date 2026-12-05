@@ -1,47 +1,47 @@
-# Không rò rỉ NamingException ra API nghiệp vụ
+# Do Not Leak NamingException to the Business API
 
-## 1. Vấn đề: nghiệp vụ không nên phải hiểu lỗi giao thức LDAP
+## 1. The Problem: Business Logic Should Not Have to Understand LDAP Protocol Errors
 
-Trong **Spring LDAP**, ứng dụng thường đọc người dùng, tìm nhóm, xác thực hoặc cập nhật entry thông qua **LdapTemplate**, **LdapClient** và đôi khi **ODM**. Phía dưới là **ContextSource** và JNDI, nơi có các ngoại lệ thuộc **javax.naming**, bao gồm **javax.naming.NamingException**. Spring LDAP chuyển nhiều lỗi này thành các ngoại lệ runtime trong package **org.springframework.ldap**.
+In **Spring LDAP**, applications typically read users, look up groups, authenticate, or update entries through **LdapTemplate**, **LdapClient**, and sometimes **ODM**. Beneath them sit **ContextSource** and JNDI, which throw exceptions from **javax.naming**, including **javax.naming.NamingException**. Spring LDAP translates many of these errors into runtime exceptions in the **org.springframework.ldap** package.
 
-Ví dụ ứng dụng quản lý nhân sự đọc danh tính từ **ou=people,dc=example,dc=org** rồi quyết định người đó có được tham gia dự án không. Một thiết kế có vấn đề sẽ đưa exception hạ tầng thẳng vào hợp đồng nghiệp vụ:
+For example, an HR application reads an identity from **ou=people,dc=example,dc=org** and decides whether that person can join a project. A flawed design pushes infrastructure exceptions straight into the business contract:
 
 ~~~java
-// KHÔNG NÊN: cổng nghiệp vụ phụ thuộc vào JNDI.
+// NOT RECOMMENDED: business port depends on JNDI.
 public interface EmployeeDirectory {
     Employee find(String login)
             throws javax.naming.NamingException;
 }
 ~~~
 
-Ngay cả khi port không khai báo **throws**, một **domain service** trực tiếp bắt **org.springframework.ldap.CommunicationException** hay **NameNotFoundException** cũng bị ghép chặt vào LDAP.
+Even if the port does not declare **throws**, a **domain service** that directly catches **org.springframework.ldap.CommunicationException** or **NameNotFoundException** is tightly coupled to LDAP.
 
-Hệ quả là: việc đổi schema hoặc API truy cập LDAP có thể kéo theo sửa lớp nghiệp vụ; sự cố mạng có thể bị hiểu nhầm thành không có tài khoản; API vô tình xuất DN, tên máy chủ, principal hay nội dung lỗi thô; kiểm thử nghiệp vụ phải giả lập exception của thư viện; chính sách retry và trả HTTP status trở nên thiếu nhất quán.
+The consequences are: changing schemas or LDAP access APIs can force edits in business classes; network outages can be mistaken for nonexistent accounts; the API can accidentally expose DNs, hostnames, principals, or raw error messages; business tests must mock library-specific exceptions; and retry policies and HTTP status mappings become inconsistent.
 
-**Mục tiêu:** tất cả ngoại lệ JNDI/Spring LDAP được xử lý trong **LDAP adapter**, rồi chuyển thành **kết quả hoặc lỗi do ứng dụng định nghĩa**. Domain service chỉ hiểu các khái niệm như *không tìm thấy*, *directory không khả dụng*, *dữ liệu không hợp lệ* hoặc *lỗi quyền truy cập tích hợp*.
+**Goal:** handle all JNDI/Spring LDAP exceptions inside the **LDAP adapter**, then translate them into **application-defined results or errors**. The domain service only understands concepts such as *not found*, *directory unavailable*, *invalid data*, or *integration access error*.
 
-## 2. Hai NamingException khác nhau
+## 2. Two Different NamingExceptions
 
-| Tầng | Loại lỗi | Ý nghĩa kỹ thuật |
+| Layer | Error Type | Technical Meaning |
 | --- | --- | --- |
-| JNDI thuần | **javax.naming.NamingException** | Checked exception từ một số API như **DirContext** và **Attribute.get()** |
-| Spring LDAP | **org.springframework.ldap.NamingException** và các subclass | Runtime exception được Spring LDAP chuyển đổi từ lỗi JNDI |
-| Application | Ví dụ **DirectoryFailure** | Lỗi trung lập, có mã ổn định, không gắn với implementation của directory |
-| API HTTP | **ProblemDetail** hoặc response lỗi do ứng dụng quy định | Chỉ chứa mã lỗi/thông báo phù hợp với người dùng, không serialize raw exception |
+| Raw JNDI | **javax.naming.NamingException** | Checked exception from APIs such as **DirContext** and **Attribute.get()** |
+| Spring LDAP | **org.springframework.ldap.NamingException** and subclasses | Runtime exception translated by Spring LDAP from JNDI errors |
+| Application | e.g., **DirectoryFailure** | Neutral error with stable codes, decoupled from directory implementation |
+| HTTP API | **ProblemDetail** or application-defined error response | Contains only user-appropriate error codes/messages; never serializes raw exceptions |
 
-Một số nhóm lỗi đáng phân biệt:
+Several error categories worth distinguishing:
 
-- **CommunicationException**: lỗi giao tiếp, có thể là gián đoạn kết nối; cần xác nhận lỗi timeout cụ thể mà server/driver trả.
-- **AuthenticationException**: bind thất bại; nếu principal đang dùng là *tài khoản dịch vụ*, đây là lỗi tích hợp, không có nghĩa người dùng cuối nhập sai mật khẩu.
-- **NameNotFoundException**: một DN hoặc search base không còn tồn tại; cách hiểu phụ thuộc thao tác.
-- **NoPermissionException** và lỗi quyền tương đương: bind principal không có quyền cần thiết đối với thao tác.
-- Lỗi cú pháp DN, vi phạm schema, referral, size limit hoặc dữ liệu attribute không phù hợp: không được tự động xem là *user not found*.
+- **CommunicationException**: communication failure, potentially a dropped connection; verify the specific timeout error returned by the server/driver.
+- **AuthenticationException**: bind failure; if the principal in use is a *service account*, this is an integration error—not an indication that an end user entered the wrong password.
+- **NameNotFoundException**: a DN or search base no longer exists; interpretation depends on the operation.
+- **NoPermissionException** and equivalent permission errors: the bind principal lacks the required permissions for the operation.
+- DN syntax errors, schema violations, referrals, size limits, or mismatched attribute data: must never be automatically treated as *user not found*.
 
-Trong Java 17, package chuẩn của JNDI vẫn là **javax.naming**; không đổi thành **jakarta.naming** chỉ vì dự án chuyển sang Spring Boot 3.
+In Java 17, the standard JNDI package remains **javax.naming**; it does not become **jakarta.naming** simply because a project upgrades to Spring Boot 3.
 
-Spring LDAP cung cấp cơ chế chuyển exception kỹ thuật, nhưng **không thể tự quyết định mọi ngữ nghĩa nghiệp vụ**. Ranh giới cuối cùng phải được thiết kế trong adapter và use case của ứng dụng.
+Spring LDAP provides technical exception translation, but **it cannot decide all business semantics on its own**. The final boundary must be designed in the application's adapter and use cases.
 
-## 3. Vị trí ranh giới lỗi
+## 3. Where the Error Boundary Sits
 
 ~~~mermaid
 flowchart TB
@@ -64,31 +64,31 @@ flowchart TB
     LDAPAPI --> SOURCE --> DIR
 ~~~
 
-Đường đi thành công: **directory entry → mapper của adapter → DirectoryAccount → use case**.
+Happy path: **directory entry → adapter mapper → DirectoryAccount → use case**.
 
-Đường đi lỗi: **JNDI/Spring LDAP exception → translator → DirectoryFailure hoặc kết quả hợp lệ → use case → API response**.
+Error path: **JNDI/Spring LDAP exception → translator → DirectoryFailure or valid result → use case → API response**.
 
-Tầng **domain/application** không import **javax.naming**, **org.springframework.ldap**, **DirContextOperations**, **Attributes**, **Name**, **LdapQuery** hoặc **LdapTemplate**. Tất cả xử lý DN, schema, filter, bind, pooling và TLS nằm trong hạ tầng.
+The **domain/application** layers do not import **javax.naming**, **org.springframework.ldap**, **DirContextOperations**, **Attributes**, **Name**, **LdapQuery**, or **LdapTemplate**. All DN, schema, filter, bind, pooling, and TLS handling stays in infrastructure.
 
-## 4. Thiết kế kết quả và bảng phân loại lỗi
+## 4. Designing Results and the Error Classification Table
 
-**Không tìm thấy** chỉ nên là một kết quả bình thường khi thao tác tìm kiếm đã hoàn tất thành công, chứ không phải tên gọi chung của mọi sự cố LDAP.
+**Not found** should only be a normal outcome when a search completes successfully with no matches, not a catch-all label for every LDAP failure.
 
-| Tình huống | Kết quả ở application port | Lý do |
+| Situation | Outcome at Application Port | Reason |
 | --- | --- | --- |
-| Query thành công, không có entry nào | **Optional.empty()** | Tìm kiếm hợp lệ, không có bản ghi phù hợp |
-| Query thành công, đúng một entry hợp lệ | **Optional.of(account)** | Có dữ liệu để xử lý |
-| Nhiều entry có cùng khóa được kỳ vọng duy nhất | **AMBIGUOUS_RESULT** | Không được tự chọn phần tử đầu |
-| Entry thiếu ID, sai kiểu attribute hoặc vi phạm hợp đồng mapper | **INVALID_DIRECTORY_DATA** | Lỗi schema, dữ liệu hoặc quyền đọc |
-| Mất kết nối, LDAP không sẵn sàng | **UNAVAILABLE** | Sự cố hạ tầng có thể tạm thời |
-| Service account không bind được/không có quyền | **INTEGRATION_ACCESS_DENIED** | Vấn đề credential/ACL của tích hợp |
-| Lỗi directory khác chưa phân loại | **OPERATION_FAILED** | Cần chẩn đoán, không giả làm kết quả rỗng |
+| Query succeeds, zero entries | **Optional.empty()** | Valid search with no matching records |
+| Query succeeds, one valid entry | **Optional.of(account)** | Data available to process |
+| Multiple entries share a key expected to be unique | **AMBIGUOUS_RESULT** | Must not arbitrarily pick the first item |
+| Entry missing ID, wrong attribute type, or violates mapper contract | **INVALID_DIRECTORY_DATA** | Schema, data, or read-permission error |
+| Connection lost, LDAP unavailable | **UNAVAILABLE** | Potentially transient infrastructure outage |
+| Service account cannot bind / lacks permission | **INTEGRATION_ACCESS_DENIED** | Integration credential/ACL issue |
+| Other unclassified directory error | **OPERATION_FAILED** | Needs diagnostics; do not fake an empty result |
 
-Một thao tác **LdapTemplate.search()** trả danh sách rỗng là trường hợp không tìm thấy. Nhưng **NameNotFoundException** từ việc search dưới **ou=people** bị xóa hoặc cấu hình sai có thể là lỗi tích hợp. Không viết quy tắc chung **NameNotFoundException → Optional.empty()** cho mọi thao tác.
+An **LdapTemplate.search()** call returning an empty list is the "not found" case. However, a **NameNotFoundException** from searching under a deleted or misconfigured **ou=people** may be an integration error. Do not write a blanket rule **NameNotFoundException → Optional.empty()** across all operations.
 
-## 5. Hợp đồng ứng dụng không phụ thuộc API LDAP
+## 5. An Application Contract Independent of LDAP APIs
 
-Các ví dụ dưới đây sử dụng Java 17, Spring LDAP, một directory OpenLDAP minh họa và package giả định. Mỗi lớp hoặc interface **public** phải nằm trong file Java riêng đúng tên.
+The examples below use Java 17, Spring LDAP, an illustrative OpenLDAP directory, and hypothetical packages. Each **public** class or interface must reside in its own appropriately named Java file.
 
 ~~~java
 // domain/DirectorySubject.java
@@ -120,7 +120,7 @@ public interface DirectoryAccountReader {
 }
 ~~~
 
-Ứng dụng định nghĩa loại lỗi với **mã ổn định**, không chứa tên lớp exception của Spring LDAP:
+The application defines an error type with **stable codes** and no Spring LDAP exception class names:
 
 ~~~java
 // application/DirectoryFailure.java
@@ -155,11 +155,11 @@ public final class DirectoryFailure extends RuntimeException {
 }
 ~~~
 
-**DirectoryFailure** là một exception của ứng dụng. Biến **cause** tùy chọn giúp chẩn đoán nội bộ; không buộc caller phải import loại nguyên nhân. **Không đưa ex.getCause(), stack trace hoặc thông báo nguyên thủy của server vào phản hồi API**. Nếu hệ thống dùng exception subtype thay enum, vẫn cần bảo đảm các kiểu được định nghĩa độc lập ở application.
+**DirectoryFailure** is an application exception. The optional **cause** helps internal diagnostics without forcing callers to import the underlying exception type. **Never include ex.getCause(), stack traces, or raw server messages in API responses.** If the system uses exception subtypes instead of an enum, ensure those types are still defined independently in the application layer.
 
-## 6. Một translator ở tầng adapter
+## 6. A Translator in the Adapter Layer
 
-Lớp **LdapFailureTranslator** tập trung chuyển các ngoại lệ runtime của Spring LDAP thành lỗi ứng dụng:
+The **LdapFailureTranslator** class centralizes translating Spring LDAP runtime exceptions into application errors:
 
 ~~~java
 // infrastructure/ldap/LdapFailureTranslator.java
@@ -174,30 +174,30 @@ final class LdapFailureTranslator {
                 org.springframework.ldap.CommunicationException) {
             return new DirectoryFailure(
                     Code.UNAVAILABLE,
-                    "Không thể kết nối dịch vụ thư mục", ex);
+                    "Unable to connect to directory service", ex);
         }
 
         if (ex instanceof
                 org.springframework.ldap.AuthenticationException) {
             return new DirectoryFailure(
                     Code.INTEGRATION_ACCESS_DENIED,
-                    "Directory từ chối xác thực của hệ thống", ex);
+                    "Directory rejected system authentication", ex);
         }
 
         return new DirectoryFailure(
                 Code.OPERATION_FAILED,
-                "Directory không thực hiện được yêu cầu", ex);
+                "Directory could not complete the request", ex);
     }
 }
 ~~~
 
-Đây là **mapping tối thiểu có chủ đích**. Khi triển khai thực tế, bổ sung phân loại lỗi thiếu quyền, timeout, LDAP result code, lỗi DN/schema, referral, giới hạn truy vấn và lỗi ghi theo phiên bản Spring LDAP/server đang dùng. Chỉ chuyển sang **UNAVAILABLE** khi có đủ bằng chứng đó là vấn đề khả dụng; nhóm lỗi chưa biết dùng **OPERATION_FAILED** và cần log chẩn đoán.
+This is an **intentionally minimal mapping**. In a real implementation, add classifications for insufficient permissions, timeouts, LDAP result codes, DN/schema errors, referrals, query limits, and write errors tailored to your Spring LDAP and server versions. Only map to **UNAVAILABLE** when there is clear evidence of an availability issue; unclassified errors belong in **OPERATION_FAILED** and should be logged for diagnosis.
 
-Tách translator giúp mọi phương thức tìm kiếm, cập nhật, xóa, duyệt nhóm dùng cùng error contract. Khi đổi **LdapTemplate** thành **LdapClient** hoặc **ODM**, application service không phải sửa cách bắt lỗi.
+Isolating the translator ensures all search, update, delete, and group-lookup methods share the same error contract. When switching from **LdapTemplate** to **LdapClient** or **ODM**, the application service does not need to change how it catches errors.
 
-## 7. Adapter ví dụ với LdapTemplate
+## 7. Example Adapter with LdapTemplate
 
-Giả sử **ContextSource.base = dc=example,dc=org** và nhánh tìm người dùng là **ou=people**. Lớp sau sử dụng **LdapQueryBuilder** để escape filter và **ContextMapper** để chuyển entry thành model ứng dụng:
+Assume **ContextSource.base = dc=example,dc=org** and the user search branch is **ou=people**. The following class uses **LdapQueryBuilder** to escape filters and **ContextMapper** to map entries to the application model:
 
 ~~~java
 // infrastructure/ldap/SpringLdapAccountReader.java
@@ -233,7 +233,7 @@ public final class SpringLdapAccountReader
     public Optional<DirectoryAccount> findByLogin(String login) {
         if (login == null || login.isBlank()) {
             throw new IllegalArgumentException(
-                    "Tên đăng nhập không được rỗng");
+                    "Login must not be blank");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -251,7 +251,7 @@ public final class SpringLdapAccountReader
             if (rows.size() > 1) {
                 throw new DirectoryFailure(
                         Code.AMBIGUOUS_RESULT,
-                        "Directory có nhiều entry cùng định danh");
+                        "Directory has multiple entries with the same identifier");
             }
             return Optional.of(rows.get(0));
         } catch (org.springframework.ldap.NamingException ex) {
@@ -267,7 +267,7 @@ public final class SpringLdapAccountReader
                 || uuid == null || uuid.isBlank()) {
             throw new DirectoryFailure(
                     Code.INVALID_DIRECTORY_DATA,
-                    "Entry thiếu attribute định danh bắt buộc");
+                    "Entry is missing required identifier attributes");
         }
         return new DirectoryAccount(
                 new DirectorySubject("corp-openldap", uuid),
@@ -276,20 +276,20 @@ public final class SpringLdapAccountReader
 }
 ~~~
 
-Điểm mấu chốt của thiết kế:
+Key takeaways from this design:
 
-1. **Không tìm thấy** là kết quả **Optional.empty()**, chỉ phát sinh sau khi search trả danh sách rỗng.
-2. **Mất kết nối** được chuyển qua **LdapFailureTranslator**, không biến thành kết quả rỗng.
-3. **Entry trùng hoặc sai dữ liệu** tạo **DirectoryFailure** thuộc ứng dụng, không cần ném **NamingException**.
-4. **Filter** được tạo bằng query builder thay vì nối chuỗi **"(uid=" + login + ")"**; tránh lỗi ký tự đặc biệt và LDAP injection.
-5. **entryUUID** chỉ là lựa chọn cho schema OpenLDAP được giả định. Active Directory thường dùng **objectGUID** (nhị phân), cần mapper khác; không dùng DN hoặc email làm định danh bền vững.
-6. **Search base** là **ou=people** tương đối với base DN trong ContextSource; tránh thêm **dc=example,dc=org** lần thứ hai.
+1. **Not found** produces **Optional.empty()**, and only after the search returns an empty list.
+2. **Connection loss** goes through **LdapFailureTranslator**, rather than turning into an empty result.
+3. **Duplicate or invalid entries** produce an application **DirectoryFailure** without needing to throw **NamingException**.
+4. **Filters** are built with the query builder instead of concatenating **"(uid=" + login + ")"**, preventing special-character bugs and LDAP injection.
+5. **entryUUID** is specific to the assumed OpenLDAP schema. Active Directory typically uses **objectGUID** (binary), requiring a different mapper; do not use DNs or emails as durable identifiers.
+6. **Search base** is **ou=people** relative to the base DN in ContextSource; avoid appending **dc=example,dc=org** a second time.
 
-Mã ví dụ tập trung vào ranh giới exception, chưa bao gồm cơ chế phân trang, caching, metrics, timeout và cấu hình nhiều nguồn directory. Những phần đó được bổ sung trong adapter/configuration mà không làm thay đổi interface nghiệp vụ.
+The example focuses on the exception boundary and omits pagination, caching, metrics, timeouts, and multi-directory configuration. Those belong in the adapter/configuration without changing the business interface.
 
-## 8. Xử lý NamingException checked khi dùng JNDI trực tiếp
+## 8. Handling Checked NamingException When Using JNDI Directly
 
-Một số thư viện cũ hoặc mapper đặc biệt còn đọc trực tiếp **javax.naming.directory.Attributes**. Ví dụ **Attribute.get()** có thể ném **javax.naming.NamingException**. Hãy bắt ngoại lệ đó trong hạ tầng thay vì khai báo **throws** trên port:
+Some legacy code or specialized mappers still read **javax.naming.directory.Attributes** directly. For example, **Attribute.get()** can throw **javax.naming.NamingException**. Catch it in infrastructure rather than declaring **throws** on the port:
 
 ~~~java
 // infrastructure/ldap/JndiAttributeReader.java
@@ -317,57 +317,57 @@ final class JndiAttributeReader {
             if (!(raw instanceof String value)) {
                 throw new DirectoryFailure(
                         Code.INVALID_DIRECTORY_DATA,
-                        "Kiểu attribute không phù hợp schema");
+                        "Attribute type does not match schema");
             }
             return value;
         } catch (NamingException ex) {
             throw new DirectoryFailure(
                     Code.INVALID_DIRECTORY_DATA,
-                    "Không đọc được attribute của LDAP entry", ex);
+                    "Unable to read LDAP entry attribute", ex);
         }
     }
 }
 ~~~
 
-Trong ví dụ trên, context là **đọc giá trị một attribute từ entry đã có**, nên lỗi được xem là vấn đề đọc dữ liệu. Nếu thao tác là **DirContext.search()**, **bind()** hoặc **modifyAttributes()**, ngoại lệ checked có thể phản ánh mất kết nối, xác thực, permission hoặc schema. Khi đó phải phân loại theo **subtype và ngữ cảnh thao tác**, không gán tất cả **javax.naming.NamingException** vào **INVALID_DIRECTORY_DATA**.
+In the example above, the context is **reading an attribute value from an already-fetched entry**, so an error is treated as a data-reading problem. If the operation is **DirContext.search()**, **bind()**, or **modifyAttributes()**, a checked exception may indicate lost connectivity, authentication failure, missing permissions, or schema errors. Classify it by **subtype and operation context**, rather than mapping every **javax.naming.NamingException** to **INVALID_DIRECTORY_DATA**.
 
-Nguyên tắc chung: **giữ thông tin kỹ thuật để chẩn đoán ở tầng hạ tầng**, nhưng chỉ đưa kết quả và kiểu lỗi trung lập qua port.
+General rule: **keep technical details for diagnostics in the infrastructure layer**, and pass only neutral results and error types across the port.
 
-## 9. Vì sao NameNotFoundException không đồng nghĩa với 404?
+## 9. Why NameNotFoundException Does Not Equal 404
 
-Trên thực tế, tên của exception không đủ để kết luận một **tài khoản nghiệp vụ** không tồn tại.
+In practice, the exception's class name alone is not enough to conclude that a **business account** does not exist.
 
-| Thao tác LDAP | Điều gì xảy ra? | Cách hiểu |
+| LDAP Operation | What Happened? | Interpretation |
 | --- | --- | --- |
-| Search dưới nhánh hợp lệ | Trả 0 entry | **Optional.empty()** |
-| Search với search base sai | Ném lỗi tên không tồn tại | Lỗi cấu hình hoặc cấu trúc directory |
-| Lookup theo DN cụ thể | Entry bị xóa | Có thể biểu diễn “không có entry” nếu hợp đồng lookup cho phép |
-| Modify theo DN vừa được tìm thấy | Entry bị rename/move OU trước lúc ghi | Lỗi xung đột/thay đổi đồng thời, có thể phải tra cứu lại |
-| Principal không có quyền đọc vùng directory | Server che kết quả hoặc từ chối thao tác | Không kết luận tài khoản đã bị xóa |
+| Search under a valid branch | Returns 0 entries | **Optional.empty()** |
+| Search with an invalid search base | Throws name-not-found error | Configuration or directory structure error |
+| Lookup by specific DN | Entry was deleted | May represent "entry absent" if the lookup contract allows it |
+| Modify by a previously found DN | Entry was renamed/moved across OUs before the write | Concurrency/conflict error; may require re-lookup |
+| Principal lacks read access to a directory branch | Server hides results or denies the operation | Do not conclude the account was deleted |
 
-Tránh xử lý như sau trong một helper dùng chung cho mọi thao tác:
+Avoid writing this in a shared helper used across all operations:
 
 ~~~java
-// SAI nếu áp dụng không xét ngữ cảnh:
+// WRONG if applied without considering context:
 catch (org.springframework.ldap.NameNotFoundException ex) {
     return Optional.empty();
 }
 ~~~
 
-Nếu một use case **lookup DN trực tiếp** quy định không tồn tại là kết quả hợp lệ, đặt xử lý exception cụ thể ngay cạnh lời gọi lookup và có kiểm thử. Với **search**, hãy ưu tiên phân biệt kết quả rỗng hợp lệ và lỗi search base/cấu hình.
+If a **direct DN lookup** use case defines nonexistence as a valid result, place that specific exception handling right beside the lookup call and cover it with tests. For **searches**, distinguish valid empty results from search-base or configuration errors.
 
-## 10. Tách lỗi xác thực người dùng khỏi lỗi bind dịch vụ
+## 10. Separating End-User Authentication Errors from Service Bind Errors
 
-Hai tình huống trông giống nhau nhưng có ý nghĩa hoàn toàn khác:
+Two scenarios look similar on the surface yet mean completely different things:
 
-**A. Tài khoản dịch vụ không bind được.** Backend sử dụng **ContextSource** với service account để đọc **uid**, **cn**, nhóm LDAP. Nếu credential hết hạn hoặc ACL thiếu, sự cố thuộc về tích hợp. Không trả HTTP **401 Unauthorized** như thể người dùng cuối đã nhập sai mật khẩu.
+**A. The service account fails to bind.** The backend uses **ContextSource** with a service account to read **uid**, **cn**, and LDAP groups. If credentials expire or ACLs are missing, the failure is an integration outage. Do not return HTTP **401 Unauthorized** as if the end user entered a wrong password.
 
-**B. Người dùng nhập sai mật khẩu.** Ứng dụng dùng một cổng xác thực riêng, có thể được hiện thực bằng bind người dùng hoặc **Spring Security LDAP**. Sai credential là kết quả xác thực thông thường và không nên lộ tài khoản có tồn tại hay không. Nếu server không khả dụng, đó lại là lỗi hạ tầng; không được âm thầm coi là mật khẩu sai.
+**B. The end user enters a wrong password.** The application uses a separate authentication port, implemented via user bind or **Spring Security LDAP**. Invalid credentials are a normal authentication outcome and should not reveal whether the account exists. If the server is unavailable, that is an infrastructure failure; do not silently treat it as a bad password.
 
-Hai hợp đồng nên tách nhau:
+Keep the two contracts separate:
 
 ~~~java
-// Minh họa hai port độc lập, đặt trong các file riêng.
+// Illustrates two independent ports, placed in separate files.
 public interface DirectoryAccountReader {
     Optional<DirectoryAccount> findByLogin(String login);
 }
@@ -377,11 +377,11 @@ public interface DirectoryCredentialVerifier {
 }
 ~~~
 
-Đoạn trên chỉ minh họa chữ ký, giả định các kiểu đã được import. Trong sản phẩm thực, **DirectoryCredentialVerifier** có thể trả kiểu kết quả xác thực giàu thông tin hơn để phân biệt *credential sai* và *directory unavailable*. Không lưu mật khẩu hoặc **userPassword** trong domain model, không log credential, và cần quản lý bộ nhớ chứa password phù hợp.
+This snippet illustrates signatures only, assuming types are imported. In production, **DirectoryCredentialVerifier** may return a richer authentication result type to distinguish *invalid credentials* from *directory unavailable*. Do not store passwords or **userPassword** in domain models, do not log credentials, and manage password memory buffers properly.
 
-## 11. Application service và REST chỉ nhận lỗi ứng dụng
+## 11. Application Services and REST Receive Only Application Errors
 
-Khi adapter hoạt động đúng, use case không cần biết trường LDAP nào bị lỗi. Nó chỉ nhận model hoặc lỗi đã phân loại.
+When the adapter works properly, the use case does not need to know which LDAP field failed. It receives either a model or a classified error.
 
 ~~~java
 // application/AccountNotFound.java
@@ -389,7 +389,7 @@ package com.example.staff.application;
 
 public final class AccountNotFound extends RuntimeException {
     public AccountNotFound() {
-        super("Không tìm thấy tài khoản");
+        super("Account not found");
     }
 }
 ~~~
@@ -416,7 +416,7 @@ public final class GetAccount {
 }
 ~~~
 
-Phần HTTP có thể dùng **ProblemDetail** từ Spring Framework 6 / Spring Boot 3:
+The HTTP layer can use **ProblemDetail** from Spring Framework 6 / Spring Boot 3:
 
 ~~~java
 // api/DirectoryErrorAdvice.java
@@ -436,7 +436,7 @@ public final class DirectoryErrorAdvice {
     @ExceptionHandler(AccountNotFound.class)
     public ResponseEntity<ProblemDetail> notFound(AccountNotFound ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND, "Tài khoản không tồn tại");
+                HttpStatus.NOT_FOUND, "Account does not exist");
         problem.setProperty("code", "ACCOUNT_NOT_FOUND");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
@@ -452,40 +452,40 @@ public final class DirectoryErrorAdvice {
                  OPERATION_FAILED -> HttpStatus.BAD_GATEWAY;
         };
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                status, "Tạm thời không xử lý được dữ liệu thư mục");
+                status, "Temporarily unable to process directory data");
         problem.setProperty("code", ex.code().name());
         return ResponseEntity.status(status).body(problem);
     }
 }
 ~~~
 
-Chọn **502 Bad Gateway** hoặc **503 Service Unavailable** ở đây là **chính sách minh họa**. Tùy loại dịch vụ và quy ước API, một số lỗi tích hợp có thể được ánh xạ thành 500/503. Điểm bất biến là **HTTP 404 chỉ đại diện cho tài nguyên thực sự không tìm thấy theo hợp đồng**, còn lỗi bind/tắt server không bị biến thành 404. Mã **401/403** dùng cho chính sách xác thực/phân quyền của người dùng cuối, không gán máy móc cho lỗi service account.
+Choosing **502 Bad Gateway** or **503 Service Unavailable** here is an **illustrative policy**. Depending on the service type and API conventions, certain integration errors may map to 500 or 503. The invariant is that **HTTP 404 represents only a resource genuinely not found per the contract**, whereas bind errors or server outages are never disguised as 404. Status **401/403** is reserved for end-user authentication/authorization policies, not mechanically applied to service-account failures.
 
-Không gửi **ex.getCause()**, raw server message, DN, filter, bind DN hoặc stack trace trong phản hồi. Dùng **correlation ID** để liên kết thông báo công khai với bản ghi giám sát nội bộ.
+Never return **ex.getCause()**, raw server messages, DNs, filters, bind DNs, or stack traces in responses. Use a **correlation ID** to tie public error messages to internal monitoring records.
 
-## 12. Retry, timeout và thao tác ghi
+## 12. Retries, Timeouts, and Write Operations
 
-Phân loại exception giúp quyết định nên thử lại hay dừng, nhưng **không làm cho mọi thao tác LDAP trở nên idempotent**.
+Exception classification informs whether to retry or abort, but **it does not make every LDAP operation idempotent**.
 
-| Tình huống | Chính sách gợi ý |
+| Situation | Suggested Policy |
 | --- | --- |
-| Search bị lỗi giao tiếp tạm thời | Có thể retry có giới hạn, backoff/jitter và timeout |
-| Search thành công, trả danh sách rỗng | Xử lý theo kết quả vắng mặt; không retry như outage |
-| Credential service account không hợp lệ | Không retry dồn dập; cảnh báo quản trị secret/ACL |
-| Entry thiếu attribute bắt buộc | Kiểm tra schema, dữ liệu, quyền; không retry vô hạn |
-| LDAP write bị timeout | Kết quả có thể đã được ghi; kiểm tra trạng thái trước khi lặp thao tác |
-| Modify theo DN cũ sau rename/move | Có thể tra cứu lại bằng ID bền vững và xử lý conflict |
-| Outage kéo dài | Circuit breaker, giới hạn đồng thời và thông điệp API phù hợp |
+| Search fails with a transient communication error | Bounded retry with backoff/jitter and timeout |
+| Search succeeds with an empty list | Handle as absent result; do not retry like an outage |
+| Invalid service-account credentials | Do not hammer with retries; alert secret/ACL administrators |
+| Entry missing required attribute | Check schema, data, and permissions; do not retry infinitely |
+| LDAP write times out | Write may have succeeded; check state before repeating |
+| Modify on old DN after rename/move | Re-lookup by stable ID and handle conflict |
+| Prolonged outage | Circuit breaker, concurrency limits, and appropriate API messaging |
 
-Ví dụ **LdapTemplate.modifyAttributes()** có thể đã sửa entry nhưng client mất kết nối trước khi nhận phản hồi. Nếu tự động retry thao tác thêm thành viên vào nhóm hoặc ghi nhiều hệ thống, có thể xảy ra tác dụng phụ ngoài dự kiến. Với các thao tác ghi, cần cân nhắc **idempotency**, cơ chế kiểm tra lại và nguồn dữ liệu nào sở hữu trạng thái.
+For example, **LdapTemplate.modifyAttributes()** may have updated the entry before the client lost connection prior to receiving the response. Blindly retrying a group-add or multi-system write can cause unintended side effects. For writes, evaluate **idempotency**, state re-verification, and which data source owns the state.
 
-**@Transactional** của JPA không tự mở transaction chung cho LDAP. Khi một use case vừa ghi SQL vừa sửa directory, application service cần chính sách nhất quán, retry hoặc bù trừ riêng.
+JPA's **@Transactional** does not automatically open a shared transaction with LDAP. When a use case writes to both SQL and the directory, the application service needs an explicit consistency, retry, or compensation policy.
 
-Đối với kết quả LDAP ảnh hưởng đến **quyền truy cập**, một outage không được tự chuyển thành “cho phép truy cập”. Tùy mức nhạy cảm có thể áp dụng chính sách fail-closed và quy định độ tuổi tối đa của cache.
+For LDAP results affecting **access control**, an outage must never turn into "grant access." Depending on sensitivity, apply a fail-closed policy and enforce a maximum cache age.
 
-## 13. ContextSource, TLS, pooling và quan sát lỗi
+## 13. ContextSource, TLS, Pooling, and Error Observability
 
-Tầng hạ tầng nên cấu hình kết nối tập trung, ví dụ trong Spring Boot:
+The infrastructure layer should configure connections centrally—for instance, in Spring Boot:
 
 ~~~yaml
 spring:
@@ -497,29 +497,29 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Hãy xác minh **LDAPS** hoặc **StartTLS** được sử dụng đúng với truststore, chứng chỉ và hostname validation; tuyệt đối không tắt kiểm tra TLS để xử lý tạm lỗi handshake trong production. Cấp account đọc LDAP quyền tối thiểu và quản lý secret bên ngoài source.
+Verify that **LDAPS** or **StartTLS** is configured properly with a truststore, certificate, and hostname validation; never disable TLS verification as a temporary workaround for handshake errors in production. Grant the LDAP read account least privilege and manage secrets outside source code.
 
-Thiết lập **connect/read timeout**, giới hạn quy mô truy vấn, chính sách referral và **pooling** theo server và thư viện. Kết nối có trạng thái bind cần được tái sử dụng đúng nguyên tắc; không chia sẻ bừa bãi kết nối của các principal khác nhau. Nếu ứng dụng có nhiều **ContextSource**, error metric nên có mã directory source (không cần log credential).
+Set **connect/read timeouts**, query size limits, referral policies, and **pooling** appropriate for your server and library. Stateful bind connections must be reused safely; never share connections carelessly across different principals. If the application uses multiple **ContextSource** instances, error metrics should include the directory source ID (without logging credentials).
 
-Nên quan sát tối thiểu:
+At a minimum, observe:
 
-- Số request tra cứu và thời gian phản hồi theo loại thao tác.
-- Tỷ lệ **UNAVAILABLE**, **INTEGRATION_ACCESS_DENIED**, **INVALID_DIRECTORY_DATA** và **OPERATION_FAILED**.
-- Số lần retry, kết quả cuối cùng và cảnh báo khi LDAP chậm hoặc mất kết nối.
-- **Correlation ID**, tên thao tác và source ID đủ để truy vết mà không log thông tin nhạy cảm.
+- Lookup request counts and latency by operation type.
+- Rates of **UNAVAILABLE**, **INTEGRATION_ACCESS_DENIED**, **INVALID_DIRECTORY_DATA**, and **OPERATION_FAILED**.
+- Retry counts, final outcomes, and alerts when LDAP is slow or unreachable.
+- **Correlation ID**, operation name, and source ID sufficient for tracing without logging sensitive data.
 
-Thông báo gốc của LDAP đôi khi chứa DN, filter hoặc thông tin hệ thống. Nếu cần ghi chi tiết để chẩn đoán, áp dụng chính sách bảo vệ log và hạn chế truy cập; response cho client vẫn chỉ dùng thông điệp an toàn.
+Raw LDAP messages sometimes include DNs, filters, or system details. If detailed diagnostics must be logged, enforce log protection and restricted access; client responses must still use only safe messages.
 
-## 14. Chiến lược kiểm thử ranh giới lỗi
+## 14. Strategy for Testing the Error Boundary
 
-**Unit test application service** không cần LDAP server. Port có thể được thay bằng fake chỉ trả giá trị ứng dụng hoặc ném **DirectoryFailure**:
+**Application service unit tests** require no LDAP server. The port can be replaced with a fake that returns application values or throws **DirectoryFailure**:
 
 ~~~java
-// Đặt trong một phương thức @Test của JUnit 5.
+// Place inside a JUnit 5 @Test method.
 DirectoryAccountReader failingDirectory = login -> {
     throw new DirectoryFailure(
             DirectoryFailure.Code.UNAVAILABLE,
-            "Không thể kết nối dịch vụ thư mục");
+            "Unable to connect to directory service");
 };
 GetAccount useCase = new GetAccount(failingDirectory);
 
@@ -530,51 +530,51 @@ org.junit.jupiter.api.Assertions.assertEquals(
         DirectoryFailure.Code.UNAVAILABLE, error.code());
 ~~~
 
-**Unit test translator và adapter** nên bao phủ:
+**Translator and adapter unit tests** should cover:
 
-| Tình huống mô phỏng | Kỳ vọng |
+| Simulated Scenario | Expected Outcome |
 | --- | --- |
-| Search trả danh sách rỗng | **Optional.empty()** |
-| Search trả một entry hợp lệ | **DirectoryAccount** có ID và login |
-| Search trả hai entry trùng login | **AMBIGUOUS_RESULT** |
-| Thiếu **entryUUID** hoặc **uid** | **INVALID_DIRECTORY_DATA** |
+| Search returns empty list | **Optional.empty()** |
+| Search returns one valid entry | **DirectoryAccount** with ID and login |
+| Search returns two entries with duplicate login | **AMBIGUOUS_RESULT** |
+| Missing **entryUUID** or **uid** | **INVALID_DIRECTORY_DATA** |
 | Spring LDAP **CommunicationException** | **UNAVAILABLE** |
-| Spring LDAP **AuthenticationException** từ service account | **INTEGRATION_ACCESS_DENIED** |
-| **NameNotFoundException** do search base sai | Lỗi tích hợp, không phải empty |
-| **javax.naming.NamingException** phát sinh trong JNDI mapper | Chuyển thành lỗi ứng dụng |
-| Login chứa dấu sao, dấu ngoặc, backslash | Filter escape đúng, không lấy sai entry |
+| Spring LDAP **AuthenticationException** from service account | **INTEGRATION_ACCESS_DENIED** |
+| **NameNotFoundException** due to invalid search base | Integration failure, not empty |
+| **javax.naming.NamingException** raised in JNDI mapper | Translated into application error |
+| Login contains asterisks, parentheses, backslashes | Filter properly escaped, no unintended entries matched |
 
-**Integration test** với LDAP server phù hợp schema (OpenLDAP test container hoặc test directory) cần xác nhận: cấu hình base/search base, entry có đủ và thiếu attribute, bind thiếu quyền, TLS/certificate sai, ngắt kết nối/timeout, DN đổi OU, thao tác sửa entry, và error response ở REST boundary. Với Active Directory, cần kiểm thử riêng **objectGUID**, **sAMAccountName** và các thuộc tính/ACL đặc thù.
+**Integration tests** with a schema-compatible LDAP server (an OpenLDAP test container or test directory) should verify: base/search base configuration, entries with complete and missing attributes, insufficient bind permissions, invalid TLS/certificates, disconnects/timeouts, OU moves, update operations, and error responses at the REST boundary. For Active Directory, separately test **objectGUID**, **sAMAccountName**, and AD-specific attributes/ACLs.
 
-Có thể thêm kiểm tra kiến trúc bằng ArchUnit hoặc review import: các package **domain** và **application** tuyệt đối không tham chiếu **javax.naming**, **org.springframework.ldap** hoặc các loại mapper/persistence của hạ tầng.
+You can add architectural checks via ArchUnit or import reviews: the **domain** and **application** packages must never reference **javax.naming**, **org.springframework.ldap**, or infrastructure mapper/persistence classes.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Port có **throws NamingException** | Business code phụ thuộc JNDI | Port chỉ trả model và exception ứng dụng |
-| Domain service bắt **CommunicationException** | Logic hạ tầng lan rộng | Translator trong LDAP adapter |
-| Bắt mọi lỗi rồi trả **Optional.empty()** | Outage bị coi như account không tồn tại | Chỉ empty cho search hoàn tất không có kết quả |
-| Mọi **NameNotFoundException** đều trả 404 | Sai base/DN bị che | Phân loại theo ngữ cảnh thao tác |
-| Lỗi bind service account trả HTTP 401 | Người dùng cuối hiểu nhầm mật khẩu của họ sai | Trả lỗi tích hợp 5xx theo chính sách API |
-| Phản hồi chứa **ex.getMessage()** hoặc cause thô | Lộ thông tin hệ thống | Mã lỗi ổn định, thông điệp an toàn, correlation ID |
-| Retry mọi lỗi và mọi thao tác ghi | Tăng tải, ghi lặp không an toàn | Retry có giới hạn và kiểm tra idempotency |
-| Mapper đọc attribute sai kiểu nhưng bỏ qua | Dữ liệu domain không nhất quán | Trả **INVALID_DIRECTORY_DATA** |
-| Đổi LDAP client phải sửa service nghiệp vụ | Không có ranh giới kiến trúc thực sự | Giữ port/error contract độc lập thư viện |
+| Port declares **throws NamingException** | Business code depends on JNDI | Port returns only application models and exceptions |
+| Domain service catches **CommunicationException** | Infrastructure logic spreads | Keep translator inside the LDAP adapter |
+| Catching all errors and returning **Optional.empty()** | Outages look like nonexistent accounts | Return empty only when a completed search has zero results |
+| Returning 404 for every **NameNotFoundException** | Misconfigured base/DN errors are hidden | Classify by operation context |
+| Returning HTTP 401 on service-account bind errors | End users mistakenly think their password is wrong | Return 5xx integration error per API policy |
+| Returning **ex.getMessage()** or raw cause in responses | Leaks internal system information | Stable error codes, safe messages, correlation ID |
+| Retrying all errors and all writes | Increases load, causes unsafe duplicate writes | Bounded retries and idempotency checks |
+| Mapper ignores wrong attribute type | Inconsistent domain data | Return **INVALID_DIRECTORY_DATA** |
+| Swapping LDAP client forces edits to business services | No real architectural boundary | Keep ports/error contracts library-independent |
 
-## 16. Bài tập ứng dụng
+## 16. Practice Exercise
 
-Một hệ thống có endpoint **GET /employees/{login}**, hiện bắt **Exception** rồi trả HTTP 404 bất kể lỗi gì. Khi LDAP timeout, nhân viên đang tồn tại lại bị hiển thị “đã xóa”; khi thao tác sửa nhóm thất bại, response JSON chứa nguyên thông báo JNDI.
+A system exposes **GET /employees/{login}**, currently catching **Exception** and returning HTTP 404 for any failure. When LDAP times out, active employees appear as "deleted"; when a group update fails, the JSON response exposes the raw JNDI message.
 
-Hãy thực hành:
+Practice tasks:
 
-1. Thiết kế **DirectoryAccountReader** không chứa DN, **NamingException** hoặc class của Spring LDAP.
-2. Phân loại các trường hợp directory unavailable, bind thất bại, thiếu ACL, entry thiếu attribute, search 0 entry và nhiều entry trùng login.
-3. Viết **LdapFailureTranslator** và chỉ rõ lúc nào một **NameNotFoundException** được xem là kết quả vắng mặt hợp lệ.
-4. Xây REST error handler phân biệt **404** với lỗi tích hợp **5xx**, không lộ chi tiết kỹ thuật.
-5. Viết unit test application bằng fake port, test translator và integration test LDAP với timeout, sai chứng chỉ, sai ACL, filter có ký tự đặc biệt.
-6. Giải thích vì sao thao tác ghi LDAP có timeout không nên retry mù khi client chưa biết server đã ghi thành công hay chưa.
+1. Design **DirectoryAccountReader** without DNs, **NamingException**, or Spring LDAP classes.
+2. Classify directory unavailable, bind failure, missing ACL, entry missing attributes, 0-entry search, and duplicate-login entries.
+3. Implement **LdapFailureTranslator** and specify when a **NameNotFoundException** counts as a valid absent result.
+4. Build a REST error handler that separates **404** from **5xx** integration failures without leaking technical details.
+5. Write application unit tests with a fake port, translator tests, and LDAP integration tests for timeouts, bad certificates, bad ACLs, and filters with special characters.
+6. Explain why a timed-out LDAP write should not be blindly retried when the client does not know whether the server committed the change.
 
-Khi tự đánh giá thiết kế, kiểm tra đủ sáu yếu tố: **port độc lập**, **absence khác outage**, **error code rõ ràng**, **mapping nằm trong adapter**, **response an toàn**, **kiểm thử các loại lỗi**.
+When reviewing your design, verify all six criteria: **independent port**, **absence distinct from outage**, **explicit error codes**, **mapping inside adapter**, **safe responses**, and **tests for every error category**.
 
-**Kết luận:** Không rò rỉ **NamingException** ra API nghiệp vụ là giữ mọi chi tiết ngoại lệ JNDI/Spring LDAP trong tầng truy cập directory. Adapter chuyển chúng thành lỗi ứng dụng được phân loại, domain service xử lý theo ý nghĩa nghiệp vụ, còn API trả kết quả nhất quán và an toàn. Thiết kế này tiếp tục có giá trị khi thay schema, ContextSource, **LdapTemplate**, **LdapClient**, ODM hoặc directory server.
+**Conclusion:** not leaking **NamingException** to the business API means keeping all JNDI/Spring LDAP exception details inside the directory access layer. The adapter translates them into classified application errors, the domain service handles business semantics, and the API returns consistent, safe responses. This design remains resilient across changes to schemas, ContextSource, **LdapTemplate**, **LdapClient**, ODM, or the directory server.

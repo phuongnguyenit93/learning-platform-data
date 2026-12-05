@@ -1,58 +1,58 @@
-# Đánh giá chi phí chạy rule bổ sung
+# Evaluating the Cost of Running Additional Rules
 
-Spring Modulith cho phép thêm ArchUnit rule vào `ApplicationModules.verify()` thông qua `VerificationOptions`. Những rule này giúp kiểm tra kiến trúc ở cấp class và package, chẳng hạn domain không phụ thuộc infrastructure hoặc adapter tuân thủ hướng dependency của Hexagonal Architecture. Khi số lượng rule tăng, thời gian kiểm tra cũng có thể tăng. Vì vậy, nhóm cần biết chi phí đến từ đâu, cách đo đúng và cách tối ưu mà vẫn giữ được những ràng buộc kiến trúc quan trọng.
+Spring Modulith allows adding ArchUnit rules to `ApplicationModules.verify()` via `VerificationOptions`. These rules help verify architecture at the class and package levels—for instance, ensuring the domain does not depend on infrastructure or adapters follow the dependency direction of Hexagonal Architecture. As the number of rules grows, verification time may also increase. Teams therefore need to understand where the cost comes from, how to measure it properly, and how to optimize while preserving important architectural constraints.
 
-Chi phí của một lần verification không chỉ là số lượng rule. Kích thước module model, số class được import, độ rộng của predicate, số dependency type cần phân tích và số lần test gọi lại verification đều ảnh hưởng đến thời gian. Một rule đơn giản trên phạm vi hẹp có thể rẻ hơn nhiều rule phức tạp quét toàn bộ codebase.
+The cost of a verification run is not merely the number of rules. Module model size, the number of imported classes, predicate breadth, the number of dependency types to analyze, and how many times tests invoke verification all affect execution time. A simple rule over a narrow scope can be cheaper than multiple complex rules scanning the entire codebase.
 
-## 1. Hiểu những phần việc tạo nên thời gian verification
+## 1. Understand what contributes to verification time
 
-Một bài kiểm tra kiến trúc thường có hai giai đoạn chính:
+An architecture test typically has two main phases:
 
-1. **Tạo module model:** `ApplicationModules.of(ShopApplication.class)` phân tích package và bytecode để xây dựng mô hình các application module, type và quan hệ dependency.
-2. **Chạy verification:** `verify()` kiểm tra quy tắc module của Spring Modulith và các verification bổ sung được cấu hình qua `VerificationOptions`.
+1. **Building the module model:** `ApplicationModules.of(ShopApplication.class)` analyzes packages and bytecode to build the model of application modules, types, and dependency relationships.
+2. **Running verification:** `verify()` checks Spring Modulith's module rules and the additional verifications configured via `VerificationOptions`.
 
-Có thể biểu diễn đơn giản:
+This can be represented simply:
 
 ```text
 ApplicationModules.of(...)
         |
         v
-Import và xây dựng Java type model
+Import and build Java type model
         |
         v
 ApplicationModules.verify(options)
         |
-        +--> Quy tắc module của Spring Modulith
+        +--> Spring Modulith module rules
         |
-        +--> jMolecules verification mặc định (nếu được tích hợp)
+        +--> Default jMolecules verifications (if integrated)
         |
-        +--> ArchRule bổ sung do dự án đăng ký
+        +--> Additional project-registered ArchRules
         |
         v
-Kết quả verification / violations
+Verification results / violations
 ```
 
-Việc phân biệt hai giai đoạn rất quan trọng. Nếu test chậm do import một package gốc quá rộng, thêm hoặc bớt một ArchRule có thể không giải quyết được phần chi phí lớn nhất. Ngược lại, nếu model đã được tạo nhanh nhưng một rule quét nhiều quan hệ type, cần xem lại chính rule đó.
+Distinguishing these two phases is crucial. If the test is slow due to importing an overly broad root package, adding or removing an ArchRule may not address the largest cost. Conversely, if the model is built quickly yet one rule scans many type relationships, that specific rule should be examined.
 
-`ApplicationModules` phân tích cấu trúc code mà không cần khởi động một Spring `ApplicationContext` đầy đủ. Vì vậy, không nên nhầm thời gian của architecture test với thời gian startup của `@SpringBootTest`. Nếu test đang khởi động cả ứng dụng, phần startup đó là chi phí riêng cần được đo tách biệt.
+`ApplicationModules` analyzes code structure without starting a full Spring `ApplicationContext`. Thus, do not confuse architecture test duration with `@SpringBootTest` startup time. If a test starts the entire application, that startup time is a separate cost that must be measured independently.
 
-## 2. Các yếu tố ảnh hưởng đến chi phí
+## 2. Factors affecting cost
 
-| Yếu tố | Vì sao làm tăng thời gian | Dấu hiệu cần quan sát |
+| Factor | Why it increases time | Signs to watch for |
 | --- | --- | --- |
-| Phạm vi package gốc quá rộng | Nhiều class và package được đưa vào type model | Model chứa package không thuộc ứng dụng hoặc thư viện nội bộ không cần kiểm tra |
-| Số lượng class lớn | ArchUnit có nhiều type và dependency relation cần phân tích | Thời gian import model tăng cùng kích thước codebase |
-| Rule có phạm vi rộng | Predicate phải xét nhiều class hoặc nhiều dependency edge | Rule toàn cục chậm hơn rule chỉ chọn package cần kiểm tra |
-| Nhiều rule trùng phạm vi | Cùng một tập type/dependency bị duyệt lặp lại bởi nhiều rule | Thời gian tăng khi thêm rule tương tự dù mỗi rule đơn giản |
-| Điều kiện phức tạp | Kiểm tra hierarchy, annotation, generic hoặc dependency sâu cần thêm phân tích | Rule tự viết chậm hơn rule predicate đơn giản |
-| Verification bị gọi lặp | Mỗi lần gọi có thể chạy lại các kiểm tra trên cùng model | Nhiều test class cùng gọi `verify()` với cùng options |
-| jMolecules integration trên classpath | Các verification mặc định được tích hợp có thể được thêm vào | Thời gian thay đổi sau khi thêm artifact jMolecules vào test classpath |
+| Overly broad root package scope | Many classes and packages are included in the type model | Model contains packages outside the application or internal libraries not needing verification |
+| Large number of classes | ArchUnit has many types and dependency relations to analyze | Model import time grows alongside codebase size |
+| Broadly scoped rules | Predicates must evaluate many classes or dependency edges | Global rules run slower than rules selecting only needed packages |
+| Multiple overlapping rules | The same set of types/dependencies is traversed repeatedly by multiple rules | Time increases when adding similar rules even if each rule is simple |
+| Complex conditions | Checking hierarchies, annotations, generics, or deep dependencies requires extra analysis | Custom rules run slower than simple predicate rules |
+| Repeated verification calls | Each call may re-run checks on the same model | Multiple test classes calling `verify()` with the same options |
+| jMolecules integration on classpath | Default integrated verifications may be added | Timing changes after adding jMolecules artifacts to the test classpath |
 
-Không có công thức thời gian cố định áp dụng cho mọi dự án. Một cách ước lượng hữu ích là xem chi phí tăng theo kích thước tập type được kiểm tra, số quan hệ dependency mà rule phải xét và số lần rule được thực thi. Đây là mô hình tư duy để tìm điểm nghẽn, không phải cam kết độ phức tạp của implementation.
+There is no fixed timing formula applicable to every project. A useful heuristic is viewing cost as scaling with the size of the checked type set, the number of dependency relations rules inspect, and how often rules execute. This is a mental model for finding bottlenecks, not a promise about implementation complexity.
 
-## 3. Phân biệt chi phí tạo model và chi phí chạy rule
+## 3. Separate model creation cost from rule execution cost
 
-Khi đo, hãy ghi nhận riêng thời gian tạo `ApplicationModules` và thời gian chạy `verify(options)`. Ví dụ chẩn đoán đơn giản:
+When measuring, record the time to create `ApplicationModules` separately from the time to run `verify(options)`. Simple diagnostic example:
 
 ```java
 package com.acme.shop;
@@ -82,15 +82,15 @@ class VerificationTimingSample {
 }
 ```
 
-Đây là phép đo thăm dò để xác định giai đoạn nào đáng chú ý. Một lần chạy đơn lẻ không đủ để kết luận vì JVM có warm-up, JIT compilation, filesystem cache và tải nền. Hãy chạy nhiều lần trong cùng điều kiện, bỏ qua các lần warm-up và so sánh median hoặc phân bố thời gian.
+This is an exploratory measurement to identify which phase warrants attention. A single run is insufficient to draw conclusions because the JVM has warm-up, JIT compilation, filesystem caches, and background load. Run multiple iterations under identical conditions, discard warm-up runs, and compare medians or timing distributions.
 
-Nếu `model` chiếm phần lớn thời gian, xem lại package root, classpath và số type được import. Nếu `verification` chiếm phần lớn, xem số lượng rule, phạm vi predicate và số lần `verify()` được gọi.
+If `model` accounts for most of the time, review the root package, classpath, and imported type count. If `verification` dominates, check the number of rules, predicate breadth, and how many times `verify()` is called.
 
-## 4. Đo phần chi phí tăng thêm của một rule
+## 4. Measure the incremental cost of a rule
 
-Để biết một rule mới làm verification chậm thêm bao nhiêu, hãy so sánh cùng một module model với hai bộ options:
+To see how much a new rule slows down verification, compare the same module model with two option sets:
 
-Giả sử `domainMustNotDependOnAdapters` là một `ArchRule` đã được khai báo trước đó:
+Suppose `domainMustNotDependOnAdapters` is an `ArchRule` declared earlier:
 
 ```java
 var baseline = VerificationOptions.defaults();
@@ -99,14 +99,14 @@ var candidate = VerificationOptions.defaults()
         .andAdditionalVerifications(domainMustNotDependOnAdapters);
 ```
 
-`baseline` giữ nguyên các verification bổ sung mặc định. `candidate` giữ các rule mặc định và thêm rule mới. Nhờ đó, phần khác biệt chủ yếu đến từ rule được thêm, thay vì vô tình so sánh hai tập verification khác nhau.
+`baseline` retains the default additional verifications. `candidate` keeps the default rules and adds the new rule. As a result, the difference mainly comes from the added rule rather than accidentally comparing two unrelated verification sets.
 
-Có thể dùng cùng một `ApplicationModules` instance trong phép đo:
+You can reuse the same `ApplicationModules` instance in the measurement:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 
-// Chạy warm-up trước khi ghi số đo.
+// Run warm-up before recording measurements.
 modules.verify(baseline);
 modules.verify(candidate);
 
@@ -121,15 +121,15 @@ long candidateNanos = System.nanoTime() - candidateStarted;
 long addedCostNanos = candidateNanos - baselineNanos;
 ```
 
-Đoạn code minh họa cách tách phần chi phí tương đối. Trong phép đo nghiêm túc, hãy lặp lại nhiều vòng, đổi thứ tự chạy baseline/candidate hoặc dùng các JVM fork riêng để giảm ảnh hưởng của JIT và thứ tự thực thi. Không dùng một kết quả âm hoặc một lần chạy nhanh bất thường để kết luận rule không có chi phí.
+This snippet illustrates isolating relative cost. For rigorous measurement, repeat across multiple rounds, alternate baseline/candidate order, or use separate JVM forks to reduce JIT and execution-order effects. Do not use a negative delta or an unusually fast run to conclude a rule has zero cost.
 
-Nếu muốn đánh giá một rule mới so với các verification cốt lõi hoàn toàn, có thể thử `withoutAdditionalVerifications()` trong một phép đo chẩn đoán. Nhưng baseline này đã loại bỏ các verification bổ sung mặc định, chẳng hạn jMolecules integration nếu có. Không dùng kết quả đó để đại diện cho cấu hình CI thực tế nếu CI vẫn chạy các rule mặc định.
+If you want to evaluate a new rule against strictly core verifications, you can try `withoutAdditionalVerifications()` in a diagnostic measurement. However, that baseline omits default additional verifications such as jMolecules integration if present. Do not treat that result as representative of actual CI configuration if CI still runs the default rules.
 
-## 5. Thu hẹp phạm vi rule trước khi tối ưu điều kiện
+## 5. Narrow rule scope before optimizing conditions
 
-Một rule thường bắt đầu bằng việc chọn tập class chịu sự kiểm tra. Nếu predicate chọn mọi class trong ứng dụng, ArchUnit phải xét một tập lớn hơn mức cần thiết. Hãy xác định package nguồn và package đích cụ thể.
+A rule typically starts by selecting the set of classes subject to verification. If a predicate selects every class in the application, ArchUnit must inspect a larger set than necessary. Specify concrete source and target packages.
 
-Ví dụ, rule rộng:
+For example, a broad rule:
 
 ```java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -141,7 +141,7 @@ ArchRule noDomainToInfrastructure = noClasses()
         .resideInAPackage("..infrastructure..");
 ```
 
-Rule này áp dụng điều kiện cho tất cả class được import. Nếu ý định chỉ là kiểm soát domain của module `order`, hãy giới hạn source package:
+This rule applies the condition to all imported classes. If the intent is only controlling the domain of the `order` module, restrict the source package:
 
 ```java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -157,15 +157,15 @@ ArchRule orderDomainMustNotDependOnInfrastructure = noClasses()
         );
 ```
 
-Rule thứ hai diễn đạt đúng phạm vi cần bảo vệ. Nó tránh áp điều kiện domain của `order` lên những package không liên quan. Tuy nhiên, thu hẹp phạm vi chỉ hợp lệ khi nó phản ánh kiến trúc dự kiến; đừng giới hạn package để che giấu vi phạm ở nơi khác.
+The second rule expresses the exact scope needing protection. It avoids applying `order`'s domain constraint to unrelated packages. Still, narrowing scope is only valid when it reflects the intended architecture; do not restrict packages to hide violations elsewhere.
 
-Với một quy tắc dùng chung cho nhiều module, có thể khai báo pattern theo namespace thống nhất, ví dụ `..domain..` và `..adapter..`. Hãy bảo đảm pattern không vô tình bỏ qua module có cấu trúc package khác biệt.
+For a rule shared across multiple modules, you can declare patterns along a uniform namespace, such as `..domain..` and `..adapter..`. Ensure patterns do not inadvertently skip modules with different package layouts.
 
-## 6. Tránh đăng ký nhiều rule trùng lặp
+## 6. Avoid registering redundant overlapping rules
 
-Một số rule có thể lặp lại cùng một phép kiểm tra dưới tên khác nhau:
+Some rules may repeat the same check under different names:
 
-Giả sử ba `ArchRule` dưới đây đã được định nghĩa riêng theo các chính sách của dự án:
+Suppose the three `ArchRule` instances below were defined separately according to project policies:
 
 ```java
 var options = VerificationOptions.defaults()
@@ -176,7 +176,7 @@ var options = VerificationOptions.defaults()
         );
 ```
 
-Nếu các rule có source scope giống nhau và target scope chồng lấn, cùng một nhóm dependency có thể bị xét nhiều lần. Hãy xem chúng có thể được diễn đạt bằng một rule rõ ràng hơn hay không:
+If rules share the same source scope and have overlapping target scopes, the same group of dependencies may be evaluated multiple times. Check whether they can be expressed with one clearer rule:
 
 ```java
 ArchRule domainMustNotDependOnTechnicalAdapters = noClasses()
@@ -189,11 +189,11 @@ ArchRule domainMustNotDependOnTechnicalAdapters = noClasses()
         );
 ```
 
-Gộp rule chỉ nên thực hiện khi các điều kiện có cùng ý nghĩa kiến trúc và diagnostic vẫn đủ rõ. Nếu ba rule đại diện cho ba quyết định kiến trúc độc lập, giữ chúng riêng có thể giúp thông báo lỗi và ownership dễ hiểu hơn. Mục tiêu là loại bỏ phép kiểm tra dư thừa, không phải tối thiểu hóa số rule bằng mọi giá.
+Merging rules should only be done when the conditions carry the same architectural meaning and diagnostics remain clear enough. If three rules represent three independent architectural decisions, keeping them separate can make error messages and ownership easier to understand. The goal is eliminating redundant checks, not minimizing rule count at all costs.
 
-## 7. Tái sử dụng module model và tập options
+## 7. Reuse the module model and option set
 
-Nếu nhiều test trong cùng architecture test suite tạo lại `ApplicationModules` và chạy cùng bộ rule, chi phí import model có thể bị lặp. Có thể đặt model và options dùng chung ở cấp test class hoặc test fixture:
+If multiple tests in the same architecture test suite rebuild `ApplicationModules` and run the same rule set, model import costs can repeat. You can place the shared model and options at the test class or test fixture level:
 
 ```java
 package com.acme.shop;
@@ -230,42 +230,42 @@ class ArchitectureTests {
 }
 ```
 
-Ví dụ minh họa việc tạo model và options một lần trong cùng test class. Nếu tách thành nhiều test class hoặc test task, hãy kiểm tra xem framework/test runner có thực sự chia sẻ instance hay không; không giả định cache tự động giữa các JVM hoặc classloader. Tái sử dụng một `ApplicationModules` object trong cùng suite giúp tránh tự tạo model nhiều lần, nhưng mỗi lần gọi `verify()` vẫn thực thi các verification đã cấu hình.
+This example illustrates creating the model and options once within the same test class. If split across multiple test classes or test tasks, check whether the framework/test runner actually shares instances; do not assume automatic caching across JVMs or classloaders. Reusing one `ApplicationModules` object within the same suite avoids rebuilding the model multiple times, though each `verify()` call still executes the configured verifications.
 
-Vì vậy, một architecture test tập trung thường dễ quản lý hơn việc gọi `verify()` trong mọi test nghiệp vụ. Các test nghiệp vụ nên tập trung vào hành vi; architecture suite chịu trách nhiệm chạy bộ rule kiến trúc có chủ đích.
+Therefore, a centralized architecture test is usually easier to manage than calling `verify()` in every business test. Business tests should focus on behavior; the architecture suite is responsible for running the intended architectural rule set.
 
-## 8. Chọn đúng `VerificationOptions`
+## 8. Choose the right `VerificationOptions`
 
-Ba cách cấu hình options ảnh hưởng trực tiếp đến số rule được chạy:
+The different ways of configuring options directly affect how many rules run:
 
-| API | Ảnh hưởng | Khi nên dùng |
+| API | Effect | When to use |
 | --- | --- | --- |
-| `defaults()` | Dùng verification bổ sung mặc định; có thể bao gồm jMolecules integration phù hợp trên classpath | Cấu hình chuẩn cho phần lớn architecture test |
-| `andAdditionalVerifications(rules…)` | Giữ các verification bổ sung mặc định và thêm rule mới | Muốn mở rộng coverage |
-| `withAdditionalVerifications(rules…)` | Thay tập verification bổ sung mặc định bằng tập được truyền vào | Chỉ khi chủ ý quản lý toàn bộ tập rule bổ sung |
-| `withoutAdditionalVerifications()` | Tắt verification bổ sung mặc định | Chẩn đoán hoặc cấu hình đặc biệt có lý do rõ ràng |
+| `defaults()` | Uses default additional verifications; may include matching jMolecules integration on the classpath | Standard configuration for most architecture tests |
+| `andAdditionalVerifications(rules…)` | Keeps default additional verifications and adds new rules | When expanding coverage |
+| `withAdditionalVerifications(rules…)` | Replaces default additional verifications with the passed-in set | Only when intentionally managing the entire additional rule set |
+| `withoutAdditionalVerifications()` | Disables default additional verifications | Diagnostics or special configurations with clear justification |
 
-Không nên dùng `withAdditionalVerifications()` chỉ để giảm thời gian nếu điều đó vô tình loại bỏ jMolecules checks mà nhóm vẫn cần. Tương tự, không dùng `withoutAdditionalVerifications()` làm cấu hình CI mặc định chỉ vì nó chạy nhanh hơn. Tối ưu thời gian phải giữ nguyên các ràng buộc kiến trúc mà dự án cam kết.
+Do not use `withAdditionalVerifications()` just to reduce runtime if doing so accidentally drops jMolecules checks the team still needs. Similarly, do not use `withoutAdditionalVerifications()` as the default CI configuration simply because it runs faster. Time optimization must preserve the architectural constraints the project commits to.
 
-## 9. Chú ý verification mặc định từ jMolecules
+## 9. Pay attention to default verifications from jMolecules
 
-Khi các dependency jMolecules tương ứng có mặt trên classpath, Spring Modulith có thể tích hợp các verification mặc định của jMolecules vào `VerificationOptions.defaults()`. Vì vậy, thời gian verification có thể thay đổi sau khi nhóm thêm artifact jMolecules, dù code test không đổi.
+When corresponding jMolecules dependencies are on the classpath, Spring Modulith may integrate jMolecules' default verifications into `VerificationOptions.defaults()`. Consequently, verification time can change after the team adds jMolecules artifacts, even without changing test code.
 
-Hãy kiểm tra:
+Check:
 
-- Dependency nào đưa `jmolecules-archunit` vào test classpath.
-- Các annotation artifact DDD có thực sự được sử dụng không.
-- Nhóm có cần các verification mặc định được tích hợp hay không.
-- Có preset Hexagonal, Layered hoặc Onion nào được đăng ký thêm không.
-- Một rule có đang được chạy cả qua mặc định và qua đăng ký thủ công hay không.
+- Which dependency brings `jmolecules-archunit` onto the test classpath.
+- Whether DDD annotation artifacts are actually being used.
+- Whether the team needs the integrated default verifications.
+- Whether any Hexagonal, Layered, or Onion presets are additionally registered.
+- Whether a rule is running both via defaults and via manual registration.
 
-Không loại bỏ dependency chỉ để giảm thời gian nếu dependency đó đang cung cấp annotation hoặc rule mà dự án cần. Nếu muốn đo riêng ảnh hưởng của jMolecules, hãy tạo phép so sánh có kiểm soát và ghi lại tập options của từng lần chạy.
+Do not remove a dependency solely to reduce runtime if that dependency provides annotations or rules the project needs. If you want to isolate jMolecules' impact, set up a controlled comparison and record the option set for each run.
 
-## 10. Package exclusion có thể giảm chi phí nhưng cũng giảm coverage
+## 10. Package exclusion can lower cost but also reduces coverage
 
-`ApplicationModules.of(applicationClass, ignoredPredicate)` có thể loại một số type khỏi module inspection. Thu hẹp phạm vi import có thể giảm số class mà các rule phải xét. Tuy nhiên, exclusion cũng làm giảm phần kiến trúc được kiểm tra.
+`ApplicationModules.of(applicationClass, ignoredPredicate)` can exclude certain types from module inspection. Narrowing the import scope can reduce the number of classes rules must evaluate. However, exclusions also reduce how much architecture is verified.
 
-Ví dụ:
+Example:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -277,59 +277,59 @@ ApplicationModules modules = ApplicationModules.of(
 );
 ```
 
-Chỉ nên loại trừ code được xác định rõ là ngoài phạm vi kiến trúc, chẳng hạn mã sinh tự động không thuộc module nghiệp vụ. Không loại trừ `database`, `persistence` hoặc một module chậm chỉ vì nó làm verification lâu hơn nếu những package đó chứa dependency mà nhóm cần kiểm soát.
+Only exclude code clearly identified as outside architectural scope, such as auto-generated code not belonging to business modules. Do not exclude `database`, `persistence`, or a slow module just because it lengthens verification if those packages contain dependencies the team needs to govern.
 
-Một exclusion quá rộng có thể làm mất cạnh dependency, khiến rule không còn thấy reference mà nhóm muốn phát hiện. Khi dùng predicate, hãy ghi lý do, phạm vi và chủ sở hữu của vùng bị bỏ qua; duy trì test riêng nếu phần đó vẫn cần kiểm tra theo cách khác.
+An overly broad exclusion can drop dependency edges, preventing rules from seeing references the team wants to detect. When using predicates, document the reason, scope, and owner of the ignored area; maintain separate tests if that area still requires verification by other means.
 
-## 11. Đo trong local và CI
+## 11. Measuring locally and in CI
 
-Một quy trình đo có thể thực hiện theo các bước:
+A measurement workflow can follow these steps:
 
-1. Chạy architecture test hiện tại và ghi lại thời gian tổng.
-2. Tách thời gian tạo `ApplicationModules` khỏi thời gian `verify(options)` nếu cần tìm điểm nghẽn.
-3. Ghi lại số rule, options và dependency jMolecules trên classpath.
-4. Thêm một rule tại một thời điểm rồi đo lại trong cùng điều kiện.
-5. Lặp lại nhiều lần, bỏ qua warm-up và so sánh median thay vì dựa vào một lần chạy.
-6. Ghi nhận cả thời gian và coverage của rule để biết tối ưu có làm mất kiểm tra hay không.
+1. Run the current architecture test and record total duration.
+2. Separate `ApplicationModules` creation time from `verify(options)` time if locating bottlenecks.
+3. Record the number of rules, options, and jMolecules dependencies on the classpath.
+4. Add one rule at a time and re-measure under the same conditions.
+5. Repeat multiple times, discard warm-up runs, and compare medians instead of relying on a single run.
+6. Track both runtime and rule coverage to know whether optimizations sacrifice checks.
 
-Trong local development, có thể chạy riêng architecture test để nhận phản hồi nhanh. Trong CI, vẫn nên chạy toàn bộ bộ verification được nhóm thống nhất trên mỗi thay đổi có ảnh hưởng kiến trúc. Nếu cần phân chia task, hãy bảo đảm mọi rule bắt buộc vẫn được thực thi ở pipeline bảo vệ nhánh.
+In local development, you can run architecture tests standalone for fast feedback. In CI, still run the full agreed verification suite on every change affecting architecture. If tasks must be split, ensure every mandatory rule still executes in branch-protection pipelines.
 
-Không so sánh thời gian giữa hai lần chạy nếu JDK, heap, số worker, trạng thái cache, classpath hoặc máy thực thi khác nhau mà không ghi nhận khác biệt. Build cache có thể giảm thời gian task tổng thể nhưng không có nghĩa bản thân ArchRule đã chạy nhanh hơn.
+Do not compare timings between two runs if JDK, heap, worker count, cache state, classpath, or execution machine differ without noting the differences. Build caching can shorten total task time, but that does not mean the ArchRule itself ran faster.
 
-## 12. Giữ diagnostic rõ khi tối ưu
+## 12. Keep diagnostics clear when optimizing
 
-Một cách tối ưu có thể làm giảm thời gian nhưng khiến kết quả khó xử lý. Ví dụ, gộp nhiều quy tắc vào một predicate khổng lồ có thể khiến violation message khó chỉ ra quyết định kiến trúc nào bị vi phạm.
+An optimization can reduce runtime yet make results harder to act on. For example, combining many rules into one giant predicate can make violation messages unclear about which architectural decision was broken.
 
-Hãy cân bằng ba yếu tố:
+Balance three factors:
 
-- **Thời gian:** rule không quét những package không liên quan và không bị chạy lặp vô ích.
-- **Coverage:** mọi dependency và layer boundary quan trọng vẫn được kiểm tra.
-- **Diagnostic:** khi test thất bại, developer biết module, type và quy tắc nào cần xem lại.
+- **Time:** rules do not scan unrelated packages and do not run redundantly.
+- **Coverage:** all critical dependencies and layer boundaries remain checked.
+- **Diagnostics:** when tests fail, developers know which module, type, and rule to inspect.
 
-Nếu hai rule có cùng phạm vi nhưng đại diện hai chính sách khác nhau, giữ chúng riêng có thể tốt hơn. Nếu nhiều rule thực sự trùng lặp và thông báo lỗi vẫn đủ rõ sau khi gộp, gộp có thể giúp giảm số lần duyệt dependency.
+If two rules share the same scope yet represent two distinct policies, keeping them separate may be better. If multiple rules truly overlap and error messages remain clear after merging, merging can reduce dependency traversal passes.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| Thời gian `verify()` chỉ phụ thuộc số lượng rule | Kích thước module model, số dependency edge, độ rộng predicate và số lần gọi cũng ảnh hưởng |
-| Thêm rule luôn làm tăng thời gian theo cùng một tỷ lệ | Rule có phạm vi và điều kiện khác nhau có chi phí khác nhau |
-| Chạy `ApplicationModules.of()` một lần nghĩa là mọi lần verify đều miễn phí | Tái sử dụng model tránh import lại; mỗi lần `verify()` vẫn chạy các rule |
-| `withAdditionalVerifications()` là cách tăng tốc an toàn | Nó thay tập verification bổ sung mặc định; có thể vô tình bỏ coverage |
-| `withoutAdditionalVerifications()` tắt mọi module verification | Nó chỉ tắt verification bổ sung; quy tắc module cốt lõi vẫn chạy |
-| Exclude package chậm luôn là tối ưu tốt | Exclusion có thể che giấu dependency và làm giảm coverage |
-| Một lần đo bằng `System.nanoTime()` đủ để so sánh | Cần warm-up, nhiều lần chạy và điều kiện nhất quán |
-| Nên gọi `verify()` trong mọi test nghiệp vụ | Một architecture suite tập trung thường tránh chạy lặp cùng bộ rule |
+| `verify()` duration depends only on rule count | Module model size, dependency edge count, predicate breadth, and invocation count also matter |
+| Adding rules always increases runtime at the same rate | Rules with different scopes and conditions have different costs |
+| Calling `ApplicationModules.of()` once makes all verifications free | Reusing the model avoids re-importing; each `verify()` call still runs the rules |
+| `withAdditionalVerifications()` is a safe way to speed up | It replaces the default additional verification set and may accidentally drop coverage |
+| `withoutAdditionalVerifications()` disables all module verification | It only disables additional verifications; core module rules still run |
+| Excluding slow packages is always a good optimization | Exclusions can hide dependencies and reduce coverage |
+| A single `System.nanoTime()` measurement suffices for comparison | Warm-up, multiple runs, and consistent conditions are needed |
+| `verify()` should be called in every business test | A focused architecture suite avoids repeatedly running the same rule set |
 
-## 14. Ghi nhớ
+## 14. Summary
 
-Chi phí chạy rule bổ sung trong Spring Modulith đến từ việc tạo module model, số type và dependency relation được phân tích, độ rộng/độ phức tạp của ArchRule và số lần verification được gọi. Hãy đo riêng thời gian `ApplicationModules.of()` và `verify(options)` để xác định đúng điểm nghẽn.
+The cost of running additional rules in Spring Modulith comes from building the module model, the number of analyzed types and dependency relations, the breadth/complexity of ArchRules, and how often verification is invoked. Measure `ApplicationModules.of()` and `verify(options)` separately to pinpoint bottlenecks accurately.
 
-Để tối ưu, thu hẹp predicate theo package cần bảo vệ, loại rule trùng lặp khi chúng thực sự kiểm tra cùng một chính sách, tái sử dụng module model trong cùng architecture test suite và tránh gọi `verify()` lặp lại ở nhiều test nghiệp vụ. So sánh `VerificationOptions.defaults()` với options được mở rộng bằng `andAdditionalVerifications()` để ước lượng phần chi phí tăng thêm. Chỉ dùng `withAdditionalVerifications()` hoặc `withoutAdditionalVerifications()` khi chủ ý thay đổi tập rule bổ sung và đã đánh giá coverage.
+To optimize, narrow predicates to packages needing protection, eliminate redundant rules when they genuinely test the same policy, reuse the module model within the same architecture test suite, and avoid calling `verify()` repeatedly across business tests. Compare `VerificationOptions.defaults()` against options extended with `andAdditionalVerifications()` to estimate incremental cost. Only use `withAdditionalVerifications()` or `withoutAdditionalVerifications()` when intentionally modifying the additional rule set and after evaluating coverage.
 
-Cuối cùng, không đánh đổi ranh giới kiến trúc lấy vài giây build. Một rule chậm nhưng bảo vệ dependency quan trọng có thể đáng giữ; điều cần loại bỏ là phép kiểm tra dư thừa, phạm vi quá rộng hoặc việc chạy lặp không cần thiết. Đưa bộ rule đã chọn vào CI và theo dõi cả thời gian lẫn coverage qua các lần thay đổi.
+Finally, do not trade architectural boundaries for a few seconds of build time. A slow rule protecting a critical dependency may be worth keeping; what needs removal is redundant checking, overly broad scope, or unnecessary repeated execution. Put the chosen rule set into CI and monitor both runtime and coverage across changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith API — `VerificationOptions`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html)

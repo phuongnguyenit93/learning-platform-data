@@ -1,76 +1,76 @@
-# Khai báo ConfigMap, Secret, volume và volumeMount
+# Declaring ConfigMap, Secret, volume, and volumeMount
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Manifest triển khai** của **SPRING_CLOUD_KUBERNETES**, bài học này nối cấu hình Kubernetes với những tệp mà ứng dụng Spring thực sự đọc. Bạn sẽ khai báo nguồn dữ liệu, chọn khóa cần cấp cho Pod, đặt đường dẫn trong container và cấu hình Spring để nạp đúng định dạng.
+In the **Deployment Manifests** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson connects Kubernetes configuration to the actual files read by a Spring application. You will declare data sources, select keys to provide to a Pod, specify container paths, and configure Spring to load the right format.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết ConfigMap và Secret đúng cấu trúc, đúng namespace.
-- Phân biệt tên tài nguyên, tên volume, tên khóa và đường dẫn mount.
-- Khai báo `volumes` ở cấp Pod và `volumeMounts` ở cấp container.
-- Chọn quyền tệp phù hợp tiến trình không chạy root.
-- Nạp YAML và Secret vào Spring Boot, kiểm tra tham chiếu mà không in thông tin nhạy cảm.
-- Hiểu giới hạn cập nhật dữ liệu và khi nào cần Spring Cloud Kubernetes hoặc Configuration Watcher.
+- Write ConfigMaps and Secrets with the proper structure and namespace.
+- Distinguish resource name, volume name, key name, and mount path.
+- Declare `volumes` at the Pod level and `volumeMounts` at the container level.
+- Choose file permissions suitable for non-root processes.
+- Load YAML and Secrets into Spring Boot and verify references without printing sensitive data.
+- Understand data update limits and when Spring Cloud Kubernetes or Configuration Watcher is needed.
 
-Các manifest dùng namespace lab `manifest-lab` và ứng dụng `catalog-service`. Token `lab-only-token` là dữ liệu giả, không có quyền truy cập hệ thống nào. Mọi đường dẫn tệp trong hướng dẫn thực hành là ví dụ để người học tạo trong môi trường lab.
+The manifests use the lab namespace `manifest-lab` and the `catalog-service` application. The token `lab-only-token` is dummy data with no access to any real system. All file paths in the lab instructions are examples for learners to create in the lab environment.
 
-## 1. Bốn thành phần và ba lần ánh xạ
+## 1. Four components and three mappings
 
-ConfigMap/Secret là tài nguyên chứa dữ liệu. Volume mô tả nguồn dữ liệu cấp cho Pod. VolumeMount mô tả nơi một container nhìn thấy volume đó.
+A ConfigMap/Secret is the resource holding data. A Volume describes the data source provided to a Pod. A VolumeMount describes where a container sees that volume.
 
 ```text
-ConfigMap hoặc Secret
-  metadata.name + khóa dữ liệu
+ConfigMap or Secret
+  metadata.name + data key
             |
             | volumes[].configMap.name / volumes[].secret.secretName
             v
-Volume trong Pod
+Volume in Pod
   volumes[].name + items[].key → items[].path
             |
-            | volumeMounts[].name khớp volumes[].name
+            | volumeMounts[].name matches volumes[].name
             v
-Đường dẫn trong container
+Path in container
   volumeMounts[].mountPath + items[].path
             |
-            | ứng dụng phải được cấu hình đọc đường dẫn này
+            | application must be configured to read this path
             v
-Thuộc tính của ứng dụng Spring
+Spring application properties
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Tài nguyên:   catalog-partner-v1
-Khóa:         partner.api-token
-Tên volume:   partner-secret
-Đường mount:  /etc/catalog/secrets
-Đường tương đối của khóa: partner.api-token
+Resource:     catalog-partner-v1
+Key:          partner.api-token
+Volume name:  partner-secret
+Mount path:   /etc/catalog/secrets
+Relative path of key: partner.api-token
 
-Tệp container thấy:
+File seen by container:
   /etc/catalog/secrets/partner.api-token
 ```
 
-Các tên ở trên phục vụ những vai trò khác nhau. Tên volume không phải bắt buộc trùng tên Secret. Tên tệp cũng có thể khác tên khóa nếu bạn đổi `items[].path`.
+The names above serve different roles. The volume name does not have to match the Secret name. The filename can also differ from the key name if you change `items[].path`.
 
-| Trường | Thuộc phạm vi nào? | Tham chiếu tới đâu? |
+| Field | Which scope does it belong to? | Where does it reference? |
 | --- | --- | --- |
-| `metadata.name` của ConfigMap/Secret | Namespace | Danh tính tài nguyên Kubernetes |
-| `volumes[].name` | Một Pod | Tên nội bộ để container chọn volume |
-| `configMap.name` | Nguồn của volume | ConfigMap trong namespace của Pod |
-| `secret.secretName` | Nguồn của volume | Secret trong namespace của Pod |
-| `items[].key` | Dữ liệu của nguồn | Một khóa đã tồn tại |
-| `items[].path` | Bên trong volume | Tên tệp hoặc đường dẫn tương đối |
-| `volumeMounts[].name` | Một container | Volume đã khai báo trong Pod |
-| `mountPath` | Filesystem của container | Đường dẫn mount tuyệt đối |
+| `metadata.name` of ConfigMap/Secret | Namespace | Kubernetes resource identity |
+| `volumes[].name` | One Pod | Internal name for containers to select the volume |
+| `configMap.name` | Volume source | ConfigMap in the Pod's namespace |
+| `secret.secretName` | Volume source | Secret in the Pod's namespace |
+| `items[].key` | Source data | An existing key |
+| `items[].path` | Inside the volume | Filename or relative path |
+| `volumeMounts[].name` | One container | Volume declared in the Pod |
+| `mountPath` | Container filesystem | Absolute mount path |
 
-Đọc manifest theo chuỗi tham chiếu này sẽ dễ tìm lỗi hơn việc chỉ nhìn tên ứng dụng.
+Reading manifests along this reference chain makes troubleshooting easier than looking only at the application name.
 
-## 2. Khai báo ConfigMap: dữ liệu không nhạy cảm
+## 2. Declaring a ConfigMap: non-sensitive data
 
-### 2.1. Một tệp cấu hình YAML là một giá trị chuỗi
+### 2.1. A YAML configuration file is a string value
 
-Lưu ví dụ thành `catalog-config.yml`:
+Save the example as `catalog-config.yml`:
 
 ```yaml
 apiVersion: v1
@@ -87,20 +87,20 @@ data:
   release-label: "catalog-v1"
 ```
 
-Có hai khóa Kubernetes:
+There are two Kubernetes keys:
 
-- `application.yml`: giá trị là toàn bộ một tài liệu YAML.
-- `release-label`: giá trị là một chuỗi ngắn.
+- `application.yml`: the value is an entire YAML document.
+- `release-label`: the value is a short string.
 
-`partner`, `base-url` và `timeout` nằm bên trong chuỗi của `application.yml`, không phải ba khóa riêng trong `ConfigMap.data`.
+`partner`, `base-url`, and `timeout` live inside the `application.yml` string, not as three separate keys in `ConfigMap.data`.
 
-Điều này ảnh hưởng trực tiếp đến `items`. Nếu viết `key: partner.timeout`, kubelet sẽ tìm một khóa có tên đó ở ngoài cùng và không tìm thấy trong ví dụ này.
+This directly affects `items`. If you write `key: partner.timeout`, kubelet will look for a top-level key with that name and will not find it in this example.
 
-Miền `example` là địa chỉ minh họa. Trước khi thực hành lời gọi đối tác, thay bằng endpoint thử nghiệm do bạn kiểm soát.
+The `example` domain is an illustrative address. Before practicing partner calls, replace it with a test endpoint under your control.
 
-### 2.2. Cấu trúc dữ liệu cần chú ý
+### 2.2. Data structure details to watch
 
-`data` dành cho giá trị chuỗi. Nếu muốn một khóa phẳng chứa boolean hoặc số, hãy biểu diễn giá trị thành chuỗi:
+`data` is meant for string values. If you want a flat key holding a boolean or number, represent the value as a string:
 
 ```yaml
 data:
@@ -108,17 +108,17 @@ data:
   retry-count: "3"
 ```
 
-`binaryData` dành cho dữ liệu nhị phân được biểu diễn Base64. Không khai báo cùng một khóa trong cả `data` và `binaryData`. ConfigMap không phải kho lưu cấu hình dung lượng lớn; dữ liệu của một ConfigMap bị giới hạn ở mức 1 MiB. Xem [khái niệm ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+`binaryData` is for binary data represented in Base64. Do not declare the same key in both `data` and `binaryData`. A ConfigMap is not a large configuration store; a ConfigMap's data is limited to 1 MiB. See [ConfigMap concept](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Một YAML Kubernetes hợp lệ không đảm bảo chuỗi YAML bên trong cũng hợp lệ với Spring. API server có thể chấp nhận `application.yml` như văn bản dù bên trong sai indentation hoặc sai tên thuộc tính ứng dụng.
+Valid Kubernetes YAML does not guarantee the embedded YAML string is valid for Spring. The API server may accept `application.yml` as plain text even if it has bad indentation or wrong application property names inside.
 
-Không đặt token, mật khẩu hoặc private key vào ConfigMap. Tên khóa mang chữ `secret` không làm dữ liệu trở thành bí mật.
+Do not put tokens, passwords, or private keys in a ConfigMap. Having the word `secret` in a key name does not make the data confidential.
 
-## 3. Khai báo Secret: phân biệt data và stringData
+## 3. Declaring a Secret: distinguishing data and stringData
 
-### 3.1. Manifest lab với stringData
+### 3.1. Lab manifest with stringData
 
-Lưu thành `catalog-secret-lab.yml`:
+Save as `catalog-secret-lab.yml`:
 
 ```yaml
 apiVersion: v1
@@ -132,13 +132,13 @@ stringData:
   partner.api-token: "lab-only-token"
 ```
 
-`type: Opaque` phù hợp một cặp khóa/giá trị tùy ứng dụng. `stringData` giúp nhập chuỗi mà không tự encode trước. API server chuyển dữ liệu này sang dạng lưu trữ của Secret.
+`type: Opaque` suits arbitrary application key/value pairs. `stringData` lets you enter strings without pre-encoding them. The API server converts this data into the Secret's storage format.
 
-Giá trị trong ví dụ chỉ dùng cho lab. Đối với Secret thật, hệ thống quản lý bí mật hoặc pipeline được cấp quyền nên cung cấp dữ liệu; không commit manifest chứa giá trị rõ vào Git.
+The value in the example is for lab use only. For real Secrets, an authorized secrets management system or pipeline should supply the data; do not commit manifests containing plaintext secrets into Git.
 
-### 3.2. Biểu diễn cùng dữ liệu bằng data
+### 3.2. Representing the same data with data
 
-Một cách khai báo thay thế cho cùng token giả:
+An alternative declaration for the same dummy token:
 
 ```yaml
 apiVersion: v1
@@ -152,30 +152,30 @@ data:
   partner.api-token: bGFiLW9ubHktdG9rZW4=
 ```
 
-Chỉ chọn một cách tạo tài nguyên này. Không áp dụng cả hai bản như hai tài nguyên độc lập.
+Choose only one way to create this resource. Do not apply both versions as two independent resources.
 
-Base64 ở trên biểu diễn chuỗi `lab-only-token`; nó không phải cơ chế mã hóa bảo mật. Khi mount Secret, tệp chứa dữ liệu đã giải mã Base64, không chứa chuỗi Base64 trong manifest.
+The Base64 above represents the string `lab-only-token`; it is not a security encryption mechanism. When the Secret is mounted, the file contains the Base64-decoded data, not the Base64 string from the manifest.
 
-Nếu cùng khóa xuất hiện trong `data` và `stringData`, `stringData` được ưu tiên. Tránh khai báo trùng để người đọc không phải đoán giá trị cuối cùng. Tài liệu cũng lưu ý `stringData` không hoạt động tốt với server-side apply. Xem [cấu trúc và ràng buộc Secret](https://kubernetes.io/docs/concepts/configuration/secret/#constraints-on-secret-names-and-data).
+If the same key appears in both `data` and `stringData`, `stringData` takes precedence. Avoid duplicate declarations so readers do not have to guess the final value. Documentation also notes that `stringData` does not work well with server-side apply. See [Secret structure and constraints](https://kubernetes.io/docs/concepts/configuration/secret/#constraints-on-secret-names-and-data).
 
-### 3.3. Cấp Secret thật từ tệp
+### 3.3. Provisioning a real Secret from a file
 
-Một phương án ngoài manifest rõ:
+An alternative outside plaintext manifests:
 
 ```bash
 kubectl -n manifest-lab create secret generic catalog-partner-v1 \
   --from-file=partner.api-token=/secure/runtime/partner-token
 ```
 
-`/secure/runtime/partner-token` là tệp do cơ chế quản lý bí mật cấp, nằm ngoài repository và build context. Nội dung phải đúng định dạng token, không có dòng xuống hàng ngoài ý muốn.
+`/secure/runtime/partner-token` is a file supplied by a secrets management mechanism, outside the repository and build context. Its content must match the token format, without unintended trailing newlines.
 
-Lệnh này là phương án thay thế bước tạo Secret lab và yêu cầu tên tài nguyên chưa tồn tại. Không thực hiện nó sau khi đã tạo `catalog-partner-v1` bằng manifest rồi mong giá trị tự được thay thế.
+This command is an alternative to creating the lab Secret and requires the resource name not to exist yet. Do not run it after already creating `catalog-partner-v1` via a manifest and expect the value to be replaced automatically.
 
-Không đưa token thật vào `--from-literal=...` trên terminal hoặc pipeline ghi lại câu lệnh. Cũng không xuất Secret thành YAML để chuyển qua log. Quyền truy cập kho lưu trữ, API, bản sao lưu và máy chạy pipeline vẫn cần được bảo vệ.
+Do not pass real tokens into `--from-literal=...` on a terminal or in a pipeline that logs commands. Nor should you export Secrets as YAML to pass through logs. Repository access, APIs, backups, and pipeline runners still need to be protected.
 
-## 4. Đặt volumes và volumeMounts đúng cấp
+## 4. Placing volumes and volumeMounts at the right level
 
-Với Deployment, nội dung Pod nằm dưới `spec.template`:
+In a Deployment, the Pod content sits under `spec.template`:
 
 ```yaml
 spec:
@@ -194,29 +194,29 @@ spec:
             name: catalog-config-v1
 ```
 
-Đây là đoạn giải thích cấu trúc, chưa phải manifest hoàn chỉnh để áp dụng.
+This is a structural snippet, not a complete manifest ready to apply.
 
-Các đường dẫn schema cần nhớ:
+Schema paths to remember:
 
 ```text
 Deployment:
   spec.template.spec.volumes
   spec.template.spec.containers[].volumeMounts
 
-Pod trực tiếp:
+Direct Pod:
   spec.volumes
   spec.containers[].volumeMounts
 ```
 
-Đặt `volumes` bên trong container là sai cấp. Đặt `volumeMounts` cạnh `containers` cũng sai cấp.
+Putting `volumes` inside a container is the wrong level. Putting `volumeMounts` alongside `containers` is also the wrong level.
 
-Volume được khai báo cho Pod nhưng chỉ container có mount tương ứng mới nhìn thấy ở đường dẫn đó. Nếu thêm sidecar chỉ để gửi log, không mount Secret cho sidecar khi nó không cần dùng.
+Volumes are declared for the Pod, but only containers with a matching mount see them at that path. If you add a sidecar solely for shipping logs, do not mount the Secret into the sidecar when it does not need it.
 
-Không khai báo lặp hai khóa `volumeMounts` trong cùng một container để “thêm mount”. Tất cả mount phải là các phần tử trong một danh sách; parser hoặc API có thể từ chối hay làm mất dữ liệu khi có khóa YAML trùng.
+Do not declare two `volumeMounts` keys inside the same container to “add another mount”. All mounts must be elements in a single list; parsers or the API may reject or lose data when duplicate YAML keys exist.
 
-## 5. items: chọn khóa và đặt tên tệp
+## 5. items: selecting keys and naming files
 
-### 5.1. Chỉ đưa khóa cần dùng vào volume
+### 5.1. Expose only needed keys in a volume
 
 ```yaml
 volumes:
@@ -228,11 +228,11 @@ volumes:
           path: application.yml
 ```
 
-ConfigMap có hai khóa nhưng volume chỉ nhận `application.yml`. `release-label` không xuất hiện thành tệp trong volume này.
+The ConfigMap has two keys, but the volume receives only `application.yml`. `release-label` does not appear as a file in this volume.
 
-Nếu bỏ `items`, các khóa của nguồn được đưa thành các tệp tương ứng. Dùng `items` để thể hiện rõ tập dữ liệu mà container được cấp. Xem [dùng ConfigMap dưới dạng tệp](https://kubernetes.io/docs/concepts/configuration/configmap/#using-configmaps-as-files-from-a-pod).
+If you omit `items`, the source's keys are projected as corresponding files. Use `items` to explicitly express the dataset granted to the container. See [Using ConfigMaps as files from a Pod](https://kubernetes.io/docs/concepts/configuration/configmap/#using-configmaps-as-files-from-a-pod).
 
-### 5.2. Đổi path mà không đổi key
+### 5.2. Changing path without changing key
 
 ```yaml
 volumes:
@@ -244,25 +244,25 @@ volumes:
           path: runtime/settings.yml
 ```
 
-Nếu mount tại `/etc/catalog`, tệp sẽ ở:
+If mounted at `/etc/catalog`, the file will be at:
 
 ```text
 /etc/catalog/runtime/settings.yml
 ```
 
-`path` là đường dẫn tương đối bên trong volume. Không dùng đường dẫn tuyệt đối hoặc thành phần `..` để đi ra ngoài volume.
+`path` is a relative path inside the volume. Do not use absolute paths or `..` segments to escape the volume.
 
-Chỉ đổi `path` không làm Spring tự tìm ra vị trí mới. Phải cập nhật đường dẫn import hoặc cấu hình đọc tệp của ứng dụng cùng lúc.
+Changing `path` alone does not make Spring discover the new location automatically. You must update the import path or the application's file-reading configuration at the same time.
 
-### 5.3. Nguồn và khóa bắt buộc
+### 5.3. Required sources and keys
 
-Khi không bật tùy chọn bỏ qua:
+When the optional flag is not enabled:
 
-- ConfigMap/Secret được tham chiếu phải tồn tại trong namespace của Pod.
-- Những khóa được liệt kê trong `items` phải tồn tại.
-- Nếu chuẩn bị volume thất bại, container có thể chưa chạy nên chưa có log Spring để xem.
+- The referenced ConfigMap/Secret must exist in the Pod's namespace.
+- The keys listed in `items` must exist.
+- If volume preparation fails, the container may not start at all, so there will be no Spring logs to inspect.
 
-Có thể dùng `optional: true` ở nguồn khi dữ liệu thật sự tùy chọn. Ví dụ một ConfigMap bổ sung:
+You can use `optional: true` on the source when data is genuinely optional. Example of an extra ConfigMap:
 
 ```yaml
 volumes:
@@ -272,24 +272,24 @@ volumes:
       optional: true
 ```
 
-Đây là ví dụ riêng, không cần thêm vào manifest chính.
+This is a separate example and does not need to be added to the main manifest.
 
-`optional` chỉ điều chỉnh hành vi Kubernetes khi cấp dữ liệu. Nếu Spring vẫn import một tệp bắt buộc không tồn tại, Spring vẫn có thể thất bại. Ngược lại, `optional:` trong Spring Config Data không tạo một ConfigMap còn thiếu cho Kubernetes.
+`optional` only adjusts Kubernetes behavior when provisioning data. If Spring still imports a required file that does not exist, Spring can still fail. Conversely, `optional:` in Spring Config Data does not create a missing ConfigMap for Kubernetes.
 
-## 6. Manifest Deployment hoàn chỉnh
+## 6. Complete Deployment manifest
 
-### 6.1. Điều kiện của image ứng dụng
+### 6.1. Application image prerequisites
 
-Ví dụ giả định image của bạn:
+The example assumes your image:
 
-- Chạy được với UID/GID `10001` trên Linux.
-- Có ứng dụng Spring Boot hỗ trợ Config Data và `configtree:`, có từ Spring Boot 2.4.
-- Có Web starter và Actuator, lắng nghe cổng `8080`.
-- Dùng các thuộc tính `partner.base-url`, `partner.timeout` và `partner.api-token`.
-- Kiểm tra giá trị token bắt buộc khi khởi động, không log token.
-- Không bật các tích hợp Kubernetes API trong lab volume tối thiểu này.
+- Runs with UID/GID `10001` on Linux.
+- Contains a Spring Boot application supporting Config Data and `configtree:`, available since Spring Boot 2.4.
+- Includes Web starter and Actuator, listening on port `8080`.
+- Uses the properties `partner.base-url`, `partner.timeout`, and `partner.api-token`.
+- Validates the required token value at startup without logging the token.
+- Does not enable Kubernetes API integrations in this minimal volume lab.
 
-Cấu hình Actuator an toàn có thể được đóng gói trong ứng dụng:
+Safe Actuator configuration can be packaged inside the application:
 
 ```yaml
 spring:
@@ -308,11 +308,11 @@ management:
       show-details: never
 ```
 
-Không có token mặc định trong JAR. URL và timeout được nhận từ ConfigMap bên ngoài.
+No default token is packaged inside the JAR. The URL and timeout are received from the external ConfigMap.
 
-### 6.2. Tạo namespace riêng
+### 6.2. Creating a dedicated namespace
 
-Lưu thành `namespace.yml`:
+Save as `namespace.yml`:
 
 ```yaml
 apiVersion: v1
@@ -321,11 +321,11 @@ metadata:
   name: manifest-lab
 ```
 
-ConfigMap, Secret, ServiceAccount và Deployment bên dưới phải thuộc cùng namespace. Nguồn volume không có trường để trỏ sang một Secret ở namespace khác.
+The ConfigMap, Secret, ServiceAccount, and Deployment below must belong to the same namespace. Volume sources have no field to point to a Secret in another namespace.
 
-### 6.3. Deployment với hai volume dữ liệu
+### 6.3. Deployment with two data volumes
 
-Lưu thành `catalog-deployment.yml`. Trước khi áp dụng, thay image placeholder bằng image digest đã build và push trong môi trường của bạn:
+Save as `catalog-deployment.yml`. Before applying, replace the image placeholder with an image digest built and pushed in your environment:
 
 ```yaml
 apiVersion: v1
@@ -427,13 +427,13 @@ spec:
             sizeLimit: 128Mi
 ```
 
-Các mức tài nguyên là điểm bắt đầu cho lab, cần đo trước khi dùng cho workload thật. Registry riêng có thể cần `imagePullSecrets`; thông tin kéo image là một nhu cầu khác với Secret runtime đang mount.
+The resource levels are starting points for the lab and must be measured before using for real workloads. Private registries may require `imagePullSecrets`; image pull credentials are a separate concern from mounted runtime Secrets.
 
-Volume `app-tmp` không chứa cấu hình. Nó cung cấp vùng ghi tạm khi root filesystem chỉ đọc và mất dữ liệu khi Pod bị xóa.
+The `app-tmp` volume does not hold configuration. It provides temporary writable space when the root filesystem is read-only and loses data when the Pod is deleted.
 
-Không cần PersistentVolumeClaim để mount các nguồn ConfigMap/Secret này. Dữ liệu cấu hình không được ghi ngược về tài nguyên nguồn qua thao tác sửa tệp trong container.
+No PersistentVolumeClaim is needed to mount these ConfigMap/Secret sources. Configuration data is not written back to the source resource by editing files inside the container.
 
-### 6.4. Kết quả ánh xạ
+### 6.4. Mapping result
 
 ```text
 /etc/catalog/
@@ -443,93 +443,93 @@ Không cần PersistentVolumeClaim để mount các nguồn ConfigMap/Secret nà
     └── partner.api-token
 
 /tmp/
-└── vùng ghi tạm của ứng dụng
+└── application temporary writable area
 ```
 
-| Tài nguyên nguồn | Khóa | Volume | Tệp cuối cùng |
+| Source resource | Key | Volume | Final file |
 | --- | --- | --- | --- |
 | `catalog-config-v1` | `application.yml` | `app-config` | `/etc/catalog/config/application.yml` |
 | `catalog-partner-v1` | `partner.api-token` | `partner-secret` | `/etc/catalog/secrets/partner.api-token` |
 
-Khóa `release-label` không được mount vì không nằm trong `items`.
+The `release-label` key is not mounted because it is not listed in `items`.
 
-## 7. Spring phải biết cách đọc tệp đã mount
+## 7. Spring must know how to read mounted files
 
-Deployment truyền:
+The Deployment passes:
 
 ```text
 SPRING_CONFIG_IMPORT=file:/etc/catalog/config/application.yml,configtree:/etc/catalog/secrets/
 ```
 
-Hai tiền tố có chức năng khác nhau:
+The two prefixes have different functions:
 
-- `file:` đọc nội dung YAML thành tập thuộc tính.
-- `configtree:` đọc một cây tệp, trong đó tên tệp/đường dẫn tạo tên thuộc tính và nội dung tạo giá trị.
+- `file:` reads YAML content as a set of properties.
+- `configtree:` reads a directory tree of files, where filenames/paths form property names and contents form values.
 
-Với cây thư mục chính:
+With the main directory tree:
 
 ```text
 application.yml:
-  partner.base-url và partner.timeout
+  partner.base-url and partner.timeout
 
 partner.api-token:
-  giá trị partner.api-token
+  value of partner.api-token
 ```
 
-Giữ dấu `/` cuối đường dẫn configuration tree. Ví dụ không dùng `optional:` vì cấu hình bắt buộc phải được cấp. Xem [configuration trees trong Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree).
+Keep the trailing `/` on the configuration tree path. The example does not use `optional:` because required configuration must be supplied. See [Configuration Trees in Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree).
 
-Nếu đổi tên tệp Secret thành `token` rồi vẫn import cùng thư mục, thuộc tính nhận được sẽ là `token` thay vì `partner.api-token`. Có thể giữ tên tệp mang dấu chấm như manifest chính để tránh thêm một lớp ánh xạ.
+If you rename the Secret file to `token` while still importing the same directory, the resulting property will be `token` instead of `partner.api-token`. You can keep the dotted filename as in the main manifest to avoid adding another mapping layer.
 
-Mount tệp không tự động gọi `DiscoveryClient`, tạo LoadBalancer hay kích hoạt Configuration Watcher. Nó cũng không yêu cầu starter Spring Cloud Kubernetes để Spring Boot đọc tệp cục bộ.
+Mounting files does not automatically invoke `DiscoveryClient`, create a LoadBalancer, or trigger Configuration Watcher. Nor does it require a Spring Cloud Kubernetes starter for Spring Boot to read local files.
 
-Nếu thuộc tính có giá trị khác dự kiến, rà soát nguồn ghi đè như biến môi trường, đối số dòng lệnh và import khác. Không in toàn bộ Spring Environment để tìm một token đang dùng.
+If a property has an unexpected value, check override sources such as environment variables, command-line arguments, and other imports. Do not dump the entire Spring Environment to hunt down an active token.
 
-## 8. Quyền đọc tệp và ranh giới mount
+## 8. File read permissions and mount boundaries
 
-### 8.1. Đọc defaultMode theo quyền POSIX
+### 8.1. Reading defaultMode as POSIX permissions
 
-Ví dụ chính dùng:
+The main example uses:
 
 ```text
-ConfigMap: 0444 = đọc cho owner, group, others
-Secret:    0440 = đọc cho owner và group
+ConfigMap: 0444 = read for owner, group, others
+Secret:    0440 = read for owner and group
 ```
 
-`defaultMode` nằm dưới nguồn volume, không nằm trong `volumeMount`. Có thể dùng `items[].mode` để điều chỉnh từng tệp.
+`defaultMode` belongs under the volume source, not inside `volumeMount`. You can use `items[].mode` to adjust individual files.
 
-Trong YAML, ví dụ dùng số octal; không đặt trong dấu nháy thành chuỗi. Nếu biểu diễn bằng JSON, dùng số thập phân tương ứng:
+In YAML, the example uses octal numbers; do not wrap them in quotes as strings. If represented in JSON, use the corresponding decimal number:
 
-| Octal | Decimal | Quyền đọc |
+| Octal | Decimal | Read permission |
 | --- | --- | --- |
 | `0400` | `256` | Owner |
-| `0440` | `288` | Owner và group |
-| `0444` | `292` | Owner, group và others |
+| `0440` | `288` | Owner and group |
+| `0444` | `292` | Owner, group, and others |
 
-Tài liệu [cấp Secret thành tệp](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#set-posix-permissions-for-secret-keys) giải thích `defaultMode` và khác biệt YAML/JSON.
+The [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#set-posix-permissions-for-secret-keys) guide explains `defaultMode` and YAML/JSON differences.
 
-Tiến trình UID `10001` cần đọc được tệp Secret. `fsGroup: 10001` ở cấp Pod giúp thiết lập quyền truy cập theo nhóm cho các volume hỗ trợ cơ chế đó. Hãy kiểm tra quyền thực tế trên loại volume và nền tảng đang chạy, nhất là khi chuyển sang CSI.
+The UID `10001` process needs to read the Secret file. `fsGroup: 10001` at the Pod level helps set group access permissions for volumes supporting that mechanism. Verify actual permissions on the volume type and platform in use, especially when switching to CSI.
 
-Không đổi `0440` thành `0777` để sửa lỗi `Permission denied`. Cần kiểm tra UID/GID, quyền đi qua thư mục và loại volume.
+Do not change `0440` to `0777` to fix a `Permission denied` error. Check UID/GID, directory traversal permissions, and volume type instead.
 
-### 8.2. readOnly không phải cơ chế che giấu dữ liệu
+### 8.2. readOnly is not a data-hiding mechanism
 
-`readOnly: true` thể hiện container không được sửa qua mount đó. Nó không ngăn chính tiến trình được cấp quyền đọc token, và không thay thế RBAC, kiểm soát exec hoặc quyền tạo workload.
+`readOnly: true` means the container cannot modify data through that mount. It does not prevent the authorized process itself from reading the token, and does not replace RBAC, exec controls, or workload creation permissions.
 
-Mount Secret cho đúng container cần dùng. Một sidecar không cần token thì không nên có mount tương ứng.
+Mount Secrets only for the exact container that needs them. A sidecar that does not need the token should not have the corresponding mount.
 
-### 8.3. Mount cả thư mục có thể che nội dung sẵn có
+### 8.3. Mounting a whole directory can shadow existing content
 
-Nếu mount volume vào `/app`, những tệp image vốn nằm dưới `/app` có thể bị che khuất ở đường nhìn của container. Đây là lý do ví dụ dùng thư mục riêng dưới `/etc/catalog`.
+If you mount a volume at `/app`, image files originally under `/app` may be obscured from the container's view. This is why the example uses a dedicated directory under `/etc/catalog`.
 
-Không mount chồng các nguồn khác nhau vào cùng đường dẫn mà chưa xác định rõ kết quả. Nếu cần ghép dữ liệu, dùng một projected volume có cấu trúc đường dẫn rõ ràng.
+Do not stack mounts from different sources onto the same path without clearly determining the outcome. If you need to combine data, use a projected volume with an explicit path structure.
 
-Cơ chế volume và filesystem container được mô tả trong [tài liệu Volumes](https://kubernetes.io/docs/concepts/storage/volumes/).
+Volume and container filesystem mechanics are described in [Kubernetes Volumes](https://kubernetes.io/docs/concepts/storage/volumes/).
 
-## 9. Projected volume: gom nhiều nguồn vào một cây thư mục
+## 9. Projected volume: combining multiple sources into one directory tree
 
-Khi muốn một mount duy nhất cho cả ConfigMap và Secret, có thể dùng projected volume.
+When you want a single mount for both ConfigMap and Secret, you can use a projected volume.
 
-Đoạn dưới là **phương án thay thế** cho `app-config` và `partner-secret` trong manifest chính. Giữ `app-tmp`, nhưng thay hai mount dữ liệu bằng:
+The snippet below is an **alternative** to `app-config` and `partner-secret` in the main manifest. Keep `app-tmp`, and replace the two data mounts with:
 
 ```yaml
 volumeMounts:
@@ -540,7 +540,7 @@ volumeMounts:
     mountPath: /tmp
 ```
 
-Phần `volumes` tương ứng:
+The corresponding `volumes` section:
 
 ```yaml
 volumes:
@@ -564,21 +564,21 @@ volumes:
       sizeLimit: 128Mi
 ```
 
-Đường dẫn cuối vẫn giống ví dụ hai volume nên `SPRING_CONFIG_IMPORT` không đổi.
+The final paths remain identical to the two-volume example, so `SPRING_CONFIG_IMPORT` does not change.
 
-Ba điểm dễ nhầm:
+Three common pitfalls:
 
-1. Trong `projected.sources[].secret`, trường tham chiếu là `name`, không phải `secretName`.
-2. `defaultMode` ở cấp `projected`, không đặt riêng dưới mỗi nguồn.
-3. Dùng các `path` khác nhau để hai nguồn không cùng ghi vào một vị trí.
+1. In `projected.sources[].secret`, the reference field is `name`, not `secretName`.
+2. `defaultMode` sits at the `projected` level, not separately under each source.
+3. Use distinct `path` values so two sources do not write to the same location.
 
-Projected volume là cách trình bày nhiều nguồn trong một cây tệp. Nó không biến các lần sửa ConfigMap và Secret độc lập thành một giao dịch nghiệp vụ nguyên tử. Với cấu hình phải đi cùng nhau, dùng bộ tài nguyên phiên bản tương thích và rollout có kiểm soát.
+A projected volume is a way of presenting multiple sources in a single file tree. It does not turn independent ConfigMap and Secret edits into an atomic business transaction. For configurations that must travel together, use compatible versioned resource sets and controlled rollouts.
 
-Xem [Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/). Chọn hai volume riêng khi muốn thấy ranh giới dữ liệu rõ hơn; chọn projected volume khi cấu trúc mount thống nhất có ích cho ứng dụng.
+See [Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/). Choose two separate volumes when you want clearer data boundaries; choose a projected volume when a unified mount structure benefits the application.
 
-## 10. Nếu dùng biến môi trường thay vì tệp
+## 10. If using environment variables instead of files
 
-Với một vài khóa, `valueFrom` có thể đơn giản hơn. Ví dụ thay token volume bằng một biến môi trường:
+For a few keys, `valueFrom` can be simpler. Example replacing the token volume with an environment variable:
 
 ```yaml
 env:
@@ -596,32 +596,32 @@ env:
         key: release-label
 ```
 
-Theo quy tắc binding biến môi trường của Spring Boot, `partner.api-token` tương ứng `PARTNER_APITOKEN`: dấu chấm đổi thành gạch dưới và dấu gạch ngang bị loại bỏ.
+Under Spring Boot's environment variable binding rules, `partner.api-token` maps to `PARTNER_APITOKEN`: dots become underscores and hyphens are removed.
 
-Đây là phương án thay thế: bỏ mount/volume `partner-secret` nếu không còn người dùng, đồng thời bỏ import configuration tree như đoạn trên. Không giữ cả hai nguồn token mà không quyết định nguồn nào có quyền ghi đè.
+This is an alternative: remove the `partner-secret` mount/volume if nothing else uses it, and remove the configuration tree import as shown above. Do not keep both token sources without deciding which one takes precedence.
 
-Điểm khác nhau:
+Key differences:
 
-| Cách cấp | Ứng dụng nhận gì? | Sau khi nguồn đổi |
+| Provisioning method | What does the application receive? | After the source changes |
 | --- | --- | --- |
-| `secretKeyRef`/`configMapKeyRef` | Giá trị biến môi trường khi tạo container | Cần container mới để nhận giá trị mới |
-| Volume nguyên thư mục | Tệp | Có thể cập nhật theo cơ chế đồng bộ nếu nguồn không bất biến |
-| Volume với `subPath` | Một tệp hoặc nhánh được mount riêng | Không nhận cập nhật tự động như mount nguyên thư mục |
-| Đọc API từ ứng dụng | Phản hồi Kubernetes API | Theo logic đọc/cache/watch của client |
+| `secretKeyRef`/`configMapKeyRef` | Environment variable value at container creation | Requires a new container to receive the new value |
+| Whole-directory volume | Files | Can update via sync mechanism if the source is not immutable |
+| Volume with `subPath` | A single mounted file or subpath | Does not receive automatic updates like a whole-directory mount |
+| Reading API from application | Kubernetes API responses | Follows the client's read/cache/watch logic |
 
-Biến môi trường không phải nơi an toàn tuyệt đối cho Secret. Tránh dump môi trường, đối số hoặc dữ liệu chẩn đoán có thể làm lộ token.
+Environment variables are not an unconditionally safe place for Secrets. Avoid dumping the environment, arguments, or diagnostic data that could expose tokens.
 
-## 11. Cập nhật dữ liệu, subPath và việc Spring nạp lại
+## 11. Data updates, subPath, and Spring reloading
 
-### 11.1. Đừng nhầm tệp đổi với ứng dụng đã dùng giá trị mới
+### 11.1. Do not confuse a changed file with the application using the new value
 
-Đối với nguồn cho phép sửa, dữ liệu volume được đồng bộ sau một khoảng trễ. Ứng dụng có thể cần mở lại tệp; một file descriptor giữ từ trước không nhất thiết đại diện cho dữ liệu mới.
+For mutable sources, volume data is synchronized after a delay. The application may need to reopen the file; a previously held file descriptor does not necessarily reflect new data.
 
-Ngay cả khi tệp đã đổi, bean Spring được bind khi khởi động và client đã sao chép token vẫn có thể giữ giá trị cũ. Cần cơ chế refresh đã thiết kế hoặc tạo Pod mới.
+Even when a file has changed, Spring beans bound at startup and clients that copied the token may still hold the old value. You need a designed refresh mechanism or a new Pod.
 
-Secret mount bằng `subPath` không nhận cập nhật tự động. Xem [Secret dưới dạng tệp](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+Secrets mounted with `subPath` do not receive automatic updates. See [Using Secrets as files from a Pod](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-Ví dụ `subPath` thường gặp:
+A common `subPath` example:
 
 ```yaml
 volumeMounts:
@@ -631,52 +631,52 @@ volumeMounts:
     readOnly: true
 ```
 
-Đoạn này chỉ minh họa một tệp mount riêng, không bổ sung vào manifest chính. Nếu dùng, phải đổi đường import và chọn cơ chế thay thế Pod khi cấu hình đổi.
+This snippet only illustrates mounting a single file and is not added to the main manifest. If used, you must adjust the import path and choose a Pod-replacement mechanism when configuration changes.
 
-### 11.2. Ví dụ chính dùng tài nguyên bất biến
+### 11.2. The main example uses immutable resources
 
-Cả ConfigMap và Secret v1 đều có `immutable: true`. Vì thế không sửa trực tiếp dữ liệu v1; tạo tài nguyên tên mới:
+Both ConfigMap and Secret v1 have `immutable: true`. Therefore, do not edit v1 data directly; create newly named resources:
 
 ```text
 catalog-config-v2
 catalog-partner-v2
 ```
 
-Sau đó:
+Then:
 
-1. Tạo tài nguyên mới với cùng các khóa mà ứng dụng mong đợi.
-2. Đổi tên tham chiếu trong `volumes` của Pod template.
-3. Đổi annotation phiên bản để thuận tiện theo dõi.
-4. Áp dụng Deployment và đợi rollout.
-5. Kiểm tra sức khỏe cùng hành vi tích hợp, giữ tài nguyên cũ theo cửa sổ rollback.
+1. Create new resources with the same keys expected by the application.
+2. Update the referenced names in the Pod template's `volumes`.
+3. Update the version annotations for easier tracking.
+4. Apply the Deployment and wait for rollout.
+5. Verify health along with integration behavior, keeping old resources for the rollback window.
 
-Thay tham chiếu volume trong Pod template tạo rollout. Annotation ở ví dụ chỉ là dấu ghi phiên bản, không tự tính checksum hay theo dõi thay đổi nguồn.
+Changing volume references in the Pod template triggers a rollout. The annotations in the example are merely version markers; they do not automatically compute checksums or watch source changes.
 
-Nếu chỉ đổi giá trị của tài nguyên cùng tên trong một thiết kế không bất biến, Deployment không tự rollout chỉ vì dữ liệu đó đổi. Cần refresh hoặc chủ động thay Pod theo quy trình.
+If you only change the values of same-named resources in a mutable design, the Deployment will not automatically roll out just because that data changed. You need refresh or deliberate Pod replacement per procedure.
 
-### 11.3. Khi nào thêm Configuration Watcher?
+### 11.3. When to add Configuration Watcher?
 
-Configuration Watcher có thể gửi tín hiệu refresh cho ứng dụng Spring Cloud. Nó cần cấu hình, quyền theo dõi và đường refresh phù hợp; nó không bảo đảm mọi thuộc tính/client đều cập nhật được.
+Configuration Watcher can send refresh signals to Spring Cloud applications. It requires configuration, watch permissions, and an appropriate refresh path; it does not guarantee every property or client can update dynamically.
 
-Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html). Với bài này, phiên bản hóa và rollout là cách kiểm chứng đơn giản; chỉ thêm Watcher khi có yêu cầu cập nhật và đã xác minh hành vi refresh của ứng dụng.
+See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html). For this lesson, versioning and rollouts provide a simple verification approach; only add Watcher when dynamic update requirements exist and application refresh behavior has been verified.
 
-## 12. Volume mount và RBAC là hai đường truy cập khác nhau
+## 12. Volume mounts and RBAC are two distinct access paths
 
-Trong manifest chính, `catalog-runtime` không có Role/RoleBinding và không được mount ServiceAccount token. Ứng dụng đọc tệp mà kubelet đã chuẩn bị, không gọi API để lấy Secret.
+In the main manifest, `catalog-runtime` has no Role/RoleBinding and does not mount a ServiceAccount token. The application reads files prepared by kubelet rather than calling the API to fetch Secrets.
 
-Vì thế không cấp `get/list/watch secrets` cho ứng dụng chỉ vì nó có Secret volume.
+Therefore, do not grant `get/list/watch secrets` to the application just because it has a Secret volume.
 
-Nếu chọn Spring Cloud Kubernetes Secrets PropertySource qua API, phải xem xét lại xác thực, namespace và RBAC. Tài liệu khuyến nghị volume và giới hạn quyền khi cần đọc Secret qua API. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+If you choose Spring Cloud Kubernetes Secrets PropertySource over the API, you must re-evaluate authentication, namespaces, and RBAC. The documentation recommends volumes and scoping permissions tightly when Secrets must be read via the API. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Quyền vận hành vẫn quan trọng: tài khoản có khả năng tạo Pod hoặc thực thi lệnh trong container có thể tiếp cận dữ liệu được cấp cho workload đó. Cần đánh giá cả quyền tạo workload lẫn quyền đọc Secret, không chỉ nhìn Role của tiến trình Java. Xem [thực hành bảo vệ Secret](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+Operational permissions still matter: an account able to create Pods or execute commands inside containers can access data granted to that workload. Evaluate both workload-creation permissions and Secret-reading permissions, not just the Java process's Role. See [Secrets Good Practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-DiscoveryClient và Spring Cloud LoadBalancer có thể giải quyết nhu cầu khám phá/chọn instance của ứng dụng. Những nhu cầu đó không thay đổi cú pháp mount, nhưng có thể làm ứng dụng cần ServiceAccount token và quyền API khác. Không sao chép manifest volume tối thiểu sang ứng dụng có các client API rồi bỏ qua phần phân quyền.
+DiscoveryClient and Spring Cloud LoadBalancer can solve an application's service discovery and instance selection needs. Those needs do not change mount syntax, though they may require a ServiceAccount token and different API permissions. Do not copy the minimal volume manifest to an application using those API clients while skipping the authorization design.
 
-## 13. Áp dụng và kiểm tra mà không in token
+## 13. Applying and verifying without printing tokens
 
-### 13.1. Kiểm tra cấu trúc và tạo tài nguyên theo thứ tự rõ ràng
+### 13.1. Validating structure and creating resources in clear order
 
-Các lệnh dưới đây giả định bạn đã lưu những manifest lab và đã thay image placeholder. Chúng là thao tác thực hành cho người học:
+The commands below assume you saved the lab manifests and replaced the image placeholder. They are hands-on steps for learners:
 
 ```bash
 kubectl apply -f namespace.yml
@@ -692,11 +692,11 @@ kubectl apply -f catalog-deployment.yml
 kubectl -n manifest-lab rollout status deployment/catalog-service --timeout=180s
 ```
 
-Namespace được tạo trước để kiểm tra phía server đối với các tài nguyên có namespace. Không thêm `-o yaml` cho Secret thật trong pipeline ghi log.
+The namespace is created first to run server-side checks for namespaced resources. Do not add `-o yaml` for real Secrets in pipelines that capture logs.
 
-Server dry-run kiểm tra schema và admission của yêu cầu; nó không chứng minh image kéo được, khóa tham chiếu đã đủ, tiến trình đọc được file hoặc Spring parse được YAML bên trong ConfigMap. Những điều đó cần kiểm tra khi Pod chạy.
+Server dry-run validates schema and admission of the request; it does not prove the image can be pulled, all referenced keys exist, the process can read the file, or Spring can parse the YAML inside the ConfigMap. Those must be checked once the Pod runs.
 
-### 13.2. Kiểm tra danh tính nguồn và trạng thái
+### 13.2. Checking source identities and status
 
 ```bash
 kubectl -n manifest-lab get configmap catalog-config-v1 \
@@ -711,11 +711,11 @@ kubectl -n manifest-lab get deployment catalog-service \
 kubectl -n manifest-lab get pods -l app=catalog-service
 ```
 
-Các lệnh này không xuất giá trị token. Đừng dùng `kubectl get secret -o yaml`, giải mã Base64 rồi chép lên ticket hoặc chat để chứng minh Secret tồn tại.
+These commands do not print the token value. Do not run `kubectl get secret -o yaml`, Base64-decode it, and paste it into a ticket or chat to prove a Secret exists.
 
-### 13.3. Kiểm tra khả năng đọc mà không đọc ra màn hình
+### 13.3. Checking readability without printing to screen
 
-Nếu image lab có lệnh `test`, có thể kiểm tra với đúng user của container:
+If the lab image includes the `test` command, you can check as the container's actual user:
 
 ```bash
 kubectl -n manifest-lab get pods -l app=catalog-service
@@ -732,29 +732,29 @@ kubectl -n manifest-lab exec "$POD" -c app -- \
   test -s /etc/catalog/secrets/partner.api-token
 ```
 
-Exit code thành công xác nhận tệp đọc được hoặc không rỗng theo lệnh tương ứng; không xác nhận token hợp lệ tại hệ thống đối tác.
+A successful exit code confirms the file is readable or non-empty according to the respective command; it does not confirm the token is valid with the partner system.
 
-Image tối giản có thể không có `test` hoặc shell. Lỗi không tìm thấy executable không chứng minh tệp cấu hình bị thiếu. Trong trường hợp đó, dùng kiểm tra đầu vào của chính ứng dụng hoặc công cụ chẩn đoán được nền tảng cho phép.
+Minimal images may lack `test` or a shell. A missing-executable error does not prove configuration files are missing. In that case, use the application's own startup validation or diagnostic tools permitted by the platform.
 
-Health endpoint chỉ chứng minh trạng thái sức khỏe được ứng dụng khai báo. Phép thử tích hợp có kiểm soát mới xác nhận endpoint, token và mạng hoạt động cùng nhau.
+Health endpoints only confirm the health status reported by the application. Controlled integration tests confirm that endpoints, tokens, and networking all work together.
 
-## 14. Chẩn đoán theo tầng lỗi
+## 14. Troubleshooting by failure layer
 
-| Triệu chứng | Vị trí cần kiểm tra | Cách sửa |
+| Symptom | Where to check | How to fix |
 | --- | --- | --- |
-| API báo trường không hợp lệ | Cấp của `volumes`/`volumeMounts`, tên trường nguồn | Đối chiếu schema Pod template |
-| VolumeMount không tìm thấy volume | `volumeMounts[].name` và `volumes[].name` | Sửa tên nội bộ cho khớp |
-| Pod chờ mount, chưa có log Spring | Tên nguồn, namespace, `items[].key` | Tạo đúng nguồn/khóa trước khi xử lý ứng dụng |
-| Tệp có tên khác dự kiến | `items[].path`, `mountPath` | Tính lại đường tuyệt đối và import |
-| `Permission denied` | UID/GID, mode, quyền thư mục, loại volume | Sửa quyền hẹp và xác minh user thực tế |
-| Spring không parse được cấu hình | Nội dung chuỗi `application.yml` | Sửa YAML hoặc giá trị thuộc tính bên trong |
-| Thiếu `partner.api-token` | Tên tệp configuration tree và import | Dùng đúng khóa/đường dẫn, không thêm token mặc định |
-| Sửa dữ liệu v1 bị từ chối | `immutable: true` | Tạo phiên bản mới và đổi tham chiếu |
-| Tệp đổi nhưng bean giữ giá trị cũ | Cơ chế nạp lại Spring/client | Rollout hoặc refresh đã được kiểm chứng |
-| Không thấy cập nhật sau mount một tệp | Có dùng `subPath` không | Thay Pod hoặc chuyển sang mount thư mục |
-| Bật API loader rồi gặp 403 | ServiceAccount, RBAC và token | Chọn rõ đường volume/API và cấp quyền tối thiểu |
+| API reports invalid field | Nesting level of `volumes`/`volumeMounts`, source field names | Cross-check against Pod template schema |
+| VolumeMount cannot find volume | `volumeMounts[].name` and `volumes[].name` | Match the internal names |
+| Pod stuck waiting on mount, no Spring logs | Source name, namespace, `items[].key` | Create the right source/key before debugging the app |
+| File has unexpected name | `items[].path`, `mountPath` | Recompute the absolute path and import |
+| `Permission denied` | UID/GID, mode, directory permissions, volume type | Fix narrow permissions and verify actual user |
+| Spring fails to parse configuration | Content of `application.yml` string | Fix YAML or property values inside |
+| Missing `partner.api-token` | Configuration tree filename and import | Use exact key/path, do not add a default token |
+| Editing v1 data rejected | `immutable: true` | Create a new version and update references |
+| File changed but bean keeps old value | Spring/client reload mechanism | Verified rollout or refresh |
+| No updates seen after mounting one file | Whether `subPath` is used | Replace Pod or switch to directory mount |
+| Enabled API loader then got 403 | ServiceAccount, RBAC, and token | Pick volume/API path clearly and grant minimal permissions |
 
-Khi cần xem event:
+When you need to inspect events:
 
 ```bash
 kubectl -n manifest-lab get events \
@@ -762,20 +762,20 @@ kubectl -n manifest-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Không sửa một lỗi ở tầng volume bằng cách tắt validation của Spring, và không sửa lỗi cú pháp YAML bằng cách cấp thêm quyền Secret.
+Do not fix a volume-layer error by disabling Spring validation, and do not fix a YAML syntax error by granting extra Secret permissions.
 
-## 15. Bài thực hành củng cố
+## 15. Reinforcement lab
 
-Trong namespace lab và chỉ với dữ liệu giả:
+In the lab namespace and using dummy data only:
 
-1. Áp dụng bộ ConfigMap, Secret và Deployment chính; ghi lại hai đường dẫn tệp cuối.
-2. Giải thích vì sao `release-label` có trong ConfigMap nhưng không có trong thư mục mount.
-3. Đổi `items[].path` của ConfigMap sang `runtime/settings.yml` và điều chỉnh cả import; mô tả đường dẫn mới trước khi áp dụng.
-4. Thử một tên khóa không tồn tại trong `items`; quan sát Pod events và xác định lỗi xảy ra trước Spring.
-5. Khôi phục khóa đúng, rồi kiểm tra tiến trình không root đọc được Secret mà không in token.
-6. Thay hai volume bằng projected volume; giữ nguyên đường dẫn và chứng minh cấu hình Spring không cần đổi.
-7. Thử phương án token qua `secretKeyRef` trong một lượt riêng; loại nguồn token cũ để tránh ghi đè khó hiểu.
-8. Tạo cấu hình v2 và đổi tham chiếu trong Pod template; kiểm tra rollout mà không thay image digest.
-9. Giải thích vì sao chỉnh nội dung một tệp đã mount chưa đủ để kết luận bean Spring đã đổi.
+1. Apply the main ConfigMap, Secret, and Deployment set; record the two final file paths.
+2. Explain why `release-label` exists in the ConfigMap yet does not appear in the mounted directory.
+3. Change the ConfigMap's `items[].path` to `runtime/settings.yml` and adjust the import accordingly; describe the new path before applying.
+4. Try a nonexistent key name in `items`; observe Pod events and confirm the failure occurs before Spring starts.
+5. Restore the correct key, then verify the non-root process can read the Secret without printing the token.
+6. Replace the two volumes with a projected volume; keep the same paths and show that Spring configuration does not need to change.
+7. Try the `secretKeyRef` token approach in a separate run; remove the old token source to avoid confusing overrides.
+8. Create v2 configuration and update references in the Pod template; observe the rollout without changing the image digest.
+9. Explain why editing the contents of a mounted file is not enough to conclude that Spring beans have changed.
 
-Bài làm đạt yêu cầu khi bạn lần được mọi tham chiếu từ tài nguyên đến tệp và thuộc tính Spring, chọn đúng quyền truy cập, và xác định đúng tầng cần sửa khi cấu hình không tới được ứng dụng.
+Your lab work meets the standard when you can trace every reference from Kubernetes resources to files and Spring properties, choose appropriate access permissions, and pinpoint the exact layer to fix when configuration does not reach the application.

@@ -1,79 +1,79 @@
-# Nhận từ nhiều queue và phân bổ consumer giữa các queue
+# Consuming from Multiple Queues and Allocating Consumers Across Queues
 
-Trong **Spring AMQP**, một ứng dụng không nhất thiết chỉ nhận message từ một queue. Ví dụ, dịch vụ xử lý đơn hàng có thể cần nghe đồng thời **orders.priority** (việc cần phản hồi nhanh) và **orders.normal** (việc thông thường). Cả hai đều được RabbitMQ định tuyến qua **exchange, binding**, rồi một hoặc nhiều listener container gọi **@RabbitListener** để xử lý.
+In **Spring AMQP**, an application does not necessarily consume messages from only one queue. For example, an order-processing service may need to listen simultaneously to **orders.priority** (fast-response work) and **orders.normal** (standard work). Both are routed by RabbitMQ through an **exchange and bindings**, and then one or more listener containers invoke **@RabbitListener** to process them.
 
-Vấn đề quan trọng không phải chỉ là khai báo hai tên queue, mà là **số consumer được tạo cho mỗi queue, cách chúng chia sẻ luồng xử lý và cách cấp năng lực khi hai queue có tải khác nhau**. Điều này phụ thuộc loại listener container:
+The crucial question is not merely listing two queue names, but **how many consumers are created for each queue, how they share processing threads, and how capacity is allocated when the two queues carry uneven loads**. That depends on the listener container type:
 
-- **SimpleMessageListenerContainer (SMLC):** một consumer worker có thể subscribe nhiều queue; số worker được cấu hình bằng **concurrentConsumers**, **maxConcurrentConsumers** hoặc thuộc tính **concurrency**.
-- **DirectMessageListenerContainer (DMLC):** tạo consumer **riêng cho từng queue**; số consumer trên **mỗi queue** được cấu hình bằng **consumersPerQueue**.
+- **SimpleMessageListenerContainer (SMLC):** a single consumer worker can subscribe to multiple queues; worker count is configured via **concurrentConsumers**, **maxConcurrentConsumers**, or the **concurrency** attribute.
+- **DirectMessageListenerContainer (DMLC):** creates **dedicated consumers per queue**; consumers **per queue** are configured via **consumersPerQueue**.
 
-Đây là bài học thuộc chương **Listener container** của module **SPRING_AMQP**: học tích hợp RabbitMQ bằng **RabbitTemplate**, **@RabbitListener**, exchange/queue/binding, đồng thời xem xét ACK, retry, dead-letter, giao dịch và giám sát để xây xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Listener container** chapter of the **SPRING_AMQP** module: learning RabbitMQ integration with **RabbitTemplate**, **@RabbitListener**, exchanges/queues/bindings, while examining ACK, retry, dead-lettering, transactions, and monitoring to build reliable asynchronous processing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Cấu hình **một @RabbitListener nghe nhiều queue** và xác định message xuất phát từ queue nào.
-2. Phân biệt chính xác **SMLC concurrency** với **DMLC consumersPerQueue**.
-3. Ước lượng số consumer/subscription, channel và mức song song cho một hay nhiều instance.
-4. Chọn **một listener chung** hay **nhiều listener riêng** khi mỗi queue cần mức ưu tiên/tài nguyên khác nhau.
-5. Tinh chỉnh **prefetch, ACK, retry**, thêm/bớt queue lúc chạy và quan sát backlog/consumer count.
+1. Configure **a single @RabbitListener listening to multiple queues** and identify which queue a message originated from.
+2. Accurately distinguish **SMLC concurrency** from **DMLC consumersPerQueue**.
+3. Estimate consumer/subscription counts, channels, and parallelism for one or multiple instances.
+4. Choose between **one shared listener** and **multiple separate listeners** when queues require different priorities or resources.
+5. Tune **prefetch, ACK, and retry**, add/remove queues at runtime, and monitor backlog and consumer counts.
 
-## 1. Nhiều queue nghĩa là gì trong RabbitMQ?
+## 1. What Does Multiple Queues Mean in RabbitMQ?
 
-Một producer gửi message tới **exchange**, không trực tiếp “gửi cho listener”. Exchange dùng **binding** cùng **routing key** để chọn queue nhận message. Listener container đăng ký consumer ở một hay nhiều queue tương ứng.
+A producer sends messages to an **exchange**, not directly "to a listener." The exchange uses **bindings** and **routing keys** to select which queue receives each message. The listener container registers consumers on one or more corresponding queues.
 
 ~~~mermaid
 flowchart LR
     P["Publisher / RabbitTemplate"] --> E{"Direct exchange<br/>lab.orders.events"}
     E -->|"order.priority"| Q1[("lab.orders.priority")]
     E -->|"order.normal"| Q2[("lab.orders.normal")]
-    Q1 --> LC["Một listener container<br/>theo dõi cả hai queue"]
+    Q1 --> LC["One listener container<br/>listening to both queues"]
     Q2 --> LC
-    LC --> H["@RabbitListener<br/>xử lý message"]
+    LC --> H["@RabbitListener<br/>process message"]
 ~~~
 
-Trong mô hình này:
+In this model:
 
-1. Message với key **order.priority** đến queue priority.
-2. Message với key **order.normal** đến queue normal.
-3. Cùng một phương thức listener có thể nhận delivery của **cả hai queue**.
-4. Mỗi message vẫn thuộc về **một queue cụ thể**, với vòng đời Ready/Unacked/ACK riêng.
-5. Nếu một event được route tới **hai queue**, mỗi queue giữ bản message độc lập; hai consumer của hai queue có thể xử lý cùng event cho hai mục đích khác nhau.
+1. Messages with key **order.priority** arrive at the priority queue.
+2. Messages with key **order.normal** arrive at the normal queue.
+3. The same listener method can receive deliveries from **both queues**.
+4. Each message still belongs to **one specific queue**, with its own Ready/Unacked/ACK lifecycle.
+5. If one event is routed to **two queues**, each queue holds an independent copy; consumers on the two queues can process the same event for different purposes.
 
-**Điểm phải nhớ:** listener nghe hai queue **không có nghĩa RabbitMQ tự chia đều message giữa hai queue**. Việc message đi vào queue nào do **exchange và binding** quyết định. Container chỉ quyết định consumer nào nhận và xử lý message **đã nằm trong queue**.
+**Key point to remember:** a listener consuming from two queues **does not mean RabbitMQ splits messages evenly between the two queues**. Which queue a message enters is decided by **exchanges and bindings**. The container only decides which consumer receives and processes messages **already in a queue**.
 
-### Hai cấu hình có ý nghĩa khác nhau
+### Two Configurations with Different Meanings
 
-| Topology | Ý nghĩa |
+| Topology | Meaning |
 | --- | --- |
-| **Một queue, nhiều consumer** | Các consumer **cạnh tranh** nhận các message của cùng queue để chia tải |
-| **Hai queue, một listener chung** | Một handler nhận message từ cả hai queue; mỗi queue vẫn có consumer subscription của container |
-| **Hai queue, hai listener riêng** | Mỗi queue có container/handler riêng; có thể đặt concurrency, retry, ACK và executor khác nhau |
-| **Một fanout exchange, hai queue** | Cùng sự kiện được sao chép vào hai queue; các consumer xử lý độc lập |
-| **Hai queue có Single Active Consumer** | Mỗi queue có **một active consumer riêng**; các consumer còn lại của từng queue chờ |
+| **One queue, multiple consumers** | Consumers **compete** to receive messages from the same queue to share load |
+| **Two queues, one shared listener** | One handler receives messages from both queues; each queue still has container consumer subscriptions |
+| **Two queues, two separate listeners** | Each queue has its own container/handler; concurrency, retry, ACK, and executors can differ |
+| **One fanout exchange, two queues** | The same event is copied into two queues; consumers process independently |
+| **Two queues with Single Active Consumer** | Each queue has **its own single active consumer**; remaining consumers on each queue stand by |
 
-## 2. Phân biệt Simple và Direct trước khi đặt concurrency
+## 2. Distinguishing Simple and Direct Before Setting Concurrency
 
-Spring AMQP có hai kiểu container phổ biến cho RabbitMQ AMQP 0-9-1.
+Spring AMQP offers two common container types for RabbitMQ AMQP 0-9-1.
 
 ### 2.1. SimpleMessageListenerContainer (SMLC)
 
-SMLC sử dụng một **hàng đợi nội bộ** để chuyển delivery từ RabbitMQ Java client sang những **consumer worker thread** của Spring. Một worker có thể đăng ký nhận message từ **tất cả queue** được cấu hình trên container; nó dùng một channel cho tập queue đó.
+SMLC uses an **internal queue** to pass deliveries from the RabbitMQ Java client to Spring **consumer worker threads**. One worker can subscribe to **all queues** configured on the container, using one channel for that queue set.
 
 ~~~mermaid
 flowchart TD
-    Q1[("orders.priority")] --> C1["SMLC consumer 1<br/>subscribe cả 2 queue"]
+    Q1[("orders.priority")] --> C1["SMLC consumer 1<br/>subscribed to both queues"]
     Q2[("orders.normal")] --> C1
-    Q1 --> C2["SMLC consumer 2<br/>subscribe cả 2 queue"]
+    Q1 --> C2["SMLC consumer 2<br/>subscribed to both queues"]
     Q2 --> C2
-    C1 --> H["Cùng một handler"]
+    C1 --> H["Same handler"]
     C2 --> H
 ~~~
 
-Điều chỉnh SMLC bằng **concurrentConsumers** và **maxConcurrentConsumers**. Khi tải tăng, SMLC có thể tăng số worker tới mức tối đa theo các ngưỡng hoạt động và thời gian; khi idle có thể giảm trở lại. Đây là **co giãn tổng thể của container**, không phải phân bổ chủ động “4 consumer riêng cho priority, 1 consumer riêng cho normal”.
+Tune SMLC with **concurrentConsumers** and **maxConcurrentConsumers**. As load grows, SMLC can scale workers up to the maximum based on activity and timing thresholds; when idle, it scales back down. This is **container-wide scaling**, not an explicit allocation like "4 dedicated workers for priority, 1 dedicated worker for normal."
 
 ### 2.2. DirectMessageListenerContainer (DMLC)
 
-DMLC gọi listener theo mô hình dùng thread của RabbitMQ Java client, không cần queue trung gian như SMLC. Mỗi queue có những consumer riêng; số lượng được điều chỉnh bằng **consumersPerQueue**.
+DMLC invokes the listener using RabbitMQ Java client threads, without SMLC's intermediate queue. Each queue gets its own dedicated consumers; the count per queue is set via **consumersPerQueue**.
 
 ~~~mermaid
 flowchart TD
@@ -81,55 +81,55 @@ flowchart TD
     Q1 --> P2["Priority consumer 2"]
     Q2[("orders.normal")] --> N1["Normal consumer 1"]
     Q2 --> N2["Normal consumer 2"]
-    P1 --> H["Cùng một handler"]
+    P1 --> H["Same handler"]
     P2 --> H
     N1 --> H
     N2 --> H
 ~~~
 
-Ví dụ **consumersPerQueue=2** với hai queue tạo **hai consumer trên mỗi queue**, tổng cộng **bốn consumer**. Mỗi consumer DMLC dùng channel riêng. DMLC **không có auto-scaling min/max** giống SMLC; có thể đổi consumersPerQueue theo API hoặc tách nhiều container nếu muốn cấp mức khác nhau.
+For example, **consumersPerQueue=2** with two queues creates **two consumers on each queue**, totaling **four consumers**. Each DMLC consumer uses its own channel. DMLC **lacks SMLC-style min/max auto-scaling**; you can change `consumersPerQueue` via API or split into multiple containers to assign different capacities.
 
-### 2.3. Bảng so sánh quan trọng
+### 2.3. Key Comparison Table
 
-| Tiêu chí | SMLC | DMLC |
+| Criterion | SMLC | DMLC |
 | --- | --- | --- |
-| Đơn vị concurrency | Số worker của **toàn container** | Số consumer **trên từng queue** |
-| Cấu hình chính | concurrentConsumers, maxConcurrentConsumers | consumersPerQueue |
-| Ví dụ @RabbitListener concurrency | **"2"** hoặc **"2-4"** | **"2"**; không dùng khoảng "2-4" |
-| Một consumer và nhiều queue | Một worker nhận delivery từ các queue được cấu hình | Một consumer gắn **một queue** |
-| Channel | Một channel trên worker dù nghe nhiều queue | Mỗi consumer của một queue dùng channel riêng |
-| Dispatch xử lý | Qua hàng đợi nội bộ đến worker Spring | Trực tiếp từ thread của RabbitMQ client |
-| Tăng/giảm tự động theo tải | Có thể, nếu cấu hình max và trigger | Không theo kiểu min/max; điều chỉnh consumersPerQueue |
-| Thêm/xóa queue lúc chạy | Có thể phải hủy/tạo lại **mọi consumer** sau khi xử lý prefetched messages | Thêm/hủy consumer cho queue thay đổi mà ít ảnh hưởng queue khác |
-| batchSize và consumerBatchEnabled của SMLC | Có | Không có cùng tính năng; DMLC có messagesPerAck riêng |
+| Concurrency unit | Worker count for the **whole container** | Consumer count **per individual queue** |
+| Primary config | concurrentConsumers, maxConcurrentConsumers | consumersPerQueue |
+| Example @RabbitListener concurrency | **"2"** or **"2-4"** | **"2"**; do not use range "2-4" |
+| One consumer and multiple queues | One worker receives deliveries from all configured queues | One consumer binds to **one queue** |
+| Channel | One channel per worker even when listening to multiple queues | Each per-queue consumer uses its own channel |
+| Processing dispatch | Through internal queue to Spring worker | Directly from RabbitMQ client thread |
+| Auto-scaling by load | Possible when max and triggers are configured | Not min/max style; adjust consumersPerQueue |
+| Adding/removing queues at runtime | May cancel/recreate **all consumers** after draining prefetched messages | Adds/cancels consumers only for the changed queue with minimal impact on others |
+| SMLC `batchSize` and `consumerBatchEnabled` | Supported | Not the exact same feature; DMLC has separate `messagesPerAck` |
 
-**Không có loại nào luôn tốt hơn.** Chọn theo nhu cầu quản lý concurrency, số queue, khả năng thay đổi topology khi chạy, batching, latency và cách giám sát.
+**Neither type is always better.** Choose based on concurrency control needs, queue count, runtime topology changes, batching, latency, and monitoring requirements.
 
-## 3. Ví dụ số lượng consumer: tính đúng trước khi scale
+## 3. Consumer Count Examples: Compute Correctly Before Scaling
 
-Giả sử **một instance** nghe **3 queue**: Q1, Q2, Q3.
+Suppose **one instance** listens to **3 queues**: Q1, Q2, Q3.
 
-| Cấu hình | Worker/consumer ở ứng dụng | Subscription trên mỗi queue | Tổng subscription trên broker | Channel điển hình |
+| Configuration | App workers/consumers | Subscriptions per queue | Total broker subscriptions | Typical channels |
 | --- | --- | --- | --- | --- |
-| SMLC concurrency = 1 | 1 worker | 1 | 3 | 1 channel cho worker |
-| SMLC concurrency = 2 | 2 worker | 2 | 6 | 2 channel cho 2 worker |
-| SMLC concurrency = 2-4 | 2–4 worker tùy tải | 2–4 | 6–12 | 2–4 channel |
-| DMLC consumersPerQueue = 1 | 3 consumer riêng | 1 | 3 | 3 channel |
-| DMLC consumersPerQueue = 2 | 6 consumer riêng | 2 | 6 | 6 channel |
+| SMLC concurrency = 1 | 1 worker | 1 | 3 | 1 channel for the worker |
+| SMLC concurrency = 2 | 2 workers | 2 | 6 | 2 channels for 2 workers |
+| SMLC concurrency = 2-4 | 2–4 workers by load | 2–4 | 6–12 | 2–4 channels |
+| DMLC consumersPerQueue = 1 | 3 dedicated consumers | 1 | 3 | 3 channels |
+| DMLC consumersPerQueue = 2 | 6 dedicated consumers | 2 | 6 | 6 channels |
 
-*Những con số trên giả định tất cả queue tồn tại, container đã start, subscription thành công và không có instance khác.*
+*Numbers above assume all queues exist, containers are started, subscriptions succeed, and no other instances exist.*
 
-**Vì sao cùng thấy “6 consumer” trên broker mà tải có thể khác?** Với SMLC concurrency=2, có **hai worker** xử lý delivery từ cả ba queue, trong khi DMLC consumersPerQueue=2 có **sáu consumer riêng theo queue** và sử dụng tập thread RabbitMQ client. Không thể suy luận số thread xử lý thực từ mỗi con số **Consumers** trên Management UI.
+**Why can the same "6 consumers" shown on the broker behave differently under load?** With SMLC concurrency=2, **two workers** process deliveries from all three queues, whereas DMLC consumersPerQueue=2 has **six queue-specific consumers** sharing the RabbitMQ client thread pool. You cannot infer true processing thread count solely from the **Consumers** number in the Management UI.
 
-Nếu triển khai **3 replica** của cùng ứng dụng, số subscription thường **nhân theo số replica**. Ví dụ DMLC 2 consumer/queue × 3 queue × 3 replica = **18 subscription** toàn hệ thống, còn mỗi queue có **6 consumer** đang đăng ký. Con số cuối còn phụ thuộc pod đã kết nối, lỗi queue, rebalancing hoặc SAC.
+If you deploy **3 replicas** of the same app, subscription counts typically **multiply by the replica count**. For example, DMLC 2 consumers/queue × 3 queues × 3 replicas = **18 subscriptions** system-wide, with **6 registered consumers** per queue. Final numbers also depend on connected pods, queue errors, rebalancing, or SAC.
 
-### Concurrency không phải thứ tự ưu tiên
+### Concurrency Is Not Priority Ordering
 
-Cấu hình nhiều consumer **không đảm bảo** message trong queue priority được xử lý trước message trong normal. Hai queue không chia sẻ một trật tự FIFO toàn cục; broker giao delivery dựa trên subscription và prefetch, còn thời gian hoàn tất phụ thuộc tác vụ thực tế. Nếu priority là yêu cầu SLA, cần thiết kế xử lý ưu tiên bằng **tài nguyên tách biệt**, scheduling hoặc queue topology phù hợp, chứ không dựa duy nhất vào tên queue.
+Configuring multiple consumers **does not guarantee** messages in the priority queue are processed before messages in normal. Two queues do not share a global FIFO order; the broker delivers based on subscriptions and prefetch, while completion time depends on actual task duration. If priority is an SLA requirement, design prioritized processing with **isolated resources**, scheduling, or appropriate queue topology rather than relying on queue names alone.
 
-## 4. Chuẩn bị project và topology hai queue
+## 4. Preparing the Project and Two-Queue Topology
 
-Các ví dụ dưới đây chọn **Java 17 + Spring Boot 3.x + Spring AMQP 3.x**, RabbitMQ AMQP 0-9-1 và tài khoản lab. Trong Spring Boot 3.x, dependency Gradle:
+The examples below use **Java 17 + Spring Boot 3.x + Spring AMQP 3.x**, RabbitMQ AMQP 0-9-1, and lab credentials. In Spring Boot 3.x, Gradle dependency:
 
 ~~~groovy
 dependencies {
@@ -137,7 +137,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -146,9 +146,9 @@ Với Maven:
 </dependency>
 ~~~
 
-**Chú ý theo phiên bản:** Spring Boot 4.x có tổ chức starter RabbitMQ mới, ví dụ **spring-boot-starter-rabbitmq** cho AMQP 0-9-1. Các API listener container cần được đối chiếu với đúng Spring AMQP/Boot mà dự án sử dụng; đoạn cấu hình này chủ đích dành cho Boot 3.x.
+**Version note:** Spring Boot 4.x reorganizes RabbitMQ starters, e.g., **spring-boot-starter-rabbitmq** for AMQP 0-9-1. Listener container APIs must be verified against the exact Spring AMQP/Boot version your project uses; this setup intentionally targets Boot 3.x.
 
-Cấu hình kết nối local trong **application.yml**:
+Local connection settings in **application.yml**:
 
 ~~~yaml
 spring:
@@ -160,9 +160,9 @@ spring:
     virtual-host: /
 ~~~
 
-Tài khoản và mật khẩu chỉ để minh họa lab; phải có user/vhost tương ứng trên broker. Production nên lấy secrets từ cấu hình bảo mật riêng.
+The username and password are for lab illustration only; matching user/vhost must exist on the broker. Production should source secrets from a dedicated secure configuration.
 
-### 4.1. Khai báo exchange, queue và binding
+### 4.1. Declaring Exchange, Queues, and Bindings
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -215,9 +215,9 @@ public class MultiQueueTopology {
 }
 ~~~
 
-Các bean trên mô tả topology. Khi có **RabbitAdmin** hoạt động và quyền RabbitMQ phù hợp, Spring AMQP thường tự khai báo exchange/queue/binding lúc kết nối cần thiết được mở. Kiểm tra **RabbitMQ Management → Exchanges, Queues, Bindings** trước khi thử; việc khai báo bean Java không bảo đảm broker đã có tài nguyên.
+These beans describe topology. With an active **RabbitAdmin** and sufficient RabbitMQ permissions, Spring AMQP normally declares the exchange/queues/bindings when the connection opens. Check **RabbitMQ Management → Exchanges, Queues, Bindings** before testing; declaring Java beans does not guarantee the broker already has the resources.
 
-### 4.2. Publisher gửi vào đúng queue thông qua routing key
+### 4.2. Publisher Sending to the Right Queue via Routing Key
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -249,11 +249,11 @@ public class MultiQueuePublisher {
 }
 ~~~
 
-Đây là **hai routing key**, không phải hai ConnectionFactory hay hai RabbitTemplate. Exchange đưa mỗi message đến queue phù hợp theo binding. Để giữ mục tiêu bài học, ta dùng String payload; khi chuyển sang JSON DTO, cần cấu hình **MessageConverter** và schema tương ứng.
+These are **two routing keys**, not two `ConnectionFactory` beans or two `RabbitTemplate`s. The exchange routes each message to the right queue per binding. To stay focused on the lesson goal, we use String payloads; when moving to JSON DTOs, configure a matching **MessageConverter** and schema.
 
-## 5. Một @RabbitListener nhận từ nhiều queue
+## 5. One @RabbitListener Receiving from Multiple Queues
 
-Spring AMQP cho phép khai báo **mảng queue name** trong annotation **@RabbitListener**:
+Spring AMQP lets you declare an **array of queue names** in the **@RabbitListener** annotation:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -280,15 +280,15 @@ public class MultiQueueOrderListener {
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Framework tạo **một listener endpoint/container** cho phương thức này.
-- Container đăng ký consumer trên **hai queue** theo cách của SMLC hoặc DMLC.
-- **AmqpHeaders.CONSUMER_QUEUE** cho biết delivery đến từ queue nào.
-- Body được chuyển thành String theo **MessageConverter** đã cấu hình.
-- Nếu container ở chế độ **AUTO acknowledge**, nó ACK khi handler kết thúc thành công; lỗi xử lý theo chính sách container.
+- The framework creates **one listener endpoint/container** for this method.
+- The container registers consumers on **both queues** according to SMLC or DMLC semantics.
+- **AmqpHeaders.CONSUMER_QUEUE** tells you which queue the delivery came from.
+- The body is converted to String using the configured **MessageConverter**.
+- If the container is in **AUTO acknowledge** mode, it ACKs when the handler completes normally; failures follow container policy.
 
-Bạn cũng có thể nhận raw **MessageProperties**:
+You can also receive raw **MessageProperties**:
 
 ~~~java
 import org.springframework.amqp.core.MessageProperties;
@@ -305,39 +305,39 @@ public void inspect(String payload, MessageProperties properties) {
 }
 ~~~
 
-Đây là **cách thay thế** cho listener trước, không nên chạy cả hai cùng subscribe cùng hai queue chỉ để quan sát: chúng trở thành competing consumers, nên mỗi method chỉ nhận **một phần** message.
+This is an **alternative** to the previous listener—do not run both subscribed to the same two queues just to observe: they become competing consumers, so each method receives only **a portion** of messages.
 
-### Phân nhánh theo queue mà không dựa vào content
+### Branching by Queue Without Relying on Content
 
 ~~~java
 if (MultiQueueTopology.PRIORITY_QUEUE.equals(queue)) {
-    // Áp dụng policy xử lý priority.
+    // Apply priority processing policy.
 } else if (MultiQueueTopology.NORMAL_QUEUE.equals(queue)) {
-    // Áp dụng policy xử lý normal.
+    // Apply normal processing policy.
 } else {
     throw new IllegalArgumentException("Unknown source queue: " + queue);
 }
 ~~~
 
-Đoạn trên nằm **trong method handle**, dùng biến queue đã nhận bằng **@Header**. Không nên kiểm tra payload bằng tiền tố **priority:** để đoán queue khi broker đã cung cấp metadata queue đáng tin ở phía nhận. Tuy nhiên, queue name cũng **không phải cơ chế xác thực tenant hay phân quyền nghiệp vụ**; vẫn cần validate message và quyền ứng dụng.
+This snippet lives **inside the handle method**, using the `queue` variable injected via **@Header**. Never inspect payloads for a **priority:** prefix to guess the queue when the broker already provides reliable queue metadata on delivery. However, queue name is **not a tenant authentication or business authorization mechanism**; you must still validate messages and application permissions.
 
-### Cùng một method, không có thứ tự toàn cục
+### Same Method, No Global Ordering
 
-Nếu queue priority chứa P1, P2 và queue normal chứa N1, N2, container có thể xử lý xen kẽ:
+If the priority queue holds P1, P2 and the normal queue holds N1, N2, the container may interleave them:
 
 ~~~text
 priority.queue: P1 -> P2
 normal.queue:   N1 -> N2
 
-Một trong nhiều lịch xử lý có thể:
+One of many possible execution schedules:
 P1, N1, N2, P2
 ~~~
 
-Không có cam kết rằng P1/P2 đều được xử lý trước N1/N2, hoặc các tác vụ nghiệp vụ hoàn tất theo thứ tự chỉ vì listener nhận các queue qua cùng một annotation. Khi có nhiều consumer và prefetch lớn, thứ tự hoàn tất càng có thể khác thứ tự broker giao message.
+There is no guarantee that P1/P2 finish before N1/N2, or that business tasks complete in order simply because one annotation listens to both queues. With multiple consumers and large prefetch, completion order diverges even further from broker delivery order.
 
-## 6. Phương án A: SimpleMessageListenerContainer
+## 6. Option A: SimpleMessageListenerContainer
 
-Nếu ứng dụng cần một tập worker xử lý message từ nhiều queue và muốn SMLC co giãn min/max, cấu hình **application.yml** trên Spring Boot 3.x:
+If the application needs a shared worker pool processing messages from multiple queues and wants SMLC min/max scaling, configure **application.yml** on Spring Boot 3.x:
 
 ~~~yaml
 spring:
@@ -351,22 +351,22 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Với listener ở phần 5, SMLC khởi tạo khoảng **2 worker**, mỗi worker đăng ký nhận trên **hai queue**. Nếu tải kéo dài và đáp ứng điều kiện scaling của container, số worker có thể tăng tới **4** rồi giảm dần khi idle.
+With the listener from section 5, SMLC starts roughly **2 workers**, each subscribing to **both queues**. When load persists and meets container scaling conditions, workers can scale up to **4** and gradually back down when idle.
 
-**Phân biệt rõ:**
+**Distinguish clearly:**
 
-- **concurrency=2** không có nghĩa priority được 1 worker, normal được 1 worker.
-- Cũng **không phải** “priority có 2 worker và normal có thêm 2 worker độc lập”.
-- Mỗi worker SMLC có thể nhận delivery của **cả hai queue**. Do đó tải của queue priority có thể chiếm đáng kể thời gian các worker, làm queue normal trễ.
-- Trên RabbitMQ Management, có thể thấy khoảng **2 consumer subscription trên mỗi queue** khi container ổn định; số worker trong JVM vẫn là **2**.
+- **concurrency=2** does not mean 1 worker for priority and 1 worker for normal.
+- Nor does it mean "priority gets 2 workers and normal gets 2 separate workers."
+- Every SMLC worker can receive deliveries from **both queues**. Thus heavy priority queue load can occupy workers and delay the normal queue.
+- In RabbitMQ Management, you will see roughly **2 consumer subscriptions per queue** when stable; JVM worker count remains **2**.
 
-### SMLC co giãn như thế nào?
+### How Does SMLC Scale?
 
-Khi cấu hình **maxConcurrentConsumers** lớn hơn **concurrentConsumers**, SMLC quan sát những chu kỳ active/idle để tăng hoặc giảm consumer. Các thuộc tính như **consecutiveActiveTrigger**, **startConsumerMinInterval**, **consecutiveIdleTrigger** và **stopConsumerMinInterval** điều chỉnh hành vi này.
+When **maxConcurrentConsumers** exceeds **concurrentConsumers**, SMLC monitors active/idle cycles to add or remove consumers. Properties such as **consecutiveActiveTrigger**, **startConsumerMinInterval**, **consecutiveIdleTrigger**, and **stopConsumerMinInterval** govern this behavior.
 
-**Không phải autoscaler phân bổ từng queue.** Nếu priority có tải lớn còn normal gần như rỗng, thuật toán chủ yếu phản ứng với hoạt động của **toàn container**, chứ không tự tạo một nhóm worker cố định cho riêng priority.
+**It is not a per-queue autoscaler.** If priority is heavily loaded while normal is nearly empty, the algorithm reacts primarily to **whole-container** activity rather than dedicating a fixed worker pool exclusively to priority.
 
-Bạn có thể override concurrency trên từng **@RabbitListener** khi dùng SMLC:
+You can override concurrency per **@RabbitListener** when using SMLC:
 
 ~~~java
 @RabbitListener(
@@ -382,18 +382,18 @@ public void handle(String payload) {
 }
 ~~~
 
-Đây là minh họa **thay thế cho annotation ở phần 5**. Với SMLC, **"2-4"** nghĩa là min=2, max=4. Giá trị trên annotation **ghi đè** concurrency lấy từ listener factory cho listener tương ứng.
+This illustrates an **alternative to the annotation in section 5**. With SMLC, **"2-4"** means min=2, max=4. The annotation value **overrides** concurrency inherited from the listener factory for that listener.
 
-### Khi SMLC phù hợp
+### When SMLC Fits
 
-- Nhiều queue có **cùng kiểu xử lý** và không cần cấp tài nguyên khác nhau theo queue.
-- Cần auto-scaling giữa mức min/max của container.
-- Cần các tính năng batching/truyền nhận phù hợp với SMLC.
-- Số queue không thay đổi liên tục lúc runtime, hoặc có thể chấp nhận việc recycle consumers khi chỉnh danh sách queue.
+- Multiple queues share the **same processing style** and do not require distinct per-queue resource quotas.
+- You want auto-scaling between container min/max bounds.
+- You need SMLC-oriented batching/receive features.
+- The queue list does not change constantly at runtime, or recycling consumers when updating the queue list is acceptable.
 
-## 7. Phương án B: DirectMessageListenerContainer
+## 7. Option B: DirectMessageListenerContainer
 
-Nếu muốn **số consumer xác định trên từng queue**, cấu hình Direct container:
+If you want a **deterministic consumer count per queue**, configure the Direct container:
 
 ~~~yaml
 spring:
@@ -406,19 +406,19 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Với **hai queue**, DMLC tạo **2 consumer cho priority** và **2 consumer cho normal**, tổng cộng **4 consumer** trong instance. Mỗi consumer có channel riêng. Thay đổi số queue làm thay đổi tổng số consumer:
+With **two queues**, DMLC creates **2 consumers for priority** and **2 consumers for normal**, totaling **4 consumers** in the instance. Each consumer has its own channel. Changing the queue count changes total consumers:
 
 ~~~text
-2 queue x 2 consumer/queue = 4 consumer
-5 queue x 2 consumer/queue = 10 consumer
-10 queue x 2 consumer/queue = 20 consumer
+2 queues x 2 consumers/queue = 4 consumers
+5 queues x 2 consumers/queue = 10 consumers
+10 queues x 2 consumers/queue = 20 consumers
 ~~~
 
-**Cần tính tài nguyên:** nhiều consumer/channel làm tăng chi phí bộ nhớ và quản trị trên ứng dụng/broker. DMLC không có auto-scaling **concurrentConsumers → maxConcurrentConsumers** như SMLC. Thread xử lý của DMLC phụ thuộc executor của RabbitMQ Java client, nên **số consumer không tự đồng nghĩa số thread vật lý riêng biệt**; cần giám sát thread pool khi nâng consumersPerQueue.
+**Budget resources carefully:** many consumers/channels increase memory and management overhead on both application and broker. DMLC lacks SMLC's **concurrentConsumers → maxConcurrentConsumers** auto-scaling. DMLC processing threads depend on the RabbitMQ Java client's executor, so **consumer count does not automatically equal distinct physical threads**; monitor the thread pool when raising `consumersPerQueue`.
 
-### Đặt concurrency cho từng Direct listener
+### Setting Concurrency per Direct Listener
 
-Annotation **@RabbitListener(concurrency="3")** trên listener dùng Direct factory đặt **consumersPerQueue=3** cho **mỗi queue** mà listener đó theo dõi:
+Setting **@RabbitListener(concurrency="3")** on a listener backed by a Direct factory sets **consumersPerQueue=3** for **each queue** that listener watches:
 
 ~~~java
 @RabbitListener(
@@ -434,32 +434,32 @@ public void handle(String payload) {
 }
 ~~~
 
-Lúc này nếu cả hai queue đã tồn tại và kết nối hợp lệ, mỗi queue có **3 consumer**, tổng 6. Không dùng **"2-4"** ở Direct: dạng khoảng min/max là ngữ nghĩa của **Simple container**, không dành cho **consumersPerQueue**.
+Provided both queues exist and connections are healthy, each queue gets **3 consumers**, totaling 6. Never use **"2-4"** with Direct: min/max range syntax belongs to **Simple containers**, not **consumersPerQueue**.
 
-### Khi DMLC phù hợp
+### When DMLC Fits
 
-- Muốn chọn **n consumer cho mỗi queue** một cách dễ dự đoán.
-- Danh sách queue có thể được thêm/bớt khi chạy và cần giảm việc recycle consumers của queue không liên quan.
-- Muốn giảm bước chuyển message qua queue nội bộ của SMLC.
-- Không cần các tính năng batch-only của SMLC và chấp nhận quản lý concurrency của DMLC/Java client.
+- You want a predictable **n consumers per queue**.
+- Queues may be added/removed at runtime and you want to avoid recycling consumers on unaffected queues.
+- You want to bypass SMLC's internal handoff queue.
+- You do not need SMLC-only batch features and are ready to manage DMLC/Java client concurrency.
 
-### So sánh thực tế với hai queue
+### Practical Comparison with Two Queues
 
-Giả sử hai queue đều có backlog:
+Suppose both queues have a backlog:
 
-| Thiết lập | Priority | Normal | Điều không được suy luận |
+| Setting | Priority | Normal | What NOT to infer |
 | --- | --- | --- | --- |
-| SMLC concurrency=2 | Hai worker có thể nhận | Cũng hai worker đó có thể nhận | Không có hai nhóm worker độc lập |
-| DMLC consumersPerQueue=2 | Hai consumer riêng | Hai consumer riêng khác | Không tự bảo đảm đủ CPU để chạy cả bốn cùng lúc |
-| DMLC consumersPerQueue=4 | Bốn consumer | Bốn consumer | Tăng đều cho cả hai queue, kể cả queue ít việc |
+| SMLC concurrency=2 | Two workers can consume | Those same two workers can consume | There are no two independent worker groups |
+| DMLC consumersPerQueue=2 | Two dedicated consumers | Two different dedicated consumers | Does not guarantee enough CPU to run all four simultaneously |
+| DMLC consumersPerQueue=4 | Four consumers | Four consumers | Scales both queues identically, even low-traffic queues |
 
-**Lưu ý:** hai mô hình có thể hiện cùng con số **2 Consumers** trên mỗi queue trong Management UI, nhưng mô hình thực thi vẫn khác. Hãy quan sát **worker threads, channel count, throughput và latency** cùng nhau.
+**Note:** both models may display the same **2 Consumers** per queue in the Management UI, yet their execution models differ. Inspect **worker threads, channel counts, throughput, and latency** together.
 
-## 8. Muốn phân bổ không đều: tách listener theo queue
+## 8. For Uneven Allocation: Split Listeners by Queue
 
-Một listener nghe nhiều queue có cùng chính sách concurrency cho tập queue của nó. Nếu priority cần nhiều tài nguyên hơn normal, **cách rõ ràng nhất** thường là khai báo **hai listener endpoint**, mỗi endpoint nghe một queue và có concurrency riêng.
+A multi-queue listener applies one concurrency policy across its queue set. If priority needs more resources than normal, the **cleanest approach** is usually declaring **two listener endpoints**, each reading one queue with its own concurrency.
 
-Ví dụ trên **DMLC**, priority cần 4 consumer, normal chỉ cần 1:
+Example on **DMLC** where priority needs 4 consumers and normal needs only 1:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -491,17 +491,17 @@ public class SeparatedOrderListeners {
 }
 ~~~
 
-Đoạn trên giả định ứng dụng có một service **OrderWorkService** do bạn định nghĩa. Hai method có hai container do infrastructure tạo; không có class service trong ví dụ vì logic nghiệp vụ tùy dự án.
+This snippet assumes your application defines an **OrderWorkService** bean. The two methods get two infrastructure-created containers; the service class is omitted because business logic varies by project.
 
-Khi **spring.rabbitmq.listener.type=direct**, annotation concurrency="4" nghĩa **4 consumer trên priority queue** và concurrency="1" nghĩa **1 consumer trên normal queue**. Nếu chuyển sang SMLC, ý nghĩa từng annotation đổi thành **số worker riêng của container cho queue tương ứng**; hai endpoint vẫn tách biệt.
+When **spring.rabbitmq.listener.type=direct**, `concurrency="4"` means **4 consumers on the priority queue** and `concurrency="1"` means **1 consumer on the normal queue**. If switched to SMLC, each annotation sets **that container's dedicated worker count for its queue**; both endpoints remain isolated.
 
-**Quan trọng:** hai listener ở phần này là một **phương án thay thế** cho **MultiQueueOrderListener** phần 5. Không chạy cả hai phương án cùng lúc khi thử phân bổ, nếu không broker sẽ có thêm consumer ngoài dự kiến.
+**Important:** the two listeners here are an **alternative** to **MultiQueueOrderListener** in section 5. Do not run both approaches simultaneously when testing allocation, or the broker will register extra unexpected consumers.
 
-### Có thể cấu hình hai factory khác nhau
+### Configuring Two Separate Factories
 
-Khi priority và normal cần **ACK, prefetch hoặc retry policy riêng**, có thể khai báo hai listener container factory và chọn bằng **containerFactory** trên mỗi annotation.
+When priority and normal require **distinct ACK, prefetch, or retry policies**, declare two listener container factories and select them via **containerFactory** on each annotation.
 
-Ví dụ với SMLC và Spring Boot 3.x, giữ cấu hình nền bằng configurer:
+Example with SMLC and Spring Boot 3.x, preserving base Boot settings via configurer:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -539,7 +539,7 @@ public class OrderListenerFactories {
 }
 ~~~
 
-Gắn vào endpoint:
+Attach to endpoints:
 
 ~~~java
 @RabbitListener(
@@ -559,112 +559,112 @@ public void normal(String payload) {
 }
 ~~~
 
-Khi dùng cách này, **không thêm annotation concurrency ghi đè** nếu bạn muốn giữ mức từ factory. Cùng một ứng dụng có thể có nhiều listener factory; factory được chỉ định tại annotation mới là factory thực sự điều khiển listener đó.
+When using this approach, **do not add an overriding `concurrency` attribute** on the annotation if you want to keep the factory's setting. One application can define multiple listener factories; the factory named on the annotation is the one governing that listener.
 
-### Tách khi nào là hợp lý?
+### When Does Splitting Make Sense?
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 | --- | --- |
-| Hai queue cùng SLA và handler giống nhau | Một @RabbitListener đa queue có thể đủ |
-| Priority cần 4 consumer, normal chỉ cần 1 | Hai endpoint, concurrency riêng |
-| Một queue cần prefetch thấp và một queue cần cao | Factory riêng hoặc container riêng |
-| Một queue cần retry/DLQ khác queue kia | Tách listener để kiểm soát policy rõ ràng |
-| Muốn tránh backlog priority làm ảnh hưởng normal trên SMLC | Tách container và tài nguyên; đo CPU/thread thực tế |
-| Muốn giảm số consumer khi có hàng chục queue tải nhỏ | Đo lại SMLC và DMLC; đừng đặt consumersPerQueue lớn theo thói quen |
+| Two queues with identical SLA and handler logic | One multi-queue `@RabbitListener` may suffice |
+| Priority needs 4 consumers, normal needs 1 | Two endpoints with separate concurrency |
+| One queue needs low prefetch and one needs high prefetch | Separate factories or separate containers |
+| One queue needs different retry/DLQ rules from the other | Split listeners for clear policy control |
+| Want to prevent priority backlogs from starving normal on SMLC | Split containers and resources; measure real CPU/threads |
+| Want fewer consumers across dozens of low-volume queues | Re-evaluate SMLC vs. DMLC; avoid setting large `consumersPerQueue` out of habit |
 
-Tách container tạo miền quản lý tốt hơn, nhưng **chưa phải cô lập tài nguyên tuyệt đối** nếu các container vẫn dùng chung process, executor, connection, CPU hoặc database pool. Với SLA thật sự khác biệt, có thể cần tách service/instance hoặc tài nguyên hạ tầng.
+Splitting containers improves management isolation, yet **does not provide strict resource isolation** if containers still share the same process, executor, connection, CPU, or database pool. For truly divergent SLAs, consider separate service deployments or infrastructure resources.
 
-## 9. Prefetch và phân phối tải: vì sao nhiều consumer vẫn không đều?
+## 9. Prefetch and Load Distribution: Why Multiple Consumers Still Run Unevenly
 
-RabbitMQ có cơ chế **prefetch** giới hạn số message chưa được ACK mà broker có thể giao cho consumer theo thiết lập QoS. Khi một consumer đang giữ nhiều delivery chưa ACK, các message đó có thể nằm trong vùng chờ/đang xử lý của consumer, khiến một consumer khác rảnh nhưng không nhận được phần việc đã được giao trước đó.
+RabbitMQ uses **prefetch** to cap how many unacknowledged messages the broker can deliver to a consumer under QoS settings. When one consumer holds many unacked deliveries, those messages sit in its waiting/processing buffer, leaving another consumer idle without access to messages already pushed to the first.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Queue A có 10 message
+Queue A has 10 messages
 
 Consumer C1, prefetch=10:
-  nhận nhiều message và giữ Unacked
+  receives many messages and keeps them Unacked
 
-Consumer C2 đến sau:
-  có thể không nhận được message đã được C1 nhận trước
+Consumer C2 joins later:
+  cannot receive messages already dispatched to C1
 ~~~
 
-Với đa queue, prefetch tương tác với số subscription và cách container nhận message. Dù cùng một method xử lý A và B, **không có bảo đảm chia thời gian CPU 50/50** giữa hai queue, đặc biệt nếu một queue có lượng publish lớn hoặc xử lý chậm.
+With multiple queues, prefetch interacts with subscription counts and how the container pulls messages. Even when one method handles A and B, **there is no guarantee of a 50/50 CPU split** between queues, especially if one queue has high publish volume or slow processing.
 
-| Prefetch | Ưu điểm | Nhược điểm |
+| Prefetch | Pros | Cons |
 | --- | --- | --- |
-| **1** | Ít message Unacked mỗi consumer; thường giúp cân bằng tốt hơn và quan sát thứ tự dễ hơn | Tốn round-trip/overhead nhiều hơn, có thể giảm throughput |
-| **5–20** | Điểm khởi đầu thử nghiệm với tác vụ trung bình | Một consumer có thể giữ một số message trước khi ACK |
-| **Rất lớn** | Có thể tăng hiệu năng cho tác vụ nhanh và ổn định | Dễ tăng Unacked/bộ nhớ, phân phối không đều và phạm vi redelivery khi lỗi |
+| **1** | Few Unacked messages per consumer; usually improves fairness and ordering visibility | More round-trips/overhead; may reduce throughput |
+| **5–20** | Reasonable starting point for average tasks | One consumer can buffer several messages before ACKing |
+| **Very large** | Can boost throughput for fast, uniform tasks | Easily inflates Unacked/memory, uneven distribution, and redelivery blast radius on failure |
 
-**Không có một con số prefetch tốt cho mọi hệ thống.** Cần đo thời gian xử lý, kích thước payload, độ trễ mạng, mức song song, yêu cầu thứ tự và tốc độ ACK. Spring AMQP các phiên bản hiện đại có mặc định prefetch lớn hơn 1; trong bài lab, ta chủ động dùng 5 hoặc 1 để dễ quan sát.
+**No single prefetch number fits every system.** Measure processing time, payload size, network latency, concurrency, ordering requirements, and ACK rate. Modern Spring AMQP versions default to prefetch > 1; in the lab, we deliberately set 5 or 1 for easier observation.
 
-### Phạm vi của prefetch cần hiểu đúng
+### Understanding Prefetch Scope Correctly
 
-RabbitMQ AMQP 0-9-1 có cách áp dụng prefetch cho consumer subscription, trong khi SMLC và DMLC tạo channel/subscription theo hai mô hình khác nhau. Đừng suy ra một phép tính duy nhất về Unacked chỉ từ **worker count**. Kiểm tra **Consumer count, Unacked và prefetch thực** trong RabbitMQ Management, đồng thời đo latency từng queue.
+RabbitMQ AMQP 0-9-1 applies prefetch per consumer subscription, whereas SMLC and DMLC build channels and subscriptions under two different models. Never compute a single Unacked figure solely from **worker count**. Inspect **Consumer count, Unacked, and effective prefetch** in RabbitMQ Management while measuring per-queue latency.
 
-### ACK và giao lại message
+### ACK and Message Redelivery
 
-Trong chế độ **acknowledge-mode: auto** của Spring:
+In Spring's **acknowledge-mode: auto**:
 
-1. Container gọi handler với message.
-2. Handler trả về thành công.
-3. Container ACK delivery theo cấu hình.
-4. Nếu handler lỗi, container/error handler quyết định reject/requeue theo policy.
+1. The container invokes the handler with the message.
+2. The handler returns normally.
+3. The container ACKs the delivery per configuration.
+4. If the handler throws an error, the container/error handler decides reject/requeue per policy.
 
-**AUTO của Spring không đồng nghĩa AMQP no-ack.** Nếu cần manual ACK, cấu hình **MANUAL** và chịu trách nhiệm gọi basicAck/basicNack đúng delivery tag/channel. Không đưa manual ACK vào ví dụ AUTO ở trên vì có thể gây ACK hai lần.
+**Spring AUTO is not AMQP no-ack.** If manual ACK is required, configure **MANUAL** and explicitly invoke `basicAck`/`basicNack` with the matching delivery tag and channel. Never add manual ACK calls inside the AUTO example above, as double-ACKing causes errors.
 
-Với nhiều queue và nhiều consumer, xử lý song song có thể làm thứ tự hoàn tất khác thứ tự publish. Nếu cần một luồng xử lý có thứ tự trên **một queue**, cân nhắc prefetch thấp, concurrency phù hợp hoặc **Single Active Consumer**; vẫn phải thiết kế idempotency và thứ tự dữ liệu khi redelivery.
+With multiple queues and consumers, parallel processing can make completion order differ from publish order. If ordered processing is required on **a single queue**, consider low prefetch, bounded concurrency, or **Single Active Consumer**; still design idempotency and sequence checks for redeliveries.
 
-## 10. Lỗi ở một queue có thể ảnh hưởng queue khác như thế nào?
+## 10. How Errors on One Queue Can Affect Another Queue
 
-Ví dụ listener chung gọi một API bên ngoài, nhưng tác vụ từ **orders.priority** bị lỗi tạm thời và phải retry lâu.
+Suppose a shared listener calls an external API, and tasks from **orders.priority** encounter transient errors requiring long retries.
 
 ~~~mermaid
 flowchart TD
-    Q1[("Priority backlog")] --> H["Một shared listener"]
+    Q1[("Priority backlog")] --> H["One shared listener"]
     Q2[("Normal backlog")] --> H
-    H --> R{"Xử lý priority bị timeout"}
-    R --> W["Retry/backoff kéo dài"]
-    W -.->|"Chiếm worker đang chạy"| H
-    H --> OK["Normal message có thể phải chờ"]
+    H --> R{"Priority processing times out"}
+    R --> W["Prolonged retry/backoff"]
+    W -.->|"Occupies active worker"| H
+    H --> OK["Normal messages may have to wait"]
 ~~~
 
-Với SMLC, cùng nhóm worker xử lý delivery từ tất cả queue, nên các lần xử lý lâu ở queue này có thể trì hoãn queue khác. Với DMLC, consumer được tạo riêng theo queue, nhưng **cùng process/thread executor/database pool** có thể vẫn bị tranh chấp nếu xử lý bất đồng bộ không được giới hạn.
+With SMLC, the same worker pool processes deliveries from all queues, so slow work on one queue delays others. With DMLC, consumers are created per queue, yet **the same process, client executor, or database pool** can still experience contention if asynchronous or blocking work is unbounded.
 
-### Không dùng một cơ chế retry cho mọi lỗi
+### Do Not Use One Retry Strategy for Every Error
 
-| Loại lỗi | Hướng xử lý |
+| Error type | Handling approach |
 | --- | --- |
-| API tạm thời không khả dụng | Retry có giới hạn và backoff; cân nhắc retry queue |
-| JSON malformed hoặc header không hợp lệ | Phân loại là lỗi không thể tự hồi phục bằng retry lặp vô hạn |
-| Database quá tải | Bảo vệ connection pool, giãn tải, backpressure |
-| Consumer mất connection trước ACK | Chấp nhận khả năng redelivery, xử lý idempotent |
-| Sai routing/binding dẫn tới queue không nhận event | Kiểm tra publisher confirms/returns và topology, không đổ lỗi cho listener |
+| External API temporarily unavailable | Bounded retry with backoff; consider delayed retry queues |
+| Malformed JSON or invalid headers | Classify as unrecoverable; infinite retries will never heal it |
+| Database overloaded | Protect connection pool, shed/pace load, apply backpressure |
+| Consumer loses connection before ACK | Expect redelivery; enforce idempotent handling |
+| Wrong routing/binding causing missing events | Inspect publisher confirms/returns and topology instead of blaming the listener |
 
-**Dead-letter exchange (DLX)** giúp route message bị dead-letter khỏi queue chính khi được cấu hình phù hợp. Nó không tự xuất hiện chỉ vì bạn có hai queue. Nếu dùng **defaultRequeueRejected=true** hoặc retry không giới hạn, poison message có thể quay lại liên tục, làm giảm năng lực xử lý các queue còn lại.
+A **Dead-letter exchange (DLX)** routes dead-lettered messages off the main queue when configured properly. It does not appear automatically simply because you have two queues. If **defaultRequeueRejected=true** or unbounded retries are enabled, a poison message can loop endlessly, starving capacity for other queues.
 
-### Hợp đồng idempotency trên nhiều queue
+### Idempotency Contract Across Multiple Queues
 
-Khi cùng một sự kiện có thể xuất hiện ở **nhiều queue** để phục vụ các nhóm độc lập, chống trùng thường phải có phạm vi theo **consumer nghiệp vụ + eventId**. Chỉ dùng một khóa toàn cục eventId để chặn mọi consumer có thể khiến nhóm nghiệp vụ khác bị bỏ qua sai.
+When the same event appears on **multiple queues** serving independent groups, deduplication must normally be scoped by **business consumer + eventId**. Using a single global `eventId` key to block all consumers can wrongly drop processing for another business group.
 
-Khi một consumer gặp redelivery do crash trước ACK, cần giữ eventId ổn định. Concurrency lớn hoặc DMLC nhiều consumer không tự tạo exactly-once.
+When a consumer triggers redelivery due to crashing before ACK, preserve a stable `eventId`. High concurrency or DMLC with many consumers never creates exactly-once automatically.
 
-## 11. Thêm và xóa queue lúc ứng dụng đang chạy
+## 11. Adding and Removing Queues While the Application Is Running
 
-Spring AMQP cho phép một listener container bổ sung hoặc loại bỏ tên queue đang listen tại runtime, khi phù hợp với phiên bản và loại container. Những API tiêu biểu: **addQueueNames(...)**, **addQueues(...)**, **removeQueueNames(...)**, **removeQueues(...)**.
+Spring AMQP lets a listener container add or remove listened queue names at runtime when supported by the version and container type. Typical APIs: **addQueueNames(...)**, **addQueues(...)**, **removeQueueNames(...)**, **removeQueues(...)**.
 
-**Khác biệt quan trọng:**
+**Key difference:**
 
-- **SMLC:** khi thay đổi danh sách queue, nó thường **cancel và tạo lại toàn bộ consumer** sau khi xử lý các message đã prefetch. Các queue không đổi vẫn có thể bị gián đoạn ngắn.
-- **DMLC:** thêm/bớt **consumer của queue liên quan**, tránh cancel consumer của những queue không đổi.
+- **SMLC:** when changing the queue list, it typically **cancels and recreates all consumers** after processing already-prefetched messages. Unchanged queues may still see a brief pause.
+- **DMLC:** adds/removes **only the consumers of the affected queue**, avoiding cancelling consumers on unchanged queues.
 
-Nếu yêu cầu thường xuyên thêm tenant queue, shard queue hoặc routing partition lúc chạy, đây là một lợi thế vận hành của DMLC.
+If you frequently add tenant queues, shard queues, or routing partitions at runtime, this is an operational advantage of DMLC.
 
-### 11.1. Tìm listener container qua registry
+### 11.1. Finding the Listener Container via the Registry
 
-Các container sinh ra từ annotation thường không phải bean ứng dụng trực tiếp; chúng được quản lý bởi **RabbitListenerEndpointRegistry**. Khi annotation có **id = "multiQueueOrders"** như phần 5, có thể tìm container theo ID:
+Containers generated from annotations are not direct application beans; they are managed by **RabbitListenerEndpointRegistry**. When the annotation has **id = "multiQueueOrders"** as in section 5, you can retrieve the container by ID:
 
 ~~~java
 import org.springframework.amqp.rabbit.listener.AbstractMessageListenerContainer;
@@ -706,39 +706,39 @@ public class ListenerQueueMembership {
 }
 ~~~
 
-Đoạn code dùng cú pháp Java 17 và API Spring AMQP 3.x để minh họa thay đổi subscription. **Không** cấp API HTTP công khai gọi add/remove queueName tùy ý: tên queue phải được xác thực/cho phép theo topology; phần triển khai production cần phân quyền thay đổi cấu hình và đồng bộ giữa các replica.
+This code uses Java 17 syntax and Spring AMQP 3.x APIs to demonstrate updating subscriptions. **Never** expose an unauthenticated public HTTP API allowing arbitrary `add`/`remove` calls: queue names must be validated/authorized against topology, and production rollouts need authorization and synchronization across replicas.
 
-### 11.2. Container không tự tạo queue chỉ vì thêm tên
+### 11.2. Adding a Queue Name Does Not Create the Queue
 
-**addQueueNames("lab.orders.new")** có nghĩa container thử **đăng ký tiêu thụ từ queue đó**; nó **không thay thế** việc tạo queue và binding. Trước khi thêm queue cần:
+**addQueueNames("lab.orders.new")** tells the container to attempt to **subscribe to consume from that queue**; it **does not replace** declaring the queue and binding. Before adding a queue:
 
-1. Xác nhận queue đã được khai báo trên **đúng broker/vhost** và có quyền consume.
-2. Đảm bảo exchange/binding gửi message tới queue theo thiết kế.
-3. Chọn chính sách ACK, DLX, retry và schema phù hợp.
-4. Thay đổi registry/container theo đúng thứ tự, đặc biệt khi có nhiều replica.
-5. Quan sát consumer count và backlog sau thay đổi.
+1. Confirm the queue is already declared on the **right broker/vhost** with consume permissions.
+2. Ensure the exchange/binding routes messages to that queue as designed.
+3. Verify compatible ACK, DLX, retry, and schema policies.
+4. Update the registry/container in proper order, especially across multiple replicas.
+5. Monitor consumer count and backlog after the change.
 
-Nếu xóa queue khỏi danh sách nghe nhưng **không xóa queue trên RabbitMQ**, backlog có thể tiếp tục tích tụ khi publisher vẫn route tới đó. Việc xóa subscription khác với **RabbitAdmin.deleteQueue(...)**.
+If you remove a queue from the listener list without **deleting the queue on RabbitMQ**, messages will keep accumulating if publishers still route there. Removing a subscription differs from **RabbitAdmin.deleteQueue(...)**.
 
-### 11.3. Queue bị thiếu khi start hoặc đang chạy
+### 11.3. Missing Queues at Startup or Runtime
 
-Khi container được cấu hình một số queue chưa tồn tại, Spring AMQP có cơ chế kiểm tra/retry tìm queue; hành vi cụ thể phụ thuộc **missingQueuesFatal**, **autoDeclare**, RabbitAdmin và phiên bản container. Với nhiều queue, một queue thiếu không nhất thiết khiến mọi queue khác dừng nhận, nhưng không nên giả định hệ thống luôn phục hồi mà không giám sát.
+When a container is configured with queues that do not exist yet, Spring AMQP has check/retry mechanisms; exact behavior depends on **missingQueuesFatal**, **autoDeclare**, `RabbitAdmin`, and container version. With multiple queues, one missing queue does not always halt all other queues, yet you should never assume silent recovery without monitoring.
 
-**Cần kiểm tra:**
+**Verify:**
 
-- Queue có tồn tại trên vhost listener đang kết nối không?
-- RabbitAdmin nào chịu trách nhiệm khai báo, có được auto-declare không?
-- Listener dùng **ConnectionFactory** nào, có trỏ sai broker/vhost không?
-- Có consumer-cancel notification do queue bị xóa không?
-- Log listener container có cảnh báo passive declare/connection recovery không?
+- Does the queue exist on the vhost the listener connects to?
+- Which `RabbitAdmin` is responsible for declaring it, and is auto-declare enabled?
+- Which **ConnectionFactory** does the listener use—could it point to the wrong broker/vhost?
+- Was a consumer-cancel notification emitted because the queue was deleted?
+- Do listener container logs show passive declare or connection recovery warnings?
 
-Nếu bạn **chủ động loại bỏ một queue vĩnh viễn**, hãy cập nhật danh sách queue container thay vì để nó tiếp tục thử consume một queue đã xóa.
+If you **intentionally decommission a queue permanently**, update the container's queue list instead of leaving it polling a deleted queue.
 
-## 12. Khởi động và kiểm chứng theo kịch bản
+## 12. Startup and Scenario Verification
 
-### 12.1. Kịch bản A: một multi-queue listener trên SMLC
+### 12.1. Scenario A: One Multi-Queue Listener on SMLC
 
-Dùng topology và publisher phần 4, listener đa queue phần 5 và:
+Use the topology and publisher from section 4, the multi-queue listener from section 5, and:
 
 ~~~yaml
 spring:
@@ -752,7 +752,7 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Đặt **max-concurrency=2** để giữ số worker cố định, dễ quan sát trong lab. Tạo một số message từ publisher:
+Set **max-concurrency=2** to keep worker count fixed and easy to observe in the lab. Send messages from the publisher:
 
 ~~~java
 for (int i = 1; i <= 10; i++) {
@@ -761,7 +761,7 @@ for (int i = 1; i <= 10; i++) {
 }
 ~~~
 
-Vòng lặp này nằm trong **service/runner thử nghiệm** có tham chiếu **MultiQueuePublisher publisher**. Nếu muốn tạo runnable đầy đủ không cần REST API:
+This loop belongs inside a **test service/runner** referencing **MultiQueuePublisher publisher**. To build a complete runnable example without a REST API:
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -792,9 +792,9 @@ class DemoMultiQueueRunner {
 }
 ~~~
 
-**Mặc định demo.publish-on-start=false** để không gửi lặp mỗi lần khởi động consumer. Khi chủ động làm lab, bật cờ đúng **một lần**; nếu chạy nhiều instance đồng thời, chỉ bật ở một instance publisher.
+**Default `demo.publish-on-start=false`** prevents re-sending on every consumer startup. When actively running the lab, toggle the flag **once**; when running multiple instances concurrently, enable it on only one publisher instance.
 
-Log có thể là:
+Logs may look like:
 
 ~~~text
 [queue=lab.orders.priority] priority:P-1
@@ -803,11 +803,11 @@ Log có thể là:
 ...
 ~~~
 
-**Thứ tự log không phải yêu cầu cố định**. Kiểm tra trong Management rằng cả hai queue có consumer, message được deliver/ACK và Ready trở về 0 khi xử lý xong.
+**Log ordering is not guaranteed.** Confirm in Management that both queues have consumers, messages are delivered/ACKed, and Ready returns to 0 after completion.
 
-### 12.2. Kịch bản B: chuyển sang DMLC
+### 12.2. Scenario B: Switching to DMLC
 
-Giữ topology/publisher/listener, **đổi duy nhất cấu hình listener**:
+Keep topology, publisher, and listener identical; **change only the listener configuration**:
 
 ~~~yaml
 spring:
@@ -820,55 +820,55 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Khởi động lại ứng dụng. Với hai queue, dự kiến **bốn consumer subscription** tổng cộng (hai mỗi queue) thay vì hai worker SMLC dùng chung cho hai queue. Quan sát **Channels** để xác nhận mỗi consumer Direct dùng channel riêng.
+Restart the application. With two queues, expect **four consumer subscriptions** total (two per queue) instead of two SMLC workers shared across both queues. Inspect **Channels** to confirm each Direct consumer uses its own channel.
 
-**Chỉ chạy một trong hai phương án khi so sánh.** Nếu vẫn còn instance SMLC đang nghe cùng queue, consumer count sẽ bị cộng dồn và bạn không thể quy kết log cho cấu hình riêng đang thử.
+**Run only one option at a time when comparing.** If an SMLC instance remains listening to the same queues, consumer counts add up and you cannot attribute logs to the configuration under test.
 
-### 12.3. Kịch bản C: xử lý nhiều instance
+### 12.3. Scenario C: Multi-Instance Execution
 
-Chạy hai instance cùng DMLC consumersPerQueue=2, cùng broker/vhost. Nếu mỗi instance có hai queue, RabbitMQ có thể thấy **4 consumer trên mỗi queue**, tổng 8 (khi không có container khác). Một message của một queue chỉ được một consumer trong các competing consumers nhận trên lần delivery thông thường; nó **không tự gửi một bản cho mỗi instance**.
+Run two instances with DMLC `consumersPerQueue=2` on the same broker/vhost. With two queues per instance, RabbitMQ should show **4 consumers per queue**, totaling 8 (assuming no other containers). Each message on a queue goes to only one competing consumer on normal delivery; it is **not automatically broadcast to every instance**.
 
-**Lưu ý giới hạn của kết quả:** nếu queue bật **Single Active Consumer (SAC)**, dù đăng ký nhiều consumer, broker chỉ cấp message cho **một active consumer trên queue** tại một thời điểm; tính toán consumer count không đồng nghĩa throughput tăng theo cùng tỷ lệ.
+**Result caveat:** if a queue enables **Single Active Consumer (SAC)**, even with many registered consumers the broker delivers messages to **only one active consumer per queue** at a time; increasing consumer count will not scale throughput proportionally.
 
-## 13. Cách quan sát để điều chỉnh consumer
+## 13. How to Monitor to Tune Consumers
 
-Trong **RabbitMQ Management**, với từng queue hãy theo dõi:
+In **RabbitMQ Management**, track these metrics per queue:
 
-| Số liệu | Trả lời câu hỏi |
+| Metric | Question it answers |
 | --- | --- |
-| **Consumers** | Có bao nhiêu subscription đang đăng ký vào queue? |
-| **Ready** | Có bao nhiêu message đang chờ được broker giao? |
-| **Unacked** | Có bao nhiêu message đã giao nhưng chưa ACK? |
-| **Publish rate** | Producer đang đưa message vào queue nhanh đến mức nào? |
-| **Deliver/Ack rate** | Consumer đang nhận và hoàn tất ACK nhanh đến đâu? |
-| **Redelivered rate** | Có nhiều message bị giao lại hay không? |
-| **Channels/Connections** | Số channel/connection có tương thích cấu hình container không? |
+| **Consumers** | How many subscriptions are registered on the queue? |
+| **Ready** | How many messages are waiting for broker delivery? |
+| **Unacked** | How many messages are delivered but not yet ACKed? |
+| **Publish rate** | How fast are producers pushing messages into the queue? |
+| **Deliver/Ack rate** | How fast are consumers receiving and finishing ACKs? |
+| **Redelivered rate** | Are many messages being redelivered? |
+| **Channels/Connections** | Do channel/connection counts match container configuration? |
 
-Nếu broker chạy với Docker Compose, service tên **rabbitmq**:
+If the broker runs via Docker Compose with service name **rabbitmq**:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
 docker compose exec rabbitmq rabbitmqctl list_channels connection number consumer_count
 ~~~
 
-Tên service/vhost trong lệnh là ví dụ; dùng tên thực tế của môi trường bạn. **Consumers** trên broker là số subscription AMQP, không phải số thread Java hoặc số lần gọi handler. Với SMLC, một worker có thể có subscription trên nhiều queue; với DMLC mỗi consumer/queue dùng channel riêng.
+Service and vhost names in the commands are examples; substitute your environment's values. **Consumers** on the broker counts AMQP subscriptions, not Java threads or handler calls. With SMLC, one worker can hold subscriptions across multiple queues; with DMLC, each consumer/queue uses a separate channel.
 
-### Diễn giải một số trạng thái
+### Interpreting States
 
-| Quan sát | Nguyên nhân cần kiểm tra | Hành động |
+| Observation | Causes to check | Action |
 | --- | --- | --- |
-| Priority **Ready** tăng, Normal bình thường | Priority publish nhanh hơn xử lý hoặc tác vụ priority chậm | Tách listener, tăng concurrency đúng queue, đo dependency |
-| Cả hai queue Ready tăng nhưng CPU rất cao | Cả hai dùng chung tài nguyên process, DB/API hoặc thread pool | Tối ưu xử lý, cân nhắc scale instance/tách workload |
-| **Unacked** cao, ACK rate thấp | Prefetch cao, handler treo/chậm, transaction kéo dài | Giảm prefetch có đo lường, kiểm tra timeout/deadlock |
-| Một queue Consumers=0 | Container chưa start, tên queue sai, thiếu quyền hoặc missing queue | Đối chiếu logs/ConnectionFactory/queue names |
-| Consumer count gấp đôi dự kiến | Đã chạy hai phương án/lại thêm replica hoặc annotation khác cùng queue | Kiểm tra tất cả @RabbitListener và pod đang chạy |
-| Redelivered tăng mạnh | Consumer crash, exception requeue lặp hoặc mất ACK | Kiểm tra retry, DLQ, idempotency |
-| DMLC consumer tăng nhưng throughput không tăng | Hạn chế CPU, executor, database, SAC hoặc lock nghiệp vụ | Đo bottleneck end-to-end, không chỉ tăng consumersPerQueue |
-| Nhiều queue ít tải nhưng channel quá nhiều | DMLC consumersPerQueue nhân với số queue và replica | Cân nhắc giảm consumersPerQueue hoặc dùng SMLC phù hợp |
+| Priority **Ready** climbs, Normal is fine | Priority publishes faster than consumption or priority tasks are slow | Split listeners, raise concurrency on that queue, measure dependencies |
+| Both queues' Ready climb while CPU is very high | Both share process CPU, DB/API, or thread pools | Optimize processing, consider scaling instances / splitting workloads |
+| High **Unacked**, low ACK rate | High prefetch, hung/slow handler, long transactions | Lower prefetch with measurement, check timeouts/deadlocks |
+| One queue shows Consumers=0 | Container not started, wrong queue name, missing permissions, or missing queue | Cross-check logs, `ConnectionFactory`, and queue names |
+| Consumer count is double expected | Both options running, extra replica, or another annotation on same queue | Audit all `@RabbitListener`s and running pods |
+| Redelivered spikes | Consumer crash, repeated exception requeues, or lost ACKs | Check retry, DLQ, idempotency |
+| DMLC consumers increase yet throughput stays flat | CPU, executor, database, SAC, or business lock bottleneck | Measure end-to-end bottlenecks, don't just raise `consumersPerQueue` |
+| Many low-traffic queues creating too many channels | DMLC `consumersPerQueue` multiplied by queues and replicas | Consider lowering `consumersPerQueue` or using SMLC |
 
-### Quan sát trong ứng dụng
+### In-Application Observability
 
-Một log có cấu trúc nên ghi ít nhất:
+Structured logs should capture at least:
 
 ~~~text
 listener=multiQueueOrders
@@ -878,102 +878,102 @@ outcome=PROCESSED
 processingMs=27
 ~~~
 
-Không nên dùng **eventId** duy nhất của từng message làm metric label, vì có thể tạo cardinality cực lớn. Dùng **queue, listenerId, eventType, outcome** làm nhãn có giới hạn. Với Spring Boot/Micrometer, có thể bật Observation/Tracing theo phiên bản đang dùng để liên kết luồng publish/consume.
+Never use a per-message **eventId** as a metric label, as it creates unbounded cardinality. Use bounded labels like **queue, listenerId, eventType, outcome**. With Spring Boot/Micrometer, enable Observation/Tracing compatible with your version to correlate publish and consume flows.
 
-## 14. Lựa chọn kiến trúc theo mục tiêu thực tế
+## 14. Choosing Architecture for Real-World Goals
 
-### Tình huống A: 20 queue ít tải, payload giống nhau
+### Scenario A: 20 Low-Traffic Queues, Same Payload
 
-Nếu một ứng dụng phục vụ nhiều queue có cùng handler và mỗi queue chỉ phát sinh vài message/phút, DMLC consumersPerQueue=4 có thể tạo **80 consumer subscription trên mỗi replica** khi không cần. Có thể bắt đầu với SMLC ít worker chung, rồi đo latency và starvation trước khi tăng.
+If an app serves many queues with identical handlers and only a few messages per minute each, DMLC `consumersPerQueue=4` creates **80 consumer subscriptions per replica** unnecessarily. Start with SMLC and a few shared workers, then measure latency and starvation before scaling.
 
-Nếu queue được thêm/xóa rất thường xuyên, chi phí recycle consumer của SMLC có thể quan trọng; lúc đó DMLC consumersPerQueue=1 đáng cân nhắc dù số channel cao hơn.
+If queues are added/removed very frequently, SMLC's consumer recycling cost can matter; DMLC `consumersPerQueue=1` becomes worth considering despite higher channel count.
 
-### Tình huống B: 1 queue có SLA 100 ms, 1 queue batch xử lý mất 5 giây
+### Scenario B: 1 Queue with 100 ms SLA, 1 Batch Queue Taking 5 Seconds
 
-Nếu dùng một SMLC listener chung, handler batch kéo dài có thể chiếm worker và ảnh hưởng message cần SLA nhanh. Nên **tách listener container**, giới hạn prefetch và dùng tài nguyên/executor riêng khi cần. Thậm chí có thể tách thành hai service triển khai riêng nếu SLA quan trọng.
+With a shared SMLC listener, long batch handlers occupy workers and hurt fast-SLA messages. **Separate listener containers**, cap prefetch, and use isolated resources/executors when needed—or split into separate deployable services if SLAs are critical.
 
-### Tình huống C: Một đội kỳ vọng tăng consumer để giữ thứ tự
+### Scenario C: Team Expects More Consumers to Preserve Order
 
-Tăng consumer thường **tăng cạnh tranh** và có thể khiến message hoàn tất không theo thứ tự. Nếu bắt buộc giữ thứ tự theo aggregateId, hãy cân nhắc **partition theo khóa** vào nhiều queue, mỗi queue có một luồng xử lý thích hợp hoặc bật **Single Active Consumer**, rồi thiết kế redelivery và idempotency.
+Adding consumers **increases concurrency** and can complete messages out of order. If ordering per `aggregateId` is mandatory, consider **partitioning by key** across multiple queues with appropriate single-stream handling or enabling **Single Active Consumer**, while still designing for redelivery and idempotency.
 
-### Tình huống D: Hai chức năng đều phải xử lý một sự kiện
+### Scenario D: Two Features Both Need to Process One Event
 
-Nếu **Billing** và **Analytics** đều cần xử lý **order.created**, hãy tạo **hai queue riêng**, binding cả hai từ exchange. Đừng tạo hai @RabbitListener trên **cùng một queue** rồi chờ mỗi listener nhận cùng message: đó là **competing consumers**, không phải broadcast.
+If both **Billing** and **Analytics** must process **order.created**, create **two separate queues** both bound from the exchange. Never point two `@RabbitListener`s at **the same queue** expecting both to receive every message: that creates **competing consumers**, not broadcast.
 
-### Tình huống E: 4 consumer cho priority, 1 consumer cho normal
+### Scenario E: 4 Consumers for Priority, 1 Consumer for Normal
 
-Dùng **hai listener endpoint** với concurrency khác nhau như phần 8, thay vì một DMLC container consumersPerQueue=4 trên cả hai queue. Điều này vừa dễ kiểm soát tài nguyên vừa giúp chỉ số backlog và lỗi theo từng nghiệp vụ rõ hơn.
+Use **two listener endpoints** with different concurrency as in section 8, rather than one DMLC container with `consumersPerQueue=4` across both queues. This simplifies resource control and keeps backlog and error metrics clear per business domain.
 
-## 15. Những lỗi và ngộ nhận thường gặp
+## 15. Common Mistakes and Misconceptions
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| “Một listener nghe hai queue thì luôn có hai consumer” | Số consumer phụ thuộc loại container và concurrency; SMLC một worker subscribe nhiều queue | Xác định SMLC/DMLC và kiểm tra RabbitMQ Consumers |
-| “SMLC concurrency=4 nghĩa là 4 consumer chỉ cho queue priority” | Worker SMLC có thể xử lý delivery từ **tất cả queue** của container | Nếu cần cấp riêng priority, tách endpoint |
-| “DMLC consumersPerQueue=4 với 10 queue chỉ tạo 4 consumer” | Đây là **4 trên mỗi queue**, tổng lý thuyết 40 trong một instance | Nhân với số queue và replica trước khi triển khai |
-| “@RabbitListener concurrency='2-4' chạy được cho DMLC” | DMLC nhận giá trị nguyên cho consumersPerQueue | Dùng giá trị như **"2"**, hoặc đổi sang SMLC |
-| “Nhiều consumer luôn chia message đều” | Prefetch, thời gian xử lý, tốc độ publish và lịch broker gây lệch | Điều chỉnh prefetch dựa trên số liệu |
-| “Priority queue tự được xử lý trước normal queue” | Hai queue độc lập, container không mặc nhiên có scheduler ưu tiên | Tách tài nguyên/SLA; đo độ trễ từng queue |
-| “Thêm queue bằng addQueueNames sẽ tạo cả queue và binding” | Container chỉ điều chỉnh subscription | Khai báo topology riêng qua RabbitAdmin/hạ tầng |
-| “Một queue bị thiếu thì chắc chắn tất cả queue dừng” | Hành vi recovery phụ thuộc cấu hình và phiên bản | Xem missingQueuesFatal, autoDeclare, logs |
-| “Hai @RabbitListener trên cùng queue sẽ cùng nhận mọi event” | Chúng cạnh tranh delivery | Dùng queue riêng cho từng nhóm độc lập |
-| “AUTO ACK nghĩa broker không yêu cầu ACK” | Spring AUTO ACK sau xử lý thành công; khác AMQP no-ack | Phân biệt AUTO/MANUAL/NONE |
-| “Concurrency lớn bảo đảm đúng một lần” | Crash trước ACK có thể gây redelivery; retry publish có thể tạo trùng | Giữ eventId, idempotency và transaction |
-| “DMLC consumer nhiều nhưng thread client không cần quan tâm” | DMLC phụ thuộc executor/thread pool của RabbitMQ client | Quan sát thread pool, CPU, blocked tasks |
-| “Đã tăng consumer mà backlog vẫn tăng thì framework hỏng” | Có thể nghẽn DB/API, publisher quá nhanh hoặc SAC giới hạn | Đo tốc độ xử lý và nút thắt end-to-end |
+| "One listener on two queues always means two consumers." | Consumer count depends on container type and concurrency; one SMLC worker subscribes to multiple queues | Identify SMLC/DMLC and check RabbitMQ Consumers |
+| "SMLC concurrency=4 means 4 consumers dedicated to priority queue." | SMLC workers process deliveries from **all queues** on the container | Split endpoints if priority needs dedicated capacity |
+| "DMLC consumersPerQueue=4 with 10 queues creates only 4 consumers." | It is **4 per queue**, theoretically 40 in one instance | Multiply by queues and replicas before deploying |
+| "`@RabbitListener(concurrency='2-4')` works for DMLC." | DMLC expects a single integer for `consumersPerQueue` | Use `"2"` or switch to SMLC |
+| "Multiple consumers always split messages evenly." | Prefetch, processing duration, publish rate, and broker scheduling skew distribution | Tune prefetch from measurements |
+| "Priority queue is automatically processed before normal queue." | Queues are independent; containers do not provide an automatic priority scheduler | Isolate resources/SLAs; measure per-queue latency |
+| "Adding a queue via `addQueueNames` creates the queue and binding." | Container only updates subscriptions | Provision topology separately via `RabbitAdmin`/infra |
+| "One missing queue definitely stops all other queues." | Recovery behavior depends on configuration and version | Inspect `missingQueuesFatal`, `autoDeclare`, and logs |
+| "Two `@RabbitListener`s on the same queue both receive every event." | They compete for deliveries | Use separate queues for independent groups |
+| "AUTO ACK means the broker does not require an ACK." | Spring AUTO ACKs after successful processing; unlike AMQP no-ack | Distinguish AUTO/MANUAL/NONE |
+| "High concurrency guarantees exactly-once." | Crashing before ACK causes redelivery; publish retries can duplicate | Keep `eventId`, idempotency, and transactions |
+| "With many DMLC consumers, client threads don't matter." | DMLC depends on the RabbitMQ client's executor/thread pool | Monitor thread pools, CPU, and blocked tasks |
+| "We added consumers and backlog still grows, so the framework is broken." | May be DB/API bottleneck, faster publishers, or SAC limits | Measure throughput and end-to-end bottlenecks |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Một SMLC listener nghe ba queue, cấu hình concurrency=2 và max-concurrency=2. Có bao nhiêu worker thread, bao nhiêu subscription trên mỗi queue và khoảng bao nhiêu channel cho container?
+**Question 1.** An SMLC listener listens to three queues with `concurrency=2` and `max-concurrency=2`. How many worker threads, how many subscriptions per queue, and roughly how many channels does the container have?
 
-**Câu 2.** Một DMLC listener nghe ba queue với consumersPerQueue=2. Có bao nhiêu consumer subscription trong một instance? Nếu triển khai hai replica, số subscription tổng cộng có thể là bao nhiêu?
+**Question 2.** A DMLC listener listens to three queues with `consumersPerQueue=2`. How many consumer subscriptions exist in one instance? Across two replicas, what can the total subscription count be?
 
-**Câu 3.** Vì sao nhìn thấy “2 Consumers” trên cả queue priority và queue normal chưa đủ để biết ứng dụng dùng SMLC hay DMLC?
+**Question 3.** Why is seeing "2 Consumers" on both the priority queue and normal queue insufficient to tell whether the app uses SMLC or DMLC?
 
-**Câu 4.** Priority cần bốn consumer, normal chỉ cần một. Nên dùng một multi-queue DMLC với consumersPerQueue=4 hay hai listener endpoint riêng?
+**Question 4.** Priority needs four consumers and normal needs only one. Should you use one multi-queue DMLC with `consumersPerQueue=4` or two separate listener endpoints?
 
-**Câu 5.** Khi dùng DMLC, có thể viết **@RabbitListener(concurrency="2-4")** để bật autoscaling không?
+**Question 5.** When using DMLC, can you write **@RabbitListener(concurrency="2-4")** to enable autoscaling?
 
-**Câu 6.** Listener đã cấu hình nghe queue A và B. Khi dùng **addQueueNames("C")**, API có tự tạo queue C và binding trên broker không?
+**Question 6.** A listener is configured to listen to queues A and B. When calling **addQueueNames("C")**, does the API automatically create queue C and its binding on the broker?
 
-**Câu 7.** Vì sao hai listener trên cùng queue không bảo đảm mỗi listener thấy mọi message?
+**Question 7.** Why do two listeners on the same queue not guarantee that each listener sees every message?
 
-**Câu 8.** Một consumer giữ nhiều message Unacked khi prefetch lớn, khiến consumer khác rảnh. Bạn cần kiểm tra gì trước khi tăng số consumer?
+**Question 8.** One consumer holds many Unacked messages due to high prefetch, leaving another consumer idle. What should you inspect before adding more consumers?
 
-**Câu 9.** Khi consumer mất kết nối trước ACK, một message có thể được giao lại qua queue nào và phải bảo vệ nghiệp vụ bằng cách nào?
+**Question 9.** When a consumer loses connection before ACKing, through which queue can a message be redelivered and how must business logic be protected?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **2 worker SMLC**, thường **2 subscription trên mỗi queue** (tổng 6), và **2 channel** tương ứng hai worker trong điều kiện ổn định.
-2. **6 subscription** mỗi instance; **12** ở hai replica nếu tất cả subscribe thành công.
-3. SMLC có worker chung cho cả tập queue, trong khi DMLC có consumer/channel riêng theo queue; số subscription giống nhau không phản ánh cấu trúc thực thi.
-4. **Hai endpoint riêng** để đặt concurrency 4 và 1, không tăng đều cả hai.
-5. **Không.** Direct nhận số nguyên cho consumersPerQueue; khoảng min-max thuộc Simple container.
-6. **Không.** Queue/binding phải tồn tại hoặc được tạo riêng bởi RabbitAdmin/hạ tầng.
-7. Vì các consumer cùng queue **cạnh tranh** nhận delivery; mỗi message bình thường được giao cho một consumer tại một thời điểm.
-8. Kiểm tra **prefetch, Unacked, thời gian xử lý, ACK rate** và bottleneck thay vì chỉ tăng consumer count.
-9. Có thể redelivery trên **cùng queue** tới consumer khác nếu delivery chưa ACK; bảo vệ bằng eventId ổn định, idempotency và transaction thích hợp.
+1. **2 SMLC workers**, typically **2 subscriptions per queue** (6 total), and **2 channels** corresponding to the two workers when steady.
+2. **6 subscriptions** per instance; **12** across two replicas if all subscribe successfully.
+3. SMLC shares workers across the whole queue set, whereas DMLC has per-queue consumers/channels; identical subscription counts do not reveal execution structure.
+4. **Two separate endpoints** to set concurrency 4 and 1 independently, rather than scaling both equally.
+5. **No.** Direct expects an integer for `consumersPerQueue`; min-max ranges belong to Simple containers.
+6. **No.** The queue/binding must exist or be created separately by `RabbitAdmin`/infrastructure.
+7. Because consumers on the same queue **compete** for deliveries; each message is normally delivered to one consumer at a time.
+8. Inspect **prefetch, Unacked, processing duration, ACK rate**, and bottlenecks rather than just raising consumer count.
+9. Unacked deliveries can redeliver on the **same queue** to another consumer; protect with a stable `eventId`, idempotency, and appropriate transactions.
 
-## 17. Checklist cho môi trường production
+## 17. Production Checklist
 
-Trước khi chọn listener container để nhận từ nhiều queue, hãy xác nhận:
+Before choosing a listener container to consume from multiple queues, verify:
 
-1. **Topology:** exchange, routing key, binding và queue nào là chủ sở hữu của dịch vụ?
-2. **Mục đích nghe nhiều queue:** cùng một handler/schema hay các nghiệp vụ có SLA khác nhau?
-3. **Container type:** Simple hay Direct, chọn vì lý do kỹ thuật cụ thể nào?
-4. **Consumer count:** đã tính theo **queue × consumersPerQueue × replica** với DMLC hay theo worker toàn container với SMLC chưa?
-5. **Phân bổ không đều:** queue nào cần container, factory, prefetch và retry riêng?
-6. **Prefetch/ACK:** có phù hợp thời gian xử lý, kích thước message và yêu cầu thứ tự không?
-7. **Retry/dead-letter:** một poison message có gây vòng lặp hoặc nghẽn các queue còn lại không?
-8. **Idempotency:** có xử lý an toàn khi redelivery, publisher retry hoặc crash trước ACK không?
-9. **Runtime queue changes:** thêm/bớt queue có cần được điều phối với RabbitAdmin, broker và các replica không?
-10. **Observability:** có theo dõi Consumers, Ready, Unacked, latency, ACK/redelivery rate, CPU, thread pool và DLQ từng queue không?
-11. **Broker/vhost:** mọi consumer có thực sự dùng đúng ConnectionFactory và quyền consume không?
-12. **Cách thử nghiệm:** đã đo hệ thống dưới workload lệch tải, queue thiếu, sự cố mạng và thay đổi số replica chưa?
+1. **Topology:** Which exchanges, routing keys, bindings, and queues does the service own?
+2. **Purpose of listening to multiple queues:** Same handler/schema, or business flows with different SLAs?
+3. **Container type:** Simple or Direct, and for what concrete technical reason?
+4. **Consumer count:** Calculated as **queues × consumersPerQueue × replicas** for DMLC, or container-wide workers for SMLC?
+5. **Uneven allocation:** Which queues need dedicated containers, factories, prefetch, and retries?
+6. **Prefetch/ACK:** Aligned with processing duration, message size, and ordering requirements?
+7. **Retry/dead-letter:** Could one poison message loop or starve the remaining queues?
+8. **Idempotency:** Safe against redelivery, publisher retries, or crashes prior to ACK?
+9. **Runtime queue changes:** Does adding/removing queues require coordination with `RabbitAdmin`, the broker, and replicas?
+10. **Observability:** Tracking Consumers, Ready, Unacked, latency, ACK/redelivery rates, CPU, thread pools, and DLQ per queue?
+11. **Broker/vhost:** Do all consumers use the right `ConnectionFactory` with valid consume permissions?
+12. **Testing:** Tested under skewed load, missing queues, network faults, and replica scaling?
 
-**Kết luận:** **@RabbitListener có thể nghe nhiều queue**, nhưng cách phân bổ consumer phụ thuộc loại **listener container**. **SMLC** tổ chức một tập worker xử lý delivery từ các queue và có thể co giãn min/max; **DMLC** cấp **consumersPerQueue** riêng trên từng queue, phù hợp với mô hình thay đổi queue động và đếm consumer theo queue. Khi các queue có tải, SLA hoặc chính sách lỗi khác nhau, hãy cân nhắc **tách listener endpoint/container** thay vì cố ép một cấu hình chung. Kết hợp thiết kế container với **RabbitTemplate, exchange/binding, prefetch, ACK, retry, dead-letter, idempotency và quan sát hệ thống** để duy trì xử lý bất đồng bộ đáng tin cậy.
+**Conclusion:** **@RabbitListener can listen to multiple queues**, yet consumer allocation depends on the **listener container** type. **SMLC** maintains a shared worker pool across queues with optional min/max scaling; **DMLC** provisions **consumersPerQueue** independently per queue, fitting dynamic queue membership and per-queue consumer sizing. When queues differ in load, SLA, or error policies, consider **splitting listener endpoints/containers** instead of forcing one shared setup. Combine container design with **RabbitTemplate, exchanges/bindings, prefetch, ACK, retry, dead-lettering, idempotency, and system observability** to sustain reliable asynchronous processing.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP – Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html)
 - [Spring AMQP – Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html)
@@ -981,5 +981,5 @@ Trước khi chọn listener container để nhận từ nhiều queue, hãy xá
 - [Spring AMQP – Container Configuration Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)
 - [Spring AMQP – Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html)
 - [Spring AMQP – Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html)
-- [Spring Boot – AMQP (theo phiên bản)](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
+- [Spring Boot – AMQP (by version)](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
 - [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)

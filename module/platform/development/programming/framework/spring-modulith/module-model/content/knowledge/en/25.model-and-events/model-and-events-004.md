@@ -1,12 +1,12 @@
-# Event type ở API package
+# Event Types in the API Package
 
-Trong modular monolith, một module có thể phát sự kiện để thông báo rằng một việc nghiệp vụ đã xảy ra. Module khác đăng ký lắng nghe sự kiện và tự thực hiện phần việc của mình. Cách giao tiếp này giảm sự phụ thuộc gọi trực tiếp giữa các module, nhưng kiểu dữ liệu của sự kiện vẫn là một phần hợp đồng mà bên phát và bên nhận cùng sử dụng.
+In a modular monolith, a module can publish an event to notify others that a business occurrence has taken place. Other modules register listeners for the event and carry out their own responsibilities. This communication style reduces direct-call dependencies between modules, yet the event data type remains part of the shared contract used by both the publisher and the consumers.
 
-Với Spring Modulith, nếu sự kiện được tiêu thụ từ module khác, kiểu event phải nằm trong API mà module phát công khai. Ta có thể đặt event trong package gốc của module hoặc trong một named interface được đánh dấu bằng `@NamedInterface`. Đặt event trong package `internal` sẽ tạo phụ thuộc vào chi tiết nội bộ và vi phạm ranh giới module khi module khác tham chiếu kiểu đó.
+With Spring Modulith, if an event is consumed by another module, the event type must reside in the API exposed by the publishing module. You can place the event in the module's root package or in a named interface annotated with `@NamedInterface`. Placing the event in an `internal` package creates a dependency on internal details and violates module boundaries when another module references that type.
 
-## 1. Vì sao event type thuộc API của module phát?
+## 1. Why Do Event Types Belong to the Publisher's API?
 
-Giả sử module `orders` phát thông báo khi đơn hàng hoàn tất. Module `billing` cần nhận thông tin để tạo hóa đơn, còn module `notifications` cần gửi email xác nhận.
+Suppose the `orders` module emits a notification when an order completes. The `billing` module needs the information to generate an invoice, and the `notifications` module needs to send a confirmation email.
 
 ```text
 com.example
@@ -21,20 +21,20 @@ com.example
     └── NotificationEventHandler.java
 ```
 
-Event `OrderCompleted` là hợp đồng do `orders` sở hữu. Module tiêu thụ chỉ cần biết những dữ liệu mà hợp đồng công bố, ví dụ mã đơn hàng, tổng tiền và thời điểm hoàn tất. Chúng không cần biết `OrderService` lưu đơn hàng thế nào, entity được ánh xạ ra sao hoặc transaction nội bộ được tổ chức như thế nào.
+The `OrderCompleted` event is a contract owned by `orders`. Consuming modules only need to know the data exposed by the contract, such as the order ID, total amount, and completion timestamp. They do not need to know how `OrderService` persists orders, how entities are mapped, or how internal transactions are organized.
 
-Vì vậy, hãy đặt kiểu event trong API package của module phát. Điều này giúp Spring Modulith nhận diện phụ thuộc vào một giao diện được công khai và cho phép kiểm tra kiến trúc bằng `ApplicationModules.verify()`.
+Therefore, place the event type in an API package of the publishing module. This lets Spring Modulith recognize the dependency on an exposed interface and enables architectural verification via `ApplicationModules.verify()`.
 
-## 2. Công khai event bằng named interface
+## 2. Exposing Events via a Named Interface
 
-Một cách tổ chức rõ ràng là tạo package `api` trong module `orders` và đánh dấu nó là named interface. Tạo file `package-info.java`:
+A clean organization is to create an `api` package inside the `orders` module and mark it as a named interface. Create `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.orders.api;
 ```
 
-Khai báo event trong cùng package:
+Declare the event in the same package:
 
 ```java
 package com.example.orders.api;
@@ -50,13 +50,13 @@ public record OrderCompleted(
 ) {}
 ```
 
-`OrderCompleted` là một Java record nên các thành phần dữ liệu được công khai qua accessor và không thể gán lại sau khi khởi tạo. Đây là dạng phù hợp cho event mang dữ liệu bất biến. Tính bất biến của record chỉ áp dụng trực tiếp cho các tham chiếu thành phần; nếu event chứa collection hoặc object có thể thay đổi, cần tạo bản sao bất biến hoặc chỉ đưa dữ liệu giá trị cần thiết vào event.
+`OrderCompleted` is a Java record, so its data components are exposed via accessors and cannot be reassigned after instantiation. This suits events carrying immutable data. A record's immutability applies directly only to its component references; if an event contains mutable collections or objects, create immutable copies or include only the necessary value data in the event.
 
-Named interface `api` công khai event cho module khác. Những kiểu như `OrderEntity`, repository hoặc service triển khai vẫn có thể nằm trong package nội bộ và không cần xuất hiện trong hợp đồng này.
+The `api` named interface exposes the event to other modules. Types such as `OrderEntity`, repositories, or service implementations can remain in internal packages and do not need to appear in this contract.
 
-## 3. Phát event từ module sở hữu
+## 3. Publishing Events from the Owning Module
 
-Module `orders` dùng `ApplicationEventPublisher` để phát event sau khi hoàn tất thao tác nghiệp vụ:
+The `orders` module uses `ApplicationEventPublisher` to emit the event after completing its business operation:
 
 ```java
 package com.example.orders.internal;
@@ -79,7 +79,7 @@ public class OrderService {
 
     @Transactional
     public void completeOrder(UUID orderId) {
-        // Kiểm tra và cập nhật trạng thái đơn hàng trong module orders.
+        // Validate and update order status inside the orders module.
 
         events.publishEvent(new OrderCompleted(
                 orderId,
@@ -90,13 +90,13 @@ public class OrderService {
 }
 ```
 
-Đoạn mã dùng tổng tiền minh họa để tập trung vào cấu trúc event. Trong ứng dụng thực tế, module `orders` lấy tổng tiền từ kết quả nghiệp vụ đã được tính toán và chỉ phát event sau khi các điều kiện hoàn tất đơn hàng được đáp ứng.
+The snippet uses an illustrative total amount to focus on event structure. In a real application, the `orders` module obtains the total from computed business results and emits the event only after order completion conditions are satisfied.
 
-Event được tạo và phát bởi module sở hữu hợp đồng. Module khác không nên tự tạo `OrderCompleted` để yêu cầu module `orders` thực hiện một thao tác; event mô tả điều đã xảy ra. Nếu cần yêu cầu xử lý và nhận kết quả, hãy dùng API đồng bộ phù hợp.
+Events are created and published by the module owning the contract. Other modules should not construct `OrderCompleted` themselves to ask `orders` to perform an operation; an event describes what has happened. If you need to request processing and receive a result, use an appropriate synchronous API.
 
-## 4. Lắng nghe event từ module khác
+## 4. Listening for Events from Another Module
 
-Module `billing` import event từ named interface `orders::api` và đăng ký listener:
+The `billing` module imports the event from the `orders::api` named interface and registers a listener:
 
 ```java
 package com.example.billing;
@@ -110,18 +110,18 @@ public class BillingEventHandler {
 
     @ApplicationModuleListener
     public void on(OrderCompleted event) {
-        // Tạo yêu cầu lập hóa đơn dựa trên dữ liệu event.
+        // Create an invoicing request based on event data.
     }
 }
 ```
 
-`@ApplicationModuleListener` là listener dành cho giao tiếp giữa các application module. Theo cấu hình mặc định, annotation kết hợp xử lý bất đồng bộ với `@TransactionalEventListener` ở pha `AFTER_COMMIT` và một transaction mới cho listener. Vì vậy, event được xử lý sau khi transaction phát event commit thành công; listener không chạy đồng bộ trong cùng luồng với nơi phát event. Nếu phát event ngoài transaction, transactional listener mặc định không được gọi trừ khi cấu hình fallback phù hợp.
+`@ApplicationModuleListener` is a listener designed for communication between application modules. By default, this annotation combines asynchronous execution with `@TransactionalEventListener` at the `AFTER_COMMIT` phase and a new transaction for the listener. As a result, the event is processed after the event-publishing transaction commits successfully; the listener does not run synchronously on the publishing thread. If an event is published outside a transaction, a transactional listener is not invoked by default unless an appropriate fallback is configured.
 
-Nếu cần xử lý thông báo, module `notifications` có thể đăng ký một listener khác nhận cùng kiểu `OrderCompleted`. Module phát không cần biết có bao nhiêu listener đang đăng ký.
+When notifications are also needed, the `notifications` module can register another listener accepting the same `OrderCompleted` type. The publishing module does not need to know how many listeners are registered.
 
-## 5. Giới hạn phụ thuộc vào named interface
+## 5. Restricting Dependencies to the Named Interface
 
-Trong `package-info.java` của module `billing`, khai báo chỉ cho phép phụ thuộc vào named interface `api` của `orders`:
+In `package-info.java` of the `billing` module, declare that it is only allowed to depend on the `api` named interface of `orders`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -130,27 +130,27 @@ Trong `package-info.java` của module `billing`, khai báo chỉ cho phép ph�
 package com.example.billing;
 ```
 
-Giá trị `orders::api` xác định rõ module đích và named interface được phép sử dụng. Khi đó `BillingEventHandler` có thể tham chiếu `OrderCompleted` vì kiểu này nằm trong API đã công khai.
+The value `orders::api` explicitly specifies the target module and the permitted named interface. `BillingEventHandler` can then reference `OrderCompleted` because this type resides in the exposed API.
 
-Nếu `OrderCompleted` được chuyển vào `com.example.orders.internal`, `billing` sẽ tham chiếu một kiểu nội bộ. Spring Modulith có thể phát hiện vi phạm khi kiểm tra cấu trúc module, dù lớp Java có thể biên dịch nếu kiểu được khai báo `public` và Spring có thể khởi tạo listener.
+If `OrderCompleted` is moved into `com.example.orders.internal`, `billing` will reference an internal type. Spring Modulith can detect this violation during module structure checks, even if the Java classes still compile because the type is declared `public` and Spring can instantiate the listener.
 
-Nếu không cần named interface riêng, có thể đặt event trực tiếp trong package gốc `com.example.orders`. Package gốc là API công khai mặc định của module. Khi đó module tiêu thụ có thể khai báo `allowedDependencies = "orders"` nếu muốn giới hạn phụ thuộc theo module thay vì theo named interface.
+If a separate named interface is unnecessary, you can place the event directly in the root package `com.example.orders`. The root package is a module's default public API. Consuming modules can then declare `allowedDependencies = "orders"` if they want to restrict dependencies at the module level rather than per named interface.
 
-## 6. Chọn dữ liệu phù hợp cho event contract
+## 6. Choosing Appropriate Data for the Event Contract
 
-Event công khai là hợp đồng có thể được nhiều module sử dụng và có thể tồn tại lâu hơn một lần triển khai. Thiết kế event nên ổn định, mô tả sự kiện nghiệp vụ và chỉ mang dữ liệu cần thiết cho bên nhận.
+A public event is a contract that may be consumed by multiple modules and outlive a single deployment. Event design should be stable, describe the business occurrence, and carry only the data needed by recipients.
 
-- Ưu tiên mã định danh, giá trị, thời điểm và dữ liệu mô tả sự kiện. Bên nhận có thể dùng ID để truy vấn thêm thông tin qua API phù hợp nếu cần.
-- Tránh công khai JPA entity, Hibernate proxy, repository hoặc service nội bộ. Những kiểu này làm hợp đồng phụ thuộc vào cách triển khai và vòng đời persistence.
-- Không đưa object mutable dùng chung giữa các module vào event. Dùng record với kiểu dữ liệu giá trị, hoặc sao chép collection thành dạng bất biến.
-- Đặt tên event theo sự kiện đã xảy ra, ví dụ `OrderCompleted`, `PaymentReceived` hoặc `ShipmentDispatched`.
-- Khi thay đổi cấu trúc event, xem xét các listener hiện có. Thêm field có thể có giá trị mặc định hoặc cách tương thích rõ ràng; đổi tên hay xóa field có thể làm hỏng consumer.
+- Prefer identifiers, values, timestamps, and descriptive event data. Recipients can use an ID to query additional information via an appropriate API if necessary.
+- Avoid exposing JPA entities, Hibernate proxies, repositories, or internal services. Such types couple the contract to implementation details and persistence lifecycles.
+- Do not include shared mutable objects across modules in events. Use records with value types, or copy collections into immutable forms.
+- Name events after occurrences that have already happened, such as `OrderCompleted`, `PaymentReceived`, or `ShipmentDispatched`.
+- When changing event structure, review existing listeners. Adding fields can use defaults or explicit compatibility strategies; renaming or removing fields can break consumers.
 
-Ví dụ, event chỉ chứa `orderId` có thể phù hợp nếu consumer có quyền gọi một API công khai để lấy chi tiết đơn hàng. Nếu consumer cần tổng tiền đúng tại thời điểm hoàn tất, đưa `total` vào event giúp giữ lại sự kiện tại thời điểm đó mà không phụ thuộc vào trạng thái đơn hàng có thể thay đổi sau này.
+For example, an event containing only `orderId` may suffice if consumers have permission to call a public API for order details. If consumers need the exact total at the moment of completion, including `total` in the event preserves the point-in-time fact without depending on order state that could change later.
 
-## 7. Kiểm chứng ranh giới module
+## 7. Verifying Module Boundaries
 
-Tạo bài test kiến trúc để xác nhận event type được sử dụng thông qua API công khai:
+Create an architecture test to confirm that event types are used through the exposed API:
 
 ```java
 package com.example;
@@ -167,23 +167,23 @@ class ModularityTests {
 }
 ```
 
-Kiểm tra này phân tích các phụ thuộc giữa module, bao gồm tham chiếu kiểu `OrderCompleted` trong listener. Nếu event được đặt trong package nội bộ hoặc module `billing` tham chiếu một named interface không được cho phép, kiểm tra sẽ báo vi phạm tương ứng.
+This check analyzes dependencies between modules, including references to `OrderCompleted` inside listeners. If the event is placed in an internal package or the `billing` module references an unpermitted named interface, the check reports a corresponding violation.
 
-Khi thiết kế event contract, hãy kiểm tra cả hai phía: module phát sở hữu và công khai kiểu event; module nhận chỉ tham chiếu phần API được phép. Việc đăng ký listener thành công ở ApplicationContext không thay thế kiểm tra kiến trúc này.
+When designing event contracts, verify both sides: the publishing module owns and exposes the event type; the receiving module references only the allowed API surface. Successful listener registration in the ApplicationContext does not replace this architectural check.
 
-## 8. Bài tập thực hành
+## 8. Hands-On Exercise
 
-1. Tạo module `orders` và package `orders.api`.
-2. Đánh dấu `orders.api` bằng `@NamedInterface("api")` và khai báo record `OrderCompleted`.
-3. Phát event bằng `ApplicationEventPublisher` sau khi thao tác hoàn tất đơn hàng thành công.
-4. Tạo listener trong module `billing` bằng `@ApplicationModuleListener`.
-5. Giới hạn `billing` chỉ phụ thuộc vào `orders::api` bằng `allowedDependencies`.
-6. Chạy `ApplicationModules.of(Application.class).verify()` để kiểm tra kiến trúc.
-7. Thử chuyển `OrderCompleted` vào package `orders.internal`, quan sát vi phạm và đưa event trở lại API package.
+1. Create the `orders` module and the `orders.api` package.
+2. Annotate `orders.api` with `@NamedInterface("api")` and declare the `OrderCompleted` record.
+3. Publish the event with `ApplicationEventPublisher` after an order completion operation succeeds.
+4. Create a listener in the `billing` module using `@ApplicationModuleListener`.
+5. Restrict `billing` to depend only on `orders::api` via `allowedDependencies`.
+6. Run `ApplicationModules.of(Application.class).verify()` to check the architecture.
+7. Try moving `OrderCompleted` into `orders.internal`, observe the violation, and move the event back to the API package.
 
-Sau bài tập, bạn cần giải thích được vì sao event type là một phần API của module phát, vì sao consumer phải phụ thuộc vào named interface hoặc package gốc được công khai, và vì sao không nên đưa entity hay service nội bộ vào event contract.
+After the exercise, you should be able to explain why event types belong to the publishing module's API, why consumers must depend on an exposed named interface or root package, and why internal entities or services should not be placed in event contracts.
 
-## Tài liệu tham khảo
+## References
 
 - [Application Modules – Spring Modulith Reference](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Events – Spring Modulith Reference](https://docs.spring.io/spring-modulith/reference/events.html)

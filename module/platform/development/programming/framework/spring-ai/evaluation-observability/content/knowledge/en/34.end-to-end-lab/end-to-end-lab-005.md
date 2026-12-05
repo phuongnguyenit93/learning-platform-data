@@ -1,53 +1,53 @@
-# Bật metric và trace cho một luồng RAG hoặc tool calling
+# Enabling Metrics and Traces for a RAG or Tool-Calling Flow
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** End-to-End Lab  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; while measuring metrics, traces, cost, and latency to detect causes of degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Spring AI tạo Micrometer observations cho ChatClient, ChatModel, Advisor, EmbeddingModel, VectorStore và tool calls.
-2. Bật metrics bằng Spring Boot Actuator và xuất metrics qua Prometheus.
-3. Bật distributed tracing bằng Micrometer Tracing/OpenTelemetry và gửi spans qua OTLP.
-4. Đọc span tree của một request RAG hoặc tool calling và xác định thành phần gây chậm.
-5. Phân biệt metric timer, active operation, token usage và trace span.
-6. Tạo custom observation cho toàn bộ RAG pipeline và metric cho kết quả nghiệp vụ cần theo dõi.
-7. Thiết kế low-cardinality tags, sampling và context propagation phù hợp.
-8. Kiểm tra telemetry hoạt động, xây dashboard cơ bản và xử lý các lỗi thường gặp.
+1. Explain how Spring AI creates Micrometer observations for `ChatClient`, `ChatModel`, `Advisor`, `EmbeddingModel`, `VectorStore`, and tool calls.
+2. Enable metrics with Spring Boot Actuator and export them via Prometheus.
+3. Enable distributed tracing with Micrometer Tracing/OpenTelemetry and send spans over OTLP.
+4. Read the span tree of a RAG or tool-calling request and pinpoint which component causes latency.
+5. Distinguish metric timers, active operations, token usage, and trace spans.
+6. Create a custom observation for the full RAG pipeline and metrics for business outcomes to monitor.
+7. Design appropriate low-cardinality tags, sampling, and context propagation.
+8. Verify telemetry is working, build a starter dashboard, and troubleshoot common issues.
 
-## 1. Metrics, traces và logs trả lời các câu hỏi khác nhau
+## 1. Metrics, Traces, and Logs Answer Different Questions
 
-Một ứng dụng Spring AI có thể trả lời chậm vì vector search mất nhiều thời gian, model provider phản hồi chậm, tool service timeout hoặc prompt/context quá lớn. Ba loại telemetry giúp điều tra ở ba mức:
+A Spring AI application can respond slowly because vector search takes a long time, the model provider responds slowly, a tool service times out, or the prompt/context is too large. Three telemetry pillars help investigate at three levels:
 
-| Loại telemetry | Câu hỏi chính | Ví dụ |
+| Telemetry Type | Primary Question | Example |
 | --- | --- | --- |
-| Metrics | Hiện tượng xảy ra bao nhiêu lần, nhanh/chậm ra sao, xu hướng thế nào? | P95 model latency, số token/phút, tỷ lệ tool lỗi |
-| Traces | Một request cụ thể đã đi qua những bước nào và mất thời gian ở đâu? | HTTP request → RAG advisor → vector query → chat model |
-| Logs | Sự kiện cụ thể nào đã xảy ra và có chi tiết gì cần đọc? | Timeout, lỗi provider, retry, validation failure |
+| Metrics | How often does an event occur, how fast/slow is it, and what is the trend? | P95 model latency, tokens/minute, tool error rate |
+| Traces | Which steps did a specific request pass through and where was time spent? | HTTP request → RAG advisor → vector query → chat model |
+| Logs | Which specific event happened and what details need reading? | Timeouts, provider errors, retries, validation failures |
 
-Spring AI dùng Micrometer Observation để phát ra thông tin quan sát cho các thành phần AI. Spring Boot nối các observations với metrics và tracing handlers. Một observation có thể tạo timer/counter và span; vì vậy cùng một operation có thể xuất hiện trong cả dashboard metrics lẫn trace backend.
+Spring AI uses Micrometer Observation to emit observability signals for AI components. Spring Boot wires observations to metrics and tracing handlers. A single observation can produce timers/counters and spans, so the same operation can appear in both metrics dashboards and the trace backend.
 
-Metrics thường được tổng hợp theo những nhãn có số giá trị hữu hạn. Traces giữ chi tiết của từng request, bao gồm quan hệ cha/con giữa các spans. Logs ghi thông tin sự kiện và có thể mang `traceId`/`spanId` để tra cứu cùng trace.
+Metrics are typically aggregated across tags with bounded values. Traces retain per-request details, including parent/child relationships between spans. Logs record event details and can carry `traceId`/`spanId` to jump to the matching trace.
 
-### Phạm vi instrumentation có sẵn
+### Built-In Instrumentation Coverage
 
-Spring AI 2.1.0 có observations cho:
+Spring AI 2.1.0 includes observations for:
 
-| Thành phần | Observation | Điều cần quan sát |
+| Component | Observation | What to Observe |
 | --- | --- | --- |
-| ChatClient | `spring.ai.chat.client` | Thời gian toàn lần gọi `call()` hoặc `stream()` |
-| Advisor | `spring.ai.advisor` | Thời gian từng advisor, gồm cả các advisor bên trong |
-| ChatModel | `gen_ai.client.operation` | Thời gian gọi model, provider, model name và token usage |
-| EmbeddingModel | `gen_ai.client.operation` | Thời gian tạo embedding và token usage nếu provider hỗ trợ |
-| VectorStore | `db.vector.client.operation` | Thời gian query/add/upsert/delete và loại vector database |
-| Tool calling | `spring.ai.tool` | Thời gian thực thi tool, tên tool và tracing context |
+| `ChatClient` | `spring.ai.chat.client` | Duration of the full `call()` or `stream()` invocation |
+| `Advisor` | `spring.ai.advisor` | Duration of each advisor, including inner advisors |
+| `ChatModel` | `gen_ai.client.operation` | Model call duration, provider, model name, and token usage |
+| `EmbeddingModel` | `gen_ai.client.operation` | Embedding generation duration and token usage if supported by provider |
+| `VectorStore` | `db.vector.client.operation` | Duration of query/add/upsert/delete and vector database type |
+| Tool calling | `spring.ai.tool` | Tool execution duration, tool name, and tracing context |
 
-EmbeddingModel instrumentation hiện phụ thuộc provider. Tài liệu Spring AI 2.1.0 nêu các triển khai được hỗ trợ gồm Mistral AI, Ollama và OpenAI. Nếu provider khác chưa có observation tương ứng, hãy bổ sung custom instrumentation ở ranh giới embedding service.
+`EmbeddingModel` instrumentation currently depends on the provider. Spring AI 2.1.0 documentation lists supported implementations including Mistral AI, Ollama, and OpenAI. If another provider lacks built-in observation, add custom instrumentation at the embedding service boundary.
 
-## 2. Hiểu trace tree của một luồng RAG
+## 2. Understanding the Trace Tree of a RAG Flow
 
-Một request RAG thường có nhiều bước. Sơ đồ dưới đây mô tả cấu trúc logic; span cụ thể phụ thuộc advisor, retriever, vector store, model provider và cấu hình ứng dụng.
+A RAG request usually spans multiple steps. The diagram below shows the logical structure; exact spans depend on the advisor, retriever, vector store, model provider, and application configuration.
 
 ```mermaid
 flowchart TD
@@ -60,25 +60,25 @@ flowchart TD
     G --> H["Final response"]
 ```
 
-Ví dụ, một trace có thể cho thấy:
+For example, a trace might show:
 
-- HTTP server span: 1.8 giây.
-- Custom `app.rag.pipeline`: 1.7 giây.
+- HTTP server span: 1.8 seconds.
+- Custom `app.rag.pipeline`: 1.7 seconds.
 - Vector store query: 90 ms.
-- Chat model call: 1.35 giây.
-- Phần còn lại: prompt assembly, mapping documents và serialization.
+- Chat model call: 1.35 seconds.
+- Remaining time: prompt assembly, document mapping, and serialization.
 
-Đây là số liệu minh họa. Khi đọc trace thật, xem thời gian theo quan hệ cha/con và span duration. Không cộng duration của parent với các child spans để tính tổng request: parent thường đã bao gồm thời gian chạy của child.
+These are illustrative figures. When reading real traces, interpret durations by parent/child hierarchy and span duration. Never add a parent span's duration to its child spans to compute total request time: the parent normally already includes the child's execution time.
 
-### Phân biệt thời gian ChatClient và ChatModel
+### Distinguishing ChatClient and ChatModel Duration
 
-`spring.ai.chat.client` đo toàn bộ lần gọi ChatClient. Nó có thể bao gồm advisor, retrieval, model call và tool call bên trong. `gen_ai.client.operation` đo thời gian thực thi tại ChatModel. Khi ChatClient mất 2 giây nhưng model chỉ mất 1.2 giây, hãy mở trace để xem 800 ms còn lại nằm ở advisor, retrieval hay xử lý ứng dụng.
+`spring.ai.chat.client` measures the entire `ChatClient` call. It can encompass advisors, retrieval, model calls, and inner tool calls. `gen_ai.client.operation` measures execution time at `ChatModel`. When `ChatClient` takes 2 seconds while the model only takes 1.2 seconds, open the trace to see whether the remaining 800 ms sits in advisors, retrieval, or application processing.
 
-## 3. Chuẩn bị dependencies
+## 3. Preparing Dependencies
 
-Ví dụ dưới đây giả định ứng dụng dùng Spring Boot 4.2.x và Spring AI 2.1.0. Hãy để Spring Boot dependency management và Spring AI BOM quản lý version đồng bộ.
+The examples below assume Spring Boot 4.2.x and Spring AI 2.1.0. Let Spring Boot dependency management and the Spring AI BOM align versions consistently.
 
-Với Maven, thêm Actuator, Prometheus registry và OpenTelemetry tracing starter:
+For Maven, add Actuator, Prometheus registry, and the OpenTelemetry tracing starter:
 
 ```xml
 <dependencies>
@@ -100,7 +100,7 @@ Với Maven, thêm Actuator, Prometheus registry và OpenTelemetry tracing start
 </dependencies>
 ```
 
-Ứng dụng vẫn cần starter của chat model provider và vector store đang dùng. Ví dụ RAG với `RetrievalAugmentationAdvisor` cần thêm module `spring-ai-rag`:
+Your application still needs the starters for its chat model provider and vector store. A RAG example using `RetrievalAugmentationAdvisor` also needs the `spring-ai-rag` module:
 
 ```xml
 <dependency>
@@ -109,16 +109,16 @@ Với Maven, thêm Actuator, Prometheus registry và OpenTelemetry tracing start
 </dependency>
 ```
 
-Nếu dùng một registry khác, có thể thay `micrometer-registry-prometheus` bằng registry Micrometer tương ứng. Spring Boot tự cấu hình registry khi dependency phù hợp có mặt trên classpath. Với OpenTelemetry, Spring Boot 4.2 dùng `spring-boot-starter-opentelemetry` để cấu hình Micrometer Tracing và OTLP trace exporter.
+If using a different registry, swap `micrometer-registry-prometheus` for the corresponding Micrometer registry. Spring Boot auto-configures the registry when the matching dependency is on the classpath. For OpenTelemetry, Spring Boot 4.2 uses `spring-boot-starter-opentelemetry` to configure Micrometer Tracing and the OTLP trace exporter.
 
-## 4. Cấu hình metrics và tracing
+## 4. Configuring Metrics and Tracing
 
-Ta chọn hai đường xuất telemetry:
+We choose two telemetry export paths:
 
-- Metrics được Prometheus scrape qua `/actuator/prometheus`.
-- Traces được gửi tới OpenTelemetry Collector qua OTLP HTTP.
+- Metrics are scraped by Prometheus via `/actuator/prometheus`.
+- Traces are exported to an OpenTelemetry Collector over OTLP HTTP.
 
-Thêm cấu hình sau vào `application.yml`:
+Add the following configuration to `application.yml`:
 
 ```yaml
 spring:
@@ -162,21 +162,21 @@ management:
           endpoint: http://localhost:4318/v1/traces
 ```
 
-Giải thích các thiết lập quan trọng:
+Explanation of key settings:
 
-- `spring.ai.chat.client.observations.*` điều khiển việc ghi prompt/completion ở tầng ChatClient.
-- `spring.ai.chat.observations.*` điều khiển việc ghi prompt/completion ở tầng ChatModel.
-- `spring.ai.vectorstore.observations.log-query-response` mặc định là `false`; không bật nếu chưa kiểm soát dữ liệu trong documents.
-- `spring.ai.tools.observations.include-content` mặc định là `false`; không xuất arguments/result của tool vào spans nếu chưa có quy trình redaction và kiểm soát truy cập.
-- `management.tracing.sampling.probability: 1.0` lấy mẫu 100% trace trong môi trường local để dễ quan sát.
-- `management.opentelemetry.resource-attributes` đặt tên service và môi trường để phân biệt trace giữa các ứng dụng.
-- `management.endpoints.web.exposure.include` mở endpoint Prometheus và metrics. Trong môi trường thật, giới hạn endpoint management trong mạng nội bộ hoặc bảo vệ bằng xác thực/phân quyền.
+- `spring.ai.chat.client.observations.*` controls prompt/completion logging at the `ChatClient` layer.
+- `spring.ai.chat.observations.*` controls prompt/completion logging at the `ChatModel` layer.
+- `spring.ai.vectorstore.observations.log-query-response` defaults to `false`; do not enable it without governing the data inside documents.
+- `spring.ai.tools.observations.include-content` defaults to `false`; do not export tool arguments/results into spans without redaction and access controls.
+- `management.tracing.sampling.probability: 1.0` samples 100% of traces locally for easy observation.
+- `management.opentelemetry.resource-attributes` sets service name and environment to distinguish traces across applications.
+- `management.endpoints.web.exposure.include` exposes the Prometheus and metrics endpoints. In real environments, restrict management endpoints to internal networks or protect them with authentication/authorization.
 
-Không bật ghi prompt, completion, vector query response hoặc tool content chỉ để dashboard có thêm dữ liệu. Các trường này có thể chứa thông tin cá nhân, nội dung nội bộ, access token hoặc dữ liệu nghiệp vụ. Khi cần điều tra một lỗi cụ thể, dùng dữ liệu đã redact và bật trong phạm vi/thời gian được kiểm soát.
+Never enable logging for prompts, completions, vector query responses, or tool contents just to put more data on a dashboard. These fields can contain PII, internal content, access tokens, or business data. When investigating a specific bug, use redacted data and enable logging within a tightly controlled scope and time window.
 
-### Cấu hình histogram cho P95/P99
+### Configuring Histograms for P95/P99
 
-Timer mặc định có thể cung cấp count, sum và max. Để tính percentile tổng hợp trên Prometheus, cần bật histogram buckets cho các observation muốn đo:
+Default timers provide count, sum, and max. To compute aggregated percentiles in Prometheus, enable histogram buckets for the observations you want to measure:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
@@ -184,11 +184,11 @@ management.metrics.distribution.percentiles-histogram.db.vector.client.operation
 management.metrics.distribution.percentiles-histogram.gen_ai.chat.client=true
 ```
 
-Chỉ bật histogram cho những timer có giá trị vận hành rõ ràng. Histogram tăng số time series và chi phí lưu trữ, nên tránh bật tràn lan.
+Enable histograms only for timers with clear operational value. Histograms increase time-series cardinality and storage cost, so avoid enabling them indiscriminately.
 
-## 5. Khởi chạy Prometheus và OpenTelemetry Collector
+## 5. Running Prometheus and OpenTelemetry Collector
 
-Prometheus scrape metrics từ ứng dụng tại `/actuator/prometheus`. Một cấu hình scrape tối thiểu:
+Prometheus scrapes metrics from the application at `/actuator/prometheus`. A minimal scrape config:
 
 ```yaml
 scrape_configs:
@@ -199,7 +199,7 @@ scrape_configs:
           - localhost:8080
 ```
 
-OpenTelemetry Collector nhận OTLP traces trên cổng HTTP 4318. Ví dụ cấu hình rút gọn để xác minh local:
+OpenTelemetry Collector receives OTLP traces on HTTP port 4318. A condensed config example for local verification:
 
 ```yaml
 receivers:
@@ -219,13 +219,13 @@ service:
       exporters: [debug]
 ```
 
-`debug` exporter chỉ phù hợp để xác minh local. Trong hệ thống thật, thay bằng exporter tới trace backend mà tổ chức đang vận hành. Collector và backend phải dùng cùng endpoint/protocol với cấu hình ứng dụng.
+The `debug` exporter is suitable only for local verification. In production, replace it with the exporter for the trace backend operated by your organization. Collector and backend must use the same endpoint/protocol as the application configuration.
 
-## 6. Bật tracing cho một luồng RAG
+## 6. Enabling Tracing for a RAG Flow
 
-Spring AI tự instrument `VectorStore` và các model được hỗ trợ. Ta chỉ cần cấu hình RAG advisor đúng cách và gọi qua ChatClient.
+Spring AI automatically instruments `VectorStore` and supported models. You simply configure the RAG advisor properly and call through `ChatClient`.
 
-Ví dụ dùng `RetrievalAugmentationAdvisor` với `VectorStoreDocumentRetriever`:
+Example using `RetrievalAugmentationAdvisor` with `VectorStoreDocumentRetriever`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -262,25 +262,25 @@ class KnowledgeAssistant {
 }
 ```
 
-Khi `answer()` được gọi trong một HTTP request có tracing context, các observations của ChatClient, advisor, embedding model (nếu provider hỗ trợ), vector store và chat model có thể được liên kết trong cùng trace.
+When `answer()` is called inside an HTTP request with active tracing context, observations for `ChatClient`, advisors, embedding model (if supported by provider), vector store, and chat model are linked in the same trace.
 
-### Cách đọc trace RAG
+### How to Read a RAG Trace
 
-1. Tìm trace theo service name và thời điểm request.
-2. Mở root HTTP span để xem tổng latency và trạng thái request.
-3. Tìm span `spring.ai.chat.client` để xác định thời gian của toàn lời gọi ChatClient.
-4. Mở các span `spring.ai.advisor` để xem advisor nào đang chiếm thời gian.
-5. Tìm `db.vector.client.operation` với `db.operation.name=query` để xem vector search.
-6. Tìm `gen_ai.client.operation` với `gen_ai.operation.name=chat` để xem model call.
-7. So sánh các span con để xác định retrieval, embedding, model hay downstream service là nút thắt.
+1. Find the trace by service name and request timestamp.
+2. Open the root HTTP span to inspect total latency and request status.
+3. Locate the `spring.ai.chat.client` span to check the duration of the overall `ChatClient` call.
+4. Expand `spring.ai.advisor` spans to see which advisor consumes time.
+5. Locate `db.vector.client.operation` with `db.operation.name=query` to inspect vector search.
+6. Locate `gen_ai.client.operation` with `gen_ai.operation.name=chat` to inspect the model call.
+7. Compare child spans to determine whether retrieval, embedding, model, or downstream services are the bottleneck.
 
-Một RAG advisor có thể gọi model nhiều lần nếu có query transformation, rewrite hoặc các bước xử lý nâng cao. Đừng mặc định một request RAG chỉ có đúng một chat model span.
+A RAG advisor can invoke the model multiple times when query transformation, rewriting, or advanced processing steps are used. Never assume a RAG request has exactly one chat model span.
 
-## 7. Bật tracing cho một luồng tool calling
+## 7. Enabling Tracing for a Tool-Calling Flow
 
-Với ChatClient, `ToolCallingAdvisor` được tự đăng ký mặc định để điều khiển tool execution loop. Khi model yêu cầu tool, Spring AI ghi observation `spring.ai.tool`, đo thời gian hoàn tất tool call và truyền tracing context nếu có tracer.
+With `ChatClient`, `ToolCallingAdvisor` is registered by default to drive the tool execution loop. When the model requests a tool, Spring AI records the `spring.ai.tool` observation, measures tool call duration, and propagates tracing context when a tracer is present.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -317,21 +317,21 @@ class OrderAssistant {
 }
 ```
 
-Trong trace, tìm `spring.ai.tool` và các thuộc tính low-cardinality như:
+In the trace, look for `spring.ai.tool` and low-cardinality attributes such as:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
 | `gen_ai.operation.name` | `execute_tool` |
 | `gen_ai.system` | `spring_ai` |
 | `spring.ai.kind` | `tool_call` |
-| `spring.ai.tool.definition.name` | Tên tool |
-| `spring.ai.tool.type` | Loại tool, mặc định `function` |
+| `spring.ai.tool.definition.name` | Tool name |
+| `spring.ai.tool.type` | Tool type, default `function` |
 
-Các attributes như tool-call ID, schema, arguments và result có cardinality cao. Arguments/result không được xuất mặc định. Nếu ứng dụng gọi tool bằng `ChatModel` trực tiếp thay vì ChatClient/ToolCallingAdvisor, ứng dụng phải tự điều khiển vòng lặp; đừng kỳ vọng advisor observations tự xuất hiện.
+Attributes such as tool-call ID, schema, arguments, and result are high-cardinality. Arguments/results are not exported by default. If the application invokes tools directly via `ChatModel` instead of `ChatClient`/`ToolCallingAdvisor`, the application manages the loop itself; do not expect advisor observations to appear automatically.
 
-## 8. Tạo custom observation cho toàn pipeline
+## 8. Creating a Custom Observation for the Entire Pipeline
 
-Observations tích hợp của Spring AI đo từng thành phần. Đôi khi dashboard cần thêm thời gian toàn pipeline theo version hoặc chiến lược retrieval. Ta có thể bọc luồng nghiệp vụ bằng một custom observation.
+Spring AI's built-in observations measure individual components. Sometimes dashboards also need end-to-end pipeline duration broken down by version or retrieval strategy. You can wrap the business flow with a custom observation.
 
 ```java
 import java.util.function.Supplier;
@@ -367,7 +367,7 @@ class RagPipelineObservation {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 String answer = ragPipelineObservation.observe(
@@ -377,15 +377,15 @@ String answer = ragPipelineObservation.observe(
         () -> knowledgeAssistant.answer(question));
 ```
 
-`rag.pipeline.version` và `rag.retrieval.mode` có tập giá trị giới hạn nên có thể dùng làm low-cardinality tags. `requestId` là giá trị gần như duy nhất mỗi request nên để high-cardinality, chỉ xuất trong trace. Không đưa nội dung câu hỏi vào tag hoặc span attribute mặc định.
+`rag.pipeline.version` and `rag.retrieval.mode` have bounded value sets so they work well as low-cardinality tags. `requestId` is nearly unique per request, so mark it high-cardinality so it appears only in traces. Never put raw question text into tags or default span attributes.
 
-Không bọc lặp lại một operation đã có instrumentation chỉ để tạo thêm timer trùng. Custom observation ở đây có mục đích đo toàn pipeline nghiệp vụ, trong khi Spring AI observations đo các thành phần bên trong.
+Do not double-wrap an already-instrumented operation solely to generate a duplicate timer. The custom observation here measures the overall business pipeline, whereas Spring AI observations measure internal components.
 
-## 9. Tạo custom metrics cho chất lượng retrieval
+## 9. Creating Custom Metrics for Retrieval Quality
 
-Spring AI cung cấp latency và token usage cho các thành phần được instrument. Những chỉ số chất lượng riêng của ứng dụng như retrieval rỗng, số documents được chọn hoặc số lần fallback cần được ghi ở tầng nghiệp vụ.
+Spring AI provides latency and token usage for instrumented components. Application-specific quality indicators such as empty retrievals, returned document counts, or fallback frequency need to be recorded at the business layer.
 
-Ví dụ dùng `MeterRegistry`:
+Example using `MeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -420,26 +420,26 @@ class RagQualityMetrics {
 }
 ```
 
-Gọi `recordRetrieval()` ngay sau khi retriever trả kết quả. Giá trị `strategy` phải đến từ enum/allowlist do ứng dụng định nghĩa, ví dụ `vector`, `hybrid`, `keyword`; không lấy query, user ID hoặc document ID làm tag.
+Call `recordRetrieval()` immediately after the retriever returns results. The `strategy` value must come from an application-defined enum/allowlist, such as `vector`, `hybrid`, or `keyword`; never use the query, user ID, or document ID as a tag.
 
-Có thể mở rộng với các metrics nghiệp vụ:
+You can expand with additional business metrics:
 
-| Metric gợi ý | Loại | Ý nghĩa |
+| Suggested Metric | Type | Meaning |
 | --- | --- | --- |
-| `app.rag.retrieval.documents` | Distribution summary | Số documents mỗi lần retrieval |
-| `app.rag.retrieval.empty` | Counter | Số lần retrieval không trả document |
-| `app.rag.answer.abstention` | Counter | Số câu trả lời từ chối vì thiếu evidence |
-| `app.rag.evaluation.relevance` | Counter/Timer theo outcome | Số lượt relevance pass/fail |
-| `app.rag.evaluation.unsupported_claims` | Counter | Số claims không được evidence hỗ trợ |
-| `app.tool.execution.outcome` | Counter | Số tool execution theo tool/outcome |
+| `app.rag.retrieval.documents` | Distribution summary | Number of documents per retrieval |
+| `app.rag.retrieval.empty` | Counter | Retrievals returning zero documents |
+| `app.rag.answer.abstention` | Counter | Answers abstained due to insufficient evidence |
+| `app.rag.evaluation.relevance` | Counter/Timer by outcome | Relevance pass/fail counts |
+| `app.rag.evaluation.unsupported_claims` | Counter | Claims unsupported by evidence |
+| `app.tool.execution.outcome` | Counter | Tool executions by tool/outcome |
 
-Chỉ số quality không thay thế evaluation dataset. Metrics cho biết tỷ lệ và xu hướng; dataset/trace giúp xác định case nào gây suy giảm và vì sao.
+Quality metrics do not replace evaluation datasets. Metrics reveal rates and trends; datasets and traces reveal which cases degraded and why.
 
-### Ước tính chi phí từ token usage
+### Estimating Cost from Token Usage
 
-Spring AI ghi token usage khi provider trả về số token. Đây là đầu vào để ước tính chi phí; giá thực tế còn phụ thuộc model, cache, batch, region và bảng giá có hiệu lực tại thời điểm gọi.
+Spring AI records token usage when the provider returns token counts. This serves as input for cost estimation; actual billing still depends on model, caching, batching, region, and the pricing table effective at call time.
 
-Với bảng giá quy đổi theo một triệu token:
+With pricing defined per million tokens:
 
 \[
 \text{estimatedCost} =
@@ -447,50 +447,50 @@ Với bảng giá quy đổi theo một triệu token:
 + \text{outputTokens}\times\text{outputPricePerMillion}}{1\,000\,000}
 \]
 
-Tính và ghi chi phí ở tầng ứng dụng với tags có cardinality thấp như model, provider, currency và pricing tier. Lưu thêm `pricingVersion` trong log/evaluation record để có thể tính lại khi bảng giá thay đổi. Không dùng user ID, request ID hoặc raw prompt làm metric labels. Token usage có thể không xuất hiện nếu provider không báo cáo usage; không coi giá trị thiếu là zero-cost.
+Compute and record cost at the application layer with low-cardinality tags such as model, provider, currency, and pricing tier. Also store `pricingVersion` in logs/evaluation records so costs can be recalculated if pricing changes. Never use user ID, request ID, or raw prompts as metric labels. Token usage may be absent if a provider does not report usage; never treat missing values as zero-cost.
 
-### Streaming và time-to-first-token
+### Streaming and Time-to-First-Token
 
-Observation của `ChatClient.stream()` đo thời gian của operation streaming. Nếu trải nghiệm cần phân biệt thời gian chờ token đầu tiên với tổng thời gian stream, hãy ghi thêm custom timer/observation tại subscriber:
+The `ChatClient.stream()` observation measures the duration of the streaming operation. If user experience requires separating time to first token from total stream duration, record additional custom timers/observations in the subscriber:
 
-- `time_to_first_token`: từ lúc gửi request đến khi nhận chunk đầu tiên.
-- `stream_duration`: từ lúc subscribe đến khi stream hoàn tất/hủy.
-- `stream_interrupted`: số stream bị cancel hoặc lỗi giữa chừng.
+- `time_to_first_token`: from sending the request until receiving the first chunk.
+- `stream_duration`: from subscription until stream completion/cancellation.
+- `stream_interrupted`: count of streams cancelled or errored mid-stream.
 
-Không suy ra time-to-first-token từ tổng duration của stream.
+Do not infer time-to-first-token from total stream duration.
 
-## 10. Đọc các metrics Spring AI tạo ra
+## 10. Reading Spring AI Metrics
 
-Với Prometheus registry, các base metric names được chuyển thành snake_case và thêm suffix theo loại meter. Một số series quan trọng:
+With the Prometheus registry, base metric names are converted to snake_case and suffixed by meter type. Key series include:
 
-| Prometheus series | Ý nghĩa |
+| Prometheus Series | Meaning |
 | --- | --- |
-| `gen_ai_chat_client_operation_seconds_count` | Số lần ChatClient call/stream hoàn tất |
-| `gen_ai_chat_client_operation_seconds_sum` | Tổng thời gian ChatClient operations |
-| `gen_ai_chat_client_operation_active_count` | Số ChatClient operations đang chạy |
-| `gen_ai_client_operation_seconds_count` | Số model operations hoàn tất |
-| `gen_ai_client_operation_seconds_sum` | Tổng thời gian model operations |
-| `gen_ai_client_token_usage_total` | Token usage do provider báo cáo |
-| `db_vector_client_operation_seconds_count` | Số vector store operations hoàn tất |
-| `db_vector_client_operation_seconds_sum` | Tổng thời gian vector store operations |
+| `gen_ai_chat_client_operation_seconds_count` | Completed `ChatClient` calls/streams |
+| `gen_ai_chat_client_operation_seconds_sum` | Total time spent in `ChatClient` operations |
+| `gen_ai_chat_client_operation_active_count` | Currently in-flight `ChatClient` operations |
+| `gen_ai_client_operation_seconds_count` | Completed model operations |
+| `gen_ai_client_operation_seconds_sum` | Total time spent in model operations |
+| `gen_ai_client_token_usage_total` | Token usage reported by provider |
+| `db_vector_client_operation_seconds_count` | Completed vector store operations |
+| `db_vector_client_operation_seconds_sum` | Total time spent in vector store operations |
 
-Các label phổ biến của model metrics gồm:
+Common labels on model metrics include:
 
-- `gen_ai_operation_name`: `chat`, `embedding`, `image` hoặc operation tương ứng.
-- `gen_ai_system`: provider, ví dụ `openai`.
-- `gen_ai_request_model`: model được yêu cầu.
-- `gen_ai_response_model`: model thực tế trả kết quả nếu provider báo cáo.
-- `gen_ai_token_type`: `input`, `output` hoặc `total`.
+- `gen_ai_operation_name`: `chat`, `embedding`, `image`, or corresponding operation.
+- `gen_ai_system`: provider, e.g. `openai`.
+- `gen_ai_request_model`: requested model.
+- `gen_ai_response_model`: actual model that served the response, if reported by provider.
+- `gen_ai_token_type`: `input`, `output`, or `total`.
 
-Với vector store metrics, các labels gồm `db_operation_name` (`query`, `add`, `upsert`, `delete`), `db_system` và `spring_ai_kind=vector_store`.
+For vector store metrics, labels include `db_operation_name` (`query`, `add`, `upsert`, `delete`), `db_system`, and `spring_ai_kind=vector_store`.
 
-Tool calling có observation tên `spring.ai.tool` với low-cardinality attributes gồm tool name và tool type. Observation này đo thời gian thực thi và truyền tracing context. Tên series Prometheus được tạo theo naming convention của registry; kiểm tra `/actuator/metrics` hoặc `/actuator/prometheus` để xác nhận tên và labels thực tế trong phiên bản đang chạy.
+Tool calling emits an observation named `spring.ai.tool` with low-cardinality attributes including tool name and tool type. This observation measures execution duration and propagates tracing context. Prometheus series names follow the registry's naming convention; check `/actuator/metrics` or `/actuator/prometheus` to confirm exact series names and labels in your running version.
 
-`*_seconds_sum` và `*_seconds_count` chỉ tính các operation đã hoàn tất. Active count phản ánh số operation đang chạy tại thời điểm scrape. Nếu muốn tính average latency, lấy rate của sum chia rate của count.
+`*_seconds_sum` and `*_seconds_count` only count completed operations. Active counts reflect operations currently in flight at scrape time. To compute average latency, divide the rate of sum by the rate of count.
 
-## 11. Viết PromQL cho dashboard
+## 11. Writing PromQL for Dashboards
 
-### Average latency của ChatModel theo provider/model
+### Average ChatModel Latency by Provider/Model
 
 ```promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -506,9 +506,9 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ```
 
-### Token usage mỗi phút
+### Token Usage per Minute
 
-Không cộng đồng thời `input`, `output` và `total`, vì `total` đã bằng tổng input và output:
+Do not sum `input`, `output`, and `total` together, because `total` already equals input plus output:
 
 ```promql
 sum by (gen_ai_request_model, gen_ai_token_type) (
@@ -518,7 +518,7 @@ sum by (gen_ai_request_model, gen_ai_token_type) (
 ) * 60
 ```
 
-### Average latency của vector store query
+### Average Vector Store Query Latency
 
 ```promql
 sum by (db_system) (
@@ -534,9 +534,9 @@ sum by (db_system) (
 )
 ```
 
-### P95 model latency
+### P95 Model Latency
 
-Trước tiên bật histogram cho `gen_ai.client.operation` theo cấu hình ở phần 4:
+First enable histograms for `gen_ai.client.operation` as shown in section 4:
 
 ```promql
 histogram_quantile(
@@ -549,9 +549,9 @@ histogram_quantile(
 )
 ```
 
-Percentile chỉ có ý nghĩa khi registry đã xuất histogram buckets. Nếu chưa bật, đừng suy ra P95 từ `_max` hoặc average.
+Percentiles are only valid when the registry exports histogram buckets. If disabled, do not estimate P95 from `_max` or average.
 
-### P95 latency toàn ChatClient operation
+### P95 Overall ChatClient Operation Latency
 
 ```promql
 histogram_quantile(
@@ -562,11 +562,11 @@ histogram_quantile(
 )
 ```
 
-P95 ChatClient bao gồm các advisor và công việc bên trong lần gọi. Đọc cùng P95 model/vector query để biết phần latency tăng nằm ở toàn pipeline hay một thành phần cụ thể.
+`ChatClient` P95 includes advisors and internal work during the call. Read it alongside model/vector query P95 to tell whether latency increases across the whole pipeline or in one specific component.
 
-### Tỷ lệ retrieval rỗng
+### Empty Retrieval Rate
 
-Nếu ứng dụng đã ghi counter `app.rag.retrieval.empty` và DistributionSummary có base name `app.rag.retrieval.documents` cho mọi lần retrieval:
+If the application records counter `app.rag.retrieval.empty` and a `DistributionSummary` with base name `app.rag.retrieval.documents` on every retrieval:
 
 ```promql
 sum(rate(app_rag_retrieval_empty_total[5m]))
@@ -574,67 +574,67 @@ sum(rate(app_rag_retrieval_empty_total[5m]))
 sum(rate(app_rag_retrieval_documents_count[5m]))
 ```
 
-Tên series thực tế của `DistributionSummary` có thể khác theo naming convention/registry. Kiểm tra output `/actuator/prometheus` trước khi sao chép query vào dashboard.
+Actual `DistributionSummary` series names may vary by naming convention/registry. Check `/actuator/prometheus` output before copying queries into a dashboard.
 
-## 12. Thiết kế dashboard cho RAG và tool calling
+## 12. Designing a Dashboard for RAG and Tool Calling
 
-Một dashboard ban đầu nên có các nhóm panel:
+An initial dashboard should include these panel groups:
 
-| Nhóm | Panel | Mục đích |
+| Group | Panels | Purpose |
 | --- | --- | --- |
-| Request | Request rate, error rate, P95/P99 | Biết trải nghiệm toàn request |
-| ChatClient | Count, average/P95 latency, active calls | Theo dõi toàn lần gọi AI |
-| Model | Latency theo provider/model, token input/output | Phát hiện model chậm hoặc prompt phình to |
-| Retrieval | Vector query latency, documents/query, empty retrieval rate | Phát hiện lỗi truy xuất hoặc index |
-| Tool calling | Tool latency, lỗi theo tool, số lần gọi/request | Phát hiện downstream service chậm |
-| Quality | Relevance pass rate, unsupported claims, abstention rate | Theo dõi chất lượng câu trả lời |
-| Runtime | JVM memory, GC, thread/connection pool | Phân biệt lỗi ứng dụng với lỗi AI provider |
+| Request | Request rate, error rate, P95/P99 | Understand end-to-end request experience |
+| ChatClient | Count, average/P95 latency, active calls | Monitor full AI invocations |
+| Model | Latency by provider/model, input/output tokens | Spot slow models or bloated prompts |
+| Retrieval | Vector query latency, documents/query, empty retrieval rate | Spot retrieval or index issues |
+| Tool calling | Tool latency, errors by tool, calls/request | Spot slow downstream services |
+| Quality | Relevance pass rate, unsupported claims, abstention rate | Monitor answer quality |
+| Runtime | JVM memory, GC, thread/connection pools | Separate app issues from AI provider issues |
 
-Khi dashboard báo P95 tăng, chọn một khoảng thời gian và trace mẫu tương ứng để điều tra. Dashboard chỉ nên trả lời “điều gì đang thay đổi”; trace giúp trả lời “request nào và bước nào gây ra thay đổi”.
+When a dashboard shows rising P95, pick a time window and inspect matching sample traces. Dashboards answer "what is changing"; traces answer "which request and which step caused the change".
 
-## 13. Sampling và chi phí tracing
+## 13. Sampling and Tracing Cost
 
-Spring Boot mặc định lấy mẫu 10% requests. Trong local/dev, có thể đặt `management.tracing.sampling.probability=1.0` để thấy mọi trace. Trong production, chọn tỷ lệ theo lưu lượng, chi phí backend và yêu cầu điều tra.
+Spring Boot samples 10% of requests by default. In local/dev, you can set `management.tracing.sampling.probability=1.0` to capture every trace. In production, choose a rate based on traffic volume, backend cost, and investigation needs.
 
-Khi dùng OpenTelemetry, sampler mặc định là `parent-based-trace-id-ratio`: child span theo quyết định sampled của parent; request không có parent được lấy mẫu theo `management.tracing.sampling.probability`.
+With OpenTelemetry, the default sampler is `parent-based-trace-id-ratio`: child spans follow the parent's sampling decision; root requests without a parent are sampled at `management.tracing.sampling.probability`.
 
-Một số nguyên tắc:
+A few guidelines:
 
-- Giữ sampling đồng nhất trên một trace; không tạo child spans rời rạc không liên kết với parent.
-- Dùng sampling cao hơn ở staging hoặc trong giai đoạn điều tra có thời hạn.
-- Theo dõi trace export failures và queue/backpressure của collector.
-- Dùng metrics để theo dõi toàn bộ lưu lượng; đừng dựa vào sampled traces để đếm tổng request.
-- Chọn trace mẫu từ các nhóm latency cao hoặc lỗi khi backend hỗ trợ chiến lược sampling tương ứng.
+- Keep sampling consistent across a trace; avoid creating orphan child spans disconnected from their parent.
+- Use higher sampling in staging or during time-bounded investigation windows.
+- Monitor trace export failures and collector queue/backpressure.
+- Use metrics to count total traffic; never rely on sampled traces to count total requests.
+- Sample traces from high-latency or error cohorts when the backend supports tail/targeted sampling strategies.
 
-Đừng đặt sampling 100% lâu dài cho hệ thống có lưu lượng lớn nếu chưa đo chi phí ingest và lưu trữ. Trace thường chứa nhiều spans hơn một request thông thường, đặc biệt với tool loop hoặc RAG nhiều bước.
+Do not leave 100% sampling enabled long-term on high-traffic systems without measuring ingest and storage costs. AI traces contain far more spans than ordinary CRUD requests, especially with tool loops or multi-step RAG.
 
-## 14. Cardinality và dữ liệu nhạy cảm
+## 14. Cardinality and Sensitive Data
 
-Micrometer phân biệt low-cardinality và high-cardinality key values:
+Micrometer distinguishes low-cardinality and high-cardinality key values:
 
-| Loại | Đi đâu? | Ví dụ |
+| Type | Where It Goes | Example |
 | --- | --- | --- |
-| Low cardinality | Metrics và traces | `rag.strategy=vector`, `tool.name=getOrderStatus`, `outcome=success` |
+| Low cardinality | Metrics and traces | `rag.strategy=vector`, `tool.name=getOrderStatus`, `outcome=success` |
 | High cardinality | Traces | Request ID, tool-call ID, conversation ID |
 
-Tránh tạo metric tags từ:
+Avoid creating metric tags from:
 
-- User ID, email, order ID hoặc session ID.
-- Raw prompt, completion, tool arguments hoặc tool result.
-- URL có path/query chứa dữ liệu riêng tư.
-- Document ID hoặc nội dung retrieval.
+- User ID, email, order ID, or session ID.
+- Raw prompt, completion, tool arguments, or tool results.
+- URLs with paths/queries containing private data.
+- Document IDs or retrieved text.
 
-Các giá trị có số lượng không giới hạn sẽ tạo rất nhiều time series, làm tăng memory và chi phí metrics backend. Dữ liệu nhạy cảm còn có thể xuất hiện trong span attributes, log và trace export. High cardinality không có nghĩa là an toàn để ghi mọi thứ vào trace.
+Unbounded values explode the number of time series, driving up memory and metrics backend costs. Sensitive data can also leak into span attributes, logs, and trace exports. High cardinality does not mean it is safe to put everything into traces.
 
-Spring AI mặc định không xuất prompt/completion, tool arguments/results và vector search response content. Giữ các thiết lập đó ở `false` trong production. Khi cần debug, dùng dữ liệu giả lập hoặc đã redact, quyền truy cập hạn chế và thời hạn bật rõ ràng.
+Spring AI disables exporting prompts/completions, tool arguments/results, and vector search response content by default. Keep those settings `false` in production. When debugging is required, use synthetic or redacted data, restricted access, and a strict expiration window.
 
-## 15. Context propagation qua HTTP, async và reactive
+## 15. Context Propagation Across HTTP, Async, and Reactive
 
-Trace chỉ hữu ích khi context được truyền qua các ranh giới xử lý.
+Traces are only useful when context propagates across execution boundaries.
 
-### HTTP client
+### HTTP Client
 
-Để Spring Boot tự truyền trace context qua HTTP, tạo `RestClient` hoặc `WebClient` từ builder được auto-configure:
+To let Spring Boot propagate trace context over HTTP automatically, build `RestClient` or `WebClient` from the auto-configured builder:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -652,11 +652,11 @@ class HttpClientConfiguration {
 }
 ```
 
-Nếu tự tạo client mà bỏ qua builder được auto-configure, trace propagation có thể không hoạt động. Khi đó downstream service sẽ xuất hiện như một trace độc lập thay vì child span của request ban đầu.
+If you instantiate clients manually and bypass the auto-configured builder, trace propagation may fail. Downstream services will then appear as disconnected root traces instead of child spans of the original request.
 
-### Reactive và async
+### Reactive and Async
 
-Trong reactive pipeline, `ThreadLocal` không tự được khôi phục trong mọi operator. Có thể bật:
+In reactive pipelines, `ThreadLocal` is not automatically restored across every operator. You can enable:
 
 ```yaml
 spring:
@@ -667,7 +667,7 @@ spring:
       propagate-context: true
 ```
 
-Với `AsyncTaskExecutor` tự cấu hình, đăng ký `ContextPropagatingTaskDecorator`:
+For custom `AsyncTaskExecutor` beans, register `ContextPropagatingTaskDecorator`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -683,106 +683,106 @@ class AsyncObservabilityConfiguration {
 }
 ```
 
-Chỉ thêm cấu hình này khi ứng dụng thực sự dùng reactive operators hoặc custom async executor. Sau khi bật, kiểm tra trace để chắc chắn spans ở worker thread vẫn nằm dưới trace cha.
+Add this configuration only when the application actually uses reactive operators or custom async executors. After enabling it, inspect traces to confirm worker-thread spans remain nested under the parent trace.
 
-## 16. Kiểm tra telemetry hoạt động
+## 16. Verifying Telemetry Works
 
-Sau khi chạy ứng dụng và gửi ít nhất một request RAG/tool calling:
+After starting the application and sending at least one RAG/tool-calling request:
 
-1. Mở `http://localhost:8080/actuator/health` để kiểm tra ứng dụng.
-2. Mở `http://localhost:8080/actuator/metrics` để xem các meter names đang có.
-3. Kiểm tra `http://localhost:8080/actuator/metrics/gen_ai.client.operation` và `http://localhost:8080/actuator/metrics/db.vector.client.operation`.
-4. Mở `http://localhost:8080/actuator/prometheus`, tìm `gen_ai_client_operation` và `db_vector_client_operation`.
-5. Mở trace backend/collector và tìm service `spring-ai-rag-demo`.
-6. Gửi một request có retrieval và xác minh trace có ChatClient, Advisor, VectorStore và ChatModel spans phù hợp.
-7. Gửi một request cần tool và xác minh có `spring.ai.tool` span.
+1. Open `http://localhost:8080/actuator/health` to check application health.
+2. Open `http://localhost:8080/actuator/metrics` to inspect available meter names.
+3. Check `http://localhost:8080/actuator/metrics/gen_ai.client.operation` and `http://localhost:8080/actuator/metrics/db.vector.client.operation`.
+4. Open `http://localhost:8080/actuator/prometheus` and look for `gen_ai_client_operation` and `db_vector_client_operation`.
+5. Open your trace backend/collector and search for service `spring-ai-rag-demo`.
+6. Send a retrieval request and verify the trace includes matching `ChatClient`, `Advisor`, `VectorStore`, and `ChatModel` spans.
+7. Send a tool request and verify a `spring.ai.tool` span appears.
 
-Tên meter trong `/actuator/metrics` dùng naming convention Micrometer (dấu chấm). Prometheus thường đổi dấu chấm thành dấu gạch dưới và thêm suffix như `_seconds_count`, `_seconds_sum` hoặc `_total`.
+Meter names in `/actuator/metrics` follow Micrometer dot notation. Prometheus converts dots to underscores and appends suffixes such as `_seconds_count`, `_seconds_sum`, or `_total`.
 
-### Checklist theo luồng
+### Per-Flow Checklist
 
-| Kiểm tra | RAG | Tool calling |
+| Check | RAG | Tool Calling |
 | --- | --- | --- |
-| Root HTTP trace tồn tại | Có | Có |
-| ChatClient observation | Có | Có |
-| ChatModel operation | Có | Có |
-| Advisor span | Retrieval advisor | ToolCallingAdvisor |
-| VectorStore query span | Có nếu dùng VectorStore | Chỉ có nếu tool thực sự gọi VectorStore |
-| Tool observation | Chỉ khi RAG flow có tool | Có khi callback được thực thi qua Spring AI tool loop |
-| Token usage | Khi provider báo cáo | Khi provider báo cáo |
+| Root HTTP trace exists | Yes | Yes |
+| `ChatClient` observation | Yes | Yes |
+| `ChatModel` operation | Yes | Yes |
+| Advisor span | Retrieval advisor | `ToolCallingAdvisor` |
+| `VectorStore` query span | Yes if using `VectorStore` | Only if the tool actually calls `VectorStore` |
+| Tool observation | Only if RAG flow invokes tools | Yes when callbacks execute via Spring AI tool loop |
+| Token usage | When reported by provider | When reported by provider |
 
-Nếu metrics có nhưng trace không có, kiểm tra tracer dependency, sampling và exporter endpoint. Nếu trace có nhưng thiếu vector/tool span, xác nhận request thực sự đi qua component đó và instrumentation/provider đang hỗ trợ.
+If metrics appear but traces do not, check tracer dependencies, sampling, and the exporter endpoint. If traces exist but lack vector/tool spans, verify the request actually traversed those components and that the provider/instrumentation supports them.
 
-## 17. Kiểm thử instrumentation trong CI
+## 17. Testing Instrumentation in CI
 
-Không chỉ kiểm tra endpoint trả HTTP 200. Một bài test telemetry nên xác minh ít nhất:
+Do not only assert that an endpoint returns HTTP 200. A telemetry test should verify at least:
 
-- Sau một request, meter của ChatClient/ChatModel tăng count.
-- Khi RAG chạy, meter vector query tăng count.
-- Khi tool chạy, tool observation được ghi nhận.
-- Lỗi provider hoặc tool tạo error observation.
-- Trace context được truyền qua HTTP client đã auto-configure.
-- Không có raw prompt, completion, arguments hoặc result trong telemetry khi content logging đang tắt.
+- After one request, `ChatClient`/`ChatModel` meter counts increment.
+- When RAG runs, the vector query meter count increments.
+- When a tool runs, a tool observation is recorded.
+- Provider or tool errors produce error observations.
+- Trace context propagates through auto-configured HTTP clients.
+- No raw prompts, completions, arguments, or results appear in telemetry when content logging is disabled.
 
-Có thể dùng `SimpleMeterRegistry` hoặc test registry phù hợp để kiểm tra custom metrics. Với tracing, dùng test exporter/collector hoặc integration test có backend local. Tránh assert chính xác số lượng spans nếu phiên bản thư viện có thể thêm span nội bộ; hãy kiểm tra các span names/attributes thuộc hợp đồng mà ứng dụng phụ thuộc.
+You can use `SimpleMeterRegistry` or an appropriate test registry to assert custom metrics. For tracing, use a test exporter/collector or an integration test with a local backend. Avoid asserting exact span counts if library upgrades may introduce internal spans; instead assert span names/attributes that form the contract your application depends on.
 
-Lưu ý: Spring Boot không tự cấu hình reporting tracing components trong mọi `@SpringBootTest` context. Khi test cần exporter thật, cấu hình test context/dependency rõ ràng thay vì giả định production exporter tự khởi động.
+Note: Spring Boot does not auto-configure reporting tracing components in every `@SpringBootTest` context. When a test needs a real exporter, configure the test context/dependencies explicitly rather than assuming the production exporter starts automatically.
 
-## 18. Đọc trace để xử lý sự cố
+## 18. Reading Traces to Troubleshoot Incidents
 
-| Triệu chứng | Dấu hiệu trong metrics | Điều tra bằng trace |
+| Symptom | Signal in Metrics | Trace Investigation |
 | --- | --- | --- |
-| RAG chậm đột ngột | P95 ChatClient tăng | So sánh vector query và ChatModel spans |
-| Model chậm | `gen_ai.client.operation` tăng | Kiểm tra provider/model, HTTP status và retry |
-| Retrieval chậm | `db.vector.client.operation` tăng | Kiểm tra vector DB, filter, top-k và network |
-| Token tăng | Input token tăng theo model | Kiểm tra số documents, prompt template và history |
-| Tool chậm | `spring.ai.tool` duration tăng | Mở tool span và downstream HTTP spans |
-| Tool lỗi | Error observations tăng | Kiểm tra exception, timeout, rate limit và retry |
-| Trace bị đứt | Metrics vẫn có nhưng thiếu child spans | Kiểm tra context propagation, custom executor và HTTP client builder |
-| Retrieval rỗng | Custom empty retrieval counter tăng | Kiểm tra filter, tenant scope, index freshness và similarity threshold |
+| Sudden RAG slowdown | `ChatClient` P95 rises | Compare vector query and `ChatModel` spans |
+| Slow model | `gen_ai.client.operation` rises | Check provider/model, HTTP status, and retries |
+| Slow retrieval | `db.vector.client.operation` rises | Check vector DB, filters, top-k, and network |
+| Token spike | Input tokens per model rise | Check document count, prompt template, and history |
+| Slow tool | `spring.ai.tool` duration rises | Open tool span and downstream HTTP spans |
+| Tool failures | Error observations rise | Check exceptions, timeouts, rate limits, and retries |
+| Broken trace | Metrics exist yet child spans are missing | Check context propagation, custom executors, and HTTP client builders |
+| Empty retrieval | Custom empty retrieval counter rises | Check filters, tenant scope, index freshness, and similarity threshold |
 
-Một trace bị thiếu child span không nhất thiết có nghĩa operation không chạy. Có thể context bị mất khi chuyển thread, hoặc sampling/exporter không giữ span. Đối chiếu metrics và logs trước khi kết luận.
+A trace missing a child span does not automatically mean the operation did not run. Context may have been dropped across a thread switch, or sampling/exporters may have dropped the span. Cross-check metrics and logs before concluding.
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Practice Exercise
 
-Bạn có một endpoint `/ask` chạy RAG. Sau khi deploy phiên bản `rag-v4`, dashboard ghi nhận:
+You have an `/ask` endpoint running RAG. After deploying version `rag-v4`, the dashboard shows:
 
-- P95 ChatClient latency tăng từ 1.4 giây lên 2.8 giây.
-- P95 ChatModel latency gần như giữ nguyên.
-- P95 vector query tăng từ 80 ms lên 900 ms.
-- Input tokens tăng nhẹ.
-- Retrieval empty rate không đổi.
+- `ChatClient` P95 latency rose from 1.4 seconds to 2.8 seconds.
+- `ChatModel` P95 latency remained nearly unchanged.
+- Vector query P95 rose from 80 ms to 900 ms.
+- Input tokens increased slightly.
+- Empty retrieval rate stayed flat.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thành phần nào nhiều khả năng gây tăng latency?
-2. Bạn sẽ mở span nào trước trong trace?
-3. Nêu ba yếu tố cần kiểm tra ở vector retrieval.
-4. Vì sao không nên tăng sampling lên 100% ngay trên production chỉ để debug?
-5. Nếu muốn so sánh `rag-v3` và `rag-v4`, nên thêm tag nào?
-6. Vì sao không dùng user ID làm metric tag?
+1. Which component most likely caused the latency increase?
+2. Which span would you open first in a trace?
+3. List three factors to inspect in vector retrieval.
+4. Why should you avoid immediately raising production sampling to 100% just to debug?
+5. If you want to compare `rag-v3` and `rag-v4`, which tag should you add?
+6. Why should user ID not be used as a metric tag?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Vector retrieval có khả năng là nguyên nhân chính vì ChatModel latency gần như không đổi, còn vector query P95 tăng mạnh.
-2. Mở `db.vector.client.operation` với `db.operation.name=query`, sau đó xem parent advisor span để biết retrieval nằm trong pipeline nào.
-3. Kiểm tra vector database load/index, metadata filter và tenant scope, top-k/similarity threshold, network hoặc query plan.
-4. Sampling 100% làm tăng số spans được gửi và chi phí ingest/storage; dùng tỷ lệ phù hợp, tăng tạm thời trong môi trường staging hoặc một cửa sổ điều tra có kiểm soát.
-5. Thêm low-cardinality tag `rag.pipeline.version` với giá trị hữu hạn như `rag-v3`, `rag-v4`.
-6. User ID có cardinality rất lớn, làm bùng nổ time series; nếu cần correlation, giữ ID đã được kiểm soát ở trace/log thay vì metric labels.
+1. Vector retrieval is likely the primary cause because `ChatModel` latency stayed nearly flat while vector query P95 jumped sharply.
+2. Open `db.vector.client.operation` with `db.operation.name=query`, then check the parent advisor span to see which pipeline issued the retrieval.
+3. Check vector database load/index health, metadata filters and tenant scope, top-k/similarity threshold, network, or query plan.
+4. 100% sampling sharply increases exported spans and ingest/storage costs; use an appropriate rate, raise temporarily in staging, or use a controlled investigation window.
+5. Add a low-cardinality tag `rag.pipeline.version` with bounded values such as `rag-v3` and `rag-v4`.
+6. User ID has very high cardinality, causing time-series explosion; if correlation is needed, store controlled IDs in traces/logs rather than metric labels.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Spring AI đã instrument nhiều thành phần:** ChatClient, Advisor, ChatModel, EmbeddingModel, VectorStore và tool calls.
-- **Actuator/Micrometer xuất metrics:** Prometheus scrape `/actuator/prometheus`; registry có thể được thay theo nền tảng.
-- **Micrometer Tracing/OpenTelemetry xuất spans:** dùng trace tree để tìm bước chậm trong một request.
-- **ChatClient latency bao gồm các thành phần bên trong:** không cộng duration của parent và child spans.
-- **Low cardinality dùng cho metrics:** chỉ dùng nhãn có tập giá trị hữu hạn.
-- **High cardinality vẫn cần kiểm soát:** không mặc định đưa prompt, PII, tool arguments hoặc result vào trace.
-- **Sampling và context propagation quyết định trace có đầy đủ không:** kiểm tra chúng khi trace bị đứt.
-- **Custom observations bổ sung góc nhìn nghiệp vụ:** đo toàn pipeline, retrieval empty rate và evaluation quality theo version.
+- **Spring AI instruments multiple components out of the box:** `ChatClient`, `Advisor`, `ChatModel`, `EmbeddingModel`, `VectorStore`, and tool calls.
+- **Actuator/Micrometer exports metrics:** Prometheus scrapes `/actuator/prometheus`; the registry can be swapped per platform.
+- **Micrometer Tracing/OpenTelemetry exports spans:** use the trace tree to locate slow steps inside a request.
+- **`ChatClient` latency includes internal components:** never sum parent and child span durations.
+- **Low cardinality is for metrics:** only use tags with bounded value sets.
+- **High cardinality still needs governance:** never export prompts, PII, tool arguments, or results by default.
+- **Sampling and context propagation determine trace completeness:** check them whenever traces break.
+- **Custom observations add business perspective:** measure full pipelines, empty retrieval rates, and evaluation quality by version.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/)
 - [Spring AI 2.1.0 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)

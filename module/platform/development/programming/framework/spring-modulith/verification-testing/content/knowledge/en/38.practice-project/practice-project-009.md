@@ -1,23 +1,23 @@
-# Dự án thực hành: Kiểm tra state change sau listener bất đồng bộ
+# Practice Project: Verifying State Change After an Asynchronous Listener
 
-> **Phạm vi:** `SPRING_MODULITH_VERIFICATION_TESTING` — rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử module với `@ApplicationModuleTest`, sự kiện, JPA và luồng tích hợp trong CI. Bài thuộc chương **Dự án thực hành**, tập trung vào **trạng thái đã thay đổi sau khi listener bất đồng bộ hoàn tất**.
+> **Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — practicing architectural boundary verification with `ApplicationModules`, module testing with `@ApplicationModuleTest`, events, JPA, and CI integration pipelines. This lesson belongs to the **Practice Project** chapter, focusing on **verifying changed state after an asynchronous listener completes**.
 
-## 1. Đề bài, đầu ra và tiêu chí nghiệm thu
+## 1. Problem Statement, Outputs, and Acceptance Criteria
 
-Xây một ứng dụng Spring Modulith gồm hai module `orders` (tạo đơn) và `shipping` (chuẩn bị giao hàng). Khi người dùng đặt đơn, `orders` lưu đơn trong transaction và phát `OrderPlaced`. Một `@ApplicationModuleListener` trong `shipping` nhận sự kiện **sau commit**, chạy bất đồng bộ trong transaction mới rồi chuyển bản ghi giao hàng từ `PENDING` sang `READY`.
+Build a Spring Modulith application with two modules: `orders` (order creation) and `shipping` (shipment preparation). When a user places an order, `orders` saves the order inside a transaction and publishes `OrderPlaced`. An `@ApplicationModuleListener` in `shipping` receives the event **after commit**, runs asynchronously in a new transaction, and transitions the shipment record from `PENDING` to `READY`.
 
-Viết JUnit integration test dùng `Scenario` để **kích hoạt command đặt hàng**, **thăm dò dữ liệu JPA tới khi trạng thái thành `READY`**, rồi khẳng định kết quả và `orderId` tương ứng. Bài phải làm rõ tại sao chỉ kiểm tra event đã publish hoặc dùng `Thread.sleep` là chưa đủ để chứng minh trạng thái sau commit.
+Write a JUnit integration test using `Scenario` to **trigger the place-order command**, **poll JPA data until the status becomes `READY`**, and assert both the outcome and the matching `orderId`. The lesson must make clear why merely checking that an event was published or using `Thread.sleep` is insufficient to prove post-commit state.
 
-**Kết quả bắt buộc:**
+**Required outcomes:**
 
-1. `ApplicationModules.of(ShopApplication.class).verify()` chạy xanh, bảo đảm `shipping` chỉ phụ thuộc vào public API của `orders`.
-2. Test của module `shipping` dùng `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`, nạp `shipping` và `orders` thật cùng JPA/H2.
-3. Trước command, fixture trong `shipping` có `ShipmentStatus.PENDING`; sau khi listener xử lý, truy vấn đọc được `ShipmentStatus.READY`.
-4. `Scenario.stimulate(...)` gọi command thật; `andWaitForStateChange(...)` với predicate chỉ chấp nhận trạng thái `READY` của **đúng `orderId`**.
-5. Test hết hạn chờ hữu hạn nếu listener bị vô hiệu hóa hoặc không lưu được thay đổi; không dùng sleep tùy ý.
-6. Command không hợp lệ không tạo đơn và không làm trạng thái giao hàng đổi sang `READY`; CI chạy cả kiểm chứng kiến trúc và scenario.
+1. `ApplicationModules.of(ShopApplication.class).verify()` runs green, ensuring `shipping` depends only on `orders`' public API.
+2. The `shipping` module test uses `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`, loading real `shipping` and `orders` with JPA/H2.
+3. Before the command, the fixture in `shipping` has `ShipmentStatus.PENDING`; after the listener runs, querying reads `ShipmentStatus.READY`.
+4. `Scenario.stimulate(...)` calls the real command; `andWaitForStateChange(...)` uses a predicate accepting only `READY` status for the **exact `orderId`**.
+5. The test expires with a finite timeout if the listener is disabled or fails to persist changes; never use arbitrary sleeps.
+6. An invalid command creates no order and does not transition shipment status to `READY`; CI runs both architectural verification and the scenario.
 
-## 2. Hiểu rõ điều cần chờ: event khác với state sau commit
+## 2. Understanding What to Wait For: Events vs. Post-Commit State
 
 ```mermaid
 sequenceDiagram
@@ -28,27 +28,27 @@ sequenceDiagram
     participant Q as shipping.ShippingQuery
     T->>DB: Fixture: shipment = PENDING
     T->>O: Scenario.stimulate(placeOrder)
-    O->>DB: Lưu order (transaction 1)
+    O->>DB: Save order (transaction 1)
     O-->>L: publish OrderPlaced(orderId)
-    Note over O,DB: Transaction 1 COMMIT
-    L->>L: @ApplicationModuleListener chạy async
+    Note over O,DB: Transaction 1 COMMITs
+    L->>L: @ApplicationModuleListener runs async
     L->>DB: UPDATE shipment = READY (transaction 2)
-    Note over L,DB: Transaction 2 COMMIT
-    loop Scenario polling, có timeout
+    Note over L,DB: Transaction 2 COMMITs
+    loop Scenario polling, with timeout
         T->>Q: findByOrderId(orderId)
         Q->>DB: SELECT shipment
-        Q-->>T: PENDING hoặc READY
+        Q-->>T: PENDING or READY
     end
-    T->>T: Hoàn tất chỉ khi thấy READY đúng orderId
+    T->>T: Complete only when READY for matching orderId is observed
 ```
 
-`OrderPlaced` cho biết command đã phát sự kiện; nó **không bảo đảm** listener đã chạy, ghi dữ liệu thành công hay commit. Với `@ApplicationModuleListener`, callback là một `@TransactionalEventListener` sau commit, thực thi `@Async` và `@Transactional(propagation = REQUIRES_NEW)`. Do đó, sau khi command trả về, thread kiểm thử có thể vẫn nhìn thấy `PENDING` trong nhiều lần đọc.
+`OrderPlaced` indicates that the command published an event; it **does not guarantee** the listener ran, persisted data successfully, or committed. With `@ApplicationModuleListener`, the callback is an after-commit `@TransactionalEventListener` executing `@Async` and `@Transactional(propagation = REQUIRES_NEW)`. Therefore, after the command returns, the test thread may still read `PENDING` across several polls.
 
-API `Scenario` giải quyết việc đồng bộ test với kết quả bất đồng bộ: `andWaitForStateChange(Supplier)` thăm dò một phép đọc; kết quả mặc định được xem là hoàn tất khi khác `null`, với `Optional` là có giá trị và với `boolean` là `true`. **Bài này phải dùng predicate** vì một `Optional<ShipmentView>` có trạng thái `PENDING` vốn đã có giá trị: nếu bỏ predicate, test có thể thành công **trước khi listener thay đổi bất cứ thứ gì**.
+The `Scenario` API solves synchronizing tests with asynchronous outcomes: `andWaitForStateChange(Supplier)` polls a read operation; by default, a result is treated as complete when non-`null`, present for `Optional`, or `true` for `boolean`. **This exercise must use a predicate** because an `Optional<ShipmentView>` in `PENDING` state is already present: omitting the predicate lets the test pass **before the listener modifies anything**.
 
-## 3. Bootstrap dự án và cấu hình kiểm thử
+## 3. Bootstrapping the Project and Test Configuration
 
-Dùng một cặp phiên bản tham khảo tương thích: **Java 21, Spring Boot 3.5.x và Spring Modulith 1.4.x**. Project dưới đây dùng Spring Data JPA, H2, JUnit 5 và Spring Modulith Test. Nếu dự án thực dùng Boot 4.x, chọn dòng Modulith 2.x tương ứng rồi xác minh lại API/BOM; không phối trộn tùy ý các major version.
+Use a compatible reference version pair: **Java 21, Spring Boot 3.5.x, and Spring Modulith 1.4.x**. The project below uses Spring Data JPA, H2, JUnit 5, and Spring Modulith Test. If your real project uses Boot 4.x, pick the corresponding Modulith 2.x line and re-verify APIs/BOMs; never mix major versions arbitrarily.
 
 `build.gradle` (Gradle Groovy DSL):
 
@@ -97,9 +97,9 @@ spring.jpa.open-in-view=false
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-`create-drop` và H2 dùng để làm bài thực hành; khi cần kiểm tra cú pháp SQL, constraint hoặc isolation cụ thể của database production, bổ sung Testcontainers PostgreSQL/MySQL và migration tương ứng. Mỗi test dùng UUID mới, dữ liệu commit được dọn chủ động vì `Scenario` khởi chạy command trong transaction thực.
+`create-drop` and H2 are for practice; when you need to test production database SQL syntax, constraints, or isolation specifics, add Testcontainers PostgreSQL/MySQL and proper migrations. Each test uses a fresh UUID, and committed data is cleaned up explicitly because `Scenario` executes commands inside real transactions.
 
-## 4. Cấu trúc module và API công khai
+## 4. Module Structure and Public APIs
 
 ```text
 src/
@@ -129,7 +129,7 @@ src/
 └── test/resources/application.properties
 ```
 
-`ShopApplication.java` nằm ở package cha của hai module; `@EnableAsync` kích hoạt hạ tầng xử lý phương thức bất đồng bộ trong cả ứng dụng và integration test:
+`ShopApplication.java` resides in the parent package of both modules; `@EnableAsync` enables asynchronous method execution infrastructure in both the application and integration tests:
 
 ```java
 package dev.example.shop;
@@ -147,18 +147,18 @@ public class ShopApplication {
 }
 ```
 
-`shipping/package-info.java` khai báo hướng phụ thuộc được phép:
+`shipping/package-info.java` declares the allowed dependency direction:
 
 ```java
 @org.springframework.modulith.ApplicationModule(allowedDependencies = "orders")
 package dev.example.shop.shipping;
 ```
 
-Quy tắc phân lớp: `orders` công bố command/event trong package gốc; `shipping` chỉ import các public type đó. Những class dưới `orders.internal` là chi tiết triển khai, không được module khác truy cập. `shipping` cung cấp `ShippingQuery` ở package gốc để test và module khác có thể đọc trạng thái qua hợp đồng ổn định, thay vì phụ thuộc vào JPA repository nội bộ.
+Layering rules: `orders` exposes its command/event in its root package; `shipping` imports only those public types. Classes under `orders.internal` are implementation details inaccessible to other modules. `shipping` exposes `ShippingQuery` in its root package so tests and other modules can read status via a stable contract rather than depending on an internal JPA repository.
 
-## 5. Module `orders`: command, transaction và sự kiện
+## 5. `orders` Module: Command, Transaction, and Event
 
-Tạo ba public type trong các file tương ứng ở `orders`:
+Create three public types in their respective files under `orders`:
 
 ```java
 // orders/PlaceOrder.java
@@ -274,11 +274,11 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-`orderId` được tạo trước khi kích hoạt command để truy vấn **đúng bản ghi** trong mọi lần polling. Việc `OrderPlaced` được publish trong transaction không có nghĩa listener đã hoàn tất; transactional listener chỉ được kích hoạt khi transaction nguồn commit. Nếu transaction đặt hàng rollback, side effect ở `shipping` không được khởi chạy theo đường giao event này.
+`orderId` is created before triggering the command so every poll queries **the exact record**. Publishing `OrderPlaced` inside the transaction does not mean the listener has finished; transactional listeners are triggered only when the source transaction commits. If the order transaction rolls back, side effects in `shipping` never start via this event path.
 
-## 6. Module `shipping`: trạng thái JPA và listener async
+## 6. `shipping` Module: JPA State and Async Listener
 
-Ba public type ở package gốc (mỗi đoạn tạo thành một file):
+Three public types in the root package (each snippet is its own file):
 
 ```java
 // shipping/ShippingStatus.java
@@ -405,7 +405,7 @@ class ShippingListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Nếu đã có PENDING, đổi sang READY; nếu chưa có, tạo bản ghi READY.
+        // If PENDING exists, transition to READY; if absent, create a READY record.
         ShipmentEntity shipment = repository.findById(event.orderId())
                 .orElseGet(() -> new ShipmentEntity(
                         event.orderId(), ShippingStatus.PENDING));
@@ -416,9 +416,9 @@ class ShippingListener {
 }
 ```
 
-Trong bài kiểm thử chính, ta cố ý tạo `PENDING` trước khi gửi command để thấy rõ **chuyển trạng thái**, thay vì chỉ thấy một bản ghi mới xuất hiện. Listener dùng transaction mới và JPA dirty checking/save; test không phải biết khi nào thread bất đồng bộ bắt đầu hay kết thúc, chỉ quan tâm **trạng thái đã commit và đọc lại được**. Đoạn xử lý upsert minh họa tối thiểu, chưa chống hai listener đồng thời cùng tạo record; hệ thống thực cần idempotency, unique key, locking/retry và event publication registry phù hợp.
+In the main test, we deliberately create `PENDING` before sending the command so the **state transition** is clearly visible, rather than just seeing a new row appear. The listener uses a new transaction and JPA dirty checking/save; the test does not need to know when the async thread starts or stops, only **the committed, queryable state**. The upsert logic above is minimal and does not guard against two concurrent listeners creating the same record; real systems need idempotency, unique keys, locking/retries, and a proper event publication registry.
 
-## 7. Kiểm tra ranh giới kiến trúc trước khi chạy scenario
+## 7. Verifying Architectural Boundaries Before Running the Scenario
 
 `src/test/java/dev/example/shop/ArchitectureVerificationTest.java`:
 
@@ -436,13 +436,13 @@ class ArchitectureVerificationTest {
 }
 ```
 
-Hướng phụ thuộc hợp lệ của project là `shipping → orders`: `ShippingListener` chỉ import `orders.OrderPlaced` từ API công khai và `orders` không import implementation `shipping`. `verify()` phát hiện chu trình module, phụ thuộc không được phép theo `allowedDependencies`, và việc dùng API nội bộ từ module khác.
+The project's valid dependency direction is `shipping → orders`: `ShippingListener` imports only `orders.OrderPlaced` from the public API, and `orders` imports no `shipping` implementation. `verify()` catches module cycles, disallowed dependencies per `allowedDependencies`, and cross-module usage of internal APIs.
 
-**Thí nghiệm kiến trúc có kiểm soát:** tạo tạm một type `public` dưới `orders.internal`, cho `ShippingListener` import trực tiếp type đó, sau đó chạy `ArchitectureVerificationTest`. Bài kiểm chứng phải chuyển sang đỏ; hoàn nguyên thay đổi để trở lại thiết kế đúng. Không sửa `allowedDependencies` chỉ để hợp thức hóa truy cập nội bộ và không vô hiệu hóa bước verify trong CI.
+**Controlled architectural experiment:** temporarily create a `public` type under `orders.internal`, have `ShippingListener` import it directly, and run `ArchitectureVerificationTest`. The verification must turn red; revert the edit to return to the valid design. Never modify `allowedDependencies` just to legalize internal access and never disable verification in CI.
 
-## 8. JUnit scenario: chờ chính trạng thái `READY` sau commit
+## 8. JUnit Scenario: Waiting Specifically for Post-Commit `READY` State
 
-Đặt test tại `src/test/java/dev/example/shop/shipping/internal/ShippingStateScenarioTest.java`, tức package của **module nhận event**. `DIRECT_DEPENDENCIES` nạp cả `shipping` và `orders` (module phụ thuộc trực tiếp), còn `STANDALONE` chỉ có `shipping` nên không inject được `OrderOperations` thật. Dùng `Scenario` làm tham số phương thức JUnit.
+Place the test at `src/test/java/dev/example/shop/shipping/internal/ShippingStateScenarioTest.java`, i.e., in the **event-receiving module's** package. `DIRECT_DEPENDENCIES` boots both `shipping` and `orders` (its direct dependency), whereas `STANDALONE` boots only `shipping` and cannot inject the real `OrderOperations`. Inject `Scenario` as a JUnit method parameter.
 
 ```java
 package dev.example.shop.shipping.internal;
@@ -478,7 +478,7 @@ class ShippingStateScenarioTest {
 
     @AfterEach
     void cleanCommittedData() {
-        // Stimulus/listener commit bằng transaction riêng; phải dọn DB thật.
+        // Stimulus/listener commit in separate transactions; must clean up the real DB.
         jdbc.update("delete from shipment_tasks");
         jdbc.update("delete from purchase_orders");
     }
@@ -527,35 +527,35 @@ class ShippingStateScenarioTest {
 }
 ```
 
-**Giải thích từng assertion:**
+**Explanation of each assertion:**
 
-| Mốc kiểm tra | Mục đích | Lỗi bị phát hiện |
+| Checkpoint | Purpose | Bug Caught |
 | --- | --- | --- |
-| `saveAndFlush(PENDING)` rồi đọc lại | Fixture tồn tại trong DB trước command | Test không có trạng thái ban đầu rõ ràng |
-| `stimulate(() -> orders.place(...))` | Dùng command production và giữ `returnedId` | Test chỉ phát event giả, bỏ qua logic lưu đơn |
-| `andWaitAtMost(5s)` | Đợi hữu hạn | Listener treo hoặc không xử lý sẽ làm test thất bại rõ ràng |
-| `forStateChange(supplier, predicate)` | Poll `shipping.findByOrderId(orderId)` tới `READY` | Trả `PENDING` sớm hoặc ăn nhầm bản ghi của đơn khác |
-| `andVerify((found, returnedId) -> ...)` | So khớp trạng thái quan sát với command đã gọi | Trạng thái hoặc correlation ID sai |
-| Nhánh invalid và `PublishedEvents` | Không update DB, không publish `OrderPlaced` | Side effect xảy ra trước validation hoặc phát event sai |
+| `saveAndFlush(PENDING)` then read back | Fixture exists in DB before command | Test lacks an explicit initial state |
+| `stimulate(() -> orders.place(...))` | Calls production command and keeps `returnedId` | Test only fakes an event, skipping order persistence logic |
+| `andWaitAtMost(5s)` | Finite wait | Hung or unprocessed listener fails the test clearly |
+| `forStateChange(supplier, predicate)` | Polls `shipping.findByOrderId(orderId)` until `READY` | Returning `PENDING` early or matching another order's row |
+| `andVerify((found, returnedId) -> ...)` | Cross-checks observed state against invoked command | Wrong status or correlation ID |
+| Invalid branch and `PublishedEvents` | No DB update, no `OrderPlaced` published | Side effect happening before validation or emitting spurious events |
 
-Không thêm `@Transactional` trên lớp test để mặc định tin rằng cả lệnh `stimulate` và listener sẽ rollback: chúng chạy trong các transaction khác, nên test có `@AfterEach` dọn bảng theo đúng thứ tự. Không chạy các test dùng chung DB này song song nếu chưa cô lập dữ liệu/fixture và transaction của từng ca.
+Do not put `@Transactional` on the test class assuming both `stimulate` and the listener will roll back automatically: they execute in separate transactions, so the test cleans tables in `@AfterEach` in order. Never run these DB-sharing tests in parallel without isolating per-case data/fixtures and transactions.
 
-## 9. So sánh điều kiện chờ và cố tình tạo test đỏ
+## 9. Comparing Wait Conditions and Intentionally Turning Tests Red
 
-`Scenario` chấp nhận mặc định một `Optional` có giá trị; vì fixture đã ở `PENDING`, cách sau là **bẫy false positive**:
+`Scenario` accepts a non-empty `Optional` by default; since the fixture already starts in `PENDING`, the following is a **false-positive trap**:
 
 ```java
-// SAI cho yêu cầu PENDING -> READY: Optional đã present từ trước stimulus.
+// WRONG for PENDING -> READY requirement: Optional was already present before stimulus.
 Supplier<UUID> invokeCommand = () -> orders.place(command);
 scenario.stimulate(invokeCommand)
         .andWaitForStateChange(() -> shipping.findByOrderId(orderId))
         .andVerify(found -> assertThat(found).isPresent());
 ```
 
-Điều kiện đúng kiểm tra **giá trị trạng thái mong đợi**:
+The proper condition checks the **expected status value**:
 
 ```java
-// ĐÚNG: chỉ kết thúc khi truy vấn đọc được READY của orderId tương ứng.
+// RIGHT: terminates only when the query reads READY for the matching orderId.
 Supplier<UUID> invokeCommand = () -> orders.place(command);
 scenario.stimulate(invokeCommand)
         .andWaitAtMost(Duration.ofSeconds(5))
@@ -568,21 +568,21 @@ scenario.stimulate(invokeCommand)
                         .contains(ShippingStatus.READY));
 ```
 
-Đoạn đúng là **biến thể minh họa** của test tích cực mục 8, không đặt thêm vào cùng phương thức và kích hoạt lại command với cùng ID. Với `boolean`, `true` là trạng thái hoàn tất mặc định; với số nguyên hoặc DTO không-null, cần predicate để tránh điều kiện mặc định quá rộng. Dữ liệu trả về nên là snapshot/DTO tạo mới ở mỗi lần đọc, tránh trả về một object mutable còn nằm trong persistence context cũ khiến phép so sánh state thiếu tin cậy.
+The right snippet is an **illustrative variant** of section 8's positive test — do not paste it into the same method and re-trigger the command with the same ID. For `boolean`, `true` is the default completion condition; for integers or non-null DTOs, use a predicate to avoid overly broad defaults. Returned data should be a fresh snapshot/DTO per read rather than a mutable entity still attached to an old persistence context, which can make state comparisons unreliable.
 
-**Thí nghiệm fault injection** (chỉ sửa tạm rồi hoàn nguyên):
+**Fault injection experiments** (temporary edits only, then revert):
 
-1. Bỏ `shipment.markReady()` trong `ShippingListener`: test tích cực phải timeout vì DB vẫn `PENDING`.
-2. Gán `ShippingStatus.PENDING` thay vì `READY`: event vẫn được xử lý nhưng predicate không đạt; test vẫn timeout.
-3. Cho listener `throw new IllegalStateException("SIMULATED_FAILURE")` trước `repository.save`: transaction listener rollback; test chờ state thất bại.
-4. Đổi từ `DIRECT_DEPENDENCIES` sang `STANDALONE`: context không có `OrderOperations`; lỗi này khác timeout do event không được xử lý.
-5. Trong test sai ở đầu mục, thử bỏ `markReady()`: nó **có thể vẫn xanh**, chứng minh cần predicate rõ ràng.
+1. Remove `shipment.markReady()` in `ShippingListener`: the positive test must time out because the DB stays `PENDING`.
+2. Assign `ShippingStatus.PENDING` instead of `READY`: the event is processed yet the predicate fails; the test still times out.
+3. Have the listener `throw new IllegalStateException("SIMULATED_FAILURE")` before `repository.save`: the listener transaction rolls back; the state-wait test fails.
+4. Change `DIRECT_DEPENDENCIES` to `STANDALONE`: context lacks `OrderOperations`; this failure is distinct from an unhandled-event timeout.
+5. In the flawed test at the top of this section, remove `markReady()`: it **can still stay green**, proving an explicit predicate is essential.
 
-Khi test timeout, đọc log async/transaction và dữ liệu trong DB; không tăng timeout tùy tiện để che lỗi. Nếu xử lý thực tế cần nhiều giây, cho timeout theo SLA hợp lý và dùng metrics để phân biệt hạ tầng chậm với lỗi nghiệp vụ. Kiểm tra trạng thái sau commit mới trả lời đúng câu hỏi đề bài.
+When a test times out, inspect async/transaction logs and database rows; never raise timeouts blindly to hide failures. If real processing legitimately takes several seconds, size timeouts to a sensible SLA and use metrics to distinguish slow infrastructure from business failures. Only checking post-commit state answers the problem statement accurately.
 
-## 10. Chạy local và đưa vào quality gate CI
+## 10. Running Locally and Wiring into the CI Quality Gate
 
-Tại project demo đã tạo các file Java và Gradle Wrapper:
+In the demo project with all Java files and Gradle Wrapper created:
 
 ```bash
 ./gradlew test --tests '*ArchitectureVerificationTest'
@@ -590,7 +590,7 @@ Tại project demo đã tạo các file Java và Gradle Wrapper:
 ./gradlew clean test
 ```
 
-Trên Windows PowerShell, dùng `./gradlew.bat` với cùng tham số. File CI của **project demo** (`.github/workflows/modulith-quality-gate.yml`):
+On Windows PowerShell, use `./gradlew.bat` with the same arguments. CI file in the **demo project** (`.github/workflows/modulith-quality-gate.yml`):
 
 ```yaml
 name: modulith-quality-gate
@@ -609,22 +609,22 @@ jobs:
       - run: ./gradlew clean test --no-daemon
 ```
 
-CI phải đỏ nếu xuất hiện dependency sai, listener không thực thi, transaction bị rollback, state không chuyển `READY` hoặc command invalid vẫn tạo side effect. Thêm Testcontainers tương ứng database đích nếu muốn kiểm thử chuẩn hóa transaction/constraint sát production. Với message broker hoặc event publication registry thực, bổ sung các test có lỗi/tự gửi lại; **test trong một process** ở đây chỉ chứng minh kết quả nhận event và đọc state qua database sau commit, không tự đảm bảo delivery xuyên tiến trình hay exactly-once.
+CI must fail if an invalid dependency appears, the listener does not run, a transaction rolls back, state fails to transition to `READY`, or an invalid command creates side effects. Add Testcontainers matching your target database if you need production-accurate transaction/constraint verification. With real message brokers or an event publication registry, add failure/resubmission tests; **single-process tests** here only prove event receipt and post-commit database state, and do not guarantee cross-process delivery or exactly-once semantics.
 
-## 11. Checklist tự kiểm tra và hướng mở rộng
+## 11. Self-Check Checklist and Extension Path
 
-- [ ] `orders` và `shipping` là hai application module; chỉ `shipping` phụ thuộc public API của `orders`.
-- [ ] `ArchitectureVerificationTest` chạy xanh, test đỏ khi truy cập class nội bộ module khác, sau đó hoàn nguyên.
-- [ ] Có fixture `ShipmentEntity(PENDING)` cho đúng UUID; trước command truy vấn trả `PENDING`.
-- [ ] `ShippingListener` có `@ApplicationModuleListener` từ `org.springframework.modulith.events` và `@EnableAsync` được bật.
-- [ ] `ShippingStateScenarioTest` nằm trong `shipping.internal` và dùng `DIRECT_DEPENDENCIES` để nạp `OrderOperations` thật.
-- [ ] Scenario gọi command thật qua `stimulate`, có `andWaitAtMost`, dùng `forStateChange` với predicate `READY`.
-- [ ] `andVerify` đối chiếu đúng trạng thái, ID và kết quả command.
-- [ ] Command không hợp lệ không phát `OrderPlaced`, không tạo `purchase_orders` và giữ shipment ở `PENDING`.
-- [ ] Khi vô hiệu hóa bước update trong listener, test state phải timeout thay vì xanh; đã khôi phục code.
-- [ ] Có cleanup sau các transaction đã commit và không bật chạy test song song dùng chung fixture.
-- [ ] `./gradlew clean test` xanh và CI thực hiện cùng các kiểm chứng trên.
+- [ ] `orders` and `shipping` are two application modules; only `shipping` depends on `orders`' public API.
+- [ ] `ArchitectureVerificationTest` runs green, turns red when accessing another module's internal class, and is reverted.
+- [ ] Fixture `ShipmentEntity(PENDING)` exists for the exact UUID; before the command, querying returns `PENDING`.
+- [ ] `ShippingListener` has `@ApplicationModuleListener` from `org.springframework.modulith.events` and `@EnableAsync` is enabled.
+- [ ] `ShippingStateScenarioTest` sits in `shipping.internal` and uses `DIRECT_DEPENDENCIES` to boot real `OrderOperations`.
+- [ ] `Scenario` calls the real command via `stimulate`, sets `andWaitAtMost`, and uses `forStateChange` with a `READY` predicate.
+- [ ] `andVerify` matches exact status, ID, and command return value.
+- [ ] Invalid command publishes no `OrderPlaced`, creates no `purchase_orders`, and leaves shipment `PENDING`.
+- [ ] Disabling the update step in the listener makes the state test time out rather than stay green; source code restored.
+- [ ] Cleanup runs after committed transactions, and parallel execution is disabled on tests sharing fixtures.
+- [ ] `./gradlew clean test` is green and CI runs the same checks.
 
-**Bài tập nâng cao:** chuyển `PENDING → RESERVED → READY` thành state machine có version lạc quan (`@Version`); viết thêm predicate chờ `READY` theo `orderId` đồng thời đo số lần xử lý listener; thử replay cùng event để kiểm tra idempotency. Giữ tách biệt giữa *kiểm chứng đã publish event* và *kiểm chứng đã commit state* khi đánh giá từng ca kiểm thử.
+**Advanced exercises:** turn `PENDING → RESERVED → READY` into an optimistic-locked state machine (`@Version`); add a predicate waiting for `READY` by `orderId` while measuring listener execution count; replay the same event to test idempotency. Keep *verifying event publication* separate from *verifying state commit* when evaluating each test case.
 
-**Tài liệu tham khảo:** [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html), [Scenario.When JavaDoc 1.4.x](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.html), [StateChangeResult JavaDoc 1.4.x](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html), [Working with Application Events](https://docs.spring.io/spring-modulith/reference/1.4/events.html).
+**References:** [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html), [Scenario.When JavaDoc 1.4.x](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.html), [StateChangeResult JavaDoc 1.4.x](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html), [Working with Application Events](https://docs.spring.io/spring-modulith/reference/1.4/events.html).

@@ -1,39 +1,39 @@
-# Đối chiếu schema của máy chủ trước khi thiết kế lớp Java
+# Checking the Server Schema Before Designing Java Classes
 
-Khi xây dựng ứng dụng bằng **Spring Data LDAP**, ta thường bắt đầu bằng một lớp Java như `Person`, `Group` hoặc `Organization` rồi dùng `@Entry`, `@Attribute` và `LdapRepository` để ánh xạ nó sang directory. Nhưng LDAP không có một mô hình bảng cố định giống cơ sở dữ liệu quan hệ. Mỗi máy chủ công bố **schema** riêng, quy định entry nào được phép tồn tại, thuộc tính nào bắt buộc, giá trị có kiểu gì, được phép có bao nhiêu giá trị và so sánh theo quy tắc nào.
+When building an application with **Spring Data LDAP**, we often start with a Java class such as `Person`, `Group`, or `Organization`, then use `@Entry`, `@Attribute`, and `LdapRepository` to map it to the directory. However, LDAP does not have a fixed table model like a relational database. Each server publishes its own **schema**, specifying which entries are allowed to exist, which attributes are required, what types values have, how many values are allowed, and how comparisons work.
 
-Vì vậy, trước khi thiết kế entity, cần **đối chiếu schema thực tế của máy chủ**. Một field Java kiểu `String` có thể không phù hợp nếu thuộc tính LDAP là DN, dữ liệu nhị phân hoặc nhiều giá trị. Một field đơn trị có thể làm mất dữ liệu nếu schema cho phép nhiều giá trị. Một filter tưởng như đúng có thể không hoạt động như mong đợi nếu matching rule của attribute không phải kiểu so sánh mà lập trình viên giả định.
+Therefore, before designing an entity, you must **check the actual server schema**. A Java `String` field may be unsuitable if the LDAP attribute is a DN, binary data, or multivalued. A single-valued field can lose data if the schema permits multiple values. A filter that looks right may not behave as expected if the attribute's matching rule is not the comparison type the developer assumed.
 
-Bài học đi từ khám phá Root DSE và subschema, đọc định nghĩa `attributeType`/`objectClass`, hiểu syntax và matching rule, so sánh OpenLDAP với Active Directory, rồi ánh xạ schema sang Java bằng **Spring LDAP ODM** và Spring Data LDAP repository.
+This lesson progresses from exploring the Root DSE and subschema, reading `attributeType`/`objectClass` definitions, understanding syntaxes and matching rules, and comparing OpenLDAP with Active Directory, to mapping schemas to Java using **Spring LDAP ODM** and Spring Data LDAP repositories.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của schema trong việc kiểm soát entry LDAP.
-- Khám phá naming context, thông tin máy chủ và subschema qua **Root DSE**.
-- Đọc các định nghĩa `attributeTypes`, `objectClasses`, `matchingRules` và `ldapSyntaxes`.
-- Phân biệt `MUST`, `MAY`, `SUP`, `STRUCTURAL`, `AUXILIARY` và `SINGLE-VALUE`.
-- Đối chiếu syntax OID, equality/ordering/substring matching rule với kiểu Java.
-- Phát hiện các thuộc tính nhiều giá trị, DN-valued, binary và operational trước khi viết entity.
-- Hiểu khác biệt schema giữa OpenLDAP, Active Directory và các LDAP server khác.
-- Dùng `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, `@Transient` để ánh xạ ODM.
-- Thiết kế repository, filter và thao tác CRUD dựa trên schema thực tế.
-- Viết integration test để phát hiện schema mismatch trước khi triển khai.
+- Explain the role of the schema in governing LDAP entries.
+- Discover naming contexts, server information, and subschemas via the **Root DSE**.
+- Read `attributeTypes`, `objectClasses`, `matchingRules`, and `ldapSyntaxes` definitions.
+- Distinguish `MUST`, `MAY`, `SUP`, `STRUCTURAL`, `AUXILIARY`, and `SINGLE-VALUE`.
+- Cross-check syntax OIDs and equality/ordering/substring matching rules against Java types.
+- Identify multivalued, DN-valued, binary, and operational attributes before writing entities.
+- Understand schema differences among OpenLDAP, Active Directory, and other LDAP servers.
+- Use `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient` for ODM mapping.
+- Design repositories, filters, and CRUD operations grounded in the actual schema.
+- Write integration tests to catch schema mismatches before deployment.
 
-## 2. Schema LDAP quyết định điều gì?
+## 2. What Does an LDAP Schema Govern?
 
-Schema là tập định nghĩa mà directory dùng để kiểm tra và diễn giải dữ liệu. Có thể xem schema là **hợp đồng dữ liệu của máy chủ LDAP**.
+A schema is the set of definitions a directory uses to validate and interpret data. You can view the schema as the **LDAP server's data contract**.
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question it answers |
 | --- | --- |
-| **Attribute type** | Thuộc tính tên gì, có OID nào, syntax nào, matching rule nào, có được nhiều giá trị không? |
-| **Object class** | Entry thuộc loại đối tượng nào, phải có thuộc tính gì và được phép có thuộc tính gì? |
-| **Syntax** | Giá trị có cấu trúc/kiểu dữ liệu nào: chuỗi, DN, số nguyên, thời gian, octet hay kiểu khác? |
-| **Matching rule** | Server so sánh hai giá trị như thế nào: không phân biệt hoa thường, phân biệt hoa thường, so sánh DN, số hoặc substring? |
-| **Content rule / name form** | Có ràng buộc bổ sung nào về cấu trúc entry và thuộc tính dùng để đặt tên không? |
+| **Attribute type** | What is the attribute's name, OID, syntax, matching rules, and can it hold multiple values? |
+| **Object class** | What type of object is the entry, what attributes must it have, and what attributes may it have? |
+| **Syntax** | What structure/data type does a value have: string, DN, integer, timestamp, octet, or something else? |
+| **Matching rule** | How does the server compare two values: case-insensitive, case-sensitive, DN comparison, numeric, or substring? |
+| **Content rule / name form** | Are there additional constraints on entry structure and naming attributes? |
 
-Ví dụ một entry người dùng:
+Example of a user entry:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -49,59 +49,59 @@ mail: alice@example.org
 mail: alice@work.example.org
 ```
 
-Entry trên cho ta một số thông tin:
+This entry tells us several things:
 
-- `dn` là danh tính phân biệt của entry trong cây directory.
-- `objectClass` khai báo các lớp mà entry tuân theo.
-- `cn` và `sn` là các thuộc tính bắt buộc theo lớp `person` trong schema chuẩn.
-- `mail` có thể chứa nhiều giá trị nếu định nghĩa attribute type cho phép.
-- `uid` là attribute có thể có nhiều giá trị theo định nghĩa chuẩn; không nên mặc định mọi directory chỉ lưu một `uid`.
+- `dn` is the entry's distinguished identity in the directory tree.
+- `objectClass` declares the classes the entry conforms to.
+- `cn` and `sn` are required attributes under the `person` class in the standard schema.
+- `mail` can hold multiple values if the attribute type definition permits it.
+- `uid` is an attribute capable of holding multiple values per the standard definition; do not assume every directory stores only one `uid`.
 
-Java entity chỉ nên được thiết kế sau khi xác minh các giả định này trên **máy chủ và naming context mục tiêu**.
+Java entities should only be designed after verifying these assumptions against the **target server and naming context**.
 
-## 3. Phân biệt schema với dữ liệu thực tế
+## 3. Distinguishing Schema from Actual Data
 
-Ba khái niệm cần tách biệt:
+Three concepts must be kept separate:
 
-1. **Schema definition:** định nghĩa một attribute type hoặc object class có thể được dùng như thế nào.
-2. **Entry data:** các giá trị thực tế đang lưu trong directory.
-3. **Application model:** cách ứng dụng biểu diễn dữ liệu đó trong Java.
+1. **Schema definition:** defines how an attribute type or object class may be used.
+2. **Entry data:** the actual values currently stored in the directory.
+3. **Application model:** how the application represents that data in Java.
 
-Ví dụ:
+Example:
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| Schema | `mail` là thuộc tính chuỗi, có thể có nhiều giá trị. |
-| Entry | Alice hiện có hai giá trị `mail`. |
-| Java | `Set<String> mailAddresses` có thể biểu diễn các giá trị hiện có. |
+| Schema | `mail` is a string attribute that can hold multiple values. |
+| Entry | Alice currently has two `mail` values. |
+| Java | `Set<String> mailAddresses` can represent the existing values. |
 
-Schema cho phép nhiều giá trị **không có nghĩa mọi entry đều phải có nhiều giá trị**. Một entry có thể không có giá trị nào của thuộc tính `MAY`, có một giá trị hoặc nhiều giá trị tùy định nghĩa. Ngược lại, nếu Java field là `String` đơn trị nhưng directory có nhiều giá trị, mapper có thể không biểu diễn được đầy đủ dữ liệu.
+The schema permitting multiple values **does not mean every entry must have multiple values**. An entry may have zero values for a `MAY` attribute, one value, or many values depending on definitions. Conversely, if a Java field is a single-valued `String` while the directory holds multiple values, the mapper may fail to represent the full data.
 
-Schema cũng không phải danh sách mọi giá trị đang có trong directory. Muốn biết một entry cụ thể có thuộc tính nào, cần đọc entry đó; muốn biết thuộc tính được phép và có kiểu gì, cần đọc schema.
+Nor is the schema a list of all values currently present in the directory. To know which attributes a specific entry currently has, read that entry; to know which attributes are permitted and what types they have, read the schema.
 
-## 4. Khám phá máy chủ qua Root DSE
+## 4. Discovering the Server via the Root DSE
 
-**Root DSE** là entry đặc biệt ở gốc của máy chủ LDAP. Nó không thuộc một naming context thông thường và cung cấp thông tin về máy chủ, naming context, khả năng hỗ trợ và đôi khi là vị trí subschema.
+The **Root DSE** is a special entry at the root of an LDAP server. It does not belong to an ordinary naming context and provides information about the server, naming contexts, supported capabilities, and sometimes the subschema location.
 
-Các thuộc tính thường hữu ích:
+Commonly useful attributes:
 
-| Thuộc tính Root DSE | Ý nghĩa |
+| Root DSE Attribute | Meaning |
 | --- | --- |
-| `namingContexts` | Các naming context mà server cung cấp. |
-| `subschemaSubentry` | DN của subschema entry được dùng để khám phá định nghĩa schema, nếu server công bố. |
-| `supportedLDAPVersion` | Phiên bản LDAP server hỗ trợ. |
-| `supportedControl` | Các control server hỗ trợ. |
-| `supportedExtension` | Các extended operation server hỗ trợ. |
-| `vendorName`, `vendorVersion` | Thông tin nhà cung cấp/phiên bản nếu server công bố. |
-| `defaultNamingContext` | Thuộc tính thường gặp trên Active Directory, chỉ naming context mặc định của domain. |
-| `schemaNamingContext` | Thuộc tính Active Directory trỏ tới naming context chứa schema objects. |
-| `configurationNamingContext` | Naming context cấu hình của Active Directory. |
+| `namingContexts` | Naming contexts served by the server. |
+| `subschemaSubentry` | DN of the subschema entry used to discover schema definitions, if published by the server. |
+| `supportedLDAPVersion` | LDAP versions supported by the server. |
+| `supportedControl` | Controls supported by the server. |
+| `supportedExtension` | Extended operations supported by the server. |
+| `vendorName`, `vendorVersion` | Vendor/version info if published by the server. |
+| `defaultNamingContext` | Attribute common on Active Directory indicating the domain's default naming context. |
+| `schemaNamingContext` | Active Directory attribute pointing to the naming context holding schema objects. |
+| `configurationNamingContext` | Active Directory's configuration naming context. |
 
-Không phải mọi server đều cung cấp toàn bộ các thuộc tính này. Đặc biệt, `defaultNamingContext` và `schemaNamingContext` là các thuộc tính thường thấy trong Active Directory, không phải tên thay thế portable cho `namingContexts`.
+Not every server provides all of these attributes. In particular, `defaultNamingContext` and `schemaNamingContext` are attributes commonly found in Active Directory, not portable aliases for `namingContexts`.
 
-### 4.1. Đọc Root DSE bằng ldapsearch
+### 4.1. Reading the Root DSE with ldapsearch
 
-Ví dụ dùng OpenLDAP command-line client:
+Example using the OpenLDAP command-line client:
 
 ```bash
 ldapsearch -x \
@@ -115,21 +115,21 @@ ldapsearch -x \
   supportedControl supportedExtension vendorName vendorVersion
 ```
 
-Giải thích:
+Explanation:
 
-- `-x` dùng simple authentication.
-- `-H` chỉ endpoint LDAP; ví dụ dùng LDAPS để bảo vệ kết nối.
-- `-D` là bind DN của tài khoản được phép đọc thông tin cần thiết.
-- `-W` yêu cầu nhập password tương tác.
-- `-b "" -s base` truy vấn chính Root DSE.
-- `(objectClass=*)` chọn entry Root DSE.
-- Danh sách cuối giới hạn các thuộc tính cần đọc.
+- `-x` uses simple authentication.
+- `-H` specifies the LDAP endpoint; the example uses LDAPS to protect the connection.
+- `-D` is the bind DN of an account authorized to read the necessary information.
+- `-W` prompts interactively for the password.
+- `-b "" -s base` queries the Root DSE itself.
+- `(objectClass=*)` selects the Root DSE entry.
+- The trailing list limits the attributes to read.
 
-Quyền đọc Root DSE và các thuộc tính operational phụ thuộc server/policy. Nếu không có quyền anonymous read, dùng một tài khoản có quyền đọc tối thiểu. Không đưa password thật vào shell history hoặc tham số dòng lệnh.
+Permission to read the Root DSE and operational attributes depends on the server and policies. If anonymous read is disabled, use an account with minimal read privileges. Never put real passwords in shell history or command-line arguments.
 
-### 4.2. Đọc naming context của Active Directory
+### 4.2. Reading Active Directory Naming Contexts
 
-Ví dụ:
+Example:
 
 ```bash
 ldapsearch -x \
@@ -143,31 +143,31 @@ ldapsearch -x \
   configurationNamingContext subschemaSubentry
 ```
 
-Kết quả giúp xác định:
+The result helps identify:
 
-- Domain naming context chứa người dùng/nhóm.
-- Schema naming context chứa các schema object của AD.
-- Configuration naming context chứa cấu hình forest.
-- Subschema entry mà server công bố.
+- The domain naming context holding users/groups.
+- The schema naming context holding AD schema objects.
+- The configuration naming context holding forest configuration.
+- The subschema entry published by the server.
 
-Không hardcode các DN này trong code dùng chung cho mọi directory. Hãy xem chúng là cấu hình theo môi trường hoặc metadata được khám phá khi triển khai.
+Do not hardcode these DNs in code shared across directories. Treat them as environment-specific configuration or metadata discovered during deployment.
 
-## 5. Tìm subschema entry và đọc định nghĩa schema
+## 5. Finding the Subschema Entry and Reading Schema Definitions
 
-LDAP dùng **subschema subentry** để công bố các định nghĩa schema áp dụng cho một phần của cây directory. RFC 4512 định nghĩa thuộc tính `subschemaSubentry` để trỏ tới subschema entry kiểm soát một entry có thể sửa đổi.
+LDAP uses a **subschema subentry** to publish schema definitions governing a portion of the directory tree. RFC 4512 defines the `subschemaSubentry` attribute to point to the subschema entry controlling a modifiable entry.
 
-Quy trình:
+Procedure:
 
-1. Đọc Root DSE để tìm `subschemaSubentry` nếu có.
-2. Nếu cần xác định schema cho một entry cụ thể, đọc chính entry đó và yêu cầu thuộc tính `subschemaSubentry` một cách tường minh.
-3. Dùng DN đã khám phá để truy vấn subschema entry với base scope.
-4. Đọc các thuộc tính schema cần thiết như `attributeTypes`, `objectClasses`, `matchingRules`, `matchingRuleUse` và `ldapSyntaxes` nếu server công bố.
+1. Read the Root DSE to find `subschemaSubentry` if available.
+2. To determine the schema for a specific entry, read that entry itself and explicitly request the `subschemaSubentry` attribute.
+3. Use the discovered DN to query the subschema entry with base scope.
+4. Read the required schema attributes such as `attributeTypes`, `objectClasses`, `matchingRules`, `matchingRuleUse`, and `ldapSyntaxes` if published by the server.
 
-Không mặc định mọi server đều có DN `cn=Subschema` hoặc cho phép mọi client đọc mọi định nghĩa. **Dùng DN server công bố** thay vì đoán.
+Do not assume every server uses the DN `cn=Subschema` or allows every client to read all definitions. **Use the DN published by the server** instead of guessing.
 
-### 5.1. Đọc subschema của một entry
+### 5.1. Reading an Entry's Subschema
 
-Ví dụ:
+Example:
 
 ```bash
 ldapsearch -x \
@@ -180,13 +180,13 @@ ldapsearch -x \
   subschemaSubentry objectClass uid cn sn mail
 ```
 
-Nếu kết quả cho biết:
+If the result reports:
 
 ```text
 subschemaSubentry: cn=Subschema
 ```
 
-thì có thể đọc entry đó:
+you can then read that entry:
 
 ```bash
 ldapsearch -x \
@@ -199,27 +199,27 @@ ldapsearch -x \
   attributeTypes objectClasses matchingRules matchingRuleUse ldapSyntaxes
 ```
 
-`cn=Subschema` ở đây chỉ là **ví dụ giá trị đã khám phá**, không phải DN chuẩn bắt buộc cho mọi LDAP server.
+`cn=Subschema` here is only an **example of a discovered value**, not a mandatory standard DN for every LDAP server.
 
-Theo RFC 4512, client đọc thuộc tính của subschema entry bằng base-object search với filter `(objectClass=subschema)`. Một số server/proxy có cách biểu diễn hoặc quyền truy cập riêng; nếu không nhận được thuộc tính mong đợi, kiểm tra tài liệu nhà cung cấp và schema naming context tương ứng.
+Per RFC 4512, clients read subschema entry attributes via a base-object search with filter `(objectClass=subschema)`. Some servers/proxies have custom representations or access rules; if expected attributes are missing, check vendor documentation and the relevant schema naming context.
 
-### 5.2. Những thuộc tính schema cần đọc
+### 5.2. Schema Attributes to Read
 
-| Thuộc tính trên subschema entry | Chứa gì? |
+| Attribute on subschema entry | Contents |
 | --- | --- |
-| `attributeTypes` | Định nghĩa các attribute type. |
-| `objectClasses` | Định nghĩa các object class. |
-| `matchingRules` | Định nghĩa matching rule. |
-| `matchingRuleUse` | Cho biết matching rule có thể áp dụng cho attribute type nào. |
-| `ldapSyntaxes` | Mô tả các syntax được server công bố. |
-| `dITContentRules` | Ràng buộc bổ sung cho DIT content theo schema. |
-| `nameForms`, `dITStructureRules` | Quy tắc về cấu trúc tên và cây directory nếu server hỗ trợ. |
+| `attributeTypes` | Attribute type definitions. |
+| `objectClasses` | Object class definitions. |
+| `matchingRules` | Matching rule definitions. |
+| `matchingRuleUse` | Shows which attribute types a matching rule can apply to. |
+| `ldapSyntaxes` | Descriptions of syntaxes published by the server. |
+| `dITContentRules` | Additional DIT content constraints per schema. |
+| `nameForms`, `dITStructureRules` | Rules for naming and directory tree structure, if supported by server. |
 
-Các thuộc tính schema này thường là operational attributes; khi dùng `ldapsearch` cần yêu cầu rõ tên. Không nên giả định search mặc định trả chúng như thuộc tính user thông thường.
+These schema attributes are typically operational attributes; when using `ldapsearch`, request their names explicitly. Do not assume a default search returns them like ordinary user attributes.
 
-## 6. Phân tích định nghĩa attribute type
+## 6. Analyzing an Attribute Type Definition
 
-Một attribute type definition có thể có dạng:
+An attribute type definition can look like:
 
 ```text
 attributeTypes: (
@@ -233,38 +233,38 @@ attributeTypes: (
 )
 ```
 
-Đây là ví dụ minh họa cấu trúc schema. Định nghĩa thực tế phải lấy từ server mục tiêu; không copy OID hoặc thuộc tính ví dụ thành schema production nếu chưa xác minh nguồn gốc.
+This is an example illustrating schema structure. Real definitions must come from the target server; never copy example OIDs or attributes into a production schema without verifying their provenance.
 
-Các thành phần quan trọng:
+Important components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| OID | Định danh số duy nhất của attribute type. |
-| `NAME` | Descriptor dùng trong LDAP filter/entry, ví dụ `employeeNumber`. |
-| `DESC` | Mô tả cho quản trị viên và người phát triển. |
-| `SUP` | Attribute type cha mà attribute này kế thừa. |
-| `EQUALITY` | Matching rule dùng để so sánh bằng. |
-| `ORDERING` | Matching rule dùng cho so sánh thứ tự. |
-| `SUBSTR` | Matching rule dùng cho substring filter. |
-| `SYNTAX` | Syntax OID quy định dạng dữ liệu. |
-| `SINGLE-VALUE` | Attribute type chỉ được chứa tối đa một giá trị trên một entry. |
-| `NO-USER-MODIFICATION` | Không cho người dùng thông thường sửa giá trị. |
-| `USAGE` | Phân loại cách sử dụng, ví dụ userApplications hoặc directoryOperation. |
+| OID | Unique numeric identifier of the attribute type. |
+| `NAME` | Descriptor used in LDAP filters/entries, e.g., `employeeNumber`. |
+| `DESC` | Description for administrators and developers. |
+| `SUP` | Parent attribute type from which this attribute inherits. |
+| `EQUALITY` | Matching rule used for equality comparison. |
+| `ORDERING` | Matching rule used for ordering comparison. |
+| `SUBSTR` | Matching rule used for substring filters. |
+| `SYNTAX` | Syntax OID specifying data format. |
+| `SINGLE-VALUE` | Attribute type may hold at most one value per entry. |
+| `NO-USER-MODIFICATION` | Prevents ordinary users from modifying the value. |
+| `USAGE` | Usage classification, e.g., `userApplications` or `directoryOperation`. |
 
-### 6.1. OID và tên thuộc tính
+### 6.1. OIDs and Attribute Names
 
-Tên `employeeNumber` giúp code dễ đọc, còn OID là định danh kỹ thuật. Một attribute có thể có nhiều descriptor/alias cùng tham chiếu một OID.
+The name `employeeNumber` makes code readable, while the OID is the technical identifier. An attribute can have multiple descriptors/aliases referencing the same OID.
 
-Khi thiết kế Java:
+When designing in Java:
 
-- Dùng tên attribute thực tế server chấp nhận trong `@Attribute(name = "...")`.
-- Không giả định alias có thể dùng ở mọi server hoặc mọi API.
-- Khi kiểm tra schema giữa môi trường, so sánh OID và các thuộc tính quan trọng, không chỉ so tên hiển thị.
-- Với custom attribute, tổ chức cần OID arc được cấp hợp lệ (thường dựa trên Private Enterprise Number); không tự dùng một OID tùy ý có thể xung đột với tổ chức khác.
+- Use the actual attribute name accepted by the server in `@Attribute(name = "...")`.
+- Do not assume an alias works on every server or in every API.
+- When comparing schemas across environments, compare OIDs and key properties, not just display names.
+- For custom attributes, the organization needs a properly allocated OID arc (often based on a Private Enterprise Number); never invent an arbitrary OID that could collide with another organization.
 
-### 6.2. `SUP` và kế thừa attribute
+### 6.2. `SUP` and Attribute Inheritance
 
-Một attribute type có thể kế thừa từ attribute type khác. Khi đọc schema, hãy xem cả định nghĩa cha:
+An attribute type can inherit from another attribute type. When reading the schema, inspect parent definitions too:
 
 ```text
 customEmployeeCode
@@ -272,51 +272,51 @@ customEmployeeCode
         SUP name
 ```
 
-Các thuộc tính như syntax/matching rule có thể được kế thừa theo quy tắc schema. Không chỉ đọc dòng định nghĩa trực tiếp rồi kết luận attribute thiếu syntax hoặc equality rule.
+Properties such as syntax and matching rules can be inherited according to schema rules. Never read only the immediate definition line and conclude an attribute lacks a syntax or equality rule.
 
-## 7. Syntax và matching rule không phải một
+## 7. Syntax and Matching Rules Are Not the Same
 
-**Syntax** quy định giá trị có dạng dữ liệu nào. **Matching rule** quy định server so sánh giá trị ra sao. Hai khái niệm liên quan nhưng không thể thay thế nhau.
+**Syntax** defines what data format a value has. **Matching rules** define how the server compares values. The two concepts are related but not interchangeable.
 
-Ví dụ:
+Examples:
 
-| Syntax / ví dụ | OID | Kiểu Java thường cân nhắc | Lưu ý |
+| Syntax / example | OID | Java type typically considered | Notes |
 | --- | --- | --- | --- |
-| Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | `String` | Chuỗi Unicode; matching rule quyết định xử lý hoa thường/khoảng trắng. |
-| Distinguished Name (DN) | `1.3.6.1.4.1.1466.115.121.1.12` | `Name` | Parse DN theo cấu trúc; không xử lý như chuỗi tùy ý. |
-| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | `Integer`/`Long` | Kiểm tra miền giá trị và converter. |
-| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | `String` hoặc kiểu thời gian có converter | Phải xử lý timezone và độ chính xác. |
-| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | `byte[]` | Dữ liệu nhị phân, không nên chuyển tùy tiện thành chuỗi. |
-| JPEG | `1.3.6.1.4.1.1466.115.121.1.28` | `byte[]` | Ví dụ ảnh; kiểm tra giới hạn kích thước và quyền đọc. |
+| Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | `String` | Unicode string; matching rule decides case/whitespace handling. |
+| Distinguished Name (DN) | `1.3.6.1.4.1.1466.115.121.1.12` | `Name` | Parse DN structurally; do not handle as an arbitrary string. |
+| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | `Integer`/`Long` | Check value range and converters. |
+| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | `String` or temporal type with converter | Must handle timezones and precision. |
+| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | `byte[]` | Binary data; should not be arbitrarily converted to strings. |
+| JPEG | `1.3.6.1.4.1.1466.115.121.1.28` | `byte[]` | Image example; enforce size limits and read permissions. |
 
-### 7.1. Matching rule ảnh hưởng truy vấn
+### 7.1. Matching Rules Affect Queries
 
-Một attribute string có thể dùng:
+A string attribute may use:
 
-- `caseIgnoreMatch`: so sánh không phân biệt hoa thường theo quy tắc chuẩn hóa.
-- `caseExactMatch`: so sánh có phân biệt hoa thường.
-- `caseIgnoreSubstringsMatch`: so sánh substring không phân biệt hoa thường.
-- `caseExactSubstringsMatch`: so sánh substring có phân biệt hoa thường.
-- `distinguishedNameMatch`: so sánh DN theo cấu trúc DN, không chỉ chuỗi văn bản.
-- `integerMatch`: so sánh giá trị số nguyên theo syntax/matching rule tương ứng.
+- `caseIgnoreMatch`: case-insensitive comparison per normalization rules.
+- `caseExactMatch`: case-sensitive comparison.
+- `caseIgnoreSubstringsMatch`: case-insensitive substring comparison.
+- `caseExactSubstringsMatch`: case-sensitive substring comparison.
+- `distinguishedNameMatch`: DN comparison by DN structure, not just plain text.
+- `integerMatch`: integer comparison per the corresponding syntax/matching rule.
 
-Ví dụ nếu `uid` dùng `caseIgnoreMatch`, filter:
+For example, if `uid` uses `caseIgnoreMatch`, the filter:
 
 ```ldap
 (uid=ALICE)
 ```
 
-có thể khớp giá trị `alice` theo matching rule. Nhưng không nên viết code Java giả định mọi attribute string đều không phân biệt hoa thường. Hãy kiểm tra schema của từng attribute.
+can match the value `alice` per the matching rule. Still, never write Java code assuming every string attribute is case-insensitive. Check the schema for each attribute.
 
-### 7.2. Matching rule ảnh hưởng cả filter và update
+### 7.2. Matching Rules Affect Both Filters and Updates
 
-Matching rule được dùng trong search/compare, và có thể ảnh hưởng việc server nhận diện hai giá trị là tương đương khi thêm/xóa giá trị. Ví dụ một attribute có equality rule không phân biệt hoa thường có thể coi `Alice` và `alice` là cùng giá trị.
+Matching rules are used in search/compare operations and can affect how the server identifies two values as equivalent when adding or deleting values. For instance, an attribute with a case-insensitive equality rule may treat `Alice` and `alice` as the same value.
 
-Do đó, Java `Set<String>` sử dụng so sánh chuỗi phân biệt hoa thường theo mặc định có thể khác semantics của LDAP server. Nếu nghiệp vụ cần đối chiếu trùng lặp chính xác, cần xác định matching rule và quy tắc chuẩn hóa ở tầng ứng dụng.
+Consequently, a Java `Set<String>` using case-sensitive string comparison by default can diverge from LDAP server semantics. If business logic needs exact duplicate detection, establish matching rules and normalization rules at the application layer.
 
-## 8. Phân tích object class
+## 8. Analyzing an Object Class
 
-Một object class định nghĩa loại entry và tập thuộc tính được yêu cầu/cho phép. Ví dụ:
+An object class defines an entry type and the set of required/allowed attributes. Example:
 
 ```text
 objectClasses: (
@@ -330,37 +330,37 @@ objectClasses: (
 )
 ```
 
-Đây là cấu trúc minh họa; danh sách thuộc tính cụ thể phải đối chiếu schema server và phiên bản RFC/extension được triển khai.
+This is an illustrative structure; exact attribute lists must be checked against the server schema and deployed RFC/extension version.
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| OID | Định danh số duy nhất của object class. |
-| `NAME` | Tên class, ví dụ `inetOrgPerson`. |
-| `SUP` | Superclass mà class kế thừa. |
-| `ABSTRACT` | Lớp trừu tượng, thường dùng làm lớp cha. |
-| `STRUCTURAL` | Lớp cấu trúc xác định loại entry trong cây directory. |
-| `AUXILIARY` | Lớp bổ sung thuộc tính cho entry có structural class phù hợp. |
-| `MUST` | Thuộc tính bắt buộc phải hiện diện theo class. |
-| `MAY` | Thuộc tính được phép nhưng không bắt buộc. |
+| OID | Unique numeric identifier of the object class. |
+| `NAME` | Class name, e.g., `inetOrgPerson`. |
+| `SUP` | Superclass from which the class inherits. |
+| `ABSTRACT` | Abstract class, typically used as a parent class. |
+| `STRUCTURAL` | Structural class defining the entry type in the directory tree. |
+| `AUXILIARY` | Class adding attributes to an entry that has an appropriate structural class. |
+| `MUST` | Attributes required to be present by the class. |
+| `MAY` | Attributes allowed but not required. |
 
-### 8.1. `MUST` không đồng nghĩa đơn trị
+### 8.1. `MUST` Does Not Imply Single-Valued
 
-Nếu một object class khai báo:
+If an object class declares:
 
 ```text
 MUST ( cn $ sn )
 MAY ( mail $ telephoneNumber )
 ```
 
-thì entry cần có `cn` và `sn`. `mail` và `telephoneNumber` được phép nhưng không bắt buộc.
+then the entry must have `cn` and `sn`. `mail` and `telephoneNumber` are allowed but not required.
 
-**`MUST` không có nghĩa thuộc tính chỉ được có một giá trị.** Cardinality do định nghĩa attribute type quyết định. Một attribute bắt buộc vẫn có thể là đa trị nếu attribute type không có `SINGLE-VALUE`.
+**`MUST` does not mean the attribute can only have one value.** Cardinality is determined by the attribute type definition. A required attribute can still be multivalued if its attribute type lacks `SINGLE-VALUE`.
 
-### 8.2. Kế thừa object class
+### 8.2. Object Class Inheritance
 
-`inetOrgPerson` kế thừa `organizationalPerson`, lớp này kế thừa `person`, và `person` kế thừa `top`. Vì vậy các thuộc tính bắt buộc có thể đến từ superclass:
+`inetOrgPerson` inherits from `organizationalPerson`, which inherits from `person`, and `person` inherits from `top`. Therefore, required attributes can come from superclasses:
 
 ```text
 top (ABSTRACT)
@@ -369,21 +369,21 @@ top (ABSTRACT)
             └── inetOrgPerson (STRUCTURAL)
 ```
 
-Khi đối chiếu schema, cần đọc toàn bộ chuỗi `SUP` để xác định **effective MUST/MAY**, không chỉ dòng class cuối.
+When checking the schema, read the entire `SUP` chain to determine **effective MUST/MAY**, not just the final class line.
 
-### 8.3. Structural và auxiliary class
+### 8.3. Structural and Auxiliary Classes
 
-- **Structural class** mô tả loại entry chính, ví dụ người dùng hoặc organizational unit.
-- **Auxiliary class** bổ sung các thuộc tính tùy chọn vào entry đã có structural class.
-- **Abstract class** thường làm lớp cha, không được dùng độc lập để tạo một entry cụ thể.
+- **Structural class** describes the primary entry type, such as a person or organizational unit.
+- **Auxiliary class** adds optional attributes to an entry that already has a structural class.
+- **Abstract class** serves as a parent class and is not used standalone to create a concrete entry.
 
-Một entry không thể tùy tiện ghép các structural class không tương thích. Quy tắc cấu trúc và kế thừa phải được server chấp nhận. Nếu cần mở rộng một entry người dùng bằng thuộc tính riêng, một auxiliary object class thường phù hợp hơn việc tạo một structural class thứ hai không liên quan.
+An entry cannot arbitrarily combine incompatible structural classes. Structural and inheritance rules must be accepted by the server. When you need to extend a user entry with custom attributes, an auxiliary object class is usually better than inventing an unrelated second structural class.
 
-## 9. Ví dụ schema chuẩn và hệ quả khi thiết kế Java
+## 9. Standard Schema Examples and Consequences for Java Design
 
-### 9.1. `person` và `inetOrgPerson`
+### 9.1. `person` and `inetOrgPerson`
 
-RFC 4519 định nghĩa `person` là structural class với `cn` và `sn` bắt buộc; `organizationalPerson` mở rộng thông tin tổ chức. RFC 2798 định nghĩa `inetOrgPerson` mở rộng `organizationalPerson` với nhiều thuộc tính người dùng như `givenName`, `mail`, `uid`, `employeeNumber` tùy schema.
+RFC 4519 defines `person` as a structural class with required `cn` and `sn`; `organizationalPerson` adds organizational details. RFC 2798 defines `inetOrgPerson` extending `organizationalPerson` with additional user attributes such as `givenName`, `mail`, `uid`, and `employeeNumber` depending on schema.
 
 LDIF:
 
@@ -439,18 +439,18 @@ public class Person {
 }
 ```
 
-`mailAddresses` là `Set<String>` vì attribute có thể nhiều giá trị; `uid` trong schema chuẩn cũng có thể nhiều giá trị, nên field `String uid` ở ví dụ chỉ phù hợp nếu **schema/profile cụ thể của tổ chức bảo đảm chỉ một uid**. Nếu directory cho phép nhiều giá trị uid, hãy ánh xạ collection hoặc áp dụng một invariant ở tầng nghiệp vụ.
+`mailAddresses` is a `Set<String>` because the attribute can be multivalued; `uid` in standard schemas can also be multivalued, so the `String uid` field in this example is appropriate only if **the organization's specific schema/profile guarantees a single uid**. If the directory permits multiple uid values, map a collection or enforce an invariant at the business layer.
 
-### 9.2. `groupOfNames` và `groupOfUniqueNames`
+### 9.2. `groupOfNames` and `groupOfUniqueNames`
 
-Hai class nhóm thường gặp:
+Two common group classes:
 
-| Object class | Thuộc tính chính | Ý nghĩa |
+| Object class | Key attributes | Meaning |
 | --- | --- | --- |
-| `groupOfNames` | `cn`, `member` | `cn` và ít nhất một `member` là bắt buộc theo schema chuẩn. |
-| `groupOfUniqueNames` | `cn`, `uniqueMember` | `cn` và ít nhất một `uniqueMember` là bắt buộc theo schema chuẩn. |
+| `groupOfNames` | `cn`, `member` | `cn` and at least one `member` are required per standard schema. |
+| `groupOfUniqueNames` | `cn`, `uniqueMember` | `cn` and at least one `uniqueMember` are required per standard schema. |
 
-`member` chứa DN của thành viên và là thuộc tính nhiều giá trị. `uniqueMember` dùng syntax Name and Optional UID và matching rule riêng.
+`member` holds member DNs and is multivalued. `uniqueMember` uses the Name and Optional UID syntax and a distinct matching rule.
 
 LDIF:
 
@@ -492,20 +492,20 @@ public class DirectoryGroup {
 }
 ```
 
-`Set<Name>` thể hiện đúng bản chất member là DN nhiều giá trị. Không dùng `Set<String>` nếu ứng dụng cần thao tác/so sánh DN theo cấu trúc và Spring LDAP ODM hỗ trợ mapping `Name`.
+`Set<Name>` accurately represents `member` as a multivalued DN attribute. Avoid `Set<String>` when the application needs structural DN manipulation/comparison and Spring LDAP ODM supports `Name` mapping.
 
-## 10. Cardinality: đơn trị hay đa trị?
+## 10. Cardinality: Single-Valued or Multivalued?
 
-Một trong những sai lầm phổ biến là suy luận cardinality từ dữ liệu mẫu:
+One of the most common mistakes is inferring cardinality from sample data:
 
 ```ldif
 uid: alice
 mail: alice@example.org
 ```
 
-Việc entry Alice hiện chỉ có một giá trị `uid` và một giá trị `mail` **không chứng minh** schema giới hạn mỗi thuộc tính một giá trị.
+The fact that Alice's entry currently has one `uid` and one `mail` value **does not prove** the schema limits each attribute to a single value.
 
-Hãy tìm `SINGLE-VALUE` trong định nghĩa attribute type:
+Look for `SINGLE-VALUE` in the attribute type definition:
 
 ```text
 attributeTypes: (
@@ -517,37 +517,37 @@ attributeTypes: (
 )
 ```
 
-Nếu có `SINGLE-VALUE`, một entry chỉ có tối đa một giá trị thuộc tính đó. Nếu không có, attribute type có thể là đa trị; vẫn cần xem schema server cụ thể và các quy tắc bổ sung.
+If `SINGLE-VALUE` is present, an entry can have at most one value for that attribute. If absent, the attribute type can be multivalued; still check the specific server schema and any additional rules.
 
-### 10.1. Chọn kiểu Java
+### 10.1. Choosing Java Types
 
-| Schema LDAP | Java thường phù hợp | Lưu ý |
+| LDAP Schema | Typically Suitable Java Type | Notes |
 | --- | --- | --- |
-| Directory String, single-value theo profile | `String` | Kiểm tra có thật sự `SINGLE-VALUE` hoặc invariant ứng dụng. |
-| Directory String, multi-value | `Set<String>` hoặc `List<String>` | LDAP không bảo đảm thứ tự giá trị; Set thường phản ánh semantics tốt hơn. |
-| DN, single-value | `Name` | Dùng `LdapName`/`Name` để xử lý cấu trúc DN. |
-| DN, multi-value | `Set<Name>` | Ví dụ `member` của group. |
-| Binary, single-value | `byte[]` | Có thể cần giới hạn kích thước. |
-| Binary, multi-value | Collection của `byte[]` hoặc kiểu wrapper phù hợp | Xác minh mapper/provider hỗ trợ kiểu mong muốn. |
-| Operational/read-only attribute | Kiểu phù hợp + readonly mapping | Không ghi ngược thuộc tính do server quản lý. |
+| Directory String, single-valued per profile | `String` | Verify whether truly `SINGLE-VALUE` or an application invariant. |
+| Directory String, multivalued | `Set<String>` or `List<String>` | LDAP does not guarantee value order; Set usually reflects semantics better. |
+| DN, single-valued | `Name` | Use `LdapName`/`Name` for structured DN handling. |
+| DN, multivalued | `Set<Name>` | E.g., group `member`. |
+| Binary, single-valued | `byte[]` | May need size limits. |
+| Binary, multivalued | Collection of `byte[]` or an appropriate wrapper | Verify the mapper/provider supports the chosen type. |
+| Operational/read-only attribute | Appropriate type + readonly mapping | Do not write back server-managed attributes. |
 
-Nếu API nghiệp vụ cần thứ tự, hãy định nghĩa thứ tự riêng ở tầng ứng dụng sau khi đọc; không dựa vào thứ tự trả về của attribute nhiều giá trị.
+If a business API requires ordering, define explicit ordering at the application layer after reading; do not rely on the return order of multivalued attributes.
 
-## 11. Operational attributes và quyền truy cập
+## 11. Operational Attributes and Access Permissions
 
-Không phải mọi thuộc tính xuất hiện trong entry đều là thuộc tính ứng dụng có thể ghi. Một số attribute do directory tạo/quản lý:
+Not every attribute appearing on an entry is a client-writable application attribute. Some attributes are generated and managed by the directory:
 
 - `createTimestamp`
 - `modifyTimestamp`
 - `creatorsName`
 - `modifiersName`
-- `entryUUID` (thường gặp ở OpenLDAP và các server khác)
-- `entryCSN` (đặc thù triển khai)
-- Các thuộc tính vận hành khác tùy server.
+- `entryUUID` (common on OpenLDAP and other servers)
+- `entryCSN` (implementation-specific)
+- Other server-dependent operational attributes.
 
-Trong schema, các thuộc tính này có thể được đánh dấu `NO-USER-MODIFICATION` và `USAGE directoryOperation`. Client có thể phải yêu cầu tường minh khi search; không nên đưa chúng vào update payload.
+In the schema, these attributes may be marked `NO-USER-MODIFICATION` and `USAGE directoryOperation`. Clients may need to request them explicitly during search and should not include them in update payloads.
 
-Spring LDAP ODM hỗ trợ `@Attribute(readonly = true)`:
+Spring LDAP ODM supports `@Attribute(readonly = true)`:
 
 ```java
 @Attribute(name = "createTimestamp", readonly = true)
@@ -557,25 +557,25 @@ private String createdAt;
 private String modifiedAt;
 ```
 
-Định dạng Generalized Time có thể cần converter nếu Java model dùng `Instant` hoặc kiểu thời gian khác. Dùng `String` ở ví dụ để tránh giả định định dạng/độ chính xác của provider; hãy xác minh syntax và converter trước khi đổi kiểu.
+Generalized Time formatting may require a converter if the Java model uses `Instant` or another temporal type. Using `String` in the example avoids assuming a provider's formatting/precision; verify the syntax and converter before switching types.
 
-**Quyền đọc và schema là hai vấn đề khác nhau:** schema cho biết thuộc tính tồn tại/được phép như thế nào; ACL quyết định tài khoản hiện tại có được đọc hoặc sửa nó hay không.
+**Read permissions and schema are two different concerns:** the schema says how an attribute exists and is permitted structurally; ACLs determine whether the current account may read or modify it.
 
-## 12. Đối chiếu schema giữa OpenLDAP và Active Directory
+## 12. Comparing Schemas Between OpenLDAP and Active Directory
 
-Không nên coi mọi LDAP server có cùng schema mặc định, cùng cách lưu schema hoặc cùng naming context.
+Do not assume every LDAP server shares the same default schema, schema storage mechanism, or naming contexts.
 
-| Chủ đề | OpenLDAP | Active Directory Domain Services |
+| Topic | OpenLDAP | Active Directory Domain Services |
 | --- | --- | --- |
-| Root DSE | Có naming contexts và thông tin server theo cấu hình. | Có các thuộc tính như `defaultNamingContext`, `schemaNamingContext`, `configurationNamingContext`. |
-| Schema discovery | Thường đọc subschema entry, ví dụ DN server công bố như `cn=Subschema`. | Root DSE trỏ tới subSchema; schema cũng được biểu diễn bằng các object `classSchema` và `attributeSchema` trong schema naming context. |
-| Schema deployment | Có thể dùng schema files/config database tùy cách cài đặt. | Schema được quản lý trong AD schema partition; thay đổi cần quyền và quy trình quản trị AD. |
-| Attribute/class extension | Thường thêm định nghĩa qua schema configuration. | Thêm schema objects theo cơ chế AD; thuộc tính/class có các metadata AD riêng. |
-| Thuộc tính đặc thù | Có thể có `entryUUID`, `entryCSN` và schema/module riêng. | Có `objectGUID`, `objectSid`, `sAMAccountName`, `userPrincipalName`, `userAccountControl` và các attribute AD-specific. |
+| Root DSE | Has naming contexts and server info per configuration. | Has attributes such as `defaultNamingContext`, `schemaNamingContext`, and `configurationNamingContext`. |
+| Schema discovery | Typically reads the subschema entry, e.g., a server-published DN like `cn=Subschema`. | Root DSE points to subSchema; schema is also represented by `classSchema` and `attributeSchema` objects in the schema naming context. |
+| Schema deployment | Can use schema files or config database depending on setup. | Schema is managed in the AD schema partition; changes require AD administrative privileges and workflows. |
+| Attribute/class extensions | Typically adds definitions via schema configuration. | Adds schema objects via AD mechanisms; attributes/classes carry AD-specific metadata. |
+| Specific attributes | May have `entryUUID`, `entryCSN`, and custom schemas/modules. | Has `objectGUID`, `objectSid`, `sAMAccountName`, `userPrincipalName`, `userAccountControl`, and AD-specific attributes. |
 
 ### 12.1. OpenLDAP
 
-OpenLDAP có thể nạp các schema phổ biến như:
+OpenLDAP can load common schemas such as:
 
 ```text
 core
@@ -584,63 +584,63 @@ inetorgperson
 nis
 ```
 
-Tên file và cách nạp phụ thuộc cách triển khai:
+File names and loading mechanisms depend on the deployment:
 
-- Với cấu hình file kiểu cũ, schema có thể được khai báo bằng các chỉ thị include.
-- Với cấu hình động `cn=config`, schema được quản lý như entry trong configuration DIT.
-- Việc bật schema checking và các overlay/module có thể ảnh hưởng quy tắc thực tế.
+- With legacy file-based configuration, schemas may be declared via `include` directives.
+- With dynamic `cn=config`, schemas are managed as entries inside the configuration DIT.
+- Enabling schema checking and overlays/modules can affect actual runtime rules.
 
-Không giả định tên file schema trên máy chủ giống nhau giữa các bản phân phối. Hãy kiểm tra subschema mà server đang công bố, không chỉ đọc một file cấu hình cục bộ mà ứng dụng không có quyền truy cập.
+Do not assume schema file names on servers are identical across distributions. Inspect the subschema published by the running server rather than merely reading a local config file the application cannot access.
 
 ### 12.2. Active Directory
 
-Active Directory có naming context riêng cho schema, thường được công bố trong `schemaNamingContext`. Schema được biểu diễn bằng các đối tượng:
+Active Directory has a dedicated naming context for its schema, typically published in `schemaNamingContext`. The schema is represented by objects of type:
 
-- `classSchema`: định nghĩa object class.
-- `attributeSchema`: định nghĩa attribute type.
+- `classSchema`: object class definitions.
+- `attributeSchema`: attribute type definitions.
 
-Các thuộc tính AD thường gặp khi đọc schema object:
+Common AD attributes when reading schema objects:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `lDAPDisplayName` | Tên LDAP được dùng trong truy vấn. |
-| `governsID` | OID của class schema. |
-| `attributeID` | OID của attribute schema. |
-| `subClassOf` | Class cha. |
-| `attributeSyntax`, `oMSyntax` | Mô tả syntax theo mô hình AD. |
-| `isSingleValued` | Cho biết attribute có single-valued hay không. |
-| `mustContain`, `mayContain` | Thuộc tính bắt buộc/được phép theo class. |
-| `systemMustContain`, `systemMayContain` | Thuộc tính bắt buộc/được phép ở mức hệ thống. |
+| `lDAPDisplayName` | LDAP name used in queries. |
+| `governsID` | OID of the class schema. |
+| `attributeID` | OID of the attribute schema. |
+| `subClassOf` | Parent class. |
+| `attributeSyntax`, `oMSyntax` | Syntax description under the AD model. |
+| `isSingleValued` | Indicates whether the attribute is single-valued. |
+| `mustContain`, `mayContain` | Required/allowed attributes on the class. |
+| `systemMustContain`, `systemMayContain` | System-level required/allowed attributes. |
 
-Active Directory không trình bày schema object theo đúng cách mà một OpenLDAP subschema entry thường được đọc. Dù có subSchema entry và thuộc tính `attributeTypes`/`objectClasses`, schema AD còn được quản lý bằng schema objects riêng. Khi xây ứng dụng chạy trên AD, cần đối chiếu tài liệu AD schema và đúng domain/forest functional level.
+Active Directory does not present schema objects in the exact same manner an OpenLDAP subschema entry is usually read. Although a subSchema entry and `attributeTypes`/`objectClasses` attributes exist, the AD schema is also managed via dedicated schema objects. When building applications running on AD, consult AD schema documentation and the exact domain/forest functional level.
 
-### 12.3. Không dùng giả định OpenLDAP cho Active Directory
+### 12.3. Do Not Apply OpenLDAP Assumptions to Active Directory
 
-Một số khác biệt dễ gặp:
+Common differences you will encounter:
 
-- Đăng nhập thường dùng `sAMAccountName` hoặc `userPrincipalName` thay cho `uid`.
-- Password có thể được quản lý bằng `unicodePwd` và chính sách AD; không đọc/ghi nó như một chuỗi thông thường.
-- Group membership thường dùng `member` và backlink `memberOf`, nhưng semantics/primary group có điểm riêng.
-- `objectGUID` và `objectSid` là định danh quan trọng, không giống DN hoặc `uid`.
-- Attribute có thể có quyền đọc/ghi và rule riêng theo security descriptor.
+- Logins typically use `sAMAccountName` or `userPrincipalName` instead of `uid`.
+- Passwords may be managed via `unicodePwd` and AD policies; do not read or write them as plain strings.
+- Group membership typically uses `member` and the `memberOf` backlink, with specific semantics for primary groups.
+- `objectGUID` and `objectSid` are key identifiers, unlike DN or `uid`.
+- Attributes can have individual read/write permissions and rules governed by security descriptors.
 
-Entity dùng cho OpenLDAP không nên mặc định tương thích với AD chỉ bằng cách thay URL và base DN.
+An entity built for OpenLDAP should never be assumed compatible with AD simply by changing the URL and base DN.
 
-## 13. Ánh xạ schema sang Spring LDAP ODM
+## 13. Mapping Schema to Spring LDAP ODM
 
-Spring LDAP cung cấp **Object-Directory Mapping (ODM)** với các annotation:
+Spring LDAP provides **Object-Directory Mapping (ODM)** with these annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Entry` | Khai báo object class mà Java class đại diện và có thể chỉ định base DN. |
-| `@Id` | Ánh xạ DN của entry; field phải là `Name` hoặc lớp dẫn xuất. |
-| `@Attribute` | Ánh xạ field Java tới attribute LDAP; có thể khai báo tên, syntax, kiểu binary/string và readonly. |
-| `@DnAttribute` | Lấy một thành phần từ DN để gán vào field String. |
-| `@Transient` | Không ánh xạ field thành LDAP attribute. |
+| `@Entry` | Declares the object classes represented by the Java class and optionally specifies the base DN. |
+| `@Id` | Maps the entry's DN; field must be `Name` or a subclass. |
+| `@Attribute` | Maps a Java field to an LDAP attribute; can specify name, syntax, binary/string type, and readonly. |
+| `@DnAttribute` | Extracts a component from the DN into a String field. |
+| `@Transient` | Excludes a field from mapping to an LDAP attribute. |
 
-### 13.1. `@Entry` phải khớp objectClass thực tế
+### 13.1. `@Entry` Must Match Actual objectClass Values
 
-Ví dụ entry người dùng chứa:
+Suppose a user entry contains:
 
 ```ldif
 objectClass: top
@@ -664,13 +664,13 @@ public class Person {
 }
 ```
 
-Theo quy tắc ODM, các object class được khai báo trong entry cần được phản ánh trong `@Entry` để entity được nhận diện phù hợp. Nếu muốn ánh xạ field thuộc `inetOrgPerson`, phải khai báo class đó và chuỗi superclass cần thiết theo entry thực tế.
+Per ODM rules, object classes declared on the entry should be reflected in `@Entry` so the entity is matched appropriately. To map fields belonging to `inetOrgPerson`, you must declare that class and its required superclass chain matching the real entry.
 
-Khi tạo entry bằng ODM, Spring LDAP dùng các object class được khai báo trong `@Entry`. Vì vậy không khai báo thiếu superclass hoặc class bắt buộc mà directory yêu cầu.
+When creating an entry with ODM, Spring LDAP uses the object classes declared in `@Entry`. Therefore, never omit superclasses or required classes expected by the directory.
 
-### 13.2. `@Attribute`: tên và syntax
+### 13.2. `@Attribute`: Name and Syntax
 
-Ví dụ:
+Example:
 
 ```java
 @Attribute(name = "mail")
@@ -683,11 +683,11 @@ private Set<String> mailAddresses;
 private Name managerDn;
 ```
 
-`name` ánh xạ field sang đúng tên LDAP. `syntax` có thể giúp converter của Spring LDAP lựa chọn cách chuyển đổi chính xác hơn, đặc biệt khi kiểu Java phụ thuộc syntax. Không khai báo OID syntax theo suy đoán; hãy lấy từ schema.
+`name` maps the field to the exact LDAP attribute name. `syntax` helps Spring LDAP's converters pick the right conversion, especially when the Java type depends on syntax. Do not guess syntax OIDs; obtain them from the schema.
 
-### 13.3. Thuộc tính nhị phân
+### 13.3. Binary Attributes
 
-Ví dụ `jpegPhoto` có thể được ánh xạ thành `byte[]`:
+For example, `jpegPhoto` can be mapped to `byte[]`:
 
 ```java
 @Attribute(
@@ -698,18 +698,18 @@ Ví dụ `jpegPhoto` có thể được ánh xạ thành `byte[]`:
 private byte[] photo;
 ```
 
-`Attribute.Type.BINARY` yêu cầu JNDI provider trả dữ liệu dạng `byte[]`. Nếu schema/provider coi thuộc tính là chuỗi, mapping binary có thể không đúng. Kiểm tra cả syntax lẫn cách provider trả giá trị.
+`Attribute.Type.BINARY` instructs the JNDI provider to return the data as `byte[]`. If the schema or provider treats the attribute as a string, binary mapping may behave incorrectly. Verify both the syntax and how the provider returns values.
 
-### 13.4. Operational attribute chỉ đọc
+### 13.4. Read-Only Operational Attributes
 
 ```java
 @Attribute(name = "createTimestamp", readonly = true)
 private String createdAt;
 ```
 
-`readonly = true` cho phép đọc field nhưng không persist nó trở lại directory khi cập nhật entity. Điều này hữu ích với các thuộc tính server quản lý và không cho client sửa.
+`readonly = true` allows reading the field without persisting it back to the directory when updating the entity. This is useful for server-managed attributes that clients are not allowed to modify.
 
-### 13.5. `@DnAttribute` và `@Transient`
+### 13.5. `@DnAttribute` and `@Transient`
 
 DN:
 
@@ -717,7 +717,7 @@ DN:
 uid=alice,ou=people,dc=example,dc=org
 ```
 
-Field lấy từ thành phần RDN:
+Field derived from the RDN component:
 
 ```java
 @DnAttribute(value = "uid")
@@ -725,20 +725,20 @@ Field lấy từ thành phần RDN:
 private String uidFromDn;
 ```
 
-`@DnAttribute` lấy giá trị `uid` từ DN. Mặc định field cũng có thể được ánh xạ như LDAP attribute; nếu chỉ muốn lấy từ DN và không muốn persist nó như một attribute riêng, dùng `@Transient`.
+`@DnAttribute` extracts the `uid` value from the DN. By default, a field can also be mapped as an LDAP attribute; if you only want to read it from the DN without persisting it as a separate attribute, add `@Transient`.
 
-Nếu một field cần đồng thời đại diện cho giá trị attribute `uid` và thành phần RDN `uid`, có thể kết hợp `@Attribute` với `@DnAttribute` theo đúng mục đích. Chỉ dùng `@DnAttribute` cho field kiểu `String`; không dùng nó để ánh xạ DN đầy đủ.
+If one field needs to represent both the `uid` attribute value and the `uid` RDN component, you can combine `@Attribute` with `@DnAttribute` appropriately. Only use `@DnAttribute` on `String` fields; never use it to map the full DN.
 
-## 14. Ví dụ entity hoàn chỉnh dựa trên schema
+## 14. Complete Entity Example Grounded in the Schema
 
-Giả sử server xác nhận:
+Assume the server confirms:
 
-- `inetOrgPerson` là structural class trong chuỗi kế thừa `organizationalPerson`/`person`/`top`.
-- `cn`, `sn` là thuộc tính bắt buộc theo superclass.
-- `mail` có thể nhiều giá trị.
-- `manager` có syntax DN.
-- `jpegPhoto` là dữ liệu binary và được phép đọc.
-- `createTimestamp` là operational/read-only.
+- `inetOrgPerson` is the structural class in the `organizationalPerson`/`person`/`top` inheritance chain.
+- `cn` and `sn` are required attributes per superclasses.
+- `mail` can be multivalued.
+- `manager` has DN syntax.
+- `jpegPhoto` is binary data and readable.
+- `createTimestamp` is operational/read-only.
 
 Entity:
 
@@ -813,9 +813,9 @@ public class Person {
 }
 ```
 
-**Lưu ý quan trọng:** field `uid` là `String` chỉ khi môi trường có invariant một uid cho mỗi entry. Schema chuẩn có thể cho phép `uid` nhiều giá trị. Nếu không có invariant được xác nhận, đổi field thành collection và kiểm thử mapping. Entity chỉ là ví dụ cho một profile directory đã được khảo sát, không phải model dùng chung cho mọi server.
+**Important note:** `uid` is a `String` field only when the environment guarantees a single uid per entry. Standard schemas can allow multiple `uid` values. If no such invariant is confirmed, change the field to a collection and test mapping. This entity is only an example for an inspected directory profile, not a universal model for every server.
 
-## 15. Dùng entity với repository và LdapTemplate
+## 15. Using the Entity with Repository and LdapTemplate
 
 Repository:
 
@@ -832,9 +832,9 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ```
 
-`LdapRepository` sử dụng entity ODM để tìm và thao tác entry. Khi dùng repository, schema vẫn quyết định object class và thuộc tính có hợp lệ hay không; repository không tự tạo ra một schema mới cho server.
+`LdapRepository` uses the ODM entity to query and manipulate entries. When using repositories, the schema still determines whether object classes and attributes are valid; repositories do not create a new schema on the server.
 
-Với `LdapTemplate`:
+With `LdapTemplate`:
 
 ```java
 import java.util.List;
@@ -859,23 +859,23 @@ public class PersonDirectory {
 }
 ```
 
-Các method ODM của `LdapTemplate` dựa vào annotation và converter để ánh xạ. Nếu schema thực tế khác với annotation, lỗi có thể xuất hiện khi đọc, tạo hoặc cập nhật entity. Không giả định compile thành công là mapping đã đúng.
+`LdapTemplate`'s ODM methods rely on annotations and converters to map entries. If the actual schema diverges from annotations, errors can occur when reading, creating, or updating entities. Never assume compilation success means the mapping is valid.
 
-## 16. Kiểm tra schema trước khi tạo hoặc cập nhật entry
+## 16. Checking the Schema Before Creating or Updating Entries
 
-Một query đọc thành công không chứng minh thao tác ghi sẽ thành công. Khi thêm hoặc sửa entry, server còn kiểm tra:
+A successful read query does not prove a write operation will succeed. When adding or modifying an entry, the server also checks:
 
-- Các thuộc tính `MUST` có mặt.
-- Attribute type có tồn tại và được object class cho phép.
-- Syntax của từng giá trị hợp lệ.
-- Attribute single-value không nhận nhiều giá trị.
-- Structural object class và chuỗi kế thừa tương thích.
-- Naming attribute có mặt và giá trị khớp RDN của DN.
-- ACL cho phép tài khoản bind thực hiện thao tác.
+- All `MUST` attributes are present.
+- Attribute types exist and are permitted by the object classes.
+- Each value's syntax is valid.
+- Single-valued attributes do not receive multiple values.
+- The structural object class and inheritance chain are compatible.
+- The naming attribute is present and its value matches the DN's RDN.
+- ACLs allow the bind account to perform the operation.
 
-### 16.1. Ví dụ lỗi do thiếu MUST
+### 16.1. Error Example: Missing MUST
 
-Entry thiếu `sn`:
+Entry missing `sn`:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -887,20 +887,20 @@ uid: alice
 cn: Alice Nguyen
 ```
 
-Với schema chuẩn `person` yêu cầu `cn` và `sn`, server có thể từ chối entry do vi phạm object class.
+With the standard `person` schema requiring `cn` and `sn`, the server may reject the entry due to an object class violation.
 
-### 16.2. Ví dụ lỗi do SINGLE-VALUE
+### 16.2. Error Example: SINGLE-VALUE
 
-Nếu `employeeNumber` được định nghĩa `SINGLE-VALUE`, request sau không hợp lệ:
+If `employeeNumber` is defined as `SINGLE-VALUE`, the following request is invalid:
 
 ```ldif
 employeeNumber: E-100
 employeeNumber: E-101
 ```
 
-Một Java field kiểu `List<String>` không làm server chấp nhận nhiều giá trị nếu schema cấm điều đó.
+A Java `List<String>` field will not make the server accept multiple values if the schema forbids it.
 
-### 16.3. Ví dụ lỗi do naming attribute
+### 16.3. Error Example: Naming Attribute Mismatch
 
 DN:
 
@@ -908,67 +908,67 @@ DN:
 uid=alice,ou=people,dc=example,dc=org
 ```
 
-Nhưng entry chứa:
+Yet the entry contains:
 
 ```ldif
 uid: bob
 ```
 
-Một số server kiểm tra naming attribute/value consistency và từ chối thao tác vì RDN yêu cầu `uid=alice` nhưng entry lại chứa `uid=bob`. Đây là một kiểm tra khác với việc chỉ có đủ MUST attribute.
+Some servers check naming attribute/value consistency and reject the operation because the RDN requires `uid=alice` while the entry holds `uid=bob`. This is a separate check from merely having all MUST attributes.
 
-## 17. Schema migration và quản lý khác biệt môi trường
+## 17. Schema Migration and Managing Environment Differences
 
-Schema thay đổi là thay đổi hợp đồng dữ liệu giữa ứng dụng và directory. Cần quản lý như một migration:
+A schema change is a data contract change between applications and the directory. Manage it like a migration:
 
-1. **Đọc schema hiện tại** ở tất cả môi trường liên quan.
-2. Xác định attribute/object class mới có OID, syntax, matching rule và cardinality rõ ràng.
-3. Đánh giá tương thích ngược: phiên bản ứng dụng cũ có bỏ qua attribute mới được không?
-4. Triển khai schema lên directory theo quy trình quản trị của nhà cung cấp.
-5. Kiểm tra quyền, replication và khả năng đọc schema ở các node phục vụ ứng dụng.
-6. Chạy integration test add/modify/search bằng schema mới.
-7. Triển khai ứng dụng dùng field mới.
-8. Chỉ bắt buộc dữ liệu mới sau khi mọi writer/consumer tương thích.
+1. **Read the current schema** across all relevant environments.
+2. Specify new attributes/object classes with clear OIDs, syntaxes, matching rules, and cardinality.
+3. Evaluate backward compatibility: can older application versions ignore the new attribute?
+4. Deploy the schema to the directory following vendor administrative procedures.
+5. Verify permissions, replication, and schema readability across nodes serving the application.
+6. Run add/modify/search integration tests against the new schema.
+7. Deploy application versions using the new fields.
+8. Only enforce the new data as required after all writers/consumers are compatible.
 
-### 17.1. Không tự thay schema production từ ứng dụng
+### 17.1. Do Not Alter Production Schema from the Application
 
-Ứng dụng Spring Data LDAP thông thường nên **tiêu thụ schema**, không tự thay đổi schema máy chủ trong luồng request. Schema thường cần quyền quản trị directory, OID hợp lệ, quy trình phê duyệt và đồng bộ giữa các replica.
+A typical Spring Data LDAP application should **consume the schema**, not modify the server schema in request flows. Schemas usually require directory admin privileges, valid OIDs, approval workflows, and synchronization across replicas.
 
-Với OpenLDAP, cách triển khai schema phụ thuộc cấu hình file hoặc `cn=config`. Với AD, thay đổi schema thuộc quy trình quản trị forest/schema master. Không dùng một script schema của OpenLDAP như thể áp dụng trực tiếp cho AD.
+With OpenLDAP, schema deployment depends on configuration files or `cn=config`. With AD, schema changes belong to forest/schema master administration workflows. Never treat an OpenLDAP schema script as directly applicable to AD.
 
-### 17.2. Tránh drift giữa dev, test và production
+### 17.2. Avoiding Drift Between Dev, Test, and Production
 
-Nếu test directory có schema rộng hơn production, test có thể xanh nhưng ứng dụng lỗi khi triển khai. Hãy:
+If a test directory has a broader schema than production, tests may pass while the application fails upon deployment. You should:
 
-- Giữ schema test tương ứng với phiên bản production dự kiến.
-- Kiểm tra schema version/OID quan trọng trong pipeline integration test.
-- Không dùng custom attribute chỉ tồn tại trên một môi trường mà không có migration.
-- Ghi lại server vendor/version và naming context khi lưu kết quả khảo sát schema.
-- Nếu có nhiều directory vendor, dùng profile/entity mapping riêng khi semantics thật sự khác nhau thay vì cố ép một entity dùng chung.
+- Keep the test schema aligned with the expected production version.
+- Verify critical schema versions/OIDs in integration test pipelines.
+- Never use custom attributes that exist in only one environment without a migration.
+- Record the server vendor/version and naming context when saving schema inspection results.
+- If targeting multiple directory vendors, use separate profiles/entity mappings when semantics genuinely differ rather than forcing a single shared entity.
 
-## 18. Kiểm thử schema-first
+## 18. Schema-First Testing
 
-Nên có một integration test kiểm tra cả đọc và ghi với directory test có schema gần production.
+Maintain an integration test covering both reads and writes against a test directory whose schema closely matches production.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Đọc Root DSE | Lấy đúng naming context và schema entry nếu server công bố. |
-| Đọc subschema | Nhận được attribute type/object class cần dùng. |
-| Đọc entry người dùng | ODM map DN và thuộc tính đúng kiểu. |
-| Attribute nhiều giá trị | Collection Java nhận đủ giá trị, không mất dữ liệu. |
-| Attribute DN | Mapping sang `Name` hợp lệ và so sánh đúng. |
-| Attribute binary | `byte[]` nhận đúng dữ liệu, không bị decode thành text. |
-| Operational attribute | Có thể đọc nếu ACL cho phép và không bị ghi ngược. |
-| Thiếu MUST | Server từ chối entry; ứng dụng xử lý lỗi phù hợp. |
-| Unknown attribute | Server từ chối hoặc xử lý theo policy; không giả định custom attr tự tồn tại. |
-| SINGLE-VALUE bị vi phạm | Server từ chối nhiều giá trị. |
-| Wrong syntax | Server từ chối giá trị không phù hợp syntax. |
-| Naming mismatch | Server kiểm tra DN/RDN và giá trị naming attribute. |
-| Matching rule | Filter equality/substring hoạt động đúng semantics server. |
-| ACL | Tài khoản test chỉ có quyền cần thiết; lỗi quyền không bị nhầm thành schema error. |
+| Read Root DSE | Retrieves accurate naming contexts and schema entry if published by server. |
+| Read subschema | Retrieves required attribute type/object class definitions. |
+| Read user entry | ODM maps DN and attributes with proper types. |
+| Multivalued attribute | Java collection receives all values without data loss. |
+| DN attribute | Maps validly to `Name` and compares properly. |
+| Binary attribute | `byte[]` receives intact data without being decoded as text. |
+| Operational attribute | Readable if ACLs permit and never written back. |
+| Missing MUST | Server rejects entry; application handles error appropriately. |
+| Unknown attribute | Server rejects or handles per policy; never assume custom attrs exist automatically. |
+| `SINGLE-VALUE` violation | Server rejects multiple values. |
+| Wrong syntax | Server rejects values violating syntax. |
+| Naming mismatch | Server validates DN/RDN against naming attribute value. |
+| Matching rule | Equality/substring filters follow server semantics. |
+| ACLs | Test account has only necessary permissions; permission errors are not mistaken for schema errors. |
 
-### 18.2. Ví dụ JUnit 5 kiểm tra mapping
+### 18.2. JUnit 5 Mapping Verification Example
 
 ```java
 package com.example.directory;
@@ -1002,100 +1002,100 @@ class PersonSchemaMappingIT {
 }
 ```
 
-Đây là ví dụ minh họa; repository cần khai báo method `findByUid` và fixture phải có các giá trị tương ứng. Nếu entity dùng `Optional<Person>` thì method signature cần đúng kiểu trả về được Spring Data LDAP hỗ trợ trong phiên bản dự án. Test phải được chạy với naming context và schema test đã chuẩn bị.
+This is an illustrative example; the repository must declare `findByUid` and fixtures must have matching values. If the method returns `Optional<Person>`, the signature must match a return type supported by Spring Data LDAP in your project's version. Tests must run against the prepared test naming context and schema.
 
-### 18.3. Kiểm thử thao tác ghi bị schema từ chối
+### 18.3. Testing Schema-Rejected Write Operations
 
-Tạo một entry test thiếu thuộc tính bắt buộc hoặc chứa hai giá trị cho attribute single-value, gọi `ldapTemplate.create(...)`/`update(...)` và xác minh Spring LDAP chuyển lỗi directory thành exception phù hợp. Không assert một mã lỗi cụ thể nếu server/provider khác nhau mà chưa chuẩn hóa contract; có thể ghi nhận LDAP result code như `objectClassViolation (65)`, `constraintViolation (19)` hoặc `invalidAttributeSyntax (21)` tùy trường hợp.
+Create a test entry missing a required attribute or supplying two values for a single-valued attribute, invoke `ldapTemplate.create(...)`/`update(...)`, and verify that Spring LDAP translates the directory error into an appropriate exception. Do not assert a single vendor-specific code across differing servers/providers without normalizing the contract; you may observe LDAP result codes such as `objectClassViolation (65)`, `constraintViolation (19)`, or `invalidAttributeSyntax (21)` depending on the case.
 
-Không chạy các test ghi lỗi này trên production. Dùng suffix/OU riêng trong directory test và dọn fixture sau test.
+Never run these negative write tests on production. Use a dedicated suffix/OU in a test directory and clean up fixtures afterward.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `objectClassViolation (65)` | Thiếu MUST, object class không tương thích hoặc thiếu structural class hợp lệ. | Đọc `objectClasses` và chuỗi `SUP`; kiểm tra effective MUST/MAY. |
-| `undefinedAttributeType (17)` | Attribute không tồn tại trong schema hoặc tên sai. | Đọc `attributeTypes`/schema object và kiểm tra descriptor/OID. |
-| `invalidAttributeSyntax (21)` | Giá trị không phù hợp syntax. | Kiểm tra syntax OID và converter/format Java. |
-| `constraintViolation (19)` | Vi phạm SINGLE-VALUE hoặc constraint khác. | Kiểm tra cardinality và content rule. |
-| `namingViolation (64)` | RDN không nhất quán với naming attribute hoặc vi phạm quy tắc DN. | Đối chiếu DN, giá trị RDN và naming attribute. |
-| ODM không map được field | Sai tên attribute, syntax, kiểu binary/string hoặc converter. | Kiểm tra `@Attribute`, `Attribute.Type`, syntax OID và converter. |
-| ODM không nhận entry | `@Entry.objectClasses` không bao phủ objectClass thực tế hoặc base sai. | Đối chiếu toàn bộ objectClass của entry và base DN. |
-| Field Java chỉ nhận một giá trị | Model đơn trị trong khi schema/entry đa trị. | Dùng collection phù hợp và kiểm thử đủ dữ liệu. |
-| DN bị coi như String | Không dùng kiểu `Name`/converter phù hợp. | Ánh xạ DN-valued attribute thành `Name` khi thích hợp. |
-| Ảnh/certificate bị lỗi dữ liệu | JNDI/provider trả binary nhưng mapping mặc định là String. | Dùng `Attribute.Type.BINARY` và kiểm tra syntax. |
-| Không đọc được operational attribute | Không request tường minh hoặc thiếu ACL. | Yêu cầu attribute cụ thể và kiểm tra quyền đọc. |
-| Test xanh nhưng production lỗi | Schema/version/server vendor khác nhau. | Đồng bộ schema test với production và chạy integration test trên đúng loại server. |
+| `objectClassViolation (65)` | Missing MUST, incompatible object classes, or missing valid structural class. | Read `objectClasses` and `SUP` chain; check effective MUST/MAY. |
+| `undefinedAttributeType (17)` | Attribute does not exist in schema or misspelled name. | Read `attributeTypes`/schema objects and verify descriptor/OID. |
+| `invalidAttributeSyntax (21)` | Value does not fit syntax. | Check syntax OID and Java converter/format. |
+| `constraintViolation (19)` | Violated `SINGLE-VALUE` or another constraint. | Check cardinality and content rules. |
+| `namingViolation (64)` | RDN inconsistent with naming attribute or violates DN rules. | Cross-check DN, RDN value, and naming attribute. |
+| ODM fails to map field | Wrong attribute name, syntax, binary/string type, or converter. | Check `@Attribute`, `Attribute.Type`, syntax OID, and converters. |
+| ODM does not recognize entry | `@Entry.objectClasses` does not cover actual objectClasses or wrong base. | Compare all entry objectClasses and base DN. |
+| Java field receives only one value | Single-valued model while schema/entry is multivalued. | Use an appropriate collection and test with full data. |
+| DN treated as String | Missing `Name` type/converter. | Map DN-valued attributes to `Name` where appropriate. |
+| Corrupted image/certificate data | JNDI/provider returns binary while mapping defaults to String. | Use `Attribute.Type.BINARY` and verify syntax. |
+| Unable to read operational attribute | Not explicitly requested or missing ACL. | Request the attribute explicitly and check read permissions. |
+| Tests pass but production fails | Differing schemas, versions, or server vendors. | Align test schema with production and run integration tests on the target server type. |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1.** Một entry có `mail: alice@example.org` và `mail: alice@work.example.org`. Chỉ dựa vào dữ liệu này, có thể kết luận schema `mail` là multi-valued không?
+**Exercise 1.** An entry has `mail: alice@example.org` and `mail: alice@work.example.org`. Based solely on this data, can you conclude the `mail` schema is multivalued?
 
-**Đáp án:** Có thể xác nhận entry đang có nhiều giá trị, nhưng để kết luận hợp đồng schema cần đọc định nghĩa attribute type. Một schema có thể cho phép nhiều giá trị; entry cụ thể không đại diện cho mọi ràng buộc của server.
+**Answer:** You can confirm the entry currently holds multiple values, but to confirm the schema contract you must read the attribute type definition. A schema may allow multiple values; a single entry does not represent every server constraint.
 
-**Bài 2.** `person` yêu cầu `cn` và `sn`. Nếu Java class có hai field này, entry có chắc chắn hợp lệ không?
+**Exercise 2.** `person` requires `cn` and `sn`. If a Java class has those two fields, is the entry guaranteed to be valid?
 
-**Đáp án:** Chưa. Còn phải kiểm tra chuỗi object class, thuộc tính bắt buộc kế thừa, naming attribute, syntax, ACL và các ràng buộc server khác.
+**Answer:** Not yet. You must still verify the object class chain, inherited required attributes, naming attributes, syntax, ACLs, and other server constraints.
 
-**Bài 3.** Một thuộc tính có `SINGLE-VALUE` nhưng Java field là `List<String>`. Java collection có làm directory chấp nhận nhiều giá trị không?
+**Exercise 3.** An attribute has `SINGLE-VALUE`, while the Java field is `List<String>`. Does the Java collection make the directory accept multiple values?
 
-**Đáp án:** Không. Schema server vẫn giới hạn một giá trị; kiểu Java không thể nới ràng buộc của directory.
+**Answer:** No. The server schema still restricts it to one value; Java types cannot relax directory constraints.
 
-**Bài 4.** Tại sao không nên map `member` của `groupOfNames` thành `String`?
+**Exercise 4.** Why should `member` of `groupOfNames` not be mapped to `String`?
 
-**Đáp án:** `member` chứa DN của thành viên và thường là multi-valued. Dùng `Set<Name>` thể hiện cấu trúc DN và nhiều thành viên rõ hơn.
+**Answer:** `member` holds member DNs and is typically multivalued. Using `Set<Name>` properly models DN structure and multiple members.
 
-**Bài 5.** `@DnAttribute(value="uid")` có thay thế `@Attribute(name="uid")` không?
+**Exercise 5.** Does `@DnAttribute(value="uid")` replace `@Attribute(name="uid")`?
 
-**Đáp án:** Không hoàn toàn. `@DnAttribute` lấy thành phần RDN từ DN; nó không tự đồng nghĩa field là một LDAP attribute riêng. Nếu không muốn field được persist như attribute, dùng `@Transient`; nếu cần cả hai ý nghĩa, khai báo mapping phù hợp.
+**Answer:** Not entirely. `@DnAttribute` extracts the RDN component from the DN; it does not automatically treat the field identically to an independent LDAP attribute. If you do not want the field persisted as an attribute, use `@Transient`; if both meanings are needed, declare the appropriate mapping.
 
-**Bài 6.** Một field ảnh JPEG được map thành `String` nhưng directory trả octet. Cần kiểm tra gì?
+**Exercise 6.** A JPEG photo field is mapped to `String`, yet the directory returns octets. What must be checked?
 
-**Đáp án:** Kiểm tra syntax OID và kiểu JNDI provider trả về; dùng `byte[]` với `@Attribute(type = Attribute.Type.BINARY)` khi phù hợp.
+**Answer:** Check the syntax OID and the type returned by the JNDI provider; use `byte[]` with `@Attribute(type = Attribute.Type.BINARY)` when appropriate.
 
-**Bài 7.** Root DSE của AD trả `schemaNamingContext`. Có thể dùng DN đó như `cn=Subschema` của OpenLDAP không?
+**Exercise 7.** AD's Root DSE returns `schemaNamingContext`. Can that DN be used just like OpenLDAP's `cn=Subschema`?
 
-**Đáp án:** Không. AD biểu diễn schema bằng các `classSchema`/`attributeSchema` objects trong schema naming context và có subSchema object riêng. Cần theo cơ chế AD.
+**Answer:** No. AD represents schemas via `classSchema`/`attributeSchema` objects in the schema naming context and has its own subSchema object. Follow the AD mechanism.
 
-**Bài 8.** `@Entry(objectClasses={"person","top"})` có thể map entry có `inetOrgPerson` nếu entity muốn dùng field `mail` không?
+**Exercise 8.** Can `@Entry(objectClasses={"person","top"})` map an `inetOrgPerson` entry if the entity wants to use a `mail` field?
 
-**Đáp án:** Không nên giả định. ODM yêu cầu khai báo các object class liên quan có trong entry; nếu cần map thuộc tính thuộc `inetOrgPerson`, phải khai báo class đó cùng các class trong chuỗi kế thừa phù hợp.
+**Answer:** Do not assume so. ODM expects the relevant object classes present on the entry to be declared; to map attributes belonging to `inetOrgPerson`, declare that class along with the appropriate inheritance chain classes.
 
-## 21. Checklist trước khi thiết kế entity Java
+## 21. Pre-Design Checklist for Java Entities
 
-- [ ] Xác định đúng vendor/version và naming context của directory.
-- [ ] Đọc Root DSE và xác định `subschemaSubentry`/schema naming context nếu được công bố.
-- [ ] Đọc định nghĩa attribute type và object class cần sử dụng.
-- [ ] Đọc cả chuỗi `SUP` để xác định thuộc tính kế thừa.
-- [ ] Xác minh `MUST`/`MAY`, structural/auxiliary và `SINGLE-VALUE`.
-- [ ] Xác minh syntax OID và equality/ordering/substring matching rule.
-- [ ] Phân loại attribute string, DN, binary, multi-valued và operational.
-- [ ] Đối chiếu ACL đọc/ghi với tài khoản ứng dụng.
-- [ ] Chọn Java type tương ứng: `String`, collection, `Name`, `byte[]` hoặc kiểu có converter.
-- [ ] Khai báo `@Entry` với object class phù hợp entry thực tế.
-- [ ] Dùng `@Attribute`/`@DnAttribute`/`@Transient` đúng mục đích.
-- [ ] Chạy integration test trên server/schema tương đương production trước khi triển khai.
+- [ ] Identify the exact directory vendor/version and naming contexts.
+- [ ] Read the Root DSE and identify `subschemaSubentry`/schema naming context if published.
+- [ ] Read the attribute type and object class definitions you plan to use.
+- [ ] Follow the full `SUP` chain to identify inherited attributes.
+- [ ] Verify `MUST`/`MAY`, structural/auxiliary kind, and `SINGLE-VALUE`.
+- [ ] Verify syntax OIDs and equality/ordering/substring matching rules.
+- [ ] Classify string, DN, binary, multivalued, and operational attributes.
+- [ ] Cross-check read/write ACLs for the application account.
+- [ ] Choose matching Java types: `String`, collections, `Name`, `byte[]`, or converter-backed types.
+- [ ] Declare `@Entry` with object classes matching actual entries.
+- [ ] Use `@Attribute`/`@DnAttribute`/`@Transient` for their intended roles.
+- [ ] Run integration tests on a server/schema equivalent to production before deployment.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-- **Schema là hợp đồng dữ liệu của LDAP server**; hãy đọc nó trước khi thiết kế Java entity.
-- Root DSE cung cấp naming context và có thể trỏ tới subschema; hãy dùng DN server công bố thay vì đoán `cn=Subschema`.
-- `attributeType` quyết định syntax, matching rule và cardinality; `objectClass` quyết định MUST/MAY và cấu trúc entry.
-- `MUST` không có nghĩa single-value. Chỉ `SINGLE-VALUE` mới giới hạn attribute còn tối đa một giá trị.
-- Syntax và matching rule khác nhau: syntax mô tả dạng dữ liệu, matching rule mô tả semantics so sánh.
-- `member` là DN-valued và multi-valued; `uid` cũng có thể multi-valued theo schema chuẩn. Đừng chọn Java scalar chỉ vì fixture hiện có một giá trị.
-- Spring LDAP ODM dùng `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` và `@Transient`; mapping phải khớp objectClass, syntax và kiểu dữ liệu thật.
-- OpenLDAP và Active Directory có cách quản lý schema khác nhau; không giả định schema của một vendor áp dụng cho vendor khác.
-- Kiểm thử cả đọc và ghi trên directory test có schema tương đương production để phát hiện lỗi MUST, syntax, cardinality, naming và ACL.
+- **The schema is the LDAP server's data contract**; read it before designing Java entities.
+- The Root DSE provides naming contexts and may point to the subschema; use the DN published by the server instead of guessing `cn=Subschema`.
+- `attributeType` governs syntax, matching rules, and cardinality; `objectClass` governs MUST/MAY and entry structure.
+- `MUST` does not mean single-valued. Only `SINGLE-VALUE` limits an attribute to at most one value.
+- Syntax and matching rules differ: syntax describes data format, while matching rules describe comparison semantics.
+- `member` is DN-valued and multivalued; `uid` can also be multivalued under standard schemas. Never pick a Java scalar merely because a fixture currently has one value.
+- Spring LDAP ODM uses `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient`; mappings must match real objectClasses, syntaxes, and data types.
+- OpenLDAP and Active Directory manage schemas differently; never assume one vendor's schema applies to another.
+- Test both reads and writes against a test directory with a production-equivalent schema to catch MUST, syntax, cardinality, naming, and ACL errors.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): attribute type, object class, subschema subentry và mô hình schema.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): syntax OID và matching rule.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): các attribute/object class phổ biến như `person`, `organizationalPerson`, `groupOfNames`, `member` và `uid`.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798.html): schema `inetOrgPerson` và ví dụ entry.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/3.3/odm.html): annotation ODM, conversion và cách ánh xạ DN/attribute.
-- [Spring LDAP API — Attribute](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.html): `name`, `syntax`, `readonly` và binary/string type.
-- [OpenLDAP Administrator's Guide — Schema](https://www.openldap.org/doc/admin26/schema.html): cách định nghĩa và quản lý schema trong OpenLDAP.
-- [Microsoft Learn — Active Directory Schema](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/5859bab0-f545-4db6-80c6-9798b484b3d8): schema objects và cách mở rộng schema AD.
-- [Microsoft Learn — RootDSE](https://learn.microsoft.com/en-us/windows/win32/adschema/rootdse): thuộc tính Root DSE của Active Directory.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): attribute types, object classes, subschema subentries, and schema models.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): syntax OIDs and matching rules.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): common attributes/object classes such as `person`, `organizationalPerson`, `groupOfNames`, `member`, and `uid`.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798.html): `inetOrgPerson` schema and entry examples.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/3.3/odm.html): ODM annotations, conversion, and DN/attribute mapping.
+- [Spring LDAP API — Attribute](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.html): `name`, `syntax`, `readonly`, and binary/string type.
+- [OpenLDAP Administrator's Guide — Schema](https://www.openldap.org/doc/admin26/schema.html): defining and managing schemas in OpenLDAP.
+- [Microsoft Learn — Active Directory Schema](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/5859bab0-f545-4db6-80c6-9798b484b3d8): schema objects and extending the AD schema.
+- [Microsoft Learn — RootDSE](https://learn.microsoft.com/en-us/windows/win32/adschema/rootdse): Active Directory Root DSE attributes.

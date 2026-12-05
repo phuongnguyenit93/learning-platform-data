@@ -1,18 +1,18 @@
-# Chọn backend lưu trữ và hiển thị trace
-## 1. Từ module span đến trace có thể điều tra
+# Choosing a Backend to Store and Display Traces
+## 1. From Module Spans to Investigatable Traces
 
-Trong chương **Export traces** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta tìm hiểu cách đưa dữ liệu tracing từ ứng dụng Spring Boot tới một hệ thống có thể lưu trữ, tìm kiếm và hiển thị. Spring Modulith giúp tài liệu hóa ranh giới application module, công bố module graph qua Actuator, ghi nhận event metrics và tạo module entry spans. Tuy nhiên, tạo span trong ứng dụng mới là bước đầu: muốn điều tra một request chậm, một event listener lỗi hoặc một lời gọi giữa module bất thường, ta còn cần nơi nhận và giữ trace.
+In the **Export traces** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, we explore how to get tracing data produced by a Spring Boot application into a system that can store, search, and display it. Spring Modulith helps document application module boundaries, expose the module graph via Actuator, record event metrics, and create module entry spans. However, creating spans inside the application is only the first step: to investigate a slow request, a failing event listener, or an unexpected cross-module call, you also need a destination to receive and retain traces.
 
-Một pipeline trace hoàn chỉnh thường có bốn thành phần:
+A complete trace pipeline typically has four components:
 
-1. **Instrumentation:** Spring Modulith và Micrometer Observation tạo module spans; Spring Boot bổ sung HTTP, database, messaging hoặc client spans khi có instrumentation tương ứng.
-2. **Exporter:** chuyển spans từ ứng dụng sang định dạng và giao thức như OpenTelemetry Protocol (OTLP).
-3. **Pipeline trung gian (tùy chọn):** OpenTelemetry Collector nhận, xử lý, batch, lọc hoặc chuyển tiếp trace.
-4. **Backend và giao diện truy vấn:** lưu trace, tìm theo service/trace ID/attributes và hiển thị cây span.
+1. **Instrumentation:** Spring Modulith and Micrometer Observation create module spans; Spring Boot adds HTTP, database, messaging, or client spans when corresponding instrumentations are present.
+2. **Exporter:** converts spans from the application into a format and protocol such as OpenTelemetry Protocol (OTLP).
+3. **Intermediate pipeline (optional):** OpenTelemetry Collector receives, processes, batches, filters, or forwards traces.
+4. **Backend and query interface:** stores traces, searches by service/trace ID/attributes, and renders the span tree.
 
-Sau bài này, bạn có thể so sánh Jaeger, Grafana Tempo và Zipkin; cấu hình Spring Boot xuất OTLP; hiểu vai trò Collector; lựa chọn sampling, retention và bảo mật; kiểm tra trace đã tới backend; chẩn đoán khi không tìm thấy span.
+After this lesson, you can compare Jaeger, Grafana Tempo, and Zipkin; configure Spring Boot to export OTLP; understand the Collector's role; choose sampling, retention, and security settings; verify traces have reached the backend; and diagnose missing spans.
 
-## 2. Kiến trúc tổng thể của trace export
+## 2. Overall Trace Export Architecture
 
 ```mermaid
 flowchart LR
@@ -21,124 +21,124 @@ flowchart LR
     B --> D["Micrometer Tracing"]
     C --> D
     D --> E["OTLP exporter"]
-    E --> F["OpenTelemetry Collector<br/>(tùy chọn)"]
+    E --> F["OpenTelemetry Collector<br/>(optional)"]
     F --> G["Trace backend<br/>Jaeger / Tempo / Zipkin"]
     G --> H["UI / Query API"]
 ```
 
-**Exporter không phải backend.** Exporter chỉ gửi dữ liệu ra ngoài. Collector là lớp tiếp nhận và chuyển tiếp, nhưng bản thân Collector không phải kho lưu trữ trace dài hạn. Backend mới chịu trách nhiệm lưu, truy vấn và phục vụ giao diện điều tra.
+**An exporter is not a backend.** The exporter only sends data outward. The Collector is an ingestion and forwarding layer, yet the Collector itself is not long-term trace storage. The backend is what stores, queries, and serves the investigation UI.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Instrumentation | Tạo span cho thao tác được quan sát | Spring Modulith module spans, Micrometer Observation |
-| Exporter | Gửi dữ liệu theo giao thức | OTLP HTTP, OTLP gRPC |
-| Collector | Gom, xử lý và định tuyến telemetry | OpenTelemetry Collector, Grafana Alloy |
-| Backend | Lưu trace và cung cấp API truy vấn | Jaeger, Grafana Tempo, Zipkin |
-| UI | Tìm trace, xem timeline và attributes | Jaeger UI, Grafana Explore, Zipkin UI |
+| Instrumentation | Creates spans for observed operations | Spring Modulith module spans, Micrometer Observation |
+| Exporter | Sends data over a protocol | OTLP HTTP, OTLP gRPC |
+| Collector | Collects, processes, and routes telemetry | OpenTelemetry Collector, Grafana Alloy |
+| Backend | Stores traces and provides query APIs | Jaeger, Grafana Tempo, Zipkin |
+| UI | Searches traces, displays timelines and attributes | Jaeger UI, Grafana Explore, Zipkin UI |
 
-Một request có thể đi từ module `order` sang API của `payment`. Khi trace được xuất và lưu thành công, UI có thể hiển thị cây span để so sánh thời gian ở từng module. Nếu backend không nhận dữ liệu, instrumentation trong ứng dụng vẫn có thể chạy nhưng người vận hành không tìm thấy trace.
+A request may flow from the `order` module to the `payment` API. Once the trace is exported and stored successfully, the UI can show the span tree to compare time spent in each module. If the backend receives no data, instrumentation inside the application may still be running, yet operators will find no traces.
 
-## 3. Tiêu chí chọn backend
+## 3. Criteria for Choosing a Backend
 
-Không nên chọn backend chỉ dựa vào giao diện hoặc việc chạy thử local dễ dàng. Hãy đánh giá:
+Do not choose a backend solely on UI looks or how easy it is to run locally. Evaluate:
 
-| Tiêu chí | Câu hỏi khi lựa chọn |
+| Criterion | Questions to Ask When Choosing |
 | --- | --- |
-| Giao thức ingest | Backend có nhận OTLP trực tiếp không? Có cần Collector chuyển đổi giao thức không? |
-| Quy mô ingest | Lưu lượng span mỗi giây và kích thước trace tối đa là bao nhiêu? |
-| Lưu trữ | Dữ liệu nằm trong bộ nhớ, database hay object storage? |
-| Retention | Cần giữ trace trong bao lâu? Có cần archive trace điều tra sự cố không? |
-| Tìm kiếm | Có thể tìm theo service, thời gian, duration, status, span name và attributes không? |
-| Tích hợp | Có thể liên kết trace với log, metrics, dashboard và alert hiện có không? |
-| Vận hành | Cần quản lý bao nhiêu thành phần, replica, storage và cơ chế backup? |
-| Bảo mật | Có authentication, authorization, TLS, tenant isolation và chính sách dữ liệu không? |
-| Chi phí | Chi phí ingest, index, lưu trữ, query và vận hành có phù hợp ngân sách không? |
+| Ingestion protocol | Does the backend accept OTLP directly? Is a Collector needed for protocol conversion? |
+| Ingestion scale | What is the span rate per second and maximum trace size? |
+| Storage | Does data live in memory, a database, or object storage? |
+| Retention | How long must traces be kept? Do incident-investigation traces need archiving? |
+| Searchability | Can you filter by service, time, duration, status, span name, and attributes? |
+| Integration | Can traces link to existing logs, metrics, dashboards, and alerts? |
+| Operations | How many components, replicas, storage systems, and backup mechanisms must be managed? |
+| Security | Are authentication, authorization, TLS, tenant isolation, and data policies supported? |
+| Cost | Do ingestion, indexing, storage, query, and operational costs fit the budget? |
 
-Trước khi quyết định, hãy trả lời bốn câu hỏi:
+Before deciding, answer four questions:
 
-- Ai sẽ đọc trace: nhóm phát triển, SRE, vận hành hay nhiều nhóm có quyền khác nhau?
-- Trace cần được giữ bao lâu và có yêu cầu kiểm toán/điều tra sự cố không?
-- Tổ chức đã dùng Grafana, Prometheus, Loki hoặc một nền tảng tracing nào chưa?
-- Có cần Collector để tập trung xử lý, định tuyến và bảo vệ dữ liệu trước khi xuất không?
+- Who will read traces: developers, SREs, operations, or multiple teams with different permissions?
+- How long must traces be retained, and are there audit/incident-investigation requirements?
+- Does the organization already use Grafana, Prometheus, Loki, or an existing tracing platform?
+- Is a Collector needed to centralize processing, routing, and data protection before export?
 
-## 4. So sánh Jaeger, Grafana Tempo và Zipkin
+## 4. Comparing Jaeger, Grafana Tempo, and Zipkin
 
-| Tiêu chí | Jaeger v2 | Grafana Tempo | Zipkin |
+| Criterion | Jaeger v2 | Grafana Tempo | Zipkin |
 | --- | --- | --- | --- |
-| Định hướng | Nền tảng distributed tracing chuyên biệt | Backend tracing quy mô lớn, tích hợp Grafana | Hệ thống tracing gọn, dễ bắt đầu |
-| Giao thức | Nhận OTLP; hỗ trợ một số định dạng legacy | Nhận OTLP, Jaeger và Zipkin formats | API ingest Zipkin; có thể nhận OTLP qua Collector chuyển tiếp |
-| Lưu trữ | OpenSearch/Elasticsearch/Cassandra là backend phân tán chính; ClickHouse còn experimental theo tài liệu phiên bản | Object storage như S3-compatible, GCS, Azure; local chủ yếu cho dev/test | Storage pluggable như MySQL, Elasticsearch, Cassandra |
-| Truy vấn | Tìm trace và xem cây span qua Jaeger UI/API | TraceQL, tìm theo trace ID/attributes qua Grafana | Tìm theo service, thời gian, annotation và xem trace qua UI |
-| Hệ sinh thái | Tập trung vào tracing | Tích hợp Grafana, Loki và Prometheus | Đơn giản, phù hợp hệ thống tracing nhỏ |
-| Phù hợp khi | Cần tracing chuyên biệt và quyền kiểm soát storage/query | Đã dùng Grafana stack, cần scale và lưu object storage | Cần lựa chọn nhẹ hoặc đang có Zipkin |
-| Điểm cần cân nhắc | Cần vận hành storage backend cho production | Cần quản lý object storage và kiến trúc Tempo | Cần đánh giá khả năng mở rộng, truy vấn và bảo mật UI |
+| Focus | Dedicated distributed tracing platform | Large-scale tracing backend integrated with Grafana | Lightweight tracing system, easy to start |
+| Protocols | Accepts OTLP; supports some legacy formats | Accepts OTLP, Jaeger, and Zipkin formats | Zipkin ingestion API; can receive OTLP via Collector forwarding |
+| Storage | OpenSearch/Elasticsearch/Cassandra as primary distributed backends; ClickHouse is experimental per version docs | Object storage such as S3-compatible, GCS, Azure; local mainly for dev/test | Pluggable storage such as MySQL, Elasticsearch, Cassandra |
+| Querying | Search traces and view span trees via Jaeger UI/API | TraceQL, lookup by trace ID/attributes via Grafana | Filter by service, time, annotations, and view traces via UI |
+| Ecosystem | Focused on tracing | Integrates with Grafana, Loki, and Prometheus | Simple, suited to small tracing setups |
+| Best suited when | You need dedicated tracing and control over storage/querying | You already run the Grafana stack and need object-storage scale | You want a lightweight option or already run Zipkin |
+| Trade-offs to consider | Requires operating a storage backend in production | Requires managing object storage and Tempo architecture | Must evaluate scalability, querying, and UI security |
 
 ### 4.1. Jaeger
 
-**Jaeger** là nền tảng distributed tracing mã nguồn mở. Jaeger v2 được xây dựng trên framework OpenTelemetry Collector và nhận OTLP trực tiếp. Nó có thể triển khai theo vai trò all-in-one, collector, query hoặc ingester; Jaeger UI cho phép tìm service, xem trace tree và điều tra bottleneck.
+**Jaeger** is an open-source distributed tracing platform. Jaeger v2 is built on the OpenTelemetry Collector framework and accepts OTLP natively. It can be deployed in all-in-one, collector, query, or ingester roles; Jaeger UI lets you find services, inspect trace trees, and investigate bottlenecks.
 
-Điểm mạnh:
+Strengths:
 
-- Nhận OTLP qua gRPC hoặc HTTP, nên ứng dụng Spring Boot có thể xuất trực tiếp bằng OpenTelemetry.
-- UI tập trung vào điều tra trace và timeline span.
-- Có thể mở rộng storage bằng OpenSearch, Elasticsearch hoặc Cassandra; ClickHouse được tài liệu hiện tại đánh dấu experimental.
-- Các thành phần collector/query stateless có thể mở rộng theo tải.
+- Accepts OTLP over gRPC or HTTP, so Spring Boot applications can export directly with OpenTelemetry.
+- UI is purpose-built for trace investigation and span timelines.
+- Storage scales with OpenSearch, Elasticsearch, or Cassandra; ClickHouse is marked experimental in current docs.
+- Stateless collector/query components can scale with load.
 
-Điểm cần lưu ý:
+Points to note:
 
-- All-in-one mặc định dùng **in-memory storage**, phù hợp demo/local; dữ liệu mất khi tiến trình dừng.
-- Production cần storage bền vững, retention, backup và phân tách vai trò phù hợp.
-- Jaeger là backend cho traces; metrics/logs vẫn cần hệ thống tương ứng.
+- All-in-one defaults to **in-memory storage**, suited for demos/local use; data is lost when the process stops.
+- Production requires durable storage, retention, backups, and proper role separation.
+- Jaeger is a backend for traces; metrics and logs still require their own systems.
 
 ### 4.2. Grafana Tempo
 
-**Grafana Tempo** là backend tracing được thiết kế để ingest trace quy mô lớn và lưu trữ hiệu quả trên object storage. Tempo nhận OTLP, Jaeger và Zipkin formats; Grafana cung cấp datasource để tìm kiếm và hiển thị trace.
+**Grafana Tempo** is a tracing backend designed for high-scale trace ingestion and cost-effective storage on object storage. Tempo accepts OTLP, Jaeger, and Zipkin formats; Grafana provides a datasource to query and visualize traces.
 
-Điểm mạnh:
+Strengths:
 
-- Lưu trace dài hạn trên S3-compatible storage, Google Cloud Storage hoặc Azure Blob Storage.
-- Hỗ trợ **TraceQL** để truy vấn trace theo span và attributes.
-- Kết nối với Grafana, Loki và Prometheus; có thể đi từ metric sang trace hoặc từ trace sang log.
-- Có thể sinh metrics/service graph từ span thông qua metrics-generator tùy cấu hình.
+- Long-term trace storage on S3-compatible storage, Google Cloud Storage, or Azure Blob Storage.
+- Supports **TraceQL** to query traces by spans and attributes.
+- Connects with Grafana, Loki, and Prometheus; you can jump from metrics to traces or from traces to logs.
+- Can derive metrics/service graphs from spans via the metrics-generator depending on configuration.
 
-Điểm cần lưu ý:
+Points to note:
 
-- Cần vận hành object storage và thiết lập retention/compaction phù hợp.
-- Local filesystem backend dành cho phát triển và thử nghiệm; production nên dùng object storage.
-- UI truy vấn nằm trong Grafana, vì vậy cần cấu hình datasource và quyền truy cập.
+- Requires operating object storage and configuring retention/compaction properly.
+- Local filesystem backend is for development and testing; production should use object storage.
+- The query UI lives inside Grafana, requiring datasource configuration and access control.
 
 ### 4.3. Zipkin
 
-**Zipkin** là lựa chọn tracing gọn, có collector, storage, query service và web UI. Nó hỗ trợ các storage backend như Cassandra, Elasticsearch và MySQL. Spring Boot có thể kết hợp Brave với Zipkin qua starter tương ứng; hoặc ứng dụng xuất OTLP tới Collector rồi Collector chuyển tiếp sang Zipkin.
+**Zipkin** is a compact tracing option providing a collector, storage, query service, and web UI. It supports storage backends such as Cassandra, Elasticsearch, and MySQL. Spring Boot can pair Brave with Zipkin via the corresponding starter; alternatively, applications can export OTLP to a Collector that forwards to Zipkin.
 
-Điểm mạnh:
+Strengths:
 
-- Dễ bắt đầu cho hệ thống nhỏ hoặc nhu cầu tracing cơ bản.
-- Có giao diện và API truy vấn rõ ràng.
-- Có thể tận dụng storage backend quen thuộc nếu hệ thống đã vận hành MySQL, Elasticsearch hoặc Cassandra.
+- Easy to get started for small systems or basic tracing needs.
+- Clear UI and query API.
+- Can leverage familiar storage backends if you already operate MySQL, Elasticsearch, or Cassandra.
 
-Điểm cần lưu ý:
+Points to note:
 
-- Cần đánh giá khả năng tìm kiếm, mở rộng và retention theo nhu cầu thực tế.
-- Tài liệu kiến trúc Zipkin lưu ý web UI không có authentication tích hợp; cần đặt sau reverse proxy/gateway có xác thực hoặc chỉ mở trong mạng quản trị.
-- Với Spring Boot 4, nếu muốn chuẩn hóa theo OpenTelemetry nên ưu tiên OTLP với Collector. Hỗ trợ OpenTelemetry Zipkin exporter đã có thay đổi/deprecation; lựa chọn Brave + Zipkin có starter riêng.
+- Must evaluate search capabilities, scaling, and retention against real requirements.
+- Zipkin architecture docs note that the web UI has no built-in authentication; place it behind an authenticated reverse proxy/gateway or expose it only on an administrative network.
+- With Spring Boot 4, if standardizing on OpenTelemetry, prefer OTLP with a Collector. Support for the OpenTelemetry Zipkin exporter has undergone changes/deprecation; the Brave + Zipkin option has its own starter.
 
-## 5. Chọn nhanh theo bối cảnh
+## 5. Quick Selection by Context
 
-| Bối cảnh | Lựa chọn nên cân nhắc | Lý do |
+| Context | Option to Consider | Rationale |
 | --- | --- | --- |
-| Học tracing, chạy local và xem một request | Jaeger all-in-one | Chạy nhanh, có OTLP receiver và UI |
-| Đội đang dùng Grafana, Prometheus, Loki | Tempo | Tích hợp trace-to-logs/metrics và lưu object storage |
-| Hệ thống nhỏ, muốn UI tracing cơ bản | Zipkin | Thành phần đơn giản, dễ làm quen |
-| Production nhiều ứng dụng và nhiều backend | OpenTelemetry Collector + backend phù hợp | Tách ứng dụng khỏi backend, tập trung xử lý và định tuyến |
-| Cần giữ trace dài hạn trên object storage | Tempo | Thiết kế phù hợp object storage và TraceQL |
+| Learning tracing, running locally, inspecting single requests | Jaeger all-in-one | Fast to run, includes OTLP receiver and UI |
+| Team already uses Grafana, Prometheus, Loki | Tempo | Trace-to-logs/metrics integration and object storage |
+| Small system wanting a basic tracing UI | Zipkin | Simple components, easy to adopt |
+| Production with multiple apps and backends | OpenTelemetry Collector + appropriate backend | Decouples apps from backends, centralizes processing and routing |
+| Need long-term trace retention on object storage | Tempo | Designed for object storage and TraceQL |
 
-**Gợi ý cho ứng dụng Spring Modulith:** bắt đầu bằng Jaeger để xác minh module spans trong local. Khi chuyển production, đánh giá lưu lượng và retention; nếu tổ chức đã có Grafana stack thì cân nhắc Tempo. Dù chọn backend nào, giữ instrumentation dựa trên Micrometer/OTLP sẽ giảm phụ thuộc vendor.
-## 6. Bật trace instrumentation trong Spring Boot và Spring Modulith
+**Tip for Spring Modulith apps:** start with Jaeger locally to verify module spans. When moving to production, evaluate traffic and retention; if your organization already has a Grafana stack, consider Tempo. Whichever backend you choose, keeping instrumentation based on Micrometer/OTLP reduces vendor lock-in.
+## 6. Enabling Trace Instrumentation in Spring Boot and Spring Modulith
 
-### 6.1. Dependency
+### 6.1. Dependencies
 
-Ví dụ dưới đây dành cho **Spring Boot 4.x** và một phiên bản Spring Modulith tương thích. Dùng BOM để quản lý version thay vì pin từng artifact:
+The example below targets **Spring Boot 4.x** and a compatible Spring Modulith version. Use the BOM to manage versions instead of pinning individual artifacts:
 
 ```groovy
 dependencies {
@@ -150,13 +150,13 @@ dependencies {
 }
 ```
 
-`springModulithVersion` là biến build cần được khai báo bằng **phiên bản stable tương thích với Spring Boot đang dùng**. Không sao chép version preview hoặc milestone vào production. `spring-modulith-starter-insight` cung cấp hỗ trợ Actuator và observability của Modulith; nó instrument Spring component thuộc API application module để tạo module entry spans. `spring-boot-starter-opentelemetry` bổ sung tracer/exporter OpenTelemetry của Spring Boot để xuất trace qua OTLP.
+`springModulithVersion` is a build variable that must be set to a **stable version compatible with the active Spring Boot release**. Do not copy preview or milestone versions into production. `spring-modulith-starter-insight` provides Modulith's Actuator and observability support; it instruments Spring components belonging to application module APIs to emit module entry spans. `spring-boot-starter-opentelemetry` adds Spring Boot's OpenTelemetry tracer/exporter to export traces via OTLP.
 
-Nếu chỉ cần module instrumentation mà không cần Modulith Actuator, có thể dùng artifact observability core phù hợp thay cho starter Insight.
+If you only need module instrumentation without Modulith Actuator, you can use the appropriate core observability artifact instead of the Insight starter.
 
-### 6.2. Cấu hình tên service, endpoint và sampling
+### 6.2. Configuring service name, endpoint, and sampling
 
-Ví dụ cấu hình OTLP/HTTP để gửi tới OpenTelemetry Collector đang lắng nghe cổng 4318:
+Example OTLP/HTTP configuration sending to an OpenTelemetry Collector listening on port 4318:
 
 ```yaml
 spring:
@@ -174,33 +174,33 @@ management:
           endpoint: "http://localhost:4318/v1/traces"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.application.name` đặt tên service ổn định để tìm trace trong backend.
-- `management.opentelemetry.tracing.export.otlp.endpoint` là URL OTLP/HTTP nhận trace. Với Collector hoặc backend ở máy/container khác, thay `localhost` bằng hostname có thể truy cập từ ứng dụng.
-- `management.tracing.sampling.probability: 1.0` lấy mẫu 100% trong môi trường học/thử nghiệm. **Không nên mặc định dùng 100% ở production** nếu lưu lượng lớn.
+- `spring.application.name` sets a stable service name for finding traces in the backend.
+- `management.opentelemetry.tracing.export.otlp.endpoint` is the OTLP/HTTP trace ingestion URL. If the Collector or backend runs on another host/container, replace `localhost` with a hostname reachable from the application.
+- `management.tracing.sampling.probability: 1.0` samples 100% in learning/test environments. **Do not default to 100% in production** under high traffic.
 
-Spring Boot hiện lấy mẫu 10% request theo mặc định để tránh làm quá tải backend. Hãy chọn tỷ lệ dựa trên volume, chi phí và mục tiêu điều tra. Với OpenTelemetry, Spring Boot còn hỗ trợ sampler parent-based trace ID ratio; cần bảo đảm các span trong cùng trace tuân theo quyết định sampling của parent.
+Spring Boot currently samples 10% of requests by default to avoid overloading backends. Choose a ratio based on volume, cost, and investigation goals. With OpenTelemetry, Spring Boot also supports parent-based trace ID ratio sampling; ensure spans within the same trace follow the parent's sampling decision.
 
-**Lưu ý phiên bản:** Ví dụ dùng cấu hình Spring Boot 4.x. Các dòng Spring Boot 3.x có dependency và tên property OTLP khác nhau; kiểm tra reference documentation đúng dòng Boot trước khi sao chép. Không trộn starter Zipkin/Brave với starter OpenTelemetry trong cùng một pipeline nếu chưa có chủ đích cấu hình.
+**Version note:** Examples use Spring Boot 4.x configuration. Spring Boot 3.x lines use different OTLP dependencies and property names; consult the reference documentation for your exact Boot line before copying. Do not mix the Zipkin/Brave starter with the OpenTelemetry starter in the same pipeline unless intentionally configured.
 
-## 7. Chạy Jaeger local để xác minh trace
+## 7. Running Jaeger Locally to Verify Traces
 
-Jaeger all-in-one là cách nhanh để kiểm tra một ứng dụng đã export OTLP hay chưa. Ví dụ dùng image Jaeger 2.23.0:
+Jaeger all-in-one is a quick way to check whether an application is exporting OTLP. Example using the Jaeger 2.23.0 image:
 
 ```bash
 docker run --rm --name jaeger -p 16686:16686 -p 4317:4317 -p 4318:4318 cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
 ```
 
-Sau khi container chạy:
+Once the container is running:
 
-| Cổng | Vai trò |
+| Port | Role |
 | --- | --- |
 | `4317` | OTLP/gRPC receiver |
 | `4318` | OTLP/HTTP receiver |
 | `16686` | Jaeger UI |
 
-Nếu ứng dụng chạy trên cùng máy host, cấu hình endpoint:
+If the application runs on the same host machine, configure the endpoint:
 
 ```yaml
 management:
@@ -211,13 +211,13 @@ management:
           endpoint: "http://localhost:4318/v1/traces"
 ```
 
-Mở `http://localhost:16686`, chọn service `shop-application`, khoảng thời gian gần nhất và tìm trace sau khi gửi request thử nghiệm.
+Open `http://localhost:16686`, select service `shop-application` and the most recent time window, and search for traces after sending a test request.
 
-**Giới hạn:** all-in-one mặc định dùng in-memory storage. Trace chỉ tồn tại khi tiến trình Jaeger còn chạy và không phù hợp để lưu dữ liệu production. Không expose cổng UI/OTLP của container ra mạng công cộng.
+**Limitation:** all-in-one defaults to in-memory storage. Traces exist only while the Jaeger process is running and are unsuitable for production retention. Do not expose container UI/OTLP ports to public networks.
 
-## 8. Dùng OpenTelemetry Collector làm pipeline trung gian
+## 8. Using OpenTelemetry Collector as an Intermediate Pipeline
 
-Trong production, một Collector ở gần ứng dụng giúp tách vòng đời ứng dụng khỏi backend. Collector có thể nhận OTLP, áp dụng processor, batch dữ liệu và chuyển tiếp tới một hoặc nhiều backend. Nó cũng có thể lọc hoặc loại bỏ attributes nhạy cảm trước khi xuất.
+In production, running a Collector close to applications decouples application lifecycles from backends. The Collector can receive OTLP, apply processors, batch data, and forward to one or more backends. It can also filter or redact sensitive attributes before export.
 
 ```mermaid
 flowchart LR
@@ -228,9 +228,9 @@ flowchart LR
     E --> F["Jaeger / Tempo / backend"]
 ```
 
-### 8.1. Ví dụ cấu hình Collector tối giản
+### 8.1. Minimal Collector configuration example
 
-Ví dụ dưới đây minh họa Collector nhận OTLP ở cả HTTP và gRPC, giới hạn bộ nhớ, gom batch rồi gửi OTLP/gRPC tới Tempo trong cùng mạng nội bộ:
+The example below shows a Collector receiving OTLP on both HTTP and gRPC, limiting memory, batching, and sending OTLP/gRPC to Tempo on the same internal network:
 
 ```yaml
 receivers:
@@ -262,18 +262,18 @@ service:
       exporters: [otlp/tempo]
 ```
 
-Trong ví dụ:
+In this example:
 
-- `tempo:4317` là DNS/service name và cổng OTLP/gRPC của Tempo trong mạng triển khai. Nếu backend khác, thay exporter và endpoint theo giao thức backend hỗ trợ.
-- `memory_limiter` giúp hạn chế áp lực bộ nhớ; `batch` giảm số lần gửi và overhead kết nối.
-- `0.0.0.0` chỉ dùng để lắng nghe trong môi trường mạng container đã được bảo vệ. Trong môi trường khác, giới hạn bind address và firewall theo thiết kế mạng.
-- Cấu hình Collector cần khai báo component trong `service.pipelines`; chỉ định nghĩa receiver/exporter mà không gắn vào pipeline thì component chưa được bật.
+- `tempo:4317` is Tempo's DNS/service name and OTLP/gRPC port on the deployment network. For another backend, change the exporter and endpoint to match a protocol the backend supports.
+- `memory_limiter` helps bound memory pressure; `batch` reduces send frequency and connection overhead.
+- `0.0.0.0` is only for listening inside a protected container network. In other environments, restrict the bind address and firewall rules per network design.
+- Collector config must reference components in `service.pipelines`; defining a receiver/exporter without attaching it to a pipeline does not enable it.
 
-Đây là cấu hình mẫu tối giản để hiểu luồng. Production cần bổ sung TLS/mTLS, authentication, queue/retry phù hợp, resource limits, health check và telemetry của chính Collector.
+This is a minimal template to understand the flow. Production requires adding TLS/mTLS, authentication, appropriate queue/retry settings, resource limits, health checks, and telemetry for the Collector itself.
 
-### 8.2. Đổi ứng dụng gửi tới Collector
+### 8.2. Pointing the application to the Collector
 
-Khi Collector cùng mạng với ứng dụng, thay endpoint trong Spring Boot:
+When the Collector shares a network with the application, update the Spring Boot endpoint:
 
 ```yaml
 management:
@@ -284,23 +284,23 @@ management:
           endpoint: "http://otel-collector:4318/v1/traces"
 ```
 
-Ứng dụng chỉ cần biết địa chỉ Collector; Collector chịu trách nhiệm định tuyến tới Tempo/Jaeger. Điều này cho phép thay backend hoặc gửi tới nhiều đích mà không phải sửa cấu hình từng service.
+The application only needs to know the Collector address; the Collector handles routing to Tempo/Jaeger. This lets you switch backends or fan out to multiple destinations without modifying every service's config.
 
-### 8.3. Khi nào nên gửi trực tiếp?
+### 8.3. When should you send directly?
 
-| Gửi trực tiếp tới backend | Gửi qua Collector |
+| Send directly to backend | Send via Collector |
 | --- | --- |
-| Local demo, một ứng dụng, một backend | Nhiều ứng dụng và nhiều backend |
-| Ít yêu cầu xử lý dữ liệu | Cần batch, filter, redact, routing hoặc tail sampling |
-| Ít thành phần vận hành | Cần tập trung quản lý TLS, authentication và exporter |
-| Phù hợp để kiểm chứng ban đầu | Phù hợp làm pipeline dùng chung trong production |
+| Local demo, one app, one backend | Multiple apps and multiple backends |
+| Minimal data processing needs | Need batching, filtering, redaction, routing, or tail sampling |
+| Fewer operational components | Need centralized TLS, authentication, and exporter management |
+| Suited for initial verification | Suited as a shared production pipeline |
 
-Collector không tự động bảo đảm không mất dữ liệu. Cần cấu hình sending queue, retry, persistent queue nếu phù hợp và giám sát các span bị từ chối hoặc loại bỏ.
-## 9. Cấu hình backend khác
+The Collector does not automatically guarantee zero data loss. Configure sending queues, retries, persistent queues where appropriate, and monitor rejected or dropped spans.
+## 9. Configuring Other Backends
 
-### 9.1. Jaeger qua OTLP
+### 9.1. Jaeger via OTLP
 
-Jaeger v2 nhận OTLP/gRPC ở cổng 4317 và OTLP/HTTP ở cổng 4318. Vì vậy ứng dụng Spring Boot có thể gửi trực tiếp:
+Jaeger v2 accepts OTLP/gRPC on port 4317 and OTLP/HTTP on port 4318. A Spring Boot application can therefore send directly:
 
 ```yaml
 management:
@@ -311,25 +311,25 @@ management:
           endpoint: "http://jaeger:4318/v1/traces"
 ```
 
-Hoặc gửi tới Collector rồi dùng exporter OTLP/gRPC trỏ đến `jaeger:4317`. Giao diện Jaeger UI thường được expose qua cổng 16686 trong cấu hình all-in-one. Production cần cấu hình storage bền vững thay cho memory.
+Or send to a Collector and use an OTLP/gRPC exporter pointing to `jaeger:4317`. The Jaeger UI is typically exposed on port 16686 in all-in-one setups. Production must configure durable storage instead of memory.
 
-### 9.2. Grafana Tempo qua OTLP
+### 9.2. Grafana Tempo via OTLP
 
-Tempo nhận OTLP. Với Collector ở cùng mạng, exporter có thể gửi tới receiver của Tempo. Grafana cần được cấu hình Tempo datasource để truy vấn và hiển thị trace.
+Tempo accepts OTLP. With a Collector on the same network, an exporter can send to Tempo's receiver. Grafana must be configured with a Tempo datasource to query and display traces.
 
-Các điểm cần thiết lập:
+Key setup items:
 
-- Endpoint ingest OTLP của Tempo chỉ mở trong mạng dịch vụ.
-- Object storage (S3-compatible, GCS hoặc Azure Blob Storage) cho lưu trữ production.
-- Retention, compaction và giới hạn ingest/query theo tải.
-- Grafana datasource trỏ đúng Tempo query endpoint; bật quyền truy cập theo nhóm.
-- TraceQL hoặc bộ lọc tìm theo service, span name, duration và attributes.
+- Expose Tempo's OTLP ingest endpoint only inside the service network.
+- Object storage (S3-compatible, GCS, or Azure Blob Storage) for production persistence.
+- Retention, compaction, and ingest/query limits sized to load.
+- Grafana datasource pointing to the right Tempo query endpoint; enable team-based access controls.
+- TraceQL or filters searching by service, span name, duration, and attributes.
 
-Tempo hỗ trợ tìm theo trace ID và tìm kiếm trên trace data. Khi dùng object storage, chi phí và tốc độ truy vấn phụ thuộc volume dữ liệu, retention, compaction và cách truy vấn attributes.
+Tempo supports lookup by trace ID and searching over trace data. When using object storage, query cost and speed depend on data volume, retention, compaction, and how attributes are queried.
 
-### 9.3. Zipkin với Spring Boot
+### 9.3. Zipkin with Spring Boot
 
-Nếu dự án đã chọn **Brave + Zipkin**, Spring Boot cung cấp starter riêng và endpoint Zipkin:
+If your project chose **Brave + Zipkin**, Spring Boot provides a dedicated starter and Zipkin endpoint:
 
 ```groovy
 dependencies {
@@ -345,15 +345,15 @@ management:
         endpoint: "http://zipkin:9411/api/v2/spans"
 ```
 
-Đây là phương án Brave/Zipkin, không phải cấu hình OTLP. Nếu muốn chuẩn hóa ứng dụng theo OpenTelemetry, có thể gửi OTLP tới Collector rồi Collector chuyển sang Zipkin bằng exporter phù hợp với distribution đang dùng. Kiểm tra version Spring Boot vì hỗ trợ OpenTelemetry Zipkin exporter đã có thay đổi; không coi hai cấu hình này là có thể bật đồng thời tùy ý.
+This is the Brave/Zipkin approach, not an OTLP configuration. If you want to standardize applications on OpenTelemetry, you can send OTLP to a Collector and have the Collector forward to Zipkin using an exporter included in your distribution. Check your Spring Boot version because OpenTelemetry Zipkin exporter support has changed; do not assume both configurations can be toggled on together arbitrarily.
 
-## 10. Sampling: kiểm soát lượng trace xuất ra
+## 10. Sampling: Controlling Exported Trace Volume
 
-Nếu ghi mọi request ở hệ thống tải lớn, lượng span có thể tăng nhanh. Sampling quyết định trace nào được lưu và gửi tới backend.
+Recording every request under heavy load can rapidly explode span volume. Sampling decides which traces are stored and sent to the backend.
 
 ### Head sampling
 
-Spring Boot cấu hình sampling probability ở đầu luồng:
+Spring Boot configures sampling probability at the start of the flow:
 
 ```yaml
 management:
@@ -362,40 +362,40 @@ management:
       probability: 0.1
 ```
 
-Với `0.1`, mục tiêu là lấy mẫu khoảng 10% trace theo cơ chế sampler đã cấu hình. Sampling mặc định của Spring Boot hiện là 10%. Hãy chọn tỷ lệ dựa trên volume, chi phí và mục tiêu điều tra. Với OpenTelemetry, Spring Boot còn hỗ trợ sampler parent-based trace ID ratio; cần bảo đảm các span trong cùng trace tuân theo quyết định sampling của parent.
+With `0.1`, the goal is to sample about 10% of traces per the configured sampler. Spring Boot's current default sampling is 10%. Pick a ratio based on volume, cost, and investigation goals. With OpenTelemetry, Spring Boot also supports a parent-based trace ID ratio sampler; ensure spans within the same trace follow the parent's sampling decision.
 
 ### Tail sampling
 
-Tail sampling quyết định giữ trace sau khi Collector đã nhận đủ dữ liệu, có thể ưu tiên trace lỗi, trace chậm hoặc trace có attributes nhất định. Nó hữu ích khi cần giữ các trace bất thường mà không phải lưu toàn bộ lưu lượng.
+Tail sampling decides whether to keep a trace after the Collector has received enough data, allowing you to prioritize error traces, slow traces, or traces with specific attributes. It helps retain anomalous traces without storing 100% of traffic.
 
-Tuy nhiên, tail sampling cần quản lý trace state và bộ nhớ tại Collector; các span của cùng trace phải được định tuyến tới cùng sampler instance/trace-aware pipeline. Cần kiểm soát timeout, decision wait và giới hạn số trace đang chờ. Không thêm tail sampling chỉ vì muốn tăng tỷ lệ trace lỗi nếu chưa thiết kế năng lực Collector.
+However, tail sampling requires managing trace state and memory in the Collector; spans belonging to the same trace must be routed to the same sampler instance/trace-aware pipeline. You must control timeouts, decision wait times, and in-flight trace limits. Do not add tail sampling just to boost error trace capture without sizing Collector capacity first.
 
-### Chiến lược gợi ý
+### Suggested strategy
 
-| Môi trường | Chiến lược |
+| Environment | Strategy |
 | --- | --- |
-| Local/dev | Lấy mẫu 100% trong lúc học và kiểm thử |
-| Test/staging | Lấy mẫu đủ cao để bao phủ luồng chính, lỗi và async |
-| Production tải thấp | Có thể dùng tỷ lệ cao hơn sau khi đo chi phí |
-| Production tải lớn | Head sampling theo tỷ lệ; cân nhắc tail sampling để ưu tiên trace lỗi/chậm |
+| Local/dev | Sample 100% during learning and testing |
+| Test/staging | Sample high enough to cover main flows, errors, and async paths |
+| Low-traffic production | Can use a higher ratio after measuring cost |
+| High-traffic production | Ratio-based head sampling; consider tail sampling to prioritize errors/slow traces |
 
-Sampling phải nhất quán trong distributed trace. Không nên để từng module tự quyết định tỷ lệ độc lập theo cách khiến một trace chỉ còn vài span rời rạc.
+Sampling must remain consistent across a distributed trace. Do not let individual modules pick independent ratios in a way that leaves a trace with only fragmented spans.
 
-## 11. Truy vấn và xác minh trace đã được lưu
+## 11. Querying and Verifying Stored Traces
 
-Sau khi backend hoạt động, cần xác minh theo từng lớp thay vì chỉ mở UI rồi kết luận.
+Once the backend is running, verify layer by layer instead of merely opening the UI and jumping to conclusions.
 
-### Checklist xác minh
+### Verification checklist
 
-1. **Ứng dụng tạo span:** gửi một request thực sự đi qua API module, ví dụ `order` gọi `payment`.
-2. **Sampling cho phép:** request nằm trong tỷ lệ được lấy mẫu.
-3. **Exporter gửi được:** endpoint, giao thức HTTP/gRPC, port, TLS và authentication đúng.
-4. **Collector nhận được:** không có lỗi receiver, processor hoặc exporter; pipeline đã enable.
-5. **Backend lưu được:** không vượt giới hạn ingest/storage và trace không bị drop.
-6. **UI truy vấn đúng:** chọn đúng service, time range và backend datasource.
-7. **Module spans có metadata:** kiểm tra `module.identifier`, `module.name`, `module.method` và `module.invocation-type`.
+1. **Application creates spans:** send a real request through a module API, e.g., `order` calling `payment`.
+2. **Sampling allows it:** the request falls within the sampled ratio.
+3. **Exporter sends successfully:** endpoint, HTTP/gRPC protocol, port, TLS, and authentication are correct.
+4. **Collector receives it:** no receiver, processor, or exporter errors; pipeline is enabled.
+5. **Backend stores it:** ingest/storage limits are not exceeded and the trace is not dropped.
+6. **UI queries accurately:** select the right service, time range, and backend datasource.
+7. **Module spans carry metadata:** check `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`.
 
-### Ví dụ cây trace mong đợi
+### Expected trace tree example
 
 ```text
 HTTP POST /orders
@@ -405,102 +405,102 @@ HTTP POST /orders
     └── inventory / InventoryListener.on
 ```
 
-Đây là cấu trúc minh họa. Listener `inventory` có thể chạy bất đồng bộ và xuất hiện trong trace riêng nếu context không được truyền hoặc event được xử lý lại sau transaction/restart. Khi đọc trace, hãy phân biệt **module dependency tĩnh** với **span đã thực thi**.
+This is an illustrative structure. The `inventory` listener may run asynchronously and appear in a separate trace if context is not propagated or if the event is reprocessed after a transaction/restart. When reading traces, distinguish **static module dependencies** from **executed spans**.
 
-### Tìm theo trace ID và attributes
+### Searching by trace ID and attributes
 
-Một quy trình điều tra thường bắt đầu từ:
+An investigation typically starts from:
 
-- Tên service: `shop-application`.
-- Khoảng thời gian xảy ra request.
-- Span name hoặc module method cần tìm.
-- Trace ID lấy từ log có correlation/tracing context.
-- Attributes như `module.identifier=payment` hoặc `module.invocation-type=bean`.
-- Duration và trạng thái lỗi của span.
+- Service name: `shop-application`.
+- Time window when the request occurred.
+- Target span name or module method.
+- Trace ID taken from logs containing correlation/tracing context.
+- Attributes such as `module.identifier=payment` or `module.invocation-type=bean`.
+- Span duration and error status.
 
-Không đưa `orderId`, email, token hoặc payload nhạy cảm vào attributes chỉ để dễ tìm. Nếu cần liên hệ một đơn hàng, dùng correlation ID được phép và chính sách bảo vệ phù hợp.
+Do not put `orderId`, email, tokens, or sensitive payloads into attributes just for search convenience. If you need to correlate an order, use an approved correlation ID with appropriate data protection policies.
 
-## 12. Bảo mật, retention và chi phí vận hành
+## 12. Security, Retention, and Operational Cost
 
-Trace có thể chứa URL, SQL metadata, exception, user/tenant attributes và thông tin tương quan nghiệp vụ. Trước khi export ra khỏi ứng dụng, hãy xác định dữ liệu nào được phép lưu và ai có thể truy cập.
+Traces can contain URLs, SQL metadata, exceptions, user/tenant attributes, and business correlation details. Before exporting outside the application, define what data may be stored and who may access it.
 
-### Bảo vệ pipeline
+### Securing the pipeline
 
-- Dùng TLS hoặc mTLS giữa ứng dụng, Collector và backend khi đi qua mạng.
-- Bật authentication cho OTLP receiver/exporter hoặc đặt Collector sau gateway được bảo vệ.
-- Giới hạn port ingest/query trong private network; không mở Jaeger UI, Grafana hoặc Zipkin UI ra Internet nếu chưa có lớp xác thực phù hợp.
-- Dùng Collector processors để xóa/redact attributes nhạy cảm trước khi export khi chính sách yêu cầu.
-- Phân quyền datasource và tenant theo nhóm người dùng; ghi nhận hoạt động truy cập khi cần.
+- Use TLS or mTLS between applications, the Collector, and the backend across networks.
+- Enable authentication on OTLP receivers/exporters or place the Collector behind a secured gateway.
+- Restrict ingest/query ports to private networks; do not expose Jaeger UI, Grafana, or Zipkin UI to the Internet without proper authentication.
+- Use Collector processors to strip/redact sensitive attributes before export when policy requires.
+- Enforce datasource and tenant permissions per user group; audit access when needed.
 
-### Retention và sampling
+### Retention and sampling
 
-Trace thường có volume lớn và giá trị giảm theo thời gian. Chọn retention dựa trên mục đích điều tra, tỷ lệ sampling, số span mỗi trace, kích thước attributes, chi phí index/query/storage và yêu cầu archive. Không nên lưu mọi trace vô thời hạn.
+Traces are often high-volume and lose investigative value over time. Choose retention based on investigation needs, sampling ratio, spans per trace, attribute size, index/query/storage costs, and archival requirements. Do not retain all traces indefinitely.
 
-## 13. Chẩn đoán khi không tìm thấy trace
+## 13. Diagnosing Missing Traces
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không có service trong UI | Chưa có span được export; sampling loại request; service name khác | Kiểm tra app logs, sampling, resource attributes và service name |
-| Collector không nhận trace | Sai host/port/path hoặc protocol; receiver chưa bật | Kiểm tra endpoint OTLP HTTP, cổng 4317/4318 và pipeline |
-| HTTP 404 khi export | Sai path hoặc gửi OTLP vào query/UI port | Kiểm tra đúng receiver endpoint; UI port không phải ingest port |
-| HTTP 401/403 | Thiếu hoặc sai authentication | Kiểm tra headers/token, gateway policy và quyền receiver |
-| TLS handshake lỗi | CA/certificate/hostname không khớp | Kiểm tra TLS trust chain và hostname |
-| Collector nhận nhưng backend không có trace | Exporter sai endpoint, queue lỗi, backend reject hoặc drop | Xem Collector logs/metrics và backend ingestion metrics |
-| Chỉ thấy một phần span | Sampling không nhất quán, propagation mất, span bị drop | Kiểm tra parent-based sampling, trace context và collector pipeline |
-| Trace không có module spans | Thiếu Modulith observability hoặc bean không thuộc module API | Kiểm tra Insight starter, API package và lời gọi qua Spring bean |
-| Listener async nằm trong trace khác | Context propagation không có hoặc event được retry | Kiểm tra Reactor/Executor context propagation và correlation ID |
-| Trace biến mất sau khi Jaeger local restart | All-in-one dùng memory storage | Dùng persistent storage trong môi trường cần giữ dữ liệu |
-| Query chậm hoặc không tìm được trace cũ | Retention/index/object storage/query range | Kiểm tra retention, backend health, thời gian và attributes được index |
+| Service missing in UI | No spans exported yet; sampling dropped requests; different service name | Check app logs, sampling, resource attributes, and service name |
+| Collector receives no traces | Wrong host/port/path or protocol; receiver not enabled | Check OTLP HTTP endpoint, ports 4317/4318, and pipeline |
+| HTTP 404 on export | Wrong path or sending OTLP to query/UI port | Verify exact receiver endpoint; UI port is not the ingest port |
+| HTTP 401/403 | Missing or invalid authentication | Check headers/tokens, gateway policy, and receiver permissions |
+| TLS handshake error | Mismatched CA/certificate/hostname | Check TLS trust chain and hostname |
+| Collector receives but backend has no traces | Wrong exporter endpoint, queue failure, backend rejects or drops | Check Collector logs/metrics and backend ingestion metrics |
+| Only partial spans visible | Inconsistent sampling, lost propagation, dropped spans | Check parent-based sampling, trace context, and collector pipeline |
+| Trace lacks module spans | Missing Modulith observability or bean not in module API | Check Insight starter, API package, and Spring bean call site |
+| Async listener appears in separate trace | Missing context propagation or event retried | Check Reactor/Executor context propagation and correlation ID |
+| Traces vanish after local Jaeger restart | All-in-one uses in-memory storage | Use persistent storage where data durability is needed |
+| Slow queries or old traces missing | Retention/index/object storage/query range | Check retention, backend health, time window, and indexed attributes |
 
-### Thứ tự debug thực tế
+### Practical debugging order
 
-1. Kiểm tra ứng dụng có tạo module span trong trace/debug output hay chưa.
-2. Kiểm tra log exporter và endpoint OTLP.
-3. Gửi một trace mẫu tới Collector; xác minh Collector receiver nhận được.
-4. Kiểm tra processor có lọc/drop trace hay không.
-5. Kiểm tra exporter và backend ingestion status.
-6. Tìm trong UI bằng service name và time range rộng hơn; sau đó lọc theo module attributes.
-7. Nếu vẫn không có, xác minh sampling và trace context propagation.
+1. Check whether the application creates module spans in trace/debug output.
+2. Check exporter logs and the OTLP endpoint.
+3. Send a sample trace to the Collector; confirm the Collector receiver gets it.
+4. Check whether processors filter/drop the trace.
+5. Check the exporter and backend ingestion status.
+6. Search the UI with service name and a wider time range; then filter by module attributes.
+7. If still missing, verify sampling and trace context propagation.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Một ứng dụng Spring Boot có các module `order`, `payment` và `inventory`. Ứng dụng đã có module spans nhưng đội phát triển chưa thể xem trace trên dashboard.
+A Spring Boot application has modules `order`, `payment`, and `inventory`. The application already produces module spans, yet the development team cannot view traces on a dashboard.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Giải thích vì sao có `spring-modulith-starter-insight` chưa đủ để trace xuất hiện trên UI.
-2. Chọn một backend trong ba lựa chọn Jaeger, Tempo và Zipkin cho môi trường local; nêu lý do.
-3. Cấu hình Spring Boot 4 gửi OTLP/HTTP tới Collector trên cổng 4318.
-4. Viết cấu hình Collector nhận OTLP, áp dụng `memory_limiter` và `batch` rồi gửi tới backend.
-5. Nêu cách xác minh module span `payment` có mặt trong trace.
-6. Giải thích vì sao Jaeger all-in-one không phù hợp để lưu trace production mặc định.
-7. Đề xuất sampling và retention phù hợp cho staging và production.
+1. Explain why having `spring-modulith-starter-insight` alone is not enough for traces to appear in the UI.
+2. Pick one backend among Jaeger, Tempo, and Zipkin for a local environment; state your reasoning.
+3. Configure Spring Boot 4 to send OTLP/HTTP to a Collector on port 4318.
+4. Write a Collector config receiving OTLP, applying `memory_limiter` and `batch`, and forwarding to the backend.
+5. Describe how to verify the `payment` module span is present in the trace.
+6. Explain why Jaeger all-in-one is unsuitable for storing production traces by default.
+7. Propose appropriate sampling and retention settings for staging and production.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Starter Insight bật Modulith Actuator/observability; cần thêm tracer/exporter và backend nhận/lưu trace.
-- Jaeger all-in-one thuận tiện cho local vì có OTLP receiver và UI; storage mặc định là in-memory.
-- Endpoint Boot 4 có dạng `http://otel-collector:4318/v1/traces` khi Collector dùng OTLP/HTTP.
-- Collector cần khai báo receiver, processor, exporter và gắn chúng vào `service.pipelines.traces`.
-- Tìm service name và kiểm tra attributes `module.identifier=payment`, `module.method` và parent/child spans.
-- Production cần storage bền vững, authentication, TLS, retention và sampling theo tải.
+- The Insight starter enables Modulith Actuator/observability; you still need a tracer/exporter and a backend to receive/store traces.
+- Jaeger all-in-one is convenient locally because it includes an OTLP receiver and UI; default storage is in-memory.
+- A Boot 4 endpoint looks like `http://otel-collector:4318/v1/traces` when the Collector uses OTLP/HTTP.
+- The Collector must declare receivers, processors, exporters, and wire them into `service.pipelines.traces`.
+- Search by service name and check `module.identifier=payment`, `module.method`, and parent/child spans.
+- Production requires durable storage, authentication, TLS, retention, and load-aware sampling.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Chọn backend lưu trữ và hiển thị trace là quyết định về giao thức, storage, khả năng query, retention và năng lực vận hành.** Jaeger phù hợp với tracing chuyên biệt và OTLP; Tempo phù hợp với Grafana stack và object storage; Zipkin là lựa chọn gọn cho nhu cầu cơ bản. OpenTelemetry Collector có thể đứng giữa ứng dụng và backend để tập trung nhận, xử lý và định tuyến dữ liệu.
+**Choosing a backend to store and display traces is a decision about protocols, storage, query capabilities, retention, and operational capacity.** Jaeger fits dedicated tracing and OTLP; Tempo fits the Grafana stack and object storage; Zipkin is a compact choice for basic needs. OpenTelemetry Collector can sit between applications and backends to centralize ingestion, processing, and routing.
 
-Trong Spring Modulith, hãy bật module observability, cấu hình Micrometer Tracing/OTLP exporter của Spring Boot, chọn sampling phù hợp và xác minh từng bước từ ứng dụng đến backend. Khi trace đã được lưu, đọc module spans cùng trace tree để xác định module nào thực sự được gọi, thời gian ở đâu và listener bất đồng bộ có còn cùng trace hay không. Bảo vệ dữ liệu, giới hạn retention và theo dõi các span bị drop để hệ thống quan sát có ích trong vận hành thực tế.
+In Spring Modulith, enable module observability, configure Spring Boot's Micrometer Tracing/OTLP exporter, choose appropriate sampling, and verify step by step from application to backend. Once traces are stored, read module spans alongside the trace tree to see which modules were actually invoked, where time is spent, and whether asynchronous listeners remain part of the same trace. Protect data, bound retention, and monitor dropped spans so observability remains reliable in real operations.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith – Production-ready Features, Observing Application Modules](https://docs.spring.io/spring-modulith/reference/production-ready.html): starter Insight, module entry spans và observability.
-2. [Spring Boot 4 – Tracing](https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html): OpenTelemetry OTLP starter, Zipkin/Brave, endpoint exporter và sampling.
-3. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): OTLP common configuration, endpoint và headers.
-4. [OpenTelemetry Collector – Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters và pipelines.
-5. [Jaeger 2.23 – APIs](https://www.jaegertracing.io/docs/2.23/architecture/apis/): OTLP ingest ports, read APIs và formats.
-6. [Jaeger 2.23 – Storage Backends](https://www.jaegertracing.io/docs/2.23/storage/): storage phân tán và archive storage.
-7. [Jaeger 2.23 – Getting Started](https://www.jaegertracing.io/docs/2.23/getting-started/): all-in-one và UI local.
-8. [Grafana Tempo – Overview](https://grafana.com/docs/tempo/latest/): backend tracing, TraceQL và tích hợp Grafana.
-9. [Grafana Tempo – Object Storage](https://grafana.com/docs/tempo/latest/reference-tempo-architecture/object-storage/): S3, GCS, Azure và local storage.
-10. [Grafana Tempo – Set up for Tracing](https://grafana.com/docs/tempo/latest/set-up-for-tracing/): instrumentation, Collector/pipeline và backend.
-11. [OpenZipkin – Architecture](https://zipkin.io/pages/architecture.html): collector, storage, query service và UI.
+1. [Spring Modulith – Production-ready Features, Observing Application Modules](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, module entry spans, and observability.
+2. [Spring Boot 4 – Tracing](https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html): OpenTelemetry OTLP starter, Zipkin/Brave, exporter endpoints, and sampling.
+3. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): OTLP common configuration, endpoints, and headers.
+4. [OpenTelemetry Collector – Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters, and pipelines.
+5. [Jaeger 2.23 – APIs](https://www.jaegertracing.io/docs/2.23/architecture/apis/): OTLP ingest ports, read APIs, and formats.
+6. [Jaeger 2.23 – Storage Backends](https://www.jaegertracing.io/docs/2.23/storage/): distributed storage and archive storage.
+7. [Jaeger 2.23 – Getting Started](https://www.jaegertracing.io/docs/2.23/getting-started/): all-in-one and local UI.
+8. [Grafana Tempo – Overview](https://grafana.com/docs/tempo/latest/): tracing backend, TraceQL, and Grafana integration.
+9. [Grafana Tempo – Object Storage](https://grafana.com/docs/tempo/latest/reference-tempo-architecture/object-storage/): S3, GCS, Azure, and local storage.
+10. [Grafana Tempo – Set up for Tracing](https://grafana.com/docs/tempo/latest/set-up-for-tracing/): instrumentation, Collector/pipeline, and backend.
+11. [OpenZipkin – Architecture](https://zipkin.io/pages/architecture.html): collector, storage, query service, and UI.

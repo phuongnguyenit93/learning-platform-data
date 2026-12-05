@@ -1,24 +1,24 @@
-# Chi phí serialization
+# Serialization Overhead
 
-Trong hệ thống hướng sự kiện, một event thường đi qua nhiều ranh giới: từ object Java trong module phát, sang dữ liệu được lưu trong publication registry hoặc outbox, rồi thành message gửi tới broker và cuối cùng được deserialize ở consumer. Mỗi lần chuyển đổi này tiêu tốn CPU, cấp phát bộ nhớ và có thể làm tăng độ trễ. Khi lưu lượng event lớn, payload cồng kềnh hoặc cùng một event bị serialize nhiều lần, chi phí nhỏ trên mỗi message có thể trở thành tải đáng kể.
+In an event-driven system, an event often crosses multiple boundaries: from a Java object in the publishing module, to serialized data stored in a publication registry or outbox, to a message sent to a broker, and finally deserialized in a consumer. Each conversion consumes CPU, allocates memory, and can add latency. When event traffic is high, payloads are bulky, or the same event is serialized multiple times, a small per-message cost can become significant load.
 
-**Serialization** là quá trình chuyển object hoặc cấu trúc dữ liệu thành một biểu diễn có thể lưu trữ hoặc truyền đi, thường là byte array hoặc văn bản. **Deserialization** là chiều ngược lại: đọc biểu diễn đó và khôi phục dữ liệu thành object. Tối ưu serialization trong Spring Modulith cần xem xét toàn bộ đường đi của event, từ thiết kế contract đến persistence, transport và consumer.
+**Serialization** is the process of converting an object or data structure into a storable or transmittable representation, usually a byte array or text. **Deserialization** is the reverse direction: reading that representation and reconstructing the data into an object. Optimizing serialization in Spring Modulith requires examining the entire path of the event, from contract design to persistence, transport, and consumers.
 
-## 1. Serialization xuất hiện ở đâu trong luồng event?
+## 1. Where Does Serialization Occur in the Event Flow?
 
-Một application event có thể được chuyển đổi ở nhiều điểm:
+An application event can be converted at multiple points:
 
-1. Module nghiệp vụ tạo event object và publish qua `ApplicationEventPublisher`.
-2. Event Publication Registry có thể serialize event để lưu publication bền vững, tùy persistence implementation và serializer được cấu hình.
-3. Externalization adapter chuyển event thành payload của message.
-4. Transport serializer mã hóa key/value hoặc body thành bytes để gửi qua Kafka, RabbitMQ hay hệ thống khác.
-5. Consumer giải mã bytes thành DTO rồi map sang model xử lý.
-6. Consumer có thể tiếp tục serialize dữ liệu vào inbox, event store, audit store hoặc read model.
+1. The business module creates the event object and publishes it via `ApplicationEventPublisher`.
+2. The Event Publication Registry may serialize the event for durable publication storage, depending on the persistence implementation and configured serializer.
+3. The externalization adapter transforms the event into a message payload.
+4. The transport serializer encodes the key/value or body into bytes for sending over Kafka, RabbitMQ, or another system.
+5. The consumer decodes bytes into a DTO and maps it to a processing model.
+6. The consumer may further serialize data into an inbox, event store, audit store, or read model.
 
 ```mermaid
 flowchart LR
     A[Java event object] --> B[Event Publication Registry]
-    B -->|Persistence serialization nếu được dùng| C[Stored publication]
+    B -->|Persistence serialization if used| C[Stored publication]
     C --> D[Externalization adapter]
     D --> E[Transport serialization]
     E --> F[Broker bytes]
@@ -27,28 +27,28 @@ flowchart LR
     H --> I[Business processing]
 ```
 
-Các bước trên là những ranh giới có thể xuất hiện trong một kiến trúc; không phải mọi ứng dụng đều thực hiện tất cả hoặc dùng cùng một serializer. Ví dụ, listener nội bộ có thể nhận object trong JVM mà không qua JSON. Một adapter broker có thể serialize trực tiếp DTO, trong khi persistence registry dùng serializer khác để lưu publication. Cần đo đúng đường đi thực tế trước khi tối ưu.
+These steps represent boundaries that may exist in an architecture; not every application performs all of them or uses the same serializer. For example, an internal listener may receive the object in the JVM without going through JSON. A broker adapter may serialize a DTO directly, while the persistence registry uses a different serializer to store publications. Measure the actual path before optimizing.
 
-## 2. Những thành phần tạo nên chi phí
+## 2. Components That Contribute to Cost
 
-Chi phí serialization không chỉ là thời gian gọi `writeValueAsBytes()`. Tổng chi phí thường gồm:
+Serialization overhead is not merely the time spent calling `writeValueAsBytes()`. Total cost typically includes:
 
-| Thành phần | Tác động |
+| Component | Impact |
 |---|---|
-| CPU | Duyệt object graph, introspection, chuyển kiểu, mã hóa và escape dữ liệu |
-| Memory allocation | Tạo buffer, byte array, chuỗi trung gian, token và object tạm |
-| Garbage collection | Object tạm tồn tại ngắn làm tăng áp lực young-generation GC |
-| Payload size | Tăng network transfer, broker storage, replication và retention |
-| Latency | Serialization/deserialization nằm trên critical path của publish hoặc consume |
-| Schema handling | Tra cứu schema, kiểm tra version, tạo descriptor hoặc resolve type metadata |
-| Compression | Tốn CPU để nén/giải nén, đổi lại có thể giảm bytes truyền và lưu |
-| Persistence | Ghi và đọc payload đã serialize làm tăng I/O và dung lượng database |
+| CPU | Traversing object graphs, introspection, type conversion, encoding, and string escaping |
+| Memory allocation | Creating buffers, byte arrays, intermediate strings, tokens, and temporary objects |
+| Garbage collection | Short-lived temporary objects increase young-generation GC pressure |
+| Payload size | Increases network transfer, broker storage, replication, and retention |
+| Latency | Serialization/deserialization sits on the critical path of publishing or consuming |
+| Schema handling | Schema lookup, version checks, descriptor creation, or resolving type metadata |
+| Compression | Costs CPU to compress/decompress in exchange for potentially fewer transmitted and stored bytes |
+| Persistence | Writing and reading serialized payloads increases database I/O and storage size |
 
-Một serializer nhanh nhưng tạo payload lớn có thể làm tổng thời gian end-to-end kém hơn do network và broker. Ngược lại, format nhỏ hơn nhưng tốn CPU giải mã có thể trở thành bottleneck ở consumer. Vì vậy, cần đo CPU, allocation, bytes và latency cùng nhau.
+A fast serializer that produces large payloads can worsen overall end-to-end time due to network and broker overhead. Conversely, a smaller format that is CPU-heavy to decode can bottleneck consumers. Therefore, measure CPU, allocations, bytes, and latency together.
 
-## 3. Ước lượng tác động ở quy mô hệ thống
+## 3. Estimating Impact at System Scale
 
-Giả sử hệ thống phát 8.000 event mỗi giây và payload trung bình là 1,5 KiB. Lượng payload thô đi qua một ranh giới transport xấp xỉ:
+Suppose a system emits 8,000 events per second with an average payload of 1.5 KiB. The raw payload volume crossing a single transport boundary is approximately:
 
 ```text
 8,000 events/s × 1.5 KiB/event = 12,000 KiB/s
@@ -56,21 +56,21 @@ Giả sử hệ thống phát 8.000 event mỗi giây và payload trung bình l�
                                   ≈ 1.01 TiB/day
 ```
 
-Đây mới là payload ở một lượt truyền, chưa tính protocol overhead, headers, replication, bản sao persistence, retry, retention hoặc các consumer khác. Nếu cùng event được lưu vào publication registry rồi serialize lại để gửi broker, tổng bytes được ghi/đọc có thể cao hơn đáng kể.
+This is only the payload for a single transmission pass, before counting protocol overhead, headers, replication, persistence copies, retries, retention, or additional consumers. If the same event is written to the publication registry and then re-serialized to send to a broker, total bytes written and read can be significantly higher.
 
-Một cách ước lượng khác là đo chi phí CPU trung bình mỗi event:
+Another way to estimate is to measure average CPU cost per event:
 
 ```text
 CPU cores consumed ≈ events_per_second × CPU_seconds_per_event
 ```
 
-Ví dụ, 8.000 event/giây với 0,25 ms CPU cho mỗi lần serialize tương đương khoảng 2 CPU cores chỉ cho thao tác đó, chưa tính deserialize và các bước khác. Đây là phép ước lượng tải, không phải benchmark thay cho đo trên ứng dụng thực.
+For example, 8,000 events/second at 0.25 ms of CPU per serialization equals roughly 2 CPU cores just for that operation, excluding deserialization and other steps. This is a load estimation formula, not a benchmark replacement for measuring on the real application.
 
-## 4. Kích thước và cấu trúc event ảnh hưởng trực tiếp
+## 4. Event Size and Structure Directly Affect Cost
 
-Serializer phải duyệt dữ liệu cần chuyển đổi. Một event càng chứa nhiều field, nested object và collection lớn thì thường càng tốn CPU và bộ nhớ.
+A serializer must traverse the data being converted. The more fields, nested objects, and large collections an event contains, the more CPU and memory it generally consumes.
 
-Ví dụ payload quá rộng:
+Example of an overly broad payload:
 
 ```java
 public record OrderPlaced(
@@ -82,9 +82,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-Các entity có thể chứa quan hệ hai chiều, lazy proxy, audit fields, dữ liệu không cần cho consumer và những object phụ thuộc persistence context. Serialize chúng có thể kích hoạt lazy loading, tạo truy vấn N+1, gặp vòng tham chiếu hoặc vô tình đưa dữ liệu nội bộ ra ngoài.
+Entities can contain bidirectional relationships, lazy proxies, audit fields, data unnecessary for consumers, and objects tied to a persistence context. Serializing them can trigger lazy loading, cause N+1 queries, run into reference cycles, or accidentally leak internal data externally.
 
-Hãy tạo event contract nhỏ, bất biến và chỉ chứa thông tin consumer cần:
+Create small, immutable event contracts containing only the information consumers need:
 
 ```java
 public record OrderPlaced(
@@ -102,26 +102,26 @@ public record OrderLineData(
 ) {}
 ```
 
-Thiết kế payload nhỏ giúp giảm thời gian duyệt object, số allocation, bytes truyền và nguy cơ lộ dữ liệu. Nếu consumer cần thêm thông tin ít khi dùng, cân nhắc event riêng, API truy vấn có thẩm quyền hoặc reference tới tài nguyên đã được phân quyền thay vì nhúng toàn bộ object graph.
+Keeping payloads compact reduces object traversal time, allocations, transmitted bytes, and data exposure risk. If consumers occasionally need additional information, consider a dedicated event, an authorized query API, or a properly permissioned resource reference rather than embedding the full object graph.
 
-## 5. Tránh serialize JPA entity và object runtime
+## 5. Avoid Serializing JPA Entities and Runtime Objects
 
-JPA entity được thiết kế cho persistence lifecycle, không phải message contract. Các vấn đề thường gặp khi serialize entity:
+JPA entities are designed for the persistence lifecycle, not as message contracts. Common issues when serializing entities:
 
-- Lazy relationship có thể kích hoạt truy vấn database ngoài dự kiến.
-- Quan hệ hai chiều có thể tạo vòng tham chiếu.
-- Hibernate proxy và collection wrapper phụ thuộc implementation.
-- Thay đổi schema/domain có thể phá payload cũ.
-- Field nội bộ hoặc dữ liệu nhạy cảm có thể bị phát ra ngoài.
-- Object có thể phụ thuộc session hoặc persistence context đã đóng.
+- Lazy relationships can trigger unexpected database queries.
+- Bidirectional relationships can cause reference cycles.
+- Hibernate proxies and collection wrappers are implementation-dependent.
+- Schema/domain changes can break older payloads.
+- Internal fields or sensitive data may be emitted externally.
+- Objects may depend on a closed session or persistence context.
 
-Không đưa `EntityManager`, repository, stream, file handle, HTTP request, security context hoặc connection vào event. Hãy map sang DTO tại boundary nghiệp vụ khi dữ liệu cần thiết còn sẵn sàng. Mapping này cũng là nơi xác định rõ snapshot semantics: event mô tả dữ liệu tại thời điểm nghiệp vụ xảy ra, không phải object sống sẽ thay đổi sau đó.
+Do not place `EntityManager`, repositories, streams, file handles, HTTP requests, security contexts, or connections inside events. Map to DTOs at the business boundary while the required data is still available. This mapping is also where snapshot semantics are clearly defined: an event describes data at the moment the business action occurred, not a live object that mutates afterward.
 
-## 6. JSON: dễ quan sát nhưng có overhead
+## 6. JSON: Easy to Observe, but Has Overhead
 
-JSON là lựa chọn phổ biến cho event contract vì dễ đọc, hỗ trợ nhiều ngôn ngữ và thuận tiện khi debug. Tuy nhiên, JSON biểu diễn field name dưới dạng text, có dấu ngoặc, dấu phẩy, escape string và thường có overhead khi biểu diễn số hoặc metadata.
+JSON is a popular choice for event contracts because it is human-readable, supported across languages, and convenient for debugging. However, JSON represents field names as text, includes brackets, commas, and escaped strings, and often incurs overhead when representing numbers or metadata.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -134,25 +134,25 @@ Ví dụ JSON:
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Con người đọc được trong log và công cụ broker.
-- Hỗ trợ rộng ở Java, JavaScript, Python, Go và nhiều nền tảng.
-- Dễ mở rộng contract khi consumer bỏ qua field không biết theo policy.
-- Có hệ sinh thái serializer và schema validation phong phú.
+- Human-readable in logs and broker tools.
+- Broadly supported across Java, JavaScript, Python, Go, and many platforms.
+- Easy to evolve contracts when consumers ignore unknown fields by policy.
+- Rich ecosystem of serializers and schema validation tools.
 
-Chi phí cần cân nhắc:
+Costs to consider:
 
-- Tên field lặp lại trên mỗi message làm tăng payload size.
-- Chuyển object sang token/string và escape text tiêu tốn CPU.
-- Number, date/time và enum cần quy ước biểu diễn rõ.
-- Parse JSON có thể tạo nhiều object tạm và string.
+- Repeated field names on every message increase payload size.
+- Converting objects to tokens/strings and escaping text consumes CPU.
+- Numbers, dates/times, and enums require clear representation conventions.
+- Parsing JSON can allocate many temporary objects and strings.
 
-JSON vẫn có thể là lựa chọn tốt nhất khi khả năng tương tác và khả năng quan sát quan trọng hơn chênh lệch kích thước. Đừng đổi format chỉ vì binary thường nhỏ hơn trên lý thuyết; hãy đo payload thực tế và chi phí vận hành.
+JSON can still be the best choice when interoperability and observability matter more than size differences. Do not switch formats solely because binary is smaller in theory; measure real payloads and operational costs.
 
-## 7. Jackson và cách giảm overhead
+## 7. Jackson and Ways to Reduce Overhead
 
-Trong Java/Spring, Jackson thường được dùng để serialize DTO sang JSON. Tạo một `ObjectMapper` dùng chung, cấu hình nhất quán và tái sử dụng thay vì tạo mapper mới cho mỗi event.
+In Java/Spring, Jackson is commonly used to serialize DTOs to JSON. Create a shared, consistently configured `ObjectMapper` and reuse it instead of constructing a new mapper for every event.
 
 ```java
 @Configuration
@@ -167,162 +167,162 @@ class EventJsonConfiguration {
 }
 ```
 
-Ví dụ trên minh họa mapper riêng cho event contract. Cách đăng ký mapper với Spring Modulith persistence serializer hoặc Spring AMQP/Kafka serializer phải theo extension point của phiên bản đang dùng. Không giả định mọi integration tự động dùng cùng bean `ObjectMapper`.
+The example above illustrates a dedicated mapper for event contracts. How a mapper is registered with the Spring Modulith persistence serializer or Spring AMQP/Kafka serializers must follow the extension points of the version in use. Do not assume all integrations automatically share the same `ObjectMapper` bean.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Tái sử dụng mapper và cấu hình module một lần khi khởi tạo ứng dụng.
-- Dùng DTO/record có cấu trúc ổn định và tránh custom serializer không cần thiết.
-- Tránh serialize entity graph và field không cần thiết.
-- Dùng `ObjectWriter` đã cấu hình sẵn cho kiểu payload cố định nếu phù hợp.
-- Không bật polymorphic default typing rộng chỉ để tiện deserialize.
-- Giới hạn kích thước collection/string và validate payload ở boundary.
-- Kiểm tra `JavaTimeModule`, timezone, decimal và enum theo contract.
+- Reuse the mapper and configure modules once at application startup.
+- Use DTOs/records with stable structures and avoid unnecessary custom serializers.
+- Avoid serializing entity graphs and unneeded fields.
+- Use pre-configured `ObjectWriter` instances for fixed payload types when appropriate.
+- Do not enable broad polymorphic default typing just for deserialization convenience.
+- Bound collection/string sizes and validate payloads at the boundary.
+- Verify `JavaTimeModule`, timezones, decimals, and enums against the contract.
 
-Ví dụ serialize sang byte array:
+Example serializing to a byte array:
 
 ```java
 byte[] payload = eventObjectMapper.writeValueAsBytes(event);
 ```
 
-`writeValueAsBytes` tránh tạo một `String` trung gian rồi gọi `getBytes()` khi transport nhận bytes. Tuy nhiên, serializer vẫn phải cấp phát buffer và byte array kết quả. Với payload lớn, cần đo allocation và xem xét streaming hoặc API ghi trực tiếp vào output stream nếu transport/persistence hỗ trợ.
+`writeValueAsBytes` avoids creating an intermediate `String` and then calling `getBytes()` when the transport accepts bytes. However, the serializer still allocates buffers and the resulting byte array. For large payloads, measure allocations and consider streaming or APIs that write directly to an output stream if supported by the transport/persistence layer.
 
-## 8. Tránh serialize hai lần không cần thiết
+## 8. Avoid Unnecessary Double Serialization
 
-Một pipeline có thể vô tình chuyển đổi nhiều lần:
+A pipeline can accidentally convert data multiple times:
 
 ```text
 Event object
   -> JSON String
   -> UTF-8 byte[]
-  -> JSON String lần nữa ở adapter
-  -> broker serializer tạo byte[] khác
+  -> JSON String again at the adapter
+  -> broker serializer creates another byte[]
 ```
 
-Mỗi bước có thể tạo buffer và copy dữ liệu. Hãy xác định format ở mỗi boundary và tránh chuyển đổi qua lại giữa `String` và `byte[]` nếu không cần.
+Each step can allocate buffers and copy data. Define the format at each boundary and avoid converting back and forth between `String` and `byte[]` unnecessarily.
 
-Trong Spring Modulith, cần phân biệt:
+In Spring Modulith, distinguish between:
 
-- **Publication persistence serialization:** serializer mà Event Publication Registry/persistence implementation dùng để lưu và khôi phục event.
-- **Transport serialization:** serializer của adapter/broker dùng để tạo message bytes.
+- **Publication persistence serialization:** the serializer used by the Event Publication Registry/persistence implementation to store and restore events.
+- **Transport serialization:** the adapter/broker serializer used to produce message bytes.
 
-Hai bước này có thể đều tồn tại vì phục vụ hai mục đích khác nhau. Không nên loại bỏ serialization của registry nếu persistence cần khôi phục event sau restart. Cũng không nên serialize payload thành JSON trong application service rồi để transport adapter serialize JSON string đó thêm lần nữa nếu adapter có thể nhận DTO hoặc byte array trực tiếp.
+Both steps may exist because they serve different purposes. Do not eliminate registry serialization if persistence needs to recover events after a restart. Likewise, do not serialize a payload into JSON inside an application service only for the transport adapter to serialize that JSON string a second time if the adapter can accept a DTO or byte array directly.
 
-Hãy đo số lần serialize thực tế bằng profiling hoặc instrumentation tại serializer, thay vì suy đoán từ số lần gọi `publishEvent()`. Một event được publish một lần không có nghĩa chỉ được serialize một lần trên toàn pipeline.
+Measure actual serialization counts using profiling or instrumentation at the serializer rather than inferring from `publishEvent()` calls. An event published once does not mean it is serialized only once across the pipeline.
 
-## 9. Binary formats: Avro, Protobuf và CBOR
+## 9. Binary Formats: Avro, Protobuf, and CBOR
 
-Khi payload lớn hoặc lưu lượng cao, binary format có thể giảm kích thước và/hoặc tăng tốc encode/decode. Các lựa chọn phổ biến:
+When payloads are large or traffic is high, binary formats can reduce size and/or speed up encoding/decoding. Common options:
 
-| Format | Đặc điểm | Điểm cần cân nhắc |
+| Format | Characteristics | Considerations |
 |---|---|---|
-| JSON | Text, dễ đọc và tương tác | Field name lặp lại, payload thường lớn hơn binary |
-| Avro | Binary, schema-based, hỗ trợ schema evolution | Cần quản lý schema và serializer/decoder tương ứng |
-| Protocol Buffers | Binary, field number, code generation | Cần quản lý `.proto`, generated code và compatibility |
-| CBOR | Biểu diễn kiểu dữ liệu dạng binary, gần mô hình JSON | Mức hỗ trợ schema/tooling phụ thuộc hệ sinh thái |
+| JSON | Text, readable and interoperable | Repeated field names, payloads usually larger than binary |
+| Avro | Binary, schema-based, supports schema evolution | Requires managing schemas and matching serializers/decoders |
+| Protocol Buffers | Binary, field numbers, code generation | Requires managing `.proto`, generated code, and compatibility |
+| CBOR | Binary representation close to the JSON data model | Schema/tooling support depends on the ecosystem |
 
-Avro hoặc Protobuf thường phù hợp khi producer và consumer cần contract chặt, nhiều ngôn ngữ và schema evolution có kiểm soát. JSON thường phù hợp khi khả năng đọc và tích hợp linh hoạt là ưu tiên. CBOR có thể hữu ích khi cần binary representation nhưng muốn giữ mô hình dữ liệu gần JSON.
+Avro or Protobuf often fits when producers and consumers need strict contracts, multiple languages, and controlled schema evolution. JSON often fits when readability and flexible integration are priorities. CBOR can be useful when a binary representation is desired while keeping a JSON-like data model.
 
-Binary không tự động nhanh hơn trong mọi trường hợp. Schema lookup, object allocation, code generation, validation và conversion sang model nội bộ vẫn có chi phí. Hãy so sánh trên payload thực, với cùng dữ liệu và cùng yêu cầu tương thích.
+Binary is not automatically faster in every case. Schema lookups, object allocations, code generation, validation, and conversion to internal models still have costs. Compare on real payloads with identical data and identical compatibility requirements.
 
-## 10. Schema evolution và chi phí tương thích
+## 10. Schema Evolution and Compatibility Costs
 
-Một event có thể tồn tại lâu trong publication registry, outbox, broker hoặc DLQ. Consumer mới có thể phải đọc payload được tạo bởi phiên bản producer cũ. Vì vậy, schema evolution là một phần của chi phí serialization.
+An event can live for a long time in the publication registry, outbox, broker, or DLQ. Newer consumers may have to read payloads created by older producer versions. Therefore, schema evolution is part of serialization cost.
 
-Các thay đổi thường dễ tương thích hơn:
+Changes that are generally easier to keep compatible:
 
-- Thêm field optional có default rõ ràng.
-- Giữ nguyên ý nghĩa và kiểu của field đã phát hành.
-- Duy trì event type và schema version ổn định.
-- Chấp nhận field không biết khi contract cho phép.
-- Giữ reader cũ trong khoảng thời gian còn message tồn đọng hoặc replay.
+- Adding optional fields with clear defaults.
+- Keeping the meaning and type of already published fields unchanged.
+- Maintaining stable event types and schema versions.
+- Tolerating unknown fields when permitted by the contract.
+- Keeping older readers while backlog messages or replays still exist.
 
-Các thay đổi rủi ro cao:
+High-risk changes:
 
-- Đổi kiểu field, ví dụ `long` thành object lồng nhau.
-- Đổi ý nghĩa của field mà không đổi version.
-- Xóa enum value vẫn còn trong message cũ.
-- Đổi tên hoặc package class khi serializer lưu type metadata gắn với class.
-- Thay serializer mà không có reader tương thích payload cũ.
+- Changing field types, such as turning a `long` into a nested object.
+- Changing the meaning of a field without changing the version.
+- Removing an enum value that still exists in older messages.
+- Renaming classes or packages when the serializer embeds class-bound type metadata.
+- Switching serializers without readers compatible with older payloads.
 
-Schema Registry có thể quản lý version và compatibility policy cho Avro/Protobuf/JSON Schema tùy hệ sinh thái. Nếu dùng registry, cần tính thêm chi phí schema lookup/cache và vận hành dịch vụ. Cache schema có thể giảm round trip nhưng phải xử lý cache miss, schema mới và lỗi registry.
+A Schema Registry can manage versions and compatibility policies for Avro/Protobuf/JSON Schema depending on the ecosystem. When using a registry, factor in schema lookup/cache overhead and operating the service. Schema caching reduces round trips, but must handle cache misses, new schemas, and registry failures.
 
-## 11. Serialization trong Event Publication Registry
+## 11. Serialization in the Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới listener. Khi dùng persistence implementation lưu event bền vững, hệ thống cần một cơ chế serialize để ghi và deserialize khi khôi phục publication. Spring Modulith có abstraction `EventSerializer`; implementation và cách cấu hình cụ thể phụ thuộc phiên bản cùng module persistence.
+The Spring Modulith Event Publication Registry tracks application event publications to listeners. When using a persistence implementation that stores events durably, the system needs a serialization mechanism to write and deserialize when recovering publications. Spring Modulith provides the `EventSerializer` abstraction; the exact implementation and configuration depend on the version and persistence module.
 
-Chi phí ở lớp này có thể gồm:
+Costs at this layer can include:
 
-- Serialize event khi ghi publication.
-- Ghi payload bytes/text vào database.
-- Database index, WAL và replication cho payload.
-- Deserialize event khi đọc lại hoặc phục hồi publication.
-- Tăng storage và backup size nếu payload lớn hoặc retention dài.
+- Serializing the event when writing the publication.
+- Writing payload bytes/text to the database.
+- Database indexes, WAL, and replication for payloads.
+- Deserializing the event when reading back or recovering publications.
+- Increased storage and backup sizes if payloads are large or retention is long.
 
-Để giảm chi phí, hãy giữ event nhỏ, tránh entity graph và chỉ lưu dữ liệu cần để listener xử lý. Nếu một event có payload lớn nhưng consumer chỉ cần ID, cân nhắc event reference và truy vấn có thẩm quyền; tuy nhiên cần bảo đảm dữ liệu được tham chiếu còn tồn tại và có thể truy cập khi retry/replay.
+To lower costs, keep events small, avoid entity graphs, and store only the data listeners need to process. If an event has a large payload while consumers only need an ID, consider a reference event and an authorized query; however, ensure referenced data still exists and remains accessible during retries/replays.
 
-Không tự thay `EventSerializer` bằng một implementation nhanh hơn mà không kiểm tra khả năng đọc publication đã lưu từ phiên bản trước. Thay serializer có thể ảnh hưởng dữ liệu tồn đọng. Cần compatibility test hoặc migration trước khi loại bỏ format cũ.
+Do not swap `EventSerializer` for a faster implementation without verifying the ability to read publications stored by previous versions. Changing serializers can break existing backlog records. Compatibility tests or migrations are needed before retiring an old format.
 
-## 12. Serialization ở transport adapter
+## 12. Serialization at the Transport Adapter
 
-Khi externalize event, adapter chuyển contract nội bộ thành message của broker. Đây là lúc cần quyết định rõ:
+When externalizing events, the adapter converts internal contracts into broker messages. Here, decide clearly:
 
-- Payload là JSON text, bytes hay binary schema format.
-- Key và headers được serialize theo quy ước nào.
-- Event type và schema version nằm trong envelope hay header.
-- Có nén payload ở producer hay broker không.
-- Có cần copy payload sang nhiều destination không.
-- Consumer nào cần field nào.
+- Whether the payload is JSON text, raw bytes, or a binary schema format.
+- How keys and headers are serialized.
+- Whether event type and schema version live in an envelope or headers.
+- Whether payloads are compressed at the producer or broker.
+- Whether payloads must be copied to multiple destinations.
+- Which fields each consumer requires.
 
-Với Kafka, producer serializer chuyển key/value thành bytes; với Spring AMQP, message converter chuyển object thành AMQP message body và headers. Tránh serialize thành JSON bytes rồi bọc bytes đó thành Base64 trong JSON envelope nếu không có yêu cầu tương thích cụ thể; việc này làm payload lớn và thêm encode/decode.
+With Kafka, producer serializers convert keys/values to bytes; with Spring AMQP, message converters turn objects into AMQP message bodies and headers. Avoid serializing into JSON bytes and then wrapping those bytes as Base64 inside a JSON envelope unless there is a specific compatibility requirement; doing so bloats payloads and adds extra encode/decode steps.
 
-Nếu cùng một event được gửi tới nhiều destination với cùng payload, có thể cân nhắc serialize một lần rồi tái sử dụng byte array bất biến trong phạm vi một lần dispatch. Cách này chỉ phù hợp khi adapter, headers và serializer semantics giống nhau; không chia sẻ mutable buffer giữa thread hoặc lần retry. Đo trước khi tối ưu vì copy/retention byte array cũng có chi phí.
+If the same event is sent to multiple destinations with the exact same payload, consider serializing once and reusing an immutable byte array within the scope of that dispatch. This works only when adapters, headers, and serializer semantics match; do not share mutable buffers across threads or retry attempts. Measure before optimizing, because copying/retaining byte arrays also has overhead.
 
-## 13. Compression: giảm bytes, tăng CPU
+## 13. Compression: Fewer Bytes, More CPU
 
-Compression có thể giảm kích thước payload và network/storage cost, đặc biệt với JSON có nhiều tên field lặp lại hoặc text dài. Tuy nhiên, nén và giải nén tốn CPU, tạo buffer và có thể tăng latency cho message nhỏ.
+Compression can shrink payload sizes and reduce network/storage costs, especially for JSON with repeated field names or long text. However, compression and decompression consume CPU, allocate buffers, and can increase latency for small messages.
 
-| Điều kiện | Tác động có thể gặp |
+| Condition | Likely Impact |
 |---|---|
-| Payload lớn, nhiều text lặp | Compression thường giảm bytes đáng kể |
-| Payload nhỏ | Header/algorithm overhead có thể làm lợi ích thấp |
-| Payload đã nén hoặc mã hóa | Khó nén thêm |
-| CPU producer/consumer đang bão hòa | Compression có thể làm tăng latency |
-| Network hoặc broker storage là bottleneck | Compression có thể cải thiện throughput tổng thể |
+| Large payload with repetitive text | Compression usually reduces bytes significantly |
+| Small payload | Header/algorithm overhead can make gains minimal |
+| Already compressed or encrypted payload | Hard to compress further |
+| Saturated producer/consumer CPU | Compression can increase latency |
+| Network or broker storage bottleneck | Compression can improve overall throughput |
 
-Kafka producer hỗ trợ compression codec như gzip, snappy, lz4 hoặc zstd tùy client/broker version và cấu hình. Compression có thể được áp dụng ở batch level, do đó hiệu quả phụ thuộc batch size và cách producer gom record. Với AMQP, compression có thể được thực hiện ở application hoặc một lớp hỗ trợ; consumer cần biết cách giải nén và content encoding.
+Kafka producers support compression codecs such as gzip, snappy, lz4, or zstd depending on client/broker versions and configuration. Compression can be applied at the batch level, so effectiveness depends on batch size and how the producer groups records. With AMQP, compression may be handled in the application or a supporting layer; consumers must know how to decompress and inspect content encoding.
 
-Không nén payload hai lần ở application và broker nếu không có lý do. Chọn một điểm chịu trách nhiệm compression, ghi rõ content encoding và kiểm tra mọi consumer. Đo CPU, bytes, p95/p99 latency và throughput trước/sau.
+Do not compress payloads twice at both the application and broker without a clear reason. Choose one point responsible for compression, specify the content encoding clearly, and verify all consumers. Measure CPU, bytes, p95/p99 latency, and throughput before and after.
 
-## 14. Batching và buffer
+## 14. Batching and Buffers
 
-Với broker hỗ trợ batch, gom nhiều record có thể giảm overhead network và tăng hiệu quả compression. Nhưng batch lớn có thể làm tăng thời gian chờ, memory usage và độ trễ của record đầu tiên.
+For brokers that support batching, grouping multiple records can cut network overhead and improve compression efficiency. However, large batches can increase wait times, memory usage, and latency for the first record.
 
-Các tham số cần cân nhắc ở Kafka producer gồm batch size, linger time, buffer memory và compression type. Tên property và default phụ thuộc phiên bản Kafka client. Tăng batch size không luôn cải thiện hiệu năng nếu lưu lượng thấp hoặc payload quá lớn.
+Parameters to consider on Kafka producers include batch size, linger time, buffer memory, and compression type. Property names and defaults depend on the Kafka client version. Increasing batch size does not always improve performance when traffic is low or payloads are already very large.
 
-Ở application layer, tránh tạo một collection khổng lồ rồi serialize thành một message duy nhất nếu consumer có thể xử lý từng event độc lập. Batch event thay đổi semantics: một message lỗi có thể ảnh hưởng cả batch, kích thước message tăng và retry có thể phát lại toàn bộ batch. Hãy chọn batch theo contract nghiệp vụ, giới hạn kích thước và khả năng retry.
+At the application layer, avoid building a huge collection and serializing it into a single message if consumers can process events independently. Batching events changes semantics: one failing message can affect the whole batch, message size grows, and retries may replay the entire batch. Choose batching according to business contracts, size limits, and retry behavior.
 
-## 15. Allocation và garbage collection
+## 15. Allocations and Garbage Collection
 
-Serialization thường tạo nhiều object sống ngắn: encoder context, token, buffer, string và byte array. Với throughput cao, tổng allocation rate có thể làm tăng GC frequency dù mỗi event chỉ dùng vài kilobyte.
+Serialization typically creates many short-lived objects: encoder contexts, tokens, buffers, strings, and byte arrays. At high throughput, total allocation rate can increase GC frequency even if each event uses only a few kilobytes.
 
-Các cách giảm allocation:
+Ways to reduce allocations:
 
-- Tái sử dụng mapper, serializer và schema descriptor an toàn theo thread-safety contract.
-- Tránh tạo mapper/serializer mới trong mỗi lần xử lý.
-- Tránh `object -> String -> byte[]` nếu có thể ghi trực tiếp bytes.
-- Hạn chế nested DTO và collection dư thừa.
-- Không copy byte array nhiều lần giữa adapter và producer.
-- Dùng buffer pooling chỉ khi thư viện hỗ trợ an toàn và profiling chứng minh có lợi.
-- Giới hạn payload lớn và streaming khi phù hợp.
+- Reuse mappers, serializers, and schema descriptors safely per their thread-safety contracts.
+- Avoid creating new mappers/serializers on every invocation.
+- Avoid `object -> String -> byte[]` if bytes can be written directly.
+- Limit deeply nested DTOs and redundant collections.
+- Do not copy byte arrays multiple times between the adapter and producer.
+- Use buffer pooling only when safely supported by the library and proven beneficial by profiling.
+- Cap large payloads and stream when appropriate.
 
-Không tự viết serializer tối ưu thấp tầng hoặc dùng buffer pool toàn cục chỉ dựa trên suy đoán. Quản lý buffer thủ công có thể gây memory leak, data race hoặc giữ bộ nhớ lâu hơn. Hãy dùng JFR/profiler để xác định allocation hotspot trước.
+Do not hand-roll low-level optimized serializers or use global buffer pools based on guesswork. Manual buffer management can introduce memory leaks, data races, or prolonged memory retention. Use JFR/profilers to pinpoint allocation hotspots first.
 
-## 16. Streaming cho payload lớn
+## 16. Streaming for Large Payloads
 
-Với payload lớn, serialize toàn bộ object vào một byte array có thể tạo peak memory cao. Streaming ghi dần vào `OutputStream` có thể giảm nhu cầu giữ buffer trung gian, nhưng chỉ hữu ích khi persistence hoặc transport hỗ trợ streaming end-to-end.
+For large payloads, serializing an entire object into a single byte array can create high peak memory usage. Streaming incrementally into an `OutputStream` reduces intermediate buffering, though it is only helpful when persistence or transport supports streaming end-to-end.
 
-Ví dụ với Jackson:
+Example with Jackson:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -330,11 +330,11 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ```
 
-Ví dụ này ghi JSON ra file; nó không tự động chứng minh broker adapter có thể stream cùng cách. Nếu transport API yêu cầu `byte[]`, ứng dụng vẫn phải giữ payload hoàn chỉnh trước khi gửi. Với payload rất lớn, thường nên lưu object ở object storage và phát event chứa reference, checksum, content type và quyền truy cập có thời hạn.
+This example writes JSON to a file; it does not automatically imply a broker adapter can stream the same way. If a transport API requires `byte[]`, the application still must materialize the complete payload before sending. For very large payloads, it is usually better to store the object in object storage and emit an event carrying a reference, checksum, content type, and time-bounded access rights.
 
-## 17. Cân nhắc event reference thay vì payload lớn
+## 17. Consider Event References Instead of Large Payloads
 
-Nếu event chứa file, ảnh, báo cáo hoặc snapshot lớn, hãy cân nhắc lưu dữ liệu ở object storage và phát một event nhỏ:
+If an event carries files, images, reports, or large snapshots, consider storing the data in object storage and publishing a small event:
 
 ```java
 public record ReportGenerated(
@@ -348,35 +348,35 @@ public record ReportGenerated(
 ) {}
 ```
 
-Consumer tải object khi cần và được cấp quyền truy cập theo policy. Cách này giảm bytes của event và broker storage nhưng tạo dependency tới object storage, yêu cầu quản lý lifecycle, retention và quyền truy cập. Object phải tồn tại đủ lâu cho retry/replay; không dùng URL công khai hoặc credential dài hạn trong event.
+Consumers download the object when needed and are granted access per policy. This shrinks event bytes and broker storage, though it introduces a dependency on object storage and requires lifecycle, retention, and access management. Objects must remain available long enough for retries/replays; avoid placing public URLs or long-lived credentials inside events.
 
-## 18. Đo serialization đúng cách
+## 18. Measuring Serialization Properly
 
-Không tối ưu dựa trên cảm giác hoặc một lần chạy benchmark. Cần đo trên payload đại diện cho production:
+Do not optimize based on intuition or a single benchmark run. Measure across payloads representative of production:
 
-- Payload nhỏ, trung bình và p95/p99.
-- Event có collection lớn và nested object.
-- String Unicode, decimal, timestamp và enum.
-- Schema version cũ cần compatibility mapping.
-- Trường hợp có compression và không compression.
-- Cold start/schema lookup và steady state/cache hit.
+- Small, median, and p95/p99 payloads.
+- Events with large collections and nested objects.
+- Unicode strings, decimals, timestamps, and enums.
+- Older schema versions requiring compatibility mapping.
+- Cases with compression enabled and disabled.
+- Cold start/schema lookup versus steady state/cache hits.
 
-Các chỉ số cần thu thập:
+Metrics to collect:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Encode time | Thời gian serialize mỗi event |
-| Decode time | Thời gian deserialize mỗi event |
-| Allocation bytes/op | Lượng bộ nhớ cấp phát mỗi thao tác |
-| Payload bytes | Kích thước message sau serialize và sau compression |
-| Throughput | Số event/giây trong điều kiện tải xác định |
-| p50/p95/p99 latency | Phân bố độ trễ, không chỉ trung bình |
-| CPU utilization | Tỷ lệ CPU tiêu thụ bởi serializer/consumer |
-| GC pause/allocation rate | Tác động tới garbage collector |
+| Encode time | Time to serialize each event |
+| Decode time | Time to deserialize each event |
+| Allocation bytes/op | Memory allocated per operation |
+| Payload bytes | Message size after serialization and after compression |
+| Throughput | Events/second under defined load conditions |
+| p50/p95/p99 latency | Latency distribution, not just averages |
+| CPU utilization | Percentage of CPU consumed by serializer/consumer |
+| GC pause/allocation rate | Impact on the garbage collector |
 
-JMH có thể dùng để so sánh serializer ở mức microbenchmark, còn JFR hoặc profiler giúp quan sát allocation và CPU trong ứng dụng thật. Integration/load test cần đo end-to-end vì broker, network, database và concurrency có thể chi phối kết quả.
+JMH can be used to compare serializers at the microbenchmark level, while JFR or profilers observe allocations and CPU inside a real application. Integration/load tests must measure end-to-end because the broker, network, database, and concurrency can dominate results.
 
-Một benchmark JMH minh họa cấu trúc đo:
+An illustrative JMH benchmark showing measurement structure:
 
 ```java
 @State(Scope.Thread)
@@ -400,68 +400,68 @@ public class EventSerializationBenchmark {
 }
 ```
 
-Đây là ví dụ minh họa cho cách tách setup khỏi phần đo. Cần khai báo JMH dependency, fork, warmup, measurement iterations và benchmark các format trên cùng dữ liệu. Không chạy benchmark trong bài này; kết quả phải được thu thập trên runtime, CPU và cấu hình gần với môi trường mục tiêu.
+This example illustrates how to separate setup from measurement. Declare JMH dependencies, forks, warmup, and measurement iterations, and benchmark formats on the same data. No benchmark was run in this lesson; results must be collected on a runtime, CPU, and configuration close to the target environment.
 
-## 19. Đo end-to-end trong Spring Modulith
+## 19. End-to-End Measurement in Spring Modulith
 
-Microbenchmark serializer không cho biết toàn bộ chi phí event pipeline. Cần đo từng đoạn:
+Serializer microbenchmarks do not reveal the full cost of the event pipeline. Measure each segment:
 
-1. Thời gian từ `publishEvent()` tới khi publication được ghi nhận.
-2. Thời gian persistence serialize và ghi payload nếu registry lưu event.
-3. Thời gian dispatch tới listener hoặc externalization adapter.
-4. Thời gian transport serialization và publish.
-5. Thời gian broker xác nhận hoặc message được giao.
-6. Thời gian consumer deserialize và xử lý.
-7. Thời gian từ `occurredAt` tới khi consumer hoàn tất.
+1. Time from `publishEvent()` until the publication is recorded.
+2. Persistence serialization and payload write time if the registry stores events.
+3. Dispatch time to the listener or externalization adapter.
+4. Transport serialization and publish time.
+5. Broker acknowledgement or message delivery time.
+6. Consumer deserialization and processing time.
+7. Time from `occurredAt` until the consumer completes.
 
-Dùng event ID, publication ID và correlation/trace ID để liên kết các span. Không gộp thời gian broker wait với thời gian serialize nếu mục tiêu là tìm bottleneck. Nếu serialization chỉ chiếm 2% end-to-end latency, thay serializer có thể không tạo cải thiện đáng kể.
+Use event ID, publication ID, and correlation/trace ID to link spans. Do not lump broker wait time together with serialization time when hunting bottlenecks. If serialization accounts for only 2% of end-to-end latency, swapping serializers will yield little noticeable improvement.
 
-## 20. Chọn format theo yêu cầu thực tế
+## 20. Choosing a Format Based on Practical Requirements
 
-Một ma trận quyết định đơn giản:
+A simple decision matrix:
 
-| Điều kiện ưu tiên | Hướng lựa chọn |
+| Priority Condition | Selection Direction |
 |---|---|
-| Debug dễ, tích hợp nhiều ngôn ngữ, payload vừa phải | JSON với contract rõ và mapper tái sử dụng |
-| Schema chặt, nhiều consumer, cần compatibility quản lý tập trung | Avro/Protobuf hoặc JSON Schema với schema registry |
-| Payload lớn, network/storage là bottleneck | Đo binary format và compression trên dữ liệu thật |
-| CPU consumer đang bão hòa | So sánh decode CPU và allocation, không chỉ payload size |
-| Publication persistence là bottleneck | Giảm event payload và kiểm tra serializer/DB I/O của registry |
-| Payload chứa object/blob lớn | Lưu blob ngoài broker, event chỉ giữ reference có kiểm soát |
-| Hệ thống ít event, ưu tiên đơn giản | Giữ JSON nếu chi phí chưa đáng kể |
+| Easy debugging, multi-language integration, moderate payloads | JSON with clear contracts and a reused mapper |
+| Strict schemas, many consumers, centrally managed compatibility | Avro/Protobuf or JSON Schema with a schema registry |
+| Large payloads, network/storage bottleneck | Benchmark binary formats and compression on real data |
+| Consumer CPU saturated | Compare decode CPU and allocations, not just payload size |
+| Publication persistence bottleneck | Shrink event payloads and inspect registry serializer/DB I/O |
+| Payloads containing large objects/blobs | Store blobs outside the broker; keep controlled references in events |
+| Low-volume system prioritizing simplicity | Keep JSON if overhead is negligible |
 
-Không chọn Avro hoặc Protobuf chỉ vì chúng là binary, cũng không giữ JSON chỉ vì dễ đọc. Lựa chọn tốt là format đáp ứng contract, khả năng tương thích, vận hành và hiệu năng tổng thể.
+Do not pick Avro or Protobuf just because they are binary, nor keep JSON purely for readability. The right choice is the format that satisfies contract, compatibility, operational, and overall performance needs.
 
-## 21. Những tối ưu dễ gây phản tác dụng
+## 21. Optimizations That Often Backfire
 
-Một số cách giảm chi phí cục bộ có thể làm hệ thống khó vận hành hơn:
+Some local cost-cutting measures can make systems harder to operate:
 
-- **Bỏ schema version:** tiết kiệm vài bytes nhưng làm migration và replay khó kiểm soát.
-- **Serialize entity trực tiếp:** giảm bước mapping nhưng tăng coupling, lazy loading và nguy cơ lộ dữ liệu.
-- **Dùng Java native serialization:** phụ thuộc class Java, khó tương thích đa ngôn ngữ và có rủi ro khi deserialize dữ liệu không tin cậy.
-- **Tắt validation:** giảm CPU nhưng có thể cho payload sai đi sâu vào hệ thống.
-- **Nén mọi message:** giảm bytes nhưng tăng CPU và latency cho payload nhỏ.
-- **Dùng một buffer mutable dùng chung:** giảm allocation nhưng có thể tạo race condition và payload bị thay đổi khi gửi.
-- **Cache byte array vô thời hạn:** giảm encode nhưng giữ bộ nhớ lớn và có nguy cơ gửi dữ liệu cũ.
-- **Gộp nhiều event thành một message không giới hạn:** giảm request count nhưng tăng memory, retry blast radius và latency.
+- **Dropping schema versions:** saves a few bytes but makes migrations and replays hard to control.
+- **Serializing entities directly:** skips mapping steps but increases coupling, lazy loading, and data leak risk.
+- **Using Java native serialization:** ties payloads to Java classes, hinders cross-language compatibility, and poses risks when deserializing untrusted data.
+- **Disabling validation:** saves CPU but allows malformed payloads deep into the system.
+- **Compressing every message:** saves bytes but increases CPU and latency for small payloads.
+- **Using a shared mutable buffer:** cuts allocations but risks race conditions and mutating payloads mid-send.
+- **Caching byte arrays indefinitely:** avoids re-encoding but retains large memory and risks sending stale data.
+- **Merging unbounded events into one message:** reduces request counts but increases memory, retry blast radius, and latency.
 
-Tối ưu cần bảo toàn semantics, schema compatibility, bảo mật và khả năng phục hồi. Một payload nhỏ hơn nhưng không thể replay hoặc không còn tương thích có thể làm tăng chi phí vận hành nhiều hơn phần CPU tiết kiệm được.
+Optimizations must preserve semantics, schema compatibility, security, and recoverability. A smaller payload that cannot be replayed or breaks compatibility can raise operational costs far beyond the CPU saved.
 
-## 22. Checklist tối ưu serialization
+## 22. Serialization Optimization Checklist
 
-- [ ] Đã xác định mọi ranh giới serialize/deserialize trong pipeline.
-- [ ] Event contract nhỏ, bất biến và không chứa entity graph hoặc object runtime.
-- [ ] Đã đo encode/decode CPU, allocation, payload bytes và latency.
-- [ ] Mapper/serializer/schema descriptor được tái sử dụng an toàn.
-- [ ] Không chuyển đổi `object -> String -> byte[]` nhiều lần không cần thiết.
-- [ ] Phân biệt persistence serialization của Event Publication Registry với transport serialization.
-- [ ] Có schema version và compatibility policy cho event còn tồn tại lâu.
-- [ ] JSON/binary format được chọn dựa trên benchmark và yêu cầu tích hợp.
-- [ ] Compression được đo cả CPU, bytes và p95/p99 latency.
-- [ ] Batch size và buffer được điều chỉnh theo throughput/latency mục tiêu.
-- [ ] Payload lớn được stream hoặc thay bằng object reference khi phù hợp.
-- [ ] Không tắt validation hoặc nới lỏng deserialization security để đổi lấy tốc độ.
-- [ ] Có test đọc payload cũ và kiểm tra replay sau khi đổi serializer.
-- [ ] Có metric/profiling để phát hiện regression sau deploy.
+- [ ] Identified all serialize/deserialize boundaries in the pipeline.
+- [ ] Event contracts are small, immutable, and free of entity graphs or runtime objects.
+- [ ] Measured encode/decode CPU, allocations, payload bytes, and latency.
+- [ ] Mappers/serializers/schema descriptors are safely reused.
+- [ ] Eliminated unnecessary `object -> String -> byte[]` round-trip conversions.
+- [ ] Separated Event Publication Registry persistence serialization from transport serialization.
+- [ ] Schema versioning and compatibility policies exist for long-lived events.
+- [ ] JSON/binary format chosen based on benchmarks and integration needs.
+- [ ] Compression evaluated for CPU, bytes, and p95/p99 latency together.
+- [ ] Batch sizes and buffers tuned to throughput/latency targets.
+- [ ] Large payloads streamed or replaced with object references where appropriate.
+- [ ] Validation and deserialization security are not weakened for speed.
+- [ ] Tests verify reading older payloads and replays after serializer changes.
+- [ ] Metrics/profiling are in place to catch regressions after deployment.
 
-Chi phí serialization phụ thuộc vào cấu trúc event, format, số lần chuyển đổi, payload size và nơi dữ liệu được lưu hoặc truyền. Trong Spring Modulith, cần xem riêng serialization phục vụ Event Publication Registry và serialization của transport adapter. Bắt đầu bằng event contract nhỏ, DTO ổn định và serializer được tái sử dụng; sau đó đo CPU, allocation, bytes và latency trước khi đổi sang binary format, compression hoặc buffer optimization. Cách tiếp cận này giúp giảm tải mà vẫn giữ khả năng tương thích, phục hồi publication và bảo vệ ranh giới module.
+Serialization cost depends on event structure, format, number of conversions, payload size, and where data is stored or transmitted. In Spring Modulith, consider Event Publication Registry serialization separately from transport adapter serialization. Start with compact event contracts, stable DTOs, and reused serializers; then measure CPU, allocations, bytes, and latency before introducing binary formats, compression, or buffer optimizations. This approach reduces overhead while preserving compatibility, publication recovery, and module boundaries.

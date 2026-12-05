@@ -1,70 +1,70 @@
-# Tái sử dụng client và quản lý connection pool
+# Reusing Clients and Managing Connection Pools
 
-Trong Spring AI tool calling, một câu hỏi của người dùng có thể tạo nhiều lượt gọi mô hình. Mô hình có thể yêu cầu tra cứu đơn hàng, thanh toán và vận chuyển; ứng dụng thực thi các `ToolCallback`, truy cập nhiều dịch vụ HTTP rồi gửi các kết quả trở lại mô hình. Nếu mỗi lần xử lý đều tạo client và pool mới, hoặc nhiều request cạnh tranh một pool không được giới hạn phù hợp, ứng dụng có thể chậm, tốn socket, tăng lỗi timeout dù phần sinh câu trả lời của mô hình vẫn bình thường.
+In Spring AI tool calling, a single user question can generate multiple model rounds. The model might request lookups for orders, payments, and shipping; the application executes the `ToolCallback` instances, calls several HTTP services, and sends the results back to the model. If a new client and pool are created for every request, or if concurrent requests contend over an improperly bounded pool, the application can slow down, exhaust sockets, and suffer timeouts even while model generation itself works fine.
 
-Trong module **SPRING_AI_TOOL_CALLING**, Spring AI hỗ trợ `ChatClient`, `@Tool`, `ToolCallback`, input schema và `ToolContext`. Tuy nhiên, **ứng dụng** chịu trách nhiệm thực thi công cụ, bảo vệ quyền trên dịch vụ ngoài, kiểm soát retry và tối ưu tài nguyên. Tái sử dụng client không chỉ giảm chi phí tạo đối tượng; nó còn giúp cấu hình thống nhất tracing, timeout, TLS, proxy và connection pooling.
+In the **SPRING_AI_TOOL_CALLING** module, Spring AI handles `ChatClient`, `@Tool`, `ToolCallback`, input schemas, and `ToolContext`. However, the **application** is responsible for executing tools, enforcing permissions on external services, controlling retries, and optimizing resources. Reusing clients does more than reduce object allocation overhead; it also unifies tracing, timeouts, TLS, proxies, and connection pooling configuration.
 
-Bài học sử dụng Spring AI **2.1.0** và các HTTP client của Spring/SDK làm bối cảnh. Ta phân biệt `ChatClient` với `ChatModel` và HTTP transport; dùng đúng bean lifecycle; cấu hình pool cho outbound tool calls; xác định timeout và concurrency budget; sau đó đo và kiểm thử dưới tải.
+This lesson uses Spring AI **2.1.0** and Spring/SDK HTTP clients as context. We distinguish `ChatClient` from `ChatModel` and HTTP transports; apply proper bean lifecycles; configure pools for outbound tool calls; define timeouts and concurrency budgets; and measure and test under load.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know:
 
-- Tại sao `ChatClient` và HTTP connection pool là **hai lớp khác nhau**.
-- Cách tái sử dụng `ChatClient`, `RestClient`, `WebClient` và bean công cụ.
-- Cách tránh lẫn dữ liệu người dùng khi nhiều request dùng chung client.
-- Cách đặt `maxConnections`, giới hạn pending, idle/lifetime và timeout ở Reactor Netty.
-- Cách xác minh transport của nhà cung cấp mô hình trước khi chỉnh pool.
-- Cách xử lý streaming, cancellation, backpressure và retry để không giữ kết nối quá lâu.
-- Cách đo hiệu năng và kiểm thử reuse, pool saturation, shutdown và lỗi kết nối.
+- Why `ChatClient` and the HTTP connection pool are **two different layers**.
+- How to reuse `ChatClient`, `RestClient`, `WebClient`, and tool beans.
+- How to avoid mixing user data when multiple requests share clients.
+- How to set `maxConnections`, pending limits, idle/lifetime, and timeouts in Reactor Netty.
+- How to verify the model provider's transport before tuning pools.
+- How to handle streaming, cancellation, backpressure, and retries without holding connections too long.
+- How to measure performance and test reuse, pool saturation, shutdown, and connection errors.
 
-## 1. Một request AI có thể tạo nhiều outbound requests
+## 1. One AI Request Can Trigger Multiple Outbound Requests
 
-Giả sử người dùng hỏi: “Đơn ORD-104 đã thanh toán và giao tới đâu?”. Assistant có ba công cụ:
+Suppose a user asks: "Has order ORD-104 been paid for and where is it in shipping?". The assistant has three tools:
 
-1. `orders_get_status` gọi order service.
-2. `payments_get_status` gọi payment service.
-3. `delivery_get_tracking` gọi logistics service.
+1. `orders_get_status` calls the order service.
+2. `payments_get_status` calls the payment service.
+3. `delivery_get_tracking` calls the logistics service.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient
     participant M as Model provider HTTP transport
     participant T as ToolCallingManager
     participant O as Orders HTTP client/pool
     participant P as Payments HTTP client/pool
     participant D as Delivery HTTP client/pool
-    U->>C: Câu hỏi
+    U->>C: Question
     C->>M: Model round 1
-    M-->>C: Ba tool calls
-    C->>T: Thực thi callback
+    M-->>C: Three tool calls
+    C->>T: Execute callbacks
     T->>O: GET order
-    O-->>T: Kết quả
+    O-->>T: Result
     T->>P: GET payment
-    P-->>T: Kết quả
+    P-->>T: Result
     T->>D: GET tracking
-    D-->>T: Kết quả
+    D-->>T: Result
     T-->>C: Tool responses
     C->>M: Model round 2
-    M-->>C: Câu trả lời tổng hợp
+    M-->>C: Synthesized answer
     C-->>U: Final response
 ```
 
-Vì thế **một** `ChatClient.call()` có thể gồm nhiều HTTP requests tới model provider, và **mỗi tool callback** có thể phát thêm HTTP requests tới backend khác. Trong Spring AI 2.x, `DefaultToolCallingManager` duyệt các tool calls của cùng assistant response theo thứ tự; mô hình phát nhiều tool calls không tự biến callback thành concurrent execution. Nếu ứng dụng chủ động fan-out song song, số kết nối cần thiết sẽ khác.
+Therefore, **one** `ChatClient.call()` can involve multiple HTTP requests to the model provider, and **each tool callback** can issue additional HTTP requests to other backends. In Spring AI 2.x, `DefaultToolCallingManager` iterates through tool calls from a single assistant response sequentially; having the model emit multiple tool calls does not automatically turn callback execution into concurrent execution. If the application explicitly fans out in parallel, the required connection count will differ.
 
-## 2. Ba loại client cần phân biệt
+## 2. Three Client Layers to Distinguish
 
-| Lớp | Ví dụ | Điều gì được tái sử dụng? | Ai quản lý kết nối? |
+| Layer | Example | What is reused? | Who manages connections? |
 |---|---|---|---|
-| API ở tầng assistant | `ChatClient` | Prompt defaults, advisors, model reference, tool integration | Không phải connection pool |
-| Model adapter/SDK | `ChatModel` và transport của provider | API/SDK object, HTTP transport, cấu hình model | SDK hoặc HTTP client của provider |
-| Backend gọi bởi tool | `RestClient`, `WebClient`, MCP client | HTTP facade, codec, base URL, filters, connector | Request factory/connector hoặc SDK tương ứng |
+| Assistant-level API | `ChatClient` | Prompt defaults, advisors, model reference, tool integration | Not a connection pool |
+| Model adapter/SDK | `ChatModel` and provider transport | API/SDK object, HTTP transport, model settings | Provider SDK or HTTP client |
+| Backend called by tools | `RestClient`, `WebClient`, MCP client | HTTP facade, codecs, base URL, filters, connector | Request factory/connector or corresponding SDK |
 
-**Không** suy ra pool của model provider là pool mà `WebClient` dùng để gọi order service. Trong Spring AI 2.1.0, OpenAI integration hiện có các thuộc tính timeout/retry và thống kê pool của **OkHttp** ở HTTP transport bên dưới OpenAI SDK. Các provider khác có cách triển khai khác nhau.
+**Do not** assume the model provider's pool is the same pool `WebClient` uses to call the order service. In Spring AI 2.1.0, the OpenAI integration currently exposes timeout/retry properties and **OkHttp** pool metrics on the HTTP transport underlying the OpenAI SDK. Other providers differ in implementation.
 
-Tái sử dụng `ChatClient` tránh cấu hình lặp và tạo những object không cần thiết, nhưng muốn điều chỉnh số TCP connections phải tìm đúng transport và connection manager thực sự thực hiện HTTP request.
+Reusing `ChatClient` avoids repeated configuration and unnecessary object creation, but to tune TCP connection counts you must locate the exact transport and connection manager performing the HTTP requests.
 
-## 3. Vòng đời bean đề xuất
+## 3. Recommended Bean Lifecycle
 
 ```text
 Spring ApplicationContext
@@ -81,7 +81,7 @@ Request A -> new prompt + caller context A
 Request B -> new prompt + caller context B
 ```
 
-Spring AI tự cấu hình `ChatClient.Builder` có scope **prototype**, cho phép inject builder vào service rồi gọi `build()` một lần. Mẫu phổ biến:
+Spring AI auto-configures `ChatClient.Builder` with **prototype** scope, allowing you to inject the builder into a service and call `build()` once. Common pattern:
 
 ```java
 @Service
@@ -94,7 +94,7 @@ public final class OrderAssistantService {
             ChatClient.Builder builder,
             OrderTools tools) {
         this.client = builder
-            .defaultSystem("Bạn hỗ trợ tra cứu trạng thái đơn hàng.")
+            .defaultSystem("You help look up order statuses.")
             .build();
         this.tools = tools;
     }
@@ -110,14 +110,14 @@ public final class OrderAssistantService {
 }
 ```
 
-Đối tượng `ChatClient` được tái sử dụng trong bean service, còn **mỗi lần gọi** tạo prompt riêng và truyền `CallerContext` theo request. Không giữ `question` hoặc `caller` cuối cùng trong field mutable của singleton.
+The `ChatClient` instance is reused inside the service bean, while **each call** creates its own prompt and passes a per-request `CallerContext`. Never store the latest `question` or `caller` in a mutable field on a singleton.
 
-## 4. Không mutate chung một `ChatClient.Builder` theo request
+## 4. Never Mutate a Shared `ChatClient.Builder` Per Request
 
-Builder là đối tượng phục vụ quá trình xây dựng cấu hình, không phải kho state chia sẻ giữa các HTTP requests. Ví dụ nguy hiểm:
+A builder is meant for constructing configuration, not as shared state across HTTP requests. Dangerous example:
 
 ```java
-// Tránh mẫu này: nhiều thread sửa cùng builder.
+// Avoid this pattern: multiple threads mutate the same builder.
 @Service
 public class UnsafeAssistant {
 
@@ -136,16 +136,16 @@ public class UnsafeAssistant {
 }
 ```
 
-Khi hai thread thay `defaultSystem` hoặc `defaultTools` trên cùng builder, cấu hình của hai requests có thể bị lẫn. Cách đúng là:
+When two threads change `defaultSystem` or `defaultTools` on the same builder, configurations from two requests can bleed together. The right approach is:
 
-- Build client một lần cho một workflow có defaults cố định.
-- Dùng `prompt().user(...)`, `prompt().system(...)` và `toolContext(...)` cho dữ liệu riêng từng lần gọi.
-- Nếu cần nhiều workflows, tạo nhiều bean `ChatClient` phù hợp, không thay đổi bean chung lúc runtime.
-- Với Spring Boot `RestClient.Builder` và `WebClient.Builder` cũng là **stateful/prototype**; tạo HTTP client một lần khi khởi tạo bean, hoặc dùng `clone()` cho biến thể cần thiết.
+- Build the client once for a workflow with fixed defaults.
+- Use `prompt().user(...)`, `prompt().system(...)`, and `toolContext(...)` for per-call data.
+- If multiple workflows are needed, create separate `ChatClient` beans rather than mutating a shared bean at runtime.
+- Spring Boot's `RestClient.Builder` and `WebClient.Builder` are also **stateful/prototype**; build HTTP clients once during bean initialization, or call `clone()` for needed variants.
 
-## 5. Nhiều `ChatClient` cùng một model
+## 5. Multiple `ChatClient` Beans Sharing One Model
 
-Spring AI cho phép tạo nhiều `ChatClient` cho một model, ví dụ:
+Spring AI allows creating multiple `ChatClient` beans for a single model, for example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -154,42 +154,42 @@ public class AssistantClientsConfig {
     @Bean("lookupChatClient")
     ChatClient lookupChatClient(ChatClient.Builder builder) {
         return builder
-            .defaultSystem("Chỉ hỗ trợ tra cứu thông tin được phép.")
+            .defaultSystem("Assist only with authorized information lookups.")
             .build();
     }
 
     @Bean("supportChatClient")
     ChatClient supportChatClient(ChatClient.Builder builder) {
         return builder
-            .defaultSystem("Hỗ trợ phân tích và soạn câu trả lời ticket.")
+            .defaultSystem("Assist with analyzing and drafting ticket replies.")
             .build();
     }
 }
 ```
 
-Hai bean có prompt/advisor defaults khác nhưng **có thể vẫn dùng cùng** `ChatModel` và transport của provider. Tách tên bean không đồng nghĩa tách HTTP pool.
+Two beans have different prompt/advisor defaults, yet **may still share the same** `ChatModel` and provider transport. Separating bean names does not mean separating HTTP pools.
 
-Khi dùng nhiều loại `ChatModel`, cần lựa chọn hoặc định nghĩa builder tương ứng. Tạo `ChatClient.builder(chatModel)` trực tiếp có thể bỏ qua những phần autoconfiguration/customization mà Spring Boot vốn áp dụng, chẳng hạn observation hoặc `ChatClientBuilderCustomizer`. Hãy so sánh cấu hình thực tế nếu xây client thủ công.
+When using multiple `ChatModel` types, select or define the matching builder. Calling `ChatClient.builder(chatModel)` directly can bypass Spring Boot autoconfiguration and customizations such as observation or `ChatClientBuilderCustomizer`. Compare actual configuration when building clients manually.
 
-## 6. Chia sẻ cấu hình nhưng không chia sẻ danh tính người dùng
+## 6. Share Configuration, Never User Identity
 
-Tái sử dụng client phải đi cùng cách ly state:
+Client reuse must be paired with state isolation:
 
-| Được tái sử dụng | Phải là dữ liệu riêng theo request |
+| Reused | Must stay per-request |
 |---|---|
-| Config base URL, TLS/proxy, codecs | User/tenant đã xác thực |
-| Model reference, static advisors | Message/prompt/conversation riêng |
-| Stateless `@Tool` beans | `ToolContext` của request hiện tại |
-| HTTP pool và thread-safe transport | Access token/caller headers theo request |
-| MeterRegistry và tracing config | Correlation ID cho một workflow |
+| Base URL config, TLS/proxy, codecs | Authenticated user/tenant |
+| Model reference, static advisors | Per-request messages/prompts/conversation |
+| Stateless `@Tool` beans | Current request's `ToolContext` |
+| HTTP pool and thread-safe transport | Per-request access token/caller headers |
+| `MeterRegistry` and tracing config | Correlation ID for a workflow |
 
-Không đặt access token hoặc `tenantId` của người dùng vào **default mutable headers** trên `RestClient`/`WebClient` dùng chung. Không lưu `lastUser`/`currentOrder` trong singleton callback. Caller identity phải đến từ backend authentication mỗi request, và service phải kiểm tra quyền trên từng tài nguyên trước khi trả dữ liệu.
+Never put a user's access token or `tenantId` in **mutable default headers** on a shared `RestClient`/`WebClient`. Never store `lastUser`/`currentOrder` in a singleton callback. Caller identity must come from backend authentication on every request, and the service must verify permissions on each resource before returning data.
 
-Tương tự, thêm `.tools(...)` trên một request của `ChatClient` là thao tác bổ sung vào tập `.defaultTools(...)`. Đừng khai báo các tool có quyền cao làm default rồi cho rằng các requests chỉ-read không thể thấy chúng.
+Similarly, adding `.tools(...)` on a `ChatClient` request appends to `.defaultTools(...)`. Never declare high-privilege tools as defaults and assume read-only requests cannot see them.
 
-## 7. Tái sử dụng `RestClient` cho tool nghiệp vụ
+## 7. Reusing `RestClient` for Business Tools
 
-Spring Boot auto-configure `RestClient.Builder` prototype, gồm request factory và converters phù hợp. Tạo client trong bean:
+Spring Boot auto-configures a prototype `RestClient.Builder` with the right request factory and converters. Build the client in a bean:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -204,7 +204,7 @@ public class BackendClientsConfig {
 }
 ```
 
-Gọi từ service:
+Call it from a service:
 
 ```java
 @Service
@@ -226,19 +226,19 @@ public final class OrderGateway {
 }
 ```
 
-Spring Boot khuyến nghị inject auto-configured builder để giữ converters, SSL và customizers. Tạo thẳng `RestClient.create()` có thể bỏ qua các cấu hình đó.
+Spring Boot recommends injecting the auto-configured builder to retain converters, SSL, and customizers. Calling `RestClient.create()` directly can skip those configurations.
 
-**Lưu ý:** `RestClient` là một facade, pool phụ thuộc `ClientHttpRequestFactory` và implementation đứng dưới (JDK HttpClient, Apache HttpComponents, Jetty...). Đừng mặc định tất cả `RestClient` đều dùng Reactor Netty hoặc có chung quy tắc pooling.
+**Note:** `RestClient` is a facade; its pooling depends on the underlying `ClientHttpRequestFactory` and HTTP implementation (JDK HttpClient, Apache HttpComponents, Jetty, etc.). Never assume every `RestClient` uses Reactor Netty or follows identical pooling rules.
 
-## 8. `WebClient` và tài nguyên chung của Reactor Netty
+## 8. `WebClient` and Reactor Netty Global Resources
 
-Với tool dùng WebFlux/reactive API, `WebClient` và Reactor Netty là một lựa chọn. Spring Boot cung cấp `WebClient.Builder` prototype; build một client rồi tái sử dụng.
+For tools using WebFlux/reactive APIs, `WebClient` and Reactor Netty are an option. Spring Boot provides a prototype `WebClient.Builder`; build a client once and reuse it.
 
-Theo Spring Framework, `HttpClient.create()` của Reactor Netty sử dụng global resources gồm event loops và connection pool. Đây thường là lựa chọn tốt khi server có cùng vòng đời với application process. Không nhất thiết phải tạo custom pool chỉ vì “cần tái sử dụng client”.
+Per Spring Framework, Reactor Netty's `HttpClient.create()` uses global resources including event loops and a connection pool. This is usually a good choice when the server shares the same lifecycle as the application process. You do not necessarily need a custom pool just because you "need to reuse clients".
 
-Nếu cần **cô lập backend** hoặc đo thấy pending queue/latency bất thường, có thể cấu hình `ConnectionProvider` riêng. Ví dụ tiếp theo chỉ cấu hình **WebClient outbound tới order service**, không chỉnh HTTP transport của model SDK.
+If you need **backend isolation** or observe abnormal pending queues/latency, configure a dedicated `ConnectionProvider`. The next example configures only the **outbound `WebClient` to the order service**, not the model SDK's HTTP transport.
 
-## 9. Một custom `ConnectionProvider` có giới hạn
+## 9. A Bounded Custom `ConnectionProvider`
 
 ```java
 import java.time.Duration;
@@ -283,29 +283,29 @@ public class OrdersWebClientConfig {
 }
 ```
 
-`40` connections, `80` pending, `3s` acquire và `8s` response là **số ví dụ**, không phải cấu hình tối ưu cho mọi ứng dụng. Test trên môi trường tương tự production và tuân thủ giới hạn upstream.
+`40` connections, `80` pending, `3s` acquire, and `8s` response are **example figures**, not optimal settings for every application. Test in a production-like environment and respect upstream limits.
 
-Bean `ConnectionProvider` được ứng dụng sở hữu nên đóng tại shutdown. Không `dispose()` trong mỗi callback vì các request khác vẫn dùng pool đó.
+An application-owned `ConnectionProvider` bean should close at shutdown. Never call `dispose()` inside a callback because other requests are still using that pool.
 
-## 10. Hiểu từng tham số pool
+## 10. Understanding Each Pool Parameter
 
-| Cấu hình | Tác dụng | Sai lầm thường gặp |
+| Setting | Effect | Common mistake |
 |---|---|---|
-| `maxConnections` | Giới hạn số kết nối pool | Tăng rất cao khi upstream chậm |
-| `pendingAcquireMaxCount` | Số request được phép xếp hàng chờ connection | Đặt vô hạn rồi cạn memory |
-| `pendingAcquireTimeout` | Deadline lấy được connection rảnh | Nhầm với TCP connect timeout |
-| `maxIdleTime` | Thời gian kết nối được phép idle | Dài hơn timeout của proxy/upstream |
-| `maxLifeTime` | Tuổi thọ tối đa của kết nối | Không cân nhắc rotation/giới hạn server |
-| `evictInBackground` | Quét/dọn connection đã quá hạn | Bật quá thường gây overhead |
-| `metrics(true)` | Bật Micrometer metrics của pool | Tưởng mọi model SDK đều xuất các metrics này |
+| `maxConnections` | Caps pool connection count | Setting it huge when upstream slows down |
+| `pendingAcquireMaxCount` | Requests allowed to queue waiting for a connection | Leaving it unbounded and exhausting memory |
+| `pendingAcquireTimeout` | Deadline to acquire an idle connection | Confusing it with TCP connect timeout |
+| `maxIdleTime` | Duration a connection may sit idle | Setting longer than proxy/upstream timeouts |
+| `maxLifeTime` | Maximum lifetime of a connection | Ignoring rotation/server limits |
+| `evictInBackground` | Scans/cleans expired connections | Running too frequently and adding overhead |
+| `metrics(true)` | Enables Micrometer metrics for the pool | Assuming every model SDK exports these metrics |
 
-Connection pool thường được phân hoạch theo remote host/port trong provider. Với HTTP/2, một TCP connection có thể mang nhiều HTTP streams, nên **số request đồng thời không nhất thiết bằng số TCP connections**.
+Connection pools are typically partitioned per remote host/port inside the provider. With HTTP/2, one TCP connection can carry multiple HTTP streams, so **concurrent requests do not necessarily equal TCP connections**.
 
-Default pool sizing thay đổi theo thư viện và phiên bản; không sao chép một con số mặc định từ bài viết cũ rồi xem đó là tiêu chuẩn cố định.
+Default pool sizing varies across libraries and versions; do not copy a default figure from an old article and treat it as a fixed standard.
 
-## 11. Phân biệt các timeout
+## 11. Distinguishing Timeouts
 
-Một HTTP request trải qua nhiều pha:
+An HTTP request passes through multiple phases:
 
 ```text
 queue/pool acquire
@@ -318,45 +318,45 @@ queue/pool acquire
     -> release/close connection
 ```
 
-| Timeout | Bảo vệ giai đoạn |
+| Timeout | Protects which phase |
 |---|---|
-| Acquire timeout | Thời gian đợi connection từ pool |
-| Connect timeout | Thời gian thiết lập TCP connection |
-| TLS handshake timeout | Thời gian bắt tay TLS nếu được cấu hình |
-| Response timeout | Thời gian chờ phản hồi ở transport |
-| Overall deadline | Toàn bộ request hoặc workflow gồm nhiều model/tool calls |
-| Streaming idle timeout | Khoảng chờ quá dài giữa các dữ liệu streaming, tùy protocol |
+| Acquire timeout | Time spent waiting for a connection from the pool |
+| Connect timeout | Time spent establishing the TCP connection |
+| TLS handshake timeout | Time spent in the TLS handshake if configured |
+| Response timeout | Time spent waiting for a response at the transport layer |
+| Overall deadline | Entire request or workflow spanning multiple model/tool calls |
+| Streaming idle timeout | Excessively long gaps between streaming chunks, protocol-dependent |
 
-`responseTimeout(8s)` trong ví dụ không đồng nghĩa một `ChatClient.call()` có deadline 8 giây. Một tool loop có thể gồm nhiều vòng model và nhiều callback, cộng thêm thời gian xếp hàng.
+`responseTimeout(8s)` in the example does not mean a `ChatClient.call()` has an 8-second deadline. A tool loop can span multiple model rounds and multiple callbacks, plus queue wait time.
 
-Một chiến lược tốt là đặt **deadline tổng** cho workflow, rồi cung cấp **remaining budget** cho mỗi chặng. Tránh kiểu mỗi tầng cho retry tối đa và timeout lớn khiến toàn request vượt mức người dùng có thể chấp nhận.
+A good strategy is to set an **overall deadline** for the workflow and pass a **remaining budget** to each hop. Avoid letting every layer configure max retries and long timeouts that push total latency beyond what users tolerate.
 
-## 12. Ước lượng pool capacity bằng tải thực tế
+## 12. Estimating Pool Capacity From Real Load
 
-Little's Law cho ước lượng ban đầu:
+Little's Law gives a starting estimate:
 
 ```text
 average in-flight requests ≈ requests/second × average latency (seconds)
 ```
 
-Ví dụ order service nhận 40 requests/giây, mỗi request giữ connection trung bình 0,25 giây. Trung bình có khoảng `40 × 0,25 = 10` yêu cầu in-flight.
+For example, the order service receives 40 requests/second and each request holds a connection for an average of 0.25 seconds. On average there are about `40 × 0.25 = 10` in-flight requests.
 
-`10` **không phải giá trị pool nên đặt ngay**. Cần tính peak/burst, p95/p99 latency, số service hosts, HTTP/2 multiplexing, connection reuse và thời gian backend bị chậm. Tăng headroom có kiểm soát nhưng không dùng pool quá lớn để che upstream overload.
+`10` is **not the pool size to configure directly**. Account for peaks/bursts, p95/p99 latency, number of service hosts, HTTP/2 multiplexing, connection reuse, and slow-backend periods. Add controlled headroom, but never use an oversized pool to mask upstream overload.
 
-Số user online cũng không phải số connection cần có. Một user có thể chỉ đọc UI không giữ outbound connection; một workflow khác lại gọi nhiều service.
+Concurrent online users also do not equal required connections. A user reading the UI holds no outbound connection; another workflow may hit multiple services.
 
-## 13. Pool không thay thế concurrency limit
+## 13. Pools Do Not Replace Concurrency Limits
 
-Một pool `40` connection không tự giới hạn tổng số workflow. Nếu hàng nghìn requests dồn vào, queue vẫn có thể quá dài.
+A pool of `40` connections does not limit total workflow volume. If thousands of requests arrive at once, queues can still grow too long.
 
-Các lớp giới hạn nên phối hợp:
+Limit layers should work together:
 
-1. API rate limit theo caller/tenant.
-2. Giới hạn concurrent ChatClient/model requests.
-3. Pool acquire queue của từng backend.
-4. Quota/rate limit của model provider hoặc API ngoài.
-5. Retry budget và exponential backoff.
-6. Deadline tổng cùng chính sách backpressure.
+1. API rate limits per caller/tenant.
+2. Concurrent `ChatClient`/model request limits.
+3. Per-backend pool acquire queues.
+4. Quotas/rate limits of the model provider or external APIs.
+5. Retry budgets and exponential backoff.
+6. Overall deadlines paired with backpressure policies.
 
 ```mermaid
 flowchart LR
@@ -370,9 +370,9 @@ flowchart LR
     P --> PS[Payment backend]
 ```
 
-Nếu latency upstream tăng, việc nâng `maxConnections` quá mạnh có thể làm backend chậm hơn. Một chính sách từ chối nhanh hoặc trả `429`/`503` có kiểm soát thường tốt hơn queue không giới hạn.
+If upstream latency rises, raising `maxConnections` aggressively can slow the backend down even further. Failing fast or returning controlled `429`/`503` responses is usually better than an unbounded queue.
 
-## 14. Ví dụ giới hạn blocking workflows theo instance
+## 14. Example: Limiting Blocking Workflows Per Instance
 
 ```java
 @Service
@@ -412,85 +412,85 @@ public class BoundedAssistant {
 }
 ```
 
-Đây là ví dụ blocking **trong một JVM**, không giới hạn cả cụm. Nhiều pods cần rate limiter hoặc policy toàn hệ thống. Với `Flux` reactive, đừng acquire/release permit trong `try/finally` bao quanh việc **tạo** publisher lazy: lệnh thực sự chạy khi subscribe. Cần quản lý permit ở subscribe/termination/cancellation và không block event loop.
+This is a blocking **single-JVM** example, not a cluster-wide limit. Multiple pods need a distributed rate limiter or system-wide policy. With reactive `Flux`, never acquire/release a permit in a `try/finally` wrapping the **creation** of a lazy publisher: execution actually runs upon subscription. Manage permits at subscribe/termination/cancellation and never block the event loop.
 
-## 15. Streaming giữ connection lâu hơn
+## 15. Streaming Holds Connections Longer
 
-Với `ChatClient.stream()`, provider có thể trả dữ liệu qua một kết nối kéo dài hàng chục giây hoặc lâu hơn. Hãy theo dõi:
+With `ChatClient.stream()`, the provider may send data over a single connection lasting tens of seconds or longer. Monitor:
 
-- Số stream đang mở và thời lượng.
-- Time to first token (TTFT) và khoảng idle bất thường.
-- Cancellation khi người dùng đóng SSE connection.
-- Backpressure và giới hạn buffer.
-- Số concurrent streams, nếu backend hỗ trợ HTTP/2.
-- Việc hoàn tất/lỗi của stream có thực sự release/close connection không.
+- Open stream count and duration.
+- Time to first token (TTFT) and abnormal idle gaps.
+- Cancellation when a user closes the SSE connection.
+- Backpressure and buffer bounds.
+- Concurrent streams, if the backend supports HTTP/2.
+- Whether stream completion/error actually releases/closes the connection.
 
-Không tính mỗi chunk như một HTTP request. Không tạo pool cho mỗi chunk. Không coi việc client cancel SSE đồng nghĩa một tool có side effect đã rollback: callback ghi dữ liệu cần idempotency và state riêng.
+Do not count each chunk as an HTTP request. Do not create a pool per chunk. Do not treat client SSE cancellation as rolling back a side-effecting tool: write callbacks need idempotency and their own state tracking.
 
-## 16. Pool của model provider không nhất thiết là pool của tool
+## 16. The Model Provider's Pool Is Not Necessarily the Tool's Pool
 
-Spring AI 2.1.0 có nhiều model adapters; transport của chúng tùy vào provider/SDK. Ví dụ tài liệu **OpenAI Chat** hiện hành có các thuộc tính:
+Spring AI 2.1.0 supports many model adapters; their transports depend on the provider/SDK. For instance, the current **OpenAI Chat** documentation includes properties such as:
 
 ```properties
-# Ví dụ cấu hình riêng cho Spring AI OpenAI integration:
+# Example configuration specific to the Spring AI OpenAI integration:
 spring.ai.openai.timeout=60s
 spring.ai.openai.max-retries=3
 spring.ai.openai.connection-pool-metrics-enabled=true
 ```
 
-Theo tài liệu, property cuối cho phép ghi metrics connection pool của **OkHttp client bên dưới OpenAI SDK**. Nó không chỉnh pool Reactor Netty mà `WebClient` dùng để gọi order service.
+According to the docs, the last property enables connection-pool metrics for the **OkHttp client underlying the OpenAI SDK**. It does not tune the Reactor Netty pool that `WebClient` uses to call your order service.
 
-Lưu ý:
+Notes:
 
-- `spring.ai.openai.*` dành cho adapter OpenAI trong phiên bản tài liệu tương ứng, không phải cấu hình chung cho mọi nhà cung cấp.
-- Một số provider có metrics, retry và pool settings riêng.
-- Trước khi tuning hãy xác minh provider/SDK/version đang dùng, transport cụ thể và ai sở hữu vòng đời.
-- Không tạo một `WebClient` mới để “tuning model HTTP” nếu model SDK thực tế không dùng client đó.
-- Không mặc định tất cả outbound HTTP connections đều nằm trong cùng một pool.
+- `spring.ai.openai.*` is specific to the OpenAI adapter in that documentation version, not a universal setting across all providers.
+- Different providers expose their own metrics, retry settings, and pool properties.
+- Before tuning, verify the provider/SDK/version in use, its concrete transport, and who owns its lifecycle.
+- Do not create a new `WebClient` to "tune model HTTP" if the model SDK does not actually use that client.
+- Do not assume all outbound HTTP connections share a single pool.
 
-## 17. Retry có thể làm cạn connection pool nhanh hơn
+## 17. Retries Can Exhaust Connection Pools Faster
 
-Một lỗi timeout có thể bị retry ở nhiều tầng:
+A timeout can be retried across multiple layers:
 
 ```text
 HTTP client attempts
   × Tool adapter attempts
   × Model re-requests
   × Worker or gateway redeliveries
-= Số lượt gọi downstream thực tế có thể tăng mạnh
+= Actual downstream calls can multiply sharply
 ```
 
-Nếu một model request tạo ba tool calls, mỗi backend tự retry vài lần, sau đó model lại yêu cầu một tool do chưa thấy kết quả thì tổng số request lên service có thể lớn hơn nhiều so với số câu hỏi của người dùng.
+If one model request emits three tool calls, each backend retries a few times internally, and then the model re-requests a tool after not seeing a result, total requests to the service can far exceed the user question count.
 
-Chính sách nên có:
+Recommended policy:
 
-1. Một tầng chính chịu trách nhiệm retry theo từng loại lỗi.
-2. Giới hạn tổng attempts, deadline, backoff và jitter.
-3. Tôn trọng `Retry-After` khi upstream trả `429` nếu hợp đồng API hỗ trợ.
-4. Không retry lỗi validation, authorization hoặc business rejection.
-5. Không coi HTTP timeout là bằng chứng tool ghi dữ liệu chưa chạy.
-6. Có idempotency key cho mọi hành động tạo side effect.
+1. Assign one primary layer to own retries per error class.
+2. Cap total attempts, deadlines, backoff, and jitter.
+3. Honor `Retry-After` when upstream returns `429` if the API contract supports it.
+4. Never retry validation, authorization, or business rejection errors.
+5. Never treat an HTTP timeout as proof a mutating tool did not run.
+6. Attach an idempotency key to every side-effecting action.
 
-Khi pool pending tăng, retry ngay có thể làm vấn đề nghiêm trọng hơn. Hãy kiểm tra queue và retry metrics trước khi tăng `maxConnections`.
+When pending pool connections climb, immediate retries make the problem worse. Check queue and retry metrics before increasing `maxConnections`.
 
-## 18. Tái sử dụng client không thay thế idempotency
+## 18. Client Reuse Does Not Replace Idempotency
 
-Ví dụ tool `payments_execute_refund` gọi payment gateway. Shared HTTP client giúp giảm handshake và giữ một số resource ổn định, nhưng không bảo đảm không hoàn tiền hai lần.
+Suppose the tool `payments_execute_refund` calls a payment gateway. A shared HTTP client reduces handshakes and stabilizes resource usage, but does not prevent refunding twice.
 
-Luồng nghiệp vụ cần:
+The business flow requires:
 
-- Proposal/operation ID do server tạo.
-- Caller identity từ `ToolContext` và authorization trên payment hiện tại.
-- Kiểm tra trạng thái/version trước khi thực hiện.
-- Dùng downstream idempotency key ổn định qua retry.
-- Nếu mất response sau timeout, tra cứu operation ID hoặc reconciliation thay vì gửi lệnh mới tùy ý.
-- Lưu receipt và business outcome ở durable ledger.
+- Server-generated proposal/operation ID.
+- Caller identity from `ToolContext` and authorization on the current payment.
+- State/version checks before execution.
+- A stable downstream idempotency key across retries.
+- If the response is lost after a timeout, look up the operation ID or reconcile instead of blindly sending a new command.
+- Persist receipts and business outcomes in a durable ledger.
 
-Không nhét user token hoặc tenant của request A vào default headers của singleton HTTP client. Nếu backend cần token theo user, đặt header **theo request** sau khi xác thực. Với token do service account dùng chung, áp dụng quyền ở service đích và không biến service credential thành quyền vô hạn của model.
+Never put request A's user token or tenant into default headers of a singleton HTTP client. If the backend requires a per-user token, set the header **per request** after authentication. For shared service-account tokens, enforce authorization at the target service and never turn a service credential into unlimited model privilege.
 
-## 19. Pool metrics của Reactor Netty
+## 19. Reactor Netty Pool Metrics
 
-Khi bật `metrics(true)` trên `ConnectionProvider` của Reactor Netty, Micrometer có thể hiển thị các metrics:
+When `metrics(true)` is enabled on Reactor Netty's `ConnectionProvider`, Micrometer can expose metrics such as:
 
 ```text
 reactor.netty.connection.provider.total.connections
@@ -503,51 +503,51 @@ reactor.netty.http.client.connect.time
 reactor.netty.http.client.response.time
 ```
 
-Đây là metrics của **Reactor Netty**; nó không tự động đại diện cho `RestClient` dùng Apache HttpClient hoặc OpenAI SDK dùng OkHttp. Với model provider có SDK transport riêng, dùng metrics của adapter/provider đó nếu có.
+These are **Reactor Netty** metrics; they do not automatically represent `RestClient` backed by Apache HttpClient or the OpenAI SDK backed by OkHttp. For model providers with their own SDK transport, use that adapter/provider's metrics when available.
 
-Spring AI còn có các observation ở tầng logic:
+Spring AI also provides logical observations:
 
-| Observation | Phạm vi |
+| Observation | Scope |
 |---|---|
-| `spring.ai.chat.client` | Một ChatClient call/stream |
-| `gen_ai.client.operation` | Mỗi model call trong vòng lặp |
-| `spring.ai.tool` | Mỗi lần thực thi callback |
+| `spring.ai.chat.client` | One `ChatClient` call/stream |
+| `gen_ai.client.operation` | Each model call in the loop |
+| `spring.ai.tool` | Each callback execution |
 
-Khi điều tra request chậm, kết hợp model/tool spans với pool metrics. Nếu `spring.ai.tool` chậm nhưng backend response time thấp và `pending.connections.time` cao, có thể bottleneck nằm ở **chờ connection** chứ không phải logic của service.
+When investigating slow requests, correlate model/tool spans with pool metrics. If `spring.ai.tool` is slow while backend response time is low and `pending.connections.time` is high, the bottleneck is likely **waiting for a connection** rather than service logic.
 
-## 20. Đọc các triệu chứng pool saturation
+## 20. Reading Pool Saturation Symptoms
 
-| Tín hiệu | Có thể hàm ý | Nên xem thêm |
+| Signal | Possible meaning | Check next |
 |---|---|---|
-| `active.connections` gần `max.connections` | Pool gần capacity | Pending, latency, số stream |
-| `pending.connections` tăng | Nhiều request chờ acquire | Arrival rate, upstream response latency |
-| Pending acquire p95 tăng | Pool contention | Backend duration, timeout, queue limit |
-| `idle.connections` gần 0 | Ít connection nhàn rỗi | Có thể bình thường dưới tải cao |
-| `connect.time` tăng | Kết nối mới chậm | DNS, TCP, TLS, proxy, network |
-| `response.time` tăng, pending thấp | Upstream trả chậm | CPU/DB/provider latency |
-| `total.connections` không giảm | Pool giữ idle connections hoặc nghi leak | Max idle/lifetime, release semantics |
-| Nhiều TCP connections ở `TIME_WAIT` | Connection churn | Client được tạo liên tục, keep-alive, upstream close |
+| `active.connections` near `max.connections` | Pool near capacity | Pending count, latency, stream count |
+| `pending.connections` rising | Requests queuing to acquire | Arrival rate, upstream response latency |
+| Pending acquire p95 rising | Pool contention | Backend duration, timeouts, queue limits |
+| `idle.connections` near 0 | Few idle connections | May be normal under heavy load |
+| `connect.time` rising | New connections are slow | DNS, TCP, TLS, proxy, network |
+| `response.time` rising, pending low | Upstream responding slowly | CPU/DB/provider latency |
+| `total.connections` never drops | Pool keeping idle connections or suspected leak | Max idle/lifetime, release semantics |
+| Many TCP connections in `TIME_WAIT` | Connection churn | Clients recreated repeatedly, keep-alive, upstream closes |
 
-Không kết luận connection leak chỉ từ một số liệu `total.connections`. Pool có thể giữ idle connections để tái sử dụng; streams dài có thể giữ active connections một cách hợp lệ. Cần xem timeline, trạng thái kết nối, traffic, queue và thời điểm shutdown.
+Do not diagnose a connection leak from `total.connections` alone. Pools keep idle connections for reuse, and long streams legitimately hold active connections. Inspect timelines, connection states, traffic, queues, and shutdown behavior.
 
-## 21. Response lifecycle và connection leak
+## 21. Response Lifecycle and Connection Leaks
 
-Thông thường, HTTP connection được trả về pool sau khi body được consume hoặc resource được giải phóng đúng theo API. Những lỗi thường gặp:
+Normally, an HTTP connection returns to the pool once its body is consumed or resources are released per the API contract. Common bugs:
 
-- Dùng low-level HTTP client nhưng quên đóng response body hoặc stream.
-- Tạo response streaming nhưng không subscribe/không xử lý cancellation.
-- Tạo transport/connection provider trong mỗi tool callback.
-- Giữ `ClientResponse` hoặc byte buffers trong cache lâu không cần thiết.
-- Làm blocking I/O trên Reactor event-loop, khiến việc đọc/đóng response bị nghẽn.
-- Dùng pool mới theo từng tenant/request rồi không đóng chúng.
+- Using a low-level HTTP client and forgetting to close the response body or stream.
+- Creating a streaming response without subscribing or handling cancellation.
+- Creating a new transport/connection provider inside every tool callback.
+- Holding `ClientResponse` or byte buffers in caches longer than needed.
+- Performing blocking I/O on a Reactor event loop, stalling response reads/closes.
+- Creating a new pool per tenant/request and never closing it.
 
-Với `RestClient` và `WebClient` API `retrieve()`, framework thường quản lý lifecycle khi body được tiêu thụ đúng hợp đồng. Với raw response, `exchange()` hoặc stream tuỳ biến, cần đọc API release của chính phiên bản đang dùng.
+With `RestClient` and `WebClient` `.retrieve()`, the framework generally manages lifecycle when the body is consumed per contract. With raw responses, `exchange()`, or custom streams, verify release semantics in your exact library version.
 
-Đừng “chữa leak” chỉ bằng `maxConnections=10000`: điều đó có thể kéo dài thời gian trước khi cạn sockets và file descriptors, nhưng không loại bỏ nguyên nhân.
+Never "fix a leak" simply by setting `maxConnections=10000`: that merely delays socket and file-descriptor exhaustion without removing the root cause.
 
-## 22. Quản lý shutdown của connection pool
+## 22. Managing Connection Pool Shutdown
 
-Pool custom nên được Spring sở hữu và đóng khi context dừng:
+Custom pools should be owned by Spring and disposed when the context stops:
 
 ```java
 @Bean(destroyMethod = "dispose")
@@ -559,38 +559,38 @@ ConnectionProvider paymentConnectionPool() {
 }
 ```
 
-Không gọi `dispose()` trong từng request vì các callbacks khác có thể đang dùng chung pool.
+Never call `dispose()` inside individual requests while other callbacks share the pool.
 
-Reactor Netty còn có **global resources** trong `HttpResources`. Không gọi global dispose từ một tool bean nếu các HTTP clients khác trong JVM còn dùng event loops/connections đó. Với ứng dụng có Spring context được start/stop nhiều lần trong một JVM, hãy cân nhắc `ReactorResourceFactory` do Spring quản lý.
+Reactor Netty also maintains **global resources** in `HttpResources`. Do not trigger global disposal from a tool bean if other HTTP clients in the JVM still use those event loops/connections. In applications where Spring contexts start and stop multiple times within one JVM, consider Spring-managed `ReactorResourceFactory`.
 
-Nếu SDK provider hoặc ứng dụng tự tạo `ExecutorService`, dispatcher hay client transport riêng, cần biết thành phần nào chịu trách nhiệm `shutdown`. Một cấu hình auto-managed không nhất thiết giống custom transport tự tạo.
+If a provider SDK or the application creates its own `ExecutorService`, dispatcher, or custom transport, track which component owns `shutdown`. An auto-managed configuration does not behave identically to a hand-built custom transport.
 
-## 23. Một pool dùng chung hay nhiều pool riêng?
+## 23. One Shared Pool or Multiple Dedicated Pools?
 
-| Thiết kế | Ưu điểm | Mặt trái |
+| Design | Pros | Cons |
 |---|---|---|
-| Dùng tài nguyên chung theo framework | Ít thread/object, reuse tốt, đơn giản | Không cô lập tuyệt đối khi downstream bị nghẽn |
-| Pool riêng cho order/payment | Quota độc lập, dễ đo saturation mỗi backend | Phải quản lý lifecycle, tăng cấu hình |
-| Pool riêng cho mỗi request | Gần như không có lợi ích | TCP/TLS churn, tốn socket, khó shutdown |
-| Pool riêng cho từng tenant | Có thể phục vụ isolation đặc biệt | Bùng nổ số pool/metrics/cardinality |
-| Một client có default auth header thay đổi theo user | Trông có vẻ tiện | Có nguy cơ lộ token/caller giữa các requests |
+| Framework-shared resources | Fewer threads/objects, good reuse, simple | No strict isolation when one downstream stalls |
+| Dedicated pool for orders/payments | Independent quotas, easy per-backend saturation tracking | Extra lifecycle management and config |
+| Pool per request | Virtually no benefit | TCP/TLS churn, socket waste, hard shutdown |
+| Pool per tenant | Serves special isolation requirements | Explosion of pools/metrics/cardinality |
+| One client with user-mutable default auth header | Looks convenient | Risks leaking tokens/callers across requests |
 
-Bắt đầu bằng client/transport auto-configured của framework. Tạo pool riêng khi có bằng chứng từ metrics hoặc có yêu cầu cách ly rõ ràng. **Cách ly kết nối** không thay thế **cách ly dữ liệu và authorization** của mỗi request.
+Start with the framework's auto-configured clients/transports. Create dedicated pools when metrics justify it or explicit isolation is required. **Connection isolation** never replaces **per-request data isolation and authorization**.
 
-## 24. Test client reuse và request isolation
+## 24. Testing Client Reuse and Request Isolation
 
-Các test trước tiên phải xác minh tính ổn định của object lifecycle:
+Tests should first verify object lifecycle stability:
 
-| Kịch bản | Assertion |
+| Scenario | Assertion |
 |---|---|
-| 100 requests gọi cùng assistant service | Client được build khi cấu hình, không trong từng request |
-| Hai user khác tenant cùng gọi tool | `ToolContext` và kết quả không lẫn |
-| Hai request có system prompt riêng | Không mutate cùng builder shared |
-| Default tools vs request tools | Không lộ tool nhạy cảm ngoài workflow |
-| HTTP gateway gọi lại nhiều lần | Không tạo `RestClient`/`WebClient` mới trong callback |
-| Một request fail | Client/pool vẫn phục vụ request khác |
+| 100 requests call the same assistant service | Client is built at configuration time, not per request |
+| Two users from different tenants call the tool | `ToolContext` and results never mix |
+| Two requests have distinct system prompts | Shared builder is never mutated |
+| Default tools vs. request tools | Sensitive tools are not exposed outside allowed workflows |
+| HTTP gateway called repeatedly | No new `RestClient`/`WebClient` created inside callbacks |
+| One request fails | Client/pool continues serving other requests |
 
-Một test ứng dụng với fake model và tool spy:
+An application test with a fake model and tool spy:
 
 ```java
 @Test
@@ -598,31 +598,31 @@ void eachRequestKeepsItsOwnCallerContext() {
     CallerContext alice = caller("tenant-a", "alice");
     CallerContext bob = caller("tenant-b", "bob");
 
-    assistant.answer("Đơn của tôi?", alice);
-    assistant.answer("Đơn của tôi?", bob);
+    assistant.answer("Where is my order?", alice);
+    assistant.answer("Where is my order?", bob);
 
     assertThat(toolSpy.seenCallers()).containsExactly(alice, bob);
 }
 ```
 
-`caller` và `toolSpy` là fixtures của test, không phải API Spring AI. Ngoài test tuần tự, cần chạy song song để phát hiện singleton callback giữ mutable field “current caller”. Test phải kiểm tra service authorization thật, không chỉ việc prompt có nhãn tenant.
+`caller` and `toolSpy` are test fixtures, not Spring AI APIs. Beyond sequential tests, run concurrent tests to catch singleton callbacks storing a mutable "current caller" field. Tests must verify real service authorization, not merely that prompts mention a tenant label.
 
-## 25. Kiểm thử connection reuse bằng HTTP test server
+## 25. Testing Connection Reuse With an HTTP Test Server
 
-Dùng một mock HTTP server như WireMock, MockWebServer hoặc Reactor Netty test server:
+Use a mock HTTP server such as WireMock, MockWebServer, or a Reactor Netty test server:
 
-1. Khởi động backend trên một cổng cố định.
-2. Tạo `WebClient` và `ConnectionProvider` **một lần** trong test context.
-3. Gửi 20–50 requests tuần tự, consume toàn bộ body.
-4. Ghi số kết nối được thiết lập, active/idle/total connections, HTTP successes.
-5. Tăng concurrency để tạo thời điểm pool gần capacity.
-6. Shutdown context rồi kiểm tra lifecycle.
+1. Start the backend on a fixed port.
+2. Create `WebClient` and `ConnectionProvider` **once** in the test context.
+3. Send 20–50 sequential requests, consuming every response body completely.
+4. Record established connections, active/idle/total connections, and HTTP successes.
+5. Increase concurrency to push the pool near capacity.
+6. Shut down the context and verify lifecycle cleanup.
 
-Không assert “50 requests chắc chắn dùng đúng 1 TCP connection” cho mọi transport: server/proxy có thể đóng keep-alive, HTTP/2 có multiplexing, và connection policy phụ thuộc adapter. Hãy kiểm tra xu hướng giảm connection churn cùng cấu hình phù hợp, và rằng **active connections không vượt giới hạn pool** trong trường hợp được định nghĩa.
+Do not assert "50 requests must use exactly 1 TCP connection" across all transports: servers/proxies may close keep-alive connections, HTTP/2 multiplexes, and connection policy depends on the adapter. Verify reduced connection churn under proper settings, and confirm **active connections never exceed pool bounds** in defined scenarios.
 
-## 26. Kiểm thử saturation, pending và acquire timeout
+## 26. Testing Saturation, Pending Queues, and Acquire Timeouts
 
-Tạo pool nhỏ và backend cố ý giữ response:
+Create a small pool and a backend that intentionally holds responses:
 
 ```java
 ConnectionProvider provider = ConnectionProvider.builder("test-pool")
@@ -632,109 +632,109 @@ ConnectionProvider provider = ConnectionProvider.builder("test-pool")
     .build();
 ```
 
-Phát nhiều HTTP requests đồng thời hơn capacity. Các kết quả cần quan sát:
+Send more concurrent HTTP requests than capacity. Outcomes to observe:
 
-- Một số calls chiếm connections.
-- Một số calls chờ acquire.
-- Khi pending queue đầy hoặc timeout, request bị từ chối/lỗi có kiểm soát.
-- Khi backend hoàn tất, connection được reuse.
-- Không còn task/connection treo vô hạn sau cancellation.
+- Some calls hold active connections.
+- Some calls wait to acquire.
+- When the pending queue fills or times out, requests fail in a controlled way.
+- Once the backend completes, connections are reused.
+- No tasks/connections remain hung indefinitely after cancellation.
 
-Loại exception cụ thể có thể khác giữa các phiên bản Reactor Netty. Test error category và chính sách xử lý hơn là so exact message không cần thiết. Dùng latch/barrier hoặc backend delay được điều khiển, tránh dựa vào `Thread.sleep` gây flaky tests.
+Exact exception classes can vary across Reactor Netty versions. Test error categories and handling policies rather than brittle exact error messages. Use latches/barriers or controlled backend delays instead of arbitrary `Thread.sleep` calls that make tests flaky.
 
-## 27. Kiểm thử streaming và cancellation
+## 27. Testing Streaming and Cancellation
 
-Fake model hoặc backend trả stream nhiều chunks. Client hủy sau một số chunks:
+Have a fake model or backend stream multiple chunks. Cancel from the client after a few chunks:
 
-- Subscriber nhận tín hiệu cancel.
-- Client transport giải phóng hoặc đóng connection đúng cách.
-- Active/pending metrics trở về mức ổn định sau cleanup.
-- Không đếm mỗi chunk thành một model call.
-- Stream không giữ buffer tăng không giới hạn.
-- Tool có side effect đã chạy vẫn được ghi vào workflow ledger, không giả định rollback.
+- Subscriber receives the cancel signal.
+- Client transport releases or closes the connection properly.
+- Active/pending metrics return to baseline after cleanup.
+- Chunks are never counted as individual model calls.
+- Stream does not accumulate unbounded buffers.
+- Any side-effecting tool that already ran remains recorded in the workflow ledger rather than assuming rollback.
 
-Với `ChatClient.stream()`, hãy phân biệt kiểm thử **model aggregation/tool loop** với kiểm thử **HTTP transport**. Fake `ChatModel` giúp kiểm tra số rounds, còn mock HTTP backend giúp đo pool thật mà không tiêu token của provider.
+With `ChatClient.stream()`, separate testing **model aggregation/tool loops** from testing **HTTP transport**. A fake `ChatModel` verifies round counts, while a mock HTTP backend measures real pooling without spending provider tokens.
 
-## 28. Benchmark công bằng trước và sau
+## 28. Fair Before-and-After Benchmarking
 
-| Chỉ số | Mục tiêu so sánh |
+| Metric | Comparison goal |
 |---|---|
-| p50/p95/p99 latency | Giảm overhead/queue không làm giảm success rate |
-| Connection creation rate | Ít TCP/TLS handshakes hơn khi reuse |
-| Active/pending connections | Không tạo backlog vô hạn |
-| CPU, heap, direct memory | Không tăng ngoài dự kiến |
-| HTTP timeout/retry rate | Không có retry storm |
-| Model rounds/total tokens | Workflow logic không thay đổi ngoài ý muốn |
-| Tool success/error rate | Business correctness giữ nguyên |
-| Throughput ở peak load | Hệ thống chịu được burst hợp lý |
+| p50/p95/p99 latency | Lower overhead/queuing without hurting success rate |
+| Connection creation rate | Fewer TCP/TLS handshakes via reuse |
+| Active/pending connections | No unbounded backlog |
+| CPU, heap, direct memory | No unexpected growth |
+| HTTP timeout/retry rate | No retry storms |
+| Model rounds/total tokens | Workflow logic unchanged unexpectedly |
+| Tool success/error rate | Business correctness preserved |
+| Throughput at peak load | System handles reasonable bursts |
 
-Warm up JVM và pool trước khi đo; giữ request mix, payload, tỷ lệ tool calls/streaming tương đương. Nếu model provider được gọi thật, latency và nội dung sinh có thể biến động; dùng fake model khi cần cô lập riêng hiệu ứng pooling.
+Warm up the JVM and pools before measuring; keep request mix, payload sizes, and tool-call/streaming ratios equivalent. When calling a live model provider, latency and generated text vary; use a fake model when isolating pooling effects specifically.
 
-Tái sử dụng client **không trực tiếp giảm token usage** của mô hình. Nó giảm overhead kết nối/configuration. Muốn giảm token cost, cần tối ưu context size, số model rounds, kích thước tool results và retry.
+Client reuse **does not directly reduce model token usage**. It reduces connection and configuration overhead. To lower token costs, optimize context size, model rounds, tool result size, and retries.
 
-## 29. Khi nào cache giúp hơn tăng maxConnections?
+## 29. When Does Caching Help More Than Increasing `maxConnections`?
 
-Connection pooling giảm chi phí thiết lập kết nối, nhưng mỗi cache miss vẫn đi tới backend. Với những tool đọc được gọi lặp:
+Connection pooling cuts connection-setup cost, yet every cache miss still hits the backend. For repeatedly called read tools:
 
-- Catalog khóa học công khai: có thể cache theo TTL.
-- Đơn hàng của người dùng: cache key cần tenant/owner/scope và chính sách invalidation.
-- Giá/tồn kho: phải kiểm tra độ mới trước hành động ghi.
-- Side effect: không dùng cache theo input đơn thuần thay idempotency ledger.
+- Public course catalog: can be cached with a TTL.
+- User orders: cache keys need tenant/owner/scope plus invalidation policies.
+- Pricing/inventory: must re-check freshness before write actions.
+- Side effects: never substitute input-based caching for an idempotency ledger.
 
-Một truy vấn backend chậm do SQL tốn tài nguyên sẽ không tự nhanh lên khi tăng pool. Đôi khi giải pháp là tối ưu query, giới hạn dữ liệu trả về, batching hoặc caching đúng phạm vi.
+A backend query that is slow because of expensive SQL will not speed up simply by enlarging the pool. Sometimes the real fix is query tuning, bounding returned data, batching, or properly scoped caching.
 
-## 30. Những lỗi thiết kế thường gặp
+## 30. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Mỗi request tạo mới HTTP client | Tạo client trong callback | Build bean một lần và inject |
-| Latency cao do chờ socket | Pool quá nhỏ hoặc upstream chậm | Đo pending acquire/response rồi tuning |
-| File descriptors/socket tăng không giảm | Chưa release response hoặc chưa dispose custom pool | Đúng response lifecycle và shutdown |
-| Model request chậm nhưng order pool không bận | Đang quan sát sai transport | Đo riêng SDK model pool và tool HTTP pool |
-| Cùng client làm lẫn user token | Default header mutable trên singleton | Set auth headers theo request |
-| Tăng maxConnections làm upstream quá tải | Không có concurrency/rate limit | Bounded concurrency và backpressure |
-| HTTP timeout tạo thanh toán hai lần | Retry side effect không có idempotency | Dùng operation ID/reconciliation |
-| Stream cancel nhưng active còn lâu | Chưa xử lý cancel hoặc backend còn đọc | Verify transport lifecycle và deadline |
-| Metrics báo mỗi chunk là một model request | Sai điểm instrumentation | Đếm model exchange/stream completion |
-| Shutdown một pool làm nhiều client lỗi | Global dispose khi pool còn được dùng chung | Quản lý owner/lifecycle đúng |
+| Every request creates a new HTTP client | Creating client inside callback | Build a bean once and inject it |
+| High latency waiting for sockets | Pool too small or slow upstream | Measure pending acquire/response then tune |
+| File descriptors/sockets grow endlessly | Unreleased responses or undisposed custom pools | Follow proper response lifecycle and shutdown |
+| Model requests slow while order pool is idle | Observing the wrong transport | Measure model SDK pool and tool HTTP pool separately |
+| Shared client mixes user tokens | Mutable default header on singleton | Set auth headers per request |
+| Raising `maxConnections` overloads upstream | Missing concurrency/rate limits | Bounded concurrency and backpressure |
+| HTTP timeout causes duplicate payment | Retrying side effect without idempotency | Use operation IDs/reconciliation |
+| Stream cancels yet stays active long after | Cancel unhandled or backend still reading | Verify transport lifecycle and deadlines |
+| Metrics count every chunk as a model request | Wrong instrumentation point | Count model exchanges/stream completions |
+| Shutting down one pool breaks other clients | Global dispose while pool is still shared | Manage ownership and lifecycle cleanly |
 
-## 31. Checklist triển khai
+## 31. Implementation Checklist
 
-- Xác định đủ ba tầng: `ChatClient`, model SDK HTTP transport, tool outbound HTTP clients.
-- Dùng `ChatClient.Builder` được Spring AI auto-configure; build theo workflow, không theo request.
-- Giữ caller/session/`ToolContext` trong từng prompt, không trong mutable singleton fields.
-- Inject `RestClient.Builder`/`WebClient.Builder` của Boot và build client trong bean.
-- Không giả định mọi transport dùng Reactor Netty; xác minh implementation/version.
-- Tận dụng pool mặc định nếu đủ; chỉ custom khi có số liệu hoặc yêu cầu isolation.
-- Giới hạn active connections, pending queue và acquire timeout.
-- Đặt connect/response timeout và overall workflow deadline rõ ràng.
-- Phối hợp rate limits, concurrency limits và retry budget.
-- Không block Reactor event-loop; quản lý reactive cancellation đúng lifecycle.
-- Không đưa token/identity người dùng vào default headers của shared client.
-- Với tool ghi, dùng authorization và idempotency; timeout không chứng minh thất bại.
-- Bật pool metrics ở đúng transport; quan sát active/idle/pending và p95/p99 latency.
-- Đóng pools/executors do ứng dụng sở hữu; không tự dispose global resources đang được dùng.
-- Kiểm thử reuse, saturation, timeout, streaming, startup/shutdown và tenant isolation.
+- Identify all three layers: `ChatClient`, model SDK HTTP transport, and tool outbound HTTP clients.
+- Use Spring AI's auto-configured `ChatClient.Builder`; build per workflow, not per request.
+- Keep caller/session/`ToolContext` per prompt, never in mutable singleton fields.
+- Inject Boot's `RestClient.Builder`/`WebClient.Builder` and build clients in beans.
+- Never assume every transport uses Reactor Netty; verify the actual implementation and version.
+- Use default pools when sufficient; customize only with metrics evidence or isolation needs.
+- Bound active connections, pending queues, and acquire timeouts.
+- Set explicit connect/response timeouts and an overall workflow deadline.
+- Coordinate rate limits, concurrency limits, and retry budgets.
+- Never block the Reactor event loop; manage reactive cancellation cleanly.
+- Never place user tokens/identities into default headers of shared clients.
+- For write tools, enforce authorization and idempotency; timeouts never prove failure.
+- Enable pool metrics on the right transport; watch active/idle/pending counts and p95/p99 latency.
+- Close application-owned pools/executors; never dispose shared global resources prematurely.
+- Test reuse, saturation, timeouts, streaming, startup/shutdown, and tenant isolation.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-- **Tái sử dụng `ChatClient` không đồng nghĩa đã tối ưu HTTP connection pool.** Pool phải chỉnh ở transport thực tế.
-- Spring AI cung cấp `ChatClient.Builder` prototype; nên build client một lần theo workflow và dùng prompt riêng cho mỗi request.
-- Spring Boot `RestClient.Builder`/`WebClient.Builder` cũng stateful/prototype; không mutate chung khi nhiều requests chạy đồng thời.
-- Pool hiệu quả cần **bounded connections, bounded pending queue, timeout và lifecycle rõ**.
-- HTTP/2 và streaming khiến số connection không luôn bằng số HTTP requests in-flight.
-- Retry nhiều tầng có thể gây bão traffic; công cụ ghi phải có idempotency.
-- Metrics Reactor Netty chỉ phản ánh Reactor Netty; provider SDK có công cụ quan sát riêng.
-- Reuse client giảm overhead, còn token cost phụ thuộc model rounds, context, tool results và retry.
-- Tái sử dụng client phải giữ cách ly `ToolContext`, quyền và dữ liệu theo từng người dùng.
+- **Reusing `ChatClient` does not mean HTTP connection pools are optimized.** Tune pools on the actual underlying transport.
+- Spring AI provides a prototype `ChatClient.Builder`; build clients once per workflow and create a fresh prompt per request.
+- Spring Boot's `RestClient.Builder`/`WebClient.Builder` are also stateful/prototype; never mutate shared builders concurrently.
+- Effective pools need **bounded connections, bounded pending queues, timeouts, and clear lifecycles**.
+- HTTP/2 and streaming mean connection count does not always equal in-flight HTTP requests.
+- Multi-layer retries can cause traffic storms; write tools must be idempotent.
+- Reactor Netty metrics reflect Reactor Netty only; provider SDKs have their own observability hooks.
+- Client reuse cuts connection overhead, whereas token cost depends on model rounds, context, tool results, and retries.
+- Client reuse must preserve per-user isolation of `ToolContext`, permissions, and data.
 
-Khi tối ưu Spring AI tool calling, hãy xác định **client nào đang gửi request đến đâu** trước khi thay tham số. Giữ client sống đúng vòng đời ứng dụng, cấu hình pool theo số liệu thật, giới hạn backlog và retry, rồi kiểm thử dưới tải. Hiệu năng tốt chỉ có ý nghĩa khi các callback vẫn bảo đảm quyền, tính lũy đẳng và kết quả nghiệp vụ chính xác.
+When optimizing Spring AI tool calling, map out **which client sends requests where** before changing parameters. Keep clients aligned with the application lifecycle, size pools from real measurements, bound queues and retries, and test under load. Good performance only matters when callbacks still uphold permissions, idempotency, and accurate business results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
-- [Spring AI 2.1 — OpenAI Chat: Connection Properties và Pool Metrics](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
+- [Spring AI 2.1 — OpenAI Chat: Connection Properties and Pool Metrics](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
 - [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring Boot — Calling REST Services](https://docs.spring.io/spring-boot/reference/io/rest-client.html)
-- [Spring Framework — WebClient Configuration và Reactor Netty Resources](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html)
+- [Spring Framework — WebClient Configuration and Reactor Netty Resources](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html)
 - [Reactor Netty — HTTP Client Connection Pool and Metrics](https://projectreactor.io/docs/netty/release/reference/http-client.html)

@@ -1,28 +1,28 @@
-# Namespace, TTL, dữ liệu thay đổi và thời điểm ghi của repository
+# Namespace, TTL, Changed Data, and Repository Write Timing
 
-Khi Spring Session WebFlux lưu phiên trong Redis, repository cần xác định dữ liệu thuộc ứng dụng nào, phiên còn hợp lệ trong bao lâu, thuộc tính nào đã thay đổi và khi nào những thay đổi đó được ghi xuống Redis. Bốn vấn đề này liên quan với nhau nhưng được điều khiển bởi các cấu hình khác nhau: namespace phân vùng key, timeout/TTL điều khiển thời hạn, `SaveMode` xác định tập thuộc tính cần lưu và `FlushMode` quyết định thời điểm repository flush dữ liệu.
+When Spring Session WebFlux stores sessions in Redis, the repository needs to know which application the data belongs to, how long the session remains valid, which attributes changed, and when those changes are written to Redis. These four concerns are related yet controlled by separate settings: namespaces partition keys, timeouts/TTLs control lifetimes, `SaveMode` determines the set of attributes to save, and `FlushMode` decides when the repository flushes data.
 
-Hiểu đúng các chính sách này đặc biệt quan trọng khi nhiều instance Spring cùng dùng một Redis. Các instance của cùng một ứng dụng phải thống nhất namespace, serializer và chính sách session; các ứng dụng độc lập cần namespace riêng. Một thuộc tính mutable được sửa tại chỗ có thể không được nhận biết nếu chế độ lưu chỉ theo dõi thao tác set/remove. Và việc thay đổi `WebSession` trong controller không có nghĩa Redis đã được ghi ngay tại dòng code đó: WebFlux quản lý quá trình lưu theo vòng đời response và repository reactive.
+Understanding these policies clearly is especially important when multiple Spring instances share one Redis deployment. Instances of the same application must agree on namespace, serializer, and session policies; independent applications need separate namespaces. A mutable attribute modified in place may go unnoticed if the save mode only tracks set/remove operations. Furthermore, modifying `WebSession` inside a controller does not mean Redis is written immediately on that line of code: WebFlux manages persistence through the response lifecycle and reactive repository.
 
-Trong phạm vi `SPRING_SESSION`, bài học này tập trung vào Redis reactive và `WebSession`, nhằm giúp cấu hình namespace và TTL rõ ràng, kiểm soát thay đổi dữ liệu và hiểu ranh giới ghi của repository khi ứng dụng chạy trên nhiều instance.
+Within the scope of `SPRING_SESSION`, this lesson focuses on reactive Redis and `WebSession`, helping you configure namespaces and TTLs clearly, control data mutations, and understand repository write boundaries when an application runs across multiple instances.
 
-## 1. Vai trò của namespace
+## 1. Role of the Namespace
 
-Namespace là tiền tố dùng để phân biệt nhóm key Spring Session trong Redis. Nó giúp tách dữ liệu phiên của các ứng dụng, môi trường hoặc tenant triển khai độc lập trên cùng một Redis deployment.
+A namespace is a prefix used to distinguish groups of Spring Session keys in Redis. It separates session data belonging to independent applications, environments, or tenants on the same Redis deployment.
 
-Ví dụ, hai ứng dụng cùng kết nối một Redis:
+For example, two applications sharing one Redis instance:
 
-| Ứng dụng | Namespace minh họa | Mục đích |
+| Application | Example Namespace | Purpose |
 |---|---|---|
-| Cổng khách hàng | `customer-portal:session` | Chứa session của cổng khách hàng |
-| Trang quản trị | `admin-console:session` | Chứa session của trang quản trị |
-| Môi trường staging | `staging:orders:session` | Tránh trộn session staging với production |
+| Customer portal | `customer-portal:session` | Holds customer portal sessions |
+| Admin console | `admin-console:session` | Holds admin console sessions |
+| Staging environment | `staging:orders:session` | Avoids mixing staging sessions with production |
 
-Nếu hai ứng dụng độc lập dùng cùng namespace, chúng có thể đụng key hoặc diễn giải dữ liệu của nhau bằng serializer/cấu trúc khác nhau. Namespace khác nhau giúp cô lập keyspace ở mức quy ước lưu trữ, nhưng không phải cơ chế phân quyền Redis. Người dùng Redis vẫn có thể truy cập các key nếu ACL cho phép; cần bảo vệ Redis bằng tài khoản, key pattern, mạng và TLS phù hợp.
+If two independent applications share the same namespace, they can collide on keys or interpret each other's data with mismatched serializers or structures. Different namespaces isolate keyspaces by storage convention, though they are not a Redis authorization mechanism. Redis users can still access keys if ACLs allow it; secure Redis with appropriate accounts, key patterns, network controls, and TLS.
 
-### 1.1. Cấu hình namespace cho WebFlux
+### 1.1. Configuring Namespace for WebFlux
 
-Với Spring Session Redis reactive, có thể cấu hình namespace qua `@EnableRedisWebSession`:
+With reactive Spring Session Redis, you can configure the namespace via `@EnableRedisWebSession`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -41,49 +41,49 @@ public class ReactiveSessionConfiguration {
 }
 ```
 
-Ví dụ đặt namespace riêng, idle timeout 30 phút, flush khi repository save và chỉ lưu các thuộc tính được set/remove. Cấu hình cần có `ReactiveRedisConnectionFactory` và dependency Spring Session Data Redis tương thích.
+This example sets a dedicated namespace, a 30-minute idle timeout, flushing when the repository saves, and saving only attributes that were set or removed. The configuration requires a `ReactiveRedisConnectionFactory` and a compatible Spring Session Data Redis dependency.
 
-Tên thuộc tính annotation và các giá trị mặc định cần được đối chiếu với phiên bản Spring Session của dự án. Spring Boot cũng có thể cung cấp thuộc tính cấu hình cho namespace, timeout và các mode; không trộn annotation và properties với các giá trị mâu thuẫn mà không xác định nguồn cấu hình có hiệu lực.
+Verify annotation attribute names and defaults against your project's Spring Session version. Spring Boot may also provide configuration properties for namespace, timeout, and modes; do not mix annotations and properties with conflicting values without confirming which configuration source takes precedence.
 
-### 1.2. Các instance của cùng ứng dụng phải dùng chung namespace
+### 1.2. Instances of the Same Application Must Share the Same Namespace
 
-Nếu instance A ghi session vào namespace `customer-portal:session` còn instance B đọc namespace `customer-portal:v2:session`, B sẽ không tìm thấy session do A tạo. Hai instance có thể cùng Redis host, port, database và credentials nhưng vẫn không chia sẻ session vì key prefix khác nhau.
+If instance A writes sessions into `customer-portal:session` while instance B reads `customer-portal:v2:session`, B will not find sessions created by A. Two instances can point to the exact same Redis host, port, database, and credentials yet fail to share sessions because their key prefixes differ.
 
-Vì vậy, tất cả instance thuộc cùng một ứng dụng và cùng một session domain phải thống nhất:
+Therefore, all instances belonging to the same application and session domain must align on:
 
-- Redis deployment, database/index và namespace.
-- Serializer và định dạng thuộc tính session.
-- Session timeout và cách gia hạn TTL.
-- Quy tắc cookie/session ID và principal index nếu có.
-- Phiên bản Spring Session tương thích trong giai đoạn rolling deployment.
+- Redis deployment, database/index, and namespace.
+- Serializer and session attribute format.
+- Session timeout and TTL renewal behavior.
+- Cookie/session ID rules and principal index if enabled.
+- Compatible Spring Session versions during rolling deployments.
 
-### 1.3. Đổi namespace là một lần chuyển dữ liệu
+### 1.3. Changing a Namespace Is a Data Migration
 
-Đổi namespace không tự di chuyển key từ prefix cũ sang prefix mới. Sau khi đổi, ứng dụng mới tìm trong keyspace mới; session cũ có thể vẫn còn trong Redis dưới namespace trước đó cho tới khi TTL/cleanup xử lý.
+Changing a namespace does not automatically move keys from the old prefix to the new one. After the change, the new application looks in the new keyspace; old sessions may remain in Redis under the previous prefix until TTL/cleanup removes them.
 
-Trước khi đổi namespace, cần chọn một chiến lược:
+Before changing a namespace, choose a strategy:
 
-1. Chấp nhận người dùng đăng nhập lại và để session cũ hết hạn.
-2. Chạy migration có kiểm soát từ namespace cũ sang namespace mới, bảo toàn TTL và metadata cần thiết.
-3. Triển khai lớp tương thích đọc namespace cũ trong thời gian chuyển tiếp, nếu implementation và yêu cầu bảo mật cho phép.
+1. Accept forcing users to log in again and let old sessions expire.
+2. Run a controlled migration from the old namespace to the new namespace, preserving TTLs and required metadata.
+3. Deploy a compatibility layer reading the old namespace during transition, if supported by the implementation and permitted by security requirements.
 
-Không chạy hai phiên bản cùng ghi một session domain vào hai namespace khác nhau rồi kỳ vọng chúng tự đồng bộ. Khi migration, tránh sao chép key nội bộ bằng script tùy tiện; cấu trúc key và metadata thuộc implementation Spring Session.
+Do not run two versions writing to the same session domain under two different namespaces while expecting them to synchronize automatically. When migrating, avoid ad-hoc scripts copying internal keys; key structures and metadata belong to the Spring Session implementation.
 
-## 2. Timeout logic và TTL của Redis
+## 2. Logical Timeout and Redis TTL
 
-Spring Session có thời hạn không hoạt động (idle timeout). Với cấu hình `maxInactiveIntervalInSeconds = 1800`, session được xem là hết hạn sau 30 phút không hoạt động theo quy tắc của repository.
+Spring Session enforces an inactivity timeout (idle timeout). With `maxInactiveIntervalInSeconds = 1800`, a session is considered expired after 30 minutes of inactivity according to repository rules.
 
-TTL là thời gian còn lại mà Redis giữ một key trước khi expiration loại bỏ key đó. Hai khái niệm có liên hệ nhưng không hoàn toàn giống nhau:
+TTL is the remaining duration Redis keeps a key before expiration evicts it. The two concepts are related, not identical:
 
-- **Idle timeout** là chính sách session: ứng dụng không chấp nhận một phiên đã quá thời gian không hoạt động.
-- **Redis TTL** là cơ chế lưu trữ: key có thể bị Redis loại bỏ khi thời hạn của key đạt tới.
-- **Absolute timeout** là giới hạn tổng thời gian sống tính từ một mốc như lúc xác thực; nó cần được thiết kế riêng nếu nghiệp vụ yêu cầu.
+- **Idle timeout** is a session policy: the application rejects a session that has exceeded its inactive period.
+- **Redis TTL** is a storage mechanism: the key can be removed by Redis once its key expiration is reached.
+- **Absolute timeout** is a cap on total lifetime from a fixed point such as authentication; it must be designed separately if business rules require it.
 
-Không dùng TTL của Redis làm absolute timeout. Nếu mỗi lần session hoạt động hợp lệ lại được gia hạn, một session có thể tồn tại lâu hơn tổng thời gian dự kiến nếu chỉ có idle timeout.
+Do not use Redis TTL as an absolute timeout. If every valid activity renews the session, a session can live longer than the expected total duration if only an idle timeout exists.
 
-### 2.1. Cấu hình idle timeout mặc định
+### 2.1. Configuring the Default Idle Timeout
 
-Có thể đặt thời hạn mặc định bằng annotation:
+You can set the default duration via the annotation:
 
 ```java
 @Configuration
@@ -92,11 +92,11 @@ public class ReactiveSessionConfiguration {
 }
 ```
 
-Giá trị được tính bằng giây. Chọn thời hạn dựa trên độ nhạy cảm dữ liệu và trải nghiệm người dùng. Phiên quản trị có thể cần idle timeout ngắn; một quy trình nhập liệu dài có thể cần timeout dài hơn nhưng nên lưu bản nháp ở kho nghiệp vụ để tránh mất dữ liệu.
+The value is in seconds. Choose the duration based on data sensitivity and user experience. Administrative sessions may require short idle timeouts; long data-entry workflows may need longer timeouts, though saving drafts in a business store is preferable to avoid data loss.
 
-### 2.2. Timeout riêng cho một WebSession
+### 2.2. Per-Session Timeout for a Single WebSession
 
-`WebSession` cho phép đặt thời gian không hoạt động cho session cụ thể bằng `setMaxIdleTime(Duration)`:
+`WebSession` allows setting an inactivity timeout for a specific session via `setMaxIdleTime(Duration)`:
 
 ```java
 @PostMapping("/workflow/start")
@@ -107,48 +107,48 @@ public Mono<String> startWorkflow(WebSession session) {
 }
 ```
 
-Ví dụ đặt idle timeout 10 phút cho một quy trình. Khi thay đổi timeout, repository cần lưu trạng thái session và cập nhật expiration theo chính sách của implementation. Hãy kiểm tra kết quả bằng integration test với Redis; đừng chỉ kiểm tra giá trị `getMaxIdleTime()` trong object đang ở bộ nhớ.
+This example sets a 10-minute idle timeout for a workflow. When the timeout changes, the repository must save session state and update expiration per the implementation's policy. Verify the outcome with a Redis integration test; do not merely assert `getMaxIdleTime()` on the in-memory object.
 
-### 2.3. TTL được gia hạn khi session hoạt động
+### 2.3. TTL Renewal on Session Activity
 
-Trong một session repository, thời điểm truy cập gần nhất và timeout được dùng để tính thời điểm hết hạn. Khi session được truy cập và lưu theo vòng đời request, repository có thể cập nhật TTL tương ứng. Cách và thời điểm chính xác phụ thuộc implementation và flush policy.
+In a session repository, last access time and timeout are used to compute the expiration time. When a session is accessed and saved during the request lifecycle, the repository can update the TTL accordingly. The exact mechanism and timing depend on the implementation and flush policy.
 
-Một số lưu ý:
+Key notes:
 
-- Không giả định mọi lần đọc thuộc tính đều tạo ngay một lệnh ghi TTL.
-- Không giả định TTL của mọi key phụ trợ bằng đúng TTL của session hash.
-- Redis expiration có thể dọn vật lý bất đồng bộ; key đã hết hạn không nên được coi là session hợp lệ chỉ vì metadata phụ còn tồn tại.
-- Nếu dùng `FlushMode.ON_SAVE`, việc cập nhật session và thời hạn có thể được gom tới thời điểm repository save.
-- Nếu dùng `FlushMode.IMMEDIATE`, repository có thể đẩy thay đổi xuống Redis sớm hơn theo khả năng implementation.
+- Do not assume every attribute read immediately issues a TTL write command.
+- Do not assume every auxiliary key has the exact same TTL as the session hash.
+- Redis expiration may purge keys asynchronously; an expired session must not be treated as valid just because auxiliary metadata still exists.
+- With `FlushMode.ON_SAVE`, session updates and expiration updates may be batched until the repository save step.
+- With `FlushMode.IMMEDIATE`, the repository may push changes to Redis earlier according to implementation support.
 
-Khi cần xác minh, dùng `TTL` hoặc `PTTL` trên key thuộc môi trường test và đúng namespace. Không phụ thuộc vào tên key nội bộ cố định giữa các phiên bản; hãy xác định key qua cấu hình và tài liệu implementation hiện tại.
+When verifying, run `TTL` or `PTTL` on keys in a test environment under the right namespace. Do not rely on fixed internal key names across versions; determine keys via your current configuration and implementation documentation.
 
-## 3. TTL của session không phải thời hạn dữ liệu nghiệp vụ
+## 3. Session TTL Is Not Business Data Retention
 
-Session nên giữ trạng thái ngắn hạn như mã giỏ hàng, locale hoặc ID bản nháp. Nếu một bản nháp cần tồn tại 7 ngày trong khi session chỉ có idle timeout 30 phút, dữ liệu bản nháp không nên chỉ nằm trong session.
+Sessions should hold short-lived state such as a cart ID, locale, or draft ID. If a draft must survive for 7 days while the session has a 30-minute idle timeout, draft data should not live solely in the session.
 
-Thiết kế phù hợp:
+Proper design:
 
-1. Lưu bản nháp trong database hoặc kho nghiệp vụ với thời hạn riêng.
-2. Lưu `draftId` trong session để liên kết người dùng với bản nháp hiện tại.
-3. Khi session hết hạn, bản nháp vẫn tồn tại theo retention policy của nghiệp vụ.
-4. Khi người dùng đăng nhập lại, kiểm tra quyền sở hữu bản nháp trước khi khôi phục.
+1. Store the draft in a database or business store with its own retention policy.
+2. Store `draftId` in the session to link the user to the active draft.
+3. When the session expires, the draft still survives per the business retention policy.
+4. When the user logs back in, verify draft ownership before restoring it.
 
-Không tăng TTL session lên nhiều ngày chỉ để giữ một object nghiệp vụ. Việc đó kéo dài thời gian một session ID bị đánh cắp có thể được sử dụng và làm tăng dung lượng session store.
+Do not extend session TTL to many days just to hold a business object. Doing so widens the window during which a stolen session ID can be abused and increases session store memory usage.
 
-## 4. SaveMode: thuộc tính nào được lưu?
+## 4. SaveMode: Which Attributes Are Saved?
 
-`SaveMode` quyết định tập thuộc tính session được đưa vào thao tác lưu. Với Spring Session Redis, các chế độ thường gặp là:
+`SaveMode` determines which set of session attributes is included in a save operation. With Spring Session Redis, common modes are:
 
-| SaveMode | Phạm vi thuộc tính | Hệ quả |
+| SaveMode | Attribute Scope | Consequence |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | Thuộc tính được set hoặc remove | Hiệu quả khi code thay thế/xóa thuộc tính tường minh |
-| `ON_GET_ATTRIBUTE` | Thuộc tính được đọc hoặc thay đổi | Hỗ trợ trường hợp lấy object mutable rồi sửa nội dung bên trong |
-| `ALWAYS` | Tất cả thuộc tính session | Dễ bảo đảm mọi thuộc tính được đưa vào lần save, nhưng có thể ghi nhiều dữ liệu hơn |
+| `ON_SET_ATTRIBUTE` | Attributes that were set or removed | Efficient when code explicitly replaces or removes attributes |
+| `ON_GET_ATTRIBUTE` | Attributes that were read or modified | Supports cases where code fetches a mutable object and mutates its internals |
+| `ALWAYS` | All session attributes | Easy to guarantee all attributes are saved, but may write more data |
 
-`ON_SET_ATTRIBUTE` thường phù hợp khi ứng dụng dùng `put`, `setAttribute` hoặc `remove` để biểu diễn thay đổi. Tuy nhiên, nếu lấy một object mutable từ session rồi sửa object đó tại chỗ, thao tác nội bộ có thể không được nhận diện là một lần set attribute.
+`ON_SET_ATTRIBUTE` usually fits well when the application uses `put`, `setAttribute`, or `remove` to express changes. However, if code fetches a mutable object from the session and mutates it in place, internal mutations may not be detected as an attribute-set operation.
 
-### 4.1. Cấu hình SaveMode
+### 4.1. Configuring SaveMode
 
 ```java
 @Configuration
@@ -157,9 +157,9 @@ public class ReactiveSessionConfiguration {
 }
 ```
 
-Với mode này, code nên thay thế giá trị thuộc tính sau khi tạo phiên bản mới thay vì chỉ sửa một object được giữ bằng tham chiếu.
+With this mode, code should replace the attribute value with a new version rather than mutating an object held by reference.
 
-Ví dụ dễ bỏ sót thay đổi:
+Example that easily misses updates:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -171,9 +171,9 @@ if (items != null) {
 }
 ```
 
-Đoạn code sửa list tại chỗ. Nếu repository chỉ theo dõi set/remove, thay đổi bên trong list có thể không được đánh dấu để lưu.
+This code mutates the list in place. If the repository only tracks set/remove operations, the change inside the list may not be marked for saving.
 
-Cách rõ ràng hơn:
+Clearer approach:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -188,35 +188,35 @@ updated.add("sku-42");
 session.getAttributes().put("app.cart.items", updated);
 ```
 
-Việc đặt lại thuộc tính làm thay đổi được nhận biết theo `ON_SET_ATTRIBUTE`. Dùng DTO bất biến hoặc copy-on-write cũng giảm rủi ro hai request cùng sửa một object mutable.
+Re-assigning the attribute makes the change visible to `ON_SET_ATTRIBUTE`. Using immutable DTOs or copy-on-write also reduces the risk of two requests mutating the same mutable object concurrently.
 
-### 4.2. Khi nào cân nhắc ON_GET_ATTRIBUTE hoặc ALWAYS?
+### 4.2. When to Consider ON_GET_ATTRIBUTE or ALWAYS?
 
-`ON_GET_ATTRIBUTE` hữu ích khi code cần đọc object mutable rồi sửa nội dung mà không thay thế object. Việc đọc thuộc tính đưa nó vào tập thuộc tính được lưu theo semantics của mode. Đổi lại, một request đọc nhiều thuộc tính có thể làm tăng dữ liệu serialize và số byte ghi xuống Redis.
+`ON_GET_ATTRIBUTE` is useful when code must read a mutable object and modify its contents without replacing the object. Reading the attribute adds it to the set of saved attributes according to the mode's semantics. In return, a request that reads many attributes can increase serialization work and bytes written to Redis.
 
-`ALWAYS` đưa tất cả thuộc tính vào lần save. Nó đơn giản hóa việc phát hiện thay đổi lồng nhau, nhưng tăng chi phí serialize và I/O, đặc biệt khi session chứa object lớn. Đây không phải cơ chế khóa đồng thời; nó cũng không ngăn request cũ ghi đè snapshot mới.
+`ALWAYS` includes every attribute in the save operation. It simplifies detecting nested changes, but increases serialization and I/O overhead, especially when sessions hold large objects. It is not a concurrency lock, nor does it prevent an older request from overwriting a newer snapshot.
 
-Chọn mode dựa trên cách code thay đổi dữ liệu, kích thước session, tần suất request và số lệnh Redis đo được. Đừng bật `ALWAYS` chỉ để che một lỗi mutable object mà có thể sửa bằng cách thay thế thuộc tính.
+Choose the mode based on how your code mutates data, session size, request frequency, and measured Redis command volume. Do not enable `ALWAYS` merely to mask a mutable-object bug that could be fixed by replacing the attribute.
 
-## 5. FlushMode: khi nào repository ghi dữ liệu?
+## 5. FlushMode: When Does the Repository Write Data?
 
-`FlushMode` quyết định thời điểm thay đổi được đẩy xuống Redis. Nó trả lời câu hỏi khác với `SaveMode`:
+`FlushMode` controls when changes are pushed to Redis. It answers a different question than `SaveMode`:
 
-- `SaveMode`: lưu thuộc tính nào?
-- `FlushMode`: lưu vào thời điểm nào?
+- `SaveMode`: which attributes are saved?
+- `FlushMode`: at what time are they written?
 
-Hai mode thường dùng:
+Two common modes:
 
-| FlushMode | Ý nghĩa | Đánh đổi |
+| FlushMode | Meaning | Trade-off |
 |---|---|---|
-| `ON_SAVE` | Repository ghi khi thao tác `save` được gọi trong vòng đời session | Có thể gom nhiều thay đổi trong request trước khi flush |
-| `IMMEDIATE` | Repository đẩy thay đổi xuống kho sớm nhất theo khả năng implementation | Có thể tăng số lần ghi và I/O; không đồng nghĩa mỗi lệnh Map là một Redis transaction đồng bộ |
+| `ON_SAVE` | Repository writes when `save` is invoked during the session lifecycle | Can batch multiple changes in a request before flushing |
+| `IMMEDIATE` | Repository pushes changes to the store as early as the implementation permits | May increase writes and I/O; does not mean every Map call is a synchronous Redis transaction |
 
-### 5.1. ON_SAVE và response commit
+### 5.1. ON_SAVE and Response Commit
 
-Trong WebFlux, `WebSessionManager` phối hợp load/save session theo vòng đời request. Controller thường chỉ thay đổi attributes; framework gọi thao tác lưu trong quá trình commit response. Với `ON_SAVE`, các thay đổi được gom theo ranh giới save đó.
+In WebFlux, `WebSessionManager` coordinates loading and saving sessions along the request lifecycle. Controllers normally just modify attributes; the framework invokes the save operation during response commit. With `ON_SAVE`, changes are grouped at that save boundary.
 
-Ví dụ:
+Example:
 
 ```java
 @PostMapping("/preferences")
@@ -231,36 +231,36 @@ public Mono<ResponseEntity<Void>> updatePreferences(
 }
 ```
 
-Controller không gọi `subscribe()` để lưu. WebFlux quản lý commit session trong response lifecycle. Hai thay đổi thuộc tính có thể được ghi trong cùng một lần save theo implementation.
+The controller does not call `subscribe()` to save. WebFlux manages committing the session during the response lifecycle. Both attribute updates can be written in the same save pass depending on the implementation.
 
-Điều này cũng có nghĩa lỗi Redis có thể xuất hiện trong giai đoạn commit, sau khi code controller đã thay đổi object `WebSession`. Integration test phải kiểm tra response và trạng thái Redis, không chỉ kiểm tra controller đã gọi `put`.
+This also means Redis errors can surface during the commit phase, after controller code has already modified the `WebSession` object. Integration tests must check both the response and Redis state, not merely verify that the controller called `put`.
 
-### 5.2. IMMEDIATE không có nghĩa synchronous
+### 5.2. IMMEDIATE Does Not Mean Synchronous
 
-Trong repository reactive, I/O vẫn được biểu diễn bằng publisher. `IMMEDIATE` mô tả chính sách flush của repository, không biến Redis call thành thao tác blocking và không cho phép gọi `block()` trong event loop.
+In a reactive repository, I/O is still represented by publishers. `IMMEDIATE` describes the repository's flush policy; it does not turn Redis calls into blocking operations and does not permit calling `block()` on the event loop.
 
-Không giả định mỗi lần `session.getAttributes().put(...)` tự trả về một `Mono` để caller chờ Redis. API Map có thao tác đồng bộ; việc ghi thực tế vẫn được quản lý bởi session implementation và vòng đời repository. Hãy kiểm tra tài liệu phiên bản đang dùng để xác định các điểm flush cụ thể.
+Do not assume each `session.getAttributes().put(...)` returns a `Mono` for the caller to await Redis. The Map API has synchronous method signatures; actual writes are still managed by the session implementation and repository lifecycle. Check your version's documentation to confirm specific flush points.
 
-## 6. Kết hợp SaveMode và FlushMode
+## 6. Combining SaveMode and FlushMode
 
-Hai cấu hình phối hợp để quyết định lượng dữ liệu và thời điểm ghi:
+These two settings work together to determine write volume and timing:
 
-| SaveMode | FlushMode | Hành vi khái quát |
+| SaveMode | FlushMode | General Behavior |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | `ON_SAVE` | Lưu các thuộc tính set/remove khi request/session được save |
-| `ON_SET_ATTRIBUTE` | `IMMEDIATE` | Giữ phạm vi thay đổi set/remove và flush sớm theo implementation |
-| `ON_GET_ATTRIBUTE` | `ON_SAVE` | Đưa thuộc tính được đọc/ghi vào lần save ở ranh giới commit |
-| `ON_GET_ATTRIBUTE` | `IMMEDIATE` | Flush sớm các thay đổi/thuộc tính được theo dõi |
-| `ALWAYS` | `ON_SAVE` | Lưu toàn bộ thuộc tính ở lần save |
-| `ALWAYS` | `IMMEDIATE` | Có thể tạo nhiều công việc serialize/ghi nhất; cần đo tải kỹ |
+| `ON_SET_ATTRIBUTE` | `ON_SAVE` | Saves set/removed attributes when the request/session is saved |
+| `ON_SET_ATTRIBUTE` | `IMMEDIATE` | Keeps set/remove change scope and flushes early per implementation |
+| `ON_GET_ATTRIBUTE` | `ON_SAVE` | Includes read/written attributes in the save at the commit boundary |
+| `ON_GET_ATTRIBUTE` | `IMMEDIATE` | Flushes tracked changes/attributes early |
+| `ALWAYS` | `ON_SAVE` | Saves all attributes at save time |
+| `ALWAYS` | `IMMEDIATE` | May generate the highest serialization/write work; measure load carefully |
 
-Không có mode nào cung cấp transaction nghiệp vụ cho nhiều request. `IMMEDIATE` không giải quyết lost update; `ALWAYS` không biến collection mutable thành dữ liệu thread-safe. Nếu nhiều request cập nhật cùng một session, repository vẫn cần xử lý theo semantics cập nhật của nó và ứng dụng phải chấp nhận hoặc kiểm soát xung đột.
+Neither mode provides cross-request business transactions. `IMMEDIATE` does not solve lost updates; `ALWAYS` does not make mutable collections thread-safe. When multiple requests update the same session, the repository still applies its update semantics and the application must accept or control conflicts.
 
-## 7. Thời điểm ghi của WebSession
+## 7. Write Timing of WebSession
 
-Trong WebFlux, một `WebSession` có thể được tạo lười (lazy) và chỉ được lưu khi được start hoặc có thay đổi cần duy trì. `WebSessionManager` quản lý việc tìm session từ request, cung cấp session cho handler và gọi lưu trong quá trình commit response.
+In WebFlux, a `WebSession` can be created lazily and is saved only once started or when changes require persistence. `WebSessionManager` handles retrieving the session from the request, passing it to handlers, and invoking save during response commit.
 
-Luồng tổng quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -268,25 +268,25 @@ sequenceDiagram
     participant W as WebFlux WebSessionManager
     participant R as Reactive Redis Session Repository
     participant D as Redis
-    C->>W: Request kèm session cookie
+    C->>W: Request with session cookie
     W->>R: findById(sessionId)
-    R->>D: Đọc dữ liệu session
+    R->>D: Read session data
     D-->>R: Session data
     R-->>W: WebSession
-    W-->>C: Chuyển request tới handler
-    Note over W: Handler thay đổi attributes
-    W->>R: save(session) khi commit response
-    R->>D: Ghi delta/session và TTL
-    D-->>R: Hoàn tất lệnh
+    W-->>C: Forward request to handler
+    Note over W: Handler modifies attributes
+    W->>R: save(session) on response commit
+    R->>D: Write delta/session and TTL
+    D-->>R: Command complete
     R-->>W: Mono<Void> complete
     W-->>C: Commit response/cookie
 ```
 
-Sơ đồ mô tả luồng khái quát. Chi tiết lệnh Redis, thời điểm cập nhật TTL, xử lý session mới và response cookie phụ thuộc repository/phiên bản. Điều cần giữ là thao tác lưu là một phần của reactive lifecycle; framework nối publisher lưu vào quá trình commit.
+The diagram illustrates the general flow. Details of Redis commands, TTL update timing, new session handling, and response cookies depend on the repository and version. What matters is that the save operation is part of the reactive lifecycle; the framework chains the save publisher into the commit process.
 
-### 7.1. Lưu tường minh bằng WebSession.save()
+### 7.1. Explicit Saving with WebSession.save()
 
-`WebSession` cung cấp `save()` trả về `Mono<Void>`. Có thể dùng khi luồng cần chờ thao tác lưu hoàn tất trước khi tiếp tục:
+`WebSession` provides `save()` returning `Mono<Void>`. Use it when a flow needs to wait for the save operation to complete before proceeding:
 
 ```java
 @PostMapping("/workflow/confirm")
@@ -298,20 +298,20 @@ public Mono<ResponseEntity<Void>> confirm(WebSession session) {
 }
 ```
 
-Publisher được nối vào chuỗi bằng `thenReturn`, vì vậy lỗi save được truyền tới caller và response không được tạo như thể thao tác đã thành công. WebFlux vẫn quản lý response commit theo vòng đời request; chỉ dùng save tường minh khi có lý do cần ranh giới đó, tránh gọi lặp không cần thiết.
+The publisher is chained with `thenReturn`, so save errors propagate to the caller and a success response is not built as if the operation succeeded. WebFlux still manages response commit along the request lifecycle; use explicit `save()` only when that boundary is genuinely needed, avoiding unnecessary duplicate calls.
 
-Không viết:
+Do not write:
 
 ```java
 session.save().subscribe();
 return Mono.just(ResponseEntity.noContent().build());
 ```
 
-Cách này tạo subscription tách rời, response có thể hoàn tất trước khi save, lỗi lưu bị tách khỏi request và không có bảo đảm về thứ tự.
+This creates a detached subscription: the response can complete before saving finishes, save errors are detached from the request, and ordering guarantees are lost.
 
-### 7.2. Thao tác trực tiếp với ReactiveSessionRepository
+### 7.2. Working Directly with ReactiveSessionRepository
 
-Nếu service nền thao tác repository trực tiếp theo session ID, service phải nối `save` vào publisher:
+If a background service manipulates the repository directly by session ID, the service must chain `save` into the publisher:
 
 ```java
 public Mono<String> updateSession(
@@ -328,20 +328,20 @@ public Mono<String> updateSession(
 }
 ```
 
-Khác với việc sửa `WebSession` trong controller, luồng repository trực tiếp không có `WebSessionManager` của request để tự gọi save thay cho service. Nếu bỏ qua `repository.save(session)`, thay đổi trong object không được bảo đảm ghi xuống Redis.
+Unlike modifying `WebSession` in a controller, a direct repository flow has no request `WebSessionManager` to invoke save on the service's behalf. Omitting `repository.save(session)` means changes in the object are not guaranteed to be written to Redis.
 
-## 8. Dữ liệu mutable và chiến lược thay thế thuộc tính
+## 8. Mutable Data and Attribute Replacement Strategies
 
-Session attributes thường là `Map<String, Object>`. Giá trị bên trong có thể là object mutable như `ArrayList`, `HashMap` hoặc DTO có setter. Việc thay đổi object lồng nhau không nhất thiết làm map nhận biết rằng một thuộc tính đã được cập nhật.
+Session attributes are typically `Map<String, Object>`. Values inside can be mutable objects such as `ArrayList`, `HashMap`, or DTOs with setters. Mutating nested objects does not necessarily notify the map that an attribute was updated.
 
-Ví dụ không nên dùng nếu chỉ theo dõi set/remove:
+Example to avoid if tracking only set/remove:
 
 ```java
 CartState cart = session.getAttribute("app.cart");
 cart.addItem("sku-42");
 ```
 
-Giải pháp ưu tiên là tạo bản mới và đặt lại:
+Preferred solution: create a new copy and put it back:
 
 ```java
 CartState current = session.getAttribute("app.cart");
@@ -349,13 +349,13 @@ CartState updated = current.withAddedItem("sku-42");
 session.getAttributes().put("app.cart", updated);
 ```
 
-Mẫu này dễ kiểm tra, giảm mutation ngoài ý muốn và hoạt động rõ ràng với `ON_SET_ATTRIBUTE`. Nếu dùng Java bean mutable, có thể copy dữ liệu sang object mới rồi `put` lại.
+This pattern is easy to test, reduces unintended mutation, and works cleanly with `ON_SET_ATTRIBUTE`. If using mutable Java beans, copy data into a new object and call `put` again.
 
-`ON_GET_ATTRIBUTE` có thể theo dõi thuộc tính được đọc, nhờ đó việc sửa object mutable sau khi đọc có cơ hội được lưu. Nhưng nó không phải giải pháp đồng thời: hai request có thể cùng lấy hai bản object riêng, sửa rồi ghi đè lẫn nhau. Dữ liệu quan trọng cần versioning hoặc transaction ở kho nghiệp vụ.
+`ON_GET_ATTRIBUTE` can track attributes that were read, giving post-read mutations a chance to be saved. However, it is not a concurrency solution: two requests can fetch separate copies, mutate them, and overwrite one another. Critical data requires versioning or transactions in a business store.
 
-## 9. Xóa thuộc tính và xóa session
+## 9. Removing Attributes and Deleting Sessions
 
-Để xóa một thuộc tính, dùng `session.getAttributes().remove("attributeName")`. Thay đổi này được theo dõi như một thao tác remove theo SaveMode tương ứng. Không xóa trực tiếp field hoặc key nội bộ của Redis.
+To remove an attribute, use `session.getAttributes().remove("attributeName")`. This change is tracked as a remove operation under the active `SaveMode`. Never delete internal Redis fields or keys directly.
 
 ```java
 @PostMapping("/draft/clear")
@@ -365,123 +365,123 @@ public Mono<Void> clearDraft(WebSession session) {
 }
 ```
 
-Trong request WebFlux, việc commit session vẫn do `WebSessionManager` quản lý. Nếu endpoint cần xác nhận xóa đã được ghi trước khi trả response, nối `session.save()` vào chuỗi thay vì subscribe riêng.
+Within a WebFlux request, session commit is still managed by `WebSessionManager`. If an endpoint needs confirmation that the removal was persisted before returning a response, chain `session.save()` rather than subscribing separately.
 
-Xóa thuộc tính khác với `session.invalidate()`. Invalidate kết thúc toàn bộ session, còn remove chỉ loại bỏ một entry. Khi logout, dùng cơ chế Spring Security/WebFlux security phù hợp để xóa context, invalidate session và xử lý cookie; không chỉ remove một thuộc tính tùy chỉnh.
+Removing an attribute differs from `session.invalidate()`. Invalidation terminates the entire session, whereas remove deletes only one entry. On logout, use the appropriate Spring Security/WebFlux security mechanism to clear context, invalidate the session, and handle cookies; do not merely remove one custom attribute.
 
-## 10. TTL, namespace và thay đổi cấu hình trong rolling deployment
+## 10. TTL, Namespace, and Configuration Changes in Rolling Deployments
 
-Trong triển khai nhiều instance, thay đổi namespace hoặc timeout cần được thực hiện có kế hoạch.
+In multi-instance deployments, namespace or timeout changes must be planned carefully.
 
-### 10.1. Tất cả instance phải cùng namespace
+### 10.1. All Instances Must Share the Namespace
 
-Trong thời gian rolling update, node cũ và node mới vẫn cần đọc được cùng keyspace nếu chúng phục vụ cùng session domain. Không triển khai một phần instance với namespace mới trước khi có chiến lược migration.
+During a rolling update, old and new nodes still need to read the same keyspace if they serve the same session domain. Do not deploy a subset of instances with a new namespace without a migration strategy.
 
-### 10.2. Thay đổi TTL
+### 10.2. Changing TTL
 
-Giảm idle timeout có thể khiến session hiện tại hết hạn sớm hơn dự kiến. Tăng timeout có thể kéo dài thời gian lưu session và tăng bộ nhớ Redis. Thay đổi annotation/configuration không nhất thiết cập nhật tức thì mọi key đã tồn tại; repository có thể cập nhật TTL khi session được truy cập và lưu tiếp theo.
+Lowering the idle timeout can cause active sessions to expire sooner than expected. Raising the timeout can extend session retention and increase Redis memory usage. Changing annotations or configuration does not necessarily update every existing key immediately; the repository may update TTL only when a session is next accessed and saved.
 
-Trước khi thay đổi:
+Before making changes:
 
-- Xác định timeout hiện tại và timeout tối đa tùy chỉnh trên từng session.
-- Kiểm tra TTL thực tế của session mới và session cũ trong test.
-- Xác định cách xử lý session đã tạo trước deploy.
-- Đánh giá tác động tới Redis memory, expiration events và trải nghiệm đăng nhập.
+- Identify the current timeout and any per-session custom max idle times.
+- Verify actual TTLs of both new and existing sessions in tests.
+- Decide how to handle sessions created prior to deployment.
+- Assess impacts on Redis memory, expiration events, and login experience.
 
-### 10.3. Thay đổi namespace
+### 10.3. Changing Namespace
 
-Đổi namespace thường làm session cũ không còn được nhìn thấy bởi cấu hình mới. Nếu chấp nhận logout, có thể để key cũ hết TTL. Nếu cần giữ phiên, phải có migration/compatibility layer được thiết kế và kiểm thử; không chỉ thay chuỗi prefix trong annotation.
+Changing the namespace usually makes old sessions invisible to the new configuration. If forcing re-login is acceptable, let old keys expire by TTL. If sessions must be preserved, design and test a migration or compatibility layer rather than just changing the prefix string in the annotation.
 
-## 11. Kiểm thử namespace và TTL
+## 11. Testing Namespace and TTL
 
-Integration test nên xác minh namespace thực sự phân tách dữ liệu và mọi instance cùng namespace có thể đọc session.
+Integration tests should verify that namespaces actually isolate data and that all instances sharing a namespace can read the session.
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
+| Case | How to Test | Expected Result |
 |---|---|---|
-| Namespace cơ bản | Tạo session với namespace A | Key session nằm trong keyspace A theo implementation |
-| Namespace tách biệt | Tạo session ở A, truy vấn bằng repository B | B không đọc nhầm session của A |
-| Nhiều instance cùng namespace | Tạo session ở instance A, đọc ở B | B đọc được cùng session và thuộc tính |
-| Namespace không đồng nhất | A và B cấu hình khác namespace | Session không được chia sẻ; cấu hình mismatch được phát hiện |
-| Idle timeout | Tạo session với timeout ngắn | Session không còn hợp lệ sau thời gian không hoạt động theo repository |
-| TTL gia hạn | Truy cập session trước khi hết hạn | Thời hạn được cập nhật theo chính sách implementation |
-| Per-session timeout | Gọi `setMaxIdleTime` | Repository lưu timeout riêng và TTL phù hợp |
-| Absolute timeout | Request liên tục nhưng vượt giới hạn tổng | Ứng dụng kết thúc phiên theo logic absolute timeout riêng |
-| Redis unavailable khi save | Làm repository phát lỗi trong commit | Lỗi được quan sát; không trả thành công giả |
+| Basic namespace | Create session with namespace A | Session keys reside in keyspace A per implementation |
+| Namespace isolation | Create session in A, query via repository B | B does not mistakenly read A's session |
+| Multiple instances, same namespace | Create session on instance A, read on B | B reads the exact session and attributes |
+| Mismatched namespace | A and B configured with different namespaces | Sessions are not shared; configuration mismatch is caught |
+| Idle timeout | Create session with short timeout | Session becomes invalid after inactivity per repository |
+| TTL renewal | Access session before expiration | Expiration updates according to implementation policy |
+| Per-session timeout | Call `setMaxIdleTime` | Repository stores custom timeout and corresponding TTL |
+| Absolute timeout | Continuous requests exceeding total limit | Application ends session via separate absolute timeout logic |
+| Redis unavailable on save | Force repository error during commit | Error is observed; no false success returned |
 
-Không chỉ kiểm tra giá trị `getMaxIdleTime()` trong object. Hãy kiểm tra request sau, TTL Redis và trạng thái session qua repository. Khi kiểm tra TTL, dùng Redis test riêng và keyspace đúng namespace; tránh lệnh quét toàn bộ production keyspace.
+Do not check only `getMaxIdleTime()` in memory. Test subsequent requests, Redis TTL, and session state through the repository. When inspecting TTL, use an isolated test Redis and the exact namespace; avoid scanning the entire production keyspace.
 
-## 12. Kiểm thử SaveMode và dữ liệu mutable
+## 12. Testing SaveMode and Mutable Data
 
-Các bài test nên bao gồm:
+Tests should cover:
 
-1. Với `ON_SET_ATTRIBUTE`, gọi `put` một thuộc tính mới rồi đọc lại qua request thứ hai.
-2. Gọi `remove` và xác nhận thuộc tính không còn sau commit.
-3. Sửa collection tại chỗ mà không `put` lại; xác nhận hành vi theo mode đã cấu hình.
-4. Chuyển sang `ON_GET_ATTRIBUTE`, đọc rồi sửa object mutable và kiểm tra kết quả.
-5. Dùng `ALWAYS` và đo số byte/lệnh ghi khi session có nhiều thuộc tính.
-6. Thử hai request đồng thời cùng cập nhật một thuộc tính để xác định lost update.
-7. Thử thay thế DTO bất biến bằng `put` để kiểm tra thay đổi được lưu rõ ràng.
+1. With `ON_SET_ATTRIBUTE`, call `put` for a new attribute and read it back in a second request.
+2. Call `remove` and verify the attribute is gone after commit.
+3. Mutate a collection in place without calling `put` again; verify behavior matches the configured mode.
+4. Switch to `ON_GET_ATTRIBUTE`, read and mutate a mutable object, and verify the result.
+5. Use `ALWAYS` and measure bytes/write commands when a session has many attributes.
+6. Run two concurrent requests updating one attribute to observe lost updates.
+7. Replace an immutable DTO with `put` to verify updates persist cleanly.
 
-Test controller bằng `WebTestClient` giúp xác minh cookie và response. Test repository cần Redis thật hoặc Testcontainers để kiểm tra serialization, namespace, TTL và save timing. Mock repository không chứng minh TTL hay hành vi lệnh Redis.
+Controller tests with `WebTestClient` verify cookies and responses. Repository tests require real Redis or Testcontainers to test serialization, namespaces, TTLs, and save timing. Mocked repositories do not prove TTL or Redis command behavior.
 
-## 13. Kiểm thử FlushMode và thời điểm commit
+## 13. Testing FlushMode and Commit Timing
 
-`ON_SAVE` và `IMMEDIATE` cần được kiểm tra qua hành vi repository, không chỉ qua cấu hình được bind:
+`ON_SAVE` and `IMMEDIATE` must be verified through repository behavior, not just bound configuration:
 
-| Kiểm thử | Cách thực hiện | Điều cần xác minh |
+| Test | How to Perform | What to Verify |
 |---|---|---|
-| ON_SAVE | Thay đổi nhiều thuộc tính trong một request | Thay đổi được ghi ở ranh giới save/commit theo repository |
-| IMMEDIATE | Thực hiện các thao tác thay đổi session và quan sát datastore | Ghi được đẩy sớm theo semantics của implementation |
-| Save lỗi | Cho Redis từ chối hoặc timeout lệnh save | Publisher lỗi được truyền vào response lifecycle |
-| Response commit | Kiểm tra request đầy đủ với WebTestClient | Không chỉ test controller method; xác minh session đã persist sau response |
-| Explicit save | Gọi `session.save()` và nối publisher | Luồng chỉ tiếp tục khi save hoàn tất |
-| Fire-and-forget sai | Tạo subscription riêng trong test minh họa | Phát hiện response có thể hoàn tất trước save và lỗi bị tách rời |
+| ON_SAVE | Modify multiple attributes in one request | Changes are written at the save/commit boundary per repository |
+| IMMEDIATE | Perform session-modifying operations and observe datastore | Writes are pushed early per implementation semantics |
+| Save error | Make Redis reject or time out save commands | Error publisher propagates into the response lifecycle |
+| Response commit | Test full HTTP request with WebTestClient | Do not test only the controller method; verify session persisted after response |
+| Explicit save | Call `session.save()` and chain publisher | Flow continues only once save completes |
+| Bad fire-and-forget | Create a detached subscription in a demonstration test | Shows response can finish before save and errors are detached |
 
-Không dùng thời gian ngủ tùy ý để kết luận một lệnh đã được flush. Dùng đồng bộ test, đọc lại session qua repository và quan sát command/metrics trong Redis test.
+Do not use arbitrary sleep durations to assume a command was flushed. Use test synchronization, read the session back via the repository, and observe commands/metrics in test Redis.
 
-## 14. Giới hạn nhất quán khi nhiều request cùng session
+## 14. Consistency Limits Under Concurrent Requests on One Session
 
-Namespace chung giúp các instance thấy cùng dữ liệu; nó không tuần tự hóa request. Hai request có thể đọc cùng snapshot, thay đổi thuộc tính và save theo thứ tự khác nhau.
+A shared namespace lets instances see the same data; it does not serialize requests. Two requests can read the same snapshot, modify attributes, and save in different orders.
 
-Ví dụ lost update:
+Lost update example:
 
-1. A và B cùng đọc `app.cart.quantity = 1`.
-2. A tăng thành `2` và save.
-3. B cũng tăng từ snapshot cũ thành `2` rồi save sau.
-4. Giá trị cuối là `2`, dù hai thao tác tăng đã xảy ra.
+1. A and B both read `app.cart.quantity = 1`.
+2. A increments to `2` and saves.
+3. B also increments from the stale snapshot to `2` and saves afterward.
+4. The final value is `2`, even though two increments occurred.
 
-`SaveMode.ALWAYS` hoặc `FlushMode.IMMEDIATE` không sửa được vấn đề này. Chúng thay đổi tập thuộc tính hoặc thời điểm flush, không cung cấp compare-and-set cho nghiệp vụ.
+Neither `SaveMode.ALWAYS` nor `FlushMode.IMMEDIATE` fixes this problem. They change the attribute scope or flush timing, not business compare-and-set semantics.
 
-Với locale hoặc theme, last-write-wins có thể chấp nhận được. Với số lượng giỏ hàng, hạn mức, thanh toán hoặc trạng thái phê duyệt, hãy dùng database nghiệp vụ với transaction, optimistic locking/version column hoặc lệnh atomic. Session chỉ nên giữ ID tham chiếu hoặc trạng thái tạm.
+For locale or theme, last-write-wins may be acceptable. For cart quantities, quotas, payments, or approval states, use a business database with transactions, optimistic locking/version columns, or atomic commands. Sessions should hold only reference IDs or transient state.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Instance B không tìm thấy session do A tạo | Namespace hoặc database/index khác nhau | Đồng bộ namespace và Redis target trên mọi instance |
-| Hai ứng dụng đọc nhầm/đè dữ liệu session | Dùng chung namespace dù session domain độc lập | Tách namespace và kiểm tra ACL/key prefix |
-| Đổi namespace làm người dùng bị logout | Key cũ nằm dưới prefix trước đó | Lập kế hoạch migration hoặc chấp nhận hết hạn có kiểm soát |
-| Session hết hạn sớm | Idle timeout hoặc TTL bị cấu hình ngắn | Kiểm tra timeout hiệu lực, per-session max idle và TTL thực tế |
-| Session sống lâu hơn chính sách | Chỉ có idle timeout, thiếu absolute timeout | Bổ sung logic absolute timeout ở tầng xác thực |
-| Sửa list/map nhưng dữ liệu cũ vẫn còn | `ON_SET_ATTRIBUTE` không nhận biết mutation tại chỗ | Copy, tạo object mới và `put` lại; cân nhắc `ON_GET_ATTRIBUTE` |
-| Redis ghi quá nhiều | `ALWAYS` hoặc `ON_GET_ATTRIBUTE` với nhiều thuộc tính | Đo payload và chọn SaveMode phù hợp |
-| Save bị trễ hoặc lỗi ở cuối request | Repository flush trong response commit | Kiểm thử commit và xử lý lỗi persistence |
-| Response trả thành công trước khi save | Gọi `subscribe()` tách rời | Nối `session.save()` hoặc repository save vào publisher chính |
-| Hai request ghi đè thuộc tính | Không có kiểm soát concurrency | Dùng versioning/transaction ở kho nghiệp vụ |
+| Instance B cannot find session created by A | Different namespace or database/index | Align namespace and Redis target across all instances |
+| Two apps misread or overwrite session data | Sharing a namespace across independent session domains | Separate namespaces and check ACLs/key prefixes |
+| Changing namespace logs users out | Old keys live under the previous prefix | Plan a migration or accept controlled expiration |
+| Sessions expire too early | Idle timeout or TTL configured too short | Check effective timeout, per-session max idle, and actual TTL |
+| Sessions outlive policy | Only idle timeout exists, missing absolute timeout | Add absolute timeout logic at the authentication layer |
+| List/map modified yet old data remains | `ON_SET_ATTRIBUTE` does not detect in-place mutation | Copy, create a new object, and `put` again; consider `ON_GET_ATTRIBUTE` |
+| Excessive Redis writes | `ALWAYS` or `ON_GET_ATTRIBUTE` with many attributes | Measure payloads and pick an appropriate `SaveMode` |
+| Save delayed or errors at end of request | Repository flushes during response commit | Test commit behavior and handle persistence errors |
+| Response returns success before save completes | Called detached `subscribe()` | Chain `session.save()` or repository save into the main publisher |
+| Two requests overwrite attributes | No concurrency control | Use versioning/transactions in a business store |
 
-## 16. Quy trình chọn namespace, TTL và write policy
+## 16. Workflow for Choosing Namespace, TTL, and Write Policy
 
-Khi cấu hình Redis reactive cho Spring Session, thực hiện theo thứ tự:
+When configuring reactive Redis for Spring Session, proceed in order:
 
-1. Xác định session domain và đặt namespace riêng cho từng ứng dụng độc lập.
-2. Bảo đảm tất cả instance của cùng ứng dụng dùng chung namespace, Redis target và serializer.
-3. Chọn idle timeout theo yêu cầu bảo mật; thêm absolute timeout nếu cần giới hạn tổng thời gian đăng nhập.
-4. Kiểm tra cách repository cập nhật Redis TTL khi session được truy cập và lưu.
-5. Chọn `SaveMode.ON_SET_ATTRIBUTE` nếu code thay thế/xóa thuộc tính tường minh; cân nhắc mode khác khi cần theo dõi mutable object.
-6. Chọn `FlushMode.ON_SAVE` cho ranh giới save/commit thông thường; chỉ dùng `IMMEDIATE` khi đã hiểu semantics và đo chi phí.
-7. Ưu tiên DTO nhỏ, bất biến hoặc copy-on-write; không lưu object nghiệp vụ lớn trong session.
-8. Để WebFlux quản lý commit; nối `session.save()` hoặc `repository.save()` vào publisher khi cần lưu tường minh.
-9. Kiểm thử namespace, TTL, SaveMode, FlushMode, lỗi commit và hai request đồng thời bằng Redis thật.
-10. Theo dõi memory, TTL, latency, số lần save, lỗi serialization và tỷ lệ session mất bất thường.
+1. Identify session domains and assign a distinct namespace per independent application.
+2. Ensure all instances of the same application share the same namespace, Redis target, and serializer.
+3. Choose an idle timeout per security requirements; add an absolute timeout if total login duration must be capped.
+4. Verify how the repository updates Redis TTL when a session is accessed and saved.
+5. Choose `SaveMode.ON_SET_ATTRIBUTE` when code explicitly replaces/removes attributes; consider other modes when tracking mutable objects is required.
+6. Choose `FlushMode.ON_SAVE` for standard save/commit boundaries; use `IMMEDIATE` only after understanding its semantics and measuring overhead.
+7. Prefer small, immutable or copy-on-write DTOs; avoid storing large business objects in sessions.
+8. Let WebFlux manage commits; chain `session.save()` or `repository.save()` into the publisher when explicit persistence is needed.
+9. Test namespaces, TTLs, `SaveMode`, `FlushMode`, commit failures, and concurrent requests against real Redis.
+10. Monitor memory, TTLs, latency, save counts, serialization errors, and abnormal session loss rates.
 
-Namespace quyết định session nằm trong keyspace nào; timeout và TTL quyết định session được giữ bao lâu; SaveMode quyết định thuộc tính nào được lưu; FlushMode quyết định thời điểm ghi. Trong WebFlux, các thay đổi `WebSession` được lưu qua reactive lifecycle và response commit. Khi các instance dùng cùng cấu hình, thuộc tính được thay đổi theo cách repository nhận biết và publisher lưu được nối đúng vào luồng xử lý, session sẽ được chia sẻ nhất quán hơn mà không nhầm lẫn giữa TTL, chính sách ghi và transaction nghiệp vụ.
+The namespace determines which keyspace holds the session; timeouts and TTL control how long sessions are retained; `SaveMode` determines which attributes are saved; `FlushMode` determines when writes occur. In WebFlux, `WebSession` changes are persisted through the reactive lifecycle and response commit. When instances share consistent configuration, attributes are updated in ways the repository detects, and save publishers are properly chained into the processing flow, sessions are shared consistently without confusing TTLs, write policies, and business transactions.

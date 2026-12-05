@@ -1,29 +1,29 @@
-# Đảm bảo executor được làm sạch sau test
+# Ensuring Executors Are Cleaned Up After Tests
 
-> **Chương:** Async verification  
-> **Chương trình:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Mục tiêu:** Kiểm soát vòng đời executor khi kiểm thử ứng dụng Spring Modulith: biết khi nào task kết thúc, khi nào pool được phép đóng, cách chờ termination có giới hạn và cách giữ các kiểm chứng event, transaction, cơ sở dữ liệu, ranh giới module và CI đáng tin cậy.
+> **Chapter:** Async verification  
+> **Curriculum:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Goal:** Control executor lifecycles when testing Spring Modulith applications: know when tasks finish, when pools are allowed to close, how to await bounded termination, and how to keep event, transaction, database, module-boundary, and CI verifications trustworthy.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tác vụ hoàn tất**, **executor không còn việc**, **executor đã shutdown**, **executor đã terminated** và **Spring ApplicationContext đã đóng**.
-2. Xác định quyền sở hữu của executor: do một test tạo, do test suite/context tạo, hay do Spring application quản lý.
-3. Viết cleanup cho `ExecutorService` dùng `shutdown()`, `awaitTermination(...)`, `shutdownNow()` và đường xử lý interruption có deadline.
-4. Phân biệt `Future.cancel(true)`, `CompletableFuture.cancel(...)` và sự thật underlying worker đã dừng.
-5. Đặt logic lifecycle ở `@AfterEach`/`@AfterAll` hoặc `try/finally` phù hợp với scope; không đóng pool đang được các test khác dùng.
-6. Chờ business side effect đã commit khi `@ApplicationModuleListener` xử lý sự kiện Spring Modulith bất đồng bộ, không dùng trạng thái executor thay cho business oracle.
-7. Thiết kế test kiểm tra **rejection, queue drain, exception, timeout, callback đến muộn** và cách phục hồi khi worker không ngừng.
-8. Cấu hình và quan sát `ThreadPoolTaskExecutor` của Spring ở test context riêng khi cần kiểm tra chính shutdown semantics.
-9. Tránh xung đột với Spring TestContext caching, `@DirtiesContext`, JUnit parallelism, database Testcontainers và event publication registry.
-10. Đưa kiến trúc `ApplicationModules.verify()`, `@ApplicationModuleTest` và integration/cleanup tests vào quality gate CI.
+1. Distinguish **task completed**, **executor idle**, **executor shut down**, **executor terminated**, and **Spring ApplicationContext closed**.
+2. Determine executor ownership: created by a single test, created by a test suite/context, or managed by the Spring application.
+3. Write cleanup for `ExecutorService` using `shutdown()`, `awaitTermination(...)`, `shutdownNow()`, and bounded interruption handling.
+4. Distinguish `Future.cancel(true)`, `CompletableFuture.cancel(...)`, and the actual fact that an underlying worker stopped.
+5. Place lifecycle logic in `@AfterEach`/`@AfterAll` or `try/finally` matching scope; never shut down a pool shared by other tests.
+6. Await committed business side effects when `@ApplicationModuleListener` processes Spring Modulith events asynchronously, rather than using executor state as a business oracle.
+7. Design tests checking **rejection, queue drain, exceptions, timeouts, late callbacks**, and recovery when workers refuse to stop.
+8. Configure and observe Spring's `ThreadPoolTaskExecutor` in an isolated test context when verifying shutdown semantics themselves.
+9. Avoid conflicts with Spring TestContext caching, `@DirtiesContext`, JUnit parallelism, Testcontainers databases, and the event publication registry.
+10. Place `ApplicationModules.verify()` architecture checks, `@ApplicationModuleTest`, and integration/cleanup tests into CI quality gates.
 
-**Thông điệp:** **Không để test kết thúc với một executor do chính test tạo vẫn đang chạy**, nhưng cũng **không được shutdown executor toàn ứng dụng sau mỗi test method**. Cleanup đúng nghĩa là *đúng owner, đúng thứ tự, có deadline, có bằng chứng termination và không phá công việc nghiệp vụ đã commit*.
+**Key message:** **Never let a test end with a test-created executor still running**, yet **never shut down an application-wide executor after every test method**. Proper cleanup means *right owner, right order, bounded deadline, verified termination, and no disruption to committed business work*.
 
-## 2. Executor leak là gì và vì sao làm test flaky?
+## 2. What Is an Executor Leak and Why Does It Make Tests Flaky?
 
-`ExecutorService` giữ thread pool, hàng đợi và các task. Nếu một test tự tạo pool rồi không đóng:
+An `ExecutorService` holds thread pools, queues, and tasks. If a test creates a pool and fails to close it:
 
 ~~~java
 @Test
@@ -31,98 +31,98 @@ void leaks_threads() {
     ExecutorService executor = Executors.newFixedThreadPool(2);
     executor.submit(() -> doSomeWork());
 
-    // Sai: method return mà không shutdown executor.
+    // Wrong: method returns without shutting down the executor.
 }
 ~~~
 
-Những tác động có thể xảy ra:
+Possible consequences:
 
-- Non-daemon worker giữ JVM test fork chưa thể kết thúc.
-- Task của test trước tiếp tục ghi vào database của test tiếp theo.
-- Thread/queue tích tụ khi chạy nhiều lớp test.
-- Context/DB container bị đóng khi worker vẫn sử dụng resource.
-- `@AfterEach` xóa fixture trước khi task chậm hoàn tất.
-- Exception ở thread nền không được JUnit quan sát trực tiếp.
-- CI job timeout, nhưng lỗi thực chất là **lifecycle leak**, không phải business timeout.
+- Non-daemon workers prevent the test JVM fork from exiting.
+- Tasks from an earlier test keep writing into the next test's database.
+- Threads and queues accumulate across test classes.
+- Context/DB containers close while workers still use resources.
+- `@AfterEach` deletes fixtures before slow tasks finish.
+- Background thread exceptions go unobserved directly by JUnit.
+- CI jobs time out, even though the real bug is a **lifecycle leak**, not a business timeout.
 
-### Đừng kết luận leak chỉ vì thấy thread còn sống
+### Do Not Assume a Leak Merely Because Threads Are Alive
 
-Spring-managed executors có thể **cố ý sống cùng ApplicationContext**. Khi một test method xong nhưng context vẫn cached, thread pool chưa shutdown không nhất thiết là leak. Cần hỏi: **pool có đang ở đúng lifecycle mà owner yêu cầu không?**
+Spring-managed executors may **intentionally live alongside the `ApplicationContext`**. When a test method finishes while the context stays cached, a thread pool still running is not automatically a leak. Ask instead: **is the pool in the lifecycle state its owner expects?**
 
-| Triệu chứng | Có thể là lỗi | Có thể là bình thường |
+| Symptom | Possibly a bug? | Possibly normal? |
 | --- | --- | --- |
-| Test-owned executor còn active sau `@AfterEach` | Có, resource chưa cleanup | Không, nếu cleanup contract cố ý chuyển ownership |
-| Spring executor idle sau một test method | Không nhất thiết | ApplicationContext còn sống để cache |
-| Pool đã `shutdown()` nhưng chưa `isTerminated()` | Có task còn chạy | Graceful shutdown đang hoàn tất |
-| Business READY nhưng active executor > 0 | Có nhánh/retry khác | Pool đang xử lý tác vụ hợp lệ khác |
-| `isTerminated() == true` nhưng side effect sai | Business test không đủ | Executor lifecycle đúng, logic sai |
+| Test-owned executor still active after `@AfterEach` | Yes, uncleaned resource | No, unless cleanup contract intentionally transfers ownership |
+| Spring executor idle after one test method | Not necessarily | `ApplicationContext` remains alive for caching |
+| Pool called `shutdown()` but not yet `isTerminated()` | Tasks still running | Graceful shutdown finishing |
+| Business READY while active executor > 0 | Another branch/retry exists | Pool handling other valid work |
+| `isTerminated() == true` yet side effect wrong | Insufficient business test | Executor lifecycle fine, business logic flawed |
 
-**Không dùng một phép đo thread count toàn JVM** làm assertion duy nhất. JUnit, Spring, database driver và Testcontainers cũng có thể tạo thread nền hợp lệ.
+**Never use a JVM-wide thread count** as your sole assertion. JUnit, Spring, database drivers, and Testcontainers legitimately spawn background threads as well.
 
-## 3. Mô hình trạng thái của ExecutorService
+## 3. State Model of ExecutorService
 
-Java phân biệt việc **ngừng nhận task** và việc **mọi task đã kết thúc**.
+Java distinguishes **stopping new task acceptance** from **all tasks finishing**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RUNNING
     RUNNING --> SHUTDOWN: shutdown()
     RUNNING --> STOP_REQUESTED: shutdownNow()
-    SHUTDOWN --> STOP_REQUESTED: shutdownNow() nếu quá hạn
-    SHUTDOWN --> TERMINATED: Mọi task đã xử lý
-    STOP_REQUESTED --> TERMINATED: Worker thực sự kết thúc
+    SHUTDOWN --> STOP_REQUESTED: shutdownNow() on timeout
+    SHUTDOWN --> TERMINATED: All tasks processed
+    STOP_REQUESTED --> TERMINATED: Workers actually exited
     TERMINATED --> [*]
 ~~~
 
-- `shutdown()`: không nhận task mới, nhưng cho những task đã submit cơ hội hoàn tất.
-- `shutdownNow()`: cố gắng ngắt task đang chạy và trả về các task chưa bắt đầu. **Không bảo đảm** worker đã ngừng.
-- `isShutdown()`: đã yêu cầu shutdown, **không phải** đã kết thúc.
-- `isTerminated()`: mọi task đã kết thúc sau shutdown.
-- `awaitTermination(timeout, unit)`: đợi pool thực sự terminated trong thời hạn, trả boolean.
-- `Future.isDone()`: future đã complete/cancel/exceptional, **không phải luôn là bằng chứng side effect cuối đã commit**.
+- `shutdown()`: stops accepting new tasks, while giving already-submitted tasks a chance to complete.
+- `shutdownNow()`: attempts to interrupt running tasks and returns unstarted tasks. **Does not guarantee** workers stopped.
+- `isShutdown()`: shutdown was requested, **not** finished.
+- `isTerminated()`: all tasks finished after shutdown.
+- `awaitTermination(timeout, unit)`: waits for true pool termination within the deadline, returning a boolean.
+- `Future.isDone()`: future completed/canceled/failed exceptionally, **not always proof the final side effect committed**.
 
-### Quy trình graceful shutdown có fallback
+### Graceful Shutdown Pattern with Fallback
 
 ~~~text
 1. executor.shutdown()
 2. awaitTermination(grace period)
-3. Nếu chưa terminated:
+3. If not terminated:
        executor.shutdownNow()
        awaitTermination(force period)
-4. Nếu vẫn chưa terminated:
-       FAIL cleanup, giữ diagnostics, không giả vờ đã dọn
+4. If still not terminated:
+       FAIL cleanup, preserve diagnostics, do not pretend cleanup succeeded
 ~~~
 
-**Đường trên chỉ dùng khi test sở hữu pool.** Đừng áp dụng vào `@AfterEach` trên executor Spring global được chia sẻ giữa các module.
+**Only use this path when the test owns the pool.** Never run it in `@AfterEach` against a global Spring executor shared across modules.
 
-## 4. Quyền sở hữu và phạm vi vòng đời
+## 4. Ownership and Lifecycle Scope
 
-| Executor/worker | Chủ sở hữu | Thời điểm cleanup thông thường |
+| Executor / worker | Owner | Typical cleanup timing |
 | --- | --- | --- |
-| `Executors.newSingleThreadExecutor()` trong method | Test method | `try/finally` trong chính method |
-| Executor được tạo ở `@BeforeEach` | Test instance/method | `@AfterEach` |
-| Executor được tạo ở `@BeforeAll` dùng chung class | Test class | `@AfterAll`, sau mọi test và task |
-| Static/shared executor toàn suite | Suite/launcher | Sau toàn suite, không từ mỗi method |
-| `ThreadPoolTaskExecutor` bean của Spring | ApplicationContext | Context lifecycle/shutdown hook |
-| Executor bên trong Testcontainers/driver | Hạ tầng thư viện | Theo resource owner, không tự tắt thread thư viện |
-| Background task từ `@ApplicationModuleListener` | Ứng dụng/event infrastructure | Chờ business completion hoặc shutdown theo lifecycle app |
-| Async task thuộc fake test-only bean | Test fixture đã thiết kế | Theo fixture scope và controlled termination |
+| `Executors.newSingleThreadExecutor()` inside method | Test method | `try/finally` inside that same method |
+| Executor created in `@BeforeEach` | Test instance/method | `@AfterEach` |
+| Executor created in `@BeforeAll` shared by class | Test class | `@AfterAll`, after all tests and tasks |
+| Suite-wide static/shared executor | Suite/launcher | After entire suite, never per method |
+| Spring `ThreadPoolTaskExecutor` bean | `ApplicationContext` | Context lifecycle/shutdown hook |
+| Executor inside Testcontainers/driver | Library infrastructure | Per resource owner; never shut down library threads manually |
+| Background tasks from `@ApplicationModuleListener` | Application/event infrastructure | Await business completion or shut down per app lifecycle |
+| Async tasks inside test-only fake bean | Designed test fixture | Per fixture scope and controlled termination |
 
-### Một quy tắc kiểm tra ownership
+### Ownership Verification Rule
 
-Trước khi gọi `shutdownNow()`, trả lời được:
+Before calling `shutdownNow()`, answer:
 
-1. Code nào tạo pool?
-2. Có test hoặc bean khác đang submit vào pool đó không?
-3. Nếu pool dừng ngay, task đang commit transaction có bị ảnh hưởng không?
-4. Có cơ chế quiescence/biz outcome trước shutdown không?
-5. Ai chịu trách nhiệm nếu pool không terminate?
+1. Which code created the pool?
+2. Can any other test or bean submit to this pool?
+3. If the pool stops now, could an in-flight transaction commit be disrupted?
+4. Is there a quiescence or business-outcome check before shutdown?
+5. Who is responsible if the pool fails to terminate?
 
-Nếu không chắc pool thuộc test, **không tự ý tắt**.
+If you are not certain the test owns the pool, **do not shut it down**.
 
-## 5. Unit test: mẫu cleanup cơ bản với try/finally
+## 5. Unit Test: Basic Cleanup Pattern with try/finally
 
-Khi một test chỉ cần chạy một task Java ngoài Spring, có thể dùng:
+When a test simply needs to run a Java task outside Spring, you can write:
 
 ~~~java
 @Test
@@ -151,17 +151,17 @@ void computes_in_background() throws Exception {
 }
 ~~~
 
-Trong code thật, thêm imports JUnit, AssertJ, `ExecutorService`, `Executors`, `Future` và `TimeUnit`. Nếu thread bị interrupt trong cleanup, phải yêu cầu shutdown sớm, giữ interrupt status và bảo đảm failure được báo; xem helper mục 6.
+In real code, add JUnit, AssertJ, `ExecutorService`, `Executors`, `Future`, and `TimeUnit` imports. If the thread is interrupted during cleanup, request early shutdown, preserve the interrupt status, and ensure failures surface; see the helper in section 6.
 
-**Vì sao `result.get(...)` chưa thay thế cleanup?** Future của một task thành công không tự kết thúc toàn executor. Pool vẫn có thread chờ các task kế tiếp cho tới khi owner shutdown.
+**Why does `result.get(...)` not replace cleanup?** A single task's future succeeding does not shut down the executor itself. The pool retains threads waiting for future tasks until its owner shuts it down.
 
-### Không tạo pool chỉ để kiểm tra logic đồng bộ
+### Do Not Spin Up a Pool Just to Test Synchronous Logic
 
-Nếu phép tính là `20 + 22` và yêu cầu không có concurrency, unit test trực tiếp nhanh và chắc chắn hơn. Ví dụ trên chỉ nhằm minh họa lifecycle. Chỉ kiểm thử async thật khi scheduling/cancellation là hành vi cần chứng minh.
+If the computation is `20 + 22` with no concurrency requirement, a direct unit test is faster and cleaner. The example above illustrates lifecycle only. Test real async pools only when scheduling or cancellation is the behavior under test.
 
-## 6. Helper đóng executor có deadline và xử lý interruption
+## 6. Bounded Executor Shutdown Helper with Interruption Handling
 
-Một helper tái sử dụng giúp hạn chế quên shutdown ở nhiều test:
+A reusable helper prevents forgetting shutdown across multiple tests:
 
 ~~~java
 package com.example.shop.testing;
@@ -212,24 +212,24 @@ public final class ExecutorCleanup {
 }
 ~~~
 
-### Giải thích từng quyết định
+### Rationale Behind Each Decision
 
-- `shutdown()` được ưu tiên để task đã submit có thể hoàn tất tự nhiên.
-- Chỉ nếu quá grace period mới gọi `shutdownNow()`.
-- Sau force request, tiếp tục kiểm tra `awaitTermination` — không coi return của `shutdownNow()` là proof.
-- Khi cleanup thread bị interrupt, yêu cầu force shutdown và **khôi phục interrupt flag** trước khi truyền exception.
-- Helper không tự đóng `ApplicationContext`, không xóa database và không dùng cho pool thuộc Spring.
-- Nó báo `AssertionError` nếu không thể bảo đảm termination; không nuốt lỗi để CI xanh.
+- `shutdown()` comes first so submitted tasks can finish naturally.
+- Only if the grace period expires does it call `shutdownNow()`.
+- After forcing, it checks `awaitTermination` again — never treating `shutdownNow()` returning as termination proof.
+- When the cleanup thread is interrupted, it requests force shutdown and **restores the interrupt flag** before rethrowing.
+- The helper never closes `ApplicationContext`, deletes databases, or touches Spring-owned pools.
+- It throws `AssertionError` when termination cannot be verified; never swallow errors just to keep CI green.
 
-**Giới hạn:** Helper chờ task trong executor kết thúc. Nếu task đã enqueue công việc sang hệ thống khác, executor terminated không chứng minh remote/business work hoàn tất.
+**Limit:** The helper waits for tasks inside the executor to finish. If a task enqueued work to another system, executor termination does not prove remote/business work finished.
 
-### Mốc ngân sách
+### Budget Distinction
 
-`gracefulWait` và `forcedWait` là budget dọn tài nguyên **khác** Awaitility budget cho business outcome. Chọn qua số liệu test và failure policy, không sao chép vô điều kiện cùng một số cho mọi môi trường.
+`gracefulWait` and `forcedWait` are resource-cleanup budgets, **distinct from** Awaitility budgets for business outcomes. Choose them from test telemetry and failure policies rather than copying one number across every environment.
 
-## 7. @BeforeEach và @AfterEach: scope của executor
+## 7. @BeforeEach and @AfterEach: Executor Scope
 
-Khi một lớp JUnit tạo executor trước mỗi method:
+When a JUnit class creates an executor before each test method:
 
 ~~~java
 package com.example.shop.testing;
@@ -276,14 +276,14 @@ class PerTestExecutorLifecycleTest {
 }
 ~~~
 
-Nếu test body ném assertion error hoặc timeout, `@AfterEach` vẫn được JUnit gọi theo lifecycle thông thường. **Nếu JVM/process bị kill cưỡng bức**, không có bảo đảm cleanup Java vẫn chạy; CI cần job-level timeout và môi trường cô lập.
+If the test body throws an assertion error or times out, `@AfterEach` still runs under JUnit's lifecycle. **If the JVM/process is forcefully killed**, Java cleanup has no guarantee of running; CI needs job-level timeouts and isolated environments.
 
-### Khi nào dùng @AfterAll?
+### When to Use @AfterAll?
 
-Nếu pool được tạo ở `@BeforeAll` rồi chia sẻ giữa nhiều test methods, đóng trong `@AfterEach` sẽ làm method tiếp theo gặp `RejectedExecutionException`. Khi ấy:
+If a pool is created in `@BeforeAll` and shared across test methods, closing it in `@AfterEach` will cause the next method to hit `RejectedExecutionException`. Instead:
 
 ~~~java
-// Skeleton: dùng cùng test class lifecycle và access pattern.
+// Skeleton: follows class-level lifecycle and access pattern.
 @BeforeAll
 static void startSuitePool() {
     suitePool = Executors.newFixedThreadPool(4);
@@ -298,47 +298,47 @@ static void stopSuitePool() throws InterruptedException {
 }
 ~~~
 
-Code trên là phần minh họa; cần field `static ExecutorService suitePool`. Phải xác định có test methods chạy song song và có còn task outstanding khi đến `@AfterAll` không.
+This snippet is illustrative; declare `static ExecutorService suitePool`. Verify whether test methods run in parallel and whether tasks remain outstanding when `@AfterAll` runs.
 
-### Lưu ý setup fail giữa chừng
+### Partial Setup Failures
 
-`@BeforeEach` có thể ném lỗi sau khi tạo pool. Dùng null guards như trên và tránh tạo nhiều resource rồi chỉ dọn resource cuối. Với fixture phức tạp, có thể dùng một test resource owner/lifecycle extension được thiết kế riêng, nhưng không làm chuyện này thành global executor controller.
+`@BeforeEach` can throw after creating a pool. Include null guards as above and avoid creating multiple resources where only the last one gets cleaned up. For complex fixtures, a dedicated test resource owner/lifecycle extension may help, without turning it into a global executor controller.
 
-## 8. Future hoàn thành và executor sạch là hai điều khác nhau
+## 8. Future Completion and Clean Executors Are Two Different Things
 
-Một test có thể chờ Future nhưng không shutdown pool:
+A test can await a `Future` without shutting down the pool:
 
 ~~~java
 Future<Integer> result = executor.submit(() -> 42);
 assertThat(result.get(2, TimeUnit.SECONDS))
         .isEqualTo(42);
 
-// Nếu không shutdown, executor vẫn nhận task mới.
+// Without shutdown, the executor still accepts new tasks.
 ~~~
 
-Một test khác có thể shutdown pool khi Future chưa xong:
+Another test can shut down the pool while a `Future` is still running:
 
 ~~~java
 Future<?> job = executor.submit(() -> writeToDatabase());
 
 executor.shutdown();
-// Graceful: job đã submit có thể vẫn đang chạy.
+// Graceful: submitted job may still be running.
 ~~~
 
-| Phép kiểm | Chứng minh | Không chứng minh |
+| Check | Proves | Does not prove |
 | --- | --- | --- |
-| `Future.get` trả kết quả | Task đại diện bởi Future hoàn tất bình thường | Pool terminated |
-| `Future.isDone` | Task Future đã ở trạng thái hoàn tất/cancel | Side effect theo business contract đã commit |
-| `executor.isShutdown` | Pool không nhận task mới theo shutdown | Worker đã ngừng |
-| `executor.isTerminated` | Pool đã kết thúc mọi task sau shutdown | Side effect ngoài executor đã hoàn tất |
-| `executor.awaitTermination` true | Pool thực sự terminated trong deadline | Các async jobs đã delegate sang broker/remote đã xong |
-| Public API đọc `READY` | Business side effect visible theo contract | Tất cả pool trong JVM idle |
+| `Future.get` returns result | Task represented by Future finished normally | Pool terminated |
+| `Future.isDone` | Future reached completed/canceled state | Business side effect committed |
+| `executor.isShutdown` | Pool rejects new tasks per shutdown | Workers stopped |
+| `executor.isTerminated` | Pool finished all tasks after shutdown | External side effects finished |
+| `executor.awaitTermination` true | Pool actually terminated within deadline | Remote/broker async jobs finished |
+| Public API reads `READY` | Business side effect visible per contract | Every pool in JVM is idle |
 
-**Test tốt có thể cần hai assertion riêng:** trước tiên business outcome đạt, sau đó owned executor không leak. Với Spring-managed listener, không lấy global executor `isTerminated` làm điều kiện của từng test method.
+**Good tests may need two separate assertions:** first the business outcome succeeded, then the owned executor did not leak. For Spring-managed listeners, never use global executor `isTerminated` as a per-method pass condition.
 
-## 9. Cancellation, interruption và các điểm không thể dừng ngay
+## 9. Cancellation, Interruption, and Non-Interruptible Points
 
-`Future.cancel(true)` từ `ExecutorService.submit` có thể yêu cầu interrupt; điều đó không bảo đảm task đã dừng:
+`Future.cancel(true)` from `ExecutorService.submit` can request interruption; that does not guarantee the task stopped:
 
 ~~~java
 Future<?> task = executor.submit(() -> {
@@ -347,39 +347,39 @@ Future<?> task = executor.submit(() -> {
     }
 });
 
-task.cancel(true); // Chỉ yêu cầu cancel.
+task.cancel(true); // Requests cancellation only.
 ~~~
 
-Một worker hợp tác cần:
+A cooperative worker needs to:
 
-- Kiểm tra flag hoặc chặn ở `InterruptedException`-aware operation.
-- Không nuốt `InterruptedException` rồi tiếp tục làm việc.
-- Kết thúc/rollback một transaction dang dở theo chính sách.
-- Trả tài nguyên trong `finally`.
-- Không gọi external API tiếp sau khi biết cancellation được chấp nhận.
-- Có deadline tổng để không giữ CI vô hạn.
+- Check the interrupt flag or block in `InterruptedException`-aware operations.
+- Never swallow `InterruptedException` and keep working.
+- Conclude or roll back an in-progress transaction per policy.
+- Release resources inside `finally`.
+- Avoid subsequent external API calls after observing cancellation.
+- Have an overall deadline so CI is never held indefinitely.
 
-### Phản mẫu
+### Anti-Pattern
 
 ~~~java
 while (true) {
     try {
         Thread.sleep(100);
     } catch (InterruptedException ignored) {
-        // Sai: worker không dừng và nuốt signal.
+        // Wrong: worker does not stop and swallows the signal.
     }
 }
 ~~~
 
-`shutdownNow()` có thể không terminate pool nếu task bỏ qua interruption. Báo lỗi leak, không dùng `Thread.stop()` hay kill toàn JVM trong một cleanup test bình thường.
+`shutdownNow()` may fail to terminate the pool if tasks ignore interrupts. Report a leak error rather than using `Thread.stop()` or killing the whole JVM during normal test cleanup.
 
-### CompletableFuture khác FutureTask
+### CompletableFuture Differs from FutureTask
 
-`CompletableFuture.cancel(true)` chủ yếu thay đổi trạng thái completion; `mayInterruptIfRunning` không được dùng để interrupt underlying action theo semantics `CompletableFuture`. Đừng assert `isCancelled() == true` rồi kết luận thread đã ngừng. Nếu cần cancellation thật, thiết kế cancellation token/cooperative worker và một termination signal riêng.
+`CompletableFuture.cancel(true)` primarily transitions completion state; `mayInterruptIfRunning` is not used to interrupt the underlying action under `CompletableFuture` semantics. Do not assert `isCancelled() == true` and assume the thread stopped. If real cancellation is needed, design a cancellation token / cooperative worker and a separate termination signal.
 
-## 10. Graceful drain, queued tasks và rejection
+## 10. Graceful Drain, Queued Tasks, and Rejection
 
-Khi gọi `shutdown()`, những task đã được chấp nhận trước đó có thể tiếp tục hoàn thành. Sau shutdown, lệnh `submit` mới thường bị từ chối qua `RejectedExecutionException`.
+When `shutdown()` is called, previously accepted tasks may still run to completion. Afterward, new `submit` calls are normally rejected with `RejectedExecutionException`.
 
 ~~~java
 ExecutorService executor =
@@ -405,17 +405,17 @@ try {
 }
 ~~~
 
-Cần static imports AssertJ và imports `Executors`, `ExecutorService`, `Future`, `TimeUnit`, `RejectedExecutionException`. Ví dụ trên dùng test-owned executor; `finally` vẫn cố stop nếu assert/await trước đó fail.
+Add static AssertJ imports and imports for `Executors`, `ExecutorService`, `Future`, `TimeUnit`, and `RejectedExecutionException`. This example uses a test-owned executor; `finally` still attempts a stop if an earlier assert/await fails.
 
-### Không dùng trạng thái queue làm oracle duy nhất
+### Never Use Queue State as the Sole Oracle
 
-Một task vừa rời queue có thể đang **chạy**, nên `queue.size() == 0` không có nghĩa pool idle. `getActiveCount() == 0` tại một thời điểm cũng không phải bằng chứng mọi task đã được nhận, đã commit hoặc không còn task đến muộn.
+A task that just left the queue may still be **running**, so `queue.size() == 0` does not mean the pool is idle. `getActiveCount() == 0` at one instant likewise does not prove all tasks were received, committed, or that no late tasks remain.
 
-Với test-owned pool, `awaitTermination` là oracle lifecycle mạnh hơn. Với event-based Spring work, nên dùng **business completion state/registry/quiescence policy** riêng.
+For test-owned pools, `awaitTermination` is a stronger lifecycle oracle. For event-based Spring work, use a dedicated **business completion state / registry / quiescence policy**.
 
-## 11. Named threads và observability khi CI báo leak
+## 11. Named Threads and Observability When CI Reports Leaks
 
-Tên thread có ích khi chẩn đoán task nào thuộc fixture:
+Thread names help diagnose which fixture owns a leaked task:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -431,64 +431,64 @@ ExecutorService executor =
         Executors.newFixedThreadPool(2, factory);
 ~~~
 
-Cần imports `java.util.concurrent.ThreadFactory` và `java.util.concurrent.atomic.AtomicInteger`.
+Requires importing `java.util.concurrent.ThreadFactory` and `java.util.concurrent.atomic.AtomicInteger`.
 
-**Không ép `setDaemon(true)` chỉ để JVM có thể thoát.** Daemon thread có thể che leak và bị chấm dứt khi JVM kết thúc, dù công việc vẫn dang dở. Bảo đảm termination đúng mới là mục tiêu.
+**Never force `setDaemon(true)` merely so the JVM can exit.** Daemon threads can mask leaks and get abruptly killed on JVM shutdown while work is half-done. Verifying clean termination is the goal.
 
-### Những số liệu nên ghi khi shutdown fail
+### Metrics to Record When Shutdown Fails
 
-| Tín hiệu | Công dụng |
+| Signal | Purpose |
 | --- | --- |
-| `executor.isShutdown()` | Đã yêu cầu dừng chưa |
-| `executor.isTerminated()` | Dừng thật chưa |
-| Worker thread names / stack traces | Tìm task bị block |
-| Active count/queue size khi dùng `ThreadPoolExecutor` | Gợi ý congestion, không phải oracle hoàn chỉnh |
-| Future completion/exception | Biết task cụ thể có lỗi không |
-| Correlation ID | Tìm event của đúng test |
-| Consumer DB state/registry state | Phân biệt executor leak với business failure |
-| Deadline sử dụng | Biết timeout thuộc tầng nào |
+| `executor.isShutdown()` | Whether stop was requested |
+| `executor.isTerminated()` | Whether stop actually completed |
+| Worker thread names / stack traces | Locate blocked tasks |
+| Active count / queue size with `ThreadPoolExecutor` | Hints at congestion, not a complete oracle |
+| Future completion / exception | Reveal whether a specific task errored |
+| Correlation ID | Trace events for the exact test |
+| Consumer DB / registry state | Distinguish executor leak from business failure |
+| Deadlines used | Identify which layer timed out |
 
-Không tự khẳng định “zero extra JVM threads” vì JUnit/Spring/driver có thread nền hợp lệ không thuộc fixture.
-## 12. Spring-managed executor không thuộc @AfterEach của từng method
+Never assert “zero extra JVM threads”, because JUnit/Spring/drivers legitimately maintain background threads unrelated to your fixture.
+## 12. Spring-Managed Executors Do Not Belong in Per-Method @AfterEach
 
-Với Spring Boot, `@Async` và những thành phần bất đồng bộ có thể sử dụng executor do ApplicationContext quản lý. Đặc điểm vòng đời khác với pool tạo bằng `Executors.newFixedThreadPool(...)` trong unit test:
+In Spring Boot, `@Async` and asynchronous components can use an executor managed by the `ApplicationContext`. Its lifecycle differs from a pool created via `Executors.newFixedThreadPool(...)` in a unit test:
 
-- Bean executor sống cùng context cho đến khi context được đóng/refresh theo policy.
-- Spring TestContext **thường cache context** qua nhiều test classes tương thích.
-- Một test method kết thúc **không** có nghĩa bean executor cần shutdown.
-- Test khác có thể đang dùng cùng context và cùng executor.
-- `@DirtiesContext` hoặc suite shutdown có thể làm container đóng executor và các bean phụ thuộc.
+- The executor bean lives with the context until closed/refreshed per policy.
+- Spring TestContext **typically caches contexts** across compatible test classes.
+- A test method ending **does not** mean the executor bean should shut down.
+- Other tests may be sharing the same context and executor.
+- `@DirtiesContext` or suite shutdown can cause the container to close the executor and dependent beans.
 
-### Hai test có cùng context nhưng khác mục tiêu
+### Two Tests Sharing a Context Style With Different Goals
 
-| Test | Điều phải xác minh | Có shutdown executor sau method không? |
+| Test | What must be verified | Shut down executor after method? |
 | --- | --- | --- |
-| Unit test tạo ExecutorService riêng | Worker và pool owned được dọn | Có, tại `@AfterEach`/`finally` |
-| `@ApplicationModuleTest` kiểm tra producer publication | Event đúng type/payload | Không tắt Spring executor toàn context |
-| Consumer integration event | Side effect sau commit đúng | Không tắt Spring executor; await public business state |
-| Spring executor shutdown contract test | Bean đóng đúng khi context close | Dùng context **riêng biệt** được test sở hữu |
-| Testcontainers integration | Context, DB, registry có lifecycle phù hợp | Không stop pool/DB shared trước worker |
+| Unit test creating its own `ExecutorService` | Owned worker and pool cleaned up | Yes, in `@AfterEach`/`finally` |
+| `@ApplicationModuleTest` checking producer publication | Event matches type/payload | Never shut down context-wide Spring executor |
+| Consumer event integration | Post-commit side effect accurate | Never shut down Spring executor; await public business state |
+| Spring executor shutdown contract test | Bean closes cleanly when context closes | Use a **separate, test-owned** context |
+| Testcontainers integration | Context, DB, registry aligned | Never stop shared pool/DB before workers |
 
-### Lỗi tiêu biểu
+### Typical Mistake
 
 ~~~java
-// Anti-pattern: executor là bean dùng chung ApplicationContext.
+// Anti-pattern: executor is a shared ApplicationContext bean.
 @Autowired
 ThreadPoolTaskExecutor taskExecutor;
 
 @AfterEach
 void tearDown() {
-    taskExecutor.shutdown(); // Có thể phá test khác.
+    taskExecutor.shutdown(); // Can break other tests.
 }
 ~~~
 
-Kể cả khi code chạy qua `@SpringBootTest` và pool đang idle, hành động này vẫn làm các method khác không thể schedule `@Async` job. Đây không phải cleanup đúng ownership.
+Even if the code runs under `@SpringBootTest` while the pool is idle, this leaves other methods unable to schedule `@Async` jobs. That is improper ownership cleanup.
 
-**Thay thế:** Chờ business state cần chứng minh trong test; để Spring quản lý shutdown của bean khi context đóng. Chỉ viết test shutdown riêng nếu chính lifecycle là feature muốn kiểm tra.
+**Alternative:** Await the business state under test; let Spring manage bean shutdown when the context closes. Write a dedicated shutdown test only if lifecycle itself is the feature under test.
 
-## 13. Cấu hình ThreadPoolTaskExecutor: giới hạn và shutdown policy
+## 13. Configuring ThreadPoolTaskExecutor: Bounds and Shutdown Policy
 
-Một bean executor có thể được cấu hình rõ ràng:
+An executor bean can be configured explicitly:
 
 ~~~java
 package com.example.shop.config;
@@ -519,32 +519,32 @@ class AsyncExecutorConfiguration {
 }
 ~~~
 
-Đây là **cấu hình minh họa**, không phải chuẩn mặc định. Nếu ứng dụng đã có `AsyncConfigurer` hoặc các `TaskExecutor` khác, **tên bean và resolution của `@Async` phải được xác minh** theo cấu hình thực tế; định nghĩa bean tên `taskExecutor` đơn độc không bảo đảm mọi async path dùng chính pool này.
+This is an **illustrative configuration**, not a universal default. If an application already defines `AsyncConfigurer` or other `TaskExecutor` beans, **bean naming and `@Async` resolution must be verified** against the real configuration; defining a bean named `taskExecutor` alone does not guarantee every async path routes to it.
 
-### Ý nghĩa của cấu hình
+### Meaning of Each Setting
 
-| Thiết lập | Tác dụng | Không giải quyết |
+| Setting | Effect | Does not solve |
 | --- | --- | --- |
-| `corePoolSize` / `maxPoolSize` | Khả năng đồng thời | Database pool và remote latency |
-| `queueCapacity` | Số task có thể chờ trước khi reject/mở rộng | Lỗi handler |
-| `threadNamePrefix` | Chẩn đoán thread pool | Correlation ID nghiệp vụ |
-| Rejection handler | Chính sách khi executor quá tải | Đảm bảo event bền vững |
-| `setWaitForTasksToCompleteOnShutdown(true)` | Cho các task chờ/đang chạy cơ hội hoàn tất khi shutdown theo cấu hình | Mọi task đều hoàn tất kịp |
-| `setAwaitTerminationSeconds(10)` | Giới hạn phần chờ termination khi shutdown | Cancel không hợp tác hoặc DB treo vô hạn |
+| `corePoolSize` / `maxPoolSize` | Concurrency capacity | Database pool and remote latency |
+| `queueCapacity` | Tasks queued before rejection/expansion | Handler exceptions |
+| `threadNamePrefix` | Thread pool diagnostics | Business correlation ID |
+| Rejection handler | Policy when executor overloads | Event durability guarantee |
+| `setWaitForTasksToCompleteOnShutdown(true)` | Gives queued/running tasks a chance to finish on shutdown per config | All tasks finishing in time |
+| `setAwaitTerminationSeconds(10)` | Bounds termination wait during shutdown | Uncooperative cancellation or infinitely hung DB |
 
-Đọc semantics Spring Framework version đang sử dụng, đặc biệt tương tác với context close và các cờ shutdown khác; không giả định tất cả Spring versions có lifecycle giống hệt.
+Check the semantics of your Spring Framework version, especially interactions with context close and other shutdown flags; do not assume identical lifecycle behavior across all Spring versions.
 
-### Cẩn trọng với event publication
+### Caution Regarding Event Publication
 
-Đôi khi handler event bị reject vì executor full. Khi publisher trong transaction, failure handling phụ thuộc lúc schedule, transaction phase, adapter registry và exception policy. **Không tự kết luận publication đã được lưu bền hoặc sẽ retry** chỉ vì bạn chọn một `ThreadPoolTaskExecutor` có queue.
+Sometimes an event handler is rejected because the executor is full. When a producer publishes inside a transaction, failure handling depends on scheduling time, transaction phase, registry adapter, and exception policy. **Never assume a publication is durably saved or retried** just because you configured a `ThreadPoolTaskExecutor` with a queue.
 
-Cần test rejection/failure path với registry nếu reliability là hợp đồng.
+Test rejection and failure paths alongside the registry if reliability is part of the contract.
 
-## 14. Test riêng cho Spring executor shutdown semantics
+## 14. Dedicated Test for Spring Executor Shutdown Semantics
 
-Muốn kiểm tra một Spring `ThreadPoolTaskExecutor` có giải phóng tài nguyên khi context đóng, hãy sở hữu **một context cô lập** thay vì đóng context mà các integration tests khác đang dùng.
+To verify whether a Spring `ThreadPoolTaskExecutor` releases resources when its context closes, own **an isolated context** instead of closing the context shared by other integration tests.
 
-Ví dụ dùng `AnnotationConfigApplicationContext`:
+Example using `AnnotationConfigApplicationContext`:
 
 ~~~java
 package com.example.shop.testing;
@@ -601,22 +601,22 @@ class IsolatedSpringExecutorShutdownTest {
 }
 ~~~
 
-**Phạm vi:** Test này chỉ kiểm tra Spring lifecycle của **bean executor được tạo trong context riêng**. Nó không chứng minh consumer event Spring Modulith đã commit hoặc production executor đã dùng đúng routing.
+**Scope:** This test only verifies the Spring lifecycle of **the executor bean created in an isolated context**. It does not prove Spring Modulith event consumers committed or that production executors route identically.
 
-### Một tinh chỉnh để test shutdown khi có task đang chạy
+### Refinement to Test Shutdown While a Task Is Running
 
-- Dùng latch `started` để xác nhận job đang chạy.
-- Trong một thread test-owned khác, gọi `context.close()`.
-- Chờ một khoảng có giới hạn, xác minh close chưa hoàn tất nếu policy yêu cầu chờ task.
-- Release latch trong `finally`.
-- Xác minh close và pool termination.
-- Không chặn listener global của context chia sẻ.
+- Use a `started` latch to confirm the job is actively running.
+- On another test-owned thread, call `context.close()`.
+- Wait briefly with a bound, confirming close has not finished yet if policy requires waiting for tasks.
+- Release the latch in `finally`.
+- Verify context close and pool termination.
+- Never block a global listener on a shared context.
 
-Lưu ý thay đổi concurrency làm test phức tạp hơn; dùng **hai latch và deadline**, không dựa vào `Thread.sleep` để đoán task đã bắt đầu. Nếu bài này chỉ cần xác nhận normal close, ví dụ phía trên đã đủ.
+Note that introducing concurrency complicates the test; use **two latches and a deadline**, never `Thread.sleep` to guess when the task started. If the goal is just verifying normal close, the example above suffices.
 
-## 15. Context caching: executor không bị đóng theo từng test method
+## 15. Context Caching: Executors Are Not Closed per Test Method
 
-Spring TestContext dùng cache dựa trên cấu hình context, profiles, overrides và customizers. Nếu nhiều classes dùng cùng context, chỉ một bean executor tồn tại xuyên các methods.
+Spring TestContext caches contexts keyed by configuration, profiles, overrides, and customizers. When multiple classes share a context, a single executor bean persists across test methods.
 
 ~~~mermaid
 flowchart LR
@@ -627,29 +627,29 @@ flowchart LR
     L --> DB["Shared test database"]
 ~~~
 
-Hệ quả:
+Consequences:
 
-- `@AfterEach` của Test A không được shutdown EX nếu Test B có thể còn sử dụng.
-- Test A cũng không được xóa dữ liệu của B vì “A đã xong”.
-- `@DirtiesContext` làm context không còn tái sử dụng được và có thể gây shutdown trong khi worker đang chạy.
-- TestContext cache hit/miss và Testcontainers class-scoped container lifecycle có thể lệch nhau.
-- Đóng context để sửa flaky test có thể chỉ làm lỗi trở nên hiếm, không giải quyết race.
+- Test A's `@AfterEach` must not shut down `EX` if Test B may still use it.
+- Test A must not wipe Test B's data just because “A finished”.
+- `@DirtiesContext` disables context reuse and can trigger shutdown while workers are still running.
+- TestContext cache hits/misses and class-scoped Testcontainers lifecycles can fall out of sync.
+- Closing the context to “fix” a flaky test may merely make a race rarer without solving it.
 
-### Cách tổ chức scope
+### Structuring Test Scopes
 
-| Bài test | Scope khuyến nghị | Cleanup |
+| Test | Recommended scope | Cleanup |
 | --- | --- | --- |
-| Unit task algorithm | Không Spring | Owned executor sau method |
-| Module publication | `@ApplicationModuleTest` | Không shutdown shared Spring executor |
-| Async consumer integration | Full context hoặc module context đủ dependencies | Chờ business state, cô lập data |
-| Executor lifecycle | Isolated ApplicationContext | Context close + assert pool termination |
-| Broker/registry recovery | Context và persistent storage theo scenario | Recovery/quiescence trước dispose |
+| Unit task algorithm | No Spring | Owned executor after method |
+| Module publication | `@ApplicationModuleTest` | Do not shut down shared Spring executor |
+| Async consumer integration | Full context or module context with dependencies | Await business state, isolate data |
+| Executor lifecycle | Isolated `ApplicationContext` | Close context + assert pool termination |
+| Broker/registry recovery | Context and persistent storage per scenario | Recovery/quiescence before disposal |
 
-**Không tự tạo `@DirtiesContext` hàng loạt** vì chi phí cold context cao và có thể phát sinh lỗi do những worker bị ngắt giữa chừng.
+**Do not scatter `@DirtiesContext` everywhere** due to high cold-startup cost and potential errors from mid-flight worker interruptions.
 
-## 16. Spring Modulith: từ event publisher tới consumer executor
+## 16. Spring Modulith: From Event Publisher to Consumer Executor
 
-Ví dụ ứng dụng `orders` và `fulfillment`:
+Example application with `orders` and `fulfillment`:
 
 ~~~text
 com.example.shop
@@ -673,7 +673,7 @@ com.example.shop
             └── FulfillmentTaskRepository.java
 ~~~
 
-Theo cơ chế nhận diện mặc định, `orders` và `fulfillment` là các application modules. Event `OrderPlaced` nằm ở API package của `orders`; consumer không cần import repository/entity nội bộ.
+Under default detection, `orders` and `fulfillment` are application modules. `OrderPlaced` lives in `orders`'s API package; consumers do not need to import internal repositories or entities.
 
 ~~~mermaid
 sequenceDiagram
@@ -685,33 +685,33 @@ sequenceDiagram
     participant DB as DB
 
     T->>O: place(customerId)
-    O->>DB: INSERT order trong T1
+    O->>DB: INSERT order in T1
     O->>E: publish OrderPlaced
     O->>DB: COMMIT T1
     O-->>T: orderId
     E->>X: Schedule listener
     X->>F: Call on(OrderPlaced)
-    F->>DB: INSERT task trong T2
+    F->>DB: INSERT task in T2
     F->>DB: COMMIT T2
-    T->>DB: Query task theo orderId
+    T->>DB: Query task by orderId
     DB-->>T: READY
-    Note over T,X: Test await READY, không shutdown X sau method
+    Note over T,X: Test awaits READY; does not shut down X after method
 ~~~
 
-### Mốc cần phân biệt
+### Milestones to Distinguish
 
-| Mốc | Có thể được quan sát bằng | Ý nghĩa |
+| Milestone | Observable via | Meaning |
 | --- | --- | --- |
-| Event được publish | `PublishedEvents` | Producer công bố event |
-| Worker được schedule | Executor/test instrumentation | Task đã được nhận vào executor |
-| Listener bắt đầu | Log/latch/test port | Callback bắt đầu, **chưa** commit |
-| Consumer commit | Public read API thấy task | Side effect được ghi và đọc được |
-| Executor terminated | `awaitTermination` sau shutdown | Lifecycle pool kết thúc |
-| Business terminal outcome | Workflow status/receipt | Các bước nghiệp vụ theo contract đã xong |
+| Event published | `PublishedEvents` | Producer emitted event |
+| Worker scheduled | Executor/test instrumentation | Task accepted into executor |
+| Listener started | Logs/latch/test port | Callback started, **not yet** committed |
+| Consumer committed | Public read API sees task | Side effect persisted and readable |
+| Executor terminated | `awaitTermination` after shutdown | Pool lifecycle ended |
+| Business terminal outcome | Workflow status/receipt | Business stages per contract finished |
 
-Nếu test chỉ bảo vệ **task được tạo**, nó phải chờ consumer commit, không cần shutdown application executor. Nếu test bảo vệ **Spring executor lifecycle**, nó phải tạo một context cô lập để đóng.
+If a test guards **task creation**, it must await consumer commit without shutting down the application executor. If a test guards **Spring executor lifecycle**, it must spin up an isolated context to close.
 
-## 17. Producer module: API công khai và transaction T1
+## 17. Producer Module: Public API and Transaction T1
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -732,7 +732,7 @@ public class ShopApplication {
 }
 ~~~
 
-`@EnableAsync` hỗ trợ các đường gọi async, nhưng không tự bảo đảm durable event storage, retry hoặc event handler idempotent.
+`@EnableAsync` enables async call paths, without automatically providing durable event storage, retries, or idempotent event handlers.
 
 **`src/main/java/com/example/shop/orders/OrderCommands.java`**
 
@@ -756,7 +756,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-### JPA entity và repository
+### JPA Entity and Repository
 
 **`src/main/java/com/example/shop/orders/internal/persistence/OrderEntity.java`**
 
@@ -807,7 +807,7 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-### Service phát event trong transaction
+### Service Publishing Event Inside Transaction
 
 **`src/main/java/com/example/shop/orders/internal/OrderApplicationService.java`**
 
@@ -855,9 +855,9 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-`publishEvent(...)` được gọi **trong T1**. Khi service được gọi qua Spring transaction proxy và không có outer transaction, commit của T1 được xử lý trước khi lời gọi hoàn tất thành công, nhưng listener async có thể vẫn đang chạy. Không shutdown executor để “bảo đảm publisher event đã hoàn tất”.
+`publishEvent(...)` is called **inside T1**. When invoked via a Spring transaction proxy with no outer transaction, T1 commit occurs before the call finishes successfully, yet the async listener may still be running. Never shut down the executor just to “ensure published events finished”.
 
-## 18. Consumer: public state là oracle sau commit
+## 18. Consumer: Public State as the Post-Commit Oracle
 
 **`src/main/java/com/example/shop/fulfillment/PreparationState.java`**
 
@@ -882,7 +882,7 @@ public interface FulfillmentQueries {
 }
 ~~~
 
-### JPA persistence
+### JPA Persistence
 
 **`src/main/java/com/example/shop/fulfillment/internal/persistence/FulfillmentTask.java`**
 
@@ -955,9 +955,9 @@ class OrderPlacedListener {
 }
 ~~~
 
-`@ApplicationModuleListener` thông thường là listener hậu commit, bất đồng bộ và có transaction mới. Đây là code happy path; `existsById` + `save` không đủ tránh race khi duplicate events cùng xử lý. Trong reliability test cần xử lý database conflict/idempotency theo hợp đồng.
+`@ApplicationModuleListener` is typically an after-commit, asynchronous listener with a new transaction. This is happy-path code; `existsById` + `save` is insufficient to avoid races under concurrent duplicate events. Reliability tests must verify database conflict/idempotency handling per contract.
 
-### Query service
+### Query Service
 
 **`src/main/java/com/example/shop/fulfillment/internal/FulfillmentQueryService.java`**
 
@@ -992,11 +992,11 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-Test chỉ gọi public `FulfillmentQueries`; không import `FulfillmentTaskRepository` từ module khác. Mỗi poll qua transaction đọc mới có thể thấy commit từ listener nếu isolation/cache được thiết kế đúng.
+Tests call only the public `FulfillmentQueries`; never import `FulfillmentTaskRepository` from another module. Each poll through a fresh read transaction can observe the listener's commit when isolation/caching are properly designed.
 
-## 19. @ApplicationModuleTest: producer publication không phải executor lifecycle
+## 19. @ApplicationModuleTest: Producer Publication Is Not Executor Lifecycle
 
-Đặt test trong package `com.example.shop.orders`:
+Place the test in package `com.example.shop.orders`:
 
 **`src/test/java/com/example/shop/orders/OrderPublicationTest.java`**
 
@@ -1042,19 +1042,19 @@ class OrderPublicationTest {
 }
 ~~~
 
-**Bằng chứng:** Producer publish event type/payload theo case; không publish khi input bị reject trong ví dụ.
+**Evidence:** Producer emits the expected event type/payload for valid cases; emits nothing when input is rejected in this example.
 
-**Chưa có bằng chứng:** Listener consumer đã được nạp, task đã commit, executor đã drain, registry bền hay event chỉ được gửi đúng một lần. `anySatisfy` chỉ đòi có **ít nhất một** event khớp.
+**No evidence yet:** That the consumer listener was loaded, task committed, executor drained, registry persisted, or the event was emitted only once. `anySatisfy` only checks **at least one** matching event.
 
-### Lưu ý module test bootstrap
+### Module Test Bootstrap Note
 
-`@ApplicationModuleTest` giới hạn phạm vi module; consumer không tự có mặt trong producer-only test. Chiều dependency tĩnh từ `fulfillment` tới `orders.OrderPlaced` thường không làm `fulfillment` trở thành dependency trực tiếp **của orders**. Không cố chờ consumer trong module test thiếu consumer; dùng cross-module integration test.
+`@ApplicationModuleTest` scopes context bootstrap to the module; consumers are not automatically present in producer-only tests. The static dependency direction from `fulfillment` to `orders.OrderPlaced` does not normally make `fulfillment` a direct dependency **of orders**. Do not wait for consumers in module tests lacking them; use cross-module integration tests.
 
-### Không shutdown executor trong producer test
+### Never Shut Down the Executor in Producer Tests
 
-Khi test hoàn tất, Spring context có thể vẫn cached. Nếu nó tạo executor, đó là resource của context, **không** phải pool của riêng test method. Không thêm `@AfterEach taskExecutor.shutdown()` chỉ vì producer test đã thấy event.
+When the test completes, the Spring context may stay cached. If it created an executor, that belongs to the context, **not** the individual test method. Never add `@AfterEach taskExecutor.shutdown()` simply because the producer test already observed the event.
 
-## 20. Consumer integration: chờ READY, không shutdown pool
+## 20. Consumer Integration: Wait for READY, Never Shut Down the Pool
 
 **`src/test/java/com/example/shop/OrderFulfillmentIntegrationTest.java`**
 
@@ -1106,27 +1106,27 @@ class OrderFulfillmentIntegrationTest {
 }
 ~~~
 
-### Bài này chứng minh gì?
+### What Does This Prove?
 
-- Spring context nạp cả publisher và listener.
-- Producer T1 commit qua service khi không có outer transaction.
-- Listener có cơ hội chạy trên executor phù hợp.
-- Consumer T2 ghi task; phép đọc bên ngoài T2 thấy state READY.
-- Test không return trước khi outcome bắt buộc được quan sát.
+- The Spring context loads both publisher and listener.
+- Producer T1 commits through the service because there is no outer transaction.
+- The listener gets a chance to run on the appropriate executor.
+- Consumer T2 writes the task; a read outside T2 observes `READY`.
+- The test does not return before the mandatory outcome is observed.
 
-### Bài này chưa chứng minh gì?
+### What Does This Not Prove?
 
-- Pool Spring đã shutdown hay không còn task khác.
-- Registry publication completed cho mọi duplicate/retry.
-- Event xử lý exactly once.
-- External shipping API đã hoàn tất.
-- Production p99 latency dưới một ngưỡng.
+- That Spring's pool shut down or has zero other tasks.
+- That registry publications completed across all duplicates/retries.
+- That events are processed exactly once.
+- That an external shipping API completed.
+- That production p99 latency meets a threshold.
 
-**Vì vậy không kết thúc test bằng `taskExecutor.shutdown()`**; nó phá lifecycle chung mà không bổ sung bằng chứng về task đã commit.
+**Therefore, do not end the test with `taskExecutor.shutdown()`**; that breaks shared lifecycles without adding evidence about committed tasks.
 
-## 21. @Transactional trên test có thể làm listener không chạy
+## 21. @Transactional on Tests Can Prevent Listeners from Running
 
-Sai khi kiểm chứng `AFTER_COMMIT`:
+Wrong when verifying `AFTER_COMMIT`:
 
 ~~~java
 @Transactional
@@ -1142,11 +1142,11 @@ void waits_inside_outer_test_transaction() {
 }
 ~~~
 
-Spring Test có thể mở transaction và rollback cuối test; `orders.place(...)` propagation mặc định có thể tham gia transaction ấy. Không có commit T1 → listener AFTER_COMMIT không chạy → Awaitility timeout.
+Spring Test can open a transaction and roll it back at test end; `orders.place(...)` with default propagation joins that transaction. No T1 commit → `AFTER_COMMIT` listener never runs → Awaitility times out.
 
-**Không tăng timeout hoặc shutdown executor để giải quyết điều này.** Phải điều chỉnh boundary: service producer commit thật, hoặc dùng `TransactionTemplate`/Spring Test transaction control khi bài test chủ ý kiểm thử rollback.
+**Do not raise timeouts or shut down the executor to fix this.** Fix the transaction boundary: let the producer service commit for real, or use `TransactionTemplate` / Spring Test transaction control when intentionally testing rollback.
 
-### Test rollback là claim khác
+### Rollback Testing Is a Separate Claim
 
 ~~~java
 @Autowired
@@ -1162,35 +1162,35 @@ void source_rollback_does_not_commit_order() {
 
     assertThat(id).isNotNull();
 
-    // Cần public source query/test fixture để xác nhận rollback.
-    // Không assert NOT_OBSERVED một lần rồi kết luận
-    // listener không bao giờ được chạy.
+    // Needs a public source query/test fixture to confirm rollback.
+    // Do not assert NOT_OBSERVED once and conclude
+    // the listener will never run.
 }
 ~~~
 
-Trích đoạn trên minh họa transaction rollback, chưa phải test âm hoàn chỉnh. Một assertion absence tức thời có thể pass trước listener cấu hình sai chạy muộn.
+This snippet illustrates transaction rollback, not a complete negative test. A single immediate absence assertion can pass before a misconfigured listener runs late.
 
-## 22. Cleanup Spring executor không được lấn át cleanup fixture
+## 22. Spring Executor Cleanup Must Not Collide with Fixture Cleanup
 
-Khi consumer đã tạo task, `@AfterEach` có thể cần dọn dữ liệu test. Nhưng **dọn dữ liệu** và **đóng executor** là hai việc khác nhau.
+Once the consumer creates a task, `@AfterEach` may need to clean up test data. Yet **cleaning up data** and **closing the executor** are two separate concerns.
 
 ~~~text
 Business integration:
    1. place orderId
    2. await READY
-   3. ghi assertion hoàn thành
-   4. cleanup fixture theo scope an toàn
-   5. KHÔNG shutdown Spring executor
+   3. verify completion assertions
+   4. clean up fixture within safe scope
+   5. DO NOT shut down Spring executor
 
 Isolated executor lifecycle:
-   1. tạo isolated context/executor
+   1. create isolated context/executor
    2. submit controlled jobs
    3. close context
    4. assert executor termination
-   5. không đụng tới DB/business event nếu không cần
+   5. skip DB/business events unless needed
 ~~~
 
-### Sai lầm trong @AfterEach
+### Mistake in @AfterEach
 
 ~~~java
 @Autowired
@@ -1203,22 +1203,22 @@ void cleanup() {
 }
 ~~~
 
-Hai vấn đề: shutdown sai owner và xóa toàn bảng có thể cạnh tranh với listener/test khác.
+Two problems: shutting down under the wrong owner, and table-wide deletion racing with other listeners/tests.
 
-### Hướng an toàn
+### Safer Approach
 
-- Mỗi test dùng `UUID` riêng.
-- Chờ side effect cần chứng minh trước return.
-- Không xóa dữ liệu khi listener vẫn có thể retry hoặc replay.
-- Không xóa pending publication khi đang test recovery.
-- Với test-owned executor, cleanup trong `finally`/`@AfterEach` và assert terminated.
-- Nếu không thể chắc chắn worker quiescent, dùng isolated DB/schema hoặc disposable context để tránh làm hỏng test khác.
+- Give each test its own `UUID`.
+- Await required side effects before returning.
+- Never delete data while listeners may still retry or replay.
+- Never delete pending publications while testing recovery.
+- For test-owned executors, clean up in `finally`/`@AfterEach` and assert termination.
+- If worker quiescence cannot be guaranteed, use isolated DBs/schemas or disposable contexts to avoid corrupting other tests.
 
-## 23. Khi shutdownNow trả task chưa thực thi
+## 23. When shutdownNow Returns Unexecuted Tasks
 
-Một executor một thread đang chạy công việc A và đã nhận công việc B vào queue. Nếu yêu cầu `shutdownNow()`, implementation sẽ cố interrupt A và trả các `Runnable` chưa được xử lý. B có thể **chưa chạy và chưa được future đánh dấu done**.
+A single-thread executor is running task A and has queued task B. When `shutdownNow()` is called, the implementation attempts to interrupt A and returns unstarted `Runnable`s. B may **never have run and its future may not be marked done**.
 
-### Ví dụ deterministic với latch
+### Deterministic Example with Latches
 
 ~~~java
 package com.example.shop.testing;
@@ -1292,19 +1292,19 @@ class QueuedTaskShutdownTest {
 }
 ~~~
 
-### Những mốc cần phân biệt
+### Milestones to Distinguish
 
-- `shutdownNow()` có thể trả danh sách task queued, không chứng minh task active đã kết thúc.
-- Future của task đã bị lấy khỏi queue có thể cần **cancel rõ** để `get()` không tiếp tục chờ.
-- Queue length bằng 0 sau shutdown không chứng minh listener/broker ở hệ thống khác đã xong.
-- Dùng `started.await(...)` để chắc chắn A chiếm worker trước khi submit B; không dùng `Thread.sleep` để đoán.
-- Đoạn này dùng **test-owned executor**; không force shutdown executor của Spring Modulith và làm rơi event nghiệp vụ.
+- `shutdownNow()` can return queued tasks, without proving the active task finished.
+- A queued task's `Future` removed from the queue may need **explicit cancellation** so `get()` does not block forever.
+- Queue length 0 after shutdown does not prove listeners/brokers elsewhere finished.
+- Use `started.await(...)` to ensure A occupies the worker before submitting B; never use `Thread.sleep` to guess.
+- This snippet uses a **test-owned executor**; never force-shut down Spring Modulith's executor and drop business events.
 
-Nếu test dùng một scheduling implementation khác hoặc có nhiều worker, kết quả danh sách queued có thể khác; hãy kiểm thử đúng contract của executor được dùng và không suy diễn một thứ tự không được đảm bảo.
+If a test uses a different scheduling implementation or multiple workers, the returned queued list may differ; test the exact contract of the executor in use without assuming unguaranteed ordering.
 
-## 24. Future exception khác lifecycle termination
+## 24. Future Exceptions Differ from Lifecycle Termination
 
-Pool có thể terminate hoàn toàn dù một task đã fail:
+A pool can terminate cleanly even when a task failed:
 
 ~~~java
 ExecutorService pool =
@@ -1327,25 +1327,25 @@ try {
 }
 ~~~
 
-Cần imports `ExecutionException` và static AssertJ `assertThatThrownBy`. `submit(...)` có thể giữ exception trong Future; nếu test không gọi `get` hoặc có failure observation khác, exception không tự biến thành assertion failure.
+Requires importing `ExecutionException` and AssertJ static `assertThatThrownBy`. `submit(...)` captures exceptions inside the `Future`; if the test never calls `get` or has no other failure observation, the exception does not automatically fail the test.
 
-| Assertion | Chứng minh | Không chứng minh |
+| Assertion | Proves | Does not prove |
 | --- | --- | --- |
-| `future.get` trả kết quả đúng | Task được Future đại diện đã xong bình thường | Executor terminated |
-| `future.get` ném `ExecutionException` | Task fail và lỗi được quan sát | Cleanup đã chạy |
-| `pool.awaitTermination` true | Không còn task chạy trong pool đã shutdown | Business side effect hợp lệ |
-| Public consumer query `READY` | Side effect phía consumer đã commit/visible | Pool global đã shutdown |
-| Publication registry completed | Handler được ghi nhận xử lý theo registry | External provider đã hoàn thành job |
+| `future.get` returns right value | Task represented by Future finished normally | Executor terminated |
+| `future.get` throws `ExecutionException` | Task failed and error was observed | Cleanup ran |
+| `pool.awaitTermination` true | No tasks remain running in shut-down pool | Business side effects valid |
+| Public consumer query `READY` | Consumer side effect committed/visible | Global pool shut down |
+| Publication registry completed | Handler recorded complete per registry | External provider finished job |
 
-Một bài test hoàn chỉnh có thể cần **hai gate tách biệt**: functional outcome và lifecycle của pool do test sở hữu.
+A complete test may need **two separate gates**: functional outcome and test-owned pool lifecycle.
 
-### Khi dùng execute thay vì submit
+### When Using execute Instead of submit
 
-Exception của `Runnable` gửi bằng `execute(...)` có thể được báo bằng uncaught exception handler hoặc cơ chế của `TaskExecutor`. Với `@Async void`, Spring có async exception handling riêng theo cấu hình. Không giả định mọi exception sẽ quay lại producer thread; cần public outcome/error state, test-owned Future hoặc instrumentation thích hợp.
+Exceptions from `Runnable` submitted via `execute(...)` may be routed to an uncaught exception handler or `TaskExecutor` mechanism. With `@Async void`, Spring uses its configured async exception handler. Never assume every exception bounces back to the producer thread; rely on public outcome/error states, test-owned futures, or proper instrumentation.
 
-## 25. Failure protocol và việc giữ nguyên lỗi gốc
+## 25. Failure Protocol and Preserving the Original Error
 
-Một test timeout vì consumer chậm và teardown cũng thất bại vì owned executor không terminate:
+A test times out due to a slow consumer, and teardown also fails because an owned executor fails to terminate:
 
 ~~~text
 PRIMARY FAILURE:
@@ -1356,69 +1356,69 @@ CLEANUP FAILURE:
   Worker: test-order-worker-1
 ~~~
 
-**Cả hai đều quan trọng.** Đừng dùng `catch (Throwable ignored)` để bỏ qua một trong hai; không gọi `System.exit`/`Thread.stop` để che leak.
+**Both matter.** Never use `catch (Throwable ignored)` to discard either; never call `System.exit`/`Thread.stop` to mask leaks.
 
-### Mẫu xử lý
+### Handling Pattern
 
-- Business assertion ở test method.
-- Owned executor cleanup ở `finally`/`@AfterEach`.
-- Throw rõ tên pool, thread, deadline khi cleanup không đạt.
-- Lưu ID, last known business state, task exception, registry pending trước destructive cleanup.
-- Nếu tự catch lỗi rồi rethrow, giữ exception gốc; có thể gắn cleanup failure bằng `addSuppressed`.
-- Không chờ vô hạn trong `@AfterEach`, ngay cả khi test chính fail.
+- Business assertions in the test method.
+- Owned executor cleanup in `finally`/`@AfterEach`.
+- Throw clearly naming the pool, thread, and deadline when cleanup fails.
+- Save ID, last known business state, task exceptions, and pending registry state before destructive cleanup.
+- If catching and rethrowing manually, preserve the original exception and attach cleanup failure via `addSuppressed`.
+- Never wait indefinitely in `@AfterEach`, even when the main test fails.
 
-### JUnit @Timeout chỉ là outer guard
+### JUnit @Timeout Is Only an Outer Guard
 
 ~~~java
 @Test
 @Timeout(value = 20, unit = TimeUnit.SECONDS)
 void must_finish_before_test_deadline() {
-    // Awaitility có thể atMost(10s).
-    // Cleanup của owned executor cần deadline riêng.
+    // Awaitility may use atMost(10s).
+    // Owned executor cleanup needs its own deadline.
 }
 ~~~
 
-`@Timeout` không tự hủy tất cả work đang chạy trong Spring executor hoặc DB. Cấu hình per-call HTTP/JDBC timeout khi có blocking I/O; đừng kỳ vọng interrupt JUnit sẽ làm một network request ngừng tức thời.
+`@Timeout` does not automatically cancel all work inside Spring executors or databases. Configure per-call HTTP/JDBC timeouts when blocking I/O exists; never expect JUnit's interrupt to abort a blocked network call instantaneously.
 
-### Interruption giữa cleanup
+### Interruption Mid-Cleanup
 
-Khi thread cleanup bị `InterruptedException`, hãy gửi force shutdown cho owned pool và khôi phục interrupt flag. Nếu chưa xác minh termination, giữ failure/diagnostic; không ghi "cleanup complete" chỉ vì đã gọi `shutdownNow()`.
+If the cleanup thread receives `InterruptedException`, request force shutdown on the owned pool and restore the interrupt flag. If termination was not verified, keep the failure/diagnostic; never log “cleanup complete” merely because `shutdownNow()` was called.
 
-## 26. Parallel tests và pool dùng chung
+## 26. Parallel Tests and Shared Pools
 
-Giả sử Test A và Test B cùng dùng Spring cached context:
+Suppose Test A and Test B share a cached Spring context:
 
 ~~~mermaid
 flowchart TD
-    A["Test A publish OrderPlaced(A)"] --> E["Shared Spring executor"]
-    B["Test B publish OrderPlaced(B)"] --> E
+    A["Test A publishes OrderPlaced(A)"] --> E["Shared Spring executor"]
+    B["Test B publishes OrderPlaced(B)"] --> E
     E --> LA["Listener for A"]
     E --> LB["Listener for B"]
     A --> X["Test A @AfterEach shutdown()"]
-    X -. "Có thể làm B bị reject" .-> E
+    X -. "Can cause B to be rejected" .-> E
 ~~~
 
-**Không đóng shared Spring executor sau Test A**: đó là resource có vòng đời context. Nếu Test A sử dụng `@DirtiesContext` không phù hợp, context có thể đóng khi Test B đang dựa vào nó hoặc khi worker còn chạy.
+**Never close the shared Spring executor after Test A**: it is a context-scoped resource. If Test A misuses `@DirtiesContext`, the context may close while Test B relies on it or while workers are active.
 
-| Resource | Scope cleanup |
+| Resource | Cleanup scope |
 | --- | --- |
-| Executor tạo trong mỗi method | Method-scoped `@AfterEach` hoặc `finally` |
-| Executor tạo trong `@BeforeAll` | `@AfterAll`, sau toàn class |
-| Spring executor cached context | ApplicationContext lifecycle |
-| Latch/gate test-specific | Release theo correlation ID trong `finally` |
-| Shared H2/PostgreSQL fixture | Không `deleteAll()` khi workers/tests khác còn dùng |
-| Persistent event publication registry | Theo recovery/retention policy, không xóa bừa |
-| External sandbox resource | Tenant/run ID và business compensation nếu được hỗ trợ |
+| Per-method created executor | Method-scoped `@AfterEach` or `finally` |
+| Executor created in `@BeforeAll` | `@AfterAll`, after entire class |
+| Spring executor in cached context | `ApplicationContext` lifecycle |
+| Test-specific latch/gate | Release by correlation ID in `finally` |
+| Shared H2/PostgreSQL fixture | Never `deleteAll()` while other workers/tests run |
+| Persistent event publication registry | Follow recovery/retention policy; do not wipe blindly |
+| External sandbox resource | Tenant/run ID and business compensation if supported |
 
-### Tránh các trường static mutable
+### Avoid Static Mutable Fields
 
-Nếu một test dùng `static Future<?> currentFuture` rồi các methods chạy song song, một cleanup có thể cancel future của test khác. Dùng field per-instance, fixture-scoped registry hoặc khóa/serialization cho resource dùng chung.
+If a test stores `static Future<?> currentFuture` while methods run in parallel, one cleanup can cancel another test's future. Use per-instance fields, fixture-scoped registries, or synchronization/serialization for shared resources.
 
-Một môi trường không có isolation đủ tốt nên giảm parallelism cho các reliability tests, thay vì shutdown executor toàn context để “bảo đảm không ai còn chạy”.
+Environments lacking strong isolation should reduce parallelism for reliability tests rather than shutting down context-wide executors to “ensure nobody is still running”.
 
-## 27. Testcontainers: container và executor phải cùng đúng lifecycle
+## 27. Testcontainers: Containers and Executors Must Share Valid Lifecycles
 
-Khi consumer T2 ghi PostgreSQL, lỗi teardown có thể xảy ra:
+When consumer T2 writes to PostgreSQL, teardown errors can occur:
 
 ~~~mermaid
 sequenceDiagram
@@ -1435,7 +1435,7 @@ sequenceDiagram
     DB-->>W: Connection closed
 ~~~
 
-Khung cấu hình production-like:
+Production-like configuration skeleton:
 
 ~~~java
 package com.example.shop;
@@ -1457,28 +1457,28 @@ class FulfillmentPostgresIntegrationTest {
             new PostgreSQLContainer<>("postgres:16-alpine");
 
     // Inject OrderCommands + FulfillmentQueries;
-    // chờ outcome READY từ T2.
+    // await READY outcome from T2.
 }
 ~~~
 
-Cần Spring Boot Testcontainers, Testcontainers Jupiter/PostgreSQL, driver và container runtime. `@ServiceConnection` được hỗ trợ từ Spring Boot 3.1+, nên dùng stack tương thích.
+Requires Spring Boot Testcontainers, Testcontainers Jupiter/PostgreSQL, a driver, and container runtime. `@ServiceConnection` is supported from Spring Boot 3.1+; use a compatible stack.
 
-### Những timeout khác nhau
+### Distinct Timeouts
 
 - Container image pull/start/readiness budget.
-- Spring context/bootstrap và migration.
-- Awaitility chờ business side effect sau T1 commit.
+- Spring context/bootstrap and migrations.
+- Awaitility waiting for business side effects after T1 commit.
 - JUnit method timeout.
 - Context/executor/container shutdown budget.
 - CI job wall-clock timeout.
 
-**Không sửa container lifecycle bằng cách tăng Awaitility**, cũng không sửa listener transaction bằng cách gọi `shutdownNow()`.
+**Never fix container lifecycle mismatches by raising Awaitility timeouts**, and never fix listener transactions by calling `shutdownNow()`.
 
-Spring TestContext cache có thể tái sử dụng context khi Testcontainers class-scoped container đã dừng. Phải chọn scope nhất quán; recovery test cần storage tồn tại qua restart để kiểm chứng durable publication.
+Spring TestContext caching may reuse a context whose class-scoped Testcontainers container already stopped. Align scopes consistently; recovery tests require storage that outlives restarts to verify durable publications.
 
-## 28. Event Publication Registry khác executor idle
+## 28. Event Publication Registry Differs from an Idle Executor
 
-Spring Modulith hỗ trợ Event Publication Registry cùng các persistence adapters để theo dõi xử lý sự kiện. Khi listener gặp lỗi:
+Spring Modulith supports the Event Publication Registry with persistence adapters to track event processing. When a listener fails:
 
 ~~~text
 OrderPlaced recorded
@@ -1489,94 +1489,94 @@ OrderPlaced recorded
   -> resubmit/recovery may be needed later
 ~~~
 
-**Idle không đồng nghĩa event đã được xử lý xong.** Một pool có thể rỗng queue nhưng publication vẫn pending.
+**Idle does not mean the event was handled.** A pool can have an empty queue while a publication remains pending.
 
-| Tín hiệu | Có thể khẳng định | Không được khẳng định |
+| Signal | Can claim | Cannot claim |
 | --- | --- | --- |
-| `PublishedEvents` chứa event | Producer đã publish | Consumer T2 đã commit |
-| `executor.isTerminated()` | Pool đã shutdown và kết thúc | Event registry empty |
-| Active count 0 | Tại thời điểm đo ít active workers | Không có retry/scheduled work về sau |
-| Registry pending | Publication chưa completed theo adapter | Business terminal FAILED |
-| Registry completed | Xử lý xong theo semantics registry | External async job đã DONE |
-| Fulfillment READY | Task đúng ID visible | Mọi replay/duplicate đều đã quiescent |
+| `PublishedEvents` contains event | Producer published | Consumer T2 committed |
+| `executor.isTerminated()` | Pool shut down and finished | Event registry empty |
+| Active count 0 | Few active workers at that instant | No future retries/scheduled work |
+| Registry pending | Publication incomplete per adapter | Terminal business FAILED |
+| Registry completed | Processed per registry semantics | External async job DONE |
+| Fulfillment READY | Task with matching ID visible | All replays/duplicates quiescent |
 
-### Reliability test độc lập
+### Independent Reliability Test
 
-1. Cấu hình registry persistence đúng dependency/version.
-2. Commit producer và inject listener failure.
-3. Quan sát pending publication.
-4. Giữ storage khi restart/resubmit.
-5. Gỡ failure, kích hoạt recovery bằng cơ chế được hỗ trợ.
-6. Await business state terminal đúng ID.
-7. Xác nhận idempotency và registry trạng thái cuối.
+1. Configure registry persistence with matching dependency/version.
+2. Commit producer and inject a listener failure.
+3. Observe pending publication.
+4. Preserve storage across restart/resubmission.
+5. Clear the fault and trigger recovery via supported mechanisms.
+6. Await terminal business state for the exact ID.
+7. Confirm idempotency and final registry state.
 
-Đừng xóa pending publication để test suite “sạch”; đó có thể chính là dữ liệu cần kiểm chứng recovery. Không tự giả định retry vô hạn hay exactly-once semantics chỉ vì dùng `@ApplicationModuleListener`.
+Never wipe pending publications just to keep a test suite “clean”; that data may be the exact evidence needed for recovery checks. Never assume infinite retries or exactly-once semantics solely from `@ApplicationModuleListener`.
 
-## 29. Shutdown ordering và quyền sở hữu business state
+## 29. Shutdown Ordering and Business State Ownership
 
-Một ứng dụng có thể cần graceful shutdown khi triển khai, nhưng lifecycle của Spring context không tự tạo bằng chứng mọi external job đã xong.
+An application may need graceful shutdown in deployment, yet the Spring context lifecycle alone does not prove external jobs finished.
 
-### Hai bài test khác nhau
+### Two Separate Tests
 
 **Business completion test:**
 
 ~~~text
-Producer T1 commit
-  -> @ApplicationModuleListener chạy trong T2
-  -> Public query fulfillment trả READY
-  -> Test pass; Spring executor có thể vẫn alive/cached
+Producer T1 commits
+  -> @ApplicationModuleListener runs in T2
+  -> Public fulfillment query returns READY
+  -> Test passes; Spring executor may remain alive/cached
 ~~~
 
 **Executor shutdown contract test:**
 
 ~~~text
-Isolated context tạo ThreadPoolTaskExecutor
+Isolated context creates ThreadPoolTaskExecutor
   -> Submit controlled task
-  -> Context close/shutdown
+  -> Context closes/shuts down
   -> Await pool terminated
-  -> Test pass; không cần giả vờ đã kiểm tra delivery nghiệp vụ
+  -> Test passes; no need to pretend business delivery was tested
 ~~~
 
-Không thể thay kiểm tra thứ nhất bằng thứ hai. Một pool terminated có thể từng chạy handler ném exception và rollback. Cũng không thể thay kiểm tra thứ hai bằng thứ nhất: task READY không tự làm pool stop.
+The second cannot replace the first: a terminated pool may have executed a handler that threw and rolled back. Nor can the first replace the second: a `READY` task does not stop a pool by itself.
 
-### Các giai đoạn graceful shutdown điển hình
+### Typical Graceful Shutdown Phases
 
-1. Không nhận request/command mới hoặc chuyển readiness theo deployment policy.
-2. Ngừng tạo thêm công việc có thể bị mất theo hợp đồng.
-3. Đợi in-flight listeners xử lý tới commit/rollback an toàn với deadline.
-4. Giữ pending event publications để recovery nếu có registry persistent.
-5. Đóng executor/application context theo chính sách.
-6. Đóng DataSource/container sau khi không còn writer thuộc lifecycle cần xử lý.
-7. Kiểm tra tài nguyên thật sự terminated; nếu không, báo lỗi/diagnostic.
+1. Stop accepting new requests/commands or flip readiness per deployment policy.
+2. Stop creating additional work that could be lost per contract.
+3. Wait for in-flight listeners to reach safe commit/rollback within a deadline.
+4. Preserve pending event publications for recovery when a persistent registry is used.
+5. Close executors and the application context per policy.
+6. Close `DataSource`/containers once no lifecycle-bound writers remain.
+7. Verify resources actually terminated; otherwise report error/diagnostics.
 
-Đây là **khung thiết kế**, không phải trình tự Spring Boot/Modulith tự bảo đảm trong mọi phiên bản. Với một test method bình thường, chỉ thực hiện phần liên quan đến **outcome của chính test**, không shutdown cả ứng dụng.
+This is a **design outline**, not an ordering guaranteed out of the box across every Spring Boot/Modulith version. Normal test methods should touch only **their own test outcome**, never shutting down the whole application.
 
-### Quiescence khác termination
+### Quiescence Differs from Termination
 
-- **Quiescence** có thể nghĩa không còn task nghiệp vụ của *một workflow* đang xử lý hoặc chờ retry, tùy contract.
-- **Termination** nghĩa executor sau shutdown không còn worker đang chạy.
-- Một Spring executor có thể quiescent nhưng vẫn alive để nhận event mới.
-- Một executor terminated vẫn có thể để lại publication pending hoặc external job chưa xong.
+- **Quiescence** may mean no business tasks for *a given workflow* remain processing or awaiting retry, depending on contract.
+- **Termination** means no workers remain running in an executor after shutdown.
+- A Spring executor can be quiescent while remaining alive to accept new events.
+- A terminated executor can still leave pending publications or unfinished external jobs.
 
-Một cleanup muốn xóa fixture phải xem **quiescence theo workflow** nếu sự kiện có replay, không chỉ kiểm tra active count của pool tại một thời điểm.
+Cleanup intending to delete fixtures must inspect **workflow-level quiescence** when events can replay, rather than checking pool active count at a single instant.
 
-## 30. Architectural verification bảo vệ ranh giới khác với cleanup
+## 30. Architectural Verification Protects Different Boundaries Than Cleanup
 
-Spring Modulith kiểm chứng kiến trúc thông qua `ApplicationModules`. Dù executor được shutdown đúng, module consumer vẫn có thể vi phạm encapsulation bằng cách truy cập repository `internal` của producer.
+Spring Modulith verifies architecture via `ApplicationModules`. Even with clean executor shutdown, a consumer module can break encapsulation by accessing the producer's `internal` repository.
 
-Đúng:
+Valid:
 
 ~~~java
 import com.example.shop.orders.OrderPlaced;
 ~~~
 
-Sai trong thiết kế public API mặc định:
+Invalid in default public API design:
 
 ~~~java
 import com.example.shop.orders.internal.persistence.OrderRepository;
 ~~~
 
-Bài test kiến trúc:
+Architecture test:
 
 **`src/test/java/com/example/shop/ModuleArchitectureTest.java`**
 
@@ -1595,9 +1595,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc như vòng phụ thuộc, truy cập ngoài API module và whitelist allowed dependencies khi khai báo. Nó **không** chạy listener để xác minh T2 commit, cũng không khởi động rồi shutdown executor.
+`verify()` validates rules such as dependency cycles, access outside module APIs, and allowed-dependencies whitelists when declared. It does **not** run listeners to check T2 commits, nor start and shut down executors.
 
-Khi `fulfillment` chỉ được phụ thuộc `orders`, có thể khai báo có chủ đích trong `fulfillment/package-info.java`:
+When `fulfillment` may only depend on `orders`, declare it explicitly in `fulfillment/package-info.java`:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -1606,9 +1606,9 @@ package com.example.shop.fulfillment;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Không mở whitelist cho mọi module chỉ để test architecture xanh. Chiều import Java `fulfillment → orders.OrderPlaced` và chiều nghiệp vụ event `orders → fulfillment` cần được phân biệt.
+Never open the whitelist to all modules just to make architecture tests pass. Distinguish Java import direction `fulfillment → orders.OrderPlaced` from business event flow `orders → fulfillment`.
 
-## 31. Quality gate CI: functional, lifecycle và architecture
+## 31. CI Quality Gates: Functional, Lifecycle, and Architecture
 
 ~~~mermaid
 flowchart LR
@@ -1619,190 +1619,189 @@ flowchart LR
     CON --> LIFE["Isolated Spring executor lifecycle"]
     LIFE --> REL["Retry / registry / Testcontainers"]
     REL --> HTTP["Critical HTTP E2E"]
-    HTTP --> G{"Mọi gate bắt buộc đạt?"}
-    G -- "Có" --> OK["Merge / release"]
-    G -- "Không" --> ERR["Điều tra và sửa"]
+    HTTP --> G{"All required gates pass?"}
+    G -- "Yes" --> OK["Merge / release"]
+    G -- "No" --> ERR["Investigate and fix"]
 ~~~
 
-| Gate | Mệnh đề bảo vệ | Oracle |
+| Gate | Claim protected | Oracle |
 | --- | --- | --- |
-| Unit executor | Owned pool sạch trên success/failure | `awaitTermination(...) == true` |
-| Graceful/forced shutdown | Queue, active worker và rejection theo policy | Future state + pool termination |
-| Spring executor lifecycle | Bean cleanup khi isolated context close | `isTerminated()` |
-| `ApplicationModules.verify()` | Dependency/public API hợp lệ | Architecture verification pass |
-| `@ApplicationModuleTest` + `PublishedEvents` | Producer phát đúng event | Event type, payload, correlation |
-| Consumer integration | Listener T2 tạo business effect | Public query READY theo ID |
-| Retry/idempotency/registry | Event không mất/không double effect theo policy | State + publication registry |
-| Testcontainers | Isolation/constraint/transaction production-like | DB assertions, không lifecycle race |
-| HTTP E2E | Client nhận kết quả terminal | Poll status theo API contract |
+| Unit executor | Owned pool clean on success/failure | `awaitTermination(...) == true` |
+| Graceful/forced shutdown | Queue, active workers, and rejection per policy | Future state + pool termination |
+| Spring executor lifecycle | Bean cleanup when isolated context closes | `isTerminated()` |
+| `ApplicationModules.verify()` | Valid dependencies/public APIs | Architecture verification passes |
+| `@ApplicationModuleTest` + `PublishedEvents` | Producer emits expected events | Event type, payload, correlation |
+| Consumer integration | Listener T2 creates business effect | Public query READY by ID |
+| Retry/idempotency/registry | Events not lost/not duplicated per policy | State + publication registry |
+| Testcontainers | Production-like isolation/constraints/transactions | DB assertions, no lifecycle races |
+| HTTP E2E | Client receives terminal outcome | Status polling per API contract |
 
-### Theo dõi trong CI
+### CI Observability
 
-- Test fork bị treo vì non-daemon executor leak.
-- Tỷ lệ `awaitTermination` timeout.
-- Thread names và stack traces khi shutdown không kết thúc.
-- Listener exceptions và rejected task count.
-- Pending publication/retry attempts.
-- Time-to-READY và business timeout rate.
-- Context cache hit/miss; số lần `@DirtiesContext` gây cold startup.
-- Container startup/readiness time và DB pool wait time.
+- Test forks hanging due to non-daemon executor leaks.
+- `awaitTermination` timeout rate.
+- Thread names and stack traces when shutdown fails to complete.
+- Listener exceptions and rejected task counts.
+- Pending publications / retry attempts.
+- Time-to-READY and business timeout rates.
+- Context cache hits/misses; count of cold startups caused by `@DirtiesContext`.
+- Container startup/readiness time and DB pool wait time.
 
-**Đừng lấy tổng thời gian CI job làm độ trễ riêng của consumer.** Cũng đừng tăng deadline vô hạn để che leak.
+**Never treat total CI job wall-clock time as consumer-specific latency.** Likewise, never extend deadlines endlessly to hide leaks.
 
-### Negative controls
+### Negative Controls
 
-Trong nhánh thực hành có kiểm soát:
+In a controlled practice branch:
 
-1. Bỏ cleanup owned executor → lifecycle test phải phát hiện leak/thiếu termination.
-2. Cho worker nuốt interruption → forced shutdown test phải báo failure có deadline.
-3. Bỏ `@ApplicationModuleListener` → producer có thể xanh, consumer integration phải đỏ.
-4. Bỏ `publishEvent(...)` → producer module test phải đỏ.
-5. Thêm import `orders.internal` trong consumer → architecture test phải đỏ.
-6. Cố ý gây lỗi DB constraint → integration/Testcontainers test phải đỏ.
-7. Đóng shared Spring executor ở `@AfterEach` → test khác có thể gặp rejection; hoàn nguyên ngay vì đây là phản mẫu.
+1. Remove owned executor cleanup → lifecycle test must detect leak/missing termination.
+2. Have a worker swallow interruptions → forced shutdown test must report a bounded failure.
+3. Remove `@ApplicationModuleListener` → producer may pass, consumer integration must fail.
+4. Remove `publishEvent(...)` → producer module test must fail.
+5. Add an `orders.internal` import in consumer → architecture test must fail.
+6. Inject a DB constraint error → integration/Testcontainers test must fail.
+7. Shut down the shared Spring executor in `@AfterEach` → other tests may see rejections; revert immediately because this is an anti-pattern.
 
-Không giữ negative controls làm suite đỏ vĩnh viễn. Dùng chúng để xác nhận rằng mỗi gate thực sự chặn lỗi đúng loại.
+Do not leave negative controls permanently failing on main. Use them to confirm each gate catches its intended failure class.
 
-## 32. Troubleshooting executor cleanup theo triệu chứng
+## 32. Troubleshooting Executor Cleanup by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Điều tra/khắc phục |
+| Symptom | Possible cause | Investigation / fix |
 | --- | --- | --- |
-| JVM test fork không thoát | Pool test-owned chưa shutdown | Truy nguồn `Executors.new*`, thread names |
-| `isShutdown() == true` nhưng thread còn | Task graceful drain | Await termination với deadline |
-| `shutdownNow()` vẫn không dừng | Worker ignore interrupt hoặc block I/O | Interrupt points, per-call timeout |
-| `Future.isCancelled()` true nhưng worker còn log | Future state không đại diện quiescence | Worker exit signal, pool termination |
-| `CompletableFuture.cancel(true)` không ngắt | Cancellation semantics khác FutureTask | Cooperative token + termination |
-| Queue size 0 nhưng active còn | Task đã dequeue và đang chạy | In-flight count, await termination |
-| Test B bị `RejectedExecutionException` | Test A shutdown shared Spring executor | Sửa owner, không shutdown per-method |
-| Spring context cached nhưng container stop | Cache/container lifecycle lệch | Align test fixture lifecycle |
-| Producer test xanh, consumer không có task | `PublishedEvents` không chờ listener | Chạy consumer integration |
-| Business task READY, registry vẫn pending | Duplicate/retry hoặc registry state lỗi | Reliability test, idempotency |
-| Consumer test luôn timeout | Outer `@Transactional` rollback T1 | Cho producer commit thật |
-| Test sau thấy row của test trước | Cleanup khi worker còn retry | Correlation ID, isolation/quiescence |
-| Teardown failure che assertion gốc | Xử lý exception không giữ cause | JUnit reporting/suppressed |
-| `@DirtiesContext` làm listener lỗi | Context close khi task còn dùng resource | Chờ completion, review shutdown policy |
-| Architecture verification fail dù E2E xanh | Import implementation ngoài API | Sửa phụ thuộc, giữ `verify()` |
+| Test JVM fork refuses to exit | Unclosed test-owned pool | Trace `Executors.new*` origin, thread names |
+| `isShutdown() == true` yet threads remain | Graceful drain running | `awaitTermination` with deadline |
+| `shutdownNow()` still does not stop | Worker ignores interrupts or blocks in I/O | Interrupt points, per-call timeouts |
+| `Future.isCancelled()` true yet worker still logs | Future state does not represent quiescence | Worker exit signal, pool termination |
+| `CompletableFuture.cancel(true)` does not interrupt | Different semantics from `FutureTask` | Cooperative token + termination |
+| Queue size 0 yet active tasks remain | Task dequeued and currently running | In-flight count, `awaitTermination` |
+| Test B gets `RejectedExecutionException` | Test A shut down shared Spring executor | Fix ownership; never shut down per method |
+| Spring context cached while container stopped | Cache/container lifecycle mismatch | Align test fixture lifecycles |
+| Producer test green, consumer lacks tasks | `PublishedEvents` does not wait for listener | Run consumer integration |
+| Business task READY yet registry pending | Duplicate/retry or registry state error | Reliability tests, idempotency |
+| Consumer test always times out | Outer `@Transactional` rolls back T1 | Let producer commit for real |
+| Next test sees previous test's row | Cleanup while worker still retrying | Correlation ID, isolation/quiescence |
+| Teardown failure masks original assertion | Exception handling loses cause | JUnit reporting / `addSuppressed` |
+| `@DirtiesContext` breaks listener | Context closes while tasks use resources | Await completion; review shutdown policy |
+| Architecture verification fails despite green E2E | Importing implementation outside API | Fix dependencies, keep `verify()` |
 
-### Thứ tự điều tra
+### Investigation Order
 
-1. Executor này do ai tạo và ai có quyền shutdown?
-2. Task thuộc test hay application event infrastructure?
-3. Pool mới `shutdown` hay đã `terminated`?
-4. Có task queued, active hoặc rejection không?
-5. Future đã complete normally, exceptionally hay cancelled?
-6. Worker có hợp tác interruption?
-7. Context được cache hay đã đóng?
-8. DataSource/container còn sống tới khi T2 commit không?
-9. Có pending publication/retry chưa được xử lý?
-10. Root failure và cleanup failure có được báo đầy đủ?
-11. Mệnh đề business test và architecture test có được kiểm tra độc lập?
+1. Who created this executor and who owns shutting it down?
+2. Does the task belong to the test or application event infrastructure?
+3. Is the pool merely `shutdown` or actually `terminated`?
+4. Are there queued tasks, active tasks, or rejections?
+5. Did the `Future` complete normally, exceptionally, or get canceled?
+6. Does the worker cooperate with interruption?
+7. Is the context cached or already closed?
+8. Do `DataSource`/containers remain alive until T2 commits?
+9. Are there unhandled pending publications or retries?
+10. Are both root failure and cleanup failure reported clearly?
+11. Are business test claims and architecture checks verified independently?
 
-Không sửa bằng `Thread.sleep(30_000)` hoặc `Thread.stop()`.
+Never fix these with `Thread.sleep(30_000)` or `Thread.stop()`.
 
-## 33. Bài thực hành
+## 33. Practice Exercises
 
-### Bài A — Executor per-method
+### Exercise A — Per-Method Executor
 
-Tạo `ExecutorService` ở `@BeforeEach`, submit task trả `42` và dọn trong `@AfterEach` bằng `ExecutorCleanup.stopOwned`. Cho test assertion thất bại; cleanup vẫn phải chạy.
+Create an `ExecutorService` in `@BeforeEach`, submit a task returning `42`, and clean up in `@AfterEach` using `ExecutorCleanup.stopOwned`. Make a test assertion fail; verify cleanup still runs.
 
-### Bài B — Graceful shutdown
+### Exercise B — Graceful Shutdown
 
-Dùng latch cho worker đang chạy. Gọi `shutdown()`, kiểm tra `isShutdown()` true nhưng `isTerminated()` có thể false. Release latch và `awaitTermination`. Giải thích tại sao không cần force khi task hợp tác.
+Use a latch for a running worker. Call `shutdown()`, verify `isShutdown()` is true while `isTerminated()` may be false. Release the latch and call `awaitTermination`. Explain why forced shutdown is unnecessary when tasks cooperate.
 
-### Bài C — Forced shutdown
+### Exercise C — Forced Shutdown
 
-Cho worker đang chờ interruptible latch, gọi `shutdownNow()` sau grace deadline. Kiểm tra nó dừng và `finally` chạy, không chỉ dựa vào return value `shutdownNow()`.
+Have a worker wait on an interruptible latch, then call `shutdownNow()` after a grace deadline. Verify it stops and `finally` runs, without relying solely on `shutdownNow()`'s return value.
 
-### Bài D — Task bị bỏ trong queue
+### Exercise D — Tasks Discarded From Queue
 
-Chạy `QueuedTaskShutdownTest`, quan sát danh sách queued chưa start. Giải thích vì sao Future của queued task cần được reconcile/cancel. Không dùng `sleep` thay `started` latch.
+Run `QueuedTaskShutdownTest` and inspect the list of unstarted queued tasks. Explain why queued task `Future`s must be reconciled/canceled. Never replace the `started` latch with `sleep`.
 
-### Bài E — Future kết thúc nhưng executor còn sống
+### Exercise E — Future Done While Executor Alive
 
-Dùng `Future.get` thành công rồi kiểm tra `isShutdown()` false trước cleanup. Tách assertion correctness khỏi resource lifecycle.
+Get a successful `Future.get` result, then verify `isShutdown()` is false before cleanup. Separate correctness assertions from resource lifecycles.
 
-### Bài F — CompletableFuture cancellation
+### Exercise F — CompletableFuture Cancellation
 
-Tạo `CompletableFuture.runAsync` trên pool do test sở hữu. Yêu cầu cancel rồi dùng worker-exit signal riêng. Giải thích vì sao `isCancelled()` không tự chứng minh underlying action dừng.
+Create `CompletableFuture.runAsync` on a test-owned pool. Request cancellation and observe a separate worker-exit signal. Explain why `isCancelled()` alone does not prove the underlying action stopped.
 
-### Bài G — Isolated Spring context
+### Exercise G — Isolated Spring Context
 
-Chạy `IsolatedSpringExecutorShutdownTest`, thay đổi grace/termination settings và đo behavior. Không dùng `@AfterEach` để shutdown bean executor của một `@SpringBootTest` dùng chung.
+Run `IsolatedSpringExecutorShutdownTest`, vary grace/termination settings, and observe behavior. Never use `@AfterEach` to shut down the executor bean of a shared `@SpringBootTest`.
 
-### Bài H — Spring Modulith producer/consumer
+### Exercise H — Spring Modulith Producer/Consumer
 
-Chạy `@ApplicationModuleTest` với `PublishedEvents` và full integration Awaitility theo `orderId`. Tạm bỏ listener: producer test có thể xanh nhưng consumer test phải đỏ.
+Run `@ApplicationModuleTest` with `PublishedEvents` and full Awaitility integration keyed by `orderId`. Temporarily remove the listener: producer tests can pass while consumer tests must fail.
 
-### Bài I — Transaction rollback
+### Exercise I — Transaction Rollback
 
-Đặt outer `@Transactional` trong consumer integration rồi nhận diện vì sao `AFTER_COMMIT` không được kích hoạt. Khôi phục service commit thật.
+Place an outer `@Transactional` on consumer integration and observe why `AFTER_COMMIT` fails to trigger. Restore real service commits.
 
-### Bài J — Testcontainers và context cache
+### Exercise J — Testcontainers and Context Cache
 
-Dùng PostgreSQL Testcontainers kiểm tra constraint/isolation. Bảo đảm container lifecycle không dừng trước context/worker. Chạy riêng test recovery giữ registry storage qua restart.
+Use PostgreSQL Testcontainers to test constraints/isolation. Ensure container lifecycles do not stop before contexts/workers. Run recovery tests separately with registry storage surviving restarts.
 
-### Bài K — Parallel test ownership
+### Exercise K — Parallel Test Ownership
 
-Chạy nhiều methods đồng thời, mỗi method có owned executor và UUID riêng. Xác nhận không có shutdown shared Spring executor hay cleanup dữ liệu test khác.
+Run multiple methods in parallel, each with its own owned executor and UUID. Confirm no shared Spring executor is shut down and no other test's data is wiped.
 
-### Bài L — Quality gate CI
+### Exercise L — CI Quality Gates
 
-Đưa owned executor unit test, isolated Spring shutdown, producer module, consumer integration, architecture và reliability test vào CI. Ghi deadline riêng cho startup, business wait, shutdown và job.
+Put owned-executor unit tests, isolated Spring shutdown, producer module tests, consumer integration, architecture checks, and reliability tests into CI. Document separate deadlines for startup, business wait, shutdown, and job limits.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `shutdown()` và `isTerminated()` khác nhau ra sao?
-2. Vì sao `Future.get` thành công chưa dọn pool?
-3. Khi nào dùng `shutdownNow()`?
-4. Lệnh `shutdownNow()` có bảo đảm mọi thread dừng ngay không?
-5. Vì sao queued Future có thể cần cancel sau khi bị loại khỏi queue?
-6. `CompletableFuture.cancel(true)` có giống `FutureTask.cancel(true)` không?
-7. Vì sao không shutdown Spring executor từ `@AfterEach`?
-8. Khi nào cần `@AfterAll` thay vì `@AfterEach`?
-9. Spring TestContext caching ảnh hưởng ownership thế nào?
-10. `@DirtiesContext` có tự bảo đảm worker quiescent không?
-11. `PublishedEvents` chứng minh điều gì?
-12. Khi nào task READY nhưng registry vẫn pending?
-13. Vì sao `getQueue().size() == 0` chưa chứng minh business completed?
-14. DB Testcontainers và Spring context cache có thể lệch lifecycle ra sao?
-15. `ApplicationModules.verify()` kiểm chứng điều gì khác consumer integration?
-16. CI phải làm gì nếu cleanup failure xảy ra cùng assertion failure?
+1. How do `shutdown()` and `isTerminated()` differ?
+2. Why does `Future.get` succeeding not clean up the pool?
+3. When should `shutdownNow()` be used?
+4. Does `shutdownNow()` guarantee all threads stop immediately?
+5. Why may a queued `Future` need cancellation after removal from the queue?
+6. Is `CompletableFuture.cancel(true)` identical to `FutureTask.cancel(true)`?
+7. Why should you not shut down a Spring executor from `@AfterEach`?
+8. When is `@AfterAll` needed instead of `@AfterEach`?
+9. How does Spring TestContext caching affect ownership?
+10. Does `@DirtiesContext` automatically ensure workers are quiescent?
+11. What does `PublishedEvents` prove?
+12. When can a task be `READY` while the registry still shows pending?
+13. Why does `getQueue().size() == 0` not prove business completion?
+14. How can DB Testcontainers and Spring context caches fall out of lifecycle sync?
+15. What does `ApplicationModules.verify()` test differently from consumer integration?
+16. What should CI do when a cleanup failure occurs alongside an assertion failure?
 
-## 34. Checklist bảo đảm executor được dọn đúng
+## 34. Checklist to Ensure Executors Are Cleaned Up Properly
 
-- [ ] Đã xác định pool là method-, class-, suite- hay Spring-context-owned.
-- [ ] Chỉ shutdown executor mà test thật sự sở hữu.
-- [ ] Per-method owned pool được cleanup ở `finally` hoặc `@AfterEach`.
-- [ ] Per-class owned pool được cleanup sau toàn class, không từ mỗi method.
-- [ ] Graceful `shutdown()` được ưu tiên khi còn task cần xử lý.
-- [ ] Có `awaitTermination` với deadline hữu hạn.
-- [ ] Khi quá grace period, có `shutdownNow()` và await tiếp có giới hạn.
-- [ ] Không coi return từ `shutdownNow()` là chứng cứ termination.
-- [ ] Có failure khi pool không terminate, không swallow exception.
-- [ ] Worker có cancellation/interruption point hợp tác.
-- [ ] `CompletableFuture.isCancelled()` không bị nhầm với worker exited.
-- [ ] Future task exceptions được quan sát khi cần.
-- [ ] Queued tasks bị trả ra khi force shutdown được reconcile.
-- [ ] Không dùng queue/active count snapshot làm oracle duy nhất.
-- [ ] Thread names/correlation IDs đủ để chẩn đoán leak.
-- [ ] Không tắt Spring-managed executor trong per-method teardown.
-- [ ] Spring executor shutdown policy và context lifecycle được review.
-- [ ] `@DirtiesContext` không được dùng thay completion barrier.
-- [ ] `@ApplicationModuleTest` chỉ kiểm tra producer publication.
-- [ ] Consumer integration chờ side effect đã commit đúng ID.
-- [ ] Outer test transaction không rollback flow AFTER_COMMIT ngoài ý muốn.
-- [ ] Fixture cleanup không xóa dữ liệu khi worker còn retry.
-- [ ] Testcontainers lifecycle tương thích cached Spring context.
-- [ ] Pending publications được giữ cho recovery khi cần.
-- [ ] Parallel tests không chia sẻ mutable executor handles không an toàn.
-- [ ] Architecture gate `ApplicationModules.verify()` vẫn chạy.
-- [ ] CI có báo cáo cả business failures và executor cleanup failures.
+- [ ] Identified whether the pool is method-, class-, suite-, or Spring-context-owned.
+- [ ] Only shut down executors truly owned by the test.
+- [ ] Per-method owned pools clean up in `finally` or `@AfterEach`.
+- [ ] Per-class owned pools clean up after the entire class, not per method.
+- [ ] Graceful `shutdown()` is attempted first when tasks remain.
+- [ ] `awaitTermination` has a finite deadline.
+- [ ] After grace timeout, `shutdownNow()` runs followed by bounded await.
+- [ ] Return value of `shutdownNow()` is not treated as termination proof.
+- [ ] Failures occur if the pool fails to terminate; exceptions are never swallowed.
+- [ ] Workers have cooperative cancellation/interruption checkpoints.
+- [ ] `CompletableFuture.isCancelled()` is not confused with worker exited.
+- [ ] Future task exceptions are observed when relevant.
+- [ ] Queued tasks returned during forced shutdown are reconciled.
+- [ ] Queue/active count snapshots are never used as the sole oracle.
+- [ ] Thread names and correlation IDs support leak diagnostics.
+- [ ] Spring-managed executors are never shut down in per-method teardown.
+- [ ] Spring executor shutdown policy and context lifecycles are reviewed.
+- [ ] `@DirtiesContext` is never used as a completion barrier.
+- [ ] `@ApplicationModuleTest` tests only producer publication.
+- [ ] Consumer integration awaits committed side effects for the exact ID.
+- [ ] Outer test transactions do not unintentionally roll back `AFTER_COMMIT` flows.
+- [ ] Fixture cleanup never deletes data while workers may still retry.
+- [ ] Testcontainers lifecycles align with cached Spring contexts.
+- [ ] Pending publications are preserved for recovery when required.
+- [ ] Parallel tests never share unsafe mutable executor handles.
+- [ ] The `ApplicationModules.verify()` architecture gate still runs.
+- [ ] CI reports both business failures and executor cleanup failures.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-**Đảm bảo executor được làm sạch sau test** là kiểm chứng một **vòng đời tài nguyên có chủ sở hữu**, không phải việc shutdown mọi thread nhìn thấy trong JVM. Với pool do test tạo, cần `shutdown()`, `awaitTermination`, escalation `shutdownNow()` khi phù hợp và báo failure nếu worker vẫn không ngừng. `Future.get` thành công không tự shutdown pool; `isShutdown` không đồng nghĩa `isTerminated`; `CompletableFuture.cancel` không tự chứng minh underlying action đã dừng.
+**Ensuring executors are cleaned up after tests** means verifying an **owned resource lifecycle**, not shutting down every thread visible in the JVM. For test-created pools, use `shutdown()`, `awaitTermination`, escalation to `shutdownNow()` when appropriate, and fail if workers still refuse to stop. `Future.get` succeeding does not shut down a pool; `isShutdown` does not equal `isTerminated`; `CompletableFuture.cancel` does not prove the underlying action stopped.
 
-Với Spring Modulith, executor của `@ApplicationModuleListener` thông thường thuộc Spring ApplicationContext và có thể phục vụ nhiều test qua context cache. **Không đóng nó trong `@AfterEach` của một method.** Hãy chờ business side effect sau commit qua public module API bằng Awaitility; nếu cần kiểm tra shutdown semantics, dùng Spring context cô lập. Kết hợp `@ApplicationModuleTest` + `PublishedEvents`, consumer integration/reliability, Testcontainers và `ApplicationModules.verify()` trong quality gate CI để ngăn **thread leak, cleanup race, event bị bỏ dở và phụ thuộc module sai**.
-
+In Spring Modulith, the executor behind `@ApplicationModuleListener` normally belongs to the Spring `ApplicationContext` and may serve multiple tests via context caching. **Never close it in a method's `@AfterEach`.** Await post-commit business side effects through public module APIs using Awaitility; when testing shutdown semantics themselves, use an isolated Spring context. Combine `@ApplicationModuleTest` + `PublishedEvents`, consumer integration/reliability tests, Testcontainers, and `ApplicationModules.verify()` in CI quality gates to prevent **thread leaks, cleanup races, abandoned events, and illegal module dependencies**.
 
 

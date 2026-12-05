@@ -1,30 +1,30 @@
-# Đối chiếu thao tác ghi, tìm kiếm và xóa trên cùng bộ dữ liệu
+# Comparing Write, Search, and Delete Operations on the Same Dataset
 
-Spring AI cung cấp abstraction `VectorStore` để ứng dụng ghi `Document`, tìm kiếm theo độ tương đồng và xóa dữ liệu mà không phải gọi trực tiếp API của từng vector database. Qdrant và Milvus đều triển khai abstraction này, nhưng cách lưu bản ghi, tạo chỉ mục, xử lý ghi lặp, tìm kiếm và bảo đảm khả năng nhìn thấy dữ liệu sau khi cập nhật có những khác biệt quan trọng.
+Spring AI provides the `VectorStore` abstraction so applications can write `Document` items, run similarity search, and delete data without calling each vector database's API directly. Both Qdrant and Milvus implement this abstraction, yet they differ significantly in how they store records, build indexes, handle repeated writes, execute searches, and guarantee post-update visibility.
 
-Muốn so sánh công bằng, cần đưa cùng một tập document, cùng embedding model, cùng dimensions, metadata, metric và câu hỏi vào hai backend. Sau đó đo kết quả retrieval, latency và hành vi cập nhật/xóa. Việc chỉ gọi cùng một phương thức Java không có nghĩa hai backend có cùng ngữ nghĩa vận hành.
+For a fair comparison, you must feed the exact same dataset of documents, embedding model, dimensions, metadata, metric, and queries into both backends. Then measure retrieval quality, latency, and update/delete behavior. Calling the same Java method does not mean both backends share identical operational semantics.
 
-Bài học này sử dụng Spring AI 2.1.0 làm mốc cho phần tích hợp và đối chiếu với API Qdrant, Milvus hiện hành. Các khác biệt phụ thuộc phiên bản được ghi rõ để tránh nhầm hành vi của database native với hành vi adapter Spring AI.
+This lesson uses Spring AI 2.1.0 as the reference baseline for integration and compares it against current Qdrant and Milvus APIs. Version-dependent differences are explicitly noted to avoid confusing native database behavior with Spring AI adapter behavior.
 
-## 1. Cùng VectorStore API nhưng khác mô hình lưu trữ
+## 1. Same VectorStore API, Different Storage Models
 
-Ở tầng ứng dụng, cả hai backend đều có thể được sử dụng qua các phương thức chung:
+At the application layer, both backends can be accessed through shared methods:
 
-| Nhu cầu | Spring AI API |
+| Need | Spring AI API |
 |---|---|
-| Ghi document và tạo embedding | `vectorStore.add(List<Document>)` |
-| Tìm kiếm tương đồng | `vectorStore.similaritySearch(SearchRequest)` |
-| Xóa theo ID | `vectorStore.delete(List<String>)` |
-| Xóa theo metadata filter | `vectorStore.delete(Filter.Expression)` |
-| Ghi với embedding đã được tạo trước | `vectorStore.upsert(...)` nếu implementation hỗ trợ |
+| Write documents and generate embeddings | `vectorStore.add(List<Document>)` |
+| Similarity search | `vectorStore.similaritySearch(SearchRequest)` |
+| Delete by ID | `vectorStore.delete(List<String>)` |
+| Delete by metadata filter | `vectorStore.delete(Filter.Expression)` |
+| Write with precomputed embeddings | `vectorStore.upsert(...)` if supported by the implementation |
 
-Qdrant tổ chức dữ liệu thành **point**. Một point gồm ID, một hoặc nhiều vector và payload tùy chọn. Payload thường chứa text cùng metadata của document. Collection định nghĩa vector và cấu hình tìm kiếm.
+Qdrant organizes data into **points**. A point consists of an ID, one or more vectors, and an optional payload. The payload typically stores document text and metadata. The collection defines vector and search configuration.
 
-Milvus tổ chức dữ liệu thành **entity** trong collection có schema. Một entity thường gồm primary key, content, metadata JSON và vector field. Collection định nghĩa kiểu dữ liệu, dimensions, index và metric; partition có thể dùng để giới hạn phạm vi thao tác.
+Milvus organizes data into **entities** inside a schema-defined collection. An entity typically consists of a primary key, content, JSON metadata, and vector field(s). The collection defines data types, dimensions, indexes, and metrics; partitions can be used to restrict operation scope.
 
 ```mermaid
 flowchart TD
-    A[Document trong Spring AI] --> B[EmbeddingModel]
+    A[Document in Spring AI] --> B[EmbeddingModel]
     B --> C[VectorStore API]
     C --> D[QdrantVectorStore]
     C --> E[MilvusVectorStore]
@@ -34,11 +34,11 @@ flowchart TD
     H --> I[Entity: primary key + fields]
 ```
 
-Hai backend lưu cùng nội dung logic nhưng không chia sẻ chung một collection vật lý. Khi benchmark, hãy sao chép cùng dataset sang một collection Qdrant và một collection Milvus riêng biệt.
+Both backends store the same logical content without sharing a physical collection. When benchmarking, replicate the exact same dataset into one Qdrant collection and one separate Milvus collection.
 
-## 2. Cấu hình hai VectorStore trong Spring AI
+## 2. Configuring Both VectorStores in Spring AI
 
-Spring AI 2.1.0 có starter riêng cho từng backend:
+Spring AI 2.1.0 provides dedicated starters for each backend:
 
 ```xml
 <dependency>
@@ -52,9 +52,9 @@ Spring AI 2.1.0 có starter riêng cho từng backend:
 </dependency>
 ```
 
-Quản lý phiên bản các starter bằng Spring AI BOM. Cả hai store đều cần một `EmbeddingModel` bean để tạo vector khi gọi `add(...)` và tạo query embedding khi gọi `similaritySearch(...)`.
+Manage starter versions via the Spring AI BOM. Both stores require an `EmbeddingModel` bean to generate vectors on `add(...)` and query embeddings on `similaritySearch(...)`.
 
-Ví dụ cấu hình kết nối và schema riêng cho từng backend:
+Example connection and schema configuration for each backend:
 
 ```yaml
 spring:
@@ -82,24 +82,24 @@ spring:
         initialize-schema: true
 ```
 
-Các điểm cần chú ý:
+Key configuration points:
 
-| Cấu hình | Qdrant | Milvus |
+| Setting | Qdrant | Milvus |
 |---|---|---|
-| Namespace dữ liệu | Collection | Database + collection, có thể thêm partition |
-| Dimensions | Phải khớp vector collection | Phải khớp vector field trong schema |
-| Metric trong ví dụ | Cosine là mặc định khi Spring AI tạo collection | `COSINE` |
-| Index mặc định Spring AI | HNSW | IVF_FLAT |
-| Schema initialization | `initialize-schema` mặc định `false` | `initialize-schema` mặc định `false` |
-| Phạm vi partition | Không có property partition tương đương trong cấu hình cơ bản | `partition-name` có thể giới hạn insert, delete và search |
+| Data namespace | Collection | Database + collection, optionally partition |
+| Dimensions | Must match collection vectors | Must match schema vector field |
+| Metric in example | Cosine is default when Spring AI creates the collection | `COSINE` |
+| Spring AI default index | HNSW | IVF_FLAT |
+| Schema initialization | `initialize-schema` defaults to `false` | `initialize-schema` defaults to `false` |
+| Partition scope | No equivalent partition property in basic configuration | `partition-name` can restrict insert, delete, and search |
 
-Qdrant khuyến nghị tạo collection trước với dimensions và cấu hình phù hợp; nếu chưa có collection và cho phép khởi tạo schema, adapter có thể tạo collection với cosine similarity. Milvus cần collection có schema tương ứng; cấu hình mặc định của Spring AI dùng `IVF_FLAT`, `COSINE`, dimensions 1536 và index parameters `nlist=1024`.
+Qdrant recommends creating collections beforehand with appropriate dimensions and settings; if absent and schema initialization is enabled, the adapter can create a collection with cosine similarity. Milvus requires a matching collection schema; Spring AI's default configuration uses `IVF_FLAT`, `COSINE`, 1,536 dimensions, and index parameter `nlist=1024`.
 
-Trong production, nên quản lý schema/index bằng migration hoặc quy trình triển khai có kiểm soát và đặt `initialize-schema: false`. Không để nhiều instance ứng dụng đồng thời tự tạo hoặc thay đổi schema ngoài kế hoạch.
+In production, manage schemas/indexes via migrations or controlled deployment workflows and set `initialize-schema: false`. Never let multiple application instances concurrently create or alter schemas unexpectedly.
 
-### Tạo hai bean tường minh khi cần benchmark đồng thời
+### Declaring Two Explicit Beans for Simultaneous Benchmarking
 
-Nếu ứng dụng cần ghi và tìm trên cả hai backend trong cùng một tiến trình, hãy đăng ký hai bean có tên riêng. Ví dụ dưới đây minh họa manual configuration; `QdrantClient`, `MilvusServiceClient` và `EmbeddingModel` cần được cấu hình riêng trong Spring context.
+If an application needs to write to and search both backends in the same process, register two distinctly named beans. The example below illustrates manual configuration; `QdrantClient`, `MilvusServiceClient`, and `EmbeddingModel` must be configured separately in the Spring context.
 
 ```java
 import io.milvus.client.MilvusServiceClient;
@@ -145,19 +145,19 @@ public class DualVectorStoreConfiguration {
 }
 ```
 
-Tên enum hoặc cấu hình builder cần khớp chính xác phiên bản starter đang dùng. Với collection có sẵn, đặt `initializeSchema(false)` và bảo đảm schema hiện hữu khớp `content-field-name`, `metadata-field-name`, ID field, vector field và dimensions.
+Enum names and builder settings must match your exact starter version. For existing collections, set `initializeSchema(false)` and verify that the existing schema matches `content-field-name`, `metadata-field-name`, ID field, vector field, and dimensions.
 
-## 3. Chuẩn bị cùng một dataset để đối chiếu
+## 3. Preparing an Identical Dataset for Comparison
 
-Một phép so sánh có ý nghĩa cần giữ các biến đầu vào giống nhau:
+A meaningful comparison must hold input variables constant:
 
-- Cùng nội dung text và cùng thứ tự chunk.
-- Cùng `EmbeddingModel`, model revision, dimensions và cấu hình embedding.
-- Cùng metadata, đặc biệt là `tenant_id`, `source_id`, `language` và `document_version`.
-- Cùng distance metric, `topK`, threshold và điều kiện filter.
-- Cùng tập query và cùng thời điểm dữ liệu được xác nhận sẵn sàng tìm kiếm.
+- Identical text content and identical chunk ordering.
+- Identical `EmbeddingModel`, model revision, dimensions, and embedding configuration.
+- Identical metadata, especially `tenant_id`, `source_id`, `language`, and `document_version`.
+- Identical distance metric, `topK`, threshold, and filter conditions.
+- Identical query set and verified data-readiness point in time.
 
-Mỗi chunk cần có ID ổn định. Ví dụ dùng UUID để phù hợp với point ID của Qdrant và kiểu `VARCHAR` primary key mà schema mặc định của Spring AI Milvus tạo ra (độ dài tối đa 36 ký tự):
+Each chunk needs a stable ID. For example, use UUIDs to satisfy both Qdrant point IDs and the `VARCHAR` primary key created by Spring AI Milvus's default schema (max length 36 characters):
 
 ```java
 import java.util.List;
@@ -168,22 +168,22 @@ import org.springframework.ai.document.Document;
 List<Document> documents = List.of(
     Document.builder()
         .id("550e8400-e29b-41d4-a716-446655440000")
-        .text("Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày thanh toán.")
+        .text("Customers can request a refund within 30 days from the payment date.")
         .metadata(Map.of(
             "tenant_id", "tenant-a",
             "source_id", "refund-policy-2026",
-            "language", "vi",
+            "language", "en",
             "document_version", "2026-01",
             "chunk_index", 1
         ))
         .build(),
     Document.builder()
         .id("550e8400-e29b-41d4-a716-446655440001")
-        .text("Yêu cầu hoàn tiền cần kèm mã giao dịch và lý do hoàn tiền.")
+        .text("Refund requests must include the transaction ID and refund reason.")
         .metadata(Map.of(
             "tenant_id", "tenant-a",
             "source_id", "refund-policy-2026",
-            "language", "vi",
+            "language", "en",
             "document_version", "2026-01",
             "chunk_index", 2
         ))
@@ -191,11 +191,11 @@ List<Document> documents = List.of(
 );
 ```
 
-Qdrant hỗ trợ point ID kiểu UUID hoặc số nguyên unsigned 64-bit. Milvus hỗ trợ primary key `VARCHAR` hoặc `INT64`; schema mặc định Spring AI Milvus dùng `VARCHAR` cho document ID và `auto-id=false`. Nếu bật `auto-id`, adapter không gửi ID do ứng dụng cung cấp khi insert, vì vậy không phù hợp cho phép đối chiếu cần đối chiếu cùng ID giữa hai backend.
+Qdrant supports UUID or 64-bit unsigned integer point IDs. Milvus supports `VARCHAR` or `INT64` primary keys; Spring AI Milvus's default schema uses `VARCHAR` for document IDs with `auto-id=false`. If `auto-id` is enabled, the adapter does not send application-supplied IDs on insert, making it unsuitable for comparisons that require matching IDs across both backends.
 
-## 4. Ghi cùng document vào Qdrant và Milvus
+## 4. Writing the Same Documents to Qdrant and Milvus
 
-Sau khi có hai bean, có thể dùng cùng `Document` list:
+Once both beans are available, they can accept the same `Document` list:
 
 ```java
 import java.util.List;
@@ -226,24 +226,24 @@ public class DualVectorStoreWriter {
 }
 ```
 
-`add(...)` là API chung, nhưng không tạo một transaction phân tán giữa Qdrant và Milvus. Nếu Qdrant ghi thành công rồi Milvus lỗi, hai collection sẽ lệch trạng thái. Ingestion production nên ghi nhận kết quả riêng theo backend, dùng outbox/job có thể tiếp tục và có bước reconciliation để tìm document chưa được ghi ở một bên.
+`add(...)` is a shared API, but it does not establish a distributed transaction across Qdrant and Milvus. If Qdrant succeeds and Milvus fails, the two collections diverge. Production ingestion should record outcomes per backend, use resumable outboxes/jobs, and run reconciliation to detect documents missing on one side.
 
-### Khác biệt quan trọng về ghi lặp và ID
+### Critical Differences in Repeated Writes and IDs
 
-| Tình huống | Qdrant | Milvus với Spring AI |
+| Scenario | Qdrant | Milvus with Spring AI |
 |---|---|---|
-| Ghi point/entity mới | Upsert point hoặc ghi point mới | `MilvusVectorStore.add(...)` gọi thao tác insert |
-| Ghi lại cùng ID | Qdrant upsert ghi đè point hiện có; thao tác point có tính idempotent | Implementation `MilvusVectorStore.doAdd(...)` gọi `milvusClient.insert(...)`; native Milvus insert không kiểm tra duplicate primary key |
-| Retry sau timeout | Có thể gửi lại cùng ID để đạt trạng thái cuối cùng mong muốn | Không tự động retry `add(...)` với cùng ID nếu chưa xác định lần insert trước có thành công; duplicate PK có thể tạo nhiều entity |
-| Cập nhật bản ghi hiện có | Upsert cùng ID thay thế point; có thể dùng update payload/vector cho cập nhật từng phần | Dùng native Milvus `upsert` nếu cần semantics cập nhật theo primary key; không giả định `VectorStore.add(...)` là upsert |
+| Writing new points/entities | Upserts point or inserts new point | `MilvusVectorStore.add(...)` calls an insert operation |
+| Writing the same ID again | Qdrant upsert overwrites the existing point; point operations are idempotent | `MilvusVectorStore.doAdd(...)` calls `milvusClient.insert(...)`; native Milvus insert does not check for duplicate primary keys |
+| Retrying after timeout | Can safely resend the same ID to reach the desired final state | Do not blindly retry `add(...)` with the same ID without confirming whether the prior insert succeeded; duplicate PKs can create multiple entities |
+| Updating an existing record | Upserting the same ID replaces the point; partial payload/vector updates are also available | Use native Milvus `upsert` if primary-key update semantics are required; do not assume `VectorStore.add(...)` is an upsert |
 
-Qdrant mô tả các API ghi point là idempotent: gửi lại cùng ID sẽ ghi đè point. Trong khi đó, Milvus phân biệt `insert` và `upsert`; `insert` tiêu chuẩn không kiểm tra primary key trùng và có thể tạo entity trùng ID. Source của Spring AI `MilvusVectorStore.doAdd(...)` gọi `milvusClient.insert(...)`. Vì vậy, cùng một đoạn code `vectorStore.add(...)` không mang cùng semantics ghi lặp ở hai backend.
+Qdrant documents its point write APIs as idempotent: resending the same ID overwrites the point. By contrast, Milvus distinguishes `insert` from `upsert`; standard `insert` does not deduplicate primary keys and can create duplicate-ID entities. Spring AI's `MilvusVectorStore.doAdd(...)` source calls `milvusClient.insert(...)`. Hence, the exact same `vectorStore.add(...)` call does not carry identical repeated-write semantics across both backends.
 
-Nếu cần cập nhật nội dung trong Milvus, có thể dùng native Milvus upsert qua client phù hợp hoặc xây dựng quy trình delete-then-insert có kiểm soát. Delete-then-insert không nguyên tử và có thể tạo khoảng trống dữ liệu; với dữ liệu quan trọng, nên dùng generation/collection mới rồi chuyển traffic sau khi xác minh. Native Milvus upsert có chế độ override và, từ Milvus 2.6.2, có thêm merge mode cho cập nhật từng field trong những điều kiện được hỗ trợ.
+If you need to update content in Milvus, use native Milvus `upsert` via an appropriate client or implement a controlled delete-then-insert workflow. Delete-then-insert is non-atomic and can create a temporary data gap; for critical data, write to a new generation/collection and switch traffic after verification. Native Milvus upsert supports override mode and, since Milvus 2.6.2, merge mode for field-level updates under supported conditions.
 
-## 5. Tìm kiếm bằng cùng SearchRequest
+## 5. Searching with the Same SearchRequest
 
-Với cùng query, topK, threshold và metadata filter, cả hai backend đều có thể dùng API chung:
+With the same query, `topK`, threshold, and metadata filter, both backends can use the shared API:
 
 ```java
 import java.util.List;
@@ -276,7 +276,7 @@ public class DualVectorStoreSearch {
         FilterExpressionBuilder b = new FilterExpressionBuilder();
         var filter = b.and(
             b.eq("tenant_id", tenantId),
-            b.eq("language", "vi")
+            b.eq("language", "en")
         ).build();
 
         SearchRequest request = SearchRequest.builder()
@@ -294,26 +294,26 @@ public class DualVectorStoreSearch {
 }
 ```
 
-`FilterExpressionBuilder` tạo một filter portable. Spring AI chuyển biểu thức đó thành filter native của từng backend. Với cùng metadata và cùng điều kiện, cả hai store đều chỉ tìm trong phạm vi `tenant_id` và `language` tương ứng.
+`FilterExpressionBuilder` constructs a portable filter. Spring AI translates that expression into each backend's native filter. Given identical metadata and conditions, both stores restrict search to the corresponding `tenant_id` and `language` scope.
 
-Không nên chỉ so sánh text của kết quả. Hãy giữ lại ID, thứ hạng và score để đánh giá xem hai backend có trả cùng các chunk liên quan hay không. Score của các metric hoặc adapter có thể có quy ước khác nhau; không so sánh raw score giữa hai backend nếu chưa xác nhận cùng metric và cùng cách chuẩn hóa score.
+Do not compare result text alone. Preserve IDs, ranks, and scores to evaluate whether both backends return the same relevant chunks. Metrics and adapters may follow different scoring conventions; never compare raw scores across backends without confirming identical metrics and score normalization.
 
-## 6. Khác biệt về thuật toán và tham số tìm kiếm
+## 6. Differences in Algorithms and Search Parameters
 
-Spring AI 2.1.0 có các mặc định khác nhau:
+Spring AI 2.1.0 ships with different defaults:
 
-| Thuộc tính | Qdrant | Milvus |
+| Property | Qdrant | Milvus |
 |---|---|---|
-| Vector index mặc định | HNSW | IVF_FLAT |
-| Metric mặc định | Cosine | COSINE |
-| Tham số truy vấn đáng chú ý | HNSW search parameters, filter và score threshold | `nprobe` với IVF_FLAT, metric và native filter expression |
-| Metadata filter | Payload filter của Qdrant | Scalar/JSON filter expression của Milvus |
+| Default vector index | HNSW | IVF_FLAT |
+| Default metric | Cosine | COSINE |
+| Notable query parameters | HNSW search parameters, filter, and score threshold | `nprobe` for IVF_FLAT, metric, and native filter expression |
+| Metadata filter | Qdrant payload filter | Milvus scalar/JSON filter expression |
 
 ### Qdrant
 
-Qdrant dùng HNSW cho vector search. Payload filter có thể kết hợp điều kiện trên metadata với truy vấn vector. Spring AI chuyển `Filter.Expression` thành biểu thức filter riêng của Qdrant.
+Qdrant uses HNSW for vector search. Payload filters combine metadata predicates with vector queries. Spring AI translates `Filter.Expression` into Qdrant's native filter structure.
 
-Ví dụ filter portable:
+Portable filter example:
 
 ```java
 var filter = new FilterExpressionBuilder().and(
@@ -322,43 +322,43 @@ var filter = new FilterExpressionBuilder().and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("Điều kiện hoàn tiền")
+    .query("Refund eligibility conditions")
     .topK(10)
     .filterExpression(filter)
     .build();
 ```
 
-Khi cần tính năng riêng của Qdrant, có thể lấy `QdrantClient` qua `QdrantVectorStore.getNativeClient()` và dùng các tham số native. Không nên đưa logic native vào service nghiệp vụ nếu API chung đã đáp ứng yêu cầu.
+When Qdrant-specific capabilities are needed, retrieve `QdrantClient` via `QdrantVectorStore.getNativeClient()` and supply native parameters. Avoid leaking native logic into business services if the common API already meets requirements.
 
 ### Milvus
 
-Milvus dùng `IVF_FLAT` mặc định trong cấu hình Spring AI 2.1.0. Với IVF_FLAT, `nprobe` xác định số cluster được xét khi tìm kiếm. Giá trị mặc định 1 có thể làm recall thấp hoặc thậm chí không có kết quả phù hợp trong một số workload. Cần tune `nprobe` theo dữ liệu và yêu cầu latency.
+Milvus defaults to `IVF_FLAT` in Spring AI 2.1.0 configuration. With `IVF_FLAT`, `nprobe` determines how many clusters are scanned during search. The default value of 1 can result in low recall or even miss relevant matches on some workloads. Tune `nprobe` based on your dataset and latency targets.
 
-Spring AI cung cấp `MilvusSearchRequest` để truyền tham số riêng:
+Spring AI provides `MilvusSearchRequest` to pass backend-specific parameters:
 
 ```java
 import org.springframework.ai.vectorstore.milvus.MilvusSearchRequest;
 
 MilvusSearchRequest request = MilvusSearchRequest.milvusBuilder()
-    .query("Điều kiện hoàn tiền")
+    .query("Refund eligibility conditions")
     .topK(10)
     .similarityThreshold(0.70)
-    .filterExpression("language == 'vi'")
+    .filterExpression("language == 'en'")
     .searchParamsJson("{\"nprobe\":64}")
     .build();
 
 List<Document> results = milvus.similaritySearch(request);
 ```
 
-`searchParamsJson` chứa tham số native của index; `nprobe=64` chỉ là giá trị minh họa. Cần chọn theo `nlist`, kích thước collection và benchmark. `MilvusSearchRequest.nativeExpression(...)` có thể ghi đè `filterExpression(...)` nếu cả hai cùng được đặt, vì vậy tránh cấu hình đồng thời hai cách lọc nếu không chủ ý.
+`searchParamsJson` holds native index parameters; `nprobe=64` is illustrative only. Choose it based on `nlist`, collection size, and benchmarks. `MilvusSearchRequest.nativeExpression(...)` can override `filterExpression(...)` if both are set, so avoid setting both filter modes simultaneously unless intentional.
 
-Milvus native dùng consistency `Bounded` làm mặc định cho search/query. Trong implementation `MilvusVectorStore` được tham chiếu ở source Spring AI hiện tại, `doSimilaritySearch(...)` đặt `ConsistencyLevelEnum.STRONG` trực tiếp trên request. Đây là khác biệt giữa mặc định server native và hành vi adapter; khi nâng hoặc pin phiên bản Spring AI, hãy kiểm tra source/API của đúng phiên bản trước khi dựa vào read-after-write hoặc read-after-delete.
+Native Milvus defaults to `Bounded` consistency for search/query. In the `MilvusVectorStore` implementation referenced in current Spring AI source, `doSimilaritySearch(...)` explicitly sets `ConsistencyLevelEnum.STRONG` on the request. This is a difference between native server defaults and adapter behavior; when upgrading or pinning Spring AI versions, check the exact version's source/API before relying on read-after-write or read-after-delete guarantees.
 
-Milvus cũng hỗ trợ partition. Spring AI có `partition-name` để giới hạn insert, delete và search vào partition đã tồn tại. Nếu dùng partition để so sánh, phải bảo đảm cả dataset benchmark và truy vấn đều nằm trong đúng partition.
+Milvus also supports partitions. Spring AI provides `partition-name` to scope inserts, deletes, and searches to an existing partition. If using partitions in comparisons, ensure both the benchmark dataset and queries target the exact same partition.
 
-## 7. Xóa theo ID và metadata filter
+## 7. Deleting by ID and Metadata Filter
 
-API chung của Spring AI giúp hai backend dùng cùng logic xóa:
+Spring AI's shared API lets both backends share deletion logic:
 
 ```java
 import java.util.List;
@@ -397,43 +397,43 @@ public class DualVectorStoreDeletion {
 }
 ```
 
-Trong hệ thống thật, `tenantId`, `sourceId` và version phải lấy từ ngữ cảnh đã được xác thực và kiểm tra quyền. Không nhận filter xóa tùy ý từ client. Trước khi xóa theo filter diện rộng, nên đếm hoặc liệt kê phạm vi mục tiêu, ghi audit log và yêu cầu một bước xác nhận nghiệp vụ phù hợp.
+In production systems, `tenantId`, `sourceId`, and `version` must come from an authenticated and authorized context. Never accept arbitrary delete filters from clients. Before running broad filter-based deletes, count or list the target scope, write an audit log, and require an appropriate business confirmation step.
 
-### Xóa native ở Qdrant
+### Native Deletion in Qdrant
 
-Qdrant hỗ trợ xóa point bằng danh sách ID hoặc filter payload. Một yêu cầu delete có thể trả về trạng thái `acknowledged` trước khi thao tác hoàn tất. Với API Qdrant native, `wait=true` yêu cầu chờ đến khi operation hoàn thành; `wait=false` chỉ xác nhận server đã nhận yêu cầu. Nếu quy trình cần tìm kiếm ngay sau khi xóa và xác nhận không còn point, phải kiểm tra trạng thái operation hoặc dùng chế độ chờ hoàn tất.
+Qdrant supports deleting points by ID list or payload filter. A delete request may return `acknowledged` before the operation completes. In the native Qdrant API, `wait=true` waits until the operation finishes; `wait=false` only confirms the server received the request. If a workflow searches immediately after deletion and must confirm points are gone, check operation status or wait for completion.
 
-### Xóa native ở Milvus
+### Native Deletion in Milvus
 
-Milvus hỗ trợ xóa entity bằng primary key hoặc filter expression; có thể giới hạn trong một partition. Kết quả delete trả số lượng entity được đánh dấu xóa. Vì Milvus là hệ thống phân tán, khả năng nhìn thấy thay đổi trong search phụ thuộc consistency level của truy vấn.
+Milvus supports deleting entities by primary key or filter expression, optionally scoped to a partition. The delete result returns the count of entities marked for deletion. Because Milvus is distributed, visibility of changes in subsequent searches depends on the query's consistency level.
 
-Milvus hỗ trợ `Strong`, `Session`, `Bounded` và `Eventually`. `Strong` đọc dữ liệu mới nhất nhưng có thể tăng latency; `Session` bảo đảm read-your-writes trong cùng session; `Bounded` cho phép độ trễ hiển thị trong giới hạn; `Eventually` ưu tiên tốc độ và chấp nhận dữ liệu cũ hơn. Native Milvus mặc định dùng `Bounded`, còn implementation Spring AI được tham chiếu đặt `Strong` cho truy vấn similarity search. Khi cần read-after-delete nghiêm ngặt, vẫn phải kiểm tra đúng phiên bản adapter, consistency của thao tác native và trạng thái hoàn tất của mutation.
+Milvus supports `Strong`, `Session`, `Bounded`, and `Eventually`. `Strong` reads the latest data at potential latency cost; `Session` guarantees read-your-writes within the same session; `Bounded` allows bounded visibility delay; `Eventually` prioritizes speed and accepts older data. Native Milvus defaults to `Bounded`, whereas the referenced Spring AI implementation sets `Strong` for similarity search queries. When strict read-after-delete is required, always verify your exact adapter version, native operation consistency, and mutation completion status.
 
-## 8. Cùng thao tác nhưng khác hành vi: bảng đối chiếu
+## 8. Same Operation, Different Behavior: Comparison Table
 
-| Thao tác | Qdrant | Milvus | Hệ quả khi so sánh |
+| Operation | Qdrant | Milvus | Comparison Implications |
 |---|---|---|---|
-| Ghi document | Point gồm ID, vector, payload | Entity gồm primary key, content, metadata, vector | Cùng text nhưng cấu trúc schema khác nhau |
-| Ghi lặp cùng ID | Upsert point ghi đè point cùng ID; API point có tính idempotent | Spring AI `add` gọi insert; Milvus insert không tự loại duplicate primary key | Retry `add` an toàn hơn ở Qdrant; Milvus cần upsert/dedup có chủ đích |
-| Tìm kiếm | HNSW, cosine mặc định, payload filter | IVF_FLAT, COSINE mặc định, scalar/JSON filter và `nprobe` | Cần tune index và tham số riêng để đạt cùng recall mục tiêu |
-| Lọc metadata | Qdrant filter expression trên payload | Milvus filter expression trên field/metadata JSON | Portable filter tiện lợi nhưng native expression khác nhau |
-| Xóa theo ID | Delete points bằng ID list | Delete entities bằng primary key expression | ID phải khớp kiểu schema và namespace |
-| Xóa theo filter | Delete points bằng payload filter | Delete entities bằng filter expression | Dùng cùng điều kiện nghiệp vụ và tenant scope |
-| Khả năng nhìn thấy sau ghi/xóa | Write operation có thể bất đồng bộ; `wait=true` đợi hoàn tất | Phụ thuộc consistency level và timestamp | Không đo latency search trước khi hai bên đạt trạng thái dữ liệu tương đương |
-| Phân vùng | Collection/shard và payload filter | Collection/partition | Milvus có partition property trực tiếp trong adapter; Qdrant dùng collection/filter/shard strategy |
+| Write document | Point with ID, vector, payload | Entity with primary key, content, metadata, vector | Same text, different schema structures |
+| Repeat write with same ID | Upsert point overwrites same ID; point API is idempotent | Spring AI `add` calls insert; Milvus insert does not automatically reject duplicate primary keys | Retrying `add` is safer in Qdrant; Milvus needs explicit upsert/dedup |
+| Search | HNSW, Cosine default, payload filter | IVF_FLAT, COSINE default, scalar/JSON filter, and `nprobe` | Requires independent index/parameter tuning to achieve equal target recall |
+| Metadata filtering | Qdrant filter expression over payload | Milvus filter expression over fields/JSON metadata | Portable filters are convenient, though native expressions differ |
+| Delete by ID | Delete points by ID list | Delete entities by primary key expression | IDs must match schema type and namespace |
+| Delete by filter | Delete points by payload filter | Delete entities by filter expression | Apply identical business predicates and tenant scope |
+| Visibility after write/delete | Write operations may be asynchronous; `wait=true` waits for completion | Depends on consistency level and timestamp | Do not measure search latency until both backends reach equivalent data state |
+| Partitioning | Collection/shard and payload filters | Collection/partition | Milvus exposes a direct partition property in the adapter; Qdrant uses collection/filter/shard strategies |
 
-## 9. Quy trình benchmark trên cùng bộ dữ liệu
+## 9. Benchmarking Workflow on the Same Dataset
 
-Một quy trình thử nghiệm có thể chia thành các bước:
+An evaluation workflow can be broken into these steps:
 
-1. **Chuẩn bị dữ liệu chuẩn:** đọc tài liệu nguồn, chunk một lần, gán ID ổn định, metadata và phiên bản chunking.
-2. **Tạo hai collection riêng:** Qdrant và Milvus dùng cùng embedding dimensions, metric và logical schema.
-3. **Nạp dữ liệu:** ghi cùng danh sách document vào hai store, theo dõi số lượng thành công và lỗi riêng.
-4. **Xác nhận khả năng tìm kiếm:** chờ Qdrant operation hoàn tất nếu cần; chọn consistency phù hợp ở Milvus.
-5. **Chạy cùng tập query:** giữ nguyên câu hỏi, `topK`, threshold và metadata filter.
-6. **Ghi kết quả:** lưu ID, thứ hạng, score, số kết quả và latency của mỗi backend.
-7. **Kiểm thử xóa:** xóa một ID và một version bằng filter; xác nhận dữ liệu biến mất theo mức consistency yêu cầu.
-8. **Thử ghi lặp:** gửi lại cùng ID để quan sát Qdrant overwrite và Milvus insert/upsert behavior.
+1. **Prepare a canonical dataset:** read source documents, chunk once, assign stable IDs, metadata, and chunking version.
+2. **Create two separate collections:** Qdrant and Milvus use identical embedding dimensions, metrics, and logical schemas.
+3. **Ingest data:** write the exact same document list to both stores, tracking success and error counts separately.
+4. **Confirm searchability:** wait for Qdrant operations to complete if needed; choose matching consistency in Milvus.
+5. **Run identical queries:** keep questions, `topK`, thresholds, and metadata filters identical.
+6. **Record results:** capture IDs, ranks, scores, result counts, and latencies from each backend.
+7. **Test deletions:** delete by ID and by version filter; verify data disappears under the required consistency level.
+8. **Test repeated writes:** resend the same ID to observe Qdrant overwrite vs. Milvus insert/upsert behavior.
 
 ```mermaid
 flowchart TD
@@ -450,72 +450,72 @@ flowchart TD
     J --> K[Verify read-after-delete]
 ```
 
-Không chạy benchmark bằng cách nạp dữ liệu vào một store, sau đó dùng kết quả của store đó làm đầu vào cho store còn lại. Hai backend phải nhận cùng text, ID, metadata và embedding profile. Nếu dùng `EmbeddingModel` chung ở hai adapter, query và document embedding được tạo nhất quán; nếu benchmark native precomputed vector, hãy bảo đảm cùng một mảng vector được gửi vào cả hai backend.
+Never benchmark by ingesting into one store and feeding that store's outputs into the second store. Both backends must receive identical text, IDs, metadata, and embedding profiles. If sharing an `EmbeddingModel` across both adapters, document and query embeddings stay consistent; if benchmarking with native precomputed vectors, ensure the exact same float arrays are sent to both backends.
 
-## 10. Đánh giá chất lượng và hiệu năng
+## 10. Evaluating Quality and Performance
 
-Không nên kết luận backend tốt hơn chỉ từ thời gian của một truy vấn. Cần đo cả chất lượng kết quả, độ trễ, khả năng ghi và hành vi cập nhật/xóa.
+Never declare a winner from the timing of a single query. Measure result quality, latency, write performance, and update/delete behavior together.
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How to Measure | Meaning |
 |---|---|---|
-| Recall@K | So sánh ID top K với tập kết quả tham chiếu | Mức độ giữ lại tài liệu liên quan |
-| Precision@K | Tỷ lệ kết quả top K thực sự liên quan | Độ chính xác của danh sách trả về |
-| MRR / nDCG | Đánh giá vị trí của kết quả liên quan | Chất lượng xếp hạng |
-| P50/P95 latency | Đo nhiều lần với cùng query và concurrency | Độ trễ điển hình và tail latency |
-| Throughput | Số query/second trong tải đại diện | Khả năng phục vụ đồng thời |
-| Ingestion throughput | Số document/token được ghi mỗi giây | Tốc độ nạp dữ liệu |
-| Update/retry correctness | Ghi lại cùng ID rồi kiểm tra số bản ghi | Tính đúng đắn khi retry hoặc cập nhật |
-| Delete visibility | Thời gian từ xác nhận xóa đến khi search không còn trả dữ liệu | Hành vi read-after-delete |
-| Resource usage | CPU, RAM, index size và network | Chi phí vận hành |
+| Recall@K | Compare top-K IDs against a ground-truth reference set | How well relevant documents are retained |
+| Precision@K | Fraction of top-K results that are genuinely relevant | Accuracy of the returned list |
+| MRR / nDCG | Evaluate ranking positions of relevant results | Ranking quality |
+| P50/P95 latency | Measure repeatedly with identical queries and concurrency | Typical latency and tail latency |
+| Throughput | Queries per second under representative load | Concurrent serving capacity |
+| Ingestion throughput | Documents/tokens written per second | Data loading speed |
+| Update/retry correctness | Re-write the same ID and inspect record count | Correctness under retries or updates |
+| Delete visibility | Time from delete confirmation until search stops returning deleted data | Read-after-delete behavior |
+| Resource usage | CPU, RAM, index size, and network | Operational cost |
 
-Với Milvus IVF_FLAT, thử nhiều giá trị `nprobe` để tìm trade-off giữa recall và latency. Với Qdrant, giữ cấu hình HNSW và các search parameter phù hợp. Nếu so sánh cấu hình mặc định, ghi rõ rằng hai backend dùng hai loại index khác nhau; nếu muốn so sánh công bằng ở cùng mục tiêu recall, cần tune từng backend đến cùng mức Recall@K rồi so sánh latency và tài nguyên.
+With Milvus `IVF_FLAT`, test multiple `nprobe` values to map the recall-vs-latency trade-off. With Qdrant, keep HNSW configuration and search parameters aligned. If comparing out-of-the-box defaults, state clearly that the two backends use different index types; for a fair comparison at a fixed recall target, tune each backend to the same Recall@K first, then compare latency and resource usage.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Qdrant có dữ liệu nhưng Milvus có nhiều bản ghi trùng | Retry `MilvusVectorStore.add(...)` gọi insert với primary key đã tồn tại | Dùng native upsert hoặc cơ chế dedup/versioning; không giả định add là upsert |
-| Milvus ghi xong nhưng search chưa thấy ngay | Consistency level, trạng thái collection hoặc query timestamp | Chọn Strong/Session khi cần read-your-writes và kiểm tra collection đã load |
-| Qdrant trả ack nhưng point chưa tìm được | Operation ghi chưa hoàn tất vì `wait=false` | Chờ operation hoàn tất hoặc dùng `wait=true` cho quy trình cần visibility ngay |
-| Milvus trả ít kết quả dù collection có dữ liệu | IVF_FLAT `nprobe` quá thấp | Tune `searchParamsJson` và đo recall |
-| Kết quả hai bên khác nhau nhiều | Metric, dimensions, metadata, ID hoặc embedding model không đồng nhất | Kiểm tra lại canonical dataset và cấu hình trước khi benchmark |
-| Delete theo filter xóa quá nhiều | Thiếu tenant/source/version condition hoặc filter sai kiểu | Dùng filter có scope rõ, đếm trước và audit thao tác |
-| Qdrant từ chối ID | ID không phải UUID hợp lệ hoặc unsigned 64-bit | Dùng UUID chuẩn hoặc ID số được hỗ trợ |
-| Milvus không chấp nhận ID | Kiểu primary key không khớp schema hoặc vượt max length | Kiểm tra `VARCHAR`/`INT64`, AutoID và giới hạn độ dài |
-| Metadata integer đọc về sai kiểu | Milvus Gson deserialize số nguyên thành `Long`, số thập phân thành `Double` | Dùng `Number` hoặc `Long` thay vì cast cứng sang `Double` |
-| Hai store lệch dữ liệu sau lỗi một backend | Không có transaction phân tán giữa hai database | Theo dõi trạng thái từng backend và chạy reconciliation |
+| Qdrant has clean data while Milvus has duplicates | Retrying `MilvusVectorStore.add(...)` calls insert with an existing primary key | Use native upsert or dedup/versioning; never assume `add` is an upsert |
+| Milvus write completes but search misses data | Consistency level, collection load state, or query timestamp | Use `Strong`/`Session` for read-your-writes and verify collection is loaded |
+| Qdrant returns ack yet point is unsearchable | Write operation still pending because `wait=false` | Wait for operation completion or use `wait=true` when immediate visibility is needed |
+| Milvus returns few results despite populated collection | `IVF_FLAT` `nprobe` too low | Tune `searchParamsJson` and measure recall |
+| Results diverge sharply between stores | Mismatched metric, dimensions, metadata, IDs, or embedding model | Re-verify canonical dataset and configuration before benchmarking |
+| Filter-based delete removes too much data | Missing tenant/source/version condition or wrong filter type | Scope filters explicitly, count before deleting, and audit operations |
+| Qdrant rejects ID | ID is neither a valid UUID nor an unsigned 64-bit integer | Use standard UUIDs or supported integer IDs |
+| Milvus rejects ID | Primary key type mismatches schema or exceeds max length | Check `VARCHAR`/`INT64`, `auto-id`, and length limits |
+| Integer metadata reads back with wrong type | Milvus Gson deserializes integers as `Long` and decimals as `Double` | Read as `Number` or `Long` instead of hard-casting to `Double` |
+| Stores drift out of sync after one backend fails | No distributed transaction across two databases | Track per-backend status and run reconciliation |
 
-## 12. Checklist triển khai và đối chiếu
+## 12. Implementation and Comparison Checklist
 
-- [ ] Hai collection được tạo riêng và schema đã khớp embedding model.
-- [ ] Cùng model revision, dimensions, metric và preprocessing.
-- [ ] Cùng chunk text, metadata và ID logic ổn định.
-- [ ] Milvus dùng `auto-id=false` nếu cần giữ ID chung giữa hai backend.
-- [ ] Đã kiểm tra semantics của `add` và ghi lặp ở phiên bản adapter thực tế.
-- [ ] Có chiến lược idempotency hoặc upsert rõ ràng cho retry.
-- [ ] Cùng `SearchRequest`, query set, topK, threshold và filter khi benchmark.
-- [ ] Đã tune `nprobe` của Milvus và search parameters của Qdrant.
-- [ ] Đã xác nhận write visibility trước khi đo search latency.
-- [ ] Delete được scope theo ID hoặc metadata filter an toàn.
-- [ ] Đã kiểm tra read-after-delete theo consistency requirement.
-- [ ] Có reconciliation khi một backend ghi/xóa thất bại.
-- [ ] Đã đo Recall@K, Precision@K, MRR/nDCG, P50/P95, throughput và resource usage.
-- [ ] Đã kiểm tra lại số lượng entity/point sau ghi lặp và xóa.
+- [ ] Separate collections created and schemas match the embedding model.
+- [ ] Identical model revision, dimensions, metric, and preprocessing.
+- [ ] Identical chunk text, metadata, and stable logical IDs.
+- [ ] Milvus uses `auto-id=false` when matching IDs must be preserved across both backends.
+- [ ] Verified `add` and repeated-write semantics on your exact adapter version.
+- [ ] Clear idempotency or upsert strategy for retries.
+- [ ] Identical `SearchRequest`, query set, `topK`, threshold, and filters during benchmarks.
+- [ ] Tuned Milvus `nprobe` and Qdrant search parameters.
+- [ ] Verified write visibility before measuring search latency.
+- [ ] Deletions safely scoped by ID or metadata filter.
+- [ ] Verified read-after-delete under required consistency guarantees.
+- [ ] Reconciliation process in place if one backend fails a write/delete.
+- [ ] Measured Recall@K, Precision@K, MRR/nDCG, P50/P95, throughput, and resource usage.
+- [ ] Re-checked entity/point counts after repeated writes and deletions.
 
-Qdrant và Milvus có thể được sử dụng qua cùng `VectorStore` API, nhưng semantics ghi lặp, thuật toán index, tham số search và khả năng nhìn thấy dữ liệu sau cập nhật khác nhau. Đối chiếu công bằng cần dùng cùng dữ liệu chuẩn và cấu hình embedding, sau đó kiểm tra riêng các khác biệt native của từng backend. Đặc biệt, không xem `add(...)` là một hợp đồng upsert giống nhau: Qdrant ghi point cùng ID theo semantics overwrite/idempotent, còn `MilvusVectorStore.add(...)` trong implementation Spring AI hiện tại gọi insert, nên phải thiết kế retry và cập nhật rõ ràng.
+Qdrant and Milvus can be used behind the same `VectorStore` API, yet their repeated-write semantics, indexing algorithms, search parameters, and post-update visibility differ. A fair comparison starts with an identical canonical dataset and embedding configuration, followed by isolating each backend's native behavior. In particular, never treat `add(...)` as an identical upsert contract: Qdrant writes points by ID with overwrite/idempotent semantics, whereas `MilvusVectorStore.add(...)` in current Spring AI calls insert, requiring explicit retry and update design.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI 2.1.0 — Qdrant Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): starter, cấu hình collection, metadata filter, native client và upsert.
-- [Spring AI 2.1.0 — Milvus Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html): starter, schema, `MilvusSearchRequest`, metadata filter, `nprobe`, partition và các property.
-- [Spring AI — VectorStore API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): abstraction chung cho add, similarity search và delete bằng ID/filter.
-- [Spring AI — QdrantVectorStore API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/qdrant/QdrantVectorStore.html): add, delete, similarity search và upsert với embedding có sẵn.
-- [Spring AI — MilvusVectorStore API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/milvus/MilvusVectorStore.html): builder, collection, partition, index, metric và các thao tác VectorStore.
-- [Qdrant — Points](https://qdrant.tech/documentation/manage-data/points/): point ID, upsert, idempotency, delete và wait semantics.
-- [Qdrant — Query Points API](https://api.qdrant.tech/api-reference/search/query-points): vector query, filter, score threshold và limit.
-- [Milvus — Insert Entities](https://milvus.io/docs/insert-update-delete.md): semantics insert và xử lý duplicate primary key.
-- [Milvus — Upsert Entities](https://milvus.io/docs/upsert-entities.md): override/merge upsert và giới hạn theo phiên bản.
-- [Milvus — Delete Entities](https://milvus.io/docs/delete-entities.md): xóa theo primary key, filter và partition.
-- [Milvus — Consistency](https://milvus.io/docs/consistency.md): Strong, Session, Bounded và Eventually.
-- [Milvus — Primary Field & AutoID](https://milvus.io/docs/primary-field.md): kiểu primary key, ID thủ công và AutoID.
-- [Spring AI MilvusVectorStore source](https://github.com/spring-projects/spring-ai/blob/main/vector-stores/spring-ai-milvus-store/src/main/java/org/springframework/ai/vectorstore/milvus/MilvusVectorStore.java): implementation `doAdd`, `doDelete` và `doSimilaritySearch`.
+- [Spring AI 2.1.0 — Qdrant Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): starter, collection configuration, metadata filters, native client, and upsert.
+- [Spring AI 2.1.0 — Milvus Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html): starter, schema, `MilvusSearchRequest`, metadata filters, `nprobe`, partitions, and properties.
+- [Spring AI — VectorStore API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): common abstraction for add, similarity search, and delete by ID/filter.
+- [Spring AI — QdrantVectorStore API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/qdrant/QdrantVectorStore.html): add, delete, similarity search, and upsert with precomputed embeddings.
+- [Spring AI — MilvusVectorStore API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/milvus/MilvusVectorStore.html): builder, collection, partition, index, metric, and VectorStore operations.
+- [Qdrant — Points](https://qdrant.tech/documentation/manage-data/points/): point IDs, upsert, idempotency, delete, and wait semantics.
+- [Qdrant — Query Points API](https://api.qdrant.tech/api-reference/search/query-points): vector query, filters, score threshold, and limit.
+- [Milvus — Insert Entities](https://milvus.io/docs/insert-update-delete.md): insert semantics and duplicate primary key handling.
+- [Milvus — Upsert Entities](https://milvus.io/docs/upsert-entities.md): override/merge upsert and version-dependent constraints.
+- [Milvus — Delete Entities](https://milvus.io/docs/delete-entities.md): deleting by primary key, filter, and partition.
+- [Milvus — Consistency](https://milvus.io/docs/consistency.md): Strong, Session, Bounded, and Eventually.
+- [Milvus — Primary Field & AutoID](https://milvus.io/docs/primary-field.md): primary key types, manual IDs, and AutoID.
+- [Spring AI MilvusVectorStore source](https://github.com/spring-projects/spring-ai/blob/main/vector-stores/spring-ai-milvus-store/src/main/java/org/springframework/ai/vectorstore/milvus/MilvusVectorStore.java): `doAdd`, `doDelete`, and `doSimilaritySearch` implementation.

@@ -1,88 +1,88 @@
-# Kiểm thử DiscoveryClient với nhiều Service và endpoint
+# Testing DiscoveryClient with Multiple Services and Endpoints
 
-## 1. Mục tiêu và ranh giới kiểm thử
+## 1. Objectives and Test Boundaries
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, DiscoveryClient cần được kiểm chứng bằng dữ liệu có thể phân biệt các lỗi ghép Service, chọn endpoint và chọn cổng. Một test chỉ khẳng định “danh sách không rỗng” có thể vẫn xanh khi client trả về toàn bộ endpoint của một Service khác.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, DiscoveryClient needs to be verified with data capable of distinguishing Service-matching, endpoint-selection, and port-selection errors. A test that only asserts “the list is not empty” can still stay green when the client returns all endpoints from a completely different Service.
 
-Sau bài học, bạn cần xây dựng được bộ kiểm thử trả lời các câu hỏi:
+After this lesson, you should be able to build a test suite that answers these questions:
 
-- `getServices()` có trả đúng các Service thuộc phạm vi đã cấu hình không?
-- `getInstances(serviceId)` có trả đúng địa chỉ của Service được hỏi, không lẫn Service khác?
-- Client có chọn đúng cổng backend khi Service công bố nhiều cổng không?
-- Endpoint chưa Ready có được đưa vào kết quả đúng theo cấu hình không?
-- Sau khi thêm hoặc bớt replica, kết quả có hội tụ về tập instance mới không?
-- Test đang dùng implementation Kubernetes thật hay một mock trả lại dữ liệu được lập trình sẵn?
+- Does `getServices()` return exactly the Services within the configured scope?
+- Does `getInstances(serviceId)` return the right addresses for the queried Service, without mixing in other Services?
+- Does the client select the right backend port when a Service exposes multiple ports?
+- Are non-Ready endpoints included or excluded according to configuration?
+- After adding or removing replicas, do results converge to the new instance set?
+- Is the test exercising the real Kubernetes implementation or a mock returning scripted data?
 
-DiscoveryClient cung cấp dữ liệu discovery. Nó không tự chứng minh rằng mọi địa chỉ đều gọi HTTP thành công, và không chứng minh Spring Cloud LoadBalancer đã phân phối lời gọi theo một chiến lược cụ thể. Các yêu cầu ấy cần lớp kiểm thử riêng.
+DiscoveryClient supplies discovery data. It does not by itself prove that HTTP calls succeed against every address, nor does it prove Spring Cloud LoadBalancer distributes calls according to a given strategy. Those requirements need separate test layers.
 
-### 1.1. Phân biệt ba lớp kiểm thử
+### 1.1. Distinguishing Three Test Layers
 
-| Lớp kiểm thử | Đối tượng được kiểm chứng | Giới hạn kết luận |
+| Test Layer | Subject Under Test | Scope of Conclusion |
 | --- | --- | --- |
-| Unit test code sử dụng discovery | Logic ứng dụng khi nhận danh sách instance, danh sách rỗng hoặc lỗi | Mock DiscoveryClient không kiểm tra ánh xạ Kubernetes |
-| Integration test adapter/client | Client Spring chuyển dữ liệu Kubernetes thành ServiceInstance | Cần biết API, cấu hình và hành vi mock server hoặc API server thực |
-| Kiểm thử trong cụm | Discovery cùng API, danh tính workload, controller và cập nhật tài nguyên | Còn phụ thuộc mạng, runtime và thành phần thực tế được triển khai |
+| Unit tests of code using discovery | Application logic when receiving an instance list, empty list, or error | Mocking DiscoveryClient does not test Kubernetes mapping |
+| Adapter/client integration tests | Spring client translating Kubernetes data into `ServiceInstance` | Requires knowing API, config, and mock server or real API server behavior |
+| In-cluster tests | Discovery together with API, workload identity, controllers, and resource updates | Still depends on actual deployed network, runtime, and components |
 
-Ví dụ chính trong bài chạy JUnit bên trong một Kubernetes Job và dùng Kubernetes API thật. Các backend có thể là ứng dụng echo nhỏ vì mục tiêu là kiểm tra dữ liệu discovery; không cần dựng toàn bộ nghiệp vụ, ConfigMap, Secret hay Configuration Watcher.
+The main example in this lesson runs JUnit inside a Kubernetes Job against the real Kubernetes API. Backends can be small echo apps since the goal is verifying discovery data; there is no need to spin up full business logic, ConfigMaps, Secrets, or Configuration Watcher.
 
-### 1.2. Khóa implementation và API trước khi viết fixture
+### 1.2. Lock Down Implementation and API Before Writing Fixtures
 
-Phải ghi rõ ít nhất bốn thông tin: Spring Boot, Spring Cloud BOM, implementation Kubernetes client và API endpoint đang kiểm thử.
+At least four details must be stated explicitly: Spring Boot, Spring Cloud BOM, Kubernetes client implementation, and the API endpoint under test.
 
-Ví dụ chọn:
+Chosen example:
 
-| Thành phần | Phạm vi minh họa |
+| Component | Illustrative Scope |
 | --- | --- |
 | Java | 21 |
 | Spring Boot | 3.5.0 |
 | Spring Cloud BOM | 2025.0.0 |
-| Spring Cloud Kubernetes | Được BOM quản lý, thuộc dòng 3.3.0 |
+| Spring Cloud Kubernetes | Managed by the BOM, in the 3.3.0 line |
 | Implementation | Fabric8 |
-| API trong ví dụ chính | `core/v1 Endpoints` |
-| Chế độ discovery | Blocking, không bật cache bổ sung |
+| API in the main example | `core/v1 Endpoints` |
+| Discovery mode | Blocking, with extra caching disabled |
 
-Cặp phiên bản Boot/BOM trên đã được công bố tương thích trong [thông báo Spring Cloud 2025.0.0](https://spring.io/blog/2025/05/29/spring-cloud-2025-0-0-is-abvailable/). Đây là bộ phiên bản cố định để minh họa, không phải yêu cầu nâng/hạ phiên bản của mọi dự án. Dự án dùng bộ phiên bản khác cần áp dụng cùng hợp đồng test với dependency đã chọn.
+The Boot/BOM pair above was announced as compatible in the [Spring Cloud 2025.0.0 announcement](https://spring.io/blog/2025/05/29/spring-cloud-2025-0-0-is-abvailable/). This is a fixed version set for illustration, not a mandate to upgrade or downgrade every project. Projects using another version set should apply the same test contract with their chosen dependencies.
 
-Ví dụ chủ động kiểm tra nhánh tương thích Endpoints. Kubernetes đã đánh dấu Endpoints là API cũ và khuyến khích EndpointSlice; xem [Service của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/). Nếu triển khai dùng EndpointSlice, bổ sung nhánh kiểm thử tương ứng ở phần cuối; kết quả của test Endpoints không đại diện cho nhánh đó.
+The example deliberately tests the Endpoints compatibility branch. Kubernetes has deprecated Endpoints in favor of EndpointSlice; see [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/). If your deployment uses EndpointSlice, add the corresponding test branch at the end; results from Endpoints tests do not represent that branch.
 
-Không trộn starter Fabric8, Kubernetes Java Client và HTTP DiscoveryClient trong cùng fixture rồi suy rằng mọi implementation đều đã được kiểm chứng. Đối chiếu [DiscoveryClient của Spring Cloud Kubernetes dòng 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html) với cấu hình của dự án.
+Do not mix the Fabric8 starter, Kubernetes Java Client, and HTTP DiscoveryClient in the same fixture and assume every implementation has been verified. Cross-check [Spring Cloud Kubernetes 3.3 DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html) against your project's configuration.
 
-## 2. Xây dựng fixture có khả năng bắt lỗi
+## 2. Building Error-Catching Fixtures
 
-### 2.1. Ma trận tài nguyên
+### 2.1. Resource Matrix
 
-Mỗi lần chạy sử dụng một namespace riêng, với các tài nguyên:
+Each run uses its own isolated namespace with these resources:
 
-| Service | Pod được chọn | Cổng Service → backend | Kỳ vọng mặc định |
+| Service | Selected Pods | Service → Backend Ports | Default Expectation |
 | --- | --- | --- | --- |
-| `catalog` | Hai Pod Ready và một Pod chưa Ready | `api: 80 → 8080`, `admin: 90 → 9090` | Hai instance, dùng cổng 8080 |
-| `billing` | Một Pod Ready | `api: 80 → 8082` | Một instance, dùng cổng 8082 |
-| `empty` | Không có Pod | `api: 80 → 8080` | Có tên Service nhưng không có instance |
-| `excluded` | Chọn cùng backend với billing, khác label discovery | `api: 80 → 8082` | Bị bộ lọc loại bỏ |
-| `missing` | Không tạo Service | Không có | Không có instance |
+| `catalog` | Two Ready Pods and one Not-Ready Pod | `api: 80 → 8080`, `admin: 90 → 9090` | Two instances, using port 8080 |
+| `billing` | One Ready Pod | `api: 80 → 8082` | One instance, using port 8082 |
+| `empty` | No Pods | `api: 80 → 8080` | Service name present, zero instances |
+| `excluded` | Selects same backend as billing, different discovery label | `api: 80 → 8082` | Excluded by label filter |
+| `missing` | No Service created | None | Zero instances |
 
-Đặt label `primary-port-name=api` cho Service catalog để lựa chọn cổng là tường minh. Cổng admin được đặt trước trong manifest nhằm bắt test phụ thuộc vị trí phần tử.
+Set label `primary-port-name=api` on the `catalog` Service so port selection is explicit. The `admin` port is placed first in the manifest to catch tests or implementations that depend on element order.
 
-Địa chỉ kỳ vọng lấy từ Pod IP thực tế. Không hard-code IP của lần chạy trước và không dùng ClusterIP làm địa chỉ mong đợi của instance backend.
+Expected addresses come from actual Pod IPs. Never hardcode IPs from a previous run, and do not use ClusterIP as the expected backend instance address.
 
-### 2.2. Các assertion có ý nghĩa
+### 2.2. Meaningful Assertions
 
-Với mỗi Service, kiểm tra đồng thời:
+For each Service, assert all of the following together:
 
-1. Số lượng và tập host đúng, không thêm và không thiếu.
-2. `serviceId` đúng.
-3. Cổng instance đúng backend port đã thiết kế.
-4. Namespace metadata đúng.
-5. Scheme/security phù hợp với hợp đồng fixture.
-6. Không trùng cặp host/port trong phạm vi fixture này.
+1. Exact count and set of hosts—neither extra nor missing.
+2. Exact `serviceId`.
+3. Instance port matches the designed backend port.
+4. Namespace metadata is accurate.
+5. Scheme/security matches the fixture contract.
+6. No duplicate host/port pairs within this fixture scope.
 
-Dùng so sánh không phụ thuộc thứ tự nhưng vẫn bảo toàn số lần xuất hiện. Chuyển kết quả sang `Set` trước khi assert có thể che lỗi client trả trùng.
+Use order-independent comparisons that still preserve occurrence counts. Converting results into a `Set` before asserting can hide duplicate instances returned by the client.
 
-Oracle của bài lấy danh tính backend từ Pod status, còn cổng kỳ vọng là giá trị đã định trong hợp đồng fixture. Không tạo expected bằng cách gọi lại cùng DiscoveryClient hoặc sao chép chính thuật toán chọn cổng đang cần kiểm tra.
+This lesson's oracle reads backend identities from Pod status, while expected ports come from the fixture contract. Do not compute expected values by calling the same DiscoveryClient again or copying the exact port-selection algorithm under test.
 
-## 3. Dự án Maven tối thiểu cho integration test
+## 3. Minimal Maven Project for Integration Tests
 
-Tạo một dự án kiểm thử riêng với cấu trúc:
+Create a dedicated test project with this layout:
 
 ~~~text
 discovery-it/
@@ -96,11 +96,11 @@ discovery-it/
   src/test/resources/application-discovery-it.properties
 ~~~
 
-Các đường dẫn trong ví dụ là tệp bạn tạo trong thư mục thực hành. Bài học không yêu cầu sửa code sản phẩm để mở endpoint quản trị hoặc đưa thư viện kiểm thử vào image phát hành.
+The paths in the example are files you create in the lab directory. This lesson does not require modifying production code to expose management endpoints or bundling test libraries into the release image.
 
-### 3.1. Dependency và cách kích hoạt
+### 3.1. Dependencies and Activation
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -183,13 +183,13 @@ Nội dung `pom.xml`:
 </project>
 ~~~
 
-Không cần Spring Boot repackage plugin vì image thực hành chạy Maven/JUnit, không chạy executable JAR của sản phẩm. Phiên bản plugin và các dependency kiểm thử được parent/BOM quản lý.
+The Spring Boot repackage plugin is unnecessary because the lab image runs Maven/JUnit rather than a production executable JAR. Plugin versions and test dependencies are managed by the parent/BOM.
 
-Maven Failsafe được gắn vào cả `integration-test` và `verify`; lệnh cần dùng là `mvn -Pcluster-it verify`. Chỉ gọi một phase trước `verify` có thể không làm build thất bại đúng theo kết quả integration test. Xem [Maven Failsafe: cách sử dụng](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html).
+Maven Failsafe is bound to both `integration-test` and `verify`; the command to run is `mvn -Pcluster-it verify`. Invoking only a phase before `verify` may not fail the build according to integration test outcomes. See [Maven Failsafe: usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html).
 
-### 3.2. Spring context kiểm thử
+### 3.2. Test Spring Context
 
-Tệp `DiscoveryTestApplication.java`:
+File `DiscoveryTestApplication.java`:
 
 ~~~java
 package com.example.discovery;
@@ -205,7 +205,7 @@ public class DiscoveryTestApplication {
 }
 ~~~
 
-Tệp `application-discovery-it.properties`:
+File `application-discovery-it.properties`:
 
 ~~~properties
 spring.application.name=discovery-it
@@ -231,11 +231,11 @@ spring.cloud.kubernetes.config.enabled=false
 spring.cloud.kubernetes.secrets.enabled=false
 ~~~
 
-Namespace và tùy chọn include-not-ready sẽ được truyền bằng `@DynamicPropertySource` trong lớp test. Không có cấu hình static instance cho SimpleDiscoveryClient, không dùng `@MockBean` thay thế DiscoveryClient và không bật cơ chế refresh cấu hình ngoài mục tiêu bài.
+The namespace and `include-not-ready` option are passed via `@DynamicPropertySource` in the test class. There is no static instance config for `SimpleDiscoveryClient`, no `@MockBean` replacing `DiscoveryClient`, and no configuration refresh mechanisms enabled outside the scope of this lesson.
 
-## 4. Tạo các Service và backend phân biệt được nhau
+## 4. Creating Distinguishable Services and Backends
 
-Lưu nội dung sau thành `fixtures.yaml`. Tài nguyên không khai báo namespace để lệnh apply có thể đưa toàn bộ fixture vào namespace riêng của lần chạy.
+Save the following as `fixtures.yaml`. Resources omit `namespace` so `apply` can deploy the entire fixture into the run's dedicated namespace.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -408,17 +408,17 @@ spec:
       targetPort: 8082
 ~~~
 
-http-echo có thể cấu hình cổng nghe bằng `-listen` và nội dung phản hồi bằng `-text`; xem [README của http-echo](https://github.com/hashicorp/http-echo/blob/main/README.md).
+`http-echo` can configure its listening port with `-listen` and response body with `-text`; see the [http-echo README](https://github.com/hashicorp/http-echo/blob/main/README.md).
 
-Pod catalog-not-ready chạy server nhưng probe cố ý kiểm tra cổng không được mở. Vì chỉ readiness thất bại, container có thể tiếp tục chạy mà không bị restart vì lỗi probe đó. Không chờ Deployment này rollout thành công: trạng thái chưa Ready là một phần dữ liệu kiểm thử.
+The `catalog-not-ready` Pod runs the server, but its probe intentionally checks an unopened port. Because only readiness fails, the container can keep running without restarting over that probe failure. Do not wait for this Deployment to roll out as Ready: the Not-Ready state is part of the test data.
 
-Cổng admin 9090 chỉ dùng để kiểm tra chọn cổng; fixture không chạy server admin tại đó. Test discovery sẽ phát hiện việc chọn nhầm cổng bằng assertion, còn test HTTP nếu có chỉ gọi cổng api.
+Admin port 9090 exists solely to test port selection; the fixture does not run an admin server there. Discovery tests catch wrong port selection via assertions, while HTTP tests—if any—call only the `api` port.
 
-Kubernetes controller tự tạo Endpoints và EndpointSlice từ selector của Service. Không patch tay các đối tượng do controller quản lý rồi mong dữ liệu cố định; thay đổi replica hoặc readiness của Pod để tạo trạng thái mong muốn.
+Kubernetes controllers automatically populate Endpoints and EndpointSlices from Service selectors. Do not manually patch controller-managed objects expecting fixed data; change Pod replicas or readiness to produce the desired state.
 
-## 5. Mã kiểm thử DiscoveryClient thật
+## 5. Real DiscoveryClient Test Code
 
-Tệp `DiscoveryClientIT.java` sau đây sử dụng JUnit, AssertJ và Awaitility. Thay đổi tài nguyên được thực hiện qua KubernetesClient; dữ liệu cần kiểm chứng được lấy qua DiscoveryClient của Spring.
+The `DiscoveryClientIT.java` file below uses JUnit, AssertJ, and Awaitility. Resource mutations are performed via `KubernetesClient`; verified data is fetched through Spring's `DiscoveryClient`.
 
 ~~~java
 package com.example.discovery;
@@ -680,34 +680,34 @@ class DiscoveryClientIT {
 }
 ~~~
 
-### 5.1. Những lỗi bộ test có thể phát hiện
+### 5.1. Bugs the Suite Can Catch
 
-- Trả địa chỉ billing khi được hỏi catalog: so sánh host thất bại.
-- Trả Service port 80 thay vì backend port 8080/8082: assertion cổng thất bại.
-- Lấy cổng đầu tiên trong fixture catalog: giá trị admin 9090 không đạt hợp đồng.
-- Bỏ qua label discovery: danh sách Service hoặc ca excluded thất bại.
-- Trả endpoint chưa Ready trong chế độ mặc định: số lượng và tập host không đúng.
-- Giữ endpoint đã bị loại sau scale-down: tập host không hội tụ.
-- Trả trùng endpoint: kiểm tra số lần xuất hiện và duplicate thất bại.
-- Không có implementation Kubernetes thật trong context: bước chọn provider thất bại.
+- Returning `billing` addresses when querying `catalog`: host comparison fails.
+- Returning Service port 80 instead of backend port 8080/8082: port assertion fails.
+- Picking the first port in the `catalog` fixture: admin value 9090 fails the contract.
+- Ignoring discovery labels: Service list or the `excluded` case fails.
+- Returning Not-Ready endpoints in default mode: host count and set are wrong.
+- Retaining removed endpoints after scale-down: host set fails to converge.
+- Returning duplicate endpoints: multiplicity and duplicate checks fail.
+- No real Kubernetes implementation in the context: provider selection step fails.
 
-Việc chọn provider ở đây có chủ đích gắn với Fabric8 để tránh một CompositeDiscoveryClient hoặc SimpleDiscoveryClient che mất việc cấu hình sai. Nếu mục tiêu là kiểm tra chính bean Composite mà code sản phẩm sử dụng, thêm một test riêng cho wiring và tập kết quả của bean đó.
+Selecting the provider explicitly here ties to Fabric8 so a `CompositeDiscoveryClient` or `SimpleDiscoveryClient` cannot mask misconfiguration. If the goal is testing the exact `Composite` bean used by production code, add a dedicated test for that bean's wiring and combined results.
 
-### 5.2. Vì sao dùng Awaitility?
+### 5.2. Why Use Awaitility?
 
-Kubernetes controller, trạng thái Ready và dữ liệu client không cập nhật đồng thời với lệnh scale. Awaitility poll điều kiện thực tế trong giới hạn đã định, thay cho `Thread.sleep` theo phỏng đoán.
+Kubernetes controllers, Ready conditions, and client data do not update synchronously with the scale command. Awaitility polls the actual condition within a fixed budget instead of guessing with `Thread.sleep`.
 
-Lệnh scale nằm ngoài vòng poll. Nếu đặt mutation trong `untilAsserted`, mỗi lần thử có thể phát sinh thao tác mới và làm sai ý nghĩa của test. Cũng không bắt rồi bỏ qua mọi exception: lỗi HTTP 403 hoặc cấu hình sai cần được lộ ra để điều tra.
+The scale call sits outside the poll loop. Placing mutations inside `untilAsserted` can trigger new actions on every retry and distort the test's meaning. Also do not catch and ignore all exceptions: HTTP 403 errors or misconfigurations must surface for investigation.
 
-Cách dùng `untilAsserted` và giới hạn thời gian được mô tả trong [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage). Lifecycle và chế độ chạy tuần tự thuộc [JUnit 5](https://docs.junit.org/5.12.2/user-guide/).
+Usage of `untilAsserted` and timeouts is described in [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage). Lifecycle and sequential execution belong to [JUnit 5](https://docs.junit.org/5.12.2/user-guide/).
 
-`@AfterEach` đưa replica về baseline ngay cả khi assertion thất bại. Tài nguyên vẫn thuộc namespace của lần chạy; bước dọn namespace sẽ do phần điều phối thực hiện sau khi thu thập bằng chứng.
+`@AfterEach` restores replicas to baseline even if an assertion fails. Resources stay inside the run's namespace; namespace cleanup is handled by orchestration after collecting evidence.
 
-Trong bộ phiên bản minh họa, namespace được đưa vào metadata bằng key `k8s_namespace`, còn label team được thêm prefix thành `svc.team`. Assertion phải theo đúng hợp đồng metadata của implementation; xem [hằng số discovery của bản 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/KubernetesDiscoveryConstants.java).
+In the illustrative version set, namespace is placed in metadata under key `k8s_namespace`, while the `team` label receives the prefix `svc.team`. Assertions must match the exact metadata contract of your implementation; see [discovery constants for 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/KubernetesDiscoveryConstants.java).
 
-## 6. Quyền của Job kiểm thử
+## 6. Permissions of the Test Job
 
-Tạo `discovery-rbac.yaml`:
+Create `discovery-rbac.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -744,20 +744,20 @@ roleRef:
   name: discovery-it
 ~~~
 
-Role có hai mục đích khác nhau:
+The Role serves two distinct purposes:
 
-- Quyền đọc Pod/Service/Endpoints phục vụ discovery và xây dựng oracle.
-- Quyền scale catalog-ready phục vụ tạo biến động fixture.
+- Read permissions on Pods/Services/Endpoints for discovery and building the oracle.
+- Scale permissions on `catalog-ready` to induce fixture mutations.
 
-Quyền scale là quyền của **test harness**, không phải yêu cầu chung cho ứng dụng dùng DiscoveryClient. Bộ test này cũng không chứng minh ứng dụng sản phẩm hoạt động với Role chỉ đọc tối thiểu, vì Job đang có thêm quyền điều khiển fixture.
+Scale permissions belong to the **test harness**, not as a general requirement for applications using DiscoveryClient. This test suite also does not prove that a production app works with a minimal read-only Role, since the Job also has fixture-control permissions.
 
-Nếu mục tiêu là kiểm chứng RBAC tối thiểu, tách identity tạo/scale fixture khỏi identity của ứng dụng cần kiểm tra. Không thêm quyền đọc Secret hoặc ConfigMap vì bài này không sử dụng chúng. Tham khảo [ServiceAccount của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
+If the goal is verifying minimal RBAC, separate the identity that creates/scales fixtures from the identity of the application under test. Do not add Secret or ConfigMap read permissions since this lesson does not use them. Refer to [Spring Cloud Kubernetes ServiceAccounts](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html).
 
-## 7. Đóng gói và chạy test trong cụm
+## 7. Packaging and Running Tests in the Cluster
 
-### 7.1. Image chỉ dành cho kiểm thử
+### 7.1. Test-Only Image
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ~~~dockerfile
 FROM maven:3.9.9-eclipse-temurin-21
@@ -768,31 +768,31 @@ RUN mvn -B -DskipTests test-compile
 ENTRYPOINT ["mvn", "-B", "-Pcluster-it", "verify"]
 ~~~
 
-Lớp build chỉ biên dịch test; các test Kubernetes được thực thi khi Job chạy. Image này chứa Maven và mã kiểm thử nên không dùng làm image phát hành sản phẩm.
+The build layer only compiles tests; Kubernetes tests run when the Job executes. This image contains Maven and test sources and must not be used as a production release image.
 
-Build từ thư mục dự án:
+Build from the project directory:
 
 ~~~powershell
 docker build -t sck-discovery-it:dev-001 .
 ~~~
 
-Với kind:
+For kind:
 
 ~~~powershell
 kind load docker-image sck-discovery-it:dev-001 --name sck-local
 ~~~
 
-Với minikube:
+For minikube:
 
 ~~~powershell
 minikube image load sck-discovery-it:dev-001 -p sck-local
 ~~~
 
-Với cụm từ xa, push vào registry mà node truy cập được và dùng địa chỉ image đó trong Job. Không dùng lệnh load của cụm cục bộ để suy rằng image đã có ở node từ xa.
+For a remote cluster, push to a registry reachable by the nodes and use that image reference in the Job. Do not run local cluster load commands and assume the image exists on remote nodes.
 
-### 7.2. Job thực thi JUnit
+### 7.2. Job Executing JUnit
 
-Tạo `discovery-job.yaml`:
+Create `discovery-job.yaml`:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -830,15 +830,15 @@ spec:
               memory: 1536Mi
 ~~~
 
-`imagePullPolicy: Never` phù hợp khi đã load image vào cụm lab. Nếu dùng registry, đổi policy theo quy trình pull. Backend echo vẫn cần image có trên node hoặc được pull thành công.
+`imagePullPolicy: Never` fits when the image has already been loaded into the lab cluster. If using a registry, adjust the pull policy accordingly. Echo backend images must still exist on the node or be pulled successfully.
 
-Job cần kết nối tới Kubernetes API. Ví dụ Maven cũng có thể tải thêm plugin/dependency khi chạy; nếu CI không cho truy cập repository bên ngoài, chuẩn bị mirror hoặc cache đầy đủ rồi kiểm tra đường chạy offline riêng.
+The Job needs connectivity to the Kubernetes API. The Maven example might also download plugins/dependencies at runtime; if CI blocks external repository access, prepare a mirror or full cache and test the offline path separately.
 
-`backoffLimit: 0` giúp một lần test thất bại không bị retry toàn bộ rồi che mất tín hiệu không ổn định. `activeDeadlineSeconds` giới hạn thời gian Job, khác giới hạn hội tụ 90 giây của từng assertion. Xem [Job của Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+`backoffLimit: 0` ensures a failing test run is not retried as a whole and hides instability signals. `activeDeadlineSeconds` bounds the Job duration, distinct from the 90-second convergence limit per assertion. See [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-### 7.3. Namespace riêng cho từng lần chạy
+### 7.3. Dedicated Namespace per Run
 
-Các lệnh dùng PowerShell, giả định đã có cụm IPv4 single-stack và context phù hợp:
+Commands use PowerShell and assume an IPv4 single-stack cluster with the right context:
 
 ~~~powershell
 $KubeContext = 'kind-sck-local'
@@ -849,9 +849,9 @@ kubectl --context $KubeContext -n $TestNamespace apply -f fixtures.yaml
 kubectl --context $KubeContext -n $TestNamespace apply -f discovery-rbac.yaml
 ~~~
 
-Dùng context của profile nếu chọn minikube. Xác nhận các lệnh apply thành công trước khi tiếp tục.
+Use the profile's context if using minikube. Confirm the `apply` commands succeed before continuing.
 
-Có thể xem nhanh fixture:
+Quickly inspect the fixture:
 
 ~~~powershell
 kubectl --context $KubeContext -n $TestNamespace get services
@@ -859,19 +859,19 @@ kubectl --context $KubeContext -n $TestNamespace get pods -o wide
 kubectl --context $KubeContext -n $TestNamespace get endpoints catalog billing empty
 ~~~
 
-Đối với catalog-not-ready, `Running` nhưng `0/1 Ready` là trạng thái cố ý. Đừng sửa probe để “làm cụm xanh” trước khi chạy test.
+For `catalog-not-ready`, `Running` with `0/1 Ready` is intentional. Do not edit the probe to “make the cluster green” before running tests.
 
-Tạo Job:
+Create the Job:
 
 ~~~powershell
 kubectl --context $KubeContext -n $TestNamespace apply -f discovery-job.yaml
 ~~~
 
-### 7.4. Theo dõi cả Complete lẫn Failed
+### 7.4. Tracking Both Complete and Failed States
 
-Tạo Job thành công chỉ chứng minh API chấp nhận tài nguyên. CI phải chờ trạng thái kết thúc và trả lỗi khi test hoặc hạ tầng thất bại.
+Creating the Job only proves the API accepted the resource. CI must wait for a terminal state and fail when tests or infrastructure fail.
 
-Ví dụ PowerShell có giới hạn thời gian:
+Time-bounded PowerShell example:
 
 ~~~powershell
 $DeadlineUtc = [DateTime]::UtcNow.AddMinutes(16)
@@ -911,43 +911,43 @@ if (-not $JobSucceeded) {
 }
 ~~~
 
-Nếu Job chưa tạo được container, logs có thể chưa tồn tại; Events và Pod state sẽ chỉ ra lỗi image, mount hoặc scheduling. Không biến trường hợp thiếu log thành kết quả test đạt.
+If the Job failed to start the container, logs might not exist; Events and Pod state will pinpoint image, mount, or scheduling errors. Never treat missing logs as a passing test.
 
-Maven verify phải báo số test chạy và không có failure/error; cấu hình `failIfNoTests` bảo vệ trường hợp sai pattern khiến không có integration test nào thực thi. Giữ log và báo cáo của lần chạy theo quy trình CI trước khi dọn Pod/namespace.
+Maven verify must report executed test counts with zero failures/errors; `failIfNoTests` guards against pattern mistakes causing zero integration tests to execute. Retain run logs and reports per CI policy before deleting the Pod/namespace.
 
-### 7.5. Chạy biến thể include-not-ready
+### 7.5. Running the include-not-ready Variant
 
-Bộ test đọc `INCLUDE_NOT_READY` lúc tạo Spring context. Chạy lại toàn bộ với:
+The test suite reads `INCLUDE_NOT_READY` when creating the Spring context. Rerun the full flow with:
 
 ~~~yaml
 - name: INCLUDE_NOT_READY
   value: "true"
 ~~~
 
-Tạo **namespace mới** và Job mới từ đầu cho biến thể này. Không sửa biến môi trường trong một Spring context đã chạy rồi mong DiscoveryClient tự được tạo lại với cấu hình khác.
+Create a **new namespace** and new Job from scratch for this variant. Do not modify an environment variable inside an already-running Spring context expecting `DiscoveryClient` to recreate itself with new settings.
 
-Kỳ vọng:
+Expectations:
 
-| Chế độ | catalog lúc baseline | billing |
+| Mode | `catalog` at Baseline | `billing` |
 | --- | --- | --- |
-| `false` | Hai địa chỉ Ready | Một địa chỉ Ready |
-| `true` | Hai địa chỉ Ready và địa chỉ chưa Ready | Một địa chỉ Ready |
+| `false` | Two Ready addresses | One Ready address |
+| `true` | Two Ready addresses and the Not-Ready address | One Ready address |
 
-Ở cả hai chế độ, assertion vẫn kiểm tra host thực tế và cổng chính xác. Trả ba instance bất kỳ không đủ để biến thể thứ hai đạt.
+In both modes, assertions still verify actual hosts and exact ports. Returning any three instances is not enough for the second variant to pass.
 
-Giữ `publishNotReadyAddresses=false` của Service không đổi để không trộn hai cơ chế điều khiển. Một biến thể khác có thể kiểm tra publish-not-ready của Kubernetes, nhưng cần kỳ vọng riêng.
+Keep `publishNotReadyAddresses=false` on the Service unchanged so two control mechanisms are not mixed. Another variant can test Kubernetes's `publishNotReadyAddresses`, but with its own expectations.
 
-### 7.6. Thu thập bằng chứng và dọn đúng namespace
+### 7.6. Collecting Evidence and Cleaning Up the Right Namespace
 
-Nếu test thất bại, ưu tiên giữ:
+If a test fails, prioritize retaining:
 
-- Log JUnit/Maven và tên test/assertion lỗi.
-- Bộ phiên bản dependency, image test và cấu hình include-not-ready.
-- Danh sách Pod gồm IP, readiness, deletion timestamp nếu đang scale.
-- Service cùng Endpoints của namespace kiểm thử.
-- Events liên quan nếu lỗi đến từ hạ tầng.
+- JUnit/Maven logs and names of failing tests/assertions.
+- Dependency versions, test image, and `include-not-ready` setting.
+- Pod list including IPs, readiness, and deletion timestamps if scaling.
+- Services along with Endpoints in the test namespace.
+- Relevant Events if the failure stems from infrastructure.
 
-Namespace chỉ chứa fixture giả, nhưng vẫn không xuất token, kubeconfig hoặc Secret của runner. Sau khi đã thu thập bằng chứng:
+Even though the namespace holds synthetic fixtures, still do not export runner tokens, kubeconfigs, or Secrets. Once evidence has been collected:
 
 ~~~powershell
 if ($TestNamespace -notmatch '^sck-discovery-[0-9a-f]{8}$') {
@@ -957,109 +957,109 @@ if ($TestNamespace -notmatch '^sck-discovery-[0-9a-f]{8}$') {
 kubectl --context $KubeContext delete namespace $TestNamespace
 ~~~
 
-Trong CI, đặt bước thu thập và cleanup vào khối được chạy cả khi test lỗi. Giữ nguyên trạng thái thất bại của build; cleanup thành công không được ghi đè kết quả test.
+In CI, put collection and cleanup in a block that runs even on test failure. Preserve the build failure status; successful cleanup must never overwrite test failure.
 
-## 8. Mở rộng hợp đồng mà không làm lẫn các chế độ
+## 8. Extending the Contract Without Mixing Modes
 
-### 8.1. Nhiều namespace có Service trùng tên
+### 8.1. Multiple Namespaces with Same-Named Services
 
-Tạo hai namespace riêng, mỗi namespace có Service catalog nhưng backend và label nhận dạng khác nhau.
+Create two separate namespaces, each with a `catalog` Service but distinct backends and identifying labels.
 
-| Cấu hình discovery | Kỳ vọng cần kiểm tra |
+| Discovery Configuration | Expectation to Verify |
 | --- | --- |
-| Chỉ namespace A | Không có địa chỉ hay metadata của B |
-| Chỉ namespace B | Không có địa chỉ hay metadata của A |
-| Danh sách A và B | `getServices()` có thể chỉ có một tên catalog; `getInstances("catalog")` phải phản ánh đúng tập instance trong phạm vi được chọn |
-| Namespace C không được chọn | Không đóng góp dữ liệu dù có Service cùng tên |
+| Namespace A only | No addresses or metadata from B |
+| Namespace B only | No addresses or metadata from A |
+| List of A and B | `getServices()` may contain a single `catalog` name; `getInstances("catalog")` must reflect the instance set in selected scope |
+| Unselected Namespace C | Contributes no data even with a same-named Service |
 
-Không khẳng định namespace isolation bằng một fixture chỉ có tài nguyên ở một namespace. Không có dữ liệu đối chứng ở B thì test không thể phát hiện client vô tình đọc rộng hơn.
+Do not claim namespace isolation using a fixture that only has resources in one namespace. Without control data in B, the test cannot catch a client accidentally reading more broadly.
 
-Không tự ghép `namespace/service` rồi giả định đó là service ID được implementation hỗ trợ. Kiểm tra namespace bằng metadata và cấu hình phạm vi. Với nhiều namespace, RoleBinding phải được thiết kế cho các namespace được phép; tránh cấp ClusterRole rộng chỉ để làm test xanh.
+Do not invent `namespace/service` strings assuming the implementation treats that as a service ID. Verify namespaces via metadata and scope configuration. With multiple namespaces, RoleBindings should target only permitted namespaces; avoid granting a broad ClusterRole just to make tests green.
 
-### 8.2. EndpointSlice phải có fixture và đường client riêng
+### 8.2. EndpointSlice Must Have Its Own Fixture and Client Path
 
-Với chế độ EndpointSlice, một Service có thể tương ứng nhiều slice. Client cần tổng hợp đúng tập endpoint của tất cả slice liên quan qua label `kubernetes.io/service-name`, không coi tên slice là service ID. Xem [API EndpointSlice](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/).
+In EndpointSlice mode, one Service can correspond to multiple slices. The client must aggregate endpoints across all related slices via label `kubernetes.io/service-name`, rather than treating slice names as service IDs. See [EndpointSlice API](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/).
 
-Bộ ca nên có:
+The test matrix should include:
 
-| Ca | Dữ liệu | Assertion quan trọng |
+| Case | Data | Key Assertion |
 | --- | --- | --- |
-| Hai slice cùng Service | Mỗi slice giữ một phần backend | Không bỏ sót slice thứ hai |
-| Slice của Service khác | Host/port dễ phân biệt | Không ghép nhầm vào Service đang hỏi |
-| Thêm slice | Một địa chỉ mới trong slice mới | Tập instance tăng đúng một địa chỉ |
-| Xóa slice | Một phần backend bị loại | Địa chỉ thuộc slice đó biến mất |
-| Readiness | Endpoint có ready true/false | Theo đúng hợp đồng include-not-ready của client |
-| Nhiều nhóm cổng | Cùng tên cổng nhưng backend có số cổng khác nhau | So sánh cặp host/port đúng từng nhóm |
-| IPv6 hoặc dual-stack | Địa chỉ theo từng addressType | Không làm sai host/URI, không áp dụng oracle IPv4 một cách máy móc |
+| Two slices, same Service | Each slice holds part of the backends | Does not drop the second slice |
+| Slice from another Service | Distinguishable host/port | Not mixed into the queried Service |
+| Added slice | One new address in a new slice | Instance set grows by exactly one address |
+| Deleted slice | Part of backends removed | Addresses belonging to that slice disappear |
+| Readiness | Endpoints with ready true/false | Matches the client's `include-not-ready` contract |
+| Multiple port groups | Same port name but different backend port numbers | Host/port pairs match per group |
+| IPv6 or dual-stack | Addresses per `addressType` | Does not mangle host/URI, does not apply IPv4-only oracles blindly |
 
-Nếu cần fixture cố định với nhiều slice mà không tạo hàng trăm Pod, dùng Service không có selector và các slice do test sở hữu. Gắn label managed-by riêng, không để controller của Service có selector ghi đè dữ liệu. Những địa chỉ mô phỏng trong fixture dạng này chỉ phục vụ kiểm thử ánh xạ, không tự đại diện cho backend gọi được.
+If you need fixed fixtures with multiple slices without creating hundreds of Pods, use a selectorless Service with test-owned slices. Attach a distinct `managed-by` label so selector controllers do not overwrite data. Simulated addresses in such fixtures only test mapping, not live callable backends.
 
-Ngược lại, test controller thực nên dùng Service có selector và các Pod thật như ví dụ chính. Hai loại fixture kiểm tra hai lớp hành vi khác nhau.
+Conversely, testing real controllers should use selector-based Services and real Pods like the main example. Both fixture styles test two distinct behavioral layers.
 
-Chỉ đổi `spring.cloud.kubernetes.discovery.use-endpoint-slices` chưa đủ để chứng minh test đã đi qua API này: cần implementation/phiên bản hỗ trợ, quyền trên `discovery.k8s.io/endpointslices` và bằng chứng client thực sự truy vấn đúng đường API. Tài liệu [EndpointSlices của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) giải thích quan hệ Service, slice và backend.
+Simply flipping `spring.cloud.kubernetes.discovery.use-endpoint-slices` is not enough to prove the test exercised that API: you need supporting implementation/versions, permissions on `discovery.k8s.io/endpointslices`, and evidence the client actually queried that API path. [Kubernetes EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) explains the relationship among Services, slices, and backends.
 
-### 8.3. Cổng chính, HTTPS và metadata
+### 8.3. Primary Port, HTTPS, and Metadata
 
-Ví dụ chính kiểm tra label `primary-port-name=api`. Bổ sung các ca độc lập nếu sản phẩm dùng quy tắc khác:
+The main example checks `primary-port-name=api`. Add independent cases if production uses other rules:
 
-- Cổng chính từ property khi Service không có label tương ứng.
-- Label và property cùng tồn tại để kiểm tra độ ưu tiên.
-- Cổng tên http/https khi không cấu hình cổng chính.
-- Metadata label/annotation được bật hoặc tắt.
-- Endpoint có nhiều nhóm target port.
-- Service ExternalName, headless hoặc kiểu đặc biệt thực sự được dùng.
+- Primary port from a property when the Service has no matching label.
+- Both label and property present to test precedence.
+- Ports named `http`/`https` when no primary port is configured.
+- Label/annotation metadata toggled on or off.
+- Endpoints with multiple target-port groups.
+- `ExternalName`, headless, or special Service types if actually used.
 
-Đừng biến “client trả cổng nào đó” thành hợp đồng chấp nhận được. Ghi rõ số cổng và scheme mong muốn cho từng ca.
+Do not turn “the client returned some port” into an acceptable contract. Specify expected port numbers and schemes per case.
 
-`isSecure=true` hoặc URI scheme https chỉ phản ánh dữ liệu discovery/quy tắc cấu hình. Nó không chứng minh TLS handshake, chứng chỉ, hostname verification hoặc nội dung phản hồi hợp lệ. Cần test kết nối riêng nếu yêu cầu bao gồm các hành vi này.
+`isSecure=true` or an `https` URI scheme reflects only discovery data/configuration rules. It does not prove TLS handshakes, certificates, hostname verification, or valid response bodies. Add dedicated connectivity tests if requirements cover those behaviors.
 
-### 8.4. Cache và biến động tài nguyên
+### 8.4. Caching and Resource Churn
 
-Ví dụ tắt lớp cache discovery bổ sung để giữ phạm vi dễ hiểu. Nếu sản phẩm bật cache ở DiscoveryClient hoặc Spring Cloud LoadBalancer, chạy bộ ca biến động với cấu hình cache đó:
+The example disables extra discovery caching layers to keep scope clear. If production enables caching in DiscoveryClient or Spring Cloud LoadBalancer, run the churn scenarios with that cache configuration enabled:
 
-1. Đợi baseline được nhìn thấy qua đường đọc cần kiểm tra.
-2. Thay đổi một tài nguyên.
-3. Poll đến khi tập kết quả mới đúng.
-4. Ghi nhận thời gian hội tụ trong ngân sách đã chọn.
-5. Kiểm tra địa chỉ cũ đã biến mất, không chỉ địa chỉ mới đã xuất hiện.
+1. Wait until baseline is visible through the read path under test.
+2. Mutate one resource.
+3. Poll until the new result set matches.
+4. Record convergence time within your chosen budget.
+5. Verify old addresses disappeared, not just that new addresses appeared.
 
-Một lần assertion đạt không chứng minh một SLO hội tụ trong mọi điều kiện. Đo hiệu năng hoặc độ trễ dưới tải cần thiết kế thử nghiệm riêng, có số mẫu và điều kiện đo.
+One passing assertion does not prove a convergence SLO under all conditions. Measuring performance or latency under load requires a dedicated experiment with sample counts and controlled conditions.
 
-## 9. Những cách viết test dễ cho kết quả xanh sai
+## 9. Test Patterns Prone to False Greens
 
-| Cách viết | Vì sao chưa đủ? | Cách cải thiện |
+| Pattern | Why Insufficient? | How to Improve |
 | --- | --- | --- |
-| Chỉ assert danh sách không rỗng | Client có thể trả nhầm Service | So sánh đúng host/port và service ID |
-| Chỉ assert số instance | Hai địa chỉ sai vẫn có đúng số lượng | Kiểm tra tập địa chỉ chính xác |
-| Assert phần tử đầu tiên | Thứ tự không phải hợp đồng ổn định | So sánh không phụ thuộc thứ tự |
-| Chuyển sang Set ngay | Làm mất bằng chứng trùng lặp | Giữ List và kiểm tra số lần xuất hiện |
-| Dùng cùng thuật toán để dựng expected | Test lặp lại lỗi của implementation | Dùng fixture và oracle độc lập |
-| Mock DiscoveryClient để trả fixture | Chỉ xác nhận stub hoặc code người gọi | Dùng client thật cho test adapter |
-| Sleep cố định | Máy nhanh lãng phí, máy chậm vẫn lỗi | Poll có timeout theo điều kiện |
-| Catch mọi exception rồi retry | Lỗi quyền hoặc cấu hình bị che | Chỉ chờ trạng thái hội tụ phù hợp |
-| Gọi Service URL rồi kết luận discovery đúng | Lời gọi có thể chỉ qua DNS/ClusterIP | Gọi và assert DiscoveryClient trực tiếp |
-| Chỉ chạy một namespace | Không có đối chứng về isolation | Thêm namespace có dữ liệu cùng tên |
-| Tạo Job xong là PASS | Test có thể chưa chạy hoặc đã lỗi | Kiểm tra trạng thái cuối và Maven result |
+| Asserting non-empty list only | Client might return the wrong Service | Compare exact host/port and service ID |
+| Asserting instance count only | Two wrong addresses still match count | Verify the exact address set |
+| Asserting first element | Ordering is not a stable contract | Use order-independent comparisons |
+| Converting to `Set` immediately | Hides duplicate instances | Keep `List` and verify multiplicities |
+| Using same algorithm to build expected values | Test repeats implementation bugs | Use independent fixtures and oracles |
+| Mocking `DiscoveryClient` to return fixtures | Verifies only stubs or caller logic | Use real client for adapter tests |
+| Fixed sleep | Wastes time on fast hosts, fails on slow ones | Poll conditionally with a timeout |
+| Catching all exceptions and retrying | Hides permission or config errors | Wait only for legitimate convergence states |
+| Calling Service URL and concluding discovery works | Calls might go purely through DNS/ClusterIP | Call and assert `DiscoveryClient` directly |
+| Testing only one namespace | No control for isolation | Add a second namespace with same-named data |
+| Marking PASS once Job is created | Tests may not have run or may have failed | Check terminal Job status and Maven result |
 
-Khi dùng mock API server để tăng tốc vòng lặp, mock cần phục vụ đúng list/get và watch nếu implementation sử dụng watch. Test phải kiểm tra request đi tới đúng namespace, label/field selector và API resource. Mock CRUD không tự chạy các controller của Kubernetes, nên tạo Service trên mock không tự sinh backend giống cụm thật.
+When using a mock API server to tighten feedback loops, the mock must serve proper `list`/`get` and `watch` if the implementation watches. Tests must assert requests target the right namespace, label/field selectors, and API resource. Mock CRUD does not run Kubernetes controllers, so creating a Service in a mock does not generate backends like a real cluster.
 
-Dùng mock server có thể kiểm tra nhiều hình dạng dữ liệu biên nhanh hơn, nhưng giữ một số test trong cụm để phát hiện sai khác về API, RBAC và controller.
+Mock servers let you test edge data shapes faster, while keeping a set of in-cluster tests catches differences in APIs, RBAC, and controllers.
 
-## 10. Chẩn đoán khi integration test thất bại
+## 10. Diagnosing Failing Integration Tests
 
-| Dấu hiệu | Bằng chứng ưu tiên | Hướng kiểm tra |
+| Symptom | Priority Evidence | Investigation Direction |
 | --- | --- | --- |
-| Không tìm thấy provider Fabric8 | Báo cáo Spring context và dependency | Starter, profile, auto-configuration và chế độ client |
-| Kubernetes API trả 403 | Verb, resource và namespace trong lỗi | ServiceAccount, RoleBinding, quyền read hoặc scale |
-| catalog có ba instance khi include=false | Endpoints addresses/notReadyAddresses cùng Pod Ready | Cờ include-not-ready, publish-not-ready và implementation |
-| catalog trả cổng 9090 | Service label và ports của Endpoints | Quy tắc chọn primary port |
-| getServices có excluded | Cấu hình map service-labels và label Service | Property binding, fixture hoặc client filter |
-| Sau scale vẫn giữ host cũ | Pod deletion timestamp, Endpoints và kết quả discovery | Controller chưa hội tụ, cache hoặc mutation chưa hoàn tất |
-| Maven không chạy test | Profile, include pattern và số test | Failsafe/verify, không chấp nhận zero-test |
-| Job chưa chạy container | Describe Pod và Events | Image chưa load/pull, tài nguyên node hoặc policy |
-| Test ở laptop thất bại nhưng Job đạt | Danh tính và vị trí chạy | Kubeconfig, namespace và cơ chế kích hoạt in-cluster |
+| Fabric8 provider not found | Spring context report and dependencies | Starter, profile, auto-configuration, and client mode |
+| Kubernetes API returns 403 | Verb, resource, and namespace in error | ServiceAccount, RoleBinding, read or scale permissions |
+| `catalog` has 3 instances when `include=false` | Endpoints `addresses`/`notReadyAddresses` and Pod Ready | `include-not-ready`, `publish-not-ready`, and implementation |
+| `catalog` returns port 9090 | Service labels and Endpoints ports | Primary port selection rules |
+| `getServices` includes `excluded` | `service-labels` map config and Service labels | Property binding, fixture, or client filter |
+| Old host remains after scaling | Pod deletion timestamp, Endpoints, and discovery output | Controller not converged, cache, or incomplete mutation |
+| Maven runs zero tests | Profile, include patterns, and test counts | Failsafe/`verify`, never allow zero-test passes |
+| Job never starts container | Describe Pod and Events | Image not loaded/pulled, node resources, or policy |
+| Laptop test fails while Job passes | Execution identity and location | Kubeconfig, namespace, and in-cluster detection |
 
-Có thể lấy dữ liệu chẩn đoán trong namespace của lần chạy:
+Collect diagnostics inside the run's namespace:
 
 ~~~powershell
 kubectl --context $KubeContext -n $TestNamespace get pods -o wide
@@ -1068,21 +1068,21 @@ kubectl --context $KubeContext -n $TestNamespace get endpoints catalog billing e
 kubectl --context $KubeContext -n $TestNamespace get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Chỉ tăng timeout sau khi đã biết hệ thống đang tiến triển hợp lệ nhưng chậm hơn ngân sách. Timeout dài hơn không sửa được namespace sai, label sai, quyền thiếu hoặc một provider chưa được tạo.
+Only increase timeouts after confirming the system is making valid progress yet slower than budgeted. Longer timeouts cannot fix a wrong namespace, wrong label, missing permission, or uncreated provider.
 
-## 11. Tiêu chí hoàn thành bài học
+## 11. Lesson Completion Criteria
 
-- [ ] Bộ phiên bản, implementation và API endpoint được ghi rõ.
-- [ ] Test sử dụng DiscoveryClient thật cho mục tiêu ánh xạ Kubernetes.
-- [ ] Có ít nhất hai Service với host và cổng backend phân biệt được.
-- [ ] So sánh tập instance chính xác, không phụ thuộc thứ tự và không che duplicate.
-- [ ] Có Service rỗng, Service không tồn tại và Service bị loại bởi label.
-- [ ] Có ca endpoint chưa Ready với hai chế độ cấu hình.
-- [ ] Có ca thêm và bớt replica, chờ hội tụ bằng assertion có giới hạn.
-- [ ] Test kiểm tra namespace metadata đúng hợp đồng phiên bản.
-- [ ] Identity test và quyền phục vụ điều khiển fixture được phân biệt với quyền của sản phẩm.
-- [ ] CI phát hiện failure, timeout và trường hợp không có test nào chạy.
-- [ ] Namespace của từng lần chạy được cô lập và được dọn sau khi giữ bằng chứng.
-- [ ] Kết luận không mở rộng từ test Endpoints sang EndpointSlice, HTTP, TLS hoặc cân bằng tải khi chưa có phép thử tương ứng.
+- [ ] Version set, implementation, and API endpoint are documented explicitly.
+- [ ] Tests use the real `DiscoveryClient` for Kubernetes mapping verification.
+- [ ] At least two Services have distinguishable hosts and backend ports.
+- [ ] Instance sets are compared accurately, order-independently, and without masking duplicates.
+- [ ] Empty, non-existent, and label-excluded Services are covered.
+- [ ] Non-Ready endpoint cases run under both configuration modes.
+- [ ] Scale-up and scale-down cases wait for convergence with bounded assertions.
+- [ ] Tests verify namespace metadata matching the version's contract.
+- [ ] Test identity and fixture-control permissions are separated from production permissions.
+- [ ] CI detects failures, timeouts, and zero-test executions.
+- [ ] Each run's namespace is isolated and cleaned up after capturing evidence.
+- [ ] Conclusions are not stretched from Endpoints tests to EndpointSlice, HTTP, TLS, or load balancing without corresponding tests.
 
-Bằng chứng hoàn thành phù hợp là báo cáo test đã chạy trên fixture cụ thể, nêu rõ chế độ include-not-ready, kết quả ánh xạ của từng Service và khả năng hội tụ sau thay đổi replica. Từ đó, bạn có cơ sở bổ sung test kết nối hoặc Spring Cloud LoadBalancer nếu ứng dụng thật cần những tính năng này.
+Appropriate completion evidence is a test report executed against concrete fixtures, stating the `include-not-ready` mode, per-Service mapping results, and convergence after replica changes. From there, you have a solid foundation to add connectivity or Spring Cloud LoadBalancer tests if the real application uses those features.

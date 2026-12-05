@@ -1,29 +1,29 @@
-# Định nghĩa `CouchbaseRepository` và kiểu khóa của entity
+# Defining `CouchbaseRepository` and Entity Key Types
 
-Trong module **SPRING_DATA_COUCHBASE**, Spring Data Couchbase đóng vai trò tầng truy cập dữ liệu giữa ứng dụng Java và Couchbase. Để dùng repository đúng cách, cần phân biệt **kiểu ID trong Java**, **document key trong Couchbase** và **các thuộc tính nằm trong nội dung JSON**. Đây là nền tảng cho document mapping, truy vấn SQL++, lựa chọn bucket/scope/collection, kiểm soát nhất quán bằng CAS và các API đồng bộ hoặc reactive.
+In the **SPRING_DATA_COUCHBASE** module, Spring Data Couchbase serves as the data access layer between a Java application and Couchbase. To use repositories properly, you need to distinguish between the **Java ID type**, the **document key in Couchbase**, and **properties inside the JSON content**. This forms the foundation for document mapping, SQL++ queries, bucket/scope/collection selection, consistency control with CAS, and synchronous or reactive APIs.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Khai báo một entity bằng `@Document`, đánh dấu khóa bằng `@Id` và định nghĩa repository bằng `CouchbaseRepository<Entity, ID>`.
-- Giải thích vì sao `ID` trong repository phải tương ứng với kiểu của thuộc tính `@Id` và vì sao `String` thường là lựa chọn rõ ràng nhất cho Couchbase document key.
-- Thiết kế khóa ổn định, duy nhất, có tiền tố theo loại tài liệu và ngữ cảnh nghiệp vụ.
-- Phân biệt thao tác theo document key với truy vấn theo thuộc tính JSON; nhận biết các lỗi về trùng khóa, đổi khóa và nhầm ID với trường nghiệp vụ.
+- Declare an entity using `@Document`, mark its key using `@Id`, and define a repository using `CouchbaseRepository<Entity, ID>`.
+- Explain why `ID` in the repository must match the type of the `@Id` property and why `String` is usually the clearest choice for a Couchbase document key.
+- Design stable, unique keys prefixed by document type and business context.
+- Distinguish operations by document key from queries by JSON properties; recognize errors related to duplicate keys, changing keys, and confusing IDs with business fields.
 
-## 2. `CouchbaseRepository` là gì?
+## 2. What Is `CouchbaseRepository`?
 
-`CouchbaseRepository<T, ID>` là interface repository của Spring Data Couchbase. Ứng dụng tự định nghĩa một interface kế thừa nó; Spring Data tạo implementation tại thời điểm chạy và cung cấp những thao tác dữ liệu quen thuộc như:
+`CouchbaseRepository<T, ID>` is the repository interface of Spring Data Couchbase. The application defines an interface extending it; Spring Data generates the implementation at runtime and provides familiar data operations such as:
 
-| Phương thức | Ý nghĩa | Đối tượng được xác định bằng |
+| Method | Meaning | Target identified by |
 | --- | --- | --- |
-| `save(entity)` | Lưu document từ entity, đồng thời xử lý trường hợp document có khóa đã tồn tại theo quy tắc ghi và version đang dùng. | Giá trị `@Id` của entity |
-| `findById(id)` | Tìm một document theo khóa; trả về `Optional<T>`. | Document key |
-| `existsById(id)` | Kiểm tra sự tồn tại của khóa. | Document key |
-| `deleteById(id)` | Xóa document có khóa tương ứng. | Document key |
-| `findAll()` | Lấy nhiều document thuộc repository; phải cân nhắc chi phí truy vấn và chỉ mục. | Truy vấn tập tài liệu |
+| `save(entity)` | Saves a document from an entity, while handling the case where a document with the key already exists according to the write rules and version in use. | The `@Id` value of the entity |
+| `findById(id)` | Finds a single document by key; returns `Optional<T>`. | Document key |
+| `existsById(id)` | Checks whether the key exists. | Document key |
+| `deleteById(id)` | Deletes the document with the corresponding key. | Document key |
+| `findAll()` | Retrieves multiple documents belonging to the repository; query cost and indexes must be considered. | Document set query |
 
-Cú pháp tổng quát:
+General syntax:
 
 ```java
 public interface TenRepository
@@ -31,24 +31,24 @@ public interface TenRepository
 }
 ```
 
-- `LoaiEntity` là kiểu Java được ánh xạ thành document.
-- `KieuId` là kiểu Java của thuộc tính gắn `@Id`.
-- Các phương thức tự khai báo như `findByTenantId(...)` được Spring Data phân tích tên để tạo truy vấn. Đây là kiểu truy cập khác với đọc trực tiếp bằng `findById(...)`.
+- `LoaiEntity` is the Java type mapped to a document.
+- `KieuId` is the Java type of the property annotated with `@Id`.
+- Custom-declared methods such as `findByTenantId(...)` have their names parsed by Spring Data to generate queries. This is a different access pattern from reading directly with `findById(...)`.
 
-**Điểm cốt lõi:** `findById("customer::tenant-a::C102")` truy cập theo **document key**. Nó không có nghĩa là tìm một trường JSON có tên `id` hoặc tìm mọi document có `customerCode = "C102"`.
+**Key point:** `findById("customer::tenant-a::C102")` accesses by **document key**. It does not mean searching for a JSON field named `id` or finding all documents with `customerCode = "C102"`.
 
-## 3. Document key khác thuộc tính JSON như thế nào?
+## 3. How Does a Document Key Differ from JSON Properties?
 
-Trong Couchbase, mỗi document có một **key duy nhất trong collection** và một phần **value** chứa dữ liệu JSON. Key là định danh được Couchbase dùng cho các thao tác key-value (KV).
+In Couchbase, each document has a **unique key within a collection** and a **value** part containing JSON data. The key is the identifier Couchbase uses for key-value (KV) operations.
 
-Ví dụ một document được lưu trong bucket `appdata`, scope `sales`, collection `customers`:
+For example, a document stored in bucket `appdata`, scope `sales`, collection `customers`:
 
 ```text
 Document key:
 customer::tenant-a::C102
 ```
 
-Nội dung JSON minh họa (lược bỏ các trường metadata do framework có thể thêm):
+Illustrative JSON content (omitting metadata fields that the framework may add):
 
 ```json
 {
@@ -58,18 +58,18 @@ Nội dung JSON minh họa (lược bỏ các trường metadata do framework c�
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `customer::tenant-a::C102` là **document key**, được ánh xạ từ thuộc tính `@Id`.
-- `tenantId`, `customerCode` và `displayName` là **trường nội dung** để lọc, hiển thị hoặc xử lý nghiệp vụ.
-- Key không mặc nhiên là một trường JSON thông thường. Nếu cần tìm theo `customerCode`, hãy lưu và đánh chỉ mục cho trường nghiệp vụ đó; không giả định Couchbase sẽ truy vấn được key qua một thuộc tính JSON `id`.
-- Tính duy nhất của key nằm trong phạm vi **collection**. Cùng chuỗi key có thể tồn tại trong các collection khác nhau.
+- `customer::tenant-a::C102` is the **document key**, mapped from the `@Id` property.
+- `tenantId`, `customerCode`, and `displayName` are **content fields** for filtering, display, or business processing.
+- A key is not implicitly a regular JSON field. If you need to search by `customerCode`, store and index that business field; do not assume Couchbase will query the key via a JSON `id` property.
+- Key uniqueness is scoped to the **collection**. The same key string can exist in different collections.
 
-Một customer có thể đổi `displayName` mà vẫn giữ nguyên key. Trái lại, thay đổi giá trị `@Id` khiến đối tượng Java trỏ tới **một key khác**; lưu đối tượng đó không tự động đổi tên document cũ.
+A customer can change `displayName` while keeping the same key. Conversely, changing the `@Id` value makes the Java object point to **a different key**; saving that object does not automatically rename the old document.
 
-## 4. Khai báo entity với `@Id` kiểu `String`
+## 4. Declaring an Entity with a `String` `@Id`
 
-Ví dụ dưới đây dùng Spring Data Couchbase theo mô hình Spring Boot hiện đại. Giả sử bucket `appdata` đã được cấu hình, còn scope `sales` và collection `customers` đã tồn tại trên Couchbase.
+The example below uses Spring Data Couchbase in the modern Spring Boot model. Assume bucket `appdata` is already configured, and scope `sales` and collection `customers` already exist on Couchbase.
 
 ```java
 package com.example.customer;
@@ -145,32 +145,32 @@ public class Customer {
 }
 ```
 
-Vai trò của từng annotation:
+Role of each annotation:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Document` | Đánh dấu lớp được Spring Data Couchbase quản lý như một document. |
-| `@Id` | Chỉ ra thuộc tính chứa document key. Dùng `org.springframework.data.annotation.Id`, không nhầm với `jakarta.persistence.Id` của JPA. |
-| `@Field` | Đánh dấu các thuộc tính được ánh xạ vào phần dữ liệu document. |
-| `@Scope("sales")` | Chỉ định scope đích của entity. |
-| `@Collection("customers")` | Chỉ định collection đích của entity. |
+| `@Document` | Marks the class as managed by Spring Data Couchbase as a document. |
+| `@Id` | Indicates the property that holds the document key. Use `org.springframework.data.annotation.Id`, not JPA's `jakarta.persistence.Id`. |
+| `@Field` | Marks properties mapped into the document data payload. |
+| `@Scope("sales")` | Specifies the target scope of the entity. |
+| `@Collection("customers")` | Specifies the target collection of the entity. |
 
-Khi không khai báo scope/collection cụ thể, cấu hình mặc định của ứng dụng quyết định đích lưu. Annotation chỉ mô tả ánh xạ: nó **không thay thế** việc tạo bucket, scope, collection và cấp quyền truy cập trên máy chủ.
+When a specific scope/collection is not declared, the application's default configuration determines the storage target. Annotations only describe the mapping: they **do not replace** creating the bucket, scope, collection, and granting access permissions on the server.
 
-### Vì sao thường dùng `String` cho khóa?
+### Why Is `String` Commonly Used for Keys?
 
-Couchbase document key về bản chất là một chuỗi. Dùng `String` cho thuộc tính `@Id` giúp biểu diễn chính xác key được gửi qua API và tránh việc dựa vào chuyển đổi kiểu ngầm định.
+A Couchbase document key is inherently a string. Using `String` for the `@Id` property accurately represents the key sent over the API and avoids relying on implicit type conversion.
 
-| Nhu cầu | Cách thiết kế nên cân nhắc | Lý do |
+| Requirement | Design approach to consider | Reason |
 | --- | --- | --- |
-| Khóa có ngữ nghĩa nghiệp vụ và cần ổn định | `String id = "customer::tenant-a::C102"` | Dễ tạo, đọc và tra cứu bằng key |
-| Mã khách hàng là số `102` | `String id = "customer::102"`; có thể giữ `Long customerNumber` riêng | Phân biệt định danh document với kiểu dữ liệu nghiệp vụ |
-| Cần ID ngẫu nhiên | `String id = "customer::" + UUID.randomUUID()` | Có key duy nhất mà không phụ thuộc mã khách hàng |
-| Muốn framework tự sinh ID | Cấu hình chiến lược sinh ID do Spring Data Couchbase hỗ trợ, thay vì chỉ để `id = null` rồi mặc định sẽ có key | Tránh giả định entity luôn được tự cấp key |
+| Key has business semantics and must be stable | `String id = "customer::tenant-a::C102"` | Easy to generate, read, and look up by key |
+| Customer code is numeric `102` | `String id = "customer::102"`; can keep `Long customerNumber` separately | Separates document identifier from business data type |
+| Need a random ID | `String id = "customer::" + UUID.randomUUID()` | Unique key without depending on customer code |
+| Want framework-generated ID | Configure an ID generation strategy supported by Spring Data Couchbase, instead of leaving `id = null` and assuming a key will exist | Avoids assuming entities are always assigned a key automatically |
 
-Có thể tồn tại cơ chế chuyển đổi ID khác tùy phiên bản và converter được cấu hình, nhưng một dự án nên chọn **một quy ước thống nhất**. Khi dùng `String` trong entity, hãy dùng `String` trong repository và ở mọi lời gọi `findById` / `deleteById`.
+Other ID conversion mechanisms may exist depending on the version and configured converters, but a project should choose **one consistent convention**. When using `String` in the entity, use `String` in the repository and in all `findById` / `deleteById` calls.
 
-## 5. Định nghĩa `CustomerRepository`
+## 5. Defining `CustomerRepository`
 
 ```java
 package com.example.customer;
@@ -189,28 +189,28 @@ public interface CustomerRepository
 }
 ```
 
-Cách đọc `CouchbaseRepository<Customer, String>`:
+How to read `CouchbaseRepository<Customer, String>`:
 
-- `Customer`: entity mà repository thao tác.
-- `String`: kiểu của `Customer.id` có `@Id`.
-- `CustomerRepository`: interface do ứng dụng cung cấp, không cần tự viết implementation CRUD cơ bản.
+- `Customer`: the entity the repository operates on.
+- `String`: the type of `Customer.id` annotated with `@Id`.
+- `CustomerRepository`: the interface provided by the application; no need to write basic CRUD implementations manually.
 
-Trong ứng dụng Spring Boot đã cài Spring Data Couchbase, cấu hình kết nối và đặt repository trong vùng package được Spring quét, một bean repository sẽ được tạo tự động. Với cấu hình đặc thù hoặc nhiều nguồn dữ liệu, có thể cần thiết lập repository scanning rõ ràng.
+In a Spring Boot application with Spring Data Couchbase installed, connection configured, and the repository placed in a package scanned by Spring, a repository bean will be created automatically. For custom setups or multiple data sources, explicit repository scanning configuration may be required.
 
-Hai phương thức `findByTenantId` và `findByTenantIdAndCustomerCode` đọc theo **thuộc tính nội dung**, vì thế thông thường cần truy vấn SQL++ cùng chỉ mục phù hợp cho collection. Chúng không có đặc tính đọc trực tiếp theo key như `findById`. Không nên mặc định rằng mọi phương thức repository đều dùng KV hoặc có cùng chi phí truy cập.
+Both `findByTenantId` and `findByTenantIdAndCustomerCode` read by **content properties**, so they normally require a SQL++ query along with an appropriate index for the collection. They do not have direct key-read characteristics like `findById`. Do not assume every repository method uses KV or has the same access cost.
 
-### Lỗi khai báo kiểu ID không khớp
+### ID Type Mismatch Error
 
 ```java
-// KHÔNG đúng với Customer.id là String:
+// INCORRECT when Customer.id is String:
 public interface WrongCustomerRepository
         extends CouchbaseRepository<Customer, Long> {
 }
 ```
 
-Ở đây phương thức kế thừa `findById` nhận `Long`, trong khi entity khai báo `@Id String id`. Sai lệch có thể bộc lộ khi chạy thông qua ánh xạ hoặc chuyển đổi ID; không nên trông đợi trình biên dịch luôn phát hiện.
+Here the inherited `findById` method accepts `Long`, while the entity declares `@Id String id`. The mismatch may surface at runtime through mapping or ID conversion; do not rely on the compiler always catching it.
 
-Nguyên tắc:
+Rule:
 
 ```text
 Entity:      @Id private String id;
@@ -218,9 +218,9 @@ Repository:  CouchbaseRepository<Customer, String>
 Call site:   repository.findById("customer::tenant-a::C102");
 ```
 
-## 6. Thiết kế document key dễ bảo trì
+## 6. Designing Maintainable Document Keys
 
-Một quy ước khóa hữu ích cho hệ thống nhiều tenant là:
+A useful key convention for multi-tenant systems is:
 
 ```text
 <entity-type>::<tenant-id>::<business-id>
@@ -228,21 +228,21 @@ customer::tenant-a::C102
 customer::tenant-b::C102
 ```
 
-Quy ước này giúp đọc tên khóa, giảm nguy cơ va chạm giữa loại tài liệu, và tách khách hàng cùng mã nghiệp vụ nhưng thuộc tenant khác nhau. Tuy nhiên, tiền tố trong key **không phải** cơ chế phân quyền: backend vẫn phải kiểm tra tenant của người gọi trước khi đọc hoặc ghi document.
+This convention makes key names readable, reduces collision risk across document types, and separates customers with the same business code belonging to different tenants. However, the prefix in a key is **not** an authorization mechanism: the backend must still verify the caller's tenant before reading or writing a document.
 
-Khi tạo key, cần bảo đảm:
+When constructing keys, ensure:
 
-1. **Duy nhất trong collection:** hai entity không được vô tình chia sẻ cùng key.
-2. **Ổn định:** không sử dụng tên hiển thị, email hay thuộc tính thường thay đổi nếu thay đổi đó không có chủ đích tạo document mới.
-3. **Có quy ước chuẩn hóa:** xác định rõ chữ hoa/chữ thường, khoảng trắng và ký tự phân cách. Nếu dùng `::` làm dấu phân cách, cần cấm hoặc mã hóa `::` trong từng thành phần để tránh key mơ hồ.
-4. **Không chứa dữ liệu nhạy cảm không cần thiết:** key có thể xuất hiện trong log, chỉ số theo dõi hoặc công cụ vận hành.
-5. **Đủ ngắn và hợp lệ:** kiểm tra ràng buộc document key của phiên bản Couchbase đang triển khai.
+1. **Unique within the collection:** two entities must not accidentally share the same key.
+2. **Stable:** do not use display names, emails, or frequently changing properties unless that change is intended to create a new document.
+3. **Normalized convention:** clearly define casing, whitespace, and delimiter characters. If using `::` as a delimiter, forbid or encode `::` in each component to avoid ambiguous keys.
+4. **No unnecessary sensitive data:** keys may appear in logs, monitoring metrics, or operational tools.
+5. **Short enough and valid:** verify the document key constraints of the deployed Couchbase version.
 
-Nếu doanh nghiệp có mã khách hàng không ổn định, hãy dùng một ID bất biến (ví dụ UUID biểu diễn bằng chuỗi) làm document key, rồi lưu mã khách hàng như thuộc tính JSON được đánh chỉ mục.
+If a business has an unstable customer code, use an immutable ID (e.g., a UUID represented as a string) as the document key, and store the customer code as an indexed JSON property.
 
-## 7. Sử dụng repository trong service
+## 7. Using the Repository in a Service
 
-Service dưới đây dùng **cùng một hàm tạo key** cho lưu, đọc và xóa để tránh mỗi nơi ghép khóa theo một kiểu.
+The service below uses **the same key-builder function** for saving, reading, and deleting to avoid constructing keys differently in different places.
 
 ```java
 package com.example.customer;
@@ -293,12 +293,12 @@ public class CustomerService {
         if (tenantId == null || tenantId.isBlank()
                 || customerCode == null || customerCode.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId và customerCode không được rỗng");
+                    "tenantId and customerCode must not be blank");
         }
 
         if (tenantId.contains("::") || customerCode.contains("::")) {
             throw new IllegalArgumentException(
-                    "Thành phần khóa không được chứa '::'");
+                    "Key component must not contain '::'");
         }
 
         return "customer::" + tenantId + "::" + customerCode;
@@ -306,7 +306,7 @@ public class CustomerService {
 }
 ```
 
-Giả sử gọi:
+Suppose you call:
 
 ```java
 service.saveCustomer("tenant-a", "C102", "Lan Anh");
@@ -315,58 +315,58 @@ Optional<Customer> result =
         service.getCustomer("tenant-a", "C102");
 ```
 
-Giá trị truyền vào `findById` là `"customer::tenant-a::C102"`. Nếu document không tồn tại, `result` là `Optional.empty()`. Không cần viết SQL++ chỉ để đọc theo document key.
+The value passed to `findById` is `"customer::tenant-a::C102"`. If the document does not exist, `result` is `Optional.empty()`. There is no need to write SQL++ just to read by document key.
 
-**Lưu ý về ghi dữ liệu:** `save(...)` là cách lưu tổng quát; với cùng key, nó có thể ghi lên document đã có theo cơ chế mapping và version. Nếu nghiệp vụ yêu cầu "tạo mới và báo lỗi khi key đã tồn tại", hãy dùng thao tác **insert-only có tính nguyên tử** phù hợp của Couchbase/Spring Data Couchbase. Mẫu `existsById(...)` rồi `save(...)` **không** bảo đảm duy nhất khi có nhiều request đồng thời, vì document có thể được tạo trong khoảng giữa hai lời gọi.
+**Write note:** `save(...)` is the general-purpose save operation; for the same key, it may overwrite an existing document depending on mapping and version behavior. If the business rule requires "create new and fail when the key already exists", use the appropriate **atomic insert-only** operation of Couchbase/Spring Data Couchbase. The `existsById(...)` then `save(...)` pattern does **not** guarantee uniqueness under concurrent requests, because a document can be created between the two calls.
 
-## 8. ID, CAS và tính nhất quán là các khái niệm riêng
+## 8. ID, CAS, and Consistency Are Separate Concepts
 
-Document key cho biết **document nào** đang được truy cập. CAS (Compare-And-Swap) giúp kiểm tra **phiên bản dữ liệu nào** đang được cập nhật. Không dùng CAS làm document key.
+The document key tells **which document** is being accessed. CAS (Compare-And-Swap) checks **which version of the data** is being updated. Do not use CAS as a document key.
 
-Trong Spring Data Couchbase có thể dùng `@Version` để tham gia cơ chế optimistic locking:
+In Spring Data Couchbase, you can use `@Version` to participate in optimistic locking:
 
 ```java
 import org.springframework.data.annotation.Version;
 
-// Bổ sung vào Customer nếu cần optimistic locking:
+// Add to Customer if optimistic locking is needed:
 @Version
 private Long version;
 ```
 
-Khi entity mang thông tin version phù hợp, Spring Data có thể phát hiện việc document đã bị luồng khác thay đổi trước lúc lưu và báo lỗi optimistic locking. Việc cấu hình/kiểm thử chính xác phụ thuộc vào phiên bản framework và đường ghi dữ liệu. Quy tắc thiết kế vẫn là:
+When an entity carries the appropriate version information, Spring Data can detect that the document was modified by another thread before saving and raise an optimistic locking error. Exact configuration/testing depends on the framework version and write path. The design rules remain:
 
-- `@Id`: định danh ổn định của document.
-- `@Version`: thông tin kiểm soát ghi đồng thời (gắn với CAS), không phải ID nghiệp vụ.
-- TTL: quy tắc hết hạn document, độc lập với kiểu generic `ID` của repository.
+- `@Id`: stable identifier of the document.
+- `@Version`: concurrency control metadata (tied to CAS), not a business ID.
+- TTL: document expiration policy, independent of the repository's `ID` generic type.
 
-Với thao tác read–modify–write quan trọng, cần chủ động chọn chiến lược CAS/optimistic locking hoặc giao dịch phù hợp, thay vì giả định `save` tự tránh mọi xung đột.
+For critical read–modify–write operations, actively choose an appropriate CAS/optimistic locking strategy or transaction instead of assuming `save` prevents all conflicts on its own.
 
-## 9. Phân biệt các thao tác và lỗi thường gặp
+## 9. Distinguishing Common Operations and Errors
 
-| Tình huống | Hiểu đúng / cách xử lý |
+| Scenario | Correct understanding / how to handle |
 | --- | --- |
-| `repository.findById("C102")` không tìm thấy khách hàng | Document key thực tế là `customer::tenant-a::C102`. Phải truyền **toàn bộ key**. |
-| Đổi `customerCode` trong JSON nhưng giữ nguyên `id` | Document vẫn ở key cũ. Cần quy tắc đồng bộ key/thuộc tính nếu chúng cùng biểu diễn mã nghiệp vụ. |
-| Đổi `id` từ `customer::tenant-a::C102` thành `customer::tenant-a::C103` rồi gọi `save` | Đây là key khác; document cũ không tự bị xóa hay đổi tên. Di chuyển document cần quy trình riêng. |
-| Hai tenant dùng `customerCode = "C102"` | Dùng key bao gồm tenant hoặc ID toàn cục; kiểm tra phân quyền tenant độc lập với cách đặt key. |
-| Khai báo `@Id String id` nhưng repository là `CouchbaseRepository<Customer, Long>` | Kiểu ID không khớp; sửa generic thành `String` hoặc thiết kế lại mapping có chủ đích. |
-| `findByTenantId(...)` chạy chậm hoặc báo thiếu index | Đây thường là truy vấn SQL++ dựa trên trường JSON. Xem lại index, scope/collection và execution plan. |
-| Gọi `findAll()` trên collection lớn để tìm một customer | Đọc theo key bằng `findById`, hoặc dùng truy vấn SQL++ có điều kiện/chỉ mục khi tìm theo trường khác. |
-| Trùng key khi thêm khách hàng | Phân biệt upsert với insert-only; dùng thao tác ghi nguyên tử khi nghiệp vụ yêu cầu không ghi đè. |
+| `repository.findById("C102")` does not find the customer | The actual document key is `customer::tenant-a::C102`. You must pass the **full key**. |
+| Changing `customerCode` in JSON while keeping `id` unchanged | The document remains under the old key. You need a rule to synchronize the key/property if they both represent the business code. |
+| Changing `id` from `customer::tenant-a::C102` to `customer::tenant-a::C103` and calling `save` | This is a different key; the old document is not automatically deleted or renamed. Migrating a document requires a separate process. |
+| Two tenants use `customerCode = "C102"` | Use a key that includes the tenant or a global ID; verify tenant authorization independently of key naming. |
+| Declaring `@Id String id` but repository is `CouchbaseRepository<Customer, Long>` | ID type mismatch; fix the generic parameter to `String` or intentionally redesign the mapping. |
+| `findByTenantId(...)` runs slowly or reports a missing index | This is usually a SQL++ query based on a JSON field. Review the index, scope/collection, and execution plan. |
+| Calling `findAll()` on a large collection to find one customer | Read by key with `findById`, or use a SQL++ query with conditions/indexes when searching by other fields. |
+| Duplicate key when adding a customer | Distinguish upsert from insert-only; use an atomic write operation when business logic requires no overwriting. |
 
-## 10. Kiểm tra triển khai
+## 10. Deployment Verification
 
-Sau khi cấu hình kết nối, bucket và quyền truy cập, hãy xác minh theo thứ tự:
+After configuring the connection, bucket, and access permissions, verify in order:
 
-1. Tạo `Customer("customer::tenant-a::C102", "tenant-a", "C102", "Lan Anh")`, sau đó gọi `repository.save(customer)`.
-2. Dùng `repository.findById("customer::tenant-a::C102")` và kiểm tra các trường nghiệp vụ nhận về.
-3. Dùng `repository.findById("customer::tenant-a::C999")` để xác nhận không tồn tại được biểu diễn bằng `Optional.empty()`.
-4. Dùng `repository.existsById(...)` và `deleteById(...)` để kiểm tra tác động của việc xóa đúng key trong môi trường thử nghiệm.
-5. Nếu gọi `findByTenantId("tenant-a")`, tạo và kiểm tra chỉ mục phục vụ truy vấn SQL++ trên đúng collection; quan sát execution plan thay vì giả định đây là KV lookup.
-6. Thử cùng `customerCode` ở hai tenant với **hai key khác nhau** và xác minh không bị ghi đè lẫn nhau.
+1. Create `Customer("customer::tenant-a::C102", "tenant-a", "C102", "Lan Anh")`, then call `repository.save(customer)`.
+2. Call `repository.findById("customer::tenant-a::C102")` and check the returned business fields.
+3. Call `repository.findById("customer::tenant-a::C999")` to confirm non-existence is represented by `Optional.empty()`.
+4. Use `repository.existsById(...)` and `deleteById(...)` to verify the effect of deleting the exact key in a test environment.
+5. If calling `findByTenantId("tenant-a")`, create and inspect the index serving the SQL++ query on the right collection; inspect the execution plan instead of assuming it is a KV lookup.
+6. Test the same `customerCode` across two tenants with **two different keys** and verify they do not overwrite each other.
 
-Các kiểm tra này là hướng dẫn thực hành; kết quả chỉ có ý nghĩa khi chạy trên Couchbase thật hoặc môi trường tích hợp phù hợp.
+These checks are practical guidelines; results are only meaningful when run against a real Couchbase instance or an appropriate integration environment.
 
-## Ghi nhớ
+## Key Takeaways
 
-Đối với `CouchbaseRepository<Customer, String>`, tham số `String` phải thống nhất với `@Id String id` trong `Customer`. `@Id` ánh xạ **document key**, còn các trường như `customerCode` hoặc `tenantId` thuộc phần JSON và có thể cần chỉ mục SQL++ để tìm kiếm. Chọn key ổn định và duy nhất ngay từ đầu giúp repository dễ sử dụng, hạn chế ghi đè ngoài ý muốn và chuẩn bị tốt cho những chủ đề tiếp theo về query, CAS, TTL và giao dịch trong Spring Data Couchbase.
+For `CouchbaseRepository<Customer, String>`, the `String` parameter must align with `@Id String id` in `Customer`. `@Id` maps the **document key**, while fields like `customerCode` or `tenantId` belong to the JSON payload and may require SQL++ indexes for searching. Choosing a stable and unique key from the start makes repositories easier to use, reduces unintended overwrites, and prepares well for upcoming topics on queries, CAS, TTL, and transactions in Spring Data Couchbase.

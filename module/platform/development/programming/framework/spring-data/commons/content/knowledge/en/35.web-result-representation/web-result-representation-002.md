@@ -1,12 +1,12 @@
-# Giới hạn tương thích khi tuần tự hóa trực tiếp PageImpl
+# Compatibility Limits When Directly Serializing PageImpl
 
-Một repository trả `Page<Article>` và controller trả nguyên đối tượng đó cho client là cách viết thuận tiện. Kết quả JSON có thể chứa `content`, số trang, tổng số phần tử cùng thông tin `pageable` và `sort`. Tuy nhiên, cấu trúc xuất hiện hôm nay không đồng nghĩa Spring Data đã cam kết giữ nguyên nó như một hợp đồng REST công khai qua các lần nâng cấp.
+Having a repository return `Page<Article>` and a controller return that exact object to the client is convenient to write. The resulting JSON may contain `content`, page number, total elements, along with `pageable` and `sort` information. However, the structure appearing today does not mean Spring Data has committed to keeping it unchanged as a public REST contract across upgrades.
 
-Trong chương **Biểu diễn kết quả web** của **Spring Data Commons**, bài học này phân biệt abstraction phân trang ở tầng Java với biểu diễn JSON ở ranh giới HTTP. Mục tiêu là dùng Repository, phân trang, projection và các khả năng chung của Spring Data đúng vai trò, đồng thời giữ hợp đồng web độc lập với chi tiết triển khai và khả năng của từng module lưu trữ.
+In the **Web Result Representation** chapter of **Spring Data Commons**, this lesson distinguishes the pagination abstraction at the Java layer from the JSON representation at the HTTP boundary. The goal is to use Repositories, pagination, projections, and shared Spring Data capabilities in their proper roles, while keeping the web contract independent of implementation details and individual store module capabilities.
 
-## 1. Page và PageImpl phục vụ tầng Java
+## 1. Page and PageImpl Serve the Java Layer
 
-`Page<T>` mô tả một trang kết quả gồm nội dung và metadata, chẳng hạn:
+`Page<T>` describes a page of results consisting of content and metadata, for example:
 
 ```java
 page.getContent();
@@ -18,7 +18,7 @@ page.getTotalPages();
 page.hasNext();
 ```
 
-`PageImpl<T>` là một lớp triển khai thông dụng của abstraction đó. Có thể tự tạo nó trong mã Java:
+`PageImpl<T>` is a common implementation class of that abstraction. You can instantiate it in Java code:
 
 ```java
 import java.util.List;
@@ -28,20 +28,20 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
 Page<String> page = new PageImpl<>(
-        List.of("Bài viết A", "Bài viết B"),
+        List.of("Article A", "Article B"),
         PageRequest.of(0, 2),
         5);
 ```
 
-Đối tượng trên mô tả trang đầu, kích thước yêu cầu 2, hai phần tử nội dung và tổng số phần tử 5. Tổng số trang tương ứng là 3.
+The object above describes the first page, requested size 2, two content elements, and a total of 5 elements. The corresponding total number of pages is 3.
 
-Hợp đồng Java giúp service gọi các phương thức đó mà không cần tự xử lý offset hoặc đếm tổng trong mọi chỗ. Nó không tự quyết định rằng một API HTTP phải công khai toàn bộ getter của lớp triển khai.
+The Java contract allows services to call those methods without manually handling offsets or total counts everywhere. It does not by itself decide that an HTTP API should expose every getter of the implementation class.
 
-Một thay đổi hợp lệ ở lớp Java, ví dụ bổ sung thuộc tính có getter hoặc điều chỉnh một kiểu lồng bên trong, có thể làm JSON thay đổi nếu serializer tự suy ra cấu trúc từ đối tượng runtime.
+A valid change in the Java class—such as adding a property with a getter or adjusting an inner nested type—can change the JSON if the serializer infers structure directly from the runtime object.
 
-## 2. Điều gì xảy ra khi controller trả trực tiếp Page?
+## 2. What Happens When a Controller Directly Returns Page?
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -65,33 +65,33 @@ class ArticleController {
 }
 ```
 
-`ArticleQueryService` là service của ứng dụng và `ArticleSummary` là kiểu dữ liệu công khai cho mỗi phần tử. Ví dụ giả định hạ tầng Spring Data Web phân giải được `Pageable`, và module persistence đang dùng hỗ trợ truy vấn phân trang tương ứng.
+`ArticleQueryService` is an application service and `ArticleSummary` is the public data type for each element. The example assumes Spring Data Web infrastructure resolves `Pageable` and the persistence module in use supports the corresponding paginated query.
 
-Nếu kết quả runtime là `PageImpl` và ứng dụng đang dùng cách tuần tự hóa trực tiếp, JSON có thể được hình thành từ các thuộc tính mà Jackson nhìn thấy trên lớp triển khai và các object liên quan.
+If the runtime result is `PageImpl` and the application uses direct serialization, the JSON may be formed from the properties Jackson sees on the implementation class and related objects.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-Repository của module
-    → Page<Article> hoặc Page<ArticleSummary>
-    → đối tượng triển khai, thường là PageImpl
-    → HttpMessageConverter và ObjectMapper đang được cấu hình
-    → JSON gửi cho client
+Module repository
+    → Page<Article> or Page<ArticleSummary>
+    → implementation object, usually PageImpl
+    → configured HttpMessageConverter and ObjectMapper
+    → JSON sent to client
 ```
 
-Khai báo kiểu trả về là `Page` không loại bỏ đối tượng `PageImpl` ở runtime. Jackson vẫn chịu ảnh hưởng của cấu hình serialization, module, mixin và kiểu thực tế.
+Declaring the return type as `Page` does not eliminate the `PageImpl` object at runtime. Jackson is still governed by serialization configuration, modules, mixins, and the actual runtime type.
 
-Nếu ứng dụng đã đăng ký một serializer hoặc cơ chế chuyển đổi có hợp đồng riêng, JSON có thể được kiểm soát theo cơ chế đó. Vấn đề trong bài là việc lấy biểu diễn trực tiếp mặc định của `PageImpl` làm hợp đồng mà không có lớp kiểm soát rõ ràng.
+If the application has registered a custom serializer or conversion mechanism with its own contract, the JSON can be controlled through that mechanism. The issue addressed in this lesson is treating the default direct representation of `PageImpl` as a contract without an explicit control layer.
 
-## 3. Một JSON quan sát được chưa phải schema được cam kết
+## 3. An Observed JSON Is Not a Committed Schema
 
-Một response tuần tự hóa trực tiếp có thể chứa các nhóm thông tin như:
+A directly serialized response may contain groups of fields such as:
 
 ```json
 {
   "content": [
-    {"id": 101, "title": "Bài viết A"},
-    {"id": 102, "title": "Bài viết B"}
+    {"id": 101, "title": "Article A"},
+    {"id": 102, "title": "Article B"}
   ],
   "number": 0,
   "size": 2,
@@ -113,83 +113,83 @@ Một response tuần tự hóa trực tiếp có thể chứa các nhóm thông
 }
 ```
 
-Đây là **ảnh minh họa các trường có thể xuất hiện**, được rút gọn để giải thích. Nó không phải mẫu JSON bắt buộc của mọi phiên bản hoặc mọi cấu hình Jackson. Những object lồng nhau có thể có thêm trường, khác cấu trúc hoặc được xử lý bởi serializer đã đăng ký.
+This is an **illustrative snapshot of fields that may appear**, condensed for explanation. It is not a mandatory JSON template for every version or every Jackson configuration. Nested objects may have additional fields, different structures, or be handled by registered serializers.
 
-Nếu frontend đọc trực tiếp đường dẫn như `response.pageable.pageNumber` hoặc phụ thuộc vào toàn bộ cấu trúc `sort`, nó đang liên kết với cách triển khai hiện tại. Một nâng cấp thư viện có thể làm client hỏng dù truy vấn repository vẫn trả đúng dữ liệu.
+If the frontend directly reads paths like `response.pageable.pageNumber` or relies on the entire `sort` structure, it is coupled to the current implementation. A library upgrade can break the client even though repository queries still return the exact right data.
 
-Không nên sao chép nguyên response quan sát được vào tài liệu API rồi xem đó là bằng chứng về cam kết tương thích của Spring Data. Tài liệu API chỉ trở thành hợp đồng có thể kiểm soát khi phía ứng dụng cũng chủ động bảo vệ biểu diễn ấy.
+Do not copy the observed response verbatim into API documentation and treat it as proof of a Spring Data compatibility commitment. API documentation only becomes a controllable contract when the application also actively protects that representation.
 
-## 4. Tương thích Java khác tương thích JSON
+## 4. Java Compatibility Differs from JSON Compatibility
 
-Có ít nhất ba lớp tương thích cần phân biệt:
+There are at least three compatibility layers to distinguish:
 
-| Lớp | Câu hỏi đánh giá |
+| Layer | Evaluation question |
 |---|---|
-| Hợp đồng repository và Page | Service còn gọi được API và hiểu đúng kết quả phân trang không? |
-| Mã Java của ứng dụng | Mã nguồn hoặc bytecode còn dùng được với thư viện đã nâng cấp không? |
-| Hợp đồng HTTP | Client còn nhận đúng schema và ý nghĩa trường đã công bố không? |
+| Repository and Page contract | Can the service still call the API and interpret paginated results correctly? |
+| Application Java code | Does source code or bytecode still work with the upgraded library? |
+| HTTP contract | Do clients still receive the published schema and field semantics? |
 
-Ứng dụng có thể vượt qua hai lớp đầu nhưng vẫn làm hỏng lớp thứ ba. Ví dụ service tiếp tục gọi `getTotalElements()` như trước, trong khi cấu trúc metadata mà client đang đọc đã thay đổi do serialization.
+An application can pass the first two layers while still breaking the third. For instance, the service continues calling `getTotalElements()` as before, while the metadata structure read by clients has changed due to serialization.
 
-Tương thích JSON cũng không chỉ là giữ nguyên tên trường. Nó còn bao gồm:
+JSON compatibility is also not just about keeping field names identical. It also includes:
 
-- Kiểu dữ liệu và khả năng nhận `null`.
-- Ý nghĩa của số trang và kích thước trang.
-- Cách biểu diễn danh sách rỗng.
-- Việc trường có bắt buộc hay không.
-- Cách biểu diễn tiêu chí sort, liên kết điều hướng và metadata khác.
+- Data types and nullability.
+- Meaning of page number and page size.
+- How empty lists are represented.
+- Whether fields are required or optional.
+- How sort criteria, navigation links, and other metadata are represented.
 
-Thứ tự các thuộc tính trong một JSON object thường không phải ý nghĩa của hợp đồng. Ngược lại, thứ tự phần tử trong `content` và thứ tự ưu tiên các tiêu chí sort có thể có ý nghĩa nghiệp vụ rõ ràng.
+Property order inside a JSON object is typically not part of contract semantics. Conversely, the order of elements in `content` and the precedence order of sort criteria often carry explicit business meaning.
 
-## 5. Cảnh báo của Spring Data nói điều gì?
+## 5. What Does Spring Data's Warning Tell Us?
 
-Các phiên bản Spring Data có cơ chế cảnh báo về việc tuần tự hóa trực tiếp `PageImpl` muốn nhấn mạnh rằng cấu trúc JSON này không được bảo đảm ổn định như một biểu diễn web chuyên dụng.
+Spring Data versions that emit warnings about direct `PageImpl` serialization emphasize that this JSON structure is not guaranteed to be stable like a dedicated web representation.
 
-Cảnh báo không có nghĩa truy vấn đã thất bại, `Page` không còn dùng được hoặc dữ liệu trong trang chắc chắn sai. Nó chỉ ra một ranh giới thiết kế: lớp triển khai phục vụ API Java đang bị đưa trực tiếp ra hợp đồng HTTP.
+The warning does not mean the query failed, `Page` is unusable, or page data is necessarily wrong. It points out a design boundary: an implementation class serving the Java API is being exposed directly as an HTTP contract.
 
-Không nên xử lý vấn đề chỉ bằng cách tắt logger rồi tiếp tục coi JSON đó là schema được thư viện cam kết. Tắt log không tạo một lớp chuyển đổi và không thay đổi mức phụ thuộc của client vào cấu trúc runtime.
+Do not handle the issue merely by silencing the logger and continuing to treat that JSON as a library-guaranteed schema. Silencing logs neither introduces a translation layer nor reduces client coupling to the runtime structure.
 
-Cũng không cần thay toàn bộ repository chỉ để giải quyết cảnh báo. Có thể giữ nguyên đường truy cập dữ liệu và thêm biểu diễn phù hợp ở ranh giới web.
+Nor do you need to rewrite every repository just to resolve the warning. You can keep the data access path unchanged and add an appropriate representation at the web boundary.
 
-## 6. Những thay đổi không tự giải quyết vấn đề
+## 6. Changes That Do Not Solve the Problem by Themselves
 
-### 6.1. Đổi kiểu khai báo từ PageImpl sang Page
+### 6.1. Changing the Declared Type from PageImpl to Page
 
 ```java
 Page<ArticleSummary> result = service.findAll(pageable);
 return result;
 ```
 
-Kiểu tĩnh trở nên trừu tượng hơn, nhưng đối tượng runtime và cách serializer xử lý nó có thể không thay đổi.
+The static type becomes more abstract, but the runtime object and how the serializer handles it may remain unchanged.
 
-### 6.2. Bọc bằng ResponseEntity
+### 6.2. Wrapping with ResponseEntity
 
 ```java
 return ResponseEntity.ok(service.findAll(pageable));
 ```
 
-`ResponseEntity` điều khiển status, header và body. Nếu body vẫn là `PageImpl` được serialize trực tiếp, cấu trúc JSON của body vẫn có cùng nguồn phụ thuộc.
+`ResponseEntity` controls status, headers, and body. If the body is still a directly serialized `PageImpl`, the JSON structure of the body still has the exact same coupling.
 
-### 6.3. Chỉ map entity sang DTO phần tử
+### 6.3. Only Mapping Entities to Element DTOs
 
 ```java
 Page<ArticleSummary> summaries = articles.map(article ->
         new ArticleSummary(article.getId(), article.getTitle()));
 ```
 
-`Page.map(...)` hữu ích để đổi kiểu nội dung và giữ thông tin phân trang. Nó không tự biến lớp bao kết quả thành một schema JSON do ứng dụng sở hữu.
+`Page.map(...)` is useful for changing content types while preserving pagination info. It does not automatically turn the result wrapper into an application-owned JSON schema.
 
-Sau phép map, ứng dụng đã kiểm soát tốt hơn các trường của từng phần tử. Lớp metadata bao quanh vẫn cần được xem xét riêng.
+After mapping, the application has better control over each element's fields. The surrounding metadata envelope still needs to be addressed separately.
 
-### 6.4. Dựa vào cấu hình bỏ bớt một vài trường
+### 6.4. Relying on Configuration to Drop a Few Fields
 
-Một mixin hoặc cấu hình ignore-property có thể làm JSON ngắn hơn. Tuy nhiên, chỉ bỏ các getter không muốn thấy chưa chắc đã xác định đầy đủ schema còn lại, cách biểu diễn các object lồng nhau và chính sách nâng cấp.
+A mixin or ignore-property configuration can shorten the JSON. However, merely hiding unwanted getters does not necessarily define the remaining schema, nested object representations, and upgrade policy.
 
-Nếu dùng custom serializer, hãy xem nó là thành phần duy trì hợp đồng thực sự: cần xác định schema, phạm vi đăng ký và cách kiểm chứng. Lúc đó sự ổn định đến từ serializer mà ứng dụng quản lý, không phải từ việc trả trực tiếp lớp triển khai.
+If using a custom serializer, treat it as a real contract-maintaining component: define the schema, registration scope, and verification tests. Stability then comes from the serializer the application manages, not from directly returning the implementation class.
 
-## 7. Lựa chọn 1: DTO trang do ứng dụng sở hữu
+## 7. Option 1: Application-Owned Page DTO
 
-Với API cần schema riêng, có thể định nghĩa lớp bao chỉ chứa các trường công khai:
+For APIs needing a custom schema, you can define a wrapper containing only public fields:
 
 ```java
 import java.util.List;
@@ -222,9 +222,9 @@ record ArticleSummary(Long id, String title) {
 }
 ```
 
-Ví dụ dùng Java record trên phiên bản Java và cấu hình Jackson hỗ trợ record. `List.copyOf` giả định các phần tử nội dung không có `null`; nếu hợp đồng dữ liệu của ứng dụng cho phép phần tử `null`, cần chọn cách sao chép/kiểm tra phù hợp.
+The example uses Java records on a Java version and Jackson configuration that supports records. `List.copyOf` assumes content elements contain no `null` values; if the application's data contract allows `null` elements, choose an appropriate copy/validation approach.
 
-Controller chuyển đổi rõ ràng:
+The controller performs an explicit conversion:
 
 ```java
 @GetMapping("/api/articles")
@@ -234,15 +234,15 @@ PageEnvelope<ArticleSummary> list(Pageable pageable) {
 }
 ```
 
-Đây là phương án thay thế cho phương thức trả trực tiếp ở phần 2, không phải mapping bổ sung cùng đường dẫn.
+This is a replacement for the direct-return method in Section 2, not an additional mapping on the same path.
 
-Response do ứng dụng thiết kế có dạng:
+The application-designed response looks like:
 
 ```json
 {
   "content": [
-    {"id": 101, "title": "Bài viết A"},
-    {"id": 102, "title": "Bài viết B"}
+    {"id": 101, "title": "Article A"},
+    {"id": 102, "title": "Article B"}
   ],
   "page": {
     "number": 0,
@@ -254,15 +254,15 @@ Response do ứng dụng thiết kế có dạng:
 }
 ```
 
-Schema này không công khai `Pageable`, các cờ nội bộ của `Sort` hoặc toàn bộ getter của `PageImpl`. Nhóm phát triển chịu trách nhiệm duy trì các record, cấu hình serializer liên quan và ý nghĩa trường đã công bố.
+This schema does not expose `Pageable`, internal `Sort` flags, or every getter of `PageImpl`. The development team is responsible for maintaining the records, related serializer settings, and published field meanings.
 
-DTO riêng không tự bảo đảm tương thích mãi mãi. Nó tạo một nơi cụ thể để ứng dụng quyết định và kiểm soát các thay đổi hợp đồng.
+A custom DTO does not automatically guarantee eternal compatibility. It creates a concrete place for the application to decide and control contract changes.
 
-## 8. Lựa chọn 2: PagedModel của Spring Data Web
+## 8. Option 2: Spring Data Web's PagedModel
 
-Ở các phiên bản Spring Data cung cấp kiểu này, `org.springframework.data.web.PagedModel` là một biểu diễn trang được thiết kế để dùng ở ranh giới web, thay vì dựa vào JSON trực tiếp của `PageImpl`.
+In Spring Data versions providing this type, `org.springframework.data.web.PagedModel` is a page representation designed for the web boundary instead of relying on direct `PageImpl` JSON.
 
-Có thể bọc rõ ràng:
+You can wrap explicitly:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -277,13 +277,13 @@ PagedModel<ArticleSummary> list(Pageable pageable) {
 }
 ```
 
-Đoạn này thuộc controller đã có service thích hợp. Cấu trúc khái niệm của biểu diễn Spring Data Web gồm nội dung và metadata trang:
+This snippet belongs inside a controller that already has an appropriate service. The conceptual structure of the Spring Data Web representation includes content and page metadata:
 
 ```json
 {
   "content": [
-    {"id": 101, "title": "Bài viết A"},
-    {"id": 102, "title": "Bài viết B"}
+    {"id": 101, "title": "Article A"},
+    {"id": 102, "title": "Article B"}
   ],
   "page": {
     "size": 2,
@@ -294,15 +294,15 @@ PagedModel<ArticleSummary> list(Pageable pageable) {
 }
 ```
 
-Ví dụ không yêu cầu thứ tự thuộc tính JSON cố định. Khác với DTO riêng ở phần 7, mẫu này không tự bổ sung `hasNext` vào schema minh họa.
+The example does not require a fixed JSON property order. Unlike the custom DTO in Section 7, this template does not add `hasNext` to the illustrative schema.
 
-Lớp bao giúp dùng một biểu diễn được thiết kế có chủ đích cho web. Dữ liệu trong từng phần tử vẫn do kiểu `ArticleSummary` và cấu hình serialization của ứng dụng quyết định.
+The wrapper adopts a representation purposefully designed for the web. The data within each element is still determined by `ArticleSummary` and the application's serialization configuration.
 
-Không mặc định biểu diễn đơn giản này có các liên kết `self`, `next`, `prev` hoặc là HAL. Nếu hợp đồng cần hypermedia, cần chọn thành phần phù hợp cho mục tiêu đó.
+Do not assume this simple representation includes `self`, `next`, `prev` links or uses HAL. If the contract requires hypermedia, select components suited for that goal.
 
-## 9. Lựa chọn 3: chế độ VIA_DTO
+## 9. Option 3: VIA_DTO Mode
 
-Với phiên bản hỗ trợ `PageSerializationMode`, có thể cấu hình Spring Data Web chuyển biểu diễn `PageImpl` thông qua DTO web:
+In versions supporting `PageSerializationMode`, you can configure Spring Data Web to convert `PageImpl` representations via a web DTO:
 
 ```java
 import static org.springframework.data.web.config.EnableSpringDataWebSupport.PageSerializationMode.VIA_DTO;
@@ -316,33 +316,33 @@ class DataWebConfiguration {
 }
 ```
 
-Khi hạ tầng serialization liên quan được đăng ký và sử dụng, chế độ này cho phép biểu diễn `PageImpl` qua mô hình DTO của Spring Data Web. Controller có thể tiếp tục khai báo kiểu trả về `Page<ArticleSummary>` trong khi JSON không còn dựa trên việc xuất thẳng toàn bộ cấu trúc `PageImpl` như trước.
+When the relevant serialization infrastructure is registered and active, this mode allows rendering `PageImpl` through Spring Data Web's DTO model. Controllers can continue declaring a return type of `Page<ArticleSummary>` while JSON no longer relies on directly dumping the full `PageImpl` structure as before.
 
-Cần phân biệt:
+Points to distinguish:
 
-| Thành phần | Điều được thay đổi |
+| Component | What changes |
 |---|---|
-| Repository | Vẫn trả abstraction phân trang theo hợp đồng của nó |
-| Service | Có thể tiếp tục xử lý `Page<T>` |
-| Serialization ở ranh giới web | Dùng biểu diễn DTO thay cho dạng trực tiếp được cấu hình |
-| Client | Phải hiểu schema JSON tương ứng |
+| Repository | Still returns the pagination abstraction per its contract |
+| Service | Can continue working with `Page<T>` |
+| Serialization at the web boundary | Uses the DTO representation instead of the configured direct form |
+| Client | Must understand the corresponding JSON schema |
 
-Cấu hình không tự thêm DTO phần tử, không tự giới hạn dữ liệu nhạy cảm, không tự sửa truy vấn và không thay cách kho dữ liệu đếm tổng.
+This configuration does not add element DTOs, restrict sensitive data, fix queries, or change how the data store counts totals.
 
-Phạm vi tác động có thể rộng hơn một endpoint. Trước khi dùng cho API đang có client, cần xác định các response `PageImpl` chịu ảnh hưởng. Không suy ra rằng mọi lớp tự triển khai `Page` hoặc mọi `ObjectMapper` riêng đều tự được xử lý giống nhau.
+The scope of impact can extend beyond a single endpoint. Before using it on an API with existing clients, identify all affected `PageImpl` responses. Do not assume that every custom `Page` implementation or custom `ObjectMapper` is automatically handled identically.
 
-Trong ứng dụng Spring Boot, cũng cần hiểu quan hệ giữa auto-configuration và cấu hình Spring Data Web chủ động. Thêm `@EnableSpringDataWebSupport` chỉ để bật một thuộc tính có thể ảnh hưởng cách hạ tầng được cấu hình trong ứng dụng cụ thể; cần tổng hợp cấu hình có chủ đích, không đăng ký chồng nhiều cấu hình không rõ phạm vi.
+In a Spring Boot application, also understand the relationship between auto-configuration and explicit Spring Data Web configuration. Adding `@EnableSpringDataWebSupport` just to enable one property can affect how infrastructure is configured in a specific application; consolidate configurations intentionally instead of stacking multiple configurations with unclear scopes.
 
-## 10. PagedModel của Spring Data khác PagedModel của Spring HATEOAS
+## 10. Spring Data's PagedModel Differs from Spring HATEOAS's PagedModel
 
-Hai kiểu có tên giống nhau nhưng thuộc hai package khác nhau:
+Two types share the same name but belong to different packages:
 
-| Kiểu | Mục tiêu |
+| Type | Purpose |
 |---|---|
-| `org.springframework.data.web.PagedModel` | Biểu diễn trang đơn giản dành cho web |
-| `org.springframework.hateoas.PagedModel` | Mô hình phân trang trong hệ sinh thái hypermedia của Spring HATEOAS |
+| `org.springframework.data.web.PagedModel` | Simple page representation for the web |
+| `org.springframework.hateoas.PagedModel` | Pagination model in Spring HATEOAS's hypermedia ecosystem |
 
-Nếu dùng Spring HATEOAS, `PagedResourcesAssembler` của Spring Data có thể chuyển một `Page` thành mô hình có metadata và liên kết điều hướng thích hợp:
+If using Spring HATEOAS, Spring Data's `PagedResourcesAssembler` can convert a `Page` into a model with metadata and appropriate navigation links:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -362,164 +362,164 @@ PagedModel<EntityModel<ArticleSummary>> list(
 }
 ```
 
-Ví dụ giả định dependency, hạ tầng web và assembler tương ứng đã được cấu hình. Đây lại là một phương án thay thế của endpoint, không phải đoạn mã cần ghép chung với tất cả lựa chọn trước.
+The example assumes dependencies, web infrastructure, and the corresponding assembler are configured. Again, this is an alternative endpoint approach, not code to combine with all previous options.
 
-Khi dùng HAL, biểu diễn có thể có các thành phần như `_embedded`, `_links` và metadata `page`, tùy cấu hình và quan hệ tài nguyên. Tên quan hệ, nội dung trang rỗng và loại liên kết không nên được suy ra từ một JSON ví dụ của một DTO khác.
+When using HAL, the representation may include elements such as `_embedded`, `_links`, and `page` metadata, depending on configuration and resource relations. Relation names, empty page contents, and link types should not be inferred from a JSON example of a different DTO.
 
-Cần công bố media type và schema phù hợp với lựa chọn hypermedia. Việc import nhầm `PagedModel` giữa hai package có thể dẫn tới hiểu sai cả kiểu trả về lẫn cấu trúc client cần đọc.
+Publish a media type and schema suitable for the hypermedia choice. Importing the wrong `PagedModel` between the two packages can cause misunderstandings in both return types and the structure clients must read.
 
-## 11. Chọn một biểu diễn theo hợp đồng API
+## 11. Choosing a Representation Based on the API Contract
 
-| Nhu cầu | Lựa chọn có thể phù hợp |
+| Need | Potentially suitable option |
 |---|---|
-| API có schema riêng, tên trường riêng, metadata nghiệp vụ | DTO trang do ứng dụng sở hữu |
-| Muốn biểu diễn trang đơn giản do Spring Data Web cung cấp | Bọc `org.springframework.data.web.PagedModel` |
-| Muốn áp dụng biểu diễn DTO cho các `PageImpl` trong phạm vi cấu hình | `VIA_DTO`, nếu phiên bản và hạ tầng hỗ trợ |
-| Client điều hướng bằng liên kết hypermedia | Spring HATEOAS và assembler phù hợp |
-| API cũ đã có nhiều client phụ thuộc JSON trực tiếp | Lập kế hoạch chuyển đổi hợp đồng trước khi đổi biểu diễn |
+| API with custom schema, custom field names, business metadata | Application-owned page DTO |
+| Simple page representation provided by Spring Data Web | Wrap with `org.springframework.data.web.PagedModel` |
+| Apply DTO representation to `PageImpl` instances within configuration scope | `VIA_DTO`, if supported by version and infrastructure |
+| Clients navigate via hypermedia links | Spring HATEOAS and appropriate assembler |
+| Legacy API with many clients depending on direct JSON | Plan a contract migration before switching representations |
 
-Một API không nên đổi ngẫu nhiên giữa các schema chỉ vì từng controller được viết ở thời điểm khác nhau. Có thể có nhiều biểu diễn nếu chúng thuộc các hợp đồng hoặc media type được công bố rõ ràng.
+An API should not arbitrarily switch between schemas simply because controllers were written at different times. Multiple representations can coexist if they belong to clearly published contracts or media types.
 
-Nếu dự án chưa hỗ trợ `VIA_DTO`, DTO riêng vẫn là một lựa chọn kiểm soát schema. Không cần cố dùng annotation hoặc lớp không có trong phiên bản đang chạy.
+If the project does not yet support `VIA_DTO`, a custom DTO remains a solid choice for schema control. Do not try to use annotations or classes absent in the running version.
 
-## 12. Metadata cũng cần có ý nghĩa ổn định
+## 12. Metadata Also Needs Stable Semantics
 
-### 12.1. Chỉ số trang trên request và response
+### 12.1. Page Index in Requests and Responses
 
-`Page.getNumber()` dùng chỉ số bắt đầu từ 0. Cấu hình web nhận tham số trang từ 1 không tự thay đổi bản chất này của đối tượng `Page`.
+`Page.getNumber()` uses zero-based indexing. Web configuration accepting 1-based page parameters does not change this underlying nature of the `Page` object.
 
-Nếu API muốn response bắt đầu từ 1, cần chuyển đổi rõ ràng trong DTO riêng và công bố quy ước. Không trả một con số ở dạng 0-based nhưng viết tài liệu như thể đó là số thứ tự trên giao diện bắt đầu từ 1.
+If an API wants 1-based page numbers in responses, convert explicitly in a custom DTO and publish the convention. Do not return a 0-based number while documenting it as if it were a 1-based UI page number.
 
-### 12.2. Kích thước trang khác số phần tử thực có
+### 12.2. Page Size Differs from Actual Element Count
 
-Với trang cuối, `size` có thể là 20 nhưng `content` chỉ có 3 phần tử. `size` mô tả kích thước trang; số phần tử thực tế là độ dài nội dung hoặc `getNumberOfElements()` nếu hợp đồng muốn công khai trường đó.
+On the last page, `size` might be 20 while `content` has only 3 elements. `size` describes the page size; the actual element count is the content length or `getNumberOfElements()` if the contract exposes that field.
 
-Nếu server áp dụng giới hạn size, metadata cần phản ánh trang thực tế được tạo, thay vì sao chép nguyên một query parameter chưa qua chính sách giới hạn.
+If the server applies a size limit, metadata must reflect the actual generated page rather than copying an uncapped raw query parameter.
 
-### 12.3. Tổng số phần tử thuộc phạm vi truy vấn
+### 12.3. Total Elements Belong to the Query Scope
 
-`totalElements` phải được hiểu theo tập dữ liệu mà truy vấn đang mô tả: điều kiện lọc, tenant, trạng thái và quyền truy cập tương ứng. Nó không mặc định là số bản ghi của toàn bộ bảng hoặc collection.
+`totalElements` must be interpreted according to the dataset described by the query: filters, tenant, status, and applicable access permissions. It is not by default the total records of the entire table or collection.
 
-Việc đếm có thể có chi phí và có thể được module tối ưu trong một số trường hợp. Đổi serializer không loại bỏ nhu cầu tính tổng khi ứng dụng vẫn dùng hợp đồng `Page` có tổng số.
+Counting can carry a cost and may be optimized by modules in certain cases. Changing the serializer does not remove the need to compute totals if the application still uses a `Page` contract with total counts.
 
-### 12.4. Trang rỗng và trang vượt phạm vi
+### 12.4. Empty Pages and Out-of-Range Pages
 
-Một endpoint có thể chọn trả HTTP 200 với `content: []` khi không có phần tử. Cần xác định metadata tương ứng cho truy vấn không có kết quả và cho trang yêu cầu vượt quá phạm vi.
+An endpoint may choose to return HTTP 200 with `content: []` when no elements exist. You must define corresponding metadata for queries with zero results and for requested pages beyond the available range.
 
-Hai trường hợp không nhất thiết có cùng tổng số phần tử. Trang yêu cầu vượt phạm vi có thể rỗng trong khi toàn bộ tập kết quả vẫn có dữ liệu.
+These two cases do not necessarily share the same total element count. An out-of-range requested page can be empty while the overall result set still contains data.
 
-Không sửa total về 0 chỉ vì `content` của trang hiện tại rỗng. Ngược lại, khi tự dựng `PageImpl`, cần cung cấp thông tin nhất quán; lớp triển khai có thể điều chỉnh total trong một số tình huống để giảm bất nhất với nội dung trang cuối.
+Do not reset total to 0 just because the current page's `content` is empty. Conversely, when constructing `PageImpl` manually, provide consistent values; the implementation class may adjust the total in certain cases to reduce inconsistency with the last page's content.
 
-### 12.5. Sort và tính ổn định của nội dung
+### 12.5. Sort and Content Stability
 
-Một DTO ổn định không làm thứ tự dữ liệu tự ổn định. Nếu phân trang offset mà nhiều phần tử bằng nhau trên trường sort, cần khóa phá hòa phù hợp, chẳng hạn ID duy nhất.
+A stable DTO does not automatically make data ordering stable. With offset pagination, when multiple elements tie on the sort field, an appropriate tie-breaker such as a unique ID is needed.
 
-Ngay cả khi có thứ tự xác định, dữ liệu vẫn có thể thay đổi giữa các request. JSON ổn định và snapshot dữ liệu là hai yêu cầu cần được xử lý ở những lớp khác nhau.
+Even with deterministic ordering, data can still change between requests. Stable JSON and data snapshots are two requirements that must be handled at different layers.
 
-## 13. Ranh giới với repository, projection và module lưu trữ
+## 13. Boundary with Repositories, Projections, and Storage Modules
 
-Một cách phân chia trách nhiệm hữu ích:
+A useful division of responsibilities:
 
 ```text
 Repository/module
-    Chọn truy vấn, lọc dữ liệu, áp dụng phân trang và trả kết quả.
+    Select queries, filter data, apply pagination, and return results.
 
 Service
-    Áp dụng nghiệp vụ, quyền truy cập, transaction và chuyển nội dung.
+    Apply business logic, access control, transactions, and content transformation.
 
-Biểu diễn web
-    Quyết định schema, tên trường, metadata và liên kết công khai.
+Web representation
+    Decide schema, field names, metadata, and public links.
 
 Serializer
-    Mã hóa biểu diễn đã chọn theo cấu hình HTTP của ứng dụng.
+    Encode the chosen representation according to the application's HTTP configuration.
 ```
 
-Derived query hoặc repository fragment có thể trả `Page` theo khả năng module. Projection có thể giảm hoặc tổ chức dữ liệu phần tử theo cách module hỗ trợ. Các lựa chọn ấy không tự xác định schema của lớp bao HTTP.
+Derived queries or repository fragments can return `Page` according to module capabilities. Projections can trim or shape element data as supported by the module. Those choices do not by themselves determine the schema of the HTTP wrapper.
 
-Tương tự, một DTO web không làm module hỗ trợ thêm kiểu truy vấn, sort trên mọi thuộc tính hoặc phân trang giống nhau ở mọi kho dữ liệu.
+Likewise, a web DTO does not make a module support additional query types, sorting on arbitrary properties, or identical pagination behavior across all data stores.
 
-Nếu ứng dụng thực tế chỉ cần biết còn trang tiếp theo hay không, có thể xem xét `Slice` và một hợp đồng response phù hợp. Không nên tạo `totalElements` giả để ép kết quả không có tổng số vào schema của `Page`.
+If the application actually only needs to know whether a next page exists, consider `Slice` and an appropriate response contract. Do not fabricate a `totalElements` value to force count-less results into a `Page` schema.
 
-Nếu chuyển sang scrolling/cursor, cần công bố hợp đồng cursor tương ứng. Việc thay `PageImpl` bằng một wrapper không biến offset pagination thành keyset pagination.
+If switching to scrolling/cursor, publish the corresponding cursor contract. Wrapping `PageImpl` in a DTO does not turn offset pagination into keyset pagination.
 
-## 14. Chuyển đổi một API đã có client
+## 14. Migrating an API with Existing Clients
 
-Giả sử client cũ đọc:
+Suppose a legacy client reads:
 
 ```javascript
 const pageNumber = response.number;
 const rows = response.content;
 ```
 
-Sau khi đổi sang DTO web, metadata có thể nằm dưới `response.page.number`. Dù server chỉ thay một annotation cấu hình, client vẫn phải thay đổi đường dẫn truy cập.
+After switching to a web DTO, metadata may live under `response.page.number`. Even if the server only changed one configuration annotation, the client still has to update its access paths.
 
-Một kế hoạch chuyển đổi cần xác định:
+A migration plan should identify:
 
-1. Schema đang được client sử dụng thực tế, gồm cả các trường lồng nhau.
-2. Schema đích, quy ước số trang và cách xử lý trang rỗng.
-3. Phạm vi endpoint bị ảnh hưởng bởi cấu hình serialization.
-4. Cách phối hợp thay đổi client, phiên bản API hoặc media type khi cần.
-5. Tiêu chí kiểm chứng response sau nâng cấp dependency và sau chuyển đổi.
+1. The schema actually used by clients, including nested fields.
+2. Target schema, page numbering convention, and empty page handling.
+3. Scope of endpoints affected by serialization configuration.
+4. How to coordinate client updates, API versioning, or media types when needed.
+5. Verification criteria for responses after dependency upgrades and migration.
 
-Nếu phải giữ schema cũ trong một giai đoạn, có thể dùng DTO hoặc serializer tường minh để duy trì đúng phần hợp đồng cũ mà ứng dụng chọn hỗ trợ. Việc chủ động tái hiện schema là một quyết định duy trì API; nó khác với tiếp tục dựa vào một lớp triển khai chưa có cam kết JSON tương ứng.
+If the old schema must be kept during a transition period, use an explicit DTO or serializer to maintain the exact portion of the legacy contract the application chooses to support. Intentionally reproducing a schema is an API maintenance decision; it differs from continuing to rely on an implementation class without an equivalent JSON commitment.
 
-Không xem việc cảnh báo biến mất là tiêu chí hoàn tất chuyển đổi. Tiêu chí cần là client nhận đúng schema và ý nghĩa dữ liệu đã được thống nhất.
+Do not treat the disappearance of warnings as the completion criterion for migration. The criterion should be that clients receive the agreed-upon schema and data semantics.
 
-## 15. Tình huống kiểm chứng biểu diễn
+## 15. Representation Verification Scenarios
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Trang đầu có dữ liệu | Nội dung, số trang, size và tổng số đúng hợp đồng |
-| Trang cuối chưa đủ size | Phân biệt kích thước trang với số phần tử thực tế |
-| Truy vấn không có kết quả | Danh sách rỗng và metadata được biểu diễn nhất quán |
-| Trang yêu cầu vượt phạm vi | Không suy ra toàn bộ tập dữ liệu có tổng số bằng 0 |
-| Server giới hạn size | Metadata thể hiện giá trị có hiệu lực |
-| Request dùng số trang từ 1 | Response vẫn đúng quy ước đã công bố |
-| Nội dung dùng DTO/projection | Không lẫn schema phần tử với schema metadata |
-| Bật `VIA_DTO` | Các endpoint trong phạm vi nhận đúng biểu diễn mới |
-| Dùng HAL | Media type, quan hệ tài nguyên và liên kết phù hợp |
-| Nâng cấp Spring Data/Jackson | Hợp đồng HTTP được giữ theo lựa chọn của ứng dụng |
+| First page with data | Content, page number, size, and total match the contract |
+| Partial last page | Distinguish page size from actual number of elements |
+| Query with no results | Empty list and metadata are represented consistently |
+| Out-of-range requested page | Do not infer the entire dataset has a total of 0 |
+| Server caps size | Metadata reflects the effective value |
+| Request uses 1-based page numbers | Response still follows the published convention |
+| Content uses DTO/projection | Do not confuse element schema with metadata schema |
+| `VIA_DTO` enabled | Endpoints in scope receive the expected new representation |
+| Using HAL | Media type, resource relations, and links are appropriate |
+| Spring Data/Jackson upgrade | HTTP contract is preserved per the application's choices |
 
-Kiểm chứng nên bám schema và ý nghĩa trường mà API công bố. So sánh nguyên một chuỗi JSON có thể tạo nhiễu do thứ tự thuộc tính, trong khi bỏ qua toàn bộ metadata lại không phát hiện được thay đổi làm client hỏng.
+Verification should follow the schema and field semantics published by the API. Comparing raw JSON strings can introduce noise from property order, whereas ignoring metadata altogether fails to catch changes that break clients.
 
-Nếu client chỉ chấp nhận một tập trường cố định, cần công bố chính sách về trường bổ sung. Không tự cho rằng mọi client đều bỏ qua trường lạ hoặc mọi thay đổi thêm trường đều an toàn trong thực tế.
+If clients only accept a fixed set of fields, publish a policy regarding additional fields. Do not assume all clients ignore unknown fields or that every field addition is safe in practice.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Tình huống 1: Controller đã khai báo Page nên cho rằng JSON được trừu tượng hóa
+### Scenario 1: Controller declares Page and assumes JSON is abstracted
 
-Runtime vẫn trả `PageImpl` và Jackson đang dùng cách xuất trực tiếp.
+At runtime it still returns `PageImpl` and Jackson uses direct serialization.
 
-**Phân tích:** abstraction ở kiểu khai báo Java không tự tạo DTO cho HTTP. Cần chọn biểu diễn web có chủ đích hoặc cấu hình cơ chế chuyển đổi phù hợp.
+**Analysis:** abstraction in the Java declared type does not automatically create an HTTP DTO. You need to choose an intentional web representation or configure an appropriate conversion mechanism.
 
-### Tình huống 2: Đã map entity sang ArticleSummary nhưng vẫn có cảnh báo
+### Scenario 2: Entities mapped to ArticleSummary, yet warnings persist
 
-Service trả `Page<ArticleSummary>` sau `Page.map(...)`.
+The service returns `Page<ArticleSummary>` after `Page.map(...)`.
 
-**Phân tích:** schema của từng phần tử đã được kiểm soát tốt hơn, nhưng lớp bao trang vẫn có thể là `PageImpl` tuần tự hóa trực tiếp. Cần giải quyết riêng biểu diễn metadata.
+**Analysis:** the schema of each element is better controlled, but the page wrapper may still be a directly serialized `PageImpl`. Metadata representation still needs to be addressed separately.
 
-### Tình huống 3: Bật VIA_DTO và frontend không còn tìm thấy response.number
+### Scenario 3: VIA_DTO enabled and frontend can no longer find response.number
 
-Frontend cũ đọc metadata ở cấp gốc, trong khi biểu diễn mới đặt metadata dưới `page`.
+The old frontend reads metadata at the root level, while the new representation places metadata under `page`.
 
-**Phân tích:** một cấu hình server có thể thay đổi hợp đồng HTTP trên nhiều endpoint. Cần phối hợp chuyển schema hoặc version hợp đồng với client.
+**Analysis:** a server configuration can alter the HTTP contract across multiple endpoints. Coordinate schema migration or contract versioning with clients.
 
-### Tình huống 4: Import PagedModel của Spring HATEOAS nhưng mong JSON đơn giản
+### Scenario 4: Imported Spring HATEOAS PagedModel while expecting simple JSON
 
-Nhóm phát triển nhầm hai lớp cùng tên.
+The development team confused two classes with the same name.
 
-**Phân tích:** kiểm tra package và mục tiêu biểu diễn. `org.springframework.data.web.PagedModel` và `org.springframework.hateoas.PagedModel` phục vụ các mô hình khác nhau; cấu hình media type cũng cần phù hợp.
+**Analysis:** check the package and representation goal. `org.springframework.data.web.PagedModel` and `org.springframework.hateoas.PagedModel` serve different models; media type configuration must also match.
 
-### Tình huống 5: Trang có content rỗng nên DTO đặt totalElements bằng 0
+### Scenario 5: Page has empty content so DTO sets totalElements to 0
 
-Request đang yêu cầu một trang vượt phạm vi của tập kết quả có dữ liệu.
+The request asked for a page beyond the range of a non-empty result set.
 
-**Phân tích:** nội dung rỗng của trang hiện tại không chứng minh tổng tập kết quả bằng 0. Metadata cần được lấy và diễn giải theo kết quả truy vấn, không suy ra chỉ từ độ dài `content`.
+**Analysis:** empty content on the current page does not prove the overall result set total is 0. Metadata must be obtained and interpreted from query results, not inferred solely from `content` length.
 
-### Tình huống 6: Tắt logger để chuẩn bị nâng cấp
+### Scenario 6: Silenced logger to prepare for an upgrade
 
-Cảnh báo không còn xuất hiện nhưng client vẫn phụ thuộc cấu trúc `pageable` và `sort` trực tiếp.
+Warnings no longer appear, yet clients still depend directly on the `pageable` and `sort` structures.
 
-**Phân tích:** thay đổi logging không bảo vệ schema. Cần chủ động chọn và duy trì biểu diễn HTTP, rồi kiểm chứng các đường truy cập dữ liệu mà client thực sự sử dụng.
+**Analysis:** changing logging does not protect the schema. You must proactively choose and maintain an HTTP representation, then verify the data access paths clients actually use.
 
-`Page` và `PageImpl` hữu ích cho việc làm việc với kết quả phân trang trong Java. Để API web có hợp đồng kiểm soát được, hãy đặt một biểu diễn rõ ràng ở ranh giới serialization, công bố ý nghĩa metadata và duy trì sự tương thích của biểu diễn đó cùng với client.
+`Page` and `PageImpl` are useful for working with paginated results in Java. For a web API with a controllable contract, place an explicit representation at the serialization boundary, publish metadata semantics, and maintain that representation's compatibility alongside your clients.

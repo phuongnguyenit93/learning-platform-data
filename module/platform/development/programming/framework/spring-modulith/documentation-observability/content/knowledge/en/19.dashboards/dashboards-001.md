@@ -1,76 +1,76 @@
-# Dashboard tổng quan tương tác module
+# Module Interaction Overview Dashboard
 
-## 1. Từ dữ liệu quan sát đến bức tranh vận hành của module
+## 1. From Observability Data to an Operational Picture of Modules
 
-Trong ứng dụng Spring Boot dùng Spring Modulith, các application module có thể phối hợp bằng lời gọi API hoặc domain event. Ví dụ, module ordering quản lý đơn hàng, payment xử lý thanh toán, inventory giữ thông tin tồn kho và notification gửi thông báo. Khi hệ thống chạy, một yêu cầu đặt hàng có thể đi qua nhiều module và phát domain event để các listener tiếp tục xử lý.
+In a Spring Boot application using Spring Modulith, application modules can collaborate through API calls or domain events. For example, the `ordering` module manages orders, `payment` handles payments, `inventory` holds stock information, and `notification` sends notifications. When the system runs, an order placement request can traverse multiple modules and publish domain events for listeners to continue processing.
 
-Mỗi công cụ quan sát chỉ cho thấy một phần của bức tranh:
+Each observability tool only shows part of the picture:
 
-- **Module graph** cho biết các module được nhận diện và quan hệ phụ thuộc theo cấu trúc mã nguồn.
-- **Event metrics** cho biết domain event được công bố bao nhiêu lần, theo module và loại event.
-- **Module-entry spans** cho thấy những lần thực thi đi qua API module được instrument và thời gian của chúng.
-- **Application metrics** cho biết lưu lượng request, tỷ lệ lỗi và latency của ứng dụng.
-- **Logs** bổ sung thông tin chi tiết theo trace ID, span ID và correlation ID.
+- **Module graph** shows the recognized modules and their dependency relationships according to the source code structure.
+- **Event metrics** show how many times domain events are published, broken down by module and event type.
+- **Module-entry spans** show executions that pass through instrumented module APIs and their durations.
+- **Application metrics** show request traffic, error rate, and application latency.
+- **Logs** provide detailed information correlated by trace ID, span ID, and correlation ID.
 
-Dashboard tổng quan cần ghép các tín hiệu này để trả lời câu hỏi vận hành: module nào đang được gọi nhiều, module nào chậm hoặc lỗi, event nào tăng bất thường, luồng nào bị đứt và cần mở trace nào để điều tra.
+An overview dashboard needs to combine these signals to answer operational questions: which module is being called frequently, which module is slow or failing, which event is spiking abnormally, which flow is broken, and which trace should be opened for investigation.
 
-Bài học thuộc chương **Dashboard** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác trong ứng dụng Spring Boot, bao gồm module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Dashboard** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module guides you through using Spring Modulith to generate application module boundary documentation and observe interactions in a Spring Boot application, including the module graph, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế dashboard tổng quan có cả góc nhìn cấu trúc và runtime.
-2. Phân biệt module dependency graph với các tương tác thực sự đã xảy ra.
-3. Chọn panel phù hợp cho request rate, error rate, latency và event publication.
-4. Kết nối metrics với module-entry spans và logs để điều tra theo trace.
-5. Thiết kế biến lọc theo environment, service, module và event type.
-6. Nhận biết dữ liệu nào Spring Modulith cung cấp sẵn và dữ liệu nào ứng dụng phải instrument thêm.
-7. Viết truy vấn PromQL có aggregation đúng và tránh cardinality cao.
-8. Đặt alert theo triệu chứng vận hành và liên kết alert tới dashboard/trace.
+1. Design an overview dashboard that includes both structural and runtime perspectives.
+2. Distinguish the module dependency graph from interactions that actually occurred.
+3. Choose appropriate panels for request rate, error rate, latency, and event publication.
+4. Connect metrics with module-entry spans and logs to investigate by trace.
+5. Design filter variables by environment, service, module, and event type.
+6. Identify which data Spring Modulith provides out of the box and which data the application must instrument additionally.
+7. Write PromQL queries with proper aggregation while avoiding high cardinality.
+8. Configure alerts based on operational symptoms and link alerts to dashboards/traces.
 
-## 2. Dashboard không phải là module graph
+## 2. A Dashboard Is Not a Module Graph
 
-Trước khi thiết kế panel, cần phân biệt ba loại thông tin:
+Before designing panels, distinguish three types of information:
 
-| Nguồn | Câu hỏi trả lời | Bản chất |
+| Source | Question Answered | Nature |
 | --- | --- | --- |
-| Module graph và tài liệu Spring Modulith | Module nào phụ thuộc module nào? | Cấu trúc tĩnh được nhận diện từ ứng dụng. |
-| Module-entry spans/traces | Request cụ thể đã đi qua module nào? | Lịch sử thực thi của một trace được instrument và thu thập. |
-| Event metrics | Module nào đã công bố loại event nào, với tốc độ bao nhiêu? | Số lượng publication được instrument. |
+| Module graph and Spring Modulith documentation | Which module depends on which module? | Static structure recognized from the application. |
+| Module-entry spans/traces | Which modules did a specific request pass through? | Execution history of an instrumented and collected trace. |
+| Event metrics | Which module published which event type, and at what rate? | Count of instrumented publications. |
 
-Ví dụ, module graph có cạnh `ordering → payment` không có nghĩa mọi request đặt hàng đều gọi payment. Một nhánh xử lý có thể bỏ qua thanh toán, hoặc trace bị sampling loại. Ngược lại, trace có span của `payment` cho biết một lần thực thi đã đi qua điểm vào được instrument của module đó.
+For example, having an `ordering → payment` edge in the module graph does not mean every order request calls `payment`. A processing branch might skip payment, or a trace might be dropped by sampling. Conversely, a trace containing a `payment` span indicates that an execution passed through an instrumented entry point of that module.
 
-**Dashboard nên hiển thị cả hai góc nhìn:** graph để hiểu kiến trúc dự kiến và telemetry để hiểu hành vi thực tế. Không dùng một biểu đồ runtime thay cho kiểm thử kiến trúc.
+**A dashboard should display both perspectives:** the graph to understand the intended architecture and telemetry to understand actual behavior. Do not use a runtime chart as a replacement for architectural verification tests.
 
-### 2.1. Module graph từ Spring Modulith
+### 2.1. Module Graph from Spring Modulith
 
-Spring Modulith Actuator cung cấp endpoint `/actuator/modulith` khi observability/Actuator integration phù hợp được thêm vào. Endpoint này cung cấp thông tin application module để người vận hành hoặc công cụ tích hợp xem cấu trúc được nhận diện.
+Spring Modulith Actuator provides the `/actuator/modulith` endpoint when the appropriate observability/Actuator integration is added. This endpoint exposes application module information so operators or integration tools can inspect the recognized structure.
 
-Có thể truy cập trong môi trường local:
+It can be accessed in a local environment:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/modulith
 ~~~
 
-Để tài liệu hóa graph, Spring Modulith còn có cơ chế documenter sinh sơ đồ module và thông tin liên quan. Dashboard có thể đặt link tới tài liệu đã sinh hoặc hiển thị snapshot/ảnh graph theo quy trình release. Không nên giả định endpoint graph cung cấp trực tiếp mọi số liệu runtime hay một ma trận call count.
+To document the graph, Spring Modulith also has a documenter mechanism that generates module diagrams and related information. A dashboard can include a link to the generated documentation or display a graph snapshot/image aligned with the release process. Do not assume the graph endpoint directly provides all runtime metrics or a call count matrix.
 
-### 2.2. Runtime module-entry spans
+### 2.2. Runtime Module-Entry Spans
 
-Khi bật observability của Spring Modulith, framework có thể tạo observation/span ở điểm vào Spring component thuộc API module được instrument. Những span này giúp nhìn thấy:
+When Spring Modulith observability is enabled, the framework can create an observation/span at the entry point of an instrumented Spring component belonging to a module API. These spans let you see:
 
-- Module nào được gọi.
-- Phương thức nào được thực thi tại điểm vào.
-- Kiểu invocation, chẳng hạn bean hoặc event listener.
-- Thời gian của vùng thực thi và lỗi nếu được ghi nhận.
+- Which module was called.
+- Which method was executed at the entry point.
+- The invocation type, such as bean or event listener.
+- The duration of the execution scope and errors if recorded.
 
-Tên và tag cụ thể cần đối chiếu phiên bản Spring Modulith đang dùng. Các thuộc tính phổ biến được công bố gồm `module.identifier`, `module.name`, `module.method` và `module.invocation-type`. Dashboard tracing có thể dùng chúng để lọc và nhóm span.
+Specific names and tags should be checked against the Spring Modulith version in use. Commonly published attributes include `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`. Tracing dashboards can use them to filter and group spans.
 
-Không phải mọi method Java đều tự động trở thành module-entry span. Helper private, self-invocation hoặc code không đi qua Spring-managed boundary có thể không được instrument.
+Not every Java method automatically becomes a module-entry span. Private helpers, self-invocation, or code that does not cross a Spring-managed boundary may not be instrumented.
 
-## 3. Kiến trúc dữ liệu cho dashboard
+## 3. Data Architecture for the Dashboard
 
-Một dashboard tổng quan thường cần nhiều nguồn dữ liệu phối hợp:
+An overview dashboard typically requires multiple coordinating data sources:
 
 ~~~mermaid
 flowchart TB
@@ -98,19 +98,19 @@ flowchart TB
     LOKI --> G
 ~~~
 
-| Thành phần | Dữ liệu cung cấp | Cách dùng trên dashboard |
+| Component | Data Provided | Usage on the Dashboard |
 | --- | --- | --- |
-| Spring Modulith Actuator | Cấu trúc module được nhận diện. | Link hoặc panel kiến trúc tĩnh, kiểm tra module hiện có. |
-| Micrometer + Prometheus | Counter, timer, gauge và histogram. | Panel lưu lượng, event rate, error rate, latency. |
-| Micrometer Tracing + backend | Trace và spans. | Bảng module invocation, waterfall, truy vết lỗi/chậm. |
-| Logging backend | Log records có timestamp, trace/span ID. | Mở log liên quan từ trace hoặc từ alert. |
-| Grafana | Lớp trình bày và liên kết datasource. | Dashboard, variables, annotations và alert rules. |
+| Spring Modulith Actuator | Recognized module structure. | Link or static architecture panel, verifying existing modules. |
+| Micrometer + Prometheus | Counters, timers, gauges, and histograms. | Panels for traffic, event rate, error rate, and latency. |
+| Micrometer Tracing + backend | Traces and spans. | Module invocation table, waterfall, tracing errors/slowness. |
+| Logging backend | Log records with timestamp and trace/span ID. | Open related logs from a trace or an alert. |
+| Grafana | Presentation layer and datasource linking. | Dashboards, variables, annotations, and alert rules. |
 
-**Không bắt buộc dùng đúng bộ sản phẩm trong sơ đồ.** Có thể thay Prometheus, Tempo hoặc Loki bằng hệ thống tương thích. Điều quan trọng là telemetry phải có schema nhất quán và các datasource có thể liên kết theo service, environment và trace ID.
+**It is not mandatory to use the exact product stack in the diagram.** You can replace Prometheus, Tempo, or Loki with compatible systems. What matters is that telemetry has a consistent schema and datasources can be linked by service, environment, and trace ID.
 
-### 3.1. Một ví dụ dependency cho ứng dụng
+### 3.1. Example Application Dependencies
 
-Với dự án Spring Boot/Spring Modulith có BOM tương thích, cấu hình minh họa:
+For a Spring Boot/Spring Modulith project with a compatible BOM, an illustrative configuration is:
 
 ~~~kotlin
 dependencies {
@@ -118,17 +118,17 @@ dependencies {
     runtimeOnly("org.springframework.modulith:spring-modulith-starter-insight")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
-    // Nếu cần trace export qua OpenTelemetry/OTLP:
+    // If trace export via OpenTelemetry/OTLP is needed:
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
     runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp")
 }
 ~~~
 
-Insight Starter cung cấp tích hợp Actuator và observability của Spring Modulith. Prometheus registry phục vụ export metrics; tracing bridge và exporter phục vụ đường xuất trace. Các phiên bản Spring Boot mới có thể cung cấp starter hoặc cách auto-configuration khác, vì vậy cần dùng dependency management đúng dòng phiên bản.
+The Insight Starter provides Spring Modulith's Actuator and observability integration. The Prometheus registry handles metrics export; the tracing bridge and exporter handle the trace export pipeline. Newer Spring Boot versions may provide different starters or auto-configuration approaches, so use dependency management matching your version line.
 
-### 3.2. Expose Actuator endpoints
+### 3.2. Exposing Actuator Endpoints
 
-Ví dụ trong môi trường development:
+Example in a development environment:
 
 ~~~yaml
 management:
@@ -138,11 +138,11 @@ management:
         include: "health,info,metrics,prometheus,modulith"
 ~~~
 
-Endpoint có thể không tồn tại nếu thiếu dependency tương ứng hoặc chưa bật integration. Cổng management và base path cũng có thể khác. Production cần bảo vệ endpoint quản trị bằng authentication/authorization và network policy; không expose công khai chỉ để dashboard truy cập thuận tiện.
+An endpoint may not exist if the corresponding dependency is missing or the integration is not enabled. The management port and base path may also differ. Production must protect management endpoints with authentication/authorization and network policies; do not expose them publicly just for dashboard convenience.
 
-## 4. Thiết kế bố cục dashboard tổng quan
+## 4. Designing the Overview Dashboard Layout
 
-Không nên nhồi mọi dữ liệu vào một màn hình. Một dashboard tổng quan có thể chia thành các hàng theo thứ tự từ tổng quan đến chẩn đoán:
+Do not cram all data onto a single screen. An overview dashboard can be organized into rows ordered from high-level summary to diagnostics:
 
 ~~~mermaid
 flowchart TB
@@ -155,29 +155,29 @@ flowchart TB
     A --> B --> C --> D --> E --> F
 ~~~
 
-| Hàng | Panel đề xuất | Câu hỏi chính |
+| Row | Suggested Panels | Key Question |
 | --- | --- | --- |
-| 1. Tổng quan | Request rate, error rate, p95 latency, service status. | Ứng dụng có đang khỏe không? |
-| 2. Topology | Module graph và module list. | Những ranh giới nào tồn tại trong ứng dụng? |
-| 3. Runtime | Module invocation rate, duration, lỗi; module-to-module flow nếu có dữ liệu. | Request thực tế đang đi qua module nào? |
-| 4. Event flow | Published event rate theo module/type. | Event nào đang được phát nhiều hoặc biến động? |
-| 5. Điều tra | Latency theo module, event processing age, failures. | Chậm hoặc lỗi bắt đầu ở đâu? |
-| 6. Drill-down | Trace list, span waterfall, logs theo trace ID. | Một lần xử lý cụ thể đã xảy ra thế nào? |
+| 1. Overview | Request rate, error rate, p95 latency, service status. | Is the application healthy? |
+| 2. Topology | Module graph and module list. | What boundaries exist in the application? |
+| 3. Runtime | Module invocation rate, duration, errors; module-to-module flow if data is available. | Which modules are actual requests passing through? |
+| 4. Event flow | Published event rate by module/type. | Which events are being published heavily or fluctuating? |
+| 5. Investigation | Latency by module, event processing age, failures. | Where do slowness or errors start? |
+| 6. Drill-down | Trace list, span waterfall, logs by trace ID. | How did a specific execution happen? |
 
-Dashboard cần hiển thị khoảng thời gian đang chọn và timezone hiển thị rõ. Thông thường lưu timestamp telemetry theo UTC; Grafana có thể hiển thị theo UTC hoặc timezone người xem. Không trộn các chuỗi timestamp local thiếu offset.
+The dashboard should clearly display the selected time range and timezone. Telemetry timestamps are normally stored in UTC; Grafana can display them in UTC or the viewer's timezone. Do not mix local timestamp strings that lack an offset.
 
-## 5. Row 1 — Sức khỏe tổng thể của service
+## 5. Row 1 — Overall Service Health
 
-Đây là hàng đầu tiên người trực nhìn thấy. Nên dùng bốn panel chính:
+This is the first row the on-call engineer sees. Four core panels should be used:
 
 1. Request rate (requests/second).
-2. Error rate (tỷ lệ request lỗi).
+2. Error rate (percentage of failed requests).
 3. Latency p95/p99.
-4. Service/instance availability hoặc trạng thái health.
+4. Service/instance availability or health status.
 
-### 5.1. Request rate
+### 5.1. Request Rate
 
-Spring Boot/Micrometer thường cung cấp timer cho HTTP server requests. Với Prometheus exporter, tên thường được chuẩn hóa thành dạng `http_server_requests_seconds_count`; cần xác nhận tên thực tại `/actuator/prometheus`.
+Spring Boot/Micrometer typically provides a timer for HTTP server requests. With the Prometheus exporter, the name is usually normalized to `http_server_requests_seconds_count`; confirm the actual name at `/actuator/prometheus`.
 
 ~~~promql
 sum(
@@ -187,11 +187,11 @@ sum(
 )
 ~~~
 
-Query này là ví dụ; label `application` chỉ tồn tại nếu hệ thống đã gắn label đó. Nếu dùng `service`, `service_name` hoặc resource attribute khác, hãy sửa selector theo dữ liệu thực.
+This query is an example; the `application` label only exists if the system attaches that label. If using `service`, `service_name`, or another resource attribute, adjust the selector to match actual data.
 
-### 5.2. Error rate
+### 5.2. Error Rate
 
-Ví dụ đếm các HTTP 5xx:
+Example counting HTTP 5xx responses:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -199,13 +199,13 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ~~~
 
-Nếu mẫu số bằng 0 hoặc không có series, dashboard cần xử lý trạng thái no data/zero traffic rõ ràng. Không tự diễn giải absent series thành tỷ lệ lỗi 0% nếu chưa xác minh semantics của metric.
+If the denominator is 0 or no series exist, the dashboard must handle the no-data/zero-traffic state clearly. Do not automatically interpret an absent series as a 0% error rate without verifying metric semantics.
 
-HTTP 4xx có thể là lỗi client được dự kiến. Nên tách 4xx và 5xx nếu SLO chỉ quan tâm lỗi server. Với nghiệp vụ thanh toán hoặc event listener, cần metric outcome riêng; HTTP status không bao quát mọi lỗi nghiệp vụ.
+HTTP 4xx responses may be expected client errors. Separate 4xx and 5xx if the SLO only cares about server errors. For payment workflows or event listeners, separate outcome metrics are needed; HTTP status does not cover all business failures.
 
 ### 5.3. Latency p95
 
-Nếu HTTP server request histogram đã được bật và metric bucket tồn tại:
+If the HTTP server request histogram is enabled and bucket metrics exist:
 
 ~~~promql
 histogram_quantile(
@@ -216,17 +216,17 @@ histogram_quantile(
 )
 ~~~
 
-Đây là p95 tổng hợp từ classic histogram. Nếu không có bucket, query không thể tạo p95 từ count/sum đơn thuần. Cần cấu hình histogram phù hợp trong Micrometer/registry và kiểm tra tên metric thực tế.
+This is an aggregated p95 from a classic histogram. Without buckets, a query cannot compute p95 from count/sum alone. Configure histograms appropriately in Micrometer/the registry and verify the actual metric name.
 
-### 5.4. Service health
+### 5.4. Service Health
 
-Panel health có thể lấy từ Actuator health endpoint hoặc metric health phù hợp với nền tảng. Không nên polling endpoint quản trị quá dày. Nếu dùng health status trong dashboard, xác định rõ trạng thái nào là UP, DEGRADED hoặc DOWN và cách alert khi datasource không truy cập được.
+The health panel can source from the Actuator health endpoint or a platform-appropriate health metric. Avoid polling management endpoints too aggressively. If using health status on the dashboard, clearly define which states are UP, DEGRADED, or DOWN, and how to alert when the datasource is unreachable.
 
-## 6. Row 2 — Topology và module graph
+## 6. Row 2 — Topology and Module Graph
 
-Module graph trả lời “module nào phụ thuộc module nào?” và giúp người vận hành định hướng khi đọc trace.
+The module graph answers "which module depends on which module?" and helps operators orient themselves when reading traces.
 
-Ví dụ kiến trúc:
+Example architecture:
 
 ~~~mermaid
 flowchart LR
@@ -242,74 +242,74 @@ flowchart LR
     I --> R
 ~~~
 
-Đây là graph minh họa, không phải kết quả được đọc từ dự án. Trong ứng dụng thật, dùng dữ liệu Spring Modulith đã nhận diện và tài liệu graph do Documenter sinh.
+This is an illustrative graph, not output read from a real project. In a real application, use the data recognized by Spring Modulith and the graph documentation generated by Documenter.
 
-### 6.1. Cách đưa graph vào dashboard
+### 6.1. Ways to Bring the Graph into the Dashboard
 
-Có một số cách:
+There are several approaches:
 
-- Đặt link từ Grafana tới trang tài liệu module graph được publish nội bộ.
-- Đính kèm hình graph theo từng release và hiển thị release/version tương ứng.
-- Tạo panel hiển thị danh sách module, identifier và trạng thái telemetry gần đây.
-- Nếu có integration phù hợp, dựng panel topology từ dữ liệu module đã được cung cấp.
+- Place a link from Grafana to an internally published module graph documentation page.
+- Attach a graph image per release and display the corresponding release/version.
+- Create a panel listing modules, their identifiers, and recent telemetry status.
+- If a suitable integration exists, build a topology panel from the provided module data.
 
-Không nên lấy ảnh graph cũ rồi coi nó là topology runtime hiện hành. Hãy hiển thị commit/version hoặc thời điểm sinh tài liệu để người đọc biết graph thuộc phiên bản nào.
+Do not take an old graph image and treat it as the current runtime topology. Display the commit/version or documentation generation timestamp so readers know which version the graph belongs to.
 
-### 6.2. Module graph không phải interaction map
+### 6.2. A Module Graph Is Not an Interaction Map
 
-Một cạnh `ordering → payment` trong graph thể hiện phụ thuộc cấu trúc, không cho biết:
+An `ordering → payment` edge in the graph represents a structural dependency; it does not tell you:
 
-- Có bao nhiêu lần gọi trong 5 phút.
-- Lần gọi có thành công không.
-- Latency trung bình hoặc p95 là bao nhiêu.
-- Có request nào bỏ qua module payment hay không.
+- How many calls occurred in the last 5 minutes.
+- Whether the calls succeeded.
+- What the average or p95 latency is.
+- Whether any requests bypassed the payment module.
 
-Những thông tin này cần metrics hoặc traces. Dashboard nên đặt graph cạnh panel runtime để người xem so sánh **thiết kế và thực thi**.
+That information requires metrics or traces. The dashboard should place the graph alongside runtime panels so viewers can compare **design and execution**.
 
-## 7. Row 3 — Runtime module interactions
+## 7. Row 3 — Runtime Module Interactions
 
-Đây là hàng quan trọng nhất đối với mục tiêu quan sát tương tác giữa các module.
+This is the most important row for the goal of observing interactions between modules.
 
-### 7.1. Bảng module invocation
+### 7.1. Module Invocation Table
 
-Một bảng runtime hữu ích có thể gồm:
+A useful runtime table may include:
 
-| Cột | Nguồn dữ liệu |
+| Column | Data Source |
 | --- | --- |
 | Module identifier | Span attribute `module.identifier`. |
 | Module name | Span attribute `module.name`. |
-| Method | Span attribute `module.method` nếu backend nhận được. |
+| Method | Span attribute `module.method` if received by the backend. |
 | Invocation type | Span attribute `module.invocation-type`. |
-| Calls | Số span phù hợp trong khoảng thời gian. |
-| Error count | Span có status ERROR hoặc metric lỗi riêng. |
-| Duration | Thời gian span hoặc timer đã instrument. |
-| Trace link | Link mở trace chi tiết trong backend. |
+| Calls | Number of matching spans in the time range. |
+| Error count | Spans with status ERROR or a dedicated error metric. |
+| Duration | Span duration or instrumented timer. |
+| Trace link | Link to open the detailed trace in the backend. |
 
-Các cột này có thể được dựng từ tracing backend có khả năng tìm kiếm/group span. Không giả định tất cả thuộc tính đều có trên mọi span hoặc mọi backend đều hỗ trợ truy vấn bảng giống nhau.
+These columns can be built from a tracing backend capable of searching/grouping spans. Do not assume every attribute is present on every span or that every backend supports identical table queries.
 
-### 7.2. Module-to-module interaction matrix
+### 7.2. Module-to-Module Interaction Matrix
 
-Một ma trận tương tác có thể có dạng:
+An interaction matrix might look like:
 
 | Caller module | Target module | Calls | Error rate | p95 |
 | --- | --- | ---: | ---: | ---: |
-| ordering | payment | 1.240 | 1,2% | 180 ms |
-| ordering | inventory | 1.240 | 0,1% | 42 ms |
-| ordering | notification | 1.180 | 0,0% | 25 ms |
+| ordering | payment | 1,240 | 1.2% | 180 ms |
+| ordering | inventory | 1,240 | 0.1% | 42 ms |
+| ordering | notification | 1,180 | 0.0% | 25 ms |
 
-Các số chỉ là ví dụ. Để dựng ma trận này, hệ thống phải có đủ dữ liệu để nhận diện **module gọi** và **module đích** trên quan hệ parent-child giữa spans. Spring Modulith module-entry span có thể cho biết module đích, nhưng không nên giả định framework tự gắn sẵn tag `caller.module` cho mọi trường hợp.
+These numbers are examples only. To build this matrix, the system must have sufficient data to identify the **caller module** and **target module** across parent-child relationships between spans. A Spring Modulith module-entry span can identify the target module, but you should not assume the framework automatically attaches a `caller.module` tag in all cases.
 
-Có thể suy ra caller/target từ trace span tree khi:
+Caller/target can be inferred from the trace span tree when:
 
-1. Span cha và span con đều được instrument.
-2. Có thuộc tính module trên cả hai span hoặc có mapping đáng tin cậy từ span operation.
-3. Backend hỗ trợ truy vấn quan hệ parent/child hoặc pipeline tạo derived telemetry.
+1. Both parent and child spans are instrumented.
+2. Module attributes exist on both spans or there is a reliable mapping from the span operation.
+3. The backend supports querying parent/child relationships or a pipeline generates derived telemetry.
 
-Nếu không có đủ metadata, hãy bắt đầu bằng bảng số lần vào từng module; chỉ xây ma trận caller/target sau khi instrument nguồn dữ liệu cần thiết. Tránh suy ra cạnh từ tên method hoặc package bằng heuristic không được kiểm chứng.
+If metadata is insufficient, start with a table of entry counts per module; only build a caller/target matrix after instrumenting the required data sources. Avoid inferring edges from method or package names using unverified heuristics.
 
-### 7.3. Panel invocation rate theo module
+### 7.3. Invocation Rate by Module Panel
 
-Nếu ứng dụng có timer/counter riêng cho module invocation, có thể nhóm theo module. Ví dụ metric tùy biến giả định:
+If the application has a dedicated timer/counter for module invocations, you can group by module. Hypothetical custom metric example:
 
 ~~~promql
 sum by (module_identifier) (
@@ -317,24 +317,24 @@ sum by (module_identifier) (
 )
 ~~~
 
-`module_invocations_total` là tên **metric do ứng dụng/telemetry pipeline tự cung cấp trong ví dụ**, không khẳng định đây là meter mặc định của Spring Modulith. Nếu chỉ có module-entry spans, dùng tracing backend để thống kê span count hoặc cân nhắc tạo metric low-cardinality phù hợp.
+`module_invocations_total` is a **metric name provided by the application/telemetry pipeline in this example**, not claimed to be a default Spring Modulith meter. If you only have module-entry spans, use the tracing backend to count spans or consider creating an appropriate low-cardinality metric.
 
-Không tạo metric label từ `traceId`, `spanId`, `orderId` hoặc ID duy nhất. Những giá trị đó phù hợp hơn cho trace/log drill-down.
+Do not create metric labels from `traceId`, `spanId`, `orderId`, or unique IDs. Those values are better suited for trace/log drill-down.
 
-### 7.4. Panel latency/error theo module
+### 7.4. Latency/Error by Module Panel
 
-Nếu custom instrumentation tạo timer có tag `module_identifier`, có thể dùng histogram query tương ứng. Nếu chỉ có spans, hãy truy vấn duration và status trực tiếp trên tracing backend. Đừng giả định module-entry observations tự động xuất ra một histogram Prometheus với tên cố định.
+If custom instrumentation creates a timer with a `module_identifier` tag, you can use the corresponding histogram query. If you only have spans, query duration and status directly in the tracing backend. Do not assume module-entry observations automatically export a Prometheus histogram with a fixed name.
 
-## 8. Row 4 — Domain event flow
+## 8. Row 4 — Domain Event Flow
 
-Spring Modulith cung cấp Micrometer event metrics để theo dõi domain event được công bố. Hai dạng meter quan trọng:
+Spring Modulith provides Micrometer event metrics to track published domain events. Two important meter forms:
 
-- `module.events.published`: counter tổng hợp, có các tag module và event type.
-- `module.events.published.$moduleIdentifier.$simpleEventTypeName`: counter riêng theo module và event type, có thể được làm giàu tag qua `ModulithEventMetricsCustomizer`.
+- `module.events.published`: an aggregated counter with module and event type tags.
+- `module.events.published.$moduleIdentifier.$simpleEventTypeName`: a per-module, per-event-type counter that can be enriched with tags via `ModulithEventMetricsCustomizer`.
 
-### 8.1. Event rate theo module và loại event
+### 8.1. Event Rate by Module and Event Type
 
-Ví dụ PromQL sau giả định Prometheus exporter chuẩn hóa tên meter và tag thành dạng underscore:
+The following PromQL example assumes the Prometheus exporter normalizes meter names and tags to underscores:
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -342,18 +342,18 @@ sum by (module_identifier, module_event_type) (
 )
 ~~~
 
-Tên metric/label có thể khác theo phiên bản, registry và naming convention. Hãy kiểm tra:
+Metric and label names may vary by version, registry, and naming convention. Check them:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Actuator `/metrics` cho biết meter và available tags; `/prometheus` cho biết tên và label thực tế được export. Viết query dựa trên dữ liệu đó thay vì sao chép nguyên tên minh họa.
+Actuator `/metrics` shows the meter and available tags; `/prometheus` shows the actual exported names and labels. Write queries based on that observed data rather than copying illustrative names verbatim.
 
-### 8.2. Top event types
+### 8.2. Top Event Types
 
-Sau khi xác minh tên metric và label, có thể dùng `topk` để tìm event type có tốc độ publication cao:
+After verifying metric and label names, you can use `topk` to find event types with high publication rates:
 
 ~~~promql
 topk(
@@ -364,22 +364,22 @@ topk(
 )
 ~~~
 
-Panel này hữu ích để phát hiện thay đổi lưu lượng. Một event tăng không nhất thiết là lỗi; cần đối chiếu với baseline, lịch sử triển khai và traffic nghiệp vụ.
+This panel is useful for spotting traffic changes. An increasing event rate is not necessarily an error; compare it against baselines, deployment history, and business traffic.
 
-### 8.3. Event metrics không chứng minh listener thành công
+### 8.3. Event Metrics Do Not Prove Listener Success
 
-`module.events.published` phản ánh publication được instrument. Nó không tự cho biết:
+`module.events.published` reflects instrumented publications. On its own, it does not tell you:
 
-- Listener đã bắt đầu xử lý chưa.
-- Listener hoàn tất hay ném exception.
-- Message đã retry bao nhiêu lần.
-- Notification đã gửi thành công hay chưa.
+- Whether the listener has started processing.
+- Whether the listener completed or threw an exception.
+- How many times the message was retried.
+- Whether the notification was sent successfully.
 
-Nếu dashboard cần tỷ lệ xử lý thành công, phải có outcome metric riêng tại listener hoặc nguồn trạng thái đáng tin cậy từ Event Publication Registry/monitoring. Không dùng `published - processed` như số event thất lạc nếu chưa định nghĩa semantics, retry và thời điểm đo.
+If the dashboard needs a processing success rate, you must have a separate outcome metric in the listener or a reliable status source from the Event Publication Registry/monitoring. Do not use `published - processed` as the number of lost events without defining semantics, retries, and measurement timing.
 
-### 8.4. Tag nghiệp vụ trên per-event counter
+### 8.4. Business Tags on the Per-Event Counter
 
-Nếu cần phân tích `OrderPlaced` theo channel, có thể dùng `ModulithEventMetricsCustomizer` để thêm tag có miền giá trị nhỏ như `channel=web|mobile|pos` vào counter riêng của event. Ví dụ:
+If you need to break down `OrderPlaced` by channel, you can use `ModulithEventMetricsCustomizer` to add a low-cardinality tag such as `channel=web|mobile|pos` to the event's dedicated counter. Example:
 
 ~~~java
 @Bean
@@ -394,62 +394,62 @@ ModulithEventMetricsCustomizer eventMetricsCustomizer() {
 }
 ~~~
 
-Đoạn code giả định `OrderPlaced` có enum `channel()`. Hãy xác nhận tag xuất hiện trên **per-event counter** trước khi dựng panel. Không giả định nó tự xuất hiện trên counter tổng hợp `module.events.published`.
+This snippet assumes `OrderPlaced` has a `channel()` enum. Verify that the tag appears on the **per-event counter** before building panels. Do not assume it automatically appears on the aggregated `module.events.published` counter.
 
-## 9. Row 5 — Latency và event processing delay
+## 9. Row 5 — Latency and Event Processing Delay
 
-Một dashboard module cần nhìn được cả thời gian thực thi và thời gian chờ giữa các bước.
+A module dashboard needs visibility into both execution time and waiting time between steps.
 
-### 9.1. Module-entry span duration
+### 9.1. Module-Entry Span Duration
 
-Nếu tracing backend nhận module-entry spans, có thể lọc theo `module.identifier` rồi xem:
+If the tracing backend receives module-entry spans, you can filter by `module.identifier` and inspect:
 
-- Số span trong khoảng thời gian.
-- Duration trung vị/p95/p99 theo module.
-- Tỷ lệ span có status ERROR.
-- Trace mẫu chậm nhất để mở waterfall.
+- Span count over the time range.
+- Median/p95/p99 duration per module.
+- Percentage of spans with status ERROR.
+- Slowest sample traces to open the waterfall.
 
-Các truy vấn cụ thể phụ thuộc backend (Tempo, Jaeger hoặc hệ thống khác). Không có PromQL chung để query span nếu trace chưa được chuyển thành metric.
+Specific queries depend on the backend (Tempo, Jaeger, or another system). There is no generic PromQL to query spans unless traces have been converted into metrics.
 
-### 9.2. Event age / processing delay
+### 9.2. Event Age / Processing Delay
 
-Để đo độ trễ event, cần xác định timestamp semantics:
+To measure event delay, define timestamp semantics:
 
-- `occurredAt`: thời điểm nghiệp vụ xảy ra.
-- `publishedAt`: thời điểm publication được ghi nhận nếu có.
-- `processingStartedAt`: thời điểm listener bắt đầu.
-- `processedAt`: thời điểm listener hoàn tất.
+- `occurredAt`: when the business event occurred.
+- `publishedAt`: when publication was recorded, if available.
+- `processingStartedAt`: when the listener started.
+- `processedAt`: when the listener completed.
 
-Ví dụ metric custom có thể ghi histogram `module_event_processing_delay_seconds` từ `publishedAt` tới `processingStartedAt`, hoặc `module_event_processing_duration_seconds` cho thời gian listener chạy. Đây là metric do ứng dụng định nghĩa, không phải tên meter mặc định của Spring Modulith.
+For example, a custom metric can record a histogram `module_event_processing_delay_seconds` from `publishedAt` to `processingStartedAt`, or `module_event_processing_duration_seconds` for how long the listener ran. These are application-defined metrics, not default Spring Modulith meter names.
 
-Nếu các node có clock skew, phép trừ timestamp giữa producer và consumer có thể sai. Đồng bộ đồng hồ, dùng UTC và phân biệt source timestamp/observed timestamp trước khi tin vào event age.
+If nodes have clock skew, subtracting timestamps between producer and consumer can be inaccurate. Synchronize clocks, use UTC, and distinguish source timestamps from observed timestamps before trusting event age.
 
 ### 9.3. Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication tới transactional listeners và trạng thái hoàn tất theo cơ chế được cấu hình. Dashboard có thể bổ sung số publication chưa hoàn tất hoặc publication cần phục hồi nếu ứng dụng expose một metric/health indicator phù hợp.
+The Spring Modulith Event Publication Registry tracks publications to transactional listeners and completion status according to the configured mechanism. The dashboard can add the count of incomplete publications or publications needing recovery if the application exposes an appropriate metric/health indicator.
 
-Không giả định mọi phiên bản tự xuất một metric Prometheus có tên cố định cho pending publication. Nếu cần panel này, xác định API/registry state phù hợp và instrument rõ ràng. Tracing cho biết lần xử lý diễn ra thế nào; Publication Registry hỗ trợ theo dõi độ tin cậy của event.
+Do not assume every version automatically exports a Prometheus metric with a fixed name for pending publications. If you need this panel, identify the appropriate API/registry state and instrument it explicitly. Tracing shows how a specific execution ran; the Publication Registry helps track event reliability.
 
-## 10. Variables và filters trong Grafana
+## 10. Variables and Filters in Grafana
 
-Variables giúp một dashboard phục vụ nhiều service, môi trường và module mà không cần tạo bản sao cho từng ứng dụng.
+Variables allow a single dashboard to serve multiple services, environments, and modules without duplicating the dashboard per application.
 
-### 10.1. Variables đề xuất
+### 10.1. Recommended Variables
 
-| Variable | Mục đích | Ví dụ |
+| Variable | Purpose | Examples |
 | --- | --- | --- |
-| `$environment` | Chọn môi trường. | `dev`, `staging`, `prod`. |
-| `$service` | Chọn service/ứng dụng. | `shop-service`. |
-| `$module` | Chọn application module. | `ordering`, `payment`, `notification`. |
-| `$eventType` | Lọc domain event. | `OrderPlaced`, `PaymentAuthorized`. |
-| `$region` | Chọn vùng triển khai nếu có. | `ap-southeast-1`. |
-| `$instance` | Drill-down tới replica/pod khi điều tra. | `shop-7d9...`. |
+| `$environment` | Select environment. | `dev`, `staging`, `prod`. |
+| `$service` | Select service/application. | `shop-service`. |
+| `$module` | Select application module. | `ordering`, `payment`, `notification`. |
+| `$eventType` | Filter domain events. | `OrderPlaced`, `PaymentAuthorized`. |
+| `$region` | Select deployment region if applicable. | `ap-southeast-1`. |
+| `$instance` | Drill down to a replica/pod during investigation. | `shop-7d9...`. |
 
-Chỉ tạo variable dựa trên label thực có trong datasource. Không đưa `traceId`, `orderId` hoặc `customerId` thành variable metric phổ biến vì cardinality và phạm vi truy vấn lớn.
+Only create variables based on labels actually present in the datasource. Do not turn `traceId`, `orderId`, or `customerId` into general metric variables because of high cardinality and broad query scope.
 
-### 10.2. Bộ lọc dùng nhất quán
+### 10.2. Consistent Filters
 
-Nếu metric có label `environment`, query nên lọc:
+If metrics have an `environment` label, queries should filter on it:
 
 ~~~promql
 sum by (module_identifier) (
@@ -459,68 +459,68 @@ sum by (module_identifier) (
 )
 ~~~
 
-Label `environment` trong ví dụ phải được gắn vào meter hoặc resource pipeline. Spring Modulith không tự suy ra môi trường triển khai chỉ từ tên module.
+The `environment` label in the example must be attached to the meter or resource pipeline. Spring Modulith does not infer the deployment environment solely from module names.
 
-### 10.3. Drill-down có chủ đích
+### 10.3. Intentional Drill-Down
 
-Một luồng điều tra nên đi theo thứ tự:
+An investigation flow should follow this order:
 
-1. Chọn environment và service.
-2. Nhận diện module có rate/error/latency bất thường.
-3. Lọc module identifier hoặc event type.
-4. Mở trace mẫu có span lỗi hoặc duration cao.
-5. Từ trace mở logs theo trace ID/span ID.
-6. Nếu liên quan event, đối chiếu message ID/correlation ID và publication status.
+1. Select environment and service.
+2. Identify the module with anomalous rate/error/latency.
+3. Filter by module identifier or event type.
+4. Open a sample trace that has an error span or high duration.
+5. From the trace, open logs by trace ID/span ID.
+6. If event-related, cross-reference message ID/correlation ID and publication status.
 
-Dashboard nên cung cấp link hoặc data link để đi từ panel metrics sang tracing backend. Tránh đưa trace ID vào metric labels chỉ để tạo link; hãy dùng exemplars hoặc cơ chế liên kết của Grafana/backend nếu có.
+The dashboard should provide links or data links to jump from metrics panels to the tracing backend. Avoid putting trace IDs into metric labels just to build links; use exemplars or Grafana/backend linking mechanisms where available.
 
-## 11. Liên kết metrics, traces và logs
+## 11. Linking Metrics, Traces, and Logs
 
-### 11.1. Metrics phát hiện vấn đề; traces giải thích một lần thực thi
+### 11.1. Metrics Detect Problems; Traces Explain a Single Execution
 
-Metrics tổng hợp tốt để nhận diện xu hướng:
+Aggregated metrics are good for spotting trends:
 
-- Event rate tăng gấp nhiều lần.
-- Error rate của payment vượt ngưỡng.
-- p95 HTTP latency tăng.
-- Một module có số invocation tăng bất thường.
+- Event rate jumps several-fold.
+- Payment error rate exceeds threshold.
+- p95 HTTP latency increases.
+- A module sees an abnormal spike in invocations.
 
-Trace giúp hiểu một request cụ thể đã đi qua module nào, span nào chậm và exception xảy ra ở đâu. Logs cung cấp nội dung chẩn đoán chi tiết với trace/span correlation.
+Traces help you understand which modules a specific request traversed, which span was slow, and where an exception occurred. Logs provide detailed diagnostic content with trace/span correlation.
 
-### 11.2. Trace ID không nên là metric label
+### 11.2. Trace ID Should Not Be a Metric Label
 
-Không gắn `traceId` hoặc `spanId` vào Prometheus labels. Mỗi request có thể tạo ID mới, dẫn tới hàng triệu time series. Giữ các ID này trong trace/log và dùng exemplar hoặc data link để điều hướng.
+Do not attach `traceId` or `spanId` to Prometheus labels. Every request can generate a new ID, leading to millions of time series. Keep these IDs in traces/logs and use exemplars or data links for navigation.
 
-### 11.3. Ví dụ log có correlation
+### 11.3. Example Correlated Log
 
 ~~~text
 2026-11-27T02:00:00.123Z ERROR traceId=4bf92f... spanId=00f067... module=payment event=PaymentAuthorized - gateway timeout
 ~~~
 
-Đây là log minh họa. Dashboard log panel có thể lọc theo `traceId` lấy từ trace backend, nhưng phải bảo đảm logger thực sự đưa trace/span fields vào MDC và log pipeline giữ chúng.
+This is an illustrative log line. A dashboard log panel can filter by `traceId` obtained from the trace backend, provided the logger actually puts trace/span fields into MDC and the log pipeline preserves them.
 
-### 11.4. Context propagation cho async listener
+### 11.4. Context Propagation for Async Listeners
 
-Nếu `@ApplicationModuleListener` chạy trên executor thread khác, trace context/MDC có thể không tự được giữ. Cần cấu hình context propagation trên executor thực tế (ví dụ `ContextPropagatingTaskDecorator`) và xác minh listener dùng executor đó. Với broker/process boundary, cần inject/extract trace context qua message headers.
+If `@ApplicationModuleListener` runs on a different executor thread, trace context/MDC may not be preserved automatically. You must configure context propagation on the actual executor (for example `ContextPropagatingTaskDecorator`) and verify that the listener uses that executor. Across broker/process boundaries, trace context must be injected/extracted via message headers.
 
-Nếu context bị mất, dashboard có thể thấy listener span như một trace mới. Điều này không nhất thiết có nghĩa event không được xử lý; cần kiểm tra propagation và correlation ID.
+If context is lost, the dashboard may show the listener span as a new trace. This does not necessarily mean the event was not processed; check propagation and correlation IDs.
 
-## 12. Alerting từ dashboard
+## 12. Alerting from the Dashboard
 
-Alert nên phản ánh điều kiện cần hành động, không chỉ cảnh báo mọi thay đổi.
+Alerts should reflect actionable conditions, not notify on every change.
 
-| Alert | Tín hiệu | Hành động gợi ý |
+| Alert | Signal | Suggested Action |
 | --- | --- | --- |
-| HTTP server error rate cao | Tỷ lệ 5xx vượt ngưỡng trong thời gian liên tục. | Mở dashboard service và trace lỗi mẫu. |
-| Module payment latency cao | p95/p99 của span/timer payment vượt SLO. | Lọc payment module, xem trace chậm và dependency bên ngoài. |
-| Event publication spike | Rate một event type tăng bất thường so với baseline. | Kiểm tra producer, deploy và traffic nghiệp vụ. |
-| Event processing delay cao | Event age hoặc queue lag vượt ngưỡng. | Kiểm tra executor, consumer, broker và listener. |
-| Collector/trace export failure | Export queue/drop hoặc collector errors tăng. | Kiểm tra telemetry pipeline; trace absence có thể do exporter. |
-| Module không có telemetry | Không thấy span/metric trong cửa sổ kỳ vọng. | Kiểm tra traffic, instrumentation, sampling và scrape/export. |
+| High HTTP server error rate | 5xx ratio exceeds threshold continuously. | Open the service dashboard and sample error traces. |
+| High payment module latency | p95/p99 of payment spans/timers exceeds SLO. | Filter the payment module, inspect slow traces and external dependencies. |
+| Event publication spike | Rate of an event type increases abnormally vs. baseline. | Check producer, recent deployments, and business traffic. |
+| High event processing delay | Event age or queue lag exceeds threshold. | Check executor, consumer, broker, and listener. |
+| Collector/trace export failure | Export queue/drops or collector errors increase. | Check telemetry pipeline; trace absence may be caused by exporter. |
+| Module has no telemetry | No spans/metrics seen in expected window. | Check traffic, instrumentation, sampling, and scrape/export. |
 
-Alert về “không có dữ liệu” cần thận trọng: module có thể không được gọi trong khoảng thời gian đó. Dùng expected traffic, lịch vận hành hoặc metric heartbeat nếu muốn phát hiện telemetry pipeline mất kết nối.
+Be careful with "no data" alerts: a module may simply not have been called during that window. Use expected traffic, operating schedules, or a heartbeat metric if you want to detect a disconnected telemetry pipeline.
 
-### 12.1. Ví dụ PromQL cho alert 5xx
+### 12.1. PromQL Example for a 5xx Alert
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -529,108 +529,108 @@ sum(rate(http_server_requests_seconds_count[5m]))
 > 0.05
 ~~~
 
-Ngưỡng `5%` chỉ là ví dụ. Trong production cần dùng SLO, traffic floor và `for` duration phù hợp; lọc theo service/environment để tránh trộn staging với production.
+The `5%` threshold is just an example. In production, use an appropriate SLO, traffic floor, and `for` duration; filter by service/environment to avoid mixing staging with production.
 
-### 12.2. Alert event rate bất thường
+### 12.2. Alerting on Abnormal Event Rates
 
-Có thể dùng recording rule hoặc baseline so sánh theo thời gian cho event publication. Không đặt alert chỉ vì `OrderPlaced` tăng: campaign, giờ cao điểm hoặc batch import có thể tạo spike hợp lệ. Kết hợp event rate với error rate, processing delay hoặc business KPI.
+You can use recording rules or time-shifted baseline comparisons for event publication. Do not alert solely because `OrderPlaced` increases: campaigns, peak hours, or batch imports can create legitimate spikes. Combine event rate with error rate, processing delay, or business KPIs.
 
-## 13. Những hiểu lầm cần tránh
+## 13. Misconceptions to Avoid
 
-**“Có module graph là biết runtime đang gọi module nào.”** Không. Graph là cấu trúc phụ thuộc; runtime cần spans/metrics.
+**"Having a module graph tells you which modules are being called at runtime."** No. The graph shows structural dependencies; runtime visibility requires spans/metrics.
 
-**“Có event counter là listener đã xử lý thành công.”** Không. Counter đo publication; cần outcome metric hoặc trạng thái publication.
+**"Having an event counter proves the listener succeeded."** No. The counter measures publication; you need an outcome metric or publication status.
 
-**“Một module không có span nghĩa là module không được gọi.”** Chưa chắc. Có thể không đi qua điểm instrument, bị sampling loại, hoặc exporter/backend không nhận span.
+**"A module with no spans means the module was not called."** Not necessarily. Execution may not have crossed an instrumented boundary, may have been dropped by sampling, or the exporter/backend may not have received the spans.
 
-**“Có module-entry spans thì có sẵn ma trận caller-target.”** Không nhất thiết. Muốn biết caller và target cần quan hệ span parent-child cùng metadata module phù hợp; đôi khi phải instrument bổ sung.
+**"Having module-entry spans automatically gives you a caller-target matrix."** Not necessarily. Determining caller and target requires parent-child span relationships with proper module metadata; sometimes extra instrumentation is needed.
 
-**“Có p95 trên dashboard thì không cần histogram config.”** Sai. Cần histogram buckets hoặc dữ liệu quantile phù hợp; timer chỉ có count/sum không đủ tính p95.
+**"Showing p95 on a dashboard doesn't require histogram configuration."** False. You need histogram buckets or appropriate quantile data; a timer with only count/sum cannot compute p95.
 
-**“Gộp tất cả event types giúp dashboard đơn giản hơn.”** Có thể che sự cố của một event hiếm. Nên có cả tổng theo module và chi tiết theo event type.
+**"Combining all event types makes the dashboard simpler."** It can hide incidents on a rare event. You should have both module totals and a breakdown by event type.
 
-**“Trace ID là một label tốt để click từ metrics.”** Không. Trace ID có cardinality cao; dùng exemplars hoặc data links từ trace/log backend.
+**"Trace ID is a good label for clicking through from metrics."** No. Trace IDs have high cardinality; use exemplars or data links to trace/log backends.
 
-## 14. Quy trình xây dashboard từng bước
+## 14. Step-by-Step Dashboard Building Process
 
-1. **Xác định người dùng dashboard:** developer, on-call, platform team hay product operations.
-2. **Chốt câu hỏi:** service có khỏe không, module nào có vấn đề, event nào bất thường, trace nào cần mở.
-3. **Kiểm tra nguồn dữ liệu:** Actuator endpoints, meter names/tags, module-entry spans, tracing backend và log correlation.
-4. **Đặt schema labels:** thống nhất service/environment/module/event type; không thêm ID duy nhất vào metrics.
-5. **Dựng hàng tổng quan:** request rate, error rate, latency và health.
-6. **Thêm topology:** graph được sinh từ phiên bản ứng dụng đang triển khai.
-7. **Thêm runtime module panels:** span count/duration/status theo module; chỉ dựng caller-target matrix khi metadata đủ.
-8. **Thêm event panels:** publication rate theo module/event type và per-event custom tags khi cần.
-9. **Thêm drill-down:** links tới traces và logs, lọc theo trace ID ở datasource phù hợp.
-10. **Thêm variables:** environment, service, module, event type và region nếu có.
-11. **Thiết kế alert:** dựa trên SLO và tín hiệu có thể hành động.
-12. **Kiểm thử dashboard:** tạo request thành công, lỗi, event async và latency cao; xác minh panel phản ánh đúng.
-13. **Gắn version:** lưu dashboard provisioning cùng release/commit hoặc version schema metric.
-14. **Rà soát quyền truy cập:** bảo vệ Actuator, Grafana và tracing backend.
+1. **Identify dashboard users:** developers, on-call engineers, platform teams, or product operations.
+2. **Finalize the questions:** Is the service healthy, which module has issues, which event is anomalous, which trace needs to be opened.
+3. **Inspect data sources:** Actuator endpoints, meter names/tags, module-entry spans, tracing backend, and log correlation.
+4. **Define label schema:** standardize service/environment/module/event type; do not add unique IDs to metrics.
+5. **Build the overview row:** request rate, error rate, latency, and health.
+6. **Add topology:** graph generated from the deployed application version.
+7. **Add runtime module panels:** span count/duration/status per module; only build a caller-target matrix when metadata is sufficient.
+8. **Add event panels:** publication rate by module/event type and per-event custom tags when needed.
+9. **Add drill-down:** links to traces and logs, filtering by trace ID in the appropriate datasource.
+10. **Add variables:** environment, service, module, event type, and region if applicable.
+11. **Design alerts:** based on SLOs and actionable signals.
+12. **Test the dashboard:** generate successful requests, errors, async events, and high latency; verify panels reflect them accurately.
+13. **Version it:** store dashboard provisioning alongside the release/commit or metric schema version.
+14. **Review access control:** secure Actuator, Grafana, and the tracing backend.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1 — Dashboard service overview
+### Exercise 1 — Service Overview Dashboard
 
-Tạo bốn panel: request rate, 5xx error rate, p95 latency và health status. Kiểm tra tên metric thực từ `/actuator/prometheus`; không giả định label `application` hoặc `environment` tồn tại nếu ứng dụng chưa gắn.
+Create four panels: request rate, 5xx error rate, p95 latency, and health status. Inspect the actual metric names from `/actuator/prometheus`; do not assume `application` or `environment` labels exist if the application has not attached them.
 
-### Bài 2 — Module graph và runtime
+### Exercise 2 — Module Graph and Runtime
 
-Lấy module graph từ Spring Modulith Documenter hoặc `/actuator/modulith`. Sau đó tạo request gọi qua `ordering → payment`. So sánh cạnh graph với module-entry spans của trace. Giải thích vì sao graph có cạnh nhưng không phải request nào cũng có span payment.
+Obtain the module graph from Spring Modulith Documenter or `/actuator/modulith`. Then send a request flowing through `ordering → payment`. Compare the graph edge with the trace's module-entry spans. Explain why the graph has an edge even though not every request produces a `payment` span.
 
-### Bài 3 — Event publication dashboard
+### Exercise 3 — Event Publication Dashboard
 
-Tạo panel event rate theo `module.identifier` và event type. Gửi `OrderPlaced` và `OrderCancelled` với số lượng khác nhau. Quan sát khi gộp event type thì xu hướng nào bị che khuất.
+Create an event rate panel grouped by `module.identifier` and event type. Publish `OrderPlaced` and `OrderCancelled` in different volumes. Observe which trend gets hidden when event types are merged together.
 
-### Bài 4 — Event processing delay
+### Exercise 4 — Event Processing Delay
 
-Thêm metric custom đo khoảng cách từ `publishedAt` tới `processingStartedAt` và duration listener. Đưa hai metric lên dashboard. Giải thích vì sao chúng đo hai khía cạnh khác nhau và vì sao clock synchronization quan trọng.
+Add custom metrics measuring the interval from `publishedAt` to `processingStartedAt` and the listener duration. Put both metrics on the dashboard. Explain why they measure two different aspects and why clock synchronization matters.
 
-### Bài 5 — Trace/log drill-down
+### Exercise 5 — Trace/Log Drill-Down
 
-Bật Micrometer Tracing, đưa `traceId` và `spanId` vào MDC. Tạo một lỗi tại module payment, mở trace và logs tương ứng từ dashboard. Không thêm trace ID làm Prometheus label.
+Enable Micrometer Tracing and place `traceId` and `spanId` into MDC. Trigger an error in the payment module, then open the corresponding trace and logs from the dashboard. Do not add trace ID as a Prometheus label.
 
-### Bài 6 — Alert có ngữ cảnh
+### Exercise 6 — Context-Aware Alerting
 
-Tạo alert khi 5xx rate vượt ngưỡng và khi event processing delay vượt SLO. Đính kèm link dashboard/trace và xác định người nhận alert. Kiểm tra tình huống no traffic để tránh alert giả.
+Create alerts when the 5xx rate exceeds a threshold and when event processing delay exceeds the SLO. Attach dashboard/trace links and specify the alert recipient. Test a no-traffic scenario to avoid false alerts.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Module graph và runtime interaction dashboard khác nhau thế nào?
+**Question 1.** How do a module graph and a runtime interaction dashboard differ?
 
-**Đáp án:** Module graph biểu diễn quan hệ phụ thuộc cấu trúc; runtime dashboard dựa trên spans/metrics của những lần thực thi thực sự được instrument và thu thập.
+**Answer:** A module graph represents structural dependency relationships; a runtime dashboard is based on spans/metrics from actual instrumented and collected executions.
 
-**Câu 2.** Counter `module.events.published` có chứng minh listener hoàn tất không?
+**Question 2.** Does the `module.events.published` counter prove that listeners completed?
 
-**Đáp án:** Không. Nó đo event publication; cần outcome metric hoặc trạng thái từ cơ chế theo dõi publication.
+**Answer:** No. It measures event publication; you need an outcome metric or status from a publication tracking mechanism.
 
-**Câu 3.** Khi nào có thể tạo module-to-module interaction matrix?
+**Question 3.** When can a module-to-module interaction matrix be created?
 
-**Đáp án:** Khi trace có span cha/con và metadata module đủ để xác định caller và target; nếu không cần instrument bổ sung.
+**Answer:** When traces have parent/child spans and sufficient module metadata to identify both caller and target; otherwise additional instrumentation is needed.
 
-**Câu 4.** Vì sao không dùng trace ID làm Prometheus label?
+**Question 4.** Why should trace ID not be used as a Prometheus label?
 
-**Đáp án:** Trace ID gần như duy nhất theo request, làm cardinality tăng rất cao; nên giữ trong traces/logs và dùng exemplar/data link.
+**Answer:** Trace IDs are nearly unique per request, causing very high cardinality; keep them in traces/logs and use exemplars/data links.
 
-**Câu 5.** Vì sao dashboard p95 cần histogram bucket?
+**Question 5.** Why does a p95 dashboard panel require histogram buckets?
 
-**Đáp án:** p95 cần phân bố latency; classic histogram dùng bucket `le`. Count/sum đơn thuần chỉ đủ tính average, không đủ suy ra quantile.
+**Answer:** p95 requires a latency distribution; classic histograms use `le` buckets. Count/sum alone is only enough to compute an average, not quantiles.
 
-**Câu 6.** Nếu dashboard không có module span, có thể kết luận module không chạy không?
+**Question 6.** If a dashboard shows no module spans, can you conclude that the module did not run?
 
-**Đáp án:** Không. Cần kiểm tra instrumentation, sampling, đường gọi qua Spring proxy, exporter và backend trước khi kết luận.
+**Answer:** No. You need to check instrumentation, sampling, whether calls crossed a Spring proxy, the exporter, and the backend before drawing conclusions.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight Starter, module-entry spans và event metrics.
-- [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html): nhận diện application module và cấu trúc module.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): sinh tài liệu và sơ đồ module.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics và endpoint.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, sampling và correlation.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): ObservationRegistry, conventions và handlers.
-- [Prometheus — Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/): PromQL và truy vấn dữ liệu time series.
-- [Prometheus — Histograms](https://prometheus.io/docs/practices/histograms/): histogram aggregation và quantiles.
-- [Grafana — Dashboards](https://grafana.com/docs/grafana/latest/dashboards/): panels, variables, links và dashboard design.
-- [Grafana — Data links](https://grafana.com/docs/grafana/latest/panels-visualizations/configure-data-links/): liên kết từ panel sang trace/log hoặc trang điều tra.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight Starter, module-entry spans, and event metrics.
+- [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module recognition and module structure.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): generating documentation and module diagrams.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics and endpoints.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, sampling, and correlation.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): ObservationRegistry, conventions, and handlers.
+- [Prometheus — Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/): PromQL and querying time-series data.
+- [Prometheus — Histograms](https://prometheus.io/docs/practices/histograms/): histogram aggregation and quantiles.
+- [Grafana — Dashboards](https://grafana.com/docs/grafana/latest/dashboards/): panels, variables, links, and dashboard design.
+- [Grafana — Data links](https://grafana.com/docs/grafana/latest/panels-visualizations/configure-data-links/): linking from panels to traces/logs or investigation pages.
 
-**Ghi nhớ:** dashboard tổng quan tương tác module cần ghép module graph tĩnh, module-entry traces, event publication metrics và tín hiệu sức khỏe của service. Hãy giữ rõ ngữ nghĩa của từng nguồn: graph cho biết phụ thuộc, spans cho biết lần thực thi, event counters cho biết publication, logs cho biết chi tiết. Thiết kế panel theo câu hỏi vận hành, dùng nhãn có cardinality thấp và tạo đường drill-down từ metrics sang trace/log để điều tra.
+**Takeaway:** A module interaction overview dashboard needs to combine the static module graph, module-entry traces, event publication metrics, and service health signals. Keep the semantics of each source clear: the graph shows dependencies, spans show executions, event counters show publications, and logs show details. Design panels around operational questions, use low-cardinality labels, and build drill-down paths from metrics to traces/logs for investigation.

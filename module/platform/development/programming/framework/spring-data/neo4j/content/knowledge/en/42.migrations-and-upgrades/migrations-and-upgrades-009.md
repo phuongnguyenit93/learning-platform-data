@@ -1,142 +1,142 @@
-# Lập kiểm thử hồi quy dữ liệu, giao dịch và hiệu năng trước nâng cấp
+# Designing Pre-Upgrade Regression Tests for Data, Transactions, and Performance
 
-Một lần nâng cấp Spring Data Neo4j hoặc Neo4j DBMS có thể làm thay đổi cách ứng dụng ánh xạ entity, thực thi Cypher, quản lý transaction và sử dụng index. Ứng dụng khởi động thành công chưa chứng minh dữ liệu vẫn đúng hoặc các luồng nghiệp vụ vẫn hoạt động như trước. Cần có bộ kiểm thử hồi quy chạy trên bản sao dữ liệu đại diện và đúng tổ hợp phiên bản dự kiến triển khai.
+A Spring Data Neo4j or Neo4j DBMS upgrade can alter how the application maps entities, executes Cypher, manages transactions, and uses indexes. An application starting up successfully does not prove that data remains accurate or that business flows behave as before. You need a regression suite running against a representative data copy and the exact target version combination planned for deployment.
 
-Kiểm thử hồi quy trước nâng cấp có ba mục tiêu:
+Pre-upgrade regression testing has three goals:
 
-1. **Bảo toàn dữ liệu:** node, relationship, property, constraint và index vẫn đáp ứng các bất biến nghiệp vụ.
-2. **Bảo toàn hành vi transaction:** commit, rollback, cập nhật đồng thời và đọc sau ghi vẫn đúng.
-3. **Bảo toàn hiệu năng:** truy vấn và luồng nghiệp vụ quan trọng vẫn đáp ứng ngưỡng thời gian, throughput và tài nguyên đã thống nhất.
+1. **Preserve data:** nodes, relationships, properties, constraints, and indexes still satisfy business invariants.
+2. **Preserve transaction behavior:** commits, rollbacks, concurrent updates, and read-after-write remain accurate.
+3. **Preserve performance:** critical queries and business flows still meet agreed latency, throughput, and resource thresholds.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập ma trận tương thích giữa Neo4j DBMS, Spring Boot, Spring Data Neo4j, Java Driver và JDK.
-- Tạo môi trường diễn tập từ backup hoặc dump của dữ liệu đại diện.
-- Xây dựng các kiểm tra bất biến cho node, relationship, property và schema.
-- Kiểm tra mapping entity, custom Cypher và dữ liệu relationship properties.
-- Kiểm chứng rollback, optimistic locking, retry và tính nhất quán khi đọc/ghi.
-- Đo baseline hiệu năng bằng workload, dữ liệu và cấu hình có thể so sánh.
-- Phân tích query plan bằng EXPLAIN và PROFILE.
-- Xác định tiêu chí chấp nhận, kế hoạch triển khai và phương án khôi phục.
+- Build a compatibility matrix across Neo4j DBMS, Spring Boot, Spring Data Neo4j, Java Driver, and JDK.
+- Create a staging rehearsal environment from a backup or dump of representative data.
+- Write invariant checks for nodes, relationships, properties, and schemas.
+- Test entity mapping, custom Cypher, and relationship properties data.
+- Verify rollbacks, optimistic locking, retries, and read/write consistency.
+- Measure a performance baseline using comparable workloads, data, and configurations.
+- Analyze query plans using `EXPLAIN` and `PROFILE`.
+- Define acceptance criteria, deployment plans, and recovery procedures.
 
-## 1. Kiểm thử hồi quy phải bắt đầu từ ma trận phiên bản
+## 1. Regression Testing Must Start with a Version Matrix
 
-Một ứng dụng Spring Data Neo4j không chỉ phụ thuộc phiên bản Neo4j server. Kết quả còn phụ thuộc phiên bản Spring Boot, Spring Data Neo4j (SDN), Neo4j Java Driver, JDK, plugin và cấu hình triển khai.
+A Spring Data Neo4j application depends on more than the Neo4j server version. Behavior also depends on the Spring Boot version, Spring Data Neo4j (SDN), Neo4j Java Driver, JDK, plugins, and deployment configuration.
 
-Trước khi thay đổi, ghi lại ít nhất các thành phần sau:
+Before making changes, record at least the following components:
 
-| Thành phần | Thông tin cần ghi |
+| Component | Information to Record |
 |---|---|
-| Neo4j DBMS | Phiên bản đầy đủ, edition, standalone hay cluster |
-| Spring Boot | Phiên bản và dependency management đang sử dụng |
-| Spring Data Neo4j | Phiên bản SDN và Spring Data release train |
-| Neo4j Java Driver | Phiên bản Driver thực tế trong dependency tree |
-| JDK | Phiên bản runtime và phiên bản dùng để build |
-| Plugin/extension | APOC, Graph Data Science, custom procedure và phiên bản tương ứng |
-| Database | Tên database, kích thước, số node/relationship, số lượng label/type chính |
-| Schema | Constraint, index, trạng thái index và migration đã áp dụng |
-| Runtime | Heap, page cache, CPU, RAM, disk, network và cấu hình connection pool |
+| Neo4j DBMS | Full version, edition, standalone vs. cluster |
+| Spring Boot | Version and dependency management in use |
+| Spring Data Neo4j | SDN version and Spring Data release train |
+| Neo4j Java Driver | Actual Driver version in the dependency tree |
+| JDK | Runtime version and build version |
+| Plugins/extensions | APOC, Graph Data Science, custom procedures, and their versions |
+| Database | Database name, size, node/relationship counts, main label/type counts |
+| Schema | Constraints, indexes, index states, and applied migrations |
+| Runtime | Heap, page cache, CPU, RAM, disk, network, and connection pool settings |
 
-Không nâng đồng thời tất cả thành phần rồi chỉ chạy một bài test tổng hợp. Khi kết quả thay đổi, rất khó xác định nguyên nhân nằm ở DBMS, Driver, SDN, Cypher hay JDK. Nếu lộ trình hỗ trợ cho phép, hãy kiểm thử theo từng bước thay đổi và giữ lại kết quả của từng bước.
+Do not upgrade every component at once and run only a single aggregate test. When results change, it becomes very hard to tell whether the cause lies in the DBMS, Driver, SDN, Cypher, or JDK. If your support path allows, test incremental changes and retain results from each step.
 
-### Xây dựng ma trận kiểm thử
+### Building a Test Matrix
 
-Một ma trận tối thiểu có thể gồm:
+A minimal matrix may include:
 
-| Neo4j DBMS | Ứng dụng | Mục đích |
+| Neo4j DBMS | Application | Purpose |
 |---|---|---|
-| Phiên bản hiện tại | Ứng dụng hiện tại | Baseline để so sánh |
-| Phiên bản hiện tại | Ứng dụng ứng viên | Tách ảnh hưởng khi nâng SDN, Driver hoặc JDK |
-| Phiên bản đích | Ứng dụng ứng viên | Xác minh tổ hợp sẽ triển khai |
-| Phiên bản đích | Ứng dụng hiện tại | Chỉ chạy nếu cần bảo đảm tương thích trong rollout hoặc rollback ứng dụng |
+| Current version | Current application | Baseline for comparison |
+| Current version | Candidate application | Isolate impact of upgrading SDN, Driver, or JDK |
+| Target version | Candidate application | Verify the exact combination to deploy |
+| Target version | Current application | Run only if compatibility is required during rollout or application rollback |
 
-Không phải mọi tổ hợp đều được nhà cung cấp hỗ trợ. Chỉ chạy những tổ hợp có ý nghĩa với chiến lược triển khai và được xác nhận tương thích.
+Not every combination is vendor-supported. Only run combinations meaningful to your deployment strategy and confirmed compatible.
 
-Neo4j Java Driver 6.x hiện hỗ trợ kết nối tới Neo4j 4.4.x, 5.x, 2025.x và 2026.x; Driver yêu cầu Java 17 trở lên. Điều đó không có nghĩa mọi phiên bản SDN đều hỗ trợ tất cả tổ hợp server này. Hãy kiểm tra ma trận và dependency được quản lý bởi đúng release của Spring Boot/SDN, rồi xác minh phiên bản Driver thực tế trong ứng dụng.
+Neo4j Java Driver 6.x currently supports connecting to Neo4j 4.4.x, 5.x, 2025.x, and 2026.x; the Driver requires Java 17 or higher. That does not mean every SDN version supports all of these server combinations. Check the matrix and dependencies managed by the exact Spring Boot/SDN release, then verify the actual Driver version in your application.
 
-Neo4j chuyển sang calendar versioning từ 2025.01. Khi đường nâng cấp đi qua một mốc LTS, cần tuân theo các checkpoint và đường nâng cấp được tài liệu của đúng phiên bản chỉ định. Không suy luận rằng có thể nhảy trực tiếp giữa hai phiên bản chỉ vì Driver kết nối được với cả hai.
+Neo4j switched to calendar versioning starting with 2025.01. When an upgrade path crosses an LTS milestone, follow the checkpoints and upgrade path specified in that exact version's documentation. Do not assume you can jump directly between two versions just because the Driver can connect to both.
 
-## 2. Chuẩn bị môi trường diễn tập từ dữ liệu thật
+## 2. Preparing a Rehearsal Environment from Real Data
 
-Test trên graph trống thường không phát hiện được lỗi về cardinality, dữ liệu cũ, property bị thiếu, relationship có hướng sai hoặc truy vấn chậm khi graph lớn. Môi trường diễn tập nên sử dụng bản sao dữ liệu có kích thước và phân bố gần với production.
+Tests against an empty graph rarely catch issues with cardinality, legacy data, missing properties, misdirected relationships, or slow queries on large graphs. The rehearsal environment should use a data copy whose size and distribution closely mirror production.
 
-Quy trình chuẩn bị:
+Preparation procedure:
 
-1. Chọn một backup hoặc dump có thời điểm rõ ràng.
-2. Khôi phục vào một Neo4j DBMS cô lập với phiên bản nguồn phù hợp.
-3. Kiểm tra consistency của database hoặc backup.
-4. Chạy ứng dụng và bộ regression hiện tại để xác nhận bản sao phản ánh đúng trạng thái baseline.
-5. Tạo thêm một bản sao để thử nâng cấp, migration và kiểm thử ứng viên.
-6. Ghi lại thời gian restore, migration, khởi động, kiểm tra dữ liệu và khôi phục.
+1. Select a backup or dump from a clearly defined point in time.
+2. Restore it into an isolated Neo4j DBMS running the matching source version.
+3. Check the consistency of the database or backup.
+4. Run the current application and regression suite to confirm the copy reflects the baseline state.
+5. Create an additional copy for trial upgrades, migrations, and candidate testing.
+6. Record the duration of restore, migration, startup, data verification, and recovery.
 
-Không chạy kiểm thử ghi dữ liệu trực tiếp trên database production. Nếu dữ liệu có thông tin nhạy cảm, hãy masking hoặc anonymize theo chính sách trước khi đưa vào môi trường test; việc masking cần giữ được quan hệ và phân bố dữ liệu đủ để kiểm thử.
+Never run write tests directly against the production database. If data contains sensitive information, mask or anonymize it according to policy before loading it into test environments; masking should preserve relationships and data distributions well enough for valid testing.
 
-### Kiểm tra consistency trước khi nâng cấp
+### Checking Consistency Before Upgrading
 
-Neo4j cung cấp lệnh quản trị:
+Neo4j provides the administrative command:
 
 ~~~bash
 neo4j-admin database check neo4j
 ~~~
 
-Lệnh này kiểm tra consistency của database, dump hoặc full backup. Database cần ở trạng thái offline đối với lệnh kiểm tra này; không chạy trên database đang được sử dụng. Có thể dùng các tùy chọn kiểm tra graph, index, counts và property ownership theo yêu cầu kiểm tra.
+This command checks the consistency of a database, dump, or full backup. The database must be offline for this check; do not run it against a live running database. Options are available to check the graph, indexes, counts, and property ownership according to your verification needs.
 
-Sau khi restore, chạy lại consistency check trước khi diễn tập nâng cấp. Nếu database nguồn đã có lỗi cấu trúc, kết quả regression sau nâng cấp sẽ khó phân biệt lỗi cũ với lỗi do phiên bản mới.
+After restoring, run the consistency check again before rehearsing the upgrade. If the source database already had structural corruption, post-upgrade regression results will obscure pre-existing errors versus issues introduced by the new version.
 
-### Backup và rollback là một phần của bài test
+### Backup and Rollback Are Part of the Test
 
-Neo4j không hỗ trợ downgrade database sau khi nâng cấp. Nếu nâng cấp hoặc migration thất bại, phương án khôi phục DBMS là restore backup được tạo trước thay đổi. Vì vậy, diễn tập cần chứng minh backup có thể restore thành công, không chỉ chứng minh lệnh backup đã tạo ra file.
+Neo4j does not support downgrading a database after an upgrade. If an upgrade or migration fails, the DBMS recovery path is restoring a backup taken before the change. Therefore, rehearsals must prove a backup can be restored successfully, not merely that a backup command produced a file.
 
-Ghi lại:
+Record:
 
-- Thời điểm và phiên bản nguồn của backup.
-- Database và schema nằm trong backup.
-- Phiên bản Neo4j có thể restore backup theo tài liệu.
-- Thời gian restore và kiểm tra sau restore.
-- Cách chuyển ứng dụng về endpoint/database đã khôi phục.
-- Cách xử lý các ghi dữ liệu phát sinh sau thời điểm backup.
+- Timestamp and source version of the backup.
+- Databases and schemas included in the backup.
+- Neo4j versions eligible to restore that backup per documentation.
+- Restore time and post-restore verification checks.
+- How to repoint applications back to the restored endpoint/database.
+- How to handle writes that occurred after the backup timestamp.
 
-Nếu nâng cấp chỉ ứng dụng, rollback ứng dụng có thể đơn giản hơn. Nếu đã thay đổi store format hoặc thực hiện migration không tương thích ngược, không giả định chỉ cần deploy lại binary cũ là đủ.
+For application-only upgrades, rolling back the application may be simpler. If store formats changed or backward-incompatible migrations ran, do not assume redeploying the old binary alone is sufficient.
 
-## 3. Xác định bất biến dữ liệu cần bảo toàn
+## 3. Defining Data Invariants to Preserve
 
-Một bộ kiểm thử dữ liệu tốt mô tả điều gì phải đúng với graph sau nâng cấp. Không nên chỉ so sánh tổng số node, vì cùng số lượng node vẫn có thể mất relationship, đổi property hoặc gắn sai label.
+A good data test suite states what must hold true about the graph after upgrading. Do not compare only total node counts, because identical node counts can hide missing relationships, altered properties, or wrong labels.
 
-Chọn bất biến dựa trên nghiệp vụ:
+Choose invariants grounded in the domain:
 
-| Nhóm dữ liệu | Ví dụ bất biến |
+| Data Group | Example Invariant |
 |---|---|
-| Node | Mọi Order có business key; không có mã đơn trùng |
-| Relationship | Mỗi Order phải liên kết với đúng Customer theo quy tắc |
-| Relationship property | Số lượng, vai trò hoặc thời điểm trên relationship vẫn giữ nguyên |
-| Property | Kiểu dữ liệu, giá trị null, enum và temporal value được ánh xạ đúng |
-| Graph topology | Không mất đường đi quan trọng, không sinh relationship trùng |
-| Schema | Constraint và index có đúng label/type, property và trạng thái |
-| Nghiệp vụ | Tổng tiền, trạng thái, số đơn theo ngày và các aggregate không đổi ngoài delta đã dự kiến |
+| Nodes | Every `Order` has a business key; no duplicate order codes |
+| Relationships | Each `Order` links to the proper `Customer` according to business rules |
+| Relationship properties | Quantities, roles, or timestamps on relationships remain intact |
+| Properties | Data types, null values, enums, and temporal values map accurately |
+| Graph topology | Critical paths are not lost; no duplicate relationships are created |
+| Schema | Constraints and indexes match expected labels/types, properties, and states |
+| Business aggregates | Totals, statuses, daily order counts, and aggregates remain unchanged beyond expected deltas |
 
-Nếu migration chủ đích thay đổi dữ liệu, viết rõ phép biến đổi kỳ vọng. Ví dụ property cũ được đổi tên, một relationship được tách thành hai loại hoặc dữ liệu được chuẩn hóa thành node mới. Khi đó, tiêu chí không phải hai snapshot giống hệt nhau mà là kết quả mới tương đương theo quy tắc chuyển đổi.
+If a migration intentionally transforms data, explicitly write down the expected transformation. For instance, an old property is renamed, a relationship is split into two types, or data is normalized into new nodes. In that case, the criterion is not two identical snapshots, but equivalence under the transformation rules.
 
-### Kiểm tra số lượng node và relationship
+### Checking Node and Relationship Counts
 
-Ví dụ kiểm tra số đơn hàng:
+Example checking order count:
 
 ~~~cypher
 MATCH (o:Order)
 RETURN count(o) AS orderCount
 ~~~
 
-Kiểm tra số relationship đặt hàng:
+Checking order placement relationship count:
 
 ~~~cypher
 MATCH (:Customer)-[r:PLACED]->(:Order)
 RETURN count(r) AS placedRelationshipCount
 ~~~
 
-Chạy cùng truy vấn trước và sau nâng cấp trên cùng snapshot. Nếu có thay đổi dữ liệu theo thiết kế, so sánh với số lượng kỳ vọng được tính từ migration.
+Run the same queries before and after upgrading on the same snapshot. If designed data changes occurred, compare against expected counts calculated from the migration.
 
-### Kiểm tra business key và property bắt buộc
+### Checking Business Keys and Required Properties
 
-Tìm mã đơn bị thiếu hoặc trùng:
+Find missing or duplicate order codes:
 
 ~~~cypher
 MATCH (o:Order)
@@ -145,11 +145,11 @@ WHERE code IS NULL OR total > 1
 RETURN code, total
 ~~~
 
-Truy vấn phải trả về rỗng nếu mọi Order có orderCode duy nhất. Nếu hệ thống dùng uniqueness constraint, hãy kiểm tra cả constraint metadata và thử ghi dữ liệu trùng trong môi trường test riêng để xác nhận constraint thực sự được thực thi.
+The query must return empty if every `Order` has a unique `orderCode`. If the system relies on a uniqueness constraint, verify constraint metadata and test writing duplicate data in a dedicated test environment to confirm the constraint is actually enforced.
 
-### Kiểm tra relationship bị thiếu
+### Checking Missing Relationships
 
-Ví dụ mọi Order phải được đặt bởi một Customer:
+For example, every `Order` must be placed by a `Customer`:
 
 ~~~cypher
 MATCH (o:Order)
@@ -159,11 +159,11 @@ WHERE NOT EXISTS {
 RETURN o.orderCode AS orderWithoutCustomer
 ~~~
 
-Truy vấn này phát hiện Order không có relationship PLACED đi vào. Với nghiệp vụ cho phép đơn hàng chưa gắn Customer, hãy giới hạn predicate theo trạng thái hoặc quy tắc cụ thể thay vì áp dụng bất biến cho toàn bộ dữ liệu.
+This query detects `Order` nodes lacking an incoming `PLACED` relationship. If business rules allow orders without a `Customer` yet, narrow the predicate by status or specific rules instead of applying the invariant across all data.
 
-### So sánh snapshot theo business key
+### Comparing Snapshots by Business Key
 
-Để so sánh sâu hơn, lấy projection có thứ tự ổn định:
+For deeper comparison, fetch a deterministically ordered projection:
 
 ~~~cypher
 MATCH (c:Customer)-[r:PLACED]->(o:Order)
@@ -177,15 +177,15 @@ RETURN
 ORDER BY customerCode, orderCode
 ~~~
 
-Xuất kết quả trước và sau nâng cấp rồi so sánh theo business key và property nghiệp vụ. Nếu tạo checksum, hãy chuẩn hóa thứ tự, định dạng temporal value, số thập phân và giá trị null trước khi băm. Không dùng internal node ID hoặc internal relationship ID làm khóa so sánh vì chúng không phải định danh nghiệp vụ bền vững qua mọi quy trình migration/restore.
+Export results before and after upgrading, then compare by business key and business properties. If computing checksums, normalize ordering, temporal formatting, decimal representation, and null values before hashing. Never use internal node IDs or internal relationship IDs as comparison keys because they are not durable business identifiers across migrations/restores.
 
-## 4. Kiểm thử schema và mapping của Spring Data Neo4j
+## 4. Testing Spring Data Neo4j Schema and Mapping
 
-Nâng cấp SDN hoặc Neo4j có thể ảnh hưởng mapping metadata, converter, custom query và cách hydrate graph. Regression cần đọc và ghi lại những entity đại diện cho các trường hợp mapping quan trọng.
+Upgrading SDN or Neo4j can affect mapping metadata, converters, custom queries, and graph hydration. Regressions must read and write entities representing every key mapping pattern.
 
-### Kiểm tra constraint và index
+### Checking Constraints and Indexes
 
-Chụp metadata schema trước nâng cấp:
+Capture schema metadata before upgrading:
 
 ~~~cypher
 SHOW CONSTRAINTS
@@ -194,7 +194,7 @@ RETURN name, type, entityType, labelsOrTypes, properties
 ORDER BY name
 ~~~
 
-Và index:
+And indexes:
 
 ~~~cypher
 SHOW INDEXES
@@ -203,51 +203,51 @@ RETURN name, type, entityType, labelsOrTypes, properties, state, owningConstrain
 ORDER BY name
 ~~~
 
-Sau khi migration chạy trên phiên bản đích, so sánh schema với baseline hoặc schema mục tiêu. Index cần ở trạng thái ONLINE trước khi benchmark. Một index đang POPULATING có thể làm kết quả đo và query plan khác đáng kể.
+After migrations run on the target version, compare the schema against the baseline or target schema. Indexes must be in the `ONLINE` state before benchmarking. A `POPULATING` index can drastically alter measurements and query plans.
 
-### Kiểm tra mapping entity
+### Testing Entity Mapping
 
-Tạo test cho từng dạng property mà ứng dụng sử dụng:
+Create tests for every property type used by the application:
 
-- String, number, boolean và enum.
-- Property tùy chọn có giá trị null hoặc không tồn tại.
-- Temporal value, spatial value và custom converter.
-- Entity có business ID hoặc ID do SDN tạo.
-- Relationship một-một, một-nhiều, nhiều-nhiều.
-- Relationship properties với annotation @RelationshipProperties.
-- Entity có @Version để optimistic locking.
+- Strings, numbers, booleans, and enums.
+- Optional properties that are null or absent.
+- Temporal values, spatial values, and custom converters.
+- Entities with business IDs or SDN-generated IDs.
+- One-to-one, one-to-many, and many-to-many relationships.
+- Relationship properties with `@RelationshipProperties`.
+- Entities with `@Version` for optimistic locking.
 
-Đối với mỗi entity quan trọng, kiểm thử cả hai chiều: lưu entity rồi đọc lại; và đọc dữ liệu fixture đã có sẵn rồi xác minh entity được hydrate đúng. Chỉ test save có thể bỏ sót lỗi đọc hoặc lỗi mapping graph.
+For each important entity, test both directions: save an entity and read it back; and read pre-existing fixture data to verify the entity hydrates properly. Testing only `save` can miss read or graph-mapping bugs.
 
-Không giả định relationship collection có thứ tự nếu nghiệp vụ không quy định thứ tự. Nếu thứ tự là yêu cầu, hãy lưu một thuộc tính thứ tự rõ ràng trên relationship hoặc entity liên quan và kiểm tra theo thuộc tính đó.
+Do not assume relationship collections are ordered unless business rules mandate ordering. If ordering is required, store an explicit ordering property on the relationship or related entity and assert against that property.
 
-### Kiểm tra custom Cypher và kết quả mapping
+### Testing Custom Cypher and Mapping Results
 
-Custom query có thể trả về nhiều record cho cùng một root node khi mở rộng qua relationship. SDN ánh xạ theo record; nếu query tạo một record cho mỗi relationship thì root entity có thể bị lặp hoặc graph không được hydrate đầy đủ.
+Custom queries can return multiple records for the same root node when expanding across relationships. SDN maps per record; if a query produces one record per relationship, the root entity may be duplicated or the graph may be hydrated incompletely.
 
-Ví dụ truy vấn có thể gom các relationship và node liên quan vào một record:
+Example query collecting related relationships and nodes into a single record:
 
 ~~~cypher
 MATCH (c:Customer {customerCode: $customerCode})-[r:PLACED]->(o:Order)
 RETURN c, collect(r) AS relationships, collect(o) AS orders
 ~~~
 
-Với mỗi custom query, kiểm tra:
+For every custom query, verify:
 
-- Số root entity trả về.
-- Không có root entity trùng ngoài dự kiến.
-- Relationship đúng hướng và đúng type.
-- Relationship properties có đủ giá trị.
-- Entity liên quan được hydrate đầy đủ.
-- Projection hoặc DTO giữ nguyên tên và kiểu cột mà code đang đọc.
+- Number of root entities returned.
+- No unexpected duplicate root entities.
+- Relationship directions and types are right.
+- Relationship properties retain all values.
+- Related entities are fully hydrated.
+- Projections or DTOs preserve column names and types read by code.
 
-Spring Data Neo4j có lưu ý riêng về custom query và việc gom relationship/node cho mapping. Khi nâng cấp, chạy lại các query này với dữ liệu có nhiều relationship để phát hiện lỗi Cartesian product hoặc record duplication.
+Spring Data Neo4j has specific notes regarding custom queries and collecting relationships/nodes for mapping. During upgrades, re-run these queries on data with many relationships to catch Cartesian product or record duplication bugs.
 
-## 5. Kiểm thử migration dữ liệu theo hướng có thể lặp lại
+## 5. Testing Data Migrations in a Repeatable Manner
 
-Một migration dữ liệu nên có đầu vào, quy tắc biến đổi và tiêu chí đầu ra rõ ràng. Trong môi trường diễn tập, chạy migration trên bản restore và xác minh kết quả trước khi áp dụng lên production.
+A data migration should have explicit inputs, transformation rules, and output criteria. In the rehearsal environment, run the migration on a restored copy and verify results before applying it to production.
 
-Ví dụ migration đổi property:
+Example property migration:
 
 ~~~cypher
 MATCH (o:Order)
@@ -257,24 +257,24 @@ REMOVE o.legacyStatus
 RETURN count(o) AS migratedOrders
 ~~~
 
-Không chạy ví dụ này nguyên trạng nếu dữ liệu có các quy tắc chuyển đổi khác. Cần xác định:
+Do not run this example verbatim if your data follows different transformation rules. Clarify:
 
-- Node nào nằm trong phạm vi migration.
-- Dữ liệu thiếu hoặc sai kiểu được xử lý thế nào.
-- Số bản ghi dự kiến được cập nhật.
-- Có thể chạy lại migration an toàn hay không.
-- Có checkpoint hoặc batch size nếu graph lớn hay không.
-- Cách kiểm tra dữ liệu còn lại chưa được migrate.
+- Which nodes are within migration scope.
+- How missing or malformed data is handled.
+- Expected number of updated records.
+- Whether the migration can be rerun safely.
+- Whether checkpoints or batch sizes are needed for large graphs.
+- How to check for remaining unmigrated data.
 
-Một migration idempotent có thể chạy lại mà không làm sai dữ liệu. Dùng predicate xác định rõ trạng thái trước/sau, business key và constraint để tránh tạo node hoặc relationship trùng. Nếu migration không idempotent, phải ghi lại trạng thái hoàn tất và có cơ chế ngăn chạy lặp.
+An idempotent migration can be rerun without corrupting data. Use predicates clearly distinguishing before/after states, business keys, and constraints to avoid creating duplicate nodes or relationships. If a migration is non-idempotent, record completion state and enforce safeguards against re-execution.
 
-Sau migration, chạy lại các truy vấn bất biến ở phần trước. Không chỉ kiểm tra số node được cập nhật; hãy kiểm tra cả giá trị mới, property cũ đã xử lý, relationship và aggregate nghiệp vụ.
+After migrating, re-run the invariant queries from the previous section. Do not check only the updated node count; verify new values, cleanup of old properties, relationships, and business aggregates.
 
-## 6. Kiểm thử transaction và rollback
+## 6. Testing Transactions and Rollbacks
 
-Transaction bảo đảm các thay đổi trong một đơn vị công việc được commit cùng nhau hoặc rollback khi thất bại. Regression cần xác minh ranh giới transaction thực tế mà service sử dụng.
+Transactions ensure changes within a unit of work commit together or roll back on failure. Regressions must verify the actual transaction boundaries used by services.
 
-Ví dụ service tạo Order và relationship trong cùng transaction:
+Example service creating an `Order` and relationship in the same transaction:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -312,11 +312,11 @@ public class OrderService {
 }
 ~~~
 
-Ví dụ giả định `Order` dùng `orderCode` làm business ID. Với kiểu định danh này, entity cần khai báo trường `@Version Long` như phần optimistic locking bên dưới để SDN quản lý trạng thái mới/cũ và kiểm tra cập nhật đồng thời.
+This example assumes `Order` uses `orderCode` as its business ID. With this identifier style, the entity should declare a `@Version Long` field as shown in the optimistic locking section below so SDN manages new/existing state and checks concurrent updates.
 
-Trong test tích hợp, gọi service trong một test không bọc transaction bên ngoài, xác nhận exception được ném, sau đó đọc bằng transaction mới và kiểm tra cả Order lẫn relationship đều không tồn tại. Điều này chứng minh hai thao tác tham gia cùng transaction Spring.
+In an integration test, call the service from a test method without an outer wrapping transaction, assert the exception is thrown, then read in a fresh transaction to verify neither the `Order` nor the relationship exists. This proves both operations participated in the same Spring transaction.
 
-Ví dụ assertion trong test:
+Example test assertions:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -356,17 +356,17 @@ void rollsBackOrderAndRelationshipTogether() {
 }
 ~~~
 
-Đây là phần thân test; inject `orderService`, `orderRepository` và `neo4jClient` từ Spring test context, đồng thời cung cấp constructor tương ứng cho Order. Dùng business key riêng để test có thể chạy lặp lại.
+This is the test body; inject `orderService`, `orderRepository`, and `neo4jClient` from the Spring test context, and provide the matching constructor on `Order`. Use distinct business keys so the test can run repeatedly.
 
-Dùng Neo4jClient do SDN cấu hình khi cần tham gia transaction Spring. Một Driver session tự tạo ngoài transaction manager không tự động tham gia transaction mà service đang quản lý.
+Use the SDN-configured `Neo4jClient` when joining Spring transactions is required. A manually opened Driver session outside the transaction manager does not automatically participate in the transaction managed by the service.
 
-Nếu ứng dụng bắt lỗi bên trong service rồi tiếp tục trả về bình thường, transaction có thể commit tùy loại exception và cấu hình rollback. Kiểm tra rõ exception nào phải rollback; với checked exception, có thể cần khai báo rollbackFor theo quy tắc Spring.
+If the application catches exceptions inside a service and returns normally, the transaction may commit depending on the exception type and rollback configuration. Verify explicitly which exceptions must roll back; for checked exceptions, you may need `rollbackFor` per Spring rules.
 
-## 7. Kiểm thử cập nhật đồng thời và optimistic locking
+## 7. Testing Concurrent Updates and Optimistic Locking
 
-Khi hai request đọc cùng một entity rồi cập nhật độc lập, request thứ hai có nguy cơ ghi đè thay đổi mới hơn. SDN hỗ trợ optimistic locking qua @Version trên thuộc tính kiểu Long. Version được tăng tự động khi update; không tự gán giá trị version trong code nghiệp vụ.
+When two requests read the same entity and update it independently, the second request risks overwriting newer changes. SDN supports optimistic locking via `@Version` on a `Long` property. The version increments automatically on update; do not assign version values manually in business code.
 
-Ví dụ entity:
+Entity example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -386,9 +386,9 @@ public class Order {
 }
 ~~~
 
-Khi dùng business ID, @Version cũng cần thiết để SDN phân biệt entity mới và entity đã được lưu.
+When using a business ID, `@Version` is also necessary for SDN to distinguish a new entity from an already-persisted entity.
 
-Test stale update:
+Stale update test:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -414,118 +414,118 @@ void rejectsUpdateBasedOnOldVersion() {
 }
 ~~~
 
-Test dùng các thao tác repository trong transaction riêng để lần save đầu commit trước khi save stale. Trong test suite thực tế, bảo đảm dữ liệu ORD-100 được tạo trước test và cleanup theo fixture. Có thể mở rộng thành hai thread hoặc hai request độc lập để mô phỏng cạnh tranh gần production hơn.
+The test runs repository calls in separate transactions so the first save commits before the stale save executes. In a real test suite, ensure `ORD-100` data is created prior to the test and cleaned up by fixtures. You can expand this into two threads or two independent requests to simulate production-like contention more closely.
 
-Sau khi bắt OptimisticLockingFailureException, nghiệp vụ cần đọc lại entity với version mới, kiểm tra trạng thái và quyết định retry hay trả conflict. Không tự retry bằng entity cũ vì version của nó đã lỗi thời.
+After catching `OptimisticLockingFailureException`, business logic must reload the entity with the new version, inspect its state, and decide whether to retry or return a conflict. Never retry blindly with the stale entity because its version is already outdated.
 
-## 8. Kiểm thử retry, idempotency và tính nhất quán cluster
+## 8. Testing Retries, Idempotency, and Cluster Consistency
 
-Neo4j Java Driver có thể retry managed transaction khi gặp lỗi được phân loại là transient. Vì callback có thể được chạy lại, code bên trong callback phải an toàn khi thực thi nhiều lần.
+The Neo4j Java Driver may retry managed transactions when encountering errors classified as transient. Because callbacks can execute more than once, code inside callbacks must be safe under repeated execution.
 
-Các điểm cần kiểm thử:
+Points to test:
 
-- Một yêu cầu tạo Order không tạo hai Order khi transaction được retry.
-- Một relationship không bị nhân đôi sau lần retry.
-- Business key và uniqueness constraint ngăn ghi trùng.
-- Tác động bên ngoài như gửi email hoặc publish message không bị lặp do callback được chạy lại.
-- Nếu có outbox hoặc event sau commit, chỉ phát sự kiện khi transaction đã commit thành công.
+- A request to create an `Order` does not create two `Order` nodes when a transaction retries.
+- A relationship is not duplicated after a retry.
+- Business keys and uniqueness constraints prevent duplicate writes.
+- External side effects such as sending emails or publishing messages are not repeated when a callback reruns.
+- If using an outbox or post-commit events, events are emitted only once the transaction commits successfully.
 
-Trong cluster, một transaction có thể commit ở một member và truy vấn đọc tiếp theo cần nhìn thấy thay đổi đó. Neo4j Driver quản lý causal consistency trong cùng session; với nhiều session hoặc transaction song song, cần kiểm thử bookmark nếu nghiệp vụ yêu cầu đọc sau ghi trên một session khác.
+In a cluster, a transaction may commit on one member and subsequent reads need to observe that change. The Neo4j Driver manages causal consistency within the same session; across multiple sessions or parallel transactions, test bookmarks if business logic requires read-after-write on a different session.
 
-Không bật bookmark cho mọi tình huống mà không đo tác động. Bookmark có thể khiến transaction chờ dữ liệu được replicate tới trạng thái cần thiết và làm tăng latency. Hãy kiểm tra đúng mô hình session mà ứng dụng dùng.
+Do not enable bookmarks for every scenario without measuring the impact. Bookmarks can force transactions to wait for data replication to catch up, increasing latency. Test the exact session model used by your application.
 
-## 9. Kiểm thử imperative và reactive riêng biệt
+## 9. Testing Imperative and Reactive Separately
 
-SDN cung cấp transaction manager imperative và reactive:
+SDN provides imperative and reactive transaction managers:
 
-- Neo4jTransactionManager cho luồng imperative.
-- ReactiveNeo4jTransactionManager cho luồng reactive.
+- `Neo4jTransactionManager` for imperative flows.
+- `ReactiveNeo4jTransactionManager` for reactive flows.
 
-Không dùng kết quả test imperative để kết luận reactive pipeline vẫn hoạt động đúng. Với reactive code, thao tác chỉ chạy khi publisher được subscribe. Test phải subscribe và chờ hoàn tất, ví dụ bằng StepVerifier.
+Do not use imperative test results to conclude that reactive pipelines still work properly. In reactive code, operations run only when the publisher is subscribed to. Tests must subscribe and await completion, for example using `StepVerifier`.
 
-Kiểm thử các trường hợp:
+Cases to test:
 
-- Transaction reactive commit khi publisher hoàn tất thành công.
-- Transaction reactive rollback khi publisher phát lỗi.
-- Không thực thi query trước khi subscribe.
-- Không subscribe cùng một publisher nhiều lần ngoài ý định.
-- Không trộn blocking repository/Driver call vào reactive pipeline.
-- Transaction manager reactive và cấu hình Driver tương ứng được khởi tạo trong application context.
+- Reactive transaction commits when the publisher completes successfully.
+- Reactive transaction rolls back when the publisher emits an error.
+- Queries do not execute prior to subscription.
+- The same publisher is not unintentionally subscribed to multiple times.
+- No blocking repository/Driver calls are mixed into reactive pipelines.
+- The reactive transaction manager and corresponding Driver configuration initialize cleanly in the application context.
 
-Nếu ứng dụng không dùng reactive access, không cần thêm test reactive chỉ vì classpath có Reactor. Hãy tập trung vào mô hình truy cập thực tế.
+If the application does not use reactive access, do not add reactive tests merely because Reactor is on the classpath. Focus on the actual access model.
 
-## 10. Thiết lập baseline hiệu năng có thể so sánh
+## 10. Establishing a Comparable Performance Baseline
 
-Hiệu năng sau nâng cấp chỉ có ý nghĩa khi điều kiện đo đủ giống baseline. Ghi lại cấu hình và dữ liệu cùng với kết quả, nếu không một thay đổi về page cache, kích thước graph hoặc phần cứng có thể bị hiểu nhầm là regression do code.
+Post-upgrade performance numbers are meaningful only if test conditions closely match the baseline. Record configuration and data details alongside results; otherwise, a change in page cache, graph size, or hardware can be mistaken for a code regression.
 
-### Cố định điều kiện benchmark
+### Fixing Benchmark Conditions
 
-Giữ nhất quán:
+Keep consistent:
 
-- Cùng snapshot dữ liệu hoặc cùng quy tắc tạo dữ liệu.
-- Cùng số node, relationship, label/type và phân bố property.
-- Cùng constraint và index; đợi index ONLINE.
-- Cùng loại máy, CPU, RAM, disk, network và container limits.
-- Cùng heap, page cache, connection pool và cấu hình Neo4j.
-- Cùng JDK, workload và tham số truy vấn.
-- Cùng trạng thái cache khi so sánh: warm với warm hoặc cold với cold.
+- Same data snapshot or identical data generation rules.
+- Same node counts, relationship counts, label/type counts, and property distributions.
+- Same constraints and indexes; wait until indexes are `ONLINE`.
+- Same machine type, CPU, RAM, disk, network, and container limits.
+- Same heap, page cache, connection pool, and Neo4j settings.
+- Same JDK, workload, and query parameters.
+- Same cache state when comparing: warm vs. warm or cold vs. cold.
 
-Nếu môi trường không thể giống hoàn toàn, ghi rõ khác biệt và tránh kết luận dựa trên một con số latency đơn lẻ.
+If environments cannot match completely, document differences and avoid drawing conclusions from a single latency number.
 
-### Chọn workload đại diện
+### Selecting Representative Workloads
 
-Chọn các luồng có ảnh hưởng tới người dùng hoặc vận hành:
+Choose flows affecting users or operations:
 
-| Nhóm workload | Ví dụ |
+| Workload Group | Example |
 |---|---|
-| Point lookup | Tìm Order theo orderCode |
-| Filter và range | Tìm đơn theo status, createdAt |
-| Traversal | Lấy Customer cùng các Order và Product liên quan |
-| Aggregation | Đếm đơn theo trạng thái hoặc doanh thu theo tháng |
-| Write | Tạo Order và relationship, cập nhật trạng thái |
-| Batch | Nạp hoặc cập nhật nhiều node/relationship |
-| Concurrency | Nhiều request cập nhật cùng loại entity |
+| Point lookup | Find `Order` by `orderCode` |
+| Filter and range | Find orders by `status`, `createdAt` |
+| Traversal | Fetch `Customer` with related `Order` and `Product` nodes |
+| Aggregation | Count orders by status or revenue by month |
+| Write | Create `Order` and relationships, update status |
+| Batch | Load or update many nodes/relationships |
+| Concurrency | Multiple requests updating the same entity type |
 
-Dùng tham số đại diện cho cả trường hợp phổ biến và trường hợp dữ liệu lớn. Một query chỉ chạy nhanh với một customer có ít relationship chưa chứng minh nó hoạt động tốt với customer có degree rất cao.
+Use parameters representing both typical cases and high-volume cases. A query running fast for a customer with few relationships does not prove it performs well for a customer with a very high degree.
 
-### Chỉ số nên ghi lại
+### Metrics to Record
 
-Ở tầng ứng dụng:
+At the application layer:
 
-- Throughput (request hoặc transaction mỗi giây).
-- Latency p50, p95 và p99.
-- Tỷ lệ lỗi, timeout và retry.
-- CPU, heap, garbage collection và connection pool saturation.
+- Throughput (requests or transactions per second).
+- Latency p50, p95, and p99.
+- Error, timeout, and retry rates.
+- CPU, heap, garbage collection, and connection pool saturation.
 
-Ở tầng Neo4j:
+At the Neo4j layer:
 
-- Thời gian thực thi query.
-- Số row và DB hits.
-- Bộ nhớ query và operator có chi phí cao.
-- Index được sử dụng.
-- Page cache hits/misses nếu edition và công cụ đo hỗ trợ; cột page cache trong PROFILE chỉ có trên Enterprise Edition.
-- Transaction timeout, lock wait và deadlock nếu workload có ghi đồng thời.
+- Query execution time.
+- Row counts and DB hits.
+- Query memory usage and expensive operators.
+- Indexes used.
+- Page cache hits/misses if supported by edition and tooling; page cache columns in `PROFILE` are available only on Enterprise Edition.
+- Transaction timeouts, lock waits, and deadlocks if workloads have concurrent writes.
 
-Đo cả thời gian end-to-end và thời gian query riêng. End-to-end bao gồm network, connection pool, mapping entity và serialization; query-only giúp xác định phần chi phí nằm trong DBMS.
+Measure both end-to-end duration and query-only duration. End-to-end includes network, connection pool, entity mapping, and serialization; query-only isolates time spent inside the DBMS.
 
-Không dùng một ngưỡng phần trăm cố định cho mọi ứng dụng. Hãy định nghĩa budget theo SLO của từng luồng, ví dụ p95 phải thấp hơn giới hạn nghiệp vụ, throughput phải đáp ứng tải đỉnh và tỷ lệ lỗi không vượt mức chấp nhận.
+Do not apply one fixed percentage threshold to every application. Define budgets from each flow's SLO—for example, p95 below a business limit, throughput meeting peak load, and error rates within acceptable bounds.
 
-Ghi kết quả vào một bảng so sánh cố định để tránh chọn số liệu thuận lợi từ từng lần chạy:
+Record results in a fixed comparison table to avoid cherry-picking favorable numbers across runs:
 
-| Kịch bản | Baseline p95 | Ứng viên p95 | Baseline throughput | Ứng viên throughput | Ngưỡng | Kết quả |
+| Scenario | Baseline p95 | Candidate p95 | Baseline Throughput | Candidate Throughput | Threshold | Result |
 |---|---:|---:|---:|---:|---|---|
-| Tìm Order theo business key |  |  |  |  | Theo SLO |  |
-| Lấy Customer cùng graph liên quan |  |  |  |  | Theo SLO |  |
-| Tạo Order và relationship |  |  |  |  | Theo SLO |  |
-| Truy vấn aggregate |  |  |  |  | Theo SLO |  |
+| Find `Order` by business key |  |  |  |  | Per SLO |  |
+| Fetch `Customer` with related graph |  |  |  |  | Per SLO |  |
+| Create `Order` and relationships |  |  |  |  | Per SLO |  |
+| Aggregate query |  |  |  |  | Per SLO |  |
 
-Đính kèm số lần chạy, kích thước graph, trạng thái cache, cấu hình máy và tỷ lệ lỗi. Dùng median hoặc percentile của nhiều lần chạy thay vì lấy một lần chạy đơn lẻ.
+Attach run counts, graph size, cache state, hardware configuration, and error rates. Use medians or percentiles across multiple runs rather than a single run.
 
-## 11. So sánh query plan bằng EXPLAIN và PROFILE
+## 11. Comparing Query Plans with EXPLAIN and PROFILE
 
-EXPLAIN tạo kế hoạch thực thi dự kiến nhưng không chạy truy vấn. PROFILE thực thi truy vấn và trả số liệu thực tế như rows, DB hits, memory và thông tin page cache trong các trường hợp được hỗ trợ.
+`EXPLAIN` generates the expected execution plan without running the query. `PROFILE` executes the query and returns actual statistics such as rows, DB hits, memory, and page cache details where supported.
 
-Ví dụ truy vấn tìm đơn theo trạng thái và thời điểm:
+Example query finding orders by status and timestamp:
 
 ~~~cypher
 EXPLAIN
@@ -536,7 +536,7 @@ RETURN o
 ORDER BY o.createdAt
 ~~~
 
-Sau đó, trên database test có dữ liệu đại diện, dùng PROFILE:
+Then, on a test database with representative data, use `PROFILE`:
 
 ~~~cypher
 PROFILE
@@ -547,120 +547,120 @@ RETURN o
 ORDER BY o.createdAt
 ~~~
 
-PROFILE thực thi câu lệnh. Nếu dùng với truy vấn ghi, dữ liệu có thể bị thay đổi; chỉ chạy trên bản sao test hoặc truy vấn đã được bảo đảm an toàn.
+`PROFILE` executes the statement. If used on write queries, data will be mutated; run it only on a test copy or on verified-safe queries.
 
-Khi so sánh plan, chú ý:
+When comparing plans, pay attention to:
 
-- Truy vấn có dùng index seek/scan phù hợp hay chuyển sang label scan.
-- Estimated Rows có sai lệch lớn so với Rows thực tế không.
-- DB hits có tăng bất thường không.
-- Có operator expand hoặc sort tạo lượng row trung gian lớn không.
-- Memory allocation hoặc page cache misses có tăng không.
-- Kết quả cuối có cùng cardinality và giá trị với baseline không.
+- Whether the query uses an appropriate index seek/scan or falls back to a label scan.
+- Whether Estimated Rows diverges sharply from actual Rows.
+- Whether DB hits increase abnormally.
+- Whether expand or sort operators produce huge intermediate row counts.
+- Whether memory allocations or page cache misses rise.
+- Whether final results have the same cardinality and values as baseline.
 
-Không khóa test vào tên operator hoặc plan tree chính xác. Planner có thể thay đổi theo phiên bản, thống kê, index và phân bố dữ liệu. Hãy so sánh xu hướng chi phí, kết quả và ngưỡng hiệu năng. DB hits là đơn vị công việc trừu tượng của storage engine, không phải thời gian millisecond.
+Do not lock tests to exact operator names or plan trees. Planners can change across versions, statistics, indexes, and data distributions. Compare cost trends, results, and performance budgets. DB hits are an abstract unit of storage-engine work, not milliseconds of wall-clock time.
 
-Không so sánh kết quả page cache giữa lần chạy cold-cache và warm-cache. Lần đầu có thể đọc nhiều dữ liệu từ disk; các lần sau có thể dùng cache nên latency và page cache misses khác nhau.
+Do not compare page cache metrics between a cold-cache run and a warm-cache run. The first run may read heavily from disk; subsequent runs hit cache, producing different latencies and page cache misses.
 
-## 12. Phân tích nguyên nhân khi có regression
+## 12. Root-Cause Analysis When Regressions Occur
 
-Khi test thất bại, phân loại trước khi sửa:
+When tests fail, categorize before fixing:
 
-| Dấu hiệu | Khu vực cần kiểm tra |
+| Symptom | Area to Inspect |
 |---|---|
-| Số node hoặc relationship thay đổi | Migration dữ liệu, import, constraint và query ghi |
-| Business key trùng hoặc thiếu | Logic migration, dữ liệu cũ và uniqueness constraint |
-| Entity đọc thiếu relationship | Mapping metadata, hướng relationship, custom query và record aggregation |
-| Save tạo node mới thay vì update | ID mapping, business ID và @Version |
-| Rollback không xóa mọi thay đổi | Transaction boundary, client/Driver không tham gia transaction Spring |
-| Optimistic lock tăng bất thường | Luồng cập nhật đồng thời hoặc entity stale |
-| Query plan chuyển sang scan | Index thiếu/không ONLINE, predicate thay đổi hoặc statistics |
-| DB hits tăng nhưng latency chưa tăng | Graph lớn hơn, plan khác hoặc cache đang ấm |
-| Latency tăng nhưng DB hits tương tự | Network, JVM, mapping, pool, disk hoặc contention |
-| Chỉ cluster test lỗi đọc sau ghi | Session boundary, bookmark và causal consistency |
+| Node or relationship count changed | Data migration, imports, constraints, and write queries |
+| Business keys duplicated or missing | Migration logic, legacy data, and uniqueness constraints |
+| Entities read with missing relationships | Mapping metadata, relationship direction, custom queries, and record aggregation |
+| Save creates a new node instead of updating | ID mapping, business IDs, and `@Version` |
+| Rollback does not undo all changes | Transaction boundaries, client/Driver not participating in Spring transactions |
+| Unusual spike in optimistic locks | Concurrent update flows or stale entities |
+| Query plan falls back to scan | Missing/non-ONLINE index, changed predicates, or statistics |
+| DB hits rose while latency has not yet | Larger graph, different plan, or warm cache |
+| Latency rose while DB hits stayed similar | Network, JVM, mapping, pool, disk, or contention |
+| Read-after-write fails only in cluster tests | Session boundaries, bookmarks, and causal consistency |
 
-Giữ lại log, query plan, cấu hình và snapshot dùng để tái hiện. Một regression chỉ được xem là xử lý xong khi test ban đầu chạy lại thành công và các bất biến liên quan vẫn đạt.
+Retain logs, query plans, configurations, and snapshots used for reproduction. A regression is considered resolved only once the original failing test passes again and related invariants remain satisfied.
 
-## 13. Quy trình diễn tập nâng cấp đầu-cuối
+## 13. End-to-End Upgrade Rehearsal Process
 
-Một đợt rehearsal có thể triển khai theo trình tự:
+A rehearsal cycle can follow this sequence:
 
-1. **Chốt baseline:** ghi phiên bản, cấu hình, schema, data invariants và performance metrics.
-2. **Khôi phục dữ liệu:** tạo bản sao từ backup/dump và kiểm tra consistency.
-3. **Chạy baseline test:** xác nhận bộ regression hiện tại xanh trên phiên bản nguồn.
-4. **Nâng ứng dụng:** thử phiên bản Boot/SDN/Driver/JDK ứng viên với DBMS nguồn nếu tổ hợp được hỗ trợ.
-5. **Nâng DBMS:** áp dụng đúng đường nâng cấp, checkpoint LTS và migration cần thiết.
-6. **Kiểm tra schema:** xác minh constraint, index, plugin và trạng thái ONLINE.
-7. **Chạy regression dữ liệu:** so sánh counts, business keys, relationship, properties và graph snapshot.
-8. **Chạy regression transaction:** rollback, concurrency, optimistic locking, retry và read-after-write.
-9. **Chạy performance suite:** warm-up, workload chuẩn, p50/p95/p99, throughput, errors và query plan.
-10. **Diễn tập rollback:** restore backup trước nâng cấp, kiểm tra consistency và xác nhận ứng dụng cũ kết nối lại.
+1. **Lock baseline:** record versions, configurations, schemas, data invariants, and performance metrics.
+2. **Restore data:** create a copy from a backup/dump and run consistency checks.
+3. **Run baseline tests:** confirm the current regression suite is green on the source version.
+4. **Upgrade application:** test candidate Boot/SDN/Driver/JDK versions against the source DBMS if the combination is supported.
+5. **Upgrade DBMS:** apply the exact upgrade path, LTS checkpoints, and required migrations.
+6. **Verify schema:** verify constraints, indexes, plugins, and `ONLINE` status.
+7. **Run data regression:** compare counts, business keys, relationships, properties, and graph snapshots.
+8. **Run transaction regression:** rollbacks, concurrency, optimistic locking, retries, and read-after-write.
+9. **Run performance suite:** warm-up, standard workloads, p50/p95/p99, throughput, errors, and query plans.
+10. **Rehearse rollback:** restore the pre-upgrade backup, check consistency, and verify the old application reconnects.
 
-Neo4j khuyến nghị diễn tập quy trình nâng cấp và kiểm tra tương thích với hệ thống khác trong môi trường test trước khi thay đổi production. Với cluster, cần diễn tập theo topology và thực hiện checklist trên từng thành viên.
+Neo4j recommends rehearsing upgrade procedures and checking compatibility with external systems in a test environment before touching production. For clusters, rehearse according to topology and execute the checklist on every member.
 
-### Tiêu chí cho phép triển khai
+### Deployment Approval Criteria
 
-Chỉ thông qua khi:
+Approve only when:
 
-- Mọi đường nâng cấp đều được hỗ trợ và đã diễn tập.
-- Backup có thể restore và consistency check đạt.
-- Data invariants đạt hoặc delta đúng với migration đã phê duyệt.
-- Repository, custom Cypher và entity mapping trả dữ liệu đúng.
-- Transaction commit/rollback và concurrency đạt.
-- Index/constraint đúng schema và index cần thiết đã ONLINE.
-- Workload quan trọng nằm trong performance budget.
-- Plugin/extension tương thích với phiên bản DBMS đích.
-- Có kế hoạch giám sát, rollback và người chịu trách nhiệm khi rollout.
+- Every upgrade path is supported and rehearsed.
+- Backups can be restored and consistency checks pass.
+- Data invariants hold or deltas match approved migrations.
+- Repositories, custom Cypher, and entity mappings return accurate data.
+- Transaction commits/rollbacks and concurrency pass.
+- Indexes/constraints match the schema and required indexes are `ONLINE`.
+- Critical workloads fit within performance budgets.
+- Plugins/extensions are compatible with the target DBMS version.
+- Monitoring, rollback plans, and rollout owners are in place.
 
-Nếu chỉ tiêu hiệu năng không đạt, không nên lấy việc mọi test chức năng đều xanh làm lý do bỏ qua. Cần phân tích plan, số liệu và workload, sau đó quyết định tối ưu hoặc điều chỉnh năng lực triển khai trước khi phát hành.
+If performance targets fail, do not waive them merely because all functional tests pass. Analyze plans, metrics, and workloads, then decide whether to optimize or adjust deployment capacity before releasing.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Chỉ kiểm thử ứng dụng khởi động.** Kết nối thành công không chứng minh mapping, transaction hoặc query đúng. Chạy regression trên graph có dữ liệu đại diện.
+**Testing only that the application starts.** Successful connection does not prove mapping, transactions, or queries are correct. Run regressions against a graph with representative data.
 
-**Chỉ so sánh tổng số node.** Số lượng có thể giống nhưng relationship hoặc property đã thay đổi. So sánh theo business key, relationship và aggregate nghiệp vụ.
+**Comparing only total node counts.** Counts may match while relationships or properties changed. Compare by business keys, relationships, and domain aggregates.
 
-**Dùng internal ID làm khóa snapshot.** Internal ID không phải business identifier. So sánh bằng mã nghiệp vụ ổn định.
+**Using internal IDs as snapshot keys.** Internal IDs are not business identifiers. Compare using stable business keys.
 
-**Nâng DBMS và SDN cùng lúc mà không có baseline trung gian.** Khi lỗi xảy ra khó tìm nguyên nhân. Kiểm thử theo ma trận phiên bản và từng bước thay đổi được hỗ trợ.
+**Upgrading DBMS and SDN simultaneously without an intermediate baseline.** When errors arise, isolating the cause is difficult. Test using a version matrix and supported incremental changes.
 
-**Bỏ qua plugin và extension.** APOC hoặc procedure riêng có thể không tương thích với DBMS đích. Kiểm tra version và chạy lại truy vấn phụ thuộc extension.
+**Ignoring plugins and extensions.** APOC or custom procedures may be incompatible with the target DBMS. Check versions and rerun queries depending on extensions.
 
-**Không diễn tập restore.** Có file backup không đồng nghĩa có thể khôi phục đúng thời gian và đúng phiên bản. Hãy thực hiện restore rehearsal.
+**Skipping restore rehearsals.** Having a backup file does not guarantee restoring within time targets and on the right version. Perform a restore rehearsal.
 
-**Cho rằng có thể downgrade Neo4j sau nâng cấp.** Neo4j không hỗ trợ downgrade database. Chuẩn bị backup/restore trước thay đổi.
+**Assuming Neo4j can be downgraded after upgrading.** Neo4j does not support database downgrades. Prepare backups/restores before making changes.
 
-**Kiểm tra rollback trong transaction test bên ngoài.** Transaction ngoài có thể che khuất ranh giới transaction của service. Dùng transaction độc lập để xác minh dữ liệu đã commit hay rollback.
+**Testing rollback inside an outer test transaction.** An outer transaction can mask the service's actual transaction boundary. Use an independent transaction to verify whether data committed or rolled back.
 
-**Không kiểm thử stale entity.** Hai request có thể ghi đè nhau. Kiểm thử @Version và xử lý OptimisticLockingFailureException.
+**Not testing stale entities.** Two requests can overwrite each other. Test `@Version` and `OptimisticLockingFailureException` handling.
 
-**Callback retry gây side effect lặp.** Transaction function có thể chạy lại khi gặp lỗi transient. Giữ callback idempotent và chỉ phát tác động ngoài sau commit.
+**Retryable callbacks causing repeated side effects.** Transaction functions can rerun on transient errors. Keep callbacks idempotent and emit external side effects only after commit.
 
-**Đo performance với cache không giống nhau.** So sánh cold với warm tạo kết luận sai. Chuẩn hóa cache state và ghi lại cấu hình.
+**Measuring performance with mismatched cache states.** Comparing cold against warm produces false conclusions. Standardize cache states and record configurations.
 
-**Dùng PROFILE trên dữ liệu production.** PROFILE thực thi truy vấn và có thể ghi dữ liệu. Dùng database test hoặc truy vấn chỉ đọc an toàn.
+**Running `PROFILE` on production data.** `PROFILE` executes the query and can mutate data. Use a test database or verified read-only queries.
 
-**Khẳng định query plan phải giống hệt.** Planner có thể thay đổi. So sánh chi phí thực tế, kết quả và performance budget.
+**Asserting query plans must be identical.** Planners evolve. Compare actual cost, results, and performance budgets.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao cần ma trận phiên bản thay vì chỉ kiểm tra Neo4j DBMS?
-2. Driver 6.x hỗ trợ những nhóm phiên bản Neo4j server nào và vì sao điều đó chưa đủ để kết luận một bản SDN tương thích?
-3. Vì sao phải restore dữ liệu đại diện vào môi trường cô lập trước khi diễn tập?
-4. Lệnh neo4j-admin nào kiểm tra consistency và tại sao cần chạy khi database offline?
-5. Vì sao không nên so sánh internal node ID trước và sau migration?
-6. Những bất biến nào cần kiểm tra ngoài số lượng node?
-7. Vì sao custom query của SDN cần chú ý số record cho mỗi root node?
-8. Làm thế nào để kiểm chứng rollback khi service ghi qua repository và Neo4jClient?
-9. @Version phát hiện stale update như thế nào?
-10. Vì sao transaction callback cần idempotent khi Driver retry?
-11. EXPLAIN khác PROFILE ở điểm nào?
-12. Vì sao không so sánh page cache metrics giữa hai lần chạy có cache state khác nhau?
-13. Nếu Neo4j upgrade thất bại, vì sao phương án rollback phải dựa trên restore backup?
+1. Why do you need a version matrix instead of checking only Neo4j DBMS?
+2. Which Neo4j server version lines does Driver 6.x support, and why is that insufficient to conclude an SDN release is compatible?
+3. Why must representative data be restored into an isolated environment before rehearsal?
+4. Which `neo4j-admin` command checks consistency, and why must it run while the database is offline?
+5. Why shouldn't you compare internal node IDs before and after migration?
+6. Which invariants should be checked beyond node counts?
+7. Why do SDN custom queries need attention to the number of records per root node?
+8. How do you verify rollback when a service writes via both a repository and `Neo4jClient`?
+9. How does `@Version` detect stale updates?
+10. Why must transaction callbacks be idempotent when the Driver retries?
+11. How does `EXPLAIN` differ from `PROFILE`?
+12. Why shouldn't you compare page cache metrics between two runs with different cache states?
+13. If a Neo4j upgrade fails, why must the rollback plan rely on restoring a backup?
 
-**Bài tập thực hành:** Tạo một bản sao database có dữ liệu Customer, Order, Product và các relationship PLACED, CONTAINS. Ghi baseline gồm số node/relationship, business key trùng, Order không có Customer, schema metadata và kết quả projection theo business key. Chạy bộ test repository để kiểm tra mapping, custom Cypher và relationship properties. Viết test rollback cho service tạo Order, test optimistic locking bằng hai bản entity cùng version và test đọc sau ghi. Sau đó chạy cùng workload trên phiên bản DBMS/SDN hiện tại và phiên bản ứng viên; ghi p50, p95, throughput, error rate, DB hits, rows và query plan. Cuối cùng, diễn tập restore backup trước nâng cấp và lập bảng kết quả PASS/FAIL cùng các regression cần xử lý.
+**Practice Exercise:** Create a database copy containing `Customer`, `Order`, `Product` data and `PLACED`, `CONTAINS` relationships. Record a baseline including node/relationship counts, duplicate business keys, `Order` nodes without a `Customer`, schema metadata, and projection results ordered by business key. Run repository tests to check mapping, custom Cypher, and relationship properties. Write a rollback test for an order-creation service, an optimistic locking test using two entity instances with the same version, and a read-after-write test. Then run the same workloads on both the current DBMS/SDN versions and candidate versions; record p50, p95, throughput, error rate, DB hits, rows, and query plans. Finally, rehearse restoring the pre-upgrade backup and compile a PASS/FAIL report alongside any regressions to resolve.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Upgrade and Migration Guide — Introduction and preparation](https://neo4j.com/docs/upgrade-migration-guide/current/)
 - [Neo4j Operations Manual — Backup and restore](https://neo4j.com/docs/operations-manual/current/backup-restore/)

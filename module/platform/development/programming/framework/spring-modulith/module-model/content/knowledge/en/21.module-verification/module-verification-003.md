@@ -1,19 +1,19 @@
-# Chỉ truy cập module khác qua API
+# Access Other Modules Only Through APIs
 
-Trong một modular monolith, các application module có thể chạy trong cùng một Spring Boot application, nhưng mỗi module vẫn cần giữ quyền sở hữu đối với dữ liệu và cách triển khai của mình. Khi module `orders` cần chức năng từ `catalog`, nó nên sử dụng hợp đồng mà `catalog` công khai, thay vì import repository, entity hoặc service nội bộ của module đó.
+In a modular monolith, application modules can run within the same Spring Boot application, yet each module still needs to retain ownership over its data and implementation. When the `orders` module needs functionality from `catalog`, it should use the contract that `catalog` exposes instead of importing that module's internal repositories, entities, or services.
 
-Spring Modulith mô hình hóa quy tắc này bằng package arrangement. Theo mặc định, các type nằm trực tiếp trong base package của module tạo thành API mặc định; các sub-package là nội bộ, trừ những package được công khai có chủ đích bằng `@NamedInterface`. `ApplicationModules.verify()` có thể phát hiện khi một module truy cập sub-package nội bộ của module khác.
+Spring Modulith models this rule using package arrangement. By default, types located directly in a module's base package form the default API; sub-packages are internal, except for packages intentionally exposed via `@NamedInterface`. `ApplicationModules.verify()` can detect when a module accesses an internal sub-package of another module.
 
-## 1. Cấu trúc package xác định API và phần nội bộ
+## 1. Package Structure Defines the API and Internal Parts
 
-Giả sử ứng dụng bán hàng có cấu trúc:
+Suppose an e-commerce application has the structure:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── catalog
-│   ├── ProductCatalog.java          # API mặc định
-│   ├── ProductSummary.java          # Kiểu dữ liệu công khai
+│   ├── ProductCatalog.java          # Default API
+│   ├── ProductSummary.java          # Public data type
 │   └── internal
 │       ├── DefaultProductCatalog.java
 │       ├── ProductEntity.java
@@ -23,18 +23,18 @@ com.example.shop
         └── OrderService.java
 ```
 
-Các package con trực tiếp `catalog` và `orders` là application module. Trong module `catalog`:
+The direct sub-packages `catalog` and `orders` are application modules. Inside the `catalog` module:
 
-- `com.example.shop.catalog` là base package và cung cấp API mặc định.
-- `com.example.shop.catalog.internal` là sub-package nội bộ.
-- Module khác có thể phụ thuộc vào type công khai ở base package.
-- Module khác không được truy cập type thuộc `internal` theo quy tắc closed module mặc định.
+- `com.example.shop.catalog` is the base package and provides the default API.
+- `com.example.shop.catalog.internal` is an internal sub-package.
+- Other modules may depend on public types in the base package.
+- Other modules may not access types in `internal` under the default closed module rules.
 
-Ranh giới này không phụ thuộc vào việc class được đánh dấu `public` hay `@Service`. Nó được xác định bởi mô hình package và các quy tắc kiến trúc mà Spring Modulith kiểm tra.
+This boundary does not depend on whether a class is marked `public` or `@Service`. It is determined by the package model and the architectural rules checked by Spring Modulith.
 
-## 2. Công khai hợp đồng mà consumer thực sự cần
+## 2. Expose the Contract Consumers Actually Need
 
-Module `catalog` nên công khai một hợp đồng theo nghiệp vụ, chẳng hạn khả năng tra cứu thông tin sản phẩm:
+The `catalog` module should expose a business-oriented contract, such as the ability to look up product information:
 
 ```java
 package com.example.shop.catalog;
@@ -48,7 +48,7 @@ public interface ProductCatalog {
 }
 ```
 
-Kiểu dữ liệu trả về cũng thuộc hợp đồng công khai:
+The returned data type is also part of the public contract:
 
 ```java
 package com.example.shop.catalog;
@@ -63,9 +63,9 @@ public record ProductSummary(
 }
 ```
 
-Hai type này cho module `orders` biết chức năng được hỗ trợ và dữ liệu có thể sử dụng. Chúng không để lộ entity JPA, repository hoặc cách `catalog` truy vấn dữ liệu.
+These two types tell the `orders` module what functionality is supported and what data is available to use. They do not leak JPA entities, repositories, or how `catalog` queries data.
 
-Implementation được giữ trong sub-package:
+The implementation stays in a sub-package:
 
 ```java
 package com.example.shop.catalog.internal;
@@ -97,11 +97,11 @@ class DefaultProductCatalog implements ProductCatalog {
 }
 ```
 
-Spring có thể quản lý `DefaultProductCatalog` như một bean, nhưng class đó vẫn là implementation nội bộ về mặt kiến trúc. Consumer không cần biết implementation cụ thể nào được inject.
+Spring can manage `DefaultProductCatalog` as a bean, yet that class remains an internal implementation architecturally. Consumers do not need to know which concrete implementation is injected.
 
-## 3. Truy cập implementation nội bộ là vi phạm boundary
+## 3. Accessing Internal Implementations Is a Boundary Violation
 
-Ví dụ sau là cách phụ thuộc không nên có:
+The following example shows a dependency that should not exist:
 
 ```java
 package com.example.shop.orders.internal;
@@ -120,11 +120,11 @@ class OrderService {
 }
 ```
 
-`ProductRepository` thuộc `catalog.internal`. `orders` đang phụ thuộc vào cách `catalog` lưu trữ sản phẩm thay vì phụ thuộc vào hợp đồng nghiệp vụ của catalog.
+`ProductRepository` belongs to `catalog.internal`. `orders` is depending on how `catalog` stores products instead of depending on catalog's business contract.
 
-Nếu `ProductRepository` là type `public`, Java compiler có thể cho phép import. Tuy nhiên, Spring Modulith xem đây là truy cập sub-package nội bộ và có thể báo vi phạm khi chạy `ApplicationModules.verify()`.
+If `ProductRepository` is a `public` type, the Java compiler may allow the import. However, Spring Modulith treats this as accessing an internal sub-package and can report a violation when running `ApplicationModules.verify()`.
 
-Consumer nên phụ thuộc vào API:
+The consumer should depend on the API:
 
 ```java
 package com.example.shop.orders.internal;
@@ -146,36 +146,36 @@ class OrderService {
     void validateProduct(UUID productId) {
         var product = productCatalog.findById(productId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Không tìm thấy sản phẩm"));
+                        new IllegalArgumentException("Product not found"));
 
-        // Dùng dữ liệu công khai để tiếp tục xử lý đơn hàng.
+        // Use public data to continue processing the order.
     }
 }
 ```
 
-Khi `catalog` thay JPA bằng JDBC hoặc một adapter khác, `orders` không cần thay đổi nếu hợp đồng `ProductCatalog` vẫn giữ nguyên ý nghĩa.
+When `catalog` replaces JPA with JDBC or another adapter, `orders` does not need to change as long as the `ProductCatalog` contract keeps its meaning.
 
-## 4. Java visibility không thay thế quy tắc module
+## 4. Java Visibility Does Not Replace Module Rules
 
-Java và Spring Modulith kiểm soát hai khía cạnh khác nhau:
+Java and Spring Modulith control two different dimensions:
 
-| Cơ chế | Kiểm soát điều gì? |
+| Mechanism | What does it control? |
 |---|---|
-| `public`, `protected`, package-private, `private` | Khả năng truy cập type và member theo ngôn ngữ Java |
-| Base package và sub-package | Ranh giới API mặc định và phần nội bộ của application module |
-| `@NamedInterface` | Công khai có chọn lọc một sub-package thành API của module |
-| `allowedDependencies` | Module nguồn được phép phụ thuộc vào module hoặc named interface nào |
-| `ApplicationModules.verify()` | Kiểm tra các quy tắc module trên dependency thực tế được phát hiện |
+| `public`, `protected`, package-private, `private` | Accessibility of types and members at the Java language level |
+| Base package and sub-packages | Default API boundary and internal part of an application module |
+| `@NamedInterface` | Selectively exposing a sub-package as a module API |
+| `allowedDependencies` | Which modules or named interfaces a source module is allowed to depend on |
+| `ApplicationModules.verify()` | Checking module rules against the actual detected dependencies |
 
-Một class `public` trong `catalog.internal` vẫn có thể bị Spring Modulith xem là nội bộ. Ngược lại, một class package-private vẫn không thể được Java truy cập từ package khác chỉ vì module đã công khai package đó. Muốn dùng API xuyên module, type phải có visibility Java phù hợp và nằm trong phần API được Spring Modulith công nhận.
+A `public` class in `catalog.internal` can still be considered internal by Spring Modulith. Conversely, a package-private class still cannot be accessed in Java from another package just because the module exposed that package. To use an API across modules, a type must have suitable Java visibility and reside in an API area recognized by Spring Modulith.
 
-Vì vậy, chỉ dùng `public` không đủ để công khai API kiến trúc. Hãy đặt type đúng package và dùng verification để bảo vệ ranh giới.
+Therefore, using `public` alone is not enough to expose an architectural API. Place types in the right package and use verification to protect boundaries.
 
-## 5. Công khai sub-package bằng Named Interface khi cần
+## 5. Exposing Sub-Packages with Named Interfaces When Needed
 
-Nếu module có nhiều nhóm API, ta không cần đưa tất cả type vào base package. Spring Modulith cho phép công khai một sub-package bằng `@NamedInterface`.
+If a module has multiple API groups, you do not need to put every type into the base package. Spring Modulith allows exposing a sub-package with `@NamedInterface`.
 
-Ví dụ module `catalog` có nhóm API truy vấn:
+For example, the `catalog` module has a query API group:
 
 ```text
 com.example.shop.catalog
@@ -189,22 +189,22 @@ com.example.shop.catalog
     └── DefaultProductCatalog.java
 ```
 
-Nội dung `query/package-info.java`:
+Contents of `query/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("query")
 package com.example.shop.catalog.query;
 ```
 
-Module khác có thể sử dụng type trong `catalog.query` vì package này đã được công khai có tên. Những package khác như `catalog.internal` vẫn là nội bộ nếu không được mở bằng một khai báo tương ứng.
+Other modules can use types in `catalog.query` because this package has been exposed with a name. Other packages such as `catalog.internal` remain internal unless opened with a corresponding declaration.
 
-Named interface giúp module sở hữu phân chia API theo nhóm có ý nghĩa. Chỉ nên công khai những hợp đồng mà consumer thực sự cần; không đánh dấu `internal`, `persistence` hoặc `adapter` thành named interface chỉ để làm cho dependency hiện tại qua được kiểm tra.
+Named interfaces help the owning module organize APIs into meaningful groups. Only expose contracts that consumers actually need; do not annotate `internal`, `persistence`, or `adapter` as named interfaces merely to make an existing dependency pass checks.
 
-## 6. Kết hợp API với allowedDependencies
+## 6. Combining APIs with allowedDependencies
 
-API trả lời câu hỏi **module khác được phép tham chiếu type nào của module này**. `allowedDependencies` trả lời câu hỏi **module hiện tại được phép phụ thuộc vào module hoặc named interface nào**. Hai quy tắc bổ sung cho nhau.
+The API answers the question: **which types of this module may other modules reference?** `allowedDependencies` answers the question: **which modules or named interfaces may the current module depend on?** These two rules complement each other.
 
-Ví dụ, module `orders` chỉ cần API truy vấn của `catalog`:
+For example, the `orders` module only needs the query API of `catalog`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -213,22 +213,22 @@ Ví dụ, module `orders` chỉ cần API truy vấn của `catalog`:
 package com.example.shop.orders;
 ```
 
-Khai báo này giới hạn dependency của `orders` vào named interface `query` của `catalog`. Nếu `orders` chỉ được phép dùng API ở base package của `catalog`, có thể khai báo tên module `catalog`.
+This declaration restricts `orders`'s dependency to the `query` named interface of `catalog`. If `orders` is only allowed to use the API in `catalog`'s base package, you can declare the module name `catalog`.
 
-Một số điểm cần phân biệt:
+A few points to distinguish:
 
-- Nếu không khai báo `allowedDependencies`, module không bị giới hạn bằng allow-list này; quy tắc truy cập API/internal vẫn được áp dụng.
-- Nếu khai báo `allowedDependencies = {}`, module không được phép phụ thuộc vào application module khác.
-- `allowedDependencies = "catalog"` không làm cho `catalog.internal` trở thành API.
-- `allowedDependencies = "catalog::query"` cho phép nhóm API `query`, nhưng không mở các sub-package nội bộ khác.
+- If `allowedDependencies` is not declared, the module is not restricted by this allow-list; API/internal access rules still apply.
+- If `allowedDependencies = {}` is declared, the module is not allowed to depend on any other application module.
+- `allowedDependencies = "catalog"` does not turn `catalog.internal` into an API.
+- `allowedDependencies = "catalog::query"` allows the `query` API group, but does not open other internal sub-packages.
 
-Do đó, allow-list rộng không thể thay thế thiết kế API. Một module có thể được phép phụ thuộc vào `catalog` nhưng vẫn vi phạm nếu import trực tiếp type từ `catalog.internal`.
+Therefore, a broad allow-list cannot replace API design. A module can be allowed to depend on `catalog` and still violate boundaries if it directly imports types from `catalog.internal`.
 
-## 7. Event cũng phải sử dụng hợp đồng công khai
+## 7. Events Must Also Use Public Contracts
 
-Giao tiếp qua event không loại bỏ yêu cầu về API. Event type được module phát hành sở hữu và cần được công khai ở base package hoặc named interface để module khác có thể tham chiếu.
+Communicating via events does not remove the API requirement. An event type is owned by the publishing module and needs to be exposed in the base package or a named interface so other modules can reference it.
 
-Ví dụ, module `orders` công bố event:
+For example, the `orders` module publishes an event:
 
 ```java
 package com.example.shop.orders;
@@ -239,7 +239,7 @@ public record OrderCompleted(UUID orderId) {
 }
 ```
 
-Module `inventory` lắng nghe event:
+The `inventory` module listens to the event:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -253,16 +253,16 @@ class InventoryEventHandler {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho sau khi đơn hàng hoàn tất.
+        // Update inventory after the order completes.
     }
 }
 ```
 
-`inventory` phụ thuộc vào hợp đồng event `OrderCompleted` của `orders`. Nó không cần truy cập implementation nội bộ của `orders`. Hướng dependency do listener tạo ra vẫn phải phù hợp với `allowedDependencies` và đồ thị module.
+`inventory` depends on `orders`'s `OrderCompleted` event contract. It does not need to access `orders`'s internal implementation. The dependency direction created by the listener must still match `allowedDependencies` and the module graph.
 
-## 8. Kiểm tra quy tắc chỉ truy cập API bằng verify()
+## 8. Enforcing API-Only Access with verify()
 
-Spring Modulith cung cấp `ApplicationModules.verify()` để kiểm tra cấu trúc và dependency giữa các application module. Có thể đặt bài kiểm tra trong test sources:
+Spring Modulith provides `ApplicationModules.verify()` to check structure and dependencies between application modules. You can place the check in test sources:
 
 ```java
 package com.example.shop;
@@ -279,33 +279,33 @@ class ModularityTests {
 }
 ```
 
-Khi test chạy, Spring Modulith phân tích các dependency giữa module và kiểm tra những quy tắc như:
+When the test runs, Spring Modulith analyzes dependencies between modules and checks rules such as:
 
-- Không truy cập sub-package nội bộ của closed module khác.
-- Chỉ phụ thuộc vào module hoặc named interface được allow-list cho phép, nếu module có khai báo giới hạn.
-- Không tạo chu trình dependency giữa các module theo quy tắc verification.
+- No access to internal sub-packages of another closed module.
+- Only depending on modules or named interfaces permitted by the allow-list, if the module declares restrictions.
+- No dependency cycles between modules according to verification rules.
 
-Nếu `orders` import `catalog.internal.ProductRepository`, verification có thể thất bại dù Java compiler chấp nhận class đó. Hãy thay import bằng API công khai hoặc xem lại quyền sở hữu nghiệp vụ nếu consumer thực sự cần một khả năng chưa được catalog cung cấp.
+If `orders` imports `catalog.internal.ProductRepository`, verification can fail even though the Java compiler accepts that class. Replace the import with a public API, or re-evaluate business ownership if the consumer genuinely needs a capability not yet provided by catalog.
 
-## 9. Open module là ngoại lệ cần kiểm soát
+## 9. Open Modules Are Exceptions That Need Control
 
-`@ApplicationModule(type = Type.OPEN)` nới lỏng quy tắc truy cập internal package: các type trong sub-package được đưa vào unnamed interface, trừ type hoặc package được gán named interface riêng. Open module cũng bị loại khỏi thuật toán phát hiện chu trình.
+`@ApplicationModule(type = Type.OPEN)` relaxes internal package access rules: types in sub-packages are placed into the unnamed interface, unless a type or package is assigned to a separate named interface. Open modules are also excluded from the cycle detection algorithm.
 
-Open module có thể hữu ích khi chuyển đổi một codebase legacy, trong đó nhiều module đang truy cập lẫn nhau qua các package con. Tuy nhiên, nó làm giảm khả năng bảo vệ boundary. Với module mới hoặc đã có API rõ ràng, nên giữ `CLOSED` mặc định và chỉ công khai các hợp đồng cần thiết.
+Open modules can be helpful when migrating a legacy codebase where many modules access one another across sub-packages. However, it reduces boundary protection. For new modules or modules that already have clear APIs, keep the default `CLOSED` setting and expose only the contracts needed.
 
-Không nên đánh dấu module là `OPEN` chỉ để bỏ qua một lỗi truy cập internal. Hãy xem lỗi verification là tín hiệu để xác định API còn thiếu hoặc dependency đang đi sai hướng.
+Do not mark a module as `OPEN` just to bypass an internal access error. Treat a verification failure as a signal to identify a missing API or a dependency pointing in the wrong direction.
 
-## 10. Quy trình áp dụng trong dự án
+## 10. Workflow for Applying This in a Project
 
-Khi một module cần sử dụng chức năng của module khác, hãy thực hiện theo thứ tự:
+When a module needs functionality from another module, follow this order:
 
-1. Xác định module sở hữu hành vi hoặc dữ liệu cần dùng.
-2. Thiết kế interface, DTO hoặc event type diễn đạt hợp đồng nghiệp vụ.
-3. Đặt hợp đồng ở base package hoặc named interface của module sở hữu.
-4. Giữ service triển khai, repository, entity và adapter trong sub-package nội bộ.
-5. Cập nhật consumer để chỉ import các type thuộc API công khai.
-6. Khai báo `allowedDependencies` đủ hẹp nếu muốn giới hạn hướng phụ thuộc.
-7. Chạy `ApplicationModules.of(ShopApplication.class).verify()` trong kiểm thử kiến trúc.
-8. Khi verification thất bại, truy vết source type và target type, rồi sửa hợp đồng hoặc hướng phụ thuộc thay vì mở rộng internal package một cách tùy tiện.
+1. Identify the module that owns the needed behavior or data.
+2. Design an interface, DTO, or event type expressing the business contract.
+3. Place the contract in the owning module's base package or a named interface.
+4. Keep implementing services, repositories, entities, and adapters in internal sub-packages.
+5. Update consumers to import only types belonging to the public API.
+6. Declare a sufficiently narrow `allowedDependencies` list if you want to restrict dependency directions.
+7. Run `ApplicationModules.of(ShopApplication.class).verify()` in architectural tests.
+8. When verification fails, trace the source type and target type, then fix the contract or dependency direction instead of arbitrarily opening internal packages.
 
-Một boundary có ý nghĩa khi consumer chỉ biết hợp đồng mà nó cần, module sở hữu vẫn tự do thay đổi implementation và các quy tắc đó được kiểm tra tự động. Spring Modulith giúp phát hiện những truy cập xuyên module không đúng ý định, để modular monolith duy trì được ranh giới nghiệp vụ khi codebase phát triển.
+A boundary is meaningful when consumers only know the contracts they need, the owning module remains free to change its implementation, and those rules are verified automatically. Spring Modulith helps catch unintended cross-module accesses so a modular monolith preserves its business boundaries as the codebase grows.

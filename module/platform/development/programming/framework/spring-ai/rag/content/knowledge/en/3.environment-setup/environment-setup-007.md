@@ -1,27 +1,27 @@
-# Chạy kho vector và dịch vụ mô hình cục bộ hoặc từ xa
+# Running Vector Stores and Model Services Locally or Remotely
 
-Ứng dụng Spring AI RAG cần kết nối ít nhất đến một dịch vụ embedding, một mô hình sinh câu trả lời và một kho vector. Các thành phần này có thể chạy trên máy phát triển, trong Docker hoặc trên hạ tầng do nhà cung cấp quản lý. Việc chọn cách triển khai ảnh hưởng đến cấu hình kết nối, độ trễ, chi phí, bảo mật dữ liệu và cách vận hành ứng dụng.
+A Spring AI RAG application must connect to at least one embedding service, one answer-generation model, and one vector store. These components can run on a development machine, inside Docker, or on provider-managed infrastructure. Your deployment topology affects connection configuration, latency, cost, data security, and application operations.
 
-Trong Spring AI, `EmbeddingModel` chuyển văn bản thành vector; `ChatModel` tạo câu trả lời; `VectorStore` lưu và truy xuất `Document`. Ba vai trò này độc lập về mặt kiến trúc. Ví dụ, ứng dụng có thể dùng Ollama cục bộ để tạo embedding, một API từ xa để sinh câu trả lời và PostgreSQL có pgvector làm kho vector. Điều quan trọng là cấu hình từng dịch vụ đúng endpoint, thông tin xác thực và định dạng dữ liệu.
+In Spring AI, `EmbeddingModel` converts text into vectors; `ChatModel` generates answers; `VectorStore` stores and retrieves `Document` instances. These three roles are architecturally independent. For instance, an application can use local Ollama for embeddings, a remote API for answer generation, and PostgreSQL with pgvector as the vector store. The key is configuring each service with the right endpoint, credentials, and data format.
 
-## 1. Chọn cách bố trí môi trường
+## 1. Choosing an Environment Layout
 
-Trước khi cài đặt, hãy quyết định dịch vụ nào chạy ở đâu. Môi trường phát triển thường ưu tiên cách chạy dễ tái tạo và ít phụ thuộc tài khoản bên ngoài. Môi trường triển khai có thể dùng dịch vụ được quản lý để giảm công việc vận hành, hoặc tiếp tục chạy mô hình và kho dữ liệu trong mạng riêng khi yêu cầu dữ liệu đòi hỏi.
+Before installing anything, decide which service runs where. Development environments typically prioritize reproducibility and minimal reliance on external accounts. Deployment environments may use managed services to reduce operational overhead, or keep models and data stores inside a private network when data requirements demand it.
 
-| Thành phần | Chạy cục bộ | Chạy từ xa hoặc được quản lý |
+| Component | Local Execution | Remote or Managed Execution |
 |---|---|---|
-| Kho vector | PostgreSQL + pgvector hoặc Qdrant trong Docker | PostgreSQL/pgvector, Qdrant hoặc dịch vụ vector được quản lý qua mạng riêng hay endpoint bảo mật |
-| Embedding model | Ollama hoặc runtime mô hình trên máy chủ nội bộ | API embedding của nhà cung cấp mô hình |
-| Chat model | Ollama hoặc máy chủ suy luận nội bộ | API chat/completion của nhà cung cấp mô hình |
-| Cấu hình kết nối | `localhost` khi ứng dụng chạy trên máy host; tên service khi chạy cùng Docker network | DNS hoặc endpoint do nhà cung cấp cấp, TLS và thông tin xác thực |
+| Vector store | PostgreSQL + pgvector or Qdrant in Docker | PostgreSQL/pgvector, Qdrant, or a managed vector service over a private network or secured endpoint |
+| Embedding model | Ollama or a model runtime on an internal server | Model provider's embedding API |
+| Chat model | Ollama or an internal inference server | Model provider's chat/completion API |
+| Connection settings | `localhost` when the app runs on the host; service name when on the same Docker network | Provider-supplied DNS or endpoint, TLS, and credentials |
 
-Không bắt buộc cả ba thành phần phải cùng một nơi. Có thể giữ vector store trong mạng riêng và gọi mô hình từ xa; cũng có thể dùng mô hình cục bộ nhưng lưu vector ở một dịch vụ được quản lý. Hãy đánh giá vị trí dữ liệu, quy định xử lý dữ liệu, độ trễ mạng, ngân sách và năng lực vận hành trước khi chọn.
+All three components do not have to live in the same place. You can keep the vector store in a private network and call a remote model; or run local models while storing vectors in a managed service. Evaluate data residency, data processing regulations, network latency, budget, and operational capacity before choosing.
 
-## 2. Chuẩn bị phiên bản và dependency Spring AI
+## 2. Preparing Spring AI Versions and Dependencies
 
-Spring AI cung cấp các starter để tự cấu hình `ChatModel`, `EmbeddingModel` và `VectorStore`. Hãy dùng một phiên bản Spring AI tương thích với phiên bản Spring Boot của dự án, quản lý phiên bản bằng Spring AI BOM và tránh trộn starter từ nhiều dòng phiên bản.
+Spring AI provides starters to auto-configure `ChatModel`, `EmbeddingModel`, and `VectorStore`. Use a Spring AI version compatible with your project's Spring Boot version, manage versions via the Spring AI BOM, and avoid mixing starters from different release lines.
 
-Ví dụ Maven cho cấu hình chạy cục bộ với Ollama và pgvector:
+Maven example for a local setup using Ollama and pgvector:
 
 ```xml
 <dependencyManagement>
@@ -57,15 +57,15 @@ Ví dụ Maven cho cấu hình chạy cục bộ với Ollama và pgvector:
 </dependencies>
 ```
 
-Khai báo giá trị `spring-ai.version` trong phần `properties` của POM theo phiên bản tương thích với Spring Boot đang dùng. Khi dùng API OpenAI cho mô hình từ xa, thay starter Ollama bằng `spring-ai-starter-model-openai`. Nếu chọn một vector store khác, thay starter pgvector bằng starter tương ứng với implementation đó. Tên artifact và cấu hình có thể thay đổi theo phiên bản Spring AI; hãy đối chiếu tài liệu đúng phiên bản mà dự án đang quản lý.
+Declare `spring-ai.version` in the POM's `properties` section using a version compatible with your Spring Boot version. When using the OpenAI API for remote models, replace the Ollama starter with `spring-ai-starter-model-openai`. If choosing another vector store, replace the pgvector starter with the starter for that implementation. Artifact names and settings can vary across Spring AI versions; check the documentation for the exact version your project manages.
 
-Hai nhóm cấu hình nên được tách bằng Spring Profile, chẳng hạn `local` và `remote`. Cách này giúp thay đổi endpoint và credential theo môi trường mà không phải sửa mã nguồn. Không nên để hai cấu hình cùng tạo nhiều bean `ChatModel` hoặc `EmbeddingModel` không phân biệt; nếu cần dùng đồng thời nhiều nhà cung cấp, hãy khai báo và inject bean có tên hoặc qualifier rõ ràng.
+Separate the two configuration sets using Spring Profiles, such as `local` and `remote`. This allows switching endpoints and credentials per environment without editing source code. Avoid letting two configurations both create ambiguous `ChatModel` or `EmbeddingModel` beans; if you need multiple providers simultaneously, declare and inject beans with explicit names or qualifiers.
 
-## 3. Chạy PostgreSQL có pgvector bằng Docker
+## 3. Running PostgreSQL with pgvector Using Docker
 
-pgvector là phần mở rộng của PostgreSQL để lưu vector và thực hiện tìm kiếm tương đồng. Đây là lựa chọn thuận tiện khi ứng dụng đã dùng PostgreSQL hoặc cần lưu metadata và dữ liệu nghiệp vụ trong cùng một hệ quản trị.
+pgvector is a PostgreSQL extension for storing vectors and running similarity search. It is a convenient option when the application already uses PostgreSQL or needs to store metadata and business data in the same database system.
 
-Tạo file `compose.yaml` ở thư mục vận hành môi trường phát triển:
+Create a `compose.yaml` file in your development environment folder:
 
 ```yaml
 services:
@@ -89,7 +89,7 @@ volumes:
   rag-postgres-data:
 ```
 
-Khởi động dịch vụ:
+Start the service:
 
 ```bash
 docker compose up -d postgres
@@ -97,11 +97,11 @@ docker compose ps
 docker compose exec postgres pg_isready -U rag -d rag
 ```
 
-Lệnh `pg_isready` xác nhận PostgreSQL đã sẵn sàng nhận kết nối. Volume `rag-postgres-data` giữ dữ liệu sau khi container được tạo lại. Khi thử nghiệm, có thể xóa volume để tạo môi trường sạch, nhưng thao tác đó xóa toàn bộ dữ liệu trong volume; không dùng lệnh xóa volume như một bước khởi động thông thường.
+The `pg_isready` command confirms PostgreSQL is ready to accept connections. The `rag-postgres-data` volume preserves data across container recreations. During testing, you can remove the volume for a clean slate, though that deletes all data inside the volume; do not treat volume deletion as a routine startup step.
 
-Nếu chạy ứng dụng trực tiếp trên máy host, JDBC URL thường trỏ đến `localhost:5432`. Nếu ứng dụng cũng chạy trong Docker Compose, hãy dùng tên service `postgres` làm hostname, ví dụ `jdbc:postgresql://postgres:5432/rag`. `localhost` bên trong container là chính container ứng dụng, không phải máy host hoặc container PostgreSQL.
+If running the application directly on the host machine, the JDBC URL typically points to `localhost:5432`. If the application also runs inside Docker Compose, use the service name `postgres` as the hostname, e.g., `jdbc:postgresql://postgres:5432/rag`. Inside a container, `localhost` refers to the application container itself, not the host machine or the PostgreSQL container.
 
-Spring AI có thể khởi tạo extension và bảng vector trong môi trường phát triển. Ví dụ cấu hình dưới đây giả định embedding model tạo vector 768 chiều:
+Spring AI can initialize the extension and vector table in development environments. The example configuration below assumes an embedding model producing 768-dimensional vectors:
 
 ```yaml
 spring:
@@ -118,13 +118,13 @@ spring:
         distance-type: COSINE_DISTANCE
 ```
 
-`initialize-schema: true` thuận tiện khi dựng môi trường thử nghiệm. Với môi trường dùng chung hoặc production, nên quản lý extension, bảng và index bằng migration có kiểm soát; cấu hình ứng dụng không nên tự ý thay đổi schema khi khởi động. Tên bảng, schema, loại index và phép đo khoảng cách có thể được điều chỉnh theo phiên bản Spring AI và yêu cầu truy vấn.
+`initialize-schema: true` is convenient when setting up a test environment. For shared or production environments, manage extensions, tables, and indexes via controlled migrations; application configuration should not alter schemas automatically at startup. Table names, schemas, index types, and distance metrics can be adjusted per Spring AI version and query requirements.
 
-## 4. Chạy mô hình cục bộ với Ollama
+## 4. Running Local Models with Ollama
 
-Ollama cung cấp API HTTP để chạy mô hình trên máy phát triển hoặc máy chủ nội bộ. Cài Ollama theo hệ điều hành, khởi động dịch vụ rồi tải riêng mô hình chat và mô hình embedding. Hai mô hình có nhiệm vụ khác nhau: mô hình chat tạo câu trả lời, còn mô hình embedding mã hóa tài liệu và câu hỏi thành vector.
+Ollama provides an HTTP API to run models on a development machine or internal server. Install Ollama for your OS, start the service, and pull the chat model and embedding model separately. The two models serve different tasks: the chat model generates answers, while the embedding model encodes documents and questions into vectors.
 
-Ví dụ tải hai mô hình thường dùng:
+Example pulling two commonly used models:
 
 ```bash
 ollama pull llama3.2
@@ -132,13 +132,13 @@ ollama pull nomic-embed-text
 ollama list
 ```
 
-Nếu Ollama chạy trên máy host, endpoint mặc định thường là `http://localhost:11434`. Có thể kiểm tra API và danh sách model bằng:
+If Ollama runs on the host machine, the default endpoint is typically `http://localhost:11434`. You can inspect the API and model list using:
 
 ```bash
 curl http://localhost:11434/api/tags
 ```
 
-Nếu muốn chạy Ollama trong Docker cùng PostgreSQL, thêm service sau dưới khóa `services` trong `compose.yaml`:
+If you want to run Ollama in Docker alongside PostgreSQL, add the following service under `services` in `compose.yaml`:
 
 ```yaml
   ollama:
@@ -149,9 +149,9 @@ Nếu muốn chạy Ollama trong Docker cùng PostgreSQL, thêm service sau dư�
       - rag-ollama-data:/root/.ollama
 ```
 
-Đồng thời thêm `rag-ollama-data:` vào khối `volumes` đã khai báo ở cuối file Compose.
+Also add `rag-ollama-data:` to the `volumes` block declared at the bottom of the Compose file.
 
-Sau khi khởi động, tải model trong container:
+After startup, pull the models inside the container:
 
 ```bash
 docker compose up -d ollama
@@ -160,9 +160,9 @@ docker compose exec ollama ollama pull nomic-embed-text
 docker compose exec ollama ollama list
 ```
 
-Nếu ứng dụng chạy trên host, cấu hình Ollama bằng `localhost`. Nếu ứng dụng chạy trong cùng Docker network, dùng `http://ollama:11434`. Không dùng địa chỉ `localhost` của host trong cấu hình container trừ khi đã thiết lập rõ cách container truy cập host.
+If the application runs on the host, configure Ollama with `localhost`. If the application runs on the same Docker network, use `http://ollama:11434`. Do not use the host's `localhost` address inside container settings unless host access from containers has been explicitly configured.
 
-Ví dụ `application-local.yml` kết nối Spring AI đến Ollama và pgvector:
+Example `application-local.yml` connecting Spring AI to Ollama and pgvector:
 
 ```yaml
 spring:
@@ -187,11 +187,11 @@ spring:
         distance-type: COSINE_DISTANCE
 ```
 
-Trong ví dụ này, `nomic-embed-text` thường tạo embedding 768 chiều. Hãy xác nhận số chiều của model và cấu hình thực tế trước khi khởi tạo bảng. Model chạy cục bộ có thể cần tải nhiều gigabyte dữ liệu và tiêu thụ đáng kể RAM, VRAM hoặc CPU. Tốc độ phản hồi còn phụ thuộc kích thước model, lượng người dùng đồng thời và cấu hình phần cứng; chạy được một yêu cầu thử nghiệm chưa có nghĩa máy chủ đủ sức phục vụ tải production.
+In this example, `nomic-embed-text` typically produces 768-dimensional embeddings. Confirm the model's dimensions and actual settings before initializing the table. Locally run models may require downloading several gigabytes of data and consume significant RAM, VRAM, or CPU. Response speed also depends on model size, concurrent users, and hardware specs; succeeding on a single test request does not mean the server can handle production load.
 
-## 5. Kết nối mô hình từ xa
+## 5. Connecting to Remote Models
 
-Khi dùng dịch vụ mô hình từ xa, Spring AI gửi yêu cầu qua HTTPS đến API của nhà cung cấp. Ví dụ dưới đây dùng starter OpenAI và một embedding model có kích thước vector mặc định 1536 chiều:
+When using a remote model service, Spring AI sends requests over HTTPS to the provider's API. The example below uses the OpenAI starter and an embedding model with a default vector size of 1536 dimensions:
 
 ```yaml
 spring:
@@ -216,28 +216,28 @@ spring:
         distance-type: COSINE_DISTANCE
 ```
 
-Các biến `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, `RAG_DATABASE_URL` và credential cơ sở dữ liệu phải được cấp qua môi trường chạy, secret manager hoặc cấu hình bảo mật của nền tảng triển khai. Không ghi khóa API thật vào Git, Docker image, log hoặc tài liệu. Chỉ cấp quyền và hạn mức cần thiết cho credential của từng môi trường.
+Variables such as `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, `RAG_DATABASE_URL`, and database credentials must be supplied via the runtime environment, a secret manager, or the deployment platform's security configuration. Never write real API keys into Git, Docker images, logs, or documentation. Grant only the necessary permissions and quotas to each environment's credentials.
 
-Với API từ xa, cần xác định rõ endpoint, model deployment hoặc model ID, khu vực xử lý dữ liệu, giới hạn tốc độ, timeout và chính sách lưu giữ dữ liệu của nhà cung cấp. Nếu dùng một endpoint tương thích OpenAI do tổ chức tự vận hành, cấu hình `base-url` và các tùy chọn riêng của provider theo tài liệu của starter đang dùng.
+For remote APIs, clearly identify the endpoint, model deployment or model ID, data processing region, rate limits, timeouts, and the provider's data retention policy. If using an organization-hosted OpenAI-compatible endpoint, configure `base-url` and provider-specific options according to the starter documentation.
 
-## 6. Kết hợp dịch vụ cục bộ và từ xa
+## 6. Combining Local and Remote Services
 
-Có thể kết hợp mô hình và kho vector theo nhiều cách. Ví dụ, dùng Ollama để embedding cục bộ nhưng dùng chat model từ xa để có chất lượng sinh tốt hơn; hoặc dùng API embedding từ xa nhưng giữ PostgreSQL trong mạng riêng. Mỗi cách có điểm đánh đổi riêng:
+Models and vector stores can be combined in various ways. For example, use Ollama for local embeddings paired with a remote chat model for higher generation quality; or use a remote embedding API while keeping PostgreSQL inside a private network. Each approach carries trade-offs:
 
-| Kiểu kết hợp | Lợi ích | Điều cần kiểm tra |
+| Combination | Benefits | Things to Verify |
 |---|---|---|
-| Embedding cục bộ, chat từ xa | Nội dung gửi đi để embedding có thể được giữ trong hạ tầng nội bộ; chat model tận dụng năng lực dịch vụ ngoài | Câu hỏi và các chunk truy xuất vẫn có thể được gửi đến chat provider; cần đánh giá chính sách dữ liệu đầu ra |
-| Embedding từ xa, chat cục bộ | Tận dụng embedding API và giữ bước sinh câu trả lời trên hạ tầng riêng | Văn bản tài liệu và câu hỏi được gửi đến embedding provider; cần đánh giá quyền gửi dữ liệu |
-| Vector store từ xa, mô hình cục bộ | Giảm công việc vận hành kho vector, giữ suy luận trong mạng nội bộ | Bảo mật kết nối, vị trí dữ liệu, độ trễ và chi phí truy vấn kho |
-| Toàn bộ cục bộ | Có thể kiểm soát mạng và dữ liệu tốt hơn, không phụ thuộc API bên ngoài khi đã tải model | Cần tự quản lý phần cứng, dung lượng, cập nhật model, sao lưu và khả năng phục vụ đồng thời |
+| Local embeddings, remote chat | Content sent for embedding stays inside internal infrastructure; chat model leverages external service capabilities | Questions and retrieved chunks may still be sent to the chat provider; assess outbound data policies |
+| Remote embeddings, local chat | Leverages embedding API while keeping answer generation on private infrastructure | Document text and questions are sent to the embedding provider; evaluate data transmission permissions |
+| Remote vector store, local models | Reduces vector store operations while keeping inference inside the internal network | Connection security, data residency, latency, and store query costs |
+| Fully local | Stronger network and data control; no external API dependency once models are pulled | Must manage hardware, capacity, model updates, backups, and concurrency yourself |
 
-Không nên thay embedding model giữa hai lần nạp và truy vấn trong cùng một collection. Vector của tài liệu và vector của câu hỏi phải được tạo trong cùng không gian embedding tương thích. Khi đổi model hoặc số chiều, hãy tạo lại embedding cho dữ liệu hiện có hoặc tạo collection mới, kiểm tra kết quả rồi chuyển truy vấn sang chỉ mục mới.
+Do not change embedding models between ingestion and querying within the same collection. Document vectors and query vectors must be produced in the same compatible embedding space. When changing models or dimensions, re-embed existing data or create a new collection, verify results, and then switch queries to the new index.
 
-Nếu ứng dụng chủ động cấu hình nhiều provider, cần chỉ rõ `EmbeddingModel` nào được `VectorStore` sử dụng và `ChatModel` nào phục vụ sinh câu trả lời. Việc chỉ thêm nhiều starter vào classpath không tự xác định được ý định sử dụng của ứng dụng; các bean trùng loại có thể gây lỗi khởi động hoặc kết nối nhầm dịch vụ.
+If the application intentionally configures multiple providers, explicitly specify which `EmbeddingModel` is used by `VectorStore` and which `ChatModel` handles answer generation. Merely putting multiple starters on the classpath does not convey the application's intent; duplicate bean types can cause startup failures or connect to the wrong service.
 
-## 7. Chạy ứng dụng theo Spring Profile
+## 7. Running the Application with Spring Profiles
 
-Đặt cấu hình cục bộ trong `application-local.yml`, cấu hình dịch vụ từ xa trong `application-remote.yml`, sau đó kích hoạt profile phù hợp khi chạy ứng dụng. Ví dụ trên PowerShell:
+Place local configuration in `application-local.yml` and remote service configuration in `application-remote.yml`, then activate the appropriate profile when starting the application. Example on PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
@@ -245,7 +245,7 @@ $env:RAG_DB_PASSWORD = "rag-local-only"
 .\mvnw.cmd spring-boot:run
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=local
@@ -253,11 +253,11 @@ export RAG_DB_PASSWORD=rag-local-only
 ./mvnw spring-boot:run
 ```
 
-Khi chạy profile `remote`, hãy cấp các biến môi trường tương ứng cho endpoint và credential từ xa. Mật khẩu mặc định trong ví dụ chỉ dùng cho máy phát triển cô lập; hãy thay bằng secret riêng và không tái sử dụng ở môi trường dùng chung. Nếu ứng dụng chạy trong Docker Compose, có thể khai báo `SPRING_PROFILES_ACTIVE` và các biến cần thiết trong cấu hình triển khai, đồng thời dùng tên service làm hostname cho các dịch vụ cùng network.
+When running the `remote` profile, supply the corresponding environment variables for remote endpoints and credentials. The default password in the example is strictly for an isolated development machine; replace it with a proper secret and do not reuse it in shared environments. If the application runs inside Docker Compose, declare `SPRING_PROFILES_ACTIVE` and required variables in the deployment configuration, and use service names as hostnames for services sharing the network.
 
-## 8. Kiểm tra kết nối từ ứng dụng
+## 8. Verifying Connections from the Application
 
-Kiểm tra container và API bên ngoài trước khi tìm lỗi trong mã nguồn:
+Check containers and external APIs before looking for bugs in source code:
 
 ```bash
 docker compose ps
@@ -266,7 +266,7 @@ docker compose exec ollama ollama list
 curl http://localhost:11434/api/tags
 ```
 
-Sau đó khởi động Spring Boot bằng profile tương ứng và xem log khởi động. Với Actuator, có thể bật endpoint health để kiểm tra ứng dụng và các health indicator đã được cấu hình:
+Then start Spring Boot with the corresponding profile and inspect startup logs. With Actuator, you can enable the health endpoint to check the application and configured health indicators:
 
 ```yaml
 management:
@@ -279,7 +279,7 @@ management:
       show-details: never
 ```
 
-Health endpoint tổng quát không chứng minh toàn bộ pipeline RAG hoạt động đúng. Nên có một kiểm tra tích hợp chạy trong môi trường thử nghiệm để ghi một `Document`, tìm lại nó và gọi mô hình chat. Ví dụ kiểm tra vector store:
+A generic health endpoint does not prove the entire RAG pipeline works properly. Maintain an integration test running in a test environment to write a `Document`, search for it, and invoke the chat model. Vector store check example:
 
 ```java
 @SpringBootTest
@@ -291,7 +291,7 @@ class VectorStoreConnectionTest {
     @Test
     void canWriteAndSearchDocument() {
         Document document = new Document(
-            "Quy trình hoàn tiền yêu cầu xác minh mã đơn hàng.",
+            "The refund process requires verifying the order ID.",
             Map.of("source_id", "environment-smoke-test")
         );
 
@@ -299,7 +299,7 @@ class VectorStoreConnectionTest {
 
         List<Document> results = vectorStore.similaritySearch(
             SearchRequest.builder()
-                .query("Cần xác minh thông tin nào khi hoàn tiền?")
+                .query("What information needs to be verified for a refund?")
                 .topK(1)
                 .build()
         );
@@ -309,29 +309,29 @@ class VectorStoreConnectionTest {
 }
 ```
 
-Kiểm tra này đồng thời xác nhận ứng dụng có thể gọi embedding model, ghi vector vào kho và truy xuất kết quả. Dùng collection hoặc database thử nghiệm riêng để tránh làm bẩn dữ liệu dùng chung; dọn dữ liệu kiểm tra sau khi chạy nếu môi trường cần giữ sạch. Có thể bổ sung một smoke test riêng cho `ChatModel` để xác nhận credential, endpoint và model chat hoạt động.
+This test simultaneously confirms the application can invoke the embedding model, write vectors to the store, and retrieve results. Use a dedicated test collection or database to avoid polluting shared data; clean up test records afterward if the environment must remain clean. You can add a separate smoke test for `ChatModel` to confirm credentials, endpoints, and the chat model work.
 
-## 9. Xử lý lỗi kết nối thường gặp
+## 9. Troubleshooting Common Connection Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 |---|---|---|
-| Connection refused đến PostgreSQL | Container chưa chạy, sai cổng hoặc hostname | Kiểm tra `docker compose ps`, healthcheck, port mapping và JDBC URL |
-| Ứng dụng trong Docker không kết nối được `localhost` | `localhost` trỏ vào container ứng dụng | Dùng hostname service như `postgres` hoặc `ollama` trong cùng network |
-| Ollama báo model không tồn tại | Chưa tải model hoặc tên model trong cấu hình sai | Chạy `ollama list`, tải model và kiểm tra đúng tên đã cấu hình |
-| API mô hình từ xa trả về 401 hoặc 403 | API key sai, hết hạn hoặc thiếu quyền | Kiểm tra secret được cấp cho process, quyền model và cấu hình provider |
-| API từ xa trả về 429 hoặc timeout | Vượt giới hạn tốc độ, dịch vụ bận hoặc timeout quá ngắn | Giới hạn concurrency, thêm retry có backoff và cấu hình timeout phù hợp |
-| Lỗi không tương thích số chiều vector | Cấu hình pgvector khác số chiều embedding model | Xác nhận số chiều, dùng schema/collection tương thích và tạo lại embedding nếu cần |
-| Không tìm thấy extension hoặc bảng vector | Schema chưa được khởi tạo hoặc migration chưa chạy | Kiểm tra quyền database, extension `vector` và migration đã áp dụng |
-| Kết quả truy xuất kém sau khi đổi model | Vector tài liệu và vector truy vấn được tạo bởi model khác nhau | Đồng bộ model embedding và lập chỉ mục lại dữ liệu |
+| Connection refused to PostgreSQL | Container not running, wrong port, or wrong hostname | Check `docker compose ps`, healthcheck, port mapping, and JDBC URL |
+| App inside Docker cannot reach `localhost` | `localhost` refers to the app container itself | Use service hostnames such as `postgres` or `ollama` on the same network |
+| Ollama reports model does not exist | Model not pulled or wrong model name in configuration | Run `ollama list`, pull the model, and check the exact configured name |
+| Remote model API returns 401 or 403 | Invalid or expired API key, or insufficient permissions | Check the secret passed to the process, model permissions, and provider settings |
+| Remote API returns 429 or timeout | Rate limit exceeded, service busy, or timeout too short | Limit concurrency, add backoff retries, and configure appropriate timeouts |
+| Vector dimension mismatch error | pgvector configuration differs from embedding model dimensions | Confirm dimensions, use a compatible schema/collection, and re-embed if needed |
+| Extension or vector table not found | Schema not initialized or migrations not run | Check database permissions, `vector` extension, and applied migrations |
+| Poor retrieval quality after switching models | Document vectors and query vectors generated by different models | Align embedding models and re-index data |
 
-Khi retry, chỉ tự động thử lại lỗi tạm thời như timeout hoặc giới hạn tốc độ theo chính sách của provider. Không retry vô hạn lỗi xác thực, cấu hình sai hoặc yêu cầu không hợp lệ. Giới hạn số lần thử, dùng backoff có jitter và theo dõi tỷ lệ lỗi để tránh làm tăng tải khi dịch vụ đang gặp sự cố.
+When retrying, only auto-retry transient errors such as timeouts or rate limits according to the provider's policy. Do not infinitely retry authentication errors, misconfigurations, or invalid requests. Cap retry attempts, use backoff with jitter, and monitor error rates to avoid amplifying load during service incidents.
 
-## 10. Chuẩn bị môi trường triển khai ổn định
+## 10. Preparing a Stable Deployment Environment
 
-Docker Compose phù hợp để tái tạo môi trường phát triển và thử nghiệm. Khi triển khai, cần quản lý riêng vòng đời của database và model service: lưu trữ bền vững, sao lưu và phục hồi dữ liệu vector; cập nhật image có kiểm soát; theo dõi tài nguyên CPU, RAM, GPU, dung lượng đĩa và số kết nối; thiết lập readiness, timeout và giới hạn concurrency.
+Docker Compose is well suited for reproducing development and testing environments. When deploying, manage the lifecycles of databases and model services separately: durable storage, backups and restores for vector data; controlled image updates; monitoring CPU, RAM, GPU, disk space, and connection counts; and configuring readiness probes, timeouts, and concurrency limits.
 
-Với kho vector từ xa, chỉ mở kết nối từ mạng ứng dụng được phép, dùng TLS, xác thực riêng cho từng môi trường và giới hạn quyền truy cập. Với mô hình từ xa, xác định rõ loại dữ liệu được phép gửi, endpoint và khu vực xử lý, chính sách lưu log của provider, hạn mức chi phí và cơ chế xử lý khi dịch vụ không khả dụng. Với mô hình cục bộ, cần theo dõi phiên bản model, checksum hoặc nguồn tải, tài nguyên phần cứng và kế hoạch nâng cấp.
+For remote vector stores, allow connections only from authorized application networks, enforce TLS, use per-environment authentication, and restrict access permissions. For remote models, clearly define allowed data types, endpoints and processing regions, provider log retention policies, cost budgets, and fallback handling when the service is unavailable. For local models, track model versions, checksums or download sources, hardware resources, and upgrade plans.
 
-Không bật tự động khởi tạo hoặc thay đổi schema tùy tiện trong production. Dùng migration có thể xem xét và chạy trước khi phát hành ứng dụng. Không đưa nội dung tài liệu, API key hoặc thông tin xác thực vào log chẩn đoán. Các log vận hành nên giúp xác định dịch vụ nào lỗi, model nào đang được gọi, thời gian phản hồi và mã tương quan của yêu cầu mà không làm lộ dữ liệu người dùng.
+Do not enable automatic schema initialization or arbitrary schema alterations in production. Use reviewable migrations executed before releasing the application. Never include document contents, API keys, or credentials in diagnostic logs. Operational logs should identify which service failed, which model was called, response times, and request correlation IDs without exposing user data.
 
-Một môi trường Spring AI RAG sẵn sàng cho phát triển cần khởi động được kho vector và model service, kết nối thành công từ ứng dụng, ghi và truy xuất được một tài liệu thử nghiệm, đồng thời gọi được mô hình chat. Khi chuyển sang môi trường từ xa hoặc production, hãy xác minh lại endpoint, quyền truy cập, số chiều embedding, chính sách dữ liệu và các giới hạn vận hành theo đúng cấu hình triển khai thực tế.
+A development-ready Spring AI RAG environment must be able to start the vector store and model service, connect successfully from the application, write and retrieve a test document, and call the chat model. When transitioning to remote or production environments, re-verify endpoints, access controls, embedding dimensions, data policies, and operational limits against the exact target deployment configuration.

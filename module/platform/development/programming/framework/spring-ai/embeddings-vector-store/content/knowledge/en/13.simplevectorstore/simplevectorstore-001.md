@@ -1,56 +1,56 @@
-# Vai trò của SimpleVectorStore trong học tập và kiểm thử
+# The Role of SimpleVectorStore in Learning and Testing
 
-`SimpleVectorStore` là implementation lưu vector ngay trong bộ nhớ của tiến trình Java. Nó triển khai hợp đồng `VectorStore` của Spring AI, nên bạn có thể thêm `Document`, tìm kiếm theo độ tương đồng và xóa dữ liệu bằng các API quen thuộc mà không cần dựng PostgreSQL, PGvector hay một dịch vụ vector database riêng.
+`SimpleVectorStore` is an implementation that stores vectors directly in the memory of the Java process. It implements Spring AI's `VectorStore` contract, so you can add `Document` instances, perform similarity search, and delete data using familiar APIs without setting up PostgreSQL, PGvector, or a separate vector database service.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, `SimpleVectorStore` phù hợp để học vòng đời của dữ liệu vector, thử nghiệm `EmbeddingModel`, kiểm tra metadata filter và viết test cho các service đang phụ thuộc `VectorStore`. Đây là công cụ học tập và kiểm thử; tài liệu Spring AI nêu rõ implementation này chỉ dành cho testing hoặc demonstration, không được thiết kế để vận hành production.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, `SimpleVectorStore` is suitable for learning the vector data lifecycle, experimenting with `EmbeddingModel`, verifying metadata filters, and writing tests for services that depend on `VectorStore`. It is a learning and testing tool; the Spring AI documentation explicitly states that this implementation is intended only for testing or demonstration and is not designed for production operation.
 
-## 1. SimpleVectorStore là gì?
+## 1. What is SimpleVectorStore?
 
-`SimpleVectorStore` là một vector store đơn giản, chạy trong cùng JVM với ứng dụng. Implementation hiện hành sử dụng `ConcurrentHashMap` để giữ dữ liệu theo ID của `Document`. Mỗi entry lưu nội dung văn bản, metadata và vector embedding tương ứng.
+`SimpleVectorStore` is a simple vector store running inside the same JVM as the application. The current implementation uses a `ConcurrentHashMap` to hold data keyed by `Document` ID. Each entry stores the text content, metadata, and corresponding embedding vector.
 
-Khi ứng dụng gọi `add`, store sử dụng `EmbeddingModel` được truyền vào builder để tạo vector cho nội dung tài liệu rồi lưu kết quả vào map. Khi gọi `similaritySearch`, store tạo embedding cho câu hỏi và so sánh với các vector đã lưu. Tìm kiếm dùng cosine similarity trên toàn bộ vector đang có; metadata filter được đánh giá bằng `SimpleVectorStoreFilterExpressionEvaluator`.
+When the application calls `add`, the store uses the `EmbeddingModel` passed into the builder to generate vectors for the document content and stores the results in the map. When calling `similaritySearch`, the store creates an embedding for the query and compares it against the stored vectors. Search uses cosine similarity across all currently stored vectors; metadata filters are evaluated using `SimpleVectorStoreFilterExpressionEvaluator`.
 
-Các đặc điểm chính:
+Key characteristics:
 
-| Đặc điểm | Ý nghĩa |
+| Characteristic | Meaning |
 |---|---|
-| Lưu trữ in-memory | Dữ liệu nằm trong bộ nhớ của tiến trình Java. |
-| Cấu trúc lưu | `ConcurrentHashMap`, khóa là Document ID. |
-| Embedding | Dùng `EmbeddingModel` được cung cấp khi tạo store. |
-| Tìm kiếm | Cosine similarity trên toàn bộ vector trong store. |
-| Metadata filter | Có thể lọc theo metadata của `Document`. |
-| Lưu/khôi phục | Có API `save(File)` và `load(File)` hoặc `load(Resource)` dùng JSON. |
-| Mục đích | Học tập, demo và kiểm thử. |
+| In-memory storage | Data resides in the memory of the Java process. |
+| Storage structure | `ConcurrentHashMap`, keyed by Document ID. |
+| Embedding | Uses the `EmbeddingModel` provided when creating the store. |
+| Search | Cosine similarity across all vectors in the store. |
+| Metadata filter | Supports filtering by `Document` metadata. |
+| Save/restore | Provides `save(File)` and `load(File)` or `load(Resource)` APIs using JSON. |
+| Purpose | Learning, demos, and testing. |
 
-Việc dùng `ConcurrentHashMap` giúp cấu trúc map hỗ trợ thao tác đồng thời ở mức collection. Điều đó không biến `SimpleVectorStore` thành database có transaction, replication, backup, durability hoặc khả năng chia sẻ dữ liệu giữa nhiều instance.
+Using `ConcurrentHashMap` enables the map structure to support concurrent operations at the collection level. That does not turn `SimpleVectorStore` into a database with transactions, replication, backup, durability, or the ability to share data across multiple instances.
 
-## 2. SimpleVectorStore nằm ở đâu trong kiến trúc Spring AI?
+## 2. Where Does SimpleVectorStore Fit in Spring AI Architecture?
 
-Ứng dụng làm việc với interface `VectorStore`, còn `SimpleVectorStore` là một implementation cụ thể. `EmbeddingModel` chịu trách nhiệm biến văn bản thành vector; vector store giữ vector cùng nội dung và metadata, rồi thực hiện tìm kiếm.
+The application works against the `VectorStore` interface, while `SimpleVectorStore` is a concrete implementation. `EmbeddingModel` is responsible for turning text into vectors; the vector store holds the vectors along with content and metadata, and performs search.
 
 ```mermaid
 flowchart TD
-    A["Document / văn bản"] --> B["VectorStore.add()"]
+    A["Document / text"] --> B["VectorStore.add()"]
     B --> C["EmbeddingModel"]
-    C --> D["Vector embedding"]
+    C --> D["Embedding vector"]
     D --> E["SimpleVectorStore"]
-    E --> F["ConcurrentHashMap trong JVM"]
+    E --> F["ConcurrentHashMap in JVM"]
 
-    Q["Câu hỏi"] --> R["similaritySearch()"]
+    Q["Query"] --> R["similaritySearch()"]
     R --> C
     C --> V["Query embedding"]
-    V --> S["Cosine similarity trên các vector"]
+    V --> S["Cosine similarity over vectors"]
     F --> S
-    S --> H["Top K Document"]
+    S --> H["Top K Documents"]
 ```
 
-Từ góc nhìn của service nghiệp vụ, bạn có thể inject `VectorStore` mà không cần phụ thuộc trực tiếp vào class cụ thể. Cách này giúp chuyển từ store in-memory sang PGvector hoặc backend khác bằng cấu hình bean, trong khi phần lớn logic gọi `add`, `similaritySearch` và `delete` có thể giữ nguyên.
+From a business service's perspective, you can inject `VectorStore` without depending directly on a concrete class. This makes it possible to switch from an in-memory store to PGvector or another backend via bean configuration, while most of the logic calling `add`, `similaritySearch`, and `delete` can remain unchanged.
 
-Tuy vậy, các backend không nhất thiết có cùng giới hạn, cách diễn giải score, khả năng filter hoặc hành vi khi ID trùng. Khi thay implementation, cần kiểm thử lại những hành vi mà ứng dụng dựa vào.
+However, different backends do not necessarily share the same limits, score interpretation, filtering capabilities, or behavior on duplicate IDs. When swapping implementations, you must re-test the behaviors that the application relies on.
 
-## 3. Tạo SimpleVectorStore
+## 3. Creating a SimpleVectorStore
 
-Để tạo store, cung cấp một `EmbeddingModel` cho builder:
+To create a store, provide an `EmbeddingModel` to the builder:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -60,11 +60,11 @@ SimpleVectorStore vectorStore = SimpleVectorStore.builder(embeddingModel)
     .build();
 ```
 
-`EmbeddingModel` phải tương thích với model dùng để tạo vector truy vấn và vector dữ liệu. Nếu nạp tài liệu bằng model A nhưng tìm kiếm bằng model B, các vector có thể nằm trong không gian embedding khác nhau và kết quả cosine không còn mang ý nghĩa ngữ nghĩa.
+`EmbeddingModel` must be compatible with the model used to generate query vectors and data vectors. If you ingest documents with model A but search with model B, the vectors may lie in different embedding spaces and cosine results will no longer carry semantic meaning.
 
-### 3.1. Đăng ký bean theo Spring profile
+### 3.1. Registering a Bean by Spring Profile
 
-Trong ứng dụng Spring Boot, có thể chỉ đăng ký `SimpleVectorStore` ở profile `local` hoặc `test`:
+In a Spring Boot application, you can register `SimpleVectorStore` only under the `local` or `test` profile:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -85,19 +85,19 @@ public class LocalVectorStoreConfiguration {
 }
 ```
 
-Khi chạy profile tương ứng, Spring inject bean `VectorStore` này vào indexing service và query service. Ở profile production, cấu hình một implementation phù hợp với yêu cầu lưu trữ và vận hành, chẳng hạn `PgVectorStore`.
+When running the corresponding profile, Spring injects this `VectorStore` bean into the indexing service and query service. In the production profile, configure an implementation suited to your storage and operational requirements, such as `PgVectorStore`.
 
-Đảm bảo mỗi application context chỉ có một bean `VectorStore` mặc định, hoặc cấu hình rõ bean nào được inject. Nếu vô tình đăng ký cả store local và store production cùng lúc, Spring có thể báo lỗi nhiều bean phù hợp hoặc ứng dụng có thể dùng nhầm implementation.
+Ensure that each application context has only one default `VectorStore` bean, or explicitly configure which bean gets injected. If you accidentally register both the local store and the production store at the same time, Spring may fail with a multiple matching beans error or the application may use the wrong implementation.
 
-### 3.2. Dependency và phiên bản
+### 3.2. Dependencies and Versions
 
-`SimpleVectorStore` thuộc package `org.springframework.ai.vectorstore`. Hãy dùng module/starter chứa vector-store API của đúng dòng Spring AI mà dự án đang quản lý bằng BOM. Không trộn các artifact ở những phiên bản Spring AI khác nhau.
+`SimpleVectorStore` belongs to the `org.springframework.ai.vectorstore` package. Use the module/starter containing the vector-store API from the exact Spring AI line managed by your project's BOM. Do not mix artifacts across different Spring AI versions.
 
-Một số helper kiểm thử được bổ sung ở các phiên bản mới hơn. Trước khi dùng class test helper hoặc API mới, hãy xác nhận chúng có trong phiên bản BOM hiện tại của dự án.
+Some test helpers were added in newer versions. Before using a test helper class or new API, verify that it is present in your project's current BOM version.
 
-## 4. Thêm Document vào store
+## 4. Adding Documents to the Store
 
-Một `Document` chứa ID, văn bản và metadata. Ví dụ:
+A `Document` contains an ID, text, and metadata. Example:
 
 ```java
 import java.util.List;
@@ -108,7 +108,7 @@ import org.springframework.ai.document.Document;
 List<Document> documents = List.of(
     new Document(
         "guide-pgvector-001",
-        "PGvector bổ sung kiểu dữ liệu vector và phép toán khoảng cách cho PostgreSQL.",
+        "PGvector adds the vector data type and distance operators to PostgreSQL.",
         Map.of(
             "category", "database",
             "sourceId", "postgres-guide",
@@ -117,7 +117,7 @@ List<Document> documents = List.of(
     ),
     new Document(
         "guide-embedding-002",
-        "EmbeddingModel chuyển văn bản thành vector số để so sánh ngữ nghĩa.",
+        "EmbeddingModel converts text into numeric vectors for semantic comparison.",
         Map.of(
             "category", "ai",
             "sourceId", "spring-ai-guide",
@@ -129,13 +129,13 @@ List<Document> documents = List.of(
 vectorStore.add(documents);
 ```
 
-Khi gọi `add`, `SimpleVectorStore` dùng `EmbeddingModel` đã cấu hình để tạo embedding từ nội dung `Document`, sau đó lưu văn bản, metadata và vector. Vì vậy, đoạn mã không cần gọi `embeddingModel.embed(...)` trước rồi mới gọi `add`; làm cả hai bước có thể tạo embedding hai lần.
+When `add` is called, `SimpleVectorStore` uses the configured `EmbeddingModel` to generate embeddings from the `Document` content, then stores the text, metadata, and vector. Therefore, your code does not need to call `embeddingModel.embed(...)` first and then call `add`; doing both may generate embeddings twice.
 
-ID nên ổn định và duy nhất trong phạm vi store. Metadata nên chứa các trường cần cho truy xuất như `sourceId`, `category`, `tenantId`, `page` hoặc `revision`. Đừng lưu secret hoặc dữ liệu nhạy cảm không cần thiết trong text/metadata, đặc biệt nếu bạn sử dụng tính năng xuất store ra JSON.
+IDs should be stable and unique within the scope of the store. Metadata should include fields needed for retrieval such as `sourceId`, `category`, `tenantId`, `page`, or `revision`. Do not store secrets or unnecessary sensitive data in text/metadata, especially if you use the JSON export feature.
 
-## 5. Tìm kiếm tương đồng
+## 5. Similarity Search
 
-Sau khi thêm dữ liệu, dùng `similaritySearch` để tìm các `Document` gần câu hỏi:
+After adding data, use `similaritySearch` to find `Document` instances close to a query:
 
 ```java
 import java.util.List;
@@ -144,7 +144,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 
 SearchRequest request = SearchRequest.builder()
-    .query("Lưu và tìm kiếm vector trong PostgreSQL như thế nào?")
+    .query("How to store and search vectors in PostgreSQL?")
     .topK(5)
     .similarityThreshold(0.65)
     .build();
@@ -158,17 +158,17 @@ for (Document result : results) {
 }
 ```
 
-`topK` giới hạn số kết quả tối đa. `similarityThreshold` lọc các kết quả có mức tương đồng thấp hơn ngưỡng theo semantics của API. Trong `SimpleVectorStore`, việc so sánh dựa trên cosine similarity.
+`topK` limits the maximum number of results. `similarityThreshold` filters out results with similarity below the threshold according to the API semantics. In `SimpleVectorStore`, comparison is based on cosine similarity.
 
-Kết quả trả về thường mang ID, text, metadata và score. Score không phải xác suất câu trả lời đúng. Nó phản ánh mức gần nhau của hai vector theo phép đo đang dùng. Khi đổi embedding model hoặc backend, cần hiệu chỉnh lại threshold thay vì giữ nguyên một con số rồi giả định ý nghĩa không đổi.
+Returned results typically carry an ID, text, metadata, and score. The score is not the probability that an answer is correct. It reflects how close two vectors are under the metric being used. When switching embedding models or backends, recalibrate the threshold rather than keeping the same number and assuming its meaning is unchanged.
 
-## 6. Thử metadata filter
+## 6. Trying Metadata Filters
 
-`SimpleVectorStore` hỗ trợ filter expression trên metadata. Ví dụ, chỉ tìm trong nhóm tài liệu database:
+`SimpleVectorStore` supports filter expressions over metadata. For example, searching only within the database document group:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Cách lưu vector trong PostgreSQL")
+    .query("How to store vectors in PostgreSQL")
     .topK(5)
     .similarityThresholdAll()
     .filterExpression("category == 'database'")
@@ -177,13 +177,13 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Filter giúp bài thực hành kiểm tra việc lưu metadata và giới hạn phạm vi kết quả. Với dữ liệu đa tenant, giá trị filter phải được tạo từ danh tính đã xác thực ở server; không nhận nguyên biểu thức filter do client gửi.
+Filters help hands-on labs verify metadata storage and narrow result scope. For multi-tenant data, filter values must be constructed from the server-authenticated identity; never accept raw filter expressions sent directly by the client.
 
-Bộ đánh giá filter của `SimpleVectorStore` hữu ích để học cú pháp và kiểm thử logic cơ bản. Tuy nhiên, không nên coi việc filter chạy đúng ở đây là bằng chứng rằng mọi backend production có cùng cú pháp, kiểu dữ liệu hoặc semantics. Hãy chạy contract/integration test trên vector store thực tế mà ứng dụng triển khai.
+`SimpleVectorStore`'s filter evaluator is useful for learning syntax and testing basic logic. However, do not treat a working filter here as proof that every production backend shares the same syntax, data types, or semantics. Run contract/integration tests against the actual vector store your application deploys.
 
-## 7. Xóa dữ liệu
+## 7. Deleting Data
 
-Có thể xóa một hoặc nhiều document theo ID:
+You can delete one or more documents by ID:
 
 ```java
 vectorStore.delete(List.of(
@@ -192,93 +192,93 @@ vectorStore.delete(List.of(
 ));
 ```
 
-Hoặc xóa theo metadata filter nếu implementation hỗ trợ biểu thức tương ứng:
+Or delete by metadata filter if the implementation supports the corresponding expression:
 
 ```java
 vectorStore.delete("category == 'database'");
 ```
 
-Trong bài thực hành, hãy thử thêm dữ liệu, tìm kiếm, xóa theo ID và tìm lại để quan sát vòng đời của document. Khi triển khai ứng dụng thật, cần quản lý revision và ID chunk để không xóa nhầm dữ liệu thuộc nguồn hoặc phiên bản khác.
+In your lab exercises, try adding data, searching, deleting by ID, and searching again to observe the document lifecycle. When building a real application, manage revisions and chunk IDs carefully so you do not accidentally delete data belonging to another source or version.
 
-## 8. Lưu và khôi phục bằng JSON
+## 8. Saving and Restoring with JSON
 
-Mặc dù store chủ yếu lưu trong bộ nhớ, `SimpleVectorStore` có API lưu snapshot ra file JSON và nạp lại dữ liệu vào bộ nhớ:
+Although the store primarily keeps data in memory, `SimpleVectorStore` provides APIs to save a snapshot to a JSON file and reload data back into memory:
 
-- `save(File)`: serialize nội dung store thành JSON.
-- `load(File)`: đọc JSON từ file và nạp lại vào store.
-- `load(Resource)`: nạp từ Spring `Resource`.
+- `save(File)`: serializes the store contents to JSON.
+- `load(File)`: reads JSON from a file and reloads it into the store.
+- `load(Resource)`: loads from a Spring `Resource`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.File;
 
 import org.springframework.ai.vectorstore.SimpleVectorStore;
 
-// Phần save/load là API riêng của SimpleVectorStore, không thuộc VectorStore interface.
-// Giả sử embeddingModel đã được inject hoặc cấu hình trong ứng dụng.
+// save/load are APIs specific to SimpleVectorStore, not part of the VectorStore interface.
+// Assume embeddingModel is already injected or configured in the application.
 SimpleVectorStore vectorStore = SimpleVectorStore.builder(embeddingModel).build();
 File snapshot = new File("./data/simple-vector-store.json");
 
-// Lưu các Document, metadata và vector hiện có.
+// Save the current Documents, metadata, and vectors.
 vectorStore.save(snapshot);
 
-// Tạo store mới bằng cùng embedding model.
+// Create a new store using the same embedding model.
 SimpleVectorStore restoredStore = SimpleVectorStore.builder(embeddingModel)
     .build();
 
-// Khôi phục nội dung snapshot vào bộ nhớ.
+// Restore snapshot contents into memory.
 restoredStore.load(snapshot);
 ```
 
-Thư mục `./data` phải tồn tại và tiến trình Java phải có quyền ghi. Khi khởi động lại, ứng dụng cần chủ động gọi `load` nếu muốn nạp snapshot. Khi dữ liệu thay đổi, ứng dụng cũng phải chủ động gọi `save` vào thời điểm phù hợp; không nên giả định mọi thay đổi tự động được ghi xuống file.
+The `./data` directory must exist and the Java process must have write permissions. On restart, the application must explicitly call `load` if it wants to reload the snapshot. When data changes, the application must also explicitly call `save` at an appropriate point; do not assume every change is automatically persisted to the file.
 
-JSON snapshot hữu ích cho demo hoặc bài thực hành cần giữ dữ liệu qua lần chạy. Nó không thay thế database có transaction, cơ chế backup/restore, kiểm soát truy cập, đồng bộ nhiều replica hoặc quy trình phục hồi khi tiến trình dừng giữa lúc ghi. Nếu snapshot chứa văn bản và metadata nhạy cảm, phải kiểm soát quyền file, vị trí lưu, backup và thời hạn giữ dữ liệu.
+JSON snapshots are useful for demos or lab exercises that need to preserve data across runs. They do not replace a database with transactions, backup/restore mechanisms, access control, multi-replica synchronization, or crash recovery if the process stops mid-write. If the snapshot contains sensitive text and metadata, you must control file permissions, storage location, backups, and retention period.
 
-## 9. Dùng SimpleVectorStore để học những gì?
+## 9. What Can You Learn Using SimpleVectorStore?
 
-Vì không cần khởi tạo một vector database riêng, bạn có thể tập trung vào các khái niệm cốt lõi của Spring AI.
+Because you do not need to spin up a separate vector database, you can focus on the core concepts of Spring AI.
 
-### 9.1. Hiểu vòng đời Document
+### 9.1. Understanding the Document Lifecycle
 
-Thử lần lượt:
+Try the following in order:
 
-1. Tạo `Document` với ID, text và metadata.
-2. Gọi `add` để tạo embedding và lưu.
-3. Gọi `similaritySearch` với nhiều câu hỏi khác nhau.
-4. Thay đổi `topK`, threshold và metadata filter.
-5. Xóa document theo ID và xác minh kết quả.
-6. Lưu snapshot, tạo store mới và khôi phục bằng `load`.
+1. Create a `Document` with an ID, text, and metadata.
+2. Call `add` to generate embeddings and store it.
+3. Call `similaritySearch` with various queries.
+4. Vary `topK`, threshold, and metadata filters.
+5. Delete a document by ID and verify the results.
+6. Save a snapshot, create a new store, and restore it with `load`.
 
-Quan sát ID, text, metadata và score trong từng kết quả. Bài tập này giúp hiểu rằng vector store giữ cả nội dung cần trả về và vector dùng để tìm kiếm.
+Observe the ID, text, metadata, and score in each result. This exercise helps clarify that a vector store holds both the content to return and the vectors used for searching.
 
-### 9.2. Thử nghiệm chunking
+### 9.2. Experimenting with Chunking
 
-Lấy một tài liệu dài và tạo hai bộ chunk với kích thước khác nhau. Nạp từng bộ vào các store riêng rồi so sánh:
+Take a long document and create two chunk sets with different sizes. Ingest each set into separate stores and compare:
 
-- Số lượng vector được tạo.
-- Độ dài và ngữ cảnh của từng chunk.
-- Các kết quả trả về với cùng một bộ câu hỏi.
-- Ảnh hưởng của overlap và metadata heading.
+- The number of vectors generated.
+- The length and context of each chunk.
+- The results returned for the same set of queries.
+- The impact of overlap and heading metadata.
 
-SimpleVectorStore phù hợp để quan sát tác động của chunking ở quy mô nhỏ. Nó không thay thế benchmark hiệu năng hoặc chất lượng trên corpus lớn.
+SimpleVectorStore is well suited for observing chunking effects at a small scale. It does not replace performance or quality benchmarks on a large corpus.
 
-### 9.3. Thử nghiệm metadata filter
+### 9.3. Experimenting with Metadata Filters
 
-Tạo Document thuộc các nhóm `database`, `ai` và `security`. Chạy cùng câu hỏi với các filter khác nhau để kiểm tra:
+Create Documents belonging to groups `database`, `ai`, and `security`. Run the same query with different filters to verify:
 
-- Metadata có được giữ sau khi add không.
-- Filter có chọn đúng nhóm không.
-- Kết quả có thể ít hơn `topK` khi điều kiện lọc loại phần lớn dữ liệu không.
-- Field thiếu hoặc sai kiểu có ảnh hưởng thế nào.
+- Whether metadata is preserved after adding.
+- Whether the filter selects the expected group.
+- Whether results can be fewer than `topK` when the filter condition excludes most of the data.
+- How missing fields or mismatched types behave.
 
-Đây là cách nhanh để hiểu filter trước khi chuyển sang PGvector hoặc backend khác.
+This is a fast way to understand filtering before moving to PGvector or another backend.
 
-## 10. Dùng SimpleVectorStore trong unit test
+## 10. Using SimpleVectorStore in Unit Tests
 
-Một lợi ích quan trọng là test service có thể chạy mà không cần dựng PostgreSQL/PGvector hoặc gọi một vector database bên ngoài. Bạn có thể tạo store ngay trong test, nạp vài Document mẫu rồi kiểm tra kết quả.
+A major benefit is that service tests can run without spinning up PostgreSQL/PGvector or calling an external vector database. You can create a store directly in the test, load a few sample Documents, and assert the results.
 
-Ví dụ với helper `FixedDimensionEmbeddingModel` có trong Spring AI 2.1:
+Example using the `FixedDimensionEmbeddingModel` helper available in Spring AI 2.1:
 
 ```java
 import java.util.List;
@@ -302,18 +302,18 @@ class SimpleVectorStoreTest {
         store.add(List.of(
             new Document(
                 "doc-db",
-                "PGvector lưu vector trong PostgreSQL.",
+                "PGvector stores vectors in PostgreSQL.",
                 Map.of("category", "database")
             ),
             new Document(
                 "doc-ai",
-                "EmbeddingModel tạo vector từ văn bản.",
+                "EmbeddingModel generates vectors from text.",
                 Map.of("category", "ai")
             )
         ));
 
         var request = SearchRequest.builder()
-            .query("Tìm hiểu vector store")
+            .query("Explore vector stores")
             .topK(10)
             .similarityThresholdAll()
             .filterExpression("category == 'database'")
@@ -329,7 +329,7 @@ class SimpleVectorStoreTest {
 
         var remaining = store.similaritySearch(
             SearchRequest.builder()
-                .query("Tìm hiểu vector store")
+                .query("Explore vector stores")
                 .topK(10)
                 .similarityThresholdAll()
                 .build()
@@ -342,13 +342,13 @@ class SimpleVectorStoreTest {
 }
 ```
 
-`FixedDimensionEmbeddingModel` tạo vector hằng với số chiều cố định. Nó hữu ích để kiểm tra luồng gọi API, lưu dữ liệu, filter và xóa mà không cần API key. Vì các vector không biểu diễn khác biệt ngữ nghĩa giữa văn bản, helper này **không phù hợp để kiểm tra ranking hoặc chất lượng similarity search**. Muốn kiểm thử thứ hạng, dùng một embedding model deterministic có vector đầu ra được thiết kế cho dữ liệu test, hoặc dùng model thật trong integration test.
+`FixedDimensionEmbeddingModel` generates constant vectors with a fixed number of dimensions. It is useful for testing API call flows, storage, filtering, and deletion without needing an API key. Because the vectors do not represent semantic differences between texts, this helper is **not suitable for testing ranking or similarity search quality**. To test ranking, use a deterministic embedding model with output vectors tailored to your test data, or use a real model in an integration test.
 
-Nếu phiên bản Spring AI đang dùng chưa có `FixedDimensionEmbeddingModel`, có thể tạo test double cho `EmbeddingModel` hoặc mock model theo API của phiên bản đó. Giữ test độc lập với provider và không gọi endpoint bên ngoài trong unit test.
+If the Spring AI version you are using does not yet include `FixedDimensionEmbeddingModel`, you can create a test double for `EmbeddingModel` or mock the model according to that version's API. Keep unit tests independent of external providers and avoid calling external endpoints in unit tests.
 
-## 11. Kiểm thử lưu và khôi phục
+## 11. Testing Save and Restore
 
-Có thể dùng JUnit `@TempDir` để kiểm tra snapshot JSON mà không ghi file cố định vào repository:
+You can use JUnit `@TempDir` to test JSON snapshots without writing persistent files into the repository:
 
 ```java
 import java.util.List;
@@ -375,7 +375,7 @@ class SimpleVectorStorePersistenceTest {
         var original = SimpleVectorStore.builder(embeddingModel).build();
 
         original.add(List.of(
-            new Document("doc-1", "Tài liệu kiểm thử vector store.")
+            new Document("doc-1", "Vector store test document.")
         ));
 
         var file = tempDir.resolve("vector-store.json").toFile();
@@ -399,50 +399,50 @@ class SimpleVectorStorePersistenceTest {
 }
 ```
 
-Đoạn test minh họa cách kiểm tra API save/load. Test này kiểm tra khả năng serialize/deserialize của implementation, không kiểm tra độ bền dữ liệu như một database production.
+This test illustrates how to verify the save/load API. It tests the implementation's serialization/deserialization capability, not data durability like a production database.
 
-## 12. Khi nào nên dùng store thật trong integration test?
+## 12. When Should You Use a Real Store in Integration Tests?
 
-`SimpleVectorStore` kiểm tra được logic chung của ứng dụng, nhưng không thể mô phỏng mọi đặc tính của PGvector, Redis, Qdrant hoặc backend khác. Nên chia test theo phạm vi:
+`SimpleVectorStore` can test general application logic, but it cannot simulate every characteristic of PGvector, Redis, Qdrant, or other backends. Split tests by scope:
 
-| Loại test | Store phù hợp | Điều cần xác minh |
+| Test Type | Appropriate Store | What to Verify |
 |---|---|---|
-| Unit test service | `SimpleVectorStore` hoặc mock `VectorStoreRetriever` | Mapping Document, xử lý kết quả, metadata và luồng nghiệp vụ. |
-| Test filter cơ bản | `SimpleVectorStore` | Cú pháp và logic metadata ở mức chung. |
-| Test persistence JSON | `SimpleVectorStore` | Hành vi `save`/`load` của implementation. |
-| Test embedding thật | Store local với model đã cấu hình hoặc test model deterministic | Cách model tạo vector và ảnh hưởng đến ranking. |
-| Integration test PGvector | PostgreSQL có extension PGvector | Schema, dimension, metric, index, filter, SQL và truy vấn thực tế. |
-| Performance/load test | Backend production-like | Latency, throughput, memory, concurrency, recall và chi phí. |
+| Service unit test | `SimpleVectorStore` or mock `VectorStoreRetriever` | Document mapping, result handling, metadata, and business flow. |
+| Basic filter test | `SimpleVectorStore` | General metadata filter syntax and logic. |
+| JSON persistence test | `SimpleVectorStore` | The implementation's `save`/`load` behavior. |
+| Real embedding test | Local store with configured model or deterministic test model | How the model generates vectors and affects ranking. |
+| PGvector integration test | PostgreSQL with PGvector extension | Actual schema, dimensions, metrics, indexes, filters, SQL, and queries. |
+| Performance/load test | Production-like backend | Latency, throughput, memory, concurrency, recall, and cost. |
 
-Không dùng thời gian tìm kiếm của `SimpleVectorStore` để dự đoán hiệu năng PGvector hoặc ANN. Simple store quét toàn bộ vector trong bộ nhớ; backend production có thể dùng index, truy vấn database, network và các cơ chế tối ưu khác.
+Do not use `SimpleVectorStore` search times to predict PGvector or ANN performance. The simple store scans all vectors in memory; production backends may use indexes, database queries, networking, and other optimization mechanisms.
 
-## 13. Giới hạn cần hiểu trước khi chọn SimpleVectorStore
+## 13. Limitations to Understand Before Choosing SimpleVectorStore
 
-### 13.1. Dữ liệu mất khi tiến trình dừng nếu không tự lưu snapshot
+### 13.1. Data Is Lost on Process Exit Without Explicit Snapshot Saving
 
-Store giữ dữ liệu trong bộ nhớ. Nếu ứng dụng restart và không gọi `load` từ snapshot đã lưu, dữ liệu trước đó không còn trong instance mới. Việc có `save`/`load` không biến nó thành một kho lưu trữ tự động bền vững.
+The store keeps data in memory. If the application restarts and does not call `load` from a saved snapshot, previous data will no longer exist in the new instance. Having `save`/`load` does not make it an automatically durable storage engine.
 
-### 13.2. Tìm kiếm quét toàn bộ vector
+### 13.2. Full-Scan Search Over All Vectors
 
-Tài liệu API cho biết similarity search dùng cosine similarity trên toàn bộ vector đã lưu. Khi số lượng vector tăng, mỗi truy vấn phải xét nhiều phần tử hơn. Store không phải ví dụ về chỉ mục ANN như HNSW hoặc IVFFlat của PGvector.
+The API documentation states that similarity search uses cosine similarity across all stored vectors. As the number of vectors grows, each query must inspect more elements. This store is not an example of ANN indexes such as PGvector's HNSW or IVFFlat.
 
-### 13.3. Mọi dữ liệu tiêu thụ bộ nhớ JVM
+### 13.3. All Data Consumes JVM Memory
 
-Ngoài vector float, mỗi entry còn giữ text, metadata, ID và object overhead của Java. Corpus lớn có thể làm heap tăng nhanh hoặc gây áp lực garbage collection. Kích thước vector tăng theo số chiều embedding và số document.
+In addition to float vectors, each entry holds text, metadata, an ID, and Java object overhead. A large corpus can quickly grow the heap or cause garbage collection pressure. Vector size scales with embedding dimensions and document count.
 
-### 13.4. Không chia sẻ state giữa nhiều instance
+### 13.4. No State Sharing Across Multiple Instances
 
-Hai replica của cùng ứng dụng có hai `SimpleVectorStore` độc lập trong hai JVM. Một instance thêm document không tự làm instance khác nhìn thấy dữ liệu đó. Snapshot JSON cũng không tự cung cấp cơ chế đồng bộ nhiều writer.
+Two replicas of the same application have two independent `SimpleVectorStore` instances in two separate JVMs. Adding a document in one instance does not automatically make it visible to the other instance. JSON snapshots also do not provide multi-writer synchronization.
 
-### 13.5. Không thay thế các năng lực vận hành của database
+### 13.5. Does Not Replace Database Operational Capabilities
 
-Không nên kỳ vọng store cung cấp transaction nghiệp vụ, HA, replication, backup policy, access control database, connection pooling hoặc quản trị index như một vector database chuyên dụng.
+Do not expect this store to provide business transactions, HA, replication, backup policies, database access control, connection pooling, or index administration like a dedicated vector database.
 
-Vì các giới hạn trên, tài liệu Spring AI khuyến nghị chỉ dùng `SimpleVectorStore` cho testing hoặc demonstration.
+Because of these limitations, the Spring AI documentation recommends using `SimpleVectorStore` only for testing or demonstration.
 
-## 14. Chuyển từ SimpleVectorStore sang PGvector
+## 14. Migrating from SimpleVectorStore to PGvector
 
-Một lợi ích khi học bằng `SimpleVectorStore` là service có thể phụ thuộc interface `VectorStore` thay vì class cụ thể:
+One benefit of learning with `SimpleVectorStore` is that services can depend on the `VectorStore` interface instead of a concrete class:
 
 ```java
 import java.util.List;
@@ -466,49 +466,49 @@ public class KnowledgeIndexService {
 }
 ```
 
-Ở profile local/test, Spring có thể inject `SimpleVectorStore`; ở profile production, cấu hình có thể inject `PgVectorStore`. Service vẫn gọi cùng các phương thức chung.
+In the local/test profile, Spring can inject `SimpleVectorStore`; in the production profile, configuration can inject `PgVectorStore`. The service still calls the same common methods.
 
-Trước khi chuyển đổi, cần kiểm tra:
+Before switching over, check the following:
 
-- Số chiều vector trong bảng PGvector khớp embedding model.
-- Metric và operator class phù hợp với cách đánh giá retrieval.
-- Metadata filter được backend hỗ trợ theo kiểu dữ liệu thực tế.
-- ID và hành vi khi thêm document trùng ID.
-- Cách tạo index ANN và các tham số cần điều chỉnh.
-- Quy trình migration/re-embedding nếu model hoặc chunking thay đổi.
-- Test tích hợp xác nhận thứ hạng, threshold, filter, xóa và cập nhật.
+- Vector dimensions in the PGvector table match the embedding model.
+- The distance metric and operator class match how retrieval is evaluated.
+- Metadata filters are supported by the backend according to actual data types.
+- IDs and behavior when adding documents with duplicate IDs.
+- How ANN indexes are created and which parameters need tuning.
+- Migration/re-embedding workflows if the model or chunking changes.
+- Integration tests confirming ranking, thresholds, filters, deletion, and updates.
 
-Không cần dùng snapshot JSON của `SimpleVectorStore` làm cơ chế migration production mặc định. Với corpus thật, nên xây dựng ingestion/reindex từ nguồn dữ liệu chuẩn để có thể tái tạo vector và metadata theo model/version đã chọn.
+Do not rely on `SimpleVectorStore` JSON snapshots as the default production migration mechanism. For a real corpus, build an ingestion/reindexing pipeline from the canonical data source so vectors and metadata can be regenerated according to the chosen model and version.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Dùng SimpleVectorStore cho production:** dữ liệu chỉ nằm trong JVM, tìm kiếm quét toàn bộ vector và thiếu các năng lực vận hành của database. Chọn backend bền vững cho workload production.
-- **Quên cung cấp EmbeddingModel:** builder cần model để tạo embedding khi add và query. Cấu hình bean model tương thích.
-- **Dùng model khác giữa indexing và query:** vector không còn cùng embedding space. Giữ cùng model/version hoặc tạo lại toàn bộ embedding.
-- **Nghĩ save/load tự động:** snapshot chỉ được ghi hoặc nạp khi ứng dụng gọi API tương ứng. Xây dựng lifecycle rõ ràng nếu cần dùng snapshot demo.
-- **Dùng FixedDimensionEmbeddingModel để kiểm tra ranking:** helper tạo vector hằng, nên không thể chứng minh thứ tự semantic đúng. Dùng model deterministic có vector phân biệt hoặc model thật.
-- **Benchmark hiệu năng bằng dữ liệu nhỏ:** kết quả không phản ánh chi phí quét toàn bộ khi corpus tăng. Dùng backend và quy mô gần production cho performance test.
-- **Cho rằng ConcurrentHashMap bảo đảm durability:** cấu trúc map hỗ trợ truy cập đồng thời nhưng không thay thế transaction hoặc lưu trữ bền vững.
-- **Để nhiều VectorStore bean cùng tồn tại mà không chọn rõ:** Spring có thể inject nhầm hoặc báo nhiều bean phù hợp. Dùng profile/qualifier và cấu hình bean rõ ràng.
-- **Lưu dữ liệu nhạy cảm vào snapshot JSON:** file chứa nội dung, metadata và vector. Kiểm soát quyền truy cập và vòng đời file.
-- **Giả định filter giống mọi backend:** implementation production có thể có khác biệt. Kiểm thử filter trên backend thực tế.
+- **Using SimpleVectorStore in production:** data lives only in the JVM, search scans all vectors, and database operational capabilities are missing. Choose a durable backend for production workloads.
+- **Forgetting to provide an EmbeddingModel:** the builder needs a model to generate embeddings during add and query. Configure a compatible model bean.
+- **Using different models for indexing and querying:** vectors are no longer in the same embedding space. Keep the same model/version or regenerate all embeddings.
+- **Assuming save/load is automatic:** snapshots are written or loaded only when the application calls the corresponding APIs. Build an explicit lifecycle if you need snapshots for demos.
+- **Using FixedDimensionEmbeddingModel to test ranking:** the helper generates constant vectors, so it cannot prove semantic ordering is correct. Use a deterministic model with distinct vectors or a real model.
+- **Benchmarking performance with small datasets:** results do not reflect full-scan costs as the corpus grows. Use a production-like backend and scale for performance tests.
+- **Assuming ConcurrentHashMap guarantees durability:** the map structure supports concurrent access but does not replace transactions or persistent storage.
+- **Leaving multiple VectorStore beans active without disambiguation:** Spring may inject the wrong one or fail with multiple matching beans. Use profiles/qualifiers and explicit bean configuration.
+- **Saving sensitive data into JSON snapshots:** the file contains content, metadata, and vectors. Control file access permissions and lifecycle.
+- **Assuming filters behave identically across all backends:** production implementations may have differences. Test filters against the actual backend.
 
-## 16. Checklist học tập và kiểm thử
+## 16. Learning and Testing Checklist
 
-- [ ] Giải thích được `SimpleVectorStore` là implementation in-memory của `VectorStore`.
-- [ ] Tạo store bằng `SimpleVectorStore.builder(EmbeddingModel).build()`.
-- [ ] Thêm `Document` và hiểu `EmbeddingModel` được gọi để tạo vector.
-- [ ] Chạy `similaritySearch` với `topK`, threshold và metadata filter.
-- [ ] Đọc ID, text, metadata và score của kết quả.
-- [ ] Xóa document theo ID và kiểm tra lại kết quả.
-- [ ] Lưu snapshot JSON bằng `save(File)` và khôi phục bằng `load(File)`.
-- [ ] Dùng store trong unit test mà không cần vector database bên ngoài.
-- [ ] Phân biệt test plumbing/filter với test chất lượng ranking ngữ nghĩa.
-- [ ] Hiểu tìm kiếm quét toàn bộ vector và chi phí bộ nhớ JVM.
-- [ ] Không dùng `SimpleVectorStore` làm backend production hoặc performance benchmark.
-- [ ] Biết chuyển service sang implementation production qua interface `VectorStore` và kiểm thử lại khác biệt backend.
+- [ ] Explain that `SimpleVectorStore` is an in-memory implementation of `VectorStore`.
+- [ ] Create a store using `SimpleVectorStore.builder(EmbeddingModel).build()`.
+- [ ] Add `Document` instances and understand that `EmbeddingModel` is called to generate vectors.
+- [ ] Run `similaritySearch` with `topK`, threshold, and metadata filters.
+- [ ] Inspect the ID, text, metadata, and score of results.
+- [ ] Delete documents by ID and re-verify search results.
+- [ ] Save a JSON snapshot with `save(File)` and restore it with `load(File)`.
+- [ ] Use the store in unit tests without an external vector database.
+- [ ] Distinguish plumbing/filter tests from semantic ranking quality tests.
+- [ ] Understand full-scan vector search and JVM memory overhead.
+- [ ] Avoid using `SimpleVectorStore` as a production backend or for performance benchmarks.
+- [ ] Know how to switch a service to a production implementation via the `VectorStore` interface and re-test backend differences.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI API: SimpleVectorStore 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SimpleVectorStore.html)
 - [Spring AI API: VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html)

@@ -1,17 +1,17 @@
-# Kiểm thử pagination link
+# Testing pagination links
 
-Một endpoint trả danh sách đơn hàng có thể chia kết quả thành nhiều trang. Khi client đang xem trang đầu, response cần cho biết trang kế tiếp ở đâu; khi ở trang cuối, client cần biết trang trước và trang đầu. Nếu chỉ kiểm tra HTTP status `200` hoặc số item trong response, test chưa chứng minh các link điều hướng được tạo đúng. Kiểm thử pagination link phải xác nhận cả metadata trang, relation, URI đích và khả năng theo link sang trang tiếp theo.
+An endpoint that returns a list of orders can split results across multiple pages. When the client is viewing the first page, the response needs to indicate where the next page is; when on the last page, the client needs to know the previous and first pages. Checking only the HTTP `200` status or the number of items in the response does not prove that navigation links were generated correctly. Testing pagination links must verify page metadata, relations, target URIs, and the ability to follow a link to the next page.
 
-Spring HATEOAS kết hợp Spring Data hỗ trợ biểu diễn kết quả phân trang bằng `PagedModel` và tạo các link `first`, `prev`, `self`, `next`, `last` thông qua `PagedResourcesAssembler`. Với HAL, các link nằm trong `_links`, còn thông tin phân trang nằm trong `page`. MockMvc có thể kiểm tra response sau khi Spring MVC đã serialize model thành HAL.
+Spring HATEOAS integrates with Spring Data to represent paginated results with `PagedModel` and generate `first`, `prev`, `self`, `next`, and `last` links through `PagedResourcesAssembler`. In HAL, links live inside `_links` and pagination details live inside `page`. MockMvc can verify the response after Spring MVC serializes the model into HAL.
 
-## Hợp đồng phân trang trong HAL
+## Pagination contract in HAL
 
-Một response phân trang có hai phần độc lập nhưng bổ trợ nhau:
+A paginated response has two independent yet complementary parts:
 
-- **Page metadata:** cho biết số trang hiện tại, kích thước trang, tổng số phần tử và tổng số trang.
-- **Pagination links:** cung cấp URI để client đi đến trang đầu, trước, hiện tại, kế tiếp hoặc cuối.
+- **Page metadata:** reports the current page number, page size, total element count, and total page count.
+- **Pagination links:** provides URIs so clients can navigate to the first, previous, current, next, or last page.
 
-Ví dụ trang đầu của collection có năm đơn hàng, mỗi trang hai đơn hàng:
+Example of the first page of a collection with five orders and two orders per page:
 
 ```json
 {
@@ -36,28 +36,28 @@ Ví dụ trang đầu của collection có năm đơn hàng, mỗi trang hai đ�
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `_embedded.orders` | Các item của trang hiện tại. |
-| `_links.self` | URI của trang đang xem, bao gồm query hiện tại. |
-| `_links.first` | URI của trang đầu. |
-| `_links.prev` | URI của trang trước, nếu có. |
-| `_links.next` | URI của trang kế tiếp, nếu có. |
-| `_links.last` | URI của trang cuối. |
-| `page.number` | Chỉ số trang hiện tại, thường zero-based với Spring Data. |
-| `page.size` | Kích thước trang được áp dụng. |
-| `page.totalElements` | Tổng số phần tử phù hợp với truy vấn. |
-| `page.totalPages` | Tổng số trang theo kích thước trang. |
+| `_embedded.orders` | Items on the current page. |
+| `_links.self` | URI of the currently viewed page, including the current query. |
+| `_links.first` | URI of the first page. |
+| `_links.prev` | URI of the previous page, if available. |
+| `_links.next` | URI of the next page, if available. |
+| `_links.last` | URI of the last page. |
+| `page.number` | Current page index, typically zero-based with Spring Data. |
+| `page.size` | Applied page size. |
+| `page.totalElements` | Total number of elements matching the query. |
+| `page.totalPages` | Total number of pages for the page size. |
 
-Tên relation `prev` là relation điều hướng về trang trước. Không nhầm `next` với item kế tiếp trong collection: các relation này điều hướng giữa các page, còn self link của embedded item trỏ đến một item cụ thể.
+The `prev` relation navigates to the previous page. Do not confuse `next` with the next item in a collection: these relations navigate between pages, whereas an embedded item's self link points to a specific item.
 
-## Tạo pagination links bằng Spring HATEOAS
+## Creating pagination links with Spring HATEOAS
 
-Với controller Spring MVC dùng Spring Data, `Pageable` nhận query parameter `page`, `size` và `sort`. `PagedResourcesAssembler` chuyển `Page<T>` thành `PagedModel<R>` và tạo metadata cùng các page links.
+In a Spring MVC controller using Spring Data, `Pageable` accepts `page`, `size`, and `sort` query parameters. `PagedResourcesAssembler` converts `Page<T>` into `PagedModel<R>` and generates both metadata and page links.
 
-Ví dụ assembler cho item:
+Example item assembler:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -81,7 +81,7 @@ class OrderModelAssembler
 }
 ```
 
-Controller dùng `PagedResourcesAssembler`:
+Controller using `PagedResourcesAssembler`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -118,42 +118,42 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình Spring Data web support, có `OrderService.search(...)`, `OrderModelAssembler` và DTO `OrderView`. Trong Spring Boot, Spring Data web support thường được auto-configure khi dependency phù hợp có trên classpath. Ở ứng dụng MVC thuần, cần đăng ký các argument resolver tương ứng.
+This example assumes Spring Data web support is configured and `OrderService.search(...)`, `OrderModelAssembler`, and the `OrderView` DTO exist. In Spring Boot, Spring Data web support is typically auto-configured when the required dependencies are on the classpath. In a plain MVC application, you need to register the corresponding argument resolvers.
 
-`PagedResourcesAssembler` lấy request hiện tại làm cơ sở để tạo link phân trang. Các filter như `status` và tiêu chí sort cần được giữ lại khi client theo `next` hoặc `prev`. Vì vậy, test phải xác nhận query context trong `href`, không chỉ kiểm tra relation có tồn tại.
+`PagedResourcesAssembler` uses the current request as the base for generating pagination links. Filters such as `status` and sorting criteria need to be preserved when clients follow `next` or `prev`. Therefore, tests must verify the query context inside `href`, not just check that the relation exists.
 
-## Những gì cần kiểm thử
+## What to test
 
-Một bộ test pagination link tốt xác minh ít nhất bốn khía cạnh:
+A strong pagination link test suite verifies at least four aspects:
 
-1. **Representation:** response có `Content-Type` HAL, `_embedded` và `page` metadata đúng.
-2. **Relations:** các link `first`, `prev`, `self`, `next`, `last` xuất hiện hoặc vắng mặt đúng với vị trí trang.
-3. **Target URI:** query `page`, `size`, `sort` và filter được giữ đúng trong `href`.
-4. **Traversal:** client có thể lấy `next.href`, gửi request đến URI đó và nhận đúng trang kế tiếp.
+1. **Representation:** the response has HAL `Content-Type`, `_embedded`, and accurate `page` metadata.
+2. **Relations:** `first`, `prev`, `self`, `next`, and `last` appear or are omitted appropriately for the page position.
+3. **Target URI:** `page`, `size`, `sort`, and filter queries are preserved properly in `href`.
+4. **Traversal:** clients can take `next.href`, send a request to that URI, and receive the right next page.
 
-Không chỉ kiểm tra chuỗi URL nguyên vẹn. Host, thứ tự query parameter hoặc cách encode có thể thay đổi theo môi trường. Hãy phân tích URI rồi kiểm tra từng thành phần có ý nghĩa.
+Do not merely check a raw full URL string. Host, query parameter ordering, or encoding details can vary by environment. Parse the URI and assert each meaningful component.
 
-## Chuẩn bị dữ liệu test xác định được
+## Preparing deterministic test data
 
-Giả sử test fixture có năm đơn hàng phù hợp filter `status=PENDING`, và request dùng `size=2`. Khi đó:
+Suppose a test fixture has five orders matching `status=PENDING`, and requests use `size=2`. Then:
 
-- Trang `0` có hai item, `totalElements=5`, `totalPages=3`.
-- Trang `1` có hai item.
-- Trang `2` có một item.
+- Page `0` has two items, `totalElements=5`, `totalPages=3`.
+- Page `1` has two items.
+- Page `2` has one item.
 
-Dữ liệu phải ổn định giữa các lần chạy. Nếu nhiều đơn hàng có cùng `createdAt`, nên thêm sort key phụ duy nhất như `id` để thứ tự không đổi giữa các page:
+Data must stay deterministic across runs. If multiple orders share the same `createdAt`, add a unique tie-breaker sort key such as `id` so ordering never shifts across pages:
 
 ```http
 GET /api/orders?status=PENDING&page=0&size=2&sort=createdAt,desc&sort=id,asc
 ```
 
-Sort ổn định giúp tránh trường hợp item bị lặp hoặc bị bỏ qua khi client chuyển page trong lúc dữ liệu không đổi. Nếu không cố định thứ tự, test pagination có thể thất bại ngẫu nhiên dù link vẫn đúng.
+Deterministic sorting prevents items from repeating or being skipped when clients move between pages while data is unchanged. Without a fixed ordering, pagination tests can fail intermittently even when links are correct.
 
-## Kiểm thử trang đầu
+## Testing the first page
 
-Trang đầu phải có link đến trang hiện tại, trang đầu, trang kế tiếp và trang cuối nếu collection có nhiều trang. Không có trang trước, nên relation `prev` không nên xuất hiện theo hợp đồng phổ biến.
+The first page must have links to the current page, first page, next page, and last page when the collection spans multiple pages. Since there is no prior page, the `prev` relation should be absent under the common contract.
 
-Ví dụ MockMvc:
+MockMvc example:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -183,11 +183,11 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._links.prev").doesNotExist());
 ```
 
-Test giả định endpoint trả HAL và fixture có đúng năm kết quả sau filter. Nếu API chọn quy ước khác cho first/last link hoặc relation không khả dụng, hãy kiểm tra theo hợp đồng mà API công bố.
+This test assumes the endpoint returns HAL and the fixture has exactly five matching results after filtering. If the API uses a different convention for first/last links or unavailable relations, assert according to the published contract.
 
-## Kiểm thử trang giữa
+## Testing a middle page
 
-Trang giữa phải cho phép đi cả về trước và tiếp về sau. Với ba trang, page `1` là trang giữa:
+A middle page must allow navigating both backward and forward. With three pages, page `1` is the middle page:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -204,11 +204,11 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._links.last.href").exists());
 ```
 
-Test này tập trung vào topology của link. Nếu API có nhiều hơn ba trang, trang giữa vẫn phải có `prev` và `next`; không nên hard-code `last` bằng một page number cụ thể trừ khi fixture và hợp đồng test yêu cầu.
+This test focuses on link topology. If an API has more than three pages, a middle page still must expose `prev` and `next`; avoid hardcoding `last` to a specific page number unless required by the fixture and test contract.
 
-## Kiểm thử trang cuối
+## Testing the last page
 
-Trang cuối có link quay về trước và link đến trang đầu, nhưng không có trang kế tiếp:
+The last page has links to go back and to jump to the first page, but no next page:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -225,13 +225,13 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._links.next").doesNotExist());
 ```
 
-Trang cuối có thể chứa ít item hơn `page.size`. Trong ví dụ này, `page.size` vẫn là `2` trong khi `_embedded.orders` chỉ có một item. Không dùng số item của trang cuối để suy ra page size đã yêu cầu.
+The last page can contain fewer items than `page.size`. In this example, `page.size` remains `2` while `_embedded.orders` has only one item. Do not infer the requested page size from the number of items on the last page.
 
-## Kiểm tra query parameters trong href
+## Checking query parameters in href
 
-Một pagination link chỉ hữu ích nếu nó giữ ngữ cảnh truy vấn. Khi request có filter và sort, link `next` phải mang các điều kiện đó cùng page number mới.
+A pagination link is only useful if it keeps the query context. When a request includes filters and sorting, the `next` link must carry those criteria along with the new page number.
 
-Thay vì so sánh toàn bộ URL dưới dạng chuỗi, lấy `href` rồi phân tích query:
+Instead of comparing the entire URL as a string, extract `href` and parse its query:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -269,11 +269,11 @@ assertThat(query.getFirst("status")).isEqualTo("PENDING");
 assertThat(query.get("sort")).contains("createdAt,desc");
 ```
 
-Đoạn test giả định API dùng tên parameter mặc định của Spring Data (`page`, `size`, `sort`) và filter `status`. Nếu ứng dụng đổi tên parameter bằng resolver tùy chỉnh, hãy kiểm tra tên công khai đã cấu hình.
+This snippet assumes the API uses Spring Data's default parameter names (`page`, `size`, `sort`) and the `status` filter. If the application renames parameters via a custom resolver, assert the configured public names.
 
-Query parameter có thể được encode trong URI. `UriComponentsBuilder` giúp đọc query đã parse; không so sánh raw string như `?page=1&size=2&sort=createdAt,desc` vì thứ tự parameter hoặc cách encode dấu phẩy có thể khác mà URI vẫn tương đương.
+Query parameters may be encoded in the URI. `UriComponentsBuilder` reads the parsed query; avoid comparing raw strings like `?page=1&size=2&sort=createdAt,desc` because parameter order or comma encoding may differ while the URIs remain equivalent.
 
-Có thể dùng một helper nhỏ để kiểm tra page number của từng relation:
+You can use a small helper to inspect the page number of each relation:
 
 ```java
 private static int pageNumber(String href) {
@@ -285,7 +285,7 @@ private static int pageNumber(String href) {
 }
 ```
 
-Sau khi đọc response body thành JSON, xác nhận target của các link:
+After parsing the response body as JSON, verify the targets of the links:
 
 ```java
 String firstHref = read(body, "$._links.first.href");
@@ -299,11 +299,11 @@ assertThat(pageNumber(nextHref)).isEqualTo(1);
 assertThat(pageNumber(lastHref)).isEqualTo(2);
 ```
 
-Ví dụ này dùng fixture ba trang và response của trang đầu. Với trang giữa, kiểm tra `prev` là page `0` và `next` là page `2`; với trang cuối, kiểm tra `prev` là page `1` và `last` là page `2`.
+This example uses a three-page fixture and the first-page response. For the middle page, verify `prev` is page `0` and `next` is page `2`; for the last page, verify `prev` is page `1` and `last` is page `2`.
 
-## Theo next link sang trang kế tiếp
+## Following the next link to the next page
 
-Kiểm thử mạnh hơn là lấy `next.href` từ response đầu, gửi request đến URI đó rồi kiểm tra page metadata của response mới. Cách này chứng minh link thực sự điều hướng đến trang kế tiếp.
+A stronger test takes `next.href` from the first response, sends a request to that URI, and inspects the page metadata of the new response. This proves the link genuinely navigates to the next page.
 
 ```java
 import static com.jayway.jsonpath.JsonPath.read;
@@ -333,128 +333,128 @@ mockMvc.perform(get(URI.create(nextHref)).accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links.prev.href").exists());
 ```
 
-MockMvc nhận URI đích lấy trực tiếp từ response. Nếu môi trường test dùng host khác hoặc absolute URI không phù hợp với mock servlet context, có thể parse `URI` rồi dùng `get(uri.getRawPath()).queryParams(...)`; điều quan trọng là các query value được lấy từ chính link đã công bố, không dựng lại page number theo giả định riêng của test.
+MockMvc accepts the target URI taken directly from the response. If the test environment uses a different host or an absolute URI incompatible with the mock servlet context, parse the `URI` and use `get(uri.getRawPath()).queryParams(...)`; what matters is taking query values from the advertised link itself rather than reconstructing the page number from test assumptions.
 
-## Kiểm tra self link giữ đúng truy vấn hiện tại
+## Verifying the self link preserves the current query
 
-`self.href` phải đại diện cho page hiện tại với filter, sort và page size đang áp dụng. Ví dụ request `status=PENDING&page=1&size=2` thì self link cần giữ các điều kiện tương ứng.
+`self.href` must represent the current page with the active filters, sort, and page size. For example, for request `status=PENDING&page=1&size=2`, the self link must retain those parameters.
 
-Kiểm tra `self` riêng giúp phát hiện lỗi khi server tạo `next` đúng nhưng `self` bị mất filter, hoặc ngược lại. Có thể tái sử dụng cách phân tích query bằng `UriComponentsBuilder` cho cả hai relation.
+Testing `self` separately catches bugs where the server builds `next` properly while `self` drops filters, or vice versa. You can reuse the same `UriComponentsBuilder` query parsing helper for both relations.
 
-## Kiểm thử collection một trang và collection rỗng
+## Testing single-page and empty collections
 
-Khi tổng số phần tử nhỏ hơn hoặc bằng page size, không có trang trước hoặc trang kế tiếp. Ví dụ một trang có ba item với `size=5`:
+When the total element count is less than or equal to the page size, there is no previous or next page. For example, one page with three items and `size=5`:
 
-- `page.number` bằng `0`.
-- `page.totalElements` bằng `3`.
-- `page.totalPages` bằng `1`.
-- `self` trỏ đến page hiện tại.
-- `next` và `prev` không xuất hiện nếu đó là quy ước của API.
+- `page.number` equals `0`.
+- `page.totalElements` equals `3`.
+- `page.totalPages` equals `1`.
+- `self` points to the current page.
+- `next` and `prev` do not appear if that is the API convention.
 
-Với kết quả rỗng, test cần xác nhận `_embedded` rỗng hoặc không chứa relation collection theo serializer đã chọn, metadata phản ánh tổng số phần tử bằng `0`, và link được tạo theo chính sách API. Đừng giả định mọi phiên bản Spring Data/Spring HATEOAS đều tạo first/last link giống nhau cho zero pages; hãy chốt hành vi mong muốn trong hợp đồng rồi kiểm tra đúng hành vi đó.
+For empty results, tests must confirm `_embedded` is empty or omits the collection relation according to the chosen serializer, metadata reports total elements as `0`, and links follow API policy. Do not assume every Spring Data/Spring HATEOAS version emits identical first/last links for zero pages; lock down the desired behavior in the contract and test that exact behavior.
 
-## Kiểm thử page index ngoài phạm vi
+## Testing out-of-range page indexes
 
-Request có thể yêu cầu `page` lớn hơn trang cuối. Spring Data thường trả page rỗng cho index ngoài phạm vi, nhưng API có thể chọn chuẩn hóa về trang cuối hoặc trả lỗi theo chính sách riêng.
+A request may ask for a `page` past the last page. Spring Data typically returns an empty page for out-of-range indexes, though an API may choose to normalize to the last page or return an error per its own policy.
 
-Hãy quyết định và kiểm thử một hành vi rõ ràng:
+Decide on and test one clear behavior:
 
-- Trả page rỗng cùng metadata phản ánh request, hoặc
-- Điều hướng/chuẩn hóa đến page cuối, hoặc
-- Từ chối request bằng status code và error representation đã công bố.
+- Return an empty page with metadata reflecting the request, or
+- Redirect/normalize to the last page, or
+- Reject the request with a documented status code and error representation.
 
-Nếu trả page rỗng, cần xác nhận link `self`, `last` và metadata không dẫn client vào vòng lặp. Nếu chuẩn hóa page, response và `self.href` phải thống nhất page number thực tế. Không để body báo page `8` nhưng self link lại trỏ page `2` mà không có quy tắc giải thích.
+If returning an empty page, verify that `self`, `last`, and metadata do not trap clients in a loop. If normalizing the page, the response body and `self.href` must agree on the actual page number. Do not let the body report page `8` while the self link points to page `2` without an explicit rule explaining why.
 
-## Kiểm thử sort ổn định và nhiều sort values
+## Testing deterministic sorting and multiple sort values
 
-Spring Data cho phép lặp `sort` parameter:
+Spring Data allows repeating the `sort` parameter:
 
 ```http
 GET /api/orders?page=0&size=2&sort=createdAt,desc&sort=id,asc
 ```
 
-Pagination links cần giữ đầy đủ thứ tự sort. Test nên parse query và xác nhận danh sách sort values, không chỉ kiểm tra một chuỗi chứa `sort=`.
+Pagination links must preserve the full sort order. Tests should parse the query and assert the list of sort values rather than merely checking that a string contains `sort=`.
 
-Đồng thời, server phải allowlist sort properties được hỗ trợ. Không cho phép client truyền tên cột tùy ý để tạo SQL hoặc JPQL động. Kiểm thử sort link cần kết hợp kiểm thử validation với field không hợp lệ.
+At the same time, the server must allowlist supported sort properties. Never let clients pass arbitrary column names to build dynamic SQL or JPQL. Sort link tests should be paired with validation tests for invalid fields.
 
-## Kiểm thử filter được giữ qua các page
+## Testing filters preserved across pages
 
-Nếu collection được lọc theo trạng thái, khách hàng hoặc ngày, page link phải tiếp tục truy vấn trên cùng tập kết quả. Ví dụ:
+If a collection is filtered by status, customer, or date, page links must continue querying the same result set. For example:
 
 ```http
 GET /api/orders?status=PENDING&customerId=cus-73&page=0&size=2
 ```
 
-Link `next` phải giữ `status=PENDING` và `customerId=cus-73`. Nếu filter bị mất, trang kế tiếp có thể hiển thị đơn hàng không thuộc tập kết quả ban đầu dù page number đúng.
+The `next` link must preserve `status=PENDING` and `customerId=cus-73`. If a filter is lost, the next page can return orders outside the original result set even when the page number is right.
 
-Nên kiểm tra ít nhất một filter đơn, nhiều filter kết hợp và filter có ký tự cần encoding. Nếu API hỗ trợ parameter lặp, xác nhận tất cả giá trị được giữ trong `href`.
+Test at least one single filter, multiple combined filters, and filters containing characters that require encoding. If the API supports repeated parameters, verify all values are preserved in `href`.
 
-## Pagination links với tham số tùy chỉnh
+## Pagination links with custom parameters
 
-Ứng dụng có thể cấu hình tên page parameter khác `page`, tên size khác `size`, hoặc dùng một resolver tùy chỉnh. Khi đó test phải xác nhận đúng tên parameter trong link công khai.
+An application may configure a page parameter name other than `page`, a size parameter name other than `size`, or a custom resolver. In that case, tests must assert the exact parameter names in the published links.
 
-Ví dụ nếu API công bố `offset` và `limit`, đừng chỉ kiểm tra `page` và `size`. Contract test nên phản ánh chính xác quy ước mà client nhìn thấy, không phụ thuộc vào tên Java variable hoặc default của framework.
+For example, if the API publishes `offset` and `limit`, do not merely check `page` and `size`. Contract tests should reflect the exact convention seen by clients rather than depending on Java variable names or framework defaults.
 
-Nếu controller dùng `@PageableDefault`, kiểm thử cả trường hợp client bỏ qua page/size để xác nhận default được áp dụng và `self.href` thể hiện đúng page size thực tế.
+If a controller uses `@PageableDefault`, also test requests where the client omits page/size to verify the defaults are applied and `self.href` reflects the actual page size.
 
-## Kiểm tra relation và URI theo cách bền vững
+## Resilient verification of relations and URIs
 
-Các relation `first`, `prev`, `self`, `next`, `last` mô tả vị trí page. Không nên khẳng định host luôn là `localhost` hoặc query parameter luôn xuất hiện theo một thứ tự. Những chi tiết đó có thể thay đổi giữa local, staging, reverse proxy và production.
+The `first`, `prev`, `self`, `next`, and `last` relations describe page positions. Do not assert that the host is always `localhost` or that query parameters always appear in one fixed order. Those details can change across local, staging, reverse proxy, and production environments.
 
-Nên kiểm tra:
+Verify instead:
 
-- Relation có mặt hoặc vắng mặt theo vị trí page.
-- Path trỏ đúng collection endpoint.
-- Query `page` trỏ đến page number mong đợi.
-- `size`, `sort` và filter được giữ nguyên.
-- Link có thể được follow và trả đúng page metadata.
+- Whether relations are present or absent based on page position.
+- That the path points to the right collection endpoint.
+- That the `page` query parameter points to the expected page number.
+- That `size`, `sort`, and filters are preserved.
+- That the link can be followed and returns the expected page metadata.
 
-Nếu ứng dụng dùng CURIE cho relation riêng, kiểm tra CURIE declaration và relation key theo cấu hình HAL; pagination relations chuẩn thường được serialize trực tiếp.
+If the application uses CURIEs for custom relations, verify the CURIE declaration and relation keys per the HAL configuration; standard pagination relations are typically serialized directly.
 
-## Bảo mật và dữ liệu trong pagination links
+## Security and data inside pagination links
 
-Pagination link có thể giữ lại query parameter của request hiện tại. Vì vậy, không đưa access token, password, secret hoặc dữ liệu nhạy cảm vào query string. URI thường xuất hiện trong access log, proxy log, tracing và browser history.
+Pagination links can retain query parameters from the current request. Therefore, never place access tokens, passwords, secrets, or sensitive data in query strings. URIs frequently appear in access logs, proxy logs, tracing, and browser history.
 
-Kiểm thử cần bảo đảm:
+Tests should ensure:
 
-- Link không làm lộ token hoặc secret.
-- Filter không vượt qua tenant scope hoặc authorization.
-- Sort field bị giới hạn trong danh sách cho phép.
-- `size` có giới hạn tối đa để tránh tải dữ liệu quá lớn.
-- Cache key tính đến filter, sort, page và phạm vi người dùng khi response phụ thuộc quyền.
-- Endpoint kiểm tra authorization trên mỗi page request, không dựa vào việc client đã nhận được link trước đó.
+- Links do not leak tokens or secrets.
+- Filters do not bypass tenant scope or authorization.
+- Sort fields are restricted to an allowlist.
+- `size` has a maximum cap to prevent oversized payloads.
+- Cache keys account for filters, sort, page, and user scope when responses depend on permissions.
+- The endpoint enforces authorization on every page request rather than relying on the client having received a link previously.
 
-Link không phải cơ chế phân quyền. Client có thể sửa page, size hoặc filter thủ công; server phải validate và authorize request mới.
+Links are not an authorization mechanism. Clients can modify page, size, or filters manually; the server must validate and authorize every incoming request.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra status `200` | Không phát hiện thiếu hoặc sai pagination links. | Kiểm tra page metadata và từng relation. |
-| Chỉ kiểm tra `next` tồn tại | Không phát hiện link mang page/filter/sort sai. | Parse `href` và xác nhận query values. |
-| So sánh toàn bộ URL dạng chuỗi | Test dễ hỏng do host, encoding hoặc thứ tự query thay đổi. | Phân tích URI rồi kiểm tra path và query. |
-| Không kiểm thử first/middle/last page | Bỏ sót lỗi biên như `prev` ở trang đầu hoặc `next` ở trang cuối. | Tạo test cho từng vị trí page. |
-| Dữ liệu test không có sort ổn định | Item có thể lặp hoặc mất giữa các page. | Dùng sort key phụ duy nhất và fixture xác định. |
-| Filter biến mất ở page tiếp theo | Kết quả bị trộn với tập dữ liệu khác. | Kiểm tra filter được giữ trong `next` và `prev` href. |
-| Giả định trang cuối luôn đầy đủ | Test sai khi số item còn lại ít hơn page size. | Phân biệt page size với số item thực tế. |
-| Không định nghĩa hành vi empty/out-of-range | Client không biết dừng hoặc điều hướng thế nào. | Công bố chính sách và viết test tương ứng. |
-| Đưa secret vào query string | Secret có thể xuất hiện trong log và history. | Dùng header xác thực và không đưa secret vào href. |
-| Tin link thay cho authorization | Request trực tiếp có thể vượt qua kỳ vọng bảo mật. | Validate và authorize từng page request ở server. |
+| Checking only status `200` | Misses missing or broken pagination links. | Verify page metadata and each relation. |
+| Checking only that `next` exists | Misses links carrying wrong page/filter/sort values. | Parse `href` and assert query values. |
+| Comparing full URLs as strings | Tests break when host, encoding, or query order changes. | Parse the URI and check path and query. |
+| Not testing first/middle/last pages | Misses boundary bugs like `prev` on page 0 or `next` on the last page. | Write tests for each page position. |
+| Test data without deterministic sorting | Items can duplicate or disappear across pages. | Use a unique secondary sort key and deterministic fixtures. |
+| Filters lost on the next page | Results mix with unrelated data. | Verify filters are preserved in `next` and `prev` hrefs. |
+| Assuming the last page is always full | Tests fail when remaining items are fewer than page size. | Distinguish page size from actual item count. |
+| Not defining empty/out-of-range behavior | Clients do not know how to stop or navigate. | Document policy and write matching tests. |
+| Putting secrets in query strings | Secrets can leak into logs and browser history. | Use auth headers and keep secrets out of hrefs. |
+| Trusting links instead of authorization | Direct requests can bypass security expectations. | Validate and authorize every page request on the server. |
 
-## Ghi nhớ
+## Takeaways
 
-- Pagination response gồm page metadata và navigation links.
-- HAL thường đặt metadata trong `page`, links trong `_links` và item trong `_embedded`.
-- Dùng `PagedModel` và `PagedResourcesAssembler` để tạo response phân trang với Spring HATEOAS/Spring Data.
-- Kiểm thử `first`, `prev`, `self`, `next`, `last` ở trang đầu, giữa và cuối.
-- Xác nhận `page.number`, `page.size`, `page.totalElements` và `page.totalPages`.
-- Parse `href` để kiểm tra page, size, sort và filter; tránh so sánh raw URL.
-- Follow `next.href` trong integration test để xác nhận link điều hướng đến đúng page.
-- Kiểm thử collection một trang, rỗng và page index ngoài phạm vi theo hợp đồng đã chọn.
-- Dùng sort ổn định để tránh item lặp hoặc bị bỏ qua giữa các page.
-- Bảo vệ endpoint, giới hạn page size/sort field và không đưa secret vào query string.
+- A paginated response consists of page metadata and navigation links.
+- HAL typically places metadata in `page`, links in `_links`, and items in `_embedded`.
+- Use `PagedModel` and `PagedResourcesAssembler` to build paginated responses with Spring HATEOAS/Spring Data.
+- Test `first`, `prev`, `self`, `next`, and `last` on first, middle, and last pages.
+- Verify `page.number`, `page.size`, `page.totalElements`, and `page.totalPages`.
+- Parse `href` to assert page, size, sort, and filters; avoid raw URL string comparisons.
+- Follow `next.href` in integration tests to verify the link navigates to the right page.
+- Test single-page, empty, and out-of-range page indexes per the chosen contract.
+- Use deterministic sorting to avoid duplicated or skipped items across pages.
+- Secure endpoints, cap page size/sort fields, and keep secrets out of query strings.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Pagination](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.paging)
 - [Spring HATEOAS API – PagedModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html)

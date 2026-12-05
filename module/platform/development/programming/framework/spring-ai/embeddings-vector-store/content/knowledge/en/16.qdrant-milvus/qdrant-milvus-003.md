@@ -1,12 +1,12 @@
-# Chuẩn bị collection Qdrant với số chiều và phép đo tương thích
+# Preparing a Qdrant Collection with Compatible Dimensions and Distance Metric
 
-Trước khi đưa embedding vào Qdrant, bạn cần tạo collection có cấu hình vector phù hợp với `EmbeddingModel` của ứng dụng. Hai thông số quan trọng nhất là **số chiều (vector size)** và **phép đo khoảng cách (distance metric)**. Số chiều phải bằng độ dài vector mà model thực sự trả về; metric phải phù hợp với cách model được huấn luyện và cách ứng dụng muốn xếp hạng kết quả.
+Before ingesting embeddings into Qdrant, you must create a collection whose vector configuration matches your application's `EmbeddingModel`. The two most important parameters are **dimensions (vector size)** and **distance metric**. The dimensions must equal the exact vector length returned by the model; the metric must match how the model was trained and how the application wants to rank results.
 
-Nếu collection được tạo với sai số chiều, Qdrant sẽ từ chối vector có độ dài không khớp. Nếu chọn sai metric, thao tác ghi và truy vấn vẫn có thể chạy nhưng thứ tự kết quả không còn phản ánh đúng mục tiêu ngữ nghĩa. Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, hãy xác định model, kiểm tra vector mẫu, tạo collection, đọc lại cấu hình và sau đó mới kết nối `QdrantVectorStore`.
+If a collection is created with the wrong dimensions, Qdrant rejects vectors of mismatched length. If the wrong metric is chosen, writes and queries may still run, but result ordering no longer reflects the intended semantic goal. For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, identify the model, verify a sample vector, create the collection, read back the configuration, and only then connect `QdrantVectorStore`.
 
-## 1. Collection, point, vector và payload
+## 1. Collections, Points, Vectors, and Payloads
 
-Qdrant tổ chức dữ liệu theo collection. Một collection là tập hợp các point; mỗi point có ID, một hoặc nhiều vector và payload tùy chọn.
+Qdrant organizes data by collection. A collection is a set of points; each point has an ID, one or more vectors, and an optional payload.
 
 ```mermaid
 flowchart TD
@@ -20,27 +20,27 @@ flowchart TD
     D --> I["Payload"]
 ```
 
-Với collection chỉ có một dense vector không đặt tên, các vector trong collection phải có cùng số chiều và được so sánh bằng metric đã chọn khi tạo collection. Payload giữ nội dung tài liệu hoặc metadata như `sourceId`, `tenantId`, `category`, `page` và `chunkIndex`; payload không làm thay đổi số chiều của vector.
+For a collection with a single unnamed dense vector, all vectors in the collection must share the same dimensions and are compared using the metric selected at collection creation. The payload holds document content or metadata such as `sourceId`, `tenantId`, `category`, `page`, and `chunkIndex`; the payload does not affect vector dimensions.
 
-Spring AI ánh xạ `Document` sang point của Qdrant. Nội dung được lưu trong payload field (mặc định là `doc_content`), metadata được lưu kèm, còn embedding được lưu trong vector field. ID của `Document` được dùng làm định danh point theo implementation của `QdrantVectorStore`.
+Spring AI maps a `Document` to a Qdrant point. Content is stored in the payload field (`doc_content` by default), metadata is stored alongside it, and the embedding is stored in the vector field. The `Document` ID is used as the point identifier according to the `QdrantVectorStore` implementation.
 
-## 2. Vector size là gì?
+## 2. What Is Vector Size?
 
-Vector size là số phần tử số thực trong embedding. Nếu model trả về:
+Vector size is the number of floating-point elements in an embedding. If a model returns:
 
 ```text
 [0.12, -0.08, 0.31, 0.44, ...]
 ```
 
-và mảng có 1.536 phần tử, vector size là `1536`. Số chiều không phải số ký tự, số từ, số chunk hoặc kích thước payload.
+and the array has 1,536 elements, the vector size is `1536`. Dimensions are not character counts, word counts, chunk counts, or payload sizes.
 
-Ví dụ, một embedding model có thể trả vector 384 chiều, model khác 768 hoặc 1.536 chiều. Cùng một họ model cũng có thể cung cấp nhiều cấu hình kích thước đầu ra. Vì vậy, không lấy một con số quen thuộc từ ví dụ trên mạng rồi mặc định đó là dimension của model đang dùng.
+For instance, one embedding model might return 384-dimensional vectors while another returns 768 or 1,536 dimensions. Even models from the same family can offer multiple output size options. Therefore, never grab a familiar number from an online example and assume it is your active model's dimension.
 
-Trong collection single-vector, Qdrant kiểm tra số chiều của vector khi ghi và khi tìm kiếm bằng vector. Mỗi vector gửi lên phải có đúng số phần tử đã khai báo trong cấu hình collection.
+In a single-vector collection, Qdrant validates vector dimensions on both writes and vector searches. Every submitted vector must have the exact number of elements declared in the collection configuration.
 
-## 3. Xác định số chiều từ EmbeddingModel
+## 3. Determining Dimensions from EmbeddingModel
 
-Spring AI định nghĩa `EmbeddingModel.dimensions()` để lấy số chiều embedding. API mặc định có thể gọi endpoint embedding để xác định kích thước nếu implementation không biết trước dimension; các implementation biết trước có thể override phương thức này.
+Spring AI defines `EmbeddingModel.dimensions()` to retrieve embedding dimensions. The default API may call the embedding endpoint to determine the size if the implementation does not know the dimensions upfront; implementations that know them upfront can override this method.
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -50,11 +50,11 @@ public int getEmbeddingDimensions(EmbeddingModel embeddingModel) {
 }
 ```
 
-Khi tích hợp với provider có tùy chọn giảm số chiều đầu ra, hãy bảo đảm `EmbeddingModel` đã được cấu hình đúng tùy chọn đó trước khi đọc dimension. Ví dụ, nếu model gốc có 3.072 chiều nhưng ứng dụng yêu cầu output dimension 1.536, collection phải khai báo 1.536 và query cũng phải dùng cùng cấu hình output.
+When integrating with a provider that supports output dimension reduction, ensure `EmbeddingModel` is configured with that option before reading dimensions. For example, if the base model has 3,072 dimensions but the application requests an output dimension of 1,536, the collection must declare 1,536 and queries must use the same output configuration.
 
-### 3.1. Kiểm tra bằng vector mẫu
+### 3.1. Verifying with a Sample Vector
 
-Một cách kiểm tra trực tiếp là tạo một embedding thử rồi đo độ dài mảng:
+A direct check is to generate a probe embedding and measure the array length:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -74,69 +74,69 @@ public void verifyEmbeddingDimensions(
 }
 ```
 
-Đây là kiểm tra một lần khi khởi tạo hoặc trong integration test, không phải thao tác cần lặp lại cho mỗi request. Gọi model để tạo vector mẫu có thể phát sinh request và chi phí; trong môi trường production, có thể dùng dimension đã được xác nhận từ cấu hình model và chỉ kiểm tra lại khi thay model/version.
+This is a one-time check at initialization or in integration tests, not an operation to repeat on every request. Calling the model for a probe vector can incur requests and cost; in production, you can rely on verified dimensions from the model configuration and re-verify only when changing model/version.
 
-### 3.2. Không nhầm dimension với model identity
+### 3.2. Do Not Confuse Dimensions with Model Identity
 
-Hai model có thể cùng trả vector 1.536 chiều nhưng vẫn tạo ra hai không gian embedding khác nhau. Số chiều bằng nhau chỉ xác nhận hình dạng dữ liệu tương thích, không bảo đảm vector có thể so sánh ngữ nghĩa.
+Two models can both return 1,536-dimensional vectors yet still produce two incompatible embedding spaces. Matching dimensions only confirm compatible data shape; they do not guarantee vectors are semantically comparable.
 
-Hãy quản lý cùng nhau các thông tin:
+Track the following details together:
 
-- Nhà cung cấp, tên model và revision/model snapshot.
-- Output dimension hoặc tùy chọn giảm chiều.
-- Cấu hình preprocessing và loại input (document/query) nếu model phân biệt.
-- Metric mà model được huấn luyện hoặc khuyến nghị sử dụng.
-- Quy tắc chuẩn hóa vector nếu ứng dụng tự xử lý.
+- Provider, model name, and revision/model snapshot.
+- Output dimensions or dimension reduction settings.
+- Preprocessing configuration and input type (document/query) if the model distinguishes them.
+- The metric the model was trained on or recommends.
+- Vector normalization rules if handled by the application itself.
 
-Nếu đổi model nhưng giữ nguyên dimension, bạn vẫn cần đánh giá lại retrieval và thường phải tạo lại embedding. Không trộn vector từ hai model không tương thích chỉ vì chúng có cùng số phần tử.
+If you switch models while keeping the same dimensions, you still need to re-evaluate retrieval and usually re-generate embeddings. Never mix vectors from two incompatible models just because they share the same element count.
 
-## 4. Distance metric quyết định cách Qdrant so sánh vector
+## 4. Distance Metrics Determine How Qdrant Compares Vectors
 
-Metric được khai báo trong vector configuration của collection. Qdrant hỗ trợ các metric dense phổ biến sau:
+The metric is declared in the collection's vector configuration. Qdrant supports the following common dense metrics:
 
-| Metric Qdrant | Ý nghĩa | Đặc điểm |
+| Qdrant Metric | Meaning | Characteristics |
 |---|---|---|
-| `Cosine` | Độ tương đồng theo góc giữa hai vector. | Ít nhạy với độ lớn vector; thường được dùng cho text embedding. Qdrant chuẩn hóa vector khi nạp để tối ưu tìm kiếm cosine. |
-| `Dot` | Tích vô hướng (dot product). | Xét cả hướng và độ lớn; có thể hiệu quả khi model tạo vector unit-normalized và được huấn luyện cho dot product. |
-| `Euclid` | Khoảng cách Euclidean/L2. | Đo khoảng cách hình học tuyệt đối, nhạy với độ lớn vector. |
-| `Manhattan` | Tổng trị tuyệt đối chênh lệch theo từng chiều (L1). | Phù hợp khi cách huấn luyện/model được thiết kế cho L1. |
+| `Cosine` | Similarity based on the angle between two vectors. | Insensitive to vector magnitude; commonly used for text embeddings. Qdrant normalizes vectors on ingest to optimize cosine search. |
+| `Dot` | Dot product. | Considers both direction and magnitude; effective when the model outputs unit-normalized vectors trained for dot product. |
+| `Euclid` | Euclidean/L2 distance. | Measures absolute geometric distance; sensitive to vector magnitude. |
+| `Manhattan` | Sum of absolute differences per dimension (L1). | Suitable when training/model design targets L1. |
 
-Không chọn metric chỉ vì một metric nghe có vẻ phổ biến hoặc cho score dễ đọc. Ưu tiên tài liệu của embedding model và kết quả đánh giá trên bộ truy vấn đại diện.
+Do not pick a metric merely because it sounds popular or yields easy-to-read scores. Follow the embedding model's documentation and benchmark results on a representative query set.
 
 ### 4.1. Cosine
 
-Cosine đo góc giữa vector query và vector lưu trữ. Với nhiều sentence embedding model, hướng vector mang thông tin ngữ nghĩa nên cosine là lựa chọn thông dụng.
+Cosine measures the angle between the query vector and stored vectors. For many sentence embedding models, vector direction carries semantic meaning, making cosine a common default.
 
-Qdrant triển khai cosine bằng dot product trên các vector đã chuẩn hóa. Vector được tự động chuẩn hóa khi upload vào collection cosine. Vì thế, không cần tự chuẩn hóa lần nữa nếu không có yêu cầu riêng của model hoặc pipeline.
+Qdrant implements cosine using dot product on normalized vectors. Vectors are automatically normalized upon upload into a cosine collection. Thus, there is no need to normalize manually unless your model or pipeline specifically requires it.
 
-### 4.2. Dot product
+### 4.2. Dot Product
 
-Dot product tính tổng tích từng cặp thành phần. Độ lớn vector có ảnh hưởng đến kết quả. Nếu model tạo vector có norm bằng 1 và được huấn luyện để dùng dot product, thứ tự có thể tương đương cosine; nhưng không nên tự giả định điều đó cho mọi model.
+Dot product computes the sum of element-wise products. Vector magnitude influences the score. If a model produces vectors with norm 1 and was trained for dot product, ranking may match cosine; however, do not assume this holds for every model.
 
 ### 4.3. Euclid
 
-Euclidean distance đo khoảng cách L2. Hai vector càng gần nhau thì khoảng cách càng nhỏ. Metric này nhạy với scale và norm của vector; hãy dùng khi model được huấn luyện hoặc tài liệu khuyến nghị dùng L2.
+Euclidean distance measures L2 distance. The closer two vectors are, the smaller the distance. This metric is sensitive to vector scale and norm; use it when the model was trained for or recommends L2.
 
 ### 4.4. Manhattan
 
-Manhattan distance cộng trị tuyệt đối chênh lệch ở từng chiều. Đây là metric L1, đôi khi phù hợp với mô hình hoặc dữ liệu được huấn luyện cho cách đo này. Qdrant hỗ trợ `Manhattan` từ phiên bản 1.7.
+Manhattan distance sums the absolute differences across each dimension. This is an L1 metric, occasionally suited to models or data trained for it. Qdrant has supported `Manhattan` since version 1.7.
 
-## 5. Chọn metric theo embedding model
+## 5. Choosing a Metric Based on the Embedding Model
 
-Quy trình lựa chọn nên dựa trên hợp đồng của model:
+Selection should follow the model's contract:
 
-1. Đọc tài liệu model để xác định metric được khuyến nghị hoặc dùng trong huấn luyện.
-2. Kiểm tra model có chuẩn hóa vector đầu ra hay không.
-3. Xác nhận query embedding và document embedding dùng cùng model/version và cấu hình.
-4. Tạo một tập query có nhãn relevance, chạy thử các metric khả thi nếu tài liệu model cho phép.
-5. So sánh Recall@K, nDCG@K, Precision@K và latency.
-6. Chọn metric rồi tạo collection; ghi lại quyết định cùng model/version.
+1. Read the model documentation to identify the recommended or training metric.
+2. Check whether the model normalizes its output vectors.
+3. Confirm query embeddings and document embeddings use the exact same model/version and configuration.
+4. Build a relevance-labeled query set and test viable metrics if the model docs permit.
+5. Compare Recall@K, nDCG@K, Precision@K, and latency.
+6. Select the metric, create the collection, and document the decision alongside the model/version.
 
-Với một model sentence embedding thông dụng, có thể bắt đầu thử `Cosine`. Với model được huấn luyện cho dot product hoặc L2, hãy dùng metric tương ứng. Metric không thay thế bước đánh giá retrieval.
+For a standard sentence embedding model, `Cosine` is a reasonable starting point. For models trained for dot product or L2, use the corresponding metric. Choosing a metric does not replace retrieval evaluation.
 
-## 6. Tạo collection bằng REST API
+## 6. Creating a Collection via the REST API
 
-Giả sử model trả vector 1.536 chiều và tài liệu model khuyến nghị cosine. Có thể tạo collection qua HTTP API của Qdrant:
+Suppose the model outputs 1,536-dimensional vectors and the model documentation recommends cosine. You can create the collection via Qdrant's HTTP API:
 
 ```bash
 curl -X PUT "http://localhost:6333/collections/knowledge_chunks" \
@@ -149,13 +149,13 @@ curl -X PUT "http://localhost:6333/collections/knowledge_chunks" \
   }'
 ```
 
-`1536` chỉ là số minh họa. Thay bằng dimension đã xác minh từ `EmbeddingModel`. Nếu dùng Qdrant Cloud hoặc instance có bật API key, thêm header `api-key` theo hướng dẫn bảo mật của môi trường.
+`1536` is illustrative only. Replace it with the verified dimensions from `EmbeddingModel`. When using Qdrant Cloud or an instance with API key authentication enabled, include the `api-key` header according to your environment's security guidelines.
 
-REST API thường được expose ở cổng HTTP `6333`; Spring AI Qdrant client mặc định kết nối gRPC ở cổng `6334`. Cần phân biệt cổng dùng để tạo/kiểm tra collection qua REST với cổng mà ứng dụng Spring AI dùng để giao tiếp gRPC.
+The REST API is typically exposed on HTTP port `6333`; the Spring AI Qdrant client defaults to gRPC on port `6334`. Distinguish the port used to create/inspect collections via REST from the port the Spring AI app uses for gRPC communication.
 
-## 7. Tạo collection bằng Qdrant Java client
+## 7. Creating a Collection with the Qdrant Java Client
 
-Qdrant Java client có thể tạo collection trực tiếp qua gRPC:
+The Qdrant Java client can create collections directly over gRPC:
 
 ```java
 import io.qdrant.client.QdrantClient;
@@ -181,19 +181,19 @@ public class QdrantCollectionSetup {
 }
 ```
 
-Ví dụ giả định Qdrant đang chạy local không bật TLS và model thực sự trả vector 1.536 chiều. Khi kết nối Qdrant Cloud hoặc môi trường production, cấu hình TLS, API key, timeout và quản lý vòng đời client theo hướng dẫn của phiên bản Java client đang dùng.
+This example assumes Qdrant is running locally without TLS and that the model actually returns 1,536-dimensional vectors. When connecting to Qdrant Cloud or production environments, configure TLS, API key, timeouts, and client lifecycle management according to your Java client version's documentation.
 
-Không chạy lệnh tạo collection lặp lại một cách mù quáng trong mọi lần khởi động. Trong ứng dụng thật, cần kiểm tra collection đã tồn tại và xác minh cấu hình của nó; nếu đã tồn tại thì không tạo mới hoặc xóa dữ liệu chỉ để làm cho startup thành công.
+Do not blindly run collection creation on every startup. In a real application, check whether the collection already exists and verify its configuration; if it already exists, do not recreate it or wipe data just to make startup pass.
 
-## 8. Đọc lại collection info để xác minh
+## 8. Reading Back Collection Info to Verify
 
-Sau khi tạo collection, gọi API:
+After creating the collection, call the API:
 
 ```bash
 curl "http://localhost:6333/collections/knowledge_chunks"
 ```
 
-Trong response, kiểm tra `config.params.vectors.size` và `config.params.vectors.distance`. Ví dụ cấu hình mong đợi:
+In the response, inspect `config.params.vectors.size` and `config.params.vectors.distance`. Example expected output:
 
 ```json
 {
@@ -212,13 +212,13 @@ Trong response, kiểm tra `config.params.vectors.size` và `config.params.vecto
 }
 ```
 
-Response trên được rút gọn để minh họa; Qdrant còn trả các thông tin như HNSW config, optimizer config, số shard và payload schema. `green` cho biết collection sẵn sàng; khi dữ liệu mới đang được tối ưu, trạng thái có thể tạm thời là `yellow`. Trạng thái `red` biểu thị lỗi cần điều tra.
+The response above is abbreviated for illustration; Qdrant also returns HNSW config, optimizer config, shard counts, and payload schema. `green` indicates the collection is ready; while new data is being optimized, status may temporarily be `yellow`. A `red` status indicates an error requiring investigation.
 
-Đừng dùng `points_count` hoặc `indexed_vectors_count` như số đếm chính xác ngay sau mỗi lần ghi. Qdrant mô tả các trường này là số liệu gần đúng và có thể thay đổi trong quá trình tối ưu nội bộ.
+Do not rely on `points_count` or `indexed_vectors_count` as exact counts immediately after each write. Qdrant documents these fields as approximate metrics that can fluctuate during internal optimization.
 
-## 9. Cấu hình QdrantVectorStore trong Spring AI
+## 9. Configuring QdrantVectorStore in Spring AI
 
-Spring AI 2.1 cung cấp starter:
+Spring AI 2.1 provides the starter:
 
 ```xml
 <dependency>
@@ -227,7 +227,7 @@ Spring AI 2.1 cung cấp starter:
 </dependency>
 ```
 
-Quản lý phiên bản bằng Spring AI BOM phù hợp với phiên bản Spring Boot của dự án. Cấu hình kết nối trong `application.yml`:
+Manage versions with the Spring AI BOM compatible with your project's Spring Boot version. Configure the connection in `application.yml`:
 
 ```yaml
 spring:
@@ -243,31 +243,31 @@ spring:
         dimensions: 1536
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Property | Vai trò |
+| Property | Role |
 |---|---|
-| `host` | Hostname/IP của Qdrant. |
-| `port` | Cổng gRPC; mặc định `6334`. |
-| `collection-name` | Tên collection Spring AI sẽ sử dụng. |
-| `content-field-name` | Payload field chứa nội dung; mặc định `doc_content`. |
-| `use-tls` | Bật TLS cho kết nối phù hợp với môi trường. |
-| `initialize-schema` | Cho phép Spring AI tự tạo collection khi cần. Mặc định hiện hành là `false`. |
-| `dimensions` | Dimension của collection; dùng khi initialize schema và để kiểm tra vector trong một số luồng upsert. |
+| `host` | Qdrant hostname/IP. |
+| `port` | gRPC port; defaults to `6334`. |
+| `collection-name` | Name of the collection Spring AI will use. |
+| `content-field-name` | Payload field storing content; defaults to `doc_content`. |
+| `use-tls` | Enable TLS for the connection as appropriate for the environment. |
+| `initialize-schema` | Allow Spring AI to create the collection when needed. Current default is `false`. |
+| `dimensions` | Collection dimensions; used during schema initialization and for vector validation in certain upsert flows. |
 
-Trong ví dụ, collection đã được tạo thủ công với `size=1536` và `distance=Cosine`, vì vậy `initialize-schema` đặt `false`. Giá trị `dimensions` phải khớp với collection và model.
+In the example, the collection was manually created with `size=1536` and `distance=Cosine`, so `initialize-schema` is set to `false`. The `dimensions` value must match the collection and the model.
 
-### 9.1. Khi nào bật initialize-schema?
+### 9.1. When to Enable initialize-schema?
 
-Spring AI có thể tự khởi tạo schema nếu `initialize-schema=true` trong properties hoặc `.initializeSchema(true)` trong builder. Khi collection chưa tồn tại, `QdrantVectorStore` tạo collection bằng cosine similarity và dimension đã cấu hình; nếu không cấu hình dimension, implementation có thể lấy từ `EmbeddingModel`.
+Spring AI can initialize the schema automatically if `initialize-schema=true` in properties or `.initializeSchema(true)` in the builder. When the collection does not exist yet, `QdrantVectorStore` creates it using cosine similarity and the configured dimensions; if dimensions are not configured, the implementation may obtain them from `EmbeddingModel`.
 
-Khả năng tự tạo schema thuận tiện cho demo hoặc môi trường cần khởi tạo tự động với cosine. Nếu model yêu cầu `Dot`, `Euclid` hoặc `Manhattan`, hãy tạo collection trước bằng Qdrant API với metric chính xác rồi kết nối Spring AI tới collection hiện có. Đừng bật auto initialization với giả định nó sẽ tự suy ra metric từ model; cấu hình hiện hành của Spring AI dùng `Cosine` khi tự tạo collection.
+Auto-creation is convenient for demos or environments requiring automatic cosine initialization. If your model requires `Dot`, `Euclid`, or `Manhattan`, pre-create the collection via the Qdrant API with the exact metric, then point Spring AI to the existing collection. Do not enable auto-initialization assuming it will infer the metric from the model; current Spring AI behavior uses `Cosine` when creating collections automatically.
 
-Trong Spring AI 2.1, schema initialization đã chuyển sang opt-in và mặc định là `false`; các phiên bản cũ có thể có hành vi mặc định khác. Luôn kiểm tra tài liệu đúng phiên bản BOM của dự án.
+In Spring AI 2.1, schema initialization is opt-in and defaults to `false`; older versions may have different default behavior. Always check documentation matching your project's exact BOM version.
 
-### 9.2. Dùng QdrantVectorStore trong service
+### 9.2. Using QdrantVectorStore in a Service
 
-Sau khi cấu hình bean `EmbeddingModel` và Qdrant, service có thể dùng interface chung:
+Once the `EmbeddingModel` and Qdrant beans are configured, services can use the common interface:
 
 ```java
 import java.util.List;
@@ -291,7 +291,7 @@ public class KnowledgeVectorService {
         vectorStore.add(List.of(
             new Document(
                 "qdrant-intro-001",
-                "Qdrant lưu vector trong collection và tìm kiếm theo distance metric.",
+                "Qdrant stores vectors in collections and searches by distance metric.",
                 Map.of("sourceId", "qdrant-guide", "section", "intro")
             )
         ));
@@ -308,34 +308,34 @@ public class KnowledgeVectorService {
 }
 ```
 
-Khi gọi `add`, Spring AI dùng `EmbeddingModel` đã cấu hình để tạo vector cho `Document`, rồi gửi point vào collection. Khi tìm kiếm bằng query text, model tương ứng tạo query vector. Hai luồng phải dùng embedding space tương thích với vector đã lưu.
+When `add` is called, Spring AI uses the configured `EmbeddingModel` to generate vectors for `Document` instances and sends points to the collection. When searching with query text, the corresponding model generates the query vector. Both flows must use an embedding space compatible with the stored vectors.
 
-## 10. Kiểm tra dimension trước khi ghi dữ liệu
+## 10. Verifying Dimensions Before Writing Data
 
-Một quy trình startup hoặc deployment check có thể xác minh cấu hình theo ba phía:
+A startup or deployment check can verify configuration from three sides:
 
-1. Dimension khai báo trong cấu hình ứng dụng.
-2. Dimension trả về từ embedding model hoặc vector mẫu.
-3. Dimension đọc từ collection info của Qdrant.
+1. Dimensions declared in application configuration.
+2. Dimensions returned by the embedding model or sample vector.
+3. Dimensions read from Qdrant's collection info.
 
-Ví dụ bảng kiểm:
+Example checklist table:
 
-| Nguồn | Giá trị ví dụ | Kết quả mong đợi |
+| Source | Example Value | Expected Outcome |
 |---|---:|---|
-| `spring.ai.vectorstore.qdrant.dimensions` | 1536 | Giá trị đã thống nhất trong cấu hình. |
-| `embeddingModel.dimensions()` | 1536 | Khớp dimension dự kiến. |
-| `embeddingModel.embed(text).length` | 1536 | Vector mẫu có đúng độ dài. |
-| Qdrant `config.params.vectors.size` | 1536 | Collection chấp nhận vector model. |
+| `spring.ai.vectorstore.qdrant.dimensions` | 1536 | Agreed value in configuration. |
+| `embeddingModel.dimensions()` | 1536 | Matches expected dimensions. |
+| `embeddingModel.embed(text).length` | 1536 | Sample vector has exact length. |
+| Qdrant `config.params.vectors.size` | 1536 | Collection accepts model vectors. |
 
-Nếu bất kỳ giá trị nào khác nhau, dừng indexing và xử lý cấu hình. Không cố ép vector bằng cách thêm số 0, cắt bớt phần tử hoặc padding để vừa collection; thao tác đó làm thay đổi biểu diễn mà model tạo ra.
+If any value differs, halt indexing and fix the configuration. Never try to force vectors to fit by zero-padding, truncating elements, or altering dimensions; doing so corrupts the representation produced by the model.
 
-Nếu dùng named vectors, kiểm tra dimension theo từng vector name. Không chỉ kiểm tra một `size` chung cho toàn collection.
+If using named vectors, verify dimensions per vector name rather than checking a single global `size` for the entire collection.
 
-## 11. Named vectors khi cần nhiều embedding trong một point
+## 11. Named Vectors When Multiple Embeddings Are Needed per Point
 
-Qdrant hỗ trợ named vectors. Mỗi vector name trong cùng point có thể có dimension và metric riêng. Tính năng này hữu ích khi một point cần nhiều biểu diễn, ví dụ vector văn bản, vector hình ảnh hoặc hai embedding model phục vụ hai kiểu truy vấn.
+Qdrant supports named vectors. Each vector name within the same point can have its own dimensions and metric. This feature is useful when one point needs multiple representations, such as a text vector, an image vector, or two embedding models serving different query styles.
 
-Ví dụ tạo collection có hai dense named vectors:
+Example creating a collection with two dense named vectors:
 
 ```json
 {
@@ -352,25 +352,25 @@ Ví dụ tạo collection có hai dense named vectors:
 }
 ```
 
-Mỗi point có thể chứa vector theo tên tương ứng. Khi query bằng Qdrant API, request phải chọn vector name phù hợp. Không thể lấy vector text 1.536 chiều rồi tìm trong cấu hình `image_v1` 768 chiều.
+Each point can store vectors under their respective names. When querying with the Qdrant API, the request must select the appropriate vector name. You cannot take a 1,536-dimensional text vector and search against the 768-dimensional `image_v1` configuration.
 
-Spring AI `QdrantVectorStore` abstraction trong ví dụ cơ bản hướng tới một vector space được cấu hình cho store. Nếu cần lựa chọn named vector hoặc truy vấn nhiều vector theo cách riêng của Qdrant, hãy kiểm tra capability của đúng phiên bản Spring AI; nếu adapter không expose tùy chọn đó, dùng Qdrant native client trong một adapter chuyên biệt thay vì giả định `VectorStore` tự chọn vector name.
+Spring AI's `QdrantVectorStore` abstraction in the basic setup targets a single vector space configured for the store. If you need named vector selection or Qdrant-specific multi-vector queries, check the capabilities of your exact Spring AI version; if the adapter does not expose that option, use the Qdrant native client inside a dedicated adapter instead of assuming `VectorStore` selects vector names automatically.
 
-## 12. Dimension hoặc metric thay đổi: cần kế hoạch migration
+## 12. Changing Dimensions or Metric: Planning a Migration
 
-Với một collection single-vector hiện có, không thể đơn giản gửi vector có dimension khác hoặc yêu cầu metric khác rồi mong Qdrant tự đổi schema. Vector size và distance là một phần của cấu hình vector đã tạo.
+For an existing single-vector collection, you cannot simply send vectors of a different dimension or request a different metric and expect Qdrant to mutate the schema. Vector size and distance are fixed parts of the created vector configuration.
 
-Nếu model mới thay dimension hoặc metric, có hai hướng phổ biến:
+If a new model changes dimensions or metric, there are two common paths:
 
-### 12.1. Tạo collection mới và chuyển bằng alias
+### 12.1. Create a New Collection and Switch via Alias
 
-1. Tạo collection mới với dimension và metric đúng cho model mới.
-2. Re-embed dữ liệu nguồn và ghi vào collection mới.
-3. Chạy bộ truy vấn đánh giá để xác nhận chất lượng và latency.
-4. Cập nhật alias trỏ từ collection cũ sang collection mới bằng thao tác alias của Qdrant.
-5. Theo dõi sau chuyển đổi, giữ collection cũ trong khoảng rollback rồi mới xóa.
+1. Create a new collection with the right dimensions and metric for the new model.
+2. Re-embed source data and write to the new collection.
+3. Run evaluation queries to confirm quality and latency.
+4. Update the alias to point from the old collection to the new collection using Qdrant's alias operation.
+5. Monitor post-cutover, retain the old collection during a rollback window, and only then delete it.
 
-Ví dụ tạo alias:
+Example creating an alias:
 
 ```json
 {
@@ -385,47 +385,47 @@ Ví dụ tạo alias:
 }
 ```
 
-Qdrant hỗ trợ cập nhật alias theo thao tác nguyên tử. Ứng dụng có thể dùng alias ổn định thay vì gắn cứng tên collection version cụ thể.
+Qdrant supports atomic alias updates. Applications can reference a stable alias instead of hard-coding versioned collection names.
 
-### 12.2. Thêm named vector mới nếu phiên bản Qdrant hỗ trợ
+### 12.2. Add a New Named Vector If Your Qdrant Version Supports It
 
-Từ Qdrant 1.18.0, có thể thêm hoặc xóa named vector trong schema collection hiện có. Cách này hỗ trợ migration model: thêm vector name mới với dimension/metric mới, re-embed các point vào vector mới, chuyển query sang vector mới rồi xóa vector cũ khi hoàn tất.
+Starting with Qdrant 1.18.0, named vectors can be added to or removed from an existing collection schema. This supports model migration: add a new vector name with the new dimensions/metric, re-embed points into the new vector, switch queries to the new vector, and remove the old vector once complete.
 
-Điều này không có nghĩa sửa dimension/metric của vector cũ tại chỗ. Bạn đang thêm một vector space mới bên cạnh vector hiện tại. Cần bảo đảm tất cả point đã được nạp vector mới trước khi chuyển query; những point chưa được re-embed sẽ không có giá trị cho named vector mới.
+This does not modify the old vector's dimensions/metric in place. You are adding a new vector space alongside the existing one. Ensure all points have been populated with the new vector before switching queries; points that have not been re-embedded will lack values for the new named vector.
 
-## 13. Các lỗi thường gặp khi tạo collection
+## 13. Common Mistakes When Creating Collections
 
-- **Hardcode dimension từ ví dụ:** model thực tế có thể trả số chiều khác. Đo vector từ `EmbeddingModel` và đọc collection info.
-- **Lấy dimension từ tên model:** model có nhiều biến thể hoặc output dimension tùy chỉnh. Kiểm tra cấu hình runtime thực tế.
-- **Chọn metric theo cảm tính:** metric không phù hợp với cách model huấn luyện có thể làm ranking kém. Theo tài liệu model và benchmark retrieval.
-- **Bật initialize-schema rồi kỳ vọng tự chọn metric:** Spring AI tạo collection với cosine khi tự khởi tạo. Tạo collection trước nếu cần metric khác.
-- **Bật initialize-schema cho collection hiện hữu:** có thể dẫn tới hành vi khởi tạo không mong muốn theo phiên bản/implementation. Đặt `false` khi collection đã được quản lý riêng.
-- **Dùng sai cổng:** REST API thường ở `6333`, Spring AI client mặc định dùng gRPC `6334`. Kiểm tra endpoint và TLS.
-- **Model indexing và query không đồng nhất:** vector có cùng dimension nhưng khác embedding space. Dùng cùng model/version và cấu hình.
-- **Đổi dimension nhưng giữ collection cũ:** Qdrant từ chối vector không đúng size. Tạo collection mới hoặc thêm named vector mới theo quy trình migration.
-- **Nhầm payload field với vector field:** `content-field-name` chỉ cấu hình field chứa text, không thay đổi dimension hoặc metric.
-- **Tạo nhiều collection không cần thiết:** mỗi collection có overhead quản lý và tài nguyên. Đánh giá payload-based multitenancy trước khi tách collection theo tenant.
-- **Không xác minh collection sau khi tạo:** cấu hình thực tế có thể khác file properties. Gọi collection info và so sánh `size`/`distance`.
+- **Hard-coding dimensions from examples:** the actual model may return a different dimension count. Measure vectors from `EmbeddingModel` and inspect collection info.
+- **Guessing dimensions from the model name:** models have multiple variants or custom output dimension options. Check the actual runtime configuration.
+- **Choosing a metric by gut feeling:** a metric misaligned with model training can degrade ranking. Follow model documentation and retrieval benchmarks.
+- **Enabling initialize-schema expecting automatic metric detection:** Spring AI creates collections with cosine when auto-initializing. Pre-create the collection if another metric is required.
+- **Enabling initialize-schema on an existing collection:** may trigger unwanted initialization behavior depending on version/implementation. Set `false` when the collection is managed separately.
+- **Using the wrong port:** REST API is usually on `6333`, while the Spring AI client defaults to gRPC `6334`. Verify endpoint and TLS settings.
+- **Inconsistent indexing and query models:** vectors with identical dimensions can still belong to different embedding spaces. Use the exact same model/version and configuration.
+- **Changing dimensions while keeping the old collection:** Qdrant rejects vectors of the wrong size. Create a new collection or add a new named vector following a migration plan.
+- **Confusing payload fields with vector fields:** `content-field-name` only configures the text field, not dimensions or metric.
+- **Creating unnecessary collections:** each collection incurs management and resource overhead. Evaluate payload-based multi-tenancy before splitting collections per tenant.
+- **Skipping post-creation verification:** actual settings may differ from property files. Fetch collection info and verify `size`/`distance`.
 
-## 14. Checklist trước khi ingestion
+## 14. Pre-Ingestion Checklist
 
-- [ ] Đã xác định embedding provider, model, revision và output dimension.
-- [ ] Đã xác minh dimension bằng `EmbeddingModel.dimensions()` hoặc vector mẫu.
-- [ ] Đã đọc tài liệu model để chọn cosine, dot, Euclid hoặc Manhattan.
-- [ ] Đã thống nhất model/version và metric giữa indexing với query.
-- [ ] Đã tạo collection với `vectors.size` và `vectors.distance` chính xác.
-- [ ] Đã gọi `GET /collections/{name}` để kiểm tra cấu hình sau tạo.
-- [ ] Đã cấu hình `collection-name`, gRPC port, TLS và API key đúng môi trường.
-- [ ] Đã đặt `initialize-schema=false` nếu collection được tạo/quản lý bên ngoài Spring AI.
-- [ ] Đã cấu hình `dimensions` khớp model và collection khi dùng Spring AI 2.1.
-- [ ] Đã xác nhận `content-field-name` khớp payload schema nếu dùng collection có sẵn.
-- [ ] Đã quyết định có cần named vectors hay chỉ một dense vector.
-- [ ] Đã có kế hoạch reindex/alias nếu model, dimension hoặc metric thay đổi.
-- [ ] Đã chạy thử add/search với một vài Document trước khi ingest toàn bộ corpus.
+- [ ] Identified embedding provider, model, revision, and output dimensions.
+- [ ] Verified dimensions via `EmbeddingModel.dimensions()` or a sample vector.
+- [ ] Checked model docs to select cosine, dot, Euclid, or Manhattan.
+- [ ] Aligned model/version and metric between indexing and querying.
+- [ ] Created collection with exact `vectors.size` and `vectors.distance`.
+- [ ] Called `GET /collections/{name}` to verify configuration after creation.
+- [ ] Configured `collection-name`, gRPC port, TLS, and API key for the target environment.
+- [ ] Set `initialize-schema=false` if the collection is created/managed outside Spring AI.
+- [ ] Configured `dimensions` matching the model and collection when using Spring AI 2.1.
+- [ ] Confirmed `content-field-name` matches the payload schema when using an existing collection.
+- [ ] Decided whether named vectors are needed or a single dense vector suffices.
+- [ ] Prepared a reindex/alias plan in case the model, dimensions, or metric changes.
+- [ ] Tested add/search with a few `Document` items before ingesting the entire corpus.
 
-Collection Qdrant là hợp đồng lưu trữ cho vector: số chiều xác định hình dạng vector được chấp nhận, còn distance metric xác định cách xếp hạng. Khi hai thông số này khớp với embedding model và được xác minh trước khi ingestion, Spring AI có thể thêm và truy xuất `Document` ổn định mà không phải xử lý lỗi schema giữa một đợt nạp dữ liệu lớn.
+A Qdrant collection acts as the storage contract for vectors: dimensions define the accepted vector shape, while the distance metric defines how ranking works. When these two parameters match the embedding model and are verified prior to ingestion, Spring AI can reliably add and retrieve `Document` instances without hitting schema errors midway through a large data load.
 
-## Tài liệu tham khảo
+## References
 
 - [Qdrant Documentation: Collections](https://qdrant.tech/documentation/manage-data/collections/)
 - [Qdrant Documentation: Vectors](https://qdrant.tech/documentation/manage-data/vectors/)

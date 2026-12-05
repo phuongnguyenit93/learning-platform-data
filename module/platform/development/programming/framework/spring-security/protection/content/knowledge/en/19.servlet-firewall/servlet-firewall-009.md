@@ -1,10 +1,10 @@
-# Parameter name, parameter value và điều kiện hợp lệ
+# Parameter Name, Parameter Value, and Validity Constraints
 
-## 1. Vì sao Spring Security firewall kiểm tra cả request parameters?
+## 1. Why does Spring Security's firewall also inspect request parameters?
 
-Trong chương **Firewall trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, chúng ta đang nghiên cứu những lớp phòng vệ cho request HTTP trước khi đi đến controller: `HttpFirewall`, CSRF, CORS, authentication, authorization và bảo vệ session. Những lớp như security headers, CSP và HSTS bảo vệ phía response/browser, nhưng không thể thay thế việc xử lý đúng đầu vào từ client.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, we are examining the defense layers for an HTTP request before it reaches the controller: `HttpFirewall`, CSRF, CORS, authentication, authorization, and session protection. Layers like security headers, CSP, and HSTS protect on the response/browser side, yet cannot replace proper handling of client input.
 
-Một request có thể mang parameters thông qua query string hoặc nội dung form:
+A request can carry parameters via the query string or form content:
 
 ```http
 GET /api/search?q=spring&tag=security&tag=servlet HTTP/1.1
@@ -12,7 +12,7 @@ Host: app.example.test
 Accept: application/json
 ```
 
-Hoặc:
+Or:
 
 ```http
 POST /account/preferences HTTP/1.1
@@ -20,56 +20,56 @@ Host: app.example.test
 Content-Type: application/x-www-form-urlencoded
 Cookie: JSESSIONID=example
 
-theme=dark&language=vi
+theme=dark&language=en
 ```
 
-`q`, `tag`, `theme` và `language` là **parameter names**. `spring`, `security`, `servlet`, `dark` và `vi` là **parameter values**. Hai loại dữ liệu này do client kiểm soát nên cần có cơ chế kiểm tra phù hợp.
+`q`, `tag`, `theme`, and `language` are **parameter names**. `spring`, `security`, `servlet`, `dark`, and `en` are **parameter values**. Both data categories are client-controlled and require appropriate checks.
 
-Trên Servlet stack, `StrictHttpFirewall` có các API:
+On the Servlet stack, `StrictHttpFirewall` provides these APIs:
 
 - `setAllowedParameterNames(Predicate<String>)`.
 - `setAllowedParameterValues(Predicate<String>)`.
 
-**Điểm quan trọng nhất của bài:** mặc định `StrictHttpFirewall` **từ chối tên parameter chứa ký tự điều khiển ISO hoặc ký tự Unicode chưa được định nghĩa**, nhưng **cho phép mọi giá trị parameter ở cấp predicate mặc định**. Điều này không phải lỗi cấu hình; firewall không được thiết kế để thay thế validation nghiệp vụ của mỗi parameter. Một giá trị chuỗi đi qua firewall vẫn có thể chứa dữ liệu không hợp lệ với domain, một chuỗi quá dài hoặc một ID mà người dùng không được phép truy cập.
+**The most important point of this lesson:** by default, `StrictHttpFirewall` **rejects parameter names containing ISO control characters or unassigned Unicode characters**, yet **permits all parameter values at the default predicate level**. This is not a misconfiguration; the firewall is not designed to replace per-parameter business validation. A string value passing the firewall can still hold domain-invalid data, an overly long string, or an ID the user is unauthorized to access.
 
-Bài học tập trung vào việc phân biệt **điều kiện hợp lệ ở tầng firewall**, **cách Servlet parse parameters**, **data validation tại controller/service** và **authorization đối với tài nguyên được chọn**.
+This lesson focuses on distinguishing **firewall-level validity constraints**, **how Servlet parses parameters**, **data validation at the controller/service**, and **authorization on the selected resource**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Phân biệt parameter name/value với path variable, request header, JSON body và multipart file.
-2. Giải thích default `ALLOWED_PARAMETER_NAMES` và `ALLOWED_PARAMETER_VALUES` của `StrictHttpFirewall`.
-3. Phân tích thời điểm kiểm tra khi gọi `getParameter`, `getParameterValues`, `getParameterNames` và `getParameterMap`.
-4. Hiểu các yếu tố form encoding, percent decoding, ký tự `+`, duplicate keys và tham số nhiều giá trị.
-5. Cấu hình `setAllowedParameterNames` và `setAllowedParameterValues` mà không phá các form/login/CSRF hợp lệ.
-6. Phân biệt ký tự được firewall chấp nhận với dữ liệu đúng schema hoặc dữ liệu đã được phân quyền.
-7. Viết unit test, MockMvc test và kiểm tra end-to-end theo đúng ranh giới Servlet container/proxy.
-8. Chẩn đoán lỗi do parser, firewall, data binding, CSRF, authentication hoặc authorization.
-9. Đối chiếu với cơ chế Reactive/WebFlux mà không dùng nhầm Servlet API.
+1. Distinguish parameter names/values from path variables, request headers, JSON bodies, and multipart files.
+2. Explain `StrictHttpFirewall`'s default `ALLOWED_PARAMETER_NAMES` and `ALLOWED_PARAMETER_VALUES`.
+3. Analyze when checks occur upon calling `getParameter`, `getParameterValues`, `getParameterNames`, and `getParameterMap`.
+4. Understand form encoding, percent decoding, the `+` character, duplicate keys, and multi-value parameters.
+5. Configure `setAllowedParameterNames` and `setAllowedParameterValues` without breaking valid forms/logins/CSRF.
+6. Distinguish firewall-accepted characters from schema-valid data or authorized data.
+7. Write unit tests, MockMvc tests, and end-to-end checks aligned with Servlet container/proxy boundaries.
+8. Diagnose errors caused by parsers, firewall, data binding, CSRF, authentication, or authorization.
+9. Compare with Reactive/WebFlux mechanisms without misusing Servlet APIs.
 
-## 2. HTTP request parameter không phải mọi thứ có trong request
+## 2. HTTP request parameters are not everything inside a request
 
-Từ “parameter” trong ứng dụng web đôi khi được dùng rất rộng, nhưng `HttpServletRequest.getParameter...` có phạm vi cụ thể.
+The word "parameter" in web apps is sometimes used loosely, yet `HttpServletRequest.getParameter...` has a specific scope.
 
-| Nguồn dữ liệu | Ví dụ | API thường dùng | Có mặc nhiên đi qua Servlet parameter API không? |
+| Data source | Example | Typical API | Goes through Servlet parameter API by default? |
 | --- | --- | --- | --- |
-| Query string | `?q=java&page=2` | `getParameter("q")`, `@RequestParam` | Có trong những trường hợp Servlet bình thường. |
-| Form body | `theme=dark&lang=vi`, content type `application/x-www-form-urlencoded` | `getParameter("theme")`, `@ModelAttribute` | Có theo các quy tắc Servlet/form parsing. |
-| Multipart form fields | Một field text `description` trong `multipart/form-data` | Multipart resolver, `@RequestParam` | Phụ thuộc Servlet multipart configuration và framework integration. |
-| Multipart file | Binary file trong form | `Part`, `MultipartFile` | File bytes không phải một String value của parameter predicate. |
-| JSON request body | `{"name":"Alice"}` | `@RequestBody` / JSON deserializer | **Không**, chỉ vì JSON có field `name` không làm nó thành Servlet parameter. |
-| Path variable | `/users/42` | `@PathVariable("id")` | **Không**, do URI/path matching xử lý. |
-| Matrix variable | `/cars;color=red` | `@MatrixVariable` | Không đồng nhất với form/query parameters. |
-| Request header | `X-Request-Id: abc` | `getHeader`, `@RequestHeader` | Không; có header-name/value predicates riêng. |
-| Cookie | `Cookie: sid=abc` | `getCookies()`, session API | Không đồng nhất với Servlet form/query parameter. |
-| Server attribute | `request.setAttribute("role", ...)` | `getAttribute` | Không; attribute không phải client parameter. |
+| Query string | `?q=java&page=2` | `getParameter("q")`, `@RequestParam` | Yes in ordinary Servlet cases. |
+| Form body | `theme=dark&lang=en`, content type `application/x-www-form-urlencoded` | `getParameter("theme")`, `@ModelAttribute` | Yes per Servlet/form parsing rules. |
+| Multipart form fields | A `description` text field in `multipart/form-data` | Multipart resolver, `@RequestParam` | Depends on Servlet multipart configuration and framework integration. |
+| Multipart file | Binary file in a form | `Part`, `MultipartFile` | File bytes are not a String value of a parameter predicate. |
+| JSON request body | `{"name":"Alice"}` | `@RequestBody` / JSON deserializer | **No**; a JSON field `name` does not make it a Servlet parameter. |
+| Path variable | `/users/42` | `@PathVariable("id")` | **No**; handled by URI/path matching. |
+| Matrix variable | `/cars;color=red` | `@MatrixVariable` | Not identical to form/query parameters. |
+| Request header | `X-Request-Id: abc` | `getHeader`, `@RequestHeader` | No; governed by header-name/value predicates. |
+| Cookie | `Cookie: sid=abc` | `getCookies()`, session API | Not identical to Servlet form/query parameters. |
+| Server attribute | `request.setAttribute("role", ...)` | `getAttribute` | No; attributes are not client parameters. |
 
-Vì vậy, `setAllowedParameterValues` **không phải một bộ quét toàn bộ request body**. Đặc biệt, nó không thể làm nhiệm vụ xác thực schema JSON, virus scanning cho file upload hoặc kiểm tra JWT.
+Consequently, `setAllowedParameterValues` **is not a scanner for the entire request body**. In particular, it cannot validate JSON schemas, virus-scan uploaded files, or verify JWTs.
 
-### 2.1. Query string và form body có thể được hợp nhất
+### 2.1. Query string and form body can be combined
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ```http
 POST /api/search?q=java HTTP/1.1
@@ -78,15 +78,15 @@ Content-Type: application/x-www-form-urlencoded
 q=spring&tag=security
 ```
 
-Servlet parameter APIs có thể cung cấp **nhiều giá trị** cùng tên `q`. Cách container trình bày thứ tự và những giới hạn parsing phụ thuộc Servlet rules và request configuration; không xây logic bảo mật dựa trên giả định “query luôn thắng body” hoặc ngược lại nếu chưa đặc tả rõ.
+Servlet parameter APIs may return **multiple values** under the same name `q`. Ordering and parsing limits depend on Servlet rules and request configuration; never build security logic assuming "query always overrides body" or vice versa unless explicitly specified.
 
-**Khi một field nhạy cảm chỉ nên xuất hiện một lần**, hãy định nghĩa rõ nguồn, kiểu dữ liệu và chính sách xử lý duplicates. Đừng chỉ gọi `getParameter("q")` rồi cho rằng request có đúng một giá trị.
+**When a sensitive field should appear only once**, clearly define its source, data type, and duplicate-handling policy. Do not just call `getParameter("q")` assuming the request holds exactly one value.
 
-### 2.2. Query string chưa giải mã khác parameter value đã parse
+### 2.2. Raw query string differs from decoded parameter values
 
-`getQueryString()` biểu thị query portion do Servlet container cung cấp; `getParameter("q")` trả giá trị được xử lý theo quy tắc parameter decoding.
+`getQueryString()` returns the query portion provided by the Servlet container; `getParameter("q")` returns the value processed per parameter-decoding rules.
 
-Ví dụ:
+Example:
 
 ```text
 Raw query:  q=hello%20world&tag=red%2Bblue
@@ -94,24 +94,24 @@ Parameter:  q = "hello world"
 Parameter:  tag = "red+blue"
 ```
 
-Đừng dùng cùng một giá trị raw query string và decoded parameter value để so chữ ký hoặc cấp quyền nếu protocol của bạn chưa xác định canonical representation.
+Never mix raw query strings and decoded parameter values when verifying signatures or granting permissions unless your protocol specifies the canonical representation.
 
-### 2.3. Form encoding và dấu `+`
+### 2.3. Form encoding and the `+` sign
 
-Với `application/x-www-form-urlencoded`, dấu `+` thường biểu thị khoảng trắng:
+In `application/x-www-form-urlencoded`, `+` typically represents a space:
 
 ```text
 q=hello+world     -> "hello world"
 q=hello%2Bworld   -> "hello+world"
 ```
 
-Trong URI path nói chung, `+` không mặc nhiên có đúng semantics đó. Do vậy dùng `java.net.URLDecoder` cho **toàn bộ URI path** không phải cách đúng để xác định route hay quyền.
+In URI paths generally, `+` does not automatically share those exact semantics. Thus applying `java.net.URLDecoder` to an **entire URI path** is not the right way to determine routes or permissions.
 
-**Quy tắc:** để Servlet/MVC parser xử lý request parameters theo một hợp đồng rõ ràng; không decode thêm nhiều lần sau khi đã validate hoặc authorize resource.
+**Rule:** let the Servlet/MVC parser decode request parameters under a clear contract; never decode repeatedly after validating or authorizing a resource.
 
-## 3. Mặc định của StrictHttpFirewall: name bị giới hạn, value không bị giới hạn bằng predicate
+## 3. StrictHttpFirewall defaults: names constrained, values unconstrained by predicate
 
-Source/Javadoc hiện hành của Spring Security mô tả những default predicates chính:
+Current Spring Security source/Javadoc describe the primary default predicates:
 
 ```java
 public static final Predicate<String> ALLOWED_PARAMETER_NAMES = ...;
@@ -120,291 +120,291 @@ public static final Predicate<String> ALLOWED_PARAMETER_VALUES =
     value -> true;
 ```
 
-Đây là **minh họa logic**, không phải sao chép đầy đủ mã nguồn. Cụ thể:
+This is a **logical illustration**, not a full source copy. Specifically:
 
-| Thành phần | Chính sách mặc định của `StrictHttpFirewall` | Điều không được suy ra |
+| Component | `StrictHttpFirewall` default policy | What must not be inferred |
 | --- | --- | --- |
-| `ALLOWED_PARAMETER_NAMES` | Cho những ký tự Unicode đã được định nghĩa và không phải ISO control theo predicate thông dụng. | Không phải toàn bộ quy tắc “chỉ tên alphanumeric”, cũng không xác nhận tên có ý nghĩa nghiệp vụ. |
-| `ALLOWED_PARAMETER_VALUES` | `value -> true` — **cho phép mọi value ở cấp predicate**. | Không có nghĩa value an toàn cho SQL, HTML, filesystem, redirect hay authorization. |
-| `ALLOWED_HEADER_NAMES` | Kiểm tra ký tự tên header theo default predicate riêng. | Không thay RFC HTTP token parser ở container. |
-| `ALLOWED_HEADER_VALUES` | Thường loại control/undefined code points (với chi tiết HTAB theo version). | Không được nhầm với **parameter values** mặc định cho tất cả. |
+| `ALLOWED_PARAMETER_NAMES` | Allows assigned Unicode characters that are not ISO control characters per the common predicate. | Not an "alphanumeric-only names" rule, nor does it confirm a name has business meaning. |
+| `ALLOWED_PARAMETER_VALUES` | `value -> true` — **allows all values at the predicate level**. | Does not mean values are safe for SQL, HTML, filesystems, redirects, or authorization. |
+| `ALLOWED_HEADER_NAMES` | Checks header name characters via its own default predicate. | Does not replace the container's RFC HTTP token parser. |
+| `ALLOWED_HEADER_VALUES` | Generally rejects control/unassigned code points (with HTAB details per version). | Must not be confused with the permissive default for **parameter values**. |
 
-**Khác biệt cần nhớ:** header values và parameter values **không có cùng rule mặc định**. Parameter value có thể chứa dòng mới, ký tự điều khiển hoặc nội dung Unicode hợp lệ/không hợp lệ đối với một field tùy từng tình huống; ứng dụng phải tự validate dữ liệu sau khi parse.
+**Difference to remember:** header values and parameter values **do not share the same default rule**. Parameter values may contain newlines, control characters, or Unicode content valid or invalid for a field depending on context; the application must validate parsed data itself.
 
-### 3.1. Vì sao default values để `true`?
+### 3.1. Why does the default for values return `true`?
 
-Một giá trị form/query có thể là:
+A form/query value can be:
 
-- Một đoạn văn bản nhiều dòng trong textarea.
-- Unicode, dấu câu, dấu cách, ký tự đặc biệt.
-- Một filter/search query do người dùng nhập.
-- Một CSRF token có encoding riêng.
-- Một field `state` hoặc `redirect_uri` theo giao thức OAuth.
-- Dữ liệu được ký/encode khác nhau qua các hệ thống.
+- Multi-line text in a textarea.
+- Unicode, punctuation, spaces, and special characters.
+- A user-entered filter/search query.
+- A CSRF token with its own encoding.
+- An OAuth `state` or `redirect_uri` field.
+- Data signed/encoded differently across systems.
 
-Một rule toàn cục cấm mọi ký tự điều khiển trong **tất cả** parameter values có thể phá input hợp lệ như textarea có line break. Spring Security cho phép bạn tùy chỉnh khi có policy toàn cục thực sự, nhưng mặc định để business validation đảm nhận các điều kiện đặc thù.
+A global rule banning all control characters across **all** parameter values would break valid inputs like textareas containing line breaks. Spring Security lets you customize if a genuine global policy exists, yet leaves field-specific constraints to business validation by default.
 
-### 3.2. Default name không phải allowlist tên field của dự án
+### 3.2. Default name predicate is not a project field allowlist
 
-`ALLOWED_PARAMETER_NAMES` không liệt kê `q`, `page`, `username` hay `_csrf`. Nó là **character predicate**, không phải registry tên field hợp lệ của mọi endpoint.
+`ALLOWED_PARAMETER_NAMES` does not list `q`, `page`, `username`, or `_csrf`. It is a **character predicate**, not a registry of valid field names for every endpoint.
 
-Điều này quan trọng với login, OAuth/OIDC, form CSRF, các thư viện và những endpoints có fields phát sinh theo cấu hình. Không thay default bằng một allowlist chỉ gồm ba tên tùy ý nếu ứng dụng đang phục vụ nhiều controllers hoặc protocols.
+This matters for login, OAuth/OIDC, CSRF forms, libraries, and configuration-generated fields. Never replace the default with a narrow allowlist of three arbitrary names when an application serves diverse controllers or protocols.
 
-### 3.3. Predicate không thay Servlet parser
+### 3.3. Predicates do not replace the Servlet parser
 
-Ngay cả khi một Java String `name` hoặc `value` vượt predicate:
+Even when a Java String `name` or `value` passes a predicate:
 
-- Query/form có thể đã bị parser từ chối vì encoding/cú pháp.
-- Container có thể giới hạn tổng số request parameters.
-- Reverse proxy có thể giới hạn URI length/body size.
-- MVC conversion có thể thất bại khi đổi `page=abc` sang `int`.
-- Bean Validation có thể từ chối chuỗi không đúng giới hạn.
-- Authorization có thể chặn resource được tham chiếu bởi `id`.
+- The query/form may already be rejected by the parser for invalid encoding/syntax.
+- The container may cap the maximum number of request parameters.
+- The reverse proxy may cap URI length/body size.
+- MVC conversion can fail turning `page=abc` into an `int`.
+- Bean Validation can reject strings outside bounds.
+- Authorization can deny access to the resource referenced by `id`.
 
-Vì thế, một request đi qua firewall **không đồng nghĩa đã qua data validation**.
+Hence a request passing the firewall **does not mean it passed data validation**.
 
-## 4. Kiểm tra parameter xảy ra lúc nào?
+## 4. When does parameter checking happen?
 
-`StrictHttpFirewall` được `FilterChainProxy` áp trước khi chọn `SecurityFilterChain`. Tuy nhiên, với parameters, implementation dùng một `FirewalledRequest` wrapper và **kiểm tra khi code truy cập Servlet parameter APIs**.
+`StrictHttpFirewall` is applied by `FilterChainProxy` before selecting `SecurityFilterChain`. For parameters, however, the implementation uses a `FirewalledRequest` wrapper and **runs checks when code accesses Servlet parameter APIs**.
 
 ```mermaid
 flowchart TD
-    A["HTTP request qua proxy/container"] --> B["HttpServletRequest"]
+    A["HTTP request via proxy/container"] --> B["HttpServletRequest"]
     B --> C["FilterChainProxy → StrictHttpFirewall"]
-    C --> D{"Method/path/host được chấp nhận?"}
-    D -->|Không| R["RequestRejectedException"]
-    D -->|Có| E["FirewalledRequest"]
+    C --> D{"Method/path/host accepted?"}
+    D -->|No| R["RequestRejectedException"]
+    D -->|Yes| E["FirewalledRequest"]
     E --> F["SecurityFilterChain matcher"]
     F --> G["Security filters: CORS/CSRF/auth/authorization"]
     G --> H["MVC argument binding / controller"]
-    F --> P{"Code có truy cập parameter?"}
+    F --> P{"Does code access parameter?"}
     G --> P
     H --> P
-    P -->|Có| I["getParameter* → name/value predicates"]
-    I -->|Không hợp lệ| R
-    I -->|Hợp lệ| J["Chuyển đổi kiểu + validation nghiệp vụ"]
-    P -->|Không| K["Không kết luận mọi param đã được kiểm tra"]
-    J --> L["Resource authorization và xử lý"]
+    P -->|Yes| I["getParameter* → name/value predicates"]
+    I -->|Invalid| R
+    I -->|Valid| J["Type conversion + business validation"]
+    P -->|No| K["Do not conclude all params were checked"]
+    J --> L["Resource authorization and handling"]
 ```
 
-Sơ đồ nhấn mạnh **kiểm tra lazy**; không khẳng định thứ tự thực thi mọi filter/controller luôn theo đúng một nhánh đơn giản, vì CSRF và authentication filters cũng có thể gọi `getParameter` trước controller.
+The diagram highlights **lazy checking**; it does not claim every filter/controller execution always follows a single simple branch, because CSRF and authentication filters can also invoke `getParameter` before the controller.
 
-### 4.1. Hành vi của bốn nhóm getter
+### 4.1. Behavior of the four getter groups
 
-Trong source hiện đại của `StrictHttpFirewall`, wrapper triển khai tương ứng:
+In modern `StrictHttpFirewall` source, the wrapper implements:
 
-| API trên `FirewalledRequest` | Kiểm tra |
+| API on `FirewalledRequest` | Check performed |
 | --- | --- |
-| `getParameter(name)` | Kiểm tra **tên được yêu cầu** (nếu không null), lấy một value rồi kiểm tra value ấy nếu có. |
-| `getParameterValues(name)` | Kiểm tra tên được yêu cầu; kiểm tra **tất cả values** trong mảng trả về nếu có. |
-| `getParameterNames()` | Trả Enumeration; **mỗi tên được kiểm tra khi gọi `nextElement()`**. |
-| `getParameterMap()` | Lấy map rồi **duyệt toàn bộ entries và tất cả values** để kiểm tra trước khi trả map. |
-| `getQueryString()` | Trả query string qua Servlet API; **không thay thế `getParameter*` predicates**. |
-| `getInputStream()` / `getReader()` | Đọc body raw theo Servlet semantics; **không tự kích hoạt value predicate cho JSON body**. |
+| `getParameter(name)` | Checks the **requested name** (if non-null), retrieves one value, and checks that value if present. |
+| `getParameterValues(name)` | Checks the requested name; checks **all values** in the returned array if present. |
+| `getParameterNames()` | Returns an Enumeration; **each name is checked when `nextElement()` is called**. |
+| `getParameterMap()` | Obtains the map and **iterates all entries and all values** to check before returning the map. |
+| `getQueryString()` | Returns the query string via Servlet API; **does not replace `getParameter*` predicates**. |
+| `getInputStream()` / `getReader()` | Reads raw body per Servlet semantics; **does not trigger value predicates for JSON bodies**. |
 
-Bất biến thiết kế: **việc tạo `FirewalledRequest` thành công không chứng minh mọi parameter name/value đã được kiểm tra**. Có thể chưa có lời gọi getter nào trong request path đó.
+Design invariant: **successfully creating `FirewalledRequest` does not prove every parameter name/value was checked**. No getter may have been called along that request path yet.
 
-### 4.2. Vì sao `getParameterMap()` khác `getParameter("q")`?
+### 4.2. Why does `getParameterMap()` differ from `getParameter("q")`?
 
-`getParameter("q")` thường lấy **một value**, trong khi `getParameterMap()` duyệt toàn bộ tên/values mà Servlet parser cung cấp.
+`getParameter("q")` normally fetches **one value**, while `getParameterMap()` scans all names/values supplied by the Servlet parser.
 
-Nếu một request chứa:
+If a request contains:
 
 ```text
 q=java
 q=spring
 ```
 
-và ứng dụng định nghĩa custom value predicate để từ chối một giá trị nào đó, gọi `getParameter("q")` chưa chứng minh mọi giá trị trùng tên đều đã vượt predicate. `getParameterValues("q")` hoặc `getParameterMap()` kiểm tra cả tập tương ứng.
+and the application defines a custom value predicate to reject certain values, calling `getParameter("q")` does not prove all duplicate-name values passed the predicate. `getParameterValues("q")` or `getParameterMap()` checks the full corresponding set.
 
-Điều này đặc biệt quan trọng khi nhiều tầng chọn **giá trị đầu**, **giá trị cuối** hoặc **gộp nhiều giá trị** theo các cách khác nhau.
+This matters especially when different layers pick the **first value**, **last value**, or **merge multiple values** inconsistently.
 
-### 4.3. Kiểm tra có thể phát sinh ở security filter
+### 4.3. Checks can trigger inside security filters
 
-`CsrfFilter` có thể lấy CSRF token từ request parameter; authentication mechanism dựa trên form có thể đọc `username`/`password`; request matcher tùy chỉnh cũng có thể đọc `getParameter`.
+`CsrfFilter` can read the CSRF token from a request parameter; form-based authentication can read `username`/`password`; custom request matchers can also call `getParameter`.
 
-Khi đó, `RequestRejectedException` có thể phát sinh **trước khi MVC controller chạy**, nhưng vẫn **sau khi wrapper đã được tạo**. Đừng vội quy mọi `RequestRejectedException` cho URL normalization; hãy xem lý do và getter nào được gọi.
+In those cases, `RequestRejectedException` can occur **before the MVC controller runs**, yet still **after the wrapper was created**. Do not automatically blame every `RequestRejectedException` on URL normalization; inspect the cause and which getter ran.
 
-### 4.4. Chưa đọc parameter thì chưa chắc có exception
+### 4.4. If parameters are never read, no exception may fire
 
-Giả sử controller trả response cố định mà không hề đọc `getParameter*`, và các security filters cũng không truy cập parameter ấy. Một tên không hợp lệ có thể không bị wrapper kiểm tra theo code path này, dù HTTP parser có thể đã từ chối từ trước.
+Suppose a controller returns a static response without calling `getParameter*`, and security filters do not touch those parameters either. An invalid parameter name might never be checked by the wrapper on that code path, although the HTTP parser could reject earlier.
 
-Do đó, **không dùng `StrictHttpFirewall` làm cơ chế thay thế toàn bộ input validation**. Nếu một endpoint có parameter quan trọng, controller/service phải parse, validate và authorize chính dữ liệu sẽ sử dụng.
+Therefore, **never use `StrictHttpFirewall` as a substitute for full input validation**. Whenever an endpoint relies on parameters, the controller/service must parse, validate, and authorize the exact data it uses.
 
-## 5. Parameter name: ký tự nào có thể qua mặc định?
+## 5. Parameter names: which characters pass by default?
 
-Trong nhiều bản Spring Security Servlet hiện đại, default `ALLOWED_PARAMETER_NAMES` tương ứng một pattern trên Java Unicode character classes, loại **ISO control** và **unassigned characters**.
+In many modern Spring Security Servlet releases, the default `ALLOWED_PARAMETER_NAMES` corresponds to a pattern over Java Unicode character classes rejecting **ISO control** and **unassigned characters**.
 
-Những ví dụ khái niệm:
+Conceptual examples:
 
-| Parameter name | Nhận định về default predicate | Điều cần chú ý |
+| Parameter name | Default predicate assessment | What to watch |
 | --- | --- | --- |
-| `q`, `page`, `orderId` | Những ký tự thông thường được chấp nhận. | Ứng dụng vẫn phải biết tên này có nghĩa hay không. |
-| `_csrf`, `redirect_uri` | Các ký tự thường được chấp nhận. | Không được global-allowlist quá hẹp làm hỏng protocol. |
-| `tags[]` | Các ký tự có thể vượt character predicate. | MVC/data binding xử lý cú pháp mảng/list theo riêng framework. |
-| `user.name` | Dấu chấm không phải ISO control. | Data binder có thể hiểu nested property; cần mass-assignment protection. |
-| `user[0]` | Dấu ngoặc có thể qua predicate. | Binder cần giới hạn indices/allowed fields. |
-| `tên` | Unicode đã được định nghĩa có thể vượt predicate. | Không đồng nghĩa mọi API chấp nhận tên Unicode. |
-| Tên có `\n` hoặc `\u0000` | Default predicate thường từ chối **khi đọc tên**. | HTTP parser và parameter decoding cũng có thể chặn sớm. |
-| Tên có code point Unicode chưa được gán | Default predicate thường từ chối. | Kết quả phụ thuộc Unicode tables của Java/version. |
-| Tên rỗng | Character predicate không tự bảo đảm tên có nghĩa. | Kiểm tra schema của endpoint; không suy mọi tên rỗng đều bị firewall loại. |
+| `q`, `page`, `orderId` | Ordinary characters accepted. | Application still must know whether the name is meaningful. |
+| `_csrf`, `redirect_uri` | Characters typically accepted. | Global allowlists must not be so narrow as to break protocols. |
+| `tags[]` | Characters may pass character predicate. | MVC/data binding handles array/list syntax per framework rules. |
+| `user.name` | Period is not an ISO control char. | Data binder may interpret nested property; needs mass-assignment protection. |
+| `user[0]` | Brackets can pass predicate. | Binder needs bounds on indices/allowed fields. |
+| `tên` | Assigned Unicode can pass predicate. | Does not mean every API accepts Unicode field names. |
+| Name with `\n` or `\u0000` | Default predicate typically rejects **when name is read**. | HTTP parser and parameter decoding may also block earlier. |
+| Name with unassigned Unicode code point | Default predicate typically rejects. | Outcome depends on Java/version Unicode tables. |
+| Empty name | Character predicate does not ensure meaningfulness. | Check endpoint schema; do not assume all empty names are rejected by firewall. |
 
-**Không nên diễn giải bảng thành kết quả status của HTTP client trên mọi container.** Servlet parameter parsing và encoding xảy ra trước khi `FirewalledRequest` kiểm tra name.
+**Do not read this table as guaranteed HTTP client statuses across every container.** Servlet parameter parsing and encoding occur before `FirewalledRequest` checks names.
 
-### 5.1. Tên hợp lệ về ký tự vẫn có thể không hợp lệ với API
+### 5.1. A character-valid name can still be invalid for the API
 
-Ví dụ endpoint tìm kiếm chỉ nhận `q`, `page` và `size`, nhưng request gửi thêm `admin=true`. Tên `admin` có các ký tự bình thường nên firewall có thể chấp nhận. Đây không phải lý do để nâng quyền admin.
+Suppose a search endpoint accepts only `q`, `page`, and `size`, yet a request also sends `admin=true`. The name `admin` uses ordinary characters so the firewall accepts it. That is no reason to grant admin privileges.
 
-Ứng dụng có thể từ chối unknown fields, bỏ qua theo contract hoặc ghi nhận validation error. Dù chọn cách nào, nó cần được đặc tả **ở cấp endpoint**, không dùng một allowlist toàn hệ thống nếu các endpoints khác có nhiều field riêng.
+The application may reject unknown fields, ignore them per contract, or record a validation error. Whichever approach is chosen, specify it **at the endpoint level**, not via a system-wide allowlist when endpoints have diverse fields.
 
-### 5.2. Không tự lower-case mọi parameter name
+### 5.2. Do not blindly lowercase all parameter names
 
-Khác HTTP header field names, **form/query parameter names thường có semantics do ứng dụng quy định** và có thể **phân biệt hoa/thường**.
+Unlike HTTP header field names, **form/query parameter names usually carry application-defined semantics** and can be **case-sensitive**.
 
-`userId` và `userid` không nhất thiết cùng tên. Nếu gateway tự đổi case còn backend không đổi, một query key có thể được ứng dụng hiểu khác. Không tự canonicalize parameter names sau khi validation rồi dùng tên mới để cấp quyền.
+`userId` and `userid` are not necessarily the same name. If a gateway alters casing while the backend does not, a query key can be misread. Never canonicalize parameter names after validation and use the altered name for authorization.
 
-### 5.3. Unicode và normalization của parameter names
+### 5.3. Unicode and normalization of parameter names
 
-Hai chuỗi Unicode có thể trông giống nhau nhưng có mã code point khác. Default predicate chủ yếu kiểm tra **assigned/control**, không tạo một canonical identity cho mọi field name.
+Two Unicode strings can look identical yet have different code points. The default predicate primarily checks **assigned/control**, without computing canonical identities across field names.
 
-Đối với field names quan trọng, nên công bố tập tên ASCII rõ ràng trong API schema, sử dụng parser/binder chuẩn và tránh tự xử lý Unicode normalization giữa security check và business logic.
+For critical field names, publish an explicit ASCII name set in the API schema, use standard parsers/binders, and avoid ad-hoc Unicode normalization between security checks and business logic.
 
-## 6. Parameter value: mặc định cho phép mọi giá trị nghĩa là gì?
+## 6. Parameter values: what does allowing all values by default mean?
 
-`ALLOWED_PARAMETER_VALUES` mặc định là predicate **luôn trả true**. Vì vậy một String value đã được Servlet parser tạo ra **không bị `StrictHttpFirewall` loại chỉ vì có line break, dấu cách hoặc punctuation**, trừ khi bạn cấu hình custom predicate.
+The default `ALLOWED_PARAMETER_VALUES` is a predicate **always returning true**. Thus a String value produced by the Servlet parser **is not rejected by `StrictHttpFirewall` solely for containing line breaks, spaces, or punctuation**, unless you configure a custom predicate.
 
-Ví dụ giá trị hợp lệ cho textarea:
+Example valid value for a textarea:
 
 ```text
 message=Hello%0AWorld
 ```
 
-Sau form/query decoding, `getParameter("message")` có thể trả một chuỗi chứa LF. `StrictHttpFirewall` mặc định không xem đó là reason riêng để reject parameter value.
+After form/query decoding, `getParameter("message")` can return a string containing LF. Default `StrictHttpFirewall` does not treat that as a reason to reject a parameter value.
 
-**Nhưng “được firewall cho phép” không có nghĩa:**
+**However, "allowed by the firewall" does not mean:**
 
-- Giá trị đủ ngắn để lưu trong database.
-- Giá trị phù hợp kiểu dữ liệu hoặc business rules.
-- Giá trị an toàn khi đưa thẳng vào HTML/SQL/command/filepath.
-- Người dùng có quyền truy cập ID, tenant hoặc file được nhắc tới.
-- URL redirect do client đề xuất là trusted.
-- Nội dung đã được chống XSS, SSRF, path traversal hoặc injection.
+- The value is short enough to store in the database.
+- The value fits data types or business rules.
+- The value is safe to pass directly into HTML/SQL/commands/filepaths.
+- The user has permission to access the referenced ID, tenant, or file.
+- A client-suggested redirect URL is trusted.
+- The content is safe against XSS, SSRF, path traversal, or injection.
 
-### 6.1. Đúng validation theo từng field
+### 6.1. Proper per-field validation
 
-| Parameter | Kiểm tra nghiệp vụ cần cân nhắc |
+| Parameter | Business checks to consider |
 | --- | --- |
-| `page` | Integer dương hoặc không âm, bound tối đa. |
-| `size` | Số nguyên trong giới hạn pagination, bảo vệ tài nguyên server. |
-| `q` | Độ dài, Unicode policy, cách tìm kiếm và output encoding. |
-| `email` | Format có thể chấp nhận, validation domain/verification thực tế. |
-| `returnUrl` | Redirect target allowlist hoặc relative URL an toàn. |
-| `tenantId` | Schema ID và user/tenant authorization. |
-| `fileId` | Opaque ID, ownership, storage mapping và safe resolution. |
-| `sort` | Enum/allowlist field được phép sắp xếp, không chèn SQL raw. |
-| `role` | Không chấp nhận nâng quyền chỉ dựa trên client input. |
-| `_csrf` | CSRF token repository/handler kiểm tra, không chỉ character predicate. |
+| `page` | Positive or non-negative integer with maximum bound. |
+| `size` | Integer within pagination limits, protecting server resources. |
+| `q` | Length, Unicode policy, search handling, and output encoding. |
+| `email` | Acceptable format, real domain/verification checks. |
+| `returnUrl` | Redirect target allowlist or safe relative URL. |
+| `tenantId` | ID schema and user/tenant authorization. |
+| `fileId` | Opaque ID, ownership, storage mapping, and safe resolution. |
+| `sort` | Enum/allowlist of sortable fields; never inject raw SQL. |
+| `role` | Never accept privilege elevation from client input. |
+| `_csrf` | Verified by CSRF token repository/handler, not just character predicates. |
 
-### 6.2. XSS và output encoding
+### 6.2. XSS and output encoding
 
-Nếu value là `<script>...`, mặc định parameter-value predicate **không được thiết kế để làm HTML sanitizer**. Khi hiển thị dữ liệu, dùng template engine tự escape theo context, tránh nối raw input vào HTML/JavaScript/attribute không đúng encoding.
+If a value is `<script>...`, the default parameter-value predicate **is not designed as an HTML sanitizer**. When rendering data, use a template engine that escapes contextually, avoiding concatenating raw input into HTML/JavaScript/attributes without proper encoding.
 
-Không dùng một quy tắc “cấm mọi dấu `<`” toàn cục như giải pháp chống XSS: textarea, tài liệu kỹ thuật hoặc các form nhập code có thể cần ký tự đó, và XSS phụ thuộc **output context**.
+Never treat a global "ban every `<` character" rule as an XSS solution: textareas, technical docs, or code inputs may need `<`, and XSS depends on **output context**.
 
-### 6.3. SQL injection và command injection
+### 6.3. SQL injection and command injection
 
-`StrictHttpFirewall` không thay prepared statements/parameterized queries, query builder, command-execution policy hoặc validation của data access layer.
+`StrictHttpFirewall` does not replace prepared statements/parameterized queries, query builders, command-execution policies, or data-access-layer validation.
 
-Ví dụ sai về tư duy:
+Flawed mindset example:
 
 ```java
-// ANTI-PATTERN: không dùng parameter string nối trực tiếp vào SQL.
+// ANTI-PATTERN: never concatenate parameter strings directly into SQL.
 String sql = "SELECT * FROM products WHERE name = '" + q + "'";
 ```
 
-Thay bằng parameter binding trong JDBC/JPA. Nếu `sort` chọn tên cột, dùng allowlist field name server-side thay vì nối trực tiếp một giá trị `ORDER BY` do client kiểm soát.
+Use parameter binding in JDBC/JPA instead. If `sort` selects a column name, use a server-side field-name allowlist instead of concatenating a client-controlled `ORDER BY` value directly.
 
-### 6.4. Một value có newline không giống CRLF trong HTTP header
+### 6.4. A value with newlines differs from CRLF in an HTTP header
 
-HTTP header value chứa CR/LF có thể vi phạm protocol grammar. Trong khi đó **body text của một form textarea** được phép chứa newline theo hợp đồng của field. Đây là một lý do `ALLOWED_HEADER_VALUES` và `ALLOWED_PARAMETER_VALUES` **không có default giống nhau**.
+An HTTP header value containing CR/LF can violate protocol grammar. Meanwhile, a **form textarea body** is legitimately allowed to hold newlines per the field's contract. That is one reason `ALLOWED_HEADER_VALUES` and `ALLOWED_PARAMETER_VALUES` **do not share the same default**.
 
-## 7. Percent-encoding, query parser và khác biệt giữa các tầng
+## 7. Percent-encoding, query parsers, and cross-layer differences
 
-Một HTTP request:
+An HTTP request:
 
 ```http
 GET /api/search?q=a%26b&tag=red%2Bblue HTTP/1.1
 Host: app.example.test
 ```
 
-có thể được giải mã thành:
+can be decoded to:
 
 ```text
 q   = "a&b"
 tag = "red+blue"
 ```
 
-Nếu ứng dụng tự parse raw query bằng cách tách dấu `&` **sau khi giải mã cả chuỗi**, nó có thể làm thay đổi số parameter keys và values. Ví dụ `a%26b` được decode thành `a&b` trước khi tách có thể bị nhầm thành một delimiter mới.
+If an application parses raw queries by splitting on `&` **after decoding the entire string**, it can alter the count of parameter keys and values. For instance, `%26` in `a%26b` decoded into `a&b` before splitting gets mistaken for a new delimiter.
 
-### 7.1. Không tự viết query parser dựa trên `split("&")`
+### 7.1. Do not hand-roll a query parser with `split("&")`
 
 Anti-pattern:
 
 ```java
-// Không dùng làm bộ parser query an toàn.
+// Do not use as a safe query parser.
 String decoded = java.net.URLDecoder.decode(
     request.getQueryString(), java.nio.charset.StandardCharsets.UTF_8);
 
 String[] pieces = decoded.split("&");
 ```
 
-Thứ tự này có thể biến `%26` thành `&` trước khi tách components, khiến dữ liệu client mang một nghĩa khác. Sử dụng Servlet parameter APIs hoặc framework URI parser đúng ngữ cảnh; nếu cần ký/canonicalize query cho protocol đặc thù, dùng chuẩn của protocol đó.
+This ordering turns `%26` into `&` before splitting components, changing the meaning of client data. Use Servlet parameter APIs or context-appropriate framework URI parsers; if signing/canonicalizing queries for a specific protocol, follow that protocol's spec.
 
-### 7.2. Mã hóa nhiều lớp
+### 7.2. Multi-layer encoding
 
-`%2526` sau một lần decode có thể thành `%26`, và sau lần decode tiếp theo có thể thành `&`. Một tầng security xác thực request dựa trên một representation nhưng handler lại decode thêm có thể tạo parser mismatch.
+`%2526` after one decode becomes `%26`, and after another decode becomes `&`. One security layer validating on one representation while a handler decodes again creates a parser mismatch.
 
-Không viết vòng lặp “decode tới khi không còn `%`”. Đặt quy tắc decoding rõ ràng và **authorize trên resource identity sau parse nhất quán**.
+Never write loops that "decode until no `%` remains". Establish explicit decoding rules and **authorize on resource identity after consistent parsing**.
 
-### 7.3. Charset ảnh hưởng decoded names/values
+### 7.3. Charset affects decoded names/values
 
-Với non-ASCII parameters, UTF-8 encoding, request character encoding và khả năng parser hỗ trợ đều quan trọng. Một môi trường có request encoding khác có thể tạo String khác dù HTTP request bytes giống nhau.
+For non-ASCII parameters, UTF-8 encoding, request character encoding, and parser support all matter. An environment with a different request encoding can yield different Strings from identical HTTP wire bytes.
 
-Khi điều tra:
+When investigating:
 
-- Kiểm tra client percent-encoding và `Content-Type` charset nếu phù hợp.
-- Kiểm tra Servlet container/form request decoding settings.
-- Kiểm tra framework character encoding filter và thứ tự xử lý.
-- Test Unicode names/values trên HTTP server thật.
-- Không suy một String được decode đúng chỉ vì nó vượt `ALLOWED_PARAMETER_NAMES`.
+- Check client percent-encoding and `Content-Type` charset if applicable.
+- Check Servlet container/form request decoding settings.
+- Check framework character encoding filters and processing order.
+- Test Unicode names/values on a real HTTP server.
+- Never assume a String decoded accurately just because it passed `ALLOWED_PARAMETER_NAMES`.
 
-## 8. Duplicate parameters và HTTP Parameter Pollution
+## 8. Duplicate parameters and HTTP Parameter Pollution
 
-**HTTP Parameter Pollution (HPP)** là nhóm tình huống request có **nhiều values hoặc nhiều nguồn cho cùng một parameter name**, trong khi các tầng chọn/ghép chúng khác nhau.
+**HTTP Parameter Pollution (HPP)** refers to scenarios where a request supplies **multiple values or multiple sources for the same parameter name**, while layers select/combine them differently.
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/orders?orderId=42&orderId=99 HTTP/1.1
 Host: app.example.test
 ```
 
-Một code path dùng `getParameter("orderId")`, code khác dùng `getParameterValues("orderId")`, một gateway dùng giá trị cuối hoặc một validation layer chỉ xét giá trị đầu. Nếu authorization dùng ID 42 nhưng handler sau chọn 99, rủi ro trở nên nghiêm trọng.
+One code path calls `getParameter("orderId")`, another calls `getParameterValues("orderId")`, a gateway picks the last value, or a validation layer inspects only the first value. If authorization checks ID 42 while the downstream handler acts on 99, the risk becomes severe.
 
-**Không phải mọi duplicate parameter là cuộc tấn công.** `tag=red&tag=blue` là multi-value filter hợp pháp nếu API đã đặc tả. Nguy cơ là **sự không nhất quán về ngữ nghĩa**.
+**Not every duplicate parameter is an attack.** `tag=red&tag=blue` is a legitimate multi-value filter when specified by the API. The danger lies in **semantic inconsistency**.
 
-### 8.1. Định nghĩa field đơn trị và đa trị
+### 8.1. Defining single-valued vs. multi-valued fields
 
-| Field | Hợp đồng đề xuất | Hành vi khi trùng tên |
+| Field | Recommended contract | Behavior on duplicate names |
 | --- | --- | --- |
-| `orderId` | Chính xác một ID | Từ chối request có nhiều giá trị. |
-| `tenantId` | Chính xác một tenant/nguồn tin cậy rõ ràng | Từ chối duplicates và authorize tenant được chọn. |
-| `page` | Một integer | Từ chối duplicates/malformed values. |
-| `tag` | Danh sách 0..N tags | Cho nhiều values, validate từng tag và tổng số. |
-| `sort` | Một enum hoặc một danh sách có grammar riêng | Theo schema, không tự chọn value đầu/cuối. |
-| `_csrf` | Token theo `CsrfTokenRequestHandler`/repository | Không tự lấy một token tùy ý để bỏ qua kiểm tra. |
+| `orderId` | Exactly one ID | Reject requests with multiple values. |
+| `tenantId` | Exactly one tenant/clear trusted source | Reject duplicates and authorize selected tenant. |
+| `page` | One integer | Reject duplicates/malformed values. |
+| `tag` | List of 0..N tags | Allow multiple values; validate each tag and total count. |
+| `sort` | One enum or list with dedicated grammar | Follow schema; never silently pick first/last. |
+| `_csrf` | Token per `CsrfTokenRequestHandler`/repository | Never arbitrarily pick one token to skip checks. |
 
-### 8.2. Các Servlet API trả gì?
+### 8.2. What do Servlet APIs return?
 
 ```java
 String first = request.getParameter("tag");
@@ -412,50 +412,50 @@ String[] all = request.getParameterValues("tag");
 Map<String, String[]> parameters = request.getParameterMap();
 ```
 
-- `getParameter` thường phù hợp với field đơn trị **sau khi đã xác nhận không có duplicates**, hoặc khi endpoint chủ động định nghĩa chọn một value theo contract.
-- `getParameterValues` phù hợp với field đa trị, cho phép xét mọi phần tử.
-- `getParameterMap` giúp xử lý tổng thể nhưng cần giới hạn số key, số value và field-specific validation.
-- `getParameterNames` cung cấp Enumeration tên; để liệt kê names thì phải duyệt.
+- `getParameter` usually suits single-valued fields **after confirming no duplicates exist**, or when the endpoint explicitly specifies selecting one value by contract.
+- `getParameterValues` suits multi-valued fields, letting you inspect every element.
+- `getParameterMap` provides comprehensive access yet needs caps on key count, value count, and field-specific validation.
+- `getParameterNames` returns an Enumeration of names; you must iterate to list them.
 
-### 8.3. Không dùng `getParameter("id")` làm cả validation và authorization
+### 8.3. Do not use `getParameter("id")` for both validation and authorization
 
-Đoạn code:
+Code like:
 
 ```java
-// Dễ sai nếu route cho phép nhiều values cùng tên.
+// Error-prone if the route allows multiple values for the same name.
 String checkedId = request.getParameter("orderId");
 
 if (accessPolicy.canRead(authentication, checkedId)) {
-    // Một component khác có thể chọn giá trị từ nguồn khác.
+    // Another component may pick a value from a different source.
 }
 ```
 
-cần được thay bằng quy trình **parse một lần → reject duplicates ngoài contract → xác định canonical resource → kiểm tra quyền → sử dụng chính resource đó**. Đừng để DAO/storage tự chọn một ID khác từ cùng request.
+should be replaced with **parse once → reject out-of-contract duplicates → resolve canonical resource → check permissions → operate on that exact resource**. Never let DAOs/storage independently pick another ID from the same request.
 
-## 9. Ràng buộc số lượng và kích thước parameter
+## 9. Constraining parameter count and size
 
-Mặc định parameter-value predicate không áp độ dài. Nhưng một request có hàng nghìn keys hoặc values rất lớn vẫn có thể tiêu thụ tài nguyên server.
+By default, the parameter-value predicate imposes no length limit. Yet a request with thousands of keys or huge values can still exhaust server resources.
 
-Các giới hạn quan trọng:
+Important limits:
 
-- Độ dài URI và query string ở gateway/container.
-- Tổng bytes của `application/x-www-form-urlencoded` body.
-- Số lượng form/query parameters tối đa.
-- Kích thước mỗi value hoặc tổng độ dài values sau decoding.
-- Số items trong một list parameter.
-- Độ sâu/mức index khi dùng data binding/nested properties.
-- Timeout, memory và request-body limits.
-- Giới hạn upload file riêng với multipart.
+- URI and query string length at gateway/container.
+- Total bytes of `application/x-www-form-urlencoded` body.
+- Maximum number of form/query parameters.
+- Size of each value or total decoded value lengths.
+- Number of items in a list parameter.
+- Depth/index bounds when using data binding/nested properties.
+- Timeouts, memory, and request-body limits.
+- Dedicated file upload limits for multipart requests.
 
-### 9.1. Vì sao predicate String length không thay byte limits?
+### 9.1. Why do String-length predicates not replace byte limits?
 
-`setAllowedParameterValues` nhận Java `String`. `value.length()` đếm UTF-16 code units, **không** đếm bytes của HTTP request trên wire. Một giá trị Unicode có thể có length và byte length rất khác.
+`setAllowedParameterValues` receives a Java `String`. `value.length()` counts UTF-16 code units, **not** wire HTTP request bytes. A Unicode value can have very different character length and byte length.
 
-Nên đặt giới hạn request size/count ở HTTP server, proxy và Servlet form parser, rồi đặt **per-field semantic limits** ở controller/service. Đừng dựa vào một predicate làm giải pháp duy nhất chống resource exhaustion.
+Enforce request size/count limits at the HTTP server, proxy, and Servlet form parser, then enforce **per-field semantic limits** at the controller/service. Never rely on a single predicate as your sole defense against resource exhaustion.
 
-### 9.2. Framework data binding và indexed property names
+### 9.2. Framework data binding and indexed property names
 
-Một form chứa các tên như:
+A form containing names like:
 
 ```text
 items[0].name
@@ -463,15 +463,15 @@ items[1].name
 profile.address.city
 ```
 
-có thể hợp lệ về ký tự nhưng dẫn tới **nested/indexed data binding**. Cần dùng DTO có các fields rõ ràng, giới hạn số phần tử và cấu hình allowed fields khi ứng dụng có nguy cơ mass assignment.
+may be character-valid yet trigger **nested/indexed data binding**. Use DTOs with explicit fields, cap element counts, and configure allowed fields when mass assignment is a risk.
 
-Một character predicate không quyết định được user có quyền đổi `isAdmin`, `ownerId` hoặc `price` trong DTO. Những fields đó phải được kiểm soát bằng contract, DTO/server-owned fields và authorization.
+A character predicate cannot decide whether a user is permitted to modify `isAdmin`, `ownerId`, or `price` in a DTO. Those fields must be governed by contracts, DTO/server-owned fields, and authorization.
 
-## 10. Cấu hình `setAllowedParameterNames` an toàn
+## 10. Configuring `setAllowedParameterNames` safely
 
-Trong nhiều ứng dụng, giữ default là hợp lý nhất. Nếu có yêu cầu **mức toàn hệ thống** thật sự, có thể ghép thêm predicate vào default.
+In most applications, keeping the default is the most sensible choice. When a genuine **system-wide** requirement exists, compose additional predicates onto the default.
 
-### 10.1. Ví dụ giới hạn độ dài tên parameter
+### 10.1. Example limiting parameter name length
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -494,48 +494,48 @@ class ParameterNameFirewallConfig {
 }
 ```
 
-Đoạn trên là **ví dụ tăng ràng buộc**, không phải default bắt buộc:
+The snippet above is a **constraint-tightening example**, not a mandatory default:
 
-- Predicate mặc định vẫn từ chối control/undefined Unicode.
-- Bổ sung giới hạn **128 UTF-16 code units** cho tên đã được parse.
-- Một số frameworks có thể tạo field name dài hoặc indexed/nested; cần test khả năng tương thích.
-- Giá trị parameter **không đổi policy**.
-- HTTP server/proxy vẫn cần request size/count limits.
+- The default predicate still rejects control/unassigned Unicode.
+- Adds a **128 UTF-16 code-unit** limit on parsed names.
+- Some frameworks generate long or indexed/nested field names; test compatibility.
+- Parameter values **keep their existing policy**.
+- The HTTP server/proxy still requires request size/count limits.
 
-Javadoc của version hiện hành cung cấp `ALLOWED_PARAMETER_NAMES`. Nếu dự án dùng version cũ không có public constant tương ứng, hãy đối chiếu API đang chạy và ưu tiên giữ default thay vì viết lại một Unicode parser sơ sài.
+Current Javadoc exposes `ALLOWED_PARAMETER_NAMES`. If a project uses an older version without that public constant, verify the running API and prefer keeping defaults over writing a brittle custom Unicode parser.
 
-### 10.2. Tại sao không cho phép đúng vài tên ở firewall?
+### 10.2. Why not allow only a few fixed names at the firewall?
 
 Anti-pattern:
 
 ```java
-// DỄ PHÁ ỨNG DỤNG nếu có nhiều endpoints/form/protocol.
+// EASILY BREAKS APPS with multiple endpoints/forms/protocols.
 firewall.setAllowedParameterNames(name ->
     name.equals("q") || name.equals("page"));
 ```
 
-Rule này có thể từ chối `username`, `password`, `_csrf`, `state`, `code`, `redirect_uri`, `tag` và những field hợp lệ khác khi chúng được Servlet parameter APIs đọc.
+This rule can reject `username`, `password`, `_csrf`, `state`, `code`, `redirect_uri`, `tag`, and other valid fields whenever Servlet parameter APIs read them.
 
-Nếu một endpoint chỉ hỗ trợ `q` và `page`, nên validate allowed fields **tại endpoint đó**, không dùng global firewall name allowlist cho toàn bộ ứng dụng.
+If one endpoint supports only `q` and `page`, validate allowed fields **at that endpoint**, not via a global firewall name allowlist across the whole app.
 
-### 10.3. Predicate nhận *name*, không nhận cả request
+### 10.3. The predicate receives *name*, not the full request
 
-`setAllowedParameterNames(Predicate<String>)` không nhận HTTP method, URL, principal hoặc tên controller. Nó không đủ thông tin để áp rule “chỉ endpoint /api/search được dùng key `q`” một cách trực tiếp.
+`setAllowedParameterNames(Predicate<String>)` receives no HTTP method, URL, principal, or controller name. It lacks context to directly express rules like "only `/api/search` may use key `q`".
 
-Đừng cố nhét endpoint authorization vào một predicate thiếu context rồi dùng biến static/thread-local hoặc state dùng chung. Các chính sách theo route nên ở `SecurityFilterChain`/controller/service, có test rõ ràng.
+Do not try to cram endpoint authorization into a contextless predicate using static/thread-local variables or shared mutable state. Route-specific policies belong in `SecurityFilterChain`/controllers/services with explicit tests.
 
-## 11. Cấu hình `setAllowedParameterValues`: cần hiểu rủi ro global
+## 11. Configuring `setAllowedParameterValues`: understanding global risks
 
-Default là:
+Default is:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Mặc định giá trị parameter được allowed ở cấp predicate.
-// Không cần set giá trị nào nếu không có chính sách global.
+// By default parameter values are allowed at the predicate level.
+// No setter call needed unless there is a global policy.
 ```
 
-Nếu tổ chức có yêu cầu giới hạn **độ dài mọi value** và đã xác minh rằng mọi endpoint có thể chấp nhận giới hạn đó:
+If an organization requires capping **the length of every value** and has confirmed every endpoint fits within that cap:
 
 ```java
 firewall.setAllowedParameterValues(
@@ -543,50 +543,50 @@ firewall.setAllowedParameterValues(
         value -> value != null && value.length() <= 8_192));
 ```
 
-Đây là **mẫu minh họa**. `ALLOWED_PARAMETER_VALUES` mặc định chỉ trả true, nên điều kiện thêm mới thực sự giới hạn length. Không khuyến nghị giá trị 8.192 cho mọi ứng dụng; long text, SAML/OAuth parameters, tokens hoặc các form lớn có thể vượt ngưỡng.
+This is an **illustrative pattern**. Default `ALLOWED_PARAMETER_VALUES` simply returns true, so the composed condition is what enforces length. 8,192 is not recommended universally; long text, SAML/OAuth parameters, tokens, or large forms can exceed it.
 
-### 11.1. Global value predicate không biết field name
+### 11.1. Global value predicates do not know the field name
 
-`Predicate<String>` chỉ nhìn **một value**, không biết đây là:
+`Predicate<String>` sees only **one value**, without knowing whether it is:
 
-- `page` đáng lẽ là số.
-- `q` cho phép dấu câu.
-- `message` cho phép nhiều dòng.
-- `tenantId` cần quyền truy cập.
-- `_csrf` được CSRF token handler kiểm tra.
-- `redirect_uri` cần URL validation.
+- `page`, expected to be numeric.
+- `q`, allowing punctuation.
+- `message`, allowing multiple lines.
+- `tenantId`, requiring access permissions.
+- `_csrf`, verified by the CSRF token handler.
+- `redirect_uri`, needing URL validation.
 
-Vì thế những ví dụ sau là anti-pattern:
+Hence the following examples are anti-patterns:
 
 ```java
-// Không làm mọi form field thành "chỉ chữ số".
+// Do not force every form field to be "digits only".
 firewall.setAllowedParameterValues(v -> v.matches("[0-9]+"));
 
-// Không cấm tất cả dấu cách/newline trên mọi parameter value.
+// Do not ban spaces/newlines across all parameter values.
 firewall.setAllowedParameterValues(
     v -> !v.contains(" ") && !v.contains("\n"));
 ```
 
-Một app cho user nhập địa chỉ hoặc ghi chú không thể đáp ứng policy như vậy. Hãy để mỗi field có validation đúng schema, không biến firewall thành một business validator toàn cục.
+An app letting users enter addresses or notes cannot function under such policies. Give each field schema-appropriate validation rather than turning the firewall into a global business validator.
 
-### 11.2. Không lấy default value `true` làm bằng chứng an toàn
+### 11.2. Do not take default `true` as proof of safety
 
-Do default value predicate cho phép mọi value, test cần chứng minh rằng controller/service vẫn:
+Because the default value predicate allows any value, tests must still confirm that the controller/service:
 
-- Chuyển đổi `page`/`size` đúng kiểu.
-- Chặn unknown sort fields.
-- Giới hạn list size.
-- Reject invalid redirect targets.
-- Kiểm tra resource ownership.
-- Escape output để tránh XSS.
-- Dùng parameterized queries để tránh SQL injection.
-- Áp CSRF/authentication/authorization đúng với request.
+- Converts `page`/`size` to proper types.
+- Blocks unknown sort fields.
+- Caps list sizes.
+- Rejects invalid redirect targets.
+- Verifies resource ownership.
+- Escapes output to prevent XSS.
+- Uses parameterized queries to prevent SQL injection.
+- Enforces CSRF/authentication/authorization properly per request.
 
-Mô hình phòng vệ đúng là **defense in depth**, không phải “mọi dữ liệu qua firewall là đã sạch”.
+The right defense model is **defense in depth**, not "anything passing the firewall is clean".
 
-## 12. Một API tìm kiếm minh họa: parse và validate theo contract
+## 12. An illustrative search API: parsing and validating by contract
 
-Dưới đây là ví dụ Spring MVC Servlet dùng `@RequestParam` và `MultiValueMap`. Nó **không** tùy chỉnh firewall values vì validation được đặt ở đúng endpoint.
+Below is a Spring MVC Servlet example using `@RequestParam` and `MultiValueMap`. It does **not** customize firewall values because validation lives at the endpoint itself.
 
 ```java
 import java.util.List;
@@ -606,7 +606,7 @@ class SearchController {
     Map<String, Object> search(
             @RequestParam MultiValueMap<String, String> params) {
 
-        // Chỉ chấp nhận những keys đã công bố cho endpoint này.
+        // Accept only keys published for this endpoint.
         for (String key : params.keySet()) {
             if (!List.of("q", "tag").contains(key)) {
                 throw new ResponseStatusException(
@@ -634,8 +634,8 @@ class SearchController {
                 HttpStatus.BAD_REQUEST, "Invalid tags");
         }
 
-        // Demo chỉ trả metadata; business service phải
-        // validate và authorize resource nếu có truy cập dữ liệu thật.
+        // Demo returns metadata only; business services must
+        // validate and authorize resources when accessing real data.
         return Map.of(
             "query", q,
             "tagCount", tags.size());
@@ -643,13 +643,13 @@ class SearchController {
 }
 ```
 
-Ví dụ cố ý minh họa cách kiểm tra **tên được phép cho một endpoint** và **multi-value semantics**. `MultiValueMap` chứa values đã được framework bind từ request; không phải một query-string parser tự viết.
+This example intentionally demonstrates validating **endpoint-allowed names** and **multi-value semantics**. `MultiValueMap` holds framework-bound values from the request; it is not a hand-rolled query-string parser.
 
-**Giới hạn minh họa:** method chưa triển khai tìm kiếm thật, normalization Unicode, rate limits, pagination hay kiểm soát quyền với dữ liệu riêng tư. Nếu endpoint có form POST hoặc JSON body, phải thiết kế DTO/schema tương ứng.
+**Illustrative limits:** the method does not implement actual search, Unicode normalization, rate limits, pagination, or private-data access control. For endpoints accepting form POSTs or JSON bodies, design corresponding DTOs/schemas.
 
-### 12.1. Vì sao không dùng `@RequestParam String q` cho mọi tình huống?
+### 12.1. Why not use `@RequestParam String q` for every scenario?
 
-Một endpoint đơn giản hoàn toàn có thể khai báo:
+A simple endpoint can certainly declare:
 
 ```java
 @GetMapping("/api/search-simple")
@@ -658,33 +658,33 @@ String simple(@RequestParam("q") String q) {
 }
 ```
 
-Nhưng nếu policy yêu cầu `q` chỉ xuất hiện **một lần**, chữ ký này không tự chứng minh request không chứa duplicates. Trên code thực, còn phải kiểm soát response encoding và không phản chiếu dữ liệu nhạy cảm. Với field nhạy cảm, kiểm tra explicit số values trước khi chọn một value.
+However, if policy requires `q` to appear **only once**, that signature does not verify the absence of duplicates. In real code, you must also govern response encoding and avoid reflecting sensitive data. For sensitive fields, explicitly verify the value count before picking one value.
 
-### 12.2. Object-level authorization cần kiểm tra riêng
+### 12.2. Object-level authorization requires separate checks
 
-Ví dụ:
+Example:
 
 ```text
 GET /api/reports?reportId=42&tenantId=other
 ```
 
-Ngay cả khi cả hai tên đều hợp lệ về ký tự và values thuộc format dự kiến, user vẫn có thể **không có quyền** xem report `42`. Service phải lấy record theo ID đã validate và kiểm tra principal/tenant ownership trước khi trả dữ liệu.
+Even when both names have valid characters and values match expected formats, the user may still **lack permission** to view report `42`. The service must fetch the record by validated ID and verify principal/tenant ownership before returning data.
 
-Không bao giờ coi `tenantId=admin`, `role=OWNER` hoặc `isAdmin=true` trong request parameter là bằng chứng về quyền của client.
+Never treat `tenantId=admin`, `role=OWNER`, or `isAdmin=true` in a request parameter as proof of client privileges.
 
-## 13. Form login, CSRF, OAuth và các field “đặc biệt”
+## 13. Form login, CSRF, OAuth, and "special" fields
 
-Một web app có thể dùng parameters từ nhiều framework components ngoài controller của bạn.
+A web app may rely on parameters read by framework components beyond your own controllers.
 
 ### 13.1. Form login
 
-Spring Security form login thường dùng tên parameter `username` và `password` (có thể custom). Nếu global firewall chỉ cho `q`/`page`, login có thể bị `RequestRejectedException` khi authentication filter đọc form.
+Spring Security form login typically uses parameter names `username` and `password` (customizable). If a global firewall allows only `q`/`page`, login will throw `RequestRejectedException` when the authentication filter reads the form.
 
-Tên có ký tự hợp lệ **không xác thực** account. Password phải đi qua authentication provider/encoder và TLS; không log credentials khi debug parameter rejection.
+Character-valid names **do not authenticate** accounts. Passwords must go through authentication providers/encoders and TLS; never log credentials when debugging parameter rejections.
 
 ### 13.2. CSRF token parameter `_csrf`
 
-Ví dụ form submit có:
+Example form submission:
 
 ```http
 POST /account/preferences HTTP/1.1
@@ -693,29 +693,29 @@ Content-Type: application/x-www-form-urlencoded
 theme=dark&_csrf=example-token
 ```
 
-CSRF protection có thể đọc token từ form parameter hoặc header theo cách cấu hình. `StrictHttpFirewall` mặc định có thể chấp nhận tên `_csrf` và mọi value ở cấp predicate, **nhưng `CsrfFilter` vẫn phải kiểm tra token có hợp lệ và gắn đúng request/session hay không**.
+CSRF protection may read the token from a form parameter or header depending on configuration. Default `StrictHttpFirewall` accepts `_csrf` as a name and any value at the predicate level, **yet `CsrfFilter` still verifies that the token is valid and bound to the request/session**.
 
-Do đó một POST bị `403` có thể do thiếu/sai CSRF token, không phải vì firewall parameter name/value.
+Thus a `403` on POST can stem from a missing/invalid CSRF token, not firewall parameter name/value rules.
 
 ### 13.3. OAuth/OIDC protocol parameters
 
-Các flow liên quan `state`, `code`, `client_id`, `redirect_uri`, `scope` hoặc field khác có semantics riêng. Một global parameter whitelist quá hẹp có thể làm protocol không hoạt động.
+Flows using `state`, `code`, `client_id`, `redirect_uri`, `scope`, or other fields carry dedicated semantics. An overly narrow global parameter whitelist can break the protocol.
 
-`redirect_uri` không thể được xem là URL đáng tin chỉ vì String value vượt predicate. Protocol client registration, exact redirect URI matching, state/nonce verification và PKCE nếu áp dụng là những cơ chế khác.
+`redirect_uri` cannot be treated as a trusted URL merely because its String value passed a predicate. Client registration, exact redirect URI matching, state/nonce verification, and PKCE when applicable are separate mechanisms.
 
 ### 13.4. Method override parameter `_method`
 
-Một số ứng dụng hỗ trợ form POST với `_method=PUT` hoặc `_method=DELETE` thông qua filter riêng. Thứ tự method-override filter so với Spring Security ảnh hưởng effective method mà CSRF/authorization/handler nhìn thấy.
+Some apps support form POSTs with `_method=PUT` or `_method=DELETE` via a dedicated filter. Ordering of the method-override filter relative to Spring Security affects the effective method seen by CSRF/authorization/handlers.
 
-Nếu dùng cơ chế đó, cần test method trước/sau wrapper và bảo đảm không cho client chuyển sang method có quyền mạnh hơn sau khi security đã ra quyết định. `StrictHttpFirewall` parameter-name predicate không giải quyết method spoofing một mình.
+When using this mechanism, test the method before/after the wrapper and ensure clients cannot switch to a higher-privilege method after security makes its decision. `StrictHttpFirewall`'s parameter-name predicate alone does not prevent method spoofing.
 
-## 14. Multipart, JSON và giới hạn phạm vi parameter firewall
+## 14. Multipart, JSON, and scope limits of the parameter firewall
 
 ### 14.1. Multipart form text fields
 
-`multipart/form-data` có thể chứa cả file và text fields. Tùy Servlet multipart configuration và Spring MVC `MultipartResolver`, text fields có thể đi vào parameter binding; file content không được kiểm tra bằng một `Predicate<String>` của parameter values.
+`multipart/form-data` can contain both files and text fields. Depending on Servlet multipart configuration and Spring MVC `MultipartResolver`, text fields may enter parameter binding; file contents are not inspected by a parameter-value `Predicate<String>`.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 import org.springframework.web.bind.annotation.PostMapping;
@@ -731,19 +731,19 @@ class UploadController {
             @RequestParam("category") String category,
             @RequestParam("file") MultipartFile file) {
 
-        // Chỉ minh họa binding; production cần:
-        // auth, CSRF (nếu session), file limits, type checks,
-        // safe storage name, content scanning nếu phù hợp.
+        // Illustrates binding only; production requires:
+        // auth, CSRF (if session), file limits, type checks,
+        // safe storage names, and content scanning when appropriate.
         return "received";
     }
 }
 ```
 
-Không nghĩ rằng `setAllowedParameterValues` đã quét virus, validate filename, file bytes hoặc MIME type. Đó là các bước nghiệp vụ/hạ tầng riêng.
+Never assume `setAllowedParameterValues` scans viruses, validates filenames, or checks file bytes or MIME types. Those are distinct business/infrastructure steps.
 
 ### 14.2. JSON request body
 
-`@RequestBody` dùng JSON deserialization:
+`@RequestBody` uses JSON deserialization:
 
 ```java
 import org.springframework.web.bind.annotation.PostMapping;
@@ -762,21 +762,21 @@ class OrderController {
 }
 ```
 
-Các keys `itemId`/`quantity` trong JSON **không tự đi qua `getParameterNames()`**. Cần DTO/Bean Validation, kiểm tra quantity, authorization item/resource và CSRF nếu mô hình xác thực yêu cầu.
+JSON keys `itemId`/`quantity` **do not go through `getParameterNames()`**. You still need DTO/Bean Validation, quantity bounds, item/resource authorization, and CSRF if required by the authentication model.
 
-Mẫu trên chỉ minh họa ranh giới parsing; không phải endpoint tạo đơn hàng an toàn hoàn chỉnh.
+This snippet only illustrates the parsing boundary, not a complete secure order-creation endpoint.
 
-### 14.3. Form parameter parsing có thể tiêu thụ request body
+### 14.3. Form parameter parsing can consume the request body
 
-Trong Servlet, việc gọi `getParameterMap()` có thể kích hoạt parsing form body. Nếu một filter trước đó đọc raw `getInputStream()` hoặc code khác consume stream không phù hợp, parameter parsing có thể thay đổi hoặc thất bại.
+In Servlet, calling `getParameterMap()` can trigger form body parsing. If an earlier filter reads raw `getInputStream()` or other code consumes the stream incompatibly, parameter parsing may change or fail.
 
-Đừng thêm một filter “quét toàn bộ parameter” mà không cân nhắc thứ tự, HTTP method, content type, request size và khả năng tương thích multipart. Chỉ test getter trong code path thực sự cần.
+Do not add a "scan all parameters" filter without accounting for ordering, HTTP methods, content types, request sizes, and multipart compatibility. Only test getters along code paths that genuinely need them.
 
-## 15. Cấu hình Spring Security Servlet: giữ default khi có thể
+## 15. Spring Security Servlet configuration: keep defaults when possible
 
-Trong hầu hết trường hợp, không cần tự tạo bean firewall chỉ để ứng dụng đọc `q` hoặc `page`. Spring Security sử dụng một `HttpFirewall` phù hợp khi xử lý Servlet requests.
+In most cases, there is no need to define a custom firewall bean just so the app can read `q` or `page`. Spring Security already configures an appropriate `HttpFirewall` for Servlet requests.
 
-Nếu có chính sách toàn cục đã được duyệt, có thể đặt qua `WebSecurityCustomizer`:
+If an approved global policy exists, apply it via `WebSecurityCustomizer`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -792,40 +792,40 @@ class CustomParameterFirewallConfiguration {
         return web -> {
             StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-            // Chỉ minh họa một giới hạn tên ở mức toàn hệ thống.
+            // Illustrates a system-wide name length limit only.
             firewall.setAllowedParameterNames(
                 StrictHttpFirewall.ALLOWED_PARAMETER_NAMES.and(
                     name -> name.length() <= 128));
 
-            // Không thay đổi default parameter-value predicate
-            // nếu không có yêu cầu hệ thống đã được xác minh.
+            // Do not change the default parameter-value predicate
+            // without a verified system-wide requirement.
             web.httpFirewall(firewall);
         };
     }
 }
 ```
 
-Không đăng ký nhiều firewall beans/customizers cạnh tranh rồi giả định biết cái nào được sử dụng. Cần xác minh `FilterChainProxy` thực tế nhận policy, và giữ nguyên default restrictions cho URL, HTTP methods, headers và host trừ khi có thay đổi được phê duyệt.
+Do not register multiple competing firewall beans/customizers and guess which one takes effect. Verify that `FilterChainProxy` receives the policy, and keep default restrictions on URLs, HTTP methods, headers, and hosts unless changes are approved.
 
-### 15.1. `addFilterBefore` không thay vai trò `HttpFirewall`
+### 15.1. `addFilterBefore` does not replace `HttpFirewall`
 
-Một custom filter được thêm trong `SecurityFilterChain` bằng `HttpSecurity.addFilterBefore(...)` chạy **sau bước chọn chain**. `HttpFirewall` được `FilterChainProxy` áp **trước lựa chọn chain**.
+A custom filter added inside `SecurityFilterChain` via `HttpSecurity.addFilterBefore(...)` runs **after chain selection**. `HttpFirewall` is applied by `FilterChainProxy` **before chain selection**.
 
-Một validation filter cho field nghiệp vụ có thể hữu ích, nhưng nó không phải một implementation `HttpFirewall` và không thay sự kiểm tra URL/method ở ranh giới trước chain matching.
+A business-field validation filter can be useful, yet it is not an `HttpFirewall` implementation and does not replace URL/method checks at the pre-chain-matching boundary.
 
-### 15.2. Không dùng exception handling để che policy sai
+### 15.2. Do not use exception handling to mask a bad policy
 
-Nếu một custom predicate làm login hoặc OAuth callback thất bại, không nên bắt `RequestRejectedException` rồi trả `200` hoặc tự bỏ qua request validation. Hãy sửa predicate cho đúng mục tiêu, hoặc chuyển điều kiện **field-specific** về controller/service.
+If a custom predicate breaks login or OAuth callbacks, never catch `RequestRejectedException` and return `200` or skip request validation. Fix the predicate for its intended scope, or move **field-specific** rules into controllers/services.
 
-### 15.3. Thay đổi predicate là thay đổi rộng
+### 15.3. Changing predicates has broad scope
 
-Các setters nhận predicate toàn cục cho tất cả request parameters được đọc qua wrapper, không có tham số route hoặc principal.
+The setters accept global predicates across all request parameters read through the wrapper, without route or principal arguments.
 
-Một thay đổi tưởng nhỏ như “chỉ cho tên parameter bắt đầu bằng `x_`” có thể ảnh hưởng login, CSRF, form submit, pagination và giao thức bên thứ ba. Cần regression tests toàn service.
+A seemingly small change like "only allow parameter names starting with `x_`" can break login, CSRF, form submissions, pagination, and third-party protocols. Service-wide regression tests are required.
 
-## 16. Unit test với `MockHttpServletRequest`: kiểm tra default names
+## 16. Unit testing with `MockHttpServletRequest`: verifying default names
 
-Các ví dụ dùng JUnit 5, Spring Test và Spring Security Servlet 6.x/7.x tương ứng. Để tránh lỗi không liên quan, hãy tạo mock có HTTP method và path hợp lệ.
+Examples use JUnit 5, Spring Test, and Spring Security Servlet 6.x/7.x. To avoid unrelated failures, construct mocks with valid HTTP methods and paths.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -887,29 +887,29 @@ class ParameterFirewallDefaultsTest {
 }
 ```
 
-**Kết luận của test thứ ba:** newline trong **parameter value** có thể vượt default `ALLOWED_PARAMETER_VALUES`. Không copy value đó vào response header/log/HTML mà không qua encoding/validation thích hợp.
+**Takeaway from the third test:** a newline in a **parameter value** passes default `ALLOWED_PARAMETER_VALUES`. Never copy that value into response headers/logs/HTML without appropriate encoding/validation.
 
-**Giới hạn:** `MockHttpServletRequest` trực tiếp thiết lập parameter String, không chạy HTTP connector parser hay percent decoding. Nó chứng minh contract firewall với request object đã dựng, không chứng minh mọi bytes malformed được chấp nhận trên wire.
+**Limitation:** `MockHttpServletRequest` sets parameter Strings directly without running HTTP connector parsers or percent decoding. It proves the firewall contract for a constructed request object, not that all malformed bytes pass over the wire.
 
-### 16.1. Test check-on-access, không chỉ wrapper creation
+### 16.1. Test check-on-access, not just wrapper creation
 
-Đoạn sau không đủ:
+This alone is insufficient:
 
 ```java
-// Không đủ để khẳng định parameter name đã được kiểm tra.
+// Insufficient to confirm parameter names were inspected.
 var safe = firewall.getFirewalledRequest(request);
 ```
 
-Với parameter validation, hãy gọi getter thực sự:
+For parameter validation, actually invoke the getter:
 
 ```java
 assertThrows(RequestRejectedException.class,
     () -> safe.getParameter("bad\nname"));
 ```
 
-Nếu kiểm tra toàn bộ names, dùng Enumeration/parameter map tương ứng, không cho rằng một getter đã chạm đến mọi parameter.
+If checking all names, iterate `getParameterNames()` or call `getParameterMap()` rather than assuming one getter touched every parameter.
 
-### 16.2. Test `getParameterNames()` duyệt lazy
+### 16.2. Testing lazy iteration in `getParameterNames()`
 
 ```java
 @Test
@@ -931,11 +931,11 @@ void enumerationChecksEachParameterName() {
 }
 ```
 
-Tên bị từ chối khi Enumeration trả phần tử; `hasMoreElements()` không nên được coi là lời gọi đã validate mọi tên. Nếu test cần deterministic về thứ tự names, **không dựa vào thứ tự enumeration**; chỉ assert rằng duyệt hết sẽ chạm đến tên xấu và ném exception.
+Names are rejected when the Enumeration yields elements; `hasMoreElements()` must not be treated as validating every name upfront. Avoid relying on enumeration ordering for determinism; assert that exhausting the enumeration hits the bad name and throws.
 
-## 17. Unit test custom parameter-value predicate và multi-value semantics
+## 17. Unit testing custom parameter-value predicates and multi-value semantics
 
-Một custom global value predicate minh họa giới hạn chuỗi tối đa 8 ký tự. **Không đưa nguyên giới hạn này lên production**; đây chỉ là policy test để quan sát các getter.
+A custom global value predicate illustrating an 8-character string cap. **Do not ship this limit verbatim to production**; it is purely a test policy to observe the getters.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1017,31 +1017,31 @@ class ParameterValuePolicyTest {
 }
 ```
 
-Code minh họa lý do **dùng `getParameterMap()` hoặc `getParameterValues()` có coverage khác `getParameter()`**. Tuy nhiên, validation nghiệp vụ không nên dựa độc nhất vào việc getter nào đã được gọi; hãy parse một DTO/schema rõ ràng.
+The code illustrates why **using `getParameterMap()` or `getParameterValues()` has different coverage than `getParameter()`**. Still, business validation should not depend solely on which getter ran; parse an explicit DTO/schema.
 
-### 17.1. Tại sao không dùng `value -> value.matches("[a-z]+")`?
+### 17.1. Why not use `value -> value.matches("[a-z]+")`?
 
-Một predicate global chỉ cho chữ thường có thể làm hỏng:
+A global predicate allowing only lowercase letters breaks:
 
-- Password có ký tự đặc biệt.
-- CSRF token có dấu `-` hoặc `_`.
-- Email có `@`.
-- Search query có khoảng trắng.
-- Multiline textarea.
+- Passwords containing special characters.
+- CSRF tokens containing `-` or `_`.
+- Emails containing `@`.
+- Search queries containing spaces.
+- Multiline textareas.
 - Signed parameters/OAuth state.
-- Monetary values, dates hoặc JSON-in-form.
+- Monetary values, dates, or JSON-in-form.
 
-Nên đặt các regex/`@Pattern` trên **đúng field**, không trên tất cả parameter values của mọi endpoint.
+Place regexes/`@Pattern` constraints on **individual fields**, not on every parameter value across all endpoints.
 
-### 17.2. `getParameterMap()` không biến request thành dữ liệu bất biến
+### 17.2. `getParameterMap()` does not make request data immutable
 
-Firewall duyệt và kiểm tra map tại thời điểm gọi. Không suy rằng Java Map hoặc mảng `String[]` được deep-copy/khóa immutable bởi firewall. Đối với nghiệp vụ bảo mật, nên đưa dữ liệu đã validate vào DTO/record do ứng dụng quản lý, tránh component khác sửa source container map rồi sử dụng khác với dữ liệu đã kiểm tra.
+The firewall iterates and checks the map at call time. Do not assume the returned Java Map or `String[]` arrays are deep-copied/immutable. For security-sensitive logic, extract validated data into application-managed DTOs/records so another component cannot mutate the container map away from what was validated.
 
-## 18. MockMvc: kiểm tra parameter binding và input validation
+## 18. MockMvc: testing parameter binding and input validation
 
-Sử dụng `SearchController` ở mục 12 cùng cấu hình Spring Security Servlet phù hợp.
+Using `SearchController` from section 12 with appropriate Spring Security Servlet config.
 
-Security chain minh họa:
+Illustrative security chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1062,13 +1062,13 @@ class SearchSecurityConfig {
                 .anyRequest().authenticated())
             .httpBasic(Customizer.withDefaults());
 
-        // Không tắt CSRF hoặc response security headers.
+        // Do not disable CSRF or response security headers.
         return http.build();
     }
 }
 ```
 
-### 18.1. Test các field hợp lệ và duplicates
+### 18.1. Testing valid fields and duplicates
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1122,14 +1122,14 @@ class SearchParametersMvcTest {
 }
 ```
 
-Tests trên kiểm tra **contract của controller**, không chứng minh default firewall value predicate đã hạn chế nội dung. `@AutoConfigureMockMvc`/`@SpringBootTest` thuộc cấu trúc Spring Boot 3.x phổ biến; đối chiếu imports/package khi dùng Boot 4.x hoặc test setup khác.
+These tests verify the **controller's contract**, not that the default firewall value predicate restricts content. `@AutoConfigureMockMvc`/`@SpringBootTest` follow common Spring Boot 3.x conventions; verify imports/packages if using Boot 4.x or a different test setup.
 
-### 18.2. Test CSRF cho form POST độc lập với value predicate
+### 18.2. Testing CSRF on form POSTs independently of value predicates
 
-Ví dụ pattern test trong một form endpoint thực sự có CSRF protection:
+Example test pattern for a form endpoint with real CSRF protection:
 
 ```java
-// Khi ứng dụng có POST handler thật và session-based CSRF:
+// When the app has a real POST handler and session-based CSRF:
 mvc.perform(post("/account/preferences")
         .param("theme", "dark")
         .with(user("alice").roles("USER")))
@@ -1142,22 +1142,22 @@ mvc.perform(post("/account/preferences")
     .andExpect(status().isOk());
 ```
 
-Đây là **sườn kiểm thử**, không phải class test độc lập: cần `post`, `user`, `csrf` imports từ MockMvc/`spring-security-test` và một POST controller trong test context trả `200` khi hợp lệ. Nếu endpoint dùng bearer token/stateless authentication hoặc policy CSRF khác, assertions phải theo threat model thực.
+This is a **test skeleton**, not a standalone test class: it needs `post`, `user`, `csrf` imports from MockMvc/`spring-security-test` and a POST controller in the test context returning `200` when valid. If the endpoint uses bearer tokens/stateless auth or another CSRF policy, assertions must match the real threat model.
 
-### 18.3. Không hardcode HTTP 400 cho mọi firewall rejection
+### 18.3. Do not hardcode HTTP 400 for every firewall rejection
 
-Trong unit test trực tiếp, `RequestRejectedException` là Java exception. Trong MockMvc/HTTP server, nó có thể được `RequestRejectedHandler` chuyển thành response theo cấu hình, hoặc exception đi ra test harness. Servlet parser còn có thể trả `400` trước firewall.
+In direct unit tests, `RequestRejectedException` is a Java exception. In MockMvc/HTTP servers, `RequestRejectedHandler` may turn it into a response per configuration, or the exception may bubble into the test harness. The Servlet parser can also return `400` before the firewall.
 
-Tách **unit tests cho predicate** và **integration tests cho HTTP status thực**; đừng thay framework config chỉ để một assertion `isBadRequest()` được pass.
+Separate **predicate unit tests** from **real HTTP status integration tests**; never alter framework config just to make an `isBadRequest()` assertion pass.
 
-## 19. Kiểm thử HTTP thực qua Servlet container và gateway
+## 19. Testing real HTTP through a Servlet container and gateway
 
-MockMvc không mô phỏng toàn bộ query/form parsing, byte limits hoặc URI normalization của reverse proxy/Servlet connector. Với URL đã percent-encode hoặc POST form chứa Unicode, cần có phép thử trên **server thực**.
+MockMvc does not simulate all query/form parsing, byte limits, or URI normalization of a reverse proxy/Servlet connector. For percent-encoded URLs or Unicode POST forms, run tests on a **real server**.
 
-### 19.1. Query parameters an toàn trên staging
+### 19.1. Safe query parameters on staging
 
 ```bash
-# Chỉ dùng môi trường bạn sở hữu hoặc được phép kiểm thử.
+# Use only environments you own or are authorized to test.
 curl -sS --get -D - -o /dev/null \
   'https://staging.example.test/api/search' \
   --data-urlencode 'q=Spring Security' \
@@ -1165,7 +1165,7 @@ curl -sS --get -D - -o /dev/null \
   --data-urlencode 'tag=firewall'
 ```
 
-Tùy shell, có thể dùng `curl.exe` trên PowerShell và `-o NUL` thay cho `/dev/null`. `--data-urlencode` giúp client encode query value theo form semantics, giảm việc tự ghép ký tự đặc biệt vào raw URL.
+Depending on your shell, use `curl.exe` on PowerShell and `-o NUL` instead of `/dev/null`. `--data-urlencode` lets the client encode query values per form semantics, avoiding manually concatenating special characters into raw URLs.
 
 ### 19.2. Form body
 
@@ -1174,100 +1174,100 @@ curl -sS -D - -o /dev/null \
   'https://staging.example.test/account/preferences' \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode 'theme=dark' \
-  --data-urlencode 'language=vi'
+  --data-urlencode 'language=en'
 ```
 
-Chỉ dùng lệnh POST trên staging có endpoint phù hợp và quyền thực hiện. Một ứng dụng có CSRF/session sẽ cần request được xác thực và token hợp lệ; không dùng lệnh này như bằng chứng rằng form security đã cấu hình sai khi thiếu CSRF.
+Run POST commands only on staging with a matching endpoint and authorization. An app using CSRF/sessions will require an authenticated request and valid token; do not treat a missing-CSRF failure from this command as evidence of broken form security.
 
-### 19.3. Kiểm tra các biến dạng không mong đợi
+### 19.3. Testing unexpected variants
 
-Với các trường hợp như tên parameter có encoded control character, duplicate keys hoặc form body rất lớn, hãy kiểm thử trong môi trường có quyền và có hạn mức. Các tầng có thể từ chối trước `StrictHttpFirewall`.
+For cases such as parameter names containing encoded control characters, duplicate keys, or very large form bodies, test within an authorized environment with rate/size controls. Earlier layers may reject before `StrictHttpFirewall`.
 
-Mục tiêu không phải tạo payload tấn công, mà là xác định:
+The goal is not building attack payloads, but determining:
 
-1. HTTP client gửi gì?
-2. Gateway rewrite/cache/rate limit thế nào?
-3. Servlet container parse query/form bằng charset gì?
-4. `FirewalledRequest` có được tạo không?
-5. Getter nào đọc parameter?
-6. Controller/data binder có validate đúng không?
-7. Resource authorization cuối cùng dựa trên identity nào?
-8. Client thấy status/headers gì?
+1. What did the HTTP client send?
+2. How did the gateway rewrite/cache/rate-limit?
+3. Which charset did the Servlet container use to parse query/form?
+4. Was `FirewalledRequest` created?
+5. Which getter read the parameter?
+6. Did the controller/data binder validate properly?
+7. Which identity drove final resource authorization?
+8. What status/headers did the client see?
 
-### 19.4. Status code và nơi phát lỗi
+### 19.4. Status codes and error origins
 
-| Quan sát | Nguồn có thể | Không nên kết luận |
+| Observation | Possible source | Do not conclude |
 | --- | --- | --- |
-| `400` từ gateway | Bad query/form parse/size/encoding | Không mặc định là firewall. |
-| `RequestRejectedException` khi gọi `getParameterNames` | Default/custom name predicate | Không tự suy mọi value đã được kiểm tra. |
-| `RequestRejectedException` khi gọi `getParameterValues` | Name hoặc custom value predicate | Cần xem lý do và value nào. |
-| `400` từ MVC | Type conversion/Bean Validation/contract | Không nhất thiết do firewall. |
-| `401` | Authentication thiếu/sai | Parameter syntax có thể hợp lệ. |
-| `403` | CSRF hoặc authorization | Không phải bằng chứng value predicate đã từ chối. |
-| `404` | Không có route phù hợp | Có thể query không liên quan routing. |
-| `413` | Body/payload vượt giới hạn | Thường ở HTTP server/parser hoặc app config. |
-| `431` | Request headers quá lớn | Không tự liên quan parameter values trong form body. |
-| `502`/`503` | Gateway/upstream issue | Backend có thể không xử lý request. |
+| `400` from gateway | Bad query/form parse/size/encoding | Do not assume firewall by default. |
+| `RequestRejectedException` on `getParameterNames` | Default/custom name predicate | Do not assume all values were checked. |
+| `RequestRejectedException` on `getParameterValues` | Name or custom value predicate | Check which reason and value triggered it. |
+| `400` from MVC | Type conversion/Bean Validation/contract | Not necessarily the firewall. |
+| `401` | Missing/invalid authentication | Parameter syntax may be valid. |
+| `403` | CSRF or authorization | Not proof the value predicate rejected it. |
+| `404` | No matching route | Query may not be involved in routing. |
+| `413` | Body/payload exceeds limit | Typically HTTP server/parser or app config. |
+| `431` | Request headers too large | Not inherently related to form-body parameter values. |
+| `502`/`503` | Gateway/upstream issue | Backend may not have handled the request. |
 
-### 19.5. Error response và security headers
+### 19.5. Error responses and security headers
 
-Nếu request bị parser/firewall từ chối trước `HeaderWriterFilter`, HTTP error response có thể thiếu CSP, HSTS, `X-Frame-Options` hoặc `X-Content-Type-Options` do backend thêm. Nếu yêu cầu baseline headers trên mọi public error response, hãy xác định **tầng tạo response** và thiết kế policy tương ứng tại gateway/container/app, tránh duplicate/mâu thuẫn.
+If a request is rejected by the parser/firewall before `HeaderWriterFilter`, the HTTP error response may lack CSP, HSTS, `X-Frame-Options`, or `X-Content-Type-Options` added by the backend. When baseline headers are required on all public error responses, identify the **response-emitting layer** and configure consistent policies across gateway/container/app without duplicates/conflicts.
 
-## 20. Các nhầm lẫn phổ biến và cách chẩn đoán
+## 20. Common confusions and how to diagnose them
 
-| Triệu chứng | Giả thuyết | Phép kiểm cụ thể |
+| Symptom | Hypothesis | Specific check |
 | --- | --- | --- |
-| Parameter name có `\n` bị từ chối | `ALLOWED_PARAMETER_NAMES` loại ISO control | Unit test `getParameter`/`getParameterNames` qua wrapper. |
-| Value có newline vẫn được chấp nhận | Default `ALLOWED_PARAMETER_VALUES = true` | Validate field-specific; không coi firewall làm sanitizer. |
-| Dùng `getParameterMap` bị exception, `getParameter("q")` không bị | Map duyệt tất cả names/values, getter đơn chỉ một trường | Xem field nào không hợp lệ và config predicate. |
-| Form login thất bại sau global allowlist | `username`/`password` bị cấm | Giữ default, chuyển allowed fields về endpoint. |
-| POST bị `403` sau khi đổi parameter policy | CSRF token hoặc authorization | Test token, principal, xem layer rejection. |
-| `_csrf` hợp lệ tên nhưng token vẫn sai | Character predicate khác CSRF validation | Đối chiếu CsrfTokenRepository/handler. |
-| `page=abc` qua firewall nhưng MVC `400` | Type conversion sang integer lỗi | Chỉnh field validation và error response. |
-| JSON body chứa invalid field vẫn qua firewall | JSON không phải Servlet parameter map | Dùng DTO/Bean Validation cho `@RequestBody`. |
-| File upload không bị value predicate kiểm tra | Multipart file bytes khác text field | Size/type/content validation riêng. |
-| Query có duplicate ID và business chọn sai ID | HTTP Parameter Pollution hoặc contract thiếu | Reject duplicates với field đơn trị. |
-| `+` thành khoảng trắng sau parse | Form encoding semantics | Dùng `%2B` khi muốn dấu cộng. |
-| Unicode value hiển thị sai | Charset/decoding mismatch | Kiểm tra request encoding và container. |
-| Value quá lớn gây lỗi parser | Body/query/request limits | Cấu hình gateway/container budgets. |
-| Nested field `user.role` được bind dù firewall cho qua | Mass assignment/data binder | Dùng DTO/allowed fields, role server-owned. |
-| `returnUrl` trỏ ra ngoài | Open redirect risk | Dùng allowlist/relative redirects. |
-| CORS preflight lỗi | OPTIONS/Origin/CORS policy | Không sửa bằng value predicate, xem preflight. |
-| URL có `;` bị firewall từ chối | Semicolon trong **path**, khác field value | Xác định vị trí semicolon. |
-| Logs có secrets sau rejection | Error logging ghi parameter values | Ghi event type/request ID, không log raw values. |
-| Test default name predicate pass nhưng public `400` | Proxy/HTTP parser từ chối trước Java | HTTP integration để tìm layer. |
-| Một custom predicate làm OAuth callback lỗi | Các field protocol bị global chặn | Test state/code/redirect_uri và auth flow. |
+| Parameter name with `\n` rejected | `ALLOWED_PARAMETER_NAMES` rejects ISO control chars | Unit test `getParameter`/`getParameterNames` through wrapper. |
+| Value with newline still accepted | Default `ALLOWED_PARAMETER_VALUES = true` | Validate per field; do not treat firewall as a sanitizer. |
+| `getParameterMap` throws while `getParameter("q")` passes | Map checks all names/values; single getter checks one field | Identify which field is invalid and inspect predicate config. |
+| Form login fails after global allowlist | `username`/`password` blocked | Keep defaults; enforce allowed fields per endpoint. |
+| POST gets `403` after changing parameter policy | CSRF token or authorization | Test token, principal, and rejecting layer. |
+| `_csrf` name valid yet token still fails | Character predicate differs from CSRF validation | Inspect `CsrfTokenRepository`/handler. |
+| `page=abc` passes firewall yet MVC returns `400` | Integer type conversion failed | Adjust field validation and error response. |
+| JSON body with invalid field passes firewall | JSON is not a Servlet parameter map | Use DTO/Bean Validation for `@RequestBody`. |
+| Uploaded file unchecked by value predicate | Multipart file bytes differ from text fields | Dedicated size/type/content validation. |
+| Query has duplicate IDs and business picks wrong ID | HTTP Parameter Pollution or missing contract | Reject duplicates on single-valued fields. |
+| `+` turns into space after parse | Form encoding semantics | Use `%2B` when a literal plus is needed. |
+| Unicode values display corrupted | Charset/decoding mismatch | Check request encoding and container settings. |
+| Oversized value causes parser error | Body/query/request limits | Configure gateway/container budgets. |
+| Nested field `user.role` bound despite firewall | Mass assignment/data binder | Use DTOs/allowed fields; keep roles server-owned. |
+| `returnUrl` points externally | Open redirect risk | Enforce allowlists/relative redirects. |
+| CORS preflight fails | OPTIONS/Origin/CORS policy | Do not fix via value predicates; inspect preflight. |
+| URL with `;` rejected by firewall | Semicolon in **path**, distinct from field values | Locate where the semicolon appears. |
+| Logs contain secrets after rejection | Error logging prints parameter values | Log event type/request ID, never raw values. |
+| Default name predicate tests pass yet public `400` | Proxy/HTTP parser rejects before Java | HTTP integration test to pinpoint layer. |
+| Custom predicate breaks OAuth callbacks | Protocol fields blocked globally | Test `state`/`code`/`redirect_uri` and auth flow. |
 
-### Quy trình xử lý bảy bước
+### Seven-step resolution process
 
-1. **Xác định loại input:** query, form, multipart text/file, JSON, path variable, header hay cookie.
-2. **Xác định raw và decoded representation:** request-target/body bytes, charset, values theo Servlet API.
-3. **Xác định đúng getter:** `getParameter`, `getParameterValues`, `getParameterNames`, `getParameterMap`.
-4. **Xác định firewall policy:** default/custom predicates và `RequestRejectedException` nếu có.
-5. **Xác định controller/data binder:** schema, conversion, duplicates, unknown fields và giới hạn.
-6. **Xác định lớp bảo mật tiếp theo:** CSRF, CORS, authentication, authorization trên resource thật.
-7. **Sửa nguyên nhân nhỏ nhất, bổ sung regression tests và đo lại trên HTTP server/proxy**.
+1. **Identify input type:** query, form, multipart text/file, JSON, path variable, header, or cookie.
+2. **Identify raw and decoded representations:** request-target/body bytes, charset, values via Servlet API.
+3. **Identify the exact getter:** `getParameter`, `getParameterValues`, `getParameterNames`, `getParameterMap`.
+4. **Identify firewall policy:** default/custom predicates and `RequestRejectedException` if present.
+5. **Identify controller/data binder:** schema, conversion, duplicates, unknown fields, and bounds.
+6. **Identify downstream security layers:** CSRF, CORS, authentication, authorization on the real resource.
+7. **Fix the smallest root cause, add regression tests, and re-measure on HTTP server/proxy**.
 
-## 21. Servlet và Reactive/WebFlux: cùng nhu cầu nhưng khác API
+## 21. Servlet and Reactive/WebFlux: same need, different APIs
 
-Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** dạy cả Servlet lẫn Reactive. Tuy nhiên, `StrictHttpFirewall` trong bài này xử lý **`HttpServletRequest`**, không phải WebFlux `ServerWebExchange`.
+The **SPRING_SECURITY_HTTP_PROTECTION** service teaches both Servlet and Reactive. However, `StrictHttpFirewall` in this lesson processes **`HttpServletRequest`**, not WebFlux `ServerWebExchange`.
 
-| Chủ đề | Servlet | Reactive/WebFlux |
+| Topic | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request model | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
-| Parameter APIs | `getParameter`, `getParameterValues`, `getParameterMap` | `exchange.getRequest().getQueryParams()`, form/multipart access theo Reactive API |
+| Parameter APIs | `getParameter`, `getParameterValues`, `getParameterMap` | `exchange.getRequest().getQueryParams()`, form/multipart access via Reactive APIs |
 | Security chain | `SecurityFilterChain` / `FilterChainProxy` | `SecurityWebFilterChain` / `WebFilterChainProxy` |
 | Firewall | `HttpFirewall` / `StrictHttpFirewall` | `ServerWebExchangeFirewall` / `StrictServerWebExchangeFirewall` |
-| Name predicate | `setAllowedParameterNames(Predicate<String>)` | API Reactive tương ứng theo version |
-| Value predicate | `setAllowedParameterValues(Predicate<String>)` | API Reactive tương ứng theo version |
-| Body/form parsing | Servlet parameter parser và MVC binder | Reactive `getFormData()`/`getMultipartData()` và codecs |
+| Name predicate | `setAllowedParameterNames(Predicate<String>)` | Corresponding Reactive API per version |
+| Value predicate | `setAllowedParameterValues(Predicate<String>)` | Corresponding Reactive API per version |
+| Body/form parsing | Servlet parameter parser and MVC binder | Reactive `getFormData()`/`getMultipartData()` and codecs |
 | Tests | JUnit/MockMvc/Servlet HTTP server | WebTestClient/Reactive HTTP server |
 
-**Đừng copy code dùng `MockHttpServletRequest` hoặc `getParameterMap` sang WebFlux.** Reactive form/query handling có phương thức truy cập và vòng đời publisher khác; cần dùng API đúng stack, kiểm tra semantics/behavior của firewall phiên bản đang chạy và test cùng Reactive HTTP server.
+**Do not copy code using `MockHttpServletRequest` or `getParameterMap` into WebFlux.** Reactive form/query handling has different access methods and publisher lifecycles; use stack-appropriate APIs, verify firewall semantics/behavior for your running version, and test with a Reactive HTTP server.
 
 ### 21.1. Reactive query values
 
-Một code fragment thuần WebFlux:
+A pure WebFlux code fragment:
 
 ```java
 import org.springframework.http.server.reactive.ServerHttpRequest;
@@ -1279,127 +1279,127 @@ MultiValueMap<String, String> query = request.getQueryParams();
 String first = query.getFirst("q");
 ```
 
-Đoạn này giả định đang ở một method có biến `ServerWebExchange exchange`. Nó minh họa **query params** Reactive; không phải mã cấu hình firewall và không cho biết body JSON/form data đã được kiểm tra hay chưa.
+This assumes you are inside a method having `ServerWebExchange exchange`. It illustrates Reactive **query params**; it is not firewall config code and does not indicate whether JSON/form bodies were validated.
 
-### 21.2. Không suy mọi chi tiết lazy validation giống Servlet
+### 21.2. Do not assume all lazy-validation details mirror Servlet
 
-Reactive firewall có interfaces/implementation riêng. Dù cùng tên `setAllowedParameterNames`/`setAllowedParameterValues`, cần xem cách WebFlux xử lý query/form data, thứ tự WebFilters và phiên bản cụ thể. Không mặc nhiên suy tất cả getters hoặc default handling tương đương Servlet wrapper code.
+The Reactive firewall has its own interfaces/implementations. Even with matching names like `setAllowedParameterNames`/`setAllowedParameterValues`, check how WebFlux handles query/form data, WebFilter ordering, and your exact version. Never assume all getters or default behaviors mirror Servlet wrapper code.
 
-## 22. Bài tập tình huống
+## 22. Practice exercises
 
-### Bài A — Parameter name chứa LF
+### Exercise A — Parameter name containing LF
 
-Trong JUnit mock, request có `"bad\nname" = "x"`. `getFirewalledRequest` trả wrapper nhưng `getParameter("bad\nname")` ném `RequestRejectedException`.
+In a JUnit mock, the request has `"bad\nname" = "x"`. `getFirewalledRequest` returns the wrapper yet `getParameter("bad\nname")` throws `RequestRejectedException`.
 
-**Gợi ý:** name predicate được kiểm tra khi getter truy cập. Test không nên chỉ dừng ở bước tạo wrapper.
+**Hint:** the name predicate is evaluated when the getter accesses it. Tests should not stop at wrapper creation.
 
-### Bài B — Textarea có newline
+### Exercise B — Textarea with newlines
 
-`message=line1%0Aline2` được Servlet parse ra String nhiều dòng và vượt default value predicate.
+`message=line1%0Aline2` is parsed by Servlet into a multi-line String and passes the default value predicate.
 
-**Gợi ý:** đây là behavior hợp với default `ALLOWED_PARAMETER_VALUES = true`. Nếu field không cho newline, validate tại endpoint; đừng cấm global khi có textarea khác cần nó.
+**Hint:** this matches default `ALLOWED_PARAMETER_VALUES = true`. If a specific field forbids newlines, validate at the endpoint rather than banning globally when other textareas need them.
 
-### Bài C — Duplicate `orderId`
+### Exercise C — Duplicate `orderId`
 
-Request gửi `?orderId=42&orderId=99`. Authorization kiểm tra 42 nhưng handler dùng 99.
+Request sends `?orderId=42&orderId=99`. Authorization checks 42 yet the handler uses 99.
 
-**Gợi ý:** HPP/mismatch. Định nghĩa ID đơn trị, reject duplicates, canonicalize và authorize đúng resource cuối.
+**Hint:** HPP/mismatch. Define a single-valued ID, reject duplicates, canonicalize, and authorize the exact final resource.
 
-### Bài D — Dấu cộng
+### Exercise D — Plus signs
 
-Client muốn tìm `C++` nhưng gửi `q=C++`, server nhận khoảng trắng.
+A client searches for `C++` by sending `q=C++`, and the server receives spaces.
 
-**Gợi ý:** với query/form-urlencoded semantics, encode `+` thành `%2B`. Dùng client/form encoding đúng thay vì tự decode lại.
+**Hint:** under query/form-urlencoded semantics, encode `+` as `%2B`. Use proper client/form encoding instead of manually re-decoding.
 
-### Bài E — JSON body không bị parameter predicate chặn
+### Exercise E — JSON body not blocked by parameter predicate
 
-Client POST `{"role":"ADMIN"}`, controller nhận `@RequestBody`.
+Client POSTs `{"role":"ADMIN"}` and the controller binds `@RequestBody`.
 
-**Gợi ý:** JSON keys không tự đi qua Servlet parameter-name predicate. Dùng DTO, allowed fields và authorization role server-side.
+**Hint:** JSON keys do not pass through the Servlet parameter-name predicate. Use DTOs, allowed fields, and server-side role authorization.
 
-### Bài F — OAuth callback bị chặn
+### Exercise F — OAuth callback blocked
 
-Team chỉ cho parameter names `q`, `page`; OAuth callback có `code`, `state`.
+A team allows only parameter names `q`, `page`; OAuth callbacks send `code`, `state`.
 
-**Gợi ý:** global firewall name allowlist không phù hợp. Giữ default và validate tên fields theo từng endpoint/protocol.
+**Hint:** a global firewall name allowlist does not fit here. Keep defaults and validate field names per endpoint/protocol.
 
-### Bài G — Lỗi `page=abc`
+### Exercise G — `page=abc` error
 
-Firewall chấp nhận parameter value nhưng MVC trả `400`.
+The firewall accepts the parameter value yet MVC returns `400`.
 
-**Gợi ý:** conversion/type validation, không phải value predicate. Test domain validation độc lập.
+**Hint:** type conversion/validation, not the value predicate. Test domain validation independently.
 
-### Bài H — Multipart upload
+### Exercise H — Multipart upload
 
-File upload không bị `setAllowedParameterValues` kiểm tra.
+Uploaded files are not inspected by `setAllowedParameterValues`.
 
-**Gợi ý:** file bytes không phải String parameter value; dùng multipart file validation, size limits, content checks, safe storage và quyền ghi.
+**Hint:** file bytes are not String parameter values; use multipart file validation, size limits, content checks, safe storage, and write permissions.
 
-### Bài I — `getParameterMap` bị từ chối
+### Exercise I — `getParameterMap` rejected
 
-Một test thêm parameter name xấu không được controller đọc. `getParameter("q")` vẫn pass, `getParameterMap()` ném exception.
+A test adds a bad parameter name never read by the controller. `getParameter("q")` passes, while `getParameterMap()` throws.
 
-**Gợi ý:** getter đơn và getter map có coverage khác. Kết quả phụ thuộc tên/values thực được truy cập qua wrapper.
+**Hint:** single getters and map getters have different coverage. Outcomes depend on which names/values are accessed through the wrapper.
 
-### Bài J — XSS trong search query
+### Exercise J — XSS in search query
 
-`q` chứa một HTML fragment; firewall vẫn chấp nhận value.
+`q` contains an HTML fragment; the firewall accepts the value.
 
-**Gợi ý:** default value predicate không phải HTML sanitizer. Dùng contextual output encoding và validation phù hợp.
+**Hint:** the default value predicate is not an HTML sanitizer. Use contextual output encoding and proper validation.
 
-### Bài K — Method override
+### Exercise K — Method override
 
-Một form gửi `_method=DELETE` và security chỉ xem POST.
+A form sends `_method=DELETE` while security sees only POST.
 
-**Gợi ý:** kiểm tra filter order/effective method; không cho phép một wrapper biến method sau authorization theo cách tạo quyền khác.
+**Hint:** check filter ordering/effective method; never let a wrapper switch methods after authorization in a way that bypasses permission checks.
 
-### Bài L — CSRF token sai
+### Exercise L — Bad CSRF token
 
-Form có `_csrf` với giá trị ký tự hợp lệ nhưng POST trả `403`.
+A form has `_csrf` with character-valid text yet POST returns `403`.
 
-**Gợi ý:** `CsrfFilter` xác minh token/repository/handler, không chỉ ký tự value.
+**Hint:** `CsrfFilter` validates the token/repository/handler, not merely character validity.
 
-### Bài M — Unicode query giữa hai môi trường
+### Exercise M — Unicode query across two environments
 
-`tên` và `q` có giá trị Unicode hiển thị khác giữa dev/staging.
+`tên` and `q` with Unicode values display differently between dev/staging.
 
-**Gợi ý:** so charset, percent encoding và Servlet form parser, không suy firewalls quyết định Unicode normalization.
+**Hint:** compare charsets, percent encoding, and Servlet form parsers rather than assuming firewalls govern Unicode normalization.
 
-### Bài N — Tham số `role=ADMIN`
+### Exercise N — `role=ADMIN` parameter
 
-Một controller bind `role` vào user entity rồi cập nhật trực tiếp.
+A controller binds `role` directly onto a user entity and updates it.
 
-**Gợi ý:** mass assignment; dùng DTO chuyên biệt, server-owned roles, authorization và explicit field mapping.
+**Hint:** mass assignment; use dedicated DTOs, server-owned roles, authorization, and explicit field mapping.
 
-## 23. Checklist production
+## 23. Production checklist
 
-1. **Phân biệt query/form parameters với JSON, path variables, headers, cookies và files.**
-2. **Ghi nhớ default khác biệt:** `ALLOWED_PARAMETER_NAMES` từ chối control/undefined Unicode, `ALLOWED_PARAMETER_VALUES` mặc định cho phép mọi value.
-3. **Không coi predicate chấp nhận value là validation hoặc authorization**.
-4. **Hiểu parameter checks có thể lazy**; tạo `FirewalledRequest` chưa chắc đã duyệt mọi parameter.
-5. **Test đúng getter cần dùng**: `getParameter`, `getParameterValues`, `getParameterNames`, `getParameterMap`.
-6. **Định nghĩa rõ field đơn trị hay đa trị**, từ chối duplicates ngoài contract.
-7. **Không giải mã query/body nhiều lần**, nhất là sau security/resource validation.
-8. **Cấu hình charset/encoding thống nhất** giữa client, gateway, container và framework.
-9. **Không viết parser query bằng cách decode toàn chuỗi rồi split**.
-10. **Giữ default name predicate nếu không có yêu cầu toàn cục**, tránh làm hỏng login/CSRF/OAuth.
-11. **Không đặt regex nghiệp vụ lên mọi parameter value của firewall**.
-12. **Dùng DTO/Bean Validation/field-specific parser** cho type, length, enum, count và unknown fields.
-13. **Dùng prepared statements, output encoding và URL allowlists** đúng với sink dữ liệu.
-14. **Kiểm tra principal/tenant ownership trên resource thực**, không tin input `role`/`tenantId`.
-15. **Giới hạn parameter counts/size ở HTTP server/gateway** và giới hạn domain tại ứng dụng.
-16. **Giữ CSRF cho request thay đổi trạng thái khi threat model yêu cầu**, không sửa `403` bằng cách tắt protection.
-17. **Không suy CORS preflight quyết định sự hợp lệ của form/query value**.
-18. **Không dùng value predicate để quét multipart file hoặc JSON body**.
-19. **Không ghi password, token, Cookie, `_csrf` hoặc giá trị nhạy cảm vào logs**.
-20. **Phân biệt `RequestRejectedException` với errors từ HTTP parser/MVC binding/auth/CSRF**.
-21. **Test cả unit, MockMvc, HTTP server thật và public gateway** ở ranh giới có nguy cơ khác biệt.
-22. **Giữ response security headers/CSP/HSTS theo tầng tạo response**, kể cả error handling nếu có yêu cầu.
-23. **Đối chiếu API Servlet và Reactive**, không dùng nhầm `StrictHttpFirewall` cho WebFlux.
-24. **Chạy regression khi đổi container, Spring Security, filters hoặc global predicates**.
-25. **Mỗi ngoại lệ policy phải có owner, lý do, bộ test và phương án rollback**.
+1. **Distinguish query/form parameters from JSON, path variables, headers, cookies, and files.**
+2. **Remember the default difference:** `ALLOWED_PARAMETER_NAMES` rejects control/unassigned Unicode, while `ALLOWED_PARAMETER_VALUES` allows all values by default.
+3. **Never treat a predicate accepting a value as validation or authorization**.
+4. **Understand parameter checks can be lazy**; creating `FirewalledRequest` does not guarantee all parameters were scanned.
+5. **Test the exact getters used**: `getParameter`, `getParameterValues`, `getParameterNames`, `getParameterMap`.
+6. **Clearly define single-valued vs. multi-valued fields**, rejecting out-of-contract duplicates.
+7. **Never decode queries/bodies multiple times**, especially after security/resource validation.
+8. **Configure consistent charsets/encodings** across client, gateway, container, and framework.
+9. **Never write query parsers by decoding the whole string and splitting**.
+10. **Keep the default name predicate unless a global requirement exists**, avoiding breaking login/CSRF/OAuth.
+11. **Never put business regexes onto all firewall parameter values**.
+12. **Use DTOs/Bean Validation/field-specific parsers** for type, length, enum, count, and unknown fields.
+13. **Use prepared statements, output encoding, and URL allowlists** suited to each data sink.
+14. **Verify principal/tenant ownership on the real resource**, never trusting client `role`/`tenantId` inputs.
+15. **Cap parameter counts/sizes at the HTTP server/gateway** and domain bounds in the app.
+16. **Maintain CSRF for state-changing requests when required by the threat model**, never fixing `403` by disabling protection.
+17. **Never assume CORS preflight validates form/query values**.
+18. **Never rely on value predicates to scan multipart files or JSON bodies**.
+19. **Never log passwords, tokens, Cookies, `_csrf`, or sensitive values**.
+20. **Distinguish `RequestRejectedException` from HTTP parser/MVC binding/auth/CSRF errors**.
+21. **Test unit, MockMvc, real HTTP server, and public gateway** at boundaries prone to divergence.
+22. **Maintain response security headers/CSP/HSTS at response-emitting layers**, including error handling if required.
+23. **Compare Servlet and Reactive APIs**, avoiding misusing `StrictHttpFirewall` on WebFlux.
+24. **Run regressions when changing containers, Spring Security, filters, or global predicates**.
+25. **Every policy exception must have an owner, rationale, test suite, and rollback plan**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security API — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
@@ -1417,4 +1417,3 @@ Một controller bind `role` vào user entity rồi cập nhật trực tiếp.
 - [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986)
 - [OWASP — HTTP Parameter Pollution](https://owasp.org/www-community/attacks/HTTP_Parameter_Pollution)
 - [OWASP — Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
-

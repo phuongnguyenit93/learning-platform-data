@@ -1,42 +1,42 @@
-# Đối soát file đầu vào đầu ra trong Spring Batch
+# Input-Output File Reconciliation in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Spring Batch job đọc tệp 40 triệu bản ghi, chia thành 16 partitions, chạy trên nhiều thread hoặc worker JVM rồi tạo các tệp kết quả. JobRepository báo `COMPLETED`, tổng `readCount` và `writeCount` đều hợp lý. Nhưng liệu **mọi bản ghi hợp lệ ở đầu vào đã xuất hiện đúng ở đầu ra**, không thiếu, không trùng, không sai giá trị và không bị ghi nhầm phân vùng? Liệu downstream đang đọc **đúng phiên bản output đã được kiểm chứng**?
+A Spring Batch job reads a 40-million-record file, splits it into 16 partitions, executes across multiple threads or worker JVMs, and writes output files. `JobRepository` reports `COMPLETED`, and total `readCount` and `writeCount` look reasonable. Yet did **every valid input record appear accurately in the output**, with nothing missing, duplicated, misvalued, or written to the wrong partition? And is downstream reading **the exact verified output version**?
 
-**Đối soát file đầu vào đầu ra** (input–output reconciliation) là quá trình chứng minh dữ liệu đã đi qua pipeline đúng theo hợp đồng biến đổi, từ tệp đầu vào bất biến, qua reader–processor–writer và partition/merge, đến tập tệp được công bố cho downstream. Đối soát **không chỉ** là so số dòng hoặc kiểm tra StepExecution có status `COMPLETED`.
+**Input-output file reconciliation** is the process of proving data traversed the pipeline faithfully under its transformation contract—from immutable input files, through reader–processor–writer and partitioning/merging, to the file set published to downstream. Reconciliation is **not merely** comparing line counts or checking that `StepExecution` status is `COMPLETED`.
 
-Bài thuộc chương **File scaling**, module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán; đồng thời học đo bottleneck, bảo đảm thread safety, retry/restart và vận hành theo tài nguyên. Với file scaling, phải tăng throughput mà vẫn **chứng minh được đầu ra đúng, đầy đủ, có thể phục hồi**.
+This lesson belongs to the **File scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed patterns, alongside measuring bottlenecks, ensuring thread safety, handling retry/restart, and resource-aware operations. In file scaling, you must raise throughput while **proving outputs are accurate, complete, and recoverable**.
 
-Sau bài, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Phân biệt đối soát **bytes/tệp**, **bản ghi logic** và **ngữ nghĩa nghiệp vụ**.
-- Chốt source snapshot/version, schema, encoding, business key và transformation contract.
-- Tính checksum SHA-256 streaming và canonical record digest.
-- Xây manifest cho từng partition, tổng hợp toàn job và phát hiện thiếu/trùng.
-- Phân loại accepted, filtered, rejected, deduplicated và các mô hình one-to-many/many-to-one.
-- Dùng multiset, SQL `EXCEPT ALL` hoặc external sort để đối chiếu dữ liệu lớn.
-- Hiểu giới hạn của Spring Batch counters và file writer khi rollback/restart.
-- Ghi output vào staging, đối soát rồi publish theo commit protocol rõ.
-- Kiểm thử crash, partial files, remote workers, merge, input mutation và object storage.
-- Giám sát SLA chất lượng dữ liệu, lỗi thiếu/trùng và throughput hữu ích.
+- Distinguish **file/byte**, **logical record**, and **business semantic** reconciliation.
+- Lock source snapshots/versions, schemas, encodings, business keys, and transformation contracts.
+- Compute streaming SHA-256 checksums and canonical record digests.
+- Build per-partition manifests, aggregate job-wide, and detect missing/duplicate records.
+- Classify accepted, filtered, rejected, and deduplicated records as well as one-to-many / many-to-one mappings.
+- Use multisets, SQL `EXCEPT ALL`, or external sorting to diff large datasets.
+- Understand the limits of Spring Batch counters and file writers across rollbacks and restarts.
+- Stage outputs, reconcile, and publish under an explicit commit protocol.
+- Test crashes, partial files, remote workers, merges, input mutations, and object storage.
+- Monitor data-quality SLAs, missing/duplicate errors, and useful throughput.
 
-## 1. Vì sao `COMPLETED` chưa phải là chứng nhận đối soát?
+## 1. Why Is `COMPLETED` Not Proof of Reconciliation?
 
-Một job có thể hoàn thành mọi StepExecutions nhưng output sai vì:
+A job can finish all `StepExecution`s while producing wrong outputs because:
 
-- Input bị thay đổi sau khi một partition đã đọc.
-- Partitioner tạo range overlap/gap hoặc cắt nhầm record boundary.
-- Reader đếm nhầm header/trailer, CSV quoted multiline hoặc UTF-8 BOM.
-- Processor filter hợp lệ, nhưng nhóm vận hành tưởng record bị mất.
-- Writer rollback chunk nhưng một phần bytes vẫn đã ra file.
-- Worker retry/restart append một dòng lần thứ hai.
-- Hai JVM cùng ghi chung output file làm xen kẽ bytes.
-- Merge bỏ sót một partition file hoặc lấy hai attempts của cùng partition.
-- File copy/upload bị truncate hoặc downstream đọc tệp trước khi close.
-- Hai records sai lệch bù trừ khiến số lượng/tổng tiền vẫn khớp.
+- Inputs mutated after one partition already read them.
+- The `Partitioner` created overlapping/gapped ranges or sliced across record boundaries.
+- The reader miscounted headers/trailers, quoted multiline CSV records, or UTF-8 BOMs.
+- The processor legitimately filtered records, yet operators thought records were lost.
+- The writer rolled back a chunk after some bytes already flushed to the file.
+- A worker retry/restart appended a line a second time.
+- Two JVMs wrote to the same output file, interleaving bytes.
+- A merge dropped one partition file or included two attempts of the same partition.
+- File copy/upload truncated or downstream read the file before it closed.
+- Two offsetting record errors made total row counts or monetary sums appear to tie.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input expected IDs : [A, B, C, D]
@@ -48,78 +48,78 @@ Missing        = C
 Duplicate      = B
 ~~~
 
-`readCount=4` và `writeCount=4` không phát hiện lỗi. Cần kiểm tra **identity và nội dung của mỗi occurrence**, không chỉ kích thước tập dữ liệu.
+`readCount=4` and `writeCount=4` miss this bug completely. You must verify the **identity and content of every occurrence**, not merely dataset cardinality.
 
-## 2. Ba tầng đối soát
+## 2. Three Layers of Reconciliation
 
-| Tầng | Câu hỏi | Phép kiểm chính |
+| Layer | Question | Primary checks |
 | --- | --- | --- |
-| **File/byte** | Tệp có đủ bytes và đúng phiên bản, không hỏng/copy nhầm? | Size, SHA-256, file inventory, object version, compression integrity |
-| **Record/logical** | Các bản ghi mong đợi có đủ, không trùng/khác giá trị? | Count, business-key multiset, canonical hash, missing/extra/mismatch |
-| **Business semantics** | Quy tắc xử lý có đúng? | Tổng tiền theo currency, version, trạng thái, nhóm reject/filter, aggregate totals |
+| **File/byte** | Does the file have all bytes and the right version without corruption or miscopy? | Size, SHA-256, file inventory, object version, compression integrity |
+| **Record/logical** | Are all expected records present with no duplicates or altered values? | Counts, business-key multiset, canonical hashes, missing/extra/mismatch |
+| **Business semantics** | Were processing rules applied accurately? | Monetary sums by currency, versions, statuses, reject/filter groups, aggregate totals |
 
-Các tầng **bổ sung chứ không thay thế** nhau:
+These layers **complement rather than replace** one another:
 
-- Raw hash khác nhau là bình thường nếu output được sắp xếp lại hoặc đổi encoding.
-- Raw SHA-256 giống chứng minh bytes gần như chắc chắn giống với bản đã hash, không chứng minh input đúng nghiệp vụ.
-- Tổng số bản ghi hoặc tổng tiền đúng vẫn có thể có missing bù bằng duplicates.
-- Record diff đúng nhưng file nén/trailer/copy dở dang vẫn có thể làm downstream đọc lỗi.
-- Tệp đúng bytes nhưng URI trỏ vào version khác vẫn là lỗi publication.
+- Different raw hashes are normal when outputs are reordered or re-encoded.
+- Identical raw SHA-256 hashes prove bytes match the hashed artifact almost certainly, not that inputs were business-valid.
+- Matching total record counts or dollar totals can still hide missing records offset by duplicates.
+- Matching record diffs do not prevent downstream read errors if compression, trailers, or copies truncated.
+- Byte-accurate files still cause publication bugs if a URI points to the wrong version.
 
-Không có một con số `checksum` dùng cho mọi loại biến đổi dữ liệu.
+No single `checksum` validates every type of data transformation.
 
-## 3. Định nghĩa dữ liệu đúng trước khi chạy
+## 3. Defining Correctness Before Running
 
-Một **data contract** nên xác định:
+A **data contract** should specify:
 
-| Thành phần | Ví dụ | Mục đích |
+| Element | Example | Purpose |
 | --- | --- | --- |
-| `logicalRunId` | `orders-2026-11-25-v1` | Định danh tập xử lý |
-| `sourceVersion` | Version ID/generation của object | Không trộn nhiều ảnh chụp nguồn |
-| `schemaVersion` | `orders.csv.v3` | Cố định parser và fields |
-| `encoding` | UTF-8 | Cách hiểu bytes |
-| `csvDialect` | comma, quoted multiline, double-quote escape | Ranh giới record logic |
-| `businessKey` | `order_id + source_version` | So missing/duplicate |
-| `transformVersion` | `normalize-orders-v5` | Tái lập expected output |
-| `filterPolicy` | Loại cancelled records | Diễn giải count |
-| `rejectionPolicy` | Invalid rows vào reject inventory | Không mất dữ liệu âm thầm |
-| `ordering` | Theo key hay không yêu cầu global order? | Quy định sort/merge |
-| `outputSchema` | `normalized-orders.v2` | Cách parse và đối soát |
-| `publication` | Sau khi validation toàn job PASS | Không lộ partial output |
+| `logicalRunId` | `orders-2026-11-25-v1` | Identifies the processing run |
+| `sourceVersion` | Object version ID/generation | Prevents mixing multiple source snapshots |
+| `schemaVersion` | `orders.csv.v3` | Pins parser and fields |
+| `encoding` | UTF-8 | Defines byte decoding |
+| `csvDialect` | comma, quoted multiline, double-quote escape | Defines logical record boundaries |
+| `businessKey` | `order_id + source_version` | Drives missing/duplicate comparisons |
+| `transformVersion` | `normalize-orders-v5` | Makes expected outputs reproducible |
+| `filterPolicy` | Exclude cancelled records | Explains count differences |
+| `rejectionPolicy` | Route invalid rows to reject inventory | Prevents silent data loss |
+| `ordering` | Key-ordered or global order not required? | Governs sorting/merging |
+| `outputSchema` | `normalized-orders.v2` | Defines output parsing and diffing |
+| `publication` | Only after job-wide validation passes | Prevents exposing partial outputs |
 
-Nếu một đầu vào sinh nhiều output, hoặc nhiều đầu vào gộp thành một output, phải công bố phép ánh xạ trước. Không áp `N_in = N_out` một cách máy móc cho mọi pipeline.
+If one input emits multiple outputs or multiple inputs aggregate into one output, publish the mapping beforehand. Never mechanically enforce `N_in = N_out` across every pipeline.
 
-### Cần phân loại duplicate rõ ràng
+### Classify Duplicates Explicitly
 
-Hai records cùng `order_id` có thể là hai versions hợp lệ, hai giao dịch khác nhau hoặc một event bị redeliver. Key dedup quyết định kết quả đối soát; không chọn chỉ dựa vào một cột “trông duy nhất”.
+Two records with the same `order_id` might be two valid versions, two distinct transactions, or one redelivered event. Your deduplication key determines reconciliation outcomes—never pick one just because a column "looks unique."
 
-## 4. Chốt input snapshot bất biến
+## 4. Locking Down an Immutable Input Snapshot
 
-Một rủi ro khi đọc song song:
+A hazard during parallel reads:
 
 ~~~text
-09:00 partition-A đọc input version V1
-09:05 upstream ghi đè file cùng path thành V2
-09:08 partition-B đọc input version V2
-09:15 merge tạo output pha trộn V1 + V2
+09:00 partition-A reads input version V1
+09:05 upstream overwrites file at same path to V2
+09:08 partition-B reads input version V2
+09:15 merge produces output mixing V1 + V2
 ~~~
 
-Muốn tái lập kết quả, mọi worker phải đọc **cùng source snapshot**. Cách làm:
+For reproducible results, every worker must read **the exact same source snapshot**. How:
 
-- Dùng immutable source path đã hoàn tất việc upload/close.
-- Object storage: lưu version ID/generation khi có versioning và đọc theo identity đó.
-- Directory nhiều file: chốt **danh sách từng file + version/size/checksum** trước partition.
-- Local/shared filesystem: producer ghi vào temporary path, hoàn tất rồi bàn giao final path bất biến.
-- Reader/partitioner dùng đúng input manifest, không tự lấy `latest` ở mỗi lần restart.
-- Verify SHA-256 hoặc checksum nguồn từ nguồn tin cậy trước khi chạy.
+- Use immutable source paths after upload/close completes.
+- Object storage: record version ID/generation when versioning is enabled and read by that exact identity.
+- Multi-file directories: freeze the **list of individual files + versions/sizes/checksums** before partitioning.
+- Local/shared filesystems: producers write to a temp path, finish, then hand off an immutable final path.
+- Readers/partitioners read strictly from the input manifest—never resolving `latest` on each restart.
+- Verify SHA-256 or a trusted source checksum before running.
 
-**Path, last-modified time và ETag không mặc nhiên là checksum nội dung.** Một số object store ETag khác MD5/SHA-256, đặc biệt multipart/encryption; cần đọc semantics của provider.
+**Path, last-modified time, and ETag are not automatically content checksums.** Some object store ETags differ from MD5/SHA-256, especially under multipart uploads or encryption; verify provider semantics.
 
-## 5. Manifest là gì?
+## 5. What Is a Manifest?
 
-**Manifest** là bản khai dữ liệu chứa identity, định dạng, danh sách file, phiên bản và kết quả validation. Nó nên có schema version, run identity và dấu mốc lifecycle.
+A **manifest** is a data declaration capturing identity, format, file list, versions, and validation outcomes. It should include a schema version, run identity, and lifecycle timestamps.
 
-Input manifest minh họa:
+Illustrative input manifest:
 
 ~~~json
 {
@@ -140,56 +140,56 @@ Input manifest minh họa:
 }
 ~~~
 
-Giá trị `rawSha256` trong ví dụ là **placeholder**, không phải digest thật. Production cần tính SHA-256 sau khi nguồn hoàn tất và bảo đảm bên đọc kiểm chứng được.
+The `rawSha256` value above is a **placeholder**, not a real digest. In production, compute SHA-256 once the source is finalized and ensure readers verify it.
 
-Manifest không có giá trị đối soát nếu toàn bộ counts/hash được copy từ “writer tự khai” mà không kiểm tra bytes và records **thực sự đang có trên storage**.
+A manifest has no reconciliation value if counts and hashes are blindly copied from "writer self-reports" without independently checking bytes and records **actually stored on disk/storage**.
 
-## 6. CSV: dòng vật lý khác record logic
+## 6. CSV: Physical Lines Differ from Logical Records
 
-CSV có thể chứa quoted multiline:
+CSVs can contain quoted multiline fields:
 
 ~~~csv
 order_id,description,amount
-1001,"Lô hàng
-có ghi chú hai dòng",150000
-1002,"Lô hàng tiếp theo",200000
+1001,"Shipment
+with two-line note",150000
+1002,"Next shipment",200000
 ~~~
 
-Có bốn dòng vật lý nhưng hai **data records logic** cùng một header. Nếu worker cắt file tại mỗi newline, nó có thể tạo records sai.
+There are four physical lines yet only two **logical data records** plus one header. A worker splitting at every newline produces broken records.
 
-Cần định nghĩa:
+Define clearly:
 
-- Header, trailer, blank lines, comments được xử lý ra sao.
-- UTF-8 BOM, line endings LF/CRLF, UTF-8 code point ở cuối block.
-- Delimiter/quote/escape và quoted embedded newline.
-- NULL khác empty string thế nào.
-- Timestamp timezone và decimal scale/rounding.
-- Record length limit và trường không hợp lệ.
-- Compression format, concatenated gzip members, charset validation.
-- File có footer chứa record count/control totals không.
+- How headers, trailers, blank lines, and comments are handled.
+- UTF-8 BOMs, LF/CRLF line endings, and UTF-8 code points at block boundaries.
+- Delimiters, quotes, escapes, and quoted embedded newlines.
+- How `NULL` differs from empty strings.
+- Timestamp timezones and decimal scale/rounding.
+- Record length limits and invalid fields.
+- Compression formats, concatenated gzip members, and charset validation.
+- Whether files include footers with record counts or control totals.
 
-**Đừng parse CSV bằng `String.split(",")`.** Dùng thư viện hiểu dialect, nhất là khi split input theo byte ranges; partition boundaries phải nằm trên **records logic an toàn** hoặc có bước tiền xử lý tạo index offsets.
+**Never parse CSV with `String.split(",")`.** Use a dialect-aware library, especially when splitting inputs by byte ranges; partition boundaries must land on **safe logical records** or rely on a pre-processing offset index.
 
-## 7. Các phép kiểm và giới hạn
+## 7. Checks and Their Limitations
 
-| Kiểm tra | Giá trị | Không chứng minh |
+| Check | Value | What it does NOT prove |
 | --- | --- | --- |
-| File size | Byte count | Contents không đổi |
-| SHA-256 raw | Byte identity gần như chắc chắn | Quy tắc business đúng |
-| CRC32/CRC32C | Phát hiện hỏng ngẫu nhiên | Chống giả mạo có chủ đích |
-| Record count | Số records theo parser | Missing bù duplicate |
-| Sum amount | Business control total | Đúng từng amount/key |
-| Min/max key | Giá trị biên | Không có gap |
-| Count distinct | Số keys duy nhất | Giá trị từng record đúng |
-| Canonical sorted digest | Tập records logic sau chuẩn hóa | Raw file bytes giống |
-| Multiset/key diff | Missing/extra/mismatch | Transform logic vốn đúng |
-| Aggregate invariants | Tổng theo nhóm/date/currency | Record completeness đầy đủ |
+| File size | Byte count | Unchanged contents |
+| Raw SHA-256 | Near-certain byte identity | Correct business logic |
+| CRC32/CRC32C | Detects accidental corruption | Protection against intentional tampering |
+| Record count | Parser record count | Missing records offset by duplicates |
+| Sum amount | Business control total | Every individual amount/key is right |
+| Min/max key | Boundary values | No gaps inside range |
+| Count distinct | Distinct key count | Each record's payload is accurate |
+| Canonical sorted digest | Logical record set after normalization | Identical raw file bytes |
+| Multiset/key diff | Missing/extra/mismatched records | That the transform logic itself is bug-free |
+| Aggregate invariants | Sums by group/date/currency | Complete record-level fidelity |
 
-**Không dùng XOR của record hashes làm bằng chứng đầy đủ**: hai occurrences giống nhau có thể triệt tiêu nhau. Cộng checksums hay tổng tiền cũng có va chạm/sai lệch bù trừ. Nếu cần proof nội dung, hãy so **multiset chuẩn hóa** hoặc per-business-key versions.
+**Never use XOR of record hashes as full proof**: two identical occurrences cancel out. Summing checksums or monetary totals can also suffer collisions or offsetting errors. When content proof is needed, compare **canonicalized multisets** or per-business-key versions.
 
-## 8. Java: tính SHA-256 streaming cho file lớn
+## 8. Java: Streaming SHA-256 for Large Files
 
-Ví dụ Java 17 không đưa toàn file vào heap:
+Java 17 example without loading the whole file onto the heap:
 
 ~~~java
 import java.io.IOException;
@@ -229,35 +229,35 @@ public final class FileHashing {
 }
 ~~~
 
-Hash **bytes vật lý**. SHA-256 của `.gz` đại diện bytes nén, không phải logical CSV content sau giải nén. Đừng tính hash file đang được writer append, hoặc dùng một `Path` có thể bị overwrite trong lúc đọc.
+This hashes **physical bytes**. The SHA-256 of a `.gz` file reflects compressed bytes, not uncompressed logical CSV contents. Never hash a file while a writer is appending to it, or read a `Path` that can be overwritten mid-read.
 
-Nếu đo cả `Files.size(path)` lẫn SHA-256 bằng **hai lần đọc** và nguồn thay đổi giữa hai lần, manifest có thể không nhất quán; cố định snapshot hoặc tính byte count và digest trong một lượt. Hash không xác minh business transformation vốn được code sai.
+If you measure `Files.size(path)` and SHA-256 in **two separate reads** and the source mutates in between, the manifest becomes inconsistent; freeze the snapshot or compute byte count and digest in a single pass. Hashing also cannot catch bugs in the business transformation itself.
 
-## 9. Canonicalization: so logic thay vì layout
+## 9. Canonicalization: Comparing Logic Rather Than Layout
 
-Cùng bản ghi có thể có các byte representations khác nhau:
+The exact same logical record can have different byte encodings:
 
 ~~~text
 File A: 1001,100.00 + LF
 File B: 1001,100.0  + CRLF
 ~~~
 
-Nếu business coi cả hai là cùng số tiền, raw hash khác nhưng canonical record giống. Canonicalization cần:
+If business rules treat both as the same amount, raw hashes differ while canonical records match. Canonicalization requires:
 
-1. Parse đúng schema/dialect.
-2. Ánh xạ NULL/empty/whitespace theo chính sách.
-3. Chuẩn hóa decimal: integer minor units hoặc scale cố định.
-4. Chuẩn hóa timestamp precision/timezone.
-5. Unicode normalization nếu contract có yêu cầu.
-6. Chốt field order, field types và schema version.
-7. Dùng **length-prefixed encoding** hoặc serializer chuẩn hóa không mơ hồ.
-8. Nếu output không có thứ tự bắt buộc, sort canonical records hoặc so theo key/multiset.
+1. Parsing with the exact schema/dialect.
+2. Mapping `NULL`/empty/whitespace per policy.
+3. Normalizing decimals: integer minor units or fixed scale.
+4. Normalizing timestamp precision and timezone.
+5. Unicode normalization if required by the contract.
+6. Locking field order, field types, and schema version.
+7. Using **length-prefixed encoding** or an unambiguous canonical serializer.
+8. If output order is unspecified, sorting canonical records or comparing by key/multiset.
 
-Không chỉ nối chuỗi bằng dấu `|`: hai field lists `["A|B", "C"]` và `["A", "B|C"]` sẽ cho cùng kết quả nối `A|B|C`.
+Never concatenate fields blindly with `|`: `["A|B", "C"]` and `["A", "B|C"]` produce the exact same string `A|B|C`.
 
-## 10. Java: hash canonical record có field framing
+## 10. Java: Hashing Canonical Records with Field Framing
 
-Đoạn Java 17 sau nhận **các field đã chuẩn hóa**, encode UTF-8 với length-prefix trước khi SHA-256:
+The Java 17 snippet below takes **already-normalized fields** and UTF-8 encodes them with length prefixes before SHA-256:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -309,45 +309,45 @@ public final class CanonicalRecordHash {
 }
 ~~~
 
-Hàm không tự parse CSV, decimal, timezone hay Unicode. Canonicalizer version và thứ tự fields phải ổn định; đừng dùng hash như business ID xuyên nâng cấp nếu quy tắc canonicalization có thể đổi mà chưa có migration plan.
+This function does not parse CSV, decimals, timezones, or Unicode on its own. Canonicalizer version and field ordering must stay fixed; never use hashes as persistent business IDs across upgrades if canonicalization rules might change without a migration plan.
 
-Muốn hash **toàn bộ multiset** theo thứ tự độc lập, sort canonical representations rồi hash với framing từng record, hoặc so bằng external-sort merge diff. Việc hash từng row **không tự biến tập records thành chứng nhận không trùng**.
+To hash an **entire multiset** order-independently, sort canonical representations and hash with per-record framing, or compare via external-sort merge diff. Hashing individual rows **does not automatically certify a record set has no duplicates**.
 
-## 11. Count accounting cho pipeline một-một
+## 11. Count Accounting for One-to-One Pipelines
 
-Giả sử mỗi data record đầu vào được phân loại **chính xác một nhóm**:
+Assume every input data record is classified into **exactly one bucket**:
 
-- `ACCEPTED`: hợp lệ, tạo một output record.
-- `FILTERED`: bị loại theo business rule.
-- `REJECTED`: parse/validation lỗi, có reject inventory.
+- `ACCEPTED`: valid; produces one output record.
+- `FILTERED`: excluded by business rule.
+- `REJECTED`: failed parse/validation; logged to reject inventory.
 
-Khi không có dedup/fanout:
+With no deduplication or fan-out:
 
 \[
 N_\text{input} =
 N_\text{accepted} + N_\text{filtered} + N_\text{rejected}
 \]
 
-Và:
+And:
 
 \[
 N_\text{outputExpected}=N_\text{accepted}
 \]
 
-Điều kiện thực:
+Necessary condition:
 
 \[
 N_\text{outputActual}=N_\text{outputExpected}
 \]
 
-**Cộng count chỉ là điều kiện cần**. Còn cần:
+**Summing counts is only a necessary condition**. You also need:
 
 \[
 \operatorname{Multiset}(\text{expected normalized accepted})
 =\operatorname{Multiset}(\text{actual output})
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Input logical records:      1,000,000
@@ -359,11 +359,11 @@ Actual output records:       970,000
 Reject inventory:             10,000
 ~~~
 
-Những con số khớp không loại trừ trường hợp record C thiếu và B trùng. Cần key/value diff.
+Matching counts do not rule out record C missing while B is duplicated. Run a key/value diff.
 
-## 12. Accounting khi loại duplicate
+## 12. Accounting When Deduplicating Events
 
-Nếu hợp đồng cho phép loại duplicate events:
+When the contract suppresses duplicate events:
 
 \[
 N_\text{input}
@@ -373,13 +373,13 @@ N_\text{input}
 +N_\text{rejected}
 \]
 
-Và trong mô hình một output trên mỗi event duy nhất:
+And under a one-output-per-unique-event model:
 
 \[
 N_\text{outputExpected}=N_\text{uniqueAccepted}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Input                   1,000,000
@@ -390,42 +390,42 @@ Rejected                   10,000
 Output expected           960,000
 ~~~
 
-**Các nhóm phải vừa không giao nhau, vừa phủ toàn bộ input.** Nếu một duplicate cũng malformed, hợp đồng cần quy định ưu tiên classification; không đếm một occurrence vào hai nhóm.
+**Buckets must be both mutually exclusive and collectively exhaustive.** If a duplicate record is also malformed, the contract must specify classification precedence—never count one occurrence in two buckets.
 
-Business key có thể là `event_id` hoặc `(source_system, entity_id, source_version)`. Nếu hai occurrences giống nội dung vẫn là hai giao dịch hợp lệ, phải giữ cả hai bằng occurrence index/ID riêng.
+The business key might be `event_id` or `(source_system, entity_id, source_version)`. If two identical-content occurrences are still two valid separate transactions, preserve both with a distinct occurrence index/ID.
 
-## 13. One-to-many, many-to-one và tổng hợp
+## 13. One-to-Many, Many-to-One, and Aggregations
 
-| Transform | Count kỳ vọng | Kiểm tra chi tiết |
+| Transform | Expected count | Detailed check |
 | --- | --- | --- |
-| One-to-one | Bằng accepted | Key/version/value |
-| Filter | Bằng số accepted sau filter | Filter reason |
-| Dedup | Bằng số unique accepted | Duplicate inventory |
-| One-to-many | Tổng expected child counts | Children theo parent key |
-| Many-to-one | Số output groups/buckets | Membership + totals |
-| Group-by ngày/tiền tệ | Số business buckets | Sum/count per bucket |
-| Split file không đổi record | Tổng partition output bằng nguồn | Coverage/gap/overlap |
-| Merge nhiều files | Global multiset theo hợp đồng | Không thiếu/trùng partition file |
+| One-to-one | Equals accepted | Key/version/value |
+| Filter | Equals accepted post-filter | Filter reason |
+| Dedup | Equals unique accepted | Duplicate inventory |
+| One-to-many | Sum of expected child counts | Children per parent key |
+| Many-to-one | Number of output groups/buckets | Membership + totals |
+| Group-by date/currency | Number of business buckets | Sum/count per bucket |
+| Split file preserving records | Sum of partition outputs equals source | Coverage/gaps/overlaps |
+| Merge multiple files | Global multiset per contract | No missing/duplicate partition files |
 
-Một đầu vào có thể sinh ba output lines; lúc đó `N_in != N_out` là đúng. Việc đối soát phải thực hiện trên phép ánh xạ theo source key thay vì dùng equality count.
+One input can yield three output lines; in that case `N_in != N_out` is expected. Reconcile across the source-key mapping rather than checking raw count equality.
 
-Với aggregation, cùng grand total có thể che giấu sai lệch bù trừ: `+100` và `-100`. Đối soát theo currency, date, group key và nghiệp vụ, không chỉ một tổng tiền.
+In aggregations, identical grand totals can mask offsetting errors (`+100` and `-100`). Reconcile per currency, date, group key, and business rules—not one grand total alone.
 
-## 14. Control totals bổ sung cho key-level diff
+## 14. Control Totals Complementing Key-Level Diffs
 
-Các control totals thường có ích:
+Useful control totals include:
 
-- Count theo recordType/status/filterReason.
-- `sum(amountMinorUnits)` theo currency và business date.
-- `countDistinct(event_id)` theo source partition.
-- `min/max(event_time)` và source versions.
-- Sum quantity theo product/shard.
-- Debits vs credits theo accounting invariants.
-- Rejected bytes/rows theo reason và partition.
+- Counts by `recordType` / `status` / `filterReason`.
+- `sum(amountMinorUnits)` by currency and business date.
+- `countDistinct(event_id)` per source partition.
+- `min/max(event_time)` and source versions.
+- Sum of quantities by product/shard.
+- Debits vs. credits per accounting invariants.
+- Rejected bytes/rows by reason and partition.
 
-**Không dùng `double` cho tiền** rồi so chính xác; dùng integer minor units, `BigDecimal` đã chốt scale/rounding, hoặc SQL DECIMAL/NUMERIC.
+**Never use `double` for money** and test exact equality; use integer minor units, fixed-scale/rounded `BigDecimal`, or SQL `DECIMAL`/`NUMERIC`.
 
-Ví dụ:
+Example:
 
 ~~~text
 USD / 2026-11-25:
@@ -436,9 +436,9 @@ USD / 2026-11-25:
   key/version diff      = 0
 ~~~
 
-Count + sum + key diff là nhiều lớp bảo vệ, nhưng vẫn phải kiểm tra **toàn bộ fields cần đúng** và version/schema.
+Counts + sums + key diffs provide defense in depth, yet still verify **all required fields** and versions/schemas.
 
-## 15. Vì sao cần multiset chứ không chỉ set?
+## 15. Why Use a Multiset Instead of a Set?
 
 ~~~text
 Expected = [A, B, B, C]
@@ -446,19 +446,19 @@ Actual   = [A, B, C, C]
 
 Set(Expected) = {A, B, C}
 Set(Actual)   = {A, B, C}
-→ So set bỏ sót B thiếu và C thừa.
+→ Set comparison misses missing B and extra C.
 
 Multiset(Expected) ≠ Multiset(Actual)
-→ Phát hiện đúng multiplicity của từng record.
+→ Accurately detects each record's multiplicity.
 ~~~
 
-Một record mismatch có thể được thể hiện dưới dạng **một missing + một extra** khi so toàn bộ canonical row. Nếu muốn báo mismatch theo business key, so key/version sau đó so từng field.
+One mismatched record appears as **one missing + one extra** when diffing full canonical rows. To report mismatches grouped by business key, compare `(key, version)` first and then diff individual fields.
 
-Trước khi JOIN, phải biết khóa có unique không. JOIN hai bảng có nhiều occurrences cùng key có thể tạo **row multiplication** và báo sai.
+Before `JOIN`ing, know whether keys are unique. Joining two tables containing multiple occurrences of a key causes **row multiplication** and false reports.
 
-## 16. PostgreSQL: multiset diff bằng EXCEPT ALL
+## 16. PostgreSQL: Multiset Diff with `EXCEPT ALL`
 
-Đưa expected canonical records và actual output records vào hai staging tables dành riêng một logical run:
+Load expected canonical records and actual output records into two staging tables scoped to one logical run:
 
 ~~~sql
 CREATE TABLE reconcile_expected (
@@ -512,19 +512,19 @@ WITH extra_rows AS (
 SELECT COUNT(*) AS extra_occurrences FROM extra_rows;
 ~~~
 
-`EXCEPT ALL` **giữ số lần xuất hiện**; `EXCEPT` thường loại duplicates. Hai sides phải dùng cùng canonical schema/transform version và được đọc từ snapshots nhất quán.
+`EXCEPT ALL` **preserves multiplicities**, whereas `EXCEPT` deduplicates. Both sides must share the exact same canonical schema/transform version and come from consistent snapshots.
 
-**Chi phí:** với hàng trăm triệu records, staging/EXCEPT ALL có thể gây I/O, temp spill, index/locking load. Cần benchmark query plan, DB resource budget; external-sort diff có thể phù hợp hơn khi DB đang là bottleneck.
+**Cost:** on hundreds of millions of rows, staging and `EXCEPT ALL` create heavy I/O, temp-disk spills, and index/lock load. Benchmark query plans and DB resource budgets; an external-sort diff fits better when the DB is the bottleneck.
 
-## 17. Streaming merge diff sau external sort
+## 17. Streaming Merge Diff After External Sort
 
-Khi dữ liệu vượt RAM, không đưa toàn bộ keys vào `HashMap` của worker. Một pipeline so sánh:
+When data exceeds RAM, never load all keys into a worker `HashMap`. Comparison pipeline:
 
-1. Parse hai file sets thành canonical records theo contract.
-2. External sort dữ liệu từng phía theo một **total ordering key**.
-3. Stream qua hai sorted inputs, so từng record và **số lần xuất hiện**.
-4. Xuất inventories: missing, extra và changed.
-5. Ghi reconciliation report với counts, sample mismatches, hashes và locations.
+1. Parse both file sets into canonical records per contract.
+2. External-sort each side by a **total ordering key**.
+3. Stream through both sorted inputs, comparing each record and **its multiplicity**.
+4. Emit inventories: missing, extra, and changed.
+5. Write a reconciliation report with counts, sample mismatches, hashes, and locations.
 
 ~~~mermaid
 flowchart LR
@@ -538,13 +538,13 @@ flowchart LR
     M --> R["Reconciliation report"]
 ~~~
 
-Sau khi sort, bước merge là **O(N+M)**; external sort thông thường **O(N log N)** cùng I/O nhiều lượt. Dùng comparator có cả `businessKey`, `sourceVersion`, `eventId`, occurrence index nếu hợp đồng cần giữ duplicates.
+Once sorted, the merge step is **O(N+M)**; external sorting is typically **O(N log N)** with multi-pass I/O. Include `businessKey`, `sourceVersion`, `eventId`, and occurrence index in the comparator if the contract preserves duplicates.
 
-**Đừng dùng timestamp làm key duy nhất** khi nhiều event có timestamp trùng hoặc timezone/precision khác nhau.
+**Never use timestamp alone as a key** when multiple events share timestamps or differ in timezone/precision.
 
-## 18. Đối soát ranh giới partition trước khi so output
+## 18. Reconciling Partition Boundaries Before Comparing Outputs
 
-Ví dụ manager chia ID ranges:
+Suppose the manager assigns ID ranges:
 
 ~~~text
 partition-0000 = [1, 250001)
@@ -553,33 +553,33 @@ partition-0002 = [500001, 750001)
 partition-0003 = [750001, 1000001)
 ~~~
 
-Một Partitioner tốt bảo đảm ranges không gap/overlap, deterministic và dùng cùng input snapshot. Với mỗi partition cần lưu:
+A sound `Partitioner` guarantees non-overlapping, gap-free, deterministic ranges over the same input snapshot. For every partition, persist:
 
-- `partitionName` và stable logical range/record boundary.
-- `sourceId`, `sourceVersion` và `inputManifestId`.
-- `fromInclusive/toExclusive` hoặc một record-range index đã kiểm chứng.
-- `stagedOutputPath` do controller cấp, không do worker đoán từ thread name.
-- `attemptId`/`stepExecutionId` tách khỏi tên partition logic.
-- Thông tin để có thể tìm lại input khi retry/restart.
+- `partitionName` and stable logical range/record boundaries.
+- `sourceId`, `sourceVersion`, and `inputManifestId`.
+- `fromInclusive/toExclusive` or a verified record-range index.
+- `stagedOutputPath` assigned by the controller—never guessed by workers from thread names.
+- `attemptId`/`stepExecutionId` separate from the logical partition name.
+- Enough metadata to relocate the exact input on retry/restart.
 
-**Không suy record count từ khoảng ID**: range 250.000 giá trị không có nghĩa có đúng 250.000 records nếu ID có gaps hoặc nhiều versions. Trừ khi domain contract chứng minh 1 ID = 1 record, hãy đếm **logical records thực**.
+**Never infer record counts from ID range widths**: a 250,000-ID span does not mean 250,000 records exist if IDs have gaps or multiple versions. Unless the domain contract guarantees 1 ID = 1 record, count **actual logical records**.
 
-### Partition theo byte offset
+### Byte-Offset Partitioning
 
-Khi chia file text thành ranges byte:
+When splitting text files into byte ranges:
 
-- Không cắt giữa UTF-8 multibyte character.
-- Không cắt giữa CSV quoted multiline record.
-- Không tính một record hai lần ở hai partitions.
-- Không bỏ record đầu/cuối khi seek tới boundary.
-- Không áp dụng logic split thô trên gzip stream không có index chia an toàn.
-- Mọi worker phải tham chiếu **cùng byte snapshot**, không path đang được append.
+- Never split mid-UTF-8 multi-byte character.
+- Never split mid-CSV quoted multiline record.
+- Never count one record twice across adjacent partitions.
+- Never drop the first/last record when seeking to a boundary.
+- Never blindly byte-split gzip streams lacking a safe split index.
+- Every worker must reference **the exact same byte snapshot**, never a path still receiving appends.
 
-Nếu không chứng minh được record boundary, nên tiền xử lý thành các shard files hợp lệ rồi xử lý chúng song song, thay vì chia arbitrary bytes.
+If clean record boundaries cannot be proven, pre-process into valid shard files and process them in parallel instead of slicing raw bytes.
 
-## 19. Manifest cho từng worker partition
+## 19. Manifest per Worker Partition
 
-Worker ghi ra staging file, sau đó một bước validator đọc lại **file thực** và tạo partition manifest:
+Workers write to staging files; a validator step then reads back **the actual file** and produces a partition manifest:
 
 ~~~json
 {
@@ -610,26 +610,26 @@ Worker ghi ra staging file, sau đó một bước validator đọc lại **file
 }
 ~~~
 
-Đây là **ví dụ dữ liệu**, checksum placeholder cần thay bằng digest thực. Các số count minh họa giả định nguồn **thật sự có** 250.000 records trong vùng này; không suy từ `toExclusive - fromInclusive`.
+This is **sample data**; replace the placeholder checksum with a real digest. The illustrative counts assume the source **genuinely contains** 250,000 records in that range—never compute it from `toExclusive - fromInclusive`.
 
-Một số quy tắc:
+Rules:
 
-1. `partitionName` là danh tính logic, không thay khi restart cùng logical work.
-2. `attemptId` có thể đổi khi có lần ghi output mới.
-3. `rawSha256` và count chỉ được gắn `VALIDATED` sau khi writer close và validator đọc lại.
-4. Source version, transform version, output schema phải khớp manifest tổng.
-5. Output file không được chỉnh sửa sau validation; storage version/generation nên được pin.
-6. Nếu có rejected records, reject inventory cũng cần checksum và phân quyền truy cập.
+1. `partitionName` is a logical identity; it never changes when restarting the same logical work.
+2. `attemptId` changes whenever a new output write attempt starts.
+3. `rawSha256` and counts are marked `VALIDATED` only after the writer closes and the validator reads back the file.
+4. Source version, transform version, and output schema must match the overall job manifest.
+5. Output files must remain immutable after validation; pin storage versions/generations.
+6. If records were rejected, the reject inventory also needs checksums and access controls.
 
-**Không để một worker tự báo VALIDATED ngay khi gọi write() thành công.** Nó có thể chưa flush/close, file vẫn dở dang hoặc bị truncate sau callback.
+**Never let a worker self-report `VALIDATED` right after `write()` returns.** Buffers may not be flushed/closed yet, or the file could still be partial or truncated afterward.
 
-## 20. Tổng hợp manifest toàn job
+## 20. Aggregating Manifests Job-Wide
 
-Finalizer đối chiếu **danh sách partitions kỳ vọng** từ input manifest với các partition manifests đã VALIDATED:
+The finalizer reconciles **expected partitions** from the input manifest against `VALIDATED` partition manifests:
 
 ~~~mermaid
 flowchart TB
-    I["Input manifest bất biến"] --> P["Partitioner"]
+    I["Immutable input manifest"] --> P["Partitioner"]
     P --> A["Worker A → staged A + manifest A"]
     P --> B["Worker B → staged B + manifest B"]
     P --> C["Worker C → staged C + manifest C"]
@@ -641,52 +641,52 @@ flowchart TB
     G -->|FAIL| QUAR["Quarantine + discrepancy report"]
 ~~~
 
-Global gate cần xác minh:
+The global gate must verify:
 
-- Tập expected partition names **bằng chính xác** tập outputs được chọn.
-- **Đúng một validated output attempt** cho mỗi partition; không gộp hai attempts.
-- Cùng logicalRunId, source version, schema và transform version.
-- Input ranges phủ đúng source inventory và không overlap.
-- Mọi staged file tồn tại, đúng size/hash và parse được schema output.
-- Tổng counts phù hợp accounting equations.
-- Không có duplicate business keys **giữa partitions** khi contract yêu cầu uniqueness.
-- Không có missing/extra/mismatch canonical records.
-- Business control totals đúng theo currency/date/shard.
-- Rejects/skips nằm trong chính sách được phê duyệt.
-- Chưa có consumer nào được cung cấp output final trước khi tất cả PASS.
+- Expected partition names **exactly match** the selected output set.
+- **Exactly one validated output attempt** per partition—never merge two attempts.
+- Consistent `logicalRunId`, source version, schema, and transform version.
+- Input ranges cover the full source inventory with zero overlaps.
+- Every staged file exists, matches size/hash, and parses under the output schema.
+- Aggregate counts satisfy accounting equations.
+- Zero duplicate business keys **across partitions** when the contract requires uniqueness.
+- Zero missing, extra, or mismatched canonical records.
+- Business control totals tie by currency/date/shard.
+- Rejects/skips fall within approved policy limits.
+- No consumer receives final outputs until all checks `PASS`.
 
-### Vì sao từng partition PASS vẫn chưa đủ?
+### Why Is Per-Partition `PASS` Still Not Enough?
 
-Hai partitions có thể tự đối soát “đúng” trên vùng input mà chúng được giao, nhưng **vùng input bị chồng lấn** hoặc **bỏ sót** do lỗi Partitioner. Cross-partition diff và input coverage global mới phát hiện.
+Two partitions can each reconcile cleanly against their assigned input slices while **those slices overlapped or left gaps** due to a `Partitioner` bug. Only cross-partition diffs and global input coverage catch those bugs.
 
-## 21. Spring Batch counters có thể giúp gì?
+## 21. What Can Spring Batch Counters Help With?
 
-Trong chunk-oriented step, Spring Batch có `StepExecution` counters:
+In chunk-oriented steps, Spring Batch exposes `StepExecution` counters:
 
 - `getReadCount()`, `getWriteCount()`.
 - `getFilterCount()`.
 - `getReadSkipCount()`, `getProcessSkipCount()`, `getWriteSkipCount()`.
 - `getCommitCount()`, `getRollbackCount()`.
 
-Chúng hữu ích để quan sát tiến độ và giải thích kết quả, **nhưng không thay việc đọc lại file vật lý**.
+They help observe progress and explain outcomes, **yet never replace reading back physical files**.
 
-| Counter | Giới hạn của cách hiểu |
+| Counter | Interpretation limit |
 | --- | --- |
-| readCount | Không phải số dòng vật lý hay luôn là số logical CSV records gốc |
-| writeCount | Không nhất thiết bằng số dòng xuất ra nếu writer gộp/split record |
-| filterCount | Phản ánh items do processor filter; không gồm mọi business discard ngoài framework |
-| skip counts | Phụ thuộc read/process/write skip policy, không mặc nhiên trùng reject inventory |
-| commitCount | Đếm commits theo step lifecycle, không chứng minh bytes output đã publish |
-| rollbackCount | Không phải số lần item được lặp lại trong mọi cấu hình retry |
-| BatchStatus.COMPLETED | Không chứng minh checksum/canonical output đúng |
+| `readCount` | Not physical line count, nor always original logical CSV record count |
+| `writeCount` | Need not equal output line count if writer merges or splits records |
+| `filterCount` | Reflects items filtered by processor; excludes external business discards |
+| skip counts | Depend on read/process/write skip policies; do not automatically match reject inventory |
+| `commitCount` | Counts step-lifecycle commits; does not prove output bytes were published |
+| `rollbackCount` | Does not equal item replay counts under all retry configurations |
+| `BatchStatus.COMPLETED` | Does not verify checksums or canonical output accuracy |
 
-### Không cộng attempts bừa bãi
+### Never Sum Counters Blindly Across Attempts
 
-Nếu partition A chạy lần đầu đọc 500.000 items rồi fail, restart đọc lại 200.000 items trước khi hoàn tất, phép cộng `readCount` qua executions có thể vượt số unique records nguồn. Đối soát global phải dựa vào **logical output attempt đã chọn** và source snapshot, không lấy tổng attempts làm tổng dữ liệu.
+If partition A reads 500,000 items on its first run before failing, then restarts and reads 200,000 more items to finish, summing `readCount` across executions exceeds unique source records. Global reconciliation must inspect **the selected logical output attempt** and source snapshot—never sum attempts as data totals.
 
-## 22. Java: StepExecutionListener log counters đúng phạm vi
+## 22. Java: `StepExecutionListener` Logging Properly Scoped Counters
 
-Ví dụ Java 17, Spring Batch 5.x; listener không giữ mutable current partition state trong singleton field:
+Java 17 / Spring Batch 5.x example; the listener holds no mutable partition state in singleton fields:
 
 ~~~java
 import org.slf4j.Logger;
@@ -736,50 +736,50 @@ public final class PartitionAccountingListener
             step.getCommitCount(),
             step.getRollbackCount());
 
-        return null; // Giữ nguyên ExitStatus do framework xác định.
+        return null; // Keep the ExitStatus determined by the framework.
     }
 }
 ~~~
 
-### Ranh giới của ví dụ
+### Boundaries of This Example
 
-- Logger xuất **Batch counters**, không đánh dấu reconciled PASS.
-- Listener có thể không chạy `afterStep` nếu JVM chết đột ngột.
-- StepExecution counters phản ánh framework semantics, không phải ledger per-business key.
-- Với multi-threaded chunks, phải kiểm tra listener/reader/writer thread safety và ordering.
-- Với remote workers, thêm `jobExecutionId`, worker instance và source snapshot vào structured logs.
-- Sau khi step hoàn tất, bước validator **đọc staged output và source inventory** để kết luận.
+- The logger emits **Batch counters**, not a reconciliation `PASS` verdict.
+- `afterStep` may not execute if the JVM dies abruptly.
+- `StepExecution` counters reflect framework semantics, not a per-business-key ledger.
+- With multi-threaded chunks, audit listener/reader/writer thread safety and ordering.
+- For remote workers, include `jobExecutionId`, worker instance, and source snapshot in structured logs.
+- Once steps finish, a dedicated validator **reads staged outputs and source inventories** to render the final verdict.
 
-## 23. File output không có transaction giống database
+## 23. File Outputs Are Not Transactional Like Databases
 
-JDBC writer có thể rollback business UPDATE trong DB transaction. Nhưng đối với tệp, bytes ghi ra filesystem hoặc object storage thường **không tự rollback atomically cùng Spring Batch transaction**.
+A JDBC writer can roll back business `UPDATE`s inside a DB transaction. For files, bytes written to a filesystem or object storage usually **do not atomically roll back alongside Spring Batch transactions**.
 
 ~~~text
-Chunk 1: viết 1.000 lines → commit checkpoint
-Chunk 2: viết thêm 1.000 lines
-Chunk 2: processor/writer lỗi → rollback chunk transaction
-File: có thể đã nhận một phần bytes của chunk 2
-JobRepository: checkpoint có thể vẫn ở chunk 1
+Chunk 1: writes 1,000 lines → commits checkpoint
+Chunk 2: writes another 1,000 lines
+Chunk 2: processor/writer fails → rolls back chunk transaction
+File: may already contain partial bytes of chunk 2
+JobRepository: checkpoint may still sit at chunk 1
 ~~~
 
-Behavior cụ thể phụ thuộc `FlatFileItemWriter`, buffering, `ItemStream` state, transaction-aware output và version cấu hình. **Không coi mọi file writer đều flush bytes ngay lập tức, nhưng cũng không coi rollback JVM tương đương rollback filesystem.**
+Exact behavior depends on `FlatFileItemWriter`, buffering, `ItemStream` state, transaction-aware output settings, and framework version. **Never assume every file writer flushes immediately, yet never equate a JVM rollback with a filesystem rollback.**
 
-### Những điều phải kiểm chứng
+### What Must Be Verified
 
-- Writer có transaction-aware buffering không?
-- `saveState` có bật để restart không?
-- `open/update/close` được framework gọi và lưu trạng thái thế nào?
-- Khi chunk rollback, bytes/offset được xử lý ra sao?
-- Khi process bị kill trước `close`, staged file hiện ở trạng thái nào?
-- Khi restart, writer truncate, resume hay append từ checkpoint nào?
-- Khi chuyển worker JVM, nó có nhìn thấy cùng staged storage và file state không?
-- Có bao giờ hai workers mở **cùng một path** để ghi đồng thời không?
+- Does the writer use transaction-aware buffering?
+- Is `saveState` enabled for restarts?
+- How does the framework invoke `open/update/close` and persist state?
+- On chunk rollback, what happens to buffered bytes and file offsets?
+- If the process is killed before `close`, what state is the staged file in?
+- On restart, does the writer truncate, resume, or append from the checkpoint?
+- When switching worker JVMs, does the new worker see the exact same staged storage and file state?
+- Can two workers ever open **the same path** for writing concurrently?
 
-**Một file được ghi dở là staging artifact**, không được phát cho downstream trước khi validator chấp nhận.
+**A partially written file is a staging artifact**—never expose it downstream before the validator approves it.
 
-## 24. Spring Batch 5.x: writer riêng cho mỗi partition
+## 24. Spring Batch 5.x: Isolated Writer per Partition
 
-Một cấu hình mẫu cho output dạng JSON Lines đã được processor serialize thành `String` hợp lệ. Dùng `@StepScope` để late-bind path riêng từ `ExecutionContext`:
+Sample configuration for JSON Lines output already serialized into valid `String` lines by the processor. Use `@StepScope` to late-bind a unique path from `ExecutionContext`:
 
 ~~~java
 import org.springframework.batch.item.file.FlatFileItemWriter;
@@ -805,28 +805,28 @@ public FlatFileItemWriter<String> partitionJsonlWriter(
 }
 ~~~
 
-### Cách hiểu đúng
+### Proper Interpretation
 
-- Reader/processor chịu trách nhiệm tạo **một JSON object hợp lệ trên một dòng**; đoạn writer không serialize JSON hay escape nội dung.
-- `stagedOutputPath` phải là path được controller cấp từ manifest, đã validate nằm trong vùng staging cho phép; không lấy path chưa kiểm tra từ input user.
-- Mỗi partition StepExecution phải ghi **file riêng**, không để các partition cùng append một tệp.
-- `saveState(true)` lưu ItemStream state cần thiết theo Spring Batch lifecycle, **không bảo đảm** mọi cửa sổ file crash/rollback an toàn trên mọi filesystem.
-- `shouldDeleteIfExists(false)` giúp tránh ghi đè im lặng trong trường hợp cấu hình/rerun; đường restart cần được test theo trạng thái ItemStream và sự tồn tại của file.
-- Không dùng `@StepScope` để suy ra từng chunk thread có writer target riêng: scope theo StepExecution.
-- Đây là bean minh họa; Step, JobRepository, TransactionManager, source reader và serialization cần được định nghĩa ngoài ví dụ.
+- The reader/processor is responsible for producing **one valid JSON object per line**; this writer does not serialize JSON or escape content.
+- `stagedOutputPath` must come from a controller-validated manifest inside the allowed staging area—never an unvalidated user path.
+- Each partition `StepExecution` must write to **its own file**, never letting partitions append to a shared file.
+- `saveState(true)` persists `ItemStream` state per Spring Batch's lifecycle, yet **does not guarantee** every file crash/rollback window is safe on all filesystems.
+- `shouldDeleteIfExists(false)` prevents silent overwrites on misconfiguration/reruns; test restarts against `ItemStream` state and file existence.
+- Never assume `@StepScope` gives every chunk thread its own writer target: scope is per `StepExecution`.
+- This is an illustrative bean; `Step`, `JobRepository`, `TransactionManager`, source reader, and serialization must be wired externally.
 
-### Khi retry với output dở dang
+### When Retrying with Partial Outputs
 
-Có hai chiến lược cần chọn rõ:
+Choose explicitly between two strategies:
 
-1. **Resume cùng staged file:** rely on tested ItemStream checkpoint/seek/truncation semantics cho đúng filesystem, kết hợp source snapshot và writer state.
-2. **Viết lại attempt file mới:** chọn staged output attempt mới từ input immutable rồi cuối cùng chỉ publish **một validated attempt**. Cách này đơn giản hơn để lý giải khi worker process đã chết trước khi close, nhưng có chi phí đọc/ghi lại.
+1. **Resume the same staged file:** rely on tested `ItemStream` checkpoint/seek/truncation semantics on your exact filesystem, paired with source snapshots and writer state.
+2. **Write a fresh attempt file:** write a new staged attempt from immutable inputs, then publish **exactly one validated attempt**. This is far easier to reason about when a worker died before closing, at the cost of re-reading and re-writing.
 
-Không trộn hai chiến lược mà không có protocol; đặc biệt không append vào file cũ chỉ vì file tồn tại.
+Never mix the two strategies without an explicit protocol—and never blindly append to an existing file just because it is present.
 
-## 25. Quy ước tên staging file và attempt ID
+## 25. Staging File Naming Conventions and Attempt IDs
 
-Một layout an toàn hơn việc dùng tên thread:
+A layout far safer than using thread names:
 
 ~~~text
 staging/
@@ -844,33 +844,33 @@ staging/
         data.manifest.json
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- `logicalRunId` ổn định cho cùng dataset/business run.
-- `partitionName` ổn định cho input range.
-- `attemptId` duy nhất trong phạm vi phần việc khi tạo **attempt file mới**.
-- Một output manifest chỉ trỏ tới **file cụ thể + version/generation + hash**.
-- Finalizer chỉ chọn output attempt đã validated, theo một selection policy có audit.
-- Attempt dở dang được giữ/quarantine trong retention window để điều tra.
-- Không dùng tên JVM/thread làm khóa chính; worker có thể đổi sau restart.
+- `logicalRunId` stays fixed for the same dataset/business run.
+- `partitionName` stays fixed for the input range.
+- `attemptId` is unique within that unit of work when creating a **new attempt file**.
+- An output manifest points only to **a specific file + version/generation + hash**.
+- The finalizer selects only validated output attempts under an audited selection policy.
+- Partial attempts are retained/quarantined for investigation during a retention window.
+- Never use JVM or thread names as primary keys; workers change on restart.
 
-### Idempotency giữa các lần chạy
+### Idempotency Across Runs
 
-Nếu cùng source snapshot + transform version + logicalRunId đã có published dataset, một rerun không được âm thầm overwrite. Có thể trả về existing validated manifest nếu business contract cho phép, hoặc tạo run revision mới; luôn giữ lineage/previous version để đối soát.
+If an identical `(sourceSnapshot, transformVersion, logicalRunId)` already has a published dataset, a rerun must never silently overwrite it. Return the existing validated manifest if business contracts permit, or mint a new run revision while preserving lineage/prior versions for auditing.
 
-## 26. Local filesystem: staging rồi publish có kiểm soát
+## 26. Local Filesystem: Controlled Staging Then Publishing
 
-Với local/shared filesystem hỗ trợ thao tác rename atomic **trong cùng filesystem**, có thể:
+On local/shared filesystems supporting atomic renames **within the same filesystem**:
 
-1. Ghi `output.tmp` trong staging.
-2. Flush/close writer; đảm bảo bytes đã được sync theo durability policy.
-3. Validator đọc lại, tính SHA-256, count và business diff.
-4. Ghi staged manifest cho output đã PASS.
-5. Move/rename sang final path **đã dành riêng cho logicalRunId** bằng primitive atomic được filesystem hỗ trợ.
-6. Công bố **ready manifest/marker** sau khi mọi file/partition có sẵn.
-7. Downstream chỉ đọc khi thấy marker/manifest trạng thái COMMITTED.
+1. Write `output.tmp` in staging.
+2. Flush/close the writer; ensure bytes are synced per durability policy.
+3. Validator reads back the file, computing SHA-256, counts, and business diffs.
+4. Write a staged manifest for the passing output.
+5. Move/rename to the final path **reserved exclusively for `logicalRunId`** using a filesystem-supported atomic primitive.
+6. Publish a **ready manifest/marker** once every file/partition is in place.
+7. Downstream reads only once the `COMMITTED` marker/manifest appears.
 
-Java ví dụ atomic move cho **một file**:
+Java example for an atomic move of **one file**:
 
 ~~~java
 import java.io.IOException;
@@ -890,20 +890,20 @@ public final class PublishOneFile {
 }
 ~~~
 
-### Các giới hạn không được bỏ qua
+### Limitations You Must Not Ignore
 
-- `ATOMIC_MOVE` có thể không được hỗ trợ, nhất là cross-filesystem; khi đó có thể nhận `AtomicMoveNotSupportedException`. **Không fallback copy rồi gọi đó là atomic.**
-- Khi target đã tồn tại, behavior cụ thể có thể phụ thuộc filesystem/provider; cần cơ chế reserve run/version và chống overwrite có kiểm soát.
-- Atomic visibility của rename **không đồng nghĩa fsync/durability tuyệt đối khi mất điện**; cần kiểm tra storage/OS guarantees và flush file/directory theo yêu cầu.
-- Move một file không atomic với move **16 files khác**. Dataset cần một **commit marker/final manifest** để consumer thấy bộ file đã hoàn chỉnh.
-- Với NFS/SMB/shared storage, phải test rename, cache consistency, close visibility và crash semantics theo provider thực.
-- Không công bố final URI trong khi vẫn còn worker có quyền sửa file.
+- `ATOMIC_MOVE` may be unsupported—especially across filesystems—throwing `AtomicMoveNotSupportedException`. **Never fall back to copy and still call it atomic.**
+- When the target already exists, exact behavior depends on the filesystem/provider; reserve runs/versions and prevent uncontrolled overwrites.
+- Atomic rename visibility **does not guarantee fsync/power-loss durability**; verify storage/OS guarantees and flush files/directories as required.
+- Moving one file is not atomic with moving **16 other files**. The dataset needs a **commit marker/final manifest** so consumers see the complete set.
+- On NFS/SMB/shared storage, test renames, cache consistency, close visibility, and crash semantics on the real provider.
+- Never publish a final URI while any worker still holds write permissions to it.
 
-## 27. Object storage: "rename" thường không phải atomic move
+## 27. Object Storage: "Rename" Is Usually Not an Atomic Move
 
-Ở object storage (ví dụ S3-compatible), thao tác rename path thường được thực hiện bằng **copy + delete**, không phải một filesystem-level atomic rename. Tải nhiều partition objects cũng không phải một transaction trên cả dataset.
+On object storage (such as S3-compatible stores), path renames are typically **copy + delete**, not filesystem-level atomic renames. Uploading multiple partition objects is likewise not a dataset-wide transaction.
 
-Một publication protocol thích hợp:
+A suitable publication protocol:
 
 ~~~mermaid
 sequenceDiagram
@@ -922,24 +922,24 @@ sequenceDiagram
     C->>S: Read manifest and listed object versions
 ~~~
 
-**Commit marker** chỉ được viết sau khi toàn bộ objects được upload/validate thành công. Downstream phải **tôn trọng protocol**: không liệt kê mọi object trong staging rồi tự coi chúng là dataset đã publish.
+The **commit marker** is written only after all objects upload and validate cleanly. Downstream must **honor the protocol**: never list staging objects and treat them as a published dataset.
 
-### Chống publish race
+### Preventing Publish Races
 
-Nếu hai finalizers cùng cố commit logicalRunId:
+If two finalizers race to commit `logicalRunId`:
 
-- Dùng conditional create/compare-and-swap trên manifest pointer nếu storage API hỗ trợ, hoặc
-- Dùng một DB ledger với unique key/status transition transactionally.
-- Chỉ một run revision được ghi nhận COMMITTED; các attempts khác không được ghi đè.
-- Khi cập nhật pointer, gắn exact object versions/generations đã validated.
+- Use conditional create / compare-and-swap on the manifest pointer if the storage API supports it, or
+- Use a DB ledger enforcing unique keys and transactional status transitions.
+- Allow only one run revision to become `COMMITTED`; competing attempts cannot overwrite it.
+- When updating the pointer, embed the exact validated object versions/generations.
 
-Không suy rằng mọi object store có cùng consistency/conditional-write semantics; kiểm chứng provider đang dùng. Với một số providers, dữ liệu được đọc theo version/generation mới là cách chắc chắn tránh người khác overwrite path.
+Never assume all object stores share identical consistency or conditional-write semantics; test your exact provider. On some providers, reading by explicit version/generation is the only sure way to prevent another writer from overwriting a path underneath you.
 
-## 28. Tại sao marker phải là bước cuối?
+## 28. Why Must the Marker Be the Final Step?
 
-Nếu finalizer công bố marker khi mới có 15/16 partition files, consumer có thể đọc thiếu một phần rồi ghi kết quả sai xuống database downstream.
+If the finalizer publishes the marker when only 15 of 16 partition files exist, consumers can read partial data and write corrupted results to downstream databases.
 
-Một marker nên chứa hoặc trỏ tới:
+A marker should contain or point to:
 
 ~~~json
 {
@@ -958,52 +958,52 @@ Một marker nên chứa hoặc trỏ tới:
 }
 ~~~
 
-Ví dụ trên là schema tự định nghĩa. **Bản thân marker không đủ bảo vệ** nếu downstream không xác minh hoặc nếu output manifest trỏ tới objects có thể bị ghi đè.
+The schema above is custom-defined. **A marker alone provides insufficient protection** if downstream skips verification or if the output manifest points to overwritable objects.
 
-Quy trình đọc chuẩn:
+Standard consumer read flow:
 
-1. Đọc COMMITTED marker của logical run/version.
-2. Lấy output manifest đã pin version.
-3. Kiểm tra danh sách file/generation/schema/hash nếu yêu cầu.
-4. Đọc **chính các object versions** được khai báo, không lấy latest path bất kỳ.
-5. Nếu bất kỳ file thiếu/hash khác, dừng/quarantine và báo lỗi; không tự đọc partial fallback.
-6. Khi cần reprocess, tạo logical run revision và manifest mới thay vì sửa manifest đã commit.
+1. Read the `COMMITTED` marker for the logical run/version.
+2. Fetch the pinned output manifest.
+3. Verify file list, generations, schema, and hashes as required.
+4. Read **the exact object versions** declared—never resolve arbitrary latest paths.
+5. If any file is missing or its hash differs, halt/quarantine and raise an error; never read a partial fallback.
+6. When reprocessing is needed, create a new logical run revision and manifest instead of mutating a committed manifest.
 
-## 29. Restart và checkpoint: tệp không tự rollback theo JobRepository
+## 29. Restart and Checkpoints: Files Do Not Roll Back with `JobRepository`
 
-Khi worker crash giữa chunk:
+When a worker crashes mid-chunk:
 
 ~~~text
-T0  Worker đọc partition-0002
-T1  Ghi một phần staged output
-T2  Metadata checkpoint ở chunk trước
-T3  JVM bị kill trước close/flush
-T4  Manager restart cùng logical partition
+T0  Worker reads partition-0002
+T1  Writes partial staged output
+T2  Metadata checkpoint sits at previous chunk
+T3  JVM is killed before close/flush
+T4  Manager restarts the same logical partition
 ~~~
 
-Có hai sự thật độc lập:
+Two independent truths exist:
 
-- JobRepository/ExecutionContext mô tả **checkpoint mà framework biết**.
-- Storage chứa **bytes thực tế** của partial staged file, có thể có phần chưa commit hoặc đã buffered.
+- `JobRepository`/`ExecutionContext` reflects **the checkpoint known to the framework**.
+- Storage holds **the physical bytes** of the partial staged file, which may contain uncommitted or buffered fragments.
 
-**Không tự append từ EOF** rồi giả định file khớp checkpoint. Cần:
+**Never blindly append from EOF** assuming the file matches the checkpoint. Instead:
 
-- Kiểm thử thực tế `FlatFileItemWriter` với restart/saveState/transaction-aware buffering.
-- Hoặc chọn **attempt mới** và replay partition từ source snapshot, rồi validate.
-- Giữ input range/transform version ổn định.
-- Không phát file từ unsuccessful attempt.
-- Dọn dữ liệu attempts cũ **sau** khi final publication/retention policy cho phép.
-- Nếu object storage không hỗ trợ seek/truncate như local file, ưu tiên immutable attempt objects và publish selector.
+- Test `FlatFileItemWriter` restart, `saveState`, and transaction-aware buffering in reality.
+- Or write a **new attempt**, replay the partition from the immutable source snapshot, and validate.
+- Keep input ranges and transform versions unchanged.
+- Never publish files from unsuccessful attempts.
+- Clean up old attempts only **after** final publication and retention policies allow.
+- When object storage lacks local-file seek/truncate, prefer immutable attempt objects and a publish selector.
 
-Một `StepExecution` có thể hoàn thành nhưng upload/copy/manifest thất bại sau đó; toàn job nên có **reconciliation/publish step** có trạng thái riêng và có thể restart idempotently.
+A `StepExecution` can finish while a subsequent upload, copy, or manifest write fails; structure the overall job with an independent, idempotently restartable **reconciliation/publish step**.
 
-## 30. Retry một partition không được nhân đôi output
+## 30. Retrying a Partition Must Never Duplicate Output
 
-Giả sử worker A xử lý partition P, ghi 900.000 lines rồi chết. Worker B được điều phối chạy P lại, tạo 1.000.000 lines đúng.
+Suppose Worker A processes partition P, writes 900,000 lines, and dies. Worker B is dispatched to re-run P and writes all 1,000,000 lines cleanly.
 
-**Sai:** global merge ghép output A và B, thu 1.900.000 lines.
+**Wrong:** global merge combines outputs A and B, producing 1,900,000 lines.
 
-**Đúng:** finalizer biết P là **một logical partition**; chọn **chính xác một validated output attempt** (B) và không bao gồm A.
+**Right:** the finalizer knows P is **one logical partition**; it picks **exactly one validated output attempt** (B) and excludes A.
 
 ~~~text
 Partition P:
@@ -1014,109 +1014,109 @@ Global manifest:
   partition P → attempt-B only
 ~~~
 
-Nếu A vẫn đang chạy khi B được khởi động, đó là vấn đề **worker ownership/fencing** khác; không chỉ dựa vào việc B gửi file trước. Cần JobRepository/recovery policy/lease khi phù hợp để tránh hai writers được nhận làm authoritative cùng lúc.
+If A is still alive when B starts, that is a separate **worker ownership/fencing** bug; never rely merely on which worker uploads first. Use `JobRepository`/recovery policies/leases where needed to prevent two writers from both claiming authority.
 
-### Một điểm đáng chú ý
+### One Subtle Detail
 
-Nếu dữ liệu đầu ra phụ thuộc thứ tự nondeterministic, timestamp “now” hoặc random ID được sinh khi xử lý, attempt A/B có thể khác ngay cả khi cùng input. Muốn reproducible reconciliation, cần chốt **clock/cutoff/seed/transformVersion** hoặc có comparison semantics không yêu cầu byte-identical khi business contract cho phép.
+If output depends on non-deterministic ordering, "now" timestamps, or random IDs generated during processing, attempts A and B can differ even on identical inputs. For reproducible reconciliation, pin **clocks/cutoffs/seeds/`transformVersion`**, or use comparison semantics that do not require byte-equality when business contracts allow.
 
-## 31. Failure matrix của file scaling
+## 31. Failure Matrix for File Scaling
 
-| Failure window | Trạng thái file | Metadata có thể thấy | Hành động an toàn |
+| Failure window | File state | Metadata possibly visible | Safe action |
 | --- | --- | --- | --- |
-| Writer lỗi trước chunk commit | Partial staging | Step rollback/retry | Resume test-safe hoặc attempt mới |
-| Worker chết sau một số chunk commits | Partial staging | Checkpoint tồn tại | Đối chiếu state, không publish partial |
-| Worker chết trước writer close | Có thể thiếu buffered bytes | Step có thể RUNNING stale | Reconcile/restart từ snapshot |
-| Hai workers ghi cùng path | Bytes lẫn nhau | Hai executions cạnh tranh | Cấm concurrent writer, fenced attempt path |
-| Copy/upload bị ngắt | Object/file partial hoặc lỗi | Worker có thể đã COMPLETED | Upload retry, validate hash/generation |
-| Mất manifest một partition | Data file có thể tồn tại | Worker COMPLETED | Rebuild manifest bằng validator độc lập |
-| Manifest sai checksum | File không khớp khai báo | Counters vẫn đúng | Quarantine, không publish |
-| Finalizer chết trước commit marker | Staged files đã đủ | Chưa published | Idempotent publish retry |
-| Marker đã commit nhưng reply mất | Published dataset có thể sẵn | Manager timeout | Đọc ledger/marker; không tạo revision trùng |
-| Input path bị ghi đè giữa run | Source snapshot không nhất quán | Workers có thể vẫn COMPLETED | Fail run, buộc immutable version |
-| Merge lấy cả failed attempt | Output thừa/duplicate | Tổng Step counts có thể lệch | Exact-one-attempt rule |
-| Downstream đọc trước marker | Có thể thấy thiếu files | Job chưa hoàn tất | Consumer protocol phải chặn |
-| Cleanup xóa staging sớm | Không đủ bytes để validate/restart | Step metadata vẫn còn | Retention/recovery policy |
-| DB/outbox downstream commit lỗi | File đã published | Downstream state incomplete | Downstream idempotency và reconciliation |
+| Writer fails before chunk commit | Partial staging | Step rollback/retry | Safe tested resume or new attempt |
+| Worker dies after some chunk commits | Partial staging | Checkpoint exists | Reconcile state; never publish partial |
+| Worker dies before writer close | Buffered bytes may be missing | Step may stay stale `RUNNING` | Reconcile/restart from snapshot |
+| Two workers write same path | Interleaved bytes | Two competing executions | Forbid concurrent writers; fenced attempt paths |
+| Copy/upload interrupted | Partial or failed object/file | Worker may show `COMPLETED` | Retry upload; verify hash/generation |
+| Lost manifest for one partition | Data file may exist | Worker `COMPLETED` | Rebuild manifest via independent validator |
+| Manifest checksum mismatch | File violates declaration | Counters still look right | Quarantine; never publish |
+| Finalizer dies before commit marker | Staged files complete | Not yet published | Idempotent publish retry |
+| Marker committed, reply lost | Published dataset ready | Manager timed out | Read ledger/marker; never mint duplicate revision |
+| Input path overwritten mid-run | Inconsistent source snapshot | Workers may still show `COMPLETED` | Fail run; enforce immutable versions |
+| Merge includes failed attempt | Extra/duplicate output | Summed step counts diverge | Exact-one-attempt rule |
+| Downstream reads before marker | Sees missing files | Job incomplete | Consumer protocol must block |
+| Cleanup purges staging early | Missing bytes to validate/restart | Step metadata remains | Enforce retention/recovery policy |
+| Downstream DB/outbox commit fails | Files published | Downstream state incomplete | Downstream idempotency and reconciliation |
 
-**Một bất biến cốt lõi:** **Không công bố dataset khi chưa có bằng chứng PASS cho đúng source snapshot và đúng bộ output files.**
+**Core invariant:** **Never publish a dataset without `PASS` proof covering both the exact source snapshot and the exact output file set.**
 
-## 32. Multi-threaded step và parallel steps
+## 32. Multi-Threaded Steps and Parallel Steps
 
-Với **multi-threaded step**, nhiều chunks chạy trong một StepExecution. Những thành phần như `ItemReader`, `ItemWriter` và `ItemStream` có thể giữ mutable state; `@StepScope` là scope theo StepExecution, **không phải mỗi chunk thread một instance**.
+In a **multi-threaded step**, multiple chunks run inside one `StepExecution`. Components like `ItemReader`, `ItemWriter`, and `ItemStream` hold mutable state; `@StepScope` scopes per `StepExecution`, **not one instance per chunk thread**.
 
-Rủi ro:
+Risks:
 
-- State reader bị tranh chấp, đọc thiếu/đọc trùng.
-- Writer chia sẻ buffer/offset, dòng xen kẽ.
-- Chunk commit order khác input order.
-- Checkpoint không còn đại diện duy nhất cho các chunk inflight.
-- Một lỗi khiến rollback/retry một phần nhưng bytes từ chunk khác đã ghi ra.
-- File manifest được tính trước khi worker threads thực sự hoàn tất.
+- Reader state contention causing missed or duplicated reads.
+- Writers sharing buffers/offsets, interleaving lines.
+- Chunk commit order diverging from input order.
+- Checkpoints no longer uniquely representing in-flight chunks.
+- One error rolling back/retrying part of the work while bytes from another chunk already wrote out.
+- File manifests computed before worker threads truly finish.
 
-### Phương án dễ kiểm soát hơn
+### A More Controllable Alternative
 
-Đối với file lớn cần scaling, thường có thể ưu tiên **file-per-partition** với một worker StepExecution sở hữu writer riêng, rồi merge/manifest cuối. Đó là cách giảm shared mutable writer và giúp kiểm tra độc lập từng phần.
+For large files requiring scale, prefer **file-per-partition** where each worker `StepExecution` owns its own isolated writer, followed by final merging/manifesting. That eliminates shared mutable writers and lets each part be verified independently.
 
-**Không tuyên bố partitioning luôn nhanh hơn**. Phải đo tổng overhead tạo shards, parse, I/O contention, sort, merge và checksum. Một tệp trên một disk spindle đơn lẻ có thể bão hòa I/O trước khi CPU đạt trần.
+**Never claim partitioning is always faster.** Measure total overhead across sharding, parsing, I/O contention, sorting, merging, and checksumming. A file on a single disk spindle can saturate I/O long before CPU maxes out.
 
-Với **parallel steps**, nếu hai steps độc lập cùng viết một output path, vẫn có race; Step tên khác nhau không tạo transactional isolation cho filesystem.
+With **parallel steps**, two independent steps writing to the same output path still race; distinct step names do not provide filesystem transaction isolation.
 
-## 33. File nén, archive và validation sau giải nén
+## 33. Compressed Files, Archives, and Post-Decompression Validation
 
-Một file `orders.csv.gz` có hai lớp nội dung:
+An `orders.csv.gz` file has two content layers:
 
-1. **Bytes nén vật lý**: nhận diện bằng `sizeBytes` và SHA-256 raw.
-2. **Records sau giải nén/parse**: nhận diện bằng logical count, canonical digest và business keys.
+1. **Physical compressed bytes:** identified by `sizeBytes` and raw SHA-256.
+2. **Decompressed/parsed records:** identified by logical count, canonical digest, and business keys.
 
-Hai gzip files có thể giải nén ra cùng records nhưng bytes nén khác do compression level/metadata/implementation. Vì vậy raw SHA-256 khác **không tự chứng minh** bản ghi nghiệp vụ khác.
+Two gzip files can decompress to identical records while having different compressed bytes due to compression levels, headers, or implementations. Thus differing raw SHA-256 hashes **do not automatically prove** differing business records.
 
-### Các kiểm tra cần thêm
+### Additional Checks Needed
 
-- Gzip/trailer/checksum của compression format được xác minh khi đọc hết stream.
-- Số bytes giải nén được kiểm soát; phòng chống input có compression ratio bất thường hoặc zip bomb.
-- Character encoding được validate; không âm thầm thay bytes lỗi bằng replacement characters nếu business cần chính xác.
-- Header/trailer của business file phải được kiểm tra sau giải nén.
-- CSV parser phải chịu quoted multiline record, không đếm newline vật lý là record.
-- Archive có nhiều files cần inventory từng entry, cấm duplicate/traversal paths nếu giải nén vào filesystem.
-- Không cho reader đọc input sau khi file vẫn đang được ghi hoặc upload.
-- Nếu tệp được nén lại, hash cả raw output và các logical records sau giải nén khi hợp đồng yêu cầu.
+- Verify compression format trailers/checksums when reading to the end of the stream.
+- Bound decompressed byte counts to defend against abnormal compression ratios or zip bombs.
+- Validate character encodings; never silently substitute replacement characters if business accuracy requires strictness.
+- Validate business headers/trailers after decompression.
+- CSV parsers must handle quoted multiline records rather than counting physical newlines as records.
+- Multi-file archives need an inventory of every entry, blocking duplicate/traversal paths on extraction.
+- Never let readers open inputs while files are still being written or uploaded.
+- When outputs are re-compressed, hash both raw output bytes and decompressed logical records if required by contract.
 
-### Gzip có chia theo byte offset song song được không?
+### Can Gzip Be Split Parallel by Byte Offset?
 
-Một gzip stream thông thường không cho arbitrary workers tự bắt đầu giải nén ở một offset tùy ý mà vẫn tái lập đúng records. Có thể:
+Standard gzip streams do not let arbitrary workers start decompressing at random byte offsets while reconstructing valid records. Options:
 
-- Tạo **nhiều gzip shards độc lập** trước khi chạy partitions.
-- Dùng indexed/splittable compression format có reader tương ứng.
-- Giải nén một lần có kiểm soát thành staging shards, mỗi shard là các records hoàn chỉnh.
-- Sử dụng storage layout dạng block/splittable file format như Parquet khi hợp đồng và hệ sinh thái cho phép.
+- Produce **multiple independent gzip shards** before launching partitions.
+- Use an indexed/splittable compression format with a matching reader.
+- Decompress once under control into staging shards aligned to complete records.
+- Adopt a block-oriented/splittable format such as Parquet when contracts and tooling allow.
 
-Không nâng concurrency bằng cách để mỗi worker skip số bytes tùy ý trong tệp gzip rồi mong không thiếu/trùng.
+Never increase concurrency by having workers seek arbitrary byte offsets in a gzip file hoping nothing gets dropped or duplicated.
 
-## 34. Remote workers và shared output storage
+## 34. Remote Workers and Shared Output Storage
 
-Khi worker JVM khác nhau trên các máy/container:
+When worker JVMs run across separate machines/containers:
 
-- `file:/tmp/output.csv` của worker A **không phải** cùng filesystem với `file:/tmp/output.csv` của worker B.
-- Reader/merger ở manager không được giả định nhìn thấy local paths của worker.
-- Shared NFS/SMB có cache/locking/failure semantics riêng.
-- Object storage có upload/version/commit-marker semantics riêng.
-- Worker phải công bố file bằng **URI/generation bền vững** mà validator truy cập được.
-- Nếu kết quả đưa qua middleware như remote chunking, cần định nghĩa message-level dedup và output ownership riêng.
+- `file:/tmp/output.csv` on Worker A is **not** the same filesystem as `file:/tmp/output.csv` on Worker B.
+- Manager readers/mergers must never assume they can read worker-local paths.
+- Shared NFS/SMB introduces its own caching, locking, and failure semantics.
+- Object storage introduces its own upload, versioning, and commit-marker semantics.
+- Workers must expose outputs via **durable URIs/generations** accessible to the validator.
+- When results flow through middleware (such as remote chunking), define message-level deduplication and output ownership explicitly.
 
-**Remote partitioning:** mỗi worker StepExecution có input range và output path riêng, ghi partition manifest để manager tổng hợp. Không dùng worker hostname làm identity duy nhất vì partition có thể chạy ở JVM khác sau restart.
+**Remote partitioning:** each worker `StepExecution` owns its input range and output path, writing a partition manifest for the manager to aggregate. Never use worker hostnames as unique identities because partitions can run on different JVMs on restart.
 
-**Remote chunking:** manager đọc/chia chunk, worker nhận item để xử lý/ghi. Nếu mỗi worker tự append vào cùng shared file, nguy cơ interleaving/duplicate rất lớn. Có thể chọn sharded outputs theo logical work/request ID với dedup, hoặc để một writer/merge owner duy nhất; phải xác định **đơn vị atomic input/output** của kiến trúc chứ không gọi mỗi chunk là partition mặc định.
+**Remote chunking:** the manager reads/splits chunks and workers receive items to process/write. Having every worker append to one shared file risks heavy interleaving/duplication. Either shard outputs by logical work/request ID with deduplication or designate one dedicated writer/merge owner—define the architecture's **atomic input/output unit** explicitly rather than treating every chunk as a partition by default.
 
-### Broker ACK không chứng minh file output đã publish đúng
+### Broker ACK Does Not Prove Output Files Published Properly
 
-Một worker có thể ACK request sau khi write nhưng trước khi finalizer validate/publish. Broker delivery state và file reconciliation state là **hai ranh giới khác nhau**. Nếu cần downstream chỉ thấy output đúng, phải có publication manifest/commit marker độc lập.
+A worker can ACK a request after writing but before the finalizer validates/publishes. Broker delivery state and file reconciliation state are **two separate boundaries**. If downstream must see only valid outputs, enforce an independent publication manifest/commit marker.
 
-## 35. Chi phí đối soát khi dữ liệu rất lớn
+## 35. Reconciliation Cost at Very Large Data Scale
 
-Tính hash, parse lại, sort và merge tạo thêm I/O. Không thể chỉ tối ưu tốc độ writer rồi bỏ qua **thời gian validation cuối**.
+Hashing, re-parsing, sorting, and merging all consume extra I/O. Never optimize writer speed alone while ignoring **final validation time**.
 
-Một mô hình gần đúng:
+An approximate model:
 
 \[
 T_\text{end-to-end}
@@ -1126,48 +1126,48 @@ T_\text{end-to-end}
 +T_\text{publish}
 \]
 
-Công thức thể hiện các giai đoạn tuần tự ở một pipeline đơn giản. Nếu các giai đoạn được **pipeline/overlap**, tổng wall-clock không còn bằng phép cộng trực tiếp; cần đo trên timeline thực.
+This formula sums sequential stages in a simple pipeline. When stages are **pipelined/overlapped**, total wall-clock time is no longer a simple sum—measure on a real timeline.
 
-### Tối ưu đúng chỗ
+### Optimizing in the Right Places
 
-| Biện pháp | Lợi ích | Cẩn trọng |
+| Technique | Benefit | Caution |
 | --- | --- | --- |
-| Streaming SHA-256 | O(bytes), RAM nhỏ | Thêm lần đọc I/O |
-| Hash ngay trong luồng ghi | Giảm đọc lại cho metric ban đầu | Không đủ làm validator độc lập |
-| Partition-level validation | Song song trên shards | Cần global cross-partition diff |
-| External sort/merge | Bounded memory cho datasets lớn | Temp disk, I/O nhiều lượt |
-| SQL staging + EXCEPT ALL | Dễ query mismatch theo business schema | DB temp/sort/hash memory, pool budget |
-| Raw + canonical digest | Kiểm tra file lẫn logical content | Phải pin canonical schema |
-| Sampling bản ghi | Nhanh để phát hiện sớm | Không được xem là chứng minh đầy đủ |
-| Incremental reconciliation | Chỉ so thay đổi khi có lineage đáng tin | Phải xử lý deletions/replays/version drift |
-| Manifest chỉ danh sách shards | Không cần ghép monolithic file | Downstream phải hỗ trợ đọc nhiều shards |
-| Đồng bộ I/O được chia hợp lý | Tăng throughput khi storage còn capacity | Quá nhiều readers làm nghẽn disk/network |
+| Streaming SHA-256 | O(bytes) work, tiny RAM | Adds an extra I/O pass |
+| Inline hashing while writing | Avoids re-reading for initial metrics | Insufficient as an independent validator |
+| Partition-level validation | Runs in parallel across shards | Still needs global cross-partition diff |
+| External sort/merge | Bounded RAM for huge datasets | Uses temp disk and multi-pass I/O |
+| SQL staging + `EXCEPT ALL` | Easy mismatch queries in business schema | Consumes DB temp/sort/hash memory and pool budget |
+| Raw + canonical digest | Verifies both file bytes and logical content | Must pin canonical schema |
+| Record sampling | Fast early smoke test | Never treated as complete proof |
+| Incremental reconciliation | Diffs only changes with trusted lineage | Must handle deletions, replays, and version drift |
+| Manifest listing shards | Avoids merging into one giant file | Downstream must support reading multi-shard outputs |
+| Properly bounded parallel I/O | Boosts throughput while storage has headroom | Too many readers saturate disk/network |
 
-### Bounded memory không có nghĩa bounded disk
+### Bounded Memory Does Not Mean Bounded Disk
 
-External sort với nhiều runs có thể cần nhiều vùng temporary files. Phải budget input/output files, sort spill, retry attempts và staging retention. Nếu disk tạm đầy giữa reconciliation, **không publish partial result**.
+Multi-pass external sorting consumes substantial temporary disk space. Budget space for input/output files, sort spills, retry attempts, and staging retention. If temp disk fills mid-reconciliation, **never publish partial results**.
 
-## 36. Mức tin cậy: sampling, control totals và full diff
+## 36. Confidence Levels: Sampling, Control Totals, and Full Diffs
 
-Có thể chia ba mức:
+Three tiers:
 
-**Level A — Fast screening:** size, file count, checksum, count, min/max, business totals. Phù hợp phát hiện lỗi phổ biến nhanh, nhưng không là chứng nhận 100% record correctness.
+**Level A — Fast screening:** file sizes, file counts, checksums, row counts, min/max, and business totals. Fast at catching common bugs, yet never proves 100% record correctness.
 
-**Level B — Deterministic record verification:** expected/actual canonical records bằng multiset diff, record key/version checks và aggregate invariants. Phù hợp dữ liệu tài chính, ledger hoặc pipeline bắt buộc không thiếu/trùng.
+**Level B — Deterministic record verification:** expected vs. actual canonical records via multiset diff, record key/version checks, and aggregate invariants. Suited for financial data, ledgers, or zero-loss/zero-duplicate pipelines.
 
-**Level C — End-to-end business reconciliation:** ngoài record diff còn kiểm tra side effects và downstream dataset đã dùng đúng published manifest, schema, cutoff, version; tính đúng khi retry/restart.
+**Level C — End-to-end business reconciliation:** beyond record diffs, verifies external side effects and confirms downstream datasets consumed the exact published manifest, schema, cutoff, and version, including across retries/restarts.
 
-### Sampling dùng thế nào?
+### How Should Sampling Be Used?
 
-Có thể kiểm tra ngẫu nhiên một tỷ lệ records sau khi **đã có cơ chế kiểm soát đầu đủ** để phát hiện sớm lệch schema/field mapping. Nhưng một sample 1% **không chứng minh** 99% còn lại đúng. Đừng viết `reconciliation=PASS` chỉ vì sample không tìm được mismatch nếu contract yêu cầu full proof.
+Spot-checking a random percentage of records **alongside complete structural controls** catches schema/mapping drift early. Yet a 1% sample **does not prove** the other 99% are accurate. Never mark `reconciliation=PASS` merely because a sample found no mismatches when the contract demands full proof.
 
-### Hash canonical toàn tập có phải chứng minh chính xác mọi record không?
+### Does a Full-Dataset Canonical Hash Prove Every Record Is Business-Correct?
 
-Một SHA-256 của canonical **sorted, length-framed** records là fingerprint mạnh để kiểm tra equality giữa hai tập được xây độc lập, nhưng việc tạo **expected** vẫn phải dựa trên logic/nguồn đáng tin. Nếu expected và actual dùng cùng hàm biến đổi bị sai, hai hash có thể giống nhau trong khi business rule sai. Cần golden datasets, property tests và business invariants độc lập.
+A SHA-256 over **sorted, length-framed** canonical records is a strong fingerprint proving two independently built sets match, yet generating **expected** still relies on trusted logic/sources. If expected and actual share the same buggy transformation function, both hashes match while business rules fail. Pair with golden datasets, property tests, and independent business invariants.
 
-## 37. Reconciliation report: phát biểu kết quả có bằng chứng
+## 37. Reconciliation Report: Evidence-Backed Verdict
 
-Một report tự chứa nên nêu:
+A self-contained report should state:
 
 ~~~json
 {
@@ -1192,7 +1192,7 @@ Một report tự chứa nên nêu:
 }
 ~~~
 
-Mọi số đều **minh họa**, nhưng accounting equation nhất quán:
+All numbers are **illustrative**, while the accounting equation ties cleanly:
 
 \[
 50{,}000{,}000
@@ -1202,23 +1202,23 @@ Mọi số đều **minh họa**, nhưng accounting equation nhất quán:
 +100{,}000
 \]
 
-### Metadata audit cần thêm
+### Additional Audit Metadata Needed
 
-- Ngày giờ UTC của source snapshot, processing, validation và publish.
-- Tool/library/parser/canonicalizer versions.
-- JobInstance/JobExecution/StepExecution references.
-- File URIs + object versions/generations + SHA-256.
-- Phương pháp đối soát: full multiset, hash, sampling và giới hạn của mỗi phép.
-- Mismatch inventories có URI/hash/row count và quyền truy cập.
-- Người/hệ thống phê duyệt ngoại lệ nếu có.
-- Validation code/version để có thể tái hiện report.
-- Dataset commit marker/immutable manifest pointer khi thành công.
+- UTC timestamps for source snapshot, processing, validation, and publication.
+- Tool, library, parser, and canonicalizer versions.
+- `JobInstance`/`JobExecution`/`StepExecution` references.
+- File URIs + object versions/generations + SHA-256 digests.
+- Reconciliation method: full multiset, hash, sampling, and each check's limits.
+- Mismatch inventories with URIs, hashes, row counts, and access controls.
+- Approvers of any granted exceptions.
+- Validation code/version so reports are reproducible.
+- Dataset commit marker / immutable manifest pointer upon success.
 
-**Report chính là một artifact phải được bảo vệ.** Nếu report có `PASS` nhưng output object đã bị ghi đè sau đó, proof không còn đúng; pin version hoặc dùng immutable paths.
+**The report itself is a protected artifact.** If a report states `PASS` and the output object is overwritten afterward, the proof is invalidated; pin versions or enforce immutable paths.
 
-## 38. Quality gate: PASS, FAIL và ngoại lệ được phê duyệt
+## 38. Quality Gate: `PASS`, `FAIL`, and Approved Exceptions
 
-Một state machine minh bạch:
+A transparent state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -1233,98 +1233,98 @@ stateDiagram-v2
     COMMITTED --> [*]
 ~~~
 
-Đây là state machine **do ứng dụng thiết kế**, không phải enum Spring Batch mặc định.
+This is an **application-designed** state machine, not a default Spring Batch enum.
 
-### Có cho phép reject không?
+### Are Rejects Permitted?
 
-Phụ thuộc nghiệp vụ:
+Depends on the domain:
 
-- Dữ liệu tài chính bắt buộc đủ: `rejected=0` hoặc điều kiện nghiệp vụ được phê duyệt.
-- ETL analytics có thể cho reject dưới threshold với **reject inventory đầy đủ**, alert và remediation.
-- Batch làm sạch dữ liệu có thể kỳ vọng một tỷ lệ filter nhưng phải xác minh filter rule.
-- Một file thiếu hoặc checksum sai thường là **hard FAIL**, không nên bỏ qua chỉ vì reject rate thấp.
+- Strict financial feeds: `rejected=0` or an explicitly approved business rule.
+- Analytics ETL: may allow rejects under a threshold with a **complete reject inventory**, alerts, and remediation.
+- Data-cleansing batches: may expect a filter rate, while still validating filter rules.
+- A missing file or checksum mismatch is almost always a **hard `FAIL`**, never ignored just because the overall reject rate is low.
 
-**Ngưỡng chất lượng phải được định nghĩa trước run**, không sửa threshold sau khi thấy mismatch rồi coi đó là PASS mặc định. Ngoại lệ có thể được chấp nhận nhưng cần audit, phạm vi ảnh hưởng, sign-off và trạng thái riêng như `PASS_WITH_APPROVED_EXCEPTIONS` nếu tổ chức dùng.
+**Quality thresholds must be locked before the run**, never relaxed after seeing mismatches just to force a `PASS`. Exceptions may be granted with audit trails, blast-radius analysis, sign-off, and a distinct status like `PASS_WITH_APPROVED_EXCEPTIONS` if used by the organization.
 
-### Khi publication thất bại sau đối soát PASS
+### When Publication Fails After Reconciliation Passes
 
-Không cần xử lý lại 50 triệu records chỉ vì ghi marker bị timeout. Đọc trạng thái commit marker/ledger và retry **idempotent publish**. Tách reconciliation outcome khỏi publication outcome để tránh double output.
+You do not need to reprocess 50 million records just because writing the marker timed out. Inspect the commit marker/ledger state and retry **idempotent publication**. Decouple reconciliation outcomes from publication outcomes to avoid double outputs.
 
-## 39. Metrics và cảnh báo vận hành
+## 39. Operational Metrics and Alerts
 
-| Metric gợi ý | Mục đích |
+| Suggested metric | Purpose |
 | --- | --- |
-| `file_input_snapshot_mismatch_total` | Source version/hash bị thay đổi |
-| `file_partition_expected_count` | Số partitions phải có |
-| `file_partition_validated_count` | Số validated outputs |
-| `file_partition_failed_count` | Bao nhiêu partitions không PASS |
-| `file_reconciliation_missing_total` | Số missing occurrences |
-| `file_reconciliation_extra_total` | Số unexpected occurrences |
-| `file_reconciliation_value_mismatch_total` | Số value mismatches |
-| `file_reconciliation_rejected_total` | Số reject records |
-| `file_reconciliation_validation_seconds` | Thời gian validation |
-| `file_output_publish_lag_seconds` | Thời gian từ close đến commit marker |
-| `file_output_bytes_verified_total` | Bytes thực đã hash/verify |
-| `file_merge_read_bytes_total` | I/O merge |
-| `file_staging_orphan_count` | Partial attempts chưa cleanup |
-| `file_publication_failures_total` | Commit marker/upload/move lỗi |
-| `batch_job_end_to_end_seconds` | SLA toàn pipeline |
+| `file_input_snapshot_mismatch_total` | Source version/hash altered |
+| `file_partition_expected_count` | Expected partition count |
+| `file_partition_validated_count` | Validated partition outputs |
+| `file_partition_failed_count` | Partitions failing validation |
+| `file_reconciliation_missing_total` | Missing record occurrences |
+| `file_reconciliation_extra_total` | Unexpected record occurrences |
+| `file_reconciliation_value_mismatch_total` | Value mismatches |
+| `file_reconciliation_rejected_total` | Rejected record count |
+| `file_reconciliation_validation_seconds` | Validation duration |
+| `file_output_publish_lag_seconds` | Time from close to commit marker |
+| `file_output_bytes_verified_total` | Actual bytes hashed/verified |
+| `file_merge_read_bytes_total` | Merge I/O volume |
+| `file_staging_orphan_count` | Uncleaned partial attempts |
+| `file_publication_failures_total` | Commit marker/upload/move errors |
+| `batch_job_end_to_end_seconds` | End-to-end pipeline SLA |
 
-Tên metrics trên là **gợi ý schema**, không mặc nhiên là metrics do Spring Batch tạo ra.
+These metric names are **schema suggestions**, not automatically emitted by Spring Batch.
 
-### Tránh high cardinality
+### Avoid High Cardinality
 
-`filePath`, `sourceGeneration`, `jobExecutionId` và `partitionName` có thể tăng không giới hạn nếu dùng làm metric labels. Ưu tiên metrics tổng hợp theo `job`, `stage`, `status`, `errorCategory`; để exact path/ID trong structured logs và reconciliation report.
+`filePath`, `sourceGeneration`, `jobExecutionId`, and `partitionName` grow unboundedly if used as metric labels. Keep metrics aggregated by `job`, `stage`, `status`, and `errorCategory`; store exact paths and IDs in structured logs and reconciliation reports.
 
-### Hai metric bắt buộc xem cùng nhau
+### Two Metric Pairs That Must Be Read Together
 
-- `outputRecordsVerified` và `sourceLogicalRecords` theo accounting rules.
-- `validationDuration` và `jobEndToEndDuration`.
+- `outputRecordsVerified` alongside `sourceLogicalRecords` under accounting rules.
+- `validationDuration` alongside `jobEndToEndDuration`.
 
-Một job xử lý nhanh nhưng validation kéo dài quá SLA vẫn không đạt mục tiêu. Một job nhanh với missing/duplicate records cũng không đạt.
+A job that processes fast yet exceeds the SLA during validation still misses its SLA. A fast job with missing or duplicate records likewise fails.
 
-## 40. Bảo mật và dữ liệu nhạy cảm trong báo cáo đối soát
+## 40. Security and Sensitive Data in Reconciliation Reports
 
-Đối soát có thể vô tình tạo **bản sao dữ liệu** ở nhiều nơi:
+Reconciliation can inadvertently scatter **data copies** across many places:
 
 - Staged raw/canonical files.
-- Reject files chứa dòng lỗi nguyên văn.
+- Reject files containing raw offending lines.
 - Mismatch samples.
 - SQL staging tables.
 - Hash inventories.
-- Debug logs và report attachments.
-- Temporary sort files trên local disk.
+- Debug logs and report attachments.
+- Temporary local-disk sort files.
 - Archived old attempts.
 
-### Chính sách cần có
+### Required Policies
 
-- Không log raw row có PII chỉ để chứng minh missing.
-- Dùng surrogate ID/pseudonymized key khi đủ.
-- Áp dụng ACL và encryption cho staging, reject và report artifacts.
-- Xóa/rotate temp files sau retention, nhất là external-sort spills.
-- Pin source/output versions và kiểm tra integrity trước khi dùng.
-- Quản lý keys riêng nếu dùng HMAC/chữ ký; SHA-256 alone **không chứng minh nguồn đáng tin**.
-- Hạn chế path traversal, archive extraction traversal và output paths lấy từ user input.
-- Có chính sách cleanup theo business/legal retention, không tự xóa failed attempts trước khi điều tra xong.
+- Never log raw PII rows merely to prove a record was missing.
+- Use surrogate IDs or pseudonymized keys whenever sufficient.
+- Apply ACLs and encryption to staging, reject, and report artifacts.
+- Purge/rotate temp files per retention, especially external-sort spills.
+- Pin source/output versions and verify integrity before reading.
+- Manage signing keys separately if using HMACs/signatures; SHA-256 alone **does not prove a trusted source**.
+- Block path traversal, archive extraction traversal, and user-supplied output paths.
+- Align cleanup with business/legal retention—never auto-delete failed attempts before investigations finish.
 
-**Hash không làm dữ liệu trở thành vô hại.** Hash của một ID có entropy thấp có thể bị đoán bằng dictionary; không coi hash business key mặc định là ẩn danh hóa hoàn toàn.
+**Hashing does not make data harmless.** Hashes of low-entropy IDs can be reversed via dictionary attacks; never treat hashed business keys as complete anonymization.
 
-## 41. Unit test những bất biến đối soát
+## 41. Unit-Testing Reconciliation Invariants
 
-Unit tests nên bắt lỗi dù không có worker cluster thật:
+Unit tests should catch bugs without needing a full worker cluster:
 
-1. Accounting equations giữ đúng khi accepted/filtered/rejected/dedup.
-2. Count bằng nhau nhưng key multiset khác → FAIL.
-3. Duplicate hợp lệ theo contract được giữ đúng multiplicity.
-4. Canonicalizer phân biệt NULL, empty, delimiter và Unicode theo schema.
-5. Đổi LF ↔ CRLF hoặc column formatting không làm semantic comparison sai nếu contract cho phép.
-6. Một payload canonical field đổi → digest/field diff thay.
-7. CSV quoted multiline được parser coi là một record.
-8. Range coverage không có gap/overlap.
-9. One-to-many expected children được đếm đúng.
-10. Amount sum dùng integer minor units/decimal scale chính xác.
+1. Accounting equations hold across accepted, filtered, rejected, and deduplicated sets.
+2. Equal counts with differing key multisets → `FAIL`.
+3. Contract-valid duplicates preserve exact multiplicity.
+4. Canonicalizer distinguishes `NULL`, empty strings, delimiters, and Unicode per schema.
+5. LF ↔ CRLF or column-formatting changes do not break semantic comparison when permitted by contract.
+6. Modifying one canonical payload field changes the digest/field diff.
+7. Quoted multiline CSV records parse as single logical records.
+8. Range coverage has zero gaps and zero overlaps.
+9. One-to-many expected child counts tally accurately.
+10. Monetary sums use exact integer minor units or fixed decimal scales.
 
-### Ví dụ JUnit 5: count bằng vẫn FAIL
+### JUnit 5 Example: Equal Counts Still Fail
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1359,43 +1359,43 @@ class ReconcileBagTest {
 }
 ~~~
 
-Ví dụ dùng in-memory `Map` chỉ dành cho dataset nhỏ/unit test. Với vài chục triệu rows, dùng staging DB hoặc external sort theo phần 16–17.
+An in-memory `Map` is only for small datasets and unit tests. For tens of millions of rows, use SQL staging or external sorting as in sections 16–17.
 
-## 42. Integration tests với Spring Batch và storage thật
+## 42. Integration Tests with Spring Batch and Real Storage
 
-Một integration test cần dựng input snapshot, JobRepository, reader/writer và validator; với remote worker, thêm shared storage và middleware tương ứng.
+An integration test needs an input snapshot, `JobRepository`, readers/writers, and validators; for remote workers, add shared storage and matching middleware.
 
-| Kịch bản | Assertions |
+| Scenario | Assertions |
 | --- | --- |
-| Một file nhỏ, không lỗi | PASS, count/hash/key diff đúng |
-| CSV quoted multiline | Parser không chia record sai |
-| UTF-8 BOM và CRLF | Header/record count đúng contract |
-| Invalid row | Reject inventory có reason; accounting balanced |
-| Filtered data | Không báo missing nếu rule loại hợp lệ |
-| Duplicate input event | Unique accepted và duplicatesSuppressed đúng |
-| Partition gap | Global validation FAIL |
-| Partition overlap | Cross-partition duplicate detect FAIL |
-| Hai partitions song song | Output paths riêng, không interleaving |
-| Same partition retry | Chỉ một validated attempt được selected |
-| Chunk rollback | Partial staged bytes không được publish |
-| Writer crash trước close | Artifact không được coi VALIDATED |
-| Storage copy interrupted | Output checksum/generation mismatch FAIL |
-| Merge thiếu một file | Partition inventory mismatch FAIL |
-| Manifest chứa wrong version | Source snapshot mismatch FAIL |
-| Object commit marker timeout | Idempotent recovery, không publish revision trùng |
-| Producer ghi đè input trong run | Fail hoặc lock đúng immutable version |
-| Worker JVM khác nhau | Manifest URIs đều accessible |
-| Reconciliation fails | Không có COMMITTED marker |
+| Small clean file | `PASS`; counts/hashes/key diffs match |
+| Quoted multiline CSV | Parser never splits logical records wrongly |
+| UTF-8 BOM and CRLF | Header/record counts honor contract |
+| Invalid row | Reject inventory records reason; accounting balances |
+| Filtered data | Excluded rows are not flagged missing |
+| Duplicate input events | `acceptedUnique` and `duplicatesSuppressed` accurate |
+| Partition gap | Global validation `FAIL`s |
+| Partition overlap | Cross-partition duplicate detection `FAIL`s |
+| Two parallel partitions | Separate output paths; zero interleaving |
+| Same partition retried | Exactly one validated attempt selected |
+| Chunk rollback | Partial staged bytes are never published |
+| Writer crash before close | Artifact never marked `VALIDATED` |
+| Interrupted storage copy | Output checksum/generation mismatch `FAIL`s |
+| Merge missing one file | Partition inventory mismatch `FAIL`s |
+| Manifest holds wrong version | Source snapshot mismatch `FAIL`s |
+| Object commit marker timeout | Idempotent recovery; no duplicate publish revisions |
+| Producer overwrites input mid-run | Fails or stays locked on immutable version |
+| Separate worker JVMs | All manifest URIs accessible |
+| Reconciliation fails | Zero `COMMITTED` markers emitted |
 
-**Đừng chỉ assert StepExecution COMPLETED.** Kiểm tra **bytes thực**, records logic, business key/version values và publication state.
+**Never assert only `StepExecution` `COMPLETED`.** Verify **actual bytes**, logical records, business key/version values, and publication state.
 
-### Tránh test flaky
+### Avoiding Flaky Tests
 
-Dùng polling theo điều kiện với deadline hữu hạn, không dựa vào `Thread.sleep(3000)` cố định để chờ remote workers. Inject failure tại các mốc transaction/file-close/upload/commit-marker rõ, không dựa hoàn toàn vào timing ngẫu nhiên.
+Use bounded conditional polling instead of fixed `Thread.sleep(3000)` waits for remote workers. Inject faults at explicit transaction, file-close, upload, and commit-marker hooks rather than relying on random timing.
 
-## 43. Fault injection: kiểm tra crash windows thực
+## 43. Fault Injection: Testing Real Crash Windows
 
-Một ma trận lỗi cần thiết cho production:
+An essential production fault matrix:
 
 ~~~mermaid
 sequenceDiagram
@@ -1408,37 +1408,37 @@ sequenceDiagram
 
     S->>W: Immutable input
     W->>O: Write staged partition
-    W--xO: Crash trước close
-    Note over W,O: Partial attempt phải bị loại
-    W->>O: Retry attempt mới
+    W--xO: Crash before close
+    Note over W,O: Partial attempt must be discarded
+    W->>O: Retry new attempt
     V->>O: Read and validate
     O-->>V: Exact bytes/version
-    V->>P: Commit manifest khi PASS
+    V->>P: Commit manifest on PASS
     P-->>C: Visible committed version
 ~~~
 
-### Những lần inject lỗi quan trọng
+### Critical Fault Injection Points
 
-- Trước và sau chunk checkpoint.
-- Ngay trước writer `close()` và ngay sau writer close.
-- Khi file đang hash/upload.
-- Sau validation, trước ghi output manifest.
-- Sau manifest tạo, trước commit marker.
-- Commit marker thành công nhưng worker/finalizer không nhận reply.
-- Hai finalizers cùng cố publish một logicalRunId.
-- Hai worker cùng nhận một logical partition do timeout/ownership bug.
-- Storage đầy trong bước external sort.
-- Object version bị thay khi consumer đang đọc.
-- Worker bị kill trước khi flush log/metric.
-- Cleanup chạy nhầm trước khi reconciliation kết thúc.
+- Before and after chunk checkpoints.
+- Right before writer `close()` and right after writer `close()`.
+- Mid-hash or mid-upload.
+- After validation, before writing the output manifest.
+- After manifest creation, before writing the commit marker.
+- Commit marker succeeds, yet worker/finalizer misses the reply.
+- Two finalizers racing to publish the same `logicalRunId`.
+- Two workers receiving the same logical partition via timeout/ownership bugs.
+- Disk full during external sorting.
+- Object version altered while consumer is reading.
+- Worker killed before flushing logs/metrics.
+- Cleanup firing prematurely before reconciliation completes.
 
-Assertions phải xác nhận **không có partial dataset được công bố**, recovery idempotent và final manifest chỉ chứa đúng một output per partition.
+Assertions must confirm **zero partial datasets are published**, recovery is idempotent, and the final manifest holds exactly one output per partition.
 
-## 44. Case study: 50 triệu giao dịch, 16 partitions
+## 44. Case Study: 50 Million Transactions, 16 Partitions
 
-Một hệ thống chuẩn hóa **50.000.000 giao dịch** trong **60 phút**, từ tệp CSV nén và xuất các shards JSONL cho downstream. Input được chốt theo immutable generation. Job chạy 16 partitions trên 8 worker JVM.
+A system normalizes **50,000,000 transactions** within **60 minutes** from compressed CSVs and emits JSONL shards downstream. Inputs are pinned to an immutable generation. The job runs 16 partitions across 8 worker JVMs.
 
-Throughput nguồn lý tưởng tối thiểu:
+Minimum ideal source throughput:
 
 \[
 R_\text{required}
@@ -1446,241 +1446,241 @@ R_\text{required}
 \approx 13{,}889\ \mathrm{records/s}
 \]
 
-Đây là tốc độ nguồn cần thiết **nếu không có overhead**; SLA thực còn bao gồm extract/sharding, validation, merge/publish, retries và tail latency.
+This is the required rate **assuming zero overhead**; real SLAs must also cover extraction/sharding, validation, merging/publishing, retries, and tail latency.
 
-### Phân loại đầu vào
+### Input Breakdown
 
-Giả định theo business contract:
+Assumed per business contract:
 
-| Nhóm | Số lượng |
+| Bucket | Count |
 | --- | ---: |
-| Unique accepted | 49.200.000 |
-| Business filtered | 400.000 |
-| Duplicate suppressed | 300.000 |
-| Rejected | 100.000 |
-| **Input tổng** | **50.000.000** |
+| Unique accepted | 49,200,000 |
+| Business filtered | 400,000 |
+| Duplicate suppressed | 300,000 |
+| Rejected | 100,000 |
+| **Total input** | **50,000,000** |
 
-Output đúng theo hợp đồng one-to-one cho unique accepted là **49.200.000 records**. Chỉ nhìn `readCount - writeCount = 800.000` không đủ biết mất dữ liệu hay lọc hợp lệ; các nhóm trên giải thích từng occurrence.
+Correct one-to-one output for unique accepted is **49,200,000 records**. Looking only at `readCount - writeCount = 800,000` cannot distinguish data loss from valid filtering; the buckets above account for every occurrence.
 
-### Thiết kế ban đầu có lỗi
+### Flawed Initial Design
 
-- Input được chia theo newline byte offset, làm một số CSV multiline records bị cắt đôi.
-- Workers ghi file names dựa vào thread name và đôi lúc reuse path.
-- Một partition retry để lại partial file, merge lấy cả attempt cũ.
-- JobRepository báo các steps cuối COMPLETED, nhưng output có missing/trùng.
-- Không có commit marker nên consumer có thể đọc output khi merge còn chạy.
+- Input was split on newline byte offsets, slicing several multiline CSV records in half.
+- Workers named output files after thread names and occasionally reused paths.
+- One partition retry left a partial file, and the merge picked up the old attempt too.
+- `JobRepository` marked final steps `COMPLETED`, yet outputs had missing and duplicated records.
+- No commit marker existed, so consumers read outputs while merging was still running.
 
-**Root cause:** scaling song song được triển khai trước khi định nghĩa source snapshot và publication/reconciliation contract.
+**Root cause:** parallel scaling was implemented before defining source snapshot, publication, and reconciliation contracts.
 
-### Thiết kế cải tiến
+### Improved Design
 
-1. Khóa immutable source generation và source SHA-256.
-2. Dùng CSV-aware sharding thành 16 nguồn records hợp lệ.
-3. Mỗi partition có deterministic identity và output attempt path riêng.
-4. Worker ghi staging, không publish trực tiếp.
-5. Partition validator đóng/đọc lại file, xác minh SHA/count/format/record inventory.
-6. Global reconciler tính accounting 50 triệu và full key/version multiset diff.
-7. Đối chiếu totals theo currency/date, không chỉ một grand total.
-8. Finalizer tạo immutable manifest và COMMITTED marker cuối cùng.
-9. Consumer chỉ xử lý exact object generations trong committed manifest.
-10. Crash/restart chỉ chọn một validated attempt, giữ audit failed attempts.
+1. Lock immutable source generation and source SHA-256.
+2. Perform CSV-aware sharding into 16 valid record sources.
+3. Give each partition a deterministic identity and isolated output attempt path.
+4. Workers write to staging, never publishing directly.
+5. Partition validator closes/reads back files and verifies SHA/count/format/record inventory.
+6. Global reconciler checks the 50M accounting equation and full key/version multiset diff.
+7. Reconcile totals by currency and date, not just one grand total.
+8. Finalizer emits the immutable manifest and `COMMITTED` marker last.
+9. Consumers read only exact object generations listed in the committed manifest.
+10. On crashes/restarts, select only one validated attempt while retaining failed attempts for auditing.
 
-### Benchmark giả định
+### Hypothetical Benchmarks
 
-| Cấu hình | Throughput xử lý nguồn | Thời gian lý tưởng 50M/R | Đối soát |
+| Configuration | Source throughput | Ideal 50M/R time | Reconciliation |
 | --- | ---: | ---: | --- |
-| 4 workers, merge serial | 9.000 records/s | 92,6 phút | Chưa hoàn chỉnh |
-| 8 workers, storage contention | 12.000 records/s | 69,4 phút | Có discrepancy |
-| 8 workers, sharding an toàn | 16.200 records/s | 51,4 phút | PASS khi chưa cộng validation |
-| 12 workers, cùng storage bottleneck | 16.400 records/s | 50,8 phút | PASS, lợi ích biên nhỏ |
-| 8 workers, optimized validation/merge | 16.200 records/s | 51,4 phút xử lý | PASS end-to-end chỉ nếu validation/publish trong ngân sách |
+| 4 workers, serial merge | 9,000 records/s | 92.6 min | Incomplete |
+| 8 workers, storage contention | 12,000 records/s | 69.4 min | Discrepancies found |
+| 8 workers, safe sharding | 16,200 records/s | 51.4 min | `PASS` before validation time |
+| 12 workers, same storage bottleneck | 16,400 records/s | 50.8 min | `PASS`, tiny marginal gain |
+| 8 workers, optimized validation/merge | 16,200 records/s | 51.4 min processing | End-to-end `PASS` only if validation/publish fit budget |
 
-Số liệu **giả định**, không phải benchmark thực của Spring Batch. Dòng cuối chưa chứng minh đạt 60 phút: validation và publish phải hoàn tất trong khoảng **8,6 phút còn lại**, hoặc được pipeline an toàn để giảm tổng wall-clock.
+Numbers are **hypothetical**, not real Spring Batch benchmarks. Even the last row does not guarantee 60 minutes: validation and publishing must finish within the remaining **8.6 minutes**, or be safely pipelined to cut total wall-clock time.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- Source manifest pin immutable generation.
-- Đủ 16 partition outputs hợp lệ, không double-attempt.
-- Accounting: 50M = 49,2M + 0,4M + 0,3M + 0,1M.
-- Đúng 49,2M output records, key/value multiset diff = 0.
-- Reject inventory đủ 100.000 rows có reason/audit.
-- Hash/size của mọi output đúng và không bị sửa sau validation.
-- COMMITTED marker chỉ xuất hiện sau PASS.
-- Thử kill worker giữa chunk, merge, marker vẫn recovery an toàn.
-- **Tổng thời gian end-to-end** dưới SLA với headroom cho lỗi thông thường.
+- Source manifest pins an immutable generation.
+- All 16 partition outputs valid with zero double-attempts.
+- Accounting: 50M = 49.2M + 0.4M + 0.3M + 0.1M.
+- Exactly 49.2M output records; key/value multiset diff = 0.
+- Reject inventory holds all 100,000 rows with reasons/audit trails.
+- Hashes/sizes of every output match and stay untouched after validation.
+- `COMMITTED` marker appears only after `PASS`.
+- Killing workers mid-chunk, mid-merge, and mid-marker recovers cleanly.
+- **Total end-to-end runtime** stays under SLA with headroom for routine faults.
 
-**Bài học:** scaling file chỉ thành công khi **throughput, tính đúng dữ liệu và publication integrity** cùng đạt mục tiêu.
+**Lesson:** file scaling succeeds only when **throughput, data correctness, and publication integrity** all meet targets together.
 
-## 45. Runbook khi phát hiện output mismatch
+## 45. Runbook When an Output Mismatch Is Detected
 
-Khi validation FAIL, **không công bố dataset** và không retry ngẫu nhiên cả job ngay lập tức.
+When validation `FAIL`s, **never publish the dataset** and never immediately re-run the whole job at random.
 
-**Bước 1 — Cố định bằng chứng.** Giữ source manifest, exact input generation, staged output versions, partition manifests, JobExecution IDs và mismatch report.
+**Step 1 — Preserve evidence.** Freeze the source manifest, exact input generation, staged output versions, partition manifests, `JobExecution` IDs, and mismatch report.
 
-**Bước 2 — Phân loại sai lệch.** Missing file, wrong SHA, parse error, count mismatch, duplicate, missing key, changed value, business total mismatch hay wrong source version?
+**Step 2 — Classify the discrepancy.** Missing file, wrong SHA, parse error, count mismatch, duplicate, missing key, changed value, business total mismatch, or wrong source version?
 
-**Bước 3 — Kiểm tra partition coverage.** Danh sách expected vs actual partitions, ranges và file-per-partition attempt selection.
+**Step 3 — Check partition coverage.** Compare expected vs. actual partitions, ranges, and per-partition attempt selections.
 
-**Bước 4 — Kiểm tra retries.** Có partial attempt được gộp, writer append trùng hoặc job restart đọc lại input mới không?
+**Step 4 — Check retries.** Was a partial attempt merged, did a writer append duplicates, or did a restart read mutated inputs?
 
-**Bước 5 — Kiểm tra parser.** CSV quotes/multiline, BOM, encoding, gzip boundaries, null/decimal/timestamp canonicalization.
+**Step 5 — Check the parser.** Inspect CSV quoting/multiline handling, BOM, encoding, gzip boundaries, and null/decimal/timestamp canonicalization.
 
-**Bước 6 — So record inventories.** Lấy sample missing/extra với business key+version, sau đó chạy full diff để xác định phạm vi.
+**Step 6 — Inspect record inventories.** Pull sample missing/extra rows by `(businessKey, version)`, then run a full diff to measure scope.
 
-**Bước 7 — Kiểm tra merge/publish.** Downstream có đang dùng manifest/generation cũ? Marker có được công bố quá sớm không?
+**Step 7 — Check merge/publish.** Is downstream reading an old manifest/generation, or was a marker published too early?
 
-**Bước 8 — Chọn remediation.** Sửa partitioner/parser/writer, chạy lại **chỉ logical partitions bị ảnh hưởng** khi có thể chứng minh ổn định; hoặc tạo một run revision mới nếu source/transform contract thay đổi.
+**Step 8 — Choose remediation.** Fix the partitioner/parser/writer and re-run **only affected logical partitions** when stability is proven, or mint a new run revision if source/transform contracts changed.
 
-**Bước 9 — Validate lại độc lập.** Hash staged files, counts, multiset diff và business totals; không dùng kết quả “PASS cũ” sau khi sửa artifact.
+**Step 9 — Independently revalidate.** Re-hash staged files, recheck counts, multiset diffs, and business totals—never reuse an "old `PASS`" after modifying artifacts.
 
-**Bước 10 — Publish có kiểm soát.** Commit manifest/marker idempotent, thông báo consumer đúng version rồi dọn orphan staging theo retention.
+**Step 10 — Controlled publish.** Commit the manifest/marker idempotently, notify consumers of the exact version, then clean up orphaned staging per retention rules.
 
-Không tự đánh dấu PASS do sự khác biệt nhỏ “có vẻ chấp nhận được” khi chưa có policy được duyệt.
+Never force `PASS` on a "small, seemingly acceptable" discrepancy without an approved exception policy.
 
-## 46. Các ngộ nhận cần tránh
+## 46. Misconceptions to Avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Job COMPLETED là mọi file đã đúng.” | Step status không đọc lại contents của output. |
-| “readCount = writeCount nghĩa không mất record.” | Missing có thể được bù bởi duplicate. |
-| “Cùng SHA-256 là business đúng.” | Hash xác nhận bytes, không xác nhận logic nguồn. |
-| “Khác raw hash tức dữ liệu logic khác.” | Encoding/order/compression khác vẫn có thể cùng records. |
-| “CSV mỗi dòng vật lý là một record.” | Quoted multiline phá giả định này. |
-| “Chia .gz theo byte offsets dễ như text.” | Gzip stream thường không splittable tùy ý. |
-| “Partition ranges có tên khác là không overlap.” | Phải kiểm chứng boundaries và source inventory. |
-| “@StepScope tạo writer riêng cho từng chunk thread.” | Scope theo StepExecution. |
-| “Rollback chunk tự xóa bytes file.” | File không mặc nhiên transactional như JDBC. |
-| “Ghi file cùng path trên hai JVM vẫn an toàn.” | Có thể interleaving/truncate/race. |
-| “Writer báo DONE thì file đã flush/close.” | Cần kiểm chứng lifecycle và storage. |
-| “Atomic rename một file publish được toàn dataset.” | Nhiều files cần commit marker/manifest. |
-| “Object storage rename là atomic.” | Thường copy+delete; phải có publication protocol. |
-| “ETag luôn là MD5 raw content.” | Không đúng với mọi provider/multipart. |
-| “EXCEPT thay được EXCEPT ALL.” | EXCEPT loại multiplicities, bỏ sót lỗi duplicate. |
-| “Hash XOR toàn file là proof mạnh.” | Duplicates có thể triệt tiêu. |
-| “Merge tất cả attempts sẽ đủ dữ liệu.” | Có thể nhân đôi partial output. |
-| “Thêm worker luôn làm nhanh validation.” | Storage/I/O/sort/DB có thể bão hòa. |
-| “Sampling 1% chứng minh 100% đúng.” | Sampling chỉ phát hiện xác suất. |
-| “Không có reject nghĩa dữ liệu chuẩn.” | Có thể silent filter/parser loss. |
-| “Consumer có thể tự quét staging.” | Có thể đọc partial output trước commit marker. |
-| “Read count cộng qua restarts bằng input unique.” | Replays có thể bị đếm nhiều lần. |
+| "Job `COMPLETED` means all files are right." | Step status never re-reads output contents. |
+| "`readCount = writeCount` means zero lost records." | Missing records can be masked by duplicates. |
+| "Matching SHA-256 means business correctness." | Hashes verify bytes, not upstream logic. |
+| "Different raw hashes mean different logical data." | Encoding, ordering, or compression changes alter raw bytes for identical records. |
+| "Every physical CSV line is one record." | Quoted multiline fields break that assumption. |
+| "Splitting `.gz` by byte offsets is as easy as text." | Gzip streams are not arbitrarily splittable. |
+| "Differently named partition ranges cannot overlap." | You must verify boundaries and source inventory. |
+| "`@StepScope` gives every chunk thread its own writer." | Scope is per `StepExecution`. |
+| "Chunk rollback deletes written file bytes." | Files are not natively transactional like JDBC. |
+| "Writing to the same path from two JVMs is safe." | Causes interleaving, truncation, and races. |
+| "Writer reporting `DONE` means the file flushed/closed." | Must verify lifecycle and storage state. |
+| "Atomic renaming of one file publishes the whole dataset." | Multi-file datasets need a commit marker/manifest. |
+| "Object storage rename is atomic." | Usually copy+delete; requires a publication protocol. |
+| "ETag is always raw content MD5." | False across many providers and multipart uploads. |
+| "`EXCEPT` can replace `EXCEPT ALL`." | `EXCEPT` drops multiplicities, hiding duplicate bugs. |
+| "XORing row hashes is strong dataset proof." | Duplicate occurrences cancel out under XOR. |
+| "Merging all attempts captures all data." | Duplicates partial outputs. |
+| "Adding workers always speeds up validation." | Storage/I/O/sorting/DB can saturate. |
+| "1% sampling proves 100% accuracy." | Sampling only catches probabilistic errors. |
+| "Zero rejects mean clean data." | Could indicate silent filter or parser drops. |
+| "Consumers can scan staging directly." | Risks reading partial outputs before the commit marker. |
+| "Summing `readCount` across restarts equals unique inputs." | Replays get counted multiple times. |
 
-## 47. Checklist đưa vào production
+## 47. Production Readiness Checklist
 
-- [ ] Có source manifest cho **immutable file/directory snapshot**.
-- [ ] Input path/version/generation được pin qua retry/restart.
-- [ ] Schema, CSV dialect, encoding, compression và transform version rõ.
-- [ ] Parser xử lý quoted multiline, UTF-8/BOM và trailer đúng.
-- [ ] Quy tắc accepted/filtered/rejected/dedup disjoint và đầy đủ.
-- [ ] Hợp đồng one-to-one/one-to-many/aggregation được tài liệu hóa.
-- [ ] Business key/version/occurrence identity đủ cho multiset diff.
-- [ ] File SHA-256 và logical canonical comparison được phân biệt rõ.
-- [ ] Canonical schema có framing, decimal/timezone/null semantics cố định.
-- [ ] Partitioner không gap/overlap và deterministic qua restart.
-- [ ] Mỗi partition ghi staged file riêng, không concurrent append chung path.
-- [ ] File writer restart/checkpoint được kiểm chứng trên storage thật.
-- [ ] Có output attempt identity và policy chọn **đúng một validated attempt**.
-- [ ] Partition manifest được tạo **sau close và readback output**.
-- [ ] Global gate đối chiếu expected partition inventory và source snapshot.
-- [ ] Counts, business totals, key/value multiset và reject inventory đúng.
-- [ ] Validation không chỉ dựa vào StepExecution counters.
-- [ ] Merge không thiếu/trùng files và ordering được định nghĩa.
-- [ ] Không publish khi bất kỳ file/hash/schema/record check quan trọng FAIL.
-- [ ] Local filesystem atomic move chỉ dùng khi provider hỗ trợ.
-- [ ] Object storage dùng immutable artifacts và commit marker/manifest pointer.
-- [ ] Publication idempotent và chống race hai finalizers.
-- [ ] Consumer chỉ đọc exact committed manifest/object generations.
-- [ ] Có ngân sách cho checksum/validation/sort/merge trong **SLA end-to-end**.
-- [ ] Có temp disk, storage và connection pool budgets toàn cluster.
-- [ ] Có retention/cleanup cho partial attempts, rejects và reports.
-- [ ] Logs/metrics không làm lộ PII hoặc tạo high-cardinality labels vô hạn.
-- [ ] Có unit tests của accounting, canonicalization, duplicates và boundaries.
-- [ ] Có integration tests cho restart, rollback, crash, upload và merge.
-- [ ] Có fault injection trước/sau close/validate/commit marker.
-- [ ] Có runbook khi mismatch và chính sách phê duyệt ngoại lệ.
-- [ ] Chỉ công nhận hoàn thành khi **output đúng và đã được công bố an toàn**.
+- [ ] Source manifest exists for an **immutable file/directory snapshot**.
+- [ ] Input paths, versions, and generations stay pinned across retries and restarts.
+- [ ] Schema, CSV dialect, encoding, compression, and transform version are explicit.
+- [ ] Parser handles quoted multiline fields, UTF-8/BOM, and trailers accurately.
+- [ ] Accepted/filtered/rejected/dedup rules are mutually exclusive and exhaustive.
+- [ ] One-to-one, one-to-many, and aggregation contracts are documented.
+- [ ] Business key/version/occurrence identity supports multiset diffing.
+- [ ] File SHA-256 and logical canonical comparison are clearly separated.
+- [ ] Canonical schema fixes framing, decimal, timezone, and null semantics.
+- [ ] `Partitioner` has zero gaps/overlaps and is deterministic across restarts.
+- [ ] Each partition writes to its own staged file with no concurrent appends to shared paths.
+- [ ] File writer restart/checkpoint behavior verified on real storage.
+- [ ] Output attempt identity and policy select **exactly one validated attempt**.
+- [ ] Partition manifest is generated **after closing and reading back outputs**.
+- [ ] Global gate reconciles expected partition inventory against source snapshot.
+- [ ] Counts, business totals, key/value multiset diffs, and reject inventories tie.
+- [ ] Validation never relies solely on `StepExecution` counters.
+- [ ] Merges have zero missing/duplicate files and explicit ordering rules.
+- [ ] Nothing publishes if any critical file/hash/schema/record check `FAIL`s.
+- [ ] Local filesystem atomic move used only where provider-supported.
+- [ ] Object storage uses immutable artifacts and commit markers/manifest pointers.
+- [ ] Publication is idempotent and guards against racing finalizers.
+- [ ] Consumers read strictly from exact committed manifest/object generations.
+- [ ] Checksum, validation, sorting, and merge costs budgeted inside the **end-to-end SLA**.
+- [ ] Cluster-wide budgets defined for temp disk, storage, and connection pools.
+- [ ] Retention and cleanup rules defined for partial attempts, rejects, and reports.
+- [ ] Logs/metrics never leak PII or emit unbounded high-cardinality labels.
+- [ ] Unit tests cover accounting, canonicalization, duplicates, and boundaries.
+- [ ] Integration tests cover restarts, rollbacks, crashes, uploads, and merges.
+- [ ] Fault injection tests cover before/after close, validation, and commit markers.
+- [ ] Mismatch runbook and exception-approval policy documented.
+- [ ] Completion recognized only when **outputs are accurate and safely published**.
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-**1. Vì sao cùng số dòng giữa input và output chưa chứng minh đúng?**
+**1. Why do matching input and output row counts fail to prove correctness?**
 
-Vì một record thiếu có thể được bù bằng một record trùng. Cần key/version multiset hoặc canonical content diff.
+Because one missing record can be masked by one duplicate record. You need a key/version multiset or canonical content diff.
 
-**2. Tệp CSV có trường quoted chứa newline. Vì sao không split theo newline bytes?**
+**2. A CSV has quoted fields containing newlines. Why not split on newline bytes?**
 
-Vì một logical record có thể trải qua nhiều dòng vật lý; split ở giữa quoted field khiến parser hoặc partition coverage sai.
+Because a single logical record can span multiple physical lines; splitting inside a quoted field corrupts parsing and partition coverage.
 
-**3. Khi nào nên so SHA-256 raw input/output trực tiếp?**
+**3. When should you compare raw input and output SHA-256 hashes directly?**
 
-Khi yêu cầu **byte-for-byte equality** (ví dụ copy nguyên vẹn). Nếu có transformation/compression/order khác, dùng canonical record/business reconciliation.
+When **byte-for-byte equality** is required (such as exact copies). Whenever transformation, compression, or reordering occurs, use canonical record and business reconciliation.
 
-**4. Vì sao ETag không phải checksum SHA-256 phổ quát?**
+**4. Why isn't an ETag a universal SHA-256 checksum?**
 
-Semantics phụ thuộc provider, multipart upload và encryption. Phải kiểm chứng thuật toán và phạm vi bytes được đảm bảo.
+Semantics vary by provider, multipart upload structure, and encryption. Always verify the exact algorithm and byte scope guaranteed.
 
-**5. accepted 970.000, filtered 20.000, rejected 10.000 thì input kỳ vọng là bao nhiêu?**
+**5. With 970,000 accepted, 20,000 filtered, and 10,000 rejected, what is the expected input count?**
 
-1.000.000 logical records, với điều kiện ba nhóm không giao nhau và phủ toàn bộ input.
+1,000,000 logical records, assuming the three buckets are disjoint and cover the entire input.
 
-**6. Hai records cùng order_id nhưng khác source_version có phải duplicate không?**
+**6. Are two records with the same `order_id` but different `source_version` automatically duplicates?**
 
-Không mặc nhiên; có thể là hai event versions hợp lệ. Identity/dedup contract phải quyết định.
+Not automatically; they may be two valid event versions. Your identity/deduplication contract decides.
 
-**7. Vì sao EXCEPT ALL hữu ích hơn EXCEPT khi so hai tập output có duplicates hợp lệ?**
+**7. Why is `EXCEPT ALL` more useful than `EXCEPT` when diffing datasets with legitimate duplicates?**
 
-EXCEPT ALL giữ multiplicity. EXCEPT thường chỉ so set nên không phát hiện thiếu/thừa occurrences của cùng record.
+`EXCEPT ALL` preserves multiplicity. Standard `EXCEPT` collapses sets, hiding missing or extra occurrences of the same record.
 
-**8. Vì sao không dùng XOR row hashes làm proof toàn dữ liệu?**
+**8. Why should you not XOR row hashes as whole-dataset proof?**
 
-Vì hai occurrences giống nhau XOR triệt tiêu, khiến một số lỗi duplicates bị che khuất.
+Because two identical occurrences cancel to zero under XOR, hiding duplicate bugs.
 
-**9. Một StepExecution COMPLETED nhưng output file bị truncate trong lúc upload. Gate phải làm gì?**
+**9. A `StepExecution` is `COMPLETED`, yet the output file truncated during upload. What must the gate do?**
 
-Hash/size/readback sẽ FAIL; không publish. Upload/rebuild attempt rồi validate lại theo cùng source snapshot.
+Hash/size/readback checks will `FAIL`; block publication. Re-upload or rebuild the attempt and revalidate against the same source snapshot.
 
-**10. Tại sao cần attemptId khác partitionName?**
+**10. Why keep `attemptId` separate from `partitionName`?**
 
-PartitionName xác định phần việc logic; attemptId xác định một lần ghi output. Khi restart có thể nhiều artifacts, finalizer chọn đúng một validated attempt.
+`partitionName` identifies the logical unit of work; `attemptId` identifies one output-writing attempt. Restarts can produce multiple artifacts, and the finalizer selects one validated attempt.
 
-**11. @StepScope có tự tạo một writer cho mỗi chunk thread không?**
+**11. Does `@StepScope` automatically create one writer per chunk thread?**
 
-Không. Scope gắn với StepExecution; multi-threaded chunks có thể truy cập cùng target bean nên cần thread safety.
+No. Scope is per `StepExecution`; multi-threaded chunks can still access the same target bean and require explicit thread safety.
 
-**12. Khi object storage không có atomic rename, làm sao ngăn downstream đọc partial dataset?**
+**12. When object storage lacks atomic renames, how do you stop downstream from reading partial datasets?**
 
-Upload các immutable objects, validate, tạo final manifest trỏ exact generations, rồi commit marker/pointer cuối; consumer chỉ đọc khi marker đã COMMITTED.
+Upload immutable objects, validate them, build a final manifest pointing to exact generations, and commit a final marker/pointer; consumers read only once the marker is `COMMITTED`.
 
-**13. Vì sao marker phải được tạo sau validation toàn job?**
+**13. Why must the marker be created after job-wide validation?**
 
-Nếu marker xuất hiện khi một partition chưa có, consumer có thể đọc thiếu data rồi ghi kết quả sai.
+If the marker appears while a partition is still missing, consumers can read incomplete data and write bad results downstream.
 
-**14. Nếu merge lấy cả attempt-A partial và attempt-B thành công thì sao?**
+**14. What happens if a merge includes both partial `attempt-A` and successful `attempt-B`?**
 
-Output bị duplicate. Chỉ chọn một validated attempt cho mỗi logical partition.
+Outputs contain duplicates. Select only one validated attempt per logical partition.
 
-**15. Vì sao đọc lại output là cần thiết dù writer đã tự báo hash/count khi ghi?**
+**15. Why must you read back outputs even if the writer reported hashes and counts while writing?**
 
-Writer tự báo không chứng minh file được flush, upload, copy hoặc lưu đúng. Independent readback kiểm tra bytes/records thật trên storage.
+Writer self-reports do not prove the file was flushed, uploaded, copied, or persisted intact. Independent readback verifies real bytes and records on storage.
 
-**16. Sampling 1% không tìm thấy lỗi có được công bố PASS khi hợp đồng yêu cầu full reconciliation?**
+**16. If 1% sampling finds zero errors, can you declare `PASS` when the contract requires full reconciliation?**
 
-Không. Sampling không chứng minh 99% còn lại; cần full multiset/key comparison theo contract.
+No. Sampling does not prove the remaining 99%; run full multiset/key comparison as required by the contract.
 
-**17. Một job 50 triệu records có accepted 49,2 triệu, filtered 0,4 triệu, duplicate 0,3 triệu, rejected 0,1 triệu. Có bị mất 0,8 triệu không?**
+**17. A 50M-record job has 49.2M accepted, 0.4M filtered, 0.3M duplicates, and 0.1M rejected. Did it lose 0.8M records?**
 
-Không nếu mọi nhóm theo contract được ghi nhận và output đúng 49,2 triệu unique accepted records. Cần xác minh reject inventory, duplicate reason và key-level diff.
+No, provided every bucket is accounted for per contract and outputs hold all 49.2M unique accepted records. Still verify reject inventory, duplicate reasons, and key-level diffs.
 
-**18. Một pipeline xử lý nhanh trong 50 phút nhưng reconciliation/publish tốn thêm 20 phút, SLA 60 phút thì đạt không?**
+**18. A pipeline finishes processing in 50 minutes, then reconciliation/publishing takes 20 more minutes under a 60-minute SLA. Did it pass?**
 
-Không; end-to-end là 70 phút, quá SLA. Cần tối ưu toàn pipeline và giữ validation như gate không thể bỏ qua.
+No; end-to-end is 70 minutes, breaching the SLA. Optimize the overall pipeline while keeping validation as an unbypassable gate.
 
-**19. Worker crash sau khi viết 80% file và JobRepository checkpoint đã commit phần nào. Có thể append từ EOF không?**
+**19. A worker crashes after writing 80% of a file and `JobRepository` committed some checkpoints. Can you append from EOF?**
 
-Không tự động. Cần kiểm chứng writer/ItemStream restart semantics và file offset; hoặc ghi attempt mới rồi chọn validated output.
+Not automatically. Verify writer/`ItemStream` restart semantics and file offsets—or write a fresh attempt and pick the validated output.
 
-**20. Thước đo cuối cùng của file scaling thành công là gì?**
+**20. What is the ultimate measure of successful file scaling?**
 
-Dữ liệu được ghi đúng theo source snapshot/transform contract, không thiếu/trùng sai, có checksum/manifest và publication an toàn, có thể restart/reconcile, đồng thời đạt throughput và SLA end-to-end.
+Data written accurately per source snapshot and transform contract, zero unintended gaps or duplicates, verified checksums/manifests and safe publication, clean restart/reconciliation, and meeting throughput and end-to-end SLAs.
 
 ---
 
-**Ghi nhớ:** Đối soát file đầu vào đầu ra không chỉ là `readCount = writeCount` hay `JobExecution COMPLETED`. Phải cố định **input snapshot**, diễn giải **mọi record** theo accepted/filtered/rejected/dedup contract, đối chiếu **business key/version/multiset và control totals**, rồi **đọc lại file thực** để xác minh size/hash/format. Khi scaling nhiều workers, mỗi partition cần output attempt riêng; global validator chọn đúng một validated attempt và chỉ **publish immutable manifest/commit marker sau khi toàn bộ dataset PASS**. Tính đúng dữ liệu, khả năng restart an toàn và SLA end-to-end quan trọng ngang throughput.
+**Key takeaway:** Input-output file reconciliation is not merely `readCount = writeCount` or `JobExecution COMPLETED`. Pin **the input snapshot**, account for **every record** across the accepted/filtered/rejected/dedup contract, verify **business keys/versions/multisets and control totals**, and **read back real files** to confirm sizes, hashes, and formats. When scaling across workers, give every partition isolated output attempts; the global validator picks one validated attempt per partition and **publishes the immutable manifest/commit marker only after the entire dataset passes**. Data correctness, safe restarts, and end-to-end SLAs matter just as much as throughput.

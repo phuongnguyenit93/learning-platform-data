@@ -1,20 +1,20 @@
-# Phân biệt ngữ cảnh giả lập với dữ liệu được lưu qua nhiều request
+# Distinguishing Mock Context from Data Persisted Across Multiple Requests
 
-Một test dùng `@WithMockUser(username = "lan")` có thể đọc được người dùng `lan` và gọi thành công một service được bảo vệ. Nhưng điều đó không chứng minh ứng dụng đã lưu phiên đăng nhập để request tiếp theo tiếp tục nhận ra `lan`. Danh tính giả lập trong test và security context được lưu qua nhiều HTTP request là hai cơ chế khác nhau.
+A test using `@WithMockUser(username = "lan")` can read user `lan` and successfully call a protected service. Yet that does not prove the application persisted a login session so a subsequent request continues to recognize `lan`. A mocked identity inside a test and a security context persisted across multiple HTTP requests are two distinct mechanisms.
 
-Trong module **SPRING_SECURITY_TESTING**, bài học thuộc chương **Ngữ cảnh và vòng đời**, tập trung vào ranh giới giữa `SecurityContext` do test dựng, context được cấp riêng cho một request và context được lưu bởi `SecurityContextRepository`/session. Người học sẽ thực hành với `@WithMockUser`, request postprocessor `user(...)`, `MockMvc`, `formLogin()`, `MockHttpSession` và HTTP client kết nối server thật. Phần cuối đối chiếu mô hình session của Servlet với `WebSession` trong Reactive.
+In the **SPRING_SECURITY_TESTING** module, this lesson belongs to the **Context and Lifecycle** chapter, focusing on the boundary between a test-constructed `SecurityContext`, a context supplied to a single request, and a context persisted by `SecurityContextRepository`/session. Learners will practice with `@WithMockUser`, the `user(...)` request post-processor, `MockMvc`, `formLogin()`, `MockHttpSession`, and HTTP clients connecting to a live server. The final section compares the Servlet session model with `WebSession` in Reactive.
 
-## 1. Ba kiểu trạng thái thường bị nhầm lẫn
+## 1. Three Commonly Confused Kinds of State
 
-Một ứng dụng Spring Security có thể làm việc với nhiều context ở các phạm vi khác nhau:
+A Spring Security application can work with multiple contexts at different scopes:
 
-| Trạng thái | Được tạo bởi | Phạm vi | Mục đích |
+| State | Created by | Scope | Purpose |
 | --- | --- | --- | --- |
-| Test security context | `@WithMockUser`, `@WithAnonymousUser`, listener hoặc code test | Phương thức test và thread JUnit | Mô phỏng principal/authorities cho ca kiểm thử |
-| Request security context | Security filter chain khi xử lý request | Một HTTP request | Cung cấp authentication cho filter, controller và authorization |
-| Context được lưu qua request | `SecurityContextRepository`, thường gắn với HTTP session | Nhiều request của cùng client/session | Khôi phục danh tính đã xác thực cho request sau |
+| Test security context | `@WithMockUser`, `@WithAnonymousUser`, listener, or test code | Test method and JUnit thread | Simulates principal/authorities for a test case |
+| Request security context | Security filter chain while handling a request | A single HTTP request | Supplies authentication to filters, controllers, and authorization |
+| Context persisted across requests | `SecurityContextRepository`, usually tied to an HTTP session | Multiple requests from the same client/session | Restores authenticated identity on subsequent requests |
 
-Có thể hình dung:
+Visualizing this:
 
 ~~~text
 Test method
@@ -24,11 +24,11 @@ Test method
 TestSecurityContextHolder
        │
        ▼
-SecurityContextHolder trên thread JUnit
+SecurityContextHolder on the JUnit thread
        │
-       ├── MockMvc có thể được tích hợp để cấp context cho request giả lập
+       ├── MockMvc can be integrated to pass context into simulated requests
        │
-       └── Không tự ghi context vào session của server thật
+       └── Does not automatically write context to a real server's session
 
 HTTP request 1
   Authorization / login credentials / session cookie
@@ -40,27 +40,27 @@ Security filter chain
 SecurityContextRepository.loadContext(...)
        │
        ▼
-SecurityContextHolder của request
+Request's SecurityContextHolder
        │
-       ├── authentication thành công
+       ├── authentication succeeds
        │
-       └── lưu context nếu cơ chế xác thực/repository yêu cầu
+       └── saves context if required by the auth mechanism/repository
                     │
                     ▼
-             Session hoặc repository
+             Session or repository
                     │
                     ▼
-HTTP request 2 gửi lại session cookie
+HTTP request 2 sends back session cookie
                     │
                     ▼
-SecurityContextRepository tải context đã lưu
+SecurityContextRepository loads saved context
 ~~~
 
-Điểm cốt lõi: một đối tượng context tồn tại trong bộ nhớ của test không tự trở thành dữ liệu được lưu cho client. Để danh tính tồn tại qua nhiều request, ứng dụng phải có cơ chế lưu và khôi phục context, và client phải gửi thông tin liên kết tới trạng thái đã lưu, thường là session cookie.
+Key takeaway: a context object sitting in test memory does not automatically become persisted client state. For an identity to survive across multiple requests, the application must have a mechanism to save and restore the context, and the client must send the identifier linked to that saved state, typically a session cookie.
 
-## 2. @WithMockUser chỉ mô phỏng danh tính cho bài test
+## 2. @WithMockUser Only Mocks an Identity for the Test
 
-`@WithMockUser` là annotation của `spring-security-test`. `WithSecurityContextTestExecutionListener` tạo context giả lập trước khi phương thức test chạy, đặt authentication vào holder của test và dọn trạng thái khi test kết thúc.
+`@WithMockUser` is an annotation from `spring-security-test`. `WithSecurityContextTestExecutionListener` builds a mock context before the test method runs, puts the authentication into the test's holders, and clears state when the test finishes.
 
 ~~~java
 @Test
@@ -76,22 +76,22 @@ void testRunsAsLan() {
 }
 ~~~
 
-Test này hữu ích để kiểm tra method security hoặc logic nghiệp vụ phụ thuộc principal. Nó không thực hiện:
+This test is useful for checking method security or business logic depending on the principal. It does not:
 
-- Gửi username/password tới endpoint đăng nhập.
-- Chạy provider để kiểm tra mật khẩu.
-- Tạo session đăng nhập như một người dùng thật.
-- Ghi `SecurityContext` vào `HttpSessionSecurityContextRepository`.
-- Tạo cookie `JSESSIONID` và gửi cookie đó tới server.
-- Chứng minh request kế tiếp sẽ được xác thực mà không cấp lại danh tính.
+- Submit a username/password to a login endpoint.
+- Run a provider to check a password.
+- Establish a login session like a real user.
+- Write `SecurityContext` into `HttpSessionSecurityContextRepository`.
+- Issue a `JSESSIONID` cookie and transmit that cookie to the server.
+- Prove that the next request will be authenticated without re-supplying an identity.
 
-Sau khi test kết thúc, listener dọn context của test. Việc đó giúp các test độc lập với nhau; nó cũng có nghĩa không thể dựa vào danh tính do annotation tạo để mô phỏng một phiên đăng nhập bền vững giữa các phương thức test.
+When the test ends, the listener clears the test context. That keeps tests independent from one another; it also means you cannot rely on an annotation-created identity to simulate a durable login session across test methods.
 
-Nếu muốn kiểm thử trạng thái đã lưu qua nhiều request, hãy chạy quy trình xác thực thật trong test: gửi login request hoặc credential/token theo cơ chế ứng dụng, giữ session/cookie/token do server phát hành, rồi gửi request tiếp theo bằng dữ liệu đó.
+If you want to test state persisted across multiple requests, execute the real authentication flow in your test: submit a login request or credentials/token per the application's mechanism, keep the session/cookie/token issued by the server, and send subsequent requests with that data.
 
-## 3. Request postprocessor user(...) cũng là danh tính giả lập theo request
+## 3. The user(...) Request Post-Processor Is Also Per-Request Mocking
 
-Với `MockMvc`, `.with(user("lan"))` cấp một `Authentication` giả lập cho request cụ thể:
+With `MockMvc`, `.with(user("lan"))` attaches a mock `Authentication` to a specific request:
 
 ~~~java
 mockMvc.perform(get("/api/profile")
@@ -99,9 +99,9 @@ mockMvc.perform(get("/api/profile")
         .andExpect(status().isOk());
 ~~~
 
-Tương tự, `.with(authentication(authentication))` hoặc `.with(testSecurityContext())` có thể cấp context giả lập vào request MockMvc. Các postprocessor này giúp kiểm tra authorization ở tầng HTTP mà không phải thực hiện đăng nhập thật.
+Similarly, `.with(authentication(authentication))` or `.with(testSecurityContext())` can supply a mock context into a `MockMvc` request. These post-processors let you test HTTP-layer authorization without performing a real login.
 
-Nếu test muốn gửi request khác với danh tính khác, hãy cấp danh tính rõ cho request đó:
+If a test wants to send another request with a different identity, explicitly attach an identity to that request:
 
 ~~~java
 mockMvc.perform(get("/api/profile")
@@ -117,44 +117,44 @@ mockMvc.perform(get("/api/admin")
         .andExpect(status().isOk());
 ~~~
 
-Ví dụ giả định `/api/profile` cho phép `ROLE_READER`, `/api/admin` yêu cầu `ROLE_ADMIN`, MockMvc đã tích hợp security filter và endpoint trả status như kỳ vọng.
+This example assumes `/api/profile` permits `ROLE_READER`, `/api/admin` requires `ROLE_ADMIN`, `MockMvc` has security filters integrated, and endpoints return the expected statuses.
 
-Đừng diễn giải `.with(user(...))` thành một lần đăng nhập. Nó tạo authentication phục vụ request giả lập. Nếu mục tiêu là chứng minh session được lưu và khôi phục, phải thực hiện một luồng login hoặc cơ chế xác thực có lưu context rồi tái sử dụng session.
+Do not interpret `.with(user(...))` as a login event. It creates an authentication for a single simulated request. If your goal is proving that a session is saved and restored, execute a login flow or an authentication mechanism that persists context, and then reuse the session.
 
-## 4. SecurityContextRepository chịu trách nhiệm lưu và khôi phục context
+## 4. SecurityContextRepository Is Responsible for Saving and Restoring Context
 
-Trên Servlet, `SecurityContextRepository` là abstraction mà Spring Security dùng để tải và lưu `SecurityContext`. Các implementation thường gặp:
+On Servlet, `SecurityContextRepository` is the abstraction Spring Security uses to load and save `SecurityContext`. Common implementations:
 
-| Repository | Cách hoạt động | Phạm vi phù hợp |
+| Repository | How it works | Suitable scope |
 | --- | --- | --- |
-| `HttpSessionSecurityContextRepository` | Lưu context trong HTTP session và tải lại ở request sau | Ứng dụng stateful dùng session/cookie |
-| `RequestAttributeSecurityContextRepository` | Lưu context trong request attribute để dùng trong phạm vi request/dispatch | Chia sẻ context trong cùng request, ví dụ dispatch/error |
-| `NullSecurityContextRepository` | Không lưu context | Ứng dụng stateless hoặc cấu hình không cần persistence |
-| `DelegatingSecurityContextRepository` | Kết hợp nhiều repository | Kết hợp lưu request attribute và session theo cấu hình |
+| `HttpSessionSecurityContextRepository` | Saves context in the HTTP session and reloads it on later requests | Stateful applications using sessions/cookies |
+| `RequestAttributeSecurityContextRepository` | Stores context in a request attribute for use within the request/dispatch scope | Sharing context within the same request, e.g. dispatch/error |
+| `NullSecurityContextRepository` | Does not persist context | Stateless applications or configs needing no persistence |
+| `DelegatingSecurityContextRepository` | Combines multiple repositories | Combining request-attribute and session storage per configuration |
 
-Trong cấu hình Servlet stateful thông thường, `HttpSessionSecurityContextRepository` thường là một phần của cơ chế lưu context. Client nhận session cookie, gửi lại trong request tiếp theo và server dùng session đó để tìm context.
+In a typical stateful Servlet setup, `HttpSessionSecurityContextRepository` is usually part of context persistence. The client receives a session cookie, sends it back on the next request, and the server uses that session to look up the context.
 
-Trong ứng dụng stateless, repository có thể là `NullSecurityContextRepository` hoặc session creation policy được cấu hình `STATELESS`. Khi đó, mỗi request phải mang thông tin xác thực riêng, ví dụ bearer token. Không nên kỳ vọng server tự nhớ người dùng từ request trước.
+In stateless applications, the repository may be `NullSecurityContextRepository` or the session creation policy is set to `STATELESS`. In that case, each request must carry its own authentication details, such as a bearer token. Do not expect the server to remember the user from the previous request.
 
-### Vai trò của SecurityContextHolderFilter
+### Role of SecurityContextHolderFilter
 
-Các phiên bản Spring Security hiện hành dùng `SecurityContextHolderFilter` trong cấu hình phổ biến để tải context từ repository vào `SecurityContextHolder`. Filter này theo mô hình explicit save: việc đặt context trong holder không tự động bảo đảm context được lưu cho request sau. Cơ chế xác thực thành công tích hợp với Spring Security thường thực hiện việc lưu cần thiết; nếu ứng dụng tự viết filter và tự đặt authentication, phải hiểu rõ repository và gọi lưu context đúng lúc khi muốn persistence.
+Current Spring Security versions use `SecurityContextHolderFilter` in standard configurations to load the context from the repository into `SecurityContextHolder`. This filter follows an explicit-save model: merely setting a context in the holder does not automatically ensure it is persisted for future requests. Built-in Spring Security authentication mechanisms perform the required save upon success; if an application writes a custom filter and sets authentication manually, it must understand the repository and explicitly save the context at the right time when persistence is desired.
 
-Ở các cấu hình/phiên bản cũ có `SecurityContextPersistenceFilter` với hành vi tự lưu khi request kết thúc. Không nên trộn giả định của hai mô hình. Khi kiểm thử custom authentication filter, xác định filter chain đang dùng cơ chế nào và kiểm tra việc gọi `SecurityContextRepository.saveContext(...)` có diễn ra hay không.
+Older configurations/versions had `SecurityContextPersistenceFilter`, which auto-saved when the request completed. Do not mix assumptions between the two models. When testing a custom authentication filter, verify which mechanism the filter chain uses and check whether `SecurityContextRepository.saveContext(...)` is actually called.
 
-## 5. Kiểm thử persistence bằng MockMvc: đăng nhập thật rồi dùng lại session
+## 5. Testing Persistence with MockMvc: Log In Really, Then Reuse the Session
 
-Đây là ví dụ quan trọng để phân biệt danh tính giả lập với session được tạo qua quy trình login.
+This is an essential example for distinguishing a mocked identity from a session created by a login flow.
 
-Giả định ứng dụng có:
+Assume the application has:
 
-- Form login tại `/login`.
-- Người dùng `lan` với password dành riêng cho test.
-- `SecurityContextRepository` lưu context trong HTTP session.
-- `GET /api/profile` yêu cầu authentication.
-- MockMvc được tích hợp Spring Security.
+- Form login at `/login`.
+- User `lan` with a test-only password.
+- `SecurityContextRepository` saving context in the HTTP session.
+- `GET /api/profile` requiring authentication.
+- `MockMvc` integrated with Spring Security.
 
-Test gửi form login, lấy session từ request đăng nhập thành công, rồi dùng session đó trong request kế tiếp:
+The test submits a form login, extracts the session from the successful login request, and reuses that session on the next request:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -204,24 +204,24 @@ class SessionPersistenceMockMvcTest {
 }
 ~~~
 
-`formLogin()` gửi một request đăng nhập qua filter chain. Khi xác thực thành công và cấu hình session-based persistence, server lưu context trong session. Test lấy `MockHttpSession` của request đăng nhập và gắn session đó vào request tiếp theo. Lần thứ hai không dùng `@WithMockUser` hay `.with(user(...))`; danh tính được khôi phục từ session mà login đã tạo.
+`formLogin()` sends a login request through the filter chain. When authentication succeeds with session-based persistence configured, the server saves the context in the session. The test retrieves the `MockHttpSession` from the login request and passes that session to the next request. The second call uses neither `@WithMockUser` nor `.with(user(...))`; the identity is restored from the session created by login.
 
-Đoạn code giả định endpoint, form login và test user đã được cấu hình trong ứng dụng. `formLogin()` có thể cần tùy chỉnh URL hoặc tên parameter nếu ứng dụng không dùng mặc định. Nếu bật CSRF, builder của Spring Security Test hỗ trợ form login request theo cơ chế test; hãy giữ CSRF bật nếu mục tiêu là kiểm thử cấu hình thật.
+This snippet assumes the endpoint, form login, and test user are configured in the application. `formLogin()` may need a customized URL or parameter names if the application does not use defaults. When CSRF is enabled, Spring Security Test's builder supports test form-login requests; keep CSRF enabled if your goal is testing the real configuration.
 
-### Thêm ca không gửi lại session
+### Adding a Case Without Sending the Session Back
 
-Để chứng minh session mới là thứ giữ danh tính, gửi một request mới không có session:
+To prove it is the session that preserves the identity, send a new request without the session:
 
 ~~~java
 mockMvc.perform(get("/api/profile"))
         .andExpect(status().is3xxRedirection());
 ~~~
 
-Với form login mặc định, request vô danh thường được redirect `302` tới trang đăng nhập. Nếu ứng dụng dùng HTTP Basic/custom entry point, có thể đổi assertion sang `401`. Mục tiêu của ca này là xác nhận một request độc lập không tự kế thừa authentication từ request login trước nếu không gửi session.
+With default form login, an anonymous request is typically redirected (`302`) to the login page. If the application uses HTTP Basic or a custom entry point, adjust the assertion to `401`. The purpose of this case is to confirm that an independent request does not automatically inherit authentication from the earlier login request unless the session is sent.
 
-### Kiểm tra logout và session
+### Testing Logout and Session Invalidation
 
-Có thể kiểm tra logout qua filter chain, rồi xác minh request tiếp theo không còn được xác thực:
+You can also test logout through the filter chain and verify the next request is no longer authenticated:
 
 ~~~java
 mockMvc.perform(post("/logout").session(session).with(csrf()))
@@ -231,46 +231,46 @@ mockMvc.perform(get("/api/profile"))
         .andExpect(status().is3xxRedirection());
 ~~~
 
-Ví dụ giả định logout mặc định chuyển hướng và session bị vô hiệu hóa. Ứng dụng tùy chỉnh logout success handler có thể trả status khác. Hãy xác minh hành vi thực tế của ứng dụng thay vì cố định kỳ vọng theo ví dụ.
+This example assumes default logout redirects and invalidates the session. Applications with a custom logout success handler may return another status. Verify the application's actual behavior instead of hard-coding expectations from the example.
 
-## 6. Session persistence không đồng nghĩa giữ một object Java trong test
+## 6. Session Persistence Does Not Mean Holding a Java Object in a Test
 
-`MockHttpSession` là session giả lập trong môi trường MockMvc. Nó giúp mô phỏng nhiều request cùng một session trong tiến trình test. Khi dùng server thật, client phải giữ cookie session mà server trả về.
+`MockHttpSession` is a simulated session inside the `MockMvc` environment. It lets you simulate multiple requests sharing a session within the test process. When targeting a live server, the client must hold the session cookie returned by the server.
 
-Trên Servlet, cookie mặc định thường là `JSESSIONID`, nhưng tên cookie có thể thay đổi theo container và cấu hình. Với HTTP thật, luồng tổng quát là:
+On Servlet, the default cookie is usually `JSESSIONID`, though the cookie name can vary by container and configuration. Over real HTTP, the general flow is:
 
 ~~~text
 POST /login
-  Cookie: (chưa có)
+  Cookie: (none yet)
   Body: username=lan&password=...
        │
        ▼
-Server xác thực
+Server authenticates
        │
        ▼
-Server tạo/lưu session và SecurityContext
+Server creates/saves session and SecurityContext
        │
        ▼
 Response
   Set-Cookie: JSESSIONID=abc...
        │
        ▼
-Client lưu cookie
+Client stores cookie
        │
        ▼
 GET /api/profile
   Cookie: JSESSIONID=abc...
        │
        ▼
-Server tải session + SecurityContext
+Server loads session + SecurityContext
        │
        ▼
-Controller nhận Authentication của lan
+Controller receives lan's Authentication
 ~~~
 
-Nếu client bỏ cookie ở request thứ hai, server không có thông tin liên kết với session đã tạo. Request có thể trở thành anonymous hoặc bị yêu cầu xác thực lại.
+If the client omits the cookie on the second request, the server has nothing linking it to the created session. The request becomes anonymous or is prompted to re-authenticate.
 
-Trong test tích hợp với `WebTestClient.bindToServer()`, có thể lấy cookie từ response đăng nhập rồi gửi lại:
+In integration tests using `WebTestClient.bindToServer()`, you can extract the cookie from the login response and send it back:
 
 ~~~java
 import org.springframework.http.ResponseCookie;
@@ -300,17 +300,17 @@ client.get()
         .expectStatus().isOk();
 ~~~
 
-Đây là minh họa cách giữ cookie cho một server Servlet chạy thật; cần điều chỉnh cookie name, login URL, CSRF token và redirect theo ứng dụng. Một số client có cookie store tự động, khi đó không cần tự trích xuất và gắn cookie. Nếu server dùng cookie khác `JSESSIONID`, hãy dùng tên thực tế trong response.
+This illustrates retaining cookies against a running Servlet server; adjust the cookie name, login URL, CSRF token, and redirect expectations to match your application. Some clients have automatic cookie stores, removing the need to extract and attach cookies manually. If the server uses a cookie name other than `JSESSIONID`, use the actual name from the response.
 
-Session có thể được lưu trong memory của server, Redis hoặc một kho session khác. Việc session tồn tại qua nhiều request trong test không có nghĩa session sẽ tồn tại sau khi server restart hoặc sau khi hết hạn. Đó là một bài toán persistence/expiration khác.
+Sessions can be stored in server memory, Redis, or another session store. Observing that a session survives across multiple requests in a test does not mean the session survives server restarts or expiration. That is a separate persistence/expiration concern.
 
-## 7. HTTP Basic và bearer token thường là xác thực theo từng request
+## 7. HTTP Basic and Bearer Tokens Are Usually Per-Request Authentication
 
-Không phải mọi cơ chế xác thực đều dùng session.
+Not all authentication mechanisms use sessions.
 
 ### HTTP Basic
 
-Với cấu hình HTTP Basic stateless, mỗi request cần gửi lại `Authorization: Basic ...`. Server giải mã credential và xác thực request đó. Không nên giả định một request Basic thành công sẽ tạo session được tái sử dụng.
+With a stateless HTTP Basic configuration, every request must resend `Authorization: Basic ...`. The server decodes the credentials and authenticates that request. Do not assume one successful Basic request creates a reusable session.
 
 ~~~java
 client.get().uri("/api/profile")
@@ -323,34 +323,34 @@ client.get().uri("/api/profile")
         .expectStatus().isUnauthorized();
 ~~~
 
-Kết quả thứ hai giả định ứng dụng không lưu authentication vào session và request không có credential khác. Nếu cấu hình thêm session persistence, hành vi có thể khác; hãy kiểm tra `SecurityFilterChain`.
+The second outcome assumes the application does not persist authentication into a session and the request carries no other credentials. If session persistence is configured, behavior may differ; inspect `SecurityFilterChain`.
 
-### Bearer token
+### Bearer Token
 
-Với Resource Server, client gửi access token trong từng request:
+With a Resource Server, the client sends an access token on each request:
 
 ~~~http
 Authorization: Bearer eyJ...
 ~~~
 
-Token có thể được tái sử dụng trong thời hạn hợp lệ, nhưng server thường xác minh token trên mỗi request. Không cần lưu một `SecurityContext` session nếu ứng dụng được cấu hình stateless.
+A token may be reused while still valid, yet the server normally verifies the token on every request. There is no need to store a `SecurityContext` in a session when the application is configured statelessly.
 
-Trong test, `jwt()` hoặc `mockJwt()` thường tạo authentication giả lập cho request cụ thể. Chúng hữu ích để kiểm tra authorization theo scope/claim, nhưng không chứng minh decoder xác minh chữ ký token thật. Muốn kiểm tra xác thực thật, hãy gửi bearer token hợp lệ qua HTTP tới server hoặc gọi decoder với token phù hợp.
+In tests, `jwt()` or `mockJwt()` creates a mocked authentication for a specific request. They are useful for testing scope/claim authorization, but do not prove the decoder verifies real token signatures. To test real authentication, send a valid bearer token over HTTP to the server or invoke the decoder with an appropriate token.
 
 ### SessionCreationPolicy
 
-Một số giá trị thường gặp trong cấu hình session:
+Common values in session configuration:
 
-| Chính sách | Ý nghĩa tổng quát |
+| Policy | General meaning |
 | --- | --- |
-| `ALWAYS` | Luôn tạo HTTP session |
-| `IF_REQUIRED` | Tạo session khi cần; thường dùng trong ứng dụng stateful |
-| `NEVER` | Không tự tạo session, nhưng có thể sử dụng session đã tồn tại |
-| `STATELESS` | Không tạo và không dùng HTTP session để lưu security context cho cơ chế xác thực |
+| `ALWAYS` | Always creates an HTTP session |
+| `IF_REQUIRED` | Creates a session when needed; typical for stateful applications |
+| `NEVER` | Does not create a session itself, but may use one that already exists |
+| `STATELESS` | Neither creates nor uses an HTTP session to store security context for authentication |
 
-Nếu test mong đợi session persistence nhưng ứng dụng đặt `STATELESS`, test sẽ thất bại vì không có session context để tái sử dụng. Hãy xác định chính sách session trước khi viết assertion.
+If a test expects session persistence while the application is configured as `STATELESS`, the test will fail because no session context exists to reuse. Verify the session policy before writing assertions.
 
-Có thể khai báo stateless tường minh trong cấu hình Servlet:
+Statelessness can be declared explicitly in Servlet configuration:
 
 ~~~java
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -359,11 +359,11 @@ http.sessionManagement(session -> session
         .sessionCreationPolicy(SessionCreationPolicy.STATELESS));
 ~~~
 
-Với cấu hình này, request phải tự mang credential/token theo cơ chế xác thực của ứng dụng. Một request Basic hoặc bearer token hợp lệ không làm server giữ danh tính cho request sau thông qua HTTP session.
+With this configuration, requests must carry credentials/tokens per the application's authentication mechanism. A valid Basic or bearer token request will not cause the server to preserve the identity for subsequent requests via an HTTP session.
 
-## 8. Tự đặt Authentication không tự động lưu qua request sau
+## 8. Setting Authentication Manually Does Not Automatically Persist Across Requests
 
-Giả sử một custom filter hoặc code test thực hiện:
+Suppose a custom filter or test code executes:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -371,7 +371,7 @@ context.setAuthentication(authentication);
 SecurityContextHolder.setContext(context);
 ~~~
 
-Đoạn này chỉ đặt context trong holder hiện tại. Với mô hình explicit-save của `SecurityContextHolderFilter`, nó không tự bảo đảm context được lưu trong repository. Nếu code ứng dụng tự xác thực và cần persistence, phải lưu context qua `SecurityContextRepository` theo request/response thích hợp:
+This snippet only sets the context in the current holder. Under `SecurityContextHolderFilter`'s explicit-save model, it does not automatically persist the context in the repository. When application code performs custom authentication and needs persistence, it must save the context via `SecurityContextRepository` with the corresponding request/response:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -381,23 +381,23 @@ SecurityContextHolder.setContext(context);
 securityContextRepository.saveContext(context, request, response);
 ~~~
 
-Đây là phác thảo cho custom authentication flow trong filter; cần thực hiện trong đúng lifecycle và sau khi xác thực thành công, đồng thời xử lý session fixation/session strategy, response commit và cleanup theo cấu hình. Không dùng đoạn này để tự tin một username nhận từ request mà chưa xác minh credentials.
+This outlines a custom authentication flow inside a filter; it must run at the right point in the lifecycle after successful authentication, while also handling session fixation/session strategy, response commitment, and configured cleanup. Never use this pattern to blindly trust a username sent from a request without verifying credentials.
 
-Với test, nếu chỉ gọi `TestSecurityContextHolder.setAuthentication(...)`, bạn đang dựng context test. Nó không thay thế việc lưu context vào `SecurityContextRepository` của server. Đây là điểm khác biệt quan trọng giữa mô phỏng principal và kiểm thử persistence.
+In tests, calling only `TestSecurityContextHolder.setAuthentication(...)` sets up a test context. It does not substitute for saving context into the server's `SecurityContextRepository`. This is a vital distinction between mocking a principal and testing persistence.
 
 ## 9. Reactive: WebSessionServerSecurityContextRepository
 
-Trong WebFlux, Spring Security không dùng `HttpSessionSecurityContextRepository` của Servlet. Nó dùng abstraction `ServerSecurityContextRepository`. Với ứng dụng stateful, `WebSessionServerSecurityContextRepository` có thể lưu security context trong `WebSession`; client nhận cookie session (mặc định thường là `SESSION`) và gửi lại trong request tiếp theo.
+In WebFlux, Spring Security does not use Servlet's `HttpSessionSecurityContextRepository`. It uses the `ServerSecurityContextRepository` abstraction. For stateful applications, `WebSessionServerSecurityContextRepository` can persist the security context in `WebSession`; the client receives a session cookie (by default usually `SESSION`) and sends it back on the next request.
 
-Với ứng dụng Reactive stateless, có thể dùng `NoOpServerSecurityContextRepository` để không lưu context. Khi đó, bearer token hoặc credential phải được gửi theo từng request.
+For stateless Reactive applications, `NoOpServerSecurityContextRepository` can be used so no context is persisted. In that setup, a bearer token or credentials must be sent with every request.
 
-| Mô hình | Repository thường gặp | Cách duy trì danh tính |
+| Model | Common repository | How identity is maintained |
 | --- | --- | --- |
-| WebFlux stateful | `WebSessionServerSecurityContextRepository` | Gửi lại cookie gắn với WebSession |
-| WebFlux stateless | `NoOpServerSecurityContextRepository` | Gửi lại bearer token/credential trong từng request |
-| Test request bằng `WebTestClient.mutateWith(mockUser(...))` | Test configurer | Danh tính giả lập cho request test, không chứng minh login/session persistence |
+| Stateful WebFlux | `WebSessionServerSecurityContextRepository` | Resend cookie linked to `WebSession` |
+| Stateless WebFlux | `NoOpServerSecurityContextRepository` | Resend bearer token/credentials on every request |
+| Test request via `WebTestClient.mutateWith(mockUser(...))` | Test configurer | Mock identity for the test request; does not prove login/session persistence |
 
-Ví dụ cấp user giả lập cho một request Reactive:
+Example supplying a mocked user to a Reactive request:
 
 ~~~java
 webTestClient.mutateWith(mockUser("lan").roles("READER"))
@@ -406,51 +406,51 @@ webTestClient.mutateWith(mockUser("lan").roles("READER"))
         .expectStatus().isOk();
 ~~~
 
-Đây là request mock, không phải luồng đăng nhập WebFlux. Muốn kiểm thử persistence qua WebSession, gửi login request tới server hoặc WebTestClient đã bind với ứng dụng, lấy cookie session và gửi lại ở request kế tiếp. Đừng suy luận từ việc hai request đều dùng `mutateWith(mockUser(...))` rằng session đã được lưu; mỗi request đang được cấp danh tính giả lập.
+This is a mocked request, not a WebFlux login flow. To test persistence through `WebSession`, submit a login request to the server or an app-bound `WebTestClient`, capture the session cookie, and send it back on the next request. Do not conclude from two requests both using `mutateWith(mockUser(...))` that a session was persisted; each request is merely being given a mock identity.
 
-## 10. Phân biệt các kiểu test theo mục tiêu
+## 10. Distinguishing Test Types by Goal
 
-| Mục tiêu | Công cụ | Có kiểm tra persistence qua nhiều request không? |
+| Goal | Tool | Does it verify persistence across requests? |
 | --- | --- | --- |
-| Method security với người dùng giả lập | `@WithMockUser` | Không |
-| Authorization của một request MockMvc | `.with(user(...))` / `testSecurityContext()` | Không tự chứng minh |
-| HTTP login và dùng lại session trong MockMvc | `formLogin()` + `MockHttpSession` | Có, trong phạm vi test session |
-| HTTP Basic với credential thật | HTTP client gửi Basic header | Thường xác thực từng request; phụ thuộc cấu hình |
-| Resource Server xác minh bearer token | HTTP client gửi token | Token được gửi lại mỗi request; không cần session nếu stateless |
-| Session login trên server thật | HTTP client giữ và gửi cookie | Có, nếu server lưu context trong session |
-| WebFlux request mock | `WebTestClient.mutateWith(mockUser(...))` | Không |
-| WebFlux WebSession persistence | Login HTTP + cookie `SESSION` | Có, nếu dùng WebSession repository |
+| Method security with a mock user | `@WithMockUser` | No |
+| Authorization of one `MockMvc` request | `.with(user(...))` / `testSecurityContext()` | Does not prove it on its own |
+| HTTP login and reusing session in `MockMvc` | `formLogin()` + `MockHttpSession` | Yes, within the test session scope |
+| HTTP Basic with real credentials | HTTP client sending Basic header | Usually per-request authentication; depends on config |
+| Resource Server verifying a bearer token | HTTP client sending token | Token is resent per request; no session needed if stateless |
+| Session login on a live server | HTTP client storing and sending cookie | Yes, if the server saves context in session |
+| WebFlux mocked request | `WebTestClient.mutateWith(mockUser(...))` | No |
+| WebFlux `WebSession` persistence | HTTP login + `SESSION` cookie | Yes, when using a `WebSession` repository |
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `@WithMockUser` test pass nhưng request thứ hai trên server thật nhận `401` | Test context không được lưu thành session | Thực hiện login qua HTTP và giữ cookie |
-| Request đầu dùng `.with(user(...))` thành công, request tiếp theo anonymous | Mỗi request được cấp danh tính riêng; không có login flow persistence | Tái sử dụng session được tạo bởi login thật |
-| Login thành công nhưng request sau bị từ chối | Không gửi lại session cookie hoặc session đã hết hạn | Kiểm tra `Set-Cookie` và `Cookie` |
-| MockMvc request thứ hai mất user | Không truyền lại `MockHttpSession` | Lấy session từ login result và dùng `.session(session)` |
-| Context đặt thủ công nhưng không tồn tại sau request | Chưa gọi `SecurityContextRepository.saveContext(...)` trong explicit-save flow | Lưu context đúng nơi/thời điểm sau xác thực |
-| App đặt `STATELESS` nhưng test chờ session | Cấu hình không lưu context vào HTTP session | Gửi credential/token mỗi request hoặc đổi yêu cầu test theo kiến trúc |
-| HTTP Basic request sau không còn authentication | Client không gửi lại Authorization header và app không lưu session | Gửi Basic header trên từng request |
-| WebFlux test mock user pass nhưng session test fail | `mockUser()` cấp user cho request, không chứng minh WebSession persistence | Login qua WebFlux server và giữ cookie session |
-| Test suite phụ thuộc thứ tự do context test cũ còn tồn tại | Cleanup test holder hoặc session fixture chưa đúng | Dọn context test, tạo session độc lập và không dùng biến static |
+| `@WithMockUser` test passes yet second request to live server gets `401` | Test context is not persisted as a session | Perform HTTP login and retain the cookie |
+| First request with `.with(user(...))` succeeds, next request is anonymous | Each request received its own mock identity; no login persistence | Reuse the session created by a real login |
+| Login succeeds yet the next request is rejected | Session cookie was not resent or session expired | Check `Set-Cookie` and `Cookie` |
+| Second `MockMvc` request loses the user | `MockHttpSession` was not passed back | Retrieve session from login result and pass `.session(session)` |
+| Manually set context does not survive past the request | `SecurityContextRepository.saveContext(...)` was not called in explicit-save flow | Save context at the right place/time after authentication |
+| App uses `STATELESS` yet test expects a session | Config does not store context in HTTP session | Send credentials/token on every request or align test expectations with architecture |
+| Next HTTP Basic request loses authentication | Client did not resend Authorization header and app does not save sessions | Send Basic header on every request |
+| WebFlux mock user test passes yet session test fails | `mockUser()` supplies user per request, not proving `WebSession` persistence | Log in through WebFlux server and retain session cookie |
+| Test suite becomes order-dependent due to leftover test context | Test holder or session fixture cleanup was incomplete | Clear test context, create isolated sessions, avoid static fields |
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Tạo ứng dụng Servlet có form login, user test `lan` và endpoint `GET /api/profile` yêu cầu authentication. Sau đó:
+Create a Servlet application with form login, test user `lan`, and endpoint `GET /api/profile` requiring authentication. Then:
 
-1. Viết test `@WithMockUser` và chứng minh test thread đọc được principal `lan`.
-2. Gửi request `GET /api/profile` bằng `.with(user("lan"))`; sau đó gửi request mới không có postprocessor và quan sát vì sao không nên coi đây là một phiên đăng nhập.
-3. Dùng `formLogin()` gửi username/password hợp lệ, lấy `MockHttpSession` từ kết quả login và dùng session đó cho request thứ hai.
-4. Gửi request thứ hai không có session để chứng minh server không tự nhận ra danh tính từ request trước.
-5. Thực hiện logout, sau đó gửi lại session cũ và kiểm tra session đã bị vô hiệu hóa theo cấu hình ứng dụng.
-6. Cấu hình một test stateless và xác minh HTTP Basic hoặc bearer token phải được gửi trong từng request.
-7. Nếu dùng WebFlux, so sánh `WebTestClient.mutateWith(mockUser(...))` với login thực và cookie `SESSION` của `WebSession`.
-8. Với custom authentication filter, xác minh việc đặt context và việc gọi `SecurityContextRepository.saveContext(...)` là hai bước riêng trong explicit-save flow.
+1. Write a `@WithMockUser` test and prove the test thread can read principal `lan`.
+2. Send a `GET /api/profile` request with `.with(user("lan"))`; then send a second request without a post-processor and observe why this must not be treated as a login session.
+3. Use `formLogin()` with valid username/password, extract `MockHttpSession` from the login result, and pass that session into a second request.
+4. Send a second request without the session to prove the server does not automatically recognize the identity from the prior request.
+5. Perform logout, then resend the old session and verify the session has been invalidated according to app configuration.
+6. Configure a stateless test and verify HTTP Basic or a bearer token must be sent on each request.
+7. If using WebFlux, compare `WebTestClient.mutateWith(mockUser(...))` against real login and the `SESSION` cookie of `WebSession`.
+8. For a custom authentication filter, verify that setting the context and calling `SecurityContextRepository.saveContext(...)` are two separate steps in the explicit-save flow.
 
-Sau bài thực hành, hãy trả lời ba câu hỏi: **Danh tính do test giả lập hay do server xác thực? Context được lưu ở repository/session nào? Request sau mang cookie hoặc token gì để server khôi phục danh tính?** Khi trả lời rõ ba câu hỏi này, bạn sẽ phân biệt được test authorization một request với kiểm thử trạng thái đăng nhập được duy trì qua nhiều request.
+After the exercise, answer three questions: **Was the identity mocked by the test or authenticated by the server? Which repository/session stores the context? What cookie or token does the next request carry so the server can restore the identity?** Answering these three questions clearly lets you distinguish single-request authorization tests from multi-request persisted login state tests.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Persisting Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)
 - [Spring Security — SecurityContextRepository API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/context/SecurityContextRepository.html)

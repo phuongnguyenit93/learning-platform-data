@@ -1,43 +1,43 @@
-# Tái sử dụng assembler
+# Reusing Assemblers
 
-Trong một REST API, cùng một loại tài nguyên có thể xuất hiện ở nhiều endpoint: endpoint chi tiết, danh sách tổng thể, danh sách con của một tài nguyên cha hoặc kết quả tìm kiếm. Nếu mỗi controller tự chuyển domain object thành DTO và tự gắn liên kết, dữ liệu và quan hệ hypermedia của cùng một tài nguyên dễ bị khác nhau giữa các endpoint.
+In a REST API, the same resource type can appear across multiple endpoints: a detail endpoint, a global list, a sub-collection of a parent resource, or search results. If each controller converts domain objects to DTOs and attaches links on its own, the data and hypermedia relations of the same resource easily diverge between endpoints.
 
-Spring HATEOAS cung cấp RepresentationModelAssembler để gom quy tắc chuyển đổi một domain object thành representation có liên kết. Khi controller cần biểu diễn một tài nguyên hoặc một collection, nó có thể dùng lại cùng assembler. Cách tổ chức này giữ dữ liệu và link của từng phần tử nhất quán, đồng thời cho phép controller bổ sung các liên kết ở cấp collection phù hợp với ngữ cảnh endpoint.
+Spring HATEOAS provides `RepresentationModelAssembler` to centralize the rule for converting a domain object into a linked representation. Whenever a controller needs to represent a single resource or a collection, it can reuse the same assembler. This keeps item data and links consistent while allowing controllers to add collection-level links tailored to the endpoint context.
 
-Bài học này trình bày cách thiết kế assembler có thể tái sử dụng, cách dùng toModel và toCollectionModel, cách dùng cùng assembler trong nhiều controller, cách tách mapping khỏi link generation, cách tổ chức assembler theo ranh giới tài nguyên và cách kiểm thử hợp đồng representation.
+This lesson covers how to design reusable assemblers, how to use `toModel` and `toCollectionModel`, how to reuse the same assembler across multiple controllers, how to separate mapping from link generation, how to organize assemblers along resource boundaries, and how to test the representation contract.
 
-## 1. Vì sao cần tái sử dụng assembler?
+## 1. Why Reuse an Assembler?
 
-Giả sử tài nguyên Order xuất hiện ở ba nơi:
+Suppose the `Order` resource appears in three places:
 
-- GET /api/orders/42 trả về chi tiết một đơn hàng.
-- GET /api/orders trả về danh sách đơn hàng.
-- GET /api/customers/7/orders trả về các đơn hàng thuộc một khách hàng.
+- `GET /api/orders/42` returns the details of a single order.
+- `GET /api/orders` returns the list of orders.
+- `GET /api/customers/7/orders` returns the orders belonging to a specific customer.
 
-Cả ba endpoint đều cần biểu diễn từng Order bằng các trường như mã đơn, trạng thái, tổng tiền và các liên kết self, customer hoặc cancel. Nếu mỗi controller tự tạo representation, cùng một đơn hàng có thể có tên trường khác nhau, thiếu link ở một endpoint hoặc áp dụng điều kiện link không nhất quán.
+All three endpoints need to represent each `Order` with fields such as order ID, status, total, and links like `self`, `customer`, or `cancel`. If each controller constructs the representation separately, the same order could end up with different field names, missing links on one endpoint, or inconsistent link conditions.
 
-Assembler dùng chung giải quyết vấn đề đó:
+A shared assembler solves that problem:
 
 ~~~mermaid
 flowchart TD
     S["OrderService"]
-    S --> O1["OrderController: chi tiết"]
+    S --> O1["OrderController: detail"]
     S --> O2["OrderController: collection"]
-    S --> O3["CustomerOrderController: collection con"]
+    S --> O3["CustomerOrderController: sub-collection"]
     O1 --> A["OrderModelAssembler"]
     O2 --> A
     O3 --> A
     A --> R["EntityModel<OrderDto>"]
-    R --> H["Representation HAL nhất quán"]
+    R --> H["Consistent HAL representation"]
 ~~~
 
-Mỗi controller tập trung vào việc nhận yêu cầu, gọi use case và bổ sung liên kết ở cấp endpoint. Assembler chịu trách nhiệm tạo biểu diễn của một Order. Khi quy tắc DTO hoặc link của Order thay đổi, có thể cập nhật tại một nơi và các endpoint sử dụng assembler sẽ cùng nhận thay đổi đó.
+Each controller focuses on receiving requests, invoking the use case, and adding endpoint-level links. The assembler is responsible for creating the representation of an `Order`. When an `Order`'s DTO or link rules change, you can update them in one place and all endpoints using that assembler pick up the change together.
 
-Tái sử dụng không có nghĩa là gom tất cả loại tài nguyên vào một assembler tổng quát. Một assembler nên có trách nhiệm rõ ràng với một loại domain object và một kiểu representation xác định.
+Reusing does not mean cramming every resource type into one generic assembler. An assembler should have a clear responsibility for one domain object type and one defined representation type.
 
-## 2. Hợp đồng của RepresentationModelAssembler
+## 2. The RepresentationModelAssembler Contract
 
-Spring HATEOAS định nghĩa RepresentationModelAssembler với hai tham số generic:
+Spring HATEOAS defines `RepresentationModelAssembler` with two generic parameters:
 
 ~~~java
 public interface RepresentationModelAssembler<
@@ -48,15 +48,15 @@ public interface RepresentationModelAssembler<
 }
 ~~~
 
-Trong đó:
+Where:
 
-- T là kiểu domain object hoặc kiểu dữ liệu nguồn cần chuyển đổi.
-- D là kiểu representation kế thừa RepresentationModel, ví dụ EntityModel<OrderDto>.
-- toModel(T) chuyển một đối tượng nguồn thành một representation có dữ liệu và link.
+- `T` is the domain object or source data type to convert.
+- `D` is the representation type extending `RepresentationModel`, such as `EntityModel<OrderDto>`.
+- `toModel(T)` converts one source object into a representation with data and links.
 
-Interface còn cung cấp toCollectionModel(Iterable<? extends T>) để chuyển một tập hợp đối tượng thành CollectionModel<D>. Cách triển khai mặc định gọi toModel cho từng phần tử, vì vậy collection dùng cùng quy tắc biểu diễn với tài nguyên đơn lẻ.
+The interface also provides `toCollectionModel(Iterable<? extends T>)` to convert a collection of objects into a `CollectionModel<D>`. The default implementation calls `toModel` for each element, so collections use the exact same representation rules as single resources.
 
-Ví dụ kiểu assembler:
+Example assembler type:
 
 ~~~java
 public class OrderModelAssembler
@@ -67,18 +67,18 @@ public class OrderModelAssembler
 
     @Override
     public EntityModel<OrderDto> toModel(Order order) {
-        // Chuyển Order thành EntityModel<OrderDto>.
+        // Convert Order into EntityModel<OrderDto>.
     }
 }
 ~~~
 
-Đây là khung rút gọn để thể hiện chữ ký generic; phần triển khai đầy đủ được trình bày ở mục tiếp theo.
+This is an abbreviated skeleton to illustrate the generic signature; the full implementation is shown in the next section.
 
-Khai báo generic giúp compiler kiểm tra kiểu đầu vào và đầu ra. Controller biết assembler nhận Order và trả EntityModel<OrderDto>, không cần ép kiểu hoặc tự dựng wrapper.
+The generic declaration lets the compiler check input and output types. The controller knows the assembler takes an `Order` and returns `EntityModel<OrderDto>`, without needing casts or manually building wrappers.
 
-## 3. Xây dựng assembler dùng chung
+## 3. Building a Shared Assembler
 
-Trước hết, xác định domain object và DTO công khai. Ví dụ:
+First, define the domain object and the public DTO. For example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -105,7 +105,7 @@ public record OrderDto(
 }
 ~~~
 
-Trạng thái dùng trong ví dụ:
+Status used in the example:
 
 ~~~java
 public enum OrderStatus {
@@ -115,7 +115,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Assembler chuyển đổi dữ liệu và gắn các link chuẩn của một đơn hàng:
+The assembler transforms the data and attaches the standard links of an order:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -161,21 +161,21 @@ public class OrderModelAssembler
 }
 ~~~
 
-Assembler thường được đăng ký bằng @Component và được Spring quản lý như một bean dùng chung. Vì vậy, hãy giữ assembler stateless: không lưu Order hiện tại, không ghi dữ liệu request vào field và không thay đổi cấu hình link giữa các lần gọi. Mỗi lần gọi toModel nhận đối tượng riêng và tạo một representation mới.
+An assembler is typically registered with `@Component` and managed by Spring as a shared bean. Therefore, keep the assembler stateless: do not store the current `Order`, do not write request data into fields, and do not mutate link configuration across calls. Each `toModel` invocation takes its own input object and produces a fresh representation.
 
-Ví dụ giả định OrderController có các phương thức one, all, cancel và CustomerController có phương thức one. Các kiểu OrderStatus, controller và service được khai báo trong ứng dụng. Trong dự án Java, mỗi kiểu public được đặt trong file nguồn riêng.
+The example assumes `OrderController` has `one`, `all`, and `cancel` methods, and `CustomerController` has a `one` method. The `OrderStatus`, controller, and service types are declared in the application. In a Java project, each public type is placed in its own source file.
 
-Assembler làm ba việc:
+The assembler performs three tasks:
 
-1. Chọn và chuyển các trường domain thành DTO công khai.
-2. Tạo các link luôn có ý nghĩa với một Order như self, orders và customer.
-3. Thêm link theo trạng thái hiện tại, ví dụ cancel khi đơn hàng đang PENDING.
+1. Selects and maps domain fields into a public DTO.
+2. Builds links that are always meaningful for an `Order`, such as `self`, `orders`, and `customer`.
+3. Adds links based on current state, such as `cancel` when the order is `PENDING`.
 
-Assembler không truy vấn database và không thực hiện thao tác hủy. Nó chỉ dùng dữ liệu đã được service cung cấp để mô tả tài nguyên. Endpoint cancel vẫn phải kiểm tra trạng thái và quyền khi client gửi yêu cầu.
+The assembler does not query the database and does not execute the cancellation operation. It only uses data already provided by the service to describe the resource. The `cancel` endpoint must still validate state and permissions when the client submits a request.
 
-## 4. Dùng một assembler cho endpoint chi tiết và collection
+## 4. Using One Assembler for Detail and Collection Endpoints
 
-Controller có thể inject assembler qua constructor:
+The controller can inject the assembler via its constructor:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -213,9 +213,9 @@ public class OrderController {
 }
 ~~~
 
-Endpoint chi tiết gọi toModel. Endpoint collection gọi toCollectionModel. Mỗi phần tử trong collection được tạo bởi cùng phương thức toModel, nên dữ liệu DTO và link ở cấp item được giữ nhất quán.
+The detail endpoint calls `toModel`. The collection endpoint calls `toCollectionModel`. Every element in the collection is built by the same `toModel` method, keeping DTO data and item-level links consistent.
 
-Nếu endpoint collection cần link self ở cấp collection, controller có thể bổ sung sau khi assembler tạo xong. Đây là phần thay thế cho phương thức all ở ví dụ trên:
+If the collection endpoint needs a collection-level `self` link, the controller can append it after the assembler finishes. Here is the replacement for the `all` method in the example above:
 
 ~~~java
 @GetMapping(produces = MediaTypes.HAL_JSON_VALUE)
@@ -226,11 +226,11 @@ public CollectionModel<EntityModel<OrderDto>> all() {
 }
 ~~~
 
-Link self của từng Order thuộc trách nhiệm của OrderModelAssembler. Link self của collection thuộc endpoint và được controller bổ sung. Hai link này cùng có relation self nhưng tham chiếu đến hai resource khác nhau: một Order và tập hợp Orders.
+The `self` link of each `Order` is the responsibility of `OrderModelAssembler`. The `self` link of the collection belongs to the endpoint and is added by the controller. Both links share the `self` relation, yet reference two different resources: a single `Order` and the collection of `Orders`.
 
-## 5. Dùng lại assembler trong endpoint collection con
+## 5. Reusing the Assembler in a Sub-Collection Endpoint
 
-Một Order cũng có thể xuất hiện trong collection gắn với Customer. Endpoint này cần cùng representation cho từng Order, nhưng collection có ngữ cảnh riêng:
+An `Order` can also appear inside a collection attached to a `Customer`. This endpoint needs the same representation for each `Order`, while the collection has its own context:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -275,28 +275,28 @@ public class CustomerOrderController {
 }
 ~~~
 
-Service cần cung cấp findByCustomer(customerId) và bảo đảm khách hàng được xác định hợp lệ. OrderModelAssembler vẫn tạo từng Order theo cùng một cách như endpoint toàn cục. CustomerOrderController chỉ bổ sung link self của collection con và link quay về Customer.
+The service must provide `findByCustomer(customerId)` and verify that the customer exists and is valid. `OrderModelAssembler` still builds each `Order` the exact same way as the global endpoint. `CustomerOrderController` only adds the sub-collection's `self` link and a link back to the `Customer`.
 
-Nhờ tách link item khỏi link collection, assembler dùng lại được ở nhiều endpoint mà không phải biết collection hiện tại là /api/orders hay /api/customers/7/orders.
+By separating item links from collection links, the assembler is reusable across multiple endpoints without needing to know whether the current collection is `/api/orders` or `/api/customers/7/orders`.
 
-## 6. Phân chia link theo phạm vi
+## 6. Splitting Links by Scope
 
-Khi thiết kế assembler có thể tái sử dụng, cần phân biệt hai phạm vi liên kết:
+When designing reusable assemblers, distinguish two link scopes:
 
-| Phạm vi | Ví dụ | Nơi thường tạo |
+| Scope | Examples | Usually Created In |
 | --- | --- | --- |
-| Link của một tài nguyên | self, customer, cancel, receipt | Resource assembler |
-| Link của một collection hoặc endpoint | self của collection, link quay về resource cha, link trang | Controller hoặc collection assembler chuyên biệt |
+| Links of a single resource | `self`, `customer`, `cancel`, `receipt` | Resource assembler |
+| Links of a collection or endpoint | Collection `self`, link back to parent resource, page links | Controller or dedicated collection assembler |
 
-Nếu assembler luôn thêm link self của endpoint collection tổng thể, rồi controller collection con cũng thêm self, representation có thể chứa liên kết trùng hoặc gây nhầm lẫn về collection hiện tại. Hãy để assembler item tạo các link gắn với chính item; để controller hoặc thành phần collection riêng tạo link theo ngữ cảnh.
+If an assembler always adds the `self` link of the global collection endpoint, and then a sub-collection controller also adds `self`, the representation may contain duplicate links or cause confusion about the current collection. Let the item assembler create links attached to the item itself; let the controller or a dedicated collection component create context-specific links.
 
-Tương tự, link customer trên một Order có thể luôn trỏ đến Customer của nó. Link quay về collection /api/customers/7/orders lại phụ thuộc vào endpoint mà client vừa gọi. Không nên buộc OrderModelAssembler phải đoán client đang ở collection nào.
+Similarly, the `customer` link on an `Order` can always point to its `Customer`. The link back to the `/api/customers/7/orders` collection depends on which endpoint the client just called. Do not force `OrderModelAssembler` to guess which collection the client is viewing.
 
-## 7. Tách mapping DTO và tạo link khi cần
+## 7. Separating DTO Mapping and Link Creation When Needed
 
-Khi mapping dữ liệu phức tạp, có thể tách phần chuyển đổi DTO khỏi phần xây hypermedia. Điều này hữu ích nếu nhiều representation cần dùng cùng quy tắc chuyển domain sang DTO hoặc nếu mapping được quản lý bằng MapStruct.
+When data mapping becomes complex, you can separate DTO conversion from hypermedia building. This helps if multiple representations share the same domain-to-DTO conversion rules or if mapping is managed with MapStruct.
 
-Ví dụ mapper:
+Mapper example:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -315,7 +315,7 @@ public class OrderDtoMapper {
 }
 ~~~
 
-Assembler sử dụng mapper:
+Assembler using the mapper:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -358,52 +358,52 @@ public class OrderModelAssembler
 }
 ~~~
 
-Mapper không biết URI hoặc link relation. Assembler không cần lặp lại các quy tắc chuyển đổi trường dữ liệu. Hai thành phần có thể được kiểm thử độc lập và tái sử dụng trong các use case phù hợp.
+The mapper knows nothing about URIs or link relations. The assembler does not repeat field-conversion rules. Both components can be tested independently and reused in appropriate use cases.
 
-Không nên tách mapper chỉ vì một DTO có vài trường đơn giản. Hãy thêm lớp riêng khi mapping có quy tắc đáng kể, được dùng ở nhiều nơi hoặc cần một công cụ mapping độc lập.
+Do not extract a mapper just because a DTO has a few simple fields. Add a separate class when mapping involves nontrivial rules, is reused in multiple places, or requires an independent mapping tool.
 
-## 8. Tổ chức assembler theo ranh giới tài nguyên
+## 8. Organizing Assemblers Along Resource Boundaries
 
-Một ứng dụng có thể có nhiều assembler:
+An application can have multiple assemblers:
 
-| Assembler | Đầu vào | Representation |
+| Assembler | Input | Representation |
 | --- | --- | --- |
-| OrderModelAssembler | Order | EntityModel<OrderDto> |
-| CustomerModelAssembler | Customer | EntityModel<CustomerDto> |
-| ProductModelAssembler | Product | EntityModel<ProductDto> |
-| PaymentModelAssembler | Payment | EntityModel<PaymentDto> |
+| `OrderModelAssembler` | `Order` | `EntityModel<OrderDto>` |
+| `CustomerModelAssembler` | `Customer` | `EntityModel<CustomerDto>` |
+| `ProductModelAssembler` | `Product` | `EntityModel<ProductDto>` |
+| `PaymentModelAssembler` | `Payment` | `EntityModel<PaymentDto>` |
 
-Mỗi assembler định nghĩa cách công bố một loại resource. Khi resource đó xuất hiện trong nhiều collection hoặc endpoint, controller có thể inject cùng assembler.
+Each assembler defines how one resource type is exposed. Whenever that resource appears across multiple collections or endpoints, controllers can inject the same assembler.
 
-Nếu một resource cha cần dẫn đến resource con, thường chỉ cần thêm link relation. Ví dụ CustomerModelAssembler có thể thêm link orders trỏ đến collection đơn hàng của khách hàng. Client theo link đó để lấy collection; OrderModelAssembler tiếp tục biểu diễn từng đơn hàng.
+If a parent resource needs to navigate to child resources, adding a link relation is usually enough. For example, `CustomerModelAssembler` can add an `orders` link pointing to that customer's order collection. Clients follow that link to retrieve the collection; `OrderModelAssembler` continues to represent each individual order.
 
-Không nên tạo vòng phụ thuộc giữa các assembler. Ví dụ OrderModelAssembler inject CustomerModelAssembler, trong khi CustomerModelAssembler lại inject OrderModelAssembler, có thể gây circular dependency và làm mờ trách nhiệm. Ưu tiên liên kết bằng URI và relation; nếu thực sự cần nhúng representation, tổ chức phụ thuộc một chiều hoặc tạo một assembler tổng hợp riêng cho use case đó.
+Avoid creating circular dependencies between assemblers. For example, `OrderModelAssembler` injecting `CustomerModelAssembler` while `CustomerModelAssembler` injects `OrderModelAssembler` can cause a circular dependency and blur responsibilities. Prefer linking via URIs and relations; if you truly need embedded representations, organize dependencies in one direction or create a dedicated composite assembler for that use case.
 
-## 9. Khi nào không nên dùng lại cùng một assembler?
+## 9. When Should You Not Reuse the Same Assembler?
 
-Không phải mọi endpoint đều cần cùng một representation. Một số trường hợp cần assembler riêng:
+Not every endpoint needs the same representation. Several cases call for separate assemblers:
 
-- Endpoint danh sách chỉ công bố trường tóm tắt, còn endpoint chi tiết công bố thêm dữ liệu.
-- API version mới có schema khác với phiên bản cũ.
-- Một use case có projection chuyên biệt, ví dụ báo cáo hoặc dashboard.
-- Một số nhóm client được phép xem trường dữ liệu khác nhau theo chính sách truy cập.
-- Resource có representation khác nhau theo media type hoặc profile.
+- A list endpoint exposes only summary fields, while a detail endpoint exposes additional data.
+- A new API version has a different schema from the old version.
+- A use case has a specialized projection, such as reports or dashboards.
+- Different client groups are allowed to view different fields under access policies.
+- A resource has different representations depending on media type or profile.
 
-Trong các trường hợp này, hãy tạo DTO và assembler phù hợp như OrderSummaryAssembler và OrderDetailAssembler. Không thêm nhiều cờ boolean vào một assembler chung kiểu toModel(order, includeItems, includePayments, compact) vì các tổ hợp cờ làm hợp đồng khó hiểu và khó kiểm thử.
+In these cases, create appropriate DTOs and assemblers such as `OrderSummaryAssembler` and `OrderDetailAssembler`. Do not add multiple boolean flags to a shared assembler like `toModel(order, includeItems, includePayments, compact)`, because flag combinations make the contract hard to understand and test.
 
-Một cách tổ chức rõ ràng:
+A clean organization:
 
-| Use case | Kiểu representation |
+| Use Case | Representation Type |
 | --- | --- |
-| Danh sách đơn hàng | OrderSummaryDto và OrderSummaryAssembler |
-| Chi tiết đơn hàng | OrderDetailDto và OrderDetailAssembler |
-| Collection đơn hàng của khách hàng | Dùng lại OrderSummaryAssembler cho từng phần tử |
+| Order list | `OrderSummaryDto` and `OrderSummaryAssembler` |
+| Order detail | `OrderDetailDto` and `OrderDetailAssembler` |
+| Customer's order collection | Reuse `OrderSummaryAssembler` for each element |
 
-Nếu hai representation có cùng dữ liệu và cùng ngữ nghĩa, dùng chung assembler. Nếu khác nhau về hợp đồng công khai, tạo assembler riêng thay vì cố ép chúng vào một kiểu chung.
+If two representations share the same data and semantics, reuse the assembler. If they differ in their public contract, create separate assemblers instead of forcing them into a single shared type.
 
-## 10. Điều kiện nghiệp vụ và quyền truy cập
+## 10. Business Conditions and Access Permissions
 
-Assembler có thể thêm hoặc bỏ link dựa trên trạng thái đã có trong domain object:
+An assembler can include or omit links based on state already present in the domain object:
 
 ~~~java
 if (order.canBeCancelled()) {
@@ -412,17 +412,17 @@ if (order.canBeCancelled()) {
 }
 ~~~
 
-Điều này giúp client khám phá thao tác có ý nghĩa ở thời điểm nhận representation. Nếu thao tác còn phụ thuộc vào quyền người dùng, có thể dùng một policy hoặc authorization service được thiết kế rõ ràng để xác định khả năng công bố link.
+This helps clients discover meaningful actions at the moment they receive the representation. If an operation also depends on user permissions, you can use a well-designed policy or authorization service to determine whether to advertise the link.
 
-Không nên gọi repository hoặc tải thêm nhiều dữ liệu trong assembler chỉ để quyết định link. Nếu cần thông tin để dựng representation, service nên chuẩn bị dữ liệu hoặc projection đó trước. Assembler nên giữ công việc ở mức chuyển đổi và liên kết.
+Do not call repositories or fetch additional data inside an assembler just to decide links. If extra information is needed to build the representation, the service should prepare that data or projection beforehand. The assembler should keep its work at the level of conversion and linking.
 
-Link không phải cơ chế bảo mật. Client có thể lưu URI và gọi lại sau khi trạng thái hoặc quyền thay đổi. Controller và service phải xác thực, phân quyền và kiểm tra invariant tại thời điểm thực thi thao tác.
+Links are not a security mechanism. Clients can bookmark a URI and invoke it later after state or permissions have changed. Controllers and services must authenticate, authorize, and verify invariants at action execution time.
 
-## 11. Kiểm thử assembler và khả năng tái sử dụng
+## 11. Testing Assemblers and Reusability
 
-Kiểm thử nên xác nhận hai điều: cùng một resource được biểu diễn nhất quán ở nhiều endpoint, và mỗi endpoint vẫn có link collection phù hợp với ngữ cảnh của nó.
+Tests should verify two things: that the same resource is represented consistently across multiple endpoints, and that each endpoint still carries collection links matching its context.
 
-Với MockMvc, có thể kiểm tra endpoint chi tiết:
+With MockMvc, you can test the detail endpoint:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -473,7 +473,7 @@ class OrderControllerTest {
 }
 ~~~
 
-Endpoint collection con có thể kiểm tra link self của collection và link customer:
+A sub-collection endpoint test can verify the collection's `self` link and `customer` link:
 
 ~~~java
 mockMvc.perform(get("/api/customers/7/orders")
@@ -486,42 +486,42 @@ mockMvc.perform(get("/api/customers/7/orders")
     .andExpect(jsonPath("$._links.customer.href").exists());
 ~~~
 
-Đây là các đoạn kiểm thử minh họa. Các kiểu Order, OrderStatus, OrderService, controller và assembler cần được khai báo trong package của ứng dụng. Mỗi test slice phải import assembler mà controller sử dụng và mock các service phụ thuộc.
+These are illustrative test snippets. The `Order`, `OrderStatus`, `OrderService`, controller, and assembler types must be declared in the application package. Each test slice must import the assembler used by the controller and mock dependent services.
 
-Nên kiểm thử thêm:
+Additional assertions worth testing:
 
-- Cùng một Order có cùng các trường DTO ở endpoint chi tiết và collection.
-- Link self của từng phần tử trỏ đến endpoint chi tiết Order.
-- Link customer trỏ đúng khách hàng sở hữu đơn hàng.
-- Link cancel chỉ xuất hiện khi trạng thái cho phép.
-- Collection toàn cục có link self của /api/orders.
-- Collection con có link self của /api/customers/{id}/orders và link customer.
-- Collection rỗng vẫn có link collection phù hợp.
+- The same `Order` has identical DTO fields in both the detail endpoint and collections.
+- Each item's `self` link points to the `Order` detail endpoint.
+- The `customer` link points to the customer who owns the order.
+- The `cancel` link appears only when the status allows.
+- The global collection has the `self` link for `/api/orders`.
+- The sub-collection has the `self` link for `/api/customers/{id}/orders` and the `customer` link.
+- Empty collections still have appropriate collection links.
 
-Nếu cần kiểm thử mapper riêng, có thể dùng unit test không cần Spring context. Nếu cần xác nhận link tuyệt đối, hãy thiết lập request context phù hợp; tránh khóa test vào hostname và cổng cố định nếu chúng thay đổi theo môi trường.
+If you need to test a mapper separately, you can use unit tests without a Spring context. If you need to assert absolute links, set up an appropriate request context; avoid locking tests to fixed hostnames and ports if they vary by environment.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-**Mỗi controller tự tạo DTO và link.** Cùng một resource có thể có representation khác nhau giữa endpoint. Đưa quy tắc biểu diễn item vào assembler dùng chung.
+**Every controller builds DTOs and links itself.** The same resource can end up with different representations across endpoints. Move item representation rules into a shared assembler.
 
-**Assembler truy vấn repository.** Điều này khiến assembler khó kiểm thử và trộn trách nhiệm truy xuất dữ liệu với trình bày. Service nên chuẩn bị dữ liệu trước khi gọi assembler.
+**Assembler queries repositories.** This makes the assembler hard to test and mixes data access with presentation. Services should prepare data before calling the assembler.
 
-**Assembler thực hiện nghiệp vụ.** Không hủy đơn hàng hoặc thay đổi trạng thái trong toModel. Assembler chỉ mô tả tài nguyên và khả năng điều hướng.
+**Assembler executes business logic.** Do not cancel orders or mutate state inside `toModel`. The assembler only describes the resource and navigation capabilities.
 
-**Gắn link collection theo ngữ cảnh vào assembler item.** Một item có thể xuất hiện trong nhiều collection. Để controller hoặc collection assembler tạo link self và link cha của collection hiện tại.
+**Putting context-specific collection links into the item assembler.** An item can appear in multiple collections. Let the controller or collection assembler create the `self` and parent links of the current collection.
 
-**Dùng một assembler cho mọi loại representation.** Summary, detail và phiên bản API khác nhau có thể có hợp đồng khác nhau. Tạo assembler riêng khi cấu trúc công khai thực sự khác.
+**Using one assembler for every representation type.** Summaries, details, and different API versions may have different contracts. Create dedicated assemblers when public structures genuinely differ.
 
-**Tạo vòng phụ thuộc giữa các assembler.** Các assembler nên có phụ thuộc một chiều. Dùng link relation để kết nối resource thay vì inject qua lại.
+**Creating circular dependencies between assemblers.** Assemblers should have one-way dependencies. Use link relations to connect resources instead of cross-injecting assemblers.
 
-**Dùng cờ boolean để thay đổi representation.** Một assembler với nhiều tổ hợp tùy chọn khó hiểu và dễ sinh output không nhất quán. Dùng kiểu DTO và assembler chuyên biệt theo use case.
+**Using boolean flags to alter representations.** One assembler with many flag combinations is hard to follow and prone to inconsistent output. Use dedicated DTO and assembler types per use case.
 
-**Tin rằng link đã cấp quyền thực hiện hành động.** Link chỉ hỗ trợ khám phá. Endpoint phải kiểm tra quyền và trạng thái khi nhận request.
+**Believing a link grants permission to perform an action.** Links only assist discovery. Endpoints must check permissions and state when receiving requests.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-RepresentationModelAssembler<T, D> chuẩn hóa cách chuyển một đối tượng nguồn thành representation. toModel tạo EntityModel hoặc kiểu RepresentationModel phù hợp; toCollectionModel dùng lại toModel cho từng phần tử và tạo CollectionModel. Nhờ vậy, cùng một assembler có thể được inject vào endpoint chi tiết, danh sách tổng thể và collection con.
+`RepresentationModelAssembler<T, D>` standardizes how a source object is converted into a representation. `toModel` creates `EntityModel` or an appropriate `RepresentationModel` type; `toCollectionModel` reuses `toModel` for each element and builds a `CollectionModel`. As a result, the same assembler can be injected into detail endpoints, global lists, and sub-collections.
 
-Hãy để assembler chịu trách nhiệm về DTO và link gắn với từng tài nguyên. Controller hoặc thành phần collection riêng bổ sung link phụ thuộc vào endpoint như self của collection hoặc link quay về resource cha. Service chuẩn bị dữ liệu và thực hiện nghiệp vụ; mapper riêng chỉ nên được tách khi quy tắc chuyển đổi đủ phức tạp hoặc có nhu cầu tái sử dụng.
+Let the assembler own DTOs and links attached to individual resources. Controllers or dedicated collection components add endpoint-dependent links such as collection `self` or links back to a parent resource. Services prepare data and enforce business rules; a separate mapper should only be extracted when conversion rules are complex enough or need reuse.
 
-Tái sử dụng assembler khi hợp đồng representation giống nhau. Khi summary, detail, version hoặc profile có cấu trúc công khai khác nhau, hãy tạo DTO và assembler riêng. Kiểm thử nhiều endpoint để xác nhận cùng một resource có biểu diễn nhất quán và collection vẫn có liên kết phù hợp với ngữ cảnh của nó.
+Reuse an assembler when the representation contract is the same. When summaries, details, versions, or profiles have different public structures, create dedicated DTOs and assemblers. Test multiple endpoints to confirm that the same resource has a consistent representation and that collections carry links fitting their context.

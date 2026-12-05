@@ -1,60 +1,60 @@
-# Đa phương thức
+# Multimodal
 
-## Kiểm tra dung lượng, định dạng và quyền truy cập dữ liệu
+## Validating File Size, Format, and Data Access Permissions
 
-Khi gửi ảnh, PDF, âm thanh hoặc video cho mô hình đa phương thức, ứng dụng phải kiểm tra dữ liệu trước khi đưa nó vào prompt. Một tệp có thể quá lớn, sai định dạng, bị hỏng, chứa nội dung độc hại hoặc thuộc về người dùng khác. Nếu chỉ dựa vào tên tệp hay `Content-Type` do trình duyệt gửi lên, ứng dụng có thể gửi dữ liệu không phù hợp đến provider, phát sinh chi phí lớn hoặc làm lộ thông tin.
+When sending images, PDFs, audio, or video to a multimodal model, the application must validate the data before placing it into a prompt. A file may be too large, in the wrong format, corrupted, contain malicious content, or belong to another user. Relying solely on the filename or browser-sent `Content-Type` risks sending invalid data to the provider, incurring high costs, or leaking information.
 
-Trong Spring AI, message của người dùng có thể chứa văn bản cùng media. `Media` biểu diễn loại nội dung và `Resource` cung cấp dữ liệu cho tích hợp model. Các abstraction này giúp tạo prompt đa phương thức, nhưng không thay thế bước kiểm tra tệp và phân quyền của ứng dụng. Hãy xác thực request, kiểm tra kích thước và định dạng thực tế, xác minh người dùng có quyền đọc đối tượng, sau đó mới tạo `UserMessage`.
+In Spring AI, a user message can contain text along with media. `Media` represents the content type and `Resource` provides the data to the model integration. These abstractions help build multimodal prompts, but they do not replace the application's file validation and authorization checks. Authenticate the request, verify actual size and format, confirm the user has read access to the object, and only then construct the `UserMessage`.
 
 ```mermaid
 flowchart TD
-    A[Người dùng gửi media] --> B[Xác thực request và user/tenant]
-    B --> C[Giới hạn request và kích thước tệp]
-    C --> D[Đưa tệp vào vùng quarantine]
-    D --> E[Phát hiện MIME từ nội dung]
-    E --> F[Kiểm tra signature và giải mã an toàn]
-    F --> G[Kiểm tra dimensions/pages/duration]
-    G --> H[Quét malware và kiểm tra chính sách]
-    H --> I[Kiểm tra quyền truy cập đối tượng]
-    I --> J{Tất cả kiểm tra đạt?}
-    J -->|Không| K[Từ chối và ghi nhận lý do]
-    J -->|Có| L[Tạo Resource đã được kiểm duyệt]
+    A[User submits media] --> B[Authenticate request and user/tenant]
+    B --> C[Enforce request and file size limits]
+    C --> D[Place file into quarantine]
+    D --> E[Detect MIME from content]
+    E --> F[Verify signature and decode safely]
+    F --> G[Check dimensions/pages/duration]
+    G --> H[Scan for malware and check policy]
+    H --> I[Verify object access permissions]
+    I --> J{All checks pass?}
+    J -->|No| K[Reject and record reason]
+    J -->|Yes| L[Create approved Resource]
     L --> M[UserMessage + Media]
     M --> N[ChatClient / ChatModel]
 ```
 
-### 1. Vì sao phải kiểm tra media trước khi gọi model?
+### 1. Why validate media before calling the model?
 
-Media đầu vào ảnh hưởng đến cả tính đúng đắn, an toàn và chi phí của request:
+Input media affects request correctness, security, and cost:
 
-- **Dung lượng:** tệp quá lớn làm tăng bộ nhớ, băng thông, thời gian tải lên và có thể vượt giới hạn của provider.
-- **Định dạng:** phần mở rộng `.png` không chứng minh nội dung là PNG; header MIME do client gửi cũng có thể bị giả mạo.
-- **Khả năng giải mã:** tệp có thể bị hỏng, mã hóa không hỗ trợ hoặc chứa cấu trúc gây tiêu thụ tài nguyên bất thường.
-- **Kích thước nội dung:** ảnh có thể có độ phân giải rất lớn; PDF có thể có hàng nghìn trang; audio/video có thể kéo dài nhiều giờ.
-- **Quyền truy cập:** người dùng có thể gửi ID tệp của tenant khác hoặc URL trỏ đến dữ liệu riêng tư.
-- **Chi phí model:** ảnh độ phân giải cao, nhiều trang và media dài có thể tiêu thụ nhiều token hoặc đơn vị xử lý hơn văn bản ngắn.
+- **Size:** overly large files increase memory, bandwidth, upload time, and may exceed provider limits.
+- **Format:** a `.png` extension does not prove the content is PNG; client-sent MIME headers can also be spoofed.
+- **Decodability:** a file may be corrupted, use an unsupported encoding, or contain structures that cause excessive resource consumption.
+- **Content dimensions:** images may have huge resolutions; PDFs may have thousands of pages; audio/video may last for hours.
+- **Access permissions:** a user may pass a file ID from another tenant or a URL pointing to private data.
+- **Model cost:** high-resolution images, many pages, and long media can consume far more tokens or processing units than short text.
 
-Kiểm tra sớm giúp từ chối dữ liệu không hợp lệ trước khi tạo prompt hoặc gửi request tính phí. Đồng thời, ứng dụng có thể trả lỗi cụ thể cho người dùng và ghi nhận nguyên nhân ở phía server.
+Early validation rejects invalid data before building prompts or sending billable requests. It also lets the application return specific errors to the user and log the reason on the server.
 
-### 2. Xác định giới hạn cho từng loại media
+### 2. Define limits per media type
 
-Không nên dùng một giới hạn chung cho mọi loại tệp. Chính sách cần dựa trên năng lực của ứng dụng, model, provider, cách lưu trữ và trải nghiệm người dùng.
+Do not use a single global limit for all file types. Policy should reflect the capabilities of the application, model, provider, storage, and user experience.
 
-| Loại media | Kiểm tra dung lượng | Kiểm tra nội dung bổ sung |
+| Media type | Size check | Additional content checks |
 | --- | --- | --- |
-| Ảnh | Số byte tối đa | MIME thực tế, chiều rộng/cao, tổng pixel, số frame nếu ảnh động |
-| PDF | Số byte tối đa | Số trang, kích thước trang, mã hóa, khả năng trích xuất hoặc render |
-| Audio | Số byte tối đa | Codec, sample rate, số kênh, thời lượng, bitrate |
-| Video | Số byte tối đa | Container, codec, thời lượng, độ phân giải, frame rate, số frame cần lấy |
-| Tài liệu văn bản | Số byte tối đa | Encoding, số trang/đoạn, loại nội dung nhúng và giới hạn trích xuất |
+| Image | Maximum bytes | Actual MIME, width/height, total pixels, frame count if animated |
+| PDF | Maximum bytes | Page count, page dimensions, encryption, extractability or renderability |
+| Audio | Maximum bytes | Codec, sample rate, channel count, duration, bitrate |
+| Video | Maximum bytes | Container, codec, duration, resolution, frame rate, number of frames to extract |
+| Text documents | Maximum bytes | Encoding, page/section count, embedded content types, and extraction limits |
 
-Các giới hạn ví dụ để bắt đầu thiết kế có thể là ảnh 10 MB, PDF 20 MB, audio 25 MB và video 50 MB; đây chỉ là giá trị minh họa, không phải giới hạn chung của Spring AI hay mọi provider. Trước khi triển khai, cần kiểm tra giới hạn API của model đang dùng và thử với tải thực tế. Nếu provider cho phép tệp lớn hơn, ứng dụng vẫn có thể đặt giới hạn thấp hơn theo ngân sách và chính sách bảo mật.
+Starting design example limits might be 10 MB for images, 20 MB for PDFs, 25 MB for audio, and 50 MB for video; these are illustrative values only, not universal limits for Spring AI or every provider. Before deploying, check the API limits of the target model and test under realistic load. Even if a provider allows larger files, the application can enforce lower limits based on budget and security policy.
 
-Giới hạn cần được kiểm tra ở nhiều tầng: reverse proxy/ingress, web server, framework multipart hoặc WebFlux, rồi đến service nghiệp vụ. Nếu chỉ kiểm tra trong service, server có thể đã phải nhận và buffer một request quá lớn trước khi từ chối.
+Limits should be enforced at multiple layers: reverse proxy/ingress, web server, framework multipart or WebFlux layer, and then the business service. Checking only in the service means the server may already have received and buffered an oversized request before rejecting it.
 
-### 3. Giới hạn upload ở tầng HTTP
+### 3. Upload limits at the HTTP layer
 
-Với Spring MVC, có thể đặt giới hạn multipart trong cấu hình Spring Boot:
+With Spring MVC, you can set multipart limits in Spring Boot configuration:
 
 ```yaml
 spring:
@@ -64,11 +64,11 @@ spring:
       max-request-size: 12MB
 ```
 
-`max-file-size` giới hạn một phần tệp; `max-request-size` giới hạn tổng request multipart. Các giá trị trên chỉ là ví dụ cho một endpoint nhận ảnh đơn giản. Nếu request có nhiều tệp hoặc metadata, tổng request cần lớn hơn giới hạn của một tệp nhưng vẫn phải nằm trong ngân sách hệ thống.
+`max-file-size` limits a single file part; `max-request-size` limits the total multipart request. These values are only examples for a simple image-receiving endpoint. If a request includes multiple files or metadata, total request size must exceed a single file limit while staying within system budget.
 
-Với WebFlux, cần cấu hình giới hạn bộ nhớ và cách xử lý multipart/DataBuffer phù hợp với phiên bản Spring Boot, codec và hạ tầng đang dùng. Không áp dụng thuộc tính `spring.servlet.multipart.*` cho ứng dụng WebFlux rồi giả định nó kiểm soát upload. Cần kiểm tra cả giới hạn của reverse proxy và gateway.
+With WebFlux, configure memory limits and multipart/DataBuffer handling suitable for your Spring Boot version, codecs, and infrastructure. Do not apply `spring.servlet.multipart.*` properties to a WebFlux application and assume they control uploads. Also verify limits on the reverse proxy and gateway.
 
-Trong controller, kiểm tra sơ bộ trước khi gọi service:
+In the controller, perform preliminary checks before calling the service:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -85,42 +85,42 @@ public ImageAnalysisReply analyze(
 
     if (file.isEmpty()) {
         throw new ResponseStatusException(
-            HttpStatus.BAD_REQUEST, "Tệp ảnh không được để trống.");
+            HttpStatus.BAD_REQUEST, "Image file must not be empty.");
     }
 
     if (file.getSize() > MAX_IMAGE_BYTES) {
         throw new ResponseStatusException(
-            HttpStatus.PAYLOAD_TOO_LARGE, "Tệp ảnh vượt giới hạn cho phép.");
+            HttpStatus.PAYLOAD_TOO_LARGE, "Image file exceeds allowed limit.");
     }
 
     return imageService.analyze(file, authentication);
 }
 ```
 
-Đây mới là kiểm tra đầu vào ban đầu. Service vẫn cần xác minh MIME, signature, khả năng giải mã và quyền truy cập. Giới hạn ở controller cũng không thay thế giới hạn request ở proxy hoặc container.
+This is only initial input validation. The service must still verify MIME type, file signature, decodability, and access permissions. Controller-level limits also do not replace request limits at the proxy or container level.
 
-### 4. Không tin phần mở rộng và Content-Type do client gửi
+### 4. Do not trust client-supplied extensions and Content-Type
 
-Tên tệp và MIME do trình duyệt gửi là dữ liệu do client kiểm soát:
+Filenames and MIME types sent by browsers are client-controlled data:
 
-- `invoice.png` có thể chứa HTML, executable hoặc dữ liệu nhị phân khác.
-- Header `Content-Type: image/png` có thể được đặt tùy ý.
-- Tệp không có phần mở rộng vẫn có thể là ảnh hợp lệ.
-- Một tệp có thể chứa định dạng polyglot được nhiều parser diễn giải khác nhau.
+- `invoice.png` may contain HTML, an executable, or other binary data.
+- The `Content-Type: image/png` header can be set arbitrarily.
+- A file without an extension can still be a valid image.
+- A file can contain a polyglot format interpreted differently by different parsers.
 
-Vì vậy, nên kết hợp nhiều kiểm tra:
+Therefore, combine multiple checks:
 
-1. Kiểm tra phần mở rộng theo allowlist nếu sản phẩm yêu cầu tên tệp có phần mở rộng.
-2. Phát hiện MIME từ nội dung bằng thư viện nhận diện định dạng hoặc file signature.
-3. Kiểm tra magic bytes/header phù hợp với loại tệp dự kiến.
-4. Thử parse/giải mã bằng parser phù hợp trong môi trường có giới hạn tài nguyên.
-5. Kiểm tra metadata và các giới hạn riêng của loại media.
+1. Check the filename extension against an allowlist if the product requires extensions.
+2. Detect MIME type from content using a format detection library or file signature.
+3. Verify magic bytes/headers matching the expected file type.
+4. Attempt to parse/decode with an appropriate parser inside a resource-bounded environment.
+5. Check metadata and media-type-specific limits.
 
-Không dùng một kiểm tra đơn lẻ làm bằng chứng tuyệt đối. Magic bytes có thể bị giả mạo; parser có thể có lỗ hổng; MIME được nhận diện vẫn chưa chứng minh tệp an toàn. Với nội dung tải lên từ người dùng, cần cân nhắc quét malware và xử lý trong vùng quarantine trước khi cho phép dùng.
+Do not rely on a single check as absolute proof. Magic bytes can be spoofed; parsers can have vulnerabilities; a detected MIME type alone does not prove a file is safe. For user-uploaded content, consider malware scanning and processing in a quarantine zone before allowing use.
 
-### 5. Dùng allowlist MIME và kiểm tra chữ ký tệp
+### 5. Use a MIME allowlist and check file signatures
 
-Nên xác định rõ các MIME được phép cho từng chức năng. Ví dụ chức năng phân tích ảnh chỉ chấp nhận một số định dạng raster:
+Explicitly define allowed MIME types per feature. For example, an image analysis feature accepts only specific raster formats:
 
 ```java
 import java.util.Set;
@@ -132,9 +132,9 @@ private static final Set<String> ALLOWED_IMAGE_TYPES = Set.of(
 );
 ```
 
-Không nên cho phép mọi loại MIME chỉ vì provider có thể nhận media. Một ứng dụng chỉ cần phân tích ảnh sản phẩm không có lý do nhận SVG, HTML, executable hoặc archive. Nếu cần PDF hoặc audio, tạo policy riêng với parser và giới hạn tương ứng.
+Do not allow every MIME type simply because a provider can accept media. An application that only analyzes product photos has no reason to accept SVG, HTML, executables, or archives. If PDF or audio is needed, create a separate policy with its corresponding parser and limits.
 
-Có thể định nghĩa abstraction để nhận diện nội dung:
+You can define an abstraction for content detection:
 
 ```java
 import java.io.IOException;
@@ -155,106 +155,106 @@ public record DetectedMedia(
 ) {}
 ```
 
-`MediaInspector` và `DetectedMedia` là kiểu do ứng dụng định nghĩa, không phải API Spring AI. Phần triển khai có thể dùng Apache Tika để nhận diện MIME, parser ảnh/PDF/audio/video chuyên dụng để kiểm tra cấu trúc và công cụ quét malware theo hạ tầng. Cần đặt giới hạn thời gian, bộ nhớ và số lượng byte đọc cho từng inspector.
+`MediaInspector` and `DetectedMedia` are application-defined types, not Spring AI APIs. Implementations can use Apache Tika for MIME detection, specialized image/PDF/audio/video parsers for structural checks, and infrastructure-specific malware scanners. Configure timeouts, memory caps, and maximum bytes read for each inspector.
 
-Không nên đọc một tệp không giới hạn vào `byte[]` chỉ để nhận diện MIME. Với tệp lớn, hãy stream vào vùng quarantine hoặc file tạm có quota, kiểm tra số byte thực tế trong quá trình ghi và chỉ chuyển sang vùng đã duyệt sau khi mọi bước thành công.
+Do not read an unbounded file into a `byte[]` just to detect its MIME type. For large files, stream into a quarantine area or temporary file with a quota, verify actual bytes written while streaming, and move to the approved area only after all checks succeed.
 
-### 6. Kiểm tra khả năng giải mã và kích thước thực tế
+### 6. Verify decodability and actual dimensions
 
-Một ảnh có thể chỉ vài MB nhưng giải mã thành hàng trăm triệu pixel, tiêu thụ bộ nhớ lớn. PDF nhỏ có thể chứa rất nhiều trang hoặc ảnh nhúng có kích thước cao. Audio/video có thể có thời lượng dài dù bitrate thấp.
+An image may be only a few megabytes on disk yet decode into hundreds of millions of pixels, consuming massive memory. A small PDF can contain thousands of pages or high-resolution embedded images. Audio/video can have a long duration even at a low bitrate.
 
-Đối với ảnh, nên kiểm tra:
+For images, verify:
 
-- Định dạng có được decoder của ứng dụng và model hỗ trợ không.
-- Chiều rộng, chiều cao và tổng số pixel có nằm trong giới hạn không.
-- Ảnh động có bao nhiêu frame và ứng dụng có thực sự cần xử lý animation không.
-- Metadata EXIF có chứa vị trí hoặc thông tin cá nhân cần loại bỏ không.
-- Tệp có giải mã được hoàn chỉnh không; có lỗi checksum hoặc cấu trúc bất thường không.
+- Whether the format is supported by both the application's decoder and the model.
+- Whether width, height, and total pixel count are within limits.
+- For animated images, how many frames exist and whether the application actually needs to process animation.
+- Whether EXIF metadata contains location or personal details that should be stripped.
+- Whether the file decodes cleanly without checksum errors or structural anomalies.
 
-Đối với PDF:
+For PDFs:
 
-- Số trang tối đa và tổng số trang sau khi render.
-- Tệp có mật khẩu hoặc mã hóa không; ứng dụng có được phép xử lý không.
-- Có form, annotation, tệp đính kèm hoặc nội dung nhúng cần bỏ qua không.
-- Parser có thể trích xuất text hay cần render trang thành ảnh.
-- Kích thước trang và độ phân giải render có vượt giới hạn không.
+- Maximum page count and total pages when rendered.
+- Whether the file is password-protected or encrypted, and whether the application is permitted to process it.
+- Whether there are forms, annotations, attachments, or embedded content that must be ignored.
+- Whether a parser can extract text or pages must be rendered as images.
+- Whether page dimensions and render resolution exceed limits.
 
-Đối với audio/video:
+For audio/video:
 
-- Codec, container và sample rate có được pipeline hỗ trợ không.
-- Thời lượng có vượt giới hạn nghiệp vụ hoặc model không.
-- Video cần lấy toàn bộ frame hay chỉ các frame đại diện theo khoảng thời gian.
-- Có cần chuyển đổi âm thanh/video sang định dạng provider hỗ trợ không.
-- Quá trình chuyển mã có được giới hạn CPU, bộ nhớ và thời gian không.
+- Whether the codec, container, and sample rate are supported by the pipeline.
+- Whether duration exceeds business or model limits.
+- Whether the video requires all frames or only representative frames sampled over intervals.
+- Whether transcoding to a provider-supported audio/video format is required.
+- Whether transcoding is bounded by CPU, memory, and time limits.
 
-### 7. Chuẩn hóa media trước khi gửi provider
+### 7. Normalize media before sending to the provider
 
-Sau khi kiểm tra, ứng dụng có thể chuẩn hóa media để phù hợp với model:
+After validation, the application can normalize media to fit the model:
 
-- Chuyển ảnh sang JPEG hoặc PNG phù hợp, đồng thời giới hạn kích thước pixel.
-- Xoay ảnh theo EXIF orientation rồi loại bỏ metadata không cần thiết.
-- Render một tập trang PDF được phép thành ảnh hoặc trích xuất text theo chính sách.
-- Chuyển audio sang codec/sample rate được provider hỗ trợ.
-- Lấy frame video theo chiến lược lấy mẫu có giới hạn.
-- Loại bỏ metadata, track hoặc attachment không cần thiết.
+- Convert images to an appropriate JPEG or PNG format while bounding pixel dimensions.
+- Rotate images according to EXIF orientation, then strip unnecessary metadata.
+- Render an allowed subset of PDF pages to images or extract text according to policy.
+- Convert audio to a provider-supported codec/sample rate.
+- Sample video frames using a bounded sampling strategy.
+- Strip unnecessary metadata, tracks, or attachments.
 
-Chuẩn hóa phải giữ nguyên ý nghĩa cần phân tích. Không tự giảm chất lượng đến mức mất chi tiết quan trọng như chữ nhỏ trên hóa đơn hoặc số serial. Nếu phải resize/crop, lưu lại metadata transform và thông báo giới hạn khi nó có thể ảnh hưởng kết quả.
+Normalization must preserve the meaning needed for analysis. Do not degrade quality to the point of losing critical details such as small text on invoices or serial numbers. If resizing or cropping is necessary, record transform metadata and surface limitations when it could affect results.
 
-Không thực thi parser hoặc converter trên tệp chưa được kiểm tra trong cùng process có quyền cao mà không có giới hạn. Với loại tệp phức tạp, dùng worker/process cô lập, giới hạn CPU, bộ nhớ, thời gian và quyền truy cập filesystem.
+Never run parsers or converters on untrusted files inside the same high-privilege process without resource bounds. For complex file types, use an isolated worker/process with CPU, memory, time, and filesystem permission limits.
 
-### 8. Kiểm tra quyền truy cập dữ liệu trước khi tạo Resource
+### 8. Verify data access permissions before creating a Resource
 
-Một tệp hợp lệ về định dạng vẫn có thể không thuộc quyền của người gửi request. Khi người dùng truyền `fileId`, `documentId` hoặc URL, ứng dụng phải xác định đối tượng đó và kiểm tra quyền đọc theo user, tenant, project hoặc conversation.
+A file with a valid format may still not belong to the requester. When a user supplies a `fileId`, `documentId`, or URL, the application must resolve that object and check read access by user, tenant, project, or conversation.
 
-Quy trình authorization nên diễn ra trước khi tải nội dung hoặc tạo `Resource`:
+Authorization should happen before loading content or creating a `Resource`:
 
-1. Xác thực danh tính người gọi.
-2. Tra cứu metadata của tệp bằng ID nội bộ.
-3. Kiểm tra tenant/owner và quyền đọc đối tượng.
-4. Kiểm tra trạng thái tệp đã qua quarantine và được duyệt chưa.
-5. Tạo resource giới hạn đúng đối tượng và thời gian sử dụng.
-6. Chỉ đưa nội dung đã được cấp quyền vào prompt.
+1. Authenticate the caller's identity.
+2. Look up file metadata by internal ID.
+3. Check tenant/owner and read permission on the object.
+4. Confirm the file status has passed quarantine and is approved.
+5. Create a resource scoped to that exact object and usage window.
+6. Include only authorized content in the prompt.
 
-Không dựa vào việc client biết UUID hoặc tên tệp để kết luận họ có quyền truy cập. Đây là lỗi IDOR (Insecure Direct Object Reference) thường gặp: người dùng thay ID trong request để đọc tệp của người khác. Truy vấn dữ liệu nên gắn điều kiện tenant/user ngay từ database hoặc storage policy, thay vì tải object rồi mới kiểm tra sau.
+Do not assume a client has access simply because they know a UUID or filename. This is a common IDOR (Insecure Direct Object Reference) vulnerability: a user swaps an ID in the request to read someone else's file. Data queries should enforce tenant/user conditions directly in the database or storage policy rather than loading the object and checking afterward.
 
-Ví dụ service kiểm tra quyền trước khi lấy resource:
+Example service checking permissions before retrieving a resource:
 
 ```java
 public Resource loadAuthorizedMedia(String mediaId, UserPrincipal user) {
     MediaRecord record = mediaRepository
         .findReadableByIdAndTenant(mediaId, user.tenantId())
         .orElseThrow(() -> new AccessDeniedException(
-            "Không có quyền truy cập media này."));
+            "You do not have permission to access this media."));
 
     if (record.status() != MediaStatus.APPROVED) {
-        throw new IllegalStateException("Media chưa được duyệt để xử lý.");
+        throw new IllegalStateException("Media has not been approved for processing.");
     }
 
     return mediaStorage.getResource(record.storageKey());
 }
 ```
 
-`MediaRecord`, `MediaRepository`, `MediaStorage` và `UserPrincipal` là thành phần minh họa thuộc ứng dụng. Điều kiện `tenantId` phải được áp dụng trong truy vấn có thẩm quyền; không chỉ dựa vào giá trị do client gửi. Thông báo lỗi cho client có thể dùng chung cho không tồn tại và không có quyền để tránh tiết lộ sự tồn tại của tệp.
+`MediaRecord`, `MediaRepository`, `MediaStorage`, and `UserPrincipal` are illustrative application components. The `tenantId` condition must be enforced by an authoritative query; never rely solely on a client-sent value. Client error messages can use a shared response for not-found and unauthorized cases to avoid disclosing whether a file exists.
 
-### 9. Không tải URL tùy ý từ người dùng
+### 9. Do not fetch arbitrary user-supplied URLs
 
-Một số API hoặc provider cho phép tham chiếu media bằng URL. Nếu server tự tải URL do người dùng gửi, ứng dụng có thể bị SSRF: kẻ tấn công yêu cầu server truy cập địa chỉ nội bộ, metadata service hoặc hệ thống quản trị.
+Some APIs or providers allow referencing media by URL. If the server fetches a user-supplied URL itself, the application can become vulnerable to SSRF: an attacker tricks the server into accessing internal addresses, metadata services, or admin systems.
 
-Ưu tiên lấy media từ storage đã được ứng dụng quản lý. Nếu nghiệp vụ bắt buộc nhận URL:
+Prefer sourcing media from application-managed storage. If the business workflow must accept URLs:
 
-- Chỉ cho phép scheme `https` và host trong allowlist khi có thể.
-- Chặn địa chỉ loopback, private, link-local, multicast và dải dành riêng.
-- Kiểm tra DNS resolution và địa chỉ IP đích; chống DNS rebinding.
-- Không tự động theo redirect sang host không được phép.
-- Giới hạn timeout, số redirect, dung lượng tải và thời gian đọc.
-- Không gửi credential nội bộ hoặc cookie của server đến URL ngoài.
-- Kiểm tra MIME và nội dung sau khi tải như với upload thông thường.
+- Allow only the `https` scheme and allowlisted hosts whenever possible.
+- Block loopback, private, link-local, multicast, and reserved IP ranges.
+- Inspect DNS resolution and target IP addresses; protect against DNS rebinding.
+- Do not automatically follow redirects to disallowed hosts.
+- Limit timeouts, redirect hops, download size, and read duration.
+- Do not send internal credentials or server cookies to external URLs.
+- Validate MIME type and content after downloading just like a normal upload.
 
-Không dùng `new UrlResource(userSuppliedUrl)` hoặc HTTP client mặc định rồi tin rằng URL đó an toàn. Việc validate chuỗi URL trước khi tải chưa đủ vì địa chỉ DNS có thể trỏ đến IP nội bộ hoặc thay đổi giữa các lần kiểm tra.
+Do not use `new UrlResource(userSuppliedUrl)` or a default HTTP client assuming the URL is safe. Validating the URL string before fetching is insufficient because DNS can resolve to an internal IP or change between validation and fetch time.
 
-### 10. Tạo UserMessage có media trong Spring AI
+### 10. Creating a UserMessage with media in Spring AI
 
-Sau khi tệp đã được kiểm tra và người dùng được phép truy cập, có thể thêm media vào `UserMessage`. Ví dụ dưới đây gửi một ảnh PNG đã được ứng dụng duyệt:
+Once the file has been validated and the user is authorized to access it, you can attach the media to a `UserMessage`. The example below sends a PNG image approved by the application:
 
 ```java
 import java.util.List;
@@ -270,7 +270,7 @@ import org.springframework.util.MimeTypeUtils;
 Resource approvedImage = mediaService.loadAuthorizedImage(mediaId, currentUser);
 
 UserMessage userMessage = new UserMessage(
-    "Hãy mô tả sản phẩm trong ảnh và đọc nhãn nếu có.",
+    "Describe the product in the image and read the label if present.",
     List.of(new Media(MimeTypeUtils.IMAGE_PNG, approvedImage))
 );
 
@@ -278,106 +278,106 @@ Prompt prompt = new Prompt(List.of(userMessage));
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Ví dụ minh họa API `Media` và `UserMessage` của Spring AI; hãy đối chiếu constructor/import với release train đang dùng. `approvedImage` phải là `Resource` do service nội bộ tạo sau authorization và validation, không phải đường dẫn tùy ý do client cung cấp.
+This example illustrates Spring AI's `Media` and `UserMessage` APIs; verify constructors and imports against your release train. `approvedImage` must be a `Resource` produced by an internal service after authorization and validation, not an arbitrary client-supplied path.
 
-Nếu MIME thực tế là JPEG hoặc WebP, hãy dùng đúng `MimeType` sau khi đã xác minh và kiểm tra provider/model hỗ trợ. Không khai báo `IMAGE_PNG` chỉ để ép một tệp không phải PNG được chấp nhận. Với PDF, audio hoặc video, cần kiểm tra khả năng của provider starter và model; việc `Media` biểu diễn được một MIME type không đồng nghĩa model đích có thể xử lý loại đó.
+If the actual MIME type is JPEG or WebP, use the exact verified `MimeType` and confirm provider/model support. Do not declare `IMAGE_PNG` just to force a non-PNG file through. For PDF, audio, or video, check the capabilities of your provider starter and model; being able to represent a MIME type in `Media` does not mean the target model can process it.
 
-### 11. Quyền truy cập khi dùng URL hoặc signed URL
+### 11. Access permissions when using URLs or signed URLs
 
-Nếu provider yêu cầu URL thay vì nội dung inline, signed URL có thể giúp cấp quyền tạm thời cho đúng object. Cần áp dụng:
+If a provider requires a URL instead of inline content, a signed URL can grant temporary access to the exact object. Enforce:
 
-- URL chỉ trỏ đến một object cụ thể, quyền chỉ đọc và thời hạn ngắn.
-- Không chứa quyền truy cập rộng đến bucket/container hoặc thư mục.
-- Không dùng URL của object thuộc tenant khác.
-- Không ghi signed URL đầy đủ vào log, analytics hoặc thông báo lỗi.
-- Có thể thu hồi hoặc hết hạn sau khi provider tải xong.
-- Kiểm tra provider có thể truy cập URL từ mạng bên ngoài hay cần upload qua API riêng.
+- The URL points only to one specific object, with read-only permissions and a short TTL.
+- It grants no broad access to the bucket/container or directory.
+- It never points to an object belonging to another tenant.
+- The full signed URL is never written to logs, analytics, or error messages.
+- It can be revoked or expires promptly after the provider finishes fetching.
+- Confirmation of whether the provider can reach the URL from outside or requires uploading via a separate API.
 
-Signed URL là bearer token: bất kỳ ai có URL trong thời hạn hiệu lực có thể sử dụng quyền được cấp. Không trả signed URL cho frontend nếu chỉ provider server cần truy cập. Nếu provider giữ URL hoặc tải media bất đồng bộ, thời hạn URL phải đủ cho quy trình đó nhưng không nên dài hơn cần thiết.
+A signed URL is a bearer token: anyone holding it within its validity window can exercise the granted permissions. Do not return the signed URL to the frontend if only the provider server needs access. If the provider holds the URL or downloads media asynchronously, the TTL must cover that workflow while staying no longer than necessary.
 
-### 12. Giới hạn theo model và provider
+### 12. Model and provider limits
 
-Spring AI chuẩn hóa cách biểu diễn message và media, nhưng khả năng thực tế khác nhau theo provider/model:
+Spring AI standardizes how messages and media are represented, but actual capabilities differ by provider and model:
 
-| Khả năng | Cần xác minh |
+| Capability | What to verify |
 | --- | --- |
-| Ảnh | MIME được hỗ trợ, số ảnh mỗi request, kích thước/độ phân giải, cách tính token ảnh |
-| PDF | Provider nhận PDF trực tiếp hay cần chuyển trang thành ảnh/text; giới hạn trang và dung lượng |
-| Audio | Codec, sample rate, thời lượng, tác vụ transcription hay audio understanding |
-| Video | Có hỗ trợ video input trực tiếp không; giới hạn duration, frame rate và cách truyền frame |
-| URL media | Provider có tải URL trực tiếp không; loại URL, quyền và thời hạn cần thiết |
-| Streaming đa phương thức | Nội dung nào có thể phát theo chunk và metadata nào được giữ |
+| Images | Supported MIME types, images per request, size/resolution, image token calculation |
+| PDF | Whether the provider accepts PDF directly or requires page-to-image/text conversion; page and size limits |
+| Audio | Codec, sample rate, duration, transcription vs. audio understanding task |
+| Video | Whether direct video input is supported; duration, frame rate, and frame delivery limits |
+| Media URLs | Whether the provider fetches URLs directly; required URL type, permissions, and TTL |
+| Multimodal streaming | What content can be streamed in chunks and what metadata is preserved |
 
-Giới hạn thay đổi theo model, phiên bản API, khu vực và loại tài khoản. Đọc tài liệu provider cho model cụ thể và kiểm thử trong môi trường tương ứng. Không suy ra rằng mọi model cùng provider có cùng capability.
+Limits vary by model, API version, region, and account tier. Read the provider documentation for your specific model and test in the target environment. Never assume all models from the same provider share the same capabilities.
 
-### 13. Xử lý lỗi và trạng thái media
+### 13. Error handling and media states
 
-Nên quản lý vòng đời media theo trạng thái rõ ràng, ví dụ `UPLOADED`, `QUARANTINED`, `VALIDATING`, `APPROVED`, `REJECTED` và `DELETED`. Chỉ `APPROVED` mới được dùng trong prompt.
+Manage the media lifecycle through explicit states, such as `UPLOADED`, `QUARANTINED`, `VALIDATING`, `APPROVED`, `REJECTED`, and `DELETED`. Only `APPROVED` media may be used in prompts.
 
-| Lỗi | Cách xử lý |
+| Error | Handling |
 | --- | --- |
-| Tệp rỗng hoặc vượt giới hạn | Từ chối upload với HTTP 400 hoặc 413 |
-| MIME không nằm trong allowlist | Từ chối; ghi nhận loại phát hiện được, không tin MIME client |
-| Signature và MIME không khớp | Đưa vào trạng thái rejected/quarantine để điều tra |
-| Parser không giải mã được | Từ chối hoặc yêu cầu tải lại định dạng hỗ trợ |
-| Quá nhiều pixel/trang/thời lượng | Từ chối hoặc yêu cầu chia nhỏ theo chính sách |
-| Malware hoặc nội dung nguy hiểm | Cách ly, không tạo resource cho model |
-| Người dùng không có quyền | Trả 403 hoặc 404 theo chính sách, không tải nội dung |
-| Provider không hỗ trợ media | Báo lỗi capability hoặc chọn pipeline đã được phê duyệt |
-| Provider từ chối do kích thước/format | Ánh xạ lỗi rõ ràng; không retry cùng payload không thay đổi |
+| Empty or oversized file | Reject upload with HTTP 400 or 413 |
+| MIME not on allowlist | Reject; log detected type, do not trust client MIME |
+| Signature and MIME mismatch | Move to rejected/quarantine state for investigation |
+| Parser fails to decode | Reject or ask user to re-upload in a supported format |
+| Excessive pixels/pages/duration | Reject or require splitting per policy |
+| Malware or dangerous content | Quarantine; never create a resource for the model |
+| User lacks permission | Return 403 or 404 per policy; do not load content |
+| Provider does not support media | Return capability error or route to an approved pipeline |
+| Provider rejects due to size/format | Map to clear error; do not retry the unchanged payload |
 
-Không chuyển tệp sang `APPROVED` chỉ vì quá trình upload thành công. Approval phải xảy ra sau khi tất cả bước kiểm tra đã hoàn tất và có thể truy vết.
+Do not transition a file to `APPROVED` just because the upload succeeded. Approval must occur only after all checks pass with an auditable trail.
 
-### 14. Quan sát, lưu trữ và bảo vệ dữ liệu media
+### 14. Observability, storage, and protecting media data
 
-Media có thể chứa khuôn mặt, địa chỉ, hóa đơn, giấy tờ hoặc thông tin sức khỏe. Ứng dụng nên có chính sách rõ về lưu trữ, thời hạn giữ, xóa, mã hóa và sử dụng cho provider:
+Media can contain faces, addresses, invoices, identity documents, or health information. The application should establish clear policies on storage, retention, deletion, encryption, and provider usage:
 
-- Lưu file ở object storage riêng tư, không public bucket.
-- Mã hóa khi truyền và khi lưu theo tiêu chuẩn hạ tầng.
-- Tách metadata của tệp khỏi nội dung; dùng storage key do server sinh.
-- Ghi audit ai upload, ai truy cập, mục đích và thời điểm xử lý.
-- Xóa file tạm/quarantine theo TTL và chính sách retention.
-- Không ghi nội dung base64, ảnh hoặc signed URL vào log.
-- Chỉ gửi media cần thiết đến provider và tuân thủ chính sách dữ liệu của tổ chức.
+- Store files in private object storage, never in public buckets.
+- Encrypt in transit and at rest according to infrastructure standards.
+- Separate file metadata from content; use server-generated storage keys.
+- Audit who uploaded, who accessed, the purpose, and when it was processed.
+- Delete temporary/quarantine files according to TTL and retention policy.
+- Do not log base64 content, images, or signed URLs.
+- Send only necessary media to providers and comply with organizational data policies.
 
-Metadata quan sát hữu ích gồm media ID nội bộ, MIME phát hiện được, số byte, dimensions/pages/duration, trạng thái kiểm duyệt, tenant, model/provider được chọn và kết quả request. Không ghi dữ liệu nhạy cảm để đạt mục tiêu quan sát; dùng ID và metric đã lọc.
+Useful observability metadata includes internal media ID, detected MIME type, byte size, dimensions/pages/duration, moderation status, tenant, selected model/provider, and request outcome. Do not log sensitive data for observability; use filtered IDs and metrics.
 
-### 15. Kiểm thử pipeline media
+### 15. Testing the media pipeline
 
-Kiểm thử nên bao gồm cả dữ liệu hợp lệ lẫn trường hợp giả mạo:
+Testing should cover both valid data and spoofed cases:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Ảnh PNG hợp lệ trong giới hạn | Được duyệt và có thể tạo `Media` |
-| Đổi tên executable thành `.png` | MIME/signature mismatch; bị từ chối |
-| Header khai báo `image/png` nhưng nội dung JPEG | Dùng MIME phát hiện thực tế và xử lý theo allowlist |
-| Tệp vượt max size | Bị từ chối trước khi đọc toàn bộ vào bộ nhớ |
-| Ảnh có dimensions quá lớn | Bị từ chối hoặc chuẩn hóa trong worker giới hạn tài nguyên |
-| PDF quá nhiều trang | Bị từ chối hoặc chia nhỏ theo chính sách |
-| Tệp hỏng hoặc parser timeout | Không được đánh dấu `APPROVED` |
-| Người dùng đổi media ID sang tenant khác | Authorization từ chối trước khi lấy resource |
-| URL trỏ tới localhost/private IP | SSRF policy chặn request |
-| Signed URL hết hạn hoặc sai object | Provider không truy cập được; xử lý lỗi mà không mở rộng quyền |
-| Provider không hỗ trợ MIME | Không gửi request hoặc trả lỗi capability rõ ràng |
+| Valid PNG image within limits | Approved and eligible to create `Media` |
+| Executable renamed to `.png` | MIME/signature mismatch; rejected |
+| Header claims `image/png` but content is JPEG | Uses actual detected MIME and evaluates against allowlist |
+| File exceeds max size | Rejected before reading the entire file into memory |
+| Image has excessive dimensions | Rejected or normalized in a resource-bounded worker |
+| PDF has too many pages | Rejected or split according to policy |
+| Corrupted file or parser timeout | Never marked `APPROVED` |
+| User swaps media ID to another tenant | Authorization rejects before loading resource |
+| URL points to localhost/private IP | SSRF policy blocks the request |
+| Signed URL expired or wrong object | Provider cannot access; error handled without escalating permissions |
+| Provider does not support MIME | Request is not sent or a clear capability error is returned |
 
-Unit test nên mock `MediaInspector`, storage và authorization để kiểm tra thứ tự xử lý. Integration test cần dùng bộ tệp mẫu an toàn, kích thước giới hạn và model/provider thử nghiệm. Không cần gửi tệp nhạy cảm thật đến provider trong mỗi lần chạy test.
+Unit tests should mock `MediaInspector`, storage, and authorization to verify processing order. Integration tests should use a safe, size-bounded fixture set and a test model/provider. Do not send real sensitive files to providers on every test run.
 
-### 16. Checklist trước khi đưa media vào prompt
+### 16. Checklist before adding media to a prompt
 
-- [ ] Request được xác thực và gắn với user/tenant hiện tại.
-- [ ] Proxy, server và framework có giới hạn request/upload.
-- [ ] Tệp không rỗng và nằm trong giới hạn byte.
-- [ ] MIME được phát hiện từ nội dung và nằm trong allowlist.
-- [ ] Signature/header và parser xác nhận định dạng phù hợp.
-- [ ] Dimensions, pages, duration, codec và metadata nằm trong giới hạn.
-- [ ] Tệp đã qua quarantine, quét malware và được duyệt.
-- [ ] Người dùng có quyền đọc đúng object trước khi tạo Resource.
-- [ ] Không tải URL tùy ý hoặc mở đường SSRF.
-- [ ] Provider/model hỗ trợ MIME và kích thước media.
-- [ ] Chỉ gửi nội dung cần thiết; signed URL có scope và TTL ngắn nếu sử dụng.
-- [ ] Log không chứa nội dung media, secret hoặc URL mang quyền truy cập.
-- [ ] Có kiểm thử cho tệp giả mạo, quá lớn, hỏng và truy cập trái phép.
+- [ ] Request is authenticated and bound to the current user/tenant.
+- [ ] Proxy, server, and framework enforce request/upload limits.
+- [ ] File is non-empty and within byte limits.
+- [ ] MIME is detected from content and is on the allowlist.
+- [ ] Signature/header and parser confirm the valid format.
+- [ ] Dimensions, pages, duration, codec, and metadata are within limits.
+- [ ] File passed quarantine, malware scanning, and approval.
+- [ ] User has read permission on that exact object before creating Resource.
+- [ ] No arbitrary URLs are fetched or SSRF vectors exposed.
+- [ ] Provider/model supports the media MIME type and size.
+- [ ] Only necessary content is sent; signed URLs have narrow scope and short TTL if used.
+- [ ] Logs do not contain media content, secrets, or access-granting URLs.
+- [ ] Tests cover spoofed, oversized, corrupted files, and unauthorized access.
 
-### Tóm tắt
+### Summary
 
-Trước khi gửi media cho Spring AI, hãy kiểm tra giới hạn upload ở tầng HTTP, xác định MIME từ nội dung, xác minh signature và khả năng giải mã, kiểm tra dimensions/pages/duration, rồi xác thực quyền đọc đúng object. Chỉ sau khi media được duyệt mới tạo `Resource`, `Media` và `UserMessage`. Spring AI cung cấp abstraction để gửi nội dung đa phương thức đến model; ứng dụng vẫn chịu trách nhiệm về kích thước, định dạng, quyền truy cập, lưu trữ và chính sách dữ liệu. Cách kiểm tra theo từng lớp giúp giảm lỗi provider, hạn chế chi phí và ngăn việc gửi nhầm dữ liệu hoặc dữ liệu không được phép.
+Before sending media to Spring AI, enforce upload limits at the HTTP layer, detect MIME from content, verify signatures and decodability, check dimensions/pages/duration, and authorize read access to the exact object. Only after media is approved should you construct `Resource`, `Media`, and `UserMessage`. Spring AI provides the abstractions to send multimodal content to models; the application remains responsible for size, format, access control, storage, and data policy. Layered validation reduces provider errors, controls cost, and prevents sending erroneous or unauthorized data.

@@ -1,26 +1,26 @@
-# Allowed dependency trong Spring Modulith
+# Allowed Dependencies in Spring Modulith
 
-## 1. Allowed dependency giải quyết vấn đề gì?
+## 1. What problem do allowed dependencies solve?
 
-Trong một ứng dụng Spring Boot chạy dưới dạng **modular monolith**, các module nghiệp vụ vẫn được biên dịch và chạy chung ứng dụng. Nếu một lớp trong module `inventory` import `orders.internal.OrderRepository`, Java có thể biên dịch thành công khi lớp đó là `public`; tuy nhiên, module kho đang biết chi tiết lưu trữ nội bộ của module đơn hàng. Thay đổi repository lúc này có thể kéo theo thay đổi không cần thiết trong kho.
+In a Spring Boot application running as a **modular monolith**, business modules are still compiled and run within the same application. If a class in the `inventory` module imports `orders.internal.OrderRepository`, Java may compile successfully when that class is `public`; however, the inventory module now knows internal persistence details of the orders module. Changing the repository at that point can trigger unnecessary changes in inventory.
 
-**Allowed dependency** là quy tắc xác định **module hiện tại được phép phụ thuộc vào những module hoặc những API được công bố nào của module khác**. Spring Modulith cung cấp thuộc tính `@ApplicationModule(allowedDependencies = ...)` và khả năng kiểm tra kiến trúc để bảo vệ ranh giới này.
+**Allowed dependencies** are rules that specify **which modules or which exposed APIs of other modules the current module is permitted to depend on**. Spring Modulith provides the `@ApplicationModule(allowedDependencies = ...)` attribute along with architectural verification to protect this boundary.
 
-Ví dụ hệ thống thương mại điện tử gồm:
+Consider an e-commerce system containing:
 
-- `orders`: tạo đơn hàng, quản lý trạng thái đơn và phát sự kiện `OrderPlaced`.
-- `inventory`: giữ hàng, giải phóng hàng, duy trì trạng thái tồn kho.
-- `billing`: tạo yêu cầu thanh toán, quản lý trạng thái thu tiền.
+- `orders`: creates orders, manages order status, and publishes the `OrderPlaced` event.
+- `inventory`: reserves stock, releases stock, and maintains stock levels.
+- `billing`: creates payment requests and manages payment collection status.
 
-Sau khi đơn hàng được tạo, cả kho và thanh toán có thể phản ứng với `OrderPlaced`. Module `orders` không cần import `InventoryService` hay `BillingService` nếu hai module kia đăng ký listener cho hợp đồng sự kiện đã công bố. Điều cần giới hạn là phần **mã nguồn** mà từng module được phép sử dụng từ module khác.
+After an order is created, both inventory and billing can react to `OrderPlaced`. The `orders` module does not need to import `InventoryService` or `BillingService` if the other two modules register listeners for the exposed event contract. What needs to be constrained is which **source code** each module is allowed to use from other modules.
 
-Trong phạm vi `SPRING_MODULITH_APPLICATION_EVENTS`, allowed dependency giúp giảm kết dính và bảo vệ ranh giới nghiệp vụ. Các cơ chế publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát giao sự kiện là những phần tiếp theo giúp luồng giao tiếp giữa các module hoạt động đúng và đáng tin cậy.
+Within the scope of `SPRING_MODULITH_APPLICATION_EVENTS`, allowed dependencies reduce coupling and protect business boundaries. Publishers, listeners, post-commit processing, the Event Publication Registry, retries, testing, and event delivery observability are the subsequent mechanisms that ensure inter-module communication works correctly and reliably.
 
-> Allowed dependency kiểm soát **kiến trúc phụ thuộc của ứng dụng**. Nó không phải phân quyền bảo mật tại runtime, cũng không tự biến package thành microservice hoặc cô lập cơ sở dữ liệu.
+> Allowed dependencies govern **the application's dependency architecture**. They are not runtime security authorization, nor do they turn packages into microservices or isolate databases.
 
-## 2. Phân biệt Java package, API module và allowed dependency
+## 2. Distinguishing Java packages, module APIs, and allowed dependencies
 
-Spring Modulith thường nhận diện các **application module** từ những package con trực tiếp dưới package gốc của ứng dụng Spring Boot. Ví dụ:
+Spring Modulith typically detects **application modules** from direct sub-packages under the Spring Boot application's root package. For example:
 
 ```text
 com.example.shop
@@ -42,25 +42,25 @@ com.example.shop
         └── BillingService.java
 ```
 
-Ba application module là `orders`, `inventory` và `billing`. Package `orders.events` và `orders.internal` thuộc module `orders`; chúng không phải module riêng.
+The three application modules are `orders`, `inventory`, and `billing`. The `orders.events` and `orders.internal` packages belong to the `orders` module; they are not separate modules.
 
-Nếu kiểu trong `inventory` tham chiếu kiểu trong `orders`, ví dụ qua import, constructor, tham số hoặc trường, tồn tại một **phụ thuộc từ inventory sang orders**. Nhưng việc phụ thuộc này có hợp lệ không phải xét qua nhiều lớp quy tắc:
+If a type in `inventory` references a type in `orders`—for example via an import, constructor, parameter, or field—there is a **dependency from inventory to orders**. Whether that dependency is valid must be evaluated through multiple rule layers:
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control layer | Question | Example |
 | --- | --- | --- |
-| Mức truy cập Java | Kiểu có thể được tham chiếu theo quy tắc Java không? | Một lớp `public` có thể được import từ package khác |
-| API của application module | Kiểu có nằm trong phần API mà module chủ sở hữu công bố không? | `orders.Orders` công khai; `orders.internal.OrderRepository` là nội bộ |
-| Allowed dependency | Module tiêu thụ có được phép tham chiếu API đó của module cung cấp không? | `inventory` chỉ được phép dùng `orders::events` |
+| Java visibility | Can the type be referenced under Java rules? | A `public` class can be imported from another package |
+| Application module API | Is the type part of the API exposed by the owning module? | `orders.Orders` is exposed; `orders.internal.OrderRepository` is internal |
+| Allowed dependency | Is the consuming module permitted to reference that API of the providing module? | `inventory` is only allowed to use `orders::events` |
 
-Một lớp `public` không mặc nhiên là API của Spring Modulith khi nó nằm trong subpackage nội bộ. Ngược lại, chỉ thêm tên `orders` vào danh sách cho phép cũng không biến `orders.internal` thành API.
+A `public` class is not automatically part of the Spring Modulith API when it lives inside an internal sub-package. Conversely, merely adding `orders` to the allowed list does not turn `orders.internal` into part of the API.
 
-## 3. Cách viết allowedDependencies
+## 3. How to write allowedDependencies
 
-Spring Modulith dùng annotation `org.springframework.modulith.ApplicationModule` để khai báo thông tin của một application module. Thuộc tính `allowedDependencies` có thể giới hạn các phụ thuộc **đi ra từ module được khai báo**. Thông thường annotation được đặt trong file `package-info.java` thuộc package gốc của module tiêu thụ.
+Spring Modulith uses the `org.springframework.modulith.ApplicationModule` annotation to declare metadata for an application module. The `allowedDependencies` attribute restricts dependencies **outgoing from the declaring module**. Typically the annotation is placed in `package-info.java` in the root package of the consuming module.
 
-### 3.1. Giới hạn theo tên module
+### 3.1. Restricting by module name
 
-Ví dụ `inventory` được phép sử dụng API của `catalog`:
+For example, `inventory` is permitted to use the API of `catalog`:
 
 ```java
 // inventory/package-info.java
@@ -70,11 +70,11 @@ Ví dụ `inventory` được phép sử dụng API của `catalog`:
 package com.example.shop.inventory;
 ```
 
-Giá trị `catalog` là tên **application module** trong mô hình, không phải tên class hay tên hiển thị. Quy tắc này cho phép phụ thuộc tới những API mà `catalog` công bố, nhưng không cho phép truy cập trực tiếp các kiểu nội bộ của `catalog`.
+The value `catalog` is the **application module** name in the model, not a class name or display name. This rule permits dependencies on the APIs exposed by `catalog`, while disallowing direct access to internal types of `catalog`.
 
-### 3.2. Giới hạn tới một named interface
+### 3.2. Restricting to a named interface
 
-Nếu `orders` công bố nhóm hợp đồng có tên `events`, `inventory` có thể chỉ cho phép nhóm đó:
+If `orders` exposes a contract group named `events`, `inventory` can allow only that group:
 
 ```java
 // inventory/package-info.java
@@ -84,17 +84,17 @@ Nếu `orders` công bố nhóm hợp đồng có tên `events`, `inventory` có
 package com.example.shop.inventory;
 ```
 
-Trong `orders::events`:
+In `orders::events`:
 
-- `orders` là tên module cung cấp.
-- `events` là tên **named interface** được module đó công bố.
-- Ký hiệu `::` phân tách tên module và tên interface. Đây là định danh kiến trúc, **không phải cú pháp package Java**.
+- `orders` is the providing module name.
+- `events` is the **named interface** name exposed by that module.
+- The `::` separator splits the module name and interface name. This is an architectural identifier, **not Java package syntax**.
 
-Quy tắc được đặt tại `inventory` vì **inventory là bên tạo ra phụ thuộc**. Đặt cùng annotation tại `orders` sẽ kiểm soát các phụ thuộc đi ra từ `orders`, không phải cấp quyền ngược cho module kho.
+The rule is placed on `inventory` because **inventory is the side creating the dependency**. Putting the same annotation on `orders` would constrain outgoing dependencies from `orders`, not grant reverse access to the inventory module.
 
-### 3.3. Nhiều phụ thuộc được phép
+### 3.3. Multiple allowed dependencies
 
-Có thể khai báo một mảng khi module cần nhiều hợp đồng:
+An array can be declared when a module requires multiple contracts:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -106,17 +106,17 @@ Có thể khai báo một mảng khi module cần nhiều hợp đồng:
 package com.example.shop.inventory;
 ```
 
-Ở đây, kho được tham chiếu nhóm sự kiện đã công bố của `orders` và API được công bố của `catalog`. Các quy tắc chung về nội bộ module và vòng phụ thuộc vẫn tiếp tục được kiểm tra.
+Here, inventory is permitted to reference the exposed event group of `orders` and the exposed API of `catalog`. General rules on module internals and dependency cycles continue to be checked.
 
-### 3.4. Không khai báo khác với danh sách cấm tất cả
+### 3.4. Omitting vs. forbidding everything
 
-Theo cơ chế mặc định, nếu module **không khai báo** `allowedDependencies`, Spring Modulith không giới hạn các module đích bằng danh sách trắng này. Việc truy cập API nội bộ và vòng phụ thuộc vẫn bị kiểm tra theo các quy tắc kiến trúc chung.
+By default, if a module **does not declare** `allowedDependencies`, Spring Modulith does not restrict target modules via this allowlist. Access to internal APIs and cyclic dependencies are still verified under general architectural rules.
 
-Không nên dùng `allowedDependencies = {}` với kỳ vọng nó sẽ cấm mọi phụ thuộc sang module khác: mảng rỗng tương ứng với việc **không đặt hạn chế bằng danh sách này**. Muốn một module hoàn toàn độc lập, cần thiết kế ranh giới thích hợp và áp dụng thêm quy tắc kiểm chứng nếu chính sách dự án yêu cầu.
+Do not use `allowedDependencies = {}` expecting it to forbid all dependencies on other modules: an empty array corresponds to **not enforcing restrictions through this list**. To keep a module completely independent, design boundaries appropriately and add extra verification rules if required by project policy.
 
-## 4. Tạo named interface để công bố sự kiện
+## 4. Creating a named interface to expose events
 
-Theo cách nhận diện module mặc định, các kiểu ở ngay package gốc `orders` thuộc API module, còn các kiểu trong `orders.events` là nội bộ trừ khi được công bố một cách tường minh. Vì vậy nếu `inventory` cần import `OrderPlaced` từ `orders.events`, trước tiên cần khai báo named interface:
+Under default module detection, types directly in the root package `orders` belong to the module API, whereas types in `orders.events` are internal unless explicitly exposed. Therefore, if `inventory` needs to import `OrderPlaced` from `orders.events`, first declare a named interface:
 
 ```java
 // orders/events/package-info.java
@@ -124,7 +124,7 @@ Theo cách nhận diện module mặc định, các kiểu ở ngay package gố
 package com.example.shop.orders.events;
 ```
 
-Định nghĩa hợp đồng sự kiện:
+Define the event contract:
 
 ```java
 // orders/events/OrderPlaced.java
@@ -135,42 +135,42 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Annotation `@NamedInterface("events")` công bố nhóm kiểu từ package này thành named interface có tên `events`. Khi đó `orders::events` là đích phụ thuộc mà module kho có thể khai báo qua `allowedDependencies`.
+The `@NamedInterface("events")` annotation exposes the types in this package as a named interface called `events`. `orders::events` then becomes a dependency target that the inventory module can declare via `allowedDependencies`.
 
-Điều này giúp phân biệt các vùng của module đơn hàng:
+This separates the regions of the orders module:
 
-| Kiểu | Vai trò | `inventory` với `orders::events` |
+| Type | Role | `inventory` with `orders::events` |
 | --- | --- | --- |
-| `orders.events.OrderPlaced` | Hợp đồng sự kiện trong named interface `events` | Được tham chiếu |
-| `orders.Orders` | API công khai ở package gốc `orders` | Không nằm trong named interface đã cho phép |
-| `orders.internal.OrderService` | Triển khai nghiệp vụ | Không được tham chiếu |
-| `orders.internal.OrderRepository` | Chi tiết lưu trữ | Không được tham chiếu |
+| `orders.events.OrderPlaced` | Event contract inside named interface `events` | Can be referenced |
+| `orders.Orders` | Public API in root package `orders` | Not included in the allowed named interface |
+| `orders.internal.OrderService` | Business implementation | Must not be referenced |
+| `orders.internal.OrderRepository` | Persistence detail | Must not be referenced |
 
 ```mermaid
 flowchart LR
-    I["inventory"] -->|"Cho phép: orders::events"| E["orders.events / OrderPlaced"]
-    I -.->|"Ngoài danh sách cho phép"| A["orders / Orders API"]
-    I -.->|"Truy cập nội bộ bị cấm"| R["orders.internal / OrderRepository"]
+    I["inventory"] -->|"Allowed: orders::events"| E["orders.events / OrderPlaced"]
+    I -.->|"Outside allowed list"| A["orders / Orders API"]
+    I -.->|"Forbidden internal access"| R["orders.internal / OrderRepository"]
 ```
 
-**Lưu ý:** `@NamedInterface` chỉ định nghĩa phạm vi API kiến trúc. Nó không tự đăng ký event listener, không cấu hình cơ chế gửi sự kiện và không bảo đảm giao sự kiện sau commit.
+**Note:** `@NamedInterface` only defines architectural API scope. It does not register event listeners, configure event dispatch mechanisms, or guarantee post-commit event delivery.
 
-## 5. Ví dụ ứng dụng: lắng nghe sự kiện với ranh giới hợp lệ
+## 5. Application example: listening to events with valid boundaries
 
-Giả sử module `orders` có service tạo đơn và phát `OrderPlaced` thông qua `ApplicationEventPublisher`:
+Suppose the `orders` module has a service that creates an order and publishes `OrderPlaced` via `ApplicationEventPublisher`:
 
 ```java
-// Trích đoạn phương thức trong orders.internal.OrderService
+// Method snippet in orders.internal.OrderService
 @Transactional
 public void placeOrder(UUID orderId) {
-    // Repository nội bộ đã lưu đơn hàng trong transaction này.
+    // Internal repository has persisted the order within this transaction.
     events.publishEvent(new OrderPlaced(orderId));
 }
 ```
 
-Trong đó `events` là một `ApplicationEventPublisher` đã được inject vào service, `OrderPlaced` là record của `orders.events`. Đoạn trích tập trung vào thứ tự lưu dữ liệu và phát sự kiện; ứng dụng thực tế phải có repository và quy tắc kiểm tra đầu vào phù hợp.
+Here `events` is an `ApplicationEventPublisher` injected into the service, and `OrderPlaced` is a record in `orders.events`. The snippet focuses on the ordering of data persistence and event publishing; a production application must include a real repository and input validation rules.
 
-Module `inventory` khai báo `allowedDependencies = "orders::events"` như mục 3.2, rồi định nghĩa listener:
+The `inventory` module declares `allowedDependencies = "orders::events"` as in Section 3.2, and defines a listener:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -184,17 +184,17 @@ class OrderPlacedListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Inventory xử lý nghiệp vụ riêng với event.orderId().
-        // Không truy cập repository hoặc service nội bộ của orders.
+        // Inventory runs its own business logic with event.orderId().
+        // Do not access internal repositories or services of orders.
     }
 }
 ```
 
-Sự phụ thuộc tĩnh trong đoạn mã là **`inventory → orders::events`** vì listener import kiểu `OrderPlaced`. Module `orders` không cần import `OrderPlacedListener` của kho. Dù Spring có thể gửi sự kiện đến listener tại runtime, việc đó không tạo ra phụ thuộc mã nguồn từ `orders` sang `inventory`.
+The static dependency in this code is **`inventory → orders::events`** because the listener imports the `OrderPlaced` type. The `orders` module does not need to import inventory's `OrderPlacedListener`. Even though Spring delivers the event to the listener at runtime, that creates no source code dependency from `orders` to `inventory`.
 
-`@ApplicationModuleListener` hỗ trợ listener có ngữ nghĩa xử lý **sau commit, bất đồng bộ và trong transaction riêng** khi môi trường transaction được cấu hình đúng. Trong khi đó, `ApplicationEventPublisher.publishEvent(...)` tự nó không bảo đảm tất cả listener đều chạy sau commit; một `@EventListener` thông thường mặc định được gọi đồng bộ. Allowed dependency không điều khiển các cơ chế transaction hoặc lịch thực thi này.
+`@ApplicationModuleListener` supports listeners with **post-commit, asynchronous, and isolated-transaction** execution semantics when the transaction environment is configured properly. By contrast, `ApplicationEventPublisher.publishEvent(...)` itself does not guarantee all listeners run after commit; a regular `@EventListener` is invoked synchronously by default. Allowed dependencies do not control these transaction or execution scheduling mechanisms.
 
-### 5.1. Trường hợp sai: import lớp nội bộ
+### 5.1. Invalid case: importing an internal class
 
 ```java
 package com.example.shop.inventory.internal;
@@ -202,7 +202,7 @@ package com.example.shop.inventory.internal;
 import com.example.shop.orders.internal.OrderRepository;
 
 class InventoryCoordinator {
-    private final OrderRepository orders; // Vi phạm API module
+    private final OrderRepository orders; // Violates module API
 
     InventoryCoordinator(OrderRepository orders) {
         this.orders = orders;
@@ -210,9 +210,9 @@ class InventoryCoordinator {
 }
 ```
 
-Giả sử `OrderRepository` là lớp `public` để Java có thể import. Phụ thuộc vẫn sai vì repository thuộc `orders.internal`, không phải API mà module đơn hàng công bố. Kể cả đổi `allowedDependencies` thành `"orders"` cũng **không hợp thức hóa** việc truy cập lớp nội bộ.
+Suppose `OrderRepository` is a `public` class so Java permits the import. The dependency is still invalid because the repository resides in `orders.internal`, not in the API exposed by the orders module. Even changing `allowedDependencies` to `"orders"` **does not legalize** accessing an internal class.
 
-### 5.2. Trường hợp sai: dùng API công khai ngoài danh sách
+### 5.2. Invalid case: using a public API outside the allowed list
 
 ```java
 package com.example.shop.inventory.internal;
@@ -220,7 +220,7 @@ package com.example.shop.inventory.internal;
 import com.example.shop.orders.Orders;
 
 class InventoryCoordinator {
-    private final Orders orders; // Ngoài allowedDependencies
+    private final Orders orders; // Outside allowedDependencies
 
     InventoryCoordinator(Orders orders) {
         this.orders = orders;
@@ -228,13 +228,13 @@ class InventoryCoordinator {
 }
 ```
 
-Giả sử `Orders` là interface nằm ngay trong package gốc `orders`, tức thuộc API công khai của module. Khi `inventory` chỉ khai báo `orders::events`, phụ thuộc tới `Orders` vẫn **không được phép** vì nằm ngoài phạm vi named interface đã chỉ định.
+Suppose `Orders` is an interface residing directly in the root `orders` package, meaning it belongs to the module's public API. When `inventory` only declares `orders::events`, depending on `Orders` is still **disallowed** because it falls outside the specified named interface scope.
 
-Đây là sự khác biệt giữa **lớp đã được công bố** và **lớp module tiêu thụ được quyền tham chiếu**.
+This is the distinction between **a class that is exposed** and **a class that a consuming module is permitted to reference**.
 
-## 6. Dùng ApplicationModules.verify() để kiểm tra
+## 6. Using ApplicationModules.verify() for verification
 
-Việc khai báo giới hạn cần đi cùng bài kiểm tra kiến trúc tự động. Spring Modulith cung cấp `ApplicationModules` để dựng mô hình module và `verify()` để kiểm tra các quy tắc phụ thuộc.
+Declaring restrictions should go hand in hand with automated architectural tests. Spring Modulith provides `ApplicationModules` to construct the module model and `verify()` to check dependency rules.
 
 ```java
 package com.example.shop;
@@ -251,77 +251,77 @@ class ModularityTests {
 }
 ```
 
-Với cấu hình `inventory` chỉ cho phép `orders::events`:
+With `inventory` configured to allow only `orders::events`:
 
-| Phụ thuộc bắt đầu từ `inventory` | Kỳ vọng |
+| Dependency originating from `inventory` | Expected outcome |
 | --- | --- |
-| Import `orders.events.OrderPlaced` và đã công bố `events` | Hợp lệ |
-| Import `orders.internal.OrderRepository` | Vi phạm API nội bộ |
-| Import `orders.Orders` | Ngoài nhóm API được cho phép |
-| Import `billing.internal.BillingService` | Vi phạm API nội bộ và ngoài danh sách |
-| Sử dụng `java.util.UUID` | Không phải phụ thuộc giữa hai application module |
+| Imports `orders.events.OrderPlaced` with `events` exposed | Valid |
+| Imports `orders.internal.OrderRepository` | Internal API violation |
+| Imports `orders.Orders` | Outside allowed API group |
+| Imports `billing.internal.BillingService` | Internal API violation and outside allowed list |
+| Uses `java.util.UUID` | Not a dependency between two application modules |
 
-Khi `verify()` phát hiện vi phạm, cần xem module nguồn, module đích, kiểu đang được tham chiếu và giới hạn đã khai báo. Sửa đúng trách nhiệm module hoặc API công bố. Không nên giải quyết bằng cách thêm mọi module vào `allowedDependencies` chỉ để bài kiểm tra chuyển sang màu xanh.
+When `verify()` detects a violation, inspect the source module, target module, referenced type, and declared restriction. Fix the module responsibility or exposed API properly. Do not resolve it by adding every module to `allowedDependencies` just to make the test turn green.
 
-**Cần phân biệt:** Java compiler có thể chấp nhận một import `public` không hợp lệ về mặt kiến trúc. Kết quả kiểm tra phụ thuộc là trách nhiệm của bài kiểm tra Spring Modulith, vì vậy bài test nên được chạy thường xuyên trong CI. `verify()` không tự kiểm tra nghiệp vụ, transaction hay bảo đảm listener xử lý thành công.
+**Important distinction:** The Java compiler can accept a `public` import that is architecturally invalid. Checking dependencies is the job of the Spring Modulith test, so the test should run regularly in CI. `verify()` does not test business logic, transactions, or guarantee that listeners execute successfully.
 
-## 7. Allowed dependency không giải quyết vòng phụ thuộc
+## 7. Allowed dependencies do not resolve dependency cycles
 
-Giả sử `orders` gọi API của `inventory` để kiểm tra tồn kho, còn `inventory` lại import sự kiện `OrderPlaced` từ `orders::events`. Hai hướng phụ thuộc có thể tạo thành chu trình:
+Suppose `orders` calls an API of `inventory` to check stock, while `inventory` imports the `OrderPlaced` event from `orders::events`. The two dependency directions can form a cycle:
 
 ```mermaid
 flowchart LR
-    O["orders"] -->|"Gọi API inventory"| I["inventory"]
-    I -->|"Dùng orders::events"| O
+    O["orders"] -->|"Calls inventory API"| I["inventory"]
+    I -->|"Uses orders::events"| O
 ```
 
-Ngay cả khi cả hai bên tự khai báo phụ thuộc được phép, **vòng phụ thuộc module** vẫn là một vấn đề kiến trúc cần giải quyết; không nên xem allowed dependency như cơ chế miễn trừ kiểm tra chu trình.
+Even when both sides declare each other as allowed dependencies, a **module dependency cycle** remains an architectural problem to solve; allowed dependencies must not be treated as an exemption from cycle checks.
 
-Có thể xem xét một số cách thiết kế tùy yêu cầu nghiệp vụ:
+Several design options can be considered depending on business requirements:
 
-1. Giữ hướng phụ thuộc một chiều khi chỉ một bên thật sự cần sử dụng API của bên kia.
-2. Phát một sự kiện nghiệp vụ để bên nhận phản ứng độc lập, nếu quy trình cho phép xử lý sau commit và nhất quán theo thời gian.
-3. Tách hợp đồng ổn định vào một module có trách nhiệm rõ ràng nếu nhiều module cùng cần biết, tránh tạo package dùng chung tùy tiện.
-4. Đặt điều phối vào đúng module sở hữu quy trình nếu các bước cần trao đổi kết quả đồng bộ.
+1. Keep the dependency unidirectional when only one side genuinely needs to use the other's API.
+2. Publish a business event so the receiver reacts independently, if the workflow allows post-commit processing and eventual consistency.
+3. Extract a stable contract into a module with clear ownership if multiple modules need to share knowledge, avoiding arbitrary shared packages.
+4. Place orchestration in the module that truly owns the workflow if steps must exchange results synchronously.
 
-Việc chọn API đồng bộ hay event phải xét thời điểm ra quyết định nghiệp vụ. Nếu người dùng chỉ được xác nhận đơn sau khi biết kho còn hàng, cần thiết kế cách xác nhận phù hợp; một listener chạy sau commit không thể tự rollback giao dịch đã commit.
+Choosing between a synchronous API and an event must consider when the business decision is made. If the user can only confirm an order after knowing stock is available, design the confirmation mechanism appropriately; a post-commit listener cannot roll back an already-committed transaction.
 
-## 8. Đặt allowed dependency trong bức tranh giao sự kiện tin cậy
+## 8. Placing allowed dependencies in the reliable event delivery picture
 
-Allowed dependency khiến `inventory` có thể nhận `OrderPlaced` qua hợp đồng công khai, nhưng nó **không đảm bảo** công việc giữ hàng luôn hoàn tất. Ví dụ, `orders` đã commit giao dịch tạo đơn, trong khi listener kho bị lỗi kết nối dữ liệu.
+Allowed dependencies enable `inventory` to receive `OrderPlaced` via a public contract, yet they **do not guarantee** stock reservation work always completes. For example, `orders` has committed the order-creation transaction while the inventory listener fails with a database connection error.
 
-Với những transactional event listener phù hợp, Spring Modulith có cơ chế **Event Publication Registry** để theo dõi publication khi ứng dụng tích hợp cơ chế lưu trữ thích hợp. Registry cho phép nhận biết những publication chưa hoàn thành, làm cơ sở cho chính sách xử lý lại. Cơ chế retry tự động, lịch tái công bố và cách giám sát cần dựa trên phiên bản Spring Modulith cùng cấu hình vận hành cụ thể; không nên mặc định chỉ khai báo `@ApplicationModuleListener` là đủ.
+For eligible transactional event listeners, Spring Modulith provides the **Event Publication Registry** to track publications when the application integrates an appropriate storage mechanism. The registry makes it possible to identify incomplete publications as the foundation for a reprocessing policy. Automatic retry mechanisms, republication schedules, and monitoring depend on the Spring Modulith version and specific operational configuration; do not assume merely adding `@ApplicationModuleListener` is enough.
 
-Listener cần có khả năng **idempotent**: nếu sự kiện `OrderPlaced(orderId)` được xử lý lại, việc giữ hàng không được thực hiện hai lần. Có thể sử dụng `orderId` làm khóa nghiệp vụ, ràng buộc duy nhất hoặc bảng ghi nhận sự kiện đã xử lý. Các chỉ số cần quan sát gồm số publication còn chờ, thời gian xử lý sau commit, số lần retry và tỷ lệ lỗi.
+Listeners need to be **idempotent**: if the `OrderPlaced(orderId)` event is processed again, stock reservation must not happen twice. You can use `orderId` as a business key, a unique constraint, or a table recording processed events. Metrics to observe include pending publication counts, post-commit processing latency, retry counts, and failure rates.
 
-Ba nhóm kiểm chứng bổ sung cho nhau:
+Three verification groups complement each other:
 
-- **Kiến trúc:** `ApplicationModules.verify()` xác minh ranh giới và danh sách allowed dependency.
-- **Hành vi:** kiểm thử publisher, listener và dữ liệu nghiệp vụ sau khi nhận sự kiện.
-- **Độ tin cậy:** kiểm thử rollback, listener lỗi, lưu vết publication, xử lý lại và chống trùng.
+- **Architectural:** `ApplicationModules.verify()` verifies boundaries and `allowedDependencies` lists.
+- **Behavioral:** tests publishers, listeners, and business data after receiving events.
+- **Reliability:** tests rollbacks, listener failures, publication tracking, reprocessing, and deduplication.
 
-## 9. Những nhầm lẫn dễ gặp
+## 9. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Đã khai báo `allowedDependencies` thì compiler tự cấm import sai.” | Phải chạy kiểm tra kiến trúc để phát hiện các phụ thuộc vi phạm |
-| “`orders::events` là đường dẫn thư mục.” | Đây là cú pháp `module::namedInterface` |
-| “Thêm `orders` cho phép truy cập mọi lớp `orders.internal`.” | Chỉ những API được công bố của module mới hợp lệ |
-| “`allowedDependencies = {}` nghĩa là không được phụ thuộc ai.” | Mảng rỗng không áp đặt danh sách cấm mọi module |
-| “Publisher phải phụ thuộc vào mọi module listener.” | Publisher chỉ phát event; bên tiêu thụ mới import hợp đồng sự kiện |
-| “Allowed dependency tự cung cấp retry sau commit.” | Retry và quản lý publication là cơ chế vận hành riêng |
+| "Once `allowedDependencies` is declared, the compiler forbids wrong imports." | Architectural tests must be run to detect violating dependencies |
+| "`orders::events` is a folder path." | It is the `module::namedInterface` syntax |
+| "Adding `orders` allows accessing all `orders.internal` classes." | Only exposed APIs of the module are valid |
+| "`allowedDependencies = {}` means no dependencies on anyone are allowed." | An empty array imposes no allowlist restrictions across modules |
+| "The publisher must depend on every listener module." | The publisher only emits events; consumers import the event contract |
+| "Allowed dependencies automatically provide post-commit retries." | Retries and publication management are separate operational mechanisms |
 
-## 10. Checklist thực hành
+## 10. Practical checklist
 
-Khi bổ sung giao tiếp giữa hai application module:
+When adding communication between two application modules:
 
-1. Xác định rõ **module nào đang dùng API** của module nào, theo hướng `module tiêu thụ → module cung cấp`.
-2. Chọn mức hợp đồng vừa đủ: API gốc nếu cần gọi nghiệp vụ trực tiếp; named interface hẹp nếu chỉ cần nhóm sự kiện hay một nhóm API cụ thể.
-3. Công bố hợp đồng hợp lệ qua vị trí package gốc hoặc `@NamedInterface`. Đặt implementation và repository nội bộ trong subpackage riêng.
-4. Khai báo `@ApplicationModule(allowedDependencies = ...)` ở `package-info.java` của **module tiêu thụ**, dùng đúng tên module và named interface.
-5. Chạy `ApplicationModules.verify()` và xử lý phụ thuộc sai, import internal hoặc vòng phụ thuộc.
-6. Nếu dùng application events, kiểm thử cả transaction, thời điểm sau commit, lỗi listener, retry và tính idempotent theo yêu cầu hệ thống.
+1. Clearly identify **which module uses the API** of which module, in the direction `consuming module → providing module`.
+2. Pick the right contract granularity: root API if direct business calls are needed; a narrow named interface if only an event group or specific API slice is needed.
+3. Expose valid contracts via root package placement or `@NamedInterface`. Place internal implementations and repositories in separate sub-packages.
+4. Declare `@ApplicationModule(allowedDependencies = ...)` in `package-info.java` of the **consuming module**, using exact module and named interface names.
+5. Run `ApplicationModules.verify()` and resolve invalid dependencies, internal imports, or dependency cycles.
+6. When using application events, test transactions, post-commit timing, listener failures, retries, and idempotency according to system requirements.
 
-**Bài tập:** Module `inventory` đang khai báo `allowedDependencies = "orders::events"`. Hãy dự đoán `verify()` sẽ chấp nhận hay từ chối bốn import: `orders.events.OrderPlaced`, `orders.Orders`, `orders.internal.OrderRepository` và `java.time.Instant`. Giải thích dựa trên hai câu hỏi độc lập: *kiểu có được công bố như API module không?* và *module tiêu thụ có được phép phụ thuộc API đó không?*
+**Exercise:** The `inventory` module declares `allowedDependencies = "orders::events"`. Predict whether `verify()` will accept or reject these four imports: `orders.events.OrderPlaced`, `orders.Orders`, `orders.internal.OrderRepository`, and `java.time.Instant`. Explain using two independent questions: *is the type exposed as a module API?* and *is the consuming module allowed to depend on that API?*
 
-**Ghi nhớ:** `allowedDependencies` biến quyết định “module này chỉ được biết những hợp đồng nào của module khác” thành quy tắc kiến trúc có thể xác minh. Nó bảo vệ ranh giới cho giao tiếp ít kết dính bằng application events; các yêu cầu sau commit, Event Publication Registry, retry, kiểm thử và quan sát phải được thiết kế thêm để việc xử lý sự kiện có độ tin cậy.
+**Takeaway:** `allowedDependencies` turns the decision "which contracts of other modules is this module allowed to know" into a verifiable architectural rule. It protects boundaries for loosely coupled communication using application events; post-commit semantics, the Event Publication Registry, retries, testing, and observability must still be engineered to make event processing reliable.

@@ -1,14 +1,14 @@
-# Rule bổ sung tạo lỗi ngoài dự kiến
+# Additional Rules Trigger Unexpected Errors
 
-Khi chạy ApplicationModules.verify(), Spring Modulith kiểm tra các quy tắc về ranh giới application module. Tuy nhiên, kết quả có thể chứa thêm violation mà nhóm không nghĩ mình đã bật. Một nguyên nhân thường gặp là classpath có thư viện tích hợp jMolecules ArchUnit. Khi thư viện này hiện diện, Spring Modulith có thể tự động chạy thêm các quy tắc xác minh DDD của jMolecules bên cạnh các quy tắc module cốt lõi.
+When running `ApplicationModules.verify()`, Spring Modulith checks rules regarding application module boundaries. However, the output may include additional violations that the team did not realize were enabled. One common cause is having the jMolecules ArchUnit integration library on the classpath. When this library is present, Spring Modulith can automatically run jMolecules DDD verification rules alongside core module rules.
 
-Ngoài ra, dự án có thể đăng ký ArchUnit rules riêng hoặc các quy tắc kiến trúc từ thư viện khác. Những rule bổ sung có thể phát hiện vi phạm về aggregate, entity, value object, layering hoặc hexagonal architecture. Vì vậy, không nên kết luận mọi violation do ApplicationModules.verify() báo ra đều là lỗi dependency giữa các application module.
+In addition, a project may register its own ArchUnit rules or architectural rules from other libraries. Those additional rules can detect violations involving aggregates, entities, value objects, layering, or hexagonal architecture. Therefore, do not assume every violation reported by `ApplicationModules.verify()` is an inter-module dependency error.
 
-Trong SPRING_MODULITH_MODULE_MODEL, bài học này giúp xác định nguồn của rule bổ sung, phân biệt nó với verification cốt lõi của Spring Modulith, kiểm tra classpath và VerificationOptions, đọc diagnostic đúng cách, rồi quyết định giữ, điều chỉnh hoặc tắt rule bổ sung có chủ đích.
+In `SPRING_MODULITH_MODULE_MODEL`, this lesson helps identify the source of additional rules, distinguish them from core Spring Modulith verification, inspect the classpath and `VerificationOptions`, read diagnostics accurately, and decide whether to keep, adjust, or intentionally disable additional rules.
 
-## 1. Vì sao có violation ngoài dự kiến?
+## 1. Why do unexpected violations appear?
 
-Một test kiến trúc thường được viết rất ngắn:
+An architecture test is often written very concisely:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -23,110 +23,110 @@ class ModularityTests {
 }
 ~~~
 
-Nhìn vào test, có thể nghĩ nó chỉ kiểm tra module cycle, internal package access và allowedDependencies. Nhưng kết quả thực tế còn phụ thuộc vào cấu hình verification và classpath mà test đang chạy.
+Looking at the test, you might think it checks only module cycles, internal package access, and `allowedDependencies`. In practice, the outcome also depends on verification configuration and the classpath the test runs with.
 
-Các nguyên nhân phổ biến:
+Common causes include:
 
-- Thư viện jMolecules ArchUnit được thêm trực tiếp hoặc bắc cầu vào test classpath.
-- Một dependency integration kéo thêm ArchUnit hoặc rule set khác.
-- Dự án tự tạo ArchRule và truyền vào VerificationOptions.
-- Một test ArchUnit riêng chạy trong cùng test task và báo lỗi, khiến nhóm nhầm nguồn với Spring Modulith.
-- Test và runtime dùng dependency graph khác nhau nên tập rule được kích hoạt khác nhau.
-- Phiên bản thư viện thay đổi cách đăng ký hoặc cách đánh giá rule.
+- The jMolecules ArchUnit library was added directly or transitively to the test classpath.
+- An integration dependency pulled in ArchUnit or another rule set.
+- The project defined a custom `ArchRule` and passed it to `VerificationOptions`.
+- A separate ArchUnit test ran in the same test task and failed, leading the team to mistake its source for Spring Modulith.
+- Tests and runtime use different dependency graphs, triggering different rule sets.
+- A library version upgrade changed how rules are registered or evaluated.
 
-Điểm quan trọng là phân loại violation theo nguồn trước khi sửa code. Một rule DDD có thể yêu cầu aggregate chỉ tham chiếu entity thuộc aggregate của nó; đó là quy tắc mô hình domain, không phải quy tắc module dependency.
+The key point is to classify violations by source before editing code. A DDD rule might require an aggregate to reference only entities belonging to that aggregate; that is a domain model rule, not a module dependency rule.
 
-## 2. Ba quy tắc cốt lõi của Spring Modulith
+## 2. The three core Spring Modulith rules
 
-ApplicationModules.verify() kiểm tra các ràng buộc chính của application module:
+`ApplicationModules.verify()` checks the core application module constraints:
 
-| Quy tắc | Điều được bảo vệ | Ví dụ vi phạm |
+| Rule | What it protects | Violation example |
 |---|---|---|
-| Không có dependency cycle giữa module | Đồ thị module phải có hướng và không có chu kỳ | order → inventory → catalog → order |
-| Chỉ truy cập API package được expose của module khác | Consumer không được tham chiếu package internal của provider đóng | order import inventory.internal.InventoryRepository |
-| Chỉ dùng dependency được cho phép nếu khai báo whitelist | Consumer chỉ được phụ thuộc trực tiếp vào module hoặc named interface đã cho phép | order cho phép inventory nhưng tham chiếu payment |
+| No dependency cycles between modules | The module graph must be directed and acyclic | `order → inventory → catalog → order` |
+| Access only exposed API packages of other modules | Consumers must not reference internal packages of closed providers | `order` imports `inventory.internal.InventoryRepository` |
+| Use only permitted dependencies when an allowlist is declared | Consumers may depend directly only on permitted modules or named interfaces | `order` permits `inventory` yet references `payment` |
 
-Đây là các quy tắc về cấu trúc module. Chúng có thể chạy cùng các verification bổ sung, nhưng cần được nhận diện riêng khi đọc lỗi.
+These are module structure rules. They can run alongside additional verifications, yet should be recognized separately when reading errors.
 
-## 3. jMolecules ArchUnit có thể kích hoạt thêm DDD rules
+## 3. jMolecules ArchUnit can activate extra DDD rules
 
-jMolecules cung cấp annotation và interface để biểu diễn các khái niệm DDD như aggregate root, entity, value object, identifier và repository. Thư viện jmolecules-archunit cung cấp ArchUnit rules để kiểm tra các quan hệ kiến trúc liên quan đến những khái niệm đó.
+jMolecules provides annotations and interfaces for expressing DDD concepts such as aggregate roots, entities, value objects, identifiers, and repositories. The `jmolecules-archunit` library provides ArchUnit rules to verify architectural relationships involving those concepts.
 
-Spring Modulith có tích hợp tùy chọn với jMolecules ArchUnit. Khi thư viện phù hợp có mặt trên classpath, VerificationOptions.defaults() có thể bao gồm các jMolecules verification; ApplicationModules.verify() và detectViolations() sử dụng các verification bổ sung này theo cấu hình mặc định.
+Spring Modulith offers optional integration with jMolecules ArchUnit. When the right library is on the classpath, `VerificationOptions.defaults()` can include jMolecules verifications; `ApplicationModules.verify()` and `detectViolations()` apply these additional verifications by default.
 
-Ví dụ các vấn đề DDD có thể được phát hiện:
+Examples of DDD issues that can be detected:
 
-- Entity phải khai báo aggregate root mà nó thuộc về.
-- Aggregate root chỉ tham chiếu các entity thuộc aggregate của nó.
-- Aggregate root và entity nên tham chiếu aggregate khác qua association/identifier thay vì tham chiếu trực tiếp internals.
-- Value object không nên phụ thuộc vào identifiable/entity theo cách vi phạm quy tắc DDD tương ứng.
+- An entity must declare the aggregate root it belongs to.
+- An aggregate root may reference only entities belonging to its own aggregate.
+- Aggregate roots and entities should reference other aggregates via associations/identifiers rather than direct references to internals.
+- Value objects should not depend on identifiables/entities in ways that violate the corresponding DDD rule.
 
-Các chi tiết rule cụ thể phụ thuộc phiên bản jMolecules ArchUnit đang resolve. Hãy đọc tài liệu và Javadoc của đúng phiên bản thay vì giả định mọi rule luôn giống nhau.
+Specific rule details depend on the resolved jMolecules ArchUnit version. Read the documentation and Javadoc for that exact version rather than assuming all rules behave identically across versions.
 
-Lưu ý: việc dùng annotation DDD của jMolecules và việc tự động chạy ArchUnit verification là hai chuyện khác nhau. Annotation giúp mô tả mô hình; thư viện ArchUnit tương ứng mới cung cấp rule kiểm tra. Chỉ thấy annotation jMolecules trong source chưa đủ để kết luận tất cả rule bổ sung đang chạy.
+Note: using jMolecules DDD annotations and automatically running ArchUnit verification are two separate things. Annotations describe the model; the corresponding ArchUnit library supplies the checking rules. Seeing jMolecules annotations in source code alone is not enough to conclude all extra rules are active.
 
-## 4. Không nhầm DDD rules với mọi rule kiến trúc jMolecules
+## 4. Do not confuse DDD rules with all jMolecules architecture rules
 
-jMolecules ArchUnit có thể cung cấp nhiều nhóm rule, chẳng hạn:
+jMolecules ArchUnit can provide several rule groups, such as:
 
-- DDD rules cho aggregate, entity, value object và association.
+- DDD rules for aggregates, entities, value objects, and associations.
 - Layered architecture rules.
 - Hexagonal architecture rules.
 - Onion architecture rules.
 
-Spring Modulith tự động tích hợp các DDD verification được mô tả trong tài liệu của nó khi thư viện phù hợp có mặt. Không nên suy diễn rằng mọi rule layered, hexagonal hoặc onion đều tự động chạy chỉ vì jmolecules-archunit nằm trên classpath.
+Spring Modulith automatically integrates the DDD verifications described in its documentation when the right library is present. Do not assume every layered, hexagonal, or onion rule runs automatically just because `jmolecules-archunit` is on the classpath.
 
-Các rule kiến trúc như hexagonal hoặc layered thường cần được chọn và đăng ký rõ ràng qua VerificationOptions hoặc chạy như ArchUnit test riêng. Hãy xác nhận rule nào thực sự được gọi trong dự án trước khi thay đổi package hoặc annotation để làm test qua.
+Architectural rules such as hexagonal or layered typically need to be explicitly selected and registered via `VerificationOptions` or run as separate ArchUnit tests. Confirm which rules are actually invoked in the project before changing packages or annotations to make tests pass.
 
-## 5. Phân biệt nguồn violation
+## 5. Distinguish the source of violations
 
-Khi test thất bại, bắt đầu bằng việc phân loại thông báo:
+When a test fails, start by classifying the messages:
 
-| Dấu hiệu | Nguồn có thể là | Nội dung cần kiểm tra |
+| Clue | Likely source | What to inspect |
 |---|---|---|
-| Module cycle, dependency to internal package, dependency not allowed | Spring Modulith core verification | Consumer, provider, package và allowedDependencies |
-| Aggregate/entity/value object relationship | jMolecules DDD ArchUnit rules | Annotation/interface DDD, ownership và association |
-| Layer access hoặc adapter/port direction | ArchUnit/jMolecules architecture rule được đăng ký | Layer stereotype và chiều tham chiếu |
-| Rule có tên do dự án đặt | Custom ArchRule | Điều kiện trong rule và package/class bị chọn |
-| Một test khác có @ArchTest | ArchUnit test độc lập | Test class, rule field và mô tả rule |
+| Module cycle, dependency to internal package, dependency not allowed | Spring Modulith core verification | Consumer, provider, package, and `allowedDependencies` |
+| Aggregate/entity/value object relationship | jMolecules DDD ArchUnit rules | DDD annotations/interfaces, ownership, and associations |
+| Layer access or adapter/port direction | Registered ArchUnit/jMolecules architecture rule | Layer stereotypes and reference direction |
+| Rule with a project-defined name | Custom `ArchRule` | Rule condition and matched packages/classes |
+| Another test with `@ArchTest` | Standalone ArchUnit test | Test class, rule field, and rule description |
 
-Một exception tổng hợp có thể chứa nhiều violation từ các nhóm khác nhau. Không sửa tất cả theo một hướng như thêm allowedDependencies hoặc chuyển module thành OPEN.
+A single composite exception can contain violations from multiple groups. Do not fix all of them in the same way, such as adding `allowedDependencies` or switching a module to `OPEN`.
 
-## 6. Kiểm tra dependency graph trước khi điều tra source
+## 6. Inspect the dependency graph before investigating source code
 
-Khi violation xuất hiện bất ngờ sau khi thêm thư viện, so sánh dependency graph trước và sau thay đổi.
+When violations appear unexpectedly after adding a library, compare the dependency graph before and after the change.
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency jmolecules-archunit --configuration testRuntimeClasspath
 ~~~
 
-Kiểm tra các dependency jMolecules khác:
+Inspect other jMolecules dependencies:
 
 ~~~bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.jmolecules
 ~~~
 
-Chú ý:
+Note:
 
-- Dependency có thể được thêm trực tiếp hoặc transitively.
-- Một artifact có thể chỉ xuất hiện trên test classpath.
-- Version có thể được quản lý bởi BOM hoặc bị override.
-- Test runtime và production runtime có thể khác nhau.
-- Việc loại bỏ một artifact có thể làm mất rule tự động nhưng cũng có thể làm mất annotation, integration hoặc behavior khác mà ứng dụng đang cần.
+- Dependencies may be added directly or transitively.
+- An artifact may appear only on the test classpath.
+- Versions may be managed by a BOM or overridden.
+- Test runtime and production runtime classpaths can differ.
+- Removing an artifact may drop automatic rules, yet can also remove annotations, integrations, or other behavior the application relies on.
 
-Không loại bỏ dependency chỉ vì nó làm test đỏ. Trước hết xác định ai đưa dependency vào và dự án có chủ đích dùng các khái niệm jMolecules hay không.
+Do not remove a dependency solely because it turns a test red. First determine what brought the dependency in and whether the project intentionally uses jMolecules concepts.
 
-## 7. Xác định VerificationOptions mặc định
+## 7. Check default `VerificationOptions`
 
-Spring Modulith cung cấp VerificationOptions để tùy chỉnh các verification bổ sung.
+Spring Modulith provides `VerificationOptions` to customize additional verifications.
 
 ~~~java
 import org.springframework.modulith.core.VerificationOptions;
@@ -134,24 +134,24 @@ import org.springframework.modulith.core.VerificationOptions;
 VerificationOptions options = VerificationOptions.defaults();
 ~~~
 
-defaults() tạo cấu hình verification mặc định và bao gồm jMolecules verifications nếu chúng có mặt trên classpath.
+`defaults()` builds the default verification configuration and includes jMolecules verifications if they are present on the classpath.
 
-VerificationOptions và các overload verify(options)/detectViolations(options) được bổ sung từ Spring Modulith 1.4. Nếu dự án dùng phiên bản cũ hơn, hãy kiểm tra Javadoc đúng release trước khi sao chép các ví dụ tùy chỉnh này.
+`VerificationOptions` and the `verify(options)` / `detectViolations(options)` overloads were introduced in Spring Modulith 1.4. If the project uses an older version, consult the Javadoc for that exact release before copying these customization examples.
 
-Do đó, cùng một đoạn test có thể cho kết quả khác nhau khi:
+Consequently, the exact same test snippet can yield different outcomes when:
 
-- Classpath trước đó không có jmolecules-archunit.
-- Một dependency mới kéo jmolecules-archunit vào.
-- Test configuration được thay đổi.
-- BOM nâng phiên bản của thư viện và rule behavior thay đổi.
+- The classpath previously lacked `jmolecules-archunit`.
+- A new dependency pulled in `jmolecules-archunit`.
+- Test configuration changed.
+- A BOM upgraded the library version and rule behavior changed.
 
-Khi điều tra, hãy kiểm tra cả code gọi verify() lẫn VerificationOptions được truyền vào. Nếu không truyền options, hành vi mặc định phụ thuộc classpath.
+When investigating, check both the code calling `verify()` and the `VerificationOptions` passed into it. If no options are passed, default behavior depends on the classpath.
 
-## 8. Thêm rule mà vẫn giữ các rule mặc định
+## 8. Add rules while preserving default rules
 
-Nếu dự án muốn bổ sung ArchUnit rule riêng và vẫn giữ các verification mặc định, dùng andAdditionalVerifications().
+If a project wants to add its own ArchUnit rules while keeping default verifications, use `andAdditionalVerifications()`.
 
-Ví dụ minh họa một rule giới hạn domain package chỉ phụ thuộc vào domain package, kiểu Java và một shared package được chỉ định:
+The example below illustrates a rule restricting a domain package to depend only on domain packages, Java types, and a designated shared package:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -181,44 +181,44 @@ class ModularityTests {
 }
 ~~~
 
-Rule trên chỉ là ví dụ. Điều chỉnh package pattern theo cấu trúc dự án và xác nhận rằng các dependency được cho phép thực sự thuộc hợp đồng kiến trúc đã chọn.
+The rule above is only an example. Adjust package patterns to match your project structure and verify that allowed dependencies truly belong to the chosen architectural contract.
 
-andAdditionalVerifications() giữ các additional verification mặc định và thêm rule mới vào. Đây là lựa chọn phù hợp khi muốn mở rộng kiểm tra mà không vô tình bỏ các rule mặc định được phát hiện từ classpath.
+`andAdditionalVerifications()` keeps default additional verifications and appends the new rule. This is the right option when you want to extend checks without accidentally dropping default rules discovered from the classpath.
 
-## 9. Hiểu khác biệt giữa andAdditionalVerifications và withAdditionalVerifications
+## 9. Understand the difference between `andAdditionalVerifications` and `withAdditionalVerifications`
 
-Hai method có tên gần nhau nhưng semantics khác nhau:
+These two methods have similar names yet different semantics:
 
-| Method | Hành vi |
+| Method | Behavior |
 |---|---|
-| andAdditionalVerifications(rule) | Thêm rule mới bên cạnh các additional verification mặc định |
-| withAdditionalVerifications(rule) | Định nghĩa lại tập additional verification; các additional verification mặc định bị thay thế |
-| withoutAdditionalVerifications() | Tắt các additional verification được đăng ký mặc định |
-| defaults() | Tạo options mặc định, bao gồm jMolecules verification nếu có trên classpath |
+| `andAdditionalVerifications(rule)` | Adds new rules alongside default additional verifications |
+| `withAdditionalVerifications(rule)` | Redefines the additional verification set; default additional verifications are replaced |
+| `withoutAdditionalVerifications()` | Disables additional verifications registered by default |
+| `defaults()` | Builds default options, including jMolecules verifications if on the classpath |
 
-Ví dụ:
+Example:
 
 ~~~java
 VerificationOptions options = VerificationOptions.defaults()
         .andAdditionalVerifications(domainRule);
 ~~~
 
-Đoạn này giữ các additional rule mặc định rồi thêm domainRule.
+This snippet preserves default additional rules and adds `domainRule`.
 
-Ngược lại:
+By contrast:
 
 ~~~java
 VerificationOptions options = VerificationOptions.defaults()
         .withAdditionalVerifications(domainRule);
 ~~~
 
-Đoạn này thay tập additional verification mặc định bằng domainRule. Nếu jMolecules DDD verification được đưa vào qua defaults(), nó sẽ không còn trong tập additional rule được chạy bằng options này.
+This snippet replaces the default additional verification set with `domainRule`. If jMolecules DDD verifications were included by `defaults()`, they will no longer be in the additional rule set run with these options.
 
-Đây là nguyên nhân dễ gây hiểu nhầm: nhóm thêm một custom rule nhưng vô tình làm biến mất rule bổ sung mặc định, hoặc nghĩ rằng withAdditionalVerifications() sẽ cộng dồn trong khi nó thay thế.
+This is an easy source of confusion: a team adds a custom rule and inadvertently drops the default additional rules, or assumes `withAdditionalVerifications()` appends when it actually replaces.
 
-## 10. Tạm thời tắt additional verification để khoanh vùng
+## 10. Temporarily disable additional verifications to isolate the issue
 
-Khi nghi ngờ lỗi đến từ rule bổ sung, có thể chạy một lần so sánh với additional verification bị tắt:
+When you suspect an error comes from an additional rule, you can run a comparison once with additional verifications disabled:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -237,15 +237,15 @@ class VerificationDiagnosticTests {
 }
 ~~~
 
-Nếu test qua với options này nhưng thất bại với defaults(), đó là bằng chứng hữu ích rằng violation nằm trong nhóm additional verification. Đây là bước khoanh vùng, không phải bằng chứng rằng violation đó sai hoặc có thể bỏ qua.
+If the test passes with these options yet fails with `defaults()`, that is useful evidence that the violation lies in the additional verification group. This is an isolation step, not proof that the violation is wrong or can be ignored.
 
-withoutAdditionalVerifications() chỉ tắt các verification bổ sung được đăng ký mặc định. Các quy tắc module cốt lõi như dependency cycle, encapsulation và allowedDependencies vẫn là trách nhiệm của Spring Modulith.
+`withoutAdditionalVerifications()` disables only additional verifications registered by default. Core module rules—such as dependency cycles, encapsulation, and `allowedDependencies`—remain Spring Modulith's responsibility.
 
-Không nên để test production architecture vĩnh viễn dùng options đã tắt tất cả additional checks chỉ để làm pipeline xanh. Nếu nhóm quyết định không áp dụng một rule, cần ghi rõ lý do và phạm vi ngoại lệ.
+Production architecture tests should not permanently use options that disable all additional checks solely to turn the pipeline green. If the team decides not to apply a rule, document the rationale and exception scope clearly.
 
-## 11. Dùng detectViolations để điều tra chi tiết
+## 11. Use `detectViolations` for detailed investigation
 
-verify() ném exception khi có violation. Khi cần phân tích hoặc lọc kết quả trước khi quyết định thất bại, dùng detectViolations():
+`verify()` throws an exception when violations exist. When you need to analyze or filter results before deciding to fail, use `detectViolations()`:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -255,9 +255,9 @@ var modules = ApplicationModules.of(ShopApplication.class);
 var violations = modules.detectViolations(VerificationOptions.defaults());
 ~~~
 
-Violations cung cấp API để xử lý tập lỗi, bao gồm lọc các violation và gọi throwIfPresent() cho những lỗi còn lại.
+`Violations` provides APIs for processing the error set, including filtering violations and calling `throwIfPresent()` for remaining errors.
 
-Ví dụ minh họa cách chỉ loại bỏ một ngoại lệ đã được nhận diện rõ:
+An example illustrating how to exclude only a clearly identified exception:
 
 ~~~java
 modules.detectViolations(VerificationOptions.defaults())
@@ -265,13 +265,13 @@ modules.detectViolations(VerificationOptions.defaults())
         .throwIfPresent();
 ~~~
 
-isDocumentedTemporaryException() là hàm do dự án tự định nghĩa; điều kiện phải nhận diện chính xác violation được chấp thuận, có owner và thời hạn. Không lọc theo chuỗi chung chung hoặc loại bỏ toàn bộ violation từ một package vì cách đó có thể che cả lỗi mới.
+`isDocumentedTemporaryException()` is a project-defined predicate; its condition must identify the exact approved violation, with an owner and expiration date. Do not filter by a broad string or suppress all violations from a package, because that can hide new errors as well.
 
-Trong phần lớn dự án, tốt hơn là sửa rule hoặc source vi phạm thay vì duy trì danh sách ignore dài hạn.
+In most projects, it is better to fix the rule or the offending source code rather than maintaining a long-lived ignore list.
 
-## 12. Ví dụ: jMolecules DDD rule phát hiện aggregate reference
+## 12. Example: jMolecules DDD rule detects an aggregate reference
 
-Giả sử code biểu diễn aggregate và entity bằng các kiểu jMolecules:
+Suppose code models aggregates and entities using jMolecules types:
 
 ~~~java
 import org.jmolecules.ddd.types.AggregateRoot;
@@ -291,163 +291,163 @@ interface OrderLine extends Entity<Order, OrderLineId> {
 }
 ~~~
 
-Trong mô hình type-based, OrderLine khai báo rõ nó thuộc aggregate root Order. Nếu một entity được khai báo thuộc aggregate khác hoặc aggregate tham chiếu entity không thuộc phạm vi của nó, jMolecules DDD verification có thể báo violation.
+In the type-based model, `OrderLine` explicitly declares that it belongs to the `Order` aggregate root. If an entity is declared as belonging to another aggregate, or an aggregate references an entity outside its scope, jMolecules DDD verification can report a violation.
 
-Đây không phải lỗi vì module order phụ thuộc module inventory. Nó là lỗi về mô hình aggregate và quan hệ giữa các building block DDD.
+This is not an error caused by the `order` module depending on the `inventory` module. It is an error concerning aggregate modeling and relationships between DDD building blocks.
 
-Khi xử lý:
+When addressing it:
 
-1. Xác nhận rule nào báo lỗi.
-2. Kiểm tra aggregate root và entity ownership.
-3. Kiểm tra kiểu generic và identifier.
-4. Kiểm tra reference giữa aggregate có cần chuyển sang Association hoặc ID không.
-5. Đọc tài liệu jMolecules đúng phiên bản để hiểu semantics rule.
+1. Identify which rule reported the error.
+2. Check aggregate root and entity ownership.
+3. Check generic type parameters and identifiers.
+4. Check whether cross-aggregate references should switch to `Association` or IDs.
+5. Read the jMolecules documentation for the exact version to understand rule semantics.
 
-Không sửa lỗi DDD bằng cách thêm module identifier vào allowedDependencies; hai quy tắc đang kiểm tra hai khía cạnh khác nhau.
+Do not fix a DDD error by adding a module identifier to `allowedDependencies`; the two rules inspect two different aspects.
 
-## 13. Ví dụ: rule Hexagonal hoặc Layered không tự động xuất hiện
+## 13. Example: Hexagonal or Layered rules do not appear automatically
 
-Một dự án có thể dùng annotation hoặc stereotype để đánh dấu port, adapter, application service và domain service. Nhóm muốn kiểm tra rằng domain không phụ thuộc adapter.
+A project may use annotations or stereotypes to mark ports, adapters, application services, and domain services. The team wants to verify that the domain does not depend on adapters.
 
-Đó là một rule kiến trúc bổ sung. Spring Modulith không thể tự suy ra mọi biến thể layered/hexagonal mà dự án muốn áp dụng chỉ từ việc có jMolecules trên classpath.
+That is an additional architectural rule. Spring Modulith cannot automatically infer every layered/hexagonal variant a project wants to enforce merely from having jMolecules on the classpath.
 
-Có thể:
+You can:
 
-- Đăng ký ArchRule tương ứng qua VerificationOptions.
-- Dùng rule factory của jMolecules ArchUnit nếu phiên bản đó cung cấp rule phù hợp.
-- Viết ArchUnit test riêng có tên và mô tả rõ.
+- Register the corresponding `ArchRule` via `VerificationOptions`.
+- Use jMolecules ArchUnit rule factories if that version provides a suitable rule.
+- Write a dedicated ArchUnit test with a clear name and description.
 
-Khi sử dụng API jMolecules architecture rule, kiểm tra Javadoc đúng version. Một số overload có thể bị deprecated hoặc thay đổi options theo release.
+When using jMolecules architecture rule APIs, check the Javadoc for your exact version. Some overloads may be deprecated or change options across releases.
 
-## 14. Phân biệt lỗi do classpath với lỗi do source
+## 14. Distinguish classpath-driven errors from source-driven errors
 
-Khi rule bổ sung xuất hiện sau một lần thay dependency, đừng vội sửa domain model. Hãy so sánh trạng thái trước và sau:
+When an additional rule starts failing after a dependency change, do not rush to alter the domain model. Compare the before and after states:
 
-| Câu hỏi | Nếu câu trả lời là có |
+| Question | If the answer is yes |
 |---|---|
-| Có dependency jmolecules-archunit mới trong test runtime không? | Kiểm tra jMolecules DDD rules được tự động thêm |
-| Có thay đổi BOM hoặc version jMolecules không? | Đọc release notes và rule semantics của version mới |
-| Có custom VerificationOptions mới không? | Kiểm tra withAdditionalVerifications/andAdditionalVerifications |
-| Có ArchUnit test mới được thêm không? | Xác định test độc lập với ApplicationModules.verify() |
-| CI và local dùng classpath khác nhau không? | Đồng bộ dependency configurations và profile |
-| Violation chỉ xuất hiện sau khi thêm annotation DDD? | Xem rule đang phân tích annotation/interface đó |
+| Is there a new `jmolecules-archunit` dependency in test runtime? | Inspect automatically added jMolecules DDD rules |
+| Did the BOM or jMolecules version change? | Read release notes and rule semantics of the new version |
+| Are there new custom `VerificationOptions`? | Check `withAdditionalVerifications` / `andAdditionalVerifications` |
+| Was a new ArchUnit test added? | Identify tests independent from `ApplicationModules.verify()` |
+| Do CI and local environments use different classpaths? | Synchronize dependency configurations and profiles |
+| Did violations appear only after adding DDD annotations? | Inspect the rule analyzing those annotations/interfaces |
 
-Nếu source không đổi nhưng test bắt đầu fail ngay sau dependency update, classpath và rule registration là hai điểm nên điều tra đầu tiên.
+If source code did not change yet tests began failing immediately after a dependency update, the classpath and rule registration are the first two places to investigate.
 
-## 15. Đọc diagnostic của ArchUnit
+## 15. Read ArchUnit diagnostics
 
-ArchUnit thường mô tả rule bị vi phạm, các class được kiểm tra và dependency hoặc field/method reference không thỏa điều kiện. Hãy đọc toàn bộ mô tả thay vì chỉ lấy tên class đầu tiên.
+ArchUnit typically describes the violated rule, the inspected classes, and the dependency or field/method reference that failed the condition. Read the full description instead of looking only at the first class name.
 
-Khi đọc diagnostic, xác định:
+When reading diagnostics, identify:
 
-- Tên rule hoặc mô tả điều kiện mong đợi.
-- Class được chọn bởi phần that() của rule.
-- Dependency/reference bị rule từ chối.
-- Source location nếu ArchUnit cung cấp.
-- Rule đến từ jMolecules, custom ArchRule hay Spring Modulith core.
+- The rule name or description of the expected condition.
+- Classes matched by the `that()` clause of the rule.
+- The dependency/reference rejected by the rule.
+- Source location if provided by ArchUnit.
+- Whether the rule comes from jMolecules, a custom `ArchRule`, or Spring Modulith core.
 
-Ví dụ, lỗi có thể nói một entity tham chiếu trực tiếp một aggregate root khác. Đây là gợi ý về mô hình domain. Nếu lỗi nói module consumer tham chiếu package internal của provider, đó là violation encapsulation của Spring Modulith.
+For example, an error may say an entity directly references another aggregate root. That points to domain modeling. If an error says a consumer module references a provider's internal package, that is a Spring Modulith encapsulation violation.
 
-Đừng sửa class được nhắc tới trước khi xác định rule. Cùng một class có thể xuất hiện trong nhiều violation khác nhau.
+Do not edit the mentioned class before identifying the rule. The same class can appear in multiple distinct violations.
 
-## 16. Kiểm tra khác biệt giữa test và runtime
+## 16. Check differences between test and runtime
 
-Test thường có testRuntimeClasspath riêng. Runtime verification khi ứng dụng khởi động lại dựa trên runtime classpath và VerificationOptions mà runtime auto-configuration nhận được.
+Tests typically have their own `testRuntimeClasspath`. Runtime verification at application startup relies on the runtime classpath and the `VerificationOptions` received by runtime auto-configuration.
 
-Điều này có thể tạo ra khác biệt:
+This can create discrepancies:
 
-- Test có jmolecules-archunit nhưng production runtime không có.
-- Production runtime có integration artifact mà test không có.
-- Test tự tạo VerificationOptions nhưng runtime dùng mặc định.
-- Customization chỉ tồn tại trong test source.
+- Tests have `jmolecules-archunit`, whereas production runtime does not.
+- Production runtime includes an integration artifact that tests lack.
+- Tests construct custom `VerificationOptions`, whereas runtime uses defaults.
+- Customizations exist only in test sources.
 
-Khi test fail nhưng ứng dụng startup qua, hoặc ngược lại, hãy so sánh classpath và cấu hình verification thực tế. Không mặc định hai môi trường chạy cùng một tập rule.
+When tests fail while startup succeeds, or vice versa, compare the actual classpaths and verification configuration. Do not assume both environments execute the exact same set of rules.
 
-Nếu cần áp dụng cùng một rule ở test và runtime, đưa cấu hình cần thiết vào production configuration theo API được phiên bản Spring Modulith hỗ trợ, đồng thời xác nhận behavior qua test và startup test.
+If the same rule must apply in both tests and runtime, move the required configuration into production configuration using APIs supported by your Spring Modulith version, and verify behavior via both tests and startup tests.
 
-## 17. Quyết định giữ, sửa hay loại bỏ rule bổ sung
+## 17. Decide whether to keep, fix, or remove an additional rule
 
-Sau khi xác định nguồn rule, đánh giá ý nghĩa của nó:
+After identifying a rule's source, evaluate what it means:
 
-| Tình huống | Hướng xử lý |
+| Situation | Action |
 |---|---|
-| Rule bảo vệ invariant DDD mà dự án thực sự áp dụng | Sửa mô hình domain để tuân thủ |
-| Rule phản ánh architecture decision đã được thống nhất | Giữ rule và sửa source vi phạm |
-| Rule không phù hợp với kiến trúc mà dự án đã chọn | Không đăng ký rule đó hoặc cấu hình options có chủ đích |
-| Rule quá nghiêm so với giai đoạn migration | Chia phạm vi hoặc ghi ngoại lệ hẹp, có owner và thời hạn |
-| Rule trùng với một kiểm tra khác | Chọn một nguồn kiểm tra rõ ràng để tránh diagnostic lặp |
-| Rule được thêm ngoài ý muốn qua transitive dependency | Xác định dependency owner; điều chỉnh dependency graph sau khi đánh giá tác động |
+| The rule protects a DDD invariant the project genuinely follows | Fix the domain model to comply |
+| The rule reflects an agreed architectural decision | Keep the rule and fix offending source code |
+| The rule does not fit the architecture the project chose | Do not register that rule or configure options intentionally |
+| The rule is too strict for the current migration stage | Narrow scope or record a narrow exception with owner and expiration |
+| The rule duplicates another check | Choose one clear check source to avoid duplicate diagnostics |
+| The rule was pulled in unintentionally via a transitive dependency | Identify the dependency owner; adjust dependency graph after evaluating impact |
 
-Không loại bỏ rule chỉ vì nó phát hiện nhiều lỗi. Nếu rule phản ánh quyết định kiến trúc thật, các lỗi đó có thể là vấn đề tồn tại lâu nay nhưng trước đây chưa được tự động kiểm tra.
+Do not remove a rule solely because it uncovers many violations. If the rule reflects a genuine architectural decision, those errors may represent long-standing issues that simply were not checked automatically before.
 
-## 18. Quản lý ngoại lệ có kiểm soát
+## 18. Manage exceptions in a controlled way
 
-Nếu chưa thể sửa một violation ngay, ngoại lệ phải có phạm vi nhỏ:
+If a violation cannot be fixed immediately, the exception must stay narrowly scoped:
 
-- Chỉ rõ rule và class/reference được miễn.
-- Ghi lý do nghiệp vụ hoặc kỹ thuật.
-- Có người chịu trách nhiệm.
-- Có issue hoặc kế hoạch xử lý.
-- Có thời hạn xem xét lại.
-- Không bỏ qua mọi violation của module hoặc package.
+- Specify the exact exempted rule and class/reference.
+- Record the business or technical reason.
+- Assign an owner.
+- Link an issue or remediation plan.
+- Set a review expiration date.
+- Do not suppress all violations of a module or package.
 
-Khi dùng detectViolations().filter(...), predicate phải loại đúng ngoại lệ đã được ghi nhận. Một filter dựa vào package prefix rộng có thể che lỗi mới xuất hiện trong tương lai.
+When using `detectViolations().filter(...)`, the predicate must exclude only the recorded exception. A filter based on a broad package prefix can mask new violations introduced in the future.
 
-Ưu tiên tách test tạm thời cho migration và test bảo vệ các module đã ổn định. Không biến ngoại lệ thành trạng thái mặc định mà không review.
+Prefer separating temporary migration tests from tests guarding stabilized modules. Do not let exceptions become the permanent default without review.
 
-## 19. Quy trình chẩn đoán rule bổ sung tạo lỗi
+## 19. Workflow for diagnosing additional rules causing errors
 
-Khi ApplicationModules.verify() bất ngờ thất bại, thực hiện theo trình tự:
+When `ApplicationModules.verify()` unexpectedly fails, proceed in order:
 
-1. **Đọc toàn bộ violation.** Không dừng ở stack trace hoặc dòng đầu.
-2. **Phân loại nguồn.** Spring Modulith core, jMolecules DDD, custom ArchUnit hay test độc lập.
-3. **Kiểm tra classpath.** Xem dependency tree của compile/test/runtime.
-4. **Kiểm tra version.** Đối chiếu jMolecules và Spring Modulith version thực tế.
-5. **Kiểm tra options.** Xác nhận defaults(), withAdditionalVerifications(), andAdditionalVerifications() hoặc withoutAdditionalVerifications() đang được dùng.
-6. **Khoanh vùng.** Chạy so sánh với additional verification bị tắt trong một test chẩn đoán tạm thời.
-7. **Đọc source reference.** Tìm class, field, method hoặc aggregate relationship gây lỗi.
-8. **Đánh giá kiến trúc.** Xác định rule có phù hợp với quyết định thiết kế của dự án không.
-9. **Sửa hoặc điều chỉnh rule.** Giữ rule có giá trị; chỉ bỏ rule không áp dụng sau khi có lý do rõ.
-10. **Chạy lại kiểm tra đầy đủ.** Xác nhận core module rules và additional rules dự kiến đều chạy.
-11. **So sánh môi trường.** Đảm bảo CI, test và runtime có dependency/options phù hợp.
+1. **Read all violations.** Do not stop at the stack trace or first line.
+2. **Classify the source.** Spring Modulith core, jMolecules DDD, custom ArchUnit, or standalone test.
+3. **Inspect the classpath.** Check the compile/test/runtime dependency trees.
+4. **Check versions.** Verify the actual jMolecules and Spring Modulith versions.
+5. **Inspect options.** Confirm whether `defaults()`, `withAdditionalVerifications()`, `andAdditionalVerifications()`, or `withoutAdditionalVerifications()` is used.
+6. **Isolate.** Run a comparison with additional verifications disabled in a temporary diagnostic test.
+7. **Read source references.** Locate the offending class, field, method, or aggregate relationship.
+8. **Evaluate architecturally.** Determine whether the rule aligns with the project's design decisions.
+9. **Fix or adjust the rule.** Keep valuable rules; drop inapplicable rules only with a clear reason.
+10. **Re-run full verification.** Confirm both core module rules and expected additional rules execute.
+11. **Compare environments.** Ensure CI, tests, and runtime have consistent dependencies and options.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Mọi violation từ verify() đều là module dependency lỗi | Có thể là jMolecules DDD hoặc ArchUnit rule bổ sung |
-| Chỉ cần jmolecules-ddd là mọi ArchUnit rule tự chạy | Annotation/model và ArchUnit verification là các thành phần khác nhau |
-| Có jmolecules-archunit thì mọi Hexagonal/Layered/Onion rule tự chạy | Spring Modulith tự tích hợp DDD verification; các architecture rule khác cần đăng ký phù hợp |
-| withAdditionalVerifications() cộng thêm rule | Nó thay tập additional verification mặc định |
-| andAdditionalVerifications() bỏ các rule mặc định | Nó giữ mặc định và thêm rule mới |
-| withoutAdditionalVerifications() tắt cả module verification | Nó tắt additional verification mặc định, không tắt core module rules |
-| Test qua khi tắt additional rules nghĩa violation là false positive | Chỉ chứng minh lỗi thuộc nhóm additional; cần đánh giá rule và source |
-| Xóa dependency jMolecules luôn là cách sửa đúng | Có thể làm mất mô hình DDD, integration hoặc tính năng khác |
-| CI và runtime chắc chắn chạy cùng tập rule | Classpath và VerificationOptions có thể khác nhau |
-| Có thể ignore mọi violation của một package | Filter rộng dễ che cả lỗi mới và làm mất giá trị kiểm tra |
+| Every violation from `verify()` is a module dependency error | It may be a jMolecules DDD or additional ArchUnit rule |
+| Having `jmolecules-ddd` alone runs all ArchUnit rules automatically | Annotations/model and ArchUnit verification are separate components |
+| Having `jmolecules-archunit` runs all Hexagonal/Layered/Onion rules automatically | Spring Modulith automatically integrates DDD verifications; other architecture rules need appropriate registration |
+| `withAdditionalVerifications()` appends rules | It replaces the default additional verification set |
+| `andAdditionalVerifications()` drops default rules | It preserves defaults and adds the new rule |
+| `withoutAdditionalVerifications()` disables all module verification | It disables default additional verifications, not core module rules |
+| Passing when additional rules are disabled means the violation is a false positive | It only proves the error belongs to additional rules; evaluate the rule and source code |
+| Removing jMolecules dependencies is always the right fix | Doing so may break DDD modeling, integrations, or other features |
+| CI and runtime definitely run the same rule set | Classpaths and `VerificationOptions` may differ |
+| It is safe to ignore all violations in a package | Broad filters easily hide new errors and reduce verification value |
 
-## 21. Checklist trước khi thay đổi rule verification
+## 21. Checklist before changing verification rules
 
-- [ ] Xác định violation thuộc Spring Modulith core hay additional rule.
-- [ ] Đọc đầy đủ rule description và source reference.
-- [ ] Kiểm tra jmolecules-archunit trong test/runtime dependency graph.
-- [ ] Phân biệt jmolecules-ddd annotation library với ArchUnit verification integration.
-- [ ] Kiểm tra version và release notes của jMolecules.
-- [ ] Xác nhận VerificationOptions thực tế được truyền vào.
-- [ ] Hiểu khác biệt giữa defaults(), andAdditionalVerifications(), withAdditionalVerifications() và withoutAdditionalVerifications().
-- [ ] Dùng detectViolations() để điều tra khi cần.
-- [ ] Chỉ filter ngoại lệ hẹp, có owner và thời hạn.
-- [ ] Không vô hiệu hóa core module verification để che lỗi.
-- [ ] Đồng bộ classpath và options giữa CI, test và runtime theo yêu cầu.
-- [ ] Chạy lại toàn bộ verification dự kiến sau khi sửa.
+- [ ] Determined whether the violation belongs to Spring Modulith core or an additional rule.
+- [ ] Read the full rule description and source reference.
+- [ ] Checked `jmolecules-archunit` in the test/runtime dependency graph.
+- [ ] Distinguished the `jmolecules-ddd` annotation library from ArchUnit verification integration.
+- [ ] Checked jMolecules version and release notes.
+- [ ] Confirmed the actual `VerificationOptions` passed in.
+- [ ] Understood the difference between `defaults()`, `andAdditionalVerifications()`, `withAdditionalVerifications()`, and `withoutAdditionalVerifications()`.
+- [ ] Used `detectViolations()` to investigate when needed.
+- [ ] Filtered only narrow exceptions with an owner and expiration date.
+- [ ] Did not disable core module verification to mask errors.
+- [ ] Synchronized classpaths and options across CI, tests, and runtime as required.
+- [ ] Re-ran all expected verifications after fixing.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Rule bổ sung có thể tạo violation ngoài dự kiến khi classpath thay đổi hoặc dự án đăng ký thêm ArchUnit verification. Spring Modulith tích hợp tùy chọn với jMolecules ArchUnit và có thể tự động chạy các DDD verification khi thư viện phù hợp hiện diện. Các rule Hexagonal, Layered, Onion hoặc custom ArchRule cần được xác định và đăng ký theo cấu hình tương ứng; không nên mặc định mọi rule của jMolecules đều tự chạy.
+Additional rules can trigger unexpected violations when the classpath changes or when a project registers extra ArchUnit verifications. Spring Modulith integrates optionally with jMolecules ArchUnit and can automatically run DDD verifications when the matching library is present. Hexagonal, Layered, Onion, or custom `ArchRule` checks must be identified and registered via corresponding configuration; do not assume all jMolecules rules run automatically.
 
-Hãy phân biệt ba quy tắc module cốt lõi với additional verification, kiểm tra dependency graph và phiên bản thư viện, rồi đọc diagnostic để xác định rule và source reference. VerificationOptions cho phép giữ rule mặc định, thêm rule mới, thay tập additional rule hoặc tắt nhóm bổ sung để khoanh vùng. Việc tắt rule chỉ là công cụ chẩn đoán hoặc quyết định kiến trúc có chủ đích; không dùng nó để che violation mà nhóm chưa hiểu. Khi xác định đúng nguồn, nhóm có thể sửa mô hình domain, điều chỉnh custom rule hoặc loại bỏ integration không cần thiết mà vẫn giữ các ranh giới module cốt lõi được bảo vệ.
+Distinguish the three core module rules from additional verifications, inspect the dependency graph and library versions, and read diagnostics to pinpoint the rule and source reference. `VerificationOptions` lets you keep default rules, add new rules, replace the additional rule set, or disable the additional group for isolation. Disabling rules is only a diagnostic tool or an intentional architectural decision; never use it to hide violations the team does not yet understand. Once the source is accurately identified, the team can fix the domain model, refine custom rules, or remove unnecessary integrations while keeping core module boundaries protected.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — VerificationOptions API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html)

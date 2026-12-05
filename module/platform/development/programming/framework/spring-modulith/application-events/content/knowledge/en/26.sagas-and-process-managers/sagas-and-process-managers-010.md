@@ -1,22 +1,22 @@
-# Kiểm thử saga
+# Testing Sagas
 
-Saga là một quy trình nghiệp vụ kéo dài qua nhiều transaction và thường đi qua nhiều module hoặc service. Mỗi bước commit độc lập; nếu một bước sau thất bại, hệ thống thực hiện các hành động bù để đưa quy trình về một trạng thái nghiệp vụ chấp nhận được. Vì không có một transaction ACID bao trùm toàn bộ quy trình, kiểm thử saga phải xác minh cả đường thành công, các nhánh lỗi, trạng thái trung gian, retry, duplicate, timeout và khả năng phục hồi sau khi tiến trình dừng.
+A saga is a business workflow spanning multiple transactions and often multiple modules or services. Each step commits independently; if a later step fails, the system executes compensating actions to bring the workflow to an acceptable business state. Because no single ACID transaction wraps the entire workflow, saga testing must verify the happy path, error branches, intermediate states, retries, duplicates, timeouts, and recovery after process stops.
 
-Trong Spring Modulith, application events giúp các module giao tiếp qua hợp đồng nghiệp vụ và bảo vệ ranh giới module. Một process manager có thể điều phối các bước bằng cách nhận event, lưu trạng thái quy trình và phát command hoặc event tiếp theo. Spring Modulith cung cấp cơ chế event publication và hỗ trợ kiểm thử ranh giới module; nó không tự cung cấp một saga engine hoàn chỉnh. State machine, persistence, timeout, compensation và chính sách retry vẫn cần được thiết kế trong ứng dụng.
+In Spring Modulith, application events help modules communicate through business contracts and preserve module boundaries. A process manager can coordinate steps by receiving events, persisting workflow state, and emitting the next command or event. Spring Modulith provides event publication mechanisms and module boundary testing support; it does not provide a complete built-in saga engine. State machines, persistence, timeouts, compensation, and retry policies still must be designed in the application.
 
-Bài này xây dựng chiến lược kiểm thử saga/process manager theo từng lớp, từ transition đơn lẻ tới luồng tích hợp có persistence và broker. Các ví dụ dùng quy trình đặt hàng gồm giữ hàng, thanh toán và giao vận.
+This lesson builds a layered testing strategy for sagas and process managers, from isolated transitions to integration flows with persistence and brokers. Examples use an order workflow involving inventory reservation, payment, and shipping.
 
-## 1. Saga cần được kiểm thử như một quy trình nhiều transaction
+## 1. Sagas Must Be Tested as Multi-Transaction Workflows
 
-Giả sử một đơn hàng cần thực hiện các bước:
+Suppose an order executes these steps:
 
-1. Tạo đơn hàng và bắt đầu saga.
-2. Yêu cầu kho giữ hàng.
-3. Yêu cầu cổng thanh toán xác thực hoặc thu tiền.
-4. Yêu cầu đơn vị vận chuyển tạo lệnh giao hàng.
-5. Đánh dấu đơn hàng hoàn tất.
+1. Create the order and start the saga.
+2. Ask inventory to reserve items.
+3. Ask the payment gateway to authorize or capture funds.
+4. Ask the shipping carrier to create a shipment order.
+5. Mark the order complete.
 
-Mỗi bước có thể commit ở một module hoặc hệ thống khác. Nếu thanh toán thành công nhưng tạo vận đơn thất bại, không thể rollback transaction thanh toán bằng cách rollback transaction của Order. Saga cần phát một hành động bù, ví dụ yêu cầu hoàn tiền hoặc hủy authorization.
+Each step may commit in a different module or external system. If payment succeeds yet creating the shipment fails, you cannot roll back the payment transaction by rolling back Order's transaction. The saga must issue a compensating action, such as requesting a refund or voiding an authorization.
 
 ~~~mermaid
 sequenceDiagram
@@ -36,7 +36,7 @@ sequenceDiagram
     S->>O: OrderFulfillmentCompleted
 ~~~
 
-Nhánh lỗi có thể đi theo chiều bù:
+The failure branch can follow the compensation path:
 
 ~~~mermaid
 sequenceDiagram
@@ -58,60 +58,60 @@ sequenceDiagram
     S->>S: Mark compensation completed
 ~~~
 
-Đây là quy trình minh họa. Thứ tự compensation phải phản ánh quy tắc nghiệp vụ thực tế. Nếu payment chỉ được authorize chứ chưa capture, hành động bù có thể là void authorization thay vì refund. Không nên dùng một tên chung cho các hành động có ý nghĩa tài chính khác nhau.
+This is an illustrative workflow. Compensation order must reflect real business rules. If payment was only authorized and not yet captured, the compensating action may be voiding the authorization rather than issuing a refund. Avoid using one generic name for actions with different financial semantics.
 
-Một test saga tốt xác minh không chỉ event cuối cùng mà còn các transition và side effect đã xảy ra trên toàn bộ quy trình.
+A good saga test verifies not only the final event, but also the transitions and side effects that occurred across the entire workflow.
 
-## 2. Xác định mô hình saga trước khi viết test
+## 2. Identify the Saga Model Before Writing Tests
 
-### 2.1. Orchestration và choreography
+### 2.1. Orchestration and Choreography
 
-Hai cách tổ chức saga dẫn tới trọng tâm kiểm thử khác nhau.
+The two ways of organizing sagas lead to different testing emphases.
 
-| Kiểu | Cách hoạt động | Trọng tâm kiểm thử |
+| Style | How it works | Testing focus |
 |---|---|---|
-| Orchestration | Một process manager/saga coordinator quyết định bước tiếp theo | State transition, command được phát, timeout, compensation và phục hồi coordinator |
-| Choreography | Mỗi module phản ứng với event và phát event tiếp theo | Hợp đồng event, chuỗi phản ứng, vòng lặp event, điều kiện kết thúc và trạng thái tổng thể |
+| Orchestration | A process manager/saga coordinator decides the next step | State transitions, emitted commands, timeouts, compensation, and coordinator recovery |
+| Choreography | Each module reacts to events and emits the next event | Event contracts, reaction chains, event loops, termination conditions, and overall state |
 
-Với orchestration, có thể kiểm thử process manager như một state machine thuần: đưa vào trạng thái hiện tại và event mới, rồi xác minh trạng thái mới cùng command cần phát.
+With orchestration, you can test the process manager as a pure state machine: feed in the current state and a new event, then assert the new state and the commands to emit.
 
-Với choreography, không có một nơi duy nhất biết toàn bộ quy trình. Cần kiểm thử từng consumer và thêm integration test xác minh chuỗi event kết hợp tạo ra kết quả nghiệp vụ đúng.
+With choreography, no single place knows the whole workflow. You must test each consumer individually and add integration tests verifying that the combined event chain yields the right business outcome.
 
-Không nên trộn hai kiểu một cách tùy tiện. Dù chọn kiểu nào, hệ thống vẫn cần định danh saga, trạng thái bền vững, chính sách duplicate, timeout và cách xử lý event đến muộn.
+Do not mix the two styles arbitrarily. Whichever style you choose, the system still needs saga identity, durable state, duplicate policies, timeouts, and late-event handling.
 
-### 2.2. Xác định state machine
+### 2.2. Defining the State Machine
 
-Trước khi viết test, liệt kê trạng thái và sự kiện hợp lệ. Ví dụ:
+Before writing tests, enumerate valid states and events. Example:
 
-| Trạng thái hiện tại | Event nhận được | Trạng thái tiếp theo | Hành động |
+| Current state | Received event | Next state | Action |
 |---|---|---|---|
-| STARTED | InventoryReserved | WAITING_FOR_PAYMENT | AuthorizePayment |
-| STARTED | InventoryRejected | COMPENSATING | Mark order rejected |
-| WAITING_FOR_PAYMENT | PaymentAuthorized | WAITING_FOR_SHIPMENT | CreateShipment |
-| WAITING_FOR_PAYMENT | PaymentRejected | COMPENSATING | ReleaseInventory |
-| WAITING_FOR_SHIPMENT | ShipmentCreated | COMPLETED | Complete order |
-| WAITING_FOR_SHIPMENT | ShipmentRejected | COMPENSATING | RefundPayment |
-| COMPENSATING | CompensationCompleted | COMPENSATING hoặc COMPENSATED | Chạy bước bù kế tiếp hoặc kết thúc |
-| COMPENSATING | CompensationFailed | COMPENSATION_FAILED | Retry/cảnh báo |
+| `STARTED` | `InventoryReserved` | `WAITING_FOR_PAYMENT` | `AuthorizePayment` |
+| `STARTED` | `InventoryRejected` | `COMPENSATING` | Mark order rejected |
+| `WAITING_FOR_PAYMENT` | `PaymentAuthorized` | `WAITING_FOR_SHIPMENT` | `CreateShipment` |
+| `WAITING_FOR_PAYMENT` | `PaymentRejected` | `COMPENSATING` | `ReleaseInventory` |
+| `WAITING_FOR_SHIPMENT` | `ShipmentCreated` | `COMPLETED` | Complete order |
+| `WAITING_FOR_SHIPMENT` | `ShipmentRejected` | `COMPENSATING` | `RefundPayment` |
+| `COMPENSATING` | `CompensationCompleted` | `COMPENSATING` or `COMPENSATED` | Run next compensating step or finish |
+| `COMPENSATING` | `CompensationFailed` | `COMPENSATION_FAILED` | Retry/alert |
 
-Bảng là mô hình tham khảo. Một saga thực tế có thể có nhiều bước, nhiều loại compensation và trạng thái chờ retry.
+This table is a reference model. A real saga may have more steps, multiple compensation types, and retry-waiting states.
 
-Mỗi transition nên xác định:
+Each transition should specify:
 
-- Event nào được chấp nhận.
-- Điều kiện nghiệp vụ cần thỏa.
-- Trạng thái được lưu.
-- Command/event tiếp theo được phát.
-- Hành động nào không được phép lặp.
-- Cách xử lý event duplicate, muộn hoặc không hợp lệ.
+- Which event is accepted.
+- Which business conditions must hold.
+- What state is persisted.
+- Which next command/event is emitted.
+- Which actions must never repeat.
+- How duplicate, late, or invalid events are handled.
 
-Từ bảng transition có thể sinh ra bộ test có cấu trúc, tránh chỉ kiểm tra happy path.
+From the transition table, you can derive a structured test suite rather than testing only the happy path.
 
-## 3. Kiểm thử state machine/process manager bằng unit test
+## 3. Testing the State Machine / Process Manager with Unit Tests
 
-Process manager nên tách quyết định nghiệp vụ khỏi cơ chế vận chuyển message. Một cách thiết kế là hàm quyết định nhận state và event, trả về state mới cùng danh sách action. Hàm này có thể kiểm thử không cần Spring context hoặc broker.
+The process manager should separate business decisions from message transport mechanics. One design is a decision function taking current state and an event, returning the new state and a list of actions. That function can be tested without a Spring context or broker.
 
-Ví dụ model:
+Example model:
 
 ~~~java
 public enum OrderSagaStatus {
@@ -135,7 +135,7 @@ public record OrderSagaState(
 ) {}
 ~~~
 
-Kết quả xử lý có thể được biểu diễn bằng decision:
+Processing outcomes can be represented by a decision:
 
 ~~~java
 public record SagaDecision(
@@ -144,7 +144,7 @@ public record SagaDecision(
 ) {}
 ~~~
 
-Ví dụ xử lý kết quả giữ hàng:
+Example handling the inventory reservation outcome:
 
 ~~~java
 public SagaDecision onInventoryReserved(
@@ -175,7 +175,7 @@ public SagaDecision onInventoryReserved(
 }
 ~~~
 
-Unit test tập trung vào hành vi:
+Unit tests focus on behavior:
 
 ~~~java
 @Test
@@ -199,137 +199,137 @@ void inventoryReservedRequestsPaymentAuthorization() {
 }
 ~~~
 
-Test này không cần mock RabbitMQ, database hoặc Spring. Nó xác minh quyết định của state machine một cách nhanh và ổn định.
+This test needs no mocked RabbitMQ, database, or Spring context. It verifies the state machine's decisions quickly and deterministically.
 
-### 3.1. Kiểm thử transition hợp lệ và không hợp lệ
+### 3.1. Testing Valid and Invalid Transitions
 
-Với mỗi transition, cần có test cho:
+For each transition, test:
 
-- Event hợp lệ ở đúng trạng thái.
-- Event cùng loại nhưng tới sai trạng thái.
-- Event có sagaId hoặc aggregateId không khớp.
-- Event có version cũ.
-- Event duplicate.
-- Event đến sau khi saga đã kết thúc.
-- Event thiếu dữ liệu bắt buộc.
+- Valid event in the expected state.
+- Same event type arriving in the wrong state.
+- Event with a mismatched `sagaId` or `aggregateId`.
+- Event with an older version.
+- Duplicate event.
+- Event arriving after the saga has already ended.
+- Event missing required fields.
 
-Ví dụ PaymentAuthorized chỉ được chấp nhận khi saga đang WAITING_FOR_PAYMENT. Nếu nhận PaymentAuthorized khi saga đang STARTED, process manager không nên âm thầm chuyển trạng thái. Có thể ghi nhận event không hợp lệ, đưa vào quarantine hoặc áp dụng quy tắc phục hồi cụ thể.
+For example, `PaymentAuthorized` should be accepted only when the saga is in `WAITING_FOR_PAYMENT`. If `PaymentAuthorized` arrives while the saga is `STARTED`, the process manager must not silently transition state. It can record the invalid event, quarantine it, or apply a specific recovery rule.
 
-### 3.2. Kiểm thử bất biến nghiệp vụ
+### 3.2. Testing Business Invariants
 
-Ngoài trạng thái cụ thể, xác minh invariant luôn đúng:
+Beyond specific states, verify invariants that must always hold:
 
-- Không tạo shipment nếu payment chưa được authorize/capture theo yêu cầu.
-- Không hoàn tiền nếu chưa có khoản thanh toán tương ứng.
-- Không release inventory nếu chưa giữ hàng thành công.
-- Saga COMPLETED không được phát compensation ngoài chính sách.
-- Saga COMPENSATED không được quay lại trạng thái xử lý bình thường.
-- Một saga không được hoàn tất hai lần.
-- Mọi outgoing action phải gắn với đúng sagaId và orderId.
+- Never create a shipment before payment is authorized/captured as required.
+- Never issue a refund without a corresponding payment.
+- Never release inventory if stock was never successfully reserved.
+- A `COMPLETED` saga must never emit out-of-policy compensation.
+- A `COMPENSATED` saga must never return to normal forward processing.
+- A saga must never complete twice.
+- Every outgoing action must carry the matching `sagaId` and `orderId`.
 
-Invariant thường phát hiện lỗi mà test từng method riêng lẻ bỏ sót.
+Invariants often catch bugs that isolated per-method tests miss.
 
-## 4. Kiểm thử happy path end-to-end
+## 4. End-to-End Happy Path Testing
 
-Happy path xác minh toàn bộ chuỗi event/command đi qua các module và kết thúc ở trạng thái đúng.
+Happy-path tests verify the full chain of events/commands flowing across modules and finishing in the right state.
 
-Một test tích hợp có thể khởi tạo đơn hàng, chờ các module xử lý và kiểm tra:
+An integration test can initiate an order, wait for modules to process, and assert:
 
-- Order được tạo.
-- Inventory có reservation tương ứng.
-- Payment có trạng thái authorized/captured phù hợp.
-- Shipping có shipment.
-- Saga chuyển sang COMPLETED.
-- Không có compensation được phát.
-- Không còn message hoặc publication chưa xử lý trong phạm vi test.
+- The order is created.
+- Inventory holds the matching reservation.
+- Payment reflects the right authorized/captured state.
+- Shipping has the shipment record.
+- The saga transitions to `COMPLETED`.
+- No compensation is emitted.
+- No unhandled messages or publications remain within test scope.
 
-Với Spring Modulith, có thể dùng test context theo module hoặc Spring Boot integration test để nạp các bean liên quan. Nếu kiểm thử ranh giới module, test nên chỉ mở module cần thiết và xác minh event được giao tới listener được công bố.
+With Spring Modulith, use module-scoped test contexts or Spring Boot integration tests to load the relevant beans. When testing module boundaries, bootstrap only the required modules and verify events are delivered to published listeners.
 
-Không nên chỉ assert rằng publisher đã được gọi. Cần xác minh side effect ở module nhận và trạng thái saga cuối cùng.
+Never assert solely that the publisher was called. Verify side effects in the receiving modules and the final saga state.
 
-### 4.1. Kiểm thử transaction và event publication
+### 4.1. Testing Transactions and Event Publications
 
-Nếu event được publish trong transaction nguồn, test cần xác minh:
+When events are published inside a source transaction, tests must verify:
 
-- Transaction commit tạo dữ liệu nghiệp vụ và publication.
-- Transaction rollback không để lại dữ liệu hoặc publication của event.
-- Listener chạy sau commit theo cấu hình.
-- Listener thất bại để lại publication chưa hoàn tất khi dùng registry bền vững.
+- Transaction commit creates both domain data and the publication.
+- Transaction rollback leaves neither domain data nor the event publication behind.
+- Listeners run after commit as configured.
+- Listener failures leave incomplete publications when using a persistent registry.
 
-Một lưu ý quan trọng: test method có transaction mặc định rollback khi kết thúc có thể không kích hoạt listener AFTER_COMMIT như mong đợi. Hãy chủ động commit transaction trong test hoặc dùng TransactionTemplate/TestTransaction để kiểm tra đúng pha commit.
+An important note: test methods with transactions that roll back by default at the end of the test may not trigger `AFTER_COMMIT` listeners as expected. Explicitly commit transactions in tests or use `TransactionTemplate`/`TestTransaction` to exercise the commit phase properly.
 
-Nếu listener bất đồng bộ, không dùng sleep cố định. Dùng Awaitility, latch hoặc điều kiện đồng bộ để đợi trạng thái cuối với timeout hữu hạn.
+When listeners are asynchronous, avoid fixed sleeps. Use Awaitility, latches, or synchronization conditions with a bounded timeout to await the final state.
 
-## 5. Kiểm thử compensation
+## 5. Testing Compensation
 
-Compensation là hành động nghiệp vụ mới, không phải rollback database xuyên nhiều module. Vì vậy mỗi bước bù cần được kiểm thử như một transition riêng và trong chuỗi saga.
+Compensation is a new business action, not a cross-module database rollback. Therefore, each compensation step must be tested both as an individual transition and as part of the saga chain.
 
-Ví dụ: giữ hàng thành công, payment authorization thành công, nhưng shipping bị từ chối. Saga cần void/refund payment rồi release inventory theo chính sách.
+For example: inventory reservation succeeded and payment authorization succeeded, yet shipping was rejected. The saga must void/refund payment and then release inventory per policy.
 
-Bộ test nên xác minh:
+The test suite should verify:
 
-1. ShipmentRejected làm saga chuyển sang COMPENSATING.
-2. Saga phát đúng yêu cầu compensation cho payment.
-3. PaymentVoided/PaymentRefunded được nhận và lưu kết quả.
-4. Chỉ sau khi bước payment bù thành công, saga mới phát ReleaseInventory nếu thứ tự nghiệp vụ yêu cầu như vậy.
-5. InventoryReleased đưa saga tới COMPENSATED.
-6. Order có trạng thái thất bại/hủy phù hợp.
-7. Không phát lại bước bù đã hoàn tất khi event bị giao trùng.
+1. `ShipmentRejected` transitions the saga to `COMPENSATING`.
+2. The saga emits the right payment compensation request.
+3. `PaymentVoided`/`PaymentRefunded` is received and its result is persisted.
+4. Only after the payment compensation step succeeds does the saga emit `ReleaseInventory`, if business ordering requires it.
+5. `InventoryReleased` transitions the saga to `COMPENSATED`.
+6. The order reflects the appropriate failed/cancelled status.
+7. Completed compensation steps are not re-emitted on duplicate event delivery.
 
-Nếu compensation thất bại, saga phải giữ trạng thái chưa hoàn tất và có thể retry hoặc chuyển sang xử lý thủ công. Không đánh dấu COMPENSATED chỉ vì đã phát command bù.
+If compensation fails, the saga must remain in an incomplete state and either retry or escalate to manual handling. Never mark `COMPENSATED` merely because a compensation command was emitted.
 
-### 5.1. Compensation không luôn đảo ngược hoàn toàn
+### 5.1. Compensation Is Not Always Perfectly Reversible
 
-Một số hành động bên ngoài không thể hoàn tác tuyệt đối. Email đã gửi không thể thu hồi; hàng đã giao có thể cần quy trình trả hàng; khoản tiền đã capture có thể cần refund bất đồng bộ.
+Some external actions cannot be undone completely. Already-sent emails cannot be unsent; shipped goods may require a return workflow; captured funds may require an asynchronous refund.
 
-Test cần xác minh kết quả nghiệp vụ chấp nhận được thay vì giả định trạng thái vật lý trở lại chính xác ban đầu. Ví dụ, refund pending có thể là trạng thái trung gian hợp lệ nếu hệ thống đã ghi nhận yêu cầu bù và đang chờ cổng thanh toán xác nhận.
+Tests must verify an acceptable business outcome rather than assuming exact physical state restoration. For example, `refund pending` may be a valid intermediate state when the system has recorded the compensation request and is awaiting confirmation from the payment gateway.
 
-### 5.2. Kiểm thử nhiều bước bù
+### 5.2. Testing Multi-Step Compensation
 
-Nếu saga có nhiều side effect, compensation thường chạy theo thứ tự ngược hoặc theo dependency graph của các bước đã hoàn thành. Hãy tạo test cho từng điểm lỗi có thể xảy ra:
+When a saga has multiple side effects, compensation usually runs in reverse order or according to the dependency graph of completed steps. Write tests for each possible failure point:
 
-| Điểm lỗi | Các bước đã hoàn tất | Hành động bù cần xác minh |
+| Failure point | Already-completed steps | Compensation action to verify |
 |---|---|---|
-| Inventory reserve thất bại | Chưa có side effect downstream | Đánh dấu order không thể xử lý |
-| Payment authorization thất bại | Inventory đã giữ | Release inventory |
-| Shipment tạo thất bại | Inventory và payment đã hoàn tất | Void/refund payment, release inventory |
-| Refund thất bại | Inventory và payment trước đó đã hoàn tất | Giữ saga ở trạng thái compensation pending/failed, retry refund |
-| Release inventory thất bại | Refund đã thành công | Giữ trạng thái chưa bù xong, retry release |
+| Inventory reserve fails | No downstream side effects yet | Mark order unprocessable |
+| Payment authorization fails | Inventory reserved | Release inventory |
+| Shipment creation fails | Inventory and payment completed | Void/refund payment, release inventory |
+| Refund fails | Inventory and prior payment completed | Keep saga in compensation pending/failed state, retry refund |
+| Inventory release fails | Refund already succeeded | Keep compensation incomplete, retry release |
 
-Không chạy compensation cho bước chưa từng thành công. Lưu cờ/record kết quả từng bước để process manager biết hành động nào cần bù.
+Never run compensation for steps that never succeeded. Persist per-step outcome flags or records so the process manager knows which actions require compensation.
 
-## 6. Kiểm thử retry, timeout và event đến muộn
+## 6. Testing Retries, Timeouts, and Late Events
 
-Saga thường chờ phản hồi từ module khác hoặc hệ thống bên ngoài. Mỗi bước cần timeout và chính sách retry rõ ràng.
+Sagas often wait on responses from other modules or external systems. Each step needs explicit timeout and retry policies.
 
-### 6.1. Retry có giới hạn
+### 6.1. Bounded Retries
 
-Test retry cần xác minh:
+Retry tests must verify:
 
-- Lỗi tạm thời làm tăng attempt count.
-- Delay/backoff được tính đúng.
-- Retry giữ nguyên commandId hoặc idempotency key.
-- Hết số lần thử thì chuyển sang trạng thái cần can thiệp.
-- Lỗi vĩnh viễn không bị retry vô hạn.
-- Một lần retry thành công kết thúc đúng bước và không phát lặp command trước đó.
+- Transient errors increment the attempt count.
+- Delay/backoff is computed properly.
+- Retries reuse the same `commandId` or idempotency key.
+- Exhausting attempts transitions to an intervention-required state.
+- Permanent errors are not retried indefinitely.
+- A successful retry finishes the step cleanly without re-emitting earlier commands.
 
-Không dùng Thread.sleep để kiểm tra backoff. Trừu tượng hóa scheduler/clock để test có thể kích hoạt thời điểm retry một cách xác định.
+Never use `Thread.sleep` to test backoff. Abstract the scheduler/clock so tests can trigger retry instants deterministically.
 
-### 6.2. Timeout
+### 6.2. Timeouts
 
-Dùng Clock hoặc abstraction thời gian để tạo test xác định:
+Use `Clock` or a time abstraction to write deterministic tests:
 
-- Khi chưa tới deadline, saga vẫn chờ.
-- Khi deadline hết, saga chuyển sang nhánh timeout.
-- Timeout của bước giữ hàng có thể hủy saga mà không gọi refund.
-- Timeout sau payment authorization phải kích hoạt hành động bù tương ứng.
-- Event thành công đến sau timeout được xử lý theo chính sách rõ ràng.
+- Before the deadline, the saga keeps waiting.
+- Once the deadline expires, the saga moves to the timeout branch.
+- Timing out on the inventory step may cancel the saga without issuing a refund.
+- Timing out after payment authorization must trigger the corresponding compensation action.
+- Success events arriving after timeout are handled according to an explicit policy.
 
-Event đến sau timeout có thể là kết quả thật của một thao tác bên ngoài đã hoàn tất. Không được mặc định bỏ qua nó nếu bỏ qua sẽ làm rò rỉ reservation hoặc khoản thanh toán. Có thể cần ghi nhận kết quả muộn và phát compensation bổ sung.
+An event arriving after a timeout may be the real outcome of an external operation that completed. Never blindly ignore it if ignoring it would leak a reservation or a payment. You may need to record the late outcome and emit additional compensation.
 
-### 6.3. Fake clock và scheduler
+### 6.3. Fake Clocks and Schedulers
 
-Ví dụ một test dùng Clock cố định:
+Example test using a fixed `Clock`:
 
 ~~~java
 @Test
@@ -362,101 +362,101 @@ void sagaTimesOutAfterDeadline() {
 }
 ~~~
 
-Ví dụ minh họa ý tưởng kiểm soát thời gian; API process manager thực tế tùy implementation. Điều quan trọng là test truyền thời điểm vào logic thay vì chờ đồng hồ thật.
+This example illustrates time control; the exact process manager API depends on your implementation. What matters is passing time into the logic instead of waiting on wall-clock time.
 
-## 7. Kiểm thử duplicate, ordering và idempotency
+## 7. Testing Duplicates, Ordering, and Idempotency
 
-Event broker hoặc publication registry có thể giao lại event. Process manager phải xử lý duplicate an toàn.
+Event brokers or publication registries may redeliver events. The process manager must handle duplicates safely.
 
-Dùng sagaId + eventId hoặc một khóa nghiệp vụ phù hợp để nhận diện event đã áp dụng. Việc ghi nhận event và cập nhật trạng thái saga phải cùng transaction.
+Use `sagaId` + `eventId` or an appropriate business key to identify already-applied events. Recording the event and updating saga state must share the same transaction.
 
-Test nên gửi cùng một event hai lần và xác minh:
+Tests should send the same event twice and verify:
 
-- Trạng thái saga chỉ chuyển một lần.
-- Command tiếp theo chỉ được tạo một lần về mặt nghiệp vụ.
-- Không tạo thêm reservation, payment hoặc shipment.
-- Event duplicate được ghi nhận/đếm nếu cần quan sát.
+- Saga state transitions only once.
+- The next command is logically produced only once.
+- No extra reservation, payment, or shipment is created.
+- Duplicate events are logged/counted when observability is required.
 
-Với event tới sai thứ tự, ví dụ PaymentAuthorized đến trước InventoryReserved, hãy xác minh process manager xử lý theo một trong các chính sách:
+For out-of-order events—such as `PaymentAuthorized` arriving before `InventoryReserved`—verify the process manager follows one of these policies:
 
-- Từ chối/quarantine event sai trạng thái.
-- Lưu event vào inbox chờ và áp dụng khi điều kiện trước đó hoàn tất.
-- Tra cứu trạng thái nguồn để hòa giải.
-- Dùng sequence/version để phát hiện gap và phục hồi.
+- Reject/quarantine the out-of-state event.
+- Store the event in a waiting inbox and apply it once prerequisites complete.
+- Query source state to reconcile.
+- Use sequence/version numbers to detect gaps and recover.
 
-Không nên để một event sai thứ tự làm saga nhảy qua bước nghiệp vụ bắt buộc.
+Never let an out-of-order event cause a saga to skip a mandatory business step.
 
-### 7.1. Race condition
+### 7.1. Race Conditions
 
-Hai event có thể tới gần như đồng thời, hoặc hai instance process manager cùng đọc một saga state. Test concurrency cần xác minh chỉ một transition được commit.
+Two events may arrive almost simultaneously, or two process manager instances may read the same saga state concurrently. Concurrency tests must verify that only one transition commits.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Optimistic locking bằng version của saga state.
-- Pessimistic row lock theo sagaId.
-- Unique constraint cho event đã xử lý và command đã phát.
-- Transactional outbox để lưu state transition cùng outgoing message.
+- Optimistic locking via saga state version.
+- Pessimistic row locks keyed by `sagaId`.
+- Unique constraints for processed events and emitted commands.
+- A transactional outbox persisting state transitions alongside outgoing messages.
 
-Test chạy song song hai event có thể kiểm tra một trong hai kết quả hợp lệ, nhưng invariant cuối phải giữ và không được tạo side effect trùng.
+Tests running two events in parallel may accept either valid ordering outcome, but final invariants must hold and duplicate side effects must never occur.
 
-## 8. Kiểm thử persistence và phục hồi sau restart
+## 8. Testing Persistence and Recovery After Restarts
 
-Process manager cần lưu trạng thái bền vững nếu saga có thể kéo dài qua nhiều request hoặc nhiều giờ/ngày. Test persistence không chỉ xác minh save/load object mà còn kiểm tra các failure window.
+A process manager must persist state durably if sagas can span multiple requests or hours/days. Persistence tests must verify not just saving/loading objects, but also failure windows.
 
-Một kịch bản restart:
+A restart scenario:
 
-1. Bắt đầu saga và xử lý InventoryReserved.
-2. Lưu trạng thái WAITING_FOR_PAYMENT cùng command AuthorizePayment.
-3. Dừng hoặc tạo lại application context.
-4. Khởi động lại process manager.
-5. Gửi PaymentAuthorized.
-6. Xác minh saga tiếp tục từ trạng thái đã lưu và kết thúc đúng.
+1. Start the saga and handle `InventoryReserved`.
+2. Persist `WAITING_FOR_PAYMENT` state along with the `AuthorizePayment` command.
+3. Stop or recreate the application context.
+4. Restart the process manager.
+5. Send `PaymentAuthorized`.
+6. Verify the saga resumes from persisted state and finishes properly.
 
-Các điều cần xác minh:
+What to verify:
 
-- State, current step, attempt count và deadline được lưu.
-- Outgoing command/event được lưu cùng transaction với state transition.
-- Restart không phát lại command đã hoàn tất ngoài chính sách.
-- Lease/lock cũ được phục hồi hoặc hết hạn đúng cách.
-- Saga không bị mất khi process manager instance thay đổi.
+- State, current step, attempt count, and deadline are persisted.
+- Outgoing commands/events are saved in the same transaction as the state transition.
+- Restarts do not re-emit already-completed commands outside policy.
+- Old leases/locks recover or expire properly.
+- Sagas are not lost when process manager instances change.
 
-Nếu state commit nhưng outgoing command không được lưu, saga có thể bị kẹt. Nếu command gửi đi nhưng state chưa commit, command có thể bị phát lại. Transactional outbox hoặc cơ chế persistence tương đương giúp giải quyết khoảng trống này.
+If state commits while the outgoing command is not persisted, the saga can stall. If the command sends while state has not committed, the command can be re-emitted. A transactional outbox or equivalent persistence mechanism closes this gap.
 
-### 8.1. Kiểm thử outbox atomically
+### 8.1. Testing Outbox Atomicity
 
-Trong test tích hợp, kiểm tra state transition và outbox record cùng transaction:
+In integration tests, verify state transitions and outbox records share the same transaction:
 
-- Commit thành công: saga state và outgoing command cùng tồn tại.
-- Rollback: cả state transition và outbox record cùng rollback.
-- Relay gửi thành công: record được đánh dấu SENT sau publisher confirm.
-- Relay dừng sau broker confirm nhưng trước mark SENT: message có thể gửi lại và consumer idempotent.
+- Successful commit: both saga state and the outgoing command exist.
+- Rollback: both the state transition and the outbox record roll back.
+- Relay sends successfully: the record is marked `SENT` after publisher confirm.
+- Relay stops after broker confirm but before marking `SENT`: the message may resend and the consumer is idempotent.
 
-Nếu dùng Spring Modulith Event Publication Registry cho listener nội bộ, kiểm tra publication state riêng. Registry không thay thế outbox cho mọi integration message tới broker.
+When using Spring Modulith's Event Publication Registry for internal listeners, test publication state separately. The registry does not replace an outbox for every integration message sent to a broker.
 
-## 9. Kiểm thử theo từng lớp trong Spring Modulith
+## 9. Layered Testing in Spring Modulith
 
-Một chiến lược kiểm thử hiệu quả thường có nhiều lớp với mục tiêu khác nhau.
+An effective testing strategy spans multiple layers with distinct goals.
 
-| Lớp test | Phạm vi | Công cụ phù hợp | Điều chứng minh |
+| Test layer | Scope | Suitable tools | What it proves |
 |---|---|---|---|
-| Unit test | State machine, policy, compensation decision | JUnit, AssertJ, Mockito khi cần | Transition và invariant đúng |
-| Module integration test | Listener, repository, application event trong một module | Spring Modulith test support, Spring Test | Module nhận event và cập nhật trạng thái đúng |
-| Application integration test | Nhiều module phối hợp trong cùng ứng dụng | Spring Boot test/context phù hợp | Chuỗi event nội bộ tạo kết quả đúng |
-| Persistence/recovery test | DB, outbox, publication registry, restart | Testcontainers DB, Spring Test | Transaction, checkpoint và phục hồi bền vững |
-| Broker integration test | Exchange/queue, confirm, redelivery, DLQ | Testcontainers RabbitMQ hoặc broker tương ứng | Semantics vận chuyển thực tế |
-| Contract test | Payload/version và adapter boundary | JSON fixtures, schema validation | Consumer tương thích với event contract |
+| Unit test | State machine, policies, compensation decisions | JUnit, AssertJ, Mockito if needed | Transitions and invariants are sound |
+| Module integration test | Listeners, repositories, application events in one module | Spring Modulith test support, Spring Test | Module receives events and updates state properly |
+| Application integration test | Multiple modules collaborating in one application | Spring Boot test/appropriate context | Internal event chain produces right outcomes |
+| Persistence/recovery test | DB, outbox, publication registry, restarts | Testcontainers DB, Spring Test | Transactions, checkpoints, and durable recovery |
+| Broker integration test | Exchanges/queues, confirms, redeliveries, DLQs | Testcontainers RabbitMQ or target broker | Real transport semantics |
+| Contract test | Payloads/versions and adapter boundaries | JSON fixtures, schema validation | Consumers stay compatible with event contracts |
 
-Spring Modulith cung cấp công cụ kiểm thử module và xác minh cấu trúc module. Kiểm tra cấu trúc như ApplicationModules.verify() trả lời câu hỏi module có vi phạm dependency rule hay không; nó không thay thế test hành vi saga.
+Spring Modulith provides module testing tools and structural verification. Structural checks like `ApplicationModules.verify()` answer whether modules violate dependency rules; they do not replace behavioral saga tests.
 
-Có thể dùng @ApplicationModuleTest để kiểm thử một module với context phù hợp. Với quy trình xuyên nhiều module, cần application-level integration test để xác minh event thực sự được giao qua các listener liên quan.
+You can use `@ApplicationModuleTest` to test a single module with an appropriate context. For workflows spanning multiple modules, application-level integration tests are needed to verify events actually flow across the participating listeners.
 
-Không cần dùng broker thật cho mọi unit test. Chỉ đưa broker vào integration test khi mục tiêu là xác minh routing, acknowledgement, redelivery hoặc topology.
+You do not need a real broker for every unit test. Bring a real broker into integration tests specifically when verifying routing, acknowledgements, redeliveries, or topology.
 
-## 10. Kiểm thử listener và transaction boundary
+## 10. Testing Listeners and Transaction Boundaries
 
-Listener của process manager thường nhận event rồi cập nhật saga state và phát command tiếp theo. Test cần xác minh state transition và outgoing action có cùng transaction.
+Process manager listeners typically receive an event, update saga state, and emit the next command. Tests must verify that the state transition and outgoing action share the same transaction.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @ApplicationModuleListener
@@ -465,7 +465,7 @@ void on(InventoryReserved event) {
 }
 ~~~
 
-Service xử lý có thể được transaction hóa:
+The handling service can be transactional:
 
 ~~~java
 @Transactional
@@ -484,120 +484,120 @@ public void inventoryReserved(InventoryReserved event) {
 }
 ~~~
 
-Integration test nên xác minh:
+Integration tests should verify:
 
-- Event hợp lệ được listener nhận.
-- State mới được lưu.
-- Outbox command tiếp theo được ghi.
-- Duplicate không tạo thêm command.
-- Nếu outbox insert thất bại, state transition cũng rollback.
-- Nếu transaction rollback, publication/listener có thể được phục hồi theo cấu hình.
+- Valid events are received by the listener.
+- New state is persisted.
+- The next outbox command is recorded.
+- Duplicates do not produce extra commands.
+- If outbox insertion fails, the state transition rolls back as well.
+- If the transaction rolls back, publications/listeners can be recovered per configuration.
 
-Không để listener bắt exception rồi return bình thường nếu state chưa được cập nhật. Điều đó có thể khiến publication bị đánh dấu hoàn tất trong khi saga đang dở dang.
+Never let a listener catch an exception and return normally if state was not updated. Doing so can mark the publication complete while the saga remains unfinished.
 
-## 11. Kiểm thử hợp đồng event giữa các module
+## 11. Testing Event Contracts Between Modules
 
-Các module cần thống nhất event type, định danh, schema version và semantics. Test contract nên xác minh:
+Modules must agree on event types, identifiers, schema versions, and semantics. Contract tests should verify:
 
-- Event có eventId, sagaId, aggregateId/correlationId cần thiết.
-- Tên và ý nghĩa event không thay đổi ngoài ý muốn.
-- Schema version được consumer hỗ trợ.
-- Trường bắt buộc không bị null hoặc mất khi serialize.
-- Adapter mapping không làm sai amount, currency, timestamp hoặc trạng thái.
-- Event nội bộ không vô tình phơi bày entity hoặc dữ liệu nhạy cảm.
+- Events include required `eventId`, `sagaId`, and `aggregateId`/`correlationId`.
+- Event names and meanings do not drift unintentionally.
+- Schema versions are supported by consumers.
+- Required fields do not serialize as null or get dropped.
+- Adapter mappings do not corrupt amounts, currencies, timestamps, or statuses.
+- Internal events do not accidentally expose domain entities or sensitive data.
 
-Dùng fixture JSON được version hóa để kiểm thử deserialize payload cũ. Nếu thay đổi contract không tương thích, cần version mới hoặc upcaster/adapter có kiểm soát.
+Use versioned JSON fixtures to test deserializing older payloads. When making breaking contract changes, introduce a new version or a controlled upcaster/adapter.
 
-Với choreography, contract test đặc biệt quan trọng vì một event có thể kích hoạt nhiều consumer độc lập. Với orchestration, test tập trung vào command được phát và event response mà coordinator chờ đợi.
+For choreography, contract tests are especially critical because one event can trigger multiple independent consumers. For orchestration, tests focus on emitted commands and the response events awaited by the coordinator.
 
-## 12. Kiểm thử timeout, scheduler và công việc nền
+## 12. Testing Timeouts, Schedulers, and Background Work
 
-Saga có thể có timer cho timeout, retry hoặc deadline nghiệp vụ. Không để test phụ thuộc thời gian thực.
+Sagas may have timers for timeouts, retries, or business deadlines. Do not make tests depend on wall-clock time.
 
-Hãy tách scheduler thành abstraction có thể điều khiển trong test, hoặc truyền Clock vào logic xác định deadline. Test có thể:
+Extract schedulers behind a test-controllable abstraction, or inject `Clock` into deadline logic. Tests can:
 
-- Tạo saga với deadline cố định.
-- Kích hoạt callback timer giả lập.
-- Xác minh trạng thái chuyển đúng.
-- Xác minh timer bị hủy khi bước hoàn tất.
-- Xác minh callback cũ không làm thay đổi saga đã kết thúc.
-- Xác minh restart khôi phục timer từ deadline lưu bền vững.
+- Create a saga with a fixed deadline.
+- Trigger a simulated timer callback.
+- Verify the state transitions properly.
+- Verify timers are cancelled when the step finishes.
+- Verify stale callbacks do not alter an already-finished saga.
+- Verify restarts recover timers from persisted deadlines.
 
-Nếu dùng Spring scheduling, test logic lập lịch riêng và test integration cho việc đăng ký job ở mức tối thiểu. Tránh chờ vài phút trong test suite chỉ để chứng minh timeout.
+When using Spring scheduling, test scheduling logic separately and keep integration testing of job registration minimal. Avoid waiting minutes inside a test suite just to prove a timeout works.
 
-## 13. Observability là một phần của khả năng kiểm thử
+## 13. Observability as Part of Testability
 
-Saga khó điều tra nếu log chỉ ghi từng message rời rạc. Mọi bước nên gắn với sagaId, orderId, eventId, commandId, correlationId và step name.
+Sagas are difficult to debug if logs only capture isolated messages. Every step should attach `sagaId`, `orderId`, `eventId`, `commandId`, `correlationId`, and step name.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số saga theo trạng thái.
-- Số saga ở trạng thái chờ lâu hơn SLA.
-- Số lần retry theo step.
-- Số compensation thành công/thất bại.
-- Số event duplicate hoặc đến sai thứ tự.
-- Số saga phục hồi sau restart.
-- Độ trễ từ bước bắt đầu tới bước kết thúc.
-- Số outbox record hoặc publication chưa hoàn tất.
+- Saga counts by state.
+- Count of sagas waiting longer than SLA.
+- Retry counts by step.
+- Succeeded/failed compensation counts.
+- Duplicate or out-of-order event counts.
+- Count of sagas recovered after restarts.
+- Latency from step start to step completion.
+- Counts of incomplete outbox records or publications.
 
-Test có thể xác minh metric/counter quan trọng được tăng khi một nhánh lỗi xảy ra. Không cần assert mọi dòng log; hãy tập trung vào tín hiệu vận hành có giá trị.
+Tests can verify that critical metrics/counters increment when a failure branch occurs. You do not need to assert every log line; focus on valuable operational signals.
 
-Một dashboard nên giúp trả lời: saga nào đang kẹt, đang chờ ai, bước nào thất bại, compensation nào còn pending và lần retry tiếp theo khi nào.
+A dashboard should help answer: which saga is stuck, who it is waiting on, which step failed, which compensations remain pending, and when the next retry is scheduled.
 
-## 14. Bộ test matrix tối thiểu cho một saga
+## 14. Minimum Test Matrix for a Saga
 
-Trước khi phát hành saga mới, lập ma trận theo từng bước và từng failure window. Ví dụ:
+Before releasing a new saga, build a matrix per step and per failure window. Example:
 
-| Nhóm | Kịch bản tối thiểu |
+| Category | Minimum scenarios |
 |---|---|
-| Happy path | Tất cả bước thành công, saga COMPLETED |
-| Business rejection | Inventory/Payment/Shipping từ chối và nhánh bù đúng |
-| Technical failure | Dependency timeout, retry có giới hạn |
-| Compensation | Bù thành công, bù thất bại, retry bù |
-| Duplicate | Cùng event/command giao nhiều lần |
-| Ordering | Event đến sai thứ tự hoặc thiếu sequence |
-| Timeout | Deadline hết, event phản hồi đến muộn |
-| Concurrency | Hai event cùng cập nhật một saga |
-| Persistence | Restart giữa hai bước |
-| Atomicity | State và outbox cùng commit/rollback |
-| Contract | Payload cũ, version mới, dữ liệu thiếu |
-| Operations | Saga bị kẹt, cảnh báo và quy trình can thiệp |
+| Happy path | All steps succeed, saga `COMPLETED` |
+| Business rejection | Inventory/Payment/Shipping rejects and right compensation branch runs |
+| Technical failure | Dependency timeout, bounded retries |
+| Compensation | Compensation succeeds, compensation fails, compensation retries |
+| Duplicate | Same event/command delivered multiple times |
+| Ordering | Out-of-order event or missing sequence |
+| Timeout | Deadline expires, response event arrives late |
+| Concurrency | Two events update the same saga concurrently |
+| Persistence | Restart between two steps |
+| Atomicity | State and outbox commit/roll back together |
+| Contract | Old payloads, new versions, missing fields |
+| Operations | Stuck saga, alerting, and intervention procedures |
 
-Ma trận này không thay thế phân tích rủi ro nghiệp vụ. Với thanh toán, tồn kho hoặc giao hàng, cần thêm các tình huống theo semantics thật của nhà cung cấp và các trạng thái trung gian như authorization pending, capture pending, refund pending.
+This matrix does not replace domain risk analysis. For payments, inventory, or shipping, add scenarios matching actual provider semantics and intermediate states such as `authorization pending`, `capture pending`, and `refund pending`.
 
-## 15. Lỗi thường gặp khi kiểm thử saga
+## 15. Common Mistakes When Testing Sagas
 
-**Chỉ test happy path.** Phần khó của saga nằm ở failure và compensation. Tạo test cho từng điểm có thể thất bại sau một side effect đã commit.
+**Testing only the happy path.** The hard parts of sagas lie in failures and compensation. Write tests for every point that can fail after a committed side effect.
 
-**Mock toàn bộ module.** Test chỉ xác minh coordinator gọi mock đúng thứ tự, không chứng minh event contract, transaction hoặc persistence hoạt động. Bổ sung integration test có chọn lọc.
+**Mocking entire modules.** Tests only verify the coordinator calls mocks in sequence without proving event contracts, transactions, or persistence work. Add targeted integration tests.
 
-**Dùng sleep để chờ listener.** Test chậm và không ổn định. Dùng await condition có timeout hoặc latch.
+**Using sleep to wait for listeners.** Tests become slow and flaky. Use await conditions with timeouts or latches.
 
-**Không test duplicate.** Broker và publication registry có thể giao lại. Test phải chứng minh side effect idempotent.
+**Skipping duplicate tests.** Brokers and publication registries can redeliver. Tests must prove side effects are idempotent.
 
-**Không test event đến muộn.** Timeout không làm kết quả từ hệ thống ngoài biến mất. Xác định và test chính sách xử lý kết quả muộn.
+**Skipping late-event tests.** A timeout does not make external system outcomes disappear. Define and test late-outcome handling policies.
 
-**Đánh dấu saga hoàn tất khi mới phát command compensation.** Phải chờ kết quả bù thành công hoặc trạng thái nghiệp vụ terminal được định nghĩa rõ.
+**Marking the saga complete as soon as a compensation command is emitted.** Wait for confirmed compensation success or a clearly defined terminal business state.
 
-**Không test restart.** Saga bền vững phải tiếp tục được sau khi application context hoặc process manager instance khởi động lại.
+**Skipping restart tests.** Durable sagas must resume after the application context or process manager instance restarts.
 
-**Chỉ kiểm tra state, không kiểm tra outgoing message.** Sai command có thể đưa saga vào trạng thái có vẻ đúng nhưng không tiến triển. Assert cả state và command/event phát ra.
+**Asserting only state without asserting outgoing messages.** Wrong commands can put a saga into a seemingly valid state while making no progress. Assert both state and emitted commands/events.
 
-**Không kiểm tra atomicity.** State commit nhưng command mất hoặc ngược lại có thể làm quy trình kẹt. Test state và outbox cùng transaction.
+**Skipping atomicity tests.** Committing state while losing commands—or vice versa—can stall workflows. Test state and outbox in the same transaction.
 
-## 16. Quy trình xây dựng bộ test saga
+## 16. Process for Building a Saga Test Suite
 
-Khi phát triển một saga trong Spring Modulith, có thể đi theo trình tự:
+When developing a saga in Spring Modulith, follow this sequence:
 
-1. Viết state machine và bảng transition trước khi triển khai.
-2. Xác định invariant và điều kiện kết thúc thành công/thất bại.
-3. Viết unit test cho từng transition hợp lệ, không hợp lệ và duplicate.
-4. Viết test cho từng nhánh compensation và thứ tự bù.
-5. Dùng Clock/scheduler giả lập để kiểm thử timeout và retry.
-6. Viết module integration test cho listener và transaction.
-7. Viết application integration test cho happy path và business rejection.
-8. Kiểm thử persistence, outbox, restart và recovery.
-9. Kiểm thử broker/contract khi có giao tiếp ngoài tiến trình.
-10. Đối chiếu metric và audit để đảm bảo saga có thể vận hành.
+1. Write the state machine and transition table before implementation.
+2. Define invariants and success/failure terminal conditions.
+3. Write unit tests for every valid, invalid, and duplicate transition.
+4. Write tests for every compensation branch and compensation order.
+5. Use fake `Clock`/schedulers to test timeouts and retries.
+6. Write module integration tests for listeners and transactions.
+7. Write application integration tests for happy paths and business rejections.
+8. Test persistence, outbox, restarts, and recovery.
+9. Test broker/contracts when cross-process communication exists.
+10. Verify metrics and audits to ensure the saga is operable.
 
-Một saga đáng tin cậy là saga có state transition xác định, mỗi side effect được bảo vệ bằng idempotency, trạng thái và outgoing action được lưu bền vững, và mọi nhánh lỗi đều có kết quả được theo dõi. Spring Modulith giúp tổ chức module và giao event nội bộ qua ranh giới rõ ràng; bộ test cần chứng minh process manager phối hợp các module đúng cả khi mọi thứ thành công lẫn khi transaction, listener, broker hoặc hệ thống bên ngoài gặp lỗi.
+A reliable saga has deterministic state transitions, idempotency protecting every side effect, durable persistence of state and outgoing actions, and tracked outcomes for every failure branch. Spring Modulith helps structure modules and deliver internal events across clear boundaries; the test suite must prove the process manager coordinates modules properly both when everything succeeds and when transactions, listeners, brokers, or external systems fail.

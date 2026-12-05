@@ -1,49 +1,49 @@
-# Đối chiếu header trên phản hồi thành công, lỗi và chuyển hướng
+# Verifying Headers Across Success, Error, and Redirect Responses
 
-> **Chương:** CORS và header bảo vệ  
-> **Module:** SPRING_SECURITY_TESTING — kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng spring-security-test trên ứng dụng Servlet và Reactive.
+> **Chapter:** CORS and Security Headers  
+> **Module:** SPRING_SECURITY_TESTING — verifying authentication, authorization, and real HTTP protection using spring-security-test on Servlet and Reactive applications.
 
-## 1. Vì sao phải kiểm tra nhiều loại response?
+## 1. Why Must We Check Multiple Response Types?
 
-Một API có thể trả `200 OK` với đủ security headers, nhưng lại thiếu header trên response `401 Unauthorized`, `403 Forbidden` hoặc `302 Found`. Người dùng gặp lỗi đăng nhập, bị từ chối quyền hoặc được chuyển hướng tới trang đăng nhập; chính các response đó cũng cần được bảo vệ và phải tuân theo chính sách CORS nếu request xuất phát từ frontend khác origin.
+An API may return `200 OK` with all required security headers, yet omit headers on `401 Unauthorized`, `403 Forbidden`, or `302 Found` responses. Users encounter login errors, authorization denials, or redirects to a login page; those responses also need protection and must follow CORS policy when requests originate from a cross-origin frontend.
 
-Kiểm tra một endpoint thành công không chứng minh mọi đường phản hồi đều đúng. Một response có thể được tạo bởi:
+Testing a single successful endpoint does not prove every response path is right. A response can be produced by:
 
-- Controller trả dữ liệu thành công.
-- Authentication entry point trả 401 hoặc chuyển hướng tới trang đăng nhập.
-- Access denied handler trả 403.
-- CSRF filter từ chối request.
-- Controller hoặc exception handler tạo response lỗi 4xx/5xx.
-- Framework/container xử lý lỗi sau khi request rời khỏi controller.
-- Reverse proxy, API gateway hoặc CDN trả response trước khi request tới Spring.
+- A controller returning success data.
+- An authentication entry point returning 401 or redirecting to a login page.
+- An access denied handler returning 403.
+- A CSRF filter rejecting a request.
+- A controller or exception handler producing a 4xx/5xx error response.
+- The framework/container handling an error after the request leaves the controller.
+- A reverse proxy, API gateway, or CDN returning a response before the request reaches Spring.
 
-Mỗi đường có thể đi qua các thành phần khác nhau. Vì vậy, bài kiểm thử cần xác nhận **header thực tế trên từng loại response**, không chỉ kiểm tra cấu hình DSL.
+Each path can pass through different components. Therefore, tests must verify **actual headers on each response type**, not merely inspect DSL configuration.
 
-Trong module **SPRING_SECURITY_TESTING**, bạn sẽ dùng MockMvc cho Servlet và WebTestClient cho Reactive để đối chiếu CORS headers, security headers, Location, Cache-Control và các header nghiệp vụ theo status code. Browser E2E bổ sung bằng chứng cho redirect chain và chính sách browser thực thi.
+In the **SPRING_SECURITY_TESTING** module, you will use MockMvc for Servlet and WebTestClient for Reactive to check CORS headers, security headers, Location, Cache-Control, and business headers by status code. Browser E2E tests add evidence for redirect chains and browser policy enforcement.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập ma trận response 2xx, 3xx, 4xx và 5xx.
-2. Kiểm tra header trên response thành công, xác thực thất bại, thiếu quyền, CSRF bị từ chối và lỗi ứng dụng.
-3. Kiểm tra response redirect có Location và các header bảo vệ cần thiết.
-4. Phân biệt response CORS được phép với response từ origin bị cấm.
-5. Phát hiện header bị mất hoặc bị ghi đè bởi exception handler, error dispatch, security chain hay proxy.
+1. Build a response matrix across 2xx, 3xx, 4xx, and 5xx.
+2. Verify headers on success, authentication failure, missing authority, CSRF denial, and application error responses.
+3. Verify redirect responses include Location and required protective headers.
+4. Distinguish permitted CORS responses from responses for disallowed origins.
+5. Detect headers lost or overwritten by exception handlers, error dispatches, security chains, or proxies.
 
-## 2. Nhìn response theo nơi tạo ra
+## 2. Viewing Responses by Where They Originate
 
-Một request đi vào ứng dụng và có thể kết thúc ở nhiều lớp:
+A request enters the application and can terminate at several layers:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["Servlet / WebFlux filters"]
     B --> C{"Security decision"}
-    C -->|CORS preflight hợp lệ| D["CORS response"]
-    C -->|Chưa xác thực| E["Authentication entry point"]
-    C -->|Không đủ quyền / CSRF| F["Access denied handler"]
-    C -->|Được phép| G["Controller"]
-    G -->|Thành công| H["2xx response"]
-    G -->|Chuyển hướng| I["3xx + Location"]
-    G -->|Lỗi được xử lý| J["Exception handler"]
+    C -->|Valid CORS preflight| D["CORS response"]
+    C -->|Unauthenticated| E["Authentication entry point"]
+    C -->|Insufficient authority / CSRF| F["Access denied handler"]
+    C -->|Allowed| G["Controller"]
+    G -->|Success| H["2xx response"]
+    G -->|Redirect| I["3xx + Location"]
+    G -->|Handled error| J["Exception handler"]
     J --> K["4xx / 5xx response"]
     E --> L["Security header writers"]
     F --> L
@@ -54,11 +54,11 @@ flowchart TD
     L --> M
 ~~~
 
-Sơ đồ mang tính khái quát; vị trí cụ thể của filter và cách commit response phụ thuộc cấu hình/phiên bản. Điều quan trọng là header có thể được thêm ở tầng security, controller hoặc proxy. Test cần chạy qua đúng tầng đang sở hữu policy.
+The diagram is conceptual; exact filter positions and response commitment depend on configuration and version. What matters is that headers may be added at the security layer, controller, or proxy. Tests must traverse the exact layer owning the policy.
 
-### 2.1. Response thành công 2xx
+### 2.1. 2xx success responses
 
-Ví dụ actual GET từ frontend được phép:
+Example actual GET from an allowed frontend:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -70,16 +70,16 @@ Cache-Control: no-store
 Content-Type: application/json
 ~~~
 
-Kiểm tra:
+Verify:
 
-- CORS origin có khớp origin request.
-- Security headers như nosniff/CSP có đúng policy.
-- Cache policy phù hợp loại dữ liệu.
-- Header nghiệp vụ cần cho frontend có tồn tại và được expose nếu JavaScript cần đọc qua CORS.
+- Does the CORS origin match the request origin?
+- Do security headers such as nosniff/CSP match policy?
+- Does the cache policy fit the data sensitivity?
+- Are business headers needed by the frontend present and exposed if JavaScript must read them over CORS?
 
-### 2.2. Response chuyển hướng 3xx
+### 2.2. 3xx redirect responses
 
-Ví dụ endpoint chuyển tới trang đăng nhập:
+Example endpoint redirecting to a login page:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -90,22 +90,22 @@ X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; object-src 'none'
 ~~~
 
-Redirect là một response HTTP thực sự. Test server nên kiểm tra status, Location và các header bảo vệ/CORS theo policy. Browser có thể tiếp tục theo redirect; khi đó cần kiểm tra cả response đích và các quy tắc CORS áp dụng cho chuỗi chuyển hướng.
+A redirect is an actual HTTP response. Server tests should verify status, Location, and protective/CORS headers per policy. Browsers may follow the redirect; in that case, verify both the target response and the CORS rules governing the redirect chain.
 
-Không mặc định mọi redirect đều có cùng chính sách. Redirect có thể được tạo bởi authentication entry point, controller, proxy hoặc HTTP-to-HTTPS middleware. Mỗi nơi có thể có cấu hình header khác nhau.
+Do not assume every redirect shares the same policy. Redirects may originate from an authentication entry point, a controller, a proxy, or HTTP-to-HTTPS middleware. Each place may have different header configuration.
 
-### 2.3. Response lỗi 4xx
+### 2.3. 4xx error responses
 
-Các ví dụ:
+Examples:
 
-- `401`: chưa có danh tính hợp lệ hoặc credential không hợp lệ.
-- `403`: đã xác thực nhưng không đủ quyền, hoặc request bị CSRF protection từ chối.
-- `404`: không tìm thấy tài nguyên; response có thể do MVC hoặc error handler tạo.
-- `400`: request không hợp lệ hoặc không thể parse.
+- `401`: missing valid identity or invalid credentials.
+- `403`: authenticated but lacking authority, or request rejected by CSRF protection.
+- `404`: resource not found; response may be produced by MVC or an error handler.
+- `400`: invalid or unparseable request.
 
-Với origin được phép, response lỗi actual request vẫn có thể cần `Access-Control-Allow-Origin` để frontend đọc status/body lỗi. CORS thành công không biến lỗi nghiệp vụ thành thành công; nó chỉ cho phép browser chia sẻ response với JavaScript.
+For an allowed origin, an actual request's error response may still need `Access-Control-Allow-Origin` so the frontend can read the error status/body. Successful CORS does not turn a business error into success; it only permits the browser to share the response with JavaScript.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -116,13 +116,13 @@ Content-Security-Policy: default-src 'self'
 Content-Type: application/problem+json
 ~~~
 
-Nếu origin không được phép, Spring CORS processor thường từ chối và không phát ACAO cho origin đó. Không dùng test origin bị cấm để kỳ vọng mọi header CORS đều xuất hiện.
+If the origin is disallowed, Spring's CORS processor normally rejects it and does not emit ACAO for that origin. Do not expect all CORS headers to appear on tests using a forbidden origin.
 
-### 2.4. Response lỗi 5xx
+### 2.4. 5xx error responses
 
-Lỗi ứng dụng có thể được xử lý trong MVC/WebFlux exception resolver, controller advice, error controller hoặc tầng proxy. Nếu response vẫn đi qua security filter chain, security header writers thường có cơ hội ghi header. Nếu lỗi được tạo ngoài chain hoặc bởi proxy, policy trong Spring không tự động áp dụng.
+Application errors may be handled in an MVC/WebFlux exception resolver, controller advice, error controller, or proxy layer. If the response still passes through the security filter chain, security header writers usually get a chance to write headers. If the error is generated outside the chain or by a proxy, Spring's policy does not apply automatically.
 
-Ví dụ response lỗi có thể cần:
+Example error response that may be required:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -133,61 +133,61 @@ Content-Type: application/problem+json
 Cache-Control: no-store
 ~~~
 
-Không trả stack trace, thông tin database, token hoặc dữ liệu nội bộ trong error body. Test header cần đi cùng test nội dung lỗi không làm lộ thông tin.
+Never return stack traces, database details, tokens, or internal data in error bodies. Header tests should accompany checks that error payloads do not leak information.
 
-## 3. Xây dựng ma trận header theo status
+## 3. Building a Header Matrix by Status
 
-Không phải header nào cũng cần xuất hiện trên mọi response. Hãy xác định policy theo loại nội dung và trạng thái.
+Not every header must appear on every response. Define the policy by content type and status.
 
-| Header | 2xx | 3xx | 4xx | 5xx | Điều kiện/lưu ý |
+| Header | 2xx | 3xx | 4xx | 5xx | Conditions/notes |
 | --- | --- | --- | --- | --- | --- |
-| `X-Content-Type-Options` | Thường có | Thường có | Nên có | Nên có | Header bảo vệ baseline |
-| `Content-Security-Policy` | Trang HTML và route cần policy | Theo trang đích/response | Có thể cần trên trang lỗi | Có thể cần trên trang lỗi | API JSON có thể không cần CSP như HTML |
-| `X-Frame-Options` | Trang không cho nhúng | Theo trang | Trang lỗi HTML nếu cần | Trang lỗi HTML nếu cần | Phối hợp với frame-ancestors |
-| `Strict-Transport-Security` | Có trên HTTPS | Có trên HTTPS | Có trên HTTPS | Có trên HTTPS | Chỉ khi request được xem là secure |
-| `Cache-Control` | Theo dữ liệu | Theo redirect | Theo nội dung lỗi | Thường không cache lỗi nhạy cảm | Đừng áp dụng một giá trị cho mọi asset |
-| `Access-Control-Allow-Origin` | Với CORS origin hợp lệ | Với response CORS phù hợp | Với actual request từ origin hợp lệ | Với actual request từ origin hợp lệ | Không phát cho origin bị cấm |
-| `Access-Control-Allow-Credentials` | Khi policy credentialed | Khi policy credentialed | Khi policy credentialed | Khi policy credentialed | Cần ACAO cụ thể, không wildcard |
-| `Vary: Origin` | Khi response phụ thuộc Origin | Khi response phụ thuộc Origin | Khi response phụ thuộc Origin | Khi response phụ thuộc Origin | Kiểm tra cache/proxy nếu response thay đổi theo origin |
-| `Location` | Không thường dùng | Khi redirect | Không thường dùng | Không thường dùng | Giá trị phải trỏ đúng đích theo hợp đồng |
+| `X-Content-Type-Options` | Usually present | Usually present | Should be present | Should be present | Baseline protective header |
+| `Content-Security-Policy` | HTML pages and routes needing policy | Per target/response | May be needed on error pages | May be needed on error pages | JSON APIs may not need HTML-style CSP |
+| `X-Frame-Options` | Non-embeddable pages | Per page | HTML error pages if needed | HTML error pages if needed | Coordinate with frame-ancestors |
+| `Strict-Transport-Security` | Present on HTTPS | Present on HTTPS | Present on HTTPS | Present on HTTPS | Only when request is considered secure |
+| `Cache-Control` | Per data | Per redirect | Per error content | Typically do not cache sensitive errors | Do not apply one value to every asset |
+| `Access-Control-Allow-Origin` | For valid CORS origins | For matching CORS responses | For actual requests from valid origins | For actual requests from valid origins | Never emit for forbidden origins |
+| `Access-Control-Allow-Credentials` | Under credentialed policy | Under credentialed policy | Under credentialed policy | Under credentialed policy | Requires explicit ACAO, never wildcard |
+| `Vary: Origin` | When response depends on Origin | When response depends on Origin | When response depends on Origin | When response depends on Origin | Check cache/proxy if responses vary by origin |
+| `Location` | Rarely used | On redirects | Rarely used | Rarely used | Value must point to the right target per contract |
 
-Bảng là điểm khởi đầu. Hãy điều chỉnh theo loại response, kiến trúc và chính sách đã duyệt. Ví dụ HSTS phụ thuộc secure request, còn CSP có ý nghĩa chính với tài liệu browser như HTML.
+This table is a starting point. Adjust it to your response types, architecture, and approved policy. For instance, HSTS depends on secure requests, while CSP matters primarily for browser documents like HTML.
 
-## 4. Phân biệt header bảo vệ, CORS và header nghiệp vụ
+## 4. Distinguishing Security, CORS, and Business Headers
 
-Khi assertion thất bại, cần biết header thuộc lớp nào:
+When an assertion fails, identify which layer the header belongs to:
 
 - **Security headers:** CSP, X-Content-Type-Options, X-Frame-Options, HSTS, Referrer-Policy.
 - **CORS headers:** ACAO, ACAC, Allow-Methods, Allow-Headers, Expose-Headers, Max-Age, Vary.
 - **HTTP semantics:** Location, Content-Type, Cache-Control, Retry-After.
 - **Application headers:** X-Request-ID, correlation ID, rate-limit metadata.
 
-Một endpoint có thể trả đúng X-Content-Type-Options nhưng thiếu ACAO; đó là lỗi CORS. Hoặc response có ACAO đúng nhưng thiếu CSP; đó là lỗi security header. Không gộp các assertion thành một kiểm tra chung khó chẩn đoán.
+An endpoint may return valid X-Content-Type-Options yet lack ACAO; that is a CORS issue. Or a response may have valid ACAO yet lack CSP; that is a security-header issue. Do not lump assertions into a single opaque check that is hard to diagnose.
 
-### 4.1. Header trên response lỗi xác thực
+### 4.1. Headers on authentication error responses
 
-Khi request từ origin hợp lệ chưa đăng nhập, server có thể trả 401. Nếu CORS đã xử lý origin trước authentication, response 401 vẫn có ACAO phù hợp. Frontend có thể đọc 401 và hiển thị trạng thái đăng nhập hết hạn.
+When an unauthenticated request arrives from a valid origin, the server may return 401. If CORS already processed the origin before authentication, the 401 response still carries the matching ACAO. The frontend can read the 401 and handle session expiration.
 
-Nếu entry point trả redirect tới login thay vì 401, response là 302; hãy kiểm tra Location và header. Đây là quyết định API/UI của ứng dụng, không phải CORS tự quyết định.
+If the entry point redirects to login instead of returning 401, the response is 302; verify Location and headers. That is an application API/UI design decision, not something CORS decides on its own.
 
-### 4.2. Header trên response bị từ chối quyền
+### 4.2. Headers on access-denied responses
 
-Một user đã xác thực nhưng không có authority có thể nhận 403. CORS header vẫn có thể xuất hiện nếu origin được phép. Security headers như nosniff và CSP cũng nên được giữ trên response.
+An authenticated user lacking authority may receive 403. CORS headers can still appear if the origin is allowed. Security headers such as nosniff and CSP should also remain on the response.
 
-Đừng viết test chỉ kiểm tra status 403. Cần kiểm tra response không làm lộ chi tiết quyền hoặc stack trace, đồng thời header baseline vẫn được áp dụng.
+Do not write tests asserting only status 403. Verify that the response does not leak authority details or stack traces, while baseline headers are still applied.
 
-### 4.3. CSRF 403 khác authorization 403
+### 4.3. CSRF 403 differs from authorization 403
 
-Hai trường hợp có cùng status nhưng nguyên nhân khác nhau:
+Two cases share the same status code for different reasons:
 
-- Authorization 403: danh tính không có quyền truy cập.
-- CSRF 403: request thay đổi trạng thái thiếu token hoặc token không hợp lệ.
+- Authorization 403: the identity lacks permission to access.
+- CSRF 403: a state-changing request is missing or sent an invalid token.
 
-Nên có test riêng cho từng nguyên nhân. Khi kiểm tra header, cả hai response đều cần được đối chiếu theo policy. Không tắt CSRF để làm test CORS hoặc response header pass.
+Write separate tests for each cause. When verifying headers, both responses must be checked against policy. Never disable CSRF to make CORS or response-header tests pass.
 
-## 5. Cấu hình minh họa trong Spring Security Servlet
+## 5. Sample Configuration in Spring Security Servlet
 
-Ví dụ cấu hình CORS và security headers trong cùng SecurityFilterChain. Chính sách minh họa chỉ cho frontend cụ thể gọi API:
+Example configuring CORS and security headers within the same SecurityFilterChain. The sample policy permits only a specific frontend to call the API:
 
 ~~~java
 import java.util.List;
@@ -241,21 +241,21 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Cấu hình này minh họa:
+This configuration demonstrates:
 
-- CORS được tích hợp trong security chain.
-- Origin cụ thể được cho phép với credentials.
-- Security headers được cấu hình trong cùng chain.
-- API private yêu cầu xác thực; admin yêu cầu role.
-- HTTP Basic entry point thường trả 401 khi thiếu credential.
+- CORS integrated into the security chain.
+- An explicit origin permitted with credentials.
+- Security headers configured in the same chain.
+- Private API requiring authentication; admin requiring a role.
+- HTTP Basic entry point typically returning 401 when credentials are missing.
 
-Trong ứng dụng thực tế, endpoint và authentication mechanism có thể khác. Nếu có nhiều SecurityFilterChain, phải cấu hình header/CORS cho từng chain cần thiết.
+In a real application, endpoints and authentication mechanisms may differ. If there are multiple SecurityFilterChains, configure headers/CORS on every chain that requires them.
 
-## 6. MockMvc: kiểm tra response 2xx, 3xx, 4xx và 5xx
+## 6. MockMvc: Checking 2xx, 3xx, 4xx, and 5xx Responses
 
-### 6.1. Kiểm tra response thành công
+### 6.1. Checking success responses
 
-Dùng MockMvc qua application context để request đi qua Spring Security filter chain:
+Use MockMvc through the application context so requests traverse the Spring Security filter chain:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -296,9 +296,9 @@ class ServletResponseHeaderTests {
 }
 ~~~
 
-Endpoint trong ví dụ cần tồn tại và trả 200. Thay bằng endpoint thực của dự án; assertion phải phản ánh policy đã cấu hình.
+The endpoint in the example must exist and return 200. Replace it with your project's real endpoint; assertions must reflect the configured policy.
 
-### 6.2. Response 401 vẫn có CORS và security headers
+### 6.2. 401 responses still carry CORS and security headers
 
 ~~~java
 @Test
@@ -314,9 +314,9 @@ void unauthenticatedResponseRetainsHeaders() throws Exception {
 }
 ~~~
 
-Kỳ vọng 401 giả định HTTP Basic hoặc entry point trả 401. Nếu ứng dụng dùng form login, hãy kiểm tra redirect thay vì ép status 401.
+The 401 expectation assumes HTTP Basic or an entry point returning 401. If the application uses form login, assert the redirect instead of forcing status 401.
 
-### 6.3. Response 403 do authorization
+### 6.3. 403 responses from authorization
 
 ~~~java
 @Test
@@ -332,9 +332,9 @@ void forbiddenResponseRetainsHeaders() throws Exception {
 }
 ~~~
 
-Test giả định endpoint admin yêu cầu role/authority cao hơn authority của user giả lập. `@WithMockUser` tạo SecurityContext cho test; không dùng nó để chứng minh cookie hoặc bearer token thật được gửi.
+The test assumes the admin endpoint requires a role/authority higher than the mocked user's authority. `@WithMockUser` establishes a SecurityContext for testing; do not use it to claim real cookies or bearer tokens were sent.
 
-### 6.4. Response 403 do CSRF
+### 6.4. 403 responses from CSRF
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -364,11 +364,11 @@ void postCoCsrfTokenDuocChapNhan() throws Exception {
 }
 ~~~
 
-Hai test này cần endpoint POST được bảo vệ CSRF và có thể truy cập bởi user trong test. Nếu dự án dùng CSRF token repository tùy chỉnh, dùng cách cấp token tương ứng. Không nhầm test này với authorization 403.
+These two tests require a CSRF-protected POST endpoint accessible to the test user. If the project uses a custom CSRF token repository, use the corresponding token-supply mechanism. Do not confuse this test with an authorization 403.
 
-### 6.5. Response 302 có Location và header
+### 6.5. 302 responses with Location and headers
 
-Một controller có thể chủ động chuyển hướng:
+A controller can intentionally trigger a redirect:
 
 ~~~java
 import java.net.URI;
@@ -390,7 +390,7 @@ class RedirectController {
 }
 ~~~
 
-Test response đầu tiên:
+Testing the initial response:
 
 ~~~java
 @Test
@@ -406,11 +406,11 @@ void redirectResponseRetainsCorsAndSecurityHeaders() throws Exception {
 }
 ~~~
 
-MockMvc không tự chạy theo redirect như browser. Test này chỉ xác nhận response 302 đầu tiên. Nếu cần xác nhận trang đích cũng có CSP/security headers, hãy gửi request riêng tới `/login` và kiểm tra response đó.
+MockMvc does not follow redirects automatically like a browser. This test only verifies the first 302 response. If you need to confirm the target page also has CSP/security headers, send a separate request to `/login` and assert that response.
 
-### 6.6. Response 500 được tạo bởi ứng dụng
+### 6.6. 500 responses produced by the application
 
-Có thể dùng endpoint test trả status 500 hoặc exception handler của ứng dụng. Ví dụ endpoint minh họa:
+You can use a test endpoint returning 500 or the application's exception handler. Illustrative endpoint:
 
 ~~~java
 @GetMapping("/api/failure")
@@ -420,7 +420,7 @@ ResponseEntity<String> failure() {
 }
 ~~~
 
-Assertion:
+Assertions:
 
 ~~~java
 @Test
@@ -436,11 +436,11 @@ void serverErrorResponseRetainsHeaders() throws Exception {
 }
 ~~~
 
-Nếu ứng dụng dùng `@ControllerAdvice` hoặc error controller, hãy kiểm tra response do chính handler đó tạo. Một response do proxy hoặc container phát ra ngoài security chain có thể không mang header của Spring; khi đó phải kiểm tra ở tầng sở hữu response.
+If the application uses `@ControllerAdvice` or an error controller, verify the response generated by that handler itself. A response emitted by a proxy or container outside the security chain may lack Spring's headers; in that case, verify at the layer that owns the response.
 
-## 7. WebTestClient: kiểm tra response trong ứng dụng Reactive
+## 7. WebTestClient: Checking Responses in Reactive Applications
 
-Với WebFlux, dùng WebTestClient được gắn với application context/security chain. Ví dụ các assertion cơ bản:
+With WebFlux, use WebTestClient bound to the application context/security chain. Example basic assertions:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -499,11 +499,11 @@ class ReactiveResponseHeaderTests {
 }
 ~~~
 
-Kỳ vọng 401 phụ thuộc authentication entry point. Nếu cấu hình trả redirect, thay status theo hợp đồng của ứng dụng và kiểm tra Location. Test Reactive cần endpoint tương ứng và policy CORS/security headers trong SecurityWebFilterChain.
+The 401 expectation depends on the authentication entry point. If configured to return a redirect, change the status per the application contract and assert Location. Reactive tests require corresponding endpoints and CORS/security header policies in SecurityWebFilterChain.
 
-### 7.1. Kiểm tra redirect và server error trong WebFlux
+### 7.1. Checking redirects and server errors in WebFlux
 
-Controller Reactive có thể trả redirect:
+A Reactive controller can return a redirect:
 
 ~~~java
 @GetMapping("/api/continue")
@@ -530,7 +530,7 @@ void redirectResponseHasLocationAndSecurityHeaders() {
 }
 ~~~
 
-Response lỗi 500:
+500 error response:
 
 ~~~java
 @GetMapping("/api/failure")
@@ -555,39 +555,39 @@ void serverErrorRetainsHeaders() {
 }
 ~~~
 
-Đây là response 500 được tạo trong handler. Nếu test một exception chưa được xử lý, cần cấu hình error handling của WebFlux và xác minh đúng response thực tế; không giả định mọi exception đều được ánh xạ thành cùng status/body.
+This is a 500 response produced inside the handler. If testing an unhandled exception, configure WebFlux error handling and verify the actual response; do not assume every exception maps to the same status/body.
 
-## 8. Redirect: kiểm tra cả response đầu và đích cuối
+## 8. Redirects: Checking Both Initial Response and Final Target
 
-Redirect có thể xuất phát từ:
+Redirects may come from:
 
-- Authentication entry point chuyển người dùng tới trang login.
-- Controller chuyển sang trang khác sau khi hoàn tất thao tác.
-- HTTP-to-HTTPS redirect ở proxy hoặc web server.
-- URL canonicalization hoặc route migration.
+- An authentication entry point sending the user to a login page.
+- A controller navigating to another page after completing an operation.
+- An HTTP-to-HTTPS redirect at a proxy or web server.
+- URL canonicalization or route migration.
 
-Với mỗi redirect, kiểm tra:
+For every redirect, check:
 
-1. Status có đúng 301, 302, 303, 307 hoặc 308 theo hợp đồng không?
-2. Header Location có đúng path/host/scheme không?
-3. Security headers baseline có trên response redirect không?
-4. Nếu request là CORS request từ origin được phép, response có ACAO phù hợp không?
-5. Response đích có security headers và CORS policy phù hợp không?
-6. Redirect có đổi origin không, và browser có thể tiếp tục theo redirect trong chế độ request hiện tại không?
+1. Does the status match 301, 302, 303, 307, or 308 per contract?
+2. Does the Location header have the right path/host/scheme?
+3. Are baseline security headers present on the redirect response?
+4. If the request is a CORS request from an allowed origin, does the response carry the matching ACAO?
+5. Does the target response carry the right security headers and CORS policy?
+6. Does the redirect change origin, and can the browser follow the redirect under the current request mode?
 
-Không phải mọi redirect đều tương đương. 301/302/303 có thể thay đổi cách xử lý method/body theo quy tắc client; 307/308 giữ method. Với request thay đổi trạng thái, hãy chọn status phù hợp để không vô tình gửi lại POST theo cách không mong muốn.
+Not all redirects are equivalent. 301/302/303 may change how method/body are handled under client rules; 307/308 preserve the method. For state-changing requests, choose the right status so a POST is not accidentally re-sent in an unintended manner.
 
-MockMvc/WebTestClient kiểm tra từng response server. Browser E2E cần thiết để xác nhận Fetch/navigation theo redirect chain, đặc biệt khi đích redirect khác origin hoặc có CORS policy riêng.
+MockMvc/WebTestClient verify individual server responses. Browser E2E is needed to confirm Fetch/navigation follows the redirect chain, especially when the redirect target has a different origin or a separate CORS policy.
 
-## 9. CORS trên response lỗi và chuyển hướng
+## 9. CORS on Error and Redirect Responses
 
-CORS cần được xem xét trên actual response, không chỉ preflight.
+CORS must be evaluated on actual responses, not just preflights.
 
-### 9.1. Origin hợp lệ, actual response là 401/403
+### 9.1. Valid origin, actual response is 401/403
 
-Nếu origin được phép, CORS filter có thể ghi ACAO trước khi authentication/authorization từ chối request. Nhờ vậy frontend đọc được status lỗi và có thể xử lý session hết hạn hoặc thiếu quyền.
+If the origin is allowed, the CORS filter can write ACAO before authentication/authorization rejects the request. That lets the frontend read the error status and handle expired sessions or missing permissions.
 
-Test nên kiểm tra status và ACAO cùng lúc:
+Tests should verify status and ACAO together:
 
 ~~~java
 mvc.perform(get("/api/private/profile")
@@ -597,91 +597,91 @@ mvc.perform(get("/api/private/profile")
         HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN));
 ~~~
 
-### 9.2. Origin bị cấm
+### 9.2. Forbidden origin
 
-Với origin không nằm trong allowlist, không kỳ vọng server phát ACAO cho origin đó. Preflight không hợp lệ thường bị CORS processor từ chối trước controller. Với actual request, hành vi server phụ thuộc nơi thực thi CORS; nếu Spring CorsFilter được cấu hình và nhận request, nó thường từ chối origin không hợp lệ.
+For an origin outside the allowlist, do not expect the server to emit ACAO for that origin. Invalid preflights are typically rejected by the CORS processor before the controller. For actual requests, server behavior depends on where CORS is enforced; if Spring's CorsFilter is configured and receives the request, it normally rejects invalid origins.
 
-Không viết test rằng request từ origin bị cấm luôn không tới server trong mọi kiến trúc. Browser có thể gửi simple request trước khi chặn JavaScript đọc response; gateway hoặc filter server cũng có thể xử lý request theo policy riêng. Hãy kiểm tra log/response tại đúng tầng.
+Do not write tests assuming requests from forbidden origins never reach the server in every architecture. Browsers may send simple requests before blocking JavaScript from reading the response; gateways or server filters may also handle requests under their own policies. Check logs/responses at the right layer.
 
-### 9.3. Vary và cache trên response thay đổi theo Origin
+### 9.3. Vary and caching on responses that vary by Origin
 
-Nếu response ACAO thay đổi theo request Origin, cache cần biết response phụ thuộc Origin. Kiểm tra `Vary: Origin` trên các response có CORS policy động, bao gồm response lỗi và redirect nếu chúng cũng thay đổi theo Origin.
+If response ACAO changes based on the request Origin, caches must know the response depends on Origin. Check `Vary: Origin` on responses with dynamic CORS policies, including error and redirect responses if they also vary by Origin.
 
-Một response 401 có thể bị cache khác với response 200; đừng dùng một cache policy tùy tiện. Với nội dung riêng tư, thường cần no-store hoặc policy được thiết kế rõ. Kiểm tra cache headers của response cuối tuyến qua proxy/CDN.
+A 401 response may be cached differently from a 200 response; do not use an arbitrary cache policy. Private content usually requires no-store or an explicitly designed policy. Inspect cache headers on end-of-route responses through proxies/CDNs.
 
-## 10. Response lỗi có thể bỏ qua security filter chain
+## 10. Error Responses Can Bypass the Security Filter Chain
 
-MockMvc/WebTestClient qua application context chứng minh response trong đường xử lý của ứng dụng. Tuy nhiên, một số lỗi có thể do thành phần ngoài chain tạo ra:
+MockMvc/WebTestClient through the application context verify responses within the application's processing path. However, some errors can be produced by components outside the chain:
 
-- Reverse proxy từ chối request do giới hạn kích thước hoặc rate limit.
-- Gateway không tìm được upstream.
-- TLS handshake thất bại trước khi HTTP request tới Spring.
-- Servlet container phát lỗi trước DispatcherServlet hoặc sau khi ứng dụng đã commit response.
-- CDN trả trang lỗi riêng.
+- Reverse proxy rejecting a request due to size limits or rate limiting.
+- Gateway unable to find an upstream.
+- TLS handshake failing before the HTTP request reaches Spring.
+- Servlet container emitting an error before DispatcherServlet or after the application committed the response.
+- CDN returning a custom error page.
 
-Trong các trường hợp này, Spring Security không thể bảo đảm header writer của nó được áp dụng. Hãy xác định nơi sở hữu response và cấu hình header tại proxy/gateway nếu cần.
+In these cases, Spring Security cannot guarantee its header writers run. Identify which component owns the response and configure headers at the proxy/gateway if needed.
 
-Đối với MVC exception handler, test response qua request thật và xác nhận handler đang được gọi. Đối với error dispatch của container, kiểm tra filter registration và dispatcher type theo cấu hình ứng dụng. Không mặc định một exception handler đã bao phủ mọi lỗi ở mọi tầng.
+For MVC exception handlers, test responses via real requests and confirm the handler is invoked. For container error dispatches, check filter registration and dispatcher types per application configuration. Never assume one exception handler covers every error across every layer.
 
-## 11. Ma trận kiểm thử tổng hợp
+## 11. Consolidated Test Matrix
 
-| Mã | Loại response | Điều kiện | Assertion tối thiểu |
+| ID | Response type | Condition | Minimum assertions |
 | --- | --- | --- | --- |
-| RESP-01 | 200 | Origin hợp lệ | ACAO, nosniff, CSP/cache theo policy |
-| RESP-02 | 204 | Actual request không có body | Security/CORS headers theo policy |
-| RESP-03 | 301/302 | Redirect controller | Status, Location, ACAO và security headers |
-| RESP-04 | 401 | Chưa xác thực | Entry point status/Location, ACAO nếu origin hợp lệ, baseline headers |
-| RESP-05 | 403 authorization | Đã xác thực, thiếu authority | ACAO và security headers |
-| RESP-06 | 403 CSRF | Thiếu token CSRF | ACAO và security headers; nguyên nhân được phân loại riêng |
-| RESP-07 | 404 | Không tìm thấy route | Header trên error response theo policy |
-| RESP-08 | 500 | Exception/handler lỗi | Security/CORS headers và body không lộ chi tiết nội bộ |
-| RESP-09 | CORS denied | Origin không được phép | Không ACAO cho origin bị cấm |
-| RESP-10 | Redirect chain | Đích cùng/khác origin | Header trên từng response và browser behavior |
-| RESP-11 | HTTPS response | Request secure | HSTS có max-age đúng |
-| RESP-12 | Gateway error | Proxy tạo response | Header được cấu hình ở tầng gateway/proxy |
+| RESP-01 | 200 | Valid origin | ACAO, nosniff, CSP/cache per policy |
+| RESP-02 | 204 | Bodyless actual request | Security/CORS headers per policy |
+| RESP-03 | 301/302 | Controller redirect | Status, Location, ACAO, and security headers |
+| RESP-04 | 401 | Unauthenticated | Entry point status/Location, ACAO if valid origin, baseline headers |
+| RESP-05 | 403 authorization | Authenticated, lacks authority | ACAO and security headers |
+| RESP-06 | 403 CSRF | Missing CSRF token | ACAO and security headers; cause classified separately |
+| RESP-07 | 404 | Route not found | Headers on error response per policy |
+| RESP-08 | 500 | Error exception/handler | Security/CORS headers and body leaks no internal details |
+| RESP-09 | CORS denied | Disallowed origin | No ACAO for forbidden origin |
+| RESP-10 | Redirect chain | Same/different-origin target | Headers on every response and browser behavior |
+| RESP-11 | HTTPS response | Secure request | HSTS with proper max-age |
+| RESP-12 | Gateway error | Proxy generates response | Headers configured at gateway/proxy layer |
 
-Không cần mọi endpoint đều có toàn bộ header giống nhau. Cần ghi rõ policy mong đợi theo loại response và kiểm tra những route đại diện cho mỗi security chain.
+Not every endpoint needs identical headers. Document the expected policy per response type and test representative routes for each security chain.
 
-## 12. Chẩn đoán khi assertion thất bại
+## 12. Diagnosing Assertion Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| 200 có header, 401 không có | Entry point hoặc filter tạo response ở đường khác | Kiểm tra thứ tự filter, exception handling và chain |
-| 403 authorization có header, 403 CSRF không có | CSRF response đi qua nhánh khác hoặc header writer bị bỏ qua | Test riêng CSRF filter và response commit |
-| Redirect thiếu ACAO | CORS chưa áp dụng cho path hoặc redirect được proxy tạo | Kiểm tra request Origin, chain và Location |
-| Redirect có header nhưng trang đích thiếu | Policy đích khác hoặc đích thuộc chain khác | Gửi request riêng tới Location |
-| 500 thiếu security headers | Error handler/container/proxy tạo response ngoài chain | Xác định tầng tạo response và cấu hình tại đó |
-| Có hai ACAO hoặc CSP | App và proxy cùng ghi header | Kiểm tra response cuối tuyến |
-| Header có giá trị sai trên một path | Chain matcher hoặc header writer khác nhau | Xác minh chain đầu tiên khớp request |
-| HSTS thiếu trên redirect HTTPS | Request không được xem là secure | Kiểm tra TLS termination và forwarded scheme |
-| Cache header không phù hợp trên 401/500 | Policy chỉ cấu hình ở controller thành công | Đưa policy vào tầng response phù hợp và test error path |
+| 200 has headers, 401 lacks them | Entry point or filter produces response on another path | Check filter order, exception handling, and chain |
+| Authorization 403 has headers, CSRF 403 lacks them | CSRF response takes another branch or header writer skipped | Test CSRF filter and response commit separately |
+| Redirect lacks ACAO | CORS not applied to path or redirect produced by proxy | Check request Origin, chain, and Location |
+| Redirect has headers yet target lacks them | Target has different policy or belongs to another chain | Send a separate request to Location |
+| 500 lacks security headers | Error handler/container/proxy creates response outside chain | Identify response-owning layer and configure there |
+| Duplicate ACAO or CSP | Both app and proxy write headers | Inspect end-of-route response |
+| Header has wrong value on one path | Different chain matchers or header writers | Verify first chain matching the request |
+| HSTS missing on HTTPS redirect | Request not treated as secure | Check TLS termination and forwarded scheme |
+| Wrong cache header on 401/500 | Policy configured only on success controllers | Move policy to the appropriate response layer and test error paths |
 
-Khi debug, ghi nhận riêng status, Location, response headers, body và thành phần đã tạo response. Không suy luận nguyên nhân chỉ từ status code.
+When debugging, record status, Location, response headers, body, and the component that generated the response separately. Never infer root cause from status code alone.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practice Exercise and Completion Criteria
 
-Một ứng dụng có frontend `https://app.example.vn`, API public/private, trang admin và endpoint redirect. Nhóm yêu cầu:
+An application has frontend `https://app.example.vn`, public/private APIs, admin pages, and redirect endpoints. The team requires:
 
-- Origin hợp lệ có thể đọc response của API.
-- Origin không hợp lệ không được cấp ACAO.
-- Security headers baseline có trên response thành công và lỗi.
-- 401/403 có body lỗi theo định dạng thống nhất, không lộ thông tin nội bộ.
-- Redirect có Location đúng và response header phù hợp.
-- Response nhạy cảm có Cache-Control phù hợp.
-- HSTS chỉ xuất hiện khi request được xem là HTTPS.
+- Valid origins can read API responses.
+- Invalid origins are not granted ACAO.
+- Baseline security headers appear on both success and error responses.
+- 401/403 responses use a consistent error body format without leaking internal details.
+- Redirects carry the right Location and matching response headers.
+- Sensitive responses have an appropriate Cache-Control header.
+- HSTS appears only when the request is considered HTTPS.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Lập bảng policy cho 2xx, 3xx, 4xx, 5xx và ghi rõ header nào áp dụng.
-2. Viết MockMvc test cho success, 401, 403 authorization, 403 CSRF, redirect và 500.
-3. Viết WebTestClient test tương đương nếu ứng dụng dùng WebFlux.
-4. Thêm Origin hợp lệ vào actual request và kiểm tra ACAO trên response lỗi.
-5. Thêm test origin bị cấm và xác nhận không cấp ACAO.
-6. Kiểm tra Location và gửi request riêng tới đích redirect để đối chiếu header ở cả hai đầu.
-7. Kiểm tra HSTS trên secure request và không đòi HSTS trên HTTP thường.
-8. Nếu gateway/proxy tạo error hoặc redirect, kiểm tra response cuối tuyến.
-9. Dùng browser E2E cho redirect chain và CORS behavior thực tế.
+1. Create a policy table for 2xx, 3xx, 4xx, and 5xx listing which headers apply.
+2. Write MockMvc tests for success, 401, authorization 403, CSRF 403, redirect, and 500.
+3. Write WebTestClient equivalents if the application uses WebFlux.
+4. Include a valid Origin on actual requests and assert ACAO on error responses.
+5. Add forbidden-origin tests and verify ACAO is not granted.
+6. Check Location and send a separate request to the redirect target to verify headers on both ends.
+7. Verify HSTS on secure requests and do not demand HSTS on plain HTTP.
+8. If a gateway/proxy generates errors or redirects, verify end-of-route responses.
+9. Use browser E2E for redirect chains and actual CORS behavior.
 
-**Tiêu chí hoàn thành:** bộ test phân biệt được response thành công, lỗi và chuyển hướng; xác nhận header theo policy trên từng loại response; phân loại đúng 401/403; kiểm tra cả redirect đích và phát hiện response được tạo ngoài Spring Security filter chain.
+**Completion criteria:** the test suite distinguishes success, error, and redirect responses; verifies headers against policy on every response type; separates 401/403 causes properly; tests redirect targets; and catches responses created outside the Spring Security filter chain.
 
-**Điểm cần nhớ:** header đúng trên 200 không bảo đảm header đúng trên 401, 403, 302 hay 500. Hãy kiểm tra response theo nơi tạo ra nó, chạy test qua security filter chain thực và bổ sung browser/gateway test cho những đường phản hồi nằm ngoài phạm vi HTTP test client.
+**Key point to remember:** right headers on 200 do not guarantee right headers on 401, 403, 302, or 500. Verify responses by where they originate, execute tests through the real security filter chain, and complement them with browser/gateway tests for response paths beyond the scope of HTTP test clients.

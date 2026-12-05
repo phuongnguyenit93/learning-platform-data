@@ -1,93 +1,93 @@
-# Ca đổi định danh tài nguyên để kiểm tra truy cập ngang quyền
+# Resource-ID-Swapping Cases to Test Horizontal Access Control
 
-## 1. Một người dùng đổi ID và đọc được dữ liệu của người khác
+## 1. One User Swaps an ID and Reads Someone Else's Data
 
-Giả sử Alice và Bob đều là người dùng bình thường, cùng có quyền `SCOPE_orders.read`. Alice truy cập:
+Suppose Alice and Bob are both regular users who both hold the `SCOPE_orders.read` authority. Alice accesses:
 
 ```http
 GET /api/orders/1001
 ```
 
-Server trả đơn hàng của Alice. Alice thử đổi ID:
+The server returns Alice's order. Alice tries swapping the ID:
 
 ```http
 GET /api/orders/2002
 ```
 
-Nếu server trả đơn hàng của Bob, ứng dụng mắc lỗi **Broken Object Level Authorization (BOLA)**, thường được gọi là **IDOR (Insecure Direct Object Reference)**. Đây là lỗi phân quyền ngang: người dùng không nâng role, không giả mạo đăng nhập, chỉ thay định danh một đối tượng mà họ không sở hữu.
+If the server returns Bob's order, the application has a **Broken Object Level Authorization (BOLA)** vulnerability, commonly known as **IDOR (Insecure Direct Object Reference)**. This is a horizontal authorization flaw: the user does not escalate roles and does not forge a login—they simply substitute the identifier of an object they do not own.
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào cách tạo test có chủ đích để đổi ID của tài nguyên giữa các danh tính cùng quyền, rồi xác nhận server chỉ trả dữ liệu thuộc phạm vi của principal hiện tại.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protections with `spring-security-test` on Servlet and Reactive applications. This lesson focuses on creating intentional tests that swap resource IDs between identities holding the same permissions, and then verifying that the server returns only data within the current principal's scope.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phân quyền ngang (horizontal) với phân quyền dọc (vertical).
-- Kiểm thử IDOR bằng cách thay resource ID trong path, query, body, nested route hoặc bulk request.
-- Tạo hai người dùng cùng role/scope nhưng sở hữu các tài nguyên khác nhau.
-- Bảo đảm server lấy danh tính từ `Authentication`/SecurityContext và truy vấn theo owner.
-- Kiểm tra response không tiết lộ dữ liệu, request bị từ chối không gây side effect.
-- Viết test bằng MockMvc và WebTestClient; hiểu giới hạn của `@WithMockUser` và JWT giả lập.
+- Distinguish horizontal authorization from vertical authorization.
+- Test for IDOR by swapping resource IDs in paths, query parameters, bodies, nested routes, or bulk requests.
+- Create two users with identical roles/scopes who own different resources.
+- Ensure the server derives identity from `Authentication`/SecurityContext and queries by owner.
+- Verify responses leak no unauthorized data and denied requests cause no side effects.
+- Write tests with MockMvc and WebTestClient; understand the limits of `@WithMockUser` and mocked JWTs.
 
-## 2. Phân quyền ngang khác gì phân quyền dọc?
+## 2. How Horizontal Authorization Differs from Vertical Authorization
 
-**Phân quyền dọc (vertical authorization)** kiểm tra người dùng có được thực hiện một loại hành động hay không. Ví dụ, `ROLE_USER` không được xóa tài khoản quản trị; `ROLE_ADMIN` mới được phép.
+**Vertical authorization** checks whether a user is allowed to perform a category of action. For instance, `ROLE_USER` may not delete admin accounts; only `ROLE_ADMIN` is permitted.
 
-**Phân quyền ngang (horizontal authorization)** kiểm tra người dùng có được truy cập **đối tượng cụ thể** trong cùng mức quyền hay không. Ví dụ, Alice và Bob đều có `ROLE_USER` nhưng Alice chỉ được đọc hồ sơ Alice, Bob chỉ được đọc hồ sơ Bob.
+**Horizontal authorization** checks whether a user is allowed to access a **specific object** within the same privilege level. For instance, Alice and Bob both have `ROLE_USER`, yet Alice may read only Alice's profile and Bob may read only Bob's profile.
 
-| Loại kiểm tra | Câu hỏi | Ví dụ test |
+| Check type | Question | Example test |
 | --- | --- | --- |
-| Authentication | Ai đang gọi? | Anonymous không được đọc API yêu cầu đăng nhập |
-| Phân quyền dọc | Người gọi có quyền thực hiện hành động này? | USER không được gọi endpoint admin |
-| Phân quyền ngang | Người gọi có quyền với bản ghi/đối tượng này? | Alice không đọc được order của Bob |
-| Tenant isolation | Đối tượng thuộc phạm vi tổ chức nào? | Thành viên tenant A không đọc dữ liệu tenant B |
+| Authentication | Who is calling? | Anonymous cannot read an API requiring login |
+| Vertical authorization | Does the caller have permission for this action? | USER cannot call an admin endpoint |
+| Horizontal authorization | Does the caller have permission for this specific record/object? | Alice cannot read Bob's order |
+| Tenant isolation | Which organization owns the object? | A tenant A member cannot read tenant B data |
 
-Một test chỉ chứng minh `ROLE_USER` gọi được `GET /api/orders/{id}` **chưa chứng minh** quyền sở hữu. Để kiểm tra ngang quyền, phải giữ role/scope như nhau và thay đổi **subject hoặc resource ID**.
+A test proving only that `ROLE_USER` can call `GET /api/orders/{id}` **does not prove** ownership enforcement. To test horizontal access, keep roles/scopes identical and change the **subject or resource ID**.
 
-## 3. Thiết kế fixture để phát hiện IDOR
+## 3. Designing Fixtures to Catch IDOR
 
-Tạo hai người dùng và hai tài nguyên:
+Create two users and two resources:
 
-| Chủ thể | Role/authority | Tài nguyên sở hữu |
+| Subject | Role/authority | Owned resource |
 | --- | --- | --- |
 | `alice` | `ROLE_USER`, `SCOPE_orders.read` | Order `1001` |
 | `bob` | `ROLE_USER`, `SCOPE_orders.read` | Order `2002` |
 
-Hai tài khoản có cùng quyền ở lớp HTTP. Chính sách nghiệp vụ là:
+Both accounts have identical permissions at the HTTP layer. The business policy is:
 
-- Alice đọc được order 1001.
-- Bob đọc được order 2002.
-- Alice không đọc được order 2002.
-- Bob không đọc được order 1001.
-- Anonymous không đọc được order nào.
+- Alice can read order 1001.
+- Bob can read order 2002.
+- Alice cannot read order 2002.
+- Bob cannot read order 1001.
+- Anonymous cannot read either order.
 
-Ma trận kỳ vọng:
+Expected matrix:
 
-| Danh tính request | `GET /api/orders/1001` | `GET /api/orders/2002` |
+| Request identity | `GET /api/orders/1001` | `GET /api/orders/2002` |
 | --- | ---: | ---: |
 | Anonymous | `401` | `401` |
 | Alice | `200` | `404` |
 | Bob | `404` | `200` |
 
-Ví dụ chọn `404` khi tài nguyên không tồn tại **trong phạm vi mà người gọi được phép nhìn thấy**. Như vậy, ID không tồn tại và ID thuộc người khác có cùng biểu hiện ở API. Một ứng dụng có thể chọn `403` để thể hiện rõ bị cấm; điều quan trọng là quyết định nhất quán và không trả nội dung tài nguyên trái phép.
+This example chooses `404` when the resource does not exist **within the scope the caller is permitted to see**. Thus, nonexistent IDs and another user's IDs look identical at the API boundary. An application may instead choose `403` to signal an explicit denial; what matters is consistency and never returning unauthorized resource content.
 
-### Sơ đồ đổi ID
+### ID-Swapping Flow
 
 ```mermaid
 flowchart TD
-    A[Alice đã xác thực] --> B[GET /api/orders/1001]
-    B --> C{Owner của order 1001?}
-    C -- Có --> D[Trả order 1001]
-    A --> E[Đổi ID thành 2002]
+    A[Authenticated Alice] --> B[GET /api/orders/1001]
+    B --> C{Owner of order 1001?}
+    C -- Yes --> D[Return order 1001]
+    A --> E[Swap ID to 2002]
     E --> F[GET /api/orders/2002]
-    F --> G{Owner của order 2002?}
-    G -- Không --> H[404 hoặc 403]
-    H --> I[Không trả dữ liệu Bob]
+    F --> G{Owner of order 2002?}
+    G -- No --> H[404 or 403]
+    H --> I[Do not return Bob's data]
 ```
 
-Một test tốt không chỉ kiểm tra status. Nó còn phải chứng minh body không chứa dữ liệu bí mật và request bị từ chối không làm thay đổi trạng thái hệ thống.
+A good test asserts more than just status codes. It must also prove the response body contains no secret data and that denied requests do not alter system state.
 
-## 4. Quy tắc quan trọng: owner lấy từ principal, không lấy từ client
+## 4. Key Rule: Derive the Owner from the Principal, Never from the Client
 
-Giả sử request body có trường `ownerId`:
+Suppose a request body contains an `ownerId` field:
 
 ```json
 {
@@ -96,21 +96,21 @@ Giả sử request body có trường `ownerId`:
 }
 ```
 
-Nếu server tin `ownerId` từ body để quyết định người gọi là ai, Bob có thể gửi `ownerId=alice` và sửa tài nguyên của Alice. Owner phải được suy ra từ danh tính đã xác thực, ví dụ `Authentication.getName()` hoặc claim `sub` của JWT đã được xác minh.
+If the server trusts `ownerId` from the body to decide who the caller is, Bob can send `ownerId=alice` and modify Alice's resources. The owner must be derived from the authenticated identity, such as `Authentication.getName()` or the `sub` claim of a verified JWT.
 
-Các nguồn đầu vào cần xem là **không đáng tin** cho tới khi server xác minh:
+Input sources that must be treated as **untrusted** until verified server-side:
 
-- ID trong path: `/api/orders/2002`.
-- ID trong query: `?orderId=2002`.
-- ID trong body: `{"orderId":"2002"}`.
-- Header tùy chỉnh: `X-User-Id`, `X-Owner-Id`, `X-Tenant-Id`.
-- ID của tài nguyên cha/con: `/users/alice/orders/2002`.
+- Path IDs: `/api/orders/2002`.
+- Query IDs: `?orderId=2002`.
+- Body IDs: `{"orderId":"2002"}`.
+- Custom headers: `X-User-Id`, `X-Owner-Id`, `X-Tenant-Id`.
+- Parent/child resource IDs: `/users/alice/orders/2002`.
 
-Client được phép chỉ ra **đối tượng muốn thao tác**. Client không được tự khai danh tính hoặc quan hệ sở hữu để cấp quyền cho chính mình.
+The client may specify **which target object** it wants to act on. The client must never self-declare identity or ownership relationships to grant itself access.
 
-## 5. Bảo vệ bằng truy vấn theo owner
+## 5. Protecting via Owner-Scoped Queries
 
-Một cách an toàn là kết hợp resource ID với owner trong truy vấn dữ liệu. Với Spring Data JPA:
+A safe approach is combining the resource ID with the owner in the data query. With Spring Data JPA:
 
 ```java
 interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
@@ -121,7 +121,7 @@ interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ```
 
-Service lấy subject từ `Authentication`:
+The service takes the subject from `Authentication`:
 
 ```java
 @Service
@@ -157,9 +157,9 @@ class OrderService {
 record OrderView(UUID id, String title) {}
 ```
 
-Truy vấn `findByIdAndOwnerSubject` chỉ trả bản ghi khi **cả ID lẫn owner đều khớp**. Nếu Bob yêu cầu order của Alice, repository trả `Optional.empty()` và service trả `404`.
+The `findByIdAndOwnerSubject` query returns a record only when **both ID and owner match**. If Bob requests Alice's order, the repository returns `Optional.empty()` and the service returns `404`.
 
-Controller truyền Authentication do Spring Security cung cấp:
+The controller passes the `Authentication` provided by Spring Security:
 
 ```java
 @RestController
@@ -195,11 +195,11 @@ class OrderController {
 record CreateOrderRequest(String title, String ownerSubject) {}
 ```
 
-Không dùng `findById(id)` rồi trả entity trước, sau đó mới quyết định có được xem hay không. Cũng không tải toàn bộ bảng rồi lọc bằng Java nếu query có thể giới hạn ngay tại database. Cách query theo owner giúp giảm nguy cơ quên kiểm tra ở một nhánh xử lý khác và tránh tải dữ liệu ngoài phạm vi.
+Do not call `findById(id)` and load/return the entity first before deciding whether viewing is allowed. Also do not load the entire table and filter in Java when the query can restrict rows directly at the database. Owner-scoped querying reduces the chance of missing a check in another branch and avoids loading out-of-scope data.
 
-### Phân quyền ở HTTP vẫn cần thiết
+### HTTP-Layer Authorization Is Still Required
 
-Query theo owner không thay thế authentication hoặc scope:
+Owner-scoped queries do not replace authentication or scopes:
 
 ```java
 @Bean
@@ -220,13 +220,13 @@ SecurityFilterChain orderSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Ở đây HTTP layer xác nhận người gọi có scope đọc order; service xác nhận order có thuộc người gọi hay không. Hai điều kiện giải quyết hai câu hỏi khác nhau.
+Here the HTTP layer confirms the caller holds the order-reading scope; the service confirms the order belongs to the caller. The two checks answer two different questions.
 
-## 6. Kiểm thử MockMvc: đổi ID giữa hai người cùng role
+## 6. Testing MockMvc: Swapping IDs Between Two Same-Role Users
 
-Để test có giá trị, cần chạy qua Spring Security filter chain và service/repository thực hoặc fixture dữ liệu có kiểm soát. Nếu mock toàn bộ `OrderService`, test chỉ kiểm tra controller gọi mock; logic owner trong service không được thực thi.
+For the test to be meaningful, it must run through the Spring Security filter chain and the real service/repository or controlled data fixtures. If you mock the entire `OrderService`, the test only checks that the controller calls the mock; the ownership logic inside the service is never executed.
 
-Ví dụ integration test dùng Spring Boot, MockMvc và database test:
+Integration test example using Spring Boot, MockMvc, and a test database:
 
 ```java
 @SpringBootTest
@@ -299,30 +299,30 @@ class HorizontalOrderAuthorizationTest {
 }
 ```
 
-Ví dụ lược bỏ `import` và constructor/entity getters. Cần static imports từ MockMvc, MockMvcResultMatchers và Hamcrest như `not`, `containsString`; test context phải có cấu hình authentication tương thích. `@WithMockUser` tạo Authentication giả lập với username/authority đã chỉ định; nó không xác minh mật khẩu hoặc JWT.
+The example omits `import` statements and entity constructors/getters. You need static imports from MockMvc, MockMvcResultMatchers, and Hamcrest such as `not` and `containsString`; the test context must have a compatible authentication configuration. `@WithMockUser` creates a mock Authentication with the specified username/authorities; it does not verify passwords or JWTs.
 
-Điểm quan trọng của cặp test Alice/Bob:
+Key traits of the Alice/Bob test pair:
 
-- Cùng `ROLE_USER` và `SCOPE_orders.read`.
-- Cùng endpoint và method.
-- Chỉ đổi username hoặc resource ID.
-- Request chéo chủ sở hữu phải thất bại.
+- Identical `ROLE_USER` and `SCOPE_orders.read`.
+- Identical endpoint and HTTP method.
+- Only username or resource ID changes.
+- Cross-owner requests must fail.
 
-Đây là bằng chứng trực tiếp cho kiểm soát truy cập ngang quyền.
+This is direct proof of horizontal access control.
 
-### Vì sao không mock service?
+### Why Not Mock the Service?
 
-Nếu viết:
+If you write:
 
 ```java
 @MockitoBean OrderService orderService;
 ```
 
-thì `@PreAuthorize` hoặc logic ownership trong service thật có thể không chạy. Controller chỉ gọi mock đã được lập trình trả kết quả. Test đó hữu ích cho controller contract, nhưng không chứng minh server ngăn IDOR. Để kiểm tra ownership, giữ service/policy thật và mock ở ranh giới dữ liệu nếu cần; tốt hơn nữa là dùng database test cho repository query.
+then `@PreAuthorize` or ownership logic in the real service might never execute. The controller simply invokes a mock programmed to return canned results. Such a test is useful for the controller contract, yet does not prove the server blocks IDOR. To test ownership, keep the real service/policy and mock at the data boundary if needed; better yet, use a test database for repository queries.
 
-## 7. Kiểm tra danh sách và tìm kiếm, không chỉ endpoint theo ID
+## 7. Testing Listings and Search, Not Just By-ID Endpoints
 
-Một ứng dụng có thể bảo vệ `GET /api/orders/{id}` nhưng lại để lộ dữ liệu qua danh sách:
+An application might protect `GET /api/orders/{id}` while leaking data through its listing endpoint:
 
 ```java
 @GetMapping("/api/orders")
@@ -333,7 +333,7 @@ List<OrderView> list() {
 }
 ```
 
-Nếu endpoint này chỉ yêu cầu scope đọc, Alice có thể xem tất cả order. Hãy lọc ngay trong truy vấn:
+If this endpoint only checks the read scope, Alice can view everyone's orders. Filter directly in the query:
 
 ```java
 @GetMapping("/api/orders")
@@ -360,24 +360,24 @@ void listContainsOnlyAlicesOrders() throws Exception {
 }
 ```
 
-Với pagination, sorting, search và export, owner filter phải được áp dụng trước khi phân trang/tổng hợp. Không tải mọi bản ghi rồi lọc ở tầng hiển thị; điều đó có thể làm sai tổng số, lộ metadata hoặc đưa dữ liệu ngoài phạm vi vào cache/log.
+With pagination, sorting, search, and exports, the owner filter must be applied before paging/aggregation. Do not load all records and filter at the presentation layer; that can corrupt totals, leak metadata, or place out-of-scope data into caches/logs.
 
-## 8. Đổi ID trong query, body và nested resource
+## 8. Swapping IDs in Query Parameters, Bodies, and Nested Resources
 
-IDOR không chỉ xuất hiện ở path variable. Cần kiểm tra mọi vị trí client có thể điều khiển định danh.
+IDOR does not occur only in path variables. Test every place a client can control an identifier.
 
-| Vị trí ID | Ví dụ request | Rủi ro |
+| ID location | Example request | Risk |
 | --- | --- | --- |
-| Path | `GET /api/orders/2002` | Thay ID trực tiếp trên URL |
-| Query | `GET /api/order-detail?orderId=2002` | Endpoint truy vấn dùng ID do client gửi |
-| JSON body | `POST /api/orders/2002/notes` với `{"orderId":"2002"}` | Body chứa ID khác với tài nguyên cha trên path |
-| Nested path | `GET /api/users/alice/orders/2002` | User ID trên path không khớp principal hoặc order owner |
-| Header | `X-Owner-Id: alice` | Client tự khai owner |
-| Bulk array | `DELETE /api/orders` với danh sách ID | Một số ID thuộc người khác |
+| Path | `GET /api/orders/2002` | Changing ID directly in the URL |
+| Query | `GET /api/order-detail?orderId=2002` | Query endpoint uses client-sent ID |
+| JSON body | `POST /api/orders/2002/notes` with `{"orderId":"2002"}` | Body carries a different ID than the parent resource in path |
+| Nested path | `GET /api/users/alice/orders/2002` | User ID in path does not match principal or order owner |
+| Header | `X-Owner-Id: alice` | Client self-declares owner |
+| Bulk array | `DELETE /api/orders` with ID list | Some IDs belong to other users |
 
-### Query parameter
+### Query Parameter
 
-Với endpoint `GET /api/order-detail?orderId=...`, service vẫn phải truy vấn theo ID và owner:
+For `GET /api/order-detail?orderId=...`, the service must still query by both ID and owner:
 
 ```java
 @GetMapping("/api/order-detail")
@@ -388,7 +388,7 @@ OrderView detail(
 }
 ```
 
-Test thay ID:
+ID-swap test:
 
 ```java
 @Test
@@ -400,21 +400,21 @@ void queryParameterCannotSelectAnotherUsersOrder() throws Exception {
 }
 ```
 
-### ID trong body không thể ghi đè owner
+### Body IDs Must Not Override the Owner
 
-Khi tạo tài nguyên, owner phải lấy từ principal:
+When creating a resource, the owner must come from the principal:
 
 ```java
 record CreateOrderRequest(String title, String ownerSubject) {}
 ```
 
-Trong ví dụ này, trường `ownerSubject` trong request DTO nên được loại bỏ khỏi contract nếu client không có quyền chỉ định owner; nếu vẫn tồn tại vì lý do tương thích, server phải bỏ qua và không dùng nó để cấp quyền. Một cách rõ hơn:
+In this example, `ownerSubject` in the request DTO should be removed from the contract if clients are not allowed to assign owners; if kept for compatibility, the server must ignore it and never use it for authorization. Better yet:
 
 ```java
 record CreateOrderRequest(String title) {}
 ```
 
-Test gửi owner giả:
+Spoofed-owner test:
 
 ```java
 @Test
@@ -432,11 +432,11 @@ void clientCannotCreateOrderForAliceBySpoofingOwner() throws Exception {
 }
 ```
 
-Test gửi CSRF hợp lệ vì cấu hình HTTP Basic ở ví dụ vẫn giữ CSRF mặc định. Test cần chứng minh tài nguyên mới thuộc Bob, dù request cố gửi owner Alice; service chỉ dùng `authentication.getName()` để gán owner.
+The test sends valid CSRF because the example HTTP Basic configuration keeps default CSRF enabled. The test proves the new resource belongs to Bob even though the request tried to send Alice as owner; the service uses only `authentication.getName()` to set the owner.
 
-### Nested resource
+### Nested Resources
 
-Với `/api/users/{userId}/orders/{orderId}`, server phải xác minh cả user cha lẫn order:
+For `/api/users/{userId}/orders/{orderId}`, the server must validate both the parent user and the order:
 
 ```java
 OrderView readUserOrder(
@@ -448,11 +448,11 @@ OrderView readUserOrder(
 }
 ```
 
-Chỉ kiểm tra `userId` không đủ: order vẫn phải thuộc principal. Chỉ kiểm tra order owner cũng không đủ nếu response hoặc nghiệp vụ còn dùng user ID trên path để tải thông tin người khác.
+Checking `userId` alone is insufficient: the order must still belong to the principal. Checking only order ownership is also insufficient if the response or business logic uses the path user ID to load another user's details.
 
-## 9. Kiểm thử thao tác ghi: không chỉ trả lỗi mà còn không đổi dữ liệu
+## 9. Testing Write Operations: Not Just Returning an Error, Also Leaving Data Untouched
 
-Với thao tác `PATCH`/`DELETE`, một ca âm phải chứng minh dữ liệu không thay đổi. Ví dụ service chỉ tìm bản ghi thuộc owner:
+For `PATCH`/`DELETE`, negative tests must prove data remained unchanged. Example service loading only records owned by the caller:
 
 ```java
 @Transactional
@@ -483,17 +483,17 @@ void aliceCannotRenameBobsOrder() throws Exception {
 }
 ```
 
-Test phải đọc lại từ database trong cùng test transaction hoặc sau khi flush/clear persistence context để tránh chỉ nhìn thấy entity còn nằm trong first-level cache. Với test có transaction rollback, hãy bảo đảm việc đọc lại phản ánh dữ liệu sau thao tác được kiểm tra.
+The test must re-read from the database within the same test transaction or after flushing/clearing the persistence context so it does not merely read a stale entity from the first-level cache. In transactional tests that roll back, ensure the re-read reflects state after the tested operation.
 
-### Tránh lỗi TOCTOU
+### Avoiding TOCTOU Bugs
 
-Không nên thực hiện:
+Do not perform:
 
-1. Tìm order theo ID.
-2. Kiểm tra owner trong Java.
-3. Sau đó gọi một câu update chỉ theo ID.
+1. Find order by ID.
+2. Check owner in Java.
+3. Then run an update matching only by ID.
 
-Giữa bước kiểm tra và bước cập nhật, trạng thái hoặc quan hệ sở hữu có thể thay đổi. Với thao tác quan trọng, giữ điều kiện owner trong câu truy vấn ghi:
+Between the check and the update, state or ownership may change. For critical mutations, keep the owner condition inside the write query:
 
 ```sql
 UPDATE orders
@@ -502,11 +502,11 @@ WHERE id = :orderId
   AND owner_subject = :authenticatedSubject
 ```
 
-Kiểm tra số hàng được cập nhật. Nếu bằng 0, tài nguyên không thuộc phạm vi hoặc không tồn tại. Với tenant, thêm `tenant_id` vào điều kiện. Cơ chế optimistic locking/versioning hoặc transaction phù hợp cũng có thể cần thiết khi dữ liệu thay đổi đồng thời.
+Check the affected row count. If it is 0, the resource is out of scope or does not exist. For multi-tenant apps, include `tenant_id` in the condition. Optimistic locking/versioning or proper transaction isolation may also be needed under concurrent updates.
 
-## 10. WebTestClient: kiểm tra ngang quyền trên WebFlux
+## 10. WebTestClient: Testing Horizontal Access on WebFlux
 
-Với Reactive, repository có thể khai báo:
+In Reactive, the repository can declare:
 
 ```java
 interface ReactiveOrderRepository
@@ -518,7 +518,7 @@ interface ReactiveOrderRepository
 }
 ```
 
-Service đọc danh tính từ Reactor Security Context:
+The service reads identity from Reactor Security Context:
 
 ```java
 @Service
@@ -545,9 +545,9 @@ class ReactiveOrderService {
 }
 ```
 
-Trong Reactive pipeline, không dựa vào `SecurityContextHolder` dạng ThreadLocal của Servlet. Dùng `ReactiveSecurityContextHolder` hoặc truyền principal theo cách phù hợp với thiết kế service.
+In a reactive pipeline, do not rely on Servlet's `ThreadLocal` `SecurityContextHolder`. Use `ReactiveSecurityContextHolder` or pass the principal according to your service design.
 
-Test với `WebTestClient`:
+Tests with `WebTestClient`:
 
 ```java
 @WebFluxTest(ReactiveOrderController.class)
@@ -587,11 +587,11 @@ class ReactiveHorizontalOrderAuthorizationTest {
 }
 ```
 
-Đoạn test giả định reactive repository có dữ liệu fixture cho hai ID và `ReactiveOrderController` gọi service thật. `mockUser` thuộc `SecurityMockServerConfigurers`; nếu tự bind WebTestClient, bảo đảm client đi qua `SecurityWebFilterChain`.
+This snippet assumes the reactive repository has fixture data for both IDs and `ReactiveOrderController` calls the real service. `mockUser` comes from `SecurityMockServerConfigurers`; if binding `WebTestClient` manually, ensure requests pass through `SecurityWebFilterChain`.
 
-### Khi principal là JWT
+### When the Principal Is a JWT
 
-Nếu service đọc claim `sub` hoặc tenant từ JWT, dùng `mockJwt()` thay vì `mockUser()`:
+If the service reads the `sub` or tenant claim from a JWT, use `mockJwt()` instead of `mockUser()`:
 
 ```java
 client.mutateWith(mockJwt()
@@ -602,85 +602,85 @@ client.mutateWith(mockJwt()
     .expectStatus().isNotFound();
 ```
 
-Tương tự ở Servlet, `jwt()` của MockMvc có thể đặt subject và authority. Các helper này giả lập một JWT principal để kiểm tra authorization; chúng **không** xác minh chữ ký, issuer, audience, hạn sử dụng hoặc bộ chuyển đổi claim của decoder thật. Nếu mục tiêu là kiểm tra authentication JWT, cần integration test gửi Bearer token qua Resource Server thực tế.
+Similarly on Servlet, MockMvc's `jwt()` can set subject and authorities. These helpers mock a JWT principal to test authorization; they do **not** verify signature, issuer, audience, expiration, or claim conversion of a real decoder. When testing JWT authentication, write integration tests sending Bearer tokens through the real Resource Server.
 
-## 11. ID tuần tự, UUID và khả năng dò tài nguyên
+## 11. Sequential IDs, UUIDs, and Resource Enumeration
 
-ID tuần tự như `1001` dễ bị tăng/giảm để dò dữ liệu. Chuyển sang UUID hoặc ID ngẫu nhiên làm khó việc đoán ID nhưng **không giải quyết lỗi phân quyền**:
+Sequential IDs such as `1001` are trivial to increment/decrement to probe records. Switching to UUIDs or random IDs makes guessing harder, yet **does not fix broken authorization**:
 
-| Biện pháp | Tác dụng | Có thay authorization không? |
+| Measure | Effect | Replaces authorization? |
 | --- | --- | --- |
-| UUID khó đoán | Giảm khả năng đoán ID | Không |
-| Rate limiting | Giảm tốc độ dò ID | Không |
-| Ẩn ID trên giao diện | Giảm lộ thông tin trong một số luồng | Không |
-| Query theo owner/tenant | Giới hạn bản ghi mà principal có thể truy cập | Có, là một phần kiểm soát authorization |
-| Test đổi ID | Phát hiện truy cập chéo chủ sở hữu | Là bằng chứng kiểm thử quan trọng |
+| Hard-to-guess UUID | Reduces ID guessability | No |
+| Rate limiting | Slows ID probing | No |
+| Hiding IDs in the UI | Reduces exposure in some flows | No |
+| Owner/tenant-scoped query | Restricts records a principal can access | Yes, part of authorization control |
+| ID-swapping test | Catches cross-owner access | Essential test evidence |
 
-Đừng coi việc ID khó đoán là hàng rào bảo mật. ID có thể bị lộ qua URL được chia sẻ, log, export, email, response khác hoặc tham chiếu từ client.
+Never treat unguessable IDs as a security boundary. IDs can leak via shared URLs, logs, exports, emails, other responses, or client references.
 
-## 12. Bulk operations, attachment và các đường dẫn phụ
+## 12. Bulk Operations, Attachments, and Secondary Paths
 
-Kẻ tấn công không nhất thiết đổi một ID duy nhất. Các trường hợp cần test:
+Attackers do not always swap a single ID. Cases to test:
 
-- **Bulk delete:** Alice gửi danh sách `[1001, 2002]` trong đó 2002 thuộc Bob. Chính sách cần xác định thao tác là atomic (từ chối toàn bộ) hay xử lý từng phần; không được xóa tài nguyên Bob.
-- **Attachment:** `/api/orders/2002/attachments/9` phải xác minh attachment 9 thuộc order 2002 và order đó thuộc Alice.
-- **Export/download:** đường dẫn tải file phải kiểm tra cùng ownership như endpoint đọc dữ liệu; không dựa vào URL file khó đoán.
-- **Nested route:** kiểm tra quan hệ giữa parent ID và child ID, tránh child của Bob được trả dưới parent của Alice.
-- **Search/filter:** query có `ownerId` do client gửi phải bị ràng buộc với principal, không cho phép đổi sang owner khác.
+- **Bulk delete:** Alice submits `[1001, 2002]` where `2002` belongs to Bob. Policy must define whether the operation is atomic (reject all) or partial; Bob's resource must never be deleted.
+- **Attachments:** `/api/orders/2002/attachments/9` must verify that attachment 9 belongs to order 2002 and that order belongs to Alice.
+- **Exports/downloads:** file download paths must enforce the exact same ownership checks as read endpoints; never rely on hard-to-guess file URLs.
+- **Nested routes:** verify the relationship between parent ID and child ID so Bob's child cannot be returned under Alice's parent.
+- **Search/filter:** client-supplied `ownerId` query parameters must be constrained to the principal, never allowing switching to another owner.
 
-Với bulk request, có thể viết query theo owner:
+For bulk requests, write an owner-scoped query:
 
 ```java
 int deleteOwnedOrders(
         Collection<UUID> ids, String ownerSubject);
 ```
 
-Repository phải thực hiện điều kiện tương đương `WHERE id IN (:ids) AND owner_subject = :owner`. Kiểm tra số lượng bản ghi bị tác động và chính sách atomicity. Không lặp qua ID rồi xóa bằng `deleteById(id)` mà không xác minh owner cho từng bản ghi.
+The repository must execute the equivalent of `WHERE id IN (:ids) AND owner_subject = :owner`. Verify the affected row count and atomicity policy. Never loop over IDs and call `deleteById(id)` without verifying ownership per record.
 
-## 13. Chọn 403 hay 404 và tránh rò rỉ dữ liệu
+## 13. Choosing 403 vs. 404 and Preventing Data Leakage
 
-Hai phản hồi phổ biến:
+Two common responses:
 
-| Status | Cách hiểu | Khi phù hợp |
+| Status | Interpretation | When appropriate |
 | --- | --- | --- |
-| `403 Forbidden` | Người gọi đã xác thực nhưng không được phép truy cập đối tượng | API muốn thể hiện rõ quyết định authorization |
-| `404 Not Found` | Không tiết lộ tài nguyên có tồn tại ngoài phạm vi hay không | API muốn che giấu sự tồn tại của ID thuộc người khác |
+| `403 Forbidden` | Caller is authenticated yet not permitted to access the object | API wants to state authorization denial explicitly |
+| `404 Not Found` | Does not disclose whether out-of-scope resources exist | API wants to hide the existence of another user's IDs |
 
-Nếu dùng `404`, hãy bảo đảm bản ghi không tồn tại và bản ghi thuộc người khác có phản hồi tương đương về status/body theo hợp đồng. Không trả tên owner, title, tenant, số lượng hoặc metadata của tài nguyên bị từ chối.
+If using `404`, ensure nonexistent records and another user's records return equivalent status and body per contract. Never return the owner's name, title, tenant, count, or metadata of a denied resource.
 
-Test âm nên xác minh:
+Negative tests should verify:
 
-- Status theo chính sách.
-- Response body không chứa dữ liệu của chủ sở hữu khác.
-- Không có event, email, notification hoặc side effect được phát.
-- Database không bị thay đổi.
-- Audit log ghi đúng principal và resource attempt nhưng không ghi dữ liệu nhạy cảm quá mức.
+- Status matches policy.
+- Response body contains no data belonging to another owner.
+- No events, emails, notifications, or side effects are emitted.
+- Database remains unmodified.
+- Audit logs record the principal and attempted resource without logging excessive sensitive data.
 
-Không dùng status duy nhất làm bằng chứng rằng mọi lớp đã an toàn. Một controller có thể trả 404 nhưng đã tải hoặc log dữ liệu trái phép trước đó.
+Never use status alone as proof that all layers are safe. A controller could return `404` after already loading or logging unauthorized data.
 
-## 14. Checklist kiểm thử IDOR
+## 14. IDOR Testing Checklist
 
-Trước khi hoàn thành một endpoint có resource ID, kiểm tra:
+Before marking an endpoint accepting a resource ID complete, check:
 
-| Câu hỏi | Ca kiểm thử |
+| Question | Test case |
 | --- | --- |
-| Owner đọc được tài nguyên của mình? | Positive: Alice → order Alice |
-| Người cùng role nhưng khác owner bị chặn? | Negative: Alice → order Bob |
-| Đổi ngược ID cũng bị chặn? | Negative: Bob → order Alice |
-| Anonymous bị chặn? | Không có Authentication |
-| Principal thiếu scope bị chặn? | Cùng owner nhưng bỏ authority |
-| ID ở query/body/header có thể giả mạo owner? | Thử thay ID và owner field |
-| Nested resource có khớp parent? | Child của Bob dưới parent Alice |
-| Danh sách/search/export chỉ chứa dữ liệu được phép? | So sánh ID trong response |
-| Write/delete bị từ chối có giữ nguyên dữ liệu? | Đọc lại DB sau request |
-| Bulk operation xử lý ID trái phép đúng chính sách? | Danh sách trộn ID own/foreign |
-| UUID khó đoán có bị coi là bảo vệ? | Thay ID bằng ID hợp lệ của user khác |
+| Can the owner read their own resource? | Positive: Alice → Alice's order |
+| Is another user with the same role blocked? | Negative: Alice → Bob's order |
+| Is swapping the ID in reverse also blocked? | Negative: Bob → Alice's order |
+| Is anonymous blocked? | No Authentication |
+| Is a principal missing the scope blocked? | Same owner without authority |
+| Can IDs in query/body/headers spoof the owner? | Try swapping ID and owner fields |
+| Do nested resources match the parent? | Bob's child under Alice's parent |
+| Do listings/search/exports contain only permitted data? | Assert IDs in response |
+| Do denied writes/deletes preserve existing data? | Re-read DB after request |
+| Do bulk operations handle unauthorized IDs per policy? | Mixed list of own and foreign IDs |
+| Are unguessable UUIDs relied upon as protection? | Swap ID with another user's valid ID |
 
-Một test hồi quy hiệu quả phải giữ cùng quyền HTTP cho hai người dùng và chỉ thay đổi quan hệ giữa principal với tài nguyên. Nếu một ca âm thất bại do thiếu scope, nó chưa chứng minh được owner check.
+An effective regression test keeps HTTP permissions identical for both users and changes only the principal-to-resource relationship. If a negative test fails due to a missing scope, it has not yet proved ownership enforcement.
 
-## 15. Thực hành: phát hiện và sửa IDOR trên API hóa đơn
+## 15. Practice: Detect and Fix IDOR on an Invoices API
 
-Một API có:
+An API exposes:
 
 ```text
 GET    /api/invoices/{invoiceId}
@@ -689,16 +689,16 @@ GET    /api/invoices?customerId=...
 POST   /api/invoices/bulk-export
 ```
 
-Chính sách: mỗi nhân viên chỉ đọc/sửa hóa đơn của khách hàng được phân công; quản lý có thể truy cập các hóa đơn trong phạm vi nhóm mình. Tất cả người dùng có cùng `SCOPE_invoices.read` ở lớp HTTP.
+Policy: each employee may read/edit invoices only for their assigned customers; managers may access invoices within their team's scope. All users hold the same `SCOPE_invoices.read` at the HTTP layer.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Tạo hai principal cùng role/scope nhưng có customer assignment khác nhau và ít nhất hai invoice.
-2. Viết test chủ sở hữu đọc được invoice của mình, đổi ID sang invoice người khác thì bị từ chối, rồi đổi ngược lại để xác nhận tính đối xứng.
-3. Thử thay `customerId` trong query và `invoiceId` trong body; server phải lấy assignment/owner từ nguồn tin cậy.
-4. Kiểm tra nested attachment và bulk export để không có ID ngoài phạm vi.
-5. Với PATCH, xác minh invoice của người khác không thay đổi sau request bị từ chối.
-6. Dùng MockMvc cho Servlet hoặc WebTestClient cho Reactive; giữ service/policy thật trong test ownership.
-7. Nếu API dùng JWT, bổ sung test converter/decoder riêng khi cần xác minh claim subject; không coi `jwt()`/`mockJwt()` là kiểm thử chữ ký token.
+1. Create two principals with the same role/scope but different customer assignments, and at least two invoices.
+2. Write tests where an owner reads their own invoice, swaps the ID to another user's invoice and is denied, then reverses the swap to verify symmetry.
+3. Try changing `customerId` in the query and `invoiceId` in the body; the server must obtain assignments/ownership from a trusted source.
+4. Check nested attachments and bulk exports to ensure no out-of-scope IDs leak.
+5. For `PATCH`, verify that another user's invoice remains unchanged after denied requests.
+6. Use MockMvc for Servlet or WebTestClient for Reactive; keep the real service/policy in ownership tests.
+7. If the API uses JWTs, add separate converter/decoder tests when verifying subject claims; never treat `jwt()`/`mockJwt()` as signature verification.
 
-**Tiêu chí hoàn thành:** đổi ID không giúp người dùng cùng quyền đọc/sửa dữ liệu của nhau; owner luôn lấy từ danh tính đã xác thực; mọi đường dẫn truy cập đối tượng đều kiểm tra quyền; ca âm không làm lộ body hoặc tạo side effect; danh sách, bulk và nested resource được bảo vệ như endpoint theo ID.
+**Completion criteria:** swapping IDs never lets users with identical permissions read/modify each other's data; ownership is always derived from the authenticated identity; every object-access path checks permissions; negative tests leak no response body and trigger no side effects; and listings, bulk endpoints, and nested resources are protected just like by-ID endpoints.

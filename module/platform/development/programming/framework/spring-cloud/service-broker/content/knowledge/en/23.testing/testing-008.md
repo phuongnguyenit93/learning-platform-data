@@ -1,107 +1,107 @@
-# Kiểm thử yêu cầu lặp, thao tác cạnh tranh và khởi động lại broker
+# Testing Repeated Requests, Concurrent Operations, and Broker Restarts
 
-Một service broker theo Open Service Broker API (OSB API) phải chịu được những tình huống thường gặp trong môi trường phân tán: platform gửi lại cùng một request sau timeout, hai request cùng thay đổi một service instance, worker nhận message nhiều lần hoặc broker khởi động lại giữa lúc provider đang tạo tài nguyên. Nếu chỉ kiểm thử đường đi thành công một lần, broker có thể hoạt động tốt trong môi trường phát triển nhưng tạo tài nguyên trùng, mất operation hoặc ghi sai trạng thái khi chạy production.
+A service broker following the Open Service Broker API (OSB API) must withstand common distributed-system scenarios: the platform re-sends the same request after a timeout, two requests mutate the same service instance concurrently, a worker receives duplicate messages, or the broker restarts while the provider is provisioning a resource. If only the single-run happy path is tested, the broker may work in development yet create duplicate resources, drop operations, or persist wrong state in production.
 
-Ba nhóm tình huống cần kiểm thử có quan hệ chặt chẽ:
+Three closely related test categories are required:
 
-- **Yêu cầu lặp (duplicate/retry):** cùng một thao tác được gửi lại vì client không nhận được response hoặc chủ động retry.
-- **Thao tác cạnh tranh (concurrency):** nhiều request hoặc worker cùng tác động lên một instance, binding hoặc operation.
-- **Khởi động lại broker (restart/recovery):** process dừng ở bất kỳ thời điểm nào rồi khởi động lại, trong khi request, operation hoặc provider call chưa hoàn tất.
+- **Repeated requests (duplicate/retry):** the same operation is resent because the client missed the response or intentionally retried.
+- **Concurrent operations (concurrency):** multiple requests or workers act on the same instance, binding, or operation simultaneously.
+- **Broker restarts (restart/recovery):** a process stops at any point and restarts while requests, operations, or provider calls are incomplete.
 
-Mục tiêu kiểm thử là chứng minh broker giữ được tính idempotent, bảo vệ state transition, không thất lạc công việc đã chấp nhận và có thể phục hồi trạng thái từ dữ liệu bền vững. Bài học này trình bày chiến lược kiểm thử từ HTTP contract tới database, queue và provider adapter; xây dựng kịch bản lỗi có kiểm soát; đồng thời xác định các invariant cần được giữ sau retry, race condition và restart.
+The testing goal is to prove the broker maintains idempotency, protects state transitions, never loses accepted work, and can recover state from durable storage. This lesson covers testing strategies from the HTTP contract down to the database, queue, and provider adapter; designing controlled failure scenarios; and defining invariants that must hold after retries, race conditions, and restarts.
 
-## 1. Vì sao cần kiểm thử các tình huống phân tán?
+## 1. Why Test Distributed Scenarios?
 
-Một request provision có thể đi qua nhiều thành phần:
+A provision request can traverse multiple components:
 
-1. Platform gửi HTTP request tới broker.
-2. Broker xác thực request và kiểm tra service/plan.
-3. Broker ghi service instance, operation và outbox event.
-4. Broker trả kết quả đồng bộ hoặc HTTP 202.
-5. Relay publish job vào queue.
-6. Worker gọi provider API.
-7. Provider tạo tài nguyên và có thể trả provider operation ID riêng.
-8. Worker cập nhật mapping và trạng thái.
-9. Platform truy vấn last_operation.
+1. The platform sends an HTTP request to the broker.
+2. The broker authenticates the request and validates service/plan.
+3. The broker writes the service instance, operation, and outbox event.
+4. The broker returns a synchronous result or HTTP 202.
+5. The relay publishes the job to a queue.
+6. A worker calls the provider API.
+7. The provider creates the resource and may return its own provider operation ID.
+8. The worker updates the mapping and state.
+9. The platform polls `last_operation`.
 
-Giữa bất kỳ hai bước nào, mạng có thể timeout, process có thể bị kill hoặc message có thể được giao lại. Một kết quả timeout không chứng minh provider chưa thực hiện request. Một message được giao hai lần không chứng minh queue bị lỗi. Một worker bị dừng không có nghĩa operation đã thất bại.
+Between any two steps, networks can time out, processes can be killed, or messages can be redelivered. A timeout does not prove the provider never executed the request. A duplicated message does not prove the queue is broken. A stopped worker does not mean the operation failed.
 
 ~~~mermaid
 flowchart TD
-    A[Platform gửi request] --> B[Broker nhận và xác thực]
+    A[Platform sends request] --> B[Broker receives and authenticates]
     B --> C[Commit instance + operation + outbox]
-    C --> D[Trả response]
-    C --> E[Relay publish job]
-    E --> F[Worker xử lý]
+    C --> D[Return response]
+    C --> E[Relay publishes job]
+    E --> F[Worker processes]
     F --> G[Provider API]
-    G --> H[Worker lưu kết quả]
-    H --> I[Platform polling last_operation]
+    G --> H[Worker persists result]
+    H --> I[Platform polls last_operation]
     X[Timeout / crash / duplicate] -.-> B
     X -.-> E
     X -.-> F
     X -.-> G
 ~~~
 
-Kiểm thử cần xác minh không chỉ HTTP response mà cả trạng thái bền vững và tác dụng phụ phía provider. Ví dụ platform gửi provision hai lần có thể nhận hai response 202, nhưng broker vẫn chỉ được tạo một logical operation và một provider resource.
+Tests must verify not only HTTP responses but also durable state and provider-side effects. For instance, a platform sending provision twice may receive two 202 responses, yet the broker must still create only one logical operation and one provider resource.
 
-## 2. Xác định invariant trước khi viết test
+## 2. Defining Invariants Before Writing Tests
 
-Invariant là điều kiện phải luôn đúng dù request bị retry, worker chạy đồng thời hoặc process restart.
+An invariant is a condition that must always remain true even under request retries, concurrent workers, or process restarts.
 
-Một số invariant quan trọng:
+Important invariants include:
 
-| Phạm vi | Invariant cần giữ |
+| Scope | Invariant to Preserve |
 |---|---|
-| Service instance | Một OSB instance ID không được đại diện cho hai tài nguyên provider ngoài ý muốn |
-| Operation | Retry cùng một request không tạo operation độc lập nếu contract yêu cầu nhận diện là cùng thao tác |
-| Provider resource | Một idempotency key không tạo nhiều resource |
-| Binding | Một binding ID chỉ ánh xạ tới một binding logic và đúng instance |
-| State transition | Không chuyển instance từ DEPROVISIONING về ACTIVE do một worker cũ |
-| Queue | Message giao lặp không lặp lại tác dụng phụ |
-| Outbox | Event đã commit không bị mất khi relay hoặc broker restart |
-| Worker | Một operation không bị nhiều worker thực thi đồng thời ngoài chính sách |
-| Last operation | Platform đọc được trạng thái bền vững và nhất quán |
-| Tenant | Request của tenant này không thay đổi tài nguyên tenant khác |
+| Service instance | One OSB instance ID must not represent two unintended provider resources |
+| Operation | Retrying the same request does not create an independent operation when the contract identifies it as the same action |
+| Provider resource | One idempotency key never creates multiple resources |
+| Binding | One binding ID maps to a single logical binding and the right instance |
+| State transition | An instance never transitions from DEPROVISIONING back to ACTIVE due to a stale worker |
+| Queue | Redelivered messages do not repeat side effects |
+| Outbox | Committed events are never lost when a relay or broker restarts |
+| Worker | One operation is not executed concurrently by multiple workers outside policy |
+| Last operation | The platform reads durable, consistent state |
+| Tenant | One tenant's requests never modify another tenant's resources |
 
-Viết invariant thành điều kiện kiểm tra cụ thể. Ví dụ sau hai request provision giống nhau:
+Write invariants as concrete verification checks. For example, after two identical provision requests:
 
-- Chỉ có một bản ghi service instance.
-- Chỉ có một operation logic đang đại diện cho request đó.
-- Provider fake ghi nhận một resource được tạo.
-- Hai response phù hợp với semantics idempotency của endpoint.
-- last_operation trả cùng trạng thái operation.
-- Không có bản ghi binding hoặc resource mapping mồ côi.
+- Only one service instance record exists.
+- Only one logical operation represents that request.
+- The fake provider records one created resource.
+- Both responses conform to the endpoint's idempotency semantics.
+- `last_operation` returns the same operation state.
+- No orphaned binding or resource mapping records exist.
 
-Không chỉ assert HTTP 202 hoặc 200. Những status đó không chứng minh broker đã bảo đảm idempotency.
+Do not assert only HTTP 202 or 200. Those status codes alone do not prove the broker preserved idempotency.
 
-## 3. Phân biệt các loại yêu cầu lặp
+## 3. Distinguishing Types of Repeated Requests
 
-Không phải mọi request có cùng instance ID đều là duplicate hợp lệ. Cần kiểm thử ít nhất các trường hợp:
+Not every request sharing an instance ID is a valid duplicate. Test at least these cases:
 
-1. Cùng instance ID, cùng operation type, cùng payload và cùng idempotency identity.
-2. Cùng instance ID nhưng payload khác.
-3. Cùng instance ID, request đầu đang xử lý và request sau đến đồng thời.
-4. Request đầu đã hoàn tất, platform gửi lại request cũ.
-5. Request mới hợp lệ sau khi operation trước đã kết thúc.
-6. Hai request khác tenant nhưng cố dùng cùng ID.
-7. Request retry sau khi broker đã commit nhưng response bị mất.
+1. Same instance ID, same operation type, same payload, and same idempotency identity.
+2. Same instance ID with a different payload.
+3. Same instance ID while the first request is still processing and a second arrives concurrently.
+4. First request already finished and the platform resends the old request.
+5. New valid request after the prior operation has completed.
+6. Two requests from different tenants trying to use the same ID.
+7. Retry request after the broker committed but the response was lost.
 
-Ví dụ provision retry với cùng service ID và plan ID có thể được nhận diện là cùng yêu cầu. Nhưng nếu request sau đổi plan hoặc parameters, broker phải áp dụng quy tắc conflict/idempotency của OSB và thiết kế nội bộ. Không được chỉ dựa vào instance ID để trả lại response cũ nếu payload mới có ý nghĩa khác.
+For example, a provision retry with the same service ID and plan ID can be recognized as the same request. However, if the subsequent request changes the plan or parameters, the broker must enforce OSB conflict/idempotency rules and internal design. Never rely solely on instance ID to return the old response when the new payload carries a different intent.
 
-## 4. Kiểm thử idempotency cho provision
+## 4. Testing Idempotency for Provisioning
 
-Provision là thao tác dễ tạo duplicate resource nếu broker không xử lý retry đúng.
+Provisioning is prone to creating duplicate resources if the broker mishandles retries.
 
-Một kịch bản cơ bản:
+A baseline scenario:
 
-- Gửi PUT provision cho instance-123.
-- Provider fake nhận lệnh tạo resource.
-- Giả lập response HTTP của broker bị mất hoặc client timeout.
-- Gửi lại cùng request với cùng instance ID.
-- Xác minh broker trả kết quả phù hợp với operation/resource đã tồn tại.
-- Xác minh provider chỉ tạo một resource.
+- Send PUT provision for `instance-123`.
+- Fake provider receives the create command.
+- Simulate the broker's HTTP response being lost or the client timing out.
+- Resend the exact same request with the same instance ID.
+- Verify the broker returns a response consistent with the existing operation/resource.
+- Verify the provider created only one resource.
 
-Provider fake nên ghi số lần create và idempotency key đã nhận. Ví dụ:
+The fake provider should record the number of create calls and received idempotency keys. Example:
 
 ~~~java
 public final class FakeProvider {
@@ -123,32 +123,32 @@ public final class FakeProvider {
 }
 ~~~
 
-Đây là fake đơn giản để kiểm tra contract idempotency. Nếu muốn đo số tác dụng phụ thực tế, cần phân biệt số lần adapter gọi provider với số resource được tạo. Một provider có thể nhận nhiều request retry nhưng chỉ tạo một resource nhờ idempotency key.
+This is a simple fake for testing the idempotency contract. To measure actual side effects, distinguish adapter calls to the provider from the count of distinct resources created. A provider may receive multiple retry requests yet create only one resource thanks to the idempotency key.
 
-Test cần assert cả:
+Tests should also assert:
 
-- Số logical resource bằng một.
-- Mapping instance tới provider resource ổn định.
-- Operation ID được giữ hoặc trả theo đúng semantics.
-- Không tạo operation mới không cần thiết.
-- Request fingerprint không bị thay đổi.
-- Không rò rỉ credentials trong response hoặc log.
+- Logical resource count equals one.
+- Instance-to-provider-resource mapping is stable.
+- Operation ID is preserved or returned per semantics.
+- No unnecessary new operations are created.
+- Request fingerprint is not mutated.
+- No credentials leak in responses or logs.
 
-## 5. Cùng ID nhưng payload khác
+## 5. Same ID with Different Payload
 
-Một request lặp với payload khác cần được kiểm tra riêng. Ví dụ request đầu provision plan small, request sau dùng cùng instance ID nhưng plan production.
+A repeated request with a differing payload must be tested separately. For example, the first request provisions plan `small`, and the second uses the same instance ID with plan `production`.
 
-Broker có thể lưu request fingerprint hoặc dữ liệu chuẩn hóa để phát hiện xung đột. Test nên chứng minh:
+The broker can store a request fingerprint or normalized payload to detect conflicts. Tests must prove:
 
-- Broker không âm thầm dùng payload mới để sửa operation cũ.
-- Broker không tạo resource thứ hai.
-- Broker không trả response thành công giả cho request không tương thích.
-- Error response phù hợp với contract OSB và chính sách broker.
-- Operation và instance ban đầu vẫn nhất quán.
+- The broker does not silently use the new payload to alter the old operation.
+- The broker does not create a second resource.
+- The broker does not return a fake success response for an incompatible request.
+- The error response conforms to the OSB contract and broker policy.
+- The original operation and instance remain consistent.
 
-Fingerprint cần được tính từ dữ liệu canonicalized, loại bỏ field không có ý nghĩa với idempotency và không đưa secret dạng rõ vào bảng fingerprint. Nếu parameters chứa secret, có thể dùng HMAC với key được quản lý riêng hoặc chỉ fingerprint các field nghiệp vụ đã được chọn.
+Fingerprints should be computed from canonicalized data, excluding fields irrelevant to idempotency and avoiding storing raw secrets in fingerprint columns. If parameters contain secrets, use an HMAC with a managed key or fingerprint only selected business fields.
 
-Ví dụ test khái niệm:
+Conceptual test example:
 
 ~~~java
 @Test
@@ -168,55 +168,55 @@ void rejectsSameInstanceWithDifferentPlan() {
 }
 ~~~
 
-Status trong ví dụ là lựa chọn minh họa; cần xác minh response thực tế theo OSB contract và cách framework xử lý tình huống cụ thể.
+The status in the example is illustrative; verify the actual response against the OSB contract and how the framework handles the specific case.
 
-## 6. Kiểm thử idempotency cho update và deprovision
+## 6. Testing Idempotency for Update and Deprovision
 
-Update có thể thay đổi plan, quota hoặc cấu hình provider. Retry update sau timeout có thể gửi lại cùng một thay đổi hoặc áp dụng một thay đổi khác nếu broker không lưu operation identity.
+Updates can alter plans, quotas, or provider configuration. Retrying an update after a timeout can resend the same change or apply a different one if the broker does not track operation identity.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Cùng update request được gửi lại.
-- Hai update cùng instance nhưng target plan khác nhau.
-- Update retry khi operation đầu đang chạy.
-- Update retry sau khi provider đã hoàn tất nhưng broker chưa lưu kết quả.
-- Update cũ được giao lại sau khi một update mới đã bắt đầu.
+- Identical update request is resent.
+- Two updates target the same instance with different target plans.
+- Update retry while the first operation is still running.
+- Update retry after the provider succeeded before the broker persisted the result.
+- Stale update redelivered after a newer update has already started.
 
-Deprovision cũng cần idempotency. Platform có thể retry DELETE nếu không nhận được response. Broker cần xử lý trường hợp provider resource đã bị xóa trước đó, đồng thời không xóa nhầm resource được tạo lại hoặc resource của tenant khác.
+Deprovisioning also requires idempotency. Platforms can retry DELETE if no response arrives. The broker must handle cases where the provider resource was already deleted, while never accidentally deleting a recreated resource or another tenant's resource.
 
-Test deprovision nên xác minh:
+Deprovision tests should verify:
 
-- Xóa một resource nhiều lần không gây tác dụng phụ sai.
-- Provider NOT_FOUND được diễn giải theo trạng thái hiện tại.
-- Mapping được giữ đủ lâu để đối soát khi kết quả không rõ.
-- Instance không bị đánh dấu DELETED trước khi điều kiện hoàn tất được xác minh.
-- Một worker cũ không thể xóa tài nguyên sau khi instance đã chuyển sang một thế hệ mới.
+- Deleting a resource multiple times causes no invalid side effects.
+- Provider `NOT_FOUND` is interpreted based on current state.
+- Mappings are retained long enough for reconciliation when outcomes are unclear.
+- The instance is not marked `DELETED` before completion conditions are verified.
+- An old worker cannot delete resources after an instance has moved to a new generation.
 
-Có thể gắn operation generation hoặc version với mỗi thao tác để phân biệt request cũ và request mới trên cùng instance.
+An operation generation or version can be attached to each action to distinguish old and new requests on the same instance.
 
-## 7. Kiểm thử binding và unbind lặp
+## 7. Testing Repeated Binding and Unbinding
 
-Binding có ID riêng và thường tạo credentials hoặc attachment ở provider. Retry bind có thể tạo nhiều user database hoặc nhiều volume attachment nếu adapter không idempotent.
+Bindings have their own IDs and typically create credentials or attachments on the provider. Retrying bind can create multiple database users or volume attachments if the adapter is not idempotent.
 
-Các test quan trọng:
+Key tests:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Cùng binding ID, cùng instance, cùng request | Trả lại binding logic đã có |
-| Cùng binding ID nhưng instance khác | Từ chối xung đột |
-| Hai bind cùng binding ID đồng thời | Chỉ một binding được tạo |
-| Hai binding ID khác nhau trên cùng instance | Xử lý như hai consumer riêng nếu plan cho phép |
-| Unbind gửi lại | Không thu hồi nhầm binding khác |
-| Unbind timeout sau provider revoke | Reconcile trạng thái trước khi gọi lại |
-| Deprovision khi binding còn hoạt động | Áp dụng chính sách và contract đã định nghĩa |
+| Same binding ID, same instance, same request | Returns the existing logical binding |
+| Same binding ID but different instance | Rejects conflict |
+| Two concurrent binds with same binding ID | Only one binding is created |
+| Two different binding IDs on same instance | Handled as two separate consumers if plan allows |
+| Resent unbind | Does not revoke other bindings by mistake |
+| Unbind timeout after provider revoke | Reconciles state before calling again |
+| Deprovision while bindings remain active | Enforces defined policy and contract |
 
-Không chỉ kiểm tra số bản ghi service_binding. Cần kiểm tra số credential hoặc attachment thực tế trong provider fake. Nếu provider hỗ trợ nhiều credential cho một binding, test phải chứng minh retry không phát hành thêm credential không được quản lý.
+Do not count only `service_binding` rows. Check actual credentials or attachments in the fake provider. If the provider allows multiple credentials per binding, tests must prove retries do not issue extra unmanaged credentials.
 
-## 8. Kiểm thử đồng thời bằng barrier
+## 8. Testing Concurrency with Barriers
 
-Một race condition khó tái hiện nếu gửi request tuần tự. Test concurrency cần điều khiển nhiều thread hoặc request cùng bắt đầu tại một thời điểm.
+A race condition is hard to reproduce if requests are sent sequentially. Concurrency tests need to coordinate multiple threads or requests to start simultaneously.
 
-Có thể dùng CountDownLatch để đồng bộ:
+`CountDownLatch` can be used to synchronize:
 
 ~~~java
 @Test
@@ -253,33 +253,33 @@ void concurrentProvisionCreatesOneLogicalInstance()
 }
 ~~~
 
-Đây là ví dụ minh họa. Cần thêm timeout cho latch/future, cleanup executor trong finally và chọn số request phù hợp với test environment. Với test HTTP, mỗi task nên gửi request qua client tới broker thay vì gọi trực tiếp method service, để bao phủ cả web layer.
+This is an illustrative example. Add timeouts for latches/futures, clean up the executor in a `finally` block, and pick a request count appropriate for the test environment. For HTTP tests, each task should send a request via an HTTP client to the broker instead of calling service methods directly, so the web layer is also covered.
 
-Barrier giúp tạo cạnh tranh gần như đồng thời, nhưng không bảo đảm mọi lịch thực thi đều giống nhau. Nên chạy test nhiều lần hoặc dùng fault injection để mở rộng các cửa sổ race quan trọng.
+Barriers help create near-simultaneous contention, though they do not guarantee identical scheduling every run. Run tests multiple times or use fault injection to widen critical race windows.
 
-## 9. Kiểm soát cạnh tranh ở database
+## 9. Controlling Concurrency in the Database
 
-Kiểm tra bằng Java trước khi insert không đủ để ngăn hai request cùng tạo instance:
+Checking existence in Java before inserting is insufficient to stop two requests from creating the same instance:
 
 ~~~text
-Request A: SELECT instance-123 -> không tồn tại
-Request B: SELECT instance-123 -> không tồn tại
+Request A: SELECT instance-123 -> not found
+Request B: SELECT instance-123 -> not found
 Request A: INSERT instance-123
 Request B: INSERT instance-123
 ~~~
 
-Nếu không có unique constraint, hai bản ghi có thể được tạo. Nếu có unique constraint, một transaction sẽ thất bại; application service phải chuyển lỗi duplicate thành kết quả idempotent hoặc conflict phù hợp.
+Without a unique constraint, two rows can be inserted. With a unique constraint, one transaction fails; the application service must translate the duplicate error into an appropriate idempotent result or conflict.
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
-- Unique constraint cho service instance ID hoặc khóa nghiệp vụ.
-- Unique constraint cho binding ID.
-- Optimistic locking bằng version.
-- Pessimistic row lock khi cần serialize thao tác.
-- Conditional update theo state và version.
-- Transaction boundary ngắn để giảm thời gian giữ lock.
+- Unique constraint on service instance ID or business key.
+- Unique constraint on binding ID.
+- Optimistic locking via version column.
+- Pessimistic row locking when operations must be serialized.
+- Conditional updates checking state and version.
+- Short transaction boundaries to reduce lock hold times.
 
-Ví dụ constraint:
+Example constraints:
 
 ~~~sql
 ALTER TABLE service_instance
@@ -291,11 +291,11 @@ ALTER TABLE service_binding
     UNIQUE (binding_id);
 ~~~
 
-Không nên chỉ dựa vào distributed lock ở application layer mà bỏ unique constraint. Database constraint là hàng rào cuối cùng cho tính duy nhất của dữ liệu.
+Never rely solely on an application-layer distributed lock while omitting unique constraints. Database constraints are the last line of defense for data uniqueness.
 
-## 10. Kiểm thử optimistic locking và state transition
+## 10. Testing Optimistic Locking and State Transitions
 
-Một entity có version giúp phát hiện cập nhật đồng thời. Ví dụ:
+A versioned entity enables detecting concurrent updates. Example:
 
 ~~~java
 @Entity
@@ -311,19 +311,19 @@ public class ServiceInstanceEntity {
 }
 ~~~
 
-Hai transaction cùng đọc version 4. Transaction A cập nhật thành version 5. Transaction B cố ghi với version 4 sẽ gặp optimistic locking conflict.
+Two transactions both read version 4. Transaction A updates to version 5. Transaction B attempting to write with version 4 encounters an optimistic locking conflict.
 
-Test nên chứng minh:
+Tests must prove:
 
-1. Hai request cùng đọc một version.
-2. Request A thực hiện transition hợp lệ và commit.
-3. Request B ghi với version cũ bị phát hiện.
-4. Broker đọc lại state mới và quyết định trả conflict, retry nội bộ hoặc nhận diện duplicate.
-5. Không có transition bất hợp lệ được commit.
+1. Two requests read the same version.
+2. Request A executes a valid transition and commits.
+3. Request B writing with a stale version is detected.
+4. The broker re-reads the latest state and decides whether to return conflict, retry internally, or recognize a duplicate.
+5. No invalid transition is committed.
 
-State machine cũng cần kiểm tra điều kiện. Ví dụ instance đang DEPROVISIONING không được chuyển về ACTIVE chỉ vì một worker provision cũ ghi kết quả muộn.
+State machines must also guard preconditions. For example, an instance in `DEPROVISIONING` must never revert to `ACTIVE` because an old provision worker wrote a late result.
 
-Có thể dùng conditional update:
+Conditional updates can be used:
 
 ~~~sql
 UPDATE service_instance
@@ -334,67 +334,67 @@ WHERE service_instance_id = :instance_id
   AND version = :expected_version;
 ~~~
 
-Nếu số hàng cập nhật bằng 0, worker phải đọc lại trạng thái. Không được mặc định update thất bại là lỗi database; có thể một thao tác khác đã thay đổi state.
+If zero rows are updated, the worker must re-read the state. Never blindly assume a failed update is a database error; another operation may have already transitioned the state.
 
-## 11. Kiểm thử hai thao tác khác loại trên cùng instance
+## 11. Testing Two Different Operation Types on the Same Instance
 
-Không chỉ duplicate cùng operation mới gây race. Các thao tác khác loại có thể xung đột:
+Duplicate requests of the same operation are not the only source of races. Different operation types can collide:
 
-- Provision và deprovision cùng instance.
-- Update và bind.
-- Update và update với hai plan khác nhau.
-- Deprovision và unbind.
-- Hai worker xử lý operation theo thứ tự ngược.
-- Reconcile và request mới cùng sửa mapping.
+- Provision and deprovision on the same instance.
+- Update and bind.
+- Update and update with two different plans.
+- Deprovision and unbind.
+- Two workers processing operations in reverse order.
+- Reconciliation and a new request modifying the mapping concurrently.
 
-Xây dựng ma trận cạnh tranh:
+Build a concurrency matrix:
 
-| Thao tác A | Thao tác B | Điều cần xác minh |
+| Operation A | Operation B | What to Verify |
 |---|---|---|
-| Provision | Provision | Một instance/resource logic |
-| Provision | Deprovision | Deprovision không chạy trước khi provision có trạng thái rõ |
-| Update | Update | Serialize hoặc conflict theo policy |
-| Update | Bind | Binding dùng cấu hình nhất quán |
-| Unbind | Unbind | Thu hồi idempotent |
-| Deprovision | Unbind | Không xóa binding/resource ngoài thứ tự |
-| Worker cũ | Worker mới | Fencing/version ngăn worker cũ ghi đè |
+| Provision | Provision | Single logical instance/resource |
+| Provision | Deprovision | Deprovision does not run before provision reaches a clear state |
+| Update | Update | Serialized or conflicted per policy |
+| Update | Bind | Binding observes consistent configuration |
+| Unbind | Unbind | Idempotent revocation |
+| Deprovision | Unbind | No out-of-order deletion of bindings/resources |
+| Old worker | New worker | Fencing/version prevents stale worker overwrites |
 
-Một cách thiết kế phổ biến là chỉ cho một lifecycle operation active trên một service instance. Nếu chọn cách này, test cần chứng minh unique active-operation constraint hoặc lock hoạt động giữa nhiều broker replica, không chỉ trong một JVM.
+A common design allows only one active lifecycle operation per service instance. If you choose this approach, tests must prove the unique active-operation constraint or lock works across multiple broker replicas, not just inside one JVM.
 
-## 12. Kiểm thử nhiều broker replica
+## 12. Testing Multiple Broker Replicas
 
-Một lock trong memory như synchronized, ReentrantLock hoặc map concurrent chỉ bảo vệ một process. Khi broker chạy nhiều replica, mỗi replica có lock riêng.
+In-memory locks such as `synchronized`, `ReentrantLock`, or concurrent maps protect only a single process. When a broker runs multiple replicas, each replica has its own memory locks.
 
-Test multi-instance nên khởi chạy hai broker instance cùng kết nối một database và queue test. Gửi cùng request đồng thời tới cả hai instance.
+Multi-instance tests should start two broker instances connected to the same test database and queue. Send identical requests concurrently to both instances.
 
-Kết quả cần xác minh:
+Outcomes to verify:
 
-- Database constraint ngăn duplicate.
-- Operation claim chỉ có một owner hợp lệ.
-- Outbox relay không làm mất event.
-- Worker lease/fencing xử lý process chết.
-- Cả hai replica đọc cùng state bền vững.
-- Không có dữ liệu phụ thuộc vào local memory của một replica.
+- Database constraints prevent duplicates.
+- Operation claiming yields at most one valid owner.
+- Outbox relay drops no events.
+- Worker leases/fencing handle dead processes.
+- Both replicas read the same durable state.
+- No logic depends on replica-local memory.
 
-Có thể dùng Testcontainers để chạy database và message broker thật trong test integration. Nếu test chỉ dùng H2 hoặc in-memory queue, một số khác biệt về lock, isolation, SQL dialect và delivery semantics có thể không xuất hiện.
+Use Testcontainers to run a real database and message broker in integration tests. If tests use only H2 or in-memory queues, differences in locking, isolation, SQL dialects, and delivery semantics may remain hidden.
 
-## 13. Kiểm thử outbox và message giao lặp
+## 13. Testing Outbox and Duplicate Message Delivery
 
-Transactional outbox bảo đảm event được ghi cùng transaction nghiệp vụ, nhưng relay có thể publish event nhiều lần. Consumer cần idempotency.
+A transactional outbox guarantees events are recorded in the same business transaction, yet the relay may publish events more than once. Consumers must be idempotent.
 
-Các kịch bản:
+Scenarios:
 
-1. Database commit thành công, relay chưa chạy.
-2. Relay publish thành công nhưng crash trước khi đánh dấu published.
-3. Queue giao cùng event hai lần.
-4. Consumer xử lý xong nhưng crash trước ack.
-5. Consumer claim operation rồi crash trước provider call.
-6. Consumer gọi provider thành công nhưng crash trước khi lưu kết quả.
-7. Lease hết hạn và worker khác tiếp quản.
+1. Database commits, relay has not run yet.
+2. Relay publishes successfully, then crashes before marking published.
+3. Queue delivers the same event twice.
+4. Consumer finishes processing, then crashes before acking.
+5. Consumer claims the operation, then crashes before calling the provider.
+6. Consumer calls the provider successfully, then crashes before saving the result.
+7. Lease expires and another worker takes over.
 
-Với mỗi trường hợp, test cần xác minh event không bị mất và tác dụng phụ không bị lặp.
+In every case, tests must prove events are not lost and side effects are not duplicated.
 
-Một bảng inbox có unique key theo consumer và event ID có thể giúp deduplicate:
+An inbox table with a unique key on consumer and event ID helps deduplicate:
 
 ~~~sql
 CREATE TABLE inbox_message (
@@ -405,54 +405,54 @@ CREATE TABLE inbox_message (
 );
 ~~~
 
-Test cần gửi lại cùng event ID và xác minh consumer không thực hiện nghiệp vụ lần thứ hai sau khi transaction đầu đã commit. Nếu message được giao lại khi transaction đầu rollback, consumer phải có thể thử xử lý lại.
+Tests must redeliver the same event ID and verify the consumer does not execute business logic a second time after the first transaction committed. If a message is redelivered because the first transaction rolled back, the consumer must be able to retry processing.
 
-## 14. Kiểm thử provider idempotency và kết quả UNKNOWN
+## 14. Testing Provider Idempotency and `UNKNOWN` Outcomes
 
-Một trong những tình huống khó nhất:
+One of the hardest failure modes:
 
-1. Worker gửi POST create tới provider.
-2. Provider tạo tài nguyên thành công.
-3. Response bị mất hoặc worker timeout.
-4. Broker không biết resource đã được tạo hay chưa.
+1. The worker sends POST create to the provider.
+2. The provider creates the resource successfully.
+3. The response is dropped or the worker times out.
+4. The broker does not know whether the resource was created.
 
-Test provider adapter nên có fake hỗ trợ các chế độ:
+Provider adapter tests should use a fake supporting these modes:
 
-- Tạo resource rồi trả response bình thường.
-- Tạo resource rồi đóng kết nối trước response.
-- Nhận cùng idempotency key nhiều lần.
-- Trả operation ID rồi hoàn tất muộn.
-- Trả conflict khi resource đã tồn tại.
-- Trả timeout trước khi nhận request.
-- Trả timeout sau khi đã nhận và xử lý request.
+- Create resource and return normal response.
+- Create resource and close connection before responding.
+- Receive the same idempotency key multiple times.
+- Return an operation ID and complete later.
+- Return conflict when the resource already exists.
+- Return timeout before receiving the request.
+- Return timeout after receiving and processing the request.
 
-Broker cần giữ trạng thái UNKNOWN hoặc NEEDS_RECONCILIATION khi chưa xác định kết quả. Worker tiếp theo phải tra cứu theo idempotency key, resource tag hoặc provider operation ID trước khi gửi lệnh create mới.
+The broker must preserve `UNKNOWN` or `NEEDS_RECONCILIATION` when outcomes are undetermined. Subsequent workers must query by idempotency key, resource tag, or provider operation ID before issuing a new create command.
 
-Không nên kiểm thử bằng cách giả định mọi timeout đều có nghĩa provider chưa làm gì. Đó là một trong những giả định gây duplicate resource trong hệ thống phân tán.
+Never test by assuming every timeout means the provider did nothing. That assumption is a classic cause of duplicate resources in distributed systems.
 
-## 15. Kiểm thử khởi động lại sau từng checkpoint
+## 15. Testing Restarts After Each Checkpoint
 
-Broker có thể dừng ở nhiều thời điểm. Một kế hoạch fault injection nên xác định điểm dừng và trạng thái mong đợi sau restart.
+A broker can stop at many points. A fault-injection plan should map crash points to expected post-restart behavior.
 
-| Điểm dừng | Dữ liệu có thể đã commit? | Hành vi khi restart |
+| Crash Point | Might Data Be Committed? | Behavior on Restart |
 |---|---|---|
-| Trước transaction accept | Chưa | Platform retry request |
-| Sau commit instance/operation/outbox | Có | Relay tiếp tục publish |
-| Sau publish, trước mark outbox | Có | Event có thể publish lại; consumer deduplicate |
-| Sau worker claim | Có | Lease hết hạn hoặc recovery tiếp quản |
-| Trước provider call | Có | Worker tiếp tục xử lý |
-| Provider đã tạo resource, chưa lưu mapping | Provider có tác dụng phụ | Lookup/idempotency trước khi create lại |
-| Đã lưu provider operation ID | Có | Worker tiếp tục polling |
-| Đã lưu state SUCCEEDED, chưa ack queue | Có | Redelivery bị bỏ qua an toàn |
-| Trong lúc trả HTTP response | Có thể đã commit | Retry request phải nhận diện operation cũ |
+| Before transaction accepts | No | Platform retries request |
+| After committing instance/operation/outbox | Yes | Relay resumes publishing |
+| After publish, before marking outbox | Yes | Event may republish; consumer deduplicates |
+| After worker claim | Yes | Lease expires or recovery takes over |
+| Before provider call | Yes | Worker resumes processing |
+| Provider created resource, mapping not yet saved | Provider side effect occurred | Lookup/idempotency before creating again |
+| Provider operation ID saved | Yes | Worker resumes polling |
+| `SUCCEEDED` saved, queue not yet acked | Yes | Redelivery safely ignored |
+| While sending HTTP response | Likely committed | Retried request must recognize existing operation |
 
-Không chỉ restart broker khi idle. Cần kill process có chủ đích tại các checkpoint đã chọn và xác minh state sau khi khởi động lại.
+Do not restart the broker only while idle. Intentionally kill processes at chosen checkpoints and verify state after startup.
 
-## 16. Thiết kế test hook để fault injection
+## 16. Designing Test Hooks for Fault Injection
 
-Không nên thêm endpoint debug công khai để kill worker hoặc tạo lỗi provider. Trong test, có thể dùng hook nội bộ, fake clock, latch hoặc test-only provider.
+Never add public debug endpoints to kill workers or trigger provider failures. In tests, use internal hooks, fake clocks, latches, or test-only providers.
 
-Ví dụ một checkpoint interface:
+Example checkpoint interface:
 
 ~~~java
 public interface FailurePoint {
@@ -460,7 +460,7 @@ public interface FailurePoint {
 }
 ~~~
 
-Trong production implementation, method có thể không làm gì. Trong test, fake có thể chặn hoặc ném exception tại một checkpoint cụ thể:
+In production implementations, the method can be a no-op. In tests, a fake can pause or throw an exception at a specific checkpoint:
 
 ~~~java
 public final class TestFailurePoint implements FailurePoint {
@@ -497,52 +497,52 @@ public final class TestFailurePoint implements FailurePoint {
 }
 ~~~
 
-Trong test, gọi awaitReached, dừng process hoặc mô phỏng lỗi, sau đó restart và kiểm tra. Hook chỉ được bật trong test profile, không được expose qua HTTP hoặc cấu hình production.
+In tests, call `awaitReached`, stop the process or inject an error, then restart and verify. Hooks must be enabled only in the test profile, never exposed via HTTP or production configuration.
 
-Một cách khác là dùng fake provider có thể trả lỗi theo kịch bản và controllable queue để kiểm soát thời điểm giao/ack.
+Another option is using a fake provider scripted to fail on demand and a controllable queue to govern delivery/ack timing.
 
-## 17. Kiểm thử phục hồi operation và last_operation
+## 17. Testing Operation Recovery and `last_operation`
 
-Sau restart, platform có thể tiếp tục polling endpoint last_operation. Broker cần trả trạng thái từ kho dữ liệu bền vững, không dựa vào Mono hoặc future còn nằm trong memory trước khi process dừng.
+After a restart, the platform may keep polling the `last_operation` endpoint. The broker must return state from persistent storage rather than relying on in-memory `Mono`s or futures from before the process stopped.
 
-Test nên xác minh:
+Tests should verify:
 
-- Operation ID cũ vẫn tra cứu được.
-- State ACCEPTED/QUEUED/RUNNING được phục hồi theo policy.
-- Worker lease hết hạn được phát hiện.
-- Operation không bị đánh dấu FAILED chỉ vì process restart.
-- Provider operation ID vẫn được giữ.
-- Worker có thể tiếp tục polling provider.
-- State cuối cùng SUCCEEDED hoặc FAILED được lưu và trả ổn định.
-- Request last_operation lặp không tạo thêm provider call.
+- Old operation IDs remain queryable.
+- `ACCEPTED`/`QUEUED`/`RUNNING` states recover per policy.
+- Expired worker leases are detected.
+- Operations are not marked `FAILED` merely because a process restarted.
+- Provider operation IDs are preserved.
+- Workers can resume polling the provider.
+- Final `SUCCEEDED` or `FAILED` states are persisted and returned consistently.
+- Repeated `last_operation` requests do not trigger extra provider calls.
 
-Nếu operation bị treo ở RUNNING sau restart, recovery job cần kiểm tra lease và provider state trước khi tiếp quản. Không tự động đặt mọi operation RUNNING về QUEUED rồi chạy lại từ đầu; điều đó có thể tạo duplicate side effect.
+If an operation remains stuck in `RUNNING` after restart, recovery jobs must inspect leases and provider state before taking over. Never blindly reset every `RUNNING` operation back to `QUEUED` and rerun from scratch; that can trigger duplicate side effects.
 
-## 18. Kiểm thử broker restart và worker restart riêng biệt
+## 18. Testing Broker Restarts and Worker Restarts Separately
 
-Broker HTTP process và worker có thể chạy chung một process hoặc tách thành deployment riêng. Test cần bao phủ đúng kiến trúc triển khai.
+The broker HTTP process and workers may run in the same process or as separate deployments. Tests must match the actual deployment architecture.
 
-Nếu chung process:
+If co-located in one process:
 
-- Dừng toàn bộ process khi operation đang chạy.
-- Xác minh HTTP server, relay và worker đều được khởi động lại.
-- Xác minh các job chưa hoàn tất được phục hồi.
+- Stop the entire process while an operation is running.
+- Verify the HTTP server, relay, and worker all restart.
+- Verify incomplete jobs are recovered.
 
-Nếu tách riêng:
+If deployed separately:
 
-- Restart API broker trong khi worker vẫn chạy.
-- Restart worker trong khi API broker vẫn nhận request.
-- Restart relay trong khi queue còn message.
-- Restart queue hoặc database trong môi trường test theo khả năng.
-- Xác minh các thành phần phối hợp qua trạng thái bền vững.
+- Restart the API broker while workers keep running.
+- Restart workers while the API broker keeps accepting requests.
+- Restart the relay while messages remain in the queue.
+- Restart the queue or database in test environments where feasible.
+- Verify components coordinate via durable state.
 
-Không nên coi việc restart API process đồng nghĩa worker đã restart nếu chúng là hai deployment khác nhau. Kiểm thử cần mô phỏng đúng failure domain.
+Do not treat restarting the API process as equivalent to restarting workers if they are separate deployments. Tests must simulate the real failure domains.
 
-## 19. Kiểm thử HTTP contract bằng WebTestClient
+## 19. Testing the HTTP Contract with `WebTestClient`
 
-Các test service unit không đủ để chứng minh OSB endpoint trả response đúng. Dùng WebTestClient hoặc HTTP client phù hợp để gửi request qua server thật trong test context.
+Service unit tests are not enough to prove OSB endpoints return proper responses. Use `WebTestClient` or an appropriate HTTP client to send requests through a real server in the test context.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~java
 webTestClient.put()
@@ -558,13 +558,13 @@ webTestClient.put()
         .jsonPath("$.operation").isNotEmpty();
 ~~~
 
-Đây là ví dụ cần điều chỉnh theo route, version và cấu hình security của broker. Không hardcode giả định response body giống nhau ở mọi framework release; kiểm tra contract đúng phiên bản đang sử dụng.
+Adjust this example to your broker's routes, versions, and security setup. Never hardcode assumptions that response bodies stay identical across every framework release; verify the contract against your exact version.
 
-Sau response, test cần đọc database và provider fake để xác minh operation được lưu và job được enqueue. Sau đó polling last_operation tới trạng thái kết thúc bằng điều kiện có timeout rõ ràng.
+After the response, tests should inspect the database and fake provider to confirm the operation was saved and the job enqueued. Then poll `last_operation` until a terminal state using an explicit timeout.
 
-## 20. Kiểm thử reactive pipeline bằng StepVerifier
+## 20. Testing Reactive Pipelines with `StepVerifier`
 
-StepVerifier phù hợp để kiểm tra tín hiệu Mono/Flux ở tầng service hoặc adapter:
+`StepVerifier` is suited for verifying `Mono`/`Flux` signals at the service or adapter layer:
 
 ~~~java
 StepVerifier.create(service.provision(command))
@@ -573,7 +573,7 @@ StepVerifier.create(service.provision(command))
         .verifyComplete();
 ~~~
 
-Với lỗi:
+For errors:
 
 ~~~java
 StepVerifier.create(service.provision(command))
@@ -582,25 +582,25 @@ StepVerifier.create(service.provision(command))
         .verify();
 ~~~
 
-StepVerifier không kiểm tra transaction commit, HTTP status, queue delivery hoặc process restart. Nó chỉ xác minh publisher phát tín hiệu như mong đợi.
+`StepVerifier` does not test transaction commits, HTTP statuses, queue delivery, or process restarts. It verifies only that the publisher emits the expected signals.
 
-Với retry, có thể dùng fake clock hoặc virtual time để kiểm tra backoff mà không phải chờ thời gian thực dài. Cần bảo đảm scheduler trong code có thể được thay thế hoặc điều khiển trong test.
+For retries, use a fake clock or virtual time to test backoff without waiting real wall-clock time. Ensure schedulers in code can be injected or controlled in tests.
 
-## 21. Kiểm thử transaction và database isolation
+## 21. Testing Transactions and Database Isolation
 
-Các race condition thường phụ thuộc isolation level và database engine. Một test dùng in-memory database có thể không tái hiện đúng hành vi production.
+Race conditions often depend on isolation levels and database engines. Tests using an in-memory database may not reproduce production behavior.
 
-Nên dùng Testcontainers với database tương ứng để kiểm tra:
+Use Testcontainers with a matching database engine to test:
 
-- Unique constraint khi insert cùng instance ID.
-- Optimistic locking conflict.
-- SELECT FOR UPDATE và SKIP LOCKED nếu ứng dụng dùng.
-- Transaction rollback khi outbox insert thất bại.
-- Atomicity giữa instance, operation, audit và outbox.
-- Lease claim của nhiều worker.
-- Deadlock và retry transaction khi có tranh chấp.
+- Unique constraints when inserting identical instance IDs.
+- Optimistic locking conflicts.
+- `SELECT FOR UPDATE` and `SKIP LOCKED` if used by the application.
+- Transaction rollback when outbox insertion fails.
+- Atomicity across instance, operation, audit, and outbox.
+- Lease claiming across multiple workers.
+- Deadlocks and transaction retries under contention.
 
-Test transaction rollback:
+Transaction rollback test:
 
 ~~~java
 @Test
@@ -618,88 +618,88 @@ void rollsBackInstanceOperationAndOutboxTogether() {
 }
 ~~~
 
-Ví dụ dùng repository fake để mô phỏng lỗi. Với integration test, nên tạo lỗi thực tại database hoặc constraint để xác minh transaction manager và rollback behavior của cấu hình production.
+This example uses a fake repository to simulate failure. In integration tests, trigger real database or constraint errors to verify the production configuration's transaction manager and rollback behavior.
 
-## 22. Kiểm thử worker lease và fencing token
+## 22. Testing Worker Leases and Fencing Tokens
 
-Một worker có thể giữ lease rồi bị treo; lease hết hạn, worker khác tiếp quản. Nếu worker cũ quay lại, nó không được ghi đè kết quả của worker mới.
+A worker can hold a lease and stall; the lease expires, and another worker takes over. If the old worker resumes, it must not overwrite the new worker's outcome.
 
-Ví dụ dữ liệu claim:
+Example claim fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| operation_id | Operation được xử lý |
-| lease_owner | Worker đang sở hữu |
-| lease_until | Thời hạn lease |
-| fencing_token | Token tăng theo mỗi lần claim |
-| attempt_count | Số lần nhận xử lý |
+| operation_id | Operation being processed |
+| lease_owner | Current owning worker |
+| lease_until | Lease expiration time |
+| fencing_token | Monotonically increasing token per claim |
+| attempt_count | Number of processing attempts |
 
-Kịch bản test:
+Test scenario:
 
-1. Worker A claim operation với token 10.
-2. A bị pause quá lease.
-3. Worker B claim lại với token 11.
-4. B hoàn tất và ghi state SUCCEEDED.
-5. A tiếp tục và cố ghi state FAILED.
-6. Database từ chối update của A vì token 10 cũ hơn token hiện tại.
-7. Operation vẫn SUCCEEDED.
+1. Worker A claims the operation with token 10.
+2. A pauses past the lease expiration.
+3. Worker B re-claims with token 11.
+4. B finishes and writes state `SUCCEEDED`.
+5. A resumes and attempts to write state `FAILED`.
+6. The database rejects A's update because token 10 is older than the current token.
+7. Operation remains `SUCCEEDED`.
 
-Chỉ dùng lease timestamp có thể chưa đủ nếu worker cũ tiếp tục chạy sau khi lease hết hạn. Fencing token hoặc version check bảo vệ state khỏi owner cũ.
+Lease timestamps alone can fail if an old worker keeps running after lease expiration. Fencing tokens or version checks protect state from stale owners.
 
-## 23. Kiểm thử thứ tự và stale event
+## 23. Testing Ordering and Stale Events
 
-Queue có thể giao message trễ hoặc worker xử lý event không theo thứ tự mong muốn. Một event ProvisionRequested cũ có thể đến sau event DeprovisionRequested.
+Queues can deliver messages late or workers may process events out of expected order. An old `ProvisionRequested` event might arrive after `DeprovisionRequested`.
 
-Test cần:
+Tests should:
 
-- Gắn sequence/version vào event hoặc aggregate.
-- Gửi event theo thứ tự đảo ngược.
-- Xác minh worker từ chối transition không hợp lệ.
-- Xác minh event stale không tạo lại tài nguyên đã deprovision.
-- Xác minh operation generation phân biệt thao tác cũ và mới.
-- Kiểm tra dead-letter và reconciliation với event không thể áp dụng.
+- Attach sequence/version numbers to events or aggregates.
+- Dispatch events in reverse order.
+- Verify workers reject invalid transitions.
+- Verify stale events do not recreate deprovisioned resources.
+- Verify operation generations distinguish old and new actions.
+- Verify dead-lettering and reconciliation for unapplicable events.
 
-Không chỉ kiểm tra thứ tự queue trong một consumer đơn. Khi scale nhiều consumer, partition và retry có thể làm thứ tự quan sát khác dự kiến.
+Do not test queue ordering only with a single consumer. When scaling multiple consumers, partitions and retries can produce unexpected arrival orders.
 
-## 24. Kiểm thử với Testcontainers và provider simulator
+## 24. Testing with Testcontainers and Provider Simulators
 
-Một test environment đáng tin cậy có thể gồm:
+A reliable test environment can include:
 
 - Spring Boot application context.
-- Database cùng engine với production.
-- Message broker hoặc queue tương đương.
-- Provider simulator hoặc WireMock.
-- Test clock và fault injection hooks.
-- WebTestClient cho OSB HTTP.
-- Metrics/log capture để xác minh quan sát.
+- A database using the same engine as production.
+- An equivalent message broker or queue.
+- A provider simulator or WireMock.
+- Test clocks and fault-injection hooks.
+- `WebTestClient` for OSB HTTP.
+- Metrics/log capture to verify observability.
 
-Provider simulator cần có khả năng:
+The provider simulator should be able to:
 
-- Lưu resource theo idempotency key.
-- Trả operation ID và trạng thái tiến trình.
-- Trả lỗi 429/5xx.
-- Delay response.
-- Đóng kết nối sau khi đã xử lý request.
-- Trả conflict cho duplicate create.
-- Cho phép query resource theo tag hoặc operation ID.
+- Store resources by idempotency key.
+- Return operation IDs and progress states.
+- Return `429`/`5xx` errors.
+- Delay responses.
+- Close connections after processing a request.
+- Return conflict for duplicate creates.
+- Allow querying resources by tag or operation ID.
 
-Không cần mô phỏng toàn bộ provider SDK trong mọi test. Unit test có thể dùng fake nhanh; integration test cần kiểm tra adapter với HTTP simulator; sandbox test hoặc contract test bổ sung xác minh API provider thực tế.
+Simulating the entire provider SDK in every test is unnecessary. Unit tests can use fast fakes; integration tests verify the adapter against an HTTP simulator; sandbox or contract tests additionally verify the real provider API.
 
-## 25. Kiểm thử tính nhất quán sau restart
+## 25. Testing Consistency After Restarts
 
-Sau khi restart, không chỉ xác minh process lên lại. Cần kiểm tra các quan hệ dữ liệu:
+After a restart, verify more than just that the process came back up. Check data relationships:
 
-- Instance state khớp với operation gần nhất.
-- Operation có provider operation ID nếu provider đã trả.
-- Resource mapping trỏ đúng tài nguyên thực.
-- Binding record khớp với provider credential/attachment.
-- Outbox pending vẫn được relay.
-- Inbox ngăn message đã xử lý bị chạy lại.
-- Lease cũ hết hạn được thu hồi.
-- Audit history không mất các transition đã commit.
-- last_operation trả cùng kết quả qua mọi broker replica.
+- Instance state matches the latest operation.
+- Operation holds the provider operation ID if the provider returned one.
+- Resource mapping points to the real resource.
+- Binding records match provider credentials/attachments.
+- Pending outbox entries are still relayed.
+- Inbox prevents already-processed messages from running again.
+- Expired leases are reclaimed.
+- Audit history retains all committed transitions.
+- `last_operation` returns identical results across all broker replicas.
 
-Có thể tạo một consistency assertion dùng lại:
+A reusable consistency assertion can be created:
 
 ~~~java
 assertThat(instance.state()).isEqualTo("ACTIVE");
@@ -710,114 +710,113 @@ assertThat(outboxRepository.pendingFor(operation.id()))
         .isEmpty();
 ~~~
 
-Các field và method trong ví dụ là minh họa. Assertion cần phản ánh schema thực tế của broker. Với trạng thái UNKNOWN hoặc NEEDS_RECONCILIATION, consistency test phải xác minh tài nguyên không bị tạo thêm và operation được đánh dấu cần xử lý.
+Fields and methods in the example are illustrative. Assertions should reflect the broker's real schema. For `UNKNOWN` or `NEEDS_RECONCILIATION` states, consistency tests must verify no extra resources were created and the operation is flagged for resolution.
 
-## 26. Ma trận kiểm thử đề xuất
+## 26. Recommended Test Matrix
 
-Có thể quản lý test suite theo nhóm:
+Organize the test suite by category:
 
-| Nhóm | Kịch bản | Mức kiểm thử |
+| Category | Scenario | Test Level |
 |---|---|---|
-| Duplicate | Provision cùng request hai lần | HTTP integration + DB/provider assertion |
-| Duplicate | Cùng ID, payload khác | HTTP contract + state assertion |
-| Duplicate | Bind/unbind lặp | Adapter integration |
-| Concurrency | Nhiều provision cùng instance | Multi-thread/multi-replica |
-| Concurrency | Update cạnh tranh | Database integration |
-| Concurrency | Provision và deprovision chồng lấn | State machine integration |
-| Queue | Message giao lặp | Consumer integration |
-| Outbox | Crash sau publish trước mark | Relay integration |
-| Provider | Timeout sau tác dụng phụ | Provider simulator |
-| Restart | Crash sau commit trước publish | Process recovery |
-| Restart | Crash sau provider success trước DB update | Recovery/reconciliation |
-| Restart | Worker lease hết hạn | Worker integration |
-| Restart | Broker restart khi operation RUNNING | End-to-end recovery |
-| Security | Tenant khác dùng cùng instance ID | Authorization integration |
-| Observability | Correlation ID qua worker | Log/trace assertion |
+| Duplicate | Provision same request twice | HTTP integration + DB/provider assertions |
+| Duplicate | Same ID, different payload | HTTP contract + state assertions |
+| Duplicate | Repeated bind/unbind | Adapter integration |
+| Concurrency | Multiple provisions for same instance | Multi-thread/multi-replica |
+| Concurrency | Concurrent updates | Database integration |
+| Concurrency | Overlapping provision and deprovision | State machine integration |
+| Queue | Redelivered message | Consumer integration |
+| Outbox | Crash after publish before mark | Relay integration |
+| Provider | Timeout after side effect | Provider simulator |
+| Restart | Crash after commit before publish | Process recovery |
+| Restart | Crash after provider success before DB update | Recovery/reconciliation |
+| Restart | Expired worker lease | Worker integration |
+| Restart | Broker restarts while operation RUNNING | End-to-end recovery |
+| Security | Different tenant reuses same instance ID | Authorization integration |
+| Observability | Correlation ID across workers | Log/trace assertions |
 
-Không cần chạy toàn bộ ma trận trong mọi lần build. Có thể chia:
+Not every row needs to run on every build. Split as follows:
 
-- Unit tests chạy nhanh ở mỗi thay đổi.
-- Integration tests với Testcontainers trong CI.
-- Fault-injection và multi-replica tests theo lịch hoặc trước release.
-- Sandbox contract tests khi thay đổi provider adapter.
-- Recovery drill trong môi trường staging.
+- Fast unit tests on every change.
+- Integration tests with Testcontainers in CI.
+- Fault-injection and multi-replica tests on schedule or before releases.
+- Sandbox contract tests when changing provider adapters.
+- Recovery drills in staging environments.
 
-## 27. Các lỗi kiểm thử thường gặp
+## 27. Common Testing Pitfalls
 
-| Hiện tượng | Vì sao test bỏ sót | Cải thiện |
+| Symptom | Why Tests Missed It | Improvement |
 |---|---|---|
-| Test duplicate pass nhưng production tạo hai resource | Chỉ assert database row, không assert provider side effect | Kiểm tra cả provider fake/simulator |
-| Test concurrency không tái hiện race | Gửi request tuần tự | Dùng barrier và nhiều replica |
-| Restart test vẫn pass nhưng job bị mất | Restart khi broker idle | Kill process tại checkpoint cụ thể |
-| H2 test pass nhưng PostgreSQL fail | Khác biệt lock/isolation/SQL | Dùng Testcontainers cùng engine |
-| Worker xử lý duplicate sau restart | Inbox chỉ nằm trong memory | Persist inbox và test redelivery |
-| Provider timeout bị coi là failure chắc chắn | Fake chỉ timeout trước khi xử lý | Thêm trường hợp timeout sau side effect |
-| Worker cũ ghi đè state | Không test lease expiry và stale owner | Fencing token/version |
-| last_operation sai sau restart | Test chỉ gọi service method | Gọi HTTP endpoint sau restart |
-| Test quá phụ thuộc sleep | Dùng Thread.sleep để chờ trạng thái | Dùng latch, polling condition và fake clock |
-| Test pass ngẫu nhiên | Không cleanup executor/container hoặc shared data | Isolate test, deterministic IDs và finally cleanup |
+| Duplicate test passes, yet production creates two resources | Asserted only DB rows, not provider side effects | Check fake/simulated provider too |
+| Concurrency test fails to reproduce race | Sent requests sequentially | Use barriers and multiple replicas |
+| Restart test passes, yet jobs are lost | Restarted while broker was idle | Kill processes at specific checkpoints |
+| H2 test passes, yet PostgreSQL fails | Differences in locks/isolation/SQL | Use Testcontainers with production engine |
+| Worker reprocesses duplicate after restart | Inbox kept only in memory | Persist inbox and test redelivery |
+| Provider timeout treated as definite failure | Fake only timed out before processing | Add timeout-after-side-effect cases |
+| Stale worker overwrites state | Did not test lease expiry and stale owners | Fencing tokens/versions |
+| Wrong `last_operation` after restart | Test called service method directly | Call HTTP endpoint after restart |
+| Flaky timing-dependent tests | Used `Thread.sleep` to wait for state | Use latches, polling conditions, and fake clocks |
+| Intermittent test failures | Missing cleanup of executors/containers or shared data | Isolate tests, deterministic IDs, and `finally` cleanup |
 
-## 28. Quy trình xây dựng test suite
+## 28. Workflow for Building the Test Suite
 
-Một quy trình thực hiện có thể gồm:
+An implementation workflow can follow these steps:
 
-1. Viết invariant cho instance, operation, binding và provider resource.
-2. Xác định idempotency identity và request fingerprint.
-3. Xác định các state transition hợp lệ và transition bị cấm.
-4. Tạo fake provider có thể ghi nhận tác dụng phụ và mô phỏng timeout.
-5. Viết test duplicate request qua HTTP.
-6. Viết test cùng ID nhưng payload khác.
-7. Viết test concurrent request với barrier.
-8. Kiểm tra unique constraint, optimistic locking và lease trên database thật.
-9. Kiểm thử outbox/inbox và queue redelivery.
-10. Thêm failure checkpoint sau mỗi transaction/provider boundary quan trọng.
-11. Restart broker/worker rồi xác minh recovery và last_operation.
-12. Chạy multi-replica test cho các thao tác có shared state.
-13. Kiểm tra audit, log và correlation ID không bị mất hoặc chứa secret.
-14. Chia suite thành nhóm phù hợp với tốc độ CI và release gate.
+1. Write invariants for instances, operations, bindings, and provider resources.
+2. Define idempotency identities and request fingerprints.
+3. Define valid and forbidden state transitions.
+4. Build a fake provider that tracks side effects and simulates timeouts.
+5. Write HTTP duplicate request tests.
+6. Write same-ID, different-payload tests.
+7. Write concurrent request tests using barriers.
+8. Test unique constraints, optimistic locking, and leases on a real database.
+9. Test outbox/inbox and queue redelivery.
+10. Add failure checkpoints after every critical transaction/provider boundary.
+11. Restart the broker/worker and verify recovery and `last_operation`.
+12. Run multi-replica tests for shared-state operations.
+13. Verify audits, logs, and correlation IDs are preserved and leak no secrets.
+14. Partition the suite to match CI speed and release gates.
 
-Test nên có assertion về trạng thái cuối và tác dụng phụ, không chỉ assertion về response ban đầu. Dùng ID cố định theo test hoặc namespace dữ liệu riêng để tránh test chạy song song tác động lẫn nhau.
+Tests should assert on final state and side effects, not only initial responses. Use per-test fixed IDs or isolated data namespaces so parallel tests do not interfere with one another.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-Release Checklist
 
 **Idempotency**
 
-- [ ] Retry cùng provision request không tạo service instance hoặc provider resource trùng.
-- [ ] Cùng ID nhưng payload khác được xử lý theo quy tắc rõ ràng.
-- [ ] Update và deprovision retry an toàn.
-- [ ] Bind/unbind retry không tạo hoặc thu hồi nhầm credential.
-- [ ] Provider idempotency key được giữ ổn định qua retry.
-- [ ] Timeout sau side effect được xử lý bằng lookup/reconciliation.
+- [ ] Retrying the same provision request creates no duplicate service instances or provider resources.
+- [ ] Same ID with different payload is handled per explicit rules.
+- [ ] Update and deprovision retries are safe.
+- [ ] Bind/unbind retries never create or revoke the wrong credentials.
+- [ ] Provider idempotency keys remain stable across retries.
+- [ ] Timeouts after side effects are resolved via lookup/reconciliation.
 
 **Concurrency**
 
-- [ ] Nhiều request đồng thời được kiểm thử qua HTTP.
-- [ ] Unique constraint bảo vệ instance ID và binding ID.
-- [ ] Optimistic/pessimistic locking hoạt động trên database production-like.
-- [ ] Hai operation xung đột trên cùng instance không cùng commit transition bất hợp lệ.
-- [ ] Multi-replica test chứng minh lock không phụ thuộc JVM.
-- [ ] Lease/fencing ngăn worker cũ ghi đè kết quả.
+- [ ] Multiple concurrent requests are tested over HTTP.
+- [ ] Unique constraints protect instance IDs and binding IDs.
+- [ ] Optimistic/pessimistic locking works on a production-like database.
+- [ ] Two conflicting operations on the same instance cannot commit invalid transitions.
+- [ ] Multi-replica tests prove locks do not depend on a single JVM.
+- [ ] Leases/fencing prevent stale workers from overwriting results.
 
-**Restart và recovery**
+**Restarts and Recovery**
 
-- [ ] Operation và outbox được commit bền vững trước khi trả 202.
-- [ ] Relay tiếp tục publish event pending sau restart.
-- [ ] Consumer xử lý message duplicate qua inbox/idempotency.
-- [ ] Worker restart không tạo lại provider resource.
-- [ ] Provider operation ID và resource mapping được phục hồi.
-- [ ] Operation RUNNING có lease/deadline và recovery policy.
-- [ ] last_operation trả trạng thái đúng sau restart.
-- [ ] Audit history và correlation ID còn đầy đủ.
+- [ ] Operations and outbox entries commit durably before returning 202.
+- [ ] Relays resume publishing pending events after restarts.
+- [ ] Consumers deduplicate redelivered messages via inbox/idempotency.
+- [ ] Worker restarts do not re-create provider resources.
+- [ ] Provider operation IDs and resource mappings are recovered.
+- [ ] `RUNNING` operations have leases/deadlines and recovery policies.
+- [ ] `last_operation` returns accurate state after restarts.
+- [ ] Audit history and correlation IDs remain intact.
 
-**Test quality**
+**Test Quality**
 
-- [ ] Có unit test, HTTP contract test và integration test.
-- [ ] Có database/queue test gần với production.
-- [ ] Provider simulator mô phỏng timeout trước và sau side effect.
-- [ ] Fault injection bao phủ các transaction/provider boundary quan trọng.
-- [ ] Test dùng latch/condition thay vì sleep tùy tiện.
-- [ ] Test song song không chia sẻ dữ liệu ngoài ý muốn.
-- [ ] Có log/metric assertion cho lỗi và recovery quan trọng.
+- [ ] Unit tests, HTTP contract tests, and integration tests are all present.
+- [ ] Database/queue tests closely mirror production.
+- [ ] Provider simulator covers timeouts both before and after side effects.
+- [ ] Fault injection covers critical transaction/provider boundaries.
+- [ ] Tests use latches/conditions instead of arbitrary sleeps.
+- [ ] Parallel tests share no unintended data.
+- [ ] Log/metric assertions cover critical errors and recovery paths.
 
-Kiểm thử yêu cầu lặp, thao tác cạnh tranh và khởi động lại broker phải chứng minh rằng trạng thái bền vững và tác dụng phụ bên ngoài vẫn nhất quán khi hệ thống gặp timeout, duplicate delivery hoặc process crash. Idempotency bảo vệ retry; database constraint, version và lease bảo vệ concurrency; operation journal, outbox/inbox và reconciliation giúp phục hồi sau restart. Khi test bao phủ cả HTTP response, database, queue và provider simulator, service broker có cơ sở vững chắc để vận hành an toàn trong môi trường nhiều replica và lỗi phân tán.
-
+Testing repeated requests, concurrent operations, and broker restarts must prove that durable state and external side effects remain consistent under timeouts, duplicate deliveries, and process crashes. Idempotency protects retries; database constraints, versions, and leases protect concurrency; operation journals, outbox/inbox patterns, and reconciliation enable recovery after restarts. When tests span HTTP responses, databases, queues, and provider simulators, a service broker has a solid foundation for operating safely across multiple replicas and distributed failures.

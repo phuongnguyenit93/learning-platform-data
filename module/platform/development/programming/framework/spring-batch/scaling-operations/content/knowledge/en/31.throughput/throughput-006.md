@@ -1,57 +1,57 @@
-# Latency của từng bước trong Spring Batch: đo đúng, tìm critical path và tối ưu thông lượng
+# Per-Step Latency in Spring Batch: Measuring Properly, Finding the Critical Path, and Optimizing Throughput
 
-Một batch job xử lý 4 triệu bản ghi trong 40 phút. Dashboard cho thấy `readCount` tăng đều, CPU của worker chỉ sử dụng 45%, còn `JobExecution` vẫn `STARTED`. Liệu vấn đề nằm ở reader đọc chậm, processor chờ API, writer bị database lock, thời gian commit metadata hay một partition cuối đang chạy lâu bất thường? **Không thể trả lời chỉ từ tổng thời gian job và số thread.**
+A batch job processes 4 million records in 40 minutes. The dashboard shows `readCount` rising steadily, worker CPU sits at just 45%, and `JobExecution` remains `STARTED`. Is the problem a slow reader, a processor waiting on an API, a writer blocked by database locks, metadata commit overhead, or an unusually slow final partition? **You cannot answer that from total job duration and thread count alone.**
 
-**Latency của từng bước** là thời gian thực hiện một đơn vị công việc ở các cấp khác nhau: toàn bộ `StepExecution`, mỗi chunk, các pha `read/process/write`, transaction commit, chờ connection, chờ queue/broker và các lần retry. Khi đặt các phép đo cạnh nhau, ta xác định được *bước nào nằm trên đường găng (critical path)*, độ trễ do đâu và tăng concurrency có còn mang lại lợi ích hay không.
+**Per-step latency** is the time spent completing a unit of work across different levels: an entire `StepExecution`, each chunk, the `read/process/write` phases, transaction commits, connection acquisition waits, queue/broker waits, and retries. Placing these measurements side by side reveals *which step lies on the critical path*, where delay originates, and whether raising concurrency will still help.
 
-Bài thuộc chương **Thông lượng** của module **SPRING_BATCH_SCALING_OPERATIONS**. Phạm vi gắn với Spring Batch 5.x: chunk-oriented processing, multi-threaded step, parallel steps, partitioning, remote partitioning, remote chunking, retry/restart và vận hành. Mục tiêu là tăng **business items đã commit trên giây**, nhưng vẫn bảo đảm thread safety, checkpoint, idempotency và thời hạn xử lý thực tế.
+This lesson belongs to the **Throughput** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Its scope covers Spring Batch 5.x: chunk-oriented processing, multi-threaded steps, parallel steps, partitioning, remote partitioning, remote chunking, retry/restart, and operations. The goal is increasing **committed business items per second** while preserving thread safety, checkpoints, idempotency, and realistic deadlines.
 
-## 1. Latency của một StepExecution là gì?
+## 1. What Is the Latency of a `StepExecution`?
 
-Ở cấp metadata, một `StepExecution` có thông tin thời điểm bắt đầu/kết thúc. Ta thường lấy:
+At the metadata level, a `StepExecution` records start and end timestamps. We typically take:
 
 \[
 T_{\mathrm{step}}=
 t_{\mathrm{end}}-t_{\mathrm{start}}
 \]
 
-Với một step hoàn tất, `T_step` mô tả **wall-clock elapsed time** của lần thực thi step, không phải tổng CPU time của các worker. Nó có thể chứa đọc dữ liệu, xử lý, ghi, transaction, listener, chờ lock hoặc remote worker.
+For a completed step, `T_step` represents the **wall-clock elapsed time** of that step execution—not the sum of worker CPU time. It can include reading, processing, writing, transactions, listeners, lock waits, or remote worker execution.
 
-Một số phân biệt thiết yếu:
+Essential distinctions:
 
-| Khái niệm | Đơn vị | Phạm vi |
+| Concept | Unit | Scope |
 | --- | --- | --- |
-| **Job elapsed time** | giây/phút | Từ lúc job thực thi đến khi kết thúc theo boundary đo |
-| **Step elapsed time** | giây/phút | Một `StepExecution` cụ thể |
-| **Chunk duration** | ms/giây | Một chu kỳ chunk, thường liên quan transaction và checkpoint |
-| **Item read latency** | µs/ms | Một lời gọi `ItemReader.read()` |
-| **Item process latency** | ms/giây | Một lời gọi `ItemProcessor.process(item)` |
-| **Writer call latency** | ms/giây | Một lời gọi `ItemWriter.write(Chunk)`, không nhất thiết từng item |
-| **Commit latency** | ms/giây | Commit transaction, có thể gồm WAL/network/locks |
-| **Queue/broker waiting time** | ms/giây/phút | Công việc chờ trước khi có worker |
-| **End-to-end item latency** | ms/giây/phút | Từ lúc item được chấp nhận đến khi kết quả bền vững, nếu có correlation phù hợp |
+| **Job elapsed time** | seconds/minutes | From job start to completion across the measured boundary |
+| **Step elapsed time** | seconds/minutes | One specific `StepExecution` |
+| **Chunk duration** | ms/seconds | One chunk cycle, usually tied to a transaction and checkpoint |
+| **Item read latency** | µs/ms | One `ItemReader.read()` invocation |
+| **Item process latency** | ms/seconds | One `ItemProcessor.process(item)` invocation |
+| **Writer call latency** | ms/seconds | One `ItemWriter.write(Chunk)` invocation, not necessarily per item |
+| **Commit latency** | ms/seconds | Transaction commit, potentially including WAL/network/locks |
+| **Queue/broker waiting time** | ms/seconds/minutes | Work waiting before a worker picks it up |
+| **End-to-end item latency** | ms/seconds/minutes | From item acceptance until durable outcome, when correlation exists |
 
-**Không cộng** 100 latency của item rồi cho rằng đó là thời gian step trong khi các item chạy song song. Tổng worker-time và wall-clock elapsed time có thể khác nhau rất lớn.
+**Do not sum** 100 item latencies and claim that is the step duration when items run in parallel. Total worker-time and wall-clock elapsed time can differ dramatically.
 
-## 2. Latency khác throughput như thế nào?
+## 2. How Does Latency Differ from Throughput?
 
-**Latency** đo mất bao lâu để hoàn tất một đơn vị việc; **throughput** đo số đơn vị hoàn tất trên mỗi giây. Cả hai có liên hệ nhưng không thay thế nhau.
+**Latency** measures how long it takes to complete one unit of work; **throughput** measures how many units complete per second. The two are related but not interchangeable.
 
-Trong mô hình lý tưởng, có `C` operations được xử lý đồng thời, thời gian xử lý trung bình `L` giây/operation:
+In an ideal model with `C` concurrent operations and average service latency `L` seconds/operation:
 
 \[
 R_{\mathrm{ideal}}\approx\frac{C}{L}
 \]
 
-Nếu mỗi API call mất 200 ms và có 10 request đồng thời:
+If each API call takes 200 ms and 10 requests run concurrently:
 
 \[
-R_{\mathrm{ideal}}\approx\frac{10}{0,2}=50\text{ calls/s}
+R_{\mathrm{ideal}}\approx\frac{10}{0.2}=50\text{ calls/s}
 \]
 
-Khi API chậm đến 500 ms, cùng 10 slots chỉ còn khoảng 20 calls/s. Tăng workers lên 30 có thể đưa throughput lên cao hơn **nếu API chịu được concurrency**, nhưng cũng có thể gây 429, lock wait, connection pool exhaustion và làm P99 xấu đi.
+When the API slows to 500 ms, the same 10 slots yield only about 20 calls/s. Raising workers to 30 can raise throughput **if the API tolerates that concurrency**, yet it can also trigger HTTP 429s, lock waits, connection pool exhaustion, and worse P99 latency.
 
-Với batch, throughput nên dùng:
+For batch workloads, throughput should use:
 
 \[
 R_{\mathrm{committed}}=
@@ -59,23 +59,23 @@ R_{\mathrm{committed}}=
 {\Delta t}
 \]
 
-Không dùng đơn thuần `readCount / job duration` nếu nhiều item bị filter/skip, chunk rollback hoặc output bên ngoài không đồng bộ với metadata.
+Do not rely solely on `readCount / job duration` when many items are filtered/skipped, chunks roll back, or external outputs are not synchronized with metadata.
 
-## 3. Đừng nhầm ba loại thời gian “bước”
+## 3. Do Not Confuse Three Meanings of "Step" Time
 
-Cụm “latency của từng bước” đôi khi bị hiểu theo ba nghĩa:
+The phrase "per-step latency" is often interpreted in three different ways:
 
-1. **Step trong job graph:** `loadCustomersStep`, `enrichCustomersStep`, `writeSummaryStep`.
-2. **Pha trong chunk step:** `read()`, `process()`, `write()`, rồi commit/checkpoint.
-3. **Bước trong distributed pipeline:** manager đọc và dispatch, broker chuyển, worker chờ/compute/write, trả reply, manager xác nhận.
+1. **Steps in a job graph:** `loadCustomersStep`, `enrichCustomersStep`, `writeSummaryStep`.
+2. **Phases inside a chunk step:** `read()`, `process()`, `write()`, followed by commit/checkpoint.
+3. **Stages in a distributed pipeline:** manager reads and dispatches, broker delivers, worker waits/computes/writes, sends reply, manager acknowledges.
 
-Cần một mô hình đo cho cả ba:
+You need an observation model covering all three:
 
 ```mermaid
 flowchart TD
-    J["JobExecution elapsed"] --> S1["Step A: đọc/staging"]
+    J["JobExecution elapsed"] --> S1["Step A: read/staging"]
     J --> S2["Step B: enrich"]
-    J --> S3["Step C: tổng hợp"]
+    J --> S3["Step C: aggregate"]
     S2 --> R["Reader calls"]
     S2 --> P["Processor calls / remote API"]
     S2 --> W["Writer calls / DB"]
@@ -83,25 +83,25 @@ flowchart TD
     S2 --> Q["Queue/pool/partition wait"]
 ```
 
-Sơ đồ thể hiện phân cấp quan sát, **không có nghĩa ba step luôn chạy tuần tự** hoặc tổng latency các pha luôn bằng duration của step. Với parallel steps, duration các step có thể chồng nhau; với chunk đa luồng, các pha có thể đồng thời.
+This diagram shows an observation hierarchy—**it does not imply the three steps always run sequentially** or that phase latencies sum to step duration. With parallel steps, step durations overlap; with multi-threaded chunks, phases execute concurrently.
 
-## 4. Nguồn số liệu đáng tin: JobRepository và instrumentation
+## 4. Reliable Data Sources: `JobRepository` and Instrumentation
 
-Có ba cấp đo bổ sung:
+Three complementary measurement layers exist:
 
-| Nguồn | Đo tốt gì? | Không đo trực tiếp gì? |
+| Source | What It Measures Well | What It Does Not Directly Measure |
 | --- | --- | --- |
-| `JobRepository` (`JobExecution`/`StepExecution`) | Trạng thái, start/end, read/write/skip/commit/rollback counts, checkpoint | Latency của từng lời gọi read/process/write hoặc queue wait |
-| Micrometer/Observation, listener, decorator | Timer/latency histogram theo step type, phase, outcome | Không tự biết toàn bộ SQL/DB lock time nếu boundary không bao trùm |
-| Client/DB/broker tracing | Hikari checkout, HTTP requests, SQL statements, broker lag | Không tự chứng minh business output exactly once |
+| `JobRepository` (`JobExecution`/`StepExecution`) | Status, start/end, read/write/skip/commit/rollback counts, checkpoints | Latency of individual read/process/write calls or queue wait |
+| Micrometer/Observation, listeners, decorators | Timers/latency histograms by step type, phase, and outcome | Full SQL/DB lock time if the boundary excludes commit |
+| Client/DB/broker tracing | Hikari checkout, HTTP requests, SQL statements, broker lag | Does not by itself prove exactly-once business output |
 
-Một dashboard production nên đặt **StepExecution elapsed time** cạnh **histogram read/process/write**, **connection wait**, **DB lock wait** và **committed throughput**. Nếu chỉ có một nguồn, nguy cơ kết luận sai khá cao.
+A production dashboard should display **`StepExecution` elapsed time** alongside **`read/process/write` histograms**, **connection waits**, **DB lock waits**, and **committed throughput**. Relying on a single source invites misdiagnosis.
 
-**Điều quan trọng:** `StepExecution.getReadCount()` hoặc `getWriteCount()` là counters thuộc lifecycle Spring Batch, **không phải bộ đếm số lần gọi từng method trong mọi tình huống retry/rollback**. Nếu muốn attempts thực ở HTTP/JDBC, hãy đo ngay tại adapter hoặc client.
+**Key distinction:** `StepExecution.getReadCount()` and `getWriteCount()` are Spring Batch lifecycle counters, **not raw method invocation counters across all retry/rollback paths**. To count actual HTTP/JDBC attempts, instrument at the adapter or client.
 
-## 5. Đọc start/end của StepExecution thế nào?
+## 5. How to Read `StepExecution` Start and End Times
 
-Với JDBC repository, schema metadata thường có `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION`. Một truy vấn PostgreSQL để tổng hợp latency những step **đã kết thúc**:
+With a JDBC repository, the metadata schema typically includes `BATCH_JOB_EXECUTION` and `BATCH_STEP_EXECUTION`. A PostgreSQL query summarizing latency of **completed** steps:
 
 ```sql
 SELECT
@@ -126,77 +126,77 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY elapsed_ms DESC;
 ```
 
-Điểm cần đọc đúng:
+How to read this properly:
 
-- `END_TIME IS NULL` có thể có nghĩa step **chưa kết thúc hoặc metadata chưa ghi được end time**, không phải latency bằng 0.
-- Một step restart có thể có **nhiều StepExecution qua các JobExecution khác nhau**. Không gộp chúng thành một execution rồi suy kết quả của lần chạy hiện tại.
-- Thời gian từ start/end thuộc **boundary lifecycle của step**. Nó có thể không bao gồm toàn bộ thời gian chờ schedule/queue trước khi step thực sự bắt đầu.
-- Nếu metadata DB dùng schema/prefix khác hoặc database khác PostgreSQL, cần điều chỉnh SQL/time function cho tương thích.
-- Timestamp metadata chịu clock/DB/timezone semantics; khi đo latency ngắn trong một process, **dùng monotonic clock** thay vì lấy hiệu hai `Instant.now()`.
+- `END_TIME IS NULL` may mean the step **has not finished or metadata failed to write an end time**, not zero latency.
+- A restarted step can have **multiple `StepExecution`s across different `JobExecution`s**. Never merge them into one execution and treat that as the current run's duration.
+- Start/end span belongs to **step lifecycle boundaries**. It may exclude scheduling/queue wait before the step actually began.
+- If your metadata DB uses a different schema/prefix or is not PostgreSQL, adapt SQL and time functions accordingly.
+- Metadata timestamps follow DB/clock/timezone semantics; for short in-process latencies, **use a monotonic clock** instead of subtracting two `Instant.now()` values.
 
-### Đo cả bước còn chạy
+### Measuring Still-Running Steps
 
-Để quan sát step đang `STARTED`, có thể tính tuổi hiện tại theo thời điểm DB, nhưng đó là **elapsed-so-far**, không phải duration cuối cùng. Một StepExecution có `LAST_UPDATED` cũ chưa chắc đang kẹt ở repository: chunk có thể mất hàng phút để gọi API hoặc worker đã crash; cần kiểm tra logs, active threads và transaction.
+For steps currently `STARTED`, you can compute current age relative to DB time, which is **elapsed-so-far**, not final duration. A `StepExecution` with an old `LAST_UPDATED` timestamp is not necessarily stuck inside the repository: a chunk might spend minutes waiting on an API or the worker might have crashed; inspect logs, active threads, and transactions.
 
-## 6. Đo job graph đúng: critical path chứ không cộng tất cả step duration
+## 6. Measuring a Job Graph Properly: Critical Path, Not Summing All Step Durations
 
-Giả sử một job có ba flow:
+Suppose a job has three flows:
 
-- Flow A: `readOrders` (4 phút) → `enrichOrders` (12 phút).
-- Flow B: `fetchAccounts` (8 phút) chạy **song song** với Flow A.
-- Sau khi cả hai flow hoàn tất, `aggregate` (5 phút) mới bắt đầu.
+- Flow A: `readOrders` (4 minutes) → `enrichOrders` (12 minutes).
+- Flow B: `fetchAccounts` (8 minutes) runs **in parallel** with Flow A.
+- Once both flows finish, `aggregate` (5 minutes) begins.
 
-Nếu không có overhead, job duration lý tưởng:
+Excluding overhead, ideal job duration is:
 
 \[
 T_{\mathrm{job}}\approx
 \max(4+12,\ 8)+5
-=21\text{ phút}
+=21\text{ minutes}
 \]
 
-Không phải `4+12+8+5=29` phút. **Critical path** là `readOrders → enrichOrders → aggregate`; tối ưu `fetchAccounts` từ 8 xuống 4 phút **có thể không rút ngắn job chút nào**.
+Not `4+12+8+5=29` minutes. The **critical path** is `readOrders → enrichOrders → aggregate`; speeding up `fetchAccounts` from 8 to 4 minutes **may not shorten the job at all**.
 
 ```mermaid
 flowchart LR
-    START["Start"] --> A["readOrders: 4 phút"]
-    A --> B["enrichOrders: 12 phút"]
-    START --> C["fetchAccounts: 8 phút"]
+    START["Start"] --> A["readOrders: 4 min"]
+    A --> B["enrichOrders: 12 min"]
+    START --> C["fetchAccounts: 8 min"]
     B --> JOIN["Join"]
     C --> JOIN
-    JOIN --> D["aggregate: 5 phút"]
+    JOIN --> D["aggregate: 5 min"]
     D --> END["Job done"]
 ```
 
-Trong thực tế, startup, scheduler, DB connection, JobRepository, listener và lock wait còn tạo overhead. Nhưng nguyên tắc vẫn đúng: **ưu tiên tối ưu bước trên critical path**, không tự động tối ưu bước có duration lớn thứ hai.
+In practice, startup, schedulers, DB connections, `JobRepository`, listeners, and lock waits add overhead. Yet the rule stands: **optimize steps on the critical path first**, rather than automatically chasing the second-longest step.
 
-## 7. So sánh hai cách đo thời gian: wall-clock và CPU time
+## 7. Comparing Two Clocks: Wall-Clock Time vs. CPU Time
 
-Một processor gọi API có thể mất 500 ms trong khi CPU dùng để serialize request/parse response chỉ 15 ms. Nếu chỉ nhìn CPU profiler, bạn có thể kết luận processor “nhẹ”; nhưng worker thread vẫn bị chặn **500 ms wall-clock**.
+A processor calling an API may take 500 ms wall-clock while consuming only 15 ms of CPU to serialize the request and parse the response. Looking only at a CPU profiler makes the processor appear "lightweight," even though the worker thread blocks for **500 ms wall-clock**.
 
-| Phép đo | Phản ánh | Ví dụ dùng |
+| Measurement | What It Reflects | Example Use |
 | --- | --- | --- |
-| Wall-clock monotonic elapsed | Tổng thời gian một thao tác chưa hoàn tất, gồm chờ | Phân tích latency read/process/write, SLA |
-| Thread CPU time | CPU thực sự thread tiêu thụ (nếu runtime hỗ trợ) | Phân biệt CPU-bound với blocking |
-| Allocation/GC | Chi phí cấp phát và garbage collection | Processor tạo DTO lớn, serialization |
-| JDBC transaction duration | Thời gian transaction giữ tài nguyên | DB lock contention, pool starvation |
-| Queue age | Thời gian item/request đợi trước xử lý | Executor/broker backpressure |
+| Wall-clock monotonic elapsed | Total time until an operation finishes, including waits | `read/process/write` latency analysis, SLAs |
+| Thread CPU time | Actual CPU consumed by the thread (when runtime supports it) | Separating CPU-bound work from I/O blocking |
+| Allocation/GC | Object allocation and garbage collection cost | Processors building large DTOs, serialization |
+| JDBC transaction duration | Time a transaction holds resources | DB lock contention, pool starvation |
+| Queue age | Time items/requests wait before processing | Executor/broker backpressure |
 
-**Khi tối ưu:** Nếu step I/O-bound, thêm CPU có thể không giúp. Nếu CPU-bound ở processor, tăng thread quá số core có thể làm context switch/GC tăng. Đo cả CPU, wall-clock và downstream latency trước khi chọn mô hình scale.
+**When optimizing:** If a step is I/O-bound, adding CPU rarely helps. If a processor is CPU-bound, raising threads beyond core count can worsen context switching and GC. Measure CPU, wall-clock, and downstream latencies before choosing how to scale.
 
-## 8. Spring Batch 5.x có những metric sẵn nào?
+## 8. Which Built-In Metrics Does Spring Batch 5.x Provide?
 
-Spring Batch cung cấp các điểm monitoring/metrics cho job, step và chunk khi được tích hợp với Micrometer/Observation theo version và cấu hình. Các metric thuộc họ `spring.batch.*` có thể cho biết thời gian job/step và một số thao tác read/process/write/chunk.
+Spring Batch provides monitoring/metrics hooks for jobs, steps, and chunks via Micrometer/Observation integration depending on version and configuration. Metrics under `spring.batch.*` can report job/step durations and selected read/process/write/chunk operations.
 
-**Không giả định** tên, tag và coverage giống nhau giữa Spring Batch 5.0, 5.2, Boot 3.x và các exporter. Cần:
+**Do not assume** metric names, tags, and coverage are identical across Spring Batch 5.0, 5.2, Boot 3.x, and different exporters. You should:
 
-1. Bật hạ tầng Micrometer/Actuator tương ứng với deployment.
-2. Chạy một JobExecution nhỏ qua các bước.
-3. Xem **metric thực sự có** (tên, units, tags, timer count).
-4. Kiểm tra timer đo toàn bộ step hay chỉ callback của một phase.
-5. Xác minh histogram/percentile export nếu cần P95/P99 toàn cluster.
-6. Đo thêm gateway/DB/broker mà built-in metrics không bao phủ.
+1. Enable Micrometer/Actuator infrastructure appropriate for your deployment.
+2. Run a small `JobExecution` through your steps.
+3. Inspect the **actual emitted metrics** (names, units, tags, timer counts).
+4. Verify whether timers wrap the entire step or only single-phase callbacks.
+5. Verify histogram/percentile export if cluster-wide P95/P99 is needed.
+6. Instrument gateways/DBs/brokers separately where built-in metrics do not reach.
 
-Ví dụ checklist từ Actuator (đường dẫn tùy cấu hình security):
+Example Actuator inspection checklist (paths depend on security settings):
 
 ```text
 GET /actuator/metrics
@@ -204,11 +204,11 @@ GET /actuator/metrics/<metric-name-found-at-runtime>
 GET /actuator/prometheus
 ```
 
-Không mở Actuator metrics endpoint ra Internet công khai. Endpoint có thể chứa tên job/step, trạng thái và thông tin vận hành; áp xác thực/phân quyền và không đưa business IDs nhạy cảm vào tag.
+Never expose Actuator metrics endpoints publicly on the Internet. They can reveal job/step names, statuses, and operational data; enforce authentication/authorization and keep sensitive business IDs out of metric tags.
 
-## 9. Custom StepExecution timer với monotonic clock
+## 9. Custom `StepExecution` Timer with a Monotonic Clock
 
-Khi cần timer riêng cho một loại step, dùng `StepExecutionListener` với `System.nanoTime()`. Listener trong ví dụ là **step-scoped** để một instance không giữ shared mutable `startNanos` giữa nhiều StepExecution đang chạy song song.
+When you need a dedicated timer for a step type, use `StepExecutionListener` with `System.nanoTime()`. In this example, the listener is **step-scoped** so a single instance does not hold shared mutable `startNanos` across concurrent `StepExecution`s.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -248,23 +248,23 @@ public class StepWallTimeListener implements StepExecutionListener {
                 .register(metrics)
                 .record(elapsed, TimeUnit.NANOSECONDS);
 
-        return null; // Không sửa ExitStatus của Spring Batch.
+        return null; // Do not alter Spring Batch ExitStatus.
     }
 }
 ```
 
-**Ranh giới của metric:**
+**Metric boundaries:**
 
-- Timer đo từ callback `beforeStep` đến `afterStep`, **không hứa bao gồm toàn bộ framework setup hoặc lần persist metadata cuối**.
-- Nếu JVM bị kill trước `afterStep`, timer đó có thể **không được ghi**; JobRepository và external monitoring vẫn cần để phát hiện execution chưa kết thúc.
-- `@StepScope` tạo instance phù hợp với StepExecution, tránh một field `startNanos` singleton bị ghi đè khi chạy nhiều partition. Phải đăng ký listener vào step thực sự chạy.
-- Tag `step_type` cố định theo loại step, không gắn `StepExecutionId` hoặc tên partition có số thứ tự không giới hạn.
-- Việc emit metrics không được ném exception làm hỏng job. Cấu hình/kiểm thử registry/exporter phù hợp.
-- Một listener đo elapsed không cho biết reader/processor/writer nào là nguyên nhân, vì thế cần các timer phase ở bước tiếp theo.
+- This timer measures from `beforeStep` to `afterStep`; **it does not guarantee coverage of full framework setup or the final metadata persist**.
+- If the JVM is killed before `afterStep`, the sample is **never recorded**; `JobRepository` and external monitoring remain essential to spot unfinished executions.
+- `@StepScope` creates an instance bound to the `StepExecution`, preventing a singleton `startNanos` field from being overwritten across partitions. Be sure to register the listener on the step actually running.
+- Keep `step_type` fixed per step kind rather than adding `StepExecutionId` or unbounded partition numbers.
+- Emitting metrics must never throw exceptions that fail the job. Configure and test your registry/exporter properly.
+- A step-level elapsed timer does not reveal whether reader, processor, or writer caused the slowdown—which is why per-phase timers come next.
 
-## 10. Instrument từng pha bằng decorator của ItemReader
+## 10. Instrumenting Phases via an `ItemReader` Decorator
 
-Để đo read latency, ta có thể **bọc reader** thay vì copy implementation. Với reader stateful, wrapper phải chuyển tiếp lifecycle `ItemStream.open/update/close` để Spring Batch vẫn lưu checkpoint.
+To measure read latency, **wrap the reader** rather than duplicating its implementation. For stateful readers, the wrapper must forward `ItemStream.open/update/close` so Spring Batch still persists checkpoints.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -314,17 +314,17 @@ public final class TimedReader<T> implements ItemStreamReader<T> {
 }
 ```
 
-**Giới hạn cần nhớ:**
+**Limitations to keep in mind:**
 
-1. `read()` có thể trả `null` khi đến cuối input; timer này vẫn ghi nhận lời gọi EOF.
-2. Retry/rollback hoặc reader đặc thù có thể làm số lần gọi read khác với `StepExecution.readCount`.
-3. Wrapper chuyển tiếp lifecycle nhưng **không biến delegate thành thread-safe**. Nếu delegate giữ cursor mutable, phải dùng StepScope/partition-specific instance hoặc cơ chế đồng bộ phù hợp.
-4. Nếu reader không implement `ItemStreamReader` mà chỉ `ItemReader`, dùng wrapper cùng contract thực tế; không tự ép kiểu khi chưa xác minh.
-5. Đo elapsed bên ngoài method gồm I/O và blocking theo bên trong reader, nhưng không tự bao gồm thời gian chờ trước khi thread bắt đầu gọi `read()`.
+1. `read()` returns `null` at end-of-input; this timer records that EOF call as well.
+2. Retries, rollbacks, or custom readers can make raw `read()` invocation counts differ from `StepExecution.readCount`.
+3. Forwarding lifecycle methods **does not make the delegate thread-safe**. If the delegate holds a mutable cursor, use `@StepScope`/per-partition instances or proper synchronization.
+4. If a reader implements only `ItemReader` rather than `ItemStreamReader`, use a wrapper matching its contract rather than casting blindly.
+5. Timing around the method captures internal I/O and blocking inside the reader, not wait time before a thread invokes `read()`.
 
-## 11. Instrument processor và writer đúng đơn vị đo
+## 11. Instrumenting Processor and Writer with the Right Units
 
-Processor nhận một item, writer của Spring Batch 5.x nhận **một `Chunk<? extends T>`**. Do đó, latency của writer là **theo lời gọi/chunk**, không phải tự động theo từng item.
+In Spring Batch 5.x, the processor receives a single item while the writer receives **a `Chunk<? extends T>`**. Hence writer latency is **per call / per chunk**, not automatically per item.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -383,15 +383,15 @@ public final class TimedWriter<T> implements ItemWriter<T> {
 }
 ```
 
-Đây là **wall-clock timer** cho cả lần thành công và thất bại, giúp không che tail latency của các attempts lỗi. Nếu muốn đo tỷ lệ lỗi, tạo counter riêng hoặc hai timer với `outcome=success/error`, song phải giới hạn tags.
+This is a **wall-clock timer** covering both successes and failures so tail latency of failing attempts is never hidden. To track error rates, add a dedicated counter or split timers by `outcome=success/error` while keeping tag cardinality bounded.
 
-**Không chia P95 writer call duration cho chunk size rồi gọi đó là P95/item**: phép chia phân vị như vậy không đúng thống kê. Có thể tính *mean milliseconds/item* trong cùng cửa sổ bằng tổng duration và số item thực sự ghi, nhưng vẫn phải đặt tên rõ; writer latency mỗi item không đo được nếu writer chỉ có API nhận chunk và không instrument sâu hơn.
+**Never divide P95 writer call duration by chunk size and call it P95/item**: dividing percentiles is statistically invalid. You can compute *mean milliseconds/item* over the same window by dividing total duration by items actually written—clearly labeled as a mean—since per-item writer latency is unobservable when the writer API only accepts chunks without deeper instrumentation.
 
-Nếu một `ItemProcessor` trả `null` để filter item, timer vẫn tính lần gọi đó. Nếu processor bị retry 3 lần, timer có thể ghi 3 attempts cho một business item.
+If an `ItemProcessor` returns `null` to filter an item, the timer still records that call. If the processor retries 3 times, the timer records 3 attempts for one business item.
 
-## 12. Lắp các decorator vào StepBuilder
+## 12. Wiring the Decorators into `StepBuilder`
 
-Ví dụ một chunk step Spring Batch 5.x; các lớp `InvoiceInput`, `InvoiceOutput` và delegate beans là thành phần nghiệp vụ ứng dụng phải cung cấp.
+Example Spring Batch 5.x chunk step; `InvoiceInput`, `InvoiceOutput`, and delegate beans are business components provided by your application.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -425,23 +425,23 @@ public Step enrichWorkerStep(
 }
 ```
 
-Lưu ý production:
+Production notes:
 
-- Reader stateful cho partitioning nên là `@StepScope` (delegate), với context range/file cố định; không inject một instance mutable dùng chung cho mọi partition.
-- Các decorator không giữ state mutable theo item nên tương đối đơn giản; **thread safety của delegate** vẫn là yêu cầu riêng.
-- Nếu writer cũng implement `ItemStream` hoặc `ItemStreamReader/Writer`, wrapper kiểu `ItemWriter` đơn thuần **không tự chuyển tiếp open/update/close**. Phải implement/forward `ItemStream` hoặc đăng ký đúng stream theo semantics của Spring Batch, nếu không có thể phá restart. Ví dụ trên giả định writer **không cần** lifecycle ItemStream.
-- Tương tự, nếu processor/writer là listener hoặc có lifecycle riêng, wrapping có thể che interface callback; phải đăng ký explicit listener/stream hoặc dùng instrumentation adapter phù hợp.
-- Nếu delegate là scoped proxy, phải kiểm thử lifecycle và việc init thực sự diễn ra theo StepExecution.
-- Bật/tắt metrics qua cấu hình; đừng làm mất checkpoint vì một thay đổi instrumentation.
-- Test callback khi step FAILED và khi chạy nhiều partition để chắc chắn timer/tag được ghi.
+- Stateful readers used in partitioning should be `@StepScope` delegates with fixed context ranges/files; never inject a shared mutable instance across all partitions.
+- Because the decorators hold no per-item mutable state, they are straightforward; **delegate thread safety** remains a separate requirement.
+- If the writer also implements `ItemStream` or `ItemStreamReader/Writer`, a plain `ItemWriter` wrapper **does not forward `open/update/close`**. Implement/forward `ItemStream` or register the stream explicitly per Spring Batch semantics—otherwise restarts break. The snippet above assumes the writer **does not require** `ItemStream` lifecycle callbacks.
+- Likewise, if a processor/writer is also a listener or has custom lifecycle hooks, wrapping can hide callback interfaces; register listeners/streams explicitly or use an appropriate adapter.
+- If a delegate is a scoped proxy, test that lifecycle initialization genuinely runs per `StepExecution`.
+- Toggle metrics via configuration; never lose checkpoints because of an instrumentation change.
+- Test callbacks when a step ends `FAILED` and across multiple partitions to confirm timers and tags emit properly.
 
-## 13. Đo chunk duration và rollback bằng ChunkListener
+## 13. Measuring Chunk Duration and Rollbacks with `ChunkListener`
 
-Một item có thể nhanh nhưng **chunk vẫn chậm** vì writer flush, DB commit, checkpoint hoặc lock wait. Để đo vùng lifecycle của một chunk, dùng `ChunkListener`, nhưng phải biết chính xác boundary.
+Individual items may be fast while **chunks remain slow** due to writer flushing, DB commits, checkpoints, or lock waits. To measure the chunk lifecycle window, use `ChunkListener` while understanding its exact boundaries.
 
-Trong Spring Batch 5.x, `ChunkListener.beforeChunk` được gọi tại thời điểm chunk sắp được xử lý trong transaction, `afterChunk` khi chunk được xử lý thành công, còn `afterChunkError` khi có lỗi chunk. Phạm vi có thể bao gồm những phần ngoài read/process/write và phụ thuộc flow/transaction của framework.
+In Spring Batch 5.x, `ChunkListener.beforeChunk` fires right as the chunk is about to be processed inside the transaction, `afterChunk` fires when the chunk succeeds, and `afterChunkError` fires on chunk failure. Scope can include work outside `read/process/write` depending on framework flow and transaction handling.
 
-Mẫu thread-local timer cho multi-threaded chunk step:
+Thread-local timer pattern for multi-threaded chunk steps:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -491,58 +491,58 @@ public final class ChunkWallTimeListener implements ChunkListener {
 }
 ```
 
-**Giới hạn của ví dụ:** `afterChunkError` có timing cụ thể theo lifecycle Spring Batch; không coi nó luôn là timestamp chính xác ngay sau DB rollback vật lý. Callback có thể không chạy khi JVM bị kill. `ThreadLocal` được remove để tránh rò rỉ trên pooled worker threads, nhưng code custom async/off-thread callbacks cần kiểm chứng ngữ cảnh thread. Listener nên đăng ký một lần cho step; metric ở đây không có tag StepExecution ID.
+**Example limitations:** `afterChunkError` fires at a specific point in the Spring Batch lifecycle; do not assume it always marks the exact instant after physical DB rollback. Callbacks may not run if the JVM is killed. `ThreadLocal` is removed to avoid leaks on pooled worker threads, though custom async/off-thread callbacks require verifying thread context. Register the listener once per step; this metric omits `StepExecution` ID tags.
 
-**Không lấy tổng phase timers làm chính xác chunk elapsed:** read/process/write được đo theo calls có thể xảy ra nhiều lần do retry; transaction setup/commit và listener còn nằm ngoài phase timers. Với parallel chunks, durations chồng lấn.
+**Never sum phase timers as exact chunk elapsed time:** `read/process/write` measure individual calls that may repeat on retries, and transaction setup/commit plus listeners sit outside phase timers. With parallel chunks, durations overlap.
 
-## 14. Gắn latency vào cause: queue, pool, SQL, CPU hay remote API?
+## 14. Mapping Latency to Root Cause: Queue, Pool, SQL, CPU, or Remote API?
 
-Khi `process P95` tăng từ 50 ms lên 700 ms, cần chia sâu vào bên trong:
+When `process P95` jumps from 50 ms to 700 ms, drill deeper inside:
 
 ```mermaid
 flowchart TD
-    A["Phase/process latency P95 tăng"] --> B{"HTTP/JDBC acquisition tăng?"}
-    B -->|"Có"| C["Pool active/pending/max + connection hold"]
-    B -->|"Không"| D{"Remote API/SQL P95 tăng?"}
-    D -->|"Có"| E["Upstream quota, locks, CPU, I/O, network"]
-    D -->|"Không"| F{"Local CPU/GC/serialization tăng?"}
-    F -->|"Có"| G["Profile allocations, hot code, memory"]
-    F -->|"Không"| H["Kiểm tra queue, locks, listener, tracing boundary"]
-    C --> I["Benchmark thay một biến + đối soát output"]
+    A["Phase/process P95 latency rises"] --> B{"HTTP/JDBC acquisition time rising?"}
+    B -->|"Yes"| C["Check pool active/pending/max + connection hold"]
+    B -->|"No"| D{"Remote API/SQL P95 rising?"}
+    D -->|"Yes"| E["Check upstream quota, locks, CPU, I/O, network"]
+    D -->|"No"| F{"Local CPU/GC/serialization rising?"}
+    F -->|"Yes"| G["Profile allocations, hot code, memory"]
+    F -->|"No"| H["Inspect queues, locks, listeners, tracing boundaries"]
+    C --> I["Benchmark one change at a time + reconcile output"]
     E --> I
     G --> I
     H --> I
 ```
 
-Một số quy tắc:
+Rules of thumb:
 
-- `Hikari acquire latency` lớn: nhiều thread đợi **mượn connection**, không chứng minh query SQL chậm.
-- `Hikari usage duration` lớn: connection bị giữ lâu, có thể bởi lock waits hoặc transaction bao cả HTTP call.
-- `HTTP request P95` lớn: có thể server chậm, mạng chậm hoặc client-side queue; đo connect/connection lease/read riêng nếu có.
-- `DB lock waits` lớn: tăng pool/worker thường chỉ tạo thêm tranh chấp.
-- `CPU/GC` lớn: tăng threads quá core hoặc object allocation theo item có thể làm P99 xấu đi.
-- `JobRepository write latency` lớn: checkpoint/metadata DB cũng có thể là nút thắt, nhất là nhiều partitions nhỏ.
+- High `Hikari acquire latency`: threads are waiting to **borrow connections**, not necessarily proof of slow SQL queries.
+- High `Hikari usage duration`: connections are held too long, perhaps due to lock waits or transactions wrapping HTTP calls.
+- High `HTTP request P95`: could be a slow server, slow network, or client-side queueing; separate connect, connection lease, and read times if available.
+- High `DB lock waits`: adding pool connections or workers usually only adds contention.
+- High `CPU/GC`: pushing threads past CPU cores or allocating large objects per item worsens P99.
+- High `JobRepository write latency`: the checkpoint/metadata DB itself can become the bottleneck, especially with many small partitions.
 
-Không thay `chunk(200)` thành `chunk(2.000)` chỉ vì processor P95 cao: chunk size không chữa latency API cho từng item nếu upstream vẫn chậm.
+Do not change `chunk(200)` to `chunk(2,000)` simply because processor P95 is high: chunk size will not fix per-item API latency when upstream remains slow.
 
-## 15. Tính thời gian theo chunk: số phép gọi và commit overhead
+## 15. Chunk-Level Accounting: Invocation Counts and Commit Overhead
 
-Nếu có `N` item và chunk size `C`, số chunk lý tưởng:
+Given `N` items and chunk size `C`, ideal chunk count is:
 
 \[
 M_{\mathrm{chunk}}\approx\left\lceil\frac{N}{C}\right\rceil
 \]
 
-Với 2.400.000 item:
+For 2,400,000 items:
 
-| Chunk size | Số chunk lý tưởng | Tác động dự kiến |
+| Chunk Size | Ideal Chunk Count | Expected Impact |
 | ---: | ---: | --- |
-| 20 | 120.000 | Nhiều lần commit/checkpoint; overhead cao |
-| 100 | 24.000 | Ít transactions hơn |
-| 500 | 4.800 | Transaction dài hơn, rollback cost cao |
-| 2.000 | 1.200 | Metadata write ít nhưng memory/locks/replay có thể lớn |
+| 20 | 120,000 | Many commits/checkpoints; high overhead |
+| 100 | 24,000 | Fewer transactions |
+| 500 | 4,800 | Longer transactions, higher rollback cost |
+| 2,000 | 1,200 | Fewer metadata writes, but memory/locks/replay cost can grow large |
 
-Đối với **một chunk tuần tự và không lỗi**, có thể ước lượng trực giác:
+For **one sequential, error-free chunk**, intuition suggests:
 
 \[
 T_{\mathrm{chunk}}\approx
@@ -553,89 +553,89 @@ T_{\mathrm{transaction/commit}}+
 T_{\mathrm{other}}
 \]
 
-Đây chỉ là mô hình phân rã theo transaction boundary; thời gian có thể lồng nhau và không đo đủ trong callback. Nếu processor chạy async hoặc step xử lý nhiều chunk song song, **không cộng các durations giữa threads để suy wall-clock**.
+This is only a conceptual breakdown along transaction boundaries; timings can nest and may not all be captured in callbacks. When processors run asynchronously or steps process multiple chunks concurrently, **never sum durations across threads to estimate wall-clock time**.
 
-**Một mẹo benchmark:** Khi nghi metadata commit overhead, thử cùng workload với chunk size 50/200/500, đo committed throughput, metadata SQL operations/s, DB lock waits, rollback cost và restart correctness. Bước làm giảm số commits có thể đồng thời làm business lock waits tăng; cần đo cả hai phía.
+**Benchmark tip:** When suspecting metadata commit overhead, run the same workload with chunk sizes 50/200/500 while measuring committed throughput, metadata SQL ops/s, DB lock waits, rollback cost, and restart correctness. Cutting commits can simultaneously raise business lock waits—measure both sides.
 
-## 16. Phân tích latency ở multi-threaded step
+## 16. Analyzing Latency in Multi-Threaded Steps
 
-Với multi-threaded step, nhiều chunk trong một `StepExecution` có thể hoàn thành không theo thứ tự đọc. Điều này tạo bốn câu hỏi:
+In a multi-threaded step, multiple chunks within one `StepExecution` can finish out of read order. This raises four questions:
 
-1. Cùng step có bao nhiêu chunk active tại một thời điểm?
-2. Histogram `read/process/write` có được cập nhật từ nhiều threads an toàn?
-3. Reader/writer có giữ state mutable không thread-safe?
-4. Khi một chunk rollback, processor/HTTP call nào bị thử lại và tạo tail latency?
+1. How many chunks are active simultaneously in the step?
+2. Are `read/process/write` histograms updated safely from multiple threads?
+3. Do readers or writers hold non-thread-safe mutable state?
+4. When a chunk rolls back, which processor/HTTP calls get retried and drive tail latency?
 
-Micrometer `Timer` thread-safe trong cách dùng thông thường; **bản thân Timer không làm delegate thread-safe**. Một singleton reader dùng cursor hoặc bộ đếm chưa đồng bộ có thể đọc trùng/bỏ sót dữ liệu dù P95 đẹp.
+Micrometer `Timer` instances are thread-safe under normal usage; **a `Timer` does not make its delegate thread-safe**. A singleton reader with an unsynchronized cursor or counter can duplicate or drop records even if P95 looks great.
 
-**Đừng dùng một field `long startedAt` singleton** trong listener đo một thao tác per-chunk khi nhiều threads gọi. Nó bị ghi đè và sinh duration vô nghĩa; dùng `ThreadLocal` phù hợp callback cùng thread hoặc correlation theo `ChunkContext` nếu execution model yêu cầu.
+**Never use a singleton `long startedAt` field** in a listener measuring a per-chunk operation across multiple threads. Concurrent threads overwrite it and record garbage durations; use `ThreadLocal` for same-thread callbacks or correlate via `ChunkContext` when the execution model requires it.
 
-Khi tăng concurrency, lưu ít nhất:
+When scaling concurrency, record at least:
 
-| Trước/sau | Số liệu |
+| Before / After | Metrics |
 | --- | --- |
-| Worker active/pending | TaskExecutor threads và queue |
-| Step wall-clock | Tổng thời gian một StepExecution |
-| Phase P50/P95/P99 | Processor và writer có chậm đi không |
-| Rollbacks/retries | Concurrency gây tăng xung đột không |
-| Data correctness | Có đủ unique business keys sau restart không |
-| DB/API saturation | Lock waits, 429, Hikari pending |
+| Active / pending workers | `TaskExecutor` threads and queue |
+| Step wall-clock | Total duration of one `StepExecution` |
+| Phase P50/P95/P99 | Are processor or writer slowing down? |
+| Rollbacks / retries | Does concurrency increase conflicts? |
+| Data correctness | Are all unique business keys intact after restart? |
+| DB / API saturation | Lock waits, 429s, Hikari pending |
 
-Nếu throughput tăng 20% nhưng P99 tăng gấp 10 và rollback nhiều, batch window có thể vẫn trễ khi gặp dữ liệu khó.
+If throughput rises 20% while P99 climbs 10x and rollbacks surge, the batch window can still miss its SLA when tough data arrives.
 
-## 17. Parallel steps: độ trễ phải đọc theo timeline
+## 17. Parallel Steps: Latency Must Be Read on a Timeline
 
-Spring Batch có thể chạy nhiều flow/step đồng thời. Bảng thời gian sau là ví dụ:
+Spring Batch can execute multiple flows or steps concurrently. Consider this schedule:
 
-| Step | Bắt đầu | Kết thúc | Elapsed |
+| Step | Start | End | Elapsed |
 | --- | --- | --- | ---: |
-| `extractA` | 00:00 | 00:06 | 6 phút |
-| `extractB` | 00:00 | 00:09 | 9 phút |
-| `transformA` (phụ thuộc `extractA`) | 00:06 | 00:15 | 9 phút |
-| `merge` (chờ cả hai flow) | 00:15 | 00:20 | 5 phút |
+| `extractA` | 00:00 | 00:06 | 6 min |
+| `extractB` | 00:00 | 00:09 | 9 min |
+| `transformA` (depends on `extractA`) | 00:06 | 00:15 | 9 min |
+| `merge` (waits for both flows) | 00:15 | 00:20 | 5 min |
 
-Tổng duration bốn StepExecution là `6+9+9+5=29 phút`, nhưng job chỉ mất khoảng **20 phút**. Nếu `extractB` cải thiện từ 9 xuống 5 phút, `merge` vẫn phải chờ `transformA` đến phút 15; job vẫn khoảng 20 phút.
+The sum of the four `StepExecution` durations is `6+9+9+5=29 minutes`, yet the job finishes in roughly **20 minutes**. Even if `extractB` improves from 9 to 5 minutes, `merge` still waits for `transformA` until minute 15—the job still takes ~20 minutes.
 
-Hãy dùng một timeline/Gantt từ start/end thực, hoặc một distributed trace khi phù hợp. Ưu tiên bước quyết định **thời điểm join được giải phóng**. Nếu một step dài nhưng không nằm trên critical path, tối ưu nó không nhất thiết rút ngắn job.
+Build a timeline or Gantt chart from actual start/end timestamps, or use distributed traces where helpful. Focus on the step that controls **when the join unblocks**. A long step off the critical path does not necessarily shorten the job when optimized.
 
-**Lưu ý:** Hai flow có thể dùng chung API/database; dù logic độc lập, tăng concurrency có thể làm cả hai chậm do tranh tài nguyên. So sánh elapsed khi chạy riêng và khi chạy đồng thời để phát hiện contention ẩn.
+**Note:** Two parallel flows may share an API or database; even if logically independent, running them concurrently can slow both down via resource contention. Compare solo elapsed times against concurrent elapsed times to spot hidden contention.
 
-## 18. Partitioning: xem max, skew và straggler thay vì chỉ trung bình
+## 18. Partitioning: Track Max, Skew, and Stragglers—Not Just Averages
 
-Trong local/remote partitioning, manager có thể tạo nhiều `StepExecution` của các partition. Ví dụ tám partition có thời gian:
+In local or remote partitioning, the manager creates multiple partition `StepExecution`s. Suppose eight partitions report:
 
 ```text
-partition0:  4.5 phút
-partition1:  5.0 phút
-partition2:  5.2 phút
-partition3:  4.7 phút
-partition4:  5.1 phút
-partition5:  5.4 phút
-partition6:  5.0 phút
-partition7: 18.0 phút  <-- straggler
+partition0:  4.5 min
+partition1:  5.0 min
+partition2:  5.2 min
+partition3:  4.7 min
+partition4:  5.1 min
+partition5:  5.4 min
+partition6:  5.0 min
+partition7: 18.0 min  <-- straggler
 ```
 
-Nếu tất cả chạy song song đủ tài nguyên, **manager không thể hoàn thành trước partition chậm nhất** (chưa tính setup/aggregation). Trung bình các partition khoảng 6,6 phút nhưng tổng stage vẫn bị chi phối bởi **18 phút**.
+Even with ample parallel resources, **the manager cannot finish before the slowest partition** (excluding setup/aggregation). Average partition time is about 6.6 minutes, yet total stage time is dictated by **18 minutes**.
 
-Các thống kê nên dùng:
+Useful statistics to track:
 
-- Min/median/P95/max partition duration; với số partition nhỏ, P95 rất nhạy với mẫu.
-- Input item count/bytes per partition.
-- Throughput committed per partition, không chỉ elapsed.
-- Retry/rollback counts, skipped items và downstream failures.
-- Queue wait trước khi worker thực sự chạy.
-- CPU/DB/HTTP time theo partition hoặc worker.
-- Tỷ lệ chênh lệch max/median để phát hiện skew.
+- Min / median / P95 / max partition duration (with small partition counts, P95 is sensitive to sample size).
+- Input item counts or bytes per partition.
+- Committed throughput per partition, not just elapsed time.
+- Retry/rollback counts, skipped items, and downstream failures.
+- Queue wait before a worker actually begins running.
+- CPU/DB/HTTP time per partition or worker.
+- Max-to-median ratio to detect skew.
 
-Một partition lâu không nhất thiết có input lớn: có thể do hot business key, deadlock, một file từ xa chậm hoặc worker hết connection. Tách nguyên nhân trước khi tăng gridSize.
+A slow partition does not always hold more rows: it might hit a hot business key, deadlocks, a slow remote file, or connection exhaustion. Isolate the cause before raising `gridSize`.
 
-### Grid size và active workers khác nhau
+### Grid Size vs. Active Workers
 
-`gridSize=32` không có nghĩa 32 partitions cùng chạy. Concurrency còn phụ thuộc local `TaskExecutor` hoặc remote worker instances; partitioner cũng quyết định số partition thực tạo. Với queue, một partition có thể chờ 10 phút trước khi bắt đầu StepExecution. Vì vậy **StepExecution elapsed** có thể không bao gồm toàn bộ dispatch/queue latency.
+`gridSize=32` does not guarantee 32 partitions run simultaneously. Effective concurrency depends on the local `TaskExecutor` or remote worker count, and the partitioner determines how many partitions are actually created. With a queue, a partition may sit waiting 10 minutes before its `StepExecution` starts. Thus **`StepExecution` elapsed** may omit total dispatch/queue latency.
 
-## 19. Remote partitioning: đo cả manager, broker và worker
+## 19. Remote Partitioning: Measure Manager, Broker, and Workers Together
 
-Trong remote partitioning, manager tạo partition metadata/requests và worker thực thi StepExecution trên nhiều JVM. Một partition có ít nhất các mốc:
+In remote partitioning, the manager creates partition metadata/requests while workers execute `StepExecution`s across separate JVMs. Each partition passes through at least these stages:
 
 ```mermaid
 sequenceDiagram
@@ -644,38 +644,38 @@ sequenceDiagram
     participant Q as Broker
     participant W as Worker
     participant R as JobRepository
-    M->>R: Tạo StepExecution partition
-    M->>Q: Gửi partition request
-    Note over Q: Có thể đợi queue/prefetch/worker
-    Q-->>W: Worker nhận request
-    W->>R: Bắt đầu/đọc context partition
+    M->>R: Create partition StepExecution
+    M->>Q: Send partition request
+    Note over Q: Possible queue/prefetch/worker wait
+    Q-->>W: Worker receives request
+    W->>R: Start / read partition context
     W->>W: Read/process/write + commit
-    W->>R: Cập nhật StepExecution
-    W-->>M: Reply/status
-    Note over M,R: Manager tổng hợp và hoàn tất
+    W->>R: Update StepExecution
+    W-->>M: Reply / status
+    Note over M,R: Manager aggregates and finishes
 ```
 
-**Các timers cần phân biệt:**
+**Timers to distinguish:**
 
-| Timer | Thuộc về | Ý nghĩa |
+| Timer | Owned By | Meaning |
 | --- | --- | --- |
-| Dispatch-to-receive | Manager/broker/worker correlation | Queue/network/prefetch wait |
-| Receive-to-step-start | Worker runtime | Setup/resources trước step |
-| StepExecution elapsed | Worker + repository | Xử lý partition theo lifecycle |
-| Step-end-to-reply | Worker/broker | Trễ reply/serialization/network |
-| All-partitions-done-to-manager-complete | Manager | Aggregation, metadata update, coordination |
+| Dispatch-to-receive | Manager/broker/worker correlation | Queue, network, and prefetch wait |
+| Receive-to-step-start | Worker runtime | Pre-step setup and resource acquisition |
+| `StepExecution` elapsed | Worker + repository | Partition execution per lifecycle |
+| Step-end-to-reply | Worker/broker | Reply serialization, network, and broker lag |
+| All-partitions-done-to-manager-complete | Manager | Aggregation, metadata updates, and coordination |
 
-Các mốc từ nhiều JVM có thể có **clock skew**; lấy hiệu hai wall-clock timestamps khác máy đòi clock sync và độ chính xác phù hợp. Đối với latency nội bộ từng JVM, dùng `System.nanoTime()`; đối với distributed tracing, dùng trace spans/correlation và hiểu giới hạn đồng hồ.
+Timestamps from different JVMs can suffer **clock skew**; subtracting wall-clock timestamps across machines requires clock synchronization and bounded accuracy. For intra-JVM latencies, use `System.nanoTime()`; for distributed tracing, use trace spans and correlation while respecting clock skew limits.
 
-Không suy rằng một worker có StepExecution ngắn thì request đó không bị queue 5 phút trước khi worker nhận. Cần cả broker age/queue depth, partition count và reply correlation.
+Never assume a worker with a short `StepExecution` did not sit in a queue for 5 minutes before pickup. Track broker queue age/depth, partition counts, and reply correlation together.
 
-## 20. Remote chunking: manager nhanh hay worker nhanh?
+## 20. Remote Chunking: Is the Manager Fast or Are the Workers Fast?
 
-Remote chunking khác remote partitioning: **manager đọc item và gửi `ChunkRequest`**, còn worker process/write chunk rồi trả `ChunkResponse`. Bottleneck có thể ở manager reader, broker, worker API/DB hoặc manager đợi replies.
+Remote chunking differs from remote partitioning: **the manager reads items and sends `ChunkRequest`s**, while workers process/write chunks and send `ChunkResponse`s. Bottlenecks can sit in the manager reader, broker, worker API/DB, or manager reply handling.
 
 ```mermaid
 flowchart LR
-    M["Manager ItemReader"] --> C["ChunkRequest tạo/gửi"]
+    M["Manager ItemReader"] --> C["Create / send ChunkRequest"]
     C --> Q["Broker queue"]
     Q --> W["Worker process + writer"]
     W --> RP["ChunkResponse"]
@@ -685,118 +685,118 @@ flowchart LR
     A -.->|Commit/checkpoint| MON
 ```
 
-**Các loại latency nên đo độc lập:**
+**Latencies to measure independently:**
 
-- Manager read latency/item, thời gian gom chunk.
-- Send-to-delivery hoặc queue age của `ChunkRequest`.
-- Worker processing time/chunk, HTTP/DB calls và write time.
-- Reply transit/correlation/wait, số in-flight chunks.
-- Manager commit/checkpoint và total step elapsed.
-- Redelivery count, duplicate execution window khi worker đã commit nhưng reply mất.
+- Manager read latency per item and chunk assembly time.
+- Send-to-delivery time or queue age of `ChunkRequest`s.
+- Worker processing time per chunk, HTTP/DB calls, and write duration.
+- Reply transit/correlation/wait time and in-flight chunk count.
+- Manager commit/checkpoint time and total step elapsed time.
+- Redelivery counts and the duplicate-execution window when a worker commits but its reply is lost.
 
-Không có mặc định “mỗi ChunkRequest là một StepExecution riêng” trong remote chunking chuẩn. Nếu chỉ đo `StepExecution.elapsed` ở manager, bạn có thể nhìn thấy duration lớn mà không biết worker P95 hay queue age mới là nguyên nhân.
+Standard remote chunking does not create a separate `StepExecution` per `ChunkRequest`. Looking only at the manager's `StepExecution.elapsed` can show a long duration without revealing whether worker P95 or queue age caused it.
 
-Khi reply mất sau khi worker ghi dữ liệu, manager có thể phải recovery/retry theo middleware semantics. **Không dùng việc đo latency để suy exactly-once**; worker writer cần idempotent theo operation ID.
+If a reply is lost after the worker writes data, the manager may have to recover or retry per middleware semantics. **Never infer exactly-once delivery from latency metrics**; worker writers must be idempotent by operation ID.
 
-## 21. Timer count khác business item count khi retry/rollback
+## 21. Timer Counts Differ from Business Item Counts Under Retries and Rollbacks
 
-Một chunk chứa 100 item, processor gọi API. Nếu item X lỗi hai lần rồi thành công lần ba:
+Suppose a chunk holds 100 items and the processor calls an API. If item X fails twice and succeeds on the third attempt:
 
-- Timer processor có thể ghi nhận **ba lời gọi** cho X.
-- `readCount` không nhất thiết tăng ba lần.
-- `writeCount` là metadata số item được ghi thành công theo StepExecution, không phải số HTTP request.
-- Nếu writer rollback, một số item có thể bị process/write lại tùy semantics.
-- HTTP client cũng có thể retry ẩn khiến số requests thật lớn hơn callback count.
+- The processor timer records **three calls** for X.
+- `readCount` does not necessarily increment three times.
+- `writeCount` is `StepExecution` metadata for items written, not raw HTTP request count.
+- If the writer rolls back, multiple items may be reprocessed or rewritten depending on semantics.
+- HTTP clients may also perform hidden retries, making real network requests exceed callback counts.
 
-Vì vậy cần ba loại metrics:
+Therefore, track three metric categories:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Attempt-level phase timer | Độ trễ **mỗi lần gọi** read/process/write |
-| Business operation success/committed count | Đo **công việc hữu ích** đã hoàn thành |
-| Retry/rollback/exhausted count | Giải thích chênh lệch giữa attempts và outputs |
+| Attempt-level phase timers | Latency **per invocation** of read/process/write |
+| Business operation success / committed count | Measure **useful completed work** |
+| Retry / rollback / exhausted counts | Explain gaps between attempts and outputs |
 
-Một **P95 processor latency thấp** không đủ để nói job nhanh nếu mỗi item retry năm lần hoặc worker backlog lớn. Ngược lại, elapsed step lớn không chứng minh từng call chậm: có thể do queue hoặc nhiều items.
+A **low processor P95 latency** does not mean the job is fast if every item retries five times or worker backlogs grow. Conversely, high step elapsed time does not prove individual calls are slow—it may stem from queueing or sheer item volume.
 
-**Không bỏ qua lỗi bằng `return null` từ processor:** trong Spring Batch, điều đó thường có nghĩa **filter item**, không phải trì hoãn để xử lý sau. Với dữ liệu bắt buộc, phải có fail/retry/recovery phù hợp.
+**Never swallow errors by returning `null` from a processor:** in Spring Batch, `null` means **filter the item**, not defer it for later. Mandatory records must follow proper fail, retry, or recovery paths.
 
-## 22. Phân vị, histogram và sự khác biệt giữa mean với P99
+## 22. Percentiles, Histograms, and the Difference Between Mean and P99
 
-Giả sử 10.000 lời gọi processor:
+Suppose 10,000 processor calls behave as follows:
 
-- 9.800 calls mất 10 ms.
-- 190 calls mất 150 ms.
-- 10 calls mất 2.000 ms.
+- 9,800 calls take 10 ms.
+- 190 calls take 150 ms.
+- 10 calls take 2,000 ms.
 
-Trung bình:
+Mean:
 
 \[
-\bar t=\frac{9.800\times10+190\times150+10\times2.000}{10.000}
-=14,65\text{ ms}
+\bar t=\frac{9,800\times10+190\times150+10\times2,000}{10,000}
+=14.65\text{ ms}
 \]
 
-Nhưng 10 calls ở đuôi mất 2 giây có thể ảnh hưởng chunk/partition straggler. Với định nghĩa phân vị nearest-rank, P95 vẫn là 10 ms, P99 là 150 ms, P99.9 là 150 ms và P99.99 có thể là 2.000 ms.
+Yet those 10 tail calls taking 2 seconds can turn chunks or partitions into stragglers. Under nearest-rank percentiles, P95 is still 10 ms, P99 is 150 ms, P99.9 is 150 ms, and P99.99 reaches 2,000 ms.
 
-| Thống kê | Dùng để |
+| Statistic | Best Used For |
 | --- | --- |
-| Mean | Capacity budgeting và tổng chi phí trung bình |
-| P50 | Độ trễ “điển hình” |
-| P95/P99 | Phát hiện phổ latency cao khi tăng concurrency |
-| P99.9/max | Lỗi hiếm, tail spikes, rare large files |
-| Histogram buckets | Tổng hợp nhiều JVM đúng cách |
-| Success/error split | Biết latency thành công khác thất bại |
+| Mean | Capacity budgeting and average total cost |
+| P50 | "Typical" latency |
+| P95 / P99 | Catching elevated latency bands as concurrency scales |
+| P99.9 / max | Rare errors, tail spikes, occasional oversized payloads |
+| Histogram buckets | Aggregating properly across multiple JVMs |
+| Success / error split | Separating healthy latency from failing fast or timing out |
 
-**Không lấy trung bình các P95 của 20 pods để suy P95 toàn cluster.** Dùng histogram có bucket tương thích để gộp, hoặc tính từ events/observations theo phương pháp thống kê đúng. Một percentile dựa trên rất ít samples có thể không có ý nghĩa ổn định; xem call volume và cửa sổ thời gian.
+**Never average P95s across 20 pods to compute a cluster-wide P95.** Aggregate compatible histogram buckets, or compute percentiles statistically from raw observations. Percentiles over tiny sample counts are noisy; inspect call volume and window size.
 
-Giữ metric tags có cardinality thấp: `step_type, phase, outcome, service`. Đừng gắn raw item ID, JobExecution ID hay partition ID vào mọi time series; lưu chúng trong sampled traces và logs có kiểm soát.
+Keep metric tags low-cardinality: `step_type, phase, outcome, service`. Never attach raw item IDs, `JobExecution` IDs, or partition IDs to every time series; store those in sampled traces and controlled logs.
 
-## 23. Đặt SLO latency dựa trên batch window
+## 23. Setting Latency SLOs Based on the Batch Window
 
-Một job phải xử lý `N` item trong `T_max` giây, throughput tối thiểu là:
+If a job must process `N` items within `T_max` seconds, minimum required throughput is:
 
 \[
 R_{\mathrm{required}}=\frac{N}{T_{\max}}
 \]
 
-Nếu `N=4.200.000` và `T_max=30` phút:
+With `N=4,200,000` and `T_max=30` minutes:
 
 \[
 R_{\mathrm{required}}=
-\frac{4.200.000}{1.800}
-\approx2.333,3\text{ item/s}
+\frac{4,200,000}{1,800}
+\approx2,333.3\text{ items/s}
 \]
 
-Một SLO có thể gồm:
+An SLO might include:
 
-- Step `enrichWorkerStep` P95 processor dưới **250 ms** khi upstream bình thường.
-- HTTP error rate/retry exhausted dưới ngưỡng đã xác nhận.
-- Commit/checkpoint P95 dưới **100 ms** theo boundary đo có bao gồm commit thật.
-- Partition max/median ratio dưới một ngưỡng skew thực tế.
-- Không có Hikari checkout timeout kéo dài trong giờ batch.
-- Job hoàn tất trong 30 phút **với dữ liệu không trùng/thiếu**.
+- `enrichWorkerStep` processor P95 under **250 ms** during normal upstream operation.
+- HTTP error / retry-exhausted rate below a validated threshold.
+- Commit/checkpoint P95 under **100 ms** on a measurement boundary that includes real commits.
+- Partition max/median ratio below a practical skew threshold.
+- Zero prolonged Hikari checkout timeouts during batch hours.
+- Job finishes within 30 minutes **with zero duplicate or missing records**.
 
-Các con số chỉ là **ví dụ cho cách thiết kế SLO**. Chúng không phải chuẩn của Spring Batch. Với bước có rất ít observations, báo động P99 có thể nhiễu; nên đặt min volume/cửa sổ thích hợp và kết hợp status/error rate.
+These numbers are **examples for designing SLOs**, not Spring Batch defaults. For steps with very few observations, P99 alerts can be noisy; enforce minimum volume/window thresholds and combine with status and error rates.
 
-**Ưu tiên SLO gắn hành động:** “Processor P95 tăng + HTTP 429 tăng → giảm request concurrency và kiểm tra quota”, thay vì cảnh báo “P95 tăng” không có hướng xử lý.
+**Prefer actionable SLOs:** "Processor P95 rising + HTTP 429 rising → lower request concurrency and check quota," rather than an unactionable alert saying "P95 increased."
 
-## 24. Theo dõi latency theo thời gian, không chỉ tại cuối job
+## 24. Track Latency Over Time, Not Only at Job Completion
 
-Nếu chỉ lấy `END_TIME - START_TIME` sau khi job hoàn tất, bạn sẽ không phát hiện job đang trượt SLA giữa chừng.
+If you only inspect `END_TIME - START_TIME` after the job ends, you will miss an SLA breach building mid-run.
 
-Dashboard nên có các biểu đồ theo thời gian:
+Dashboards should plot time series for:
 
-1. Items committed/s theo bước và toàn job.
-2. In-flight chunks/partitions và queue age.
-3. Processor/Writer latency P50/P95/P99 theo cửa sổ.
-4. Read latency và reader/source throughput.
-5. Chunk duration, rollbacks và retry exhausted.
-6. Hikari active/pending/acquire/usage, HTTP leased/pending/429.
-7. Broker backlog/oldest age/reply timeout nếu xử lý phân tán.
-8. Job time elapsed, estimated remaining work và SLA remaining.
-9. DB lock wait, WAL/commit latency và JobRepository update durations.
-10. Output reconciliation indicators: unique business IDs, duplicates và missing items.
+1. Committed items/s by step and overall job.
+2. In-flight chunks/partitions and queue age.
+3. Windowed processor/writer P50/P95/P99 latency.
+4. Read latency and reader/source throughput.
+5. Chunk duration, rollbacks, and exhausted retries.
+6. Hikari active/pending/acquire/usage; HTTP leased/pending/429s.
+7. Broker backlog, oldest message age, and reply timeouts in distributed runs.
+8. Job elapsed time, estimated remaining work, and remaining SLA budget.
+9. DB lock waits, WAL/commit latency, and `JobRepository` update durations.
+10. Output reconciliation indicators: unique business IDs, duplicates, and missing items.
 
-**Ước lượng ETA** có thể lấy phần việc còn lại chia cho throughput đã commit gần đây:
+**ETA estimation** can divide remaining work by recent committed throughput:
 
 \[
 T_{\mathrm{remaining}}\approx
@@ -804,189 +804,189 @@ T_{\mathrm{remaining}}\approx
 {R_{\mathrm{committed,recent}}}
 \]
 
-Nhưng ETA không chắc chắn nếu data skew, retries hoặc upstream throttling tăng về cuối. Không dùng ETA một mình để tự động ghi `COMPLETED` hay bỏ partition chậm.
+However, ETA becomes unreliable if data skew, retries, or upstream throttling worsen near the end. Never rely on ETA alone to mark runs `COMPLETED` or abandon slow partitions.
 
-## 25. Kiểm tra mốc thời gian và đồng hồ giữa các node
+## 25. Checking Timestamps and Clocks Across Nodes
 
-Trong deployment nhiều JVM, việc tính `worker_receive_time - manager_send_time` phụ thuộc **đồng hồ hai máy**. Nếu đồng hồ manager lệch +500 ms so với worker, phép trừ có thể âm dù broker delivery vẫn bình thường.
+In multi-JVM deployments, computing `worker_receive_time - manager_send_time` depends on **two machines' clocks**. If the manager's clock is +500 ms ahead of the worker, subtraction can turn negative even when broker delivery is healthy.
 
-| Tình huống | Đồng hồ phù hợp |
+| Scenario | Appropriate Clock |
 | --- | --- |
-| Elapsed của một method trong cùng thread/JVM | `System.nanoTime()` (monotonic) |
-| Elapsed của một StepExecution sau khi hoàn tất | Metadata start/end (wall-clock, DB/runtimes) |
-| Queue wait qua nhiều JVM | Clock synchronization + timestamp/correlation hoặc broker-provided age metrics |
-| Distributed tracing giữa manager/broker/worker | Spans và trace context, hiểu giới hạn clock skew |
-| SLA wall-clock “hoàn tất trước 06:00” | Wall-clock có timezone rõ ràng, đồng bộ NTP |
+| Method elapsed within the same thread/JVM | `System.nanoTime()` (monotonic) |
+| Completed `StepExecution` elapsed | Metadata start/end (wall-clock, DB/runtimes) |
+| Queue wait across JVMs | Clock synchronization + timestamps/correlation, or broker-provided age metrics |
+| Distributed tracing across manager/broker/worker | Spans and trace context, accounting for clock skew |
+| Wall-clock SLA ("finish before 06:00") | Consistent timezone wall-clock synchronized via NTP |
 
-**Không lưu `System.nanoTime()` vào ExecutionContext** để phục hồi sau restart: monotonic clock chỉ có ý nghĩa trong process/JVM đang chạy, không là timestamp bền vững xuyên JVM.
+**Never persist `System.nanoTime()` into `ExecutionContext`** for restart recovery: monotonic clocks are meaningful only inside the currently running JVM process, not across restarts or JVMs.
 
-Khi hiển thị `LocalDateTime` của Spring Batch, phải dùng timezone của hạ tầng/app/DB một cách nhất quán. Đừng so sánh timestamps lấy từ các node không đồng bộ để kết luận một bước “âm thời gian”.
+When displaying Spring Batch `LocalDateTime` values, apply infrastructure, application, and DB timezones consistently. Never compare timestamps from unsynchronized nodes and conclude a step had "negative duration".
 
-## 26. Benchmark: đổi một biến mỗi lượt để tìm bottleneck
+## 26. Benchmarking: Change One Variable per Run to Locate Bottlenecks
 
-Một phép đo đẹp trên input nhỏ không đại diện production. Benchmark nên gồm dữ liệu đủ lớn, slow items, retry thực tế và cấu hình resource giống deployment.
+Clean numbers on a tiny dataset do not represent production. Benchmarks should include realistic volume, slow items, realistic retries, and deployment-like resource limits.
 
-| Lần | Active workers/chunks | Chunk size | Mục tiêu |
+| Run | Active Workers / Chunks | Chunk Size | Goal |
 | --- | ---: | ---: | --- |
-| A | 1 | 100 | Baseline không concurrency |
-| B | 4 | 100 | Xem processor/writer latency khi scale |
-| C | 8 | 100 | Kiểm tra pool/API quota, step elapsed |
-| D | 16 | 100 | Điểm throughput ngừng tăng, P99/rollback tăng? |
-| E | 8 | 500 | Giảm commit/checkpoint overhead |
-| F | 8 | 20 | So sánh commit nhiều và transaction ngắn |
-| G | 8 | 100 | Inject upstream 503/429 và slow response |
-| H | 8 | 100 | Kill worker sau business commit, rồi restart |
+| A | 1 | 100 | Non-concurrent baseline |
+| B | 4 | 100 | Observe processor/writer latency under scaling |
+| C | 8 | 100 | Test pool/API quotas and step elapsed |
+| D | 16 | 100 | Find where throughput stalls and P99/rollbacks spike |
+| E | 8 | 500 | Reduce commit/checkpoint overhead |
+| F | 8 | 20 | Compare frequent commits and shorter transactions |
+| G | 8 | 100 | Inject upstream 503/429 and slow responses |
+| H | 8 | 100 | Kill worker after business commit, then restart |
 
-Giữ cùng dataset/data distribution và policy retry trong những lượt so sánh concurrency; chỉ thay một biến khi muốn suy quan hệ nhân quả.
+Keep the dataset, data distribution, and retry policy fixed across concurrency comparisons; vary one parameter at a time when establishing causality.
 
-**Lưu lại:** StepExecution elapsed, processor/writer histogram, chunk duration, calls/attempts, HTTP P95, DB lock waits, Hikari pending, committed business items/s, job duration, output duplicates/missing và số partition straggler.
+**Record:** `StepExecution` elapsed, processor/writer histograms, chunk duration, calls/attempts, HTTP P95, DB lock waits, Hikari pending, committed business items/s, job duration, output duplicates/gaps, and straggler partition counts.
 
-Nếu tăng từ 8 lên 16 threads làm throughput tăng 5% nhưng HTTP P99 tăng 400% và 429/rollback tăng rõ, cần xem giới hạn upstream; tiếp tục tăng lên 32 threads có thể làm job chậm hơn.
+If moving from 8 to 16 threads raises throughput by 5% while HTTP P99 jumps 400% and 429s/rollbacks spike, upstream limits have been hit; jumping further to 32 threads will likely slow the job down.
 
-## 27. Case study: tối ưu job 5.040.000 item trong 35 phút
+## 27. Case Study: Optimizing a 5,040,000-Item Job for a 35-Minute Window
 
-Giả sử job enrich dữ liệu tài khoản gồm **5.040.000 item** và phải hoàn tất trong **35 phút**, sử dụng local partitioning rồi cân nhắc remote workers. API đích có quota 4.000 requests/s và business writer ghi theo chunk.
+Suppose an account-enrichment job processes **5,040,000 items** within **35 minutes**, starting with local partitioning and considering remote workers. The target API allows 4,000 requests/s and the business writer writes per chunk.
 
-Throughput business yêu cầu:
+Required business throughput:
 
 \[
 R_{\mathrm{required}}=
-\frac{5.040.000}{35\times60}
-=2.400\text{ items/s}
+\frac{5,040,000}{35\times60}
+=2,400\text{ items/s}
 \]
 
-Nhóm triển khai đo được (số liệu giả định):
+The team measures (hypothetical figures):
 
-| Chỉ số | 8 worker | 16 worker | 32 worker |
+| Metric | 8 Workers | 16 Workers | 32 Workers |
 | --- | ---: | ---: | ---: |
 | Processor P95 | 110 ms | 135 ms | 285 ms |
 | Writer call P95 | 75 ms | 105 ms | 350 ms |
 | Chunk/commit P95 | 38 ms | 65 ms | 210 ms |
-| HTTP 429 trong phút cao điểm | Hiếm | Hiếm | Tăng rõ |
-| DB lock wait | Thấp | Vừa | Cao |
-| Committed throughput | 1.800 item/s | 2.750 item/s | 2.050 item/s |
-| Job payload time lý tưởng | 46,7 phút | 30,5 phút | 41,0 phút |
+| HTTP 429s during peak minute | Rare | Rare | Clearly rising |
+| DB lock wait | Low | Medium | High |
+| Committed throughput | 1,800 items/s | 2,750 items/s | 2,050 items/s |
+| Ideal job payload time | 46.7 min | 30.5 min | 41.0 min |
 
-Tổng job duration thật còn phụ thuộc startup, partition skew, retry, repository và tail latency; bảng chỉ trình bày phép so sánh.
+Actual total job duration also depends on startup, partition skew, retries, repository overhead, and tail latency; the table shows comparative behavior.
 
-### Câu hỏi 1 — Phương án nào có khả năng đạt SLA?
+### Question 1 — Which Option Can Meet the SLA?
 
-**16 worker** có throughput 2.750 item/s, cao hơn yêu cầu 2.400. Payload time lý tưởng:
+**16 workers** delivers 2,750 items/s, exceeding the 2,400 requirement. Ideal payload time:
 
 \[
 T_{\mathrm{payload}}=
-\frac{5.040.000}{2.750}
-\approx1.833\text{ s}=30,55\text{ phút}
+\frac{5,040,000}{2,750}
+\approx1,833\text{ s}=30.55\text{ minutes}
 \]
 
-Còn khoảng 4,45 phút dư cho các overhead trước mốc 35 phút. Phải đo **JobExecution elapsed** thật, không chỉ tính bằng thông lượng trung bình.
+This leaves ~4.45 minutes of headroom for overhead before the 35-minute limit. You must still measure actual **`JobExecution` elapsed time**, not rely on average throughput alone.
 
-### Câu hỏi 2 — Tại sao 32 worker lại chậm hơn?
+### Question 2 — Why Are 32 Workers Slower?
 
-Processor, writer và commit P95 đều tăng; HTTP 429 và DB lock waits tăng. Có thể concurrency đã vượt capacity API hoặc làm nhiều writer cùng tranh business keys. Tăng threads không giúp nếu upstream và DB không mở rộng tương ứng.
+Processor, writer, and commit P95s all degraded while HTTP 429s and DB lock waits increased. Concurrency likely exceeded API capacity or caused writers to contend over the same business keys. Adding threads fails when upstream services and databases cannot scale alongside.
 
-### Câu hỏi 3 — Có nên tối ưu bước read nếu read P95 chỉ 2 ms?
+### Question 3 — Should You Optimize the Read Step If Read P95 Is Only 2 ms?
 
-Chưa có bằng chứng read đang quyết định throughput. Hãy đo read throughput, percent CPU, manager dispatch và critical path; nhưng ưu tiên điều tra process/write/commit vì các tín hiệu đang tăng mạnh.
+There is no evidence yet that reading dictates throughput. Still check read throughput, CPU share, manager dispatch, and the critical path—but prioritize investigating process/write/commit first since those signals are surging.
 
-### Câu hỏi 4 — Nếu một partition chạy gấp bốn lần phần lớn partitions?
+### Question 4 — What If One Partition Takes 4x Longer Than Most Partitions?
 
-Dù tổng throughput trung bình cao, manager phải chờ straggler. Phân tích item count, hot keys, retry/rollback của partition ấy. Có thể cần chia theo business key tốt hơn hoặc cân bằng vùng dữ liệu; **không chỉ tăng gridSize**.
+Even with a high aggregate average, the manager must wait for the straggler. Inspect that partition's item count, hot keys, and retries/rollbacks. You may need better business-key splitting or range balancing—**not merely raising `gridSize`**.
 
-### Câu hỏi 5 — Nên chọn chunk size lớn hơn để giảm commit P95?
+### Question 5 — Should You Raise Chunk Size to Lower Commit P95?
 
-Chỉ sau benchmark. Chunk lớn giảm số transaction/checkpoint nhưng có thể giữ DB locks lâu hơn và làm rollback/replay nhiều item. So sánh 100/200/500 trên cùng dữ liệu, đo committed throughput và data correctness.
+Only after benchmarking. Larger chunks reduce transaction/checkpoint counts but hold DB locks longer and force larger rollback/replay scopes. Compare 100/200/500 on identical data, measuring committed throughput and data correctness.
 
-### Câu hỏi 6 — Có thể tuyên bố “đã tối ưu xong” nếu dashboard P95 đẹp?
+### Question 6 — Can You Declare "Optimization Complete" Once P95 Looks Good on the Dashboard?
 
-Không. Điều kiện nghiệm thu nên gồm **job hoàn tất trong 35 phút ở tải đại diện**, business output đủ/không trùng, restart sau failure an toàn, error/retry rate ổn định và không vượt quota upstream.
+No. Acceptance criteria must verify **job completion within 35 minutes under representative load**, complete/non-duplicate business outputs, safe restart after failure, stable error/retry rates, and staying within upstream quotas.
 
-## 28. Runbook khi latency một bước tăng bất thường
+## 28. Runbook When a Step's Latency Spikes Unexpectedly
 
-1. **Định vị bước:** JobExecution, StepExecution ID, loại step, thời điểm và topology hiện hành.
-2. **Xác nhận số đo:** Step elapsed hay phase call latency? Timer có đo commit không? Có histogram đủ samples?
-3. **Xác định critical path:** Bước dài có thực sự quyết định thời điểm job hoàn tất, hay đang chạy song song với bước dài hơn?
-4. **So sánh baseline:** Cùng dataset, chunk size, worker count, phiên bản ứng dụng và downstream.
-5. **Phân tách read/process/write:** Xem phase P95/P99, tổng calls, retries, skipped/filtered items.
-6. **Đo queue/broker:** Active partitions, pending tasks, request age, reply delay và stragglers.
-7. **Kiểm tra pool:** Hikari acquire/usage/pending, HTTP leased/pending, connection/transaction hold time.
-8. **Kiểm tra downstream:** API 429/503/P99; SQL locks/slow queries; JobRepository checkpoint time.
-9. **Xem CPU/GC:** CPU-bound hay I/O-bound, allocation spikes, serializer context lớn.
-10. **Ổn định tải:** Nếu overload, giảm active workers/chunks hoặc rate; tránh retry storm.
-11. **Chỉnh một yếu tố:** Concurrency, chunk size, partition key, DB index, API bulk mode hoặc pool limits, rồi đo lại.
-12. **Đánh giá restart:** Sau rollback/crash, có reprocess/duplicate output không? Không làm sai checkpoint chỉ để giảm latency.
-13. **Chốt bằng kết quả:** Committed items/s, job duration, SLA và business correctness, cùng P95/P99 đã cải thiện.
+1. **Locate the step:** `JobExecution`, `StepExecution` ID, step type, timestamps, and active topology.
+2. **Verify the measurement:** Is it step elapsed or phase call latency? Does the timer include commit? Are histogram sample counts sufficient?
+3. **Identify the critical path:** Does this slow step actually delay job completion, or is it running alongside an even longer step?
+4. **Compare to baseline:** Match dataset, chunk size, worker count, app version, and downstream state.
+5. **Break down read/process/write:** Inspect phase P95/P99, total calls, retries, and skipped/filtered items.
+6. **Check queues/brokers:** Active partitions, pending tasks, request age, reply delays, and stragglers.
+7. **Inspect pools:** Hikari acquire/usage/pending, HTTP leased/pending, and connection/transaction hold times.
+8. **Inspect downstreams:** API 429/503/P99; SQL locks/slow queries; `JobRepository` checkpoint latency.
+9. **Check CPU/GC:** CPU-bound vs. I/O-bound, allocation spikes, large serialization contexts.
+10. **Stabilize load:** If overloaded, dial back active workers/chunks or rate limits; stop retry storms.
+11. **Change one factor:** Adjust concurrency, chunk size, partition key, DB index, API batch mode, or pool limits, then re-measure.
+12. **Validate restarts:** After rollbacks/crashes, check for reprocessed or duplicate outputs. Never corrupt checkpoints just to cut latency.
+13. **Verify by outcomes:** Confirm committed items/s, job duration, SLA, and business correctness alongside improved P95/P99.
 
-**Không chỉnh tay `BATCH_STEP_EXECUTION.VERSION/STATUS`** để “làm nhanh” một job đang chờ. Metadata đó là cơ sở của lifecycle/restart; sửa sai có thể làm mất dữ liệu hoặc khởi chạy song song một công việc chưa thực sự dừng.
+**Never manually edit `BATCH_STEP_EXECUTION.VERSION/STATUS`** to "speed up" a waiting job. That metadata governs lifecycle and restarts; tampering risks data loss or concurrently running work that has not truly stopped.
 
-## 29. Những sai lầm phổ biến khi đo latency
+## 29. Common Pitfalls When Measuring Latency
 
-1. **Lấy `END_TIME - START_TIME` của step rồi gọi đó là processor latency** — sai cấp đo.
-2. **Cộng duration các parallel steps** rồi coi là job elapsed.
-3. **Lấy trung bình partition duration** mà quên partition chậm nhất quyết định join.
-4. **Tính P95 writer theo item** từ timer mỗi `write(Chunk)`.
-5. **Gắn partition ID hoặc business key vào metric label** khiến cardinality bùng nổ.
-6. **Đo bằng `System.currentTimeMillis()` cho lời gọi ngắn**, bị ảnh hưởng clock changes; dùng nanoTime trong JVM.
-7. **So timestamp hai máy không đồng bộ** và kết luận queue latency âm.
-8. **Đếm readCount như số HTTP attempts** dù có retry và rollback.
-9. **Dùng StepExecution LAST_UPDATED làm heartbeat/latency duy nhất**.
-10. **Chỉ nhìn average latency**, che tail P99/stragglers.
-11. **Lấy trung bình P95 của nhiều pods** rồi coi là P95 toàn cụm.
-12. **Quên transaction commit trong custom AOP timer**, đánh giá thấp checkpoint cost.
-13. **Bọc reader stateful rồi quên forward ItemStream callbacks**, phá restart.
-14. **Bọc ItemStreamWriter rồi che lifecycle stream**, phá open/update/close.
-15. **Dùng singleton mutable startNanos cho multi-threaded/partitioned calls**, bị race.
-16. **Đo instrumentation quá chi tiết per item bằng log sync**, tự tạo thêm latency.
-17. **Tăng worker khi API 429 tăng**, làm tail latency và attempts tệ hơn.
-18. **Tăng pool size khi DB đã bị lock**, dịch queue xuống DB.
-19. **Tăng chunk size cực lớn để giảm metadata writes**, tạo transaction/rollback dài.
-20. **Chỉ tối ưu step có elapsed lớn nhất**, không xét phụ thuộc/critical path.
-21. **Bỏ qua broker queue/prefetch/reply delay trong remote chunking**.
-22. **Chỉ so throughput đọc, không so committed business output**.
-23. **Không test failure/restart**, job nhanh nhưng ghi trùng side effects.
-24. **Không định nghĩa bắt đầu/kết thúc của một timer**, so số liệu không cùng boundary.
-25. **Không kiểm chứng custom timer thực sự intercept được bean/runtime**, dashboard hiển thị một series không phản ánh job.
+1. **Taking `END_TIME - START_TIME` of a step and calling it processor latency** — wrong measurement granularity.
+2. **Summing durations of parallel steps** and calling that job elapsed time.
+3. **Averaging partition durations** while ignoring the slowest partition gating the join.
+4. **Computing per-item writer P95** from a per-`write(Chunk)` timer.
+5. **Putting partition IDs or business keys into metric labels**, causing cardinality explosions.
+6. **Using `System.currentTimeMillis()` for short calls**, exposing metrics to clock jumps; use `nanoTime()` inside a JVM.
+7. **Subtracting timestamps across unsynchronized machines** and concluding queue latency is negative.
+8. **Counting `readCount` as HTTP attempt count** despite retries and rollbacks.
+9. **Treating `StepExecution.LAST_UPDATED` as the sole heartbeat/latency signal**.
+10. **Watching only average latency**, hiding P99 tails and stragglers.
+11. **Averaging P95 values across pods** and calling it cluster P95.
+12. **Omitting transaction commit in custom AOP timers**, underestimating checkpoint cost.
+13. **Wrapping a stateful reader without forwarding `ItemStream` callbacks**, breaking restarts.
+14. **Wrapping an `ItemStreamWriter` and hiding its stream lifecycle**, breaking `open/update/close`.
+15. **Using a mutable singleton `startNanos` across multi-threaded/partitioned calls**, causing races.
+16. **Sync-logging per item for instrumentation**, introducing artificial latency.
+17. **Adding workers while API 429s rise**, worsening tail latency and attempt storms.
+18. **Growing DB pools when the DB is already lock-bound**, pushing queues straight into the DB.
+19. **Setting huge chunk sizes solely to cut metadata writes**, creating long transactions and costly rollbacks.
+20. **Optimizing the longest step unconditionally** without checking dependencies and the critical path.
+21. **Ignoring broker queue/prefetch/reply delays in remote chunking**.
+22. **Comparing read throughput alone without verifying committed business output**.
+23. **Skipping failure/restart tests**, yielding a fast job that duplicates side effects.
+24. **Leaving timer start/stop boundaries undefined**, comparing incompatible numbers.
+25. **Failing to verify custom timers actually intercept runtime beans**, resulting in dashboards showing misleading empty or partial series.
 
-## 30. Checklist đo latency từng bước trước production
+## 30. Pre-Production Checklist for Per-Step Latency Measurement
 
-- [ ] Có danh sách Job/StepExecution và dependency graph để xác định critical path.
-- [ ] Phân biệt step wall-clock, chunk duration, read/process per-call và writer per-chunk durations.
-- [ ] Có JobRepository timestamps/counters và SQL/JobExplorer đọc trạng thái đúng lifecycle.
-- [ ] Sử dụng monotonic clock cho elapsed trong cùng JVM; clock sync khi cần so distributed timestamps.
-- [ ] Có Micrometer/Observation timers/histograms với tag `step_type/phase/outcome` hữu hạn.
-- [ ] Đã xác minh các metric built-in thực sự tồn tại ở Spring Batch version đang chạy.
-- [ ] Nếu dùng custom StepExecutionListener, timing state được cách ly theo StepExecution.
-- [ ] Nếu dùng decorator, ItemStream open/update/close và listener callbacks được forward/đăng ký đúng.
-- [ ] Timer success/error đều đo được, không nuốt exception hoặc làm hỏng transaction.
-- [ ] Có chunk duration và counter commit/rollback/retry để giải thích các attempts lỗi.
-- [ ] Có Hikari/HTTP connection wait, SQL lock wait và upstream P95/P99.
-- [ ] Có metrics queue/prefetch/reply cho remote partitioning/chunking khi áp dụng.
-- [ ] Có max/median partition duration và item counts để phát hiện skew/straggler.
-- [ ] Không cộng elapsed các step/worker song song thành tổng job time.
-- [ ] Đã đo committed business items/s và output missing/duplicate, không chỉ readCount.
-- [ ] Có SLO dựa trên batch window, latency tail, downstream quota và độ tin cậy.
-- [ ] Có benchmark với 1/4/8/16 workers, nhiều chunk size và dataset đại diện.
-- [ ] Đã thử outage/429/deadlock, metadata timeout, worker crash và restart.
-- [ ] Đã tính instrumentation overhead, sampling và low-cardinality metrics.
-- [ ] Có runbook triage, giới hạn worker concurrency và quy tắc giảm tải khi P99 tăng.
-- [ ] Mọi thay đổi tuning đều được đối chứng bằng job duration **và** dữ liệu đúng.
+- [ ] Have a complete `JobExecution`/`StepExecution` inventory and dependency graph to locate the critical path.
+- [ ] Separated step wall-clock, chunk duration, per-call read/process, and per-chunk writer durations.
+- [ ] Have `JobRepository` timestamps/counters and SQL/`JobExplorer` queries respecting lifecycle semantics.
+- [ ] Use monotonic clocks for intra-JVM durations and synchronized clocks when comparing distributed timestamps.
+- [ ] Configured Micrometer/Observation timers/histograms with bounded `step_type/phase/outcome` tags.
+- [ ] Verified which built-in metrics actually exist in your running Spring Batch version.
+- [ ] Isolated timing state per `StepExecution` in custom `StepExecutionListener`s.
+- [ ] Forwarded/registered `ItemStream` `open/update/close` and listener callbacks properly around decorators.
+- [ ] Measured both success and error paths without swallowing exceptions or breaking transactions.
+- [ ] Tracked chunk duration alongside commit/rollback/retry counters to explain failed attempts.
+- [ ] Monitored Hikari/HTTP connection waits, SQL lock waits, and upstream P95/P99.
+- [ ] Tracked queue/prefetch/reply metrics for remote partitioning/chunking when applicable.
+- [ ] Measured max/median partition durations and item counts to spot skew and stragglers.
+- [ ] Avoided summing parallel step/worker elapsed times into total job duration.
+- [ ] Measured committed business items/s and missing/duplicate outputs—not just `readCount`.
+- [ ] Defined SLOs anchored to batch windows, tail latencies, downstream quotas, and reliability.
+- [ ] Benchmarked across 1/4/8/16 workers, multiple chunk sizes, and representative datasets.
+- [ ] Tested outages/429s/deadlocks, metadata timeouts, worker crashes, and restarts.
+- [ ] Accounted for instrumentation overhead, sampling, and low-cardinality tags.
+- [ ] Prepared triage runbooks, concurrency caps, and load-shedding rules when P99 spikes.
+- [ ] Verified every tuning change against both job duration **and** data accuracy.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): metrics/observability cho job, step và chunk.
-- [Spring Batch Reference — Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): JobExecution, StepExecution, trạng thái và các counters.
-- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): read/process/write, chunk transaction.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel flows, partitioning và remote processing.
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence và transaction.
-- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): rollback, retry, transaction boundary.
-- [Spring Batch 5.2 API — StepExecutionListener](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecutionListener.html): callbacks beforeStep/afterStep.
-- [Spring Batch 5.2 API — ChunkListener](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/ChunkListener.html): callbacks chunk và lỗi chunk.
-- [Spring Batch 5.2 API — ItemStreamReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/ItemStreamReader.html): contract của reader cùng lifecycle checkpoint.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timer, histogram và percentile.
-- [Micrometer — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): đo kích thước payload/chunk bên cạnh duration.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator và exporter.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): connection pool metrics, timeout, usage.
+- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): metrics/observability for jobs, steps, and chunks.
+- [Spring Batch Reference — Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution`, statuses, and counters.
+- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): read/process/write and chunk transactions.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel flows, partitioning, and remote processing.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence and transactions.
+- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): rollbacks, retries, and transaction boundaries.
+- [Spring Batch 5.2 API — StepExecutionListener](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecutionListener.html): `beforeStep`/`afterStep` callbacks.
+- [Spring Batch 5.2 API — ChunkListener](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/ChunkListener.html): chunk and chunk-error callbacks.
+- [Spring Batch 5.2 API — ItemStreamReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/ItemStreamReader.html): reader contract and checkpoint lifecycle.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timers, histograms, and percentiles.
+- [Micrometer — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): measuring payload/chunk sizes alongside durations.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator, and exporters.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): connection pool metrics, timeouts, and usage.
 - [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): SQL/lock/session diagnostics.
-- [OpenTelemetry — Distributed Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans và correlation khi đo latency phân tán.
+- [OpenTelemetry — Distributed Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans and correlation for distributed latency analysis.
 
-> **Ghi nhớ:** Latency của từng bước chỉ hữu ích khi **đo đúng boundary, đúng đơn vị và đúng critical path**. Hãy bắt đầu từ `StepExecution` và job graph, đo sâu read/process/write/chunk, sau đó tách queue, connection wait, remote API, SQL và commit. Với parallel steps hoặc partitioning, tổng durations không phải wall-clock; **partition chậm nhất** có thể quyết định lúc manager hoàn tất. Cuối cùng, một tối ưu chỉ thành công khi **committed throughput, batch window, idempotency và khả năng retry/restart** đều được giữ vững.
+> **Takeaway:** Per-step latency is useful only when **measured with the right boundaries, units, and critical path**. Start from `StepExecution` and the job graph, drill into `read/process/write/chunk` timings, and separate queues, connection waits, remote APIs, SQL, and commits. With parallel steps or partitioning, summing durations is not wall-clock time; **the slowest partition** can dictate when the manager completes. Ultimately, an optimization succeeds only when **committed throughput, batch window, idempotency, and retry/restart safety** all hold together.

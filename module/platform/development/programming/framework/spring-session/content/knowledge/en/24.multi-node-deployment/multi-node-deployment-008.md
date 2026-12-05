@@ -1,21 +1,21 @@
-# Rolling deployment và phiên được tạo bởi hai phiên bản cùng tồn tại
+# Rolling Deployments and Sessions Created by Coexisting Versions
 
-Trong rolling deployment, phiên bản ứng dụng mới được đưa vào cụm theo từng node trong khi các node cũ vẫn tiếp tục phục vụ request. Trong khoảng thời gian này, một người dùng có thể gửi request tới phiên bản cũ ở lần đầu và phiên bản mới ở lần tiếp theo. Cả hai phiên bản thường dùng chung session ID và cùng đọc, ghi dữ liệu trong Redis hoặc JDBC.
+During a rolling deployment, a new application version is introduced into the cluster node by node while old nodes continue serving requests. During this transition window, a user may send one request to the old version and the next request to the new version. Both versions typically share the same session ID and read from and write to the same Redis or JDBC store.
 
-Điều đó tạo ra một yêu cầu tương thích hai chiều: phiên được tạo bởi phiên bản cũ phải đọc được bởi phiên bản mới; trong giai đoạn hai phiên bản cùng chạy, dữ liệu do phiên bản mới ghi cũng phải được phiên bản cũ đọc được nếu request có thể quay lại node cũ. Chỉ kiểm tra ứng dụng mới chạy được sau khi triển khai xong là chưa đủ.
+This creates a bidirectional compatibility requirement: sessions created by the old version must be readable by the new version; while both versions run together, data written by the new version must also be readable by the old version if requests can return to an old node. Testing only that the new application works after deployment completes is insufficient.
 
-Bài này trình bày cách thiết kế dữ liệu session tương thích qua rolling deployment, cách phối hợp serializer, cookie, schema Redis/JDBC và Spring Security, cách xử lý request đồng thời ghi cùng một session, cùng quy trình triển khai và rollback an toàn.
+This lesson explains how to design session data to remain compatible across rolling deployments, how to coordinate serializers, cookies, Redis/JDBC schemas, and Spring Security, how to handle concurrent writes to the same session, and how to deploy and roll back safely.
 
-## 1. Vì sao rolling deployment ảnh hưởng tới session?
+## 1. Why Do Rolling Deployments Affect Sessions?
 
-Spring Session tách dữ liệu phiên khỏi bộ nhớ cục bộ của từng instance. Khi nhiều node cùng dùng một repository, session được tạo trên node A có thể được tải trên node B. Đây là nền tảng để scale ngang, nhưng cũng có nghĩa mọi phiên bản ứng dụng đang chạy phải hiểu cùng dữ liệu.
+Spring Session decouples session data from an individual instance's local memory. When multiple nodes share one repository, a session created on node A can be loaded on node B. This enables horizontal scaling, yet also implies every running application version must understand the same data.
 
-Giả sử cụm có hai phiên bản:
+Suppose a cluster runs two versions:
 
-- V1: phiên bản hiện tại, lưu thuộc tính theo định dạng cũ.
-- V2: phiên bản mới, có thêm field hoặc thay đổi kiểu dữ liệu trong một thuộc tính session.
+- V1: current version, storing attributes in the old format.
+- V2: new version, adding a field or changing a field's data type inside a session attribute.
 
-Trong quá trình triển khai, load balancer có thể định tuyến như sau:
+During rollout, the load balancer can route traffic as follows:
 
 ~~~mermaid
 flowchart LR
@@ -28,97 +28,97 @@ flowchart LR
     B -. reads and writes .-> R
 ~~~
 
-Cookie session ID của trình duyệt thường vẫn giữ nguyên. Request kế tiếp không nhất thiết quay lại cùng node hoặc cùng phiên bản. Sticky session chỉ làm giảm việc chuyển node; nó không bảo đảm tương thích khi node bị restart, failover hoặc load balancer thay đổi định tuyến.
+The browser's session ID cookie normally stays unchanged. Subsequent requests do not necessarily return to the same node or the same version. Sticky sessions only reduce node switching; they do not guarantee compatibility when a node restarts, fails over, or the load balancer re-routes traffic.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- V2 không deserialize được object do V1 ghi.
-- V1 không deserialize được object mới do V2 ghi trong lúc V1 vẫn còn nhận request.
-- Hai phiên bản dùng serializer hoặc namespace Redis khác nhau.
-- Một phiên bản đổi tên cookie hoặc thuộc tính cookie khiến trình duyệt không gửi đúng session ID.
-- Database schema bị đổi theo cách node cũ không còn truy vấn được.
-- Spring Security đổi class Authentication, principal hoặc authorities khiến SecurityContext cũ không đọc được.
-- Hai phiên bản cùng cập nhật một thuộc tính session từ hai snapshot khác nhau và ghi đè thay đổi của nhau.
-- Rollback đưa V1 trở lại sau khi V2 đã ghi dữ liệu mà V1 không hiểu.
+- V2 cannot deserialize objects written by V1.
+- V1 cannot deserialize new objects written by V2 while V1 is still serving requests.
+- Both versions use different serializers or Redis namespaces.
+- One version changes the cookie name or cookie attributes, preventing the browser from sending the expected session ID.
+- The database schema is altered in a way that breaks queries from old nodes.
+- Spring Security changes Authentication, principal, or authorities classes, making old `SecurityContext` payloads unreadable.
+- Both versions update a session attribute from separate snapshots and overwrite each other's changes.
+- A rollback brings V1 back after V2 has already written data that V1 does not understand.
 
-Vì vậy, session là một hợp đồng dữ liệu tồn tại lâu hơn một request và thường lâu hơn một lần triển khai.
+A session is therefore a data contract that outlives a single request and often outlives a single deployment.
 
-## 2. Những lớp tương thích cần được giữ
+## 2. Compatibility Layers to Preserve
 
-Không chỉ schema SQL hoặc key Redis cần tương thích. Cần kiểm tra toàn bộ hợp đồng giữa client, ứng dụng và repository.
+SQL schemas or Redis keys are not the only parts requiring compatibility. Inspect the full contract across client, application, and repository.
 
-| Lớp | Điều cần tương thích giữa V1 và V2 |
+| Layer | What Must Be Compatible Between V1 and V2 |
 |---|---|
-| Session ID | Cùng cách đọc và tìm ID trong repository |
-| Cookie/resolver | Tên cookie hoặc header, Domain, Path, Secure, SameSite và cách xóa cookie |
-| Repository | Cùng Redis namespace hoặc JDBC tableName/schema |
-| Serialization | V2 đọc được payload V1; trong mixed rollout, V1 đọc được payload V2 nếu V2 có thể ghi |
-| Session attributes | Tên thuộc tính, kiểu dữ liệu và ý nghĩa của payload |
-| Spring Security | SecurityContext, Authentication, principal và authorities |
-| Timeout | Max inactive interval, TTL và quy tắc refresh |
-| Save/flush policy | Cách chọn thuộc tính cần lưu và thời điểm ghi |
-| Event handling | Cùng hiểu sự kiện hết hạn/xóa và quy trình thu hồi session |
-| Business semantics | Cùng hiểu ý nghĩa của thuộc tính trong thời gian hai phiên bản cùng chạy |
+| Session ID | Identical ID parsing and repository lookup |
+| Cookie/resolver | Cookie or header name, Domain, Path, Secure, SameSite, and cookie clearing |
+| Repository | Identical Redis namespace or JDBC tableName/schema |
+| Serialization | V2 reads V1 payloads; during mixed rollout, V1 reads V2 payloads if V2 can write |
+| Session attributes | Attribute names, data types, and payload semantics |
+| Spring Security | `SecurityContext`, Authentication, principal, and authorities |
+| Timeout | Max inactive interval, TTL, and refresh rules |
+| Save/flush policy | Selection of attributes to save and write timing |
+| Event handling | Shared interpretation of expiration/deletion events and revocation flows |
+| Business semantics | Shared interpretation of attribute values while both versions run concurrently |
 
-Tương thích có thể chia thành ba câu hỏi:
+Compatibility breaks down into three questions:
 
-1. V2 có đọc được session được tạo bởi V1 không?
-2. Trong thời gian V1 và V2 cùng chạy, V1 có đọc được session do V2 ghi không?
-3. Nếu triển khai V2 thất bại và phải rollback, V1 có đọc được các session đã bị V2 cập nhật không?
+1. Can V2 read sessions created by V1?
+2. While V1 and V2 run together, can V1 read sessions written by V2?
+3. If the V2 rollout fails and requires rollback, can V1 read sessions updated by V2?
 
-Nếu câu trả lời cho câu 2 hoặc 3 là không, cần trì hoãn việc ghi định dạng mới cho tới khi không còn node hoặc phương án rollback nào cần đọc định dạng cũ.
+If the answer to question 2 or 3 is no, delay writing the new format until no legacy nodes or rollback targets need to read the old format.
 
-## 3. Phân biệt session metadata với session attribute payload
+## 3. Distinguishing Session Metadata from Session Attribute Payloads
 
-Repository lưu metadata như session ID, thời điểm tạo, lần truy cập gần nhất và thời gian không hoạt động tối đa. Ngoài ra, ứng dụng lưu các thuộc tính như locale, cart ID, trạng thái wizard hoặc SecurityContext.
+The repository stores metadata such as session ID, creation time, last accessed time, and max inactive interval. In addition, the application stores attributes such as locale, cart ID, wizard state, or `SecurityContext`.
 
-Hai loại dữ liệu này có rủi ro migration khác nhau:
+These two categories carry different migration risks:
 
-- Metadata và schema repository cần tương thích với SQL/key layout, index và cấu hình repository.
-- Attribute payload cần tương thích với serializer và class/type được lưu.
+- Metadata and repository schemas require compatibility with SQL/key layouts, indexes, and repository configuration.
+- Attribute payloads require compatibility with serializers and stored classes/types.
 
-Một migration thêm index hoặc cột database có thể hoàn toàn thành công nhưng payload Java cũ vẫn không deserialize được. Ngược lại, đổi serializer sang JSON không nhất thiết yêu cầu đổi bảng JDBC, nhưng có thể khiến các byte đã lưu trước đó không đọc được.
+A migration adding a database index or column can succeed completely while legacy Java payloads still fail to deserialize. Conversely, switching a serializer to JSON does not necessarily require altering JDBC tables, yet can render previously stored bytes unreadable.
 
-Hãy lập danh sách các thuộc tính session do ứng dụng và framework tạo ra. Đặc biệt chú ý:
+Inventory all session attributes written by the application and frameworks. Pay special attention to:
 
-- Các DTO riêng của ứng dụng.
-- Collection và object lồng nhau.
-- Principal tùy chỉnh.
-- Authentication implementation tùy chỉnh.
-- SecurityContext.
-- Các thuộc tính do thư viện đăng nhập, OAuth2 hoặc remember-me lưu.
-- Các thuộc tính có thể được tạo bởi nhiều phiên bản trong cùng một session.
+- Custom application DTOs.
+- Collections and nested objects.
+- Custom principals.
+- Custom Authentication implementations.
+- `SecurityContext`.
+- Attributes stored by login, OAuth2, or remember-me libraries.
+- Attributes that may be written by multiple versions within the same session.
 
-Không giả định mọi thuộc tính đều có cùng tuổi thọ hoặc cùng serializer. Kiểm tra cấu hình thực tế của phiên bản Spring Session đang dùng.
+Do not assume every attribute shares the same lifetime or serializer. Verify the actual configuration of your Spring Session version.
 
-## 4. Thiết kế session payload ổn định
+## 4. Designing Stable Session Payloads
 
-Session nên chứa dữ liệu nhỏ và có hợp đồng ổn định. Ví dụ, lưu ID giỏ hàng thay vì cả entity:
+Sessions should hold small data with a stable contract. For instance, store a cart ID instead of the entire entity:
 
 ~~~java
 session.setAttribute("app.cartId", cartId);
 ~~~
 
-Cách này giúp V1 và V2 không cần chia sẻ toàn bộ class graph của Cart, Hibernate proxy hoặc các object nghiệp vụ có cấu trúc thay đổi thường xuyên.
+This prevents V1 and V2 from having to share the full `Cart` class graph, Hibernate proxies, or frequently evolving business objects.
 
-Ưu tiên các kiểu dữ liệu đơn giản hoặc DTO chuyên dụng:
+Prefer simple types or dedicated DTOs:
 
-- String, số, boolean và giá trị thời gian có quy ước rõ ràng.
-- ID tham chiếu tới dữ liệu nghiệp vụ.
-- DTO nhỏ có field ổn định.
-- Collection có phần tử cùng kiểu và có giới hạn kích thước.
-- Enum dùng tên ổn định hoặc mã chuỗi đã quy ước, không dùng ordinal làm hợp đồng lưu trữ lâu dài.
+- Strings, numbers, booleans, and timestamps with explicit conventions.
+- IDs referencing business records.
+- Small DTOs with stable fields.
+- Homogeneous collections with bounded sizes.
+- Enums using stable names or agreed string codes rather than ordinal values as long-term contracts.
 
-Hạn chế lưu:
+Avoid storing:
 
-- JPA entity hoặc Hibernate proxy.
-- Object chứa dependency, service, connection hoặc resource.
-- Lambda, anonymous class hoặc class nội bộ dễ thay đổi.
-- Đồ thị object lớn, vòng tham chiếu phức tạp.
-- Class thuộc package thường xuyên đổi tên.
-- Dữ liệu nghiệp vụ cần transaction hoặc optimistic locking.
+- JPA entities or Hibernate proxies.
+- Objects holding dependencies, services, connections, or resources.
+- Lambdas, anonymous classes, or mutable inner classes.
+- Large object graphs or complex cyclic references.
+- Classes in packages that are frequently renamed.
+- Business data requiring transactions or optimistic locking.
 
-Nếu cần thay đổi cấu trúc, hãy coi session attribute như một message contract có version. Ví dụ payload JSON:
+When structural changes are necessary, treat session attributes like versioned message contracts. Example JSON payload:
 
 ~~~json
 {
@@ -129,15 +129,15 @@ Nếu cần thay đổi cấu trúc, hãy coi session attribute như một messa
 }
 ~~~
 
-V2 có thể đọc schemaVersion 1 và 2, rồi chuyển về model nội bộ hiện tại. Một reader tương thích nên xử lý field mới bị thiếu bằng default hợp lý và bỏ qua field không còn sử dụng khi điều đó an toàn.
+V2 can read both `schemaVersion` 1 and 2 and convert them into the current internal model. A compatible reader should populate missing new fields with safe defaults and ignore deprecated fields where safe.
 
-Không tự động áp dụng default cho dữ liệu bảo mật hoặc quyền hạn. Nếu thiếu claim/authority quan trọng, phải từ chối hoặc yêu cầu xác thực lại thay vì suy đoán quyền.
+Never automatically apply defaults to security or authorization data. If an essential claim or authority is missing, reject the session or require re-authentication instead of guessing permissions.
 
-## 5. Java serialization và rủi ro đổi class
+## 5. Java Serialization and Class Change Risks
 
-Nếu session attribute được lưu bằng Java serialization, payload thường phụ thuộc tên class, cấu trúc class, class hierarchy và serialVersionUID. Đổi package, đổi tên class, thay kiểu field hoặc thay quan hệ kế thừa có thể làm payload cũ không đọc được.
+When session attributes use Java serialization, payloads usually depend on class names, class layouts, class hierarchies, and `serialVersionUID`. Renaming packages or classes, changing field types, or altering inheritance can make old payloads unreadable.
 
-Ví dụ, V1 lưu:
+For example, V1 stores:
 
 ~~~java
 public class CartPreference implements Serializable {
@@ -147,136 +147,136 @@ public class CartPreference implements Serializable {
 }
 ~~~
 
-V2 muốn đổi currency thành một kiểu Money object. Việc thay field trực tiếp có thể khiến quá trình đọc object cũ không còn tương thích như mong đợi.
+V2 wants to change `currency` into a `Money` object type. Changing the field directly can break reading old objects in unexpected ways.
 
-Cách an toàn hơn là giữ class lưu trữ ổn định trong giai đoạn chuyển đổi, thêm field mới có thể thiếu, hoặc chuyển đổi sang DTO versioned. Tuy nhiên, serialVersionUID bằng nhau không bảo đảm mọi thay đổi class đều an toàn; vẫn phải kiểm tra quy tắc tương thích của Java serialization và chạy test với byte fixture thật từ V1.
+A safer path is keeping the stored class stable during transition, adding optional new fields, or migrating to a versioned DTO. Even so, keeping the same `serialVersionUID` does not make all class edits safe; you must still follow Java serialization compatibility rules and test with real byte fixtures captured from V1.
 
-Nếu đổi từ Java serialization sang JSON hoặc một serializer khác, cần một giai đoạn đọc được cả hai định dạng hoặc có migration riêng. Chỉ đổi cấu hình serializer đồng loạt khi không còn session cũ, hoặc khi reader có thể nhận biết và chuyển đổi payload cũ.
+When switching from Java serialization to JSON or another serializer, run a phase capable of reading both formats or execute a dedicated migration. Only switch serializer config across all nodes at once if no legacy sessions exist or if readers can identify and convert legacy payloads.
 
-Không thử deserialize payload không tin cậy bằng Java serialization mà không có kiểm soát class allowlist/filter phù hợp. Session store cần được bảo vệ như dữ liệu nhạy cảm.
+Never attempt to deserialize untrusted payloads with Java serialization without proper class allowlists/filters. The session store must be protected as sensitive data.
 
-## 6. Tương thích với Spring Security
+## 6. Compatibility with Spring Security
 
-Trong ứng dụng stateful, SecurityContext thường được lưu trong session để request tiếp theo khôi phục Authentication. Do đó, thay đổi Spring Security hoặc class principal có thể làm session cũ không đọc được.
+In stateful applications, `SecurityContext` is typically saved in the session so subsequent requests restore `Authentication`. Changes to Spring Security or principal classes can therefore render existing sessions unreadable.
 
-Những thay đổi cần kiểm tra:
+Changes to check:
 
-- Class principal tùy chỉnh đổi package hoặc tên.
-- Authentication implementation thay đổi.
-- UserDetails có field mới hoặc thay đổi kiểu.
-- Authority được đổi tên hoặc chuyển cách biểu diễn.
-- Các thuộc tính SecurityContext được serialize theo serializer khác.
-- Cấu hình SecurityContextRepository thay đổi.
-- Cơ chế session fixation hoặc đăng nhập thay đổi cách tạo session.
+- Custom principal class renamed or moved to another package.
+- Authentication implementation changed.
+- `UserDetails` gained fields or changed field types.
+- Authorities renamed or changed representation.
+- `SecurityContext` attributes serialized with a different serializer.
+- `SecurityContextRepository` configuration changed.
+- Session fixation or login flow changed how sessions are created.
 
-Không nên lưu toàn bộ entity User vào principal nếu class entity thay đổi thường xuyên. Một principal nhỏ, ổn định với user ID và thông tin cần thiết sẽ giảm rủi ro.
+Avoid storing a full `User` entity inside the principal if that entity class changes frequently. A small, stable principal carrying the user ID and essential fields reduces risk.
 
-Nếu SecurityContext cũ không thể đọc an toàn, chính sách hợp lệ có thể là invalidate session và yêu cầu đăng nhập lại. Không bắt lỗi deserialize rồi tiếp tục request như một user đã xác thực, cũng không khôi phục quyền từ dữ liệu không rõ định dạng.
+If an old `SecurityContext` cannot be read safely, invalidating the session and requiring re-login is a valid policy. Never catch deserialization errors and let the request proceed as an authenticated user, nor reconstruct permissions from unrecognized data.
 
-Kiểm thử login bằng V1, sau đó gửi request qua V2 và xác nhận principal/authorities đúng. Làm ngược lại trong giai đoạn mixed deployment nếu V2 có thể ghi SecurityContext mới.
+Test logging in on V1, then sending subsequent requests to V2 and confirming principal/authorities remain intact. Test the reverse during mixed deployments if V2 can write a new `SecurityContext`.
 
-## 7. Chiến lược reader và writer tương thích hai chiều
+## 7. Bidirectional Compatible Reader and Writer Strategy
 
-Trong rolling deployment, V1 và V2 cùng hoạt động. Nếu V2 ghi ngay payload mới mà V1 không hiểu, request kế tiếp có thể được định tuyến về V1 và lỗi.
+During a rolling deployment, V1 and V2 run together. If V2 immediately writes a new payload that V1 cannot parse, subsequent requests routed back to V1 will fail.
 
-Một chiến lược an toàn thường gồm các bước:
+A safe strategy generally follows these rules:
 
-- Reader mới hiểu cả định dạng cũ và mới.
-- Writer tiếp tục ghi định dạng cũ trong lúc còn node cũ.
-- Chỉ bật writer định dạng mới sau khi mọi node không tương thích đã được rút khỏi cụm.
-- Reader mới tiếp tục đọc định dạng cũ trong toàn bộ thời gian session cũ có thể còn tồn tại.
-- Rollback chỉ được phép về phiên bản vẫn đọc được dữ liệu đã ghi.
+- The new reader understands both old and new formats.
+- The writer continues writing the old format while any old nodes remain.
+- Enable writing the new format only after all incompatible nodes are drained from the cluster.
+- The new reader continues reading the old format for the entire period legacy sessions may still exist.
+- Rollback is allowed only to versions capable of reading already-written data.
 
-Sơ đồ triển khai hai giai đoạn:
+Two-stage rollout diagram:
 
 ~~~mermaid
 flowchart TD
-    A[V1: đọc/ghi format 1] --> B[V2 bridge: đọc format 1 và 2, vẫn ghi format 1]
-    B --> C[Triển khai V2 bridge tới toàn bộ node]
-    C --> D[V2 writer: bắt đầu ghi format 2]
-    D --> E[V2 reader tiếp tục đọc format 1 và 2]
-    E --> F[Hết thời gian lưu session cũ]
-    F --> G[Loại bỏ reader format 1 trong release sau]
+    A[V1: read/write format 1] --> B[V2 bridge: read format 1 and 2, still write format 1]
+    B --> C[Deploy V2 bridge to all nodes]
+    C --> D[V2 writer: start writing format 2]
+    D --> E[V2 reader continues reading format 1 and 2]
+    E --> F[Old session retention window expires]
+    F --> G[Remove format 1 reader in later release]
 ~~~
 
-Điểm quan trọng: nếu V2 bridge chỉ được triển khai trên một phần node và đã ghi format 2, các node V1 còn lại vẫn có thể nhận request và không đọc được session. Vì vậy, bridge release phải duy trì định dạng ghi tương thích cũ cho tới khi không còn V1.
+Crucial point: if the V2 bridge is deployed to only part of the fleet and already writes format 2, remaining V1 nodes can still receive requests and fail to read those sessions. Therefore, the bridge release must keep writing the backward-compatible format until zero V1 nodes remain.
 
-Nếu không thể tạo bridge release, các lựa chọn gồm giữ định dạng cũ lâu hơn, tách namespace/cookie để buộc người dùng tạo session mới, hoặc chủ động invalidate session và yêu cầu đăng nhập lại. Đây là thay đổi trải nghiệm người dùng cần được lên kế hoạch rõ ràng.
+If a bridge release is not feasible, alternatives include preserving the old format longer, separating namespaces/cookies to force fresh sessions, or deliberately invalidating sessions and requiring users to log in again. This is a user-experience change that must be planned explicitly.
 
-## 8. Quy trình rolling deployment theo từng giai đoạn
+## 8. Phased Rolling Deployment Process
 
-Một quy trình triển khai có kiểm soát:
+A controlled deployment procedure:
 
-### Giai đoạn 1: Kiểm kê và chuẩn bị
+### Phase 1: Inventory and Preparation
 
-- Liệt kê mọi session attribute do ứng dụng và framework lưu.
-- Xác định serializer đang dùng trong Redis/JDBC.
-- Ghi nhận Redis namespace, JDBC tableName, cookie name và timeout.
-- Tạo fixture session được ghi bởi build hiện tại.
-- Xác định phiên bản tối thiểu có thể đọc payload mới.
-- Xác định thời gian session tối đa có thể còn tồn tại.
-- Kiểm tra rollback target có đọc được dữ liệu trong repository không.
+- Inventory every session attribute written by the application and frameworks.
+- Identify the active serializer in Redis/JDBC.
+- Record the Redis namespace, JDBC `tableName`, cookie name, and timeout.
+- Capture session fixtures written by the current build.
+- Identify the minimum version able to read the new payload.
+- Determine the maximum lifetime existing sessions can survive.
+- Verify whether the rollback target can read data present in the repository.
 
-### Giai đoạn 2: Mở rộng schema và reader
+### Phase 2: Expand Schema and Readers
 
-Nếu cần thay đổi schema JDBC, dùng expand-contract:
+If JDBC schema changes are needed, use expand-contract:
 
-1. Thêm cột/index/bảng mới theo hướng tương thích với code cũ.
-2. Chưa xóa hoặc đổi tên cột mà V1 còn sử dụng.
-3. Triển khai code có thể đọc schema cũ và schema mở rộng.
-4. Giữ writer tương thích với V1.
-5. Kiểm tra tất cả node đã dùng cấu hình mới.
+1. Add new columns/indexes/tables in a backward-compatible way.
+2. Do not drop or rename columns still used by V1.
+3. Deploy code capable of reading both old and expanded schemas.
+4. Keep the writer compatible with V1.
+5. Verify every node has picked up the updated configuration.
 
-Với Redis, giữ namespace và cấu trúc key cũ trong giai đoạn mixed deployment nếu V1 vẫn cần đọc. Nếu cần key mới, có thể thêm key song song nhưng phải có kế hoạch đồng bộ và dọn dữ liệu rõ ràng.
+For Redis, preserve the existing namespace and key structure during mixed deployment if V1 still needs to read them. If new keys are required, add them alongside existing ones with a clear synchronization and cleanup plan.
 
-### Giai đoạn 3: Triển khai bridge version
+### Phase 3: Deploy the Bridge Version
 
-Triển khai V2 bridge theo từng node:
+Roll out the V2 bridge node by node:
 
-- V2 đọc được payload V1.
-- V2 vẫn ghi payload V1 hoặc một format mà V1 hiểu.
-- V1 và V2 dùng cùng repository/cookie contract.
-- Kiểm tra request chuyển qua lại giữa V1 và V2.
-- Theo dõi lỗi deserialize và session lookup.
+- V2 reads V1 payloads.
+- V2 still writes V1 payloads or a format V1 understands.
+- V1 and V2 share the same repository/cookie contract.
+- Test bouncing requests back and forth between V1 and V2.
+- Monitor deserialization and session lookup errors.
 
-Khi node cuối cùng của V1 đã được drain và không còn xử lý request, xác nhận điều đó bằng deployment state và metric, không chỉ bằng thời gian chờ.
+When the last V1 node is drained and no longer serving traffic, confirm via deployment state and metrics rather than relying solely on a sleep timer.
 
-### Giai đoạn 4: Bật định dạng ghi mới
+### Phase 4: Enable the New Write Format
 
-Sau khi không còn node V1:
+Once zero V1 nodes remain:
 
-- Bật writer format 2 bằng feature flag hoặc cấu hình được kiểm soát.
-- V2 tiếp tục đọc format 1 và format 2.
-- Kiểm tra rollback target. Nếu rollback về V1 không còn an toàn, phải ghi rõ điểm không thể quay lại hoặc giữ một phiên bản bridge làm rollback target.
-- Theo dõi tỷ lệ payload cũ/mới và lỗi chuyển đổi.
+- Enable the format 2 writer via a feature flag or controlled configuration change.
+- V2 continues reading both format 1 and format 2.
+- Re-check rollback target. If rolling back to V1 is no longer safe, mark the point of no return or keep a bridge release as the rollback target.
+- Track the ratio of old/new payloads and conversion errors.
 
-### Giai đoạn 5: Thu hẹp tương thích
+### Phase 5: Contract Compatibility
 
-Chỉ bỏ reader format 1 khi:
+Remove the format 1 reader only when:
 
-- Không còn session format 1 có thể truy cập.
-- Đã hết idle timeout và absolute timeout theo chính sách.
-- Đã hết cửa sổ rollback.
-- Đã kiểm tra backup/restore và các bản sao dữ liệu liên quan.
-- Không còn node hoặc tác vụ nền nào cần đọc format cũ.
+- No format 1 sessions remain accessible.
+- Both idle timeouts and absolute timeouts have elapsed per policy.
+- The rollback window has closed.
+- Backups/restores and related data copies have been checked.
+- No nodes or background jobs need to read the old format.
 
-Không xóa khả năng đọc format cũ ngay sau khi rolling deployment kết thúc; session cũ có thể vẫn sống lâu hơn deployment.
+Do not delete old-format reading support immediately after the rolling deployment completes; existing sessions can outlive the deployment itself.
 
-## 9. Redis repository trong giai đoạn mixed version
+## 9. Redis Repository During Mixed-Version Phases
 
-Khi dùng Spring Session Redis, tất cả node cần hiểu cùng namespace và cấu trúc dữ liệu của repository. Các cấu hình cần đồng nhất:
+When using Spring Session Redis, all nodes must understand the same namespace and repository data structure. Settings to align:
 
-- Redis endpoint/cluster và database index nếu có.
+- Redis endpoint/cluster and database index if applicable.
 - Redis namespace.
-- Serializer cho session attributes.
-- Cách đặt TTL và refresh expiration.
-- Chính sách SaveMode/FlushMode phù hợp với phiên bản.
-- Cookie serializer và resolver.
-- Cấu hình index hoặc event nếu ứng dụng sử dụng.
+- Session attribute serializer.
+- TTL setting and expiration refresh behavior.
+- `SaveMode`/`FlushMode` policies suitable for the version.
+- Cookie serializer and resolver.
+- Index or event settings if used by the application.
 
-Không để V1 ghi vào namespace A còn V2 đọc namespace B nếu mục tiêu là chia sẻ session. Nếu chủ động tách namespace để cô lập version, phải chấp nhận session không được chia sẻ giữa hai nhóm và xác định cách chuyển hoặc yêu cầu đăng nhập lại.
+Do not let V1 write to namespace A while V2 reads namespace B if your goal is sharing sessions. If you deliberately separate namespaces to isolate versions, accept that sessions will not be shared between the two pools and plan migration or re-login flows.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~java
 @Configuration
@@ -288,102 +288,102 @@ public class SessionConfiguration {
 }
 ~~~
 
-Không đổi namespace chỉ vì release mới có tên khác. Namespace là một phần của hợp đồng lưu trữ. Thay namespace trong rolling deployment có thể khiến phiên bản mới không tìm thấy session cũ dù dữ liệu vẫn còn trong Redis.
+Never change the namespace just because a new release has a different release name. The namespace is part of the storage contract. Changing it during a rolling deployment causes the new version to miss existing sessions even though the data remains in Redis.
 
-Khi đổi serializer, hãy chạy test đọc fixture cũ bằng đúng serializer và dependency của release mới. Nếu cần dual-format reader, thiết kế lớp chuyển đổi có nhận diện format rõ ràng; không đoán format bằng cách thử deserialize tùy tiện rồi bỏ qua mọi lỗi.
+When changing serializers, test reading legacy fixtures using the exact serializer and dependencies of the new release. If a dual-format reader is needed, build an explicit format-detecting converter; never guess formats by trial-and-error deserialization while swallowing errors.
 
-## 10. JDBC repository và schema migration
+## 10. JDBC Repository and Schema Migrations
 
-Với Spring Session JDBC, các phiên bản thường chia sẻ bảng session và bảng attributes. Tất cả node cần dùng cùng tableName và schema tương thích.
+With Spring Session JDBC, versions typically share the session table and attributes table. All nodes must use the same `tableName` and compatible schemas.
 
-Các quy tắc triển khai:
+Deployment rules:
 
-- Dùng migration Flyway/Liquibase hoặc quy trình DDL có kiểm soát.
-- Thêm cấu trúc mới trước khi triển khai code cần nó.
-- Giữ cột, index và constraint cũ cho tới khi V1 không còn chạy.
-- Không để từng node tự khởi tạo hoặc thay đổi schema trong production.
-- Dùng tài khoản migration riêng có quyền DDL.
-- Runtime account chỉ có quyền DML cần thiết.
-- Kiểm thử SQL repository trên database vendor thực tế.
+- Use Flyway/Liquibase migrations or a controlled DDL process.
+- Add new structures before deploying code that depends on them.
+- Keep old columns, indexes, and constraints until V1 is completely retired.
+- Never let individual nodes auto-create or mutate schemas in production.
+- Use a dedicated migration account with DDL privileges.
+- Grant the runtime account only necessary DML privileges.
+- Test SQL repository behavior on the actual database vendor.
 
-Nếu V2 thêm một bảng phụ để lưu metadata mới, V1 có thể bỏ qua bảng đó trong thời gian mixed deployment. Nhưng nếu V2 thay đổi cách đọc bảng hiện có theo hướng không tương thích, cần một giai đoạn chuyển tiếp.
+If V2 adds an auxiliary table for new metadata, V1 can ignore that table during mixed deployment. However, if V2 alters how existing tables are read incompatibly, a transition phase is mandatory.
 
-Cần tách biệt migration schema với migration payload. Việc thêm cột vào SPRING_SESSION không tự chuyển đổi byte trong SPRING_SESSION_ATTRIBUTES. Nếu payload cũ chứa class không còn tồn tại, vẫn cần reader tương thích hoặc chính sách yêu cầu xác thực lại.
+Separate schema migration from payload migration. Adding a column to `SPRING_SESSION` does not convert serialized bytes inside `SPRING_SESSION_ATTRIBUTES`. If old payloads reference removed classes, you still need a compatible reader or a re-authentication policy.
 
-## 11. Cookie và session ID phải ổn định qua rollout
+## 11. Cookies and Session IDs Must Remain Stable Across Rollouts
 
-Session ID là định danh để repository tìm session. Cookie hoặc header resolver là cách client gửi ID về server. Trong rolling deployment, mọi node cần hiểu cùng định danh.
+The session ID is the identifier the repository uses to locate a session. The cookie or header resolver is how the client sends that ID to the server. During a rolling deployment, every node must recognize the same identifier.
 
-Kiểm tra các cấu hình:
+Verify these settings:
 
 - Cookie name.
-- Domain và Path.
-- Secure và HttpOnly.
+- Domain and Path.
+- Secure and HttpOnly.
 - SameSite.
-- Header name nếu dùng HeaderHttpSessionIdResolver.
-- Cách xóa cookie khi logout.
-- Cấu hình proxy và TLS termination.
+- Header name if using `HeaderHttpSessionIdResolver`.
+- How cookies are cleared on logout.
+- Proxy and TLS termination configuration.
 
-Không đổi cookie name, Domain hoặc Path giữa V1 và V2 nếu cả hai phải nhận cùng session. Nếu cần đổi, hãy triển khai giai đoạn tương thích có thể đọc cả cookie cũ và mới, hoặc chấp nhận session reset có kế hoạch.
+Do not change cookie name, Domain, or Path between V1 and V2 if both must accept the same session. If a change is required, run a compatibility phase that reads both old and new cookies, or plan an intentional session reset.
 
-Không tạo session ID mới chỉ vì phiên bản ứng dụng đổi. Session ID cần tiếp tục tham chiếu tới dữ liệu hiện có, trừ khi có lý do bảo mật như session fixation protection hoặc chính sách thu hồi.
+Do not issue a new session ID merely because the application version changed. The session ID should continue pointing to existing data unless changed for security reasons such as session fixation protection or revocation policies.
 
-## 12. Timeout và thời gian tồn tại của dữ liệu cũ
+## 12. Timeouts and Lifetime of Legacy Data
 
-Session thường có idle timeout. Nếu người dùng hoạt động, thời hạn có thể được refresh. Do đó, thời gian tồn tại của payload cũ không nhất thiết bằng một con số cố định kể từ ngày triển khai.
+Sessions typically have an idle timeout. As users stay active, expiration can keep refreshing. Consequently, legacy payloads can survive longer than a fixed duration measured from deployment time.
 
-Trước khi bỏ reader cũ, cần xác định:
+Before removing the old reader, determine:
 
 - Max inactive interval.
-- Có absolute session timeout hay không.
-- Request nào refresh lastAccessedTime.
-- WebSocket/STOMP message có cập nhật activity không.
-- Có remember-me hoặc cơ chế tự tạo session mới không.
-- Có session được khôi phục từ backup hoặc replication delay không.
-- Cleanup job có thể chạy trễ bao lâu.
+- Whether an absolute session timeout exists.
+- Which requests refresh `lastAccessedTime`.
+- Whether WebSocket/STOMP messages update activity.
+- Whether remember-me or auto-session recreation exists.
+- Whether sessions can be restored from backups or delayed by replication.
+- How late cleanup jobs might run.
 
-Nếu session timeout là 30 phút nhưng người dùng có thể hoạt động liên tục, một session được tạo từ trước deploy có thể tồn tại lâu hơn 30 phút kể từ lúc deploy. Reader cũ chỉ có thể bỏ sau khi mọi session cũ đã hết hạn hoặc đã được chuyển đổi/xóa theo chính sách.
+If the session timeout is 30 minutes yet users remain continuously active, a session created before deployment can live far beyond 30 minutes after deployment. The old reader can be removed only after all old sessions have expired or been converted/deleted by policy.
 
-Đối với hệ thống có absolute timeout, dùng mốc đó để xác định giới hạn tuổi tối đa. Không dựa vào TTL hiện tại của Redis nếu ứng dụng còn cơ chế refresh.
+For systems enforcing an absolute timeout, use that bound to determine maximum payload age. Do not rely on a current Redis TTL if the application refreshes expiration on activity.
 
-## 13. Hai phiên bản cùng ghi một session
+## 13. Concurrent Writes from Two Versions to One Session
 
-Trong rolling deployment, hai request cùng session có thể được xử lý bởi hai phiên bản. Ví dụ:
+During a rolling deployment, two requests for the same session can be handled by two different versions. For example:
 
-1. V1 tải session với cart snapshot S1.
-2. V2 cũng tải session với snapshot S1.
-3. V2 cập nhật locale và lưu.
-4. V1 cập nhật cart từ snapshot cũ và lưu sau.
-5. Tùy repository và SaveMode, V1 có thể ghi đè một phần hoặc toàn bộ dữ liệu V2 đã cập nhật.
+1. V1 loads the session with cart snapshot S1.
+2. V2 also loads the session with snapshot S1.
+3. V2 updates the locale and saves.
+4. V1 updates the cart from its stale snapshot and saves afterward.
+5. Depending on the repository and `SaveMode`, V1 may overwrite part or all of the data V2 updated.
 
-Đây là vấn đề concurrency, không chỉ serialization compatibility.
+This is a concurrency issue, not merely serialization compatibility.
 
-Các biện pháp giảm rủi ro:
+Risk-reduction measures:
 
-- Tránh hai phiên bản thay đổi cùng một thuộc tính trong cùng cửa sổ rollout.
-- Dùng tên thuộc tính mới cho dữ liệu mới nếu cần tách semantics, nhưng vẫn phải thiết kế reader và cleanup.
-- Ưu tiên immutable DTO và cập nhật thuộc tính tường minh.
-- Không lưu dữ liệu nghiệp vụ cần atomic update trong session.
-- Dùng version/CAS hoặc transaction riêng khi cần chống lost update.
-- Giữ SaveMode/FlushMode nhất quán giữa các node trong giai đoạn mixed version.
-- Kiểm thử thứ tự đọc/ghi có chủ đích giữa V1 và V2.
+- Avoid having two versions modify the same attribute within the same rollout window.
+- Use a new attribute name for new data if semantics diverge, while planning readers and cleanup.
+- Prefer immutable DTOs and explicit attribute updates.
+- Never store business data requiring atomic updates in the session.
+- Use versioning/CAS or dedicated transactions where lost updates must be prevented.
+- Keep `SaveMode`/`FlushMode` uniform across nodes during mixed-version phases.
+- Test deliberate interleavings of reads/writes between V1 and V2.
 
-Không giả định Redis hoặc JDBC repository tự động merge hai snapshot. Không dùng synchronized trong JVM như khóa cho các node khác nhau.
+Never assume a Redis or JDBC repository merges two snapshots automatically. Never use JVM `synchronized` as a lock across separate nodes.
 
-## 14. Thay đổi thuộc tính theo kiểu expand-contract
+## 14. Expand-Contract Attribute Evolution
 
-Nếu cần đổi tên hoặc cấu trúc thuộc tính, hãy chuyển đổi theo từng bước.
+When renaming or restructuring an attribute, transition step by step.
 
-Ví dụ V1 lưu app.profile với cấu trúc cũ. V2 cần thêm displayName và timezone.
+For example, V1 stores `app.profile` in an old structure. V2 needs to add `displayName` and `timeZone`.
 
-Một phương án:
+One approach:
 
-- Release bridge: đọc app.profile cũ, có thể đọc thêm app.profile.v2 nếu tồn tại, nhưng tiếp tục ghi cấu trúc cũ.
-- Khi toàn bộ node đã là bridge, bật ghi cấu trúc mới đồng thời giữ reader cũ.
-- Trong một thời gian, reader mới có thể chuyển đổi profile cũ sang model mới khi đọc.
-- Khi không còn session cũ, ngừng ghi và sau đó bỏ hỗ trợ cấu trúc cũ.
+- Bridge release: read legacy `app.profile`, optionally read `app.profile.v2` if present, while continuing to write the legacy structure.
+- Once all nodes run the bridge, enable writing the new structure while keeping the old reader.
+- Over time, the new reader converts legacy profiles to the new model upon reading.
+- Once no legacy sessions remain, stop writing and later drop support for the legacy structure.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -392,7 +392,7 @@ Ví dụ payload:
 }
 ~~~
 
-V2 có thể đọc version 1 và chuyển đổi nội bộ:
+V2 can read version 1 and convert it internally:
 
 ~~~java
 ProfilePreferences toCurrent(ProfilePayload payload) {
@@ -412,136 +412,136 @@ ProfilePreferences toCurrent(ProfilePayload payload) {
 }
 ~~~
 
-Đoạn code minh họa mapper theo version. Default chỉ an toàn nếu field mới thực sự có giá trị mặc định đúng nghiệp vụ. Với quyền, tenant, consent hoặc trạng thái bảo mật, không tự gán default làm tăng quyền.
+This snippet illustrates a version-based mapper. Defaults are safe only when new fields genuinely have valid business defaults. For permissions, tenant IDs, consent, or security state, never assign defaults that escalate privileges.
 
-Không dual-write hai cấu trúc mà không có kế hoạch nhất quán. Nếu ghi cấu trúc cũ và mới bằng hai thao tác độc lập, một thao tác có thể thành công còn thao tác kia thất bại. Nếu bắt buộc dual-write, cần transaction/atomic operation hoặc cơ chế reconciliation.
+Do not dual-write two structures without a consistency plan. Writing old and new structures in two independent operations risks one succeeding while the other fails. If dual-writing is unavoidable, use a transaction/atomic operation or reconciliation mechanism.
 
-## 15. Rollback khi session đã được V2 cập nhật
+## 15. Rolling Back After Sessions Have Been Updated by V2
 
-Rollback ứng dụng không tự rollback dữ liệu session. Redis/JDBC có thể vẫn chứa payload được tạo bởi V2 sau khi binary V1 được khởi động lại.
+Rolling back application binaries does not automatically roll back session data. Redis/JDBC can still contain payloads created by V2 after V1 binaries are restarted.
 
-Trước rollout, xác định rollback matrix:
+Before rollout, define a rollback matrix:
 
-| Trạng thái dữ liệu | V1 có đọc được? | Hành động |
+| Data State | Can V1 Read It? | Action |
 |---|---|---|
-| Chỉ format cũ | Có | Có thể rollback về V1 |
-| Format mới nhưng tương thích ngược | Có | Có thể rollback sau khi xác nhận bằng test |
-| Format mới V1 không đọc được | Không | Không rollback trực tiếp về V1 |
-| SecurityContext không tương thích | Có thể không | Thu hồi session và yêu cầu login lại hoặc dùng bridge |
-| Schema mới chỉ thêm cấu trúc tương thích | Thường có | Giữ schema mở rộng khi rollback |
-| Schema đã xóa/đổi cột V1 cần | Không | Cần phục hồi schema tương thích trước khi rollback |
+| Old format only | Yes | Safe to roll back to V1 |
+| New format, backward-compatible | Yes | Safe to roll back after test verification |
+| New format unreadable by V1 | No | Do not roll back directly to V1 |
+| Incompatible `SecurityContext` | Possibly no | Revoke sessions and require re-login, or use a bridge |
+| New schema only added compatible structures | Usually yes | Keep expanded schema during rollback |
+| Schema dropped/altered columns V1 needs | No | Restore compatible schema before rolling back |
 
-Một quy trình rollback an toàn:
+A safe rollback procedure:
 
-1. Dừng bật writer format mới nếu có feature flag.
-2. Giữ hoặc triển khai bridge version có thể đọc cả hai format.
-3. Nếu V1 không đọc được dữ liệu mới, không đưa V1 trở lại phục vụ request session đó.
-4. Có thể invalidate các session không tương thích và yêu cầu người dùng xác thực lại nếu đó là phương án được phê duyệt.
-5. Không xóa dữ liệu session hàng loạt để “sửa” lỗi mà chưa đánh giá ảnh hưởng.
-6. Xác nhận cookie, repository và schema vẫn tương thích với phiên bản rollback.
-7. Theo dõi lỗi deserialize, login failure và session lookup sau rollback.
+1. Disable the new format writer via feature flag if available.
+2. Keep or deploy a bridge version capable of reading both formats.
+3. If V1 cannot read the new data, do not return V1 to serving those session requests.
+4. Invalidate incompatible sessions and require users to re-authenticate if that is the approved fallback plan.
+5. Never mass-delete session data to "fix" errors without assessing the impact.
+6. Confirm cookies, repositories, and schemas remain compatible with the rollback build.
+7. Monitor deserialization errors, login failures, and session lookups after rollback.
 
-Nếu yêu cầu rollback tức thời về V1, V2 phải tiếp tục ghi định dạng V1 trong toàn bộ cửa sổ rollback. Đây là lý do cần tách thời điểm triển khai binary mới khỏi thời điểm bật format writer mới.
+If instant rollback to V1 is a requirement, V2 must continue writing the V1 format throughout the entire rollback window. This is why binary deployment must be decoupled from flipping on the new format writer.
 
-## 16. Kiểm thử tương thích trước khi triển khai
+## 16. Pre-Deployment Compatibility Testing
 
-Kiểm thử cần dùng artifact thực tế của hai phiên bản, không chỉ hai class trong cùng một source tree.
+Testing must use real build artifacts of both versions, not merely two classes inside the same source tree.
 
-### Bộ fixture
+### Fixture Suite
 
-Tạo fixture session bằng V1, gồm:
+Capture session fixtures generated by V1, including:
 
-- Session attribute ứng dụng.
-- SecurityContext và principal.
-- Collection lồng nhau.
-- Các thuộc tính do login/remember-me tạo nếu được dùng.
-- Session có thời gian còn hạn và session sắp hết hạn.
+- Application session attributes.
+- `SecurityContext` and principal.
+- Nested collections.
+- Attributes created by login/remember-me if used.
+- Active sessions and nearly expired sessions.
 
-Lưu fixture theo cách bảo vệ dữ liệu. Không dùng session của người dùng thật vì có thể chứa token hoặc thông tin cá nhân.
+Store fixtures securely without real user data, as live sessions may hold tokens or personal information.
 
-### Ma trận đọc/ghi
+### Read/Write Matrix
 
-| Người ghi | Người đọc | Điều cần xác nhận |
+| Writer | Reader | What to Verify |
 |---|---|---|
-| V1 | V1 | Hành vi baseline |
-| V1 | V2 | V2 đọc session cũ |
-| V2 bridge ghi format cũ | V1 | V1 vẫn đọc được trong mixed rollout |
-| V2 writer ghi format mới | V2 | V2 đọc lại đúng |
-| V2 writer ghi format mới | V1 | Chỉ cần pass nếu V1 vẫn nằm trong rollout/rollback window |
-| V1 fixture | V2 sau nâng cấp | Không lỗi serializer hoặc SecurityContext |
-| V2 session | V1 rollback | Chỉ cho phép nếu đã chứng minh tương thích ngược |
+| V1 | V1 | Baseline behavior |
+| V1 | V2 | V2 reads legacy sessions |
+| V2 bridge writing old format | V1 | V1 still reads during mixed rollout |
+| V2 writer writing new format | V2 | V2 reads back cleanly |
+| V2 writer writing new format | V1 | Required to pass only if V1 remains in rollout/rollback window |
+| V1 fixture | V2 post-upgrade | Zero serializer or `SecurityContext` errors |
+| V2 session | V1 rollback | Permitted only if backward compatibility was proven |
 
-### Kiểm thử qua HTTP và repository
+### HTTP and Repository Testing
 
-- Đăng nhập qua V1, gửi request tiếp theo tới V2.
-- Đăng nhập qua V2 bridge, gửi request tiếp theo tới V1.
-- Giữ nguyên cookie session qua các request.
-- Xác nhận principal và authorities không đổi ngoài dự kiến.
-- Kiểm tra logout trên node khác xóa session dùng chung.
-- Kiểm tra TTL và cleanup.
-- Gửi hai request đồng thời qua hai phiên bản để phát hiện lost update.
-- Chạy với Redis/JDBC thật, serializer và schema production-like.
-- Kiểm tra rollback bằng artifact cũ, không chỉ mock object.
+- Log in through V1, then send the next request to V2.
+- Log in through V2 bridge, then send the next request to V1.
+- Reuse the exact same session cookie across requests.
+- Verify principal and authorities remain unchanged beyond intended updates.
+- Verify logout on another node deletes the shared session.
+- Verify TTL and cleanup behavior.
+- Send two concurrent requests across both versions to detect lost updates.
+- Run against real Redis/JDBC with production-like serializers and schemas.
+- Test rollback using the actual old artifact, not just mock objects.
 
-Test có thể dùng Testcontainers, embedded server hoặc môi trường staging với hai deployment riêng. Quan trọng là mỗi request thực sự đi qua đúng binary/version và cùng repository.
+Tests can use Testcontainers, embedded servers, or a staging environment running two separate deployments. What matters is that each request genuinely traverses the real binary/version and shared repository.
 
-## 17. Quan sát trong quá trình rollout
+## 17. Observability During Rollout
 
-Cần đo khả năng tương thích khi V1 và V2 cùng chạy:
+Measure compatibility while V1 and V2 run side by side:
 
-- Số request theo application version.
-- Tỷ lệ session lookup miss.
-- Lỗi deserialize theo loại exception và phiên bản node.
-- Lỗi lưu session và lỗi serialization.
-- Số lần session bị invalidate hoặc yêu cầu login lại.
-- Độ trễ Redis/JDBC và connection pool.
-- Tỷ lệ session payload theo schema version nếu có thể đo an toàn.
-- Số request được định tuyến giữa hai phiên bản.
-- Tỷ lệ logout, login failure và 401/403.
-- Số session được chuyển đổi khi đọc.
+- Request count by application version.
+- Session lookup miss rate.
+- Deserialization errors by exception type and node version.
+- Session save failures and serialization errors.
+- Count of invalidated sessions or forced re-logins.
+- Redis/JDBC latency and connection pool metrics.
+- Ratio of session payloads by schema version if safely measurable.
+- Number of requests routed across both versions.
+- Logout rate, login failures, and 401/403 responses.
+- Count of sessions converted on read.
 
-Không ghi session ID, cookie, token hoặc SecurityContext vào log. Metric label chỉ nên dùng giá trị hữu hạn như applicationVersion, serializerVersion, operation và outcome. Không dùng principal name hoặc session ID làm label.
+Never log session IDs, cookies, tokens, or `SecurityContext`. Metric labels should use bounded values such as `applicationVersion`, `serializerVersion`, `operation`, and `outcome`. Never use principal names or session IDs as labels.
 
-Có thể ghi một trường telemetry riêng cho schema version của payload mà không lưu nội dung payload. Điều này giúp xác định khi nào không còn session format cũ, nhưng cần bảo đảm không tạo metric cardinality lớn.
+You can emit a dedicated telemetry field for payload schema version without recording payload contents. This helps identify when no legacy-format sessions remain, provided it does not create high metric cardinality.
 
-## 18. Các lỗi thường gặp
+## 18. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Người dùng bị logout ngẫu nhiên trong rollout | V2 không đọc được payload V1 hoặc SecurityContext cũ | Dùng fixture cũ và bridge reader |
-| Request lỗi tùy node | Node V1/V2 dùng serializer hoặc namespace khác | Đồng bộ cấu hình và kiểm thử cross-version |
-| V1 lỗi sau khi V2 đã chạy | V2 ghi format mới trong khi V1 vẫn phục vụ | Giữ writer cũ cho tới khi V1 được drain |
-| Rollback làm mọi session lỗi | V1 không đọc payload V2 | Duy trì rollback-compatible writer hoặc bridge |
-| V2 không tìm thấy session cũ | Cookie name, repository namespace hoặc tableName thay đổi | Giữ ID transport và repository contract ổn định |
-| JDBC node cũ lỗi SQL | Migration xóa/đổi cột quá sớm | Áp dụng expand-contract |
-| Redis session tồn tại nhưng không deserialize được | Serializer hoặc class payload thay đổi | Dual reader/migration hoặc invalidate có kiểm soát |
-| SecurityContext mất authorities | Principal/Authentication schema thay đổi | Kiểm thử security fixture và yêu cầu re-auth nếu cần |
-| Mất cập nhật khi request đổi node | Hai phiên bản ghi snapshot khác nhau | Kiểm thử concurrency, version/CAS hoặc tách dữ liệu nghiệp vụ |
-| Không biết khi nào bỏ format cũ | Không đo schema version và session lifetime | Theo dõi payload version và chờ hết TTL/absolute timeout |
+| Users logged out randomly during rollout | V2 cannot read V1 payloads or legacy `SecurityContext` | Test old fixtures and deploy a bridge reader |
+| Requests fail depending on node | V1/V2 nodes use different serializers or namespaces | Align configuration and run cross-version tests |
+| V1 fails after V2 starts running | V2 writes new format while V1 is still serving | Keep old write format until V1 is drained |
+| Rollback breaks all sessions | V1 cannot read V2 payloads | Keep a rollback-compatible writer or bridge |
+| V2 cannot find old sessions | Cookie name, repository namespace, or `tableName` changed | Keep ID transport and repository contracts stable |
+| Old JDBC nodes throw SQL errors | Migration dropped/altered columns too early | Follow expand-contract |
+| Redis session exists but fails deserialization | Serializer or payload class changed | Use a dual reader/migration or controlled invalidation |
+| `SecurityContext` loses authorities | Principal/Authentication schema changed | Test security fixtures and force re-auth if needed |
+| Lost updates when requests switch nodes | Two versions overwrite different snapshots | Test concurrency, use versioning/CAS, or move business data out |
+| Unsure when to drop old format | Schema version and session lifetimes not tracked | Track payload versions and wait out TTL/absolute timeout |
 
-## 19. Checklist rolling deployment
+## 19. Rolling Deployment Checklist
 
-Trước khi bắt đầu rollout:
+Before starting rollout:
 
-- Đã liệt kê mọi thuộc tính session và serializer thực tế.
-- Đã tạo fixture session từ phiên bản hiện tại.
-- Phiên bản mới đọc được payload cũ.
-- Trong thời gian mixed deployment, writer không phát payload mà node cũ không đọc được.
-- Rollback target đọc được dữ liệu mà release mới ghi.
-- Redis namespace hoặc JDBC tableName không thay đổi ngoài kế hoạch.
-- Schema database được mở rộng trước khi code mới cần dùng.
-- Cookie name, Domain, Path, Secure, HttpOnly và SameSite được giữ tương thích.
-- SecurityContext, principal và authorities đã được kiểm thử chéo phiên bản.
-- Timeout và cleanup được hiểu rõ.
-- SaveMode/FlushMode không thay đổi tùy tiện giữa các node.
-- Đã kiểm thử hai request đồng thời cập nhật cùng session.
-- Có metric theo version và lỗi deserialize.
-- Có phương án yêu cầu đăng nhập lại cho session không thể chuyển đổi an toàn.
-- Chỉ bỏ reader cũ sau khi session cũ hết hạn và rollback window kết thúc.
+- Every session attribute and active serializer has been inventoried.
+- Session fixtures have been captured from the current version.
+- The new version reads legacy payloads cleanly.
+- During mixed deployment, writers never emit payloads unreadable by old nodes.
+- The rollback target can read data written by the new release.
+- Redis namespace or JDBC `tableName` does not change unexpectedly.
+- Database schemas are expanded before new code needs them.
+- Cookie name, Domain, Path, Secure, HttpOnly, and SameSite stay compatible.
+- `SecurityContext`, principal, and authorities have been cross-version tested.
+- Timeouts and cleanup behavior are clearly understood.
+- `SaveMode`/`FlushMode` are not changed inconsistently across nodes.
+- Concurrent requests updating the same session have been tested.
+- Metrics exist by version and deserialization error type.
+- A re-authentication plan exists for sessions that cannot be converted safely.
+- Legacy readers are removed only after old sessions expire and the rollback window closes.
 
-Rolling deployment chỉ an toàn khi mọi phiên bản cùng tồn tại có thể đọc và xử lý session mà các phiên bản khác tạo ra. Hãy giữ session payload nhỏ, ổn định và có version; triển khai reader tương thích trước, trì hoãn writer mới cho tới khi node cũ đã được drain, và giữ khả năng đọc format cũ trong toàn bộ thời gian session có thể tồn tại. Schema Redis/JDBC, cookie, SecurityContext và chính sách TTL cũng là một phần của hợp đồng. Kiểm thử bằng artifact cũ/mới và repository thật giúp phát hiện lỗi trước khi người dùng bị đăng xuất hoặc dữ liệu session bị ghi đè.
+A rolling deployment is safe only when every coexisting version can read and handle sessions created by the other versions. Keep session payloads small, stable, and versioned; deploy compatible readers first, defer new writers until old nodes are drained, and keep old-format readers active as long as legacy sessions may survive. Redis/JDBC schemas, cookies, `SecurityContext`, and TTL policies are all part of that contract. Testing with real old/new artifacts against real repositories catches incompatibilities before users get logged out or session data gets overwritten.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC Configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
@@ -549,4 +549,3 @@ Rolling deployment chỉ an toàn khi mọi phiên bản cùng tồn tại có t
 - [Spring Security — SecurityContext Persistence](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)
 - [Spring Boot — Database Initialization and Migration](https://docs.spring.io/spring-boot/how-to/data-initialization.html)
 - [Flyway — Versioned Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations)
-

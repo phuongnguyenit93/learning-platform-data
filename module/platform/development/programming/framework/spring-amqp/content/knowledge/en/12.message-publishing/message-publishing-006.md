@@ -1,62 +1,62 @@
-# Đặt messageId, thời hạn và metadata nghiệp vụ
+# Setting messageId, Expiration, and Business Metadata
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and lesson objectives
 
-Trong ứng dụng **SPRING_AMQP** tích hợp **RabbitMQ**, `RabbitTemplate` có thể gửi một `String`, mảng byte hoặc đối tượng Java qua exchange đến queue. Nhưng một body như `"order-123"` chưa trả lời được các câu hỏi vận hành: sự kiện nào đang được gửi, nó thuộc yêu cầu nghiệp vụ nào, đã quá hạn hay chưa, schema phiên bản mấy và nếu broker giao lại thì đã xử lý trước đó chưa?
+In a **SPRING_AMQP** application integrated with **RabbitMQ**, `RabbitTemplate` can send a `String`, a byte array, or a Java object through an exchange to a queue. However, a body like `"order-123"` does not answer operational questions: which event is being sent, which business request does it belong to, has it expired, which schema version is it, and if the broker redelivered it, was it already processed?
 
-RabbitMQ vận chuyển **body cùng các message properties và headers**. Spring AMQP cho phép ứng dụng đặt metadata ngay trước khi publish. Một thiết kế metadata nhất quán giúp kết nối các mảnh quan trọng của xử lý bất đồng bộ: **định tuyến qua exchange/queue/binding, publisher confirms, consumer acknowledgements, retry, dead-letter, transaction/outbox và quan sát hệ thống**.
+RabbitMQ transports the **body along with message properties and headers**. Spring AMQP lets applications set metadata right before publishing. A consistent metadata design connects the key pieces of asynchronous processing: **routing via exchanges/queues/bindings, publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions/outbox, and system observability**.
 
-Bài này thuộc chương **Gửi thông điệp**, tập trung vào ba việc:
+This lesson belongs to the **Message Publishing** chapter and focuses on three tasks:
 
-1. **Định danh message** với `messageId` và phân biệt nó với `correlationId`, delivery tag, trace ID.
-2. **Quy định thời hạn** với thuộc tính `expiration` (per-message TTL), phân biệt TTL trên queue với deadline nghiệp vụ.
-3. **Gắn metadata nghiệp vụ** bằng `MessageProperties`, AMQP headers và `MessagePostProcessor` để producer/consumer trao đổi đúng hợp đồng dữ liệu.
+1. **Identifying messages** with `messageId` and distinguishing it from `correlationId`, delivery tag, and trace ID.
+2. **Specifying expiration** with the `expiration` property (per-message TTL), distinguishing queue TTL from business deadlines.
+3. **Attaching business metadata** using `MessageProperties`, AMQP headers, and `MessagePostProcessor` so producer and consumer share a consistent data contract.
 
-Sau bài, bạn có thể viết publisher Spring AMQP phát thông điệp kèm ID, hạn dùng và metadata; dùng listener kiểm tra chúng; đọc đúng tín hiệu publisher confirm/return; và kiểm thử message hết hạn, xử lý lại, hoặc lỗi contract.
+After this lesson, you will be able to write a Spring AMQP publisher that emits messages with IDs, expirations, and metadata; use a listener to inspect them; interpret publisher confirm/return signals accurately; and test expired messages, redeliveries, or contract violations.
 
-## 2. Cấu trúc AMQP Message trong Spring
+## 2. Structure of an AMQP Message in Spring
 
-`org.springframework.amqp.core.Message` gồm hai phần:
+`org.springframework.amqp.core.Message` consists of two parts:
 
-- **Body (`byte[]`):** nội dung thực sự được truyền, ví dụ chuỗi UTF-8, JSON, Protobuf hoặc một dạng nhị phân khác.
-- **`MessageProperties`:** metadata chuẩn và bảng headers ứng dụng. Spring ánh xạ các thuộc tính phù hợp sang AMQP 0-9-1 basic properties.
+- **Body (`byte[]`):** the actual payload transmitted, such as a UTF-8 string, JSON, Protobuf, or another binary format.
+- **`MessageProperties`:** standard metadata and an application headers map. Spring maps the appropriate properties to AMQP 0-9-1 basic properties.
 
 ```mermaid
 flowchart LR
-    APP["Order Service<br/>Event + metadata"] --> CONV["MessageConverter<br/>body và content type"]
+    APP["Order Service<br/>Event + metadata"] --> CONV["MessageConverter<br/>body and content type"]
     CONV --> POST["MessagePostProcessor<br/>messageId, expiration, headers"]
     POST --> PUB["RabbitTemplate<br/>basic.publish"]
     PUB --> EX["orders.events<br/>exchange"]
     EX -->|"orders.created"| Q["billing.orders<br/>queue"]
-    Q --> LIST["@RabbitListener<br/>đọc body và metadata"]
+    Q --> LIST["@RabbitListener<br/>reads body and metadata"]
 ```
 
-Các trường thường được dùng:
+Commonly used fields:
 
-| Thuộc tính | Ý nghĩa chính | Ví dụ | Lưu ý |
+| Property | Primary meaning | Example | Notes |
 | --- | --- | --- | --- |
-| `messageId` | Định danh một message/sự kiện do ứng dụng gán | `evt-8cf2...` | Không phải khóa dedup tự động của RabbitMQ |
-| `correlationId` | Liên hệ nhiều message trong một request/workflow | `checkout-492` | Có thể có nhiều event chung một correlation ID |
-| `type` | Nhận dạng kiểu message | `orders.created` | Không tự tạo binding hay chọn Java class |
-| `appId` | Định danh ứng dụng phát | `order-service` | Không phải bằng chứng xác thực người gửi |
-| `timestamp` | Mốc thời gian ứng dụng ghi vào message | `2026-11-26T01:00Z` | Broker không dùng trường này để bắt đầu đếm TTL |
-| `expiration` | Per-message TTL tính bằng **mili giây dạng chuỗi số** | `"60000"` | Bắt đầu theo ngữ nghĩa thời gian lưu trong queue; không phải ISO date |
-| `contentType` | Định dạng body | `text/plain`, `application/json` | Phải khớp nội dung thực |
-| `contentEncoding` | Mã hóa body, thường liên quan charset | `UTF-8` | Không tự sửa một body bị mã hóa sai |
-| `deliveryMode` | Chế độ lưu trữ message | `PERSISTENT` | Cần xem cả durability, confirms và loại queue |
-| `priority` | Mức ưu tiên message | `5` | Có tác dụng phù hợp khi queue hỗ trợ/cấu hình priority |
-| `headers` | Metadata mở rộng của ứng dụng | `schemaVersion=2` | Nên dùng key/type ổn định và hạn chế kích thước |
+| `messageId` | Application-assigned identifier for a message/event | `evt-8cf2...` | Not an automatic RabbitMQ deduplication key |
+| `correlationId` | Links multiple messages within a request/workflow | `checkout-492` | Multiple events can share one correlation ID |
+| `type` | Identifies the message type | `orders.created` | Does not create bindings or select a Java class by itself |
+| `appId` | Identifies the emitting application | `order-service` | Not proof of sender authentication |
+| `timestamp` | Timestamp written into the message by the app | `2026-11-26T01:00Z` | Broker does not use this field to start counting TTL |
+| `expiration` | Per-message TTL in **milliseconds as a numeric string** | `"60000"` | Applies per queue-residence semantics; not an ISO date |
+| `contentType` | Body format | `text/plain`, `application/json` | Must match the actual content |
+| `contentEncoding` | Body encoding, often related to charset | `UTF-8` | Does not fix a wrongly encoded body |
+| `deliveryMode` | Message storage mode | `PERSISTENT` | Must also consider durability, confirms, and queue type |
+| `priority` | Message priority level | `5` | Effective only when the queue supports/configures priority |
+| `headers` | Extensible application metadata | `schemaVersion=2` | Use stable keys/types and bound size |
 
-**Định tuyến không phụ thuộc mặc định vào `messageId` hay `expiration`.** Với direct/topic exchange, routing key của `RabbitTemplate.convertAndSend(exchange, routingKey, ...)` và bindings mới quyết định queue nhận. Headers exchange là trường hợp đặc biệt có thể xét headers theo binding.
+**Routing does not depend on `messageId` or `expiration` by default.** With direct/topic exchanges, the routing key passed to `RabbitTemplate.convertAndSend(exchange, routingKey, ...)` and bindings determine the receiving queue. Headers exchanges are a special case that can evaluate headers per bindings.
 
-### Message properties và business headers khác nhau ra sao?
+### How do message properties differ from business headers?
 
-Các thuộc tính chuẩn có tên, kiểu và ý nghĩa quy ước theo AMQP, chẳng hạn `messageId`, `correlationId`, `timestamp`, `expiration`. Header ứng dụng như `eventType`, `schemaVersion` hoặc `tenantCode` là **hợp đồng do nhóm phát triển định nghĩa**; broker không tự hiểu chúng thành chính sách timeout, xác nhận hoặc idempotency.
+Standard properties have AMQP-specified names, types, and conventions, such as `messageId`, `correlationId`, `timestamp`, and `expiration`. Application headers like `eventType`, `schemaVersion`, or `tenantCode` are **contracts defined by the development team**; the broker does not automatically turn them into timeout, confirmation, or idempotency policies.
 
-Ví dụ một message mang body dạng text:
+Example of a text-body message:
 
 ```text
-exchange      = orders.events          # đích publish, không nằm mặc định trong body
+exchange      = orders.events          # publish target, not in body by default
 routingKey    = orders.created
 body          = "order-123"
 properties:
@@ -73,13 +73,13 @@ headers:
   businessExpiresAt = "2026-11-26T01:01:30Z"
 ```
 
-Đây là **biểu diễn để học**, không phải YAML có thể gửi nguyên văn tới RabbitMQ. Khi publish, `body` là byte, còn properties/headers được converter/template ánh xạ theo giao thức.
+This is a **conceptual illustration for learning**, not YAML you can send verbatim to RabbitMQ. On publish, `body` is bytes, while properties/headers are mapped according to the protocol by the converter and template.
 
-## 3. `messageId`: định danh message, không phải cơ chế chống trùng tự động
+## 3. `messageId`: message identifier, not automatic deduplication
 
-### 3.1. Dùng ID nào?
+### 3.1. Which ID should you use?
 
-Một nghiệp vụ có thể phát ra các message:
+One business workflow can emit several messages:
 
 ```text
 Order order-123
@@ -88,47 +88,47 @@ Order order-123
   └─ Event evt-003: orders.shipped
 ```
 
-Trong mô hình này:
+In this model:
 
-- `orderId = order-123` nhận diện **thực thể nghiệp vụ**; một order có nhiều event.
-- `messageId/eventId = evt-001` nhận diện **một sự kiện logic**, nên ổn định qua những lần retry gửi chính sự kiện đó.
-- `correlationId = checkout-71` nối các hoạt động thuộc cùng một workflow; có thể dùng chung cho nhiều message.
-- `traceId` (nếu hệ thống dùng tracing) giúp theo dõi luồng phân tán, thường theo chuẩn telemetry của tổ chức.
+- `orderId = order-123` identifies the **business entity**; one order has multiple events.
+- `messageId/eventId = evt-001` identifies **one logical event**, and should stay stable across publish retries for that exact event.
+- `correlationId = checkout-71` ties together activities belonging to one workflow; it can be shared across multiple messages.
+- `traceId` (if tracing is used) tracks distributed flows, usually following your organization's telemetry standard.
 
-**Không chọn `orderId` làm `messageId` cho mọi event của order** nếu mỗi event khác nhau cần được xử lý riêng. Nếu có cơ chế dedup dựa trên messageId, cách đặt này sẽ khiến những sự kiện hợp lệ bị hiểu nhầm là bản trùng.
+**Do not use `orderId` as `messageId` for every event of an order** when each distinct event must be processed independently. If any deduplication checks `messageId`, doing so will mistake legitimate distinct events for duplicates.
 
-### 3.2. RabbitMQ có tự loại message trùng messageId không?
+### 3.2. Does RabbitMQ automatically drop messages with duplicate messageId?
 
-Trong queue thông thường qua AMQP 0-9-1, RabbitMQ **không tự đảm bảo dedup chỉ nhờ `messageId`**. Hai lần publish cùng body và cùng `messageId` vẫn có thể tạo **hai message được nhận và xử lý**. Message ID là metadata giúp ứng dụng nhận biết, log, truy vết và triển khai **idempotent consumer**.
+In standard queues over AMQP 0-9-1, RabbitMQ **does not guarantee automatic deduplication solely by `messageId`**. Publishing the same body and same `messageId` twice can still produce **two messages received and processed**. Message ID is metadata that helps applications identify, log, trace, and implement **idempotent consumers**.
 
-Tình huống điển hình:
+Typical scenario:
 
-1. Producer publish `evt-001`.
-2. Broker nhận message, nhưng connection mất trước khi publisher nhận confirm.
-3. Producer không biết lần gửi đầu đã thành công hay chưa, quyết định retry **cùng `evt-001`**.
-4. Consumer có thể nhận hai delivery mang cùng event ID.
-5. Ứng dụng cần kiểm tra event ID trong kho lưu trạng thái xử lý, dùng unique constraint/giao dịch phù hợp để không nhân đôi tác dụng phụ.
+1. Producer publishes `evt-001`.
+2. Broker receives the message, but the connection drops before the publisher receives a confirm.
+3. Uncertain whether the first send succeeded, the producer retries with **the same `evt-001`**.
+4. The consumer may receive two deliveries carrying the same event ID.
+5. The application must check the event ID in its processing-state store, using a unique constraint or appropriate transaction so side effects are not applied twice.
 
-Nếu producer tạo UUID mới **mỗi lần retry** của cùng event, hệ thống downstream khó xác định chúng là một sự kiện logic. Hãy tạo event ID tại thời điểm tạo event/outbox record và dùng lại khi retry.
+If the producer generates a new UUID **on every retry** of the same event, downstream systems struggle to recognize them as one logical event. Generate the event ID when creating the event/outbox record and reuse it on retries.
 
-### 3.3. Phân biệt ID hay gặp
+### 3.3. Distinguishing common IDs
 
-| ID | Ai quản lý? | Phạm vi | Dùng để làm gì? |
+| ID | Who manages it? | Scope | What is it for? |
 | --- | --- | --- | --- |
-| `messageId` | Thường do publisher đặt | Một message/event logic | Dedup ở tầng ứng dụng, truy vết sự kiện |
-| `correlationId` | Publisher/workflow | Nhiều message liên quan | Ghép request với response, tìm cùng workflow |
-| `CorrelationData.id` | Spring AMQP publisher | Lời gọi gửi có theo dõi confirm | Ghép publisher confirm với thao tác gửi |
-| Delivery tag | RabbitMQ channel | **Chỉ trên channel nhận delivery** | `basicAck`/`basicNack` đúng delivery |
-| Trace ID / span ID | Hệ thống tracing | Một trace hoặc span | Quan sát giao tiếp xuyên dịch vụ |
-| `orderId` / business key | Ứng dụng nghiệp vụ | Một aggregate/thực thể | Xác định đối tượng cần cập nhật |
+| `messageId` | Typically set by publisher | One logical message/event | Application-level deduplication, event tracing |
+| `correlationId` | Publisher/workflow | Multiple related messages | Pairing request with response, finding related workflow |
+| `CorrelationData.id` | Spring AMQP publisher | A publish call tracked for confirms | Correlating publisher confirms with send calls |
+| Delivery tag | RabbitMQ channel | **Only on the receiving channel** | `basicAck`/`basicNack` for a specific delivery |
+| Trace ID / span ID | Tracing system | One trace or span | Cross-service observability |
+| `orderId` / business key | Business application | One aggregate/entity | Identifying the domain object to update |
 
-Không dùng delivery tag làm business event ID, và không dùng `CorrelationData.id` như một đảm bảo message đã được consumer xử lý. Có thể **chủ động đặt trùng giá trị** giữa `messageId` và `CorrelationData.id` để việc đối chiếu dễ hơn, nhưng chúng vẫn là hai khái niệm khác tầng.
+Do not use delivery tags as business event IDs, and do not treat `CorrelationData.id` as proof that a consumer processed the message. You can **intentionally assign the same value** to `messageId` and `CorrelationData.id` to simplify cross-referencing, though they remain two concepts at different layers.
 
-## 4. Đặt `messageId` bằng `MessagePostProcessor`
+## 4. Setting `messageId` with `MessagePostProcessor`
 
-### 4.1. Vì sao dùng MessagePostProcessor?
+### 4.1. Why use MessagePostProcessor?
 
-`RabbitTemplate.convertAndSend(...)` nhận payload Java, dùng `MessageConverter` tạo body/properties, sau đó có thể chạy một `MessagePostProcessor` để chỉnh metadata **trước khi publish**.
+`RabbitTemplate.convertAndSend(...)` takes a Java payload, uses `MessageConverter` to build body/properties, and can then run a `MessagePostProcessor` to adjust metadata **before publishing**.
 
 ```mermaid
 sequenceDiagram
@@ -141,16 +141,16 @@ sequenceDiagram
     T->>C: toMessage(payload)
     C-->>T: Message(body, properties)
     T->>P: postProcessMessage(Message)
-    P-->>T: Message đã có ID, TTL, headers
+    P-->>T: Message with ID, TTL, headers
     T->>B: basic.publish
-    Note over S,B: Thành công ở mức gọi hàm chưa đồng nghĩa broker/consumer xử lý xong
+    Note over S,B: Returning from the call does not mean broker/consumer finished processing
 ```
 
-Đây là điểm phù hợp để gắn metadata cho một message cụ thể. Nếu muốn áp dụng metadata chung cho tất cả publish, có thể cấu hình interceptor/template-level processor phù hợp; tuy nhiên cần tránh vô tình ghi đè ID hoặc content type của message đã được chuẩn bị.
+This is a suitable hook for attaching metadata to a specific message. To apply common metadata across all publishes, you can configure an appropriate interceptor or template-level processor; however, avoid accidentally overwriting the ID or content type of an already prepared message.
 
-### 4.2. Ví dụ Java: event ID ổn định và metadata
+### 4.2. Java example: stable event ID and metadata
 
-Dependency Spring Boot cơ bản:
+Basic Spring Boot dependency:
 
 ```xml
 <dependency>
@@ -159,7 +159,7 @@ Dependency Spring Boot cơ bản:
 </dependency>
 ```
 
-Một publisher dùng payload text là `orderId` để tập trung vào metadata (ví dụ JSON sẽ được nói riêng):
+A publisher using `orderId` as a text payload to focus on metadata (JSON examples are covered separately):
 
 ```java
 package example.messaging;
@@ -196,14 +196,14 @@ public class OrderEventsPublisher {
                     MessageProperties properties =
                             message.getMessageProperties();
 
-                    // ID tạo khi sinh event và GIỮ NGUYÊN khi retry.
+                    // ID created with the event and PRESERVED across retries.
                     properties.setMessageId(event.eventId());
                     properties.setCorrelationId(event.correlationId());
                     properties.setType("orders.created");
                     properties.setAppId("order-service");
                     properties.setTimestamp(Date.from(event.occurredAt()));
 
-                    // Hạn kỹ thuật: TTL tương đối tại lúc publish.
+                    // Technical expiration: relative TTL at publish time.
                     long ttlMs = Duration.between(
                             Instant.now(), event.expiresAt()).toMillis();
                     if (ttlMs <= 0L) {
@@ -212,7 +212,7 @@ public class OrderEventsPublisher {
                     }
                     properties.setExpiration(Long.toString(ttlMs));
 
-                    // Metadata nghiệp vụ: truyền deadline TUYỆT ĐỐI.
+                    // Business metadata: pass ABSOLUTE deadline.
                     properties.setHeader("eventType", "orders.created");
                     properties.setHeader("schemaVersion", 1);
                     properties.setHeader("businessExpiresAt",
@@ -232,21 +232,21 @@ public class OrderEventsPublisher {
 }
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- Giá trị `eventId` phải được tạo **một lần** khi sự kiện nghiệp vụ sinh ra. Một publish retry dùng cùng object/same event ID.
-- Payload là `String` nên SimpleMessageConverter mặc định tạo text body; processor không giả vờ rằng body đó là JSON.
-- `timestamp` phản ánh thời điểm **sự kiện phát sinh**, không điều khiển TTL của RabbitMQ.
-- `expiration` phải là **chuỗi số mili giây**, ví dụ `"90000"`. Đừng đặt `Instant.toString()` hoặc `"90s"` vào thuộc tính này.
-- Header `businessExpiresAt` là deadline tuyệt đối để **consumer tự kiểm tra thời gian còn hiệu lực**, không làm broker tự áp dụng TTL mới.
-- `MessageDeliveryMode.PERSISTENT` thích hợp với message quan trọng khi đi cùng queue durable và thiết kế broker phù hợp, nhưng **không một mình** đảm bảo không mất message.
-- Processor có thể ném exception nếu sự kiện đã hết hạn trước khi publish; việc kiểm tra business deadline ở publisher giúp tránh gửi việc đã vô nghĩa, nhưng **consumer vẫn cần kiểm tra lại**.
+- `eventId` must be generated **once** when the business event originates. A publish retry uses the same object/same event ID.
+- The payload is a `String`, so the default `SimpleMessageConverter` creates a text body; the processor does not pretend the body is JSON.
+- `timestamp` reflects when **the event occurred**, not RabbitMQ's TTL clock.
+- `expiration` must be a **numeric millisecond string**, e.g., `"90000"`. Do not put `Instant.toString()` or `"90s"` into this property.
+- Header `businessExpiresAt` is an absolute deadline so **the consumer can check validity itself**; it does not make the broker apply a different TTL.
+- `MessageDeliveryMode.PERSISTENT` is suitable for important messages alongside durable queues and proper broker design, but **by itself** it does not guarantee zero message loss.
+- The processor can throw an exception if the event has already expired before publishing; checking the business deadline at the publisher avoids sending pointless work, though **the consumer must still re-check**.
 
-Ví dụ này dùng sự kiện text đơn giản để dễ quan sát; trong sản xuất, nếu payload cần nhiều field, hãy thống nhất JSON/Avro/Protobuf và converter thực sự hỗ trợ định dạng đó.
+This example uses a simple text event for clarity; in production, when a payload needs multiple fields, agree on JSON/Avro/Protobuf and a converter that actually supports that format.
 
-### 4.3. Đặt MessageProperties bằng `send()`
+### 4.3. Setting MessageProperties with `send()`
 
-Khi ứng dụng đã có `byte[]` của định dạng mong muốn, có thể tạo `Message` thủ công:
+When the application already has `byte[]` in the desired format, you can build a `Message` manually:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -266,66 +266,66 @@ Message message = new Message(
 rabbitTemplate.send("orders.events", "orders.created", message);
 ```
 
-Với `send(Message)`, bạn tự chịu trách nhiệm bảo đảm body/`contentType`/`contentEncoding` khớp nhau. `convertAndSend(Object, processor)` thường thuận tiện hơn khi đã có converter phù hợp và chỉ cần bổ sung metadata.
+With `send(Message)`, you are responsible for keeping body/`contentType`/`contentEncoding` aligned. `convertAndSend(Object, processor)` is usually more convenient when you already have an appropriate converter and only need to attach metadata.
 
-## 5. Thời hạn message: TTL trong RabbitMQ hoạt động thế nào?
+## 5. Message expiration: how does TTL work in RabbitMQ?
 
-### 5.1. `expiration` là thời gian sống tương đối của message
+### 5.1. `expiration` is a message's relative time-to-live
 
-`MessageProperties.setExpiration("60000")` gắn per-message TTL **60.000 mili giây**. Khi message nằm trong queue vượt thời hạn có hiệu lực, RabbitMQ có thể xem message là expired và loại khỏi hàng chờ, hoặc **dead-letter** nếu queue có DLX được cấu hình và route được.
+`MessageProperties.setExpiration("60000")` attaches a per-message TTL of **60,000 milliseconds**. When a message stays in a queue past its effective expiration, RabbitMQ can treat it as expired and remove it from the queue, or **dead-letter** it if the queue has a DLX configured and routable.
 
-Lưu ý về ngữ nghĩa:
+Semantic notes:
 
-- TTL **không phải thời điểm tuyệt đối** và không được tính từ `MessageProperties.timestamp`.
-- Per-message expiration được broker áp dụng trong ngữ cảnh queue sau khi message được route; không phải lời hứa “đúng 60 giây sau lập tức xóa khỏi mọi thứ”.
-- Message đã được giao tới consumer trước khi TTL hết không tự động bị thu hồi khi consumer đang xử lý; **deadline nghiệp vụ cần được kiểm tra ở handler**.
-- Message hết hạn thường không còn được phát cho consumer như message hợp lệ, nhưng việc dọn khỏi queue và dead-letter có thể chịu chi tiết triển khai, đặc biệt với thứ tự message và loại queue.
-- TTL không thay thế publisher confirms, xác nhận xử lý hay cơ chế retry.
+- TTL is **not an absolute timestamp** and is not measured from `MessageProperties.timestamp`.
+- Per-message expiration is applied by the broker in the context of a queue after routing; it is not a promise to "immediately delete from everywhere at exactly 60 seconds."
+- A message already delivered to a consumer before TTL expires is not automatically revoked mid-processing; **business deadlines must be checked in the handler**.
+- Expired messages are normally no longer delivered to consumers as valid messages, though queue eviction and dead-lettering timing can depend on implementation details, especially message ordering and queue type.
+- TTL does not replace publisher confirms, processing acknowledgements, or retry mechanisms.
 
 ```mermaid
 flowchart TD
-    P["Publish với expiration = 60000"] --> Q["Message vào queue"]
-    Q --> D{"Được giao trước khi TTL hết?"}
-    D -->|Có| C["Consumer xử lý<br/>phải kiểm tra business deadline"]
-    D -->|Không, đã hết hạn| X["Broker xử lý expiration"]
-    X --> DLX{"Queue có DLX hợp lệ?"}
-    DLX -->|Có| DLQ["Thử dead-letter qua DLX/binding"]
-    DLX -->|Không| LOST["Message bị loại khỏi queue"]
+    P["Publish with expiration = 60000"] --> Q["Message enters queue"]
+    Q --> D{"Delivered before TTL expires?"}
+    D -->|Yes| C["Consumer processes<br/>must check business deadline"]
+    D -->|No, expired| X["Broker handles expiration"]
+    X --> DLX{"Queue has valid DLX?"}
+    DLX -->|Yes| DLQ["Attempt dead-letter via DLX/binding"]
+    DLX -->|No| LOST["Message dropped from queue"]
 ```
 
-### 5.2. Phân biệt ba mốc thời gian
+### 5.2. Distinguishing three time concepts
 
-| Khái niệm | Cách biểu diễn | Ai sử dụng? | Ý nghĩa |
+| Concept | Representation | Who uses it? | Meaning |
 | --- | --- | --- | --- |
-| **Thời điểm phát sinh (`occurredAt`)** | `Instant` trong event, hoặc `timestamp` AMQP | Ứng dụng/log/analytics | Message được tạo khi nào |
-| **TTL kỹ thuật** | `expiration = "60000"`, hoặc queue `message-ttl` | RabbitMQ broker | Message được phép chờ tối đa bao lâu trong queue |
-| **Hạn nghiệp vụ (`businessExpiresAt`)** | ISO-8601 trong body/header (hoặc field schema) | Producer và consumer | Sau thời điểm nào thao tác không còn hợp lệ |
+| **Occurrence time (`occurredAt`)** | `Instant` in event, or AMQP `timestamp` | Application/logs/analytics | When the message/event was created |
+| **Technical TTL** | `expiration = "60000"`, or queue `message-ttl` | RabbitMQ broker | Maximum duration the message may wait in the queue |
+| **Business deadline (`businessExpiresAt`)** | ISO-8601 in body/header (or schema field) | Producer and consumer | Time after which the operation is no longer valid |
 
-Ví dụ: coupon chỉ hợp lệ đến 12:00 UTC. Producer gửi message lúc 11:59:30 UTC, TTL mong muốn là 30 giây. Nếu mất kết nối, retry đến 12:01 UTC mà producer vẫn đặt `expiration="30000"`, message có thể còn được lưu trong queue nhưng đã **quá hạn nghiệp vụ**. Vì vậy, trong ví dụ ở mục 4, TTL được tính từ **`expiresAt - Instant.now()` tại thời điểm publish**, và consumer vẫn kiểm tra deadline tuyệt đối.
+Example: a coupon is valid only until 12:00 UTC. The producer sends a message at 11:59:30 UTC, intending a 30-second TTL. If the connection drops and a retry happens at 12:01 UTC while the producer still sets `expiration="30000"`, the message may still sit in the queue despite being **past its business expiration**. Therefore, in the Section 4 example, TTL is computed from **`expiresAt - Instant.now()` at publish time**, and the consumer still checks the absolute deadline.
 
-Một thiết kế nhất quán:
+A consistent design:
 
-1. Lưu `eventId` và `businessExpiresAt` vào record sự kiện/outbox.
-2. Khi gửi hoặc retry, tính lại TTL còn lại từ deadline cố định.
-3. Nếu deadline đã qua, không publish như tác vụ còn hiệu lực; xử lý theo quy tắc hết hạn.
-4. Khi consumer nhận, kiểm tra deadline theo đồng hồ đáng tin cậy và chính sách nghiệp vụ, kể cả message được giao trước khi TTL hết.
+1. Persist `eventId` and `businessExpiresAt` in the event/outbox record.
+2. When sending or retrying, recompute the remaining TTL from the fixed deadline.
+3. If the deadline has already passed, do not publish it as an active task; handle it under expiration rules.
+4. On consumption, check the deadline using a reliable clock and business policy, even if the message was delivered before TTL expired.
 
-### 5.3. TTL toàn queue và per-message TTL
+### 5.3. Queue-wide TTL vs per-message TTL
 
-RabbitMQ có thể cấu hình TTL cho message theo hai cấp:
+RabbitMQ supports configuring message TTL at two levels:
 
-- **Per-message TTL:** `MessageProperties.expiration` trong từng publish.
-- **Per-queue message TTL:** policy `message-ttl` hoặc queue argument `x-message-ttl` áp dụng cho các message trong một queue.
+- **Per-message TTL:** `MessageProperties.expiration` on individual publishes.
+- **Per-queue message TTL:** `message-ttl` policy or `x-message-ttl` queue argument applying to messages in a queue.
 
-Nếu cả hai cùng tồn tại, **thời gian sống hiệu lực là ngưỡng chặt hơn**. Ví dụ queue policy 30 giây và message expiration 90 giây thì message chỉ có thời gian chờ hiệu lực tối đa 30 giây trong queue đó.
+When both exist, **the effective lifetime is the lower (stricter) bound**. For example, a 30-second queue policy and a 90-second message expiration mean the message has at most 30 seconds of effective wait time in that queue.
 
-Ví dụ RabbitMQ policy trên vhost `/`:
+Example RabbitMQ policy on vhost `/`:
 
 ```bash
 rabbitmqctl set_policy -p / --apply-to queues BILLING_TTL "^billing[.]orders$" '{"message-ttl":30000}'
 ```
 
-Ví dụ thay thế bằng queue x-argument Spring AMQP:
+Alternative example using Spring AMQP queue x-arguments:
 
 ```java
 Queue billingQueue = QueueBuilder.durable("billing.orders")
@@ -333,45 +333,45 @@ Queue billingQueue = QueueBuilder.durable("billing.orders")
         .build();
 ```
 
-**Hai ví dụ là hai cách cấu hình cho cùng chính sách giới hạn**; không nên đặt hai giá trị mâu thuẫn mà không hiểu precedence. RabbitMQ policy thường thuận tiện hơn để điều chỉnh ở runtime, còn queue x-arguments được xác lập khi declare, có thể gây lỗi `PRECONDITION_FAILED` nếu queue đã tồn tại với thuộc tính khác.
+**These two examples show two ways to configure the same limit policy**; do not set conflicting values without understanding precedence. RabbitMQ policies are usually easier to adjust at runtime, whereas queue x-arguments are fixed at declaration time and can cause `PRECONDITION_FAILED` if the queue already exists with different attributes.
 
-### 5.4. TTL message khác TTL của queue
+### 5.4. Message TTL differs from queue TTL
 
-Đừng nhầm `message-ttl`/`x-message-ttl` với `expires`/`x-expires` của queue. **Message TTL** quy định thời gian message được chờ; **queue expiration** quản lý vòng đời của **chính queue** khi không được sử dụng theo tiêu chí RabbitMQ. Xóa một queue còn có thể kéo theo mất toàn bộ message lưu trong đó. Chọn đúng cấu hình theo bài toán.
+Do not confuse `message-ttl`/`x-message-ttl` with queue `expires`/`x-expires`. **Message TTL** limits how long messages wait; **queue expiration** governs the lifecycle of **the queue itself** when unused per RabbitMQ criteria. Deleting a queue can also drop all messages inside it. Choose the right setting for your problem.
 
-### 5.5. TTL không phải công cụ hẹn giờ chính xác
+### 5.5. TTL is not a precision scheduler
 
-Đôi khi hệ thống dùng queue có TTL rồi dead-letter vào exchange đích để tạo **delayed delivery**. Cơ chế này có thể hữu ích cho retry đơn giản nhưng không phải một scheduler chính xác:
+Systems sometimes use a queue with TTL dead-lettering to a target exchange to implement **delayed delivery**. That technique can help with simple retries, but it is not a precise scheduler:
 
-- Message expired có thể phải đợi đến vị trí thích hợp trong queue mới được dead-letter; message sau có TTL ngắn hơn có thể bị ảnh hưởng bởi message trước TTL dài hơn.
-- Tốc độ xử lý, cluster và loại queue tác động đến thời điểm broker thực hiện.
-- Khi dead-letter, routing, binding, retry count và vòng lặp phải được kiểm soát.
-- Không dùng per-message TTL để hứa thực thi đúng thời điểm tuyệt đối; nếu cần hẹn giờ nghiêm ngặt, chọn cơ chế scheduler/delayed messaging phù hợp và thử trên broker mục tiêu.
+- An expired message may have to wait until it reaches the appropriate position in the queue before being dead-lettered; a later message with a shorter TTL can be blocked behind an earlier message with a longer TTL.
+- Throughput, clustering, and queue type influence when the broker acts.
+- When dead-lettering, routing, bindings, retry counts, and loops must all be controlled.
+- Never use per-message TTL to promise exact wall-clock execution; for strict scheduling, pick a dedicated scheduler/delayed-messaging mechanism and test it on your target broker.
 
-Một message đến queue trước deadline nhưng được consumer giữ lâu vẫn có thể thực hiện **sau deadline**. Đó là lý do TTL kỹ thuật và kiểm tra nghiệp vụ phải đi cùng nhau.
+A message arriving in a queue before its deadline but held for a long time by a consumer can still execute **after the deadline**. That is why technical TTL and business deadline checks must work together.
 
-## 6. Metadata nghiệp vụ: chọn trường và cách mã hóa
+## 6. Business metadata: choosing fields and encoding
 
-Metadata giúp consumer quyết định xử lý, log/trace và tiến hóa hợp đồng dữ liệu mà không cần giải mã toàn bộ body trong mọi trường hợp.
+Metadata helps consumers decide how to process, log/trace, and evolve data contracts without always decoding the full body.
 
-### 6.1. Nhóm trường nên cân nhắc
+### 6.1. Fields to consider
 
-| Header / field | Ví dụ | Ý nghĩa |
+| Header / field | Example | Meaning |
 | --- | --- | --- |
-| `eventType` | `orders.created` | Cho biết loại sự kiện trong hợp đồng |
-| `schemaVersion` | `2` | Phiên bản cấu trúc payload, hỗ trợ migration |
-| `sourceService` | `order-service` | Nguồn phát để quan sát |
-| `businessExpiresAt` | `2026-11-26T01:30:00Z` | Deadline tuyệt đối của nghiệp vụ |
-| `tenantCode` | `tenant-a` | Phân tách logic nhiều tenant nếu kiến trúc cần |
-| `operationId` | `checkout-71` | Liên hệ nhiều sự kiện của một nghiệp vụ |
-| `attempt` | `1` | Số lần ứng dụng tự publish/redrive, nếu có tracking đáng tin |
-| `traceparent` | W3C trace context | Liên kết distributed tracing nếu công cụ của tổ chức hỗ trợ |
+| `eventType` | `orders.created` | Indicates the event type in the contract |
+| `schemaVersion` | `2` | Payload schema version, supporting migrations |
+| `sourceService` | `order-service` | Originating service for observability |
+| `businessExpiresAt` | `2026-11-26T01:30:00Z` | Absolute business deadline |
+| `tenantCode` | `tenant-a` | Logical multi-tenant separation if required by architecture |
+| `operationId` | `checkout-71` | Links multiple events of one business operation |
+| `attempt` | `1` | Application-level publish/redrive attempt count, if tracked reliably |
+| `traceparent` | W3C trace context | Links distributed tracing if supported by org tooling |
 
-**Không phải mọi thứ đều nên nhét vào headers**. Business payload chính nên nằm trong body có schema rõ ràng. Headers nên nhỏ, ổn định, hữu ích cho định tuyến/phân loại/observability. Tránh thông tin bí mật, token, số tài khoản hoặc dữ liệu cá nhân nhạy cảm ở headers vì chúng có thể xuất hiện trong log, UI hoặc DLQ.
+**Not everything belongs in headers**. Core business payloads belong in a body with an explicit schema. Headers should stay small, stable, and useful for routing/classification/observability. Keep secrets, tokens, account numbers, or sensitive personal data out of headers, as they often show up in logs, UIs, or DLQs.
 
-### 6.2. Kiểu dữ liệu header
+### 6.2. Header data types
 
-AMQP field table hỗ trợ những dạng dữ liệu được giao thức và client ánh xạ như string, số, boolean, byte array, timestamp, mảng/bảng lồng nhau tùy khả năng client. Khi trao đổi nhiều ngôn ngữ, nên chọn kiểu **đơn giản và nhất quán**:
+AMQP field tables support protocol-mapped types such as strings, numbers, booleans, byte arrays, timestamps, and nested arrays/tables depending on client support. When interoperating across languages, stick to **simple, consistent types**:
 
 ```java
 props.setHeader("eventType", "orders.created");         // String
@@ -381,17 +381,17 @@ props.setHeader("businessExpiresAt",
                 "2026-11-26T01:30:00Z");                 // ISO-8601 String
 ```
 
-Đừng đặt object Java tùy ý vào header rồi kỳ vọng ứng dụng Python/Go đọc được. Các header lớn cũng làm tăng chi phí mạng/bộ nhớ và có thể chạm giới hạn của broker/client. Dữ liệu quan trọng cần được quản lý bằng schema, không dựa vào chi tiết runtime Java.
+Do not put arbitrary Java objects into headers expecting Python/Go apps to read them. Large headers also increase network/memory overhead and can hit broker/client limits. Important data should be governed by a schema rather than Java runtime details.
 
-### 6.3. Header nghiệp vụ và header do broker quản lý
+### 6.3. Business headers vs broker-managed headers
 
-RabbitMQ có thể thêm thông tin dead-letter như `x-death` và các metadata delivery khác. **Đừng dùng tên header hệ thống để lưu nghiệp vụ** hoặc tự giả mạo chúng. Với retry/redrive, nên dùng header ứng dụng riêng và kiểm tra cách broker/consumer giữ hoặc sửa headers qua các lần phát lại.
+RabbitMQ can append dead-letter info such as `x-death` and other delivery metadata. **Do not store business data in system header names** or forge them. For retries/redrives, use dedicated application headers and verify how the broker/consumer preserves or modifies headers across redeliveries.
 
-**Thứ tự ưu tiên thông tin** cũng cần rõ: nếu `eventType` trong header mâu thuẫn với `type` property hoặc `type` trong body, consumer phải có một quy tắc nhất quán (ví dụ reject/quarantine). Một message “có đủ headers” vẫn có thể là message không hợp lệ về nghiệp vụ.
+**Precedence rules** must also be clear: if `eventType` in a header contradicts the `type` property or a `type` field in the body, the consumer must enforce a consistent rule (such as reject/quarantine). A message "having all headers" can still be invalid at the business level.
 
-## 7. Ví dụ Spring Boot end-to-end: topology, publish, consume
+## 7. End-to-end Spring Boot example: topology, publish, consume
 
-### 7.1. Cấu hình kết nối và quan sát publish
+### 7.1. Connection and publish observability config
 
 ```yaml
 spring:
@@ -411,11 +411,11 @@ spring:
         prefetch: 20
 ```
 
-Ở đây, `publisher-confirm-type: correlated` cho phép theo dõi publish qua correlation data và confirm callback; `publisher-returns` kết hợp `template.mandatory` giúp nhận biết publish không route được theo cơ chế RabbitMQ. Chúng **không làm TTL dài hơn** hoặc khiến broker dedup theo `messageId`.
+Here, `publisher-confirm-type: correlated` lets you track publishes via correlation data and confirm callbacks; `publisher-returns` combined with `template.mandatory` detects unroutable publishes per RabbitMQ rules. They **do not extend TTL** or make the broker deduplicate by `messageId`.
 
-Tài khoản `guest` thường chỉ được kết nối từ localhost theo cấu hình RabbitMQ mặc định; triển khai thật cần user/vhost và quyền thích hợp. Tên property cần kiểm tra theo Spring Boot release đang dùng.
+The `guest` account is usually restricted to localhost connections by RabbitMQ defaults; real deployments need dedicated users, vhosts, and permissions. Verify property names against your Spring Boot release.
 
-### 7.2. Khai báo exchange, queue, binding và DLX
+### 7.2. Declaring exchange, queue, binding, and DLX
 
 ```java
 package example.messaging;
@@ -465,16 +465,16 @@ public class OrderMessagingTopology {
 }
 ```
 
-Với `RabbitAdmin` được cấu hình phù hợp và có quyền khai báo, Spring có thể tạo các resource trên broker. DLX giúp **thử định tuyến** message hết hạn từ queue nguồn đến `billing.expired.q`; nó **không** đảm bảo dead-letter luôn thành công qua mọi sự cố hay mọi cấu hình. Nếu hệ thống đã có queue cùng tên nhưng arguments khác, declare có thể lỗi `PRECONDITION_FAILED`; hãy quản lý migration có chủ đích.
+With a properly configured `RabbitAdmin` and declaration permissions, Spring can create these resources on the broker. A DLX **attempts to route** expired messages from the source queue to `billing.expired.q`; it does **not** guarantee dead-lettering succeeds across every failure or configuration. If a queue with the same name already exists with different arguments, declaration may fail with `PRECONDITION_FAILED`; manage migrations intentionally.
 
-### 7.3. Gửi event và gắn CorrelationData
+### 7.3. Sending an event and attaching CorrelationData
 
-Ví dụ mục 4 cho thấy cách gắn metadata vào `MessageProperties`. Nếu muốn theo dõi confirm ứng với event ID, dùng một `CorrelationData` do producer tạo:
+The Section 4 example showed attaching metadata to `MessageProperties`. To track confirms per event ID, pass a producer-created `CorrelationData`:
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 
-// eventId được lưu từ lúc phát sinh sự kiện; dùng lại cho retry.
+// eventId was persisted when the event originated; reuse on retries.
 CorrelationData confirmId = new CorrelationData(event.eventId());
 
 rabbitTemplate.convertAndSend(
@@ -492,9 +492,9 @@ rabbitTemplate.convertAndSend(
         confirmId);
 ```
 
-Đoạn này là **biến thể gửi riêng** để minh họa overloaded API; khi ứng dụng cần TTL và các metadata khác, kết hợp processor ở mục 4 vào cùng lời gọi. `CorrelationData.id` do Spring dùng để tương quan confirm; `messageId` là AMQP property được gửi cho consumer. Có thể dùng chung giá trị `event.eventId()` nhưng không được đồng nhất phạm vi của hai API.
+This snippet is a **dedicated send variation** illustrating the overloaded API; when the app also needs TTL and other metadata, combine the processor from Section 4 into the same call. `CorrelationData.id` is used by Spring to correlate confirms; `messageId` is an AMQP property delivered to the consumer. You may assign the same `event.eventId()` value to both, but do not conflate the scopes of the two APIs.
 
-### 7.4. Quan sát publisher confirms/returns
+### 7.4. Observing publisher confirms/returns
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -522,18 +522,18 @@ public class PublishTelemetry {
 }
 ```
 
-Code minh họa này giả định một component duy nhất phụ trách đăng ký callbacks cho template. Trong production, dùng logger/metrics có correlation ID, không để nhiều component ghi đè callback của nhau và xử lý kết quả thành trạng thái bền vững của outbox nếu cần.
+This illustrative code assumes a single component registers callbacks on the template. In production, use a logger/metrics with correlation IDs, prevent multiple components from overwriting each other's callbacks, and persist outcomes into durable outbox state if needed.
 
-**Tín hiệu có ý nghĩa khác nhau:**
+**Signals have distinct meanings:**
 
-- **Publisher confirm ACK:** broker xử lý publish theo semantics của confirm; message có thể đang ở queue, đã được consumer lấy hoặc đã hết TTL. Nó không chứng minh business processing thành công.
-- **Publisher return:** message không route tới queue trong trường hợp `mandatory` áp dụng; không dùng để nhận biết message đã hết hạn sau khi được route vào queue.
-- **Consumer ACK:** delivery được consumer xác nhận trong phạm vi channel nhận. Không tự truyền kết quả xử lý đến publisher.
-- **Expired/dead-lettered:** là sự kiện vòng đời message trong queue; không làm đảo ngược publisher confirm đã gửi trước đó.
+- **Publisher confirm ACK:** the broker handled the publish per confirm semantics; the message might still be in the queue, already fetched by a consumer, or already expired. It does not prove business processing succeeded.
+- **Publisher return:** a `mandatory` message could not be routed to any queue; not used to detect messages expiring after entering a queue.
+- **Consumer ACK:** the delivery was confirmed by the consumer within the receiving channel. It does not automatically report processing results back to the publisher.
+- **Expired/dead-lettered:** a queue-lifecycle event; it does not retroactively reverse a previously sent publisher confirm.
 
-### 7.5. Đọc metadata ở @RabbitListener
+### 7.5. Reading metadata in @RabbitListener
 
-Ví dụ listener nhận raw `Message` để nhìn chính xác properties/headers:
+Example listener receiving the raw `Message` to inspect exact properties/headers:
 
 ```java
 package example.messaging;
@@ -564,147 +564,147 @@ public class BillingEventsListener {
 
         Instant deadline = Instant.parse(deadlineText);
         if (!Instant.now().isBefore(deadline)) {
-            // Theo policy nghiệp vụ: ghi nhận expired, bỏ qua xử lý,
-            // hoặc chuyển đến một luồng giám sát riêng.
+            // Per business policy: record as expired, skip processing,
+            // or route to a dedicated monitoring flow.
             return;
         }
 
         String orderId = new String(
                 message.getBody(), StandardCharsets.UTF_8);
 
-        // Phần thực tế cần giao dịch/idempotency theo eventId:
-        // 1. Đăng ký eventId đã xử lý bằng unique constraint.
-        // 2. Chỉ cập nhật order/billing nếu đây là lần đầu.
+        // Real code needs transaction/idempotency by eventId:
+        // 1. Record processed eventId using a unique constraint.
+        // 2. Update order/billing only if this is the first time.
         System.out.println("Handle " + eventId + " for " + orderId);
     }
 }
 ```
 
-Listener trên dùng `AUTO` acknowledge mode của Spring theo cấu hình `application.yml`: **return bình thường** được xem là xử lý thành công và container sẽ ack. Vì vậy, trường hợp `businessExpiresAt` đã qua cần **quy tắc nghiệp vụ rõ ràng**: chấp nhận bỏ qua và ack, lưu audit, hay chuyển sang quy trình khác. Nếu muốn dead-letter message do business deadline, không thể chỉ `return`; cần lựa chọn cơ chế reject/nack/recoverer phù hợp.
+This listener uses Spring's `AUTO` acknowledge mode per `application.yml`: **returning normally** counts as successful processing and the container will ack. Hence, an expired `businessExpiresAt` requires an **explicit business rule**: accept skipping and ack, save an audit record, or move to another flow. If you want to dead-letter a message due to an expired business deadline, simply `return`ing won't do it; choose an appropriate reject/nack/recoverer mechanism.
 
-Ví dụ chưa triển khai hẳn transactional dedup; comment mô tả bước bắt buộc đối với hệ thống có tác dụng phụ quan trọng. Trên thực tế, nên đảm bảo bước lưu event ID và cập nhật nghiệp vụ nằm trong **cùng giao dịch DB phù hợp**; tách hai thao tác có thể tạo lỗ hổng khi ứng dụng crash.
+The example does not fully implement transactional deduplication; the comments describe the mandatory step for systems with critical side effects. In practice, keep recording the event ID and applying business updates in the **same appropriate DB transaction**; separating them creates a crash window.
 
-### 7.6. Bài học từ một event đã nhận trước hạn nhưng xử lý sau hạn
+### 7.6. Lesson from an event received before expiration but processed after expiration
 
-Giả sử message có `expiration="60000"` và listener nhận ở giây thứ 10 nhưng API thanh toán chạy 2 phút. Broker không tự hủy tác vụ đã giao khi TTL hết ở giây 60. Consumer phải tự kiểm tra deadline **trước khi commit** tác dụng nghiệp vụ, hoặc thực thi timeout ở tầng xử lý. Vì thế, `businessExpiresAt` không nên chỉ nằm ở broker TTL mà còn phải được đọc trong business handler.
+Suppose a message has `expiration="60000"` and the listener receives it at second 10, but a payment API call takes 2 minutes. The broker does not cancel an already-delivered task when TTL expires at second 60. The consumer must check the deadline **before committing** business side effects, or enforce timeouts in the processing layer. Therefore, `businessExpiresAt` must not live only as a broker TTL—it must also be checked inside the business handler.
 
-## 8. Thời hạn và dead-letter: hiểu đúng đường đi
+## 8. Expiration and dead-lettering: understanding the exact path
 
 ```mermaid
 flowchart TD
-    PUB["Publisher gửi message"] --> ROUTE{"Exchange route được?"}
-    ROUTE -->|Không| RET["Publisher return / alternate exchange<br/>tùy topology"]
-    ROUTE -->|Có| Q["Queue giữ message"]
-    Q --> DEC{"Được giao trước khi TTL hết?"}
-    DEC -->|Có| C["Listener xử lý và ACK/NACK"]
-    DEC -->|Không| EX["Expired trong queue"]
-    EX --> DLX{"Có dead-letter exchange?"}
-    DLX -->|Có, route được| DEAD["DLQ để điều tra"]
-    DLX -->|Không| DROP["Message bị loại"]
+    PUB["Publisher sends message"] --> ROUTE{"Can exchange route?"}
+    ROUTE -->|No| RET["Publisher return / alternate exchange<br/>per topology"]
+    ROUTE -->|Yes| Q["Queue holds message"]
+    Q --> DEC{"Delivered before TTL expires?"}
+    DEC -->|Yes| C["Listener processes and ACKs/NACKs"]
+    DEC -->|No| EX["Expired in queue"]
+    EX --> DLX{"Has dead-letter exchange?"}
+    DLX -->|Yes, routable| DEAD["DLQ for investigation"]
+    DLX -->|No| DROP["Message dropped"]
 ```
 
-### TTL không đồng nghĩa retry
+### TTL is not retry
 
-Một queue có TTL và DLX có thể là một mảnh của **delayed retry**, nhưng bạn còn cần:
+A queue with TTL and a DLX can be one building block of **delayed retry**, but you still need:
 
-- Quy tắc phân biệt lỗi tạm thời với lỗi không thể sửa.
-- Số lần thử tối đa, backoff và giới hạn thời gian xử lý.
-- Cơ chế thay đổi hoặc giữ nguyên `eventId` sao cho dedup và lịch sử retry rõ ràng.
-- Ngăn **dead-letter cycle** giữa queue chính và queue retry.
-- Theo dõi `x-death`/metadata broker và event ID khi đọc từ DLQ.
+- Rules separating transient errors from unrecoverable errors.
+- Maximum attempt counts, backoff, and processing time limits.
+- A mechanism to vary or preserve `eventId` so deduplication and retry history remain clear.
+- Prevention of **dead-letter cycles** between the main queue and retry queue.
+- Tracking `x-death`/broker metadata and event IDs when reading from the DLQ.
 
-Khi dead-letter, RabbitMQ có thể thay đổi một số properties/headers của message (chẳng hạn xử lý `expiration` để tránh lặp TTL ở destination). **Đừng giả định per-message expiration và toàn bộ metadata broker giữ nguyên tuyệt đối sau mỗi lần dead-letter.** Business deadline cần được lưu rõ trong payload/header của ứng dụng và được kiểm tra độc lập.
+When dead-lettering, RabbitMQ may modify certain message properties/headers (for instance, handling `expiration` to prevent repeating TTL loops at the destination). **Do not assume per-message expiration and all broker metadata remain completely unchanged after each dead-letter hop.** Store business deadlines explicitly in application payload/headers and verify them independently.
 
-### TTL không đồng nghĩa thời hạn request HTTP
+### TTL is not an HTTP request timeout
 
-Một request API có timeout 5 giây nhưng message có TTL 90 giây là hai giới hạn riêng. Nếu client HTTP đã timeout, consumer vẫn có thể xử lý một event đến sau đó. Muốn quyết định có hủy tác vụ hay không, nghiệp vụ phải có một chính sách bền vững với `operationId`, trạng thái request và `businessExpiresAt`; RabbitMQ không tự biết request đã hết giá trị.
+An API request with a 5-second timeout and a message with a 90-second TTL are two separate limits. Once the HTTP client has timed out, a consumer can still process an event arriving later. To decide whether to cancel work, business logic needs a durable policy backed by `operationId`, request state, and `businessExpiresAt`; RabbitMQ does not automatically know the HTTP request is no longer relevant.
 
-## 9. Khi nào đặt property, khi nào đặt header hoặc body?
+## 9. When to use properties, headers, or body?
 
-| Dữ liệu cần truyền | Nơi nên đặt | Lý do |
+| Data to transmit | Where to put it | Reason |
 | --- | --- | --- |
-| ID message/event logic | `messageId` và có thể cả field trong event envelope | Truy vết/dedup rõ ràng; payload tự chứa khi lưu trữ hoặc chuyển hệ thống |
-| ID request/workflow | `correlationId` (có thể cả trace headers) | Liên kết các publish/consume |
-| Kiểu nội dung | `contentType`, `contentEncoding` | Converter giải mã đúng body |
-| TTL chờ trong RabbitMQ | `expiration` hoặc queue policy TTL | Broker áp dụng vòng đời queue |
-| Deadline tuyệt đối nghiệp vụ | Field trong body hoặc header `businessExpiresAt` | Consumer kiểm tra ở mọi giai đoạn |
-| Phiên bản schema | Header hoặc field `schemaVersion` | Producer/consumer cùng hiểu version; thống nhất một nguồn chính |
-| Thông tin khách hàng nhạy cảm | Body có bảo vệ/mã hóa và phân quyền phù hợp | Tránh lộ qua headers/log |
-| Exchange/routing key | Tham số publish và bindings | Metadata message không thay binding trừ cơ chế định tuyến phù hợp |
-| Delivery tag | Broker cấp khi consume | Không tự đặt từ publisher; chỉ dùng để ack đúng channel |
-| Xác nhận publish | `CorrelationData`/publisher confirm | Không thể thay bằng header `published=true` tự gắn |
+| Logical message/event ID | `messageId` and optionally a field in the event envelope | Clear tracing/dedup; self-contained payload when archived or forwarded |
+| Request/workflow ID | `correlationId` (and optionally trace headers) | Links publishes and consumes |
+| Content format | `contentType`, `contentEncoding` | Lets converters decode the body properly |
+| Wait TTL in RabbitMQ | `expiration` or queue TTL policy | Broker enforces queue lifecycle |
+| Absolute business deadline | Body field or `businessExpiresAt` header | Consumer checks at every stage |
+| Schema version | Header or `schemaVersion` field | Producer/consumer share version understanding; designate one authoritative source |
+| Sensitive customer data | Protected/encrypted body with strict permissions | Avoid exposure in headers/logs |
+| Exchange/routing key | Publish arguments and bindings | Message metadata does not replace bindings unless using a matching routing mechanism |
+| Delivery tag | Assigned by broker on consume | Never set by publisher; only used to ack on the right channel |
+| Publish confirmation | `CorrelationData`/publisher confirm | Cannot be replaced by a self-written `published=true` header |
 
-**Một metadata field có thể được sao chép có chủ đích sang nhiều nơi** (ví dụ event ID trong header và body) để tương thích nhiều client. Nếu làm vậy, phải định nghĩa nguồn dữ liệu chính và kiểm tra chúng không mâu thuẫn; đừng coi hai bản sao tự đồng bộ.
+**A metadata field can be intentionally duplicated in multiple places** (such as event ID in both header and body) for multi-client compatibility. If you do so, designate one primary source of truth and validate they do not conflict; never assume two copies stay synced on their own.
 
-### Vì sao không dùng `timestamp` để broker hiểu deadline?
+### Why not use `timestamp` for the broker to compute deadlines?
 
-`MessageProperties.timestamp` chỉ là thuộc tính thời gian, thường dùng để quan sát hoặc hỗ trợ business logic. RabbitMQ không tự trừ `timestamp` khỏi `expiration` theo cách “deadline tuyệt đối”. `expiration` diễn đạt TTL tương đối; app tự tính thời gian còn lại khi cần hạn tuyệt đối.
+`MessageProperties.timestamp` is purely a time metadata property, typically used for observability or aiding business logic. RabbitMQ does not subtract `timestamp` from `expiration` as an "absolute deadline." `expiration` expresses relative TTL; the application computes remaining time itself when an absolute deadline is needed.
 
-## 10. Các lỗi thường gặp và cách chẩn đoán
+## 10. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Message có `messageId` trùng nhưng vẫn được xử lý hai lần | RabbitMQ không dedup tự động theo ID | Unique constraint/idempotent handler, outbox và event ID ổn định |
-| Retry publish tạo message ID mới liên tục | ID sinh bên trong mỗi lần gọi mà không lưu event identity | Tạo ID từ event/outbox record rồi dùng lại |
-| Publisher confirm ACK nhưng consumer không nhận | Message có thể unroutable, đã expired, đang chờ, hoặc listener lỗi | Kiểm tra returns, binding, queue depth, TTL, consumer errors |
-| `expiration="2026-..."` hoặc `"30s"` gây lỗi | TTL đòi chuỗi số mili giây | Đặt `"30000"`; deadline ISO đặt vào header/body |
-| Message hết hạn nhưng vẫn thấy trong dashboard | Broker có thể loại/dead-letter theo thời điểm và kiểu queue, không luôn dọn ngay | Phân biệt ready/unacked, kiểm tra TTL có hiệu lực, vị trí message và loại queue |
-| Message được giao trước hạn nhưng xử lý sau deadline | TTL không thu hồi xử lý đang chạy | Check business deadline trong consumer và trước commit |
-| DLQ không có message expired | DLX/binding không khớp, policy khác, message chưa đến điều kiện xử lý | Kiểm tra effective TTL, DLX route, logs và broker version |
-| Header `schemaVersion` bị thiếu hoặc sai kiểu | Producer/consumer không thống nhất contract | Validate khi receive và chọn reject/quarantine thích hợp |
-| `contentType` báo JSON nhưng body là Java serialization/text | Processor ghi đè sai metadata của converter | Đặt content type phù hợp body thật; dùng JSON converter đúng |
-| Metadata bị lẫn giữa các message | Tái sử dụng mutable `MessageProperties` hoặc giữ message dùng chung không an toàn | Tạo/proc metadata riêng mỗi publish, không chia sẻ mutable instance xuyên thread |
-| Handler return khi deadline quá hạn nhưng muốn DLQ | AUTO ack sau khi method return bình thường | Thiết kế nhánh reject/recoverer/dead-letter riêng; không chỉ return |
-| Thay TTL nhưng không thấy tác dụng | Queue x-arguments/policy precedence, vhost/pattern sai hoặc chưa cấu hình per-message | Kiểm tra effective policy/arguments và metadata nhận thực tế |
+| Messages with duplicate `messageId` still processed twice | RabbitMQ does not auto-deduplicate by ID | Unique constraint/idempotent handler, outbox, and stable event ID |
+| Publish retries keep generating new message IDs | ID generated inside every call without persisting event identity | Generate ID from event/outbox record and reuse it |
+| Publisher confirm ACK yet consumer receives nothing | Message may be unroutable, already expired, queued, or listener failing | Check returns, bindings, queue depth, TTL, and consumer errors |
+| `expiration="2026-..."` or `"30s"` causes an error | TTL requires a numeric millisecond string | Set `"30000"`; put ISO deadlines in a header/body |
+| Expired message still visible in dashboard | Broker may evict/dead-letter based on queue position and type, not always instantaneously | Distinguish ready/unacked, check effective TTL, message position, and queue type |
+| Message delivered before expiration but processed after deadline | TTL does not abort in-flight processing | Check business deadline in consumer and before commit |
+| DLQ has no expired messages | Mismatched DLX/binding, different policy, or message not yet eligible for eviction | Check effective TTL, DLX route, logs, and broker version |
+| `schemaVersion` header missing or wrong type | Producer/consumer contract mismatch | Validate on receive and reject/quarantine appropriately |
+| `contentType` says JSON but body is Java serialization/text | Processor overwrote converter metadata wrongly | Set content type matching actual body; use the right JSON converter |
+| Metadata leaks across messages | Reusing mutable `MessageProperties` or sharing messages unsafely | Build/process metadata per publish; never share mutable instances across threads |
+| Handler returns when deadline passed yet DLQ was desired | AUTO ack triggers upon normal method return | Add explicit reject/recoverer/dead-letter branch instead of plain return |
+| Changed TTL but see no effect | Queue x-arguments/policy precedence, wrong vhost/pattern, or per-message not set | Check effective policy/arguments and received metadata |
 
-### Các kiểm tra tối thiểu khi nghi message “biến mất”
+### Minimum checks when a message appears to "vanish"
 
-1. Kiểm tra **exchange**, **routing key**, bindings, alternate exchange hoặc publisher returns: message có route tới queue nào không?
-2. Kiểm tra publisher **confirm ACK/NACK/timeout**; phân biệt thành công ở broker và thành công nghiệp vụ.
-3. Kiểm tra `messages_ready`, `messages_unacknowledged`, số consumer, retry/DLQ và effective TTL của queue.
-4. Kiểm tra message `expiration` và header `businessExpiresAt`; không nhầm expired trong broker với expired do business.
-5. Đối chiếu `messageId` xuyên publisher, consumer, outbox và log DLQ; phân biệt cùng ID được giao lại với message mới của nghiệp vụ.
-6. Xác định event đã commit tác dụng phụ hay chưa bằng dữ liệu bền vững; log “received” không chứng minh commit thành công.
+1. Check **exchange**, **routing key**, bindings, alternate exchange, or publisher returns: did the message route to any queue?
+2. Check publisher **confirm ACK/NACK/timeout**; distinguish broker-level success from business-level success.
+3. Check `messages_ready`, `messages_unacknowledged`, consumer count, retry/DLQ, and effective queue TTL.
+4. Check message `expiration` and `businessExpiresAt` header; do not confuse broker expiration with business expiration.
+5. Cross-reference `messageId` across publisher, consumer, outbox, and DLQ logs; distinguish redelivery of the same ID from a new business message.
+6. Verify whether the event committed its side effect using durable data; a "received" log does not prove a successful commit.
 
-## 11. Bảo đảm tin cậy và quyền riêng tư khi dùng metadata
+## 11. Ensuring reliability and privacy when using metadata
 
-### 11.1. `messageId` kết hợp outbox và idempotency
+### 11.1. `messageId` combined with outbox and idempotency
 
-Một kiến trúc phù hợp khi Order Service phải cập nhật DB và phát event đáng tin cậy:
+A suitable architecture when Order Service must update its DB and reliably emit an event:
 
 ```mermaid
 flowchart LR
     API["Order API"] --> TX["DB transaction<br/>Order + Outbox(eventId)"]
     TX --> PUB["Outbox publisher<br/>RabbitTemplate + confirms"]
     PUB --> BROKER["RabbitMQ<br/>Exchange -> Queue"]
-    BROKER --> CON["Billing consumer<br/>idempotency theo eventId"]
+    BROKER --> CON["Billing consumer<br/>idempotency by eventId"]
     CON --> DB["Billing DB<br/>unique eventId + side effect"]
 ```
 
-Producer lưu event/outbox record cùng transaction cập nhật order. Worker lấy event chưa gửi, publish với `messageId=eventId` và dùng publisher confirms để đánh dấu trạng thái. Nếu publisher chết ngay sau lúc broker nhận nhưng trước khi outbox được đánh dấu, nó có thể publish lại; consumer có thể chặn xử lý lặp bằng unique key gắn với event ID.
+The producer stores the event/outbox record in the same transaction that updates the order. A worker fetches unsent events, publishes with `messageId=eventId`, and uses publisher confirms to mark status. If the publisher crashes right after the broker receives the message but before the outbox row is marked, it may publish again; the consumer prevents duplicate processing via a unique key tied to the event ID.
 
-Đây là một mẫu **at-least-once với idempotent processing**, không phải lời hứa exactly-once end-to-end khi thiếu ràng buộc dữ liệu và xử lý lỗi đầy đủ.
+This is an **at-least-once with idempotent processing** pattern, not a promise of end-to-end exactly-once without complete data constraints and error handling.
 
-### 11.2. Metadata không phải bằng chứng bảo mật
+### 11.2. Metadata is not security proof
 
-`appId`, `type`, `sourceService` hoặc `tenantCode` do publisher đặt **không tự xác thực danh tính producer**. Hãy dùng TLS, credentials/vhost và permissions RabbitMQ, kiểm soát ai được publish/consume, xác thực/ủy quyền ở tầng ứng dụng khi cần.
+`appId`, `type`, `sourceService`, or `tenantCode` set by the publisher **do not authenticate producer identity**. Use TLS, RabbitMQ credentials/vhosts and permissions, control who can publish/consume, and authenticate/authorize at the application layer when required.
 
-Không log toàn bộ headers/body nếu chứa dữ liệu nhạy cảm, nhất là trên fallback queue, DLQ và dashboard quan sát. Dùng event ID, loại event và deadline để điều tra trước; chỉ truy xuất payload khi có quyền hợp lệ.
+Do not log full headers/bodies if they contain sensitive data, especially in fallback queues, DLQs, and observability dashboards. Investigate first using event ID, event type, and deadline; access payloads only with proper authorization.
 
-### 11.3. Header phải có hợp đồng version
+### 11.3. Headers require a versioned contract
 
-Khi schema tiến hóa từ `schemaVersion=1` sang `2`:
+When evolving a schema from `schemaVersion=1` to `2`:
 
-- Producer xác định loại sự kiện, version và định dạng body rõ ràng.
-- Consumer hỗ trợ các version trong giai đoạn rollout theo kế hoạch tương thích.
-- Nếu gặp version không hỗ trợ, cần reject/quarantine hoặc tuyến xử lý khác; retry mãi một payload không tương thích thường không giúp ích.
-- Thời hạn nghiệp vụ nên được truyền ở định dạng chuẩn, ví dụ `Instant.toString()` (UTC ISO-8601), có quy tắc timezone và đồng hồ phù hợp.
+- The producer explicitly specifies event type, version, and body format.
+- Consumers support active versions during rollout per the compatibility plan.
+- When encountering an unsupported version, reject/quarantine or route to another handler; retrying an incompatible payload indefinitely rarely helps.
+- Business deadlines should use a standard format such as `Instant.toString()` (UTC ISO-8601) with clear timezone and clock discipline.
 
-## 12. Kiểm thử và bài thực hành
+## 12. Testing and hands-on labs
 
-### 12.1. Kiểm tra metadata bằng unit test không cần broker
+### 12.1. Testing metadata in unit tests without a broker
 
-Có thể tạo `Message` bằng SimpleMessageConverter và chạy processor trực tiếp; mục tiêu là xác minh properties **trước khi publish**:
+You can build a `Message` with `SimpleMessageConverter` and invoke the processor directly; the goal is to verify properties **before publishing**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -738,75 +738,75 @@ class MetadataTest {
 }
 ```
 
-Test chứng minh **metadata được gắn vào `Message`**, chưa chứng minh broker thực thi TTL, DLX hoặc publisher confirm. Để xác minh các hành vi đó, cần integration test với RabbitMQ thật.
+This test proves **metadata is attached to `Message`**, not that the broker enforces TTL, DLX, or publisher confirms. Verifying those behaviors requires integration tests against a real RabbitMQ broker.
 
-### 12.2. Bài lab 1: truy vết messageId và correlationId
+### 12.2. Lab 1: tracing messageId and correlationId
 
-1. Tạo event `evt-001` của order `order-123`, correlation ID `checkout-71` và business deadline trong tương lai.
-2. Gửi qua `RabbitTemplate.convertAndSend` với processor ở mục 4.
-3. Nhận ở `@RabbitListener(Message message)`, log `messageId` và `correlationId`.
-4. Gửi lại **cùng event ID** như retry. Xác nhận broker có thể giao hai lần; sau đó thêm unique constraint/idempotency trong consumer và quan sát tác dụng phụ chỉ được commit một lần.
-5. Gửi event khác `evt-002` cùng orderId nhưng loại nghiệp vụ khác; chứng minh dedup phải dùng đúng event identity.
+1. Create event `evt-001` for order `order-123` with correlation ID `checkout-71` and a future business deadline.
+2. Send it via `RabbitTemplate.convertAndSend` using the processor from Section 4.
+3. Receive it in `@RabbitListener(Message message)` and log `messageId` and `correlationId`.
+4. Resend **the same event ID** as a retry. Confirm the broker can deliver twice; then add a unique constraint/idempotency in the consumer and observe the side effect commits only once.
+5. Send another event `evt-002` with the same `orderId` but a different business event type; verify deduplication keys off the true event identity.
 
-### 12.3. Bài lab 2: xác minh TTL và DLX
+### 12.3. Lab 2: verifying TTL and DLX
 
-Trên broker thử nghiệm, dùng queue `billing.orders` với DLX ở mục 7:
+On a test broker, use queue `billing.orders` with the DLX from Section 7:
 
-1. Tạm dừng consumer để message phải chờ queue.
-2. Gửi message với `expiration="3000"` và `businessExpiresAt` trong tương lai.
-3. Quan sát message ở queue nguồn rồi kiểm tra `billing.expired.q` sau khi broker xử lý expiration/dead-letter. Thời điểm chuyển có thể không chính xác từng mili giây.
-4. Gửi message không có `expiration`; đối chiếu tác động của queue-level `message-ttl` nếu đã cấu hình.
-5. Gửi message với `expiration="30000"` vào queue có policy TTL 5 giây; kiểm tra giới hạn **chặt hơn** có hiệu lực.
-6. Kiểm tra metadata sau dead-letter: không giả định expiration property giữ nguyên, xem broker-provided death metadata nếu cần.
+1. Pause the consumer so messages stay in the queue.
+2. Send a message with `expiration="3000"` and a future `businessExpiresAt`.
+3. Observe the message in the source queue, then check `billing.expired.q` after the broker handles expiration/dead-lettering. Transition timing may not be millisecond-exact.
+4. Send a message without `expiration`; observe the effect of queue-level `message-ttl` if configured.
+5. Send a message with `expiration="30000"` to a queue with a 5-second TTL policy; verify the **stricter** limit applies.
+6. Inspect metadata after dead-lettering: do not assume the `expiration` property stays unchanged; check broker-provided death metadata if needed.
 
-**Chỉ thực hiện lab trên môi trường local/test có quyền thao tác topology.** Thay TTL trên queue production có thể ảnh hưởng message tồn tại.
+**Only run labs in local/test environments where you have permission to modify topology.** Changing TTL on a production queue can affect live messages.
 
-### 12.4. Bài lab 3: business deadline khác TTL
+### 12.4. Lab 3: business deadline vs TTL
 
-1. Gửi một message có TTL kỹ thuật 90 giây và deadline nghiệp vụ chỉ còn 10 giây.
-2. Cho consumer nhận message sau 2 giây nhưng mô phỏng xử lý mất 15 giây.
-3. Kiểm tra deadline trước khi commit dữ liệu: hoạt động nghiệp vụ phải tuân theo quy tắc expired của tổ chức, kể cả broker đã giao message hợp lệ khi nhận.
-4. Gửi lại event sau deadline; producer tính lại `Duration.between(now, expiresAt)` và quyết định không publish message còn hiệu lực.
-5. Quan sát rằng TTL của broker không thay thế được kiểm soát hạn nghiệp vụ tại consumer.
+1. Send a message with a 90-second technical TTL and only 10 seconds remaining on the business deadline.
+2. Let the consumer receive the message after 2 seconds, but simulate 15 seconds of processing time.
+3. Check the deadline before committing data: the business operation must obey the organization's expiration rule even though the broker delivered a valid message at receive time.
+4. Resubmit the event after the deadline; the producer recomputes `Duration.between(now, expiresAt)` and decides not to publish it as valid work.
+5. Observe that broker TTL cannot replace business-deadline checks inside the consumer.
 
-### 12.5. Bảng tình huống kiểm chứng
+### 12.5. Verification scenario table
 
-| Tình huống | Publisher làm gì? | Broker/consumer có thể làm gì? | Điều cần chứng minh |
+| Scenario | What does the publisher do? | What can broker/consumer do? | What to verify |
 | --- | --- | --- | --- |
-| Message ID mới | Đặt `evt-001` | Route và xử lý message | ID xuất hiện trong log và payload contract |
-| Retry cùng event | Gửi lại `evt-001` | Có thể giao trùng | Idempotency chặn tác dụng phụ trùng |
-| Không có queue phù hợp | Publish với mandatory | Return hoặc AE tùy topology | Không nhầm lỗi routing với TTL |
-| TTL hết khi còn ready | `expiration="3000"` | Broker loại/dead-letter khi điều kiện phù hợp | DLX/binding, metric, độ trễ expire |
-| Consumer nhận trước hạn, commit sau hạn | Header `businessExpiresAt` | Consumer tự quyết định | Check deadline tại business boundary |
-| Confirm ACK rồi message hết hạn | Theo dõi confirm | Message có thể bị expire sau đó | Confirm không bảo đảm consumer xử lý |
-| Header sai schemaVersion | Gửi version không hỗ trợ | Conversion/validation báo lỗi | Reject/quarantine; không retry vô hạn |
+| New message ID | Sets `evt-001` | Routes and processes message | ID appears in logs and payload contract |
+| Retry same event | Resends `evt-001` | May deliver duplicate | Idempotency blocks duplicate side effects |
+| No matching queue | Publishes with mandatory | Returns or routes to AE per topology | Do not confuse routing errors with TTL |
+| TTL expires while ready | `expiration="3000"` | Broker drops/dead-letters when conditions match | DLX/binding, metrics, expiration delay |
+| Consumer receives before deadline, commits after | Header `businessExpiresAt` | Consumer decides | Check deadline at business boundary |
+| Confirm ACK then message expires | Tracks confirms | Message may expire afterward | Confirm does not guarantee consumer processing |
+| Wrong `schemaVersion` header | Sends unsupported version | Conversion/validation fails | Reject/quarantine; no infinite retry |
 
-## 13. Checklist thiết kế trước khi đưa vào production
+## 13. Pre-production design checklist
 
-- [ ] `messageId` nhận diện **một event logic**, được tạo một lần và giữ ổn định qua retry.
-- [ ] `correlationId` có ngữ nghĩa workflow rõ ràng; phân biệt với delivery tag và confirm correlation data.
-- [ ] Producer đặt `contentType`, `contentEncoding` đúng với body.
-- [ ] `expiration` dùng **mili giây dạng chuỗi**, không dùng timestamp tuyệt đối.
-- [ ] Có chính sách thống nhất cho queue-level TTL và per-message TTL; biết ngưỡng nào được áp dụng.
-- [ ] Business deadline được lưu ở dạng tuyệt đối và được consumer kiểm tra trước tác dụng phụ quan trọng.
-- [ ] Metadata nghiệp vụ có tên, kiểu, schemaVersion, quy tắc kiểm tra và giới hạn kích thước rõ ràng.
-- [ ] Không dùng các headers do broker quản lý để chứa metadata tùy ý.
-- [ ] Có publisher confirms và returns/alternate exchange khi phù hợp; không nhầm confirm ACK với xử lý hoàn tất.
-- [ ] Consumer idempotent theo eventId và có quy trình retry/dead-letter cho lỗi tạm thời và dữ liệu không hợp lệ.
-- [ ] DLX/DLQ được khai báo đúng; có chính sách retention, quan sát và redrive an toàn.
-- [ ] Đã kiểm chứng TTL, broker restart, event trùng và chuyển đổi schema trên broker thử nghiệm.
+- [ ] `messageId` identifies **one logical event**, generated once and kept stable across retries.
+- [ ] `correlationId` has clear workflow semantics; kept distinct from delivery tags and confirm correlation data.
+- [ ] Producer sets `contentType` and `contentEncoding` matching the body.
+- [ ] `expiration` uses **milliseconds as a string**, never an absolute timestamp.
+- [ ] Unified policy for queue-level TTL and per-message TTL; clear understanding of which bound applies.
+- [ ] Business deadline is stored in absolute form and verified by the consumer before critical side effects.
+- [ ] Business metadata has explicit names, types, `schemaVersion`, validation rules, and size limits.
+- [ ] Do not store arbitrary metadata in broker-managed headers.
+- [ ] Publisher confirms and returns/alternate exchanges enabled where appropriate; never confuse confirm ACK with completed processing.
+- [ ] Consumer is idempotent by `eventId` and has retry/dead-letter handling for transient errors and invalid data.
+- [ ] DLX/DLQ properly declared; retention, observability, and safe redrive policies in place.
+- [ ] Tested TTL, broker restarts, duplicate events, and schema transitions on a test broker.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-1. Vì sao `messageId=orderId` có thể gây lỗi dedup khi một order phát nhiều event khác nhau?
-2. Có đúng là RabbitMQ tự loại message trùng nếu chúng cùng `messageId`? Nếu không, nên thiết kế consumer thế nào?
-3. `messageId`, `correlationId`, `CorrelationData.id` và delivery tag khác nhau về phạm vi và vai trò ra sao?
-4. `MessageProperties.setExpiration("60000")` tương ứng thời hạn gì? `setTimestamp(...)` có làm broker bắt đầu đếm TTL từ ngày đó không?
-5. Nếu queue policy TTL = 15 giây, còn message có expiration = 90 giây, giới hạn nào có hiệu lực?
-6. Message đã được giao cho consumer ở giây thứ 5 và xử lý tới giây 80, trong khi TTL là 60 giây. RabbitMQ có tự dừng tác vụ không? Bạn sẽ kiểm tra deadline nghiệp vụ ở đâu?
-7. Vì sao một publisher confirm ACK không đồng nghĩa message đã đến consumer, còn publisher return không phải tín hiệu message vừa hết hạn?
-8. Một event bị dead-letter vì hết TTL rồi được republish: bạn có nên giả định `expiration` cũ luôn được giữ nguyên không?
-9. Nếu converter tạo `text/plain` nhưng processor lại đổi thành `application/json` mà body vẫn là text ID, consumer JSON có thể gặp lỗi gì?
-10. Làm sao phối hợp messageId cố định, transactional outbox và unique constraint của consumer để tránh xử lý cùng sự kiện hai lần sau khi publisher mất kết nối?
+1. Why can `messageId=orderId` break deduplication when a single order emits multiple distinct events?
+2. Is it true that RabbitMQ automatically discards duplicate messages if they share the same `messageId`? If not, how should the consumer be designed?
+3. How do `messageId`, `correlationId`, `CorrelationData.id`, and delivery tag differ in scope and role?
+4. What duration does `MessageProperties.setExpiration("60000")` represent? Does `setTimestamp(...)` make the broker start counting TTL from that date?
+5. If a queue TTL policy = 15 seconds and a message has `expiration` = 90 seconds, which limit takes effect?
+6. A message is delivered to a consumer at second 5 and processing runs until second 80, while TTL is 60 seconds. Does RabbitMQ abort the running task automatically? Where should you check the business deadline?
+7. Why does a publisher confirm ACK not mean the message reached the consumer, and why is a publisher return not a signal that a message just expired?
+8. An event is dead-lettered due to TTL expiration and then republished: should you assume the old `expiration` is always preserved?
+9. If the converter produces `text/plain` but a processor changes it to `application/json` while the body remains a plain text ID, what error might a JSON consumer hit?
+10. How do you combine a fixed `messageId`, transactional outbox, and consumer unique constraint to prevent processing the same event twice after a publisher disconnect?
 
-**Ghi nhớ:** `messageId` giúp nhận diện **event logic** nhưng không tự chống trùng; `expiration` là **TTL kỹ thuật tương đối trong RabbitMQ**, không phải deadline nghiệp vụ tuyệt đối; metadata trong `MessageProperties` và headers giúp producer/consumer thống nhất contract. Sử dụng `MessagePostProcessor` để gắn đúng ID, TTL và metadata trước khi publish, rồi kết hợp publisher confirms, ACK/NACK, idempotency, retry, dead-letter và quan sát vận hành để bảo đảm hành vi bất đồng bộ có thể giải thích và kiểm soát.
+**Key takeaway:** `messageId` identifies a **logical event** but does not deduplicate on its own; `expiration` is a **relative technical TTL in RabbitMQ**, not an absolute business deadline; metadata in `MessageProperties` and headers aligns producer and consumer contracts. Use `MessagePostProcessor` to attach accurate IDs, TTLs, and metadata before publishing, then pair them with publisher confirms, ACK/NACK, idempotency, retries, dead-lettering, and operational observability so asynchronous behavior remains explainable and controllable.

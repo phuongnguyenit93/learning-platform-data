@@ -1,67 +1,67 @@
-# Cân bằng mức liên quan với sự đa dạng thông tin
+# Balancing Relevance with Information Diversity
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), một bộ truy xuất có thể trả về nhiều đoạn rất gần với câu hỏi nhưng gần như lặp lại cùng một ý. Nếu đưa tất cả các đoạn đó vào context, mô hình nhận được nhiều bản sao của một loại bằng chứng trong khi những khía cạnh khác của câu hỏi bị bỏ sót. Ngược lại, nếu cố lấy tài liệu từ thật nhiều chủ đề hoặc nguồn khác nhau mà không giữ mức liên quan, context có thể chứa nhiều thông tin nhiễu.
+In a Retrieval-Augmented Generation (RAG) application, a retriever may return multiple passages very close to the question that essentially repeat the same point. If all of those passages are placed into the context, the model receives multiple copies of one kind of evidence while other facets of the question are omitted. Conversely, trying to pull documents from many different topics or sources without maintaining relevance can fill the context with noise.
 
-Vì vậy, bước xếp hạng và tinh lọc cần cân bằng hai mục tiêu:
+Therefore, the ranking and refinement step must balance two goals:
 
-- **Mức liên quan (relevance):** tài liệu có trả lời hoặc hỗ trợ câu hỏi hay không?
-- **Mức đa dạng (diversity):** các tài liệu được chọn có bổ sung những góc nhìn, khía cạnh hoặc bằng chứng khác nhau hay chỉ lặp lại nội dung đã có?
+- **Relevance:** does the document answer or support the question?
+- **Diversity:** do the selected documents contribute distinct perspectives, facets, or pieces of evidence rather than repeating existing content?
 
-Trong Spring AI, có thể đặt logic này sau bước retrieval và reranking bằng một hậu xử lý tài liệu (document post-processing) trước khi dựng context. Một kỹ thuật thường dùng là Maximal Marginal Relevance (MMR). Ngoài MMR, ứng dụng có thể kết hợp giới hạn theo nguồn, phân bổ theo khía cạnh câu hỏi và ngân sách token. Mục tiêu không phải chọn tập tài liệu khác nhau bằng mọi giá, mà là chọn tập bằng chứng vừa liên quan vừa bao phủ đủ thông tin cần thiết.
+In Spring AI, this logic can be placed after retrieval and reranking via document post-processing before building context. One commonly used technique is Maximal Marginal Relevance (MMR). Beyond MMR, an application can combine source caps, allocation across question facets, and a token budget. The goal is not to pick differing documents at any cost, but to select an evidence set that is both relevant and covers enough required information.
 
-## Vì sao top K kết quả có thể thiếu đa dạng?
+## Why Might the Top K Results Lack Diversity?
 
-Vector search thường tìm các chunk gần truy vấn theo một phép đo embedding. Nếu một tài liệu chứa nhiều đoạn diễn đạt cùng một chủ đề, các chunk đó có thể chiếm phần lớn top K. Đây không nhất thiết là lỗi của vector store: các đoạn thực sự có thể gần truy vấn nhất theo metric đã chọn. Vấn đề nằm ở chỗ danh sách top K chỉ phản ánh mức phù hợp riêng lẻ của từng đoạn, chưa xét mức đóng góp mới của đoạn đó so với các đoạn đã chọn.
+Vector search typically finds chunks closest to the query under an embedding metric. If one document contains multiple passages phrased around the same topic, those chunks can dominate the top K. This is not necessarily a flaw in the vector store: those passages may genuinely be nearest to the query under the chosen metric. The issue is that a top-K list reflects only each passage's individual fit without accounting for what new contribution it adds over already selected passages.
 
-Ví dụ, người dùng hỏi:
+For example, a user asks:
 
-> Hãy giải thích cách triển khai xác thực đa yếu tố, các ngoại lệ được phép và cách kiểm tra tuân thủ.
+> Explain how to implement multi-factor authentication, allowed exceptions, and compliance checks.
 
-Kết quả retrieval có thể gồm:
+Retrieval results might contain:
 
-| Thứ hạng | Nội dung chunk | Khía cạnh được hỗ trợ |
+| Rank | Chunk content | Supported facet |
 |---|---|---|
-| 1 | Mô tả bật MFA cho tài khoản quản trị | Triển khai |
-| 2 | Lặp lại yêu cầu bật MFA cho tài khoản quản trị | Triển khai |
-| 3 | Ví dụ cấu hình MFA cho tài khoản quản trị | Triển khai |
-| 4 | Ngoại lệ cho tài khoản dịch vụ | Ngoại lệ |
-| 5 | Bằng chứng audit và kiểm tra tuân thủ | Kiểm tra |
+| 1 | Description of enabling MFA for admin accounts | Implementation |
+| 2 | Reiteration of the requirement to enable MFA for admin accounts | Implementation |
+| 3 | MFA configuration example for admin accounts | Implementation |
+| 4 | Exceptions for service accounts | Exceptions |
+| 5 | Audit evidence and compliance verification | Verification |
 
-Nếu chỉ lấy ba kết quả đầu, context chứa nhiều chi tiết triển khai nhưng không có ngoại lệ hay bằng chứng kiểm tra. Mỗi chunk có thể liên quan đến câu hỏi, nhưng tập hợp chưa bao phủ câu hỏi.
+Taking only the top three results gives context heavy on implementation details while missing exceptions and verification evidence. Every chunk may be relevant to the question, yet the set fails to cover the question.
 
-Một tình huống khác là nhiều nguồn sao chép cùng một nội dung. Chọn ba URL khác nhau không bảo đảm có ba góc nhìn khác nhau. Ngược lại, hai chunk từ cùng một tài liệu có thể bổ sung cho nhau, chẳng hạn một đoạn nêu quy tắc và đoạn khác nêu ngoại lệ. Vì vậy, đa dạng cần được đánh giá ở mức nội dung và khía cạnh, không chỉ đếm số nguồn.
+Another scenario is multiple sources copying the same content. Picking three distinct URLs does not guarantee three distinct perspectives. Conversely, two chunks from the same document can complement each other, such as one stating a rule and another stating an exception. Therefore, diversity must be evaluated at the content and facet level, not merely by counting sources.
 
-## Hai mục tiêu cần được xem xét cùng nhau
+## Two Goals That Must Be Considered Together
 
 ### Relevance
 
-Relevance cho biết một tài liệu có hữu ích cho truy vấn hiện tại hay không. Nó có thể được ước lượng bằng:
+Relevance indicates whether a document is useful for the current query. It can be estimated using:
 
-- Similarity score từ vector search.
-- Điểm của lexical search hoặc hybrid retrieval.
-- Điểm của cross-encoder reranker.
-- Nhãn liên quan do con người gán trong tập đánh giá.
-- Quy tắc nghiệp vụ như trạng thái phê duyệt, ngày hiệu lực hoặc độ tin cậy của nguồn.
+- Similarity scores from vector search.
+- Lexical search or hybrid retrieval scores.
+- Cross-encoder reranker scores.
+- Human-assigned relevance labels in an evaluation set.
+- Business rules such as approval status, effective date, or source trustworthiness.
 
-Những điểm này không nhất thiết cùng thang đo. Similarity score không phải xác suất đúng; điểm từ hai retriever khác nhau cũng không nên cộng trực tiếp nếu chưa hiệu chuẩn. Một đoạn có điểm cao vẫn có thể cũ, thiếu điều kiện hoặc chỉ nói về chủ đề gần giống.
+These scores do not necessarily share the same scale. A similarity score is not a probability of truth; scores from two different retrievers should not be summed directly without calibration. A high-scoring passage can still be outdated, missing conditions, or merely on a similar topic.
 
 ### Diversity
 
-Diversity đo mức độ các tài liệu được chọn bổ sung thông tin khác nhau. Có thể xem xét:
+Diversity measures the degree to which selected documents contribute distinct information. Considerations include:
 
-- **Đa dạng ngữ nghĩa:** các đoạn nói về những nội dung hoặc ý khác nhau.
-- **Độ bao phủ khía cạnh:** mỗi phần quan trọng của câu hỏi có bằng chứng hỗ trợ.
-- **Đa dạng nguồn:** kết quả không bị một nguồn chiếm hết khi có nhiều nguồn đáng tin cậy.
-- **Đa dạng thời gian/phiên bản:** có thể cần so sánh diễn biến hoặc phiên bản, nhưng phải phân biệt rõ tài liệu còn hiệu lực và tài liệu lịch sử.
-- **Đa dạng loại bằng chứng:** quy định, ví dụ triển khai, số liệu, kết quả kiểm thử hoặc hướng dẫn vận hành.
+- **Semantic diversity:** passages address different content or ideas.
+- **Facet coverage:** each important part of the question has supporting evidence.
+- **Source diversity:** results are not dominated by a single source when multiple trustworthy sources exist.
+- **Temporal/version diversity:** comparing evolution or versions may be needed, provided current documents are clearly distinguished from historical ones.
+- **Evidence-type diversity:** regulations, implementation examples, figures, test results, or operational guides.
 
-Không nên tối đa hóa tất cả các loại diversity cùng lúc. Nếu người dùng hỏi một câu hỏi hẹp về một API cụ thể, nhiều tài liệu từ cùng một bộ tài liệu kỹ thuật có thể là bằng chứng phù hợp nhất. Nếu người dùng yêu cầu so sánh hoặc phân tích nhiều khía cạnh, độ bao phủ và đa dạng sẽ có giá trị cao hơn.
+You should not maximize every form of diversity simultaneously. If a user asks a narrow question about a specific API, multiple documents from the same technical documentation set may be the best evidence. If the user asks for a comparison or multi-faceted analysis, coverage and diversity carry higher value.
 
 ## Maximal Marginal Relevance (MMR)
 
-MMR chọn lần lượt các tài liệu sao cho mỗi tài liệu vừa liên quan đến truy vấn, vừa ít trùng lặp với những tài liệu đã chọn. Thuật toán không chỉ hỏi “đoạn này có liên quan không?” mà còn hỏi “đoạn này đóng góp thêm điều gì so với tập hiện tại?”.
+MMR selects documents iteratively so that each document is both relevant to the query and minimally redundant with already selected documents. The algorithm does not just ask "is this passage relevant?" but also "what does this passage contribute beyond the current set?".
 
-Một dạng công thức thường dùng:
+A common formulation:
 
 ```math
 \operatorname{MMR}(d) =
@@ -70,81 +70,81 @@ Một dạng công thức thường dùng:
 \max_{s \in S}\operatorname{Sim}(d,s)
 ```
 
-Trong đó:
+Where:
 
-- \(d\) là tài liệu ứng viên đang xét.
-- \(q\) là truy vấn.
-- \(S\) là tập tài liệu đã được chọn.
-- \(\operatorname{Rel}(d,q)\) là mức liên quan giữa tài liệu và truy vấn.
-- \(\operatorname{Sim}(d,s)\) là mức tương đồng giữa tài liệu ứng viên và một tài liệu đã chọn.
-- \(\lambda\) là hệ số cân bằng giữa liên quan và đa dạng, thường nằm trong khoảng từ 0 đến 1.
+- \(d\) is the candidate document under consideration.
+- \(q\) is the query.
+- \(S\) is the set of already selected documents.
+- \(\operatorname{Rel}(d,q)\) is the relevance between the document and the query.
+- \(\operatorname{Sim}(d,s)\) is the similarity between the candidate document and an already selected document.
+- \(\lambda\) is the trade-off parameter between relevance and diversity, typically between 0 and 1.
 
-Ở lượt chọn đầu tiên, \(S\) rỗng nên thuật toán thường chọn tài liệu có relevance cao nhất. Ở các lượt tiếp theo, tài liệu bị giảm điểm nếu quá giống với một tài liệu đã có trong tập.
+In the first selection round, \(S\) is empty, so the algorithm typically picks the document with the highest relevance. In subsequent rounds, documents are penalized if they are too similar to a document already in the set.
 
-### Hiểu hệ số lambda
+### Understanding the Lambda Parameter
 
-| Giá trị lambda | Hành vi | Khi phù hợp |
+| Lambda value | Behavior | When appropriate |
 |---|---|---|
-| Gần 1 | Ưu tiên relevance, phạt trùng lặp nhẹ | Câu hỏi hẹp, cần câu trả lời chính xác cho một chủ đề |
-| Ở giữa | Cân bằng relevance và mức bổ sung thông tin | Câu hỏi nhiều khía cạnh, cần context bao phủ |
-| Gần 0 | Ưu tiên giảm tương đồng giữa các tài liệu | Khám phá nhiều góc nhìn, nhưng phải có ngưỡng relevance tối thiểu |
+| Close to 1 | Prioritizes relevance, mild penalty for overlap | Narrow questions needing a precise answer on one topic |
+| In the middle | Balances relevance and marginal new information | Multi-faceted questions needing broad context coverage |
+| Close to 0 | Prioritizes reducing similarity among documents | Exploring multiple perspectives, provided a minimum relevance threshold is enforced |
 
-Không có một giá trị lambda tối ưu cho mọi kho tri thức. Nếu lambda quá thấp, MMR có thể chọn một tài liệu khác biệt nhưng không liên quan. Nếu lambda quá cao, kết quả gần như quay lại xếp hạng thuần relevance và vẫn có thể lặp ý. Cần hiệu chỉnh bằng bộ truy vấn đại diện và xem xét riêng theo loại câu hỏi.
+There is no single optimal lambda across all knowledge bases. If lambda is too low, MMR can pick an unrelated document just because it is different. If lambda is too high, results revert nearly to pure relevance ranking and may still repeat points. Calibrate using a representative query set and analyze separately by question type.
 
-## Chuẩn bị dữ liệu cho MMR
+## Preparing Data for MMR
 
-MMR cần hai loại tín hiệu: relevance của ứng viên đối với truy vấn và similarity giữa các ứng viên. Một pipeline thường có thể lấy chúng như sau:
+MMR requires two signals: candidate relevance to the query and similarity between candidates. A pipeline can typically obtain them as follows:
 
-1. Retriever lấy một tập ứng viên rộng hơn số tài liệu cuối cùng cần đưa vào context.
-2. Reranker hoặc cơ chế relevance đã hiệu chuẩn xếp hạng ứng viên theo truy vấn.
-3. Embedding của ứng viên được dùng để đo độ tương đồng giữa các tài liệu.
-4. MMR chọn lần lượt tài liệu theo điểm marginal relevance.
-5. Context builder đóng gói nội dung theo ngân sách token và giữ metadata citation.
+1. The retriever fetches a candidate set broader than the final number of documents needed for context.
+2. A reranker or calibrated relevance mechanism ranks candidates against the query.
+3. Candidate embeddings are used to measure similarity between documents.
+4. MMR iteratively selects documents by marginal relevance score.
+5. The context builder packs content within the token budget and retains citation metadata.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    Q["Câu hỏi"] --> R["Retrieve candidate pool"]
-    R --> F["Filter ACL, phiên bản và điều kiện hợp lệ"]
-    F --> K["Re-rank theo relevance"]
-    K --> V["Lấy embedding ứng viên"]
+    Q["Question"] --> R["Retrieve candidate pool"]
+    R --> F["Filter ACL, version, and validity conditions"]
+    F --> K["Re-rank by relevance"]
+    K --> V["Fetch candidate embeddings"]
     V --> M["MMR selection"]
-    M --> B["Context packing theo token budget"]
-    B --> C["Giữ provenance và citation"]
+    M --> B["Context packing by token budget"]
+    B --> C["Preserve provenance and citations"]
     C --> G["ChatModel"]
 ```
 
-### Vì sao cần candidate pool rộng hơn?
+### Why Is a Broader Candidate Pool Needed?
 
-Nếu retrieval chỉ trả về đúng số lượng tài liệu cuối cùng, bước diversity không có lựa chọn để thay thế các đoạn trùng lặp. Ví dụ cần 5 chunk cuối, có thể lấy 20 hoặc 30 ứng viên ban đầu rồi chọn 5. Các con số chỉ là ví dụ; candidate pool phải được hiệu chỉnh theo quy mô kho, chi phí, độ trễ và recall.
+If retrieval returns only the exact final document count, the diversity step has no alternatives to swap in for repetitive chunks. For example, if 5 final chunks are needed, you might fetch 20 or 30 initial candidates and then select 5. Numbers are illustrative; the candidate pool must be tuned to corpus size, cost, latency, and recall.
 
-Tăng candidate pool có thể cải thiện khả năng tìm thấy các khía cạnh khác nhau, nhưng cũng làm tăng số tài liệu phải rerank và so sánh. Nên đo xem ứng viên bổ sung từ vị trí sâu hơn có thực sự chứa bằng chứng mới hay chỉ làm tăng nhiễu.
+Expanding the candidate pool can improve the chance of finding distinct facets, but also increases the number of documents to rerank and compare. Measure whether deeper-ranked candidates genuinely contribute new evidence or merely add noise.
 
-### Chuẩn hóa relevance trước khi kết hợp
+### Normalizing Relevance Before Combining
 
-MMR cộng relevance với similarity penalty, nên hai tín hiệu cần nằm trên thang đo có ý nghĩa tương thích. Không nên đưa thẳng raw score từ một vector store vào công thức nếu điểm đó có miền giá trị hoặc chiều tốt/xấu khác với similarity giữa embedding.
+MMR combines relevance with a similarity penalty, so both signals must sit on compatible, meaningful scales. Do not feed raw scores from a vector store directly into the formula if those scores have a value range or good/bad direction different from inter-embedding similarity.
 
-Một số lựa chọn:
+Options include:
 
-- Dùng điểm reranker đã được chuẩn hóa hoặc hiệu chuẩn.
-- Chuyển thứ hạng thành điểm đơn điệu như reciprocal rank để giảm phụ thuộc thang score.
-- Chuẩn hóa theo một quy tắc cố định được xác định trên tập đánh giá.
-- Dùng relevance gate: loại ứng viên dưới ngưỡng chấp nhận trước khi chạy MMR.
+- Using normalized or calibrated reranker scores.
+- Converting ranks into monotonic scores such as reciprocal rank to reduce score-scale dependence.
+- Normalizing via a fixed rule determined on an evaluation set.
+- Applying a relevance gate: dropping candidates below an acceptance threshold before running MMR.
 
-Min-max normalization trên một batch có thể hữu ích nhưng nhạy với outlier và làm điểm thay đổi theo thành phần batch. Nếu dùng, cần ghi rõ cách tính và kiểm thử khi candidate pool thay đổi. Không diễn giải điểm đã chuẩn hóa thành xác suất đúng.
+Per-batch min-max normalization can help, but it is sensitive to outliers and shifts scores depending on batch composition. If used, document the calculation and test when the candidate pool changes. Do not interpret normalized scores as probabilities of truth.
 
-## Triển khai lựa chọn MMR
+## Implementing MMR Selection
 
-Spring AI có thể đưa hậu xử lý vào pipeline retrieval thông qua abstraction `DocumentPostProcessor` trong kiến trúc Modular RAG. Logic lựa chọn MMR có thể được cài đặt trong một service riêng rồi gọi từ post-processor. Cách này giữ thuật toán độc lập với vector store và giúp kiểm thử bằng dữ liệu giả lập.
+Spring AI can introduce post-processing into the retrieval pipeline via the `DocumentPostProcessor` abstraction in Modular RAG architecture. MMR selection logic can be implemented in a separate service and invoked from the post-processor. This keeps the algorithm decoupled from the vector store and easy to test with mock data.
 
-Để minh họa, giả sử mỗi ứng viên đã có:
+To illustrate, assume each candidate already has:
 
-- `Document` chứa nội dung và metadata nguồn.
-- `relevance` nằm trong khoảng chuẩn hóa đã xác định.
-- `embedding` của nội dung ứng viên.
+- `Document` containing content and source metadata.
+- `relevance` within a defined normalized range.
+- `embedding` of the candidate content.
 
-Định nghĩa mô hình trung gian:
+Defining the intermediate model:
 
 ```java
 import org.springframework.ai.document.Document;
@@ -156,7 +156,7 @@ public record RankedCandidate(
 ) {}
 ```
 
-Hàm cosine similarity:
+Cosine similarity function:
 
 ```java
 public final class VectorSimilarity {
@@ -222,7 +222,7 @@ public final class MmrSelector {
                     double cosine = VectorSimilarity.cosine(
                             candidate.embedding(),
                             chosen.embedding());
-                    // Đưa cosine [-1, 1] về [0, 1] để cùng thang với relevance.
+                    // Map cosine [-1, 1] to [0, 1] to match the relevance scale.
                     double normalizedSimilarity = (cosine + 1.0) / 2.0;
                     redundancy = Math.max(redundancy, normalizedSimilarity);
                 }
@@ -245,144 +245,144 @@ public final class MmrSelector {
 }
 ```
 
-Đây là triển khai greedy tối giản để minh họa công thức. Trong hệ thống thực tế, cần kiểm tra:
+This is a minimal greedy implementation illustrating the formula. In a production system, verify:
 
-- Relevance đã được chuẩn hóa và nằm trong miền phù hợp.
-- Embedding của tất cả ứng viên thuộc cùng một không gian và cùng cấu hình.
-- Vector không rỗng, cùng số chiều và đã được xử lý trường hợp zero norm.
-- Danh sách đầu vào đã loại tài liệu ngoài quyền truy cập hoặc không còn hiệu lực.
-- ID và metadata nguồn được giữ nguyên khi trả về `Document`.
+- Relevance is normalized and within the proper domain.
+- All candidate embeddings belong to the same embedding space and configuration.
+- Vectors are non-null, share the same dimension, and handle zero-norm cases.
+- The input list has already excluded unauthorized or expired documents.
+- IDs and source metadata are preserved when returning `Document` objects.
 
-Cosine similarity thô có miền từ -1 đến 1. Trong selector minh họa, giá trị này được ánh xạ về [0, 1] trước khi dùng làm mức trùng lặp để cùng thang với relevance đã chuẩn hóa. Đây là một lựa chọn triển khai; nếu dùng cách biến đổi hoặc clipping khác, cần hiệu chỉnh lambda và đánh giá lại.
+Raw cosine similarity spans -1 to 1. In the illustrative selector, this value is mapped to [0, 1] before serving as redundancy to match normalized relevance. This is an implementation choice; if using another transform or clipping, recalibrate lambda and re-evaluate.
 
-Đoạn mã cũng tính độ tương đồng giữa ứng viên và từng tài liệu đã chọn ở mỗi vòng. Với candidate pool lớn, có thể cache ma trận similarity hoặc dùng cấu trúc tối ưu để giảm chi phí. Chi phí tính toán greedy cơ bản tăng theo số ứng viên, số tài liệu được chọn và chi phí so sánh vector.
+The snippet also computes similarity between each candidate and every already selected document on each iteration. For large candidate pools, you can cache the similarity matrix or use optimized structures to cut cost. Basic greedy computation scales with candidate count, selected count, and vector comparison cost.
 
-### Tích hợp với DocumentPostProcessor
+### Integrating with DocumentPostProcessor
 
-`DocumentPostProcessor` nhận truy vấn và danh sách `Document`, rồi trả về danh sách đã xử lý. Có thể bọc MMR selector trong một implementation riêng. Vì `Document` thường không mang sẵn embedding vector để mọi backend sử dụng thống nhất, ứng dụng cần có bước tạo hoặc lấy embedding ứng viên. Không nên giả định `Document` trả về từ mọi `VectorStore` đều chứa vector gốc.
+`DocumentPostProcessor` receives the query and list of `Document` objects, returning the processed list. You can wrap the MMR selector inside a dedicated implementation. Because `Document` objects do not consistently carry raw embedding vectors across all backends, the application needs a step to compute or fetch candidate embeddings. Do not assume `Document` objects returned from every `VectorStore` contain the original vector.
 
-Ví dụ khung tích hợp:
+Integration skeleton example:
 
 ```java
 DocumentPostProcessor diversityProcessor = (query, documents) -> {
-    // 1. Áp dụng kiểm tra quyền và điều kiện hợp lệ trước đó.
-    // 2. Tạo relevance score đã chuẩn hóa cho từng Document.
-    // 3. Tạo embedding cho nội dung ứng viên bằng đúng embedding space.
-    // 4. Tạo RankedCandidate và gọi MmrSelector.select(...).
-    // 5. Trả lại Document theo thứ tự đã chọn, giữ nguyên metadata.
+    // 1. Apply permission and validity checks beforehand.
+    // 2. Produce a normalized relevance score for each Document.
+    // 3. Generate embeddings for candidate content in the same embedding space.
+    // 4. Create RankedCandidate objects and call MmrSelector.select(...).
+    // 5. Return Documents in selected order while preserving metadata.
     return diversityService.select(query, documents, 8, 0.72);
 };
 ```
 
-`diversityService` là service do ứng dụng định nghĩa; đoạn mã thể hiện điểm tích hợp, không phải bean có sẵn của Spring AI. Trong một pipeline dùng `RetrievalAugmentationAdvisor`, có thể cấu hình post-processor ở bước sau retrieval/joining. Cần kiểm tra chữ ký và builder của đúng phiên bản Spring AI trong dự án.
+`diversityService` is an application-defined service; the snippet shows the integration point, not a built-in Spring AI bean. In a pipeline using `RetrievalAugmentationAdvisor`, the post-processor can be configured after retrieval/joining. Verify the exact signature and builder of your project's Spring AI version.
 
-## Kết hợp MMR với các quy tắc đa dạng khác
+## Combining MMR with Other Diversity Rules
 
-MMR tối ưu sự khác biệt nội dung theo embedding. Trong một số bài toán, chỉ số ngữ nghĩa chưa đủ. Có thể kết hợp với quy tắc nghiệp vụ để đảm bảo tập context có độ bao phủ mong muốn.
+MMR optimizes content differentiation via embeddings. In some tasks, semantic metrics alone are insufficient. Business rules can be combined to ensure the context set achieves desired coverage.
 
-### Giới hạn số chunk từ một tài liệu
+### Capping Chunks from a Single Document
 
-Nếu một tài liệu có nhiều chunk gần như giống nhau, đặt giới hạn số chunk được chọn từ cùng một `sourceId` hoặc `documentId`. Giới hạn này cần linh hoạt: câu hỏi cần đọc một quy trình nhiều bước có thể cần nhiều chunk liền nhau từ cùng tài liệu.
+If one document has many nearly identical chunks, cap the number of chunks selected from the same `sourceId` or `documentId`. Keep this cap flexible: a question requiring a multi-step procedure may need several consecutive chunks from the same document.
 
-### Phân bổ theo khía cạnh câu hỏi
+### Allocating by Question Facets
 
-Với câu hỏi nhiều phần, có thể xác định các facet như triển khai, bảo mật, vận hành, chi phí hoặc đánh giá. Sau đó chọn ít nhất một bằng chứng cho mỗi facet quan trọng, nếu có ứng viên đủ liên quan.
+For multi-part questions, identify facets such as implementation, security, operations, cost, or evaluation. Then select at least one piece of evidence for each important facet, provided sufficiently relevant candidates exist.
 
-Facet có thể được khai báo từ cấu trúc câu hỏi, rule hoặc một bước phân tích bằng LLM. Nếu dùng LLM, kết quả facet phải được kiểm tra để không bỏ sót điều kiện hoặc tự tạo thêm yêu cầu không có trong câu hỏi.
+Facets can be derived from question structure, rules, or an LLM analysis step. If using an LLM, verify the facet output so it neither drops conditions nor invents requirements absent from the question.
 
-### Đa dạng theo nguồn
+### Diversity by Source
 
-Có thể đặt source cap để tránh một provider chiếm toàn bộ context. Tuy nhiên, không nên ép số lượng nguồn bằng nhau khi chất lượng và độ tin cậy khác nhau. Một nguồn chính thức có thể đáng tin hơn nhiều trang thứ cấp. Hãy áp dụng thứ tự ưu tiên nguồn, trạng thái phê duyệt và ngày hiệu lực trước khi cân bằng số lượng.
+You can set a source cap to prevent one provider from monopolizing the context. However, do not force equal counts per source when quality and trustworthiness differ. One authoritative source can be far more reliable than multiple secondary pages. Apply source priority, approval status, and effective dates before balancing counts.
 
-### Đa dạng theo thời gian
+### Diversity Over Time
 
-Với câu hỏi về thay đổi hoặc xu hướng, có thể chọn tài liệu từ nhiều mốc thời gian. Với câu hỏi về chính sách hiện hành, tài liệu hết hiệu lực cần bị loại hoặc đánh dấu lịch sử trước khi đa dạng hóa. Đa dạng thời gian không được làm cho bằng chứng cũ cạnh tranh ngang với quy định hiện hành nếu câu hỏi yêu cầu trạng thái hiện tại.
+For questions about changes or trends, documents from multiple timestamps can be selected. For questions about current policy, expired documents must be removed or marked historical before diversification. Temporal diversity must never let old evidence compete equally with current rules when the question asks for current status.
 
-Một chính sách kết hợp có thể gồm: lọc quyền và hiệu lực, rerank theo relevance, chọn MMR, áp dụng source/facet cap, rồi đóng gói context. Thứ tự và mức ưu tiên cần được kiểm thử trên bộ truy vấn đại diện.
+A combined policy might include: permission and validity filtering, relevance reranking, MMR selection, source/facet caps, and context packing. Order and priorities must be tested on a representative query set.
 
-## Ví dụ chọn tập tài liệu cho câu hỏi nhiều khía cạnh
+## Example: Selecting a Document Set for a Multi-Faceted Question
 
-Giả sử candidate pool gồm sáu đoạn:
+Suppose the candidate pool contains six passages:
 
-| Candidate | Relevance chuẩn hóa | Nội dung |
+| Candidate | Normalized relevance | Content |
 |---|---:|---|
-| A | 0.96 | Cách bật MFA cho tài khoản quản trị |
-| B | 0.94 | Ví dụ cấu hình MFA tương tự A |
-| C | 0.91 | Điều kiện ngoại lệ cho tài khoản dịch vụ |
-| D | 0.89 | Quy trình audit xác minh MFA |
-| E | 0.87 | Hướng dẫn xử lý khi thiết bị MFA bị mất |
-| F | 0.84 | Một đoạn khác lặp lại nội dung A |
+| A | 0.96 | How to enable MFA for admin accounts |
+| B | 0.94 | MFA configuration example similar to A |
+| C | 0.91 | Exception conditions for service accounts |
+| D | 0.89 | Audit procedure to verify MFA |
+| E | 0.87 | Guide for handling lost MFA devices |
+| F | 0.84 | Another passage repeating content from A |
 
-Nếu lấy top 3 theo relevance, kết quả là A, B, C. Hai vị trí đầu gần nhau về nội dung. MMR có thể chọn A đầu tiên, sau đó ưu tiên C hoặc D tùy similarity giữa chúng với A. Kết quả cuối có thể bao gồm triển khai, ngoại lệ và audit, phù hợp hơn với câu hỏi ba khía cạnh.
+Taking the top 3 purely by relevance yields A, B, C. The first two overlap heavily in content. MMR can select A first, then favor C or D depending on their similarity to A. The final set can cover implementation, exceptions, and audit, matching the three-faceted question much better.
 
-Điều này chỉ xảy ra khi C và D vẫn có relevance đủ cao. Nếu D nói về audit nói chung nhưng không liên quan MFA, một relevance gate cần loại D trước khi MMR. Diversity không được dùng để bù cho relevance thấp.
+This only works when C and D still have sufficiently high relevance. If D discusses audits in general without relating to MFA, a relevance gate must drop D before MMR. Diversity must never compensate for low relevance.
 
-## Context packing sau khi chọn
+## Context Packing After Selection
 
-Danh sách đã chọn vẫn cần được chuyển thành context trong giới hạn token của mô hình. Số chunk cố định không đảm bảo context vừa ngân sách vì các chunk có độ dài khác nhau.
+The selected list must still be packed into context within the model's token limit. A fixed chunk count does not guarantee context fits budget because chunk lengths vary.
 
-Một context builder nên:
+A context builder should:
 
-1. Giữ thứ tự ưu tiên sau rerank/MMR hoặc dùng chính sách sắp xếp có chủ đích.
-2. Ước lượng token theo tokenizer phù hợp với model sinh.
-3. Dừng hoặc rút gọn khi chạm ngân sách dành cho context.
-4. Giữ tiêu đề, nguồn, trang, phiên bản và ID citation.
-5. Không cắt mất câu phủ định, điều kiện, đơn vị hoặc phần ngoại lệ.
-6. Không làm mất dấu ranh giới giữa các tài liệu khi ghép văn bản.
+1. Keep the priority order after rerank/MMR or apply an intentional ordering policy.
+2. Estimate tokens using a tokenizer matching the generation model.
+3. Stop or trim when hitting the context budget.
+4. Preserve titles, sources, pages, versions, and citation IDs.
+5. Never strip negations, conditions, units, or exception clauses.
+6. Never blur boundaries between documents when concatenating text.
 
-Nếu một chunk không vừa ngân sách, có thể rút gọn bằng cách chọn đoạn hỗ trợ trực tiếp câu hỏi, nhưng phải giữ nguyên ý nghĩa và nguồn. Khi nén bằng LLM, cần xem nội dung nén là một dẫn xuất của tài liệu gốc và giữ liên kết tới ID nguồn; không coi bản tóm tắt là nguồn độc lập.
+If a chunk does not fit the budget, it can be condensed by selecting the passage directly supporting the question, provided meaning and source are preserved. When compressing with an LLM, treat compressed content as a derivative of the original document and keep links to the source ID; never treat a summary as an independent source.
 
-## Đánh giá relevance và diversity
+## Evaluating Relevance and Diversity
 
-Một cấu hình đa dạng hơn chưa chắc tạo câu trả lời tốt hơn. Cần đo cả chất lượng từng tài liệu và chất lượng tập hợp.
+A more diverse configuration does not automatically yield better answers. Measure both individual document quality and set-level quality.
 
-| Nhóm đánh giá | Chỉ số/kiểm tra | Điều cần biết |
+| Evaluation group | Metrics / checks | What to learn |
 |---|---|---|
-| Relevance | Precision@K, Recall@K | Tập được chọn còn giữ các bằng chứng liên quan không? |
-| Ranking | MRR, nDCG | Tài liệu quan trọng có được ưu tiên đúng không? |
-| Redundancy | Intra-list similarity, tỷ lệ chunk gần trùng | Tập kết quả có lặp ý quá nhiều không? |
-| Coverage | Facet coverage, evidence coverage | Các phần quan trọng của câu hỏi có bằng chứng không? |
-| Source diversity | Số nguồn duy nhất, phân bố theo provider | Tập có bị một nguồn chi phối không? |
-| Answer quality | Groundedness, citation accuracy, completeness | Câu trả lời có đủ, đúng và truy nguyên được không? |
-| Vận hành | Token, latency p50/p95, chi phí | Độ đa dạng có làm tăng chi phí vượt lợi ích không? |
+| Relevance | Precision@K, Recall@K | Does the selected set still retain relevant evidence? |
+| Ranking | MRR, nDCG | Are critical documents prioritized properly? |
+| Redundancy | Intra-list similarity, near-duplicate chunk rate | Does the result set repeat ideas excessively? |
+| Coverage | Facet coverage, evidence coverage | Do key parts of the question have evidence? |
+| Source diversity | Unique source count, distribution across providers | Is the set dominated by a single source? |
+| Answer quality | Groundedness, citation accuracy, completeness | Is the answer complete, accurate, and traceable? |
+| Operations | Tokens, p50/p95 latency, cost | Does diversity inflate cost beyond its benefit? |
 
-Intra-list similarity thường được tính từ mức tương đồng trung bình hoặc cực đại giữa các cặp tài liệu đã chọn. Giá trị thấp hơn thường biểu thị ít trùng lặp ngữ nghĩa hơn, nhưng không tự chứng minh tập tài liệu có ích. Facet coverage đo số khía cạnh quan trọng có ít nhất một bằng chứng hỗ trợ. Cần có nhãn hoặc tiêu chí đánh giá rõ ràng để xác định facet và relevance.
+Intra-list similarity is typically calculated from the average or maximum similarity between pairs of selected documents. Lower values generally indicate less semantic overlap, though they do not by themselves prove the set is useful. Facet coverage measures how many key facets have at least one supporting piece of evidence. Clear labels or evaluation criteria are needed to define facets and relevance.
 
-Nên chạy ablation với các cấu hình:
+Run ablations across configurations:
 
-- Top K theo relevance thuần.
-- Relevance reranking rồi giới hạn số lượng.
-- MMR với một vài giá trị lambda.
-- MMR kết hợp source cap hoặc facet coverage.
+- Pure relevance top K.
+- Relevance reranking followed by count limiting.
+- MMR across several lambda values.
+- MMR combined with source caps or facet coverage.
 
-Giữ cùng candidate pool, cùng index, cùng retriever và cùng ngân sách context khi so sánh. Nếu thay đổi nhiều yếu tố cùng lúc, khó xác định cải thiện đến từ MMR hay từ cấu hình khác. Phân tích kết quả theo loại câu hỏi: câu hỏi hẹp, câu hỏi nhiều khía cạnh, câu hỏi so sánh, câu hỏi yêu cầu diễn biến thời gian và câu hỏi cần một nguồn có thẩm quyền.
+Keep the same candidate pool, index, retriever, and context budget when comparing. Changing multiple factors at once makes it hard to tell whether gains come from MMR or another setting. Break down results by question type: narrow questions, multi-faceted questions, comparison questions, temporal trend questions, and questions needing a single authoritative source.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chọn diversity mà không có relevance gate | Context chứa tài liệu khác biệt nhưng không trả lời câu hỏi | Lọc ứng viên không liên quan trước MMR |
-| Lambda quá thấp | Mất bằng chứng trực tiếp để đổi lấy khác biệt | Hiệu chỉnh lambda theo loại truy vấn |
-| Candidate pool quá hẹp | Không có lựa chọn để thay chunk trùng | Over-fetch có giới hạn và đo recall |
-| Dùng raw score không cùng thang | MMR ưu tiên sai do hai tín hiệu lệch miền | Chuẩn hóa hoặc dùng relevance rank đã hiệu chuẩn |
-| Dùng embedding khác không gian | Similarity giữa ứng viên không có ý nghĩa | Dùng cùng embedding space đã xác nhận |
-| Coi mỗi URL là một góc nhìn khác | Các nguồn sao chép lẫn nhau vẫn lặp nội dung | Đánh giá đa dạng ngữ nghĩa và nguồn gốc |
-| Ép mỗi nguồn số chunk bằng nhau | Nguồn kém chất lượng vẫn được đưa vào context | Dùng trust tier và source cap linh hoạt |
-| Loại mọi chunk cùng tài liệu | Mất các đoạn bổ sung như quy tắc và ngoại lệ | Giới hạn theo source, không cấm tuyệt đối |
-| Không giữ metadata khi chọn lại | Citation và provenance bị mất | Trả lại Document gốc hoặc giữ metadata đầy đủ |
-| Chỉ đánh giá độ đa dạng | Tập có thể ít trùng nhưng answer quality giảm | Đo đồng thời relevance, coverage và groundedness |
+| Selecting for diversity without a relevance gate | Context holds distinct documents that fail to answer the question | Filter irrelevant candidates before MMR |
+| Lambda too low | Trades direct evidence for mere difference | Calibrate lambda by query type |
+| Candidate pool too narrow | No alternatives to replace duplicate chunks | Bounded over-fetching and recall measurement |
+| Using unscaled raw scores | MMR mis-prioritizes due to mismatched signal ranges | Normalize or use calibrated relevance ranks |
+| Mixing embeddings from different spaces | Inter-candidate similarity becomes meaningless | Use a verified uniform embedding space |
+| Treating every URL as a distinct perspective | Mirrored sources still repeat identical content | Evaluate semantic and provenance diversity |
+| Forcing equal chunks per source | Low-quality sources enter context | Use trust tiers and flexible source caps |
+| Dropping all chunks from the same document | Loses complementary sections like rules and exceptions | Cap per source rather than banning completely |
+| Losing metadata during re-selection | Citations and provenance break | Return original `Document` objects or preserve full metadata |
+| Evaluating diversity alone | Set has low overlap yet answer quality drops | Measure relevance, coverage, and groundedness together |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- Xác định câu hỏi có cần nhiều khía cạnh hay không trước khi bật diversity selection.
-- Lấy candidate pool đủ rộng nhưng có giới hạn về độ trễ và chi phí.
-- Áp dụng ACL, trạng thái, phiên bản và điều kiện hợp lệ trước khi chọn.
-- Có relevance score đã chuẩn hóa hoặc reranker đáng tin cậy.
-- Tính similarity giữa ứng viên trong cùng embedding space.
-- Chọn lambda bằng đánh giá thực nghiệm, không dùng một giá trị cho mọi loại câu hỏi.
-- Dùng source cap hoặc facet coverage khi bài toán cần, nhưng giữ ngoại lệ cho các đoạn bổ sung từ cùng nguồn.
-- Giữ ID, metadata, attribution và citation trong suốt quá trình lựa chọn.
-- Đóng gói context theo token budget mà không cắt mất điều kiện quan trọng.
-- Đo relevance, redundancy, coverage, answer quality, latency và cost.
+- Determine whether questions require multiple facets before enabling diversity selection.
+- Fetch a candidate pool broad enough yet bounded in latency and cost.
+- Enforce ACLs, status, versions, and validity conditions prior to selection.
+- Use normalized relevance scores or a reliable reranker.
+- Compute inter-candidate similarity within the same embedding space.
+- Choose lambda through empirical evaluation rather than one value for all question types.
+- Apply source caps or facet coverage when needed, while allowing complementary passages from the same source.
+- Preserve IDs, metadata, attribution, and citations throughout selection.
+- Pack context within the token budget without cutting key conditions.
+- Measure relevance, redundancy, coverage, answer quality, latency, and cost.
 
-Cân bằng mức liên quan với sự đa dạng giúp context chứa nhiều bằng chứng bổ sung thay vì nhiều bản sao của cùng một ý. MMR cung cấp cách chọn tham lam dựa trên relevance và mức trùng lặp, còn source cap và facet coverage bổ sung các quy tắc theo nghiệp vụ. Khi relevance được bảo đảm trước, diversity được hiệu chỉnh bằng dữ liệu và provenance được giữ nguyên, pipeline Spring AI RAG có thể tạo context đầy đủ hơn mà vẫn kiểm soát độ chính xác, citation và chi phí.
+Balancing relevance with diversity helps context hold complementary evidence instead of multiple copies of the same point. MMR provides a greedy selection approach driven by relevance and overlap, while source caps and facet coverage add business-specific rules. When relevance is secured first, diversity is calibrated with data, and provenance remains intact, a Spring AI RAG pipeline can build fuller context while controlling accuracy, citations, and cost.

@@ -1,105 +1,105 @@
-# So sánh thời gian test giữa các commit
+# Comparing Test Durations Across Commits
 
-## 1. Quality gate phải trả lời “test nào chậm hơn, chậm do đâu?”
+## 1. The Quality Gate Must Answer "Which Test Got Slower, and Why?"
 
-Một pull request chỉnh sửa module `orders` làm job `./gradlew test` tăng từ 4 phút lên 7 phút. Nhìn hai con số rồi kết luận “test module chậm 75%” là **chưa đủ bằng chứng**: lần chạy mới có thể phải tải dependency, compile thêm source, khởi động Testcontainers lần đầu hoặc chạy nhiều test hơn. Ngược lại, thời gian tổng job gần như không đổi có thể che một `@ApplicationModuleTest` tăng từ 2 giây lên 15 giây trong lúc những test khác nhanh hơn.
+A pull request modifying the `orders` module increases `./gradlew test` from 4 minutes to 7 minutes. Looking at two numbers and concluding "module tests got 75% slower" is **insufficient evidence**: the new run may have downloaded dependencies, compiled more source, cold-started Testcontainers, or executed additional tests. Conversely, an unchanged total job duration can hide an `@ApplicationModuleTest` jumping from 2 seconds to 15 seconds while other tests got faster.
 
-Bài thuộc chương **CI và quality gate** của `SPRING_MODULITH_VERIFICATION_TESTING`: học phần rèn kiểm chứng ranh giới kiến trúc với `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp. Riêng bài này triển khai **quy trình đo, so sánh và cảnh báo thời gian test giữa các commit** mà không làm yếu những contract tests bắt buộc.
+This lesson belongs to the **CI and quality gates** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: building skills to verify architectural boundaries with `ApplicationModules`, practice `@ApplicationModuleTest`, test events, databases, and integrations. Specifically, this lesson implements **a workflow to measure, compare, and alert on test durations across commits** without weakening mandatory contract tests.
 
-**Hợp đồng đo lường của bài:**
+**Measurement contract for this lesson:**
 
-| Mã | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 | --- | --- | --- |
-| `TIME-01` | So sánh commit nền và commit PR trong điều kiện tương đương | SHA, JDK, runner, Gradle command và thứ tự lượt chạy |
-| `TIME-02` | Mỗi commit có nhiều mẫu thời gian | Ít nhất 3 lượt đo, giữ riêng JUnit XML/log |
-| `TIME-03` | Không nhầm thời gian build với thời gian test | Wall-clock Gradle và JUnit testcase time được báo riêng |
-| `TIME-04` | Test bắt buộc không bị xóa/skip để “nhanh hơn” | Test identity và XML validation |
-| `TIME-05` | Regression vượt ngưỡng gây quality gate đỏ | Median + ngưỡng tuyệt đối/tương đối |
-| `TIME-06` | Có dữ liệu chẩn đoán, không chỉ một tỷ lệ phần trăm | Artifact per commit/per run, case mới/mất, startup/cache notes |
+| `TIME-01` | Compare baseline commit and PR commit under equivalent conditions | SHA, JDK, runner, Gradle command, and run ordering |
+| `TIME-02` | Multiple timing samples per commit | At least 3 runs, keeping JUnit XML/logs separate |
+| `TIME-03` | Don't confuse build time with test time | Gradle wall-clock and JUnit testcase times reported separately |
+| `TIME-04` | Mandatory tests aren't deleted/skipped to "go faster" | Test identity and XML validation |
+| `TIME-05` | Regressions exceeding thresholds turn the quality gate red | Median + absolute/relative thresholds |
+| `TIME-06` | Diagnostic data, not just a single percentage | Per-commit/per-run artifacts, added/removed cases, startup/cache notes |
 
-**Đích đo:** sau một thay đổi, trả lời được *test/nhóm nào tăng thời gian*, *có cùng phép thử và môi trường không*, *mức tăng có vượt nhiễu đo lường không*, và *CI cần báo hay chặn gì*. Không dùng câu “test chậm” làm lý do bỏ `ApplicationModules.verify()` hoặc giảm số lượng `@ApplicationModuleTest`.
+**Measurement goal:** after a change, answer *which test/group slowed down*, *whether the test set and environment were identical*, *whether the increase exceeds measurement noise*, and *what CI should warn on or block*. Never use "slow tests" as an excuse to drop `ApplicationModules.verify()` or cut `@ApplicationModuleTest` coverage.
 
-## 2. Phân biệt ba loại thời gian trước khi so sánh
+## 2. Distinguishing Three Clocks Before Comparing
 
-Có ba đồng hồ khác nhau:
+There are three different clocks:
 
-| Chỉ số | Điểm bắt đầu/kết thúc | Nó bao gồm | Nó không tự cô lập |
+| Metric | Start / End Boundaries | What It Includes | What It Doesn't Isolate Alone |
 | --- | --- | --- | --- |
-| **Job duration** | Từ lúc runner bắt đầu job tới lúc hoàn tất | Checkout, setup JDK, cache, build, test, upload | Chi phí của riêng JUnit |
-| **Gradle invocation wall time** | Trước/sau lệnh `./gradlew ... test` | Gradle startup/configuration, task dependencies, JVM forks và test | Chỉ riêng method test |
-| **JUnit XML testcase time** | Theo JUnit/Gradle runner cho mỗi `testcase` | Phần runner tính cho một test invocation | Mọi chi phí context `@BeforeAll`, worker startup, compilation, broker/container startup |
+| **Job duration** | From runner job start to job completion | Checkout, JDK setup, cache, build, test, upload | Cost of JUnit alone |
+| **Gradle invocation wall time** | Before/after `./gradlew ... test` | Gradle startup/configuration, task dependencies, JVM forks, and tests | Individual test methods alone |
+| **JUnit XML testcase time** | Per `testcase` reported by JUnit/Gradle runner | Time runner attributes to one test invocation | `@BeforeAll` context cost, worker startup, compilation, broker/container startup |
 
-Ví dụ cùng một PR có thể có:
+For example, the same PR might show:
 
-| Đơn vị đo | Commit nền | Commit PR | Diễn giải |
+| Metric | Base Commit | PR Commit | Interpretation |
 | --- | ---: | ---: | --- |
-| Job duration | 4m10s | 6m55s | Có regression ở toàn pipeline, chưa rõ nguồn |
-| Gradle wall time | 185s | 290s | Có thể do compile/context/containers/test |
-| `ModuleArchitectureTest` testcase | 0.9s | 0.9s | Kiểm tra architecture không chậm hơn |
-| `OrdersModuleContractTest` testcase | 0.12s | 0.15s | Chênh rất nhỏ, dễ là nhiễu |
-| `OrderEventIntegrationTest` testcase | 5.2s | 19.8s | Nên điều tra event/DB/test synchronization |
+| Job duration | 4m10s | 6m55s | Pipeline-wide regression, source unclear yet |
+| Gradle wall time | 185s | 290s | Could be compilation/context/containers/tests |
+| `ModuleArchitectureTest` testcase | 0.9s | 0.9s | Architecture check did not slow down |
+| `OrdersModuleContractTest` testcase | 0.12s | 0.15s | Tiny delta, easily noise |
+| `OrderEventIntegrationTest` testcase | 5.2s | 19.8s | Investigate event/DB/test synchronization |
 
-Các con số trên **chỉ minh họa**, không phải benchmark của Spring Modulith.
+The numbers above are **illustrative only**, not Spring Modulith benchmarks.
 
-**Đặc biệt với `@ApplicationModuleTest`:** thời gian tạo `ApplicationContext` có thể được phân bổ vào lifecycle/test framework khác nhau tùy runner, Gradle/JUnit version và context cache. Không mặc định coi `<testcase time="...">` là **toàn bộ chi phí bootstrap module**. Muốn đo startup đầy đủ, cần nhìn Gradle task/wall time và log/context instrumentation tương ứng.
+**Especially with `@ApplicationModuleTest`:** `ApplicationContext` creation time may be attributed to different lifecycle/test-framework phases depending on runner, Gradle/JUnit versions, and context caching. Never assume `<testcase time="...">` equals **the entire module bootstrap cost**. To measure full startup, inspect Gradle task/wall times and matching logs/context instrumentation.
 
-### Hai biểu đồ không nên gộp
+### Two Charts Never to Merge
 
-- **Hiệu năng CI:** wall time tổng lệnh và job, có ích để đặt ngân sách phút/chi phí runner.
-- **Hiệu năng một contract test:** JUnit testcase time hoặc suite time, có ích để tìm test bị regression.
+- **CI efficiency:** total command and job wall time, useful for budgeting runner minutes/cost.
+- **Contract test performance:** JUnit testcase or suite time, useful for spotting regressed tests.
 
-Nếu một commit thêm 100 test mới, tổng suite có thể chậm hơn **mà từng test cũ không regress**. Báo rõ “tăng số phép kiểm” thay vì ép mọi trường hợp vào “test cũ chậm đi”.
+If a commit adds 100 new tests, total suite duration may grow **even though no existing test regressed**. Report "increased check count" explicitly rather than lumping everything under "existing tests got slower".
 
-## 3. Chốt giao thức đo: cùng bài test, cùng máy, lặp và đảo thứ tự
+## 3. Locking Down the Measurement Protocol: Same Tests, Same Host, Repeated and Alternated
 
-So sánh tối thiểu phải ghi:
+A minimal comparison must record:
 
-- **BASE_SHA:** commit nền được chọn (ví dụ base của pull request).
-- **HEAD_SHA:** commit đề xuất.
-- **Environment:** runner image/CPU class, JDK vendor/version, Gradle wrapper, OS, JVM options và test profile.
-- **Command:** cùng Gradle task, `--tests` filters, system properties và dependencies khả dụng.
-- **Attempts:** ít nhất 3, tốt hơn 5–7 khi môi trường nhiễu và chi phí cho phép.
-- **Order:** xen kẽ nền → PR, PR → nền để hạn chế lợi thế “lượt sau được cache/JIT nóng”.
-- **Fixtures:** database, broker, Kafka consumer group, test keys và trạng thái container đủ isolation giữa lượt chạy.
-- **Reports:** lưu file XML/log của từng SHA/lượt trước khi lần tiếp theo ghi đè.
+- **BASE_SHA:** chosen baseline commit (e.g., pull request base).
+- **HEAD_SHA:** proposed commit.
+- **Environment:** runner image/CPU class, JDK vendor/version, Gradle wrapper, OS, JVM options, and test profiles.
+- **Command:** identical Gradle task, `--tests` filters, system properties, and available dependencies.
+- **Attempts:** at least 3, better 5–7 when the environment is noisy and budget allows.
+- **Order:** alternate base → PR, PR → base to limit "later run gets warm cache/JIT" bias.
+- **Fixtures:** databases, brokers, Kafka consumer groups, test keys, and container state properly isolated between runs.
+- **Reports:** save XML/logs for each SHA/attempt before the next run overwrites them.
 
-Mô hình ba vòng minh họa:
+Three-round illustrative model:
 
 ```text
-Khởi động runner và chuẩn bị hai worktree
+Start runner and prepare two worktrees
   BASE_SHA  ---- testClasses warmup ----\
-                                        +--- cùng JDK / cùng runner
+                                        +--- same JDK / same runner
   HEAD_SHA  ---- testClasses warmup ----/
 
 Round 1: BASE -> HEAD
 Round 2: HEAD -> BASE
 Round 3: BASE -> HEAD
 
-Lưu cho mỗi lượt:
+Save per attempt:
   base/1/wall_seconds.txt + junit/ + gradle.log
   head/1/wall_seconds.txt + junit/ + gradle.log
   ...
 ```
 
-**Vì sao warmup cả hai trước khi đo?** Tránh đưa phần lớn dependency download/compile lần đầu vào mẫu đo một cách lệch bên. Tuy nhiên, workflow dưới đây dùng `--rerun-tasks` để ép test chạy lại, nên Gradle vẫn tái thực thi **task dependencies**, có thể bao gồm biên dịch. Vì vậy `wall_seconds` là **wall time của lệnh build+test theo lựa chọn đo**, còn per-test JUnit XML là chỉ số khác. Đừng đặt nhãn `pure test time` cho wall time này.
+**Why warm up both before measuring?** Avoids skewing samples with one-sided initial dependency downloads/compilation. However, the workflow below uses `--rerun-tasks` to force tests to re-execute, so Gradle still re-runs **task dependencies**, which may include compilation. Thus `wall_seconds` is **the wall time of the chosen build+test command**, while per-test JUnit XML is a separate metric. Never label that wall time as `pure test time`.
 
-### Những trường hợp “không so sánh được” phải báo riêng
+### "Incomparable" Cases Must Be Reported Separately
 
-1. BASE và HEAD dùng JDK hoặc Gradle wrapper khác nhau đáng kể.
-2. Test class/method bị đổi tên hoặc xóa; thiếu common identity để ghép cặp.
-3. HEAD thêm integration test mới; tổng duration tăng do **phạm vi test tăng**.
-4. Một lượt bị lỗi assertion, timeout hoặc infrastructure—đây là **test failure**, không được biến thành mẫu benchmark hợp lệ.
-5. Test suite dùng state shared và lượt sau thừa hưởng dữ liệu lượt trước.
-6. PR thay cấu hình parallel forks, JVM args hoặc Testcontainers topology.
-7. Cache từ lượt trước làm thứ tự đo chi phối kết quả.
+1. BASE and HEAD use significantly different JDKs or Gradle wrappers.
+2. Test classes/methods were renamed or deleted; no common identity to pair.
+3. HEAD adds new integration tests; total duration rises due to **expanded test scope**.
+4. An attempt hits an assertion failure, timeout, or infrastructure error—this is a **test failure**, never to be turned into a valid benchmark sample.
+5. The test suite shares state and later runs inherit prior data.
+6. The PR changes parallel forks, JVM args, or Testcontainers topology.
+7. Caching from an earlier run lets execution order dominate results.
 
-Có thể vẫn thu thập hai bộ số đo trong các trường hợp này, nhưng gắn cờ **incomparable** hoặc yêu cầu điều tra; không kết luận một regression chính xác từ các mẫu chưa cùng điều kiện.
+You may still collect both sets of numbers in these cases, yet flag them **incomparable** or require investigation; never declare a precise regression from samples taken under mismatched conditions.
 
-## 4. Tạo hai phép thử Spring Modulith có identity ổn định
+## 4. Creating Two Spring Modulith Checks with Stable Identities
 
-Một phép đo chỉ có ý nghĩa khi kiểm thử **hợp đồng thật**, không phải một test được `@Disabled` để làm đường thời gian đẹp hơn. Ta dùng hai class JUnit ổn định: kiến trúc và hành vi module.
+A timing measurement is meaningful only when testing **real contracts**, not tests marked `@Disabled` to make charts look prettier. We use two stable JUnit classes: architecture and module behavior.
 
-Cấu trúc ví dụ:
+Sample layout:
 
 ```text
 com.example.shop/
@@ -108,7 +108,7 @@ com.example.shop/
 └── orders/
     ├── OrderPlaced.java
     ├── OrderService.java
-    └── OrderModuleContractTest.java       // ở src/test/java
+    └── OrderModuleContractTest.java       // in src/test/java
 
 src/test/java/com/example/shop/ModuleArchitectureTest.java
 ```
@@ -130,7 +130,7 @@ public class ShopApplication {
 }
 ```
 
-Port công khai ở module `inventory`:
+Public port in the `inventory` module:
 
 ```java
 // src/main/java/com/example/shop/inventory/StockAvailability.java
@@ -141,7 +141,7 @@ public interface StockAvailability {
 }
 ```
 
-API và service của `orders`:
+API and service of `orders`:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderPlaced.java
@@ -189,7 +189,7 @@ public class OrderService {
 }
 ```
 
-Khai báo chiều phụ thuộc:
+Dependency direction declaration:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -199,7 +199,7 @@ Khai báo chiều phụ thuộc:
 package com.example.shop.orders;
 ```
 
-Architecture contract test **không bootstrap Spring context**:
+Architecture contract test **without Spring context bootstrap**:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTest.java
@@ -217,7 +217,7 @@ class ModuleArchitectureTest {
 }
 ```
 
-Module contract test nạp `orders`, thay port từ module khác bằng test double:
+Module contract test loading `orders`, replacing the cross-module port with a test double:
 
 ```java
 // src/test/java/com/example/shop/orders/OrderModuleContractTest.java
@@ -259,15 +259,15 @@ class OrderModuleContractTest {
 }
 ```
 
-`@MockitoBean` yêu cầu Spring Framework 6.2+ với Boot/Modulith tương thích; các version cũ có thể cần `@MockBean`. Hai test trên kiểm **architecture** và **domain publication**, không chạy database hoặc Kafka. Khi đo thời gian một `@ApplicationModuleTest`, mục tiêu là nhận diện regression ở context/bootstrap và hành vi module, không “tối ưu” bằng cách loại bỏ `PublishedEvents` assertions.
+`@MockitoBean` requires Spring Framework 6.2+ with compatible Boot/Modulith; older versions may need `@MockBean`. The two tests above verify **architecture** and **domain publication**, without running databases or Kafka. When timing an `@ApplicationModuleTest`, the goal is catching regressions in context/bootstrap and module behavior, never "optimizing" by removing `PublishedEvents` assertions.
 
-### Khi test bị sửa giữa hai commit
+### When Tests Are Edited Between Commits
 
-Nếu đổi tên `publishesWhenStockIsAvailable`, comparator theo `classname#method` sẽ coi đó là **test bị mất + test mới**. Đây là kết quả đúng về identity; không được ngầm ghép hai test có tên khác để tạo một biểu đồ duration liên tục mà không có mapping được review.
+If `publishesWhenStockIsAvailable` is renamed, a `classname#method` comparator sees **a removed test + a new test**. That is accurate identity tracking; never silently stitch two differently named tests into one continuous duration series without a reviewed mapping.
 
-## 5. Thu số liệu từ Gradle và JUnit XML, lưu riêng từng commit
+## 5. Collecting Data from Gradle and JUnit XML, Saved Separately per Commit
 
-Đầu ra Gradle Test thông thường:
+Typical Gradle Test outputs:
 
 ```text
 build/test-results/test/
@@ -278,37 +278,37 @@ build/reports/tests/test/
 └── index.html
 ```
 
-Một record JUnit XML thường có `<testcase classname="..." name="..." time="...">`; thuộc tính `time` thường biểu diễn **giây**. Nó phụ thuộc vào runner, nên kiểm tra file thực tế của project trước khi kết luận startup time thuộc test nào.
+A JUnit XML record typically contains `<testcase classname="..." name="..." time="...">`; the `time` attribute usually represents **seconds**. It depends on the runner, so inspect your project's actual XML before attributing startup time to a specific test.
 
-### Lệnh kiểm tra một commit tại local
+### Local Check Command for a Commit
 
 ```bash
-# Build + chạy lại test có chủ đích để có report mới.
+# Build + intentionally rerun tests to produce fresh reports.
 ./gradlew --no-daemon --console=plain \
   --rerun-tasks test \
   --tests com.example.shop.ModuleArchitectureTest \
   --tests com.example.shop.orders.OrderModuleContractTest
 ```
 
-Khi dùng `--rerun-tasks`, cả các task phụ thuộc có thể chạy lại; lệnh này phù hợp đo **chi phí của chính pipeline đã chọn**, nhưng không phải phép đo chỉ riêng JUnit. Để đo **test-only wall time** có thể thêm task benchmark Test chuyên biệt với `outputs.upToDateWhen { false }` và dependency `testClasses`, rồi dùng cùng task trên hai commit. Nếu thêm task ở HEAD mà BASE chưa có, phải backport cấu hình benchmark hoặc dùng một phép đo chung khác; không so sánh hai command khác nhau.
+With `--rerun-tasks`, dependent tasks may also re-run; this command suits measuring **the cost of the selected pipeline invocation**, not JUnit alone. To measure **test-only wall time**, add a dedicated benchmark `Test` task with `outputs.upToDateWhen { false }` depending on `testClasses`, and invoke that exact task on both commits. If you add a task on HEAD that BASE lacks, backport the benchmark configuration or pick a common measurement method; never compare two different commands.
 
-### Chú ý về cache và test selection
+### Notes on Caching and Test Selection
 
-- Không dùng `./gradlew test` lặp lại rồi tin thời gian cực ngắn nếu Gradle trả `UP-TO-DATE`.
-- Không vô hiệu hóa Gradle cache một bên mà giữ cache bên còn lại.
-- Không thay `--tests` filter giữa BASE và HEAD nếu đang so sánh matched test identity.
-- Không chỉ lưu `BUILD SUCCESSFUL`; phải giữ XML và kiểm số lượng test/case hợp lệ.
-- Khi một test `@Disabled`, report có thể ghi `skipped` thay vì làm Gradle fail; comparator phải phát hiện và từ chối mẫu ấy.
-- Nếu `ApplicationModules.verify()` fail, đó là **lỗi kiến trúc**, không phải “regression thời gian” cần chạy lại cho xanh.
+- Never run `./gradlew test` repeatedly and trust ultra-short timings if Gradle reported `UP-TO-DATE`.
+- Never disable the Gradle cache on one side while leaving it enabled on the other.
+- Never alter `--tests` filters between BASE and HEAD when comparing matched test identities.
+- Never save only `BUILD SUCCESSFUL`; preserve XML and validate valid test/case counts.
+- When a test is `@Disabled`, reports may record `skipped` instead of failing Gradle; the comparator must detect and reject that sample.
+- If `ApplicationModules.verify()` fails, that is an **architectural bug**, not a "timing regression" to re-run until green.
 
-## 6. GitHub Actions đo BASE và HEAD trên cùng runner
+## 6. GitHub Actions Measuring BASE and HEAD on the Same Runner
 
-Ví dụ workflow bên dưới hoạt động cho một **Gradle single-project** trên Linux, đo cùng hai class test ở phần 4. Nó tạo hai Git worktrees theo SHA của pull request, chuẩn bị compile cả hai, rồi đo **ba lượt xen kẽ**. Mỗi lượt giữ XML/log trước khi chạy lại.
+The workflow below works for a **single-project Gradle** setup on Linux, measuring the two test classes from section 4. It creates two Git worktrees from the pull request's SHAs, pre-compiles both, then measures **three alternating rounds**. Each round preserves XML/logs before the next run.
 
-Đặt script phân tích ở `ci/compare_test_durations.py` theo phần 7 khi tích hợp thật. **Nhiệm vụ viết bài này không tạo script/workflow ngoài Markdown.**
+Place the analysis script at `ci/compare_test_durations.py` per section 7 during real integration. **Authoring this lesson does not create scripts/workflows outside Markdown.**
 
 ```yaml
-# Minh họa: .github/workflows/test-duration-compare.yml
+# Illustrative: .github/workflows/test-duration-compare.yml
 name: Compare Modulith test duration
 
 on:
@@ -352,7 +352,7 @@ jobs:
           git worktree add --detach \
             "$RUNNER_TEMP/src-head" "$HEAD_SHA"
 
-          # Chuẩn bị code/dependencies trước các lượt đo.
+          # Prepare code/dependencies before measurement rounds.
           for name in base head; do
             (
               cd "$RUNNER_TEMP/src-$name"
@@ -410,27 +410,27 @@ jobs:
           retention-days: 7
 ```
 
-### Điều workflow **thực sự** đo
+### What the Workflow **Actually** Measures
 
-- `BASE_SHA` và `HEAD_SHA` cùng chạy trên một runner/JDK. Không tuyên bố hai worktrees có cùng Gradle wrapper nếu PR đổi wrapper; **phải kiểm tra phiên bản khi đọc kết quả**.
-- `testClasses` là bước chuẩn bị, không đưa vào `wall_seconds.txt`. Nhưng `--rerun-tasks` có thể chạy lại compile trong lệnh đo, nên wall time vẫn chứa task dependencies.
-- Mỗi vòng đổi thứ tự, giảm một phần warm-cache/order bias nhưng không loại hết nhiễu vì runner/GC/containers vẫn có thể khác.
-- Lệnh test fail thì step sẽ FAIL với `set -e`; đó là **failure cần điều tra**, không được đưa duration của lượt fail vào đường so sánh như một PASS. Artifact từ các lượt đã hoàn tất vẫn được upload.
-- Test suites có PostgreSQL/Kafka cần cleanup/isolation trước mỗi lượt và có thể cần tổng timeout khác; workflow chỉ minh họa hai contract tests không dùng DB/broker.
-- `pull_request` chạy code từ PR trong runner với quyền `contents: read`, không cung cấp production secrets; **không dùng `pull_request_target` để thực thi code PR tùy ý**.
+- `BASE_SHA` and `HEAD_SHA` run on the same runner/JDK. Never claim both worktrees share the exact same Gradle wrapper if the PR changed the wrapper; **check versions when reading results**.
+- `testClasses` is a prep step omitted from `wall_seconds.txt`. Yet `--rerun-tasks` can re-run compilation inside the timed command, so wall time still includes task dependencies.
+- Each round swaps order, reducing part of warm-cache/order bias without eliminating all noise since runner load/GC/containers can still vary.
+- If a test command fails, `set -e` FAILS the step; that is a **failure to investigate**, never letting a failing attempt's duration enter a comparison as a PASS. Artifacts from completed attempts still upload.
+- Suites using PostgreSQL/Kafka require cleanup/isolation before each round and may need a different overall timeout; this workflow illustrates two non-DB/non-broker contract tests.
+- `pull_request` runs PR code with `contents: read`, without exposing production secrets; **never use `pull_request_target` to execute arbitrary PR code**.
 
-Đây là **mẫu đo** cần được chạy thử và hiệu chỉnh ở CI thực, không phải con số bảo đảm cho mọi Gradle/Spring Boot version. Nếu BASE đã xóa class test đang lọc, workflow phải báo **không đủ dữ liệu so sánh** và yêu cầu quyết định khác, thay vì đổi filter âm thầm.
+This is a **measurement template** to calibrate on real CI, not guaranteed timings for every Gradle/Spring Boot version. If BASE lacked or removed a filtered test class, the workflow must report **insufficient comparable data** and require another decision rather than silently altering filters.
 
-## 7. Script phân tích: median, matched tests và ngưỡng regression
+## 7. Analysis Script: Medians, Matched Tests, and Regression Thresholds
 
-Đây là script Python chuẩn, không cần thư viện ngoài. Nó đọc ba lần JUnit XML và wall seconds cho mỗi SHA, kiểm tra test bắt buộc có chạy, từ chối test fail/skip, phát hiện test bị xóa, rồi dùng **median** để giảm tác động của một mẫu thời gian bất thường.
+Standard-library Python script with zero external dependencies. It reads three sets of JUnit XML and wall seconds per SHA, checks that required tests ran, rejects failed/skipped tests, detects deleted tests, and uses **medians** to dampen single-run outliers.
 
-**Ngưỡng minh họa, cần được phê duyệt theo dự án:**
+**Illustrative thresholds requiring project approval:**
 
-- Testcase regression khi HEAD median lớn hơn BASE **trên 50%** *và* tăng tuyệt đối **trên 1 giây**.
-- Gradle wall regression khi HEAD median lớn hơn BASE **trên 30%** *và* tăng tuyệt đối **trên 20 giây**.
-- Một required test biến mất → FAIL dù thời gian tổng giảm.
-- Test mới → báo riêng, không kết luận test cũ regress chỉ vì suite nhiều test hơn.
+- Testcase regression when HEAD median exceeds BASE by **over 50%** *and* absolute increase is **over 1 second**.
+- Gradle wall regression when HEAD median exceeds BASE by **over 30%** *and* absolute increase is **over 20 seconds**.
+- Any required test disappears → FAIL even if total time dropped.
+- New tests → reported separately, never blaming existing tests for suite growth.
 
 ```python
 # ci/compare_test_durations.py
@@ -510,8 +510,8 @@ def main(root: Path):
         for label in ("base", "head")
     }
 
-    # Mỗi lần đo của cùng một commit phải có tập test
-    # nhất quán; khác test selection là lỗi dữ liệu đo.
+    # Each run of the same commit must have a consistent
+    # test set; differing selection indicates flawed data.
     for label, runs in samples.items():
         expected = set(runs[0][0])
         for cases, _ in runs[1:]:
@@ -595,154 +595,154 @@ if __name__ == "__main__":
         raise SystemExit(2) from exc
 ```
 
-### Cách hiểu kết quả
+### How to Interpret Exit Codes
 
-- **Exit 0:** không phát hiện regression vượt **hai ngưỡng** đã đặt trong matched tests/wall; **không có nghĩa performance hoàn hảo**.
-- **Exit 1:** ít nhất một regression vượt budget hoặc test đã có ở BASE biến mất.
-- **Exit 2:** dữ liệu đo không hợp lệ (XML thiếu, test skipped/failed, case identity lặp, thiếu file), cần sửa measurement/test trước khi kết luận.
-- Các test mới được liệt kê nhưng không ghép giả tạo với testcase khác.
-- Median theo **từng test** giúp thấy regression có thể bị che trong tổng suite. Median wall giúp thấy chi phí build+test kể cả khi per-method time không đổi.
+- **Exit 0:** no regression exceeding **both configured thresholds** found in matched tests/wall; **does not mean performance is optimal**.
+- **Exit 1:** at least one regression exceeded budget or a test present in BASE disappeared.
+- **Exit 2:** invalid measurement data (missing XML, skipped/failed test, duplicate identity, missing file); fix measurement/test before drawing conclusions.
+- Newly added tests are listed without artificially pairing them to other testcases.
+- **Per-test** medians catch regressions hidden inside total suite time. Wall medians catch build+test overhead even when per-method times stay flat.
 
-### Một giới hạn phải nói thẳng
+### One Limitation to State Frankly
 
-Script demo không tính phân phối thống kê, confidence interval, container warmup, correlation hay sự khác nhau về hardware theo runner. Ba lượt/median và hai ngưỡng là **quality gate đơn giản** để bắt regression rõ; với suite nhiều nhiễu hoặc thay đổi nhỏ, hãy tăng mẫu, phân tích variance/p95 và yêu cầu điều tra thay vì ép một threshold “chuẩn” cho mọi test.
+The demo script does not compute statistical distributions, confidence intervals, container warmups, correlations, or hardware differences across runners. Three rounds/medians and two thresholds form a **simple quality gate** to catch obvious regressions; for noisy suites or subtle changes, increase sample counts, analyze variance/p95, and require investigation instead of forcing one "universal" threshold on all tests.
 
-Việc **bỏ test ở HEAD làm gate đỏ** là chính sách nhằm ngăn “tối ưu bằng xóa test”. Nếu rename có chủ đích, cập nhật mapping identity/contract inventory sau review; không xóa rule chỉ để có số đo đẹp.
+**Failing the gate when tests are removed in HEAD** is a policy blocking "optimization by deleting tests". If renaming intentionally, update identity mappings/contract inventories via review; never delete checks just for prettier numbers.
 
-## 8. Đọc khác biệt đúng trong Spring Modulith: context, event, DB
+## 8. Reading Differences Accurately in Spring Modulith: Context, Events, DB
 
-Một test module chậm hơn không nhất thiết là use case chậm hơn. Cần phân loại nguồn:
+A slower module test does not necessarily mean a slower use case. Classify the source:
 
-| Hiện tượng | Bằng chứng cần tìm | Hướng xử lý |
+| Observation | Evidence to Look For | Direction to Address |
 | --- | --- | --- |
-| `ApplicationModules.verify()` lâu hơn | XML/wall architecture class, classpath size | Xem module discovery/package scope, classpath; **không bỏ verification** |
-| `@ApplicationModuleTest` lâu sau thêm `@Import` | Context logs, bean count, auto-configuration | Giữ context đúng phạm vi module, không import nặng tùy tiện |
-| Context cache hit ở một commit, miss ở commit khác | Test order, profiles, `@MockitoBean`, `@DirtiesContext` | So sánh trong điều kiện tương đương và tách startup costs |
-| Test `PublishedEvents` bỗng chậm | Business code, listener đồng bộ, event count | Đo đường publish; kiểm tra listener trong phạm vi module |
-| Test `@ApplicationModuleListener` chậm | Thread scheduling, async queue, Awaitility timeout | Chờ điều kiện nghiệp vụ; phân biệt latency và timeout |
-| `@TransactionalEventListener(AFTER_COMMIT)` chờ lâu | Thời điểm commit, DB locks, listener work | Đo transaction/commit và handler tách riêng |
-| Testcontainers cold start | Logs container, image pull/readiness | Cố định image, chuẩn bị image/cache và lifecycle |
-| JPA integration chậm | Query count, migration time, flush/commit | Kiểm tra DB thực, indexing/fixture; không thay bằng mock |
-| Test mới thêm làm suite lâu hơn | Added test identities và total cases | Đánh giá giá trị/chi phí test mới, không gán regression cho test cũ |
-| Gradle wall tăng nhưng XML không tăng | Compile/configuration/dependency/worker startup | Đọc `--profile`/build logs, không “tối ưu” JUnit assertions |
+| `ApplicationModules.verify()` got slower | Architecture class XML/wall, classpath size | Check module discovery/package scope, classpath; **never drop verification** |
+| `@ApplicationModuleTest` slower after adding `@Import` | Context logs, bean count, auto-configurations | Keep context scoped to module, avoid arbitrary heavy imports |
+| Context cache hits on one commit, misses on another | Test order, profiles, `@MockitoBean`, `@DirtiesContext` | Compare under equal conditions and separate startup costs |
+| `PublishedEvents` test suddenly slower | Business code, synchronous listeners, event counts | Profile publish path; check listeners within module scope |
+| `@ApplicationModuleListener` test slower | Thread scheduling, async queues, Awaitility timeouts | Await business condition; distinguish latency from timeout |
+| `@TransactionalEventListener(AFTER_COMMIT)` waits long | Commit timing, DB locks, listener work | Measure transaction/commit and handler separately |
+| Testcontainers cold start | Container logs, image pulls/readiness | Pin image, prepare image/cache and lifecycle |
+| JPA integration slower | Query counts, migration time, flush/commit | Inspect real DB, indexing/fixtures; never replace with mocks |
+| Newly added tests lengthen suite | Added test identities and total case count | Evaluate value/cost of new tests, don't blame old tests |
+| Gradle wall grows while XML stays flat | Compile/configuration/dependency/worker startup | Inspect `--profile`/build logs, don't "optimize" JUnit assertions |
 
-### Context cache và test ordering
+### Context Caching and Test Ordering
 
-Spring TestContext có thể cache `ApplicationContext` giữa các test class cấu hình tương thích. Nếu một lượt đo chạy `OrderModuleContractTest` trước class khác, còn lượt khác chạy sau khi context đã nóng, thời gian testcase có thể thay đổi mà code nghiệp vụ không đổi. Vì vậy:
+Spring TestContext can cache `ApplicationContext` across test classes with compatible configurations. If one run executes `OrderModuleContractTest` before another class, and another run executes it after the context is already warm, testcase duration can shift even when business code is unchanged. Therefore:
 
-- Giữ cùng test selection và runner parallelism giữa các commit.
-- Khi muốn so sánh **cold bootstrap**, cô lập context/worker process có chủ đích; không để một bên warm, một bên cold.
-- Khi muốn so sánh **chi phí thường gặp của CI**, dùng chính thứ tự và cache policy mà CI áp dụng.
-- Không thêm `@DirtiesContext` khắp nơi chỉ để buộc cold start; annotation này có thể làm suite chậm và đổi hành vi cache thật.
-- Xem JUnit XML cùng wall/log/context metrics, không suy toàn bộ bootstrap cost từ một method time.
+- Keep test selection and runner parallelism identical across commits.
+- To compare **cold bootstraps**, intentionally isolate context/worker processes; never leave one side warm and the other cold.
+- To compare **typical CI cost**, preserve the exact ordering and cache policy CI uses.
+- Never scatter `@DirtiesContext` everywhere just to force cold starts; it slows suites and distorts real cache behavior.
+- Read JUnit XML alongside wall/log/context metrics rather than inferring total bootstrap cost from one method time.
 
-### Event/DB integration cần phép đo bổ sung
+### Event/DB Integrations Need Complementary Measurements
 
-`PublishedEvents` xác nhận domain event đã được công bố, nhưng không chờ Kafka broker ack. Nếu mục tiêu là thời gian **order confirmed → notification persisted**, phải đo từ business event tới state sau commit trong test tích hợp, với transaction, consumer và database thật, không đo mỗi method publish rồi cho rằng end-to-end latency được bảo vệ.
+`PublishedEvents` confirms a domain event was published, without waiting for a Kafka broker ack. If the target is **order confirmed → notification persisted**, measure from business event to post-commit state inside integration tests with real transactions, consumers, and databases—never time just the publish method and assume end-to-end latency is guarded.
 
-Khi production chuyển từ listener đồng bộ sang bất đồng bộ, testcase time có thể **giảm** vì method trả sớm, nhưng latency hoàn tất nghiệp vụ có thể **tăng**. Quality gate phải bám chỉ số đúng: **thời gian xử lý hoàn tất**, không thưởng cho việc trả về trước khi làm xong.
+When production switches from a synchronous to an asynchronous listener, testcase time may **drop** because the method returns earlier, while business-completion latency **rises**. The quality gate must track the right metric: **time to completion**, never rewarding returning early before work finishes.
 
-## 9. Thiết kế budget và thử “mutation” để biết gate có hiệu lực
+## 9. Designing Budgets and Testing "Mutations" to Prove Gate Enforcement
 
-### Ngưỡng cần phù hợp loại test
+### Thresholds Should Match Test Type
 
-| Loại | Chỉ số gợi ý | Policy ví dụ |
+| Type | Suggested Metrics | Example Policy |
 | --- | --- | --- |
-| Architecture `verify()` | Testcase/suite time và task wall | Báo khi tăng đáng kể; vẫn luôn chạy |
-| `@ApplicationModuleTest` | Median per-test, số context load | Chặn tăng lớn, kiểm tra context scope |
-| DB/Kafka integration | Median + p95/p99 khi đủ mẫu, timeout rate | Budget riêng vì nhiễu và tài nguyên |
-| Full PR suite | Gradle wall và job duration | Ngưỡng phút/chi phí runner do đội vận hành chọn |
-| Async event processing | Time-to-business-completion | Không dùng method-return time thay cho completion |
+| Architecture `verify()` | Testcase/suite time and task wall | Alert on significant jumps; always keep running |
+| `@ApplicationModuleTest` | Per-test median, context load count | Block large jumps, audit context scope |
+| DB/Kafka integration | Median + p95/p99 with enough samples, timeout rate | Dedicated budget due to noise and resources |
+| Full PR suite | Gradle wall and job duration | Runner minutes/cost caps set by operations |
+| Async event processing | Time-to-business-completion | Never use method-return time in place of completion |
 
-Script mẫu ở phần 7 dùng cùng threshold chung để dễ triển khai. Khi áp dụng thật có thể cấu hình budget theo **test class/nhóm** nhưng phải giữ một chính sách có owner, được review và không hạ ngưỡng theo hướng che regression.
+The sample script in section 7 applies shared thresholds for simplicity. In real adoption, configure budgets per **test class/group**, backed by an owner, reviews, and a rule against quietly raising thresholds to hide regressions.
 
-### Negative drill: cố ý thêm 2,5 giây vào một test
+### Negative Drill: Intentionally Adding 2.5 Seconds to One Test
 
-Trên một branch thử nghiệm, thêm đoạn này **vào đầu** method `publishesWhenStockIsAvailable` rồi revert:
+On a test branch, add the following **at the start** of `publishesWhenStockIsAvailable`, then revert:
 
 ```java
-// CHỈ DÙNG ĐỂ KIỂM GATE TRÊN NHÁNH THỬ NGHIỆM.
+// ONLY FOR GATE VERIFICATION ON AN EXPERIMENTAL BRANCH.
 Thread.sleep(2500L);
 ```
 
-Vì method hiện chưa khai báo `throws`, khi thử thực tế có thể sửa signature:
+Because the method does not currently declare `throws`, adjust the signature during testing:
 
 ```java
 @Test
 void publishesWhenStockIsAvailable(
         PublishedEvents events) throws InterruptedException {
 
-    Thread.sleep(2500L);  // Phản ví dụ có chủ đích.
-    // ... những assertions publication giữ nguyên ...
+    Thread.sleep(2500L);  // Intentional counter-example.
+    // ... keep publication assertions unchanged ...
 }
 ```
 
-**Kỳ vọng:**
+**Expected:**
 
-1. Cả BASE và HEAD đều chạy đủ test, không có `skipped`.
-2. HEAD testcase median tăng khoảng 2,5 giây so với BASE.
-3. Với điều kiện `h > b*1.50` và `h-b > 1.0s`, comparator trả **exit 1**.
-4. Workflow **Module duration comparison** đỏ khi branch ruleset yêu cầu check.
-5. Artifact vẫn có XML/log/timing của từng lượt, để xác định regression từ method nào.
-6. Revert sleep, đo lại: chênh lệch không còn đáng kể, gate trở lại PASS.
+1. Both BASE and HEAD run all tests with zero `skipped`.
+2. HEAD testcase median increases by roughly 2.5 seconds over BASE.
+3. Under `h > b*1.50` and `h-b > 1.0s`, the comparator returns **exit 1**.
+4. Workflow **Module duration comparison** turns red when branch rulesets require the check.
+5. Artifacts retain XML/logs/timings per run, pinpointing which method regressed.
+6. Revert the sleep and re-measure: difference becomes negligible and the gate returns to PASS.
 
-Thí nghiệm này kiểm tra **bộ thu mẫu và ngưỡng per-test**, không chứng minh production code bị chậm. Chỉ dùng trên branch tạm; không cho `Thread.sleep` vào suite thật để “ổn định” async test.
+This experiment validates **the sampler and per-test thresholds**, not production slowdown. Use only on a temporary branch; never put `Thread.sleep` into real suites to "stabilize" async tests.
 
-### Trường hợp phải trả “incomparable”, không “PASS”
+### Cases That Must Return "Incomparable", Never "PASS"
 
-- Thay JVM/Gradle wrapper và không có đánh giá ảnh hưởng.
-- Class test bắt buộc bị rename/xóa hoặc skipped.
-- Một commit bật thêm/loại hạ tầng Kafka, Postgres, hoặc đổi số worker forks.
-- Một lượt test fail vì assertion/timeout.
-- Base/head dùng dữ liệu/điều kiện khác nhau.
+- Changed JVM/Gradle wrapper without an impact assessment.
+- Mandatory test class renamed/deleted or skipped.
+- One commit enables/removes Kafka/Postgres infrastructure or changes worker forks.
+- An attempt failed due to assertion/timeout.
+- Base/head used different test data/conditions.
 
-Nếu môi trường khác biệt là một phần thay đổi **cần đánh giá**, có thể thực hiện benchmark compatibility riêng trong môi trường ghim version; đừng đổi số đo thành bằng chứng performance regression cùng điều kiện khi thực tế không cùng điều kiện.
+If environmental change itself is what **needs evaluation**, run a dedicated version-pinned compatibility benchmark; never pass off mismatched conditions as an apples-to-apples performance regression proof.
 
-## 10. CI checklist và Definition of Done
+## 10. CI Checklist and Definition of Done
 
-### Checklist cho một pull request làm chậm test
+### Checklist for Pull Requests Slowing Down Tests
 
-- [ ] Đã ghi `BASE_SHA` và `HEAD_SHA` chính xác; không chỉ so ảnh thời gian của hai GitHub jobs khác ngày.
-- [ ] Cùng runner/JDK/Gradle command; khác wrapper/config được nhận diện và review.
-- [ ] Test được chọn giống nhau; test thêm/xóa được báo riêng.
-- [ ] Có ít nhất 3 mẫu/commit, thứ tự đo xen kẽ; quy định warmup/cache rõ.
-- [ ] `./gradlew test` không bị báo `UP-TO-DATE` mà không thực thi test.
-- [ ] Mỗi mẫu có exit code PASS và JUnit XML; test skipped/failure không được dùng làm measurement.
-- [ ] Có wall time của lệnh và per-test JUnit time, không trộn làm một chỉ số.
-- [ ] So sánh median cùng test identity; budget gồm ngưỡng tương đối và tuyệt đối.
-- [ ] Không suy method time là toàn bộ context/bootstrap latency.
-- [ ] Với `@ApplicationModuleTest`, đã xem context scope/`@Import`/mock/profile/cache khi thời gian tăng.
-- [ ] Với event async/JPA, đo tới business completion/commit khi đó mới là contract.
-- [ ] `ApplicationModules.verify()` và `PublishedEvents` assertions **không bị bỏ** để tăng tốc.
-- [ ] Script phân biệt **regression**, **incomparable data** và **test failure**.
-- [ ] CI lưu XML/log theo commit và lượt; không rò secret/PII trong artifact.
-- [ ] Job thời gian là required check nếu policy chặn regression; branch protection được cấu hình đúng.
-- [ ] Đã thử mutation `Thread.sleep(2500)`, thấy gate đỏ, sau revert thấy gate xanh.
-- [ ] Threshold, owner và cách xử lý exception/waiver được ghi nhận; không âm thầm nâng budget.
+- [ ] Recorded exact `BASE_SHA` and `HEAD_SHA`; never merely compared two GitHub jobs from different days.
+- [ ] Same runner/JDK/Gradle command; wrapper/config differences flagged and reviewed.
+- [ ] Identical test selection; added/removed tests reported separately.
+- [ ] At least 3 samples/commit in alternating order; explicit warmup/cache rules.
+- [ ] `./gradlew test` never reported `UP-TO-DATE` without executing tests.
+- [ ] Every sample has PASS exit code and JUnit XML; skipped/failed tests are never used as measurements.
+- [ ] Both command wall time and per-test JUnit time captured without conflating them.
+- [ ] Medians compared per matching test identity; budget combines relative and absolute thresholds.
+- [ ] Never equated method time with total context/bootstrap latency.
+- [ ] For `@ApplicationModuleTest`, inspected context scope/`@Import`/mocks/profiles/caching when durations rose.
+- [ ] For async events/JPA, measured through business completion/commit when that is the contract.
+- [ ] `ApplicationModules.verify()` and `PublishedEvents` assertions were **not removed** for speed.
+- [ ] Script distinguishes **regression**, **incomparable data**, and **test failure**.
+- [ ] CI archives XML/logs per commit and attempt; no secrets/PII leaked in artifacts.
+- [ ] Timing job is a required check if policy blocks regressions; branch protection configured properly.
+- [ ] Tested `Thread.sleep(2500)` mutation, observed red gate, and confirmed green after revert.
+- [ ] Thresholds, owners, and exception/waiver handling documented; budgets never silently raised.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**A.** BASE có 20 tests/150 giây; HEAD có 30 tests/190 giây. Có được kết luận test cũ chậm 27% không?  
-**Không.** HEAD thêm 10 tests; phải ghép matched test identities và tách tổng suite time khỏi test-level regression.
+**A.** BASE has 20 tests/150s; HEAD has 30 tests/190s. Can you conclude existing tests slowed down by 27%?  
+**No.** HEAD added 10 tests; match test identities and separate total suite growth from test-level regressions.
 
-**B.** Gradle wall tăng 40 giây nhưng mỗi JUnit testcase time giữ nguyên. Tầng nào cần kiểm?  
-**Gradle build/configuration, compile, worker/context startup, cache và test selection**; không vội sửa assertions.
+**B.** Gradle wall rose by 40s while every JUnit testcase time stayed unchanged. Which layer needs inspection?  
+**Gradle build/configuration, compilation, worker/context startup, caching, and test selection**; do not hastily edit assertions.
 
-**C.** `OrderModuleContractTest` giảm từ 10 giây còn 0,1 giây vì developer thêm `@Disabled` vào test chậm. CI có được PASS không?  
-**Không.** Đây là mất kiểm chứng. Comparator phải từ chối skipped/removed required tests, dù con số đẹp hơn.
+**C.** `OrderModuleContractTest` dropped from 10s to 0.1s because a developer added `@Disabled` to the slow test. May CI PASS?  
+**No.** Verification was lost. The comparator must reject skipped/removed required tests, even though numbers look nicer.
 
-**D.** Một listener đổi sang async khiến `orders.place(...)` trả nhanh hơn, nhưng notification được ghi sau 30 giây. Performance đã tốt hơn chưa?  
-**Chưa thể kết luận.** Cần xác định SLA: nếu cam kết business outcome sau commit, phải đo end-to-end completion latency.
+**D.** A listener switched to async so `orders.place(...)` returns faster, yet notifications persist 30 seconds later. Did performance improve?  
+**Cannot conclude yet.** Check the SLA: if the commitment is post-commit business outcome, measure end-to-end completion latency.
 
 ### Definition of Done
 
-Một quality gate **so sánh thời gian test giữa các commit** đạt yêu cầu khi:
+A quality gate for **comparing test durations across commits** is complete when:
 
-1. **Tái lập được:** có commit SHA, command, environment và test identities.
-2. **Có dữ liệu đủ:** nhiều mẫu, XML/wall metrics và artifact theo lượt.
-3. **So sánh có nghĩa:** ghép test cũ, tách test mới, dùng median và ngưỡng có chủ đích.
-4. **Không thưởng cho việc giảm kiểm chứng:** xóa/skip test hoặc assertion sai khiến gate không hợp lệ.
-5. **Dẫn tới hành động:** chênh lệch được phân loại theo Gradle, context, module, event/DB/integration.
-6. **Chặn hồi quy rõ rệt:** regression vượt budget làm required check đỏ; measurement không hợp lệ cũng không pass.
+1. **Reproducible:** captures commit SHAs, commands, environment, and test identities.
+2. **Sufficient data:** multiple samples, XML/wall metrics, and per-attempt artifacts.
+3. **Meaningful comparison:** pairs existing tests, separates new tests, and uses medians with intentional thresholds.
+4. **Never rewards cutting verification:** deleting/skipping tests or weakening assertions invalidates the gate.
+5. **Actionable:** deltas are classified across Gradle, context, module, and event/DB/integration layers.
+6. **Clearly blocks regressions:** over-budget regressions turn required checks red; invalid measurements never pass.
 
-**Ghi nhớ:** so sánh thời gian test giữa hai commit không phải lấy *hai con số job duration rồi trừ nhau*. Hãy chạy cùng hợp đồng trên BASE và HEAD trong điều kiện tương đương, lưu nhiều mẫu JUnit và wall-clock, ghép theo test identity, xem median cùng ngưỡng nhiễu, và buộc CI phát hiện **test bị mất/skip**. Với Spring Modulith, cách làm này giúp tối ưu `@ApplicationModuleTest`, context và event/database integration **mà vẫn giữ đầy đủ architecture và event quality gates**.
+**Remember:** comparing test durations across two commits is not subtracting *two job duration numbers*. Run the exact same contracts on BASE and HEAD under equivalent conditions, collect multiple JUnit and wall-clock samples, match by test identity, evaluate medians against noise thresholds, and force CI to catch **missing/skipped tests**. In Spring Modulith, this lets you optimize `@ApplicationModuleTest`, contexts, and event/database integrations **while keeping architecture and event quality gates intact**.

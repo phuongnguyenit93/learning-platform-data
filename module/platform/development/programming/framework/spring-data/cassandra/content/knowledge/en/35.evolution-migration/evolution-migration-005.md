@@ -1,14 +1,14 @@
-# Ghi nhiều biểu diễn và xử lý cập nhật trong giai đoạn chuyển đổi
+# Writing Multiple Representations and Handling Updates During Transition
 
-Trong **SPRING_DATA_CASSANDRA**, ứng dụng truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và CQL. Vì Cassandra được thiết kế để phục vụ truy vấn theo **partition key** và **clustering key**, cùng một thực thể nghiệp vụ thường được lưu thành nhiều bảng có khóa khác nhau: bảng tra cứu theo ID, bảng liệt kê theo người dùng, bảng tổng hợp theo ngày. Khi yêu cầu thay đổi, việc thêm bảng mới và chuyển đọc/ghi sang biểu diễn mới là việc thường gặp.
+In **SPRING_DATA_CASSANDRA**, applications access Apache Cassandra through entity mapping, repositories, `CassandraTemplate`, and CQL. Because Cassandra is designed to serve queries by **partition key** and **clustering key**, the same business entity is often stored across multiple tables with different keys: an ID lookup table, a per-user listing table, and a daily summary table. When requirements change, introducing a new table and migrating reads and writes to the new representation is routine.
 
-Bài này thuộc chương **Tiến hóa và di trú**, trả lời bài toán: **làm sao duy trì nhiều biểu diễn dữ liệu trong thời gian chuyển đổi, xử lý các cập nhật đến đồng thời hoặc sai thứ tự, chuyển lưu lượng sang bảng mới và vẫn phục hồi được nếu một bước thất bại?** Câu trả lời không chỉ là “ghi thêm một bảng”, mà là thiết kế một giao thức chuyển đổi có nguồn sự thật, định danh cập nhật, quy tắc xử lý phiên bản, backfill, đối soát và điểm cắt chuyển rõ ràng.
+This lesson belongs to the **Evolution and Migration** chapter and answers the question: **how do you maintain multiple data representations during transition, handle concurrent or out-of-order updates, shift traffic to the new table, and remain recoverable if a step fails?** The answer is not merely "write to one more table," but designing a transition protocol with a source of truth, update identifiers, version-handling rules, backfill, reconciliation, and clear cutover gates.
 
-Các ví dụ sử dụng Spring Data Cassandra và Java Driver 4.x để minh họa. Cú pháp, thư viện và bảo đảm cụ thể phải được đối chiếu với phiên bản Spring Boot, Spring Data và Cassandra đang triển khai.
+The examples use Spring Data Cassandra and Java Driver 4.x for illustration. Exact syntax, libraries, and guarantees must be verified against the Spring Boot, Spring Data, and Cassandra versions you are running.
 
-## 1. Vì sao một thực thể có nhiều biểu diễn?
+## 1. Why Does One Entity Have Multiple Representations?
 
-Giả sử hệ thống quản lý đơn hàng ban đầu có một bảng để liệt kê tất cả đơn hàng của một khách:
+Suppose an order management system initially has a table to list all orders for a customer:
 
 ```sql
 CREATE TABLE orders_by_customer_v1 (
@@ -21,7 +21,7 @@ CREATE TABLE orders_by_customer_v1 (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Bảng này phục vụ truy vấn theo `customer_id`, nhưng khi một khách có hàng triệu đơn hàng, **partition theo khách có thể tăng quá lớn**, gây khó khăn cho paging, streaming, compaction và kiểm soát hotspot. Sau khi phân tích query pattern và kích thước partition thực tế, nhóm quyết định chuyển sang bucket theo tháng:
+This table serves queries by `customer_id`, yet when a customer accumulates millions of orders, **the per-customer partition can grow too large**, hurting paging, streaming, compaction, and hotspot control. After analyzing query patterns and actual partition sizes, the team decides to move to monthly buckets:
 
 ```sql
 CREATE TABLE orders_by_customer_month_v2 (
@@ -35,9 +35,9 @@ CREATE TABLE orders_by_customer_month_v2 (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Đây là **thay đổi partition key**, nên không thể xem như `ALTER TABLE ADD` để thêm một cột: dữ liệu phải được ghi sang cấu trúc khóa mới. Lịch sử của khách được chia thành những partition `(customer_id, month_bucket)`. Nếu khách phát sinh khối lượng rất lớn ngay trong một tháng, vẫn cần đánh giá bucket ngắn hơn hoặc cơ chế phân chia có kiểm soát; “theo tháng” chỉ là ví dụ.
+This is a **partition key change**, so it cannot be handled like `ALTER TABLE ADD` for a single column: data must be written into the new key structure. A customer's history is split into `(customer_id, month_bucket)` partitions. If a customer generates huge volume within a single month, shorter buckets or controlled sharding must still be evaluated; "monthly" is only an example.
 
-Ngoài hai bảng phục vụ truy vấn lịch sử, giả sử hệ thống đã có bảng giữ **trạng thái có thẩm quyền** của từng đơn:
+In addition to the two history-listing tables, assume the system already has a table holding the **authoritative state** of each order:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -50,74 +50,74 @@ CREATE TABLE orders_by_id (
 );
 ```
 
-Trong bài này, `orders_by_id` được chọn làm **nguồn sự thật** (*authoritative source*) cho trạng thái đơn hàng. Hai bảng `orders_by_customer_v1` và `orders_by_customer_month_v2` là **biểu diễn đọc** (*projections*) từ cùng dữ liệu nghiệp vụ. Việc chọn bảng authoritative là một **quyết định kiến trúc phải được chứng minh**, không phải tính năng Spring tự nhận diện.
+In this lesson, `orders_by_id` is chosen as the **authoritative source** for order state. `orders_by_customer_v1` and `orders_by_customer_month_v2` are **read representations** (*projections*) derived from the same business data. Selecting the authoritative table is an **architectural decision that must be proven**, not something Spring detects automatically.
 
-### 1.1. Ba biểu diễn, ba nhu cầu khác nhau
+### 1.1. Three Representations, Three Different Needs
 
-| Bảng | Khóa chính | Nhiệm vụ | Rủi ro khi chuyển đổi |
+| Table | Primary Key | Role | Transition Risk |
 | --- | --- | --- | --- |
-| `orders_by_id` | `(order_id)` | Nguồn sự thật; tra cứu và đổi trạng thái đơn. | Mất/ghi đè phiên bản trạng thái; cập nhật cạnh tranh. |
-| `orders_by_customer_v1` | `((customer_id), created_at, order_id)` | API liệt kê đơn cũ theo khách. | Partition lớn; cần tiếp tục nhận cập nhật khi còn API đọc v1. |
-| `orders_by_customer_month_v2` | `((customer_id, month_bucket), created_at, order_id)` | API mới đọc theo bucket tháng. | Backfill có thể đến sau sự kiện mới; projection có thể thiếu/sai thứ tự. |
+| `orders_by_id` | `(order_id)` | Source of truth; lookup and order status transitions. | Lost/overwritten state versions; concurrent updates. |
+| `orders_by_customer_v1` | `((customer_id), created_at, order_id)` | Legacy API listing orders by customer. | Large partitions; must keep receiving updates while v1 reads remain. |
+| `orders_by_customer_month_v2` | `((customer_id, month_bucket), created_at, order_id)` | New API reading by monthly bucket. | Backfill may arrive after newer events; projection may miss/reorder updates. |
 
-Cùng một `order_id` xuất hiện ở nhiều bảng nhưng **không** đồng nghĩa Cassandra tự duy trì khóa ngoại hoặc đồng bộ các bản sao nghiệp vụ. Mọi mutation qua repository/template/CQL phải được thiết kế để các biểu diễn có thể hội tụ về cùng trạng thái.
+Having the same `order_id` across multiple tables does **not** mean Cassandra automatically enforces foreign keys or syncs business copies. Every mutation through repositories, templates, or CQL must be designed so the representations converge to the same state.
 
-### 1.2. Vì sao không thay bảng một lần?
+### 1.2. Why Not Swap Tables All at Once?
 
-Nếu chỉ dừng ứng dụng, copy toàn bộ dữ liệu rồi đổi code, một hệ thống lớn có thể mất nhiều giờ bảo trì, trong khi đơn hàng vẫn tiếp tục tạo mới và cập nhật. Một số phiên bản ứng dụng hoặc consumer cũ có thể chưa được nâng cấp cùng lúc. Vì vậy thường cần giai đoạn **hai biểu diễn cùng tồn tại**:
+Stopping the application, copying all data, and switching code on a large system could require hours of downtime while orders continue being created and updated. Older application versions or legacy consumers might also not upgrade simultaneously. Hence, a phase where **both representations coexist** is usually necessary:
 
 ```mermaid
 flowchart LR
-    A["Lệnh thay đổi trạng thái đơn"] --> B["orders_by_id: nguồn sự thật"]
-    B --> C["Luồng cập nhật bền vững"]
+    A["Order status change command"] --> B["orders_by_id: source of truth"]
+    B --> C["Durable update stream"]
     C --> D["Projection v1: orders_by_customer_v1"]
     C --> E["Projection v2: orders_by_customer_month_v2"]
-    F["API đọc cũ"] --> D
-    G["API đọc mới / shadow read"] --> E
-    H["Backfill từ dữ liệu authoritative"] --> E
-    I["Đối soát và bù sai lệch"] --> B
+    F["Legacy read API"] --> D
+    G["New read API / shadow read"] --> E
+    H["Backfill from authoritative data"] --> E
+    I["Reconciliation and repair"] --> B
     I --> D
     I --> E
 ```
 
-Luồng cập nhật bền vững có thể là một event log có semantics đã kiểm chứng, CDC theo pipeline phù hợp hoặc một cơ chế outbox có phạm vi commit được bảo đảm. Chi tiết này không được bỏ qua, vì **ghi trạng thái và phát event là hai thao tác có thể thất bại độc lập**.
+The durable update stream can be an event log with verified semantics, a CDC pipeline suited to the cluster, or an outbox mechanism with a guaranteed commit scope. This detail cannot be skipped, because **persisting state and emitting an event are two operations that can fail independently**.
 
-## 2. Trước khi ghi hai nơi: xác định hợp đồng dữ liệu
+## 2. Before Writing to Two Places: Define the Data Contract
 
-Một migration chỉ có thể chứng minh đúng nếu mỗi loại dữ liệu có luật rõ ràng. Ít nhất cần ghi thành tài liệu:
+A migration can only be proven correct if every data aspect has explicit rules. At a minimum, document:
 
-1. **Nguồn sự thật:** nếu hai biểu diễn bất đồng, bảng hoặc log nào quyết định trạng thái đúng?
-2. **Khóa định danh nghiệp vụ:** `order_id` có ổn định qua mọi bảng, mọi retry và mọi giai đoạn deploy không?
-3. **Số phiên bản:** mỗi lần đổi trạng thái có `version` tăng đơn điệu theo `order_id` hay không?
-4. **Nội dung cập nhật:** event chứa **toàn bộ trạng thái cần dựng projection** hay chỉ chứa một phép cộng/trừ không thể áp dụng ngoài thứ tự?
-5. **Dữ liệu định tuyến:** `customer_id`, `created_at` và quy tắc tính `month_bucket` có ổn định hay có thể sửa?
-6. **Xóa và TTL:** xóa vật lý, hủy logic, retention và khả năng tái phát dữ liệu được quy định thế nào?
-7. **Độ trễ cho phép:** API đọc bảng v2 được phép chậm hơn nguồn sự thật bao lâu? Người dùng cần hành vi nào khi đang chờ đồng bộ?
-8. **Tiêu chí cutover/rollback:** khi nào được chuyển đọc sang v2, và trong bao lâu phải tiếp tục cập nhật v1?
+1. **Source of truth:** if two representations disagree, which table or log determines the true state?
+2. **Business identifier:** is `order_id` immutable across all tables, retries, and deployment phases?
+3. **Version number:** does every state change carry a monotonically increasing `version` per `order_id`?
+4. **Update payload:** does each event carry the **full state needed to build the projection**, or an increment/decrement that cannot be applied out of order?
+5. **Routing attributes:** are `customer_id`, `created_at`, and the `month_bucket` calculation immutable or mutable?
+6. **Deletes and TTL:** how are physical deletes, logical cancellations, retention, and replayability specified?
+7. **Allowed lag:** how far behind the source of truth may the v2 read API lag? What UX is expected while sync catches up?
+8. **Cutover/rollback criteria:** when can reads switch to v2, and how long must v1 keep receiving updates?
 
-Một hợp đồng mẫu:
+Sample contract:
 
 ```text
 Entity: Order
 Stable ID: order_id
 Authoritative state: orders_by_id
-Update version: số nguyên tăng nghiêm ngặt theo order_id
+Update version: strictly increasing integer per order_id
 Projection event: snapshot {order_id, customer_id, created_at, status, version}
 Stable projection identity: (customer_id, month_bucket, created_at, order_id)
-Bucket rule: YearMonth(created_at at UTC), định dạng yyyy-MM
-Replay: at-least-once, có thể sai thứ tự
-Projection policy: chấp nhận event có version mới hơn; bỏ qua event cũ hơn
-Deletion policy: trạng thái CANCELLED/DELETED với version, xóa vật lý theo lịch riêng
-Read cutover: chỉ khi backfill + catch-up + parity + SLO đạt
+Bucket rule: YearMonth(created_at at UTC), formatted yyyy-MM
+Replay: at-least-once, possibly out of order
+Projection policy: accept events with higher version; ignore older events
+Deletion policy: CANCELLED/DELETED state with version, physical deletion on separate schedule
+Read cutover: only when backfill + catch-up + parity + SLOs pass
 ```
 
-**Quan trọng:** Quy tắc “giữ version lớn nhất” chỉ đúng khi `version` đại diện cho thứ tự thay đổi của **cùng một thực thể**, và event chứa ảnh chụp trạng thái đủ để áp dụng trực tiếp. Nếu event là “trừ tồn kho 1” hay “tăng counter 1”, bỏ qua bản cũ hoặc áp dụng sai thứ tự có thể làm sai kết quả; khi đó phải dùng thiết kế khác như event log có thứ tự/offset, idempotent delta hoặc một phép hợp nhất có tính giao hoán được chứng minh.
+**Important:** The "keep the highest version" rule is only valid when `version` represents the change sequence of **the same entity** and each event carries a state snapshot sufficient to apply directly. If events are deltas like "decrement inventory by 1" or "increment counter by 1," skipping older events or applying them out of order corrupts the result; those require another design such as ordered/offset event logs, idempotent deltas, or a proven commutative merge.
 
-## 3. Những mô hình ghi nhiều biểu diễn thường gặp
+## 3. Common Multi-Representation Write Patterns
 
-### 3.1. Dual write trực tiếp trong request
+### 3.1. Direct Dual-Write in the Request
 
-Cách đầu tiên dễ triển khai là ghi bảng cũ rồi ghi bảng mới trong cùng service:
+The simplest approach to implement is writing the old table and then the new table in the same service:
 
 ```java
 @Service
@@ -141,29 +141,29 @@ class OrderProjectionService {
 }
 ```
 
-Đoạn này minh họa hình dạng mã; `OrderV1Repository`/`OrderV2Repository` và entity tương ứng phải được định nghĩa trong dự án. Nó **không tự bảo đảm toàn vẹn dữ liệu**.
+This snippet illustrates the code shape; `OrderV1Repository`/`OrderV2Repository` and their entities must be defined in your project. It **does not guarantee data integrity on its own**.
 
-Nếu lệnh đầu đã được Cassandra xác nhận nhưng lệnh thứ hai timeout, ta có thể gặp:
+If Cassandra acknowledges the first write and the second times out, you can encounter:
 
-- v1 mới hơn v2;
-- v2 thực ra đã ghi nhưng response về muộn, trạng thái chưa xác định;
-- request HTTP bị retry và phát sinh mutation lặp;
-- ứng dụng chết giữa hai lệnh;
-- người dùng đã nhận kết quả thành công ở hệ khác nhưng một projection thiếu dữ liệu.
+- v1 is newer than v2;
+- v2 actually succeeded while the response arrived late, leaving state uncertain;
+- an HTTP retry triggers duplicate mutations;
+- the application crashes between the two writes;
+- the user receives success from another system while one projection is missing data.
 
-Thêm `@Transactional` lên phương thức không làm các CQL mutation ở **nhiều partition** trở thành một ACID transaction có rollback giống JDBC/JPA. Một transaction manager đang quản lý cơ sở dữ liệu khác cũng không tự quản lý những lần ghi Cassandra.
+Adding `@Transactional` on the method does not turn CQL mutations across **multiple partitions** into an ACID transaction with rollback like JDBC/JPA. A transaction manager governing another database does not manage Cassandra writes either.
 
-**Khi nào vẫn dùng dual write trực tiếp?** Khi nghiệp vụ chấp nhận trạng thái cuối cùng nhất quán, có idempotency và **cơ chế ghi bù/đối soát bền vững**. Nếu request chỉ ghi cả hai rồi bỏ qua lỗi một phần, migration có nguy cơ mất dữ liệu âm thầm.
+**When is direct dual-write still usable?** When the business tolerates eventual consistency, has idempotency, and has a **durable compensation/reconciliation mechanism**. If a request writes both and simply ignores partial failures, the migration risks silent data loss.
 
-### 3.2. Ghi nguồn sự thật rồi dựng projection bằng event
+### 3.2. Write Source of Truth, Then Build Projections via Events
 
-Mô hình thường dễ vận hành lâu dài hơn là:
+A pattern that is usually easier to operate long-term is:
 
-1. Thực hiện thay đổi trạng thái tại nguồn sự thật.
-2. Đảm bảo một **tín hiệu cập nhật bền vững** tương ứng có thể được phát lại hoặc tái tạo.
-3. Consumer xử lý tín hiệu cho từng projection v1/v2.
-4. Lưu tiến độ, retry và đưa lỗi lâu dài vào hàng chờ đối soát.
-5. Rebuild projection từ dữ liệu authoritative nếu từng consumer bị bỏ lỡ.
+1. Apply the state change at the source of truth.
+2. Ensure a corresponding **durable update signal** can be emitted or reconstructed.
+3. Consumers process the signal for each v1/v2 projection.
+4. Persist progress, retry failures, and route persistent errors to a reconciliation queue.
+5. Rebuild projections from authoritative data if a consumer falls behind or misses events.
 
 ```mermaid
 sequenceDiagram
@@ -174,68 +174,68 @@ sequenceDiagram
     participant V2 as Projection v2
     participant REC as Reconciler
 
-    API->>SRC: Chuyển trạng thái Order O1, version 8
-    SRC-->>API: Ghi nguồn sự thật được xác nhận
-    Note over SRC,EVT: Cần cơ chế bảo đảm việc thay đổi sẽ được phát hiện/phát lại
+    API->>SRC: Transition Order O1, version 8
+    SRC-->>API: Source-of-truth write acknowledged
+    Note over SRC,EVT: Mechanism required so changes are reliably captured/replayed
     SRC-->>EVT: Change version 8
-    EVT->>V1: Áp dụng O1 v8
-    EVT->>V2: Áp dụng O1 v8
-    Note over EVT,V2: Nếu lỗi: retry cùng event ID
-    REC->>SRC: Quét/đối chiếu trạng thái authoritative
-    REC->>V2: Bù những bản ghi thiếu hoặc lỗi phiên bản
+    EVT->>V1: Apply O1 v8
+    EVT->>V2: Apply O1 v8
+    Note over EVT,V2: On failure: retry with same event ID
+    REC->>SRC: Scan/compare authoritative state
+    REC->>V2: Repair missing or stale-version records
 ```
 
-**Khoảng trống nguy hiểm:** Nếu làm tuần tự `ordersByIdRepository.save(order)` rồi `kafkaTemplate.send(event)`, ứng dụng có thể chết sau save nhưng trước send. Việc phát ra hai nơi mà không có commit chung không tự bảo đảm “không mất event”.
+**Dangerous gap:** Executing `ordersByIdRepository.save(order)` followed sequentially by `kafkaTemplate.send(event)` lets the application crash after `save` and before `send`. Writing to two places without a shared commit does not guarantee "zero lost events."
 
-Các lựa chọn cần đánh giá theo hệ đang có:
+Options to evaluate based on your stack:
 
-- **Transactional outbox tại nguồn có phạm vi atomic thực sự:** ghi business mutation và bản ghi event trong cùng đơn vị commit được hỗ trợ. Cassandra không mặc định cho phép hai partition tùy ý được ghi như một transaction JDBC có rollback; cách thiết kế outbox phải chứng minh chính xác phạm vi bảo đảm của nó.
-- **CDC / change stream:** thu thập thay đổi từ một nguồn có khả năng phát lại và retention phù hợp. Với Cassandra, phải xác minh connector, phiên bản, cách nắm offset, node failures, lọc thay đổi và tình huống pipeline tạm ngừng; CDC không tự giải quyết mọi lỗi mất/sai thứ tự.
-- **Event log làm nguồn sự thật:** ghi một event bền vững trước, sau đó dựng cả `orders_by_id` và các projection; yêu cầu thiết kế lại chuỗi ghi và tính nhất quán.
-- **Quét đối soát từ authoritative table:** cung cấp lưới an toàn kể cả khi một số tín hiệu không phát thành công. Việc quét phải được phân tải, checkpoint và không gây quá tải Cassandra.
+- **Transactional outbox at the source with genuine atomic scope:** write the business mutation and the event record in the same supported commit unit. Cassandra does not allow two arbitrary partitions to be written like a rollbackable JDBC transaction; any outbox design must prove its exact atomicity boundary.
+- **CDC / change stream:** capture changes from a replayable source with adequate retention. With Cassandra, verify the connector, version, offset tracking, node failures, change filtering, and pipeline pauses; CDC does not automatically solve every lost or out-of-order issue.
+- **Event log as source of truth:** append a durable event first, then materialize both `orders_by_id` and projections; requires redesigning the write pipeline and consistency model.
+- **Reconciliation scan from authoritative table:** provides a safety net even if some signals fail to publish. Scans must be load-throttled, checkpointed, and gentle on Cassandra.
 
-Không nên hứa “exactly once end-to-end” chỉ nhờ một message broker. Thực tế thường chọn **at-least-once delivery + idempotent projection + repair/reconciliation**, với các giới hạn được ghi rõ.
+Never promise "end-to-end exactly-once" solely because of a message broker. In practice, systems choose **at-least-once delivery + idempotent projections + repair/reconciliation**, with clearly documented bounds.
 
-### 3.3. CQL BATCH giúp được đến đâu?
+### 3.3. How Far Does CQL `BATCH` Help?
 
-Cassandra có `BEGIN BATCH` để nhóm mutation. **Logged batch** có batch log phục vụ việc hoàn tất các mutation khi một số replica/đường ghi gặp lỗi; **unlogged batch** không có bảo đảm khôi phục nhờ batch log ở nhiều partition. Phạm vi atomicity, isolation và hiệu năng còn phụ thuộc việc mutation nằm trong cùng hay khác partition cùng phiên bản Cassandra.
+Cassandra provides `BEGIN BATCH` to group mutations. A **logged batch** uses a batch log to drive completion of mutations when some replicas/write paths fail; an **unlogged batch** lacks batch-log recovery guarantees across partitions. Atomicity, isolation, and performance boundaries still depend on whether mutations share a partition and on the Cassandra version.
 
-Với các bảng v1 và v2 có partition key khác nhau:
+Across v1 and v2 tables with different partition keys:
 
-- Batch **không** cung cấp isolation/rollback đa partition tương đương transaction quan hệ.
-- Một client đọc hai bảng ngay trong thời gian ghi có thể nhìn thấy trạng thái trung gian.
-- Batch không làm side effect như Kafka/HTTP/payment thành một phần của cùng commit.
-- Batch trải nhiều partition làm coordinator và batchlog chịu tải; không dùng batch lớn để thay thế thiết kế pipeline.
-- Nếu cần kiểm soát tranh chấp bằng `IF ...`, không được giả định có thể biến các điều kiện phân tán thành một transaction CAS đa partition tùy ý.
+- A batch **does not** provide multi-partition isolation/rollback equivalent to a relational transaction.
+- A client reading both tables mid-write can observe intermediate state.
+- A batch cannot include external side effects like Kafka, HTTP, or payments in the same commit.
+- Multi-partition batches add coordinator and batchlog overhead; never use large batches as a substitute for proper pipeline design.
+- If contention control via `IF ...` is needed, do not assume distributed conditions can be combined into an arbitrary multi-partition CAS transaction.
 
-Vì thế, batch có thể phù hợp một số mutation có quan hệ chặt và cần bảo đảm batch đã được tài liệu phiên bản xác nhận, nhưng **không thay thế** phiên bản hóa, retry và đối soát khi chuyển dữ liệu lâu dài.
+Therefore, batches may suit tightly coupled mutations within documented version guarantees, but they **do not replace** versioning, retries, and reconciliation over a long-lived migration.
 
-## 4. Khi backfill gặp cập nhật trực tiếp: vấn đề sai thứ tự
+## 4. When Backfill Meets Live Updates: The Out-of-Order Problem
 
-Giả sử dữ liệu nguồn đang ở version 7 khi job backfill đọc. Trong lúc đó, API cập nhật đơn lên version 8 và event v8 được ghi v2 trước. Sau đó job backfill mới ghi bản v7 sang v2.
+Suppose the source is at version 7 when the backfill job reads it. Meanwhile, the API updates the order to version 8 and the v8 event is written to v2 first. Only afterward does the backfill job write the v7 record to v2.
 
 ```text
-Thời điểm  Nguồn sự thật             Projection v2
-T0         Order O1, version 7       chưa có
-T1         Backfill đọc O1 v7        chưa có
-T2         API cập nhật O1 v8        chưa có
-T3         Consumer ghi O1 v8        O1 version 8
-T4         Backfill ghi O1 v7        O1 version 7  <-- SAI nếu ghi đè mù
+Time       Source of Truth           Projection v2
+T0         Order O1, version 7       not present
+T1         Backfill reads O1 v7      not present
+T2         API updates O1 v8         not present
+T3         Consumer writes O1 v8     O1 version 8
+T4         Backfill writes O1 v7     O1 version 7  <-- WRONG if blind overwrite
 ```
 
-Nếu dùng `INSERT`/`UPDATE` thường mà không có điều kiện, bản cũ **có thể ghi đè bản mới** tùy mutation timestamp và quy tắc giải quyết xung đột của Cassandra. Không thể dùng “event đến trước” hoặc “request hoàn tất sau” làm thứ tự nghiệp vụ một cách an toàn. Cassandra áp dụng semantics timestamp ở mức cell, nên đọc `version` lớn hơn không tự ngăn một write khác ghi nội dung cũ.
+With unconditional `INSERT`/`UPDATE`, the older snapshot **can overwrite the newer record**, depending on mutation timestamps and Cassandra's conflict resolution rules. "Event arrived first" or "request finished later" cannot safely define business ordering. Cassandra applies timestamp semantics per cell, so reading a higher `version` does not stop another write from overwriting with old content.
 
-### 4.1. Bản cập nhật phải có version đơn điệu
+### 4.1. Updates Must Carry a Monotonic Version
 
-Với cùng `order_id`, giả sử nguồn sự thật chỉ chấp nhận chuyển:
+For a given `order_id`, suppose the source of truth only permits transitions:
 
 ```text
 CREATED (v1) -> PAID (v2) -> SHIPPED (v3) -> DELIVERED (v4)
 ```
 
-Một projection nên chỉ nhận một snapshot có `version` **cao hơn** trạng thái nó đang giữ. Nếu event v3 đến trước v2, projection có thể nhận v3 và sau đó bỏ v2; việc này chỉ an toàn nếu v3 mang **trạng thái đầy đủ** cần cho projection. Nếu event chỉ chứa “set một field X”, còn v2 thay field Y, bỏ v2 sẽ làm mất Y.
+A projection should accept a snapshot only if its `version` is **higher** than the state it currently holds. If event v3 arrives before v2, the projection can apply v3 and later ignore v2; this is safe only when v3 carries the **complete state** needed for the projection. If events were partial diffs like "set field X" while v2 changed field Y, skipping v2 would lose Y.
 
-Để quyết định hai cập nhật cạnh tranh cùng một order, nguồn `orders_by_id` cũng phải có cơ chế cấp version đáng tin cậy. Một cách là **CQL conditional update/LWT** theo `order_id`, chẳng hạn:
+To arbitrate two concurrent updates to the same order, the `orders_by_id` source must also assign versions reliably. One approach is **CQL conditional update/LWT** by `order_id`, for example:
 
 ```sql
 UPDATE orders_by_id
@@ -246,38 +246,38 @@ WHERE order_id = ?
 IF version = 2;
 ```
 
-Truy vấn này minh họa optimistic concurrency: chỉ đổi trạng thái nếu phiên bản hiện tại đúng như dự kiến. Ứng dụng phải kiểm tra kết quả `[applied]`, xử lý xung đột và timeout. Tạo `version = old + 1` ở hai service thread độc lập mà không có CAS/điều phối phù hợp **không đủ** để bảo đảm version đơn điệu trên nguồn sự thật.
+This illustrates optimistic concurrency: transition state only if the current version matches expectations. The application must inspect `[applied]` and handle conflicts and timeouts. Computing `version = old + 1` in two independent service threads without CAS or proper coordination **is not enough** to guarantee monotonic versions on the source of truth.
 
-### 4.2. Dùng conditional write để chặn cập nhật cũ ở projection
+### 4.2. Using Conditional Writes to Block Stale Updates in the Projection
 
-Với Cassandra, một projection có thể dùng **LWT** (`INSERT ... IF NOT EXISTS`, `UPDATE ... IF version = ?`) để kiểm tra/ghi trong phạm vi khóa tranh chấp. Cần thiết kế sao cho tất cả cập nhật cho cùng hàng projection đi đến cùng primary key.
+In Cassandra, a projection can use **LWT** (`INSERT ... IF NOT EXISTS`, `UPDATE ... IF version = ?`) to check and write within the contended row/partition key. Design the flow so every update for the same projection row targets the exact same primary key.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận snapshot {order_id, version, state}"] --> B["Tính khóa projection và đọc version hiện tại"]
-    B --> C{"Có hàng chưa?"}
-    C -->|Chưa| D["INSERT ... IF NOT EXISTS"]
-    D -->|applied| E["Hoàn tất"]
+    A["Receive snapshot {order_id, version, state}"] --> B["Compute projection key and read current version"]
+    B --> C{"Row exists?"}
+    C -->|No| D["INSERT ... IF NOT EXISTS"]
+    D -->|applied| E["Done"]
     D -->|not applied| B
-    C -->|Có| F{"Version hiện tại >= version event?"}
-    F -->|Có| E
-    F -->|Không| G["UPDATE ... IF version = phiên bản vừa đọc"]
+    C -->|Yes| F{"Current version >= event version?"}
+    F -->|Yes| E
+    F -->|No| G["UPDATE ... IF version = observed version"]
     G -->|applied| E
     G -->|not applied| B
-    G -.-> H["Timeout: kết quả chưa rõ"]
+    G -.-> H["Timeout: outcome uncertain"]
     D -.-> H
-    H --> I["Đọc lại, retry có giới hạn hoặc đưa vào đối soát"]
+    H --> I["Re-read, bounded retry, or send to reconciliation"]
 ```
 
-Nếu không muốn trả chi phí Paxos/LWT trên từng projection, có thể cân nhắc partitioning của stream để giữ thứ tự cho một key, consumer xử lý tuần tự, dùng deterministic write timestamps **với điều kiện và giới hạn đã được chứng minh**, hoặc rebuild định kỳ từ nguồn. Mỗi hướng có chi phí và rủi ro riêng, đặc biệt khi khôi phục consumer hoặc thay đổi số partition của broker. **Không coi một sequence number lưu trong một cột thường là khóa CAS**: phải thực sự dùng cơ chế đồng thời đúng.
+If you prefer not to pay Paxos/LWT overhead on every projection write, consider stream partitioning to preserve per-key order, sequential consumer processing, deterministic write timestamps **under proven conditions and bounds**, or periodic rebuilds from source. Each choice carries its own cost and risks, especially during consumer rebalancing or broker partition count changes. **Never treat a sequence number stored in a regular column as a CAS lock**: you must actually enforce concurrency control.
 
-## 5. Ví dụ Java Driver: projector v2 chấp nhận phiên bản mới hơn
+## 5. Java Driver Example: v2 Projector Accepting Only Newer Versions
 
-Để thấy rõ bản chất thao tác conditional write, ví dụ sau dùng `CqlSession` của Java Driver được Spring quản lý. Trong dự án, có thể đặt nó bên cạnh `CassandraRepository` và `CassandraTemplate`; việc dùng driver trực tiếp phù hợp khi cần đọc `[applied]` và kiểm soát consistency/serial consistency.
+To make conditional write mechanics explicit, the example below uses a Spring-managed Java Driver `CqlSession`. In a project, this can sit alongside `CassandraRepository` and `CassandraTemplate`; using the driver directly fits well when you need `[applied]` and explicit consistency/serial consistency control.
 
-Đây là **ví dụ tập trung vào một hàng projection có khóa không thay đổi**, với event chứa *full-state snapshot* của `status`, `version` và các trường định danh. Phần thay đổi khóa, xóa và phát event bền vững sẽ được xử lý riêng ở các mục sau.
+This **example focuses on a single projection row with an immutable key**, where events carry a *full-state snapshot* of `status`, `version`, and key fields. Key changes, deletes, and durable event emission are covered separately in later sections.
 
 ```java
 import java.time.Instant;
@@ -299,7 +299,7 @@ public record OrderSnapshot(
 }
 ```
 
-Writer cho bảng v2:
+Writer for the v2 table:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -370,24 +370,24 @@ public class OrderV2ProjectionWriter {
                 if (session.execute(create).wasApplied()) {
                     return;
                 }
-                // Một worker khác đã tạo hàng trước: đọc lại.
+                // Another worker created the row first: re-read.
                 continue;
             }
 
             long observedVersion = current.getLong("version");
 
             if (observedVersion > event.version()) {
-                return; // Snapshot đến muộn, không được ghi đè.
+                return; // Late snapshot, must not overwrite.
             }
 
             if (observedVersion == event.version()) {
                 if (!Objects.equals(
                         current.getString("status"), event.status())) {
                     throw new IllegalStateException(
-                            "Cùng version nhưng payload khác: "
+                            "Same version but different payload: "
                                     + event.orderId());
                 }
-                return; // Event được giao lặp; kết quả đã có.
+                return; // Duplicate delivery; outcome already persisted.
             }
 
             BoundStatement change = advance.bind(
@@ -402,207 +402,207 @@ public class OrderV2ProjectionWriter {
             if (session.execute(change).wasApplied()) {
                 return;
             }
-            // CAS thua cuộc đua: đọc version mới và thử lại.
+            // Lost CAS race: re-read newer version and retry.
         }
 
         throw new IllegalStateException(
-                "Projection cạnh tranh quá mức; cần retry/đối soát: "
+                "Excessive projection contention; needs retry/reconciliation: "
                         + event.orderId());
     }
 }
 ```
 
-#### Phân tích ví dụ
+#### Analyzing the Example
 
-- `PreparedStatement` được tạo khi writer khởi tạo, tái sử dụng qua các event; mỗi event tạo `BoundStatement` riêng và bind đầy đủ partition key.
-- `INSERT ... IF NOT EXISTS` chỉ tạo hàng nếu chưa có; `UPDATE ... IF version = ?` chỉ tiến lên từ version vừa đọc. LWT cho phép phân xử cạnh tranh **trong phạm vi hàng/partition được điều kiện hóa**.
-- Nếu event v8 vào trước backfill v7 thì hàng v2 đang có version 8; backfill v7 bị bỏ qua.
-- Nếu event v8 đến hai lần, lần sau nhìn thấy version 8 và không tạo lại thay đổi.
-- Nếu hai worker cùng đọc version 7, chỉ một conditional update dựa trên version 7 thắng; worker còn lại đọc lại và xét version mới.
-- `LOCAL_QUORUM` và `LOCAL_SERIAL` là **giả định cho một data center** có topology/RF thích hợp, cần điều chỉnh theo deployment. Chúng không bảo đảm commit nguyên tử sang v1 hoặc source.
-- `MAX_ATTEMPTS` tránh vòng lặp vô hạn khi contention cao. Ngoài code mẫu cần backoff, retry có giới hạn, logging/metric và hàng chờ retry bền vững.
-- Nếu `session.execute(...)` ném timeout, **không** thể kết luận LWT chưa áp dụng; caller phải giữ event và retry/reconcile. Code mẫu chủ động để exception đi lên để pipeline bên ngoài xử lý.
-- Nếu dùng Spring WebFlux/reactive, không chạy `session.execute` đồng bộ trên event-loop; dùng API bất đồng bộ/reactive tương ứng.
-- `createdAt` và `customerId` ở đây là **thuộc tính định danh không đổi**. Nếu chúng có thể thay đổi, việc thêm hàng mới chưa loại bỏ hàng cũ; cần một workflow di chuyển khóa riêng.
+- `PreparedStatement`s are prepared once when the writer initializes and reused across events; each event creates a `BoundStatement` binding the full partition key.
+- `INSERT ... IF NOT EXISTS` creates the row only if absent; `UPDATE ... IF version = ?` advances only from the observed version. LWT arbitrates contention **within the conditioned row/partition scope**.
+- If event v8 arrives before backfill v7, the v2 row already holds version 8; backfill v7 is skipped.
+- If event v8 arrives twice, the second delivery sees version 8 and performs no mutation.
+- If two workers both read version 7, only one conditional update conditioned on version 7 succeeds; the other re-reads and evaluates the new version.
+- `LOCAL_QUORUM` and `LOCAL_SERIAL` assume a **single-datacenter** topology/RF configuration and must be tuned to your deployment. They do not guarantee atomic commits across v1 or the source.
+- `MAX_ATTEMPTS` avoids infinite loops under heavy contention. Beyond this sample, add backoff, bounded retries, logging/metrics, and a durable retry queue.
+- If `session.execute(...)` throws a timeout, you **cannot** assume the LWT did not apply; the caller must retain the event and retry/reconcile. The sample intentionally lets exceptions propagate so the outer pipeline handles them.
+- If using Spring WebFlux/reactive stacks, never run synchronous `session.execute` on the event loop; use the corresponding async/reactive API.
+- `createdAt` and `customerId` are treated here as **immutable identity attributes**. If they can change, inserting a new row does not remove the old row; a separate key-relocation workflow is required.
 
-Điểm cuối cùng rất quan trọng: **LWT ở bảng v2 chỉ bảo vệ thứ tự cập nhật cho bảng v2**. Nó không làm `orders_by_id` và v1/v2 cập nhật nguyên tử; hệ thống vẫn cần cơ chế duy trì event và đối soát.
+The final point is critical: **LWT on v2 protects update ordering only on v2**. It does not make `orders_by_id` and v1/v2 atomic; the system still needs durable events and reconciliation.
 
-### 5.1. Những trường hợp cần xử lý bổ sung
+### 5.1. Additional Edge Cases to Handle
 
-| Tình huống | Điều xảy ra | Biện pháp cần thiết |
+| Scenario | What Happens | Required Measure |
 | --- | --- | --- |
-| Event v9 đến trước v8 | v9 tạo/cập nhật bảng v2; v8 đến sau. | Full-state snapshot với version đơn điệu cho phép bỏ v8. |
-| Hai event khác nhau cùng version | Có lỗi cấp version hoặc duplicate chứa payload mâu thuẫn. | Phát hiện conflict, cảnh báo và đối soát từ authoritative; không âm thầm nhận một bên. |
-| Timeout lúc `IF NOT EXISTS` | Hàng có thể đã được tạo nhưng client không nhận response. | Đọc lại cùng khóa, phân loại theo `version`/nội dung, retry cùng event ID. |
-| Worker chết sau khi ghi v1 nhưng trước v2 | Hai projection tạm lệch. | Event vẫn có thể phát lại, hoặc reconciler kiểm tra v2 và ghi bù. |
-| Version đã tăng ở source nhưng event mất vĩnh viễn | v2 có thể dừng ở trạng thái cũ. | Có cơ chế phát event bền vững được kiểm chứng và định kỳ so sánh source. |
-| `customerId` hoặc `createdAt` sửa | Khóa v2 thay đổi, bản cũ còn nằm ở partition khác. | Event mang old key/new key, dọn bản cũ an toàn và đối soát membership. |
-| Event là delta chứ không phải snapshot | Bỏ một event cũ có thể làm mất một phần trạng thái. | Dùng log có thứ tự/offset, dedup delta hoặc chuyển thành full snapshot. |
+| Event v9 arrives before v8 | v9 creates/updates v2; v8 arrives later. | Full-state snapshot with monotonic version safely discards v8. |
+| Two distinct events share the same version | Version-assignment bug or conflicting duplicate payloads. | Detect conflict, alert, and reconcile from authoritative source; never silently pick one. |
+| Timeout during `IF NOT EXISTS` | Row may have been created while client missed response. | Re-read same key, classify by `version`/content, retry with same event ID. |
+| Worker dies after writing v1 but before v2 | Projections temporarily diverge. | Event stays replayable, or reconciler inspects v2 and backfills. |
+| Version incremented in source, event permanently lost | v2 remains stuck on old state. | Verified durable event emission plus periodic source reconciliation. |
+| `customerId` or `createdAt` edited | v2 key changes while old row remains in another partition. | Event carries old key/new key; safely clean old row and reconcile membership. |
+| Event is a delta rather than a snapshot | Skipping an old event drops part of the state. | Use ordered/offset logs, dedup deltas, or convert to full snapshots. |
 
-## 6. Phải xử lý riêng việc đổi khóa và xóa dữ liệu
+## 6. Key Changes and Deletions Must Be Handled Separately
 
-### 6.1. Một bản ghi chuyển sang partition khác
+### 6.1. A Record Moves to a Different Partition
 
-Nếu đơn hàng được chuyển từ khách A sang khách B, hàng v2 có khóa:
+If an order moves from customer A to customer B, the v2 row keys are:
 
 ```text
 Old key: (customer_A, "2026-11", created_at, order_id)
 New key: (customer_B, "2026-11", created_at, order_id)
 ```
 
-Upsert ở new key **không xóa** old key. Kết quả có thể là đơn hàng xuất hiện trong cả lịch sử A và B. Bản cập nhật cần mang đủ **old key và new key**, hoặc hệ thống có thể tra key cũ từ nguồn authoritative/event lịch sử để dọn đúng.
+Upserting at the new key **does not delete** the old key. The order could end up appearing in both A's and B's histories. The update must carry both **old key and new key**, or the system must look up the old key from the authoritative source/event history to clean it up properly.
 
-Một chiến lược chuyển đổi:
+A relocation strategy:
 
-1. Ghi trạng thái authoritative với version và khóa mới bằng cơ chế đồng thời phù hợp.
-2. Phát event mô tả sự thay đổi thuộc tính khóa và định danh version.
-3. Dựng hoặc cập nhật hàng dưới new key.
-4. Đánh dấu/delete hàng dưới old key với cơ chế chống thao tác cũ làm “hồi sinh” dữ liệu.
-5. Đối soát rằng chỉ đúng biểu diễn hợp lệ còn được hiển thị.
+1. Write the authoritative state with the new version and key using proper concurrency control.
+2. Emit an event describing the key-attribute change and version.
+3. Create or update the row under the new key.
+4. Mark/delete the row under the old key with protection against stale operations "resurrecting" data.
+5. Reconcile so only the valid representation remains visible.
 
-Hai bước 3–4 ở hai partition có thể tạm thời lệch, nên API hoặc reconciler phải có chính sách cho giai đoạn chuyển tiếp. LWT ở new key **không bảo vệ** old key khỏi một worker đến muộn rồi ghi lại dữ liệu cũ.
+Steps 3 and 4 touch two partitions and can briefly diverge, so APIs or reconcilers need a policy for the transition window. LWT on the new key **does not protect** the old key from a late worker rewriting stale data.
 
-### 6.2. Deletion marker, TTL và tombstone
+### 6.2. Deletion Markers, TTL, and Tombstones
 
-Giả sử một đơn đã hủy ở version 10. Nếu xóa vật lý hàng v2 ngay lập tức, một event v9 đến muộn có thể `INSERT ... IF NOT EXISTS` và **tạo lại hàng đã xóa**. Để giữ thông tin thứ tự, có thể lưu một **terminal state** như `CANCELLED` hoặc `DELETED` cùng `version = 10` và chỉ xóa vật lý theo chính sách retention.
+Suppose an order is cancelled at version 10. If you physically delete the v2 row immediately, a late v9 event could run `INSERT ... IF NOT EXISTS` and **recreate the deleted row**. To retain ordering metadata, store a **terminal state** such as `CANCELLED` or `DELETED` with `version = 10` and physically purge only on a retention schedule.
 
-Cassandra sử dụng **tombstone** cho thao tác xóa và TTL hết hạn; không phải mọi tombstone đều tồn tại vĩnh viễn. Nếu ứng dụng cần chống tái xuất hiện bản ghi từ event chậm, việc giữ marker phải kéo dài hơn **toàn bộ cửa sổ retry, event retention, backfill, reprocessing và recovery**. Chỉ tăng `gc_grace_seconds` không thay thế được chính sách lifecycle/anti-entropy repair.
+Cassandra uses **tombstones** for deletes and expired TTLs; not all tombstones live forever. If the application must block resurrection from delayed events, marker retention must exceed **the full retry, event retention, backfill, reprocessing, and recovery window**. Simply raising `gc_grace_seconds` is no substitute for lifecycle and anti-entropy repair policies.
 
-Nếu buộc phải xóa dữ liệu vì yêu cầu riêng tư, không thể vô thời hạn lưu payload cũ ở marker. Khi đó cần thiết kế một **sổ theo dõi xóa có giới hạn dữ liệu**, watermark hoặc cơ chế kiểm tra authoritative phù hợp để không replay dữ liệu bị xóa. Backup, CDC, cache và mọi projection cũng phải tuân theo chính sách xóa.
+If privacy rules force immediate data erasure, you cannot keep old payloads in a marker indefinitely. In that case, design a **data-minimized deletion ledger**, watermark, or authoritative check so deleted records are never replayed. Backups, CDC, caches, and all projections must obey the deletion policy as well.
 
-### 6.3. Cẩn trọng với timestamp và cập nhật từng cột
+### 6.3. Beware of Timestamps and Partial-Column Updates
 
-Cassandra giải quyết xung đột ghi thông thường dựa trên **write timestamp** và quy tắc reconciliation ở mức cell. Nếu một consumer cập nhật `status` nhưng consumer khác cập nhật `version` bằng mutation riêng, đọc projection có thể thấy một tổ hợp cột không mong muốn.
+Cassandra resolves standard write conflicts using **write timestamps** and cell-level reconciliation. If one consumer updates `status` while another updates `version` in a separate mutation, projection readers can observe an inconsistent combination of columns.
 
-Đừng viết logic:
+Never write logic like:
 
 ```java
 if (event.version() > repository.findById(key).get().getVersion()) {
-    repository.save(convert(event)); // Không có điều kiện nguyên tử.
+    repository.save(convert(event)); // Not an atomic check.
 }
 ```
 
-Đây là mẫu **read-then-write race**; giữa hai dòng có thể có worker khác thay version. Cần CAS, serialized stream được bảo đảm hoặc một chiến lược ghi có tính giao hoán đã chứng minh. Nếu dùng `USING TIMESTAMP` để cưỡng bức thứ tự, phải hiểu đầy đủ timestamp của mọi cột, tombstone, TTL và xung đột phiên bản; cách đó không tự tạo transaction giữa các partition.
+This is a **read-then-write race**; between those two lines, another worker can update the version. Use CAS, a guaranteed serialized stream, or a proven commutative write strategy. If using `USING TIMESTAMP` to force ordering, thoroughly account for every column's timestamp, tombstones, TTLs, and version conflicts; it does not create cross-partition transactions either.
 
-## 7. Backfill dữ liệu cũ mà không chặn luồng ghi
+## 7. Backfilling Old Data Without Blocking Writes
 
-Backfill là việc đọc dữ liệu đã tồn tại ở nguồn và tạo các hàng projection mới. Nó có thể kéo dài hàng giờ hoặc ngày; trong lúc đó ứng dụng vẫn tạo và cập nhật đơn hàng.
+Backfilling reads existing source records and populates new projection rows. It can run for hours or days while the application continues creating and updating orders.
 
-### 7.1. Một trình tự chuyển đổi an toàn hơn
+### 7.1. A Safer Transition Sequence
 
-1. **Tạo schema v2:** kiểm tra keyspace, partition key, clustering order, data type, TTL và compaction.
-2. **Bật luồng cập nhật mới:** từ thời điểm đã xác định, mọi thay đổi ở authoritative phải có thể được tiêu thụ/replay vào v2; luồng v1 vẫn phục vụ.
-3. **Ghi nhận checkpoint/watermark:** dùng offset hoặc mốc nguồn có semantics rõ, không lấy wall-clock tại API làm bằng chứng đủ về thứ tự.
-4. **Chạy backfill:** đọc nguồn theo những phần có giới hạn; biến đổi sang full-state snapshot có version rồi dùng conditional apply.
-5. **Tiếp tục catch-up:** consumer xử lý mọi thay đổi phát sinh trong lúc quét, kể cả retry/lặp/sai thứ tự.
-6. **Đối soát độc lập:** so sánh authoritative và v2, sửa thiếu/sai, đo projection lag.
-7. **Chuyển shadow read / một phần traffic:** so kết quả của v1 và v2 theo cùng điều kiện truy vấn.
-8. **Mở đọc v2 theo cờ cấu hình:** tiếp tục duy trì v1 đủ lâu để rollback.
-9. **Kết thúc migration:** chỉ dừng ghi v1 và dọn tài nguyên khi không còn consumer/ứng dụng cũ phụ thuộc.
+1. **Create v2 schema:** verify keyspace, partition key, clustering order, data types, TTLs, and compaction.
+2. **Enable the new update stream:** from a defined point onward, every authoritative change must be consumable/replayable into v2; v1 continues serving.
+3. **Record checkpoint/watermark:** use offsets or source markers with clear semantics, not API wall-clock time as proof of ordering.
+4. **Run backfill:** read the source in bounded segments; convert to versioned full-state snapshots and apply conditionally.
+5. **Continue catch-up:** consumers process all changes emitted during the scan, including retries, duplicates, and out-of-order deliveries.
+6. **Independent reconciliation:** compare authoritative source and v2, repair missing/wrong rows, and measure projection lag.
+7. **Shadow read / partial traffic shift:** compare v1 and v2 outputs under identical query conditions.
+8. **Enable v2 reads via feature flag:** keep maintaining v1 long enough for rollback.
+9. **Conclude migration:** stop v1 writes and clean up resources only once zero legacy consumers/apps remain dependent.
 
 ```mermaid
 flowchart TD
-    A["Create table v2"] --> B["Bật capture/update stream tới v2"]
-    B --> C["Lấy watermark và khởi chạy backfill"]
-    C --> D["Backfill từng range + giới hạn tải"]
+    A["Create table v2"] --> B["Enable capture/update stream to v2"]
+    B --> C["Take watermark and start backfill"]
+    C --> D["Backfill per range + load throttling"]
     B --> E["Consume live changes / replay"]
-    D --> F["Conditional merge theo version"]
+    D --> F["Version-based conditional merge"]
     E --> F
-    F --> G["Catch-up và reconciliation"]
-    G --> H{"Lag, parity và SLO đạt?"}
-    H -->|Chưa| G
-    H -->|Đạt| I["Shadow read / canary"]
-    I --> J{"Kết quả và tải đạt?"}
-    J -->|Chưa| G
-    J -->|Đạt| K["Chuyển đọc v2"]
-    K --> L["Duy trì v1 trong rollback window"]
-    L --> M["Dừng ghi v1, cleanup theo kế hoạch"]
+    F --> G["Catch-up and reconciliation"]
+    G --> H{"Lag, parity, and SLOs met?"}
+    H -->|No| G
+    H -->|Yes| I["Shadow read / canary"]
+    I --> J{"Results and load healthy?"}
+    J -->|No| G
+    J -->|Yes| K["Switch reads to v2"]
+    K --> L["Maintain v1 through rollback window"]
+    L --> M["Stop v1 writes, planned cleanup"]
 ```
 
-Nếu luồng event dùng CDC, cần chắc rằng retention/cursor của CDC tồn tại **đủ lâu** cho toàn bộ backfill và những gián đoạn có thể xảy ra. Nếu cửa sổ retention không đủ, có thể không còn event để bắt kịp; khi đó phải dùng đối soát đầy đủ hoặc khởi động lại một đợt backfill với hợp đồng rõ.
+If the event stream relies on CDC, make sure CDC retention/cursors last **long enough** for the entire backfill plus potential outages. If retention expires before catch-up, events are no longer available; you must perform full reconciliation or restart a backfill under a clear contract.
 
-### 7.2. Không quét toàn bộ bảng bằng một request không giới hạn
+### 7.2. Never Scan the Entire Table with an Unbounded Request
 
-Một bảng lớn phân tán theo token không nên được quét bằng `SELECT * FROM orders_by_id` không có chiến lược phân vùng, paging và rate limit. Thay vào đó, dùng cơ chế được hỗ trợ như **Spark Cassandra Connector**, công cụ quét theo token range hoặc pipeline chuyên dụng, có checkpoint và giới hạn đồng thời.
+A large token-distributed table should never be scanned with an unpartitioned, unpaginated, unthrottled `SELECT * FROM orders_by_id`. Instead, use supported tooling such as the **Spark Cassandra Connector**, token-range scan tools, or a dedicated pipeline with checkpoints and bounded concurrency.
 
-Ở mức ý tưởng:
+Conceptually:
 
 ```text
-for each token range được phân công:
-    while còn dữ liệu:
-        đọc một page giới hạn từ nguồn
-        for mỗi order:
-            tạo full-state snapshot + version + stable ID
-            ghi v2 theo chính sách idempotent/conditional
-        lưu checkpoint khi page đã được xử lý bền vững
-    đánh dấu range hoàn tất
+for each assigned token range:
+    while data remains:
+        read one bounded page from source
+        for each order:
+            build full-state snapshot + version + stable ID
+            write v2 using idempotent/conditional policy
+        save checkpoint once page is durably processed
+    mark range complete
 ```
 
-Cần chú ý:
+Key precautions:
 
-- **Phân tán tải:** nhiều worker nhưng giới hạn concurrency để không gây hot partition, timeout hoặc ảnh hưởng p99 ứng dụng.
-- **Checkpoint:** checkpoint chỉ được tiến khi dữ liệu hoặc tác vụ có thể phát lại đã được xác nhận; worker crash sau write trước checkpoint thì replay là bình thường.
-- **Paging state:** thuộc query/driver và có giới hạn vòng đời; không lưu một token paging state rồi giả định có thể tiếp tục vô thời hạn qua mọi thay đổi schema/topology/phiên bản.
-- **Thay đổi đồng thời:** quét nhiều token range không mặc nhiên tạo snapshot toàn cụm. Cần live stream + merge theo version hoặc một nguồn snapshot có semantics rõ.
-- **Cột TTL:** nếu backfill tạo mutation mới mà bỏ qua remaining TTL/expiration, bản ghi có thể sống lâu hơn nguồn; cần chính sách phù hợp.
-- **Schema thay đổi:** không đổi định dạng event/nguồn đang đọc giữa job mà không version hóa và kiểm soát compatibility.
+- **Distribute load:** run multiple workers with bounded concurrency to avoid hot partitions, timeouts, or hurting application p99.
+- **Checkpointing:** advance checkpoints only once data or replayable work is confirmed; if a worker crashes after writing and before checkpointing, replaying is safe.
+- **Paging state:** tied to a specific query/driver and has a limited lifecycle; never persist a paging token expecting to resume indefinitely across schema, topology, or version changes.
+- **Concurrent modifications:** scanning multiple token ranges does not produce an atomic cluster snapshot. Combine with a live stream + version-based merge, or a snapshot source with clear semantics.
+- **TTL columns:** if backfill issues fresh mutations ignoring remaining TTL/expiration, records can outlive the source; define an explicit policy.
+- **Schema changes:** do not change the source/event format mid-job without versioning and compatibility controls.
 
-### 7.3. Watermark và version giải quyết các vấn đề khác nhau
+### 7.3. Watermarks and Versions Solve Different Problems
 
-**Watermark/offset** cho biết pipeline đã xử lý tới đâu trên một nguồn event hoặc một phân đoạn. **Entity version** cho biết một event có mới hơn trạng thái projection **của cùng order** hay không.
+A **watermark/offset** indicates how far the pipeline has progressed through an event source or segment. An **entity version** indicates whether an event is newer than the projection state **for that same order**.
 
-Không thể lấy một timestamp wall-clock toàn hệ thống rồi mặc định mọi node đã publish đủ event trước thời điểm đó. Một event có thể được tạo trước nhưng publish sau, hoặc một partition của broker có offset thấp trong khi partition khác đã rất cao.
+You cannot pick a system-wide wall-clock timestamp and assume every node published all events prior to that instant. An event might be created earlier but published later, or one broker partition might still sit at a low offset while another is far ahead.
 
-Để tuyên bố “đã catch up”, cần mô tả rõ:
+Before declaring "caught up," explicitly verify:
 
-- Nguồn event có bao nhiêu partition/stream và checkpoint của từng partition.
-- Có in-flight event hoặc dead-letter/retry backlog không.
-- Projection `version` có khớp authoritative tại các mẫu và toàn bộ tập cần bảo đảm không.
-- Có event nào bị mất do retention, lỗi kết nối hoặc failover không.
-- Dữ liệu phát sinh trong khoảng backfill có thể được replay bao lâu.
+- How many event partitions/streams exist and the checkpoint of each.
+- Whether any in-flight events or dead-letter/retry backlogs remain.
+- Whether projection `version` matches the authoritative source across samples and the required scope.
+- Whether any events were dropped due to retention expiry, disconnects, or failovers.
+- How far back events generated during backfill can still be replayed.
 
-## 8. Đối soát giữa các biểu diễn
+## 8. Reconciliation Across Representations
 
-Đối soát (*reconciliation*) là cơ chế chủ động phát hiện và sửa dữ liệu không hội tụ. Nếu chỉ ghi cả hai bảng rồi đo “đa số request thành công”, ứng dụng có thể bỏ sót đơn hàng mà không biết.
+*Reconciliation* proactively detects and repairs non-convergent data. If you only write to both tables and measure "most requests succeeded," the application can silently drop orders without anyone noticing.
 
-### 8.1. Những chỉ số nên so sánh
+### 8.1. Signals to Compare
 
-| Trường hợp | Kiểm tra | Ý nghĩa |
+| Case | Check | Meaning |
 | --- | --- | --- |
-| Missing row | `order_id` có ở authoritative nhưng thiếu ở v2. | Ghi bù hoặc xem lại quy tắc retention/visibility. |
-| Extra row | v2 còn hàng mà authoritative không còn coi hợp lệ. | Có thể là di chuyển khóa, xóa chưa phát hoặc replay event cũ. |
-| Stale version | `version_v2 < version_source`. | Pipeline lag, event bị thiếu hoặc backfill/consumer lỗi. |
-| Future/conflicting version | `version_v2 > version_source` hoặc cùng version nhưng payload khác. | Bất biến cấp version/hợp đồng event bị phá vỡ; cần điều tra. |
-| Key mismatch | Bucket v2 không khớp `created_at`/UTC rule, sai customer. | Logic biến đổi hoặc dữ liệu cũ bị sửa khóa. |
-| Value mismatch | Cùng key/version nhưng `status` hoặc trường quan trọng khác lệch. | Converter, schema, write timestamp hoặc bug projector. |
-| Duplicate logical entity | Một `order_id` xuất hiện ở nhiều bucket hoặc nhiều owner khi không được phép. | Di chuyển khóa chưa cleanup hoặc event out-of-order. |
+| Missing row | `order_id` exists in authoritative source but missing in v2. | Backfill gap or retention/visibility rule issue. |
+| Extra row | v2 holds a row the authoritative source no longer considers valid. | Uncleaned key relocation, unpropagated delete, or stale replay. |
+| Stale version | `version_v2 < version_source`. | Pipeline lag, dropped event, or failed backfill/consumer. |
+| Future/conflicting version | `version_v2 > version_source` or same version with differing payload. | Broken version-assignment invariant/event contract; investigate immediately. |
+| Key mismatch | v2 bucket mismatches `created_at`/UTC rule or wrong customer. | Transformation bug or edited source key. |
+| Value mismatch | Same key/version yet `status` or critical fields differ. | Converter, schema, write timestamp, or projector bug. |
+| Duplicate logical entity | One `order_id` appears in multiple buckets or owners when disallowed. | Uncleaned key move or out-of-order events. |
 
-Không chỉ so sánh **số lượng hàng**. Hai bảng có cùng count nhưng thiếu một bản ghi và thừa một bản ghi khác vẫn sai. Với dữ liệu lớn, có thể so sánh theo bucket và tập ID/hash có tính xác minh, sau đó truy chiếu chi tiết trường hợp lệch; phải có khả năng chạy lại job và cập nhật chính sách sửa lỗi.
+Do not compare only **row counts**. Two tables with identical counts can still miss one record and carry an extra one. For large datasets, compare by bucket and verifiable ID/hash sets, then drill down into mismatches; reconciliation jobs must be re-runnable and support configurable repair policies.
 
-### 8.2. Đối soát nên sửa theo chiều nào?
+### 8.2. Which Direction Should Reconciliation Repair?
 
-Vì đã xác định `orders_by_id` là authoritative, khi phát hiện v2 chậm hơn hoặc thiếu, reconciler nên tái tạo snapshot từ source rồi gọi cùng projector idempotent. Không “sửa nguồn theo bảng v2” chỉ vì v2 tình cờ có timestamp ghi mới hơn; điều đó có thể lật ngược logic nghiệp vụ.
+Because `orders_by_id` is the authoritative source, when v2 lags or lacks data, the reconciler should rebuild a snapshot from the source and invoke the same idempotent projector. Never "fix the source to match v2" merely because v2 happens to have a newer write timestamp; doing so can invert business state.
 
-Đối với event có version **vượt nguồn** hoặc payload cùng version khác nhau, nên đưa vào hàng chờ điều tra, không âm thầm overwrite. Đây có thể là lỗi nghiêm trọng trong cơ chế cấp version hoặc nguồn sự thật bị restore về snapshot cũ.
+Events showing a version **ahead of the source** or differing payloads for the same version should go to an investigation queue rather than being silently overwritten. That usually signals a serious bug in version generation or a source restored from an older backup.
 
-### 8.3. Kiểm soát tác động của reconciler
+### 8.3. Controlling Reconciler Impact
 
-Reconciliation toàn bảng có thể tốn disk, network và CPU tương tự một đợt quét lớn. Nên:
+Full-table reconciliation consumes disk, network, and CPU comparable to a large scan. To keep it safe:
 
-1. Chạy theo bucket/token range, có checkpoint và rate limit.
-2. Ưu tiên vùng dữ liệu mới hoặc quan trọng cho nghiệp vụ, nhưng vẫn bao phủ dữ liệu cũ theo chính sách.
-3. Dùng metric lag và mismatch để xác định phạm vi cần quét sâu.
-4. Tách đường kiểm tra và đường sửa để có thể quan sát trước khi thay đổi nhiều hàng.
-5. Lưu các lỗi lặp khó sửa cùng mẫu dữ liệu đã ẩn thông tin nhạy cảm để chẩn đoán.
-6. Có cơ chế tạm dừng khi ứng dụng vượt SLO, nhất là lúc Cassandra repair/backup/compaction nặng.
+1. Run by bucket/token range with checkpoints and rate limits.
+2. Prioritize recent or business-critical data ranges while still covering older data per policy.
+3. Use lag and mismatch metrics to target deep scans.
+4. Separate audit-only checks from repair writes so anomalies can be inspected before mass updates.
+5. Record recurring hard-to-fix failures with anonymized sample metadata for diagnosis.
+6. Support pausing whenever the application breaches SLOs, especially during heavy Cassandra repairs, backups, or compactions.
 
-## 9. Chuyển đọc sang v2 mà không phá hợp đồng API
+## 9. Switching Reads to v2 Without Breaking the API Contract
 
-Sơ đồ dữ liệu v2 tốt hơn về kích thước partition, nhưng nó **thay đổi cách đọc**. Với v1, danh sách toàn bộ đơn của một khách nằm trong một partition; với v2, đơn nằm ở nhiều bucket tháng.
+The v2 layout improves partition sizing, yet **changes how reads work**. In v1, a customer's entire order list sits in one partition; in v2, orders span multiple monthly buckets.
 
-### 9.1. Ví dụ cách đọc v1 và v2
+### 9.1. Comparing v1 and v2 Read Queries
 
-Query v1:
+v1 query:
 
 ```sql
 SELECT created_at, order_id, status
@@ -611,7 +611,7 @@ WHERE customer_id = ?
 LIMIT 50;
 ```
 
-Query v2 cho một tháng:
+v2 query for a single month:
 
 ```sql
 SELECT created_at, order_id, status, version
@@ -621,246 +621,246 @@ WHERE customer_id = ?
 LIMIT 50;
 ```
 
-Để liệt kê **50 đơn gần nhất trên nhiều tháng**, code v2 phải quyết định bucket bắt đầu, đi tiếp sang tháng trước nếu chưa đủ hàng, đảm bảo thứ tự toàn cục và cung cấp cursor gồm vị trí bucket cùng paging state/khóa tiếp theo thích hợp. Không thể copy nguyên query v1 rồi thay tên bảng.
+To list the **50 newest orders across multiple months**, v2 code must choose the starting bucket, continue into prior months if fewer than 50 rows are found, preserve global ordering, and return a cursor encoding the bucket position plus appropriate paging state/next key. You cannot simply copy the v1 query and swap the table name.
 
-### 9.2. Paging trong giai đoạn chuyển đổi
+### 9.2. Paging During Transition
 
-Cần kiểm tra những trường hợp sau:
+Test these edge cases explicitly:
 
-- Khách có đúng 50 đơn ở tháng hiện tại, và còn nhiều đơn tháng trước.
-- Hai đơn có cùng `created_at` nhưng khác `order_id`.
-- Một bucket đang được backfill dở dang trong khi API shadow read.
-- Đơn mới được tạo giữa page 1 và page 2.
-- Dữ liệu được chuyển owner hoặc xóa trong lúc người dùng đang phân trang.
-- Paging state cũ từ bảng v1 được gửi lại sau khi API chuyển sang v2.
+- Customer has exactly 50 orders in the current month and more orders in prior months.
+- Two orders share the same `created_at` with different `order_id`s.
+- A bucket is mid-backfill while the API runs shadow reads.
+- A new order is created between page 1 and page 2.
+- An order changes owner or is deleted while the user is paging.
+- A legacy v1 paging state is submitted after the API switches to v2.
 
-Không nên gửi raw paging state của v1 trực tiếp sang câu truy vấn v2. Cursor API cần có **version của kiểu đọc**, bucket, khóa phân trang và/hoặc paging state được quản lý theo query shape. Nếu một client đang giữ cursor v1 khi cutover, hợp đồng API cần quy định tiếp tục v1 trong rollback window, buộc bắt đầu lại hoặc chuyển cursor theo chiến lược đã kiểm thử.
+Never pass a raw v1 paging state directly into a v2 query. The API cursor should carry a **read-path version**, bucket, pagination key, and/or query-scoped paging state. If a client holds a v1 cursor during cutover, the API contract must define whether to keep routing to v1 within the rollback window, force restart from page 1, or translate cursors using a tested strategy.
 
-### 9.3. Shadow read và canary
+### 9.3. Shadow Reads and Canary
 
-Khi luồng ghi v2 đã bắt kịp, có thể chạy **shadow read**: với một phần nhỏ request đọc v1, thực thi thêm query v2 ngoài đường phản hồi chính để so sánh. Việc này không nên tự nhân đôi mọi request lúc tải cao.
+Once the v2 write stream has caught up, run **shadow reads**: for a small fraction of v1 read requests, issue the v2 query out-of-band without changing the primary response and compare outputs. Avoid blindly doubling every request under peak load.
 
-Cần chuẩn hóa kết quả trước khi so:
+Normalize outputs before comparing:
 
-- Cùng điều kiện lọc, khoảng thời gian và thứ tự.
-- Cùng chính sách ẩn đơn hủy/đã xóa.
-- Cùng semantics cursor/page size.
-- Cùng độ trễ cho phép giữa nguồn authoritative và projection.
-- So sánh ID, version, trạng thái và số lượng; xem sai lệch thuộc dữ liệu hay pagination.
+- Identical filter conditions, time ranges, and sort orders.
+- Identical rules for hiding cancelled/deleted orders.
+- Identical cursor/page-size semantics.
+- Account for allowed lag between authoritative source and projection.
+- Compare IDs, versions, statuses, and counts; separate data mismatches from pagination differences.
 
-Sau shadow read, bật v2 cho **canary** theo tỷ lệ traffic nhỏ hoặc một nhóm tenant ổn định. Theo dõi p50/p95/p99, timeout/unavailable, số bucket bị truy cập, partition size, paging errors, mismatch rate và số request đọc fallback.
+After shadow reads pass, enable v2 for a **canary** slice of traffic or a stable tenant cohort. Monitor p50/p95/p99, timeouts/unavailables, buckets queried per request, partition sizes, paging errors, mismatch rates, and fallback read counts.
 
-## 10. Cutover, rollback và dọn đường cũ
+## 10. Cutover, Rollback, and Cleaning Up the Old Path
 
-Một kế hoạch cutover nên có các giai đoạn độc lập:
+A cutover plan should separate distinct stages:
 
-| Giai đoạn | Ghi source | Ghi v1 | Ghi v2 | Đọc production |
+| Stage | Write Source | Write v1 | Write v2 | Production Reads |
 | --- | --- | --- | --- | --- |
-| A. Chuẩn bị schema | Có | Có | Chưa hoặc thử nghiệm | v1 |
-| B. Bật đồng bộ | Có | Có | Có, từ event/bridge | v1 |
-| C. Backfill + catch-up | Có | Có | Có + backfill | v1; shadow v2 |
-| D. Canary | Có | Có | Có | Một phần v2, phần còn lại v1 |
-| E. Cutover | Có | Có | Có | v2 |
-| F. Hết cửa sổ rollback | Có | Dừng có điều kiện | Có | v2 |
-| G. Cleanup | Có | Chỉ lưu theo retention hoặc xóa sau khi chứng minh an toàn | Có | v2 |
+| A. Schema prep | Yes | Yes | No or test only | v1 |
+| B. Enable sync | Yes | Yes | Yes, via event/bridge | v1 |
+| C. Backfill + catch-up | Yes | Yes | Yes + backfill | v1; shadow v2 |
+| D. Canary | Yes | Yes | Yes | Partial v2, rest v1 |
+| E. Cutover | Yes | Yes | Yes | v2 |
+| F. Rollback window ends | Yes | Conditionally stopped | Yes | v2 |
+| G. Cleanup | Yes | Retain per policy or drop once proven safe | Yes | v2 |
 
-### 10.1. Điều kiện được phép cutover
+### 10.1. Criteria to Permit Cutover
 
-Không dùng “backfill đã chạy 100%” làm điều kiện duy nhất. Cần đồng thời xác minh:
+Never use "backfill reached 100%" as the sole gate. Verify all of the following together:
 
-1. Mọi token range/bucket yêu cầu đã được quét và có checkpoint bền vững.
-2. Live event đã catch up đến watermark được định nghĩa và không có khoảng mất dữ liệu.
-3. Reconciliation đạt ngưỡng parity theo ID/version/payload; các sai lệch quan trọng đã được xử lý.
-4. Shadow read/canary trả kết quả đúng với paging và điều kiện lọc.
-5. Độ trễ, throughput và partition size của v2 đạt SLO dưới tải đại diện.
-6. Có feature flag/route để quay lại v1, và **v1 vẫn tiếp tục được cập nhật** trong cửa sổ rollback.
-7. On-call, dashboard, cảnh báo và runbook đã bao phủ cả pipeline mới.
+1. All required token ranges/buckets have been scanned with durable checkpoints.
+2. Live events have caught up to the defined watermark with zero data gaps.
+3. Reconciliation meets parity thresholds by ID/version/payload; critical discrepancies are resolved.
+4. Shadow reads/canary return accurate results including pagination and filters.
+5. v2 latency, throughput, and partition sizes meet SLOs under representative load.
+6. A feature flag/route exists to revert to v1, and **v1 continues receiving updates** throughout the rollback window.
+7. On-call, dashboards, alerts, and runbooks cover the new pipeline.
 
-### 10.2. Rollback là chuyển hướng đọc, không phải xóa bảng v2
+### 10.2. Rollback Means Rerouting Reads, Not Dropping v2
 
-Nếu canary v2 gặp lỗi, cách quay lại nhanh thường là **đổi read routing về v1**. Không cần xóa v2 ngay: giữ event pipeline, tiếp tục sửa dữ liệu v2 và tìm nguyên nhân. Nếu đã dừng ghi v1 hoặc xóa v1, rollback sẽ khó hơn nhiều; vì vậy thời điểm ngừng duy trì bảng cũ phải đi sau giai đoạn quan sát ổn định được chấp thuận.
+If the v2 canary hits bugs, the fast recovery path is **routing reads back to v1**. Do not drop v2 immediately: keep the event pipeline running, fix v2 data, and diagnose root cause. If v1 writes were already stopped or v1 was dropped, rolling back becomes much harder; therefore, retiring the old table must wait until after an approved stability observation window.
 
-Nếu API đã phát sinh hành vi mới phụ thuộc dữ liệu chỉ có ở v2, rollback có thể cần chuyển đổi thêm hoặc không khả thi bằng một feature flag. Hợp đồng backward compatibility phải được thiết kế trước, đặc biệt với những thay đổi data type hoặc ý nghĩa trường.
+If the API introduced new behavior relying on fields present only in v2, rollback may require additional translation or may not be achievable with a single flag. Backward-compatibility contracts must be designed upfront, especially for type or field-meaning changes.
 
-### 10.3. Khi nào xóa v1?
+### 10.3. When Can v1 Be Deleted?
 
-Chỉ xem xét dọn sau khi biết:
+Consider cleanup only after confirming:
 
-- Không còn phiên bản ứng dụng hoặc batch job tiêu thụ v1.
-- Không còn cursor/page token v1 trong cửa sổ hỗ trợ.
-- V2 đã chạy ổn định đủ lâu và có khả năng rebuild/restore.
-- Các sự kiện đến muộn và backfill/repair jobs liên quan v1 đã được xử lý.
-- Cơ chế backup/retention đáp ứng yêu cầu audit và khôi phục.
-- Lệnh drop table hoặc xóa dữ liệu được lên kế hoạch, duyệt và chạy riêng theo chính sách vận hành.
+- No application versions or batch jobs consume v1.
+- No v1 cursors/page tokens remain within the supported window.
+- v2 has run stably long enough and has proven rebuild/restore procedures.
+- Late events and v1-related backfill/repair jobs are finished.
+- Backups/retention satisfy audit and recovery policies.
+- Dropping tables or purging data is planned, reviewed, and executed separately per operational policy.
 
-Với migration, **cleanup là một thay đổi triển khai riêng có rủi ro**, không nên gộp vào lần bật read v2.
+In migrations, **cleanup is a separate risky deployment**, never bundled into enabling v2 reads.
 
-## 11. Hiệu năng và consistency khi ghi nhiều biểu diễn
+## 11. Performance and Consistency When Writing Multiple Representations
 
-Ghi thêm v2 không miễn phí. Mỗi đơn mới hoặc cập nhật trạng thái có thể phát sinh write tới source, v1, v2, event pipeline và reconciler. Nếu dùng LWT ở projection, thêm độ trễ/CPU/network từ giao thức đồng thuận. Nếu backfill chạy đồng thời, lượng ghi có thể tăng đáng kể.
+Writing to v2 is not free. Every new order or status update can trigger writes to source, v1, v2, the event pipeline, and the reconciler. Using LWT on projections adds consensus latency, CPU, and network traffic. Concurrent backfills amplify write load further.
 
-| Chi phí | Nguyên nhân | Cách kiểm soát |
+| Cost | Cause | Mitigation |
 | --- | --- | --- |
-| Write amplification | Một thay đổi nghiệp vụ tạo nhiều mutation/bản sao. | Giới hạn số projection, loại bỏ biểu diễn không cần thiết sau rollback window. |
-| Paxos/LWT contention | Nhiều worker cạnh tranh cập nhật cùng khóa/version. | Chọn key routing và concurrency phù hợp; đánh giá serialized stream. |
-| Hot partition | Mọi ghi của một khách lớn tập trung vào partition v1 hoặc bucket v2. | Phân tích kích thước partition, thiết kế bucket/shard phù hợp query. |
-| Disk/compaction/tombstone | Upsert, TTL, xóa và backfill làm tăng SSTable/tombstone. | Giám sát compaction, TTL và retention; hạn chế rewrite vô ích. |
-| Read amplification | API v2 phải đọc nhiều bucket thay vì một partition. | Xây dựng cursor/bucket index thích hợp, giới hạn số bucket/request. |
-| Catch-up lag | Event ingress vượt khả năng projector. | Batch xử lý hợp lý, tăng worker có kiểm soát, theo dõi queue và retry. |
-| Cluster overload | Backfill cạnh tranh với API, repair hoặc backup. | Token-range throttle, quota, tách lịch và ngưỡng dừng. |
+| Write amplification | One business change produces multiple mutations/copies. | Limit projection count; retire unneeded views after rollback window. |
+| Paxos/LWT contention | Multiple workers updating the same key/version concurrently. | Partition key routing and bound concurrency; evaluate serialized streams. |
+| Hot partitions | Heavy customer writes hit one v1 partition or v2 bucket. | Analyze partition sizes; design query-appropriate buckets/sharding. |
+| Disk/compaction/tombstones | Upserts, TTLs, deletes, and backfills grow SSTables/tombstones. | Monitor compaction, TTL, and retention; avoid redundant rewrites. |
+| Read amplification | v2 API queries multiple buckets instead of one partition. | Build proper cursors/bucket indexes; cap buckets per request. |
+| Catch-up lag | Event ingress outpaces projector throughput. | Batch sensibly, scale workers with care, monitor queues and retries. |
+| Cluster overload | Backfill competes with APIs, repairs, or backups. | Token-range throttling, quotas, separate schedules, and halt thresholds. |
 
-Consistency level như `LOCAL_QUORUM` giúp xác định mức replica phản hồi theo topology, nhưng **không** tạo transaction giữa source, v1 và v2. Quorum cũng không tự ngăn một event version cũ ghi đè một event mới nếu mutation không có điều kiện.
+Consistency levels like `LOCAL_QUORUM` control replica acknowledgment per topology, yet **do not** create a transaction spanning source, v1, and v2. Quorum also cannot stop an older event version from overwriting a newer one if writes are unconditional.
 
-Trong thời gian migration, phải đo **độ trễ của source write** riêng với **projection lag**. Nếu thiết kế API trả thành công sau khi source write bền vững nhưng projection cập nhật bất đồng bộ, người dùng có thể nhìn thấy trạng thái cũ trong một khoảng ngắn. Nếu sản phẩm cần “read-your-writes” ngay sau một hành động, cần thiết kế đường đọc authoritative, waiting-on-version hoặc cơ chế consistency có hợp đồng rõ; không che khác biệt bằng một sleep cố định.
+During migration, measure **source write latency** separately from **projection lag**. If an API returns success once the source write is durable while projections update asynchronously, users may briefly see stale views. If the product requires immediate "read-your-writes" after an action, build an authoritative read path, version waiting, or an explicit consistency contract—never paper over the gap with a fixed `sleep`.
 
-## 12. Quan sát và xử lý sự cố trong giai đoạn chuyển đổi
+## 12. Observability and Incident Handling During Transition
 
-Nên gắn cho mỗi mutation ít nhất `operation_id`, `order_id`, `version` và loại biểu diễn dự kiến cần cập nhật. Không nhất thiết log giá trị khóa thô nếu chứa dữ liệu cá nhân; có thể dùng hashed ID hoặc sampling có kiểm soát.
+Attach at least `operation_id`, `order_id`, `version`, and target representation type to each mutation. Avoid logging raw keys if they contain PII; use hashed IDs or controlled sampling instead.
 
-### 12.1. Metric tối thiểu
+### 12.1. Minimum Metrics
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question It Answers |
 | --- | --- |
-| `source_change_rate` | Có bao nhiêu mutation hợp lệ tại nguồn mỗi phút? |
-| `event_capture_lag` | Bao lâu sau source write thì tín hiệu cập nhật đi vào pipeline? |
-| `projection_apply_success_total` theo version/schema | v1/v2 đang chấp nhận bao nhiêu mutation? |
-| `projection_stale_event_total` | Có bao nhiêu event đến muộn và bị bỏ theo version? |
-| `projection_cas_conflict_total` | Có contention/worker overlap làm tăng LWT retries không? |
-| `projection_apply_error_total` và retry queue | Event lỗi còn được giữ và tái phát không? |
-| `projection_lag_seconds` | Bản ghi mới nhất/quan trọng ở v2 chậm bao xa so với source? |
-| `backfill_ranges_completed`, `backfill_failed_ranges` | Quét đủ toàn bộ phạm vi cần chuyển chưa? |
-| `reconciliation_mismatch_total` theo loại | Missing, stale, extra, value mismatch đang tăng hay giảm? |
-| `shadow_read_mismatch_rate` | Kết quả API v1/v2 đã tương đương theo hợp đồng chưa? |
-| `read_p95/p99` và `write_p95/p99` | Backfill, LWT và nhiều bucket có làm vượt SLO không? |
+| `source_change_rate` | How many valid source mutations happen per minute? |
+| `event_capture_lag` | How long after source write does the update signal enter the pipeline? |
+| `projection_apply_success_total` by version/schema | How many mutations are v1/v2 applying? |
+| `projection_stale_event_total` | How many late events are discarded by version checks? |
+| `projection_cas_conflict_total` | Is contention/worker overlap driving up LWT retries? |
+| `projection_apply_error_total` and retry queue | Are failed events retained and retried? |
+| `projection_lag_seconds` | How far behind source are the latest/critical records in v2? |
+| `backfill_ranges_completed`, `backfill_failed_ranges` | Has the full target scope been scanned? |
+| `reconciliation_mismatch_total` by category | Are missing, stale, extra, and value mismatches rising or falling? |
+| `shadow_read_mismatch_rate` | Do v1 and v2 API responses match contractually? |
+| `read_p95/p99` and `write_p95/p99` | Are backfill, LWT, and multi-bucket reads breaching SLOs? |
 
-Tên metric là **gợi ý thiết kế**, không phải tên mặc định do Spring Boot hoặc Java Driver xuất sẵn. Hệ thống cần tích hợp Micrometer/Actuator, worker metrics, broker metrics và Cassandra metrics thực tế theo phiên bản.
+These metric names are **design suggestions**, not built-in defaults exported by Spring Boot or the Java Driver. Integrate Micrometer/Actuator, worker metrics, broker metrics, and actual Cassandra metrics appropriate to your versions.
 
-### 12.2. Ma trận lỗi và hướng phục hồi
+### 12.2. Failure and Recovery Matrix
 
-| Lỗi | Trạng thái có thể xảy ra | Cách phục hồi |
+| Failure | Possible State | Recovery Action |
 | --- | --- | --- |
-| Source write timeout | Chưa biết mutation source đã áp dụng hay chưa. | Đọc/hòa giải bằng operation ID, cùng version và consistency phù hợp. |
-| Source đã ghi nhưng event chưa phát | Projection không có thay đổi mới. | Outbox/CDC có phạm vi bảo đảm, hoặc reconciler quét source bù. |
-| Event phát lặp | Consumer nhìn cùng version nhiều lần. | Idempotent apply; không tạo side effect lặp. |
-| Event v9 đến trước v8 | Projection có thể nhận event cũ sau mới. | Version-aware conditional write; full-state snapshot. |
-| Worker chết sau khi ghi v1 | v2 có thể thiếu dữ liệu. | Retry/replay từng projection, checkpoint bền vững. |
-| Backfill đè event live | Hàng v2 bị lùi version. | Chặn bằng version CAS/ordering đã chứng minh và chạy đối soát. |
-| Lỗi đổi khóa | Một đơn hiện ở hai partition. | Old-key cleanup, membership reconciliation, sự kiện old/new key. |
-| CDC retention hết | Không còn đoạn event để catch up. | Quét đối soát lại, thiết lập watermark mới theo runbook. |
-| Cutover gây lỗi paging | Cursor cũ không phù hợp query v2. | Đưa đọc về v1, sửa cursor versioning; tiếp tục dual projection. |
-| Cluster đang repair/backup | p99/timeout/backfill lag tăng. | Throttle backfill/concurrency, bảo vệ SLO và lịch vận hành. |
+| Source write timeout | Unknown whether source mutation applied. | Read/reconcile by operation ID, version, and suitable consistency. |
+| Source written, event never emitted | Projection lacks the latest change. | Outbox/CDC with verified guarantees, or source-scanning reconciler repair. |
+| Duplicate event delivery | Consumer sees the same version repeatedly. | Idempotent apply; zero duplicate side effects. |
+| Event v9 arrives before v8 | Projection may receive old event after new. | Version-aware conditional writes; full-state snapshots. |
+| Worker crashes after writing v1 | v2 may be missing data. | Per-projection retry/replay with durable checkpoints. |
+| Backfill overwrites live event | v2 row regresses in version. | Block via proven version CAS/ordering and run reconciliation. |
+| Key-relocation failure | One order appears in two partitions. | Old-key cleanup, membership reconciliation, old/new key events. |
+| CDC retention expires | Event segment gone before catch-up. | Re-run reconciliation scan; establish a new watermark per runbook. |
+| Cutover breaks pagination | Old cursor incompatible with v2 query. | Revert reads to v1, fix cursor versioning; keep dual projections running. |
+| Cluster running repair/backup | p99/timeouts/backfill lag climb. | Throttle backfill/concurrency; protect SLOs and maintenance windows. |
 
-## 13. Kiểm thử cần chứng minh điều gì?
+## 13. What Must Testing Prove?
 
-Một test unit kiểm tra hàm `monthBucket()` đúng định dạng chỉ là bước đầu. Khi migration có nhiều worker và CQL thật, cần integration test với Cassandra test để chứng minh tính chất đồng thời.
+A unit test checking that `monthBucket()` formats strings properly is only the start. When a migration involves multiple workers and real CQL, integration tests against test Cassandra are required to prove concurrency invariants.
 
-### 13.1. Các trường hợp tối thiểu
+### 13.1. Minimum Test Cases
 
-1. **Dữ liệu ban đầu:** backfill v1/v2 từ `orders_by_id` tạo đúng khóa mới và số lượng hàng.
-2. **Cập nhật bình thường:** source v1 -> v2; cả hai projection có trạng thái/version mới.
-3. **Giao lặp:** gửi cùng snapshot v8 hai lần, kết quả v2 vẫn v8, không có bản ghi trùng.
-4. **Sai thứ tự:** gửi v9 rồi v7/v8; projection cuối cùng là v9.
-5. **Backfill race:** backfill đọc v7, live v8 áp dụng trước, backfill v7 đến sau; v2 không lùi.
-6. **CAS race:** hai worker cùng đọc v7 và ghi v8/v9; logic retry cuối cùng giữ version lớn hơn.
-7. **Timeout không xác định:** giả lập mất response sau LWT, replay event với cùng ID; không nhân đôi tác dụng phụ.
-8. **Migration một phần:** v1 ghi thành công, v2 lỗi; worker hoặc reconciler sửa v2.
-9. **Chuyển khóa:** customer_id đổi; chỉ hàng ở khóa mới được coi hợp lệ sau cleanup và đối soát.
-10. **Hủy/xóa:** event cũ không làm đơn đã hủy xuất hiện lại sau khi xử lý terminal state.
-11. **Phân trang đa bucket:** đúng thứ tự, không bỏ sót/nhân đôi giữa các trang ở boundary.
-12. **Cutover/rollback:** chuyển read flag v2 -> v1 -> v2 khi cả hai projection vẫn được duy trì.
-13. **Schema và compatibility:** app bản cũ và mới cùng tồn tại mà không parse sai trường/enum.
-14. **Tải và vận hành:** có backfill + API traffic + repair/compaction, p95/p99 và lag vẫn trong giới hạn.
+1. **Initial dataset:** backfill v1/v2 from `orders_by_id` produces the right new keys and row counts.
+2. **Normal update:** source v1 -> v2; both projections reflect the new status/version.
+3. **Duplicate delivery:** send the same v8 snapshot twice; v2 stays at v8 with no duplicates.
+4. **Out-of-order:** send v9 then v7/v8; projection ends at v9.
+5. **Backfill race:** backfill reads v7, live v8 applies first, backfill v7 arrives later; v2 does not regress.
+6. **CAS race:** two workers both read v7 and write v8/v9; retry logic converges on the higher version.
+7. **Ambiguous timeout:** simulate dropped response after LWT, replay event with same ID; no doubled side effects.
+8. **Partial migration:** v1 write succeeds, v2 fails; worker or reconciler repairs v2.
+9. **Key relocation:** `customer_id` changes; only the row at the new key remains valid after cleanup and reconciliation.
+10. **Cancellation/deletion:** stale events do not resurrect a cancelled order once terminal state is recorded.
+11. **Multi-bucket paging:** correct sort order with no drops or duplicates across page/bucket boundaries.
+12. **Cutover/rollback:** toggle read flag v2 -> v1 -> v2 while both projections remain maintained.
+13. **Schema and compatibility:** old and new app versions coexist without misparsing fields/enums.
+14. **Load and operations:** under backfill + API traffic + repair/compaction, p95/p99 and lag stay within limits.
 
-### 13.2. Phân biệt môi trường test
+### 13.2. Distinguishing Test Environments
 
-| Loại test | Chứng minh được | Chưa chứng minh được |
+| Test Type | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| Unit test pure Java | Logic bucket, validate version, chọn luồng đọc/ghi, xử lý trạng thái. | Cassandra LWT, mapping, CQL và mạng. |
-| `@DataCassandraTest` + Cassandra test | Mapping/repository/template, CQL conditional write, hành vi một node. | Quorum đa replica, failover vùng mạng, tải production. |
-| Integration test có broker/CDC | Replay, duplicate, catch-up, retry queue, checkpoint. | Mọi trường hợp mất node nếu topology chưa đại diện. |
-| Concurrency/fault-injection trên cluster test | CAS contention, timeout, coordinator failover, ảnh hưởng consistency level. | RPO/RTO production nếu dữ liệu nhỏ hơn nhiều. |
-| Load test và shadow-read canary | Throughput, p99, hotspot, phân trang theo query thật. | Đúng tuyệt đối nếu thiếu đối soát dữ liệu. |
+| Pure Java unit tests | Bucket logic, version validation, read/write routing, state handling. | Cassandra LWT, mappings, CQL, and networking. |
+| `@DataCassandraTest` + test Cassandra | Mapping/repository/template, CQL conditional writes, single-node behavior. | Multi-replica quorum, cross-AZ failover, production scale. |
+| Integration tests with broker/CDC | Replays, duplicates, catch-up, retry queues, checkpoints. | All node-loss cases if topology is not representative. |
+| Concurrency/fault-injection on test cluster | CAS contention, timeouts, coordinator failover, consistency level effects. | Production RPO/RTO if dataset is tiny. |
+| Load tests and shadow-read canary | Throughput, p99, hotspots, real-query pagination. | Absolute correctness without data reconciliation. |
 
-Trong môi trường kiểm thử, chạy các thao tác destructive/backfill trên keyspace và cluster **cách ly**. Không dựa vào `@Transactional` để rollback Cassandra sau mỗi test.
+In tests, run destructive/backfill operations on **isolated** keyspaces and clusters. Never rely on `@Transactional` to roll back Cassandra state after each test.
 
-### 13.3. Tính chất bất biến (invariants) nên assert
+### 13.3. Invariants to Assert
 
-Có thể biểu diễn các bất biến để test/monitor:
+Express invariants to test and monitor:
 
 ```text
-I1: Mỗi order_id có một trạng thái authoritative hợp lệ.
-I2: Version authoritative tăng đơn điệu với mỗi cập nhật hợp lệ.
-I3: Với một khóa projection không đổi,
-    version_projection không giảm khi xử lý event cũ/lặp.
-I4: Khi pipeline đã bắt kịp và đối soát hoàn tất,
-    mọi order hợp lệ đều có đúng một biểu diễn mong muốn ở v2.
-I5: Cùng operation_id được xử lý lặp không tạo side effect lặp.
-I6: Trong rollback window, v1 vẫn phục vụ query với độ mới được cam kết.
-I7: Sau cutover, cursor/query v2 phục vụ đúng tập dữ liệu và thứ tự.
+I1: Every order_id has one valid authoritative state.
+I2: Authoritative version increases monotonically with each valid update.
+I3: For an unchanged projection key,
+    version_projection never decreases when processing stale/duplicate events.
+I4: Once the pipeline catches up and reconciliation finishes,
+    every valid order has exactly one expected representation in v2.
+I5: Repeatedly processing the same operation_id produces no duplicate side effects.
+I6: During the rollback window, v1 still serves queries within committed freshness.
+I7: After cutover, v2 cursors/queries serve the exact expected dataset and ordering.
 ```
 
-Lưu ý I4 là mục tiêu sau catch-up, không phải luôn đúng tức thì khi projection bất đồng bộ đang cập nhật. Bài test phải phân biệt **safety** (không làm version lùi hoặc sai chủ) và **liveness** (dữ liệu thiếu cuối cùng được bù).
+Note that I4 is a post-catch-up target, not an invariant that holds instantaneously while asynchronous projections are updating. Tests must distinguish **safety** (never regressing versions or corrupting owners) from **liveness** (missing data eventually gets repaired).
 
-## 14. Sai lầm phổ biến trong migration Cassandra
+## 14. Common Mistakes in Cassandra Migrations
 
-### 14.1. “Ghi thêm bảng là đã xong migration”
+### 14.1. "Writing to one more table finishes the migration"
 
-Ghi hai projection chỉ là cơ chế tạo bản sao. Nếu thiếu event/replay, failover và đối soát, sự cố nhỏ giữa hai lần ghi có thể làm một bản sao thiếu dữ liệu lâu dài.
+Dual-writing two projections only produces copies. Without events/replay, failover handling, and reconciliation, a brief glitch between two writes can leave one copy missing data permanently.
 
-### 14.2. “Dùng `@Transactional` để rollback cả hai bảng”
+### 14.2. "Using `@Transactional` to roll back both tables"
 
-Spring Data Cassandra không tự biến repository write qua nhiều partition thành transaction JDBC/JPA có rollback. Cần thiết kế nhất quán cuối cùng, cơ chế ghi điều kiện hoặc một nguồn transaction khác có bảo đảm thực sự.
+Spring Data Cassandra does not turn multi-partition repository writes into rollbackable JDBC/JPA transactions. Design for eventual consistency, conditional writes, or a source system with genuine transactional guarantees.
 
-### 14.3. “Bản ghi nào có timestamp mới hơn thì đúng hơn”
+### 14.3. "Whichever record has a newer timestamp is more accurate"
 
-Wall-clock của các producer/consumer có thể lệch. Cassandra last-write-wins theo timestamp của mutation không tương đương **version nghiệp vụ**. Đặt event version đơn điệu và kiểm tra cạnh tranh đúng cách.
+Producer and consumer wall clocks can skew. Cassandra last-write-wins on mutation timestamps is not **business versioning**. Enforce monotonic event versions and proper concurrency checks.
 
-### 14.4. “Backfill xong là v2 đã có mọi cập nhật”
+### 14.4. "Backfill finished means v2 has all updates"
 
-Backfill đọc tại nhiều thời điểm, không có snapshot toàn cluster tự động. Cập nhật xảy ra sau khi quét hoặc event bị trễ phải được catch up và đối soát.
+Backfill reads across multiple points in time, not an automatic cluster-wide snapshot. Updates occurring mid-scan or delayed events must be caught up and reconciled.
 
-### 14.5. “Số hàng v1 bằng v2 chứng minh dữ liệu giống nhau”
+### 14.5. "v1 row count equals v2 proves data matches"
 
-Count không phát hiện cùng version nhưng khác status, extra row và missing row bù nhau, hay order nằm sai bucket. Phải so key, version và payload theo mẫu và phạm vi đầy đủ phù hợp.
+Counts do not detect identical versions with different statuses, offsetting extra and missing rows, or orders placed in the wrong bucket. Verify keys, versions, and payloads across representative samples and full scopes.
 
-### 14.6. “LWT ở v2 là ACID transaction cho cả hệ thống”
+### 14.6. "LWT on v2 is an ACID transaction for the whole system"
 
-LWT chỉ giải quyết điều kiện của mutation trong phạm vi nó hỗ trợ. Nó không bao phủ hai projection khác partition, event broker hay payment API.
+LWT only enforces conditions on mutations within its supported scope. It does not span two projections in different partitions, an event broker, or a payment API.
 
-### 14.7. “Xóa hàng cũ ngay khi cutover”
+### 14.7. "Delete old rows right at cutover"
 
-Người dùng có thể còn cursor v1, ứng dụng cũ còn đọc v1, và rollback window chưa kết thúc. Cleanup phải là bước riêng sau khi đã chứng minh không còn dependency.
+Users may still hold v1 cursors, older app instances may still read v1, and the rollback window has not closed. Cleanup must be a separate phase after zero dependencies are proven.
 
-### 14.8. “Cứ thêm worker là sẽ hết lag”
+### 14.8. "Just add more workers to clear lag"
 
-Tăng số consumer có thể khiến contention trên cùng order/partition, LWT retries, disk I/O và p99 tăng. Phải đo số key nóng, số message trùng, concurrency thực và khả năng cluster trước khi scale.
+Adding consumers can amplify contention on the same order/partition, LWT retries, disk I/O, and p99 latency. Measure hot keys, duplicate rates, effective concurrency, and cluster headroom before scaling.
 
-## 15. Quy trình ra quyết định khi thêm biểu diễn mới
+## 15. Decision Process When Adding a New Representation
 
-Khi một nhóm yêu cầu đổi schema hoặc tạo bảng query mới trong Cassandra, có thể làm theo thứ tự:
+When a team needs a schema change or new query table in Cassandra, follow this order:
 
-1. **Xác định lý do thay đổi.** Query mới là gì? Partition key cũ sai ở đâu? Kích thước/hotspot thực tế, paging và SLO bị ảnh hưởng thế nào?
-2. **Vẽ tất cả biểu diễn.** Nêu nguồn authoritative, các bảng đọc, khóa định danh và luồng cập nhật.
-3. **Chốt hợp đồng thay đổi.** Chọn version, full-state snapshot hay delta, old/new key, deletion semantics và thời gian lưu event.
-4. **Chọn cơ chế duy trì cập nhật.** Direct dual write có retry/đối soát; hoặc event/CDC/outbox với khả năng phát lại đã kiểm chứng.
-5. **Định nghĩa thứ tự và idempotency.** Đảm bảo không lùi version khi event đến muộn, không mất tác dụng phụ khi retry.
-6. **Tạo schema và backfill có kiểm soát.** Thực thi theo token range/bucket, checkpoint, rate limit và quy trình xử lý lỗi.
-7. **Catch-up và đối soát.** Xác minh không có gaps, parity theo key/version/payload và lag trong SLO.
-8. **Shadow read, canary, cutover.** So sánh kết quả, test paging và hiệu năng; chuyển traffic có thể đảo ngược.
-9. **Duy trì rollback window.** Tiếp tục cập nhật v1, theo dõi lỗi và bảo đảm cursor/consumer cũ được hỗ trợ.
-10. **Cleanup riêng.** Chỉ dừng projection cũ sau khi các ràng buộc dữ liệu, vận hành và backup/retention đều được đáp ứng.
+1. **Clarify the reason for change.** What is the new query? Where does the old partition key fail? How are real partition sizes/hotspots, paging, and SLOs affected?
+2. **Diagram all representations.** List the authoritative source, read tables, identity keys, and update flows.
+3. **Lock down the change contract.** Decide on versions, full-state snapshots vs. deltas, old/new keys, deletion semantics, and event retention.
+4. **Choose the update-maintenance mechanism.** Direct dual-write with retries/reconciliation; or event/CDC/outbox with verified replayability.
+5. **Define ordering and idempotency.** Ensure late events cannot regress versions and retries cannot duplicate side effects.
+6. **Create schema and run controlled backfill.** Execute by token range/bucket with checkpoints, rate limits, and error handling.
+7. **Catch up and reconcile.** Confirm zero gaps, key/version/payload parity, and lag within SLO.
+8. **Shadow read, canary, cutover.** Compare results, verify paging and performance, and shift traffic reversibly.
+9. **Maintain the rollback window.** Keep updating v1, monitor errors, and support legacy cursors/consumers.
+10. **Separate cleanup.** Retire the old projection only after all data, operational, and backup/retention constraints are satisfied.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao thêm `month_bucket` vào primary key bắt buộc phải tạo một biểu diễn bảng mới thay vì chỉ `ALTER TABLE`?
-2. Lỗi nào xảy ra khi backfill version 7 ghi sau consumer version 8? Vì sao timestamp CQL không tự bảo đảm đúng thứ tự nghiệp vụ?
-3. Điều kiện nào khiến việc “giữ version lớn nhất” hợp lệ? Vì sao với delta event lại có thể sai?
-4. Nếu `orders_by_id` đã lưu nhưng event tới broker bị mất, cơ chế nào giúp v2 cuối cùng hội tụ?
-5. Vì sao `@Transactional` hoặc logged batch không tự giải quyết chuỗi ghi qua source + v1 + v2 + Kafka?
-6. Khi chuyển `customer_id` từ A sang B, chỉ upsert vào partition B có đủ không?
-7. Một operation timeout sau LWT thì retry phải làm gì trước khi kết luận không có mutation?
-8. Tại sao backfill 100% và số lượng hàng bằng nhau vẫn chưa đủ để mở read v2?
-9. API dùng paging state v1 cần xử lý thế nào sau khi đọc dữ liệu chuyển sang bucket v2?
-10. Khi nào được tắt ghi v1 và xóa bảng cũ để không đánh mất khả năng rollback?
+1. Why does adding `month_bucket` to the primary key require creating a new table representation instead of just `ALTER TABLE`?
+2. What bug occurs when a version 7 backfill writes after a version 8 consumer? Why do CQL timestamps not automatically guarantee business order?
+3. Under what condition is "keep the highest version" valid? Why can it fail with delta events?
+4. If `orders_by_id` persisted a change but the broker event was lost, what mechanism ensures v2 eventually converges?
+5. Why do `@Transactional` or logged batches not solve a write pipeline spanning source + v1 + v2 + Kafka?
+6. When moving `customer_id` from A to B, is upserting into partition B enough?
+7. After a timeout on an LWT operation, what must retry logic do before concluding no mutation occurred?
+8. Why are 100% backfill completion and matching row counts still insufficient to switch reads to v2?
+9. How must an API using v1 paging state behave after reads migrate to v2 buckets?
+10. When is it safe to stop writing v1 and drop the old table without losing rollback capability?
 
-**Điểm cần nắm:** Giai đoạn chuyển đổi giữa các biểu diễn dữ liệu Cassandra phải được thiết kế như **một quá trình đồng bộ có thể lặp, có thể đối soát và có thể đảo hướng đọc**. Spring Data Cassandra giúp truy cập repository, template và CQL, nhưng không tự cung cấp transaction ACID giữa nhiều partition hay tự phát lại thay đổi. Nguồn sự thật rõ ràng, event/version ổn định, xử lý cập nhật sai thứ tự, backfill có checkpoint, reconciliation và cutover theo SLO là nền tảng để tiến hóa schema mà vẫn giữ tính đúng đắn của hệ thống phân tán.
+**Key takeaway:** Transitioning between Cassandra data representations must be designed as **a repeatable, reconcilable, and read-reversible synchronization process**. Spring Data Cassandra provides repository, template, and CQL access, yet does not provide cross-partition ACID transactions or automatic change replay. A clear source of truth, stable events/versions, out-of-order handling, checkpointed backfills, reconciliation, and SLO-gated cutover form the foundation for evolving schemas while preserving distributed-system correctness.

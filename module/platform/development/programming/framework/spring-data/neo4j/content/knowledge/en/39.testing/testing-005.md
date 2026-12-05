@@ -1,37 +1,37 @@
-# Neo4j Test Harness và kết nối qua Bolt khi phù hợp
+# Neo4j Test Harness and Connecting Over Bolt When Appropriate
 
-Neo4j Test Harness giúp khởi động một Neo4j instance nhẹ ngay trong JVM của bài kiểm thử. Harness có thể mở Bolt endpoint để Neo4j Java Driver kết nối; nhờ đó Spring Data Neo4j (SDN) có thể chạy repository, template và `Neo4jClient` trên một database thật mà không cần cài Neo4j server riêng. Khi kiểm thử ứng dụng, cách làm này hữu ích cho mapping entity, relationship và Cypher. Tuy nhiên, harness vẫn là một instance cục bộ đơn lẻ; nếu cần xác minh Docker packaging, TLS, routing, cluster failover hoặc topology production, hãy dùng Testcontainers hay môi trường Neo4j tương ứng.
+Neo4j Test Harness starts a lightweight Neo4j instance directly inside the test JVM. The harness can open a Bolt endpoint for the Neo4j Java Driver to connect to; this allows Spring Data Neo4j (SDN) to run repositories, templates, and `Neo4jClient` against a real database without installing a separate Neo4j server. When testing an application, this approach is useful for entity mapping, relationships, and Cypher. However, the harness is still a single local instance; if you need to verify Docker packaging, TLS, routing, cluster failover, or production topology, use Testcontainers or a matching Neo4j environment.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ta dùng `Person`, `Movie` và `ACTED_IN` để dựng harness, kết nối SDN qua Bolt, viết repository integration test, quản lý fixture và chọn đúng công cụ cho từng mức kiểm thử.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. We use `Person`, `Movie`, and `ACTED_IN` to set up the harness, connect SDN over Bolt, write repository integration tests, manage fixtures, and choose the right tool for each test level.
 
-## 1. Test Harness giải quyết vấn đề gì?
+## 1. What Problem Does Test Harness Solve?
 
-Một unit test thuần Java có thể kiểm tra logic chuyển đổi hoặc validation mà không cần Neo4j. Nhưng các hành vi sau phụ thuộc database thực:
+A pure Java unit test can verify conversion or validation logic without Neo4j. However, the following behaviors depend on a real database:
 
-- SDN ánh xạ `@Node`, `@Relationship` và property sang graph như thế nào.
-- Repository method sinh Cypher có đúng với model và query mong muốn không.
-- Custom Cypher có hợp lệ và trả đúng shape để mapping không.
-- Constraint, index, transaction và relationship persistence hoạt động như dự kiến.
-- Neo4j Java Driver có thể kết nối và thực thi query qua Bolt hay không.
+- How SDN maps `@Node`, `@Relationship`, and properties to the graph.
+- Whether repository methods generate Cypher matching the intended model and query.
+- Whether custom Cypher is valid and returns the right shape for mapping.
+- Constraints, indexes, transactions, and relationship persistence working as expected.
+- Whether the Neo4j Java Driver can connect and execute queries over Bolt.
 
-Test Harness cung cấp một Neo4j instance dùng cho test, có thể cấu hình extension/procedure, fixture và Bolt endpoint. Nó phù hợp cho integration test nhanh, lặp lại được, chạy cùng JVM với test process.
+Test Harness provides a Neo4j instance for testing that can configure extensions/procedures, fixtures, and a Bolt endpoint. It is well suited for fast, repeatable integration tests running in the same JVM as the test process.
 
-Điểm quan trọng: SDN không gọi trực tiếp embedded kernel của Harness. SDN sử dụng Neo4j Java Driver; ứng dụng vẫn kết nối tới database bằng Bolt URI do Harness cung cấp. Vì vậy, test có thể xác minh cả đường đi từ repository qua Driver tới Bolt server.
+Key point: SDN does not call the Harness's embedded kernel directly. SDN uses the Neo4j Java Driver; the application still connects to the database via the Bolt URI exposed by the Harness. Thus, tests verify the entire path from repository through the Driver to the Bolt server.
 
-## 2. Chọn Test Harness, Testcontainers hay database dùng chung
+## 2. Choosing Test Harness, Testcontainers, or a Shared Database
 
-| Công cụ | Cách chạy | Phù hợp khi | Giới hạn chính |
+| Tool | How It Runs | Best Suited For | Main Limitation |
 |---|---|---|---|
-| Neo4j Test Harness | Neo4j chạy in-process trong JVM test | Test Cypher, mapping SDN, repository, procedure/extension và Bolt cục bộ | Không mô phỏng đầy đủ process/container/network/cluster production |
-| Neo4j Testcontainers | Neo4j server chạy trong container riêng | Test gần môi trường server thực, plugin, config, version, TLS hoặc image | Cần Docker/compatible container runtime; khởi động thường nặng hơn |
-| Neo4j test server dùng chung | Test kết nối tới server đã cài hoặc staging | Test môi trường tích hợp do team quản lý | Cần cô lập dữ liệu, quản lý lifecycle và tránh test ảnh hưởng nhau |
-| Mock repository/driver | Không chạy Neo4j | Unit test logic nghiệp vụ và xử lý lỗi | Không kiểm tra Cypher, mapping hoặc transaction thật |
+| Neo4j Test Harness | Neo4j runs in-process inside the test JVM | Testing Cypher, SDN mapping, repositories, procedures/extensions, and local Bolt | Does not fully simulate production processes/containers/networks/clusters |
+| Neo4j Testcontainers | Neo4j server runs in a separate container | Testing close to a real server environment, plugins, config, versions, TLS, or images | Requires Docker/compatible container runtime; startup is usually heavier |
+| Shared Neo4j test server | Tests connect to an installed or staging server | Team-managed integration environment testing | Requires data isolation, lifecycle management, and preventing tests from affecting one another |
+| Mock repository/driver | Does not run Neo4j | Unit testing business logic and error handling | Does not test Cypher, mapping, or real transactions |
 
-Không có lựa chọn duy nhất cho mọi test. Harness phù hợp khi cần database thật nhưng muốn setup nhẹ. Testcontainers phù hợp khi cần kiểm chứng server đóng gói và cấu hình giống triển khai hơn. Mock phù hợp khi chỉ kiểm tra logic không phụ thuộc database.
+There is no single choice for every test. Harness fits when you need a real database with lightweight setup. Testcontainers fits when you need to verify server packaging and configuration closer to deployment. Mocks fit when only testing database-independent logic.
 
-## 3. Thêm dependency Neo4j Test Harness
+## 3. Adding the Neo4j Test Harness Dependency
 
-Harness chỉ cần ở test scope. Với Maven:
+The harness is only needed in test scope. With Maven:
 
 ```xml
 <dependency>
@@ -42,7 +42,7 @@ Harness chỉ cần ở test scope. Với Maven:
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -50,13 +50,13 @@ dependencies {
 }
 ```
 
-`neo4j.version` hoặc `neo4jVersion` ở đây là version tương thích với dòng Neo4j mà ứng dụng đang kiểm thử. Hãy để Spring Boot/SDN dependency management hoặc BOM của dự án quản lý version nếu có; không chọn version Harness mới nhất một cách độc lập nếu nó kéo theo Neo4j server khác major/minor với stack ứng dụng. Khi nâng Neo4j, hãy nâng Harness theo ma trận tương thích và đọc release notes.
+Here `neo4j.version` or `neo4jVersion` is a version compatible with the Neo4j release line the application is testing against. Let Spring Boot/SDN dependency management or the project's BOM manage the version if available; do not pick the latest Harness version independently if it pulls in a Neo4j server with a different major/minor version than the application stack. When upgrading Neo4j, upgrade the Harness following the compatibility matrix and read the release notes.
 
-Ứng dụng cũng cần dependency SDN/Neo4j Driver trong main source và `spring-boot-starter-test` (hoặc JUnit Jupiter, Spring Test, AssertJ tương ứng) trong test scope. Không cần khai báo thêm một Neo4j server runtime riêng chỉ để dùng Harness.
+The application also needs SDN/Neo4j Driver dependencies in main source and `spring-boot-starter-test` (or equivalent JUnit Jupiter, Spring Test, AssertJ) in test scope. There is no need to declare a separate Neo4j server runtime just to use the Harness.
 
-## 4. Khởi động Neo4j in-process và lấy Bolt URI
+## 4. Starting Neo4j In-Process and Obtaining the Bolt URI
 
-API Harness hiện đại dùng `Neo4jBuilders` và `Neo4j`:
+The modern Harness API uses `Neo4jBuilders` and `Neo4j`:
 
 ```java
 import org.junit.jupiter.api.AfterAll;
@@ -84,15 +84,15 @@ class Neo4jHarnessLifecycleTest {
 }
 ```
 
-`newInProcessBuilder()` tạo instance trong cùng JVM. `withDisabledServer()` tắt HTTP server không cần thiết cho bài test này; Bolt connector vẫn được Harness cung cấp để Driver kết nối. `boltURI()` trả URI có cổng được Harness cấp cho instance.
+`newInProcessBuilder()` creates an instance in the same JVM. `withDisabledServer()` disables the HTTP server unnecessary for this test; the Bolt connector is still provided by the Harness for the Driver to connect. `boltURI()` returns the URI with the port assigned by the Harness to this instance.
 
-Không hardcode `bolt://localhost:7687`: cổng test có thể được cấp động và nhiều test có thể chạy song song. Luôn lấy URI từ `embeddedDatabase.boltURI()`.
+Do not hardcode `bolt://localhost:7687`: test ports may be dynamically assigned and multiple tests may run in parallel. Always obtain the URI from `embeddedDatabase.boltURI()`.
 
-Harness có thể được cấu hình thêm fixture, procedure, function hoặc unmanaged extension bằng các phương thức builder tương ứng. Chỉ bật HTTP server nếu test thật sự cần endpoint HTTP hoặc cần gọi extension qua HTTP; với SDN repository và Java Driver, Bolt là đủ.
+The Harness can additionally be configured with fixtures, procedures, functions, or unmanaged extensions using the corresponding builder methods. Only enable the HTTP server if the test actually needs an HTTP endpoint or calls extensions over HTTP; for SDN repositories and the Java Driver, Bolt is sufficient.
 
-## 5. Kết nối Spring Data Neo4j bằng DynamicPropertySource
+## 5. Connecting Spring Data Neo4j with DynamicPropertySource
 
-Khi dùng Spring Boot test slice `@DataNeo4jTest`, cần đưa Bolt URI của Harness vào property `spring.neo4j.uri`. `@DynamicPropertySource` cho phép đăng ký property động trước khi Spring tạo Driver bean:
+When using the Spring Boot `@DataNeo4jTest` slice, pass the Harness's Bolt URI into the `spring.neo4j.uri` property. `@DynamicPropertySource` lets you register properties dynamically before Spring creates the Driver bean:
 
 ```java
 import org.neo4j.harness.Neo4j;
@@ -103,7 +103,7 @@ import org.springframework.test.context.DynamicPropertySource;
 @DataNeo4jTest
 class SomeNeo4jRepositoryTest {
 
-    // Được khởi động trong @BeforeAll như phần trước.
+    // Started in @BeforeAll as shown in the previous section.
     static Neo4j embeddedDatabase;
 
     @DynamicPropertySource
@@ -115,13 +115,13 @@ class SomeNeo4jRepositoryTest {
 }
 ```
 
-Đây là mẫu rút gọn chỉ tập trung vào lifecycle và property. Phần sau ghép cấu hình này với repository và một test method hoàn chỉnh. Test Harness mặc định thường dùng cấu hình xác thực dành cho test; nếu bạn bật authentication trong builder/configuration, phải cung cấp username/password tương ứng.
+This is a minimal template focused solely on lifecycle and properties. The next section combines this configuration with a repository and a complete test method. The default Test Harness usually uses test authentication settings; if you enable authentication in the builder/configuration, provide the matching username/password.
 
-Spring context được cache giữa các test class. Nếu đóng Harness sau một class nhưng Spring context còn được cache và tái sử dụng, Driver trong context có thể vẫn trỏ tới URI đã đóng. Có thể dùng `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)` cho test class có lifecycle riêng, hoặc dùng một Harness dùng chung với lifecycle tương ứng cho toàn bộ test suite.
+Spring contexts are cached between test classes. If you close the Harness after one class while the Spring context remains cached and reused, the Driver in the context may still point to a closed URI. You can use `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)` for test classes with their own lifecycle, or use a shared Harness with a lifecycle covering the entire test suite.
 
-## 6. Repository integration test hoàn chỉnh
+## 6. Complete Repository Integration Test
 
-Giả sử có entity `Movie` với business ID là `movieId`:
+Suppose we have a `Movie` entity with business ID `movieId`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -230,13 +230,13 @@ class MovieRepositoryHarnessTest {
 }
 ```
 
-Ví dụ dùng import của Spring Boot 3.x. Với Spring Boot 4.x, module test Neo4j được tách riêng và package của `@DataNeo4jTest` chuyển sang `org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest`; hãy dùng artifact và package tương ứng với major version dự án. Không trộn annotation/package của Boot 3 và Boot 4 trong cùng test.
+This example uses Spring Boot 3.x imports. With Spring Boot 4.x, the Neo4j test module was split out and the package of `@DataNeo4jTest` moved to `org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest`; use the artifact and package matching your project's major version. Do not mix Boot 3 and Boot 4 annotations/packages in the same test.
 
-`@DataNeo4jTest` là test slice: nó cấu hình infrastructure SDN và scan entity/repository phù hợp, nhưng không tự khởi động database. Harness và `@DynamicPropertySource` cung cấp kết nối. Các `@Component` hoặc service nghiệp vụ không được scan tự động trong slice; dùng `@Import(...)` nếu test cần chúng, hoặc dùng `@SpringBootTest` khi muốn kiểm tra toàn application context.
+`@DataNeo4jTest` is a test slice: it configures SDN infrastructure and scans matching entities/repositories, but does not automatically start a database. The Harness and `@DynamicPropertySource` provide the connection. Regular `@Component` beans or business services are not scanned automatically in the slice; use `@Import(...)` if a test needs them, or use `@SpringBootTest` when testing the entire application context.
 
-## 7. Dùng Bolt trực tiếp khi cần kiểm tra Driver
+## 7. Using Bolt Directly When Testing the Driver
 
-Nếu test cần kiểm tra hành vi của Java Driver, session, transaction hoặc Bolt URI mà không đi qua repository, có thể kết nối trực tiếp:
+If a test needs to verify the behavior of the Java Driver, sessions, transactions, or Bolt URI without going through a repository, you can connect directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -275,33 +275,33 @@ class BoltConnectionTest {
 }
 ```
 
-Ở đây Driver kết nối tới Bolt URI do Harness mở. Nếu Harness được cấu hình authentication, truyền `AuthTokens.basic(...)` hoặc token phù hợp vào `GraphDatabase.driver(...)`. Ví dụ không dùng `@DataNeo4jTest`; nó kiểm tra đường đi trực tiếp qua Driver.
+Here the Driver connects to the Bolt URI opened by the Harness. If the Harness is configured with authentication, pass `AuthTokens.basic(...)` or an appropriate token to `GraphDatabase.driver(...)`. This example does not use `@DataNeo4jTest`; it tests the direct path through the Driver.
 
-Không cần dùng Driver trực tiếp khi mục tiêu chỉ là kiểm tra repository mapping. Hãy ưu tiên `Neo4jRepository`, `Neo4jTemplate` hoặc `Neo4jClient` mà ứng dụng thực tế dùng để test đúng tầng tích hợp.
+There is no need to use the Driver directly when the goal is only to test repository mapping. Prefer `Neo4jRepository`, `Neo4jTemplate`, or `Neo4jClient` as used by the actual application to test at the proper integration layer.
 
-## 8. Test qua Bolt có nghĩa là đang test điều gì?
+## 8. What Does Testing Over Bolt Actually Test?
 
-Test Harness khởi động database in-process, nhưng Driver vẫn nói chuyện với database qua Bolt. Vì vậy, test này có thể phát hiện:
+Test Harness starts the database in-process, yet the Driver still talks to the database over Bolt. Therefore, such tests can catch:
 
-- Bolt connector không khởi động hoặc URI cấu hình sai.
-- Driver không tạo được session hoặc transaction.
-- Cypher gửi qua Driver bị lỗi cú pháp hoặc lỗi tham số.
-- Repository/SDN không ánh xạ đúng kết quả nhận qua Driver.
-- Transaction commit/rollback không có hành vi như mong đợi.
+- Bolt connector failing to start or a misconfigured URI.
+- Driver failing to create a session or transaction.
+- Cypher sent via the Driver having syntax or parameter errors.
+- Repository/SDN failing to map results received through the Driver.
+- Transaction commit/rollback behaving unexpectedly.
 
-Nhưng nó không tự kiểm tra:
+However, it does not automatically test:
 
-- Firewall, DNS, load balancer hoặc network policy giữa hai container/máy.
-- TLS certificate chain và cấu hình encryption của môi trường production.
-- Cluster routing, read replica, primary election hoặc failover.
-- Connection pool behavior dưới tải mạng thật.
-- Khác biệt filesystem, memory, CPU hoặc kernel giữa JVM test và server triển khai.
+- Firewalls, DNS, load balancers, or network policies between two containers/hosts.
+- TLS certificate chains and production encryption configurations.
+- Cluster routing, read replicas, primary election, or failover.
+- Connection pool behavior under real network load.
+- Filesystem, memory, CPU, or kernel differences between the test JVM and the deployment server.
 
-Vì Harness chạy cùng JVM, lỗi kết nối có thể khác với tình huống ứng dụng và Neo4j chạy trong hai process/container riêng. Muốn kiểm tra các yếu tố này, hãy chạy Neo4j qua Testcontainers hoặc staging có cấu hình tương tự production.
+Because the Harness runs in the same JVM, connection errors can differ from situations where the application and Neo4j run in separate processes/containers. To test those factors, run Neo4j via Testcontainers or a staging environment configured like production.
 
-## 9. Dùng fixture để chuẩn bị graph
+## 9. Using Fixtures to Prepare the Graph
 
-Test nên tạo graph nhỏ, có ý nghĩa và độc lập. Có thể tạo fixture bằng Cypher qua `Neo4jClient` trong `@BeforeEach`:
+Tests should create small, meaningful, and independent graphs. You can build fixtures with Cypher via `Neo4jClient` in `@BeforeEach`:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -321,15 +321,15 @@ void createFixture() {
 }
 ```
 
-Với `@DataNeo4jTest`, test slice mặc định chạy trong transaction và rollback khi test kết thúc. Fixture tạo qua cùng Spring-managed client thường nằm trong transaction test đó. Không nên giả định điều này áp dụng cho thao tác qua một Driver/session độc lập.
+With `@DataNeo4jTest`, the test slice runs inside a transaction by default and rolls back when the test finishes. Fixtures created through the same Spring-managed client typically participate in that test transaction. Do not assume this applies to operations executed via an independent Driver/session.
 
-Nếu cần dọn dữ liệu thủ công, dùng khóa namespace riêng cho từng test hoặc xóa đúng label/relationship do test tạo. Tránh `MATCH (n) DETACH DELETE n` trên database dùng chung vì có thể xóa dữ liệu của test khác đang chạy song song.
+If manual data cleanup is needed, use dedicated namespace keys per test or delete only the specific labels/relationships created by the test. Avoid `MATCH (n) DETACH DELETE n` on a shared database as it can wipe data from other tests running in parallel.
 
-## 10. Transaction test và giới hạn với reactive access
+## 10. Test Transactions and Limitations with Reactive Access
 
-`@DataNeo4jTest` mặc định có transaction test imperative và rollback sau mỗi test. Điều này thuận tiện cho `Neo4jRepository` imperative.
+`@DataNeo4jTest` defaults to an imperative test transaction and rolls back after each test. This is convenient for imperative `Neo4jRepository`.
 
-Nếu test reactive repository hoặc service, không mặc định rằng transaction test imperative bao phủ publisher reactive. Spring Data Neo4j lưu ý cần dùng `TransactionalOperator` để kiểm tra reactive transaction hoặc gọi service method được cấu hình với reactive transaction manager đúng cách. Ví dụ:
+If testing reactive repositories or services, do not assume the imperative test transaction covers reactive publishers. Spring Data Neo4j notes that you must use `TransactionalOperator` to test reactive transactions or call a service method configured with the proper reactive transaction manager. Example:
 
 ```java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -350,22 +350,22 @@ void shouldExecuteReactiveWorkInTransaction() {
 }
 ```
 
-Đoạn code minh họa việc bọc publisher bằng transaction operator; test thực tế cần fixture và assertion phù hợp với dữ liệu. Không gọi `.block()` trong test reactive chỉ để tiện assertion; dùng `StepVerifier` để subscribe và kiểm tra signal.
+The snippet illustrates wrapping a publisher with the transaction operator; real tests need fixtures and assertions suited to the data. Never call `.block()` in reactive tests solely for convenient assertions; use `StepVerifier` to subscribe and assert signals.
 
-## 11. Khi nào cần Testcontainers thay cho Harness?
+## 11. When Is Testcontainers Needed Instead of Harness?
 
-Chuyển sang Testcontainers hoặc Neo4j staging khi test cần một hoặc nhiều điều kiện sau:
+Switch to Testcontainers or Neo4j staging when tests require one or more of the following conditions:
 
-- Kiểm tra đúng image/version Neo4j sẽ triển khai.
-- Bật plugin như APOC hoặc extension với cấu hình gần production.
-- Kiểm tra TLS, authentication, authorization và cấu hình server.
-- Kiểm tra kết nối từ application container tới database container qua network.
-- Kiểm tra import, file access, memory config hoặc startup behavior của server process.
-- Kiểm tra edition-specific feature hoặc cấu hình database không có trong Harness mặc định.
+- Testing the exact Neo4j image/version to be deployed.
+- Enabling plugins such as APOC or extensions with production-like configuration.
+- Testing TLS, authentication, authorization, and server configuration.
+- Testing connections from an application container to a database container over a network.
+- Testing imports, file access, memory config, or server process startup behavior.
+- Testing edition-specific features or database configurations unavailable in the default Harness.
 
-Testcontainers Neo4j cung cấp container với Bolt URL động. Với SDN, nguyên tắc cấu hình tương tự Harness: khởi động container, đăng ký URI/credentials bằng `@DynamicPropertySource`, sau đó để Spring tạo Driver kết nối tới endpoint đó.
+Testcontainers Neo4j provides a container with a dynamic Bolt URL. With SDN, the configuration principle resembles the Harness: start the container, register URI/credentials via `@DynamicPropertySource`, then let Spring build a Driver connecting to that endpoint.
 
-Ví dụ khung lifecycle (API module Testcontainers phụ thuộc version đang dùng):
+Lifecycle skeleton example (Testcontainers module API depends on the version used):
 
 ```java
 import org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest;
@@ -392,13 +392,13 @@ class Neo4jContainerTest {
 }
 ```
 
-Đây là ví dụ khái niệm; import `Neo4jContainer`, annotation `@Testcontainers`/`@Container` và dependency coordinates cần khớp phiên bản Testcontainers. Chọn tag image cùng major/minor mà ứng dụng hỗ trợ; không dùng tag động `latest` cho test cần tái lập.
+This is a conceptual example; `Neo4jContainer` imports, `@Testcontainers`/`@Container` annotations, and dependency coordinates must match your Testcontainers version. Choose an image tag matching the major/minor supported by the application; do not use the floating `latest` tag for reproducible tests.
 
-Testcontainers một node cũng chưa kiểm tra cluster failover. Nếu cần kiểm tra routing và primary election, phải dựng topology nhiều member hoặc dùng môi trường staging cluster thực.
+A single-node Testcontainers setup also does not test cluster failover. If you need to test routing and primary election, you must build a multi-member topology or use a real staging cluster environment.
 
-## 12. Kiểm thử procedure và extension
+## 12. Testing Procedures and Extensions
 
-Harness đặc biệt hữu ích khi phát triển stored procedure hoặc extension chạy bên trong Neo4j. Có thể đăng ký class procedure với builder trước khi khởi động:
+The Harness is especially useful when developing stored procedures or extensions that run inside Neo4j. You can register procedure classes with the builder before starting:
 
 ```java
 Neo4j embedded = Neo4jBuilders.newInProcessBuilder()
@@ -407,7 +407,7 @@ Neo4j embedded = Neo4jBuilders.newInProcessBuilder()
     .build();
 ```
 
-Sau đó dùng Driver qua `embedded.boltURI()` để gọi procedure bằng Cypher:
+Then use the Driver via `embedded.boltURI()` to call the procedure with Cypher:
 
 ```cypher
 CALL custom.movieTitles()
@@ -415,70 +415,70 @@ YIELD title
 RETURN title;
 ```
 
-Harness có thể cấu hình fixture và extension để test contract của procedure trong môi trường cô lập. Hãy kiểm tra annotation/registration và dependencies của procedure phù hợp với đúng version Neo4j đang dùng.
+The Harness can configure fixtures and extensions to test the procedure's contract in an isolated environment. Verify that procedure annotations/registrations and dependencies match the exact Neo4j version in use.
 
-## 13. Chạy test song song và quản lý lifecycle
+## 13. Parallel Test Execution and Lifecycle Management
 
-Mỗi test cần database state độc lập. Có một số cách tổ chức:
+Each test needs independent database state. There are several ways to organize this:
 
-- Một Harness dùng chung cho test class, kết hợp transaction rollback hoặc fixture có namespace riêng.
-- Một Harness mới cho mỗi test khi cần cô lập hoàn toàn, đổi lại thời gian startup tăng.
-- Một Harness dùng chung cho suite với fixture được dọn theo test ID và không chạy các test ghi đè cùng dữ liệu song song.
+- One shared Harness per test class, combined with transaction rollback or namespaced fixtures.
+- A fresh Harness per test when complete isolation is needed, at the cost of increased startup time.
+- One shared Harness for the suite with fixtures cleaned up by test ID, avoiding parallel execution of tests that overwrite the same data.
 
-Tránh dùng chung một `Session` giữa các test thread. Driver thread-safe và có thể dùng chung; Session là đối tượng có state transaction và không nên dùng đồng thời từ nhiều thread.
+Avoid sharing a single `Session` across test threads. `Driver` is thread-safe and can be shared; `Session` holds transaction state and should not be used concurrently from multiple threads.
 
-Đảm bảo Harness được đóng kể cả khi test thất bại. Có thể dùng `@AfterAll`, JUnit extension hoặc `try-with-resources` tùy lifecycle. Nếu dùng Spring context cache, phối hợp đóng context và Harness để tránh bean Driver trỏ vào endpoint đã tắt.
+Ensure the Harness is closed even when tests fail. You can use `@AfterAll`, a JUnit extension, or `try-with-resources` depending on the lifecycle. If using Spring context caching, coordinate closing the context and the Harness so Driver beans do not point to a shut-down endpoint.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Hardcode `bolt://localhost:7687` | Cổng có thể được cấp động hoặc bị chiếm | Dùng `embeddedDatabase.boltURI()` |
-| Chỉ thêm `neo4j-harness` nhưng Spring không kết nối | Harness chưa được đưa vào `spring.neo4j.uri` | Đăng ký URI bằng `@DynamicPropertySource` |
-| Dùng version Harness không tương thích | Harness kéo theo server/dependency khác với SDN stack | Căn version theo Neo4j được hỗ trợ và BOM |
-| Nghĩ `withDisabledServer()` tắt cả Bolt | Nhầm HTTP server với Bolt connector | Dùng `boltURI()`; chỉ bật HTTP khi cần |
-| Đóng Harness khi Spring context vẫn được cache | Driver còn trỏ tới server đã đóng | Dùng shared lifecycle hoặc `@DirtiesContext` |
-| Tin `@DataNeo4jTest` tự cung cấp database | Test slice chỉ cấu hình Spring infrastructure | Khởi động Harness/Testcontainers và cung cấp connection properties |
-| Mong `@DataNeo4jTest` load toàn bộ service | Test slice không scan mọi component | Dùng `@Import` hoặc `@SpringBootTest` |
-| Cho rằng thao tác Driver độc lập được rollback cùng Spring test transaction | Driver mở transaction/session riêng | Cleanup riêng hoặc dùng Spring-managed client trong test |
-| Test reactive dựa vào imperative test transaction | Reactive transaction cần Reactor context/manager | Dùng `TransactionalOperator` và `StepVerifier` |
-| Xóa toàn bộ graph trong `@BeforeEach` khi chạy song song | Test có thể xóa dữ liệu của test khác | Dùng fixture namespace hoặc database riêng |
-| Dùng Harness để kết luận cluster failover hoạt động | Harness mặc định là instance đơn trong JVM | Dùng topology cluster trong staging hoặc test setup chuyên biệt |
+| Hardcoding `bolt://localhost:7687` | Port may be dynamically assigned or occupied | Use `embeddedDatabase.boltURI()` |
+| Adding `neo4j-harness` only, yet Spring fails to connect | Harness URI not supplied to `spring.neo4j.uri` | Register URI with `@DynamicPropertySource` |
+| Using an incompatible Harness version | Harness pulls in a server/dependency differing from the SDN stack | Align versions with supported Neo4j and BOM |
+| Thinking `withDisabledServer()` also disables Bolt | Confusing the HTTP server with the Bolt connector | Use `boltURI()`; only enable HTTP when needed |
+| Closing the Harness while Spring context remains cached | Driver still points to a closed server | Use shared lifecycle or `@DirtiesContext` |
+| Assuming `@DataNeo4jTest` provides a database itself | Test slice only configures Spring infrastructure | Start Harness/Testcontainers and supply connection properties |
+| Expecting `@DataNeo4jTest` to load all services | Test slice does not scan all components | Use `@Import` or `@SpringBootTest` |
+| Assuming independent Driver operations roll back with Spring test transaction | Driver opens a separate transaction/session | Clean up separately or use Spring-managed client in tests |
+| Reactive tests relying on imperative test transaction | Reactive transactions require Reactor context/manager | Use `TransactionalOperator` and `StepVerifier` |
+| Deleting the entire graph in `@BeforeEach` when running in parallel | One test can wipe another test's data | Use fixture namespaces or separate databases |
+| Using Harness to conclude cluster failover works | Harness defaults to a single in-JVM instance | Use cluster topology in staging or a dedicated test setup |
 
-## 15. Checklist chọn và viết integration test
+## 15. Checklist for Choosing and Writing Integration Tests
 
-- Xác định test cần kiểm tra mapping/Cypher, Driver/Bolt, server config hay cluster.
-- Dùng Harness cho test SDN repository và Cypher nhanh, lặp lại được.
-- Dùng `neo4j-harness` ở test scope và version tương thích với Neo4j runtime.
-- Khởi động Harness một lần theo lifecycle rõ ràng và đóng sau test.
-- Lấy URI bằng `boltURI()`; không hardcode port.
-- Đăng ký `spring.neo4j.uri` và credentials qua `@DynamicPropertySource`.
-- Dùng `@DataNeo4jTest` cho repository slice; `@SpringBootTest` khi cần toàn application context.
-- Dùng `Neo4jClient`/repository để test SDN path; dùng Driver trực tiếp khi cần test Bolt/Driver cụ thể.
-- Quản lý fixture và rollback; không giả định Driver độc lập tham gia Spring test transaction.
-- Với reactive transaction, dùng `TransactionalOperator` hoặc service reactive được cấu hình đúng.
-- Dùng Testcontainers khi cần process/container/config/plugin/TLS gần production.
-- Dùng cluster thật hoặc topology nhiều member khi cần kiểm tra routing/failover.
-- Tránh chia sẻ mutable fixture hoặc Session giữa test chạy song song.
+- Identify whether the test needs to check mapping/Cypher, Driver/Bolt, server config, or clustering.
+- Use Harness for fast, repeatable SDN repository and Cypher tests.
+- Keep `neo4j-harness` in test scope with a version compatible with the Neo4j runtime.
+- Start the Harness once under a clear lifecycle and close it after tests finish.
+- Retrieve the URI via `boltURI()`; do not hardcode ports.
+- Register `spring.neo4j.uri` and credentials via `@DynamicPropertySource`.
+- Use `@DataNeo4jTest` for repository slices; `@SpringBootTest` when the full application context is needed.
+- Use `Neo4jClient`/repositories to test the SDN path; use the Driver directly when testing specific Bolt/Driver behavior.
+- Manage fixtures and rollbacks; do not assume an independent Driver participates in the Spring test transaction.
+- For reactive transactions, use `TransactionalOperator` or a properly configured reactive service.
+- Use Testcontainers when production-like process/container/config/plugin/TLS fidelity is needed.
+- Use a real cluster or multi-member topology when testing routing/failover.
+- Avoid sharing mutable fixtures or Sessions between tests running in parallel.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Thêm `neo4j-harness` vào test scope với version tương thích với Neo4j runtime.
-2. Khởi động Harness bằng `Neo4jBuilders.newInProcessBuilder()` và đọc `boltURI()`.
-3. Viết `@DataNeo4jTest` dùng `@DynamicPropertySource` để kết nối SDN tới Harness.
-4. Lưu và đọc lại `Movie` qua `Neo4jRepository`; kiểm tra ID và property.
-5. Tạo `Person`, `Movie`, `ACTED_IN` bằng `Neo4jClient` và xác nhận graph qua repository.
-6. Dùng `GraphDatabase.driver(embedded.boltURI())` chạy một query qua Bolt.
-7. Cấu hình một procedure bằng `.withProcedure(...)` và gọi procedure qua Cypher.
-8. Tạo test dùng `@Import` để đưa service nghiệp vụ vào `@DataNeo4jTest`.
-9. So sánh rollback của thao tác repository với thao tác qua Driver độc lập.
-10. Viết reactive repository test sử dụng `StepVerifier` và `TransactionalOperator`.
-11. Thay Harness bằng Testcontainers và cấu hình Bolt URL động.
-12. Liệt kê những điều Harness không thể xác minh về TLS, Docker network, routing và cluster failover.
+1. Add `neo4j-harness` to test scope with a version compatible with your Neo4j runtime.
+2. Start the Harness using `Neo4jBuilders.newInProcessBuilder()` and inspect `boltURI()`.
+3. Write a `@DataNeo4jTest` using `@DynamicPropertySource` to connect SDN to the Harness.
+4. Save and load a `Movie` via `Neo4jRepository`; verify ID and properties.
+5. Create `Person`, `Movie`, and `ACTED_IN` via `Neo4jClient` and verify the graph through the repository.
+6. Use `GraphDatabase.driver(embedded.boltURI())` to run a query over Bolt.
+7. Register a procedure with `.withProcedure(...)` and invoke it via Cypher.
+8. Create a test using `@Import` to bring a business service into `@DataNeo4jTest`.
+9. Compare rollback behavior of repository operations versus direct Driver operations.
+10. Write a reactive repository test using `StepVerifier` and `TransactionalOperator`.
+11. Replace the Harness with Testcontainers and configure a dynamic Bolt URL.
+12. List what the Harness cannot verify regarding TLS, Docker networking, routing, and cluster failover.
 
-Khi hoàn thành, bạn cần biết Test Harness là Neo4j instance chạy in-process, còn SDN và Java Driver vẫn kết nối qua Bolt URI. Hãy chọn Harness cho integration test nhanh về mapping, repository và Cypher; chọn Testcontainers hoặc cluster staging khi cần xác minh cấu hình server, network, TLS, routing hay failover giống production.
+Upon completion, you should understand that Test Harness is an in-process Neo4j instance while SDN and the Java Driver still connect via a Bolt URI. Choose Harness for fast integration tests of mapping, repositories, and Cypher; choose Testcontainers or a staging cluster when verifying server configuration, networking, TLS, routing, or production-like failover.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Testing with Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Spring Boot — Auto-configured Data Neo4j Tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)

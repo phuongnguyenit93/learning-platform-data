@@ -1,75 +1,75 @@
-# Dữ liệu null, kết quả không tồn tại và chính sách lưu đệm
+# Null Data, Non-Existent Results, and Caching Policies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cache miss**, **cached null**, kết quả **document không tồn tại**, kết quả **không được phép truy cập**, **lỗi cache/provider** và **cache entry đã cũ**.
-2. Hiểu hợp đồng của Spring `Cache.get(key)`, `Cache.ValueWrapper`, `Cache.get(key, Class<T>)`, `Optional.empty()` và ngữ nghĩa `#result` trong `@Cacheable(unless = …)`.
-3. Biết cách sử dụng `CouchbaseCacheConfiguration.disableCachingNullValues()` mà không nhầm `Cache.put(key, null)` với thao tác xóa cache.
-4. Chọn khi nào **không lưu kết quả rỗng**, khi nào **negative caching** có lợi, và cách tách TTL cho kết quả dương/âm để giảm stale 404.
-5. Thiết kế một cache chứa **read model được tái tạo từ document nguồn** bằng Spring Data Couchbase, có key phân biệt tenant và ranh giới authorization chạy trước cache hit.
-6. Duy trì tính đúng khi tạo/cập nhật/xóa document, thay đổi trạng thái hiển thị, invalidation, transaction, CAS, SQL++ scan consistency và lỗi nhà cung cấp cache.
-7. Viết unit/integration test cho null/miss, Optional, not-found, TTL, create-after-miss, 403/404, provider error và nhiều ứng dụng dùng chung một cache.
+1. Distinguish **cache miss**, **cached null**, **document not found**, **access denied**, **cache/provider failure**, and **stale cache entry**.
+2. Understand the contracts of Spring's `Cache.get(key)`, `Cache.ValueWrapper`, `Cache.get(key, Class<T>)`, `Optional.empty()`, and `#result` semantics in `@Cacheable(unless = ...)`.
+3. Use `CouchbaseCacheConfiguration.disableCachingNullValues()` properly without confusing `Cache.put(key, null)` with cache eviction.
+4. Decide when **not to cache empty results**, when **negative caching** helps, and how to separate TTLs for positive vs. negative results to limit stale 404s.
+5. Design a cache holding **read models recomputed from source documents** via Spring Data Couchbase, with tenant-isolated keys and authorization boundaries running before cache hits.
+6. Maintain correctness across document creates, updates, deletes, visibility changes, invalidation, transactions, CAS, SQL++ scan consistency, and cache provider errors.
+7. Write unit/integration tests for null/miss, `Optional`, not-found, TTL, create-after-miss, 403/404, provider errors, and multiple apps sharing one cache.
 
-**Phạm vi module:** `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase qua document mapping, repository, `CouchbaseTemplate` và SQL++; đồng thời nghiên cứu bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive. Trong chương **Bộ nhớ đệm**, ta dùng Spring Cache abstraction để giữ **bản sao kết quả phương thức**. Bài học này xác định **chính sách lưu hay không lưu các kết quả không có giá trị**; chính sách đó khác hoàn toàn việc document nguồn tồn tại hay đã bị xóa.
+**Module scope:** `SPRING_DATA_COUCHBASE` builds a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++, along with buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. In the **Caching** chapter, we use the Spring Cache abstraction to store **copies of method results**. This lesson defines **the policy for caching or skipping empty/absent results**; that policy is entirely separate from whether a source document exists or was deleted.
 
-> **Quy tắc ưu tiên:** Không biến `null` thành một kiểu lỗi chung. Đặc biệt, **“không tồn tại” ≠ “không có quyền” ≠ “backend lỗi”**. Negative caching chỉ nên áp dụng cho một kết quả âm nghiệp vụ **đã được xác minh**, với khóa đúng và TTL ngắn có thể chấp nhận.
+> **Priority rule:** Never collapse `null` into one catch-all error state. Specifically, **"does not exist" ≠ "not authorized" ≠ "backend failure"**. Negative caching should only apply to a **verified business absence**, with the right key and an acceptable short TTL.
 
-## 1. Sáu tình huống có vẻ giống “không có dữ liệu”
+## 1. Six Scenarios That Look Like "No Data"
 
-Giả sử API đọc sản phẩm `P1001` của `tenant-42`, nguồn ở `appdata.catalog.products` và cache ở `appdata.cache.entries`.
+Suppose an API reads product `P1001` for `tenant-42`, with source data in `appdata.catalog.products` and cache in `appdata.cache.entries`.
 
-| Tình huống | Cache có entry? | Nguồn/ý nghĩa | Hành vi cần cân nhắc |
+| Scenario | Entry in Cache? | Source / Meaning | Behavior to Design |
 | --- | --- | --- | --- |
-| **Cache miss** | Không có entry tương ứng | Chưa biết source có hay không | Chạy method, truy vấn nguồn |
-| **Cached null** | Có entry biểu diễn `null`, nếu provider cho phép | Đã lưu một lần trả về `null` | Trả null mà có thể **không chạy method** |
-| **Not found** | Có thể chưa cache | Tra đúng document ID nhưng không tồn tại | Trả `Optional.empty()`/404 theo contract |
-| **Forbidden** | Có thể có entry của người khác | Caller không được xem tài nguyên | 403/404 theo security policy, **không dùng negative cache chia sẻ** |
-| **Provider failure** | Không xác định; không đọc được | Timeout, mất quyền, decode error | Log/metric, fail-open hoặc fail-closed có kiểm soát |
-| **Stale result** | Có entry nhưng đã lỗi thời về nghiệp vụ | Nguồn đã tạo/sửa/xóa trong khi cache chưa invalidated | TTL, evict, versioning, đối soát |
+| **Cache miss** | No matching entry | Unknown whether source exists | Run method, query source |
+| **Cached null** | Entry representing `null` if provider permits | Previously stored a `null` return | Returns null, potentially **without running method** |
+| **Not found** | May be uncached | Looked up exact document ID and it does not exist | Return `Optional.empty()`/404 per contract |
+| **Forbidden** | Another user's entry may exist | Caller lacks permission to view resource | 403/404 per security policy; **never share negative cache** |
+| **Provider failure** | Unknown; unreadable | Timeout, lost permissions, decode error | Log/metric, controlled fail-open or fail-closed |
+| **Stale result** | Entry exists yet is outdated in business state | Source created/updated/deleted while cache wasn't invalidated | TTL, eviction, versioning, reconciliation |
 
-**Lưu ý:** Cache miss chỉ trả lời câu hỏi “cache có chứa mapping cho key này không?”, không nói bất cứ điều gì về sự tồn tại của document. Lỗi đọc cache cũng không nên bị chuyển thành “cache miss” một cách im lặng nếu không có failure policy và metric.
+**Note:** A cache miss only answers "does the cache hold a mapping for this key?"—it says nothing about whether the source document exists. Cache read errors should likewise never silently turn into a "cache miss" without an explicit failure policy and metrics.
 
-### 1.1. Sơ đồ quyết định khi đọc
+### 1.1. Decision Flow on Read
 
 ```mermaid
 flowchart TD
-    A["Request đọc sản phẩm"] --> B["Xác thực tenant và quyền trước cache"]
-    B --> C{"Có quyền?"}
-    C -- "Không" --> D["Từ chối theo security policy"]
-    C -- "Có" --> E["Tra cache theo tenant + SKU"]
-    E --> F{"Kết quả đọc cache"}
-    F -- "Hit value" --> G["Trả DTO nếu còn hợp lệ"]
-    F -- "Hit negative marker" --> H["Trả Not Found theo chính sách"]
-    F -- "Miss" --> I["Đọc document nguồn"]
+    A["Product read request"] --> B["Authenticate tenant and check permissions before cache"]
+    B --> C{"Authorized?"}
+    C -- "No" --> D["Deny per security policy"]
+    C -- "Yes" --> E["Lookup cache by tenant + SKU"]
+    E --> F{"Cache lookup outcome"}
+    F -- "Hit value" --> G["Return DTO if still valid"]
+    F -- "Hit negative marker" --> H["Return Not Found per policy"]
+    F -- "Miss" --> I["Read source document"]
     F -- "Provider error" --> J["Error policy, metric, fallback"]
-    I --> K{"Document có và được công bố?"}
-    K -- "Có" --> L["Cache DTO hợp lệ với TTL dương"]
-    K -- "Không tồn tại" --> M["Không cache hoặc cache marker TTL ngắn"]
-    K -- "Không được xem" --> D
+    I --> K{"Document exists and published?"}
+    K -- "Yes" --> L["Cache valid DTO with positive TTL"]
+    K -- "Does not exist" --> M["Do not cache or cache short-TTL marker"]
+    K -- "Not viewable" --> D
 ```
 
-Hai lưu ý trong sơ đồ:
+Two notes on the diagram:
 
-- “Hit negative marker” chỉ tồn tại khi ứng dụng **chủ động** thiết kế negative caching. Nó không tự sinh ra từ mọi `@Cacheable` ném exception.
-- Nếu tài nguyên tồn tại nhưng chưa công bố, quyết định hiển thị 404 hay 403 tùy security policy. Không nhầm trạng thái này với “không hề có document” rồi lưu marker âm sai phạm vi.
+- "Hit negative marker" only exists when the application **explicitly** implements negative caching. It does not appear automatically from `@Cacheable` methods throwing exceptions.
+- If a resource exists yet is unpublished, returning 404 vs. 403 is a security-policy choice. Never confuse that state with "no document exists" and store a broadly scoped negative marker.
 
-## 2. Spring Cache phân biệt cache miss với cached null thế nào?
+## 2. How Does Spring Cache Distinguish a Cache Miss from Cached Null?
 
-Giao diện `org.springframework.cache.Cache` định nghĩa:
+The `org.springframework.cache.Cache` interface defines:
 
 ```java
 Cache.ValueWrapper wrapper = cache.get(key);
 ```
 
-Theo hợp đồng Spring Cache:
+Under Spring Cache's contract:
 
-- `wrapper == null`: **không có mapping** cho key, tức cache miss.
-- `wrapper != null && wrapper.get() != null`: **cache hit có value**.
-- `wrapper != null && wrapper.get() == null`: **cache hit đã lưu null**, nếu provider và cấu hình hỗ trợ null.
+- `wrapper == null`: **no mapping** for the key, i.e., a cache miss.
+- `wrapper != null && wrapper.get() != null`: **cache hit with value**.
+- `wrapper != null && wrapper.get() == null`: **cache hit storing null**, when provider and configuration permit nulls.
 
-Một ví dụ kiểm tra ba trạng thái:
+Example inspecting all three states:
 
 ```java
 import org.springframework.cache.Cache;
@@ -92,53 +92,53 @@ public final class CacheProbe {
 }
 ```
 
-Điểm quan trọng nằm ở **ValueWrapper**: nếu dùng overload trả trực tiếp giá trị typed:
+The key lies in **`ValueWrapper`**: if you use the typed-return overload:
 
 ```java
 ProductCard value = cache.get(key, ProductCard.class);
 ```
 
-thì `value == null` có thể tương ứng **miss** hoặc **cached null**. Overload này không giúp phân biệt hai tình huống; dùng `get(key)` khi bài toán thực sự cần kiểm tra mapping có tồn tại.
+then `value == null` can mean either **miss** or **cached null**. That overload cannot distinguish the two cases; use `get(key)` whenever your logic genuinely needs to know whether a mapping exists.
 
-### 2.1. Bảng kết quả theo API
+### 2.1. API Outcome Table
 
-| Trạng thái cache | `cache.get(key)` | `cache.get(key, T.class)` |
+| Cache State | `cache.get(key)` | `cache.get(key, T.class)` |
 | --- | --- | --- |
-| Không có entry | `null` wrapper | `null` |
-| Entry chứa null và provider hỗ trợ | Wrapper khác null, `get()==null` | `null` |
-| Entry chứa value hợp lệ | Wrapper khác null, `get()==value` | Value đã cast/kiểm tra kiểu |
-| Entry tồn tại nhưng sai kiểu | Provider-dependent wrapper/error | Có thể báo mismatch/type error |
-| Provider timeout/decode lỗi | Exception theo contract/provider | Exception, không phải miss |
+| No entry | `null` wrapper | `null` |
+| Entry holds null and provider supports it | Non-null wrapper, `get()==null` | `null` |
+| Entry holds valid value | Non-null wrapper, `get()==value` | Cast/type-checked value |
+| Entry exists with wrong type | Provider-dependent wrapper/error | May raise mismatch/type error |
+| Provider timeout/decode failure | Exception per contract/provider | Exception, not a miss |
 
-**Không mặc định:** Tất cả cache provider đều hỗ trợ storing null giống nhau. Với Couchbase-backed Spring Cache, phải kiểm tra policy và transcoder thực tế, đặc biệt nếu đã tắt caching null.
+**Do not assume:** Not all cache providers support storing null identically. With a Couchbase-backed Spring Cache, verify your actual policy and transcoder—especially when null caching is disabled.
 
-### 2.2. Vì sao “lưu null” không phải “không lưu”?
+### 2.2. Why "Storing Null" Is Not "Not Caching"?
 
-Giả sử method `findCard` lần đầu trả `null` và cache manager cho phép lưu null:
+Suppose `findCard` returns `null` the first time and the cache manager permits caching nulls:
 
 ```text
-T1: cache miss, method trả null
-T2: cache lưu sentinel/biểu diễn cached null
-T3: cùng key được gọi lần nữa
-T4: Spring thấy cache hit và có thể trả null ngay
-    -> method không đọc nguồn lần thứ hai
+T1: cache miss, method returns null
+T2: cache stores sentinel/representation for cached null
+T3: same key is called again
+T4: Spring sees a cache hit and may return null immediately
+    -> method does not read the source a second time
 ```
 
-Điều đó là **negative caching dạng null**, nhưng nó thiếu lý do tại sao không có dữ liệu. Source có thể vừa được tạo sau T1, caller vẫn thấy null đến khi TTL hết hoặc evict thành công.
+This is **null-based negative caching**, yet it loses the reason why data was absent. The source document could have been created right after T1 while callers still receive null until TTL expires or eviction succeeds.
 
-Nếu yêu cầu mỗi lượt “không thấy sản phẩm” phải kiểm tra lại nguồn, nên **không cache null** bằng cấu hình/annotation phù hợp.
+If every "product not found" request must re-check the source, **forbid caching nulls** via configuration and annotations.
 
-## 3. Optional.empty(): wrapper của Java không phải một value cache tùy ý
+## 3. `Optional.empty()`: Java's Wrapper Is Not an Arbitrary Cached Value
 
-Spring Cache hỗ trợ `Optional<T>` như kiểu trả về ở method có annotation.
+Spring Cache supports `Optional<T>` as a return type on annotated methods.
 
-Theo Spring Framework:
+Per Spring Framework:
 
-- Với `Optional.of(product)`, Spring có thể cache **giá trị bên trong**.
-- Với `Optional.empty()`, nếu cache null được cho phép và không bị `unless` veto, Spring có thể cache một giá trị tương đương `null`.
-- Trong SpEL dùng cho `@Cacheable(unless=…)`, `#result` tham chiếu đến **giá trị nghiệp vụ đã unwrap**, không phải chính `Optional`; khi empty thì `#result == null`.
+- For `Optional.of(product)`, Spring caches the **unwrapped inner value**.
+- For `Optional.empty()`, if null caching is enabled and not vetoed by `unless`, Spring can cache an equivalent of `null`.
+- In SpEL for `@Cacheable(unless=...)`, `#result` refers to the **unwrapped business value**, not the `Optional` itself; when empty, `#result == null`.
 
-Ví dụ:
+Example:
 
 ```java
 @Cacheable(
@@ -151,16 +151,16 @@ public java.util.Optional<ProductCard> findCard(
 }
 ```
 
-*Đây là method minh họa nằm trong Spring bean có helper `loadOptionalFromSource`. Trên cache hit, Spring tái dựng wrapper trả về theo contract mà version/framework hỗ trợ; cần kiểm thử khi dùng custom provider/transcoder.*
+*This illustrative method lives inside a Spring bean with `loadOptionalFromSource`. On cache hits, Spring reconstructs the `Optional` return wrapper per framework contract; test thoroughly with custom providers/transcoders.*
 
-Với `unless = "#result == null"`:
+With `unless = "#result == null"`:
 
-1. Source trả `Optional.of(card)` → `#result` là `card` → có thể cache.
-2. Source trả `Optional.empty()` → `#result` là null → **không put**.
-3. Nếu cache hit dương → method body bị bỏ qua.
-4. Nếu source tiếp tục không tồn tại → những lượt tiếp theo vẫn gọi method, không tạo negative entry.
+1. Source returns `Optional.of(card)` → `#result` is `card` → cached.
+2. Source returns `Optional.empty()` → `#result` is null → **put is skipped**.
+3. On a positive hit → method body is skipped.
+4. While absent in source → subsequent calls execute the method rather than creating a negative entry.
 
-### 3.1. Dùng safe navigation với điều kiện dựa trên result
+### 3.1. Use Safe Navigation with Result-Based Conditions
 
 ```java
 @Cacheable(
@@ -173,37 +173,37 @@ public java.util.Optional<ProductCard> findCard(
 }
 ```
 
-`ProductCard.active()` là accessor của một record đã khai báo trong ứng dụng. Đối với `Optional.empty()`, phần đầu biểu thức xử lý null trước; nếu dùng property phức tạp, có thể viết safe navigation `#result?.active()` trong những SpEL version phù hợp.
+`ProductCard.active()` is an accessor on a declared record. For `Optional.empty()`, the leading null check short-circuits; for nested properties, `#result?.active()` safe navigation works in compatible SpEL versions.
 
-**Không viết** `unless="#result.isEmpty()"` trên `Optional<T>` rồi giả định `#result` luôn là Optional wrapper. Với Spring Cache, kết quả thường đã unwrap thành `T` hoặc null.
+**Never write** `unless="#result.isEmpty()"` on `Optional<T>` assuming `#result` is always the `Optional` wrapper. Under Spring Cache, `#result` is typically unwrapped to `T` or null.
 
-### 3.2. Exception không tự trở thành cached not-found
+### 3.2. Exceptions Do Not Automatically Become Cached Not-Found Markers
 
 ```java
 @Cacheable(cacheNames = "catalog.product-card.v1")
 public ProductCard requireCard(String sku) {
     throw new java.util.NoSuchElementException(
-            "Không tìm thấy sản phẩm");
+            "Product not found");
 }
 ```
 
-Một invocation ném exception trước khi trả về **không tạo ra kết quả thành công để cache** qua `@Cacheable` thông thường. Spring Cache không mặc nhiên cache exception này như một negative marker.
+An invocation throwing an exception before returning **produces no successful result to cache** via standard `@Cacheable`. Spring Cache does not automatically store exceptions as negative markers.
 
-**Nếu muốn cache not-found**, cần explicit value/result model hoặc logic cache đặc biệt, đồng thời phân biệt 404 do nguồn không có với 403/security và 500/infrastructure.
+**If you want to cache not-found results**, define an explicit value/result model or custom caching logic, distinguishing source absence (404) from security (403) and infrastructure errors (500).
 
-## 4. condition, unless và disableCachingNullValues có vai trò riêng
+## 4. `condition`, `unless`, and `disableCachingNullValues` Have Separate Roles
 
-Ba cơ chế này xử lý những phạm vi khác nhau:
+These three mechanisms govern distinct scopes:
 
-| Cơ chế | Áp dụng khi nào | Nó làm gì? | Không làm gì? |
+| Mechanism | When Applied | What Does It Do? | What Does It Not Do? |
 | --- | --- | --- | --- |
-| `@Cacheable(condition="…")` | **Trước** method invocation | Cho phép hoặc bỏ qua caching cho invocation | Không kiểm tra result chưa tồn tại |
-| `@Cacheable(unless="…")` | **Sau** method trả kết quả | Veto việc **put** result | Không thay đổi một cache hit đã trả sớm |
-| `CouchbaseCacheConfiguration.disableCachingNullValues()` | **Ở provider/cache config** | Từ chối lưu null | Không xóa entry cũ khi có lệnh put null |
-| `@CacheEvict`/`Cache.evict` | Theo eviction policy | Xóa một entry | Không xóa document nguồn |
-| `entryExpiry(Duration)` | Lúc cache entry được ghi | Đặt TTL cho cache entry | Không cam kết result mới nhất khi source đổi |
+| `@Cacheable(condition="...")` | **Before** method invocation | Enables or skips caching for this call | Cannot inspect a non-existent result |
+| `@Cacheable(unless="...")` | **After** method returns | Vetoes **putting** the result | Does not stop an already-matched hit |
+| `CouchbaseCacheConfiguration.disableCachingNullValues()` | **In provider/cache config** | Rejects storing null values | Does not delete an old entry when put(null) is called |
+| `@CacheEvict` / `Cache.evict` | Per eviction policy | Deletes an entry | Does not delete the source document |
+| `entryExpiry(Duration)` | When cache entry is written | Sets TTL on cache entry | Does not guarantee fresh results after source edits |
 
-### 4.1. condition không biết result
+### 4.1. `condition` Cannot See `#result`
 
 ```java
 @Cacheable(
@@ -216,15 +216,15 @@ public ProductCard getCard(String tenantId, String sku) {
 }
 ```
 
-- `condition` xét tenant đầu vào trước khi dùng cache. False → method chạy mà không dùng cache cho invocation đó.
-- `unless` kiểm tra kết quả sau method. Null → không lưu.
-- `#result` chưa có trong `condition` của `@Cacheable`; không dùng expression yêu cầu result ở vị trí này.
+- `condition` checks input tenant before touching the cache. When false, the method runs uncached for that invocation.
+- `unless` checks the return value afterward. When null, it skips writing to cache.
+- `#result` does not exist during `@Cacheable.condition`; never reference it there.
 
-Đây là ví dụ điều kiện kỹ thuật, **không phải security authorization**. Lời gọi cache hit có thể bỏ qua body, nên phân quyền phải được kiểm tra ở ranh giới trước cache proxy.
+This demonstrates a technical condition, **not security authorization**. Cache hits skip the body, so authorization must run at a boundary before the cache proxy.
 
-### 4.2. Tắt cache null trong CouchbaseCacheConfiguration
+### 4.2. Disabling Null Caching in `CouchbaseCacheConfiguration`
 
-Javadoc Spring Data Couchbase định nghĩa:
+Spring Data Couchbase Javadoc defines:
 
 ```java
 CouchbaseCacheConfiguration config =
@@ -232,21 +232,21 @@ CouchbaseCacheConfiguration config =
                 .disableCachingNullValues();
 ```
 
-Quan trọng: khi đã tắt null caching, thao tác `Cache.put(key, null)` **có thể ném lỗi**; nó **không ghi null mới, không xóa key và không thay giá trị cũ**. Đây là behavior được ghi chú trực tiếp trong Javadoc. Vì thế:
+Crucially, once null caching is disabled, calling `Cache.put(key, null)` **can throw an error**; it **neither writes null, deletes the key, nor replaces the previous value**. This behavior is explicitly documented in Javadoc. Therefore:
 
 ```java
-// SAI: tưởng put null có nghĩa là xóa entry.
+// WRONG: assuming put(null) means deleting the entry.
 cache.put(key, null);
 
-// ĐÚNG: xóa entry một cách tường minh.
+// RIGHT: explicitly evict the entry.
 cache.evict(key);
 ```
 
-Đặc biệt khi `@CachePut` trên method có thể trả null, hãy khai báo `unless="#result == null"` hoặc bảo đảm method không trả null. Nếu không, provider tắt cache null có thể báo lỗi sau invocation.
+In particular, when using `@CachePut` on a method that might return null, add `unless="#result == null"` or guarantee non-null returns. Otherwise, a null-disabled provider will error after invocation.
 
-### 4.3. Tương tác giữa @Cacheable và cấu hình tắt null
+### 4.3. Interaction Between `@Cacheable` and Null-Disabled Configuration
 
-Mô hình hợp lý cho **chỉ cache kết quả dương**:
+Recommended pattern for **caching positive results only**:
 
 ```java
 @Cacheable(
@@ -259,59 +259,59 @@ public ProductCard lookupCardOrNull(
 }
 ```
 
-Đồng thời `CouchbaseCacheConfiguration.disableCachingNullValues()` ngăn một đường ghi cache trực tiếp khác lưu null. Hai lớp có mục đích bổ sung:
+Meanwhile, `CouchbaseCacheConfiguration.disableCachingNullValues()` stops any direct cache write path from storing nulls. Both layers complement each other:
 
-- `unless` diễn đạt **policy của method**: null không phải kết quả đáng lưu.
-- `disableCachingNullValues` diễn đạt **policy của provider**: mọi thao tác put null phải bị từ chối.
-- Nếu cache name có nhiều method dùng chung, cần kiểm tra chúng đồng nhất contract; null từ method A không nên được diễn giải khác bởi method B.
+- `unless` states the **method policy**: null is not worth caching.
+- `disableCachingNullValues` states the **provider policy**: any attempt to put null must be rejected.
+- If multiple methods share a cache name, verify they share one contract; null from method A should never be interpreted differently by method B.
 
-**Không mặc định:** Việc `unless` đã viết đúng cho một method khiến mọi code khác gọi `cache.put(key,null)` đều an toàn; provider vẫn có thể ném lỗi nếu null caching bị tắt.
+**Do not assume:** Writing `unless` on one method makes every other caller invoking `cache.put(key, null)` safe; the provider still rejects null puts when null caching is disabled.
 
-## 5. Chọn chiến lược: không cache null, cached null hay explicit negative marker
+## 5. Choosing a Strategy: No Null Cache, Cached Null, or Explicit Negative Marker
 
-Ba chiến lược thường gặp:
+Three common strategies:
 
-| Chiến lược | Cache value khi không có source | Ưu điểm | Chi phí/rủi ro |
+| Strategy | Cache Value When Absent in Source | Pros | Costs / Risks |
 | --- | --- | --- | --- |
-| **Không lưu kết quả âm** | Không có entry | Mỗi lần tìm lại nguồn, giảm stale 404 | Tốn KV/query với ID hay bị hỏi nhưng không tồn tại |
-| **Cache null** | Sentinel/null nếu provider cho phép | Đơn giản với `Optional.empty()` | Không thể hiện lý do; dễ nhầm null, phụ thuộc null serialization/provider |
-| **Explicit negative marker** | `NOT_FOUND` hoặc typed outcome rõ | Có thể tách TTL, metric, invalidation | Phải quản lý key/name, tránh cache sai lỗi và stale |
-| **Cache kết quả lỗi** | Không khuyến nghị mặc định | Ít tình huống hợp lý | Dễ biến 403/500 thành 404, che infrastructure failure |
+| **Do not cache negative results** | No entry stored | Re-checks source each time, avoids stale 404 | Extra KV/query cost on repeated missing IDs |
+| **Cache null** | Sentinel/null if provider supports | Simple with `Optional.empty()` | Lacks reason; easy to confuse null, depends on provider serialization |
+| **Explicit negative marker** | `NOT_FOUND` or typed outcome | Separate TTL, metrics, invalidation | Must manage key/name, prevent caching wrong errors and staleness |
+| **Cache error responses** | Not recommended by default | Rarely justified | Turns 403/500 into 404, hides infrastructure failures |
 
-### 5.1. Khi nào KHÔNG nên negative cache?
+### 5.1. When NOT to Negative Cache
 
-- Dữ liệu mới được tạo thường xuyên, ngay sau create phải đọc thấy ngay.
-- Nguồn bị eventual consistency ở đường tra cứu và “không thấy” chưa chắc “không tồn tại”.
-- Tài nguyên có quyền xem phức tạp; 404 có thể chỉ là cách che giấu sự tồn tại.
-- Lỗi timeout/service unavailable có thể bị nhầm với not found.
-- Không có cơ chế invalidation khi tài nguyên được tạo.
-- Có yêu cầu mạnh về tính đúng/sự mới nhất ở thời điểm transaction, không chịu được stale 404.
+- New records are created frequently and must become readable immediately after creation.
+- The lookup source is eventually consistent, so "not visible yet" does not guarantee "does not exist".
+- Resources have complex visibility rules where 404 hides existence.
+- Timeouts or service unavailability risk being mistaken for not-found.
+- No invalidation mechanism exists when resources are created.
+- Transactional correctness demands immediate freshness and cannot tolerate stale 404s.
 
-### 5.2. Khi nào negative caching hữu ích?
+### 5.2. When Negative Caching Helps
 
-- Nhiều request lặp lại một ID sai hoặc một SKU không tồn tại, gây tốn KV/query.
-- Nguồn đã được tra theo **document ID đáng tin cậy** và trả “không tìm thấy” rõ ràng.
-- Thời gian tồn tại marker âm rất ngắn (ví dụ 3–10 giây), được định nghĩa bởi SLA và lượng truy cập.
-- Có cơ chế evict marker khi create/restore và giám sát tỷ lệ negative hit.
-- Không cache kết quả authorization hoặc infrastructure failure.
+- Many requests repeatedly look up invalid IDs or non-existent SKUs, wasting KV/query capacity.
+- The source was queried by a **trustworthy document ID** and definitively returned "not found".
+- Negative marker lifetimes are very short (e.g., 3–10 seconds), bounded by SLA and traffic profile.
+- Markers are evicted on create/restore and negative hit rates are monitored.
+- Authorization failures and infrastructure errors are never cached.
 
-**Ví dụ policy (chỉ mang tính minh họa):**
+**Illustrative policy (example only):**
 
-| Read model | Cache name | TTL đề xuất để thử nghiệm | Điều kiện được lưu |
+| Read Model | Cache Name | Suggested Test TTL | Storage Condition |
 | --- | --- | --- | --- |
-| ProductCard dương | `catalog.product-card.v1` | 2 phút | Document tồn tại, được xem, DTO hợp lệ |
-| Negative not found | `catalog.product-not-found.v1` | 5 giây | Chỉ khi lookup nguồn xác nhận document không tồn tại |
-| Product detail dương | `catalog.product-detail.v1` | 60 giây | Document tồn tại, đã xác thực quyền |
-| Unauthorized response | Không tạo cache dùng chung | Không áp dụng | Security được kiểm tra trước cache hit |
-| Provider timeout/error | Không cache thành not-found | Không áp dụng | Log/metric/fallback có kiểm soát |
+| Positive `ProductCard` | `catalog.product-card.v1` | 2 minutes | Document exists, viewable, valid DTO |
+| Negative not found | `catalog.product-not-found.v1` | 5 seconds | Only when source lookup confirms document is absent |
+| Positive product detail | `catalog.product-detail.v1` | 60 seconds | Document exists, permissions verified |
+| Unauthorized response | Never create shared cache | N/A | Security checked before cache hit |
+| Provider timeout/error | Never cache as not-found | N/A | Controlled logging/metrics/fallback |
 
-TTL không phải con số chuẩn của Spring Data Couchbase; nó là quyết định nghiệp vụ. Cache negative theo 5 giây có thể vẫn tạo stale 404 trong 5 giây nếu tài nguyên được tạo nhưng invalidation bị bỏ sót.
+TTLs are business decisions, not Spring Data Couchbase defaults. A 5-second negative cache can still serve stale 404s for up to 5 seconds if creation misses invalidation.
 
-## 6. Thiết lập CouchbaseCacheManager với hai TTL và null policy
+## 6. Configuring `CouchbaseCacheManager` with Two TTLs and Null Policy
 
-Spring Cache annotation cần được bật bằng `@EnableCaching`. Backend là Couchbase khi Spring Boot/cấu hình thực sự chọn `CouchbaseCacheManager`.
+Spring Cache annotations require `@EnableCaching`. The backend is Couchbase when Spring Boot or manual configuration supplies `CouchbaseCacheManager`.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -321,9 +321,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-web` chỉ cần nếu viết REST API; cache vẫn dùng được trong service không có MVC.
+`spring-boot-starter-web` is only needed for REST APIs; caching works in non-MVC services.
 
-Cấu hình kết nối:
+Connection configuration:
 
 ```yaml
 spring:
@@ -336,11 +336,11 @@ spring:
       bucket-name: appdata
 ```
 
-Đừng commit password thật; cung cấp qua biến môi trường/secret manager. Tạo trước bucket `appdata`, scope `catalog` và `cache`, collection `products` và `entries` theo quy trình môi trường.
+Never commit real passwords; supply them via environment variables or a secret manager. Provision bucket `appdata`, scopes `catalog` and `cache`, and collections `products` and `entries` via your environment workflow.
 
-### 6.1. Bean cache manager thủ công
+### 6.1. Manual Cache Manager Bean
 
-Ví dụ cho cache dương và âm với **tên cache khác nhau**:
+Example separating positive and negative caches into **distinct cache names**:
 
 ```java
 package com.example.catalog.cache;
@@ -391,21 +391,21 @@ public class ProductCacheConfiguration {
 }
 ```
 
-Điểm chính:
+Key points:
 
-1. `@EnableCaching` kích hoạt cache interceptor cho annotation; không tự làm một provider bất kỳ trở thành Couchbase.
-2. `CouchbaseOperations.getCouchbaseClientFactory().withScope("cache")` tái sử dụng factory do Spring quản lý và chọn scope cache.
-3. `collection("entries")` dùng collection riêng cho cache; source entity vẫn thuộc `catalog.products`.
-4. `POSITIVE` và `NEGATIVE` là **hai cache name**, có expiry khác nhau và prefix phân biệt key vật lý.
-5. `disableCachingNullValues()` tránh lưu null; negative cache dùng **marker khác null**.
-6. `disableCreateOnMissingCache()` giúp phát hiện typo, không tự tạo vùng cache chưa duyệt.
-7. `transactionAware()` có thể hoãn put/evict phù hợp với transaction Spring; nó không tạo atomic commit cho source/cache.
+1. `@EnableCaching` enables the annotation cache interceptor; it does not make an arbitrary provider use Couchbase.
+2. `CouchbaseOperations.getCouchbaseClientFactory().withScope("cache")` reuses the Spring-managed factory and selects the cache scope.
+3. `collection("entries")` isolates cache entries from source entities in `catalog.products`.
+4. `POSITIVE` and `NEGATIVE` are **two distinct cache names** with different expirations and prefixes separating physical keys.
+5. `disableCachingNullValues()` forbids storing nulls; negative caching stores a **non-null marker**.
+6. `disableCreateOnMissingCache()` catches typos instead of silently creating unapproved caches.
+7. `transactionAware()` defers eligible puts/evicts to match active Spring transactions; it does not make source and cache atomic.
 
-**Đây là cấu hình thủ công thay thế auto-configuration mặc định** của Spring Boot. Không tạo hai cache managers trùng nhau rồi tin annotation sẽ chọn đúng. API builder và tên package cần đối chiếu Spring Data Couchbase version dự án; cách cấu hình cụ thể có thể thay đổi giữa các thế hệ.
+**This manual configuration replaces Spring Boot's default auto-configuration.** Do not register two duplicate cache managers and expect annotations to pick the right one. Verify builder APIs and package names against your pinned Spring Data Couchbase version, as specifics vary across releases.
 
-### 6.2. Default null caching policy phải được xác minh
+### 6.2. Default Null Caching Policy Must Be Verified
 
-Không nên suy luận cấu hình mặc định của mọi provider/version. Javadoc `CouchbaseCacheConfiguration.getAllowCacheNullValues()` cho phép kiểm tra policy của đối tượng cấu hình. Ví dụ unit test:
+Never assume default behavior across providers or versions. `CouchbaseCacheConfiguration.getAllowCacheNullValues()` lets you inspect the configuration object's policy. Unit test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -426,17 +426,17 @@ class NullPolicyConfigurationTest {
 }
 ```
 
-Test này chỉ kiểm tra policy object, chưa xác minh behavior thực tế của cache entry trên Couchbase. Cần integration test với `CacheManager` và transcoder theo phiên bản đang dùng.
+This tests the configuration object only, not live Couchbase entry behavior. Add integration tests with your active `CacheManager` and transcoder.
 
-### 6.3. Nếu dùng Spring Boot auto-configuration
+### 6.3. When Using Spring Boot Auto-Configuration
 
-Spring Boot có thể tự cấu hình `CouchbaseCacheManager` khi Couchbase và Spring Cache đã được cấu hình. Các property như `spring.cache.type=couchbase`, `spring.cache.cache-names` và `spring.cache.couchbase.expiration` đặt provider/cache names/default expiry.
+Spring Boot auto-configures `CouchbaseCacheManager` when Couchbase and Spring Cache are configured. Properties like `spring.cache.type=couchbase`, `spring.cache.cache-names`, and `spring.cache.couchbase.expiration` set the provider, cache names, and default expiry.
 
-Tuy nhiên, một TTL chung **không diễn đạt được** positive cache 2 phút và negative cache 5 giây. Dùng `CouchbaseCacheManagerBuilderCustomizer` đúng package Spring Boot version hoặc bean thủ công như phần 6.1. Kiểm tra `CacheManager` đang dùng trước khi đánh giá behavior null/not found.
+However, a single global TTL **cannot express** a 2-minute positive cache alongside a 5-second negative cache. Use `CouchbaseCacheManagerBuilderCustomizer` (matching your Boot version's package) or the manual bean from Section 6.1. Verify the active `CacheManager` before evaluating null/not-found behavior.
 
-## 7. Entity nguồn và contract tìm kiếm theo document ID
+## 7. Source Entity and Lookup Contract by Document ID
 
-Negative caching chỉ đáng tin nếu “không tồn tại” được suy ra từ một nguồn đúng ngữ nghĩa. Ví dụ `ProductDocument` được lưu với ID có tenant:
+Negative caching is only trustworthy when "not found" comes from a semantically authoritative lookup. Example `ProductDocument` keyed with tenant:
 
 ```java
 package com.example.catalog;
@@ -510,7 +510,7 @@ public interface ProductRepository
 }
 ```
 
-DTO cache dương, không phải entity:
+Positive cache DTO, not an entity:
 
 ```java
 package com.example.catalog;
@@ -522,7 +522,7 @@ public record ProductCard(
 }
 ```
 
-Khóa nguồn có dạng:
+Source key layout:
 
 ```text
 Bucket: appdata
@@ -531,9 +531,9 @@ Collection: products
 Document ID: product::tenant-42::P1001
 ```
 
-Lưu ý document ID khác logical cache key. Cùng SKU ở hai tenant phải dùng **hai ID nguồn khác nhau** nếu source nằm chung collection. Mọi người dùng phải được kiểm tra quyền trước cache lookup; Couchbase RBAC và filter trong repository không bảo vệ một method body bị `@Cacheable` bỏ qua khi hit.
+Note that document ID differs from logical cache key. Two tenants sharing an SKU must have **distinct source document IDs** when sharing a collection. Every caller must be authorized prior to cache lookup; Couchbase RBAC and repository filters do not protect a method body skipped on `@Cacheable` hits.
 
-### 7.1. Helper tạo document ID có kiểm soát
+### 7.1. Controlled Document ID Helper
 
 ```java
 package com.example.catalog;
@@ -546,24 +546,24 @@ public final class ProductIds {
         if (tenantId == null || tenantId.isBlank()
                 || sku == null || sku.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId và sku phải hợp lệ");
+                    "tenantId and sku must be valid");
         }
-        // Ví dụ với format định danh đã được domain validate.
+        // Example assuming domain-validated identifier formats.
         return "product::" + tenantId + "::" + sku;
     }
 
     public static String cacheKey(String tenantId, String sku) {
-        // Cùng tenant/SKU cho cả positive, negative và invalidation.
+        // Shared tenant/SKU key for positive, negative, and invalidation.
         return tenantId + "::" + sku;
     }
 }
 ```
 
-Trong production, validate rằng `tenantId` và `sku` không chứa ký tự phân tách gây collision, hoặc dùng encoder theo từng segment (Base64 URL-safe/length-prefixed). Ví dụ này chỉ dành cho dữ liệu domain có format đã được kiểm soát.
+In production, validate that `tenantId` and `sku` cannot contain delimiter characters causing collisions, or encode segments individually (URL-safe Base64 or length-prefixing). This example targets domain-controlled formats only.
 
-## 8. Phương án A: chỉ cache kết quả dương với @Cacheable
+## 8. Option A: Caching Positive Results Only with `@Cacheable`
 
-Trường hợp đơn giản và dễ đúng nhất: method đọc source trả `Optional<ProductCard>`, khi không có document thì **không lưu** kết quả âm.
+The simplest and safest baseline: the reader returns `Optional<ProductCard>` and **never caches** absent results.
 
 ```java
 package com.example.catalog;
@@ -599,7 +599,7 @@ public class ProductCardReader {
         ProductDocument doc = source.get();
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         if (!doc.isPublished()) {
@@ -612,48 +612,48 @@ public class ProductCardReader {
 }
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Với document có và đã công bố, annotation có thể cache `ProductCard`, sau đó Spring trả đúng kiểu `Optional<ProductCard>` theo hợp đồng method.
-- Với `Optional.empty()`, `#result == null` nên `unless` chặn put; mỗi lời gọi miss vẫn có cơ hội kiểm tra trạng thái mới.
-- Nếu repository ném lỗi kết nối, method không trả được result để `@Cacheable` lưu; lỗi cần được xử lý riêng, **không** chuyển thành not-found vô cớ.
-- Chỉ cần một cache name cho kết quả dương, chưa cần negative cache.
+- When the document exists and is published, the annotation caches `ProductCard` and Spring returns `Optional<ProductCard>` per method contract.
+- When `Optional.empty()` is returned, `#result == null` triggers `unless` to skip putting; subsequent misses keep checking fresh source state.
+- If the repository throws a connectivity exception, no result is returned for `@Cacheable` to cache; handle errors explicitly rather than turning them into false not-found responses.
+- Only one cache name for positive results is needed; no negative cache is required yet.
 
-**Cảnh báo quyền truy cập:** Method ở trên vẫn kiểm tra tenant trong body để phòng vệ khi cache miss. Nhưng khi cache hit, body có thể không chạy. Caller phải qua facade/security filter xác thực tenant và quyền đọc **trước khi gọi Spring bean `ProductCardReader`**.
+**Access control warning:** The method still checks tenant inside the body as defense-in-depth on misses. On cache hits, the body is skipped. Callers must pass through a facade or security filter validating tenant and read permissions **before invoking the `ProductCardReader` Spring bean**.
 
-### 8.1. Chuỗi hit/miss không negative cache
+### 8.1. Hit/Miss Sequence Without Negative Caching
 
 ```text
-T0: find(tenant-42, P1001) -> miss -> source không có -> Optional.empty()
-    -> không put cache
+T0: find(tenant-42, P1001) -> miss -> absent in source -> Optional.empty()
+    -> nothing put into cache
 
-T1: find(tenant-42, P1001) -> vẫn miss -> đọc source lại
+T1: find(tenant-42, P1001) -> still misses -> reads source again
 
-T2: source tạo product::tenant-42::P1001
+T2: source creates product::tenant-42::P1001
 
-T3: find(tenant-42, P1001) -> miss -> source có -> put DTO
+T3: find(tenant-42, P1001) -> miss -> present in source -> puts DTO
 
-T4: find(tenant-42, P1001) -> hit DTO -> không đọc source
+T4: find(tenant-42, P1001) -> hits DTO -> skips source read
 ```
 
-Ưu điểm: không có stale 404 do cached null sau khi sản phẩm được tạo. Đổi lại, ID không tồn tại bị truy vấn nguồn nhiều lần. Nếu đây là hot negative key và đủ điều kiện, xem phương án B với negative marker.
+Benefit: zero stale 404s from cached nulls after product creation. Tradeoff: repeated lookups for missing IDs hit the source each time. If a missing key becomes hot and meets eligibility rules, consider Option B with a negative marker.
 
-### 8.2. “Không công bố” không nhất thiết tương đương “không tồn tại”
+### 8.2. "Unpublished" Does Not Necessarily Equal "Non-Existent"
 
-Ví dụ `doc.isPublished()==false` trả `Optional.empty()` để giao diện public hiển thị 404. Nhưng vì trạng thái có thể đổi và phân quyền có thể khác theo caller, không nên tự lưu negative marker lâu cho trường hợp này. Nếu ứng dụng có admin role xem draft, cần tách read model/cache name và kiểm tra quyền trước hit.
+Here `doc.isPublished() == false` returns `Optional.empty()` so public storefronts show 404. Because publication status changes and admin roles may view drafts, avoid storing long-lived negative markers for unpublished items. If admins can read drafts, separate read models/cache names and enforce permissions before cache hits.
 
-## 9. Phương án B: negative caching bằng marker và TTL riêng
+## 9. Option B: Negative Caching with Explicit Markers and Separate TTLs
 
-Khi nhiều request cùng tra một mã không tồn tại, có thể dùng **negative caching** để giảm số lần đọc nguồn. Thay vì lưu `null` trong cache dương, hãy tạo hai cache riêng:
+When high request volume repeatedly queries non-existent SKUs, **negative caching** can shed source load. Instead of storing `null` inside the positive cache, use two dedicated caches:
 
-- `catalog.product-card.v1`: lưu `ProductCard` hợp lệ, TTL **2 phút**.
-- `catalog.product-not-found.v1`: lưu marker khác null `"NOT_FOUND"` khi document **thật sự không tồn tại**, TTL **5 giây**.
+- `catalog.product-card.v1`: stores valid `ProductCard`, TTL **2 minutes**.
+- `catalog.product-not-found.v1`: stores a non-null marker `"NOT_FOUND"` when the document **genuinely does not exist**, TTL **5 seconds**.
 
-Đây là chính sách thử nghiệm, không phải TTL chuẩn. Hai cache dùng cùng logical key nhưng có cache name/prefix vật lý khác nên không ghi đè nhau.
+These are illustrative experimental policies, not fixed standards. Both caches share the same logical key while distinct cache names/physical prefixes keep them isolated.
 
-### 9.1. Kiểm tra quyền trước mọi lần cache lookup
+### 9.1. Check Authorization Before Any Cache Lookup
 
-Để mô tả ranh giới bảo mật, application có thể định nghĩa một contract kiểm soát quyền:
+To make the security boundary explicit, define an authorization contract:
 
 ```java
 package com.example.catalog;
@@ -661,18 +661,18 @@ package com.example.catalog;
 public interface CatalogAuthorization {
 
     /**
-     * Kiểm tra caller đã xác thực có quyền đọc catalog
-     * của tenant cụ thể hay không.
+     * Verifies that the authenticated caller has permission to read
+     * the catalog of the specified tenant.
      *
-     * Ném exception security khi không có quyền.
+     * Throws a security exception when unauthorized.
      */
     void requireReadAccess(String authenticatedTenantId);
 }
 ```
 
-Đây **không phải implementation cho phép mọi người truy cập**. Dự án phải triển khai từ security context đáng tin của server. Giá trị tenant không được lấy tùy ý từ HTTP body rồi gọi là “authenticated”.
+This is **not a permissive stub**. Implement it against your trusted server-side security context—never accept an arbitrary tenant from an HTTP request body and treat it as authenticated.
 
-### 9.2. Service đọc hai cache
+### 9.2. Service Reading Both Caches
 
 ```java
 package com.example.catalog;
@@ -709,7 +709,7 @@ public class ProductLookupService {
     public Optional<ProductCard> find(
             String authenticatedTenantId, String sku) {
 
-        // Việc kiểm tra quyền chạy TRƯỚC mọi cache hit.
+        // Authorization check runs BEFORE any cache hit.
         authorization.requireReadAccess(authenticatedTenantId);
 
         String key = ProductIds.cacheKey(
@@ -718,8 +718,8 @@ public class ProductLookupService {
         Cache positive = requireCache(POSITIVE);
         Cache negative = requireCache(NEGATIVE);
 
-        // Hai cache đều không cho lưu null, nên typed-get
-        // ở đây không cần phân biệt cached null với miss.
+        // Both caches forbid null values, so typed-get
+        // here does not need to distinguish cached null from miss.
         ProductCard cached = positive.get(key, ProductCard.class);
         if (cached != null) {
             return Optional.of(cached);
@@ -731,7 +731,7 @@ public class ProductLookupService {
         }
         if (marker != null) {
             throw new IllegalStateException(
-                    "Negative cache chứa marker không hợp lệ");
+                    "Negative cache contains invalid marker");
         }
 
         Optional<ProductDocument> source = repository.findById(
@@ -745,11 +745,11 @@ public class ProductLookupService {
         ProductDocument doc = source.get();
 
         if (!authenticatedTenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         if (!doc.isPublished()) {
-            // Không coi chưa xuất bản là không có document.
+            // Do not treat unpublished as missing document.
             return Optional.empty();
         }
 
@@ -758,7 +758,7 @@ public class ProductLookupService {
                 doc.getTitle(),
                 doc.getPriceCents());
 
-        // Hai lệnh cache này KHÔNG atomic với nhau.
+        // These two cache operations are NOT atomic with each other.
         negative.evict(key);
         positive.put(key, result);
 
@@ -769,51 +769,51 @@ public class ProductLookupService {
         Cache cache = cacheManager.getCache(name);
         if (cache == null) {
             throw new IllegalStateException(
-                    "Cache chưa được cấu hình: " + name);
+                    "Cache is not configured: " + name);
         }
         return cache;
     }
 }
 ```
 
-Luồng này chỉ ghi `NOT_FOUND` khi `repository.findById` thực sự trả `Optional.empty()`. Nó không ghi marker khi bị chặn quyền, không được công bố, hoặc repository/SDK ném exception.
+This flow writes `NOT_FOUND` only when `repository.findById` genuinely returns `Optional.empty()`. It skips writing negative markers on authorization denials, unpublished items, or repository/SDK exceptions.
 
-**Cần kiểm chứng:** `Cache.get(key, ProductCard.class)` phải đọc lại đúng `ProductCard` với transcoder đã cấu hình. Nếu provider trả `Map` hoặc báo mismatch, xử lý value serialization/type contract bằng integration test; không ép kiểu bừa. Khi gọi `CacheManager` trực tiếp, error policy của annotation interceptor cũng không mặc nhiên được áp dụng.
+**Verification required:** `Cache.get(key, ProductCard.class)` must decode back into `ProductCard` with your configured transcoder. If the provider returns a `Map` or fails type checks, fix value serialization/type contracts via integration tests rather than unsafe casts. Calling `CacheManager` programmatically also bypasses the annotation interceptor's default error handler.
 
-### 9.3. Tại sao hai cache tốt hơn một nullable cache?
+### 9.3. Why Are Two Caches Better Than One Nullable Cache?
 
-| Đặc tính | Một cache cho null và ProductCard | Hai cache dương/âm có marker |
+| Characteristic | One Cache for Null and `ProductCard` | Two Caches (Positive + Negative Marker) |
 | --- | --- | --- |
-| Phân biệt hit âm và miss | Cần `ValueWrapper`/provider hỗ trợ null | Marker có tên rõ |
-| TTL dương/âm khác nhau | Khó với expiry cố định theo cache name | Dễ: 2 phút và 5 giây |
-| Metric not-found hit | Phải phân loại value/null | Theo cache name riêng |
-| Null serialization | Phụ thuộc sentinel/transcoder | Không cần lưu null |
-| Invalidation khi create | Evict key trong cache chung | Evict negative key, đồng thời xử lý positive |
-| Rủi ro stale 404 | Có | Vẫn có, nhưng TTL âm ngắn hơn |
+| Distinguishing negative hit from miss | Requires `ValueWrapper` and provider null support | Explicit named marker |
+| Different positive/negative TTLs | Hard with static per-cache expiry | Easy: 2 minutes vs. 5 seconds |
+| Not-found hit metrics | Must inspect value vs. null | Separate per cache name |
+| Null serialization | Depends on sentinels/transcoder | No nulls stored |
+| Invalidation on create | Evicts key in shared cache | Evicts negative key alongside positive handling |
+| Stale 404 risk | Present | Still present, but bounded by shorter negative TTL |
 
-Tách hai cache **không bảo đảm atomicity** và không giải quyết mọi race. Nó chủ yếu làm **policy rõ hơn và dễ kiểm thử**.
+Splitting into two caches **does not guarantee atomicity** or eliminate all races. Its primary benefit is **clearer policies and easier testing**.
 
-### 9.4. Chống negative-cache pollution
+### 9.4. Guarding Against Negative-Cache Pollution
 
-Khi attacker hoặc bot thử rất nhiều SKU ngẫu nhiên, negative cache có thể tạo hàng trăm nghìn key dù mỗi key chỉ giữ 5 giây. Hãy validate cú pháp SKU, giới hạn chiều dài input, rate-limit theo principal, đo số key mới/giây và dung lượng collection. Không cho một request không xác thực tạo không giới hạn cache entry.
+If an attacker or bot probes random SKUs, negative caching can create hundreds of thousands of entries even with a 5-second TTL. Validate SKU syntax, cap input length, rate-limit per principal, monitor new keys/second, and watch collection size. Never allow unauthenticated requests to allocate unbounded cache entries.
 
-## 10. Tạo mới, cập nhật và xóa document phải invalidation đúng vùng cache
+## 10. Document Creates, Updates, and Deletes Must Invalidate the Right Cache Regions
 
-### 10.1. Create sau khi đã cache NOT_FOUND
+### 10.1. Create After Caching `NOT_FOUND`
 
 ```mermaid
 sequenceDiagram
     participant R as Reader
     participant N as Negative cache
-    participant D as Document nguồn
+    participant D as Source document
     participant W as Writer
     R->>N: get(key)
     N-->>R: Miss
     R->>D: findById
-    D-->>R: Không tồn tại
+    D-->>R: Not found
     R->>N: put NOT_FOUND (5s)
-    W->>D: insert document mới
-    D-->>W: Thành công
+    W->>D: insert new document
+    D-->>W: Succeeded
     W->>N: evict(key)
     R->>N: get(key)
     N-->>R: Miss
@@ -821,9 +821,9 @@ sequenceDiagram
     D-->>R: ProductDocument
 ```
 
-Nếu writer không evict vì ghi nguồn qua SDK/batch/service khác, negative marker có thể tiếp tục che tài nguyên mới tạo cho đến hết TTL.
+If an external writer skips `evict(key)` via SDK, batch job, or another service, the negative marker masks the newly created resource until TTL expires.
 
-### 10.2. Command service evict cả hai cache sau mutation thành công
+### 10.2. Command Service Evicting Both Caches After Successful Mutation
 
 ```java
 package com.example.catalog;
@@ -855,7 +855,7 @@ public class ProductCommandService {
             String title, long priceCents) {
 
         if (priceCents < 0) {
-            throw new IllegalArgumentException("Giá âm");
+            throw new IllegalArgumentException("Negative price");
         }
 
         ProductDocument doc = new ProductDocument();
@@ -866,7 +866,7 @@ public class ProductCommandService {
         doc.setPriceCents(priceCents);
         doc.setPublished(true);
 
-        // Insert-only để không đè document đã có.
+        // Insert-only so existing documents are not overwritten.
         return operations
                 .insertById(ProductDocument.class)
                 .one(doc);
@@ -874,39 +874,39 @@ public class ProductCommandService {
 }
 ```
 
-Ví dụ chưa bao gồm toàn bộ kiểm tra **quyền ghi, validation và idempotency**; production bắt buộc bổ sung chúng. Method có `@Caching` phải được gọi qua Spring bean proxy. `@CacheEvict` mặc định xóa sau khi method hoàn tất bình thường, không phải lệnh xóa source document.
+This snippet omits full **write authorization, validation, and idempotency checks**; production services must enforce them. Methods annotated with `@Caching` must be called through the Spring bean proxy. Default `@CacheEvict` executes after normal completion and never deletes source documents.
 
-### 10.3. Ma trận mutation
+### 10.3. Mutation Matrix
 
-| Thao tác nguồn | Positive cache | Negative cache | Lý do |
+| Source Operation | Positive Cache | Negative Cache | Rationale |
 | --- | --- | --- | --- |
-| Create / restore | Evict key tương ứng | **Evict** | Tránh stale 404 |
-| Update title/price | **Evict** | Evict nếu dùng policy thống nhất | Tránh DTO dương cũ |
-| Delete | **Evict** | Có thể để miss mới sinh marker | Không còn trả DTO sau delete |
-| Publish document nháp | Evict | Evict nếu có | Tránh che sản phẩm vừa công bố |
-| Unpublish | **Evict** | Không mặc định coi là hard not-found | Visibility thay đổi |
-| External SDK/batch | Phải có thông báo/TTL | Phải có thông báo/TTL | Annotation local không tự kích hoạt |
+| Create / restore | Evict matching key | **Evict** | Avoid stale 404 |
+| Update title/price | **Evict** | Evict if using unified policy | Avoid stale positive DTO |
+| Delete | **Evict** | May let next miss create marker | Stop returning deleted DTO |
+| Publish draft document | Evict | Evict if present | Avoid hiding newly published item |
+| Unpublish | **Evict** | Do not treat as hard not-found by default | Visibility changed |
+| External SDK/batch | Requires notification/TTL | Requires notification/TTL | Local annotations do not fire |
 
-Nếu sản phẩm chưa công bố nhưng admin có quyền đọc bản nháp, không được cache một 404 “không có document” rồi chia sẻ sang admin. 404 đôi khi chỉ là cách API che giấu sự tồn tại theo quyền.
+If an item is unpublished yet admins retain read access to drafts, never store a generic 404 "document absent" marker shared with admins. A 404 is sometimes an API's way of concealing existence per permissions.
 
-### 10.4. Transaction-aware eviction có giới hạn
+### 10.4. Limits of Transaction-Aware Eviction
 
-`CouchbaseCacheManager.builder(factory).transactionAware()` có thể đồng bộ cache put/evict với Spring transaction phù hợp. Nhưng source mutation và cache eviction **không tự trở thành một commit nguyên tử**: eviction sau commit vẫn có thể lỗi; một reader cũ vẫn có thể put marker sau eviction. Phải test transaction manager và cache integration thực của dự án.
+`CouchbaseCacheManager.builder(factory).transactionAware()` aligns cache puts/evicts with active Spring transactions. However, source mutations and cache evictions **do not form one atomic commit**: post-commit eviction can fail, and concurrent readers can still put markers after eviction. Test against your project's actual transaction manager and cache setup.
 
-## 11. HTTP 404, 403, 401, 503 và kết quả danh sách rỗng
+## 11. HTTP 404, 403, 401, 503, and Empty List Results
 
-| Kết quả | Diễn giải | Có cache như NOT_FOUND không? |
+| Outcome | Interpretation | Cache as `NOT_FOUND`? |
 | --- | --- | --- |
-| 404 do KV source thực sự không có ID | Not-found nghiệp vụ đã xác minh | Có thể, TTL ngắn |
-| 404 do che giấu tồn tại theo security policy | Caller không được phép biết | **Không** dùng chung marker |
-| 403 do thiếu quyền | Authorization failure | Không |
-| 401 do chưa xác thực | Authentication failure | Không |
-| 409 do CAS conflict | Optimistic locking | Không |
-| 429 do quá nhiều request | Rate limiting | Không |
-| 500/503 do Couchbase timeout/connection | Infrastructure failure | Không |
-| 200 với `List.of()` rỗng | Giá trị hợp lệ của truy vấn danh sách | Có thể cache theo SLA, không phải null |
+| 404 because KV source truly lacks ID | Verified business not-found | Optional, short TTL |
+| 404 hiding existence per security policy | Caller unauthorized to know | **Never** share negative marker |
+| 403 due to missing permissions | Authorization failure | No |
+| 401 due to unauthenticated caller | Authentication failure | No |
+| 409 due to CAS conflict | Optimistic locking | No |
+| 429 due to rate limit | Throttling | No |
+| 500/503 due to Couchbase timeout/connect | Infrastructure failure | No |
+| 200 with empty `List.of()` | Valid list query result | May cache per SLA; not null |
 
-Một list rỗng **khác null**, nên `disableCachingNullValues()` không tự chặn `List.of()`. Nếu không muốn cache empty list:
+An empty list is **non-null**, so `disableCachingNullValues()` does not suppress `List.of()`. To skip caching empty lists:
 
 ```java
 @Cacheable(
@@ -919,11 +919,11 @@ public java.util.List<ProductCard> listProducts(
 }
 ```
 
-`queryCategoryFromSource` là helper do service triển khai. Với danh sách, cache key phải chứa đủ tenant/filter/sort/page nếu result phụ thuộc các chiều đó.
+`queryCategoryFromSource` is implemented by the service. For list queries, cache keys must include tenant, filters, sorting, and pagination whenever results depend on them.
 
-## 12. SQL++ và eventual index có thể làm negative cache sai
+## 12. SQL++ and Eventual Indexing Can Poison Negative Caches
 
-KV `repository.findById(documentId)` tra đúng document ID. Ngược lại, query SQL++ theo secondary index có thể phụ thuộc scan consistency và thời gian index cập nhật sau mutation.
+KV `repository.findById(documentId)` looks up the exact document ID. Conversely, SQL++ queries backed by secondary indexes depend on scan consistency and index catch-up after mutations:
 
 ```sql
 SELECT META(p).id AS id, p.*
@@ -932,9 +932,9 @@ WHERE p.tenantId = $tenantId
   AND p.sku = $sku;
 ```
 
-Nếu query chạy trước khi index bắt kịp source vừa tạo, kết quả có thể **rỗng tạm thời**, nhưng document KV thực tế đã tồn tại. Cache một negative marker từ kết quả đó sẽ biến index lag thành stale 404 trong TTL.
+If this query runs before the index catches up to a newly inserted document, it can return **temporarily empty** even though the KV document already exists. Negative-caching that empty result turns index lag into a stale 404 for the entire TTL.
 
-Trong một use case read-after-write có yêu cầu mạnh, cân nhắc KV theo ID hoặc SQL++ consistency như `REQUEST_PLUS`:
+For strong read-after-write needs, prefer KV lookups by ID or SQL++ consistency such as `REQUEST_PLUS`:
 
 ```java
 var matches = operations
@@ -946,79 +946,79 @@ var matches = operations
         .all();
 ```
 
-`operations`/`query` là biến được tạo trong service. `REQUEST_PLUS` có thể tăng latency vì chờ index; cần secondary index đúng và đo query plan. Nó **không refresh một negative cache hit** vì khi hit, method/query bị bỏ qua.
+`operations` and `query` are constructed in the service. `REQUEST_PLUS` increases latency waiting for indexes; ensure proper secondary indexes and inspect query plans. It **never refreshes a negative cache hit**, since hits skip executing the query entirely.
 
-Không bật negative caching để che một query plan không tối ưu hoặc query consistency không đáp ứng nghiệp vụ.
+Never enable negative caching to mask an unoptimized query plan or inadequate query consistency.
 
-## 13. Stale NOT_FOUND và những race cần hiểu
+## 13. Stale `NOT_FOUND` and Key Race Conditions
 
-Tình huống thường gặp:
-
-```text
-T0: Nguồn chưa có P1001.
-T1: Lookup miss rồi put NOT_FOUND với TTL 5 giây.
-T2: Writer tạo P1001 thành công.
-T3: Writer evict negative marker.
-T4: Lookup mới miss marker và đọc được P1001.
-```
-
-Nếu writer ngoài ứng dụng không thực hiện T3, caller có thể tiếp tục thấy 404 cho đến khi marker hết hạn.
-
-### 13.1. Negative marker tái xuất hiện sau eviction
+Common sequence:
 
 ```text
-A: Lookup miss, bắt đầu đọc nguồn lúc P1001 chưa có.
-B: Insert P1001 thành công, evict negative key.
-A: Đọc cũ hoàn tất, put NOT_FOUND sau eviction.
-C: Negative cache hit, tạm trả 404 dù source đã có.
+T0: P1001 does not yet exist in source.
+T1: Lookup misses, then puts NOT_FOUND with a 5-second TTL.
+T2: Writer creates P1001 successfully.
+T3: Writer evicts negative marker.
+T4: Subsequent lookup misses marker and reads P1001.
 ```
 
-Đây là **stale repopulation**, không phải key collision. Cache-aside + evict không tạo linearizability tuyệt đối. Khi nghiệp vụ yêu cầu “vừa tạo phải đọc thấy ngay”, cách an toàn nhất thường là **không negative cache đường đọc đó** hoặc sử dụng read-your-writes/source bypass được thiết kế và kiểm thử.
+If an external writer skips T3, callers continue receiving 404 until the marker expires.
 
-### 13.2. TTL âm không phải bảo đảm không stale
+### 13.1. Negative Markers Reappearing After Eviction
 
-TTL 5 giây chỉ giới hạn vòng đời marker kể từ lần put theo Couchbase cache policy và expiry thực tế, không bảo đảm một create mới luôn hiển thị ngay. Cân nhắc bucket/collection `maxExpiry`, clock/expiry behavior, update paths, concurrency và SLA.
+```text
+A: Lookup misses, starts reading source while P1001 does not exist.
+B: Inserts P1001 successfully, evicts negative key.
+A: Stale read completes, puts NOT_FOUND after eviction.
+C: Negative cache hit, temporarily returns 404 even though source exists.
+```
 
-### 13.3. CAS và transaction không tự xóa marker
+This is **stale repopulation**, not a key collision. Cache-aside + eviction does not provide strict linearizability. When business rules require "immediately readable right after creation", the safest choice is **skipping negative caching on that read path** or designing explicit tested read-your-writes source bypasses.
 
-Source `@Version`/CAS bảo vệ mutation có phiên bản cũ; nó không tự phát sự kiện cache eviction. `REQUEST_PLUS` chỉ ảnh hưởng query nguồn khi chạy. Nếu cache đã trả `NOT_FOUND`, cả CAS lẫn consistency của SQL++ không được áp dụng trong lần đọc ấy.
+### 13.2. Negative TTL Is Not a Freshness Guarantee
 
-## 14. Cache provider failure không phải not-found
+A 5-second TTL only bounds marker lifetime from write time per Couchbase policy and effective expiration; it never guarantees newly created records appear immediately. Factor in bucket/collection `maxExpiry`, server expiration granularity, external write paths, concurrency, and SLAs.
 
-Couchbase có thể timeout, mất quyền KV, lỗi decode value hoặc mất kết nối. Những lỗi này khác với `repository.findById(...).isEmpty()`.
+### 13.3. CAS and Transactions Do Not Clear Markers Automatically
 
-| Lỗi | Hành vi cần cân nhắc |
+Source `@Version`/CAS protects source writes against stale versions; it never emits cache eviction events. `REQUEST_PLUS` only applies when source queries execute. On a `NOT_FOUND` cache hit, neither CAS nor SQL++ scan consistency runs.
+
+## 14. Cache Provider Failure Is Not "Not Found"
+
+Couchbase can time out, lose KV permissions, fail value decoding, or drop connections. None of these equals `repository.findById(...).isEmpty()`.
+
+| Failure | Behavior to Design |
 | --- | --- |
-| Cache GET lỗi | Có thể fail-open sang source nếu business cho phép; ghi metric |
-| Cache PUT lỗi sau read đúng | Theo policy, vẫn có thể trả DTO đúng và ghi nhận lỗi |
-| Cache EVICT lỗi sau mutation nguồn | Alert/retry/đối soát vì cache stale có thể tồn tại |
-| Cache decode error | Version/serializer issue, không phải cache miss thường |
-| Source KV/SQL++ timeout | Không cache `NOT_FOUND`; trả lỗi hoặc retry có deadline |
-| Security exception | Từ chối theo policy; không cache âm |
-| CAS conflict | 409/optimistic locking policy, không cache âm |
+| Cache GET error | Fail open to source if business allows; emit metrics |
+| Cache PUT error after valid read | Per policy, return valid DTO and record error |
+| Cache EVICT error after source mutation | Alert/retry/reconcile since stale cache may remain |
+| Cache decode error | Version/serializer issue, not a normal cache miss |
+| Source KV/SQL++ timeout | Never cache `NOT_FOUND`; fail or retry within deadline |
+| Security exception | Deny per policy; never negative-cache |
+| CAS conflict | 409 / optimistic locking policy; never negative-cache |
 
-Spring có `CacheErrorHandler` để điều phối lỗi trong cache interceptor. Tuy nhiên, **API programmatic `CacheManager.getCache(...).get/put` không mặc nhiên được bọc bằng cùng interceptor error handler**. Một adapter riêng cần thực hiện policy fail-open/closed, metric, retry giới hạn và phân biệt provider error với miss.
+Spring provides `CacheErrorHandler` to govern errors inside cache interceptors. However, **programmatic `CacheManager.getCache(...).get/put` calls are not automatically wrapped by the annotation interceptor's error handler**. A custom adapter must explicitly enforce fail-open/fail-closed policies, metrics, bounded retries, and separation of provider errors from misses.
 
-Không bắt mọi `RuntimeException` rồi trả `Optional.empty()`; đó là cách biến lỗi hạ tầng, lỗi mapping và lỗi phân quyền thành 404 giả.
+Never catch `RuntimeException` and return `Optional.empty()`; that turns infrastructure, mapping, and authorization failures into fake 404s.
 
-## 15. Null sentinel, value transcoder và đổi phiên bản
+## 15. Null Sentinels, Value Transcoders, and Version Changes
 
-Spring Cache có thể biểu diễn cached null bằng sentinel nội bộ. Couchbase-backed provider còn chuyển value sang bytes bằng transcoder. Khi bật/tắt caching null hoặc thay `CouchbaseCacheConfiguration.valueTranscoder(…)`, phải kiểm thử cách ghi/đọc sentinel và giá trị DTO.
+Spring Cache can represent cached nulls with an internal sentinel. A Couchbase-backed provider also encodes values to bytes via its transcoder. Whenever toggling null caching or changing `CouchbaseCacheConfiguration.valueTranscoder(...)`, test writing and reading sentinels as well as DTOs.
 
-Dùng marker `"NOT_FOUND"` khác null có thể dễ audit hơn, nhưng marker cũng là một **wire contract**: nếu thay schema hoặc format, version cache name như `catalog.product-not-found.v2` để tránh reader mới hiểu sai value cũ.
+Storing an explicit non-null `"NOT_FOUND"` marker can be easier to audit, yet that marker is still a **wire contract**: if schemas or formats change, bump the cache name (e.g., `catalog.product-not-found.v2`) so new readers never misinterpret old entries.
 
-Chuyển từ “cho lưu null” sang `disableCachingNullValues()` không bảo đảm mọi entry null đã tồn tại trước deploy tự biến mất. Có thể:
+Switching from "allow null" to `disableCachingNullValues()` does not automatically purge pre-existing null entries before deployment. Options:
 
-- Đổi cache name/version mới.
-- Evict có chọn lọc nếu biết key.
-- Chờ TTL cũ hết hạn khi SLA chấp nhận.
-- Kiểm thử rolling deployment có reader/writer phiên bản khác nhau.
+- Switch to a new cache name/version.
+- Selectively evict known keys.
+- Wait out the old TTL if SLA allows.
+- Test rolling deployments mixing old and new readers/writers.
 
-Không tự gọi `cache.clear()` trong production chỉ để sửa một key mà chưa đánh giá index/quyền và nguy cơ cache stampede.
+Never call `cache.clear()` in production just to fix one key without checking index/permission requirements and stampede risk.
 
-## 16. Reactive API: Mono.empty() không đơn giản là null
+## 16. Reactive APIs: `Mono.empty()` Is Not Simply Null
 
-Với `ReactiveCouchbaseOperations`:
+With `ReactiveCouchbaseOperations`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1030,20 +1030,20 @@ public Mono<ProductDocument> findDocumentReactive(String id) {
 }
 ```
 
-`reactiveOperations` được inject vào class dịch vụ. Một `Mono.empty()` là **publisher hoàn tất không phát giá trị**, khác Java `null`. Spring Framework đời mới có semantics riêng khi cache `Mono`/`Flux`, phụ thuộc version và provider:
+`reactiveOperations` is injected into the service. `Mono.empty()` is a **publisher that completes without emitting a value**, distinct from Java `null`. Modern Spring Framework versions apply dedicated semantics when caching `Mono`/`Flux` depending on version and provider:
 
-- Không mặc định `unless="#result == null"` xử lý `Mono.empty()` giống `Optional.empty()` với mọi cấu hình.
-- Không dùng `onErrorResume(error -> Mono.empty())` cho mọi lỗi: nó có thể biến backend timeout thành “không tồn tại” và negative-cache sai.
-- Không `block()` trên WebFlux event loop để ép caching kiểu blocking.
-- Reactive cache adapter cần test cancellation, subscribe nhiều lần, empty publisher, error signal, timeout và concurrency.
+- Never assume `unless="#result == null"` treats `Mono.empty()` identically to `Optional.empty()` across all setups.
+- Never write blanket `onErrorResume(error -> Mono.empty())`: it turns backend timeouts into "not found" and poisons negative caches.
+- Never call `block()` on a WebFlux event loop to force blocking-style caching.
+- Reactive cache adapters require tests for cancellation, multiple subscriptions, empty publishers, error signals, timeouts, and concurrency.
 
-Nếu cần negative caching reactive, ưu tiên một outcome typed (FOUND/NOT_FOUND) hoặc adapter hỗ trợ async/reactive rõ ràng, cùng test phiên bản cụ thể.
+If reactive negative caching is needed, prefer an explicit typed outcome (`FOUND` / `NOT_FOUND`) or a dedicated async/reactive cache adapter tested on your exact dependency version.
 
-## 17. Kiểm thử null, negative marker và thay đổi dữ liệu nguồn
+## 17. Testing Nulls, Negative Markers, and Source Mutations
 
-### 17.1. Spring Cache interface test với in-memory provider
+### 17.1. Spring `Cache` Interface Test with In-Memory Provider
 
-Test này chỉ chứng minh semantics của `Cache.ValueWrapper`, **không** thay thế Couchbase test:
+This demonstrates `Cache.ValueWrapper` semantics only—it **does not** replace Couchbase integration tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1066,14 +1066,14 @@ class NullCacheContractTest {
         assertNotNull(wrapper);
         assertNull(wrapper.get());
 
-        // Typed-get không phân biệt null hit và miss.
+        // Typed-get does not distinguish a null hit from a miss.
         assertNull(cache.get("cached-null", String.class));
         assertNull(cache.get("missing", String.class));
     }
 }
 ```
 
-### 17.2. Integration test null-disabled với CouchbaseCacheManager
+### 17.2. Null-Disabled Integration Test with `CouchbaseCacheManager`
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -1113,31 +1113,31 @@ class CouchbaseNullCacheIntegrationTest {
 }
 ```
 
-Test phụ thuộc cấu hình null-disabled ở phần 6, chạy trong cache collection test. Exception subtype có thể khác giữa provider; kiểm tra behavior cốt lõi là **put null không xóa/ghi đè entry cũ**.
+This test relies on the null-disabled configuration from Section 6 and targets a test cache collection. Exception subtypes vary by provider; verify the core invariant that **`put(null)` never deletes or overwrites the existing entry**.
 
-### 17.3. Ma trận integration test quan trọng
+### 17.3. Critical Integration Test Matrix
 
-| Bài test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Source trả `Optional.empty()`, `unless="#result == null"` | Không put; lần sau đọc nguồn lại |
-| Source trả `Optional.of(card)` | Put dương; lần sau cache hit |
-| Null disabled và gọi `put(key,null)` | Báo lỗi; giá trị cache cũ không bị xóa |
-| Negative lookup lần đầu | Đọc nguồn, put marker |
-| Negative lookup lần hai | Hit marker, không đọc nguồn |
-| Create sản phẩm sau negative hit | Evict marker, lần sau đọc sản phẩm mới |
-| External writer không evict | Có cửa sổ stale 404 tới TTL |
-| Same SKU khác tenant | Hai cache keys khác và không lộ dữ liệu |
-| Unauthorized caller khi cache đã hit | Guard từ chối trước cache |
-| Repository timeout | Không put marker `NOT_FOUND` |
-| Cache GET timeout | Theo fail-open/closed policy; metric khác cache miss |
-| Unpublish sản phẩm | Evict card dương; không tự lưu 404 toàn cục |
-| SQL++ index lag | Không tự cache empty query như hard not-found |
-| Read miss/insert/evict race | Có thể tái hiện stale marker repopulation |
-| Schema/codec version đổi | Không nhầm decode error với 404 |
+| Source returns `Optional.empty()`, `unless="#result == null"` | Nothing put; next call re-reads source |
+| Source returns `Optional.of(card)` | Positive put; next call hits cache |
+| Null disabled and `put(key, null)` called | Throws error; prior cached value remains intact |
+| First negative lookup | Reads source, puts marker |
+| Second negative lookup | Hits marker, skips source read |
+| Product created after negative hit | Evicts marker, next read returns new product |
+| External writer skips eviction | Stale 404 window lasts until TTL |
+| Same SKU across different tenants | Distinct cache keys and zero data leakage |
+| Unauthorized caller against warm cache | Guard denies before touching cache |
+| Repository timeout | Never puts `NOT_FOUND` marker |
+| Cache GET timeout | Follows fail-open/closed policy; metrics separate from miss |
+| Product unpublished | Evicts positive card; never caches global 404 |
+| SQL++ index lag | Never caches empty query as hard not-found |
+| Miss/insert/evict race | Reproduces stale marker repopulation |
+| Schema/codec version change | Decode errors never disguised as 404 |
 
-### 17.4. Test TTL theo polling, không dựa ngủ đúng số giây
+### 17.4. Testing TTL with Polling Instead of Fixed Sleeps
 
-Trong test profile, đặt negative TTL = 2 giây. Với thư viện Awaitility:
+In a test profile, set negative TTL = 2 seconds. With Awaitility:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -1146,7 +1146,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import org.springframework.cache.Cache;
 
-// Snippet bên trong @Test, cache negative TTL 2s.
+// Snippet inside @Test, negative cache with 2s TTL.
 Cache negative = cacheManager.getCache(
         "catalog.product-not-found.v1");
 assertThat(negative).isNotNull();
@@ -1162,110 +1162,110 @@ await()
         .until(() -> negative.get(key) == null);
 ```
 
-Lệnh này không tự tạo cấu hình TTL 2 giây: test profile phải làm việc đó trước. Poll giúp test ít flaky hơn khi server xử lý expiry theo độ hạt thời gian khác nhau.
+This snippet does not configure the 2-second TTL itself—your test profile must set that up. Polling avoids flakiness across server expiration granularities.
 
-### 17.5. Không quên Spring proxy
+### 17.5. Remember the Spring Proxy
 
-Để test `@Cacheable` hoặc `@CacheEvict`, gọi service qua bean Spring. Tự `new ProductCardReader(repository)` hoặc gọi method annotated qua `this.method()` trong cùng bean sẽ không đi qua proxy cache theo cấu hình thông thường.
+When testing `@Cacheable` or `@CacheEvict`, invoke services through the Spring bean. Calling `new ProductCardReader(repository)` or calling annotated methods via `this.method()` in the same bean bypasses standard caching proxies.
 
-## 18. Vận hành, quan sát và bảo mật
+## 18. Operations, Observability, and Security
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `positive_cache_hit_total` | Xem hiệu quả cache dương |
-| `negative_cache_hit_total` | Negative caching có giảm source read không |
-| `cache_miss_total` | Phân biệt miss với lỗi |
-| `cache_provider_error_total` | Không gộp timeout/decode error thành not-found |
-| `not_found_from_source_total` | Tần suất thiếu document thật |
-| `negative_key_count`/bytes | Phát hiện key pollution |
-| `negative_eviction_error_total` | Theo dõi stale 404 sau create |
-| `stale_404_incidents` | Đánh giá SLA và race |
-| `source_kv_query_count` | Đo tải nguồn trước/sau cache |
-| p95/p99 của hit/miss | So sánh lợi ích cache với đọc KV trực tiếp |
+| `positive_cache_hit_total` | Track positive cache effectiveness |
+| `negative_cache_hit_total` | Verify negative caching reduces source reads |
+| `cache_miss_total` | Separate misses from errors |
+| `cache_provider_error_total` | Prevent hiding timeouts/decode errors as not-found |
+| `not_found_from_source_total` | Track genuine source document absence rate |
+| `negative_key_count` / bytes | Detect key pollution |
+| `negative_eviction_error_total` | Track stale 404 risk after creation |
+| `stale_404_incidents` | Evaluate SLAs and races |
+| `source_kv_query_count` | Measure source load before and after caching |
+| Hit/miss p95/p99 | Compare caching gains against direct KV reads |
 
-Không gắn raw tenant/SKU/cache key làm metric label. Xác thực quyền trước cache, bảo vệ RBAC của collection và không log marker/payload chứa PII. Negative cache không được trở thành oracle để caller đoán tài nguyên tồn tại ở tenant khác.
+Never attach raw tenants, SKUs, or cache keys as metric labels. Enforce authorization before cache access, lock down collection RBAC, and never log markers or payloads containing PII. Negative caches must never become an oracle allowing callers to probe whether resources exist in another tenant.
 
-### 18.1. Một cache hit không nhất thiết tiết kiệm nhiều chi phí
+### 18.1. A Cache Hit Does Not Automatically Save Significant Cost
 
-Nếu source là một lần KV `findById` nhanh và cache cũng nằm ở Couchbase, cache hit dương/âm vẫn là một lần KV tới cùng cluster. Negative cache chỉ đáng duy trì khi giảm đáng kể chi phí nguồn/query hoặc tải khi lookup lặp lại. Đo p95/p99, hit ratio, key cardinality và chi phí invalidation trước khi quyết định.
+When the source is a fast KV `findById` and the cache also lives in Couchbase, both positive and negative cache hits still cost a KV round trip to the same cluster. Negative caching is worthwhile only when it meaningfully cuts expensive source queries or heavy repeated missing-key load. Measure p95/p99, hit ratio, key cardinality, and invalidation cost before deciding.
 
-### 18.2. Không hứa tính nhất quán mạnh bằng TTL
+### 18.2. Never Promise Strong Consistency via TTL
 
-TTL ngắn giảm độ dài cửa sổ stale, không loại bỏ concurrency race. Nếu nghiệp vụ bắt buộc đọc sản phẩm mới ngay sau create hoặc xác minh dữ liệu thanh toán tại commit, dùng source read theo consistency/CAS/transaction phù hợp, không dựa riêng vào kết quả cache.
+Short TTLs narrow staleness windows without eliminating concurrency races. When business logic requires immediate read-your-writes after creation or exact payment validation at commit time, read from the source with appropriate consistency/CAS/transactions rather than relying solely on cache results.
 
-## 19. Checklist trước triển khai
+## 19. Pre-Deployment Checklist
 
-- [ ] Phân biệt miss, cached null, not-found thật, forbidden, provider error và stale.
-- [ ] Biết vì sao `Cache.get(key)` cần `ValueWrapper` khi muốn tách miss/null hit.
-- [ ] Có test `Optional.empty()` và `#result` đã unwrap trong `unless`.
-- [ ] `disableCachingNullValues()` đã được kiểm chứng, không dùng `put(null)` thay `evict`.
-- [ ] Negative cache (nếu có) chỉ giữ marker cho document thật sự không tồn tại.
-- [ ] Positive/negative TTL có lý do và SLA rõ, không mặc định mọi cache cùng thời hạn.
-- [ ] Key chứa tenant đã xác thực, source document ID và cache key được tạo nhất quán.
-- [ ] Authorization xảy ra trước positive/negative hit, không chỉ trong method body.
-- [ ] Mọi đường create/update/delete/publish/restore có invalidation đúng.
-- [ ] External writer, transaction và in-flight read race đã được đánh giá.
-- [ ] Không cache timeout, 401/403, CAS conflict thành một 404 chung.
-- [ ] Negative caching từ SQL++ xem xét index lag và scan consistency.
-- [ ] Null sentinel/transcoder/schema version có integration test.
-- [ ] Provider error có metric và fail-open/closed policy theo operation.
-- [ ] Key cardinality và negative-cache pollution được giới hạn.
-- [ ] Có test CouchbaseCacheManager thật, Spring proxy, TTL và nhiều tenant.
+- [ ] Clearly distinguish miss, cached null, true not-found, forbidden, provider error, and stale.
+- [ ] Understand why `Cache.get(key)` requires `ValueWrapper` to separate misses from null hits.
+- [ ] Test `Optional.empty()` and unwrapped `#result` behavior in `unless`.
+- [ ] Verify `disableCachingNullValues()` and never substitute `put(null)` for `evict`.
+- [ ] Negative cache (if used) stores markers solely for verified non-existent documents.
+- [ ] Positive and negative TTLs are justified by SLAs rather than sharing one arbitrary default.
+- [ ] Keys include the authenticated tenant; source document IDs and cache keys are generated consistently.
+- [ ] Authorization runs prior to both positive and negative hits, not merely inside method bodies.
+- [ ] All create/update/delete/publish/restore paths perform proper invalidation.
+- [ ] External writers, transactions, and in-flight read races are evaluated.
+- [ ] Timeouts, 401/403, and CAS conflicts are never cached into a shared 404.
+- [ ] Negative caching over SQL++ accounts for index lag and scan consistency.
+- [ ] Null sentinels, transcoders, and schema versions have integration tests.
+- [ ] Provider errors emit metrics and follow per-operation fail-open/closed policies.
+- [ ] Key cardinality and negative-cache pollution are bounded.
+- [ ] Tests cover real `CouchbaseCacheManager`, Spring proxies, TTLs, and multiple tenants.
 
-## 20. Bài thực hành
+## 20. Hands-On Lab
 
-Chỉ dùng Couchbase cluster/keyspace thử nghiệm.
+Use a test Couchbase cluster and keyspace only.
 
-1. Phân biệt bằng bảng sáu trạng thái của phần 1; viết lý do không thể map tất cả về `Optional.empty()`.
-2. Dùng `ConcurrentMapCache` kiểm tra `Cache.get(key)` và `Cache.get(key,T.class)` với cached null.
-3. Dùng `@Cacheable(unless="#result == null")` cho `Optional<ProductCard>`; kiểm tra empty không được cache.
-4. Cấu hình positive cache 2 phút và negative cache 5 giây qua `CouchbaseCacheManager`.
-5. Bật `disableCachingNullValues()`, thử `put(key,null)` và xác minh giá trị cũ không bị xóa.
-6. Tạo source document và gọi reader hai lần để chứng minh positive hit.
-7. Tra SKU không tồn tại hai lần; kiểm tra negative marker và số lần gọi repository.
-8. Create sản phẩm sau negative hit, evict marker và xác nhận lần đọc sau thấy sản phẩm mới.
-9. Mô phỏng external writer không evict; đo stale 404 tới khi marker hết TTL.
-10. Kiểm tra hai tenant cùng SKU, có positive và negative keys không trùng.
-11. Cho caller không đủ quyền gọi một key đang cache hit; xác minh guard vẫn chạy.
-12. Mô phỏng repository timeout; không tạo marker âm và không trả 404 giả.
-13. So sánh KV document ID với SQL++ query khi index chưa bắt kịp mutation.
-14. Cập nhật/publish/unpublish source; xác định cache nào phải evict.
-15. Dựng race reader miss / writer create / evict / reader put marker cũ.
-16. Dùng Awaitility kiểm tra TTL 2 giây của cache thử nghiệm và source còn tồn tại.
-17. Thử schema marker/DTO cũ khi đổi serializer; không nuốt lỗi thành not-found.
-18. Đo positive/negative hit ratio, cache provider errors, source call count và key cardinality.
-19. Thử việc nhiều instance cùng dùng negative cache; xác minh TTL/key format thống nhất.
-20. Quyết định giữ hay bỏ negative caching dựa trên SLA, tải và mức stale thực tế.
+1. Classify scenarios using the six-state table from Section 1; explain why all six cannot collapse into `Optional.empty()`.
+2. Use `ConcurrentMapCache` to test `Cache.get(key)` vs. `Cache.get(key, T.class)` with cached nulls.
+3. Apply `@Cacheable(unless="#result == null")` on `Optional<ProductCard>`; verify empty results are not cached.
+4. Configure a 2-minute positive cache and a 5-second negative cache in `CouchbaseCacheManager`.
+5. Enable `disableCachingNullValues()`, attempt `put(key, null)`, and confirm the prior value stays intact.
+6. Create a source document and invoke the reader twice to prove a positive hit.
+7. Query a non-existent SKU twice; inspect the negative marker and repository call count.
+8. Create the product after a negative hit, evict the marker, and confirm the next read returns the new product.
+9. Simulate an external writer skipping eviction; observe the stale 404 window until the marker TTL expires.
+10. Test two tenants sharing an SKU, verifying isolated positive and negative keys.
+11. Have an unauthorized caller hit a warmed key; confirm the security guard runs before the cache.
+12. Simulate a repository timeout; verify no negative marker is written and no fake 404 is returned.
+13. Contrast KV document-ID lookup against a SQL++ query while indexes lag behind a mutation.
+14. Update, publish, and unpublish a source item; identify which caches must be evicted.
+15. Reproduce the reader miss / writer create / evict / stale marker repopulation race.
+16. Use Awaitility to verify a 2-second TTL on the test cache while the source document persists.
+17. Test mismatched marker/DTO schemas when changing serializers; never swallow errors as not-found.
+18. Measure positive/negative hit ratios, cache provider errors, source call counts, and key cardinality.
+19. Share the negative cache across multiple app instances; verify uniform TTLs and key formats.
+20. Decide whether to keep or drop negative caching based on observed SLAs, load, and staleness.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- `Cache.get(key)==null` khác `Cache.get(key).get()==null` ở đâu?
-- `Cache.get(key,T.class)` có phân biệt miss và cached null không?
-- Với `Optional.empty()`, `#result` trong `@Cacheable(unless=…)` là gì?
-- Vì sao `@Cacheable` ném `NoSuchElementException` không tự cache exception?
-- `condition` và `unless` khác ở thời điểm và trách nhiệm nào?
-- `disableCachingNullValues()` làm gì khi `put(key,null)` mà key đang có value?
-- Khi nào nên không negative-cache một kết quả rỗng?
-- Tại sao marker âm cần TTL ngắn và invalidation sau create?
-- 404 do không có document khác 404 do che giấu tài nguyên theo security ra sao?
-- `List.of()` rỗng có phải cached null không?
-- SQL++ index lag có thể làm negative caching sai thế nào?
-- Source CAS và `REQUEST_PLUS` có tự làm marker âm biến mất không?
-- Một reader cache miss có thể put `NOT_FOUND` sau writer evict không?
-- Lỗi đọc cache và lỗi đọc source cần fail-open/closed khác nhau ra sao?
-- Vì sao âm/dương cache dùng cùng cluster nhưng không phải lúc nào cũng tăng tốc?
+- How does `Cache.get(key) == null` differ from `Cache.get(key).get() == null`?
+- Can `Cache.get(key, T.class)` distinguish a cache miss from a cached null?
+- For `Optional.empty()`, what does `#result` represent in `@Cacheable(unless=...)`?
+- Why does throwing `NoSuchElementException` from `@Cacheable` not automatically cache the exception?
+- How do `condition` and `unless` differ in timing and responsibility?
+- What happens when `disableCachingNullValues()` is enabled and `put(key, null)` is called on an existing key?
+- When should you avoid negative-caching an empty result?
+- Why do negative markers need short TTLs and eviction upon creation?
+- How does a 404 from an absent document differ from a 404 hiding a resource for security reasons?
+- Is an empty `List.of()` considered a cached null?
+- How can SQL++ index lag corrupt negative caching?
+- Do source CAS and `REQUEST_PLUS` automatically clear negative markers?
+- Can an in-flight cache miss write `NOT_FOUND` after a writer already evicted?
+- How should fail-open/closed policies differ between cache read errors and source read errors?
+- Why do positive/negative caches sharing the same cluster not always improve speed?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Framework — Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html).
-- [Spring Framework — Annotation-based Caching và Optional](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
+- [Spring Framework — Annotation-based Caching and Optional](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
 - [Spring Framework — Cache API: ValueWrapper, typed get](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/Cache.html).
 - [Spring Framework — Cacheable: condition/unless](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/annotation/Cacheable.html).
 - [Spring Data Couchbase — Caching](https://docs.spring.io/spring-data/couchbase/reference/couchbase/caching.html).
 - [Spring Data Couchbase — CouchbaseCacheConfiguration Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
 - [Spring Data Couchbase — CouchbaseCacheManager Builder Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
-- [Spring Boot — Caching và Couchbase Provider](https://docs.spring.io/spring-boot/reference/io/caching.html).
+- [Spring Boot — Caching and Couchbase Provider](https://docs.spring.io/spring-boot/reference/io/caching.html).
 - [Couchbase Java SDK — Key/Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 - [Couchbase Java SDK — SQL++ Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html).
 
-> **Lưu ý phạm vi và phiên bản:** Bài trình bày Spring Cache và Spring Data Couchbase theo API hiện đại. Cần kiểm chứng behavior null sentinel/Optional, transcoder, CacheErrorHandler, transaction và reactive API theo phiên bản dependency đang dùng. Các code sample chưa được compile hoặc chạy integration test trong STEP 4. Nội dung hoàn thành bước soạn Knowledge **STEP 4**, chưa thay thế **Content QA STEP 6**, kiểm thử bảo mật hoặc kiểm thử tải trên cluster đại diện.
+> **Scope and version note:** This lesson presents Spring Cache and Spring Data Couchbase using modern APIs. Verify null sentinel/`Optional` behavior, transcoders, `CacheErrorHandler`, transactions, and reactive APIs against your exact dependency versions. Code samples were not compiled or executed in integration tests during STEP 4. This completes the **STEP 4** Knowledge draft and does not replace **Content QA STEP 6**, security testing, or load testing on a representative cluster.

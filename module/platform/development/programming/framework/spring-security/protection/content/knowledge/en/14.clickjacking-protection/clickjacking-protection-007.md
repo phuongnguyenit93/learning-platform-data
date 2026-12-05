@@ -1,210 +1,210 @@
-# Phối hợp X-Frame-Options và CSP trên các trình duyệt
+# Coordinating X-Frame-Options and CSP Across Browsers
 
-## 1. Vì sao ứng dụng cần cân nhắc cả hai cơ chế?
+## 1. Why Must an Application Consider Both Mechanisms?
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, các lớp bảo vệ HTTP và trình duyệt phải hoạt động cùng nhau khi ứng dụng được triển khai qua Spring Security, web server, reverse proxy và nhiều loại trình duyệt. Ở nhóm **Chống nhúng trang**, hai cơ chế chính chống *clickjacking* là:
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, HTTP and browser protection layers must work together when an application is deployed across Spring Security, web servers, reverse proxies, and diverse browsers. Within the **Clickjacking Protection** group, the two primary defenses against *clickjacking* are:
 
-- HTTP response header **`X-Frame-Options` (XFO)** với các giá trị phổ biến `DENY`, `SAMEORIGIN`.
-- Directive **`frame-ancestors`** trong HTTP response header **`Content-Security-Policy` (CSP)**.
+- The **`X-Frame-Options` (XFO)** HTTP response header with common values `DENY` and `SAMEORIGIN`.
+- The **`frame-ancestors`** directive inside the **`Content-Security-Policy` (CSP)** HTTP response header.
 
-Clickjacking xảy ra khi một website độc hại nhúng giao diện ứng dụng vào frame, đặt lớp phủ để người dùng tưởng đang nhấp vào nút vô hại nhưng thật ra lại tương tác với giao diện hợp lệ ở phía dưới. **Same-Origin Policy** thường ngăn website độc hại đọc DOM của iframe khác origin, nhưng không tự ngăn người dùng nhấp vào giao diện được hiển thị trong iframe.
+Clickjacking occurs when a malicious website embeds an application's UI inside a frame and places overlays so users believe they are clicking a harmless button while actually interacting with the legitimate UI underneath. The **Same-Origin Policy** generally stops the malicious site from reading a cross-origin iframe's DOM, but does not prevent users from clicking the UI displayed inside the iframe.
 
-Giả sử một hệ thống báo cáo có ba URL:
+Suppose a reporting system has three URLs:
 
-| Đường dẫn | Nhu cầu nghiệp vụ | Chính sách dự kiến |
+| Path | Business need | Intended policy |
 | --- | --- | --- |
-| `https://app.example.com/account` | Trang tài khoản, không cần nhúng | Cấm mọi frame. |
-| `https://app.example.com/widgets/chart` | Widget nhúng trong cùng ứng dụng | Chỉ cho phép tổ tiên cùng origin. |
-| `https://app.example.com/embed/report` | Báo cáo cần nhúng tại `https://portal.partner.example` | Cho phép portal đối tác và có thể cả cùng origin. |
+| `https://app.example.com/account` | Account page, no embedding needed | Forbid all frames. |
+| `https://app.example.com/widgets/chart` | Widget embedded within the same application | Allow only same-origin ancestors. |
+| `https://app.example.com/embed/report` | Report embedded at `https://portal.partner.example` | Allow partner portal and optionally same-origin. |
 
-Không thể sử dụng một header giống nhau cho cả ba URL mà vẫn đáp ứng chính xác nhu cầu. Ngoài ra, **trình duyệt hiện đại và trình duyệt cũ có thể xử lý cặp XFO/CSP theo cách khác nhau**, nên cần thiết kế chính sách nhất quán và kiểm thử tập trình duyệt thực tế của sản phẩm.
+You cannot use the exact same header for all three URLs and still meet requirements accurately. Furthermore, **modern browsers and legacy browsers can process XFO/CSP pairs differently**, so policies must be designed consistently and tested against the product's real target browser matrix.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài này, người học có thể xác định thứ tự ưu tiên giữa XFO và CSP `frame-ancestors`, nhận diện cấu hình gây xung đột, lựa chọn chính sách theo route, cấu hình **Spring Security Servlet và Reactive**, kiểm thử phản ứng của trình duyệt và chẩn đoán header bị thay đổi khi triển khai.
+After this lesson, learners can determine precedence between XFO and CSP `frame-ancestors`, spot conflicting configurations, select policies per route, configure **Spring Security Servlet and Reactive**, test browser behavior, and diagnose headers modified during deployment.
 
-## 2. X-Frame-Options và frame-ancestors cùng kiểm soát việc bị nhúng
+## 2. X-Frame-Options and frame-ancestors Both Control Embedding
 
-**XFO** là HTTP response header trên tài liệu **được nhúng**:
+**XFO** is an HTTP response header on the **embedded** document:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-Nó yêu cầu trình duyệt từ chối hiển thị response trong frame bất kể origin của trang cha. Nếu thay bằng:
+It tells the browser to refuse rendering the response in a frame regardless of the parent page's origin. If replaced with:
 
 ```http
 X-Frame-Options: SAMEORIGIN
 ```
 
-trình duyệt hỗ trợ có thể cho phép nhúng trong ngữ cảnh cùng origin, nhưng không cho website ở origin ngoài nhúng. “Cùng origin” phụ thuộc **scheme, host và port**; `https://app.example.com` và `https://portal.app.example.com` là hai origin khác nhau.
+supporting browsers can permit embedding in a same-origin context while blocking external-origin sites. "Same origin" depends on **scheme, host, and port**; `https://app.example.com` and `https://portal.app.example.com` are two distinct origins.
 
-**CSP `frame-ancestors`** cũng nằm trên response của tài liệu được nhúng, nhưng biểu đạt danh sách tổ tiên cụ thể hơn:
+**CSP `frame-ancestors`** also sits on the embedded document's response, but expresses an explicit list of ancestors:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' https://portal.partner.example
 ```
 
-Nghĩa là mọi trang tổ tiên trong chuỗi iframe phải khớp `'self'` của trang được nhúng hoặc nguồn `https://portal.partner.example`. Trong iframe lồng nhiều cấp, **từng ancestor** phải hợp lệ; chỉ kiểm tra trang cha trực tiếp là chưa đủ.
+This means every ancestor page in the iframe chain must match `'self'` of the embedded page or `https://portal.partner.example`. In multi-level nested iframes, **every ancestor** must be valid; checking only the immediate parent is insufficient.
 
-| Mục đích | XFO | CSP `frame-ancestors` |
+| Purpose | XFO | CSP `frame-ancestors` |
 | --- | --- | --- |
-| Cấm tất cả iframe | `DENY` | `'none'` |
-| Chỉ cho phép cùng origin | `SAMEORIGIN` | `'self'` |
-| Cho phép một hoặc nhiều origin ngoài | Không có giá trị XFO hiện đại, được hỗ trợ rộng rãi, để tạo allowlist | Liệt kê origin tường minh, ví dụ `'self' https://portal.partner.example` |
-| Kiểm soát mọi ancestor của iframe lồng nhau | Hành vi kiểm tra giữa một số trình duyệt/phiên bản cũ không đồng nhất | Mô hình `frame-ancestors` kiểm tra toàn bộ chuỗi tổ tiên |
-| Đặt trong HTML `<meta>` | Không phải cơ chế áp dụng XFO | `frame-ancestors` **không có hiệu lực trong CSP meta** |
+| Forbid all iframes | `DENY` | `'none'` |
+| Allow same-origin only | `SAMEORIGIN` | `'self'` |
+| Allow one or more external origins | No modern, widely supported XFO value to create an allowlist | List origins explicitly, e.g., `'self' https://portal.partner.example` |
+| Control all ancestors of nested iframes | Verification behavior across older browsers/versions is inconsistent | `frame-ancestors` model checks the entire ancestor chain |
+| Placing inside HTML `<meta>` | Not a mechanism for applying XFO | `frame-ancestors` **has no effect in a meta CSP** |
 
-Giá trị XFO `ALLOW-FROM https://origin.example` là cú pháp cũ, **không được hỗ trợ nhất quán bởi trình duyệt hiện đại**. Một trình duyệt không hiểu giá trị này có thể bỏ qua XFO, khiến chính sách chống nhúng mất hiệu lực nếu không có CSP phù hợp. Không dùng `ALLOW-FROM` làm giải pháp nhúng đối tác.
+The XFO value `ALLOW-FROM https://origin.example` is legacy syntax that is **not consistently supported by modern browsers**. A browser that does not recognize it may ignore XFO, leaving anti-embedding protection ineffective without an appropriate CSP. Do not use `ALLOW-FROM` for partner embedding.
 
-## 3. Quy tắc ưu tiên: vì sao không thể lấy giao hai header để suy đoán?
+## 3. Precedence Rules: Why You Cannot Guess by Taking the Intersection
 
-Theo mô hình CSP hiện đại, khi response có **CSP `frame-ancestors` ở chế độ thực thi (enforced)**, trình duyệt tuân thủ đặc tả phải **bỏ qua `X-Frame-Options` đối với việc kiểm soát nhúng tài liệu đó**. Như vậy, XFO và CSP `frame-ancestors` trong trường hợp này không đơn giản là hai điều kiện luôn được áp dụng theo phép giao.
+Under the modern CSP model, when a response carries an **enforced CSP `frame-ancestors` directive**, specification-compliant browsers must **ignore `X-Frame-Options` for controlling embedding of that document**. Thus, XFO and CSP `frame-ancestors` here do not simply combine as an intersection of both constraints.
 
 ```mermaid
 flowchart TD
-    A["Trình duyệt nhận response HTML<br/>được yêu cầu trong iframe"] --> B{"Có CSP frame-ancestors<br/>ở chế độ thực thi?"}
-    B -- "Có, trình duyệt hỗ trợ" --> C["Đánh giá tất cả ancestor<br/>bằng CSP frame-ancestors"]
-    B -- "Không hoặc không hỗ trợ" --> D{"Trình duyệt hỗ trợ<br/>X-Frame-Options hợp lệ?"}
-    D -- "Có" --> E["Áp dụng XFO theo<br/>triển khai của trình duyệt"]
-    D -- "Không" --> F["Không có rào chắn nhúng<br/>từ hai cơ chế này"]
-    C --> G["Cho phép hoặc từ chối<br/>hiển thị tài liệu"]
+    A["Browser receives HTML response<br/>requested inside an iframe"] --> B{"Is enforced CSP<br/>frame-ancestors present?"}
+    B -- "Yes, browser supports it" --> C["Evaluate all ancestors<br/>using CSP frame-ancestors"]
+    B -- "No or unsupported" --> D{"Does browser support<br/>valid X-Frame-Options?"}
+    D -- "Yes" --> E["Apply XFO per<br/>browser implementation"]
+    D -- "No" --> F["No embedding barrier<br/>from these two mechanisms"]
+    C --> G["Allow or refuse<br/>document rendering"]
     E --> G
 ```
 
-**Điểm cần thận trọng:** một số trình duyệt cũ không tuân thủ đầy đủ thứ tự ưu tiên này. Chúng có thể áp dụng XFO ngay cả khi response có `frame-ancestors` hợp lệ, hoặc không hỗ trợ `frame-ancestors`. Vì vậy, **không thiết kế hệ thống dựa vào việc hai header mâu thuẫn nhưng trình duyệt hiện đại vẫn cho phép**.
+**Point of caution:** some older browsers do not fully obey this precedence rule. They may still enforce XFO even when a valid `frame-ancestors` directive is present, or may not support `frame-ancestors` at all. Therefore, **do not design a system relying on two conflicting headers just because modern browsers allow it**.
 
-### 3.1. Cặp header nhất quán: cấm tất cả
+### 3.1. Consistent Pair: Deny All
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Hai giá trị cùng mục đích: không cho bất kỳ website nào nhúng trang, kể cả trang cùng origin. Trình duyệt hiểu CSP sẽ áp dụng `'none'`; trình duyệt cũ chỉ hiểu XFO sẽ áp dụng `DENY`. Đây là cách phối hợp đơn giản cho trang tài khoản, trang quản trị hay thao tác có dữ liệu nhạy cảm.
+Both values share the same goal: disallow every website from embedding the page, including same-origin pages. CSP-capable browsers enforce `'none'`; older XFO-only browsers enforce `DENY`. This is a clean pairing for account pages, admin screens, or sensitive data operations.
 
-### 3.2. Cặp header nhất quán: nhúng nội bộ
+### 3.2. Consistent Pair: Internal Embedding
 
 ```http
 X-Frame-Options: SAMEORIGIN
 Content-Security-Policy: frame-ancestors 'self'
 ```
 
-Hai giá trị hướng tới việc chỉ cho phép nhúng cùng origin. CSP `frame-ancestors` còn giúp xác định chặt chẽ yêu cầu đối với **toàn bộ các ancestor** trong chuỗi iframe lồng nhau ở trình duyệt hỗ trợ. Nếu có một trang trung gian hoặc trang trên cùng khác origin, CSP `'self'` của tài liệu con từ chối.
+Both values restrict embedding to same-origin contexts. CSP `frame-ancestors` also enforces strict checking across **all ancestors** in nested iframe chains on supporting browsers. If an intermediate or top-level page has a different origin, the child document's CSP `'self'` rejects it.
 
-### 3.3. Cặp header mâu thuẫn: nhúng đối tác
+### 3.3. Conflicting Pair: Partner Embedding
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: frame-ancestors 'self' https://portal.partner.example
 ```
 
-Nếu portal thực sự ở `https://portal.partner.example`, một trình duyệt hiện đại hỗ trợ CSP enforced có thể **cho phép** portal nhúng trang theo `frame-ancestors`. Tuy nhiên, trình duyệt cũ chỉ hiểu XFO hoặc ưu tiên XFO có thể **từ chối**. Kết quả sẽ không đồng nhất giữa môi trường khách hàng.
+If the portal is at `https://portal.partner.example`, a modern browser supporting enforced CSP may **allow** the portal to embed the page per `frame-ancestors`. However, an older browser that only understands XFO or prioritizes XFO may **refuse** it. Results will be inconsistent across customer environments.
 
-Giải pháp cho endpoint cần nhúng chéo origin là **không phát XFO `DENY`/`SAMEORIGIN` tại endpoint đó**, dùng allowlist CSP `frame-ancestors` và xác định rõ yêu cầu hỗ trợ trình duyệt. Với trình duyệt không hỗ trợ CSP `frame-ancestors`, cấu hình này **không cung cấp cùng mức bảo vệ chống nhúng**. Nếu nhóm người dùng đó còn bắt buộc hỗ trợ, cần cân nhắc thay đổi kiến trúc nhúng hoặc phạm vi trình duyệt được hỗ trợ.
+The solution for endpoints requiring cross-origin embedding is **not to emit XFO `DENY`/`SAMEORIGIN` on that endpoint**, use a CSP `frame-ancestors` allowlist, and clearly define browser support requirements. On browsers lacking CSP `frame-ancestors` support, this configuration **does not provide the same level of anti-embedding protection**. If those users must be supported, reconsider the embedding architecture or supported browser scope.
 
-## 4. Ma trận hành vi qua các nhóm trình duyệt
+## 4. Behavior Matrix Across Browser Groups
 
-Không nên mô tả hỗ trợ bằng giả định rằng “mọi Chrome/Firefox/Safari đều giống nhau” hoặc một con số phiên bản không được kiểm tra. Ma trận dưới đây chia theo **khả năng thực thi chuẩn**. Khi xác định hỗ trợ sản phẩm, hãy kiểm thử trên các phiên bản trình duyệt thực tế được cam kết.
+Do not describe support by assuming "all Chrome/Firefox/Safari versions behave identically" or quoting unverified version numbers. The matrix below groups browsers by **standards compliance capabilities**. When defining product support, test on the actual browser versions committed for the product.
 
-| Response của trang đích | Trình duyệt thực thi CSP `frame-ancestors` theo chuẩn | Trình duyệt chỉ hiểu XFO hợp lệ | Rủi ro/nhận xét |
+| Target page response | Browser enforcing CSP `frame-ancestors` per standard | Browser understanding valid XFO only | Risks / notes |
 | --- | --- | --- | --- |
-| `XFO: DENY`, không có `frame-ancestors` | Bị chặn bởi XFO | Bị chặn bởi XFO | Phù hợp với trang không nhúng. |
-| `XFO: DENY` + `frame-ancestors 'none'` | Bị chặn bởi CSP | Bị chặn bởi XFO | Mục đích thống nhất. |
-| `XFO: SAMEORIGIN` + `frame-ancestors 'self'` | Cho nhúng cùng origin theo CSP | Theo cơ chế SAMEORIGIN của XFO | Kiểm thử iframe lồng nhau nếu hỗ trợ browser cũ. |
-| Không có XFO + `frame-ancestors https://portal.partner.example` | Chỉ nguồn hợp lệ được làm ancestor | Không có chính sách chống nhúng từ hai header này | Cần xác định nhóm trình duyệt được hỗ trợ. |
-| `XFO: DENY` + `frame-ancestors https://portal.partner.example` | Portal có thể nhúng theo CSP | Portal bị từ chối bởi XFO | **Xung đột** giữa trình duyệt. |
-| `XFO: ALLOW-FROM https://portal.partner.example`, không có CSP | Có thể không được bảo vệ vì XFO không hợp lệ/không hỗ trợ | Hành vi tùy trình duyệt cũ | Tránh sử dụng. |
-| `XFO: DENY` + CSP chỉ ở `Report-Only` | Vẫn bị XFO chặn | Vẫn bị XFO chặn | Report-Only không biến thành CSP chống nhúng enforced. |
+| `XFO: DENY`, no `frame-ancestors` | Blocked by XFO | Blocked by XFO | Suitable for non-embeddable pages. |
+| `XFO: DENY` + `frame-ancestors 'none'` | Blocked by CSP | Blocked by XFO | Unified intent. |
+| `XFO: SAMEORIGIN` + `frame-ancestors 'self'` | Same-origin allowed per CSP | Per XFO `SAMEORIGIN` behavior | Test nested iframes if supporting legacy browsers. |
+| No XFO + `frame-ancestors https://portal.partner.example` | Only listed sources may be ancestors | No anti-embedding policy from these headers | Define supported browser scope. |
+| `XFO: DENY` + `frame-ancestors https://portal.partner.example` | Portal may embed per CSP | Portal denied by XFO | **Conflict** across browsers. |
+| `XFO: ALLOW-FROM https://portal.partner.example`, no CSP | May be unprotected because XFO is invalid/unsupported | Legacy-browser-dependent behavior | Avoid using. |
+| `XFO: DENY` + CSP only in `Report-Only` | Still blocked by XFO | Still blocked by XFO | Report-Only does not turn into an enforced anti-embedding CSP. |
 
-`XFO` trong bảng là viết tắt của header `X-Frame-Options`, không phải tên HTTP header thực tế. Việc iframe được phép theo chính sách chống nhúng **chưa bảo đảm nó hiển thị**: xác thực, quyền truy cập, CSP `frame-src` của trang cha, cookie phiên, sandbox, mixed content và các lỗi tải trang vẫn có thể chặn luồng nhúng.
+`XFO` in the table is an abbreviation for the `X-Frame-Options` header, not an actual HTTP header name. Being permitted by the anti-embedding policy **does not guarantee the iframe will render**: authentication, authorization, the parent page's CSP `frame-src`, session cookies, sandboxing, mixed content, and page load errors can still block the embed flow.
 
-### Chú ý riêng tới CSP Report-Only
+### Special Note on CSP Report-Only
 
-`Content-Security-Policy-Report-Only` không thực thi việc chặn như `Content-Security-Policy`. Theo xử lý CSP, `frame-ancestors` không phải một biện pháp chống nhúng có hiệu lực khi chỉ đặt trong chính sách theo dõi. Đừng bỏ XFO `DENY` chỉ vì mới thêm `frame-ancestors` trong header Report-Only.
+`Content-Security-Policy-Report-Only` does not enforce blocking like `Content-Security-Policy`. Under CSP processing rules, `frame-ancestors` provides no active anti-embedding defense when placed only in a monitoring policy. Never remove XFO `DENY` simply because you added `frame-ancestors` to a Report-Only header.
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy-Report-Only: frame-ancestors https://portal.partner.example
 ```
 
-Response này vẫn bị chặn bởi `X-Frame-Options: DENY` ở trình duyệt hỗ trợ XFO. Khi thực sự muốn cho phép partner nhúng, phải chuyển policy cho endpoint sang header **`Content-Security-Policy`** ở chế độ thực thi và bỏ XFO gây xung đột.
+This response is still blocked by `X-Frame-Options: DENY` in XFO-supporting browsers. When genuinely intending to permit partner embedding, move the endpoint's policy into an enforced **`Content-Security-Policy`** header and drop the conflicting XFO.
 
-## 5. Các quy tắc CSP thường gây hiểu nhầm khi phối hợp
+## 5. Commonly Misunderstood CSP Rules When Coordinating Headers
 
-### 5.1. `frame-src` khác `frame-ancestors`
+### 5.1. `frame-src` Differs from `frame-ancestors`
 
-**Trang cha** điều khiển nguồn được phép tải vào iframe bằng `frame-src`:
+The **parent page** controls which sources may be loaded into an iframe via `frame-src`:
 
 ```http
 Content-Security-Policy: frame-src https://app.example.com
 ```
 
-**Trang con** điều khiển ai được nhúng mình bằng `frame-ancestors`:
+The **child page** controls who may embed it via `frame-ancestors`:
 
 ```http
 Content-Security-Policy: frame-ancestors https://portal.partner.example
 ```
 
-Trang cha có `frame-src` đúng vẫn không buộc được trang con hiển thị nếu trang con từ chối nhúng. Tương tự, trang con cho phép nhúng qua `frame-ancestors` không có nghĩa trang cha có quyền tải nó nếu `frame-src` của trang cha cấm nguồn đó.
+A parent page with a valid `frame-src` still cannot force a child page to render if the child refuses embedding. Likewise, a child page allowing embedding via `frame-ancestors` does not let the parent load it if the parent's `frame-src` forbids that source.
 
-### 5.2. `default-src` không bảo vệ được hướng “ai được nhúng tôi”
+### 5.2. `default-src` Does Not Protect "Who May Embed Me"
 
-`frame-src` có cơ chế fallback qua `child-src` rồi `default-src` trong CSP. Ngược lại, `frame-ancestors` **không kế thừa `default-src`**.
+`frame-src` falls back through `child-src` then `default-src` in CSP. Conversely, `frame-ancestors` **does not inherit from `default-src`**.
 
 ```http
 Content-Security-Policy: default-src 'none'
 ```
 
-Một response chỉ có header trên **không tự cấm website khác nhúng trang đó**. Nếu trang không cần nhúng, hãy khai báo thêm `frame-ancestors 'none'` và cân nhắc giữ XFO `DENY`.
+A response with only the header above **does not automatically prevent other websites from embedding that page**. If the page should not be embedded, explicitly add `frame-ancestors 'none'` and consider keeping XFO `DENY`.
 
-### 5.3. `frame-ancestors` chỉ có hiệu lực trong response header
+### 5.3. `frame-ancestors` Only Works in Response Headers
 
 ```html
-<!-- Không có tác dụng bảo vệ chống nhúng bằng frame-ancestors. -->
+<!-- Has no protective effect for anti-embedding via frame-ancestors. -->
 <meta
   http-equiv="Content-Security-Policy"
   content="frame-ancestors 'none'">
 ```
 
-Trình duyệt không áp dụng `frame-ancestors` từ CSP `<meta>`. Với SPA hoặc trang tĩnh, cấu hình chính sách qua web server, CDN, reverse proxy hoặc Spring Security để HTTP response thực sự có header enforced.
+Browsers do not apply `frame-ancestors` from a `<meta>` CSP tag. For SPAs or static pages, configure the policy via your web server, CDN, reverse proxy, or Spring Security so the HTTP response actually carries an enforced header.
 
-### 5.4. Nhiều CSP không hợp thành một allowlist rộng hơn
+### 5.4. Multiple CSPs Do Not Merge into a Broader Allowlist
 
-Ví dụ ứng dụng và proxy cùng gửi CSP:
+For example, both the application and a proxy emit CSP:
 
 ```http
 Content-Security-Policy: frame-ancestors https://portal.partner.example
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Trình duyệt thực thi **cả hai CSP**. Policy thứ hai cấm mọi ancestor nên portal bị từ chối, dù policy thứ nhất cho phép. Không diễn giải hai CSP là một phép **hợp** của các nguồn được phép.
+The browser enforces **both CSPs**. The second policy forbids all ancestors, so the portal is denied even though the first policy permits it. Never interpret two CSPs as a **union** of allowed sources.
 
-Một response có nhiều directive trùng tên trong cùng một policy cũng không phải cách bổ sung allowlist. Hãy tạo một `frame-ancestors` rõ ràng, liệt kê đủ các nguồn hợp lệ, và kiểm tra tất cả CSP header thực tế trong response cuối.
+Repeating identically named directives within one policy is also not how you extend an allowlist. Write one clear `frame-ancestors` directive listing all valid sources, and inspect every actual CSP header in the final response.
 
-## 6. Chọn chính sách theo từng nhóm URL
+## 6. Choosing Policies by URL Group
 
-Thay vì cố tạo một cấu hình dùng cho toàn website, phân loại trang theo nhu cầu nhúng:
+Instead of trying to create one site-wide setting, classify pages by embedding need:
 
-| Nhóm route | Chính sách XFO | Chính sách CSP |
+| Route group | XFO policy | CSP policy |
 | --- | --- | --- |
-| `/account/**`, `/admin/**`, các trang nhạy cảm không cần iframe | `DENY` | `frame-ancestors 'none'` |
-| `/widgets/**` chỉ dùng trong cùng origin | `SAMEORIGIN` | `frame-ancestors 'self'` |
-| `/embed/**` cho portal bên ngoài | Không phát XFO từ chain này | `frame-ancestors 'self' https://portal.partner.example` |
+| `/account/**`, `/admin/**`, sensitive pages with no iframe need | `DENY` | `frame-ancestors 'none'` |
+| `/widgets/**` used only within the same origin | `SAMEORIGIN` | `frame-ancestors 'self'` |
+| `/embed/**` for an external portal | Do not emit XFO from this chain | `frame-ancestors 'self' https://portal.partner.example` |
 
-Giữ `'self'` trong nhóm `/embed/**` chỉ khi chính ứng dụng có nhu cầu nhúng nội bộ. Nếu chỉ muốn portal ngoài nhúng thì có thể bỏ `'self'`. Với danh sách nhiều đối tác, thêm origin cụ thể ngăn cách bằng khoảng trắng; hạn chế wildcard và tránh dùng `https:` vì gần như mọi website HTTPS đều có thể trở thành tổ tiên.
+Keep `'self'` in `/embed/**` only if the application itself needs internal embedding. If only the external portal should embed it, omit `'self'`. For multiple partners, add space-separated explicit origins; limit wildcards and avoid `https:` because nearly any HTTPS site could become an ancestor.
 
-Đây là một quyết định kiến trúc liên quan **hỗ trợ trình duyệt**:
+This is an architectural decision tied to **browser support**:
 
-- Nếu bắt buộc tương thích với trình duyệt rất cũ chỉ hiểu XFO, trang **không cần iframe** vẫn bảo vệ được bằng `DENY`, và trang **cùng origin** có thể có chính sách `SAMEORIGIN`.
-- Nếu cần cho **origin ngoài** nhúng, XFO không cung cấp một allowlist hiện đại đáng tin. CSP là lựa chọn phù hợp cho trình duyệt hỗ trợ; người dùng trình duyệt không hỗ trợ sẽ có mức bảo vệ kém hơn. Hãy xác định rõ giới hạn hỗ trợ này trước khi triển khai.
-- Không phản chiếu mù quáng giá trị từ `Origin` hoặc `Referer` của request vào `frame-ancestors`. Danh sách origin phải đến từ cấu hình server đáng tin cậy và gắn với đúng nhóm tài nguyên/tenant.
+- If strict compatibility with very old XFO-only browsers is mandatory, pages **without iframe needs** remain protected by `DENY`, and **same-origin** pages can use `SAMEORIGIN`.
+- If **external origins** must embed content, XFO offers no reliable modern allowlist. CSP is the right mechanism for supporting browsers; users on unsupported browsers receive weaker anti-embedding protection. Document this support boundary clearly before launch.
+- Never blindly reflect `Origin` or `Referer` request headers into `frame-ancestors`. The origin list must come from trusted server configuration tied to the right resource/tenant group.
 
-## 7. Cấu hình Spring Security Servlet theo ba nhóm trang
+## 7. Spring Security Servlet Configuration Across Three Page Groups
 
-Spring Security Servlet dùng `HttpSecurity` và `SecurityFilterChain`. Khi bộ security headers mặc định được bật, Spring Security thường gửi **`X-Frame-Options: DENY`**; CSP tổng quát không tự được cấu hình cho ứng dụng. Muốn dùng `SAMEORIGIN` hoặc CSP theo route, cần cấu hình rõ.
+Spring Security Servlet uses `HttpSecurity` and `SecurityFilterChain`. With default security headers enabled, Spring Security usually emits **`X-Frame-Options: DENY`**; a general CSP is not added automatically. To use `SAMEORIGIN` or per-route CSP, configure them explicitly.
 
-Ví dụ dưới đây sử dụng ba chain: trang partner, widget nội bộ và phần còn lại. Ở mỗi chain, các quy tắc xác thực/phân quyền thực tế phải được bổ sung theo mô hình ứng dụng.
+The example below uses three chains: partner pages, internal widgets, and everything else. In each chain, real-world authentication/authorization rules must be added per your application model.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -262,19 +262,19 @@ public class SecurityConfig {
 }
 ```
 
-**Điểm cần hiểu về chain:**
+**Key points about the chains:**
 
-1. `@Order(1)`/`@Order(2)` làm matcher cụ thể được xét trước chain còn lại.
-2. `frameOptions(frame -> frame.disable())` **chỉ tắt XFO trong chain dành cho `/embed/**`**, nơi CSP allowlist được dùng thay thế.
-3. `frameOptions(frame -> frame.sameOrigin())` giữ widget nội bộ ở `SAMEORIGIN`, nhất quán với `frame-ancestors 'self'`.
-4. Chain cuối áp dụng `DENY` và `'none'` cho đường dẫn còn lại, tránh mở rộng khả năng nhúng ngoài nhu cầu.
-5. **Không dùng `headers(headers -> headers.disable())`** chỉ để cho portal nhúng báo cáo: thao tác đó vô hiệu hóa toàn bộ bộ security headers do Spring Security quản lý trong chain.
+1. `@Order(1)`/`@Order(2)` ensure specific matchers are evaluated before the fallback chain.
+2. `frameOptions(frame -> frame.disable())` **only disables XFO in the `/embed/**` chain**, where the CSP allowlist replaces it.
+3. `frameOptions(frame -> frame.sameOrigin())` keeps internal widgets on `SAMEORIGIN`, matching `frame-ancestors 'self'`.
+4. The final chain enforces `DENY` and `'none'` on all remaining paths, preventing embedding permissions from leaking beyond what is needed.
+5. **Never use `headers(headers -> headers.disable())`** just to let a portal embed a report: that disables the entire suite of Spring Security-managed security headers on the chain.
 
-`authenticated()` chỉ thể hiện yêu cầu đăng nhập; ứng dụng thực tế phải kiểm tra vai trò, tenant, quyền xem báo cáo và CSRF với hành động thay đổi trạng thái. Việc portal được phép nhúng không tự cấp quyền xem dữ liệu của người khác.
+`authenticated()` only expresses requiring login; real applications must verify roles, tenants, report permissions, and CSRF on state-changing actions. Allowing a portal to embed does not grant permission to view another user's data.
 
-## 8. Cấu hình Spring Security Reactive / WebFlux
+## 8. Spring Security Reactive / WebFlux Configuration
 
-WebFlux dùng `ServerHttpSecurity` và `SecurityWebFilterChain`. Các header trình duyệt nhận được vẫn như Servlet, nhưng API cấu hình và matcher khác:
+WebFlux uses `ServerHttpSecurity` and `SecurityWebFilterChain`. The headers received by the browser match Servlet, while the configuration and matcher APIs differ:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -338,79 +338,79 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Khi kiểm thử trên Servlet và WebFlux, hãy so sánh **response HTTP thực tế** thay vì suy luận khác biệt từ cơ chế filter và web filter. Dù DSL khác nhau, chính sách nhúng do trình duyệt nhận vẫn là XFO/CSP; các xung đột với proxy hoặc browser cũ có thể xuất hiện ở cả hai.
+When testing Servlet and WebFlux, compare the **actual HTTP responses** rather than assuming differences from filter vs. web-filter mechanics. Even though the DSLs differ, the embedding policies received by the browser are still XFO/CSP; proxy or legacy-browser conflicts can arise in either stack.
 
-## 9. Thí nghiệm trên trình duyệt: nhận diện khác biệt chính sách
+## 9. Browser Experiment: Recognizing Policy Differences
 
-Thực hành trên **ứng dụng và tài khoản thử nghiệm do bạn kiểm soát**. Cấu hình Spring Security ở môi trường local với:
+Practice on **an application and test account you control**. Configure Spring Security locally with:
 
-- Ứng dụng HTML tại `http://localhost:8080`, có route `/account`, `/widgets/chart` và `/embed/report`.
-- Trang portal hợp lệ tại `http://localhost:9090`.
-- Trang thử từ origin khác tại `http://localhost:9091`.
+- HTML application at `http://localhost:8080` exposing `/account`, `/widgets/chart`, and `/embed/report`.
+- Legitimate portal page at `http://localhost:9090`.
+- Cross-origin test page at `http://localhost:9091`.
 
-Ở **môi trường thử nghiệm**, thay CSP của `/embed/**` thành:
+In the **test environment**, set the CSP for `/embed/**` to:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' http://localhost:9090
 ```
 
-Đảm bảo không có XFO trên response `/embed/report`, `SAMEORIGIN`/`'self'` trên `/widgets/chart` và `DENY`/`'none'` trên `/account`.
+Verify there is no XFO on `/embed/report`, `SAMEORIGIN`/`'self'` on `/widgets/chart`, and `DENY`/`'none'` on `/account`.
 
-### 9.1. Tạo trang portal và trang kiểm thử ngoài origin
+### 9.1. Create the Portal Page and Cross-Origin Test Page
 
-Dùng cùng HTML dưới đây trên server 9090 và 9091:
+Serve the same HTML below on both servers 9090 and 9091:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Kiểm tra chính sách nhúng</title>
+  <title>Embedding Policy Check</title>
 </head>
 <body>
-  <h1>Trang cha thử nghiệm</h1>
+  <h1>Test Parent Page</h1>
   <iframe
     src="http://localhost:8080/embed/report"
-    title="Báo cáo"
+    title="Report"
     width="900"
     height="500"></iframe>
 </body>
 </html>
 ```
 
-Khi chính sách và quyền truy cập phù hợp, trang **9090** có thể nhúng báo cáo; trang **9091** bị từ chối vì không có trong `frame-ancestors`.
+When policies and access permissions align, **9090** can embed the report; **9091** is refused because it is not listed in `frame-ancestors`.
 
-### 9.2. Bảng phép thử phân biệt hai cơ chế
+### 9.2. Test Matrix Distinguishing Both Mechanisms
 
-| Nguồn của trang cha | Tài liệu đích | Chính sách trên response đích | Kết quả kỳ vọng ở trình duyệt hỗ trợ CSP |
+| Parent page source | Target document | Policies on target response | Expected result in CSP-supporting browsers |
 | --- | --- | --- | --- |
-| `localhost:9090` | `localhost:8080/embed/report` | Không XFO, `frame-ancestors 'self' http://localhost:9090` | Có thể hiển thị. |
-| `localhost:9091` | `localhost:8080/embed/report` | Như trên | Bị CSP chặn. |
-| `localhost:8080` | `localhost:8080/widgets/chart` | `SAMEORIGIN` và `'self'` | Có thể hiển thị. |
-| `localhost:9090` | `localhost:8080/widgets/chart` | Như trên | Bị chặn. |
-| `localhost:8080` | `localhost:8080/account` | `DENY` và `'none'` | Bị chặn dù cùng origin. |
-| `localhost:9090` | `localhost:8080/account` | Như trên | Bị chặn. |
+| `localhost:9090` | `localhost:8080/embed/report` | No XFO, `frame-ancestors 'self' http://localhost:9090` | Can render. |
+| `localhost:9091` | `localhost:8080/embed/report` | Same as above | Blocked by CSP. |
+| `localhost:8080` | `localhost:8080/widgets/chart` | `SAMEORIGIN` and `'self'` | Can render. |
+| `localhost:9090` | `localhost:8080/widgets/chart` | Same as above | Blocked. |
+| `localhost:8080` | `localhost:8080/account` | `DENY` and `'none'` | Blocked despite same origin. |
+| `localhost:9090` | `localhost:8080/account` | Same as above | Blocked. |
 
-### 9.3. Thử trường hợp có XFO và CSP trái nhau
+### 9.3. Testing Conflicting XFO and CSP
 
-Trên **endpoint demo không chứa thao tác thật**, tạm thiết lập:
+On a **demo endpoint with no real actions**, temporarily configure:
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: frame-ancestors http://localhost:9090
 ```
 
-Một trình duyệt hiện đại tuân thủ CSP `frame-ancestors` enforced có thể nhúng từ 9090 dù XFO là `DENY`; trình duyệt cũ hoặc không hỗ trợ CSP có thể từ chối. Dùng tình huống này để **quan sát sự khác biệt**, sau đó khôi phục cấu hình nhất quán. Không giữ cặp header xung đột trên endpoint production.
+A modern browser compliant with enforced CSP `frame-ancestors` can embed from 9090 despite `XFO: DENY`; an older or non-CSP-compliant browser may refuse it. Use this setup solely to **observe the difference**, then restore a consistent configuration. Never leave a conflicting header pair on production endpoints.
 
-### 9.4. Khi kiểm thử, quan sát những gì?
+### 9.4. What to Observe During Testing?
 
-1. Mở **DevTools → Network**, chọn response **của chính URL iframe**, kiểm tra `X-Frame-Options` và tất cả `Content-Security-Policy`. Nếu request chuyển hướng đến login, kiểm tra thêm response HTML cuối sau chuyển hướng.
-2. Mở **Console**, đọc thông báo vi phạm `frame-ancestors` hoặc XFO. Đừng kết luận từ việc iframe trắng vì còn có thể do xác thực, cookie, CSP `frame-src` của trang cha hoặc mixed content.
-3. Lặp lại trên **các trình duyệt/phiên bản sản phẩm thực sự hỗ trợ**, gồm bản desktop, mobile và trình duyệt nhúng nếu chúng nằm trong phạm vi sản phẩm.
-4. Kiểm tra trường hợp có iframe **lồng nhiều tầng**: mọi ancestor phải khớp CSP của tài liệu đích.
-5. So sánh response qua **reverse proxy/CDN và HTTPS production-like**, không chỉ response từ Spring Boot ở localhost.
+1. Open **DevTools → Network**, select the response **for the iframe URL itself**, and inspect `X-Frame-Options` and all `Content-Security-Policy` headers. If the request redirects to login, also inspect the final HTML response after redirect.
+2. Open **Console** and read `frame-ancestors` or XFO violation messages. Never conclude solely from a blank iframe, which could also stem from authentication, cookies, the parent page's CSP `frame-src`, or mixed content.
+3. Repeat across **the browsers/versions the product actually supports**, including desktop, mobile, and embedded webviews if in scope.
+4. Test **multi-level nested** iframes: every ancestor must match the target document's CSP.
+5. Compare responses through **reverse proxies/CDNs and production-like HTTPS**, not only direct Spring Boot localhost responses.
 
-Có thể xem header bằng:
+Inspect headers with:
 
 ```bash
 curl -i http://localhost:8080/account
@@ -418,11 +418,11 @@ curl -i http://localhost:8080/widgets/chart
 curl -i http://localhost:8080/embed/report
 ```
 
-`curl` cho biết header nhận được trong request tương ứng, nhưng **không thực thi quy tắc iframe của trình duyệt**. Nếu route yêu cầu đăng nhập, response trả cho `curl` chưa xác thực có thể là `302` hoặc `401` và không phải tài liệu cần kiểm tra; hãy dùng request có xác thực hoặc DevTools Network của phiên thử nghiệm đã đăng nhập.
+`curl` shows the headers received for that request, but **does not enforce browser iframe rules**. If a route requires login, an unauthenticated `curl` response may be a `302` or `401` rather than the document to check; use an authenticated request or DevTools Network in an authenticated test session.
 
-## 10. Tự động hóa kiểm thử header ở Servlet và Reactive
+## 10. Automating Header Tests in Servlet and Reactive
 
-Kiểm thử HTTP regression giúp phát hiện khi một route bị chuyển nhầm security chain hoặc một lần refactor vô tình làm mất `frame-ancestors`. Các ví dụ giả định đã có endpoint trả `200 OK` cho tài khoản `viewer`, cấu hình `spring-security-test` và đối tượng `MockMvc`/`WebTestClient`.
+HTTP regression tests catch routes accidentally moved to the wrong security chain or refactors that drop `frame-ancestors`. The examples assume endpoints returning `200 OK` for user `viewer`, `spring-security-test`, and configured `MockMvc`/`WebTestClient`.
 
 ### 10.1. Servlet — MockMvc
 
@@ -447,7 +447,7 @@ mockMvc.perform(get("/embed/report").with(user("viewer")))
         "frame-ancestors 'self' https://portal.partner.example"));
 ```
 
-Đây là **phần thân test minh họa**, cần controller/fixture và static import từ `MockMvcRequestBuilders`, `SecurityMockMvcRequestPostProcessors` và `MockMvcResultMatchers`. Nếu ứng dụng có CSP gồm nhiều directive, điều chỉnh assertion để kiểm tra directive dự kiến thay vì giả định toàn bộ CSP có đúng một directive.
+These are **illustrative test bodies** requiring controllers/fixtures and static imports from `MockMvcRequestBuilders`, `SecurityMockMvcRequestPostProcessors`, and `MockMvcResultMatchers`. If your application's CSP includes multiple directives, assert the expected directive rather than assuming the entire CSP has only one directive.
 
 ### 10.2. Reactive — WebTestClient
 
@@ -478,73 +478,73 @@ webTestClient.mutateWith(mockUser("viewer"))
         "frame-ancestors 'self' https://portal.partner.example");
 ```
 
-`mockUser` là tiện ích của `SecurityMockServerConfigurers` trong `spring-security-test`. Test header tự động **không thay thế** phép thử trình duyệt; để xác nhận cách xử lý XFO/CSP, cần mở iframe thật trên các browser mục tiêu.
+`mockUser` is a helper from `SecurityMockServerConfigurers` in `spring-security-test`. Automated header tests **do not replace** browser tests; to verify XFO/CSP handling, open real iframes in target browsers.
 
-## 11. Chẩn đoán các xung đột thường gặp khi triển khai
+## 11. Diagnosing Common Deployment Conflicts
 
-### “Portal đối tác hiển thị trên trình duyệt này nhưng bị chặn trên trình duyệt khác”
+### "The partner portal displays on this browser, yet is blocked on another browser"
 
-Kiểm tra có phải response đang gửi **XFO `DENY` hoặc `SAMEORIGIN` cùng CSP allowlist origin ngoài** hay không. Trình duyệt hiện đại ưu tiên `frame-ancestors` enforced; một số trình duyệt cũ có thể vẫn áp dụng XFO. Khi business yêu cầu origin ngoài, bỏ XFO xung đột trên đúng endpoint, kiểm tra hỗ trợ CSP của các trình duyệt phải dùng.
+Check whether the response emits **XFO `DENY` or `SAMEORIGIN` alongside an external-origin CSP allowlist**. Modern browsers prioritize enforced `frame-ancestors`; some older browsers may still apply XFO. When business needs require external origins, remove the conflicting XFO on that specific endpoint and verify CSP support across required browsers.
 
-### “Cấu hình Spring Security đã bỏ XFO nhưng Network vẫn có DENY”
+### "Spring Security removed XFO, yet Network still shows DENY"
 
-Tầng Nginx, Apache, gateway, ingress hoặc CDN có thể thêm header mặc định. Xác định **response cuối tới browser** và tầng phát header. Việc tắt XFO ở `SecurityFilterChain` chỉ tác động header writer của chain đó, không tự xóa header do tầng khác thêm vào.
+Nginx, Apache, a gateway, ingress, or CDN may inject a default header. Inspect the **final response reaching the browser** and identify which tier adds the header. Disabling XFO on a `SecurityFilterChain` only affects that chain's header writer; it does not strip headers added by other tiers.
 
-### “Đã cho phép portal nhưng console báo frame-ancestors 'none'”
+### "Allowed the portal, yet Console reports frame-ancestors 'none'"
 
-Kiểm tra response có **nhiều CSP enforced**. Một policy từ Spring cho phép portal nhưng policy khác từ proxy chứa `frame-ancestors 'none'` thì việc nhúng vẫn bị cấm. Chỉnh policy ở đúng nơi phát ra xung đột; không cố bổ sung thêm policy khác để “mở rộng” vì CSP enforced đồng thời có thể làm điều kiện chặt hơn.
+Check whether the response carries **multiple enforced CSPs**. If a policy from Spring permits the portal while another policy from a proxy contains `frame-ancestors 'none'`, embedding remains forbidden. Fix the policy at the layer emitting the conflict; do not try adding yet another policy to "widen" it, because concurrent enforced CSPs only tighten restrictions.
 
-### “Thêm CSP trong HTML nhưng vẫn bị website lạ nhúng”
+### "Added CSP in HTML, yet unknown websites still embed it"
 
-`frame-ancestors` không có hiệu lực trong CSP `<meta>`. Phải gửi bằng `Content-Security-Policy` trên HTTP response trang đích. `default-src 'none'` cũng không thay cho `frame-ancestors 'none'`.
+`frame-ancestors` has no effect inside `<meta>` CSP. Send `Content-Security-Policy` on the target page's HTTP response. `default-src 'none'` also does not replace `frame-ancestors 'none'`.
 
-### “Đã bật CORS mà iframe vẫn trắng”
+### "Enabled CORS, yet the iframe is still blank"
 
-CORS kiểm soát những trường hợp JavaScript từ origin khác được phép truy cập response. CORS **không cho phép nhúng UI** trái với `X-Frame-Options` hoặc `frame-ancestors`. Đồng thời, portal có `frame-src` cho phép nguồn báo cáo cũng chưa đủ nếu báo cáo từ chối bị nhúng.
+CORS controls when cross-origin JavaScript may access responses. CORS **does not permit UI embedding** against `X-Frame-Options` or `frame-ancestors`. Meanwhile, a portal having `frame-src` allowing the report is insufficient if the report refuses to be embedded.
 
-### “Response iframe chuyển hướng đến trang đăng nhập”
+### "The iframe response redirects to the login page"
 
-Request `/embed/report` có thể trả redirect đến `/login`. Header của trang đăng nhập thường nghiêm ngặt hơn và đúng là không được nhúng. Kiểm tra URL cuối, session, cookie `SameSite`, chính sách third-party cookies và quyền tài khoản. Nên thiết kế luồng đăng nhập bên ngoài iframe khi cần, không mở nhúng tất cả route đăng nhập chỉ để sửa lỗi hiển thị.
+The `/embed/report` request may return a redirect to `/login`. Login page headers are typically stricter and rightly forbid embedding. Inspect the final URL, session, `SameSite` cookies, third-party cookie policies, and account permissions. Design an out-of-iframe login flow when needed rather than opening all login routes to embedding just to fix display errors.
 
-### “Môi trường staging chạy được nhưng production không”
+### "Works in staging, fails in production"
 
-Đối chiếu chính sách sau khi được web server, proxy, CDN xử lý; kiểm tra origin thực của partner (scheme, host, port), HSTS/HTTPS, nội dung hỗn hợp HTTP trong trang HTTPS, cache và các response lỗi. Một header chính xác trong unit test chưa bảo đảm response production giống vậy.
+Compare policies after processing by web servers, proxies, and CDNs; verify the partner's real origin (scheme, host, port), HSTS/HTTPS, mixed HTTP content inside HTTPS pages, caching, and error responses. A passing header in a unit test does not guarantee the production response matches.
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercises
 
-**Bài tập A — Dự đoán thứ tự ưu tiên.** Response của `/embed/report`:
+**Exercise A — Predicting precedence.** Response of `/embed/report`:
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: frame-ancestors https://portal.partner.example
 ```
 
-Hãy dự đoán khác biệt giữa trình duyệt hiện đại hỗ trợ `frame-ancestors` và trình duyệt chỉ hiểu XFO. Giải thích vì sao cặp header này nên được chỉnh lại.
+Predict the difference between a modern browser supporting `frame-ancestors` and a browser that only understands XFO. Explain why this header pair should be fixed.
 
-**Bài tập B — Đánh giá cặp nhất quán.** Với trang `/account` trả `DENY` và `frame-ancestors 'none'`, hãy dự đoán hành vi khi trang cha cùng origin, khác origin và khi người dùng mở URL trực tiếp trên tab.
+**Exercise B — Evaluating a consistent pair.** For `/account` returning `DENY` and `frame-ancestors 'none'`, predict behavior when the parent page is same-origin, cross-origin, and when the user opens the URL directly in a tab.
 
-**Bài tập C — Lỗi ở proxy.** Spring Security gửi `frame-ancestors https://portal.partner.example` cho `/embed/report`, còn CDN thêm `frame-ancestors 'none'`. Giải thích lý do bị chặn và đề xuất cách kiểm tra, điều chỉnh.
+**Exercise C — Proxy error.** Spring Security sends `frame-ancestors https://portal.partner.example` for `/embed/report`, while the CDN adds `frame-ancestors 'none'`. Explain why embedding is blocked and propose how to inspect and fix it.
 
-**Bài tập D — Lựa chọn trình duyệt mục tiêu.** Một portal cần nhúng báo cáo ngoài origin, nhưng một nhóm người dùng dùng trình duyệt cũ không hỗ trợ CSP `frame-ancestors`. Có thể dùng `ALLOW-FROM` làm fallback đáng tin không? Có những lựa chọn thiết kế nào cần thảo luận với đội sản phẩm?
+**Exercise D — Target browser selection.** A portal needs to embed a cross-origin report, yet one group of users uses an older browser lacking CSP `frame-ancestors` support. Can `ALLOW-FROM` serve as a reliable fallback? What design options should be discussed with the product team?
 
-**Bài tập E — Kiểm thử hồi quy.** Thiết kế kiểm thử header cho ba route `/account`, `/widgets/chart`, `/embed/report` và thử nghiệm iframe bằng hai trang cha cùng/khác origin. Bổ sung một kịch bản iframe lồng nhau để xác minh CSP kiểm tra tất cả tổ tiên.
+**Exercise E — Regression testing.** Design header tests for `/account`, `/widgets/chart`, and `/embed/report` and test iframes using same-origin and cross-origin parent pages. Add a nested-iframe scenario to verify CSP checks all ancestors.
 
-**Gợi ý trả lời:** A — trình duyệt hỗ trợ CSP enforced có thể cho portal nhúng, trình duyệt chỉ hiểu XFO sẽ chặn; bỏ XFO xung đột trên đúng endpoint nhúng. B — cả hai iframe bị chặn; mở trực tiếp vẫn có thể hiển thị khi được phân quyền. C — CSP được áp dụng đồng thời và policy `'none'` cấm mọi ancestor; tìm tầng CDN phát header rồi sửa tại đó. D — `ALLOW-FROM` không phải fallback tin cậy; cân nhắc thiết kế cùng origin, thay đổi luồng UX hoặc cập nhật phạm vi trình duyệt được hỗ trợ. E — kiểm tra response header bằng MockMvc/WebTestClient và xác nhận hành vi render bằng browser thực.
+**Answer hints:** A — browsers supporting enforced CSP can let the portal embed, while XFO-only browsers block it; remove conflicting XFO on that specific embeddable endpoint. B — both iframes are blocked; opening directly can render when authorized. C — CSPs are enforced simultaneously and the `'none'` policy forbids all ancestors; locate the CDN tier emitting the header and fix it there. D — `ALLOW-FROM` is not a reliable fallback; consider same-origin architecture, UX flow changes, or updating supported browser requirements. E — verify response headers with MockMvc/WebTestClient and confirm rendering behavior in real browsers.
 
-## 13. Tóm tắt và tài liệu đối chiếu
+## 13. Summary and References
 
-**`X-Frame-Options` và CSP `frame-ancestors` cùng hướng tới ngăn một website không mong muốn nhúng giao diện ứng dụng.** Với trình duyệt hỗ trợ chuẩn hiện đại, CSP `frame-ancestors` **ở chế độ thực thi** có quyền ưu tiên so với XFO; nhưng các trình duyệt cũ có thể xử lý khác. Vì vậy:
+**`X-Frame-Options` and CSP `frame-ancestors` both aim to prevent unwanted websites from embedding an application's UI.** In browsers following modern standards, **enforced** CSP `frame-ancestors` takes precedence over XFO; however, legacy browsers may behave differently. Therefore:
 
-- Trang **không cần iframe**: `X-Frame-Options: DENY` và `frame-ancestors 'none'`.
-- Trang **chỉ cần iframe cùng origin**: `SAMEORIGIN` và `frame-ancestors 'self'`.
-- Trang **cần iframe từ đối tác ngoài origin**: CSP `frame-ancestors` liệt kê origin tin cậy, loại bỏ XFO gây xung đột **chỉ trên nhóm URL đó**, đánh giá rõ khả năng hỗ trợ trình duyệt.
+- Pages **not needing iframes**: `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
+- Pages **needing same-origin iframes only**: `SAMEORIGIN` and `frame-ancestors 'self'`.
+- Pages **needing cross-origin partner iframes**: CSP `frame-ancestors` listing trusted origins, removing conflicting XFO **only on that URL group**, and explicitly evaluating browser support.
 
-Trong Spring Security Servlet hay WebFlux, hãy cấu hình đúng security chain, bảo toàn các security headers khác, tiếp tục kiểm soát CSRF/session và xác minh header sau proxy bằng test HTTP **lẫn kiểm thử iframe trong trình duyệt**.
+In both Spring Security Servlet and WebFlux, configure security chains properly, preserve other security headers, maintain CSRF/session controls, and verify headers behind proxies using HTTP tests **as well as iframe testing in browsers**.
 
-Tài liệu tham khảo để tra cứu khi cần triển khai hoặc nâng cấp:
+References for implementation or upgrades:
 
-- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): chính sách `DENY`, `SAMEORIGIN` và giới hạn `ALLOW-FROM`.
-- [MDN — CSP frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): danh sách ancestor, cú pháp và giới hạn đặt qua `<meta>`.
-- [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP/): cơ chế thực thi CSP và mối quan hệ với XFO.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): headers mặc định và DSL cấu hình.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cấu hình tương ứng trên WebFlux.
+- [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN` policies and `ALLOW-FROM` limitations.
+- [MDN — CSP frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): ancestor lists, syntax, and limitations in `<meta>`.
+- [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP/): CSP enforcement mechanics and relationship with XFO.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): default headers and configuration DSL.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): corresponding configuration on WebFlux.

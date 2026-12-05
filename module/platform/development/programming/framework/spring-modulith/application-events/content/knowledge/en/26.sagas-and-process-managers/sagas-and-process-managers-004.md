@@ -1,116 +1,116 @@
-# Trạng thái saga
+# Saga State
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi một quy trình đi qua nhiều module và nhiều transaction, hệ thống cần biết quy trình đang ở bước nào, bước nào đã hoàn tất, bước nào đang chờ và khi nào phải chuyển sang bù trừ. **Trạng thái saga** lưu lại tiến trình nghiệp vụ đó để quy trình có thể tiếp tục sau khi event đến trễ, listener lỗi hoặc ứng dụng khởi động lại.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate via business events, reducing direct coupling and protecting business boundaries. When a workflow spans multiple modules and multiple transactions, the system needs to know which step the workflow is on, which steps have completed, which step is waiting, and when to switch to compensation. **Saga state** persists that business progress so the workflow can resume after delayed events, listener failures, or application restarts.
 
-Saga không chỉ là chuỗi event được phát nối tiếp. Đó là một quy trình nghiệp vụ có danh tính, các bước, điều kiện chuyển tiếp và kết quả cuối cùng. Trạng thái phải được lưu bền vững và thay đổi theo quy tắc rõ ràng; nếu chỉ dựa vào biến trong bộ nhớ của listener, ứng dụng sẽ mất khả năng tiếp tục điều phối khi tiến trình dừng.
+A saga is not merely a sequence of events published one after another. It is a business workflow with identity, steps, transition conditions, and a final outcome. State must be persisted durably and mutated according to explicit rules; relying solely on in-memory variables inside listeners will cause the application to lose coordination capability when a process stops.
 
-## 1. Vì sao saga cần trạng thái?
+## 1. Why a Saga Needs State
 
-Giả sử quy trình đặt hàng gồm ba module:
+Suppose an order workflow involves three modules:
 
-1. Order tạo đơn hàng và yêu cầu Inventory giữ hàng.
-2. Inventory giữ hàng rồi phát xác nhận.
-3. Order yêu cầu Payment thu tiền.
-4. Payment xác nhận thanh toán và Order hoàn tất đơn hàng.
+1. Order creates an order and requests Inventory to reserve stock.
+2. Inventory reserves stock and emits a confirmation.
+3. Order requests Payment to capture funds.
+4. Payment confirms payment and Order completes the order.
 
-Mỗi module có transaction riêng. Giữa các bước, quy trình có thể chờ vài mili giây hoặc vài phút. Một listener có thể xử lý event nhưng process bị dừng trước khi bước tiếp theo được phát; một event có thể đến hai lần; hoặc bước thanh toán có thể timeout dù nhà cung cấp đã nhận yêu cầu. Không thể suy ra trạng thái tổng thể chỉ từ một event đang nằm trong bộ nhớ.
+Each module has its own transaction. Between steps, the workflow might wait for milliseconds or minutes. A listener might process an event and crash before the next step is emitted; an event might arrive twice; or the payment step might time out even though the provider received the request. You cannot infer the overall state solely from a single event in memory.
 
-Trạng thái saga trả lời các câu hỏi:
+Saga state answers these questions:
 
-- Quy trình nào đang được theo dõi và thuộc về đơn hàng nào?
-- Những bước nào đã được yêu cầu, đang xử lý, hoàn tất hoặc thất bại?
-- Event mới nhận có hợp lệ với bước hiện tại không?
-- Có thể tiếp tục bước thuận, phải retry hay cần bù trừ?
-- Quy trình đã hoàn tất, đã được bù hay cần người vận hành can thiệp?
+- Which workflow is being tracked and which order does it belong to?
+- Which steps have been requested, are in progress, have completed, or have failed?
+- Is a newly received event valid for the current step?
+- Should it proceed forward, retry, or compensate?
+- Has the workflow completed, been compensated, or does it require operator intervention?
 
-Ví dụ, sau khi Inventory xác nhận giữ hàng, saga có thể ở trạng thái WAITING_FOR_PAYMENT. Nếu PaymentFailed đến, saga chuyển sang COMPENSATING và phát yêu cầu giải phóng reservation. Khi InventoryReleased được nhận và xác nhận, saga mới chuyển sang COMPENSATED.
+For example, after Inventory confirms reservation, the saga may sit in `WAITING_FOR_PAYMENT`. If `PaymentFailed` arrives, the saga transitions to `COMPENSATING` and emits a request to release the reservation. Only when `InventoryReleased` is received and confirmed does the saga transition to `COMPENSATED`.
 
-## 2. Phân biệt trạng thái saga và trạng thái publication
+## 2. Distinguishing Saga State and Publication State
 
-Spring Modulith Event Publication Registry theo dõi việc giao một event đến transactional listener. Saga lưu trạng thái nghiệp vụ của toàn bộ quy trình. Hai loại trạng thái có liên quan nhưng không thay thế nhau.
+The Spring Modulith Event Publication Registry tracks the delivery of an event to a transactional listener. A saga stores the business state of the entire workflow. The two types of state are related, but neither replaces the other.
 
-| Trạng thái | Phạm vi | Ví dụ |
+| State | Scope | Example |
 | --- | --- | --- |
-| Publication incomplete/completed | Một lần giao event đến một listener cụ thể. | Listener xử lý OrderConfirmed đã được xác nhận hoàn tất hay chưa. |
-| Saga state | Toàn bộ quy trình nghiệp vụ có nhiều bước và nhiều module. | Đơn hàng đang chờ thanh toán, đang bù trừ hay đã hoàn tất. |
-| Step state | Một bước cụ thể trong saga. | Reservation đã được yêu cầu, đã giữ hàng hoặc đã giải phóng. |
+| Publication incomplete/completed | One delivery of an event to a specific listener. | Whether the listener handling `OrderConfirmed` has been confirmed complete. |
+| Saga state | The entire multi-step, multi-module business workflow. | Whether the order is awaiting payment, compensating, or completed. |
+| Step state | A specific step within the saga. | Whether the reservation was requested, reserved, or released. |
 
-Một publication completed chỉ cho biết listener đã xử lý thông điệp theo cơ chế của registry. Nó không chứng minh saga đã đạt mục tiêu cuối cùng. Ví dụ, listener có thể nhận PaymentFailed, cập nhật saga sang COMPENSATING và phát yêu cầu bù; publication của PaymentFailed đã completed trong khi saga vẫn đang chờ Inventory giải phóng hàng.
+A `completed` publication only indicates that the listener processed the message according to the registry's mechanism. It does not prove the saga reached its final goal. For example, a listener may receive `PaymentFailed`, update the saga to `COMPENSATING`, and emit a compensation request; the `PaymentFailed` publication is `completed` while the saga is still waiting for Inventory to release stock.
 
-Ngược lại, một publication incomplete không cho biết toàn bộ saga đang ở trạng thái nào. Đó là dấu hiệu lần giao đến listener chưa được xác nhận hoàn tất và cần điều tra hoặc recovery. Vì vậy, cần quan sát cả publication registry lẫn bảng trạng thái saga.
+Conversely, an `incomplete` publication does not tell you the overall state of the saga. It is a signal that delivery to the listener has not yet been confirmed complete and requires investigation or recovery. Therefore, you must observe both the publication registry and the saga state table.
 
-## 3. Mô hình trạng thái tổng thể
+## 3. Overall State Model
 
-Không có một bộ tên trạng thái bắt buộc dùng cho mọi saga. Hãy chọn trạng thái phản ánh rõ tiến trình nghiệp vụ và phân biệt trạng thái đang chạy với kết quả cuối cùng. Một mô hình tham khảo:
+There is no mandatory set of state names for all sagas. Choose states that clearly reflect business progress and separate in-flight states from terminal outcomes. A reference model:
 
-| Trạng thái | Ý nghĩa | Có thể chuyển tiếp đến |
+| State | Meaning | Allowed transitions to |
 | --- | --- | --- |
-| STARTED | Saga đã được tạo và bắt đầu điều phối. | WAITING_FOR_INVENTORY, FAILED |
-| WAITING_FOR_INVENTORY | Đã gửi yêu cầu giữ hàng và chờ kết quả. | WAITING_FOR_PAYMENT, COMPENSATING, REQUIRES_ATTENTION |
-| WAITING_FOR_PAYMENT | Hàng đã được giữ; đang chờ kết quả thanh toán. | COMPLETED, COMPENSATING, REQUIRES_ATTENTION |
-| COMPENSATING | Đã quyết định dừng tiến trình thuận và đang thực hiện các hành động bù bắt buộc. | COMPENSATED, REQUIRES_ATTENTION |
-| COMPLETED | Tất cả bước thuận bắt buộc đã hoàn tất. | Trạng thái cuối |
-| COMPENSATED | Các hành động bù bắt buộc đã hoàn tất theo quy tắc nghiệp vụ. | Trạng thái cuối |
-| FAILED | Quy trình thất bại trước khi tạo cam kết cần bù hoặc đã kết thúc theo chính sách thất bại. | Trạng thái cuối hoặc xử lý thủ công theo domain |
-| REQUIRES_ATTENTION | Không thể tự tiếp tục an toàn; cần điều tra hoặc can thiệp. | COMPENSATING, COMPLETED, COMPENSATED hoặc trạng thái xử lý thủ công |
+| `STARTED` | The saga has been created and coordination has begun. | `WAITING_FOR_INVENTORY`, `FAILED` |
+| `WAITING_FOR_INVENTORY` | Reservation request sent and awaiting outcome. | `WAITING_FOR_PAYMENT`, `COMPENSATING`, `REQUIRES_ATTENTION` |
+| `WAITING_FOR_PAYMENT` | Stock has been reserved; awaiting payment outcome. | `COMPLETED`, `COMPENSATING`, `REQUIRES_ATTENTION` |
+| `COMPENSATING` | Forward progress halted; executing required compensating actions. | `COMPENSATED`, `REQUIRES_ATTENTION` |
+| `COMPLETED` | All mandatory forward steps have completed. | Terminal state |
+| `COMPENSATED` | Required compensating actions completed per business rules. | Terminal state |
+| `FAILED` | Workflow failed before creating commitments needing compensation or ended per failure policy. | Terminal state or manual domain handling |
+| `REQUIRES_ATTENTION` | Cannot continue safely on its own; requires investigation or intervention. | `COMPENSATING`, `COMPLETED`, `COMPENSATED`, or manual handling state |
 
-FAILED và COMPENSATED không đồng nghĩa. FAILED mô tả kết quả thất bại của quy trình; COMPENSATED mô tả việc các cam kết đã phát sinh được xử lý bằng các hành động bù cần thiết. Một saga có thể trải qua lỗi thanh toán rồi kết thúc COMPENSATED sau khi giải phóng hàng thành công.
+`FAILED` and `COMPENSATED` are not synonymous. `FAILED` describes a failed workflow outcome; `COMPENSATED` describes that previously created commitments were resolved through required compensating actions. A saga may experience a payment failure and end as `COMPENSATED` after successfully releasing inventory.
 
-Không nên dùng một cờ boolean completed hoặc failed cho toàn bộ quy trình. Một cờ duy nhất không thể diễn tả việc đang chờ một module, đang retry, đang bù trừ hay cần can thiệp.
+Do not use a single boolean flag such as `completed` or `failed` for the whole workflow. A single flag cannot express waiting on a module, retrying, compensating, or needing intervention.
 
-## 4. Theo dõi trạng thái từng bước
+## 4. Tracking Individual Step State
 
-Trạng thái tổng thể cho biết saga đang ở đâu, nhưng khi quy trình có nhiều bước hoặc nhiều nhánh, cần lưu trạng thái riêng của từng bước. Ví dụ:
+The overall state tells you where the saga stands, but when a workflow has many steps or branches, you must store individual step states as well. For example:
 
-| Bước | Trạng thái có thể có | Dữ liệu cần theo dõi |
+| Step | Possible states | Data to track |
 | --- | --- | --- |
-| Reserve inventory | REQUESTED, SUCCEEDED, FAILED, COMPENSATED | reservationId, eventId, thời điểm và lỗi gần nhất |
-| Charge payment | REQUESTED, SUCCEEDED, FAILED, UNKNOWN | paymentTransactionId, idempotencyKey, kết quả provider |
-| Release inventory | NOT_REQUIRED, REQUESTED, SUCCEEDED, FAILED | reservationId, compensationId, số lần thử |
-| Refund payment | NOT_REQUIRED, REQUESTED, SUCCEEDED, FAILED, UNKNOWN | paymentTransactionId, refundId, kết quả đối soát |
+| Reserve inventory | `REQUESTED`, `SUCCEEDED`, `FAILED`, `COMPENSATED` | `reservationId`, `eventId`, timestamps, and latest error |
+| Charge payment | `REQUESTED`, `SUCCEEDED`, `FAILED`, `UNKNOWN` | `paymentTransactionId`, `idempotencyKey`, provider outcome |
+| Release inventory | `NOT_REQUIRED`, `REQUESTED`, `SUCCEEDED`, `FAILED` | `reservationId`, `compensationId`, attempt count |
+| Refund payment | `NOT_REQUIRED`, `REQUESTED`, `SUCCEEDED`, `FAILED`, `UNKNOWN` | `paymentTransactionId`, `refundId`, reconciliation outcome |
 
-Trạng thái UNKNOWN hữu ích khi kết quả từ hệ thống ngoài chưa rõ. Ví dụ, request thu tiền bị timeout; timeout không chứng minh nhà cung cấp chưa thu tiền. Không được tự động gửi một yêu cầu thu tiền mới với khóa khác chỉ vì chưa nhận được response. Hãy truy vấn trạng thái giao dịch hoặc gửi lại với cùng idempotency key theo hợp đồng của nhà cung cấp.
+The `UNKNOWN` state is useful when an external system's outcome is unclear. For example, a charge request times out; a timeout does not prove the provider did not charge the customer. Never automatically issue a new charge request with a different key simply because no response arrived. Query the transaction status or retry with the same idempotency key per the provider's contract.
 
-Mỗi step nên có định danh ổn định, trạng thái, thời điểm bắt đầu/kết thúc và thông tin lỗi cần thiết. Với các bước có thể retry, lưu số lần thử hoặc lịch sử attempt ở mức cần thiết cho vận hành. Không cần sao chép toàn bộ payload event vào bảng saga nếu chỉ cần lưu identifier và dữ liệu điều phối.
+Each step should have a stable identifier, state, start/end timestamps, and necessary error information. For retryable steps, persist attempt counts or attempt history at a level useful for operations. You do not need to copy full event payloads into the saga table if only identifiers and coordination data are required.
 
-## 5. State machine và điều kiện chuyển trạng thái
+## 5. State Machine and Transition Conditions
 
-Mỗi event đầu vào phải được đánh giá theo trạng thái hiện tại và điều kiện nghiệp vụ. Không nên để listener nhận event nào cũng ghi đè trạng thái saga một cách vô điều kiện.
+Every incoming event must be evaluated against the current state and business conditions. Do not let listeners unconditionally overwrite saga state for any event they receive.
 
-Ví dụ các chuyển tiếp:
+Example transitions:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> STARTED
-    STARTED --> WAITING_FOR_INVENTORY: yêu cầu giữ hàng
+    STARTED --> WAITING_FOR_INVENTORY: request inventory reservation
     WAITING_FOR_INVENTORY --> WAITING_FOR_PAYMENT: InventoryReserved
-    WAITING_FOR_INVENTORY --> COMPENSATING: không thể tiếp tục
+    WAITING_FOR_INVENTORY --> COMPENSATING: cannot continue
     WAITING_FOR_PAYMENT --> COMPLETED: PaymentCaptured
     WAITING_FOR_PAYMENT --> COMPENSATING: PaymentFailed
-    COMPENSATING --> COMPENSATED: mọi bước bù hoàn tất
-    COMPENSATING --> REQUIRES_ATTENTION: bù trừ không thể tự phục hồi
-    REQUIRES_ATTENTION --> COMPENSATING: tiếp tục bù có kiểm soát
-    REQUIRES_ATTENTION --> COMPENSATED: xác nhận đã xử lý thủ công
+    COMPENSATING --> COMPENSATED: all compensation steps completed
+    COMPENSATING --> REQUIRES_ATTENTION: compensation cannot self-recover
+    REQUIRES_ATTENTION --> COMPENSATING: controlled compensation resume
+    REQUIRES_ATTENTION --> COMPENSATED: manual handling confirmed
     COMPLETED --> [*]
     COMPENSATED --> [*]
 ~~~
 
-Một chuyển tiếp hợp lệ thường cần kiểm tra:
+A valid transition typically needs to verify:
 
-- sagaId của event có trỏ đến saga tồn tại không?
-- Event type có phù hợp với bước đang chờ không?
-- Event có đúng orderId, reservationId hoặc paymentTransactionId không?
-- Event đã được áp dụng trước đó chưa?
-- Phiên bản aggregate hoặc step có mới hơn phiên bản đã lưu không?
-- Saga có đang ở trạng thái cuối hoặc đang bù trừ khiến event thuận đến muộn không?
+- Does the event's `sagaId` point to an existing saga?
+- Does the event type match the currently awaited step?
+- Does the event have the matching `orderId`, `reservationId`, or `paymentTransactionId`?
+- Has the event already been applied?
+- Is the aggregate or step version newer than the persisted version?
+- Is the saga already in a terminal state or compensating such that a forward event arrived late?
 
-Nếu điều kiện không thỏa, xử lý theo một chính sách có chủ đích: bỏ qua event trùng đã xử lý, ghi nhận event đến sớm để xử lý sau, đưa vào hàng chờ điều tra hoặc đánh dấu REQUIRES_ATTENTION. Không âm thầm biến một event không hợp lệ thành trạng thái thành công.
+If conditions are not met, act according to an intentional policy: ignore an already-processed duplicate event, record an early event for later processing, route to an investigation queue, or mark `REQUIRES_ATTENTION`. Never silently turn an invalid event into a success state.
 
-## 6. Danh tính và dữ liệu của saga
+## 6. Saga Identity and Data
 
-Mỗi saga cần một sagaId duy nhất và ổn định trong suốt vòng đời. Event phát sinh từ quy trình nên mang sagaId để process manager tìm đúng instance. Ngoài ra, event thường cần eventId, business key, stepId hoặc aggregateVersion để chống trùng và xác định thứ tự.
+Each saga needs a unique, stable `sagaId` throughout its lifecycle. Events emitted during the workflow should carry `sagaId` so the process manager finds the right instance. In addition, events commonly need `eventId`, a business key, `stepId`, or `aggregateVersion` for deduplication and ordering.
 
-Ví dụ event:
+Example events:
 
 ~~~java
 public record InventoryReserved(
@@ -131,28 +131,28 @@ public record PaymentCaptured(
 ) {}
 ~~~
 
-Một bản ghi saga có thể lưu:
+A saga record might store:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| sagaId | Khóa định danh của quy trình. |
-| businessKey | Liên kết với orderId hoặc đối tượng nghiệp vụ chính. |
-| state | Trạng thái tổng thể hiện tại. |
-| stateVersion | Phiên bản để kiểm soát cập nhật đồng thời. |
-| currentStep | Bước đang chờ hoặc đang điều phối. |
-| startedAt, updatedAt | Theo dõi thời gian sống và độ trễ. |
-| deadlineAt | Thời hạn nghiệp vụ để phát hiện quy trình bị treo. |
-| lastErrorCode | Mã lỗi gần nhất phục vụ điều tra. |
+| `sagaId` | Primary identifier of the workflow. |
+| `businessKey` | Links to `orderId` or the main business entity. |
+| `state` | Current overall state. |
+| `stateVersion` | Version for concurrent update control. |
+| `currentStep` | Step currently awaited or being coordinated. |
+| `startedAt`, `updatedAt` | Tracks lifetime and latency. |
+| `deadlineAt` | Business deadline to detect stalled workflows. |
+| `lastErrorCode` | Most recent error code for investigation. |
 
-Không đưa thông tin xác thực, token hoặc dữ liệu thanh toán nhạy cảm vào saga state. Chỉ lưu các định danh giao dịch cần thiết và tham chiếu đến nơi lưu dữ liệu được bảo vệ.
+Do not store credentials, tokens, or sensitive payment details inside saga state. Store only necessary transaction identifiers and references to protected storage.
 
-## 7. Process manager điều phối state machine
+## 7. Process Manager Coordinating the State Machine
 
-Process manager là thành phần giữ trạng thái quy trình và quyết định event tiếp theo cần phát. Khác với một listener chỉ xử lý một event đơn lẻ, process manager biết saga đang ở bước nào và dùng kết quả nhận được để chọn bước kế tiếp.
+The process manager is the component that holds workflow state and decides which event to publish next. Unlike a listener handling a single isolated event, the process manager knows which step the saga is on and uses received outcomes to pick the next step.
 
-Ví dụ, khi InventoryReserved đến, process manager kiểm tra saga đang WAITING_FOR_INVENTORY, lưu reservationId và chuyển sang WAITING_FOR_PAYMENT. Sau đó nó phát ChargePaymentRequested. Khi PaymentCaptured đến, process manager xác nhận đúng saga và đúng payment transaction rồi chuyển sang COMPLETED.
+For example, when `InventoryReserved` arrives, the process manager verifies the saga is in `WAITING_FOR_INVENTORY`, stores `reservationId`, and moves to `WAITING_FOR_PAYMENT`. It then publishes `ChargePaymentRequested`. When `PaymentCaptured` arrives, the process manager confirms the matching saga and payment transaction and transitions to `COMPLETED`.
 
-Một listener trong Spring Modulith có thể chuyển event vào process manager:
+A listener in Spring Modulith can delegate events to the process manager:
 
 ~~~java
 @Component
@@ -173,7 +173,7 @@ class OrderSagaEventListener {
 }
 ~~~
 
-Process manager cập nhật trạng thái trong transaction:
+The process manager updates state inside a transaction:
 
 ~~~java
 @Service
@@ -213,17 +213,17 @@ class OrderSagaProcessManager {
 }
 ~~~
 
-Các phương thức của OrderSaga và repository trong ví dụ là API minh họa, cần triển khai theo mô hình persistence của ứng dụng. Điểm cốt lõi là kiểm tra trạng thái, ghi nhận event đã áp dụng, chuyển state và phát yêu cầu bước tiếp theo trong ranh giới transaction phù hợp.
+The methods on `OrderSaga` and the repository in this example are illustrative APIs to be implemented according to your application's persistence model. The core principle is checking state, recording the applied event, transitioning state, and publishing the next-step request within an appropriate transaction boundary.
 
-Process manager không nên cập nhật trực tiếp bảng của Inventory hoặc Payment. Nó phát command/event yêu cầu module sở hữu dữ liệu thực hiện công việc và chờ event kết quả. Nhờ đó, state machine điều phối quy trình mà vẫn giữ quyền sở hữu nghiệp vụ tại từng module.
+The process manager should not directly update tables belonging to Inventory or Payment. It publishes commands/events asking the data-owning module to perform the work and awaits the outcome event. That way, the state machine coordinates the workflow while keeping domain ownership in each module.
 
-## 8. Lưu trạng thái bền vững và xử lý đồng thời
+## 8. Durable State Persistence and Concurrency Handling
 
-Saga có thể tồn tại lâu hơn vòng đời của một request hoặc một instance ứng dụng. Trạng thái phải được lưu trong database hoặc một store bền vững khác. Khi ứng dụng restart, process manager đọc lại saga đang chờ và tiếp tục xử lý event đến sau đó.
+A saga can outlive a single request or application instance. State must be stored in a database or another durable store. When the application restarts, the process manager loads pending sagas and continues handling subsequent events.
 
-Nhiều event có thể cùng lúc tác động đến một saga. Ví dụ timeout và PaymentCaptured đến gần như đồng thời. Nếu cả hai handler cùng đọc WAITING_FOR_PAYMENT rồi ghi state, một cập nhật có thể ghi đè cập nhật kia. Cần bảo vệ state transition bằng optimistic locking, transaction isolation hoặc cơ chế khóa phù hợp.
+Multiple events may target the same saga concurrently. For example, a timeout and `PaymentCaptured` might arrive almost simultaneously. If both handlers read `WAITING_FOR_PAYMENT` and write new state, one update could overwrite the other. Protect state transitions using optimistic locking, transaction isolation, or an appropriate locking mechanism.
 
-Ví dụ với JPA:
+Example with JPA:
 
 ~~~java
 @Entity
@@ -240,127 +240,127 @@ class OrderSaga {
 }
 ~~~
 
-@Version giúp phát hiện cập nhật cạnh tranh. Khi optimistic lock conflict xảy ra, handler có thể retry việc đọc và đánh giá lại event theo state mới. Không retry mù quáng cùng một thao tác nếu trạng thái đã thay đổi; phải chạy lại điều kiện chuyển tiếp.
+`@Version` detects competing updates. When an optimistic lock conflict occurs, the handler can retry reading and re-evaluating the event against the new state. Never blindly retry the same mutation if state has already changed; re-evaluate transition conditions.
 
-Nếu dùng nhiều database hoặc nhiều process manager instance, bảo đảm mỗi cập nhật state và quyết định phát event được phối hợp bền vững. Transactional event publication của Spring Modulith có thể theo dõi việc giao event đến transactional listener nội bộ; cần cấu hình persistent publication repository và transaction manager tương thích với yêu cầu. Việc ghi state saga và publication phải nằm trong ranh giới transaction phù hợp để không tạo trạng thái đã chuyển bước nhưng mất event kế tiếp.
+When using multiple databases or multiple process manager instances, ensure state updates and event-emission decisions are coordinated durably. Spring Modulith's transactional event publication tracks event delivery to internal transactional listeners; configure a persistent publication repository and compatible transaction manager to match your requirements. Persisting saga state and publications must share an appropriate transaction boundary so you never end up with transitioned state and a lost next event.
 
-## 9. Duplicate, event đến sớm và event đến muộn
+## 9. Duplicates, Early Events, and Late Events
 
-Trong hệ thống event-driven, event có thể được giao lại, đến sai thứ tự hoặc đến sau khi saga đã kết thúc. Process manager cần xử lý từng trường hợp rõ ràng.
+In an event-driven system, events may be redelivered, arrive out of order, or arrive after the saga has ended. The process manager must handle each case explicitly.
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested handling |
 | --- | --- |
-| Duplicate event đã áp dụng | Nhận diện bằng eventId hoặc step key; kết thúc idempotent. |
-| Event đến sớm hơn bước đang chờ | Lưu pending event có kiểm soát hoặc retry sau khi prerequisite hoàn tất. |
-| Event đến muộn sau khi saga đã COMPLETED | Không làm lùi state; ghi nhận hoặc bỏ qua theo quy tắc. |
-| Event thuận đến khi saga COMPENSATING | Không tiếp tục bước thuận; xác minh xem event có tạo cam kết cần bù bổ sung không. |
-| Event kết quả không khớp business key | Đưa vào điều tra; không áp dụng vào saga khác. |
-| Hai kết quả xung đột | Dùng state version và quy tắc nghiệp vụ để phân xử. |
+| Duplicate already-applied event | Detect via `eventId` or step key; exit idempotently. |
+| Event arriving earlier than awaited step | Park as a controlled pending event or retry after prerequisite completes. |
+| Late event after saga `COMPLETED` | Do not roll state backward; log or ignore per policy. |
+| Forward event arriving while `COMPENSATING` | Do not resume forward step; verify whether the event created a commitment needing extra compensation. |
+| Outcome event with mismatched business key | Route to investigation; do not apply to another saga. |
+| Conflicting outcomes | Arbitrate using state version and business rules. |
 
-Đối với event đến sớm, không phải lúc nào cũng nên lưu toàn bộ payload để xử lý sau. Nếu event có thể được phát lại từ nguồn bền vững, có thể yêu cầu retry hoặc dùng inbox pending. Nếu lưu pending, cần có giới hạn tuổi, trạng thái và cơ chế đánh thức khi prerequisite hoàn tất.
+For early events, storing the full payload for deferred processing is not always necessary. If the event can be replayed from a durable source, you can trigger a retry or use a pending inbox. If storing as pending, enforce an age limit, state tracking, and a wakeup mechanism once the prerequisite finishes.
 
-Khi saga đã ở trạng thái cuối, event đến muộn không được tự động đưa saga trở lại IN_PROGRESS. Nếu nghiệp vụ cho phép mở một quy trình mới, hãy tạo saga mới với sagaId mới và liên kết với quy trình cũ qua business key hoặc causationId.
+Once a saga is in a terminal state, late events must not automatically move it back to `IN_PROGRESS`. If business rules allow starting a new workflow, create a new saga with a new `sagaId` and link it to the previous workflow via business key or `causationId`.
 
-## 10. Timeout và deadline của saga
+## 10. Saga Timeouts and Deadlines
 
-Một saga có thể bị treo khi module nhận không phản hồi hoặc event kết quả không bao giờ đến. Mỗi bước chờ nên có deadline phù hợp với SLA nghiệp vụ. Khi quá hạn, process manager có thể phát timeout event hoặc chạy một tác vụ quét các saga quá hạn.
+A saga can stall when a receiving module does not respond or an outcome event never arrives. Each waiting step should have a deadline aligned with its business SLA. On expiration, the process manager can emit a timeout event or run a scheduled sweep for overdue sagas.
 
-Timeout không chứng minh bước bên ngoài thất bại. Ví dụ yêu cầu thanh toán đã được nhà cung cấp nhận nhưng response bị mất. Trước khi chuyển sang bù trừ hoặc gửi lại lệnh thu tiền, cần truy vấn trạng thái giao dịch hoặc dùng idempotency key ổn định.
+A timeout does not prove the external step failed. For example, a payment request may have been accepted by the provider while the response was lost. Before switching to compensation or resending a charge command, query the transaction status or use a stable idempotency key.
 
-Một quy trình timeout có thể:
+A timeout workflow can:
 
-1. Tìm saga đang chờ và deadline đã qua.
-2. Đọc lại state version để tránh xử lý saga vừa được cập nhật.
-3. Xác minh bước có thể đã hoàn tất ở module hoặc hệ thống ngoài.
-4. Chuyển state sang nhánh retry, tiếp tục hoặc COMPENSATING theo quy tắc.
-5. Ghi nhận timeout reason và phát event/command tiếp theo trong transaction.
+1. Find waiting sagas whose deadline has passed.
+2. Re-read `stateVersion` to avoid acting on a saga that was just updated.
+3. Check whether the step may have already completed in the module or external system.
+4. Transition state to a retry branch, forward continuation, or `COMPENSATING` per policy.
+5. Record the timeout reason and emit the next event/command inside a transaction.
 
-Không dùng một timeout chung cho mọi bước. Giữ hàng trong kho có thể cần phản hồi nhanh hơn hoàn tiền từ cổng thanh toán. Deadline phải phản ánh đặc tính của dependency và mức chấp nhận của nghiệp vụ.
+Do not use one uniform timeout for every step. Reserving stock may require a much faster response than a refund from a payment gateway. Deadlines must reflect dependency characteristics and business tolerance.
 
-## 11. Bù trừ và trạng thái saga
+## 11. Compensation and Saga State
 
-Khi một bước thuận thất bại sau khi các bước trước đã tạo cam kết, process manager chuyển saga sang COMPENSATING. Trạng thái này biểu thị quy trình đang thực hiện các hành động bù; nó chưa phải kết quả cuối.
+When a forward step fails after earlier steps created commitments, the process manager moves the saga to `COMPENSATING`. This state indicates the workflow is executing compensating actions; it is not yet the final outcome.
 
-Ví dụ, nếu hàng đã được giữ nhưng thanh toán thất bại, saga có thể lưu:
+For example, if inventory was reserved but payment failed, the saga may store:
 
-| Bước | Trạng thái |
+| Step | State |
 | --- | --- |
-| Reserve inventory | SUCCEEDED |
-| Charge payment | FAILED |
-| Release inventory | REQUESTED |
-| Saga tổng thể | COMPENSATING |
+| Reserve inventory | `SUCCEEDED` |
+| Charge payment | `FAILED` |
+| Release inventory | `REQUESTED` |
+| Overall saga | `COMPENSATING` |
 
-Khi nhận InventoryReleased, process manager đánh dấu bước bù thành công. Chỉ khi mọi hành động bù bắt buộc đã hoàn tất, saga mới chuyển COMPENSATED. Nếu giải phóng hàng thất bại không thể retry an toàn, chuyển REQUIRES_ATTENTION và giữ thông tin để người vận hành xử lý.
+When `InventoryReleased` arrives, the process manager marks the compensation step as succeeded. Only when all required compensating actions complete does the saga move to `COMPENSATED`. If releasing inventory fails and cannot be safely retried, transition to `REQUIRES_ATTENTION` and retain details for operator handling.
 
-Không xóa lịch sử bước thuận khi bù trừ. Một giao dịch hoàn tiền hoặc giải phóng reservation là một nghiệp vụ mới có thể cần audit. Giữ dấu vết cả bước thuận lẫn bước bù giúp điều tra và đối soát.
+Do not erase forward step history when compensating. A refund or reservation release is a new business action that may need auditing. Retaining a trace of both forward and compensating steps aids investigation and reconciliation.
 
-## 12. Phục hồi sau restart và retry
+## 12. Recovery After Restarts and Retries
 
-Khi ứng dụng khởi động lại, process manager cần tìm các saga chưa ở trạng thái cuối, các bước đang chờ và các bước đã quá deadline. Từ trạng thái đã lưu, nó có thể tiếp tục chờ event, phát lại command an toàn hoặc chuyển sang điều tra.
+When the application restarts, the process manager needs to locate sagas not yet in a terminal state, pending steps, and steps past their deadline. From persisted state, it can keep waiting for events, safely re-dispatch commands, or route to investigation.
 
-Event Publication Registry hỗ trợ tìm và recovery publication chưa hoàn tất đến transactional listener theo cấu hình và API của phiên bản Spring Modulith. Registry không tự lưu state machine của saga, không thay thế bảng saga và không quyết định bước nghiệp vụ kế tiếp. Process manager vẫn phải quản lý state riêng.
+The Event Publication Registry helps find and recover incomplete publications to transactional listeners according to your Spring Modulith version's configuration and API. The registry does not store the saga's state machine itself, does not replace the saga table, and does not decide the next business step. The process manager still owns its own state management.
 
-Retry nên phân biệt:
+Retries should distinguish:
 
-- Lỗi hạ tầng tạm thời: có thể retry với backoff và giới hạn số lần.
-- Lỗi nghiệp vụ có thể thay đổi theo thời gian: chờ điều kiện hoặc event mới.
-- Lỗi dữ liệu/hợp đồng: cần điều tra hoặc sửa dữ liệu trước khi tiếp tục.
-- Kết quả không xác định: đối soát trạng thái trước khi gửi lại thao tác có side effect.
+- Transient infrastructure errors: retry with backoff and bounded attempts.
+- Time-varying business conditions: wait for conditions or new events.
+- Data/contract errors: investigate or fix data before continuing.
+- Uncertain outcomes: reconcile status before re-sending operations with side effects.
 
-Khi retry một command, giữ idempotency key ổn định cho cùng một hành động nghiệp vụ. Nếu mỗi lần retry tạo một command ID mới và hệ thống đích không có khóa chống trùng, một khoản thu tiền hoặc reservation có thể bị tạo nhiều lần.
+When retrying a command, keep a stable idempotency key for the same business action. If each retry generates a new command ID and the target system lacks deduplication, a charge or reservation could be created multiple times.
 
-## 13. Kiểm thử state machine và process manager
+## 13. Testing State Machines and Process Managers
 
-Kiểm thử trạng thái cần xác minh cả chuyển tiếp hợp lệ và event không hợp lệ. Unit test có thể kiểm tra state machine thuần; integration test cần xác minh transaction, event dispatch và persistence.
+State testing must verify both valid transitions and invalid events. Unit tests can exercise the pure state machine; integration tests must verify transactions, event dispatch, and persistence.
 
-Các trường hợp nên bao phủ:
+Scenarios to cover:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Bắt đầu saga | State và các bước ban đầu được lưu đúng. |
-| Event thành công theo thứ tự | Saga chuyển qua các state dự kiến và phát command kế tiếp. |
-| Event trùng | State và side effect không bị áp dụng lần hai. |
-| Event đến sai thứ tự | Event được giữ, retry hoặc xử lý theo chính sách; không làm hỏng state. |
-| Event không khớp saga | Không cập nhật nhầm quy trình. |
-| Timeout và success đồng thời | Chỉ một chuyển tiếp hợp lệ được commit; conflict được xử lý. |
-| Restart | Saga chưa hoàn tất vẫn được phục hồi từ persistence. |
-| Bù trừ thành công | Chỉ chuyển COMPENSATED khi mọi bước bù bắt buộc đã hoàn tất. |
-| Bù trừ thất bại | Saga chuyển REQUIRES_ATTENTION và giữ dữ liệu điều tra. |
-| Event đến sau terminal state | Không làm saga quay về trạng thái đang chạy. |
+| Starting a saga | Initial state and steps are persisted properly. |
+| Ordered success events | Saga advances through expected states and emits next commands. |
+| Duplicate events | State and side effects are not applied a second time. |
+| Out-of-order events | Event is parked, retried, or handled per policy without corrupting state. |
+| Non-matching saga event | Does not mistakenly update another workflow. |
+| Concurrent timeout and success | Only one valid transition commits; conflicts are handled cleanly. |
+| Restart | Incomplete sagas recover from persistence. |
+| Successful compensation | Transitions to `COMPENSATED` only once all mandatory compensation steps finish. |
+| Failed compensation | Transitions to `REQUIRES_ATTENTION` and preserves diagnostic data. |
+| Event after terminal state | Does not move the saga back to an active running state. |
 
-Nên kiểm thử crash window: state và command được ghi nhận, nhưng process dừng trước khi listener được xác nhận hoàn tất. Sau recovery, command không bị mất và side effect không bị lặp. Cũng cần kiểm thử hai event cạnh tranh trên cùng saga để xác minh optimistic locking hoặc cơ chế đồng bộ thực sự bảo vệ state transition.
+Test crash windows: state and command intent are recorded, but the process stops before listener completion is acknowledged. After recovery, commands are not lost and side effects are not duplicated. Also test two competing events on the same saga to verify optimistic locking or synchronization actually protects state transitions.
 
-## 14. Quan sát và vận hành saga
+## 14. Observing and Operating Sagas
 
-Dashboard nên cho thấy số saga theo trạng thái, số saga quá deadline, thời gian ở từng bước, số lần retry và số saga cần can thiệp. Chỉ nhìn số event hoặc publication incomplete là chưa đủ để biết quy trình nghiệp vụ đang bị kẹt ở đâu.
+Dashboards should show saga counts by state, overdue sagas, time spent in each step, retry counts, and sagas needing intervention. Watching only event counts or incomplete publications is insufficient to tell where a business workflow is stuck.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số saga STARTED, WAITING_*, COMPENSATING, COMPLETED, COMPENSATED và REQUIRES_ATTENTION.
-- Tuổi của saga đang chờ lâu nhất và tuổi của từng bước.
-- Tỷ lệ hoàn tất thuận, tỷ lệ bù trừ và tỷ lệ cần can thiệp.
-- Số event duplicate, event đến muộn và xung đột state version.
-- Số publication incomplete theo process manager listener.
-- Thời gian từ lúc bắt đầu đến khi hoàn tất hoặc bù trừ.
+- Counts of sagas in `STARTED`, `WAITING_*`, `COMPENSATING`, `COMPLETED`, `COMPENSATED`, and `REQUIRES_ATTENTION`.
+- Age of the oldest waiting saga and age per step.
+- Forward completion rate, compensation rate, and intervention rate.
+- Duplicate event count, late event count, and state version conflicts.
+- Incomplete publication count per process manager listener.
+- Duration from start to completion or compensation.
 
-Log và trace nên có sagaId, businessKey, eventId, stepId, state trước/sau và correlationId. Khi điều tra, người vận hành có thể dựng lại chuỗi quyết định mà không cần ghi toàn bộ payload nhạy cảm.
+Logs and traces should include `sagaId`, `businessKey`, `eventId`, `stepId`, before/after state, and `correlationId`. During investigations, operators can reconstruct the decision chain without logging sensitive full payloads.
 
-Một màn hình vận hành nên cho phép xem lịch sử chuyển trạng thái, event liên quan, lỗi gần nhất và bước tiếp theo được mong đợi. Nếu có thao tác thủ công như retry, đánh dấu đã đối soát hoặc tiếp tục bù, cần ghi lại người thực hiện, lý do, thời điểm và kết quả. Không cho phép sửa state tùy ý mà không kiểm tra invariant nghiệp vụ.
+An operations view should show transition history, related events, the most recent error, and the expected next step. If manual actions exist—such as retrying, marking reconciled, or resuming compensation—record the operator, reason, timestamp, and outcome. Never allow arbitrary state edits without checking business invariants.
 
-## 15. Checklist thiết kế trạng thái saga
+## 15. Saga State Design Checklist
 
-- Mỗi saga có sagaId ổn định và business key để liên kết đối tượng nghiệp vụ.
-- State tổng thể phân biệt đang chạy, hoàn tất, thất bại, bù trừ và cần can thiệp.
-- Mỗi bước có trạng thái, identifier, deadline và thông tin lỗi phù hợp.
-- Mỗi event đầu vào được kiểm tra theo state hiện tại, sagaId và business key.
-- State transition có điều kiện và được lưu trong transaction.
-- Duplicate và event đến muộn không làm lặp side effect hoặc làm lùi state.
-- Event đến sớm có chính sách pending/retry rõ ràng.
-- Cập nhật đồng thời được bảo vệ bằng optimistic locking hoặc cơ chế phù hợp.
-- Timeout không bị xem là bằng chứng chắc chắn rằng hệ thống ngoài chưa thực hiện thao tác.
-- Bù trừ được theo dõi như các bước nghiệp vụ riêng; COMPENSATED chỉ khi mọi hành động bắt buộc đã hoàn tất.
-- Saga state được lưu bền vững; Event Publication Registry chỉ đảm nhiệm theo dõi publication đến listener.
-- Integration test bao phủ transition, duplicate, ordering, timeout, restart, concurrency và compensation.
-- Dashboard và audit log có thể lần theo saga từ lúc bắt đầu đến kết quả cuối.
+- Every saga has a stable `sagaId` and a business key linking the domain entity.
+- Overall state separates active, completed, failed, compensating, and intervention-needed states.
+- Each step has appropriate state, identifiers, deadlines, and error details.
+- Every incoming event is validated against current state, `sagaId`, and business key.
+- State transitions are conditional and persisted inside a transaction.
+- Duplicates and late events do not repeat side effects or regress state.
+- Early events have an explicit pending/retry policy.
+- Concurrent updates are guarded by optimistic locking or an appropriate mechanism.
+- Timeouts are not treated as proof that an external system did not perform the action.
+- Compensation is tracked as distinct business steps; `COMPENSATED` applies only once all mandatory actions complete.
+- Saga state is persisted durably; the Event Publication Registry only tracks listener publications.
+- Integration tests cover transitions, duplicates, ordering, timeouts, restarts, concurrency, and compensation.
+- Dashboards and audit logs can trace a saga from start to final outcome.
 
-Trạng thái saga là nền tảng để process manager điều phối một quy trình nhiều module qua các transaction độc lập. Khi state machine được mô hình hóa rõ, lưu bền vững và chuyển trạng thái có điều kiện, ứng dụng có thể tiếp tục sau restart, xử lý event trùng hoặc đến muộn, quản lý timeout và bù trừ mà vẫn giữ được ranh giới nghiệp vụ của từng module.
+Saga state is the foundation that enables a process manager to coordinate a multi-module workflow across independent transactions. When the state machine is modeled explicitly, persisted durably, and transitioned conditionally, the application can resume after restarts, handle duplicate or late events, and manage timeouts and compensations while preserving each module's business boundaries.

@@ -1,23 +1,23 @@
-# Document ý nghĩa module identifier và display name
+# Documenting the meaning of module identifier and display name
 
-## 1. Mục tiêu của tài liệu vận hành
+## 1. Goal of operational documentation
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, cấu trúc package được phân tích thành các application module. Khi tạo tài liệu kiến trúc, expose Actuator hoặc quan sát lời gọi module lúc runtime, mỗi module cần được nhận diện nhất quán.
+In a Spring Boot application using **Spring Modulith**, the package structure is analyzed into application modules. When generating architecture documentation, exposing Actuator, or observing module invocations at runtime, each module must be identified consistently.
 
-Spring Modulith cung cấp hai khái niệm có mục đích khác nhau:
+Spring Modulith provides two concepts with distinct purposes:
 
-- **Module identifier** là tên kỹ thuật để nhận diện module trong mô hình kiến trúc và các tham chiếu giữa module.
-- **Display name** là tên dễ đọc để hiển thị trong tài liệu, sơ đồ và giao diện quan sát.
+- **Module identifier** is the technical name used to identify a module in the architectural model and in inter-module references.
+- **Display name** is the human-readable name shown in documentation, diagrams, and observability UIs.
 
-Ví dụ một module có thể mang identifier **order-processing** và display name **Quản lý đơn hàng**. Identifier phù hợp cho cấu hình, dependency references, metric labels và truy vấn vận hành. Display name giúp người đọc hiểu module làm nhiệm vụ gì.
+For example, a module may have the identifier **order-processing** and the display name **Quản lý đơn hàng**. The identifier is suitable for configuration, dependency references, metric labels, and operational queries. The display name helps readers understand what role the module performs.
 
-Tài liệu vận hành nên ghi cả hai cùng với base package, owner và các điểm tích hợp quan trọng. Khi dashboard hiển thị lỗi ở **order-processing**, người trực có thể tra ra đúng module; khi sơ đồ hiển thị **Quản lý đơn hàng**, người đọc vẫn hiểu vai trò nghiệp vụ.
+Operational documentation should record both, along with the base package, owner, and key integration points. When a dashboard shows an error in **order-processing**, the on-call engineer can look up the exact module; when a diagram displays **Quản lý đơn hàng**, readers still understand its business role.
 
-## 2. Module identifier là gì?
+## 2. What is a module identifier?
 
-**ApplicationModuleIdentifier** là kiểu đại diện cho logical identifier của một application module. Trong mô hình Spring Modulith, identifier được lấy từ tên module theo quy tắc phát hiện package hoặc được tùy chỉnh bằng thuộc tính **id** của **@ApplicationModule**.
+**ApplicationModuleIdentifier** is the type representing the logical identifier of an application module. In the Spring Modulith model, the identifier is derived from the module name according to package detection rules or customized via the **id** attribute of **@ApplicationModule**.
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.acme.shop
@@ -32,15 +32,15 @@ com.acme.shop
     └── OrderNotificationListener.java
 ```
 
-Với cấu trúc module đơn giản, các package con trực tiếp dưới package ứng dụng thường được nhận diện là application modules. Trong ví dụ này, các logical identifiers mặc định là **ordering**, **inventory** và **notification**.
+With a flat module structure, direct sub-packages under the application package are typically recognized as application modules. In this example, the default logical identifiers are **ordering**, **inventory**, and **notification**.
 
-Nếu module nằm ở package con nhiều cấp hoặc ứng dụng dùng cấu hình naming strategy khác, identifier có thể phản ánh đường dẫn tương đối dưới base package. Khi bật **useFullyQualifiedModuleNames** trên **@Modulithic**, cách đặt tên module trong các tham chiếu cũng thay đổi theo cấu hình đó.
+If a module resides in a multi-level sub-package or the application uses a different naming strategy configuration, the identifier may reflect the relative path under the base package. When **useFullyQualifiedModuleNames** is enabled on **@Modulithic**, how modules are named in references also changes according to that setting.
 
-**Identifier là khóa kỹ thuật.** Không dùng tên hiển thị có dấu, câu mô tả dài hoặc tên phụ thuộc ngôn ngữ làm identifier. Chọn một chuỗi ngắn, ổn định và nhất quán với các tham chiếu module.
+**The identifier is a technical key.** Do not use accented display names, long descriptive sentences, or language-dependent names as identifiers. Choose a short, stable string that is consistent across module references.
 
-### 2.1. Khai báo identifier tường minh
+### 2.1. Declaring an explicit identifier
 
-Từ Spring Modulith 1.3, **@ApplicationModule** hỗ trợ thuộc tính **id**. Có thể khai báo metadata trong **package-info.java**:
+Since Spring Modulith 1.3, **@ApplicationModule** supports the **id** attribute. Metadata can be declared in **package-info.java**:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -49,7 +49,7 @@ Từ Spring Modulith 1.3, **@ApplicationModule** hỗ trợ thuộc tính **id**
 package com.acme.shop.ordering;
 ```
 
-Khi dùng Kotlin hoặc không muốn tạo package-info.java, annotation có thể đặt trên một type trong package gốc của module:
+When using Kotlin or when you prefer not to create `package-info.java`, the annotation can be placed on a type in the module's root package:
 
 ```kotlin
 package com.acme.shop.ordering
@@ -60,31 +60,31 @@ import org.springframework.modulith.ApplicationModule
 class ModuleMetadata
 ```
 
-Nếu không khai báo **id**, Spring Modulith suy ra logical identifier theo module naming strategy từ package. Nếu khai báo **id**, dùng giá trị đó làm identifier của module.
+If **id** is not declared, Spring Modulith derives the logical identifier from the package using the module naming strategy. If **id** is declared, that value is used as the module's identifier.
 
-### 2.2. Quy tắc đặt identifier
+### 2.2. Identifier naming rules
 
-API của **@ApplicationModule.id** quy định identifier không được chứa chuỗi **::**. Đây là dấu phân cách được Spring Modulith sử dụng trong một số tham chiếu đến named interface. **ApplicationModuleIdentifier.of(...)** cũng từ chối giá trị null, rỗng hoặc có **::**.
+The **@ApplicationModule.id** API specifies that an identifier must not contain the string **::**. This is the separator Spring Modulith uses in certain references to named interfaces. **ApplicationModuleIdentifier.of(...)** also rejects null, empty values, or values containing **::**.
 
-Khuyến nghị vận hành:
+Operational recommendations:
 
-- Dùng chữ thường và dấu gạch ngang hoặc tên ngắn theo convention của dự án.
-- Giữ identifier duy nhất trong phạm vi mô hình module.
-- Tránh gắn phiên bản, môi trường triển khai hoặc tên nhóm tạm thời vào identifier.
-- Tránh đổi identifier chỉ để đổi cách viết hoa hoặc tên hiển thị.
-- Nếu package có thể được tái cấu trúc, cân nhắc khai báo **id** tường minh để giữ khóa kỹ thuật ổn định.
+- Use lowercase letters and hyphens or short names following project conventions.
+- Keep the identifier unique within the scope of the module model.
+- Avoid embedding version numbers, deployment environments, or temporary team names in the identifier.
+- Avoid changing the identifier solely to change capitalization or display formatting.
+- If packages might be refactored, consider declaring an explicit **id** to keep the technical key stable.
 
-| Identifier | Đánh giá | Lý do |
+| Identifier | Assessment | Reason |
 | --- | --- | --- |
-| **ordering** | Tốt | Ngắn, rõ, ổn định |
-| **order-processing** | Tốt | Nêu rõ trách nhiệm module |
-| **Order Processing** | Không nên | Có khoảng trắng và cách viết không phù hợp cho khóa kỹ thuật |
-| **đơn-hàng** | Không nên | Phụ thuộc encoding và khó dùng thống nhất trong toolchain |
-| **ordering::API** | Không hợp lệ cho id | **::** dành cho cú pháp tham chiếu named interface |
+| **ordering** | Good | Short, clear, stable |
+| **order-processing** | Good | Clearly states the module's responsibility |
+| **Order Processing** | Not recommended | Contains spaces and formatting unsuitable for a technical key |
+| **đơn-hàng** | Not recommended | Encoding-dependent and hard to use consistently across toolchains |
+| **ordering::API** | Invalid for id | **::** is reserved for named interface reference syntax |
 
-## 3. Display name là gì?
+## 3. What is a display name?
 
-**displayName** là tên con người có thể đọc được, dùng để hiển thị module và tạo tài liệu. Spring Modulith khai báo thuộc tính này trên **@ApplicationModule**:
+**displayName** is a human-readable name used for displaying the module and generating documentation. Spring Modulith declares this attribute on **@ApplicationModule**:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -94,7 +94,7 @@ Khuyến nghị vận hành:
 package com.acme.shop.ordering;
 ```
 
-Display name có thể chứa dấu tiếng Việt, khoảng trắng và cách diễn đạt nghiệp vụ:
+Display names can contain Vietnamese diacritics, spaces, and business phrasing:
 
 | Module identifier | Display name |
 | --- | --- |
@@ -102,23 +102,23 @@ Display name có thể chứa dấu tiếng Việt, khoảng trắng và cách d
 | **inventory** | Quản lý tồn kho |
 | **notification** | Gửi thông báo |
 
-Thuộc tính **displayName** có giá trị mặc định là chuỗi rỗng trong annotation. Mô hình **ApplicationModule** cung cấp **getDisplayName()** với kết quả không null và không rỗng; khi không cấu hình tên hiển thị riêng, hãy đọc giá trị thực từ mô hình thay vì tự giả định một quy tắc viết hoa.
+The **displayName** attribute defaults to an empty string in the annotation. The **ApplicationModule** model provides **getDisplayName()** with a non-null, non-empty result; when no custom display name is configured, read the actual value from the model rather than assuming a capitalization rule.
 
-Display name có thể được chỉnh để phù hợp với cách tổ chức nghiệp vụ hoặc ngôn ngữ tài liệu. Ví dụ, **order-processing** có thể hiển thị là **Quản lý đơn hàng** trong tài liệu tiếng Việt và **Order Management** trong tài liệu tiếng Anh. Việc đổi display name không nhất thiết đòi hỏi đổi identifier nếu identity và trách nhiệm module vẫn giữ nguyên.
+Display names can be adjusted to fit business organization or documentation language. For example, **order-processing** can be displayed as **Quản lý đơn hàng** in Vietnamese documentation and **Order Management** in English documentation. Changing the display name does not necessarily require changing the identifier if the module's identity and responsibility remain the same.
 
-Tuy nhiên, display name cũng có thể được xuất thành tag **module.name** trong metrics. Nếu thay đổi display name, một số time series có tag value mới có thể xuất hiện. Dashboard tổng quan nên group theo identifier để giữ tính liên tục.
+However, the display name can also be exported as the **module.name** tag in metrics. If you change the display name, new time series with the new tag value may appear. Overview dashboards should group by identifier to maintain continuity.
 
-## 4. Phân biệt identifier, display name và base package
+## 4. Distinguishing identifier, display name, and base package
 
-Ba trường này trả lời ba câu hỏi khác nhau:
+These three fields answer three different questions:
 
-| Thuộc tính | Trả lời câu hỏi | Ví dụ |
+| Attribute | Question answered | Example |
 | --- | --- | --- |
-| Identifier | Hệ thống gọi module này bằng khóa nào? | **order-processing** |
-| Display name | Người đọc nên hiểu module này là gì? | **Quản lý đơn hàng** |
-| Base package | Code của module bắt đầu từ package nào? | **com.acme.shop.ordering** |
+| Identifier | By what key does the system refer to this module? | **order-processing** |
+| Display name | What should a human reader understand this module to be? | **Quản lý đơn hàng** |
+| Base package | From which package does this module's code start? | **com.acme.shop.ordering** |
 
-Không suy ra base package từ display name. Cũng không dùng display name thay cho identifier khi khai báo dependency hoặc lọc metric.
+Do not infer the base package from the display name. Also do not use the display name in place of the identifier when declaring dependencies or filtering metrics.
 
 ```mermaid
 flowchart TD
@@ -130,14 +130,14 @@ flowchart TD
     D --> G["Package scanning and source ownership"]
 ```
 
-## 5. Metadata ở cấp ứng dụng và cấp module
+## 5. Application-level and module-level metadata
 
-Spring Modulith có metadata cho cả ứng dụng và từng module. Không trộn hai cấp này:
+Spring Modulith provides metadata at both the application level and the individual module level. Do not mix these two levels:
 
-- **@Modulithic(systemName = "...")** khai báo tên logic của toàn ứng dụng, dùng cho mục đích tài liệu.
-- **@ApplicationModule(id = "...", displayName = "...")** khai báo identifier và display name của một module.
+- **@Modulithic(systemName = "...")** declares the logical name of the entire application for documentation purposes.
+- **@ApplicationModule(id = "...", displayName = "...")** declares the identifier and display name of a single module.
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.shop;
@@ -154,15 +154,15 @@ class ShopApplication {
 }
 ```
 
-Ở đây **Acme Shop** là tên hệ thống. Các module vẫn có metadata riêng như **order-processing** và **Quản lý đơn hàng**. **useFullyQualifiedModuleNames** tác động đến cách Spring Modulith xác định tên module từ package và cách tham chiếu dependency. Nếu thay đổi thiết lập này, cần kiểm tra lại toàn bộ tên module được công bố và các tham chiếu cấu hình.
+Here **Acme Shop** is the system name. Individual modules still have their own metadata such as **order-processing** and **Quản lý đơn hàng**. **useFullyQualifiedModuleNames** affects how Spring Modulith derives module names from packages and how dependencies are referenced. If you change this setting, re-verify all published module names and configuration references.
 
-## 6. Identifier được dùng ở đâu trong vận hành?
+## 6. Where is the identifier used in operations?
 
 ### 6.1. Application module model
 
-**ApplicationModule.getIdentifier()** trả về **ApplicationModuleIdentifier** của module. Từ Spring Modulith 1.3, API **getName()** cũ đã deprecated; code mới nên dùng **getIdentifier()**.
+**ApplicationModule.getIdentifier()** returns the module's **ApplicationModuleIdentifier**. Since Spring Modulith 1.3, the older **getName()** API has been deprecated; new code should use **getIdentifier()**.
 
-Ví dụ kiểm tra mô hình module:
+Example inspecting the module model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -180,13 +180,13 @@ for (ApplicationModule module : modules) {
 }
 ```
 
-Đoạn code trên hữu ích cho diagnostic hoặc test. Trong production, không cần tự in toàn bộ mô hình ở mọi lần khởi động nếu actuator hoặc tài liệu kiến trúc đã cung cấp thông tin tương đương.
+The snippet above is useful for diagnostics or tests. In production, there is no need to print the entire model on every startup if Actuator or architecture documentation already provides equivalent information.
 
 ### 6.2. Actuator endpoint /actuator/modulith
 
-Spring Modulith có thể công bố cấu trúc application module qua Actuator. Khi dùng **spring-modulith-starter-insight**, phần actuator và observability cần thiết được đưa vào cùng starter. Nếu cấu hình thủ công, cần **spring-modulith-actuator** và Spring Boot Actuator.
+Spring Modulith can expose the application module structure via Actuator. When using **spring-modulith-starter-insight**, the required actuator and observability components are included with the starter. If configuring manually, you need **spring-modulith-actuator** and Spring Boot Actuator.
 
-Để expose endpoint qua HTTP:
+To expose the endpoint over HTTP:
 
 ```yaml
 management:
@@ -196,26 +196,26 @@ management:
         include: health,modulith
 ```
 
-Sau khi ứng dụng chạy, kiểm tra:
+After the application starts, check:
 
 ```bash
 curl -sS http://localhost:8080/actuator/modulith
 ```
 
-Endpoint biểu diễn module bằng một object JSON có key là technical module name. Các trường quan trọng:
+The endpoint represents modules as a JSON object keyed by technical module name. Key fields:
 
-| JSON field | Ý nghĩa |
+| JSON field | Meaning |
 | --- | --- |
-| **$.{moduleName}** | Tên kỹ thuật của module; cũng là đích tham chiếu trong **dependencies[].target** |
-| **$.{moduleName}.displayName** | Tên hiển thị cho người đọc |
-| **$.{moduleName}.basePackage** | Base package của module |
-| **$.{moduleName}.parent** | Module cha nếu là nested module |
-| **$.{moduleName}.nested** | Các module con |
-| **$.{moduleName}.dependencies[]** | Các dependency đi ra từ module |
-| **$.{moduleName}.dependencies[].target** | Tên kỹ thuật của module đích |
-| **$.{moduleName}.dependencies[].types[]** | Loại quan hệ như **DEFAULT**, **USES_COMPONENT** hoặc **EVENT_LISTENER** |
+| **$.{moduleName}** | Technical name of the module; also the target reference in **dependencies[].target** |
+| **$.{moduleName}.displayName** | Human-readable display name |
+| **$.{moduleName}.basePackage** | Base package of the module |
+| **$.{moduleName}.parent** | Parent module if it is a nested module |
+| **$.{moduleName}.nested** | Child modules |
+| **$.{moduleName}.dependencies[]** | Outgoing dependencies from the module |
+| **$.{moduleName}.dependencies[].target** | Technical name of the target module |
+| **$.{moduleName}.dependencies[].types[]** | Relationship types such as **DEFAULT**, **USES_COMPONENT**, or **EVENT_LISTENER** |
 
-Response rút gọn minh họa:
+Illustrative compact response:
 
 ```json
 {
@@ -237,47 +237,47 @@ Response rút gọn minh họa:
 }
 ```
 
-JSON trên là ví dụ để giải thích cấu trúc, không phải output cố định của mọi ứng dụng. Endpoint thực tế chỉ hiển thị những module được phát hiện trong application model.
+The JSON above is an example to explain the structure, not a fixed output for every application. The actual endpoint only displays modules detected in the application model.
 
-### 6.3. Observability spans và metrics
+### 6.3. Observability spans and metrics
 
-Khi bật Spring Modulith observability, module invocation spans sử dụng các tag như:
+When Spring Modulith observability is enabled, module invocation spans use tags such as:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| **module.identifier** | Identifier kỹ thuật của module |
-| **module.name** | Tên module dùng cho hiển thị |
-| **module.invocation-type** | Kiểu invocation như **bean** hoặc **event listener** |
-| **module.method** | Method được gọi; là thông tin chi tiết có cardinality cao |
+| **module.identifier** | Technical identifier of the module |
+| **module.name** | Module name used for display |
+| **module.invocation-type** | Invocation type such as **bean** or **event listener** |
+| **module.method** | Invoked method; high-cardinality detail |
 
-Các event metrics cũng có low-cardinality keys **module.identifier** và **module.name**. Do đó:
+Event metrics also include the low-cardinality keys **module.identifier** and **module.name**. Therefore:
 
-- Group dashboard và alert theo **module.identifier**.
-- Dùng **module.name** làm legend hoặc label hiển thị nếu cần.
-- Không group metrics tổng quan theo method, order ID, customer ID hoặc dữ liệu thay đổi theo từng request.
-- Khi đổi identifier, rà soát dashboard, alert, dependency references và truy vấn log.
-- Khi đổi display name, kiểm tra legend và time series do tag **module.name** thay đổi.
+- Group dashboards and alerts by **module.identifier**.
+- Use **module.name** as a legend or display label if needed.
+- Do not group overview metrics by method, order ID, customer ID, or per-request variable data.
+- When changing an identifier, review dashboards, alerts, dependency references, and log queries.
+- When changing a display name, check legends and time series affected by the **module.name** tag change.
 
-Identifier và display name có thể xuất hiện cùng lúc trong một record observability. Đừng xem chúng là hai alias có thể thay thế cho nhau.
+Identifier and display name can appear together in the same observability record. Do not treat them as interchangeable aliases.
 
-## 7. Quy trình document module cho đội vận hành
+## 7. Process for documenting modules for operations teams
 
-Với mỗi application module, tài liệu vận hành nên có tối thiểu:
+For each application module, operational documentation should include at a minimum:
 
-| Trường tài liệu | Nội dung cần ghi |
+| Documentation field | Content to record |
 | --- | --- |
-| Identifier | Giá trị **ApplicationModule.getIdentifier()** |
-| Display name | Giá trị **ApplicationModule.getDisplayName()** |
-| Base package | Package gốc của module |
-| Trách nhiệm | Nghiệp vụ module sở hữu |
-| Owner | Nhóm chịu trách nhiệm vận hành |
-| Dependencies | Các module mà module này phụ thuộc |
-| Exposed interfaces | API/named interfaces được module công bố |
-| Events | Event module publish hoặc lắng nghe |
-| Dashboard | Link dashboard có filter identifier |
-| Runbook | Cách xử lý lỗi thường gặp của module |
+| Identifier | Value of **ApplicationModule.getIdentifier()** |
+| Display name | Value of **ApplicationModule.getDisplayName()** |
+| Base package | Root package of the module |
+| Responsibility | Business domain owned by the module |
+| Owner | Team responsible for operations |
+| Dependencies | Modules that this module depends on |
+| Exposed interfaces | APIs/named interfaces published by the module |
+| Events | Events the module publishes or listens to |
+| Dashboard | Dashboard link filtered by identifier |
+| Runbook | How to handle common errors for the module |
 
-Ví dụ bảng inventory:
+Example inventory table:
 
 | Identifier | Display name | Base package | Owner |
 | --- | --- | --- | --- |
@@ -285,34 +285,34 @@ Ví dụ bảng inventory:
 | **inventory** | Quản lý tồn kho | **com.acme.shop.inventory** | Supply |
 | **notification** | Gửi thông báo | **com.acme.shop.notification** | Customer Experience |
 
-Owner, dashboard và runbook là metadata vận hành do tổ chức quản lý; Spring Modulith không tự suy ra những thông tin này từ **@ApplicationModule**.
+Owner, dashboard, and runbook are organizational operational metadata; Spring Modulith does not infer this information from **@ApplicationModule**.
 
-### 7.1. Checklist khi thêm module mới
+### 7.1. Checklist when adding a new module
 
-1. Xác định base package và cách module được phát hiện.
-2. Chọn identifier ổn định; nếu cần, khai báo **id** tường minh.
-3. Chọn display name ngắn, dễ hiểu và phù hợp ngôn ngữ tài liệu.
-4. Ghi rõ dependencies và named interfaces.
-5. Kiểm tra JSON từ **/actuator/modulith**.
-6. Kiểm tra spans/metrics có đúng **module.identifier** và **module.name**.
-7. Thêm module vào danh mục vận hành, dashboard variables và runbook.
+1. Determine the base package and how the module is detected.
+2. Choose a stable identifier; if needed, declare an explicit **id**.
+3. Choose a short, clear display name appropriate for the documentation language.
+4. Document dependencies and named interfaces explicitly.
+5. Verify the JSON from **/actuator/modulith**.
+6. Verify spans/metrics carry the expected **module.identifier** and **module.name**.
+7. Add the module to the operational catalog, dashboard variables, and runbook.
 
-### 7.2. Checklist khi đổi tên hoặc tái cấu trúc package
+### 7.2. Checklist when renaming or refactoring packages
 
-Trước khi merge thay đổi:
+Before merging changes:
 
-1. Xác định identifier có thay đổi không.
-2. Nếu identifier thay đổi, cập nhật **allowedDependencies**, **sharedModules** và mọi tham chiếu theo tên module.
-3. Kiểm tra **dependencies[].target** từ actuator.
-4. Kiểm tra metric labels, alert rules, dashboard variables và truy vấn logs.
-5. Cập nhật tài liệu module map và owner.
-6. Xác nhận display name vẫn đúng với phạm vi nghiệp vụ sau refactor.
+1. Determine whether the identifier changes.
+2. If the identifier changes, update **allowedDependencies**, **sharedModules**, and all references by module name.
+3. Check **dependencies[].target** from Actuator.
+4. Check metric labels, alert rules, dashboard variables, and log queries.
+5. Update module map documentation and owners.
+6. Confirm the display name still matches the business scope after refactoring.
 
-Đổi package mà không khai báo **id** tường minh có thể làm identifier suy ra từ package thay đổi. Nếu cần giữ identity qua refactor, khai báo **id** và kiểm tra mô hình sau khi đổi package.
+Changing a package without declaring an explicit **id** can cause the package-derived identifier to change. If you need to preserve identity across refactors, declare **id** and re-verify the model after moving packages.
 
-## 8. Kiểm thử metadata để tránh sai lệch tài liệu
+## 8. Testing metadata to prevent documentation drift
 
-Nên có test xác nhận identifier và display name của các module quan trọng. Ví dụ:
+You should have tests verifying the identifier and display name of critical modules. Example:
 
 ```java
 package com.acme.shop;
@@ -341,91 +341,91 @@ class ModuleMetadataTests {
 }
 ```
 
-Test cần import đúng **OrderManagement** từ module ordering:
+The test needs to import the exact **OrderManagement** from the ordering module:
 
 ```java
 import com.acme.shop.ordering.OrderManagement;
 ```
 
-Nếu package hoặc module detection thay đổi, test sẽ báo khi identifier/display name không còn đúng kỳ vọng. Đây là một kiểm tra nhỏ nhưng hữu ích vì metadata được dùng đồng thời trong actuator, docs và observability.
+If packages or module detection change, the test will fail when the identifier or display name no longer matches expectations. This is a small but valuable check because the metadata is used simultaneously across Actuator, docs, and observability.
 
-## 9. Quy ước thay đổi identifier và display name
+## 9. Conventions for changing identifiers and display names
 
-| Thay đổi | Ảnh hưởng | Việc cần làm |
+| Change | Impact | Action required |
 | --- | --- | --- |
-| Chỉ đổi display name | Tên hiển thị trong actuator/docs/metrics có thể đổi | Cập nhật tài liệu; kiểm tra legend và metric series |
-| Đổi identifier tường minh | Khóa kỹ thuật và tham chiếu module đổi | Cập nhật dependency declarations, dashboards, alerts, log queries và runbook |
-| Đổi package khi không có **id** | Identifier suy ra từ package có thể đổi | So sánh module model trước/sau; cân nhắc khai báo **id** ổn định |
-| Bật fully qualified module names | Naming convention và cách tham chiếu dependency thay đổi | Kiểm tra toàn bộ module references và actuator output |
-| Đổi **systemName** | Tên ứng dụng trong tài liệu có thể đổi | Cập nhật tài liệu cấp hệ thống; không đổi identifier module chỉ vì việc này |
+| Change display name only | Display name in Actuator/docs/metrics may change | Update docs; check legends and metric series |
+| Change explicit identifier | Technical key and module references change | Update dependency declarations, dashboards, alerts, log queries, and runbooks |
+| Change package without **id** | Package-derived identifier may change | Compare module model before/after; consider declaring a stable **id** |
+| Enable fully qualified module names | Naming convention and dependency reference style change | Check all module references and Actuator output |
+| Change **systemName** | Application name in documentation may change | Update system-level docs; do not change module identifiers because of this |
 
-Không đổi identifier và display name cùng lúc nếu không cần thiết. Khi phải thay cả hai, tách thay đổi thành bước có thể kiểm tra để đội vận hành nhận biết khóa nào đổi và dashboard nào cần cập nhật.
+Do not change both identifier and display name at the same time unnecessarily. When both must change, split the changes into verifiable steps so the operations team knows which key changed and which dashboards need updating.
 
-## 10. Các lỗi thường gặp
+## 10. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Module xuất hiện dưới tên package lạ | Identifier đang được suy ra từ package hierarchy | Kiểm tra module base package và naming strategy; khai báo **id** nếu cần khóa ổn định |
-| Tên hiển thị không đúng | **displayName** chưa được khai báo hoặc annotation đặt sai package/type | Kiểm tra **@ApplicationModule** và giá trị **getDisplayName()** |
-| Actuator JSON key khác display name | JSON key là technical module name, **displayName** là field riêng | Dùng JSON key làm khóa kỹ thuật; hiển thị field **displayName** cho người đọc |
-| Dependency target không khớp | Tham chiếu dùng tên cũ sau khi đổi identifier/naming strategy | Cập nhật **allowedDependencies**, shared module references và kiểm tra actuator |
-| Dashboard tạo thêm series sau đổi tên | **module.identifier** hoặc **module.name** label đã thay đổi | Dùng identifier ổn định để group; cập nhật legend và chấp nhận series lịch sử |
-| API **getName()** bị cảnh báo deprecated | Code đang dùng API cũ từ trước 1.3 | Chuyển sang **getIdentifier()** |
-| Khai báo identifier có **::** bị từ chối | **::** dành cho named-interface references | Chọn identifier không chứa **::** |
-| Actuator không có **/actuator/modulith** | Thiếu Modulith actuator/Insight starter hoặc endpoint chưa được expose | Kiểm tra dependency và Actuator exposure |
-| Module không xuất hiện trong mô hình | Package không thuộc base package hoặc detection strategy không nhận diện | Kiểm tra **@Modulithic**, additional packages và detection strategy |
-| Tên hệ thống bị nhầm thành tên module | Trộn **@Modulithic.systemName** với **@ApplicationModule.displayName** | Document riêng metadata cấp ứng dụng và cấp module |
+| Module appears under an unexpected package name | Identifier is being derived from the package hierarchy | Check the module base package and naming strategy; declare **id** if a stable key is needed |
+| Incorrect display name | **displayName** not declared or annotation placed on wrong package/type | Check **@ApplicationModule** and **getDisplayName()** value |
+| Actuator JSON key differs from display name | JSON key is the technical module name; **displayName** is a separate field | Use the JSON key as the technical key; display the **displayName** field for readers |
+| Dependency target mismatch | References use the old name after changing identifier/naming strategy | Update **allowedDependencies**, shared module references, and check Actuator |
+| Dashboard creates new series after rename | **module.identifier** or **module.name** label changed | Group by a stable identifier; update legends and account for historical series |
+| **getName()** API shows deprecation warning | Code uses pre-1.3 API | Migrate to **getIdentifier()** |
+| Declaring an identifier with **::** is rejected | **::** is reserved for named-interface references | Choose an identifier without **::** |
+| Actuator lacks **/actuator/modulith** | Missing Modulith actuator/Insight starter or endpoint not exposed | Check dependencies and Actuator exposure |
+| Module does not appear in the model | Package is outside base package or not matched by detection strategy | Check **@Modulithic**, additional packages, and detection strategy |
+| System name confused with module name | Mixing **@Modulithic.systemName** with **@ApplicationModule.displayName** | Document application-level and module-level metadata separately |
 
-## 11. Quy trình xác minh sau triển khai
+## 11. Post-deployment verification workflow
 
-Sau khi deploy một phiên bản có thay đổi module metadata:
+After deploying a version with module metadata changes:
 
-1. Gọi **/actuator/modulith** ở từng môi trường.
-2. So sánh technical keys, **displayName**, **basePackage** và dependency targets với tài liệu phát hành.
-3. Gọi một luồng đi qua module để tạo invocation span/metric.
-4. Kiểm tra **module.identifier** và **module.name** trong telemetry.
-5. Xác nhận dashboard lọc theo identifier vẫn trả dữ liệu.
-6. Nếu có thay đổi identifier, cập nhật alert, recording rules và truy vấn log trước khi kết thúc rollout.
+1. Call **/actuator/modulith** in each environment.
+2. Compare technical keys, **displayName**, **basePackage**, and dependency targets against release documentation.
+3. Trigger a flow through the module to produce invocation spans/metrics.
+4. Check **module.identifier** and **module.name** in telemetry.
+5. Confirm dashboards filtering by identifier still return data.
+6. If an identifier changed, update alerts, recording rules, and log queries before concluding the rollout.
 
-Chỉ dựa vào display name không đủ để xác minh identity vì nhiều module có thể có tên hiển thị gần giống nhau hoặc tên có thể được biên tập lại. Dùng identifier và base package để đối chiếu.
+Relying solely on the display name is not sufficient to verify identity because multiple modules may have similar display names or names may be edited. Use identifier and base package for cross-checking.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Bài tập 1.** Module có package **com.acme.shop.ordering**, identifier **order-processing** và display name **Quản lý đơn hàng**. Trường nào nên dùng làm key trong dashboard?
+**Exercise 1.** A module has package **com.acme.shop.ordering**, identifier **order-processing**, and display name **Quản lý đơn hàng**. Which field should be used as the key in dashboards?
 
-**Gợi ý:** Dùng **module.identifier** với giá trị **order-processing**; display name phù hợp làm nhãn hiển thị.
+**Hint:** Use **module.identifier** with value **order-processing**; the display name is suitable as a display label.
 
-**Bài tập 2.** Sau khi đổi display name từ **Order Management** thành **Quản lý đơn hàng**, có cần đổi **id** không?
+**Exercise 2.** After changing the display name from **Order Management** to **Quản lý đơn hàng**, do you need to change **id**?
 
-**Gợi ý:** Không nếu identity và trách nhiệm module vẫn giữ nguyên. Cập nhật tài liệu và kiểm tra metric label **module.name**.
+**Hint:** No, if the module's identity and responsibility remain unchanged. Update the documentation and check the **module.name** metric label.
 
-**Bài tập 3.** Package được chuyển từ **com.acme.shop.ordering** sang **com.acme.shop.sales.ordering**. Làm sao giữ identifier cũ?
+**Exercise 3.** The package is moved from **com.acme.shop.ordering** to **com.acme.shop.sales.ordering**. How do you keep the old identifier?
 
-**Gợi ý:** Khai báo **@ApplicationModule(id = "order-processing")** và kiểm tra lại **getIdentifier()** cùng **/actuator/modulith**.
+**Hint:** Declare **@ApplicationModule(id = "order-processing")** and re-check **getIdentifier()** and **/actuator/modulith**.
 
-**Bài tập 4.** Vì sao không dùng display name trong **allowedDependencies**?
+**Exercise 4.** Why should display names not be used in **allowedDependencies**?
 
-**Gợi ý:** Dependency references nhắm đến tên kỹ thuật/identifier của module. Display name là metadata cho người đọc và có thể thay đổi.
+**Hint:** Dependency references target the technical name/identifier of a module. The display name is human-readable metadata and can change.
 
-**Bài tập 5.** **/actuator/modulith** có key **inventory** và field **displayName** là **Quản lý tồn kho**. Điều này có mâu thuẫn không?
+**Exercise 5.** **/actuator/modulith** has key **inventory** and field **displayName** set to **Quản lý tồn kho**. Is this contradictory?
 
-**Gợi ý:** Không. Key **inventory** là technical module name; **displayName** là tên con người dùng khi đọc tài liệu.
+**Hint:** No. The **inventory** key is the technical module name; **displayName** is the name humans use when reading documentation.
 
-## 13. Tổng kết
+## 13. Summary
 
-Khi document Spring Modulith cho vận hành, luôn phân biệt:
+When documenting Spring Modulith for operations, always distinguish:
 
-- **Identifier:** khóa kỹ thuật để nhận diện module, tham chiếu dependency, group metrics và truy vấn vận hành.
-- **Display name:** tên dễ đọc cho sơ đồ, tài liệu và giao diện quan sát.
-- **Base package:** vị trí code mà Spring Modulith dùng để xây dựng module model.
-- **System name:** tên logic của toàn ứng dụng được khai báo ở **@Modulithic**.
+- **Identifier:** technical key to identify the module, reference dependencies, group metrics, and run operational queries.
+- **Display name:** human-readable name for diagrams, documentation, and observability UIs.
+- **Base package:** code location that Spring Modulith uses to build the module model.
+- **System name:** logical name of the whole application declared on **@Modulithic**.
 
-Hãy khai báo identifier ổn định khi cần bảo vệ identity qua refactor package, chọn display name có ý nghĩa với người vận hành và kiểm tra kết quả thực tế từ **ApplicationModules**, **/actuator/modulith** cùng telemetry. Cách làm này giúp tài liệu kiến trúc, dependency references, dashboard và runbook dùng chung một ngôn ngữ về module.
+Declare a stable identifier when you need to preserve identity across package refactors, choose a meaningful display name for operators, and verify actual outputs from **ApplicationModules**, **/actuator/modulith**, and telemetry. This approach ensures architecture documentation, dependency references, dashboards, and runbooks share a common vocabulary about modules.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): thuộc tính **id**, **displayName** và ràng buộc identifier.
-- [Spring Modulith — ApplicationModule model API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **getIdentifier()**, **getDisplayName()** và base package.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module detection, package arrangement và **@Modulithic**.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): JSON schema của **/actuator/modulith**, module observability tags và metrics.
-- [Spring Modulith — ApplicationModuleIdentifier API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleIdentifier.html): tạo identifier và các giá trị không hợp lệ.
+- [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): **id**, **displayName** attributes, and identifier constraints.
+- [Spring Modulith — ApplicationModule model API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **getIdentifier()**, **getDisplayName()**, and base package.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module detection, package arrangement, and **@Modulithic**.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): JSON schema of **/actuator/modulith**, module observability tags, and metrics.
+- [Spring Modulith — ApplicationModuleIdentifier API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleIdentifier.html): creating identifiers and invalid values.

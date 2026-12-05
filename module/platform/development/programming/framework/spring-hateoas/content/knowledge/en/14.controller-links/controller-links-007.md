@@ -1,12 +1,12 @@
-# Link cho DELETE
+# Links for DELETE
 
-Trong REST API, thao tác xóa một resource thường được thực hiện bằng HTTP `DELETE`. Với Spring MVC, handler xử lý thao tác này được khai báo bằng `@DeleteMapping`. Spring HATEOAS có thể tạo một hypermedia link trỏ đến handler đó để client khám phá hành động xóa từ representation hiện tại.
+In a REST API, deleting a resource is typically performed using HTTP `DELETE`. In Spring MVC, the handler for this operation is declared with `@DeleteMapping`. Spring HATEOAS can generate a hypermedia link pointing to that handler so clients can discover the delete action from the current representation.
 
-Khi xây link, cần phân biệt URI của thao tác với HTTP method thực tế. Một link HAL cơ bản chứa `href` và relation, nhưng không có trường chuẩn để nói rằng client phải gửi `DELETE`. Nếu chỉ công bố link có relation như `delete`, client cần hiểu quy ước đó từ hợp đồng API. Nếu muốn mô tả phương thức HTTP và dữ liệu đầu vào như một affordance, có thể dùng cơ chế affordance của Spring HATEOAS và một media type hỗ trợ mô tả thao tác, chẳng hạn HAL-FORMS.
+When building the link, distinguish between the operation's URI and the actual HTTP method. A basic HAL link contains an `href` and a relation, but has no standard field stating that the client must send `DELETE`. If you only publish a link with a relation such as `delete`, the client needs to understand that convention from the API contract. If you want to describe the HTTP method and input data as an affordance, you can use Spring HATEOAS's affordance mechanism and a media type that supports operation descriptions, such as HAL-FORMS.
 
-## 1. Endpoint DELETE trong Spring MVC
+## 1. DELETE Endpoint in Spring MVC
 
-Giả sử API quản lý đơn hàng và cho phép xóa một đơn hàng theo định danh. Controller có thể khai báo:
+Suppose an API manages orders and allows deleting an order by identifier. The controller can declare:
 
 ```java
 import java.util.UUID;
@@ -35,13 +35,13 @@ class OrderController {
 }
 ```
 
-Mapping ở cấp class tạo prefix `/orders`; `@DeleteMapping("/{id}")` ánh xạ request `DELETE /orders/{id}`. Khi thao tác thành công và không cần trả representation mới, `204 No Content` là một phản hồi phù hợp.
+The class-level mapping establishes the `/orders` prefix; `@DeleteMapping("/{id}")` maps `DELETE /orders/{id}` requests. When the operation succeeds and no new representation needs to be returned, `204 No Content` is an appropriate response.
 
-`ResponseEntity<Void>` cũng là kiểu trả về hữu ích khi tham chiếu handler bằng `methodOn(...)`: lời gọi được ghi nhận để dựng link, không cần thực thi service hoặc xóa dữ liệu trong lúc tạo link.
+`ResponseEntity<Void>` is also a useful return type when referencing the handler with `methodOn(...)`: the invocation is recorded to build the link, without executing the service or deleting data while constructing the link.
 
-## 2. Tạo link trỏ đến handler DELETE
+## 2. Creating a Link Pointing to a DELETE Handler
 
-Spring HATEOAS có thể tạo URI từ mapping của controller bằng `WebMvcLinkBuilder`:
+Spring HATEOAS can generate the URI from the controller mapping using `WebMvcLinkBuilder`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -54,15 +54,15 @@ Link deleteLink = linkTo(methodOn(OrderController.class)
         .withRel("delete");
 ```
 
-`methodOn(OrderController.class).delete(order.getId())` mô tả handler `delete` và truyền giá trị path variable. `linkTo(...)` đọc mapping Spring MVC để tạo URI, còn `withRel("delete")` gắn relation cho link.
+`methodOn(OrderController.class).delete(order.getId())` describes the `delete` handler and passes the path variable value. `linkTo(...)` reads the Spring MVC mapping to generate the URI, while `withRel("delete")` attaches the relation to the link.
 
-Ví dụ này tạo link trỏ đến `/orders/{id}`. `methodOn(...)` không gọi phần thân controller, không thực thi `orderService.delete(...)` và không xóa resource. Nó chỉ cung cấp thông tin về phương thức handler và tham số để xây dựng URI.
+This example creates a link pointing to `/orders/{id}`. `methodOn(...)` does not invoke the controller body, does not execute `orderService.delete(...)`, and does not delete the resource. It only supplies information about the handler method and arguments to build the URI.
 
-Relation `delete` là nhãn mà client có thể dùng để nhận biết ý nghĩa của link. Nếu API dùng relation tùy chỉnh, cần tài liệu hóa ý nghĩa và cách thực hiện thao tác. Không nên giả định mọi client đều suy ra HTTP method chỉ từ tên relation.
+The `delete` relation is a label clients can use to recognize the link's meaning. If the API uses a custom relation, document its meaning and how to invoke the operation. Do not assume every client infers the HTTP method solely from the relation name.
 
-## 3. Công bố link DELETE trong representation
+## 3. Publishing the DELETE Link in a Representation
 
-Một assembler có thể đưa link xóa vào representation của đơn hàng:
+An assembler can include the delete link in the order representation:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -95,9 +95,9 @@ class OrderModelAssembler implements
 }
 ```
 
-Ví dụ giả định `Order` có `canBeDeleted()` và `OrderRepresentation.from(...)`, còn controller có handler `one(...)` để lấy chi tiết đơn hàng. Assembler luôn thêm `self`; link `delete` chỉ được thêm khi trạng thái đơn hàng cho phép xóa.
+This example assumes `Order` has `canBeDeleted()` and `OrderRepresentation.from(...)`, and the controller has an `one(...)` handler to retrieve order details. The assembler always adds `self`; the `delete` link is added only when the order's state permits deletion.
 
-Khi serialize theo HAL, client có thể nhận representation tương tự:
+When serialized as HAL, the client may receive a representation like:
 
 ```json
 {
@@ -114,26 +114,26 @@ Khi serialize theo HAL, client có thể nhận representation tương tự:
 }
 ```
 
-Ở ví dụ này, cả `self` và `delete` có thể trỏ đến cùng một URI vì cùng định danh đơn hàng. Ý nghĩa của thao tác được phân biệt bởi relation và hợp đồng HTTP. Client theo link `delete` rồi gửi request với method `DELETE`.
+In this example, both `self` and `delete` can point to the same URI because they share the same order identifier. The operation's meaning is distinguished by the relation and HTTP contract. The client follows the `delete` link and sends a request using the `DELETE` method.
 
-## 4. Link HAL cơ bản không mô tả HTTP method
+## 4. Basic HAL Links Do Not Describe the HTTP Method
 
-HAL link cơ bản cung cấp URI và metadata liên kết như relation, title hoặc type. Nó không có thuộc tính chuẩn `method` để mô tả rằng link phải được gọi bằng `DELETE`.
+A basic HAL link provides a URI and link metadata such as relation, title, or type. It does not have a standard `method` property stating that the link must be called with `DELETE`.
 
-Điều đó có nghĩa:
+This means:
 
-- `href` cho biết URI đích.
-- `rel` cho biết ý nghĩa liên kết trong representation.
-- `DELETE` là phương thức HTTP mà client cần gửi theo hợp đồng API.
-- Việc server phát link không tự thực hiện thao tác xóa.
+- `href` indicates the target URI.
+- `rel` indicates the link's meaning in the representation.
+- `DELETE` is the HTTP method the client needs to send per the API contract.
+- The server emitting the link does not itself execute the deletion.
 
-Nếu API chỉ dùng HAL cơ bản, tài liệu hợp đồng cần giải thích relation `delete` tương ứng với HTTP `DELETE`, cùng các điều kiện và phản hồi có thể có. Client có thể dựa trên quy ước đã biết để gửi đúng method.
+If the API uses only basic HAL, the contract documentation must explain that the `delete` relation corresponds to HTTP `DELETE`, along with possible conditions and responses. Clients can rely on the documented convention to send the right method.
 
-Nếu muốn response mô tả rõ hơn hành động, bao gồm HTTP method và các thuộc tính đầu vào, nên dùng affordance với media type hỗ trợ affordance. Không nên thêm trường `method` tùy ý vào HAL link rồi kỳ vọng client HAL tiêu chuẩn hiểu nó.
+If you want the response to describe the action more explicitly, including the HTTP method and input properties, use affordances with a media type that supports affordances. Do not add an arbitrary `method` field to a HAL link and expect standard HAL clients to understand it.
 
-## 5. Mô tả DELETE bằng affordance
+## 5. Describing DELETE with Affordances
 
-Affordance trong Spring HATEOAS cho phép gắn mô tả thao tác khả dụng vào một link. Với handler `DELETE`, có thể gắn affordance vào self link của resource:
+Affordances in Spring HATEOAS allow attaching a description of available operations to a link. For a `DELETE` handler, you can attach the affordance to the resource's self link:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -154,15 +154,15 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ```
 
-`afford(...)` mô tả thao tác của handler `delete(...)`; `andAffordance(...)` gắn mô tả đó vào link `self`. Client có thể nhận diện resource qua self link và khám phá affordance xóa gắn với resource đó.
+`afford(...)` describes the operation of the `delete(...)` handler; `andAffordance(...)` attaches that description to the `self` link. Clients can identify the resource via the self link and discover the delete affordance attached to that resource.
 
-Affordance không tự xóa resource và cũng không thay thế kiểm tra ở server. Nó mô tả một thao tác mà API công bố tại thời điểm tạo representation. Nếu trạng thái thay đổi trước khi client gửi request, endpoint vẫn phải kiểm tra lại điều kiện.
+An affordance does not itself delete the resource, nor does it replace server-side checks. It describes an operation that the API advertises at the time the representation is created. If the state changes before the client sends the request, the endpoint must still re-verify conditions.
 
-## 6. Chọn media type để công bố affordance
+## 6. Choosing a Media Type to Expose Affordances
 
-Media type quyết định cách affordance được biểu diễn trong response. HAL cơ bản chủ yếu mô tả liên kết; HAL-FORMS có thể biểu diễn các thao tác dưới dạng template với thông tin về phương thức HTTP và các thuộc tính đầu vào.
+The media type determines how affordances are rendered in the response. Basic HAL mainly describes links; HAL-FORMS can render operations as templates with information about the HTTP method and input properties.
 
-Client có thể yêu cầu HAL-FORMS bằng header:
+Clients can request HAL-FORMS via the header:
 
 ```http
 GET /orders/b35e8d4d-10e1-4c17-9d5f-6e8f0d13c024 HTTP/1.1
@@ -170,13 +170,13 @@ Host: api.example.test
 Accept: application/prs.hal-forms+json
 ```
 
-Nếu ứng dụng đã cấu hình serializer và content negotiation cho HAL-FORMS, response có thể biểu diễn affordance gắn với self link dưới dạng template mô tả thao tác `DELETE`. Cấu trúc chi tiết phụ thuộc phiên bản Spring HATEOAS và cấu hình media type. Client cần hỗ trợ HAL-FORMS để khai thác metadata này.
+If the application has configured serializers and content negotiation for HAL-FORMS, the response can render the affordance attached to the self link as a template describing the `DELETE` operation. The exact structure depends on the Spring HATEOAS version and media type configuration. Clients need to support HAL-FORMS to consume this metadata.
 
-Nếu client chỉ hỗ trợ `application/hal+json`, nó vẫn có thể dùng link `delete` theo hợp đồng API, nhưng không nên giả định response HAL cơ bản sẽ tự chứa toàn bộ mô tả affordance.
+If a client only supports `application/hal+json`, it can still use the `delete` link per the API contract, but should not assume a basic HAL response will automatically contain full affordance descriptions.
 
-## 7. Chỉ công bố DELETE khi hành động khả dụng
+## 7. Only Expose DELETE When the Action Is Available
 
-Không phải mọi đơn hàng đều có thể xóa. Ví dụ, đơn hàng ở trạng thái `DRAFT` có thể được xóa, trong khi đơn hàng đã thanh toán hoặc giao đi cần được giữ lại để phục vụ kiểm toán. Assembler có thể phản ánh điều kiện đó bằng cách chỉ thêm link hoặc affordance khi phù hợp:
+Not every order can be deleted. For example, an order in `DRAFT` status can be deleted, whereas an order already paid or shipped must be retained for auditing. The assembler can reflect that condition by adding the link or affordance only when appropriate:
 
 ```java
 EntityModel<OrderRepresentation> toModel(Order order) {
@@ -195,28 +195,28 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ```
 
-Điều kiện `canBeDeleted()` cần phản ánh quy tắc nghiệp vụ. Nếu quyền xóa còn phụ thuộc người dùng hiện tại, ứng dụng cần tính đến quyền của người gọi khi quyết định công bố link. Tuy nhiên, việc ẩn link chỉ giúp client khám phá đúng các khả năng; nó không phải cơ chế bảo mật.
+The `canBeDeleted()` condition must reflect business rules. If deletion rights also depend on the current user, the application must factor in the caller's permissions when deciding whether to publish the link. However, hiding links only helps clients discover valid capabilities; it is not a security mechanism.
 
-Endpoint `DELETE` vẫn phải kiểm tra xác thực, phân quyền, trạng thái resource và các ràng buộc nghiệp vụ tại thời điểm nhận request. Client có thể lưu link cũ hoặc tự tạo request đến URI mà nó biết.
+The `DELETE` endpoint must still verify authentication, authorization, resource state, and business constraints at the moment a request is received. A client might cache an old link or construct a request directly to a known URI.
 
-## 8. Ngữ nghĩa HTTP DELETE
+## 8. HTTP DELETE Semantics
 
-HTTP `DELETE` yêu cầu server xóa liên kết giữa URI đích và chức năng hiện tại của resource. Điều này không bắt buộc server phải xóa vật lý mọi dữ liệu khỏi database; hệ thống có thể dùng soft delete, đánh dấu ngừng hoạt động hoặc áp dụng quy trình lưu trữ theo nghiệp vụ.
+HTTP `DELETE` requests that the server remove the association between the target URI and its current resource functionality. This does not require the server to physically delete all data from the database; the system may use soft deletes, mark items inactive, or apply archiving workflows per business requirements.
 
-Một số điểm cần lưu ý:
+Key points to keep in mind:
 
-- `DELETE` là phương thức idempotent: gửi cùng thao tác nhiều lần có cùng hiệu quả dự kiến trên trạng thái resource. Điều này không có nghĩa mọi lần gọi phải trả cùng status code.
-- Server thường trả `204 No Content` nếu thao tác thành công và không trả body.
-- Có thể trả `200 OK` nếu response chứa representation mô tả kết quả.
-- Có thể trả `202 Accepted` nếu yêu cầu xóa được chấp nhận nhưng xử lý sẽ hoàn tất bất đồng bộ.
-- `404 Not Found` có thể được dùng khi resource không tồn tại; chính sách với resource đã bị xóa cần nhất quán.
-- `409 Conflict` có thể phù hợp nếu trạng thái hiện tại hoặc ràng buộc nghiệp vụ ngăn việc xóa.
+- `DELETE` is an idempotent method: sending the same operation multiple times has the same intended effect on resource state. This does not mean every call must return the same status code.
+- The server typically returns `204 No Content` if the operation succeeds and returns no body.
+- `200 OK` may be returned if the response includes a representation describing the result.
+- `202 Accepted` may be returned if the delete request is accepted but processing will complete asynchronously.
+- `404 Not Found` can be used when the resource does not exist; the policy for already-deleted resources should be consistent.
+- `409 Conflict` may be appropriate if the current state or business constraints prevent deletion.
 
-Không dùng `GET` để thực hiện xóa. `GET` được kỳ vọng là safe; client, crawler hoặc cache có thể gọi GET mà không dự đoán một thay đổi trạng thái nghiệp vụ. Hành động xóa cần được thực hiện bằng `DELETE` theo hợp đồng.
+Do not use `GET` to perform deletions. `GET` is expected to be safe; clients, crawlers, or caches may invoke GET without expecting a business state change. Deletions must be performed with `DELETE` per the contract.
 
-## 9. Xử lý lỗi và quyền truy cập
+## 9. Error Handling and Access Control
 
-Khi nhận request `DELETE`, server cần xác định người gọi có quyền xóa resource hay không và resource có đang ở trạng thái cho phép xóa hay không. Ví dụ:
+When receiving a `DELETE` request, the server must determine whether the caller has permission to delete the resource and whether the resource is in a state that allows deletion. For example:
 
 ```java
 @DeleteMapping("/{id}")
@@ -228,13 +228,13 @@ ResponseEntity<Void> delete(@PathVariable UUID id) {
 }
 ```
 
-Đây là ví dụ minh họa; trong ứng dụng thực tế, kiểm tra quyền có thể được thực hiện ở service, method security hoặc tầng nghiệp vụ phù hợp. Quan trọng là kiểm tra được áp dụng cho mọi request, kể cả khi client gọi URI trực tiếp.
+This is an illustrative example; in a real application, permission checks may be performed in the service, via method security, or in an appropriate business layer. What matters is that checks apply to every request, even if a client calls the URI directly.
 
-Nếu thao tác không thể thực hiện, API cần trả status code và lỗi theo hợp đồng nhất quán. Không nên trả `204` nếu thao tác thực tế bị từ chối hoặc không được thực hiện, trừ khi API có chủ đích thiết kế semantics riêng và được tài liệu hóa rõ ràng.
+If the operation cannot be performed, the API must return a status code and error following a consistent contract. Avoid returning `204` if the operation was actually rejected or not executed, unless the API intentionally defines custom semantics and documents them clearly.
 
-## 10. Kiểm thử link và endpoint DELETE
+## 10. Testing the DELETE Link and Endpoint
 
-Có thể kiểm tra link được công bố trong response HAL:
+You can verify the link published in the HAL response:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -244,46 +244,46 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.delete.href").exists());
 ```
 
-Sau đó kiểm tra endpoint xóa bằng request `DELETE`:
+Then verify the delete endpoint with a `DELETE` request:
 
 ```java
 mockMvc.perform(delete("/orders/{id}", orderId))
     .andExpect(status().isNoContent());
 ```
 
-Các đoạn test là ví dụ minh họa; test thực tế cần chuẩn bị dữ liệu, service mock hoặc repository phù hợp. Nên kiểm tra cả trường hợp link không được công bố và endpoint từ chối thao tác:
+These test snippets are illustrative; real tests need to prepare data, mock services, or repositories appropriately. You should verify both cases where the link is omitted and where the endpoint rejects the operation:
 
-- Đơn hàng ở trạng thái không thể xóa không có link `delete` trong representation.
-- Người dùng không có quyền bị từ chối khi gọi endpoint, kể cả khi biết URI.
-- Xóa thành công trả status code đúng và cập nhật trạng thái resource.
-- Gọi lại thao tác tuân theo chính sách idempotency của API.
-- Nếu dùng affordance, response media type được chọn có biểu diễn metadata DELETE và client dự kiến có thể đọc metadata đó.
-- Nếu dùng HAL cơ bản, tài liệu API giải thích rõ relation `delete` yêu cầu HTTP `DELETE`.
+- Orders in a non-deletable state do not include the `delete` link in their representation.
+- Unauthorized users are rejected when calling the endpoint, even if they know the URI.
+- Successful deletion returns the right status code and updates resource state.
+- Repeating the operation adheres to the API's idempotency policy.
+- If affordances are used, the chosen response media type renders the DELETE metadata and expected clients can read it.
+- If basic HAL is used, API documentation clearly explains that the `delete` relation requires HTTP `DELETE`.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Nghĩ rằng link tự thực hiện DELETE:** link chỉ công bố URI và quan hệ. Client phải gửi request `DELETE` riêng.
+**Thinking the link itself performs DELETE:** a link only exposes the URI and relationship. The client must send a separate `DELETE` request.
 
-**Cho rằng HAL link có thuộc tính method:** HAL link cơ bản không có trường chuẩn để mô tả HTTP method. Dùng affordance và media type phù hợp nếu cần mô tả thao tác.
+**Assuming HAL links have a method property:** basic HAL links have no standard field to describe the HTTP method. Use affordances and a suitable media type if you need to describe operations.
 
-**Dùng GET để xóa resource:** GET được kỳ vọng là safe. Dùng `@DeleteMapping` và HTTP `DELETE` cho thao tác xóa.
+**Using GET to delete a resource:** GET is expected to be safe. Use `@DeleteMapping` and HTTP `DELETE` for deletion operations.
 
-**Ẩn link rồi bỏ kiểm tra quyền ở endpoint:** client có thể lưu link cũ hoặc gọi trực tiếp URI. Server vẫn phải kiểm tra quyền và điều kiện nghiệp vụ.
+**Hiding the link and skipping endpoint authorization checks:** clients can save old links or call URIs directly. The server must still verify permissions and business conditions.
 
-**Công bố link xóa cho mọi trạng thái:** link nên phản ánh khả năng hiện tại của resource và người gọi. Hãy áp dụng quy tắc nghiệp vụ khi dựng representation.
+**Publishing the delete link for every state:** links should reflect the current capabilities of the resource and caller. Apply business rules when building representations.
 
-**Nhầm idempotent với cùng một response:** DELETE idempotent về hiệu quả dự kiến, nhưng lần gọi đầu và lần gọi sau có thể nhận status code khác nhau theo chính sách API.
+**Confusing idempotency with identical responses:** DELETE is idempotent in intended effect, though the first call and subsequent calls may receive different status codes depending on API policy.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- Khai báo endpoint bằng `@DeleteMapping` và dùng HTTP `DELETE`.
-- Tạo URI từ controller bằng `linkTo(methodOn(...).delete(id))`.
-- Chọn relation rõ ràng như `delete` và tài liệu hóa cách client gọi link.
-- Dùng affordance nếu cần công bố HTTP method và metadata thao tác cho client.
-- Chọn media type hỗ trợ affordance, chẳng hạn HAL-FORMS, nếu client cần đọc mô tả thao tác.
-- Chỉ công bố link/affordance khi trạng thái resource và quyền người gọi cho phép.
-- Kiểm tra quyền và điều kiện nghiệp vụ ngay trong luồng xử lý DELETE.
-- Trả status code nhất quán như `204`, `200`, `202`, `404` hoặc `409` theo kết quả.
-- Kiểm thử cả representation, endpoint, trường hợp bị từ chối và request lặp.
+- Declare the endpoint with `@DeleteMapping` and use HTTP `DELETE`.
+- Generate the URI from the controller using `linkTo(methodOn(...).delete(id))`.
+- Choose a clear relation such as `delete` and document how clients invoke the link.
+- Use affordances if you need to expose the HTTP method and operation metadata to clients.
+- Choose a media type supporting affordances, such as HAL-FORMS, if clients need to read operation descriptions.
+- Expose the link/affordance only when resource state and caller permissions permit.
+- Verify permissions and business conditions inside the DELETE handling flow.
+- Return consistent status codes such as `204`, `200`, `202`, `404`, or `409` based on the outcome.
+- Test the representation, the endpoint, rejected cases, and repeated requests.
 
-Link cho DELETE giúp client khám phá khả năng xóa một resource trong ngữ cảnh hypermedia. Khi tạo URI từ mapping controller, công bố relation rõ ràng và dùng affordance khi cần mô tả HTTP method, Spring HATEOAS giúp API thể hiện hành động có thể thực hiện; server vẫn chịu trách nhiệm kiểm tra quyền, trạng thái và thực thi thao tác an toàn.
+Links for DELETE help clients discover the capability to delete a resource within a hypermedia context. When generating URIs from controller mappings, publishing clear relations, and using affordances when the HTTP method must be described, Spring HATEOAS lets the API express actionable operations; the server remains responsible for verifying permissions, state, and executing the operation safely.

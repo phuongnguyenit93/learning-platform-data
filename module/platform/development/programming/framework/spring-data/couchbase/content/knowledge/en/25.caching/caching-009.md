@@ -1,43 +1,43 @@
-# Nhiều yêu cầu cùng nạp một khóa và nguy cơ cache stampede
+# Concurrent Requests Loading One Key and Cache Stampede Risks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cache hit**, **cache miss**, **cold start**, **hot key**, **cache stampede** và **thundering herd**; nhận diện thời điểm nhiều request cùng nạp một key.
-2. Mô tả chính xác hành vi `@Cacheable` mặc định và `@Cacheable(sync = true)` trong Spring Cache, gồm các hạn chế của thuộc tính `sync` và vai trò của implementation `Cache.get(key, Callable)`.
-3. Giải thích vì sao Spring Data Couchbase hỗ trợ cache trên Couchbase **không tự đồng nghĩa** có distributed single-flight giữa nhiều JVM, pod hay vùng triển khai.
-4. Đo tải thực tế khi hàng trăm request miss cùng một key, nhất là khi cache và dữ liệu nguồn đều đặt trong Couchbase.
-5. Thiết kế cache key, TTL, eviction, negative-cache policy, prewarming và giới hạn số truy vấn nguồn để giảm stampede nhưng vẫn bảo vệ tính đúng của dữ liệu.
-6. Viết một **single-flight theo key trong một JVM** với `ConcurrentHashMap` và `CompletableFuture`; hiểu cách re-check cache, xử lý lỗi, cleanup và giới hạn phạm vi của nó.
-7. Phân tích lựa chọn **distributed lease** bằng Couchbase KV insert-only, TTL, CAS và fencing; biết khi nào không nên đưa giải pháp khóa phân tán vào cache đơn giản.
-8. Kiểm thử concurrency, nhiều pod, timeout, error, rolling deployment, transaction, reactive backpressure và metric vận hành.
+1. Distinguish **cache hit**, **cache miss**, **cold start**, **hot key**, **cache stampede**, and **thundering herd**; recognize when concurrent requests load the same key simultaneously.
+2. Describe accurately how default `@Cacheable` and `@Cacheable(sync = true)` behave in Spring Cache, including `sync` limitations and the role of `Cache.get(key, Callable)`.
+3. Explain why storing Spring Cache entries in Couchbase **does not automatically imply** distributed single-flight across multiple JVMs, pods, or deployment regions.
+4. Measure actual load when hundreds of requests miss the same key—especially when both the cache and source data reside in Couchbase.
+5. Design cache keys, TTLs, eviction, negative-caching policies, prewarming, and source concurrency limits to curb stampedes while preserving data correctness.
+6. Implement an **in-JVM per-key single-flight** coordinator using `ConcurrentHashMap` and `CompletableFuture`; understand cache re-checks, error handling, cleanup, and scope limits.
+7. Evaluate a **distributed lease** using Couchbase KV insert-only documents, TTL, CAS, and fencing; know when not to introduce distributed locking for simple caches.
+8. Test concurrency, multi-pod setups, timeouts, failures, rolling deployments, transactions, reactive backpressure, and operational metrics.
 
-**Phạm vi module:** `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; đồng thời học bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive. Trong chương **Bộ nhớ đệm**, Spring Cache có thể lưu các read model trên Couchbase. Nhưng khi một entry chưa có hoặc vừa hết hạn, **nhiều request độc lập có thể cùng tải lại kết quả từ nguồn**. Bài học này tập trung vào cạnh tranh khi **cache miss**, không đánh đồng nó với CAS conflict lúc ghi document nguồn.
+**Module scope:** `SPRING_DATA_COUCHBASE` builds a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries, alongside buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. In the **Caching** chapter, Spring Cache can store read models in Couchbase. Yet when an entry is absent or just expired, **multiple independent requests can simultaneously reload the result from source**. This lesson focuses on **cache-miss** contention, without confusing it with CAS conflicts when writing source documents.
 
-> **Kết luận cần nhớ:** Cache không tự giảm số lần nạp nguồn khi nhiều request cùng thấy **cùng một miss**. Muốn giảm stampede phải xét **cache provider hỗ trợ gì, phạm vi khóa đến đâu, khi leader lỗi thì sao và ứng dụng có bao nhiêu instance**. Chỉ tăng TTL hoặc thêm `sync = true` mà chưa kiểm thử provider là chưa đủ.
+> **Key takeaway:** A cache does not reduce source loads automatically when concurrent requests observe **the same miss**. Mitigating stampedes requires checking **what the cache provider supports, how wide locking reaches, what happens when a leader fails, and how many app instances exist**. Merely lengthening TTL or adding `sync = true` without testing your provider is insufficient.
 
-## 1. Tình huống mở đầu: một key hot hết hạn cùng lúc
+## 1. Opening Scenario: One Hot Key Expires Simultaneously
 
-Ứng dụng thương mại điện tử có:
+An e-commerce application uses:
 
 ```text
-Bucket nguồn:  appdata
-Scope nguồn:   catalog
+Source bucket: appdata
+Source scope:  catalog
 Collection:    products
 
-Bucket cache:  appdata
-Scope cache:   cache
+Cache bucket:  appdata
+Cache scope:   cache
 Collection:    entries
 
 Cache name:    catalog.category-summary.v1
 Logical key:   tenant-42::keyboards
-TTL:           45 giây
+TTL:           45 seconds
 ```
 
-`CategorySummary` là read model được tính bằng SQL++ trên nhiều document: số sản phẩm đang hiển thị, tổng giá tham khảo, v.v. Mỗi lần tính có thể tốn hàng trăm millisecond tùy index, dataset và tải thực tế.
+`CategorySummary` is a read model computed with SQL++ over many documents: published product count, sum of indicative prices, etc. Each computation can take hundreds of milliseconds depending on indexes, dataset size, and load.
 
-Giả sử key đang hot, rồi hết TTL:
+Suppose the key is hot and its TTL expires:
 
 ```mermaid
 sequenceDiagram
@@ -46,7 +46,7 @@ sequenceDiagram
     participant C as Request C
     participant K as Couchbase cache
     participant Q as Source SQL++
-    Note over K: Entry hết TTL lúc T0
+    Note over K: Entry TTL expires at T0
     A->>K: GET(key)
     B->>K: GET(key)
     C->>K: GET(key)
@@ -64,114 +64,114 @@ sequenceDiagram
     C->>K: PUT(key)
 ```
 
-Cả ba request có thể tính cùng một giá trị. Với 100 hoặc 1.000 request đồng thời, cache vốn để giảm tải có thể khiến backend chịu một đỉnh truy vấn đúng lúc entry hết hạn.
+All three requests compute the identical value. With 100 or 1,000 concurrent requests, the very cache meant to shed load subjects the backend to a query spike right when the entry expires.
 
-### 1.1. Những định nghĩa quan trọng
+### 1.1. Key Definitions
 
-| Thuật ngữ | Ý nghĩa trong ví dụ |
+| Term | Meaning in Context |
 | --- | --- |
-| **Cache hit** | Có entry hợp lệ cho key, trả value mà không gọi method nguồn |
-| **Cache miss** | Không có entry hoặc entry đã expiry; phải dùng fallback/load |
-| **Cold start** | Application/namespace mới chưa có cache entries, nhiều key miss |
-| **Hot key** | Một logical key được hỏi rất thường xuyên |
-| **Cache stampede** | Nhiều request cùng recompute một hoặc vài entry bị miss |
-| **Thundering herd** | Nhiều tác vụ/clients đồng loạt thức dậy hoặc chờ một sự kiện, tạo đỉnh tải |
-| **Single-flight** | Chỉ một tác vụ trong **phạm vi điều phối xác định** load cho một key; các request khác chia sẻ kết quả |
-| **Distributed single-flight** | Điều phối xuyên nhiều JVM/pod/process; cần cơ chế chia sẻ trạng thái/khóa và xử lý lease |
-| **Cache avalanche** | Nhiều key cùng hết TTL hoặc bị xóa đồng loạt, khiến tỷ lệ miss tăng rộng |
-| **Stale repopulation** | Một reader cũ put value cũ **sau khi** writer đã commit và evict |
+| **Cache hit** | Valid entry exists for the key; value returns without running the source method |
+| **Cache miss** | Entry is absent or expired; must fall back / load |
+| **Cold start** | New app or namespace lacks cache entries; many keys miss |
+| **Hot key** | One logical key queried at very high frequency |
+| **Cache stampede** | Many requests concurrently recomputing one or a few missed entries |
+| **Thundering herd** | Many tasks/clients waking up or awaiting one event simultaneously, causing a load spike |
+| **Single-flight** | Only one task within a **defined coordination scope** loads a key; others share its result |
+| **Distributed single-flight** | Coordination across multiple JVMs/pods/processes; requires shared state/locks and lease handling |
+| **Cache avalanche** | Many keys expire or get cleared together, spiking miss rates broadly |
+| **Stale repopulation** | An older reader puts an old value **after** a writer committed and evicted |
 
-Cache stampede và stale repopulation có thể cùng xuất hiện, nhưng giải pháp không giống nhau. Single-flight giảm số lượng **loader**, không tự bảo đảm read model vừa load là phiên bản mới nhất so với source.
+Cache stampedes and stale repopulation can occur together, yet their solutions differ. Single-flight reduces the number of **loaders**, without guaranteeing the newly loaded read model is the latest relative to concurrent source writes.
 
-### 1.2. Cache entry khác document nghiệp vụ
+### 1.2. Cache Entries Differ from Business Documents
 
-Ví dụ document nguồn có ID `product::tenant-42::P1001`, còn cache summary có logical key `tenant-42::keyboards`. Cache name và key không phải tên collection hay document ID nguồn. Evict cache không xóa source; TTL cache cũng không làm mất sản phẩm.
+For example, the source document ID is `product::tenant-42::P1001`, whereas the summary cache logical key is `tenant-42::keyboards`. Cache names and keys are neither collection names nor source document IDs. Evicting a cache never deletes the source; cache TTL expiration never deletes products.
 
-Một ứng dụng dùng Couchbase làm **cả cache lẫn nguồn** vẫn có thể gặp stampede: cache GET là KV operation, còn miss có thể kích hoạt SQL++ scan/aggregate rất đắt trên cùng cluster. Đây là lý do cần đo tải từ nguồn, không chỉ hit ratio.
+An app using Couchbase as **both cache and source** can still suffer stampedes: cache GETs are KV operations, whereas misses can trigger costly SQL++ scans/aggregations on the exact same cluster. That is why you must measure source load, not just hit ratios.
 
-## 2. Stampede xảy ra vào những thời điểm nào?
+## 2. When Do Stampedes Happen?
 
-### 2.1. Hết TTL của một hot key
+### 2.1. Hot Key TTL Expiration
 
-Nhiều request thấy entry hết hạn gần như cùng lúc, trước khi loader đầu tiên hoàn thành và PUT. Đây là trường hợp phổ biến nhất.
+Many requests see the entry expire at nearly the same instant before the first loader finishes and calls PUT. This is the most frequent trigger.
 
-### 2.2. Deployment mới với cache name/version mới
+### 2.2. New Deployment with a New Cache Name or Version
 
-Khi đổi `catalog.category-summary.v1` sang `v2` để thay schema, namespace mới chưa có entry. Tất cả request trên các pod bản mới có thể đồng thời miss, kể cả khi cache v1 đang warm.
+Bumping `catalog.category-summary.v1` to `v2` for a schema change starts the new namespace empty. Every request on new pods misses simultaneously even while v1 remains warm.
 
-### 2.3. Xóa hoặc invalidation sau mutation
+### 2.3. Deletion or Post-Mutation Invalidation
 
-`@CacheEvict` loại bỏ entry sau cập nhật nguồn. Nếu ngay sau đó có traffic cao, nhiều reader tranh nạp lại cùng key. Cách evict đúng giảm stale nhưng vẫn có thể tạo **invalidation-induced stampede**.
+`@CacheEvict` deletes entries after source updates. Under high traffic immediately afterward, concurrent readers race to reload the same key. Proper eviction cuts staleness yet can still trigger an **invalidation-induced stampede**.
 
-### 2.4. Cache backend mất khả dụng
+### 2.4. Cache Backend Unavailability
 
-Khi Couchbase cache collection mất kết nối hoặc bị timeout, ứng dụng có thể fail-open để đọc nguồn. Nếu rất nhiều request fail-open cùng lúc, kết quả giống stampede dù cache entry **chưa chắc đã miss**.
+When the Couchbase cache collection loses connectivity or times out, apps may fail open to the source. If many requests fail open simultaneously, the resulting burst looks like a stampede even though cache entries **did not necessarily miss**.
 
-### 2.5. Nhiều key cùng TTL hoặc clear toàn cache
+### 2.5. Synchronized Expirations or Whole-Cache Clears
 
-Một batch prewarm tạo 20.000 entry cùng thời điểm, tất cả TTL 10 phút → chúng có thể cùng expiry sau 10 phút. Tương tự, `Cache.clear()` hoặc rollout sai cache prefix có thể tạo cold cache đồng loạt.
+A batch prewarm inserting 20,000 entries at once with a 10-minute TTL makes all 20,000 expire together 10 minutes later. Likewise, `Cache.clear()` or rolling out a mismatched cache prefix triggers a sudden cold cache.
 
-### 2.6. Negative miss lặp lại
+### 2.6. Repeated Negative Misses
 
-Nếu một SKU không tồn tại bị request liên tục và policy không cache `null`/`Optional.empty()`, mọi request đều vào source. Negative caching TTL rất ngắn có thể giảm tải, nhưng stale 404/security và cardinality cần đánh giá.
+When a non-existent SKU receives continuous traffic and policy forbids caching `null`/`Optional.empty()`, every request hits the source. Very short negative caching can shed load, subject to stale 404, security, and key cardinality limits.
 
-### 2.7. Nhiều instance trong cùng hệ thống
+### 2.7. Multiple Instances in One System
 
-Mỗi pod có thể có lock local của riêng nó. Với 8 pod, “mỗi pod chỉ load một lần” vẫn có thể là **8 SQL++ queries** cho cùng key. Muốn giảm sâu hơn cần kiểm tra cluster-wide coordination hoặc giảm tải từ upstream.
+Each pod may hold its own local lock. Across 8 pods, "at most one loader per pod" still permits **8 SQL++ queries** for one key. Reducing further requires cluster-wide coordination or upstream load shedding.
 
-## 3. Ước lượng số lần nạp trùng trước khi tối ưu
+## 3. Estimating Duplicate Loads Before Optimizing
 
-Một phép ước lượng đơn giản theo Little's law:
+A simple estimate via Little's Law:
 
 \[
 N \approx \lambda \times L
 \]
 
-Trong đó:
+Where:
 
-- `N`: số request có thể đang cùng chờ/nạp.
-- `λ`: số request mỗi giây **cho cùng hot key** trong cửa sổ miss.
-- `L`: thời gian load source tính bằng giây.
+- `N`: number of requests concurrently waiting/loading.
+- `λ`: requests per second **for the same hot key** during the miss window.
+- `L`: source load duration in seconds.
 
-Giả sử có **250 request/giây** tới một key và source cần **0,8 giây** để tạo summary. Khi entry hết hạn, có thể có khoảng:
+Suppose **250 requests/second** hit one key and computing the summary takes **0.8 seconds**. Upon expiry, roughly:
 
 \[
 250 \times 0{,}8 = 200
 \]
 
-request chồng lên nhau trong một cửa sổ tải nguồn, nếu không có điều phối/throttling. Con số là ước tính để hiểu **quy mô bùng phát**, không phải lời khẳng định đúng 200 SQL++ queries mọi lúc; scheduling, queue, limits và cache PUT đầu tiên ảnh hưởng kết quả thực.
+requests overlap during a single source-load window without coordination or throttling. This estimates **burst magnitude**, not an exact invariant of 200 SQL++ queries every time; thread scheduling, queues, limits, and the first cache PUT shape actual counts.
 
-### 3.1. Tại sao latency còn có thể tự khuếch đại?
+### 3.1. Why Latency Can Self-Amplify
 
 ```mermaid
 flowchart TD
-    A["Hot key expiry"] --> B["Nhiều miss cùng lúc"]
-    B --> C["Nhiều SQL++ / KV source reads"]
-    C --> D["Tăng CPU, queue, network"]
-    D --> E["Source latency tăng"]
-    E --> F["Cửa sổ miss kéo dài"]
+    A["Hot key expiry"] --> B["Concurrent misses"]
+    B --> C["Many SQL++ / KV source reads"]
+    C --> D["Increased CPU, queuing, network"]
+    D --> E["Source latency rises"]
+    E --> F["Miss window widens"]
     F --> B
 ```
 
-Nếu source chậm hơn vì tải, khoảng thời gian các request đều thấy miss kéo dài, khiến số loader cùng chạy càng nhiều. Đây là vòng phản hồi dương có thể dẫn đến timeout dây chuyền.
+When load slows the source down, the miss window stretches, pulling even more concurrent loaders into flight. This positive feedback loop can cascade into widespread timeouts.
 
-### 3.2. Đo những số nào?
+### 3.2. What Numbers Should You Measure?
 
-Trước khi quyết định lock hay TTL:
+Before picking locks or TTLs:
 
-1. Request/giây theo **cache name và nhóm hot key**, không dùng raw key làm metric label.
-2. Cache hit/miss/error tách biệt; không gộp provider error thành miss.
-3. Source load count cho mỗi cache miss và thời gian load p50/p95/p99.
-4. Active inflight load theo instance và tổng số request chờ.
-5. Cache put completion latency, số lỗi put/evict và TTL còn lại.
-6. CPU/Query Service latency/index scan, KV latency, SDK pending operations trên Couchbase.
-7. Tỷ lệ timeout, fallback, retries và độ trễ người dùng cuối.
+1. Requests/second grouped by **cache name and hot-key group**—never use raw keys as metric labels.
+2. Cache hit/miss/error counts separately; never merge provider errors into misses.
+3. Source load count per cache miss and load latency p50/p95/p99.
+4. Active in-flight loads per instance and total waiting requests.
+5. Cache put completion latency, put/evict error counts, and remaining TTL.
+6. Couchbase CPU, Query Service latency/index scans, KV latency, and SDK pending operations.
+7. Timeout rates, fallback activations, retries, and end-user latency.
 
-Nên đo **tỷ số source loads / logical cache misses** ở các test concurrency để biết một key bị load trùng mấy lần, nhưng cần thống nhất định nghĩa metric vì một request có thể miss rồi vào flight và nhận kết quả chung.
+Measure the **source loads / logical cache misses ratio** in concurrency tests to see how often one key is loaded redundantly, while defining metrics clearly when requests miss and then coalesce into a shared flight.
 
-## 4. Spring Cache mặc định không khóa khi nhiều thread miss
+## 4. Default Spring Cache Does Not Lock When Multiple Threads Miss
 
-Spring Cache hỗ trợ `@Cacheable`. Ở chế độ thông thường `sync = false`:
+Spring Cache supports `@Cacheable`. In default `sync = false` mode:
 
 ```java
 @Cacheable(
@@ -183,34 +183,34 @@ public CategorySummary categorySummary(
 }
 ```
 
-Với hai request gần đồng thời:
+With two near-simultaneous requests:
 
 ```text
 Thread A: Cache GET -> miss
 Thread B: Cache GET -> miss
-Thread A: gọi computeSummaryFromSource()
-Thread B: gọi computeSummaryFromSource()
+Thread A: calls computeSummaryFromSource()
+Thread B: calls computeSummaryFromSource()
 Thread A: cache PUT
 Thread B: cache PUT
 ```
 
-Spring Cache abstraction **mặc định không khóa** từng key để ngăn hai method cùng tính. `@Cacheable` giúp các lượt **sau khi cache có entry** tránh gọi method, nhưng không hứa tối đa một loader cho cửa sổ miss.
+The Spring Cache abstraction **does not lock per key by default** to stop concurrent executions. `@Cacheable` avoids invoking the method **once an entry exists**, rather than guaranteeing at most one loader during a miss window.
 
-### 4.1. Vì sao một key đúng vẫn có stampede?
+### 4.1. Why Does Even a Proper Key Still Stampede?
 
-Key chứa tenant/category/locale đúng giúp cache **không trộn** kết quả. Nó không điều phối concurrency. Việc bảo đảm một request tạo ra đúng key giải quyết collision; stampede là vấn đề **nhiều request cùng tìm đúng key nhưng đều miss**.
+A key carrying tenant/category/locale keeps results **from mixing across contexts**. It does not coordinate concurrency. Good key design prevents collisions; stampedes happen when **many requests resolve the exact same right key and all miss together**.
 
-### 4.2. @CachePut và @CacheEvict không giải quyết stampede
+### 4.2. `@CachePut` and `@CacheEvict` Do Not Solve Stampedes
 
-- `@CachePut` luôn chạy method và sau đó put cache; nhiều request vẫn có thể recompute.
-- `@CacheEvict` xóa entry theo event/update nhưng có thể khiến request kế tiếp cùng miss.
-- `@Caching` chỉ nhóm nhiều annotation operations; không tạo single-flight.
-- `transactionAware()` hoãn một số put/evict tới afterCommit khi transaction hoạt động; không tự khóa source loader trên nhiều request.
-- Source `@Version`/CAS bảo vệ optimistic locking lúc ghi, không ngăn nhiều SQL++ reads.
+- `@CachePut` always executes the method and updates the cache; concurrent calls still recompute.
+- `@CacheEvict` deletes entries on events/updates and can cause immediate concurrent misses afterward.
+- `@Caching` merely groups multiple cache annotations; it provides no single-flight.
+- `transactionAware()` defers eligible puts/evicts until `afterCommit` inside active transactions; it does not lock concurrent source loaders.
+- Source `@Version`/CAS guards optimistic locking on writes, not concurrent SQL++ reads.
 
-## 5. @Cacheable(sync = true): có ích nhưng không phải khóa phân tán mặc định
+## 5. `@Cacheable(sync = true)`: Helpful, Yet Not a Default Distributed Lock
 
-Spring có `sync = true`:
+Spring provides `sync = true`:
 
 ```java
 @Cacheable(
@@ -223,24 +223,24 @@ public CategorySummary categorySummary(
 }
 ```
 
-Theo tài liệu Spring Framework, `sync = true` yêu cầu cache provider thực hiện **combined cache lookup + value loader** qua API như `Cache.get(key, Callable<T>)` để cố gắng chỉ một thread tính value trong một phạm vi đồng bộ.
+Per Spring Framework documentation, `sync = true` asks the cache provider to perform a **combined cache lookup + value loader** via APIs like `Cache.get(key, Callable<T>)` so ideally only one thread computes the value within a synchronization scope.
 
-**Điểm quan trọng: Đây là một *hint*.** Provider có thể hỗ trợ đồng bộ theo key, chỉ đồng bộ cục bộ hoặc không bảo đảm đồng bộ như bạn kỳ vọng. Không khẳng định “CouchbaseCacheManager có `get(key, Callable)` nên chắc chắn lock phân tán”.
+**Crucial point: this is a *hint*.** Providers may support per-key sync, synchronize locally only, or not synchronize as you expect. Never assume "`CouchbaseCacheManager` has `get(key, Callable)`, therefore it must hold a distributed lock."
 
-### 5.1. Hạn chế được ghi rõ trên @Cacheable.sync
+### 5.1. Documented Restrictions on `@Cacheable.sync`
 
-Khi bật `sync = true`:
+When `sync = true` is enabled:
 
-1. **Không hỗ trợ `unless()`.** Không viết `sync=true, unless="#result == null"`.
-2. **Chỉ được chỉ định một cache name.** Không dùng nhiều cache trong cùng annotation.
-3. **Không kết hợp những cache-related operations khác** trên cùng method, theo hạn chế của Spring.
-4. Đồng bộ thực tế phụ thuộc **cache provider implementation**, không do annotation tự tạo.
-5. Với async/reactive return type, provider còn phải hỗ trợ API phù hợp và có ràng buộc Reactor Context (xem phần 16).
+1. **`unless()` is not supported.** Never write `sync=true, unless="#result == null"`.
+2. **Only one cache name may be specified.** Multiple caches are disallowed in the same annotation.
+3. **Cannot combine with other cache-related operations** on the same method per Spring's restrictions.
+4. Actual synchronization depends on the **cache provider implementation**, not the annotation itself.
+5. For async/reactive return types, the provider must support matching APIs and Reactor Context constraints apply (see Section 16).
 
-Ví dụ **không hợp lệ**:
+**Invalid** example:
 
 ```java
-// KHÔNG ĐÚNG: sync=true không kết hợp với unless.
+// INVALID: sync=true cannot be combined with unless.
 @Cacheable(cacheNames = "catalog.category-summary.v1",
            key = "#p0 + '::' + #p1",
            sync = true,
@@ -250,35 +250,35 @@ public CategorySummary wrong(String tenantId, String categoryId) {
 }
 ```
 
-Nếu bạn cần loại bỏ null/negative caching, có thể đặt policy ở tầng cache provider, đổi method để luôn trả typed outcome không null, hoặc thiết kế flow riêng. Không bỏ `unless` trong im lặng mà không đánh giá business semantics.
+If you need to prevent null/negative caching, enforce it at the cache provider level, return a non-null typed outcome, or build a custom flow. Never drop `unless` silently without checking business semantics.
 
-### 5.2. CouchbaseCache.get(key, Callable): có API không đồng nghĩa bảo đảm single-flight
+### 5.2. `CouchbaseCache.get(key, Callable)`: Having the API Does Not Prove Single-Flight Guarantees
 
-Javadoc Spring Data Couchbase có overload `CouchbaseCache.get(Object, Callable<T>)`: nếu cache miss, loader được gọi rồi result có thể được lưu. Nhưng Javadoc **không tự chứng minh** provider giữ một distributed lock hoặc thực thi *exactly once* khi 20 JVM cùng miss.
+Spring Data Couchbase Javadoc defines `CouchbaseCache.get(Object, Callable<T>)`: on a cache miss, the loader runs and the result is stored. However, Javadoc **does not automatically prove** the provider acquires a distributed lock or executes *exactly once* when 20 JVMs miss simultaneously.
 
-Tại test cluster phải kiểm tra ít nhất:
+Against your test cluster, test at minimum:
 
-- 20–100 thread **trong một JVM** cùng gọi đúng key: source method được gọi mấy lần?
-- 2–8 JVM/pod cùng gọi đúng key: số lần load thực tế của cả cụm?
-- Khi loader ném exception: các waiter nhận lỗi gì? Bao lâu được phép thử lại?
-- Khi cache GET hoặc PUT timeout: caller nhận lỗi/fallback gì? Có nhiều loader phát sinh không?
-- Khi entry TTL hết đúng lúc: có bao nhiêu concurrent loads?
+- 20–100 threads **in one JVM** hitting the same key: how many times does the source method execute?
+- 2–8 JVMs/pods hitting the same key: what is the cluster-wide load count?
+- When the loader throws: what error do waiters receive, and how soon can retries proceed?
+- When cache GET or PUT times out: what fallback/error do callers see, and do duplicate loaders spawn?
+- When entry TTL expires under load: how many concurrent loads occur?
 
-Không dựa vào `synchronized` trên một bean Spring như khóa cluster-wide; các pod không chia sẻ monitor Java.
+Never rely on `synchronized` on a Spring bean as a cluster-wide lock; pods do not share JVM monitors.
 
-### 5.3. Khi nào sync=true là bước tối ưu phù hợp?
+### 5.3. When Is `sync=true` an Appropriate Optimization?
 
-- Load một key có chi phí cao và ứng dụng chủ yếu một JVM/instance.
-- Cache provider được test chứng minh giảm loaders trong **phạm vi kỳ vọng**.
-- Method chỉ một cache, không cần `unless` và không phối hợp annotation khác.
-- Loader không mang side effect không-idempotent; kết quả có thể tái tạo.
-- Thời gian chờ follower và timeout được tính vào SLO.
+- Loading a key is expensive and the app runs mainly as a single JVM/instance.
+- Integration tests prove the cache provider reduces loaders within your **expected scope**.
+- The method targets a single cache without `unless` or stacked cache annotations.
+- The loader has no non-idempotent side effects; results are recomputable.
+- Follower wait times and timeouts fit within SLOs.
 
-Nếu provider không đảm bảo như yêu cầu, dùng local single-flight rõ ràng (phần 9), bulkhead, prewarm hoặc cơ chế distributed coordination có kiểm soát (phần 11).
+If the provider falls short, use an explicit local single-flight coordinator (Section 9), bulkheads, prewarming, or controlled distributed coordination (Section 11).
 
-## 6. Cấu hình Spring Cache trên Couchbase để tái hiện stampede
+## 6. Configuring Spring Cache on Couchbase to Reproduce Stampedes
 
-Ví dụ ứng dụng Java 17+, Spring Boot, Spring Data Couchbase:
+Example Java 17+ / Spring Boot / Spring Data Couchbase setup:
 
 ```groovy
 dependencies {
@@ -288,7 +288,7 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-web` chỉ dùng cho API demo, không bắt buộc nếu đây là background service.
+`spring-boot-starter-web` is only for demo REST endpoints; background services do not require it.
 
 ```yaml
 spring:
@@ -301,7 +301,7 @@ spring:
       bucket-name: appdata
 ```
 
-Bật caching và cấu hình cache summary trên collection riêng:
+Enable caching and configure the summary cache on a dedicated collection:
 
 ```java
 package com.example.catalog.cache;
@@ -345,31 +345,31 @@ public class SummaryCacheConfiguration {
 }
 ```
 
-Các điều kiện:
+Prerequisites:
 
-- Bucket `appdata`, scope `cache` và collection `entries` phải tồn tại; account cần RBAC KV phù hợp.
-- Source có thể nằm trong `appdata.catalog.products`, nhưng cache **không** được ghi vào collection source trừ khi kiến trúc chủ động cho phép.
-- `entryExpiry` ở đây áp dụng cho cache **entry**, không đổi expiry document nguồn.
-- `disableCreateOnMissingCache()` giúp phát hiện typo cache name; nếu ứng dụng tạo cache động, phải lựa chọn lại policy.
-- Đây là bean manager **thủ công**. Không khai báo thêm manager Boot trùng mục đích mà chưa chọn đúng bean.
-- Cấu hình này **chưa tạo distributed single-flight**; nó chỉ thiết lập backend, keyspace và TTL.
+- Bucket `appdata`, scope `cache`, and collection `entries` must pre-exist; the account needs KV RBAC permissions.
+- Source documents live in `appdata.catalog.products`; cache entries **must not** be written into the source collection unless intentionally designed.
+- `entryExpiry` here applies only to **cache entries**, leaving source document expiry untouched.
+- `disableCreateOnMissingCache()` catches cache-name typos; revisit if dynamic cache creation is required.
+- This is a **manual** manager bean. Do not leave duplicate Boot auto-configured managers competing without explicit selection.
+- This configuration **does not establish distributed single-flight**; it only configures the backend, keyspace, and TTL.
 
-### 6.1. Xác minh đúng provider trước khi đo
+### 6.1. Verify the Actual Provider Before Measuring
 
-Nếu `CacheManager` thực tế là `ConcurrentMapCacheManager` hoặc `CaffeineCacheManager`, behavior sync có thể khác Couchbase. Test phải kiểm tra class thực, cache name, scope/collection, TTL và serialization. Một benchmark in-memory không chứng minh Couchbase cluster sẽ chống stampede.
+If the active `CacheManager` is `ConcurrentMapCacheManager` or `CaffeineCacheManager`, `sync` behavior will differ from Couchbase. Tests must verify the concrete manager class, cache name, scope/collection, TTL, and serialization. An in-memory benchmark never proves a Couchbase cluster prevents stampedes.
 
-### 6.2. TTL không phải thời gian timeout
+### 6.2. TTL Is Not a Timeout
 
-- `entryExpiry(Duration.ofSeconds(45))`: thời hạn **cache entry**.
-- SDK `timeout(Duration.ofSeconds(2))`: deadline của **một operation**.
-- `source load timeout`: giới hạn thời gian computation/query.
-- `single-flight wait timeout`: follower được phép chờ leader bao lâu.
+- `entryExpiry(Duration.ofSeconds(45))`: **cache entry** lifetime.
+- SDK `timeout(Duration.ofSeconds(2))`: **single operation** deadline.
+- `source load timeout`: computation/query time budget.
+- `single-flight wait timeout`: how long followers wait on a leader.
 
-Nếu follower phải chờ 30 giây nhưng request HTTP deadline là 3 giây, single-flight chỉ chuyển quá tải từ SQL++ sang hàng đợi timeout ở ứng dụng. Cần cấu hình deadline/bulkhead và kết quả fallback được phê duyệt.
+If followers wait 30 seconds while the HTTP request deadline is 3 seconds, single-flight simply shifts overload from SQL++ into application timeout queues. Configure bounded deadlines, bulkheads, and approved fallbacks.
 
-## 7. Read model và nguồn: không cache entity mutable để chống stampede
+## 7. Read Models and Sources: Never Cache Mutable Entities to Fight Stampedes
 
-Một ví dụ `ProductDocument`:
+Example `ProductDocument`:
 
 ```java
 package com.example.catalog;
@@ -420,7 +420,7 @@ public class ProductDocument {
 }
 ```
 
-DTO aggregate immutable:
+Immutable aggregate DTO:
 
 ```java
 package com.example.catalog;
@@ -432,7 +432,7 @@ public record CategorySummary(
 }
 ```
 
-Ví dụ nguồn tính SQL++ (minh họa cấu trúc; cần index và kiểm thử theo version):
+Illustrative SQL++ source query (requires appropriate indexes and version verification):
 
 ```sql
 SELECT p.categoryId,
@@ -445,15 +445,15 @@ WHERE p.tenantId = $tenantId
 GROUP BY p.categoryId;
 ```
 
-Trong môi trường thực, dùng query parameter (không nối SQL từ raw input), projection DTO và mapping tên field đúng; xác minh query plan bằng `EXPLAIN`, index, consistency, latency và kết quả khi category không có item (không có group row). Dù nguồn có `@Version`/CAS, những request đọc summary vẫn có thể cùng chạy SQL++ khi cache miss. CAS chỉ bảo vệ mutation có xung đột.
+In production, use parameterized queries (never concatenate raw SQL), DTO projections, and accurate field mappings; verify query plans with `EXPLAIN`, indexes, scan consistency, latency, and empty-category behavior (no group row returned). Even when source entities use `@Version`/CAS, concurrent summary reads still run duplicate SQL++ queries on misses—CAS only guards conflicting writes.
 
-### 7.1. Không dùng “exactly once loader” để che side effect
+### 7.1. Never Use an "Exactly-Once Loader" to Hide Side Effects
 
-Một cache loader nên là **read-only và idempotent**. Không đặt ở body `@Cacheable` các side effects như tạo hóa đơn, trừ tồn kho hay gửi email rồi cho rằng `sync=true` sẽ khiến thao tác chạy đúng một lần. Cache provider có thể chạy loader nhiều lần, hoặc retry sau exception/timeout; business commands phải dùng transaction/idempotency riêng.
+Cache loaders must be **read-only and idempotent**. Never place side effects like invoicing, inventory deduction, or sending emails inside a `@Cacheable` body expecting `sync=true` to execute them once. Cache providers can run loaders multiple times or retry after exceptions/timeouts; business commands require proper transactions and idempotency keys.
 
-## 8. Chứng minh sync=true bằng bài test, không bằng suy đoán
+## 8. Proving `sync=true` with Tests Rather Than Assumptions
 
-Một Spring bean demo dùng loader giả để dễ đếm số lượt:
+A demo Spring bean using a synthetic delay to count executions easily:
 
 ```java
 package com.example.catalog;
@@ -475,14 +475,14 @@ public class SlowCategorySummaryReader {
     public CategorySummary get(String tenantId, String categoryId) {
         loads.incrementAndGet();
 
-        // Chỉ tạo độ trễ giả để kiểm thử concurrency;
-        // production gọi repository/SQL++ thay vì sleep.
+        // Artificial delay solely for concurrency testing;
+        // production calls repository/SQL++ instead of sleeping.
         try {
             Thread.sleep(300);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                    "Loader bị ngắt", e);
+                    "Loader interrupted", e);
         }
 
         return new CategorySummary(categoryId, 10, 1599000);
@@ -498,45 +498,45 @@ public class SlowCategorySummaryReader {
 }
 ```
 
-**Cảnh báo:** Dùng `Thread.sleep` chỉ để mô phỏng slow source trong **test**, không đưa vào code production. Test phải gọi `SlowCategorySummaryReader.get` qua Spring bean proxy, không gọi bằng `new`/self-invocation. `resetCounter()` không xóa cache entry: phải evict key test trước khi đo.
+**Warning:** `Thread.sleep` is strictly for simulating slow sources in **tests**—never put it in production code. Tests must call `SlowCategorySummaryReader.get` via the Spring bean proxy rather than `new` or self-invocation. `resetCounter()` does not delete the cache entry: evict the test key before each measurement.
 
-### 8.1. Assertion quan trọng
+### 8.1. Key Assertions
 
-- Khi có 50 thread gọi **cùng key** và cache empty, số lần `get` chạy source **lý tưởng** là 1 nếu provider hỗ trợ synchronized load trong phạm vi được test.
-- Khi 50 thread gọi **50 key khác nhau**, mong muốn có concurrency theo nhiều key, **không** serial hóa toàn bộ cache.
-- Khi chạy 3 pod mỗi pod 50 request, có thể có hơn một loader trên cả cụm dù mỗi pod giảm contention. Đo count toàn cụm.
-- Khi loader throw, không được giữ flight/lock vĩnh viễn khiến mọi request sau kẹt.
-- Khi PUT cache timeout sau load, nhiều follower có thể phải retry, dẫn đến burst mới.
+- With 50 threads calling **the same key** on an empty cache, `get` ideally executes the source **1 time** if the provider supports synchronized loading in the tested scope.
+- With 50 threads calling **50 distinct keys**, expect parallel execution across keys rather than serializing the entire cache.
+- With 3 pods each receiving 50 requests, cluster-wide loads may exceed 1 even when per-pod contention drops. Measure total cluster counts.
+- When a loader throws, flights/locks must never remain stuck forever blocking future requests.
+- When a cache PUT times out after loading, multiple followers may retry and trigger a secondary burst.
 
-### 8.2. Tránh unit test chỉ với provider in-memory rồi kết luận về Couchbase
+### 8.2. Never Extrapolate In-Memory Unit Tests to Couchbase
 
-`ConcurrentMapCacheManager` trong Spring Framework có behavior riêng về concurrent loader. Test thành công ở đó **không** chứng minh `CouchbaseCacheManager` chống stampede trong một JVM hoặc nhiều JVM. Cần chạy integration test bằng đúng Spring Data Couchbase version và Couchbase test cluster.
+Spring Framework's `ConcurrentMapCacheManager` has its own concurrent loader behavior. Passing tests there **does not** prove `CouchbaseCacheManager` prevents stampedes in one JVM or across multiple JVMs. Run integration tests against your exact Spring Data Couchbase version and a Couchbase test cluster.
 
-### 8.3. Số lần load là bằng chứng tốt hơn chỉ latency
+### 8.3. Source Load Counts Are Stronger Evidence Than Latency Alone
 
-Một benchmark có latency giảm khi sync được bật vẫn có thể đang chạy 10 query nguồn thay vì 1. Gắn counter ở **đường nguồn** (repository/SQL++/remote call), đồng thời đo wait time và concurrency. Đừng dùng số lệnh `Cache.get` làm số source loads.
+A benchmark showing improved latency with `sync` enabled might still execute 10 source queries instead of 1. Instrument counters at the **source layer** (repository/SQL++/remote call) alongside wait times and concurrency. Never count `Cache.get` calls as source loads.
 
-## 9. Single-flight trong một JVM: chia sẻ cùng một phép nạp
+## 9. In-JVM Single-Flight: Sharing One Load
 
-Khi `sync=true` không cho kết quả như kỳ vọng với provider, hoặc cần kiểm soát lỗi/timeout/follower rõ ràng, có thể tự triển khai **local single-flight**. Bài toán:
+When `sync=true` does not satisfy requirements on your provider, or you need explicit control over errors, timeouts, and followers, implement **local single-flight**:
 
 ```text
-Một JVM, cùng key K:
+Single JVM, same key K:
 
-A miss -> trở thành leader -> load source -> cache.put(K, result)
-B miss -> thấy flight K đang chạy -> chờ A
-C miss -> thấy flight K đang chạy -> chờ A
+A miss -> becomes leader -> loads source -> cache.put(K, result)
+B miss -> sees flight K active -> awaits A
+C miss -> sees flight K active -> awaits A
 
-A hoàn tất:
-B và C nhận cùng kết quả.
-Flight K được xóa khỏi bộ nhớ.
+A completes:
+B and C receive the same result.
+Flight K is removed from memory.
 ```
 
-Tuy nhiên, local single-flight chỉ điều phối **trong cùng process**. Một pod khác có `ConcurrentHashMap` riêng vẫn có thể load trùng. Cần coi đây là giảm tải cục bộ, không phải cơ chế distributed exactly-once.
+However, local single-flight coordinates **only within one process**. Another pod has its own `ConcurrentHashMap` and can load concurrently. Treat this as local load reduction, not cluster-wide exactly-once execution.
 
-### 9.1. Một coordinator theo key
+### 9.1. Per-Key Coordinator
 
-Ví dụ Java 17 dùng `CompletableFuture` để các follower chia sẻ kết quả. `CategorySummary` là type cố định để tránh việc hai read model khác class vô tình dùng chung flight.
+Java 17 example using `CompletableFuture` so followers share the result. `CategorySummary` is typed explicitly so different read models never accidentally share a flight:
 
 ```java
 package com.example.catalog.cache;
@@ -575,12 +575,12 @@ public final class CategorySingleFlight {
         } catch (Exception e) {
             mine.completeExceptionally(e);
             throw new IllegalStateException(
-                    "Category loader thất bại", e);
+                    "Category loader failed", e);
         } catch (Error error) {
             mine.completeExceptionally(error);
             throw error;
         } finally {
-            // Chỉ xóa flight mà chính mình đã tạo.
+            // Only remove the flight created by this call.
             inFlight.remove(key, mine);
         }
     }
@@ -593,39 +593,39 @@ public final class CategorySingleFlight {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                    "Follower bị ngắt khi chờ cache", e);
+                    "Follower interrupted while awaiting cache", e);
         } catch (TimeoutException e) {
             throw new IllegalStateException(
-                    "Follower chờ loader quá hạn", e);
+                    "Follower timed out awaiting loader", e);
         } catch (ExecutionException e) {
             throw new IllegalStateException(
-                    "Leader nạp source thất bại", e.getCause());
+                    "Leader failed loading source", e.getCause());
         }
     }
 }
 ```
 
-Điểm đúng của đoạn mẫu:
+Strengths of this pattern:
 
-- `putIfAbsent` bầu ra **một leader cho mỗi key** trong JVM.
-- Follower chờ `CompletableFuture` của leader, không tự load nguồn ngay.
-- Future được complete cả khi thành công và exception; không để waiter treo vô hạn chỉ vì một lỗi thông thường.
-- `finally remove(key, mine)` chỉ xóa đúng flight này; giảm nguy cơ xóa flight khác thay thế cùng key.
-- Follower chờ tối đa hai giây; khi timeout, nó nhận lỗi theo policy thay vì chờ vô hạn.
-- Key khác nhau có thể được load đồng thời.
+- `putIfAbsent` elects **one leader per key** inside the JVM.
+- Followers await the leader's `CompletableFuture` instead of hitting the source.
+- The future completes both on success and failure so waiters never hang indefinitely on errors.
+- `finally remove(key, mine)` removes only this exact flight, preventing deleting a subsequent key's flight.
+- Followers time out after two seconds rather than waiting forever.
+- Distinct keys load concurrently.
 
-**Giới hạn:**
+**Limitations:**
 
-1. `loader.call()` của leader vẫn cần deadline ở tầng SQL++/SDK; timeout follower **không hủy leader**.
-2. Mọi request không được phép dùng shared map làm nơi khóa bảo mật; phải xác thực tenant/quyền **trước** cache access.
-3. Khi leader thất bại, nhiều follower cùng nhận lỗi; request mới sau cleanup có thể lập flight khác và thử lại. Cần retry/backoff/bulkhead để tránh error storm.
-4. `CompletableFuture.get(...)` blocking, không dùng trong WebFlux event loop. Reactive cần cách điều phối non-blocking riêng.
-5. Map có một entry cho mỗi key đang load: nếu attacker tạo vô hạn key khác nhau, vẫn có nguy cơ **in-flight key explosion**. Cần rate-limit và global bulkhead.
-6. Đây là code minh họa đơn giản; production cần instrumentation, TTL/wait deadlines thống nhất và kiểm thử lifecycle.
+1. The leader's `loader.call()` still needs SQL++/SDK timeouts; follower timeouts **do not cancel the leader**.
+2. Never treat the shared map as a security boundary; authenticate tenant and permissions **before** cache access.
+3. When the leader fails, all followers fail together; subsequent requests start a new flight and retry. Add retry/backoff/bulkheads to avoid error storms.
+4. `CompletableFuture.get(...)` blocks—never run it on a WebFlux event loop. Reactive flows need non-blocking coordination.
+5. The map holds one entry per active key: unbounded arbitrary keys from attackers risk **in-flight key explosion**. Enforce rate limits and a global bulkhead.
+6. This is a simplified illustration; production requires metrics, aligned TTL/wait deadlines, and lifecycle testing.
 
-### 9.2. Key ổn định cho tenant/category
+### 9.2. Collision-Free Keys for Tenant and Category
 
-Không nối tùy tiện `tenant + "::" + category` nếu input có thể chứa dấu phân tách. Có thể encode từng segment bằng Base64 URL-safe:
+Never concatenate `tenant + "::" + category` blindly if inputs can contain delimiters. Encode each segment with URL-safe Base64:
 
 ```java
 package com.example.catalog.cache;
@@ -645,7 +645,7 @@ public final class CategoryCacheKeys {
     private static String component(String text) {
         if (text == null || text.isBlank()) {
             throw new IllegalArgumentException(
-                    "Cache key component rỗng");
+                    "Cache key component is blank");
         }
         return Base64.getUrlEncoder()
                 .withoutPadding()
@@ -655,11 +655,11 @@ public final class CategoryCacheKeys {
 }
 ```
 
-Trong sản phẩm thật phải xác định canonicalization tenant/category theo luật nghiệp vụ, kiểm tra giới hạn physical Couchbase document ID gồm prefix/cache name và tránh đưa PII/secret vào raw key. Base64 là encoding, không phải encryption.
+In production, apply business canonicalization rules to tenant/category, check physical Couchbase document ID byte limits including prefixes/cache names, and exclude PII/secrets from raw keys. Base64 is encoding, not encryption.
 
-### 9.3. Service cache-aside dùng double-check bên trong flight
+### 9.3. Cache-Aside Service Using Double-Check Inside the Flight
 
-Để leader hoàn tất **cả cache PUT** rồi mới trả future, hãy đặt read-source/put trong loader. Follower đi vào flight sẽ nhận DTO đã nạp, không cần tự put.
+Place both source load and `cache.put` inside the leader's loader so followers receive the DTO after caching completes without performing redundant puts:
 
 ```java
 package com.example.catalog;
@@ -703,7 +703,7 @@ public class CategorySummaryService {
         Cache cache = manager.getCache(NAME);
         if (cache == null) {
             throw new IllegalStateException(
-                    "Cache chưa được khai báo");
+                    "Cache is not configured");
         }
 
         CategorySummary cached =
@@ -713,8 +713,8 @@ public class CategorySummaryService {
         }
 
         return flight.load(key, () -> {
-            // Double-check: leader trước đó đã put
-            // sau lần GET ngoài flight của request này?
+            // Double-check: did an earlier leader put
+            // after this request's outer GET?
             CategorySummary again =
                     cache.get(key, CategorySummary.class);
             if (again != null) {
@@ -731,7 +731,7 @@ public class CategorySummaryService {
 }
 ```
 
-Hai interface trong ví dụ:
+Supporting interfaces:
 
 ```java
 package com.example.catalog;
@@ -741,32 +741,32 @@ public interface CategorySummarySource {
 }
 
 public interface CatalogSecurity {
-    // Caller phải dùng tenant đã xác thực từ security context.
+    // Caller must supply the authenticated tenant from security context.
     void requireCatalogRead(String authenticatedTenantId);
 }
 ```
 
-*Trong mã thật, mỗi public type nằm trong file `.java` riêng và hai interface phải được ứng dụng triển khai. `CategorySummarySource` có thể dùng `CouchbaseTemplate`/repository/SQL++ projection. Chỉ dùng method này sau ranh giới xác thực phù hợp.*
+*In real code, place each public type in its own `.java` file and provide concrete implementations. `CategorySummarySource` can use `CouchbaseTemplate`/repository/SQL++ projections. Always call this method behind a proper authentication boundary.*
 
-**Cảnh báo về policy:** Đoạn này chọn **manual cache-aside**. Đừng đặt thêm `@Cacheable` lên chính `CategorySummaryService.get` mà không kiểm soát việc cache get/put hai lần. Đường cache programmatic cũng **không tự dùng `CacheErrorHandler` của annotation interceptor**; nếu cần fail-open khi cache GET/PUT lỗi, hãy thêm adapter có policy riêng.
+**Policy warning:** This implements **manual cache-aside**. Do not also put `@Cacheable` onto `CategorySummaryService.get`, which would double-get/put. Programmatic cache access also **skips the annotation interceptor's `CacheErrorHandler`**; wrap calls in an explicit policy adapter if fail-open on cache GET/PUT errors is needed.
 
-### 9.4. Double-check giải quyết vấn đề gì?
+### 9.4. What Does the Double-Check Solve?
 
-Nhiều request có thể đã miss ở bước GET ngoài cùng, nhưng trước khi vào single-flight thì leader khác đã PUT xong. Recheck bên trong flight giúp chúng không nạp nguồn vô ích. Nó không tạo distributed lock, không chống lỗi invalidation race và không bảo đảm exactly-once giữa các pod.
+Multiple requests may miss at the outer `cache.get`, yet an earlier leader finishes `cache.put` before a latecomer enters the flight. Rechecking inside the flight prevents pointless source reloads. It does not create a distributed lock, stop invalidation races, or ensure cross-pod exactly-once execution.
 
-### 9.5. Trả result khi cache.put thất bại hay báo lỗi?
+### 9.5. Return Result or Error When `cache.put` Fails?
 
-Trong code ở trên, `cache.put` throw → leader hoàn thành exceptional và follower nhận lỗi. Đây là **fail-closed cho cache put**. Với read model có thể tái tạo, một service có thể chọn fail-open: ghi metric rồi trả value source đúng, nhưng điều đó cần thay đổi logic có chủ đích và phải chấp nhận cache vẫn miss cho request kế tiếp.
+Above, if `cache.put` throws, the leader completes exceptionally and followers receive the failure—**fail-closed on cache put**. For recomputable read models, a service may intentionally fail open: log metrics and return the valid source value, accepting that the next request will miss again.
 
-Không catch mọi exception, kể cả source timeout/authorization, rồi trả default DTO hoặc 404. Policy cho `cache.get`, `cache.put`, `cache.evict` và `source.compute` có trách nhiệm khác nhau.
+Never catch all exceptions (including source timeouts or authorization errors) to return default DTOs or 404s. `cache.get`, `cache.put`, `cache.evict`, and `source.compute` each need distinct error policies.
 
-## 10. Giới hạn số loader khác với single-flight
+## 10. Limiting Total Concurrent Loaders vs. Single-Flight
 
-Single-flight gom nhiều request **cùng key**. Nếu có 5.000 key khác nhau miss cùng lúc, single-flight theo key vẫn có thể tạo 5.000 source calls. Cần một lớp **bulkhead/concurrency limit** độc lập.
+Single-flight coalesces requests sharing **the same key**. If 5,000 distinct keys miss simultaneously, per-key single-flight still allows 5,000 concurrent source calls. You need an independent **bulkhead / concurrency limit**.
 
-### 10.1. Semaphore cho tải nguồn blocking
+### 10.1. Semaphore for Blocking Source Loads
 
-Ví dụ một component giới hạn tối đa 16 source computations trong JVM:
+Component capping concurrent source computations at 16 within the JVM:
 
 ```java
 package com.example.catalog.cache;
@@ -791,19 +791,19 @@ public final class SourceLoadBulkhead {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                    "Bị ngắt khi chờ source capacity", e);
+                    "Interrupted while awaiting source capacity", e);
         }
 
         if (!acquired) {
             throw new RejectedExecutionException(
-                    "Source load capacity đã đầy");
+                    "Source load capacity exhausted");
         }
 
         try {
             return task.call();
         } catch (Exception e) {
             throw new IllegalStateException(
-                    "Source computation thất bại", e);
+                    "Source computation failed", e);
         } finally {
             permits.release();
         }
@@ -811,7 +811,7 @@ public final class SourceLoadBulkhead {
 }
 ```
 
-Dùng bulkhead **bên trong leader loader**:
+Use the bulkhead **inside the leader loader**:
 
 ```java
 return flight.load(key, () -> {
@@ -828,42 +828,42 @@ return flight.load(key, () -> {
 });
 ```
 
-*Snippet ở trên giả định các biến `flight`, `cache`, `bulkhead`, `source`, `tenant` và `categoryId` đã có trong service.*
+*This snippet assumes `flight`, `cache`, `bulkhead`, `source`, `tenant`, and `categoryId` are fields/variables in the service.*
 
-### 10.2. Bulkhead không tự làm request thành công
+### 10.2. Bulkheads Do Not Make Rejected Requests Succeed Automatically
 
-Nếu semaphore hết permit, một request phải có policy:
+When the semaphore runs out of permits, define an explicit rejection policy:
 
-- Trả 429/503 với retry guidance khi phù hợp.
-- Có thể trả **stale-but-bounded** result nếu read model không nhạy cảm và adapter hỗ trợ.
-- Đặt vào queue có giới hạn kèm timeout chung nếu SLA cho phép.
-- Không tự tạo unbounded queue; chỉ chuyển stampede thành memory/latency overload.
-- Không retry lập tức hàng trăm lần: exponential backoff + jitter + retry budget.
+- Return 429/503 with retry guidance when appropriate.
+- Serve **bounded stale** data if the read model allows and an adapter supports it.
+- Enqueue into a strictly bounded queue with a total timeout if SLA allows.
+- Never create unbounded queues; that merely trades stampedes for memory exhaustion and tail latency collapse.
+- Never allow tight immediate retries: apply exponential backoff, jitter, and retry budgets.
 
-Số permit 16 và wait 150ms chỉ là **giá trị minh họa**. Chọn theo capacity của Query Service, độ trễ nguồn và SLO, không dựa vào số core một cách máy móc.
+16 permits and a 150ms wait are **illustrative values**. Size them from Query Service capacity, source latency, and SLOs rather than arbitrary CPU core multipliers.
 
-### 10.3. Cần kiểm soát cả concurrency lẫn tốc độ
+### 10.3. Control Both Concurrency and Rate
 
-Semaphore giới hạn các call **đang chạy** nhưng không tự giới hạn số lượt bắt đầu mỗi giây. Nếu nguồn vẫn nhận 16 call liên tục dưới tải cao, có thể cần rate limiter, admission control và circuit breaker khi dependency đang suy giảm.
+A semaphore caps **in-flight** calls, not start rates per second. If 16 calls run continuously under saturation, add rate limiters, admission control, and circuit breakers when dependencies degrade.
 
-**Ưu tiên graceful degradation có giới hạn** hơn là để mọi request queue lâu đến khi timeout HTTP rồi tạo retries đồng loạt từ client.
+**Prefer bounded graceful degradation** over letting every request queue until HTTP timeouts trigger synchronized client retry storms.
 
-## 11. Distributed lease bằng Couchbase KV: lựa chọn nâng cao
+## 11. Distributed Leases with Couchbase KV: An Advanced Option
 
-Nếu có nhiều pod và thật sự cần giảm toàn cụm xuống gần một loader cho mỗi key, có thể xây **distributed lease**. Đây là cơ chế điều phối riêng, **không phải tính năng mặc định được `@Cacheable(sync=true)` tự cung cấp**.
+When multiple pods run and you genuinely need to drive cluster-wide loads toward one per key, you can build a **distributed lease**. This is custom coordination, **not provided out of the box by `@Cacheable(sync=true)`**.
 
-Một cách dùng Couchbase KV:
+One Couchbase KV pattern:
 
-1. Mỗi hot cache key có một **lock document ID** riêng trong collection `appdata.cache_locks.leases`.
-2. Pod muốn trở thành leader thực hiện **insert-only** lock document với TTL ngắn.
-3. Chỉ một insert thành công khi lock document chưa tồn tại; contender gặp `DocumentExistsException` không làm leader.
-4. Leader **đọc lại cache** sau khi nắm lock; nếu một leader trước đã PUT thì không load nguồn nữa.
-5. Nếu vẫn miss, leader đọc nguồn và PUT cache.
-6. Leader xóa lock bằng **CAS từ kết quả insert** để tránh xóa nhầm lock mới sau khi lease cũ hết.
-7. Contender poll cache với backoff/jitter và deadline, không busy-loop; khi hết deadline phải quyết định fallback/retry đúng policy.
-8. Khi process crash, TTL lease cho phép contender khác thử lại.
+1. Each hot cache key maps to a dedicated **lock document ID** in collection `appdata.cache_locks.leases`.
+2. A pod attempting to lead executes an **insert-only** lock document with a short TTL.
+3. Only one insert succeeds when absent; contenders receiving `DocumentExistsException` do not lead.
+4. The leader **re-checks the cache** after acquiring the lock; if a prior leader just completed `put`, skip loading.
+5. If still missing, the leader loads the source and puts the cache entry.
+6. The leader removes the lock using the **CAS from its insert result** so it never deletes another leader's new lock after lease expiry.
+7. Contenders poll the cache with jittered backoff and a hard deadline—never busy-loop—and apply fallback/failure policies at the deadline.
+8. If a leader crashes, lease TTL lets contenders take over.
 
-### 11.1. Một đoạn Java SDK minh họa leader claim
+### 11.1. Java SDK Snippet Illustrating Leader Claim
 
 ```java
 import java.time.Duration;
@@ -875,125 +875,125 @@ import com.couchbase.client.java.kv.MutationResult;
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
 import static com.couchbase.client.java.kv.RemoveOptions.removeOptions;
 
-// lockCollection: SDK handle tới collection chuyên dụng.
-// lockId: ID đã canonicalize/hash theo key, không chứa secret.
+// lockCollection: SDK handle to the dedicated lock collection.
+// lockId: canonicalized/hashed ID per key containing no secrets.
 MutationResult lease = lockCollection.insert(
         lockId,
         JsonObject.create().put("holder", instanceId),
         insertOptions().expiry(Duration.ofSeconds(5)));
 
 try {
-    // Chỉ chạy ở pod đã insert lock thành công.
-    // Double-check cache sau khi có lease.
-    // Nếu vẫn miss, load source và cache.put.
+    // Runs only on the pod that inserted the lock.
+    // Double-check cache after acquiring lease.
+    // If still missing, load source and cache.put.
 } finally {
     try {
         lockCollection.remove(
                 lockId,
                 removeOptions().cas(lease.cas()));
     } catch (RuntimeException releaseError) {
-        // Có thể lock đã hết TTL / người khác sở hữu lock mới.
-        // Log metric; KHÔNG xóa vô điều kiện.
+        // Lock TTL may have expired / another owner holds a new lock.
+        // Log metric; NEVER remove unconditionally.
     }
 }
 ```
 
-*Đây là **nhánh leader-only** sau khi insert thành công, chưa phải một distributed-lock library hoàn chỉnh. Phải xử lý `DocumentExistsException` ở nhánh contender, timeout, network failure, lease renewal, cleanup và CAS mismatch, với unit/integration tests.*
+*This covers the **leader-only branch** after insert succeeds, not a complete distributed-locking library. You must also handle `DocumentExistsException` on contenders, timeouts, network partitions, lease renewal, cleanup, and CAS mismatches with unit/integration tests.*
 
-**Không release bằng `collection.remove(lockId)` không có CAS**: nếu lease đã expiry rồi contender khác insert lock mới cùng ID, leader cũ có thể xóa lock mới, tạo hai leader. CAS-based release giảm lỗi này.
+**Never release with `collection.remove(lockId)` without CAS**: if your lease expired and a contender inserted a new lock under the same ID, an unconditional remove deletes the new leader's lock, allowing two simultaneous leaders. CAS-checked removal prevents this bug.
 
-### 11.2. TTL lease phải đủ cho loader nhưng không được coi là tuyệt đối
+### 11.2. Lease TTL Must Cover Loads, Yet Is Never Absolute
 
-Giả sử lease TTL 5 giây nhưng source query bị treo 10 giây:
+Suppose lease TTL is 5 seconds while a source query stalls for 10 seconds:
 
 ```text
-T0: A insert lock, TTL 5s, bắt đầu load
-T5: Lock A hết hạn
-T6: B insert lock mới, trở thành leader
-T8: B load và PUT cache
-T10: A load xong và PUT cache cũ
+T0: A inserts lock, 5s TTL, starts loading
+T5: Lock A expires
+T6: B inserts new lock, becomes leader
+T8: B loads and PUTs cache
+T10: A finishes loading and PUTs stale cache
 ```
 
-Có thể xuất hiện hai leader, out-of-order cache PUT hoặc stale result. **TTL lock không phải bảo đảm exactly-once.** Nếu cần tính đúng mạnh, thiết kế fencing token/version check cho write hoặc chấp nhận cache là soft state và dùng nguồn làm authority.
+Two leaders overlap, causing out-of-order puts or stale overwrites. **TTL locks do not guarantee exactly-once execution.** When strict correctness matters, add fencing tokens/version checks on writes or treat caches as soft state and read the source as authority.
 
-### 11.3. CAS của lock khác CAS của document nguồn
+### 11.3. Lock CAS Differs from Source Document CAS
 
-- CAS ở **lock document** giúp release không xóa lock mới.
-- CAS ở **ProductDocument nguồn** bảo vệ mutation theo optimistic locking.
-- CAS ở **cache entry** có thể dùng cho protocol write có điều kiện nếu adapter được thiết kế đúng.
-- Ba CAS này không tự liên kết với nhau thành một transaction.
+- CAS on the **lock document** ensures release only removes your own lease.
+- CAS on **source `ProductDocument`** guards optimistic locking on business writes.
+- CAS on a **cache entry** can guard conditional cache writes if an adapter is explicitly built for it.
+- These three CAS values do not link into a single transaction.
 
-Không dùng giá trị CAS như **đồng hồ phiên bản toàn cục tăng dần** để so sánh leader cũ/mới. Một fencing token thực sự cần thứ tự có ý nghĩa và được resource áp dụng khi nhận write; có thể cần counter/sequence riêng với contract phù hợp.
+Never treat CAS values as a **globally monotonic version clock** to compare older vs. newer leaders. True fencing tokens require meaningful monotonic ordering enforced by the target resource—typically a dedicated counter/sequence with explicit contracts.
 
-### 11.4. Distributed lock cũng có chi phí và điểm lỗi riêng
+### 11.4. Distributed Locks Carry Their Own Cost and Failure Modes
 
-Mỗi miss có thể thêm nhiều KV operations (insert lock, cache recheck, release, contender polling). Nếu source chỉ là một `repository.findById` rất nhanh và cache cũng ở Couchbase, khóa phân tán có thể **tốn hơn** việc chấp nhận vài loader trùng. Đánh giá lợi ích thực khi source là SQL++ aggregate đắt hoặc remote dependency có rate limit.
+Every miss adds multiple KV operations (insert lock, re-check cache, release lock, contender polls). When the source is already a fast `repository.findById` and the cache also lives in Couchbase, distributed locking can cost **more** than tolerating a few duplicate loads. Reserve distributed leases for expensive SQL++ aggregations or rate-limited external dependencies after benchmarking.
 
-Khóa phân tán dùng chính Couchbase cache cluster cũng có thể không hoạt động lúc cluster đang lỗi — đúng khi bạn cần nó nhất. Cần fallback và giới hạn retry, không dùng lock như một security/transaction guarantee.
+Locks stored in the same Couchbase cluster also fail right when that cluster degrades—precisely during emergencies. Always design fallbacks and bounded retries, and never treat cache locks as security or transactional guarantees.
 
-### 11.5. Tránh dùng @Cacheable trên một command có side effects
+### 11.5. Never Use `@Cacheable` on Side-Effecting Commands
 
-Distributed lease theo cache key **chỉ là tối ưu recomputation**. Nó không thay idempotency key, transactional outbox, CAS hoặc distributed transaction của nghiệp vụ. Không dùng nó để bảo đảm một khoản thanh toán chỉ bị trừ một lần.
+A per-key distributed lease is **solely a recomputation optimization**. It never replaces idempotency keys, transactional outboxes, CAS, or business transactions. Never rely on it to guarantee a payment is charged only once.
 
-## 12. TTL, jitter và prewarming để giảm các đỉnh miss
+## 12. TTL, Jitter, and Prewarming to Smooth Miss Spikes
 
-### 12.1. TTL cố định khiến key hot hết hạn theo nhịp đều
+### 12.1. Fixed TTLs Cause Periodic Hot-Key Expirations
 
-Nếu toàn bộ cache có TTL 5 phút và nhiều entry cùng được tạo lúc deploy, chúng có thể cùng hết hạn sau khoảng 5 phút. Đặt mọi TTL thành một giá trị lớn hơn chỉ dời đỉnh tải sang thời điểm khác, đồng thời tăng độ cũ của dữ liệu.
+When every cache entry shares a 5-minute TTL and thousands populate together at deploy time, they expire together roughly 5 minutes later. Increasing the fixed TTL only shifts the spike later while increasing staleness.
 
-### 12.2. Jitter ở cấp entry — chỉ khi adapter hỗ trợ
+### 12.2. Per-Entry Jitter — Only When Supported by an Adapter
 
-Một chiến lược là TTL mỗi entry biến thiên trong khoảng cho phép, ví dụ:
+One strategy varies each entry's TTL slightly within an allowed band:
 
 ```text
-TTL mục tiêu: 300 giây
+Target TTL: 300 seconds
 Jitter:       ±15%
-TTL có thể:   255–345 giây
+Effective TTL: 255–345 seconds
 ```
 
-Điều này giúp các key **khác nhau** không đồng loạt hết hạn. Nhưng với **cùng một hot key**, chỉ có một entry nên jitter **không tự ngăn nhiều request cùng miss key đó**.
+This spreads expirations across **distinct** keys. However, for **one single hot key**, there is only one entry, so jitter **never prevents concurrent misses on that same key**.
 
-**Quan trọng:** Spring Data Couchbase `CouchbaseCacheConfiguration.entryExpiry(Duration)` đặt TTL ở **cấp cache name**, không tự sinh jitter cho từng put. Muốn jitter thật, cần adapter/writer có hỗ trợ dynamic per-entry expiry và test thực tế; không tuyên bố chỉ đặt `entryExpiry(Duration.ofMinutes(5))` là đã có jitter.
+**Important:** Spring Data Couchbase `CouchbaseCacheConfiguration.entryExpiry(Duration)` sets TTL **per cache name**, not with automatic per-entry jitter. True jitter requires an adapter/writer supporting dynamic per-entry expiration and live tests—never claim setting `entryExpiry(Duration.ofMinutes(5))` adds jitter.
 
-Jitter cần đảm bảo không vượt stale SLA của loại dữ liệu. Không dùng TTL quá dài để đánh đổi tính đúng chỉ vì muốn hit ratio đẹp.
+Jitter must stay within the data's staleness SLA. Never stretch TTL excessively just to make hit-ratio charts look good.
 
-### 12.3. Prewarming có kiểm soát
+### 12.3. Controlled Prewarming
 
-Trước một đợt sale hoặc rollout cache version v2, có thể prewarm **tập key hot được xác định bằng đo đạc**, ví dụ top 100 tenant/category keys:
+Ahead of major sales or a v2 cache rollout, prewarm **measured hot keys** (e.g., top 100 tenant/category keys):
 
-- Giới hạn concurrency và QPS, tránh chính quá trình prewarm gây stampede.
-- Dùng cùng cache name/key/DTO schema như reader thực.
-- Không prewarm thông tin nhạy cảm/cá nhân khi không có auth policy đúng.
-- Khi app có nhiều pod, chỉ một coordinator/job prewarm thay vì mỗi pod prewarm cùng key.
-- Đặt expiry hợp lý để prewarm không làm tất cả key cùng hết hạn lần nữa.
-- Có metric số key warm thành công/thất bại và lượng tải source phát sinh.
+- Cap prewarm concurrency and QPS so prewarming itself does not cause a stampede.
+- Use the exact cache name, key format, and DTO schema as live readers.
+- Never prewarm sensitive/personal data without proper authorization boundaries.
+- In multi-pod deployments, run prewarming from a single coordinator/job rather than every pod warming identical keys.
+- Stagger expirations so prewarmed keys do not expire in one synchronized wave later.
+- Emit metrics for succeeded/failed warms and source load generated.
 
-Prewarming chỉ giúp cold starts dự đoán được. Khi một hot key bị evict đột ngột do update, stampede vẫn có thể xảy ra.
+Prewarming addresses predictable cold starts; sudden evictions from source updates can still trigger misses.
 
-## 13. Stale-while-revalidate (SWR): phục vụ bản cũ có giới hạn
+## 13. Stale-While-Revalidate (SWR): Serving Bounded Stale Data
 
-Thay vì **mọi reader chờ refresh** lúc entry hết “fresh window”, có thể phục vụ một bản cache cũ trong khoảng “stale window” ngắn, đồng thời chỉ một background refresh được khởi chạy cho key.
+Instead of making **every reader block for refresh** when an entry passes its "fresh window", you can serve the slightly stale cached copy during a short "stale window" while triggering exactly one background refresh for that key.
 
-Ví dụ:
+Example:
 
 ```text
 freshUntil  = T+45s
 staleUntil  = T+75s
-physical TTL trên Couchbase >= 75s
+physical TTL in Couchbase >= 75s
 
 Request T+50s:
-  -> Có entry cũ nhưng trong stale window.
-  -> Trả bản cũ (nếu nghiệp vụ cho phép).
-  -> Kích hoạt refresh async có single-flight/bulkhead.
+  -> Stale entry exists within the stale window.
+  -> Return stale copy (if business rules permit).
+  -> Trigger async refresh with single-flight/bulkhead.
 
 Request T+80s:
-  -> Bản cũ vượt hard limit, không được trả.
-  -> Bắt buộc source refresh hoặc fail theo policy.
+  -> Stale copy exceeded hard limit; do not serve.
+  -> Force source refresh or fail per policy.
 ```
 
-**Không phải tính năng tự động của `entryExpiry(Duration)`.** Couchbase Server đã xem document hết expiry là không tồn tại với client; để đọc **stale value** phải thiết kế custom envelope có `freshUntil/staleUntil` và đặt **physical TTL lớn hơn fresh window**. `@Cacheable` thông thường không tự hiểu envelope và không tự chạy refresh nền.
+**This is not automatic with `entryExpiry(Duration)`.** Couchbase Server hides expired documents from clients; serving a **stale value** requires a custom envelope carrying `freshUntil`/`staleUntil` with a **physical TTL longer than the fresh window**. Plain `@Cacheable` neither understands such envelopes nor triggers background refreshes.
 
-### 13.1. Envelope ví dụ
+### 13.1. Example Envelope
 
 ```java
 package com.example.catalog.cache;
@@ -1019,33 +1019,33 @@ public record TimedSummary(
 }
 ```
 
-Adapter chịu trách nhiệm:
+Adapter responsibilities:
 
-1. Đọc envelope từ cache.
-2. Nếu `fresh`: trả ngay.
-3. Nếu `serveStale`: chỉ khi business cho phép, trả bản cũ và schedule **một refresh có giới hạn**.
-4. Nếu hết `staleUntil` hoặc không có value: refresh đồng bộ có deadline/bulkhead.
-5. Nếu refresh thành công: put envelope mới, expiry vật lý đúng.
-6. Nếu refresh lỗi: ghi metric; chỉ tiếp tục trả stale khi vẫn nằm trong hard limit.
-7. Nếu mutation nguồn quan trọng: invalidation/ban stale path để không cố trả giá cũ.
+1. Read the envelope from cache.
+2. If `fresh`: return immediately.
+3. If `serveStale`: only when business rules allow, return the stale value and schedule **one bounded refresh**.
+4. Past `staleUntil` or absent: refresh synchronously with deadlines and bulkheads.
+5. On refresh success: store a new envelope with matching physical expiry.
+6. On refresh failure: emit metrics; serve stale only while inside the hard limit.
+7. On critical source mutations: invalidate/ban stale serving so outdated prices are not returned.
 
-### 13.2. Khi nào không được serve stale?
+### 13.2. When Must Stale Data NEVER Be Served?
 
-- Giá cuối cùng tại checkout, hạn mức tín dụng, trạng thái thanh toán.
-- Quyền truy cập hoặc publish/unpublish nhạy cảm.
-- Document bị xóa theo yêu cầu pháp lý/bảo mật.
-- Kết quả cần read-after-write mạnh theo SLA.
-- Dữ liệu có thể dẫn tới hành động không thể hoàn tác.
+- Final checkout prices, credit limits, payment statuses.
+- Access permissions or sensitive publish/unpublish states.
+- Documents deleted under legal or security mandates.
+- Results requiring strict read-after-write SLAs.
+- Data driving irreversible actions.
 
-SWR tối ưu **availability/latency** bằng cách chấp nhận một độ cũ **được định nghĩa**. Nó không phải lựa chọn mặc định cho mọi read model.
+SWR trades **defined staleness** for **availability and tail latency**. It is never a universal default for every read model.
 
-### 13.3. Stale-if-error
+### 13.3. Stale-If-Error
 
-Nếu source tạm thời lỗi, adapter có thể trả stale result tới `staleUntil`, với metric `stale_served_total` và điều kiện bảo mật. Không biến source error thành “cache result chắc chắn đúng”; không kéo dài stale vô hạn mỗi lần refresh thất bại.
+If the source fails transiently, an adapter can serve stale values up to `staleUntil`, emitting `stale_served_total` and obeying security checks. Never present stale values after source errors as guaranteed-fresh, and never extend `staleUntil` endlessly across consecutive refresh failures.
 
-## 14. Cache miss và invalidation có thể race ngay cả khi đã single-flight
+## 14. Cache Misses and Invalidation Can Race Even with Single-Flight
 
-Single-flight trong một JVM giúp nhiều reader cùng dùng một loader. Nhưng khi writer cập nhật source giữa lúc leader đang nạp:
+In-JVM single-flight shares one loader among concurrent readers. Yet when a writer updates the source mid-flight:
 
 ```mermaid
 sequenceDiagram
@@ -1061,74 +1061,74 @@ sequenceDiagram
     S-->>A: value V1
     W->>S: commit V2
     W->>K: evict(key)
-    A->>K: put V1 sau eviction
+    A->>K: put V1 after eviction
     A-->>F: return V1
-    Note over K: Stale V1 có thể tồn tại đến TTL
+    Note over K: Stale V1 can persist until TTL
 ```
 
-Đây là **stale repopulation**. Một single-flight tốt chỉ làm một loader cũ chạy thay vì 100 loaders cũ; nó không làm kết quả trở thành snapshot mới nhất.
+This is **stale repopulation**. Good single-flight ensures only 1 old loader runs instead of 100, yet still cannot make an in-flight read become the newest post-commit snapshot.
 
-### 14.1. Những lựa chọn khi tính đúng quan trọng
+### 14.1. Options When Correctness Is Paramount
 
-| Cơ chế | Giúp gì | Không giải quyết tự động |
+| Mechanism | Helps | Does Not Solve Automatically |
 | --- | --- | --- |
-| Local single-flight | Giảm source loads trong một JVM | Không chống cross-pod loader, race với mutation |
-| Distributed lease | Giảm loader xuyên pod nếu lease còn hiệu lực | Không đảm bảo exactly-once, không thay source transaction |
-| TTL ngắn | Giới hạn stale lifetime | Không loại bỏ stale trong cửa sổ TTL |
-| Evict after commit | Giảm nguy cơ cache miss nạp trước commit | Không chặn in-flight reader từ trước |
-| Outbox event | Có thể retry invalidation sau crash | Event delay và in-flight PUT vẫn có |
-| Source revision fencing | Có thể từ chối put snapshot cũ theo version có ý nghĩa | Cần protocol được thiết kế và kiểm thử |
-| Bypass cache | Reader luôn kiểm tra source | Tăng chi phí source, phù hợp quyết định mạnh |
+| Local single-flight | Reduces source loads in one JVM | Cross-pod loaders, mutation races |
+| Distributed lease | Reduces cross-pod loads while lease holds | Exactly-once, source transactions |
+| Short TTL | Caps stale lifetime | Staleness inside TTL window |
+| Post-commit eviction | Stops misses from loading pre-commit values after eviction | Earlier in-flight readers |
+| Outbox event | Retries invalidations after crashes | Event lag and in-flight puts |
+| Source revision fencing | Rejects stale snapshot puts via domain version | Requires designed & tested protocol |
+| Cache bypass | Readers always check source | Higher source cost; best for strict decisions |
 
-### 14.2. CAS của source khác CAS của cache
+### 14.2. Source CAS vs. Cache Entry CAS
 
-`@Version`/CAS trên `ProductDocument` giúp writer phát hiện update dùng bản cũ. Nó không tự chặn một cache loader cũ put DTO sau eviction. Nếu xây conditional put cho cache, cần dùng CAS **của cache entry** hoặc một version fence do domain quy định, không gán nghĩa thứ tự cho CAS của source.
+`@Version`/CAS on `ProductDocument` helps writers detect conflicting edits. It does not prevent an older cache loader from putting a DTO after eviction. Implementing conditional cache puts requires using the **cache entry's** CAS or a domain-defined version fence—never assume source CAS orders cache writes.
 
-### 14.3. Cacheable.sync không tạo transaction cho loader
+### 14.3. `@Cacheable(sync=true)` Does Not Make Loaders Transactional
 
-Một method `@Cacheable(sync=true)` dùng SQL++ có thể chạy trong hoặc ngoài transaction tùy caller, advice và configuration. Không mặc nhiên có snapshot/transaction isolation chỉ vì đã synchronized caching. Các quyết định tài chính/ghi nguồn cần contract nhất quán riêng.
+A `@Cacheable(sync=true)` method running SQL++ may execute inside or outside a transaction depending on caller, advice, and configuration. Synchronized caching never grants snapshot or transaction isolation automatically. Financial and write decisions need dedicated consistency contracts.
 
-## 15. Cache miss thất bại: retry storm và negative caching
+## 15. Failed Cache Misses: Retry Storms and Negative Caching
 
-### 15.1. Khi leader lỗi, followers có thể cùng retry
+### 15.1. When the Leader Fails, Followers Can Retry Together
 
-Nếu single-flight leader gặp timeout, mọi follower nhận cùng exception. Nếu toàn bộ client ngay lập tức retry một key, một flight mới có thể khởi động, rồi lỗi, rồi retry, tạo **retry storm**.
+If a single-flight leader times out, every awaiting follower receives the exception. If all clients retry the key immediately, a new flight spawns, fails, and triggers a **retry storm**.
 
-Giảm thiểu bằng:
+Mitigate with:
 
-- Timeout và retry budget toàn request.
-- Exponential backoff kèm jitter, tránh tất cả client đồng loạt retry.
-- Circuit breaker khi Query Service/source đang lỗi.
-- Bulkhead để giới hạn source concurrency.
-- Bounded queue/wait time cho follower.
-- Metric về failure rate và thời gian chờ thay vì chỉ cache miss ratio.
-- Không cache một lỗi hạ tầng thành DTO “không tồn tại”.
+- End-to-end request timeouts and retry budgets.
+- Exponential backoff with jitter so clients never retry in lockstep.
+- Circuit breakers when Query Service / sources degrade.
+- Bulkheads bounding source concurrency.
+- Bounded queues/wait deadlines for followers.
+- Metrics for failure rates and wait times, not merely miss ratios.
+- Never caching infrastructure errors as "not found" DTOs.
 
-### 15.2. Negative caching không giống cache timeout
+### 15.2. Negative Caching Is Not a Cache for Timeouts
 
-Nếu source thật sự xác nhận một document ID không tồn tại, có thể cache marker `NOT_FOUND` trong 3–10 giây theo SLA để tránh nhiều miss lặp. Tuy nhiên:
+When the source confirms a document ID genuinely does not exist, caching a `NOT_FOUND` marker for 3–10 seconds per SLA can absorb repeated misses. However:
 
-- Negative cache phải chứa tenant đã xác thực trong key.
-- Phải evict marker khi document được tạo/publish.
-- Không cache 403/401, Query Service timeout, KV timeout hay decode error như NOT_FOUND.
-- Với SQL++ scan consistency chưa đáp ứng, query “rỗng tạm thời” do index lag **không** nên thành negative cache dài.
-- Nhóm input ngẫu nhiên có thể tạo rất nhiều negative keys, cần rate limit/key-cardinality budget.
+- Negative keys must include the authenticated tenant.
+- Evict the marker when the document is created or published.
+- Never cache 403/401, Query Service timeouts, KV timeouts, or decode errors as `NOT_FOUND`.
+- With SQL++ eventual scan consistency, temporarily empty results from index lag **must not** populate long negative caches.
+- Random SKU probes can explode key counts; enforce rate limits and key-cardinality budgets.
 
-### 15.3. Trường hợp 0/empty là giá trị hợp lệ
+### 15.3. When Zero / Empty Is a Valid Result
 
-Một category có thể có 0 sản phẩm. `CategorySummary(categoryId, 0, 0)` là **value hợp lệ**, khác `null` hay một exception. Nếu policy cache rỗng, request tiếp theo có thể hit mà không query SQL++; nếu dữ liệu vừa được thêm, cần evict/update đúng key.
+A category can legitimately contain 0 products. `CategorySummary(categoryId, 0, 0)` is a **valid value**, distinct from `null` or an exception. Caching empty summaries prevents repeated SQL++ hits while requiring eviction/update once products appear.
 
-Không dùng `@Cacheable(unless="#result == null")` cùng `sync=true`: Spring nêu rõ hai thuộc tính này không kết hợp được. Nếu method có thể không trả result, cần thiết kế typed result/provider null policy thích hợp.
+Never combine `@Cacheable(unless="#result == null")` with `sync=true`: Spring explicitly forbids combining them. When methods may return absent results under sync caching, use typed wrappers or provider-level null policies.
 
-## 16. Reactive và async: tránh chặn event loop để chờ single-flight
+## 16. Reactive and Async: Never Block Event Loops Waiting on Single-Flight
 
-Với `ReactiveCouchbaseOperations`, reactive repositories hoặc WebFlux, request không nên đứng chờ một `CompletableFuture.get()` blocking như ví dụ Java truyền thống.
+With `ReactiveCouchbaseOperations`, reactive repositories, or WebFlux, never block on `CompletableFuture.get()` like traditional blocking Java code.
 
-### 16.1. @Cacheable với Mono/Flux phụ thuộc Spring và provider
+### 16.1. `@Cacheable` with `Mono`/`Flux` Depends on Spring and Provider Versions
 
-Spring Framework thế hệ mới hỗ trợ `@Cacheable` với `CompletableFuture`, `Mono` và `Flux` theo một số điều kiện. Với `Mono`, nội dung emitted value có thể được cache; với `Flux`, Spring có thể gom toàn bộ emitted elements thành `List` trước khi cache.
+Modern Spring Framework supports `@Cacheable` on `CompletableFuture`, `Mono`, and `Flux` under specific conditions. For `Mono`, emitted values can be cached; for `Flux`, Spring may materialize all elements into a `List` before caching.
 
-Ví dụ **minh họa annotation**, chỉ dùng nếu provider hỗ trợ kiểu bất đồng bộ cần thiết:
+**Illustrative annotation example**, valid only if your provider supports the required async contract:
 
 ```java
 @Cacheable(
@@ -1142,17 +1142,17 @@ public reactor.core.publisher.Mono<CategorySummary> getReactive(
 }
 ```
 
-`reactiveSource` là service reactive được inject. Ví dụ này **không chứng minh** `CouchbaseCacheManager` của mọi Spring Data version hỗ trợ synchronized `CompletableFuture` retrieval. Cần test với đúng dependency và provider.
+`reactiveSource` is an injected reactive service. This snippet **does not prove** every Spring Data version's `CouchbaseCacheManager` supports synchronized `CompletableFuture` retrieval—verify against your exact dependencies.
 
-**Quan trọng theo tài liệu Spring:** Khi `@Cacheable(sync=true)` trên reactive method, cache có thể tự subscribe publisher để đồng bộ nạp giá trị; **Reactor Context của từng caller không được truyền như bình thường** vào việc compute. Với các method phụ thuộc security context/transaction context để quyết định kết quả, điều này có thể gây lỗi nghiêm trọng. Tenant, permission scope và mọi input ảnh hưởng giá trị phải được xác thực **trước cache** và đưa vào key theo contract; không chia sẻ publisher của caller A cho caller B chỉ vì họ có cùng SKU.
+**Critical caveat in Spring docs:** With `@Cacheable(sync=true)` on reactive methods, caching can subscribe to the publisher internally to coordinate computation; **individual callers' Reactor Context does not propagate normally** into computation. Methods relying on security or transaction context inside Reactor Context can break severely. Authenticate tenants, permissions, and all output-affecting inputs **before caching** and encode them in keys—never share caller A's publisher with caller B solely because they share an SKU.
 
-### 16.2. Không cache trực tiếp stream vô hạn
+### 16.2. Never Cache Unbounded Streams Directly
 
-Một `Flux` vô hạn hoặc rất lớn không phù hợp cơ chế gom list rồi cache; có thể gây memory growth, latency, tắc backpressure. Hãy materialize một read model hữu hạn (page/slice đã giới hạn) trước khi cache và đặt TTL/schema/version rõ ràng.
+An infinite or huge `Flux` cannot safely be collected into a list and cached without causing memory growth, latency spikes, and backpressure stalls. Materialize bounded read models (capped pages/slices) before caching with explicit TTLs and schemas.
 
-### 16.3. Reactive single-flight kiểu non-blocking
+### 16.3. Non-Blocking Reactive Single-Flight
 
-Một pattern local single-flight reactive có thể giữ `Mono<T>` đang chạy theo key và chia sẻ subscription:
+A local reactive single-flight pattern can retain an in-flight `Mono<T>` per key and share subscriptions:
 
 ```java
 package com.example.catalog.cache;
@@ -1182,65 +1182,65 @@ public final class ReactiveCategoryFlights {
 }
 ```
 
-**Ý nghĩa:** Trong **cùng JVM**, publisher của leader được chia sẻ khi các subscribers cùng tham gia. Phần `Mono.defer(supplier)` chỉ gọi supplier lúc subscribe; `Mono.cache()` chia sẻ kết quả/error cho những subscriber của cùng flight. Khi source kết thúc, `doFinally` xóa mapping, cho phép flight sau thử lại.
+**How it works:** Inside **one JVM**, concurrent subscribers share the leader's publisher. `Mono.defer(supplier)` delays execution until subscription; `Mono.cache()` shares the result or error across subscribers in that flight. Upon completion, `doFinally` removes the map entry so future misses can initiate fresh flights.
 
-**Giới hạn cần test:**
+**Caveats requiring tests:**
 
-- Phải đặt **re-check cache và reactive cache PUT** trong supplier **trước khi Mono hoàn tất**, nếu không follower có thể thấy result nhưng cache vẫn miss.
-- Một `Mono.cache()` có thể tiếp tục xử lý upstream khi downstream cancel; có thể tốn query ngay cả khi mọi HTTP request đã hủy. Cần timeout/cancellation policy.
-- Không chia sẻ một source Mono đọc security context của caller A cho caller B nếu kết quả/permission khác. Xác thực trước lookup; capture tenant/visibility đã xác thực trong key và supplier.
-- `inFlight` cần giới hạn số key, timeout và metric. `computeIfAbsent` ở đây **không** tạo distributed lock.
-- Operator `cache()` cũng memoize error cho **cùng Mono instance**; sau khi map được xóa, invocation mới có thể lập flight khác. Cần test lifecycle để tránh error storm.
-- Không `block()` hoặc dùng `Thread.sleep` trên Reactor event loop; dùng SDK reactive và bounded concurrency/backpressure.
+- Place **cache re-checks and reactive cache PUTs** inside the supplier **before the `Mono` completes**, or followers observe values while the cache remains empty.
+- `Mono.cache()` can keep running upstream even after downstream subscribers cancel, wasting queries if HTTP requests abort. Add explicit timeout and cancellation policies.
+- Never share a source `Mono` reading caller A's security context with caller B if outputs or permissions differ. Authorize before lookup and capture authenticated tenant/visibility in keys and suppliers.
+- Cap `inFlight` key counts, apply timeouts, and emit metrics. `computeIfAbsent` here **is not** a distributed lock.
+- `cache()` also memoizes errors for **that `Mono` instance**; once removed from the map, the next call starts a new flight. Test lifecycle behavior to prevent error storms.
+- Never call `block()` or `Thread.sleep` on Reactor event loops; use reactive SDK calls with bounded concurrency and backpressure.
 
-Đây là một **sketch điều phối**, không phải adapter reactive hoàn chỉnh của Spring Cache. Tùy business SLA, dùng operator như `timeout`, `onErrorResume` có phân loại lỗi và một async cache API được kiểm thử.
+This is a **coordination sketch**, not a full reactive Spring Cache adapter. Depending on business SLAs, layer `timeout`, categorized `onErrorResume`, and tested async cache APIs.
 
-## 17. L1/L2 cache và tác động của nhiều instance
+## 17. L1/L2 Caching and Multi-Instance Implications
 
-Một lựa chọn khác là hai tầng:
+Another architecture uses two tiers:
 
 ```text
 Request
   |
   v
-L1 local cache (mỗi pod, vd. Caffeine)
+L1 local cache (per pod, e.g., Caffeine)
   |
-  +-- hit -> trả DTO
+  +-- hit -> return DTO
   |
   +-- miss -> L2 shared cache (Couchbase)
                  |
-                 +-- hit -> warm L1 / trả DTO
+                 +-- hit -> warm L1 / return DTO
                  |
                  +-- miss -> source recompute -> put L2/L1
 ```
 
-**Lợi ích:** L1 tránh nhiều KV read tới shared cache, giảm latency và mạng cho key hot. Một local single-flight ở tầng L1 có thể gom các request trong pod.
+**Benefits:** L1 avoids KV round trips to the shared cache, cutting latency and network traffic on hot keys. Per-pod single-flight at L1 coalesces intra-pod misses.
 
-**Rủi ro:** Khi writer evict L2, L1 trên những pod khác **không tự bị xóa**. Nếu L1 có TTL dài, người dùng có thể tiếp tục nhận stale DTO, bất kể L2 đã được invalidated đúng. Cần event bus/invalidation fanout, TTL L1 ngắn hơn hoặc revision check.
+**Risks:** When a writer evicts L2, other pods' L1 caches **do not automatically clear**. Long L1 TTLs keep serving stale DTOs regardless of proper L2 invalidation. Mitigate via invalidation pub/sub fanout, much shorter L1 TTLs, or revision checks.
 
-### 17.1. Không ngộ nhận L1/L2 là stampede proof
+### 17.1. Never Mistake L1/L2 for Stampede-Proof
 
-Nếu cả L1 và L2 cùng cold, nhiều pod vẫn có thể đồng thời nạp source. Nếu L1 expiry trên nhiều pod trùng nhau, L2 có thể chịu đỉnh GET; nếu L2 cũng expiry, source chịu đỉnh query. Cần kiểm thử hai tầng như một hệ thống, không chỉ tối ưu từng tầng riêng.
+When both L1 and L2 start cold, multiple pods still hit the source simultaneously. Synchronized L1 expirations across pods trigger L2 GET bursts; synchronized L2 expirations hit the source. Test both tiers together as a coupled system.
 
-### 17.2. Phân biệt local lock, distributed lease và distributed cache
+### 17.2. Distinguishing Local Locks, Distributed Leases, and Distributed Caches
 
-| Thành phần | Phạm vi | Điều không được mặc định |
+| Component | Scope | Do Not Assume |
 | --- | --- | --- |
-| `synchronized`/local monitor | Một object/JVM | Các pod không chia sẻ monitor |
-| `ConcurrentHashMap<key,Future>` | Một JVM | Các JVM không thấy cùng future |
-| Caffeine local cache | Một JVM | Không tự invalidation pod khác |
-| Couchbase shared cache | Nhiều JVM qua KV backend | Không mặc nhiên có single-flight |
-| `@Cacheable(sync=true)` | Tùy cache provider | Không mặc nhiên cluster-wide |
-| Couchbase KV lock/lease | Cluster nếu protocol đúng | Không phải exactly-once/transaction |
-| Service-side request coalescing | Tùy proxy/gateway | Có thể gộp sai nếu thiếu tenant/security key |
+| `synchronized` / local monitor | One object/JVM | Pods share monitors |
+| `ConcurrentHashMap<key, Future>` | One JVM | Other JVMs share the future |
+| Caffeine local cache | One JVM | Auto-invalidation across pods |
+| Couchbase shared cache | Multiple JVMs via KV backend | Built-in single-flight |
+| `@Cacheable(sync=true)` | Depends on cache provider | Cluster-wide locking by default |
+| Couchbase KV lock/lease | Cluster-wide if protocol sound | Exactly-once or transactional guarantees |
+| Service-side request coalescing | Depends on proxy/gateway | Tenant/security isolation without explicit keys |
 
-## 18. Bộ kiểm thử concurrency và đánh giá hiệu quả
+## 18. Concurrency Test Suite and Effectiveness Evaluation
 
-### 18.1. Kịch bản 1 — một JVM, cùng hot key
+### 18.1. Scenario 1 — Single JVM, Same Hot Key
 
-Sử dụng bean `SlowCategorySummaryReader` ở phần 8, CacheManager thật và key test không được chia sẻ với production.
+Using `SlowCategorySummaryReader` from Section 8, a real `CacheManager`, and a dedicated test key isolated from production.
 
-Một JUnit 5 integration test dạng sau:
+Example JUnit 5 integration test:
 
 ```java
 package com.example.catalog;
@@ -1308,8 +1308,8 @@ class CacheStampedeIntegrationTest {
                                 category, 10, 1599000));
             }
 
-            // Đây là acceptance criterion nếu provider
-            // thực sự hỗ trợ synchronized loading trong JVM.
+            // Acceptance criterion if the provider
+            // genuinely supports synchronized loading within a JVM.
             assertThat(reader.loadCount()).isEqualTo(1);
 
         } finally {
@@ -1321,250 +1321,250 @@ class CacheStampedeIntegrationTest {
 }
 ```
 
-**Quan trọng:** Assertion `loadCount()==1` là **tiêu chí mong muốn cần kiểm chứng**, không phải cam kết trước về Couchbase provider. Test có thể fail chính vì `sync=true` chỉ là hint. Khi đó ghi nhận số loads thực, đánh giá lại giải pháp thay vì sửa test thành luôn PASS.
+**Important:** `loadCount() == 1` is an **acceptance criterion to verify**, not a guaranteed contract of the Couchbase provider. The test can fail precisely because `sync=true` is only a hint. When that happens, record actual load counts and upgrade your design rather than relaxing the assertion.
 
-Thread scheduling vẫn có độ biến thiên; với test yêu cầu deterministic, thêm hook/barrier trong loader và coordinator để chắc chắn mọi thread cùng vào cửa sổ miss trước khi leader được phép PUT. `Thread.sleep(300)` trong loader demo chỉ mô phỏng tải; production không ngủ nhân tạo.
+Thread scheduling still introduces variability; for deterministic tests, add barriers in the loader and coordinator ensuring all threads enter the miss window before the leader completes PUT. `Thread.sleep(300)` in the demo simulates load only; never sleep in production.
 
-### 18.2. Kịch bản 2 — nhiều key song song
+### 18.2. Scenario 2 — Many Keys in Parallel
 
-Chạy 24 request cho **24 category khác nhau**. Mong muốn:
+Run 24 concurrent requests for **24 distinct categories**. Expectations:
 
-- Không global serialize một request cho mọi category.
-- In-flight load count theo key không vượt kỳ vọng, nhưng tổng concurrency vẫn bị giới hạn bởi bulkhead.
-- Không xuất hiện deadlock khi một source query chậm.
-- Cache key chứa tenant/category đầy đủ, không chia sẻ DTO khác category.
+- Requests for different categories are not globally serialized.
+- Per-key in-flight loads stay bounded while total concurrency stays within the bulkhead.
+- Slow source queries never deadlock unrelated keys.
+- Keys include full tenant/category identity so DTOs never leak across categories.
 
-### 18.3. Kịch bản 3 — hai đến tám pod dùng cùng Couchbase cache
+### 18.3. Scenario 3 — Two to Eight Pods Sharing One Couchbase Cache
 
-Thiết lập N Spring Boot processes trỏ cùng bucket/scope/collection và cache name. Đồng bộ thời điểm gọi một hot key chưa có entry:
+Launch N Spring Boot processes targeting the same bucket/scope/collection and cache name. Synchronize requests for an uncached hot key:
 
-1. Evict test key trước khi đo.
-2. Mỗi pod nhận 20 request cùng thời điểm qua load generator.
-3. Ghi source compute count vào metric tập trung và phân biệt pod.
-4. So sánh `sync=false`, `sync=true`, local single-flight và distributed lease (nếu có).
-5. Xác minh cache value/TTL sau run, số eviction errors và request p95/p99.
-6. Lặp lại với một pod crash trong khi load hoặc lock lease hết hạn.
+1. Evict the test key beforehand.
+2. Send 20 concurrent requests to each pod using a load generator.
+3. Record source computation counts in centralized metrics tagged by pod.
+4. Compare `sync=false`, `sync=true`, local single-flight, and distributed leases (if used).
+5. Verify resulting cache values/TTLs, eviction error counts, and p95/p99 latencies.
+6. Repeat while killing a pod mid-load or letting a lease expire.
 
-**Đừng** đo bằng counter `AtomicInteger` của một pod rồi kết luận load count toàn cụm chỉ là 1. Cần metric nguồn tập trung hoặc cộng count từng pod.
+**Never** inspect a single pod's `AtomicInteger` and assume cluster-wide load count was 1. Aggregate centralized source metrics across all pods.
 
-### 18.4. Kịch bản 4 — leader lỗi giữa lúc nhiều follower chờ
+### 18.4. Scenario 4 — Leader Fails While Followers Wait
 
-Giả lập source read timeout sau khi các request đã vào flight:
+Simulate a source read timeout after followers enter the flight:
 
-- Mỗi follower có deadline hữu hạn; không thread nào chờ mãi.
-- In-flight map/lease được giải phóng hoặc hết hạn an toàn.
-- Request mới sau lỗi có thể retry theo backoff, không tạo retry storm.
-- Không lưu exception làm cache result dương/NOT_FOUND.
-- Không làm mất signal `InterruptedException` với thread blocking.
-- Không tự chuyển cache provider error thành source not-found.
+- Every follower has a finite deadline; no thread hangs forever.
+- In-flight map entries or leases clean up or expire safely.
+- Subsequent requests retry with backoff without sparking a retry storm.
+- Exceptions are never cached as positive DTOs or `NOT_FOUND`.
+- Blocking threads preserve `InterruptedException` status.
+- Cache provider errors never silently convert into source not-found.
 
-### 18.5. Kịch bản 5 — eviction đúng lúc loader chưa PUT
+### 18.5. Scenario 5 — Eviction Happens Before Loader Finishes PUT
 
-Dùng barrier/latch điều phối:
+Coordinate with latches/barriers:
 
 ```text
-A: miss, đọc source version V1, dừng trước PUT
-B: commit source V2, evict cache đúng key
-A: tiếp tục, PUT V1
+A: miss, reads source version V1, pauses before PUT
+B: commits source V2, evicts exact cache key
+A: resumes, PUTs V1
 C: cache hit V1 -> stale
 ```
 
-Test này chứng minh giới hạn của cả single-flight và afterCommit eviction, không phải lỗi của lệnh `@CacheEvict`. Khi business không chấp nhận stale, cần version fencing, đọc nguồn tại quyết định hoặc bỏ cache trên đường này.
+This demonstrates the limits of both single-flight and post-commit eviction, not a defect in `@CacheEvict`. When staleness is unacceptable, add version fencing, read source at decision points, or bypass caching on that path.
 
-### 18.6. Kịch bản 6 — TTL expiry và cache avalanche
+### 18.6. Scenario 6 — TTL Expiry and Cache Avalanche
 
-Chạy hai lượt:
+Run two passes:
 
-- Tạo 100 key trong một burst với TTL 45 giây; quan sát tỷ lệ miss và source QPS khi hết TTL.
-- Dùng staggered prewarm hoặc dynamic TTL jitter qua adapter; so sánh peak QPS, p95/p99, CPU và stale window.
+- Populate 100 keys in one burst with a 45-second TTL; observe miss rates and source QPS when TTL expires.
+- Apply staggered prewarming or adapter-driven dynamic TTL jitter; compare peak QPS, p95/p99, CPU, and staleness windows.
 
-**Không** bật TTL jitter chỉ trong tài liệu; xác minh physical expiry thực tế của cache entry trên Couchbase, kể cả `maxExpiry` bucket/collection.
+**Never** claim TTL jitter on paper only; verify actual Couchbase physical expirations including bucket/collection `maxExpiry`.
 
-### 18.7. Kịch bản 7 — cache outage và fail-open
+### 18.7. Scenario 7 — Cache Outage and Fail-Open
 
-Mô phỏng Couchbase cache GET timeout, đồng thời source SQL++ vẫn hoạt động (cần môi trường tách lỗi thực tế, vì nguồn/cache có thể cùng cluster):
+Simulate Couchbase cache GET timeouts while source SQL++ remains healthy (using fault injection that isolates cache failures when both share a cluster):
 
-- Nếu fail-open, source load concurrency phải bị giới hạn.
-- Không coi GET error là miss bình thường khi phân tích metric.
-- Nếu source cũng không khỏe, circuit breaker/bulkhead phải bảo vệ.
-- Không phát tán hàng nghìn retries không có jitter.
+- Under fail-open, bound source load concurrency strictly.
+- Keep GET errors separated from normal misses in metrics.
+- If the source also degrades, bulkheads and circuit breakers protect it.
+- Never fire thousands of unjittered retries.
 
-### 18.8. Ma trận kết quả test
+### 18.8. Test Outcome Matrix
 
-| Bối cảnh | Metric kỳ vọng | Thông điệp kiểm chứng |
+| Context | Expected Metric | Verification Insight |
 | --- | --- | --- |
-| `sync=false`, 1 pod | Load count có thể lớn hơn 1 | Spring Cache mặc định không single-flight |
-| `sync=true`, 1 pod | Đo thực tế, kỳ vọng giảm nếu provider hỗ trợ | Hint không phải guarantee |
-| Local single-flight, 1 pod | Một loader trong flight cùng key khi overlap đã được điều phối | Coordinator hoạt động trong JVM |
-| Local single-flight, 8 pod | Có thể tới nhiều loader tương ứng pod | Local không phải distributed |
-| Distributed lease, 8 pod | Có thể giảm cross-pod loads | TTL/lock failure vẫn cần test |
-| Burst nhiều key | Tổng source concurrency được giới hạn | Bulkhead hữu ích bên cạnh per-key |
-| Leader failure | Không deadlock, retry có giới hạn | Error hygiene |
-| Mutation trong cửa sổ load | Stale có thể tái xuất hiện | Concurrency correctness độc lập stampede |
-| Cache outage | Không làm source overload | Fail-open cần bulkhead/rate limit |
+| `sync=false`, 1 pod | Load count can exceed 1 | Default Spring Cache lacks single-flight |
+| `sync=true`, 1 pod | Measure live count; drops if provider supports | Hint is not a guarantee |
+| Local single-flight, 1 pod | 1 loader per overlapping key flight | In-JVM coordinator works |
+| Local single-flight, 8 pods | Up to 1 loader per pod | Local is not distributed |
+| Distributed lease, 8 pods | Cuts cross-pod loads | Still test TTL/lock failures |
+| Multi-key burst | Total source concurrency capped | Bulkhead complements per-key sync |
+| Leader failure | No deadlocks; bounded retries | Clean error hygiene |
+| Mutation during load window | Stale repopulation still possible | Consistency is separate from stampedes |
+| Cache outage | Source protected from overload | Fail-open requires bulkheads/rate limits |
 
-## 19. Observability và playbook khi hot key gây đỉnh tải
+## 19. Observability and Hot-Key Spike Runbook
 
-Các metric nên được phân nhóm theo cache name/schema version và operation, không gắn raw tenant/SKU/physical key làm label.
+Group metrics by cache name/schema version and operation—never expose raw tenant, SKU, or physical keys as labels.
 
-| Metric / tín hiệu | Vì sao cần? |
+| Metric / Signal | Why Needed |
 | --- | --- |
-| `cache_request_total{cache_name,outcome}` | Hit/miss/error; không gộp provider errors |
-| `cache_miss_rate` | Nhìn thấy spike sau expiry/evict/deploy |
-| `source_load_started_total` | Đếm số lần recomputation thực |
-| `source_load_inflight` | Đếm active source calls theo JVM/cụm |
-| `singleflight_leader_total` | Bao nhiêu request trở thành leader |
-| `singleflight_follower_total` | Bao nhiêu request được coalesced |
-| `singleflight_wait_seconds` | Follower chờ bao lâu, p95/p99 |
-| `singleflight_timeout_total` | Chờ lâu hơn deadline |
-| `bulkhead_rejected_total` | Source capacity bị giới hạn |
-| `lease_acquire_success_total` / conflict | Hiệu quả distributed coordination |
-| `lease_expired_while_loading_total` | Phát hiện lock TTL thiếu |
-| `cache_put_error_total` / `cache_evict_error_total` | Nạp thành công nhưng cache không giữ được |
-| `source_query_duration_seconds` | Chi phí nạp SQL++/KV thực tế |
-| `sdk_request_queue_depth` hoặc pending operations | Tìm bottleneck SDK/cluster |
-| `stale_served_total` và tuổi stale | Theo dõi SWR/stale-if-error |
-| `negative_cache_hit_total` | Biết 404 lặp lại đã được giảm tải |
-| `outbox_oldest_pending_age_seconds` | Nếu dùng event invalidation sau commit |
-| p95/p99 API latency và source QPS | Đánh đổi hiệu năng và độ đúng |
+| `cache_request_total{cache_name,outcome}` | Hit/miss/error; keep provider errors distinct |
+| `cache_miss_rate` | Spot spikes after expiry, evictions, deploys |
+| `source_load_started_total` | Count real recomputations |
+| `source_load_inflight` | Track active source calls per JVM/cluster |
+| `singleflight_leader_total` | How many requests led flights |
+| `singleflight_follower_total` | How many requests coalesced |
+| `singleflight_wait_seconds` | Follower wait duration p95/p99 |
+| `singleflight_timeout_total` | Waits exceeding follower deadline |
+| `bulkhead_rejected_total` | Source capacity rejections |
+| `lease_acquire_success_total` / conflict | Distributed coordination efficiency |
+| `lease_expired_while_loading_total` | Detects insufficient lock TTLs |
+| `cache_put_error_total` / `cache_evict_error_total` | Successful loads that failed caching/evicting |
+| `source_query_duration_seconds` | Actual SQL++/KV load cost |
+| `sdk_request_queue_depth` or pending ops | Pinpoint SDK/cluster bottlenecks |
+| `stale_served_total` and stale age | Monitor SWR / stale-if-error |
+| `negative_cache_hit_total` | Verify load shed on repeated 404s |
+| `outbox_oldest_pending_age_seconds` | Track post-commit invalidation backlog |
+| API p95/p99 latency and source QPS | Balance performance vs. correctness |
 
-Những metric này là **tên đề xuất**, không mặc nhiên được Spring Data Couchbase tạo sẵn. Dùng Micrometer/tracing của ứng dụng để instrument source call/flight/lease; xem Couchbase observability để đo Query Service/KV.
+These metric names are **suggestions**, not automatically emitted by Spring Data Couchbase. Instrument loaders, flights, and leases via Micrometer/tracing, and use Couchbase telemetry for Query Service and KV metrics.
 
-### 19.1. Phát hiện stampede theo hình dạng sự kiện
+### 19.1. Identifying Stampedes by Event Shape
 
-Một pattern thường gặp:
+Typical signature:
 
 ```text
 T0: hot key expires
 T0+0.1s: cache miss count spike
-T0+0.2s: source load inflight tăng mạnh
-T0+0.4s: SQL++ p99 tăng, retry/error xuất hiện
-T0+1.0s: cache PUT đầu tiên thành công
-T0+1.2s: miss count giảm, source load dần về baseline
+T0+0.2s: source load inflight rises sharply
+T0+0.4s: SQL++ p99 rises, retries/errors appear
+T0+1.0s: first cache PUT succeeds
+T0+1.2s: miss count drops, source load returns toward baseline
 ```
 
-Khi thấy pattern này, đừng chỉ thêm cache TTL lớn hơn. Xác minh request cùng key hay nhiều key; có provider error, expire đồng loạt hoặc cache prefix mismatch không.
+When you observe this pattern, do not blindly raise cache TTLs. Verify whether traffic hit one key or many keys, and rule out provider errors, synchronized expirations, or cache prefix mismatches.
 
-### 19.2. Playbook khi xảy ra đỉnh cache miss
+### 19.2. Runbook for Cache Miss Spikes
 
-1. Xác nhận cache name/keyspace và số lượng key bị ảnh hưởng; phân biệt **một hot key** với **nhiều key cold**.
-2. Kiểm tra rollout, eviction storm, cache clear, TTL change, collection maxExpiry và outage.
-3. So sánh cache miss với source load count: nếu một key có nhiều loads, đánh giá `sync=true`/single-flight.
-4. Xem CPU Query Service, index scan, SDK pending operations và latency nguồn.
-5. Nếu nguồn đang quá tải, giảm concurrency/admission, kiểm soát retries; không tạo thêm background jobs vô hạn.
-6. Nếu cache provider lỗi, phân biệt fail-open khỏi cache miss bình thường; giới hạn source fallback.
-7. Nếu chỉ một hot key, chọn local coalescing trước; chỉ thêm distributed lease khi đã đo lợi ích toàn cụm.
-8. Nếu nhiều key cùng expiry, stagger prewarm hoặc jitter per-entry khi có adapter đúng.
-9. Nếu phục vụ stale, xác minh hard limit, security policy và freshness SLA.
-10. Sau sự cố, thêm test hot-key expiry, leader timeout, multi-pod và mutation race vào pipeline.
+1. Confirm affected cache names/keyspaces and key counts; distinguish **one hot key** from **many cold keys**.
+2. Check recent rollouts, eviction storms, cache clears, TTL edits, collection `maxExpiry`, and outages.
+3. Compare cache misses against source load counts: if one key spawns many loads, evaluate `sync=true`/single-flight.
+4. Inspect Query Service CPU, index scans, SDK pending operations, and source latency.
+5. If the source is saturating, tighten concurrency/admission limits and throttle retries—never spawn unbounded background jobs.
+6. If the cache provider is erroring, distinguish fail-open from normal misses and bound fallback traffic.
+7. For a single hot key, apply local coalescing first; add distributed leases only when cluster-wide measurements justify them.
+8. When many keys expire together, stagger prewarming or apply per-entry jitter via a capable adapter.
+9. If serving stale responses, verify hard bounds, security policies, and freshness SLAs.
+10. Post-incident, add automated tests for hot-key expiry, leader timeouts, multi-pod races, and mutations.
 
-### 19.3. Không dùng khóa phân tán để che sai cache key
+### 19.3. Never Use Distributed Locks to Mask Broken Cache Keys
 
-Nếu `tenant A` và `tenant B` cùng SKU bị gán một key, distributed lock có thể đồng bộ rất tốt… để tất cả nhận **nhầm giá trị**. Authorization, tenant isolation, canonical key format và read model schema vẫn là điều kiện tiên quyết.
+If `tenant A` and `tenant B` sharing an SKU map to one key, distributed locks will synchronize cleanly—just to serve **the wrong tenant's value** to everyone. Authorization, tenant isolation, canonical key encoding, and read-model schemas remain prerequisites.
 
-### 19.4. Không tối ưu cache làm mất khả năng vận hành
+### 19.4. Do Not Over-Engineer Caches Beyond Operability
 
-Một hệ thống có cache L1, L2, lease, SWR, prewarm, bulkhead, outbox và retry có nhiều state machine. Chỉ thêm cơ chế sau khi đã đo bottleneck và có test failure. Khi source chỉ là KV lookup rất nhanh, cache trên cùng Couchbase cluster và lock thêm KV operations có thể kém hiệu quả hơn đọc nguồn trực tiếp.
+Combining L1, L2, distributed leases, SWR, prewarming, bulkheads, outboxes, and retries introduces many interacting state machines. Add complexity only after measuring bottlenecks and writing failure tests. When the source is already a fast KV lookup, adding Couchbase caching plus distributed KV locks can perform worse than reading the source directly.
 
-## 20. Checklist triển khai và bài thực hành
+## 20. Implementation Checklist and Hands-On Lab
 
-### 20.1. Checklist production
+### 20.1. Production Checklist
 
-- [ ] Biết hot key nào và source recomputation tốn bao nhiêu thời gian/CPU.
-- [ ] Phân biệt cache miss, provider error, expired entry, cached null và negative marker.
-- [ ] Key tách tenant, category, locale/visibility khi cần; auth được kiểm tra **trước cache hit**.
-- [ ] Cache value là read model có thể tái tạo; không có side effects không-idempotent trong loader.
-- [ ] Đã kiểm tra `CacheManager` thực sự là Couchbase và TTL/prefix/collection đúng.
-- [ ] `@Cacheable(sync=true)` chỉ dùng một cache, không có `unless` hay operation không tương thích.
-- [ ] Đã đo số loader cùng key trong một JVM và qua nhiều pod, không suy từ annotation.
-- [ ] Nếu có local single-flight, flight được cleanup cả khi lỗi/cancel; followers có deadline.
-- [ ] Source loader có timeout; caller không block vô hạn.
-- [ ] Global bulkhead/rate limit kiểm soát nhiều key khác nhau và cache outage.
-- [ ] Nếu dùng distributed lease, có TTL, CAS-based release, contender wait policy, crash tests và fencing review.
-- [ ] Không coi distributed lease là transaction/authorization/exactly-once guarantee.
-- [ ] TTL/jitter thực sự được áp cấp entry nếu nói có jitter; không chỉ đặt `entryExpiry` cố định.
-- [ ] Prewarming giới hạn QPS/concurrency và không gây cold-load storm riêng.
-- [ ] SWR (nếu dùng) có fresh/stale windows, physical expiry, error policy và business approval.
-- [ ] Evict after source mutation có đúng key; biết stale repopulation vẫn có thể xảy ra.
-- [ ] Negative caching không biến 403/timeout/index lag thành NOT_FOUND.
-- [ ] Reactive implementation không block event loop và tôn trọng Reactor Context/security.
-- [ ] L1/L2 eviction được phối hợp, không tự coi L2 evict làm L1 biến mất.
-- [ ] Có metric leader/follower/wait, source QPS, inflight, retry, error, p95/p99.
-- [ ] Có multi-pod, rollback, expiry burst và fault-injection tests.
+- [ ] Identify hot keys and measure source recomputation latency/CPU cost.
+- [ ] Separate cache misses, provider errors, expired entries, cached nulls, and negative markers.
+- [ ] Keys isolate tenant, category, locale/visibility as needed; auth runs **before cache hits**.
+- [ ] Cached values are recomputable read models; loaders contain zero non-idempotent side effects.
+- [ ] Verified active `CacheManager` is Couchbase-backed with proper TTL, prefix, and collection.
+- [ ] `@Cacheable(sync=true)` targets one cache only without `unless` or incompatible operations.
+- [ ] Measured actual per-key loader counts in one JVM and across pods rather than assuming from annotations.
+- [ ] Local single-flight (if used) cleans up flights on errors/cancellations and enforces follower deadlines.
+- [ ] Source loaders have timeouts; callers never block indefinitely.
+- [ ] Global bulkheads/rate limits protect against multi-key bursts and cache outages.
+- [ ] Distributed leases (if used) enforce TTLs, CAS-based releases, contender wait limits, crash tests, and fencing reviews.
+- [ ] Distributed leases are never treated as transactions, authorization, or exactly-once guarantees.
+- [ ] Per-entry TTL/jitter is genuinely implemented at the entry level if claimed—never assumed from static `entryExpiry`.
+- [ ] Prewarming caps QPS/concurrency so it does not trigger its own cold-load storm.
+- [ ] SWR (if used) defines fresh/stale windows, physical expirations, error policies, and business sign-off.
+- [ ] Evictions after source mutations target exact keys while accounting for possible stale repopulation.
+- [ ] Negative caching never masks 403/timeouts/index lag as `NOT_FOUND`.
+- [ ] Reactive implementations never block event loops and handle Reactor Context/security safely.
+- [ ] L1/L2 eviction is coordinated rather than assuming L2 evictions clear pod-local L1 caches.
+- [ ] Metrics track leaders, followers, wait times, source QPS, inflight loads, retries, errors, and p95/p99.
+- [ ] Tests cover multi-pod runs, rollbacks, expiry bursts, and fault injection.
 
-### 20.2. Bài thực hành
+### 20.2. Hands-On Lab
 
-Chỉ dùng Couchbase test cluster, bucket `appdata`, scope `catalog` và `cache`, các collection nguồn/cache/lease riêng phù hợp. Không thử khóa, clear hay fault injection trên production.
+Use a Couchbase test cluster only with bucket `appdata`, scopes `catalog` and `cache`, and dedicated source/cache/lease collections. Never run locking tests, clears, or fault injection in production.
 
-1. **Tái hiện stampede:** Cho 50 thread cùng gọi một key cache chưa có với `sync=false`; đếm source loads.
-2. **Bật synchronized cache:** Thử `sync=true`; đo lại count và ghi rõ provider version cùng phạm vi bảo đảm.
-3. **Hạn chế annotation:** Cố ý cấu hình `sync=true` cùng `unless` trong test riêng; ghi nhận lỗi và sửa policy.
-4. **Nhiều key:** Cho 24 category khác nhau cùng miss, đo tổng inflight.
-5. **Local single-flight:** Viết `CategorySingleFlight`; chứng minh các request cùng key dùng chung loader trong một JVM.
-6. **Double-check:** Tạo tình huống entry vừa được put trước khi request vào flight; xác nhận không load nguồn lần nữa.
-7. **Follower timeout:** Cho leader chậm hơn deadline follower; xác nhận follower không bị treo mãi.
-8. **Leader error:** Ném exception từ source, kiểm tra flight cleanup và retry budget.
-9. **Bulkhead:** Giới hạn 16 source calls đồng thời; tăng nhiều unique keys, đo rejection/queue.
-10. **Tenant isolation:** Hai tenant cùng category ID không được chia flight hoặc cache value nếu result khác nhau.
-11. **Prefix/TTL:** Xác minh physical cache keyspace và expiry chính xác trên Couchbase test.
-12. **Cross-pod:** Chạy 3–8 app instances cùng hot key, đếm loader trên toàn cụm.
-13. **Distributed lease:** Implement riêng trên collection `cache_locks.leases` với insert-only, TTL và CAS release.
-14. **Crash leader:** Kết thúc process leader giữa load; contender phải retry sau lease TTL và không spin vô hạn.
-15. **Lease expiry giữa load:** Cho leader A chạy lâu hơn TTL, B acquire sau expiry; quan sát duplicate load.
-16. **CAS release:** Đảm bảo leader A không xóa lock mới của B sau khi lease A hết.
-17. **Jitter:** Trên adapter hỗ trợ dynamic expiry, so sánh peak QPS của 100 key đồng TTL với jitter.
-18. **Prewarm:** Làm nóng top keys bằng một job có concurrency limit; kiểm tra không tạo cache avalanche mới.
-19. **SWR:** Tạo envelope freshUntil/staleUntil; xác nhận stale chỉ được trả trong hard window.
-20. **Stale-if-error:** Source timeout; kiểm tra chỉ cho fallback stale ở read model được phép, không checkout/authorization.
-21. **Negative caching:** Với SKU không có, lưu marker TTL ngắn; sau create evict đúng key, không cache 403/500.
-22. **Mutation race:** Leader đọc V1, writer commit V2 và evict, leader put V1; xác nhận stampede control không tự làm mới dữ liệu.
-23. **Reactive:** Thử Mono-based single-flight, error/cancellation, Reactor Context và backpressure; không `block()` trên event loop.
-24. **L1/L2:** Tạo cache local + Couchbase shared; evict L2 và chứng minh L1 cần invalidation riêng.
-25. **Outage:** Cho cache GET lỗi nhưng nguồn còn chạy; đo fail-open source concurrency và bulkhead.
-26. **SLO report:** Báo cáo hit ratio, source loads/miss, leaders/followers, latency p95/p99, CPU và error rate trước/sau.
-27. **Thảo luận thiết kế:** Với chỉ một KV lookup cực nhanh, tính chi phí của local lock, distributed lease và việc **bỏ cache**.
-28. **Runbook:** Viết quy trình xử lý hot-key stampede cho multi-instance production, có rollback.
+1. **Reproduce stampede:** Have 50 threads call an uncached key with `sync=false`; count source loads.
+2. **Enable synchronized cache:** Switch to `sync=true`; re-measure load counts and document provider version and observed guarantees.
+3. **Annotation limits:** Deliberately pair `sync=true` with `unless` in an isolated test; observe the error and fix the policy.
+4. **Multiple keys:** Miss 24 distinct categories concurrently and measure total in-flight executions.
+5. **Local single-flight:** Implement `CategorySingleFlight` and prove concurrent same-key requests share one loader in a JVM.
+6. **Double-check:** Arrange for an entry to be put right before a thread enters the flight; confirm the source does not reload.
+7. **Follower timeout:** Make the leader slower than the follower deadline; verify followers fail cleanly without hanging.
+8. **Leader error:** Throw an exception from the source; verify flight cleanup and retry budgets.
+9. **Bulkhead:** Cap concurrent source calls at 16; send bursts across many unique keys and measure rejections/queuing.
+10. **Tenant isolation:** Ensure two tenants sharing a category ID never share flights or cached values when results differ.
+11. **Prefix/TTL:** Verify physical cache keyspaces and actual expirations in the Couchbase test cluster.
+12. **Cross-pod:** Run 3–8 app instances against the same hot key and sum loader counts cluster-wide.
+13. **Distributed lease:** Build an insert-only lease with TTL and CAS release in `cache_locks.leases`.
+14. **Leader crash:** Kill a leader mid-load; verify contenders retry safely after lease TTL without busy-spinning.
+15. **Lease expiry mid-load:** Let leader A exceed the lease TTL so B acquires after expiry; observe duplicate loads.
+16. **CAS release:** Verify leader A cannot delete B's newer lock after A's lease expired.
+17. **Jitter:** Using an adapter supporting dynamic expiry, compare peak QPS of 100 keys sharing a TTL vs. jittered TTLs.
+18. **Prewarm:** Warm top keys via a concurrency-limited job and ensure it avoids creating a new avalanche later.
+19. **SWR:** Build an envelope with `freshUntil`/`staleUntil` and verify stale responses serve only inside the hard window.
+20. **Stale-if-error:** Force a source timeout and allow stale fallback only for approved read models, never checkout or auth.
+21. **Negative caching:** Store short-TTL markers for absent SKUs, evict on create, and never cache 403/500.
+22. **Mutation race:** Leader reads V1, writer commits V2 and evicts, leader puts V1; confirm stampede control does not prevent stale repopulation.
+23. **Reactive:** Test `Mono`-based single-flight, error/cancellation handling, Reactor Context, and backpressure without `block()` on event loops.
+24. **L1/L2:** Combine a local cache with Couchbase L2; evict L2 and prove L1 requires separate invalidation.
+25. **Outage:** Fail cache GETs while the source remains up; measure fail-open concurrency and bulkhead behavior.
+26. **SLO report:** Report hit ratio, source loads/miss, leaders/followers, p95/p99 latency, CPU, and error rates before vs. after.
+27. **Design review:** For a single ultra-fast KV lookup, compare costs of local locks, distributed leases, and **not caching at all**.
+28. **Runbook:** Write an operational runbook for multi-instance hot-key stampedes including rollback steps.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Cache stampede khác cache miss thông thường như thế nào?
-2. Vì sao một hot key TTL 45 giây vẫn có thể gây hàng trăm truy vấn nguồn trùng?
-3. Vì sao latency nguồn tăng có thể làm stampede tự khuếch đại?
-4. `@Cacheable(sync=true)` hoạt động qua API nào và có những hạn chế gì?
-5. Vì sao `CouchbaseCache.get(key, Callable)` không chứng minh distributed lock?
-6. Tại sao số loader toàn cụm quan trọng hơn counter riêng một pod?
-7. Local single-flight dùng `putIfAbsent` và future chia sẻ kết quả ra sao?
-8. Vì sao cần double-check cache sau khi vào flight?
-9. Leader lỗi hoặc timeout phải cleanup gì?
-10. Nếu 5.000 key khác nhau miss, per-key single-flight có đủ giảm tải không?
-11. Bulkhead khác rate limiter và circuit breaker ở đâu?
-12. Distributed lease dùng insert-only, TTL và CAS release để bảo vệ điều gì?
-13. Lease hết trong lúc leader load thì có thể có những vấn đề nào?
-14. Vì sao CAS của lock không phải một fencing token toàn cục có thứ tự?
-15. TTL jitter giúp nhiều key hay một hot key?
-16. `entryExpiry(Duration)` có tự hỗ trợ jitter từng entry không?
-17. SWR cần hai time windows và physical expiry như thế nào?
-18. Vì sao không được phục vụ stale giá checkout hoặc dữ liệu phân quyền?
-19. Single-flight có tự giải quyết stale repopulation sau `@CacheEvict` không?
-20. Reactive `sync=true` có rủi ro gì với Reactor Context?
-21. L1 local cache có tự bị invalidation khi L2 Couchbase evict không?
-22. Negative-cache một timeout nguồn thành NOT_FOUND gây hậu quả gì?
-23. Khi cache và source cùng cluster, distributed lock có thể làm hiệu năng tệ hơn như thế nào?
-24. Những metric nào chứng minh một biện pháp chống stampede thực sự hữu ích?
+1. How does a cache stampede differ from a normal cache miss?
+2. Why can a hot key with a 45-second TTL still trigger hundreds of duplicate source queries?
+3. Why does rising source latency make stampedes self-amplify?
+4. Which API backs `@Cacheable(sync=true)`, and what are its restrictions?
+5. Why does `CouchbaseCache.get(key, Callable)` not prove distributed locking?
+6. Why do cluster-wide loader counts matter more than a single pod's counter?
+7. How does local single-flight use `putIfAbsent` and futures to share results?
+8. Why is a cache double-check needed after entering a flight?
+9. What cleanup must run when a leader fails or times out?
+10. If 5,000 distinct keys miss at once, is per-key single-flight enough to protect the source?
+11. How does a bulkhead differ from a rate limiter and a circuit breaker?
+12. What do insert-only writes, TTLs, and CAS releases each protect in a distributed lease?
+13. What goes wrong if a lease expires while the leader is still loading?
+14. Why is a lock's CAS not a globally ordered fencing token?
+15. Does TTL jitter help many distinct keys or one single hot key?
+16. Does `entryExpiry(Duration)` support per-entry jitter out of the box?
+17. How do SWR's two time windows and physical expiry relate?
+18. Why must stale checkout prices or authorization state never be served?
+19. Does single-flight solve stale repopulation after `@CacheEvict` on its own?
+20. What risk does reactive `sync=true` carry regarding Reactor Context?
+21. Does an L1 local cache automatically invalidate when L2 Couchbase is evicted?
+22. What happens if a source timeout is negative-cached as `NOT_FOUND`?
+23. When cache and source share a cluster, how can distributed locking worsen performance?
+24. Which metrics prove a stampede mitigation is genuinely effective?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Framework — Declarative Annotation-based Caching và Synchronized Caching](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
-- [Spring Framework — Cacheable.sync Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/annotation/Cacheable.html).
-- [Spring Framework — Cache API get(key, Callable)](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/Cache.html).
+- [Spring Framework — Declarative Annotation-based Caching and Synchronized Caching](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
+- [Spring Framework — `Cacheable.sync` Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/annotation/Cacheable.html).
+- [Spring Framework — Cache API `get(key, Callable)`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/Cache.html).
 - [Spring Data Couchbase — Caching](https://docs.spring.io/spring-data/couchbase/reference/couchbase/caching.html).
-- [Spring Data Couchbase — CouchbaseCache Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCache.html).
-- [Spring Data Couchbase — CouchbaseCacheConfiguration Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
-- [Spring Data Couchbase — CouchbaseCacheManager Builder](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
-- [Spring Boot — Caching và Couchbase Cache Manager](https://docs.spring.io/spring-boot/reference/io/caching.html).
+- [Spring Data Couchbase — `CouchbaseCache` Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCache.html).
+- [Spring Data Couchbase — `CouchbaseCacheConfiguration` Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
+- [Spring Data Couchbase — `CouchbaseCacheManager` Builder](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
+- [Spring Boot — Caching and Couchbase Cache Manager](https://docs.spring.io/spring-boot/reference/io/caching.html).
 - [Couchbase Java SDK — Key/Value operations, expiry, CAS](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
-- [Couchbase Java SDK — Collection.insert và Collection.remove](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html).
+- [Couchbase Java SDK — `Collection.insert` and `Collection.remove`](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Collection.html).
 - [Couchbase Java SDK — SQL++ queries, consistency](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html).
-- [Project Reactor — Mono.cache and reactive composition](https://projectreactor.io/docs/core/release/reference/).
+- [Project Reactor — `Mono.cache` and reactive composition](https://projectreactor.io/docs/core/release/reference/).
 
-> **Lưu ý phạm vi và phiên bản:** Cơ chế `@Cacheable(sync=true)`, cách `CouchbaseCache.get(key, Callable)` đồng bộ thực sự, hỗ trợ async/reactive và thứ tự cache write phụ thuộc Spring Framework, Spring Data Couchbase và SDK version. Mã điều phối/lease trong bài là ví dụ học tập, **chưa phải distributed locking library hoàn chỉnh**; cần integration tests với nhiều JVM, crash/retry và security review trước production. Bài đã được biên soạn ở **STEP 4**; chưa thay thế vòng đánh giá chuyên môn **Content QA STEP 6** hoặc phép đo tải và kiểm thử consistency trong môi trường đại diện.
+> **Scope and version note:** `@Cacheable(sync=true)`, exact `CouchbaseCache.get(key, Callable)` synchronization behavior, async/reactive support, and cache write ordering depend on Spring Framework, Spring Data Couchbase, and SDK versions. Coordinator and lease code here is educational and **not a production-ready distributed locking library**; run multi-JVM integration tests, crash/retry tests, and security reviews before production. This lesson completes **STEP 4** authoring and does not replace **Content QA STEP 6** or load/consistency testing in a representative environment.

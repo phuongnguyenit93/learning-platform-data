@@ -1,39 +1,39 @@
-# Chạy trong container có hoặc không cấp terminal tương tác
+# Running in a Container With or Without an Interactive Terminal
 
-Một ứng dụng Spring Shell có thể được phân phối dưới dạng container image và chạy theo hai cách: mở một phiên REPL để người dùng gõ nhiều command, hoặc thực thi một command/script rồi kết thúc để phục vụ CI, cron hay pipeline dữ liệu. Cùng một image có thể hỗ trợ cả hai kiểu chạy nếu cấu hình shell runner và cách truyền input/output phù hợp.
+A Spring Shell application can be distributed as a container image and run in two ways: opening a REPL session for users to type multiple commands, or executing a single command/script and exiting for CI, cron jobs, or data pipelines. The same image can support both modes if the shell runners and input/output wiring are configured properly.
 
-Khi chạy trong Docker, cần phân biệt hai lớp cấu hình. Docker quyết định container có nhận `STDIN` và có pseudo-terminal (TTY) hay không. Spring Shell quyết định dùng runner tương tác, runner non-interactive hay runner chạy script. `-it` giúp nối terminal của máy host vào container, nhưng tự nó không bật interactive runner của Spring Shell. Ngược lại, bật interactive runner trong ứng dụng không thể tạo ra bàn phím hoặc TTY nếu container không được cấp các luồng đó.
+When running in Docker, two configuration layers must be distinguished. Docker determines whether the container receives `STDIN` and has a pseudo-terminal (TTY). Spring Shell determines whether to use the interactive runner, non-interactive runner, or script runner. `-it` attaches the host terminal to the container, but by itself does not enable Spring Shell's interactive runner. Conversely, enabling the interactive runner inside the application cannot conjure a keyboard or TTY if the container is not allocated those streams.
 
-Bài viết dùng Spring Shell 3.4.x, Spring Boot và Docker/OCI. Các ví dụ tập trung vào image cho ứng dụng CLI, `ENTRYPOINT`, `STDIN`/`STDOUT`/`STDERR`, TTY, interactive/non-interactive/script runner, mã thoát và vòng đời container.
+This article uses Spring Shell 3.4.x, Spring Boot, and Docker/OCI. Examples focus on CLI container images, `ENTRYPOINT`, `STDIN`/`STDOUT`/`STDERR`, TTY, interactive/non-interactive/script runners, exit codes, and container lifecycle.
 
-## Ba khái niệm cần tách biệt
+## Three Concepts to Separate
 
-Một ứng dụng terminal có ba yếu tố liên quan nhưng không đồng nghĩa:
+A terminal application involves three related but non-equivalent factors:
 
-1. **STDIN** là luồng dữ liệu đầu vào. Docker `-i` giữ luồng này mở để container nhận dữ liệu từ bàn phím hoặc pipe.
-2. **TTY/PTY** là terminal giả lập. Docker `-t` cấp pseudo-terminal để chương trình sử dụng tính năng như điều khiển con trỏ, resize, màu sắc và tắt echo khi nhập bí mật.
-3. **Interaction mode** là chế độ chạy của Spring Shell. Interactive runner giữ REPL hoạt động qua nhiều command; non-interactive runner chạy command được truyền lúc khởi động rồi kết thúc; script runner đọc một file lệnh rồi kết thúc.
+1. **STDIN** is the input data stream. Docker `-i` keeps this stream open so the container can receive input from a keyboard or pipe.
+2. **TTY/PTY** is a pseudo-terminal. Docker `-t` allocates a pseudo-terminal so programs can use features like cursor control, resizing, colors, and disabling echo when entering secrets.
+3. **Interaction mode** is Spring Shell's execution mode. The interactive runner keeps a REPL running across multiple commands; the non-interactive runner runs a command passed at startup and exits; the script runner reads a command file and exits.
 
-| Cấu hình Docker | STDIN | Có PTY | Cách dùng thường gặp |
+| Docker Configuration | STDIN | PTY Present | Common Use Case |
 | --- | --- | --- | --- |
-| Không có `-i`, không có `-t` | Không giữ mở | Không | Một command hoặc job chạy trong CI |
-| `-i` | Giữ mở | Không | Pipe dữ liệu hoặc nhận input văn bản không cần terminal |
-| `-t` | Không bảo đảm có input | Có | Chương trình cần định dạng terminal nhưng không cần nhập |
-| `-it` | Giữ mở | Có | Phiên REPL tương tác qua bàn phím |
+| Neither `-i` nor `-t` | Not kept open | No | Single command or job running in CI |
+| `-i` | Kept open | No | Piping data or receiving text input without a terminal |
+| `-t` | Input not guaranteed | Yes | Programs needing terminal formatting without input |
+| `-it` | Kept open | Yes | Interactive keyboard REPL session |
 
-Vì vậy, hãy chọn Docker flags theo cách container nhận input, rồi chọn Spring Shell runner theo mục tiêu của tiến trình. Một container không có TTY vẫn có thể chạy command non-interactive thành công; một container có TTY vẫn có thể chạy một command rồi thoát nếu ứng dụng được cấu hình như vậy.
+Therefore, choose Docker flags based on how the container receives input, then choose the Spring Shell runner based on the process's goal. A container without a TTY can still run non-interactive commands successfully; a container with a TTY can still run a single command and exit if the application is configured that way.
 
-## Cấu hình runner của Spring Shell 3.4.x
+## Configuring Spring Shell 3.4.x Runners
 
-Spring Shell 3.4.x có ba runner chính:
+Spring Shell 3.4.x has three primary runners:
 
-| Runner | Vai trò | Cấu hình |
+| Runner | Role | Configuration |
 | --- | --- | --- |
-| `InteractiveShellRunner` | Khởi động REPL và chờ người dùng nhập nhiều command | `spring.shell.interactive.enabled=true` |
-| `NonInteractiveShellRunner` | Thực thi command từ đối số tiến trình rồi kết thúc | `spring.shell.noninteractive.enabled=true` |
-| `ScriptShellRunner` | Đọc file script được truyền dưới dạng đối số bắt đầu bằng `@` rồi kết thúc | `spring.shell.script.enabled=true` |
+| `InteractiveShellRunner` | Starts the REPL and waits for the user to enter multiple commands | `spring.shell.interactive.enabled=true` |
+| `NonInteractiveShellRunner` | Executes a command from process arguments and exits | `spring.shell.noninteractive.enabled=true` |
+| `ScriptShellRunner` | Reads a script file passed as an argument starting with `@` and exits | `spring.shell.script.enabled=true` |
 
-Từ Spring Shell 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Interactive và script runner mặc định không được bật. Vì vậy, nếu muốn cùng một image hỗ trợ cả REPL lẫn chạy batch, hãy bật các runner cần thiết trong cấu hình ứng dụng:
+Starting with Spring Shell 3.3.x, only `NonInteractiveShellRunner` is enabled by default. The interactive and script runners are disabled by default. Therefore, if you want the same image to support both a REPL and batch runs, enable the needed runners in the application configuration:
 
 ```yaml
 spring:
@@ -46,9 +46,9 @@ spring:
       enabled: true
 ```
 
-`noninteractive.enabled` mặc định là `true` trong cấu hình auto-configuration 3.4.x, nhưng ghi rõ trong cấu hình triển khai giúp người vận hành thấy được chủ đích. Nếu image chỉ được dùng cho batch, có thể giữ interactive runner tắt để giảm khả năng một lệnh thiếu đối số làm tiến trình chờ prompt.
+`noninteractive.enabled` defaults to `true` in 3.4.x auto-configuration, though stating it explicitly in deployment config makes the intent clear to operators. If the image is used strictly for batch jobs, you can keep the interactive runner disabled to reduce the chance that a command missing arguments hangs waiting at a prompt.
 
-Spring Shell 3.4.x cũng cung cấp `ShellContext` để đọc chế độ và khả năng terminal:
+Spring Shell 3.4.x also provides `ShellContext` to read the mode and terminal capabilities:
 
 ```java
 import org.springframework.shell.context.ShellContext;
@@ -64,7 +64,7 @@ public class RuntimeCommands {
         this.shellContext = shellContext;
     }
 
-    @ShellMethod(key = "runtime mode", value = "Hiển thị chế độ chạy hiện tại")
+    @ShellMethod(key = "runtime mode", value = "Display the current execution mode")
     public String mode() {
         return "interaction=" + shellContext.getInteractionMode()
                 + ", pty=" + shellContext.hasPty();
@@ -72,11 +72,11 @@ public class RuntimeCommands {
 }
 ```
 
-`getInteractionMode()` cho biết shell đang ở `INTERACTIVE` hay `NONINTERACTIVE`. `hasPty()` cho biết terminal có pseudo-terminal hay không. Hai giá trị này có thể khác nhau: một command có thể chạy non-interactive trong một phiên có TTY, hoặc shell interactive có thể được khởi chạy trong môi trường không có PTY. Không dùng riêng `hasPty()` để suy ra runner đang hoạt động.
+`getInteractionMode()` indicates whether the shell is in `INTERACTIVE` or `NONINTERACTIVE`. `hasPty()` indicates whether the terminal has a pseudo-terminal. These two values can differ: a command can run non-interactively in a session with a TTY, or an interactive shell can be started in an environment without a PTY. Do not use `hasPty()` alone to infer which runner is active.
 
-## Đóng gói ứng dụng thành Docker image
+## Packaging the Application as a Docker Image
 
-Một container CLI thường chỉ cần JRE và executable JAR. Multi-stage build giữ Maven và mã nguồn ở build stage, còn image cuối chỉ chứa runtime và JAR.
+A CLI container typically only needs a JRE and the executable JAR. A multi-stage build keeps Maven and source code in the build stage, while the final image contains only the runtime and JAR.
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -99,17 +99,17 @@ USER app:app
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Thay `spring-shell-app.jar` bằng tên artifact thực tế của dự án. JDK ở build stage và JRE ở runtime stage phải tương thích với `maven.compiler.release`/Java version mà ứng dụng sử dụng. Với Maven multi-module, cần copy các POM/module cần thiết trước khi chạy `mvn package`.
+Replace `spring-shell-app.jar` with your project's actual artifact name. The JDK in the build stage and the JRE in the runtime stage must be compatible with `maven.compiler.release`/the Java version used by the application. For multi-module Maven builds, copy the required POMs/modules before running `mvn package`.
 
-Một số điểm trong Dockerfile:
+Key points in the Dockerfile:
 
-- `ENTRYPOINT` dùng exec form (mảng JSON), để JVM trở thành tiến trình chính trong container và nhận signal từ Docker.
-- `USER app:app` chạy ứng dụng bằng user không phải root.
-- Không cần `EXPOSE` nếu ứng dụng chỉ là CLI và không mở cổng mạng.
-- Không đưa file script, dữ liệu đầu vào hoặc credential vào image nếu chúng thay đổi theo môi trường; mount hoặc truyền chúng khi chạy.
-- `mvn package` chạy các test gắn với lifecycle trước khi tạo artifact. Có thể tách test và image build trong CI, nhưng không nên bỏ qua kiểm thử mà không có một bước xác minh tương đương.
+- `ENTRYPOINT` uses exec form (JSON array) so the JVM becomes the container's main process and receives signals from Docker.
+- `USER app:app` runs the application as a non-root user.
+- `EXPOSE` is unnecessary if the application is strictly a CLI and opens no network ports.
+- Do not bake scripts, input data, or credentials into the image if they vary by environment; mount or pass them at runtime.
+- `mvn package` runs lifecycle-bound tests before building the artifact. You can separate testing and image building in CI, but do not skip tests without an equivalent verification step.
 
-Nên loại file build và thông tin phát triển khỏi build context bằng `.dockerignore`:
+Exclude build artifacts and development files from the build context using `.dockerignore`:
 
 ```text
 .git
@@ -119,62 +119,62 @@ target
 *.log
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t spring-shell-cli:1.0 .
 ```
 
-Nếu dùng registry để phân phối, gắn tag theo registry/project/version rồi push:
+If using a registry for distribution, tag by registry/project/version and push:
 
 ```bash
 docker tag spring-shell-cli:1.0 registry.example.com/tools/spring-shell-cli:1.0
 docker push registry.example.com/tools/spring-shell-cli:1.0
 ```
 
-Máy chạy image có thể `docker pull` image theo tag đã phát hành. Dùng tag version cụ thể cho quy trình production; tag `latest` không đủ để tái tạo chính xác một lần chạy cũ.
+Machines running the image can `docker pull` it by the published tag. Use specific version tags for production workflows; the `latest` tag is insufficient to reproduce a past run reliably.
 
-## `ENTRYPOINT`, `CMD` và đối số command
+## `ENTRYPOINT`, `CMD`, and Command Arguments
 
-Với image dùng như một executable CLI, `ENTRYPOINT` cố định JVM và JAR:
+For an image used as an executable CLI, `ENTRYPOINT` fixes the JVM and JAR:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Đối số đặt sau tên image trong `docker run` được nối vào exec-form `ENTRYPOINT`. Vì vậy:
+Arguments placed after the image name in `docker run` are appended to the exec-form `ENTRYPOINT`. Thus:
 
 ```bash
 docker run --rm spring-shell-cli:1.0 artifact download --source /data/input.csv
 ```
 
-về cơ bản chạy:
+effectively runs:
 
 ```bash
 java -jar /app/app.jar artifact download --source /data/input.csv
 ```
 
-Spring Shell nhận các đối số và `NonInteractiveShellRunner` thực thi command. Container kết thúc khi command kết thúc. Không cần mở TTY hoặc giữ STDIN cho trường hợp này.
+Spring Shell receives the arguments and `NonInteractiveShellRunner` executes the command. The container exits when the command finishes. Neither a TTY nor an open STDIN stream is needed here.
 
-Có thể dùng `CMD` để cung cấp đối số mặc định có thể ghi đè, nhưng tránh đặt một command nghiệp vụ cụ thể làm mặc định nếu image được dùng cho nhiều command. Khi người dùng truyền command khác trong `docker run`, phần `CMD` bị thay thế còn exec-form `ENTRYPOINT` vẫn được giữ.
+You can use `CMD` to supply overridable default arguments, but avoid setting a specific business command as the default if the image serves multiple commands. When a user passes another command in `docker run`, the `CMD` portion is replaced while the exec-form `ENTRYPOINT` is preserved.
 
-Không dùng shell-form `ENTRYPOINT` như sau:
+Avoid shell-form `ENTRYPOINT` like this:
 
 ```dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ```
 
-Shell form chạy thông qua `/bin/sh -c`; tiến trình Java có thể không trở thành PID 1 và có thể không nhận trực tiếp signal `SIGTERM` khi Docker dừng container. Nếu cần script khởi động, script phải kết thúc bằng `exec java -jar /app/app.jar "$@"` để thay shell bằng JVM.
+Shell form runs through `/bin/sh -c`; the Java process may not become PID 1 and may not receive `SIGTERM` directly when Docker stops the container. If a startup script is needed, it must end with `exec java -jar /app/app.jar "$@"` to replace the shell with the JVM.
 
-## Chạy REPL với terminal tương tác
+## Running a REPL with an Interactive Terminal
 
-Khi người dùng cần mở prompt và gõ nhiều command, bật interactive runner trong cấu hình Spring Shell và chạy container ở foreground với cả `-i` và `-t`:
+When users need to open a prompt and type multiple commands, enable the interactive runner in Spring Shell's configuration and run the container in the foreground with both `-i` and `-t`:
 
 ```bash
 docker run --rm -it --name spring-shell spring-shell-cli:1.0
 ```
 
-Ví dụ phiên làm việc:
+Example session:
 
 ```text
 shell:> help
@@ -183,11 +183,11 @@ shell:> artifact list
 shell:> quit
 ```
 
-`-i` giữ STDIN mở để JLine nhận phím. `-t` cấp pseudo-terminal để có line editing, cursor, resize, màu sắc và các tính năng terminal khác. `--rm` xóa container sau khi người dùng thoát.
+`-i` keeps STDIN open so JLine receives keystrokes. `-t` allocates a pseudo-terminal for line editing, cursor movement, resizing, colors, and other terminal features. `--rm` removes the container after the user exits.
 
-Nếu chạy container detached bằng `-d`, terminal không được gắn trực tiếp vào cửa sổ đang dùng. Với một REPL cần điều khiển, chạy foreground thường dễ sử dụng hơn. Nếu chủ động chạy detached với `-dit`, có thể attach vào phiên terminal chính bằng `docker attach <container>`; `docker exec -it <container> sh` chỉ mở một tiến trình shell khác trong container, không tự nối vào phiên Spring Shell đang chạy.
+If running the container detached with `-d`, no terminal is attached directly to your current window. For an interactive REPL, running in the foreground is usually easier. If you intentionally run detached with `-dit`, you can attach to the primary terminal session using `docker attach <container>`; `docker exec -it <container> sh` only opens a separate shell process inside the container and does not connect to the running Spring Shell session.
 
-Trong Docker Compose, hai thuộc tính tương ứng là:
+In Docker Compose, the corresponding properties are:
 
 ```yaml
 services:
@@ -197,11 +197,11 @@ services:
     tty: true
 ```
 
-Chỉ bật `stdin_open` và `tty` cho service cần người dùng tương tác trực tiếp.
+Only enable `stdin_open` and `tty` for services where users need direct interactive access.
 
-## Chạy một command không có TTY
+## Running a Single Command Without a TTY
 
-Với một command batch, truyền command và options sau image. Không thêm `-it`:
+For a batch command, pass the command and options after the image name. Do not add `-it`:
 
 ```bash
 docker run --rm \
@@ -211,46 +211,46 @@ docker run --rm \
   artifact import --file /input/customers.csv --report /output/import-report.json
 ```
 
-Container nhận file đầu vào qua mount chỉ đọc và ghi báo cáo vào mount output. Không cần đóng gói dữ liệu trong image, và kết quả vẫn còn trên máy host sau khi container bị xóa.
+The container reads input files from the read-only mount and writes the report to the output mount. Data does not need to be packaged inside the image, and results remain on the host after the container is removed.
 
-Đối với một command non-interactive:
+For a non-interactive command:
 
-- Không gọi `StringInput`, `ConfirmationInput` hoặc `TerminalUI` để chờ phím người dùng.
-- Yêu cầu dữ liệu cần thiết qua positional argument hoặc option có validation.
-- Dùng thông báo theo dòng, dễ đọc và dễ parse.
-- Trả exit code khác 0 khi command thất bại.
-- Ghi thông tin chẩn đoán vào `STDERR` hoặc logger; giữ `STDOUT` cho kết quả mà script có thể tiêu thụ.
+- Do not invoke `StringInput`, `ConfirmationInput`, or `TerminalUI` to wait for user keystrokes.
+- Accept required data via positional arguments or validated options.
+- Use line-oriented messages that are easy to read and parse.
+- Return a non-zero exit code when the command fails.
+- Write diagnostic information to `STDERR` or a logger; reserve `STDOUT` for output that scripts can consume.
 
-Không bật TTY chỉ để có màu. Trong CI hoặc khi output được pipe vào file, ký tự điều khiển terminal có thể làm log khó đọc. Nếu muốn hiển thị progress, hãy kiểm tra `ShellContext.hasPty()` và chuyển sang thông báo theo mốc khi không có PTY.
+Do not enable a TTY solely for colored output. In CI or when output is piped to a file, terminal control characters can make logs hard to read. If you want to show progress, check `ShellContext.hasPty()` and fall back to milestone log messages when no PTY is present.
 
-## Truyền dữ liệu qua STDIN
+## Passing Data via STDIN
 
-`-i` có thể hữu ích khi command cần đọc dữ liệu từ pipe thay vì file mount. Ví dụ:
+`-i` is useful when a command needs to read data from a pipe instead of a mounted file. Example:
 
 ```bash
 cat ./input/customers.csv | docker run --rm -i spring-shell-cli:1.0 artifact import --stdin
 ```
 
-Ở đây container nhận dữ liệu qua STDIN; không có PTY. Command `artifact import --stdin` phải chủ động đọc `System.in` hoặc một `InputStream` được ứng dụng quản lý. `-i` chỉ giữ luồng đầu vào mở, không tự biến dữ liệu pipe thành command Spring Shell và không tự kích hoạt REPL.
+Here the container receives data via STDIN; there is no PTY. The `artifact import --stdin` command must actively read `System.in` or an application-managed `InputStream`. `-i` only keeps the input stream open; it does not turn piped data into Spring Shell commands and does not activate the REPL.
 
-Không dùng `-t` khi cần truyền dữ liệu nhị phân hoặc cần giữ nguyên byte của pipe. Pseudo-terminal có thể áp dụng xử lý dòng và các hành vi terminal không phù hợp với dữ liệu thô. Với dữ liệu nhị phân, file mount hoặc stream không có PTY là lựa chọn phù hợp hơn.
+Do not use `-t` when transferring binary data or when piped bytes must remain unaltered. A pseudo-terminal can apply line discipline processing and terminal behaviors unsuitable for raw data. For binary data, mounted files or streams without a PTY are the proper choice.
 
-## Chạy file script không cần terminal
+## Running a Script File Without a Terminal
 
-Spring Shell 3.4.x có `ScriptShellRunner`. Khi được bật bằng `spring.shell.script.enabled=true`, runner tìm đối số bắt đầu bằng `@`, coi phần còn lại là đường dẫn script, thực thi các command trong file rồi thoát.
+Spring Shell 3.4.x includes `ScriptShellRunner`. When enabled via `spring.shell.script.enabled=true`, the runner looks for an argument starting with `@`, treats the remainder as a script path, executes the commands in the file, and exits.
 
-Ví dụ file `nightly.shell`:
+Example `nightly.shell` file:
 
 ```text
-// Kết nối tới môi trường kiểm thử
+// Connect to the staging environment
 remote connect staging
 
-// Đồng bộ dữ liệu và tạo báo cáo
+// Sync data and generate report
 artifact sync --source /data/incoming --target /data/archive
 report generate --output /data/reports/nightly.json
 ```
 
-Mount thư mục script và dữ liệu vào container, sau đó truyền đường dẫn script:
+Mount the script and data directories into the container, then pass the script path:
 
 ```bash
 docker run --rm \
@@ -259,27 +259,27 @@ docker run --rm \
   spring-shell-cli:1.0 @/scripts/nightly.shell
 ```
 
-Runner chạy từng dòng như một command của shell và kết thúc sau khi xử lý script. Không cần `-i` hoặc `-t` chỉ để đọc file script. File script phải nằm trong filesystem mà container nhìn thấy; đường dẫn trên host không tự xuất hiện bên trong container nếu chưa mount.
+The runner executes each line as a shell command and exits after processing the script. Neither `-i` nor `-t` is needed just to read a script file. The script file must reside on a filesystem visible to the container; host paths do not appear inside the container unless mounted.
 
-Nếu đang ở một REPL tương tác và muốn chạy file, built-in command `script` cũng có thể đọc một file command. Đây là cách gọi từ bên trong phiên shell; `@/path/file` là cách khởi động `ScriptShellRunner` từ đối số tiến trình.
+If you are inside an interactive REPL and want to run a file, the built-in `script` command can also read a command file. That is invoked from within a shell session; `@/path/file` invokes `ScriptShellRunner` from process arguments.
 
-## Lựa chọn runner và Docker flags theo tình huống
+## Choosing Runners and Docker Flags by Scenario
 
-| Mục tiêu | Spring Shell | Docker | Kết quả |
+| Goal | Spring Shell | Docker | Outcome |
 | --- | --- | --- | --- |
-| Mở REPL cho người vận hành | Bật `interactive` | `docker run -it` | Prompt và nhiều command trong cùng phiên |
-| Chạy một command trong CI | Bật `noninteractive` | `docker run --rm image command ...` | Chạy xong rồi trả exit code |
-| Chạy chuỗi command định sẵn | Bật `script` | `docker run --rm image @/scripts/job.shell` | Đọc script rồi kết thúc |
-| Nhập CSV từ pipe | Command tự đọc STDIN | `docker run --rm -i` | Nhận dữ liệu, không có PTY |
-| Chỉ cần ghi log | Non-interactive | Không `-i`, không `-t` | Output được chuyển qua stdout/stderr |
+| Open a REPL for operators | Enable `interactive` | `docker run -it` | Prompt and multiple commands in the same session |
+| Run a single command in CI | Enable `noninteractive` | `docker run --rm image command ...` | Executes and returns exit code |
+| Run a predefined command sequence | Enable `script` | `docker run --rm image @/scripts/job.shell` | Reads script and exits |
+| Import CSV from pipe | Command reads STDIN directly | `docker run --rm -i` | Receives data without a PTY |
+| Log output only | Non-interactive | Neither `-i` nor `-t` | Output sent via stdout/stderr |
 
-Một lỗi cấu hình phổ biến là bật `interactive.enabled=true` rồi nghĩ rằng container tự có terminal. Nếu chạy không có `-i`, người dùng không thể nhập; nếu không có `-t`, JLine không có đầy đủ tính năng PTY. Ngược lại, chỉ thêm `-it` mà interactive runner vẫn bị tắt cũng không tạo được REPL.
+A common configuration mistake is enabling `interactive.enabled=true` and assuming the container automatically gets a terminal. Without `-i`, users cannot type input; without `-t`, JLine lacks full PTY features. Conversely, adding `-it` while the interactive runner remains disabled will not produce a REPL either.
 
-## Quản lý history và filesystem của container
+## Managing History and the Container Filesystem
 
-Spring Shell có thể lưu command history vào file. Mặc định history được bật và file được ghi vào thư mục cấu hình hiện hành hoặc working directory. Điều này cần được tính đến khi image chạy bằng user không root hoặc root filesystem chỉ đọc.
+Spring Shell can save command history to a file. History is enabled by default, and the file is written into the current configuration directory or working directory. This must be accounted for when the image runs as a non-root user or with a read-only root filesystem.
 
-Nếu container batch không cần lưu history, có thể tắt:
+If a batch container does not need to store history, disable it:
 
 ```yaml
 spring:
@@ -288,9 +288,9 @@ spring:
       enabled: false
 ```
 
-Nếu REPL cần giữ history giữa các lần khởi động, cấu hình `spring.shell.config.location` trỏ tới thư mục có quyền ghi và mount volume vào vị trí đó. Không cấp quyền ghi toàn bộ filesystem chỉ để lưu history.
+If a REPL needs to preserve history across restarts, configure `spring.shell.config.location` to point to a writable directory and mount a volume at that path. Do not grant write access to the entire filesystem solely to save history.
 
-Với container production, có thể dùng filesystem read-only và chỉ cấp volume cho dữ liệu cần ghi:
+For production containers, you can use a read-only root filesystem and mount volumes only for writable data:
 
 ```bash
 docker run --rm --read-only \
@@ -299,23 +299,23 @@ docker run --rm --read-only \
   spring-shell-cli:1.0 artifact export --output /output/result.json
 ```
 
-Ứng dụng phải được cấu hình để ghi file tạm vào `/tmp` và kết quả vào `/output`. Nếu Java, Spring hoặc thư viện phụ thuộc cần ghi vào một thư mục khác, hãy cấp một mount có phạm vi hẹp cho thư mục đó. Kiểm tra quyền sở hữu file trên host vì container chạy bằng UID/GID của user `app`.
+The application must be configured to write temporary files to `/tmp` and results to `/output`. If Java, Spring, or dependent libraries need to write to another directory, provide a narrowly scoped mount for that directory. Verify file ownership on the host since the container runs with the `app` user's UID/GID.
 
-Không đưa mật khẩu, token hoặc private key vào Dockerfile bằng `ENV`, `ARG` hay `COPY`. Truyền bí mật lúc runtime bằng secret store hoặc cơ chế quản lý secret của nền tảng triển khai; tránh đưa secret vào command argument vì chúng có thể xuất hiện trong process listing và log.
+Never embed passwords, tokens, or private keys in a Dockerfile using `ENV`, `ARG`, or `COPY`. Supply secrets at runtime via a secret store or the deployment platform's secret management mechanism; avoid passing secrets in command arguments because they can appear in process listings and logs.
 
-## Log và mã thoát
+## Logs and Exit Codes
 
-Docker thu thập nội dung ghi ra `STDOUT` và `STDERR`. Với container chạy detached hoặc không có terminal đính kèm, có thể đọc log bằng:
+Docker captures content written to `STDOUT` and `STDERR`. For containers running detached or without an attached terminal, inspect logs with:
 
 ```bash
 docker logs --follow <container-name>
 ```
 
-Với một lệnh `docker run --rm`, output thường được hiển thị trực tiếp trong terminal gọi lệnh. Nếu cần lưu log, có thể redirect output ở host hoặc cấu hình logging driver phù hợp.
+With a `docker run --rm` command, output is usually displayed directly in the invoking terminal. To save logs, redirect output on the host or configure an appropriate logging driver.
 
-Trong non-interactive mode, mã thoát của tiến trình là tín hiệu để CI hoặc script quyết định bước tiếp theo. Một command thành công nên trả 0; lỗi tham số, lỗi nghiệp vụ hoặc lỗi hệ thống cần trả mã khác 0 theo quy ước của ứng dụng. Không bắt exception rồi chỉ in “thất bại” nhưng vẫn trả 0, vì pipeline sẽ hiểu nhầm job thành công.
+In non-interactive mode, the process exit code signals to CI or scripts how to proceed. A successful command should return 0; argument errors, business errors, or system errors should return non-zero codes per the application's contract. Never catch an exception, merely print "failed", and still return 0, as pipelines will misinterpret the job as successful.
 
-Ví dụ kiểm tra kết quả trong shell:
+Example checking the result in a shell:
 
 ```bash
 docker run --rm spring-shell-cli:1.0 artifact import --file /input/missing.csv
@@ -327,81 +327,81 @@ if [ "$status" -ne 0 ]; then
 fi
 ```
 
-Trong PowerShell, có thể đọc `$LASTEXITCODE` ngay sau lệnh Docker. Nếu command trả về dữ liệu để pipe sang một chương trình khác, hãy dành `STDOUT` cho dữ liệu và đưa thông tin chẩn đoán sang `STDERR` để không làm hỏng định dạng đầu ra.
+In PowerShell, check `$LASTEXITCODE` immediately after the Docker command. If a command outputs data to be piped into another program, reserve `STDOUT` for data and send diagnostic messages to `STDERR` so the output format is not corrupted.
 
-## Dừng container và xử lý signal
+## Stopping Containers and Handling Signals
 
-Khi người dùng thoát REPL bằng command `quit`/`exit`, Spring Shell đóng phiên và Spring application context kết thúc. Khi Docker dừng container, Docker gửi `SIGTERM` tới tiến trình chính và sau thời gian chờ sẽ gửi `SIGKILL` nếu tiến trình chưa dừng.
+When a user exits the REPL with `quit`/`exit`, Spring Shell closes the session and the Spring application context shuts down. When Docker stops a container, Docker sends `SIGTERM` to the main process and, after a timeout, sends `SIGKILL` if the process has not exited.
 
-Exec-form `ENTRYPOINT` giúp JVM nhận signal trực tiếp. Spring Boot có thể chạy shutdown hooks để đóng context và các bean có lifecycle. Nếu command đang ghi file, kết nối database hoặc gọi dịch vụ bên ngoài, hãy dùng `try/finally`, transaction và cleanup đúng cách để tránh để lại dữ liệu dở dang.
+Exec-form `ENTRYPOINT` lets the JVM receive signals directly. Spring Boot can run shutdown hooks to close the context and lifecycle-managed beans. If a command is writing files, holding database connections, or calling external services, use proper `try/finally`, transactions, and cleanup to avoid leaving partial data behind.
 
-Ví dụ yêu cầu Docker chờ lâu hơn cho một tác vụ cần thời gian đóng an toàn:
+Example instructing Docker to wait longer for a task that needs time to shut down cleanly:
 
 ```bash
 docker stop --timeout 30 spring-shell-job
 ```
 
-Không dùng `docker kill` làm cách dừng thông thường nếu muốn ứng dụng có cơ hội xử lý shutdown. Nếu image chạy thêm process con hoặc wrapper phức tạp, cân nhắc `docker run --init` để có init process hỗ trợ chuyển tiếp signal và thu dọn zombie process.
+Do not use `docker kill` as the routine way to stop containers if the application needs an opportunity to run shutdown handlers. If the image spawns child processes or uses complex wrappers, consider `docker run --init` to include an init process that forwards signals and reaps zombie processes.
 
-Một CLI chạy một command rồi thoát thường không cần `HEALTHCHECK` như một dịch vụ luôn chạy. Container kết thúc với exit code là trạng thái của job. Nếu ứng dụng được triển khai như một worker chạy liên tục, health check phải đo khả năng hoạt động của worker chứ không chỉ kiểm tra JVM còn sống.
+A CLI that runs one command and exits typically does not need a `HEALTHCHECK` like a long-running service. The container exits with an exit code representing the job's status. If the application is deployed as a continuous worker, a health check must measure the worker's operational readiness rather than just checking whether the JVM is alive.
 
-## Kiểm thử image trước khi phân phối
+## Testing the Image Before Distribution
 
-Kiểm thử bằng JUnit trong JVM chưa đủ để chứng minh image hoạt động trong container. Nên chạy image đã build với cả trường hợp có TTY và không có TTY:
+JUnit tests inside the JVM are not sufficient to prove that an image works in a container. Run the built image both with and without a TTY:
 
-| Kiểm thử | Lệnh hoặc thao tác | Điều cần xác minh |
+| Test | Command or Action | What to Verify |
 | --- | --- | --- |
-| Khởi động REPL | `docker run --rm -it image` | Prompt xuất hiện, nhập được lệnh và thoát được |
-| Chạy một command | `docker run --rm image help` | Command chạy rồi process kết thúc |
-| Command thành công | `docker run --rm image artifact list` | Exit code bằng 0 và output đúng |
-| Command thất bại | Truyền file không tồn tại | Exit code khác 0, lỗi được ghi rõ |
-| Chạy script | `docker run --rm image @/scripts/job.shell` | Script được đọc, thực thi theo thứ tự và kết thúc |
-| Pipe STDIN | `cat input.csv | docker run --rm -i image data import --stdin` | Dữ liệu được đọc đủ, không cần PTY |
-| Không có PTY | Chạy trong CI hoặc redirect output | Không có prompt chờ, spinner hoặc mã điều khiển gây nhiễu |
-| Mount output | Mount thư mục kết quả | File được tạo và có quyền đọc trên host |
-| Read-only root | Chạy với `--read-only` | Chỉ các thư mục được cấp quyền mới được ghi |
-| Shutdown | Gửi `docker stop` khi đang chạy | Ứng dụng nhận SIGTERM và dừng trong timeout |
+| Start REPL | `docker run --rm -it image` | Prompt appears, commands can be typed, and exit works |
+| Run a single command | `docker run --rm image help` | Command runs and process exits |
+| Successful command | `docker run --rm image artifact list` | Exit code is 0 and output is accurate |
+| Failing command | Pass a nonexistent file | Exit code is non-zero and error is clearly reported |
+| Run script | `docker run --rm image @/scripts/job.shell` | Script is read, executed in order, and process exits |
+| Pipe STDIN | `cat input.csv | docker run --rm -i image data import --stdin` | All data is read without requiring a PTY |
+| Without PTY | Run in CI or redirect output | No waiting prompts, spinners, or noisy control codes |
+| Output mount | Mount results directory | File is created and readable on the host |
+| Read-only root | Run with `--read-only` | Only explicitly permitted directories are written to |
+| Shutdown | Send `docker stop` while running | Application receives SIGTERM and stops within timeout |
 
-Đối với REPL, kiểm tra ít nhất `help`, một command nghiệp vụ, một lỗi có thể phục hồi và `quit`. Đối với batch, kiểm tra stdout, stderr và exit code. Đối với script, kiểm tra đường đi khi một command lỗi giữa file và xác định rõ chính sách: dừng ngay, tiếp tục hay ghi nhận lỗi rồi xử lý các dòng sau.
+For the REPL, test at least `help`, a business command, a recoverable error, and `quit`. For batch mode, check stdout, stderr, and exit codes. For scripts, check what happens when a command fails mid-file and clarify the policy: stop immediately, continue, or log the error and process subsequent lines.
 
-## Những lỗi thường gặp
+## Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Container không hiện prompt | Interactive runner chưa được bật hoặc STDIN không mở | Bật `spring.shell.interactive.enabled` và chạy `-it` |
-| Có prompt nhưng không nhập được | Không giữ STDIN hoặc terminal không được attach | Dùng `-i`; với REPL thông thường dùng `-it` |
-| Chạy CI nhưng command chờ nhập | Interactive runner hoặc component hỏi input được gọi trong batch | Dùng non-interactive runner và truyền đủ options |
-| `-it` nhưng app vẫn chạy một command rồi thoát | Docker TTY không quyết định Spring Shell runner | Kiểm tra `spring.shell.interactive.enabled` |
-| Script không được thực thi | Script runner bị tắt hoặc đường dẫn không tồn tại trong container | Bật `spring.shell.script.enabled`, mount file và dùng đối số `@/path/file` |
-| Script tìm thấy trên host nhưng không tìm thấy trong container | Chưa mount thư mục hoặc dùng sai đường dẫn đích | Mount thư mục và truyền đường dẫn container |
-| Mất dữ liệu khi pipe | Dùng TTY cho stream dữ liệu thô hoặc command không đọc STDIN | Dùng `-i` không `-t` và triển khai nhánh đọc input |
-| Output có ký tự điều khiển trong CI | Ứng dụng giả định có terminal tương tác | Kiểm tra `hasPty()` và dùng output dạng dòng |
-| `docker stop` phải đợi đến timeout | Shell-form ENTRYPOINT không chuyển signal tới JVM | Dùng exec-form hoặc `exec` trong entrypoint script |
-| Không ghi được history | User không root hoặc filesystem read-only | Tắt history hoặc mount thư mục config có quyền ghi |
-| File output thuộc root hoặc không đọc được | Container chạy với UID/GID không phù hợp | Chạy bằng user rõ ràng và kiểm tra quyền mount |
-| Job thất bại nhưng pipeline vẫn xanh | Command trả exit code 0 dù có lỗi | Ánh xạ lỗi sang mã thoát khác 0 và kiểm tra exit code Docker |
-| `docker logs` không có output mong đợi | Ứng dụng ghi log vào file hoặc logging driver không hỗ trợ đọc | Ghi log ra stdout/stderr hoặc dùng backend log đã cấu hình |
+| Container shows no prompt | Interactive runner is disabled or STDIN is closed | Enable `spring.shell.interactive.enabled` and run with `-it` |
+| Prompt appears but cannot type | STDIN not kept open or terminal not attached | Use `-i`; for a normal REPL use `-it` |
+| CI hangs waiting for input | Interactive runner or input prompt component invoked in batch mode | Use non-interactive runner and pass all required options |
+| `-it` passed yet app runs one command and exits | Docker TTY does not control the Spring Shell runner | Check `spring.shell.interactive.enabled` |
+| Script is not executed | Script runner disabled or path does not exist inside container | Enable `spring.shell.script.enabled`, mount the file, and pass `@/path/file` |
+| Script exists on host but not inside container | Directory not mounted or wrong destination path | Mount directory and pass the container path |
+| Data corrupted when piping | TTY allocated for raw data stream or command does not read STDIN | Use `-i` without `-t` and implement the STDIN reading branch |
+| Output contains control characters in CI | Application assumes an interactive terminal | Check `hasPty()` and use line-based output |
+| `docker stop` waits until timeout | Shell-form ENTRYPOINT does not forward signals to JVM | Use exec-form or `exec` in the entrypoint script |
+| Cannot write history | Non-root user or read-only filesystem | Disable history or mount a writable config directory |
+| Output files owned by root or unreadable | Container runs with mismatched UID/GID | Run as an explicit user and check mount permissions |
+| Job fails yet pipeline stays green | Command returns exit code 0 despite errors | Map errors to non-zero exit codes and check Docker's exit code |
+| `docker logs` lacks expected output | Application logs to a file or logging driver cannot read it | Log to stdout/stderr or use the configured logging backend |
 
-## Quy trình phát hành container cho Spring Shell
+## Container Release Workflow for Spring Shell
 
-1. Chọn các chế độ cần hỗ trợ: REPL, một command non-interactive, script hoặc kết hợp.
-2. Bật đúng Spring Shell runner trong `application.yml` hoặc cấu hình theo môi trường.
-3. Tạo multi-stage Dockerfile, dùng JRE phù hợp, user không root và exec-form `ENTRYPOINT`.
-4. Build image, kiểm tra artifact và gắn tag version cụ thể.
-5. Chạy thử REPL bằng `docker run -it`.
-6. Chạy command batch và script không có TTY; xác minh output và exit code.
-7. Kiểm tra mount dữ liệu, history, quyền ghi và shutdown.
-8. Push image lên registry, pull lại bằng tag đã phát hành và chạy smoke test trên image đã push.
+1. Choose the supported modes: REPL, single non-interactive command, script, or a combination.
+2. Enable the right Spring Shell runners in `application.yml` or environment configuration.
+3. Write a multi-stage Dockerfile with an appropriate JRE, non-root user, and exec-form `ENTRYPOINT`.
+4. Build the image, inspect the artifact, and tag with a specific version.
+5. Test the REPL using `docker run -it`.
+6. Run batch commands and scripts without a TTY; verify output and exit codes.
+7. Verify data mounts, history, write permissions, and shutdown behavior.
+8. Push the image to the registry, pull it back by the published tag, and run smoke tests on the pushed image.
 
-Một container Spring Shell có thể phục vụ cả người vận hành và pipeline tự động. Docker cung cấp hoặc không cung cấp TTY tùy mục tiêu; Spring Shell chọn runner tương ứng để duy trì REPL, thực thi command đơn lẻ hoặc đọc script. Khi tách rõ hai lớp này, thiết kế image, cách truyền dữ liệu, log và mã thoát sẽ dự đoán được trong cả terminal tương tác lẫn môi trường CI.
+A single Spring Shell container can serve both human operators and automated pipelines. Docker provides or omits a TTY depending on the goal; Spring Shell selects the corresponding runner to maintain a REPL, run a single command, or execute a script. Keeping these two layers separate makes image design, data passing, logging, and exit codes predictable across both interactive terminals and CI environments.
 
-## Lưu ý khi nâng cấp lên Spring Shell 4.x
+## Notes When Upgrading to Spring Shell 4.x
 
-Các thuộc tính và ví dụ runner trong bài được viết cho Spring Shell 3.4.x. Spring Shell 4 thay đổi mặc định: ứng dụng interactive theo mặc định; muốn chạy non-interactive thì đặt `spring.shell.interactive.enabled=false`. Ở 4.x, `InteractionMode` đã bị loại bỏ và command không còn được đánh dấu riêng là chỉ interactive hoặc chỉ non-interactive. Vì vậy, không sao chép đoạn kiểm tra `ShellContext.getInteractionMode()` của 3.4.x sang 4.x; hãy kiểm tra migration guide và API đúng phiên bản trước khi build image.
+The runner properties and examples in this article are written for Spring Shell 3.4.x. Spring Shell 4 changes the default: applications are interactive by default; to run non-interactively, set `spring.shell.interactive.enabled=false`. In 4.x, `InteractionMode` has been removed and commands are no longer marked specifically as interactive-only or non-interactive-only. Therefore, do not copy the 3.4.x `ShellContext.getInteractionMode()` snippet into 4.x; review the migration guide and version-specific APIs before building the image.
 
-Sự khác biệt này không thay đổi ý nghĩa của Docker flags: `-i` vẫn giữ STDIN mở và `-t` vẫn cấp PTY. Dù dùng Spring Shell 3.4 hay 4.x, TTY của container vẫn là một cấu hình I/O độc lập với chế độ runner của ứng dụng.
+This difference does not change the meaning of Docker flags: `-i` still keeps STDIN open and `-t` still allocates a PTY. Whether using Spring Shell 3.4 or 4.x, the container's TTY remains an I/O configuration independent of the application's runner mode.
 
-## Tài liệu tham khảo
+## References
 
 - [Execution – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/execution.html)
 - [Shell Context – Spring Shell 3.4.2](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/shellcontext.html)

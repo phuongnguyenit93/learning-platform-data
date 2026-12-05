@@ -1,19 +1,19 @@
 # Accept header
 
-Trong HTTP, header **Accept** cho server biết client có thể xử lý những media type nào cho response và mức ưu tiên tương ứng. Với Spring HATEOAS, client có thể dùng header này để yêu cầu representation HAL JSON (application/hal+json) hoặc HAL-FORMS (application/prs.hal-forms+json). Spring MVC/WebFlux kết hợp mapping của controller, content negotiation và message converter để chọn định dạng response phù hợp.
+In HTTP, the **Accept** header tells the server which media types the client can handle for the response and their corresponding priorities. With Spring HATEOAS, clients can use this header to request a HAL JSON (`application/hal+json`) or HAL-FORMS (`application/prs.hal-forms+json`) representation. Spring MVC/WebFlux combines controller mappings, content negotiation, and message converters to select the appropriate response format.
 
-Accept chỉ mô tả định dạng client muốn nhận. Nó không tự biến một DTO thông thường thành hypermedia. Để response có _links, _embedded hoặc _templates, ứng dụng cần trả representation model phù hợp và bật cấu hình serializer cho media type tương ứng.
+Accept only describes the format the client wants to receive. It does not automatically turn a plain DTO into hypermedia. For a response to include `_links`, `_embedded`, or `_templates`, the application must return an appropriate representation model and enable serializer configuration for the corresponding media type.
 
-## Accept và Content-Type khác nhau thế nào?
+## How do Accept and Content-Type differ?
 
-Hai header thường xuất hiện cùng nhau nhưng có nhiệm vụ khác nhau:
+These two headers often appear together but serve different purposes:
 
-| Header | Hướng áp dụng | Ý nghĩa |
+| Header | Direction | Meaning |
 | --- | --- | --- |
-| Accept | Request → Response | Client yêu cầu server trả về một hoặc nhiều media type có thể xử lý |
-| Content-Type | Request body hoặc Response body | Mô tả định dạng nội dung đang được gửi |
+| Accept | Request → Response | Client requests the server to return one or more media types it can handle |
+| Content-Type | Request body or Response body | Describes the format of the content being sent |
 
-Ví dụ client gửi JSON để tạo đơn hàng và muốn nhận HAL JSON:
+Example of a client sending JSON to create an order and wanting HAL JSON in return:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -26,73 +26,73 @@ Accept: application/hal+json
 }
 ~~~
 
-Content-Type: application/json mô tả request body. Accept: application/hal+json yêu cầu response ở dạng HAL JSON. Nếu tạo tài nguyên thành công, server có thể trả 201 Created, header Location và body HAL chứa _links.self.
+`Content-Type: application/json` describes the request body. `Accept: application/hal+json` requests the response in HAL JSON format. If resource creation succeeds, the server may return `201 Created`, a `Location` header, and a HAL body containing `_links.self`.
 
-Nếu request body gửi XML nhưng endpoint chỉ nhận JSON, server có thể trả 415 Unsupported Media Type. Nếu request có Accept: application/xml trong khi endpoint chỉ tạo được HAL JSON, server có thể trả 406 Not Acceptable. Hai lỗi này liên quan tới hai chiều thương lượng khác nhau.
+If the request body sends XML while the endpoint only accepts JSON, the server may return `415 Unsupported Media Type`. If the request has `Accept: application/xml` while the endpoint can only produce HAL JSON, the server may return `406 Not Acceptable`. These two errors pertain to two different negotiation directions.
 
-## Cú pháp Accept và q-value
+## Accept syntax and q-values
 
-Accept có thể chứa một hoặc nhiều media range, phân tách bằng dấu phẩy. Mỗi lựa chọn có thể kèm tham số q để chỉ mức ưu tiên từ 0 đến 1. Giá trị mặc định của q là 1; q càng cao thì client càng ưu tiên media type đó. q=0 nghĩa là client không chấp nhận media type tương ứng.
+Accept can contain one or more media ranges separated by commas. Each option can include a `q` parameter to indicate preference from 0 to 1. The default value of `q` is 1; higher `q` means higher priority for that media type. `q=0` means the client does not accept that media type.
 
-Ví dụ:
+Example:
 
 ~~~http
 Accept: application/prs.hal-forms+json;q=1.0, application/hal+json;q=0.8, application/json;q=0.5
 ~~~
 
-Client ưu tiên HAL-FORMS, sau đó HAL JSON, cuối cùng mới tới JSON thông thường. Server chỉ được chọn một representation mà endpoint và message converter thực sự hỗ trợ; q-value không thể làm một định dạng chưa được cấu hình trở nên khả dụng.
+The client prefers HAL-FORMS first, then HAL JSON, and finally plain JSON. The server can only choose a representation that the endpoint and message converters actually support; `q`-values cannot make an unconfigured format available.
 
-Một số dạng media range thường gặp:
+Some common media ranges:
 
-| Accept value | Ý nghĩa |
+| Accept value | Meaning |
 | --- | --- |
-| application/hal+json | Chấp nhận HAL JSON |
-| application/prs.hal-forms+json | Chấp nhận HAL-FORMS JSON |
-| application/json | Chấp nhận JSON thông thường |
-| application/* | Chấp nhận các media type thuộc nhóm application |
-| */* | Chấp nhận mọi media type |
+| application/hal+json | Accepts HAL JSON |
+| application/prs.hal-forms+json | Accepts HAL-FORMS JSON |
+| application/json | Accepts plain JSON |
+| application/* | Accepts media types in the application group |
+| */* | Accepts any media type |
 
-application/json và application/hal+json là hai media type khác nhau dù cùng dùng cú pháp JSON. Spring Boot mặc định cấu hình Spring HATEOAS để request Accept: application/json nhận HAL JSON; nếu tắt hành vi đó hoặc dùng cấu hình khác, client cần cấu trúc HAL nên yêu cầu application/hal+json thay vì giả định application/json sẽ nhận được _links và _embedded.
+`application/json` and `application/hal+json` are two distinct media types even though both use JSON syntax. Spring Boot configures Spring HATEOAS by default so that an `Accept: application/json` request receives HAL JSON; if that behavior is disabled or a different configuration is used, clients needing HAL structure should explicitly request `application/hal+json` instead of assuming `application/json` will return `_links` and `_embedded`.
 
-Client có thể gửi nhiều loại cụ thể cùng lúc để khai báo fallback. Với wildcard, server vẫn cần chọn một định dạng có converter phù hợp. Không nên dựa vào */* để giả định server sẽ luôn trả HAL; hãy gửi media type cụ thể khi client phụ thuộc vào cấu trúc hypermedia.
+A client can send multiple specific types together to declare fallbacks. With wildcards, the server still needs to select a format with a matching converter. Do not rely on `*/*` assuming the server will always return HAL; send a specific media type when the client depends on hypermedia structure.
 
-Nếu Accept bị bỏ qua trong request, HTTP xem như client không đặt giới hạn media type và có thể chấp nhận mọi định dạng. Định dạng thực tế vẫn phụ thuộc mapping, cấu hình content negotiation và thứ tự ưu tiên của server.
+If `Accept` is omitted from a request, HTTP treats the client as placing no media type restriction and able to accept any format. The actual format still depends on mapping, content negotiation configuration, and server priority order.
 
-## Media type thường dùng trong Spring HATEOAS
+## Common media types in Spring HATEOAS
 
-Spring HATEOAS định nghĩa các hằng media type trong package org.springframework.hateoas.MediaTypes. Những giá trị quan trọng:
+Spring HATEOAS defines media type constants in the `org.springframework.hateoas.MediaTypes` package. Key values:
 
-| Hằng Spring HATEOAS | Media type | Cách dùng |
+| Spring HATEOAS constant | Media type | Usage |
 | --- | --- | --- |
-| MediaTypes.HAL_JSON | application/hal+json | Representation HAL JSON với _links và _embedded |
-| MediaTypes.HAL_FORMS_JSON | application/prs.hal-forms+json | HAL mở rộng với _templates mô tả affordance/form |
-| MediaTypes.ALPS_JSON | application/alps+json | Mô tả semantic profile bằng ALPS |
-| MediaTypes.COLLECTION_JSON | application/vnd.collection+json | Định dạng Collection+JSON khi ứng dụng bật hỗ trợ |
-| MediaTypes.UBER_JSON | application/vnd.amundsen-uber+json | Định dạng UBER khi ứng dụng bật hỗ trợ |
+| MediaTypes.HAL_JSON | application/hal+json | HAL JSON representation with _links and _embedded |
+| MediaTypes.HAL_FORMS_JSON | application/prs.hal-forms+json | Extended HAL with _templates describing affordances/forms |
+| MediaTypes.ALPS_JSON | application/alps+json | Semantic profile descriptions using ALPS |
+| MediaTypes.COLLECTION_JSON | application/vnd.collection+json | Collection+JSON format when enabled by the application |
+| MediaTypes.UBER_JSON | application/vnd.amundsen-uber+json | UBER format when enabled by the application |
 
-Không phải mọi ứng dụng đều cần tất cả định dạng này. Chọn media type theo hợp đồng API và khả năng của client. Một API chỉ dùng HAL có thể chỉ công bố application/hal+json; API cần client khám phá biểu mẫu tương tác có thể công bố thêm HAL-FORMS.
+Not every application needs all of these formats. Choose media types according to the API contract and client capabilities. A HAL-only API can advertise only `application/hal+json`; an API needing clients to discover interactive forms can additionally advertise HAL-FORMS.
 
-Có thể dùng hằng MediaTypes.HAL_JSON_VALUE và MediaTypes.HAL_FORMS_JSON_VALUE trong thuộc tính annotation produces, nơi yêu cầu chuỗi media type. Trong code cần đối chiếu hoặc truyền một MediaType, dùng hằng không có hậu tố _VALUE.
+You can use constants `MediaTypes.HAL_JSON_VALUE` and `MediaTypes.HAL_FORMS_JSON_VALUE` in the `produces` annotation attribute, which requires a media type string. In code that matches or passes a `MediaType`, use the constants without the `_VALUE` suffix.
 
-Lưu ý riêng với Spring Boot: theo cấu hình mặc định của Spring HATEOAS auto-configuration, request có Accept: application/json được trả về application/hal+json. Có thể tắt hành vi này bằng thuộc tính spring.hateoas.use-hal-as-default-json-media-type=false. Vì vậy application/json và application/hal+json vẫn là hai media type khác nhau theo HTTP, nhưng kết quả thực tế của application/json còn phụ thuộc cấu hình Spring Boot. Nếu client yêu cầu hợp đồng HAL một cách tường minh, application/hal+json vẫn là lựa chọn rõ ràng nhất.
+Special note for Spring Boot: under default Spring HATEOAS auto-configuration, requests with `Accept: application/json` return `application/hal+json`. You can disable this behavior with the property `spring.hateoas.use-hal-as-default-json-media-type=false`. Thus, `application/json` and `application/hal+json` remain two distinct media types in HTTP, while the actual outcome for `application/json` also depends on Spring Boot configuration. If a client explicitly requires a HAL contract, `application/hal+json` remains the clearest choice.
 
-## Spring thực hiện content negotiation như thế nào?
+## How does Spring perform content negotiation?
 
-Khi nhận request, Spring xử lý việc chọn representation qua một chuỗi bước tổng quát:
+When receiving a request, Spring handles representation selection through a general sequence of steps:
 
-1. Đọc Accept từ request.
-2. Xác định các media type mà mapping controller có thể sản xuất, ví dụ thuộc tính produces.
-3. Tìm message converter có thể ghi kiểu return value sang media type được chấp nhận.
-4. Chọn định dạng phù hợp theo media range, mức ưu tiên và khả năng converter.
-5. Ghi response body và Content-Type tương ứng.
+1. Read `Accept` from the request.
+2. Determine the media types the controller mapping can produce, such as via the `produces` attribute.
+3. Find a message converter capable of writing the return value type to an accepted media type.
+4. Select a matching format based on media range, priority, and converter capability.
+5. Write the response body and corresponding `Content-Type`.
 
-Với Spring HATEOAS, HAL message converter biết cách serialize RepresentationModel, EntityModel, CollectionModel và PagedModel thành cấu trúc HAL. HAL-FORMS converter có thể biểu diễn thêm affordance dưới _templates khi representation có metadata tương tác phù hợp.
+With Spring HATEOAS, the HAL message converter knows how to serialize `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel` into HAL structure. The HAL-FORMS converter can additionally represent affordances under `_templates` when the representation has appropriate interaction metadata.
 
-Content negotiation không tự tạo link hoặc affordance. Nếu controller trả DTO thường, chỉ gửi Accept: application/hal+json không đủ để có _links. Controller hoặc assembler phải trả hypermedia model và gắn link cần thiết.
+Content negotiation does not automatically generate links or affordances. If a controller returns a plain DTO, merely sending `Accept: application/hal+json` is not enough to get `_links`. The controller or assembler must return a hypermedia model and attach the necessary links.
 
-## Khai báo produces trên controller
+## Declaring produces on controllers
 
-Thuộc tính produces giới hạn media type mà endpoint công bố có thể trả về. Ví dụ endpoint đơn hàng hỗ trợ cả HAL JSON và HAL-FORMS:
+The `produces` attribute limits the media types an endpoint declares it can return. Example of an order endpoint supporting both HAL JSON and HAL-FORMS:
 
 ~~~java
 import java.util.UUID;
@@ -129,15 +129,15 @@ class OrderController {
 }
 ~~~
 
-Ví dụ giả định assembler tạo EntityModel<OrderRepresentation> và gắn self link. Khi client gửi Accept: application/hal+json, server chọn HAL JSON; khi client gửi Accept: application/prs.hal-forms+json, server có thể chọn HAL-FORMS nếu ứng dụng đã cấu hình converter tương ứng và model có affordance cần biểu diễn.
+The example assumes the assembler creates an `EntityModel<OrderRepresentation>` and attaches a self link. When the client sends `Accept: application/hal+json`, the server chooses HAL JSON; when the client sends `Accept: application/prs.hal-forms+json`, the server can choose HAL-FORMS if the application has configured the corresponding converter and the model has affordances to represent.
 
-Nếu endpoint chỉ khai báo produces = MediaTypes.HAL_JSON_VALUE, request yêu cầu HAL-FORMS không khớp mapping đó và có thể nhận 406 Not Acceptable. Hãy liệt kê rõ những media type thực sự được hỗ trợ. Không thêm một media type vào produces nếu ứng dụng không có message converter có thể ghi kiểu return value sang định dạng đó.
+If an endpoint only declares `produces = MediaTypes.HAL_JSON_VALUE`, a request asking for HAL-FORMS does not match that mapping and may receive `406 Not Acceptable`. Explicitly list the media types actually supported. Do not add a media type to `produces` if the application lacks a message converter able to write the return type in that format.
 
-## Bật hỗ trợ HAL và HAL-FORMS
+## Enabling HAL and HAL-FORMS support
 
-Với Spring Boot và Spring MVC, spring-boot-starter-hateoas cung cấp tích hợp Spring HATEOAS và auto-configuration cho các thành phần hypermedia phổ biến. Starter này dành cho Spring MVC và không nên kết hợp với Spring WebFlux. Với WebFlux, dùng spring-boot-starter-webflux cùng dependency org.springframework.hateoas:spring-hateoas trực tiếp. Kiểm tra phiên bản Spring Boot và cấu hình hiện có trước khi tự đăng ký message converter.
+With Spring Boot and Spring MVC, `spring-boot-starter-hateoas` provides Spring HATEOAS integration and auto-configuration for common hypermedia components. This starter is intended for Spring MVC and should not be combined with Spring WebFlux. For WebFlux, use `spring-boot-starter-webflux` together with the `org.springframework.hateoas:spring-hateoas` dependency directly. Check your Spring Boot version and existing configuration before manually registering message converters.
 
-Trong cấu hình Spring không dùng auto-configuration, có thể bật hỗ trợ hypermedia bằng @EnableHypermediaSupport:
+In Spring configurations without auto-configuration, hypermedia support can be enabled with `@EnableHypermediaSupport`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -153,18 +153,18 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Nếu ứng dụng chỉ dùng HAL JSON, có thể chỉ bật HypermediaType.HAL. Khi muốn HAL-FORMS, bật loại tương ứng và bảo đảm affordance được gắn vào link. Cấu hình cụ thể có thể khác giữa Spring HATEOAS và Spring Boot versions; tránh kết hợp nhiều cấu hình converter trùng nhau.
+If the application only uses HAL JSON, you can enable only `HypermediaType.HAL`. When HAL-FORMS is desired, enable the corresponding type and ensure affordances are attached to links. Specific configuration may vary across Spring HATEOAS and Spring Boot versions; avoid combining duplicate converter configurations.
 
-## Yêu cầu HAL JSON bằng Accept
+## Requesting HAL JSON with Accept
 
-Client yêu cầu HAL JSON:
+Client requesting HAL JSON:
 
 ~~~http
 GET /orders/42 HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Ví dụ gọi bằng curl:
+Example request using curl:
 
 ~~~bash
 curl -i \
@@ -172,7 +172,7 @@ curl -i \
   http://localhost:8080/orders/42
 ~~~
 
-Response có thể có dạng:
+The response may look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -189,18 +189,18 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Content-Type trong response cho biết server thực sự đã chọn HAL JSON. Client nên kiểm tra header này khi phụ thuộc vào _links hoặc _embedded, thay vì chỉ dựa vào việc body có cú pháp JSON.
+`Content-Type` in the response indicates that the server actually chose HAL JSON. Clients should inspect this header when relying on `_links` or `_embedded`, rather than relying solely on the body having JSON syntax.
 
-## Yêu cầu HAL-FORMS bằng Accept
+## Requesting HAL-FORMS with Accept
 
-Client cần khám phá form và affordance có thể yêu cầu:
+Clients needing to discover forms and affordances can request:
 
 ~~~http
 GET /orders HTTP/1.1
 Accept: application/prs.hal-forms+json
 ~~~
 
-Nếu response có link gắn affordance POST tạo đơn hàng, HAL-FORMS có thể biểu diễn template trong _templates:
+If the response has a link with an attached POST affordance to create an order, HAL-FORMS can represent the template in `_templates`:
 
 ~~~json
 {
@@ -227,38 +227,38 @@ Nếu response có link gắn affordance POST tạo đơn hàng, HAL-FORMS có t
 }
 ~~~
 
-Accept chỉ yêu cầu định dạng HAL-FORMS. _templates chỉ xuất hiện khi model có affordance được công bố và cấu hình serialization hỗ trợ. Nếu không có affordance, response có thể vẫn là HAL-FORMS nhưng không có template tương tác.
+Accept only requests the HAL-FORMS format. `_templates` only appears when the model has exposed affordances and serialization configuration supports it. If there are no affordances, the response may still be HAL-FORMS without interactive templates.
 
-## Fallback và thứ tự ưu tiên
+## Fallbacks and priority order
 
-Client có thể yêu cầu nhiều media type để hỗ trợ server với khả năng khác nhau:
+Clients can request multiple media types to support servers with different capabilities:
 
 ~~~http
 Accept: application/prs.hal-forms+json;q=1.0, application/hal+json;q=0.9
 ~~~
 
-Nếu server hỗ trợ HAL-FORMS, client ưu tiên định dạng đó. Nếu endpoint chỉ sản xuất HAL JSON, server có thể chọn HAL JSON vì nó vẫn nằm trong danh sách chấp nhận. Nếu không có định dạng nào khớp, server trả lỗi 406.
+If the server supports HAL-FORMS, the client prefers that format. If the endpoint only produces HAL JSON, the server can select HAL JSON since it is still in the accepted list. If no format matches, the server returns a 406 error.
 
-Không nên giả định mọi server luôn chọn media type có q cao nhất bất kể cấu hình. Mapping, converter và quy tắc content negotiation của ứng dụng vẫn giới hạn lựa chọn. Hãy kiểm thử các tổ hợp Accept mà client thực sự gửi.
+Do not assume every server always picks the media type with the highest `q` regardless of configuration. Mappings, converters, and the application's content negotiation rules still constrain the selection. Test the `Accept` combinations that clients actually send.
 
-Một số trường hợp:
+Some cases:
 
-| Request Accept | Endpoint hỗ trợ | Kết quả mong đợi |
+| Request Accept | Endpoint supports | Expected outcome |
 | --- | --- | --- |
-| application/hal+json | HAL JSON | Trả HAL JSON |
-| application/prs.hal-forms+json | HAL-FORMS | Trả HAL-FORMS |
-| HAL-FORMS ưu tiên, HAL JSON fallback | Chỉ HAL JSON | Có thể chọn HAL JSON |
-| application/xml | Chỉ HAL JSON và HAL-FORMS | 406 Not Acceptable |
-| */* | Nhiều định dạng | Server chọn định dạng mặc định/phù hợp theo cấu hình |
+| application/hal+json | HAL JSON | Returns HAL JSON |
+| application/prs.hal-forms+json | HAL-FORMS | Returns HAL-FORMS |
+| HAL-FORMS preferred, HAL JSON fallback | HAL JSON only | Can select HAL JSON |
+| application/xml | HAL JSON and HAL-FORMS only | 406 Not Acceptable |
+| */* | Multiple formats | Server chooses default/appropriate format per configuration |
 
-## 406 Not Acceptable và 415 Unsupported Media Type
+## 406 Not Acceptable and 415 Unsupported Media Type
 
-Hai lỗi này thường bị nhầm khi debug:
+These two errors are often confused when debugging:
 
-- **406 Not Acceptable:** client yêu cầu response media type mà endpoint/converter không thể cung cấp. Kiểm tra Accept, produces và message converter.
-- **415 Unsupported Media Type:** request body dùng media type mà endpoint không nhận. Kiểm tra Content-Type và thuộc tính consumes.
+- **406 Not Acceptable:** the client requested a response media type that the endpoint/converter cannot provide. Check `Accept`, `produces`, and message converters.
+- **415 Unsupported Media Type:** the request body uses a media type that the endpoint does not accept. Check `Content-Type` and the `consumes` attribute.
 
-Ví dụ endpoint POST chỉ nhận JSON và trả HAL JSON:
+Example of a POST endpoint that accepts only JSON and returns HAL JSON:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -287,11 +287,11 @@ ResponseEntity<EntityModel<OrderRepresentation>> create(
 }
 ~~~
 
-Nếu client gửi XML body, server có thể trả 415 vì consumes chỉ cho phép JSON. Nếu client gửi JSON body nhưng đặt Accept: application/xml, server có thể trả 406 vì response XML không được endpoint công bố.
+If the client sends an XML body, the server may return 415 because `consumes` only allows JSON. If the client sends a JSON body while setting `Accept: application/xml`, the server may return 406 because an XML response is not declared by the endpoint.
 
-## Kiểm thử Accept header bằng MockMvc
+## Testing the Accept header with MockMvc
 
-MockMvc có thể xác nhận Spring chọn đúng representation và Content-Type:
+MockMvc can verify that Spring selects the right representation and `Content-Type`:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -324,9 +324,9 @@ class OrderMediaTypeTests {
 }
 ~~~
 
-EXISTING_ORDER_ID là ID fixture đã được nạp trong test. Test này xác nhận response là HAL JSON và có self link. Có thể viết test tương tự với MediaTypes.HAL_FORMS_JSON, rồi kiểm tra Content-Type và _templates khi controller công bố affordance.
+`EXISTING_ORDER_ID` is a fixture ID loaded in the test. This test confirms the response is HAL JSON and has a self link. A similar test can be written with `MediaTypes.HAL_FORMS_JSON`, checking `Content-Type` and `_templates` when the controller exposes affordances.
 
-Kiểm tra trường hợp Accept không được hỗ trợ:
+Testing an unsupported `Accept` case:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -339,11 +339,11 @@ mockMvc.perform(get("/orders/{id}", EXISTING_ORDER_ID)
     .andExpect(status().isNotAcceptable());
 ~~~
 
-Đoạn test giả định endpoint chỉ công bố HAL JSON và HAL-FORMS, không có converter XML. Nếu ứng dụng hỗ trợ thêm XML hoặc wildcard mapping, kết quả sẽ phụ thuộc cấu hình thực tế.
+The snippet assumes the endpoint only declares HAL JSON and HAL-FORMS, with no XML converter. If the application also supports XML or wildcard mappings, the outcome will depend on actual configuration.
 
-## Kiểm thử bằng WebTestClient cho WebFlux
+## Testing with WebTestClient for WebFlux
 
-Với controller WebFlux, dùng WebTestClient để xác nhận negotiation trên reactive stack:
+For WebFlux controllers, use `WebTestClient` to verify negotiation on the reactive stack:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -375,28 +375,28 @@ class ReactiveOrderMediaTypeTests {
 }
 ~~~
 
-Ví dụ giả định test fixture có đơn hàng tương ứng và ứng dụng đã cấu hình HAL cho WebFlux. Dùng MockMvc cho Spring MVC và WebTestClient cho WebFlux để test đi qua đúng hạ tầng của ứng dụng.
+The example assumes the test fixture has the corresponding order and the application is configured with HAL for WebFlux. Use MockMvc for Spring MVC and WebTestClient for WebFlux so tests exercise the application's actual infrastructure.
 
-## Accept, cache và Vary header
+## Accept, caching, and the Vary header
 
-Nếu cùng một URI có thể trả HAL JSON hoặc HAL-FORMS tùy Accept, cache trung gian cần biết response phụ thuộc vào request header nào. Header **Vary: Accept** thông báo rằng representation được chọn có thể thay đổi theo Accept. Nếu cache không phân biệt Accept, client có thể nhận nhầm định dạng đã được cache từ request trước.
+If the same URI can return either HAL JSON or HAL-FORMS depending on `Accept`, intermediate caches need to know which request header the response depends on. The **Vary: Accept** header notifies caches that the chosen representation may vary by `Accept`. If a cache fails to distinguish `Accept`, a client could mistakenly receive a format cached from a prior request.
 
-Kiểm tra cấu hình cache/CDN và response header của ứng dụng. Nếu endpoint thương lượng nhiều định dạng, bảo đảm cache key hoặc Vary header phản ánh Accept. Không cache một representation HAL-FORMS rồi trả cho client chỉ chấp nhận HAL JSON.
+Check the application's cache/CDN configuration and response headers. If an endpoint negotiates multiple formats, ensure the cache key or `Vary` header reflects `Accept`. Do not cache a HAL-FORMS representation and serve it to a client that only accepts HAL JSON.
 
-## Nguyên tắc thiết kế media type
+## Media type design principles
 
-- **Công bố đúng định dạng hỗ trợ:** produces phải khớp converter và representation thực tế.
-- **Dùng Accept cụ thể:** client phụ thuộc hypermedia nên yêu cầu media type HAL/HAL-FORMS rõ ràng.
-- **Phân biệt request và response:** dùng Content-Type cho body gửi lên, Accept cho response mong muốn.
-- **Giữ semantics của representation:** HAL JSON cho link/embedded; HAL-FORMS thêm template tương tác khi có affordance.
-- **Không dựa vào wildcard khi cần cấu trúc cụ thể:** */* cho server quyền chọn định dạng.
-- **Kiểm thử fallback và lỗi:** bao gồm q-value, media type không hỗ trợ, 406 và 415.
-- **Bảo vệ cache:** dùng Vary: Accept khi response thay đổi theo Accept.
-- **Không coi media type là versioning duy nhất:** nếu cấu trúc hợp đồng thay đổi không tương thích, cần chiến lược versioning và tương thích riêng.
+- **Declare supported formats accurately:** `produces` must match converters and actual representations.
+- **Use specific Accept headers:** clients relying on hypermedia should explicitly request HAL/HAL-FORMS media types.
+- **Distinguish request and response:** use `Content-Type` for the incoming body, `Accept` for the desired response.
+- **Preserve representation semantics:** HAL JSON for links/embedded resources; HAL-FORMS adds interactive templates when affordances exist.
+- **Do not rely on wildcards when needing a specific structure:** `*/*` gives the server authority to choose the format.
+- **Test fallbacks and errors:** cover q-values, unsupported media types, 406, and 415.
+- **Protect caches:** use `Vary: Accept` when responses vary by Accept.
+- **Do not treat media types as the sole versioning mechanism:** if the contract structure changes incompatibly, a dedicated versioning and compatibility strategy is needed.
 
-Accept header là đầu vào quan trọng của content negotiation trong Spring HATEOAS. Khi client yêu cầu đúng media type, controller khai báo produces rõ ràng, ứng dụng cấu hình converter tương ứng và test xác nhận Content-Type cùng cấu trúc HAL, các bên có thể trao đổi representation phù hợp mà không nhầm lẫn giữa JSON thông thường, HAL JSON và HAL-FORMS.
+The Accept header is a key input to content negotiation in Spring HATEOAS. When clients request the right media type, controllers declare `produces` clearly, the application configures matching converters, and tests verify both `Content-Type` and HAL structure, parties can exchange appropriate representations without confusing plain JSON, HAL JSON, and HAL-FORMS.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Media types](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes)
 - [Spring Boot – Spring HATEOAS auto-configuration](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html)

@@ -1,83 +1,83 @@
-# Đánh dấu lỗi vĩnh viễn
+# Marking permanent failures
 
-## Mục tiêu
+## Objectives
 
-Khi một module Spring Modulith xử lý application event, listener có thể gặp lỗi tạm thời hoặc lỗi không thể tự khắc phục bằng cách thử lại. Nếu mọi lỗi đều được retry vô hạn, một sự kiện có dữ liệu sai hoặc vi phạm quy tắc nghiệp vụ có thể liên tục chiếm tài nguyên, tạo log nhiễu và che khuất các sự kiện đang chờ xử lý bình thường.
+When a Spring Modulith module handles an application event, the listener may encounter transient errors or errors that cannot self-heal via retries. If every error is retried infinitely, an event with bad data or a business rule violation can continuously occupy resources, generate noisy logs, and obscure normal events waiting to be processed.
 
-**Đánh dấu lỗi vĩnh viễn** là quyết định đưa một lần giao sự kiện vào trạng thái kết thúc cần can thiệp, sau khi hệ thống đã phân loại lỗi và áp dụng chính sách retry. Bản ghi lỗi vẫn phải được lưu để điều tra, replay có kiểm soát hoặc thực hiện hành động bù trừ.
+**Marking permanent failures** is the decision to place an event delivery into a terminal state requiring intervention, after the system has classified the error and applied its retry policy. The failure record must still be persisted for investigation, controlled replay, or executing compensating actions.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt lỗi tạm thời, lỗi không thể retry và lỗi chưa đủ thông tin để phân loại.
-- Thiết kế trạng thái terminal/quarantine cho publication hoặc event delivery.
-- Kết hợp trạng thái nghiệp vụ với Spring Modulith Event Publication Registry.
-- Ngăn tự động retry một event đã được cách ly, nhưng vẫn giữ khả năng replay có kiểm soát.
-- Phân biệt retry với compensation và kiểm thử các nhánh xử lý lỗi.
+- Distinguish transient errors, non-retryable errors, and errors lacking enough information to classify.
+- Design terminal/quarantine states for publications or event deliveries.
+- Coordinate business state with the Spring Modulith Event Publication Registry.
+- Prevent automatic retries of a quarantined event while preserving controlled replay capability.
+- Distinguish retry from compensation and test error-handling branches.
 
-## 1. Vì sao cần trạng thái lỗi vĩnh viễn?
+## 1. Why is a permanent-failure state needed?
 
-Giả sử module Đơn hàng phát `OrderPlaced` và module Kho nhận sự kiện để giữ hàng. Listener có thể thất bại vì database Kho tạm mất kết nối. Đây là lỗi có khả năng tự hết: chờ một khoảng thời gian rồi thử lại có thể thành công.
+Suppose the Order module emits `OrderPlaced` and the Inventory module receives it to reserve stock. The listener may fail because the Inventory database temporarily loses connectivity. This is a self-healing error: waiting a while and retrying can succeed.
 
-Một tình huống khác là payload chứa mã sản phẩm không tồn tại, phiên bản schema không được hỗ trợ hoặc dữ liệu vi phạm quy tắc nghiệp vụ. Nếu listener lặp lại cùng một thao tác mà không có thay đổi đầu vào hay cấu hình, kết quả nhiều khả năng vẫn thất bại. Retry vô hạn không làm dữ liệu hợp lệ hơn.
+Another scenario is a payload containing a non-existent product SKU, an unsupported schema version, or data violating a business rule. If the listener repeats the same operation with no change to input or configuration, it will likely keep failing. Infinite retries will not make invalid data valid.
 
-Một chính sách giao sự kiện cần trả lời ba câu hỏi:
+An event-delivery policy must answer three questions:
 
-1. Lỗi có khả năng tự hết khi thử lại hay cần thay đổi dữ liệu, code hoặc quyết định nghiệp vụ?
-2. Khi nào hệ thống dừng retry tự động và chuyển event sang vùng cách ly?
-3. Ai có thể quyết định sửa dữ liệu, replay hoặc bù trừ, và quyết định đó được lưu ở đâu?
+1. Is the error likely to resolve on retry, or does it require changes to data, code, or a business decision?
+2. When does the system halt automatic retries and move the event into quarantine?
+3. Who can decide to fix data, replay, or compensate, and where is that decision recorded?
 
-Không nên coi mọi lỗi sau một số lần thử là lỗi vĩnh viễn theo nghĩa nghiệp vụ. Hết ngân sách retry chỉ có nghĩa là hệ thống dừng thử tự động và cần xem xét. Ví dụ, một broker mất kết nối nhiều giờ vẫn là lỗi hạ tầng có thể phục hồi, dù event đã vượt ngưỡng retry. Vì vậy, trạng thái terminal cần ghi rõ lý do: lỗi không thể retry, hết thời hạn xử lý, vượt ngân sách thử lại hay cần quyết định của người vận hành.
+Do not treat every error after a number of attempts as permanent in the business sense. Exhausting the retry budget only means the system stops trying automatically and needs review. For instance, a broker disconnected for several hours is still a recoverable infrastructure error, even though the event exceeded its retry threshold. Therefore, the terminal state must clearly record the reason: non-retryable error, processing deadline exceeded, retry budget exhausted, or awaiting operator decision.
 
-## 2. Phân loại lỗi trước khi quyết định
+## 2. Classifying errors before deciding
 
-Việc phân loại nên dựa trên loại lỗi, ngữ cảnh và khả năng khắc phục. Không nên chỉ dựa vào tên exception chung như `RuntimeException` hoặc `DataAccessException`.
+Classification should rely on error type, context, and recoverability. Do not rely solely on generic exception names like `RuntimeException` or `DataAccessException`.
 
-| Nhóm lỗi | Ví dụ | Hành động phù hợp |
+| Error group | Examples | Appropriate action |
 | --- | --- | --- |
-| Tạm thời (transient) | Timeout, mất kết nối database/broker trong thời gian ngắn, HTTP 503, deadlock có thể thử lại. | Retry với backoff và jitter. |
-| Không thể retry với cùng đầu vào (non-retryable) | Payload sai cấu trúc, thiếu trường bắt buộc, phiên bản event không được hỗ trợ, mã tham chiếu không hợp lệ. | Cách ly để sửa dữ liệu, nâng cấp consumer hoặc xử lý thủ công. |
-| Từ chối nghiệp vụ | Đơn đã hủy, trạng thái hiện tại không cho phép giữ hàng, khách hàng không đủ điều kiện. | Ghi nhận kết quả nghiệp vụ; phát event kết quả hoặc bắt đầu quy trình bù trừ nếu cần. |
-| Chưa xác định | Lỗi không phân loại được, lỗi code mới hoặc lỗi bất ngờ. | Retry có giới hạn, giữ đầy đủ dấu vết và chuyển xem xét khi hết ngân sách. |
+| Transient | Timeout, brief database/broker disconnection, HTTP 503, retryable deadlock. | Retry with backoff and jitter. |
+| Non-retryable with the same input | Malformed payload, missing required field, unsupported event version, invalid reference ID. | Quarantine to fix data, upgrade consumer, or handle manually. |
+| Business rejection | Order already canceled, current state disallows reservation, customer ineligible. | Record business outcome; emit result event or start compensation workflow if needed. |
+| Unclassified | Uncategorized error, new code bug, or unexpected failure. | Retry with a limit, retain full trace, and route to review once budget is exhausted. |
 
-Lỗi từ chối nghiệp vụ không nhất thiết là lỗi kỹ thuật. Nếu listener đã xử lý đúng hợp đồng và xác định yêu cầu không được chấp nhận, đó có thể là kết quả hợp lệ của nghiệp vụ. Hãy mô hình hóa kết quả này rõ ràng thay vì biến mọi trường hợp từ chối thành exception rồi để hệ thống retry.
+A business rejection is not necessarily a technical failure. If the listener followed the contract properly and determined the request cannot be accepted, that can be a valid business outcome. Model this outcome explicitly rather than turning every rejection into an exception for the system to retry.
 
-Một chính sách phân loại nên ổn định và có thể kiểm thử. Có thể dùng các loại exception chuyên biệt như `TransientEventException`, `NonRetryableEventException` và `BusinessRejectionException`, hoặc trả về một kết quả có mã lỗi rõ ràng. Tránh suy đoán rằng mọi lỗi 4xx đều vĩnh viễn hoặc mọi lỗi 5xx đều tạm thời; ý nghĩa phụ thuộc vào hợp đồng của hệ thống đích.
+A classification policy should be stable and testable. You can use dedicated exception types like `TransientEventException`, `NonRetryableEventException`, and `BusinessRejectionException`, or return a result carrying an explicit error code. Avoid assuming all 4xx errors are permanent or all 5xx errors are transient; their meaning depends on the target system's contract.
 
-## 3. Vòng đời của một event
+## 3. Lifecycle of an event
 
-Một mô hình trạng thái đơn giản giúp phân biệt xử lý bình thường, retry và cách ly:
+A simple state model helps distinguish normal processing, retries, and quarantine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
     PENDING --> PROCESSING
-    PROCESSING --> COMPLETED: Xử lý thành công
-    PROCESSING --> RETRY_WAIT: Lỗi tạm thời
-    RETRY_WAIT --> PROCESSING: Đến hạn và còn ngân sách
-    PROCESSING --> QUARANTINED: Lỗi không thể retry
-    RETRY_WAIT --> QUARANTINED: Hết ngân sách hoặc thời hạn
-    QUARANTINED --> REPLAY_REQUESTED: Đã sửa nguyên nhân và được duyệt
+    PROCESSING --> COMPLETED: Processing succeeded
+    PROCESSING --> RETRY_WAIT: Transient error
+    RETRY_WAIT --> PROCESSING: Due and budget remaining
+    PROCESSING --> QUARANTINED: Non-retryable error
+    RETRY_WAIT --> QUARANTINED: Budget or deadline exhausted
+    QUARANTINED --> REPLAY_REQUESTED: Cause fixed and approved
     REPLAY_REQUESTED --> PROCESSING
-    QUARANTINED --> COMPENSATION_PENDING: Cần bù trừ nghiệp vụ
-    COMPENSATION_PENDING --> COMPENSATED: Bù trừ thành công
-    COMPENSATION_PENDING --> COMPENSATION_FAILED: Bù trừ thất bại
+    QUARANTINED --> COMPENSATION_PENDING: Business compensation needed
+    COMPENSATION_PENDING --> COMPENSATED: Compensation succeeded
+    COMPENSATION_PENDING --> COMPENSATION_FAILED: Compensation failed
 ```
 
-Ý nghĩa các trạng thái:
+Meaning of states:
 
-- `PENDING`: event đã được ghi nhận và đang chờ listener hoặc worker xử lý.
-- `PROCESSING`: một worker đang xử lý event; nếu có claim/lease, trạng thái phải gắn với thời hạn sở hữu.
-- `RETRY_WAIT`: lần xử lý trước thất bại do lỗi có khả năng phục hồi; event có thời điểm thử lại tiếp theo.
-- `COMPLETED`: listener đã hoàn tất trách nhiệm được giao.
-- `QUARANTINED`: hệ thống dừng retry tự động; event và nguyên nhân được lưu để xem xét.
-- `REPLAY_REQUESTED`: có yêu cầu xử lý lại sau khi nguyên nhân đã được khắc phục và đã kiểm tra side effect trước đó.
-- `COMPENSATION_PENDING`, `COMPENSATED`, `COMPENSATION_FAILED`: theo dõi hành động bù trừ nghiệp vụ.
+- `PENDING`: the event has been recorded and is waiting for a listener or worker to process it.
+- `PROCESSING`: a worker is processing the event; if there is a claim/lease, the state must be tied to an ownership expiration.
+- `RETRY_WAIT`: the previous run failed due to a recoverable error; the event has a scheduled next retry time.
+- `COMPLETED`: the listener has fulfilled its assigned responsibility.
+- `QUARANTINED`: the system stopped automatic retries; the event and cause are persisted for review.
+- `REPLAY_REQUESTED`: reprocessing has been requested after fixing the root cause and verifying prior side effects.
+- `COMPENSATION_PENDING`, `COMPENSATED`, `COMPENSATION_FAILED`: track business compensation actions.
 
-Đây là mô hình trạng thái ở cấp ứng dụng. Một triển khai có thể dùng ít trạng thái hơn hoặc tách trạng thái publication, trạng thái quarantine và trạng thái compensation thành các bảng riêng. Điều quan trọng là không dùng một giá trị trạng thái để biểu diễn nhiều ý nghĩa khác nhau.
+This is an application-level state model. An implementation may use fewer states or separate publication state, quarantine state, and compensation state into distinct tables. The key is never using a single status value to represent multiple different meanings.
 
-## 4. Lưu dấu vết lỗi và quyết định terminal
+## 4. Recording failure traces and terminal decisions
 
-Một bản ghi quarantine nên cho phép trả lời: event nào lỗi, listener nào xử lý, lỗi gì, đã thử bao nhiêu lần, tại sao dừng retry và ai quyết định xử lý tiếp. Ví dụ schema khái niệm:
+A quarantine record should answer: which event failed, which listener handled it, what the error was, how many attempts ran, why automatic retries stopped, and who decided the next step. Conceptual schema example:
 
 ```sql
 CREATE TABLE event_failure (
@@ -101,41 +101,41 @@ CREATE TABLE event_failure (
 );
 ```
 
-Schema thực tế có thể lưu payload trong bảng riêng hoặc tham chiếu tới bản ghi publication/outbox đang được lưu trữ. Nếu lưu payload trực tiếp, cần giới hạn kích thước, bảo vệ dữ liệu nhạy cảm và đặt chính sách retention. `error_message` nên được làm sạch để không chứa token, mật khẩu hoặc dữ liệu cá nhân không cần thiết.
+An actual schema may store payloads in a separate table or reference the stored publication/outbox record. If storing payloads directly, cap size, protect sensitive data, and set a retention policy. `error_message` should be sanitized so it contains no tokens, passwords, or unnecessary personal data.
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `event_id`, `listener_id` | Định danh event và consumer cụ thể; một event có thể được nhiều listener xử lý độc lập. |
-| `failure_status` | Trạng thái như `QUARANTINED`, `REPLAY_REQUESTED` hoặc trạng thái bù trừ. |
-| `failure_category`, `error_code` | Phân loại nguyên nhân để lọc và thống kê. |
-| `attempts` | Tổng số lần xử lý hoặc retry đã thực hiện theo định nghĩa thống nhất. |
-| `first_failed_at`, `last_failed_at` | Thời điểm lỗi đầu tiên và gần nhất. |
-| `quarantined_at` | Thời điểm hệ thống quyết định dừng retry tự động. |
-| `resolution`, `resolved_by`, `resolved_at` | Cách xử lý cuối cùng và người/tiến trình thực hiện quyết định. |
+| `event_id`, `listener_id` | Identifies the event and specific consumer; one event may be processed independently by multiple listeners. |
+| `failure_status` | Status such as `QUARANTINED`, `REPLAY_REQUESTED`, or compensation states. |
+| `failure_category`, `error_code` | Cause classification for filtering and reporting. |
+| `attempts` | Total executions or retries performed under a consistent definition. |
+| `first_failed_at`, `last_failed_at` | Timestamps of the first and latest failures. |
+| `quarantined_at` | Timestamp when the system decided to halt automatic retries. |
+| `resolution`, `resolved_by`, `resolved_at` | Final resolution approach and the person/process that made the decision. |
 
-Ràng buộc duy nhất theo `(event_id, listener_id)` giúp cập nhật cùng một failure record thay vì tạo nhiều bản ghi rời rạc cho mỗi lần retry. Nếu cần lịch sử đầy đủ từng lần thử, bổ sung bảng `event_failure_attempt` có một dòng cho mỗi attempt; không ghi đè mất dấu vết cũ.
+A unique constraint on `(event_id, listener_id)` lets you update the same failure record instead of creating scattered rows per retry. If full per-attempt history is required, add an `event_failure_attempt` table with one row per attempt; do not overwrite and lose old traces.
 
-### Khi nào đánh dấu lỗi vĩnh viễn?
+### When should a failure be marked permanent?
 
-Có thể chuyển sang `QUARANTINED` khi gặp lỗi được xác định rõ là không thể retry với cùng payload, hoặc khi event vượt quá số lần thử/thời hạn đã định. Quyết định cần ghi:
+Transition to `QUARANTINED` when encountering an error clearly identified as non-retryable with the same payload, or when an event exceeds its configured attempt count or deadline. The decision must record:
 
-- Mã phân loại và nguyên nhân cụ thể.
-- Số lần thử, thời điểm lỗi cuối và chính sách đã áp dụng.
-- Phiên bản consumer/schema và listener liên quan nếu có.
-- Dấu vết tương quan như `event_id`, `correlation_id`, `aggregate_id`.
-- Hướng xử lý tiếp theo: sửa dữ liệu, nâng cấp consumer, replay, bỏ qua có phê duyệt hoặc compensation.
+- Classification code and specific cause.
+- Attempt count, last failure timestamp, and applied policy.
+- Consumer/schema version and relevant listener if applicable.
+- Correlation identifiers such as `event_id`, `correlation_id`, `aggregate_id`.
+- Next handling direction: data fix, consumer upgrade, replay, approved discard, or compensation.
 
-Đối với lỗi chưa xác định, nên chuyển sang trạng thái cần xem xét sau ngân sách retry thay vì gắn nhãn `NON_RETRYABLE` một cách thiếu căn cứ. Việc dừng tự động là quyết định vận hành; nguyên nhân gốc có thể vẫn là lỗi hạ tầng.
+For unclassified errors, transition to a needs-review state after exhausting the retry budget rather than labeling them `NON_RETRYABLE` without evidence. Stopping automatic execution is an operational decision; the underlying cause may still be an infrastructure fault.
 
-## 5. Kết hợp với Spring Modulith Event Publication Registry
+## 5. Integrating with the Spring Modulith Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới các listener mà framework quản lý. Registry lưu dấu vết publication và việc hoàn tất listener; publication của listener chưa hoàn tất có thể được tìm và resubmit theo cơ chế được cấu hình.
+The Spring Modulith Event Publication Registry tracks publications of application events to framework-managed listeners. The registry stores publication records and listener completion; incomplete listener publications can be located and resubmitted per the configured mechanism.
 
-Điểm cần phân biệt là **trạng thái publication của listener** và **trạng thái xử lý nghiệp vụ**. Registry giúp biết listener đã hoàn thành lời gọi xử lý hay publication vẫn còn dang dở. Nó không tự thay thế toàn bộ mô hình phân loại lỗi, lý do quarantine, phê duyệt replay hay trạng thái bù trừ của miền nghiệp vụ.
+The key distinction is between **listener publication status** and **business processing status**. The registry tells you whether the listener finished its handler call or the publication remains incomplete. It does not by itself replace your domain's full error classification, quarantine reason, replay approval, or compensation state model.
 
-Ví dụ listener phân loại lỗi:
+Example listener classifying errors:
 
 ```java
 @Component
@@ -156,10 +156,10 @@ class InventoryOnOrderPlaced {
         try {
             processor.reserve(event);
         } catch (NonRetryableEventException exception) {
-            // Chỉ trả về sau khi bản ghi quarantine được lưu bền vững.
+            // Return only after the quarantine record is durably persisted.
             failures.quarantine(event, "inventory-reservation", exception);
         }
-        // Lỗi tạm thời hoặc lỗi chưa phân loại được tiếp tục được ném ra.
+        // Transient or unclassified errors continue to be thrown.
     }
 }
 ```
@@ -190,68 +190,68 @@ class EventFailureRecorder {
 }
 ```
 
-Ví dụ minh họa một chiến lược: listener bắt lỗi đã được xác định là không thể retry, ghi một bản ghi quarantine bền vững rồi kết thúc thành công việc chuyển giao trách nhiệm sang quy trình xử lý lỗi. Khi listener hoàn tất bình thường, registry có thể ghi nhận publication đã hoàn tất. Bản ghi quarantine lúc này vẫn phải giữ trạng thái thất bại nghiệp vụ riêng; không được diễn giải publication hoàn tất thành nghiệp vụ đã thành công.
+The example illustrates one strategy: the listener catches an error identified as non-retryable, writes a durable quarantine record, and then completes cleanly to hand off responsibility to the failure-handling workflow. Once the listener returns normally, the registry can mark the publication completed. At this point, the quarantine record must still hold its own business failure status; never interpret publication completion as business success.
 
-Với lỗi tạm thời hoặc lỗi chưa phân loại, listener nên để exception truyền ra để cơ chế publication/retry có thể nhận biết lần xử lý chưa hoàn tất. Nếu việc ghi quarantine thất bại, lỗi lưu trữ cũng phải được truyền ra; không được nuốt exception rồi để publication được coi là đã bàn giao.
+For transient or unclassified errors, the listener should let the exception propagate so the publication/retry mechanism recognizes the run did not finish. If writing the quarantine record fails, the storage exception must also propagate; never swallow exceptions and allow the publication to be considered handed off.
 
-Nếu ứng dụng chọn giữ publication ở trạng thái chưa hoàn tất trong registry để chờ xử lý, cần bảo đảm cơ chế resubmission không liên tục gọi lại một event đã bị cách ly. Có thể áp dụng bộ lọc resubmission, lịch retry riêng hoặc một quy trình điều phối dựa trên failure record. Chi tiết API và cấu hình phụ thuộc phiên bản Spring Modulith; hãy dùng API của phiên bản dự án đang chạy khi triển khai.
+If the application chooses to keep the publication incomplete in the registry while awaiting handling, ensure the resubmission mechanism does not repeatedly invoke a quarantined event. You can apply resubmission filters, a dedicated retry schedule, or an orchestration workflow driven by failure records. Specific APIs and configurations depend on the Spring Modulith version; use the API matching the project version when implementing.
 
-### Không đánh dấu hoàn tất để che lỗi
+### Do not mark completion to hide errors
 
-Chỉ đánh dấu listener hoàn tất sau khi listener đã hoàn thành trách nhiệm của nó, bao gồm cả việc chuyển giao bền vững sang quarantine nếu đó là chính sách được thiết kế. Không cập nhật trạng thái thành công chỉ để loại event khỏi danh sách incomplete. Nếu không có failure record bền vững, hệ thống sẽ mất khả năng giải thích vì sao event không được xử lý.
+Mark a listener completed only after it has finished its responsibility, including durable handoff to quarantine if that is the designed policy. Never update status to success simply to remove an event from the incomplete list. Without a durable failure record, the system loses the ability to explain why the event was not processed.
 
-Event Publication Registry nên được cấu hình với kho lưu trữ bền vững phù hợp khi cần khôi phục qua lần khởi động lại. Cần theo dõi publication chưa hoàn tất, tuổi publication và các lần resubmission. Không giả định mọi listener đều có cùng chính sách retry; listener xử lý nghiệp vụ khác nhau có thể cần ngân sách và hướng giải quyết khác nhau.
+The Event Publication Registry should be configured with an appropriate durable store when recovery across restarts is required. Monitor incomplete publications, publication age, and resubmissions. Do not assume all listeners share the same retry policy; listeners handling different business domains may need different budgets and resolutions.
 
-## 6. Retry có giới hạn trước khi quarantine
+## 6. Bounded retries before quarantine
 
-Retry phù hợp với lỗi có khả năng tự phục hồi. Một chính sách phổ biến là exponential backoff có jitter:
+Retries suit errors capable of self-recovery. A common policy is exponential backoff with jitter:
 
 \[
   delay_n = \min(delay_{max}, delay_{base} \times 2^{n-1}) + jitter
 \]
 
-Ví dụ, hệ thống thử lại sau khoảng 2 giây, 4 giây, 8 giây rồi tăng dần đến giới hạn 5 phút. Giá trị thực tế cần căn cứ vào latency của dependency và SLO của nghiệp vụ. Jitter giúp nhiều worker không đồng loạt retry sau cùng một sự cố.
+For example, the system retries after around 2 seconds, 4 seconds, 8 seconds, scaling up to a 5-minute cap. Actual numbers should reflect dependency latency and business SLOs. Jitter prevents many workers from retrying in unison after the same incident.
 
-Chính sách nên giới hạn ít nhất một trong các yếu tố sau:
+The policy should bound at least one of the following:
 
-- Số lần thử tối đa.
-- Tổng thời gian từ lần thất bại đầu tiên.
-- Deadline nghiệp vụ mà sau đó event không còn giá trị xử lý.
-- Ngưỡng lỗi liên tiếp hoặc circuit breaker của dependency.
+- Maximum number of attempts.
+- Total elapsed time since the first failure.
+- Business deadline after which the event is no longer valuable to process.
+- Consecutive failure threshold or dependency circuit breaker.
 
-Khi đạt giới hạn, chuyển event sang quarantine với lý do `RETRY_EXHAUSTED` hoặc `DEADLINE_EXCEEDED`. Những lý do này khác với `NON_RETRYABLE_INPUT`: event có thể vẫn hợp lệ nhưng dependency chưa phục hồi kịp. Người vận hành có thể quyết định replay sau khi hệ thống ổn định.
+When the limit is reached, move the event to quarantine with a reason like `RETRY_EXHAUSTED` or `DEADLINE_EXCEEDED`. These reasons differ from `NON_RETRYABLE_INPUT`: the event may still be valid, but the dependency did not recover in time. Operators can decide to replay once the system stabilizes.
 
-Không đặt retry lồng nhau một cách không kiểm soát. Nếu HTTP client retry 3 lần, listener retry 5 lần và job scheduler lại retry 5 lần, một event có thể tạo rất nhiều request ngoài dự kiến. Hãy xác định một nơi chịu trách nhiệm ngân sách retry chính và tính tổng số lần gọi xuyên suốt các lớp.
+Do not nest retries uncontrollably. If an HTTP client retries 3 times, the listener retries 5 times, and a job scheduler retries 5 times, a single event can generate far more requests than intended. Designate one layer as primary owner of the retry budget and account for total calls across layers.
 
-## 7. Replay sau khi đã cách ly
+## 7. Replaying after quarantine
 
-Replay là yêu cầu xử lý lại event đã được quarantine. Chỉ nên replay khi nguyên nhân đã được khắc phục, ví dụ dữ liệu tham chiếu đã được sửa, consumer đã hỗ trợ schema version mới hoặc dependency đã phục hồi.
+Replay is a request to reprocess a quarantined event. Replay only after the root cause is fixed—for instance, reference data corrected, consumer upgraded to support a new schema version, or dependency restored.
 
-Một quy trình replay có kiểm soát:
+A controlled replay workflow:
 
-1. Tìm event theo `event_id`, listener, loại lỗi và thời điểm quarantine.
-2. Kiểm tra payload gốc, lịch sử attempt và side effect đã xảy ra trước khi thất bại.
-3. Xác định nguyên nhân đã được sửa và phiên bản consumer sẽ xử lý replay.
-4. Ghi người yêu cầu, lý do, thời điểm và phạm vi replay.
-5. Chuyển trạng thái sang `REPLAY_REQUESTED`, sau đó đưa vào hàng đợi xử lý với chính sách retry được xác định lại.
-6. Theo dõi kết quả và giữ liên kết tới failure record ban đầu.
+1. Locate the event by `event_id`, listener, error type, and quarantine timestamp.
+2. Inspect the original payload, attempt history, and side effects that occurred before failing.
+3. Confirm the root cause is fixed and which consumer version will process the replay.
+4. Record the requester, reason, timestamp, and replay scope.
+5. Transition status to `REPLAY_REQUESTED`, then enqueue for processing under a defined retry policy.
+6. Track the result and maintain the link to the original failure record.
 
-Không tạo một `event_id` mới chỉ để replay cùng một sự kiện; giữ ID gốc giúp consumer idempotent nhận diện lần giao trùng. Nếu nghiệp vụ thực sự tạo ra một hành động mới sau khi dữ liệu được sửa, hãy phát một event mới với ID mới và liên kết tới event gốc bằng correlation/causation ID.
+Do not generate a new `event_id` merely to replay the same event; keeping the original ID lets idempotent consumers detect duplicate deliveries. If the business actually creates a brand-new action after fixing data, publish a new event with a new ID and link it to the original event via correlation/causation IDs.
 
-Replay không đồng nghĩa xóa lịch sử lỗi. Hãy lưu số lần replay, người phê duyệt, ghi chú xử lý và kết quả. Nếu event đã thực hiện một phần side effect trước khi thất bại, phải xác minh trạng thái thực tế trước khi chạy lại để tránh thu tiền, giữ hàng hoặc gửi thông báo hai lần.
+Replay does not mean erasing failure history. Retain replay counts, approver, handling notes, and outcomes. If the event already executed partial side effects before failing, verify real-world state before re-running to avoid charging money, reserving stock, or sending notifications twice.
 
-## 8. Khi nào cần compensation?
+## 8. When is compensation needed?
 
-Retry cố gắng hoàn thành hành động ban đầu. Compensation là một hành động nghiệp vụ mới nhằm đưa hệ thống về trạng thái chấp nhận được khi quy trình nhiều bước đã thực hiện một phần và không thể tiếp tục theo kế hoạch.
+Retry tries to complete the original action. Compensation is a new business action designed to bring the system to an acceptable state when a multi-step workflow has partially executed and cannot proceed as planned.
 
-Ví dụ quy trình đặt hàng:
+Order placement example:
 
-- Thanh toán đã được thu thành công.
-- Module Kho không thể giữ hàng do sản phẩm đã hết.
-- Retry giữ hàng không thể giải quyết vấn đề tồn kho.
-- Nghiệp vụ quyết định hủy đơn và hoàn tiền.
+- Payment was successfully captured.
+- The Inventory module cannot reserve stock because the product is out of stock.
+- Retrying stock reservation cannot solve an out-of-stock condition.
+- Business rules decide to cancel the order and refund payment.
 
-Trong tình huống này, hoàn tiền là compensation. Không nên chỉ đổi event ban đầu thành `COMPLETED` hoặc xóa nó khỏi registry để kết thúc quy trình. Cần phát lệnh/event bù trừ có định danh riêng, lưu trạng thái thực hiện và bảo đảm thao tác hoàn tiền idempotent.
+In this situation, issuing a refund is compensation. Do not merely flip the original event to `COMPLETED` or delete it from the registry to close the workflow. Emit a compensating command/event with its own identifier, track execution state, and ensure the refund operation is idempotent.
 
 ```mermaid
 sequenceDiagram
@@ -270,48 +270,48 @@ sequenceDiagram
     O->>O: Mark order as CANCELLED
 ```
 
-Compensation cần có các đặc tính:
+Compensation needs the following traits:
 
-- Có event/command riêng, ID riêng và liên kết tới quy trình hoặc event gốc.
-- Idempotent để retry không hoàn tiền hoặc giải phóng tài nguyên nhiều lần.
-- Có trạng thái riêng như `COMPENSATION_PENDING`, `COMPENSATED`, `COMPENSATION_FAILED`.
-- Có timeout, retry và quarantine riêng; compensation cũng có thể thất bại.
-- Được định nghĩa bởi nghiệp vụ; không phải mọi lỗi listener đều có một hành động bù trừ hợp lệ.
+- Its own event/command, its own ID, and a link to the original workflow or event.
+- Idempotency so retries never issue refunds or release resources multiple times.
+- Dedicated states such as `COMPENSATION_PENDING`, `COMPENSATED`, `COMPENSATION_FAILED`.
+- Dedicated timeout, retry, and quarantine handling; compensation can also fail.
+- Business-defined semantics; not every listener failure has a valid compensating action.
 
-Không phải lúc nào cũng có thể đảo ngược một side effect. Email đã gửi không thể thu hồi; một thông báo có thể cần gửi đính chính. Vì vậy, compensation có thể là hành động mới khôi phục trạng thái nghiệp vụ hoặc thông báo kết quả, không nhất thiết là phép nghịch đảo kỹ thuật của thao tác trước đó.
+It is not always possible to undo a side effect. An email already sent cannot be unsent; a notification may require sending a correction. Hence, compensation may be a new action restoring business state or communicating the outcome, rather than a technical inverse of the prior operation.
 
-## 9. Quan sát và quy trình vận hành
+## 9. Observability and operational procedures
 
-Trạng thái quarantine chỉ hữu ích khi nhóm vận hành có thể phát hiện và giải quyết nó. Nên theo dõi:
+Quarantine status is only useful when operations teams can detect and resolve it. Monitor:
 
-- Số event trong `QUARANTINED`, phân nhóm theo event type, listener, error code và failure category.
-- Tuổi event lâu nhất trong quarantine và thời gian trung bình từ quarantine đến resolution.
-- Tỷ lệ lỗi không thể retry, lỗi hết ngân sách retry và lỗi chưa phân loại.
-- Số lần replay, tỷ lệ replay thành công và số event bị quarantine lại.
-- Số compensation đang chờ, thất bại và thời gian hoàn thành bù trừ.
-- Số publication chưa hoàn tất trong Event Publication Registry và tuổi publication lâu nhất.
+- Number of events in `QUARANTINED`, grouped by event type, listener, error code, and failure category.
+- Age of the oldest quarantined event and mean time from quarantine to resolution.
+- Rates of non-retryable errors, retry-budget exhaustion, and unclassified errors.
+- Replay count, replay success rate, and count of events re-quarantined.
+- Pending and failed compensations, and compensation completion time.
+- Incomplete publications in the Event Publication Registry and age of the oldest publication.
 
-Log và trace nên mang các định danh `event_id`, `listener_id`, `aggregate_id`, `correlation_id`, `causation_id`, `attempt` và `failure_category`. Không ghi toàn bộ payload hoặc thông tin xác thực vào log. Với dashboard, cho phép truy vấn theo event ID và xem lịch sử các lần thử cùng quyết định xử lý.
+Logs and traces should carry `event_id`, `listener_id`, `aggregate_id`, `correlation_id`, `causation_id`, `attempt`, and `failure_category`. Do not log full payloads or credentials. On dashboards, allow querying by event ID and viewing attempt history alongside resolution decisions.
 
-Quy trình vận hành cần xác định người/nhóm chịu trách nhiệm cho từng loại event, thời gian phản hồi, điều kiện phê duyệt replay và trường hợp phải chuyển sang compensation. Các thao tác replay hoặc bỏ qua event nên yêu cầu lý do và được audit. Quyền truy cập cần giới hạn vì replay có thể tạo side effect thực tế.
+Operational procedures must specify owning persons/teams per event type, response SLAs, replay approval criteria, and triggers for moving to compensation. Actions to replay or discard events should require a reason and be audited. Access permissions must be restricted because replay can trigger real side effects.
 
-## 10. Kiểm thử chính sách lỗi vĩnh viễn
+## 10. Testing permanent-failure policies
 
-Kiểm thử phải chứng minh cả hành vi kỹ thuật và trạng thái nghiệp vụ. Các trường hợp nên có:
+Tests must prove both technical behavior and business state. Cases to include:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Lỗi tạm thời, lần thử sau thành công | Event được xử lý hoàn tất; retry có backoff. |
-| Lỗi non-retryable | Failure record được lưu; event chuyển quarantine theo chính sách; không tiếp tục retry tự động. |
-| Lỗi chưa phân loại | Có retry giới hạn; khi hết ngân sách chuyển trạng thái cần xem xét với nguyên nhân phù hợp. |
-| Ghi quarantine thất bại | Listener không bị coi là đã bàn giao thành công; lỗi được truyền để publication còn có thể phục hồi. |
-| Listener đã ghi quarantine thành công | Registry có thể ghi nhận listener hoàn tất; failure record vẫn thể hiện nghiệp vụ thất bại. |
-| Replay sau khi sửa nguyên nhân | Event gốc được xử lý lại có kiểm soát, lịch sử replay được lưu. |
-| Replay bị gửi trùng | Idempotency ngăn side effect lặp lại. |
-| Compensation thất bại | Trạng thái compensation còn theo dõi được và có retry/quarantine riêng. |
-| Nhiều worker xử lý cùng failure record | Claim hoặc optimistic locking ngăn quyết định replay/compensation bị thực hiện đồng thời. |
+| Transient error, later attempt succeeds | Event completes; retry uses backoff. |
+| Non-retryable error | Failure record is saved; event moves to quarantine per policy; no further automatic retries. |
+| Unclassified error | Bounded retries run; upon budget exhaustion, transitions to needs-review with proper cause. |
+| Quarantine persistence fails | Listener is not treated as handed off successfully; error propagates so publication remains recoverable. |
+| Listener writes quarantine successfully | Registry can mark listener completed; failure record still reflects business failure. |
+| Replay after root cause fixed | Original event is reprocessed in controlled manner; replay history is saved. |
+| Duplicate replay delivered | Idempotency prevents repeated side effects. |
+| Compensation fails | Compensation state remains tracked with dedicated retry/quarantine. |
+| Multiple workers process same failure record | Claiming or optimistic locking prevents concurrent replay/compensation decisions. |
 
-Ví dụ kiểm thử một listener với lỗi không thể retry:
+Example test for a listener encountering a non-retryable error:
 
 ```java
 @Test
@@ -329,33 +329,33 @@ void quarantinesNonRetryableEvent() {
 }
 ```
 
-Trong bài test tích hợp, cần xác minh failure record đã commit bền vững trước khi publication được đánh dấu hoàn tất. Đồng thời kiểm thử nhánh ghi quarantine lỗi để bảo đảm exception không bị nuốt. Khi dùng transaction test, hãy chú ý transaction rollback mặc định của test có thể làm thay đổi thời điểm commit và hành vi listener sau commit.
+In integration tests, verify that the failure record commits durably before the publication is marked completed. Also test the quarantine-write failure branch to confirm exceptions are not swallowed. When using transactional tests, note that default test transaction rollback can alter commit timing and post-commit listener behavior.
 
-Với Spring Modulith, kiểm tra publication registry sau các nhánh listener thành công, listener ném lỗi và listener đã chuyển giao sang quarantine. Kiểm tra cả hành vi resubmission theo cấu hình thực tế để chắc chắn event đã cách ly không bị một job retry chung gửi lại ngoài ý muốn.
+With Spring Modulith, inspect the publication registry across succeeding listener, throwing listener, and quarantine-handoff listener branches. Also test resubmission under real configuration to ensure quarantined events are not unintentionally re-sent by a general retry job.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Retry vô hạn mọi exception | Một event lỗi chặn tài nguyên và tạo log liên tục. | Phân loại lỗi, giới hạn retry và có quarantine. |
-| Coi hết số lần retry là lỗi dữ liệu vĩnh viễn | Che khuất sự cố hạ tầng có thể phục hồi. | Ghi đúng lý do như `RETRY_EXHAUSTED`; cho phép xem xét/replay. |
-| Bắt exception rồi bỏ qua | Registry có thể coi listener đã hoàn tất trong khi không có dấu vết lỗi. | Ghi failure record bền vững hoặc để exception truyền ra. |
-| Đánh dấu publication hoàn tất để xóa khỏi danh sách lỗi | Mất khả năng phân biệt listener hoàn tất với nghiệp vụ thất bại. | Tách publication status và business failure status. |
-| Replay ngay khi chưa sửa nguyên nhân | Event thất bại lặp lại và tạo tải không cần thiết. | Xác nhận điều kiện khắc phục trước khi replay. |
-| Compensation không idempotent | Có thể hoàn tiền hoặc giải phóng tài nguyên nhiều lần. | Dùng ID ổn định, inbox/outbox và trạng thái compensation riêng. |
-| Xóa payload/lịch sử khi quarantine | Không thể điều tra hoặc replay an toàn. | Đặt retention có kiểm soát và bảo vệ dữ liệu. |
+| Retrying every exception infinitely | One bad event ties up resources and floods logs. | Classify errors, cap retries, and use quarantine. |
+| Treating exhausted retries as permanent data errors | Hides recoverable infrastructure outages. | Record accurate reasons like `RETRY_EXHAUSTED`; allow review/replay. |
+| Catching and ignoring exceptions | Registry may assume listener completed with no error trace left. | Persist durable failure records or let exceptions propagate. |
+| Marking publications completed to clear error lists | Loses ability to distinguish completed listeners from business failures. | Separate publication status from business failure status. |
+| Replaying before fixing root cause | Event fails repeatedly and creates unnecessary load. | Verify remediation conditions before replaying. |
+| Non-idempotent compensation | May refund or release resources multiple times. | Use stable IDs, inbox/outbox, and separate compensation state. |
+| Deleting payloads/history on quarantine | Cannot investigate or replay safely. | Configure controlled retention and protect data. |
 
-## 12. Quy trình áp dụng
+## 12. Adoption workflow
 
-Khi triển khai đánh dấu lỗi vĩnh viễn cho một listener trong Spring Modulith:
+When implementing permanent-failure marking for a listener in Spring Modulith:
 
-1. Xác định event, listener và side effect mà listener chịu trách nhiệm.
-2. Phân loại lỗi tạm thời, không thể retry, từ chối nghiệp vụ và chưa xác định.
-3. Đặt ngân sách retry, backoff, deadline và điều kiện chuyển quarantine.
-4. Thiết kế failure record để lưu event/listener, nguyên nhân, attempt và lịch sử resolution.
-5. Chọn cách phối hợp với Event Publication Registry: giữ publication incomplete để retry/resubmit, hoặc hoàn tất listener sau khi đã bàn giao bền vững sang quarantine.
-6. Bảo đảm resubmission không xử lý lại event đã quarantine ngoài chính sách đã định.
-7. Thiết kế quy trình replay sau khi sửa nguyên nhân và compensation khi nghiệp vụ cần hoàn tác một phần.
-8. Kiểm thử lỗi ở từng ranh giới transaction, duplicate, replay và compensation; thiết lập dashboard, cảnh báo và audit.
+1. Identify the event, listener, and side effects the listener is responsible for.
+2. Classify transient errors, non-retryable errors, business rejections, and unclassified errors.
+3. Set retry budgets, backoff, deadlines, and quarantine transition conditions.
+4. Design failure records to capture event/listener, cause, attempts, and resolution history.
+5. Choose how to coordinate with the Event Publication Registry: keep publications incomplete for retry/resubmission, or complete the listener after durable handoff to quarantine.
+6. Ensure resubmission does not reprocess quarantined events outside defined policy.
+7. Design replay workflows after fixing root causes, and compensation when the business must partially roll back.
+8. Test failures at every transaction boundary, duplicates, replays, and compensation; set up dashboards, alerts, and audits.
 
-Đánh dấu lỗi vĩnh viễn giúp hệ thống dừng lặp lại một thao tác không còn khả năng tự thành công, đồng thời giữ đầy đủ thông tin để con người hoặc một quy trình có kiểm soát quyết định bước tiếp theo. Khi tách rõ publication status, failure status và compensation status, các module có thể giao tiếp qua application events mà vẫn duy trì khả năng quan sát và phục hồi khi xử lý sự kiện gặp lỗi.
+Marking permanent failures enables the system to stop repeating an operation that can no longer succeed on its own, while preserving complete information for humans or controlled workflows to decide the next step. When publication status, failure status, and compensation status are kept distinct, modules can communicate through application events while maintaining observability and recoverability when event processing fails.

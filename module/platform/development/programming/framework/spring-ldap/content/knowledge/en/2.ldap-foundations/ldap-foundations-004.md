@@ -1,17 +1,17 @@
-# Object class và các thuộc tính bắt buộc hoặc tùy chọn trong LDAP
+# Object Classes and Required or Optional Attributes in LDAP
 
-Khi tạo một người dùng trong LDAP, chúng ta không thể tùy ý gắn mọi thuộc tính vào entry. Máy chủ đối chiếu entry với **schema** để quyết định entry thuộc loại đối tượng nào, phải có những thuộc tính nào và được phép có thêm những thuộc tính nào. Trong ứng dụng Spring LDAP, hiểu đúng quy tắc này giúp tránh lỗi khi gọi `LdapTemplate.bind(...)`, cập nhật entry và ánh xạ dữ liệu từ thư mục.
+When creating a user in LDAP, we cannot arbitrarily attach any attribute to an entry. The server validates the entry against the **schema** to determine what object type the entry belongs to, which attributes it must have, and which additional attributes it is allowed to have. In a Spring LDAP application, understanding these rules accurately helps prevent errors when calling `LdapTemplate.bind(...)`, updating entries, and mapping data from the directory.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `objectClass` với thuộc tính thông thường như `cn`, `sn`, `uid` và `mail`.
-- Giải thích `MUST`, `MAY`, `SUP` và ba loại object class: `ABSTRACT`, `STRUCTURAL`, `AUXILIARY`.
-- Xác định tập thuộc tính bắt buộc/được phép của một entry có nhiều object class, kể cả các lớp kế thừa.
-- Viết LDIF và tạo entry bằng Spring LDAP phù hợp schema; nhận diện lỗi thường gặp và cách kiểm tra schema thực tế.
+- Distinguish `objectClass` from regular attributes such as `cn`, `sn`, `uid`, and `mail`.
+- Explain `MUST`, `MAY`, `SUP`, and the three kinds of object classes: `ABSTRACT`, `STRUCTURAL`, and `AUXILIARY`.
+- Determine the required and allowed attribute sets of an entry that has multiple object classes, including inherited classes.
+- Write LDIF and create schema-compliant entries with Spring LDAP; identify common errors and how to inspect the actual schema.
 
-## 1. Object class là gì?
+## 1. What Is an Object Class?
 
-Trong LDAP, một **entry** là một tập thuộc tính được định danh bởi **DN** (*Distinguished Name*). Mỗi thuộc tính có tên (attribute type) và một hoặc nhiều giá trị nếu schema cho phép. Ví dụ:
+In LDAP, an **entry** is a set of attributes identified by a **DN** (*Distinguished Name*). Each attribute has a name (attribute type) and one or more values if allowed by the schema. For example:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -26,24 +26,24 @@ givenName: An
 mail: an.nguyen@example.org
 ```
 
-Ở đây:
+Here:
 
-- `dn` định vị entry trong cây thư mục. Thành phần `uid=an.nguyen` là RDN (*Relative Distinguished Name*) của entry.
-- `objectClass` là **thuộc tính nhiều giá trị** liệt kê những lớp đối tượng áp dụng cho entry. Mỗi lớp đóng góp các ràng buộc schema.
-- `cn`, `sn`, `uid`, `givenName`, `mail` là những thuộc tính dữ liệu. Từng thuộc tính cũng có định nghĩa schema riêng.
-- `ou=people,dc=example,dc=org` là nhánh cha giả định đã tồn tại. Entry `ou=people` có schema của riêng nó, không phải một `inetOrgPerson`.
+- `dn` locates the entry in the directory tree. The `uid=an.nguyen` component is the entry's RDN (*Relative Distinguished Name*).
+- `objectClass` is a **multi-valued attribute** listing the object classes applied to the entry. Each class contributes schema constraints.
+- `cn`, `sn`, `uid`, `givenName`, and `mail` are data attributes. Each attribute also has its own schema definition.
+- `ou=people,dc=example,dc=org` is the parent branch assumed to already exist. The `ou=people` entry has its own schema; it is not an `inetOrgPerson`.
 
-Một object class không phải lớp Java và cũng không phải một nhóm quyền. Nó là **định nghĩa kiểu entry trong schema LDAP**, thường chứa tên, OID, lớp cha, loại class và danh sách thuộc tính `MUST`/`MAY`. Danh sách `objectClass` còn rất hữu ích để lọc khi tìm kiếm, chẳng hạn `(objectClass=inetOrgPerson)`.
+An object class is not a Java class, nor is it a permission group. It is an **entry-type definition in the LDAP schema**, typically containing a name, OID, parent class, class kind, and lists of `MUST`/`MAY` attributes. The `objectClass` list is also very useful for filtering in searches, such as `(objectClass=inetOrgPerson)`.
 
-## 2. Ba loại object class
+## 2. Three Kinds of Object Classes
 
-| Loại | Vai trò | Ví dụ | Cách sử dụng |
+| Kind | Role | Example | How It Is Used |
 | --- | --- | --- | --- |
-| `ABSTRACT` | Làm lớp gốc để các class khác kế thừa, không trực tiếp xác định kiểu entry cụ thể | `top` | Thường xuất hiện trong chuỗi kế thừa |
-| `STRUCTURAL` | Xác định bản chất chính của entry trong cây thư mục | `person`, `organizationalPerson`, `inetOrgPerson`, `organizationalUnit` | Entry thông thường có một **chuỗi** structural class, từ lớp cha đến lớp con cụ thể nhất |
-| `AUXILIARY` | Bổ sung đặc tính, thuộc tính hoặc quy tắc cho một entry đã có structural class | `posixAccount` trong schema RFC 2307 | Chỉ thêm nếu server hỗ trợ và schema/quy tắc nội dung cho phép |
+| `ABSTRACT` | Serves as a base class for other classes to inherit from; does not directly define a concrete entry type | `top` | Typically appears in the inheritance chain |
+| `STRUCTURAL` | Defines the primary nature of the entry in the directory tree | `person`, `organizationalPerson`, `inetOrgPerson`, `organizationalUnit` | A regular entry has a **chain** of structural classes, from the parent class down to the most specific child class |
+| `AUXILIARY` | Adds characteristics, attributes, or rules to an entry that already has a structural class | `posixAccount` in the RFC 2307 schema | Add only if the server supports it and the schema/content rules allow it |
 
-Ví dụ, chuỗi kế thừa phổ biến cho người dùng là:
+For example, a common inheritance chain for users is:
 
 ```text
 top                         (ABSTRACT)
@@ -52,13 +52,13 @@ top                         (ABSTRACT)
         └── inetOrgPerson    (STRUCTURAL)
 ```
 
-`inetOrgPerson` kế thừa `organizationalPerson`, lớp này kế thừa `person`, và `person` kế thừa `top`. Mặc dù LDIF ví dụ liệt kê bốn giá trị `objectClass`, chúng cùng nằm trên **một nhánh kế thừa structural hợp lệ**. Không thể tùy tiện ghép hai structural class không có quan hệ kế thừa, ví dụ `inetOrgPerson` và `organizationalUnit`, để biến một entry thành cả người dùng lẫn đơn vị tổ chức.
+`inetOrgPerson` inherits from `organizationalPerson`, which inherits from `person`, and `person` inherits from `top`. Even though the sample LDIF lists four `objectClass` values, they all lie along **a single valid structural inheritance branch**. You cannot arbitrarily combine two unrelated structural classes—such as `inetOrgPerson` and `organizationalUnit`—to turn an entry into both a user and an organizational unit.
 
-Một lớp auxiliary như `posixAccount` có thể bổ sung những thuộc tính phục vụ tài khoản POSIX vào entry người dùng **khi được schema server chấp nhận**. Không nên thêm object class chỉ để vượt qua kiểm tra thuộc tính; mọi object class đều có thể kéo theo yêu cầu mới.
+An auxiliary class like `posixAccount` can add POSIX account attributes to a user entry **when accepted by the server schema**. Do not add an object class merely to bypass attribute checks; every object class may introduce new requirements.
 
-## 3. `MUST`, `MAY` và `SUP` quyết định điều gì?
+## 3. What Do `MUST`, `MAY`, and `SUP` Determine?
 
-Xem một định nghĩa schema rút gọn của object class `person`:
+Consider a simplified schema definition of the `person` object class:
 
 ```text
 ( 2.5.6.6 NAME 'person'
@@ -67,54 +67,54 @@ Xem một định nghĩa schema rút gọn của object class `person`:
   MAY ( userPassword $ telephoneNumber $ seeAlso $ description ) )
 ```
 
-| Thành phần | Ý nghĩa | Hệ quả khi tạo/cập nhật entry |
+| Element | Meaning | Consequence When Creating/Updating an Entry |
 | --- | --- | --- |
-| `NAME 'person'` | Tên có thể dùng khi khai báo `objectClass` | `objectClass: person` |
-| `2.5.6.6` | OID định danh duy nhất định nghĩa class | Giúp phân biệt các định nghĩa schema |
-| `SUP top` | `person` kế thừa `top` | Nhận các quy tắc của lớp cha |
-| `STRUCTURAL` | Đây là một structural class | Góp phần xác định loại cấu trúc của entry |
-| `MUST ( sn $ cn )` | Bắt buộc có giá trị cho `sn` và `cn` | Thiếu một trong hai có thể khiến thao tác bị từ chối |
-| `MAY ( ... )` | Cho phép các thuộc tính liệt kê xuất hiện | Không cần có chúng nếu ứng dụng không dùng |
+| `NAME 'person'` | Name usable when declaring `objectClass` | `objectClass: person` |
+| `2.5.6.6` | OID uniquely identifying the class definition | Distinguishes schema definitions |
+| `SUP top` | `person` inherits from `top` | Inherits rules from the parent class |
+| `STRUCTURAL` | This is a structural class | Helps determine the entry's structural type |
+| `MUST ( sn $ cn )` | Values for `sn` and `cn` are required | Missing either one may cause the operation to be rejected |
+| `MAY ( ... )` | Allows the listed attributes to appear | They are not needed if the application does not use them |
 
-Trong cú pháp schema, dấu `$` ngăn cách các tên thuộc tính; nó **không** có nghĩa là phép toán trong Java hoặc LDAP filter.
+In schema syntax, `$` separates attribute names; it does **not** represent an operator in Java or LDAP filters.
 
-Điểm quan trọng: **`MAY` nghĩa là được phép, không có nghĩa là mọi thuộc tính không nằm trong `MUST` đều được phép**. Ví dụ, `mail` không có trong `MUST` hoặc `MAY` của riêng `person`. Một entry chỉ dùng `person` sẽ không tự động được phép chứa `mail`; muốn lưu `mail` thường phải dùng một object class phù hợp như `inetOrgPerson`.
+Key point: **`MAY` means allowed, not that every attribute outside `MUST` is allowed**. For instance, `mail` is not in `MUST` or `MAY` of `person` itself. An entry using only `person` is not automatically allowed to contain `mail`; storing `mail` typically requires a suitable object class such as `inetOrgPerson`.
 
-### Quy tắc kế thừa
+### Inheritance Rules
 
-Đối với một entry, server xét object class cụ thể cùng các lớp cha và auxiliary class được phép sử dụng:
+For an entry, the server evaluates the specific object class together with its parent classes and allowed auxiliary classes:
 
-- **Thuộc tính bắt buộc hữu hiệu** là hợp các thuộc tính `MUST` được khai báo trên các class áp dụng, bao gồm class kế thừa.
-- **Thuộc tính được phép hữu hiệu** gồm tập bắt buộc đó và các thuộc tính `MAY` tương ứng, có thể chịu thêm DIT content rule hoặc quy tắc riêng của server.
-- Các thuộc tính vận hành (*operational attributes*) do server quản lý, ví dụ `createTimestamp` hoặc `structuralObjectClass`, có cơ chế riêng; không nên cố gán chúng như dữ liệu người dùng.
+- **Effective required attributes** are the union of `MUST` attributes declared across the applicable classes, including inherited classes.
+- **Effective allowed attributes** consist of that required set plus the corresponding `MAY` attributes, potentially subject to additional DIT content rules or server-specific rules.
+- Operational attributes managed by the server, such as `createTimestamp` or `structuralObjectClass`, follow separate rules; do not attempt to assign them like regular user data.
 
-Với `inetOrgPerson`, các thuộc tính `cn` và `sn` **vẫn bắt buộc**, dù class này không nhất thiết liệt kê lại chúng trong `MUST`: yêu cầu được kế thừa từ `person`. `mail`, `givenName`, `displayName` và `uid` là những thuộc tính thường được phép có nhưng không mặc nhiên bắt buộc đối với mọi `inetOrgPerson`.
+With `inetOrgPerson`, the `cn` and `sn` attributes **remain required**, even though this class does not necessarily re-list them in `MUST`: the requirement is inherited from `person`. `mail`, `givenName`, `displayName`, and `uid` are attributes commonly permitted but not inherently required for every `inetOrgPerson`.
 
-| Object class | Thuộc tính bắt buộc tiêu biểu | Thuộc tính tùy chọn tiêu biểu |
+| Object class | Typical Required Attributes | Typical Optional Attributes |
 | --- | --- | --- |
 | `person` | `cn`, `sn` | `telephoneNumber`, `description` |
-| `organizationalPerson` | Kế thừa `cn`, `sn` | `title`, `ou` và các thuộc tính kế thừa |
-| `inetOrgPerson` | Kế thừa `cn`, `sn` | `uid`, `mail`, `givenName`, `displayName` và các thuộc tính kế thừa |
+| `organizationalPerson` | Inherited `cn`, `sn` | `title`, `ou`, and inherited attributes |
+| `inetOrgPerson` | Inherited `cn`, `sn` | `uid`, `mail`, `givenName`, `displayName`, and inherited attributes |
 | `organizationalUnit` | `ou` | `description`, `telephoneNumber` |
 | `groupOfNames` | `cn`, `member` | `description` |
 
-Các dòng trong bảng minh họa những class phổ biến theo schema chuẩn, không phải toàn bộ danh sách thuộc tính. **Schema được cài trên máy chủ là nguồn quyết định**: OpenLDAP, 389 Directory Server, Active Directory và các môi trường tùy biến có thể có class hoặc ràng buộc khác nhau.
+The rows in the table illustrate common classes according to standard schemas, not an exhaustive list of attributes. **The schema installed on the server is the authoritative source**: OpenLDAP, 389 Directory Server, Active Directory, and customized environments may have different classes or constraints.
 
-### `MUST` chưa phải tất cả các ràng buộc
+### `MUST` Is Not the Only Constraint
 
-Một attribute type còn có thể được quy định bởi:
+An attribute type may also be governed by:
 
-- **Cú pháp** (`SYNTAX`): kiểu dữ liệu/biểu diễn hợp lệ, chẳng hạn giá trị chuỗi, số hoặc DN.
-- **Số lượng giá trị** (`SINGLE-VALUE`): thuộc tính có được chứa nhiều giá trị không.
-- **Quy tắc so khớp** (`EQUALITY`, `SUBSTR`, `ORDERING`): cách server so sánh, tìm kiếm thuộc tính.
-- **Khả năng chỉnh sửa** (`NO-USER-MODIFICATION`) và quy tắc truy cập: ứng dụng có được gán hoặc nhìn thấy thuộc tính không.
-- **Naming và DIT**: thuộc tính dùng trong RDN phải tương thích entry; vị trí của entry trong cây còn có thể chịu các ràng buộc DIT của server.
+- **Syntax** (`SYNTAX`): valid data type/representation, such as strings, numbers, or DNs.
+- **Value cardinality** (`SINGLE-VALUE`): whether the attribute may hold multiple values.
+- **Matching rules** (`EQUALITY`, `SUBSTR`, `ORDERING`): how the server compares and searches attribute values.
+- **Modifiability** (`NO-USER-MODIFICATION`) and access rules: whether applications are allowed to set or read the attribute.
+- **Naming and DIT**: the attribute used in the RDN must be compatible with the entry; the entry's position in the tree may also be subject to server DIT constraints.
 
-Vì vậy, `mail` thuộc `MAY` không đồng nghĩa mọi giá trị bất kỳ của `mail` đều hợp lệ, và `sn` là `MUST` không có nghĩa mọi người dùng đều được quyền đọc hoặc sửa nó.
+Therefore, `mail` being in `MAY` does not mean any arbitrary value of `mail` is valid, and `sn` being `MUST` does not mean every user has permission to read or modify it.
 
-## 4. Đọc một LDIF hợp lệ và ba trường hợp sai thường gặp
+## 4. Reading a Valid LDIF and Three Common Error Cases
 
-Ví dụ sau khai báo một người dùng thông dụng. `inetOrgPerson` cho phép lưu `uid` và `mail`; `person` trong chuỗi kế thừa bắt buộc `cn`, `sn`:
+The following example declares a typical user. `inetOrgPerson` allows storing `uid` and `mail`; `person` in the inheritance chain requires `cn` and `sn`:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -128,19 +128,19 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-**Trường hợp 1 — Thiếu thuộc tính `MUST`:**
+**Case 1 — Missing a `MUST` attribute:**
 
 ```ldif
 dn: cn=An Nguyen,ou=people,dc=example,dc=org
 objectClass: top
 objectClass: person
 cn: An Nguyen
-# Thieu sn
+# Missing sn
 ```
 
-Entry vi phạm yêu cầu `sn` của `person`. Thông thường, server trả lỗi **LDAP result code 65 — `objectClassViolation`** khi thêm hoặc cập nhật entry làm hỏng ràng buộc object class.
+The entry violates `person`'s `sn` requirement. Typically, the server returns **LDAP result code 65 — `objectClassViolation`** when adding or updating an entry breaks object class constraints.
 
-**Trường hợp 2 — Thuộc tính không được class cho phép:**
+**Case 2 — Attribute not permitted by the class:**
 
 ```ldif
 dn: cn=An Nguyen,ou=people,dc=example,dc=org
@@ -151,17 +151,17 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Nếu server chỉ áp dụng các định nghĩa class tương ứng ở đây và không có quy tắc mở rộng cho phép `mail`, entry trên cũng không hợp lệ. Một cách sửa đúng là chọn class thích hợp (chẳng hạn chuỗi `person` → `organizationalPerson` → `inetOrgPerson`) nếu entry thực sự là đối tượng kiểu đó.
+If the server strictly enforces the class definitions here and has no extension rules allowing `mail`, the entry above is also invalid. A proper fix is to select the appropriate class (such as the `person` → `organizationalPerson` → `inetOrgPerson` chain) if the entry truly represents that type of object.
 
-**Trường hợp 3 — Thêm auxiliary class nhưng thiếu thuộc tính của nó:**
+**Case 3 — Adding an auxiliary class while missing its attributes:**
 
-Một số schema cung cấp `posixAccount` để mô tả tài khoản POSIX, với các thuộc tính bắt buộc như `uid`, `cn`, `uidNumber`, `gidNumber`, `homeDirectory`. Nếu thêm `objectClass: posixAccount` mà không cung cấp đủ các thuộc tính đó, entry có thể bị từ chối, dù đã có đủ `cn` và `sn` cho `inetOrgPerson`. Việc sử dụng class này còn phụ thuộc schema đã nạp và quy tắc áp dụng auxiliary class của server.
+Some schemas provide `posixAccount` to model a POSIX account, with required attributes such as `uid`, `cn`, `uidNumber`, `gidNumber`, and `homeDirectory`. Adding `objectClass: posixAccount` without supplying all of those attributes can cause the entry to be rejected, even if `cn` and `sn` are already present for `inetOrgPerson`. Using this class also depends on the loaded schema and the server's rules for applying auxiliary classes.
 
-Lưu ý: Một số máy chủ có tính năng tự thêm object class cha hoặc giá trị mặc định. Không nên dựa vào hành vi riêng đó khi thiết kế dữ liệu cần di chuyển giữa các directory server.
+Note: Some servers feature automatic addition of parent object classes or default values. Do not rely on server-specific behavior when designing data that must be portable across directory servers.
 
-## 5. Áp dụng với `LdapTemplate` trong Spring LDAP
+## 5. Applying This with `LdapTemplate` in Spring LDAP
 
-Spring LDAP cung cấp `DirContextAdapter` để gom các thuộc tính entry và `LdapTemplate` để thực hiện thao tác LDAP. Khi tạo entry, ứng dụng cần cung cấp đúng `objectClass` lẫn thuộc tính bắt buộc. Ví dụ bên dưới giả sử `LdapTemplate` đã được cấu hình qua `ContextSource` có base DN là `dc=example,dc=org`, và nhánh `ou=people` đã tồn tại.
+Spring LDAP provides `DirContextAdapter` to assemble entry attributes and `LdapTemplate` to execute LDAP operations. When creating an entry, the application must supply the right `objectClass` values as well as required attributes. The example below assumes `LdapTemplate` is configured with a `ContextSource` whose base DN is `dc=example,dc=org`, and that the `ou=people` branch already exists.
 
 ```java
 import javax.naming.Name;
@@ -178,7 +178,7 @@ public class PersonDirectoryService {
     }
 
     public void createPerson() {
-        // DN tương đối so với base DN của ContextSource.
+        // Relative DN with respect to the ContextSource base DN.
         Name relativeDn = LdapNameBuilder.newInstance("ou=people")
                 .add("uid", "an.nguyen")
                 .build();
@@ -188,9 +188,9 @@ public class PersonDirectoryService {
                 "top", "person", "organizationalPerson", "inetOrgPerson"
         });
 
-        entry.setAttributeValue("uid", "an.nguyen");  // dung trong RDN
-        entry.setAttributeValue("cn", "An Nguyen");  // MUST cua person
-        entry.setAttributeValue("sn", "Nguyen");    // MUST cua person
+        entry.setAttributeValue("uid", "an.nguyen");  // used in RDN
+        entry.setAttributeValue("cn", "An Nguyen");   // MUST of person
+        entry.setAttributeValue("sn", "Nguyen");      // MUST of person
         entry.setAttributeValue("mail", "an.nguyen@example.org"); // MAY
 
         ldapTemplate.bind(entry);
@@ -198,16 +198,16 @@ public class PersonDirectoryService {
 }
 ```
 
-`LdapNameBuilder` xây dựng DN có escape giá trị RDN phù hợp, giúp tránh ghép chuỗi DN thủ công. **Base DN chỉ đặt một lần**: nếu `ContextSource` đã có base `dc=example,dc=org`, đối số dùng với `LdapTemplate` ở ví dụ phải là DN *tương đối* `uid=an.nguyen,ou=people`, không lặp lại `dc=example,dc=org`.
+`LdapNameBuilder` builds a DN with proper RDN value escaping, avoiding manual DN string concatenation. **Specify the base DN only once**: if `ContextSource` already has base `dc=example,dc=org`, the argument passed to `LdapTemplate` in this example must be the *relative* DN `uid=an.nguyen,ou=people`, without repeating `dc=example,dc=org`.
 
-Điều cần kiểm tra trong mã ứng dụng:
+Checklist for application code:
 
-1. `objectClass` khớp mục đích của entry; các class structural liên quan bằng kế thừa.
-2. Mọi `MUST` của class và lớp cha đều đã có giá trị; mọi attribute khác đều được schema cho phép.
-3. Nếu RDN dùng `uid=an.nguyen`, thuộc tính `uid` của entry cũng có giá trị tương ứng.
-4. `ContextSource` trỏ đúng server/base DN, dùng tài khoản có quyền tạo entry và kết nối bảo mật theo cấu hình hệ thống.
+1. `objectClass` matches the entry's purpose; the structural classes are linked by inheritance.
+2. All `MUST` attributes of the class and its parent classes have values; all other attributes are permitted by the schema.
+3. If the RDN uses `uid=an.nguyen`, the entry's `uid` attribute also has the matching value.
+4. `ContextSource` points to the right server/base DN, uses an account authorized to create entries, and uses secure connections per system configuration.
 
-Nếu cần cập nhật một thuộc tính tùy chọn, có thể đọc entry vào `DirContextOperations`, thay đổi giá trị và gửi các thay đổi qua `modifyAttributes`:
+To update an optional attribute, you can read the entry into `DirContextOperations`, update the value, and submit changes via `modifyAttributes`:
 
 ```java
 import javax.naming.Name;
@@ -223,26 +223,26 @@ entry.setAttributeValue("mail", "an.new@example.org");
 ldapTemplate.modifyAttributes(entry);
 ```
 
-Đoạn cập nhật giả định chạy trong cùng service có biến `ldapTemplate` từ ví dụ trước. Nếu xóa giá trị cuối cùng của `sn`, hoặc đặt thuộc tính không được class cho phép, thao tác cập nhật cũng có thể thất bại vì schema. **Validation phía Java không thay thế kiểm tra của LDAP server**; với schema thay đổi theo môi trường, phản hồi từ server vẫn là căn cứ cuối cùng.
+This update snippet assumes it runs within the same service holding the `ldapTemplate` field from the previous example. If you remove the last value of `sn`, or set an attribute disallowed by the class, the update operation can also fail due to schema rules. **Java-side validation does not replace LDAP server validation**; when schemas vary by environment, server responses remain the final authority.
 
-## 6. Kiểm tra schema trên server thực tế
+## 6. Inspecting the Schema on a Real Server
 
-Không nên suy đoán danh sách `MUST`/`MAY` chỉ qua tên class. LDAP cung cấp *subschema subentry* để máy khách tra cứu định nghĩa object class và attribute type. Với công cụ dòng lệnh `ldapsearch`, có thể làm theo hai bước:
+Do not guess `MUST`/`MAY` lists solely from class names. LDAP exposes a *subschema subentry* so clients can inspect object class and attribute type definitions. With the `ldapsearch` CLI tool, you can do this in two steps:
 
 ```bash
-# 1. Tim DN chua schema tu Root DSE (neu server cho phep doc).
+# 1. Find the DN containing the schema from Root DSE (if the server permits reading it).
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -b "" -s base "(objectClass=*)" subschemaSubentry
 
-# 2. Thay cn=Subschema bang DN nhan duoc o buoc 1.
+# 2. Replace cn=Subschema with the DN obtained in step 1.
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -b "cn=Subschema" -s base "(objectClass=subschema)" \
   objectClasses attributeTypes
 ```
 
-Trong kết quả `objectClasses`, tìm định nghĩa `NAME 'inetOrgPerson'` hoặc `NAME 'person'`, rồi lần theo `SUP` để tổng hợp yêu cầu. Trong `attributeTypes`, xem `SYNTAX`, `SINGLE-VALUE` và matching rules của các thuộc tính định dùng. Tên schema DN trong ví dụ có thể khác giữa các server. Máy chủ có thể yêu cầu bind có xác thực/quyền đọc schema; tùy môi trường hãy dùng cơ chế xác thực được cấp và kiểm tra chứng chỉ TLS hợp lệ.
+In the `objectClasses` output, look up definitions such as `NAME 'inetOrgPerson'` or `NAME 'person'`, then follow `SUP` to collect all requirements. In `attributeTypes`, inspect `SYNTAX`, `SINGLE-VALUE`, and matching rules for the attributes you plan to use. The schema DN in the example may differ across servers. The server may require an authenticated bind or permission to read the schema; depending on the environment, use the provisioned authentication mechanism and validate TLS certificates properly.
 
-Để kiểm tra một entry cụ thể mà ứng dụng đã có quyền đọc:
+To inspect a specific entry that the application already has permission to read:
 
 ```bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -250,39 +250,39 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(objectClass=*)" objectClass cn sn uid mail
 ```
 
-Việc không thấy một thuộc tính trong kết quả tìm kiếm **chưa đủ để kết luận thuộc tính không tồn tại**: ACL có thể chặn quyền đọc, hoặc công cụ chỉ đang yêu cầu một tập thuộc tính nhất định. Để chẩn đoán lỗi ghi, cần đối chiếu schema, quyền của tài khoản bind và LDAP result code đi kèm lỗi.
+Not seeing an attribute in search results **is not sufficient to conclude the attribute does not exist**: ACLs may block read access, or the query may only request a subset of attributes. To diagnose write failures, cross-check the schema, the bind account's permissions, and the LDAP result code returned with the error.
 
-## 7. Các lỗi dễ nhầm và cách xử lý
+## 7. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Thêm `inetOrgPerson` nhưng báo `objectClassViolation` (thường mã 65) | Thiếu `cn` hoặc `sn` kế thừa từ `person` | Tổng hợp `MUST` dọc chuỗi `SUP`; bổ sung giá trị bắt buộc |
-| Có `cn`, `sn` nhưng thêm `mail` vẫn thất bại | Class hiện tại không cho phép `mail` | Chọn object class phù hợp với bản chất entry, xem `MAY` trên server |
-| Gắn hai class structural không liên quan | Vi phạm quy tắc về structural class của entry | Chọn một nhánh structural hợp lệ; chỉ thêm auxiliary class được phép |
-| Thêm `posixAccount` rồi không tạo được entry | Thiếu `uidNumber`, `gidNumber`, `homeDirectory` hoặc các `MUST` khác | Kiểm tra đầy đủ schema của auxiliary class và bổ sung giá trị |
-| Gán thuộc tính đã có schema đúng nhưng vẫn bị từ chối | Sai syntax, vượt số giá trị, DN không hợp lệ hoặc không đủ quyền | Đối chiếu `attributeTypes`, DN, quyền truy cập và mã lỗi từ server |
-| Dùng đúng DN tuyệt đối nhưng thao tác đến sai vị trí | Đã cấu hình base DN trên `ContextSource` và lại nối base vào DN tương đối | Kiểm tra cách `LdapTemplate` xử lý DN tương đối với base đã cấu hình |
+| Adding `inetOrgPerson` fails with `objectClassViolation` (commonly code 65) | Missing `cn` or `sn` inherited from `person` | Collect all `MUST` attributes along the `SUP` chain; supply required values |
+| Have `cn` and `sn`, yet adding `mail` still fails | Current class does not allow `mail` | Choose an object class fitting the entry's nature; inspect `MAY` on the server |
+| Attaching two unrelated structural classes | Violates the entry's structural class rules | Pick one valid structural branch; add only permitted auxiliary classes |
+| Adding `posixAccount` prevents entry creation | Missing `uidNumber`, `gidNumber`, `homeDirectory`, or other `MUST` attributes | Inspect the full schema of the auxiliary class and supply required values |
+| Setting a schema-valid attribute is still rejected | Wrong syntax, cardinality exceeded, invalid DN, or insufficient permissions | Check `attributeTypes`, DN, access permissions, and the server error code |
+| Using a valid absolute DN hits the wrong location | Base DN is already configured on `ContextSource` and appended again to the DN | Check how `LdapTemplate` resolves relative DNs against the configured base |
 
-Trong Spring LDAP, lỗi LDAP/JNDI được chuyển thành các ngoại lệ phù hợp của thư viện. Khi xử lý lỗi, hãy ghi nhận ngữ cảnh an toàn như DN, thao tác và mã kết quả LDAP để hỗ trợ chẩn đoán; tránh ghi mật khẩu hoặc giá trị thuộc tính nhạy cảm vào log.
+In Spring LDAP, LDAP/JNDI errors are translated into appropriate library exceptions. When handling errors, log safe context such as DN, operation, and LDAP result code to aid diagnosis; avoid logging passwords or sensitive attribute values.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Một entry `inetOrgPerson` có `cn` và `sn`, nhưng không có `mail`. Nó có vi phạm `MUST` không?
+**Question 1.** An `inetOrgPerson` entry has `cn` and `sn`, but no `mail`. Does it violate `MUST`?
 
-**Đáp án:** Không chỉ vì thiếu `mail`. Trong schema thông dụng, `mail` là `MAY` của `inetOrgPerson`; `cn` và `sn` là `MUST` kế thừa từ `person`. Entry vẫn phải thỏa các quy tắc khác của server, bao gồm thuộc tính đặt tên trong RDN.
+**Answer:** Not simply because `mail` is missing. In common schemas, `mail` is a `MAY` attribute of `inetOrgPerson`; `cn` and `sn` are `MUST` attributes inherited from `person`. The entry must still satisfy other server rules, including the naming attribute in its RDN.
 
-**Câu 2.** Một entry chỉ có `objectClass: person`, đủ `cn` và `sn`, được thêm `mail` tùy ý không?
+**Question 2.** Can an entry with only `objectClass: person` (and valid `cn`, `sn`) arbitrarily add `mail`?
 
-**Đáp án:** Không. Attribute không có trong `MUST` hay `MAY` hữu hiệu của class thì thường bị từ chối. Cần sử dụng schema/class thực sự cho phép `mail`.
+**Answer:** No. An attribute absent from the class's effective `MUST` or `MAY` set will generally be rejected. You must use a schema/class that actually permits `mail`.
 
-**Câu 3.** Đã có entry `inetOrgPerson` hợp lệ; muốn thêm thuộc tính tự định nghĩa `employeeCode` thì chỉ cần gọi `setAttributeValue("employeeCode", ...)`?
+**Question 3.** Given a valid `inetOrgPerson` entry, if you want to add a custom attribute `employeeCode`, is calling `setAttributeValue("employeeCode", ...)` enough?
 
-**Đáp án:** Chưa đủ. Server cần biết định nghĩa attribute type và phải có object class/DIT content rule cho phép thuộc tính ấy. Thay đổi Java không thể tự mở rộng schema LDAP.
+**Answer:** Not enough. The server must know the attribute type definition and have an object class or DIT content rule permitting that attribute. Java-side changes cannot automatically extend the LDAP schema.
 
-**Câu 4.** Vì sao thêm một auxiliary class có thể làm entry trước đó hợp lệ trở thành không hợp lệ?
+**Question 4.** Why can adding an auxiliary class turn a previously valid entry into an invalid one?
 
-**Đáp án:** Auxiliary class có thể đem theo `MUST` mới hoặc bị giới hạn bởi quy tắc schema. Mọi yêu cầu của các class đang áp dụng phải được thỏa đồng thời.
+**Answer:** An auxiliary class may introduce new `MUST` attributes or be restricted by schema rules. All requirements of the applied classes must be satisfied simultaneously.
 
-## Ghi nhớ
+## Takeaways
 
-Hãy bắt đầu từ câu hỏi **entry này thực sự là kiểu đối tượng nào**, chọn một chuỗi structural class phù hợp, rồi lần theo `SUP` để thu thập toàn bộ `MUST` và `MAY`. Trước khi gọi `LdapTemplate.bind(...)` hoặc `modifyAttributes(...)`, xác minh rằng các thuộc tính bắt buộc có đủ giá trị và những thuộc tính khác được schema cho phép. `MAY` là quyền sử dụng thuộc tính, không phải giấy phép bỏ qua cú pháp, quyền truy cập hoặc các quy tắc của directory server.
+Start with the question of **what kind of object this entry truly is**, choose an appropriate structural class chain, and trace `SUP` to collect every `MUST` and `MAY` attribute. Before calling `LdapTemplate.bind(...)` or `modifyAttributes(...)`, verify that required attributes have values and other attributes are permitted by the schema. `MAY` is permission to use an attribute, not a license to bypass syntax, access permissions, or directory server rules.

@@ -1,168 +1,168 @@
-# Tổng hợp phản hồi từng phần trước khi lưu câu trả lời
+# Aggregating Partial Responses Before Saving the Answer
 
-Một chatbot có giao diện streaming thường hiển thị câu trả lời ngay khi mô hình sinh ra từng phần. Người dùng nhìn thấy “Để cấu hình ChatMemory…” trước khi trợ lý hoàn thành toàn bộ hướng dẫn. Tuy nhiên, **các đoạn được phát trong luồng (chunk hoặc delta) không phải những câu trả lời hoàn chỉnh độc lập**. Nếu ứng dụng lưu từng đoạn thành một AssistantMessage, lịch sử có thể chứa hàng chục thông điệp dở dang, mất mạch hội thoại và làm sai ngữ cảnh của lượt sau.
+A chatbot with a streaming UI usually renders the answer as soon as the model generates each piece. The user sees "To configure ChatMemory..." before the assistant finishes the whole guide. However, **pieces emitted on the stream (chunks or deltas) are not standalone complete answers**. If the application saves each chunk as a separate `AssistantMessage`, conversation history can end up with dozens of fragmented messages, losing conversation flow and distorting context on the next turn.
 
-Bài học thuộc chương **Streaming** của **SPRING_AI_MEMORY_ADVISORS**. Chúng ta sẽ học cách **tổng hợp các phần phản hồi theo đúng thứ tự rồi mới lưu câu trả lời**, phân biệt đường xử lý của ChatClient, Memory Advisor, ChatMemory và ChatMemoryRepository, cùng chính sách dành cho **complete, error, cancel**. Bài còn xem xét việc phối hợp MessageWindowChatMemory với Vector Store, quyền riêng tư, ngân sách token, tình huống nhiều request chạy đồng thời và cách kiểm thử các luồng mà không cần gọi LLM thật.
+This lesson belongs to the **Streaming** chapter of **SPRING_AI_MEMORY_ADVISORS**. We will learn how to **aggregate response chunks in the proper order before saving the answer**, distinguish the responsibilities of `ChatClient`, Memory Advisor, `ChatMemory`, and `ChatMemoryRepository`, and define policies for **complete, error, and cancel**. We also examine coordinating `MessageWindowChatMemory` with a Vector Store, privacy, token budgets, concurrent requests, and testing streams without calling a live LLM.
 
-## 1. Streaming khác với nhận một câu trả lời hoàn chỉnh như thế nào?
+## 1. How Does Streaming Differ from Receiving a Complete Answer?
 
-Với lời gọi đồng bộ, code có thể nhận toàn bộ nội dung sau khi ChatModel xử lý:
+With a synchronous call, code receives the entire content after `ChatModel` finishes processing:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .call()
         .content();
 ~~~
 
-Ở thời điểm lời gọi thành công, biến answer chứa văn bản hoàn chỉnh mà API trả về. Với streaming, ChatClient có thể cung cấp **Flux<String>** gồm nhiều đoạn văn bản:
+Once the call succeeds, `answer` holds the complete text returned by the API. With streaming, `ChatClient` can supply a **`Flux<String>`** consisting of multiple text segments:
 
 ~~~java
 import reactor.core.publisher.Flux;
 
 Flux<String> chunks = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .stream()
         .content();
 ~~~
 
-Giả sử luồng phát:
+Suppose the stream emits:
 
 ~~~text
 Chunk 1: "MessageWindow"
-Chunk 2: "ChatMemory là "
-Chunk 3: "một cách quản lý "
-Chunk 4: "các thông điệp gần nhất."
+Chunk 2: "ChatMemory is "
+Chunk 3: "a way to manage "
+Chunk 4: "the most recent messages."
 ~~~
 
-Sau khi nối đúng thứ tự, ta có:
+When joined in order, we get:
 
 ~~~text
-MessageWindowChatMemory là một cách quản lý các thông điệp gần nhất.
+MessageWindowChatMemory is a way to manage the most recent messages.
 ~~~
 
-Một **chunk** không nhất thiết đúng một token, từ hoặc câu. Ranh giới mỗi đoạn phụ thuộc vào luồng nhà cung cấp, adapter, buffer và các operator đang dùng. Vì vậy:
+A **chunk** does not necessarily equal one token, word, or sentence. Segment boundaries depend on the provider stream, adapter, buffering, and operators in use. Therefore:
 
-- **Chunk/delta** là đơn vị truyền dữ liệu trong luồng.
-- **AssistantMessage** là thông điệp hội thoại logic; một phản hồi có thể chứa rất nhiều chunk.
-- **ChatMemory** quản lý lịch sử theo conversation ID.
-- **ChatMemoryRepository** là tầng lưu trữ của ChatMemory, có thể trong RAM hoặc JDBC.
-- **Memory Advisor** có thể tự chịu trách nhiệm nạp và ghi bộ nhớ trong vòng đời ChatClient.
+- **Chunk/delta** is the data transport unit on the stream.
+- **AssistantMessage** is the logical conversational message; a single response may span many chunks.
+- **ChatMemory** manages history by conversation ID.
+- **ChatMemoryRepository** is the storage layer behind `ChatMemory`, whether in-memory or JDBC.
+- **Memory Advisor** may itself be responsible for loading and saving memory within the `ChatClient` lifecycle.
 
-Tính năng streaming giúp giảm thời gian người dùng phải đợi **đoạn trả lời đầu tiên**, không tự bảo đảm bộ nhớ được commit đúng lúc hoặc dữ liệu đã được lưu bền vững.
+Streaming reduces the time a user waits for the **first response segment**; it does not automatically ensure memory is committed on time or that data is durably persisted.
 
-## 2. Sai lầm: gọi ChatMemory.add trên mỗi phần nội dung
+## 2. Mistake: Calling ChatMemory.add on Every Content Chunk
 
-Giả sử mô hình trả lời câu hỏi về repository bằng ba đoạn:
+Suppose the model answers a question about repositories in three chunks:
 
 ~~~text
-Delta 1: "Bạn nên dùng "
+Delta 1: "You should use "
 Delta 2: "JDBC ChatMemoryRepository "
-Delta 3: "nếu cần lưu qua restart."
+Delta 3: "if you need persistence across restarts."
 ~~~
 
-Nếu mỗi lần nhận đoạn lại ghi một AssistantMessage, bộ nhớ có thể thành:
+If each received chunk writes an `AssistantMessage`, memory becomes:
 
 ~~~text
-UserMessage("Tôi nên dùng repository nào?")
-AssistantMessage("Bạn nên dùng ")
+UserMessage("Which repository should I use?")
+AssistantMessage("You should use ")
 AssistantMessage("JDBC ChatMemoryRepository ")
-AssistantMessage("nếu cần lưu qua restart.")
+AssistantMessage("if you need persistence across restarts.")
 ~~~
 
-Những thông điệp này không còn phản ánh một lượt hỏi đáp thông thường. Khi Advisor lấy lịch sử cho lượt tiếp, mô hình có thể thấy ba AssistantMessage tách rời, mất mạch câu trả lời, hoặc lẫn với các request khác.
+These messages no longer reflect a normal Q&A turn. When the Advisor retrieves history for the next turn, the model may see three disconnected `AssistantMessage` entries, breaking conversational coherence or interleaving with other requests.
 
-Thông thường, với phản hồi văn bản thành công, ta muốn:
+Typically, for a successful text response, we want:
 
 ~~~text
-UserMessage("Tôi nên dùng repository nào?")
+UserMessage("Which repository should I use?")
 AssistantMessage(
-  "Bạn nên dùng JDBC ChatMemoryRepository nếu cần lưu qua restart."
+  "You should use JDBC ChatMemoryRepository if you need persistence across restarts."
 )
 ~~~
 
-Bảng so sánh:
+Comparison table:
 
-| Cách lưu | Hệ quả |
+| Storage Approach | Consequence |
 | --- | --- |
-| Lưu mỗi chunk thành AssistantMessage | Lịch sử phân mảnh, sai cấu trúc lượt, tăng số Message |
-| Ghép chunk nhưng lưu giữa chừng | Có nguy cơ lưu câu trả lời thiếu phần cuối |
-| Ghép đủ rồi lưu sau khi stream complete | Phù hợp cho phản hồi văn bản hoàn chỉnh |
-| Để Memory Advisor ghi và service cũng tự ghi | Có thể tạo hai bản lưu cho cùng lượt |
-| Lưu bản nháp có trạng thái PARTIAL riêng | Hữu ích nếu sản phẩm cần resume/kiểm toán, nhưng không nên giả làm Message hoàn chỉnh |
+| Save each chunk as an `AssistantMessage` | Fragmented history, broken turn structure, inflated message count |
+| Concatenate chunks but save mid-stream | Risk of saving an answer missing its ending |
+| Concatenate fully then save after stream completes | Suitable for complete text responses |
+| Let Memory Advisor write while service also writes manually | Can create two saved copies for the same turn |
+| Save a draft with separate `PARTIAL` status | Useful if product needs resume/auditing, but must not pose as a complete Message |
 
-**Mục tiêu không phải giảm mọi phản hồi xuống một chuỗi văn bản.** Với tool call hoặc dữ liệu đa phương thức, một lượt có thể có nhiều Message với cấu trúc cần giữ. Bài này tập trung trước vào **AssistantMessage thuần văn bản** để làm rõ quy tắc tổng hợp.
+**The goal is not to flatten every response into a plain string.** With tool calls or multimodal content, a single turn can have multiple Messages whose structure must be preserved. This lesson focuses first on **text-only `AssistantMessage`s** to clarify aggregation rules.
 
-## 3. Tín hiệu complete, error và cancel có ý nghĩa khác nhau
+## 3. Complete, Error, and Cancel Signals Have Different Meanings
 
-Một luồng Reactor có thể phát nhiều onNext rồi kết thúc theo một trong các cách:
+A Reactor stream can emit multiple `onNext` events and then terminate in one of several ways:
 
-| Tín hiệu/sự kiện | Ý nghĩa | Hướng xử lý bộ nhớ |
+| Signal/Event | Meaning | Memory Handling Direction |
 | --- | --- | --- |
-| onNext(delta) | Có thêm một phần nội dung | Phát ra UI và cộng vào bộ đệm, không commit ngay |
-| onComplete | Upstream kết thúc bình thường | Có thể coi phản hồi hoàn chỉnh nếu hợp lệ, sau đó lưu |
-| onError(error) | Stream thất bại | Không coi phần đã phát là câu trả lời hoàn chỉnh |
-| cancel | Subscriber dừng theo dõi luồng | Chính sách riêng; không mặc định đã hoàn thành |
-| resubscribe/retry | Có thể tạo lại một lượt xử lý | Cần chống tạo dữ liệu trùng nếu nghiệp vụ yêu cầu |
+| `onNext(delta)` | Another piece of content arrived | Forward to UI and append to buffer; do not commit yet |
+| `onComplete` | Upstream ended normally | Can treat response as complete if valid, then persist |
+| `onError(error)` | Stream failed | Do not treat emitted chunks as a complete answer |
+| `cancel` | Subscriber stopped observing stream | Explicit policy; do not assume completion |
+| `resubscribe/retry` | May recreate a processing turn | Must prevent duplicate writes if business rules require |
 
-Một đường thành công của **service tự quản lý việc ghi**:
+A happy path when **the service manages persistence itself**:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant UI as Giao diện
+    actor User as User
+    participant UI as UI
     participant S as Streaming service
     participant L as ChatModel
     participant M as ChatMemory
 
-    User->>UI: Gửi câu hỏi
-    UI->>S: Subscribe luồng
-    S->>L: Prompt có ngữ cảnh
+    User->>UI: Send question
+    UI->>S: Subscribe to stream
+    S->>L: Prompt with context
     L-->>S: Delta 1
-    S-->>UI: Hiển thị Delta 1
+    S-->>UI: Display Delta 1
     L-->>S: Delta 2
-    S-->>UI: Hiển thị Delta 2
+    S-->>UI: Display Delta 2
     L-->>S: Delta N
-    S-->>UI: Hiển thị Delta N
+    S-->>UI: Display Delta N
     L-->>S: onComplete
-    S->>S: Nối Delta 1...N
-    S->>M: Ghi phản hồi hoàn chỉnh
-    M-->>S: Commit thành công
-    S-->>UI: Báo trạng thái saved
+    S->>S: Join Delta 1...N
+    S->>M: Write complete response
+    M-->>S: Commit succeeded
+    S-->>UI: Report saved status
 ~~~
 
-Nếu upstream lỗi hoặc bị hủy sau khi phát vài phần, chuỗi trên **không đi đến bước commit thành công** theo chính sách mặc định của ví dụ. Dữ liệu mà UI đã hiển thị có thể chỉ là một bản nháp chưa hoàn tất.
+If upstream errors or cancels after emitting several parts, the sequence above **does not reach the commit-success step** under the example's default policy. Text already displayed in the UI may only be an incomplete draft.
 
 ~~~mermaid
 flowchart TD
-    START["Subscribe"] --> PART["Nhận và phát các delta"]
-    PART --> END{"Tín hiệu kết thúc?"}
-    END -- "complete" --> VALID["Kiểm tra phản hồi hợp lệ"]
-    VALID --> SAVE["Lưu AssistantMessage một lần"]
-    SAVE --> ACK["Báo đã lưu"]
-    END -- "error" --> FAIL["Đánh dấu lỗi, không lưu partial như hoàn chỉnh"]
-    END -- "cancel" --> STOP["Đánh dấu đã dừng; áp dụng chính sách bản nháp"]
+    START["Subscribe"] --> PART["Receive and emit deltas"]
+    PART --> END{"Terminal signal?"}
+    END -- "complete" --> VALID["Validate response"]
+    VALID --> SAVE["Save AssistantMessage once"]
+    SAVE --> ACK["Acknowledge saved"]
+    END -- "error" --> FAIL["Mark failed, do not save partial as complete"]
+    END -- "cancel" --> STOP["Mark stopped; apply draft policy"]
 ~~~
 
-**Lưu ý:** người dùng thấy một đoạn văn trông đã đủ dấu chấm **không chứng minh** onComplete đã xảy ra hay database đã lưu thành công.
+**Note:** seeing a paragraph on screen that appears to end with a period **does not prove** `onComplete` occurred or that the database commit succeeded.
 
-## 4. Chọn một bên chịu trách nhiệm ghi bộ nhớ
+## 4. Pick One Party Responsible for Writing Memory
 
-Trong ứng dụng Spring AI có hai chiến lược điển hình:
+In Spring AI applications there are two typical strategies:
 
-| Chiến lược | Ai lấy lịch sử? | Ai tổng hợp và ghi? | Khi phù hợp |
+| Strategy | Who fetches history? | Who aggregates and saves? | When appropriate |
 | --- | --- | --- | --- |
-| **A. Dùng Memory Advisor** | Advisor tương tác với ChatMemory | Advisor theo hợp đồng streaming của phiên bản đang dùng | Muốn ChatClient quản lý bộ nhớ theo cơ chế framework |
-| **B. Tự quản lý trong service** | Service gọi ChatMemory.get | Service tích lũy delta và gọi ChatMemory.add | Cần quyết định rõ commit, trạng thái UI hoặc logic nghiệp vụ đặc thù |
+| **A. Use Memory Advisor** | Advisor interacts with `ChatMemory` | Advisor per the streaming contract of the active version | Want `ChatClient` to manage memory via framework mechanisms |
+| **B. Manage manually in service** | Service calls `ChatMemory.get` | Service accumulates deltas and calls `ChatMemory.add` | Need explicit commit control, UI status, or custom business rules |
 
-**Không nên kết hợp A và B để lưu cùng một lượt** khi chưa có thiết kế chống ghi trùng. Nếu Advisor đã ghi UserMessage và AssistantMessage, việc service lại gọi ChatMemory.add có thể làm lịch sử chứa bản sao hoặc các Message xen kẽ.
+**Do not combine A and B to persist the same turn** without a deduplication design. If the Advisor already writes `UserMessage` and `AssistantMessage`, calling `ChatMemory.add` in your service creates duplicates or interleaved messages.
 
-Một ứng dụng có thêm Vector Store cần quyết định **bên nào ghi ChatMemory** và **bên nào lưu các dữ kiện ngữ nghĩa được phép giữ lâu dài**; hai kho không mặc định thay thế nhau.
+An application also using a Vector Store must decide **which component writes `ChatMemory`** and **which persists long-term semantic facts**; the two stores do not automatically replace each other.
 
-## 5. Phương án A: sử dụng MessageChatMemoryAdvisor với ChatClient
+## 5. Option A: Using MessageChatMemoryAdvisor with ChatClient
 
-Với phong cách API phổ biến của Spring AI 1.x, cấu hình ChatClient có thể như sau:
+Following the common Spring AI 1.x API style, `ChatClient` can be configured as:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -197,9 +197,9 @@ public class StreamingMemoryConfig {
 }
 ~~~
 
-Repository in-memory phù hợp cho ví dụ. Muốn dữ liệu bền vững sau restart hoặc dùng giữa nhiều instance, có thể sử dụng repository JDBC phù hợp và kiểm tra các điều kiện transaction/thứ tự.
+An in-memory repository suits examples. For durability across restarts or multi-instance deployments, use an appropriate JDBC repository and verify transaction/ordering guarantees.
 
-Mỗi lần gọi cần truyền conversation ID đã kiểm tra quyền:
+Each call must pass an authorized conversation ID:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -208,7 +208,7 @@ import reactor.core.publisher.Flux;
 String conversationId = "tenant-a:thread-42";
 
 Flux<String> stream = chatClient.prompt()
-        .user("Hãy giải thích ChatMemory bằng ví dụ Java.")
+        .user("Explain ChatMemory with a Java example.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -217,22 +217,22 @@ Flux<String> stream = chatClient.prompt()
         .content();
 ~~~
 
-Khi dùng Memory Advisor, **không tự lưu thêm một lần sau mỗi chunk hoặc khi stream kết thúc**, trừ khi ứng dụng đã chủ động thiết kế lại trách nhiệm ghi. Phải kiểm tra hành vi ở **phiên bản Spring AI của dự án**, bởi khả năng stream, loại Message và thời điểm cập nhật bộ nhớ có thể khác giữa các Advisor hoặc phiên bản.
+When using a Memory Advisor, **do not manually save again after each chunk or when the stream completes**, unless the application has intentionally redesigned write ownership. Verify behavior on **your project's Spring AI version**, as streaming support, Message types, and memory update timing can vary across Advisors and releases.
 
-### Những hành vi cần xác minh thay vì giả định
+### Behaviors to Verify Rather Than Assume
 
-1. Memory Advisor có hỗ trợ đường stream được gọi hay không.
-2. UserMessage được ghi khi bắt đầu hay sau khi lời gọi hoàn tất.
-3. AssistantMessage được ghi hoàn chỉnh hay có tình huống lưu dở dang.
-4. Khi cancel, timeout hoặc onError, ChatMemory còn Message nào.
-5. Có ghi trùng nếu client retry hoặc ứng dụng gọi lại cùng request.
-6. Với tool call, những Message nào được giữ và role có đúng không.
+1. Whether the Memory Advisor supports the streaming path being called.
+2. Whether `UserMessage` is written at the start or after the call completes.
+3. Whether `AssistantMessage` is written whole or if partial saves can occur.
+4. Which Messages remain in `ChatMemory` on cancel, timeout, or `onError`.
+5. Whether duplicate writes happen if the client retries or the app replays the same request.
+6. With tool calls, which Messages are retained and whether their roles are accurate.
 
-Muốn trả lời các câu hỏi này, dùng **ChatModel stub + ChatMemory có thể kiểm tra**, không chỉ dựa vào nội dung mô hình sinh ra.
+To answer these questions, use a **stub `ChatModel` + inspectable `ChatMemory`**, rather than judging solely from model output text.
 
-### Quan sát kích thước phản hồi mà không tự ghi lại
+### Observing Response Size Without Saving Again
 
-Một service có thể quan sát các chunk để đo metric:
+A service can observe chunks to collect metrics:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -260,22 +260,22 @@ public Flux<String> streamWithAdvisor(
 }
 ~~~
 
-Các hàm recordCompletedLength, recordErrorType và recordCancelled là **chức năng metric tùy chỉnh**, không phải API Spring AI. Không nên ghi nội dung thực vào log. Dùng Flux.defer tạo một buffer quan sát riêng theo subscription, nhưng **không biến một Flux được subscribe nhiều lần thành một tác vụ duy nhất**.
+`recordCompletedLength`, `recordErrorType`, and `recordCancelled` are **custom metric hooks**, not Spring AI APIs. Never log raw content. Using `Flux.defer` creates an isolated observation buffer per subscription, though it **does not turn a twice-subscribed Flux into a single execution**.
 
-## 6. Phương án B: tổng hợp stream và tự lưu câu trả lời hoàn chỉnh
+## 6. Option B: Aggregating the Stream and Saving the Complete Answer Manually
 
-Khi cần tự kiểm soát thời điểm commit, service phải thực hiện đầy đủ việc đọc lịch sử, ghép Prompt, phát delta, tích lũy nội dung và ghi Message. **ChatClient trong ví dụ này không gắn Advisor ghi cùng Message vào ChatMemory**.
+When you need explicit control over commit timing, the service must handle reading history, assembling the Prompt, emitting deltas, accumulating content, and writing Messages. **The `ChatClient` in this example does not attach an Advisor that also writes the same Messages to `ChatMemory`**.
 
-Một thiết kế đơn giản:
+A straightforward design:
 
-1. Đọc ChatMemory.get(conversationId) sau khi xác minh quyền.
-2. Gửi các Message lịch sử và UserMessage mới tới ChatModel qua ChatClient.
-3. Trả các delta ngay cho client, đồng thời nối chúng theo đúng thứ tự.
-4. Khi luồng văn bản complete thành công, kiểm tra nội dung không rỗng hoặc quá dài.
-5. Gọi ChatMemory.add một lần với UserMessage và AssistantMessage hoàn chỉnh.
-6. Nếu lỗi/hủy, không commit AssistantMessage như phản hồi thành công.
+1. Call `ChatMemory.get(conversationId)` after verifying authorization.
+2. Send history Messages and the new `UserMessage` to `ChatModel` via `ChatClient`.
+3. Forward deltas immediately to the client while appending them in order.
+4. When the text stream completes successfully, validate that content is neither empty nor oversized.
+5. Call `ChatMemory.add` once with the `UserMessage` and complete `AssistantMessage`.
+6. On error/cancel, do not commit the `AssistantMessage` as a successful response.
 
-### Ví dụ Java: lưu sau completion nhưng vẫn phát delta ngay
+### Java Example: Save After Completion While Emitting Deltas Immediately
 
 ~~~java
 import java.util.List;
@@ -323,7 +323,7 @@ public final class ManualStreamingMemoryService {
                                 if (completed.length() + delta.length()
                                         > MAX_ANSWER_CHARS) {
                                     throw new IllegalStateException(
-                                            "Phản hồi vượt giới hạn");
+                                            "Response exceeded limit");
                                 }
                                 completed.append(delta);
                             });
@@ -331,7 +331,7 @@ public final class ManualStreamingMemoryService {
                     Mono<Void> persist = Mono.fromRunnable(() -> {
                                 if (completed.length() == 0) {
                                     throw new IllegalStateException(
-                                            "Phản hồi rỗng");
+                                            "Empty response");
                                 }
                                 memory.add(authorizedConversationId,
                                         List.of(
@@ -343,8 +343,8 @@ public final class ManualStreamingMemoryService {
                             .subscribeOn(Schedulers.boundedElastic())
                             .then();
 
-                    // Chỉ bắt đầu persist sau khi body complete.
-                    // Không phát thêm "chunk giả" cho bước ghi.
+                    // Start persist only after body completes.
+                    // Do not emit an extra "fake chunk" for the write step.
                     return body.concatWith(
                             persist.thenMany(Flux.<String>empty()));
                 }));
@@ -352,27 +352,27 @@ public final class ManualStreamingMemoryService {
 }
 ~~~
 
-**Những điểm quan trọng của code:**
+**Key points in this code:**
 
-- **Mono.fromCallable và boundedElastic** hỗ trợ chuyển việc đọc ChatMemory đồng bộ/JDBC ra khỏi luồng event-loop nếu cần.
-- **messages(history)** giữ các Message đã được đọc, còn **user(question)** thêm câu hỏi mới.
-- **Flux.defer** tạo StringBuilder riêng cho lần subscribe. Đừng dùng một buffer dùng chung trên singleton service.
-- **doOnNext** vừa bảo toàn từng delta cho giao diện, vừa nối vào buffer theo thứ tự tín hiệu.
-- **concatWith** chỉ chạy persist **khi body complete bình thường**. Lỗi hoặc cancel trước đó không dẫn đến bước lưu trong pipeline này.
-- **boundedElastic** cho persist giảm nguy cơ chặn event-loop khi repository là JDBC đồng bộ.
-- **memory.add** chỉ chạy một lần sau completion trong **một subscription thành công**, chưa mang bảo đảm exactly-once cho toàn hệ thống.
+- **`Mono.fromCallable` and `boundedElastic`** offload synchronous/JDBC `ChatMemory` reads away from the event-loop thread if needed.
+- **`messages(history)`** preserves fetched Messages, while **`user(question)`** appends the new question.
+- **`Flux.defer`** creates a dedicated `StringBuilder` per subscription. Never share a single buffer field on a singleton service.
+- **`doOnNext`** passes each delta to the UI while appending to the buffer in signal order.
+- **`concatWith`** runs `persist` **only when `body` completes normally**. Earlier errors or cancellations skip the persistence step in this pipeline.
+- **`boundedElastic`** for `persist` avoids blocking the event loop when the repository is synchronous JDBC.
+- **`memory.add`** runs once after completion within **one successful subscription**; it does not by itself provide system-wide exactly-once guarantees.
 
-Đây là **mẫu cho text streaming**. Chữ ký phương thức có thể cần điều chỉnh theo API của phiên bản Spring AI được khóa trong dự án. Nếu phản hồi chứa tool call hoặc media, chỉ ghép các đoạn text là chưa đủ để bảo toàn toàn bộ cấu trúc Message.
+This is a **pattern for text streaming**. Method signatures may require adjustment to match the Spring AI version pinned in your project. If the response includes tool calls or media, concatenating text chunks alone is insufficient to preserve the full Message structure.
 
-### Nếu bước ghi thất bại sau khi UI đã thấy đủ chữ?
+### What If Persistence Fails After the UI Already Received All Text?
 
-Người dùng có thể nhận toàn bộ delta, nhưng Mono persist bị lỗi JDBC. Flux sẽ kết thúc bằng **onError**, không phải onComplete. Giao diện phải phân biệt **“đã hiển thị đầy đủ”** và **“đã lưu thành công”**, không tự thông báo saved=true chỉ vì không còn thấy mô hình phát chữ.
+The user may have received every delta, yet the `persist` Mono fails with a JDBC error. The `Flux` terminates with **`onError`**, not `onComplete`. The UI must distinguish **"fully displayed"** from **"successfully saved"**, never assuming `saved=true` just because the model stopped emitting text.
 
-Nếu ChatMemory.add ở repository không bảo đảm transaction cho toàn bộ danh sách Message, vẫn có nguy cơ trạng thái lưu một phần. Với yêu cầu bền vững cao, cần cơ chế transaction hoặc kho trạng thái lượt riêng.
+If `ChatMemory.add` in the repository does not wrap the entire Message list in a transaction, partial save states remain possible. For high-durability requirements, use explicit transactions or a dedicated turn-state store.
 
-## 7. Tại sao collectList rồi mới phát không còn streaming thực sự?
+## 7. Why collectList Before Emitting Eliminates True Streaming
 
-Một cách đơn giản để ghép các delta là:
+A naive way to join deltas is:
 
 ~~~java
 Mono<String> completedText = deltas
@@ -380,119 +380,119 @@ Mono<String> completedText = deltas
         .map(parts -> String.join("", parts));
 ~~~
 
-Cách này thích hợp khi chỉ muốn **nội dung hoàn chỉnh**, nhưng nếu code đợi completedText rồi mới gửi kết quả tới UI, lợi ích phát từng phần theo thời gian không còn.
+This works when you only need the **complete text**, but if your code waits for `completedText` before sending anything to the UI, incremental real-time delivery disappears.
 
-Với streaming thật, hai thao tác diễn ra song song theo dòng tín hiệu:
-
-~~~text
-Model gửi delta -> UI hiển thị ngay
-                -> buffer của request append
-
-Model onComplete -> kiểm tra buffer
-                 -> commit bộ nhớ
-                 -> xác nhận completion
-~~~
-
-Buffer vẫn tiêu thụ bộ nhớ của ứng dụng. Đặt **giới hạn ký tự/token**, giới hạn độ dài output từ model, tránh log nội dung thô và xác định phải làm gì khi vượt ngưỡng sau một số delta đã gửi.
-
-**Số ký tự không phải số token**. Một câu trả lời được lưu thành một AssistantMessage vẫn có thể rất dài và tốn nhiều token khi được đưa lại vào Prompt ở những lượt sau.
-
-## 8. Commit sau completion chưa phải exactly-once
-
-Trong hệ thống production, **một lượt người dùng gửi** không đồng nghĩa với **chỉ một lần subscribe** hay **chỉ một lần ChatMemory.add**. Có thể xảy ra retry, reconnect, timeout hoặc lỗi mạng sau khi database đã commit.
-
-Ví dụ:
+With true streaming, two actions progress alongside the signal stream:
 
 ~~~text
-T0: Client gửi requestId = R-123.
-T1: Backend phát hết các chunk.
-T2: ChatMemoryRepository commit thành công.
-T3: Kết nối mạng đứt trước khi client nhận xác nhận.
-T4: Client gửi lại R-123.
-T5: Backend gọi ChatModel lần nữa và lưu lần nữa nếu không chống trùng.
+Model emits delta -> UI renders immediately
+                  -> request buffer appends
+
+Model onComplete -> validate buffer
+                 -> commit memory
+                 -> confirm completion
 ~~~
 
-Pipeline dùng concatWith đảm bảo **thứ tự giữa body và persist trong một lần subscribe thành công**. Nó không tự giải quyết trường hợp T4–T5.
+The buffer still consumes application memory. Set **character/token limits**, bound model output length, avoid logging raw content, and decide what happens if a stream crosses the threshold after several deltas have already been sent.
 
-Để chống ghi trùng theo nghiệp vụ, có thể dùng:
+**Character count is not token count.** An answer saved as a single `AssistantMessage` can still be very long and consume many tokens when re-injected into Prompts on subsequent turns.
 
-- **requestId/turnId ổn định** do client hoặc server cấp và được kiểm tra phạm vi hội thoại.
-- Kho trạng thái request có ràng buộc **UNIQUE(conversationId, requestId)**.
-- Cơ chế đọc lại phản hồi đã hoàn tất khi cùng requestId được gửi lại, thay vì gọi model tiếp.
-- Transaction/outbox khi cần phối hợp nhiều bước lưu; bản ghi trạng thái **GENERATING, COMPLETED, FAILED, CANCELLED** do ứng dụng quản lý.
-- Điều kiện phiên bản/epoch nếu người dùng đã xóa hoặc làm mới hội thoại.
+## 8. Commit After Completion Is Not Yet Exactly-Once
 
-ChatMemory.add(List<Message>) **không tự bảo đảm exactly-once** trong mọi repository. Hệ thống cần phân biệt rõ **số lượt user** với **số lần gọi model** và **số lần ghi database**.
+In production systems, **one user submission** does not guarantee **only one subscription** or **only one `ChatMemory.add`**. Retries, reconnects, timeouts, or network drops after a database commit can all occur.
 
-### Ranh giới nguy hiểm giữa onComplete và persist
+Example:
 
-Ngay cả khi model đã phát onComplete, kết nối có thể bị hủy trước hoặc trong bước persist. Việc hủy từ subscriber **không nhất thiết hoàn tác** một lệnh INSERT đã được gửi đến database; ngược lại, nó cũng có thể ngăn bước persist kịp bắt đầu.
+~~~text
+T0: Client sends requestId = R-123.
+T1: Backend streams all chunks.
+T2: ChatMemoryRepository commits successfully.
+T3: Network drops before client receives acknowledgment.
+T4: Client resends R-123.
+T5: Backend calls ChatModel again and saves a second time without deduplication.
+~~~
 
-Vì thế không nên dựa duy nhất vào callback Reactor để cam kết mạnh như “đã hoàn tất là chắc chắn đã lưu” hoặc “hủy là chắc chắn không có dữ liệu”. Muốn bảo đảm nghiêm ngặt, cần trạng thái bền vững, cơ chế idempotent và xử lý transaction/ack tương ứng.
+A pipeline using `concatWith` guarantees **ordering between `body` and `persist` within one successful subscription**. It does not solve T4–T5 on its own.
 
-## 9. Biểu diễn trạng thái lưu trong giao diện streaming
+To prevent business-level duplicate writes, use:
 
-Một giao diện chỉ có biểu tượng “đang gõ” có thể che giấu những trường hợp quan trọng:
+- **Stable `requestId`/`turnId`** generated by client or server and validated against conversation scope.
+- A request-state store enforcing **`UNIQUE(conversationId, requestId)`**.
+- Replaying the already-completed response when the same `requestId` is resent, instead of calling the model again.
+- Transactions/outbox when coordinating multiple writes; application-managed state records for **GENERATING, COMPLETED, FAILED, CANCELLED**.
+- Version/epoch checks if the user deleted or reset the conversation.
 
-| Trạng thái sản phẩm | Người dùng đã nhìn thấy gì? | Cách xử lý hợp lý |
+`ChatMemory.add(List<Message>)` **does not inherently guarantee exactly-once** across all repositories. Systems must clearly distinguish **user turns** from **model invocations** and **database writes**.
+
+### Dangerous Boundary Between onComplete and Persist
+
+Even after the model emits `onComplete`, the connection can cancel right before or during `persist`. Subscriber cancellation **does not necessarily roll back** an `INSERT` already dispatched to the database; conversely, it may prevent `persist` from starting at all.
+
+Do not rely solely on a Reactor callback to make strict claims like "completed definitely means saved" or "cancelled definitely means nothing was written." Strict guarantees require durable state, idempotency, and proper transaction/ack handling.
+
+## 9. Representing Save State in a Streaming UI
+
+A UI showing only a "typing..." indicator hides critical cases:
+
+| Product State | What did the user see? | Sensible Handling |
 | --- | --- | --- |
-| **GENERATING** | Một số delta | Hiển thị đang tạo, chưa đánh dấu lưu |
-| **COMPLETED_AND_SAVED** | Đã nhận toàn bộ nội dung; commit thành công | Có thể tiếp tục hội thoại theo lịch sử đã lưu |
-| **COMPLETED_NOT_SAVED** | Nội dung đã được phát nhưng commit lỗi | Thông báo chưa lưu, có đường thử lại an toàn |
-| **CANCELLED** | Có thể chỉ nhận một phần | Hiển thị đã dừng; không biến partial thành Message hoàn chỉnh |
-| **GENERATION_FAILED** | Có thể không có hoặc có vài delta | Báo lỗi, quản lý retry và trạng thái của lượt |
-| **EMPTY_RESPONSE** | Luồng hoàn tất nhưng không có nội dung text | Quy định rõ ghi bản rỗng, bỏ qua hoặc báo lỗi |
+| **GENERATING** | Some deltas | Show generating state; do not mark saved |
+| **COMPLETED_AND_SAVED** | Full content received; commit succeeded | Safe to continue conversation on saved history |
+| **COMPLETED_NOT_SAVED** | Content emitted, but commit failed | Warn that it was not saved; provide safe retry path |
+| **CANCELLED** | Possibly only partial text | Show stopped; do not convert partial into a complete Message |
+| **GENERATION_FAILED** | Zero or a few deltas | Report error; manage retry and turn state |
+| **EMPTY_RESPONSE** | Stream completed with no text | Define rule: store empty, skip, or error |
 
-Những tên trạng thái này chỉ là **quy ước của ứng dụng**, không phải enum bắt buộc của Spring AI.
+These state names are **application conventions**, not mandatory Spring AI enums.
 
-### SSE: delta và xác nhận hoàn tất là hai sự kiện khác nhau
+### SSE: Deltas and Completion Acknowledgment Are Separate Events
 
-Một giao thức Server-Sent Events có thể phát:
+A Server-Sent Events protocol can emit:
 
 ~~~text
 event: delta
-data: Chào
+data: Hello
 
 event: delta
-data:  bạn.
+data:  world.
 
 event: completed
 data: {"saved":true}
 ~~~
 
-**completed(saved=true)** chỉ được gửi sau khi hệ thống nhận xác nhận lưu theo hợp đồng của nó. Nếu persist lỗi sau khi đã phát đủ delta, UI phải nhận tín hiệu lỗi phù hợp; không được tự nhận là lưu thành công.
+**`completed(saved=true)`** is emitted only after the system confirms persistence per its contract. If `persist` fails after all deltas were sent, the UI must receive an appropriate error signal—never falsely claim the save succeeded.
 
-Nếu sử dụng một endpoint tạo phản hồi với SSE, cần tính tới **auto-reconnect của client**. Kết nối mới không được tùy tiện tạo thêm một lượt ChatModel và ChatMemory. Một giải pháp có thể dùng requestId để **replay sự kiện từ lượt đã tạo** hoặc nối lại vào stream đang tồn tại theo chính sách truy cập.
+When using an SSE endpoint that creates turns, account for **client auto-reconnect**. A reconnecting client must not casually trigger a fresh `ChatModel` call and `ChatMemory` write. One approach uses `requestId` to **replay events from the existing turn** or reattach to an active stream under access control.
 
-Với HTTP GET có tác dụng phụ tạo lượt, phải đặc biệt thận trọng với cache và reconnect. Có thể thiết kế POST cho việc bắt đầu lượt và một kênh sự kiện riêng để nhận stream, nhưng vẫn phải kiểm tra quyền và idempotency.
+For HTTP GET endpoints that mutate state by creating a turn, be especially careful with caches and reconnects. Consider POST to initiate a turn and a separate event channel to receive the stream, still enforcing authorization and idempotency.
 
-## 10. Cancel khác error và complete: không nên dùng doFinally để lưu mù quáng
+## 10. Cancel Differs from Error and Complete: Do Not Blindly Save in doFinally
 
-Những lý do thường làm subscriber hủy subscription:
+Common reasons a subscriber cancels a subscription:
 
-1. Người dùng bấm **Dừng tạo**.
-2. Trình duyệt đóng hoặc kết nối mạng mất.
-3. Gateway, proxy hoặc frontend timeout.
-4. Code dùng một operator như take(1) khiến upstream bị cancel.
-5. Ứng dụng hủy request để xử lý một yêu cầu ưu tiên hơn.
+1. User clicks **Stop generating**.
+2. Browser closes or network connection drops.
+3. Gateway, proxy, or frontend times out.
+4. Code applies an operator like `take(1)` that cancels upstream.
+5. Application cancels a request to prioritize another task.
 
-Một phản hồi đã phát một phần có thể được xử lý theo vài chính sách:
+A partially emitted response can be handled under several policies:
 
-| Chính sách | Ưu điểm | Điều cần cân nhắc |
+| Policy | Advantage | Trade-off |
 | --- | --- | --- |
-| Không lưu AssistantMessage | Bộ nhớ chỉ có lượt hoàn chỉnh | UI từng hiển thị phần chữ không tồn tại trong lịch sử |
-| Lưu **bản nháp PARTIAL** ở kho trạng thái riêng | Hỗ trợ resume, giải thích vì sao đã dừng | Cần định dạng và vòng đời riêng |
-| Lưu thông tin đã dừng với marker rõ ràng | Có thể giữ dấu vết cho người dùng | Không được giả làm nội dung hoàn chỉnh ở Prompt sau |
+| Do not save `AssistantMessage` | Memory only contains complete turns | UI temporarily showed text absent from history |
+| Save **`PARTIAL` draft** in a separate state store | Supports resume and explains why it stopped | Requires dedicated schema and lifecycle |
+| Save stopped info with an explicit marker | Preserves trace for the user | Must never masquerade as a complete response in later Prompts |
 
-Reactor có operator **doFinally(signalType)** nhận tín hiệu kết thúc như ON_COMPLETE, ON_ERROR và CANCEL. Nếu đặt memory.add bên trong doFinally mà không xét trạng thái, ứng dụng có thể lưu một phần câu trả lời **khi cancel hoặc error**.
+Reactor's **`doFinally(signalType)`** receives terminal signals such as `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`. Putting `memory.add` inside `doFinally` without checking signal type can persist partial answers **on cancel or error**.
 
-Nếu cần một thao tác ghi bền vững mà lỗi phải phản ánh tới client, nên dùng bước persist **nằm trong chuỗi Publisher** như concatWith hoặc thiết kế trạng thái riêng, không chỉ sử dụng side-effect fire-and-forget.
+If persistence needs to propagate failures to the client, put the persist step **inside the Publisher chain** (such as via `concatWith` or explicit state management) rather than a fire-and-forget side effect.
 
-**Lưu ý:** doOnComplete không chạy trên đường onError, nhưng riêng một callback cũng không giải quyết transaction, idempotency hoặc rủi ro cancellation khi bắt đầu commit.
+**Note:** `doOnComplete` does not run on `onError`, yet a callback alone still does not solve transactions, idempotency, or cancellation races once a commit begins.
 
-## 11. Không tự subscribe vào cùng nguồn streaming để ghi dữ liệu
+## 11. Do Not Self-Subscribe to the Same Streaming Source to Save Data
 
-Đây là anti-pattern dễ gặp:
+This is a frequent anti-pattern:
 
 ~~~java
 Flux<String> deltas = chatClient.prompt()
@@ -500,123 +500,123 @@ Flux<String> deltas = chatClient.prompt()
         .stream()
         .content();
 
-// Sai nếu muốn một lần gọi model cho một lượt:
+// Wrong if you intend one model call per turn:
 deltas.subscribe(delta -> savePartial(delta));
 
-// Subscriber của HTTP stream lại subscribe lần nữa:
+// HTTP stream subscriber subscribes a second time:
 return deltas;
 ~~~
 
-Nhiều publisher của ChatClient mang đặc tính **cold**: một lần subscribe khác có thể tạo thêm một lời gọi mô hình. Hậu quả là chi phí tăng, kết quả có thể khác và dữ liệu bị ghi trùng.
+Many `ChatClient` publishers are **cold**: a second subscription can issue a second model invocation. The result is higher cost, potentially different text, and duplicate writes.
 
-**Nguyên tắc:** một lượt chat có một pipeline do server quản lý; logic tổng hợp, trạng thái và commit nằm trong cùng vòng đời đó. Tránh gọi subscribe() bên trong service khi framework HTTP đã chịu trách nhiệm subscribe.
+**Rule:** one chat turn has one server-managed pipeline; aggregation, state tracking, and commits live within that single lifecycle. Avoid calling `subscribe()` in services when the HTTP framework already handles subscription.
 
-Nếu thật sự cần nhiều consumer quan sát cùng một stream, phải thiết kế cơ chế **multicast hoặc replay có định danh**, cùng quyền truy cập, vòng đời và chính sách retry. Thêm share()/cache() không tự biến một request thành một transaction bền vững qua nhiều instance.
+If multiple consumers truly must observe the same stream, design a **scoped multicast or replay mechanism** with authorization, lifecycle bounds, and retry policies. Adding `share()`/`cache()` does not magically turn a request into a durable multi-instance transaction.
 
-### Buffer cũng cần được cô lập theo lượt
+### Buffers Must Also Be Isolated Per Turn
 
-Một singleton service không được chứa trường StringBuilder chung rồi để các request cùng append. Ví dụ hai lượt A và B sẽ dễ tạo văn bản:
-
-~~~text
-A: "Xin "
-B: "Chào "
-A: "bạn"
-=> Buffer chung: "Xin Chào bạn" (không phải câu trả lời hợp lệ của A/B)
-~~~
-
-Trong mã mẫu, Flux.defer tạo buffer của mỗi subscription. Ngoài ra, cần xác định liệu một requestId có được subscribe hai lần hay không; buffer riêng không giải quyết vấn đề tạo **hai lần gọi mô hình độc lập**.
-
-## 12. Thứ tự chunk, backpressure và phản hồi dài
-
-Một stream text phải được ghép **đúng thứ tự onNext**:
+A singleton service must never hold a shared `StringBuilder` field appended to by concurrent requests. For instance, turns A and B would interleave into:
 
 ~~~text
-1. "Không "
-2. "nên "
-3. "lưu từng chunk."
+A: "Hi "
+B: "Hello "
+A: "there"
+=> Shared buffer: "Hi Hello there" (valid for neither A nor B)
 ~~~
 
-Nếu tự đưa xử lý append sang parallel() hoặc flatMap bất đồng bộ không có thứ tự rõ, nội dung có thể bị đảo và StringBuilder có thể gặp race. Với pipeline thông thường, hãy để một luồng tín hiệu tuần tự cập nhật buffer và chỉ song song hóa những thao tác không đụng vào trạng thái chung.
+In the sample code, `Flux.defer` allocates a buffer per subscription. You also still need to control whether one `requestId` can be subscribed to twice; isolated buffers do not prevent issuing **two independent model calls**.
 
-### Cần phân biệt backpressure và kích thước bộ nhớ
+## 12. Chunk Ordering, Backpressure, and Long Responses
 
-Reactor có cơ chế backpressure để subscriber điều chỉnh nhu cầu nhận tín hiệu, nhưng **không phải mô hình streaming nào cũng tuân thủ backpressure end-to-end tới nhà cung cấp**. Nếu UI chậm, nhiều delta hoặc dữ liệu có thể bị buffer ở tầng network/adapter.
-
-Ứng dụng nên theo dõi:
-
-- Kích thước tối đa câu trả lời và giới hạn token sinh từ ChatModel.
-- Giới hạn bộ nhớ cho buffer nội dung hoàn chỉnh.
-- Timeout, tốc độ gửi và thời gian giữ kết nối.
-- Khi kết nối hủy, việc sinh và lưu còn tiếp tục hay đã dừng.
-- Số lượng request streaming đồng thời đang hoạt động.
-
-Nếu vượt giới hạn sau khi UI nhận một số delta, luồng nên thất bại rõ ràng, **không được tự ghi những gì đã tích lũy thành một AssistantMessage hoàn chỉnh**.
-
-## 13. Khi có tool call hoặc nội dung đa phương thức
-
-Không phải mọi kết quả streaming đều được tái tạo đầy đủ bằng cách nối Flux<String>.
-
-Ví dụ một lượt hỏi về đơn hàng có thể gồm:
+A text stream must be concatenated in **exact `onNext` order**:
 
 ~~~text
-UserMessage: "Đơn hàng 42 đã giao chưa?"
-AssistantMessage/tool-call: gọi OrderService.getStatus(42)
-ToolResponseMessage: trạng thái trả về từ dịch vụ đơn hàng
-AssistantMessage: "Đơn hàng đang được vận chuyển."
+1. "Do not "
+2. "save "
+3. "every chunk."
 ~~~
 
-Nếu chỉ dùng stream().content(), ta có thể mất metadata của lời gọi tool, kết quả công cụ, finish reason, usage hoặc những loại nội dung khác mà ứng dụng cần giữ. Vì vậy:
+Offloading appends onto `parallel()` or unordered asynchronous `flatMap` operators can scramble text and cause `StringBuilder` race conditions. In standard pipelines, let a single sequential signal stream update the buffer and only parallelize work that does not touch shared state.
 
-- Khi chỉ muốn **text hiển thị cho UI**, ghép delta văn bản có thể đủ.
-- Khi cần **khôi phục Message đầy đủ cho ChatModel**, phải xem hợp đồng streaming ChatResponse và các loại Message được framework hỗ trợ.
-- Với tool call, cần giữ mối liên hệ giữa yêu cầu tool và ToolResponseMessage, không biến toàn bộ thành các dòng văn bản tùy ý.
-- Không đưa kết quả công cụ hoặc dữ liệu retrieval thành SystemMessage có quyền ưu tiên cao chỉ để đơn giản hóa việc lưu.
+### Distinguish Backpressure from Memory Footprint
 
-Một thiết kế ghi memory toàn diện cần sử dụng API/lifecycle tương ứng với **phiên bản Spring AI và ChatModel thực tế**, thay vì mặc định rằng mọi phản hồi đều là chuỗi delta có thể cộng lại thành một Message text duy nhất.
+Reactor provides backpressure so subscribers can regulate signal demand, yet **not every streaming model respects end-to-end backpressure all the way to the provider**. If the UI is slow, deltas or payloads may buffer at the network/adapter layer.
 
-## 14. Vector Store nên nhận dữ kiện có nghĩa, không nhận từng delta
+Applications should monitor:
 
-Bộ nhớ ngắn hạn và bộ nhớ ngữ nghĩa phục vụ hai nhu cầu khác nhau:
+- Maximum answer size and `ChatModel` output token limits.
+- Memory bounds for the full-response aggregation buffer.
+- Timeouts, send rates, and connection lifetimes.
+- Whether generation and persistence stop or continue after disconnect.
+- Count of active concurrent streaming requests.
 
-| Thành phần | Đơn vị điển hình | Vai trò |
+If a response exceeds its limit after some deltas have already reached the UI, fail the stream explicitly—**never save the accumulated partial text as a complete `AssistantMessage`**.
+
+## 13. When Tool Calls or Multimodal Content Are Present
+
+Not every streaming outcome can be faithfully reconstructed by concatenating `Flux<String>`.
+
+For example, an order inquiry turn might contain:
+
+~~~text
+UserMessage: "Has order 42 shipped?"
+AssistantMessage/tool-call: calls OrderService.getStatus(42)
+ToolResponseMessage: status returned by order service
+AssistantMessage: "Your order is in transit."
+~~~
+
+Using only `stream().content()` can lose tool call metadata, tool results, finish reasons, usage, or non-text content that the application needs to retain. Therefore:
+
+- When you only need **UI display text**, joining text deltas may suffice.
+- When you need to **reconstruct full Messages for `ChatModel`**, inspect the `ChatResponse` streaming contract and framework-supported Message types.
+- With tool calls, preserve the link between tool requests and `ToolResponseMessage` rather than flattening everything into arbitrary text lines.
+- Never promote tool results or retrieved documents into high-privilege `SystemMessage` entries just to simplify storage.
+
+A comprehensive memory persistence design should use the API/lifecycle matching your **actual Spring AI and `ChatModel` versions**, instead of assuming every response is a stream of deltas reducible to a single text Message.
+
+## 14. Vector Store Should Receive Meaningful Facts, Not Individual Deltas
+
+Short-term memory and semantic memory serve two different purposes:
+
+| Component | Typical Unit | Role |
 | --- | --- | --- |
-| **ChatMemory** | Message hội thoại | Duy trì mạch hỏi đáp với role/thứ tự |
-| **MessageWindowChatMemory** | Cửa sổ các Message | Giới hạn ngữ cảnh gần nhất |
-| **ChatMemoryRepository** | Dữ liệu lưu cho ChatMemory | In-memory hoặc JDBC tùy triển khai |
-| **Vector Store** | Document/đoạn/fact có embedding và metadata | Tìm dữ kiện tương đồng khi cần |
-| **Advisor gắn với ChatClient** | Xử lý trước/sau lời gọi | Cung cấp lịch sử hoặc retrieval, có thể tham gia ghi bộ nhớ |
+| **ChatMemory** | Conversation Messages | Maintains Q&A flow with roles/ordering |
+| **MessageWindowChatMemory** | Window of Messages | Bounds recent context |
+| **ChatMemoryRepository** | Storage backing `ChatMemory` | In-memory or JDBC depending on implementation |
+| **Vector Store** | Documents/segments/facts with embeddings and metadata | Similarity lookup when needed |
+| **Advisors on ChatClient** | Pre/post-call processing | Supply history or retrieval; may participate in memory writes |
 
-Không nên đưa từng delta như “Không”, “nên”, “lưu” vào Vector Store. Những mảnh nhỏ đó khó có ý nghĩa độc lập và có thể làm chỉ mục phình to, tăng số lần tạo embedding, tạo kết quả similarity search nhiễu.
+Do not push individual deltas like "Do", "not", "save" into a Vector Store. Tiny fragments lack standalone meaning, bloat the index, multiply embedding calls, and add noise to similarity search results.
 
-Nếu sản phẩm có bộ nhớ ngữ nghĩa dài hạn, nên cân nhắc **chọn dữ kiện được phép lưu và đã được xác nhận** sau khi lượt hoàn tất. Ví dụ một câu do user xác nhận “Từ giờ dùng Kotlin cho ví dụ” có giá trị hơn việc index mọi mẩu text mà assistant vừa phát.
+If the product includes long-term semantic memory, **select authorized and confirmed facts** after the turn completes. For instance, a user-confirmed statement "Use Kotlin for examples from now on" is far more valuable than indexing every text fragment the assistant emitted.
 
 ~~~mermaid
 flowchart TD
-    U["UserMessage + conversation ID"] --> H["ChatMemory: các Message gần nhất"]
-    U --> V["Truy xuất dữ kiện có quyền từ Vector Store"]
-    H --> P["Prompt có ngữ cảnh đúng"]
+    U["UserMessage + conversation ID"] --> H["ChatMemory: recent Messages"]
+    U --> V["Retrieve authorized facts from Vector Store"]
+    H --> P["Prompt with proper context"]
     V --> P
     P --> L["ChatModel streaming"]
-    L --> D["Các delta truyền đến UI"]
-    D --> B["Tổng hợp theo thứ tự"]
-    B --> FIN{"Hoàn tất thành công?"}
-    FIN -- "Có" --> M["Ghi AssistantMessage bằng một cơ chế duy nhất"]
-    FIN -- "Không" --> PARTIAL["Trạng thái lỗi/hủy, không ghi như hoàn chỉnh"]
-    M --> F["Tùy chính sách: chọn facts đã xác nhận"]
+    L --> D["Deltas streamed to UI"]
+    D --> B["Aggregate in order"]
+    B --> FIN{"Completed successfully?"}
+    FIN -- "Yes" --> M["Save AssistantMessage via single owner"]
+    FIN -- "No" --> PARTIAL["Error/cancel state, do not save as complete"]
+    M --> F["Per policy: extract confirmed facts"]
     F --> VS[("Vector Store")]
 ~~~
 
-Sơ đồ là **kiến trúc ứng dụng minh họa**, không khẳng định mọi Advisor của Spring AI thực hiện theo đúng trình tự này. Khi dùng MessageChatMemoryAdvisor và VectorStoreChatMemoryAdvisor trong cùng hệ thống, cần xác định nơi nào **ghi bản sao của Message** và nơi nào **truy xuất** để quản lý xóa, chi phí và tính nhất quán.
+This diagram is an **illustrative application architecture**, not a claim that every Spring AI Advisor executes this exact sequence. When using both `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor` in the same system, define clearly where **Message copies are written** and where **retrieval happens** to manage deletion, cost, and consistency.
 
-### Tránh tạo ký ức sai từ phản hồi mô hình
+### Avoid Creating False Memories from Model Hallucinations
 
-Nếu khi thiếu dữ kiện, assistant đoán “Có lẽ bạn chọn PostgreSQL”, không nên lưu câu đoán ấy như một **fact đã được user xác nhận**. Bộ nhớ dài hạn cần metadata nguồn, phạm vi user/thread/tenant, thời điểm, phiên bản và chính sách sửa/xóa. Stream hoàn tất không đồng nghĩa toàn bộ nội dung đều đúng về mặt nghiệp vụ.
+If, lacking facts, the assistant guesses "Perhaps you chose PostgreSQL," do not persist that guess as a **user-confirmed fact**. Long-term memory requires source metadata, user/thread/tenant scope, timestamps, versioning, and edit/delete policies. Stream completion does not mean the content is factually valid for business records.
 
-## 15. Conversation ID và tính nhất quán của các stream đồng thời
+## 15. Conversation ID and Consistency of Concurrent Streams
 
-Mọi luồng cần một conversation ID **ổn định trong thread** và đã được kiểm tra quyền ở tầng ứng dụng. ID không phải là mật khẩu; chỉ biết chuỗi ID không có nghĩa được đọc hoặc ghi hội thoại tương ứng.
+Every stream needs a conversation ID that is **thread-stable** and authorized at the application layer. An ID is not a password; merely knowing an ID string does not grant read or write access to that conversation.
 
-Một rủi ro thường gặp:
+A common race condition:
 
 ~~~mermaid
 sequenceDiagram
@@ -627,39 +627,39 @@ sequenceDiagram
     participant L as ChatModel
 
     A->>M: get(thread-X)
-    M-->>A: History tại T
+    M-->>A: History at T
     B->>M: get(thread-X)
-    M-->>B: History tại T
-    A->>L: Gửi Prompt A
-    B->>L: Gửi Prompt B
-    L-->>B: B hoàn tất trước
-    B->>M: Ghi một lượt B
-    L-->>A: A hoàn tất sau
-    A->>M: Ghi một lượt A
-    Note over M: Thứ tự commit có thể khác thứ tự gửi
+    M-->>B: History at T
+    A->>L: Send Prompt A
+    B->>L: Send Prompt B
+    L-->>B: B finishes first
+    B->>M: Write turn B
+    L-->>A: A finishes later
+    A->>M: Write turn A
+    Note over M: Commit order may differ from send order
 ~~~
 
-Hai stream dùng **đúng cùng ID** vẫn có thể đọc cùng một lịch sử ban đầu rồi ghi theo thứ tự hoàn tất. Nếu ứng dụng yêu cầu hội thoại tuyến tính, có thể dùng hàng đợi theo thread, khóa/phiên bản hoặc một cơ chế điều phối liên instance.
+Two streams using **the exact same ID** can still read the same initial history and write back in completion order. If the application requires linear conversation turns, use per-thread queues, locks/versioning, or cross-instance coordination.
 
-### Clear khi một stream còn chạy
+### Clear While a Stream Is Still Running
 
-Giả sử stream A đã đọc lịch sử, user gọi ChatMemory.clear(thread-X), rồi A hoàn tất và ghi phản hồi. ChatMemory có thể **xuất hiện dữ liệu mới sau thao tác xóa** dù người dùng mong đã quên hết.
+Suppose stream A already read history, the user calls `ChatMemory.clear(thread-X)`, and then A finishes and writes its response. `ChatMemory` may **re-appear with new data after deletion** even though the user expected it forgotten.
 
-Nếu sản phẩm cam kết xóa có hiệu lực ngay:
+If the product promises immediate deletion:
 
-- Tăng epoch/version của hội thoại khi clear.
-- Gắn epoch cho stream từ lúc bắt đầu.
-- Trước commit, xác minh epoch vẫn hợp lệ và bảo vệ việc check–write bằng transaction/đồng bộ phù hợp.
-- Hủy hoặc từ chối các request của thế hệ cũ theo chính sách.
-- Xử lý những bản sao ở transcript và Vector Store riêng.
+- Increment the conversation's epoch/version on `clear`.
+- Capture the epoch when the stream starts.
+- Before commit, verify the epoch is still valid and guard check–write with appropriate transactions/synchronization.
+- Cancel or reject stale-epoch requests per policy.
+- Handle copies in transcripts and the Vector Store separately.
 
-Cũng cần xét việc thu hồi quyền user **giữa lúc một stream đang chạy**. Việc kiểm tra quyền ở đầu request có thể chưa đủ nếu ứng dụng đòi hỏi ngăn trả dữ liệu hoặc ghi dữ liệu sau khi quyền đã thay đổi.
+Also consider revoking user permissions **mid-stream**. Checking authorization only at request start may be insufficient if the product requires halting output or writes once permissions change.
 
-## 16. Unit test: chứng minh chỉ commit sau hoàn tất
+## 16. Unit Testing: Proving Commit Runs Only After Completion
 
-Một test trực tiếp qua LLM có thể cho kết quả không ổn định. Hãy kiểm thử logic Reactor với Flux.just, Flux.error và StepVerifier trước, rồi làm integration test với ChatClient và repository.
+Testing directly against a live LLM produces nondeterministic results. Test Reactor logic first with `Flux.just`, `Flux.error`, and `StepVerifier`, then write integration tests with `ChatClient` and a repository.
 
-Ta có thể tách logic tổng hợp thành một helper minh họa:
+We can extract aggregation logic into an illustrative helper:
 
 ~~~java
 import java.util.function.Consumer;
@@ -690,9 +690,9 @@ public final class StreamingCommitSupport {
 }
 ~~~
 
-Helper chỉ xác minh **thứ tự sự kiện**, chưa có giới hạn buffer, phản hồi rỗng, phân quyền, scheduling JDBC hoặc idempotency. Các điều kiện sản xuất cần được bổ sung ở service.
+This helper only verifies **event ordering**; it lacks buffer limits, empty-response checks, authorization, JDBC scheduling, and idempotency. Production safeguards belong in the service layer.
 
-### Test đường thành công
+### Happy-Path Test
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -712,22 +712,22 @@ class StreamSuccessTest {
 
         Flux<String> output =
                 StreamingCommitSupport.aggregateThenCommit(
-                        Flux.just("Xin ", "chào ", "bạn."),
+                        Flux.just("Hello ", "my ", "friend."),
                         saved::set
                 );
 
         StepVerifier.create(output)
-                .expectNext("Xin ", "chào ", "bạn.")
+                .expectNext("Hello ", "my ", "friend.")
                 .verifyComplete();
 
-        assertEquals("Xin chào bạn.", saved.get());
+        assertEquals("Hello my friend.", saved.get());
     }
 }
 ~~~
 
-Test chỉ chứng minh **một lần subscribe thành công** có chuỗi tổng hợp đúng. Nó không chứng minh exactly-once qua retry HTTP hoặc nhiều instance.
+This test only proves **one successful subscription** aggregates in order. It does not prove exactly-once across HTTP retries or multiple instances.
 
-### Test lỗi giữa chừng
+### Mid-Stream Error Test
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -746,7 +746,7 @@ class StreamErrorTest {
         AtomicReference<String> saved = new AtomicReference<>();
 
         Flux<String> source = Flux.concat(
-                Flux.just("Một phần..."),
+                Flux.just("Partial..."),
                 Flux.error(new IllegalStateException("model error"))
         );
 
@@ -756,7 +756,7 @@ class StreamErrorTest {
                 );
 
         StepVerifier.create(output)
-                .expectNext("Một phần...")
+                .expectNext("Partial...")
                 .expectError(IllegalStateException.class)
                 .verify();
 
@@ -765,9 +765,9 @@ class StreamErrorTest {
 }
 ~~~
 
-Dù UI đã nhận một phần nội dung, không có commit sau khi nguồn phát onError.
+Even though the UI received partial content, no commit runs after the source emits `onError`.
 
-### Test hủy sau phần đầu
+### Cancel After First Chunk Test
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -787,12 +787,12 @@ class StreamCancellationTest {
 
         Flux<String> output =
                 StreamingCommitSupport.aggregateThenCommit(
-                        Flux.just("Phần một. ", "Phần hai."),
+                        Flux.just("Part one. ", "Part two."),
                         saved::set
                 );
 
         StepVerifier.create(output.take(1))
-                .expectNext("Phần một. ")
+                .expectNext("Part one. ")
                 .verifyComplete();
 
         assertNull(saved.get());
@@ -800,137 +800,137 @@ class StreamCancellationTest {
 }
 ~~~
 
-Operator take(1) khiến upstream bị cancel sau delta đầu. Dù **Flux đã giới hạn ở subscriber** phát onComplete, nguồn chính không được tiêu thụ hết và bước commit sau body không chạy. Đây là điểm cần phân biệt khi đọc kết quả test.
+`take(1)` cancels upstream after the first delta. Even though the **subscriber-bounded Flux** emits `onComplete`, the underlying source was not fully consumed and the post-body commit step never executes. This distinction is critical when interpreting test results.
 
-### Ma trận kiểm thử bổ sung
+### Additional Test Matrix
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to Verify |
 | --- | --- |
-| Một stream gồm nhiều delta | Một AssistantMessage có nội dung đúng thứ tự |
-| Stream không phát text | Chính sách bỏ qua/lỗi phản hồi rỗng |
-| Cancel trước completion | Không lưu partial như hoàn chỉnh |
-| Error sau vài delta | Không commit bản nháp |
-| Save ném lỗi | Client không nhận xác nhận saved=true |
-| Memory Advisor và service cùng ghi | Phát hiện/loại bỏ ghi trùng |
-| Subscriber đăng ký hai lần | Không vô tình tạo hai lượt nếu nghiệp vụ yêu cầu idempotent |
-| Retry sau commit | Dùng requestId để tránh bản lưu thứ hai |
-| Restart với JDBC | Đọc lại Message hoàn chỉnh đúng role/thứ tự |
-| Hai tenant/thread | Không trộn dữ liệu nhờ quyền và ID |
-| Hai stream cùng thread | Thứ tự commit theo quy tắc nghiệp vụ |
-| Clear hoặc thu hồi quyền khi còn stream | Không ghi/đưa ra dữ liệu trái chính sách |
-| Tool call nhiều Message | Giữ đúng cấu trúc và liên kết công cụ |
-| Vector Store | Không tạo embedding cho từng chunk hoặc fact chưa xác nhận |
+| Stream with multiple deltas | Single `AssistantMessage` with text in order |
+| Stream emits no text | Policy for skipping/failing empty responses |
+| Cancel before completion | Partial not saved as complete |
+| Error after a few deltas | Draft not committed |
+| Save throws error | Client never receives `saved=true` confirmation |
+| Memory Advisor and service both write | Detect/eliminate duplicate writes |
+| Subscriber subscribes twice | Does not accidentally create two turns if idempotency is required |
+| Retry after commit | Uses `requestId` to prevent a second saved copy |
+| Restart with JDBC | Reads back complete Messages with proper roles and ordering |
+| Two tenants/threads | No cross-mixing via authorization and IDs |
+| Two streams on same thread | Commit order follows business rules |
+| Clear or permission revocation mid-stream | Neither writes nor leaks disallowed data |
+| Multi-Message tool call | Preserves structure and tool correlations |
+| Vector Store | Does not embed individual chunks or unconfirmed facts |
 
-## 17. Integration test trên ChatClient và ChatMemory
+## 17. Integration Testing ChatClient and ChatMemory
 
-Unit test Reactor chưa chứng minh ChatClient và Advisor thật đã phối hợp đúng. Một bài integration test nên làm:
+Reactor unit tests do not prove real `ChatClient` and Advisors collaborate properly. An integration test should:
 
-1. Cấu hình ChatMemoryRepository có thể quan sát và một ChatClient với **chính xác một chiến lược ghi**.
-2. Dùng ChatModel stub phát các delta xác định, ví dụ “Xin ”, “chào ”, “bạn.”.
-3. Gửi request cùng conversation ID đã được cấp quyền, subscribe toàn bộ luồng.
-4. Kiểm tra những delta mà UI nhận; lưu thứ tự của chúng.
-5. Sau khi pipeline báo hoàn tất/lưu thành công, gọi ChatMemory.get(conversationId).
-6. Xác nhận có **một AssistantMessage hoàn chỉnh**, không phải ba AssistantMessage của ba delta.
-7. Lặp lại với error, cancel, retry và hai conversation ID khác nhau.
-8. Nếu cần JDBC, khởi tạo lại ChatMemory với cùng database rồi kiểm tra lịch sử qua restart.
+1. Configure an inspectable `ChatMemoryRepository` and a `ChatClient` with **exactly one persistence strategy**.
+2. Use a stub `ChatModel` emitting deterministic deltas, such as `"Hello "`, `"my "`, `"friend."`.
+3. Send a request with an authorized conversation ID and subscribe to the full stream.
+4. Assert the deltas received by the UI and record their order.
+5. After pipeline completion/save confirmation, call `ChatMemory.get(conversationId)`.
+6. Assert there is **one complete `AssistantMessage`**, not three `AssistantMessage`s for the three deltas.
+7. Repeat for error, cancel, retry, and two distinct conversation IDs.
+8. If using JDBC, reinitialize `ChatMemory` against the same database and verify history across restarts.
 
-Đối với **MessageChatMemoryAdvisor**, cần kiểm tra cả thời điểm ghi UserMessage trong đường lỗi. Một số ứng dụng có thể chủ động lưu UserMessage trước khi sinh, những ứng dụng khác chỉ commit cả cặp khi hoàn tất; không nên suy ra chính sách dự án từ một test helper.
+For **`MessageChatMemoryAdvisor`**, also check when `UserMessage` is written on error paths. Some implementations eagerly save `UserMessage` before generation, while others commit the pair only upon completion; do not infer project policy from a single test helper.
 
-Đối với lời gọi tool hoặc output có cấu trúc, stub phải phản ánh ChatResponse tương ứng, không chỉ phát Flux<String>.
+For tool calls or structured outputs, stubs must emit realistic `ChatResponse` streams rather than just `Flux<String>`.
 
-## 18. Quan sát và kiểm soát chi phí trong streaming
+## 18. Observability and Cost Control in Streaming
 
-Streaming thường cải thiện **time to first chunk**, nhưng không tự giảm tổng token mô hình sinh, số lần retrieval hoặc chi phí của bộ nhớ.
+Streaming improves **time to first chunk**, but does not by itself reduce total generated tokens, retrieval count, or memory storage costs.
 
-| Chỉ số | Câu hỏi nó trả lời |
+| Metric | Question It Answers |
 | --- | --- |
-| time_to_first_chunk | Người dùng nhận chữ đầu tiên nhanh đến đâu? |
-| stream_duration | Luồng sinh nội dung mất bao lâu? |
-| completion_rate | Bao nhiêu stream kết thúc bình thường? |
-| cancellation_rate | Bao nhiêu stream bị hủy? |
-| generation_error_rate | Bao nhiêu stream gặp lỗi mô hình/transport? |
-| memory_commit_success | Bao nhiêu phản hồi hoàn tất đã được lưu thành công? |
-| memory_commit_latency | Bước persist mất bao lâu? |
-| duplicate_turn_rate | Retry/reconnect có tạo lượt lặp không? |
-| prompt_tokens, output_tokens | Chi phí ngữ cảnh và phản hồi |
-| active_streams | Có bao nhiêu luồng đang giữ tài nguyên? |
+| `time_to_first_chunk` | How quickly does the user see the first character? |
+| `stream_duration` | How long does content generation take? |
+| `completion_rate` | How many streams finish normally? |
+| `cancellation_rate` | How many streams are cancelled? |
+| `generation_error_rate` | How many streams fail due to model/transport errors? |
+| `memory_commit_success` | How many completed responses persisted successfully? |
+| `memory_commit_latency` | How long does the persist step take? |
+| `duplicate_turn_rate` | Do retries/reconnects create duplicate turns? |
+| `prompt_tokens`, `output_tokens` | Context and response token costs |
+| `active_streams` | How many streams are currently holding resources? |
 
-Không log nguyên văn các delta, Prompt hoặc lịch sử thô chỉ để tính metric. Nội dung có thể chứa dữ liệu cá nhân, thông tin nội bộ hay đầu ra từ công cụ. Nên đo thời gian, độ dài cho phép, số phần, mã lỗi và trạng thái commit với định danh đã giảm nhạy cảm.
+Never log verbatim deltas, Prompts, or raw history just to compute metrics. Content may include personal data, internal records, or tool outputs. Measure durations, permitted lengths, chunk counts, error codes, and commit states with sanitized identifiers.
 
-Nếu dùng JDBC repository đồng bộ, commit trực tiếp trên event-loop có thể khiến nhiều stream khác bị chậm. Có thể chuyển bước blocking sang scheduler phù hợp, nhưng **không dùng fire-and-forget** khi cần bảo đảm thông báo saved chỉ gửi sau commit.
+When using a synchronous JDBC repository, committing directly on the event loop can stall many other streams. Offload blocking work onto an appropriate scheduler, but **never use fire-and-forget** when `saved` confirmation must only be sent after commit.
 
-Một Message hoàn chỉnh vẫn có thể rất dài. maxMessages(20) giới hạn **số Message**, không giới hạn token. Cần tính ngân sách Prompt gồm lịch sử, UserMessage, retrieval từ Vector Store, tool schema và phần output dự kiến.
+A single complete Message can still be huge. `maxMessages(20)` limits **Message count**, not token count. Budget Prompts across history, `UserMessage`, Vector Store retrieval, tool schemas, and expected output.
 
-## 19. Chẩn đoán lỗi thường gặp
+## 19. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách điều tra |
+| Symptom | Possible Cause | Investigation |
 | --- | --- | --- |
-| Nhiều AssistantMessage cho một lượt | Lưu trong doOnNext | Kiểm tra các lần memory.add |
-| Một câu trả lời bị ghi hai lần | Advisor và service cùng ghi | Xác định một chủ sở hữu việc commit |
-| UI thấy đủ nhưng lượt sau không nhớ | Save lỗi hoặc cancel trước persist | Kiểm tra trạng thái hoàn tất và repository |
-| Nhấn dừng vẫn lưu như thành công | Ghi trong doFinally không phân biệt tín hiệu | Đối chiếu completion/cancel/error |
-| Bản lưu thiếu cuối câu | Commit quá sớm hoặc buffer sai thứ tự | So sánh delta với ChatMemory.get |
-| Văn bản trong DB sai thứ tự | Ghép phần trong các tác vụ song song | Kiểm tra parallel/flatMap và buffer shared |
-| Reconnect tạo câu trả lời mới | Subscribe lại cold Flux | requestId và replay/idempotency |
-| Cuối luồng chậm bất thường | JDBC commit blocking/chậm | Đo commit latency và scheduler |
-| Tool call bị mất trong lịch sử | Chỉ nối stream().content | Kiểm tra ChatResponse và Message có cấu trúc |
-| Sau clear xuất hiện Message mới từ lượt cũ | Stream cũ commit muộn | Version/epoch, điều phối |
-| Memory của tenant khác xuất hiện | Sai ID hoặc thiếu ACL | Kiểm tra phân quyền trước khi đọc/ghi |
-| Câu trả lời rất dài làm tràn bộ nhớ | Buffer không giới hạn | Giới hạn output và kích thước buffer |
-| Vector Store chứa nhiều mảnh vô nghĩa | Index từng delta | Lựa chọn dữ kiện ngữ nghĩa sau hoàn tất |
+| Multiple `AssistantMessage`s per turn | Saving inside `doOnNext` | Inspect `memory.add` invocations |
+| Same answer written twice | Advisor and service both saving | Establish single commit ownership |
+| UI showed full text, next turn forgets | Save failed or cancelled before persist | Check completion status and repository |
+| Clicking stop still saved as complete | Writing in `doFinally` without checking signal | Distinguish completion/cancel/error |
+| Stored text missing ending | Committed early or out-of-order buffer | Compare deltas against `ChatMemory.get` |
+| DB text scrambled | Appending across parallel tasks | Inspect `parallel`/`flatMap` and shared buffers |
+| Reconnect generates a new answer | Re-subscribing cold Flux | `requestId` and replay/idempotency |
+| End of stream unusually slow | Blocking/slow JDBC commit | Measure commit latency and scheduler |
+| Tool calls missing in history | Joining only `stream().content()` | Inspect `ChatResponse` and structured Messages |
+| New Message appears from old turn after clear | Stale stream committed late | Versioning/epoch and coordination |
+| Another tenant's memory leaks | Wrong ID or missing ACL | Check authorization before read/write |
+| Very long answer causes OOM | Unbounded buffer | Enforce output and buffer limits |
+| Vector Store full of meaningless fragments | Indexing every delta | Select semantic facts post-completion |
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Lab
 
-Hãy xây một chatbot Spring AI có ChatClient streaming, ChatMemory/ChatMemoryRepository, tùy chọn MessageChatMemoryAdvisor và một Vector Store nhỏ cho dữ kiện dài hạn.
+Build a Spring AI chatbot with `ChatClient` streaming, `ChatMemory`/`ChatMemoryRepository`, optional `MessageChatMemoryAdvisor`, and a small Vector Store for long-term facts.
 
-**Giai đoạn A — Nhận và tổng hợp delta**
+**Phase A — Receiving and Aggregating Deltas**
 
-1. Gọi stream().content() với một câu hỏi đơn giản, quan sát các đoạn trả về.
-2. Tạo buffer theo một request và nối các đoạn theo đúng thứ tự.
-3. So sánh nội dung tổng hợp với văn bản đã hiển thị.
-4. Thêm giới hạn độ dài, mô phỏng phản hồi vượt ngưỡng và giải thích trạng thái UI.
+1. Call `stream().content()` with a simple question and observe returned chunks.
+2. Create a per-request buffer and join chunks in order.
+3. Compare the aggregated string against the displayed UI text.
+4. Add a length limit, simulate exceeding the threshold, and explain the resulting UI state.
 
-**Giai đoạn B — Chọn một cách ghi bộ nhớ**
+**Phase B — Choosing One Memory Persistence Owner**
 
-1. Bật MessageChatMemoryAdvisor, truyền conversation ID theo từng lượt.
-2. Kiểm tra ChatMemory.get sau khi stream hoàn tất để hiểu behavior Advisor của phiên bản dự án.
-3. Tạo ChatClient **không gắn Advisor ghi memory**, dùng service tổng hợp và commit thủ công.
-4. Chứng minh hai phương án không được cùng ghi cho một lượt khi chưa có chống trùng.
-5. Với mỗi lượt thành công, kiểm tra chỉ có một AssistantMessage văn bản hoàn chỉnh.
+1. Enable `MessageChatMemoryAdvisor` and pass the conversation ID per turn.
+2. Inspect `ChatMemory.get` after stream completion to observe the Advisor behavior in your project version.
+3. Create a `ChatClient` **without a memory-writing Advisor**, and aggregate/commit manually in a service.
+4. Demonstrate that both must not write for the same turn without deduplication.
+5. Verify that each successful turn yields a single complete text `AssistantMessage`.
 
-**Giai đoạn C — Lỗi, hủy và retry**
+**Phase C — Errors, Cancellations, and Retries**
 
-1. Dùng Flux.just tạo ba delta cố định; test nội dung được ghép đúng.
-2. Dùng Flux.error sau delta đầu; test không commit partial.
-3. Dùng take(1) mô phỏng cancel; kiểm tra không ghi AssistantMessage hoàn chỉnh.
-4. Cho persist ném exception; đảm bảo UI không hiển thị saved=true.
-5. Mô phỏng retry với cùng requestId, thiết kế chống ghi trùng ở tầng dữ liệu.
+1. Use `Flux.just` with three fixed deltas; verify exact concatenation.
+2. Use `Flux.error` after the first delta; verify no partial commit occurs.
+3. Use `take(1)` to simulate cancel; verify no complete `AssistantMessage` is saved.
+4. Make `persist` throw an exception; verify UI never shows `saved=true`.
+5. Simulate retry with the same `requestId` and design data-layer deduplication.
 
-**Giai đoạn D — Bảo mật, tính nhất quán và chi phí**
+**Phase D — Security, Consistency, and Cost**
 
-1. Tạo hai conversation ID thuộc hai user; kiểm tra không trộn lịch sử.
-2. Chuyển repository sang JDBC, restart rồi đọc lại Message hoàn chỉnh.
-3. Mô phỏng hai stream cùng thread và clear khi stream chưa kết thúc.
-4. Nếu dùng Vector Store, chỉ ghi dữ kiện có giá trị đã được phép lưu, không index từng delta.
-5. Đo time_to_first_chunk, token, thời gian commit, tỷ lệ cancel và lỗi.
+1. Create two conversation IDs owned by two users; verify histories never mix.
+2. Switch the repository to JDBC, restart, and read back complete Messages.
+3. Simulate two concurrent streams on the same thread and `clear` mid-stream.
+4. If using a Vector Store, store only authorized, valuable facts—never index individual deltas.
+5. Measure `time_to_first_chunk`, tokens, commit latency, cancel rate, and error rate.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao chunk không phải AssistantMessage?
-2. onComplete, onError và cancel dẫn tới ba chính sách lưu khác nhau ra sao?
-3. Điều gì xảy ra nếu gọi ChatMemory.add trong doOnNext?
-4. Vì sao không nên lưu thêm khi Memory Advisor đã quản lý bộ nhớ?
-5. Vì sao collectList rồi mới gửi toàn bộ text không còn lợi ích của streaming?
-6. concatWith giúp kiểm soát thứ tự nào, và chưa bảo đảm điều gì về exactly-once?
-7. Nếu UI đã nhận hết nội dung nhưng JDBC commit lỗi, phải hiển thị trạng thái gì?
-8. Vì sao take(1) có thể cancel source dù Flux quan sát bên ngoài verifyComplete?
-9. Tại sao subscribe hai lần có thể dẫn tới hai lời gọi mô hình?
-10. Khi nào cần bản nháp PARTIAL riêng với AssistantMessage hoàn chỉnh?
-11. Vì sao cùng conversation ID không đảm bảo hai request chạy tuần tự?
-12. Vì sao Vector Store không nên tạo embedding từ từng delta?
-13. Làm sao tránh stream cũ ghi Message trở lại sau ChatMemory.clear?
-14. Unit test và integration test cần kiểm tra những gì để xác nhận bộ nhớ đúng?
+1. Why is a chunk not an `AssistantMessage`?
+2. How do `onComplete`, `onError`, and `cancel` lead to three distinct persistence policies?
+3. What happens if you call `ChatMemory.add` inside `doOnNext`?
+4. Why shouldn't you save manually when a Memory Advisor already manages memory?
+5. Why does calling `collectList` before sending text eliminate streaming benefits?
+6. What ordering does `concatWith` enforce, and what does it fail to guarantee regarding exactly-once?
+7. If the UI received all content but the JDBC commit fails, what state must be displayed?
+8. Why can `take(1)` cancel the source even when the outer observed Flux triggers `verifyComplete`?
+9. Why can subscribing twice trigger two model invocations?
+10. When do you need a separate `PARTIAL` draft distinct from a complete `AssistantMessage`?
+11. Why doesn't sharing the same conversation ID guarantee sequential execution of two requests?
+12. Why shouldn't a Vector Store generate embeddings from individual deltas?
+13. How do you prevent an in-flight stream from writing a Message back after `ChatMemory.clear`?
+14. What must unit tests and integration tests verify to confirm memory correctness?
 
-## Tổng kết
+## Summary
 
-**Streaming chia việc truyền câu trả lời thành nhiều delta; bộ nhớ phải phản ánh đúng một lượt hội thoại logic.** Hãy ghép nội dung theo thứ tự, chỉ coi nó hoàn chỉnh sau tín hiệu kết thúc thành công và đặt chính sách rõ cho error/cancel. Nếu dùng Memory Advisor, tránh tự lưu trùng; nếu tự quản lý, không gắn một Advisor khác cũng ghi cùng lượt. Một pipeline chỉ lưu sau completion **không tự bảo đảm exactly-once** qua retry, reconnect hoặc nhiều instance. Kết hợp conversation ID đã phân quyền, kiểm soát cửa sổ Message/token, xử lý request đồng thời và lưu ngữ nghĩa có chọn lọc vào Vector Store sẽ giúp ứng dụng vừa phát phản hồi mượt, vừa giữ lịch sử chính xác, an toàn và nhất quán.
+**Streaming splits answer delivery into many deltas; memory must still reflect a single logical conversation turn.** Concatenate content in order, treat it as complete only after a successful completion signal, and define clear policies for error and cancel. If using a Memory Advisor, avoid manual duplicate saves; if managing persistence manually, do not attach another Advisor writing the same turn. A pipeline that saves only after completion **does not automatically ensure exactly-once** across retries, reconnects, or multiple instances. Combining authorized conversation IDs, Message/token window bounds, concurrency control, and selective semantic writes to the Vector Store lets your application stream smoothly while keeping history accurate, secure, and consistent.

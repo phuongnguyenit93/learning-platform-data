@@ -1,24 +1,24 @@
-# SecurityContextHolder và phạm vi ngữ cảnh trên luồng kiểm thử
+# SecurityContextHolder and Context Scope Across Test Threads
 
-Trong các bài kiểm thử Spring Security, một phương thức có thể nhìn thấy người dùng `lan`, nhưng một tác vụ chạy ở luồng khác lại thấy không có người dùng. Tương tự, việc đặt `@WithMockUser` lên một bài test chưa có nghĩa là mọi HTTP request gửi tới ứng dụng đều mang danh tính đó. Muốn kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test`, cần hiểu **ngữ cảnh bảo mật được lưu ở đâu, có hiệu lực trong phạm vi nào và được dọn dẹp vào thời điểm nào**.
+In Spring Security tests, a method may see the user `lan`, while a task running on another thread sees no user at all. Similarly, placing `@WithMockUser` on a test does not mean every HTTP request sent to the application carries that identity. To verify authentication, authorization, and HTTP protection with `spring-security-test`, you need to understand **where the security context is stored, what scope it applies to, and when it is cleared**.
 
-Bài học thuộc chương **Ngữ cảnh và vòng đời**, tập trung vào `SecurityContextHolder` trong ứng dụng **Servlet**, cách Spring Test cấp phát/dọn ngữ cảnh và giới hạn khi đổi luồng. Cuối bài sẽ đối chiếu với **Reactive**, nơi ngữ cảnh được truyền qua Reactor Context. Các ví dụ dùng Java, JUnit Jupiter, AssertJ và Spring Security Test.
+This lesson belongs to the **Context and Lifecycle** chapter, focusing on `SecurityContextHolder` in **Servlet** applications, how Spring Test allocates/clears the context, and its boundaries when switching threads. At the end of the lesson, we will compare this with **Reactive**, where the context is propagated through Reactor Context. The examples use Java, JUnit Jupiter, AssertJ, and Spring Security Test.
 
-## 1. Ba thành phần: `SecurityContextHolder`, `SecurityContext` và `Authentication`
+## 1. Three Components: `SecurityContextHolder`, `SecurityContext`, and `Authentication`
 
-Luồng truy cập thông thường trên Servlet:
+Typical access flow on Servlet:
 
 ```text
-SecurityContextHolder       Điểm truy cập tĩnh đến ngữ cảnh của luồng hiện tại
+SecurityContextHolder       Static access point to the current thread's context
         │
         ▼
-SecurityContext             Vật chứa trạng thái bảo mật
+SecurityContext             Container for security state
         │ getAuthentication()
         ▼
-Authentication              Principal, authorities, thông tin xác thực
+Authentication              Principal, authorities, authentication details
 ```
 
-Đọc danh tính hiện hành:
+Reading the current identity:
 
 ```java
 SecurityContext context = SecurityContextHolder.getContext();
@@ -31,22 +31,22 @@ if (authentication != null) {
 }
 ```
 
-**Không đồng nhất `SecurityContext` với người dùng đã đăng nhập.** `SecurityContextHolder.getContext()` thường trả về một context rỗng ngay cả khi chưa có xác thực; lúc đó `getAuthentication()` có thể bằng `null`. Trong một request đi qua filter chain, người dùng vô danh còn có thể được biểu diễn bằng `AnonymousAuthenticationToken`. Vì vậy, muốn kiểm tra quyền truy cập, hãy kiểm tra chính sách phân quyền hoặc kết quả HTTP; chỉ thấy một đối tượng `Authentication` không đủ để kết luận request được cấp quyền.
+**Do not equate `SecurityContext` with an authenticated user.** `SecurityContextHolder.getContext()` typically returns an empty context even before any authentication has occurred; at that time, `getAuthentication()` may be `null`. In a request passing through the filter chain, an anonymous user can also be represented by an `AnonymousAuthenticationToken`. Therefore, to verify access rights, check the authorization policy or the HTTP result; merely seeing an `Authentication` object is not enough to conclude that the request was granted access.
 
-`SecurityContextHolder` là lớp facade sử dụng `SecurityContextHolderStrategy`. Trong ứng dụng Servlet thông thường, chiến lược mặc định là **`MODE_THREADLOCAL`**, tức mỗi luồng giữ tham chiếu đến context riêng. Điều này giải thích cả việc test trên cùng một luồng có thể thấy cùng danh tính lẫn việc một luồng mới không tự nhận được danh tính của luồng tạo ra nó.
+`SecurityContextHolder` is a facade class that delegates to a `SecurityContextHolderStrategy`. In standard Servlet applications, the default strategy is **`MODE_THREADLOCAL`**, meaning each thread holds a reference to its own context. This explains both why tests on the same thread can see the same identity and why a newly created thread does not automatically inherit the identity of the thread that spawned it.
 
-## 2. Phạm vi trên luồng: điều gì được kế thừa và điều gì không?
+## 2. Thread Scope: What Is Inherited and What Is Not?
 
-| Tình huống | Kết quả khi dùng `MODE_THREADLOCAL` mặc định |
+| Scenario | Result under default `MODE_THREADLOCAL` |
 | --- | --- |
-| Đọc `SecurityContextHolder` nhiều lần trên cùng luồng, chưa thay đổi/dọn context | Nhìn thấy context hiện tại của luồng đó |
-| Tạo `new Thread(...)` rồi đọc trong luồng con | Không tự mang `Authentication` của luồng test sang |
-| Gửi tác vụ vào `ExecutorService` | Tác vụ chạy trên luồng worker; không tự mang context của luồng gọi |
-| Chuyển sang bài test kế tiếp | Spring Security Test dọn ngữ cảnh của bài trước qua listener; không được trông chờ danh tính tồn tại tiếp |
-| Gửi HTTP request thật đến server đang chạy | Server xử lý ở luồng/request khác; context ở luồng test không tự đi theo request |
-| Đi qua pipeline WebFlux/Reactor | Ngữ cảnh bảo mật được truyền theo **Reactor Context**, không thể suy ra từ thread-local đơn thuần |
+| Reading `SecurityContextHolder` multiple times on the same thread without modifying/clearing the context | Sees the current context of that thread |
+| Creating `new Thread(...)` and reading inside the child thread | Does not automatically carry over `Authentication` from the test thread |
+| Submitting a task to an `ExecutorService` | The task runs on a worker thread; it does not automatically carry the caller thread's context |
+| Moving to the next test method | Spring Security Test clears the previous test's context via a listener; you must not rely on the identity persisting |
+| Sending a real HTTP request to a running server | The server handles it on a different thread/request; the test thread's context does not automatically travel with the request |
+| Flowing through a WebFlux/Reactor pipeline | The security context is propagated via **Reactor Context**, and cannot be inferred from thread-local storage alone |
 
-Ví dụ sau chỉ ra ranh giới luồng. Giả sử dự án có `spring-security-test`, Spring Test và một ứng dụng Spring Boot để `@SpringBootTest` khởi tạo:
+The following example demonstrates thread boundaries. Assume the project includes `spring-security-test`, Spring Test, and a Spring Boot application that `@SpringBootTest` boots:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -81,27 +81,27 @@ class SecurityContextThreadScopeTest {
 }
 ```
 
-Chú ý: nhận định `null` ở luồng mới áp dụng cho chiến lược `MODE_THREADLOCAL` mặc định và luồng mới chưa bị mã khác đặt danh tính. Nếu toàn bộ tiến trình đã đổi sang một chiến lược khác, kết quả có thể khác.
+Note: the `null` observation on the new thread applies to the default `MODE_THREADLOCAL` strategy when no other code has set an identity on that new thread. If the entire process has been switched to a different strategy, the outcome may differ.
 
-Spring Security cũng cung cấp `MODE_INHERITABLETHREADLOCAL` và `MODE_GLOBAL`, nhưng **không nên đổi `SecurityContextHolder.setStrategyName(...)` trong một bài test thông thường** để chữa lỗi truyền ngữ cảnh: đây là cấu hình tĩnh ảnh hưởng toàn JVM, dễ tác động đến những test khác. `MODE_INHERITABLETHREADLOCAL` chỉ kế thừa tại lúc tạo luồng con, không giải quyết đúng ngữ nghĩa truyền context cho tác vụ trên thread pool; `MODE_GLOBAL` chia sẻ trạng thái rộng hơn mức an toàn cho các test song song.
+Spring Security also provides `MODE_INHERITABLETHREADLOCAL` and `MODE_GLOBAL`, but **you should not call `SecurityContextHolder.setStrategyName(...)` in an ordinary test** to work around context propagation issues: it is a static configuration affecting the entire JVM and can easily impact other tests. `MODE_INHERITABLETHREADLOCAL` only inherits at the moment a child thread is created, which does not properly handle context propagation for tasks on a thread pool; `MODE_GLOBAL` shares state more broadly than is safe for parallel tests.
 
-## 3. Ai thiết lập và dọn ngữ cảnh của `@WithMockUser`?
+## 3. Who Sets Up and Clears the Context of `@WithMockUser`?
 
-`@WithMockUser` thuộc `spring-security-test`. Khi chạy với Spring TestContext Framework (ví dụ `@SpringBootTest`, `@WebMvcTest` hoặc `@ExtendWith(SpringExtension.class)`), **`WithSecurityContextTestExecutionListener`** xử lý annotation này. Listener tạo `SecurityContext` chứa `UsernamePasswordAuthenticationToken` giả lập, gắn nó cho luồng chạy test và dọn sau bài test.
+`@WithMockUser` belongs to `spring-security-test`. When running with the Spring TestContext Framework (for example `@SpringBootTest`, `@WebMvcTest`, or `@ExtendWith(SpringExtension.class)`), **`WithSecurityContextTestExecutionListener`** processes this annotation. The listener creates a `SecurityContext` containing a mocked `UsernamePasswordAuthenticationToken`, attaches it to the test execution thread, and clears it after the test.
 
-Với JUnit Jupiter, trình tự mặc định có thể đọc như sau:
+With JUnit Jupiter, the default sequence can be read as follows:
 
 ```text
 WithSecurityContextTestExecutionListener.beforeTestMethod
-    └── thiết lập Authentication từ @WithMockUser
+    └── sets Authentication from @WithMockUser
 @BeforeEach
 @Test
 @AfterEach
 WithSecurityContextTestExecutionListener.afterTestMethod
-    └── dọn SecurityContext của bài test
+    └── clears the test's SecurityContext
 ```
 
-Do đó, ở chế độ mặc định, `@BeforeEach` có thể đọc được người dùng do `@WithMockUser` thiết lập. Có thể thay thời điểm bằng `setupBefore = TestExecutionEvent.TEST_EXECUTION`: context sẽ được đặt **sau `@BeforeEach` nhưng trước khi chạy phương thức `@Test`**.
+Therefore, in the default mode, `@BeforeEach` can read the user set up by `@WithMockUser`. You can change this timing using `setupBefore = TestExecutionEvent.TEST_EXECUTION`: the context will then be set **after `@BeforeEach` but before the `@Test` method runs**.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -118,8 +118,8 @@ class SecurityContextLifecycleTest {
 
     @BeforeEach
     void beforeEach() {
-        // Ví dụ này minh họa mặc định TEST_METHOD:
-        // listener đã đặt người dùng trước @BeforeEach.
+        // This example illustrates the default TEST_METHOD:
+        // the listener already set the user before @BeforeEach.
         assertThat(SecurityContextHolder.getContext()
                 .getAuthentication().getName()).isEqualTo("lan");
     }
@@ -135,27 +135,27 @@ class SecurityContextLifecycleTest {
 }
 ```
 
-**Nếu chọn `TEST_EXECUTION`, không dùng lại giả định trong `@BeforeEach` ở ví dụ trên**: lúc `@BeforeEach` chạy, người dùng từ annotation chưa được tạo. Cách xác định thời điểm hữu ích khi `@BeforeEach` cần tạo dữ liệu trước khi dựng `SecurityContext` tùy biến; khi đó dùng:
+**If you choose `TEST_EXECUTION`, do not reuse the assumption in `@BeforeEach` from the example above**: when `@BeforeEach` runs, the user from the annotation has not been created yet. Controlling this timing is useful when `@BeforeEach` needs to prepare data before building a custom `SecurityContext`; in that case, use:
 
 ```java
 @Test
 @WithMockUser(username = "lan",
               setupBefore = TestExecutionEvent.TEST_EXECUTION)
 void taoSecurityContextSauBeforeEach() {
-    // Ở đây Authentication của "lan" đã được đặt.
+    // Here Authentication for "lan" has already been set.
 }
 ```
 
-Một vài điểm cần nhớ:
+A few points to keep in mind:
 
-- `@WithMockUser(roles = "READER")` tạo authority `ROLE_READER`; `authorities = "report:read"` giữ nguyên chuỗi, không tự thêm `ROLE_`.
-- Đây là **danh tính giả lập cho bài test**: annotation không gọi quy trình đăng nhập, không xác thực mật khẩu, JWT hay token OAuth2 thực.
-- Annotation có thể đặt ở cấp lớp; annotation ở phương thức cho phép xác định danh tính của trường hợp riêng. Dùng `@WithAnonymousUser` cho trường hợp vô danh ngay cả khi lớp có người dùng mặc định.
-- Listener quản lý vòng đời của ngữ cảnh do annotation tạo. Không dựa vào thứ tự chạy test, không giữ một `SecurityContext` ở biến static để tái sử dụng giữa các bài.
+- `@WithMockUser(roles = "READER")` creates the authority `ROLE_READER`; `authorities = "report:read"` keeps the string as-is without automatically prefixing `ROLE_`.
+- This is a **mock identity for tests**: the annotation does not invoke the login flow, nor does it validate real passwords, JWTs, or OAuth2 tokens.
+- The annotation can be placed at the class level; an annotation on a method overrides the identity for that specific case. Use `@WithAnonymousUser` for an anonymous case even when the class defines a default user.
+- The listener manages the lifecycle of contexts created by annotations. Do not rely on test execution order, and do not hold a `SecurityContext` in a static variable to reuse across tests.
 
-## 4. Tự tạo ngữ cảnh: luôn sở hữu việc dọn dẹp
+## 4. Creating a Context Manually: Always Own the Cleanup
 
-Khi không dùng `@WithMockUser`, test thuần có thể tự xây `Authentication`. Nên tạo một `SecurityContext` mới rồi đặt vào holder, thay vì sửa đối tượng context đang được dùng ở nơi khác.
+When not using `@WithMockUser`, plain tests can construct an `Authentication` directly. You should create a new `SecurityContext` and set it on the holder, rather than mutating a context object already in use elsewhere.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -190,15 +190,15 @@ class ManualSecurityContextTest {
 }
 ```
 
-`finally` bảo đảm dọn context ngay cả khi assertion ném lỗi. Nếu chủ động thay context bên trong một phạm vi vốn đã có danh tính do framework quản lý, cần cân nhắc **khôi phục context trước đó** thay vì xóa mất context của tầng gọi. Trong bài test tự cấp phát độc lập như ví dụ, `clearContext()` là cách dễ kiểm soát nhất.
+`finally` guarantees context cleanup even if an assertion throws an exception. If you intentionally swap the context inside a scope that already holds a framework-managed identity, consider **restoring the previous context** instead of clearing the caller layer's context. In a self-contained test that allocates its own context like the example above, `clearContext()` is the easiest approach to control.
 
-Thư viện test còn có `TestSecurityContextHolder` để hỗ trợ quản lý context trong các tình huống tích hợp test; khi dùng API này, nhớ rằng `TestSecurityContextHolder.clearContext()` phục vụ dọn cả trạng thái test liên quan. Đừng trộn các cách thiết lập thủ công với `@WithMockUser` trong cùng một bài khi không có lý do rõ ràng: giá trị đặt sau sẽ thay thế giá trị trước trên luồng hiện tại.
+The test library also provides `TestSecurityContextHolder` to help manage the context in test integration scenarios; when using this API, remember that `TestSecurityContextHolder.clearContext()` is designed to clear the associated test state as well. Avoid mixing manual setup approaches with `@WithMockUser` in the same test without a clear reason: whichever value is set later overwrites the earlier one on the current thread.
 
-## 5. Chạy bất đồng bộ: truyền context có chủ đích
+## 5. Asynchronous Execution: Propagating Context Intentionally
 
-Giả sử một hàm được bảo vệ bởi `@PreAuthorize` được gọi trong `ExecutorService`. Khi test thread có `@WithMockUser` nhưng worker thread không có authentication, phương thức có thể bị từ chối dù kiểm tra trên test thread cho thấy đúng người dùng. Cách xử lý là truyền ngữ cảnh tại **ranh giới gửi tác vụ**.
+Suppose a method protected by `@PreAuthorize` is invoked inside an `ExecutorService`. When the test thread has `@WithMockUser` but the worker thread has no authentication, the method may be denied even though checks on the test thread show the expected user. The solution is to propagate the context at the **task submission boundary**.
 
-Spring Security hỗ trợ các wrapper như `DelegatingSecurityContextRunnable`, `DelegatingSecurityContextExecutor` và `DelegatingSecurityContextExecutorService`. Ví dụ với pool:
+Spring Security provides wrappers such as `DelegatingSecurityContextRunnable`, `DelegatingSecurityContextExecutor`, and `DelegatingSecurityContextExecutorService`. Example with a pool:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -229,7 +229,7 @@ class SecurityContextAsyncTest {
                     SecurityContextHolder.getContext()
                             .getAuthentication().getName());
 
-            // get() đưa lỗi từ tác vụ về luồng test và giúp kiểm chứng kết quả.
+            // get() propagates errors from the task to the test thread and verifies the result.
             assertThat(result.get(3, TimeUnit.SECONDS)).isEqualTo("lan");
         } finally {
             original.shutdownNow();
@@ -238,20 +238,20 @@ class SecurityContextAsyncTest {
 }
 ```
 
-Với constructor chỉ nhận `ExecutorService` như trên, wrapper lấy ngữ cảnh hiện tại khi bọc tác vụ gửi đi; wrapper thiết lập context trong luồng worker và dọn sau khi tác vụ kết thúc. Nếu dùng biến thể constructor nhận một `SecurityContext` cố định, các tác vụ dùng context được cấp đó; cần chọn đúng cách để không vô tình dùng chung danh tính cho nhiều lượt gửi.
+With the constructor that only accepts `ExecutorService` as above, the wrapper captures the current context when wrapping the submitted task; the wrapper sets the context on the worker thread and clears it after the task finishes. If you use the constructor variant that accepts a fixed `SecurityContext`, all tasks use that supplied context; choose the right approach so you do not accidentally share one identity across multiple submissions.
 
-Khi ứng dụng dùng `@Async`, có thể cấu hình executor tương thích với bảo mật (chẳng hạn `DelegatingSecurityContextAsyncTaskExecutor`). Trong bài test, nên kiểm chứng **đúng điểm chuyển luồng thực tế của ứng dụng**. Đừng tự gọi `SecurityContextHolder.setContext(...)` trong một tác vụ pool mà bỏ qua `finally`: pool tái sử dụng worker nên context tồn dư có thể làm bài kiểm thử sau chạy với danh tính sai. Cũng không nên dùng chung một context có thể bị thay đổi giữa nhiều tác vụ song song nếu không kiểm soát được việc chia sẻ trạng thái.
+When the application uses `@Async`, you can configure a security-aware executor (such as `DelegatingSecurityContextAsyncTaskExecutor`). In tests, verify **the exact thread-handoff point used by the application in production**. Never call `SecurityContextHolder.setContext(...)` manually inside a pooled task without a `finally` block: thread pools reuse workers, so leftover context can cause subsequent tests to run under the wrong identity. Likewise, do not share a mutable context across concurrent tasks unless state sharing is properly controlled.
 
-## 6. Từ luồng test đến HTTP request Servlet với `MockMvc`
+## 6. From the Test Thread to a Servlet HTTP Request with `MockMvc`
 
-Hai phạm vi thường bị nhầm lẫn:
+Two scopes are commonly confused:
 
-1. **Context của phương thức test:** `@WithMockUser` và `SecurityContextHolder` trên luồng chạy JUnit.
-2. **Context của request:** được sử dụng bởi chuỗi Spring Security filter khi `MockMvc` thực thi một HTTP request giả lập.
+1. **Test method context:** `@WithMockUser` and `SecurityContextHolder` on the JUnit runner thread.
+2. **Request context:** used by the Spring Security filter chain when `MockMvc` executes a simulated HTTP request.
 
-Với `MockMvc`, cần nối hỗ trợ Spring Security vào quá trình xử lý request. Trong ứng dụng Spring Boot có `spring-security-test` và `@AutoConfigureMockMvc`, cấu hình test thường tự tích hợp các security filter; khi dựng `MockMvc` thủ công bằng `webAppContextSetup(...)`, có thể dùng `.apply(springSecurity())` với cấu hình phù hợp. Nếu dựng `standaloneSetup(...)` mà không đưa security filter vào, test trả HTTP 200 **không chứng minh** lớp bảo vệ HTTP đã hoạt động.
+With `MockMvc`, Spring Security support must be wired into request processing. In a Spring Boot application with `spring-security-test` and `@AutoConfigureMockMvc`, the test configuration typically integrates the security filters automatically; when building `MockMvc` manually via `webAppContextSetup(...)`, you can apply `.apply(springSecurity())` with the appropriate configuration. If you build `standaloneSetup(...)` without registering security filters, a test returning HTTP 200 **does not prove** that HTTP protection is working.
 
-`@WithMockUser` phù hợp để cấp danh tính mặc định cho test tích hợp với `MockMvc`. Nếu muốn mỗi request mang một danh tính riêng, sử dụng request postprocessor `with(user(...))`:
+`@WithMockUser` works well for supplying a default identity across integration tests with `MockMvc`. If you want each request to carry a distinct identity, use the `with(user(...))` request post-processor:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -270,8 +270,8 @@ class ReportHttpSecurityTest {
 
     @Autowired MockMvc mvc;
 
-    // Giả định GET /api/reports tồn tại, yêu cầu ROLE_ADMIN,
-    // và ứng dụng cấu hình HTTP Basic để anonymous nhận 401.
+    // Assume GET /api/reports exists, requires ROLE_ADMIN,
+    // and the application configures HTTP Basic so anonymous receives 401.
 
     @Test
     void chuaDangNhapThiBiTuChoi() throws Exception {
@@ -295,7 +295,7 @@ class ReportHttpSecurityTest {
 }
 ```
 
-Ví dụ giả định chính sách sau trong `SecurityFilterChain`:
+The example assumes the following policy in `SecurityFilterChain`:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -304,17 +304,17 @@ http.authorizeHttpRequests(auth -> auth
     .httpBasic(Customizer.withDefaults());
 ```
 
-Không mặc định mọi hệ thống đều trả `401` cho request vô danh: ứng dụng bật form login có thể chuyển hướng `302`, ứng dụng có entry point khác có thể trả mã khác. Trong ví dụ, HTTP Basic được nêu rõ để kết quả `401`/`403` có nghĩa cụ thể. `with(user(...))` và `@WithMockUser` tạo authentication giả lập, vì vậy bộ kiểm thử này đo được **quy tắc phân quyền HTTP** khi filter chain hoạt động, nhưng chưa chứng minh quy trình kiểm tra mật khẩu hoặc chữ ký token thực.
+Do not assume every system returns `401` for anonymous requests: an application with form login enabled may redirect with `302`, while an application with another entry point may return a different status code. In the example, HTTP Basic is explicitly specified so that `401`/`403` results have a concrete meaning. `with(user(...))` and `@WithMockUser` create a mock authentication, so this test suite verifies **HTTP authorization rules** when the filter chain is active, without proving real password verification or token signature validation.
 
-Đối với Servlet request, `SecurityContextHolderFilter` hoặc `SecurityContextPersistenceFilter` tham gia tải context từ `SecurityContextRepository`; filter phù hợp chịu trách nhiệm dọn trạng thái theo request. Hai filter khác nhau ở **cách lưu**: `SecurityContextHolderFilter` chỉ đọc, còn lưu thay đổi cần thực hiện tường minh; `SecurityContextPersistenceFilter` có cơ chế lưu tự động theo vòng đời của nó. Đặt context trên một luồng test **không đồng nghĩa** đã lưu trạng thái đăng nhập cho HTTP request sau đó hay đã tạo session người dùng.
+For Servlet requests, `SecurityContextHolderFilter` or `SecurityContextPersistenceFilter` participates in loading the context from `SecurityContextRepository`; the corresponding filter is responsible for clearing per-request state. The two filters differ in **how they persist**: `SecurityContextHolderFilter` only reads, whereas saving changes must be done explicitly; `SecurityContextPersistenceFilter` performs automatic saving according to its lifecycle. Setting a context on a test thread **does not mean** a logged-in state has been persisted for subsequent HTTP requests or that a user session has been created.
 
-Một khác biệt nữa: `@SpringBootTest(webEnvironment = RANDOM_PORT)` và HTTP client gọi một server đang chạy thật sẽ đi qua socket tới luồng server. `@WithMockUser` chỉ chuẩn bị test thread; nó không tự thêm thông tin đăng nhập vào HTTP request qua mạng. Với bài test kiểu này, hãy đưa thông tin xác thực vào request (HTTP Basic, bearer token phù hợp, cookie/session hợp lệ...) và xác minh phản hồi.
+Another distinction: `@SpringBootTest(webEnvironment = RANDOM_PORT)` and an HTTP client calling a real running server communicate over a socket to a server thread. `@WithMockUser` only prepares the test thread; it does not automatically attach credentials to an HTTP request sent over the network. For this kind of test, attach authentication credentials to the request (HTTP Basic, a valid bearer token, a valid session/cookie, etc.) and assert the response.
 
-## 7. Reactive: `ReactiveSecurityContextHolder` theo Reactor Context
+## 7. Reactive: `ReactiveSecurityContextHolder` via Reactor Context
 
-Trong WebFlux, pipeline có thể đổi luồng khi đi qua `publishOn`, `subscribeOn` hoặc các tác vụ bất đồng bộ. Spring Security Reactive sử dụng **Reactor Context**, không thể dựa vào `SecurityContextHolder.getContext()` ở một luồng bất kỳ để xác định người dùng của cả pipeline.
+In WebFlux, a pipeline can switch threads when passing through `publishOn`, `subscribeOn`, or asynchronous operations. Spring Security Reactive uses **Reactor Context**, so you cannot rely on `SecurityContextHolder.getContext()` on an arbitrary thread to determine the user for the whole pipeline.
 
-Phía mã Reactive, có thể lấy context bằng:
+In Reactive code, you can retrieve the context using:
 
 ```java
 Mono<String> currentUsername = ReactiveSecurityContextHolder.getContext()
@@ -322,9 +322,9 @@ Mono<String> currentUsername = ReactiveSecurityContextHolder.getContext()
         .map(Authentication::getName);
 ```
 
-Đoạn này phải được **subscribe trong một pipeline có security context**, nếu không `Mono` có thể không phát ra tên người dùng. Nó không tương đương với việc đọc biến thread-local bên ngoài pipeline.
+This chain must be **subscribed within a pipeline that has a security context**; otherwise, the `Mono` may not emit a username. It is not equivalent to reading a thread-local variable outside the pipeline.
 
-Với `WebTestClient` đã gắn bộ hỗ trợ Spring Security (ví dụ bean được cấu hình trong `@WebFluxTest`), có thể mô phỏng danh tính ở phạm vi request bằng `mutateWith(mockUser(...))`:
+With a `WebTestClient` configured with Spring Security support (such as the bean configured in `@WebFluxTest`), you can mock an identity at the request scope using `mutateWith(mockUser(...))`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -339,7 +339,7 @@ class ReactiveRoleTest {
 
     @Autowired WebTestClient client;
 
-    // Giả định GET /api/admin chỉ cho phép ROLE_ADMIN.
+    // Assume GET /api/admin only allows ROLE_ADMIN.
     @Test
     void nguoiDungReaderBiCam() {
         client.mutateWith(mockUser("lan").roles("READER"))
@@ -350,40 +350,40 @@ class ReactiveRoleTest {
 }
 ```
 
-Chú ý thêm cấu hình Security WebFlux và handler/router tương ứng để ví dụ chạy được trong dự án; `@WebFluxTest` giới hạn thành phần được khởi tạo nên có thể cần `@Import` cấu hình bảo mật. `@WithMockUser` cũng được hỗ trợ khi `WebTestClient` đã được tích hợp Spring Security, nhưng lúc đó framework làm việc để truyền danh tính vào xử lý request Reactive; không thể tự suy ra rằng thread-local sẽ đi xuyên suốt Reactor pipeline.
+Be sure to include the corresponding WebFlux Security configuration and handler/router so the example runs in your project; `@WebFluxTest` limits which components are initialized, so you may need `@Import` for your security configuration. `@WithMockUser` is also supported when `WebTestClient` is integrated with Spring Security, but in that case the framework handles propagating the identity into Reactive request processing; you must not assume a thread-local automatically flows through the Reactor pipeline.
 
-## 8. Chọn công cụ theo phạm vi cần kiểm chứng
+## 8. Choosing the Right Tool for the Scope Under Test
 
-| Điều muốn chứng minh | Thiết lập phù hợp | Bằng chứng nên kiểm tra |
+| What you want to prove | Suitable setup | Evidence to verify |
 | --- | --- | --- |
-| Dịch vụ bảo vệ bởi method security nhận đúng người dùng trên luồng test | `@WithMockUser`, `@WithUserDetails` hoặc context tự tạo | Kết quả gọi phương thức, `AccessDeniedException` hoặc giá trị phù hợp |
-| Quy tắc cấp quyền HTTP trên Servlet | `MockMvc` có security filter, `@WithMockUser` hoặc `.with(user(...))` | `401`/`403`/`200` theo cấu hình endpoint |
-| Xác thực của server chạy trên cổng thật | HTTP client mang credentials hoặc token thật | Phản hồi từ server và phản ứng với thông tin xác thực sai |
-| Danh tính trong `ExecutorService`/`@Async` | Wrapper/decorator truyền `SecurityContext` đúng thời điểm | Kết quả `Future`/tác vụ và kiểm tra lỗi phát sinh |
-| Phân quyền WebFlux | `WebTestClient` + Spring Security, `mockUser()`, `mockJwt()` khi cần | Trạng thái HTTP hoặc giá trị trong reactive pipeline |
+| A service protected by method security receives the right user on the test thread | `@WithMockUser`, `@WithUserDetails`, or a manually constructed context | Method call result, `AccessDeniedException`, or expected return value |
+| HTTP authorization rules on Servlet | `MockMvc` with security filters, `@WithMockUser`, or `.with(user(...))` | `401`/`403`/`200` matching endpoint configuration |
+| Authentication on a server running on a real port | HTTP client carrying real credentials or token | Server response and behavior with invalid credentials |
+| Identity inside `ExecutorService`/`@Async` | Wrapper/decorator propagating `SecurityContext` at the right boundary | `Future`/task result and exception checks |
+| WebFlux authorization | `WebTestClient` + Spring Security, `mockUser()`, `mockJwt()` as needed | HTTP status or emitted value in the reactive pipeline |
 
-Các dấu hiệu lỗi hay gặp khi gỡ lỗi test:
+Common failure symptoms when debugging tests:
 
-- **Test thread nhìn thấy `lan` nhưng worker thread thấy `null`:** kiểm tra `MODE_THREADLOCAL`, nơi gọi executor và cách context được truyền vào tác vụ.
-- **Test có `@WithMockUser` nhưng MockMvc vẫn không kích hoạt rule:** kiểm tra việc dựng `MockMvc`, bộ lọc Spring Security và chính sách endpoint.
-- **Bài test trả `200` dù chưa cấu hình security filter:** test có thể chỉ đang gọi controller, chưa kiểm tra bảo vệ HTTP.
-- **Bài test độc lập đôi lúc dùng nhầm danh tính từ bài khác:** tìm `setContext(...)` không có `finally`, biến static lưu context hoặc thay đổi chiến lược holder toàn cục.
-- **Test với server thật không thấy user từ annotation:** thêm xác thực vào request gửi qua mạng.
-- **WebFlux đọc thread-local sai người dùng:** chuyển sang `ReactiveSecurityContextHolder` hoặc API nhận principal trong reactive chain.
+- **The test thread sees `lan` while a worker thread sees `null`:** check `MODE_THREADLOCAL`, where the executor is invoked, and how the context is passed into the task.
+- **The test has `@WithMockUser` but `MockMvc` still does not enforce rules:** check how `MockMvc` is constructed, the Spring Security filter registration, and the endpoint policy.
+- **The test returns `200` even though no security filter is configured:** the test may only be invoking the controller directly, without testing HTTP protection.
+- **An independent test occasionally picks up the wrong identity from another test:** look for `setContext(...)` without `finally`, static variables storing a context, or global strategy changes on the holder.
+- **A test against a real server does not see the user from the annotation:** add authentication credentials to the HTTP request sent over the network.
+- **WebFlux reads a thread-local and gets the wrong user:** switch to `ReactiveSecurityContextHolder` or APIs that accept the principal inside the reactive chain.
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Practice Exercise
 
-Trên một dự án mẫu có Servlet endpoint `GET /api/reports` yêu cầu `ROLE_ADMIN`, hãy hoàn thành ba bài test độc lập:
+On a sample project with a Servlet endpoint `GET /api/reports` requiring `ROLE_ADMIN`, complete three independent tests:
 
-1. Dùng `@WithMockUser(username = "lan", roles = "READER")` để kiểm tra tên và authority trong test thread; tạo `new Thread(...)` và xác nhận authentication không tự được truyền sang.
-2. Bọc `ExecutorService` bằng `DelegatingSecurityContextExecutorService`, gửi `Callable<String>` đọc tên người dùng và dùng `Future.get()` kiểm chứng worker nhận `lan`.
-3. Gửi ba request bằng `MockMvc` có security filter: vô danh, `READER` và `ADMIN`. Với HTTP Basic, kỳ vọng lần lượt `401`, `403`, `200`. Sau đó thử bỏ tích hợp filter trên một cấu hình test độc lập và giải thích vì sao kết quả không còn chứng minh phân quyền nữa.
+1. Use `@WithMockUser(username = "lan", roles = "READER")` to verify the username and authority on the test thread; create `new Thread(...)` and confirm that authentication is not automatically propagated.
+2. Wrap an `ExecutorService` with `DelegatingSecurityContextExecutorService`, submit a `Callable<String>` that reads the username, and use `Future.get()` to verify that the worker receives `lan`.
+3. Send three requests with `MockMvc` configured with security filters: anonymous, `READER`, and `ADMIN`. With HTTP Basic, expect `401`, `403`, and `200` respectively. Then try removing filter integration in a separate test configuration and explain why the result no longer proves authorization.
 
-Nếu làm phần mở rộng với WebFlux, viết test tương tự bằng `WebTestClient.mutateWith(mockUser(...))`; quan sát rằng việc bảo toàn danh tính đi theo Reactor Context chứ không theo giả định một request luôn chạy trên một luồng.
+If you do the WebFlux extension, write a similar test with `WebTestClient.mutateWith(mockUser(...))`; observe that identity preservation follows Reactor Context rather than an assumption that a request always executes on a single thread.
 
-**Điểm cốt lõi:** trên Servlet, `SecurityContextHolder` mặc định gắn context với luồng đang chạy; `spring-security-test` quản lý context của test qua listener, còn security filter quản lý context của request. Qua ranh giới luồng hoặc HTTP thật cần truyền thông tin đúng cơ chế. Trên Reactive, phải dựa vào Reactor Context. Phân biệt các phạm vi này giúp test xác thực và phân quyền đúng nơi, đồng thời tránh nhiễm trạng thái giữa các bài.
+**Key takeaway:** on Servlet, `SecurityContextHolder` binds the context to the current thread by default; `spring-security-test` manages the test context via a listener, while security filters manage the request context. Across thread boundaries or real HTTP calls, credentials or context must be propagated through the proper mechanism. On Reactive, you must rely on Reactor Context. Distinguishing these scopes ensures you test authentication and authorization in the right place while preventing state leakage across tests.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — Concurrency Support](https://docs.spring.io/spring-security/reference/features/integrations/concurrency.html)

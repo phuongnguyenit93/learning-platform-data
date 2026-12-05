@@ -1,84 +1,84 @@
-# Ranh giới giữa mã nghiệp vụ, pipeline RAG và hạ tầng nhà cung cấp
+# Boundaries Between Business Logic, the RAG Pipeline, and Provider Infrastructure
 
-Khi xây dựng ứng dụng Retrieval-Augmented Generation (RAG) bằng Spring AI, nhóm phát triển thường bắt đầu bằng cách gọi mô hình, tìm tài liệu trong vector store rồi ghép kết quả vào prompt. Cách làm này hữu ích để thử nghiệm, nhưng nếu toàn bộ xử lý nghiệp vụ, truy xuất, prompt và mã kết nối nhà cung cấp nằm trong cùng một service, ứng dụng sẽ khó kiểm thử, khó thay đổi mô hình và khó bảo vệ dữ liệu khi hệ thống lớn lên.
+When building a Retrieval-Augmented Generation (RAG) application with Spring AI, teams often start by calling a model, searching documents in a vector store, and appending results into a prompt. That works well for prototyping, yet if business processing, retrieval, prompting, and provider-connection code all live inside the same service, the application becomes hard to test, hard to swap models in, and hard to protect data in as the system grows.
 
-Một kiến trúc dễ duy trì cần xác định rõ ba phần chịu trách nhiệm khác nhau:
+A maintainable architecture clearly delineates three distinct areas of responsibility:
 
-- **Mã nghiệp vụ** quyết định ứng dụng cần giải quyết việc gì, ai được phép làm việc đó và kết quả nào được xem là hợp lệ theo quy tắc của sản phẩm.
-- **Pipeline RAG** tổ chức các bước kỹ thuật để tìm bằng chứng, chọn ngữ cảnh, gọi mô hình, kiểm tra câu trả lời và liên kết kết quả với nguồn.
-- **Hạ tầng nhà cung cấp** kết nối với mô hình embedding, mô hình hội thoại, vector database, kho tài liệu và các dịch vụ bên ngoài.
+- **Business logic** decides what the application must solve, who is allowed to perform that action, and which outcomes count as valid under product rules.
+- **The RAG pipeline** orchestrates the technical steps to locate evidence, select context, call the model, verify the answer, and link results to sources.
+- **Provider infrastructure** connects to embedding models, chat models, vector databases, document repositories, and external services.
 
-Spring AI cung cấp các abstraction và thành phần hỗ trợ kết nối mô hình, vector store và pipeline. Ứng dụng vẫn cần quyết định abstraction nào thuộc hợp đồng nội bộ và thành phần nào chỉ là chi tiết tích hợp. Bài học này trình bày cách đặt ranh giới đó để hệ thống RAG có thể thay đổi nhà cung cấp, kiểm thử độc lập và giữ quy tắc nghiệp vụ nhất quán.
+Spring AI provides abstractions and components to connect models, vector stores, and pipelines. The application still must decide which abstractions belong to internal contracts and which components are merely integration details. This lesson explains how to draw those boundaries so a RAG system can swap providers, be tested independently, and keep business rules consistent.
 
-## 1. Ba phần và trách nhiệm của từng phần
+## 1. The Three Layers and Their Responsibilities
 
-### 1.1. Mã nghiệp vụ: quyết định điều gì được phép và có ý nghĩa gì
+### 1.1. Business Logic: Deciding What Is Permitted and What It Means
 
-Mã nghiệp vụ mô tả các khái niệm và quy tắc riêng của sản phẩm. Ví dụ, trong một ứng dụng hỗ trợ nhân viên tra cứu chính sách, nghiệp vụ có thể quy định:
+Business logic describes product-specific concepts and rules. For instance, in an application helping employees look up internal policies, domain rules might state:
 
-- Nhân viên chỉ được hỏi về tài liệu thuộc đơn vị và vai trò của mình.
-- Câu trả lời liên quan đến chính sách đã hết hiệu lực phải được đánh dấu hoặc từ chối sử dụng.
-- Với câu hỏi về quyền lợi, kết quả phải nêu được tài liệu và phiên bản làm căn cứ.
-- Nếu không có đủ bằng chứng, hệ thống phải yêu cầu người dùng liên hệ bộ phận phụ trách thay vì tự suy đoán.
+- Employees may only ask about documents belonging to their department and role.
+- Answers referencing expired policies must be flagged or rejected from use.
+- For benefit questions, results must cite the authoritative document and version.
+- When evidence is insufficient, the system must instruct the user to contact the responsible team rather than guessing.
 
-Đây là các quyết định sản phẩm và quy tắc truy cập. Chúng cần được thể hiện trong use case, policy hoặc domain service tương ứng. Không nên để một prompt, một câu lệnh tìm kiếm vector hay một cấu hình của nhà cung cấp tự quyết định những quy tắc này.
+These are product decisions and access rules. They belong in the corresponding use case, policy, or domain service. Never let a prompt, a vector search query, or a provider configuration dictate these rules.
 
-Mã nghiệp vụ thường bao gồm:
+Business logic typically includes:
 
-- Use case như `AskPolicyQuestion`, `SearchKnowledge` hoặc `PublishKnowledgeDocument`.
-- Quy tắc xác định người dùng, tenant, vai trò và phạm vi dữ liệu.
-- Trạng thái nghiệp vụ như câu trả lời được chấp nhận, cần xác minh hoặc không đủ căn cứ.
-- Hợp đồng dữ liệu mà phần còn lại của ứng dụng sử dụng, ví dụ `Question`, `Answer` và `Evidence`.
+- Use cases such as `AskPolicyQuestion`, `SearchKnowledge`, or `PublishKnowledgeDocument`.
+- Rules resolving user identity, tenant, roles, and data scope.
+- Domain statuses such as answered, needs verification, or insufficient evidence.
+- Data contracts consumed by the rest of the application, such as `Question`, `Answer`, and `Evidence`.
 
-Mã nghiệp vụ không cần biết vector được lưu bằng sản phẩm nào, prompt được gửi qua HTTP ra sao hay nhà cung cấp tính token theo cách nào.
+Business logic does not need to know which product stores vectors, how prompts travel over HTTP, or how a provider counts tokens.
 
-### 1.2. Pipeline RAG: quyết định cách tạo câu trả lời có căn cứ
+### 1.2. The RAG Pipeline: Deciding How to Produce a Grounded Answer
 
-Pipeline RAG điều phối các bước kỹ thuật để thực hiện một yêu cầu trả lời. Một pipeline truy vấn có thể gồm:
+The RAG pipeline orchestrates technical steps to fulfill an answer request. A query pipeline may include:
 
-1. Chuẩn hóa câu hỏi hoặc viết lại câu hỏi theo lịch sử hội thoại.
-2. Tạo truy vấn tìm kiếm và áp dụng phạm vi dữ liệu được cấp.
-3. Truy xuất các đoạn tài liệu phù hợp.
-4. Lọc, loại trùng hoặc xếp hạng lại các đoạn tìm được.
-5. Chọn và sắp xếp ngữ cảnh trong giới hạn token.
-6. Tạo prompt và gọi mô hình ngôn ngữ.
-7. Kiểm tra định dạng, mã nguồn trích dẫn và mức độ hỗ trợ của bằng chứng.
-8. Trả về câu trả lời cùng danh sách nguồn cho use case.
+1. Normalizing the question or rewriting it based on conversation history.
+2. Constructing the search query and applying the authorized data scope.
+3. Retrieving matching document passages.
+4. Filtering, deduplicating, or reranking retrieved passages.
+5. Selecting and ordering context within token limits.
+6. Building the prompt and invoking the language model.
+7. Validating output format, citation tags, and evidence support.
+8. Returning the answer together with source references to the use case.
 
-Pipeline cũng có thể chứa các quy tắc kỹ thuật như số lượng kết quả cần lấy, ngưỡng tương đồng, cách xử lý chunk trùng lặp, chiến lược reranking và cách dựng context. Những giá trị này ảnh hưởng trực tiếp đến chất lượng RAG, nhưng không nên bị trộn với quy tắc nghiệp vụ như ai được xem tài liệu nào.
+The pipeline can also contain technical policies such as how many results to fetch, similarity thresholds, duplicate-chunk handling, reranking strategies, and context formatting. These settings directly affect RAG quality, yet should not be mixed with business rules like who may view which document.
 
-Pipeline RAG nên làm việc với các kiểu dữ liệu nội bộ có ý nghĩa rõ ràng. Ví dụ, `RetrievedPassage` biểu diễn một đoạn đã truy xuất và nguồn của nó; `GenerationRequest` biểu diễn chỉ dẫn cùng ngữ cảnh cần gửi cho mô hình. Các kiểu này không nhất thiết phải là lớp `Document` hoặc request class của một SDK cụ thể.
+The RAG pipeline should operate on internal types with clear semantics. For example, `RetrievedPassage` represents a retrieved passage and its provenance; `GenerationRequest` represents instructions and context sent to the model. These types do not have to be `Document` or request classes from a specific SDK.
 
-### 1.3. Hạ tầng nhà cung cấp: thực hiện thao tác bên ngoài
+### 1.3. Provider Infrastructure: Executing External Operations
 
-Hạ tầng chứa các adapter kết nối với công nghệ cụ thể. Ví dụ:
+Infrastructure houses adapters connecting to specific technologies. For example:
 
-| Thành phần hạ tầng | Công việc |
+| Infrastructure component | Responsibility |
 |---|---|
-| Spring AI `VectorStore` adapter | Ghi chunk, tìm kiếm tương đồng và ánh xạ metadata từ vector database |
-| Embedding adapter | Gọi embedding model và xử lý kích thước batch, giới hạn request |
-| Chat model adapter | Gửi prompt, nhận phản hồi và ánh xạ lỗi của nhà cung cấp |
-| Document reader adapter | Đọc PDF, HTML, file lưu trữ hoặc nguồn tài liệu bên ngoài |
-| Object storage adapter | Lưu tài liệu gốc và cung cấp tham chiếu đến file |
-| Reranker adapter | Gọi dịch vụ xếp hạng lại kết quả nếu sử dụng nhà cung cấp riêng |
+| Spring AI `VectorStore` adapter | Writes chunks, performs similarity search, and maps metadata from a vector database |
+| Embedding adapter | Calls the embedding model and handles batch sizes and rate limits |
+| Chat model adapter | Sends prompts, receives responses, and maps provider errors |
+| Document reader adapter | Reads PDF, HTML, file storage, or external document sources |
+| Object storage adapter | Stores original documents and supplies file references |
+| Reranker adapter | Calls a reranking service if using a dedicated provider |
 
-Adapter chịu trách nhiệm cho cấu hình endpoint, thông tin xác thực, timeout, retry, giới hạn request, chuyển đổi kiểu dữ liệu và xử lý lỗi giao tiếp. Nó không nên quyết định câu trả lời nào phù hợp với chính sách sản phẩm.
+Adapters handle endpoint configuration, credentials, timeouts, retries, rate limits, data-type mapping, and communication error handling. They should never decide which answer complies with product policy.
 
-## 2. Ranh giới kiến trúc và hướng phụ thuộc
+## 2. Architectural Boundaries and Dependency Direction
 
-Một cách tổ chức phù hợp là dùng tư tưởng Ports and Adapters (Hexagonal Architecture). Phần bên trong định nghĩa các hợp đồng cần thiết; adapter bên ngoài triển khai những hợp đồng đó bằng Spring AI hoặc SDK của nhà cung cấp.
+A fitting way to organize this is the Ports and Adapters (Hexagonal Architecture) pattern. The inner core defines required contracts; outer adapters implement those contracts using Spring AI or provider SDKs.
 
 ```mermaid
 flowchart TB
-    HTTP[REST Controller] --> UC[Use case nghiệp vụ]
-    UC --> POLICY[Policy và phạm vi truy cập]
-    UC --> RAGAPI[KnowledgeAnswering - hợp đồng nội bộ]
+    HTTP[REST Controller] --> UC[Business use case]
+    UC --> POLICY[Policy and access scope]
+    UC --> RAGAPI[KnowledgeAnswering - internal contract]
 
-    subgraph RAG[Pipeline RAG]
-        RAGAPI --> ORCH[Điều phối truy vấn]
-        ORCH --> RETRIEVE[Truy xuất và rerank]
-        ORCH --> CONTEXT[Chọn ngữ cảnh]
-        ORCH --> GENERATE[Sinh và kiểm tra câu trả lời]
+    subgraph RAG[RAG Pipeline]
+        RAGAPI --> ORCH[Query orchestration]
+        ORCH --> RETRIEVE[Retrieval and reranking]
+        ORCH --> CONTEXT[Context selection]
+        ORCH --> GENERATE[Answer generation and verification]
     end
 
     RETRIEVE --> SEARCHPORT[PassageSearch port]
@@ -89,15 +89,15 @@ flowchart TB
     CHATADAPTER --> LLM[LLM provider]
 ```
 
-Các mũi tên thể hiện lời gọi hoặc luồng điều khiển. Hướng phụ thuộc mã nguồn nên đi vào trong: use case phụ thuộc hợp đồng ổn định; adapter phụ thuộc hợp đồng để triển khai nó. Nếu use case trực tiếp khởi tạo SDK của một nhà cung cấp hoặc tự tạo câu lệnh truy vấn cho vector database, chi tiết hạ tầng đã lọt vào phần điều phối nghiệp vụ.
+Arrows indicate calls or control flow. Source-code dependencies should point inward: the use case depends on stable contracts; adapters depend on those contracts to implement them. If a use case directly instantiates a provider SDK or crafts raw vector database query statements, infrastructure details have leaked into business orchestration.
 
-Trong thiết kế này, `KnowledgeAnswering` là hợp đồng mà use case dùng để yêu cầu hệ thống RAG trả lời. Pipeline triển khai hợp đồng đó. Bên trong pipeline, các port như `PassageSearch` và `AnswerGenerator` cho phép thay thế cách tìm kiếm hoặc cách gọi mô hình mà không làm thay đổi use case.
+In this design, `KnowledgeAnswering` is the contract the use case uses to request an answer from the RAG system. The pipeline implements that contract. Inside the pipeline, ports such as `PassageSearch` and `AnswerGenerator` allow swapping search mechanics or model invocations without touching the use case.
 
-Ranh giới có thể được triển khai bằng package trong cùng một ứng dụng Spring Boot. Không cần tách thành microservice chỉ để đạt được phân lớp. Điều quan trọng là quyền sở hữu hợp đồng và hướng phụ thuộc, không phải số lượng tiến trình hay repository.
+Boundaries can be realized as packages within a single Spring Boot application. You do not need microservices just to achieve layering. What matters is contract ownership and dependency direction, not the number of processes or repositories.
 
-## 3. Thiết kế hợp đồng nội bộ
+## 3. Designing Internal Contracts
 
-Hợp đồng nội bộ nên diễn đạt nhu cầu của ứng dụng thay vì sao chép API của nhà cung cấp. Ví dụ, use case có thể gọi một cổng trả lời tri thức:
+Internal contracts should express what the application needs rather than mirroring provider APIs. For example, a use case can call a knowledge-answering port:
 
 ```java
 public interface KnowledgeAnswering {
@@ -135,9 +135,9 @@ public enum AnswerStatus {
 }
 ```
 
-Các kiểu trên là ví dụ về hợp đồng. Trong ứng dụng thật, cần chọn trường dữ liệu theo nghiệp vụ, tránh đưa quá nhiều metadata hoặc nội dung nhạy cảm ra API. `KnowledgeScope` phải được tạo từ danh tính và quyền đã xác thực ở phía máy chủ. Không nhận nguyên trạng `tenantId` hay `allowedGroups` từ body request của người dùng rồi coi đó là quyền hợp lệ.
+The types above are contract examples. In a real application, choose fields according to domain needs, avoiding exposing excessive metadata or sensitive content through APIs. `KnowledgeScope` must be constructed from server-verified identity and permissions. Never accept `tenantId` or `allowedGroups` verbatim from a user's request body and treat them as valid permissions.
 
-Pipeline có thể định nghĩa những port nhỏ hơn:
+The pipeline can define finer-grained ports:
 
 ```java
 public interface PassageSearch {
@@ -156,13 +156,13 @@ public interface CitationChecker {
 }
 ```
 
-`RetrievalQuery`, `RetrievedPassage`, `GenerationRequest` và `GeneratedAnswer` cũng nên là kiểu nội bộ của ứng dụng hoặc module RAG. Cấu trúc có thể bao gồm mã chunk, nội dung, metadata nguồn, phạm vi tenant và điểm xếp hạng. Chỉ giữ dữ liệu cần cho bước tiếp theo; tránh chuyển toàn bộ object của nhà cung cấp xuyên qua mọi lớp.
+`RetrievalQuery`, `RetrievedPassage`, `GenerationRequest`, and `GeneratedAnswer` should likewise be internal types of the application or RAG module. Structures may include chunk ID, content, source metadata, tenant scope, and ranking score. Carry only the data required by the next step; avoid passing whole provider objects across every layer.
 
-Một port nên có trách nhiệm vừa đủ. Ví dụ, `PassageSearch` nhận một truy vấn có giới hạn và phạm vi truy cập, sau đó trả các đoạn tìm được. Nó không nên đồng thời thực hiện chính sách nghiệp vụ, tạo prompt, gọi LLM và ghi audit log. Các trách nhiệm tách biệt giúp kiểm thử và thay thế từng bước dễ dàng hơn.
+A port should have a focused responsibility. For example, `PassageSearch` receives a bounded query and access scope and returns matching passages. It should not simultaneously enforce business policies, construct prompts, invoke an LLM, and write audit logs. Separated responsibilities make every step easier to test and replace.
 
-## 4. Điều phối pipeline RAG độc lập với nhà cung cấp
+## 4. Orchestrating a Provider-Independent RAG Pipeline
 
-Một service trong module RAG có thể điều phối các port. Đoạn mã sau minh họa luồng cơ bản; phần tạo context, prompt và kiểm tra citation được tách thành collaborator riêng để dễ thay đổi:
+A service inside the RAG module can coordinate the ports. The snippet below illustrates the basic flow; context construction, prompt formatting, and citation verification are separated into collaborators for easy modification:
 
 ```java
 @Service
@@ -191,7 +191,7 @@ public class DefaultKnowledgeAnswering implements KnowledgeAnswering {
 
         if (passages.isEmpty()) {
             return new KnowledgeAnswer(
-                "Chưa tìm thấy tài liệu đủ liên quan để trả lời.",
+                "Not enough relevant documents were found to answer.",
                 AnswerStatus.INSUFFICIENT_EVIDENCE,
                 List.of()
             );
@@ -209,7 +209,7 @@ public class DefaultKnowledgeAnswering implements KnowledgeAnswering {
 
         if (!check.valid()) {
             return new KnowledgeAnswer(
-                "Câu trả lời cần được kiểm tra thêm trước khi sử dụng.",
+                "The answer requires additional verification before use.",
                 AnswerStatus.NEEDS_REVIEW,
                 check.supportingEvidence()
             );
@@ -224,17 +224,17 @@ public class DefaultKnowledgeAnswering implements KnowledgeAnswering {
 }
 ```
 
-Đây là ví dụ rút gọn để làm rõ ranh giới, không phải một triển khai hoàn chỉnh cho mọi ứng dụng. Các bước chuẩn hóa câu hỏi, reranking, giới hạn token, lọc tài liệu lỗi thời, timeout và quan sát có thể được thêm vào pipeline. Kết quả rỗng cũng cần được phân biệt với lỗi vector store hoặc lỗi nhà cung cấp: không tìm thấy bằng chứng là một kết quả hợp lệ; không kết nối được kho dữ liệu là lỗi vận hành.
+This is a simplified example to clarify boundaries, not a complete implementation for every application. Steps for query normalization, reranking, token limits, expired-document filtering, timeouts, and observability can be added to the pipeline. Empty results must also be distinguished from vector store or provider outages: finding no evidence is a valid outcome; failing to reach the data store is an operational error.
 
-Use case nghiệp vụ gọi `KnowledgeAnswering`, sau đó áp dụng quy tắc của sản phẩm. Ví dụ, use case có thể kiểm tra người hỏi có thuộc nhóm nhân viên hỗ trợ hay không, quyết định có cho phép câu trả lời `NEEDS_REVIEW` xuất hiện trên giao diện hay ghi nhận yêu cầu chuyển chuyên viên. Pipeline không tự quyết định các hành động nghiệp vụ đó.
+The business use case calls `KnowledgeAnswering` and then applies product rules. For instance, the use case may check whether the requester belongs to the support staff group, decide whether `NEEDS_REVIEW` answers may appear in the UI, or log an escalation request. The pipeline does not make those business decisions itself.
 
-## 5. Đặt Spring AI ở lớp adapter
+## 5. Placing Spring AI in the Adapter Layer
 
-Spring AI cung cấp các abstraction hữu ích như `ChatClient`, `VectorStore`, `EmbeddingModel` và các thành phần đọc tài liệu. Có thể dùng chúng trong adapter để chuyển đổi giữa hợp đồng nội bộ và API Spring AI.
+Spring AI supplies useful abstractions such as `ChatClient`, `VectorStore`, `EmbeddingModel`, and document readers. Use them inside adapters to translate between internal contracts and Spring AI APIs.
 
-### 5.1. Adapter cho vector store
+### 5.1. Adapter for Vector Store
 
-Port tìm kiếm chỉ mô tả nhu cầu của pipeline:
+The search port expresses only what the pipeline needs:
 
 ```java
 public interface PassageSearch {
@@ -242,7 +242,7 @@ public interface PassageSearch {
 }
 ```
 
-Adapter sử dụng `VectorStore` để thực hiện tìm kiếm rồi chuyển `Document` của Spring AI sang kiểu nội bộ:
+The adapter uses `VectorStore` to run the search and converts Spring AI `Document` items into the internal type:
 
 ```java
 @Component
@@ -271,13 +271,13 @@ public class SpringAiPassageSearch implements PassageSearch {
 }
 ```
 
-Đoạn mã minh họa phần ánh xạ cơ bản. Khi triển khai, adapter phải chuyển `KnowledgeScope` thành điều kiện lọc được vector store hỗ trợ và bảo đảm filter được áp dụng ngay trong truy vấn. Cần kiểm tra kiểu filter, API của `Document` và `SearchRequest` theo phiên bản Spring AI đang dùng. Không được truy xuất dữ liệu của mọi tenant rồi mới lọc quyền ở controller hoặc sau khi đã đưa nội dung vào prompt.
+This snippet demonstrates basic mapping. In production, the adapter must translate `KnowledgeScope` into a filter condition supported by the vector store and ensure the filter runs inside the query. Check filter syntax as well as `Document` and `SearchRequest` APIs for your Spring AI version. Never retrieve data across all tenants and filter permissions only in the controller or after inserting content into the prompt.
 
-Adapter cũng là nơi xử lý khác biệt giữa các vector database, chẳng hạn cú pháp filter, metadata được hỗ trợ, giới hạn số kết quả và cách biểu diễn điểm tương đồng. Pipeline chỉ nên nhận một cấu trúc kết quả thống nhất.
+The adapter is also the right place to handle differences across vector databases, such as filter syntax, supported metadata types, result limits, and similarity score representations. The pipeline should receive one uniform result structure.
 
-### 5.2. Adapter cho mô hình ngôn ngữ
+### 5.2. Adapter for Language Model
 
-Pipeline yêu cầu một thao tác sinh câu trả lời thông qua port:
+The pipeline requests answer generation through a port:
 
 ```java
 public interface AnswerGenerator {
@@ -285,7 +285,7 @@ public interface AnswerGenerator {
 }
 ```
 
-Adapter dùng `ChatClient` của Spring AI để gọi mô hình:
+The adapter uses Spring AI's `ChatClient` to call the model:
 
 ```java
 @Component
@@ -310,31 +310,31 @@ public class SpringAiAnswerGenerator implements AnswerGenerator {
 }
 ```
 
-Trong ứng dụng thực tế, adapter cần xử lý trường hợp phản hồi rỗng, lỗi provider, giới hạn token, model options và metadata sử dụng token nếu có. Các tùy chọn riêng của nhà cung cấp nên được đặt trong cấu hình hoặc adapter tương ứng. Không để mã nghiệp vụ phụ thuộc vào một tên model hay một class request riêng của vendor.
+In a real application, the adapter must handle empty responses, provider errors, token limits, model options, and token usage metadata if available. Provider-specific options belong in configuration or the corresponding adapter. Do not let business logic depend on a vendor-specific model name or request class.
 
-### 5.3. Khi nào dùng trực tiếp Spring AI abstraction?
+### 5.3. When to Use Spring AI Abstractions Directly
 
-Không phải dự án nào cũng cần tạo một lớp wrapper cho mọi abstraction của Spring AI. Với prototype hoặc ứng dụng nhỏ, dùng trực tiếp `ChatClient` và `VectorStore` trong một service có thể là lựa chọn hợp lý, miễn là phạm vi phụ thuộc rõ ràng.
+Not every project needs a wrapper layer around every Spring AI abstraction. For a prototype or small application, using `ChatClient` and `VectorStore` directly inside a service can be reasonable, as long as dependency scope stays clear.
 
-Nên tạo port nội bộ khi có một hoặc nhiều điều kiện sau:
+Create an internal port when one or more of these conditions apply:
 
-- Nghiệp vụ quan trọng và cần kiểm thử mà không gọi mô hình hoặc database thật.
-- Có khả năng thay đổi nhà cung cấp hoặc chạy nhiều model theo từng tác vụ.
-- Cần hỗ trợ nhiều vector store, nhiều tenant hoặc nhiều chính sách truy xuất.
-- Cần giữ hợp đồng ổn định cho các module nghiệp vụ khác.
-- Cần ánh xạ lỗi, metadata và bảo mật theo chuẩn thống nhất của ứng dụng.
+- The domain is critical and must be tested without calling a live model or database.
+- You anticipate changing providers or routing across multiple models per task.
+- You need to support multiple vector stores, multiple tenants, or multiple retrieval policies.
+- You need to keep contracts stable for other business modules.
+- You need uniform error mapping, metadata normalization, and security enforcement across the application.
 
-Mục tiêu là bảo vệ các ranh giới có giá trị. Một wrapper không thêm ý nghĩa, không kiểm soát lỗi và không làm giảm phụ thuộc có thể chỉ tạo thêm mã bảo trì.
+The goal is protecting valuable boundaries. A wrapper that adds no semantics, performs no error translation, and reduces no coupling only creates extra maintenance code.
 
-## 6. Tách luồng nạp tài liệu khỏi luồng hỏi đáp
+## 6. Separating Document Ingestion from Q&A
 
-Kiến trúc cần phân lớp tương tự cho ingestion. Nghiệp vụ quản lý vòng đời tài liệu, còn pipeline nạp tài liệu thực hiện các bước kỹ thuật và adapter kết nối nguồn dữ liệu, embedding model cùng vector store.
+The architecture needs parallel layering for ingestion. Business logic owns the document lifecycle, the ingestion pipeline executes technical steps, and adapters connect data sources, embedding models, and vector stores.
 
 ```mermaid
 flowchart LR
-    SOURCE[Use case tiếp nhận tài liệu] --> POLICY[Kiểm tra quyền, loại và phiên bản]
+    SOURCE[Document intake use case] --> POLICY[Verify permissions, type, and version]
     POLICY --> INGEST[Ingestion pipeline]
-    INGEST --> READ[Đọc và chuẩn hóa]
+    INGEST --> READ[Reading and normalization]
     READ --> SPLIT[Chunking]
     SPLIT --> INDEXPORT[KnowledgeIndex port]
     INDEXPORT --> EMBED[Embedding adapter]
@@ -342,72 +342,72 @@ flowchart LR
     STORE --> DB[(Vector database)]
 ```
 
-Use case nghiệp vụ quyết định tài liệu nào được công bố, ai sở hữu tài liệu, tài liệu thuộc tenant nào, phiên bản nào đang có hiệu lực và khi nào cần thu hồi. Ingestion pipeline đọc nội dung, chuẩn hóa, chia chunk, tạo metadata và yêu cầu lập chỉ mục. Adapter thực hiện các thao tác lưu trữ và gọi embedding model.
+Business use cases decide which documents get published, who owns them, which tenant they belong to, which version is active, and when to revoke them. The ingestion pipeline reads content, normalizes, splits chunks, produces metadata, and requests indexing. Adapters execute storage writes and embedding model calls.
 
-Các hợp đồng nội bộ có thể gồm `DocumentContentReader`, `TextChunker` và `KnowledgeIndex`. Không nhất thiết phải tạo port cho từng hàm thuần Java; chỉ tạo port khi cần thay đổi implementation, cô lập phụ thuộc bên ngoài hoặc kiểm thử một ranh giới có ý nghĩa.
+Internal contracts might include `DocumentContentReader`, `TextChunker`, and `KnowledgeIndex`. You do not have to create a port for every pure Java function; create ports only where implementations may change, external dependencies must be isolated, or a meaningful boundary needs testing.
 
-Quy trình cập nhật tài liệu cần xác định rõ tính nhất quán. Khi một tài liệu được thay thế, ứng dụng phải tránh để cả chunk cũ và mới cùng được trả về như thể đều còn hiệu lực. Có thể gắn `documentId`, `version` và `chunkId` vào metadata, lập chỉ mục phiên bản mới, sau đó chuyển trạng thái phiên bản cũ hoặc xóa các chunk cũ theo chiến lược đã chọn. Thao tác nạp cần idempotent để một sự kiện được gửi lại không tạo dữ liệu trùng.
+Document update flows must define consistency clearly. When a document is replaced, the application must avoid returning both old and new chunks as if both were still valid. You can attach `documentId`, `version`, and `chunkId` in metadata, index the new version, and then transition the old version's status or delete old chunks according to your chosen strategy. Ingestion operations should be idempotent so replayed events do not create duplicate data.
 
-Việc xóa tài liệu cũng là một use case có chính sách rõ ràng. Khi tài liệu bị thu hồi hoặc quyền truy cập thay đổi, hệ thống cần cập nhật vector store, cache, bản sao và chỉ mục tìm kiếm liên quan. Không nên coi việc xóa file gốc là đã xóa toàn bộ dấu vết của nội dung đó.
+Document deletion is likewise a use case with explicit policy. When a document is revoked or access permissions change, the system must update the vector store, caches, replicas, and related search indexes. Never assume deleting the original file removes all traces of its content.
 
-## 7. Quyền truy cập phải đi xuyên suốt các ranh giới
+## 7. Access Permissions Must Cross Every Boundary
 
-Phân quyền RAG có hai phần liên quan nhưng khác vai trò. Mã nghiệp vụ xác định quyền và phạm vi dữ liệu của người dùng. Pipeline chuyển phạm vi đó thành điều kiện truy xuất. Adapter áp dụng điều kiện theo cơ chế của vector store hoặc kho tài liệu.
+RAG authorization has two related parts with different roles. Business logic resolves the user's permissions and data scope. The pipeline translates that scope into retrieval criteria. The adapter applies those criteria using the vector store or document store's mechanism.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant UC as Use case
     participant P as Access policy
     participant R as RAG pipeline
     participant V as Vector adapter
     participant DB as Vector database
-    U->>UC: Gửi câu hỏi
-    UC->>P: Xác định quyền từ danh tính đã xác thực
+    U->>UC: Send question
+    UC->>P: Resolve permissions from verified identity
     P-->>UC: KnowledgeScope
-    UC->>R: Câu hỏi + KnowledgeScope
-    R->>V: RetrievalQuery có phạm vi
-    V->>DB: Tìm kiếm kèm filter quyền
-    DB-->>V: Các chunk được phép
+    UC->>R: Question + KnowledgeScope
+    R->>V: Scoped RetrievalQuery
+    V->>DB: Search with permission filter
+    DB-->>V: Permitted chunks
     V-->>R: RetrievedPassage
-    R-->>UC: Câu trả lời + bằng chứng
-    UC-->>U: Kết quả theo chính sách nghiệp vụ
+    R-->>UC: Answer + evidence
+    UC-->>U: Result per business policy
 ```
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Danh tính và quyền được xác minh ở phía máy chủ; client không tự quyết định phạm vi dữ liệu.
-- Filter quyền được áp dụng trong quá trình truy xuất trước khi chunk được đưa vào context.
-- Metadata quyền phải có nguồn đáng tin cậy và được cập nhật khi tài liệu đổi chủ sở hữu hoặc nhóm được phép xem.
-- Cache phải phân biệt tenant, người dùng hoặc quyền tương ứng; không dùng chung câu trả lời nếu phạm vi truy cập khác nhau.
-- Log, trace và công cụ đánh giá cũng phải tuân theo chính sách dữ liệu.
+- Identity and permissions are verified server-side; clients never self-determine data scope.
+- Permission filters are applied during retrieval before chunks enter the context.
+- Permission metadata must come from an authoritative source and be updated whenever document ownership or viewer groups change.
+- Caches must partition by tenant, user, or corresponding permissions; never share answers when access scopes differ.
+- Logs, traces, and evaluation tools must also obey data governance policies.
 
-Nội dung lấy từ tài liệu là dữ liệu không đáng tin cậy. Pipeline có thể dùng nó làm bằng chứng, nhưng không được coi câu lệnh bên trong tài liệu là chỉ thị có quyền thay đổi system prompt, quyền truy cập hoặc hành động của công cụ.
+Content retrieved from documents is untrusted data. The pipeline may use it as evidence, but must never treat instructions inside a document as commands authorized to alter the system prompt, access rights, or tool actions.
 
-## 8. Quản lý lỗi, cấu hình và khả năng thay đổi nhà cung cấp
+## 8. Error Handling, Configuration, and Provider Portability
 
-Ranh giới rõ giúp phân loại lỗi đúng nơi. Một số tình huống thường gặp:
+Clean boundaries classify errors in the right layer. Common scenarios include:
 
-| Tình huống | Phần chịu trách nhiệm chính | Cách xử lý |
+| Scenario | Primary responsible layer | Handling approach |
 |---|---|---|
-| Người dùng không có quyền | Mã nghiệp vụ và access policy | Từ chối yêu cầu theo quy tắc sản phẩm |
-| Không tìm thấy bằng chứng | Pipeline RAG | Trả trạng thái thiếu bằng chứng, không tự suy đoán |
-| Vector database không khả dụng | Adapter tìm kiếm và chính sách vận hành pipeline | Ánh xạ lỗi, áp dụng timeout/retry phù hợp và ghi nhận sự cố |
-| Mô hình trả nội dung rỗng hoặc lỗi | Chat model adapter và pipeline | Chuẩn hóa lỗi, có thể thử lại hoặc trả trạng thái cần xử lý |
-| Citation không hợp lệ | Citation checker trong pipeline | Đánh dấu cần kiểm tra hoặc từ chối kết quả |
-| Tài liệu hết hiệu lực | Nghiệp vụ quản lý tài liệu và metadata chỉ mục | Loại khỏi phạm vi truy xuất và cập nhật index |
+| Unauthorized user | Business logic and access policy | Reject request per product rules |
+| No evidence found | RAG pipeline | Return insufficient-evidence status; do not speculate |
+| Vector database unavailable | Search adapter and pipeline operational policy | Map error, apply suitable timeout/retry, and log incident |
+| Model returns empty output or error | Chat model adapter and pipeline | Normalize error, optionally retry, or return review-needed status |
+| Invalid citation | Citation checker in pipeline | Flag for review or reject result |
+| Expired document | Document lifecycle logic and index metadata | Exclude from retrieval scope and update index |
 
-Không nên gom tất cả trường hợp thành một chuỗi rỗng. `INSUFFICIENT_EVIDENCE` khác với `RETRIEVAL_UNAVAILABLE`; trường hợp đầu là kết quả của tìm kiếm, trường hợp sau là lỗi hạ tầng. Phân biệt này giúp giao diện, retry, cảnh báo và báo cáo vận hành hoạt động đúng.
+Do not collapse all outcomes into an empty string. `INSUFFICIENT_EVIDENCE` differs from `RETRIEVAL_UNAVAILABLE`; the former is a search outcome, whereas the latter is an infrastructure failure. Maintaining this distinction lets the UI, retries, alerts, and operational reports behave properly.
 
-Các cấu hình như endpoint, API key, tên model, kích thước batch, timeout và giới hạn request thuộc hạ tầng. Quản lý chúng bằng cấu hình theo môi trường và secret store; không ghi khóa truy cập vào source code hoặc log. Những tham số ảnh hưởng chất lượng như `topK`, chunk size, similarity threshold và token budget nên được quản lý tập trung, có phiên bản và được đánh giá khi thay đổi.
+Settings such as endpoints, API keys, model names, batch sizes, timeouts, and rate limits belong to infrastructure. Manage them through environment-specific configuration and secret stores; never commit access keys to source code or write them to logs. Quality-affecting parameters such as `topK`, chunk size, similarity threshold, and token budget should be managed centrally, versioned, and evaluated whenever changed.
 
-Khi đổi nhà cung cấp, adapter mới cần đáp ứng cùng hợp đồng nội bộ. Tuy nhiên, không nên giả định hai nhà cung cấp hoàn toàn tương đương. Chất lượng embedding, kích thước vector, metric tìm kiếm, metadata filter, cách tính token và hành vi model có thể khác nhau. Chuyển đổi embedding model thường đòi hỏi lập chỉ mục lại vector; cần kiểm thử chất lượng retrieval và câu trả lời trước khi chuyển lưu lượng.
+When switching providers, the new adapter must satisfy the same internal contract. Even so, never assume two providers behave identically. Embedding quality, vector dimensions, search metrics, metadata filters, token counting, and model behaviors can differ. Switching embedding models usually requires reindexing vectors; test retrieval and answer quality before shifting production traffic.
 
-Đặt timeout và retry ở nơi hiểu được loại thao tác. Retry truy vấn đọc có thể phù hợp trong một số lỗi tạm thời; retry yêu cầu sinh câu trả lời có thể phát sinh thêm token và chi phí. Ingestion cần idempotency để retry không nhân đôi dữ liệu. Không giữ transaction cơ sở dữ liệu nghiệp vụ mở trong lúc chờ một cuộc gọi LLM kéo dài.
+Place timeouts and retries where the operation type is understood. Retrying read queries may be safe for transient errors; retrying answer generation incurs extra tokens and cost. Ingestion requires idempotency so retries do not duplicate records. Never hold open a business database transaction while waiting on a long-running LLM call.
 
-## 9. Tổ chức package tham khảo
+## 9. Reference Package Structure
 
-Một ứng dụng Spring Boot có thể tổ chức mã theo chức năng và ranh giới như sau:
+A Spring Boot application can organize code by function and boundary as follows:
 
 ```text
 com.example.knowledge
@@ -444,61 +444,61 @@ com.example.knowledge
     └── KnowledgeController.java
 ```
 
-Đây là một cách bố trí minh họa. Dự án có thể chọn package theo feature thay vì gom mọi `domain`, `application` và `infrastructure` vào một cây lớn. Dù chọn cách nào, cần giữ các quy tắc:
+This is an illustrative layout. A project may choose feature-based packaging instead of grouping every `domain`, `application`, and `infrastructure` type under one large tree. Either way, keep these rules intact:
 
-- `web` chuyển đổi HTTP request/response và gọi use case; không chứa truy xuất vector hoặc prompt.
-- `business` sở hữu quy tắc sản phẩm và hợp đồng mà use case cần.
-- `rag` điều phối pipeline và dùng model nội bộ của mình.
-- `infrastructure` triển khai port bằng Spring AI, SDK, database hoặc hệ thống lưu trữ.
-- Cấu hình Spring lắp các implementation vào port qua dependency injection.
+- `web` translates HTTP requests/responses and invokes use cases; it contains no vector retrieval or prompts.
+- `business` owns product rules and the contracts required by use cases.
+- `rag` orchestrates the pipeline and uses its own internal models.
+- `infrastructure` implements ports via Spring AI, SDKs, databases, or storage systems.
+- Spring configuration wires implementations into ports via dependency injection.
 
-Nếu module RAG được dùng bởi nhiều miền nghiệp vụ, hãy giữ hợp đồng đầu vào trung lập và để mỗi use case cung cấp ngữ cảnh quyền cùng mục đích truy vấn. Tránh biến module RAG thành nơi chứa các quy tắc riêng của một phòng ban hoặc một loại sản phẩm.
+If the RAG module serves multiple business domains, keep its input contract neutral and let each use case supply permission scope and query intent. Avoid turning the RAG module into a dumping ground for rules specific to a single department or product line.
 
-## 10. Kiểm thử theo từng ranh giới
+## 10. Testing Across Each Boundary
 
-Tách lớp giúp kiểm tra hành vi ở đúng mức mà không phải gọi dịch vụ thật trong mọi test.
+Layer separation enables testing behavior at the right level without hitting live external services in every test.
 
-| Phạm vi | Nội dung kiểm thử | Công cụ hoặc cách làm |
+| Scope | What to test | Tooling or approach |
 |---|---|---|
-| Domain và use case | Quyền truy cập, điều kiện tài liệu hợp lệ, xử lý trạng thái thiếu bằng chứng | Unit test thuần Java, fake `KnowledgeAnswering` |
-| Pipeline RAG | Chọn chunk, sắp xếp context, giới hạn token, fallback, citation validation | Fake `PassageSearch` và `AnswerGenerator` |
-| Adapter Spring AI | Ánh xạ metadata, filter, request options và lỗi provider | Integration test với database/model giả lập hoặc môi trường kiểm thử |
-| Ingestion | Chunking, metadata, idempotency, cập nhật và xóa phiên bản | Test dữ liệu mẫu và kiểm tra trạng thái index |
-| Toàn hệ thống | Quyền xuyên suốt, câu trả lời và nguồn trích dẫn thực tế | Bộ câu hỏi đánh giá cùng môi trường tích hợp |
+| Domain and use cases | Access control, valid document conditions, insufficient-evidence handling | Pure Java unit tests, fake `KnowledgeAnswering` |
+| RAG pipeline | Chunk selection, context ordering, token limits, fallbacks, citation validation | Fake `PassageSearch` and `AnswerGenerator` |
+| Spring AI adapters | Metadata mapping, filters, request options, and provider error mapping | Integration tests against mocked or test-environment DB/models |
+| Ingestion | Chunking, metadata, idempotency, version updates and deletions | Sample datasets and index state verification |
+| End-to-end system | End-to-end permissions, actual answers, and real citations | Evaluation question suite in an integrated environment |
 
-Một test use case không nên cần khởi động vector database hoặc gọi LLM thật. Có thể thay `KnowledgeAnswering` bằng fake để kiểm tra use case có áp dụng đúng chính sách khi nhận `ANSWERED`, `INSUFFICIENT_EVIDENCE` hoặc `NEEDS_REVIEW` hay không.
+A use-case test should not need to boot a vector database or call a live LLM. Substitute `KnowledgeAnswering` with a fake to verify whether the use case enforces the right policy upon receiving `ANSWERED`, `INSUFFICIENT_EVIDENCE`, or `NEEDS_REVIEW`.
 
-Pipeline có thể được kiểm tra với các đoạn tài liệu cố định và model giả trả về nội dung dự đoán được. Các test này xác nhận pipeline truyền đúng context, xử lý nguồn không hợp lệ và không tạo câu trả lời khi không có bằng chứng. Adapter cần test riêng để xác nhận filter quyền được chuyển đúng sang vector store và lỗi từ provider được ánh xạ theo hợp đồng.
+The pipeline can be tested with fixed document passages and a fake model returning predictable outputs. Such tests verify that the pipeline passes proper context, handles invalid sources, and avoids generating answers when evidence is absent. Adapters require dedicated tests confirming permission filters translate accurately to the vector store and provider errors map cleanly to the contract.
 
-Ngoài test chức năng, cần có bộ đánh giá chất lượng trên câu hỏi thực tế. Một adapter mới có thể vượt qua integration test nhưng vẫn làm giảm Recall@K hoặc độ trung thực của câu trả lời. Vì vậy, thay đổi nhà cung cấp, embedding model, prompt hoặc tham số retrieval cần được so sánh trên cùng bộ câu hỏi và nguồn chuẩn.
+Beyond functional tests, maintain a quality evaluation suite over realistic questions. A new adapter can pass all integration tests yet degrade Recall@K or answer faithfulness. Therefore, compare any change to providers, embedding models, prompts, or retrieval parameters on the same benchmark questions and authoritative sources.
 
-## 11. Dấu hiệu cho thấy ranh giới đang bị đặt sai
+## 11. Warning Signs That Boundaries Are Misplaced
 
-Một số dấu hiệu thường xuất hiện khi các phần bị trộn lẫn:
+Common symptoms when layers get tangled:
 
-- Controller tự gọi `VectorStore`, tạo prompt và gọi `ChatClient`.
-- Use case nghiệp vụ nhận `org.springframework.ai.document.Document` hoặc kiểu request riêng của một nhà cung cấp.
-- Domain service chứa URL endpoint, API key, tên model hoặc mã xử lý lỗi HTTP.
-- Adapter tự quyết định người dùng có được xem tài liệu hay không.
-- Pipeline tự suy ra tenant từ nội dung câu hỏi thay vì nhận phạm vi đã xác thực.
-- Thay vector database buộc phải sửa nhiều use case và DTO nghiệp vụ.
-- Unit test phải gọi mạng hoặc khởi động hạ tầng chỉ để kiểm tra một quy tắc đơn giản.
+- Controllers directly call `VectorStore`, build prompts, and invoke `ChatClient`.
+- Business use cases accept `org.springframework.ai.document.Document` or a vendor-specific request type.
+- Domain services contain endpoint URLs, API keys, model names, or HTTP error-handling code.
+- Adapters independently decide whether a user is allowed to view a document.
+- The pipeline infers the tenant from question text rather than receiving a verified scope.
+- Changing the vector database forces edits across multiple use cases and business DTOs.
+- Unit tests require network calls or infrastructure startup just to verify a simple business rule.
 
-Khi gặp những dấu hiệu này, hãy truy ngược trách nhiệm: quyết định đó thuộc quy tắc sản phẩm, điều phối RAG hay thao tác tích hợp? Sau đó chuyển hợp đồng về phía cần sử dụng nó và để adapter triển khai chi tiết kỹ thuật. Không cần tạo interface cho mọi class; hãy ưu tiên các điểm có phụ thuộc bên ngoài, có khả năng thay đổi hoặc cần kiểm thử độc lập.
+When you spot these signs, trace responsibility back: does this decision belong to product policy, RAG orchestration, or integration plumbing? Move the contract toward the consumer that needs it and leave technical details in adapters. Do not create interfaces for every class; prioritize seams with external dependencies, likelihood of change, or independent testing value.
 
-## 12. Bài tập thiết kế
+## 12. Design Exercise
 
-Giả sử cần xây dựng chức năng hỏi đáp quy trình vận hành cho nhiều đơn vị trong một công ty. Mỗi đơn vị có tài liệu riêng; câu trả lời phải dẫn đến tài liệu và phiên bản cụ thể. Hãy thiết kế theo ba ranh giới đã học.
+Suppose you need to build an operational-procedure Q&A feature for multiple units in a company. Each unit maintains its own documents; answers must cite specific documents and versions. Design it along the three boundaries covered above:
 
-1. Liệt kê quy tắc thuộc nghiệp vụ: ai được hỏi, tài liệu nào được phép xem, phiên bản nào còn hiệu lực và trường hợp nào cần chuyển chuyên viên.
-2. Xác định các bước pipeline: chuẩn hóa câu hỏi, truy xuất, rerank, dựng context, sinh câu trả lời và kiểm tra nguồn.
-3. Định nghĩa hợp đồng nội bộ để use case yêu cầu trả lời và pipeline trả về nội dung cùng bằng chứng.
-4. Chọn port cho tìm kiếm và sinh câu trả lời; xác định adapter Spring AI nào triển khai từng port.
-5. Mô tả cách áp dụng filter tenant trước khi chunk được đưa vào context.
-6. Viết test cho trường hợp không có bằng chứng, provider tạm thời không khả dụng và người dùng không có quyền.
+1. List rules belonging to business logic: who can ask, which documents are viewable, which versions remain valid, and when escalation to a specialist is required.
+2. Identify pipeline steps: question normalization, retrieval, reranking, context assembly, answer generation, and source verification.
+3. Define internal contracts for the use case to request an answer and for the pipeline to return content with evidence.
+4. Choose ports for search and answer generation; identify which Spring AI adapters implement each port.
+5. Describe how tenant filtering is applied before any chunk enters the context.
+6. Write tests for insufficient evidence, temporary provider unavailability, and unauthorized users.
 
-Một thiết kế tốt cho phép thay vector database hoặc chat model bằng adapter khác mà không phải viết lại quy tắc nghiệp vụ. Đồng thời, thay đổi chính sách quyền phải được kiểm tra ở use case và luồng truy xuất, tránh phụ thuộc vào lời nhắc trong prompt.
+A sound design allows replacing a vector database or chat model with a different adapter without rewriting business rules. At the same time, changes to access policies must be verified in use cases and the retrieval flow rather than relying on reminders inside prompts.
 
-## Kết luận
+## Conclusion
 
-Mã nghiệp vụ sở hữu quy tắc sản phẩm và quyền truy cập; pipeline RAG điều phối việc tìm bằng chứng, dựng ngữ cảnh, sinh và kiểm tra câu trả lời; hạ tầng nhà cung cấp thực hiện kết nối với model, vector store và nguồn dữ liệu. Spring AI giúp triển khai các adapter qua những abstraction như `ChatClient` và `VectorStore`, còn hợp đồng nội bộ giúp phần nghiệp vụ và pipeline giữ được tính ổn định. Khi hướng phụ thuộc được giữ rõ ràng, ứng dụng dễ kiểm thử, dễ thay đổi nhà cung cấp và có thể kiểm soát quyền cùng chất lượng câu trả lời trên toàn luồng.
+Business logic owns product rules and access permissions; the RAG pipeline orchestrates finding evidence, building context, generating answers, and verifying outputs; provider infrastructure handles connections to models, vector stores, and data sources. Spring AI helps implement adapters through abstractions such as `ChatClient` and `VectorStore`, while internal contracts keep business logic and the pipeline stable. When dependency direction stays clear, the application becomes easier to test, easier to switch providers in, and capable of enforcing permissions and answer quality across the entire flow.

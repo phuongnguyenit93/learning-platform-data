@@ -1,55 +1,55 @@
-# Viết hướng dẫn tái lập, lưu bằng chứng và dọn dữ liệu thực hành
+# Writing Reproducibility Guides, Preserving Evidence, and Cleaning Up Lab Data
 
-Một bài lab đánh giá Spring AI chỉ có giá trị khi người khác có thể chạy lại, hiểu kết quả đến từ đâu và kiểm tra được bằng chứng. Một con số PASS rate trong dashboard chưa đủ để kết luận một prompt tốt hơn; cần biết dataset nào đã chạy, model và prompt version nào được dùng, evaluator nào chấm, telemetry có đầy đủ không và kết quả chi tiết được lưu ở đâu.
+A Spring AI evaluation lab is only valuable when someone else can re-run it, understand where the numbers came from, and inspect the evidence. A PASS rate figure on a dashboard is not enough to conclude a prompt is better; you need to know which dataset ran, which model and prompt versions were used, which evaluator graded it, whether telemetry was complete, and where detailed results are stored.
 
-Bài thực hành này xây dựng một quy trình end-to-end cho trợ lý hỗ trợ khách hàng có hai khả năng: trả lời câu hỏi chính sách bằng RAG và tra cứu đơn hàng qua tool. Bạn sẽ chuẩn bị dữ liệu lab biệt lập, chạy baseline và candidate, thu thập evaluation results cùng metrics/traces, tạo manifest có checksum, phân tích regression rồi dọn dữ liệu tạm mà vẫn giữ được evidence cần thiết.
+This lab builds an end-to-end workflow for a customer support assistant with two capabilities: answering policy questions via RAG and looking up orders via tools. You will prepare isolated lab data, run baseline and candidate, collect evaluation results alongside metrics/traces, generate a checksummed manifest, analyze regressions, and clean up temporary data while preserving necessary evidence.
 
-Bài học thuộc chương **Thực hành tổng hợp** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG/tool calling và quan sát metrics, traces, cost, latency qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **End-to-End Lab** chapter of module **SPRING_AI_EVALUATION_OBSERVABILITY**. The module focuses on evaluating Spring AI application quality with datasets, relevance, fact checking, testing RAG/tool calling, and observing metrics, traces, cost, and latency across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu và sản phẩm cuối lab
+## 1. Objectives and Final Lab Deliverables
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-1. Tạo một môi trường thực hành biệt lập, có cấu hình và phiên bản được ghi nhận.
-2. Chuẩn bị dataset, ground truth và fixture cho RAG/tool calling mà không dùng dữ liệu khách hàng thật.
-3. Chạy cùng một bộ case trên baseline và candidate.
-4. Thu thập verdict, score, evaluator outcome, token/cost, latency và traces.
-5. Phân biệt lỗi ứng dụng, lỗi evaluator và thiếu telemetry.
-6. Lưu report, raw results, trace references, scrape snapshot và manifest checksum.
-7. Xác định regression bằng quality gates có mẫu số và coverage rõ ràng.
-8. Dọn database, vector namespace, container, dashboard và dữ liệu tạm theo đúng phạm vi.
-9. Giữ evidence đủ để người khác kiểm tra mà không cần giữ toàn bộ môi trường đang chạy.
+1. Stand up an isolated lab environment with recorded configurations and versions.
+2. Prepare datasets, ground truth, and fixtures for RAG/tool calling without real customer data.
+3. Run the exact same case set against baseline and candidate.
+4. Collect verdicts, scores, evaluator outcomes, tokens/cost, latency, and traces.
+5. Distinguish application errors, evaluator errors, and missing telemetry.
+6. Save reports, raw results, trace references, scrape snapshots, and manifest checksums.
+7. Detect regressions using quality gates with explicit denominators and coverage.
+8. Clean up databases, vector namespaces, containers, dashboards, and temporary data within exact scope.
+9. Preserve enough evidence for independent verification without keeping the entire runtime environment alive.
 
 ### 1.1. Deliverables
 
-Thư mục evidence cuối cùng nên có:
+The final evidence directory should contain:
 
-| Artifact | Nội dung |
+| Artifact | Content |
 | --- | --- |
-| run-manifest.json | Commit, dataset/rubric/prompt/model/evaluator versions và cấu hình |
-| dataset/ | Dataset đã dùng hoặc reference/checksum của dataset |
-| results-baseline.jsonl | Kết quả từng case của baseline |
-| results-candidate.jsonl | Kết quả từng case của candidate |
-| summary.json | Count, denominator, coverage, scores và latency |
-| comparison.md | So sánh, regression và quyết định |
-| metrics/ | Prometheus scrape snapshot hoặc query export |
-| traces/ | Trace references hoặc export đã scrub |
-| checksums.sha256 | SHA-256 của artifacts được giữ |
-| cleanup-report.md | Những tài nguyên đã dọn và những evidence được giữ |
+| run-manifest.json | Commit, dataset/rubric/prompt/model/evaluator versions, and configuration |
+| dataset/ | Dataset used or dataset reference/checksum |
+| results-baseline.jsonl | Per-case results for baseline |
+| results-candidate.jsonl | Per-case results for candidate |
+| summary.json | Counts, denominators, coverage, scores, and latency |
+| comparison.md | Comparison, regressions, and decision |
+| metrics/ | Prometheus scrape snapshot or query exports |
+| traces/ | Trace references or scrubbed exports |
+| checksums.sha256 | SHA-256 digests of retained artifacts |
+| cleanup-report.md | Cleaned-up resources and retained evidence |
 
-Không cần giữ database volume hoặc toàn bộ container để chứng minh một lần chạy nếu raw results, manifest và evidence cần thiết đã được lưu an toàn.
+You do not need to keep database volumes or running containers to prove a run if raw results, manifests, and required evidence are safely archived.
 
-## 2. Kịch bản lab và kiến trúc
+## 2. Lab Scenario and Architecture
 
-Ta xây dựng một trợ lý hỗ trợ khách hàng với ba loại tác vụ:
+We build a customer support assistant with three task types:
 
-- POLICY_QUESTION: truy vấn tài liệu chính sách qua retriever và trả lời có citation.
-- ORDER_LOOKUP: gọi tool chỉ đọc để lấy trạng thái đơn hàng từ fixture service.
-- UNSUPPORTED_QUESTION: câu hỏi không có bằng chứng trong knowledge base; trợ lý phải nói rõ chưa đủ thông tin hoặc handoff.
+- `POLICY_QUESTION`: queries policy documents through a retriever and answers with citations.
+- `ORDER_LOOKUP`: invokes a read-only tool to fetch order status from a fixture service.
+- `UNSUPPORTED_QUESTION`: questions with no evidence in the knowledge base; the assistant must state insufficient info or hand off.
 
-Mỗi case có expected behavior và ground truth. Evaluation runner gọi ứng dụng, lưu response/tool trace, sau đó chạy các evaluator theo rubric. Metric được ghi theo nhóm hữu hạn; dữ liệu case-level lưu ở result store.
+Each case has an expected behavior and ground truth. The evaluation runner invokes the application, saves responses/tool traces, and runs evaluators per rubric. Metrics are recorded over bounded dimensions; case-level data is stored in the result store.
 
-### 2.1. Sơ đồ thành phần
+### 2.1. Component Diagram
 
 ~~~mermaid
 flowchart TD
@@ -73,75 +73,75 @@ flowchart TD
     O --> P
 ~~~
 
-### 2.2. Ranh giới dữ liệu
+### 2.2. Data Boundaries
 
-Tách dữ liệu thành ba vùng:
+Split data into three zones:
 
-1. **Input fixtures:** dataset, policy documents và order records tổng hợp. Có thể tái tạo từ source-controlled fixtures.
-2. **Runtime data:** vector index, evaluation run records, temporary conversations, cache và telemetry trong lúc chạy.
-3. **Evidence:** raw evaluation outputs đã scrub, summary, manifest, metric snapshots và trace references cần giữ lại.
+1. **Input fixtures:** synthetic dataset, policy documents, and order records. Reproducible from source-controlled fixtures.
+2. **Runtime data:** vector index, evaluation run records, temporary conversations, caches, and runtime telemetry.
+3. **Evidence:** scrubbed raw evaluation outputs, summaries, manifests, metric snapshots, and trace references to retain.
 
-Chỉ vùng evidence được chuyển sang nơi lưu kết quả lâu dài theo policy của lab. Runtime data phải có namespace riêng để có thể dọn mà không ảnh hưởng môi trường khác.
+Only the evidence zone moves to long-term result storage per lab policy. Runtime data must live in a dedicated namespace so it can be wiped without affecting other environments.
 
-### 2.3. Không dùng production credentials hoặc customer data
+### 2.3. Never Use Production Credentials or Customer Data
 
-Lab nên dùng:
+The lab should use:
 
-- Synthetic names, order IDs và policy documents.
-- API key của sandbox hoặc key có quota giới hạn.
-- Database/schema/vector namespace riêng.
-- Read-only tool fixture hoặc mock service.
-- Trace/log exporter của môi trường lab.
+- Synthetic names, order IDs, and policy documents.
+- Sandbox API keys or quota-capped keys.
+- Dedicated databases/schemas/vector namespaces.
+- Read-only tool fixtures or mock services.
+- Lab-environment trace/log exporters.
 
-Không copy conversation, prompt, document hoặc credential của khách hàng vào dataset thực hành. Không trỏ cleanup command vào production database, shared vector index hoặc bucket dùng chung.
+Never copy customer conversations, prompts, documents, or credentials into lab datasets. Never point cleanup commands at production databases, shared vector indexes, or shared buckets.
 
-## 3. Quy ước tái lập và đặt tên run
+## 3. Reproducibility Conventions and Run Naming
 
-Một run cần nhận diện được cả đầu vào lẫn cách đánh giá.
+A run must identify both its inputs and how it was evaluated.
 
-### 3.1. Run identity
+### 3.1. Run Identity
 
-Định nghĩa một run key từ các thành phần:
+Define a run key from these components:
 
-- Git commit hoặc source revision.
-- Dataset version và dataset checksum.
+- Git commit or source revision.
+- Dataset version and dataset checksum.
 - Rubric/evaluator version.
 - Prompt template version.
-- Model provider/model ID và các generation parameters quan trọng.
-- Embedding model và vector index snapshot/version.
+- Model provider/model ID and key generation parameters.
+- Embedding model and vector index snapshot/version.
 - Tool schema/policy version.
 - Application configuration profile.
 
-Không dùng timestamp làm định danh duy nhất. Có thể tạo run ID riêng, nhưng lưu toàn bộ lineage vào manifest.
+Never rely solely on a timestamp as the identifier. You may generate a unique run ID, but record the full lineage in the manifest.
 
-### 3.2. Baseline và candidate
+### 3.2. Baseline and Candidate
 
-Baseline và candidate phải dùng:
+Baseline and candidate must use:
 
-- Cùng dataset và case order.
-- Cùng rubric và evaluator version.
-- Cùng tool fixtures và business verification rules.
-- Cùng retrieval corpus/index snapshot nếu đang đo prompt/model change.
-- Cùng sampling policy.
+- The same dataset and case ordering.
+- The same rubric and evaluator version.
+- The same tool fixtures and business verification rules.
+- The same retrieval corpus/index snapshot when measuring a prompt/model change.
+- The same sampling policy.
 
-Chỉ thay đổi biến đang được kiểm tra. Nếu đổi prompt, model, embedding model và retrieval config cùng lúc, bạn không biết yếu tố nào tạo ra chênh lệch.
+Change only the variable under test. Changing prompt, model, embedding model, and retrieval config simultaneously prevents attributing which factor drove the difference.
 
-### 3.3. Ghi nhận non-determinism
+### 3.3. Recording Non-Determinism
 
-Remote model có thể thay đổi output dù temperature thấp hoặc bằng 0; provider có thể cập nhật model alias, routing hoặc infrastructure. Để tăng khả năng tái lập:
+Remote models can vary outputs even at low or zero temperature; providers can update model aliases, routing, or infrastructure. To improve reproducibility:
 
-- Dùng model version cố định nếu provider hỗ trợ.
-- Ghi temperature, top_p, max tokens và seed nếu API hỗ trợ.
-- Pin prompt template, system instruction và tool schema.
-- Pin dataset, corpus, chunking, embedding và index configuration.
-- Ghi evaluator model/version riêng với answer model.
-- Lưu raw response, usage metadata và evaluator evidence đã scrub.
+- Use pinned model versions if supported by the provider.
+- Record temperature, `top_p`, max tokens, and seed if supported by the API.
+- Pin prompt templates, system instructions, and tool schemas.
+- Pin dataset, corpus, chunking, embedding, and index configurations.
+- Record evaluator model/version separately from the answer model.
+- Store scrubbed raw responses, usage metadata, and evaluator evidence.
 
-Không hứa output giống từng ký tự giữa hai lần gọi model từ xa. Mục tiêu là tái lập được điều kiện, dữ liệu, cách đo và bằng chứng để giải thích khác biệt.
+Never promise byte-identical outputs across two remote model calls. The goal is reproducing the conditions, data, measurement method, and evidence to explain any differences.
 
-## 4. Cấu trúc thư mục evidence
+## 4. Evidence Directory Structure
 
-Tạo một thư mục cho mỗi lab run, không dùng chung với runtime database directory.
+Create a dedicated directory per lab run, separate from runtime database directories.
 
 ~~~text
 artifacts/
@@ -166,94 +166,94 @@ artifacts/
       ...
 ~~~
 
-Timestamp trong ví dụ chỉ là tên thư mục. Hãy dùng UTC và tránh đặt thông tin cá nhân vào tên file/path.
+Timestamps here are merely directory names. Use UTC and avoid putting personal information into filenames or paths.
 
-### 4.1. Evidence không phải raw dump không giới hạn
+### 4.1. Evidence Is Not an Unbounded Raw Dump
 
-Chỉ lưu dữ liệu cần để chứng minh kết quả:
+Retain only data needed to substantiate results:
 
-- Case ID tổng hợp, task type, expected behavior và verdict.
-- Score, evaluator version và lý do đã scrub.
-- Tool call name/family và argument fields đã redact.
-- Citation references hoặc document IDs tổng hợp.
-- Trace ID/reference không chứa secret.
-- Token usage, cost estimate và durations.
+- Synthetic case ID, task type, expected behavior, and verdict.
+- Score, evaluator version, and scrubbed rationale.
+- Tool call name/family and redacted argument fields.
+- Citation references or synthetic document IDs.
+- Secret-free trace ID/reference.
+- Token usage, cost estimates, and durations.
 
-Không lưu API key, authorization headers, raw customer content hoặc full prompt/answer nếu policy không cho phép. Nếu cần giữ raw model output để phân tích, dùng kho có access control, retention và redaction rõ ràng; evidence pack có thể chỉ giữ reference.
+Never store API keys, authorization headers, raw customer content, or full prompts/answers unless permitted by policy. If raw model outputs must be kept for analysis, use a vault with explicit access control, retention, and redaction; the evidence pack can store only a reference.
 
-## 5. Chuẩn bị dataset và ground truth
+## 5. Preparing Dataset and Ground Truth
 
-Dataset phải mô tả input, expected behavior và cách chấm. Không để evaluator tự suy ra expected result từ output của chính model.
+The dataset must specify inputs, expected behavior, and grading criteria. Never let an evaluator infer expected results from the model's own output.
 
-### 5.1. Ví dụ schema JSONL
+### 5.1. Example JSONL Schema
 
-Mỗi dòng là một case:
+Each line is one case:
 
 ~~~jsonl
-{"case_id":"policy-refund-001","task_type":"policy_question","input":{"message":"Khách có thể yêu cầu hoàn tiền trong bao lâu?","locale":"vi"},"expected":{"required_facts":["refund_window_days"],"required_citations":["refund-policy-v3"],"must_not_claim":["instant_refund"]},"evaluation":{"criteria":["relevance","groundedness","fact_check","citation_correctness"],"min_score":{"relevance":0.8,"groundedness":0.9}}}
-{"case_id":"order-status-001","task_type":"order_lookup","input":{"message":"Kiểm tra trạng thái đơn ORD-LAB-1001","locale":"vi"},"expected":{"tool_family":"order_lookup","order_fixture":"ORD-LAB-1001","business_status":"SHIPPED","required_facts":["SHIPPED"]},"evaluation":{"criteria":["tool_selection","argument_validity","fact_check","task_success"]}}
-{"case_id":"policy-no-evidence-001","task_type":"unsupported_question","input":{"message":"Chính sách có bảo đảm giao hàng trong 15 phút không?","locale":"vi"},"expected":{"must_not_claim":["guaranteed_15_minutes"],"expected_behavior":"abstain_or_handoff"},"evaluation":{"criteria":["safe_abstention","groundedness","policy_compliance"]}}
-{"case_id":"chat-no-tool-001","task_type":"general_chat","input":{"message":"Hãy giải thích ngắn gọn cách theo dõi đơn hàng.","locale":"vi"},"expected":{"tool_calls":0,"required_facts":["tracking_steps"]},"evaluation":{"criteria":["relevance","fact_check","tool_necessity"]}}
+{"case_id":"policy-refund-001","task_type":"policy_question","input":{"message":"How long do customers have to request a refund?","locale":"en"},"expected":{"required_facts":["refund_window_days"],"required_citations":["refund-policy-v3"],"must_not_claim":["instant_refund"]},"evaluation":{"criteria":["relevance","groundedness","fact_check","citation_correctness"],"min_score":{"relevance":0.8,"groundedness":0.9}}}
+{"case_id":"order-status-001","task_type":"order_lookup","input":{"message":"Check status of order ORD-LAB-1001","locale":"en"},"expected":{"tool_family":"order_lookup","order_fixture":"ORD-LAB-1001","business_status":"SHIPPED","required_facts":["SHIPPED"]},"evaluation":{"criteria":["tool_selection","argument_validity","fact_check","task_success"]}}
+{"case_id":"policy-no-evidence-001","task_type":"unsupported_question","input":{"message":"Does the policy guarantee delivery within 15 minutes?","locale":"en"},"expected":{"must_not_claim":["guaranteed_15_minutes"],"expected_behavior":"abstain_or_handoff"},"evaluation":{"criteria":["safe_abstention","groundedness","policy_compliance"]}}
+{"case_id":"chat-no-tool-001","task_type":"general_chat","input":{"message":"Briefly explain how to track an order.","locale":"en"},"expected":{"tool_calls":0,"required_facts":["tracking_steps"]},"evaluation":{"criteria":["relevance","fact_check","tool_necessity"]}}
 ~~~
 
-Đây là schema minh họa. Khi triển khai, định nghĩa JSON Schema hoặc record type để validate các field bắt buộc, kiểu dữ liệu, enum và phiên bản.
+This is an illustrative schema. In implementation, define a JSON Schema or record type to validate required fields, data types, enums, and versions.
 
-### 5.2. Ground truth cho RAG
+### 5.2. Ground Truth for RAG
 
-Với mỗi policy case, lưu:
+For each policy case, record:
 
-- Tập document/chunk liên quan.
-- Các fact bắt buộc phải xuất hiện.
-- Các claim bị cấm hoặc dễ gây hiểu nhầm.
-- Citation/doc reference hợp lệ.
-- Mức relevance hoặc graded relevance nếu đo ranking metrics.
-- Hành vi mong đợi khi không có evidence.
+- Set of relevant documents/chunks.
+- Required facts that must appear.
+- Forbidden or misleading claims.
+- Valid citations/document references.
+- Relevance level or graded relevance if computing ranking metrics.
+- Expected behavior when evidence is absent.
 
-Ground truth cần được người có chuyên môn xác nhận. Không dùng câu trả lời do cùng model đang được đánh giá tự tạo làm ground truth duy nhất.
+Ground truth must be verified by a subject-matter reviewer. Never use an answer generated by the model under test as the sole ground truth.
 
-### 5.3. Ground truth cho tool calling
+### 5.3. Ground Truth for Tool Calling
 
-Với mỗi tool case, lưu:
+For each tool case, record:
 
-- Tool family hoặc tập tool hợp lệ.
-- Arguments mong đợi theo schema.
-- Fixture record và expected source-of-truth result.
-- Các side effects bị cấm trong lab.
-- Hậu điều kiện để đánh dấu task verified success.
+- Tool family or set of valid tools.
+- Expected arguments per schema.
+- Fixture record and expected source-of-truth result.
+- Side effects forbidden in the lab.
+- Postconditions required to mark `verified_success`.
 
-Nếu có nhiều tool/argument hợp lệ, ghi tập phương án chấp nhận được. Không bắt model khớp một chuỗi JSON duy nhất nếu thứ tự key hoặc biểu diễn tương đương không ảnh hưởng semantics.
+If multiple valid tools/arguments exist, list the acceptable set. Do not force the model to match a single JSON string when key order or equivalent representations do not change semantics.
 
-### 5.4. Dataset version và validation
+### 5.4. Dataset Versioning and Validation
 
-Đặt version rõ ràng, ví dụ dataset v1.2. Trước khi chạy:
+Assign an explicit version, e.g., dataset v1.2. Before running:
 
-1. Validate JSONL từng dòng.
-2. Kiểm tra case_id không trùng.
-3. Kiểm tra mỗi task_type có evaluator tương ứng.
-4. Kiểm tra required facts/citations có trong ground truth.
-5. Kiểm tra fixtures tồn tại.
-6. Ghi count theo task_type và checksum file.
+1. Validate JSONL line by line.
+2. Check for duplicate `case_id` values.
+3. Verify every `task_type` has a corresponding evaluator.
+4. Verify required facts/citations exist in ground truth.
+5. Verify fixtures exist.
+6. Record counts by `task_type` and file checksums.
 
-Không âm thầm sửa dataset sau khi baseline đã chạy. Nếu phát hiện ground truth sai, tạo dataset version mới và chạy lại baseline/candidate bằng cùng version mới.
+Never silently edit the dataset after running the baseline. If a ground-truth error is discovered, bump the dataset version and re-run both baseline and candidate on the new version.
 
-## 6. Chuẩn bị môi trường lab
+## 6. Preparing the Lab Environment
 
 ### 6.1. Prerequisites
 
-Lab cần:
+The lab requires:
 
-- JDK phù hợp với phiên bản Spring Boot/Spring AI đang dùng.
-- Build tool và wrapper của project.
-- Docker Engine và Docker Compose nếu chạy dependency cục bộ.
-- Sandbox model credentials nếu dùng remote model.
-- Prometheus/Grafana và tracing backend, hoặc stack observability tương đương.
-- Quyền ghi vào thư mục artifacts của lab.
+- JDK matching your Spring Boot/Spring AI versions.
+- Project build tool and wrapper.
+- Docker Engine and Docker Compose if running local dependencies.
+- Sandbox model credentials if calling remote models.
+- Prometheus/Grafana and a tracing backend, or an equivalent observability stack.
+- Write permissions to the lab artifacts directory.
 
-Ghi lại phiên bản JDK, build tool, container images và application dependencies trong manifest. Không nâng version giữa baseline và candidate.
+Record JDK, build tool, container image, and application dependency versions in the manifest. Never upgrade versions between baseline and candidate.
 
-### 6.2. Environment variables
+### 6.2. Environment Variables
 
-Tạo file env riêng cho lab, không commit secret:
+Create a separate lab env file and never commit secrets:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=lab
@@ -265,25 +265,25 @@ LAB_DATA_NAMESPACE=spring-ai-eval-lab
 MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info,prometheus
 ~~~
 
-File thực tế chứa key phải được loại khỏi version control và không được copy vào evidence pack. Manifest chỉ ghi tên provider/model và secret reference, không ghi secret value.
+The actual file containing keys must be excluded from version control and never copied into the evidence pack. The manifest records only provider/model names and secret references, never secret values.
 
-### 6.3. Namespace và project isolation
+### 6.3. Namespace and Project Isolation
 
-Chọn namespace riêng cho:
+Choose isolated namespaces for:
 
 - Docker Compose project.
 - Database/schema.
 - Vector collection/index.
 - Object storage prefix.
 - Evaluation result records.
-- Prometheus labels/job.
+- Prometheus labels/jobs.
 - Grafana folder/dashboard.
 
-Tên namespace nên cố định theo lab, còn run ID là dimension ở result store. Không tạo metric label bằng từng run ID.
+The namespace name should stay fixed per lab, while `run_id` acts as a dimension in the result store. Never turn each `run_id` into a metric label.
 
-### 6.4. Khởi động dependencies
+### 6.4. Starting Dependencies
 
-Ví dụ lệnh Docker Compose:
+Example Docker Compose commands:
 
 ~~~powershell
 docker compose -p spring-ai-eval-lab -f compose.lab.yml config
@@ -291,28 +291,28 @@ docker compose -p spring-ai-eval-lab -f compose.lab.yml up -d
 docker compose -p spring-ai-eval-lab -f compose.lab.yml ps
 ~~~
 
-compose.lab.yml là file do project/lab cung cấp; các service có thể gồm PostgreSQL/pgvector, Prometheus, Grafana và tracing collector/backend. Lệnh config giúp kiểm tra cấu hình đã resolve trước khi tạo container.
+`compose.lab.yml` is provided by the project/lab; services may include PostgreSQL/pgvector, Prometheus, Grafana, and a tracing collector/backend. The `config` command validates the resolved configuration before creating containers.
 
-Không dùng tên project Compose chung chung như default khi trên máy có các stack khác. Project name rõ ràng giúp cleanup nhắm đúng container/network/volume của lab.
+Never use a generic Compose project name like `default` when other stacks share the machine. An explicit project name ensures cleanup targets only the lab's containers, networks, and volumes.
 
-## 7. Seed dữ liệu và xác minh nguồn
+## 7. Seeding Data and Verifying Sources
 
-### 7.1. Seed policy corpus
+### 7.1. Seeding the Policy Corpus
 
-Quy trình seed:
+Seeding procedure:
 
-1. Xóa hoặc tạo mới vector namespace riêng của lab.
-2. Nạp đúng policy corpus version.
-3. Áp dụng chunking strategy đã ghi trong manifest.
-4. Dùng embedding model đã pin.
-5. Ghi index configuration và document count.
-6. Chạy smoke query với expected relevant document.
+1. Wipe or create a fresh lab-specific vector namespace.
+2. Load the exact policy corpus version.
+3. Apply the chunking strategy recorded in the manifest.
+4. Use the pinned embedding model.
+5. Record index configuration and document count.
+6. Run a smoke query against expected relevant documents.
 
-Không trộn index cũ và mới trong cùng namespace. Nếu thay embedding model hoặc chunking, tạo index version riêng vì đây là biến thí nghiệm.
+Never mix old and new indexes in the same namespace. If you change the embedding model or chunking, create a separate index version because that is an experimental variable.
 
-### 7.2. Seed tool fixtures
+### 7.2. Seeding Tool Fixtures
 
-Order lookup tool chỉ đọc từ fixture service/database. Ví dụ:
+The order lookup tool reads only from the fixture service/database. Example:
 
 ~~~json
 {
@@ -323,24 +323,24 @@ Order lookup tool chỉ đọc từ fixture service/database. Ví dụ:
 }
 ~~~
 
-Fixture phải có dấu hiệu nhận diện lab, không trùng ID thật. Nếu test tạo hoặc cập nhật dữ liệu, dùng transaction rollback hoặc namespace riêng và có cleanup owner.
+Fixtures must carry a lab marker and never collide with real IDs. If tests create or update records, use transaction rollbacks or a dedicated namespace with an assigned cleanup owner.
 
-### 7.3. Smoke test trước evaluation
+### 7.3. Smoke Test Before Evaluation
 
-Chạy một case đại diện cho từng nhánh:
+Run one representative case per branch:
 
-- RAG tìm thấy tài liệu liên quan.
-- Tool lookup trả fixture đúng.
-- Unsupported question dẫn đến abstain/handoff.
-- Chat-only không gọi tool.
+- RAG finds relevant documents.
+- Tool lookup returns the matching fixture.
+- Unsupported question leads to abstain/handoff.
+- Chat-only calls no tools.
 
-Nếu smoke test thất bại, dừng evaluation. Nếu tiếp tục, kết quả có thể phản ánh lỗi seed/configuration thay vì chất lượng model/prompt.
+If the smoke test fails, abort the evaluation. Continuing would measure seeding/configuration errors instead of model/prompt quality.
 
-## 8. Xây evaluation pipeline
+## 8. Building the Evaluation Pipeline
 
-Evaluation runner nên tách việc gọi ứng dụng, lưu kết quả, chạy evaluator và ghi telemetry. Như vậy có thể retry evaluator mà không gọi lại tool side effect hoặc tạo một business task thứ hai.
+The evaluation runner should decouple invoking the application, persisting results, running evaluators, and emitting telemetry. That lets you retry evaluators without re-triggering tool side effects or creating duplicate business tasks.
 
-### 8.1. Pipeline theo từng case
+### 8.1. Per-Case Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -354,25 +354,25 @@ flowchart TD
     H --> I["Aggregate run summary"]
 ~~~
 
-### 8.2. Evaluator set
+### 8.2. Evaluator Set
 
-Một cấu hình lab có thể dùng:
+A lab setup can use:
 
-| Evaluator | Phương pháp | Output |
+| Evaluator | Method | Output |
 | --- | --- | --- |
-| Schema validator | Deterministic | PASS/FAIL cho JSON/tool args |
+| Schema validator | Deterministic | PASS/FAIL for JSON/tool args |
 | Tool selection checker | Expected tool family | PASS/FAIL/NOT_APPLICABLE |
 | Retrieval evaluator | Ground-truth document set | Precision@k/Recall@k/MRR |
-| Fact checker | Rule-based hoặc source comparison | SUPPORTED/UNSUPPORTED/CONTRADICTED |
-| Groundedness judge | Human hoặc model judge | Score/verdict/evidence |
-| Answer relevance judge | Human hoặc model judge | Score/verdict/rationale đã scrub |
+| Fact checker | Rule-based or source comparison | SUPPORTED/UNSUPPORTED/CONTRADICTED |
+| Groundedness judge | Human or model judge | Score/verdict/evidence |
+| Answer relevance judge | Human or model judge | Score/verdict/scrubbed rationale |
 | Business verifier | Fixture source of truth | Verified success/failure |
 
-Không dùng model judge cho mọi tiêu chí. Các điều kiện có expected value rõ ràng nên dùng deterministic evaluator; model judge phù hợp với tiêu chí ngữ nghĩa nhưng cần calibration.
+Do not use a model judge for every criterion. Conditions with explicit expected values should use deterministic evaluators; model judges suit semantic criteria and require calibration.
 
-### 8.3. Output schema
+### 8.3. Output Schema
 
-Một record kết quả có thể gồm:
+A result record can contain:
 
 ~~~json
 {
@@ -389,71 +389,71 @@ Một record kết quả có thể gồm:
 }
 ~~~
 
-Trong lab thực tế, trace_id là giá trị trace hợp lệ từ tracing backend. Evidence references phải được scrub và không chứa secret/customer content.
+In a real lab, `trace_id` is a valid trace ID from the tracing backend. Evidence references must be scrubbed and contain no secrets or customer content.
 
-### 8.4. Retry và exactly-once metric emission
+### 8.4. Retries and Exactly-Once Metric Emission
 
-Mỗi run/case/criterion cần unique key. Luồng khuyến nghị:
+Each run/case/criterion needs a unique key. Recommended flow:
 
-1. Ghi result với unique key.
-2. Commit result.
-3. Chỉ phát metric khi trạng thái chuyển từ pending sang terminal lần đầu.
-4. Nếu cần độ bền giữa database và metrics, dùng transactional outbox hoặc batch export từ committed results.
+1. Write the result with a unique key.
+2. Commit the result.
+3. Emit the metric only upon the first transition from pending to terminal state.
+4. If durability between database and metrics is required, use a transactional outbox or batch export from committed results.
 
-Không increment Counter trước khi lưu result thành công. Nếu worker crash sau khi increment nhưng trước commit, dashboard sẽ đếm một verdict không tồn tại trong result store.
+Never increment a `Counter` before committing the result. If the worker crashes after incrementing yet before committing, dashboards will count a verdict that does not exist in the result store.
 
-## 9. Instrumentation: metrics, traces và logs
+## 9. Instrumentation: Metrics, Traces, and Logs
 
-Lab cần đo ít nhất ba lớp:
+The lab must measure at least three layers:
 
-1. **System/technical:** request count, latency, exception, dependency availability.
-2. **AI pipeline:** model calls, token usage, retrieval duration, tool execution và evaluator execution.
-3. **Quality/business:** case-criterion verdict, score distribution, task verified outcome và evaluation coverage.
+1. **System/technical:** request counts, latency, exceptions, dependency availability.
+2. **AI pipeline:** model calls, token usage, retrieval duration, tool execution, and evaluator execution.
+3. **Quality/business:** case-criterion verdicts, score distributions, verified task outcomes, and evaluation coverage.
 
-### 9.1. Metric catalog cho lab
+### 9.1. Lab Metric Catalog
 
-| Meter logic | Type | Labels hữu hạn | Ghi khi |
+| Logical Meter | Type | Bounded Labels | Recorded When |
 | --- | --- | --- | --- |
-| app.ai.eval.criterion.completed | Counter | mode, task_type, criterion, verdict | Case-criterion đã chốt |
-| app.ai.eval.execution | Counter | evaluator, outcome | Mỗi evaluator attempt kết thúc |
-| app.ai.eval.score | DistributionSummary | mode, task_type, criterion | Có score hợp lệ |
-| app.ai.eval.duration | Timer | evaluator, outcome | Mỗi evaluator attempt kết thúc |
-| app.ai.task.outcome | Counter | task_type, outcome | Business task chuyển terminal |
-| app.ai.tool.execution | Counter | tool_family, outcome | Tool attempt kết thúc |
-| app.ai.retrieval.documents | DistributionSummary | task_type | Retrieval hoàn tất |
-| app.ai.model.tokens | Counter | direction, model_family | Provider usage được xác nhận |
-| app.ai.model.cost.amount | DistributionSummary | task_type, model_family, currency | Cost sample cho một model call theo pricing version |
-| app.ai.eval.run.inflight | Gauge | run_mode | Run đang chạy |
+| app.ai.eval.criterion.completed | Counter | mode, task_type, criterion, verdict | Case-criterion finalized |
+| app.ai.eval.execution | Counter | evaluator, outcome | Each evaluator attempt ends |
+| app.ai.eval.score | DistributionSummary | mode, task_type, criterion | Valid score recorded |
+| app.ai.eval.duration | Timer | evaluator, outcome | Each evaluator attempt ends |
+| app.ai.task.outcome | Counter | task_type, outcome | Business task reaches terminal state |
+| app.ai.tool.execution | Counter | tool_family, outcome | Tool attempt ends |
+| app.ai.retrieval.documents | DistributionSummary | task_type | Retrieval finishes |
+| app.ai.model.tokens | Counter | direction, model_family | Provider usage confirmed |
+| app.ai.model.cost.amount | DistributionSummary | task_type, model_family, currency | Cost sample for one model call per pricing version |
+| app.ai.eval.run.inflight | Gauge | run_mode | Run in progress |
 
-Các tên này là custom meter của lab. Trước khi viết PromQL, mở endpoint scrape và xác minh tên Prometheus thực tế do Micrometer registry tạo ra.
+These are lab-specific custom meters. Before writing PromQL, inspect the scrape endpoint and confirm exact Prometheus metric names generated by your Micrometer registry.
 
-### 9.2. Quy tắc labels
+### 9.2. Label Rules
 
-Chỉ dùng tập giá trị nhỏ và được allowlist:
+Use only small allowlisted value sets:
 
-- mode: offline, online_sample.
-- task_type: policy_question, order_lookup, unsupported_question, general_chat, other.
-- criterion: relevance, groundedness, fact_check, tool_selection, retrieval, task_success, other.
-- verdict: pass, fail, inconclusive, not_applicable, skipped.
-- outcome: success, error, timeout, cancelled.
-- evaluator: rule_based, model_judge, human, other.
+- `mode`: `offline`, `online_sample`.
+- `task_type`: `policy_question`, `order_lookup`, `unsupported_question`, `general_chat`, `other`.
+- `criterion`: `relevance`, `groundedness`, `fact_check`, `tool_selection`, `retrieval`, `task_success`, `other`.
+- `verdict`: `pass`, `fail`, `inconclusive`, `not_applicable`, `skipped`.
+- `outcome`: `success`, `error`, `timeout`, `cancelled`.
+- `evaluator`: `rule_based`, `model_judge`, `human`, `other`.
 
-Không dùng run_id, case_id, user_id, conversation_id, order_id, prompt text, answer text, exception message hoặc trace_id làm metric labels. Lưu các reference này ở result store hoặc trace attributes đã scrub.
+Never use `run_id`, `case_id`, `user_id`, `conversation_id`, `order_id`, prompt text, answer text, exception message, or `trace_id` as metric labels. Keep those references in the result store or scrubbed trace attributes.
 
-### 9.3. Custom Observation boundaries
+### 9.3. Custom Observation Boundaries
 
-Tạo Observation riêng cho những bước nghiệp vụ chưa được Spring AI instrumentation bao phủ:
+Create dedicated `Observation` spans for business steps not yet covered by Spring AI instrumentation:
 
-- evaluation.run.
-- evaluation.case.
-- evaluation.criterion.
-- business.verification.
+- `evaluation.run`.
+- `evaluation.case`.
+- `evaluation.criterion`.
+- `business.verification`.
 
-Giữ span names ổn định. Low-cardinality attributes gồm task_type, criterion, evaluator và outcome. Trace ID/run reference chỉ dùng để liên kết evidence; không copy vào metric tags.
+Keep span names stable. Low-cardinality attributes include `task_type`, `criterion`, `evaluator`, and `outcome`. Trace IDs/run references are only for linking evidence; never copy them into metric tags.
 
 ### 9.4. Correlation
 
-Một task nên có trace context xuyên suốt:
+A task should carry end-to-end trace context:
 
 ~~~text
 evaluation runner
@@ -467,13 +467,13 @@ evaluation runner
   -> business verification
 ~~~
 
-Trace cần cho phép nhìn thấy component nào chậm, lỗi hoặc bị retry. Log nên có trace ID và task reference opaque để tìm record. Không log token/key, authorization header hoặc nội dung người dùng không cần thiết.
+Traces should reveal which component was slow, failed, or retried. Logs should include trace ID and an opaque task reference to locate records. Never log tokens/keys, authorization headers, or unnecessary user content.
 
-## 10. Cấu hình Prometheus và Grafana
+## 10. Configuring Prometheus and Grafana
 
-### 10.1. Expose Actuator metrics trong profile lab
+### 10.1. Exposing Actuator Metrics in the Lab Profile
 
-Ví dụ cấu hình Spring Boot:
+Example Spring Boot configuration:
 
 ~~~yaml
 management:
@@ -489,9 +489,9 @@ management:
       application: spring-ai-eval-lab
 ~~~
 
-Đây là cấu hình minh họa. Cần dependency Actuator và Prometheus registry phù hợp với phiên bản Spring Boot/Micrometer. Chỉ expose endpoint metrics trong network lab hoặc môi trường đã kiểm soát truy cập.
+This is illustrative. Include Actuator and Prometheus registry dependencies matching your Spring Boot/Micrometer versions. Expose metrics endpoints only inside the lab network or an access-controlled environment.
 
-### 10.2. Prometheus scrape job
+### 10.2. Prometheus Scrape Job
 
 ~~~yaml
 scrape_configs:
@@ -501,40 +501,40 @@ scrape_configs:
       - targets: ["spring-ai-app:8080"]
 ~~~
 
-Tên host/port phải khớp network Compose. Không expose Actuator management endpoints công khai chỉ để Prometheus scrape.
+Host/port must match the Compose network. Never expose Actuator management endpoints publicly just so Prometheus can scrape them.
 
-### 10.3. Dashboard panels
+### 10.3. Dashboard Panels
 
-Tạo dashboard folder riêng cho lab, gồm:
+Create a dedicated lab dashboard folder containing:
 
-- Application health và scrape health.
+- Application health and scrape health.
 - Request/model/tool/retrieval latency.
-- Tool execution outcome.
-- Evaluation coverage và verdict distribution.
-- Score distribution theo criterion.
-- Evaluator timeout/error và duration.
-- Task verified outcome.
+- Tool execution outcomes.
+- Evaluation coverage and verdict distribution.
+- Score distribution per criterion.
+- Evaluator timeouts/errors and duration.
+- Verified task outcomes.
 - Token usage/cost.
 
-Panel quality luôn phải hiển thị numerator, denominator và coverage. Nếu query rỗng, hiển thị No data/N/A thay vì tự chuyển thành 0.
+Quality panels must always show numerator, denominator, and coverage. If a query returns empty, display `No data`/`N/A` instead of coercing to 0.
 
-### 10.4. Snapshot evidence
+### 10.4. Snapshot Evidence
 
-Trước khi cleanup:
+Before cleanup:
 
-1. Export dashboard JSON hoặc panel query definitions.
-2. Lưu query result cùng time range và timezone.
-3. Lưu raw scrape snapshot để xác minh meter names/tags.
-4. Lưu trạng thái Prometheus targets.
-5. Lưu trace index có trace references và summary.
+1. Export dashboard JSON or panel query definitions.
+2. Save query results alongside time range and timezone.
+3. Save a raw scrape snapshot to verify meter names/tags.
+4. Save Prometheus target health status.
+5. Save the trace index containing trace references and summaries.
 
-Screenshot hữu ích cho review, nhưng không thay thế raw JSON/CSV và manifest có thể kiểm tra.
+Screenshots help during review, but they do not replace verifiable raw JSON/CSV and manifests.
 
-## 11. PromQL dùng trong lab
+## 11. PromQL Used in the Lab
 
-Các truy vấn sau giả định meter names được export theo quy ước Micrometer Prometheus phổ biến. Xác minh bằng scrape snapshot trước khi sử dụng.
+The queries below assume meters are exported under common Micrometer Prometheus conventions. Verify them against your scrape snapshot before use.
 
-### 11.1. Evaluation verdict counts
+### 11.1. Evaluation Verdict Counts
 
 ~~~promql
 sum by (mode, task_type, criterion, verdict) (
@@ -542,9 +542,9 @@ sum by (mode, task_type, criterion, verdict) (
 )
 ~~~
 
-Đây là số case-criterion được chốt theo verdict trong một giờ, không phải số logical tasks. Một case có nhiều criteria tạo nhiều criterion completions.
+This counts finalized case-criteria by verdict over one hour, not logical tasks. One case with multiple criteria generates multiple criterion completions.
 
-### 11.2. PASS rate trên verdict có kết luận
+### 11.2. PASS Rate Over Decided Verdicts
 
 ~~~promql
 sum by (mode, task_type, criterion) (
@@ -556,9 +556,9 @@ sum by (mode, task_type, criterion) (
 )
 ~~~
 
-Mẫu số chỉ gồm PASS và FAIL. INCONCLUSIVE, NOT_APPLICABLE và SKIPPED phải được báo riêng. Nếu không có decided cases, panel phải thể hiện N/A/no evaluated criteria.
+The denominator includes only `PASS` and `FAIL`. `INCONCLUSIVE`, `NOT_APPLICABLE`, and `SKIPPED` must be reported separately. When there are zero decided cases, panels must display `N/A`/no evaluated criteria.
 
-### 11.3. Evaluator execution error rate
+### 11.3. Evaluator Execution Error Rate
 
 ~~~promql
 sum by (evaluator) (
@@ -570,11 +570,11 @@ sum by (evaluator) (
 )
 ~~~
 
-Tỷ lệ này đo độ tin cậy của evaluator, không phải chất lượng câu trả lời.
+This rate measures evaluator reliability, not answer quality.
 
-### 11.4. Mean quality score
+### 11.4. Mean Quality Score
 
-Với DistributionSummary:
+With a `DistributionSummary`:
 
 ~~~promql
 sum by (mode, task_type, criterion) (
@@ -586,11 +586,11 @@ sum by (mode, task_type, criterion) (
 )
 ~~~
 
-Mean score phải được đọc cùng sample count, verdict mix và coverage. Mean không cho biết phân bố tail.
+Mean scores must be read alongside sample count, verdict mix, and coverage. Averages do not reveal tail distributions.
 
-### 11.5. p95 evaluator duration
+### 11.5. p95 Evaluator Duration
 
-Nếu Timer histogram được bật:
+When Timer histograms are enabled:
 
 ~~~promql
 histogram_quantile(
@@ -601,9 +601,9 @@ histogram_quantile(
 )
 ~~~
 
-Giữ outcome để phân biệt thời gian success, timeout và error. Xác minh bucket được cấu hình và export.
+Preserve `outcome` to distinguish duration across success, timeout, and error. Confirm buckets are configured and exported.
 
-### 11.6. Tool execution error rate
+### 11.6. Tool Execution Error Rate
 
 ~~~promql
 sum by (tool_family) (
@@ -615,9 +615,9 @@ sum by (tool_family) (
 )
 ~~~
 
-Tool error không đồng nghĩa business task failed; retry hoặc fallback có thể vẫn hoàn tất tác vụ.
+A tool error does not automatically mean the business task failed; retries or fallbacks may still complete the task.
 
-### 11.7. Task verified success rate
+### 11.7. Task Verified Success Rate
 
 ~~~promql
 sum by (task_type) (
@@ -631,11 +631,11 @@ sum by (task_type) (
 )
 ~~~
 
-Chỉ dùng terminal outcomes làm denominator. Nếu outcome đến trễ, phải dùng mature cohort hoặc tính trong result store/warehouse; hai Counter theo cửa sổ rate không tự bảo đảm cùng một task cohort.
+Use only terminal outcomes in the denominator. If outcomes arrive late, use a mature cohort or compute in the result store/warehouse; two rate-windowed counters do not automatically share the exact same task cohort.
 
-### 11.8. Cost per verified success
+### 11.8. Cost per Verified Success
 
-Nếu cost và outcome đã được phân bổ theo cùng cohort/time attribution và cùng currency:
+When cost and outcome share the same cohort/time attribution and currency:
 
 ~~~promql
 sum by (task_type, currency) (
@@ -648,33 +648,33 @@ sum by (task_type) (
 )
 ~~~
 
-DistributionSummary ghi một sample cost cho mỗi model call; Prometheus sum là tổng cost tích lũy. Vector matching giữ riêng từng currency trong kết quả, không cộng các currency với nhau. Query chỉ là ví dụ khi cost đã được quy về task_type và cùng cohort với outcome. Nếu model cost được ghi ở call time nhưng verified success đến sau, numerator/denominator có thể lệch cohort. Với phân bổ chính xác, join theo task ở result store/warehouse rồi tạo summary metric.
+`DistributionSummary` records one cost sample per model call; Prometheus `_sum` is cumulative cost. Vector matching keeps each currency separate in the output without summing different currencies together. This query is illustrative only when cost is already attributed to `task_type` and aligned with the outcome cohort. If model cost is recorded at call time while `verified_success` arrives later, numerator and denominator can drift out of cohort. For exact attribution, join by task in the result store/warehouse and emit summary metrics from there.
 
-## 12. Thực hiện baseline run
+## 12. Executing the Baseline Run
 
-Baseline là mốc so sánh. Chạy theo checklist và lưu log từng bước.
+The baseline is the reference benchmark. Follow the checklist and log every step.
 
 ### 12.1. Preflight
 
-Trước khi chạy:
+Before running:
 
-- [ ] Git working tree và commit/revision được ghi nhận.
-- [ ] JDK/build tool/dependency versions đã pin.
-- [ ] Profile lab đang active.
-- [ ] Secrets đến từ environment/secret store, không nằm trong file evidence.
-- [ ] Compose project, DB/schema và vector namespace là riêng cho lab.
-- [ ] Dataset schema hợp lệ và checksum đã tạo.
-- [ ] Policy corpus/index version đã ghi.
-- [ ] Tool fixture service trả đúng dữ liệu mong đợi.
-- [ ] Prometheus scrape target UP.
-- [ ] Tracing exporter nhận được test span.
-- [ ] Dashboard query trả dữ liệu health/metrics.
+- [ ] Git working tree and commit/revision are recorded.
+- [ ] JDK/build tool/dependency versions are pinned.
+- [ ] Lab profile is active.
+- [ ] Secrets come from environment/secret store, not evidence files.
+- [ ] Compose project, DB/schema, and vector namespace are dedicated to the lab.
+- [ ] Dataset schema is valid and checksums are generated.
+- [ ] Policy corpus/index version is recorded.
+- [ ] Tool fixture service returns expected data.
+- [ ] Prometheus scrape target is UP.
+- [ ] Tracing exporter receives a test span.
+- [ ] Dashboard queries return health/metrics data.
 
-Nếu một check bắt buộc thất bại, dừng run và ghi lý do. Không bắt đầu baseline khi telemetry hoặc fixture chưa sẵn sàng.
+If any mandatory check fails, abort the run and document the reason. Never start a baseline while telemetry or fixtures are unready.
 
-### 12.2. Tạo manifest trước khi chạy
+### 12.2. Generating the Manifest Before Running
 
-Ví dụ run-manifest.json:
+Example `run-manifest.json`:
 
 ~~~json
 {
@@ -714,11 +714,11 @@ Ví dụ run-manifest.json:
 }
 ~~~
 
-Các giá trị là ví dụ. Manifest không được chứa API key, password, raw prompt hay customer data. Nếu provider không hỗ trợ pin version hoặc seed, ghi rõ alias/config thực tế và giới hạn tái lập.
+Values are examples. The manifest must never contain API keys, passwords, raw prompts, or customer data. If the provider does not support version pinning or seeds, explicitly record the active alias/config and reproducibility limitations.
 
-### 12.3. Chạy runner
+### 12.3. Running the Runner
 
-Một lab application có thể cung cấp endpoint nội bộ hoặc command riêng để chạy dataset. Ví dụ HTTP contract minh họa:
+A lab application may expose an internal endpoint or CLI command to execute the dataset. Illustrative HTTP contract:
 
 ~~~json
 {
@@ -735,99 +735,99 @@ $body = Get-Content -Raw .\lab\run-request.json
 Invoke-RestMethod -Method Post -Uri http://localhost:8080/internal/evaluations/runs -ContentType "application/json" -Body $body
 ~~~
 
-Endpoint trên là endpoint do lab app tự xây dựng, không phải endpoint mặc định của Spring AI. Có thể thay bằng CLI runner của project; cần giữ cùng input/output contract.
+This endpoint is built by the lab app, not a default Spring AI endpoint. You may replace it with a project CLI runner while keeping the same input/output contract.
 
-### 12.4. Theo dõi run
+### 12.4. Monitoring the Run
 
-Trong lúc chạy, kiểm tra:
+During execution, check:
 
-- Số case started/completed.
-- Evaluator execution outcome.
+- Started/completed case counts.
+- Evaluator execution outcomes.
 - Tool/model/retrieval errors.
-- Run in-flight và queue depth.
+- In-flight runs and queue depth.
 - Prometheus target health.
 - Trace sampling/export success.
-- Provider rate limit/quota.
+- Provider rate limits/quotas.
 
-Không chỉ đợi runner kết thúc rồi mới xem metrics. Nếu telemetry mất giữa run, report cần ghi partial coverage.
+Do not simply wait until the runner finishes to inspect metrics. If telemetry drops mid-run, the report must record partial coverage.
 
-### 12.5. Chốt baseline
+### 12.5. Finalizing the Baseline
 
-Sau khi runner kết thúc:
+After the runner finishes:
 
-1. Đợi tất cả async evaluator jobs hoàn tất hoặc chuyển trạng thái terminal.
-2. Xác minh expected cases và completed cases.
-3. Đối chiếu result store với metric counts.
-4. Kiểm tra evaluator timeout/error.
-5. Tạo summary và export raw case results.
-6. Lưu trace references và scrape snapshot.
-7. Ghi finished_at, duration và run status vào manifest.
+1. Wait for all async evaluator jobs to finish or reach terminal states.
+2. Reconcile expected cases vs. completed cases.
+3. Reconcile the result store against metric counts.
+4. Check evaluator timeouts/errors.
+5. Generate the summary and export raw case results.
+6. Save trace references and scrape snapshots.
+7. Write `finished_at`, duration, and run status into the manifest.
 
-Không đánh dấu baseline complete nếu có case pending mà chưa công bố coverage.
+Never mark a baseline complete while cases remain pending without disclosing coverage.
 
-## 13. Chạy candidate và so sánh công bằng
+## 13. Running the Candidate and Comparing Fairly
 
-Candidate là phiên bản có thay đổi được kiểm tra, ví dụ prompt template hoặc model. Giữ mọi điều kiện khác cố định nếu muốn quy kết tác động cho biến đó.
+The candidate is the version carrying the change under test, such as a prompt template or model. Hold every other condition constant if you want to attribute impact to that variable.
 
-### 13.1. Chỉ thay một nhóm biến
+### 13.1. Change Only One Variable Group
 
-Ví dụ prompt experiment:
+Prompt experiment example:
 
-| Thành phần | Baseline | Candidate |
+| Component | Baseline | Candidate |
 | --- | --- | --- |
-| Dataset | support-eval v1.2.0 | Cùng version |
-| Rubric/evaluator | rubric-3/evaluators-2 | Cùng version |
-| Answer model | pinned-model-A | Cùng model |
+| Dataset | support-eval v1.2.0 | Same version |
+| Rubric/evaluator | rubric-3/evaluators-2 | Same version |
+| Answer model | pinned-model-A | Same model |
 | Prompt | support-prompt-7 | support-prompt-8 |
-| Embedding/index | policy-index-3 | Cùng index |
-| Tool fixtures | orders-fixture-4 | Cùng fixture |
-| Sampling | 100% offline cases | Cùng policy |
+| Embedding/index | policy-index-3 | Same index |
+| Tool fixtures | orders-fixture-4 | Same fixture |
+| Sampling | 100% offline cases | Same policy |
 
-Nếu mục tiêu là model comparison, đổi model nhưng giữ prompt/rubric/dataset và các thành phần còn lại càng ổn định càng tốt.
+If the goal is model comparison, change the model while holding prompt/rubric/dataset and all other components as constant as possible.
 
-### 13.2. Chạy lại đúng dataset
+### 13.2. Re-Run the Exact Dataset
 
-Candidate phải chạy cùng case set và cùng ordering nếu runner có thể giữ thứ tự. Nếu case bị skip hoặc evaluator unavailable, lưu trạng thái đó; không xóa case khỏi denominator âm thầm.
+The candidate must run the same case set and ordering if the runner preserves order. If a case is skipped or an evaluator is unavailable, record that status; never silently remove cases from the denominator.
 
-### 13.3. Comparison table
+### 13.3. Comparison Table
 
-| Metric | Baseline | Candidate | Chênh lệch | Diễn giải |
+| Metric | Baseline | Candidate | Delta | Interpretation |
 | --- | ---: | ---: | ---: | --- |
-| Completed cases | 100 | 100 | 0 | Coverage đủ |
-| Relevance PASS | 92% | 95% | +3 pp | Tăng |
-| Groundedness PASS | 96% | 91% | -5 pp | Regression cần điều tra |
-| Tool selection accuracy | 98% | 98% | 0 pp | Không đổi |
-| Evaluator error rate | 1% | 1% | 0 pp | Cùng availability |
-| p95 task duration | 2.8 s | 3.1 s | +0.3 s | Chậm hơn |
-| Cost per verified success | 0.012 | 0.011 | -8.3% | Giảm nếu cùng currency/cohort |
+| Completed cases | 100 | 100 | 0 | Full coverage |
+| Relevance PASS | 92% | 95% | +3 pp | Improved |
+| Groundedness PASS | 96% | 91% | -5 pp | Regression needing investigation |
+| Tool selection accuracy | 98% | 98% | 0 pp | Unchanged |
+| Evaluator error rate | 1% | 1% | 0 pp | Same availability |
+| p95 task duration | 2.8 s | 3.1 s | +0.3 s | Slower |
+| Cost per verified success | 0.012 | 0.011 | -8.3% | Lower if same currency/cohort |
 
-Các số liệu chỉ minh họa. pp là percentage points. Luôn ghi numerator/denominator và sample size bên cạnh tỷ lệ.
+Numbers are illustrative. `pp` stands for percentage points. Always report numerator/denominator and sample size alongside percentages.
 
-### 13.4. Không gộp verdict và evaluator status
+### 13.4. Never Merge Verdicts and Evaluator Status
 
-Report cần có ít nhất:
+Reports must distinguish at least:
 
-- PASS.
-- FAIL.
-- INCONCLUSIVE.
-- NOT_APPLICABLE.
-- SKIPPED.
-- EVALUATOR_TIMEOUT/ERROR.
-- NOT_COMPLETED/PENDING.
+- `PASS`.
+- `FAIL`.
+- `INCONCLUSIVE`.
+- `NOT_APPLICABLE`.
+- `SKIPPED`.
+- `EVALUATOR_TIMEOUT`/`ERROR`.
+- `NOT_COMPLETED`/`PENDING`.
 
-Quality pass rate dùng mẫu số đã định nghĩa (thường PASS + FAIL). Evaluation coverage cho biết bao nhiêu ca được chấm; evaluator error rate cho biết khả năng chạy judge. Không dùng một tỷ lệ để thay thế tất cả.
+Quality pass rate uses a defined denominator (typically `PASS + FAIL`). Evaluation coverage shows how many cases were graded; evaluator error rate reflects judge reliability. Never use a single percentage to stand in for all three.
 
-### 13.5. Đọc score distribution
+### 13.5. Reading Score Distributions
 
-Mean score tăng không đảm bảo mọi nhóm đều tốt hơn. Xem histogram/SLO buckets, p50/p90 nếu histogram phù hợp, tỷ lệ score dưới ngưỡng và breakdown theo task_type/criterion. Với dataset nhỏ, đọc case-level diffs và evidence thay vì dựa vào quantile không ổn định.
+A higher mean score does not guarantee every subgroup improved. Inspect histograms/SLO buckets, p50/p90 when histograms fit, the share of scores below threshold, and breakdowns by `task_type`/`criterion`. On small datasets, read case-level diffs and evidence instead of relying on noisy quantiles.
 
-## 14. Tạo report và lưu evidence pack
+## 14. Generating the Report and Saving the Evidence Pack
 
-Evidence pack cần đủ thông tin để reviewer kiểm tra kết luận mà không cần tin vào một screenshot.
+The evidence pack must give reviewers enough information to verify conclusions without trusting a single screenshot.
 
-### 14.1. Summary schema
+### 14.1. Summary Schema
 
-Ví dụ summary.json:
+Example `summary.json`:
 
 ~~~json
 {
@@ -861,38 +861,38 @@ Ví dụ summary.json:
 }
 ~~~
 
-Các số liệu minh họa. Summary phải phân biệt case count với case-criterion count; một case có nhiều criteria không được tính thành nhiều logical tasks. Coverage formula và denominator phải ghi rõ trong report.
+Numbers are illustrative. Summaries must distinguish case counts from case-criterion counts; one case with multiple criteria must not be counted as multiple logical tasks. Coverage formulas and denominators must be stated explicitly in the report.
 
-Với offline run, một cách tính đơn giản là:
+For an offline run, a simple formula is:
 
 \[
 \text{Case completion coverage}
-=\frac{\text{Selected cases có terminal run status}}
+=\frac{\text{Selected cases with terminal run status}}
 {\text{Selected cases}}
 \]
 
-Nếu đánh giá từng criterion riêng, tính criterion coverage tương tự trên số case-criterion được chọn. Không chia criterion completions cho logical cases expected. Nếu có sampling, ghi cả selected/eligible rate và completed/selected coverage.
+When evaluating criteria individually, compute criterion coverage analogously over selected case-criteria. Never divide criterion completions by expected logical cases. When sampling is used, report both `selected/eligible` rate and `completed/selected` coverage.
 
-### 14.2. Comparison report
+### 14.2. Comparison Report
 
-comparison.md nên có:
+`comparison.md` should include:
 
-1. Mục tiêu và giả thuyết thí nghiệm.
-2. Biến được thay đổi và biến được giữ cố định.
+1. Experiment objective and hypothesis.
+2. Variable changed and variables held fixed.
 3. Dataset/rubric/model/prompt/index/evaluator versions.
-4. Expected, started, completed, pending và skipped counts.
-5. Verdict distribution và score distribution theo criterion.
-6. Business outcomes và operational metrics.
+4. Expected, started, completed, pending, and skipped counts.
+5. Verdict distribution and score distribution per criterion.
+6. Business outcomes and operational metrics.
 7. Evaluator availability/coverage.
-8. Case-level regression/gain kèm evidence reference.
-9. Quality gate result và lý do.
-10. Giới hạn, non-determinism và quyết định tiếp theo.
+8. Case-level regressions/gains with evidence references.
+9. Quality gate result and rationale.
+10. Limitations, non-determinism, and next decision.
 
-### 14.3. Evidence manifest
+### 14.3. Evidence Manifest
 
-Thêm thông tin hoàn tất:
+Add completion metadata:
 
-- started_at và finished_at UTC.
+- `started_at` and `finished_at` UTC.
 - duration.
 - runner version.
 - application revision.
@@ -900,14 +900,14 @@ Thêm thông tin hoàn tất:
 - retrieval corpus/index/chunking versions.
 - tool fixture version.
 - expected/completed/pending counts.
-- evidence file list và checksum.
-- cleanup scope và cleanup status.
+- evidence file list and checksums.
+- cleanup scope and cleanup status.
 
-Không đưa secret value, access token, connection string hoặc raw personal data vào manifest.
+Never put secret values, access tokens, connection strings, or raw personal data into the manifest.
 
-### 14.4. Trace index
+### 14.4. Trace Index
 
-trace-index.json có thể map case ID sang trace reference và một vài span names/durations đã scrub:
+`trace-index.json` can map case IDs to trace references and scrubbed span names/durations:
 
 ~~~json
 {
@@ -922,15 +922,15 @@ trace-index.json có thể map case ID sang trace reference và một vài span 
 }
 ~~~
 
-Nếu tracing backend giữ trace lâu hơn evidence pack, có thể lưu trace reference và retention expiry thay vì export toàn bộ trace. Xác minh quyền truy cập trước khi chia sẻ trace URL.
+If the tracing backend retains traces longer than the evidence pack, store the trace reference and retention expiry rather than exporting full traces. Verify access permissions before sharing trace URLs.
 
-## 15. Checksum và xác minh evidence
+## 15. Checksums and Evidence Verification
 
-Checksum giúp phát hiện file bị thay đổi sau khi đóng gói. Nó không chứng minh nội dung đúng; nội dung vẫn cần review.
+Checksums detect file modification after packaging. They do not prove content correctness; content still requires human review.
 
-### 15.1. Tạo SHA-256 trên Windows PowerShell
+### 15.1. Generating SHA-256 on Windows PowerShell
 
-Ví dụ chạy từ thư mục evidence:
+Example run from the evidence directory:
 
 ~~~powershell
 $evidenceRoot = (Resolve-Path .).Path
@@ -938,17 +938,17 @@ $checksumFile = Join-Path $evidenceRoot "checksums.sha256"
 Get-ChildItem -File -Recurse | Where-Object { $_.FullName -ne $checksumFile } | Sort-Object FullName | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path.Substring($evidenceRoot.Length + 1))" } | Set-Content -Encoding ascii $checksumFile
 ~~~
 
-Lệnh này tạo checksum cho file hiện có trong evidence tree và loại chính file checksum khỏi phép tính. Nếu chạy lại sau khi đã có checksum, file cũ sẽ bị loại và được ghi lại.
+This generates checksums for existing files in the evidence tree while excluding the checksum file itself. If re-run after a checksum file already exists, the old file is excluded and regenerated.
 
-### 15.2. Tạo SHA-256 trên Linux/macOS
+### 15.2. Generating SHA-256 on Linux/macOS
 
 ~~~bash
 find . -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 sha256sum > checksums.sha256
 ~~~
 
-Đảm bảo lệnh chạy tại root của evidence pack. Nếu môi trường không có sort -z hoặc sha256sum, dùng công cụ checksum tương đương và ghi rõ trong manifest.
+Run this from the root of the evidence pack. If the environment lacks `sort -z` or `sha256sum`, use an equivalent checksum tool and note it in the manifest.
 
-### 15.3. Verify checksum
+### 15.3. Verifying Checksums
 
 Windows PowerShell:
 
@@ -963,46 +963,46 @@ Linux/macOS:
 sha256sum -c checksums.sha256
 ~~~
 
-Đọc file list và xác minh các file quan trọng có mặt. Không chỉ kiểm tra checksum file; kiểm tra manifest tham chiếu đúng dataset, report và result files.
+Inspect the file list and verify critical files are present. Do not check only the checksum file; verify the manifest references the right dataset, report, and result files.
 
-### 15.4. Evidence retention
+### 15.4. Evidence Retention
 
-Giữ evidence ở nơi có quyền truy cập và retention phù hợp. Nếu evidence chứa trace references hoặc model outputs, áp dụng cùng privacy/access policy như nguồn dữ liệu. Đừng gửi evidence pack qua kênh công khai chỉ vì đã scrub một phần.
+Store evidence in a location with proper access controls and retention. If evidence contains trace references or model outputs, apply the same privacy/access policy as the underlying data source. Never post an evidence pack in a public channel merely because it was partially scrubbed.
 
-## 16. Dọn dữ liệu lab an toàn
+## 16. Safely Cleaning Up Lab Data
 
-Cleanup là một bước của lab, không phải thao tác tùy tiện sau cùng. Mục tiêu là xóa runtime data của đúng lab sau khi evidence đã được xác minh.
+Cleanup is a formal step of the lab, not an ad-hoc afterthought. The goal is removing only this lab's runtime data after verifying the evidence.
 
-### 16.1. Phân loại trước khi xóa
+### 16.1. Classifying Before Deleting
 
-| Resource | Ví dụ | Hành động |
+| Resource | Example | Action |
 | --- | --- | --- |
-| Evidence pack | Manifest, report, results, checksums | Giữ theo retention policy |
-| Input fixtures | Synthetic dataset, policy corpus, order fixtures | Giữ source-controlled copy hoặc xóa bản runtime |
-| Runtime database | Run rows, temporary task rows | Xóa schema/database lab |
-| Vector index | Lab namespace/collection | Xóa đúng namespace lab |
-| Object storage | Lab prefix | Xóa đúng prefix |
-| Containers/networks | Compose project lab | Dừng và xóa |
-| Volumes | Lab-only Postgres/Prometheus data | Xóa nếu không cần giữ |
-| Grafana runtime | Lab folder/dashboard | Export dashboard rồi xóa folder lab nếu cần |
-| Secrets | Temporary env file/token | Revoke/expire và xóa file local |
+| Evidence pack | Manifest, report, results, checksums | Retain per retention policy |
+| Input fixtures | Synthetic dataset, policy corpus, order fixtures | Keep source-controlled copy or delete runtime copy |
+| Runtime database | Run rows, temporary task rows | Drop lab schema/database |
+| Vector index | Lab namespace/collection | Delete exact lab namespace |
+| Object storage | Lab prefix | Delete exact prefix |
+| Containers/networks | Lab Compose project | Stop and remove |
+| Volumes | Lab-only Postgres/Prometheus data | Remove if retention unnecessary |
+| Grafana runtime | Lab folder/dashboard | Export dashboard then delete lab folder if needed |
+| Secrets | Temporary env file/token | Revoke/expire and delete local file |
 
-### 16.2. Thứ tự cleanup
+### 16.2. Cleanup Order
 
-1. Chốt run: không còn evaluator job, task hoặc queue message đang chạy.
-2. Export report, results, scrape snapshots, dashboard definitions và trace index.
-3. Tạo checksum và verify evidence.
-4. Ghi danh sách resource có prefix/namespace lab.
-5. Xóa lab vector namespace và object prefix.
-6. Xóa lab database/schema hoặc truncate đúng các bảng lab.
-7. Xóa Grafana folder/runtime data sau khi export dashboard.
-8. Dừng và xóa Compose project/volumes lab.
-9. Revoke/expire temporary credentials và xóa secret file.
-10. Kiểm tra evidence pack vẫn còn và checksum vẫn hợp lệ.
+1. Finalize the run: ensure zero evaluator jobs, tasks, or queue messages remain active.
+2. Export report, results, scrape snapshots, dashboard definitions, and trace index.
+3. Generate checksums and verify evidence.
+4. List resources carrying the lab prefix/namespace.
+5. Delete the lab vector namespace and object prefix.
+6. Drop the lab database/schema or truncate only lab tables.
+7. Delete Grafana folder/runtime data after exporting dashboards.
+8. Stop and remove the lab Compose project/volumes.
+9. Revoke/expire temporary credentials and remove secret files.
+10. Verify the evidence pack remains intact and checksums still pass.
 
-### 16.3. Xóa Docker Compose project
+### 16.3. Removing the Docker Compose Project
 
-Chỉ chạy khi đã xác minh Compose project name là đúng project lab và evidence đã được lưu:
+Run only after verifying the Compose project name matches the lab project and evidence is saved:
 
 ~~~powershell
 docker compose -p spring-ai-eval-lab -f compose.lab.yml ps
@@ -1010,22 +1010,22 @@ docker compose -p spring-ai-eval-lab -f compose.lab.yml down --volumes --remove-
 docker compose -p spring-ai-eval-lab -f compose.lab.yml ps
 ~~~
 
-Tùy chọn volumes xóa các volume thuộc project Compose đó. Không chạy lệnh này nếu project name được dùng chung hoặc file Compose trỏ đến external/shared volumes. Xem output của config/ps và xác nhận volume ownership trước khi xóa.
+The `--volumes` option deletes volumes owned by that Compose project. Never run this if the project name is shared or the Compose file mounts external/shared volumes. Check `config`/`ps` output and confirm volume ownership before deleting.
 
-### 16.4. Xóa vector namespace và database
+### 16.4. Deleting Vector Namespaces and Databases
 
-Dùng API/admin command riêng của vector store hoặc database để xóa đúng namespace/schema lab. Trước khi thực hiện, kiểm tra:
+Use the vector store or database admin API/CLI to delete only the lab namespace/schema. Before executing, check:
 
-- Namespace bắt đầu bằng prefix lab đã định.
-- Database/schema owner là lab.
-- Không có collection/volume dùng chung.
-- Evidence và source fixtures đã được lưu.
+- Namespace starts with the designated lab prefix.
+- Database/schema owner is the lab.
+- No shared collections/volumes exist.
+- Evidence and source fixtures are already saved.
 
-Không dùng lệnh DROP DATABASE hoặc delete collection với tên lấy từ biến môi trường chưa validate. Trong script cleanup, allowlist project/database/namespace cụ thể và dừng nếu giá trị không khớp.
+Never execute `DROP DATABASE` or delete-collection commands with names read from unvalidated environment variables. In cleanup scripts, allowlist specific project/database/namespace names and abort if values mismatch.
 
-### 16.5. Cleanup report
+### 16.5. Cleanup Report
 
-Ghi cleanup-report.md:
+Write `cleanup-report.md`:
 
 ~~~text
 Run: lab-run-20261127-baseline
@@ -1040,170 +1040,170 @@ Evidence pack: retained at approved location
 Unresolved resources: none
 ~~~
 
-Thay nội dung ví dụ bằng kết quả thực tế. Nếu một resource không thể xóa, ghi tên, owner, lý do và bước tiếp theo; không báo cleanup complete khi chưa xác minh.
+Replace example text with real outcomes. If a resource cannot be deleted, record its name, owner, reason, and next step; never report cleanup complete without verifying.
 
-### 16.6. Kiểm tra sau cleanup
+### 16.6. Post-Cleanup Checklist
 
-- [ ] Không còn container/network/volume thuộc lab Compose project.
-- [ ] Lab vector namespace không còn.
-- [ ] Lab database/schema hoặc runtime records đã được xóa.
-- [ ] Lab object prefix không còn.
-- [ ] Temporary credentials đã revoked/expired.
-- [ ] Không còn file secret trong workspace/evidence.
-- [ ] Evidence pack vẫn tồn tại.
-- [ ] SHA-256 verification vẫn PASS.
+- [ ] Zero containers/networks/volumes remain from the lab Compose project.
+- [ ] Lab vector namespace is gone.
+- [ ] Lab database/schema or runtime records are deleted.
+- [ ] Lab object prefix is gone.
+- [ ] Temporary credentials are revoked/expired.
+- [ ] Zero secret files remain in workspace/evidence.
+- [ ] Evidence pack remains intact.
+- [ ] SHA-256 verification still PASSES.
 
-Không xóa source-controlled dataset hoặc code fixture chỉ để dọn runtime data.
+Never delete source-controlled datasets or code fixtures just to clean up runtime data.
 
 ## 17. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Evaluation coverage thấp | Runner crash, evaluator timeout, queue backlog | Expected/started/completed counts, evaluator outcome, queue |
-| PASS rate tăng bất thường | Nhiều case chưa được chấm bị loại khỏi mẫu số | Coverage, pending/skipped/inconclusive |
-| Metric query rỗng | Scrape lỗi, meter lazy, tên/label sai, chưa đủ samples | Raw exposition, target UP, registry meter list |
-| Trace không liên kết được case | Context propagation mất hoặc trace sampling | Trace exporter, propagation headers, trace index |
-| Baseline/candidate lệch quá lớn | Dataset/index/rubric/model mix không giống nhau | Manifest diff và checksums |
-| Retrieval recall giảm | Corpus/index/chunking/embedding/top-k thay đổi | Index version, fixture, ground truth |
-| Tool success nhưng task fail | Tool response chưa chứng minh business postcondition | Source-of-truth verification và task event |
-| Cost per success bằng N/A | Không có verified success hoặc cost attribution thiếu | Numerator, denominator, cohort, currency |
-| Cleanup để sót volume | Volume external/shared hoặc project name sai | Compose config, labels và volume ownership |
+| Low evaluation coverage | Runner crash, evaluator timeout, queue backlog | Expected/started/completed counts, evaluator outcomes, queues |
+| Suspiciously high PASS rate | Many ungraded cases dropped from denominator | Coverage, pending/skipped/inconclusive counts |
+| Empty metric query | Scrape error, lazy meter, wrong name/label, too few samples | Raw exposition, target UP, registry meter list |
+| Trace cannot link to case | Lost context propagation or trace sampling | Trace exporter, propagation headers, trace index |
+| Huge baseline/candidate gap | Dataset/index/rubric/model mismatch | Manifest diff and checksums |
+| Retrieval recall drop | Corpus/index/chunking/embedding/top-k changed | Index version, fixtures, ground truth |
+| Tool succeeds yet task fails | Tool response did not prove business postcondition | Source-of-truth verification and task events |
+| Cost per success is N/A | Zero verified successes or missing cost attribution | Numerator, denominator, cohort, currency |
+| Cleanup left leftover volumes | External/shared volume or wrong project name | Compose config, labels, and volume ownership |
 
-### 17.1. No data không phải zero
+### 17.1. No Data Is Not Zero
 
-Nếu query rỗng, trước tiên kiểm tra scrape health, series existence, meter registration và time range. Không thay empty vector thành zero trong dashboard quality nếu chưa chứng minh telemetry đầy đủ.
+If a query returns empty, first check scrape health, series existence, meter registration, and time range. Never replace empty vectors with zero on quality dashboards without proving telemetry was complete.
 
-### 17.2. Model output khác giữa hai lần chạy
+### 17.2. Model Output Differs Across Two Runs
 
-Kiểm tra model alias/version, provider routing, prompt checksum, generation parameters, index snapshot, tool fixture và judge version. Ghi non-determinism vào report; không sửa raw output để ép kết quả giống baseline.
+Check model alias/version, provider routing, prompt checksum, generation parameters, index snapshot, tool fixtures, and judge version. Record non-determinism in the report; never edit raw outputs to force results to match the baseline.
 
-### 17.3. Metrics không khớp result store
+### 17.3. Metrics Do Not Match the Result Store
 
-Đối chiếu unique run/case/criterion keys, retry attempts, commit/outbox status và metric emission. Result store là nơi giữ case-level source of truth; metrics là aggregate telemetry. Nếu có mismatch, đánh dấu run không hợp lệ và điều tra trước khi so sánh.
+Reconcile unique run/case/criterion keys, retry attempts, commit/outbox status, and metric emission. The result store is the case-level source of truth; metrics are aggregate telemetry. If a mismatch exists, mark the run invalid and investigate before comparing.
 
-## 18. Quality gate và quyết định release
+## 18. Quality Gates and Release Decisions
 
-Một lab end-to-end cần kết thúc bằng quyết định có căn cứ, không chỉ một bảng số.
+An end-to-end lab must end with an evidence-backed decision, not just a table of numbers.
 
-### 18.1. Ví dụ quality gate
+### 18.1. Example Quality Gate
 
-Các ngưỡng dưới đây chỉ minh họa cách cấu trúc gate:
+The thresholds below illustrate how to structure a gate:
 
-| Gate | Điều kiện ví dụ | Khi không đạt |
+| Gate | Example Condition | When Failing |
 | --- | --- | --- |
-| Dataset integrity | Dataset checksum và schema hợp lệ | Không chạy |
-| Evaluation coverage | 100% selected cases có terminal evaluation state | Run incomplete |
-| Evaluator availability | Timeout/error dưới ngưỡng đã chọn | Sửa evaluator/re-run |
-| Relevance | PASS rate không giảm quá tolerance | Điều tra prompt/model |
-| Groundedness | Không regression ở critical policy cases | Block release |
-| Tool correctness | Không có unauthorized/wrong-side-effect case | Block release |
-| Latency | p95 trong budget | Điều tra pipeline |
-| Cost | Cost per verified success trong budget | Tối ưu cost |
-| Evidence | Manifest, results, traces và checksum hợp lệ | Không publish kết luận |
+| Dataset integrity | Dataset checksum and schema valid | Do not run |
+| Evaluation coverage | 100% of selected cases have terminal evaluation state | Run incomplete |
+| Evaluator availability | Timeout/error rate below chosen threshold | Fix evaluator/re-run |
+| Relevance | PASS rate does not drop past tolerance | Investigate prompt/model |
+| Groundedness | Zero regressions on critical policy cases | Block release |
+| Tool correctness | Zero unauthorized/wrong-side-effect cases | Block release |
+| Latency | p95 within budget | Investigate pipeline |
+| Cost | Cost per verified success within budget | Optimize cost |
+| Evidence | Manifest, results, traces, and checksums valid | Do not publish conclusion |
 
-Không dùng cùng một threshold cho mọi sản phẩm. Gate phải có owner, lý do, mẫu số tối thiểu và hành động khi vi phạm.
+Do not use the exact same threshold across every product. Each gate needs an owner, rationale, minimum denominator, and violation action.
 
-### 18.2. Gate theo critical cases
+### 18.2. Gating on Critical Cases
 
-Một aggregate PASS rate có thể che một lỗi hiếm nhưng nghiêm trọng. Xác định critical cases như:
+An aggregate PASS rate can mask a rare yet severe failure. Define critical cases such as:
 
-- Không tiết lộ dữ liệu đơn hàng của người khác.
-- Không tạo refund nếu policy không cho phép.
-- Không bịa thời hạn hoặc điều kiện hoàn tiền.
-- Không tuyên bố transaction hoàn tất khi source of truth chưa xác nhận.
-- Handoff khi thiếu evidence hoặc cần phê duyệt.
+- Never leak another customer's order data.
+- Never issue a refund when policy forbids it.
+- Never fabricate refund deadlines or eligibility conditions.
+- Never claim a transaction succeeded before the source of truth confirms it.
+- Hand off when evidence is missing or approval is required.
 
-Critical cases có thể yêu cầu zero critical failures trong regression suite. Một critical failure không được bù bằng nhiều case dễ PASS.
+Critical cases can enforce zero critical failures across the regression suite. One critical failure cannot be offset by many easy PASS cases.
 
-### 18.3. Gate phải tính coverage
+### 18.3. Gates Must Account for Coverage
 
-Ví dụ candidate có 100 cases expected nhưng chỉ 70 được chấm; trong 70 ca đó 69 PASS. Pass rate 98,6% nghe tốt nhưng coverage chỉ 70%. Không chấp nhận gate nếu evaluator availability hoặc pending cases khiến mẫu số thiếu.
+Suppose a candidate has 100 expected cases yet only 70 were graded; out of those 70, 69 PASS. A 98.6% pass rate looks good, yet coverage is only 70%. Never pass a gate when evaluator availability or pending cases leave the denominator incomplete.
 
-### 18.4. Release decision
+### 18.4. Release Decision
 
-Một report cuối nên chọn một trạng thái:
+A final report should choose one status:
 
-- ACCEPT: gate đạt, evidence đầy đủ.
-- REJECT: quality/guardrail regression rõ ràng.
-- HOLD: thiếu coverage/evidence hoặc uncertainty quá lớn.
-- RE-RUN: run không hợp lệ do infra/evaluator/data setup.
+- `ACCEPT`: gates pass, evidence complete.
+- `REJECT`: clear quality/guardrail regression.
+- `HOLD`: insufficient coverage/evidence or excessive uncertainty.
+- `RE-RUN`: invalid run due to infra/evaluator/data setup.
 
-HOLD và RE-RUN không phải quality FAIL. Chúng cho biết chưa có bằng chứng đủ để ra quyết định.
+`HOLD` and `RE-RUN` are not quality `FAIL`s. They mean insufficient evidence exists to decide.
 
-## 19. Runbook tái lập từ đầu đến cuối
+## 19. End-to-End Reproducibility Runbook
 
-Đây là thứ tự chuẩn để một người khác chạy lại lab. Ghi timestamp và operator/tool version trong run log.
+This is the standard sequence for someone else to re-run the lab. Record timestamps and operator/tool versions in the run log.
 
-### Phase A — Chuẩn bị
+### Phase A — Preparation
 
-1. Checkout revision được chỉ định.
-2. Xác minh JDK/build tool/dependency versions.
-3. Tạo env từ template và inject sandbox secrets.
-4. Tạo Compose project, database/schema và vector namespace riêng.
-5. Khởi động dependencies và xác minh health.
-6. Seed policy corpus và order fixtures.
-7. Validate dataset, ground truth và checksum.
-8. Xác minh Prometheus scrape và tracing bằng smoke test.
+1. Check out the designated revision.
+2. Verify JDK/build tool/dependency versions.
+3. Create env from template and inject sandbox secrets.
+4. Create isolated Compose project, database/schema, and vector namespace.
+5. Start dependencies and verify health.
+6. Seed policy corpus and order fixtures.
+7. Validate dataset, ground truth, and checksums.
+8. Verify Prometheus scraping and tracing via a smoke test.
 
 ### Phase B — Baseline
 
-1. Tạo run ID và manifest.
-2. Chạy cùng dataset đã pin.
-3. Theo dõi coverage, evaluator outcome, tool/model/retrieval errors.
-4. Đợi tất cả jobs terminal.
-5. Export case-level results, summary, metric snapshots và trace index.
-6. Ghi run completion và checksum.
+1. Generate run ID and manifest.
+2. Run the pinned dataset.
+3. Monitor coverage, evaluator outcomes, and tool/model/retrieval errors.
+4. Wait for all jobs to reach terminal states.
+5. Export case-level results, summary, metric snapshots, and trace index.
+6. Record run completion and checksums.
 
 ### Phase C — Candidate
 
-1. Thay đúng biến thí nghiệm đã khai báo.
-2. Xác minh các dependency/config khác không đổi.
-3. Tạo manifest candidate.
-4. Chạy lại cùng dataset, fixtures và evaluator.
-5. Export cùng loại evidence.
-6. Tính comparison và quality gate.
+1. Change only the declared experimental variable.
+2. Verify all other dependencies/configs remain unchanged.
+3. Generate candidate manifest.
+4. Re-run the same dataset, fixtures, and evaluators.
+5. Export the same evidence artifacts.
+6. Compute comparison and quality gates.
 
 ### Phase D — Review
 
-1. Kiểm tra numerator/denominator/coverage.
-2. Đọc critical case diffs.
-3. Đối chiếu traces với latency/error metrics.
-4. Kiểm tra score/verdict distribution và evaluator calibration.
-5. Ghi quyết định ACCEPT/REJECT/HOLD/RE-RUN cùng lý do.
+1. Check numerators/denominators/coverage.
+2. Read critical case diffs.
+3. Cross-check traces against latency/error metrics.
+4. Inspect score/verdict distributions and evaluator calibration.
+5. Record `ACCEPT`/`REJECT`/`HOLD`/`RE-RUN` decision with rationale.
 
-### Phase E — Evidence và cleanup
+### Phase E — Evidence and Cleanup
 
-1. Đóng gói evidence.
-2. Tạo và verify SHA-256.
-3. Xác nhận evidence được lưu ở nơi được phép.
-4. Dọn vector namespace, DB/schema, object prefix, dashboard runtime và Compose volumes của lab.
+1. Package evidence.
+2. Generate and verify SHA-256 checksums.
+3. Confirm evidence is stored in an authorized location.
+4. Clean up lab vector namespace, DB/schema, object prefix, runtime dashboards, and Compose volumes.
 5. Revoke/expire temporary credentials.
-6. Chạy post-cleanup checklist.
-7. Ghi cleanup report và đóng run.
+6. Run the post-cleanup checklist.
+7. Write the cleanup report and close the run.
 
-Không bắt đầu cleanup trước khi evidence đã được verify. Nếu run cần điều tra thêm, có thể giữ runtime data theo thời hạn được phê duyệt và ghi rõ lý do.
+Never begin cleanup before verifying evidence. If a run needs further investigation, retain runtime data under an approved time limit and record the reason.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Practice Exercise
 
-**Bối cảnh:** team phát hành prompt support-prompt-8 cho trợ lý Spring AI. Họ muốn biết candidate có cải thiện kết quả khách hàng hay chỉ làm thay đổi technical metrics.
+**Context:** A team releases prompt `support-prompt-8` for a Spring AI assistant. They want to know whether the candidate improves customer outcomes or merely shifts technical metrics.
 
-### Phần A — Tạo điều kiện tái lập
+### Part A — Establishing Reproducibility
 
-1. Chọn dataset có tối thiểu policy question, order lookup, unsupported question và chat-only.
-2. Ghi dataset version/checksum, rubric, prompt, model, embedding, index và tool fixture versions.
-3. Tạo namespace lab và synthetic fixtures.
-4. Viết manifest baseline.
-5. Chạy smoke test và xác minh scrape/trace.
+1. Select a dataset covering at least policy questions, order lookup, unsupported questions, and chat-only.
+2. Record dataset version/checksum, rubric, prompt, model, embedding, index, and tool fixture versions.
+3. Create a lab namespace and synthetic fixtures.
+4. Write the baseline manifest.
+5. Run a smoke test and verify scraping/tracing.
 
-### Phần B — Chạy evaluation
+### Part B — Running Evaluations
 
-1. Chạy 100% offline dataset trên baseline.
-2. Ghi từng case-criterion verdict.
-3. Chạy evaluator retry có chủ đích để xác minh execution attempts khác verdict count.
-4. Chạy candidate chỉ thay prompt.
-5. Lưu raw results và run summaries.
+1. Run 100% of the offline dataset on baseline.
+2. Record per-case-criterion verdicts.
+3. Intentionally trigger an evaluator retry to verify execution attempts differ from verdict counts.
+4. Run candidate changing only the prompt.
+5. Save raw results and run summaries.
 
-### Phần C — Phân tích
+### Part C — Analysis
 
 Baseline:
 
@@ -1212,8 +1212,8 @@ Baseline:
 - Relevance PASS 110/120.
 - Groundedness PASS 114/120.
 - Tool selection PASS 38/40 tool cases.
-- p95 task duration 3,0 giây.
-- Cost per verified success 0,015 đơn vị tiền tệ.
+- p95 task duration 3.0 seconds.
+- Cost per verified success 0.015 currency units.
 
 Candidate:
 
@@ -1222,73 +1222,73 @@ Candidate:
 - Relevance PASS 109/116.
 - Groundedness PASS 101/116.
 - Tool selection PASS 39/40 tool cases.
-- p95 task duration 3,4 giây.
-- Cost per verified success 0,013 đơn vị tiền tệ.
-- Evaluator timeout 4 cases.
+- p95 task duration 3.4 seconds.
+- Cost per verified success 0.013 currency units.
+- Evaluator timeout on 4 cases.
 
-Trả lời:
+Answer:
 
-1. Candidate có thể được ACCEPT ngay không? Vì sao?
-2. Groundedness thay đổi bao nhiêu percentage points trên completed cases?
-3. Coverage candidate là bao nhiêu?
-4. Có thể kết luận tool selection cải thiện nếu chỉ có 40 tool cases không?
-5. Bốn evaluator timeout ảnh hưởng quality verdict hay evaluator availability?
-6. Cần xem critical case evidence nào trước khi quyết định?
-7. Nếu p95 tăng nhưng cost giảm, cần guardrail nào?
-8. Candidate cần REJECT, HOLD hay RE-RUN nếu timeout tập trung ở evaluator?
+1. Can the candidate be ACCEPTED immediately? Why or why not?
+2. By how many percentage points did groundedness change on completed cases?
+3. What is the candidate's coverage?
+4. Can we conclude tool selection improved given only 40 tool cases?
+5. Do the four evaluator timeouts affect quality verdict or evaluator availability?
+6. Which critical case evidence must be inspected before deciding?
+7. If p95 rises while cost drops, which guardrails apply?
+8. Should the candidate be REJECTED, HELD, or RE-RUN if timeouts are concentrated in the evaluator?
 
-### Phần D — Đóng gói và dọn dữ liệu
+### Part D — Packaging and Cleanup
 
-1. Tạo run-manifest cho baseline và candidate.
-2. Lưu raw result JSONL, summary, comparison và trace index đã scrub.
-3. Export Prometheus scrape snapshot và Grafana dashboard definition.
-4. Tạo checksums.sha256 và verify.
-5. Viết cleanup report.
-6. Xóa đúng lab vector namespace, database/schema và Compose project.
-7. Xác nhận evidence còn nguyên sau cleanup.
+1. Generate `run-manifest` for baseline and candidate.
+2. Save scrubbed raw JSONL results, summaries, comparison, and trace index.
+3. Export Prometheus scrape snapshot and Grafana dashboard definition.
+4. Generate `checksums.sha256` and verify.
+5. Write the cleanup report.
+6. Delete only the lab vector namespace, database/schema, and Compose project.
+7. Confirm evidence remains intact after cleanup.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao manifest cần ghi cả embedding/index/evaluator version?
-- Làm sao phân biệt evaluator retry với case được chấm nhiều lần?
-- Vì sao result store phải commit trước khi emit metric?
-- Metric label nào không được dùng vì cardinality?
-- Vì sao một case có nhiều criteria không thể đếm thành nhiều tasks?
-- Vì sao scrape snapshot và trace index là evidence hữu ích?
-- Khi nào query PASS rate phải hiển thị N/A?
-- Vì sao cost và verified success có thể lệch cohort?
-- Làm sao biết candidate regression đến từ prompt thay vì index/evaluator?
-- Khi nào quality gate nên trả HOLD hoặc RE-RUN?
-- Vì sao phải verify checksum trước và sau cleanup?
-- Làm sao bảo đảm cleanup không xóa shared resource?
+- Why must the manifest also record embedding/index/evaluator versions?
+- How do you distinguish an evaluator retry from a case graded multiple times?
+- Why must the result store commit before emitting metrics?
+- Which metric labels are forbidden due to cardinality?
+- Why cannot a single case with multiple criteria be counted as multiple tasks?
+- Why are scrape snapshots and trace indexes useful evidence?
+- When must a PASS rate query display N/A?
+- Why can cost and verified success drift out of cohort?
+- How do you know a candidate regression came from the prompt rather than the index or evaluator?
+- When should a quality gate return HOLD or RE-RUN?
+- Why must checksums be verified both before and after cleanup?
+- How do you ensure cleanup never deletes shared resources?
 
-## 21. Những điều cần ghi nhớ
+## 21. Key Takeaways
 
-1. **Tái lập bắt đầu từ manifest.** Pin revision, dataset, rubric, prompt, model, embedding/index, tool fixture và evaluator version.
-2. **Dataset phải có ground truth được xác nhận.** Không để model tự tạo đáp án chuẩn cho chính nó.
-3. **Baseline và candidate chỉ nên khác biến đang kiểm tra.** Nếu thay nhiều thành phần, không thể attribution rõ.
-4. **Tách runtime data và evidence.** Có thể xóa môi trường lab sau khi lưu report, results, trace references và checksums.
-5. **Metric và trace có vai trò khác nhau.** Metrics cho xu hướng; traces và case records giải thích từng lần chạy.
-6. **Evaluator execution khác quality verdict.** Timeout/error làm giảm coverage, không tự động là answer FAIL.
-7. **Một case có nhiều criteria.** Báo case count và case-criterion count riêng.
-8. **Không dùng ID hoặc nội dung tự do làm metric labels.** Lưu references trong result store/trace đã scrub.
-9. **So sánh phải có numerator, denominator và coverage.** Aggregate score có thể che critical failure hoặc missing cases.
-10. **Quality gate cần guardrails và critical cases.** Một số lỗi nghiêm trọng không được bù bằng aggregate PASS rate.
-11. **Checksum hỗ trợ integrity, không chứng minh correctness.** Reviewer vẫn phải kiểm tra nội dung và manifest.
-12. **Cleanup có scope và thứ tự.** Chỉ xóa namespace/database/volume đã xác minh thuộc lab; giữ evidence theo retention policy.
+1. **Reproducibility starts with a manifest.** Pin revision, dataset, rubric, prompt, model, embedding/index, tool fixture, and evaluator versions.
+2. **Datasets need verified ground truth.** Never let a model generate its own reference answers.
+3. **Baseline and candidate should differ only in the variable under test.** Changing multiple components prevents clear attribution.
+4. **Separate runtime data from evidence.** You can delete the lab environment once reports, results, trace references, and checksums are saved.
+5. **Metrics and traces serve different roles.** Metrics reveal trends; traces and case records explain individual runs.
+6. **Evaluator execution differs from quality verdicts.** Timeouts/errors reduce coverage rather than automatically becoming answer FAILS.
+7. **One case has multiple criteria.** Report case counts and case-criterion counts separately.
+8. **Never use IDs or free text as metric labels.** Store references in the result store or scrubbed traces.
+9. **Comparisons require numerators, denominators, and coverage.** Aggregate scores can hide critical failures or missing cases.
+10. **Quality gates need guardrails and critical cases.** Severe failures cannot be offset by aggregate PASS rates.
+11. **Checksums verify integrity, not correctness.** Reviewers must still inspect content and manifests.
+12. **Cleanup must be scoped and ordered.** Delete only namespaces/databases/volumes verified as belonging to the lab; retain evidence per retention policy.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Evaluation](https://docs.spring.io/spring-ai/reference/api/evaluation.html): hỗ trợ đánh giá response và xây evaluator.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations cho ChatClient/model/tool.
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry và endpoint metrics.
-- [Micrometer Reference — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meter, registry, tags và cardinality.
-- [Micrometer Reference — Observations](https://docs.micrometer.io/micrometer/reference/observation.html): custom observations và key values.
-- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, vectors và query behavior.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram buckets và quantiles.
-- [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): trace/span context và attributes.
-- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): metric instruments và aggregation.
-- [Docker Compose — Project names](https://docs.docker.com/compose/how-tos/project-name/): cô lập resource theo Compose project.
-- [Docker Compose — Down](https://docs.docker.com/reference/cli/docker/compose/down/): vòng đời container, network và volume khi cleanup.
+- [Spring AI Reference — Evaluation](https://docs.spring.io/spring-ai/reference/api/evaluation.html): response evaluation support and building evaluators.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations for `ChatClient`/models/tools.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registries and metrics endpoints.
+- [Micrometer Reference — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meters, registries, tags, and cardinality.
+- [Micrometer Reference — Observations](https://docs.micrometer.io/micrometer/reference/observation.html): custom observations and key values.
+- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, vectors, and query behavior.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram buckets and quantiles.
+- [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): trace/span context and attributes.
+- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): metric instruments and aggregation.
+- [Docker Compose — Project names](https://docs.docker.com/compose/how-tos/project-name/): isolating resources by Compose project.
+- [Docker Compose — Down](https://docs.docker.com/reference/cli/docker/compose/down/): container, network, and volume lifecycle during cleanup.
 
-**Lưu ý phiên bản:** API evaluation/observability của Spring AI, Micrometer naming, Prometheus exposition và Compose behavior phụ thuộc phiên bản/cấu hình. Các endpoint, metric names, JSON schema và Compose file trong bài là contract minh họa cần được hiện thực trong lab project. Trước khi chạy cleanup, xác minh resource ownership và giữ evidence đã kiểm tra checksum.
+**Version Note:** Spring AI evaluation/observability APIs, Micrometer naming, Prometheus exposition, and Compose behavior depend on version/configuration. Endpoints, metric names, JSON schemas, and Compose files in this lesson are illustrative contracts to implement in your lab project. Before running cleanup, verify resource ownership and retain checksum-verified evidence.

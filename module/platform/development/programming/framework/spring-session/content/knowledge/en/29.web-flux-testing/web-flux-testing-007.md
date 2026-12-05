@@ -1,45 +1,45 @@
-# Kiểm tra SecurityContext và giới hạn phiên phản ứng theo phiên bản
+# Testing SecurityContext and Reactive Session Limits by Version
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng Spring WebFlux, bảo mật hoạt động trên chuỗi reactive và WebSession thay vì Servlet HttpSession. Spring Security đưa SecurityContext vào Reactor Context để các thành phần reactive đọc được danh tính hiện tại. Nếu ứng dụng cần duy trì đăng nhập giữa nhiều request, SecurityContext phải được lưu trong WebSession bằng một ServerSecurityContextRepository phù hợp. Spring Session có thể thay WebSession mặc định bằng phiên được lưu trong Redis để nhiều instance cùng khôi phục trạng thái xác thực.
+In a Spring WebFlux application, security operates over the reactive pipeline and `WebSession` rather than Servlet `HttpSession`. Spring Security places `SecurityContext` into the Reactor Context so reactive components can read the current identity. If the application needs to maintain login across multiple requests, `SecurityContext` must be stored in `WebSession` using an appropriate `ServerSecurityContextRepository`. Spring Session can replace the default `WebSession` with sessions stored in Redis so multiple instances restore the same authentication state.
 
-Giới hạn số phiên đồng thời cũng phụ thuộc phiên bản. Spring Security bổ sung ReactiveSessionRegistry và reactive concurrent session control từ phiên bản 6.3. Spring Session bổ sung SpringSessionBackedReactiveSessionRegistry cùng cấu hình Redis WebSession có index từ phiên bản 3.3. Nếu dùng registry in-memory mặc định, giới hạn phiên chỉ được theo dõi trong một JVM; để giới hạn hoạt động trên nhiều node, registry cần đọc dữ liệu từ kho session dùng chung và tìm được phiên theo principal.
+Concurrent session limits also depend on version. Spring Security added `ReactiveSessionRegistry` and reactive concurrent session control starting in version 6.3. Spring Session added `SpringSessionBackedReactiveSessionRegistry` along with indexed Redis `WebSession` configuration starting in version 3.3. If using the default in-memory registry, session limits are tracked only within a single JVM; for limits to work across multiple nodes, the registry must read data from the shared session store and look up sessions by principal.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt SecurityContext trong Reactor Context với SecurityContext được lưu trong WebSession.
-- Kiểm tra WebSessionServerSecurityContextRepository và NoOpServerSecurityContextRepository.
-- Cấu hình Spring Session Redis cho WebFlux bằng ReactiveSessionRepository.
-- Kiểm thử SecurityContext qua nhiều request và nhiều instance bằng cookie session.
-- Dùng StepVerifier để kiểm tra ReactiveSecurityContextHolder.
-- Dùng WebTestClient để kiểm tra đăng nhập, endpoint được bảo vệ và trạng thái xác thực sau request.
-- Cấu hình giới hạn phiên bằng SessionLimit và ReactiveSessionRegistry.
-- Phân biệt InMemoryReactiveSessionRegistry với SpringSessionBackedReactiveSessionRegistry.
-- Xác minh principal index cần thiết cho giới hạn phiên phân tán.
-- Nhận biết khác biệt phiên bản Spring Security 6.2, 6.3+ và Spring Session 3.3+.
-- Tránh nhầm Servlet HttpSession/JDBC session với WebFlux WebSession/reactive repository.
+- Distinguish `SecurityContext` in Reactor Context from `SecurityContext` stored in `WebSession`.
+- Test `WebSessionServerSecurityContextRepository` and `NoOpServerSecurityContextRepository`.
+- Configure Spring Session Redis for WebFlux using `ReactiveSessionRepository`.
+- Test `SecurityContext` across multiple requests and multiple instances using session cookies.
+- Use `StepVerifier` to verify `ReactiveSecurityContextHolder`.
+- Use `WebTestClient` to test login, protected endpoints, and post-request authentication state.
+- Configure session limits with `SessionLimit` and `ReactiveSessionRegistry`.
+- Distinguish `InMemoryReactiveSessionRegistry` from `SpringSessionBackedReactiveSessionRegistry`.
+- Verify the principal index required for distributed session limits.
+- Recognize version differences across Spring Security 6.2, 6.3+ and Spring Session 3.3+.
+- Avoid confusing Servlet `HttpSession`/JDBC sessions with WebFlux `WebSession`/reactive repositories.
 
-## 1. WebFlux sử dụng WebSession và Reactor Context
+## 1. WebFlux Uses WebSession and Reactor Context
 
-Spring MVC Servlet sử dụng HttpServletRequest, HttpSession, servlet filter và SecurityContextHolder dựa trên ThreadLocal. Spring WebFlux dùng ServerWebExchange, WebSession, WebFilter và Reactor Context.
+Servlet Spring MVC uses `HttpServletRequest`, `HttpSession`, servlet filters, and `ThreadLocal`-based `SecurityContextHolder`. Spring WebFlux uses `ServerWebExchange`, `WebSession`, `WebFilter`, and Reactor Context.
 
-Trong một request reactive, việc xử lý có thể chuyển qua nhiều thread hoặc scheduler. Vì vậy, không thể dựa vào ThreadLocal để truyền danh tính từ đầu pipeline đến cuối pipeline. Spring Security dùng Reactor Context và cung cấp ReactiveSecurityContextHolder để truy cập SecurityContext.
+During a reactive request, execution can hop across multiple threads or schedulers. Therefore, you cannot rely on `ThreadLocal` to propagate identity from the start of the pipeline to the end. Spring Security uses Reactor Context and provides `ReactiveSecurityContextHolder` to access `SecurityContext`.
 
-Hai nơi lưu trạng thái có trách nhiệm khác nhau:
+The two state-holding places have different responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Reactor Context | Mang SecurityContext trong quá trình thực thi một reactive chain |
-| ReactiveSecurityContextHolder | API đọc/đặt SecurityContext trong Reactor Context |
-| ServerSecurityContextRepository | Tải và lưu SecurityContext giữa các request |
-| WebSession | Phiên của WebFlux, có thể chứa SecurityContext và thuộc tính ứng dụng |
-| ReactiveSessionRepository | Tạo, tìm, lưu và xóa Session theo kiểu reactive |
-| ReactiveSessionRegistry | Theo dõi các phiên của principal để giới hạn số phiên đồng thời |
+| Reactor Context | Carries `SecurityContext` during execution of a reactive chain |
+| `ReactiveSecurityContextHolder` | API to read/set `SecurityContext` in Reactor Context |
+| `ServerSecurityContextRepository` | Loads and saves `SecurityContext` across requests |
+| `WebSession` | WebFlux session, which can contain `SecurityContext` and application attributes |
+| `ReactiveSessionRepository` | Creates, finds, saves, and deletes `Session` reactively |
+| `ReactiveSessionRegistry` | Tracks a principal's sessions to enforce concurrent session limits |
 
-Một request có thể tải SecurityContext từ WebSession rồi đưa nó vào Reactor Context. Khi request kết thúc, context trong Reactor Context không tự tồn tại cho request sau. Muốn giữ đăng nhập, ứng dụng cần lưu SecurityContext vào WebSession và khôi phục lại ở request kế tiếp.
+A request can load `SecurityContext` from `WebSession` and put it into Reactor Context. When the request ends, context inside Reactor Context does not automatically survive into the next request. To keep the user logged in, the application must save `SecurityContext` into `WebSession` and restore it on the next request.
 
-### Luồng khôi phục xác thực
+### Authentication Restoration Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -50,22 +50,22 @@ sequenceDiagram
     participant A as Reactive Controller
 
     C->>W: Request + SESSION cookie
-    W->>R: Tìm WebSession theo ID
-    R-->>W: Session và attributes
-    W->>S: ServerWebExchange có WebSession
-    S->>W: Tải SecurityContext qua repository
+    W->>R: Find WebSession by ID
+    R-->>W: Session and attributes
+    W->>S: ServerWebExchange with WebSession
+    S->>W: Load SecurityContext via repository
     W-->>S: SecurityContext
-    S->>S: Đưa context vào Reactor Context
-    S->>A: Chạy reactive handler
+    S->>S: Put context into Reactor Context
+    S->>A: Run reactive handler
     A->>S: ReactiveSecurityContextHolder
     S-->>C: Response
 ~~~
 
-Nếu SecurityContext không được lưu hoặc không được tải lại, request đầu có thể xác thực thành công nhưng request kế tiếp trở thành anonymous. Test cần đi qua ít nhất hai request riêng biệt để phát hiện lỗi này.
+If `SecurityContext` is not saved or not reloaded, the first request can authenticate successfully while the next request becomes anonymous. Tests must go through at least two separate requests to catch this bug.
 
-## 2. ReactiveSecurityContextHolder không phải SecurityContextHolder
+## 2. ReactiveSecurityContextHolder Is Not SecurityContextHolder
 
-Trong WebFlux, dùng ReactiveSecurityContextHolder:
+In WebFlux, use `ReactiveSecurityContextHolder`:
 
 ~~~java
 Mono<String> currentUsername =
@@ -74,18 +74,18 @@ Mono<String> currentUsername =
                 .map(Authentication::getName);
 ~~~
 
-Không dùng đoạn imperative sau trong reactive pipeline để đọc danh tính hiện tại:
+Do not use the following imperative snippet inside a reactive pipeline to read current identity:
 
 ~~~java
 Authentication authentication =
         SecurityContextHolder.getContext().getAuthentication();
 ~~~
 
-SecurityContextHolder thường dựa trên ThreadLocal trong ứng dụng Servlet. Trong reactive flow, thread có thể thay đổi giữa các toán tử; giá trị ThreadLocal không bảo đảm đi theo subscription.
+`SecurityContextHolder` typically relies on `ThreadLocal` in Servlet applications. In a reactive flow, threads can change between operators; `ThreadLocal` values are not guaranteed to follow the subscription.
 
-### Truyền context trong test
+### Passing Context in Tests
 
-Có thể tạo Authentication giả và đặt nó vào Reactor Context:
+You can create a test `Authentication` and place it into Reactor Context:
 
 ~~~java
 Authentication authentication =
@@ -108,30 +108,30 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Đây là unit test cho việc đọc context trong một reactive chain. Nó không chứng minh đăng nhập đã được lưu vào WebSession, cookie được phát hoặc request tiếp theo khôi phục được context. Những hành vi đó cần integration test qua WebTestClient và repository thật.
+This is a unit test for reading context within a reactive chain. It does not prove login was saved into `WebSession`, a cookie was issued, or the next request restores context. Those behaviors require integration tests via `WebTestClient` and a real repository.
 
-### Ranh giới của Reactor Context
+### Reactor Context Boundaries
 
-- Context gắn với subscription, không phải một biến toàn cục.
-- Toán tử reactive tiếp tục cùng subscription có thể truy cập context.
-- Khi tạo một reactive chain độc lập, không giả định context tự xuất hiện.
-- Các phương thức bảo mật reactive thường cần trả về Mono hoặc Flux để Spring Security tích hợp context.
-- Không gọi block() trong request path chỉ để lấy Authentication; làm vậy có thể chặn event-loop và phá lợi ích non-blocking.
+- Context is tied to a subscription, not a global variable.
+- Reactive operators continuing the same subscription can access the context.
+- When creating an independent reactive chain, do not assume context appears automatically.
+- Reactive security methods generally need to return `Mono` or `Flux` so Spring Security integrates context.
+- Do not call `block()` on the request path just to fetch `Authentication`; doing so can block the event loop and defeat non-blocking benefits.
 
-## 3. ServerSecurityContextRepository quyết định cách duy trì đăng nhập
+## 3. ServerSecurityContextRepository Decides How Login Persists
 
-ServerSecurityContextRepository định nghĩa cách Spring Security tải và lưu SecurityContext cho ServerWebExchange.
+`ServerSecurityContextRepository` defines how Spring Security loads and saves `SecurityContext` for a `ServerWebExchange`.
 
-Hai lựa chọn thường gặp:
+Two common choices:
 
-| Repository | Hành vi | Trường hợp sử dụng |
+| Repository | Behavior | Use case |
 |---|---|---|
-| WebSessionServerSecurityContextRepository | Lưu SecurityContext trong WebSession và tải lại ở request sau | Form login hoặc ứng dụng cookie-based cần duy trì đăng nhập |
-| NoOpServerSecurityContextRepository | Không lưu SecurityContext giữa các request | API stateless dùng bearer token hoặc cơ chế xác thực độc lập mỗi request |
+| `WebSessionServerSecurityContextRepository` | Saves `SecurityContext` in `WebSession` and reloads on subsequent requests | Form login or cookie-based applications needing persistent login |
+| `NoOpServerSecurityContextRepository` | Does not store `SecurityContext` across requests | Stateless APIs using bearer tokens or per-request authentication |
 
-WebSessionServerSecurityContextRepository còn đổi Session ID khi lưu SecurityContext để giảm nguy cơ session fixation. Đây là hành vi quan trọng cần được kiểm thử sau authentication thành công.
+`WebSessionServerSecurityContextRepository` also rotates the Session ID when saving `SecurityContext` to mitigate session fixation risk. This is an important behavior to test after successful authentication.
 
-### Cấu hình WebSession repository
+### Configuring the WebSession Repository
 
 ~~~java
 @Bean
@@ -140,7 +140,7 @@ ServerSecurityContextRepository securityContextRepository() {
 }
 ~~~
 
-Với form login, có thể gắn repository rõ ràng vào cả cơ chế tải context và authentication filter:
+With form login, you can attach the repository explicitly to both context loading and the authentication filter:
 
 ~~~java
 @Bean
@@ -161,11 +161,11 @@ SecurityWebFilterChain springSecurityFilterChain(
 }
 ~~~
 
-Cấu hình minh họa dùng form login. Trong ứng dụng thực tế, thêm authentication provider, success handler và các chính sách CSRF phù hợp. Spring Security reactive bật CSRF theo cấu hình mặc định; các request POST đăng nhập/đăng xuất trong test cần xử lý token đúng cách.
+This configuration illustrates form login. In a real application, add an authentication provider, success handlers, and appropriate CSRF policies. Reactive Spring Security enables CSRF by default; login/logout `POST` requests in tests must handle tokens properly.
 
-### Cấu hình stateless
+### Stateless Configuration
 
-Với API xác thực độc lập từng request bằng JWT, có thể dùng NoOpServerSecurityContextRepository:
+For APIs authenticating each request independently with JWT, you can use `NoOpServerSecurityContextRepository`:
 
 ~~~java
 @Bean
@@ -182,11 +182,11 @@ SecurityWebFilterChain apiSecurity(ServerHttpSecurity http) {
 }
 ~~~
 
-Cấu hình stateless không có nghĩa toàn bộ ứng dụng không thể tạo WebSession. CSRF, request cache hoặc thành phần khác có thể cần WebSession tùy cấu hình. Test nên xác minh đúng điều cần kiểm tra: SecurityContext không được lưu giữa request bằng NoOp repository, thay vì giả định không có bất kỳ session nào trong hệ thống.
+Stateless configuration does not mean the entire application can never create a `WebSession`. CSRF, request caches, or other components may need `WebSession` depending on configuration. Tests should verify the exact target property: `SecurityContext` is not saved across requests via the NoOp repository, rather than assuming no session exists anywhere in the system.
 
-### HTTP Basic có thể khác form login
+### HTTP Basic Can Differ from Form Login
 
-Trong các phiên bản Spring Security reactive hiện đại, HTTP Basic mặc định dùng NoOpServerSecurityContextRepository nếu không cấu hình khác, trong khi form login mặc định dùng WebSessionServerSecurityContextRepository. Vì vậy, nếu muốn HTTP Basic tạo phiên đăng nhập duy trì qua request, cần cấu hình repository cho HTTP Basic một cách rõ ràng:
+In modern reactive Spring Security versions, HTTP Basic defaults to `NoOpServerSecurityContextRepository` unless configured otherwise, whereas form login defaults to `WebSessionServerSecurityContextRepository`. Therefore, if you want HTTP Basic to establish a persistent login session across requests, configure the repository explicitly for HTTP Basic:
 
 ~~~java
 .httpBasic(basic -> basic
@@ -194,13 +194,13 @@ Trong các phiên bản Spring Security reactive hiện đại, HTTP Basic mặc
 )
 ~~~
 
-Không chỉ kiểm tra form login rồi kết luận mọi authentication mechanism đều lưu context theo cùng cách.
+Do not test only form login and conclude that every authentication mechanism saves context the same way.
 
-## 4. Spring Session tích hợp WebFlux qua ReactiveSessionRepository
+## 4. Spring Session Integrates WebFlux via ReactiveSessionRepository
 
-Spring Session WebFlux tích hợp với WebSession thông qua WebSessionManager và ReactiveSessionRepository. Ứng dụng tiếp tục dùng WebSession API; Spring Session cung cấp implementation lưu session trong kho dữ liệu bên ngoài.
+Spring Session WebFlux integrates with `WebSession` via `WebSessionManager` and `ReactiveSessionRepository`. The application continues using the `WebSession` API; Spring Session provides the implementation persisting sessions to an external data store.
 
-Với Redis reactive, cấu hình cơ bản:
+With reactive Redis, basic configuration:
 
 ~~~java
 @Configuration
@@ -209,32 +209,32 @@ class ReactiveSessionConfiguration {
 }
 ~~~
 
-Cấu hình này sử dụng Reactive Redis và tạo WebSessionManager backed by Spring Session. Cần có ReactiveRedisConnectionFactory trong application context. Redis repository cung cấp thao tác reactive để tạo, tải, lưu và xóa session.
+This configuration uses Reactive Redis and creates a `WebSessionManager` backed by Spring Session. A `ReactiveRedisConnectionFactory` must be present in the application context. The Redis repository provides reactive operations to create, load, save, and delete sessions.
 
-Không dùng cấu hình Servlet sau cho WebFlux:
+Do not use this Servlet configuration for WebFlux:
 
 ~~~java
 @EnableRedisHttpSession
 ~~~
 
-Annotation đó dành cho HttpSession và Servlet filter. WebFlux cần WebSession và WebSessionManager.
+That annotation is for `HttpSession` and Servlet filters. WebFlux needs `WebSession` and `WebSessionManager`.
 
-### ReactiveSessionRepository có API reactive
+### ReactiveSessionRepository Has a Reactive API
 
-Các thao tác repository trả về Mono thay vì kết quả đồng bộ:
+Repository operations return `Mono` instead of synchronous results:
 
-- createSession(): Mono của session mới.
-- findById(id): Mono của session hoặc empty khi không tìm thấy.
-- save(session): Mono<Void>.
-- deleteById(id): Mono<Void>.
+- `createSession()`: `Mono` of a new session.
+- `findById(id)`: `Mono` of the session, or empty when not found.
+- `save(session)`: `Mono<Void>`.
+- `deleteById(id)`: `Mono<Void>`.
 
-Trong controller, ưu tiên dùng WebSession thông qua ServerWebExchange hoặc API WebFlux. Không truy cập trực tiếp repository để thay thế WebSession lifecycle trừ khi có lý do thiết kế rõ ràng.
+In controllers, prefer using `WebSession` via `ServerWebExchange` or WebFlux APIs. Do not access the repository directly to bypass the `WebSession` lifecycle unless there is an explicit architectural reason.
 
-### Cookie định danh WebSession
+### Cookie Identifying WebSession
 
-Spring Session WebFlux mặc định dùng CookieWebSessionIdResolver. Cookie thường có tên SESSION; ứng dụng có thể thay tên, Path hoặc SameSite bằng WebSessionIdResolver bean.
+Spring Session WebFlux uses `CookieWebSessionIdResolver` by default. The cookie is usually named `SESSION`; applications can change the name, `Path`, or `SameSite` via a `WebSessionIdResolver` bean.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Bean
@@ -247,54 +247,54 @@ WebSessionIdResolver webSessionIdResolver() {
 }
 ~~~
 
-Khi kiểm thử đăng nhập, lấy cookie từ response và gửi lại trong request kế tiếp. Không giả định WebTestClient tự giữ cookie giống trình duyệt nếu test client chưa được cấu hình cookie store.
+When testing login, capture the cookie from the response and send it again on the next request. Do not assume `WebTestClient` retains cookies like a browser if the test client has not been configured with a cookie store.
 
-## 5. SecurityContext được lưu trong WebSession như thế nào?
+## 5. How Is SecurityContext Stored in WebSession?
 
-WebSessionServerSecurityContextRepository lưu SecurityContext vào thuộc tính của WebSession. Khi request mới đến với cookie hợp lệ, Spring Security tải context từ session và đưa vào Reactor Context.
+`WebSessionServerSecurityContextRepository` stores `SecurityContext` in an attribute of `WebSession`. When a new request arrives with a valid cookie, Spring Security loads the context from the session and places it into Reactor Context.
 
-Luồng lưu:
+Storage flow:
 
-1. Authentication filter xác thực credential.
-2. Authentication thành công.
-3. ServerSecurityContextRepository lưu SecurityContext vào WebSession.
-4. WebSession được đánh dấu cần lưu.
-5. Spring Session ghi thay đổi vào ReactiveSessionRepository.
-6. Resolver gửi Session ID về client.
-7. Request sau gửi cookie và khôi phục SecurityContext.
+1. The authentication filter validates credentials.
+2. Authentication succeeds.
+3. `ServerSecurityContextRepository` stores `SecurityContext` into `WebSession`.
+4. `WebSession` is marked for saving.
+5. Spring Session writes changes to `ReactiveSessionRepository`.
+6. The resolver sends the Session ID back to the client.
+7. The next request sends the cookie and restores `SecurityContext`.
 
-### Kiểm tra session fixation
+### Testing Session Fixation
 
-Khi WebSessionServerSecurityContextRepository lưu SecurityContext, nó đổi Session ID để giảm nguy cơ session fixation. Vì vậy, test nên giữ cookie trước xác thực nếu session ẩn danh đã được tạo, sau đó so sánh với cookie sau login.
+When `WebSessionServerSecurityContextRepository` saves `SecurityContext`, it rotates the Session ID to mitigate session fixation risks. Therefore, tests should retain the pre-authentication cookie if an anonymous session was created, and then compare it with the post-login cookie.
 
-Không phải mọi cấu hình đều tạo session trước login. Nếu không có ID trước login, test không thể khẳng định ID đã thay đổi; khi đó hãy xác minh phiên sau login được tạo, cookie được phát và SecurityContext được khôi phục ở request sau.
+Not every configuration creates a session before login. If there is no pre-login ID, the test cannot assert that the ID changed; instead, verify that a post-login session is created, a cookie is issued, and `SecurityContext` is restored on the next request.
 
-### Đổi ID và thuộc tính session
+### ID Rotation and Session Attributes
 
-Đổi Session ID không đồng nghĩa xóa toàn bộ WebSession. Thuộc tính cần giữ có thể tiếp tục tồn tại. Test cần xác minh cả định danh mới và thuộc tính mong muốn còn đọc được.
+Rotating the Session ID does not mean wiping the entire `WebSession`. Attributes that should be preserved can continue to exist. Tests must verify both the new identifier and that expected attributes remain readable.
 
-Không chỉ kiểm tra Set-Cookie. Gửi request tiếp theo với cookie mới và đọc một endpoint yêu cầu authentication để chứng minh context thực sự được tải.
+Do not inspect only `Set-Cookie`. Send the next request with the new cookie and call an endpoint requiring authentication to prove the context was actually loaded.
 
-## 6. Giới hạn phiên phản ứng: mốc phiên bản Spring Security 6.3
+## 6. Reactive Session Limits: Spring Security 6.3 Milestone
 
-Reactive concurrent session control không có trong các phiên bản Spring Security reactive cũ theo cùng DSL hiện đại. ReactiveSessionRegistry và sessionManagement().concurrentSessions() được bổ sung từ Spring Security 6.3.
+Reactive concurrent session control did not exist in older reactive Spring Security versions under the modern DSL. `ReactiveSessionRegistry` and `sessionManagement().concurrentSessions()` were added in Spring Security 6.3.
 
-| Thành phần | Mốc phiên bản | Ý nghĩa |
+| Component | Version milestone | Meaning |
 |---|---|---|
-| ReactiveSecurityContextHolder | Spring Security 5.0 | Truy cập SecurityContext trong Reactor Context |
-| WebSessionServerSecurityContextRepository | Spring Security 5.0 | Lưu context trong WebSession và đổi ID khi lưu |
-| ReactiveSessionRegistry | Spring Security 6.3 | Registry theo dõi phiên reactive theo principal |
-| Reactive concurrent session control DSL | Spring Security 6.3 | Cấu hình maximumSessions trong ServerHttpSecurity |
-| SpringSessionBackedReactiveSessionRegistry | Spring Session 3.3 | Dùng repository Spring Session làm registry để hoạt động trên nhiều node |
-| EnableRedisIndexedWebSession | Spring Session 3.3 | Reactive Redis repository có index để tìm phiên theo principal |
+| `ReactiveSecurityContextHolder` | Spring Security 5.0 | Accesses `SecurityContext` in Reactor Context |
+| `WebSessionServerSecurityContextRepository` | Spring Security 5.0 | Stores context in `WebSession` and rotates ID on save |
+| `ReactiveSessionRegistry` | Spring Security 6.3 | Registry tracking reactive sessions by principal |
+| Reactive concurrent session control DSL | Spring Security 6.3 | Configures `maximumSessions` in `ServerHttpSecurity` |
+| `SpringSessionBackedReactiveSessionRegistry` | Spring Session 3.3 | Uses Spring Session repository as registry to work across multiple nodes |
+| `EnableRedisIndexedWebSession` | Spring Session 3.3 | Indexed reactive Redis repository for finding sessions by principal |
 
-Khi dự án dùng Spring Security 6.2 hoặc thấp hơn, không sao chép cấu hình concurrent session control của 6.3+. Cần nâng cấp theo Spring Boot/Spring Framework dependency management tương thích hoặc tự triển khai chính sách giới hạn phiên phù hợp.
+When a project uses Spring Security 6.2 or earlier, do not copy the 6.3+ concurrent session control configuration. Upgrade through compatible Spring Boot/Spring Framework dependency management or implement a suitable custom session-limiting policy.
 
-Spring Session 3.3+ cung cấp SpringSessionBackedReactiveSessionRegistry. Chỉ nâng Spring Security lên 6.3 mà vẫn dùng registry in-memory không tạo ra khả năng giới hạn phiên phân tán.
+Spring Session 3.3+ provides `SpringSessionBackedReactiveSessionRegistry`. Upgrading only Spring Security to 6.3 while still using an in-memory registry does not provide distributed session limiting.
 
-### Kiểm tra dependency thực tế
+### Verifying Actual Dependencies
 
-Trước khi viết test, kiểm tra dependency tree hoặc dependency management của dự án để biết chính xác:
+Before writing tests, check the project's dependency tree or dependency management to know exact versions of:
 
 - Spring Boot version.
 - Spring Security version.
@@ -302,13 +302,13 @@ Trước khi viết test, kiểm tra dependency tree hoặc dependency managemen
 - Spring Data Redis version.
 - Reactor version.
 
-Không nâng riêng một thư viện Spring lên version mới ngoài BOM nếu chưa xác minh compatibility. Một số method DSL, handler hoặc annotation có thể khác giữa major/minor version.
+Do not bump a single Spring library to a newer version outside the BOM without verifying compatibility. Some DSL methods, handlers, or annotations can differ across major/minor versions.
 
-## 7. Giới hạn số phiên với ReactiveSessionRegistry
+## 7. Limiting Sessions with ReactiveSessionRegistry
 
-Spring Security reactive cho phép giới hạn số phiên đồng thời theo principal. Mặc định, số phiên được phép không bị giới hạn.
+Reactive Spring Security allows limiting concurrent sessions per principal. By default, the number of allowed sessions is unlimited.
 
-Ví dụ giới hạn một phiên trên mỗi người dùng:
+Example limiting to one session per user:
 
 ~~~java
 @Bean
@@ -331,11 +331,11 @@ SecurityWebFilterChain securityWebFilterChain(
 }
 ~~~
 
-Đoạn DSL này yêu cầu Spring Security 6.3 trở lên. Nếu muốn cho phép không giới hạn, dùng SessionLimit.UNLIMITED.
+This DSL requires Spring Security 6.3 or later. To allow unlimited sessions, use `SessionLimit.UNLIMITED`.
 
-### Giới hạn theo quyền của người dùng
+### Limiting by User Authorities
 
-SessionLimit có thể quyết định số phiên tối đa dựa trên Authentication:
+`SessionLimit` can determine the maximum session count based on `Authentication`:
 
 ~~~java
 private SessionLimit sessionLimit() {
@@ -357,11 +357,11 @@ private SessionLimit sessionLimit() {
 }
 ~~~
 
-Trong ví dụ, user có ROLE_UNLIMITED_SESSIONS không bị giới hạn, admin có tối đa ba phiên và user thường có một phiên. Chính sách thật cần dựa trên quyền được cấp từ nguồn tin cậy, không lấy role từ request client.
+In this example, a user with `ROLE_UNLIMITED_SESSIONS` has no limit, an admin has up to three sessions, and a regular user has one session. Real policies must rely on authorities granted by a trusted source, never roles taken from a client request.
 
-### Khi vượt quá giới hạn
+### When the Limit Is Exceeded
 
-Hành vi mặc định là hết hạn các phiên ít được sử dụng gần đây nhất cho đến khi đáp ứng giới hạn. Có thể thay đổi thành từ chối login mới bằng PreventLoginServerMaximumSessionsExceededHandler.
+The default behavior expires the least recently used sessions until the limit is met. This can be changed to reject new logins using `PreventLoginServerMaximumSessionsExceededHandler`:
 
 ~~~java
 .sessionManagement(session -> session
@@ -374,33 +374,33 @@ Hành vi mặc định là hết hạn các phiên ít được sử dụng gầ
 )
 ~~~
 
-Tên handler và API cần đối chiếu với version Spring Security đang dùng. Nếu có custom maximum sessions exceeded handler, hãy test cả kết quả login mới và trạng thái phiên cũ.
+Verify handler names and APIs against the Spring Security version in use. If using a custom maximum-sessions-exceeded handler, test both the new login result and the state of old sessions.
 
-### Session limit không tự logout ở Identity Provider
+### Session Limits Do Not Automatically Log Out at the Identity Provider
 
-Nếu ứng dụng dùng OAuth2 Login, Spring Security có thể hết hạn WebSession cục bộ nhưng không tự động vô hiệu hóa phiên tại Identity Provider. Nếu cần đăng xuất khỏi IdP, phải có cơ chế riêng với provider và giao thức logout tương ứng.
+If the application uses OAuth2 Login, Spring Security can expire the local `WebSession` without automatically invalidating the session at the Identity Provider. If IdP logout is required, configure a dedicated mechanism matching the provider and logout protocol.
 
-## 8. InMemoryReactiveSessionRegistry chỉ theo dõi trong một JVM
+## 8. InMemoryReactiveSessionRegistry Tracks Only Within One JVM
 
-Spring Security cung cấp InMemoryReactiveSessionRegistry. Nó phù hợp cho test hoặc ứng dụng chỉ có một instance, nhưng registry lưu dữ liệu trong bộ nhớ của process.
+Spring Security provides `InMemoryReactiveSessionRegistry`. It is suitable for tests or single-instance applications, but the registry stores data in the process's memory.
 
-Trong deployment nhiều node:
+In a multi-node deployment:
 
-- Node A có registry A.
-- Node B có registry B.
-- Login tại A được ghi vào registry A.
-- B không tự thấy bản ghi ở A.
-- Cả hai node có thể đánh giá giới hạn phiên dựa trên tập dữ liệu riêng.
+- Node A has registry A.
+- Node B has registry B.
+- A login at A is recorded in registry A.
+- B does not automatically see records in A.
+- Both nodes may evaluate session limits against their own separate datasets.
 
-Do đó, dùng InMemoryReactiveSessionRegistry không đủ để bảo đảm giới hạn phiên trên toàn cụm.
+Therefore, using `InMemoryReactiveSessionRegistry` is insufficient to enforce cluster-wide session limits.
 
-Không nhầm việc session được lưu trong Redis với việc registry cũng được chia sẻ. Hai thành phần có thể độc lập: WebSession repository có thể là Redis, trong khi ReactiveSessionRegistry vẫn là in-memory.
+Do not confuse storing sessions in Redis with sharing the registry. The two components can be independent: the `WebSession` repository might be Redis while `ReactiveSessionRegistry` remains in-memory.
 
-## 9. SpringSessionBackedReactiveSessionRegistry cho nhiều node
+## 9. SpringSessionBackedReactiveSessionRegistry for Multiple Nodes
 
-Spring Session cung cấp SpringSessionBackedReactiveSessionRegistry để lấy thông tin phiên từ Spring Session repository thay vì giữ registry riêng trong JVM. Lớp này có từ Spring Session 3.3 và cần repository hỗ trợ tìm session theo index principal.
+Spring Session provides `SpringSessionBackedReactiveSessionRegistry` to pull session information from the Spring Session repository instead of maintaining a per-JVM registry. This class exists from Spring Session 3.3 and requires a repository capable of finding sessions by principal index.
 
-Với Redis reactive, dùng cấu hình indexed WebSession:
+With reactive Redis, use the indexed `WebSession` configuration:
 
 ~~~java
 @Configuration
@@ -409,9 +409,9 @@ class IndexedReactiveSessionConfiguration {
 }
 ~~~
 
-Annotation này tạo ReactiveRedisIndexedSessionRepository. Repository vừa quản lý session, vừa triển khai ReactiveFindByIndexNameSessionRepository để tìm các phiên theo principal name.
+This annotation creates `ReactiveRedisIndexedSessionRepository`. The repository both manages sessions and implements `ReactiveFindByIndexNameSessionRepository` to find sessions by principal name.
 
-Đăng ký registry:
+Registering the registry:
 
 ~~~java
 @Bean
@@ -425,51 +425,51 @@ ReactiveSessionRegistry reactiveSessionRegistry(
 }
 ~~~
 
-ReactiveRedisIndexedSessionRepository triển khai cả ReactiveSessionRepository và ReactiveFindByIndexNameSessionRepository, nên có thể truyền cùng một bean cho hai tham số constructor.
+`ReactiveRedisIndexedSessionRepository` implements both `ReactiveSessionRepository` and `ReactiveFindByIndexNameSessionRepository`, so the same bean can be passed for both constructor arguments.
 
-Khi kết hợp với DSL concurrent session control, các node cùng truy vấn kho session/index dùng chung. Một phiên được tạo ở A có thể được tính khi login tiếp theo đến B.
+When combined with the concurrent session control DSL, all nodes query the shared session/index store. A session created on A is counted when a subsequent login arrives at B.
 
-### Vì sao cần indexed repository?
+### Why Is an Indexed Repository Needed?
 
-Giới hạn phiên được tính theo người dùng, không chỉ theo Session ID. Registry cần tìm mọi session của principal để đếm và áp dụng handler khi vượt giới hạn.
+Session limits are counted per user, not merely by Session ID. The registry needs to find every session belonging to a principal to count them and apply the exceeded handler.
 
-ReactiveRedisSessionRepository cơ bản có thể tìm session theo ID nhưng không cung cấp principal index tương đương. ReactiveRedisIndexedSessionRepository cung cấp khả năng tìm theo index và là lựa chọn phù hợp cho SpringSessionBackedReactiveSessionRegistry.
+The basic `ReactiveRedisSessionRepository` can find sessions by ID but does not provide the equivalent principal index. `ReactiveRedisIndexedSessionRepository` provides indexed lookup and is the right choice for `SpringSessionBackedReactiveSessionRegistry`.
 
-Không cấu hình registry backed by Spring Session với một repository chỉ hỗ trợ tìm theo ID. Nếu thiếu ReactiveFindByIndexNameSessionRepository, ứng dụng không có dữ liệu cần thiết để tìm các phiên của một principal.
+Do not configure a Spring Session-backed registry with a repository that only supports lookup by ID. Without `ReactiveFindByIndexNameSessionRepository`, the application lacks the data needed to locate a principal's sessions.
 
-## 10. Principal index phải khớp với Authentication
+## 10. Principal Index Must Match Authentication
 
-ReactiveFindByIndexNameSessionRepository dùng index PRINCIPAL_NAME_INDEX_NAME để tìm các session của người dùng. Giá trị index phải khớp với cách registry biểu diễn principal.
+`ReactiveFindByIndexNameSessionRepository` uses the `PRINCIPAL_NAME_INDEX_NAME` index to locate a user's sessions. The indexed value must match how the registry represents the principal.
 
-Spring Session Redis Indexed có PrincipalNameIndexResolver để nhận diện principal từ SecurityContext được lưu trong session. Tuy nhiên, ứng dụng dùng custom authentication flow hoặc custom principal cần xác minh index thực tế được tạo.
+Spring Session Redis Indexed includes a `PrincipalNameIndexResolver` to identify the principal from `SecurityContext` saved in the session. However, applications using custom authentication flows or custom principals must verify the actual index created.
 
-Các điểm cần kiểm tra:
+Checklist items:
 
-- SecurityContext đã được lưu vào WebSession trước khi repository tạo/cập nhật index.
-- Principal có tên ổn định, nhất quán giữa các request.
-- Chuỗi principal mà registry truy vấn trùng với giá trị index.
-- Custom Authentication không đổi tên principal giữa lần login và lần tra cứu.
-- Các phiên được tạo bằng flow riêng cũng được đăng ký.
-- Nếu cần, custom IndexResolver xử lý principal theo mô hình của ứng dụng.
+- `SecurityContext` is saved into `WebSession` before the repository creates/updates the index.
+- The principal has a stable, consistent name across requests.
+- The principal string queried by the registry matches the indexed value.
+- Custom `Authentication` does not change principal name between login and lookup.
+- Sessions created via custom flows are also registered.
+- If needed, a custom `IndexResolver` handles the principal according to the application's model.
 
-Không giả định Spring Session tự biết mọi cách ứng dụng xác thực người dùng. Repository chỉ có thể index dữ liệu mà resolver nhận diện được.
+Do not assume Spring Session automatically knows every way an application authenticates users. The repository can only index data the resolver recognizes.
 
-### Kiểm thử principal index
+### Testing the Principal Index
 
-Sau khi login bằng user alice:
+After logging in as user `alice`:
 
-1. Lấy cookie session.
-2. Xác minh session có SecurityContext.
-3. Truy vấn repository theo PRINCIPAL_NAME_INDEX_NAME với giá trị alice trong test integration.
-4. Xác minh session ID xuất hiện trong kết quả.
-5. Đăng nhập phiên thứ hai bằng cùng principal ở node khác.
-6. Xác minh registry thấy cả hai session trước khi áp dụng giới hạn.
+1. Capture the session cookie.
+2. Confirm the session contains `SecurityContext`.
+3. Query the repository by `PRINCIPAL_NAME_INDEX_NAME` with value `alice` in an integration test.
+4. Confirm the session ID appears in the results.
+5. Log in a second session with the same principal on another node.
+6. Confirm the registry sees both sessions before enforcing the limit.
 
-Không dùng Redis key nội bộ làm hợp đồng API lâu dài. Ưu tiên kiểm tra qua ReactiveFindByIndexNameSessionRepository; nếu kiểm tra key để debug, khóa test vào phiên bản repository cụ thể.
+Do not treat internal Redis keys as a long-term API contract. Prefer verifying through `ReactiveFindByIndexNameSessionRepository`; if inspecting raw keys for debugging, pin the test to the specific repository version.
 
-## 11. Kiểm thử SecurityContext bằng StepVerifier
+## 11. Testing SecurityContext with StepVerifier
 
-StepVerifier phù hợp để kiểm tra reactive pipeline nhận đúng SecurityContext từ Reactor Context.
+`StepVerifier` is well suited for checking that a reactive pipeline receives the right `SecurityContext` from Reactor Context.
 
 ~~~java
 @Test
@@ -495,17 +495,17 @@ void readsAuthenticationFromReactorContext() {
 }
 ~~~
 
-Test này xác minh API context. Nó không xác minh SecurityContextRepository, WebSession hoặc Redis.
+This test verifies the context API. It does not verify `SecurityContextRepository`, `WebSession`, or Redis.
 
-### Kiểm tra context không được đặt
+### Testing Unset Context
 
-Nếu không có SecurityContext trong Reactor Context, ReactiveSecurityContextHolder.getContext() thường hoàn tất empty. Test nên xác minh service xử lý trường hợp này an toàn, thay vì dereference context như thể luôn có authentication.
+If there is no `SecurityContext` in Reactor Context, `ReactiveSecurityContextHolder.getContext()` typically completes empty. Tests should verify that services handle this case safely instead of dereferencing the context as if authentication were always present.
 
-### Kiểm tra method security
+### Testing Method Security
 
-Nếu dùng @EnableReactiveMethodSecurity, method được bảo vệ nên trả về Mono hoặc Flux để SecurityContext đi theo Reactor Context.
+When using `@EnableReactiveMethodSecurity`, protected methods should return `Mono` or `Flux` so `SecurityContext` flows through Reactor Context.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PreAuthorize("hasRole('ADMIN')")
@@ -514,24 +514,24 @@ public Mono<String> adminOperation() {
 }
 ~~~
 
-Test nên chạy cả user có quyền và user không có quyền, xác minh kết quả được phát ra qua reactive signal. Không gọi method imperative rồi đọc SecurityContext từ ThreadLocal.
+Tests should exercise both authorized and unauthorized users, verifying outcomes emitted through reactive signals. Do not invoke imperative methods and read `SecurityContext` from `ThreadLocal`.
 
-## 12. Kiểm thử WebSession persistence bằng WebTestClient
+## 12. Testing WebSession Persistence with WebTestClient
 
-StepVerifier không thay thế test HTTP. Để xác minh context được lưu giữa các request, dùng WebTestClient với application context thật, WebFlux security chain và Spring Session repository.
+`StepVerifier` does not replace HTTP tests. To verify context is persisted across requests, use `WebTestClient` with a real application context, WebFlux security chain, and Spring Session repository.
 
-Một kịch bản:
+A scenario:
 
-1. Gửi POST login bằng credential hợp lệ.
-2. Xử lý CSRF token nếu CSRF đang bật.
-3. Lấy cookie SESSION từ response.
-4. Gửi GET endpoint được bảo vệ với cookie đó.
-5. Xác minh endpoint nhận đúng username.
-6. Gửi request tiếp theo với cùng cookie và xác minh context vẫn được khôi phục.
-7. Logout hoặc invalidate session.
-8. Gửi lại cookie cũ và xác minh request trở thành unauthenticated.
+1. Send a `POST` login request with valid credentials.
+2. Handle the CSRF token if CSRF is enabled.
+3. Capture the `SESSION` cookie from the response.
+4. Send a `GET` request to a protected endpoint with that cookie.
+5. Confirm the endpoint receives the expected username.
+6. Send another request with the same cookie and verify context is still restored.
+7. Log out or invalidate the session.
+8. Resend the old cookie and confirm the request becomes unauthenticated.
 
-Ví dụ lấy cookie:
+Example capturing the cookie:
 
 ~~~java
 EntityExchangeResult<byte[]> loginResult =
@@ -551,9 +551,9 @@ ResponseCookie sessionCookie =
 assertThat(sessionCookie).isNotNull();
 ~~~
 
-Đây là khung minh họa. Form login có thể yêu cầu CSRF token; test cần lấy token hoặc dùng SecurityMockServerConfigurers.csrf() theo cấu hình test. Success handler cũng có thể trả 200 thay vì redirect, nên assertion status phải khớp hợp đồng ứng dụng.
+This is an illustrative skeleton. Form login may require a CSRF token; tests must retrieve the token or use `SecurityMockServerConfigurers.csrf()` per the test setup. A success handler may also return 200 instead of a redirect, so status assertions must match the application contract.
 
-Dùng cookie nhận được để gửi request tiếp theo:
+Use the received cookie on the next request:
 
 ~~~java
 webTestClient.get()
@@ -565,11 +565,11 @@ webTestClient.get()
         .jsonPath("$.username").isEqualTo("alice");
 ~~~
 
-Nếu cookie name được cấu hình khác, dùng tên thực tế. Không hard-code SESSION ở nhiều test helper.
+If the cookie name is configured differently, use the actual name. Do not hard-code `SESSION` across numerous test helpers.
 
-### Mock user không chứng minh persistence
+### Mock Users Do Not Prove Persistence
 
-WebTestClient có thể dùng mock user để kiểm tra authorization:
+`WebTestClient` can use a mock user to test authorization:
 
 ~~~java
 webTestClient.mutateWith(mockUser("alice"))
@@ -579,43 +579,43 @@ webTestClient.mutateWith(mockUser("alice"))
         .expectStatus().isOk();
 ~~~
 
-Cách này hữu ích cho test phân quyền, nhưng không chứng minh login tạo WebSession, SecurityContext được serialize hoặc cookie có thể dùng ở request sau. Cần có test đăng nhập thực sự với repository thật.
+This approach is useful for authorization tests, but does not prove login creates a `WebSession`, `SecurityContext` is serialized, or cookies work on subsequent requests. You still need a real login test against a real repository.
 
-## 13. Kiểm thử giới hạn phiên tuần tự
+## 13. Testing Sequential Session Limits
 
-Với maximumSessions bằng 1 và handler mặc định:
+With `maximumSessions` equal to 1 and the default handler:
 
-1. Login user alice ở node A, nhận cookie A.
-2. Login cùng user alice ở node B, nhận cookie B.
-3. Kiểm tra registry chỉ giữ phiên theo chính sách giới hạn.
-4. Gửi request được bảo vệ với cookie A.
-5. Xác minh phiên A đã hết hạn hoặc không còn xác thực.
-6. Gửi request với cookie B và xác minh phiên mới hoạt động.
+1. Log in user `alice` on node A, capturing cookie A.
+2. Log in the same user `alice` on node B, capturing cookie B.
+3. Verify the registry retains only sessions allowed by the limit policy.
+4. Send a protected request with cookie A.
+5. Confirm session A has expired or is no longer authenticated.
+6. Send a request with cookie B and confirm the new session works.
 
-Nếu dùng PreventLoginServerMaximumSessionsExceededHandler:
+If using `PreventLoginServerMaximumSessionsExceededHandler`:
 
-1. Login ở A.
-2. Login lần hai ở B.
-3. Xác minh login thứ hai bị từ chối theo handler.
-4. Xác minh cookie A vẫn truy cập được endpoint bảo vệ.
-5. Xác minh registry không để lại session mới không mong muốn.
+1. Log in on A.
+2. Log in a second time on B.
+3. Confirm the second login is rejected according to the handler.
+4. Confirm cookie A can still access protected endpoints.
+5. Confirm the registry did not leave behind an unwanted new session.
 
-Không chỉ kiểm tra response login lần hai. Cần xác minh trạng thái cả phiên cũ và phiên mới.
+Do not inspect only the second login response. Verify the state of both the old session and the new session.
 
-### Kiểm tra giới hạn theo role
+### Testing Limits by Role
 
-Nếu admin có tối đa ba phiên và user thường có một phiên, test các trường hợp:
+If admins have up to three sessions and regular users have one session, test:
 
-- User thường: login lần hai làm phiên cũ hết hạn hoặc bị từ chối.
-- Admin: ba phiên được chấp nhận, phiên thứ tư áp dụng exceeded handler.
-- User có quyền unlimited: không bị giới hạn theo SessionLimit.
-- User đổi role sau khi đã đăng nhập: xác định policy có được tính lại ở lần authentication tiếp theo hay cần invalidate session hiện tại.
+- Regular user: second login expires the old session or is rejected.
+- Admin: three sessions are accepted; the fourth triggers the exceeded handler.
+- User with unlimited authority: not restricted by `SessionLimit`.
+- User changes role after logging in: determine whether policy is re-evaluated on next authentication or requires invalidating the current session.
 
-## 14. Kiểm thử nhiều node và registry dùng chung
+## 14. Testing Multiple Nodes and a Shared Registry
 
-Đây là test quan trọng nhất khi triển khai WebFlux nhiều instance.
+This is the most important test when deploying WebFlux across multiple instances.
 
-Mô hình:
+Model:
 
 ~~~text
                  Client
@@ -632,81 +632,81 @@ Mô hình:
         SpringSessionBackedReactiveSessionRegistry
 ~~~
 
-Kịch bản:
+Scenario:
 
-1. Login alice ở A.
-2. A lưu WebSession và SecurityContext vào Redis.
-3. Login alice lần hai ở B.
-4. B tra registry backed by Redis và nhìn thấy phiên từ A.
-5. Handler áp dụng chính sách maximumSessions.
-6. Request tiếp theo dùng cookie A/B đến node bất kỳ.
-7. Chỉ phiên còn hiệu lực được xác thực.
+1. Log in `alice` on A.
+2. A stores `WebSession` and `SecurityContext` in Redis.
+3. Log in `alice` a second time on B.
+4. B queries the Redis-backed registry and sees the session from A.
+5. The handler enforces the `maximumSessions` policy.
+6. Subsequent requests using cookie A or B hit any node.
+7. Only the valid session remains authenticated.
 
-Để test có giá trị:
+For the test to be valid:
 
-- A và B phải là hai application instance độc lập.
-- Cùng Redis endpoint và namespace.
-- Cùng serializer và repository type.
-- Cùng cấu hình Spring Security.
-- Cùng principal mapping.
-- Cùng reactive registry implementation.
-- Không dùng InMemoryReactiveSessionRegistry riêng trên mỗi node.
-- Không để sticky session giữ toàn bộ request ở một node.
+- A and B must be two independent application instances.
+- Same Redis endpoint and namespace.
+- Same serializer and repository type.
+- Same Spring Security configuration.
+- Same principal mapping.
+- Same reactive registry implementation.
+- No separate `InMemoryReactiveSessionRegistry` per node.
+- No sticky sessions keeping all requests on one node.
 
-Nếu test chỉ chạy hai WebTestClient trên cùng một application context, nó chưa chứng minh registry hoạt động xuyên JVM.
+If a test merely runs two `WebTestClient` instances against the same application context, it does not prove the registry works across JVMs.
 
-## 15. Kiểm thử authentication flow tùy chỉnh
+## 15. Testing Custom Authentication Flows
 
-Spring Security tự tích hợp concurrent session control vào các authentication mechanism được hỗ trợ như Form Login, OAuth2 Login và HTTP Basic. Cơ chế này móc vào authentication success handlers.
+Spring Security automatically integrates concurrent session control into supported authentication mechanisms such as Form Login, OAuth2 Login, and HTTP Basic. This mechanism hooks into authentication success handlers.
 
-Nếu ứng dụng cấu hình custom ServerAuthenticationSuccessHandler thay thế danh sách handler mặc định, concurrent session control có thể không còn được gọi như mong đợi.
+If an application configures a custom `ServerAuthenticationSuccessHandler` that replaces the default handler list, concurrent session control may stop being invoked as expected.
 
-Khi thêm handler tùy chỉnh, hãy thêm vào danh sách handler được cấu hình thay vì vô tình thay thế các handler do session concurrency DSL đăng ký. Trong các version có API consumer cho authenticationSuccessHandler, có thể thêm handler vào danh sách hiện có.
+When adding custom handlers, append to the configured handler list rather than accidentally replacing handlers registered by the session concurrency DSL. In versions providing a consumer API for `authenticationSuccessHandler`, add your handler to the existing list.
 
-Với custom WebFilter tự xác thực:
+With custom authenticating `WebFilter`s:
 
-- Xác định filter có gọi đúng authentication success handlers không.
-- Đăng ký session information sau authentication thành công.
-- Lưu SecurityContext vào repository.
-- Xác minh principal index được tạo.
-- Kiểm thử maximum sessions khi login qua flow tùy chỉnh.
-- Không chỉ test form login nếu production dùng custom OAuth callback hoặc token exchange.
+- Determine whether the filter invokes the proper authentication success handlers.
+- Register session information after successful authentication.
+- Save `SecurityContext` into the repository.
+- Verify the principal index is created.
+- Test maximum sessions when logging in via the custom flow.
+- Do not test only form login if production uses custom OAuth callbacks or token exchanges.
 
-Một flow xác thực tự viết có thể lưu SecurityContext nhưng bỏ qua ReactiveSessionRegistry. Khi đó người dùng vẫn đăng nhập được nhưng giới hạn phiên không hoạt động.
+A hand-rolled authentication flow might save `SecurityContext` while skipping `ReactiveSessionRegistry`. Users can still log in, yet session limits silently fail to enforce.
 
-## 16. Kiểm thử giới hạn phiên đồng thời thật sự
+## 16. Testing Truly Concurrent Session Limits
 
-Hai login xảy ra gần như đồng thời khác với hai login tuần tự. Nếu cả hai request cùng kiểm tra registry trước khi một request kịp đăng ký session, có thể xuất hiện race tùy implementation, repository và version.
+Two nearly simultaneous logins differ from two sequential logins. If both requests check the registry before either registers its session, a race condition can occur depending on the implementation, repository, and version.
 
-Một test đồng thời nên:
+A concurrency test should:
 
-1. Khởi chạy hai instance.
-2. Chuẩn bị cùng một principal.
-3. Gửi hai login request gần như đồng thời đến hai node.
-4. Dùng barrier ở test để hai request bắt đầu gần nhau.
-5. Chờ cả hai authentication flow hoàn tất.
-6. Truy vấn registry theo principal.
-7. Xác minh số phiên theo chính sách đã chọn.
-8. Thử từng cookie trên endpoint bảo vệ.
-9. Lặp lại test nhiều lần với cùng dependency versions.
+1. Start two instances.
+2. Prepare the same principal.
+3. Dispatch two login requests nearly simultaneously to the two nodes.
+4. Use a test barrier so both requests start together.
+5. Wait for both authentication flows to finish.
+6. Query the registry by principal.
+7. Verify the session count according to the chosen policy.
+8. Test each cookie against a protected endpoint.
+9. Repeat the test multiple times with the same dependency versions.
 
-Không dùng Thread.sleep cố định làm bằng chứng rằng login thực sự chồng lấn. Dùng barrier/latch hoặc công cụ load test để điều khiển và quan sát timing.
+Do not use a fixed `Thread.sleep` as proof that logins truly overlapped. Use a barrier/latch or load-testing tool to coordinate and observe timing.
 
-Nếu quy tắc kinh doanh yêu cầu giới hạn tuyệt đối ngay cả trong race login đồng thời, hãy xác minh implementation và repository đang dùng có bảo đảm admission atomic theo yêu cầu hay không. Khi cần, bổ sung cơ chế admission control dùng chung có transaction/atomic update. Không suy ra bảo đảm tuyệt đối chỉ từ một test login tuần tự.
+If business rules require a strict hard cap even during concurrent login races, verify whether the implementation and repository provide the required atomic admission guarantees. When needed, add shared admission control with transactions/atomic updates. Do not infer strict guarantees from sequential login tests alone.
 
-## 17. Kiểm tra invalidate session và logout
+## 17. Testing Session Invalidation and Logout
 
-Khi logout hoặc hết hạn session:
+On logout or session expiration:
 
-- WebSession phải được invalidate.
-- Reactive repository phải xóa hoặc làm cho ID không còn tải được như session hợp lệ.
-- Registry phải cập nhật thông tin phiên tương ứng.
-- Request tiếp theo dùng cookie cũ không được khôi phục SecurityContext.
-- Cookie resolver gửi cookie hết hạn hoặc xóa cookie theo cấu hình.
+- `WebSession` must be invalidated.
+- The reactive repository must delete or prevent the ID from loading as a valid session.
+- The registry must update session information accordingly.
+- Subsequent requests using the old cookie must not restore `SecurityContext`.
+- The cookie resolver sends an expired cookie or deletes the cookie per configuration.
 
-Một số thao tác quản trị cần thu hồi tất cả phiên của user, ví dụ đổi password hoặc phát hiện tài khoản bị xâm nhập. Có thể dùng ReactiveSessionRegistry để lấy phiên theo principal, invalidate từng WebSession và xóa khỏi WebSessionStore.
+Some administrative operations need to revoke all sessions for a user, such as password changes or suspected account compromise. You can use `ReactiveSessionRegistry` to fetch sessions by principal, invalidate each `WebSession`, and remove them from `WebSessionStore`.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 Mono<Void> invalidateAllSessions(
@@ -724,158 +724,157 @@ Mono<Void> invalidateAllSessions(
 }
 ~~~
 
-Đây là khung minh họa cần điều chỉnh theo API WebSessionStore và phiên bản cụ thể. Nếu session không còn tồn tại, xử lý empty một cách an toàn. Thao tác phải có authorization và audit; không cung cấp endpoint thu hồi session cho user tùy ý.
+This is an illustrative skeleton that must be adapted to your specific `WebSessionStore` API and version. If a session no longer exists, handle empty gracefully. This operation requires authorization and auditing; never expose an arbitrary session-revocation endpoint to users.
 
-## 18. Khác biệt với Servlet và giới hạn JDBC
+## 18. Differences from Servlet and JDBC Limitations
 
-Một số cấu hình Servlet không thể sao chép sang WebFlux:
+Several Servlet configurations cannot be copied to WebFlux:
 
 | Servlet | WebFlux |
 |---|---|
-| HttpSession | WebSession |
-| SessionRepositoryFilter | WebSessionManager/WebSessionStore |
-| SessionRepository | ReactiveSessionRepository |
-| SecurityContextHolder theo ThreadLocal | ReactiveSecurityContextHolder trong Reactor Context |
-| SessionRegistry | ReactiveSessionRegistry |
-| @EnableRedisHttpSession | @EnableRedisWebSession hoặc @EnableRedisIndexedWebSession |
-| @EnableJdbcHttpSession | Không có cấu hình JDBC WebSession reactive tương đương trong các repository built-in phổ biến |
-| MockMvc | WebTestClient |
+| `HttpSession` | `WebSession` |
+| `SessionRepositoryFilter` | `WebSessionManager`/`WebSessionStore` |
+| `SessionRepository` | `ReactiveSessionRepository` |
+| `ThreadLocal`-based `SecurityContextHolder` | `ReactiveSecurityContextHolder` in Reactor Context |
+| `SessionRegistry` | `ReactiveSessionRegistry` |
+| `@EnableRedisHttpSession` | `@EnableRedisWebSession` or `@EnableRedisIndexedWebSession` |
+| `@EnableJdbcHttpSession` | No equivalent reactive JDBC `WebSession` configuration among common built-in repositories |
+| `MockMvc` | `WebTestClient` |
 
-Spring Session JDBC repository tiêu chuẩn dùng JDBC đồng bộ và Servlet HttpSession. Không gắn @EnableJdbcHttpSession vào WebFlux rồi kỳ vọng WebSession hoạt động reactive.
+The standard Spring Session JDBC repository uses synchronous JDBC and Servlet `HttpSession`. Do not attach `@EnableJdbcHttpSession` to WebFlux expecting `WebSession` to operate reactively.
 
-Các implementation ReactiveSessionRepository được cung cấp phổ biến gồm reactive map và reactive Redis. Nếu ứng dụng cần WebFlux với session lưu relational database, phải đánh giá custom ReactiveSessionRepository dùng driver reactive (ví dụ R2DBC) hoặc thiết kế phù hợp khác; không gọi JDBC blocking trên event-loop.
+Commonly provided `ReactiveSessionRepository` implementations include reactive map and reactive Redis. If an application needs WebFlux with relational-database-backed sessions, evaluate a custom `ReactiveSessionRepository` using a reactive driver (such as R2DBC) or another suitable design; do not invoke blocking JDBC on the event loop.
 
-ReactiveMapSessionRepository phù hợp test hoặc tiện ích trong một process, không phải kho session cluster bền vững nếu dùng ConcurrentHashMap cục bộ.
+`ReactiveMapSessionRepository` is suited for tests or single-process utilities, not a durable clustered session store if backed by a local `ConcurrentHashMap`.
 
-## 19. Kiểm thử expiration và principal index
+## 19. Testing Expiration and the Principal Index
 
-Concurrent session control phụ thuộc dữ liệu registry và trạng thái WebSession. Hãy kiểm tra:
+Concurrent session control relies on registry data and `WebSession` state. Verify:
 
-- Session hết hạn có bị loại khỏi kết quả tìm principal.
-- Session bị invalidate có biến mất khỏi registry.
-- Index principal được cập nhật khi SecurityContext được lưu.
-- Index không giữ session ID đã xóa.
-- Cleanup task hoạt động theo cấu hình Redis indexed repository.
-- TTL và maxInactiveInterval phù hợp.
-- Một request không hoạt động đủ lâu không tiếp tục được xác thực.
+- Expired sessions are excluded from principal lookups.
+- Invalidated sessions disappear from the registry.
+- The principal index is updated when `SecurityContext` is saved.
+- The index does not retain deleted session IDs.
+- Cleanup tasks run according to the Redis indexed repository configuration.
+- TTL and `maxInactiveInterval` align.
+- A request after sufficient inactivity is no longer authenticated.
 
-Redis indexed reactive repository có cơ chế index và cleanup riêng. Keyspace notifications hoặc cleanup task có thể tác động thời điểm metadata được dọn. Test không nên giả định cleanup vật lý diễn ra đúng tức thì; quan trọng là request mới không được khôi phục một session đã hết hạn.
+Redis indexed reactive repositories have their own indexing and cleanup mechanisms. Keyspace notifications or cleanup tasks can affect when metadata is purged. Tests should not assume physical cleanup happens instantaneously; what matters is that new requests cannot restore an expired session.
 
-Để test expiration ổn định, dùng timeout ngắn trong profile test và xác minh qua repository/API. Không phụ thuộc một key nội bộ hoặc thời gian sleep dài không ổn định.
+For stable expiration tests, use short timeouts in a test profile and verify via the repository/API. Do not rely on internal keys or fragile long sleeps.
 
-## 20. Những lỗi thường gặp
+## 20. Common Pitfalls
 
-**Dùng SecurityContextHolder trong WebFlux.**  
-ThreadLocal không bảo đảm truyền qua reactive chain. Dùng ReactiveSecurityContextHolder.
+**Using `SecurityContextHolder` in WebFlux.**  
+`ThreadLocal` is not guaranteed to propagate across reactive chains. Use `ReactiveSecurityContextHolder`.
 
-**Test StepVerifier pass rồi kết luận SecurityContext đã được lưu.**  
-StepVerifier chỉ chứng minh context trong subscription. Cần WebTestClient và cookie để kiểm tra persistence qua request.
+**`StepVerifier` test passes, then concluding `SecurityContext` was persisted.**  
+`StepVerifier` only proves context within a subscription. You need `WebTestClient` and cookies to test persistence across requests.
 
-**Dùng NoOpServerSecurityContextRepository nhưng mong đăng nhập duy trì.**  
-NoOp không lưu context giữa request. Dùng WebSessionServerSecurityContextRepository nếu cần cookie session.
+**Using `NoOpServerSecurityContextRepository` while expecting login persistence.**  
+NoOp does not store context across requests. Use `WebSessionServerSecurityContextRepository` when cookie sessions are needed.
 
-**Chỉ cấu hình WebSession repository mà quên HTTP Basic.**  
-HTTP Basic có thể dùng NoOp mặc định. Cấu hình repository cho authentication filter tương ứng.
+**Configuring only the `WebSession` repository while forgetting HTTP Basic.**  
+HTTP Basic may default to NoOp. Configure the repository on the corresponding authentication filter.
 
-**Dùng InMemoryReactiveSessionRegistry trong cluster.**  
-Registry là local process. Dùng SpringSessionBackedReactiveSessionRegistry với repository có principal index.
+**Using `InMemoryReactiveSessionRegistry` in a cluster.**  
+That registry is process-local. Use `SpringSessionBackedReactiveSessionRegistry` with a principal-indexed repository.
 
-**Dùng @EnableRedisWebSession rồi mong tìm tất cả session theo user.**  
-Repository cơ bản không có principal index như indexed repository. Dùng @EnableRedisIndexedWebSession khi cần registry theo principal.
+**Using `@EnableRedisWebSession` and expecting to find all sessions by user.**  
+The basic repository lacks the principal index provided by the indexed repository. Use `@EnableRedisIndexedWebSession` when a principal-based registry is required.
 
-**Chỉ nâng Spring Security mà không nâng Spring Session phù hợp.**  
-Reactive concurrent control có từ Security 6.3; Spring Session-backed registry có từ Spring Session 3.3. Kiểm tra dependency alignment.
+**Upgrading only Spring Security without upgrading Spring Session accordingly.**  
+Reactive concurrent control arrived in Security 6.3; Spring Session-backed reactive registry arrived in Spring Session 3.3. Verify dependency alignment.
 
-**Principal index không khớp username.**  
-Registry tìm theo giá trị index. Xác minh custom principal và cách biểu diễn principal name.
+**Principal index does not match username.**  
+The registry searches by the indexed value. Verify custom principals and how principal names are represented.
 
-**Custom success handler làm mất concurrency control.**  
-Giữ lại handler mặc định hoặc thêm handler theo API consumer được version hỗ trợ.
+**Custom success handler drops concurrency control.**  
+Retain default handlers or append handlers via the version-supported consumer API.
 
-**Dùng Servlet SessionCreationPolicy hoặc HttpSession trong WebFlux.**  
-Chọn WebSession và ServerSecurityContextRepository phù hợp.
+**Using Servlet `SessionCreationPolicy` or `HttpSession` in WebFlux.**  
+Choose `WebSession` and the appropriate `ServerSecurityContextRepository`.
 
-**Dùng JDBC blocking trong reactive request.**  
-Nó có thể chặn event-loop. Chọn reactive store hoặc cô lập blocking work theo thiết kế có kiểm soát.
+**Using blocking JDBC in reactive requests.**  
+It can block the event loop. Choose a reactive store or isolate blocking work under a controlled design.
 
-**Chỉ test login tuần tự.**  
-Không phát hiện race giữa hai authentication flow đồng thời trên nhiều node.
+**Testing only sequential logins.**  
+Fails to uncover races between two concurrent authentication flows across multiple nodes.
 
-## 21. Checklist trước khi phát hành
+## 21. Pre-Release Checklist
 
 ### SecurityContext
 
-- SecurityContext được lưu bằng WebSession repository nếu cần đăng nhập duy trì.
-- ReactiveSecurityContextHolder đọc đúng Authentication trong Mono/Flux.
-- Request tiếp theo với cookie hợp lệ khôi phục đúng principal.
-- Session ID được đổi theo session fixation protection khi lưu context.
-- NoOp repository chỉ dùng cho flow stateless.
-- HTTP Basic, Form Login và OAuth2 Login có repository phù hợp.
-- Custom authentication flow được kiểm thử riêng.
+- `SecurityContext` is stored via the `WebSession` repository if persistent login is required.
+- `ReactiveSecurityContextHolder` reads the right `Authentication` inside `Mono`/`Flux`.
+- Subsequent requests with a valid cookie restore the right principal.
+- The Session ID rotates per session fixation protection when saving context.
+- NoOp repository is used only for stateless flows.
+- HTTP Basic, Form Login, and OAuth2 Login have matching repositories configured.
+- Custom authentication flows are tested separately.
 
 ### Concurrent sessions
 
-- Spring Security version hỗ trợ reactive concurrent session control.
-- ReactiveSessionRegistry được cấu hình đúng.
-- InMemory registry chỉ dùng khi chấp nhận phạm vi một JVM.
-- Multi-node dùng SpringSessionBackedReactiveSessionRegistry.
-- Spring Session version hỗ trợ registry-backed reactive từ 3.3.
-- Repository hỗ trợ ReactiveFindByIndexNameSessionRepository.
-- Principal index được tạo và truy vấn đúng.
-- Maximum sessions và exceeded handler phù hợp policy.
-- Test phiên cũ và phiên mới sau login vượt giới hạn.
-- Test login đồng thời trên hai node.
+- Spring Security version supports reactive concurrent session control.
+- `ReactiveSessionRegistry` is properly configured.
+- InMemory registry is used only when single-JVM scope is acceptable.
+- Multi-node setups use `SpringSessionBackedReactiveSessionRegistry`.
+- Spring Session version is 3.3+ supporting the Spring Session-backed reactive registry.
+- The repository supports `ReactiveFindByIndexNameSessionRepository`.
+- The principal index is created and queried properly.
+- `maximumSessions` and exceeded handler match policy.
+- Both old and new sessions are tested after exceeding login limits.
+- Concurrent logins are tested across two nodes.
 
-### WebFlux và repository
+### WebFlux and repository
 
-- Dùng WebSession, không dùng HttpSession.
-- Dùng @EnableRedisWebSession hoặc @EnableRedisIndexedWebSession đúng nhu cầu.
-- Cookie resolver thống nhất giữa các node.
-- Redis namespace, serializer và TTL tương thích.
-- Không dùng JDBC blocking như reactive session repository.
-- WebTestClient test chạy với filter chain và repository thật.
-- Không log cookie hoặc Session ID.
-- Có test logout, invalidate và expiration.
+- Uses `WebSession`, not `HttpSession`.
+- Uses `@EnableRedisWebSession` or `@EnableRedisIndexedWebSession` as needed.
+- Cookie resolver is consistent across nodes.
+- Redis namespace, serializer, and TTL are compatible.
+- No blocking JDBC is used as a reactive session repository.
+- `WebTestClient` tests run against the real filter chain and repository.
+- Cookies and Session IDs are never logged.
+- Logout, invalidation, and expiration tests are present.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. SecurityContext trong WebFlux được truyền qua cơ chế nào?
-2. ReactiveSecurityContextHolder khác SecurityContextHolder ra sao?
-3. ServerSecurityContextRepository có trách nhiệm gì?
-4. Khi nào nên dùng WebSessionServerSecurityContextRepository?
-5. Khi nào nên dùng NoOpServerSecurityContextRepository?
-6. Vì sao StepVerifier không đủ để chứng minh SecurityContext được lưu giữa request?
-7. Reactive concurrent session control có từ Spring Security version nào?
-8. SpringSessionBackedReactiveSessionRegistry có từ Spring Session version nào?
-9. Vì sao InMemoryReactiveSessionRegistry không đủ cho cluster?
-10. Vì sao cần ReactiveRedisIndexedSessionRepository?
-11. Principal index có vai trò gì trong giới hạn phiên?
-12. Handler mặc định xử lý thế nào khi số phiên vượt giới hạn?
-13. Custom authentication success handler có thể ảnh hưởng concurrent session control ra sao?
-14. Vì sao @EnableJdbcHttpSession không phải cấu hình WebFlux?
-15. Cần kiểm tra gì khi hai login diễn ra đồng thời trên hai node?
+1. Through what mechanism is `SecurityContext` propagated in WebFlux?
+2. How does `ReactiveSecurityContextHolder` differ from `SecurityContextHolder`?
+3. What is the responsibility of `ServerSecurityContextRepository`?
+4. When should `WebSessionServerSecurityContextRepository` be used?
+5. When should `NoOpServerSecurityContextRepository` be used?
+6. Why is `StepVerifier` insufficient to prove `SecurityContext` is persisted across requests?
+7. Which Spring Security version introduced reactive concurrent session control?
+8. Which Spring Session version introduced `SpringSessionBackedReactiveSessionRegistry`?
+9. Why is `InMemoryReactiveSessionRegistry` insufficient for clusters?
+10. Why is `ReactiveRedisIndexedSessionRepository` required?
+11. What role does the principal index play in session limiting?
+12. How does the default handler behave when the session count exceeds the limit?
+13. How can a custom authentication success handler affect concurrent session control?
+14. Why is `@EnableJdbcHttpSession` not a WebFlux configuration?
+15. What must be verified when two logins happen concurrently on two nodes?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Reactor Context, thông qua ReactiveSecurityContextHolder.
-2. ReactiveSecurityContextHolder đọc context theo subscription; SecurityContextHolder thường dựa trên ThreadLocal của imperative/Servlet flow.
-3. Tải và lưu SecurityContext cho ServerWebExchange giữa các request.
-4. Khi ứng dụng cookie-based cần lưu context trong WebSession và khôi phục ở request sau.
-5. Khi mỗi request tự xác thực, ví dụ API stateless dùng bearer token.
-6. Vì StepVerifier chỉ kiểm tra Reactor Context trong một pipeline, không kiểm tra WebSession repository hoặc cookie.
+1. Reactor Context, via `ReactiveSecurityContextHolder`.
+2. `ReactiveSecurityContextHolder` reads context per subscription; `SecurityContextHolder` typically relies on `ThreadLocal` in imperative/Servlet flows.
+3. Loads and saves `SecurityContext` for a `ServerWebExchange` across requests.
+4. When a cookie-based application needs to store context in `WebSession` and restore it on subsequent requests.
+5. When each request authenticates independently, such as stateless APIs using bearer tokens.
+6. Because `StepVerifier` only checks Reactor Context within a single pipeline, without checking the `WebSession` repository or cookies.
 7. Spring Security 6.3.
 8. Spring Session 3.3.
-9. Vì registry giữ dữ liệu trong bộ nhớ một JVM, node khác không nhìn thấy.
-10. Vì nó cung cấp principal index để tìm các phiên của cùng người dùng.
-11. Registry dùng index để liệt kê và đếm phiên theo principal.
-12. Mặc định hết hạn các phiên ít được dùng gần đây nhất; có thể cấu hình handler từ chối login mới.
-13. Nếu thay thế success handlers mặc định, handler đăng ký phiên có thể không được gọi.
-14. Nó tích hợp Servlet HttpSession/JDBC đồng bộ; WebFlux dùng WebSession và ReactiveSessionRepository.
-15. Registry dùng chung, principal index, trạng thái cả hai cookie, race giữa authentication flows và exceeded handler.
+9. Because the registry holds data in a single JVM's memory, invisible to other nodes.
+10. Because it provides a principal index to look up sessions belonging to the same user.
+11. The registry uses the index to list and count sessions per principal.
+12. By default it expires the least recently used sessions; a handler can be configured to reject new logins instead.
+13. If it replaces the default success handlers, the handler that registers the session may not be invoked.
+14. It integrates synchronous Servlet `HttpSession`/JDBC; WebFlux uses `WebSession` and `ReactiveSessionRepository`.
+15. Shared registry, principal index, state of both cookies, races between authentication flows, and the exceeded handler.
 
-## Kết luận
+## Conclusion
 
-Trong WebFlux, SecurityContext được đưa vào Reactor Context để các thành phần reactive đọc được; muốn duy trì đăng nhập giữa các request, Spring Security phải lưu context vào WebSession thông qua WebSessionServerSecurityContextRepository. Spring Session thay WebSession mặc định bằng repository reactive như Redis, giúp nhiều node khôi phục cùng trạng thái phiên.
+In WebFlux, `SecurityContext` is placed into Reactor Context so reactive components can read it; to preserve login across requests, Spring Security must store the context in `WebSession` via `WebSessionServerSecurityContextRepository`. Spring Session replaces the default `WebSession` with a reactive repository such as Redis, enabling multiple nodes to restore the same session state.
 
-Reactive concurrent session control có từ Spring Security 6.3. Registry mặc định InMemoryReactiveSessionRegistry chỉ theo dõi trong một JVM. Để giới hạn phiên trên nhiều node, dùng Spring Session 3.3+ với SpringSessionBackedReactiveSessionRegistry và repository có principal index, thường là @EnableRedisIndexedWebSession. Kiểm thử cần bao gồm Reactor Context, login và protected request qua cookie, session limit, logout, principal index và hai node dùng chung Redis. Không nhầm API Servlet/JDBC với WebFlux; hãy căn chỉnh đúng version và xác minh cả login tuần tự lẫn login đồng thời trước khi phát hành.
-
+Reactive concurrent session control arrived in Spring Security 6.3. The default `InMemoryReactiveSessionRegistry` tracks sessions only within one JVM. To limit sessions across multiple nodes, use Spring Session 3.3+ with `SpringSessionBackedReactiveSessionRegistry` and a principal-indexed repository, typically `@EnableRedisIndexedWebSession`. Tests must cover Reactor Context, login and protected requests via cookies, session limits, logout, the principal index, and two nodes sharing Redis. Never confuse Servlet/JDBC APIs with WebFlux; align dependency versions properly and verify both sequential and concurrent logins before release.

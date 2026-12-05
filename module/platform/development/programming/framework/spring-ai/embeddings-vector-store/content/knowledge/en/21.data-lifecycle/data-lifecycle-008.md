@@ -1,17 +1,17 @@
-# Sao lưu, khôi phục và kiểm tra tính tương thích của dữ liệu vector
+# Backing Up, Restoring, and Checking Compatibility of Vector Data
 
-Một hệ thống tìm kiếm ngữ nghĩa thường lưu dữ liệu ở nhiều nơi: tài liệu nguồn, metadata nghiệp vụ, chunk đã chuẩn hóa, embedding, vector index và cấu hình của backend. Sao lưu riêng bảng vector hoặc riêng collection chưa chắc đủ để khôi phục một hệ thống RAG hoạt động đúng. Bạn còn cần biết vector được tạo từ model nào, dimension và metric nào, chunker phiên bản nào, metadata có schema gì và các thay đổi nguồn nào đã được xử lý đến thời điểm snapshot.
+A semantic search system typically stores data in multiple places: source documents, business metadata, normalized chunks, embeddings, vector indexes, and backend configuration. Backing up only the vector table or collection is rarely enough to restore a functioning RAG system. You also need to know which model produced the vectors, which dimensions and metric are used, which chunker version ran, what schema metadata follows, and which source changes were processed up to the snapshot point.
 
-Với module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, hãy xem vector store là một search projection của dữ liệu nguồn. Có thể khôi phục projection từ snapshot backend hoặc xây dựng lại từ nguồn chuẩn, nhưng hai cách có thời gian, chi phí và độ chính xác khác nhau. Một kế hoạch tốt phải xác định được điểm nhất quán giữa nguồn và index, kiểm tra tương thích trước khi restore, rồi chạy các kiểm thử dữ liệu và truy vấn trước khi đưa hệ thống trở lại phục vụ.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, treat the vector store as a search projection of the source data. You can restore the projection from a backend snapshot or rebuild it from the source of truth, though the two approaches differ in time, cost, and exactness. A solid plan must define a consistency point between source and index, check compatibility before restoring, and run data and query checks before returning the system to service.
 
-## 1. Vì sao dữ liệu vector cần chiến lược backup riêng?
+## 1. Why Does Vector Data Need a Dedicated Backup Strategy?
 
-Vector store không chỉ chứa một cột embedding. Một bản ghi thường có ID, vector, nội dung chunk và metadata. Hệ thống còn phụ thuộc vào cấu hình collection/table, dimension, distance metric, index, filter schema và phiên bản embedding model.
+A vector store holds more than a single embedding column. A record typically has an ID, vector, chunk content, and metadata. The system also depends on collection/table configuration, dimensions, distance metric, indexes, filter schema, and embedding model version.
 
-Ví dụ một tài liệu nghiệp vụ có thể được biểu diễn như sau:
+For example, a business document can be represented as follows:
 
 ~~~text
-Tài liệu nguồn: handbook-42, revision 8
+Source document: handbook-42, revision 8
   ├── Chunk 1: ID handbook-42:v8:chunk-001
   │     ├── text
   │     ├── embedding[1536]
@@ -26,51 +26,51 @@ Tài liệu nguồn: handbook-42, revision 8
         └── metadata
 ~~~
 
-Nếu chỉ còn vector mà mất source document, bạn có thể vẫn tìm thấy chunk nhưng không thể xác minh revision, đọc lại nội dung chuẩn hoặc áp dụng quyền hiện tại. Nếu còn source nhưng mất embedding, bạn có thể re-embed, nhưng cần model tương thích và phải trả chi phí xử lý lại. Nếu còn cả dữ liệu nhưng mất cấu hình collection hoặc alias, ứng dụng có thể không kết nối được index sau restore.
+If you have vectors without the source document, you may still find chunks, yet cannot verify revisions, re-read canonical content, or apply current permissions. If you have the source without embeddings, you can re-embed, but need a compatible model and must pay reprocessing costs. If you have both data sets without collection configuration or aliases, the application may fail to connect to the index after restore.
 
-Một kế hoạch backup cần bảo vệ ít nhất:
+A backup plan should protect at least:
 
-- **Nguồn chuẩn:** file, record nghiệp vụ, phiên bản và trạng thái tài liệu.
-- **Search projection:** chunk text, ID, vector và metadata đã lập chỉ mục.
-- **Cấu hình lưu trữ:** schema, collection, dimension, metric, index và alias.
-- **Checkpoint đồng bộ:** revision nguồn hoặc event/outbox offset đã được xử lý.
-- **Mô tả pipeline:** embedding model/version, preprocessing, chunker version và metadata schema.
-- **Quyền và cấu hình vận hành:** roles, policies, secret reference, encryption key reference và network configuration cần để khôi phục.
+- **Source of truth:** files, business records, versions, and document states.
+- **Search projection:** chunk text, IDs, vectors, and indexed metadata.
+- **Storage configuration:** schema, collections, dimensions, metrics, indexes, and aliases.
+- **Sync checkpoints:** source revisions or event/outbox offsets already processed.
+- **Pipeline description:** embedding model/version, preprocessing, chunker version, and metadata schema.
+- **Permissions and operational configuration:** roles, policies, secret references, encryption key references, and network configuration required for recovery.
 
-## 2. Phân biệt backup, restore và rebuild
+## 2. Distinguishing Backup, Restore, and Rebuild
 
-Ba thao tác này có mục tiêu khác nhau:
+These three operations serve different purposes:
 
-| Thao tác | Ý nghĩa | Khi sử dụng |
+| Operation | Meaning | When to Use |
 |---|---|---|
-| Backup | Tạo bản sao có thể dùng để phục hồi một trạng thái dữ liệu tại thời điểm xác định. | Phòng lỗi thao tác, hỏng dữ liệu, mất hạ tầng hoặc rollback. |
-| Restore | Nạp bản backup vào môi trường đích và khôi phục cấu hình/dữ liệu. | Khôi phục sau sự cố hoặc tạo môi trường DR/test. |
-| Rebuild/reindex | Tạo lại chunk, embedding và vector index từ nguồn chuẩn. | Snapshot không còn tương thích, đổi model/chunker hoặc cần tái tạo projection. |
+| Backup | Creates a copy usable to recover data state at a defined point in time. | Guard against operator error, data corruption, infrastructure loss, or rollback needs. |
+| Restore | Loads a backup into a target environment and restores configuration/data. | Disaster recovery or spinning up DR/test environments. |
+| Rebuild/reindex | Regenerates chunks, embeddings, and vector indexes from the source of truth. | Snapshot is no longer compatible, model/chunker changed, or projection must be recreated. |
 
-Backup/restore thường nhanh hơn rebuild vì có thể giữ nguyên vector đã tạo và index đã xây dựng. Rebuild hữu ích khi cần đổi embedding model, thay chunking hoặc khi snapshot không thể dùng trên phiên bản backend đích. Rebuild cần nguồn chuẩn, pipeline có thể tái lập và thời gian gọi embedding provider.
+Backup/restore is usually faster than rebuild because it preserves already-generated vectors and built indexes. Rebuild is useful when changing embedding models, modifying chunking, or when a snapshot is unusable on the target backend version. Rebuilding requires the source of truth, a reproducible pipeline, and time to call the embedding provider.
 
-Không nên coi snapshot vector store là bản sao đầy đủ của hệ thống nghiệp vụ. Snapshot chỉ bảo vệ những gì backend ghi vào snapshot; nguồn tài liệu bên ngoài, quyền truy cập, event queue và cấu hình ứng dụng có thể nằm ở hệ thống khác.
+Do not treat a vector store snapshot as a complete backup of the business system. A snapshot only protects what the backend writes into the snapshot; external document sources, access permissions, event queues, and application configuration may live in separate systems.
 
-## 3. Xác định RPO và RTO trước khi chọn công cụ
+## 3. Defining RPO and RTO Before Choosing Tools
 
-Hai mục tiêu phục hồi cần được định nghĩa trước:
+Two recovery objectives must be defined upfront:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn bằng thời gian hoặc số event.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ về trạng thái có thể phục vụ.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, typically expressed in time or event count.
+- **RTO (Recovery Time Objective):** maximum time to restore the service to an operational state.
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Ví dụ | Hệ quả thiết kế |
+| Objective | Example | Design Consequence |
 |---|---|---|
-| RPO 15 phút | Chấp nhận index chậm hơn nguồn tối đa khoảng 15 phút. | Snapshot định kỳ kết hợp outbox/CDC replay có thể phù hợp. |
-| RTO 1 giờ | Tìm kiếm phải hoạt động lại trong một giờ. | Cần đo thời gian restore, khởi tạo index, replay event và warm-up. |
-| Rebuild trong 8 giờ | Có thể tái tạo toàn bộ vector từ source trong 8 giờ. | Rebuild là phương án DR dự phòng nếu snapshot hỏng hoặc không tương thích. |
+| 15-minute RPO | Accepts the index lagging behind the source by up to ~15 minutes. | Periodic snapshots combined with outbox/CDC replay may fit. |
+| 1-hour RTO | Search must be operational again within one hour. | Measure restore time, index initialization, event replay, and warm-up. |
+| 8-hour rebuild | Can regenerate all vectors from source within 8 hours. | Rebuild serves as a fallback DR option if snapshots are corrupted or incompatible. |
 
-Đây là các con số minh họa. Hãy xác định RPO/RTO theo mức độ quan trọng của dữ liệu, chi phí downtime và tốc độ re-embedding thực tế. Đừng chỉ đo thời gian lệnh restore hoàn tất; RTO kết thúc khi query path, filter và authorization đã được xác minh.
+These numbers are illustrative. Set RPO/RTO based on data criticality, downtime cost, and actual re-embedding speed. Do not measure only when the restore command finishes; RTO ends once query paths, filters, and authorization are verified.
 
-## 4. Tách nguồn chuẩn và vector projection
+## 4. Separating Source of Truth and Vector Projection
 
-Trong kiến trúc RAG, nguồn chuẩn thường là database nghiệp vụ hoặc object storage. Vector store chứa dữ liệu phục vụ tìm kiếm, có thể tái tạo từ nguồn chuẩn.
+In a RAG architecture, the source of truth is usually a business database or object storage. The vector store holds data serving search, regenerable from the source of truth.
 
 ~~~mermaid
 flowchart TD
@@ -85,31 +85,31 @@ flowchart TD
     I --> H
 ~~~
 
-Nguồn chuẩn và vector store có thể ở hai hệ thống khác nhau, vì vậy hai snapshot độc lập không tự động đại diện cho cùng một thời điểm logic. Ví dụ, nguồn đã có revision 20 nhưng ingestion mới xử lý đến revision 18. Nếu backup hai nơi mà không lưu checkpoint, sau restore rất khó biết cần replay những thay đổi nào.
+The source of truth and vector store may reside in separate systems, so two independent snapshots do not automatically represent the same logical point in time. For example, the source may already be at revision 20 while ingestion has only processed up to revision 18. Backing up both without saving checkpoints makes it very hard after restore to know which changes need replaying.
 
-### 4.1. Tạo checkpoint nhất quán
+### 4.1. Creating a Consistent Checkpoint
 
-Một cách thực tế là dùng outbox/CDC hoặc event log bền vững:
+A practical approach uses an outbox/CDC or durable event log:
 
-1. Ghi nhận event ID hoặc offset nguồn tại thời điểm bắt đầu backup.
-2. Chờ ingestion worker xử lý đến một watermark đã chọn, hoặc ghi rõ watermark cuối cùng đã hoàn tất.
-3. Tạo snapshot nguồn và snapshot vector store, đồng thời lưu watermark/checkpoint.
-4. Tiếp tục nhận thay đổi mới trong lúc backup nếu hệ thống hỗ trợ.
-5. Sau restore, nạp snapshot rồi replay event sau watermark theo thứ tự và bằng thao tác idempotent.
+1. Record the source event ID or offset at backup start time.
+2. Wait for ingestion workers to reach a chosen watermark, or record the exact last completed watermark.
+3. Take the source snapshot and vector store snapshot while persisting the watermark/checkpoint.
+4. Continue accepting new changes during backup if supported by the system.
+5. After restore, load snapshots and replay events after the watermark in order using idempotent operations.
 
-Nếu không có event log hoặc checkpoint bền vững, có thể tạm dừng ghi nguồn và ingestion trong cửa sổ backup để tạo một điểm nhất quán đơn giản hơn. Cách này giảm độ phức tạp nhưng có thể làm chậm cập nhật dữ liệu.
+If you lack a durable event log or checkpoint, you can pause source writes and ingestion during the backup window to create a simpler consistency point. This reduces complexity at the cost of slowing data updates.
 
-### 4.2. Tránh khôi phục vector cũ rồi bỏ sót thay đổi mới
+### 4.2. Avoiding Restoring Stale Vectors While Missing New Changes
 
-Giả sử snapshot vector store có checkpoint **event-900**, trong khi nguồn đã phát sinh đến **event-945**. Sau khi restore, cần replay từ **event-901** đến **event-945**. Worker phải kiểm tra revision, deduplicate event và bỏ qua event cũ hơn revision đang active.
+Suppose a vector store snapshot has checkpoint **event-900**, while the source has progressed to **event-945**. After restore, you must replay **event-901** through **event-945**. Workers must check revisions, deduplicate events, and ignore events older than the active revision.
 
-Không dùng thời gian đồng hồ làm checkpoint duy nhất nếu event có thể đến trễ hoặc timestamp không phản ánh thứ tự commit. Ưu tiên sequence, LSN, CDC offset hoặc event ID có thứ tự được hệ thống đảm bảo.
+Do not rely solely on wall-clock time as a checkpoint if events can arrive late or timestamps do not reflect commit order. Prefer sequences, LSNs, CDC offsets, or ordered event IDs guaranteed by the system.
 
-## 5. Manifest mô tả tính tương thích của backup
+## 5. Manifest Describing Backup Compatibility
 
-Mỗi bộ backup nên đi kèm một manifest nhỏ, có version và được lưu cùng snapshot. Manifest không thay thế dữ liệu backend; nó giúp xác định điều kiện để restore hoặc rebuild.
+Each backup set should include a small, versioned manifest stored alongside the snapshot. The manifest does not replace backend data; it establishes conditions for restoring or rebuilding.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 backupId: vector-backup-2026-11-28-001
@@ -140,64 +140,64 @@ applicationBuild: git-commit-or-release
 backupFormatVersion: "1"
 ~~~
 
-Các giá trị trong ví dụ chỉ minh họa cấu trúc. Không ghi API key, password, private key hoặc secret trực tiếp vào manifest. Chỉ lưu tên secret/version reference nếu cần để khôi phục cấu hình.
+Values in this example illustrate structure only. Never put API keys, passwords, private keys, or secrets directly into the manifest. Store only secret names/version references if needed to restore configuration.
 
-Manifest nên ghi thêm collection alias, index type/parameters, quantization, shard/replica configuration, ID format, filter schema và checksum của các file backup khi backend có các thuộc tính đó.
+The manifest should also record collection aliases, index types/parameters, quantization, shard/replica configuration, ID format, filter schema, and checksums of backup files when the backend has those attributes.
 
-## 6. Những thành phần phải tương thích khi restore
+## 6. Components That Must Be Compatible on Restore
 
-Không chỉ so sánh phiên bản database. Hãy kiểm tra cả dữ liệu vector và pipeline tạo vector.
+Do not compare database versions alone. Verify both vector data and the vector-producing pipeline.
 
-| Thành phần | Điều cần xác minh | Rủi ro nếu không khớp |
+| Component | What to Verify | Risk on Mismatch |
 |---|---|---|
-| Backend/server | Phiên bản nguồn, phiên bản đích và backup tool tương thích. | Snapshot không thể restore hoặc format không được hỗ trợ. |
-| Extension | pgvector package và extension version có trên máy đích. | Không tạo được type, operator hoặc index cần thiết. |
-| Vector dimension | Dimension collection/table khớp vector đã lưu và model query. | Insert/search bị từ chối hoặc query không hợp lệ. |
-| Embedding model | Provider, model ID, revision và output options. | Vector query khác embedding space với vector lưu trữ. |
-| Distance metric | Cosine, dot product, L2 hoặc metric khác khớp cấu hình index. | Ranking thay đổi hoặc index không phục vụ query đúng cách. |
-| Preprocessing | Chuẩn hóa Unicode, làm sạch text, template/prefix document/query. | Vector mới không tương thích với vector cũ. |
-| Chunker | Version, tokenization, size, overlap và quy tắc giữ cấu trúc. | Rebuild tạo ID/chunk khác, số lượng vector khác. |
-| Metadata schema | Tên field, kiểu dữ liệu, filter và quyền truy cập. | Query filter không hoạt động hoặc trả sai phạm vi dữ liệu. |
-| ID strategy | UUID/string, deterministic ID và quy tắc chunk ID. | Duplicate, không thể upsert hoặc xóa sai bản ghi. |
-| Index configuration | HNSW/IVFFlat, metric operator class, payload/scalar index. | Query chậm hoặc recall thay đổi sau restore. |
-| Encryption/access | KMS key, secret, role, policy và network. | Có backup nhưng không đọc/khôi phục được hoặc dữ liệu bị lộ. |
+| Backend/server | Source version, target version, and backup tool compatibility. | Snapshot cannot be restored or format is unsupported. |
+| Extension | pgvector package and extension version present on target host. | Unable to create required types, operators, or indexes. |
+| Vector dimensions | Collection/table dimensions match stored vectors and query model. | Inserts/searches rejected or queries invalid. |
+| Embedding model | Provider, model ID, revision, and output options. | Query vectors belong to a different embedding space than stored vectors. |
+| Distance metric | Cosine, dot product, L2, or other metric matches index configuration. | Rankings change or index does not serve queries properly. |
+| Preprocessing | Unicode normalization, text cleaning, document/query templates/prefixes. | New vectors are incompatible with old vectors. |
+| Chunker | Version, tokenization, size, overlap, and structure-preservation rules. | Rebuilds produce different IDs/chunks and different vector counts. |
+| Metadata schema | Field names, data types, filters, and access permissions. | Query filters fail or return wrong data scopes. |
+| ID strategy | UUID/string, deterministic IDs, and chunk ID rules. | Duplicates, failed upserts, or deleting wrong records. |
+| Index configuration | HNSW/IVFFlat, metric operator class, payload/scalar indexes. | Slow queries or changed recall after restore. |
+| Encryption/access | KMS keys, secrets, roles, policies, and networking. | Backup exists but cannot be read/restored, or data leaks. |
 
-Hai model có cùng dimension không có nghĩa là tương thích ngữ nghĩa. Nếu model revision hoặc preprocessing thay đổi, hãy coi đó là thay đổi embedding space và đánh giá khả năng re-embed/reindex.
+Two models sharing the same dimensions does not mean semantic compatibility. If model revision or preprocessing changed, treat it as an embedding space change and evaluate re-embedding/reindexing.
 
-## 7. Sao lưu PostgreSQL và PGvector
+## 7. Backing Up PostgreSQL and PGvector
 
-Với **PgVectorStore**, vector thường được lưu trong bảng PostgreSQL dưới dạng cột vector, cùng text và metadata. Backup PostgreSQL phù hợp có thể bảo vệ bảng, dữ liệu vector, metadata, schema và định nghĩa index.
+With **PgVectorStore**, vectors are typically stored in a PostgreSQL table as a vector column alongside text and metadata. Proper PostgreSQL backups protect the table, vector data, metadata, schema, and index definitions.
 
-### 7.1. Logical backup bằng pg_dump
+### 7.1. Logical Backup with pg_dump
 
-**pg_dump** tạo bản export nhất quán của một database ngay cả khi có hoạt động đọc/ghi đồng thời. Định dạng custom (**-Fc**) phù hợp khi cần dùng **pg_restore** để chọn đối tượng, sắp thứ tự hoặc restore song song.
+**pg_dump** produces a consistent export of a single database even under concurrent reads/writes. The custom format (**-Fc**) fits when using **pg_restore** to select objects, control ordering, or restore in parallel.
 
 ~~~bash
 pg_dump -Fc --no-owner --no-acl -d knowledge_db -f knowledge_db.dump
 
-# Xem danh sách đối tượng trong archive trước khi restore
+# List objects in the archive before restoring
 pg_restore --list knowledge_db.dump
 
-# Tạo database khôi phục riêng
+# Create a dedicated restore database
 createdb knowledge_restore
 
-# Khôi phục schema và dữ liệu
+# Restore schema and data
 pg_restore --no-owner --no-acl -d knowledge_restore knowledge_db.dump
 ~~~
 
-Ví dụ trên giả định user có quyền phù hợp và database đích đã được tạo. **--no-owner**/**--no-acl** phù hợp khi quyền sở hữu và grants sẽ được cấu hình riêng ở môi trường đích; không dùng chúng nếu cần khôi phục chính xác ownership/ACL của hệ thống nguồn.
+This example assumes appropriate user permissions and that the target database already exists. **--no-owner**/**--no-acl** fit when ownership and grants will be configured separately in the target environment; omit them if you must restore exact ownership/ACLs from the source system.
 
-**pg_dump** chỉ dump một database. Các đối tượng toàn cluster như role và tablespace cần được quản lý riêng, ví dụ:
+**pg_dump** dumps only a single database. Cluster-wide objects such as roles and tablespaces must be managed separately, for example:
 
 ~~~bash
 pg_dumpall --globals-only > postgres-globals.sql
 ~~~
 
-Hãy bảo vệ file globals vì có thể chứa thông tin nhạy cảm về role và quyền. Logical dump không phải cơ chế point-in-time recovery và không chứa chuỗi WAL cần để replay đến một thời điểm tùy chọn.
+Protect the globals file because it may contain sensitive role and permission info. A logical dump is not a point-in-time recovery mechanism and does not contain the WAL stream needed to replay to an arbitrary point in time.
 
-### 7.2. Kiểm tra extension pgvector
+### 7.2. Verifying the pgvector Extension
 
-Máy đích phải cài package/binary extension pgvector tương thích với PostgreSQL trước khi restore các object phụ thuộc extension. Sau restore, kiểm tra:
+The target host must have a PostgreSQL-compatible pgvector extension package/binary installed before restoring objects that depend on the extension. After restore, verify:
 
 ~~~sql
 SELECT extname, extversion
@@ -210,38 +210,38 @@ WHERE table_schema = $$public$$
   AND table_name = $$vector_store$$;
 ~~~
 
-Nếu extension chưa có trong database đích và không được tạo từ archive, tạo theo quy trình migration:
+If the extension is not yet in the target database and was not created from the archive, create it via your migration workflow:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ~~~
 
-Kiểm tra schema thực tế của **PgVectorStore**: tên schema/table, ID type, dimension, metadata type, index và các cột bổ sung có thể khác theo cấu hình. Không giả định mọi dự án đều dùng bảng **vector_store** mặc định.
+Inspect the actual **PgVectorStore** schema: schema/table names, ID type, dimensions, metadata type, indexes, and additional columns can vary by configuration. Never assume every project uses the default **vector_store** table.
 
-### 7.3. Physical backup và Point-in-Time Recovery
+### 7.3. Physical Backup and Point-in-Time Recovery
 
-Với yêu cầu RPO thấp và database lớn, PostgreSQL hỗ trợ base backup kết hợp WAL archiving. Khi phục hồi, khôi phục base backup rồi replay WAL đến thời điểm mong muốn. Cách này có thể khôi phục toàn bộ database cluster tới một thời điểm trong khoảng WAL còn lưu.
+For low-RPO requirements and large databases, PostgreSQL supports base backups combined with WAL archiving. During recovery, restore the base backup and replay WAL to the desired point in time. This can recover the entire database cluster to any point within retained WAL history.
 
-| Logical backup (pg_dump) | Base backup + WAL/PITR |
+| Logical Backup (pg_dump) | Base Backup + WAL/PITR |
 |---|---|
-| Export schema/data của một database. | Sao lưu ở mức file/cluster và replay WAL. |
-| Có thể chọn đối tượng khi restore với custom/directory format. | Phục hồi toàn cluster theo timeline/target time. |
-| Phù hợp export, migration, restore chọn lọc. | Phù hợp disaster recovery và RPO thấp. |
-| Không dùng WAL để phục hồi tới một thời điểm. | Cần base backup hợp lệ và đầy đủ WAL liên quan. |
+| Exports schema/data of a single database. | File/cluster-level backup with WAL replay. |
+| Can select objects on restore with custom/directory format. | Recovers the entire cluster to a timeline/target time. |
+| Suited for exports, migrations, and selective restores. | Suited for disaster recovery and low RPO. |
+| Does not use WAL to recover to a point in time. | Requires a valid base backup and full corresponding WAL. |
 
-Không coi việc sao chép thư mục data đang chạy bằng file copy thông thường là một physical backup hợp lệ. Dùng **pg_basebackup** hoặc quy trình low-level backup API được PostgreSQL hỗ trợ; bảo đảm WAL cần thiết được archive và kiểm tra.
+Never treat copying a running data directory with plain file copy as a valid physical backup. Use **pg_basebackup** or a PostgreSQL-supported low-level backup API workflow; ensure required WAL segments are archived and verified.
 
-### 7.4. Index có thể cần được kiểm tra hoặc xây dựng lại
+### 7.4. Indexes May Need Verification or Rebuilding
 
-Logical restore có thể tái tạo index từ DDL trong archive, nhưng quá trình tạo index tiêu tốn thời gian và tài nguyên. Sau restore hoặc bulk load, kiểm tra index tồn tại, operator class đúng metric và query plan sử dụng index khi phù hợp. Chạy **ANALYZE** để cập nhật thống kê. Với physical restore, index data nằm trong backup nhưng vẫn cần xác minh extension version, tính toàn vẹn và hiệu năng trên máy đích.
+A logical restore can recreate indexes from archive DDL, though index creation consumes time and resources. After a restore or bulk load, verify the index exists, the operator class matches the metric, and query plans use the index when appropriate. Run **ANALYZE** to update statistics. With physical restores, index data resides in the backup, yet you must still verify extension version, integrity, and performance on the target host.
 
-## 8. Sao lưu và khôi phục Qdrant
+## 8. Backing Up and Restoring Qdrant
 
-Qdrant cung cấp snapshot cho collection và full storage snapshot. Collection snapshot chứa cấu hình collection, points và payload của collection tại một thời điểm. Collection aliases không nằm trong collection snapshot nên phải lưu và khôi phục riêng.
+Qdrant provides collection snapshots and full storage snapshots. A collection snapshot contains the collection's configuration, points, and payloads at a point in time. Collection aliases are not included in collection snapshots, so they must be saved and restored separately.
 
-### 8.1. Tạo collection snapshot
+### 8.1. Creating a Collection Snapshot
 
-Ví dụ tạo snapshot qua REST API:
+Example creating a snapshot via REST API:
 
 ~~~bash
 curl -X POST \
@@ -249,7 +249,7 @@ curl -X POST \
   -H "api-key: $QDRANT_API_KEY"
 ~~~
 
-Tải snapshot về kho backup:
+Download the snapshot to backup storage:
 
 ~~~bash
 curl -X GET \
@@ -258,13 +258,13 @@ curl -X GET \
   --output knowledge_chunks.snapshot
 ~~~
 
-Các biến trong ví dụ cần được cung cấp qua secret manager hoặc môi trường bảo mật; không ghi API key vào script hoặc log.
+Variables in this example must be supplied via a secret manager or secure environment; never hardcode API keys in scripts or logs.
 
-Trong deployment distributed, collection snapshot phải được tạo trên từng node có shard dữ liệu cần bảo vệ. Một snapshot từ một node chỉ chứa phần dữ liệu trên node đó. Hãy lưu mapping node/shard và manifest để biết snapshot nào ghép thành một bộ backup hoàn chỉnh.
+In distributed deployments, collection snapshots must be created on every node holding shards of data you need to protect. A snapshot from one node contains only that node's portion of data. Save node/shard mappings and manifests to know which snapshots assemble into a complete backup set.
 
-### 8.2. Khôi phục collection snapshot
+### 8.2. Restoring a Collection Snapshot
 
-Có thể upload snapshot lên collection đích:
+You can upload a snapshot to the target collection:
 
 ~~~bash
 curl -X POST \
@@ -274,27 +274,27 @@ curl -X POST \
   -F "snapshot=@knowledge_chunks.snapshot"
 ~~~
 
-Khi tạo collection mới từ snapshot, **priority=snapshot** yêu cầu snapshot là nguồn dữ liệu ưu tiên. Nếu restore vào node/collection không rỗng, hãy hiểu rõ lựa chọn priority: **replica** ưu tiên dữ liệu hiện có, **snapshot** ưu tiên snapshot, còn **no_sync** dành cho tình huống vận hành chuyên biệt.
+When creating a new collection from a snapshot, **priority=snapshot** tells Qdrant the snapshot is the authoritative data source. If restoring into a non-empty node/collection, understand the priority options: **replica** prefers existing data, **snapshot** prefers the snapshot, and **no_sync** is for specialized operational scenarios.
 
-Qdrant giới hạn tương thích snapshot giữa các cluster ở cùng minor version hoặc minor version kế tiếp theo tài liệu hiện hành. Kiểm tra phiên bản source/target trước khi restore; không suy ra rằng snapshot của một major/minor bất kỳ sẽ dùng được ở target mới nhất.
+Qdrant restricts snapshot compatibility across clusters to the same minor version or the next minor version per current documentation. Check source/target versions before restoring; never assume a snapshot from an arbitrary major/minor version will work on the latest target.
 
-### 8.3. Collection snapshot và full storage snapshot
+### 8.3. Collection Snapshots vs. Full Storage Snapshots
 
-| Loại snapshot | Bao gồm | Giới hạn cần nhớ |
+| Snapshot Type | Includes | Limitations to Remember |
 |---|---|---|
-| Collection snapshot | Cấu hình collection, points và payload của collection. | Không chứa alias; distributed cần snapshot từng node. |
-| Full storage snapshot | Toàn bộ storage và alias. | Chỉ phù hợp single-node; khôi phục qua Qdrant CLI lúc startup. |
-| Qdrant Cloud backup | Backup cấp cluster do dịch vụ quản lý. | Kiểm tra tính năng/retention theo gói và môi trường Cloud. |
+| Collection snapshot | Collection configuration, points, and payloads. | Omits aliases; distributed setups require per-node snapshots. |
+| Full storage snapshot | Entire storage and aliases. | Single-node only; restored via Qdrant CLI at startup. |
+| Qdrant Cloud backup | Managed cluster-level backups. | Check features/retention by plan and Cloud environment. |
 
-Không dùng full storage snapshot single-node làm phương án backup cho cluster distributed. Với Qdrant Cloud, xem hướng dẫn backup/restore của Cloud thay vì giả định mọi thao tác CLI self-hosted đều khả dụng.
+Do not use single-node full storage snapshots as a backup plan for distributed clusters. For Qdrant Cloud, consult Cloud backup/restore documentation rather than assuming all self-hosted CLI operations apply.
 
-## 9. Sao lưu và khôi phục Milvus
+## 9. Backing Up and Restoring Milvus
 
-Milvus có công cụ riêng là **Milvus Backup**, cung cấp CLI và HTTP API để backup/restore collection. Phiên bản Milvus Backup độc lập với phiên bản server Milvus; phải kiểm tra tương thích của cả hai.
+Milvus has a dedicated tool, **Milvus Backup**, providing a CLI and HTTP API for collection backup/restore. The Milvus Backup version is independent of the Milvus server version; check compatibility for both.
 
-### 9.1. Tạo backup collection
+### 9.1. Creating a Collection Backup
 
-Ví dụ theo CLI Milvus Backup 0.6.x:
+Example using Milvus Backup 0.6.x CLI:
 
 ~~~bash
 ./milvus-backup check --config configs/backup.yaml
@@ -309,13 +309,13 @@ Ví dụ theo CLI Milvus Backup 0.6.x:
   --config configs/backup.yaml
 ~~~
 
-File cấu hình phải phản ánh đúng endpoint Milvus, management endpoint, object storage đang dùng và nơi lưu backup. Kiểm tra kết nối trước khi tạo backup. Bảo toàn toàn bộ thư mục backup trong object storage; không chỉ sao chép một vài file metadata.
+The configuration file must accurately specify the Milvus endpoint, management endpoint, object storage in use, and backup destination. Test connectivity before creating backups. Preserve the entire backup directory in object storage; do not copy only a few metadata files.
 
-Với Milvus Backup 0.6.0, **format=auto** chọn snapshot cho Milvus 3.0 và binlog cho các phiên bản Milvus 2.x được hỗ trợ. Backup/restore chính thức cho Milvus 3.0 bắt đầu từ Milvus 3.0.1. Kiểm tra ma trận tương thích và dùng binary/configuration đúng release; không áp dụng lệnh 0.5.x cho 0.6.x nếu chưa theo hướng dẫn nâng cấp.
+With Milvus Backup 0.6.0, **format=auto** selects snapshots for Milvus 3.0 and binlogs for supported Milvus 2.x versions. Official backup/restore support for Milvus 3.0 starts with Milvus 3.0.1. Check the compatibility matrix and use matching binaries/configurations for your release; do not apply 0.5.x commands to 0.6.x without following upgrade guides.
 
-### 9.2. Khôi phục collection
+### 9.2. Restoring a Collection
 
-Ví dụ restore collection với hậu tố **_restored**:
+Example restoring a collection with suffix **_restored**:
 
 ~~~bash
 ./milvus-backup restore \
@@ -325,17 +325,17 @@ Ví dụ restore collection với hậu tố **_restored**:
   --config configs/backup.yaml
 ~~~
 
-Trong CLI, **--filter** được áp dụng sau khi **-s** hoặc **--rename** đổi tên. Vì vậy, filter cần khớp tên collection đích. Một filter không khớp có thể không tạo collection dù lệnh kết thúc mà không báo lỗi rõ ràng; luôn kiểm tra collection sau restore.
+In the CLI, **--filter** is applied after **-s** or **--rename** renames collections. Therefore, the filter must match the target collection name. A non-matching filter can result in no collection being created even though the command exits without obvious errors; always inspect collections after restoring.
 
-### 9.3. Kiểm tra sau restore
+### 9.3. Post-Restore Verification
 
-Milvus khuyến nghị xác minh collection tồn tại, schema, entity count, giá trị scalar/vector mẫu và kết quả tìm kiếm. Nếu restore chưa tạo lại vector index, hãy tạo index đúng với schema trước khi load collection hoặc chạy truy vấn theo quy trình backend.
+Milvus recommends verifying collection existence, schema, entity counts, sample scalar/vector values, and search results. If restore did not recreate vector indexes, create indexes matching the schema before loading the collection or running queries per backend procedures.
 
-External collections có thể bị bỏ qua trong backup. Thành công của backup task không đồng nghĩa dữ liệu external đã được sao lưu; cần liệt kê và bảo vệ riêng các nguồn ngoài phạm vi công cụ.
+External collections may be skipped during backup. A backup task reporting success does not mean external data was backed up; inventory and protect sources outside the tool's scope separately.
 
-## 10. SimpleVectorStore và snapshot JSON
+## 10. SimpleVectorStore and JSON Snapshots
 
-**SimpleVectorStore** giữ dữ liệu trong bộ nhớ JVM. Implementation có **save(File)** và **load(File)** để serialize/khôi phục store qua JSON. Đây là tiện ích cho demo hoặc test, không phải hệ thống backup production.
+**SimpleVectorStore** keeps data inside JVM memory. Its implementation provides **save(File)** and **load(File)** to serialize/restore the store via JSON. This is a utility for demos or tests, not a production backup system.
 
 ~~~java
 import java.io.File;
@@ -345,73 +345,73 @@ import org.springframework.ai.vectorstore.SimpleVectorStore;
 
 SimpleVectorStore store = SimpleVectorStore.builder(embeddingModel).build();
 
-// Ghi snapshot JSON theo chủ đích của ứng dụng.
+// Save JSON snapshot intentionally as controlled by the application.
 store.save(new File("./data/simple-vector-store.json"));
 
-// Khi khởi động lại, tạo store và nạp snapshot.
+// On restart, create the store and load the snapshot.
 SimpleVectorStore restored = SimpleVectorStore.builder(embeddingModel).build();
 restored.load(new File("./data/simple-vector-store.json"));
 ~~~
 
-Ứng dụng phải chủ động gọi **save** và **load**; không giả định thay đổi tự động được ghi xuống file. File JSON chứa text, metadata và vector nên cần bảo vệ như dữ liệu nhạy cảm. Nó không cung cấp transaction, replication, point-in-time recovery, backup đồng bộ giữa nhiều JVM hoặc cơ chế restore production.
+The application must explicitly call **save** and **load**; do not assume changes are automatically persisted to disk. The JSON file contains text, metadata, and vectors, so protect it like sensitive data. It provides no transactions, replication, point-in-time recovery, multi-JVM synchronized backups, or production restore mechanisms.
 
-## 11. Vai trò và giới hạn của Spring AI VectorStore
+## 11. Role and Limitations of Spring AI VectorStore
 
-Spring AI cung cấp abstraction chung để thêm, cập nhật, xóa và tìm kiếm **Document**. **VectorStore** có **add**, **upsert**, **delete** và các phương thức similarity search; interface không cung cấp một API backup/restore portable dùng chung cho mọi backend.
+Spring AI provides a common abstraction to add, update, delete, and search **Document** objects. **VectorStore** provides **add**, **upsert**, **delete**, and similarity search methods; the interface does not provide a portable backup/restore API across backends.
 
-Điều này có nghĩa:
+This means:
 
-- Với PGvector, dùng công cụ backup/restore của PostgreSQL.
-- Với Qdrant, dùng collection/full storage snapshot hoặc backup managed phù hợp.
-- Với Milvus, dùng Milvus Backup đúng phiên bản.
-- Với SimpleVectorStore, dùng save/load JSON cho demo/test.
-- Nếu muốn rebuild, dùng nguồn chuẩn và ingestion pipeline Spring AI.
+- For PGvector, use PostgreSQL's backup/restore tools.
+- For Qdrant, use collection/full storage snapshots or appropriate managed backups.
+- For Milvus, use the matching version of Milvus Backup.
+- For SimpleVectorStore, use JSON save/load for demos/tests.
+- To rebuild, use the source of truth and the Spring AI ingestion pipeline.
 
-### 11.1. Rebuild projection qua VectorStore
+### 11.1. Rebuilding the Projection via VectorStore
 
-Nếu cần tạo lại index từ nguồn chuẩn, ứng dụng có thể đọc lại tài liệu, chunk và tạo **Document** rồi gọi **add**:
+When rebuilding an index from the source of truth, the application can reload documents, chunk them, build **Document** instances, and call **add**:
 
 ~~~java
 List<Document> documents = sourceRepository.loadDocumentsForIndexing();
 List<Document> chunks = chunker.splitAll(documents);
 
-// Store tạo embedding bằng EmbeddingModel đã cấu hình.
+// The store generates embeddings using the configured EmbeddingModel.
 vectorStore.add(chunks);
 ~~~
 
-Nếu ứng dụng đã có vector tương thích và implementation hỗ trợ **upsert**, có thể gửi **EmbeddedDocument** để tránh tạo embedding lại. **upsert** replace theo ID trong các implementation hỗ trợ; không giả định mọi backend/version đều hỗ trợ giống nhau.
+If the application already holds compatible vectors and the implementation supports **upsert**, you can pass **EmbeddedDocument** to avoid re-embedding. **upsert** replaces by ID in supporting implementations; do not assume every backend/version behaves identically.
 
-Rebuild cần ID ổn định, metadata đầy đủ và quy trình xóa chunk cũ. Nếu không, một lần chạy lại có thể tạo bản ghi trùng hoặc để lại chunk của revision cũ.
+Rebuilds require stable IDs, complete metadata, and an old-chunk cleanup workflow. Otherwise, re-running can create duplicate records or leave chunks from older revisions behind.
 
-### 11.2. Khi nào không nên rebuild từ embedding model hiện tại?
+### 11.2. When Should You Not Rebuild from the Current Embedding Model?
 
-Nếu model revision cũ đã ngừng cung cấp, preprocessing đã thay đổi hoặc vector cần giữ chính xác như trước, snapshot backend có thể là cách duy nhất để khôi phục đúng vector hiện có. Re-embedding từ model mới tạo một projection mới, không phải restore byte-for-byte trạng thái cũ.
+If the old model revision is retired, preprocessing changed, or vectors must be preserved identically, a backend snapshot may be the only way to recover the exact existing vectors. Re-embedding with a new model builds a new projection rather than restoring the prior state byte-for-byte.
 
-Giữ lại model/version và cấu hình cần thiết nếu có yêu cầu tái lập chính xác. Nếu không thể giữ model cũ, hãy đánh dấu rebuild là migration sang embedding space mới và chạy đánh giá retrieval trước khi chuyển query traffic.
+Retain necessary model versions and configurations when exact reproducibility is required. If keeping the old model is impossible, mark the rebuild as a migration to a new embedding space and evaluate retrieval before shifting query traffic.
 
-## 12. Quy trình restore tổng thể theo thứ tự
+## 12. Ordered End-to-End Restore Workflow
 
-Một runbook có thể chia thành các giai đoạn sau:
+A runbook can be divided into the following phases:
 
-1. **Xác định điểm phục hồi:** chọn backup ID, source checkpoint, thời điểm và RPO cần đạt.
-2. **Cô lập môi trường đích:** restore vào database/collection mới hoặc namespace riêng để không ghi đè dữ liệu đang phục vụ.
-3. **Kiểm tra tương thích:** server version, backup tool version, extension, dimension, metric, model và metadata schema.
-4. **Khôi phục nguồn chuẩn:** restore database/file/object storage và roles/policies cần thiết.
-5. **Khôi phục vector backend:** nạp snapshot/backup và cấu hình collection/table/index.
-6. **Khôi phục manifest và checkpoint:** xác định revision/event cuối cùng đã nằm trong snapshot.
-7. **Replay event còn thiếu:** xử lý event sau checkpoint bằng consumer idempotent và đúng thứ tự.
-8. **Kiểm tra dữ liệu:** counts, IDs, metadata, vector dimension, sample checksum và revision.
-9. **Kiểm tra truy vấn:** chạy known queries, filter, Top K và kiểm tra kết quả nguồn.
-10. **Kiểm tra bảo mật:** tenant isolation, authorization, roles và access policy.
-11. **Chuyển traffic:** dùng alias/config switch hoặc blue-green deployment sau khi các bước kiểm tra đạt.
-12. **Theo dõi sau restore:** queue lag, indexing freshness, error rate, latency và log backend.
+1. **Identify the recovery point:** choose backup ID, source checkpoint, point in time, and target RPO.
+2. **Isolate the target environment:** restore into a new database/collection or dedicated namespace to avoid overwriting live data.
+3. **Verify compatibility:** server version, backup tool version, extensions, dimensions, metric, model, and metadata schema.
+4. **Restore the source of truth:** restore databases/files/object storage along with necessary roles/policies.
+5. **Restore the vector backend:** load snapshots/backups and configure collections/tables/indexes.
+6. **Restore manifest and checkpoints:** determine the latest revision/event already captured in the snapshot.
+7. **Replay missing events:** process post-checkpoint events with an idempotent consumer in order.
+8. **Verify data:** counts, IDs, metadata, vector dimensions, sample checksums, and revisions.
+9. **Verify queries:** run known queries, filters, Top K checks, and source lookups.
+10. **Verify security:** tenant isolation, authorization, roles, and access policies.
+11. **Shift traffic:** switch alias/config or use blue-green cutover after all checks pass.
+12. **Monitor post-restore:** queue lag, indexing freshness, error rates, latency, and backend logs.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn backup + checkpoint"] --> B["Kiểm tra version và compatibility"]
+    A["Select backup + checkpoint"] --> B["Check versions and compatibility"]
     B --> C["Restore source of truth"]
     C --> D["Restore vector snapshot"]
-    D --> E["Replay event sau checkpoint"]
+    D --> E["Replay events after checkpoint"]
     E --> F["Verify count, ID, metadata, dimension"]
     F --> G["Run known-query + filter tests"]
     G --> H["Verify authorization"]
@@ -419,110 +419,110 @@ flowchart TD
     I --> J["Monitor freshness, latency, errors"]
 ~~~
 
-Không chuyển traffic chỉ vì lệnh restore trả về thành công. Backend có thể đã nạp dữ liệu nhưng index chưa sẵn sàng, alias chưa được chuyển hoặc metadata filter chưa hoạt động.
+Do not shift traffic simply because the restore command returned success. The backend may have loaded data while indexes are not yet ready, aliases have not switched, or metadata filters are not functioning.
 
-## 13. Kiểm tra tính toàn vẹn sau restore
+## 13. Post-Restore Integrity Checks
 
-Một bộ kiểm tra nên kết hợp kiểm tra cấu trúc, số lượng và hành vi tìm kiếm.
+A verification suite should combine structural, count-based, and search behavior checks.
 
-| Nhóm kiểm tra | Ví dụ xác minh |
+| Check Group | Verification Examples |
 |---|---|
-| Backup artifact | File đầy đủ, checksum đúng, manifest đọc được, không thiếu node/shard. |
-| Collection/table | Tồn tại đúng tên, schema, dimension, metric và payload field. |
-| Count | Số point/chunk theo collection, source ID và revision. |
-| ID | Không thiếu ID dự kiến, không có duplicate ngoài thiết kế. |
-| Metadata | Tenant, source, revision, page, chunk index và field filter có kiểu đúng. |
-| Vector | Dimension đúng, không có NaN/infinity, kiểm tra sample norm và checksum nếu có. |
-| Index | HNSW/IVFFlat hoặc index backend đã tồn tại và trạng thái sẵn sàng. |
-| Alias/routing | Query service trỏ đến collection/index được restore. |
-| Retrieval | Known query trả về chunk kỳ vọng trong Top K. |
-| Authorization | Người dùng/tenant không thể thấy dữ liệu ngoài phạm vi. |
-| Freshness | Revision active khớp checkpoint sau replay. |
+| Backup artifact | Files complete, checksums valid, manifest readable, no missing nodes/shards. |
+| Collection/table | Exists with exact name, schema, dimensions, metric, and payload fields. |
+| Counts | Point/chunk counts by collection, source ID, and revision. |
+| IDs | No expected IDs missing, no unintended duplicates. |
+| Metadata | Tenant, source, revision, page, chunk index, and filter fields have valid types. |
+| Vectors | Right dimensions, no NaN/infinity, verify sample norms and checksums if available. |
+| Indexes | HNSW/IVFFlat or backend index exists and is ready. |
+| Alias/routing | Query service points to the restored collection/index. |
+| Retrieval | Known queries return expected chunks in Top K. |
+| Authorization | Users/tenants cannot see out-of-scope data. |
+| Freshness | Active revision matches checkpoint after replay. |
 
-### 13.1. Dùng known-query set
+### 13.1. Using a Known-Query Set
 
-Trước backup, lưu một tập truy vấn kiểm thử với kết quả kỳ vọng: query text, tenant/filter, expected source ID hoặc chunk ID, Top K và metric đánh giá. Sau restore, chạy lại cùng tập đó.
+Before backing up, save a test query suite with expected results: query text, tenant/filter, expected source ID or chunk ID, Top K, and evaluation metric. After restoring, re-run the same suite.
 
-Không yêu cầu mọi ANN result phải giống tuyệt đối nếu index được rebuild hoặc cấu hình approximate khác; hãy dùng Recall@K/overlap và kiểm tra các nguồn quan trọng. Nếu dùng exact search, có thể so sánh tập kết quả chính xác hơn.
+Do not require every ANN result to match identically if the index was rebuilt or approximate settings differ; use Recall@K/overlap and verify critical sources. When exact search is used, you can compare result sets more strictly.
 
-### 13.2. Kiểm tra vector và embedding compatibility
+### 13.2. Checking Vector and Embedding Compatibility
 
-Lấy mẫu các chunk có source/revision đã biết:
+Sample chunks with known sources/revisions:
 
-- Kiểm tra vector có đúng dimension.
-- Kiểm tra model/version trong manifest khớp metadata hoặc cấu hình indexing.
-- Nếu rebuild, tạo embedding mới từ cùng văn bản và model tương thích rồi so sánh vector theo tolerance phù hợp.
-- Nếu model đã đổi, không yêu cầu vector mới bằng vector cũ; đánh giá retrieval như một migration mới.
+- Verify vectors have the right dimensions.
+- Verify model/version in the manifest matches indexing metadata or configuration.
+- If rebuilt, generate a fresh embedding from the same text and compatible model and compare vectors within an appropriate tolerance.
+- If the model changed, do not require new vectors to equal old vectors; evaluate retrieval as a new migration.
 
-Không chỉ kiểm tra dimension. Hai model cùng số chiều vẫn có thể tạo vector không thể so sánh trực tiếp.
+Do not check dimensions alone. Two models with identical dimensions can still produce vectors that cannot be compared directly.
 
-## 14. Restore test và diễn tập disaster recovery
+## 14. Restore Testing and Disaster Recovery Drills
 
-Backup chỉ đáng tin khi đã thử restore. Một lịch diễn tập có thể gồm:
+A backup is only trustworthy once a restore has been tested. A drill schedule can include:
 
-- **Hàng ngày/định kỳ:** kiểm tra job backup, checksum, dung lượng và tuổi backup gần nhất.
-- **Hàng tuần hoặc theo mức rủi ro:** restore một collection/database vào môi trường cô lập và chạy smoke test.
-- **Theo quý hoặc trước nâng cấp lớn:** diễn tập end-to-end từ source restore đến query traffic, đo RTO và RPO thực tế.
-- **Sau thay đổi model/schema/backend:** kiểm tra lại compatibility manifest và runbook.
+- **Daily/periodic:** check backup jobs, checksums, sizes, and age of the newest backup.
+- **Weekly or risk-based:** restore a collection/database into an isolated environment and run smoke tests.
+- **Quarterly or before major upgrades:** end-to-end drill from source restore to query traffic, measuring actual RTO and RPO.
+- **After model/schema/backend changes:** re-verify compatibility manifests and runbooks.
 
-Ghi nhận thời gian từng giai đoạn: download, restore database, restore collection, rebuild index, replay event, warm-up và verify. Dữ liệu đo được giúp biết RTO có khả thi hay không.
+Record timings for each phase: download, database restore, collection restore, index rebuild, event replay, warm-up, and verification. Measured data shows whether the RTO is achievable.
 
-Một backup job thành công không chứng minh snapshot đọc được, version đích tương thích hoặc query service sẽ hoạt động sau restore. Chỉ restore drill mới kiểm tra được toàn bộ đường phục hồi.
+A successful backup job does not prove the snapshot is readable, the target version is compatible, or the query service will work after restore. Only a restore drill exercises the entire recovery path.
 
-## 15. Bảo vệ backup và dữ liệu nhạy cảm
+## 15. Protecting Backups and Sensitive Data
 
-Backup thường chứa toàn bộ nội dung chunk, metadata, vector và đôi khi cả thông tin quyền truy cập. Hãy áp dụng kiểm soát bảo mật tương đương hoặc chặt hơn môi trường nguồn.
+Backups often hold full chunk contents, metadata, vectors, and sometimes access-control data. Apply security controls equal to or stricter than the source environment.
 
-- Mã hóa khi truyền và khi lưu; quản lý key qua KMS/secret manager.
-- Giới hạn quyền đọc/ghi backup bucket theo service account và vai trò vận hành.
-- Tách backup khỏi cùng failure domain với database/vector cluster.
-- Bật versioning/object lock hoặc immutable retention khi yêu cầu chống xóa nhầm/ransomware.
-- Không ghi API key, password hoặc token vào manifest, shell history hay log.
-- Kiểm tra checksum và chữ ký/nguồn artifact trước khi restore.
-- Xác định retention, legal hold và quy trình xóa backup theo chính sách dữ liệu.
-- Bảo vệ file pg_dump, Qdrant snapshot, Milvus backup và JSON của SimpleVectorStore như dữ liệu nhạy cảm.
+- Encrypt in transit and at rest; manage keys via KMS/secret manager.
+- Restrict read/write permissions on backup buckets by service account and operational role.
+- Isolate backups from the same failure domain as the database/vector cluster.
+- Enable versioning/object lock or immutable retention when protection against accidental deletion/ransomware is required.
+- Never write API keys, passwords, or tokens into manifests, shell history, or logs.
+- Verify checksums and artifact signatures/provenance before restoring.
+- Define retention, legal holds, and backup deletion workflows per data policy.
+- Protect pg_dump files, Qdrant snapshots, Milvus backups, and SimpleVectorStore JSON files as sensitive data.
 
-Khi restore sang môi trường test, cần kiểm tra chính sách dữ liệu: có cần mask hoặc loại bỏ thông tin cá nhân trước khi cho phép nhóm phát triển truy cập không?
+When restoring into a test environment, check data policies: must personal data be masked or stripped before granting access to development teams?
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-- **Chỉ backup vector store:** mất nguồn chuẩn, quyền hoặc event log nên không thể khôi phục đầy đủ. Bảo vệ source, projection và checkpoint.
-- **Snapshot nguồn và vector không cùng điểm logic:** sau restore có thể thiếu hoặc lặp event. Lưu watermark và replay event sau checkpoint.
-- **Nghĩ Spring AI có API backup portable:** VectorStore không định nghĩa backup/restore chung. Dùng công cụ native của backend.
-- **Restore snapshot bằng phiên bản backend bất kỳ:** format có thể không tương thích. Kiểm tra version source/target và backup tool.
-- **Quên pgvector extension:** PostgreSQL restore không tạo được type/operator nếu extension binary chưa có. Cài extension tương thích và xác minh version.
-- **Chỉ backup schema mà quên roles/global objects:** ứng dụng không có quyền kết nối hoặc truy vấn sau restore. Quản lý globals và grants riêng.
-- **Qdrant collection snapshot nhưng quên alias:** collection tồn tại nhưng ứng dụng vẫn trỏ sai tên. Backup alias hoặc cấu hình routing riêng.
-- **Chỉ snapshot một node Qdrant distributed:** thiếu shard trên node khác. Tạo snapshot theo từng node hoặc dùng backup phù hợp cluster.
-- **Khôi phục Qdrant với priority mặc định không phù hợp:** dữ liệu snapshot có thể không được ưu tiên trên target mới. Chọn priority đúng cho kịch bản restore.
-- **Dùng Milvus Backup sai phiên bản:** CLI/config không tương thích server. Pin backup tool và kiểm tra compatibility matrix.
-- **Cho rằng Milvus backup bao gồm external collection:** một số collection ngoài phạm vi bị bỏ qua. Kiểm tra danh sách nguồn và backup riêng.
-- **Không xác minh index sau Milvus restore:** collection có dữ liệu nhưng vector index chưa có. Tạo index phù hợp rồi load và kiểm tra search.
-- **Dùng SimpleVectorStore JSON làm DR production:** snapshot thủ công và in-memory không có durability/HA. Dùng database hoặc backend có backup được hỗ trợ.
-- **Rebuild bằng model mới nhưng coi là restore cũ:** vector space thay đổi. Ghi rõ đây là migration và đánh giá lại retrieval.
-- **Chỉ kiểm tra số dòng:** count đúng nhưng metadata, vector, filter hoặc query có thể sai. Chạy known-query và authorization tests.
-- **Không diễn tập restore:** backup có thể hỏng hoặc quá chậm để đạt RTO. Định kỳ restore vào môi trường cô lập.
+- **Backing up only the vector store:** losing the source of truth, permissions, or event logs prevents complete recovery. Protect source, projection, and checkpoints.
+- **Source and vector snapshots at different logical points:** restore may miss or duplicate events. Save watermarks and replay post-checkpoint events.
+- **Assuming Spring AI has a portable backup API:** VectorStore defines no generic backup/restore API. Use native backend tools.
+- **Restoring snapshots with an arbitrary backend version:** formats may be incompatible. Check source/target and backup tool versions.
+- **Forgetting the pgvector extension:** PostgreSQL restore cannot create types/operators without the extension binary installed. Install a compatible extension and verify its version.
+- **Backing up only schemas without roles/global objects:** applications lack permissions to connect or query after restore. Manage globals and grants separately.
+- **Taking Qdrant collection snapshots while forgetting aliases:** collections exist yet applications still point to the wrong names. Back up aliases or routing config separately.
+- **Snapshotting only one node of distributed Qdrant:** misses shards on other nodes. Snapshot every node or use cluster-aware backups.
+- **Restoring Qdrant with an unsuitable default priority:** snapshot data may not take precedence on the target. Choose the priority fitting the restore scenario.
+- **Using the wrong Milvus Backup version:** CLI/config is incompatible with the server. Pin the backup tool and check the compatibility matrix.
+- **Assuming Milvus backup includes external collections:** external collections outside scope are skipped. Inventory sources and back them up separately.
+- **Failing to verify indexes after Milvus restore:** collections contain data without vector indexes built. Build matching indexes, then load and test search.
+- **Using SimpleVectorStore JSON for production DR:** manual in-memory snapshots lack durability/HA. Use a database or backend with supported backups.
+- **Rebuilding with a new model and treating it as restoring the old one:** vector spaces changed. Explicitly treat it as a migration and re-evaluate retrieval.
+- **Checking row counts alone:** counts may match while metadata, vectors, filters, or queries are broken. Run known-query and authorization tests.
+- **Never rehearsing restores:** backups may be corrupted or too slow to meet RTO. Periodically restore into an isolated environment.
 
-## 17. Checklist backup và restore
+## 17. Backup and Restore Checklist
 
-- [ ] Xác định RPO, RTO và phạm vi dữ liệu cần bảo vệ.
-- [ ] Xác định source of truth, vector projection và event/checkpoint đang sử dụng.
-- [ ] Ghi manifest về backend, version, dimension, metric, model, chunker và metadata schema.
-- [ ] Tạo checkpoint nhất quán giữa nguồn chuẩn và vector store.
-- [ ] Chọn công cụ backup native theo backend: PostgreSQL, Qdrant, Milvus hoặc JSON demo.
-- [ ] Bảo vệ schema, extension, roles, aliases, collection config và index settings cần thiết.
-- [ ] Kiểm tra checksum, artifact completeness, version và khả năng đọc backup.
-- [ ] Restore vào môi trường cô lập trước khi chuyển traffic.
-- [ ] Kiểm tra count, IDs, revision, metadata, vector dimension và index readiness.
-- [ ] Replay event sau checkpoint theo thứ tự và bằng thao tác idempotent.
-- [ ] Chạy known-query, filter, Top K, source lookup và authorization tests.
-- [ ] Đo thời gian restore thực tế và so với RTO.
-- [ ] Theo dõi freshness, queue lag, latency và error rate sau khi chuyển traffic.
-- [ ] Diễn tập restore định kỳ và cập nhật runbook sau mỗi lần thay đổi backend/model.
+- [ ] Define RPO, RTO, and data scope to protect.
+- [ ] Identify source of truth, vector projection, and event/checkpoint mechanisms in use.
+- [ ] Record a manifest covering backend, versions, dimensions, metric, model, chunker, and metadata schema.
+- [ ] Create consistent checkpoints between source of truth and vector store.
+- [ ] Choose native backup tools per backend: PostgreSQL, Qdrant, Milvus, or demo JSON.
+- [ ] Protect required schemas, extensions, roles, aliases, collection configs, and index settings.
+- [ ] Verify checksums, artifact completeness, versions, and backup readability.
+- [ ] Restore into an isolated environment before shifting traffic.
+- [ ] Check counts, IDs, revisions, metadata, vector dimensions, and index readiness.
+- [ ] Replay post-checkpoint events in order using idempotent operations.
+- [ ] Run known-query, filter, Top K, source lookup, and authorization tests.
+- [ ] Measure actual restore duration and compare against RTO.
+- [ ] Monitor freshness, queue lag, latency, and error rates after shifting traffic.
+- [ ] Rehearse restores periodically and update runbooks after every backend/model change.
 
-Khả năng khôi phục dữ liệu vector không chỉ phụ thuộc vào việc có một file snapshot. Bạn cần khôi phục đúng nguồn, đúng vector projection, đúng cấu hình model và index, rồi xác minh truy vấn hoạt động trong phạm vi quyền hợp lệ. Khi manifest, checkpoint và restore drill được duy trì cùng backup artifact, hệ thống Spring AI có thể phục hồi có kiểm soát hoặc rebuild projection mà không nhầm một index cũ với dữ liệu hiện hành.
+Recovering vector data depends on more than having a snapshot file. You must restore the right source, vector projection, model configuration, and indexes, then verify queries operate within valid permission scopes. When manifests, checkpoints, and restore drills are maintained alongside backup artifacts, a Spring AI system can recover in a controlled manner or rebuild projections without confusing an old index with current data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Vector Databases and VectorStore API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [PostgreSQL Documentation: pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html)

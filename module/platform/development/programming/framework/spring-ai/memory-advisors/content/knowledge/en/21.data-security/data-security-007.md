@@ -1,72 +1,72 @@
-# Chính sách lưu giữ, xóa dữ liệu và phạm vi bản sao lưu trong Spring AI Memory
+# Retention, Deletion Policies, and Backup Scope in Spring AI Memory
 
-## 1. Tình huống: đã xóa cuộc hội thoại nhưng câu trả lời cũ vẫn xuất hiện
+## 1. Scenario: The Conversation Was Deleted, Yet Old Answers Still Appear
 
-Một trợ lý học Spring AI dùng `MessageChatMemoryAdvisor` để ghi các lượt hỏi–đáp vào `ChatMemoryRepository`. Khi người dùng chọn **Xóa cuộc hội thoại**, ứng dụng gọi:
+A Spring AI learning assistant uses `MessageChatMemoryAdvisor` to record Q&A turns in `ChatMemoryRepository`. When the user selects **Delete conversation**, the application calls:
 
 ```java
 chatMemory.clear(conversationId);
 ```
 
-Giao diện hiển thị “Đã xóa”. Vài ngày sau, người dùng hỏi câu tương tự và chatbot lại nhắc một quyết định cũ. Nhóm kỹ thuật phát hiện:
+The UI displays "Deleted." A few days later, the user asks a similar question and the chatbot mentions an old decision again. The engineering team discovers:
 
-- `ChatMemoryRepository` đã được xóa đúng.
-- `VectorStore` vẫn lưu những mẩu ký ức được tạo từ hội thoại cũ.
-- Một bản tóm tắt cuộc trò chuyện vẫn còn trong cache.
-- Nhật ký debug và bản snapshot database vẫn chứa nội dung.
-- Một bản khôi phục từ backup có thể tái tạo dữ liệu đã bị xóa khỏi hệ thống đang chạy.
+- `ChatMemoryRepository` was cleared properly.
+- `VectorStore` still retains memory chunks generated from the old conversation.
+- A summary of the conversation still sits in the cache.
+- Debug logs and database snapshots still contain the content.
+- Restoring from a backup can reintroduce data that had been deleted from the live system.
 
-**Xóa lịch sử khỏi bộ nhớ làm việc không đồng nghĩa xóa mọi bản sao dữ liệu.** Muốn xây chức năng xóa đáng tin cậy, phải biết dữ liệu đã đi tới những đâu, chính sách giữ trong bao lâu và cách ngăn bản sao cũ tái xuất hiện.
+**Clearing history from working memory does not mean deleting every copy of the data.** Building reliable deletion requires knowing everywhere data travels, how long policies retain it, and how to prevent stale copies from reappearing.
 
-Bài thuộc chương **Bảo mật dữ liệu**, đề mục **“Chính sách lưu giữ, xóa dữ liệu và phạm vi bản sao lưu”**, trong module **SPRING_AI_MEMORY_ADVISORS**. Module học quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository`, Advisor gắn với `ChatClient`; thực hành lưu và truy xuất thông điệp, giới hạn cửa sổ ngữ cảnh, kết hợp bộ nhớ ngữ nghĩa với Vector Store, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **Data Security** chapter, topic **"Retention, deletion policies, and backup scope"**, in the **SPRING_AI_MEMORY_ADVISORS** module. The module teaches managing conversational context with `ChatMemory`, `ChatMemoryRepository`, and Advisors wired to `ChatClient`; storing and retrieving messages, bounding context windows, combining semantic memory with Vector Stores, while controlling privacy, cost, and consistency.
 
-**Mục tiêu:** thiết kế vòng đời dữ liệu hội thoại **từ lúc thu thập đến khi hết hạn, xóa và phục hồi từ backup**, thay vì chỉ viết một endpoint gọi `clear`.
+**Goal:** design the conversation data lifecycle **from collection through expiration, deletion, and backup recovery**, rather than merely writing an endpoint that calls `clear`.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt **retention**, **eviction**, **logical deletion**, **physical deletion**, **backup expiration** và **cryptographic erasure**.
-2. Lập bản đồ những bản sao của message, embedding, summary, cache, log, event và backup.
-3. Xác định phạm vi `ChatMemory.clear(...)`, `ChatMemoryRepository`, `VectorStore.delete(...)` và Session Memory.
-4. Viết chính sách lưu giữ khác nhau cho lịch sử gần đây, transcript, semantic memory, lỗi và nhật ký.
-5. Thiết kế luồng xóa có xác thực, chống ghi tái xuất, idempotency, kiểm chứng và trạng thái tiến trình.
-6. Xử lý snapshot, replica, WAL, immutable backup, khóa mã hóa và khôi phục sau sự cố.
-7. Phân biệt **xóa khỏi hệ thống đang phục vụ** với **xóa hoàn toàn khỏi mọi môi trường sao lưu**.
-8. Kiểm thử đa tenant, retry, đang streaming, tool gọi bên ngoài và dữ liệu sinh ra từ hội thoại.
+1. Distinguish **retention**, **eviction**, **logical deletion**, **physical deletion**, **backup expiration**, and **cryptographic erasure**.
+2. Map all copies of messages, embeddings, summaries, caches, logs, events, and backups.
+3. Determine the scope of `ChatMemory.clear(...)`, `ChatMemoryRepository`, `VectorStore.delete(...)`, and Session Memory.
+4. Author distinct retention policies for recent history, transcripts, semantic memory, errors, and logs.
+5. Design an authenticated deletion workflow with anti-resurrection fencing, idempotency, verification, and progress states.
+6. Handle snapshots, replicas, WALs, immutable backups, encryption keys, and post-incident recovery.
+7. Distinguish **deletion from active serving systems** from **complete erasure across all backup environments**.
+8. Test multi-tenancy, retries, active streaming, external tool calls, and data derived from conversations.
 
-## 2. Sáu khái niệm nền tảng
+## 2. Six Foundational Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Retention** | Khoảng thời gian hoặc điều kiện được phép giữ dữ liệu | Lưu bản ghi thao tác trong thời hạn theo policy |
-| **Window eviction** | Loại dữ liệu khỏi cửa sổ/bộ nhớ làm việc | `MessageWindowChatMemory` loại lượt cũ khi vượt `maxMessages` |
-| **Logical deletion** | Đánh dấu không còn truy cập/không còn hoạt động | `deletedAt` hoặc tombstone, filter mọi truy vấn |
-| **Physical deletion** | Xóa record/object/index entry khỏi kho đang hoạt động theo khả năng backend | Xóa document ID trong Vector Store |
-| **Backup expiration** | Bản snapshot/bản sao dự phòng hết vòng đời và được loại bỏ theo backup policy | Snapshot cũ hết thời hạn lưu |
-| **Cryptographic erasure** | Làm dữ liệu mã hóa không thể giải mã bằng cách hủy khóa phù hợp | Hủy khóa riêng của một phạm vi sau khi kiểm chứng không còn bản khóa nào |
+| **Retention** | Duration or conditions under which data may be kept | Retain operation records for the period specified by policy |
+| **Window eviction** | Removing data from the working window/memory | `MessageWindowChatMemory` drops older turns past `maxMessages` |
+| **Logical deletion** | Marking records inaccessible/inactive | `deletedAt` or tombstone, filtered out of all queries |
+| **Physical deletion** | Removing records/objects/index entries from active stores per backend capability | Deleting document IDs in a Vector Store |
+| **Backup expiration** | Snapshots/backups reach end-of-life and are purged per backup policy | Old snapshots pass retention deadline |
+| **Cryptographic erasure** | Rendering encrypted data undecryptable by destroying the relevant key | Destroying a scope's dedicated key after confirming no key copies remain |
 
-Các khái niệm này **không tương đương**.
+These concepts are **not equivalent**.
 
-Ví dụ, xóa row của database không có nghĩa nội dung đã bị ghi đè vật lý trên mọi block thiết bị, WAL và snapshot. Tương tự, việc TTL hết hạn không đảm bảo mọi replica hoặc search index ngừng hiển thị ngay tức thì. Các khẳng định về mức xóa phải gắn với **hợp đồng backend, thời gian đồng bộ và kết quả xác minh**.
+For example, deleting a database row does not mean its bytes were physically overwritten across all storage blocks, WALs, and snapshots. Similarly, TTL expiration does not guarantee every replica or search index stops surfacing it instantaneously. Claims about deletion completeness must match **backend contracts, sync windows, and verification results**.
 
-### Ba câu hỏi trước mọi yêu cầu xóa
+### Three Questions Before Every Deletion Request
 
-1. **Xóa cái gì?** Một message, một conversation, toàn dữ liệu của user, dữ liệu dự án chia sẻ hay một loại ký ức cụ thể?
-2. **Xóa ở đâu?** Những kho chính, cache, index, bản sao, backup và nhà cung cấp liên quan nào đã nhận dữ liệu?
-3. **Khi nào được xác nhận xong?** Đã chặn truy cập? Đã xóa active stores? Đã hết hạn backup? Có loại trừ theo quy định hay không?
+1. **Delete what?** One message, one conversation, all of a user's data, shared project data, or a specific type of memory?
+2. **Delete where?** Which primary stores, caches, indexes, replicas, backups, and external providers received the data?
+3. **When is it confirmed done?** Access blocked? Active stores deleted? Backups expired? Are there authorized regulatory exceptions?
 
-Tránh trả một trạng thái “đã xóa hoàn toàn” khi hệ thống mới thực hiện bước thứ nhất.
+Avoid returning a "fully deleted" status when the system has only completed step one.
 
-## 3. Dòng dữ liệu từ ChatClient tới các bản sao
+## 3. Data Flow from ChatClient to Copies
 
 ```mermaid
 flowchart TD
-    U[UserMessage] --> C[ChatClient và Advisor chain]
+    U[UserMessage] --> C[ChatClient and Advisor chain]
     C --> H[ChatMemory / ChatMemoryRepository]
     C --> L[ChatModel / provider]
     L --> A[AssistantMessage]
     A --> H
-    H -. "Sự kiện hoặc phép trích xuất riêng" .-> T[(Transcript / session event store)]
-    H -. "Dữ liệu được phép nhớ dài hạn" .-> E[EmbeddingModel]
+    H -. "Events or separate extraction" .-> T[(Transcript / session event store)]
+    H -. "Data permitted for long-term memory" .-> E[EmbeddingModel]
     E --> V[(Vector Store)]
     H -. "Summary / compaction" .-> S[(Summary store)]
     C --> LOG[(Logs / traces / metrics)]
@@ -74,17 +74,17 @@ flowchart TD
     T --> B2[(Archive backups)]
     V --> B3[(Vector snapshots / indexes)]
     S --> B4[(Cache / backup)]
-    C -. "Cache và queue" .-> Q[(Cache / outbox / DLQ)]
-    L -. "Theo hợp đồng dịch vụ" .-> P[(Dữ liệu do model provider xử lý)]
+    C -. "Caches and queues" .-> Q[(Cache / outbox / DLQ)]
+    L -. "Per service contract" .-> P[(Data processed by model provider)]
 ```
 
-**Sơ đồ là mô hình kiến trúc tham khảo**, không ngụ ý Spring AI tự tạo transcript, semantic memory, summary hoặc backup. Những nhánh này chỉ tồn tại khi ứng dụng hoặc nền tảng vận hành đã cấu hình chúng.
+**This diagram is a reference architectural model**, not an implication that Spring AI automatically creates transcripts, semantic memories, summaries, or backups. Those branches exist only if your application or operations platform configures them.
 
-Điểm nguy hiểm là một bản sao thường **không được tạo cùng lúc**. Ví dụ một worker tạo embedding sau vài phút; nếu người dùng yêu cầu xóa giữa hai thời điểm đó, worker đang chạy có thể tái tạo ký ức trừ khi có **deletion fence/tombstone**.
+The danger is that copies are often **not created at the same time**. For instance, a worker may compute embeddings several minutes later; if the user requests deletion in between, the running worker can recreate the memory unless a **deletion fence/tombstone** exists.
 
-## 4. ChatMemory, ChatMemoryRepository và MessageWindowChatMemory giữ gì?
+## 4. What Do ChatMemory, ChatMemoryRepository, and MessageWindowChatMemory Hold?
 
-Ở API `ChatMemory` legacy, các thao tác cốt lõi gồm:
+In the legacy `ChatMemory` API, core operations are:
 
 ```java
 chatMemory.add(conversationId, messages);
@@ -92,7 +92,7 @@ List<Message> history = chatMemory.get(conversationId);
 chatMemory.clear(conversationId);
 ```
 
-`ChatMemoryRepository` chịu trách nhiệm lưu/truy xuất danh sách message theo conversation ID. Các method dùng trong implementation thông dụng:
+`ChatMemoryRepository` stores and retrieves message lists by conversation ID. Methods used in typical implementations:
 
 ```java
 repository.findByConversationId(conversationId);
@@ -100,43 +100,43 @@ repository.saveAll(conversationId, selectedMessages);
 repository.deleteByConversationId(conversationId);
 ```
 
-**`ChatMemory.clear(conversationId)`** xóa trạng thái memory của conversation trong phạm vi backend mà `ChatMemory` sử dụng. Nó không phải một lệnh “xóa mọi dữ liệu của người dùng trong toàn hệ sinh thái”.
+**`ChatMemory.clear(conversationId)`** deletes conversation memory state within the backend used by `ChatMemory`. It is not a command to "delete all user data across the entire ecosystem."
 
-### `MessageWindowChatMemory` và hiệu ứng eviction
+### `MessageWindowChatMemory` and Eviction Effects
 
-`MessageWindowChatMemory` giữ một số message hữu hạn (mặc định 20 theo tài liệu chính thức), bảo toàn `SystemMessage` theo chính sách và có thể loại các lượt cũ khi vượt giới hạn. Nhưng:
+`MessageWindowChatMemory` retains a finite number of messages (default 20 per official docs), preserves `SystemMessage` per policy, and evicts older turns once past the limit. However:
 
-- Giới hạn theo **số message**, không phải thời hạn lưu theo ngày.
-- Message bị evict có thể đã được copy sang transcript, Vector Store hoặc log.
-- Cắt bớt history **không xóa** bản snapshot đã chụp trước đó.
-- Khi `saveAll` ghi danh sách đã cắt, repository không còn phục vụ phần cũ nhưng không trở thành công cụ bảo đảm xóa mọi bản sao vật lý.
+- The limit is measured in **message count**, not retention days.
+- Evicted messages may already have been copied to transcripts, Vector Stores, or logs.
+- Trimming history **does not delete** previously captured snapshots.
+- When `saveAll` writes the trimmed list, the repository stops serving older items but does not guarantee wiping every physical copy.
 
-**Eviction phục vụ ngữ cảnh/chi phí, còn retention phục vụ quản trị dữ liệu.** Không dùng `maxMessages(10)` làm câu trả lời cho chính sách “xóa mọi dữ liệu sau 30 ngày”.
+**Eviction serves context/cost; retention serves data governance.** Never answer a "delete all data after 30 days" policy with `maxMessages(10)`.
 
-## 5. Spring AI theo phiên bản: ChatMemory legacy và Session Memory
+## 5. Spring AI by Version: Legacy ChatMemory and Session Memory
 
-Tài liệu Spring AI 2.1 đánh dấu `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` là **deprecated từ 2.1.0** và hướng đến Session Memory ở phiên bản mới. `VectorStoreChatMemoryAdvisor` không nằm trong nhóm deprecated đó.
+Spring AI 2.1 documentation marks `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` as **deprecated as of 2.1.0**, steering new projects toward Session Memory. `VectorStoreChatMemoryAdvisor` is not part of that deprecation.
 
-| Chủ đề | ChatMemory legacy | Session Memory |
+| Topic | Legacy ChatMemory | Session Memory |
 | --- | --- | --- |
-| Mô hình dữ liệu | Danh sách message theo conversation ID | Log `SessionEvent` cùng view đang hoạt động |
-| Đọc ngữ cảnh | `chatMemory.get(id)` | Session service/view, ví dụ `getActiveMessages` |
-| Xóa theo ID | `chatMemory.clear(id)` | API `SessionService.delete(id)` theo version |
-| Cửa sổ hội thoại | `MessageWindowChatMemory` có thể evict khỏi trạng thái lưu | Compaction có thể giữ log và thay view |
-| Nguồn transcript đầy đủ | Không tự bảo đảm nếu repository bị ghi thay thế | Append-only event log có thể giữ sự kiện cũ |
-| Xóa mọi bản sao | Không tự có | Không tự có |
+| Data model | List of messages by conversation ID | `SessionEvent` log plus active view |
+| Reading context | `chatMemory.get(id)` | Session service/view, e.g., `getActiveMessages` |
+| Deleting by ID | `chatMemory.clear(id)` | `SessionService.delete(id)` API per version |
+| Conversation window | `MessageWindowChatMemory` can evict from stored state | Compaction can keep log while changing view |
+| Full transcript source | Not guaranteed if repository replaces snapshots | Append-only event log may retain old events |
+| Deletes all copies | Not automatic | Not automatic |
 
-**Điểm cần nhớ về Session Memory:** compaction ẩn bớt event khỏi view đưa vào model nhưng không nhất thiết loại event khỏi log nguồn. Vì vậy ngay cả khi model “quên” phần cũ, bản ghi vẫn có thể nằm trong session repository.
+**Key point about Session Memory:** compaction hides older events from the view passed to the model without necessarily removing those events from the source log. So even when the model "forgets" old turns, records can still sit inside the session repository.
 
-Không áp dụng một cách máy móc tên method của bản 2.1 lên bản 1.x hoặc một release khác; đọc BOM và Javadoc đúng phiên bản.
+Never apply 2.1 method names mechanically onto 1.x or another release; verify your exact BOM and Javadoc.
 
-## 6. Vector Store có dữ liệu dẫn xuất, không chỉ “một vector vô danh”
+## 6. Vector Stores Hold Derived Data, Not Just "Anonymous Vectors"
 
-Một entry semantic memory thường gồm:
+A semantic memory entry typically contains:
 
 ```text
 documentId: "mem-opaque-001"
-text: "Người dùng chọn PostgreSQL vì cần lưu lịch sử sau restart"
+text: "User chose PostgreSQL because history must survive restarts"
 embedding: [0.03, -0.14, ...]
 metadata:
   tenantId: "tenant-A"
@@ -148,11 +148,11 @@ metadata:
   createdAt: "timestamp"
 ```
 
-Đây là schema **do ứng dụng minh họa**, không phải các metadata được Spring AI bắt buộc sinh. Vector Store có thể lưu văn bản nguồn, vector, metadata, index ANN và bản sao theo cách riêng.
+This is an **application-illustrated schema**, not metadata automatically emitted by Spring AI. A Vector Store may store source text, vectors, metadata, ANN indexes, and replicas in its own way.
 
-### Xóa ký ức theo document ID
+### Deleting Memories by Document ID
 
-Spring AI `VectorStore` cung cấp thao tác:
+Spring AI `VectorStore` provides:
 
 ```java
 import java.util.List;
@@ -165,11 +165,11 @@ void deleteKnownDocuments(VectorStore vectorStore, List<String> documentIds) {
 }
 ```
 
-`delete(List<String>)` nhắm đến các ID được chỉ định. Khi bạn có **bảng ánh xạ message/turn → vector document IDs**, cách xóa này thường rõ phạm vi hơn là tạo một truy vấn similarity để “đoán” document nào có liên quan.
+`delete(List<String>)` targets explicit IDs. When you maintain a **mapping table from message/turn → vector document IDs**, this deletion approach is usually far cleaner in scope than running a similarity query to "guess" which documents relate.
 
-### Xóa theo metadata filter
+### Deleting by Metadata Filter
 
-Các implementation hỗ trợ có thể dùng biểu thức filter:
+Supporting implementations can use filter expressions:
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -185,67 +185,67 @@ Filter.Expression scopeFilter = builder.and(
 vectorStore.delete(scopeFilter);
 ```
 
-**Đây là mẫu minh họa API filter**; cú pháp builder và khả năng delete theo filter cần kiểm tra đúng Spring AI version và Vector Store backend. Điều kiện tenant/conversation phải được lấy từ **ngữ cảnh server đã xác thực**, không ghép ID chưa được kiểm chứng từ request user vào một chuỗi filter.
+**This illustrates the filter API pattern**; verify builder syntax and delete-by-filter support on your exact Spring AI version and Vector Store backend. Tenant/conversation predicates must come from **verified server context**—never concatenate unverified IDs from user requests into a filter string.
 
-### Một phép tìm similarity rỗng không chứng minh đã xóa hết
+### An Empty Similarity Search Does Not Prove Complete Deletion
 
-`similaritySearch(...)` có thể trả rỗng vì:
+`similaritySearch(...)` can return empty because of:
 
-- `topK`, threshold, query embedding hoặc ANN recall;
-- Metadata filter sai;
-- Index cập nhật bất đồng bộ;
-- Document chưa có embedding tương thích;
-- Query không gần vector còn tồn tại.
+- `topK`, threshold, query embedding, or ANN recall;
+- Wrong metadata filter;
+- Asynchronous index updates;
+- Documents lacking compatible embeddings;
+- Query vector not close enough to surviving vectors.
 
-Do đó **không sử dụng riêng một kết quả semantic search rỗng làm chứng cứ xóa**. Ưu tiên xác minh theo ID, filter ở backend, count/audit hoặc API kiểm tra tồn tại của kho tương ứng.
+Therefore, **never rely solely on an empty semantic search result as proof of deletion**. Prefer verification by ID, backend filtering, count/audit queries, or existence APIs on the underlying store.
 
-## 7. Bản đồ phạm vi dữ liệu cần xóa
+## 7. Mapping the Scope of Data Requiring Deletion
 
-Trước khi viết endpoint, hãy lập **data inventory**:
+Before building deletion endpoints, compile a **data inventory**:
 
-| Nơi lưu | Dữ liệu có thể tồn tại | Xóa/tác động bắt buộc kiểm tra |
+| Storage location | Data that may exist | Deletion/action requiring verification |
 | --- | --- | --- |
-| `ChatMemoryRepository` | Message còn trong window | `clear(id)` / `deleteByConversationId` |
-| Session repository | Event/message, metadata và view | Xóa session theo API thực tế |
-| Canonical transcript | Toàn hội thoại, trạng thái lượt | Xóa hoặc ẩn theo retention/legal basis |
-| Vector Store | Text, embedding, metadata, ANN index | Delete IDs/filter; xác minh replica/index |
-| Summary/compaction store | Dữ liệu dẫn xuất chứa quyết định/thông tin cá nhân | Xóa summary, invalidate view |
-| Cache trong ứng dụng | Prompt, response, memory views, embeddings | Invalidate đúng keys và TTL |
-| Redis/session caches | Key, TTL, session metadata | Xóa keys và cache replicas |
-| Outbox/queue/DLQ | Event chứa payload hoặc reference tới dữ liệu | Chặn tái phát, làm sạch/expire có kiểm soát |
-| Analytics/search index | Event hoặc bản sao truy vấn | Chạy pipeline deletion riêng |
-| Logs/traces/APM | Prompt, response, ID, lỗi, token | Retention/redaction và ticket xử lý |
-| Export/download | File người dùng tải từ ứng dụng | Xóa bản sao **do dịch vụ quản lý** |
-| Primary DB replicas | Row/sequence/WAL | Theo dõi replication lag và cleanup |
-| Snapshots/object backups | Bản sao của kho tại thời điểm cũ | Chính sách vòng đời, restore quarantine |
-| Embedding/chat model provider | Dữ liệu request gửi đến dịch vụ ngoài | Kiểm tra hợp đồng xử lý, retention và quyền yêu cầu xóa |
-| Support/incident tickets | Nội dung hội thoại đính kèm | Cơ chế xóa theo chính sách hỗ trợ |
+| `ChatMemoryRepository` | Messages inside current window | `clear(id)` / `deleteByConversationId` |
+| Session repository | Events/messages, metadata, and views | Delete session via version-appropriate API |
+| Canonical transcript | Full conversation, turn states | Delete or hide per retention/legal basis |
+| Vector Store | Text, embeddings, metadata, ANN indexes | Delete IDs/filter; verify replicas/indexes |
+| Summary/compaction store | Derived data holding decisions or personal details | Delete summaries, invalidate views |
+| In-app caches | Prompts, responses, memory views, embeddings | Invalidate matching keys and TTLs |
+| Redis/session caches | Keys, TTLs, session metadata | Delete keys and cache replicas |
+| Outbox/queues/DLQ | Events containing payloads or data references | Block replay, clean/expire cleanly |
+| Analytics/search indexes | Events or query copies | Run dedicated deletion pipeline |
+| Logs/traces/APM | Prompts, responses, IDs, errors, tokens | Retention/redaction and remediation tickets |
+| Exports/downloads | Files users downloaded from the app | Delete copies **managed by the service** |
+| Primary DB replicas | Rows/sequences/WALs | Monitor replication lag and cleanup |
+| Snapshots/object backups | Historical copies of stores | Lifecycle policy, restore quarantine |
+| Embedding/chat model providers | Request data sent to external services | Check processing contracts, retention, and deletion rights |
+| Support/incident tickets | Attached conversation excerpts | Deletion workflow per support policy |
 
-Không nên tự khẳng định có thể xóa file đã được người dùng tải về máy cá nhân hoặc bản sao nằm ngoài quyền kiểm soát của tổ chức. Phạm vi phải được mô tả trung thực.
+Never claim you can erase files a user already downloaded onto personal devices or copies outside organizational control. Describe scope honestly.
 
-## 8. Retention policy phải có đơn vị, mục đích và điểm bắt đầu
+## 8. Retention Policies Need Units, Purpose, and Start Anchors
 
-Một policy “giữ 30 ngày” chưa đủ. Cần biết **giữ cái gì**, **tính từ lúc nào**, **ai được phép kéo dài** và **sự kiện nào kích hoạt xóa**.
+A "keep for 30 days" policy is incomplete. Specify **what is kept**, **from which anchor**, **who may extend it**, and **which event triggers deletion**.
 
-Ví dụ ma trận **minh họa, không phải mức thời hạn theo pháp luật**:
+Illustrative matrix **for teaching only, not legal retention periods**:
 
-| Loại dữ liệu | Mục đích | Mốc retention tham khảo | Khi hết hạn |
+| Data type | Purpose | Reference retention anchor | On expiration |
 | --- | --- | --- | --- |
-| Memory ngắn hạn | Ngữ cảnh model | Theo số message/lượt và vòng đời conversation | Evict khỏi window; có thể vẫn giữ transcript theo policy khác |
-| Transcript đang hoạt động | Cho người dùng xem lại | Đến ngày xóa hoặc mốc hết hạn tính từ lần tương tác | Xóa/ẩn và chặn truy cập |
-| Conversation đã đóng | Hỗ trợ truy xuất trong một khoảng thời gian | Theo `closedAt + retentionDuration` | Đưa vào deletion workflow |
-| Semantic memory | Nhắc quyết định/sở thích được phép nhớ | Đến khi người dùng đổi/xóa hoặc hết hạn dữ kiện | Xóa document và vector liên quan |
-| Summary | Tăng hiệu quả prompt | Không lâu hơn nguồn được phép theo policy | Xóa/invalidate khi nguồn bị xóa |
-| Cache | Tăng tốc request | TTL ngắn, phụ thuộc loại dữ liệu | Invalidate và kiểm tra cache khác |
-| Security log | Điều tra và phát hiện tấn công | Theo chính sách bảo mật/lý do hợp lệ | Redact/expire theo kế hoạch |
-| Backup | Khôi phục vận hành | Chu kỳ snapshot + retention policy | Snapshot hết hạn rồi được purge theo nền tảng |
-| Turn ledger | Idempotency/troubleshooting | Theo thời hạn nghĩa vụ cụ thể | Giữ metadata tối thiểu hoặc xóa đúng phạm vi |
+| Short-term memory | Model context | By message/turn count and conversation lifecycle | Evict from window; transcript may follow separate policy |
+| Active transcript | Let users review history | Until deletion date or expiration from last interaction | Delete/hide and block access |
+| Closed conversation | Support retrieval for a bounded window | `closedAt + retentionDuration` | Enter deletion workflow |
+| Semantic memory | Recall permitted decisions/preferences | Until user edits/deletes or fact expires | Delete related documents and vectors |
+| Summaries | Improve prompt efficiency | No longer than source policy permits | Delete/invalidate when source is deleted |
+| Caches | Speed up requests | Short TTL depending on data type | Invalidate and check secondary caches |
+| Security logs | Investigation and attack detection | Per security policy / legitimate basis | Redact/expire on schedule |
+| Backups | Operational recovery | Snapshot cadence + retention policy | Snapshots expire and purge per platform |
+| Turn ledger | Idempotency/troubleshooting | Per specific operational obligation | Keep minimal metadata or delete within scope |
 
-Đừng lấy các con số mẫu trong giáo trình làm lời khuyên pháp lý. Yêu cầu thực tế phụ thuộc loại dữ liệu, tổ chức, khu vực pháp lý, hợp đồng, quyền người dùng và những ngoại lệ hợp lệ.
+Never treat illustrative textbook figures as legal advice. Real requirements depend on data category, organization, jurisdiction, contracts, user rights, and valid exceptions.
 
-### Mốc tính thời gian
+### Time Anchor Formulas
 
-Có thể tính:
+Calculations may use:
 
 ```text
 expiresAt = createdAt + retentionPeriod
@@ -254,50 +254,50 @@ expiresAt = lastActivityAt + inactivityPeriod
 expiresAt = explicitUserConsentExpiresAt
 ```
 
-Chọn **một quy tắc rõ cho từng nhóm**, vì `lastActivityAt` có thể bị thay đổi khi model tự gửi tin hoặc một background job chạm record. Không để hệ thống tự gia hạn retention vô hạn khi không có căn cứ.
+Pick **one clear rule per category**, because `lastActivityAt` can shift if the model posts messages or a background job touches records. Never let retention extend indefinitely without justification.
 
-Timestamp nên được lưu ở dạng chuẩn (ví dụ `Instant`), có định nghĩa timezone để hiển thị, và xử lý clock skew ở các node.
+Store timestamps in canonical UTC form (e.g., `Instant`), format with timezone at display time, and account for clock skew across nodes.
 
-## 9. Retention không chỉ là TTL của Redis
+## 9. Retention Is More Than Redis TTL
 
-Tài liệu Spring AI có repository Redis hỗ trợ `timeToLive(...)` và một số property cấu hình TTL theo backend/version. Đây là một công cụ hữu ích:
+Spring AI's Redis repository supports `timeToLive(...)` and TTL properties depending on backend/version. This is a useful mechanism:
 
 ```java
-// Mã tham khảo theo API repository Redis của phiên bản hỗ trợ:
+// Reference snippet for Redis repository API in supporting versions:
 // RedisChatMemoryRepository.builder()
 //     .jedisClient(jedisClient)
 //     .timeToLive(Duration.ofHours(24))
 //     .build();
 ```
 
-Nhưng TTL của Redis thường chỉ chi phối **key do repository đó quản lý**:
+However, Redis TTL typically governs **only keys managed by that repository**:
 
-- Không tự xóa Vector Store, archive, logs, backup của Redis.
-- Không bảo đảm key được dọn tức thì đúng giây hết hạn dưới mọi cơ chế eviction.
-- Không xử lý thông tin đã được copy ra ngoài trước khi TTL hết.
-- Không phân biệt các loại dữ liệu cần thời hạn khác nhau nếu bạn dùng chung một key/collection.
-- Có thể được reset khi key được ghi lại tùy implementation.
+- It does not delete Vector Stores, archives, logs, or Redis backups.
+- It does not guarantee instant erasure at the exact second of expiration under every eviction mechanism.
+- It does not handle data already copied elsewhere before TTL expired.
+- It cannot distinguish data types needing different lifetimes if they share one key/collection.
+- It may reset when keys are rewritten depending on the implementation.
 
-**TTL là một cơ chế thực thi retention cục bộ, không phải toàn bộ chương trình quản trị dữ liệu.**
+**TTL is a local retention enforcement tool, not a full data governance program.**
 
-## 10. Phân loại xóa theo mục đích nghiệp vụ
+## 10. Classifying Deletion by Business Intent
 
-Nên có các kiểu yêu cầu riêng:
+Separate distinct request types:
 
-| Yêu cầu người dùng | Phạm vi có thể mong muốn | Lưu ý |
+| User request | Expected scope | Notes |
 | --- | --- | --- |
-| “Xóa cuộc trò chuyện này” | Message, transcript, semantic memory có nguồn từ conversation đó | Có memory được chia sẻ hợp lệ từ nguồn khác không? |
-| “Quên sở thích này” | Fact/summary/embedding tương ứng trên các conversation được phép | Không xóa mọi cuộc trò chuyện vô cớ |
-| “Xóa tài khoản và dữ liệu” | Dữ liệu thuộc user trên nhiều hệ/kho | Cần điều phối đa dịch vụ và ngoại lệ retention |
-| “Xóa file đã gửi” | Object/file, extracted text, chunks và embeddings từ file | Source-to-derived mapping phải tồn tại |
-| “Xóa memory khỏi prompt” | Chặn sử dụng trong model nhưng chưa chắc xóa archive | Phải nói rõ đây là ẩn/tắt memory, không phải xóa toàn bộ |
-| “Hủy phiên đăng nhập” | Session token, cache và hoạt động truy cập | Không đồng nghĩa xóa transcript theo mặc định |
+| "Delete this conversation" | Messages, transcripts, semantic memories sourced from that conversation | Are any memories legitimately shared from other sources? |
+| "Forget this preference" | Corresponding facts/summaries/embeddings across authorized conversations | Do not wipe unrelated conversations needlessly |
+| "Delete account and data" | User-owned data across multiple services/stores | Needs cross-service coordination and retention exceptions |
+| "Delete uploaded file" | Object/file, extracted text, chunks, and embeddings from that file | Source-to-derived mapping must exist |
+| "Remove memory from prompt" | Blocks model usage without necessarily erasing archives | State clearly this hides/disables memory rather than full erasure |
+| "Revoke login session" | Session tokens, caches, and active access | Does not mean deleting transcripts by default |
 
-Một API xóa phải công bố **đúng phạm vi**. Nếu thực tế chỉ xóa memory ngắn hạn, đặt tên `clearWorkingMemory` hoặc mô tả tương đương, không gọi nó là “Delete my data permanently”.
+A deletion API must state its **exact scope**. If it actually only clears short-term memory, name it `clearWorkingMemory` or describe it accurately—never label it "Delete my data permanently."
 
-## 11. Xác thực và phân quyền phải đứng trước thao tác xóa
+## 11. Authentication and Authorization Must Precede Deletion
 
-Xóa là thao tác có quyền cao. Một người dùng đoán được `conversationId` của người khác không được quyền xóa lịch sử của họ.
+Deletion is a high-privilege operation. A user who guesses another person's `conversationId` must never be allowed to erase their history.
 
 ```text
 Client -> POST /conversations/{id}/delete
@@ -310,55 +310,55 @@ Client -> POST /conversations/{id}/delete
        -> Verify and update status
 ```
 
-### Những sai lầm cần tránh
+### Mistakes to Avoid
 
-- Dùng `conversationId` tự khai làm bằng chứng sở hữu.
-- Chỉ kiểm tra quyền đọc trong `ChatClient` nhưng quên endpoint delete/export.
-- Xóa vector theo một bộ lọc chỉ có `conversationId` khi ID có thể trùng giữa tenant.
-- Cho phép admin ứng dụng xóa toàn bộ dữ liệu tenant khác chỉ vì role tên “admin” mà chưa kiểm tra scope.
-- Log toàn bộ nội dung conversation trong deletion audit trail.
-- Trả thông báo có/không tồn tại conversation của người khác, tạo kênh lộ dữ liệu.
+- Using a self-declared `conversationId` as proof of ownership.
+- Checking read rights in `ChatClient` while forgetting delete/export endpoints.
+- Deleting vectors using only a `conversationId` filter when IDs can collide across tenants.
+- Letting an app admin wipe another tenant's data solely based on a broad `"admin"` role without scope checks.
+- Logging full conversation content in the deletion audit trail.
+- Returning messages distinguishing whether another user's conversation exists, creating an existence oracle.
 
-Ưu tiên resolve một **ConversationScope** được server tin cậy: tenant, owner, conversation ID nội bộ, policy và các quyền hợp lệ.
+Always resolve a server-trusted **`ConversationScope`**: tenant, owner, internal conversation ID, policy, and valid capabilities.
 
-## 12. Deletion fence: chặn dữ liệu bị tạo lại sau khi yêu cầu xóa
+## 12. Deletion Fence: Blocking Data Recreation After a Deletion Request
 
-Giả sử luồng xử lý:
+Consider this timeline:
 
 ```text
-t0  User yêu cầu xóa conversation C
-t1  Delete worker xóa ChatMemory của C
-t2  Worker embedding cũ vẫn đang chạy
-t3  Worker embedding ghi lại mẩu memory của C
-t4  Endpoint báo đã xóa, nhưng Vector Store lại có dữ liệu
+t0  User requests deletion of conversation C
+t1  Delete worker clears C's ChatMemory
+t2  Old embedding worker is still running
+t3  Embedding worker writes C's memory chunk back
+t4  Endpoint reports deleted, yet Vector Store holds data again
 ```
 
-Đây là lỗi **resurrection**: dữ liệu đã xóa bị một tác vụ cũ tái tạo.
+This is a **resurrection** bug: deleted data is recreated by a stale job.
 
-### Giải pháp: tombstone/deletion fence bền vững
+### Solution: Durable Tombstone / Deletion Fence
 
 ```text
 Conversation C: state = DELETING
-  -> API chặn request mới có thể ghi history
-  -> Scheduler/worker không được ingest document cho C
-  -> Queue consumer kiểm tra tombstone trước khi ghi
-  -> Hủy hoặc drain các tác vụ đang xử lý
-  -> Xóa các active stores
-  -> Kiểm tra lại và xác nhận
+  -> API rejects new requests that could write history
+  -> Schedulers/workers forbidden from ingesting documents for C
+  -> Queue consumers check tombstone before writing
+  -> Cancel or drain in-flight tasks
+  -> Delete active stores
+  -> Re-verify and confirm
   -> State = ACTIVE_STORES_VERIFIED
 ```
 
-Fence phải có **phạm vi phân tán** nếu ứng dụng có nhiều replica; một biến boolean trong JVM không bảo vệ những worker ở máy khác.
+The fence must have **distributed scope** if multiple app replicas exist; an in-JVM boolean will not stop workers on other hosts.
 
-### Race ngay giữa check và write
+### Race Between Check and Write
 
-Chỉ làm `if (!deleted) vectorStore.add(...)` cũng chưa đủ: deletion có thể xảy ra sau check nhưng trước write. Với yêu cầu chặt chẽ, cần cơ chế serialization/version, lease, transactional outbox hoặc kiểm tra tombstone tại điểm commit dưới một giao thức nhất quán.
+Merely writing `if (!deleted) vectorStore.add(...)` is still insufficient: deletion can occur right between the check and the write. Strict guarantees require serialization/versioning, leases, transactional outboxes, or tombstone checks at commit time under a consistent protocol.
 
-**Tombstone nên có vòng đời riêng:** nếu bạn xóa tombstone quá sớm trong khi queue cũ/backup cũ có thể replay event, dữ liệu vẫn có thể tái xuất hiện.
+**Tombstones need their own lifecycle:** deleting a tombstone too early while stale queues or old backups can replay events allows data to reappear.
 
-## 13. Thiết kế một deletion ledger để báo tiến độ trung thực
+## 13. Designing a Deletion Ledger for Honest Progress Reporting
 
-Thay vì chỉ gọi hai API rồi trả “xong”, ứng dụng có thể quản lý trạng thái:
+Instead of calling two APIs and returning "done," the app can track explicit state:
 
 ```text
 DeletionRequest:
@@ -375,29 +375,29 @@ DeletionRequest:
   completedAt
 ```
 
-Một bộ trạng thái ví dụ:
+Example state machine:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `REQUESTED` | Đã xác nhận có yêu cầu hợp lệ |
-| `FENCED` | Đã chặn ghi mới và tái ingest trong phạm vi |
-| `ACTIVE_DELETION_RUNNING` | Đang xóa ở ChatMemory, transcript, vector, cache... |
-| `ACTIVE_DELETION_FAILED` | Ít nhất một kho chính chưa xóa/kiểm chứng thành công |
-| `ACTIVE_STORES_VERIFIED` | Dữ liệu không còn khả dụng trong các kho active đã kiểm chứng |
-| `BACKUP_RETENTION_PENDING` | Có bản sao backup còn trong thời hạn theo chính sách |
-| `BACKUP_SCOPE_EXPIRED` | Đã kiểm tra các backup thuộc phạm vi đã hết hạn/xử lý |
-| `EXCEPTION_REVIEW` | Có yêu cầu giữ lại hợp lệ hoặc vướng mắc cần xem xét |
-| `CLOSED` | Đóng workflow với bằng chứng và phạm vi được công bố |
+| `REQUESTED` | Valid request confirmed and recorded |
+| `FENCED` | New writes and re-ingestion blocked within scope |
+| `ACTIVE_DELETION_RUNNING` | Deleting from `ChatMemory`, transcripts, vectors, caches, etc. |
+| `ACTIVE_DELETION_FAILED` | At least one primary store failed deletion or verification |
+| `ACTIVE_STORES_VERIFIED` | Data confirmed absent from verified active stores |
+| `BACKUP_RETENTION_PENDING` | Backup copies remain within policy retention window |
+| `BACKUP_SCOPE_EXPIRED` | In-scope backups verified expired/handled |
+| `EXCEPTION_REVIEW` | Valid retention obligation or blocker requires review |
+| `CLOSED` | Workflow closed with evidence and published scope |
 
-Đây là **schema ứng dụng tự xây**, không phải enum có sẵn của Spring AI.
+This is an **application-defined schema**, not a built-in Spring AI enum.
 
-### Không đánh đồng hoàn thành active deletion với backup purge
+### Never Equate Active Deletion Completion with Backup Purge
 
-Một hệ thống có thể xác nhận “đã không còn phục vụ dữ liệu trên hệ thống đang hoạt động” trong khi immutable backup cũ vẫn còn theo lịch. Người dùng và bộ phận tuân thủ phải được thông báo **đúng phạm vi và mốc thời gian**, không nhận một cam kết tuyệt đối thiếu cơ sở.
+A system can confirm "data is no longer served by live systems" while older immutable backups still remain on schedule. Users and compliance teams must receive **accurate scope and timelines**, not unsubstantiated absolute promises.
 
-## 14. Ví dụ Java: điều phối xóa theo conversation
+## 14. Java Example: Coordinating Per-Conversation Deletion
 
-Mẫu sau minh họa **ranh giới trách nhiệm** trong một service sử dụng `ChatMemory` và `VectorStore` thực, còn authorization, ledger, map ID và verifier là **interface do ứng dụng phải triển khai**.
+The sample below illustrates **responsibility boundaries** in a service using real `ChatMemory` and `VectorStore`, where authorization, ledger, ID catalog, and verifier are **application-implemented interfaces**.
 
 ```java
 import java.util.List;
@@ -437,7 +437,7 @@ interface TranscriptStore {
 }
 
 interface DeletionVerifier {
-    // Phải kiểm tra những active stores thuộc phạm vi; lỗi thì ném exception.
+    // Must check all in-scope active stores; throw on failure.
     void verifyActiveAbsence(ConversationScope scope,
                              List<String> vectorIds);
 }
@@ -472,7 +472,7 @@ public final class ConversationDeletionCoordinator {
         Objects.requireNonNull(command);
         authorizer.requirePermission(command);
 
-        // Phải bền vững/idempotent, được các replica/worker cùng tôn trọng.
+        // Must be durable/idempotent and respected by all replicas/workers.
         ledger.beginOrResume(command);
         fence.blockFutureWrites(command.scope());
 
@@ -481,22 +481,22 @@ public final class ConversationDeletionCoordinator {
             List<String> documentIds = List.copyOf(
                     catalog.listDocumentIds(scope));
 
-            // Mỗi API chỉ xóa dữ liệu của backend tương ứng.
+            // Each API clears only its own backend store.
             memory.clear(scope.conversationId());
             if (!documentIds.isEmpty()) {
                 vectorStore.delete(documentIds);
             }
             transcript.deleteConversation(scope);
 
-            // Verify không được là method rỗng hoặc search topK tùy ý.
+            // Verifier must never be a no-op or an arbitrary topK search.
             verifier.verifyActiveAbsence(scope, documentIds);
 
-            // Chỉ xóa mapping khi đã xác minh, hoặc giữ tombstone
-            // có quyền truy cập tối thiểu cho retry/reconciliation.
+            // Delete mappings only after verification, or retain a minimal-access
+            // tombstone for retries and reconciliation.
             catalog.deleteMappings(scope);
 
             ledger.markActiveVerified(command);
-            // Không gắn trạng thái "mọi backup đã bị xóa" tại đây!
+            // Never set "all backups deleted" status here!
         }
         catch (RuntimeException ex) {
             try {
@@ -512,21 +512,21 @@ public final class ConversationDeletionCoordinator {
 }
 ```
 
-### Giới hạn và điều kiện của đoạn mã
+### Limits and Prerequisites of This Snippet
 
-1. **Không có distributed transaction** bao trùm hai repository và Vector Store; một phần có thể thành công trước khi phần khác thất bại.
-2. `ConversationScope.conversationId` phải là key nội bộ phân tách tenant/user thực sự. Nếu backend dùng key không unique toàn cục, phải dùng namespace/key đầy đủ theo thiết kế.
-3. `DeletionAuthorizer`, `WriteFence`, `DeletionVerifier`, `TranscriptStore` và ledger **không được để implementation rỗng**: nếu chúng không bảo đảm được hợp đồng, phải fail closed.
-4. `VectorDocumentCatalog` phải lưu mọi ID của memory chunks, embedding versions và index liên quan. Nếu catalog thiếu, xóa theo danh sách ID sẽ không đầy đủ.
-5. `markActiveVerified` chỉ phản ánh **các active stores đã có verifier tương ứng**; code chưa bao gồm cache, summary, queue, analytics và provider. Muốn dùng status này, phải mở rộng danh sách nguồn cho đúng sơ đồ hệ thống.
-6. Không trả `CLOSED` ngay sau method; backup và retention có vòng đời riêng.
-7. Việc xóa mapping cần cân nhắc: có thể cần giữ metadata tối thiểu (tombstone) cho retry và để ngăn dữ liệu tái tạo.
+1. **No distributed transaction** spans both repositories and the Vector Store; one step can succeed before another fails.
+2. `ConversationScope.conversationId` must be a true tenant/user-isolated internal key. If a backend uses non-globally-unique keys, pass full namespaced keys by design.
+3. `DeletionAuthorizer`, `WriteFence`, `DeletionVerifier`, `TranscriptStore`, and the ledger **must never be no-op stubs**: if they cannot enforce their contract, fail closed.
+4. `VectorDocumentCatalog` must track every memory chunk ID, embedding version, and related index. If the catalog is incomplete, ID-based deletion will miss records.
+5. `markActiveVerified` covers only **active stores with matching verifiers**; this snippet omits caches, summaries, queues, analytics, and providers. Expand source coverage to match your system diagram before using this status.
+6. Never return `CLOSED` right after this method; backups and retention have their own lifecycles.
+7. Deleting mappings requires care: minimal metadata (tombstones) may be needed for retries and anti-resurrection.
 
-**Không chép nguyên đoạn coordinator vào production rồi cho rằng đã tuân thủ mọi yêu cầu xóa.** Nó minh họa cấu trúc, không thay cho quản lý quyền, migration, backup runbook và integration test.
+**Never paste this coordinator into production and assume all deletion obligations are met.** It illustrates structure, not a substitute for permission governance, migrations, backup runbooks, and integration tests.
 
-## 15. Vì sao cần bảng ánh xạ nguồn → dữ liệu dẫn xuất?
+## 15. Why Maintain a Source → Derived Data Mapping?
 
-Khi một user xóa `messageId=msg-42`, ứng dụng phải biết mọi bản sao liên quan:
+When a user deletes `messageId=msg-42`, the application must know every derived copy:
 
 ```text
 msg-42
@@ -539,17 +539,17 @@ msg-42
   -> analytics event ref ...
 ```
 
-Nếu chỉ tìm các vector gần câu gốc bằng similarity search, có thể bỏ sót:
+Relying solely on similarity search near the original sentence can miss:
 
-- Summary diễn đạt lại khác hẳn câu gốc.
-- Một embedding version cũ.
-- Memory được tạo từ hai message và không còn text nguyên văn.
-- Mẩu đã chuyển sang tenant namespace khác theo workflow chia sẻ hợp lệ.
-- Một document chưa được indexing hoặc đã bị gắn sai metadata.
+- Summaries paraphrased very differently from the original text.
+- Older embedding versions.
+- Memories synthesized across two messages that no longer contain verbatim text.
+- Chunks promoted into another tenant namespace via an authorized sharing workflow.
+- Unindexed documents or ones with misapplied metadata.
 
-### Quản lý lineage
+### Managing Lineage
 
-Dữ liệu dẫn xuất nên mang metadata cho phép xác định **nguồn, phạm vi sở hữu và phiên bản**:
+Derived data should carry metadata identifying **source, ownership scope, and version**:
 
 ```text
 sourceType
@@ -564,123 +564,123 @@ expiresAt
 deletionStatus
 ```
 
-Không phải mọi metadata đều nên đưa thẳng vào Vector Store; một **data lineage catalog** riêng có thể an toàn và phù hợp hơn. Catalog phải có ACL, retention và cơ chế xóa của chính nó.
+Not all metadata belongs inside the Vector Store itself; a separate **data lineage catalog** is often safer and cleaner. The catalog must have its own ACLs, retention, and deletion mechanism.
 
-## 16. Xóa data chia sẻ: không xóa bừa dữ liệu của người khác
+## 16. Deleting Shared Data: Never Recklessly Delete Others' Data
 
-Một trường hợp khó: conversation A của user X tạo summary S, sau đó S trở thành tài liệu dùng chung của một workspace với quyền hợp lệ.
+A tricky case: user X's conversation A generates summary S, which later becomes a shared workspace artifact under valid permissions.
 
-Khi user X yêu cầu xóa hội thoại, có hai vấn đề:
+When user X requests deletion of the conversation, two questions arise:
 
-1. Dữ liệu S có chứa thông tin cá nhân của X và thuộc phạm vi cần xóa hay không?
-2. S có nghĩa vụ giữ lại, quyền sở hữu chung hay dữ kiện doanh nghiệp không thể tùy tiện phá hủy không?
+1. Does S contain X's personal data falling within the deletion scope?
+2. Does S carry retention obligations, shared ownership, or business facts that cannot be arbitrarily destroyed?
 
-Không có câu trả lời kỹ thuật đơn giản kiểu “xóa tất cả document có `sourceUserId=X`” cho mọi trường hợp. Cần **chính sách phân loại dữ liệu, pháp lý và quyền sở hữu** được áp dụng trước; đôi khi cần redact nội dung, tách dữ kiện không cá nhân hoặc xử lý ngoại lệ một cách có kiểm soát.
+There is no simplistic technical answer like "delete every document with `sourceUserId=X`" for all cases. Apply **data classification, legal, and ownership policies** first; sometimes content must be redacted, non-personal facts separated, or exceptions handled under governance.
 
-**Nguyên tắc an toàn:** không xóa dữ liệu trái quyền của tenant khác và cũng không giữ thông tin cá nhân trái chính sách chỉ vì nó được copy vào tài liệu chia sẻ.
+**Safety rule:** never delete another tenant's data without authority, and never retain personal data contrary to policy simply because it was copied into a shared document.
 
-## 17. Bản sao lưu gồm những loại gì?
+## 17. What Types of Backups Exist?
 
-“Backup” không chỉ là một file nén database. Hãy kiểm kê:
+"Backup" means more than a single compressed database dump. Inventory all of them:
 
-| Loại | Có thể chứa gì? | Câu hỏi xóa |
+| Type | What can it contain? | Deletion question |
 | --- | --- | --- |
-| Full snapshot database | Row memory/transcript cũ tại mốc snapshot | Được giữ bao lâu, có immutable không? |
-| Incremental/differential backup | Thay đổi kể từ snapshot gốc | Cần những bản nào để restore? |
-| Write-ahead log / binlog | INSERT/UPDATE/DELETE trước và sau thay đổi | Retention và backup WAL ra sao? |
-| Read replica | Dữ liệu được sao chép gần real time | Lag và trạng thái delete replication? |
-| Vector index snapshot | Embedding, text, metadata và graph/index | Mọi collection/version có nằm trong snapshot? |
-| Object storage versioning | Nhiều version của file/summary | Delete marker có che, không xóa version cũ? |
-| Offline/off-site backup | Bản sao ngoài hệ chính | Ai sở hữu, access và retention thế nào? |
-| Immutable/WORM backup | Snapshot không thể sửa trong hạn bảo vệ | Có thể hết hạn theo lịch nhưng không scrub từng record ngay |
-| Disaster recovery image | Ảnh môi trường/volume đã sao | Khôi phục có vô tình đưa memory cũ lên không? |
-| Temporary export | CSV/JSON hoặc data dump cho hỗ trợ | Có được coi là backup và được theo dõi không? |
+| Full database snapshot | Old memory/transcript rows at snapshot time | How long retained, and is it immutable? |
+| Incremental/differential backup | Changes since base snapshot | Which backups are required to restore? |
+| Write-ahead log / binlog | Pre/post-change INSERT/UPDATE/DELETE records | What are WAL retention and backup policies? |
+| Read replica | Near-real-time replicated data | What is lag and delete replication status? |
+| Vector index snapshot | Embeddings, text, metadata, and graphs/indexes | Are all collections/versions captured? |
+| Object storage versioning | Multiple versions of files/summaries | Do delete markers hide rather than purge old versions? |
+| Offline/off-site backup | Copies outside primary system | Who owns access and retention? |
+| Immutable/WORM backup | Snapshots locked against modification during protection period | Expires on schedule, cannot scrub individual records immediately |
+| Disaster recovery image | Cloned environment/volume images | Could recovery reintroduce old memory? |
+| Temporary export | CSV/JSON or data dumps for support | Tracked and governed as backups? |
 
-### Backup scope phải được xác định bằng dữ liệu thực
+### Backup Scope Must Be Verified Against Real Infrastructure
 
-Ví dụ một snapshot của PostgreSQL có thể chứa ChatMemory repository và transcript, nhưng **không chứa** vector database ở cluster khác. Một job backup MinIO/S3 có thể chỉ sao file upload, không sao deletion ledger. Đừng dùng nhãn “full backup” để ngầm giả định đã sao mọi kho của cả ứng dụng.
+For example, a PostgreSQL snapshot may hold `ChatMemoryRepository` and transcripts, yet **omit** a Vector Store running on another cluster. A MinIO/S3 backup job might back up uploaded files without capturing the deletion ledger. Never let a "full backup" label imply every store in the application is covered.
 
-## 18. Vì sao immutable backup tạo bài toán đặc biệt?
+## 18. Why Do Immutable Backups Pose a Special Challenge?
 
-Bản sao lưu immutable có mục tiêu chống ransomware hoặc sửa/xóa ngoài ý muốn. Một số nền tảng không cho xóa riêng một record hoặc hủy snapshot trước khi hết thời hạn khóa.
+Immutable backups defend against ransomware or accidental/malicious alteration. Many platforms forbid deleting individual records or destroying snapshots before their lock expires.
 
-Điều đó tạo hai mục tiêu đồng thời:
+This creates two concurrent objectives:
 
-- **Privacy deletion:** không còn phục vụ và xử lý dữ liệu đã yêu cầu xóa khi không có lý do giữ hợp lệ.
-- **Recovery integrity:** giữ bản backup không thể bị thay đổi tùy tiện trong thời hạn đã quy định.
+- **Privacy deletion:** stop serving and processing deleted data when no valid retention ground remains.
+- **Recovery integrity:** prevent arbitrary modification of backups during the protection window.
 
-Giải pháp kỹ thuật/vận hành thường là **xóa khỏi active stores sớm**, hạn chế truy cập backup, thiết lập thời hạn sao lưu tối thiểu phù hợp mục đích và **bảo đảm mọi restore đều áp lại deletion** trước khi mở quyền truy cập.
+The standard technical/operational resolution is **early active-store deletion**, strict backup access restrictions, minimal purpose-fit backup retention windows, and **ensuring every restore replays deletions** before opening access.
 
-Không hứa “đã xóa vĩnh viễn khỏi toàn bộ backup ngay lập tức” nếu nền tảng không hỗ trợ điều đó. Cần có chính sách, giải trình và cách kiểm chứng với bộ phận pháp lý/bảo mật.
+Never promise "permanently erased from all backups immediately" if the platform does not support it. Align policies, disclosures, and verification with legal and security teams.
 
-### Backup không phải một kho tra cứu thường nhật
+### Backups Are Not a Daily Query Store
 
-Giữ backup theo chính sách hợp lệ không có nghĩa được dùng nó làm nguồn để trả lời chatbot hoặc đào tạo lại model sau khi dữ liệu đã xóa khỏi active stores. Backup cần hạn chế quyền truy cập và mục đích sử dụng, không được dùng để lách deletion fence.
+Retaining backups under valid policy does not permit using them to answer chatbot queries or retrain models once data has been deleted from active stores. Backups require strict access and purpose controls—never use them to bypass a deletion fence.
 
-## 19. Khôi phục backup mà không “hồi sinh” dữ liệu đã xóa
+## 19. Restoring Backups Without "Resurrecting" Deleted Data
 
-Một quy trình restore an toàn:
+A safe restore workflow:
 
 ```mermaid
 flowchart TD
-    B[Chọn backup hợp lệ] --> Q[Restore trong vùng cô lập]
-    Q --> N[Chặn traffic và ingestion]
-    N --> D[Đọc deletion ledger và tombstones]
-    D --> R[Replay deletion requests sau mốc backup]
-    R --> V[Kiểm tra ChatMemory / transcript / vectors / caches]
-    V --> G{Đã đủ điều kiện bảo mật?}
-    G -->|Chưa| X[Tiếp tục khắc phục, không đưa lên phục vụ]
-    G -->|Đã| U[Rebuild index / reconnect services]
-    U --> A[Cho phép traffic trở lại]
+    B[Select valid backup] --> Q[Restore into isolated quarantine]
+    Q --> N[Block traffic and ingestion]
+    N --> D[Read deletion ledger and tombstones]
+    D --> R[Replay deletion requests after backup timestamp]
+    R --> V[Verify ChatMemory / transcript / vectors / caches]
+    V --> G{Security checks satisfied?}
+    G -->|No| X[Continue remediation; do not serve traffic]
+    G -->|Yes| U[Rebuild indexes / reconnect services]
+    U --> A[Re-enable traffic]
 ```
 
-### Ví dụ thời gian
+### Timeline Example
 
 ```text
-Ngày 01: Snapshot S1 chứa conversation C.
-Ngày 03: User xóa C; active stores xác nhận đã xóa.
-Ngày 05: Hệ thống bị hỏng và phục hồi từ S1.
+Day 01: Snapshot S1 contains conversation C.
+Day 03: User deletes C; active stores confirm deletion.
+Day 05: System fails and restores from S1.
 
-Nếu mở dịch vụ ngay:
-  C được phục hồi từ snapshot -> VI PHẠM mục tiêu xóa.
+If opened immediately:
+  C is restored from snapshot -> VIOLATES deletion commitment.
 
-Nếu restore vào vùng cô lập:
-  Apply tombstone của C -> xóa C trong restored stores
-  Verify -> mới cho phép người dùng truy cập.
+If restored into quarantine:
+  Apply C's tombstone -> delete C from restored stores
+  Verify -> only then allow user access.
 ```
 
-### Deletion ledger phải tồn tại qua thảm họa
+### Deletion Ledgers Must Survive Disasters
 
-Nếu bạn đặt deletion ledger **chỉ trong chính DB được restore từ snapshot cũ**, ledger có thể bị quay ngược về trước ngày xóa. Cần một **kho thông tin xóa độc lập/được bảo vệ theo chính sách phù hợp** để replay các yêu cầu sau mốc backup. Đồng thời bản thân ledger phải lưu **metadata tối thiểu**, không chứa lại toàn bộ thông tin đã yêu cầu xóa.
+If your deletion ledger sits **only inside the same DB restored from an old snapshot**, the ledger itself gets rolled back prior to the deletion date. Maintain an **independent/policy-protected deletion record** to replay post-backup requests. Simultaneously, keep **minimal metadata** in the ledger so it never recreates the deleted payload itself.
 
-## 20. Crypto-shredding: khi nào hữu ích và giới hạn gì?
+## 20. Crypto-Shredding: When Useful and Its Limits
 
-**Cryptographic erasure** dựa vào mã hóa dữ liệu bằng một khóa có phạm vi xác định và tiêu hủy mọi bản có khả năng giải mã của khóa đó.
+**Cryptographic erasure** relies on encrypting data with a narrowly scoped key and destroying all decryptable copies of that key.
 
 ```text
 Conversation C -> DEK_C
 Data ciphertext_C stored in primary + backups
 Delete request -> destroy DEK_C and all recoverable copies
-=> ciphertext_C không thể giải mã bằng khóa đó
+=> ciphertext_C can no longer be decrypted with that key
 ```
 
-DEK là *data encryption key*. Thiết kế có thể dùng khóa riêng theo user/conversation hoặc envelope encryption với key hierarchy.
+A DEK is a *data encryption key*. Designs can use per-user/per-conversation keys or envelope encryption with a key hierarchy.
 
-### Điều kiện bắt buộc
+### Mandatory Conditions
 
-- Key thực sự **riêng cho phạm vi muốn xóa**; nếu nhiều tenant dùng cùng key, không thể hủy key đó để xóa một tenant mà không ảnh hưởng người khác.
-- Không còn bản khóa trong KMS backups, HSM replicas, cache hoặc bản export có quyền giải mã.
-- Dữ liệu không còn bản plaintext ở index, log, cache, snapshot hoặc nhà cung cấp khác.
-- Hệ thống phải chứng minh việc hủy khóa theo chính sách và giới hạn của nền tảng.
-- Phải xem xét nghĩa vụ giữ bằng chứng/khóa với backup/DR và mọi ngoại lệ được phép.
+- The key is truly **exclusive to the scope being deleted**; if multiple tenants share a key, destroying it destroys others' data.
+- Zero copies of the key remain in KMS backups, HSM replicas, caches, or decryptable exports.
+- Zero plaintext copies remain in indexes, logs, caches, snapshots, or external providers.
+- The system can attest key destruction within platform policies and constraints.
+- Legal/key-retention obligations for backup/DR and approved exceptions are accounted for.
 
-**Không phải cứ database được mã hóa at rest là xóa được từng user bằng hủy khóa.** Nếu dùng một khóa chung cho toàn database, hủy khóa sẽ ảnh hưởng tất cả dữ liệu; giữ khóa thì bản backup vẫn có thể giải mã nội dung user.
+**An encrypted-at-rest database cannot automatically delete individual users by destroying a key.** If one shared key covers the entire database, destroying it breaks all data; keeping it lets backups decrypt the user's content.
 
-Crypto-shredding là một **biện pháp bổ sung có điều kiện**, không thay thế việc xóa các bản plaintext và kiểm soát provider.
+Crypto-shredding is a **conditional supplementary control**, not a replacement for deleting plaintext copies and managing providers.
 
-## 21. Trạng thái xóa và thiết kế UI/API
+## 21. Deletion Status and UI/API Design
 
-Một API nên phản ánh tiến độ:
+An API should report progress accurately:
 
 ```json
 {
@@ -689,92 +689,92 @@ Một API nên phản ánh tiến độ:
   "status": "ACTIVE_STORES_VERIFIED",
   "activeAccess": "DISABLED",
   "backups": "RETENTION_PENDING",
-  "message": "Dữ liệu đã bị chặn truy cập trên các kho hoạt động thuộc phạm vi; bản sao lưu còn tuân theo chu kỳ lưu giữ."
+  "message": "Data access has been blocked and removed across verified active stores; backups remain subject to retention cycles."
 }
 ```
 
-Đây là **định dạng minh họa do ứng dụng tự thiết kế**, không phải response chuẩn Spring AI.
+This is an **illustrative application-designed format**, not a built-in Spring AI response.
 
-### Những status không nên dùng mơ hồ
+### Ambiguous Statuses to Avoid
 
-- `SUCCESS` khi mới nhận yêu cầu, chưa chạy deletion.
-- `FULLY_ERASED` khi vẫn có bản snapshot còn trong thời hạn.
-- `FAILED` khi một vài active stores đã xóa nhưng một backend chậm chưa xác nhận — cần status partial/retry để tránh hiểu sai.
-- `NOT_FOUND` cho ID không được phép xem, nếu làm lộ sự tồn tại conversation của người khác.
+- `SUCCESS` upon merely receiving the request before deletion has run.
+- `FULLY_ERASED` while snapshots remain within retention.
+- `FAILED` when several active stores succeeded while one slow backend timed out—use a partial/retry status to avoid misinterpretation.
+- `NOT_FOUND` for unauthorized IDs if it leaks whether someone else's conversation exists.
 
-Một số hệ thống nên trả `202 Accepted` với request ID cho deletion bất đồng bộ và có endpoint xem trạng thái; đó là lựa chọn API, không phải mặc định của ChatClient.
+Some systems should return `202 Accepted` with a request ID for asynchronous deletion plus a status endpoint; that is an API choice, not a `ChatClient` default.
 
-## 22. Quy trình xóa phải idempotent và có thể tiếp tục
+## 22. Deletion Workflows Must Be Idempotent and Resumable
 
-Một deletion job có thể bị hủy ở bất kỳ điểm nào:
+A deletion job can fail at any point:
 
 ```text
 Step 1: fence OK
 Step 2: ChatMemory.clear OK
 Step 3: VectorStore.delete TIMEOUT
-Step 4: transcript delete chưa chạy
+Step 4: transcript delete not yet run
 ```
 
-Khi retry:
+On retry:
 
-1. Không bỏ fence.
-2. Đọc ledger và scope đã phê duyệt.
-3. Kiểm tra lại document IDs đã xác nhận trước đó.
-4. Gọi delete theo ID nếu backend hỗ trợ idempotent delete; document đã mất không phải lỗi nghiệp vụ mới.
-5. Tiếp tục các nguồn còn thiếu; lỗi phải được ghi nhận và không đổi status thành verified.
-6. Sau khi verifier độc lập xác nhận, mới cập nhật active scope.
-7. Duy trì tombstone đủ lâu để chống replay.
+1. Never drop the fence.
+2. Load the ledger and approved scope.
+3. Re-read previously identified document IDs.
+4. Call delete by ID where backends support idempotent deletes; an already-missing document is not a business failure.
+5. Continue remaining stores; record failures rather than flipping status to verified.
+6. Update active scope status only after independent verification passes.
+7. Retain tombstones long enough to block replays.
 
-**Thao tác xóa có thể được thiết kế “at least once, idempotent effect”.** Không cần hứa mọi lời gọi tới từng backend được thực hiện đúng một lần — khi mạng mất ACK, số lần thực hiện có thể không biết chắc.
+**Deletion can be designed for "at-least-once, idempotent effect."** Never promise every backend call executes literally once—when a network ACK is lost, execution count may be unknown.
 
-### Rủi ro khi liệt kê ID trước rồi xóa
+### Risk of Listing IDs First and Deleting Later
 
-Nếu một worker ghi vector mới sau khi catalog đã được đọc, danh sách ID ban đầu sẽ thiếu document mới. Vì vậy **fence/serialization phải có hiệu lực trước snapshot phạm vi xóa**, và verifier cần phát hiện record phát sinh muộn.
+If a worker writes a new vector after the catalog was read, the initial ID list misses the new document. Therefore **fencing/serialization must take effect before snapshotting deletion scope**, and verifiers must catch late-arriving records.
 
-## 23. Legal hold, ngoại lệ và giới hạn cam kết
+## 23. Legal Holds, Exceptions, and Commitment Boundaries
 
-Có trường hợp hệ thống phải giữ một số dữ liệu theo nghĩa vụ hợp lệ dù có yêu cầu xóa. Nhưng không nên áp dụng “legal hold” rộng hoặc vô thời hạn chỉ để tránh thực hiện deletion.
+Sometimes systems must retain certain data under valid obligations despite a deletion request. Never apply broad or indefinite "legal holds" merely to avoid implementing deletion.
 
-Một policy vận hành nên quy định:
+An operational policy should specify:
 
-- Ai được tạo/duyệt ngoại lệ và dựa trên cơ sở gì?
-- Phạm vi dữ liệu và thời hạn giữ lại chính xác là gì?
-- Dữ liệu giữ lại có bị **cách ly khỏi ChatClient/Vector Store retrieval** không?
-- Ai có quyền truy cập, với audit và kiểm tra định kỳ?
-- Khi ngoại lệ kết thúc, deletion workflow tiếp tục ra sao?
-- UI phản ánh điều gì mà không tiết lộ dữ liệu nhạy cảm?
+- Who may create/approve exceptions and on what basis?
+- What are the exact data scope and retention duration?
+- Is retained data **isolated from `ChatClient`/Vector Store retrieval**?
+- Who holds access, under what auditing and periodic review?
+- How does the deletion workflow resume once the hold expires?
+- What does the UI communicate without disclosing sensitive details?
 
-Các yêu cầu pháp lý khác nhau theo quốc gia, loại dữ liệu, ngành và hoàn cảnh. Phần này là **hướng dẫn kiến trúc/kiểm soát kỹ thuật, không phải tư vấn pháp lý**. Thời hạn/ngoại lệ cần được đơn vị có thẩm quyền của tổ chức xác nhận.
+Legal requirements vary by country, data category, industry, and context. This section is **technical/architectural control guidance, not legal advice**. Retention periods and exceptions must be confirmed by your organization's authorized teams.
 
-## 24. Model và embedding providers nằm ngoài database của ứng dụng
+## 24. Model and Embedding Providers Sit Outside the Application Database
 
-Khi gọi ChatModel hoặc EmbeddingModel qua API bên ngoài, ứng dụng có thể truyền:
+When calling `ChatModel` or `EmbeddingModel` via external APIs, the app may transmit:
 
-- Nội dung user/assistant trong prompt.
-- Message lịch sử hoặc summary.
-- Dữ liệu RAG được thêm vào system/user context.
-- Text gửi đi để tạo embedding.
-- Tool results, file hoặc media theo tính năng sử dụng.
+- User/assistant text inside prompts.
+- Historical messages or summaries.
+- RAG data injected into system/user context.
+- Text sent for embedding generation.
+- Tool results, files, or media depending on enabled features.
 
-Xóa bản ghi trong database ứng dụng **không chứng minh** dữ liệu đã bị xóa khỏi mọi hệ thống của provider.
+Deleting records in the application database **does not prove** data was deleted from all provider systems.
 
-### Những mục phải kiểm tra trong hợp đồng provider
+### Clauses to Check in Provider Contracts
 
-1. Dữ liệu có được giữ để xử lý sự cố/abuse monitoring không, trong thời hạn nào?
-2. Có tùy chọn retention, data residency hoặc không dùng dữ liệu huấn luyện không?
-3. Có API/process xóa dữ liệu liên quan đến request nào không?
-4. Provider sử dụng subprocessor và hệ thống backup ra sao?
-5. Bản ghi usage/telemetry có chứa nội dung prompt không?
-6. Có phân biệt nội dung chatbot với embedding request không?
-7. Hệ thống có thể tránh gửi dữ liệu quá nhạy cảm bằng masking hoặc model nội bộ không?
+1. Is data retained for abuse/incident monitoring, and for how long?
+2. Are zero-retention, data residency, or non-training options enabled?
+3. Is there an API/process to delete request-linked data?
+4. How does the provider use subprocessors and backups?
+5. Do usage/telemetry logs capture prompt contents?
+6. Are chat payloads and embedding requests treated differently?
+7. Can the system avoid sending highly sensitive data via masking or self-hosted models?
 
-Không tự khẳng định chính sách của một nhà cung cấp cụ thể khi chưa kiểm tra tài liệu/hợp đồng hiện hành. **Lập data flow map từ đầu** giúp biết liệu một yêu cầu xóa cần workflow với provider hay không.
+Never assert a specific provider's policy without checking current documentation and contracts. **Mapping data flows upfront** reveals whether a deletion request requires a provider workflow.
 
-## 25. Quản lý cache, queue và log: những bản sao dễ bị bỏ quên
+## 25. Managing Caches, Queues, and Logs: Commonly Forgotten Copies
 
-### Cache
+### Caches
 
-Một cache key có thể chứa prompt/response/memory:
+A cache key may hold prompts/responses/memories:
 
 ```text
 cache-key:
@@ -784,79 +784,79 @@ cache-value:
   response text + retrieved memory IDs
 ```
 
-Nếu conversation bị xóa nhưng cache còn response cũ, request sau có thể lấy dữ liệu cũ mà không truy cập ChatMemory. Cần invalidate theo scope, không chỉ theo exact prompt key. Với cache phân tán, quan sát replication và TTL.
+If a conversation is deleted while the cache retains old responses, subsequent requests can receive stale data without touching `ChatMemory`. Invalidate by scope, not solely by exact prompt key. For distributed caches, account for replication and TTLs.
 
-### Queue / outbox / DLQ
+### Queues / Outboxes / DLQs
 
-Một event `MemoryCreated` có thể đang nằm trong queue khi request xóa đến. Consumer phải đọc deletion fence trước khi ingest; nếu cần, đánh dấu event obsolete. Nếu event chứa plaintext, chính queue, DLQ và audit trail cũng có retention policy riêng.
+A `MemoryCreated` event may be sitting in a queue when deletion arrives. Consumers must check the deletion fence prior to ingestion and mark obsolete events appropriately. If events carry plaintext, queues, DLQs, and audit trails also need dedicated retention policies.
 
-### Logs / tracing
+### Logs / Tracing
 
-Tránh `log.info("prompt={}", prompt)` hoặc lưu `ChatClientRequest.toString()` trong log production mà không kiểm soát. Những bản ghi đã tạo cần được quản lý retention, quyền, redaction và quá trình xóa phù hợp với loại dữ liệu.
+Avoid `log.info("prompt={}", prompt)` or logging `ChatClientRequest.toString()` in uncontrolled production logs. Existing records must follow retention, access control, redaction, and deletion processes matching the data type.
 
-**Không thể giải quyết mọi bản sao chỉ bằng cách cắt log level hôm nay**: logs lịch sử, APM exports và file support có thể vẫn còn.
+**You cannot clean up past copies simply by lowering log levels today**: historical logs, APM exports, and support bundles may still retain them.
 
-## 26. Thiết kế hai tầng kiểm chứng deletion
+## 26. Two-Tier Deletion Verification Design
 
-### Tầng 1: kiểm chứng hành vi API và active stores
+### Tier 1: Verifying API Behavior and Active Stores
 
-- `ChatMemory.get(id)` trả rỗng sau `clear` nếu repository thành công và không có request ghi mới.
-- Canonical transcript không trả message theo scope đã xóa.
-- Vector Store không còn document IDs liên quan trong các collection/version cần kiểm tra.
-- Summary/cache không còn phục vụ dữ liệu đó.
-- Queue/worker không tái ingest từ event cũ.
-- Search/analytics indexes không còn expose dữ liệu.
-- Endpoint user A không thể đọc hoặc xóa dữ liệu user B.
+- `ChatMemory.get(id)` returns empty after `clear` once repository succeeds and no new writes occur.
+- Canonical transcripts return no messages for the deleted scope.
+- Vector Store no longer holds relevant document IDs across all checked collections/versions.
+- Summaries/caches no longer serve that data.
+- Queues/workers do not re-ingest from old events.
+- Search/analytics indexes no longer expose the data.
+- User A's endpoints cannot read or delete user B's data.
 
-### Tầng 2: kiểm chứng persistence và restore
+### Tier 2: Verifying Persistence and Restore
 
-- Backup inventory chỉ rõ snapshot nào có thể chứa dữ liệu.
-- Backup retention lifecycle được cấu hình và giám sát.
-- Restore test đưa môi trường vào **quarantine** và replay deletion ledger.
-- Sau restore, verifier xác nhận không còn trả dữ liệu đã xóa.
-- Bản sao out-of-region/offline và object versions cũng được kiểm kê.
-- Có bằng chứng về mốc backup hết hạn hoặc ngoại lệ được phê duyệt.
+- Backup inventory identifies every snapshot that could contain the data.
+- Backup retention lifecycles are configured and monitored.
+- Restore tests restore into **quarantine** and replay the deletion ledger.
+- Post-restore verifiers confirm deleted data is never served.
+- Out-of-region/offline replicas and object versions are inventoried too.
+- Evidence exists for backup expiration milestones or approved exceptions.
 
-**Không kiểm chứng chỉ bằng một truy vấn similarity search** vì ANN có thể bỏ sót. Với một backend cung cấp query theo ID/count, nên dùng API trực tiếp để xác nhận không còn record thuộc phạm vi; với dữ liệu tạo từ nguồn khác, dùng lineage catalog để kiểm tra coverage.
+**Never verify solely via a similarity search**, because ANN can miss items. Where a backend supports ID/count queries, call direct APIs to confirm zero in-scope records remain; for derived sources, verify coverage using the lineage catalog.
 
-## 27. Testing: không dùng dữ liệu thật để thử tính năng xóa
+## 27. Testing: Never Use Real Data to Test Deletion
 
-Một ma trận test gợi ý:
+Suggested test matrix:
 
-| Test | Thiết lập | Kết quả cần chứng minh |
+| Test | Setup | Outcome to prove |
 | --- | --- | --- |
-| T1 | Memory của hai conversation cùng tenant | Chỉ conversation mục tiêu bị clear |
-| T2 | Cùng conversation ID thô ở hai tenant giả định | Khóa nội bộ/namespace tách, không cross-delete |
-| T3 | Một memory có 3 vector document | Cả ba ID bị xóa đúng |
-| T4 | Embedding-v1 và embedding-v2 song song | Xóa ở mọi version có nguồn từ conversation |
-| T5 | Summary từ hai message | Xóa/điều chỉnh summary theo lineage |
-| T6 | Cache đã chứa câu trả lời | Cache không phát lại dữ liệu sau deletion |
-| T7 | Worker embedding chạy trước xóa, ghi sau | Fence chặn resurrection |
-| T8 | Delete Vector Store timeout | Ledger giữ retryable failure, không báo complete |
-| T9 | Delete đã thành công nhưng ACK mất | Retry idempotent, không ảnh hưởng dữ liệu khác |
-| T10 | Client gửi lại request ID | Không tạo workflow xóa xung đột |
-| T11 | User khác cố xóa ID không thuộc quyền | Từ chối trước khi động tới store |
-| T12 | Xóa khi stream đang chạy | Luồng ghi mới bị ngăn/điều phối theo policy |
-| T13 | Tool tạo bản sao file ngoài memory | Mapping và workflow xử lý nơi đó |
-| T14 | Restore từ snapshot trước lúc xóa | Replay tombstone trước khi phục vụ |
-| T15 | Immutable backup chưa hết hạn | API nói rõ còn backup retention pending |
-| T16 | Backup hết vòng đời | Quan sát snapshot deletion và bằng chứng |
-| T17 | Legal hold được phê duyệt | Dữ liệu được cách ly, workflow không tuyên bố xóa hoàn toàn |
-| T18 | Provider đã nhận prompt | Xác nhận phạm vi cam kết của provider, không đoán |
-| T19 | In-memory cache/node restart | Không tái phục hồi memory đã xóa từ nguồn khác |
-| T20 | User yêu cầu xóa account | Mọi conversation, files, embeddings và derived stores thuộc scope |
+| T1 | Memories for two conversations in same tenant | Only target conversation is cleared |
+| T2 | Identical raw conversation ID in two mock tenants | Internal key/namespace separation prevents cross-deletion |
+| T3 | One memory producing 3 vector documents | All three IDs deleted properly |
+| T4 | Concurrent `embedding-v1` and `embedding-v2` | Deleted across every version sourced from conversation |
+| T5 | Summary derived from two messages | Summary deleted/updated per lineage |
+| T6 | Cache already holding an answer | Cache never serves data after deletion |
+| T7 | Embedding worker runs pre-delete, writes post-delete | Fence blocks resurrection |
+| T8 | Vector Store delete times out | Ledger records retryable failure, never marks complete |
+| T9 | Delete succeeds but ACK lost | Idempotent retry leaves other data untouched |
+| T10 | Client resends same request ID | Does not spawn conflicting deletion workflows |
+| T11 | Another user attempts to delete unowned ID | Rejected before touching any store |
+| T12 | Delete while stream is active | New writes blocked/coordinated per policy |
+| T13 | Tool created file copy outside memory | Mapping and workflow clean up that location |
+| T14 | Restore from pre-deletion snapshot | Tombstones replayed before serving |
+| T15 | Unexpired immutable backup | API accurately reports `BACKUP_RETENTION_PENDING` |
+| T16 | Backup reaches end of life | Snapshot deletion observed and evidenced |
+| T17 | Approved legal hold | Data isolated; workflow does not claim full erasure |
+| T18 | Provider already received prompt | Confirm provider contract scope rather than guessing |
+| T19 | In-memory cache/node restart | Deleted memory never repopulated from other sources |
+| T20 | User requests account deletion | All conversations, files, embeddings, and derived stores in scope |
 
-### Test controller + service
+### Testing Controller + Service
 
-Kiểm tra rằng deletion endpoint **không nhận arbitrary tenantId từ client**, chỉ nhận scope do server resolve sau xác thực. Quan sát bằng spy/mock rằng nếu `authorizer.requirePermission` ném exception, các lệnh `chatMemory.clear` và `vectorStore.delete` **không chạy**.
+Verify the deletion endpoint **never accepts an arbitrary `tenantId` from the client**, using only server-resolved scope after authentication. Confirm with spies/mocks that if `authorizer.requirePermission` throws, `chatMemory.clear` and `vectorStore.delete` **never run**.
 
-### Test backend thật
+### Testing Real Backends
 
-Dùng database/vector backend test với các fixture vô hại. Không suy ra khả năng xóa vật lý/replica chỉ từ mock. Đối với backup, thử restore trong môi trường cô lập không có kết nối dữ liệu production.
+Use test databases and vector backends with benign fixtures. Never infer physical or replica deletion capabilities solely from mocks. For backups, run restore drills in an isolated environment disconnected from production data.
 
-## 28. Quan sát và SLO về xóa dữ liệu
+## 28. Observability and SLOs for Data Deletion
 
-Có thể thu thập metrics:
+Collect operational metrics such as:
 
 ```text
 deletion.requests.total
@@ -871,191 +871,191 @@ deletion.verification.failed
 deletion.outstanding.age
 ```
 
-Các tên trên chỉ là **ví dụ ứng dụng tự đặt**.
+These names are **application-defined examples**.
 
-Một SLA/SLO thực tế cần định nghĩa rõ:
+A real SLA/SLO should clearly define:
 
-- Thời gian tối đa vô hiệu hóa quyền truy cập sau yêu cầu.
-- Thời gian mục tiêu hoàn thành active deletion.
-- Thời hạn hết retention cho backup theo chính sách.
-- Cách theo dõi các yêu cầu quá hạn hoặc một kho không phản hồi.
-- Ai duyệt trường hợp ngoại lệ và cách thông báo.
-- Bằng chứng nào dùng để xác nhận từng mốc.
+- Maximum time to revoke active access after a request.
+- Target completion time for active deletion.
+- Policy retention duration for backups.
+- Monitoring for overdue requests or unresponsive stores.
+- Who approves exceptions and how notifications work.
+- What evidence confirms each milestone.
 
-Không hiển thị dữ liệu người dùng hoặc ID có thể bị khai thác trong dashboard công khai. Có thể dùng request ID đã mask/opaque ID và metadata tối thiểu.
+Never expose user data or exploitable IDs on public dashboards. Use masked/opaque request IDs and minimal metadata.
 
-## 29. Chi phí và độ phức tạp của deletion
+## 29. Cost and Complexity of Deletion
 
-Xóa dữ liệu cũng có chi phí:
+Deletion carries real trade-offs:
 
-| Hạng mục | Đánh đổi |
+| Item | Trade-off |
 | --- | --- |
-| Lưu lineage IDs | Thêm metadata và catalog, đổi lại có thể xóa chính xác |
-| Chia vector collection theo tenant | Cách ly tốt hơn nhưng có thể tăng số index |
-| Xóa theo ID | Chính xác khi catalog đầy đủ |
-| Xóa bằng filter | Linh hoạt nhưng phụ thuộc backend/index metadata |
-| Compaction / rebuild index | Có thể tốn CPU/I/O, không luôn diễn ra ngay |
-| Backup retention ngắn | Giảm thời gian dữ liệu nằm trong snapshot, có thể ảnh hưởng RPO/RTO |
-| Backup immutable | Chống phá hoại tốt, khó scrub record trong thời hạn |
-| Per-scope encryption keys | Hỗ trợ crypto-erasure có điều kiện, vận hành KMS phức tạp |
-| Restore quarantine | Tăng thời gian phục hồi nhưng tránh hồi sinh dữ liệu |
-| Audit ledger | Tăng vận hành nhưng có bằng chứng và retry/reconcile |
+| Storing lineage IDs | Extra metadata and catalog, enabling precise deletion |
+| Per-tenant vector collections | Stronger isolation, potentially more indexes to manage |
+| Delete by ID | Accurate when catalog is complete |
+| Delete by filter | Flexible, depends on backend/index metadata support |
+| Index compaction / rebuild | Can consume CPU/I/O, not always immediate |
+| Short backup retention | Shortens data window in snapshots, may affect RPO/RTO |
+| Immutable backups | Strong tamper resistance, harder to scrub single records mid-window |
+| Per-scope encryption keys | Supports conditional crypto-erasure, complex KMS operations |
+| Restore quarantine | Lengthens recovery time while preventing data resurrection |
+| Audit ledger | Adds operational overhead, provides evidence and retry/reconciliation |
 
-**Tối ưu chi phí không có nghĩa bỏ deletion.** Cần đưa các cơ chế xóa/recovery vào thiết kế ngay khi triển khai memory, thay vì đợi đến khi có yêu cầu từ người dùng mới tìm cách truy ngược các bản sao.
+**Optimizing cost never means skipping deletion.** Build deletion and recovery mechanisms into the memory design from day one, rather than scrambling to trace derived copies when the first user request arrives.
 
-## 30. Trường hợp mẫu: xóa hội thoại đã có semantic memory và backup
+## 30. Worked Example: Deleting a Conversation with Semantic Memory and Backups
 
-Giả sử:
+Suppose:
 
 ```text
-User U có conversation C.
-ChatMemoryRepository: 12 messages của C.
-TranscriptStore: 30 lượt đầy đủ.
+User U owns conversation C.
+ChatMemoryRepository: 12 messages for C.
+TranscriptStore: 30 full turns.
 VectorStore:
-  index-v1: 5 documents nguồn từ C.
-  index-v2: 8 documents nguồn từ C.
-SummaryStore: 2 summaries của C.
+  index-v1: 5 documents sourced from C.
+  index-v2: 8 documents sourced from C.
+SummaryStore: 2 summaries for C.
 Cache: 3 keys.
-Backups: S1, S2 chứa dữ liệu trước deletion.
+Backups: S1, S2 hold pre-deletion data.
 ```
 
-### Quy trình
+### Workflow
 
-**Giai đoạn A — tiếp nhận**
+**Phase A — Intake**
 
-1. User U xác thực và được cho phép xóa C.
-2. Ledger ghi request D và phạm vi nguồn dữ liệu.
-3. Fence chặn ghi mới cho C, kể cả worker semantic memory.
+1. Authenticate user U and verify permission to delete C.
+2. Ledger records request D and source data scope.
+3. Fence blocks new writes for C, including semantic memory workers.
 
-**Giai đoạn B — active deletion**
+**Phase B — Active Deletion**
 
-4. Tra lineage để lấy ID của cả index-v1 và index-v2.
+4. Query lineage for IDs across both `index-v1` and `index-v2`.
 5. `chatMemory.clear(C)`.
-6. Xóa transcript và summaries theo quy tắc đã được phê duyệt.
-7. `vectorStore.delete(ids)` tại từng backend/index liên quan.
-8. Invalidate ba cache keys, ngừng replay queue/outbox cũ.
-9. Verifier xác nhận không còn dữ liệu phục vụ theo C.
+6. Delete transcripts and summaries per approved rules.
+7. `vectorStore.delete(ids)` on each relevant backend/index.
+8. Invalidate the three cache keys and stop replay of old queue/outbox events.
+9. Verifier confirms no data remains servable for C.
 
-**Giai đoạn C — backup và khôi phục**
+**Phase C — Backups and Recovery**
 
-10. Ledger ghi `ACTIVE_STORES_VERIFIED` và `BACKUP_RETENTION_PENDING` nếu S1/S2 còn.
-11. Backup S1/S2 được bảo vệ, không dùng vào hoạt động thông thường.
-12. Nếu cần restore từ S1/S2, phục hồi vào vùng cô lập, replay D rồi verify.
-13. Khi S1/S2 hết hạn theo chính sách và mọi ngoại lệ được xử lý, cập nhật trạng thái backup tương ứng.
+10. Ledger marks `ACTIVE_STORES_VERIFIED` and `BACKUP_RETENTION_PENDING` while S1/S2 exist.
+11. Backups S1/S2 stay protected and excluded from normal operations.
+12. If restoring from S1/S2 is ever needed, restore into quarantine, replay D, then verify.
+13. Once S1/S2 expire per policy and all exceptions clear, update backup status accordingly.
 
-**Kết quả nên thông báo:** “Dữ liệu thuộc phạm vi C đã được xóa/ngừng phục vụ trên các kho hoạt động đã kiểm chứng; bản backup thuộc chính sách giữ riêng và sẽ không được khôi phục để phục vụ nếu chưa áp lại deletion.” Không cam kết những điều chưa xác nhận về provider hoặc bản sao ngoài quyền kiểm soát.
+**Status message to communicate:** "Data in scope C has been removed/disabled from serving across all verified active stores; backups remain under separate retention policy and will never be restored into service without re-applying deletion." Never make unverified promises about external providers or copies outside your control.
 
-## 31. Bài thực hành: xây chức năng xóa có kiểm chứng
+## 31. Hands-On Lab: Building Verifiable Deletion
 
-### Bước 1 — định nghĩa chính sách
+### Step 1 — Define Policies
 
-Viết một bảng thời hạn retention cho: working memory, transcript, semantic memory, summary, error logs và backup. Với mỗi loại, ghi rõ mốc bắt đầu, quyền truy cập và điều kiện xóa. **Không tự sao chép con số minh họa thành thời hạn áp dụng pháp lý.**
+Draft a retention table covering working memory, transcripts, semantic memory, summaries, error logs, and backups. For each, specify start anchor, access rules, and deletion triggers. **Never copy illustrative numbers directly as legal retention periods.**
 
-### Bước 2 — lập sơ đồ data lineage
+### Step 2 — Map Data Lineage
 
-Tạo conversation test có bốn message, một summary và ba vector documents. Gắn `sourceMessageId`, `conversationId`, `tenantId`, `embeddingVersion`, rồi lập catalog ánh xạ.
+Create a test conversation with four messages, one summary, and three vector documents. Attach `sourceMessageId`, `conversationId`, `tenantId`, and `embeddingVersion`, and build the mapping catalog.
 
-### Bước 3 — gọi ChatMemory.clear
+### Step 3 — Call `ChatMemory.clear`
 
-Chạy `chatMemory.clear(testConversationId)` và kiểm tra `get` trả rỗng. Kiểm tra Vector Store vẫn có document để thấy giới hạn của clear.
+Run `chatMemory.clear(testConversationId)` and verify `get` returns empty. Check the Vector Store to observe the documents still present, demonstrating `clear`'s scope limit.
 
-### Bước 4 — xóa Vector Store
+### Step 4 — Delete from Vector Store
 
-Dùng `vectorStore.delete(ids)` với ba ID đã ghi. Xác minh bằng API theo ID/backend test; không chỉ dùng semantic similarity result rỗng.
+Call `vectorStore.delete(ids)` with the three recorded IDs. Verify via direct ID/backend APIs rather than relying solely on an empty semantic similarity query.
 
-### Bước 5 — thử quyền
+### Step 5 — Test Authorization
 
-Một user test khác thử xóa conversation của owner ban đầu. Kỳ vọng authorizer chặn và **không có bất kỳ write/delete backend nào**.
+Have a different test user attempt to delete the original owner's conversation. Expect the authorizer to block it with **zero backend write/delete calls**.
 
-### Bước 6 — giả lập worker tái ingest
+### Step 6 — Simulate Re-Ingesting Worker
 
-Giữ một event chờ tạo embedding, gọi delete/fence trước, rồi cho consumer chạy. Kỳ vọng consumer không tạo lại document.
+Hold a pending embedding event, trigger delete/fence first, then run the consumer. Expect the consumer not to recreate the document.
 
-### Bước 7 — thử lỗi giữa workflow
+### Step 7 — Test Mid-Workflow Failure
 
-Cho xóa vector bị timeout sau khi ChatMemory đã clear. Đảm bảo ledger ghi partial failure, retry không xóa dữ liệu thuộc tenant khác và không báo đã xóa hoàn toàn.
+Inject a timeout on vector deletion after `ChatMemory` was cleared. Verify the ledger records a partial failure, retries never delete another tenant's data, and status never falsely claims full completion.
 
-### Bước 8 — backup và restore rehearsal
+### Step 8 — Backup and Restore Rehearsal
 
-Tạo snapshot của **dữ liệu test**, sau đó xóa và xác minh active stores. Restore snapshot vào môi trường cô lập; replay tombstone rồi mới cho truy cập. Kiểm tra data bị xóa không còn phục vụ sau restore.
+Snapshot **test data**, delete and verify active stores. Restore the snapshot into an isolated environment; replay tombstones before opening access. Confirm deleted data is not served after restore.
 
-### Bước 9 — kiểm tra cache/log
+### Step 9 — Check Caches and Logs
 
-Tạo một cached response từ conversation test; sau delete, cache miss hoặc trả trạng thái đã xóa. Xem logs test để chắc chắn full prompt không bị ghi vô ý.
+Create a cached response from the test conversation; after deletion, verify a cache miss or deleted state. Inspect test logs to verify full prompts were never logged accidentally.
 
-### Bước 10 — viết báo cáo bằng chứng
+### Step 10 — Produce an Evidence Report
 
-Ghi request ID, scope, thời điểm, active stores đã xác minh, backup còn trong retention, exception và kết quả restore test. Không đính kèm toàn bộ nội dung cần xóa vào báo cáo.
+Record request ID, scope, timestamps, verified active stores, backups still in retention, exceptions, and restore test outcomes. Never attach the deleted payload itself to the report.
 
-## 32. Câu hỏi tự đánh giá
+## 32. Self-Assessment Questions
 
-1. `ChatMemory.clear(conversationId)` xóa những gì và không tự xóa những gì?
-2. Vì sao `maxMessages` không phải retention theo thời gian?
-3. Sự khác nhau giữa window eviction, logical deletion và physical deletion là gì?
-4. Vì sao một kết quả `similaritySearch` rỗng không chứng minh mọi vector đã xóa?
-5. Lợi ích của `VectorStore.delete(List<String>)` khi có document lineage là gì?
-6. Vì sao metadata `conversationId` cần đi cùng tenant/user scope trong môi trường nhiều người dùng?
-7. Nếu summary được sinh từ nhiều message, cần theo dõi nguồn như thế nào để xóa đúng?
-8. “Xóa hội thoại” và “xóa mọi dữ liệu của tài khoản” khác nhau ra sao?
-9. Vì sao quyền xóa cần được kiểm tra trước repository hoặc Vector Store?
-10. Tại sao cần một deletion fence trước khi xóa các active stores?
-11. Race giữa worker check tombstone và ghi vector có thể xảy ra như thế nào?
-12. Deletion ledger cần giữ những trạng thái nào để phân biệt active deletion và backup expiry?
-13. Vì sao immutable backup có thể không hỗ trợ xóa riêng một record?
-14. Khi khôi phục từ snapshot trước ngày xóa, phải làm gì trước khi mở lại truy cập?
-15. Nếu deletion ledger nằm trong chính snapshot cũ, có thể xảy ra vấn đề gì?
-16. Crypto-shredding có thể xóa riêng dữ liệu user khi dùng một khóa mã hóa chung của cả database không?
-17. Có thể hủy khóa DEK để “xóa” dữ liệu khi vẫn còn plaintext trong logs không?
-18. Redis TTL tự xóa những kho nào và không xóa những kho nào?
-19. Vì sao một queue event có thể làm hồi sinh semantic memory sau khi xóa?
-20. Xóa conversation trong Session Memory khác compaction ở điểm nào?
-21. Vì sao một DB transaction không bao trùm xóa vector ở backend khác?
-22. Khi `vectorStore.delete` timeout, có nên báo tất cả kho đã xóa thành công không?
-23. Provider embedding/chat bên ngoài cần được đưa vào data inventory thế nào?
-24. Nếu backup còn trong retention, API nên mô tả trạng thái xóa ra sao?
-25. Những bằng chứng nào cần thu thập để xác minh xóa active data và ngăn restore hồi sinh dữ liệu?
+1. What does `ChatMemory.clear(conversationId)` delete, and what does it not automatically delete?
+2. Why is `maxMessages` not time-based retention?
+3. What are the differences among window eviction, logical deletion, and physical deletion?
+4. Why doesn't an empty `similaritySearch` result prove all vectors were deleted?
+5. What is the advantage of `VectorStore.delete(List<String>)` when you have document lineage?
+6. Why must `conversationId` metadata be paired with tenant/user scope in multi-user environments?
+7. If a summary is generated from multiple messages, how should provenance be tracked for proper deletion?
+8. How do "delete conversation" and "delete all account data" differ?
+9. Why must deletion authorization run before touching the repository or Vector Store?
+10. Why is a deletion fence needed prior to clearing active stores?
+11. How can a race occur between a worker checking a tombstone and writing a vector?
+12. Which states should a deletion ledger track to distinguish active deletion from backup expiration?
+13. Why might immutable backups not support deleting a single record?
+14. When restoring from a snapshot taken before a deletion date, what must happen before opening access?
+15. What goes wrong if the deletion ledger lives inside the same old snapshot being restored?
+16. Can crypto-shredding delete a single user's data when the whole database shares one encryption key?
+17. Can destroying a DEK "delete" data if plaintext still sits in logs?
+18. Which stores does Redis TTL clear automatically, and which does it miss?
+19. Why can a queued event resurrect semantic memory after deletion?
+20. How does deleting a conversation in Session Memory differ from compaction?
+21. Why doesn't one DB transaction cover deleting vectors in a separate backend?
+22. When `vectorStore.delete` times out, should the API report that all stores deleted cleanly?
+23. How must external embedding/chat providers be accounted for in a data inventory?
+24. When backups remain in retention, how should the API describe deletion status?
+25. Which evidence is needed to verify active data deletion and prevent restores from resurrecting deleted data?
 
-## 33. Checklist trước khi đưa chức năng xóa vào production
+## 33. Pre-Production Deletion Checklist
 
-| Câu hỏi | Điều kiện kiểm tra |
+| Question | Verification criterion |
 | --- | --- |
-| Đã lập data inventory đủ chưa? | Có message, transcript, vector, cache, log, queue, backup và provider nếu áp dụng |
-| Scope xóa có rõ chưa? | User/tenant/conversation/record và quyền sở hữu |
-| Có authorizer chạy trước mọi delete không? | Không cho xóa chéo tenant |
-| Có lineage từ nguồn đến dẫn xuất không? | Có map message → summary/vector/index version |
-| Có deletion fence bền vững không? | Worker không tái tạo dữ liệu |
-| Có idempotency và request ID không? | Retry sau lỗi không làm sai phạm vi |
-| Có phân biệt trạng thái active/backup không? | Không báo “fully erased” quá sớm |
-| Verifier có kiểm tra bằng ID/backend không? | Không chỉ dựa vào ANN topK |
-| Có kiểm tra lỗi một phần không? | Không nuốt exception hoặc đánh dấu complete giả |
-| Đã bao phủ embedding-v1/v2 chưa? | Không sót index cũ |
-| Đã xử lý queue/DLQ và cache chưa? | Không replay hoặc cache hit dữ liệu cũ |
-| Backup inventory và retention có rõ không? | Biết snapshot/region/immutable scope |
-| Restore có quarantine + replay tombstone không? | Không phục hồi dữ liệu đã xóa rồi mở dịch vụ |
-| Crypto-erasure được hiểu đúng không? | Không khẳng định quá khả năng keys/backup |
-| Có quy định legal hold/ngoại lệ không? | Được phê duyệt, tách khỏi hoạt động thông thường |
-| Provider policies đã được đối chiếu chưa? | Không hứa xóa ngoài phạm vi kiểm soát |
-| Đã test đa tenant và crash/retry chưa? | Không lộ hoặc hồi sinh dữ liệu |
-| Logging có tối thiểu không? | Ledger và metrics không lưu thêm PII không cần |
-| Có bản runbook cho operator không? | Có người chịu trách nhiệm và bằng chứng |
-| API/UX có công bố đúng phạm vi không? | Phân biệt REQUESTED, VERIFIED, BACKUP_PENDING |
+| Is the data inventory complete? | Covers messages, transcripts, vectors, caches, logs, queues, backups, and providers if applicable |
+| Is deletion scope clear? | User/tenant/conversation/record and ownership rules defined |
+| Does an authorizer run before every delete? | Cross-tenant deletion impossible |
+| Does source-to-derived lineage exist? | Maps messages → summaries/vectors/index versions |
+| Is a durable deletion fence active? | Workers cannot recreate deleted data |
+| Are idempotency and request IDs present? | Retries after failure never corrupt scope |
+| Are active and backup statuses separated? | Never reports "fully erased" prematurely |
+| Does the verifier check by ID/backend? | Never relies solely on ANN `topK` |
+| Are partial failures handled? | Never swallows exceptions or fakes completion |
+| Are `embedding-v1`/`v2` covered? | No stale index versions missed |
+| Are queues/DLQs and caches covered? | No stale replays or cache hits |
+| Are backup inventory and retention clear? | Snapshot/region/immutable scopes documented |
+| Does restore use quarantine + tombstone replay? | Never serves resurrected deleted data |
+| Is crypto-erasure understood accurately? | No claims exceeding key/backup boundaries |
+| Are legal holds/exceptions governed? | Approved and isolated from normal serving paths |
+| Are provider policies verified? | No promises beyond controllable scope |
+| Were multi-tenancy and crash/retry tested? | No data leaks or resurrections |
+| Is logging minimized? | Ledger and metrics avoid storing unnecessary PII |
+| Do operators have a runbook? | Clear ownership and evidence procedures |
+| Do API/UX state scope honestly? | Distinguishes `REQUESTED`, `VERIFIED`, `BACKUP_PENDING` |
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Bảo mật dữ liệu hội thoại không kết thúc ở `ChatMemory.clear(...)`.** Trong Spring AI, `ChatMemoryRepository` và `MessageWindowChatMemory` quản lý trạng thái memory ngắn hạn; `VectorStore` quản lý những mẩu ký ức ngữ nghĩa; transcript, summary, cache, queue, logs, Session Memory và backup có vòng đời riêng. Một thao tác xóa đúng phải được thiết kế theo **toàn bộ những nơi dữ liệu được lưu và dẫn xuất**, không chỉ theo class mà ChatClient đang gọi.
+**Conversation data security does not end at `ChatMemory.clear(...)`.** In Spring AI, `ChatMemoryRepository` and `MessageWindowChatMemory` manage short-term memory state; `VectorStore` holds semantic memory chunks; and transcripts, summaries, caches, queues, logs, Session Memory, and backups each follow separate lifecycles. Proper deletion must target **every place data is stored or derived**, not solely the class `ChatClient` calls.
 
-Để có chính sách lưu giữ và xóa có thể kiểm chứng, hãy kết hợp **data inventory, phân quyền trước khi xóa, lineage, deletion ledger, fence ngăn tái ingest, xóa theo document ID, kiểm tra active stores, retention cho backup và restore có replay tombstone**. Với immutable backup, **không giả định có thể xóa vật lý từng record ngay lập tức**; phải mô tả rõ thời hạn còn lại, bảo vệ backup và không đưa dữ liệu đã xóa trở lại môi trường phục vụ.
+To build verifiable retention and deletion policies, combine **a data inventory, pre-deletion authorization, lineage tracking, a deletion ledger, anti-resurrection fencing, ID-based vector deletion, active-store verification, backup retention, and tombstone-replaying restores**. With immutable backups, **never assume single records can be physically scrubbed instantaneously**; state remaining windows clearly, protect backups, and never bring deleted data back into serving environments.
 
-Điều đáng tin nhất không phải một nút “Delete” hoạt động trong giao diện, mà là một lời cam kết **đúng phạm vi, đúng điều kiện, có bằng chứng kiểm chứng và vẫn đúng sau khi hệ thống thất bại hoặc phải khôi phục**.
+What builds real trust is not a "Delete" button that looks responsive in the UI, but a commitment that is **accurately scoped, conditional on verified facts, backed by audit evidence, and still holds true after failures or disaster recovery**.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
-- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, conversation IDs, Redis TTL và hướng Session Memory.
-- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore.delete(List<String>)`, delete theo filter, metadata grouping và giới hạn backend.
-- [Spring AI – Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only session event log, active view và compaction khác xóa source.
-- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Message/VectorStore Memory Advisors và việc truyền conversation ID.
-- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API changes và deprecation memory legacy.
-- [NIST SP 800-88 Rev. 2 – Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final): thuật ngữ và phương pháp vệ sinh/xử lý dữ liệu lưu trữ.
-- [NIST SP 800-57 Part 1 – Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): nguyên tắc quản lý vòng đời khóa mã hóa.
+- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, conversation IDs, Redis TTL, and Session Memory direction.
+- [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore.delete(List<String>)`, delete by filter, metadata grouping, and backend limits.
+- [Spring AI – Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only session event logs, active views, and why compaction differs from source deletion.
+- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Message/VectorStore Memory Advisors and passing conversation IDs.
+- [Spring AI – Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API changes and legacy memory deprecations.
+- [NIST SP 800-88 Rev. 2 – Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final): terminology and methods for sanitizing stored data.
+- [NIST SP 800-57 Part 1 – Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key lifecycle principles.
 
-*Các mốc retention, schema ledger và đoạn mã coordinator trong bài là ví dụ kiến trúc; không cấu thành tư vấn pháp lý hoặc bảo đảm xóa trên mọi hệ thống. Trước production, cần xác minh API Spring AI/backend, chính sách tổ chức, hợp đồng provider và thực hiện integration/restore tests. Content QA học thuật sâu thuộc STEP 6 của quy trình.*
+*Retention periods, ledger schemas, and coordinator snippets in this lesson are architectural illustrations; they do not constitute legal advice or deletion guarantees on any specific system. Before production, verify Spring AI/backend APIs, organizational policies, and provider contracts, and run integration and restore drills. Deep academic Content QA belongs to STEP 6 of the workflow.*

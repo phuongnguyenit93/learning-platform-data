@@ -1,43 +1,43 @@
-# Metric có trong Actuator nhưng không tới hệ thu thập
+# Metrics Present in Actuator but Not Reaching the Collection System
 
-> **Chương:** Chẩn đoán sự cố  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** Troubleshooting  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG or tool-calling flow testing; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt meter có trong process, dữ liệu được Actuator hiển thị, dữ liệu được scrape và dữ liệu đến backend trung tâm.
-2. Phân biệt endpoint JSON /actuator/metrics với Prometheus exposition endpoint /actuator/prometheus.
-3. Chẩn đoán sai port, path, context path, security, network, service discovery và scrape configuration.
-4. Tìm metric bị loại bởi relabeling, metric relabeling, sample limits hoặc bộ lọc của collector.
-5. Phân biệt lỗi scrape với lỗi remote_write hoặc lỗi export từ OpenTelemetry Collector.
-6. Dùng curl, Prometheus targets, PromQL, promtool và integration tests để xác định chính xác tầng làm mất metric.
-7. Thiết kế đường thu thập an toàn, có thể quan sát và có kiểm thử hồi quy cho metrics Spring AI VectorStore.
+1. Distinguish between meters existing in-process, data displayed by Actuator, data being scraped, and data reaching the central backend.
+2. Distinguish the JSON `/actuator/metrics` endpoint from the Prometheus exposition endpoint `/actuator/prometheus`.
+3. Diagnose mismatched ports, paths, context paths, security, networking, service discovery, and scrape configuration.
+4. Spot metrics dropped by relabeling, metric relabeling, sample limits, or collector filters.
+5. Distinguish scrape errors from `remote_write` errors or export errors from the OpenTelemetry Collector.
+6. Use `curl`, Prometheus targets, PromQL, `promtool`, and integration tests to pinpoint the exact layer dropping metrics.
+7. Design a safe, observable collection pipeline with regression tests for Spring AI VectorStore metrics.
 
-## 1. Triệu chứng và phạm vi sự cố
+## 1. Symptom and Incident Scope
 
-Ứng dụng Spring AI đã có meter trong Actuator. Ví dụ, gọi /actuator/metrics cho thấy meter liên quan đến VectorStore, nhưng dashboard của Prometheus hoặc hệ thống giám sát trung tâm không có dữ liệu.
+The Spring AI application already has meters in Actuator. For example, calling `/actuator/metrics` shows VectorStore-related meters, yet the Prometheus dashboard or central monitoring system has no data.
 
-Trường hợp này cho biết ít nhất một phần instrumentation trong process đã hoạt động. Phần cần điều tra nằm ở bước công bố endpoint, scrape, xử lý dữ liệu hoặc chuyển tiếp dữ liệu.
+This indicates that at least part of the in-process instrumentation is working. The investigation needs to focus on endpoint publication, scraping, data processing, or forwarding.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Prometheus scrape nhầm port, host, path hoặc scheme.
-- Actuator chạy ở management port riêng, nhưng target vẫn trỏ vào application port.
-- /actuator/metrics được expose, còn /actuator/prometheus chưa được expose hoặc chưa có Prometheus registry.
-- Spring Security, reverse proxy, ingress hoặc network policy trả 401, 403, 404 hay connection refused.
-- Prometheus target không được service discovery chọn do sai namespace, labels, selector hoặc annotations.
-- relabel_configs loại target hoặc sửa địa chỉ/path sai.
-- metric_relabel_configs loại đúng metric cần tìm.
-- sample limit, label limit, body size limit hoặc scrape timeout khiến scrape thất bại.
-- Prometheus đã scrape nhưng remote_write không chuyển được dữ liệu lên backend.
-- OpenTelemetry Collector nhận scrape nhưng filter processor hoặc exporter làm rơi dữ liệu.
-- Dashboard truy vấn sai tên metric, label, datasource hoặc time range.
+- Prometheus is scraping the wrong port, host, path, or scheme.
+- Actuator runs on a separate management port, yet the target still points to the application port.
+- `/actuator/metrics` is exposed, while `/actuator/prometheus` is not exposed or lacks a Prometheus registry.
+- Spring Security, a reverse proxy, ingress, or network policy returns 401, 403, 404, or connection refused.
+- The Prometheus target is not selected by service discovery due to wrong namespace, labels, selector, or annotations.
+- `relabel_configs` drops the target or rewrites the address/path incorrectly.
+- `metric_relabel_configs` drops the exact metric you are looking for.
+- Sample limit, label limit, body size limit, or scrape timeout causes the scrape to fail.
+- Prometheus scraped the data, but `remote_write` fails to forward it to the backend.
+- OpenTelemetry Collector receives the scrape, but a filter processor or exporter drops the data.
+- The dashboard queries the wrong metric name, labels, datasource, or time range.
 
-**Cần lần theo dữ liệu từ endpoint đến backend theo từng chặng.** Đừng thay đổi registry trong ứng dụng khi endpoint đã chứng minh meter tồn tại; trước hết xác định chặng nào không nhận được dữ liệu.
+**Trace the data hop-by-hop from the endpoint to the backend.** Do not change the application registry once the endpoint proves the meter exists; first identify which hop is not receiving data.
 
-### 1.1. Đường đi của metric
+### 1.1. Metric Path
 
 ~~~mermaid
 flowchart TD
@@ -58,67 +58,67 @@ flowchart TD
   N --> J
 ~~~
 
-Sơ đồ có hai nhánh thu thập phổ biến:
+The diagram shows two common collection branches:
 
-- Prometheus tự scrape ứng dụng rồi lưu vào TSDB; sau đó có thể remote_write tới backend khác.
-- OpenTelemetry Collector tự scrape Prometheus endpoint hoặc nhận OTLP metrics, xử lý rồi export tới backend.
+- Prometheus scrapes the application directly and stores data in TSDB; it may then `remote_write` to another backend.
+- OpenTelemetry Collector scrapes the Prometheus endpoint or receives OTLP metrics, processes them, and exports them to the backend.
 
-Một hệ thống có thể dùng cả hai hoặc chỉ một nhánh. Cần xác định kiến trúc thực tế trước khi kiểm tra.
+A system may use both or only one branch. Identify the actual architecture before inspecting.
 
-### 1.2. Các tầng và bằng chứng cần có
+### 1.2. Layers and Required Evidence
 
-| Tầng | Bằng chứng thành công | Khi thất bại |
+| Layer | Evidence of Success | When Failing |
 |---|---|---|
-| MeterRegistry | Meter có trong /actuator/metrics | Kiểm tra instrumentation/registry |
-| Prometheus exposition | Series xuất hiện trong /actuator/prometheus | Kiểm tra registry exporter và endpoint |
-| Scrape target | Target UP và scrape thành công | Kiểm tra URL, auth, TLS, network, timeout |
-| Prometheus ingestion | Query trực tiếp thấy series mới | Kiểm tra metric relabel, sample limits, scrape window |
-| Remote write | Backend đích nhận sample mới | Kiểm tra queue, auth, network và write relabel |
-| Collector pipeline | Receiver nhận, processor giữ, exporter gửi | Kiểm tra pipeline wiring, filter, exporter |
-| Dashboard | Query đúng series và time range | Kiểm tra datasource, labels, query và timezone |
+| MeterRegistry | Meter appears in `/actuator/metrics` | Inspect instrumentation/registry |
+| Prometheus exposition | Series appears in `/actuator/prometheus` | Inspect registry exporter and endpoint |
+| Scrape target | Target is UP and scrape succeeds | Inspect URL, auth, TLS, network, timeout |
+| Prometheus ingestion | Direct query shows new series | Inspect metric relabel, sample limits, scrape window |
+| Remote write | Destination backend receives new samples | Inspect queue, auth, network, and write relabel |
+| Collector pipeline | Receiver ingests, processor keeps, exporter sends | Inspect pipeline wiring, filters, exporter |
+| Dashboard | Queries the right series and time range | Inspect datasource, labels, query, and timezone |
 
-## 2. Phân biệt Actuator metrics endpoint và Prometheus endpoint
+## 2. Distinguishing the Actuator Metrics Endpoint from the Prometheus Endpoint
 
-Đây là lỗi cấu hình phổ biến nhất.
+This is the single most common configuration mistake.
 
-### 2.1. /actuator/metrics là endpoint chẩn đoán JSON
+### 2.1. `/actuator/metrics` Is a JSON Diagnostic Endpoint
 
-Endpoint này cho phép xem các meter đã đăng ký trong process. Ví dụ:
+This endpoint lets you view meters registered in-process. For example:
 
 ~~~http
 GET /actuator/metrics
 ~~~
 
-Sau đó có thể truy vấn một meter cụ thể:
+You can then query a specific meter:
 
 ~~~http
 GET /actuator/metrics/db.vector.client.operation
 ~~~
 
-Tên meter thực tế tùy phiên bản Spring AI/Micrometer. Endpoint thường trả JSON chứa tên meter, measurements và available tags. Đây là giao diện kiểm tra cho người vận hành, **không phải Prometheus text exposition format**.
+Actual meter names depend on the Spring AI/Micrometer version. The endpoint typically returns JSON containing the meter name, measurements, and available tags. This is an inspection interface for operators, **not the Prometheus text exposition format**.
 
-Prometheus không thể scrape JSON Actuator metrics endpoint như thể đó là Prometheus endpoint. Nếu target cấu hình path /actuator/metrics, scrape có thể thất bại do định dạng không phù hợp hoặc parser không đọc được payload.
+Prometheus cannot scrape the JSON Actuator metrics endpoint as if it were a Prometheus endpoint. If a target configures the path `/actuator/metrics`, scraping can fail due to an incompatible format or a parser unable to read the payload.
 
-### 2.2. /actuator/prometheus là endpoint exposition
+### 2.2. `/actuator/prometheus` Is the Exposition Endpoint
 
-Khi ứng dụng có Prometheus registry implementation, endpoint này xuất dữ liệu theo định dạng Prometheus:
+When the application has a Prometheus registry implementation, this endpoint outputs data in Prometheus format:
 
 ~~~http
 GET /actuator/prometheus
 ~~~
 
-Một timer có thể được biểu diễn bằng các series dạng:
+A timer may be represented by series such as:
 
 ~~~text
 db_vector_client_operation_seconds_count{...} 12
 db_vector_client_operation_seconds_sum{...} 0.42
 ~~~
 
-Tên chính xác và các series histogram phụ thuộc registry, naming convention, timer configuration và phiên bản. Hãy lấy tên từ response thực tế, không đoán tên.
+Exact names and histogram series depend on the registry, naming convention, timer configuration, and version. Take names from the actual response rather than guessing.
 
-### 2.3. Cấu hình Spring Boot tham khảo
+### 2.3. Reference Spring Boot Configuration
 
-Ví dụ:
+Example:
 
 ~~~yaml
 management:
@@ -132,13 +132,13 @@ management:
           - prometheus
 ~~~
 
-Để có endpoint Prometheus, runtime classpath cần Prometheus registry implementation tương thích với Spring Boot/Micrometer. Chỉ có Actuator chưa chắc đã tạo endpoint Prometheus.
+To have the Prometheus endpoint, the runtime classpath needs a Prometheus registry implementation compatible with Spring Boot/Micrometer. Having Actuator alone does not guarantee the Prometheus endpoint is created.
 
-Không expose mọi Actuator endpoint chỉ để sửa lỗi scrape. Chỉ expose endpoint cần thiết và bảo vệ bằng security/network policy.
+Do not expose all Actuator endpoints just to fix a scrape error. Expose only necessary endpoints and protect them with security/network policy.
 
-### 2.4. Management port riêng
+### 2.4. Separate Management Port
 
-Ứng dụng có thể chạy HTTP API ở port 8080 và management endpoint ở port 8081:
+An application may serve HTTP APIs on port 8080 and management endpoints on port 8081:
 
 ~~~yaml
 server:
@@ -157,82 +157,82 @@ management:
           - metrics
 ~~~
 
-Trong trường hợp này, Prometheus phải scrape đúng port management. Nếu vẫn scrape port 8080, target có thể trả 404 hoặc route sang API server không có Actuator.
+In this case, Prometheus must scrape the management port. If it still scrapes port 8080, the target may return 404 or route to the API server without Actuator.
 
-Ngoài port, cần kiểm tra:
+Beyond the port, check:
 
-- management.server.address có giới hạn interface chỉ bind localhost hoặc interface khác không.
-- management.endpoints.web.base-path có bị đổi không.
-- server.servlet.context-path hoặc reverse proxy có thêm prefix không.
-- management.endpoints.web.path-mapping có đổi tên endpoint không.
-- TLS termination và scheme HTTP/HTTPS ở giữa proxy với ứng dụng.
+- Whether `management.server.address` restricts binding to localhost or another interface.
+- Whether `management.endpoints.web.base-path` has been changed.
+- Whether `server.servlet.context-path` or a reverse proxy adds a prefix.
+- Whether `management.endpoints.web.path-mapping` renames the endpoint.
+- TLS termination and HTTP/HTTPS scheme between the proxy and the application.
 
-Không giả định URL luôn là host:8080/actuator/prometheus.
+Never assume the URL is always `host:8080/actuator/prometheus`.
 
-## 3. Kiểm tra endpoint ngay từ nơi chạy ứng dụng
+## 3. Checking the Endpoint Directly from Where the App Runs
 
-Trước khi mở dashboard, hãy gọi endpoint trực tiếp từ máy/container có thể tiếp cận ứng dụng.
+Before opening a dashboard, call the endpoint directly from a machine/container that can reach the application.
 
-### 3.1. Kiểm tra HTTP status và content type
+### 3.1. Check HTTP Status and Content Type
 
 ~~~bash
 curl -i http://localhost:8081/actuator/prometheus
 ~~~
 
-Kết quả mong đợi là HTTP 200 và body theo Prometheus exposition format. Nếu endpoint yêu cầu HTTPS:
+The expected result is HTTP 200 with a body in Prometheus exposition format. If the endpoint requires HTTPS:
 
 ~~~bash
 curl -i https://localhost:8443/actuator/prometheus
 ~~~
 
-Không tắt xác minh TLS trong production để làm cho scrape chạy được. Nếu chứng chỉ không hợp lệ, sửa trust chain/hostname hoặc cấu hình TLS của scraper.
+Do not disable TLS verification in production just to make scraping work. If a certificate is invalid, fix the trust chain/hostname or the scraper's TLS configuration.
 
-### 3.2. Kiểm tra meter JSON và exposition riêng biệt
+### 3.2. Check JSON Metrics and Exposition Separately
 
 ~~~bash
 curl -i http://localhost:8081/actuator/metrics
 curl -i http://localhost:8081/actuator/prometheus
 ~~~
 
-Đọc kết quả:
+Reading the results:
 
-| /actuator/metrics | /actuator/prometheus | Hướng điều tra |
+| `/actuator/metrics` | `/actuator/prometheus` | Investigation Direction |
 |---|---|---|
-| Có meter | Có series | Ứng dụng đã công bố; chuyển sang kiểm tra scraper |
-| Có meter | 404 | Endpoint chưa expose, registry exporter thiếu hoặc path khác |
-| Có meter | 401/403 | Security policy chặn endpoint exposition |
-| Có meter | 200 nhưng không có series mong đợi | Kiểm tra meter name, registry, filters, meter có được ghi nhận chưa |
-| Không có meter | Không có series | Quay lại instrumentation/registry |
-| 404 cả hai | Base path, management port hoặc exposure có thể sai | Kiểm tra effective config và route |
+| Has meter | Has series | Application is publishing; move on to inspecting the scraper |
+| Has meter | 404 | Endpoint not exposed, registry exporter missing, or path differs |
+| Has meter | 401/403 | Security policy is blocking the exposition endpoint |
+| Has meter | 200 but missing expected series | Check meter name, registry, filters, and whether meter has been recorded |
+| No meter | No series | Go back to instrumentation/registry |
+| 404 on both | Base path, management port, or exposure may be wrong | Inspect effective config and routes |
 
-### 3.3. Phân biệt 401, 403, 404 và lỗi kết nối
+### 3.3. Distinguishing 401, 403, 404, and Connection Errors
 
-- **401 Unauthorized:** scraper chưa cung cấp credential hợp lệ hoặc proxy yêu cầu xác thực.
-- **403 Forbidden:** đã tới được lớp bảo vệ nhưng principal không có quyền.
-- **404 Not Found:** sai path/port/context path, endpoint chưa expose hoặc proxy route sai.
-- **301/302 Redirect:** có thể bị chuyển sang HTTPS, login page hoặc route khác; Prometheus scrape cần URL trực tiếp đúng.
-- **Connection refused:** không có process listen ở địa chỉ/port hoặc port mapping sai.
-- **Timeout:** network, firewall, proxy, server quá tải hoặc scrape timeout quá ngắn.
-- **TLS error:** CA, hostname, certificate chain, SNI hoặc protocol không khớp.
-- **200 nhưng body HTML/JSON:** đang scrape nhầm endpoint hoặc proxy trả trang khác.
+- **401 Unauthorized:** the scraper has not provided valid credentials or the proxy requires authentication.
+- **403 Forbidden:** the request reached the security layer, but the principal lacks permission.
+- **404 Not Found:** wrong path/port/context path, endpoint not exposed, or wrong proxy route.
+- **301/302 Redirect:** may be redirecting to HTTPS, a login page, or another route; Prometheus scraping needs the exact direct URL.
+- **Connection refused:** no process listening at that address/port or wrong port mapping.
+- **Timeout:** network, firewall, proxy, overloaded server, or scrape timeout too short.
+- **TLS error:** mismatched CA, hostname, certificate chain, SNI, or protocol.
+- **200 with HTML/JSON body:** scraping the wrong endpoint or a proxy returning another page.
 
-Không gửi token/password vào command history hoặc ticket. Nếu endpoint cần auth, cấu hình secret file hoặc secret manager theo khả năng của scraper.
+Do not put tokens/passwords into shell command history or tickets. If the endpoint requires auth, configure a secret file or secret manager as supported by the scraper.
 
-### 3.4. Gọi từ đúng network namespace
+### 3.4. Calling from the Right Network Namespace
 
-Một endpoint chạy được trên localhost của container ứng dụng chưa chứng minh Prometheus ở namespace khác truy cập được. Hãy kiểm tra từ:
+An endpoint working on `localhost` inside the application container does not prove Prometheus in another namespace can reach it. Test from:
 
-- Pod/container chạy Prometheus hoặc Collector.
-- Node/network segment thực sự thực hiện scrape.
-- Service DNS hoặc load balancer mà scraper sử dụng.
+- The pod/container running Prometheus or Collector.
+- The node/network segment actually performing the scrape.
+- The Service DNS or load balancer used by the scraper.
 
-Kiểm tra DNS, port, route, NetworkPolicy, firewall, ingress và service mesh. Tránh chỉ thử từ laptop rồi kết luận đường truyền nội bộ hoạt động.
+Check DNS, ports, routes, NetworkPolicy, firewalls, ingress, and service mesh. Avoid testing only from a laptop and concluding internal networking works.
 
-## 4. Kiểm tra Prometheus scrape configuration
+## 4. Inspecting the Prometheus Scrape Configuration
 
-Prometheus cần biết target, scheme, path, port, interval và phương thức xác thực.
+Prometheus needs to know the target, scheme, path, port, interval, and authentication method.
 
-### 4.1. Cấu hình static target tối thiểu
+### 4.1. Minimal Static Target Configuration
 
 ~~~yaml
 scrape_configs:
@@ -249,101 +249,101 @@ scrape_configs:
           environment: staging
 ~~~
 
-Đây là ví dụ cho lab/staging. Trong production, target thường được tạo bằng Kubernetes service discovery, cloud service discovery hoặc file-based discovery; credentials và TLS phải được cấu hình theo policy.
+This is an example for lab/staging. In production, targets are typically generated via Kubernetes service discovery, cloud service discovery, or file-based discovery; credentials and TLS must be configured according to policy.
 
-### 4.2. Các trường cần đối chiếu
+### 4.2. Fields to Cross-Check
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| job_name | Target có nằm trong đúng job không? |
-| targets | Host/port có thể truy cập từ Prometheus không? |
-| metrics_path | Có phải /actuator/prometheus không? |
-| scheme | Endpoint dùng HTTP hay HTTPS? |
-| scrape_interval | Có đang chờ nhầm cửa sổ thời gian không? |
-| scrape_timeout | Có đủ dài nhưng không vượt interval không? |
-| tls_config | CA, server_name và certificate có đúng không? |
-| authorization/basic_auth | Credential có hợp lệ và được cấp đúng quyền không? |
-| proxy_url | Proxy có route tới management port không? |
-| params | Có query parameters bắt buộc không? |
+| `job_name` | Is the target in the right job? |
+| `targets` | Are host/port reachable from Prometheus? |
+| `metrics_path` | Is it `/actuator/prometheus`? |
+| `scheme` | Does the endpoint use HTTP or HTTPS? |
+| `scrape_interval` | Are you waiting on the wrong time window? |
+| `scrape_timeout` | Is it long enough without exceeding the interval? |
+| `tls_config` | Are CA, `server_name`, and certificates correct? |
+| `authorization`/`basic_auth` | Are credentials valid and granted the right permissions? |
+| `proxy_url` | Does the proxy route to the management port? |
+| `params` | Are any query parameters required? |
 
-Nếu ứng dụng dùng management port riêng, scrape target phải trỏ đúng port đó. Nếu base path hoặc reverse proxy prefix thay đổi, metrics_path phải khớp URL cuối cùng mà Prometheus gọi.
+If the application uses a separate management port, the scrape target must point to that port. If the base path or reverse proxy prefix changes, `metrics_path` must match the final URL Prometheus calls.
 
-### 4.3. Kiểm tra target trong giao diện Prometheus
+### 4.3. Inspecting Targets in the Prometheus UI
 
-Mở trang Targets của Prometheus hoặc endpoint API targets được bảo vệ. Với từng target, kiểm tra:
+Open the Prometheus Targets page or the protected targets API endpoint. For each target, check:
 
-- Target có xuất hiện không?
-- State là UP hay DOWN?
-- Last scrape time và last scrape duration.
+- Does the target appear?
+- Is the state UP or DOWN?
+- Last scrape time and last scrape duration.
 - Last error.
-- Labels sau relabeling.
-- Discovered labels và final labels nếu giao diện hỗ trợ.
+- Labels after relabeling.
+- Discovered labels and final labels if supported by the UI.
 
-Nếu target không xuất hiện, điều tra service discovery và relabeling trước. Nếu target xuất hiện nhưng DOWN, đọc lỗi HTTP/TLS/network cụ thể.
+If the target does not appear, investigate service discovery and relabeling first. If the target appears but is DOWN, read the specific HTTP/TLS/network error.
 
-### 4.4. Dùng metric tự giám sát của Prometheus
+### 4.4. Using Prometheus Self-Monitoring Metrics
 
-Một số metric hữu ích:
+Some useful metrics:
 
 ~~~promql
 up{job="spring-ai-evaluation"}
 ~~~
 
-Giá trị 1 nghĩa là scrape target thành công gần nhất; 0 nghĩa là scrape thất bại. Nếu không có series, target có thể chưa được phát hiện hoặc job/label selector sai.
+A value of `1` means the latest target scrape succeeded; `0` means the scrape failed. If no series exists, the target may not have been discovered or the job/label selector is wrong.
 
-Số sample đọc từ target:
+Number of samples read from the target:
 
 ~~~promql
 scrape_samples_scraped{job="spring-ai-evaluation"}
 ~~~
 
-Số sample còn lại sau metric relabeling:
+Number of samples remaining after metric relabeling:
 
 ~~~promql
 scrape_samples_post_metric_relabeling{job="spring-ai-evaluation"}
 ~~~
 
-Thời gian scrape:
+Scrape duration:
 
 ~~~promql
 scrape_duration_seconds{job="spring-ai-evaluation"}
 ~~~
 
-Series mới được tạo trong lần scrape:
+New series created during the scrape:
 
 ~~~promql
 scrape_series_added{job="spring-ai-evaluation"}
 ~~~
 
-Tên và khả năng có mặt của các self-monitoring metrics phụ thuộc phiên bản Prometheus. Chúng giúp định vị sự khác biệt giữa số sample đọc được và số sample được giữ lại.
+The exact names and availability of self-monitoring metrics depend on the Prometheus version. They help locate discrepancies between samples read and samples retained.
 
-### 4.5. Đọc chênh lệch sample count
+### 4.5. Reading Sample Count Differences
 
-Ví dụ:
+Example:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
-| scrape_samples_scraped | 1.250 |
-| scrape_samples_post_metric_relabeling | 1.020 |
+| `scrape_samples_scraped` | 1,250 |
+| `scrape_samples_post_metric_relabeling` | 1,020 |
 
-Prometheus đã đọc 1.250 samples nhưng chỉ còn 1.020 sau metric relabeling. Có 230 samples bị loại hoặc không được giữ theo pipeline relabeling của scrape. Kiểm tra metric_relabel_configs và rule drop/keep.
+Prometheus read 1,250 samples, yet only 1,020 remained after metric relabeling. There are 230 samples dropped or not kept by the scrape's relabeling pipeline. Inspect `metric_relabel_configs` and `drop`/`keep` rules.
 
-Nếu hai giá trị bằng nhau, chưa chứng minh toàn bộ metric mong muốn có mặt; có thể endpoint vốn không xuất metric đó hoặc target scrape nhầm ứng dụng.
+If the two values are equal, that still does not prove all desired metrics are present; the endpoint might never have emitted that metric or the target might be scraping the wrong application.
 
-## 5. Relabeling có thể loại metric
+## 5. Relabeling Can Drop Metrics
 
-Prometheus có nhiều giai đoạn relabel khác nhau. Nhầm chúng dễ khiến target hoặc sample biến mất.
+Prometheus has multiple relabeling stages. Confusing them easily causes targets or samples to disappear.
 
-### 5.1. relabel_configs: thay đổi hoặc loại target trước scrape
+### 5.1. `relabel_configs`: Modifying or Dropping Targets Before Scraping
 
-relabel_configs chạy trên target labels được phát hiện trước khi scrape. Nó có thể:
+`relabel_configs` runs on discovered target labels before scraping. It can:
 
-- Sửa __address__ hoặc __metrics_path__.
-- Tạo, đổi tên hoặc xóa target labels.
-- Chỉ giữ target phù hợp.
-- Loại target bằng action drop.
+- Modify `__address__` or `__metrics_path__`.
+- Create, rename, or delete target labels.
+- Keep only matching targets.
+- Drop targets with the `drop` action.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 relabel_configs:
@@ -352,13 +352,13 @@ relabel_configs:
     regex: ai-platform
 ~~~
 
-Rule này chỉ giữ target có namespace ai-platform. Nếu ứng dụng nằm ở namespace khác, target sẽ không xuất hiện trong danh sách scrape cuối cùng.
+This rule keeps only targets in the `ai-platform` namespace. If the application is in another namespace, the target will not appear in the final scrape list.
 
-Một lỗi khác là sửa __address__ sang port API thay vì management port, hoặc đặt __metrics_path__ thành /actuator/metrics.
+Another error is rewriting `__address__` to the API port instead of the management port, or setting `__metrics_path__` to `/actuator/metrics`.
 
-### 5.2. metric_relabel_configs: loại sample sau khi scrape
+### 5.2. `metric_relabel_configs`: Dropping Samples After Scraping
 
-metric_relabel_configs áp dụng lên từng sample sau khi Prometheus đọc endpoint và trước khi ingest. Ví dụ rule sau loại metric VectorStore:
+`metric_relabel_configs` applies to each sample after Prometheus reads the endpoint and before ingestion. For example, the following rule drops VectorStore metrics:
 
 ~~~yaml
 metric_relabel_configs:
@@ -367,21 +367,21 @@ metric_relabel_configs:
     regex: "db_vector_client_operation_seconds_.*"
 ~~~
 
-Nếu có rule như vậy, endpoint vẫn trả metric và target vẫn có thể UP, nhưng các series bị loại khỏi TSDB.
+With such a rule, the endpoint still returns metrics and the target may remain UP, yet those series are dropped from TSDB.
 
-Kiểm tra các action:
+Check the actions:
 
-- drop: loại sample khớp regex.
-- keep: chỉ giữ sample khớp regex.
-- labeldrop/labelkeep: xóa hoặc giữ nhãn, có thể làm thay đổi cách truy vấn.
-- labelmap: ánh xạ tên nhãn, có thể tạo nhãn ngoài dự kiến.
-- replace: thay giá trị nhãn hoặc tên tùy cấu hình.
+- `drop`: drops samples matching the regex.
+- `keep`: keeps only samples matching the regex.
+- `labeldrop`/`labelkeep`: removes or keeps labels, which can change how queries match.
+- `labelmap`: maps label names, which can produce unexpected labels.
+- `replace`: replaces label values or names depending on configuration.
 
-Regex của Prometheus được neo theo toàn bộ chuỗi trong nhiều thao tác relabel; đọc cấu hình thực tế và kiểm tra bằng promtool/fixture thay vì phỏng đoán.
+Prometheus regexes are anchored to the full string in many relabel operations; read the actual configuration and test with `promtool`/fixtures instead of guessing.
 
-### 5.3. write_relabel_configs: loại sample khi remote_write
+### 5.3. `write_relabel_configs`: Dropping Samples During `remote_write`
 
-Một metric có thể tồn tại trong Prometheus local TSDB nhưng bị loại trước khi gửi tới remote backend:
+A metric may exist in Prometheus local TSDB yet be dropped before sending to a remote backend:
 
 ~~~yaml
 remote_write:
@@ -392,110 +392,110 @@ remote_write:
         regex: "db_vector_client_operation_seconds_.*"
 ~~~
 
-Rule này không làm metric biến mất khỏi local Prometheus; nó chỉ tác động đến luồng remote_write tương ứng. Nếu dashboard truy vấn remote backend, metric có thể không xuất hiện dù Prometheus local vẫn có.
+This rule does not make the metric disappear from local Prometheus; it only affects the corresponding `remote_write` stream. If the dashboard queries the remote backend, the metric may be absent even though local Prometheus still has it.
 
-### 5.4. Cách xác định rule gây mất metric
+### 5.4. How to Identify the Rule Dropping Metrics
 
-1. Gọi /actuator/prometheus và xác nhận series có trong body.
-2. Kiểm tra target UP và scrape_samples_scraped.
-3. So sánh scrape_samples_post_metric_relabeling.
-4. Đọc toàn bộ relabel_configs và metric_relabel_configs của job.
-5. Query trực tiếp trên Prometheus local.
-6. Nếu local có nhưng remote backend không có, kiểm tra write_relabel_configs và remote_write queue.
-7. Thử rule trên cấu hình staging hoặc bản sao config có test fixtures trước khi sửa production.
+1. Call `/actuator/prometheus` and confirm the series is in the body.
+2. Confirm the target is UP and check `scrape_samples_scraped`.
+3. Compare with `scrape_samples_post_metric_relabeling`.
+4. Read all `relabel_configs` and `metric_relabel_configs` for the job.
+5. Query directly on local Prometheus.
+6. If local has it but the remote backend does not, check `write_relabel_configs` and the `remote_write` queue.
+7. Test rules on staging config or a config copy with test fixtures before editing production.
 
-Không xóa hàng loạt relabel rules chỉ để metric xuất hiện; chúng có thể đang bảo vệ cardinality, loại dữ liệu nhạy cảm hoặc giới hạn chi phí.
+Do not delete relabel rules in bulk just to make a metric appear; they may be protecting cardinality, stripping sensitive data, or capping cost.
 
-## 6. Scrape limits và lỗi do payload
+## 6. Scrape Limits and Payload Errors
 
-Prometheus có các giới hạn nhằm bảo vệ tài nguyên:
+Prometheus has limits designed to protect resources:
 
-- scrape_timeout.
-- sample_limit.
-- label_limit.
-- label_name_length_limit.
-- label_value_length_limit.
-- body_size_limit trong các phiên bản hỗ trợ.
+- `scrape_timeout`.
+- `sample_limit`.
+- `label_limit`.
+- `label_name_length_limit`.
+- `label_value_length_limit`.
+- `body_size_limit` in supported versions.
 
-Nếu endpoint xuất quá nhiều series, nhãn quá dài hoặc body vượt giới hạn, scrape có thể bị từ chối hoặc thất bại theo cấu hình/version.
+If an endpoint exports too many series, labels that are too long, or a body exceeding limits, scraping can be rejected or fail depending on configuration/version.
 
-### 6.1. Dấu hiệu thường gặp
+### 6.1. Common Signs
 
-- Target DOWN với last error đề cập sample limit hoặc label limit.
-- Scrape duration gần timeout.
-- Số series tăng mạnh sau khi thêm tag mới.
-- Endpoint response lớn bất thường.
-- Cardinality tăng sau khi đưa request ID, tenant ID hoặc document ID vào metric tags.
+- Target DOWN with a last error mentioning sample limit or label limit.
+- Scrape duration close to timeout.
+- Series count spikes after adding a new tag.
+- Endpoint response is unusually large.
+- Cardinality grows after putting request ID, tenant ID, or document ID into metric tags.
 
-### 6.2. Hướng xử lý
+### 6.2. Remediation Approach
 
-1. Xác định metric family và label nào tạo cardinality.
-2. Bỏ raw query, trace ID, user ID, tenant ID và document ID khỏi metric labels.
-3. Chuẩn hóa version/profile thành tập giá trị có kiểm soát.
-4. Dùng histogram bucket có chủ đích, không tạo vô hạn bucket động.
-5. Giữ scrape limits phù hợp với capacity; không tăng giới hạn trước khi hiểu nguyên nhân payload phình to.
-6. Kiểm tra số series sau relabeling và dung lượng TSDB.
+1. Identify which metric family and labels are generating cardinality.
+2. Remove raw queries, trace IDs, user IDs, tenant IDs, and document IDs from metric labels.
+3. Normalize version/profile into a controlled set of values.
+4. Use intentional histogram buckets rather than creating unbounded dynamic buckets.
+5. Keep scrape limits aligned with capacity; do not raise limits before understanding why the payload grew.
+6. Check series count after relabeling and TSDB size.
 
-Tăng sample_limit có thể giúp scrape hoàn tất nhưng cũng tăng tải và chi phí. Sửa nguồn cardinality thường bền vững hơn.
+Raising `sample_limit` may let scrapes succeed, but it also increases load and cost. Fixing the source of cardinality is usually more sustainable.
 
-## 7. Phân biệt scrape với remote_write
+## 7. Distinguishing Scraping from `remote_write`
 
-Một hệ thống Prometheus có hai giai đoạn riêng:
+A Prometheus setup has two separate stages:
 
-1. Scrape target và ingest samples vào local TSDB.
-2. Gửi samples từ local TSDB tới remote backend bằng remote_write.
+1. Scrape the target and ingest samples into local TSDB.
+2. Send samples from local TSDB to a remote backend via `remote_write`.
 
-### 7.1. Kiểm tra local trước
+### 7.1. Check Local First
 
-Trong Prometheus local, query trực tiếp:
+In local Prometheus, query directly:
 
 ~~~promql
 db_vector_client_operation_seconds_count
 ~~~
 
-Hoặc theo job:
+Or by job:
 
 ~~~promql
 {job="spring-ai-evaluation", __name__=~"db_vector_client_operation_seconds_.*"}
 ~~~
 
-Nếu local Prometheus có series, Actuator và scrape path cơ bản đang hoạt động. Chuyển sang remote_write hoặc dashboard datasource.
+If local Prometheus has the series, Actuator and the basic scrape path are working. Move on to `remote_write` or the dashboard datasource.
 
-Nếu local không có:
+If local does not have it:
 
-- Kiểm tra endpoint exposition.
-- Kiểm tra target UP.
-- Kiểm tra metric relabeling.
-- Kiểm tra scrape interval và thời điểm operation tạo meter.
+- Check the exposition endpoint.
+- Check that the target is UP.
+- Check metric relabeling.
+- Check the scrape interval and when the operation created the meter.
 
-### 7.2. Remote write queue
+### 7.2. Remote Write Queue
 
-Khi local có series nhưng backend trung tâm không có, kiểm tra:
+When local has the series but the central backend does not, check:
 
-- URL remote_write và route mạng.
-- TLS, CA, auth token và tenant header.
-- HTTP status từ remote endpoint.
-- Queue pending, retries, failed samples và dropped samples nếu phiên bản export các metric này.
-- Backend rate limit, payload limits và retention.
-- write_relabel_configs.
+- `remote_write` URL and network route.
+- TLS, CA, auth token, and tenant header.
+- HTTP status from the remote endpoint.
+- Queue pending, retries, failed samples, and dropped samples if the version exports these metrics.
+- Backend rate limits, payload limits, and retention.
+- `write_relabel_configs`.
 
-Các metric nội bộ remote storage có thể có tên dạng prometheus_remote_storage_samples_pending hoặc counters retry/failure; tên cụ thể thay đổi theo Prometheus version. Khám phá metric có sẵn trên chính server.
+Internal remote storage metrics may have names such as `prometheus_remote_storage_samples_pending` or retry/failure counters; exact names vary by Prometheus version. Discover available metrics on the server itself.
 
-### 7.3. Phân biệt lỗi ghi và lỗi truy vấn
+### 7.3. Distinguishing Write Errors from Query Errors
 
-Nếu remote_write queue đang retry hoặc pending tăng, dashboard ở backend đích có thể chậm hơn local. Nếu queue bình thường nhưng dashboard trống, kiểm tra tenant/project, datasource, metric name và label mapping ở backend.
+If the `remote_write` queue is retrying or pending counts are rising, dashboards on the destination backend may lag behind local. If the queue is healthy yet the dashboard is empty, check tenant/project, datasource, metric name, and label mapping at the backend.
 
-Không coi remote_write HTTP 2xx là bằng chứng mọi series được hiển thị trên dashboard. Backend có thể nhận sample nhưng query đang dùng sai tenant, namespace, metric name hoặc time range.
+Do not treat `remote_write` HTTP 2xx as proof that every series is displayed on the dashboard. The backend may receive samples while queries are using the wrong tenant, namespace, metric name, or time range.
 
-## 8. OpenTelemetry Collector: receiver, processor và exporter
+## 8. OpenTelemetry Collector: Receiver, Processor, and Exporter
 
-Một kiến trúc khác là Collector scrape Prometheus exposition rồi export metrics bằng OTLP hoặc giao thức khác. Lúc này cần kiểm tra ba lớp:
+Another architecture is having the Collector scrape Prometheus exposition and then export metrics via OTLP or another protocol. In this case, check three layers:
 
-- Receiver có scrape được target không?
-- Processor có giữ lại metric không?
-- Exporter có gửi thành công tới backend không?
+- Can the receiver scrape the target?
+- Does the processor retain the metric?
+- Does the exporter send successfully to the backend?
 
-### 8.1. Ví dụ cấu hình Prometheus receiver
+### 8.1. Example Prometheus Receiver Configuration
 
 ~~~yaml
 receivers:
@@ -528,47 +528,47 @@ service:
       exporters: [otlp]
 ~~~
 
-Đây là cấu hình minh họa; endpoint, TLS, certificate, auth và phiên bản Collector phải được điều chỉnh theo môi trường. Với production, dùng trust bundle/credentials được quản lý an toàn.
+This is an illustrative configuration; endpoints, TLS, certificates, auth, and Collector version must be adapted to your environment. For production, use securely managed trust bundles/credentials.
 
-### 8.2. Kiểm tra pipeline wiring
+### 8.2. Checking Pipeline Wiring
 
-Một receiver được khai báo chưa đủ; nó phải được tham chiếu trong service.pipelines.metrics. Tương tự, processor hoặc exporter không được nối vào pipeline thì không xử lý dữ liệu.
+Declaring a receiver is not enough; it must be referenced in `service.pipelines.metrics`. Likewise, a processor or exporter not wired into the pipeline does not process data.
 
-Kiểm tra:
+Check:
 
-- Receiver name có đúng với tên trong pipeline không?
-- Pipeline type là metrics hay traces?
-- Processor có filter/drop metric nào không?
-- Exporter có endpoint, TLS và auth hợp lệ không?
-- Exporter đã được liệt kê trong pipeline metrics chưa?
-- Collector logs có báo retry, queue full, refused, unauthenticated hoặc throttled không?
+- Does the receiver name match the name in the pipeline?
+- Is the pipeline type `metrics` or `traces`?
+- Do any processors filter/drop metrics?
+- Does the exporter have valid endpoint, TLS, and auth?
+- Is the exporter listed in the `metrics` pipeline?
+- Do Collector logs report retries, queue full, refused, unauthenticated, or throttled?
 
-### 8.3. Processor có thể làm mất metric
+### 8.3. Processors Can Drop Metrics
 
-Các processor có khả năng lọc/biến đổi dữ liệu gồm filter, transform, attributes, resource và metricstransform. Kiểm tra điều kiện drop, rename hoặc resource attributes khiến query ở backend không còn khớp.
+Processors capable of filtering/transforming data include `filter`, `transform`, `attributes`, `resource`, and `metricstransform`. Check drop conditions, renames, or resource attributes that cause backend queries to stop matching.
 
-Nếu Collector có nhiều pipeline, cùng một receiver có thể được dùng ở nhiều pipeline với processors/exporters khác nhau. Kiểm tra đúng pipeline đích mà dashboard đang dùng.
+If the Collector has multiple pipelines, the same receiver may be used across pipelines with different processors/exporters. Check the exact target pipeline that the dashboard reads from.
 
-### 8.4. Tách telemetry nội bộ của Collector khỏi telemetry ứng dụng
+### 8.4. Separating Collector Internal Telemetry from Application Telemetry
 
-Collector có metric riêng để quan sát receiver/exporter, ví dụ số datapoints nhận, gửi, bị từ chối hoặc queue. Những metric này không phải metric VectorStore. Chúng giúp biết pipeline Collector có hoạt động hay không, nhưng phải xem cùng log/error và backend exporter.
+The Collector has its own metrics to observe receivers/exporters, such as datapoints received, sent, refused, or queued. These metrics are not VectorStore metrics. They help show whether the Collector pipeline is running, but must be read alongside logs/errors and backend exporter status.
 
-## 9. Kubernetes và service discovery
+## 9. Kubernetes and Service Discovery
 
-Trong Kubernetes, Prometheus Operator hoặc cơ chế discovery có thể chỉ chọn ServiceMonitor/PodMonitor thỏa selector.
+In Kubernetes, Prometheus Operator or discovery mechanisms may only select a ServiceMonitor/PodMonitor matching a selector.
 
-Kiểm tra:
+Check:
 
-- Pod đang Ready và endpoint port có tên/number đúng.
-- Service selector khớp Pod labels.
-- Service targetPort trỏ đúng management port.
-- ServiceMonitor namespaceSelector và selector khớp Service.
-- Prometheus resource có serviceMonitorSelector phù hợp.
-- PodMonitor selector/namespace đúng nếu scrape trực tiếp Pod.
-- Annotation/path/port đúng nếu dùng annotation-based discovery.
-- NetworkPolicy/service mesh cho phép Prometheus hoặc Collector truy cập.
+- The Pod is Ready and the endpoint port has the right name/number.
+- The Service selector matches the Pod labels.
+- The Service `targetPort` points to the management port.
+- ServiceMonitor `namespaceSelector` and `selector` match the Service.
+- The Prometheus resource has a matching `serviceMonitorSelector`.
+- PodMonitor selector/namespace are correct if scraping Pods directly.
+- Annotations/path/port are correct if using annotation-based discovery.
+- NetworkPolicy/service mesh allows Prometheus or Collector access.
 
-### 9.1. Ví dụ Service expose management port
+### 9.1. Example Service Exposing the Management Port
 
 ~~~yaml
 apiVersion: v1
@@ -587,9 +587,9 @@ spec:
       protocol: TCP
 ~~~
 
-Đây là ví dụ Service; Pod phải thực sự khai báo container port có tên management và ứng dụng phải listen trên port đó. Service port name/selector cần khớp với ServiceMonitor/PodMonitor.
+This is an example Service; the Pod must actually declare a container port named `management` and the application must listen on that port. The Service port name/selector must match the ServiceMonitor/PodMonitor.
 
-### 9.2. Ví dụ ServiceMonitor
+### 9.2. Example ServiceMonitor
 
 ~~~yaml
 apiVersion: monitoring.coreos.com/v1
@@ -612,22 +612,22 @@ spec:
       scheme: http
 ~~~
 
-Ví dụ phụ thuộc Prometheus Operator CRD và label selector của Prometheus resource. Nếu ServiceMonitor không được Prometheus chọn, nó sẽ không tạo target dù YAML đã được apply thành công. Kiểm tra operator logs, resource labels và generated scrape config.
+This example depends on Prometheus Operator CRDs and the label selector of the Prometheus resource. If a ServiceMonitor is not selected by Prometheus, it will not create targets even though the YAML was applied successfully. Inspect operator logs, resource labels, and the generated scrape config.
 
-## 10. Dashboard có thể làm metric trông như bị mất
+## 10. Dashboards Can Make Metrics Look Missing
 
-Khi Prometheus local đã có series nhưng dashboard không hiển thị, kiểm tra:
+When local Prometheus already has the series yet the dashboard displays nothing, check:
 
-1. Dashboard đang dùng đúng datasource/project/tenant không?
-2. Time range có bao phủ thời điểm scrape và operation không?
-3. Query có lọc sai job, instance, namespace hoặc environment không?
-4. Tên series đã được chuẩn hóa hoặc đổi qua recording rule chưa?
-5. Label đã bị relabel/rename chưa?
-6. Panel đang hiển thị rate nhưng counter chưa có đủ samples trong cửa sổ?
-7. Biến dashboard đang rỗng hoặc giá trị cũ?
-8. Có timezone offset khiến người xem chọn nhầm khoảng thời gian không?
+1. Is the dashboard using the right datasource/project/tenant?
+2. Does the time range cover when the scrape and operation occurred?
+3. Is the query filtering the wrong `job`, `instance`, `namespace`, or `environment`?
+4. Has the series name been normalized or transformed via a recording rule?
+5. Have labels been relabeled/renamed?
+6. Is the panel displaying `rate`, while the counter lacks enough samples in the window?
+7. Are dashboard variables empty or holding stale values?
+8. Is there a timezone offset causing the viewer to select the wrong time window?
 
-Ví dụ timer count:
+Timer count example:
 
 ~~~promql
 sum by (job) (
@@ -637,61 +637,61 @@ sum by (job) (
 )
 ~~~
 
-Nếu metric thực tế dùng label khác hoặc name khác, query này trả rỗng dù series vẫn tồn tại. Dùng Explore để chạy tên metric thô trước khi sửa panel.
+If the actual metric uses different labels or a different name, this query returns empty even though the series exists. Use Explore to run the raw metric name before editing the panel.
 
-### 10.1. Kiểm tra stale series
+### 10.1. Checking Stale Series
 
-Prometheus đánh dấu series stale khi target/series không còn được scrape theo quy tắc. Một metric không xuất hiện ở thời điểm hiện tại có thể do:
+Prometheus marks series as stale when a target/series is no longer scraped according to its rules. A metric not appearing at the current time may be due to:
 
-- Operation không phát sinh trong thời gian gần đây.
-- Meter chỉ được tạo khi code path chạy.
-- Target chuyển instance hoặc labels thay đổi.
-- Scrape thất bại hoặc series bị relabel/drop.
-- Dashboard đang truy vấn instant vector tại thời điểm không có sample phù hợp.
+- No operation occurred recently.
+- The meter is only created when the code path runs.
+- The target moved instances or labels changed.
+- Scrapes failed or series were relabeled/dropped.
+- The dashboard is querying an instant vector at a timestamp without matching samples.
 
-Với counter, dùng rate/increase trên cửa sổ phù hợp; với gauge, xem giá trị và semantics cập nhật. Không coi mọi panel trống là scrape outage.
+For counters, use `rate`/`increase` over an appropriate window; for gauges, check values and update semantics. Do not treat every empty panel as a scrape outage.
 
-## 11. Quy trình chẩn đoán theo bằng chứng
+## 11. Evidence-Based Diagnostic Procedure
 
-Thực hiện theo thứ tự sau để tìm tầng đầu tiên không còn dữ liệu:
+Follow these steps in order to locate the first layer where data disappears:
 
-1. **Actuator JSON:** xác nhận meter xuất hiện trong /actuator/metrics.
-2. **Prometheus exposition:** xác nhận series có trong /actuator/prometheus và HTTP 200.
-3. **Đúng network path:** gọi endpoint từ network namespace của Prometheus/Collector.
-4. **Target discovery:** xác nhận target xuất hiện trong Targets và có labels đúng.
-5. **Scrape health:** kiểm tra up, last error, scrape duration và sample counts.
-6. **Local ingestion:** query series trực tiếp trên Prometheus local.
-7. **Relabeling:** so sánh samples scraped với samples post metric relabeling; đọc drop/keep rules.
-8. **Remote write:** nếu local có nhưng backend không có, kiểm tra queue, auth, TLS, write relabel và backend response.
-9. **Collector:** kiểm tra receiver, processors, exporter và logs nếu Collector nằm trên đường đi.
-10. **Dashboard:** kiểm tra datasource, query, labels và time range.
-11. **Ghi nhận nguyên nhân:** nêu rõ chặng đầu tiên làm mất dữ liệu cùng bằng chứng.
-12. **Thêm kiểm thử:** giữ smoke test cho endpoint, scrape và query để ngăn hồi quy.
+1. **Actuator JSON:** confirm the meter appears in `/actuator/metrics`.
+2. **Prometheus exposition:** confirm the series is in `/actuator/prometheus` with HTTP 200.
+3. **Right network path:** call the endpoint from the Prometheus/Collector network namespace.
+4. **Target discovery:** confirm the target appears in Targets with the right labels.
+5. **Scrape health:** inspect `up`, last error, scrape duration, and sample counts.
+6. **Local ingestion:** query the series directly on local Prometheus.
+7. **Relabeling:** compare `samples_scraped` with `samples_post_metric_relabeling`; read `drop`/`keep` rules.
+8. **Remote write:** if local has it but the backend does not, check queue, auth, TLS, write relabel, and backend responses.
+9. **Collector:** check receiver, processors, exporter, and logs if Collector is on the path.
+10. **Dashboard:** check datasource, query, labels, and time range.
+11. **Record the root cause:** state the first hop dropping data along with evidence.
+12. **Add tests:** maintain smoke tests for the endpoint, scrape, and query to prevent regressions.
 
-### 11.1. Ma trận triệu chứng
+### 11.1. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân có khả năng | Bằng chứng cần xem |
+| Symptom | Likely Cause | Evidence to Inspect |
 |---|---|---|
-| /actuator/metrics có, /actuator/prometheus 404 | Thiếu exporter hoặc chưa expose endpoint | Runtime dependency, HTTP status, effective config |
-| Prometheus endpoint trả 401/403 | Security/auth | HTTP response, security rules, credentials scope |
-| Prometheus endpoint trả JSON/HTML | Scrape nhầm path hoặc proxy route | Content-Type, body, metrics_path |
-| Endpoint 200 nhưng target DOWN | Network, TLS, timeout, parser hoặc limits | Target last error, scrape duration, logs |
-| Target không xuất hiện | Service discovery/relabel keep/drop | Discovered labels, selectors, relabel config |
-| Target UP nhưng metric không có local | Metric absent, metric_relabel drop hoặc meter chưa có sample | Endpoint body, scrape sample counts, PromQL |
-| samples_scraped lớn hơn post_metric_relabeling | Metric relabel drop/keep | metric_relabel_configs |
-| Local Prometheus có, remote backend không | remote_write, write relabel hoặc backend | Queue/retry/error, remote endpoint response |
-| Collector nhận nhưng backend không có | Processor filter hoặc exporter failure | Collector logs/internal metrics/pipeline config |
-| Backend có nhưng Grafana trống | Datasource, tenant, query, label hoặc time range | Explore/raw query và datasource settings |
-| Chỉ mất p95, count/sum vẫn có | Histogram buckets không export hoặc bị drop | _bucket series và histogram config |
-| Metric mất sau deploy | Port/path/labels/config/service selector thay đổi | Diff deployment, generated scrape config |
+| `/actuator/metrics` has it, `/actuator/prometheus` 404 | Missing exporter or endpoint not exposed | Runtime dependencies, HTTP status, effective config |
+| Prometheus endpoint returns 401/403 | Security/auth | HTTP response, security rules, credentials scope |
+| Prometheus endpoint returns JSON/HTML | Scraping wrong path or proxy route | Content-Type, body, `metrics_path` |
+| Endpoint 200 but target DOWN | Network, TLS, timeout, parser, or limits | Target last error, scrape duration, logs |
+| Target does not appear | Service discovery/relabel keep/drop | Discovered labels, selectors, relabel config |
+| Target UP but metric missing locally | Metric absent, `metric_relabel` drop, or meter has no sample | Endpoint body, scrape sample counts, PromQL |
+| `samples_scraped` greater than `post_metric_relabeling` | Metric relabel drop/keep | `metric_relabel_configs` |
+| Local Prometheus has it, remote backend does not | `remote_write`, write relabel, or backend | Queue/retry/error, remote endpoint response |
+| Collector receives, backend does not | Processor filter or exporter failure | Collector logs/internal metrics/pipeline config |
+| Backend has it, Grafana is empty | Datasource, tenant, query, label, or time range | Explore/raw query and datasource settings |
+| Only p95 missing, count/sum still present | Histogram buckets not exported or dropped | `_bucket` series and histogram config |
+| Metric lost after deploy | Port/path/labels/config/service selector changed | Deployment diff, generated scrape config |
 
-## 12. Kiểm thử đường thu thập
+## 12. Testing the Collection Path
 
-Một bài test chỉ kiểm tra MeterRegistry trong process chưa đủ. Cần test ít nhất endpoint exposition và có smoke test ở môi trường triển khai cho scrape target.
+A test that only checks MeterRegistry in-process is insufficient. You need at least an endpoint exposition test and a scrape target smoke test in the deployment environment.
 
-### 12.1. Integration test PrometheusMeterRegistry
+### 12.1. `PrometheusMeterRegistry` Integration Test
 
-Ví dụ test trong Spring Boot context có Prometheus registry:
+Example test in a Spring Boot context with a Prometheus registry:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -721,13 +721,13 @@ class VectorStorePrometheusExportTest {
 }
 ~~~
 
-Ví dụ này giả định version Micrometer dùng package Prometheus registry tương ứng và fixture service gọi đúng VectorStore adapter. Package/API có thể khác giữa các thế hệ Micrometer; điều chỉnh theo dependency thực tế. Nếu meter name được chuẩn hóa khác, assert theo output thực tế đã xác minh.
+This example assumes the Micrometer version uses the corresponding Prometheus registry package and that the fixture service calls the actual VectorStore adapter. Packages/APIs may differ across Micrometer generations; adjust to actual dependencies. If the meter name is normalized differently, assert against the verified actual output.
 
-Test này chứng minh registry có thể tạo exposition sau operation. Nó chưa chứng minh Prometheus server đã scrape được ứng dụng.
+This test proves the registry can generate exposition after an operation. It does not prove the Prometheus server has scraped the application.
 
-### 12.2. HTTP smoke test
+### 12.2. HTTP Smoke Test
 
-Trong môi trường integration, gọi:
+In an integration environment, call:
 
 ~~~text
 GET /actuator/prometheus
@@ -736,183 +736,183 @@ GET /actuator/prometheus
 Assert:
 
 - HTTP status 200.
-- Content-Type là Prometheus exposition format phù hợp.
-- Body có metric fixture sau khi operation chạy.
-- Không có raw query, prompt, document content hoặc secret trong labels.
+- Content-Type is the appropriate Prometheus exposition format.
+- The body contains the fixture metric after the operation runs.
+- No raw queries, prompts, document content, or secrets appear in labels.
 
-Nếu management port riêng, test cần cấu hình đúng management endpoint. Đừng test nhầm application port.
+If there is a separate management port, the test must target the right management endpoint. Do not test the application port by mistake.
 
-### 12.3. Kiểm thử scrape config
+### 12.3. Testing Scrape Configuration
 
-Trong CI cho repository cấu hình Prometheus:
+In CI for the Prometheus configuration repository:
 
 ~~~bash
 promtool check config prometheus.yml
 ~~~
 
-Lệnh này kiểm tra cú pháp/cấu trúc cấu hình mà phiên bản promtool hỗ trợ. Nó không chứng minh target reachable, auth đúng hay metric được ingest. Cần thêm integration/smoke test từ môi trường mạng gần với Prometheus.
+This command checks configuration syntax/structure supported by the `promtool` version. It does not prove targets are reachable, auth is right, or metrics are ingested. Add integration/smoke tests from a network environment close to Prometheus.
 
-Với Kubernetes, test discovery cần xác minh Service/ServiceMonitor/Prometheus selectors sau khi deploy vào môi trường kiểm thử; YAML lint đơn thuần không chứng minh target được chọn.
+With Kubernetes, discovery tests must verify Service/ServiceMonitor/Prometheus selectors after deploying to a test environment; plain YAML linting does not prove targets are selected.
 
-### 12.4. Kiểm thử remote write/Collector
+### 12.4. Testing `remote_write`/Collector
 
-Nếu có remote_write hoặc Collector:
+If using `remote_write` or Collector:
 
-- Dùng backend test hoặc receiver giả để xác minh sample tới đích.
-- Tạo metric canary có tên/tag không nhạy cảm.
-- Xác nhận processor không drop metric được phép.
-- Xác nhận write_relabel không loại metric canary.
-- Kiểm tra exporter retry/error và queue không tăng liên tục.
-- Kiểm tra tenant/resource attributes ở backend đích.
+- Use a test backend or mock receiver to verify samples arrive at the destination.
+- Create a canary metric with non-sensitive names/tags.
+- Confirm processors do not drop permitted metrics.
+- Confirm `write_relabel` does not remove the canary metric.
+- Check exporter retries/errors and ensure queues do not grow continuously.
+- Check tenant/resource attributes at the destination backend.
 
-Không dùng raw query hoặc customer identifier làm canary label; canary phải là dữ liệu tổng hợp không nhạy cảm.
+Do not use raw queries or customer identifiers as canary labels; canaries must be non-sensitive synthetic data.
 
-## 13. Bảo mật khi mở endpoint metrics
+## 13. Security When Exposing Metrics Endpoints
 
-Metrics endpoint có thể tiết lộ tên service, backend, database, index/collection, môi trường, trạng thái lỗi và tải hệ thống. Không nên public endpoint chỉ để Prometheus scrape.
+Metrics endpoints can reveal service names, backends, databases, indexes/collections, environments, error states, and system load. Do not make endpoints public just for Prometheus to scrape.
 
-Áp dụng:
+Apply:
 
-- Chỉ cho phép scraper/collector được duyệt truy cập management port.
-- Dùng network policy, firewall hoặc private service.
-- Bảo vệ bằng authentication/TLS khi endpoint đi qua mạng không tin cậy.
-- Không expose env, configprops, heapdump hoặc mappings rộng rãi nếu không cần.
-- Không đưa raw query, document ID, tenant ID hoặc prompt vào metric labels.
-- Giới hạn cardinality và số series.
-- Theo dõi ai có thể truy cập Actuator và dashboard.
-- Dùng secret manager hoặc mounted secret file cho scrape credentials.
+- Allow only approved scrapers/collectors to reach the management port.
+- Use network policies, firewalls, or private services.
+- Protect with authentication/TLS when traffic crosses untrusted networks.
+- Do not expose `env`, `configprops`, `heapdump`, or `mappings` broadly unless needed.
+- Do not put raw queries, document IDs, tenant IDs, or prompts into metric labels.
+- Cap cardinality and series count.
+- Audit who can access Actuator and dashboards.
+- Use a secret manager or mounted secret files for scrape credentials.
 
-Nếu endpoint bị 403, không tắt toàn bộ Spring Security để giải quyết. Cấp quyền tối thiểu cho principal scraper trên đúng endpoint.
+If an endpoint returns 403, do not disable all of Spring Security to solve it. Grant least-privilege permissions to the scraper principal on that specific endpoint.
 
-## 14. Runbook theo từng kết quả kiểm tra
+## 14. Runbook by Inspection Result
 
-### Trường hợp A: Actuator JSON có meter, Prometheus endpoint không có
+### Case A: Actuator JSON Has the Meter, Prometheus Endpoint Does Not
 
-1. Xác nhận Prometheus registry implementation có trong runtime classpath.
-2. Kiểm tra endpoint prometheus có được expose không.
-3. Kiểm tra management port/base path/path mapping.
-4. Kiểm tra security response và content type.
-5. Nếu endpoint trả 200 nhưng thiếu meter, so sánh registry, meter filters và output naming.
+1. Confirm the Prometheus registry implementation is on the runtime classpath.
+2. Check whether the `prometheus` endpoint is exposed.
+3. Check management port/base path/path mapping.
+4. Check security responses and content type.
+5. If the endpoint returns 200 but misses the meter, compare registries, meter filters, and output naming.
 
-### Trường hợp B: Prometheus endpoint có metric, target DOWN
+### Case B: Prometheus Endpoint Has the Metric, Target Is DOWN
 
-1. Mở Targets và đọc last error.
-2. Kiểm tra port/path/scheme từ Prometheus network.
-3. Kiểm tra DNS, route, firewall, NetworkPolicy và service mesh.
-4. Kiểm tra TLS/auth/redirect.
-5. So sánh scrape timeout với response duration và server load.
+1. Open Targets and read the last error.
+2. Check port/path/scheme from the Prometheus network.
+3. Check DNS, routes, firewalls, NetworkPolicy, and service mesh.
+4. Check TLS/auth/redirects.
+5. Compare scrape timeout against response duration and server load.
 
-### Trường hợp C: Target UP nhưng metric không có trong local Prometheus
+### Case C: Target Is UP, Yet Metric Is Missing in Local Prometheus
 
-1. Query metric name thô trong endpoint response.
-2. Kiểm tra scrape_samples_scraped và scrape_samples_post_metric_relabeling.
-3. Kiểm tra metric_relabel_configs, sample/label limits.
-4. Kiểm tra đúng job/instance/labels và scrape time.
-5. Xác minh operation fixture đã chạy trước khi mong đợi timer series.
+1. Query the raw metric name in the endpoint response.
+2. Check `scrape_samples_scraped` and `scrape_samples_post_metric_relabeling`.
+3. Check `metric_relabel_configs` and sample/label limits.
+4. Check the exact job/instance/labels and scrape time.
+5. Verify the fixture operation ran before expecting timer series.
 
-### Trường hợp D: Local Prometheus có, remote backend không có
+### Case D: Local Prometheus Has It, Remote Backend Does Not
 
-1. Kiểm tra remote_write queue, retry, failure và dropped samples.
-2. Kiểm tra write_relabel_configs.
-3. Kiểm tra endpoint URL, tenant header, TLS/auth và rate limit.
-4. Kiểm tra backend nhận sample vào đúng tenant/project.
-5. Kiểm tra dashboard truy vấn đúng remote datasource.
+1. Check `remote_write` queue, retries, failures, and dropped samples.
+2. Check `write_relabel_configs`.
+3. Check endpoint URL, tenant header, TLS/auth, and rate limits.
+4. Verify the backend receives samples into the right tenant/project.
+5. Verify the dashboard queries the right remote datasource.
 
-### Trường hợp E: Collector nằm giữa ứng dụng và backend
+### Case E: Collector Sits Between Application and Backend
 
-1. Kiểm tra Prometheus receiver target và scrape error.
-2. Kiểm tra pipeline metrics có receiver, processor, exporter đúng.
-3. Kiểm tra filter/transform/metricstransform processors.
-4. Kiểm tra exporter queue, retry, auth và TLS.
-5. Kiểm tra Collector internal telemetry và backend ingestion.
+1. Check Prometheus receiver targets and scrape errors.
+2. Check that the `metrics` pipeline has the right receiver, processors, and exporter.
+3. Check `filter`/`transform`/`metricstransform` processors.
+4. Check exporter queue, retries, auth, and TLS.
+5. Check Collector internal telemetry and backend ingestion.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-1. **Cấu hình Prometheus scrape /actuator/metrics.** Đây là endpoint JSON, không phải Prometheus exposition.
-2. **Scrape nhầm application port.** Management endpoint có thể chạy ở port riêng.
-3. **Chỉ expose metrics mà quên prometheus.** Actuator metrics JSON không thay registry exporter.
-4. **Kiểm tra localhost rồi kết luận Prometheus truy cập được.** Network namespace và NetworkPolicy có thể khác.
-5. **Tắt security toàn bộ để sửa 401/403.** Cần quyền tối thiểu trên management endpoint.
-6. **Bỏ qua relabel_configs.** Target có thể bị loại trước khi scrape.
-7. **Bỏ qua metric_relabel_configs.** Target UP nhưng sample vẫn có thể bị drop.
-8. **Bỏ qua write_relabel_configs.** Local có metric nhưng remote backend không nhận.
-9. **Tăng sample_limit ngay khi scrape thất bại.** Có thể che vấn đề cardinality.
-10. **Coi target UP là mọi metric đều có.** UP chỉ nói scrape thành công, không xác nhận một metric cụ thể.
-11. **Coi scrape_samples_scraped là số series lưu cuối cùng.** Metric relabeling có thể làm số sample giảm.
-12. **Coi remote_write 2xx là dashboard chắc chắn có dữ liệu.** Backend tenant/query/time range vẫn có thể sai.
-13. **Khai receiver nhưng quên nối vào Collector pipeline.** Component không được tham chiếu sẽ không chạy.
-14. **Đọc metric Collector như metric ứng dụng.** Hai nhóm metric có scope khác nhau.
-15. **Không kiểm thử sau thay đổi port, path hoặc service labels.** Scrape target có thể mất sau deploy.
+1. **Configuring Prometheus to scrape `/actuator/metrics`.** This is a JSON endpoint, not Prometheus exposition.
+2. **Scraping the application port by mistake.** Management endpoints may run on a separate port.
+3. **Exposing only `metrics` and forgetting `prometheus`.** Actuator metrics JSON does not replace the registry exporter.
+4. **Testing `localhost` and concluding Prometheus can reach it.** Network namespaces and NetworkPolicy can differ.
+5. **Disabling security completely to fix 401/403.** Least-privilege permissions are needed on the management endpoint.
+6. **Overlooking `relabel_configs`.** Targets can be dropped before scraping.
+7. **Overlooking `metric_relabel_configs`.** The target is UP, yet samples can still be dropped.
+8. **Overlooking `write_relabel_configs`.** Local has metrics, yet the remote backend never receives them.
+9. **Increasing `sample_limit` immediately when scrapes fail.** This can mask cardinality issues.
+10. **Assuming target UP means every metric is present.** UP only means scraping succeeded, not that a specific metric exists.
+11. **Treating `scrape_samples_scraped` as the final stored series count.** Metric relabeling can reduce sample counts.
+12. **Treating `remote_write` 2xx as proof the dashboard definitely has data.** Backend tenant/query/time range can still be wrong.
+13. **Declaring a receiver and forgetting to wire it into the Collector pipeline.** Unreferenced components do not run.
+14. **Reading Collector metrics as application metrics.** The two metric groups have different scopes.
+15. **Failing to test after changing ports, paths, or service labels.** Scrape targets can disappear after deployment.
 
-## 16. Bài thực hành tự luyện
+## 16. Self-Practice Exercise
 
-**Bối cảnh:** Ứng dụng Spring AI có meter VectorStore trong /actuator/metrics. Prometheus target hiển thị UP nhưng dashboard không thấy db.vector.client.operation.
+**Scenario:** A Spring AI application has VectorStore meters in `/actuator/metrics`. The Prometheus target shows UP, yet the dashboard does not show `db.vector.client.operation`.
 
-Yêu cầu:
+Tasks:
 
-1. Gọi /actuator/metrics và ghi lại meter name thực tế.
-2. Gọi /actuator/prometheus, xác nhận HTTP status, content type và series.
-3. Kiểm tra management port, base path, path mapping và security.
-4. Từ Prometheus network, gọi endpoint bằng cùng scheme/port/path.
-5. Mở Targets, xác nhận labels, last scrape và scrape error.
-6. Query up, scrape_samples_scraped và scrape_samples_post_metric_relabeling.
-7. Đọc relabel_configs và metric_relabel_configs; xác định rule drop nếu có.
-8. Query metric thô trong Prometheus local.
-9. Nếu local có nhưng backend không có, kiểm tra write_relabel_configs và remote_write queue.
-10. Nếu dùng Collector, kiểm tra receiver, processor, exporter và pipeline metrics.
-11. Kiểm tra datasource, labels, query và time range của dashboard.
-12. Thêm HTTP smoke test và promtool check config vào quy trình CI.
+1. Call `/actuator/metrics` and record the actual meter name.
+2. Call `/actuator/prometheus`, and confirm HTTP status, content type, and series.
+3. Check management port, base path, path mapping, and security.
+4. From the Prometheus network, call the endpoint using the same scheme/port/path.
+5. Open Targets, and verify labels, last scrape, and scrape errors.
+6. Query `up`, `scrape_samples_scraped`, and `scrape_samples_post_metric_relabeling`.
+7. Read `relabel_configs` and `metric_relabel_configs`; identify drop rules if present.
+8. Query raw metrics in local Prometheus.
+9. If local has them but the backend does not, check `write_relabel_configs` and the `remote_write` queue.
+10. If using Collector, inspect receiver, processor, exporter, and pipeline metrics.
+11. Check the dashboard's datasource, labels, query, and time range.
+12. Add an HTTP smoke test and `promtool check config` to CI.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- /actuator/metrics và /actuator/prometheus khác nhau thế nào?
-- Vì sao target có thể UP nhưng metric cụ thể vẫn không tồn tại?
-- relabel_configs khác metric_relabel_configs ở thời điểm áp dụng nào?
-- write_relabel_configs tác động đến local TSDB hay remote_write?
-- Khi samples_scraped lớn hơn samples_post_metric_relabeling, nên kiểm tra gì?
-- Vì sao management port riêng dễ làm scrape nhầm target?
-- Khi Prometheus local có series nhưng backend trung tâm không có, chặng nào cần kiểm tra?
-- Một Collector receiver có chạy nếu không được khai báo trong pipeline không?
-- Vì sao scrape endpoint thành công từ laptop chưa đủ chứng minh Prometheus truy cập được?
-- Khi scrape timeout, có nên tăng timeout ngay không? Cần đo gì trước?
+- How do `/actuator/metrics` and `/actuator/prometheus` differ?
+- Why can a target be UP while a specific metric still does not exist?
+- At what stage does `relabel_configs` apply differently from `metric_relabel_configs`?
+- Does `write_relabel_configs` affect local TSDB or `remote_write`?
+- When `samples_scraped` is greater than `samples_post_metric_relabeling`, what should you inspect?
+- Why does a separate management port make it easy to scrape the wrong target?
+- When local Prometheus has series but the central backend does not, which hops must you inspect?
+- Does a Collector receiver run if it is not declared in a pipeline?
+- Why is a successful endpoint scrape from a laptop insufficient proof that Prometheus can reach it?
+- When a scrape times out, should you raise the timeout immediately? What should you measure first?
 
-## 17. Checklist triển khai
+## 17. Deployment Checklist
 
-- [ ] Meter xuất hiện trong Actuator và tên meter thực tế đã được xác minh.
-- [ ] Prometheus registry implementation có trong runtime khi cần Prometheus exposition.
-- [ ] Prometheus scrape đúng /actuator/prometheus, không dùng /actuator/metrics.
-- [ ] Management port, base path, context path, scheme và path mapping đã khớp.
-- [ ] Endpoint được expose và bảo vệ bằng quyền tối thiểu.
-- [ ] Endpoint được kiểm tra từ đúng network namespace của scraper.
-- [ ] Prometheus target được discovery và trạng thái UP.
-- [ ] Scrape errors, duration và sample counts được theo dõi.
-- [ ] relabel_configs không vô tình loại target hoặc sửa sai address/path.
-- [ ] metric_relabel_configs không drop metric cần thiết.
-- [ ] Sample/label/body limits phù hợp với cardinality và payload thực tế.
-- [ ] Prometheus local query thấy series trước khi điều tra remote backend.
-- [ ] write_relabel_configs, remote_write queue, auth, TLS và backend response được kiểm tra.
-- [ ] Nếu dùng Collector, receiver/processors/exporters được nối đúng pipeline metrics.
-- [ ] Dashboard dùng đúng datasource, metric name, labels và time range.
-- [ ] Có HTTP smoke test cho exposition endpoint.
-- [ ] Có promtool check config và test discovery sau thay đổi cấu hình.
-- [ ] Không đưa query, document, tenant ID hoặc secret vào metric labels.
+- [ ] Meters appear in Actuator and actual meter names are verified.
+- [ ] Prometheus registry implementation is present at runtime when Prometheus exposition is needed.
+- [ ] Prometheus scrapes `/actuator/prometheus`, not `/actuator/metrics`.
+- [ ] Management port, base path, context path, scheme, and path mapping match.
+- [ ] Endpoints are exposed and protected with least-privilege permissions.
+- [ ] Endpoints have been tested from the scraper's network namespace.
+- [ ] Prometheus targets are discovered and in UP state.
+- [ ] Scrape errors, duration, and sample counts are monitored.
+- [ ] `relabel_configs` does not accidentally drop targets or rewrite address/path incorrectly.
+- [ ] `metric_relabel_configs` does not drop required metrics.
+- [ ] Sample/label/body limits fit actual cardinality and payload size.
+- [ ] Local Prometheus queries return the series before investigating remote backends.
+- [ ] `write_relabel_configs`, `remote_write` queue, auth, TLS, and backend responses are verified.
+- [ ] If using Collector, receiver/processors/exporters are wired into the `metrics` pipeline.
+- [ ] Dashboards use the right datasource, metric name, labels, and time range.
+- [ ] HTTP smoke tests exist for the exposition endpoint.
+- [ ] `promtool check config` and discovery tests run after configuration changes.
+- [ ] Queries, documents, tenant IDs, or secrets are not placed into metric labels.
 
-## Tổng kết
+## Summary
 
-Khi meter đã có trong Actuator nhưng không tới hệ thu thập, hãy tách đường truyền thành các chặng: **MeterRegistry → Prometheus exposition → target discovery → scrape → local ingestion → remote_write/Collector → backend → dashboard**. /actuator/metrics là endpoint JSON để chẩn đoán meter trong process; Prometheus cần endpoint exposition phù hợp như /actuator/prometheus. Sai port, path, security, network hoặc service discovery có thể khiến target không scrape được. Ngược lại, target UP vẫn có thể không lưu metric do metric relabeling hoặc sample limits.
+When a meter already exists in Actuator yet does not reach the collection system, break the path into hops: **MeterRegistry → Prometheus exposition → target discovery → scrape → local ingestion → remote_write/Collector → backend → dashboard**. `/actuator/metrics` is a JSON endpoint for diagnosing in-process meters; Prometheus requires a proper exposition endpoint such as `/actuator/prometheus`. Wrong ports, paths, security, networking, or service discovery can prevent targets from being scraped. Conversely, an UP target can still fail to store metrics due to metric relabeling or sample limits.
 
-Nếu Prometheus local đã có series nhưng backend trung tâm không có, chuyển hướng điều tra sang remote_write, write relabeling, Collector processor/exporter và tenant/backend. Nếu backend có dữ liệu nhưng dashboard trống, kiểm tra datasource, label selector, metric name và time range. Dùng bằng chứng của từng chặng, canary metrics và integration smoke tests để xác định nơi dữ liệu bị mất, thay vì thay đổi registry hoặc nới lỏng bảo mật một cách thiếu căn cứ.
+If local Prometheus already has series while the central backend does not, shift investigation to `remote_write`, write relabeling, Collector processors/exporters, and tenant/backend configuration. If the backend has data yet the dashboard is empty, inspect datasource, label selectors, metric names, and time range. Use evidence at each hop, canary metrics, and integration smoke tests to locate where data is dropped rather than blindly changing registries or weakening security.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): management endpoints, exposure và path.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry và metrics endpoint.
-- [Micrometer — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): PrometheusMeterRegistry và exposition.
-- [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/): scrape_configs, relabeling và remote_write.
-- [Prometheus — Targets](https://prometheus.io/docs/concepts/jobs_instances/): jobs, instances và scrape target.
-- [Prometheus — Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): mô hình scrape target.
-- [Prometheus — Relabeling](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#relabel_config): target, metric và write relabeling.
-- [Prometheus — Remote Write](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#remote_write): cấu hình gửi samples tới remote storage.
-- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters và pipelines.
-- [Prometheus Operator — API](https://prometheus-operator.dev/docs/api-reference/api/): Prometheus, ServiceMonitor và PodMonitor.
-- [Prometheus — promtool](https://prometheus.io/docs/prometheus/latest/command-line/promtool/): kiểm tra cấu hình và công cụ chẩn đoán.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): management endpoints, exposure, and paths.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registries and the metrics endpoint.
+- [Micrometer — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): PrometheusMeterRegistry and exposition.
+- [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/): `scrape_configs`, relabeling, and `remote_write`.
+- [Prometheus — Targets](https://prometheus.io/docs/concepts/jobs_instances/): jobs, instances, and scrape targets.
+- [Prometheus — Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): scrape target model.
+- [Prometheus — Relabeling](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#relabel_config): target, metric, and write relabeling.
+- [Prometheus — Remote Write](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#remote_write): configuring sample delivery to remote storage.
+- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters, and pipelines.
+- [Prometheus Operator — API](https://prometheus-operator.dev/docs/api-reference/api/): Prometheus, ServiceMonitor, and PodMonitor.
+- [Prometheus — promtool](https://prometheus.io/docs/prometheus/latest/command-line/promtool/): configuration validation and diagnostic tools.

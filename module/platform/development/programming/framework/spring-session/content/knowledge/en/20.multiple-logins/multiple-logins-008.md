@@ -1,33 +1,33 @@
-# Đăng nhập đồng thời và giới hạn bảo đảm khi nhiều nút cùng xử lý
+# Concurrent Logins and Enforcement Guarantees Across Multiple Nodes
 
-Spring Security có cơ chế giới hạn số phiên đăng nhập qua `maximumSessions` và `SessionRegistry`. Khi kết hợp với Spring Session, `SpringSessionBackedSessionRegistry` có thể tra cứu các session theo principal trong Redis hoặc JDBC dùng chung. Cách này giúp nhiều instance nhìn thấy trạng thái phiên của nhau, nhưng thao tác “đếm phiên hiện có rồi đăng ký phiên mới” vẫn là một chuỗi đọc và ghi có thể xảy ra đồng thời trên nhiều node.
+Spring Security provides a mechanism to limit login session counts via `maximumSessions` and `SessionRegistry`. When combined with Spring Session, `SpringSessionBackedSessionRegistry` can look up sessions by principal in a shared Redis or JDBC store. This lets multiple instances see each other's session state, yet the "count existing sessions then register a new session" operation remains a read-then-write sequence that can execute concurrently on multiple nodes.
 
-Nếu hai lần đăng nhập cùng principal đến hai instance gần như cùng lúc, cả hai có thể cùng đọc thấy còn chỗ trước khi một phiên mới được ghi vào repository. Vì vậy, `maximumSessions(1)` hữu ích cho chính sách phiên thông thường nhưng không tự tạo ra bảo đảm nguyên tử toàn cụm. Khi nghiệp vụ yêu cầu giới hạn cứng, cần một điểm điều phối tập trung có thao tác admission nguyên tử theo principal, cùng quy tắc đồng bộ với vòng đời Spring Session.
+If two logins for the same principal arrive at two instances almost simultaneously, both may read available capacity before either new session is written to the repository. Therefore, `maximumSessions(1)` is useful for standard session policies, but does not automatically create a cluster-wide atomic guarantee. When business rules require a hard limit, a centralized coordination point with an atomic per-principal admission operation is needed, along with synchronization rules tied to the Spring Session lifecycle.
 
-## 1. Xác định chính xác giới hạn cần bảo đảm
+## 1. Defining precisely what limit must be guaranteed
 
-Trước khi thiết kế, cần xác định “số phiên đang hoạt động” nghĩa là gì. Có thể tính:
-- Các session đã đăng nhập và còn trong thời hạn idle.
-- Các session đã được cấp slot admission và chưa bị thu hồi.
-- Các session có thể thực hiện request được bảo vệ tại thời điểm kiểm tra.
-- Các thiết bị đang kết nối, bao gồm cả WebSocket, nếu sản phẩm muốn tính chúng vào cùng giới hạn.
+Before designing, define what "active session count" means. It could count:
+- Logged-in sessions still within their idle timeout.
+- Sessions granted an admission slot and not yet revoked.
+- Sessions able to execute protected requests at check time.
+- Connected devices, including WebSockets, if the product counts them under the same limit.
 
-Các định nghĩa này không hoàn toàn giống nhau. Một bản ghi session có thể còn trong Redis/JDBC sau khi hết hạn logic; một thiết bị có thể giữ socket mở sau logout cho đến khi event đóng kết nối được xử lý; một admission reservation có thể tồn tại tạm thời khi session chưa được lưu thành công.
+These definitions are not completely identical. A session record may remain in Redis/JDBC after logical expiration; a device may keep a socket open after logout until the close event is processed; an admission reservation may temporarily exist before the session is successfully saved.
 
-Một invariant rõ ràng có thể là:
+A clear invariant can be:
 
 ```text
-Với mọi principal P:
-Số admission slot ACTIVE của P không vượt quá MAX_SESSIONS(P).
+For every principal P:
+The number of ACTIVE admission slots for P does not exceed MAX_SESSIONS(P).
 ```
 
-Nếu mục tiêu là giới hạn số session thực sự được phép truy cập, mỗi request cần xác nhận session ID còn giữ slot ACTIVE. Khi thay phiên cũ bằng phiên mới, slot cũ phải bị thu hồi theo một cơ chế mà mọi node có thể quan sát trước khi tiếp tục cho phép request của phiên đó.
+If the goal is to limit the number of sessions actually permitted access, every request must verify that the session ID still holds an ACTIVE slot. When replacing an old session with a new one, the old slot must be revoked via a mechanism observable by all nodes before continuing to allow requests from that session.
 
-Không nên dùng từ “bảo đảm tuyệt đối” nếu chưa xác định cả hành vi khi kho dữ liệu mất kết nối, failover, event bị trễ và ứng dụng không thể kiểm tra trạng thái admission.
+Do not use the phrase "absolute guarantee" without also specifying behavior when the datastore loses connectivity, fails over, events are delayed, and the application cannot verify admission state.
 
-## 2. Vì sao maximumSessions chưa phải thao tác nguyên tử?
+## 2. Why is maximumSessions not yet an atomic operation?
 
-Cấu hình Spring Security phổ biến:
+Common Spring Security configuration:
 
 ```java
 http.sessionManagement(session -> session
@@ -36,67 +36,67 @@ http.sessionManagement(session -> session
         .sessionRegistry(sessionRegistry));
 ```
 
-Khi đăng nhập, cơ chế concurrency control thường cần:
-1. Lấy principal đã xác thực.
-2. Tra cứu các session hiện tại của principal.
-3. So sánh số phiên với giới hạn.
-4. Từ chối đăng nhập mới hoặc đánh dấu một phiên cũ hết hạn.
-5. Đăng ký hoặc lưu phiên mới.
+On login, the concurrency control mechanism typically needs to:
+1. Obtain the authenticated principal.
+2. Query the principal's current sessions.
+3. Compare session count against the limit.
+4. Reject the new login or mark an old session expired.
+5. Register or save the new session.
 
-Đây là logic kiểm tra rồi cập nhật. Nếu hai request cùng thực hiện bước 2 trước khi bất kỳ request nào hoàn tất bước 4–5, cả hai đều có thể nhìn thấy cùng một trạng thái cũ.
+This is check-then-update logic. If two requests both execute step 2 before either completes steps 4–5, both may observe the same stale state.
 
-Ví dụ với giới hạn một phiên:
+Example with a one-session limit:
 
 ```mermaid
 sequenceDiagram
     participant A as Node A
     participant B as Node B
     participant R as Shared session repository
-    A->>R: Tìm session của user-42
-    B->>R: Tìm session của user-42
-    R-->>A: 0 session
-    R-->>B: 0 session
-    A->>R: Lưu session A
-    B->>R: Lưu session B
-    Note over A,B: Cả hai đã qua bước kiểm tra
+    A->>R: Find sessions for user-42
+    B->>R: Find sessions for user-42
+    R-->>A: 0 sessions
+    R-->>B: 0 sessions
+    A->>R: Save session A
+    B->>R: Save session B
+    Note over A,B: Both passed the check
 ```
 
-Repository dùng chung giúp hai node đọc cùng dữ liệu, nhưng không tự gộp các bước tra cứu và đăng ký thành một giao dịch nguyên tử. Đây là race condition kiểu check-then-act.
+A shared repository lets two nodes read the same data, but does not automatically combine lookup and registration into an atomic transaction. This is a check-then-act race condition.
 
-## 3. Vai trò và giới hạn của SpringSessionBackedSessionRegistry
+## 3. Role and limitations of SpringSessionBackedSessionRegistry
 
-`SpringSessionBackedSessionRegistry` kết nối Spring Security `SessionRegistry` với `FindByIndexNameSessionRepository`. Nó hỗ trợ tìm session theo principal index, nhờ đó node A có thể thấy session được tạo bởi node B.
+`SpringSessionBackedSessionRegistry` connects Spring Security's `SessionRegistry` with `FindByIndexNameSessionRepository`. It supports finding sessions by principal index, enabling node A to see sessions created by node B.
 
-Để sử dụng, repository phải hỗ trợ principal index, ví dụ:
+To use it, the repository must support principal indexing, for example:
 - `RedisIndexedSessionRepository`.
 - `JdbcIndexedSessionRepository`.
-- Repository indexed khác có triển khai đúng contract.
+- Another indexed repository implementing the required contract.
 
-Repository chỉ lưu session theo ID mà không có principal index không đủ để registry này truy vấn các phiên theo người dùng. Tên principal cần ổn định giữa các lần đăng nhập và mọi instance phải dùng cùng cách lập chỉ mục.
+A repository that only stores sessions by ID without a principal index is insufficient for this registry to query sessions by user. The principal name must remain stable across logins and all instances must use the same indexing scheme.
 
-Registry backed by repository giải quyết vấn đề trạng thái cục bộ theo JVM. Nó không tự thêm distributed lock, transaction bao trùm toàn bộ đăng nhập hoặc compare-and-set nguyên tử cho số phiên. Vì thế, nó là nền tảng cần thiết cho concurrency control chia sẻ, nhưng chưa phải bộ điều phối giới hạn cứng dưới tải đồng thời.
+A repository-backed registry solves the per-JVM local-state problem. It does not automatically add a distributed lock, a transaction spanning the entire login, or an atomic compare-and-set on session counts. Therefore, it is a necessary foundation for shared concurrency control, but not yet a hard-limit coordinator under concurrent load.
 
-## 4. Những điều không tạo ra bảo đảm toàn cụm
+## 4. Things that do not create cluster-wide guarantees
 
-Một số biện pháp thường được nhầm là đủ:
+Several measures are often mistaken as sufficient:
 
-| Biện pháp | Vì sao chưa đủ |
+| Measure | Why it is insufficient |
 |---|---|
-| Dùng chung Redis hoặc JDBC | Cùng kho dữ liệu không đồng nghĩa chuỗi đọc/ghi là nguyên tử |
-| Sticky session ở load balancer | Hai thiết bị hoặc request đăng nhập vẫn có thể vào hai node khác nhau |
-| `synchronized` trong Java | Chỉ khóa thread trong một JVM, không khóa node khác |
-| `SessionRegistryImpl` | Registry giữ map cục bộ theo instance |
-| Chỉ tăng tần suất cleanup | Cleanup dọn dữ liệu cũ, không tuần tự hóa admission |
-| Dựa vào event logout/expire | Event có thể đến trễ hoặc được xử lý sau quyết định login mới |
-| Đọc số session rồi insert | Vẫn có race nếu hai transaction cùng đọc trước khi insert |
+| Sharing Redis or JDBC | Sharing a datastore does not mean read/write sequences are atomic |
+| Sticky sessions at the load balancer | Two devices or login requests can still hit two different nodes |
+| `synchronized` in Java | Only locks threads within one JVM, not other nodes |
+| `SessionRegistryImpl` | Registry keeps a local map per instance |
+| Merely increasing cleanup frequency | Cleanup purges old data; it does not serialize admission |
+| Relying on logout/expire events | Events may arrive late or be processed after a new login decision |
+| Reading session count then inserting | Still races if two transactions read before either inserts |
 
-Cần một cơ chế điều phối có điểm đồng bộ dùng chung cho tất cả node và được gọi bởi mọi đường đăng nhập.
+A coordination mechanism with a shared synchronization point used by all nodes and invoked by every login path is required.
 
-## 5. Mô hình admission-control tập trung
+## 5. Centralized admission-control model
 
-Admission-control là thành phần quyết định một principal có được cấp thêm một phiên hay không. Nó nhận principal, session ID mới, giới hạn và thông tin thời hạn; sau đó thực hiện một thao tác nguyên tử trên kho điều phối.
+Admission-control is the component that decides whether a principal can be granted another session. It accepts the principal, new session ID, limit, and expiration info; then it executes an atomic operation on the coordination store.
 
-Một giao diện khái quát:
+A conceptual interface:
 
 ```java
 public interface LoginAdmissionService {
@@ -118,13 +118,13 @@ public interface LoginAdmissionService {
 }
 ```
 
-`AdmissionResult` có thể biểu diễn được chấp nhận, vượt giới hạn, phiên cũ bị thay thế hoặc lỗi điều phối. Giao diện là ví dụ thiết kế; ứng dụng cần triển khai trên một kho dữ liệu có semantics nguyên tử phù hợp.
+`AdmissionResult` can represent accepted, limit exceeded, old session replaced, or coordination error. The interface is a design example; the application must implement it on a datastore with suitable atomic semantics.
 
-Điểm quan trọng là mọi instance phải gọi cùng dịch vụ admission. Không để một số đường đăng nhập dùng `maximumSessions` cục bộ, trong khi đường OAuth2, remember-me hoặc API login khác bỏ qua admission-control.
+Crucially, every instance must call the same admission service. Do not let some login paths use local `maximumSessions` while OAuth2, remember-me, or other API login paths bypass admission-control.
 
-## 6. Thiết kế bảng admission trong cơ sở dữ liệu quan hệ
+## 6. Designing admission tables in a relational database
 
-Với relational database, có thể lưu một hàng khóa theo principal và các slot phiên. Ví dụ schema khái quát:
+With a relational database, you can store a lock row per principal and session slots. Conceptual schema example:
 
 ```sql
 CREATE TABLE LOGIN_ADMISSION_GUARD (
@@ -149,24 +149,24 @@ CREATE INDEX IDX_LOGIN_ADMISSION_EXPIRY
     ON LOGIN_ADMISSION_SLOT (EXPIRES_AT);
 ```
 
-Mỗi principal có một guard row để tuần tự hóa quyết định. Mỗi slot đại diện cho một phiên được phép. Với giới hạn N, hệ thống không cấp quá N slot cho principal đó.
+Each principal has a guard row to serialize decisions. Each slot represents a permitted session. With a limit of N, the system grants no more than N slots for that principal.
 
-Schema cần điều chỉnh kiểu timestamp, độ dài key và cú pháp theo DBMS. Nếu một session ID có thể xuất hiện ở nhiều môi trường hoặc tenant, unique key nên bao gồm namespace hoặc tenant key để tránh va chạm.
+The schema must adjust timestamp types, key lengths, and syntax per DBMS. If a session ID could appear across multiple environments or tenants, the unique key should include namespace or tenant key to prevent collisions.
 
-## 7. Cấp slot trong một transaction có khóa
+## 7. Granting a slot in a locked transaction
 
-Một transaction admission có thể thực hiện theo trình tự:
+An admission transaction can execute in the following sequence:
 
-1. Tạo guard row nếu chưa tồn tại.
-2. Khóa guard row của principal bằng `SELECT ... FOR UPDATE`.
-3. Xóa hoặc giải phóng các slot đã hết hạn theo thời gian của database.
-4. Kiểm tra session ID này đã được cấp slot chưa để thao tác có tính idempotent.
-5. Đếm slot ACTIVE còn hiệu lực.
-6. Nếu số slot nhỏ hơn giới hạn, cấp slot trống và commit.
-7. Nếu đã đạt giới hạn, từ chối hoặc thu hồi slot được chọn theo chính sách.
-8. Ghi audit/outbox trong cùng transaction nếu cần phát sự kiện.
+1. Create the guard row if it does not exist.
+2. Lock the principal's guard row with `SELECT ... FOR UPDATE`.
+3. Delete or release expired slots according to database time.
+4. Check whether this session ID already holds a slot so the operation is idempotent.
+5. Count remaining valid ACTIVE slots.
+6. If the slot count is below the limit, grant an open slot and commit.
+7. If the limit is reached, reject or revoke a selected slot per policy.
+8. Write an audit/outbox record in the same transaction if events must be emitted.
 
-Ví dụ SQL minh họa bước khóa:
+Illustrative SQL for the locking step:
 
 ```sql
 INSERT INTO LOGIN_ADMISSION_GUARD (PRINCIPAL_KEY, UPDATED_AT)
@@ -179,30 +179,30 @@ WHERE PRINCIPAL_KEY = :principal
 FOR UPDATE;
 ```
 
-`ON CONFLICT` là cú pháp PostgreSQL; DBMS khác có thể cần câu lệnh upsert tương ứng. Sau khi guard row bị khóa, các transaction khác xử lý cùng principal phải chờ. Các principal khác nhau vẫn có thể được xử lý song song.
+`ON CONFLICT` is PostgreSQL syntax; other DBMSs may require an equivalent upsert statement. Once the guard row is locked, other transactions handling the same principal must wait. Different principals can still be processed in parallel.
 
-Nếu có N slot được tạo sẵn cho mỗi principal, transaction có thể khóa slot trống và cập nhật một slot. Nếu dùng bảng động, transaction khóa guard row rồi đếm và insert. Unique constraint là lớp bảo vệ bổ sung, nhưng không thay thế khóa/transaction đúng cách khi điều kiện là giới hạn lớn hơn một.
+If N pre-created slots exist per principal, the transaction can lock an open slot and update one slot. If using a dynamic table, the transaction locks the guard row, then counts and inserts. A unique constraint is an extra safeguard, but does not replace proper locking/transactions when the condition is a limit greater than one.
 
-## 8. Từ chối hay thay thế phiên cũ
+## 8. Rejecting or replacing old sessions
 
-Khi đã đạt giới hạn, chính sách cần rõ ràng:
+When the limit is reached, the policy must be explicit:
 
-| Chính sách | Hành vi admission | Tác động |
+| Policy | Admission behavior | Impact |
 |---|---|---|
-| Reject new login | Không cấp slot mới | Phiên hiện tại tiếp tục hoạt động |
-| Replace oldest | Thu hồi slot cũ nhất rồi cấp slot mới trong cùng transaction | Phiên cũ phải bị từ chối ở request tiếp theo |
-| Replace least recently active | Chọn phiên có activity cũ nhất | Cần dữ liệu last activity đáng tin cậy và được cập nhật nhất quán |
-| Admin revoke | Thu hồi slot theo lệnh quản trị | Cần audit và xác thực quyền quản trị |
+| Reject new login | Do not grant a new slot | Existing sessions continue operating |
+| Replace oldest | Revoke the oldest slot and grant a new slot in the same transaction | Old session must be rejected on its next request |
+| Replace least recently active | Pick the session with the oldest activity | Requires reliable last-activity data updated consistently |
+| Admin revoke | Revoke slot on administrative command | Requires auditing and admin authorization checks |
 
-Nếu thay phiên cũ, hãy đánh dấu slot cũ REVOKED hoặc xóa slot trong cùng transaction cấp slot mới. Sau đó phát lệnh invalidate session tương ứng qua outbox hoặc cơ chế đáng tin cậy.
+When replacing an old session, mark the old slot REVOKED or delete it in the same transaction that grants the new slot. Then emit the corresponding session invalidation command via an outbox or reliable mechanism.
 
-Nếu chỉ xóa session khỏi Redis/JDBC sau khi transaction admission commit, có một khoảng thời gian session cũ vẫn có thể được repository đọc. Để bảo đảm quyền truy cập, request được bảo vệ phải kiểm tra slot admission còn ACTIVE hoặc có cơ chế fencing tương đương. Việc đóng socket và xóa session vật lý là bước dọn vòng đời; quyết định cho phép request phải dựa trên trạng thái admission có thẩm quyền.
+If the session is only deleted from Redis/JDBC after the admission transaction commits, there is a window during which the old session can still be read by the repository. To guarantee access enforcement, protected requests must check that the admission slot is still ACTIVE or have an equivalent fencing mechanism. Closing sockets and deleting physical sessions are lifecycle cleanup steps; request authorization decisions must rely on the authoritative admission state.
 
-## 9. Gắn admission-control vào luồng xác thực Spring Security
+## 9. Hooking admission-control into the Spring Security authentication flow
 
-Trong Servlet, `SessionAuthenticationStrategy` là extension point phù hợp để áp dụng chính sách sau khi xác thực thành công. Một strategy tùy chỉnh có thể lấy principal đã xác thực và session ID cuối cùng, rồi gọi `LoginAdmissionService`.
+In Servlet applications, `SessionAuthenticationStrategy` is an appropriate extension point for enforcing policy after authentication succeeds. A custom strategy can obtain the authenticated principal and final session ID, then call `LoginAdmissionService`.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 public final class AdmissionSessionAuthenticationStrategy
@@ -241,53 +241,53 @@ public final class AdmissionSessionAuthenticationStrategy
 }
 ```
 
-Đây là khung minh họa; hàm tính thời hạn, xử lý replace và ánh xạ lỗi cần được triển khai theo chính sách ứng dụng. Nếu dùng session fixation protection, admission phải gắn với session ID sau khi ID đã được thay đổi. Cấu hình thứ tự `SessionAuthenticationStrategy` trong `CompositeSessionAuthenticationStrategy` cần được kiểm tra theo phiên bản Spring Security.
+This is an illustrative skeleton; expiry calculation, replacement handling, and error mapping must be implemented per application policy. When using session fixation protection, admission must bind to the session ID after it has been rotated. Ordering of `SessionAuthenticationStrategy` inside `CompositeSessionAuthenticationStrategy` must be verified per Spring Security version.
 
-Không gọi admission trước khi biết session ID cuối cùng rồi sau đó để session fixation đổi ID mà không cập nhật slot. Khi đổi ID, cần chuyển slot một cách nguyên tử hoặc thu hồi ID cũ và cấp lại cho ID mới.
+Do not invoke admission before knowing the final session ID and then allow session fixation to change the ID without updating the slot. On ID change, transfer the slot atomically or revoke the old ID and reissue for the new ID.
 
-Mọi cơ chế đăng nhập phải đi qua cùng điểm admission: form login, OAuth2 login, SAML, remember-me, custom authentication filter và endpoint đăng nhập riêng. Nếu một đường xác thực bỏ qua strategy, giới hạn không còn được bảo đảm.
+Every login mechanism must go through the same admission point: form login, OAuth2 login, SAML, remember-me, custom authentication filters, and dedicated login endpoints. If any authentication path bypasses the strategy, the limit is no longer guaranteed.
 
-## 10. Đồng bộ slot với vòng đời Spring Session
+## 10. Synchronizing slots with the Spring Session lifecycle
 
-Admission record không tự biến mất khi session Redis/JDBC bị xóa. Cần đồng bộ các sự kiện:
+Admission records do not automatically vanish when a Redis/JDBC session is deleted. Events must be synchronized:
 
-- Khi session được tạo và lưu thành công, reservation chuyển sang ACTIVE.
-- Khi logout hoặc session bị xóa, slot chuyển sang REVOKED hoặc được xóa.
-- Khi session hết hạn, slot phải hết hạn hoặc được thu hồi.
-- Khi session ID thay đổi, slot phải được chuyển sang ID mới.
-- Khi request hợp lệ cập nhật idle timeout, thời hạn admission phải được gia hạn tương ứng.
+- When a session is created and saved successfully, the reservation transitions to ACTIVE.
+- On logout or session deletion, the slot transitions to REVOKED or is deleted.
+- When a session expires, the slot must expire or be revoked.
+- When the session ID changes, the slot must be migrated to the new ID.
+- When a valid request refreshes the idle timeout, the admission expiration must be extended accordingly.
 
-Spring Session phát các sự kiện vòng đời như session created, deleted hoặc expired tùy repository và cấu hình. Listener có thể cập nhật admission store, nhưng event handler cần idempotent vì sự kiện có thể được retry hoặc đến trễ. Với Redis, cần cấu hình keyspace notifications và hiểu độ trễ expiration; với JDBC, cleanup task có thể chạy theo lịch.
+Spring Session emits lifecycle events such as session created, deleted, or expired depending on the repository and configuration. Listeners can update the admission store, yet event handlers must be idempotent because events may be retried or arrive late. With Redis, configure keyspace notifications and understand expiration lag; with JDBC, cleanup tasks may run on a schedule.
 
-Một mô hình bền vững có thể dùng trạng thái `PENDING` trước khi session được lưu, sau đó xác nhận `ACTIVE` khi repository xác nhận session đã tồn tại. Nếu request thất bại giữa hai bước, reservation pending cần TTL ngắn và sweeper để thu hồi. Reservation pending vẫn phải được tính vào giới hạn để hai login đồng thời không cùng chiếm slot cuối.
+A resilient design can use a `PENDING` state before the session is saved, then confirm `ACTIVE` once the repository confirms the session exists. If the request fails between those two steps, pending reservations need a short TTL and a sweeper to reclaim them. Pending reservations must still count toward the limit so two concurrent logins cannot both claim the last slot.
 
-## 11. Gia hạn slot theo idle timeout
+## 11. Extending slots with idle timeouts
 
-Nếu slot admission có `EXPIRES_AT`, nó phải phản ánh thời hạn session thực tế. Nếu chỉ đặt expiry một lần lúc login, một người dùng đang hoạt động có thể mất slot dù session vẫn được gia hạn.
+If an admission slot has `EXPIRES_AT`, it must reflect the actual session lifetime. If expiry is only set once at login, an active user could lose their slot even while their session keeps being renewed.
 
-Có hai chiến lược:
+There are two strategies:
 
-**Gia hạn theo hoạt động:** mỗi request được xác thực cập nhật `lastAccessedTime` và đồng thời gia hạn slot admission theo idle timeout. Việc cập nhật nên dùng thời gian từ cùng nguồn đáng tin cậy hoặc một quy tắc nhất quán.
+**Extend on activity:** every authenticated request updates `lastAccessedTime` and concurrently extends the admission slot per the idle timeout. Updates should use timestamps from the same trusted source or a consistent rule.
 
-**Slot không tự hết hạn, có reconciliation:** giữ slot đến khi nhận sự kiện logout/expire và chạy tác vụ đối soát định kỳ với repository session. Cách này tránh slot hết hạn sớm nhưng event bị mất có thể làm slot cũ tồn tại và từ chối login mới lâu hơn.
+**Non-expiring slots with reconciliation:** hold the slot until receiving a logout/expire event and run a periodic reconciliation task against the session repository. This avoids premature slot expiration, yet lost events can leave old slots lingering and rejecting new logins longer.
 
-Nhiều hệ thống kết hợp cả hai: slot có lease dài hơn idle timeout một khoảng grace, được refresh theo request; sweeper kiểm tra session repository để loại bỏ reservation mồ côi. Không dùng TTL ngắn hơn session timeout nếu không thể bảo đảm refresh slot ở mọi request gia hạn session.
+Many systems combine both: slots carry a lease slightly longer than the idle timeout by a grace period, refreshed on requests; a sweeper checks the session repository to purge orphaned reservations. Do not use a TTL shorter than the session timeout unless you can guarantee slot refresh on every request that extends the session.
 
-## 12. Redis Lua script cho admission nguyên tử
+## 12. Redis Lua script for atomic admission
 
-Nếu dùng Redis làm admission store, một Lua script có thể thực hiện prune, đếm và cấp slot trong một thao tác nguyên tử trên Redis primary.
+If using Redis as the admission store, a Lua script can perform pruning, counting, and slot granting in one atomic operation on the Redis primary.
 
-Ví dụ cấu trúc:
-- Một sorted set lưu session ID theo principal.
-- Score là thời điểm hết hạn admission.
-- Script dùng `TIME` của Redis để lấy thời gian hiện tại.
-- Script xóa member hết hạn.
-- Script kiểm tra session ID đã tồn tại chưa.
-- Script so sánh số member với giới hạn.
-- Nếu còn chỗ, script thêm session ID mới với expiry.
-- Nếu hết chỗ, script trả kết quả reject hoặc thay thế member theo chính sách.
+Example structure:
+- A sorted set storing session IDs per principal.
+- Score is the admission expiration timestamp.
+- Script calls Redis `TIME` to get the current time.
+- Script removes expired members.
+- Script checks whether the session ID already exists.
+- Script compares member count against the limit.
+- If capacity remains, script adds the new session ID with its expiry.
+- If capacity is full, script returns a rejection result or replaces a member per policy.
 
-Mã giả Lua:
+Lua pseudocode:
 
 ```lua
 local now = redis.call('TIME')
@@ -296,7 +296,7 @@ local nowMs = now[1] * 1000 + math.floor(now[2] / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs)
 
 if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
-    return 1 -- idempotent: slot đã tồn tại
+    return 1 -- idempotent: slot already exists
 end
 
 local count = redis.call('ZCARD', KEYS[1])
@@ -310,170 +310,169 @@ redis.call('ZADD', KEYS[1], tonumber(ARGV[3]), ARGV[1])
 return 1
 ```
 
-Đây là mã khung, cần bổ sung kiểm tra tham số, refresh, revoke, thay thế slot, TTL cho key và xử lý lỗi. Với Redis Cluster, các key mà một script truy cập phải nằm trong cùng hash slot; có thể dùng hash tag theo principal, ví dụ `login-admission:{user-42}`.
+This is skeleton code; parameter validation, refresh, revoke, slot replacement, key TTL, and error handling must be added. With Redis Cluster, keys accessed by one script must reside in the same hash slot; use a hash tag by principal, such as `login-admission:{user-42}`.
 
-Lua script nguyên tử trên một primary giúp tránh hai node cùng vượt qua bước đếm/cấp slot. Tuy nhiên, không nên diễn giải điều đó thành bảo đảm không mất dữ liệu dưới mọi sự cố. Redis replication/failover có thể có semantics khác với một database giao dịch đồng bộ; nếu write đã được xác nhận nhưng bị mất khi failover, slot admission có thể bị lùi trạng thái. Hãy đánh giá durability, persistence, replication và failover của cấu hình Redis thực tế.
+An atomic Lua script on a single primary avoids two nodes both passing the count/grant step. However, do not interpret that as a zero-data-loss guarantee under all failures. Redis replication/failover can have different semantics from a synchronous transactional database; if an acknowledged write is lost during failover, admission slot state can roll back. Evaluate durability, persistence, replication, and failover of your actual Redis setup.
 
-## 13. Distributed lock: dùng đúng và hiểu giới hạn
+## 13. Distributed locks: proper usage and understanding limitations
 
-Một cách khác là khóa theo principal trước khi kiểm tra registry và đăng ký phiên. Khóa có thể được triển khai bằng database advisory lock hoặc Redis lock có token ngẫu nhiên và TTL.
+Another approach is locking by principal before checking the registry and registering the session. Locks can be implemented via database advisory locks or Redis locks with a random token and TTL.
 
-Quy trình:
-1. Lấy lock theo principal.
-2. Đọc trạng thái session và admission.
-3. Quyết định reject hoặc thay thế.
-4. Ghi trạng thái admission.
-5. Chờ bước lưu session cần thiết được xác nhận hoặc để reservation làm nguồn sự thật.
-6. Nhả lock bằng thao tác compare-and-delete để chỉ chủ sở hữu token mới được xóa lock.
+Workflow:
+1. Acquire lock by principal.
+2. Read session and admission state.
+3. Decide whether to reject or replace.
+4. Write admission state.
+5. Wait for the required session save step to confirm, or treat the reservation as the source of truth.
+6. Release the lock via compare-and-delete so only the token owner can delete the lock.
 
-Không dùng `SET key value NX EX` rồi `DEL key` vô điều kiện. Nếu lock hết TTL và được node khác lấy lại, node cũ có thể xóa nhầm lock của node mới. Cần token ownership và cơ chế fencing nếu công việc có thể chạy lâu hơn lease.
+Never use `SET key value NX EX` followed by an unconditional `DEL key`. If the lock TTL expires and another node acquires it, the old node could accidentally delete the new node's lock. Token ownership and fencing mechanisms are needed if work can outlast the lease.
 
-Distributed lock đơn thuần cũng không thay thế admission record. Nếu khóa được nhả trước khi session mới xuất hiện trong repository, login tiếp theo có thể vẫn đọc trạng thái cũ. Hãy giữ reservation nguyên tử làm trạng thái điều phối, hoặc chỉ nhả lock sau khi điểm commit mà toàn cụm nhìn thấy đã hoàn tất.
+A distributed lock alone does not replace an admission record either. If the lock is released before the new session appears in the repository, the next login may still read stale state. Keep an atomic reservation as the coordination state, or release the lock only after the cluster-visible commit point has completed.
 
-## 14. Fencing token và tác vụ chạy quá thời hạn lock
+## 14. Fencing tokens and tasks outliving lock leases
 
-Lease lock có thể hết hạn khi node đang bị pause, GC dài hoặc database chậm. Node khác có thể lấy lock mới và hoàn thành admission. Sau đó node cũ tỉnh lại và tiếp tục ghi dữ liệu dựa trên quyền sở hữu lock đã hết hạn.
+A lock lease can expire while a node is paused, undergoes a long GC pause, or experiences a slow database. Another node may acquire a new lock and complete admission. Later, the old node wakes up and continues writing data based on expired lock ownership.
 
-Fencing token là số thứ tự tăng đơn điệu được cấp mỗi lần lấy lock. Kho dữ liệu nhận thao tác chỉ chấp nhận token lớn hơn hoặc bằng token mới nhất đã ghi nhận. Nhờ đó, một worker cũ với token thấp không thể ghi đè quyết định mới.
+A fencing token is a monotonically increasing sequence number issued each time a lock is acquired. The datastore receiving operations only accepts tokens greater than or equal to the latest recorded token. Thus, an old worker with a lower token cannot overwrite a newer decision.
 
-Nếu dùng Redis lock mà không có fencing ở nơi lưu trạng thái admission, token chỉ là metadata và không tự ngăn stale worker. Cần đưa token vào câu lệnh cập nhật có điều kiện hoặc dùng database row version để từ chối ghi cũ.
+If using a Redis lock without fencing at the store holding admission state, the token is mere metadata and does not automatically stop stale workers. Embed the token into conditional update statements or use a database row version to reject stale writes.
 
-Với admission-control, có thể dùng version trên hàng guard của principal. Mỗi transaction tăng version; thao tác cập nhật slot phải kiểm tra version hoặc giữ row lock đến commit. Cách này giúp bảo vệ khỏi cập nhật dựa trên trạng thái cũ.
+For admission-control, you can keep a version column on the principal's guard row. Each transaction increments the version; slot updates must verify the version or hold the row lock until commit. This protects against updates based on stale state.
 
-## 15. Fail-open hay fail-closed khi kho admission lỗi?
+## 15. Fail-open or fail-closed when the admission store fails?
 
-Nếu admission store không truy cập được, ứng dụng phải có chính sách rõ ràng:
+If the admission store becomes unreachable, the application must have an explicit policy:
 
-| Chính sách | Hành vi | Hệ quả |
+| Policy | Behavior | Consequence |
 |---|---|---|
-| Fail-open | Cho phép đăng nhập khi không kiểm tra được giới hạn | Tăng tính sẵn sàng nhưng có thể vượt giới hạn |
-| Fail-closed | Từ chối đăng nhập mới khi không thể xác minh admission | Giữ invariant tốt hơn nhưng login bị gián đoạn |
-| Degraded mode có giới hạn | Chỉ cho phép một số nhóm hoặc một node điều phối | Phức tạp hơn, cần thiết kế và kiểm thử riêng |
+| Fail-open | Allow logins when the limit cannot be checked | Increases availability, but may exceed the limit |
+| Fail-closed | Reject new logins when admission cannot be verified | Preserves the invariant better, but interrupts logins |
+| Bounded degraded mode | Allow only certain groups or a single coordinating node | More complex; requires dedicated design and testing |
 
-Nếu yêu cầu là giới hạn cứng, fail-closed thường là lựa chọn nhất quán hơn. Không thể vừa bảo đảm không vượt giới hạn, vừa luôn cho phép login khi coordinator mất khả năng ra quyết định mà không có một cơ chế thay thế có semantics tương đương.
+If the requirement is a hard limit, fail-closed is usually the more consistent choice. You cannot simultaneously guarantee the limit is never exceeded and always permit logins when the coordinator loses decision-making capability without an alternative mechanism providing equivalent semantics.
 
-Request của session đã có cũng cần chính sách khi admission store lỗi. Nếu không thể xác minh session còn slot ACTIVE, hệ thống có thể từ chối thao tác nhạy cảm hoặc dùng một lease/cache có thời hạn rất ngắn theo mức rủi ro chấp nhận được. Cache cục bộ lâu dài làm suy yếu khả năng thu hồi ngay trên node khác.
+Requests from existing sessions also need a policy when the admission store fails. If the system cannot verify whether a session still holds an ACTIVE slot, it can reject sensitive operations or use a very short-lived lease/cache per acceptable risk levels. Long-lived local caches weaken immediate revocation across other nodes.
 
-## 16. Tách admission state khỏi session repository
+## 16. Separating admission state from the session repository
 
-Spring Session repository lưu trạng thái HTTP session. Admission store lưu quyết định ai đang chiếm slot đăng nhập. Hai kho có thể cùng là Redis hoặc cùng database, nhưng không mặc nhiên nằm trong một transaction.
+The Spring Session repository stores HTTP session state. The admission store holds decisions about who occupies login slots. Both stores might be Redis or the same database, yet they are not automatically inside the same transaction.
 
-Nếu session repository là Redis còn admission store là PostgreSQL:
-- Transaction admission không thể nguyên tử với việc lưu session trong Redis.
-- Có thể cấp reservation trước rồi tạo session; nếu tạo session thất bại, cần compensation.
-- Có thể tạo session trước rồi admission; nếu admission bị từ chối, phải invalidate session ngay.
-- Outbox có thể phát lệnh đồng bộ event sau commit.
-- Reconciliation cần tìm reservation mồ côi hoặc session không có slot.
+If the session repository is Redis while the admission store is PostgreSQL:
+- The admission transaction cannot be atomic with saving the session in Redis.
+- You can grant the reservation first and then create the session; if session creation fails, compensation is needed.
+- You can create the session first and then run admission; if admission is rejected, the session must be invalidated immediately.
+- An outbox can emit synchronization events post-commit.
+- Reconciliation must find orphaned reservations or sessions lacking a slot.
 
-Nếu cả hai cùng dùng một relational database và transaction manager có thể bao phủ đúng thao tác, có thể thiết kế transaction chung. Tuy nhiên, không giả định Spring Session JDBC tự động tham gia mọi transaction nghiệp vụ hoặc custom admission transaction. Kiểm tra `TransactionOperations`, propagation và transaction manager cụ thể của repository.
+If both use the same relational database and a transaction manager can span the operations properly, a shared transaction can be designed. However, do not assume Spring Session JDBC automatically participates in every business or custom admission transaction. Inspect `TransactionOperations`, propagation, and the repository's specific transaction manager.
 
-Thiết kế nên chọn một nguồn sự thật cho admission. Không để Redis registry, database slot table và local map cùng có quyền quyết định độc lập.
+The design should establish one source of truth for admission. Do not let a Redis registry, a database slot table, and a local map all hold independent decision authority.
 
-## 17. Thay phiên cũ an toàn
+## 17. Replacing old sessions safely
 
-Với chính sách “đăng nhập mới thay phiên cũ”, trình tự an toàn có thể là:
+Under the "new login replaces old session" policy, a safe sequence can be:
 
-1. Khóa hoặc transaction hóa admission của principal.
-2. Chọn slot cũ theo quy tắc đã công bố.
-3. Đánh dấu slot cũ REVOKED và cấp slot mới trong cùng thao tác nguyên tử.
-4. Ghi outbox event yêu cầu invalidate session cũ.
+1. Lock or run a transaction for the principal's admission.
+2. Select the old slot according to the published rule.
+3. Mark the old slot REVOKED and grant the new slot in the same atomic operation.
+4. Write an outbox event requesting invalidation of the old session.
 5. Commit admission.
-6. Gửi sự kiện đến các node hoặc listener liên quan.
-7. Invalidate session trong Spring Session repository và đóng WebSocket liên quan.
-8. Mọi request của phiên cũ phải kiểm tra slot và bị từ chối ngay cả khi dữ liệu session vật lý chưa bị xóa.
-9. Reconciliation dọn session hoặc reservation còn sót.
+6. Dispatch the event to relevant nodes or listeners.
+7. Invalidate the session in the Spring Session repository and close associated WebSockets.
+8. Any request from the old session must check the slot and be rejected even if physical session data has not yet been deleted.
+9. Reconciliation cleans up leftover sessions or reservations.
 
-Nếu hệ thống chỉ dựa vào `ConcurrentSessionFilter` để phát hiện session cũ bị expire, cần xác minh cách trạng thái expired được chia sẻ và thời điểm filter đọc lại trạng thái. Với yêu cầu thu hồi tức thời, một admission check tập trung hoặc token version kiểm tra trong authorization path có thể cần thiết.
+If the system relies solely on `ConcurrentSessionFilter` to detect expired old sessions, verify how expired state is shared and when the filter re-reads state. For immediate revocation requirements, a centralized admission check or token-version check on the authorization path may be necessary.
 
-## 18. Phân biệt giới hạn idle session và absolute login lifetime
+## 18. Distinguishing idle session limits from absolute login lifetime
 
-Admission slot thường có thời hạn để dọn reservation mồ côi. Cần phân biệt:
+Admission slots typically have an expiration to clean up orphaned reservations. Distinguish:
 
-- **Idle timeout:** session hết hạn sau khoảng không hoạt động.
-- **Absolute lifetime:** phiên buộc kết thúc sau tổng thời gian tối đa kể từ khi đăng nhập, dù có activity.
-- **Admission lease:** thời hạn tạm thời của slot trong coordinator; phải được refresh hoặc reconciliation.
-- **Transport lifetime:** thời gian kết nối WebSocket hoặc thiết bị duy trì kết nối.
+- **Idle timeout:** session expires after a period of inactivity.
+- **Absolute lifetime:** session forcibly ends after a maximum total duration since login, even with activity.
+- **Admission lease:** temporary lifetime of the slot in the coordinator; must be refreshed or reconciled.
+- **Transport lifetime:** duration a WebSocket or device connection stays open.
 
-Không dùng admission lease thay cho absolute lifetime. Nếu lease được refresh theo mỗi request, một người dùng hoạt động có thể giữ phiên lâu dài; nếu sản phẩm yêu cầu giới hạn tổng thời gian đăng nhập, cần lưu `authenticatedAt` và kiểm tra absolute expiry độc lập.
+Do not use an admission lease in place of an absolute lifetime. If the lease is refreshed on every request, an active user can keep a session alive indefinitely; if the product requires capping total login duration, store `authenticatedAt` and check absolute expiry independently.
 
-Thời gian nên dựa trên đồng hồ của kho điều phối hoặc database để tránh clock skew giữa node. Không dùng giờ hệ điều hành của từng instance làm nguồn duy nhất nếu quyết định admission cần nhất quán.
+Timestamps should rely on the coordinator's or database's clock to avoid clock skew across nodes. Do not use each instance's OS clock as the sole source when admission decisions require consistency.
 
-## 19. Kiểm thử race condition trên nhiều node
+## 19. Testing race conditions across multiple nodes
 
-Test phải tạo cạnh tranh thật, không chỉ gọi hai lần tuần tự trong một JVM.
+Tests must generate real contention, not just run two sequential calls in one JVM.
 
-Một kịch bản cho giới hạn một phiên:
-1. Khởi chạy hai application context độc lập, A và B.
-2. Cấu hình cả hai dùng cùng Spring Session repository và cùng admission store.
-3. Dùng cùng principal để gửi hai lần đăng nhập đồng thời.
-4. Dùng barrier/latch để cả hai request bắt đầu admission gần như cùng thời điểm.
-5. Xác nhận chỉ một admission được cấp.
-6. Xác nhận login còn lại bị từ chối hoặc thay phiên theo đúng chính sách.
-7. Đọc admission store sau test và xác nhận chỉ một slot ACTIVE.
-8. Gửi request bằng session ID của từng client đến cả hai node.
-9. Xác nhận chỉ session có slot ACTIVE được phép truy cập.
+A scenario for a one-session limit:
+1. Start two independent application contexts, A and B.
+2. Configure both to use the same Spring Session repository and the same admission store.
+3. Use the same principal to send two concurrent logins.
+4. Use a barrier/latch so both requests start admission nearly simultaneously.
+5. Verify only one admission is granted.
+6. Verify the other login is rejected or replaces the session per policy.
+7. Read the admission store after the test and verify only one slot is ACTIVE.
+8. Send requests with each client's session ID to both nodes.
+9. Verify only the session with the ACTIVE slot is allowed access.
 
-Các trường hợp bổ sung:
-- Giới hạn N lớn hơn một và N+1 lần login đồng thời.
-- Hai principal khác nhau không khóa lẫn nhau.
-- Hai lần login gửi cùng session ID có tính idempotent.
-- Node chết sau khi reserve nhưng trước khi session được lưu.
-- Node chết sau khi revoke phiên cũ nhưng trước khi invalidate repository.
-- Event logout/expire bị trì hoãn hoặc xử lý lặp.
-- Coordinator timeout và failover.
-- Session ID thay đổi sau session fixation.
-- Một đường đăng nhập phụ như OAuth2 hoặc remember-me có bỏ qua admission hay không.
+Additional cases:
+- Limit N greater than one with N+1 concurrent logins.
+- Two different principals do not block each other.
+- Two logins sending the same session ID are idempotent.
+- A node crashes after reserving but before the session is saved.
+- A node crashes after revoking the old session but before invalidating the repository.
+- Logout/expire events are delayed or delivered repeatedly.
+- Coordinator timeouts and failover.
+- Session ID changes after session fixation.
+- Whether secondary login paths like OAuth2 or remember-me bypass admission.
 
-Test dùng mock `SessionRegistry` không chứng minh tính nguyên tử của kho. Dùng Redis/database thật qua Testcontainers hoặc môi trường test tương đương và chạy nhiều application context độc lập.
+Tests using a mocked `SessionRegistry` do not prove store atomicity. Use real Redis/database via Testcontainers or an equivalent test environment and run multiple independent application contexts.
 
-## 20. Đo lường và vận hành admission-control
+## 20. Measuring and operating admission-control
 
-Các chỉ số cần quan sát:
-- Số admission ACTIVE/PENDING/REVOKED theo thời gian.
-- Số lần login được chấp nhận, từ chối hoặc thay phiên.
-- Thời gian chờ lock và thời gian transaction admission.
-- Số lock timeout, deadlock, transaction retry.
-- Số reservation PENDING quá thời hạn.
-- Số slot không còn session tương ứng.
-- Số session không có admission record.
-- Độ trễ từ revoke đến khi node khác từ chối request.
-- Số lỗi coordinator và tỷ lệ fail-closed.
-- Số WebSocket còn mở sau session destruction.
+Metrics to observe:
+- Number of ACTIVE/PENDING/REVOKED admissions over time.
+- Counts of accepted, rejected, or replaced logins.
+- Lock wait duration and admission transaction duration.
+- Counts of lock timeouts, deadlocks, and transaction retries.
+- Number of expired PENDING reservations.
+- Number of slots without a corresponding session.
+- Number of sessions without an admission record.
+- Latency from revocation until another node rejects requests.
+- Coordinator error count and fail-closed rate.
+- Number of WebSockets remaining open after session destruction.
 
-Log nên dùng principal key đã chuẩn hóa hoặc mã tham chiếu phù hợp; không ghi session ID, cookie hoặc token nguyên vẹn. Audit record cần ghi ai/luồng nào đưa ra quyết định, node xử lý, policy version và kết quả, đồng thời tuân thủ chính sách bảo vệ dữ liệu.
+Logs should use a normalized principal key or appropriate reference code; do not log raw session IDs, cookies, or tokens. Audit records should capture who/which flow made the decision, handling node, policy version, and outcome while complying with data protection policies.
 
-Tác vụ reconciliation cần idempotent. Nó có thể đối chiếu slot với session repository, thu hồi reservation mồ côi và phát lại lệnh invalidate chưa hoàn tất. Không để một tác vụ dọn dữ liệu tự xóa slot chỉ dựa trên snapshot cũ mà không khóa hoặc kiểm tra version.
+Reconciliation tasks must be idempotent. They can compare slots against the session repository, reclaim orphaned reservations, and replay incomplete invalidation commands. Never let a cleanup task delete slots based solely on a stale snapshot without locking or version checks.
 
-## 21. Quy trình triển khai theo từng mức bảo đảm
+## 21. Implementation roadmap by guarantee level
 
-Có thể triển khai theo các mức:
+Implementation can proceed across levels:
 
-| Mức | Cơ chế | Bảo đảm thực tế |
+| Level | Mechanism | Practical guarantee |
 |---|---|---|
-| Cơ bản | `maximumSessions` với registry cục bộ | Phù hợp một instance; không chia sẻ quyết định giữa node |
-| Chia sẻ trạng thái | `SpringSessionBackedSessionRegistry` và indexed repository | Các node tra cứu được session chung; vẫn có race check-then-act |
-| Admission nguyên tử | Transaction/row lock hoặc Redis Lua theo principal | Tuần tự hóa cấp slot trong coordinator; cần đồng bộ lifecycle |
-| Thu hồi request có kiểm tra | Admission slot là nguồn sự thật, kiểm tra trước thao tác được bảo vệ | Phiên bị revoke có thể bị từ chối trên mọi node dù cleanup vật lý trễ |
-| Chịu lỗi coordinator nghiêm ngặt | Store có durability/consistency phù hợp, fail-closed, fencing và reconciliation | Giảm rủi ro vượt giới hạn khi failover; cần xác minh semantics hạ tầng |
+| Basic | `maximumSessions` with local registry | Suitable for one instance; decisions not shared across nodes |
+| Shared state | `SpringSessionBackedSessionRegistry` and indexed repository | Nodes query shared sessions; check-then-act races remain |
+| Atomic admission | Transaction/row lock or Redis Lua per principal | Serializes slot allocation in coordinator; requires lifecycle sync |
+| Checked request revocation | Admission slot as source of truth, checked before protected actions | Revoked sessions can be rejected on every node despite delayed physical cleanup |
+| Strict coordinator fault tolerance | Store with suitable durability/consistency, fail-closed, fencing, and reconciliation | Reduces overrun risk on failover; requires verifying infrastructure semantics |
 
-Không cần mức phức tạp cao nhất cho mọi ứng dụng. Nếu chính sách chỉ nhằm hạn chế đăng nhập trùng trong trải nghiệm thông thường, Spring Security concurrency control cùng repository indexed có thể đủ. Nếu giới hạn là điều kiện bảo mật hoặc tuân thủ bắt buộc, cần thiết kế và kiểm thử admission-control như một thành phần nghiệp vụ riêng.
+The highest level of complexity is not needed for every application. If the policy only aims to curb duplicate logins in ordinary user flows, Spring Security concurrency control with an indexed repository may suffice. If the limit is a mandatory security or compliance constraint, design and test admission-control as a dedicated domain component.
 
-## 22. Checklist trước khi phát hành
+## 22. Pre-release checklist
 
-- Xác định định nghĩa active session và giá trị giới hạn theo principal.
-- Tất cả instance dùng cùng Spring Session repository và principal index.
-- Không dùng `SessionRegistryImpl` cục bộ làm nguồn quyết định toàn cụm.
-- Có một coordinator admission dùng chung cho mọi phương thức đăng nhập.
-- Cấp/revoke slot là thao tác nguyên tử theo principal.
-- Có unique constraint, row lock, Lua script hoặc cơ chế đồng bộ tương đương.
-- Session fixation đổi ID được phối hợp với admission slot.
-- Slot được refresh theo idle timeout và được dọn khi logout/expire.
-- Event handler và reconciliation idempotent.
-- Request được bảo vệ kiểm tra trạng thái admission nếu cần thu hồi tức thời.
-- Chính sách fail-open/fail-closed được quyết định rõ.
-- Có fencing hoặc cơ chế chống stale writer nếu dùng lease lock.
-- Kiểm thử nhiều node, N+1 login đồng thời, crash giữa các bước và failover.
-- Theo dõi admission count, stale slot, latency và revoke propagation.
+- Define active session semantics and the per-principal limit value.
+- All instances use the same Spring Session repository and principal index.
+- Do not use local `SessionRegistryImpl` as the cluster-wide decision source.
+- Have a single shared admission coordinator across all login methods.
+- Slot grant/revoke is atomic per principal.
+- Have a unique constraint, row lock, Lua script, or equivalent synchronization mechanism.
+- Session fixation ID rotation is coordinated with the admission slot.
+- Slots refresh with idle timeouts and are cleaned up on logout/expiration.
+- Event handlers and reconciliation are idempotent.
+- Protected requests check admission state if immediate revocation is required.
+- Fail-open/fail-closed policy is explicitly decided.
+- Fencing or stale-writer protection exists if using lease locks.
+- Test multiple nodes, N+1 concurrent logins, mid-step crashes, and failover.
+- Monitor admission counts, stale slots, latency, and revocation propagation.
 
-`SpringSessionBackedSessionRegistry` giúp các instance tra cứu session chung theo principal, nhưng không tự biến việc kiểm tra số phiên và tạo phiên thành một thao tác nguyên tử. Để giới hạn cứng khi nhiều node cùng xử lý, cần một admission coordinator có thao tác cấp slot nguyên tử theo principal, đồng bộ với vòng đời session và được kiểm tra trên request cần bảo vệ. Cơ chế đó phải có chính sách rõ cho thay phiên, timeout, lỗi kho dữ liệu, event đến trễ và node chết giữa chừng. Mức bảo đảm cuối cùng phụ thuộc vào transaction, durability và consistency thực tế của kho điều phối.
-
+`SpringSessionBackedSessionRegistry` enables instances to query shared sessions by principal, yet it does not automatically turn session-count checks and session creation into an atomic operation. For hard limits when multiple nodes process requests concurrently, an admission coordinator with atomic per-principal slot allocation is needed, synchronized with the session lifecycle and checked on protected requests. That mechanism must have clear policies for session replacement, timeouts, datastore failures, delayed events, and mid-flight node crashes. The ultimate guarantee depends on the actual transaction, durability, and consistency semantics of the coordination store.

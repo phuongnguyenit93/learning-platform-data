@@ -1,39 +1,39 @@
-# Tùy chọn ngôn ngữ, định dạng kết quả và metadata khi được hỗ trợ
+# Language Options, Output Formats, and Metadata When Supported
 
-Khi chuyển giọng nói thành văn bản (speech-to-text), ứng dụng thường cần kiểm soát ba khía cạnh: ngôn ngữ của âm thanh, hình thức transcript được trả về và metadata đi kèm. Một yêu cầu chỉ lấy văn bản có thể dùng định dạng đơn giản; một ứng dụng tạo phụ đề cần timestamp; một hệ thống biên bản cuộc họp có thể cần phân đoạn và nhãn người nói.
+When converting speech to text, applications typically need to control three aspects: the audio's language, the format of the returned transcript, and accompanying metadata. A request that only needs text can use a simple format; a captioning application needs timestamps; a meeting-minutes system may need segments and speaker labels.
 
-Spring AI cung cấp API chung `TranscriptionModel`, `AudioTranscriptionPrompt` và `AudioTranscriptionResponse` để tích hợp các dịch vụ transcription. Tuy nhiên, danh sách ngôn ngữ, định dạng response và metadata chi tiết phụ thuộc provider cùng model được chọn. API chung giúp thống nhất cách gọi và đọc kết quả; nó không làm mọi provider có cùng bộ tùy chọn.
+Spring AI provides the common `TranscriptionModel`, `AudioTranscriptionPrompt`, and `AudioTranscriptionResponse` APIs for integrating transcription services. However, supported languages, response formats, and detailed metadata depend on the chosen provider and model. The common API unifies how calls are made and results are read; it does not make every provider expose the exact same option set.
 
-Bài học này hướng dẫn cách truyền tùy chọn ngôn ngữ, prompt gợi ý, response format và timestamp; cách đọc metadata khi provider trả về; đồng thời phân biệt tùy chọn dùng chung với phần mở rộng riêng của OpenAI và Google GenAI.
+This lesson shows how to pass language options, context prompts, response formats, and timestamps; how to read metadata when returned by the provider; and how to distinguish common options from provider-specific extensions in OpenAI and Google GenAI.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo `AudioTranscriptionPrompt` với `AudioTranscriptionOptions`.
-- Chọn mã ngôn ngữ phù hợp với quy ước của provider.
-- Dùng prompt để cung cấp từ vựng, tên riêng và quy tắc chép lời.
-- Chọn định dạng text, JSON, SRT, VTT hoặc định dạng có phân đoạn khi được hỗ trợ.
-- Yêu cầu timestamp theo câu/đoạn hoặc theo từ nếu model cho phép.
-- Đọc transcript và metadata từ `AudioTranscriptionResponse`.
-- Xử lý trường metadata rỗng, không có hoặc khác nhau giữa các provider.
-- Kiểm thử chất lượng transcript và bảo vệ dữ liệu âm thanh.
+- Create an `AudioTranscriptionPrompt` with `AudioTranscriptionOptions`.
+- Choose language codes matching the provider's conventions.
+- Use prompts to supply vocabulary, proper names, and transcription instructions.
+- Select text, JSON, SRT, VTT, or segmented formats when supported.
+- Request sentence/segment-level or word-level timestamps when allowed by the model.
+- Read transcripts and metadata from `AudioTranscriptionResponse`.
+- Handle empty, missing, or provider-varying metadata fields.
+- Test transcript quality and protect audio data.
 
-## 1. Ba lớp thông tin của một yêu cầu transcription
+## 1. Three Layers of Information in a Transcription Request
 
-Trước khi cấu hình, cần phân biệt ba khái niệm:
+Before configuring options, distinguish three concepts:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question answered | Examples |
 |---|---|---|
-| Language option | Âm thanh đầu vào được nói bằng ngôn ngữ nào? | `vi`, `en`, `vi-VN`, `en-US`. |
-| Response format | Ứng dụng muốn nhận transcript dưới hình thức nào? | Văn bản thuần, JSON, phụ đề SRT/VTT hoặc dữ liệu có timestamp. |
-| Response metadata | Provider trả thêm thông tin gì về quá trình transcription? | Ngôn ngữ được phát hiện, thời lượng, usage, phân đoạn, timestamp từ và người nói. |
+| Language option | What language is spoken in the input audio? | `vi`, `en`, `vi-VN`, `en-US`. |
+| Response format | In what representation does the application want the transcript? | Plain text, JSON, SRT/VTT subtitles, or timestamped data. |
+| Response metadata | What additional information did the provider return about the transcription process? | Detected language, duration, usage, segments, word timestamps, and speakers. |
 
-Language option thường là gợi ý về **ngôn ngữ nguồn của âm thanh**. Nó không mặc nhiên có nghĩa là dịch lời nói sang ngôn ngữ khác. Nếu người nói dùng tiếng Việt và ứng dụng muốn transcript tiếng Việt, hãy cung cấp mã ngôn ngữ tiếng Việt nếu model/provider hỗ trợ. Nếu cần dịch, hãy dùng khả năng dịch được tài liệu hóa hoặc thêm một bước dịch riêng sau transcription.
+The language option is typically a hint about the **source language of the audio**. It does not implicitly mean translating speech into another language. If the speaker uses Vietnamese and the application wants a Vietnamese transcript, provide the Vietnamese language code if the model/provider supports it. If translation is needed, use documented translation capabilities or add a separate translation step after transcription.
 
-Response format quy định cách biểu diễn kết quả. Nó không thay đổi bản chất dữ liệu âm thanh đầu vào. Metadata là thông tin bổ sung mà provider có thể trả; không phải mọi định dạng hoặc model đều cung cấp đầy đủ metadata.
+The response format defines how the result is represented. It does not alter the nature of the input audio data. Metadata is supplementary information the provider may return; not every format or model provides full metadata.
 
-## 2. API chung của Spring AI
+## 2. Spring AI's Common API
 
-Spring AI cung cấp interface `TranscriptionModel` để chuyển một `Resource` âm thanh thành kết quả transcription:
+Spring AI provides the `TranscriptionModel` interface to convert an audio `Resource` into a transcription result:
 
 ~~~java
 public interface TranscriptionModel
@@ -59,133 +59,133 @@ public interface TranscriptionModel
 }
 ~~~
 
-Các thành phần chính:
+Key components:
 
-- `TranscriptionModel`: abstraction gọi model speech-to-text.
-- `AudioTranscriptionOptions`: interface tùy chọn transcription dùng chung.
-- `AudioTranscriptionPrompt`: gói audio resource và options cho một request.
-- `AudioTranscriptionResponse`: chứa một hoặc nhiều kết quả cùng response metadata.
-- `AudioTranscription`: một kết quả transcript, có output và metadata cấp kết quả.
+- `TranscriptionModel`: abstraction for calling a speech-to-text model.
+- `AudioTranscriptionOptions`: common transcription options interface.
+- `AudioTranscriptionPrompt`: packages the audio resource and options for a request.
+- `AudioTranscriptionResponse`: contains one or more results along with response metadata.
+- `AudioTranscription`: a single transcript result, containing output and result-level metadata.
 
-Khi chỉ cần chuỗi transcript, `transcribe(resource, options)` là tiện ích ngắn gọn. Khi cần timestamp, usage, model metadata hoặc thông tin provider-specific, hãy gọi `call(prompt)` và giữ lại toàn bộ `AudioTranscriptionResponse`.
+When only the transcript string is needed, `transcribe(resource, options)` is a concise convenience helper. When timestamps, usage, model metadata, or provider-specific details are needed, call `call(prompt)` and retain the full `AudioTranscriptionResponse`.
 
-API chung giúp service ít phụ thuộc provider. Các tùy chọn nâng cao như `responseFormat`, `timestampGranularities` hoặc diarization có thể nằm trong class options của provider. Hãy kiểm tra capability của model trước khi sử dụng.
+The common API reduces provider coupling in your service. Advanced options such as `responseFormat`, `timestampGranularities`, or diarization may live in provider-specific options classes. Verify model capabilities before using them.
 
-## 3. Chọn ngôn ngữ đầu vào
+## 3. Selecting the Input Language
 
-Mã ngôn ngữ cần tuân theo quy ước của provider:
+Language codes must follow the provider's convention:
 
-| Provider | Quy ước trong tài liệu hiện hành | Ví dụ tiếng Việt | Ý nghĩa |
+| Provider | Convention in current documentation | Vietnamese example | Meaning |
 |---|---|---|---|
-| OpenAI transcription | ISO-639-1 | `vi` | Mã hai ký tự chỉ ngôn ngữ nguồn. |
-| Google GenAI transcription | BCP-47 | `vi-VN` | Mã ngôn ngữ có thể kèm vùng/biến thể. |
+| OpenAI transcription | ISO-639-1 | `vi` | Two-letter code indicating source language. |
+| Google GenAI transcription | BCP-47 | `vi-VN` | Language code that may include region/variant. |
 
-Không truyền cùng một chuỗi cho mọi provider rồi giả định chúng hiểu giống nhau. Ví dụ `vi` là mã phù hợp với OpenAI theo tài liệu transcription; Google GenAI dùng gợi ý BCP-47 như `vi-VN`.
+Do not pass the exact same string to every provider and assume they interpret it identically. For example, `vi` matches OpenAI's transcription documentation; Google GenAI uses BCP-47 hints such as `vi-VN`.
 
-### 3.1. Khi nào nên chỉ định language?
+### 3.1. When Should You Specify a Language?
 
-Nên chỉ định khi ứng dụng biết trước ngôn ngữ của audio, chẳng hạn:
+Specify it when the application knows the audio language beforehand, such as:
 
-- Người dùng chọn ngôn ngữ trong giao diện.
-- Audio được thu từ một quy trình chỉ dùng một ngôn ngữ.
-- Metadata của cuộc gọi cho biết locale.
-- Hệ thống đang xử lý từng hàng đợi theo ngôn ngữ.
+- The user selects a language in the UI.
+- Audio is recorded from a single-language workflow.
+- Call metadata specifies the locale.
+- The system processes per-language queues.
 
-Nếu không biết ngôn ngữ, có thể để model tự nhận diện khi model hỗ trợ. Không nên gửi mã ngôn ngữ sai chỉ để điền đủ trường; gợi ý sai có thể làm giảm độ chính xác hoặc ảnh hưởng cách model diễn giải từ ngữ.
+If the language is unknown, let the model auto-detect when supported. Never send an incorrect language code just to populate the field; a wrong hint can degrade accuracy or distort word interpretation.
 
-### 3.2. Ngôn ngữ và vùng không giống nhau
+### 3.2. Language and Region Are Not the Same
 
-`vi` chỉ ngôn ngữ tiếng Việt; `vi-VN` biểu thị biến thể tiếng Việt tại Việt Nam. Với ngôn ngữ có khác biệt vùng miền hoặc cách viết, mã vùng có thể hữu ích nếu provider hỗ trợ. Tuy nhiên, mã vùng không đảm bảo model nhận diện được mọi giọng địa phương hoặc tên riêng.
+`vi` denotes the Vietnamese language; `vi-VN` denotes the Vietnamese variant in Vietnam. For languages with regional or orthographic differences, a region code can help if supported by the provider. However, a region code does not guarantee the model will recognize every regional accent or proper noun.
 
-Với audio trộn nhiều ngôn ngữ, cần xác minh model có hỗ trợ đa ngôn ngữ hoặc code-switching không. Một trường `language` đơn lẻ có thể chỉ là gợi ý cho ngôn ngữ chính.
+For mixed-language audio, verify whether the model supports multilingual input or code-switching. A single `language` field may only serve as a hint for the primary language.
 
-## 4. Dùng prompt để hướng dẫn cách chép lời
+## 4. Using Prompts to Guide Transcription
 
-Ngoài mã ngôn ngữ, một số provider cho phép gửi prompt văn bản để gợi ý phong cách hoặc cung cấp từ vựng chuyên ngành.
+In addition to a language code, some providers let you pass a text prompt to hint style or supply domain vocabulary.
 
-Ví dụ prompt cho một cuộc phỏng vấn tiếng Việt:
+Example prompt for a Vietnamese interview:
 
 ~~~text
-Chép lại nguyên văn bằng tiếng Việt.
-Giữ nguyên tên người, tên công ty và thuật ngữ kỹ thuật.
-Các tên sản phẩm cần chú ý: Spring AI, ChatClient, TranscriptionModel.
-Không tóm tắt và không tự bổ sung nội dung không nghe được.
+Transcribe verbatim in Vietnamese.
+Keep personal names, company names, and technical terms intact.
+Product names to watch for: Spring AI, ChatClient, TranscriptionModel.
+Do not summarize and do not add content that cannot be heard.
 ~~~
 
-Prompt có thể giúp model:
+A prompt can help the model:
 
-- Nhận diện tên riêng, thương hiệu hoặc thuật ngữ ít phổ biến.
-- Giữ cách viết thống nhất cho từ chuyên ngành.
-- Chọn phong cách chép lời như nguyên văn hoặc có biên tập nhẹ nếu model hỗ trợ.
-- Tiếp tục một đoạn audio trước đó trong quy trình chia audio thành nhiều phần.
+- Recognize proper names, brands, or uncommon terminology.
+- Maintain consistent spelling for technical terms.
+- Follow a transcription style such as verbatim or lightly edited if supported by the model.
+- Continue from a preceding audio segment when splitting audio into parts.
 
-Prompt là gợi ý cho model, không phải bộ từ điển bắt buộc hoặc bảo đảm kết quả chính xác. Với dữ liệu quan trọng, hãy hậu kiểm tên riêng, số liệu, mã sản phẩm và từ phủ định.
+A prompt is a hint to the model, not a strict dictionary or guarantee of accuracy. For critical data, post-check proper names, numbers, product codes, and negations.
 
-Nên viết prompt bằng ngôn ngữ phù hợp với audio. Tài liệu OpenAI khuyến nghị prompt nên khớp ngôn ngữ của audio. Không nhồi toàn bộ nội dung hội thoại dự đoán vào prompt vì điều đó có thể khiến model bị thiên lệch và tạo ra từ không thực sự có trong âm thanh.
+Write the prompt in a language matching the audio. OpenAI's documentation recommends matching the prompt language to the audio language. Do not stuff anticipated conversation content into the prompt, as this can bias the model into hallucinating words that were not actually spoken.
 
-## 5. Chọn response format theo mục đích sử dụng
+## 5. Choosing a Response Format for Your Use Case
 
-Định dạng đầu ra quyết định cách ứng dụng tiêu thụ transcript. Với OpenAI transcription, tài liệu Spring AI hiện hành liệt kê các định dạng `json`, `text`, `srt`, `verbose_json`, `vtt` và `diarized_json`. Tuy nhiên, định dạng được chấp nhận phụ thuộc model: `gpt-4o-transcribe` và `gpt-4o-mini-transcribe` hiện chỉ hỗ trợ `json`; `gpt-4o-transcribe-diarize` hỗ trợ `json`, `text` và `diarized_json`, trong đó `diarized_json` là định dạng cần dùng để nhận speaker annotation.
+The output format determines how the application consumes the transcript. For OpenAI transcription, current Spring AI documentation lists `json`, `text`, `srt`, `verbose_json`, `vtt`, and `diarized_json`. However, accepted formats depend on the model: `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` currently only support `json`; `gpt-4o-transcribe-diarize` supports `json`, `text`, and `diarized_json`, where `diarized_json` is required to receive speaker annotations.
 
-| Format | Nội dung thường nhận | Tình huống sử dụng |
+| Format | Typical content | Use cases |
 |---|---|---|
-| `text` | Transcript dạng văn bản thuần. | Hiển thị nội dung, tìm kiếm hoặc đưa vào bước xử lý NLP. |
-| `json` | JSON đơn giản chứa transcript theo hợp đồng của API. | Tích hợp với hệ thống cần payload JSON cơ bản. |
-| `srt` | Các đoạn phụ đề có số thứ tự và timestamp. | Tạo phụ đề cho video hoặc media player. |
-| `vtt` | Phụ đề WebVTT có timestamp. | Phát video/audio trên web. |
-| `verbose_json` | Transcript cùng metadata và các phân đoạn; có thể có timestamp từ. | Biên tập, đồng bộ transcript với audio và phân tích thời điểm. |
-| `diarized_json` | Phân đoạn transcript có thông tin người nói. | Biên bản phỏng vấn, cuộc họp hoặc hội thoại nhiều người. |
+| `text` | Plain-text transcript. | Displaying content, search, or feeding downstream NLP steps. |
+| `json` | Simple JSON containing the transcript per the API contract. | Integrating with systems expecting a basic JSON payload. |
+| `srt` | Numbered subtitle cues with timestamps. | Generating subtitles for video or media players. |
+| `vtt` | WebVTT subtitles with timestamps. | Web video/audio playback. |
+| `verbose_json` | Transcript with metadata and segments; may include word timestamps. | Editing, syncing transcripts with audio, and timing analysis. |
+| `diarized_json` | Segmented transcript with speaker information. | Interview transcripts, meetings, or multi-speaker conversations. |
 
-Không phải mọi model hỗ trợ mọi format. Trước khi chọn, kiểm tra model ID, API endpoint và phiên bản provider. Một định dạng được liệt kê cho một model không có nghĩa nó hoạt động với model khác.
+Not every model supports every format. Before choosing, check the model ID, API endpoint, and provider version. Just because a format is listed for one model does not mean it works with another.
 
-### 5.1. Kiểm tra tương thích theo model OpenAI
+### 5.1. Checking Compatibility by OpenAI Model
 
-Ma trận dưới đây tóm tắt các giới hạn quan trọng được tài liệu API OpenAI hiện hành nêu:
+The matrix below summarizes key limitations noted in current OpenAI API documentation:
 
-| Model | Format đáng chú ý | Giới hạn cần nhớ |
+| Model | Notable formats | Limitations to remember |
 |---|---|---|
-| `whisper-1` | `json`, `text`, `srt`, `verbose_json`, `vtt` | Phù hợp với các format transcript và timestamp phổ biến. |
-| `gpt-4o-transcribe` | `json` | Không chọn `verbose_json` hoặc `vtt` chỉ vì API liệt kê các format đó. |
-| `gpt-4o-mini-transcribe` | `json` | Giới hạn format tương tự `gpt-4o-transcribe`. |
-| `gpt-4o-transcribe-diarize` | `json`, `text`, `diarized_json` | Cần `diarized_json` để nhận speaker annotation; prompt và timestamp granularities không được hỗ trợ cho model này. |
+| `whisper-1` | `json`, `text`, `srt`, `verbose_json`, `vtt` | Suitable for common transcript and timestamp formats. |
+| `gpt-4o-transcribe` | `json` | Do not pick `verbose_json` or `vtt` just because the API enumerates them. |
+| `gpt-4o-mini-transcribe` | `json` | Same format limitations as `gpt-4o-transcribe`. |
+| `gpt-4o-transcribe-diarize` | `json`, `text`, `diarized_json` | Requires `diarized_json` for speaker annotations; prompts and timestamp granularities are not supported for this model. |
 
-Model và khả năng của provider có thể thay đổi. Kiểm tra API reference của model đang triển khai trước khi phát hành cấu hình.
+Models and provider capabilities can change. Check the API reference for your deployed model before releasing configuration changes.
 
-### 5.2. Chọn format text khi chỉ cần nội dung
+### 5.2. Choosing `text` When Only Content Is Needed
 
-Nếu giao diện chỉ hiển thị transcript hoặc ứng dụng đưa văn bản vào bước phân loại tiếp theo, `text` thường là lựa chọn đơn giản. Nó giảm công sức parse nhưng không cung cấp cấu trúc timestamp phong phú.
+If the UI only displays the transcript or the application passes the text to a downstream classification step, `text` is usually the simplest choice. It reduces parsing effort, though it does not provide rich timestamp structures.
 
-### 5.3. Chọn SRT hoặc VTT khi cần phụ đề
+### 5.3. Choosing SRT or VTT for Subtitles
 
-SRT và VTT chứa các cue phụ đề có thời điểm bắt đầu/kết thúc. Chúng phù hợp với player hoặc pipeline xử lý video. Không cần tự dựng timestamp bằng cách chia đều độ dài transcript; hãy dùng timestamp mà provider trả về.
+SRT and VTT contain subtitle cues with start/end timestamps. They fit media players or video-processing pipelines. Do not fabricate timestamps by evenly dividing transcript length; use the timestamps returned by the provider.
 
-SRT và VTT không giống JSON. Nếu ứng dụng cần đọc dữ liệu thành object, cần parser phù hợp với định dạng phụ đề.
+SRT and VTT are not JSON. If the application needs to parse them into objects, use a parser designed for subtitle formats.
 
-### 5.4. Chọn verbose_json khi cần metadata
+### 5.4. Choosing `verbose_json` When Metadata Is Needed
 
-`verbose_json` hữu ích khi cần thêm thời lượng audio, ngôn ngữ được nhận diện, usage, các segment hoặc timestamp theo từ. Với OpenAI, timestamp granularities chỉ được dùng khi response format là `verbose_json`.
+`verbose_json` is useful when you additionally need audio duration, detected language, usage, segments, or word-level timestamps. With OpenAI, timestamp granularities can only be used when the response format is `verbose_json`.
 
-Có thể yêu cầu:
+You can request:
 
-- `segment`: timestamp ở cấp phân đoạn.
-- `word`: timestamp ở cấp từ.
-- Cả hai nếu ứng dụng cần đồng thời hai mức.
+- `segment`: segment-level timestamps.
+- `word`: word-level timestamps.
+- Both if the application needs both granularities simultaneously.
 
-Tài liệu OpenAI cho biết timestamp ở cấp segment không làm tăng độ trễ, trong khi timestamp theo từ có thể làm tăng độ trễ. Chỉ yêu cầu độ chi tiết mà ứng dụng thực sự sử dụng.
+OpenAI documentation notes that segment-level timestamps do not add latency, whereas word-level timestamps may increase latency. Only request the granularity your application actually uses.
 
-### 5.5. Chọn diarized_json khi cần phân biệt người nói
+### 5.5. Choosing `diarized_json` When Speaker Differentiation Is Needed
 
-Diarization chia transcript thành các đoạn gắn với người nói. `diarized_json` của OpenAI yêu cầu model `gpt-4o-transcribe-diarize`. Kết quả có thể chứa speaker attribution theo từng segment.
+Diarization splits the transcript into segments attributed to speakers. OpenAI's `diarized_json` requires the `gpt-4o-transcribe-diarize` model. The output can contain per-segment speaker attribution.
 
-Một số cấu hình cho phép cung cấp tên người nói đã biết cùng audio reference tương ứng. Tài liệu OpenAI giới hạn tối đa bốn speaker reference trong tùy chọn này; tên và reference được ghép theo vị trí. Audio reference có thể được biểu diễn dưới dạng data URL, vì vậy cần kiểm soát kích thước, quyền truy cập và thời hạn lưu giữ.
+Some configurations let you supply known speaker names alongside corresponding audio references. OpenAI documentation caps this option at up to four speaker references; names and references are paired by position. Audio references may be represented as data URLs, so control size, access rights, and retention.
 
-Diarization là dự đoán của model. Không xem speaker label là bằng chứng nhận dạng danh tính. Với biên bản pháp lý, y tế hoặc nghiệp vụ quan trọng, cần bước xác minh người nói.
+Diarization is a model prediction. Never treat speaker labels as proof of identity. For legal, medical, or critical business minutes, include an explicit speaker verification step.
 
-## 6. Cấu hình OpenAI transcription
+## 6. Configuring OpenAI Transcription
 
-Ở Spring AI hiện hành, auto-configuration của OpenAI transcription được chọn bằng property cấp cao `spring.ai.model.audio.transcription`. Các tùy chọn provider nằm dưới `spring.ai.openai.audio.transcription`.
+In current Spring AI, OpenAI transcription auto-configuration is selected via the top-level property `spring.ai.model.audio.transcription`. Provider options live under `spring.ai.openai.audio.transcription`.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -200,8 +200,8 @@ spring:
           model: whisper-1
           language: vi
           prompt: >
-            Chép nguyên văn bằng tiếng Việt.
-            Giữ đúng tên riêng và thuật ngữ kỹ thuật.
+            Transcribe verbatim in Vietnamese.
+            Preserve proper nouns and technical terms accurately.
           response-format: verbose_json
           timestamp-granularities:
             - segment
@@ -209,25 +209,25 @@ spring:
           temperature: 0
 ~~~
 
-Ví dụ trên minh họa cấu hình transcription của OpenAI. Tên property, giá trị mặc định và model được hỗ trợ có thể thay đổi giữa các phiên bản Spring AI. Hãy đối chiếu tài liệu của đúng phiên bản BOM trong dự án.
+This example illustrates OpenAI transcription configuration. Property names, defaults, and supported models may vary across Spring AI versions. Cross-check the documentation for the exact BOM version in your project.
 
-Một số property đáng chú ý:
+Notable properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.ai.model.audio.transcription` | Chọn provider transcription auto-configured, ví dụ `openai`. |
-| `spring.ai.openai.audio.transcription.model` | Model transcription. |
-| `spring.ai.openai.audio.transcription.language` | Mã ngôn ngữ nguồn theo ISO-639-1. |
-| `spring.ai.openai.audio.transcription.prompt` | Prompt gợi ý cách chép lời. |
-| `spring.ai.openai.audio.transcription.response-format` | Định dạng transcript. |
-| `spring.ai.openai.audio.transcription.timestamp-granularities` | Mức timestamp, yêu cầu `verbose_json`. |
-| `spring.ai.openai.audio.transcription.temperature` | Tham số sampling nếu model hỗ trợ. |
+| `spring.ai.model.audio.transcription` | Selects the auto-configured transcription provider, e.g., `openai`. |
+| `spring.ai.openai.audio.transcription.model` | Transcription model. |
+| `spring.ai.openai.audio.transcription.language` | Source language code in ISO-639-1. |
+| `spring.ai.openai.audio.transcription.prompt` | Prompt guiding transcription. |
+| `spring.ai.openai.audio.transcription.response-format` | Transcript format. |
+| `spring.ai.openai.audio.transcription.timestamp-granularities` | Timestamp levels; requires `verbose_json`. |
+| `spring.ai.openai.audio.transcription.temperature` | Sampling parameter if supported by the model. |
 
-Credential nên lấy từ biến môi trường hoặc secret manager. Không commit API key vào repository và không gửi credential về client.
+Retrieve credentials from environment variables or a secret manager. Never commit API keys to the repository or send credentials to clients.
 
-### 6.1. Ghi đè tùy chọn ở runtime
+### 6.1. Overriding Options at Runtime
 
-Khi mỗi request cần ngôn ngữ hoặc format khác nhau, có thể truyền options trực tiếp vào `AudioTranscriptionPrompt`:
+When each request requires a different language or format, pass options directly into `AudioTranscriptionPrompt`:
 
 ~~~java
 OpenAiAudioTranscriptionOptions options =
@@ -235,8 +235,8 @@ OpenAiAudioTranscriptionOptions options =
         .model("whisper-1")
         .language("vi")
         .prompt("""
-            Chép nguyên văn bằng tiếng Việt.
-            Giữ nguyên tên người và tên sản phẩm.
+            Transcribe verbatim in Vietnamese.
+            Preserve personal names and product names.
             """)
         .temperature(0f)
         .responseFormat(AudioResponseFormat.VERBOSE_JSON)
@@ -252,15 +252,15 @@ AudioTranscriptionPrompt prompt =
 AudioTranscriptionResponse response = transcriptionModel.call(prompt);
 ~~~
 
-Các kiểu `AudioResponseFormat` và `TimestampGranularity` thuộc OpenAI Java SDK được Spring AI sử dụng. Nếu phiên bản dependency của dự án có API builder khác, hãy dùng kiểu được cung cấp trong phiên bản đó. `timestampGranularities` chỉ có ý nghĩa với `verbose_json`.
+`AudioResponseFormat` and `TimestampGranularity` belong to the OpenAI Java SDK used by Spring AI. If your project's dependency version has a different builder API, use the types provided in that version. `timestampGranularities` only applies to `verbose_json`.
 
-Tùy chọn runtime cho phép mỗi request thay đổi format hoặc language mà không cần đổi cấu hình toàn ứng dụng. Tuy nhiên, không nên để client truyền tùy ý model ID, response format hoặc speaker references nếu backend chưa kiểm tra chúng trong allowlist.
+Runtime options allow changing format or language per request without changing application-wide configuration. However, never let clients pass arbitrary model IDs, response formats, or speaker references unless the backend validates them against an allowlist.
 
-## 7. Cấu hình Google GenAI transcription
+## 7. Configuring Google GenAI Transcription
 
-Google GenAI dùng cấu hình khác OpenAI. Tài liệu Spring AI hiện hành sử dụng mã ngôn ngữ BCP-47 và property `response-mime-type` để mô tả MIME type của response, ví dụ `text/plain`.
+Google GenAI uses different configuration from OpenAI. Current Spring AI documentation uses BCP-47 language codes and the `response-mime-type` property to describe the response MIME type, e.g., `text/plain`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -274,34 +274,34 @@ spring:
           model: gemini-3.5-transcribe
           language: vi-VN
           prompt: >
-            Chép nguyên văn nội dung tiếng Việt.
-            Giữ nguyên tên riêng và thuật ngữ chuyên môn.
+            Transcribe Vietnamese content verbatim.
+            Preserve proper nouns and domain terminology.
           response-mime-type: text/plain
 ~~~
 
-Google GenAI hỗ trợ cấu hình transcription với Gemini Developer API hoặc Vertex AI. Cấu hình kết nối và xác thực khác nhau, nhưng các tùy chọn transcription có thể đặt trong cùng prefix `spring.ai.google.genai.transcription`.
+Google GenAI supports transcription configuration with either Gemini Developer API or Vertex AI. Connection and authentication configuration differ, but transcription options can live under the same `spring.ai.google.genai.transcription` prefix.
 
-Một số tùy chọn được tài liệu hiện hành liệt kê:
+Options listed in current documentation:
 
-| Property | Vai trò |
+| Property | Role |
 |---|---|
-| `model` | Chọn model transcription. |
-| `language` | Gợi ý ngôn ngữ audio theo BCP-47, ví dụ `vi-VN`. |
-| `prompt` | Chỉ dẫn transcription, từ vựng hoặc format mong muốn. |
-| `temperature` | Điều chỉnh sampling nếu model hỗ trợ. |
-| `top-p`, `top-k` | Điều chỉnh cách sampling. |
-| `candidate-count` | Số candidate transcription nếu model hỗ trợ. |
-| `max-output-tokens` | Giới hạn số token đầu ra. |
-| `response-mime-type` | MIME type của response, ví dụ `text/plain`. |
-| `seed` | Seed sampling nếu model hỗ trợ. |
+| `model` | Selects the transcription model. |
+| `language` | Audio language hint in BCP-47, e.g., `vi-VN`. |
+| `prompt` | Transcription instructions, vocabulary, or desired format. |
+| `temperature` | Adjusts sampling if supported by the model. |
+| `top-p`, `top-k` | Adjusts sampling behavior. |
+| `candidate-count` | Number of transcription candidates if supported by the model. |
+| `max-output-tokens` | Caps output tokens. |
+| `response-mime-type` | Response MIME type, e.g., `text/plain`. |
+| `seed` | Sampling seed if supported by the model. |
 
-Không thay `response-mime-type` của Google bằng `response-format` của OpenAI. Đây là hai hợp đồng cấu hình khác nhau. Google GenAI không tự động cung cấp các format SRT, VTT hoặc `diarized_json` chỉ vì OpenAI có các format đó.
+Do not replace Google's `response-mime-type` with OpenAI's `response-format`. They are two distinct configuration contracts. Google GenAI does not automatically offer SRT, VTT, or `diarized_json` formats just because OpenAI supports them.
 
-Tài liệu hiện hành nêu `gemini-3.5-transcribe` cho transcription file thông thường và `gemini-3.5-transcribe-live` cho speech-to-text thời gian thực qua Gemini Live API. Model ID và khả năng có thể thay đổi; hãy kiểm tra danh sách model khả dụng tại thời điểm triển khai.
+Current documentation mentions `gemini-3.5-transcribe` for regular file transcription and `gemini-3.5-transcribe-live` for real-time speech-to-text via the Gemini Live API. Model IDs and capabilities may change; check the list of available models at deployment time.
 
-## 8. Đọc transcript và metadata từ response
+## 8. Reading Transcripts and Metadata from the Response
 
-API chung trả transcript qua `AudioTranscriptionResponse`:
+The common API returns the transcript through `AudioTranscriptionResponse`:
 
 ~~~java
 AudioTranscriptionResponse response = transcriptionModel.call(prompt);
@@ -313,30 +313,30 @@ AudioTranscriptionResponseMetadata responseMetadata =
     response.getMetadata();
 ~~~
 
-Hai vị trí metadata có phạm vi khác nhau:
+The two metadata locations have different scopes:
 
-- `response.getMetadata()`: metadata cấp response, mô tả toàn bộ lần gọi.
-- `response.getResult().getMetadata()`: metadata gắn với kết quả transcript cụ thể.
+- `response.getMetadata()`: response-level metadata describing the entire call.
+- `response.getResult().getMetadata()`: metadata attached to a specific transcript result.
 
-Với ứng dụng chỉ cần nội dung, `response.getResult().getOutput()` là phần văn bản chính. Nếu cần metadata, đừng dùng tiện ích `transcribe(...)` trả về mỗi `String`, vì nó bỏ qua cấu trúc response.
+For applications that only need content, `response.getResult().getOutput()` is the primary text. If metadata is required, do not use the `transcribe(...)` convenience method that returns only a `String`, as it discards the response structure.
 
-Metadata có thể không tồn tại hoặc chỉ được một số provider/format hỗ trợ. Hãy kiểm tra null và kiểu metadata trước khi đọc trường cụ thể.
+Metadata may be absent or only supported by certain providers/formats. Check for null and verify metadata types before accessing specific fields.
 
-## 9. Metadata của OpenAI khi dùng verbose_json hoặc diarized_json
+## 9. OpenAI Metadata with `verbose_json` or `diarized_json`
 
-Với OpenAI, Spring AI cung cấp `OpenAiAudioTranscriptionResponseMetadata`. Theo tài liệu hiện hành, metadata này có các thông tin:
+For OpenAI, Spring AI provides `OpenAiAudioTranscriptionResponseMetadata`. According to current documentation, this metadata exposes:
 
-| Getter | Nội dung | Điều kiện |
+| Getter | Content | Condition |
 |---|---|---|
-| `getDuration()` | Thời lượng audio theo giây. | Chỉ khi API trả về. |
-| `getLanguage()` | Ngôn ngữ đầu vào được phát hiện. | Chỉ khi API trả về. |
-| `getUsage()` | Usage object theo kiểu của OpenAI SDK. | Chỉ khi API trả về. |
-| `getSegments()` | Danh sách phân đoạn transcript. | Có với format giàu metadata; kiểu phần tử phụ thuộc format. |
-| `getWords()` | Danh sách từ có timestamp. | Chỉ được điền khi `verbose_json` yêu cầu timestamp cấp từ. |
+| `getDuration()` | Audio duration in seconds. | Only when returned by the API. |
+| `getLanguage()` | Detected input language. | Only when returned by the API. |
+| `getUsage()` | Usage object using OpenAI SDK types. | Only when returned by the API. |
+| `getSegments()` | List of transcript segments. | Present with metadata-rich formats; element type depends on format. |
+| `getWords()` | List of timestamped words. | Populated only when `verbose_json` requests word-level timestamps. |
 
-Các trường `duration`, `usage`, `segments` và `words` chỉ được OpenAI trả cho `verbose_json` và `diarized_json`; ở các format khác, accessor có thể trả `null` hoặc danh sách rỗng. Với `diarized_json`, API không trả duration theo tài liệu hiện hành.
+The `duration`, `usage`, `segments`, and `words` fields are only returned by OpenAI for `verbose_json` and `diarized_json`; for other formats, accessors may return `null` or empty lists. With `diarized_json`, the API does not return duration according to current documentation.
 
-Ví dụ đọc metadata có kiểm tra kiểu:
+Example reading metadata with a type check:
 
 ~~~java
 AudioTranscriptionResponse response = transcriptionModel.call(prompt);
@@ -361,30 +361,30 @@ if (metadata instanceof OpenAiAudioTranscriptionResponseMetadata openAi) {
 }
 ~~~
 
-`getUsage()` trả object theo kiểu provider-native, không phải một DTO usage chung cho mọi nhà cung cấp. `getSegments()` trả `List<?>` vì kiểu segment có thể khác giữa `verbose_json` và `diarized_json`. Nếu ứng dụng cần lưu dữ liệu lâu dài, hãy chuyển các kiểu provider-specific thành DTO nội bộ của ứng dụng.
+`getUsage()` returns a provider-native object, not a universal usage DTO across all providers. `getSegments()` returns `List<?>` because segment types can differ between `verbose_json` and `diarized_json`. If the application needs to persist this data long-term, convert provider-specific types into internal application DTOs.
 
-### 9.1. Metadata không có không đồng nghĩa transcription thất bại
+### 9.1. Missing Metadata Does Not Mean Transcription Failed
 
-Nếu chọn `text`, transcript vẫn có thể hợp lệ trong khi `getDuration()` hoặc `getSegments()` là null. Đây là khác biệt do response format, không nhất thiết là lỗi model.
+If you choose `text`, the transcript can still be completely valid while `getDuration()` or `getSegments()` is null. This is a difference caused by the response format, not necessarily a model error.
 
-Hãy phân biệt:
+Distinguish between:
 
-- Transcript rỗng: có thể audio không có lời nói, âm thanh không rõ hoặc model không trả nội dung.
-- Metadata rỗng: format hoặc provider không cung cấp trường đó.
-- Request lỗi: provider từ chối, timeout hoặc xảy ra lỗi transport.
-- Metadata thiếu ngoài dự kiến: cần kiểm tra format, model, phiên bản SDK và response thô theo chính sách logging.
+- Empty transcript: the audio may have no speech, unclear sound, or the model returned no content.
+- Empty metadata: the format or provider does not supply that field.
+- Failed request: provider rejected the request, timed out, or a transport error occurred.
+- Unexpectedly missing metadata: inspect format, model, SDK version, and raw response under your logging policy.
 
-Không dùng metadata như điều kiện duy nhất để xác định transcript có hợp lệ hay không.
+Do not use metadata presence as the sole condition for determining whether a transcript is valid.
 
-## 10. Metadata và diarization
+## 10. Metadata and Diarization
 
-Với cuộc hội thoại nhiều người, metadata segment có thể chứa:
+For multi-speaker conversations, segment metadata may contain:
 
-- Nội dung văn bản của segment.
-- Thời điểm bắt đầu và kết thúc.
-- Nhãn người nói hoặc speaker ID nếu model hỗ trợ diarization.
+- Text content of the segment.
+- Start and end timestamps.
+- Speaker label or speaker ID if the model supports diarization.
 
-Một transcript diarized có thể được biểu diễn về mặt khái niệm:
+A diarized transcript can be represented conceptually as:
 
 ~~~json
 {
@@ -393,25 +393,25 @@ Một transcript diarized có thể được biểu diễn về mặt khái ni�
       "speaker": "speaker_0",
       "start": 0.4,
       "end": 2.1,
-      "text": "Xin chào mọi người."
+      "text": "Hello everyone."
     },
     {
       "speaker": "speaker_1",
       "start": 2.3,
       "end": 4.0,
-      "text": "Chúng ta bắt đầu nhé."
+      "text": "Let's get started."
     }
   ]
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc, không phải schema cố định cho mọi provider. Tên trường, kiểu segment và cách biểu diễn speaker phụ thuộc API. Hãy dùng kiểu SDK thực tế hoặc chuyển đổi sang DTO nội bộ.
+This example illustrates the structure, not a fixed schema for every provider. Field names, segment types, and speaker representations depend on the API. Use actual SDK types or map them into internal DTOs.
 
-Diarization trả lời câu hỏi “đoạn này có thể thuộc người nói nào?” chứ không xác minh danh tính ngoài đời. Speaker ID thường là nhãn trong một phiên audio, không nên được lưu như định danh người dùng lâu dài nếu chưa có bước xác thực riêng.
+Diarization answers "which speaker might this segment belong to?" rather than verifying real-world identity. Speaker IDs are typically labels scoped to one audio session and should not be stored as persistent user identifiers without a separate verification step.
 
-## 11. Phân biệt transcript, format và metadata trong code nghiệp vụ
+## 11. Separating Transcript, Format, and Metadata in Business Code
 
-Một service nên giữ phần text độc lập với metadata:
+A service should keep text independent of metadata:
 
 ~~~java
 public record TranscriptionResult(
@@ -431,103 +431,103 @@ public record TranscriptSegment(
 ) {}
 ~~~
 
-DTO trên là kiểu dữ liệu nội bộ do ứng dụng định nghĩa. Khi map response:
+These DTOs are internal application-defined types. When mapping the response:
 
-1. Lấy text từ `response.getResult().getOutput()`.
-2. Lưu language đã yêu cầu từ options hoặc request context.
-3. Lấy detected language từ metadata nếu provider có trả.
-4. Chuyển duration và segments nếu metadata hỗ trợ.
-5. Giữ response format đã chọn để biết trường nào có thể kỳ vọng.
-6. Ghi nhận provider/model để giải thích khác biệt khi đổi integration.
+1. Extract text from `response.getResult().getOutput()`.
+2. Record the requested language from options or request context.
+3. Extract detected language from metadata if returned by the provider.
+4. Map duration and segments if supported by metadata.
+5. Retain the chosen response format so callers know which fields to expect.
+6. Record provider/model to explain differences if switching integrations.
 
-Không gán `detectedLanguage = requestedLanguage` nếu provider không trả ngôn ngữ phát hiện. Hai trường này mang ý nghĩa khác nhau: một là gợi ý đầu vào, một là metadata từ kết quả.
+Never set `detectedLanguage = requestedLanguage` if the provider did not return a detected language. These two fields carry different meanings: one is an input hint, and the other is result metadata.
 
-## 12. Kiểm tra tương thích giữa model, format và tùy chọn
+## 12. Validating Compatibility Across Model, Format, and Options
 
-Trước khi gọi provider, ứng dụng nên xác thực tổ hợp cấu hình:
+Before calling a provider, the application should validate the configuration combination:
 
-| Yêu cầu | Điều kiện cần kiểm tra |
+| Requirement | Condition to verify |
 |---|---|
-| `verbose_json` | Model và endpoint hỗ trợ format này. |
-| Timestamp cấp từ | Dùng `verbose_json` và yêu cầu granularity `word`. |
-| Timestamp cấp segment | Dùng `verbose_json` và yêu cầu granularity `segment` nếu cần rõ ràng. |
-| `diarized_json` | OpenAI yêu cầu model `gpt-4o-transcribe-diarize`. |
-| Speaker names/references | Chỉ dùng với model diarization và ghép đúng thứ tự. |
-| Language hint | Dùng mã ngôn ngữ đúng quy ước provider. |
-| Google response MIME type | Dùng MIME type được Google GenAI hỗ trợ, không dùng format enum của OpenAI. |
+| `verbose_json` | Model and endpoint support this format. |
+| Word-level timestamps | Use `verbose_json` and request `word` granularity. |
+| Segment-level timestamps | Use `verbose_json` and explicitly request `segment` granularity if needed. |
+| `diarized_json` | OpenAI requires the `gpt-4o-transcribe-diarize` model. |
+| Speaker names/references | Use only with the diarization model and pair in exact order. |
+| Language hint | Use language codes matching provider conventions. |
+| Google response MIME type | Use a MIME type supported by Google GenAI, not an OpenAI format enum. |
 
-Không gửi mọi tùy chọn cùng lúc cho mọi model. Việc truyền option không được hỗ trợ có thể làm provider từ chối request hoặc bỏ qua trường đó.
+Do not send all options together to every model. Passing unsupported options can cause the provider to reject the request or silently ignore fields.
 
-Một cách tổ chức là tạo cấu hình transcription theo use case, ví dụ `plainTranscript`, `subtitleTranscript` và `meetingTranscript`. Mỗi cấu hình chỉ chứa những trường cần thiết thay vì cho phép client tự ghép các tùy chọn bất kỳ.
+One clean organization pattern is to define transcription profiles per use case, such as `plainTranscript`, `subtitleTranscript`, and `meetingTranscript`. Each profile contains only the needed fields instead of allowing clients to combine arbitrary options.
 
-## 13. Khác biệt giữa API chung và provider-specific options
+## 13. Differences Between Common API and Provider-Specific Options
 
-API chung giúp service phụ thuộc vào `TranscriptionModel` và `AudioTranscriptionPrompt`. Nhưng khi cần tính năng riêng, ứng dụng phải dùng class options của provider:
+The common API keeps services depending on `TranscriptionModel` and `AudioTranscriptionPrompt`. When provider-specific features are needed, however, the application must use the provider's options class:
 
-| Nhu cầu | API chung | Mở rộng provider |
+| Need | Common API | Provider extension |
 |---|---|---|
-| Gửi audio resource | `AudioTranscriptionPrompt` | Không cần nếu provider hỗ trợ chung. |
-| Gọi transcription | `TranscriptionModel.call(...)` | Model implementation cụ thể. |
-| Lấy transcript | `AudioTranscriptionResponse.getResult().getOutput()` | Không cần. |
-| Đặt language | `AudioTranscriptionOptions` | Quy ước mã ngôn ngữ và builder phụ thuộc provider. |
-| Chọn response format | Không có một danh sách format dùng chung cho mọi provider. | `OpenAiAudioTranscriptionOptions.responseFormat(...)` hoặc option tương ứng của provider. |
-| Timestamp/diarization | Không có bảo đảm chung. | Tùy chọn riêng của model/provider. |
-| Đọc metadata chi tiết | `AudioTranscriptionResponseMetadata` | Cast sang metadata cụ thể nếu cần trường riêng. |
+| Sending audio resource | `AudioTranscriptionPrompt` | Not needed if provider supports the common interface. |
+| Calling transcription | `TranscriptionModel.call(...)` | Concrete model implementation. |
+| Retrieving transcript | `AudioTranscriptionResponse.getResult().getOutput()` | Not needed. |
+| Setting language | `AudioTranscriptionOptions` | Language code convention and builder depend on provider. |
+| Selecting response format | No universal format list across providers. | `OpenAiAudioTranscriptionOptions.responseFormat(...)` or provider equivalent. |
+| Timestamps/diarization | No universal guarantee. | Model/provider-specific options. |
+| Reading detailed metadata | `AudioTranscriptionResponseMetadata` | Cast to specific metadata if provider fields are needed. |
 
-Nếu ứng dụng cần đổi provider thường xuyên, hãy đặt một interface nội bộ quanh các capability bắt buộc. Ví dụ, nếu nghiệp vụ bắt buộc có timestamp segment, chỉ chấp nhận provider/model có thể cung cấp dữ liệu đó; không âm thầm trả transcript text rồi giả lập timestamp.
+If the application needs to switch providers frequently, place an internal interface around mandatory capabilities. For example, if business logic requires segment timestamps, only accept providers/models that supply that data; never silently return plain text and fabricate timestamps.
 
-## 14. Xử lý cấu hình runtime an toàn
+## 14. Safe Runtime Configuration Handling
 
-Ngôn ngữ hoặc format có thể thay đổi theo loại audio, nhưng backend cần kiểm soát:
+Language or format may vary by audio type, but the backend must stay in control:
 
-- Allowlist mã ngôn ngữ và format được phép.
-- Allowlist model ID và tính năng hỗ trợ.
-- Giới hạn thời lượng, kích thước file và định dạng audio đầu vào.
-- Giới hạn số speaker reference và kích thước reference.
-- Quyền truy cập file và conversation.
-- Timeout, retry và giới hạn request đồng thời.
+- Allowlist permitted language codes and formats.
+- Allowlist model IDs and supported capabilities.
+- Bound duration, file size, and input audio formats.
+- Bound the number and size of speaker references.
+- Enforce access control on files and conversations.
+- Configure timeouts, retries, and concurrent request limits.
 
-Không để người dùng gửi một tên model tùy ý rồi chuyển trực tiếp vào provider. Model ID có thể làm thay đổi chi phí, tính năng hoặc khu vực xử lý dữ liệu.
+Never allow users to send an arbitrary model name and forward it straight to the provider. Model IDs can alter cost, features, or data-processing regions.
 
-Nếu cho phép thay đổi `responseFormat` ở runtime, hãy xác định rõ kiểu dữ liệu API trả về. Ví dụ, endpoint nội bộ mong đợi transcript text nhưng client yêu cầu `vtt` sẽ khiến code downstream parse sai nếu không có nhánh xử lý.
+If `responseFormat` can vary at runtime, clarify the exact data shape returned by your API. For instance, an internal endpoint expecting plain transcript text will misparse if a client requests `vtt` without dedicated handling.
 
-## 15. Bảo mật và quyền riêng tư với audio metadata
+## 15. Security and Privacy for Audio Metadata
 
-Audio có thể chứa giọng nói, thông tin cá nhân, thông tin tài chính hoặc nội dung cuộc họp nội bộ. Transcript và metadata cũng có thể nhạy cảm:
+Audio can contain voices, personal details, financial information, or internal meeting content. Transcripts and metadata can also be sensitive:
 
-- Không log file audio, data URL hoặc speaker reference.
-- Không ghi transcript đầy đủ vào log mặc định.
-- Giới hạn ai được tải audio và đọc transcript.
-- Thiết lập thời hạn lưu giữ cho audio gốc, transcript và timestamp.
-- Che thông tin cá nhân khi đưa vào log hoặc hệ thống quan sát.
-- Không xem speaker ID là xác minh danh tính.
-- Kiểm tra điều khoản và khu vực xử lý của provider trước khi gửi audio.
+- Never log audio files, data URLs, or speaker references.
+- Never write full transcripts to default logs.
+- Restrict who can upload audio and read transcripts.
+- Set retention periods for original audio, transcripts, and timestamps.
+- Mask personal data when sending telemetry to logs or observability systems.
+- Do not treat speaker IDs as identity verification.
+- Review the provider's terms and processing regions before sending audio.
 
-Metadata usage hoặc duration thường ít nhạy cảm hơn nội dung nhưng vẫn có thể tiết lộ thói quen sử dụng hoặc thời lượng cuộc gọi. Chỉ lưu những trường phục vụ nghiệp vụ và vận hành.
+Usage or duration metadata is usually less sensitive than content, yet can still reveal usage habits or call lengths. Persist only fields needed for business logic and operations.
 
-## 16. Kiểm thử tùy chọn và metadata
+## 16. Testing Options and Metadata
 
-Nên tách kiểm thử cấu hình khỏi kiểm thử model thật.
+Separate configuration testing from live-model testing.
 
-### 16.1. Unit test
+### 16.1. Unit Tests
 
-Dùng mock hoặc fake `TranscriptionModel` để kiểm tra:
+Use a mock or fake `TranscriptionModel` to verify:
 
-- Request truyền đúng `AudioTranscriptionOptions`.
-- Language code được chọn đúng theo provider.
-- Format được chọn theo use case.
-- Code đọc transcript từ `getResult().getOutput()`.
-- Metadata null hoặc danh sách rỗng không làm ứng dụng lỗi.
-- Mapping `verbose_json` và diarized response không làm mất timestamp/speaker.
-- Provider metadata được chuyển sang DTO nội bộ đúng cách.
+- Requests pass the expected `AudioTranscriptionOptions`.
+- Language codes are formatted correctly per provider.
+- Formats are selected according to use case.
+- Code reads transcripts from `getResult().getOutput()`.
+- Null metadata or empty lists do not break the application.
+- Mapping `verbose_json` and diarized responses preserves timestamps/speakers.
+- Provider metadata is converted accurately into internal DTOs.
 
-Ví dụ kiểm tra một service nhận transcript:
+Example testing a service that reads a transcript:
 
 ~~~java
 @Test
 void returnsTranscriptText() {
     AudioTranscription transcription =
-        new AudioTranscription("Xin chào.");
+        new AudioTranscription("Hello.");
     AudioTranscriptionResponse response =
         new AudioTranscriptionResponse(transcription);
 
@@ -536,71 +536,71 @@ void returnsTranscriptText() {
 
     String result = service.transcribe(audioResource, options);
 
-    assertThat(result).isEqualTo("Xin chào.");
+    assertThat(result).isEqualTo("Hello.");
 }
 ~~~
 
-Ví dụ trên minh họa cách kiểm tra service với response giả. Constructor và fixture metadata có thể khác theo phiên bản Spring AI; hãy dùng API thực tế của dependency dự án.
+This example illustrates testing a service with a mock response. Constructors and metadata fixtures may vary by Spring AI version; use the actual API from your project's dependencies.
 
-### 16.2. Integration test
+### 16.2. Integration Tests
 
-Với provider thật, nên có tập audio kiểm thử đã được phép sử dụng và transcript tham chiếu do con người xác minh. Đánh giá:
+With a live provider, maintain an authorized test audio suite alongside human-verified reference transcripts. Evaluate:
 
-- Tỷ lệ từ được nhận diện đúng.
-- Độ chính xác tên riêng, số liệu và thuật ngữ.
-- Khả năng nhận diện ngôn ngữ.
-- Độ lệch timestamp nếu có.
-- Chất lượng phân đoạn và diarization nếu có.
-- Định dạng response parse được.
-- Thời gian xử lý và chi phí.
+- Word recognition accuracy rate.
+- Accuracy of proper names, figures, and terminology.
+- Language detection capability.
+- Timestamp drift if applicable.
+- Segmentation and diarization quality if applicable.
+- Parseability of the response format.
+- Processing latency and cost.
 
-Không yêu cầu transcript phải giống tuyệt đối giữa các lần chạy nếu model có tính không tất định. Hãy dùng chỉ số như WER/CER, kiểm tra trường quan trọng và đánh giá thủ công trên các trường hợp khó.
+Do not require transcripts to match identically across runs if the model is non-deterministic. Use metrics like WER/CER, verify critical fields, and manually review edge cases.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Transcript sai ngôn ngữ | Language hint không đúng hoặc model tự nhận diện sai. | Kiểm tra mã ngôn ngữ, thử bỏ hint hoặc dùng model phù hợp. |
-| Provider từ chối language | Mã ISO-639-1 bị gửi cho provider yêu cầu BCP-47 hoặc ngược lại. | Chuẩn hóa mã theo provider. |
-| Không có timestamp | Chọn `text`, `json` hoặc chưa yêu cầu granularities. | Dùng format hỗ trợ timestamp và cấu hình granularity. |
-| `getWords()` trả null | Không dùng `verbose_json` hoặc không yêu cầu timestamp cấp từ. | Kiểm tra response format và `timestamp-granularities`. |
-| Không có metadata duration | Format không cung cấp metadata hoặc API không trả trường này. | Chọn format phù hợp và xử lý null. |
-| Không có speaker labels | Model không hỗ trợ diarization hoặc format/model chưa đúng. | Kiểm tra `gpt-4o-transcribe-diarize` và `diarized_json`. |
-| Google không nhận `response-format` | Đang dùng tên property của OpenAI. | Dùng `response-mime-type` theo tài liệu Google GenAI. |
-| Transcript bị lẫn tên riêng | Prompt chưa cung cấp vocabulary hint hoặc audio không rõ. | Bổ sung từ vựng và hậu kiểm các trường quan trọng. |
-| Đổi provider làm mất metadata | Provider mới không cung cấp trường tương đương. | Kiểm tra capability trước khi chuyển và biểu diễn metadata tùy chọn. |
+| Transcript in wrong language | Incorrect language hint or model auto-detection failed. | Check language code, try omitting the hint, or choose a suitable model. |
+| Provider rejects language | ISO-639-1 code sent to a provider expecting BCP-47 or vice versa. | Normalize codes per provider. |
+| No timestamps returned | `text`/`json` selected or granularities not requested. | Use a timestamp-supporting format and configure granularity. |
+| `getWords()` returns null | Not using `verbose_json` or word-level timestamps not requested. | Check response format and `timestamp-granularities`. |
+| Missing duration metadata | Format does not provide metadata or API omits the field. | Choose an appropriate format and handle nulls. |
+| Missing speaker labels | Model does not support diarization or wrong format/model selected. | Check `gpt-4o-transcribe-diarize` and `diarized_json`. |
+| Google rejects `response-format` | Using OpenAI's property name. | Use `response-mime-type` per Google GenAI documentation. |
+| Proper nouns garbled in transcript | Prompt lacks vocabulary hints or audio is unclear. | Add domain vocabulary and post-check critical fields. |
+| Switching providers drops metadata | New provider lacks equivalent fields. | Verify capabilities before migrating and model metadata as optional. |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Xây dựng chức năng transcription cho một ứng dụng ghi biên bản:
+Build transcription support for a meeting-minutes application:
 
-1. Tạo service dùng `TranscriptionModel`.
-2. Nhận audio resource cùng lựa chọn ngôn ngữ đã được backend xác thực.
-3. Tạo `AudioTranscriptionPrompt` với options phù hợp.
-4. Thử OpenAI `text` để lấy transcript đơn giản.
-5. Chuyển sang `verbose_json` và yêu cầu timestamp segment/word.
-6. Đọc duration, detected language, usage, segments và words khi metadata có sẵn.
-7. Thử `diarized_json` với model hỗ trợ và kiểm tra speaker labels.
-8. Tạo cấu hình Google GenAI với mã BCP-47 và `response-mime-type`.
-9. Chuyển kết quả sang DTO nội bộ, giữ metadata tùy chọn.
-10. Viết test cho metadata null, format không tương thích và language code sai.
+1. Create a service using `TranscriptionModel`.
+2. Accept an audio resource along with a backend-validated language selection.
+3. Construct an `AudioTranscriptionPrompt` with appropriate options.
+4. Try OpenAI `text` to retrieve a simple transcript.
+5. Switch to `verbose_json` and request segment/word timestamps.
+6. Read duration, detected language, usage, segments, and words when metadata is available.
+7. Try `diarized_json` with a supporting model and inspect speaker labels.
+8. Create a Google GenAI configuration with a BCP-47 code and `response-mime-type`.
+9. Map results into internal DTOs while keeping optional metadata fields.
+10. Write tests for null metadata, incompatible formats, and invalid language codes.
 
-So sánh transcript giữa các format, ghi nhận trường metadata có/không có, độ trễ và chi phí. Xác định chính xác tính năng nào là yêu cầu bắt buộc của nghiệp vụ trước khi chọn provider/model.
+Compare transcripts across formats, noting present/absent metadata fields, latency, and cost. Identify exactly which capabilities are mandatory business requirements before choosing a provider/model.
 
-## 19. Những điểm cần nhớ
+## 19. Key Takeaways
 
-- `TranscriptionModel` là API chung để chuyển audio thành text; `AudioTranscriptionPrompt` mang resource và options.
-- `AudioTranscriptionResponse` giữ transcript cùng response metadata; dùng `call(prompt)` khi cần metadata.
-- Language là gợi ý về ngôn ngữ nguồn, không mặc nhiên là ngôn ngữ đích để dịch.
-- OpenAI dùng mã ISO-639-1 như `vi`; Google GenAI dùng BCP-47 như `vi-VN`.
-- Response format phụ thuộc provider/model; OpenAI có `text`, `json`, `srt`, `vtt`, `verbose_json` và `diarized_json` theo capability.
-- Timestamp granularity cần format tương thích; timestamp từ có thể tăng độ trễ.
-- Metadata chi tiết chỉ xuất hiện khi provider và format hỗ trợ; hãy kiểm tra null và kiểu metadata.
-- `verbose_json`/`diarized_json` của OpenAI có thể cung cấp duration, detected language, usage, segments và words; không giả định các format khác cũng có.
-- Diarization phân đoạn theo speaker nhưng không xác minh danh tính thật.
-- Khi đổi provider, giữ API chung ở tầng service và kiểm tra lại mọi capability riêng.
+- `TranscriptionModel` is the common API for converting audio to text; `AudioTranscriptionPrompt` carries the resource and options.
+- `AudioTranscriptionResponse` holds the transcript and response metadata; use `call(prompt)` when metadata is needed.
+- Language is a hint about the source language, not implicitly a target translation language.
+- OpenAI uses ISO-639-1 codes such as `vi`; Google GenAI uses BCP-47 such as `vi-VN`.
+- Response formats depend on provider/model; OpenAI offers `text`, `json`, `srt`, `vtt`, `verbose_json`, and `diarized_json` based on model capability.
+- Timestamp granularity requires a compatible format; word-level timestamps may increase latency.
+- Detailed metadata appears only when supported by both provider and format; check for null and inspect metadata types.
+- OpenAI's `verbose_json`/`diarized_json` can provide duration, detected language, usage, segments, and words; do not assume other formats provide them.
+- Diarization segments speech by speaker, but does not verify real-world identity.
+- When switching providers, keep the common API in the service layer and re-verify every provider-specific capability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Transcription API](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html)
 - [Spring AI — OpenAI Transcriptions](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions/openai-transcriptions.html)

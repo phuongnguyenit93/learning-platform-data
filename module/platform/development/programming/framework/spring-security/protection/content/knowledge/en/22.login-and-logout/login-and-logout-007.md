@@ -1,27 +1,27 @@
-# Đăng xuất phía máy chủ và dữ liệu còn lưu trên trình duyệt
+# Server-Side Logout and Data Remaining on the Browser
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Nhấn nút **Đăng xuất** không có nghĩa tất cả dấu vết của phiên làm việc đã biến mất. Ứng dụng có thể hủy session ở máy chủ thành công nhưng trình duyệt vẫn hiển thị thông tin từ **DOM, lịch sử trang, back-forward cache (BFCache), HTTP cache, localStorage, sessionStorage, IndexedDB, Cache Storage hoặc service worker**. Ngược lại, xóa cookie trên trình duyệt mà không thu hồi session/token phía máy chủ cũng không đủ: một session ID hoặc refresh token đã bị sao chép có thể còn hiệu lực.
+Clicking **Sign out** does not mean every trace of the session has vanished. An application may successfully destroy the server session while the browser still displays data from the **DOM, page history, back-forward cache (BFCache), HTTP cache, localStorage, sessionStorage, IndexedDB, Cache Storage, or a service worker**. Conversely, deleting cookies on the browser without revoking the server session/token is also insufficient: a copied session ID or refresh token can remain valid.
 
-Bài thuộc chương **Đăng nhập và đăng xuất** của module **SPRING_SECURITY_HTTP_PROTECTION**. Phạm vi là cách Spring Security kết hợp **logout, CSRF, CORS, session, security headers, CSP, HSTS, HTTP firewall và bảo vệ trình duyệt** trên cả **Servlet** và **Reactive/WebFlux**, đồng thời kiểm thử các tình huống tấn công và chẩn đoán xung đột khi triển khai.
+This lesson belongs to the **Login and Logout** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. Its scope covers how Spring Security combines **logout, CSRF, CORS, sessions, security headers, CSP, HSTS, HTTP firewalls, and browser protections** across both **Servlet** and **Reactive/WebFlux**, while testing attack scenarios and troubleshooting deployment conflicts.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **chấm dứt xác thực ở máy chủ**, **vô hiệu hóa credential phía client**, **dọn dữ liệu trình duyệt** và **đăng xuất khỏi nhà cung cấp danh tính (IdP)**.
-2. Giải thích cơ chế **LogoutFilter, LogoutHandler, SecurityContextLogoutHandler, LogoutSuccessHandler** trong Spring Security Servlet và cơ chế tương ứng **LogoutWebFilter, ServerLogoutHandler, ServerLogoutSuccessHandler** trong WebFlux.
-3. Cấu hình **POST /logout có CSRF**, session invalidation, SecurityContext clearing, cookie cleanup và response **303/204** theo hợp đồng HTML/SPA.
-4. Phân biệt **session cookie, persistent remember-me cookie, access token, refresh token** và hậu quả của việc chỉ xóa một loại credential.
-5. Kiểm tra **Domain/Path/Secure/SameSite/HttpOnly**, cách xóa cookie đúng phạm vi và giới hạn của lệnh xóa từ JavaScript.
-6. Quản lý **HTTP cache, BFCache, lịch sử trình duyệt, service workers, Cache Storage, localStorage, sessionStorage, IndexedDB** và những dữ liệu không thể thu hồi như download, screenshot hoặc bản sao ngoài thiết bị.
-7. Đánh giá **Clear-Site-Data** theo chính sách browser, phạm vi origin/site và nguy cơ ảnh hưởng ứng dụng/SSO dùng chung miền.
-8. Thiết kế **đồng bộ logout nhiều tab**, trạng thái SPA, session timeout, token revocation, SSO/back-channel logout và phản ứng khi mất mạng.
-9. Viết **MockMvc/WebTestClient/browser tests** chứng minh request cũ bị từ chối sau logout, dữ liệu client được dọn trong phạm vi kiểm soát và cơ chế cache không tạo quyền giả.
-10. Xây dựng checklist và runbook cho lỗi **đã logout nhưng vẫn xem được thông tin**, vòng lặp login/CSRF, cookie chưa xóa hoặc logout không lan tới thiết bị khác.
+1. Distinguish **terminating authentication on the server**, **invalidating client credentials**, **cleaning up browser data**, and **logging out of an Identity Provider (IdP)**.
+2. Explain **LogoutFilter, LogoutHandler, SecurityContextLogoutHandler, and LogoutSuccessHandler** in Spring Security Servlet and their equivalents **LogoutWebFilter, ServerLogoutHandler, and ServerLogoutSuccessHandler** in WebFlux.
+3. Configure **CSRF-protected POST /logout**, session invalidation, SecurityContext clearing, cookie cleanup, and **303/204** responses matching HTML/SPA contracts.
+4. Distinguish **session cookies, persistent remember-me cookies, access tokens, and refresh tokens**, and the consequences of removing only one credential type.
+5. Verify **Domain/Path/Secure/SameSite/HttpOnly**, properly scoped cookie deletion, and the limits of JavaScript-based deletion.
+6. Manage **HTTP caches, BFCache, browser history, service workers, Cache Storage, localStorage, sessionStorage, and IndexedDB**, recognizing un-revocable artifacts like downloads, screenshots, or off-device copies.
+7. Evaluate **Clear-Site-Data** against browser policies, origin/site scope, and risks to apps/SSO sharing a domain.
+8. Design **multi-tab logout synchronization**, SPA state cleanup, session timeouts, token revocation, SSO/back-channel logout, and offline/network-failure handling.
+9. Write **MockMvc/WebTestClient/browser tests** proving old requests fail post-logout, client data is cleaned within controlled scopes, and caches never create false permissions.
+10. Build checklists and runbooks for **"logged out yet data still visible,"** login/CSRF loops, undeleted cookies, and logout not propagating to other devices.
 
-## 1. “Đăng xuất” là một tập hợp cam kết, không phải một nút bấm
+## 1. "Logout" Is a Set of Commitments, Not a Single Button
 
-Một phiên làm việc có ít nhất **ba mặt phẳng trạng thái**:
+A working session spans at least **three state planes**:
 
 ~~~mermaid
 flowchart LR
@@ -36,101 +36,101 @@ flowchart LR
     S -.->|"Optional protocol logout"| I
 ~~~
 
-**Ba câu hỏi phải được kiểm tra độc lập:**
+**Three questions must be tested independently:**
 
-1. **Máy chủ còn chấp nhận credential cũ không?** Ví dụ một request mới mang session cookie cũ hoặc token cũ phải bị từ chối theo chính sách revocation.
-2. **Trình duyệt còn giữ và hiển thị dữ liệu nhạy cảm không?** Dữ liệu có thể đã được render vào DOM hoặc ghi vào storage/cache trước khi logout.
-3. **Những phiên khác có bị ảnh hưởng không?** Session trên thiết bị khác, remember-me credential, refresh token hoặc phiên đăng nhập tại IdP có thể thuộc vòng đời riêng.
+1. **Does the server still accept the old credential?** For instance, any new request carrying the old session cookie or old token must be rejected per revocation policy.
+2. **Does the browser still hold and render sensitive data?** Data may already have been rendered into the DOM or persisted to storage/cache prior to logout.
+3. **Are other sessions affected?** Sessions on other devices, remember-me credentials, refresh tokens, or IdP login sessions may follow separate lifecycles.
 
-Nếu ứng dụng chỉ đổi giao diện từ **Dashboard** sang **Login**, nhưng server vẫn chấp nhận session ID cũ, đó là **logout chỉ ở UI**. Nếu server hủy session nhưng tab cũ vẫn hiển thị hồ sơ đã cache, đó là **server logout thành công nhưng browser chưa dọn hiển thị**. Hai vấn đề đòi biện pháp khác nhau.
+If an application merely switches the UI from **Dashboard** to **Login** while the server still accepts the old session ID, that is **UI-only logout**. If the server destroys the session while an open tab keeps showing a cached profile, that is **server logout succeeded, browser display uncleaned**. Both issues require different fixes.
 
-### 1.1. Ví dụ gây hiểu lầm: bấm Back sau logout
-
-~~~text
-1. User login và xem GET /app/account.
-2. Browser render tên, email, số dư.
-3. User POST /logout; backend hủy HttpSession.
-4. Browser chuyển tới /login?logout.
-5. User nhấn Back.
-6. Browser có thể hiển thị snapshot đã render của /app/account.
-~~~
-
-Bước 6 **không tự chứng minh session còn hiệu lực**. Browser có thể phục hồi DOM từ **BFCache** mà không gửi GET /app/account mới. Nhưng vẫn có nguy cơ **lộ thông tin trên thiết bị dùng chung**. Cần xử lý cả UI lifecycle, cache policy và khả năng server từ chối request mới.
-
-### 1.2. Ví dụ nguy hiểm hơn: cookie bị xóa nhưng session vẫn còn
+### 1.1. A Misleading Example: Clicking Back After Logout
 
 ~~~text
-Browser xóa JSESSIONID.
-Server session có ID cũ vẫn tồn tại 30 phút.
-Một bên khác có bản sao ID cũ tiếp tục gửi request.
+1. User logs in and views GET /app/account.
+2. Browser renders name, email, and balance.
+3. User sends POST /logout; backend invalidates HttpSession.
+4. Browser navigates to /login?logout.
+5. User presses Back.
+6. Browser may display the rendered snapshot of /app/account.
 ~~~
 
-Đây là lý do **xóa cookie phía client không thay session invalidation phía server**. Với access token kiểu bearer, vấn đề tương tự: xóa token ở browser **không vô hiệu hóa bản sao token đã bị lộ** nếu hệ thống chỉ kiểm tra chữ ký/exp và không có chính sách thu hồi.
+Step 6 **does not prove the session is still active**. The browser may restore the DOM from **BFCache** without sending a new `GET /app/account`. Still, **data leakage on a shared device** remains a risk. Address UI lifecycle, cache policies, and server rejection of new requests together.
 
-### 1.3. Phạm vi logout phải được định nghĩa rõ
+### 1.2. A More Dangerous Example: Cookie Deleted While Session Remains
 
-| Mục tiêu sản phẩm | Có thể cần thực hiện | Không được mặc nhiên suy ra |
+~~~text
+Browser deletes JSESSIONID.
+Server session with the old ID still lives for 30 minutes.
+Another party holding a copy of the old ID keeps making requests.
+~~~
+
+That is why **client-side cookie deletion never replaces server-side session invalidation**. For bearer access tokens, the same applies: deleting a token in the browser **does not invalidate an already-leaked copy** if the system only verifies signatures/exp without revocation checks.
+
+### 1.3. Logout Scope Must Be Explicitly Defined
+
+| Product goal | What may be needed | What must NOT be assumed |
 | --- | --- | --- |
-| **Logout tab hiện tại** | Xóa trạng thái UI và credential đang dùng trong tab. | Session/token của tab khác tự bị hủy. |
-| **Logout trình duyệt hiện tại** | Hủy session, xóa/expire cookie, phối hợp nhiều tab. | Các thiết bị khác bị đăng xuất. |
-| **Logout tất cả thiết bị** | Thu hồi mọi server sessions và refresh tokens theo user/device policy. | Mọi access token JWT đã cấp lập tức vô hiệu nếu vẫn verify offline. |
-| **Logout khỏi SSO/IdP** | Thực thi giao thức logout tương ứng, validate callback/redirect. | Chỉ local app logout sẽ kết thúc IdP session. |
-| **Xóa dữ liệu trình duyệt** | Clear storage/cache của origin/app theo phạm vi browser hỗ trợ. | Lịch sử, password manager, download, screenshot, thiết bị khác đều bị xóa. |
+| **Log out current tab** | Clear UI state and credentials held in that tab. | Other tabs' sessions/tokens are automatically destroyed. |
+| **Log out current browser** | Invalidate session, delete/expire cookies, coordinate tabs. | Other devices are logged out. |
+| **Log out all devices** | Revoke all server sessions and refresh tokens per user/device policy. | All issued JWT access tokens instantly fail if verified purely offline. |
+| **Log out of SSO/IdP** | Execute matching logout protocol and validate callbacks/redirects. | Local app logout alone terminates the IdP session. |
+| **Clear browser data** | Clear origin/app storage/caches within browser-supported scope. | History, password managers, downloads, screenshots, or other devices are wiped. |
 
-**Không dùng cùng một câu “Bạn đã đăng xuất khỏi mọi nơi”** nếu thực tế hệ thống chỉ invalidate một session tại ứng dụng hiện tại.
+**Never show the exact same "You have signed out everywhere" message** when the system actually only invalidated one session on the current app.
 
-## 2. Bản đồ dữ liệu còn lại sau đăng xuất
+## 2. Map of Artifacts Remaining After Logout
 
-### 2.1. Mỗi nơi lưu có chủ sở hữu và cách dọn khác nhau
+### 2.1. Each Storage Location Has Its Own Owner and Cleanup Path
 
-| Nơi lưu | Có thể chứa | Phía nào kiểm soát | Sau server logout tự biến mất? |
+| Storage location | Can contain | Controlled by | Vanishes automatically on server logout? |
 | --- | --- | --- | --- |
-| **Server HttpSession/WebSession** | SecurityContext, session ID mapping, dữ liệu workflow. | Ứng dụng/session store. | Chỉ khi invalidate/expire/thu hồi đúng. |
-| **Spring Session/Redis** | Session chia sẻ nhiều instance. | Ứng dụng + distributed store. | Không tự biến mất vì SPA đổi trang; cần invalidation đúng. |
-| **Session cookie** | JSESSIONID hoặc ID opaque. | Server phát Set-Cookie; browser lưu. | Không nhất thiết; cần expire cookie đúng scope. |
-| **Remember-me persistent cookie** | Token để tái xác thực qua những lần mở browser. | Server + token repository, browser. | Không nếu logout không dọn/thu hồi remember-me token. |
-| **Access token / refresh token** | Bearer credential, token rotation state. | Auth server/issuer + client. | Không nếu chỉ xóa SecurityContext của một session không liên quan. |
-| **DOM / JS memory** | Hồ sơ, thông báo, bảng giao dịch đang hiển thị. | Tab đang mở. | Không tự biến mất khi server invalidate session. |
-| **sessionStorage** | State theo tab và origin. | JavaScript trong tab. | Không tự biến mất khi server logout. |
-| **localStorage** | Preferences và đôi khi thông tin user do app ghi. | JavaScript trong origin. | Không tự biến mất. |
-| **IndexedDB** | Offline records, dữ liệu lớn theo origin. | JavaScript/service worker của origin. | Không tự biến mất. |
-| **Cache Storage** | Responses, assets, offline HTML/JSON. | JS/service worker trong origin. | Không tự biến mất. |
-| **HTTP cache** | Response trước đó theo browser/proxy caching rules. | Browser/proxy + cache headers. | Không nhất thiết; cần policy no-store phù hợp. |
-| **BFCache** | Snapshot document và JS state để đi Back/Forward. | Browser page lifecycle. | Không thể coi server logout là lệnh xóa snapshot. |
-| **Browser history** | URL và navigation history. | Browser/người dùng. | Không tự xóa chỉ vì logout. |
-| **Downloads/screenshots/clipboard** | Bản sao dữ liệu đã đưa ra khỏi app. | Thiết bị/người dùng/phần mềm khác. | **Không thể thu hồi đáng tin bằng logout web.** |
-| **IdP session** | SSO identity ở tổ chức/nhà cung cấp. | IdP. | Không, trừ khi logout protocol làm điều đó. |
+| **Server HttpSession/WebSession** | SecurityContext, session ID mapping, workflow state. | Application/session store. | Only when invalidated/expired/revoked properly. |
+| **Spring Session/Redis** | Multi-instance shared session. | Application + distributed store. | Does not vanish because the SPA changed route; needs explicit invalidation. |
+| **Session cookie** | JSESSIONID or opaque ID. | Server emits Set-Cookie; browser stores. | Not necessarily; must expire cookie with matching scope. |
+| **Remember-me persistent cookie** | Token to re-authenticate across browser restarts. | Server + token repository, browser. | No, unless logout cleans/revokes the remember-me token. |
+| **Access token / refresh token** | Bearer credentials, token rotation state. | Auth server/issuer + client. | No, if only clearing an unrelated session's SecurityContext. |
+| **DOM / JS memory** | Rendered profile, notifications, transaction tables. | Open tab. | Does not vanish when server invalidates session. |
+| **sessionStorage** | Per-tab, per-origin state. | JavaScript in that tab. | Does not vanish on server logout. |
+| **localStorage** | Preferences and sometimes app-written user details. | Origin JavaScript. | Does not vanish. |
+| **IndexedDB** | Offline records, large per-origin data. | Origin JavaScript/service worker. | Does not vanish. |
+| **Cache Storage** | Responses, assets, offline HTML/JSON. | Origin JS/service worker. | Does not vanish. |
+| **HTTP cache** | Prior responses per browser/proxy caching rules. | Browser/proxy + cache headers. | Not necessarily; needs `no-store` policies. |
+| **BFCache** | Document + JS runtime snapshot for Back/Forward. | Browser page lifecycle. | Server logout cannot be assumed to purge snapshots. |
+| **Browser history** | Visited URLs and navigation history. | Browser/user. | Not cleared merely by logging out. |
+| **Downloads/screenshots/clipboard** | Copies exported outside the app. | Device/user/external software. | **Cannot be reliably revoked by web logout.** |
+| **IdP session** | Organization/provider SSO identity. | IdP. | No, unless a logout protocol terminates it. |
 
-### 2.2. Tách credential và thông tin được hiển thị
+### 2.2. Separating Credentials from Displayed Information
 
-- **Credential** là bí mật/định danh bearer có thể giúp máy chủ nhận request như user, chẳng hạn session ID, remember-me token, access/refresh token. Cần **thu hồi hoặc làm cho không còn được chấp nhận**.
-- **Rendered data** là nội dung đã được phép tải xuống/trình bày, có thể tồn tại trong DOM, caches, screenshots. Cần **hạn chế lưu và dọn trong phạm vi kiểm soát**, nhưng không thể bảo đảm xóa mọi bản sao.
-- **Identity state** là dấu hiệu frontend “đang login”, chẳng hạn Redux store hoặc một cờ isLoggedIn trong localStorage. Cần đồng bộ với **thực trạng authentication phía server**, không dùng cờ này để cấp quyền.
-- **Navigation state** là route sau logout, redirect/returnTo, history entries. Nó không phải chứng cứ xác thực và có thể tạo redirect loop hoặc open redirect nếu dùng không kiểm soát.
+- **Credentials** are bearer secrets/identifiers allowing the server to accept requests as the user, such as session IDs, remember-me tokens, and access/refresh tokens. They must be **revoked or rendered unacceptable**.
+- **Rendered data** is previously authorized content residing in the DOM, caches, or screenshots. **Restrict caching and clean within controlled bounds**, while recognizing not every copy can be erased.
+- **Identity state** is the frontend's "currently signed in" state, such as a Redux store or `isLoggedIn` flag in localStorage. Synchronize it with **actual server authentication state**, never using it to authorize actions.
+- **Navigation state** covers post-logout routes, redirects/`returnTo`, and history entries. It is not authentication proof and can introduce redirect loops or open redirects if unchecked.
 
-### 2.3. Mô hình đe dọa: thiết bị cá nhân và thiết bị dùng chung
+### 2.3. Threat Models: Personal Devices vs Shared Devices
 
-Trên máy cá nhân, mục tiêu UX có thể là chuyển trang, xóa token, đồng bộ nhiều tab và ẩn thông tin sau Back. Trên máy tính công cộng/kiosk, mục tiêu có thể nghiêm ngặt hơn: **không giữ offline cache nội dung nhạy cảm**, thiết kế session timeout ngắn, xác minh lại danh tính trước các tác vụ rủi ro cao và hướng dẫn người dùng đóng phiên browser.
+On a personal device, UX priorities may focus on navigation, clearing tokens, syncing tabs, and hiding private views on Back. On a public kiosk or shared terminal, rules can be stricter: **never cache sensitive content offline**, use short session timeouts, require re-authentication before high-risk actions, and instruct users to close the browser session.
 
-Không có header nào khiến website **xóa được bản sao file người dùng đã tải xuống, chụp màn hình hoặc ghi ra ngoài origin**. Tránh cam kết vượt khả năng browser.
+No HTTP header enables a website to **delete downloaded files, screenshots, or data copied outside the origin**. Never promise guarantees beyond what browsers can enforce.
 
-## 3. Luồng logout đúng của Spring Security Servlet
+## 3. Proper Logout Flow in Spring Security Servlet
 
-Spring Security Servlet có **LogoutFilter** và một chuỗi **LogoutHandler**, sau đó chạy **LogoutSuccessHandler**. Logout thông thường không nên tự viết một controller chỉ gọi session.invalidate rồi bỏ các bước cleanup do Spring Security quản lý.
+Spring Security Servlet uses **LogoutFilter**, a chain of **LogoutHandlers**, and then a **LogoutSuccessHandler**. Standard logout should not be replaced by a hand-rolled controller calling `session.invalidate()` while skipping Spring Security's cleanup handlers.
 
-### 3.1. Các thành phần
+### 3.1. Components
 
-| Thành phần | Vai trò | Cảnh báo |
+| Component | Role | Caution |
 | --- | --- | --- |
-| **LogoutFilter** | Match request logout và kích hoạt logout chain. | Match URL/method phải đúng với CSRF policy. |
-| **SecurityContextLogoutHandler** | Clear authentication/context và có thể invalidate HttpSession. | Không đồng nghĩa dọn localStorage/Cache Storage. |
-| **CsrfLogoutHandler** | Xóa CSRF token khỏi repository theo logout lifecycle. | Client phải lấy token mới khi bắt đầu phiên sau. |
-| **RememberMeServices / logout handler** | Xóa/thu hồi remember-me state tùy cấu hình. | Cookie persistent + server token repository phải cùng được xử lý. |
-| **CookieClearingLogoutHandler** | Gửi cookie expiration theo tên đã cấu hình. | Domain/Path phải khớp cookie thực; có thể cần xử lý riêng. |
-| **LogoutSuccessHandler** | Trả 302/303 hoặc 204 sau cleanup. | Không dùng open redirect từ returnTo/Referer. |
-| **SecurityContextRepository** | Lưu/clear authentication context theo cấu hình. | Không tự thu hồi JWT phát cho client khác. |
+| **LogoutFilter** | Matches logout requests and runs the logout chain. | URL/method matching must align with CSRF policy. |
+| **SecurityContextLogoutHandler** | Clears authentication/context and optionally invalidates HttpSession. | Does not clear localStorage or Cache Storage. |
+| **CsrfLogoutHandler** | Removes CSRF token from the repository per logout lifecycle. | Client must obtain a fresh token for the next session. |
+| **RememberMeServices / logout handler** | Clears/revokes remember-me state per config. | Both persistent cookie and server token repository must be handled. |
+| **CookieClearingLogoutHandler** | Sends cookie-expiration headers for configured names. | Domain/Path must match real cookies; may need tailored handling. |
+| **LogoutSuccessHandler** | Returns 302/303 or 204 after cleanup. | Avoid open redirects from `returnTo`/Referer. |
+| **SecurityContextRepository** | Saves/clears authentication context per config. | Does not revoke JWTs issued to other clients. |
 
-### 3.2. Thứ tự khái niệm
+### 3.2. Conceptual Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -141,90 +141,90 @@ sequenceDiagram
     participant U as LogoutSuccessHandler
 
     B->>F: POST /logout + CSRF + session cookie
-    F->>F: Kiểm tra CSRF / logout matcher
-    F->>H: Thực thi logout chain
+    F->>F: Verify CSRF / logout matcher
+    F->>H: Execute logout chain
     H->>S: Clear SecurityContext, invalidate session
     H->>S: Remove CSRF/remember-me/revocable credentials
-    H->>B: Cookie expiration headers (nếu cấu hình)
+    H->>B: Cookie expiration headers (if configured)
     F->>U: Logout success
-    U-->>B: 303 /login?logout hoặc 204
-    B->>B: Dọn app state/storage và đồng bộ tabs
+    U-->>B: 303 /login?logout or 204
+    B->>B: Clear app state/storage and sync tabs
 ~~~
 
-Bảo vệ **POST /logout bằng CSRF** quan trọng với ứng dụng cookie/session, vì cookie được browser tự gửi có thể khiến website khác gây logout ngoài ý định nếu endpoint unsafe không được bảo vệ. Mặc định của Spring Security Servlet khi CSRF bật yêu cầu request logout theo POST trong cấu hình thông thường.
+Protecting **POST /logout with CSRF** matters in cookie/session apps because browsers attach cookies automatically, letting external sites trigger unintended logouts if an unsafe endpoint lacks protection. By default in Spring Security Servlet with CSRF enabled, logout requires POST in standard setups.
 
-### 3.3. Vì sao không dùng GET /logout làm mutation?
+### 3.3. Why Never Use GET /logout for Mutations?
 
-**GET phải an toàn (safe) theo ngữ nghĩa HTTP.** Nếu GET /logout thực sự invalidate session, link, preview, prefetch, image hoặc request cross-site có thể gây logout ngoài ý định. Để phù hợp HTTP semantics và CSRF:
+**GET must be safe per HTTP semantics.** If GET /logout invalidates the session, links, previews, prefetches, image tags, or cross-site navigations can trigger unintended logouts. To align with HTTP semantics and CSRF:
 
 ~~~html
 <form method="post" action="/logout">
-  <!-- Ứng dụng/template phải chèn CSRF token hợp lệ tại đây. -->
-  <button type="submit">Đăng xuất</button>
+  <!-- App/template must inject a valid CSRF token here. -->
+  <button type="submit">Sign out</button>
 </form>
 ~~~
 
-Một GET /logout có thể hiển thị **trang xác nhận** trong một số cấu hình, nhưng request thực hiện logout vẫn nên là **POST có token**. Không giải quyết lỗi POST 403 bằng cách biến logout thành GET không có CSRF.
+GET /logout may display a **confirmation page** in certain configurations, while the request executing logout must remain **POST with a token**. Never fix a POST 403 error by turning logout into a tokenless GET.
 
-### 3.4. Session invalidation khác xóa cookie
+### 3.4. Session Invalidation Differs from Deleting Cookies
 
-Khi server invalidate HttpSession:
+When the server invalidates HttpSession:
 
-- Session ID cũ không còn ánh xạ tới một **authenticated session hợp lệ** trong store đúng, theo mô hình đang triển khai.
-- Browser vẫn có thể đang giữ cookie ID cũ cho tới khi expiration header được xử lý hoặc browser tự hết hạn.
-- Một request mang ID cũ phải không trở thành user authenticated; server có thể tạo session mới anonymous để phục vụ CSRF/login page.
-- Spring Security có thể cần clear SecurityContext khỏi repository theo cơ chế đang dùng; tự xóa cookie không bảo đảm điều đó.
-- Nếu app có **JWT/refresh token/remember-me/SSO**, cần cleanup hoặc revocation riêng phù hợp.
+- The old session ID no longer maps to a **valid authenticated session** in the backing store under the implemented model.
+- The browser may still retain the old cookie ID until expiration headers take effect or the browser expires it.
+- Requests carrying the old ID must never authenticate as the user; the server may create a fresh anonymous session to serve login/CSRF.
+- Spring Security may also clear SecurityContext from its repository per configuration; deleting cookies client-side does not guarantee that.
+- If the app uses **JWTs/refresh tokens/remember-me/SSO**, run dedicated cleanup or revocation as required.
 
-**Kiểm chứng logout phía server bằng request mới**, không chỉ nhìn cookie đã mất trong DevTools.
+**Verify server-side logout with a follow-up request**, not merely by checking that a cookie vanished in DevTools.
 
-## 4. Server-side logout: chấm dứt credential chứ không chỉ đổi giao diện
+## 4. Server-Side Logout: Terminating Credentials, Not Just Switching UI
 
-### 4.1. Logout hiện tại khác logout tất cả thiết bị
+### 4.1. Current-Session Logout Differs from All-Device Logout
 
-Một account có thể có Session A tại trình duyệt này, Session B tại điện thoại, một refresh token C ở ứng dụng khác và phiên SSO tại IdP. Invalidate Session A **không tự hủy** Session B, refresh token C hoặc IdP session.
+An account may hold Session A in this browser, Session B on a phone, refresh token C in another client, and an SSO session at the IdP. Invalidating Session A **does not automatically terminate** Session B, refresh token C, or the IdP session.
 
-Nếu sản phẩm có nút **“Đăng xuất mọi thiết bị”**, backend phải triển khai cơ chế revoke session/token theo user/device hoặc credential version/revocation registry. Nếu access token là JWT tự kiểm tra chữ ký và thời hạn, không có denylist/introspection/version check, **token đã phát vẫn được chấp nhận đến khi hết hạn** dù browser đã xóa bản sao của nó.
+If a product offers **"Sign out of all devices,"** the backend must revoke sessions/tokens per user/device or enforce credential-version/revocation registries. If access tokens are self-contained JWTs validated solely by signature and expiration without a denylist, introspection, or version check, **issued tokens stay accepted until expiration** even after the browser deletes its copy.
 
-### 4.2. Cam kết tối thiểu
+### 4.2. Minimum Guarantees
 
-Sau POST /logout thành công cần xác minh:
+After a successful POST /logout, verify:
 
-1. Request mới mang **session ID cũ** không còn authenticated.
-2. SecurityContext cũ không được load lại từ repository.
-3. CSRF state của phiên cũ được xử lý đúng.
-4. Remember-me cookie/persistent token được thu hồi nếu có.
-5. Refresh token hoặc token registry riêng được xử lý theo phạm vi logout đã công bố.
-6. Response không chứa credential có quyền hoặc redirect tùy ý.
-7. Invalidation có hiệu lực trên các instance dùng shared session store.
-8. Request đã authentication trước khi logout được xử lý theo chính sách **in-flight request**, không tự coi mọi tác vụ đồng thời đã bị hủy.
+1. New requests carrying the **old session ID** are no longer authenticated.
+2. The old SecurityContext is not reloaded from any repository.
+3. Old-session CSRF state is handled properly.
+4. Remember-me cookies/persistent tokens are revoked if present.
+5. Refresh tokens or dedicated token registries follow the published logout scope.
+6. The response exposes no privileged credentials or arbitrary redirects.
+7. Invalidation propagates across all instances sharing a session store.
+8. Requests already authenticated before logout follow an **in-flight request policy** rather than assuming concurrent work automatically aborted.
 
-Một test chỉ nhìn **POST /logout → 204 → UI /login** là chưa đủ. Phải thử:
+Testing only **`POST /logout → 204 → UI /login`** is insufficient. Also test:
 
 ~~~http
 GET /api/me HTTP/1.1
 Cookie: JSESSIONID=old-session-id
 ~~~
 
-và kỳ vọng endpoint không trả protected user data. Nếu backend tạo **anonymous session mới** phục vụ login/CSRF, sự tồn tại cookie mới không chứng minh logout thất bại.
+and expect no protected user data in response. If the backend issues a **new anonymous session** for login/CSRF, the presence of a fresh cookie does not mean logout failed.
 
-### 4.3. SecurityContext và custom authentication filter
+### 4.3. SecurityContext and Custom Authentication Filters
 
-Một SecurityContextLogoutHandler có thể clear context và invalidate session, nhưng nếu ứng dụng còn **remember-me cookie, API key, bearer token hoặc custom auto-login filter**, request sau logout có thể tạo lại Authentication từ credential chưa được revoke.
+SecurityContextLogoutHandler clears the context and invalidates the session, yet if the app still runs **remember-me cookies, API keys, bearer tokens, or custom auto-login filters**, post-logout requests might re-establish Authentication from unrevoked credentials.
 
-**Hãy xác định chính xác credential nào đang xác thực mỗi request**. Không coi xóa ThreadLocal SecurityContext hoặc xóa một cookie tùy ý là revoke toàn hệ thống.
+**Identify every credential capable of authenticating a request.** Never treat clearing ThreadLocal SecurityContext or deleting one cookie as system-wide revocation.
 
-### 4.4. LogoutHandler, LogoutSuccessHandler và partial failures
+### 4.4. LogoutHandler, LogoutSuccessHandler, and Partial Failures
 
-**LogoutHandler** phù hợp cleanup server state, **LogoutSuccessHandler** định nghĩa response. Những thao tác bắt buộc như invalidate session hiện tại hoặc revoke refresh token phải có chính sách khi DB/Redis lỗi. Fan-out event nhiều thiết bị có thể bất đồng bộ nhưng không được đánh dấu **global logout đã hoàn tất** nếu chưa có cơ sở.
+**LogoutHandler** handles server state cleanup; **LogoutSuccessHandler** writes the HTTP response. Mandatory actions like invalidating the current session or revoking a refresh token need explicit failure handling if DB/Redis goes down. Multi-device fan-out can run asynchronously, provided you never report **global logout complete** without confirmation.
 
-Thiết kế idempotency: gửi lại POST logout sau timeout không được tạo credential mới, reset những trạng thái bất thường hay revoke nhầm người khác. Không log raw token/session IDs.
+Design for idempotency: retrying POST logout after a timeout must not create new credentials, reset unexpected state, or revoke another user's sessions. Never log raw tokens or session IDs.
 
-## 5. Spring Security Servlet: logout an toàn với CSRF
+## 5. Spring Security Servlet: CSRF-Safe Logout
 
-Các mẫu sau dùng Spring Security Servlet/Spring MVC. **Chọn một cấu hình phù hợp**, không đăng ký nhiều SecurityFilterChain bắt mọi request rồi mong chúng tự kết hợp.
+The snippets below target Spring Security Servlet/Spring MVC. **Pick one suitable configuration**; do not register multiple catch-all SecurityFilterChains expecting them to merge automatically.
 
-### 5.1. Form HTML: POST /logout và quay về login
+### 5.1. HTML Form: POST /logout Returning to Login
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -260,30 +260,30 @@ class FormLogoutSecurityConfig {
 }
 ~~~
 
-- **invalidateHttpSession(true)**: hủy HttpSession theo logout strategy áp dụng.
-- **clearAuthentication(true)**: clear Authentication thuộc SecurityContext.
-- **deleteCookies("JSESSIONID")**: yêu cầu browser expire cookie tên đó. **Path/Domain cần khớp cookie thực**.
-- **logoutSuccessUrl**: điều hướng HTML form về trang công khai, không phải thực thi dọn localStorage.
-- **permitAll**: điều chỉnh authorization rules, **không bỏ CSRF trên POST /logout**.
+- **invalidateHttpSession(true)**: destroys HttpSession per active logout strategy.
+- **clearAuthentication(true)**: clears Authentication inside SecurityContext.
+- **deleteCookies("JSESSIONID")**: instructs the browser to expire that cookie name. **Path/Domain must match the actual cookie**.
+- **logoutSuccessUrl**: redirects the HTML form to a public page; does not clear localStorage.
+- **permitAll**: adjusts authorization rules; **never skips CSRF on POST /logout**.
 
-Nếu app dùng Spring Session hoặc đổi tên cookie (ví dụ __Host-APPSESSION), không áp dụng mù quáng JSESSIONID. Nếu dùng remember-me, phải xác minh token repository và cookie có được Spring Security cleanup theo cấu hình.
+If using Spring Session or a custom cookie name (e.g., `__Host-APPSESSION`), do not blindly copy `"JSESSIONID"`. If using remember-me, verify Spring Security cleans both the token repository and cookie.
 
-### 5.2. Form HTML với CSRF field
+### 5.2. HTML Form with CSRF Field
 
 ~~~html
 <form method="post" action="/logout">
   <input type="hidden" name="_csrf" value="TOKEN_FROM_SERVER">
-  <button type="submit">Đăng xuất</button>
+  <button type="submit">Sign out</button>
 </form>
 ~~~
 
-**TOKEN_FROM_SERVER** chỉ là placeholder. Template phải cấp CSRF token hợp lệ; nếu dùng Thymeleaf/Spring MVC tích hợp, RequestDataValueProcessor có thể chèn hidden field cho form POST có th:action. Kiểm tra HTML render thực tế, không hardcode token.
+**TOKEN_FROM_SERVER** is strictly a placeholder. Templates must supply a real CSRF token; with Thymeleaf/Spring MVC integration, `RequestDataValueProcessor` auto-inserts the hidden field for POST forms using `th:action`. Inspect rendered HTML rather than hardcoding tokens.
 
-GET /logout có thể là **trang xác nhận** khi framework cấu hình như vậy; không biến GET thành mutation logout để né CSRF. Unsafe GET logout có thể bị trigger bởi prefetch, link, ảnh hoặc website khác.
+GET /logout may serve a **confirmation page** when configured that way; never convert GET into a mutating logout to dodge CSRF. Unsafe GET logouts can be triggered by prefetches, links, images, or third-party sites.
 
-### 5.3. SPA: LogoutSuccessHandler trả 204
+### 5.3. SPA: LogoutSuccessHandler Returning 204
 
-Với SPA gọi fetch, backend trả **204 No Content** thường dễ xử lý hơn 302 vì fetch redirect không làm SPA router tự đổi trang.
+For SPAs using fetch, returning **204 No Content** is usually cleaner than 302 because fetch redirects do not navigate the SPA router.
 
 ~~~java
 import jakarta.servlet.http.HttpServletResponse;
@@ -325,14 +325,14 @@ class SpaLogoutSecurityConfig {
 }
 ~~~
 
-Mẫu này chỉ minh họa session-based logout response. Nếu dùng access/refresh token ngoài session, phải revoke riêng. Với SPA cross-origin cần CORS allowlist/credentials/OPTIONS policy, và cookie SameSite/Secure phù hợp. Đừng đưa returnTo chưa validate vào logout success handler vì có thể tạo **open redirect sau logout**.
+This sample illustrates session-based logout responses only. Any out-of-session access/refresh tokens must be revoked separately. Cross-origin SPAs also need CORS allowlists/credentials/OPTIONS rules and matching SameSite/Secure cookies. Never read unvalidated `returnTo` parameters in logout success handlers, or you risk **post-logout open redirects**.
 
-### 5.4. Revoke ứng dụng qua custom LogoutHandler
+### 5.4. Revoking App Credentials via a Custom LogoutHandler
 
 ~~~java
 import org.springframework.security.web.authentication.logout.LogoutHandler;
 
-// tokenService là service của ứng dụng, không phải Spring Security API.
+// tokenService is an application service, not a Spring Security API.
 LogoutHandler revokeCurrentDevice = (request, response, authentication) -> {
     if (authentication != null) {
         tokenService.revokeCurrentDeviceCredentials(
@@ -340,68 +340,68 @@ LogoutHandler revokeCurrentDevice = (request, response, authentication) -> {
     }
 };
 
-// Trong cấu hình HttpSecurity.logout:
+// Inside HttpSecurity.logout:
 .logout(logout -> logout
         .addLogoutHandler(revokeCurrentDevice)
         .invalidateHttpSession(true)
         .clearAuthentication(true))
 ~~~
 
-Đây là **điểm tích hợp**, không phải implementation của tokenService. Service phải nhận dạng credential/device hiện tại từ nguồn đáng tin, bảo đảm idempotency, quản lý store unavailable và không log token. Không nhận một device ID do client tùy ý khai rồi thu hồi token của user khác.
+This shows the **integration hook**, not `tokenService` itself. The service must identify the current credential/device from trusted sources, ensure idempotency, handle store unavailability, and never log tokens. Never accept an arbitrary client-supplied device ID to revoke another user's tokens.
 
-### 5.5. Trạng thái và response sau logout
+### 5.5. Post-Logout Status and Responses
 
-| Client/tình huống | Phản hồi có thể phù hợp | Ghi chú |
+| Client / scenario | Appropriate response | Notes |
 | --- | --- | --- |
-| Browser form POST | 302/303 tới /login?logout. | Trang đích phải an toàn/được kiểm soát. |
-| SPA fetch POST | 204 hoặc JSON ngắn. | Frontend tự clear UI/router state. |
-| Credential/CSRF không hợp lệ | 403/401 theo contract. | Không tự tắt CSRF. |
-| Session đã hết hạn | Idempotent/no-op hoặc response được quy định. | Không tái tạo authenticated session. |
-| Revoke store/IdP lỗi | Error contract đúng phạm vi. | Không tuyên bố đã revoke mọi nơi khi chưa xong. |
+| Browser form POST | 302/303 to /login?logout. | Destination must be safe and controlled. |
+| SPA fetch POST | 204 or short JSON. | Frontend clears UI/router state itself. |
+| Invalid credentials/CSRF | 403/401 per contract. | Never disable CSRF. |
+| Session already expired | Idempotent/no-op or defined response. | Never recreate an authenticated session. |
+| Store/IdP revocation failed | Scoped error contract. | Never claim global revocation succeeded when incomplete. |
 
-Khi client gặp network timeout sau POST logout, server có thể đã hủy session **dù client chưa nhận 204**. Client nên xử lý trạng thái thận trọng: dọn local sensitive UI, đánh dấu chưa chắc global logout đã hoàn tất và không tiếp tục gửi sensitive actions.
+When a client hits a network timeout after POST logout, the server may already have invalidated the session **even though the client never received 204**. Handle state conservatively: hide local sensitive UI, mark global logout confirmation as uncertain, and avoid sending further sensitive actions.
 
-### 5.6. Cookie có thể còn sau response
+### 5.6. Cookies May Still Appear After the Response
 
-Cookie vẫn có thể xuất hiện do Path/Domain sai, Spring Session dùng tên khác, response Set-Cookie bị chặn, response khác đang in-flight phát cookie mới, remember-me cookie còn hiệu lực, hoặc GET /login tạo anonymous session mới.
+Cookies can remain due to mismatched Path/Domain, Spring Session using a different name, blocked Set-Cookie responses, concurrent in-flight responses issuing cookies, active remember-me cookies, or GET /login starting a new anonymous session.
 
-**Dùng protected GET sau logout để kiểm tra quyền thực**, kết hợp DevTools xem cookies. Xóa cookie không thu hồi một session bị sao chép hoặc bearer token còn hợp lệ.
+**Test actual server permissions with a protected GET after logout**, paired with DevTools cookie inspection. Cookie deletion does not revoke copied sessions or valid bearer tokens.
 
-### 5.7. CSRF token lifecycle sau logout
+### 5.7. CSRF Token Lifecycle After Logout
 
 ~~~text
-POST /logout + token hiện hành
-  → session/auth state invalidated, CSRF token dọn theo policy
-  → frontend bỏ token cũ
+POST /logout + current token
+  → session/auth state invalidated, CSRF token cleared per policy
+  → frontend discards old token
 
-GET /login hoặc GET /csrf
-  → cấp token cho anonymous session mới
+GET /login or GET /csrf
+  → issues token for new anonymous session
 
-POST /login + token mới
-  → authentication được phép tiếp tục
+POST /login + new token
+  → authentication allowed to proceed
 ~~~
 
-Khi login sau logout nhận 403, kiểm tra CSRF repository và session cookie thay vì suy rằng credential sai. Không giữ token cũ mãi trong localStorage để né refresh.
+If re-login after logout returns 403, inspect the CSRF repository and session cookie before blaming credentials. Never persist old tokens indefinitely in localStorage to skip refreshing.
 
-## 6. Spring Security Reactive/WebFlux: SecurityContext và WebSession
+## 6. Spring Security Reactive/WebFlux: SecurityContext and WebSession
 
-WebFlux dùng **LogoutWebFilter, ServerLogoutHandler và ServerLogoutSuccessHandler** thay cho Servlet LogoutFilter/LogoutHandler. WebSession không phải HttpSession; thao tác dọn session chạy bất đồng bộ trong reactive pipeline.
+WebFlux uses **LogoutWebFilter, ServerLogoutHandler, and ServerLogoutSuccessHandler** instead of Servlet's LogoutFilter/LogoutHandler. WebSession is not HttpSession; session cleanup runs asynchronously inside the reactive pipeline.
 
-### 6.1. Luồng khái niệm
+### 6.1. Conceptual Flow
 
 ~~~text
 POST /logout + CSRF token + WebSession cookie
   → CsrfWebFilter
-  → LogoutWebFilter theo matcher
-  → ServerLogoutHandler clear SecurityContext
-  → WebSession invalidate theo policy
-  → ServerLogoutSuccessHandler trả 204/redirect
-  → Client dọn dữ liệu origin/app và đồng bộ tabs
+  → LogoutWebFilter per matcher
+  → ServerLogoutHandler clears SecurityContext
+  → WebSession invalidated per policy
+  → ServerLogoutSuccessHandler returns 204/redirect
+  → Client clears origin/app data and syncs tabs
 ~~~
 
-Không suy mặc định WebFlux đã revoke **bearer JWT, refresh token hoặc custom authentication state** chỉ vì một logout handler clear SecurityContext. Kiểm tra chính xác handlers và repository đang được nối.
+Never assume WebFlux automatically revokes **bearer JWTs, refresh tokens, or custom auth state** just because a logout handler clears SecurityContext. Inspect the exact handlers and repositories wired.
 
-### 6.2. WebFlux SecurityWebFilterChain có cleanup tường minh
+### 6.2. WebFlux SecurityWebFilterChain with Explicit Cleanup
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -459,20 +459,20 @@ class ReactiveLogoutSecurityConfig {
 }
 ~~~
 
-Mẫu này thể hiện **dọn SecurityContext và invalidate WebSession tường minh** cho session-based form login. Nó không phải lời khuyên phải thay thế mọi handler mặc định: nếu ứng dụng đang có CSRF logout cleanup, remember-me/token revocation hoặc nhiều ServerLogoutHandler, việc custom hóa cần **compose đủ những tác vụ bắt buộc** theo version của Spring Security.
+This snippet demonstrates **explicit SecurityContext cleanup and WebSession invalidation** for session-based form login. Do not blindly replace all default handlers without checking what else is needed: if the app relies on CSRF logout cleanup, remember-me/token revocation, or multiple ServerLogoutHandlers, **compose all required handlers** per your Spring Security version.
 
-**Điểm cần nhớ**:
+**Key points**:
 
-- **WebSession::invalidate** là thao tác nonblocking; đừng gọi block()/subscribe() bên trong handler.
-- **getSession()** trong WebFlux có session semantics riêng; test anonymous/no-session cases.
-- Kiểm tra chính xác logout matcher/method và CsrfWebFilter trong security chain thực tế.
-- Nếu nhiều SecurityWebFilterChain, URL /logout phải đi qua chain đúng.
-- 204 dùng cho SPA; HTML form có thể yêu cầu redirect success handler tới path được allowlist.
-- Nếu dùng reactive Redis/Spring Session, kiểm tra invalidation trên mọi instance và lỗi khi store unavailable.
+- **WebSession::invalidate** is nonblocking; never call `block()`/`subscribe()` inside handlers.
+- **`getSession()`** in WebFlux has distinct session semantics; test anonymous/no-session cases.
+- Verify the logout matcher/method and CsrfWebFilter in the real security chain.
+- With multiple SecurityWebFilterChains, ensure `/logout` hits the right chain.
+- 204 suits SPAs; HTML forms may want a redirect success handler pointing to an allowlisted path.
+- With reactive Redis/Spring Session, verify invalidation across instances and store-unavailability behavior.
 
-### 6.3. Cookie WebSession có thể không tên JSESSIONID
+### 6.3. WebSession Cookies May Not Be Named JSESSIONID
 
-WebFlux thường dùng cookie quản lý WebSession riêng, có thể mang tên **SESSION** hoặc tên được cấu hình bằng **CookieWebSessionIdResolver**. Ví dụ:
+WebFlux uses its own WebSession cookie, often named **SESSION** or customized via **CookieWebSessionIdResolver**. Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -502,220 +502,220 @@ class ReactiveSessionCookieConfig {
 }
 ~~~
 
-Tiền tố **__Host-** yêu cầu Secure, Path=/ và không có Domain; sử dụng HTTPS thật. Đo response Set-Cookie/expiration qua browser/proxy, đừng suy từ cookie name rằng invalidation chắc chắn xảy ra.
+The **__Host-** prefix requires Secure, Path=/, and no Domain over real HTTPS. Inspect Set-Cookie/expiration responses through the browser/proxy rather than assuming invalidation from cookie names.
 
-### 6.4. Token-based Reactive APIs là trường hợp khác
+### 6.4. Token-Based Reactive APIs Are a Different Case
 
-Một resource server dùng **Authorization: Bearer** có thể không dùng WebSession để xác thực. Invalidate WebSession không ảnh hưởng JWT đã phát hoặc bearer token được client khác giữ.
+A resource server using **Authorization: Bearer** may not use WebSession for authentication at all. Invalidating WebSession does not affect issued JWTs or bearer tokens held by other clients.
 
-Thiết kế logout phải trả lời: token có **exp**, issuer/introspection, revocation store, refresh token rotation và phạm vi thiết bị nào; có cần thu hồi IdP session hay không. Không tuyên bố **JWT đã thu hồi toàn cầu** nếu resource server vẫn xác minh offline với chữ ký + thời hạn mà không kiểm tra bất kỳ revocation state nào.
+Logout design must specify token **exp**, issuer/introspection, revocation stores, refresh token rotation, device scope, and whether IdP sessions need revocation. Never claim **JWTs are globally revoked** if resource servers validate offline solely via signature + expiration without checking revocation state.
 
-## 7. Stateless tokens, remember-me và đăng xuất nhiều thiết bị
+## 7. Stateless Tokens, Remember-Me, and Multi-Device Logout
 
-### 7.1. Session cookie khác bearer token
+### 7.1. Session Cookies vs Bearer Tokens
 
-**Session ID** là khóa tra một server-side session. Khi backend invalidate entry tương ứng, ID cũ không còn ánh xạ tới principal authenticated.
+A **Session ID** is a lookup key into a server-side session. Once the backend invalidates that entry, the old ID no longer resolves to an authenticated principal.
 
-**Self-contained JWT access token** thường được resource server xác minh theo chữ ký, issuer, audience và exp. Nếu hệ thống không tra revocation state, logout ở browser **không thể thay đổi một JWT đã ký**; nó tiếp tục hợp lệ cho đến khi hết hạn hoặc resource server thay chính sách chấp nhận.
+A **self-contained JWT access token** is normally validated by resource servers using signature, issuer, audience, and `exp`. Without checking revocation state, browser logout **cannot alter a signed JWT**; it stays valid until expiration or until the resource server changes acceptance rules.
 
-**Opaque/reference token** có thể được introspect với authorization server; revocation có thể có tác dụng khi introspection phản ánh trạng thái mới, tùy caching và consistency.
+An **opaque/reference token** can be introspected against an authorization server; revocation takes effect once introspection reflects the new state, subject to caching and consistency.
 
-### 7.2. Các lựa chọn chiến lược revoke
+### 7.2. Revocation Strategy Options
 
-| Chiến lược | Tác dụng | Đánh đổi |
+| Strategy | Effect | Trade-offs |
 | --- | --- | --- |
-| **Server-side session invalidation** | Chặn session ID cũ ở request tiếp theo. | Phải invalidation đúng shared store. |
-| **Reference/opaque token revocation** | Token không còn active theo registry/introspection. | Phụ thuộc store và cache TTL. |
-| **JWT denylist theo jti** | Từ chối token còn hạn nếu jti đã bị revoke. | Cần tra registry và TTL đến exp. |
-| **Credential version/epoch** | Từ chối token phát trước security event. | Mọi token validation phải kiểm tra version/epoch. |
-| **Access token ngắn hạn + revoke refresh** | Giới hạn cửa sổ sống sót của access token. | Access token cũ có thể vẫn dùng tới exp. |
-| **Key rotation** | Có thể vô hiệu cả nhóm token. | Ảnh hưởng lớn; không phù hợp xử lý logout một user thường ngày. |
-| **Device/session registry** | Cho user xem và thu hồi từng phiên/thiết bị. | Cần xác minh quyền và thiết kế distributed consistency. |
+| **Server-side session invalidation** | Blocks old session IDs on subsequent requests. | Must invalidate across shared store properly. |
+| **Reference/opaque token revocation** | Marks token inactive in registry/introspection. | Depends on store and cache TTLs. |
+| **JWT denylist by jti** | Rejects unexpired tokens whose jti was revoked. | Requires registry lookup and TTL until `exp`. |
+| **Credential version/epoch** | Rejects tokens minted before a security event. | Every token validation must verify version/epoch. |
+| **Short-lived access + revoke refresh** | Caps remaining exposure window of access tokens. | Old access tokens still work until `exp`. |
+| **Key rotation** | Invalidates entire batches of tokens. | Wide blast radius; unsuitable for routine single-user logout. |
+| **Device/session registry** | Lets users inspect and revoke specific sessions/devices. | Requires authorization checks and distributed consistency. |
 
-Không một lựa chọn nào tự bảo đảm **cắt ngay request đã được authentication trước thời điểm revoke**. Các API nhạy cảm có thể cần kiểm tra authz/reauthentication tại lúc mutation commit.
+No option automatically **aborts requests already past authentication before revocation occurred**. Sensitive APIs may require authorization/re-authentication at mutation commit time.
 
-### 7.3. Refresh token rotation và logout
+### 7.3. Refresh Token Rotation and Logout
 
-Một SPA/mobile client có thể nhận **access token ngắn hạn** và **refresh token** có khả năng lấy token mới. Sau logout:
+An SPA or mobile client may hold a **short-lived access token** and a **refresh token** capable of minting new tokens. On logout:
 
-- Xóa credential khỏi client theo phương thức lưu tương ứng.
-- Backend thu hồi **refresh token hiện tại hoặc token family** theo chính sách.
-- Phát hiện sử dụng lại refresh token cũ nếu dùng rotation/reuse detection.
-- Phân biệt logout **thiết bị hiện tại** với logout **mọi phiên**.
-- Không hiển thị refresh token hoặc Authorization header trong logs.
-- Test việc dùng refresh token cũ sau logout bị từ chối; test access token còn hạn theo đúng cam kết revocation đã chọn.
+- Clear credentials from client storage appropriately.
+- Have the backend revoke the **current refresh token or token family** per policy.
+- Detect reuse of old refresh tokens when rotation/reuse detection is enabled.
+- Distinguish **current-device** logout from **all-session** logout.
+- Never log refresh tokens or Authorization headers.
+- Test that old refresh tokens fail after logout, and verify unexpired access tokens behave per the chosen revocation commitment.
 
-Nếu chỉ xóa access token nhưng refresh token vẫn còn trong cookie HttpOnly, **request refresh sau đó có thể đăng nhập lại user**.
+If only the access token is cleared while an HttpOnly refresh-token cookie stays valid, **subsequent refresh calls can log the user right back in**.
 
-### 7.4. Remember-me không phải session cookie thông thường
+### 7.4. Remember-Me Is Not a Normal Session Cookie
 
-Spring Security remember-me có thể tạo cookie dài hạn, và một số cấu hình dùng persistent token repository phía server. Khi user logout, cần:
+Spring Security remember-me issues long-lived cookies, sometimes backed by a server-side persistent token repository. On logout:
 
-1. Expire remember-me cookie với tên/Path/Domain đúng.
-2. Thu hồi token hoặc series trong persistent repository nếu được dùng.
-3. Bảo đảm filter remember-me không tự tạo authenticated principal ở request mới.
-4. Không xóa toàn bộ user devices nếu chỉ muốn logout hiện tại.
-5. Có kiểm thử khi browser đóng/mở lại, vì remember-me nhằm sống qua browser session.
+1. Expire the remember-me cookie with exact name/Path/Domain.
+2. Revoke the token or series in the persistent repository if used.
+3. Verify the remember-me filter cannot auto-create an authenticated principal on the next request.
+4. Avoid wiping all user devices if only logging out the current one.
+5. Test across browser close/reopen, since remember-me is designed to survive browser sessions.
 
-Một logout có thể trông thành công ở UI nhưng user tự đăng nhập lại khi mở protected page bởi **remember-me cookie còn hiệu lực**.
+Logout can look successful in the UI yet auto-sign back in on protected pages if a **remember-me cookie stayed valid**.
 
-### 7.5. “Đăng xuất mọi thiết bị” là workflow riêng
+### 7.5. "Sign Out of All Devices" Is Its Own Workflow
 
-Một API global logout có thể:
+A global logout API typically executes:
 
 ~~~text
-User đã xác thực + reauthentication/step-up nếu cần
-   → xác nhận ý định logout tất cả thiết bị
-   → revoke server sessions của user
+Authenticated user + re-authentication/step-up if needed
+   → confirm intent to sign out of all devices
+   → revoke user's server sessions
    → revoke refresh token families/device sessions
-   → cập nhật credential epoch nếu cơ chế có dùng
-   → phát logout/revocation events có kiểm soát
-   → clear local state trên thiết bị hiện tại
-   → phản hồi đúng phạm vi đã hoàn tất
+   → bump credential epoch if used
+   → emit controlled logout/revocation events
+   → clear local state on current device
+   → return exact scope completed
 ~~~
 
-Khi dùng API thu hồi mọi session của user, server **không lấy userId từ body do client khai làm authority**. Principal đang xác thực và authorization policy quyết định đối tượng được thu hồi.
+When revoking all user sessions, the server **must never trust a client-supplied `userId` in the request body**. The authenticated principal and authorization policy determine whose sessions get revoked.
 
-### 7.6. Không nhầm “logout thành công” với “xóa sạch mọi bản sao”
+### 7.6. Do Not Confuse "Logout Succeeded" with "Every Copy Erased"
 
-Ngay cả khi JWT/refresh token đã bị vô hiệu hóa, **một tab hoặc thiết bị đã tải dữ liệu** vẫn có thể giữ bản sao offline, screenshot hoặc file download. Token revocation làm giảm **truy cập tương lai**, không quay ngược thời gian để lấy lại dữ liệu đã phát cho client.
+Even after JWTs and refresh tokens are invalidated, **a tab or device that already fetched data** can still hold offline copies, screenshots, or downloaded files. Token revocation prevents **future access**, not retroactively erasing data already delivered to clients.
 
-## 8. Cookie: xóa đúng tên, Path, Domain và loại credential
+## 8. Cookies: Deleting with Exact Name, Path, Domain, and Credential Type
 
-### 8.1. Cookie scope ảnh hưởng trực tiếp đến logout
+### 8.1. Cookie Scope Directly Affects Logout
 
-Cookie có thể được phát:
+A cookie might be issued as:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque; Path=/app; HttpOnly; Secure; SameSite=Lax
 ~~~
 
-Nếu logout trả:
+If logout responds with:
 
 ~~~http
 Set-Cookie: JSESSIONID=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-thì **Path=/ khác Path=/app**. Expiration cookie có thể không loại bỏ đúng cookie đang được browser giữ. Với cookie có **Domain=example.com**, expiration thường cần cùng Domain, trong khi host-only cookie không có Domain cần xóa theo host-only semantics.
+then **`Path=/` differs from `Path=/app`**. The expiration header fails to clear the browser's stored cookie. Cookies set with **`Domain=example.com`** require the same Domain on deletion, whereas host-only cookies without Domain must be deleted as host-only.
 
-**Cookie được xác định bởi tên và phạm vi host/domain/path theo cơ chế cookie jar**, không phải chỉ tên. Điều kiện xóa phải phản ánh cách cookie ban đầu được set; SameSite/HttpOnly/Secure là attributes cần nhất quán bảo vệ, còn Path/Domain là những yếu tố quan trọng để chọn đúng cookie.
+**Cookies are keyed by name plus host/domain/path in the cookie jar**, not name alone. Deletion must match how the cookie was originally set; keep SameSite/HttpOnly/Secure consistent, while Path and Domain target the exact cookie entry.
 
-### 8.2. Ví dụ expire cookie __Host-APPSESSION
+### 8.2. Example Expiring a __Host-APPSESSION Cookie
 
-Nếu app phát cookie:
+If the app sets:
 
 ~~~http
 Set-Cookie: __Host-APPSESSION=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-server có thể gửi:
+the server can send:
 
 ~~~http
 Set-Cookie: __Host-APPSESSION=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-**__Host-** phải có Secure, Path=/ và không có Domain. Response phải đến từ host/scheme phù hợp. Nếu app dùng một cookie với tên tương tự nhưng Domain khác hoặc Path khác, chính sách xóa cần xem xét theo thực tế — không đặt Domain cho một cookie __Host-.
+**__Host-** requires Secure, Path=/, and no Domain, sent from the matching host/scheme. If a differently scoped cookie shares a similar name, tailor deletion to reality — never add Domain to a `__Host-` cookie.
 
-### 8.3. JavaScript không xóa cookie HttpOnly trực tiếp
+### 8.3. JavaScript Cannot Delete HttpOnly Cookies Directly
 
-Một cookie **HttpOnly** không được đọc/ghi bằng document.cookie theo cơ chế browser chuẩn. Vì vậy:
+An **HttpOnly** cookie cannot be read or written via `document.cookie` in standard browsers. Hence:
 
 ~~~javascript
-// Không thể dùng document.cookie để xóa HttpOnly session cookie
-// nếu JavaScript không có quyền thao tác cookie đó.
+// Cannot use document.cookie to delete an HttpOnly session cookie
+// when JavaScript has no access to that cookie.
 document.cookie = "JSESSIONID=; Max-Age=0; Path=/";
 ~~~
 
-Đây **không phải giải pháp thay server Set-Cookie/logout**. Cũng không suy rằng xóa cookie bằng JavaScript đã invalidate server session.
+This **does not replace server Set-Cookie/logout**. Nor does deleting a cookie in JavaScript invalidate the server session.
 
-Với các cookies không HttpOnly do frontend thực sự sở hữu, JS có thể expire bằng document.cookie khi đúng name/Path/Domain và browser policy cho phép. Cần tránh xóa những cookies của ứng dụng khác dùng chung origin/domain nếu không thuộc phạm vi logout.
+For non-HttpOnly cookies truly owned by the frontend, JS can expire them via `document.cookie` when matching name/Path/Domain and browser rules. Avoid deleting sibling applications' cookies sharing an origin/domain outside logout scope.
 
-### 8.4. Xóa cookie tại một subdomain không xóa mọi cookie
+### 8.4. Deleting Cookies on One Subdomain Does Not Delete Every Cookie
 
-Ví dụ:
+Example:
 
 ~~~text
-app.example.com:    __Host-APPSESSION (host-only)
-accounts.example.com: SSO_SESSION  (host-only)
-.example.com:       shared-preference (Domain=example.com)
+app.example.com:      __Host-APPSESSION (host-only)
+accounts.example.com: SSO_SESSION       (host-only)
+.example.com:         shared-preference (Domain=example.com)
 ~~~
 
-Một response từ app.example.com **không có quyền tùy ý xóa host-only cookie của accounts.example.com**. Cookie Domain rộng có thể được ảnh hưởng bởi các hosts đủ điều kiện, nhưng cách xóa tác động đến các ứng dụng khác và phải được thiết kế rõ.
+A response from `app.example.com` **cannot arbitrarily delete `accounts.example.com`'s host-only cookie**. Broad Domain cookies can be touched by eligible hosts, affecting other applications, so plan deletion deliberately.
 
-Đặc biệt với **Clear-Site-Data: "cookies"**, phạm vi có thể rộng hơn kỳ vọng của một app (bao gồm cookies cho registered domain và subdomains trong những browser hỗ trợ). Xem mục 11 trước khi bật.
+In particular, **`Clear-Site-Data: "cookies"`** can sweep wider than a single app expects (affecting cookies across registered domains and subdomains in supporting browsers). See section 11 before enabling it.
 
-### 8.5. Tên cookie giống nhau ở nhiều Path
+### 8.5. Same Cookie Name Across Multiple Paths
 
-DevTools có thể hiển thị hai cookie JSESSIONID:
+DevTools might show two `JSESSIONID` cookies:
 
 ~~~text
 JSESSIONID=abc; Path=/
 JSESSIONID=def; Path=/app
 ~~~
 
-Xóa cookie ở Path=/ có thể không xóa cookie Path=/app. Đồng thời, các requests tới /app có thể gửi nhiều cookies cùng tên, tạo nhầm lẫn trong session resolver. Tránh cấu hình chồng lắp và test **Cookie header thực gửi tới protected route** sau logout.
+Clearing `Path=/` leaves `Path=/app` intact. Meanwhile, requests to `/app` send both same-named cookies, confusing the session resolver. Avoid overlapping configurations and test the **actual Cookie header sent to protected routes** after logout.
 
-### 8.6. SameSite và logout cross-site
+### 8.6. SameSite and Cross-Site Logout
 
-Nếu frontend ở app.example.com và API/IdP ở một site khác, cookie SameSite=Lax/Strict có thể không được gửi cho cross-site fetch POST tùy ngữ cảnh. Cần:
+If the frontend sits on `app.example.com` and the API/IdP sits on a different site, SameSite=Lax/Strict cookies may not travel on cross-site fetch POSTs depending on context. Ensure you:
 
-- Xác định **origin khác** có đồng nghĩa **site khác** không.
-- Thiết kế SameSite=None; Secure cho những ngữ cảnh cross-site cookie thật sự cần, có cân nhắc privacy restrictions/third-party cookie blocking.
-- Dùng credentials: include khi fetch cross-origin dựa vào cookie.
-- CORS allowlist cụ thể và Allow-Credentials phù hợp.
-- CSRF token/correlation khi có cookie tự gửi.
-- Test browser thực tế; curl không thực thi SameSite/CORS như browser.
+- Verify whether **different origin** also means **different site**.
+- Use `SameSite=None; Secure` only where cross-site cookies are truly required, factoring in privacy/third-party cookie blocking.
+- Pass `credentials: "include"` on cross-origin credentialed fetches.
+- Configure exact CORS allowlists and `Allow-Credentials`.
+- Enforce CSRF tokens/correlation whenever cookies auto-attach.
+- Test in real browsers; curl does not enforce SameSite/CORS like browsers.
 
-Một POST /logout không mang cookie phù hợp có thể **chỉ logout anonymous request**, trong khi authenticated cookie vẫn tồn tại tại origin khác. Đừng tuyên bố global logout thành công nếu app đang nhắm sai cookie/site.
+A POST /logout sent without the right cookie may **only log out an anonymous request** while the authenticated cookie survives on another origin. Never report global logout succeeded if targeting the wrong cookie/site.
 
-## 9. Dữ liệu phía client: JavaScript memory, Web Storage, IndexedDB và service worker
+## 9. Client-Side Data: JavaScript Memory, Web Storage, IndexedDB, and Service Workers
 
-Một ứng dụng có thể có SecurityContext đúng và session đã bị hủy, nhưng **frontend đã ghi dữ liệu ngoài session**. Với SPA hoặc PWA, đây thường là nguồn còn sót lớn nhất.
+An app may clear SecurityContext and destroy the server session while the **frontend already persisted data outside the session**. In SPAs and PWAs, that is often the largest source of leftover data.
 
-### 9.1. JavaScript memory/DOM là bản sao có thật
+### 9.1. JavaScript Memory and the DOM Hold Real Copies
 
-Thông tin user có thể nằm trong:
+User data can live inside:
 
 - React/Vue/Angular component state.
-- Redux/Pinia/NgRx stores hoặc global singleton objects.
-- JavaScript variables giữ access token/refresh token.
-- DOM nodes của trang dashboard.
-- Web workers đang hoạt động.
-- Các request đang pending và callbacks sẽ cập nhật UI.
+- Redux/Pinia/NgRx stores or global singletons.
+- JS variables holding access/refresh tokens.
+- Rendered DOM nodes on dashboard views.
+- Active Web Workers.
+- Pending requests and callbacks waiting to update the UI.
 - GraphQL/React Query/SWR/HTTP client in-memory caches.
-- Browser form controls đang giữ nội dung người dùng nhập.
+- Browser form inputs holding typed values.
 
-**Chuyển route sang /login không tự dọn toàn bộ những dữ liệu đó**, nhất là SPA giữ root app và store còn sống. Khi logout, cần **reset auth-scoped state** một cách tập trung, abort/cancel pending requests và bảo đảm response của request cũ không ghi dữ liệu vào UI sau logout.
+**Routing to `/login` does not automatically clear all of these**, especially in SPAs where the root app and stores stay alive. On logout, **reset auth-scoped state centrally**, abort pending requests, and block stale responses from re-populating the UI post-logout.
 
-### 9.2. sessionStorage theo tab; localStorage theo origin
+### 9.2. sessionStorage Is Per-Tab; localStorage Is Per-Origin
 
-| API | Phạm vi phổ biến | Hậu quả khi logout |
+| API | Typical scope | Impact on logout |
 | --- | --- | --- |
-| **sessionStorage** | Theo origin và top-level browsing context/tab (có nuance khi tab được mở/copy). | Một tab không tự xóa sessionStorage của mọi tab khác. |
-| **localStorage** | Theo origin, thường chia sẻ giữa tabs cùng origin. | Dữ liệu tồn tại sau reload/browser restart nếu không được xóa. |
-| **IndexedDB** | Theo origin, asynchronous và dung lượng lớn. | Offline data/user records vẫn nằm lại. |
-| **Cache Storage** | Theo origin, do app/service worker kiểm soát. | Responses/HTML/JSON offline có thể tiếp tục được phục vụ. |
-| **Service worker registration** | Theo origin + scope, chạy tách khỏi trang. | Có thể tiếp tục intercept fetch/navigation nếu không có policy dọn cache. |
-| **In-memory state** | Theo page lifetime, có thể giữ trong BFCache. | Browser Back có thể phục hồi snapshot cũ. |
+| **sessionStorage** | Per origin and top-level browsing context/tab (with nuances when tabs duplicate). | One tab cannot automatically wipe other tabs' sessionStorage. |
+| **localStorage** | Per origin, shared across tabs on that origin. | Survives reloads/restarts unless explicitly cleared. |
+| **IndexedDB** | Per origin, asynchronous, large capacity. | Offline records and user data persist. |
+| **Cache Storage** | Per origin, controlled by app/service worker. | Offline HTML/JSON/responses may keep serving. |
+| **Service worker registration** | Per origin + scope, runs separately from pages. | Can keep intercepting fetch/navigations unless caches are cleaned. |
+| **In-memory state** | Page lifetime; may persist in BFCache. | Browser Back can restore old snapshots. |
 
-**Origin** gồm scheme, host, port. Hai ứng dụng ở hai subdomain thường **không có chung localStorage/IndexedDB**; một ứng dụng không thể tùy tiện gọi localStorage.clear cho origin khác. **Site** và **origin** không nên nhầm khi thiết kế cleanup.
+**Origin** comprises scheme, host, and port. Two apps on different subdomains normally **do not share localStorage/IndexedDB**; one app cannot call `localStorage.clear()` for another origin. Never confuse **site** and **origin** when designing cleanup.
 
-### 9.3. Không lưu bearer token tùy ý trong localStorage
+### 9.3. Do Not Store Bearer Tokens Arbitrarily in localStorage
 
-Nếu access/refresh token nằm trong JavaScript-readable storage, một XSS trong origin có thể đọc chúng. HttpOnly Secure cookie thường giảm khả năng JS trực tiếp đọc session token, nhưng có tradeoffs với **CSRF và SameSite**; không có một lựa chọn lưu token áp dụng cho mọi hệ thống.
+If access/refresh tokens live in JS-readable storage, same-origin XSS can steal them. HttpOnly Secure cookies shield session tokens from direct JS reads while introducing **CSRF and SameSite** trade-offs; no single token storage choice fits every architecture.
 
-Khi logout:
+On logout:
 
-- Clear tokens khỏi memory/owned storage.
-- Thu hồi server-side refresh token/credential mà app có thể revoke.
-- Không ghi token vào logs, analytics, URL hoặc exception.
-- Không tin chỉ xóa localStorage là ngăn được **bản sao token bị lấy từ trước**.
-- Với applications dùng cookie auth, đừng xóa/mở HttpOnly cookie bằng JS; server Set-Cookie + invalidation phải chịu trách nhiệm.
+- Clear tokens from memory and app-owned storage.
+- Revoke server-side refresh tokens/credentials wherever revocable.
+- Never write tokens into logs, analytics, URLs, or exceptions.
+- Never assume wiping localStorage stops **previously exfiltrated token copies**.
+- In cookie-auth apps, never try to delete or un-protect HttpOnly cookies from JS; let server `Set-Cookie` and invalidation handle it.
 
-### 9.4. Dọn keys theo namespace thay vì xóa mọi thứ trên origin
+### 9.4. Clear Namespaced Keys Rather Than Everything on the Origin
 
-Ví dụ:
+Example:
 
 ~~~javascript
 function clearOwnStorage() {
@@ -742,11 +742,11 @@ function clearOwnStorage() {
 }
 ~~~
 
-**Không mặc định gọi localStorage.clear()** nếu origin có nhiều ứng dụng hoặc các keys không thuộc ứng dụng này; điều đó có thể xóa dữ liệu của người dùng/ứng dụng khác ngoài phạm vi logout. Ngược lại, nếu chỉ xóa vài keys nhưng app còn dữ liệu nhạy cảm tại keys khác, cần hoàn thiện **inventory dữ liệu** thay vì tuyên bố đã dọn sạch.
+**Do not blindly call `localStorage.clear()`** if multiple apps share the origin or unrelated keys exist; that wipes data belonging to other apps or users outside logout scope. Conversely, removing a few keys while leaving sensitive user data in other keys is incomplete — maintain a full **data inventory** instead of assuming cleanup is complete.
 
-### 9.5. IndexedDB cần thao tác bất đồng bộ và kiểm soát schema
+### 9.5. IndexedDB Requires Async Cleanup and Schema Control
 
-Ví dụ xóa một database **do ứng dụng sở hữu**:
+Example deleting an **application-owned** database:
 
 ~~~javascript
 function deleteOwnedIndexedDb(dbName) {
@@ -767,13 +767,13 @@ async function clearOwnedIndexedDb() {
 }
 ~~~
 
-Việc xóa có thể bị **blocked** do tab/worker khác giữ connection tới DB. Một app thực cần đóng các connections trước logout, gửi thông báo tới tabs khác và có retry/error UX phù hợp. **Không coi Promise resolved ngay** nếu browser vẫn chưa hoàn thành thao tác; cũng không đảm bảo xóa được cơ sở dữ liệu do origin khác quản lý.
+Deletion can be **blocked** if another tab/worker keeps an open DB connection. Production apps must close connections before logout, notify sibling tabs, and handle retries/errors gracefully. **Never assume a Promise resolves immediately** before the browser finishes, nor expect to delete databases owned by other origins.
 
-Nếu PWA cần giữ offline data không nhạy cảm (ví dụ dữ liệu công khai), có thể xóa **record/table chứa user data** thay vì toàn bộ DB. Đây là quyết định data classification, retention và privacy policy.
+If a PWA retains non-sensitive offline catalog data, delete only **user-data tables/records** instead of the whole database per data classification, retention, and privacy policies.
 
-### 9.6. Cache Storage riêng với HTTP cache
+### 9.6. Cache Storage Is Separate from HTTP Cache
 
-Ví dụ xóa các caches có prefix app do service worker dùng:
+Example deleting app-prefixed service worker caches:
 
 ~~~javascript
 async function clearOwnedCacheStorage() {
@@ -788,80 +788,80 @@ async function clearOwnedCacheStorage() {
 }
 ~~~
 
-**Cache Storage có thể chứa cả JSON đã authenticated và tài nguyên offline** nếu service worker/app từng gọi cache.put. Việc một response có Cache-Control: no-store **không phải bảo đảm rằng custom service worker sẽ không chủ động giữ bản sao đó** nếu code của bạn cache nó không đúng thiết kế.
+**Cache Storage can hold authenticated JSON and offline pages** whenever a service worker/app called `cache.put`. `Cache-Control: no-store` **does not prevent a custom service worker from explicitly storing a copy** if your code caches it carelessly.
 
-Không cache nội dung tài khoản bằng tên cache dùng chung giữa user A và user B. Với dữ liệu user-specific, có **partitioning theo user/session** hoặc tốt hơn **không offline-cache sensitive responses**; nếu có partitioning, không để raw user ID/token thành tên cache dễ lộ.
+Never store user-specific content under a shared cache name across user A and user B. Either **partition caches by user/session** or better yet **never offline-cache sensitive responses**; when partitioning, never expose raw user IDs or tokens in cache names.
 
-### 9.7. Service worker có lifecycle riêng
+### 9.7. Service Workers Have Their Own Lifecycle
 
-Service worker có thể intercept requests và phục vụ **offline HTML hoặc API data đã cached**. Vì thế server trả 401 sau logout nhưng khi browser offline, service worker vẫn có thể đưa ra trang private cũ.
+Service workers intercept requests and can serve **cached offline HTML or API data**. Even though the server returns 401 after logout, an offline browser's service worker could still serve stale private pages.
 
-Phòng vệ:
+Defenses:
 
-1. **Không cache authenticated API responses** trừ khi có yêu cầu/offline threat model rõ.
-2. Nếu cache user data, phân vùng + xóa khi logout; không giữ cache sau account switch.
-3. Đặt quy tắc **network-only/no-store** cho endpoints nhạy cảm.
-4. Khi logout, gửi message tới service worker nếu có handler được kiểm soát để dọn caches của app.
-5. Kiểm tra nhiều tabs/clients đang được service worker quản lý và cách xử lý message mất.
-6. Không tự gọi unregister() với mọi service worker trên origin nếu điều đó phá ứng dụng khác; chỉ unregister worker do app sở hữu theo chính sách.
-7. Offline logout có thể chỉ **xóa trạng thái local**, chưa revoke session ở server; cần báo đúng giới hạn cho user.
-8. Test bằng cách chuyển **Network → Offline**, refresh protected route rồi dùng Back/Forward.
+1. **Never cache authenticated API responses** unless an explicit offline threat model requires it.
+2. When caching user data, partition + wipe on logout; never retain caches across account switches.
+3. Enforce **network-only/no-store** rules for sensitive endpoints.
+4. On logout, message the service worker if a controlled handler manages app cache cleanup.
+5. Account for multiple tabs/clients controlled by the worker and dropped messages.
+6. Never call `unregister()` blindly on every service worker on the origin if sibling apps exist; unregister only app-owned workers per policy.
+7. Offline logout may only **clear local state** without revoking the server session; communicate that boundary honestly.
+8. Test by toggling **Network → Offline**, refreshing protected routes, and pressing Back/Forward.
 
-### 9.8. Không dùng browser storage làm nguồn quyền
+### 9.8. Never Use Browser Storage as an Authorization Source
 
-Một cờ:
+A flag like:
 
 ~~~javascript
 localStorage.setItem("myapp:isAuthenticated", "true");
 ~~~
 
-chỉ là **dữ liệu client**. Khi API nhận request, Spring Security phải xác thực cookie/token và kiểm tra authorization. Sau logout, xóa cờ trên để UI cập nhật, nhưng không bao giờ cho một request truy cập API chỉ vì cờ này còn true.
+is strictly **client state**. On every API call, Spring Security must validate the cookie/token and check authorization. Clear the flag on logout to update UI, yet never authorize API requests based on that flag.
 
-### 9.9. Dữ liệu ở forms và password managers
+### 9.9. Forms and Password Managers
 
-Browser có thể giữ autofill, email được nhập, form state hoặc credential trong password manager. Website không có quyền tin cậy **xóa mật khẩu đã lưu ở password manager của người dùng** khi logout. Đừng dùng mẹo vô hiệu password manager để “tăng an toàn” nếu điều đó làm user phải dùng mật khẩu yếu/khó quản lý.
+Browsers may retain autofill values, typed emails, form state, or credentials in password managers. Websites cannot reliably **erase passwords saved in a user's password manager** upon logout. Never break password managers with anti-usability hacks that push users toward weaker passwords.
 
-Với ứng dụng trên thiết bị dùng chung, nên hướng dẫn người dùng đóng tab/browser, đăng xuất khỏi hệ thống thiết bị và tránh lưu credential vào password manager dùng chung, tùy chính sách tổ chức. Logout web không thay biện pháp bảo vệ thiết bị.
+For shared terminals, instruct users to close tabs/browsers, sign out of the OS session, and avoid saving credentials in shared password managers per organizational policy. Web logout cannot substitute for device security.
 
-## 10. HTTP cache, BFCache, Back button và dữ liệu đã hiển thị
+## 10. HTTP Cache, BFCache, Back Button, and Rendered Data
 
-Đây là phần cần phân biệt rõ **security state phía server** với **content đã được browser lưu**.
+Here we separate **server security state** from **content cached by the browser**.
 
-### 10.1. Cache-Control: no-store cho tài nguyên nhạy cảm
+### 10.1. Cache-Control: no-store for Sensitive Resources
 
-Ví dụ response authenticated chứa thông tin cá nhân:
+Example authenticated response containing personal data:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=UTF-8
 Cache-Control: no-store
 
-<html>... thông tin account ...</html>
+<html>... account details ...</html>
 ~~~
 
-**no-store** chỉ thị HTTP caches không lưu response theo cơ chế caching chuẩn. Nó mạnh hơn **private** (chỉ cho cache cá nhân) và khác **no-cache** (có thể lưu nhưng phải revalidate trước khi dùng lại).
+**no-store** instructs HTTP caches not to store the response under standard caching rules. It is stronger than **private** (allows browser-only caching) and distinct from **no-cache** (may cache, must revalidate before reuse).
 
-| Cache directive | Ý nghĩa chính | Có đủ để xóa mọi dữ liệu browser? |
+| Cache directive | Core meaning | Sufficient to erase all browser data? |
 | --- | --- | --- |
-| **public** | Cho shared caches lưu khi đủ điều kiện. | Không phù hợp nhiều response riêng tư. |
-| **private** | Cho browser/private cache lưu, hạn chế shared cache. | Không. |
-| **no-cache** | Có thể lưu nhưng cần revalidation trước khi reuse. | Không. |
-| **no-store** | Chỉ thị caches không lưu response. | Không xóa screenshot, downloads, JS memory hoặc mọi BFCache snapshot. |
-| **max-age=0, must-revalidate** | Điều khiển độ mới/revalidation. | Không tương đương no-store. |
+| **public** | Shared caches may store when eligible. | Unsuitable for most private responses. |
+| **private** | Browser/private cache may store; restricts shared caches. | No. |
+| **no-cache** | May store, requires revalidation before reuse. | No. |
+| **no-store** | Instructs caches not to store response. | Does not erase screenshots, downloads, JS memory, or all BFCache snapshots. |
+| **max-age=0, must-revalidate** | Controls freshness/revalidation. | Not equivalent to `no-store`. |
 
-**Spring Security thường thiết lập một số cache-control headers mặc định**, nhưng không nên giả định mọi response **qua controller, gateway, CDN, service worker và tài nguyên tĩnh** đều nhận chính sách mong muốn. Kiểm tra HTTP headers thực tế, đặc biệt những response render dữ liệu người dùng.
+**Spring Security sets default cache-control headers on many responses**, yet never assume every response **across controllers, gateways, CDNs, service workers, and static assets** receives the policy you want. Verify actual HTTP headers, especially on user-data responses.
 
-### 10.2. BFCache không đơn giản là HTTP cache
+### 10.2. BFCache Is Not Just an HTTP Cache
 
-**Back-forward cache (BFCache)** có thể giữ **snapshot của document, DOM và JavaScript runtime state** để browser quay lại nhanh mà không phải tải lại trang bằng network. Đây không chỉ là một HTTP cached response bình thường.
+**Back-forward cache (BFCache)** keeps a **snapshot of the document, DOM, and JavaScript runtime state** for instant Back/Forward navigation without network reloads. It is more than a standard HTTP cache entry.
 
-Trình duyệt có điều kiện riêng để chọn page được đưa vào BFCache. **Không hứa Cache-Control: no-store sẽ luôn loại bỏ mọi snapshot ở mọi browser/version**; hỗ trợ và chính sách BFCache thay đổi theo browser.
+Browsers apply their own BFCache eligibility rules. **Never promise `Cache-Control: no-store` always suppresses snapshots across every browser and version**; BFCache policies evolve across browsers.
 
-Sau logout, user nhấn Back có thể thấy snapshot account **dù GET /api/me mới sẽ trả 401**. Ứng dụng phải giải quyết cả yếu tố hiển thị và server authorization.
+After logout, pressing Back may display an account snapshot **even though a new `GET /api/me` would return 401**. Applications must handle both UI visibility and server authorization.
 
-### 10.3. Revalidate khi page được phục hồi
+### 10.3. Revalidating When a Page Is Restored
 
-Một frontend có thể lắng nghe sự kiện **pageshow** — nó có thuộc tính **persisted** khi trang được phục hồi từ BFCache trong nhiều browser — để kiểm tra trạng thái auth:
+Frontends can listen to the **pageshow** event — whose **persisted** property is true when restored from BFCache in supporting browsers — to re-check auth state:
 
 ~~~javascript
 window.addEventListener("pageshow", event => {
@@ -890,86 +890,86 @@ async function refreshAuthStateFromServer() {
 
     updatePrincipalState(await response.json());
   } catch {
-    // Không coi network error là bằng chứng user vẫn authenticated.
+    // Never treat a network error as proof the user is still authenticated.
     hideSensitiveUiUntilVerified();
   }
 }
 ~~~
 
-Các hàm UI là **hàm của ứng dụng**, không phải browser API dựng sẵn. Trong thiết kế nghiêm ngặt, nên **ẩn sensitive UI ngay khi page được re-activated** trước lúc async fetch hoàn tất, tránh màn hình riêng tư được hiển thị trong khoảng chờ network.
+The UI helpers are **application functions**, not built-in browser APIs. In stricter designs, **hide sensitive UI immediately upon page reactivation** before the async fetch finishes so private screens never flash during network round-trips.
 
-Lưu ý: pageshow persisted không bao trùm mọi trường hợp **tab khác logout, refresh token expire, page vẫn đang visible hoặc service worker cache**. Bổ sung **visibilitychange, broadcast logout, route guards, API 401 handlers** theo thiết kế, không dựa vào một sự kiện duy nhất.
+Note: `pageshow.persisted` misses **sibling-tab logouts, expired refresh tokens, already-visible pages, and service worker caches**. Combine **visibilitychange, logout broadcasts, route guards, and API 401 handlers** instead of relying on one event.
 
-### 10.4. Không tải lại protected data từ cache khi session không còn
+### 10.4. Never Reload Protected Data from Cache After Session Loss
 
-SPA data-fetching libraries có thể dùng in-memory cache. Sau logout, một navigation vào /app/orders có thể trả cache hit ngay, trước khi API kiểm tra session.
+SPA data-fetching libraries maintain in-memory caches. After logout, navigating to `/app/orders` can serve a cache hit before any API checks the session.
 
-Phòng vệ:
+Defenses:
 
-- Reset authenticated data stores/cache khi logout.
-- Không render account-specific content từ cache trước revalidation ở những view nhạy cảm.
-- Đánh dấu data cache gắn với **principal/session generation** và invalidate khi identity đổi.
-- Bỏ/cancel pending queries và bỏ kết quả của request bắt đầu trước logout.
-- Khi API trả 401/403, xử lý **mất quyền hoặc auth expired** theo contract, không chỉ hiển thị cached success.
-- Không phân biệt quyền chỉ bằng cờ local isLoggedIn.
+- Reset authenticated data stores/caches on logout.
+- Never render account-specific content from cache before revalidation on sensitive views.
+- Key data caches by **principal/session generation** and invalidate whenever identity changes.
+- Abort/cancel pending queries and drop responses from pre-logout requests.
+- Handle 401/403 API errors as **lost permissions or expired auth** per contract rather than displaying stale cached data.
+- Never gate views solely on a local `isLoggedIn` flag.
 
-### 10.5. Browser history, address bar và download
+### 10.5. Browser History, Address Bar, and Downloads
 
-**History** có thể tiếp tục chứa URL đã truy cập. Website có thể dùng **history.replaceState** cho navigation hiện tại ở những trường hợp phù hợp, nhưng **không được phép xóa toàn bộ history của người dùng** hoặc các entries thuộc origin khác.
+**History** retains visited URLs. Sites can use `history.replaceState` for the current navigation where appropriate, yet **cannot wipe the user's global browser history** or entries for other origins.
 
-Vì thế:
+Therefore:
 
-- Tránh đặt token, session ID hoặc dữ liệu bí mật trong query/fragment URL.
-- Dùng Referrer-Policy phù hợp để hạn chế tiết lộ URL cho website ngoài.
-- Không coi chuyển về /login là đã xóa mọi URL trong lịch sử.
-- File download, print/PDF, clipboard, screenshot đã được tạo **không bị server logout thu hồi**.
-- Nếu thiết bị công cộng, sử dụng chính sách workstation/kiosk và hướng dẫn bảo vệ thiết bị thay vì hứa web app có thể dọn toàn bộ máy.
+- Keep tokens, session IDs, and secrets out of URL queries/fragments.
+- Set strict `Referrer-Policy` to curb URL leakage to third-party sites.
+- Never treat navigating to `/login` as clearing browser history.
+- Downloaded files, printed PDFs, clipboard entries, and screenshots **are never revoked by server logout**.
+- On shared/kiosk machines, rely on workstation/kiosk policies and user hygiene rather than claiming web apps wipe the machine.
 
-### 10.6. Offline PWA và “đã logout nhưng vẫn thấy trang”
+### 10.6. Offline PWAs and "Logged Out Yet Still Seeing Pages"
 
-Khi service worker trả cached HTML/JSON ở chế độ offline, không có request mới tới Spring Security. **Server-side authorization chỉ áp dụng khi request thực sự đến server**; nội dung đã lưu offline là một **bản sao dữ liệu**.
+When a service worker serves cached HTML/JSON offline, no request reaches Spring Security. **Server-side authorization runs only when requests hit the server**; offline storage is simply a **local data copy**.
 
-Nếu yêu cầu sản phẩm không cho giữ dữ liệu nhạy cảm offline, cần **chính sách không cache từ đầu**, không chỉ đợi tới logout để xóa. Nếu chấp nhận offline dữ liệu nhạy cảm, cần threat model về local encryption, key handling, expiration, user switch, delete reliability và nguy cơ dữ liệu trên thiết bị bị mất/đánh cắp.
+If product rules forbid holding sensitive data offline, **never cache it in the first place** rather than trying to delete it on logout. If offline sensitive data is permitted, model local encryption, key management, expiration, user switching, deletion reliability, and lost/stolen device risks.
 
-## 11. Clear-Site-Data: dọn dữ liệu browser bằng response header
+## 11. Clear-Site-Data: Cleaning Browser Data via Response Headers
 
-**Clear-Site-Data** là một HTTP response header mà một số trình duyệt hỗ trợ để xóa các nhóm dữ liệu gắn với origin/site theo chỉ thị. Nó là **lớp bổ sung** cho logout, không phải một API bắt buộc mọi browser phải thi hành và không thể thay việc invalidate session/token ở server.
+**Clear-Site-Data** is an HTTP response header supported by some browsers to clear origin/site-scoped data categories. It is a **supplementary** logout layer, not guaranteed across all browsers and never a substitute for server session/token invalidation.
 
-### 11.1. Các chỉ thị thường gặp
+### 11.1. Common Directives
 
 ~~~http
 Clear-Site-Data: "cache", "cookies", "storage"
 ~~~
 
-| Chỉ thị | Dữ liệu hướng tới | Điều cần lưu ý |
+| Directive | Target data | Watch out for |
 | --- | --- | --- |
-| **"cache"** | Các dữ liệu cache do browser quản lý cho phạm vi áp dụng. | Không đồng nghĩa xóa download/screenshot hoặc cache ở proxy khác. |
-| **"cookies"** | Cookies theo phạm vi domain/site mà browser áp dụng. | Có thể tác động **nhiều subdomain/app dùng chung registrable domain**, cần đánh giá trước. |
-| **"storage"** | Dữ liệu storage origin như Web Storage, IndexedDB, Cache Storage và có thể service worker registrations theo browser implementation. | Có thể xóa dữ liệu **không thuộc riêng tính năng logout**, kể cả ứng dụng khác cùng origin. |
-| **"executionContexts"** | Cơ chế yêu cầu reload/clear execution contexts ở browser hỗ trợ. | Hỗ trợ và hành vi khác nhau, không giả định mọi tab bị đóng hoặc reset tức thì. |
+| **"cache"** | Browser-managed caches for the applicable scope. | Does not wipe downloads, screenshots, or upstream proxy caches. |
+| **"cookies"** | Cookies across the domain/site scope enforced by the browser. | Can affect **multiple subdomains/apps sharing a registrable domain**; evaluate first. |
+| **"storage"** | Origin storage such as Web Storage, IndexedDB, Cache Storage, and potentially service worker registrations per browser. | Can wipe data **beyond the logout feature**, including sibling apps on the same origin. |
+| **"executionContexts"** | Mechanism to reload/clear execution contexts in supporting browsers. | Support and behavior vary; never assume every tab closes or resets instantly. |
 
-Không phải mọi browser/version hỗ trợ tất cả chỉ thị và có thể có giới hạn ở một số ngữ cảnh. **Đọc tài liệu browser hỗ trợ mà dự án dùng và kiểm thử thực tế**. Header cần được gửi trong ngữ cảnh an toàn, thông thường qua **HTTPS**.
+Not every browser/version supports every directive, and contexts may limit behavior. **Check browser compatibility for your audience and test directly**. Send the header in secure contexts, normally over **HTTPS**.
 
-### 11.2. Nguy cơ xóa rộng vì shared domain
+### 11.2. Risk of Over-Clearing on Shared Domains
 
-Giả sử:
+Suppose:
 
 ~~~text
-accounts.example.com   → hệ thống SSO
-app.example.com        → ứng dụng chính
-admin.example.com      → dashboard quản trị
-other.example.com      → ứng dụng khác
+accounts.example.com   → SSO system
+app.example.com        → main application
+admin.example.com      → admin dashboard
+other.example.com      → another application
 ~~~
 
-Nếu app.example.com bật **Clear-Site-Data: "cookies"**, phạm vi xóa cookies có thể ảnh hưởng nhiều host cùng registrable domain trong những browser hỗ trợ. Điều đó có thể làm người dùng **bị logout ở ứng dụng khác** dù họ chỉ muốn logout một ứng dụng.
+If `app.example.com` sends **`Clear-Site-Data: "cookies"`**, cookie deletion can sweep across multiple hosts sharing the registrable domain in supporting browsers. Users may get **logged out of sibling apps** when they only meant to leave one app.
 
-Nếu nhiều ứng dụng chia sẻ **cùng origin** khác path, chỉ thị **"storage"** có thể xóa localStorage/IndexedDB/Cache Storage chung, không chỉ dữ liệu của /app. Đây không phải cơ chế dọn dữ liệu theo path.
+If multiple apps share the **same origin** under different paths, **`"storage"`** wipes shared localStorage/IndexedDB/Cache Storage, not just `/app`. It is origin-scoped, not path-scoped.
 
-**Chọn chỉ thị theo data ownership và mô hình SSO, không copy cả ba vào mọi logout response.**
+**Choose directives based on data ownership and SSO architecture; never blindly copy all three onto every logout response.**
 
-### 11.3. Mẫu response logout với header có chủ đích
+### 11.3. Sample Logout Response with Intentional Headers
 
-Với một **origin dành riêng cho ứng dụng** và đã đánh giá ảnh hưởng:
+For a **dedicated app origin** after assessing impact:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -978,31 +978,31 @@ Clear-Site-Data: "cache", "storage"
 Set-Cookie: __Host-APPSESSION=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Đây là **ví dụ có chủ ý không bật "cookies"**, vì app tự expire cookie session đang sở hữu và không muốn xóa cookies của những ứng dụng khác trên cùng parent domain. Trong deployment khác, quyết định có thể khác; cũng cần kiểm tra response thực có bị proxy lọc header không.
+This **intentionally omits `"cookies"`**, because the app expires its own session cookie explicitly without wiping sibling apps' cookies on the parent domain. Other deployments may decide differently; also check whether proxies strip the header.
 
-**Clear-Site-Data không xóa token đã được copy ra ngoài browser**, cũng không thể revoke server session, JWT hoặc IdP session. Header này chỉ giúp browser hợp tác dọn một số trạng thái local.
+**Clear-Site-Data never erases tokens copied outside the browser**, nor does it revoke server sessions, JWTs, or IdP sessions. It only asks supporting browsers to clean local state.
 
-### 11.4. Chỉ phát ở response logout đã xác minh
+### 11.4. Emit Only on Verified Logout Responses
 
-Đừng đặt:
+Never put:
 
 ~~~http
 Clear-Site-Data: "storage"
 ~~~
 
-lên **mọi response 401/403** hoặc mọi trang /login, vì một lỗi CSRF, sự cố mạng hoặc một link không mong đợi có thể xóa dữ liệu app/offline của user dù họ chưa chủ động đăng xuất.
+on **every 401/403 response** or every `/login` page, or a CSRF error, network glitch, or unexpected link could wipe a user's app/offline data without intentional logout.
 
-Nếu sử dụng trên logout response, hãy phân biệt **logout request thật được server xử lý** với GET render trang login. Khi endpoint logout nhận POST thiếu CSRF, không phát một header dọn storage ngoài ý định chỉ để UI “trông như đã logout”.
+Emit it strictly on **genuine server-processed logout responses**, not GET login-page renders. If POST /logout fails CSRF, do not send storage-wiping headers merely to make the UI "look logged out."
 
-### 11.5. Servlet SuccessHandler phát Clear-Site-Data có điều kiện
+### 11.5. Servlet SuccessHandler Conditionally Sending Clear-Site-Data
 
 ~~~java
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.web.authentication.logout
         .LogoutSuccessHandler;
 
-// Minh họa cho origin dành riêng và sau khi đã đánh giá
-// tác động lên caches và storage của browser.
+// Illustrative for a dedicated origin after evaluating impact
+// on browser caches and storage.
 LogoutSuccessHandler clearOwnedBrowserData =
         (request, response, authentication) -> {
             response.setStatus(
@@ -1013,52 +1013,52 @@ LogoutSuccessHandler clearOwnedBrowserData =
                     "Clear-Site-Data", "\"cache\", \"storage\"");
         };
 
-// Dùng trong HttpSecurity.logout(...):
+// Use inside HttpSecurity.logout(...):
 // .logoutSuccessHandler(clearOwnedBrowserData)
 ~~~
 
-Nếu sản phẩm cần giữ offline drafts thuộc user, dọn toàn bộ "storage" có thể là hành động quá rộng; khi đó **xóa keys/databases/caches theo namespace bằng client code** và server token revocation có thể phù hợp hơn.
+If the product preserves user offline drafts, clearing `"storage"` wholesale may be too destructive; **namespaced client-side key/DB/cache deletion** plus server token revocation fits better.
 
-Header không bảo đảm thực thi trên browser không hỗ trợ. Không dùng việc header xuất hiện trong Network làm bằng chứng storage đã được xóa; phải kiểm tra **Storage/IndexedDB/Cache Storage** và các tabs thực tế.
+Presence of the header in Network never proves a non-supporting browser obeyed it. Inspect **Storage/IndexedDB/Cache Storage** across tabs directly.
 
-### 11.6. Clear-Site-Data không thay script cleanup
+### 11.6. Clear-Site-Data Does Not Replace Script Cleanup
 
-Ngay cả khi server dùng Clear-Site-Data, ứng dụng vẫn có thể cần:
+Even when sending Clear-Site-Data, applications still need to:
 
-- **Clear sensitive in-memory state/DOM** trong tab hiện tại.
-- **Broadcast logout** cho tabs đang mở.
-- **Cancel in-flight requests**, drop results đến muộn.
-- Đặt route guards và revalidate principal khi tab được phục hồi.
-- Xử lý browser không hỗ trợ directive.
-- Xác minh request mới bị từ chối ở backend.
+- **Clear sensitive in-memory state/DOM** in the active tab.
+- **Broadcast logout** to sibling open tabs.
+- **Cancel in-flight requests** and discard late responses.
+- Enforce route guards and principal revalidation on restored tabs.
+- Support browsers that ignore the directives.
+- Verify new backend requests are rejected.
 
-Ở chiều ngược lại, **script cleanup cũng không thay invalidate server session hoặc revoke token**.
+Conversely, **script cleanup never replaces server session invalidation or token revocation**.
 
-## 12. Logout cho SPA: multi-tab, async requests và nguồn sự thật
+## 12. SPA Logout: Multi-Tab, Async Requests, and Source of Truth
 
-### 12.1. Mục tiêu của một logout coordinator
+### 12.1. Goals of a Logout Coordinator
 
-Giả sử user mở hai tabs cùng origin:
+Suppose a user opens two same-origin tabs:
 
 ~~~text
-Tab A: /app/account   → lưu tên và thông tin cá nhân trong memory
-Tab B: /app/orders    → lưu orders trong IndexedDB/React Query
+Tab A: /app/account   → holds name and personal info in memory
+Tab B: /app/orders    → holds orders in IndexedDB/React Query
 Tab A: POST /logout   → server invalidates session
-Tab B:                 vẫn đang hiển thị orders
+Tab B:                 still displaying orders
 ~~~
 
-Các tabs **chia sẻ cookie theo phạm vi tương ứng**, nhưng **không tự động clear memory/DOM của nhau**. Một tab có thể tiếp tục hiển thị dữ liệu cũ dù API từ chối.
+Tabs **share eligible cookies**, yet **never automatically wipe each other's memory or DOM**. One tab can keep displaying stale data even after APIs reject it.
 
-Mục tiêu:
+Goals:
 
-1. Tab logout ngay lập tức không còn render sensitive data.
-2. Các tabs còn mở cùng origin được thông báo để dọn local state.
-3. Pending fetch trước logout không làm render lại dữ liệu sau logout.
-4. Khi tab được mở lại/phục hồi sau Back, nó xác minh lại trạng thái auth.
-5. Nếu server logout chưa được xác nhận do mạng, client không báo sai “đã logout khỏi mọi thiết bị”.
-6. Dữ liệu nằm ở những origin/IdP khác **không được cho là đã dọn** nếu không có giao thức phối hợp.
+1. The logging-out tab immediately stops rendering sensitive data.
+2. Sibling open same-origin tabs are notified to clear local state.
+3. Pending pre-logout fetches cannot re-populate UI after logout.
+4. Tabs reopened/restored via Back revalidate auth state.
+5. If server logout is unconfirmed due to network failure, the client never falsely claims "logged out everywhere."
+6. Data on other origins/IdPs **is never assumed cleared** without coordinated protocols.
 
-### 12.2. BroadcastChannel theo origin
+### 12.2. Same-Origin BroadcastChannel
 
 ~~~javascript
 const logoutChannel = "BroadcastChannel" in window
@@ -1072,7 +1072,7 @@ function clearSensitiveClientState() {
   authGeneration += 1;
   logoutPending = true;
 
-  // Các hàm app-specific:
+  // App-specific functions:
   cancelAuthenticatedRequests();
   clearAuthenticatedDataStores();
   clearOwnStorage();
@@ -1091,18 +1091,18 @@ logoutChannel?.addEventListener(
   "message", onLogoutFromAnotherTab);
 ~~~
 
-**BroadcastChannel không phải một lệnh xóa dữ liệu toàn thiết bị**: nó truyền message tới những contexts cùng origin và được browser hỗ trợ, còn tabs đã đóng, origin khác, browser profile khác hoặc thiết bị khác không nhận trực tiếp.
+**BroadcastChannel is not a device-wide wipe command**: it messages open same-origin contexts in supporting browsers, missing closed tabs, other origins, other browser profiles, and other devices.
 
-Bất kỳ script chạy trong cùng origin đều có thể gửi BroadcastChannel message; **đừng coi message này là bằng chứng authentication hay quyền**, chỉ là một tín hiệu cần dọn UI cục bộ. Server vẫn quyết định credential còn hợp lệ hay không.
+Any same-origin script can post to BroadcastChannel; **never treat messages as authentication or authorization proof**, only as a cue to clear local UI. The server decides credential validity.
 
-### 12.3. Logout chủ động: dọn local trước, xác minh server riêng
+### 12.3. Proactive Logout: Clear Local First, Confirm Server Separately
 
 ~~~javascript
 async function logoutCurrentBrowser() {
-  // Che sensitive UI ngay khi người dùng chọn logout.
+  // Hide sensitive UI immediately when user initiates logout.
   clearSensitiveClientState();
 
-  // Các tabs đang mở xóa state cùng origin.
+  // Sibling open tabs clear same-origin state.
   logoutChannel?.postMessage({
     type: "LOGOUT",
     version: 1
@@ -1123,7 +1123,7 @@ async function logoutCurrentBrowser() {
     confirmedByServer = response.status === 204;
 
   } catch {
-    // Network error: server có thể đã logout hoặc chưa.
+    // Network error: server may or may not have logged out.
   } finally {
     await cleanupOwnedOfflineDataBestEffort();
     navigateToLogin();
@@ -1131,23 +1131,23 @@ async function logoutCurrentBrowser() {
 
   if (!confirmedByServer) {
     showLogoutNotConfirmedNotice();
-    // Không cho UI tự đăng nhập lại chỉ vì session cookie còn.
-    // Ứng dụng cần retry/reconciliation policy phù hợp.
+    // Never let UI auto-relogin just because a session cookie remains.
+    // Enforce proper retry/reconciliation policy.
   }
 
   return confirmedByServer;
 }
 ~~~
 
-**getCurrentCsrfToken**, **cleanupOwnedOfflineDataBestEffort**, **navigateToLogin** và các hàm khác là **hàm của ứng dụng**. Đoạn code minh họa trạng thái **logoutPending** để UI không tự dựa vào GET /api/me thành công sau một lỗi mạng và hiển thị lại dữ liệu nhạy cảm ngay.
+**`getCurrentCsrfToken`**, **`cleanupOwnedOfflineDataBestEffort`**, **`navigateToLogin`**, etc. are **application-defined functions**. This tracks **`logoutPending`** so the UI cannot accidentally re-display sensitive data if a network glitch leaves `GET /api/me` momentarily returning 200.
 
-Một sản phẩm thực cần quản lý **retry/logout confirmation và xử lý error status cụ thể**, không tự retry vô hạn hoặc gửi lại token cũ sau session invalidation. Nếu backend báo 403 CSRF thì server logout có thể chưa chạy; frontend vẫn có thể ẩn UI và cảnh báo chưa xác nhận.
+Production apps need explicit **retry/confirmation and status-code handling**, avoiding infinite retries or sending stale tokens post-invalidation. On CSRF 403, server logout likely didn't run; keep UI hidden and warn that logout is unconfirmed.
 
-### 12.4. Chặn response cũ ghi dữ liệu mới vào UI
+### 12.4. Preventing Stale Responses from Re-Populating UI
 
-Giả sử GET /api/account bắt đầu trước logout, nhưng network trả response sau khi user đã logout. Nếu callback vẫn ghi vào React store, hồ sơ có thể **xuất hiện lại trong tab đã logout**.
+Suppose `GET /api/account` starts before logout, yet returns after logout finishes. If its callback still writes to React state, the profile **reappears in a logged-out tab**.
 
-Một mẫu kiểm soát generation:
+Generation-guard pattern:
 
 ~~~javascript
 async function fetchPrivateProfile() {
@@ -1165,7 +1165,7 @@ async function fetchPrivateProfile() {
 
   const profile = await response.json();
 
-  // Bỏ kết quả đã bắt đầu trước khi logout/account switch.
+  // Drop results started before logout/account switch.
   if (requestGeneration !== authGeneration || logoutPending) {
     return;
   }
@@ -1174,13 +1174,13 @@ async function fetchPrivateProfile() {
 }
 ~~~
 
-Điều này **giảm rò từ race trong UI**, không thay backend authorization. Với abort controllers, vẫn kiểm tra generation vì abort không phải lúc nào cũng ngăn callback đã hoàn tất xử lý.
+This **curbs UI race leaks** without replacing backend authorization. Even with AbortController, keep generation checks since abort does not always preempt already-resolved promise microtasks.
 
-### 12.5. localStorage storage event và các phương án fallback
+### 12.5. localStorage Storage Events and Fallbacks
 
-Có thể dùng **storage event** của localStorage để truyền tín hiệu cùng origin giữa tabs; nhưng event không được gửi tới chính tab tạo thay đổi và phụ thuộc storage availability/browser policy. Không dùng một key chứa token để signal; chỉ dùng **event marker không nhạy cảm**.
+The `localStorage` **`storage` event** can also signal sibling same-origin tabs, though it does not fire in the originating tab and depends on storage availability/browser settings. Never signal via a token-bearing key; use an **opaque non-sensitive marker**.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 localStorage.setItem(
@@ -1189,33 +1189,33 @@ localStorage.setItem(
 );
 ~~~
 
-Nếu browser chặn storage hoặc Clear-Site-Data xóa storage sớm, tín hiệu có thể không tới mọi tab. Vì vậy phải có **fallback revalidation khi pageshow/visibilitychange, route navigation và API 401**.
+If browsers block storage or Clear-Site-Data wipes it early, sibling tabs may miss the signal. Always back it up with **revalidation on `pageshow`/`visibilitychange`, route guards, and API 401 handling**.
 
-### 12.6. Không truyền token qua BroadcastChannel
+### 12.6. Never Send Tokens Over BroadcastChannel
 
-BroadcastChannel là cơ chế **đồng bộ sự kiện**, không phải nơi vận chuyển session ID, refresh token, CSRF token hoặc PII. Một message logout đơn giản là đủ:
+BroadcastChannel is an **event bus**, not a transport for session IDs, refresh tokens, CSRF tokens, or PII. A minimal logout signal suffices:
 
 ~~~json
 {"type":"LOGOUT","version":1}
 ~~~
 
-Nếu hệ thống truyền token giữa tabs, nó mở thêm đường rò khi origin bị XSS. Không dùng BroadcastChannel như cơ chế authentication hoặc permission granting.
+Passing tokens across tabs widens XSS exposure. Never use BroadcastChannel as an authentication or permission mechanism.
 
-### 12.7. Cross-origin tabs không nhận cùng BroadcastChannel
+### 12.7. Cross-Origin Tabs Do Not Share BroadcastChannel
 
-Một tab **app.example.com** không nhận BroadcastChannel trực tiếp từ **accounts.example.com** vì khác origin. Nếu sản phẩm cần đồng bộ:
+A tab at **`app.example.com`** will not receive BroadcastChannel messages from **`accounts.example.com`** because origins differ. To coordinate across origins:
 
-- Dựa vào **server-side shared session/revocation** và các lần revalidation.
-- Dùng giao thức SSO logout/front-channel/back-channel phù hợp, có kiểm tra state/origin.
-- Nếu dùng postMessage giữa các windows hợp lệ, kiểm tra **targetOrigin và event.origin**, không postMessage với wildcard tới bên không tin cậy.
-- Không công khai access/refresh tokens qua thông điệp cross-origin.
-- Không giả định logout từ một ứng dụng con sẽ logout mọi subdomain có cookie riêng.
+- Rely on **shared server-side sessions/revocation** and revalidation.
+- Use SSO front-channel/back-channel logout protocols with state/origin checks.
+- If using `postMessage` across trusted windows, validate **`targetOrigin` and `event.origin`**; never use wildcards toward untrusted origins.
+- Never broadcast access/refresh tokens in cross-origin messages.
+- Never assume logging out of one sub-app logs out sibling subdomains holding their own cookies.
 
-## 13. SSO, OAuth2/OIDC: logout khỏi ứng dụng khác logout tại IdP
+## 13. SSO, OAuth2/OIDC: App Logout Differs from IdP Logout
 
-Trong môi trường doanh nghiệp, Spring Security có thể đóng vai trò **OAuth2/OIDC client**. User có session tại ứng dụng A và đồng thời có **IdP SSO session** tại nhà cung cấp danh tính. Việc hủy session của app A không tự làm IdP session biến mất.
+In enterprise setups, Spring Security often acts as an **OAuth2/OIDC client**. Users hold both an App A session and an **IdP SSO session**. Ending App A's session does not automatically terminate the IdP session.
 
-### 13.1. Ba phạm vi khác nhau
+### 13.1. Three Distinct Scopes
 
 ~~~mermaid
 flowchart LR
@@ -1227,19 +1227,19 @@ flowchart LR
     I -.->|"Back-channel event (if supported)"| Z["Revoke relying-party sessions"]
 ~~~
 
-| Hành động | Thường tác động | Không tự bảo đảm |
+| Action | Typical scope affected | What is NOT guaranteed |
 | --- | --- | --- |
-| **Logout local app** | HttpSession/WebSession và credential của app. | IdP và app B logout. |
-| **RP-Initiated Logout (OIDC)** | Browser/ứng dụng được chuyển qua endpoint logout IdP theo giao thức. | Mọi relying party hoặc session thiết bị khác bị xóa nếu provider không hỗ trợ. |
-| **Front-channel logout** | Browser điều hướng/nhúng request logout tới các clients theo cơ chế IdP hỗ trợ. | Sẽ hoạt động khi browser chặn third-party cookies/iframes. |
-| **Back-channel logout** | IdP gửi thông điệp server-to-server cho RP, yêu cầu revoke phiên liên quan. | Browser localStorage/DOM được dọn ngay không cần client revalidation. |
-| **Global account session revocation** | Registry sessions/refresh tokens theo policy. | Dữ liệu offline/browser history/downloads bị xóa. |
+| **Local app logout** | App's HttpSession/WebSession and credentials. | IdP and App B logout. |
+| **RP-Initiated Logout (OIDC)** | Redirects browser/app through IdP logout endpoint per protocol. | Ending other relying parties or devices if provider lacks support. |
+| **Front-channel logout** | Browser navigates/embeds logout requests to clients via IdP mechanism. | Fails when browsers block third-party cookies/iframes. |
+| **Back-channel logout** | IdP sends server-to-server notification to RP to revoke matching sessions. | Instant localStorage/DOM cleanup without client revalidation. |
+| **Global account session revocation** | Session/refresh-token registry per policy. | Erasing offline data, history, or downloads. |
 
-### 13.2. Spring Security OAuth2 Login và OIDC Logout
+### 13.2. Spring Security OAuth2 Login and OIDC Logout
 
-Trên Servlet, Spring Security có hỗ trợ xây dựng **OIDC client-initiated logout** bằng các thành phần như **OidcClientInitiatedLogoutSuccessHandler** khi ứng dụng đăng nhập qua OIDC, có ClientRegistrationRepository và provider metadata phù hợp.
+On Servlet, Spring Security supports **OIDC client-initiated logout** via components like **OidcClientInitiatedLogoutSuccessHandler** when authenticating with OIDC alongside `ClientRegistrationRepository` and provider metadata.
 
-Ý tưởng tích hợp:
+Integration idea:
 
 ~~~java
 import org.springframework.security.oauth2.client.registration
@@ -1251,92 +1251,92 @@ OidcClientInitiatedLogoutSuccessHandler oidcLogout =
         new OidcClientInitiatedLogoutSuccessHandler(
                 clientRegistrationRepository);
 
-// URI này phải phù hợp client/provider registration và được kiểm soát.
+// URI must match client/provider registration and be strictly controlled.
 oidcLogout.setPostLogoutRedirectUri("{baseUrl}/signed-out");
 
-// Trong HttpSecurity.logout(...):
+// Inside HttpSecurity.logout(...):
 // .logoutSuccessHandler(oidcLogout)
 ~~~
 
-**clientRegistrationRepository** là dependency ứng dụng; đoạn này là ví dụ gắn handler, không phải toàn bộ cấu hình oauth2Login. Cần kiểm tra endpoint đăng xuất của IdP, id_token_hint và các điều kiện giao thức tương ứng trong phiên bản Spring Security sử dụng.
+**`clientRegistrationRepository`** is an app dependency; this snippet attaches the handler rather than showing full `oauth2Login` setup. Verify the IdP logout endpoint, `id_token_hint`, and protocol requirements for your Spring Security version.
 
-**Không nhận post_logout_redirect_uri từ query returnTo tùy ý** rồi chuyển cho IdP. Chỉ dùng URI thuộc allowlist/đăng ký theo provider policy. Tương tự, không tự chuyển mọi response lỗi callback tới một domain do client khai.
+**Never take `post_logout_redirect_uri` from arbitrary `returnTo` query parameters** and pass it to the IdP. Use only allowlisted/registered URIs per provider policy, and never redirect callback errors to client-supplied domains.
 
-### 13.3. OIDC logout không giống OAuth2 access token revocation
+### 13.3. OIDC Logout Is Not OAuth2 Access Token Revocation
 
-- **RP-Initiated Logout** nhằm xử lý session SSO theo giao thức.
-- **OAuth2 token revocation endpoint** nhằm vô hiệu token phù hợp nếu provider hỗ trợ.
-- **App session invalidation** nhằm chấm dứt session tại Spring Security.
-- **Browser cleanup** nhằm loại bỏ dữ liệu còn nằm ở tab/cache/storage.
-- **Logout mọi thiết bị** là một workflow identity/device khác có thể cần nhiều biện pháp.
+- **RP-Initiated Logout** ends the SSO session per protocol.
+- **OAuth2 token revocation endpoints** invalidate eligible tokens where supported.
+- **App session invalidation** ends the Spring Security session.
+- **Browser cleanup** clears lingering tab/cache/storage data.
+- **All-device logout** is a separate identity/device workflow combining multiple mechanisms.
 
-Một call tới endpoint logout IdP không tự chứng minh mọi access/refresh tokens đã bị revoke hoặc mọi app cookie bị expire. Phải đọc provider semantics và kiểm tra thực tế.
+Calling an IdP logout endpoint does not prove every access/refresh token was revoked or every app cookie expired. Verify provider semantics and test end-to-end.
 
-### 13.4. Back-channel logout cần xác thực thông điệp
+### 13.4. Back-Channel Logout Requires Message Authentication
 
-Khi IdP gửi một **logout token** server-to-server, RP phải xác minh token theo giao thức/policy, ví dụ:
+When an IdP sends a server-to-server **logout token**, the RP must validate it per protocol/policy:
 
-- Chữ ký, issuer, audience và thời hạn/thời gian.
-- Cấu trúc sự kiện logout và các claims bắt buộc.
-- sid hoặc sub đúng với session/subject liên quan.
-- Chống replay và quản lý token IDs/event IDs phù hợp.
-- Map tới đúng sessions của user/client/tenant, không thu hồi account khác.
-- Xử lý duplicate delivery/idempotency và lỗi shared store.
+- Signature, issuer, audience, and timestamps/expiration.
+- Logout event structure and required claims.
+- `sid` or `sub` matching relevant sessions/subjects.
+- Anti-replay handling and tracking token/event IDs.
+- Mapping strictly to the right user/client/tenant sessions without touching other accounts.
+- Duplicate delivery idempotency and shared-store failure handling.
 
-**Không nhận một POST JSON chưa ký từ Internet nói "logout user 123" rồi xóa session theo userId trong body**. Đây là endpoint có ranh giới tin cậy riêng, không thay bằng CORS hay một header tùy ý.
+**Never accept an unsigned JSON POST from the internet saying "logout user 123" and wipe sessions by body `userId`**. Back-channel endpoints have strict trust boundaries that CORS or custom headers cannot replace.
 
-Ngay cả khi back-channel đã thu hồi session, các tabs đang mở **có thể vẫn hiển thị DOM/cache cũ**; cần UI revalidation, API 401 và browser cleanup tại thời điểm browser biết mình đã mất session.
+Even after back-channel revocation, open tabs **may keep rendering stale DOM/caches**; pair with UI revalidation, API 401 handling, and browser cleanup once the browser learns the session ended.
 
-### 13.5. Logout callback và CSRF/CORS
+### 13.5. Logout Callbacks and CSRF/CORS
 
-Form logout local dùng **POST + CSRF** trong mô hình session cookie. Các callback OAuth2/OIDC/back-channel có thể có phương thức và xác minh giao thức riêng:
+Local form logout uses **POST + CSRF** under session cookies. OAuth2/OIDC/back-channel callbacks follow their own protocol methods and verification rules:
 
-- Không tự áp một CSRF token form vào mọi callback nếu nó không thuộc giao thức tương ứng.
-- Chỉ cân nhắc CSRF matcher exception **đúng endpoint giao thức** khi có cơ chế xác minh state/token/signature thay thế phù hợp.
-- Không tắt CSRF toàn site để một callback hoạt động.
-- CORS không chứng minh callback đến từ IdP; HTTP client ngoài browser có thể tự đặt Origin.
-- Front-channel iframe có thể bị chặn cookie/third-party tracking protections; không mặc định nó hoàn tất trong mọi browser.
+- Do not force form CSRF tokens onto protocol callbacks that do not use them.
+- Grant narrow CSRF exceptions **only for the exact protocol endpoint** when backed by strong state/token/signature verification.
+- Never disable CSRF site-wide to make a callback work.
+- CORS never proves a callback came from an IdP; non-browser HTTP clients spoof Origin freely.
+- Front-channel iframes often break under third-party cookie/tracking blocks; never assume completion across all browsers.
 
-### 13.6. Điều user có thể kỳ vọng sau SSO logout
+### 13.6. What Users Can Expect After SSO Logout
 
-Tùy provider, logout khỏi IdP có thể khiến lần truy cập protected route tiếp theo yêu cầu login lại. Nhưng một app khác có session riêng vẫn có thể tiếp tục authenticated nếu chưa nhận thông điệp logout phù hợp.
+Depending on the provider, IdP logout forces re-login on the next protected access. Another app holding its own session may stay authenticated until notified by a matching logout flow.
 
-Giao diện nên diễn đạt chính xác: **“Đã đăng xuất khỏi ứng dụng này”** hoặc **“Yêu cầu đăng xuất SSO đã được thực hiện”** theo kết quả thật, tránh cam kết quá mức rằng tất cả thiết bị và bản sao dữ liệu đã được xóa.
+Phrase UI accurately: **"Signed out of this application"** or **"SSO sign-out requested"** matching real scope, avoiding overpromising that all devices and local copies are wiped.
 
-## 14. Concurrency, distributed session và những race sau logout
+## 14. Concurrency, Distributed Sessions, and Post-Logout Races
 
-### 14.1. Logout không du hành ngược thời gian
+### 14.1. Logout Does Not Travel Backward in Time
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Tab B gửi POST /api/transfer, qua authentication.
-T1: Tab A gửi POST /logout, server invalidate session.
-T2: POST /api/transfer của Tab B hoàn tất mutation.
-T3: Browser nhận 204 logout.
+T0: Tab B sends POST /api/transfer, passing authentication.
+T1: Tab A sends POST /logout, server invalidates session.
+T2: Tab B's POST /api/transfer commits the mutation.
+T3: Browser receives 204 logout.
 ~~~
 
-Nếu POST /api/transfer **đã qua authentication tại T0**, logout ở T1 có thể không hủy tác vụ đang xử lý. Bảo vệ session ở entry point không tự rollback transaction đã chạy.
+Because POST `/api/transfer` **authenticated at T0**, logout at T1 may not abort in-flight server work. Entry-point session checks do not automatically roll back running transactions.
 
-Các tác vụ nhạy cảm có thể cần:
+Sensitive operations may need:
 
-- Authorization/reauthentication gần điểm commit.
-- Idempotency và transaction isolation.
-- Revocation check cho mutation rủi ro cao.
-- Quy tắc hủy các tác vụ bất đồng bộ hoặc background jobs khi session revoke.
-- Audit thời điểm server nhận logout và thời điểm request khác được chấp nhận.
+- Authorization/re-authentication checks near commit time.
+- Idempotency and transaction isolation.
+- Revocation checks on high-risk mutations.
+- Rules canceling async jobs/background tasks upon session revocation.
+- Auditing timestamps of logout arrival versus accepted requests.
 
-**Đừng tuyên bố mọi request đã gửi trước logout đều chắc chắn bị hủy.**
+**Never promise every request sent prior to logout is guaranteed aborted.**
 
-### 14.2. Response đến muộn có thể phát cookie mới
+### 14.2. Late Responses Can Issue Fresh Cookies
 
-Một GET/POST đang in-flight có thể trả **Set-Cookie** sau response logout, hoặc frontend callback từ request trước logout có thể ghi dữ liệu vào state. Khi đó browser có thể lại có cookie/DOM sau khi app vừa báo logout.
+An in-flight GET/POST may return **`Set-Cookie`** after logout responds, or a pre-logout frontend callback may write into client state. The browser can end up holding cookies or rendered DOM right after reporting logout.
 
-Với server, kiểm tra có tạo authenticated session mới sau khi session cũ bị invalidate hay không, session fixation/remember-me filters và cookie writer order.
+On the server, check whether session fixation or remember-me filters could mint a new authenticated session after invalidation, and verify cookie-writer ordering.
 
-Với frontend, dùng **auth generation/version**, abort requests và kiểm tra kết quả request cũ trước khi cập nhật UI (mục 12.4). Nếu request bắt đầu trước logout trả 200 ở T2, UI không nên dùng nó để phục hồi private view.
+On the frontend, enforce **auth generation/version checks**, abort pending requests, and reject stale callbacks before mutating UI (section 12.4). A pre-logout request returning 200 at T2 must never restore private views.
 
-### 14.3. Spring Session/Redis và nhiều instances
+### 14.3. Spring Session/Redis and Multiple Instances
 
 ~~~text
 Browser → Load balancer
@@ -1345,104 +1345,104 @@ Browser → Load balancer
              └── Spring C → shared session store
 ~~~
 
-Một logout từ Spring A phải được nhận biết bởi request sau đó trên Spring B/C. Nếu mỗi pod giữ authenticated state cục bộ không đồng bộ hoặc có cache session stale, có thể xuất hiện kết quả không nhất quán.
+A logout on Spring A must immediately take effect on Spring B/C. If pods cache authenticated state locally without sync or hold stale session caches, behavior diverges.
 
-Cần kiểm tra:
+Verify:
 
-- Session invalidate đã ghi vào shared store.
-- Mọi instances dùng cùng repository và session cookie resolver.
-- TTL, replication/failover và cache consistency semantics.
-- HTTP cookies Path/Domain/SameSite thống nhất giữa gateway và instances.
-- SecurityContext không bị nạp lại từ nơi khác sau invalidation.
-- Trường hợp store unavailable: response success/failure có phản ánh chính sách hay không.
-- Global logout có cơ chế revoke sessions across nodes và token registries.
-- Session ID/token không được log raw trong phân tích.
+- Session invalidation persists to the shared store.
+- All instances share the same repository and session cookie resolver.
+- TTLs, replication/failover, and cache-consistency rules.
+- Consistent cookie Path/Domain/SameSite between gateway and instances.
+- SecurityContext cannot reload from another source post-invalidation.
+- Store-unavailability responses reflect policy cleanly.
+- Global logout revokes sessions across nodes and token registries.
+- Session IDs/tokens stay out of analytics logs.
 
-### 14.4. Logout thành công ở một chain, nhưng API dùng chain khác
+### 14.4. Logout Succeeds on One Chain While APIs Use Another Chain
 
-Một ứng dụng có nhiều SecurityFilterChain: chain web-session, chain REST bearer, chain actuator hoặc chain OAuth2. POST /logout có thể chỉ được xử lý bởi **web chain**, trong khi /api/** tiếp tục nhận bearer token cũ qua chain khác.
+Apps often split SecurityFilterChains across web sessions, REST bearer APIs, actuators, and OAuth2. POST /logout might only hit the **web chain**, while `/api/**` keeps accepting old bearer tokens on another chain.
 
-Để bảo vệ chính xác, cần kiểm tra:
+Verify:
 
-1. URL/method logout được route qua chain nào.
-2. Authentication tại POST logout đến từ đâu.
-3. Protected resource khi test dùng **cookie session hay Authorization bearer**.
-4. Các token có revoke tại issuer/resource server hay không.
-5. Session/remember-me credential có bị auto-login lại không.
-6. Các logout flows ở IdP và ứng dụng khác có chính sách riêng hay không.
+1. Which chain routes the logout URL/method.
+2. Which credential authenticated POST logout.
+3. Whether protected resources under test use **session cookies or Authorization bearer**.
+4. Whether tokens are revoked at the issuer/resource server.
+5. Whether session/remember-me credentials can auto-login afterward.
+6. Whether IdP/sibling-app logout policies apply separately.
 
-Một test chỉ với web form session không bao phủ bearer API.
+Testing only web form sessions leaves bearer APIs untested.
 
-### 14.5. Logout retry khi mất mạng
+### 14.5. Retrying Logout on Network Loss
 
-**Mất mạng trong POST /logout không cho client biết chắc server đã thực hiện hay chưa**. Nếu local UI vẫn hiển thị dữ liệu, user dùng chung thiết bị có thể gặp rủi ro. Nhưng nếu UI nói “Đã logout toàn hệ thống” thì có thể là thông báo sai.
+**Network loss during POST /logout leaves the client uncertain whether the server processed it**. Leaving local UI visible exposes shared-device users, yet claiming "Signed out everywhere" may be false.
 
-Một chiến lược an toàn:
+Safer strategy:
 
-- Dọn/ẩn sensitive UI và owned client storage ngay khi user yêu cầu logout.
-- Đánh dấu server revoke **chưa được xác nhận** nếu response không nhận hoặc status không phù hợp.
-- Không tiếp tục các thao tác authenticated từ tab đó.
-- Cho user retry khi network phục hồi hoặc theo workflow thu hồi session/refresh token.
-- Không retry credential vô hạn; xem CSRF token đã thay đổi hay chưa.
-- Hướng dẫn người dùng thiết bị dùng chung đóng tab/browser khi chưa xác nhận logout.
-- Khi API/IdP khả dụng, kiểm tra credential cũ bị từ chối nếu có thể kiểm thử theo policy.
+- Clear/hide sensitive UI and owned client storage immediately when the user clicks logout.
+- Mark server revocation **unconfirmed** if the response fails or returns an unexpected status.
+- Block further authenticated operations from that tab.
+- Let users retry once online or reconcile via session/refresh-token revocation flows.
+- Avoid infinite credential retries; check whether the CSRF token changed.
+- Warn shared-device users to close tabs/browsers when logout is unconfirmed.
+- Once online, verify old credentials are rejected if policy allows probing.
 
-### 14.6. Account switch và user-specific caches
+### 14.6. Account Switching and User-Specific Caches
 
-Nếu user A logout rồi user B login ngay trên cùng browser/origin:
+When user A logs out and user B logs in immediately on the same browser/origin:
 
 ~~~text
 A: /app/orders → cached A orders
 A: POST /logout
 B: POST /login
-B: /app/orders → UI không được thấy cached A orders
+B: /app/orders → UI must never show cached A orders
 ~~~
 
-Trong tình huống này cần:
+Ensure you:
 
-- Reset user-scoped state/cache/storage ngay khi logout hoặc khi principal đổi.
-- Không gắn dữ liệu offline của user A vào cache key chung.
-- Không giữ token CSRF, permission hoặc userId cũ làm identity state cho user B.
-- Revalidate principal bằng API được bảo vệ trước khi render private data.
-- Mọi API cần authorization theo **user B thực**, không dựa vào route cached từ A.
-- Không để BFCache/Back button làm lộ trang A trên thiết bị dùng chung mà không có revalidation.
+- Reset user-scoped state/caches/storage on logout and principal changes.
+- Never store user A's offline data under shared cache keys.
+- Never carry over old CSRF tokens, permissions, or userIds as identity state for user B.
+- Revalidate the principal via a protected API before rendering private views.
+- Enforce backend authorization for **actual user B**, regardless of cached routes from A.
+- Never let BFCache/Back expose A's screens on shared devices without revalidation.
 
-### 14.7. Bảo vệ URL và log của logout
+### 14.7. Protecting Logout URLs and Logs
 
-Một logout URL có thể chứa returnTo:
+A logout URL might carry `returnTo`:
 
 ~~~text
 /logout?returnTo=https://outside.test
 ~~~
 
-Nếu backend dùng giá trị đó làm redirect, có thể tạo **open redirect** và phishing sau logout. Hãy dùng path/route ID cố định hoặc allowlist được kiểm tra, không tin Referer/Host/Forwarded ngoài trusted policy.
+Using that directly as a redirect creates post-logout **open redirects** and phishing. Use fixed paths/route IDs or allowlists, never trusting Referer/Host/Forwarded outside trusted proxy policies.
 
-Đừng đưa session ID, refresh token, logout token, id_token_hint hay authorization code vào logs/URL không được kiểm soát. Khi OIDC flow yêu cầu mang token/identifier theo giao thức, giữ đúng scope, TLS, redaction và provider registration.
+Keep session IDs, refresh tokens, logout tokens, `id_token_hint`, and authorization codes out of uncontrolled URLs and logs. When OIDC requires protocol parameters, enforce tight scope, TLS, redaction, and provider registration.
 
-## 15. Servlet/MockMvc: chứng minh logout thật sự hủy session
+## 15. Servlet/MockMvc: Proving Logout Actually Destroys the Session
 
-Một test tốt phải phân biệt **logout response** với **server session state**. Test chỉ kiểm tra 302/204 là chưa đủ, và test dùng user mock cho request sau logout có thể vô tình **cấp Authentication giả** làm mất ý nghĩa kiểm thử.
+Strong tests distinguish the **logout response** from **server session state**. Checking only 302/204 is incomplete, and injecting a mock user on post-logout checks accidentally **creates a fake Authentication**, invalidating the test.
 
-### 15.1. Ma trận kiểm thử Servlet
+### 15.1. Servlet Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| POST /logout không có CSRF. | Bị từ chối theo policy (thường 403), không coi là logout hoàn tất. |
-| POST /logout có CSRF của session. | Logout handlers chạy, response theo contract. |
-| Session trước logout đã authenticated. | GET protected resource trả dữ liệu user. |
-| Sau logout gửi request với **session ID cũ**. | Không trả protected data, theo 401/redirect contract. |
-| Cookie expire có đúng name/Path/Domain. | Browser bỏ cookie tương ứng; test bằng browser/HTTP integration. |
-| Remember-me cookie/persistent token tồn tại. | Không tự login lại nếu logout có nghĩa revoke remember-me. |
-| HTTP Basic/Bearer còn được gửi. | Hoạt động theo policy riêng, không suy session invalidation sẽ revoke. |
-| Logout session đã hết hạn. | No-op/error theo contract, không tạo authenticated principal. |
-| Logout request bị retry. | Idempotent và không tạo credential mới. |
-| CSRF token từ phiên cũ sau logout. | Không được dùng cho unsafe request ở phiên mới. |
-| Một tab logout, tab khác GET protected. | Request mới bị chặn bởi server; UI state đồng bộ riêng. |
-| Shared Redis/Spring Session nhiều instances. | Một instance invalidate thì instance khác từ chối session cũ. |
+| POST /logout without CSRF. | Rejected per policy (typically 403); never treated as complete logout. |
+| POST /logout with session CSRF. | Logout handlers run; response matches contract. |
+| Authenticated session pre-logout. | GET protected resource returns user data. |
+| Post-logout request carrying **old session ID**. | Returns no protected data (401/redirect per contract). |
+| Cookie expiration uses exact name/Path/Domain. | Browser drops matching cookie; test via browser/HTTP integration. |
+| Remember-me cookie/persistent token exists. | Does not auto-relogin when logout policy revokes remember-me. |
+| HTTP Basic/Bearer still sent. | Governed by its own policy; session invalidation does not implicitly revoke it. |
+| Logging out an expired session. | No-op/error per contract; never creates an authenticated principal. |
+| Retried logout request. | Idempotent without creating new credentials. |
+| Pre-logout CSRF token reused afterward. | Rejected on unsafe requests in the new phase. |
+| Tab A logs out, Tab B GETs protected resource. | Blocked by server; UI state syncs separately. |
+| Multi-instance shared Redis/Spring Session. | Invalidation on one instance rejects old session on all instances. |
 
-### 15.2. MockMvc test logout HTML
+### 15.2. MockMvc Testing HTML Logout
 
-Đoạn minh họa giả định application dùng **FormLogoutSecurityConfig** tại mục 5.1, có tài khoản test **learner/test-secret**, CSRF bật và controller GET /app/account yêu cầu authentication:
+Example assuming **FormLogoutSecurityConfig** from section 5.1, test user **learner/test-secret**, CSRF enabled, and authenticated `GET /app/account`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -1503,13 +1503,13 @@ class ServletLogoutLifecycleMvcTest {
 }
 ~~~
 
-**Giới hạn test:** MockMvc xác minh handler/status và HttpSession mock được invalidated, **không chứng minh session ID cũ bị mọi instance production từ chối**. Cần HTTP integration test thực với cookie jar + shared session store. Nếu logout handler chỉ dùng 204 thay vì redirect, đổi assertion theo SPA config; nếu app có custom auth entry point, status lỗi có thể khác.
+**Test limitations:** MockMvc checks handler status and mock HttpSession invalidation; it **does not prove production instances reject the old session ID**. Add real HTTP integration tests with a cookie jar + shared session store. If using a 204 SPA handler instead of redirects, update assertions; custom auth entry points may also change error statuses.
 
-Không dùng **with(user("learner"))** cho request kiểm tra sau logout nếu mục tiêu là chứng minh request **không còn authenticated**; helper sẽ tạo principal test độc lập với session, gây false positive.
+Never pass **`with(user("learner"))`** on post-logout verification requests when proving a request is **unauthenticated**; that helper injects a session-independent principal and hides bugs.
 
-### 15.3. Test logout success với SPA 204
+### 15.3. Testing SPA 204 Logout Success
 
-Với **SpaLogoutSecurityConfig** và user fixture:
+With **SpaLogoutSecurityConfig** and a user fixture:
 
 ~~~java
 mvc.perform(post("/logout")
@@ -1517,70 +1517,70 @@ mvc.perform(post("/logout")
     .andExpect(status().isNoContent());
 ~~~
 
-Đây là kiểm tra hợp đồng HTTP, **chưa chứng minh token/session được revoke**. Kết hợp cùng một session đã login như test trên, rồi kiểm tra invalidation.
+This checks the HTTP contract, **not session/token revocation**. Combine with a logged-in session as above and assert invalidation.
 
-### 15.4. Integration test giữ cookie thật và gọi API bảo vệ
+### 15.4. Integration Tests Preserving Real Cookies and Calling Protected APIs
 
-Một bài test end-to-end nên:
+An end-to-end test should:
 
 ~~~text
-1. GET /login hoặc GET /csrf để nhận cookie jar + CSRF token.
-2. POST /login với cùng cookie jar + token + credential test.
-3. GET /api/me → trả authenticated principal.
-4. Ghi lại cookie session ID để kiểm chứng trong phạm vi test.
-5. POST /logout với cookie jar + CSRF token hợp lệ.
-6. GET /api/me với cookie/session ID cũ:
-       → 401 / redirect / response không có private data.
-7. GET /login/GET /csrf có thể phát anonymous cookie mới.
-8. POST /login lần hai phải qua authentication bình thường.
+1. GET /login or GET /csrf to obtain cookie jar + CSRF token.
+2. POST /login with same cookie jar + token + test credentials.
+3. GET /api/me → returns authenticated principal.
+4. Record the session cookie ID within test scope.
+5. POST /logout with cookie jar + valid CSRF token.
+6. GET /api/me with the old cookie/session ID:
+       → 401 / redirect / response with no private data.
+7. GET /login or GET /csrf may issue a fresh anonymous cookie.
+8. Second POST /login must re-authenticate normally.
 ~~~
 
-Nếu có **Remember-me**, thực hiện thêm request chỉ mang remember-me cookie cũ để đảm bảo user không được auto-authenticate. Nếu có bearer access token, test riêng đúng phạm vi: token bị revoke hay còn sống đến exp theo thiết kế?
+With **Remember-me**, send a request carrying only the old remember-me cookie to verify no silent auto-login occurs. With bearer access tokens, test per revocation scope: revoked immediately or still alive until `exp`?
 
-Đừng lưu raw credential/token/session ID vào báo cáo kiểm thử. Cookie jar test có thể chứa secrets; loại bỏ/tái tạo sau test.
+Never print raw credentials, tokens, or session IDs in test reports. Purge/recreate test cookie jars afterward.
 
-### 15.5. Test Set-Cookie scope trong response
+### 15.5. Testing Set-Cookie Scope in Responses
 
-Kiểm tra response có expiration cookie đúng tên:
+Verify exact cookie-expiration headers:
 
 ~~~http
 Set-Cookie: JSESSIONID=; Max-Age=0; Path=/app; HttpOnly; Secure; SameSite=Lax
 ~~~
 
-Nhưng **chỉ thấy Set-Cookie không chứng minh cookie đã biến mất**. Cần test browser thực hoặc cookie jar áp dụng cookie matching rules, kiểm tra Cookie header gửi tới protected path sau logout.
+Yet **seeing Set-Cookie alone does not prove the cookie vanished**. Test with a real browser or cookie-jar engine implementing cookie matching rules, checking which `Cookie` header travels to protected paths post-logout.
 
-Nếu backend set cả **JSESSIONID Path=/** và **JSESSIONID Path=/app**, phải biết cookie nào được session resolver sử dụng. Delete cookie với Path sai có thể để lại credential cũ.
+If the backend issued both **`JSESSIONID Path=/`** and **`JSESSIONID Path=/app`**, confirm which cookie the session resolver reads. Expiring the wrong Path leaves the old credential behind.
 
-### 15.6. Test HTTP headers trên protected responses
+### 15.6. Testing HTTP Headers on Protected Responses
 
-Một response thông tin nhạy cảm có thể được kiểm tra:
+Check headers on sensitive responses:
 
 ~~~java
 import static org.springframework.test.web.servlet.result
         .MockMvcResultMatchers.header;
 
-// Với GET protected endpoint đã authenticated:
+// On an authenticated GET protected endpoint:
 mvc.perform(get("/app/account").with(authenticatedTestUser()))
     .andExpect(header().string(
             "Cache-Control", "no-store"));
 ~~~
 
-**authenticatedTestUser()** chỉ là test fixture helper chưa được định nghĩa ở đây. Nếu dùng mock user cho header test, nó **phù hợp kiểm tra response headers**, nhưng không dùng để kiểm tra session revocation. Nhiều apps có Cache-Control kết hợp các directives, vì vậy assertion theo exact string phải khớp policy thực; có thể thay bằng kiểm tra chứa **no-store**.
+**`authenticatedTestUser()`** is an illustrative fixture helper not defined here. Using a mock user **suits header assertions** while never proving session revocation. Many apps combine Cache-Control directives, so match your real policy (or assert header contains **`no-store`**).
 
-Không suy rằng header này dọn được BFCache, IndexedDB hoặc service worker cache. Cần test các tầng riêng.
+Never assume this header clears BFCache, IndexedDB, or service worker caches; test each layer separately.
 
-## 16. WebTestClient, browser E2E và kiểm thử dữ liệu còn lưu
+## 16. WebTestClient, Browser E2E, and Testing Leftover Data
 
-### 16.1. WebFlux logout response test
+### 16.1. WebFlux Logout Response Test
 
-Với **ReactiveLogoutSecurityConfig** mục 6, WebTestClient đã bind vào ứng dụng có authenticated user test:
+With **ReactiveLogoutSecurityConfig** from section 6 and WebTestClient bound with an authenticated test user:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
         .SecurityMockServerConfigurers.csrf;
 
-// Đoạn minh họa bên trong WebFlux test class.
-// Authentication/CSRF/session fixture cần được cấu hình phù hợp.
+// Illustrative snippet inside a WebFlux test class.
+// Configure authentication/CSRF/session fixtures appropriately.
 webTestClient
     .mutateWith(csrf())
     .post().uri("/logout")
@@ -1590,168 +1590,168 @@ webTestClient
         "Cache-Control", "no-store");
 ~~~
 
-Đoạn này kiểm tra HTTP success handler; **không tự kiểm chứng** WebSession thực đã invalidate, cookie đã bị browser loại bỏ hay bearer token đã revoke.
+This verifies the HTTP success handler; it **does not prove** WebSession invalidation, browser cookie deletion, or bearer token revocation.
 
-### 16.2. Reactive integration test WebSession continuity
+### 16.2. Reactive Integration Test for WebSession Continuity
 
-Một test nhiều request đúng cần giữ **WebSession cookie** từ phản hồi trước:
+Multi-request tests must carry the **WebSession cookie** across calls:
 
 ~~~text
-GET /login hoặc /csrf
-   → WebSession cookie + token được phát
+GET /login or /csrf
+   → WebSession cookie + token issued
 
 POST /login + CSRF + cookie
-   → Authentication thành công
+   → Authentication succeeds
 
-GET /api/me + cùng cookie
+GET /api/me + same cookie
    → authenticated principal
 
-POST /logout + CSRF + cùng cookie
+POST /logout + CSRF + same cookie
    → 204 + session invalidation
 
-GET /api/me + cookie cũ
-   → không trả authenticated profile
+GET /api/me + old cookie
+   → returns no authenticated profile
 ~~~
 
-Nếu response logout xóa cookie/đổi session ID, vẫn cần test cố tình **gửi session cookie cũ** qua test HTTP client để xác minh server store đã vô hiệu hóa. WebTestClient helper mutateWith(csrf()) **không tái tạo tất cả browser cookie/CORS behaviors**, nên phải chạy integration test với server thật/cookie jar khi cần.
+Even if logout deletes the cookie or rotates IDs, intentionally **send the old session cookie** via an HTTP test client to confirm server-store invalidation. WebTestClient's `mutateWith(csrf())` **does not replicate full browser cookie/CORS rules**, so test against a real server/cookie jar when needed.
 
-### 16.3. Browser test: nút Back
+### 16.3. Browser Test: Back Button
 
-Một bài test browser có kiểm soát:
+Controlled browser test:
 
-1. Đăng nhập bằng account test trong browser profile sạch.
-2. Mở **/app/account** và xác nhận dữ liệu user test xuất hiện.
-3. Bấm **Đăng xuất**, kiểm tra POST /logout được gửi cùng CSRF token hợp lệ.
-4. Kiểm tra response 204/redirect và cookie expiration theo policy.
-5. Bấm **Back**.
-6. Xác định browser có gửi request mới hay phục hồi BFCache bằng **pageshow.persisted**.
-7. Xác minh private view được ẩn/đổi sau revalidation và không có đường thao tác quyền.
-8. Thử refresh protected route: phải bị từ chối hoặc về login.
-9. Thử offline và Back nếu ứng dụng có service worker/PWA.
-10. Lặp lại trên những browser chính dự án hỗ trợ.
+1. Sign into a test account in a clean browser profile.
+2. Open **`/app/account`** and confirm test user data renders.
+3. Click **Sign out** and confirm POST /logout carries a valid CSRF token.
+4. Inspect the 204/redirect response and cookie expiration per policy.
+5. Press **Back**.
+6. Check whether the browser issued a new request or restored BFCache via **`pageshow.persisted`**.
+7. Confirm private views hide/redirect upon revalidation with no privileged actions possible.
+8. Refresh the protected route: must be rejected or return to login.
+9. Test offline + Back if using a service worker/PWA.
+10. Repeat across all supported target browsers.
 
-Một trang có thể **chớp nhoáng hiển thị snapshot** trước callback pageshow chạy; ứng dụng nhạy cảm cần UX che private content và cache policy nghiêm hơn, đồng thời hiểu giới hạn browser. Không kết luận logout thất bại chỉ vì Back cho thấy snapshot, nhưng cũng không bỏ qua rủi ro privacy trên thiết bị dùng chung.
+A page may **briefly flash a snapshot** before `pageshow` callbacks run; sensitive apps need stronger UI hiding and stricter cache policies while understanding browser limits. Never assume logout failed solely because Back showed a snapshot, yet never ignore shared-device privacy risks either.
 
-### 16.4. Browser test: storage inventory trước và sau
+### 16.4. Browser Test: Before-and-After Storage Inventory
 
-Tạo dữ liệu test giả ở các nơi ứng dụng dùng:
+Seed dummy test data wherever the app persists state:
 
-| Trước logout | Sau logout được mong đợi |
+| Before logout | Expected after logout |
 | --- | --- |
-| localStorage myapp:profile | Key bị xóa hoặc không còn dữ liệu user A. |
-| sessionStorage myapp:csrfToken | Token cũ bị loại. |
-| IndexedDB myapp-offline-user-data | Records nhạy cảm được xóa theo policy. |
-| Cache Storage myapp-user-cache-v1 | Cache bị delete hoặc không còn user records. |
-| Service worker trả cached /api/me | Không cung cấp stale profile từ offline cache. |
-| React Query/Redux user store | Đã reset sau logout/account switch. |
-| DOM của tab B | Đã nhận logout signal hoặc revalidate/ẩn. |
-| Cookie session/remember-me | Expired/invalid theo scope. |
-| GET /api/me dùng cookie cũ | Không còn authenticated. |
-| Password manager/downloads/history | **Không được cam kết xóa bằng web logout.** |
+| localStorage `myapp:profile` | Key removed or user A's data gone. |
+| sessionStorage `myapp:csrfToken` | Old token removed. |
+| IndexedDB `myapp-offline-user-data` | Sensitive records cleared per policy. |
+| Cache Storage `myapp-user-cache-v1` | Cache deleted or user records removed. |
+| Service worker serving cached `/api/me` | Must not serve stale profile offline. |
+| React Query/Redux user store | Reset on logout/account switch. |
+| Tab B's DOM | Received logout signal or revalidated/hidden. |
+| Session/remember-me cookies | Expired/invalid per scope. |
+| `GET /api/me` with old cookie | No longer authenticated. |
+| Password manager/downloads/history | **Never promised to be wiped by web logout.** |
 
-Cần test cả **browser không hỗ trợ Clear-Site-Data** hoặc không xử lý các directives đã chọn. Nếu app phụ thuộc header để bảo vệ privacy, phải có fallback/script cleanup tương ứng.
+Also test **browsers without Clear-Site-Data support** or ignoring chosen directives. Whenever privacy depends on the header, implement script cleanup fallbacks.
 
-### 16.5. Multi-tab test
+### 16.5. Multi-Tab Test
 
 ~~~text
-Tab A: mở /app/account, tải dữ liệu A.
-Tab B: mở /app/orders, tải dữ liệu A.
-Tab A: logout.
-Tab B: nhận BroadcastChannel event hoặc revalidate.
-Tab B: xóa DOM/store/cache user A, không tiếp tục private calls.
-Tab B: reload/GET /api/me → không còn authenticated.
+Tab A: opens /app/account, loads A's data.
+Tab B: opens /app/orders, loads A's data.
+Tab A: logs out.
+Tab B: receives BroadcastChannel event or revalidates.
+Tab B: clears user A's DOM/store/caches, halts private calls.
+Tab B: reload/GET /api/me → no longer authenticated.
 ~~~
 
-Test thêm một tab **suspended/BFCache**, một tab mở sau logout, và trường hợp browser không hỗ trợ BroadcastChannel. Đừng chỉ kiểm tra localStorage event; sessionStorage và JS memory của các tabs cần cleanup riêng.
+Also test **suspended/BFCache** tabs, tabs opened after logout, and browsers lacking BroadcastChannel. Never test only `localStorage` events; per-tab `sessionStorage` and JS memory require dedicated cleanup.
 
-### 16.6. Account switch test
+### 16.6. Account-Switch Test
 
 ~~~text
-User A đăng nhập → load /api/orders/A
-User A logout    → session invalidated, state A cleared
-User B đăng nhập → load /api/orders/B
+User A logs in  → loads /api/orders/A
+User A logs out → session invalidated, A state cleared
+User B logs in  → loads /api/orders/B
 
 Expected:
-  UI không hiển thị orders A
-  Cache/IndexedDB không cung cấp orders A cho B
-  GET /api/orders/A dưới quyền B bị từ chối nếu không có quyền
-  CSRF token/phân quyền/session đều thuộc phiên B
+  UI never shows A's orders
+  Cache/IndexedDB never serves A's orders to B
+  GET /api/orders/A as B is denied if unauthorized
+  CSRF token/permissions/session all belong to session B
 ~~~
 
-Test này đặc biệt hữu ích cho PWA/offline caches và ứng dụng dùng global query cache theo route chung.
+Especially valuable for PWAs, offline caches, and apps sharing global query caches across routes.
 
-### 16.7. curl không thể xác minh browser cleanup
+### 16.7. curl Cannot Verify Browser Cleanup
 
-curl có thể kiểm tra session invalidation và HTTP headers khi quản lý cookie jar, nhưng **không có DOM, BFCache, localStorage, IndexedDB, service worker và browser SameSite/CORS enforcement** như browser.
+curl can verify session invalidation and HTTP headers with a cookie jar, yet **lacks DOM, BFCache, localStorage, IndexedDB, service workers, and browser SameSite/CORS enforcement**.
 
-Một POST logout không có CSRF token thường bị 403, nên **không được dùng kết quả đó để kết luận server logout logic sai**. Luồng curl phải lấy token/cookie hợp lệ trước, giữ cùng session và theo dõi Set-Cookie.
+Tokenless POST logouts normally return 403, so **never use that 403 to judge server logout logic**. Always fetch a valid token/cookie first, preserve the session, and inspect Set-Cookie.
 
-### 16.8. Kiểm tra offline và mạng lỗi
+### 16.8. Testing Offline Mode and Network Failures
 
-Hai test quan trọng:
+Two critical tests:
 
-- **Client offline trước khi logout**: app có thể xóa UI/storage local, nhưng không được tuyên bố server session/refresh token đã revoke. Khi online trở lại, retry/reconciliation phải theo policy và không tự render private data.
-- **Response logout bị mất sau khi server xử lý**: server session đã revoke nhưng browser không nhận 204/Set-Cookie/Clear-Site-Data. UI cần vẫn an toàn, retry idempotent và tránh giữ dữ liệu cache.
+- **Client offline before logout**: the app can wipe local UI/storage, yet must never claim the server session/refresh token was revoked. Once online, reconcile per policy without rendering stale private data.
+- **Logout response lost after server cleanup**: server revoked the session, yet browser missed 204/Set-Cookie/Clear-Site-Data. UI must stay safe, allow idempotent retry, and clear cached data.
 
-Ngoài ra cần test **Redis/session store outage**, request in-flight trả 200 sau logout và service worker trả cached authenticated response trong offline mode.
+Also test **Redis/session-store outages**, in-flight requests returning 200 post-logout, and offline service worker responses.
 
-## 17. Chẩn đoán lỗi logout theo từng tầng
+## 17. Layer-by-Layer Logout Troubleshooting
 
-### 17.1. Bảng triệu chứng
+### 17.1. Symptom Table
 
-| Triệu chứng | Tầng cần kiểm tra | Cách xử lý |
+| Symptom | Layer to check | Fix |
 | --- | --- | --- |
-| **Bấm logout nhưng vẫn vào API bằng session cũ.** | LogoutFilter/LogoutWebFilter, session repository, SecurityContext. | Xác minh POST /logout chạy đúng chain, invalidation, shared store. |
-| **UI về login nhưng refresh lại tự đăng nhập.** | Remember-me, refresh token hoặc IdP SSO auto-login. | Thu hồi credential thích hợp, phân biệt local/SSO logout. |
-| **Xóa cookie rồi nhưng server vẫn nhận ID cũ.** | Session invalidation và session store. | Invalidate session server-side, không chỉ Set-Cookie expiration. |
-| **JSESSIONID vẫn xuất hiện sau logout.** | Cookie Path/Domain, tên cookie và anonymous session mới. | Kiểm tra Cookie/Set-Cookie, ID cũ có còn quyền không. |
-| **Hai cookie cùng tên vẫn tồn tại.** | Cookie scope theo Path/Domain. | Expire đúng từng cookie app sở hữu; tránh tên/path chồng lắp. |
-| **Logout form POST bị 403.** | CsrfFilter/CsrfWebFilter hoặc session cookie. | Cấp CSRF token đúng phiên, giữ POST, không tắt CSRF. |
-| **GET /logout tự đăng xuất.** | Logout matcher và unsafe GET semantics. | Chuyển mutation về POST có CSRF, GET chỉ xác nhận nếu cần. |
-| **SPA fetch 302 nhưng không chuyển tới login.** | fetch vs navigation. | API 204 + client router, hoặc xử lý redirect UI rõ. |
-| **SPA logout báo CORS error.** | OPTIONS preflight/actual response/gateway. | CORS allowlist và credentials, không mở wildcard sai. |
-| **Sau logout, nhấn Back thấy hồ sơ.** | BFCache/DOM/http cache. | Kiểm tra server từ chối request mới; revalidate pageshow và che UI. |
-| **Reload trang sau logout vẫn hiện dữ liệu cũ offline.** | Service worker + Cache Storage. | Không cache private data, xóa owned caches, test offline. |
-| **Tab B vẫn thấy orders sau Tab A logout.** | Memory state, multi-tab messaging. | BroadcastChannel + route revalidation + drop stale data. |
-| **Tab B gửi API sau logout và bị 401 nhưng vẫn render data.** | In-memory query cache. | Clear cache, handle 401 và auth generation check. |
-| **Clear-Site-Data có trong Network nhưng localStorage còn.** | Browser support, origin, header context, shared app. | Test browser hỗ trợ và fallback JS cleanup, HTTPS. |
-| **Clear-Site-Data xóa settings của app khác.** | Origin/shared domain policy. | Giới hạn directives, app-owned keys; không dùng blanket storage clear. |
-| **Logout một app khiến nhiều subdomain mất login.** | Clear-Site-Data "cookies"/Domain cookie. | Đánh giá registrable-domain scope và SSO shared cookies. |
-| **Bị logout ở app nhưng vào lại không cần nhập mật khẩu.** | IdP SSO session còn active. | RP-Initiated Logout nếu chính sách yêu cầu và provider hỗ trợ. |
-| **IdP đã logout nhưng app B vẫn xem được data.** | RP session riêng, thiếu back-channel/session revocation. | Kiểm tra logout protocol/registry và browser revalidation. |
-| **JWT cũ vẫn gọi API được sau logout.** | Stateless bearer validator không có revocation. | Access token TTL/revocation registry/introspection theo policy. |
-| **Refresh token còn dùng được.** | Refresh rotation/store không revoke. | Revoke token/family tại server; test refresh flow. |
-| **Login lại sau logout nhận 403 CSRF.** | CSRF token cũ trong SPA/DOM. | Lấy token mới từ phiên hiện tại. |
-| **Spring Session logout có lúc hiệu lực, lúc không.** | Shared store/cluster consistency/chain mismatch. | Kiểm tra repository trên mọi instance, TTL, cookies. |
-| **API chain vẫn authn dù web chain logout.** | Multiple SecurityFilterChain và bearer token. | Kiểm tra credential mechanism/chain độc lập. |
-| **Request cũ trả 200 sau logout.** | In-flight request qua auth trước invalidation. | Kiểm tra timing; drop frontend response, cân nhắc commit-time checks. |
-| **Logout response mất do network timeout.** | Client không biết server đã revoke hay chưa. | Ẩn UI local, trạng thái chưa xác nhận, retry idempotent. |
-| **Browser vẫn giữ download/screenshot.** | Bản sao ngoài phạm vi web app. | Không thể xóa đáng tin; dùng device/privacy controls. |
-| **Lịch sử có URL reset token.** | Secret URL/referrer/history. | Tránh secrets trong URL, bảo vệ Referrer-Policy và flow reset. |
-| **CSRF/SSO callback bị chặn sau thay logout settings.** | Matcher/chains/giao thức. | Giữ CSRF cho unsafe app actions, ngoại lệ hẹp theo protocol. |
-| **Logout redirect ra website ngoài.** | Unvalidated returnTo/Referer/Host. | Fixed route/allowlist; kiểm tra proxy headers. |
-| **Cookie HttpOnly không thể xóa bằng JavaScript.** | Browser cookie access model. | Server Set-Cookie expiration và server invalidation. |
+| **Clicked logout yet old session still accesses APIs.** | LogoutFilter/LogoutWebFilter, session repository, SecurityContext. | Verify POST /logout hits the right chain, invalidates, and updates shared store. |
+| **UI shows login yet refreshing auto-logs back in.** | Remember-me, refresh token, or IdP SSO auto-login. | Revoke corresponding credentials; separate local vs SSO logout. |
+| **Cookie deleted yet server still accepts old ID.** | Session invalidation and session store. | Invalidate server session, not merely Set-Cookie expiration. |
+| **JSESSIONID still appears after logout.** | Cookie Path/Domain, cookie name, and new anonymous session. | Check Cookie/Set-Cookie and whether the old ID still grants access. |
+| **Two same-named cookies remain.** | Cookie scope by Path/Domain. | Expire each app-owned cookie accurately; eliminate overlapping names/paths. |
+| **Logout form POST returns 403.** | CsrfFilter/CsrfWebFilter or session cookie. | Supply session-matched CSRF token; keep POST; never disable CSRF. |
+| **GET /logout logs out automatically.** | Logout matcher and unsafe GET semantics. | Move mutation to CSRF-protected POST; keep GET confirmation-only if needed. |
+| **SPA fetch gets 302 yet doesn't go to login.** | fetch vs navigation. | Return 204 + client routing, or handle UI redirects explicitly. |
+| **SPA logout throws CORS error.** | OPTIONS preflight, actual response, gateway. | Set CORS allowlist + credentials; never open wildcards improperly. |
+| **Pressing Back after logout shows profile.** | BFCache/DOM/HTTP cache. | Verify server rejects new requests; revalidate on `pageshow` and hide UI. |
+| **Reloading offline after logout shows old data.** | Service worker + Cache Storage. | Never cache private data; wipe owned caches; test offline. |
+| **Tab B still shows orders after Tab A logs out.** | Memory state, multi-tab messaging. | BroadcastChannel + route revalidation + drop stale data. |
+| **Tab B API fails 401 post-logout yet renders data.** | In-memory query cache. | Reset caches, handle 401, and check auth generation. |
+| **Clear-Site-Data appears in Network yet localStorage stays.** | Browser support, origin, HTTPS context, shared apps. | Verify browser support and keep JS cleanup fallbacks over HTTPS. |
+| **Clear-Site-Data wipes another app's settings.** | Origin/shared-domain scope. | Scope directives and app-owned keys; avoid blanket storage wipes. |
+| **Logging out one app drops sibling subdomains' logins.** | Clear-Site-Data `"cookies"` / Domain cookies. | Assess registrable-domain blast radius and shared SSO cookies. |
+| **Logged out of app yet re-enters without password.** | Active IdP SSO session. | Add RP-Initiated Logout if policy requires and provider supports it. |
+| **Logged out at IdP yet App B still shows data.** | Separate RP sessions lacking back-channel revocation. | Wire logout protocols/registries and browser revalidation. |
+| **Old JWT still calls APIs post-logout.** | Stateless bearer validator lacking revocation. | Tune access TTLs, revocation registries, or introspection per policy. |
+| **Refresh token still works.** | Refresh rotation/store unrevoked. | Revoke token/family server-side; test refresh endpoint. |
+| **Re-login after logout gets 403 CSRF.** | Stale CSRF token in SPA/DOM. | Fetch fresh token from the new session. |
+| **Spring Session logout works inconsistently.** | Shared store/cluster consistency/chain mismatch. | Check repository across all nodes, TTLs, and cookies. |
+| **API chain stays authenticated after web chain logout.** | Multiple SecurityFilterChains and bearer tokens. | Audit each auth mechanism and chain independently. |
+| **Old request returns 200 after logout.** | In-flight request passed auth pre-invalidation. | Check timing; discard response in UI and consider commit-time checks. |
+| **Logout response lost to network timeout.** | Client unsure whether server revoked session. | Hide local UI, mark unconfirmed, allow idempotent retry. |
+| **Browser still has downloads/screenshots.** | Copies outside web-app control. | Cannot erase reliably; use device/privacy policies. |
+| **History holds reset-token URL.** | Secret URL/referrer/history. | Keep secrets out of URLs; harden Referrer-Policy and reset flows. |
+| **CSRF/SSO callback blocked after logout tweaks.** | Matchers/chains/protocol rules. | Keep CSRF on unsafe app actions; narrow exemptions strictly to protocol endpoints. |
+| **Logout redirects to external site.** | Unvalidated `returnTo`/Referer/Host. | Use fixed routes/allowlists; check proxy headers. |
+| **JavaScript cannot delete HttpOnly cookie.** | Browser cookie access rules. | Server Set-Cookie expiration plus server invalidation. |
 
-### 17.2. Trình tự debug một logout thất bại
+### 17.2. Step-by-Step Debugging Order for Failed Logouts
 
-1. Xác định **cơ chế auth** của request: session cookie, remember-me, bearer JWT, opaque token, SSO hoặc tổ hợp.
-2. Xác định **URL/method/security chain** xử lý logout.
-3. Kiểm tra **CSRF/CORS/preflight** nếu request không tới logout handler.
-4. Xác nhận **response status, Set-Cookie, Cache-Control, Clear-Site-Data** trên Network.
-5. Kiểm tra logout handler đã clear SecurityContext và invalidate **đúng session store** chưa.
-6. Gửi **request mới bằng credential cũ** đến protected endpoint và quan sát status/data.
-7. Nếu credential còn hiệu lực, tìm remember-me/refresh/bearer filters hoặc cache/session replication.
-8. Kiểm tra **browser cookies** với tên/Path/Domain/Secure/SameSite và anonymous session mới.
-9. Kiểm tra DOM, SPA store, localStorage, sessionStorage, IndexedDB, Cache Storage và service worker.
-10. Test Back/Forward, BFCache, offline và nhiều tabs.
-11. Nếu có IdP, kiểm tra local logout khác logout IdP/front-channel/back-channel và token revocation.
-12. Kiểm tra race/concurrent requests và account switch.
-13. Rà security headers/proxy/URL redirect policy; không mở rộng CORS hoặc tắt CSRF để né triệu chứng.
-14. Ghi nhận kết quả **đã hoàn tất ở server**, **đã dọn tại origin**, **chưa kiểm chứng/không thể thu hồi** riêng biệt.
+1. Identify the **auth mechanism**: session cookie, remember-me, bearer JWT, opaque token, SSO, or hybrid.
+2. Identify the **URL/method/security chain** handling logout.
+3. Check **CSRF/CORS/preflight** if requests never reach the logout handler.
+4. Confirm **status, Set-Cookie, Cache-Control, and Clear-Site-Data** in Network.
+5. Verify the logout handler cleared SecurityContext and invalidated **the right session store**.
+6. Send a **fresh request carrying the old credential** to a protected endpoint and inspect status/body.
+7. If still accepted, trace remember-me/refresh/bearer filters or session-replication caches.
+8. Inspect **browser cookies** for name/Path/Domain/Secure/SameSite and fresh anonymous sessions.
+9. Inspect DOM, SPA stores, localStorage, sessionStorage, IndexedDB, Cache Storage, and service workers.
+10. Test Back/Forward, BFCache, offline mode, and multiple tabs.
+11. If using an IdP, separate local logout from IdP/front-channel/back-channel logout and token revocation.
+12. Test concurrent/race requests and account switches.
+13. Audit security headers, proxies, and redirect rules; never broaden CORS or disable CSRF to mask symptoms.
+14. Document **server completion**, **origin cleanup**, and **unverified/un-revocable scopes** separately.
 
-### 17.3. Kiểm tra HTTP headers trên trang bảo vệ
+### 17.3. Checking HTTP Headers on Protected Pages
 
-Một bộ header tham khảo cho nội dung nhạy cảm:
+Reference header set for sensitive content:
 
 ~~~http
 Cache-Control: no-store
@@ -1761,347 +1761,347 @@ Referrer-Policy: strict-origin-when-cross-origin
 Strict-Transport-Security: max-age=31536000
 ~~~
 
-Đây là **policy minh họa**, không copy nguyên trong mọi ứng dụng. CSP phải phù hợp các script/assets/SSO flows được phép và đặt trên **HTML document cần bảo vệ**, không chỉ API JSON. HSTS chỉ cho HTTPS hosts đủ điều kiện; trước khi bật includeSubDomains phải kiểm kê toàn bộ subdomain.
+This is an **illustrative policy**, not a universal template. CSP must permit legitimate scripts/assets/SSO flows and sit on **the protected HTML document**, not only JSON APIs. HSTS applies only to eligible HTTPS hosts; audit every subdomain before enabling `includeSubDomains`.
 
-**Không có header đơn lẻ bảo đảm logout**. Cache-Control giúp giảm HTTP caching; CSP giảm một số rủi ro XSS/clickjacking; HSTS bảo vệ kênh kết nối, không hủy sessions hay dọn JS memory.
+**No single header guarantees logout**. `Cache-Control` curbs HTTP caching; CSP curbs XSS/clickjacking; HSTS secures transport without destroying sessions or wiping JS memory.
 
-### 17.4. HTTP firewall không phải logout engine
+### 17.4. HTTP Firewalls Are Not Logout Engines
 
-Spring Security HTTP firewall giúp từ chối request bất thường về URL/method/path, không thu hồi session/token. Nếu logout endpoint có nhiều dạng đường dẫn do proxy rewriting, cần thống nhất canonical path và matcher; không nới StrictHttpFirewall chỉ để GET /logout bị encode bất thường chạy được.
+Spring Security's HTTP firewall rejects abnormal URLs, methods, and paths — it does not revoke sessions or tokens. If proxy rewriting produces varied logout paths, align canonical paths and matchers rather than relaxing StrictHttpFirewall to accept abnormally encoded GET `/logout`.
 
-### 17.5. Thông báo cho user phải nói đúng phạm vi
+### 17.5. User Messages Must State the Exact Scope
 
-Có thể dùng các thông điệp:
+Appropriate messages:
 
-| Trạng thái thực | Thông báo phù hợp |
+| Actual state | Appropriate message |
 | --- | --- |
-| Server đã invalidate phiên hiện tại. | “Đã đăng xuất khỏi phiên này.” |
-| Browser local cleanup hoàn tất, server chưa xác nhận do mất mạng. | “Đã ẩn dữ liệu trên thiết bị này, nhưng chưa xác nhận được đăng xuất với máy chủ.” |
-| Global device revoke đã thành công theo policy. | “Các phiên đăng nhập đã chọn đã được thu hồi.” |
-| IdP logout đã được khởi tạo nhưng callback chưa xác nhận. | “Đang hoàn tất đăng xuất qua nhà cung cấp danh tính.” |
-| Offline cached content có thể vẫn tồn tại. | “Nội dung đã tải xuống hoặc lưu offline có thể vẫn còn trên thiết bị.” |
+| Server invalidated current session. | "Signed out of this session." |
+| Local cleanup finished; server unconfirmed due to network loss. | "Data on this device has been hidden, though sign-out could not be confirmed with the server." |
+| Global device revocation succeeded per policy. | "Selected active sessions have been revoked." |
+| IdP logout initiated; callback not yet confirmed. | "Completing sign-out with your identity provider." |
+| Offline cached artifacts may persist. | "Downloaded or offline-saved items may still remain on this device." |
 
-Tránh câu **“Mọi dữ liệu của bạn đã bị xóa khỏi thiết bị”** nếu ứng dụng không thể kiểm tra screenshots, downloads, password manager, browser history hoặc những ứng dụng khác.
+Avoid saying **"All of your data has been wiped from this device"** when the app cannot inspect screenshots, downloads, password managers, browser history, or other apps.
 
-## 18. Bài tập tình huống: server logout và dấu vết browser
+## 18. Case Studies: Server Logout and Browser Traces
 
-### Tình huống A — Chuyển UI về login có đủ không?
+### Scenario A — Is Switching UI to Login Enough?
 
-SPA xóa cờ isLoggedIn rồi điều hướng tới /login, nhưng không gửi POST /logout. Một request tiếp theo với cookie cũ vẫn nhận dữ liệu tài khoản. Đây có phải logout thành công?
+An SPA clears its `isLoggedIn` flag and navigates to `/login` without sending POST `/logout`. A subsequent request with the old cookie still fetches account data. Is this a valid logout?
 
-**Đáp án:** Không. Đây chỉ là **client-side logout state**. Server session/credential vẫn còn hiệu lực. Cần invalidate session hoặc revoke credential phía server và kiểm tra bằng GET protected resource sau logout.
+**Answer:** No. That is **client-side-only UI state**. Server sessions/credentials remain active. Invalidate sessions or revoke credentials on the server and verify with a protected GET after logout.
 
-### Tình huống B — Chỉ xóa cookie
+### Scenario B — Deleting Only the Cookie
 
-Developer xóa JSESSIONID bằng JavaScript nhưng không invalidate HttpSession. Một bên khác đã có bản sao session ID cũ tiếp tục gọi API được. Vì sao?
+A developer deletes `JSESSIONID` in JavaScript without invalidating HttpSession. Someone holding a copied session ID keeps calling APIs. Why?
 
-**Đáp án:** Browser cookie deletion không thu hồi server-side session. Cần **SecurityContextLogoutHandler/session invalidation** tại backend; JavaScript còn không được đọc/xóa HttpOnly cookie theo cách thông thường.
+**Answer:** Browser cookie deletion does not revoke server sessions. Run **SecurityContextLogoutHandler/session invalidation** on the backend; furthermore, JavaScript cannot read or delete HttpOnly cookies normally.
 
-### Tình huống C — HttpSession invalidated, cookie vẫn xuất hiện
+### Scenario C — HttpSession Invalidated, Cookie Still Visible
 
-Sau POST /logout, DevTools vẫn hiện JSESSIONID. Developer cho rằng session chưa hủy. Kết luận đúng không?
+After POST `/logout`, DevTools still shows `JSESSIONID`. A developer assumes the session wasn't destroyed. Correct?
 
-**Đáp án:** Chưa đủ. Cookie có thể còn do Path/Domain không khớp hoặc browser nhận **anonymous session mới** sau GET /login. Hãy thử **request mới với session ID cũ** đến protected endpoint: nếu server từ chối, server invalidation có thể đã thành công.
+**Answer:** Not conclusive. A cookie may linger from mismatched Path/Domain or because `GET /login` created a **fresh anonymous session**. Send a **new request with the old session ID** to a protected endpoint: if rejected, server invalidation succeeded.
 
-### Tình huống D — Cookie cùng tên nhưng hai Path
+### Scenario D — Same Cookie Name on Two Paths
 
-Browser giữ JSESSIONID ở Path=/ và Path=/app. Logout chỉ expire Path=/. Khi mở /app, browser vẫn gửi cookie thứ hai. Sửa như thế nào?
+The browser holds `JSESSIONID` on `Path=/` and `Path=/app`. Logout expires only `Path=/`. Visiting `/app` still sends the second cookie. How to fix?
 
-**Đáp án:** Dọn **đúng tên và Path/Domain scope** của cookie ứng dụng thực dùng, tránh cấu hình cookie chồng lắp. Đồng thời invalidate session server-side; expiration cookie không thay revocation.
+**Answer:** Clean up the **exact cookie name and Path/Domain scope** actually used, eliminate overlapping cookie configs, and always invalidate sessions server-side since cookie expiration never replaces revocation.
 
-### Tình huống E — Logout bằng GET
+### Scenario E — Logout via GET
 
-Ứng dụng định nghĩa GET /logout làm invalidation và tắt CSRF vì GET “không thay đổi dữ liệu”. Có vấn đề gì?
+An app binds session invalidation to GET `/logout` and skips CSRF because GET "doesn't change data." Any issue?
 
-**Đáp án:** Có. Logout thay đổi trạng thái xác thực; GET phải có semantics an toàn. Link, prefetch hoặc trang ngoài có thể trigger logout. Dùng **POST /logout có CSRF token** trong mô hình cookie/session.
+**Answer:** Yes. Logout mutates authentication state; GET must remain safe. Links, prefetches, or external sites can trigger GET logouts. Use **POST `/logout` with a CSRF token** in cookie/session apps.
 
-### Tình huống F — POST logout bị 403
+### Scenario F — POST Logout Returns 403
 
-User bấm logout nhưng backend trả 403. Team đề nghị tắt CSRF. Cách tiếp cận đúng?
+A user clicks sign out and the backend returns 403. The team suggests disabling CSRF. Right approach?
 
-**Đáp án:** Xác minh CSRF token/header/field, session cookie và matcher; cấp token hợp lệ cho POST. **Không tắt CSRF** chỉ vì UI chưa truyền token hoặc session đã thay đổi.
+**Answer:** Verify the CSRF token/header/field, session cookie, and matcher; supply a valid token on POST. **Never disable CSRF** simply because the UI omitted the token or the session changed.
 
-### Tình huống G — Logout 204 nhưng SPA vẫn hiển thị dashboard
+### Scenario G — 204 Logout Yet SPA Still Displays Dashboard
 
-Server xác nhận 204, backend từ chối session cũ nhưng React store và DOM của tab vẫn chứa dữ liệu user. Đây là lỗi ở đâu?
+The server returns 204 and rejects the old session, yet the tab's React store and DOM still display user data. Where is the bug?
 
-**Đáp án:** Phần **client cleanup/UI lifecycle**. Xóa stores, cache query, sensitive UI, pending requests và điều hướng tới màn hình phù hợp. Server revoke không tự dọn JavaScript memory.
+**Answer:** **Client cleanup/UI lifecycle**. Clear stores, query caches, sensitive DOM, and pending requests, and navigate away. Server revocation never clears JavaScript memory automatically.
 
-### Tình huống H — Back button hiển thị profile
+### Scenario H — Back Button Shows Profile
 
-Sau logout, người dùng bấm Back và thấy trang hồ sơ trong chốc lát. GET /api/me mới trả 401. Có nhất thiết session vẫn sống không?
+After logout, pressing Back flashes the profile page, while a fresh `GET /api/me` returns 401. Is the session necessarily alive?
 
-**Đáp án:** Không. **BFCache hoặc in-memory snapshot** có thể hiển thị nội dung mà không request lại server. Cần Cache-Control cho nội dung nhạy cảm, revalidate pageshow/visibilitychange và che private view khi chưa xác minh.
+**Answer:** No. **BFCache or in-memory snapshots** can display cached UI without hitting the server. Apply `Cache-Control` on sensitive responses, revalidate on `pageshow`/`visibilitychange`, and mask private views until verified.
 
-### Tình huống I — no-store có đủ để xóa IndexedDB?
+### Scenario I — Does no-store Clear IndexedDB?
 
-Backend đặt Cache-Control: no-store cho /api/orders, nhưng PWA đã ghi orders vào IndexedDB. Khi logout, orders vẫn còn. Vì sao?
+The backend sets `Cache-Control: no-store` on `/api/orders`, yet the PWA persisted orders into IndexedDB. After logout, orders remain. Why?
 
-**Đáp án:** HTTP cache policy không tự xóa **IndexedDB** do app ghi. Cần tránh lưu user data vào offline DB khi không cần hoặc xóa theo schema/namespace lúc logout/account switch.
+**Answer:** HTTP cache policies never wipe **IndexedDB** written by app code. Avoid storing user data offline unnecessarily, or wipe it by schema/namespace on logout and account switching.
 
-### Tình huống J — Service worker phục vụ profile offline
+### Scenario J — Service Worker Serves Profile Offline
 
-Server đã logout nhưng browser chuyển Offline rồi mở /app/account và service worker trả cached profile. Đây có phải Spring Security bỏ qua authorization không?
+The server already logged out, yet switching the browser Offline and opening `/app/account` shows a cached profile from the service worker. Did Spring Security skip authorization?
 
-**Đáp án:** Không hẳn. Browser **không gửi request mới tới server** khi service worker phục vụ dữ liệu offline. Xây policy không cache private responses, dọn Cache Storage/service worker-owned user state và kiểm thử offline.
+**Answer:** Not directly. The browser **never sent a request to the server** while the service worker served offline cache. Avoid caching private responses, clear service-worker-owned user caches on logout, and test offline mode.
 
-### Tình huống K — Xóa localStorage.clear làm mất dữ liệu app khác
+### Scenario K — localStorage.clear() Wipes Sibling App Data
 
-Hai ứng dụng cùng origin nhưng ở /app-a và /app-b. App A gọi localStorage.clear() khi logout, làm mất preferences App B. Có cần không?
+Two apps share an origin at `/app-a` and `/app-b`. App A calls `localStorage.clear()` on logout, erasing App B's preferences. Necessary?
 
-**Đáp án:** Không mặc định. localStorage được phân theo **origin**, không theo path. Dọn **keys thuộc ứng dụng** hoặc điều chỉnh origin isolation khi cần, tránh xóa toàn bộ storage dùng chung.
+**Answer:** Usually no. `localStorage` is scoped by **origin**, not path. Delete only **app-owned namespaced keys** or isolate origins when needed instead of wiping shared storage.
 
-### Tình huống L — IndexedDB delete bị blocked
+### Scenario L — IndexedDB Delete Gets Blocked
 
-Một tab mở database offline, tab khác logout và gọi indexedDB.deleteDatabase nhưng nhận sự kiện blocked. Có được báo “đã xóa hoàn toàn dữ liệu offline” không?
+Tab A holds an offline DB open; Tab B logs out, calls `indexedDB.deleteDatabase`, and receives `onblocked`. Can it report "all offline data wiped"?
 
-**Đáp án:** Không. Phải đóng DB connections ở các tabs/workers, phối hợp cleanup và kiểm tra kết quả. Khi chưa xong, UI không được tuyên bố đã xóa hoàn toàn.
+**Answer:** No. Close DB connections across tabs/workers, coordinate cleanup, and check completion. Until finished, the UI must not claim complete deletion.
 
-### Tình huống M — Clear-Site-Data làm logout nhiều subdomain
+### Scenario M — Clear-Site-Data Logs Out Multiple Subdomains
 
-App A phát Clear-Site-Data: "cookies" khi logout; người dùng bị mất SSO cookie của ứng dụng B cùng parent domain. Vì sao?
+App A emits `Clear-Site-Data: "cookies"` on logout; users lose their SSO cookie for App B on the same parent domain. Why?
 
-**Đáp án:** Phạm vi cookies directive trong những browsers hỗ trợ có thể ảnh hưởng **registrable domain/subdomains**. Phải đánh giá blast radius; có thể chỉ expire app-owned cookie và dùng các directives hẹp hơn.
+**Answer:** Supporting browsers can apply the `cookies` directive across the **registrable domain/subdomains**. Evaluate blast radius; consider expiring only app-owned cookies and using narrower directives.
 
-### Tình huống N — Browser không hỗ trợ Clear-Site-Data
+### Scenario N — Browser Ignores Clear-Site-Data
 
-API trả header "storage", team nghĩ mọi browser đã xóa localStorage/IndexedDB. Một browser không xử lý directive, dữ liệu còn nguyên. Cần làm gì?
+An API sends `"storage"`, and the team assumes every browser wiped `localStorage`/IndexedDB. One browser ignores the directive, leaving data intact. What to do?
 
-**Đáp án:** Không phụ thuộc hoàn toàn vào một header có hỗ trợ khác nhau. **Thực hiện app-owned client cleanup** và kiểm thử trong các browsers mục tiêu; khi không thể bảo đảm, diễn đạt giới hạn rõ.
+**Answer:** Never depend solely on a header with varying browser support. **Run explicit app-owned client cleanup** and test across target browsers; state limitations honestly where guarantees don't hold.
 
-### Tình huống O — Tab A logout, Tab B không biết
+### Scenario O — Tab A Logs Out, Tab B Doesn't Know
 
-Tab A đã logout và xóa storage, nhưng tab B vẫn đang render account A. Server từ chối API mới ở tab B. Cần thêm gì?
+Tab A logs out and wipes storage, yet Tab B keeps rendering account A while new API calls fail. What is missing?
 
-**Đáp án:** **BroadcastChannel hoặc cơ chế đồng bộ cùng origin**, route guard, pageshow/visibility revalidation và reset state tại tab B. Không coi cookie mất là lệnh xóa DOM tự động.
+**Answer:** **BroadcastChannel or same-origin synchronization**, route guards, `pageshow`/`visibilitychange` revalidation, and state resets in Tab B. Losing a cookie never wipes another tab's DOM automatically.
 
-### Tình huống P — Response cũ trả sau logout
+### Scenario P — Stale Response Arrives After Logout
 
-Tab A logout, sau đó GET /api/orders khởi động trước logout hoàn tất với 200 và callback ghi vào store. Dữ liệu xuất hiện lại. Phòng vệ nào phù hợp?
+Tab A logs out; afterward a pre-logout `GET /api/orders` finishes with 200 and updates the store, bringing data back. Best defense?
 
-**Đáp án:** Bỏ/cancel request cũ và dùng **auth generation/session version** khi apply response. Callback chỉ cập nhật UI nếu request thuộc generation hiện tại và user vẫn authenticated theo client policy.
+**Answer:** Abort pending requests and check an **auth generation/session version** before applying responses. Callbacks may update UI only when matching the active generation and authenticated client state.
 
-### Tình huống Q — Browser offline khi user bấm Logout
+### Scenario Q — Browser Offline When User Clicks Logout
 
-App dọn giao diện và localStorage nhưng POST /logout không tới server. UI báo “Đã đăng xuất khỏi mọi nơi”. Có đúng không?
+An app wipes local UI and `localStorage`, yet POST `/logout` never reaches the server. The UI displays "Signed out everywhere." Accurate?
 
-**Đáp án:** Không. Đó chỉ là **local logout** chưa được server xác nhận. Nên ẩn private UI ngay, đánh dấu revoke pending và retry/reconciliation khi online; không đưa ra cam kết global logout sai.
+**Answer:** No. That is **unconfirmed local logout**. Hide private UI immediately, flag revocation pending, and retry/reconcile once online without making false global-logout claims.
 
-### Tình huống R — Remember-me tự đăng nhập lại
+### Scenario R — Remember-Me Signs Back In Automatically
 
-User logout, HttpSession bị hủy; sau đó vào protected route browser lại có Authentication mà không nhập mật khẩu. Có thể do đâu?
+A user logs out and HttpSession is destroyed; visiting a protected route still grants Authentication without a password prompt. Likely causes?
 
-**Đáp án:** **Remember-me persistent cookie/token** chưa bị clear/revoke hoặc một SSO/refresh flow còn hoạt động. Kiểm tra authentication filter và repository, dọn đúng credential theo policy.
+**Answer:** An unrevoked **remember-me persistent cookie/token** or an active SSO/refresh flow. Inspect authentication filters and repositories, cleaning up the exact credential per policy.
 
-### Tình huống S — Refresh token còn hiệu lực
+### Scenario S — Refresh Token Stays Valid
 
-SPA xóa access token memory, backend invalidates web session, nhưng refresh token HttpOnly còn hợp lệ và endpoint /refresh cấp access token mới. Điều gì thiếu?
+An SPA clears in-memory access tokens and the backend invalidates the web session, yet an HttpOnly refresh token stays valid and `/refresh` mints a new access token. What was missed?
 
-**Đáp án:** **Revoke refresh token/token family** và expire cookie tương ứng đúng scope. Logout một HttpSession không tự chặn token issuance ở một cơ chế khác.
+**Answer:** **Revoking the refresh token/token family** and expiring its cookie with exact scope. Invalidating HttpSession does not automatically stop another token-issuance flow.
 
-### Tình huống T — JWT access token đã phát vẫn gọi API được
+### Scenario T — Issued JWT Access Token Still Calls APIs
 
-User bấm logout và xóa JWT ở localStorage, nhưng bản sao token cũ vẫn hợp lệ tới exp. Điều này có thể đúng theo kiến trúc không?
+A user logs out and deletes the JWT from `localStorage`, yet a copied token still works until `exp`. Can this match expected architecture?
 
-**Đáp án:** Có, nếu resource server xác minh JWT offline và **không có revocation mechanism**. Phải công bố đúng giới hạn, hoặc thêm denylist/reference/introspection/version-check, access token ngắn hạn và revoke refresh theo threat model.
+**Answer:** Yes, if resource servers validate JWTs offline **without revocation checks**. Document that limitation accurately, or add a denylist/reference/introspection/version check alongside short access lifetimes and refresh revocation per threat model.
 
-### Tình huống U — Logout local nhưng IdP vẫn cho đăng nhập tức thì
+### Scenario U — Local Logout Followed by Instant IdP Re-Login
 
-App logout thành công; user mở lại app, OIDC login redirect tới IdP và quay về mà không nhập password. Có phải local logout bị lỗi?
+App logout succeeds; reopening the app redirects to OIDC IdP and signs right back in without a password. Did local logout fail?
 
-**Đáp án:** Không nhất thiết. **IdP SSO session vẫn active**. Nếu mục tiêu yêu cầu logout khỏi IdP, triển khai OIDC RP-Initiated Logout hoặc giao thức tương ứng, validate redirects và hiểu giới hạn provider.
+**Answer:** Not necessarily. The **IdP SSO session stayed active**. If IdP logout is required, implement OIDC RP-Initiated Logout or equivalent protocol, validate redirects, and understand provider constraints.
 
-### Tình huống V — Back-channel logout gửi JSON unsigned
+### Scenario V — Unsigned JSON Back-Channel Logout
 
-Một public endpoint nhận POST chứa userId và xóa mọi sessions tương ứng mà không xác minh chữ ký/issuer/audience. Có an toàn không?
+A public endpoint accepts POST JSON containing `userId` and wipes all matching sessions without verifying signatures, issuer, or audience. Safe?
 
-**Đáp án:** Không. Back-channel logout là **giao thức server-to-server cần xác thực thông điệp** và map sid/sub theo policy; JSON bất kỳ có thể trở thành công cụ logout DoS.
+**Answer:** No. Back-channel logout is a **server-to-server protocol requiring cryptographic token verification** and policy-driven `sid`/`sub` mapping; unauthenticated JSON becomes a logout DoS vector.
 
-### Tình huống W — Spring Session đa node
+### Scenario W — Multi-Node Spring Session
 
-Logout được xử lý ở Node A, nhưng request tiếp theo tới Node B vẫn có SecurityContext authenticated. Phải kiểm tra gì?
+Logout hits Node A, yet the next request to Node B still sees an authenticated SecurityContext. What to inspect?
 
-**Đáp án:** Shared session store/repository, replication consistency, local cache stale, cookie resolver và security chain. Không chỉ xóa cookie ở A; tất cả nodes phải không chấp nhận session cũ theo chính sách.
+**Answer:** Shared session store/repository, replication consistency, stale local caches, cookie resolvers, and security chains. All nodes must reject the invalidated session per policy, not just Node A.
 
-### Tình huống X — Hai user đăng nhập luân phiên trên cùng trình duyệt
+### Scenario X — Two Users Alternating on One Browser
 
-User A logout rồi user B login, nhưng Cache Storage hoặc React Query cache trả orders A cho B. Hậu quả và sửa?
+User A logs out and User B logs in, yet Cache Storage or React Query serves A's orders to B. Impact and fix?
 
-**Đáp án:** **Cross-account data exposure trong client**. Partition hoặc không cache user-specific responses, reset stores/IndexedDB/service worker caches lúc logout và principal change; server authorization vẫn bắt buộc.
+**Answer:** **Client-side cross-account data exposure**. Partition or avoid caching user-specific responses, wipe stores/IndexedDB/service-worker caches on logout and principal changes, and always enforce backend authorization.
 
-### Tình huống Y — App muốn xóa password manager và screenshots khi logout
+### Scenario Y — App Wants to Erase Password Managers and Screenshots
 
-Developer hứa website có thể xóa mọi password đã lưu trong browser, download, clipboard và ảnh chụp màn hình của user. Có khả thi không?
+A developer promises the website can erase every saved browser password, download, clipboard entry, and user screenshot on logout. Feasible?
 
-**Đáp án:** Không thể bảo đảm từ web app. Logout chỉ kiểm soát server credentials và một phần origin-owned data theo browser APIs/policies; bản sao ngoài origin hoặc do user/thiết bị tạo cần **thiết bị và chính sách riêng**.
+**Answer:** Impossible to guarantee from a web app. Web logout governs server credentials and partial origin-owned browser data; off-origin or OS-level copies require **device-level controls and policies**.
 
-### Tình huống Z — Test logout chỉ xem mã 204
+### Scenario Z — Logout Test Only Checks Status 204
 
-QA chỉ assert POST /logout trả 204 nên kết luận đạt. Những kiểm tra quan trọng còn thiếu?
+QA asserts `POST /logout` returns 204 and marks logout complete. What critical checks are missing?
 
-**Đáp án:** Gửi request mới với **credential/session ID cũ**, kiểm tra remember-me/refresh/JWT, server session store đa node, cookie expiration đúng scope, localStorage/IndexedDB/Cache Storage, service worker offline, BFCache Back, multi-tab, in-flight requests và IdP logout theo phạm vi sản phẩm. **HTTP success status không phải bằng chứng mọi trạng thái đã bị thu hồi/dọn sạch**.
+**Answer:** Re-sending requests with **old credentials/session IDs**, testing remember-me/refresh/JWTs, multi-node session stores, scoped cookie expiration, localStorage/IndexedDB/Cache Storage, offline service workers, Back/BFCache, multi-tab sync, in-flight races, and IdP logout per product scope. **An HTTP 204 status never proves everything was revoked and wiped.**
 
-## 19. Checklist triển khai logout trước khi phát hành
+## 19. Pre-Release Logout Implementation Checklist
 
-### 19.1. Phạm vi và hợp đồng logout
+### 19.1. Logout Scope and Contract
 
-- [ ] Tài liệu sản phẩm phân biệt **logout phiên hiện tại**, **logout mọi thiết bị**, **logout IdP** và **xóa dữ liệu browser**.
-- [ ] Định nghĩa rõ credential nào được thu hồi: server session, remember-me, refresh, access token, device session.
-- [ ] Không hứa tất cả JWT lập tức vô hiệu nếu không có revocation state check.
-- [ ] Không hứa xóa lịch sử, download, password manager, clipboard hoặc screenshot bằng web logout.
-- [ ] UI phân biệt **server confirmed logout** với **local cleanup nhưng server chưa xác nhận**.
-- [ ] Logout có response contract HTML 302/303 hoặc SPA 204/JSON rõ ràng.
-- [ ] Redirect sau logout dùng path/allowlist an toàn, không arbitrary returnTo/Referer/Host.
-- [ ] Logout retry/idempotency không làm phát sinh authenticated session mới.
-- [ ] Những thao tác revoke bắt buộc có error policy khi store/IdP không khả dụng.
-- [ ] Các sự kiện async/global logout không bị báo hoàn tất trước khi có bằng chứng theo policy.
+- [ ] Product docs distinguish **current-session logout**, **all-device logout**, **IdP logout**, and **browser-data cleanup**.
+- [ ] Explicitly define which credentials revoke: server session, remember-me, refresh, access token, device sessions.
+- [ ] Never promise instant global JWT invalidation without revocation-state checking.
+- [ ] Never promise web logout wipes browser history, downloads, password managers, clipboard, or screenshots.
+- [ ] UI distinguishes **server-confirmed logout** from **local cleanup with unconfirmed server revocation**.
+- [ ] Logout defines a clear HTML 302/303 or SPA 204/JSON response contract.
+- [ ] Post-logout redirects use safe fixed paths/allowlists, never arbitrary `returnTo`/Referer/Host.
+- [ ] Logout retries/idempotency never mint a new authenticated session.
+- [ ] Mandatory revocation steps define error policies when stores/IdPs are unavailable.
+- [ ] Async/global logout events never report complete before verified per policy.
 
 ### 19.2. Spring Security Servlet
 
-- [ ] Sử dụng **LogoutFilter** và chuỗi LogoutHandler đúng security chain.
-- [ ] POST /logout cần CSRF token hợp lệ trong mô hình cookie/session.
-- [ ] GET /logout không tự thực hiện mutation logout không được bảo vệ.
-- [ ] **SecurityContextLogoutHandler** clear context và invalidate session khi yêu cầu.
-- [ ] **CsrfLogoutHandler** / repository lifecycle được áp dụng phù hợp.
-- [ ] Remember-me logout handler và persistent token repository được xử lý nếu dùng.
-- [ ] Custom LogoutHandler revoke application credentials theo đúng user/device.
-- [ ] Custom token revoke không tin arbitrary deviceId/userId trong request body.
-- [ ] LogoutSuccessHandler không bỏ qua cleanup hoặc tạo quyền mới.
-- [ ] Cookie expire từ deleteCookies hoặc Set-Cookie có đúng tên/Path/Domain.
-- [ ] Không dùng nhiều SecurityFilterChain trùng matcher khiến logout chạy sai chain.
-- [ ] Trang login sau logout là public, có token CSRF mới khi cần.
-- [ ] Không tắt CSRF toàn site chỉ để POST /logout thành công.
-- [ ] API dùng bearer token có chính sách revoke riêng, không suy từ form logout.
+- [ ] Uses **LogoutFilter** and LogoutHandler chains in the right security chain.
+- [ ] POST /logout requires a valid CSRF token in cookie/session models.
+- [ ] GET /logout never runs unprotected mutating logout.
+- [ ] **SecurityContextLogoutHandler** clears context and invalidates sessions as required.
+- [ ] **CsrfLogoutHandler** / repository lifecycle is properly wired.
+- [ ] Remember-me logout handlers and persistent token repositories are handled if used.
+- [ ] Custom LogoutHandlers revoke app credentials strictly for the verified user/device.
+- [ ] Custom token revocation never trusts arbitrary `deviceId`/`userId` from request bodies.
+- [ ] LogoutSuccessHandler neither skips cleanup nor grants new permissions.
+- [ ] `deleteCookies` / `Set-Cookie` expirations match exact name/Path/Domain.
+- [ ] Multiple SecurityFilterChains do not route logout into the wrong chain.
+- [ ] Post-logout login page is public and issues fresh CSRF tokens when needed.
+- [ ] CSRF is never disabled site-wide just to make POST /logout pass.
+- [ ] Bearer-token APIs enforce dedicated revocation rather than assuming form logout covers them.
 
 ### 19.3. Spring Security Reactive/WebFlux
 
-- [ ] Dùng **LogoutWebFilter/ServerLogoutHandler/ServerLogoutSuccessHandler**, không trộn Servlet APIs.
-- [ ] SecurityContext reactive được clear khỏi repository phù hợp.
-- [ ] WebSession được invalidate khi logout policy yêu cầu, và được kiểm tra trên request mới.
-- [ ] ServerLogoutHandler trả Mono<Void> hoàn chỉnh, không block()/subscribe() thủ công.
-- [ ] Những handlers khác cần thiết không bị bỏ sót khi custom logoutHandler.
-- [ ] WebFlux CSRF bảo vệ POST logout theo matcher và token repository thực.
-- [ ] Cookie WebSession có tên/scope đúng (không mặc định JSESSIONID).
-- [ ] CookieWebSessionIdResolver dùng Secure/HttpOnly/SameSite/Path phù hợp.
-- [ ] Logout 204/redirect response được kiểm tra qua WebTestClient và browser.
-- [ ] Reactive token APIs thu hồi bearer/refresh credential bằng cơ chế riêng.
-- [ ] Distributed WebSession store invalidate đúng trên nhiều instances.
-- [ ] Reactive Redis/client handling không block event loop trong revoke path.
+- [ ] Uses **LogoutWebFilter/ServerLogoutHandler/ServerLogoutSuccessHandler**; never mixes Servlet APIs.
+- [ ] Reactive SecurityContext clears from the appropriate repository.
+- [ ] WebSession invalidates when policy demands, verified on subsequent requests.
+- [ ] ServerLogoutHandlers return clean `Mono<Void>` without `block()` or manual `subscribe()`.
+- [ ] Custom `logoutHandler` setups retain all required default cleanup tasks.
+- [ ] WebFlux CSRF protects POST logout against the real matcher and token repository.
+- [ ] WebSession cookies have exact name/scope (not assuming JSESSIONID).
+- [ ] CookieWebSessionIdResolver sets proper Secure/HttpOnly/SameSite/Path.
+- [ ] 204/redirect logout responses are verified via WebTestClient and browsers.
+- [ ] Reactive token APIs revoke bearer/refresh credentials via dedicated mechanisms.
+- [ ] Distributed WebSession stores invalidate cleanly across instances.
+- [ ] Reactive Redis/clients never block the event loop during revocation.
 
-### 19.4. Cookies và authentication credentials
+### 19.4. Cookies and Authentication Credentials
 
-- [ ] Session ID cũ không còn authenticated khi gửi protected GET sau logout.
-- [ ] Cookie expiration đúng **name/Path/Domain**, không chỉ đúng name.
-- [ ] Cookie __Host- dùng Secure, Path=/ và không có Domain.
-- [ ] Session cookies cần Secure/HttpOnly/SameSite phù hợp với HTTPS, CSRF và browser policy.
-- [ ] Không dùng document.cookie làm cơ chế duy nhất để xóa HttpOnly credential.
-- [ ] Cookies cùng tên nhưng khác Path/Domain được kiểm kê và dọn đúng.
-- [ ] Cookie của IdP/host khác không được coi là tự xóa bởi app logout.
-- [ ] Anonymous session mới sau logout không bị nhầm với authenticated session cũ.
-- [ ] Remember-me cookie/persistent repository không tự đăng nhập lại user ngoài ý muốn.
-- [ ] Refresh token hiện tại/family được revoke theo scope và rotation policy.
-- [ ] Access token JWT có TTL/revocation semantics rõ, không phóng đại bảo đảm.
-- [ ] Global logout chỉ tác động sessions/devices được xác định từ principal đã xác minh.
-- [ ] Header Cookie/Authorization/Set-Cookie không bị log raw trong audit.
-- [ ] Quy trình session fixation và CSRF token rotation vẫn hoạt động ở lần login kế tiếp.
+- [ ] Protected GETs using the old session ID fail post-logout.
+- [ ] Cookie expirations match **name/Path/Domain**, not name alone.
+- [ ] `__Host-` cookies use Secure, Path=/, and no Domain.
+- [ ] Session cookies match HTTPS, CSRF, and browser Secure/HttpOnly/SameSite rules.
+- [ ] Never rely solely on `document.cookie` to delete HttpOnly credentials.
+- [ ] Same-named cookies on different Paths/Domains are inventoried and cleared properly.
+- [ ] Cookies on IdPs/other hosts are not assumed cleared by local app logout.
+- [ ] Fresh post-logout anonymous sessions are not confused with lingering authenticated sessions.
+- [ ] Remember-me cookies/repositories never unintentionally re-authenticate users.
+- [ ] Current refresh tokens/families are revoked per scope and rotation rules.
+- [ ] JWT access tokens document exact TTL/revocation semantics without overstating guarantees.
+- [ ] Global logout targets strictly sessions/devices tied to the verified principal.
+- [ ] Cookie/Authorization/Set-Cookie headers are never logged raw in audits.
+- [ ] Session fixation protection and CSRF token rotation work cleanly on the next login.
 
-### 19.5. Browser storage, offline và UI
+### 19.5. Browser Storage, Offline, and UI
 
-- [ ] Logout dọn sensitive DOM và authenticated in-memory stores ngay khi user chọn logout.
-- [ ] Query/GraphQL/Redux/Pinia caches chứa user data được reset.
-- [ ] Pending requests bị cancel hoặc kết quả bị bỏ nếu auth generation thay đổi.
-- [ ] localStorage keys thuộc ứng dụng được xóa, không dùng blanket clear nếu origin chia sẻ.
-- [ ] sessionStorage keys theo từng tab được xóa đúng, không giả định tab khác tự clear.
-- [ ] IndexedDB user data được xóa/partition đúng; đóng connections khi cần.
-- [ ] Xử lý indexedDB.deleteDatabase blocked và failure, không báo dọn hoàn tất giả.
-- [ ] Cache Storage chứa user-specific responses được xóa theo namespace.
-- [ ] Service worker không phục vụ stale private API/HTML sau logout/offline.
-- [ ] Có chính sách không cache sensitive responses khi offline không được phép.
-- [ ] Cân nhắc browser profile/tab có thể bị suspend hoặc restore từ BFCache.
-- [ ] Dùng pageshow/visibility revalidation và che sensitive views khi chưa xác minh session.
-- [ ] Nút Back không tạo khả năng truy cập resource mới bằng session bị revoke.
-- [ ] User B sau user A trên cùng browser không nhìn thấy cached A data.
-- [ ] Không dùng client isAuthenticated flag để cấp quyền API.
-- [ ] Download, screenshot, clipboard, password manager được ghi rõ là ngoài phạm vi xóa đáng tin của web app.
-- [ ] Browser history/query không chứa secrets trong các URL login/logout/recovery.
+- [ ] Logout clears sensitive DOM and authenticated in-memory stores immediately on click.
+- [ ] Query/GraphQL/Redux/Pinia caches holding user data reset cleanly.
+- [ ] Pending requests cancel or drop results whenever `authGeneration` changes.
+- [ ] App-owned `localStorage` keys delete cleanly without blanket-clearing shared origins.
+- [ ] Per-tab `sessionStorage` keys delete cleanly without assuming sibling tabs auto-clear.
+- [ ] User data in IndexedDB clears/partitions properly with connections closed when needed.
+- [ ] `indexedDB.deleteDatabase` handles `onblocked` and errors without faking success.
+- [ ] Cache Storage holding user-specific responses deletes by namespace.
+- [ ] Service workers never serve stale private API/HTML offline post-logout.
+- [ ] Sensitive responses are never cached when offline access is prohibited.
+- [ ] Accounts for browser tab suspension and BFCache restoration.
+- [ ] Uses `pageshow`/`visibilitychange` revalidation and hides private views until verified.
+- [ ] Back button never enables resource access with a revoked session.
+- [ ] User B signing in after User A on the same browser never sees A's cached data.
+- [ ] Never authorize APIs using a client `isAuthenticated` flag.
+- [ ] Downloads, screenshots, clipboard, and password managers are documented outside reliable web-app erasure.
+- [ ] Browser history/queries contain no secrets in login/logout/recovery URLs.
 
-### 19.6. Clear-Site-Data, cache và security headers
+### 19.6. Clear-Site-Data, Caching, and Security Headers
 
-- [ ] Protected HTML/API responses nhạy cảm có **Cache-Control: no-store** theo policy.
-- [ ] Hiểu no-store khác private, no-cache và không tự bảo đảm xóa BFCache.
-- [ ] Clear-Site-Data chỉ được dùng khi biết browser support và scope.
-- [ ] Clear-Site-Data "cookies" được đánh giá tác động lên sibling subdomains/SSO.
-- [ ] Clear-Site-Data "storage" không xóa dữ liệu ngoài ý định ở ứng dụng khác cùng origin.
-- [ ] Header dọn site data được phát **trong logout response thực**, không tùy tiện ở mọi 401/403.
-- [ ] Không cho rằng header xuất hiện thì browser đã thi hành; có test storage sau logout.
-- [ ] Có script cleanup/fallback khi browser không hỗ trợ Clear-Site-Data.
-- [ ] HTTPS/HSTS được cấu hình đúng phạm vi, không tự bật includeSubDomains thiếu kiểm kê.
-- [ ] CSP trên HTML frontend giảm XSS/clickjacking nhưng không được coi là logout mechanism.
-- [ ] CORS allowlist cho SPA cross-origin/OPTIONS/actual responses đúng với cookies.
-- [ ] HTTP firewall/matcher từ chối URL logout bất thường, không nới policy để sửa lỗi.
-- [ ] Referrer-Policy giảm tiết lộ URLs nhạy cảm; không đưa token vào Location.
-- [ ] Shared CDN/reverse proxy không cache personalized responses ngoài ý định.
+- [ ] Sensitive protected HTML/API responses include **`Cache-Control: no-store`** per policy.
+- [ ] Distinguish `no-store` from `private` and `no-cache`, knowing it doesn't guarantee wiping BFCache.
+- [ ] Clear-Site-Data is deployed with verified browser support and blast radius.
+- [ ] Clear-Site-Data `"cookies"` is assessed for impact on sibling subdomains and SSO.
+- [ ] Clear-Site-Data `"storage"` does not wipe sibling apps sharing the same origin.
+- [ ] Site-data clearing headers emit strictly on **real logout responses**, not arbitrarily on every 401/403.
+- [ ] Storage cleanup is verified directly in browsers rather than assuming header presence suffices.
+- [ ] Client script cleanup fallbacks exist for browsers ignoring Clear-Site-Data.
+- [ ] HTTPS/HSTS scope is valid; enable `includeSubDomains` only after full subdomain audit.
+- [ ] Frontend HTML CSP curbs XSS/clickjacking without being mistaken for a logout mechanism.
+- [ ] Cross-origin SPA CORS allowlists handle OPTIONS and actual responses alongside cookies cleanly.
+- [ ] HTTP firewalls/matchers reject malformed logout URLs rather than relaxing rules to mask bugs.
+- [ ] Referrer-Policy minimizes sensitive URL leakage; keep tokens out of Location.
+- [ ] Shared CDNs/reverse proxies never cache personalized responses unintentionally.
 
-### 19.7. Multi-tab, SSO và concurrency
+### 19.7. Multi-Tab, SSO, and Concurrency
 
-- [ ] BroadcastChannel hoặc cơ chế tương đương thông báo logout cho tabs cùng origin.
-- [ ] Tabs đã suspend/đóng được xử lý bằng revalidation lúc mở/hiện lại.
-- [ ] Cross-origin tabs không được giả định nhận BroadcastChannel của origin khác.
-- [ ] Broadcast/logout messages không truyền raw token/session ID.
-- [ ] PostMessage cross-origin nếu dùng phải kiểm tra event.origin và targetOrigin.
-- [ ] SSO/IdP session được phân biệt rõ với local Spring session.
-- [ ] OIDC RP-Initiated Logout chọn post-logout URI theo provider registration.
-- [ ] Front-channel logout có kiểm thử với browser third-party cookie restrictions.
-- [ ] Back-channel logout token có chữ ký, issuer/audience/time/events/sid/sub checks theo protocol.
-- [ ] Back-channel messages không được tin chỉ vì Origin/CORS hoặc JSON có userId.
-- [ ] Global revoke / device logout được đồng bộ qua shared repository.
-- [ ] Request in-flight sau logout được đánh giá, không hứa hồi tố chặn mọi tác vụ đã bắt đầu.
-- [ ] Response đến muộn/Set-Cookie khác được test để không rehydrate UI.
-- [ ] Spring Session/Redis failover/replication và multi-chain auth đã được kiểm thử.
-- [ ] Network timeout trong logout dẫn tới trạng thái **chưa xác nhận**, không báo global success sai.
+- [ ] BroadcastChannel or equivalent notifies sibling same-origin tabs on logout.
+- [ ] Suspended/closed tabs revalidate on reopen/focus.
+- [ ] Cross-origin tabs are not assumed to receive another origin's BroadcastChannel.
+- [ ] Broadcast/logout messages never carry raw tokens or session IDs.
+- [ ] Cross-origin `postMessage` checks `event.origin` and `targetOrigin` strictly.
+- [ ] SSO/IdP sessions are clearly distinguished from local Spring sessions.
+- [ ] OIDC RP-Initiated Logout uses provider-registered post-logout URIs.
+- [ ] Front-channel logout is tested against browser third-party cookie restrictions.
+- [ ] Back-channel logout tokens verify signature, issuer, audience, timestamps, events, and `sid`/`sub` per protocol.
+- [ ] Back-channel endpoints never trust Origin/CORS or unverified `userId` JSON alone.
+- [ ] Global revocation/device logout synchronizes via shared repositories.
+- [ ] In-flight post-logout requests are analyzed without promising retroactive cancellation of running work.
+- [ ] Late responses and concurrent `Set-Cookie` headers are tested against UI rehydration.
+- [ ] Spring Session/Redis failovers, replication, and multi-chain auth are tested.
+- [ ] Network timeouts during logout yield **unconfirmed** status rather than false global-success notices.
 
-### 19.8. Kiểm thử và vận hành
+### 19.8. Testing and Operations
 
-- [ ] MockMvc kiểm tra POST logout có CSRF, session invalidation và success redirect.
-- [ ] MockMvc kiểm tra POST thiếu/sai CSRF bị từ chối theo policy.
-- [ ] HTTP integration test dùng cookie jar chứng minh session ID cũ bị từ chối.
-- [ ] WebTestClient kiểm tra Reactive logout success và WebSession lifecycle.
-- [ ] Test remember-me auto-login không quay lại sau logout khi policy yêu cầu.
-- [ ] Test refresh token cũ bị từ chối và JWT còn hạn theo revocation contract.
-- [ ] Test trên nhiều instances dùng shared store/session repository.
-- [ ] Browser test Back/BFCache với pageshow.persisted và protected GET mới.
-- [ ] Test IndexedDB/Cache Storage/service worker ở trạng thái offline.
-- [ ] Test storage cleanup trên browser không hỗ trợ Clear-Site-Data.
-- [ ] Test multi-tab và account switch A→B không lộ offline user A data.
-- [ ] Test race GET cũ trả 200 sau logout không render lại private UI.
-- [ ] Test CORS preflight/actual response khi logout cross-origin.
-- [ ] Test cookie name/Path/Domain, HttpOnly, SameSite và Set-Cookie expiration.
-- [ ] Test mất mạng trước/sau POST logout cùng retry và partial revocation.
-- [ ] Test IdP logout/back-channel khi module SSO được sử dụng.
-- [ ] Audit phân biệt logout requested, server success, client cleanup và global revoke completed.
-- [ ] Logs/metrics không chứa password, bearer/refresh token, session IDs, PII ngoài mục đích.
+- [ ] MockMvc verifies POST logout with CSRF, session invalidation, and success redirect/status.
+- [ ] MockMvc verifies missing/invalid CSRF on POST logout is rejected per policy.
+- [ ] HTTP integration tests using a cookie jar prove old session IDs are rejected.
+- [ ] WebTestClient verifies Reactive logout success and WebSession lifecycle.
+- [ ] Verify remember-me does not auto-relogin post-logout when policy revokes it.
+- [ ] Verify old refresh tokens fail and unexpired JWTs behave per revocation contract.
+- [ ] Multi-instance tests confirm shared store/session repository propagation.
+- [ ] Browser tests verify Back/BFCache via `pageshow.persisted` and fresh protected GETs.
+- [ ] Offline tests inspect IndexedDB, Cache Storage, and service workers.
+- [ ] Storage cleanup is tested on browsers lacking Clear-Site-Data support.
+- [ ] Multi-tab and A→B account-switch tests confirm zero offline User A data leakage.
+- [ ] Race tests confirm a late pre-logout 200 GET never re-renders private UI.
+- [ ] Cross-origin logout tests verify CORS preflight and actual responses.
+- [ ] Verify cookie name/Path/Domain, HttpOnly, SameSite, and Set-Cookie expiration.
+- [ ] Test network failures before/after POST logout alongside retries and partial revocation.
+- [ ] Test IdP logout/back-channel flows when SSO is enabled.
+- [ ] Audits distinguish logout requested, server success, client cleanup, and global revocation completed.
+- [ ] Logs/metrics exclude passwords, bearer/refresh tokens, session IDs, and out-of-scope PII.
 
-## 20. Tổng kết
+## 20. Summary
 
-1. **Logout an toàn không phải chỉ đổi UI hoặc xóa cookie.** Server phải chấm dứt credential hiện hành theo chính sách, và browser phải dọn những bản sao dữ liệu do ứng dụng kiểm soát.
-2. **HttpSession/WebSession invalidation** và SecurityContext cleanup bảo vệ request tương lai dùng session cũ; test bằng **protected GET sau logout với credential cũ**, không chỉ HTTP 204/302.
-3. **CSRF vẫn quan trọng cho POST /logout** trong ứng dụng cookie/session. Không đổi thành unsafe GET hoặc tắt CSRF chỉ để né 403.
-4. Trong **Servlet**, dùng LogoutFilter/LogoutHandlers/LogoutSuccessHandler và cấu hình session invalidation, CSRF, remember-me và cookie cleanup phù hợp.
-5. Trong **Reactive/WebFlux**, dùng LogoutWebFilter/ServerLogoutHandler/ServerLogoutSuccessHandler, WebSession invalidation bất đồng bộ và đúng security chain.
-6. **Cookie expiration phải khớp name/Path/Domain**; JavaScript không thay server logout và không trực tiếp xóa HttpOnly cookie.
-7. **JWT access token, refresh token, remember-me và IdP session** có vòng đời riêng; server session logout không tự revoke tất cả.
-8. **Browser giữ nhiều bản sao dữ liệu** trong DOM/memory, localStorage/sessionStorage, IndexedDB, Cache Storage, service worker, HTTP cache và BFCache. Logout không xóa tự động những nơi này.
-9. **Cache-Control: no-store** cần thiết cho nhiều protected responses, nhưng không phải lời hứa xóa BFCache/history/downloads/screenshot.
-10. **Clear-Site-Data** hữu ích trong browser hỗ trợ, nhưng phải đánh giá domain/origin scope, SSO và apps dùng chung storage; luôn có fallback khi cần.
-11. **Đồng bộ multi-tab và vô hiệu response cũ** giúp ngăn data A tái xuất hiện sau logout/account switch, nhưng authorization vẫn chỉ do server quyết định.
-12. **OIDC/SSO logout là giao thức riêng**, phải kiểm tra logout URI, token validation, back-channel và phạm vi IdP session.
-13. **Concurrent requests** có thể đã qua authentication trước logout; không hứa hủy giao dịch đang chạy nếu chưa có cơ chế phù hợp.
-14. **Logout thất bại do mạng** cần ẩn dữ liệu local và thông báo server chưa xác nhận, thay vì nói sai rằng mọi session đã bị thu hồi.
-15. **Kiểm thử đầy đủ** gồm Servlet, WebFlux, cookie jar, browser Back/BFCache, offline PWA, multi-tab, SSO, token revocation và shared session store.
+1. **Secure logout is not merely changing UI or deleting cookies.** The server must terminate active credentials per policy, and the browser must clean up app-controlled copies of data.
+2. **HttpSession/WebSession invalidation** and SecurityContext cleanup block future use of old sessions; verify with a **protected GET using old credentials**, not just HTTP 204/302.
+3. **CSRF remains critical on POST /logout** in cookie/session apps. Never switch to unsafe GET or disable CSRF just to dodge 403s.
+4. In **Servlet**, use LogoutFilter/LogoutHandlers/LogoutSuccessHandler with proper session invalidation, CSRF, remember-me, and cookie cleanup.
+5. In **Reactive/WebFlux**, use LogoutWebFilter/ServerLogoutHandler/ServerLogoutSuccessHandler, asynchronous WebSession invalidation, and the right security chain.
+6. **Cookie expiration must match name/Path/Domain**; JavaScript cannot replace server logout and cannot directly delete HttpOnly cookies.
+7. **JWT access tokens, refresh tokens, remember-me, and IdP sessions** have separate lifecycles; server session logout does not revoke them all automatically.
+8. **Browsers retain many data copies** across DOM/memory, localStorage/sessionStorage, IndexedDB, Cache Storage, service workers, HTTP caches, and BFCache. Logout does not erase these automatically.
+9. **`Cache-Control: no-store`** is essential on many sensitive responses, yet never promises wiping BFCache, history, downloads, or screenshots.
+10. **Clear-Site-Data** helps in supporting browsers, yet requires evaluating domain/origin blast radius, SSO, and shared-storage apps, paired with JS cleanup fallbacks.
+11. **Multi-tab sync and generation-guarding stale responses** stop User A's data from reappearing after logout/account switches, while backend authorization stays decisive.
+12. **OIDC/SSO logout is a dedicated protocol** requiring checks on logout URIs, token validation, back-channel security, and IdP session scope.
+13. **Concurrent requests** may pass authentication before logout; never promise in-flight transactions roll back without explicit mechanisms.
+14. **Network-failed logouts** must hide local data and warn that server confirmation failed rather than falsely claiming all sessions were revoked.
+15. **Comprehensive testing** spans Servlet, WebFlux, cookie jars, browser Back/BFCache, offline PWAs, multi-tab sync, SSO, token revocation, and shared session stores.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-Khi áp dụng, đối chiếu **Spring Security Reference và API phiên bản dự án**, cùng tài liệu browser thực tế về khả năng Clear-Site-Data/BFCache:
+When applying these practices, consult the **Spring Security Reference and API docs matching your project version**, along with current browser docs on Clear-Site-Data and BFCache:
 
 - [Spring Security Reference — Servlet Logout](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html)
 - [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
@@ -2115,13 +2115,4 @@ Khi áp dụng, đối chiếu **Spring Security Reference và API phiên bản 
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
 
-**Nguyên tắc kết thúc bài:** Một logout chỉ được mô tả là hoàn tất trong **phạm vi đã kiểm chứng**: server từ chối credential cũ, ứng dụng dọn những dữ liệu browser thuộc quyền kiểm soát và mọi phiên/token/IdP ngoài phạm vi đó được xử lý hoặc giải thích rõ ràng. Không có một nút hay một HTTP header nào có thể xóa mọi bản sao dữ liệu đã được đưa ra khỏi máy chủ.
-
-
-
-
-
-
-
-
-
+**Closing principle:** Logout can only be reported complete within **verified scopes**: the server rejects old credentials, the app cleans browser data under its control, and any sessions, tokens, or IdP state outside that scope are handled or communicated clearly. No single button or HTTP header can erase every copy of data that has already left the server.

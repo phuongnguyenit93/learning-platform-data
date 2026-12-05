@@ -1,61 +1,61 @@
-# Cấu hình thủ công khi cần nhiều nguồn thư mục hoặc tùy chọn riêng
+# Manual Configuration When Multiple Directory Sources or Custom Options Are Needed
 
-Trong **Spring Data LDAP**, trường hợp đơn giản nhất là một ứng dụng kết nối một LDAP server bằng cấu hình `spring.ldap.*` của Spring Boot, sau đó dùng `LdapTemplate` hoặc `LdapRepository` để tra cứu và cập nhật entry. Tuy nhiên, nhiều hệ thống thực tế phải tích hợp **hai hoặc nhiều directory độc lập**: thư mục nhân sự nội bộ, thư mục đối tác, Microsoft Active Directory phục vụ đăng nhập, hoặc một directory chuyên quản lý nhóm.
+In **Spring Data LDAP**, the simplest case is an application connecting to a single LDAP server via Spring Boot's `spring.ldap.*` properties, then using `LdapTemplate` or `LdapRepository` to look up and update entries. However, many real-world systems must integrate **two or more independent directories**: an internal staff directory, a partner directory, Microsoft Active Directory for login, or a dedicated directory for managing groups.
 
-Ngoài việc có nhiều nguồn, từng directory có thể dùng **base DN, tài khoản bind, TLS, timeout, referral policy, connection pool và cách ánh xạ entity** khác nhau. Nếu để mọi repository tự động tìm một bean `ldapTemplate` mặc định, ứng dụng có thể đọc **sai nơi**, tìm không thấy entry hoặc nghiêm trọng hơn là **ghi dữ liệu vào directory không dự định**.
+Beyond having multiple sources, each directory may differ in **base DN, bind account, TLS, timeouts, referral policy, connection pooling, and entity mapping**. If every repository is allowed to automatically pick up a default `ldapTemplate` bean, the application may read from the **wrong place**, fail to find entries, or worse, **write data to an unintended directory**.
 
-Chủ đề thuộc chương **Khởi tạo** này hướng dẫn cấu hình Java thủ công theo các tầng:
+This topic in the **Setup** chapter walks through layered manual Java configuration:
 
 ```text
 Directory properties / secrets
              │
              ▼
-ContextSource riêng cho từng directory
+Dedicated ContextSource per directory
              │
              ▼
-LdapTemplate riêng cho từng directory
+Dedicated LdapTemplate per directory
              │
        ┌─────┴─────────┐
        ▼               ▼
 LdapRepository      LdapTemplate
-đúng nhóm package    tra cứu tùy biến
+scoped package      custom lookups
        │               │
        └───────┬───────┘
                ▼
        Application service
-       (chọn nguồn rõ ràng)
+       (explicit source selection)
 ```
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Quyết định khi nào **Spring Boot auto-configuration** đủ dùng và khi nào cần Java config thủ công.
-2. Tạo **hai `LdapContextSource` và hai `LdapTemplate`**, được đặt tên rõ ràng và gắn bằng `@Qualifier`.
-3. Dùng `@EnableLdapRepositories(ldapTemplateRef = "...")` để gắn đúng repository với đúng nguồn LDAP.
-4. Cấu hình `base DN`, bind credential, TLS, JNDI timeout, search limit và referral theo chính sách từng directory.
-5. Phân biệt **nhiều URL dự phòng cho cùng một directory** với **nhiều directory độc lập**.
-6. Kiểm tra các rủi ro cross-directory, sai DN, ACL, consistency, pooling và tự động cấu hình xung đột.
-7. Viết integration test để xác minh một request không bao giờ vô tình đọc/ghi ở nguồn còn lại.
+1. Decide when **Spring Boot auto-configuration** is sufficient and when manual Java configuration is required.
+2. Create **two `LdapContextSource` and two `LdapTemplate` beans**, clearly named and wired with `@Qualifier`.
+3. Use `@EnableLdapRepositories(ldapTemplateRef = "...")` to bind each repository to its intended LDAP source.
+4. Configure `base DN`, bind credentials, TLS, JNDI timeouts, search limits, and referrals according to each directory's policy.
+5. Distinguish **multiple failover URLs for one directory** from **multiple independent directories**.
+6. Guard against cross-directory risks, wrong DNs, ACLs, consistency issues, pooling pitfalls, and conflicting auto-configuration.
+7. Write integration tests proving a request never accidentally reads from or writes to the other source.
 
-## 1. Ba kiến trúc cần phân biệt trước khi cấu hình
+## 1. Three Architectures to Distinguish Before Configuring
 
-Không phải cứ nhìn thấy hai URL LDAP là phải tạo hai `LdapTemplate`. Cần hiểu **hai URL đại diện cho cùng một hệ dữ liệu hay hai hệ dữ liệu khác nhau**.
+Seeing two LDAP URLs does not automatically mean you need two `LdapTemplate` beans. You must understand **whether the two URLs represent one logical dataset or two distinct datasets**.
 
-| Tình huống | Ví dụ | Hướng cấu hình |
+| Scenario | Example | Configuration Approach |
 | --- | --- | --- |
-| Một directory, một endpoint | `ldaps://ldap.example.org:636` | Có thể dùng auto-configuration của Spring Boot |
-| Một directory có nhiều server replica/điểm dự phòng | `ldaps://ldap-a.example.org:636` và `ldaps://ldap-b.example.org:636` | Cân nhắc `setUrls(...)` trên một `ContextSource` nếu cùng naming context và chính sách phù hợp |
-| Hai directory độc lập | Nhân sự ở `dc=corp,dc=example`, đối tác ở `dc=partners,dc=example` | **Hai ContextSource + hai LdapTemplate** với routing tường minh |
-| Hai hệ thống authentication và read-only lookup dùng quyền khác nhau | Bind user trên AD, đọc profile qua LDAP service account | Tách đường xác thực khỏi truy vấn dữ liệu; xem xét nhiều bean |
-| Nhiều directory với cùng schema nhưng dữ liệu khác nhau | Hai tenant có LDAP riêng | Mỗi tenant có nguồn, credential và chính sách rõ; không chọn nguồn theo chuỗi URL do client đưa trực tiếp |
+| One directory, one endpoint | `ldaps://ldap.example.org:636` | Spring Boot auto-configuration is usually sufficient |
+| One directory with multiple replica/failover servers | `ldaps://ldap-a.example.org:636` and `ldaps://ldap-b.example.org:636` | Consider `setUrls(...)` on one `ContextSource` if sharing the same naming context and compatible policy |
+| Two independent directories | Staff in `dc=corp,dc=example`, partners in `dc=partners,dc=example` | **Two ContextSources + two LdapTemplates** with explicit routing |
+| Two systems for authentication and read-only lookup with different permissions | Bind users on AD, read profiles via an LDAP service account | Separate authentication flow from data queries; consider distinct beans |
+| Multiple directories with the same schema but different data | Two tenants with separate LDAP servers | Each tenant has explicit source, credentials, and policy; never select a source from a raw client-supplied URL |
 
-**`LdapContextSource.setUrls(String[])` không phải bộ router nhiều tenant.** Nó cung cấp nhiều URL để provider kết nối với cùng nguồn logic theo cơ chế và giới hạn của LDAP/JNDI. Không đưa những directory khác base, khác schema hoặc khác quyền truy cập vào `setUrls` rồi mong repository tự biết nơi nào chứa user.
+**`LdapContextSource.setUrls(String[])` is not a multi-tenant router.** It supplies multiple URLs so the provider can connect to the same logical source within LDAP/JNDI's mechanisms and limits. Do not put directories with different bases, schemas, or access permissions into `setUrls` expecting repositories to figure out which server holds a user.
 
-### 1.1. Ví dụ bài học: staff và partner
+### 1.1. Lesson Example: staff and partner
 
-Giả sử ứng dụng cần truy vấn:
+Suppose an application needs to query:
 
 ```text
-Directory STAFF                       Directory PARTNER
+STAFF Directory                       PARTNER Directory
 ldaps://staff-ldap.example.org:636    ldaps://partner-ldap.example.org:636
 base: dc=corp,dc=example              base: dc=partners,dc=example
   └── ou=people                          └── ou=contacts
@@ -63,11 +63,11 @@ base: dc=corp,dc=example              base: dc=partners,dc=example
       └── uid=minh                           └── uid=supplier02
 ```
 
-Hai nguồn có schema, ACL và user base khác nhau. Ứng dụng có thể dùng `PersonRepository` cho STAFF và `PartnerContactRepository` cho PARTNER; nếu có nhu cầu hợp nhất kết quả để hiển thị, service **gọi từng nguồn có chủ đích** rồi chuyển thành DTO chung, không coi hai directory như một cơ sở dữ liệu LDAP thống nhất.
+The two sources have different schemas, ACLs, and user bases. The application can use `PersonRepository` for STAFF and `PartnerContactRepository` for PARTNER; if it needs to combine results for display, the service **intentionally calls each source** and maps into a shared DTO, never treating the two directories as one unified LDAP database.
 
-## 2. Khi nào Spring Boot auto-configuration không đủ?
+## 2. When Is Spring Boot Auto-Configuration Not Enough?
 
-Spring Boot hỗ trợ cấu hình kết nối LDAP cơ bản:
+Spring Boot supports basic LDAP connection configuration:
 
 ```yaml
 spring:
@@ -78,36 +78,36 @@ spring:
     password: ${STAFF_LDAP_PASSWORD}
 ```
 
-Với starter thích hợp, Boot có thể cung cấp `LdapContextSource`, `LdapTemplate` và hỗ trợ tạo Spring Data LDAP repositories theo các điều kiện auto-configuration của phiên bản. Một đường cấu hình tập trung này phù hợp khi ứng dụng chỉ sử dụng **một nguồn LDAP logic**.
+With the right starter, Boot can provide `LdapContextSource`, `LdapTemplate`, and Spring Data LDAP repository support according to your version's auto-configuration conditions. This single centralized configuration path works well when the application uses only **one logical LDAP source**.
 
-Khi có **hai nguồn**, cần quản lý riêng:
+When there are **two sources**, you must manage separately:
 
-- URL hoặc tập replica của từng directory.
-- Base DN và cấu trúc `ou=people`, `ou=contacts` tương ứng.
-- Bind DN/secret và quyền đọc/ghi.
-- Timeout, referral policy và connection pool.
-- Tên bean `ContextSource`, `LdapTemplate`.
-- Tập repository nào dùng template nào.
+- The URL or replica set of each directory.
+- The corresponding base DN and `ou=people` / `ou=contacts` structure.
+- Bind DN/secret and read/write permissions.
+- Timeouts, referral policy, and connection pools.
+- Bean names for `ContextSource` and `LdapTemplate`.
+- Which repositories use which template.
 
-Vì vậy, ta tạo **namespace cấu hình ứng dụng riêng**, chẳng hạn `app.directories.staff.*` và `app.directories.partner.*`. Đây là **property tự định nghĩa**, không phải hai tập `spring.ldap.*` được Boot tự hiểu.
+Therefore, we define a **custom application configuration namespace**, such as `app.directories.staff.*` and `app.directories.partner.*`. These are **custom application properties**, not two `spring.ldap.*` sets understood automatically by Boot.
 
-### 2.1. Dependency mẫu
+### 2.1. Sample Dependencies
 
-Trong Spring Boot, dependency thường dùng là:
+In Spring Boot, the typical dependency setup is:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-ldap'
-    // Chỉ thêm spring-security-ldap nếu ứng dụng có LDAP authentication.
+    // Only add spring-security-ldap if the application performs LDAP authentication.
     // implementation 'org.springframework.security:spring-security-ldap'
 }
 ```
 
-Ví dụ giả định project đã có Spring Boot plugin/dependency management và Java tương thích. Không tự ghi phiên bản Spring LDAP/Spring Data LDAP tùy ý vào dependency nếu dự án sử dụng BOM của Spring Boot. Package nguồn ODM/LDAP vẫn nằm dưới `org.springframework.ldap.*` và Spring Data repository dưới `org.springframework.data.ldap.*`.
+The example assumes the project already has the Spring Boot plugin/dependency management and a compatible Java version. Do not manually pin arbitrary Spring LDAP/Spring Data LDAP versions when using the Spring Boot BOM. ODM/LDAP packages remain under `org.springframework.ldap.*` and Spring Data repositories under `org.springframework.data.ldap.*`.
 
-## 3. Định nghĩa cấu hình riêng cho từng directory
+## 3. Defining Dedicated Configuration for Each Directory
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 app:
@@ -123,7 +123,7 @@ app:
       bind-dn: uid=partner-reader,ou=services,dc=partners,dc=example
       bind-password: ${PARTNER_LDAP_PASSWORD}
 
-# Chỉ dùng khi bạn chủ động cấu hình @EnableLdapRepositories thủ công.
+# Only use when explicitly configuring @EnableLdapRepositories manually.
 spring:
   data:
     ldap:
@@ -131,21 +131,21 @@ spring:
         enabled: false
 ```
 
-Các địa chỉ và DN là **giả định**. Những biến môi trường mang tên `STAFF_LDAP_PASSWORD`, `PARTNER_LDAP_PASSWORD` phải được cấp qua secret store hoặc cơ chế triển khai an toàn; không commit password vào source code.
+These addresses and DNs are **illustrative**. Environment variables named `STAFF_LDAP_PASSWORD` and `PARTNER_LDAP_PASSWORD` must be supplied via a secret store or secure deployment mechanism; never commit passwords to source code.
 
-Ở các bản Spring Boot hỗ trợ property `spring.data.ldap.repositories.enabled`, đặt `false` giúp **tắt quét repository tự động của Boot**, tránh quét trùng khi ta tự khai báo `@EnableLdapRepositories` cho từng nhóm. **Nó không vô hiệu hóa các annotation `@EnableLdapRepositories` do ta chủ động tạo.** Luôn kiểm tra property và điều kiện auto-configuration đúng với phiên bản Spring Boot đang sử dụng.
+In Spring Boot versions supporting `spring.data.ldap.repositories.enabled`, setting it to `false` **disables Boot's automatic repository scanning**, avoiding duplicate scans when declaring `@EnableLdapRepositories` per group manually. **It does not disable the `@EnableLdapRepositories` annotations we explicitly declare.** Always verify exact property names and auto-configuration conditions for your Spring Boot version.
 
-### 3.1. Vì sao không dùng `spring.ldap.urls` cho cả hai nguồn?
+### 3.1. Why Not Use `spring.ldap.urls` for Both Sources?
 
-`spring.ldap.urls` thường cấu hình **một tập server của một `ContextSource` logic**, không phải map tên STAFF/PARTNER với bean tương ứng. Để hỗ trợ hai base, hai mật khẩu và các giới hạn riêng, ứng dụng phải **tạo và đặt tên bean** tường minh.
+`spring.ldap.urls` normally configures **a server list for a single logical `ContextSource`**, not a mapping from STAFF/PARTNER names to distinct beans. To support two bases, two passwords, and separate limits, the application must **explicitly create and name the beans**.
 
-Đừng sao chép cấu hình `spring.ldap.base` của STAFF vào PARTNER theo thói quen. Base DN sai không chỉ dẫn tới `NameNotFoundException` mà còn có thể làm truy vấn chạy ở nhánh không dự kiến khi server cho phép.
+Do not copy `spring.ldap.base` from STAFF into PARTNER out of habit. A wrong base DN does not merely trigger `NameNotFoundException`—it can also cause queries to run against an unintended branch if the server permits it.
 
-## 4. Tạo hai LdapContextSource bằng Java Config
+## 4. Creating Two LdapContextSource Beans with Java Config
 
-`LdapContextSource` (Spring LDAP) là đối tượng tạo những `DirContext` để thực hiện LDAP operation. Một instance xác định nơi kết nối, thông tin bind và base DN.
+`LdapContextSource` (Spring LDAP) creates `DirContext` instances for executing LDAP operations. Each instance specifies where to connect, bind credentials, and the base DN.
 
-Ví dụ Spring Java configuration:
+Spring Java configuration example:
 
 ```java
 import java.util.Map;
@@ -195,50 +195,50 @@ public class MultiDirectoryContextConfiguration {
 }
 ```
 
-**Các lựa chọn có chủ đích:**
+**Intentional choices:**
 
-- `setUrl(...)`: URL của đúng directory. Ví dụ dùng **`ldaps://`** và phải có truststore/hostname validation phù hợp.
-- `setBase(...)`: DN gốc của các thao tác qua context. Ở STAFF là `dc=corp,dc=example`, ở PARTNER là `dc=partners,dc=example`.
-- `setUserDn(...)`/`setPassword(...)`: principal và secret dùng cho **service-side operations** của context; không phải user credentials của một HTTP request.
-- `setPooled(false)`: không bật native JNDI pooling khi chưa có thiết kế. Đây cũng là mặc định được Spring LDAP tài liệu hóa.
-- `setReferral("ignore")`: ví dụ policy không tự động theo referral sang directory thứ ba. Policy `follow`/`throw` phải được thiết kế và kiểm thử riêng.
-- `setBaseEnvironmentProperties(...)`: cung cấp JNDI connect/read timeout bằng chuỗi **millisecond**.
+- `setUrl(...)`: URL of the exact directory. The example uses **`ldaps://`** and requires matching truststore/hostname validation.
+- `setBase(...)`: Root DN for operations through this context. For STAFF it is `dc=corp,dc=example`; for PARTNER it is `dc=partners,dc=example`.
+- `setUserDn(...)`/`setPassword(...)`: Principal and secret used for **service-side operations** on this context; not an HTTP request user's credentials.
+- `setPooled(false)`: Disables native JNDI pooling when no pooling design is active. This is also the documented Spring LDAP default.
+- `setReferral("ignore")`: Policy to ignore referrals to a third directory automatically. `follow`/`throw` policies must be designed and tested separately.
+- `setBaseEnvironmentProperties(...)`: Supplies JNDI connect/read timeouts as **millisecond** strings.
 
-Trong ví dụ bean `@Bean`, Spring gọi lifecycle initialization theo `InitializingBean` của `LdapContextSource`. **Nếu tự tạo object ngoài Spring context**, cần gọi `afterPropertiesSet()` sau khi cấu hình đầy đủ trước khi sử dụng.
+In this `@Bean` example, Spring invokes lifecycle initialization via `LdapContextSource`'s `InitializingBean`. **If instantiating the object outside a Spring context**, call `afterPropertiesSet()` after setting all properties before using it.
 
-### 4.1. Base DN và DN tương đối
+### 4.1. Base DN and Relative DNs
 
-Với STAFF source:
+For the STAFF source:
 
 ```text
 ContextSource base = dc=corp,dc=example
-DN truyền cho LdapTemplate = uid=lan,ou=people
-DN trên LDAP server = uid=lan,ou=people,dc=corp,dc=example
+DN passed to LdapTemplate = uid=lan,ou=people
+DN on LDAP server = uid=lan,ou=people,dc=corp,dc=example
 ```
 
-Với PARTNER source:
+For the PARTNER source:
 
 ```text
 ContextSource base = dc=partners,dc=example
-DN truyền cho LdapTemplate = uid=supplier01,ou=contacts
-DN trên LDAP server = uid=supplier01,ou=contacts,dc=partners,dc=example
+DN passed to LdapTemplate = uid=supplier01,ou=contacts
+DN on LDAP server = uid=supplier01,ou=contacts,dc=partners,dc=example
 ```
 
-DN tương đối **có thể trông giống nhau** giữa hai nguồn nhưng không đại diện cùng một entry. Nếu user chuyển nguyên một DN tương đối của STAFF sang PARTNER template, ứng dụng có thể truy cập một entry khác cùng tên ở directory đối tác. Do đó, dịch vụ phải **quy định nguồn và DN cùng nhau**.
+Relative DNs **can look identical** across two sources yet represent completely different entries. If code passes a STAFF relative DN directly to the PARTNER template, the application may access an unrelated entry with the same name in the partner directory. Therefore, services must **couple the source and DN together**.
 
-### 4.2. Không hardcode bind password, không tắt kiểm tra TLS
+### 4.2. Never Hardcode Bind Passwords, Never Disable TLS Verification
 
-Không cấu hình:
+Never write:
 
 ```java
-source.setPassword("admin123"); // KHÔNG NÊN
+source.setPassword("admin123"); // DO NOT DO THIS
 ```
 
-Không dùng trust-all SSL socket factory hoặc hostname verifier luôn trả true. Kết nối directory có thể chứa username, DN, group membership và thông tin nhạy cảm; nếu server giả mạo được chấp nhận, cả credential service account lẫn dữ liệu có thể bị lộ.
+Never use a trust-all SSL socket factory or a hostname verifier that always returns true. Directory connections carry usernames, DNs, group memberships, and sensitive info; if an impostor server is accepted, both service account credentials and data can be compromised.
 
-## 5. Tạo hai LdapTemplate với @Qualifier
+## 5. Creating Two LdapTemplate Beans with @Qualifier
 
-`LdapTemplate` bọc JNDI và chịu trách nhiệm truy vấn, mapping kết quả, đóng `DirContext`, dịch ngoại lệ. Một template gắn với một `ContextSource` cụ thể. Đặt tên bean rõ ràng:
+`LdapTemplate` wraps JNDI and handles querying, result mapping, closing `DirContext`, and exception translation. Each template binds to a specific `ContextSource`. Name the beans clearly:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -274,7 +274,7 @@ public class MultiDirectoryTemplateConfiguration {
 }
 ```
 
-Khi inject nhiều bean cùng kiểu, **bắt buộc chỉ rõ bean muốn dùng** nếu không có một lựa chọn duy nhất:
+When injecting multiple beans of the same type, **explicitly specify which bean to use** when there is no single unique candidate:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -292,36 +292,36 @@ public class StaffDirectoryService {
 }
 ```
 
-**Đừng dùng `@Primary` chỉ để làm lỗi `NoUniqueBeanDefinitionException` biến mất**, vì code inject không chỉ định nguồn có thể âm thầm truy vấn thư mục “primary” dù nghiệp vụ cần PARTNER. `@Primary` có thể hữu ích cho một default được tài liệu hóa, nhưng với tác vụ liên quan danh tính và quyền, **`@Qualifier` rõ ràng thường an toàn hơn**.
+**Do not add `@Primary` just to make `NoUniqueBeanDefinitionException` disappear**, because injection sites that omit a qualifier might silently query the "primary" directory when business logic intended PARTNER. `@Primary` can make sense for a documented default, yet for identity and permission workflows, **explicit `@Qualifier` is generally safer**.
 
-### 5.1. Giới hạn của LdapTemplate
+### 5.1. LdapTemplate Limits
 
-Hai bean ở trên có:
+The two beans above set:
 
-| Thiết lập | STAFF | PARTNER | Ý nghĩa |
+| Setting | STAFF | PARTNER | Meaning |
 | --- | ---: | ---: | --- |
-| `setDefaultTimeLimit` | 3.000 ms | 5.000 ms | Giới hạn thời gian search theo Spring/JNDI |
-| `setDefaultCountLimit` | 200 | 100 | Giới hạn số entry trả về |
-| `setIgnoreSizeLimitExceededException` | `false` | `false` | Cố gắng phát hiện size-limit error thay vì mặc định bỏ qua |
+| `setDefaultTimeLimit` | 3,000 ms | 5,000 ms | Spring/JNDI search time limit |
+| `setDefaultCountLimit` | 200 | 100 | Maximum returned entries |
+| `setIgnoreSizeLimitExceededException` | `false` | `false` | Surface size-limit errors instead of ignoring them by default |
 
-Những giới hạn này là **giá trị minh họa**, không phải khuyến nghị cố định cho production. Cần phân biệt **search time limit** với `java.naming.ldap.read.timeout` và `java.naming.ldap.connect.timeout`.
+These limits are **illustrative values**, not fixed production recommendations. Distinguish **search time limit** from `java.naming.ldap.read.timeout` and `java.naming.ldap.connect.timeout`.
 
-Theo Javadoc `LdapTemplate`, mặc định `ignoreSizeLimitExceededException=true`. Nếu truy vấn cần **tập kết quả đầy đủ** (đồng bộ người dùng, tính membership đầy đủ), bỏ qua exception có thể làm service hiểu nhầm dữ liệu cắt cụt là hoàn chỉnh. Đặt `false` giúp phát hiện nhiều trường hợp nhưng **không bảo đảm mọi server đều báo lỗi khi chạm đúng số lượng giới hạn**; cần phân trang/kiểm tra hợp đồng dữ liệu.
+Per `LdapTemplate`'s Javadoc, `ignoreSizeLimitExceededException=true` is the default. If a query requires a **complete result set** (user sync, full membership calculation), ignoring the exception can cause the service to mistake truncated data for complete data. Setting `false` catches many cases, though **it does not guarantee every server reports an error right at the exact limit**; implement paging and data contract checks as needed.
 
-### 5.2. Không thay đổi template singleton theo từng request
+### 5.2. Never Mutate a Singleton Template Per Request
 
-Không nên:
+Do not do this:
 
 ```java
-// RỦI RO: thay cấu hình bean chia sẻ cho mọi thread/request.
+// RISK: mutates shared bean configuration across all threads/requests.
 staffLdap.setDefaultTimeLimit(request.getTimeoutMs());
 ```
 
-Các `LdapTemplate` được khai báo làm bean singleton. Với timeout/limit tùy use case, dùng `LdapQueryBuilder.query().countLimit(...).timeLimit(...)` ở **từng truy vấn**, hoặc tách template chính sách khác nhau nếu hợp lý.
+`LdapTemplate` beans are declared as singletons. For per-use-case timeouts or limits, pass `LdapQueryBuilder.query().countLimit(...).timeLimit(...)` on **individual queries**, or separate templates by policy when appropriate.
 
-## 6. Dùng hai LdapTemplate trong application service
+## 6. Using Two LdapTemplate Beans in an Application Service
 
-Ứng dụng có thể truy vấn STAFF và PARTNER nhưng phải chọn rõ nguồn:
+An application can query both STAFF and PARTNER while explicitly picking the source:
 
 ```java
 import java.util.List;
@@ -376,31 +376,31 @@ public class DirectoryLookupService {
 }
 ```
 
-**Trong hai hàm, nguồn LDAP khác nhau là quyết định tường minh của service**; không dùng URL do client truyền để tạo context động hay suy ra nguồn từ việc một truy vấn ở nguồn đầu không có kết quả.
+**In both methods, choosing the LDAP source is an explicit decision by the service**; never build dynamic contexts from a client-supplied URL or infer the source because a query on the first source returned nothing.
 
-Giá trị `uid` từ client được đưa vào `.where("uid").is(uid)`, tránh việc ghép filter bằng chuỗi. DN và LDAP filter có **quy tắc escape khác nhau**; khi cần tạo DN từ input, dùng `LdapNameBuilder.add(type, value)`.
+Client `uid` values are passed to `.where("uid").is(uid)`, avoiding string-concatenated filters. DNs and LDAP filters follow **different escaping rules**; when constructing DNs from input, use `LdapNameBuilder.add(type, value)`.
 
-### 6.1. Khi cần tổng hợp hai nguồn
+### 6.1. When Combining Both Sources Is Needed
 
-Giả sử API nghiệp vụ muốn hiển thị cả nhân viên và đối tác. Có thể gọi hai phương thức rồi tạo các DTO mang **source identifier**:
+Suppose a business API needs to show both staff and partners. You can call both methods and construct DTOs carrying a **source identifier**:
 
 ```text
 DirectoryPerson {
   source: STAFF | PARTNER
-  fullDn: (DN từ directory tương ứng)
+  fullDn: (DN from the corresponding directory)
   displayName: ...
 }
 ```
 
-Không chỉ gộp kết quả bằng `uid`: `uid=lan` trên STAFF và `uid=lan` trên PARTNER **không bắt buộc là cùng người**. Khi hợp nhất danh tính, phải có **quy tắc liên kết định danh** được phê duyệt, không tự ghép theo tên/email có thể thay đổi.
+Never merge results solely by `uid`: `uid=lan` in STAFF and `uid=lan` in PARTNER **are not guaranteed to be the same person**. When correlating identities, rely on an approved **identity-linking rule**, never ad-hoc matching on mutable names or emails.
 
-## 7. Gắn từng nhóm Spring Data LDAP repository với đúng template
+## 7. Binding Each Spring Data LDAP Repository Group to Its Template
 
-Điểm then chốt của cấu hình nhiều nguồn là **`ldapTemplateRef`** trong annotation `@EnableLdapRepositories`. Mặc định, Spring Data LDAP tìm bean tên **`ldapTemplate`**; nếu template của bạn có tên khác, cần chỉ định tên thật.
+The key to multi-source configuration is **`ldapTemplateRef`** on `@EnableLdapRepositories`. By default, Spring Data LDAP looks for a bean named **`ldapTemplate`**; if your templates have custom names, you must specify the actual bean name.
 
-### 7.1. Tách package repository
+### 7.1. Separating Repository Packages
 
-Cấu trúc **minh họa** (chỉ là hướng dẫn tổ chức mã nguồn, không phải các file được tạo trong tác vụ này):
+**Illustrative** layout (source organization guide only, not files created in this task):
 
 ```text
 com.acme.directory
@@ -421,9 +421,9 @@ com.acme.directory
         └── PartnerContactRepository.java
 ```
 
-Như vậy, hai lần quét repository **không chồng package** và không đăng ký trùng cùng một interface.
+This ensures the two repository scans **do not overlap packages** and never register the same interface twice.
 
-### 7.2. Java Config cho STAFF repository
+### 7.2. Java Config for the STAFF Repository
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -437,7 +437,7 @@ public class StaffRepositoryConfiguration {
 }
 ```
 
-### 7.3. Java Config cho PARTNER repository
+### 7.3. Java Config for the PARTNER Repository
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -451,19 +451,19 @@ public class PartnerRepositoryConfiguration {
 }
 ```
 
-Trong cách này:
+With this setup:
 
-- `StaffPersonRepository` được phát hiện trong package STAFF và liên kết với `staffLdapTemplate`.
-- `PartnerContactRepository` được phát hiện trong package PARTNER và liên kết với `partnerLdapTemplate`.
-- Hai template được tạo từ hai `ContextSource` đã chỉ định.
-- Bean `ldapTemplate` mặc định **không phải tên bắt buộc** nếu các cấu hình repo đã đặt `ldapTemplateRef` đúng.
-- Nếu bỏ `ldapTemplateRef`, các repository đó có thể cố tìm bean tên `ldapTemplate` hoặc báo lỗi startup, tùy context.
+- `StaffPersonRepository` is discovered in the STAFF package and bound to `staffLdapTemplate`.
+- `PartnerContactRepository` is discovered in the PARTNER package and bound to `partnerLdapTemplate`.
+- Both templates are backed by their designated `ContextSource` beans.
+- A default `ldapTemplate` bean **is not required** once all repository configurations specify `ldapTemplateRef` properly.
+- If `ldapTemplateRef` is omitted, those repositories may try looking for a bean named `ldapTemplate` or fail at startup, depending on the context.
 
-`@EnableLdapRepositories` không phải một annotation trên entity hoặc method: nó **bật quét các interface repository trong package** được cấu hình. Đừng dùng `basePackages="com.acme.directory"` ở cả hai config: package chồng lấp có thể tạo bean trùng hoặc gắn sai template.
+`@EnableLdapRepositories` is not an entity or method annotation: it **enables scanning for repository interfaces in the configured packages**. Do not set `basePackages="com.acme.directory"` in both configurations: overlapping packages can create duplicate beans or bind repositories to the wrong template.
 
-### 7.4. Entity và repository dùng ODM của Spring LDAP
+### 7.4. Entities and Repositories Using Spring LDAP ODM
 
-Entity STAFF:
+STAFF entity:
 
 ```java
 package com.acme.directory.staff.model;
@@ -492,11 +492,11 @@ public class StaffPerson {
     private String surname;
 
     public StaffPerson() {}
-    // Getter và setter còn lại theo quy ước project.
+    // Remaining getters and setters per project convention.
 }
 ```
 
-Repository STAFF:
+STAFF repository:
 
 ```java
 package com.acme.directory.staff.repository;
@@ -511,43 +511,43 @@ public interface StaffPersonRepository
 }
 ```
 
-Một entity PARTNER tương tự nhưng với `@Entry(base = "ou=contacts", ...)` và repository trong package PARTNER. Các entity thực tế phải phù hợp **schema** của từng server: AD/389 DS/OpenLDAP có thể không chia sẻ cùng objectClass/attribute.
+The PARTNER entity looks similar, using `@Entry(base = "ou=contacts", ...)` and placing its repository in the PARTNER package. Actual entities must match each server's **schema**: AD, 389 DS, and OpenLDAP may not share the exact same objectClasses or attributes.
 
-**`@Id Name dn` là DN của entry**, không phải UUID hoặc số tự tăng. Nhiều directory có thể chứa cùng RDN dưới những base khác nhau. Cần bảo đảm DN do ODM tính ra và `@Entry.base` nhất quán với `ContextSource.base` của **nguồn tương ứng**.
+**`@Id Name dn` is the entry's DN**, not a UUID or auto-incrementing number. Different directories can hold identical RDNs under different bases. Ensure the DN computed by ODM and `@Entry.base` align with the `ContextSource.base` of the **corresponding source**.
 
-### 7.5. Điều cần biết về repository
+### 7.5. What to Know About Repositories
 
-Spring Data LDAP repository:
+Spring Data LDAP repositories:
 
-- Dùng ODM annotations của Spring LDAP (`@Entry`, `@Id`, `@Attribute`, `@DnAttribute`), không thay bằng annotation ID của JPA.
-- Có các thao tác CRUD và derived queries dựa trên attribute.
-- Không tạo schema, OU, user hoặc index của LDAP server từ entity Java.
-- Theo tài liệu hiện hành, **không hỗ trợ paging/sorting theo API repository** như một số loại database khác; để nhận nhiều kết quả LDAP theo trang, dùng `LdapTemplate` và controls phù hợp với server.
+- Use Spring LDAP ODM annotations (`@Entry`, `@Id`, `@Attribute`, `@DnAttribute`); do not substitute JPA ID annotations.
+- Support CRUD operations and attribute-derived queries.
+- Do not create LDAP server schemas, OUs, users, or indexes from Java entities.
+- Per current documentation, **do not support repository-API paging/sorting** as some other datastores do; to retrieve paged LDAP results, use `LdapTemplate` with server-supported controls.
 
-Nếu một directory cần kiểm soát filter, projection attribute, server control hoặc phân trang đặc thù, việc dùng `LdapTemplate` thủ công **không mâu thuẫn** với sử dụng repository ở những use case đơn giản.
+If one directory needs fine-grained control over filters, attribute projections, server controls, or specialized paging, using `LdapTemplate` manually **does not conflict** with using repositories for simpler use cases.
 
-## 8. Cấu hình tùy chọn riêng cho từng nguồn
+## 8. Configuring Custom Options Per Source
 
-Với hai `LdapContextSource` và `LdapTemplate` riêng, mỗi nguồn có thể sử dụng một chính sách khác nhau. Tuy nhiên, những tùy chọn đó tác động lên **hành vi LDAP**, không thay đổi yêu cầu bảo mật hoặc ngữ nghĩa của server.
+With two separate `LdapContextSource` and `LdapTemplate` beans, each source can enforce a different policy. Still, these options only shape **client-side LDAP behavior**—they do not alter server security requirements or semantics.
 
-| Tùy chọn | Cấp cấu hình | Dùng để làm gì |
+| Option | Configuration Level | Purpose |
 | --- | --- | --- |
-| URL / URLs | `ContextSource` | Chọn endpoint hoặc replica cùng nguồn logic |
-| `setBase(...)` | `ContextSource` | Gốc DN cho các thao tác tương đối |
-| `setUserDn/setPassword` | `ContextSource` | Principal service account |
-| `setReferral(...)` | `ContextSource` | Policy xử lý referral |
-| `setAuthenticationStrategy(...)` | `ContextSource` | Bind mechanism/StartTLS theo nhu cầu |
-| `setBaseEnvironmentProperties(...)` | `ContextSource` | JNDI properties: timeout, binary attributes, factory... |
-| `setDefaultCountLimit(...)` | `LdapTemplate` | Giới hạn entry mặc định |
-| `setDefaultTimeLimit(...)` | `LdapTemplate` | Giới hạn thời gian search (ms) |
-| `setDefaultSearchScope(...)` | `LdapTemplate` | OBJECT/ONELEVEL/SUBTREE mặc định |
-| `setIgnoreSizeLimitExceededException(...)` | `LdapTemplate` | Chính sách xử lý size-limit exception |
-| `setIgnorePartialResultException(...)` | `LdapTemplate` | Chính sách với `PartialResultException` liên quan referral, không phải mọi lỗi |
-| `ldapTemplateRef` | `@EnableLdapRepositories` | Chọn template chính xác cho package repositories |
+| URL / URLs | `ContextSource` | Choose endpoint or replicas for one logical source |
+| `setBase(...)` | `ContextSource` | Root DN for relative operations |
+| `setUserDn/setPassword` | `ContextSource` | Service account principal |
+| `setReferral(...)` | `ContextSource` | Referral handling policy |
+| `setAuthenticationStrategy(...)` | `ContextSource` | Bind mechanism / StartTLS as needed |
+| `setBaseEnvironmentProperties(...)` | `ContextSource` | JNDI properties: timeouts, binary attributes, factory, etc. |
+| `setDefaultCountLimit(...)` | `LdapTemplate` | Default entry count limit |
+| `setDefaultTimeLimit(...)` | `LdapTemplate` | Search time limit (ms) |
+| `setDefaultSearchScope(...)` | `LdapTemplate` | Default OBJECT/ONELEVEL/SUBTREE scope |
+| `setIgnoreSizeLimitExceededException(...)` | `LdapTemplate` | Policy for handling size-limit exceptions |
+| `setIgnorePartialResultException(...)` | `LdapTemplate` | Policy for referral-related `PartialResultException`, not all errors |
+| `ldapTemplateRef` | `@EnableLdapRepositories` | Select the exact template for a repository package |
 
-### 8.1. JNDI connect/read timeout
+### 8.1. JNDI Connect/Read Timeouts
 
-Trong ví dụ bean:
+In the bean example:
 
 ```java
 source.setBaseEnvironmentProperties(Map.of(
@@ -555,9 +555,9 @@ source.setBaseEnvironmentProperties(Map.of(
         "java.naming.ldap.read.timeout", "5000"));
 ```
 
-Giá trị là **chuỗi biểu diễn milliseconds** đối với JNDI LDAP provider của JDK. Connect timeout liên quan mở kết nối; read timeout liên quan chờ dữ liệu trên kết nối. **Cả hai khác với search time limit của `LdapTemplate`** và deadline HTTP.
+Values are **strings representing milliseconds** for the JDK's JNDI LDAP provider. Connect timeout governs opening the connection; read timeout governs waiting for data over the connection. **Both differ from `LdapTemplate`'s search time limit** and HTTP deadlines.
 
-Khi thiết kế SLA, phân rã:
+When designing SLAs, break down latency:
 
 ```text
 HTTP deadline
@@ -567,9 +567,9 @@ HTTP deadline
 └── ODM / response mapping
 ```
 
-Thời gian timeout không nhất thiết cộng đơn giản; nhiều operation LDAP cùng chạy trong một request và mỗi operation có thể có giới hạn riêng. Hãy đặt chính sách tổng thời gian ở tầng ứng dụng.
+Timeouts do not simply add linearly; multiple LDAP operations may run within a single request, each with its own limit. Enforce overall time budgets at the application layer.
 
-### 8.2. Search scope và count/time limit
+### 8.2. Search Scope and Count/Time Limits
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -580,13 +580,13 @@ template.setDefaultCountLimit(100);
 template.setDefaultTimeLimit(2_000);
 ```
 
-Đây là **ví dụ cấu hình template riêng**, không phải lệnh cần chèn thêm vào mọi bean. Với subtree có nhiều lớp OU, `ONELEVEL` chỉ tìm entry con trực tiếp và có thể **bỏ sót** người ở OU sâu hơn; chọn scope theo cấu trúc thật.
+This is a **sample template configuration snippet**, not something to insert into every bean blindly. With nested OUs in a subtree, `ONELEVEL` searches only direct children and may **miss** users in deeper OUs; pick scope according to the actual tree layout.
 
-Thời gian `2_000` là **2.000 ms** ở Spring LDAP/JNDI. LDAP protocol biểu diễn time limit theo giây, nên mức chính xác tùy provider/server. Cấu hình `0` ở template nghĩa là không đặt giới hạn mặc định **phía client**, không vượt được server administrative cap.
+`2_000` means **2,000 ms** in Spring LDAP/JNDI. The LDAP protocol expresses time limits in seconds, so actual granularity depends on the provider/server. Setting `0` on the template disables the **client-side** default limit, yet cannot override server administrative caps.
 
-### 8.3. Binary attributes riêng cho một nguồn
+### 8.3. Binary Attributes Specific to One Source
 
-Một số server (đặc biệt Active Directory hoặc schema tùy chỉnh) có attribute binary cần được JNDI nhận diện:
+Some servers (especially Active Directory or custom schemas) have binary attributes that JNDI must treat as binary:
 
 ```java
 source.setBaseEnvironmentProperties(Map.of(
@@ -595,24 +595,24 @@ source.setBaseEnvironmentProperties(Map.of(
         "java.naming.ldap.attributes.binary", "objectGUID customBlob"));
 ```
 
-Ví dụ này chỉ phù hợp nếu **schema của nguồn đó thực sự có `objectGUID` hoặc `customBlob` dạng binary**. Không thêm các tên này vào mọi directory một cách máy móc. Lúc đọc, kiểm tra `byte[]`; không chuyển nhị phân sang `String` tùy ý. Với entity ODM, `@Attribute(type = Attribute.Type.BINARY)` còn chỉ định kiểu mapping ở tầng ODM, là vấn đề **khác với** JNDI provider.
+This applies only if **that source's schema actually contains `objectGUID` or `customBlob` as binary**. Do not copy these names blindly to every directory. When reading, inspect `byte[]` instead of converting binary values to `String` arbitrarily. In ODM entities, `@Attribute(type = Attribute.Type.BINARY)` also specifies ODM-level mapping, which is **distinct from** the JNDI provider setting.
 
-## 9. LDAPS, StartTLS và referral policy
+## 9. LDAPS, StartTLS, and Referral Policy
 
-### 9.1. LDAPS cho từng nguồn
+### 9.1. LDAPS Per Source
 
-Ví dụ bài học sử dụng:
+The lesson example uses:
 
 ```text
 ldaps://staff-ldap.example.org:636
 ldaps://partner-ldap.example.org:636
 ```
 
-Mỗi hostname phải có chứng chỉ hợp lệ, được JVM/client tin cậy và xác minh đúng tên. Khi mỗi directory dùng CA khác nhau, cần thiết kế truststore/SSLContext hoặc factory thích hợp theo khả năng của JNDI/provider. Không sử dụng “trust all certificates”, không tắt hostname verification. Secret bind nên được quản lý tách rời source code.
+Each hostname must present a valid certificate trusted by the JVM/client with matching name verification. When each directory uses a different CA, design appropriate truststores/SSLContexts or socket factories according to JNDI/provider capabilities. Never use "trust all certificates" or disable hostname verification. Bind secrets must stay outside source code.
 
-### 9.2. StartTLS là một lựa chọn khác
+### 9.2. StartTLS as an Alternative
 
-Nếu server yêu cầu StartTLS thay vì LDAPS, Spring LDAP có cơ chế `DirContextAuthenticationStrategy`. Ví dụ:
+If a server requires StartTLS instead of LDAPS, Spring LDAP provides `DirContextAuthenticationStrategy`. Example:
 
 ```java
 import org.springframework.ldap.core.support.DefaultTlsDirContextAuthenticationStrategy;
@@ -627,32 +627,32 @@ source.setAuthenticationStrategy(
         new DefaultTlsDirContextAuthenticationStrategy());
 ```
 
-Ví dụ có ý định **nâng cấp kết nối sang TLS trước khi simple bind** theo chiến lược của Spring LDAP. Nó chưa bao gồm cấu hình truststore/secret thực tế, và không tự bảo đảm tương thích với mọi server. Cần verify certificate/hostname theo chính sách và thử với sản phẩm LDAP cụ thể.
+This example aims to **upgrade the connection to TLS before performing simple bind** via Spring LDAP's strategy. It omits real truststore/secret setup and does not guarantee compatibility with every server. Verify certificates/hostnames per policy and test against the target LDAP product.
 
-Đừng bật native JNDI pooling `setPooled(true)` tùy tiện khi dùng TLS; tài liệu Spring LDAP cảnh báo native pooling **không hoạt động đúng với cấu hình TLS** và thiếu cơ chế validation phong phú. Nếu thật sự cần pool, nghiên cứu Spring LDAP `PoolingContextSource` và cấu hình phù hợp.
+Do not casually enable native JNDI pooling (`setPooled(true)`) with TLS; Spring LDAP documentation warns that native pooling **does not work properly with TLS configurations** and lacks rich validation. If pooling is genuinely required, evaluate Spring LDAP's `PoolingContextSource` and configure it carefully.
 
-### 9.3. Referral không phải automatic cross-directory routing
+### 9.3. Referrals Are Not Automatic Cross-Directory Routing
 
-`setReferral("ignore")`, `"follow"` hoặc `"throw"` quyết định cách JNDI xử lý referral tùy khả năng của provider. Với `follow`, client có thể được yêu cầu tiếp tục truy vấn tới **đích khác**. Điều này ảnh hưởng:
+`setReferral("ignore")`, `"follow"`, or `"throw"` controls how JNDI handles referrals depending on provider support. With `follow`, the client may be instructed to continue querying a **different target server**. This affects:
 
-- Quyền truy cập và credential có được/được phép sử dụng tại đích hay không.
-- Phạm vi dữ liệu mà người dùng nghiệp vụ được phép đọc.
-- Số hop và vòng referral.
-- Timeout, TLS, truststore và thông tin ghi log ở server khác.
+- Whether access permissions and credentials are valid/allowed on the target.
+- What data scope the business user is permitted to read.
+- Hop counts and referral loops.
+- Timeouts, TLS, truststores, and logging on external servers.
 
-**Không dùng referral làm cách thay thế cho việc chọn STAFF/PARTNER rõ ràng trong service**. Với nhiều directory độc lập, hãy xác định tuyến truy vấn trong ứng dụng và áp dụng authorization phù hợp.
+**Never use referrals as a substitute for explicit STAFF/PARTNER selection in services.** With multiple independent directories, route queries explicitly in the application and enforce proper authorization.
 
-## 10. Connection pool: tách theo nguồn và principal
+## 10. Connection Pools: Separating by Source and Principal
 
-Tạo hai `ContextSource` cũng giúp mỗi nguồn có pool policy riêng. Nhưng cần phân biệt:
+Creating two `ContextSource` beans also gives each source its own pooling policy. Keep the options distinct:
 
-| Loại | Đặc điểm | Cảnh báo |
+| Type | Characteristics | Warning |
 | --- | --- | --- |
-| Native JNDI pooling qua `setPooled(true)` | Cấu hình pool ở cấp JVM và provider | Hạn chế validation, không phù hợp một số cấu hình TLS |
-| Spring LDAP `PoolingContextSource` | Bọc một context source bằng pool quản lý riêng | Cần chọn pool sizing, validation và đóng context đúng |
-| Không pooling | Mỗi operation có thể tạo context/kết nối mới | Đơn giản, có thể đủ cho traffic thấp |
+| Native JNDI pooling via `setPooled(true)` | JVM/provider-level pooling | Limited validation; incompatible with some TLS setups |
+| Spring LDAP `PoolingContextSource` | Wraps a context source with managed pooling | Requires proper pool sizing, validation, and context closing |
+| No pooling | Each operation may create a new context/connection | Simple; often adequate for low traffic |
 
-Nếu sử dụng `PoolingContextSource`:
+If using `PoolingContextSource`:
 
 ```text
 staffLdapTemplate
@@ -664,78 +664,78 @@ partnerLdapTemplate
          └── partnerLdapContextSource
 ```
 
-**Không dùng chung một pool giữa hai directory** có bind credential, URL hoặc base khác nhau. Một pool dành cho service account cố định **khác** với pool các context xác thực riêng từng người dùng.
+**Never share one pool between two directories** with different bind credentials, URLs, or bases. A pool for a fixed service account **differs** from per-user authentication contexts.
 
-Spring LDAP cảnh báo rằng `PoolingContextSource` giả định các context read-only/read-write trong pool có **môi trường xác thực ổn định**. Nếu bọc một `ContextSource` dùng `AuthenticationSource` thay principal theo request, context đã mượn có thể được tái sử dụng với credential của request khác. Đây là **rủi ro bảo mật**. Các luồng LDAP bind của Spring Security nên dùng cấu hình xác thực riêng và không tùy tiện ghép vào pool dùng chung.
+Spring LDAP warns that `PoolingContextSource` assumes pooled read-only/read-write contexts have a **consistent authentication environment**. Wrapping a `ContextSource` whose `AuthenticationSource` swaps principals per request can cause a borrowed context to be reused with another request's credentials—a **security vulnerability**. Spring Security LDAP bind flows should use separate authentication configuration and never be mixed into a shared pool.
 
-## 11. Hai nguồn không tạo một transaction LDAP chung
+## 11. Two Sources Do Not Form One Shared LDAP Transaction
 
-Một service có thể làm:
+A service might execute:
 
 ```text
-1. Add person vào STAFF
-2. Add linked contact vào PARTNER
-3. Trả kết quả HTTP
+1. Add person to STAFF
+2. Add linked contact to PARTNER
+3. Return HTTP response
 ```
 
-Nếu bước 1 thành công nhưng bước 2 lỗi, **hai directory không có transaction phân tán mặc định** chỉ vì code nằm trong một method Java có `@Transactional`. Spring Data LDAP cũng không tự tạo XA transaction chung cho nhiều LDAP server.
+If step 1 succeeds and step 2 fails, **the two directories do not have distributed transactions by default** merely because the Java method carries `@Transactional`. Nor does Spring Data LDAP create an XA transaction spanning multiple LDAP servers.
 
-Giải pháp cần xét nghiệp vụ:
+Handle this at the business layer:
 
-- **Chỉ đọc:** xác định partial failures, có cho phép trả dữ liệu từ một nguồn không, có ghi rõ nguồn hay không.
-- **Ghi hai nguồn:** dùng workflow có idempotency, retry có kiểm soát, đối soát và compensation nếu cần.
-- **Đồng bộ danh tính:** xác định source of truth, mapping identity, độ trễ replication và trường hợp dữ liệu lệch.
-- **Đổi DN:** không giả định Modify DN của STAFF tự cập nhật group/manager reference ở PARTNER.
-- **Audit:** ghi sự kiện rõ nguồn và trạng thái; không chứa credential hoặc dữ liệu người dùng không được phép.
+- **Read-only:** define partial-failure semantics—whether returning data from one source is allowed and whether the source is indicated.
+- **Dual writes:** use workflows with idempotency, controlled retries, reconciliation, and compensation if needed.
+- **Identity sync:** define the source of truth, identity mapping, replication lag, and drift handling.
+- **DN renames:** never assume renaming a DN in STAFF updates group/manager references in PARTNER.
+- **Auditing:** log events with explicit source and status, omitting credentials or unauthorized user data.
 
-Chỉ thực hiện cross-directory write nếu service có **quyền phù hợp tại từng nguồn** và luồng nghiệp vụ thực sự yêu cầu.
+Perform cross-directory writes only when the service holds **appropriate permissions on each source** and the business workflow truly requires it.
 
-## 12. Quan sát và log cho cấu hình nhiều directory
+## 12. Observability and Logging for Multi-Directory Setups
 
-Khi có lỗi, thông báo “LDAP connection failed” là quá mơ hồ. Cần biết **nguồn logic** nào gặp vấn đề mà không để lộ bí mật.
+When an error occurs, a message like "LDAP connection failed" is too vague. You need to know which **logical source** failed without leaking secrets.
 
-Ví dụ log ở mức service:
+Service-level logging example:
 
 ```text
 traceId=... directory=staff operation=search result=success latencyMs=25
 traceId=... directory=partner operation=search result=timeout latencyMs=5012
 ```
 
-Nên dùng các tag có tập giá trị hữu hạn:
+Use bounded-cardinality tags:
 
-- `directory=staff/partner` (logical name, không phải full URL nếu URL nhạy cảm).
+- `directory=staff/partner` (logical name, not full URL if URLs are sensitive).
 - `operation=search/lookup/modify`.
 - `result=success/timeout/access-denied/not-found/error`.
-- `branch=people/contacts` nếu đã được allowlist.
-- `durationMs` hoặc histogram latency phù hợp.
+- `branch=people/contacts` if allowlisted.
+- `durationMs` or an appropriate latency histogram.
 
-**Không** đưa bind DN/password, LDAP filter chứa PII, danh sách group membership hoặc full DN vào metric tags. Với Micrometer Observation/Spring LDAP phiên bản hỗ trợ, có thể instrument từng `ContextSource` và cần xác minh không bọc hai lần. Một trace ID liên kết HTTP request với LDAP client operation nhưng không tự truyền vào LDAP server qua giao thức RFC 4511.
+**Do not** place bind DNs/passwords, PII-containing LDAP filters, group membership lists, or full DNs into metric tags. With Micrometer Observation in supported Spring LDAP versions, you can instrument each `ContextSource` while ensuring you do not double-wrap it. A trace ID correlates HTTP requests with LDAP client operations, though it is not propagated into the LDAP server via RFC 4511.
 
-## 13. Lỗi thường gặp trong cấu hình nhiều nguồn
+## 13. Common Mistakes in Multi-Source Configurations
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | How to Resolve |
 | --- | --- | --- |
-| `NoUniqueBeanDefinitionException` khi inject `LdapTemplate` | Có nhiều bean cùng kiểu, không dùng qualifier | Dùng `@Qualifier("staffLdapTemplate")` hoặc bean name rõ |
-| Repository cố tìm bean `ldapTemplate` | Bỏ `ldapTemplateRef` | Đặt đúng ref trong `@EnableLdapRepositories` |
-| Repository bị đăng ký trùng | Hai cấu hình scan cùng package hoặc Boot auto-scan thêm | Tách package, xem `spring.data.ldap.repositories.enabled` |
-| Repository STAFF đọc sang PARTNER | Nhầm `ldapTemplateRef` hoặc dùng service sai template | Integration test truy vấn cross-source, rà soát wiring |
-| `NameNotFoundException` dù entry có thật | Base DN sai hoặc truyền full DN vào nơi yêu cầu relative DN | Kiểm tra `ContextSource.base`, `@Entry.base` và DN |
-| LDAP bind thất bại | Bind DN/password nhầm nguồn, account khóa hoặc ACL | Kiểm tra credential theo nguồn, không log password |
-| Kết nối LDAPS lỗi TLS | Cert, hostname, truststore hoặc server config sai | Sửa trust chain/hostname validation; không trust-all |
-| Search chậm ở nguồn PARTNER | Index/filter khác STAFF; scope quá rộng | Đo và tối ưu riêng directory PARTNER |
-| Đổi một timeout làm cả hai nguồn thay đổi | Dùng template chung hoặc mutable singleton | Mỗi nguồn có template riêng; limit theo query |
-| Kết quả bị cắt mà service không biết | Size limit và mặc định ignore exception | Xem chính sách completeness/paging |
-| `PartialResultException` khi theo referral | Policy referral không phù hợp directory | Xem referral handling, ACL/TLS và mục đích |
-| Pool chứa credential không đúng | Pool bọc AuthenticationSource động | Không pool context xác thực nhiều người kiểu đó |
-| Dữ liệu đồng bộ một nửa | Hai LDAP server không có transaction chung | Thiết kế idempotency/reconciliation |
-| Service chạy tốt ở dev nhưng fail ở prod | CA, DNS, secret, firewall, schema và ACL khác | Test riêng từng môi trường và server |
-| Có hai URL trong `setUrls` nhưng trả kết quả kỳ lạ | URL thuộc hai directory không cùng dữ liệu logic | Tách thành hai `ContextSource` |
+| `NoUniqueBeanDefinitionException` when injecting `LdapTemplate` | Multiple beans of same type without qualifier | Add `@Qualifier("staffLdapTemplate")` or explicit bean name |
+| Repository looks for bean `ldapTemplate` | Omitted `ldapTemplateRef` | Set the right ref in `@EnableLdapRepositories` |
+| Repository registered twice | Two configs scan the same package or Boot auto-scans too | Separate packages; check `spring.data.ldap.repositories.enabled` |
+| STAFF repository reads PARTNER | Swapped `ldapTemplateRef` or service uses wrong template | Write cross-source integration tests and review wiring |
+| `NameNotFoundException` despite entry existing | Wrong base DN or full DN passed where relative DN is expected | Check `ContextSource.base`, `@Entry.base`, and DN |
+| LDAP bind fails | Wrong source bind DN/password, locked account, or ACL | Verify credentials per source without logging passwords |
+| LDAPS connection TLS error | Wrong cert, hostname, truststore, or server config | Fix trust chain/hostname validation; never trust-all |
+| Slow search on PARTNER | Indexes/filters differ from STAFF; scope too broad | Measure and tune PARTNER directory separately |
+| Changing one timeout affects both sources | Shared template or mutated singleton | Use separate templates per source; set limits per query |
+| Truncated results unnoticed by service | Size limit and default ignore-exception flag | Review completeness policy and paging |
+| `PartialResultException` following referrals | Referral policy mismatches directory | Review referral handling, ACLs/TLS, and intent |
+| Pool holds wrong credentials | Pool wraps dynamic AuthenticationSource | Do not pool multi-user authentication contexts that way |
+| Partially synced data | Two LDAP servers have no shared transaction | Design idempotency and reconciliation |
+| Works in dev, fails in prod | CA, DNS, secrets, firewall, schema, and ACLs differ | Test per environment and target server |
+| Two URLs in `setUrls` return strange results | URLs belong to two directories with different logical data | Split into two `ContextSource` beans |
 
-## 14. Kiểm thử cấu hình để tránh nhầm nguồn
+## 14. Testing Configuration to Prevent Cross-Source Mix-Ups
 
-Nên dùng **hai LDAP server thử nghiệm độc lập**, có schema và naming context phù hợp. Không dùng hai OU trên **một** server rồi kết luận đã kiểm thử xong vấn đề nhiều server/credential.
+Use **two independent test LDAP servers** with matching schemas and naming contexts. Do not put two OUs on **one** server and assume you have tested multi-server/multi-credential isolation.
 
-### 14.1. Dữ liệu test đề xuất
+### 14.1. Recommended Test Data
 
 ```text
 STAFF test directory
@@ -751,22 +751,22 @@ dc=partners,dc=example
     └── uid=shared
 ```
 
-Entry `uid=shared` xuất hiện ở **cả hai nguồn** nhưng có `cn` khác nhau. Điều này giúp phát hiện cấu hình nào vô tình trỏ sang nhầm directory.
+Entry `uid=shared` exists in **both sources** but with different `cn` values. This makes it easy to catch configurations accidentally pointing at the wrong directory.
 
-### 14.2. Test cơ bản theo từng template
+### 14.2. Basic Tests Per Template
 
-1. Dùng `staffLdapTemplate` tìm `uid=lan` dưới `ou=people` → trả về đúng STAFF.
-2. Dùng `partnerLdapTemplate` tìm `uid=supplier01` dưới `ou=contacts` → trả về đúng PARTNER.
-3. Tìm `uid=shared` ở hai nguồn → kết quả khác nhau theo dữ liệu test, xác minh không chung context.
-4. Tìm `uid=lan` trong PARTNER nếu không có entry đó → không tự động fallback sang STAFF.
-5. Kiểm tra DN trả về có suffix tương ứng, không tự động nối lại base hai lần.
-6. Dùng service account STAFF để truy vấn PARTNER trực tiếp → chỉ chạy nếu policy/credential thật sự cho phép; không coi quyền được chia sẻ mặc định.
-7. Thử bind password sai, server không sẵn sàng, TLS cert không hợp lệ, time limit và size limit cho từng nguồn.
-8. Kiểm tra log chỉ có `directory=staff/partner` và mã lỗi, không tiết lộ password/PII.
+1. Use `staffLdapTemplate` to search `uid=lan` under `ou=people` → returns STAFF entry.
+2. Use `partnerLdapTemplate` to search `uid=supplier01` under `ou=contacts` → returns PARTNER entry.
+3. Search `uid=shared` in both sources → distinct test data returned, proving contexts are separate.
+4. Search `uid=lan` in PARTNER where it does not exist → does not fall back to STAFF.
+5. Verify returned DNs carry the right suffix without double-appending the base.
+6. Test querying PARTNER using the STAFF service account → runs only if policy/credentials intentionally permit it; never assume shared permissions by default.
+7. Test wrong bind password, unavailable server, invalid TLS cert, time limit, and size limit per source.
+8. Verify logs contain only `directory=staff/partner` and error codes, without leaking passwords/PII.
 
-### 14.3. Test wiring repository
+### 14.3. Repository Wiring Test
 
-Với repository đã cấu hình:
+With configured repositories:
 
 ```java
 import java.util.List;
@@ -782,45 +782,45 @@ class MultiDirectoryRepositoryTest {
     @Autowired
     PartnerContactRepository partnerRepository;
 
-    // Trong test thật, seed hai LDAP directory độc lập.
-    // Assert: staffRepository chỉ thấy STAFF;
-    //         partnerRepository chỉ thấy PARTNER;
-    //         uid=shared trả hai entity khác nhau theo nguồn.
+    // In a real test, seed two independent LDAP directories.
+    // Assert: staffRepository sees only STAFF;
+    //         partnerRepository sees only PARTNER;
+    //         uid=shared returns two distinct entities by source.
 }
 ```
 
-Đoạn code này là **khung kiểm thử**, không phải test hoàn chỉnh: cần khai báo class repository, mô hình entity, server test, dữ liệu seed và assertion. Không dùng test mock hoàn toàn để chứng minh wiring LDAP đã đúng. Để xác minh thực sự, nên có integration test khởi tạo hai LDAP server độc lập (ví dụ Testcontainers hoặc LDAP embedded phù hợp), nhận seed data và đóng server sau test.
+This snippet is a **test skeleton**, not a complete test: add the repository classes, entity models, test servers, seed data, and assertions. Do not rely solely on full mocks to prove LDAP wiring. To verify end-to-end, run integration tests launching two independent LDAP servers (e.g., via Testcontainers or appropriate embedded LDAP instances), seed them, and shut them down afterward.
 
-### 14.4. Test negative cho thao tác ghi
+### 14.4. Negative Tests for Write Operations
 
-Với account thử nghiệm có quyền ghi hạn chế:
+Using a test account with restricted write permissions:
 
-- Ghi một entry vào STAFF rồi xác minh PARTNER **không đổi**.
-- Cố ghi STAFF data qua PARTNER template → phải được policy/schema/base/ACL chặn hoặc test phát hiện sai nguồn ngay lập tức.
-- Thay đổi `uid=shared` ở STAFF và xác minh entry PARTNER cùng UID không bị ảnh hưởng.
-- Cho PARTNER LDAP server dừng giữa workflow hai nguồn; xác minh service không kết luận giao dịch đã thành công toàn bộ.
-- Test luồng rename/move và cập nhật tham chiếu DN; không giả định hai directory tự đồng bộ.
+- Write an entry to STAFF and verify PARTNER **is unchanged**.
+- Attempt to write STAFF data through the PARTNER template → must be blocked by policy/schema/base/ACL or caught immediately by tests.
+- Modify `uid=shared` in STAFF and verify the PARTNER entry with the same UID is unaffected.
+- Stop the PARTNER LDAP server mid-workflow; verify the service does not report full transaction success.
+- Test rename/move flows and DN reference updates; never assume the two directories sync automatically.
 
-**Tránh seed hoặc xóa dữ liệu thật trên production khi chạy test.** Sử dụng naming context riêng, thông tin giả và principal có quyền tối thiểu.
+**Never seed or delete real production data during tests.** Use isolated naming contexts, synthetic data, and least-privilege principals.
 
-## 15. Bài thực hành từng bước
+## 15. Step-by-Step Practice Exercises
 
-### Bài 1. Tách hai nguồn kết nối
+### Exercise 1. Split Two Connection Sources
 
-Từ một ứng dụng đang có `spring.ldap.*`, hãy tạo bốn bean:
+Starting from an application using `spring.ldap.*`, create four beans:
 
 ```text
 staffContextSource   -> staffLdapTemplate
 partnerContextSource -> partnerLdapTemplate
 ```
 
-**Câu hỏi:** vì sao cần hai `ContextSource` chứ không chỉ hai `LdapTemplate` cùng dùng một context?
+**Question:** Why are two `ContextSource` beans needed rather than two `LdapTemplate` beans sharing one context?
 
-*Gợi ý:* Vì URL, base DN, bind credential và policy khác nhau ở chính **nguồn cấp context**. Hai template cùng một context vẫn trỏ tới cùng directory logic.
+*Hint:* URLs, base DNs, bind credentials, and policies differ at the **context source** level. Two templates sharing one context still point to the same logical directory.
 
-### Bài 2. Cố định repository theo nguồn
+### Exercise 2. Pin Repositories to Sources
 
-Tạo hai package repository, dùng:
+Create two repository packages and configure:
 
 ```java
 @EnableLdapRepositories(
@@ -828,74 +828,74 @@ Tạo hai package repository, dùng:
     ldapTemplateRef = "staffLdapTemplate")
 ```
 
-và config tương tự cho PARTNER. **Câu hỏi:** điều gì xảy ra khi bỏ `ldapTemplateRef`?
+and the matching configuration for PARTNER. **Question:** What happens if you omit `ldapTemplateRef`?
 
-*Gợi ý:* Spring Data LDAP sẽ tìm template theo tên mặc định `ldapTemplate`. Với nhiều bean, điều đó có thể thất bại hoặc không phản ánh nguồn dự định.
+*Hint:* Spring Data LDAP looks for a template named `ldapTemplate` by default. With multiple beans, that can fail or resolve to an unintended source.
 
-### Bài 3. Điều chỉnh chính sách search
+### Exercise 3. Tune Search Policies
 
-STAFF cần search `uid` chính xác, PARTNER cần tìm `cn` theo tiền tố. Hãy:
+STAFF searches by exact `uid`, while PARTNER searches `cn` by prefix. Implement:
 
-- Đặt search base tương đối đúng từng nguồn.
-- Dùng `LdapQueryBuilder` để escape input.
-- Đặt `countLimit`/`timeLimit` theo use case.
-- Ghi rõ kết quả có được coi là đầy đủ không.
+- Correct relative search bases per source.
+- Input escaping via `LdapQueryBuilder`.
+- Use-case-specific `countLimit`/`timeLimit`.
+- Explicit handling of whether results are guaranteed complete.
 
-**Gợi ý:** cả hai đều dùng `LdapTemplate.search`, nhưng filter, index và độ chọn lọc của mỗi directory có thể khác nhau.
+**Hint:** Both use `LdapTemplate.search`, yet filters, indexes, and selectivity may differ between directories.
 
-### Bài 4. Kiểm tra nhầm DN
+### Exercise 4. Spot DN Confusion
 
-`uid=shared,ou=people,dc=corp,dc=example` và `uid=shared,ou=contacts,dc=partners,dc=example` có phải cùng entry không?
+Are `uid=shared,ou=people,dc=corp,dc=example` and `uid=shared,ou=contacts,dc=partners,dc=example` the same entry?
 
-*Đáp án:* Không. Chúng khác naming context và nằm ở hai directory độc lập. Không thể kết luận là cùng danh tính chỉ vì cùng UID.
+*Answer:* No. They have different naming contexts and live in two independent directories. Identical UIDs do not prove identical identities.
 
-### Bài 5. Chẩn đoán TLS và timeout
+### Exercise 5. Diagnose TLS and Timeouts
 
-Một nguồn thường trả về sau 50 ms, nguồn còn lại timeout sau 5 giây. Những thông tin nào cần xem?
+One source normally responds in 50 ms, while the other times out after 5 seconds. What details should you inspect?
 
-*Gợi ý:* Xem URL/hostname/TLS, principal, JNDI read timeout, search time limit, filter/index, network latency, server health, pool wait và mức tải. Không sửa timeout của cả hai nguồn nếu chỉ một nguồn gặp lỗi.
+*Hint:* Check URL/hostname/TLS, principal, JNDI read timeout, search time limit, filter/indexes, network latency, server health, pool wait, and load. Never tweak timeouts on both sources when only one is failing.
 
-### Bài 6. Thử sai wiring
+### Exercise 6. Test Miswiring
 
-Đổi thử `ldapTemplateRef` của PARTNER sang `staffLdapTemplate` trong **test configuration**, chạy integration test và quan sát assertion của `uid=shared`.
+Temporarily change PARTNER's `ldapTemplateRef` to `staffLdapTemplate` in a **test configuration**, run the integration test, and observe the `uid=shared` assertion.
 
-*Mục tiêu:* Test phải phát hiện được repository PARTNER đang trỏ sang STAFF; đừng kiểm thử chỉ bằng một user có dữ liệu giống nhau ở hai nguồn.
+*Goal:* The test must catch that the PARTNER repository is pointing at STAFF; never test only with a user whose data is identical in both sources.
 
-### Bài 7. Giới hạn pool
+### Exercise 7. Pool Boundaries
 
-Nếu sử dụng service account cố định để đọc STAFF nhưng authentication dùng bind DN động của từng nhân viên, có nên cho cả hai đi qua cùng `PoolingContextSource` không?
+If you use a fixed service account to read STAFF while authentication uses dynamic bind DNs per employee, should both share the same `PoolingContextSource`?
 
-*Đáp án:* Không nên. Cần tách đường xác thực và pool theo chính sách của Spring LDAP; `PoolingContextSource` không được giả định xử lý principal thay đổi trên mỗi request một cách an toàn.
+*Answer:* No. Separate authentication flows and pools per Spring LDAP policy; `PoolingContextSource` is not safe for principals changing per request.
 
-### Bài 8. Kết hợp dữ liệu hai nguồn
+### Exercise 8. Combining Data from Two Sources
 
-API cần trả danh sách chung nhưng PARTNER tạm không sẵn sàng. Nên làm gì?
+An API must return a combined list, yet PARTNER is temporarily unavailable. What should it do?
 
-*Gợi ý:* Hợp đồng API phải xác định liệu **partial response** có được phép hay không. Nếu không, trả lỗi phù hợp. Nếu có, ghi rõ nguồn nào thất bại và không dùng danh sách thiếu cho nghiệp vụ phân quyền hoặc kiểm soát tuân thủ.
+*Hint:* The API contract must specify whether a **partial response** is acceptable. If not, return an appropriate error. If yes, explicitly mark which source failed and never use an incomplete list for authorization or compliance decisions.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Một nguồn LDAP logic có thể dùng Spring Boot auto-configuration; **hai directory độc lập cần cấu hình tường minh**.
-- Tạo **mỗi nguồn một `LdapContextSource`**, gắn **mỗi nguồn một `LdapTemplate`**, sử dụng `@Qualifier` để tránh inject nhầm.
-- Với Spring Data LDAP repositories, tách package và dùng **`@EnableLdapRepositories(basePackages = "...", ldapTemplateRef = "...")`**. Tên `ldapTemplate` mặc định không đủ để tự chọn nguồn.
-- **`spring.data.ldap.repositories.enabled=false`** có thể dùng để tắt repository auto-scan của Spring Boot khi bạn chủ động khai báo config repository riêng; kiểm tra phiên bản framework.
-- `ContextSource.setBase(...)` xác định root DN; các thao tác Spring LDAP thường dùng **DN tương đối** với base đó, tránh ghép suffix hai lần.
-- URL list cho **replica của cùng directory** không phải router cho nhiều directory có schema hoặc credential khác nhau.
-- Kết nối phải có **LDAPS/StartTLS, trust validation, credentials riêng, ACL tối thiểu và timeout hợp lý**. Connection pool không nên dùng chung với principal động nếu cơ chế không hỗ trợ an toàn.
-- Search limit, server cap và paging là các cơ chế riêng; đừng dùng dữ liệu bị cắt cho nghiệp vụ đòi kết quả hoàn chỉnh.
-- Hai directory **không tự có transaction chung, không tự đồng bộ DN hay danh tính**. Hãy thiết kế reconciliation, logging theo source và kiểm thử negative cross-source.
+- One logical LDAP source can use Spring Boot auto-configuration; **two independent directories require explicit configuration**.
+- Create **one `LdapContextSource` per source**, bind **one `LdapTemplate` per source**, and use `@Qualifier` to prevent mis-injection.
+- For Spring Data LDAP repositories, separate packages and use **`@EnableLdapRepositories(basePackages = "...", ldapTemplateRef = "...")`**. The default `ldapTemplate` name is not enough to route sources.
+- **`spring.data.ldap.repositories.enabled=false`** can disable Spring Boot's repository auto-scan when you declare explicit repository configs; check your framework version.
+- `ContextSource.setBase(...)` defines the root DN; Spring LDAP operations normally take **DNs relative** to that base to avoid appending the suffix twice.
+- A URL list for **replicas of the same directory** is not a router across directories with different schemas or credentials.
+- Connections require **LDAPS/StartTLS, trust validation, separate credentials, least-privilege ACLs, and sensible timeouts**. Connection pools must not be shared with dynamic per-request principals unless safely designed.
+- Search limits, server caps, and paging are separate mechanisms; never use truncated data for workflows requiring complete results.
+- Two directories **do not share transactions and do not sync DNs or identities automatically**. Design reconciliation, source-tagged logging, and negative cross-source tests.
 
-**Tài liệu tham khảo chính thức:**
+**Official Reference Documentation:**
 
-- [Spring Boot — LDAP configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): starter, `spring.ldap.*` và auto-configuration.
-- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `@EnableLdapRepositories` và template association.
-- [Spring Data LDAP API — EnableLdapRepositories](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html): `basePackages` và `ldapTemplateRef`.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): ContextSource, LdapTemplate, authentication và custom JNDI env.
-- [Spring LDAP API — AbstractContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `setBase`, `setUrls`, `setBaseEnvironmentProperties`, `setReferral` và pooling flag.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): query defaults, count/time limits và ignore exceptions.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): `PoolingContextSource`, validation và hạn chế với authentication động.
-- [Spring LDAP API — DefaultTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/DefaultTlsDirContextAuthenticationStrategy.html): StartTLS trước simple bind.
+- [Spring Boot — LDAP configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): starter, `spring.ldap.*`, and auto-configuration.
+- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `@EnableLdapRepositories` and template association.
+- [Spring Data LDAP API — EnableLdapRepositories](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html): `basePackages` and `ldapTemplateRef`.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): ContextSource, LdapTemplate, authentication, and custom JNDI env.
+- [Spring LDAP API — AbstractContextSource](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `setBase`, `setUrls`, `setBaseEnvironmentProperties`, `setReferral`, and pooling flag.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): query defaults, count/time limits, and ignore exceptions.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): `PoolingContextSource`, validation, and limitations with dynamic authentication.
+- [Spring LDAP API — DefaultTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/DefaultTlsDirContextAuthenticationStrategy.html): StartTLS before simple bind.
 - [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`.
-- [Spring Data LDAP — Repository support](https://docs.spring.io/spring-data/ldap/reference/ldap/repositories.html): giới hạn và khả năng repositories.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP operations và kết quả.
-- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514), [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp DN/filter và escaping.
+- [Spring Data LDAP — Repository support](https://docs.spring.io/spring-data/ldap/reference/ldap/repositories.html): repository capabilities and limitations.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP operations and results.
+- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514), [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515): DN/filter syntax and escaping.

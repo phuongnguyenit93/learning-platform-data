@@ -1,25 +1,25 @@
-# Projection nhiều tầng để giới hạn relationship cần tải
+# Multi-Level Projections to Restrict Loaded Relationships
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách projection nhiều tầng mô tả phần đồ thị mà một truy vấn repository cần trả về.
-- Thiết kế interface projection lồng nhau cho node và relationship properties.
-- Giới hạn các nhánh relationship được ánh xạ theo đúng nhu cầu của màn hình hoặc nghiệp vụ.
-- Nhận biết cách SDN xử lý projection có chu trình và projection trên `@RelationshipProperties`.
-- Phân biệt giới hạn chiều sâu của projection với giới hạn số phần tử trong một collection.
-- Chọn interface projection, DTO hoặc Cypher tùy chỉnh phù hợp với hình dạng kết quả cần dùng.
+- Explain how multi-level projections describe the portion of the graph that a repository query should return.
+- Design nested interface projections for nodes and relationship properties.
+- Limit which relationship branches are mapped to match screen or business requirements.
+- Understand how SDN handles cyclic projections and projections over `@RelationshipProperties`.
+- Distinguish between limiting projection depth and limiting the number of elements in a collection.
+- Choose the appropriate interface projection, DTO, or custom Cypher query for the required result shape.
 
-## 1. Vì sao cần projection nhiều tầng?
+## 1. Why are multi-level projections needed?
 
-Một entity Neo4j có thể liên kết với nhiều node khác, và mỗi node liên quan lại có các relationship riêng. Nếu một màn hình chỉ hiển thị tên người, phòng ban và tên một số nhóm trực thuộc, việc tải toàn bộ object graph có thể đưa về nhiều thuộc tính và liên kết mà màn hình không sử dụng.
+A Neo4j entity can connect to many other nodes, and each related node has its own relationships. If a screen only displays a person's name, department, and the names of some subordinate teams, loading the entire object graph may pull back many attributes and links the screen never uses.
 
-Projection là kiểu trả về mô tả phần dữ liệu mà ứng dụng muốn nhận. Trong Spring Data Neo4j (SDN), interface projection và DTO projection đều ảnh hưởng đến các property và relationship được chuyển từ Neo4j về ứng dụng. SDN sử dụng domain type của repository để xây dựng truy vấn; với interface projection, tên các accessor phải tương ứng với property của entity. <https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html>
+A projection is a return type describing the subset of data an application wants to receive. In Spring Data Neo4j (SDN), both interface projections and DTO projections influence which properties and relationships are transferred from Neo4j to the application. SDN uses the repository's domain type to construct the query; for interface projections, accessor names must correspond to entity properties. <https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html>
 
-Projection nhiều tầng (multi-level projection) mở rộng ý tưởng đó bằng cách lồng projection bên trong projection. Mỗi tầng mô tả những thuộc tính cần lấy từ node hoặc relationship ở tầng tương ứng.
+Multi-level projections extend that idea by nesting projections inside projections. Each level describes which attributes to retrieve from the node or relationship at that corresponding level.
 
-Ví dụ, đồ thị tổ chức có thể gồm:
+For example, an organizational graph might look like:
 
 ```mermaid
 graph TD
@@ -28,11 +28,11 @@ graph TD
     T -->|HAS_MEMBER| P2["Person"]
 ```
 
-Một màn hình danh bạ có thể cần tên người, vai trò trong phòng ban, tên phòng ban và tên các nhóm. Nó không cần tải danh sách thành viên của từng nhóm. Projection nhiều tầng cho phép mô tả đúng phần dữ liệu cần dùng và dừng tại tầng `Team`.
+A directory screen might need a person's name, role in the department, department name, and team names. It does not need to load the member list of every team. Multi-level projections allow describing the exact subset of data needed and stopping at the `Team` level.
 
-## 2. Projection nhiều tầng hoạt động như thế nào?
+## 2. How do multi-level projections work?
 
-Một interface projection đơn giản có các accessor trùng với property của entity:
+A simple interface projection has accessors matching the entity's properties:
 
 ```java
 public interface PersonNameView {
@@ -40,7 +40,7 @@ public interface PersonNameView {
 }
 ```
 
-Nếu cần thêm dữ liệu từ một relationship, accessor có thể trả về một projection khác:
+If data from a relationship is also needed, an accessor can return another projection:
 
 ```java
 public interface PersonDepartmentView {
@@ -55,23 +55,23 @@ public interface PersonDepartmentView {
 }
 ```
 
-Trong ví dụ rút gọn này, giả sử entity `Person` có một property quan hệ tên `department` trỏ đến entity `Department`.
+In this simplified example, assume the `Person` entity has a relationship property named `department` pointing to the `Department` entity.
 
-Ở đây:
+Here:
 
-- `PersonDepartmentView` mô tả phần dữ liệu lấy từ entity gốc `Person`.
-- `getDepartment()` tương ứng với property quan hệ `department` trên `Person`.
-- `DepartmentView` chỉ công khai tên phòng ban.
+- `PersonDepartmentView` describes the data retrieved from the root entity `Person`.
+- `getDepartment()` corresponds to the `department` relationship property on `Person`.
+- `DepartmentView` exposes only the department name.
 
-SDN tạo projection interface dưới dạng proxy dựa trên entity được ánh xạ. Khi gọi accessor lồng nhau, ứng dụng nhận projection tương ứng với property ở tầng tiếp theo. Vì vậy, projection lồng nhau cần dùng tên property chính xác của entity, kể cả khi tên relationship trong Neo4j có kiểu khác tên field Java.
+SDN creates interface projections as proxies backed by the mapped entity. When invoking a nested accessor, the application receives the projection corresponding to the property at the next level. Therefore, nested projections must use the exact Java property name of the entity, even if the relationship type name in Neo4j differs from the Java field name.
 
-Một projection chỉ mô tả phần dữ liệu cần thiết cho truy vấn. Nó không thay đổi schema Neo4j và không tạo node hay relationship mới.
+A projection only describes the subset of data needed for the query. It does not alter the Neo4j schema and does not create new nodes or relationships.
 
-## 3. Mô hình entity dùng trong ví dụ
+## 3. Entity model used in the examples
 
-Giả sử ứng dụng quản lý người dùng, phòng ban và nhóm. Một người có thể tham gia nhiều phòng ban; mỗi quan hệ tham gia có vai trò riêng. Phòng ban có nhiều nhóm, còn nhóm có nhiều thành viên.
+Suppose an application manages users, departments, and teams. A person can belong to multiple departments; each membership has its own role. A department has many teams, and a team has many members.
 
-Entity `Person`:
+`Person` entity:
 
 ```java
 import java.util.ArrayList;
@@ -100,7 +100,7 @@ public class Person {
 }
 ```
 
-Relationship có thuộc tính riêng được ánh xạ bằng `@RelationshipProperties`:
+A relationship with its own properties is mapped using `@RelationshipProperties`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -123,7 +123,7 @@ public class Membership {
 }
 ```
 
-Entity `Department`:
+`Department` entity:
 
 ```java
 import java.util.ArrayList;
@@ -152,7 +152,7 @@ public class Department {
 }
 ```
 
-Entity `Team`:
+`Team` entity:
 
 ```java
 import java.util.ArrayList;
@@ -181,11 +181,11 @@ public class Team {
 }
 ```
 
-Trong mô hình này, `Membership` là một phần của đường đi giữa `Person` và `Department`, đồng thời giữ property `role`. Projection có thể chọn cả property của relationship lẫn property của node đích.
+In this model, `Membership` is part of the path between `Person` and `Department`, while also holding the `role` property. Projections can select both properties of the relationship and properties of the target node.
 
-## 4. Xây dựng projection cho từng tầng
+## 4. Building projections level by level
 
-Ta bắt đầu từ dữ liệu cần hiển thị: tên người, vai trò, tên phòng ban và tên các nhóm của phòng ban.
+We start from the data that needs to be displayed: person name, role, department name, and the names of the department's teams.
 
 ```java
 import java.util.List;
@@ -216,22 +216,22 @@ public interface PersonOrganizationView {
 }
 ```
 
-Đọc projection theo từng tầng:
+Reading the projection level by level:
 
-| Tầng | Property được lấy | Projection con |
+| Level | Properties retrieved | Child projection |
 | --- | --- | --- |
 | Person | `name`, `memberships` | `MembershipView` |
 | Membership | `role`, `department` | `DepartmentView` |
 | Department | `name`, `teams` | `TeamView` |
-| Team | `name` | Không khai báo tầng tiếp theo |
+| Team | `name` | No further level declared |
 
-Projection dừng ở `TeamView`. Dù entity `Team` có property `members`, projection không khai báo accessor cho property đó, nên nhánh thành viên không thuộc hình dạng dữ liệu mà projection yêu cầu.
+The projection stops at `TeamView`. Even though the `Team` entity has a `members` property, the projection does not declare an accessor for it, so the members branch is not part of the data shape requested by the projection.
 
-Điều này làm cho ý định truy vấn dễ đọc: ứng dụng chỉ cần tên các nhóm, không cần mở rộng tiếp sang thành viên của từng nhóm.
+This makes the query intent easy to read: the application only needs the team names, without expanding further into each team's members.
 
-## 5. Gắn projection vào repository
+## 5. Wiring the projection into the repository
 
-Khai báo một phương thức truy vấn có kiểu trả về là projection:
+Declare a query method whose return type is the projection:
 
 ```java
 import java.util.List;
@@ -245,7 +245,7 @@ public interface PersonRepository
 }
 ```
 
-Khi gọi:
+When calling it:
 
 ```java
 List<PersonOrganizationView> people =
@@ -269,56 +269,56 @@ for (PersonOrganizationView person : people) {
 }
 ```
 
-SDN sử dụng entity `Person` làm domain type để xác định mapping và tạo truy vấn cho phương thức repository. Projection trả về một góc nhìn lồng nhau của entity đó. Ứng dụng thao tác qua các interface được khai báo, không cần nhận toàn bộ các field của `Person`, `Membership`, `Department` và `Team`.
+SDN uses the `Person` entity as the domain type to determine mapping and generate the query for the repository method. The projection returns a nested view of that entity. The application works through the declared interfaces without needing to receive all fields of `Person`, `Membership`, `Department`, and `Team`.
 
-Nếu phương thức repository trả về projection, hãy dùng một finder có tên riêng như `findByName`. Không nên đổi kiểu trả về của phương thức CRUD kế thừa như `findById` hoặc `findAll` rồi kỳ vọng nó tự trở thành projection; các phương thức cơ sở được thực thi theo hợp đồng repository nền.
+If a repository method returns a projection, use a dedicated finder name like `findByName`. Do not change the return type of an inherited CRUD method like `findById` or `findAll` expecting it to automatically become a projection; base methods execute according to the underlying repository contract.
 
-## 6. Projection giới hạn đường đi, không đặt giới hạn số phần tử
+## 6. Projections restrict paths, not element counts
 
-Một điểm quan trọng là projection nhiều tầng xác định **những property và relationship nào được đưa vào kết quả**. Nó không tự động đặt giới hạn số node trong một collection.
+An important point is that multi-level projections determine **which properties and relationships are included in the result**. They do not automatically place a limit on the number of nodes in a collection.
 
-Trong `DepartmentView`, accessor sau yêu cầu projection lấy property relationship `teams` và áp dụng `TeamView` cho từng node đích:
+In `DepartmentView`, the following accessor asks the projection to retrieve the `teams` relationship property and apply `TeamView` to each target node:
 
 ```java
 List<TeamView> getTeams();
 ```
 
-nghĩa là projection yêu cầu property relationship `teams` và chỉ công khai các property được khai báo trong `TeamView`. Nếu phòng ban có hàng nghìn nhóm, collection vẫn có thể chứa rất nhiều phần tử.
+meaning the projection requests the `teams` relationship property and exposes only the properties declared in `TeamView`. If a department has thousands of teams, the collection can still contain a very large number of elements.
 
-Phân biệt hai nhu cầu:
+Distinguish between the two needs:
 
-- **Giới hạn chiều sâu và hình dạng:** dùng projection lồng nhau, bỏ accessor cho các relationship không cần.
-- **Giới hạn số lượng phần tử:** dùng truy vấn Cypher có `ORDER BY`, `LIMIT`, phân trang hoặc phương thức truy vấn riêng phù hợp.
+- **Limiting depth and shape:** use nested projections and omit accessors for unneeded relationships.
+- **Limiting element counts:** use Cypher queries with `ORDER BY`, `LIMIT`, pagination, or an appropriate dedicated query method.
 
-Ví dụ, nếu giao diện chỉ cần năm nhóm đầu tiên, cần thiết kế truy vấn để giới hạn số nhóm trong Neo4j. Chỉ khai báo `List<TeamView>` không có nghĩa SDN sẽ tự lấy tối đa năm nhóm.
+For example, if the UI only needs the first five teams, you must design a query that limits the number of teams in Neo4j. Merely declaring `List<TeamView>` does not mean SDN will automatically fetch at most five teams.
 
-Với các collection lớn, cũng cần cân nhắc phân trang hoặc tách thành truy vấn riêng để tránh một projection nhỏ về số field nhưng vẫn trả về quá nhiều node.
+For large collections, also consider pagination or splitting into a separate query to avoid a projection that is small in field count yet still returns too many nodes.
 
-## 7. Projection trên relationship properties
+## 7. Projections on relationship properties
 
-Trong SDN, lớp được đánh dấu `@RelationshipProperties` cũng được xem là một entity khi áp dụng projection nhiều tầng. Vì thế, projection có thể đi qua relationship properties trước khi đến node đích.
+In SDN, a class annotated with `@RelationshipProperties` is also treated as an entity when applying multi-level projections. Therefore, a projection can traverse through relationship properties before reaching the target node.
 
-Trong ví dụ, `MembershipView` có hai accessor:
+In the example, `MembershipView` has two accessors:
 
-- `getRole()` đọc property `role` nằm trên relationship.
-- `getDepartment()` đi tiếp đến node `Department` thông qua field `@TargetNode`.
+- `getRole()` reads the `role` property stored on the relationship.
+- `getDepartment()` continues to the `Department` node via the `@TargetNode` field.
 
-Đây là cấu trúc hữu ích khi relationship mang ý nghĩa nghiệp vụ riêng, ví dụ:
+This structure is useful when relationships carry business meaning of their own, for example:
 
-- Thành viên thuộc nhóm với một vai trò.
-- Người tham gia dự án với ngày bắt đầu và trạng thái.
-- Tài khoản liên kết với tổ chức qua một loại quyền.
-- Sản phẩm được cung cấp bởi nhà bán hàng với mức giá hoặc thời hạn hợp đồng.
+- A member belongs to a group with a specific role.
+- A person participates in a project with a start date and status.
+- An account is linked to an organization via a permission type.
+- A product is supplied by a vendor at a price or contract term.
 
-Không nên bỏ qua tầng relationship properties nếu giao diện cần hiển thị các thuộc tính nằm trên liên kết. Nếu projection chỉ đi thẳng đến node đích, ứng dụng sẽ không có accessor cho các giá trị như `role`.
+Do not skip the relationship properties level if the UI needs to display attributes located on the relationship. If the projection goes straight to the target node, the application will have no accessor for values such as `role`.
 
-## 8. Tránh mở rộng projection thành chu trình
+## 8. Avoiding cyclic expansion in projections
 
-Đồ thị thực tế thường có quan hệ quay ngược hoặc liên kết hai chiều về mặt nghiệp vụ. Ví dụ, `Team` có danh sách `members`, trong khi `Person` có thể có danh sách các nhóm tham gia. Nếu projection tiếp tục lồng các kiểu này vô hạn, hình dạng dữ liệu sẽ trở thành chu trình.
+Real-world graphs often have back-references or bidirectionally navigable relationships in the business domain. For example, `Team` has a list of `members`, while `Person` may have a list of joined teams. If a projection keeps nesting these types endlessly, the data shape becomes cyclic.
 
-SDN không tiếp tục mở rộng projection theo chu trình như vậy; logic projection tạo truy vấn không có chu trình. Tuy nhiên, thiết kế projection rõ ràng vẫn quan trọng để người đọc biết chính xác dữ liệu nào được mong đợi.
+SDN does not continue expanding projections in such a cycle; the projection logic generates non-cyclic queries. However, a clear projection design is still important so readers know exactly what data is expected.
 
-Ví dụ, projection danh bạ chỉ cần:
+For example, a directory projection only needs:
 
 ```text
 Person
@@ -327,7 +327,7 @@ Person
           -> Team
 ```
 
-Không cần quay lại:
+It does not need to loop back:
 
 ```text
 Team
@@ -337,75 +337,75 @@ Team
               -> ...
 ```
 
-Hãy khai báo projection con riêng cho từng tầng và dừng ở nơi nghiệp vụ không cần dữ liệu sâu hơn. Cách này làm rõ hợp đồng trả về và tránh việc client phụ thuộc vào những nhánh graph ngoài mục đích của truy vấn.
+Declare separate child projections for each level and stop where the business logic needs no deeper data. This clarifies the return contract and prevents clients from depending on graph branches outside the query's purpose.
 
-## 9. Khi nào dùng interface projection, DTO hoặc Cypher tùy chỉnh?
+## 9. When to use interface projections, DTOs, or custom Cypher?
 
-Interface projection phù hợp khi kết quả chủ yếu phản ánh property và relationship đã có trong domain entity, đặc biệt khi cần cấu trúc lồng nhiều tầng.
+Interface projections are suitable when the result mainly mirrors properties and relationships already present in the domain entity, especially when a multi-level nested structure is needed.
 
-DTO phù hợp khi ứng dụng muốn một kiểu dữ liệu truyền tải cụ thể, chẳng hạn record chứa tên, mã và số liệu tổng hợp. Với custom query, SDN có thể ánh xạ các thuộc tính bổ sung từ record vào DTO nếu tên property khớp chính xác và kiểu dữ liệu được hỗ trợ. Collection của kiểu đơn giản hoặc persistent entity được hỗ trợ; Map không được hỗ trợ như một property bổ sung trong cơ chế này.
+DTOs are suitable when the application wants a specific transfer data type, such as a record containing a name, code, and aggregated metrics. With custom queries, SDN can map additional properties from the record into the DTO if property names match exactly and the data types are supported. Collections of simple types or persistent entities are supported; `Map` is not supported as an additional property under this mechanism.
 
-Cypher tùy chỉnh phù hợp khi cần kiểm soát chính xác đường đi, thứ tự, số lượng node hoặc phép tổng hợp. Ví dụ, projection mô tả những gì cần trả về, còn Cypher `ORDER BY` và `LIMIT` giúp giới hạn số nhóm trong collection. Khi custom query, phải bảo đảm các cột và cấu trúc record tương thích với kiểu kết quả đã khai báo.
+Custom Cypher is suitable when you need exact control over paths, ordering, node counts, or aggregations. For example, the projection describes what to return, while Cypher `ORDER BY` and `LIMIT` cap the number of teams in a collection. When writing custom queries, ensure the columns and record structure are compatible with the declared result type.
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Lấy một số field của node gốc | Interface projection đơn giản |
-| Lấy một số field qua nhiều tầng relationship | Multi-level interface projection |
-| Trả về cấu trúc dữ liệu cố định cho API | DTO hoặc Java record |
-| Thêm số liệu tổng hợp ngoài entity | DTO kết hợp custom Cypher |
-| Giới hạn số phần tử của collection | Cypher có `ORDER BY` và `LIMIT`, hoặc truy vấn phân trang |
-| Kiểm soát chính xác đường đi và điều kiện graph | `@Query`, `Neo4jClient` hoặc `Neo4jTemplate` |
+| Retrieve a few fields of the root node | Simple interface projection |
+| Retrieve a few fields across multiple relationship levels | Multi-level interface projection |
+| Return a fixed data structure for an API | DTO or Java record |
+| Add aggregated metrics outside the entity | DTO combined with custom Cypher |
+| Limit the number of elements in a collection | Cypher with `ORDER BY` and `LIMIT`, or paginated queries |
+| Control exact graph paths and conditions | `@Query`, `Neo4jClient`, or `Neo4jTemplate` |
 
-Ngoài projection, SDN còn có cơ chế `aggregateBoundary` trên `@Node` để xác định ranh giới tải ở cấp entity. Với loại node được khai báo làm aggregate boundary, SDN chỉ báo cáo ID và không đi tiếp qua relationship hoặc tải các property khác của node đó trong quá trình ánh xạ aggregate. Đây là lựa chọn ở cấp mô hình entity, trong khi projection nhiều tầng định nghĩa hình dạng dữ liệu cho một kiểu trả về cụ thể.
+Besides projections, SDN also provides an `aggregateBoundary` mechanism on `@Node` to define loading boundaries at the entity level. For a node type declared as an aggregate boundary, SDN only reports its ID and does not traverse further relationships or load other properties of that node during aggregate mapping. This is an entity-model-level option, whereas multi-level projections define the data shape for a specific return type.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Getter projection không khớp property Java | SDN không tìm thấy property để ánh xạ | Đặt tên accessor theo property của entity |
-| Projection chỉ có field gốc nhưng kỳ vọng có dữ liệu sâu | Không có accessor cho các relationship ở tầng sau | Khai báo projection con cho từng tầng cần đọc |
-| Dùng entity đầy đủ cho màn hình chỉ cần vài field | Truyền nhiều dữ liệu không cần thiết | Dùng interface projection hoặc DTO |
-| Cho rằng nested projection giới hạn số phần tử collection | Collection lớn vẫn có thể trả về nhiều phần tử | Dùng Cypher `LIMIT` hoặc phân trang |
-| Bỏ qua lớp `@RelationshipProperties` | Không truy cập được property nằm trên relationship | Tạo projection cho relationship properties |
-| Tạo projection lồng nhau quay về entity trước đó | Mô hình trả về khó hiểu và dễ phụ thuộc ngoài ý muốn | Dừng ở tầng nghiệp vụ cần thiết; SDN tạo truy vấn không chu trình |
-| Dùng DTO như interface projection nhiều tầng | Mong đợi proxy lồng nhau từ DTO | Dùng interface projection hoặc custom query với cấu trúc DTO rõ ràng |
-| Đổi kiểu trả về của phương thức CRUD kế thừa | Phương thức nền vẫn tuân theo hợp đồng repository | Khai báo finder riêng để trả projection |
+| Projection getter does not match Java property | SDN cannot find the property to map | Name accessors after the entity's properties |
+| Projection only has root fields while expecting deep data | No accessors for relationships at deeper levels | Declare child projections for each level to read |
+| Using the full entity for a screen needing only a few fields | Transfers excessive unnecessary data | Use an interface projection or DTO |
+| Assuming nested projections limit collection size | Large collections can still return many elements | Use Cypher `LIMIT` or pagination |
+| Skipping the `@RelationshipProperties` class | Cannot access properties stored on the relationship | Create a projection for relationship properties |
+| Creating nested projections looping back to an earlier entity | Confusing return model and unintended dependencies | Stop at the needed business level; SDN generates non-cyclic queries |
+| Using a DTO as a multi-level interface projection | Expecting nested proxies from a DTO | Use an interface projection or a custom query with a clear DTO structure |
+| Changing the return type of an inherited CRUD method | Base method still follows the repository contract | Declare a dedicated finder to return the projection |
 
-## 11. Quy trình thiết kế projection nhiều tầng
+## 11. Workflow for designing multi-level projections
 
-Khi thiết kế projection cho một màn hình hoặc API, có thể thực hiện theo thứ tự:
+When designing a projection for a screen or API, you can follow this order:
 
-1. Xác định node gốc mà repository quản lý.
-2. Liệt kê property của node gốc thực sự cần hiển thị.
-3. Vẽ đường đi relationship từ node gốc đến các node liên quan cần dùng.
-4. Với relationship properties, xác định property nào nằm trên liên kết và node nào là `@TargetNode`.
-5. Tạo interface projection cho từng tầng, chỉ khai báo accessor cần thiết.
-6. Dừng ở tầng cuối cùng mà nghiệp vụ cần.
-7. Nếu collection có thể lớn, thiết kế thêm truy vấn giới hạn số lượng hoặc phân trang.
-8. Kiểm tra truy vấn thực tế và kích thước kết quả bằng dữ liệu đại diện.
+1. Identify the root node managed by the repository.
+2. List the properties of the root node that actually need to be displayed.
+3. Trace the relationship paths from the root node to the needed related nodes.
+4. For relationship properties, identify which properties reside on the link and which node is the `@TargetNode`.
+5. Create interface projections for each level, declaring only the required accessors.
+6. Stop at the final level required by the business logic.
+7. If collections can grow large, additionally design a query limiting count or using pagination.
+8. Verify the actual query and result size with representative data.
 
-Hãy coi projection là hợp đồng dữ liệu giữa tầng repository và tầng ứng dụng. Khi nhu cầu màn hình thay đổi, có thể điều chỉnh projection tương ứng mà không cần công khai toàn bộ entity.
+Treat projections as a data contract between the repository layer and the application layer. When screen requirements change, you can adjust the corresponding projection without exposing the entire entity.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Projection nhiều tầng giải quyết vấn đề gì khi một entity có nhiều relationship?
-2. Vì sao tên accessor trong interface projection phải khớp property của domain entity?
-3. Trong ví dụ, `MembershipView` có thể truy cập property nào nằm trên relationship?
-4. Vì sao `DepartmentView` cần khai báo `List<TeamView>` nếu màn hình cần tên các nhóm?
-5. Projection nhiều tầng có tự giới hạn collection ở năm phần tử không?
-6. SDN xử lý thế nào khi projection có thể tạo chu trình?
-7. Khi nào nên chọn interface projection thay cho DTO?
-8. Khi nào cần custom Cypher với `ORDER BY` và `LIMIT`?
-9. `aggregateBoundary` khác projection nhiều tầng ở phạm vi áp dụng như thế nào?
+1. What problem do multi-level projections solve when an entity has many relationships?
+2. Why must accessor names in an interface projection match the properties of the domain entity?
+3. In the example, which property stored on the relationship can `MembershipView` access?
+4. Why does `DepartmentView` need to declare `List<TeamView>` if the screen needs the team names?
+5. Do multi-level projections automatically limit a collection to five elements?
+6. How does SDN handle projections that could form a cycle?
+7. When should you choose an interface projection over a DTO?
+8. When do you need custom Cypher with `ORDER BY` and `LIMIT`?
+9. How does `aggregateBoundary` differ from multi-level projections in scope of application?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 – Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
-- [Spring Data Neo4j 8.2 – Node annotation và aggregateBoundary](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/schema/Node.html)
+- [Spring Data Neo4j 8.2 – Node annotation and aggregateBoundary](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/schema/Node.html)
 - [Spring Data Commons – Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html)
 
-## Kết luận
+## Conclusion
 
-Projection nhiều tầng cho phép mô tả phần graph cần đọc bằng các interface lồng nhau. Mỗi tầng công khai một số property và relationship cụ thể; các tầng không được khai báo sẽ không thuộc hình dạng projection mà ứng dụng yêu cầu. Cách này đặc biệt hữu ích khi một node gốc có nhiều nhánh quan hệ nhưng từng màn hình chỉ cần một đường đi giới hạn.
+Multi-level projections let you describe the portion of a graph to read using nested interfaces. Each level exposes specific properties and relationships; undeclared levels are excluded from the projection shape requested by the application. This approach is especially useful when a root node has many relationship branches but each screen only needs a limited path.
 
-Khi thiết kế, hãy bắt đầu từ domain type của repository, đặt accessor trùng property, tạo projection riêng cho node và relationship properties cần đọc, rồi dừng ở tầng nghiệp vụ phù hợp. Projection giới hạn hình dạng và chiều sâu dữ liệu; nếu cần giới hạn số phần tử hoặc kiểm soát thứ tự trong collection, hãy kết hợp truy vấn Cypher hoặc phân trang. 
+When designing them, start from the repository's domain type, match accessors to properties, create separate projections for the nodes and relationship properties to read, and stop at the appropriate business level. Projections restrict data shape and depth; if you need to limit element counts or control ordering within a collection, combine them with Cypher queries or pagination.

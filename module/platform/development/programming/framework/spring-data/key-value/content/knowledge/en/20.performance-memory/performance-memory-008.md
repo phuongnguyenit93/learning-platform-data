@@ -1,24 +1,24 @@
-# Quản lý kích thước dữ liệu, vòng đời đối tượng và áp lực GC
+# Managing Data Size, Object Lifecycles, and GC Pressure
 
-Với Map-backed Spring Data KeyValue, adapter giữ entity bằng các tham chiếu trong heap của JVM. Dữ liệu không tự biến mất chỉ vì request đã kết thúc hoặc người dùng đã rời màn hình. Một entry tiếp tục chiếm bộ nhớ khi store, cache, collection, listener hoặc một object khác còn giữ đường tham chiếu tới nó.
+With Map-backed Spring Data KeyValue, the adapter retains entities via references on the JVM heap. Data does not disappear automatically just because a request finished or a user left a screen. An entry continues occupying memory as long as the store, a cache, a collection, a listener, or another object holds a reference path to it.
 
-Quản lý bộ nhớ vì vậy cần hai việc song song: giới hạn thời gian và số lượng dữ liệu được giữ trong store; đồng thời kiểm soát các tham chiếu ngoài store để object có thể trở nên không còn reachable khi hết vòng đời. Garbage Collector chỉ thu hồi object không còn được tham chiếu từ các GC roots; nó không tự hiểu entity nào đã hết hạn theo nghiệp vụ.
+Memory management therefore requires two parallel efforts: bounding the retention time and volume of data held in the store, and controlling external references so objects become unreachable when their lifecycle ends. The Garbage Collector only reclaims objects no longer reachable from GC roots; it does not understand which entities have expired according to business rules.
 
-## 1. Phân biệt dữ liệu đang sống và object được cấp phát tạm
+## 1. Distinguishing Live Data from Temporary Allocations
 
-Khi theo dõi bộ nhớ, cần phân biệt hai khái niệm:
+When monitoring memory, distinguish two concepts:
 
-- **Retained/live data:** object vẫn còn reachable và phải được giữ lại, ví dụ entity còn nằm trong Map hoặc cache.
-- **Allocation churn:** object mới được tạo liên tục rồi sớm trở nên unreachable, ví dụ DTO, query result, iterator wrapper hoặc collection tạm.
+- **Retained/live data:** objects that remain reachable and must be kept, such as entities residing in the Map or a cache.
+- **Allocation churn:** newly allocated objects that quickly become unreachable, such as DTOs, query results, iterator wrappers, or temporary collections.
 
-Hai tình huống tạo áp lực khác nhau. Store giữ quá nhiều entity làm live set lớn và khiến heap còn ít khoảng trống. Query tạo nhiều collection tạm có thể làm allocation rate tăng, khiến các đợt Young GC diễn ra thường xuyên dù dữ liệu cuối cùng không tăng.
+These two scenarios create different pressures. A store holding too many entities inflates the live set and leaves little heap headroom. Queries allocating many temporary collections drive up the allocation rate, triggering frequent Young GC cycles even when retained data is not growing.
 
-Một luồng đọc có thể tạo object tạm như sau:
+A read flow can allocate temporary objects as follows:
 
 ~~~text
 Map store
    |
-   +--> Product objects (được giữ lâu)
+   +--> Product objects (long-lived)
    |
    +--> findAll / query
            |
@@ -26,50 +26,50 @@ Map store
            +--> DTO objects
            +--> response serialization buffers
                     |
-                    +--> trở nên unreachable sau request
+                    +--> become unreachable after the request
 ~~~
 
-Nếu request giữ collection kết quả trong cache hoặc một biến static, các object tưởng là tạm lại trở thành dữ liệu sống lâu. Vì vậy, cần tìm cả nguồn giữ dữ liệu lẫn nơi tạo allocation.
+If a request stores the result collection in a cache or static variable, supposedly temporary objects become long-lived data. Therefore, look for both retention sources and allocation sources.
 
-## 2. Vòng đời của một entity trong Map store
+## 2. Lifecycle of an Entity in a Map Store
 
-Một entity thường đi qua các giai đoạn:
+An entity typically passes through these stages:
 
-1. Được tạo từ request, message hoặc tác vụ nền.
-2. Được lưu vào repository hoặc KeyValueTemplate.
-3. Được đọc và sử dụng trong một hay nhiều use case.
-4. Hết hạn theo quy tắc nghiệp vụ hoặc bị xóa.
-5. Không còn tham chiếu từ store và các thành phần khác.
-6. Đủ điều kiện để GC thu hồi khi JVM thực hiện chu kỳ phù hợp.
+1. Created from a request, message, or background task.
+2. Saved to a repository or `KeyValueTemplate`.
+3. Read and used across one or more use cases.
+4. Expires under business rules or is deleted.
+5. No references remain from the store or other components.
+6. Eligible for GC reclamation during an appropriate JVM cycle.
 
-Xóa entity khỏi repository chỉ xử lý một đường tham chiếu. Ví dụ, nếu một cache vẫn giữ cùng object thì object chưa thể được thu hồi:
+Deleting an entity from the repository only removes one reference path. For example, if a cache still holds the same object, it cannot be reclaimed yet:
 
 ~~~java
 Product product = products.findById("p-100").orElseThrow();
 
 products.deleteById("p-100");
 
-// Cache vẫn giữ Product nên object còn reachable.
+// Cache still holds Product, so the object remains reachable.
 recentlyViewed.put(product.getId(), product);
 ~~~
 
-Nếu cache cần giữ dữ liệu sau khi xóa khỏi repository, đó là chính sách retention riêng và phải có giới hạn. Nếu không cần giữ nữa, hãy xóa entry khỏi cache hoặc chỉ cache ID/DTO gọn thay vì giữ toàn bộ entity graph.
+If the cache needs to keep data after repository deletion, that is a separate retention policy and must be bounded. If it is no longer needed, evict the entry from the cache or cache only compact IDs/DTOs instead of holding the full entity graph.
 
-## 3. Tìm các nguồn giữ tham chiếu ngoài dự kiến
+## 3. Finding Unexpected Reference Holders
 
-GC roots là các điểm bắt đầu mà JVM dùng để xác định object còn reachable. Trong ứng dụng Spring, một số nguồn giữ tham chiếu thường gặp là:
+GC roots are the starting points the JVM uses to determine which objects remain reachable. In Spring applications, common retention sources include:
 
-| Nguồn giữ | Ví dụ | Cách kiểm soát |
+| Retention Source | Example | How to Control |
 |---|---|---|
-| Static field | `static Map<String, Product>` | Tránh cache static không giới hạn; cung cấp chính sách xóa |
-| Singleton bean | Collection nằm trong service singleton | Giới hạn kích thước và thời gian lưu |
-| Cache | Cache không có maximum size hoặc expiry | Dùng eviction theo size/time và theo dõi hit/miss |
-| ThreadLocal | Giữ request context hoặc entity sau khi thread xử lý xong | Gọi `remove()` trong `finally` |
-| Listener/callback | Listener được đăng ký lâu dài và giữ closure chứa entity | Hủy đăng ký khi hết vòng đời; không capture object lớn |
-| Future/task queue | Task chưa chạy giữ payload trong closure | Giới hạn queue và thời gian chờ; hủy task hết hạn |
-| Iterator/result | Kết quả query hoặc iterator còn được giữ | Tiêu thụ xong thì bỏ tham chiếu; đóng CloseableIterator |
+| Static field | `static Map<String, Product>` | Avoid unbounded static caches; provide deletion policies |
+| Singleton bean | Collection inside a singleton service | Bound size and retention duration |
+| Cache | Cache lacking maximum size or expiry | Use size/time eviction and track hit/miss rates |
+| ThreadLocal | Holding request context or entity after thread finishes | Call `remove()` in `finally` |
+| Listener/callback | Long-lived listener capturing a closure with entities | Unregister at end of lifecycle; avoid capturing large objects |
+| Future/task queue | Queued tasks holding payloads in closures | Bound queue length and wait time; cancel expired tasks |
+| Iterator/result | Query results or iterators kept referenced | Drop references after consuming; close `CloseableIterator` |
 
-Ví dụ với ThreadLocal, cần dọn giá trị trong mọi nhánh thực thi:
+For `ThreadLocal`, always clear values across every execution path:
 
 ~~~java
 private static final ThreadLocal<String> CURRENT_TENANT =
@@ -78,35 +78,35 @@ private static final ThreadLocal<String> CURRENT_TENANT =
 public void process(String tenantId) {
     CURRENT_TENANT.set(tenantId);
     try {
-        // Xử lý công việc của tenant.
+        // Process tenant work.
     } finally {
         CURRENT_TENANT.remove();
     }
 }
 ~~~
 
-Không lưu entity hoặc object graph lớn trong ThreadLocal. Thread pool thường tái sử dụng thread sau khi request kết thúc; nếu không gọi `remove()`, dữ liệu của request cũ có thể tồn tại lâu hơn dự kiến hoặc bị nhìn thấy sai ngữ cảnh ở tác vụ tiếp theo.
+Never store entities or large object graphs in a `ThreadLocal`. Thread pools typically reuse threads after a request completes; failing to call `remove()` can keep old request data alive longer than expected or leak wrong context into subsequent tasks.
 
-## 4. Đặt giới hạn cho cache và dữ liệu phụ
+## 4. Setting Limits on Caches and Auxiliary Data
 
-Một cache không có giới hạn có thể trở thành một store thứ hai mà không có chính sách vòng đời rõ ràng. Mỗi cache cần xác định:
+An unbounded cache becomes a second store lacking clear lifecycle policies. Every cache should define:
 
-- **Maximum size/weight:** giới hạn số entry hoặc tổng trọng lượng ước lượng.
-- **Expiry:** hết hạn sau thời gian kể từ khi ghi hoặc truy cập.
-- **Eviction policy:** chọn entry nào bị loại khi vượt giới hạn.
-- **Invalidation:** xóa cache khi entity bị cập nhật hoặc xóa.
-- **Ownership:** cache giữ entity, DTO hay chỉ ID.
-- **Metrics:** theo dõi kích thước, hit/miss, eviction và số entry hết hạn.
+- **Maximum size/weight:** cap on entry count or estimated total weight.
+- **Expiry:** expiration after time elapsed since write or access.
+- **Eviction policy:** how entries are chosen for removal when limits are exceeded.
+- **Invalidation:** removing cached entries when entities are updated or deleted.
+- **Ownership:** whether the cache holds entities, DTOs, or only IDs.
+- **Metrics:** tracking size, hits/misses, evictions, and expired entries.
 
-Không dùng `SoftReference` như một cơ chế cache production mặc định. Thời điểm JVM thu hồi soft reference phụ thuộc áp lực bộ nhớ và không thay thế được maximum size, expiry hoặc invalidation rõ ràng. `WeakReference` cũng không phù hợp để biểu diễn dữ liệu cần tồn tại theo một thời hạn nghiệp vụ.
+Do not use `SoftReference` as a default production cache mechanism. When the JVM clears soft references depends on memory pressure and cannot replace explicit maximum sizes, expiry, or invalidation. `WeakReference` is likewise unsuitable for representing data that must live for a business retention period.
 
-Nếu cache chỉ cần phục vụ một request, giữ dữ liệu trong phạm vi request thường dễ quản lý hơn. Nếu cần chia sẻ giữa request, hãy dùng cache có giới hạn và quy định rõ khi nào dữ liệu bị loại bỏ.
+If a cache only serves a single request, keeping data in request scope is easier to manage. If shared across requests, use a bounded cache with explicit removal rules.
 
-## 5. Xây dựng chính sách TTL và retention cho entity
+## 5. Building TTL and Retention Policies for Entities
 
-Map adapter cơ bản không tự cung cấp TTL như một số key-value server. Nếu entity cần hết hạn, ứng dụng phải biểu diễn thời điểm hết hạn và có cơ chế dọn dữ liệu.
+The basic Map adapter does not provide built-in TTL like some key-value servers. If entities must expire, the application must model expiration timestamps and implement cleanup.
 
-Ví dụ Product có thời điểm hết hạn:
+Example `Product` with an expiration timestamp:
 
 ~~~java
 import java.time.Instant;
@@ -142,7 +142,7 @@ public class Product {
 }
 ~~~
 
-Repository có thể khai báo query tìm entity đã hết hạn:
+The repository can declare a query to find expired entities:
 
 ~~~java
 import java.time.Instant;
@@ -161,7 +161,7 @@ public interface ProductRepository
 }
 ~~~
 
-Một tác vụ định kỳ dọn theo batch:
+A scheduled job cleans up in batches:
 
 ~~~java
 import java.time.Instant;
@@ -204,41 +204,41 @@ public class ProductRetentionJob {
 }
 ~~~
 
-Bật scheduling trong cấu hình ứng dụng bằng `@EnableScheduling`. Ví dụ dùng `Pageable` để giới hạn số entity được giữ trong mỗi batch. Trước khi dùng, cần kiểm tra query method, toán tử `Before` và Pageable được adapter/version thực tế hỗ trợ.
+Enable scheduling in the application configuration with `@EnableScheduling`. The example uses `Pageable` to bound how many entities are held in each batch. Before using this, verify that the query method, `Before` operator, and `Pageable` are supported by your actual adapter/version.
 
-Mỗi lần chạy bị giới hạn tối đa 20 batch (10.000 entity trong ví dụ). Nếu còn dữ liệu hết hạn, lần chạy định kỳ tiếp theo tiếp tục dọn; giới hạn này tránh một job giữ scheduler thread quá lâu khi backlog lớn hoặc dữ liệu hết hạn liên tục được thêm vào.
+Each run is capped at 20 batches (10,000 entities in this example). If more expired data remains, the next scheduled run continues cleanup; this cap prevents one job from tying up the scheduler thread too long when there is a large backlog or expired items are added continuously.
 
-Với Map adapter, giới hạn batch không nhất thiết đồng nghĩa chỉ quét 500 entry. Query theo thuộc tính có thể vẫn duyệt toàn bộ keyspace rồi mới giới hạn kết quả. Nếu dữ liệu lớn, cân nhắc chỉ mục phụ theo thời điểm hết hạn hoặc adapter/backend có TTL và truy vấn phù hợp.
+With the Map adapter, limiting batch size does not necessarily mean scanning only 500 entries. Property queries may still scan the entire keyspace before limiting results. For large datasets, consider a secondary index on expiration time or an adapter/backend with native TTL and range queries.
 
-## 6. Chọn retention policy theo ý nghĩa dữ liệu
+## 6. Choosing Retention Policies by Data Semantics
 
-Không phải entity nào cũng nên hết hạn theo cùng một quy tắc:
+Not every entity should expire by the same rule:
 
-| Loại dữ liệu | Chính sách thường gặp | Lưu ý |
+| Data Type | Common Policy | Notes |
 |---|---|---|
-| Session/tạm thời | TTL ngắn, gia hạn khi hoạt động | Xóa khi hết hạn; không giữ session vô thời hạn |
-| Cache projection | TTL hoặc eviction theo size | Có thể tái tạo từ nguồn chính |
-| Trạng thái tác vụ | Giữ tới khi hoàn tất rồi retention thêm một khoảng | Cần giữ đủ thông tin phục vụ retry/audit |
-| Audit/history | Retention theo yêu cầu nghiệp vụ hoặc pháp lý | Không xóa chỉ vì heap tăng; cân nhắc kho lưu trữ bền vững |
-| Dữ liệu tham chiếu | Giữ lâu hoặc cập nhật theo phiên bản | Có thể dùng cache bounded |
-| Kết quả tính toán tạm | TTL và maximum size | Tránh mỗi key tạo một entry không có giới hạn |
+| Session/ephemeral | Short TTL, renewed on activity | Delete on expiration; do not retain sessions indefinitely |
+| Cache projection | TTL or size-based eviction | Can be rebuilt from the primary source |
+| Task state | Keep until completion plus a retention grace window | Retain enough info for retries/auditing |
+| Audit/history | Retain per business or legal requirements | Do not delete just to save heap; consider a durable store |
+| Reference data | Long-lived or versioned updates | Can use a bounded cache |
+| Temporary computation results | TTL and maximum size | Prevent unbounded entries per key |
 
-Retention cần được xác định từ yêu cầu dữ liệu. Nếu dữ liệu phải lưu để audit hoặc phục hồi, chuyển nó sang backend bền vững có chính sách lưu trữ phù hợp; không dùng Map heap làm nơi lưu duy nhất chỉ vì muốn truy cập nhanh.
+Retention must be driven by data requirements. If data must be preserved for auditing or recovery, move it to a durable backend with suitable storage policies; do not use the Map heap as the sole store merely for fast access.
 
-## 7. Dọn dữ liệu theo batch và tránh tạo thêm áp lực GC
+## 7. Batch Cleanup Without Adding GC Pressure
 
-Một lần gọi `findAll()` trên keyspace lớn có thể tạo một collection giữ nhiều entity cùng lúc. Nếu sau đó tạo thêm DTO, sort hoặc response buffer, peak heap có thể cao hơn đáng kể so với live set của store.
+A single `findAll()` call on a large keyspace can allocate a collection holding many entities simultaneously. If DTOs, sorting, or response buffers are allocated afterward, peak heap can be significantly higher than the store's live set.
 
-Để giảm áp lực trong tác vụ dọn:
+To reduce pressure during cleanup jobs:
 
-- Xử lý theo batch vừa với ngân sách heap.
-- Xóa từng ID sau khi xác nhận hết hạn.
-- Không giữ toàn bộ kết quả đã xóa trong một collection audit tạm.
-- Nếu backend hỗ trợ cursor, dùng iterator và đóng tài nguyên sau khi xử lý.
-- Tránh chạy nhiều cleanup job đồng thời trên cùng keyspace.
-- Ghi metric số entry đã xử lý, thời gian và lỗi để điều chỉnh batch.
+- Process in batches sized to fit your heap budget.
+- Delete each ID after confirming expiration.
+- Do not retain all deleted results in a temporary audit collection.
+- If the backend supports cursors, use iterators and close resources after processing.
+- Avoid running multiple concurrent cleanup jobs against the same keyspace.
+- Record metrics for processed count, duration, and errors to tune batch sizes.
 
-Ví dụ dùng iterator cần đóng đúng cách:
+Example using an iterator that must be closed properly:
 
 ~~~java
 import java.time.Instant;
@@ -296,35 +296,35 @@ public class ExpiredProductScanner {
 }
 ~~~
 
-Đoạn code gom tối đa 500 ID rồi mới xóa sau khi đóng iterator, tránh thay đổi Map ngay trong lúc đang duyệt. Mỗi vòng lặp quét lại để lấy batch kế tiếp; cách này có thể tốn nhiều lượt quét trên Map lớn. Hãy dùng đúng overload `entries` được API của phiên bản dự án cung cấp. Nếu adapter chỉ trả về một collection đã materialize, try-with-resources không làm nó trở thành streaming.
+This code collects up to 500 IDs and deletes them only after closing the iterator, avoiding modifying the Map while iterating. Each loop iteration re-scans to fetch the next batch; this can incur multiple scans on a large Map. Use the exact `entries` overload provided by your project's API version. If the adapter returns an already materialized collection, try-with-resources does not turn it into streaming.
 
-## 8. Hiểu áp lực GC khi live set tăng
+## 8. Understanding GC Pressure as the Live Set Grows
 
-Trong ví dụ iterator, `entries` là API của `KeyValueAdapter`, được truy cập qua `KeyValueTemplate.execute(adapter -> ...)`; overload `entries(keyspace, type)` có từ Spring Data KeyValue 2.5. Với phiên bản cũ hơn, dùng `entries(keyspace)` và xử lý kiểu value theo hợp đồng adapter. Việc gom ID rồi xóa sau khi đóng iterator tránh sửa cấu trúc Map trong lúc đang duyệt. Scanner cũng giới hạn 20 batch mỗi lần gọi; nếu còn dữ liệu hết hạn, scheduler hoặc caller gọi lại ở lượt sau.
+In the iterator example, `entries` is a `KeyValueAdapter` API accessed via `KeyValueTemplate.execute(adapter -> ...)`; the `entries(keyspace, type)` overload was introduced in Spring Data KeyValue 2.5. On older versions, use `entries(keyspace)` and handle value types according to the adapter contract. Collecting IDs and deleting after closing the iterator avoids mutating the Map structure mid-traversal. The scanner also caps work at 20 batches per invocation; if more expired data remains, the scheduler or caller invokes it again on the next run.
 
-JVM thường thu hồi object ngắn hạn ở các vùng young generation. Object sống qua nhiều chu kỳ có thể được chuyển sang old generation. Khi Map giữ entity trong thời gian dài, phần lớn object đó trở thành dữ liệu sống lâu; GC phải duy trì và kiểm tra tập object này.
+The JVM typically reclaims short-lived objects in the young generation. Objects surviving multiple cycles may be promoted to the old generation. When a Map retains entities for long periods, most of those objects become long-lived data; GC must maintain and scan this set.
 
-Một số dấu hiệu thường gặp:
+Common symptoms include:
 
-- Young GC xảy ra dày do query hoặc mapping tạo nhiều object tạm.
-- Old generation tăng dần vì entity/cache không được xóa.
-- Thời gian pause tăng khi heap gần giới hạn hoặc live set lớn.
-- Sau cleanup, heap used có thể giảm sau GC nhưng heap committed vẫn giữ ở mức cao để JVM tái sử dụng.
-- Nếu live set gần bằng heap tối đa, ứng dụng có nguy cơ gặp `OutOfMemoryError`.
+- Frequent Young GC caused by queries or mapping allocating many temporary objects.
+- Old generation climbing steadily because entities/caches are not deleted.
+- Longer pause times as heap nears capacity or live set grows large.
+- After cleanup, used heap may fall post-GC while committed heap stays high for JVM reuse.
+- If the live set approaches max heap, the application risks hitting `OutOfMemoryError`.
 
-Không nên chỉ nhìn số lần GC. Cần phân biệt GC đang xử lý nhiều object tạm với tình huống object sống lâu bị giữ ngoài dự kiến. Hai nguyên nhân cần cách sửa khác nhau: giảm allocation churn hoặc giảm retained live set.
+Do not look solely at GC counts. Distinguish GC coping with high temporary allocation churn from long-lived objects being retained unexpectedly. These two root causes require different fixes: reducing allocation churn versus shrinking the retained live set.
 
-## 9. Không dùng System.gc() để thay thế quản lý vòng đời
+## 9. Never Use System.gc() as a Substitute for Lifecycle Management
 
-Gọi `System.gc()` không bảo đảm JVM sẽ chạy full GC ngay, cũng không bảo đảm bộ nhớ được trả về hệ điều hành. Đây chỉ là một gợi ý; JVM có thể bỏ qua hoặc xử lý theo chính sách collector.
+Calling `System.gc()` does not guarantee the JVM will immediately run a full GC, nor does it guarantee memory will be returned to the OS. It is merely a hint; the JVM may ignore it or handle it according to collector policy.
 
-Không gọi `System.gc()` sau mỗi lần xóa repository. Hành động này có thể gây pause lớn mà không giải quyết nguyên nhân nếu cache, static field hoặc Map vẫn giữ object.
+Do not call `System.gc()` after every repository deletion. Doing so can cause major pauses without addressing the root cause if caches, static fields, or Maps still hold references to the objects.
 
-Cũng không dựa vào finalizer để dọn tài nguyên. Finalization không có thời điểm thực thi đáng tin cậy và đã bị deprecated trong các JDK hiện đại. Tài nguyên như connection, file hoặc iterator cần được đóng bằng try-with-resources hoặc lifecycle rõ ràng; dữ liệu entity cần được xóa theo retention policy.
+Also never rely on finalizers for resource cleanup. Finalization has no reliable execution timing and is deprecated in modern JDKs. Resources such as connections, files, or iterators must be closed via try-with-resources or explicit lifecycle hooks; entity data must be deleted according to retention policies.
 
-## 10. Vòng đời bean và shutdown của ứng dụng
+## 10. Bean Lifecycles and Application Shutdown
 
-Khi Spring context dừng, các singleton bean được giải phóng khỏi context, nhưng việc đóng tài nguyên phải được thực hiện tường minh. Nếu adapter dùng remote client, connection pool hoặc executor, hãy đóng chúng bằng `@PreDestroy`, `DisposableBean` hoặc cơ chế lifecycle mà thư viện client hỗ trợ.
+When the Spring context stops, singleton beans are released from the context, but resource closing must be explicit. If an adapter uses a remote client, connection pool, or executor, close them via `@PreDestroy`, `DisposableBean`, or lifecycle mechanisms supported by the client library.
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -346,26 +346,26 @@ public class RemoteStoreResources {
 }
 ~~~
 
-Ví dụ `RemoteClient` là abstraction của ứng dụng. Đóng client giải phóng connection và thread liên quan; không đồng nghĩa phải xóa dữ liệu trong backend. Với Map store chỉ thuộc một context, khi không còn tham chiếu tới adapter/store, dữ liệu trong heap sẽ đủ điều kiện thu hồi. Nếu store được chia sẻ hoặc có chủ đích giữ lại, không gọi `clear()` chỉ để “dọn GC” khi shutdown.
+`RemoteClient` here is an application-level abstraction. Closing the client frees associated connections and threads; it does not mean wiping backend data. For a Map store scoped to a single context, once no references remain to the adapter/store, heap data becomes eligible for reclamation. If the store is shared or intentionally persisted, do not call `clear()` just to "clean GC" on shutdown.
 
-## 11. Chẩn đoán object bị giữ lại
+## 11. Diagnosing Retained Objects
 
-Khi heap tăng nhưng không giảm sau khi workload kết thúc, hãy điều tra đường tham chiếu thay vì tăng heap ngay lập tức:
+When heap grows and fails to drop after a workload finishes, trace reference paths instead of immediately increasing heap:
 
-1. Chụp heap dump trong trạng thái đại diện.
-2. Mở bằng Eclipse MAT hoặc công cụ tương đương.
-3. Xem dominator tree để tìm object hoặc collection giữ nhiều retained heap.
-4. Dùng Path to GC Roots để tìm static field, singleton, thread, ThreadLocal, listener hoặc cache giữ object.
-5. Kiểm tra Map adapter còn entry nào không; xác nhận cleanup đã chạy và keyspace đã được xóa đúng.
-6. So sánh heap dump trước/sau cleanup để biết retained object có thực sự biến mất hay không.
+1. Capture a heap dump in a representative state.
+2. Open it with Eclipse MAT or an equivalent tool.
+3. Inspect the dominator tree to find objects or collections holding large retained heaps.
+4. Use Path to GC Roots to locate static fields, singletons, threads, `ThreadLocal`s, listeners, or caches holding references.
+5. Check whether the Map adapter still holds entries; verify cleanup ran and keyspaces were deleted properly.
+6. Compare heap dumps before and after cleanup to verify retained objects actually disappeared.
 
-JFR hữu ích để tìm allocation hot spots và thời điểm GC. Heap dump hữu ích để tìm object còn sống và đường giữ tham chiếu. Hai công cụ trả lời hai câu hỏi khác nhau; không thay thế nhau.
+JFR is useful for finding allocation hotspots and GC timing. Heap dumps are useful for finding live objects and reference retention paths. The two tools answer different questions and do not replace each other.
 
-Nếu dominator tree cho thấy một cache chiếm phần lớn heap, sửa chính sách cache. Nếu nhiều entity vẫn được giữ bởi Map, kiểm tra TTL/cleanup. Nếu ThreadLocal hoặc task queue giữ dữ liệu, sửa lifecycle của thread và task. Chỉ tăng `-Xmx` sau khi hiểu live set và xác định dung lượng mới đáp ứng được nhu cầu hợp lý.
+If the dominator tree shows a cache dominating heap, fix the cache policy. If many entities remain held by the Map, inspect TTL/cleanup. If a `ThreadLocal` or task queue retains data, fix thread and task lifecycles. Only increase `-Xmx` after understanding the live set and confirming the new capacity meets legitimate demand.
 
-## 12. Kiểm thử vòng đời và cleanup
+## 12. Testing Lifecycles and Cleanup
 
-Nên kiểm tra hành vi hết hạn ở cấp service/repository và xác nhận cả dữ liệu trong store lẫn cache liên quan:
+Test expiration behavior at the service/repository level and verify both store data and related caches:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -410,37 +410,36 @@ class ProductRetentionTest {
 }
 ~~~
 
-Trong test thực tế, inject `ProductRepository` và `ProductRetentionJob` qua constructor hoặc Spring test context; có thể dùng `Clock` được inject thay cho `Instant.now()` để kiểm thử thời gian ổn định. Cũng cần kiểm tra:
+In real tests, inject `ProductRepository` and `ProductRetentionJob` via constructor or Spring test context; you can inject a `Clock` instead of calling `Instant.now()` for deterministic time-based testing. Also verify:
 
-- Cleanup chạy nhiều lần vẫn an toàn và không xóa nhầm entity còn hạn.
-- Một batch lỗi không khiến toàn bộ dữ liệu bị đánh dấu đã dọn.
-- Cache và listener không giữ object sau khi xóa.
-- Job không chạy chồng lấn ngoài dự kiến.
-- Iterator và remote resource được đóng khi có exception.
+- Running cleanup multiple times is idempotent and does not accidentally delete unexpired entities.
+- A failing batch does not mark all data as cleaned.
+- Caches and listeners do not retain objects after deletion.
+- Jobs do not overlap unexpectedly.
+- Iterators and remote resources are closed when exceptions occur.
 
-## 13. Checklist quản lý vòng đời và GC
+## 13. Lifecycle and GC Management Checklist
 
-- [ ] Xác định thời gian lưu hợp lệ cho từng loại entity.
-- [ ] Có TTL, retention hoặc eviction policy cho dữ liệu tạm.
-- [ ] Giới hạn kích thước cache và queue.
-- [ ] Dọn ThreadLocal trong `finally`.
-- [ ] Hủy listener/callback khi hết vòng đời.
-- [ ] Không giữ entity graph lớn trong static field hoặc singleton collection.
-- [ ] Xử lý kết quả query và iterator ngay khi xong; đóng CloseableIterator.
-- [ ] Dọn dữ liệu theo batch và tránh nhiều cleanup job cùng chạy.
-- [ ] Phân biệt allocation churn với retained live set khi điều tra GC.
-- [ ] Dùng heap dump/Path to GC Roots khi object không được thu hồi.
-- [ ] Đóng client, pool và executor theo lifecycle của Spring bean.
-- [ ] Không dùng `System.gc()`, finalizer hoặc soft reference làm chính sách quản lý bộ nhớ.
-- [ ] Không xóa dữ liệu cần audit chỉ để giảm heap; chuyển sang store có durability phù hợp.
+- [ ] Valid retention duration is defined for each entity type.
+- [ ] TTL, retention, or eviction policies exist for temporary data.
+- [ ] Cache and queue sizes are bounded.
+- [ ] `ThreadLocal` values are cleared in `finally`.
+- [ ] Listeners/callbacks are unregistered at end of lifecycle.
+- [ ] Large entity graphs are not held in static fields or singleton collections.
+- [ ] Query results and iterators are released once done; `CloseableIterator` is closed.
+- [ ] Cleanup runs in batches and avoids concurrent overlapping cleanup jobs.
+- [ ] Allocation churn is distinguished from retained live set when investigating GC.
+- [ ] Heap dumps / Path to GC Roots are used when objects are not reclaimed.
+- [ ] Clients, pools, and executors are closed according to Spring bean lifecycles.
+- [ ] `System.gc()`, finalizers, or soft references are not used as memory management policies.
+- [ ] Audit-required data is not deleted merely to shrink heap; move it to a store with appropriate durability.
 
-Quản lý bộ nhớ hiệu quả bắt đầu từ vòng đời dữ liệu và quyền sở hữu tham chiếu. Khi mỗi entity có thời hạn lưu rõ ràng, cache và task queue có giới hạn, cleanup chạy theo batch và tài nguyên được đóng đúng lifecycle, GC có thể làm việc trên một live set có kiểm soát thay vì phải xử lý dữ liệu bị giữ lại vô thời hạn.
+Effective memory management starts with data lifecycles and reference ownership. When every entity has a clear retention lifetime, caches and task queues are bounded, cleanup runs in batches, and resources close along proper lifecycles, GC operates over a controlled live set instead of wrestling with data retained indefinitely.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/21/gctuning/)
 - [Java Troubleshooting Guide — Memory Leaks](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html)
 - [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/)
 - [Spring Framework — Bean Lifecycle](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
 - [Spring Data KeyValue — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.1/keyvalue/repository/map-repositories.html)
-

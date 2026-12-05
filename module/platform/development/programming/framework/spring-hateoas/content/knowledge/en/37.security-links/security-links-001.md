@@ -1,12 +1,12 @@
-# Link theo quyền truy cập
+# Links by Access Permission
 
-Trong REST API có hypermedia, link cho client biết những hướng điều hướng và thao tác mà representation công bố. Nhưng không phải mọi người dùng đều có quyền thực hiện cùng một hành động trên cùng một tài nguyên. Một nhân viên có thể xem đơn hàng nhưng không được phê duyệt; người quản lý có thể phê duyệt đơn hàng thuộc chi nhánh của mình; đơn đã giao có thể không còn khả năng hủy.
+In a hypermedia-driven REST API, links inform the client which navigation paths and operations a representation advertises. However, not every user has permission to perform the same action on the same resource. An employee might be able to view an order but not approve it; a manager can approve orders belonging to their branch; a delivered order may no longer be cancelable.
 
-Spring HATEOAS cho phép tạo link và affordance có điều kiện theo người dùng hiện tại, quyền, phạm vi tenant và trạng thái nghiệp vụ. Khi client đọc representation, nó chỉ thấy những khả năng đang được công bố cho ngữ cảnh của mình. Tuy vậy, việc ẩn link chỉ cải thiện khả năng khám phá và trải nghiệm client. Server vẫn phải xác thực và phân quyền trên từng request đến endpoint đích.
+Spring HATEOAS lets you generate links and affordances conditionally based on the current user, permissions, tenant scope, and business state. When a client reads a representation, it sees only the capabilities currently advertised for its context. Still, hiding links only improves discoverability and client experience. The server must still authenticate and authorize every request arriving at the target endpoint.
 
-## Link phản ánh khả năng hiện tại
+## Links reflect current capabilities
 
-Giả sử API trả về một đơn hàng đang chờ phê duyệt. Người dùng có quyền phê duyệt có thể nhận representation:
+Suppose an API returns an order awaiting approval. A user with approval permission might receive the representation:
 
 ~~~json
 {
@@ -23,7 +23,7 @@ Giả sử API trả về một đơn hàng đang chờ phê duyệt. Người d
 }
 ~~~
 
-Người dùng chỉ có quyền đọc nhận representation không có link **approve**:
+A user with read-only permission receives a representation without the **approve** link:
 
 ~~~json
 {
@@ -37,35 +37,35 @@ Người dùng chỉ có quyền đọc nhận representation không có link **
 }
 ~~~
 
-Client có thể dùng sự hiện diện của relation **approve** để quyết định có hiển thị nút phê duyệt hay không. Client không cần tự suy luận từ role name, trạng thái đơn hàng hoặc cấu trúc URL.
+The client can use the presence of the **approve** relation to decide whether to render an approval button. The client does not need to infer this on its own from role names, order status, or URL structure.
 
-Điều kiện công bố link có thể phụ thuộc đồng thời vào:
+The condition for advertising a link can depend simultaneously on:
 
-- Người gọi đã xác thực hay chưa.
-- Người gọi có authority hoặc role phù hợp hay không.
-- Người gọi có quyền trên đúng order này hay không.
-- Order có thuộc tenant, tổ chức hoặc phạm vi dữ liệu của người gọi không.
-- Trạng thái nghiệp vụ hiện tại có cho phép hành động không.
-- Các điều kiện khác như hạn xử lý, khóa dữ liệu hoặc workflow đang chạy.
+- Whether the caller is authenticated.
+- Whether the caller has the appropriate authority or role.
+- Whether the caller has permission on this specific order.
+- Whether the order belongs to the caller's tenant, organization, or data scope.
+- Whether the current business state allows the action.
+- Other conditions such as processing deadlines, data locks, or an in-progress workflow.
 
-Một role chung như MANAGER không nhất thiết đủ để phê duyệt mọi đơn hàng. Quyết định thường cần policy theo resource, tenant và trạng thái.
+A broad role such as MANAGER is not necessarily sufficient to approve every order. The decision often requires a policy based on resource, tenant, and state.
 
-## Authentication và authorization
+## Authentication and authorization
 
-Hai khái niệm cần được phân biệt:
+Two concepts must be distinguished:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Authentication | Người gọi là ai? | Người dùng đăng nhập có username an.nguyen. |
-| Authorization | Người đó được làm gì trên tài nguyên cụ thể? | an.nguyen được xem order o-42 nhưng không được phê duyệt order thuộc chi nhánh khác. |
+| Authentication | Who is the caller? | The logged-in user has username an.nguyen. |
+| Authorization | What is that user allowed to do on a specific resource? | an.nguyen can view order o-42 but cannot approve orders belonging to another branch. |
 
-Spring Security cung cấp **Authentication** để biểu diễn principal và authorities của request hiện tại. Tuy nhiên, chỉ kiểm tra **hasRole("MANAGER")** thường chưa đủ cho quyền ở cấp tài nguyên. Policy có thể cần tra cứu tenant, quyền sở hữu, quan hệ tổ chức và trạng thái domain.
+Spring Security provides **Authentication** to represent the principal and authorities of the current request. However, checking only **hasRole("MANAGER")** is usually not enough for resource-level permissions. A policy may need to look up tenant, ownership, organizational relationships, and domain state.
 
-Không nên để assembler tự viết các quy tắc quyền phức tạp hoặc đọc trực tiếp nhiều bảng. Hãy đưa quyết định vào một policy/authorization service dùng chung, rồi gọi policy đó khi dựng representation và khi thực thi command.
+An assembler should not write complex permission rules itself or read directly from multiple tables. Put the decision into a shared policy/authorization service, then invoke that policy when building the representation and when executing the command.
 
-## Mô hình quyết định công bố link
+## Decision model for advertising links
 
-Một cách thiết kế dễ kiểm soát là dùng một policy service có câu hỏi rõ ràng:
+A controllable design approach is to use a policy service with explicit questions:
 
 ~~~java
 boolean canRead(Authentication authentication, UUID orderId);
@@ -73,11 +73,11 @@ boolean canApprove(Authentication authentication, UUID orderId);
 boolean canCancel(Authentication authentication, UUID orderId);
 ~~~
 
-Policy cần xét cả principal và tài nguyên. Ví dụ, canApprove có thể trả true khi người dùng có authority phê duyệt, thuộc đúng tenant, có quyền trên order và order vẫn ở trạng thái PENDING.
+The policy needs to evaluate both the principal and the resource. For example, canApprove can return true when the user has approval authority, belongs to the right tenant, has permission on the order, and the order is still in PENDING state.
 
-Không nên chỉ dùng kiểm tra authority MANAGER để kết luận người dùng được phép phê duyệt mọi order. Authority là một phần của quyết định; nó không thay thế kiểm tra ownership, tenant hoặc trạng thái nghiệp vụ.
+Do not rely solely on checking the MANAGER authority to conclude that a user is allowed to approve every order. Authority is one part of the decision; it does not replace ownership, tenant, or business state checks.
 
-DTO trong ví dụ có thể được định nghĩa như sau:
+The DTO in the example can be defined as follows:
 
 ~~~java
 import java.math.BigDecimal;
@@ -90,11 +90,11 @@ public record OrderDto(
 }
 ~~~
 
-Các lớp Order, ApprovalRequest và OrderPermissionService là kiểu domain/ứng dụng do dự án định nghĩa.
+The Order, ApprovalRequest, and OrderPermissionService classes are domain/application types defined by the project.
 
-## Tạo link có điều kiện trong assembler
+## Generating conditional links in an assembler
 
-Ví dụ sau dùng một policy service để quyết định có công bố link **approve** hay không. Relation trong ví dụ là token mở rộng **approve**; API công khai nên tài liệu hóa relation, hoặc dùng URI relation ổn định và CURIE khi cần.
+The following example uses a policy service to decide whether to advertise the **approve** link. The relation in the example is the extension token **approve**; a public API should document its relations, or use stable URI relations and CURIEs when needed.
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -144,13 +144,13 @@ class OrderModelAssembler {
 }
 ~~~
 
-**methodOn(...)** mô tả mapping controller để xây URI; nó không gọi phương thức approve hoặc cancel. Policy chỉ quyết định link nào được thêm vào representation. Nếu người dùng không đủ quyền hoặc trạng thái không phù hợp, link tương ứng không xuất hiện.
+**methodOn(...)** describes the controller mapping to build the URI; it does not invoke the approve or cancel methods. The policy only decides which links are added to the representation. If the user lacks sufficient permissions or the state is unsuitable, the corresponding link does not appear.
 
-Để tránh lặp logic, cùng một policy nên được dùng ở endpoint thực thi command. Nếu assembler và endpoint có hai quy tắc khác nhau, client có thể nhìn thấy link mà request luôn bị từ chối, hoặc không nhìn thấy link dù người dùng thực sự được phép thao tác.
+To avoid duplicating logic, the same policy should be used at the command-executing endpoint. If the assembler and the endpoint have two different sets of rules, the client might see a link whose request is always rejected, or fail to see a link even though the user is actually permitted to perform the operation.
 
-## Xây dựng policy theo người dùng, tenant và trạng thái
+## Building policies by user, tenant, and state
 
-Ví dụ policy service:
+Example policy service:
 
 ~~~java
 import java.util.UUID;
@@ -177,7 +177,7 @@ class OrderPolicy {
 }
 ~~~
 
-**OrderPermissionService** là thành phần ứng dụng chịu trách nhiệm quyết định quyền. Nó có thể kiểm tra principal đã xác thực, authority, tenant hiện tại, phạm vi order và trạng thái workflow. Ví dụ policy logic ở dạng khái niệm:
+**OrderPermissionService** is the application component responsible for permission decisions. It can check the authenticated principal, authority, current tenant, order scope, and workflow state. Conceptual example of policy logic:
 
 ~~~text
 canApprove(user, order) =
@@ -189,15 +189,15 @@ canApprove(user, order) =
     AND order is not locked
 ~~~
 
-Việc kiểm tra trạng thái ở đây phục vụ việc công bố khả năng tại thời điểm tạo representation. Trạng thái có thể thay đổi ngay sau đó; command handler vẫn phải kiểm tra lại trước khi cập nhật.
+Checking the state here serves to advertise capabilities at the time the representation is created. The state can change immediately afterward; the command handler must still re-check it before updating.
 
-Nếu API dùng multi-tenancy, tenant phải được xác định từ ngữ cảnh đáng tin cậy như principal hoặc tenant context đã xác thực. Không lấy tenantId từ query parameter rồi tin rằng người dùng được phép truy cập tenant đó.
+If the API uses multi-tenancy, the tenant must be determined from a trusted context such as the authenticated principal or tenant context. Do not take tenantId from a query parameter and assume the user is allowed to access that tenant.
 
-## Bảo vệ endpoint đích bằng method security
+## Protecting target endpoints with method security
 
-Ẩn link không bảo vệ endpoint. Người dùng có thể biết URL từ log, browser history, một representation cũ hoặc một client khác rồi gửi request trực tiếp. Vì vậy, endpoint và tầng nghiệp vụ phải kiểm tra quyền độc lập.
+Hiding links does not protect endpoints. A user can learn a URL from logs, browser history, a stale representation, or another client and send a request directly. Therefore, endpoints and the business layer must check permissions independently.
 
-Bật method security:
+Enable method security:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -209,7 +209,7 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Áp dụng cùng policy lên command service:
+Apply the same policy to the command service:
 
 ~~~java
 import java.util.UUID;
@@ -222,19 +222,19 @@ class OrderCommandService {
 
     @PreAuthorize("@orderPolicy.canApprove(authentication, #orderId)")
     public void approve(UUID orderId, ApprovalRequest request) {
-        // Tải lại order, kiểm tra trạng thái và thực hiện chuyển trạng thái.
+        // Reload order, verify state, and perform the state transition.
     }
 
     @PreAuthorize("@orderPolicy.canCancel(authentication, #orderId)")
     public void cancel(UUID orderId) {
-        // Tải lại order, kiểm tra trạng thái và thực hiện hủy.
+        // Reload order, verify state, and perform the cancellation.
     }
 }
 ~~~
 
-Trong ví dụ, Spring Security đánh giá biểu thức trước khi gọi method. Policy bean được tham chiếu bằng tên orderPolicy; #orderId là tham số method. Cần bật method security và bảo đảm Spring có thể đọc tên tham số, hoặc dùng cú pháp tham chiếu tham số phù hợp với cấu hình build.
+In the example, Spring Security evaluates the expression before invoking the method. The policy bean is referenced by the name orderPolicy; #orderId is the method parameter. You must enable method security and ensure Spring can resolve parameter names, or use a parameter reference syntax compatible with your build configuration.
 
-Controller chuyển request đến command service:
+The controller forwards the request to the command service:
 
 ~~~java
 import java.util.UUID;
@@ -254,21 +254,21 @@ void approve(
 }
 ~~~
 
-Nếu policy từ chối, Spring Security chặn command theo cơ chế method security và exception translation của ứng dụng. Với REST API, cần cấu hình authentication entry point và access denied handler để trả status/body phù hợp, thường là **401** cho chưa xác thực và **403** cho đã xác thực nhưng không được phép.
+If the policy denies access, Spring Security blocks the command via method security and the application's exception translation mechanism. For REST APIs, you should configure an authentication entry point and an access denied handler to return the appropriate status/body, typically **401** for unauthenticated and **403** for authenticated but unauthorized.
 
-Không dựa vào việc controller chỉ gọi command qua một đường đi. Nếu command có thể được gọi từ message handler, scheduled job hoặc controller khác, quy tắc quyền cần được đặt ở ranh giới nghiệp vụ phù hợp và phân biệt rõ tác vụ người dùng với tác vụ hệ thống.
+Do not rely on the assumption that controllers are the only path calling the command. If a command can be invoked from a message handler, scheduled job, or another controller, permission rules should be placed at the appropriate business boundary and clearly distinguish user tasks from system tasks.
 
-### Kiểm tra lại trong transaction
+### Re-checking inside a transaction
 
-Quyết định công bố link diễn ra trước thời điểm client gửi command. Trong khoảng thời gian đó, một quản trị viên khác có thể đã phê duyệt order, quyền của người dùng có thể bị thu hồi hoặc order có thể bị khóa. Đây là tình huống time-of-check to time-of-use (TOCTOU).
+The decision to advertise a link happens before the client sends the command. During that interval, another administrator might have already approved the order, the user's permissions might have been revoked, or the order might have been locked. This is a time-of-check to time-of-use (TOCTOU) situation.
 
-Vì vậy, command phải tải lại dữ liệu và kiểm tra invariant trong transaction trước khi ghi. Với workflow cạnh tranh, có thể dùng optimistic locking qua version field, hoặc khóa bản ghi phù hợp để hai request đồng thời không cùng thực hiện một chuyển trạng thái. Method security xác thực quyền gọi method; kiểm tra domain trong transaction bảo đảm trạng thái vẫn hợp lệ tại thời điểm cập nhật.
+Therefore, the command must reload the data and verify invariants inside the transaction before writing. For concurrent workflows, you can use optimistic locking via a version field, or lock the appropriate record so that two concurrent requests do not perform the same state transition simultaneously. Method security verifies permission to invoke the method; domain checks inside the transaction ensure the state is still valid at update time.
 
-Không dùng sự hiện diện của link từ response cũ làm bằng chứng rằng hành động vẫn còn hợp lệ. Client cần xử lý status xung đột như 409 Conflict nếu trạng thái resource đã thay đổi.
+Do not treat the presence of a link from an old response as proof that an action is still valid. The client needs to handle conflict statuses such as 409 Conflict if the resource state has changed.
 
-## Link có điều kiện trong collection
+## Conditional links in collections
 
-Khi trả collection, mỗi item có thể có tập link khác nhau tùy người dùng và quyền trên từng resource. Ví dụ một người quản lý chỉ được phê duyệt order của chi nhánh mình:
+When returning a collection, each item can have a different set of links depending on the user and permissions on each resource. For example, a manager can only approve orders from their own branch:
 
 ~~~java
 import java.util.List;
@@ -290,69 +290,69 @@ CollectionModel<EntityModel<OrderDto>> all(Authentication authentication) {
 }
 ~~~
 
-**findVisibleTo(...)** phải lọc tập tài nguyên mà principal được phép xem trước khi tạo representation. Không tải toàn bộ order rồi chỉ ẩn các link nhạy cảm: dữ liệu của order không được phép đọc cũng không nên xuất hiện trong _embedded.
+**findVisibleTo(...)** must filter the set of resources the principal is allowed to view before building the representation. Do not load all orders and merely hide sensitive links: data for orders that are not permitted to be read must not appear in _embedded either.
 
-Nếu policy phải kiểm tra quyền cho hàng trăm item, tránh tạo một query riêng cho từng item. N+1 authorization queries có thể làm collection chậm đáng kể. Có thể dùng query lọc theo tenant/permission, batch authorization hoặc tải trước dữ liệu policy cần thiết. Dù có tối ưu, endpoint chi tiết và command vẫn phải kiểm tra quyền trên resource được yêu cầu.
+If the policy must check permissions for hundreds of items, avoid issuing a separate query for each item. N+1 authorization queries can slow down collection endpoints significantly. You can use queries filtered by tenant/permission, batch authorization, or preload the required policy data. Even with optimizations, the detail endpoint and command must still check permissions on the requested resource.
 
-## Link và affordance theo quyền truy cập
+## Links and affordances by access permission
 
-Link cho biết một target có ý nghĩa gì. Affordance có thể mô tả thêm cách thực hiện thao tác như HTTP method, input type và template. Khi một hành động không khả dụng, không công bố cả link/affordance tương ứng.
+A link states what a target means. An affordance can additionally describe how to perform an operation such as the HTTP method, input type, and template. When an action is unavailable, omit both the corresponding link and affordance.
 
-Ví dụ, nếu order có thể phê duyệt và người dùng có quyền, representation có thể cung cấp link **approve** cùng affordance nhận **ApprovalRequest**. Nếu không, cả hai đều vắng mặt. Khi serialize bằng HAL-FORMS, template có thể hiển thị input để client dựng form.
+For example, if an order is eligible for approval and the user has permission, the representation can provide the **approve** link along with an affordance accepting **ApprovalRequest**. Otherwise, both are absent. When serialized with HAL-FORMS, the template can expose inputs for the client to render a form.
 
-Không nên công bố affordance rồi chỉ ẩn nút ở giao diện. Bất kỳ client nào cũng có thể gửi request thủ công. Endpoint vẫn cần authorization và validation. Cũng không nên dùng affordance để gửi dữ liệu nhạy cảm mà principal không được phép đọc.
+Do not expose an affordance and only hide the button in the UI. Any client can send a request manually. The endpoint still needs authorization and validation. Likewise, do not use an affordance to transmit sensitive data that the principal is not allowed to read.
 
-Một hành động có thể bị ẩn vì hai lý do khác nhau:
+An action can be hidden for two different reasons:
 
-- **Không được phép:** principal không có quyền trên resource.
-- **Không hợp lệ ở trạng thái hiện tại:** người dùng có quyền chung nhưng resource chưa thể thực hiện hành động.
+- **Not permitted:** the principal does not have permission on the resource.
+- **Invalid in current state:** the user has general permission, but the resource cannot perform the action yet.
 
-Có thể dùng một policy method tổng hợp canApprove cho cả hai điều kiện, hoặc tách policy quyền và policy workflow để hiển thị lý do phù hợp. Nếu cần giải thích vì sao hành động không khả dụng, hãy công bố thông tin an toàn, không tiết lộ quyền của người khác hoặc quy tắc nội bộ nhạy cảm.
+You can use a combined policy method such as canApprove for both conditions, or separate permission policy from workflow policy to present an appropriate reason. If you need to explain why an action is unavailable, expose safe information without disclosing other users' permissions or sensitive internal rules.
 
-## Ẩn link không phải ranh giới bảo mật
+## Hiding links is not a security boundary
 
-Đây là nguyên tắc quan trọng nhất khi thiết kế security links:
+This is the most important principle when designing security links:
 
-> Link vắng mặt không thay thế authorization ở server.
+> An absent link does not replace server-side authorization.
 
-Một client có thể:
+A client can:
 
-- Gọi trực tiếp URI mà nó đã biết.
-- Dùng link được lưu từ response cũ.
-- Sửa request bằng công cụ HTTP.
-- Gửi request bằng một client không tuân thủ giao diện hypermedia.
-- Theo link khi quyền hoặc trạng thái resource đã thay đổi.
+- Call a URI directly that it already knows.
+- Use a link saved from an old response.
+- Modify a request using HTTP tools.
+- Send requests using a client that does not follow the hypermedia interface.
+- Follow a link after permissions or resource state have changed.
 
-Vì vậy, endpoint phải kiểm tra authentication, authorization, tenant scope và business state ở thời điểm thực thi. Không coi URI là bí mật; không coi link là capability bảo mật trừ khi API được thiết kế theo một mô hình capability riêng với token khó giả mạo và quy tắc vòng đời rõ ràng.
+Therefore, the endpoint must check authentication, authorization, tenant scope, and business state at execution time. Do not treat URIs as secrets; do not treat links as security capabilities unless the API is designed around a dedicated capability model with unforgeable tokens and clear lifecycle rules.
 
-Nếu người dùng chưa đăng nhập, request thường nhận **401 Unauthorized**. Nếu đã đăng nhập nhưng không đủ quyền, request thường nhận **403 Forbidden**. Một số API trả **404 Not Found** để không tiết lộ sự tồn tại của tài nguyên cho người không có quyền; đây là quyết định chính sách cần áp dụng nhất quán.
+If the user is not logged in, the request typically receives **401 Unauthorized**. If logged in but lacking sufficient permissions, the request typically receives **403 Forbidden**. Some APIs return **404 Not Found** to avoid disclosing the existence of a resource to unauthorized users; this is a policy decision that must be applied consistently.
 
-## Tránh rò rỉ thông tin qua link
+## Avoiding information leakage through links
 
-Link và relation cũng là dữ liệu. Một representation có thể vô tình tiết lộ:
+Links and relations are also data. A representation can inadvertently reveal:
 
-- URI của chức năng quản trị hoặc tài nguyên thuộc tenant khác.
-- Sự tồn tại của workflow chỉ dành cho một nhóm người dùng.
-- ID hoặc tên resource mà principal không được phép biết.
-- Tên relation nội bộ tiết lộ quy trình hoặc hệ thống backend.
-- Hành động có thể thực hiện trên một resource mà người gọi không được phép xem.
+- URIs of administrative functions or resources belonging to another tenant.
+- The existence of a workflow restricted to a specific user group.
+- IDs or resource names that the principal is not allowed to know.
+- Internal relation names that expose backend processes or systems.
+- Actions that can be performed on a resource the caller is not allowed to view.
 
-Hãy kiểm tra quyền đọc resource trước khi tạo representation, sau đó mới quyết định các link hành động. Với tài nguyên nhạy cảm, cân nhắc cùng một chính sách 404 cho cả truy cập trực tiếp và traversal qua link để tránh resource enumeration.
+Check read permission on the resource before building the representation, and only then decide on action links. For sensitive resources, consider using the same 404 policy for both direct access and link traversal to prevent resource enumeration.
 
-Không đưa token truy cập, session secret hoặc thông tin xác thực vào href. Link phải là URI điều hướng; thông tin xác thực được gửi qua cơ chế HTTP phù hợp như Authorization header hoặc cookie bảo mật.
+Do not put access tokens, session secrets, or credentials into href. Links must be navigational URIs; credentials are sent via appropriate HTTP mechanisms such as the Authorization header or secure cookies.
 
-## Cache representation phụ thuộc người dùng
+## Caching user-dependent representations
 
-Khi tập link thay đổi theo principal, cùng một URI có thể trả representation khác nhau cho hai người dùng. Ví dụ, người quản lý thấy link approve, còn người xem chỉ thấy self. Nếu response cá nhân hóa bị lưu trong shared cache và phát lại cho người khác, cache có thể làm lộ link hoặc dữ liệu không phù hợp.
+When the set of links varies by principal, the same URI can return different representations for two users. For example, a manager sees the approve link, while a viewer sees only self. If a personalized response is stored in a shared cache and served to someone else, the cache can leak inappropriate links or data.
 
-Với representation phụ thuộc quyền, cần chọn chính sách cache phù hợp:
+For permission-dependent representations, choose an appropriate caching policy:
 
-- Dùng **Cache-Control: private** khi chỉ cho phép cache riêng ở client.
-- Dùng **Cache-Control: no-store** nếu response chứa dữ liệu nhạy cảm hoặc không nên lưu.
-- Nếu cho phép cache, bảo đảm cache key phân biệt đúng ngữ cảnh xác thực và các header ảnh hưởng representation.
-- Không dùng ETag chung cho các representation khác nhau theo principal.
+- Use **Cache-Control: private** when only client-side private caching is permitted.
+- Use **Cache-Control: no-store** if the response contains sensitive data or should not be stored.
+- If caching is allowed, ensure the cache key properly distinguishes the authentication context and any headers affecting the representation.
+- Do not use a shared ETag across representations that differ by principal.
 
-Ví dụ controller có thể đặt cache policy cho response cá nhân hóa:
+For example, a controller can set the cache policy for a personalized response:
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -363,9 +363,9 @@ return ResponseEntity.ok()
         .body(orderAssembler.toModel(order, authentication));
 ~~~
 
-Không nên chỉ thêm **Vary: Authorization** rồi mặc định mọi reverse proxy sẽ cache an toàn. Hãy kiểm tra chính sách cache thực tế của CDN, gateway và proxy. Với dữ liệu nhạy cảm, private hoặc no-store thường là lựa chọn dễ kiểm soát hơn.
+Do not merely add **Vary: Authorization** and assume every reverse proxy will cache safely. Check the actual caching behavior of your CDN, gateway, and proxy. For sensitive data, private or no-store is usually easier to control.
 
-## Security links trong Spring Security request flow
+## Security links in the Spring Security request flow
 
 ~~~mermaid
 flowchart TD
@@ -383,31 +383,31 @@ flowchart TD
     L --> M[Execute command or return 403/404/409]
 ~~~
 
-Mỗi request mới lại đi qua security filter chain. Khi client theo link approve, server phải đánh giá quyền tại request mới; quyền có thể đã bị thu hồi hoặc order đã chuyển sang trạng thái khác kể từ lần GET trước.
+Every new request passes through the security filter chain again. When the client follows the approve link, the server must evaluate permissions on the new request; permissions may have been revoked or the order may have transitioned to a different state since the previous GET.
 
-## Phân biệt security filter, request authorization và method security
+## Distinguishing security filter, request authorization, and method security
 
-Các lớp bảo vệ bổ sung cho nhau:
+These protective layers complement one another:
 
-| Lớp | Phạm vi | Ví dụ |
+| Layer | Scope | Example |
 | --- | --- | --- |
-| Security filter chain | Bảo vệ request theo URL, HTTP method, authentication và policy tổng quát. | Yêu cầu đăng nhập cho /api/**. |
-| Request authorization | Quy tắc truy cập ở cấp endpoint. | Chỉ authority order:read mới được GET collection. |
-| Method security | Quy tắc ở cấp service method hoặc command. | @PreAuthorize kiểm tra quyền phê duyệt đúng order. |
-| Domain validation | Điều kiện trạng thái và invariant nghiệp vụ. | Không phê duyệt order đã bị hủy. |
+| Security filter chain | Protects requests by URL, HTTP method, authentication, and general policy. | Require login for /api/**. |
+| Request authorization | Access rules at the endpoint level. | Only authority order:read can GET the collection. |
+| Method security | Rules at the service method or command level. | @PreAuthorize checks permission to approve the specific order. |
+| Domain validation | State conditions and business invariants. | Do not approve an already canceled order. |
 
-Không nên chỉ bảo vệ URL bằng matcher rồi bỏ qua kiểm tra ở tầng nghiệp vụ nếu cùng command được gọi từ nhiều nơi. Ngược lại, method security cũng không thay thế việc cấu hình endpoint, CSRF, CORS và các bảo vệ HTTP khác.
+Do not protect URLs only with matchers and skip business-layer checks if the same command is called from multiple places. Conversely, method security does not replace endpoint configuration, CSRF, CORS, and other HTTP protections.
 
-Với browser session và các request thay đổi trạng thái như POST/PATCH/DELETE, cần xem xét CSRF protection. CORS chỉ kiểm soát nguồn trình duyệt được phép gọi; CORS không phải cơ chế authorization. API phải dùng HTTPS để bảo vệ dữ liệu và credential trên đường truyền.
+With browser sessions and state-changing requests such as POST/PATCH/DELETE, CSRF protection must be considered. CORS only controls which browser origins are allowed to make calls; CORS is not an authorization mechanism. APIs must use HTTPS to protect data and credentials in transit.
 
-## Kiểm thử link theo quyền truy cập
+## Testing links by access permission
 
-Kiểm thử cần xác nhận cả hai điều:
+Tests should verify both conditions:
 
-1. Representation chỉ công bố link khi policy cho phép.
-2. Endpoint vẫn từ chối request trực tiếp khi policy không cho phép.
+1. The representation exposes a link only when the policy allows it.
+2. The endpoint still rejects direct requests when the policy denies them.
 
-Ví dụ MockMvc với Spring Security Test:
+MockMvc example with Spring Security Test:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -455,51 +455,51 @@ class OrderSecurityLinksTest {
         mockMvc.perform(post("/api/orders/o-42/approval")
                         .with(csrf())
                         .contentType("application/json")
-                        .content("{\"comment\":\"Đã kiểm tra\"}"))
+                        .content("{\"comment\":\"Reviewed\"}"))
                 .andExpect(status().isForbidden());
     }
 }
 ~~~
 
-Các test giả định fixture có order o-42 ở trạng thái PENDING, policy cho approver phê duyệt và từ chối viewer, đồng thời REST security handler trả 403 cho người dùng đã xác thực nhưng không đủ quyền. Nếu cấu hình ứng dụng dùng 404 để che giấu sự tồn tại resource, điều chỉnh assertion theo hợp đồng đã chọn.
+The tests assume a fixture with order o-42 in PENDING state, a policy allowing approver to approve and denying viewer, and a REST security handler returning 403 for authenticated users without sufficient permissions. If the application configuration uses 404 to conceal resource existence, adjust assertions to match the chosen contract.
 
-Để chạy các test này, dự án cần dependency **spring-security-test**. Test với **@WithMockUser** kiểm tra authorities trong SecurityContext; nó không tự mô phỏng tenant hoặc ownership. Hãy bổ sung test policy cho tenant khác, resource không thuộc người dùng và trạng thái không cho phép.
+To run these tests, the project needs the **spring-security-test** dependency. Tests with **@WithMockUser** check authorities in the SecurityContext; they do not automatically simulate tenants or ownership. Add policy tests for other tenants, resources not owned by the user, and disallowed states.
 
-### Những trường hợp nên có trong bộ test
+### Cases that should be in the test suite
 
-- Người dùng được quyền đọc nhưng không được quyền phê duyệt: link approve vắng mặt.
-- Người dùng được quyền phê duyệt trên đúng tenant: link xuất hiện nếu trạng thái cho phép.
-- Người dùng có authority nhưng order thuộc tenant khác: không có link và request trực tiếp bị từ chối.
-- Order đã chuyển trạng thái: link approve vắng mặt; request cũ vẫn bị từ chối.
-- Người dùng chưa xác thực: endpoint được bảo vệ trả challenge/status phù hợp.
-- Collection chỉ chứa resource mà người dùng được phép đọc.
-- Cache header không cho shared cache lưu representation cá nhân hóa nếu policy yêu cầu.
+- User with read permission but not approval permission: approve link is absent.
+- User with approval permission on the right tenant: link appears if the state permits.
+- User has the authority but the order belongs to another tenant: no link and direct request is rejected.
+- Order has transitioned state: approve link is absent; old request is still rejected.
+- Unauthenticated user: protected endpoint returns the appropriate challenge/status.
+- Collection contains only resources the user is permitted to read.
+- Cache headers prevent shared caches from storing personalized representations when policy requires it.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Solution |
 | --- | --- | --- |
-| Nghĩ ẩn link là đủ bảo mật | Người dùng vẫn gọi trực tiếp URL đã biết. | Bảo vệ endpoint và service bằng authorization. |
-| Chỉ kiểm tra role chung | Có thể truy cập order của tenant hoặc chi nhánh khác. | Policy kiểm tra principal, resource, tenant và state. |
-| Assembler và endpoint dùng hai policy khác nhau | Link hiển thị nhưng thao tác luôn bị từ chối, hoặc ngược lại. | Dùng chung policy service và vẫn đánh giá lại lúc command. |
-| Trả cả resource không được phép xem nhưng chỉ ẩn link | Rò rỉ dữ liệu qua _embedded hoặc field. | Lọc collection theo quyền đọc trước khi serialize. |
-| Kiểm tra quyền cho từng item bằng query riêng | Collection phát sinh N+1 authorization queries. | Batch permission check hoặc lọc trong query phù hợp. |
-| Cache chung response có link theo người dùng | Người khác có thể nhận representation không thuộc quyền của họ. | Dùng private/no-store hoặc cache key phân biệt principal. |
-| Đưa credential vào href | Token có thể lộ qua log, history hoặc referrer. | Gửi credential qua cơ chế xác thực HTTP an toàn. |
-| Coi CORS là authorization | Request ngoài trình duyệt hoặc client khác vẫn có thể gọi API. | Dùng Spring Security và policy ở server. |
-| Không kiểm tra trạng thái khi thực thi | Link cũ có thể được dùng sau khi workflow thay đổi. | Kiểm tra lại state và quyền trong command transaction. |
+| Assuming hiding links is enough security | Users can still call known URLs directly. | Protect endpoints and services with authorization. |
+| Checking only a broad role | Users might access orders from another tenant or branch. | Policy checks principal, resource, tenant, and state. |
+| Assembler and endpoint use two different policies | Links appear but operations always fail, or vice versa. | Share a single policy service and re-evaluate on command execution. |
+| Returning unreadable resources while only hiding links | Data leaks through _embedded or fields. | Filter collections by read permission before serialization. |
+| Checking permissions per item with separate queries | Collections suffer from N+1 authorization queries. | Use batch permission checks or filter directly in the query. |
+| Shared caching of user-specific linked responses | Other users may receive representations outside their permissions. | Use private/no-store or a cache key distinguishing the principal. |
+| Putting credentials into href | Tokens can leak via logs, history, or referrer. | Send credentials via secure HTTP authentication mechanisms. |
+| Treating CORS as authorization | Non-browser requests or other clients can still call the API. | Use Spring Security and server-side policies. |
+| Not re-checking state on execution | Stale links can be used after the workflow changes. | Re-check state and permissions inside the command transaction. |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Chỉ công bố link/affordance khi người dùng hiện tại được phép và hành động phù hợp với trạng thái resource.
-- Đưa quyết định vào policy service có thể tái sử dụng, thay vì rải role check trong assembler.
-- Xét principal, authority, ownership, tenant và business state.
-- Lọc resource theo quyền đọc trước khi tạo collection representation.
-- Bảo vệ endpoint đích bằng request authorization và method security.
-- Đánh giá lại quyền và trạng thái tại thời điểm thực thi command.
-- Không xem link vắng mặt là ranh giới bảo mật; không xem URI là bí mật.
-- Tránh rò rỉ link, relation, ID hoặc metadata của resource không được phép xem.
-- Chọn cache policy an toàn cho representation phụ thuộc người dùng.
-- Kiểm thử cả sự hiện diện/vắng mặt của link và việc endpoint từ chối request trực tiếp.
+- Only advertise links/affordances when the current user is permitted and the action fits the resource state.
+- Place decisions into a reusable policy service instead of scattering role checks across assemblers.
+- Evaluate principal, authority, ownership, tenant, and business state.
+- Filter resources by read permission before creating collection representations.
+- Protect target endpoints with request authorization and method security.
+- Re-evaluate permissions and state at command execution time.
+- Do not treat an absent link as a security boundary; do not treat URIs as secrets.
+- Avoid leaking links, relations, IDs, or metadata of resources that are not permitted to be viewed.
+- Choose a safe cache policy for user-dependent representations.
+- Test both the presence/absence of links and endpoint rejection of direct requests.
 
-Link theo quyền truy cập làm cho hypermedia phản ánh các khả năng hiện tại của người dùng trên từng tài nguyên. Spring HATEOAS cho phép assembler công bố link và affordance có điều kiện; Spring Security cùng policy ở tầng nghiệp vụ bảo vệ request thực tế. Khi hai phần dùng chung quy tắc, client có thể điều hướng chính xác hơn mà server vẫn kiểm soát quyền ở mọi request.
+Links by access permission make hypermedia reflect the user's current capabilities on each resource. Spring HATEOAS enables assemblers to advertise links and affordances conditionally; Spring Security together with business-layer policies protect the actual requests. When both parts share the same rules, clients can navigate more accurately while the server enforces permissions on every request.

@@ -1,100 +1,100 @@
-# Lifecycle của TaskExecutor trong Spring Batch Local Chunking
+# Lifecycle of TaskExecutor in Spring Batch Local Chunking
 
-Khi cấu hình `TaskExecutor` cho một chunk-oriented Step, Spring Batch có thể xử lý nhiều chunk trên các thread khác nhau để tăng throughput. Nhưng tăng concurrency cũng tạo ra những câu hỏi vận hành: executor được khởi tạo và sở hữu bởi ai, lúc nào task được nhận, Step đợi worker hoàn tất thế nào, khi queue đầy phải làm gì và điều gì xảy ra khi ứng dụng bị dừng giữa một chunk?
+When configuring a `TaskExecutor` for a chunk-oriented Step, Spring Batch can process multiple chunks on different threads to increase throughput. Yet adding concurrency also introduces operational questions: who initializes and owns the executor, when are tasks accepted, how does the Step wait for workers to finish, what happens when the queue fills up, and what happens if the application stops mid-chunk?
 
-Bài học thuộc chương **Local Chunking** của module **SPRING_BATCH_SCALING_OPERATIONS**, tập trung mở rộng workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán phù hợp. Trong bài này, **lifecycle của TaskExecutor** được xem từ lúc tạo bean, nhận việc, thực thi chunk, điều tiết tải, cho đến shutdown và restart; mọi quyết định phải đi cùng thread safety, transaction, độ tin cậy của job và giới hạn tài nguyên thực tế.
+This lesson belongs to the **Local Chunking** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, focusing on scaling large data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed models. Here, the **lifecycle of TaskExecutor** is examined from bean creation, task submission, chunk execution, and load throttling through shutdown and restart; every decision must align with thread safety, transactions, job reliability, and real resource limits.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt lifecycle của executor với lifecycle của `Job`, `Step`, `StepExecution` và transaction chunk.
-- Cấu hình `ThreadPoolTaskExecutor` với thread pool và queue có giới hạn, cho phép giám sát tải.
-- Hiểu lỗi submit/rejection, thread reuse, context propagation và các cách shutdown.
-- Thiết kế stop/restart không nhầm công việc còn ở RAM với checkpoint đã commit.
-- Kiểm chứng hiệu năng và tính đúng đắn trước khi chạy production.
+- Distinguish the lifecycle of an executor from the lifecycles of `Job`, `Step`, `StepExecution`, and chunk transactions.
+- Configure `ThreadPoolTaskExecutor` with bounded thread pool and queue settings that enable load monitoring.
+- Understand submission/rejection errors, thread reuse, context propagation, and shutdown modes.
+- Design stop/restart flows without confusing in-RAM queued work with committed checkpoints.
+- Verify performance and correctness before deploying to production.
 
-## 1. TaskExecutor là gì trong local chunking?
+## 1. What Is `TaskExecutor` in Local Chunking?
 
-`TaskExecutor` là abstraction của Spring cho việc **thực thi một tác vụ `Runnable`**. Nó không tự quyết định chunk được đọc, checkpoint lưu khi nào hoặc transaction commit thế nào; những việc này thuộc cơ chế Step/transaction của Spring Batch.
+`TaskExecutor` is Spring's abstraction for **executing a `Runnable` task**. It does not decide when chunks are read, when checkpoints are persisted, or how transactions commit; those responsibilities belong to Spring Batch's Step and transaction machinery.
 
-Trong local chunking:
+In local chunking:
 
-1. Spring Batch quyết định công việc xử lý chunk cần thực hiện.
-2. `TaskExecutor` nhận `Runnable` và sắp lịch lên worker thread theo implementation.
-3. Trong task, framework chạy các bước đọc, xử lý, ghi theo cấu hình chunk và transaction.
-4. Step thu thập trạng thái thực thi để xác định thành công/thất bại trước khi kết thúc.
-5. `JobRepository` lưu thông tin thực thi, còn bản thân executor giữ thread/queue trong bộ nhớ của JVM.
+1. Spring Batch determines the chunk-processing work to execute.
+2. `TaskExecutor` accepts the `Runnable` and schedules it onto a worker thread according to its implementation.
+3. Inside the task, the framework runs read, process, and write according to chunk and transaction settings.
+4. The Step collects execution status to determine success/failure before completing.
+5. `JobRepository` persists execution metadata, while the executor itself holds threads and queues in JVM memory.
 
-**Cần phân biệt ba nơi có thể dùng executor:**
+**Distinguish three places where an executor may be used:**
 
-| Vị trí | Vai trò | Tác động lên completion |
+| Location | Role | Impact on completion |
 | --- | --- | --- |
-| `JobLauncher` bất đồng bộ | Chạy **toàn Job** trên executor khác | Caller có thể nhận quyền điều khiển trước khi Job hoàn tất; phải theo dõi JobExecution |
-| `StepBuilder.taskExecutor(...)` | Phân phối công việc chunk của **multi-threaded Step** | Các chunk có thể chạy trên các thread khác nhau; Step quản lý completion |
-| Manager Step trong partitioning | Phân phối **worker StepExecution** của các partition | Mỗi partition chạy Step/chunk riêng; đồng thời phụ thuộc partition handler và executor |
+| Asynchronous `JobLauncher` | Runs the **entire Job** on another executor | Caller may regain control before the Job finishes; must monitor `JobExecution` |
+| `StepBuilder.taskExecutor(...)` | Dispatches chunk work of a **multi-threaded Step** | Chunks can run on different threads; the Step manages completion |
+| Manager Step in partitioning | Dispatches partition **worker StepExecutions** | Each partition runs its own Step/chunks; concurrency depends on partition handler and executor |
 
-Bài này tập trung vào mục thứ hai. Nguyên tắc sở hữu pool, quá tải và shutdown cũng áp dụng cho local partitioning nhưng **đơn vị công việc** khi đó là worker Step/partition, không phải mặc định từng chunk.
+This lesson focuses on the second case. Pool ownership, overload, and shutdown principles also apply to local partitioning, though the **unit of work** there is a worker Step/partition rather than individual chunks by default.
 
-## 2. Vòng đời tổng quát của một TaskExecutor
+## 2. Overall Lifecycle of a `TaskExecutor`
 
-Với một `ThreadPoolTaskExecutor` là bean Spring, có thể chia vòng đời thành sáu giai đoạn.
+For a Spring-managed `ThreadPoolTaskExecutor` bean, its lifecycle breaks into six phases.
 
 ```mermaid
 flowchart TD
-    A["1. Container tạo bean và thiết lập cấu hình"] --> B["2. Khởi tạo thread pool và queue"]
-    B --> C["3. Step submit chunk task"]
-    C --> D{"Pool có khả năng nhận?"}
-    D -- "Có" --> E["Chạy ngay hoặc đưa vào bounded queue"]
-    D -- "Đầy / đang shutdown" --> R["Từ chối task; báo lỗi cho nơi submit"]
-    E --> F["Worker thực thi read/process/write\nvới transaction chunk"]
-    F --> G{"Task hoàn tất?"}
-    G -- "Thêm chunk" --> C
-    G -- "Tất cả đã kết thúc" --> H["Step cập nhật trạng thái cuối"]
-    H --> I["4. Pool có thể tái sử dụng cho Job/Step khác"]
-    I --> J["5. Ứng dụng yêu cầu shutdown"]
-    J --> K["6. Dừng nhận việc; xử lý / hủy task theo chính sách;\nđóng tài nguyên của pool"]
+    A["1. Container creates bean and applies configuration"] --> B["2. Initialize thread pool and queue"]
+    B --> C["3. Step submits chunk task"]
+    C --> D{"Does pool have capacity?"}
+    D -- "Yes" --> E["Run immediately or place in bounded queue"]
+    D -- "Full / shutting down" --> R["Reject task; notify submitter of failure"]
+    E --> F["Worker executes read/process/write\nwith chunk transaction"]
+    F --> G{"Task finished?"}
+    G -- "More chunks" --> C
+    G -- "All finished" --> H["Step updates final status"]
+    H --> I["4. Pool can be reused for other Jobs/Steps"]
+    I --> J["5. Application requests shutdown"]
+    J --> K["6. Stop accepting work; drain or cancel tasks per policy;\nrelease pool resources"]
 ```
 
-| Giai đoạn | Ai chịu trách nhiệm chính | Điều cần kiểm tra |
+| Phase | Primary owner | What to verify |
 | --- | --- | --- |
-| Tạo và cấu hình | Spring container / người cấu hình | Loại executor, thread count, queue size, thread name, rejection |
-| Khởi tạo | Lifecycle của bean executor | Pool đã sẵn sàng trước khi Step submit; không tạo pool mới cho mỗi chunk |
-| Nhận task | Step/partition handler gọi executor | Nếu queue đầy hoặc pool đóng, task không được nhận |
-| Chạy task | Worker thread và Spring Batch | Transaction, listener, scoped bean và lỗi có context đúng |
-| Step hoàn tất | Cơ chế Step/JobRepository | Không báo thành công khi còn công việc bắt buộc chưa kết thúc |
-| Shutdown | Spring container và quy trình vận hành | Dừng nhận job, yêu cầu stop, đợi trong giới hạn, xác nhận dữ liệu đã commit |
+| Creation & config | Spring container / developer | Executor type, thread counts, queue size, thread names, rejection policy |
+| Initialization | Executor bean lifecycle | Pool is ready before Step submits; never create a new pool per chunk |
+| Task submission | Step / partition handler calling executor | If queue is full or pool is closed, task is not accepted |
+| Task execution | Worker thread and Spring Batch | Transactions, listeners, scoped beans, and errors have proper context |
+| Step completion | Step / `JobRepository` machinery | Never report success while required work remains unfinished |
+| Shutdown | Spring container and operational runbook | Stop accepting jobs, request stop, wait within bounds, verify committed data |
 
-**Một TaskExecutor thường sống lâu hơn một Step**: nhiều lần chạy Job có thể dùng chung bean executor. Kết thúc Step **không đồng nghĩa shutdown pool**. Nếu gọi `shutdown()` sau từng Step trên một bean executor dùng chung, lần chạy tiếp theo có thể bị từ chối vì pool đã đóng.
+**A `TaskExecutor` typically outlives a single Step:** multiple Job runs can share the same executor bean. Completing a Step **does not mean shutting down the pool**. Calling `shutdown()` after each Step on a shared executor bean can cause the next run to be rejected because the pool is already closed.
 
-## 3. Các trạng thái task trong pool
+## 3. Task States Inside the Pool
 
-Một tác vụ chunk khi được submit vào `ThreadPoolExecutor` có thể:
+When a chunk task is submitted to a `ThreadPoolExecutor`, it can be:
 
-- **Đang chạy:** một worker thread đã nhận và đang thực hiện.
-- **Đang đợi:** `Runnable` đã được executor chấp nhận, còn nằm trong queue.
-- **Bị từ chối:** pool đã hết năng lực nhận việc hoặc đang đóng, nên chính sách rejection được kích hoạt.
-- **Đã hoàn thành:** task chạy xong, có thể thành công hoặc gặp lỗi; cần để Spring Batch ghi nhận kết quả.
-- **Bị gián đoạn/hủy:** do cơ chế shutdown/cancel hoặc môi trường gặp lỗi; phải đánh giá phần dữ liệu đã commit và khả năng chạy lại.
+- **Running:** a worker thread has picked it up and is executing it.
+- **Queued:** the `Runnable` was accepted by the executor and sits in the queue.
+- **Rejected:** the pool is at capacity or shutting down, triggering the rejection policy.
+- **Completed:** the task finished running, either succeeding or failing; Spring Batch must record the outcome.
+- **Interrupted/canceled:** caused by shutdown/cancel mechanisms or environment failures; requires evaluating committed data and restartability.
 
-**Không nhầm task đã submit với task đã commit.** Một `Runnable` đang trong queue chỉ tồn tại trong RAM. JVM crash làm mất queue này; sự phục hồi phụ thuộc `JobRepository`, `ExecutionContext` và thiết kế reader/writer, không phụ thuộc queue của executor.
+**Never confuse a submitted task with a committed task.** A `Runnable` sitting in the queue exists only in RAM. A JVM crash wipes this queue; recovery depends on `JobRepository`, `ExecutionContext`, and reader/writer design—not on the executor's queue.
 
-### Ngưỡng `corePoolSize`, `maxPoolSize` và `queueCapacity`
+### `corePoolSize`, `maxPoolSize`, and `queueCapacity` Thresholds
 
-`ThreadPoolTaskExecutor` dùng cơ chế pool của Java. Với hàng đợi dung lượng dương, khi số worker đã đạt `corePoolSize`, executor thường **xếp task mới vào queue** trước khi tăng số worker lên trên core. Chỉ khi queue không còn chỗ mới cân nhắc tạo thêm worker tới `maxPoolSize`; nếu không tạo được nữa sẽ từ chối.
+`ThreadPoolTaskExecutor` builds on Java's thread pool mechanics. With a positive-capacity queue, once active workers reach `corePoolSize`, the executor typically **enqueues new tasks** before scaling threads above core. Only when the queue has no room left does it consider spawning additional workers up to `maxPoolSize`; if it cannot, it rejects the task.
 
-Ví dụ:
+Examples:
 
-| Cấu hình | Diễn giải |
+| Configuration | Interpretation |
 | --- | --- |
-| `core=4, max=4, queue=8` | Tối đa 4 task đồng thời và 8 task chờ trong executor |
-| `core=4, max=16, queue=10_000` | Queue có thể tăng dài trong khi pool vẫn chỉ quanh 4 thread |
-| `core=8, max=8, queue=0` | Không giữ task chờ bằng queue thông thường; việc phải được bàn giao trực tiếp cho worker rảnh |
-| `core=8, max=8, queue=32` | Tối đa 8 task chạy và 32 task chờ, không kể backlog ở nơi khác |
+| `core=4, max=4, queue=8` | Up to 4 concurrent tasks and 8 queued tasks in the executor |
+| `core=4, max=16, queue=10_000` | Queue can grow huge while the pool stays around 4 threads |
+| `core=8, max=8, queue=0` | No standard waiting queue; work must hand off directly to an idle worker |
+| `core=8, max=8, queue=32` | Up to 8 running tasks and 32 queued tasks, excluding backlog elsewhere |
 
-Đó là mô hình đơn giản của **một executor**. Nếu ứng dụng có nhiều producer, nhiều pool hoặc message broker, cần tính cả lượng việc chờ ngoài pool. Tăng queue không tăng tốc database hay CPU; nó chỉ hấp thụ burst và làm tăng khả năng task phải chờ.
+This is the simplified model of **a single executor**. If the application has multiple producers, pools, or a message broker, account for backlog outside the pool as well. Increasing queue size does not speed up the database or CPU; it merely absorbs bursts and increases wait time for queued tasks.
 
-## 4. Cấu hình ThreadPoolTaskExecutor do Spring quản lý
+## 4. Configuring a Spring-Managed `ThreadPoolTaskExecutor`
 
-Ví dụ dành cho ứng dụng Spring Batch 5.x / Spring Framework 6.x, với một executor cố định và bounded queue. Khi khai báo bean, Spring container tự thực hiện callback khởi tạo và hủy bean; không cần gọi `initialize()` thủ công trong mỗi Step.
+Example for a Spring Batch 5.x / Spring Framework 6.x application with a fixed pool and bounded queue. When declared as a bean, the Spring container runs initialization and destruction callbacks automatically; there is no need to call `initialize()` manually in every Step.
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -115,11 +115,11 @@ public class ChunkExecutorConfiguration {
         executor.setMaxPoolSize(4);
         executor.setQueueCapacity(8);
 
-        // Báo lỗi khi hết khả năng nhận task; không bỏ task im lặng.
+        // Fail explicitly when out of capacity; never drop tasks silently.
         executor.setRejectedExecutionHandler(
                 new ThreadPoolExecutor.AbortPolicy());
 
-        // Phương án shutdown minh họa: ưu tiên hoàn tất task đã nhận.
+        // Illustrative shutdown setting: prefer completing accepted tasks.
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
 
@@ -128,36 +128,36 @@ public class ChunkExecutorConfiguration {
 }
 ```
 
-**Diễn giải cấu hình:**
+**Configuration explanation:**
 
-- `corePoolSize=4` và `maxPoolSize=4` đặt trần 4 worker trong executor này, giúp tránh hành vi bất ngờ do queue đầy rồi mở rộng thêm thread.
-- `queueCapacity=8` giới hạn số `Runnable` chờ; có thể chịu burst ngắn, nhưng nếu producer luôn nhanh hơn worker thì queue vẫn đầy.
-- `AbortPolicy` làm submission bị từ chối một cách rõ ràng. Trong tầng `TaskExecutor` của Spring, lỗi có thể được biểu diễn thành `TaskRejectedException` tùy API được gọi. Đừng nuốt lỗi.
-- `setWaitForTasksToCompleteOnShutdown(true)` yêu cầu executor ưu tiên để các task đã được nhận hoàn thành khi shutdown; việc này có thể kéo dài shutdown và cần phối hợp với tài nguyên mà task sử dụng.
-- `setAwaitTerminationSeconds(60)` yêu cầu chờ pool kết thúc trong một khoảng giới hạn khi hủy bean. **Nó không phải transaction timeout**, không bảo đảm mọi task đã hoàn tất trước hạn và không tự biến kết quả thành checkpoint bền vững.
+- `corePoolSize=4` and `maxPoolSize=4` cap this executor at 4 workers, avoiding surprising thread expansion only after the queue fills.
+- `queueCapacity=8` bounds waiting `Runnable`s; it absorbs brief bursts, though if the producer stays faster than workers the queue will still fill.
+- `AbortPolicy` rejects submissions explicitly. Through Spring's `TaskExecutor` layer, this may surface as `TaskRejectedException` depending on the API called. Never swallow this error.
+- `setWaitForTasksToCompleteOnShutdown(true)` instructs the executor to prioritize finishing accepted tasks on shutdown; this can extend shutdown duration and requires coordinating with resources those tasks depend on.
+- `setAwaitTerminationSeconds(60)` sets a bounded wait during bean destruction. **It is not a transaction timeout**, does not guarantee all tasks finish before the deadline, and does not automatically persist results into durable checkpoints.
 
-Hành vi lifecycle/shutdown chi tiết có thay đổi giữa các phiên bản Spring Framework; cần kiểm tra phiên bản đang chạy và **thử dừng ứng dụng thật**. Trong hệ thống production, nên chủ động ngừng nhận Job mới, yêu cầu Job đang chạy dừng/hoàn tất có kiểm soát và chỉ sau đó đóng các dependency như datasource. Không dùng cấu hình executor đơn lẻ làm cam kết rằng toàn bộ job sẽ hoàn thành trong giai đoạn shutdown.
+Detailed lifecycle/shutdown behavior varies across Spring Framework versions; verify against your running version and **test real application shutdowns**. In production, proactively stop accepting new Jobs, ask running Jobs to stop/finish cleanly, and only then close dependencies such as datasources. Never treat executor settings alone as a guarantee that the whole job completes during shutdown.
 
-### Ai nên tạo và hủy pool?
+### Who Should Create and Destroy the Pool?
 
-Đặt executor trong Spring container dưới dạng bean, cho phép các Step sử dụng qua dependency injection. Tránh:
+Register the executor as a Spring container bean so Steps consume it via dependency injection. Avoid:
 
 ```java
-// Anti-pattern: mỗi lần chạy chunk tự tạo một executor và bỏ quên lifecycle.
+// Anti-pattern: creating an executor per chunk execution and leaking its lifecycle.
 public void processChunk() {
     var executor = new ThreadPoolTaskExecutor();
     executor.setCorePoolSize(8);
     executor.initialize();
     executor.execute(() -> doSomething());
-    // Không có cơ chế đợi, shutdown, trạng thái JobRepository...
+    // No waiting, shutdown, or JobRepository tracking...
 }
 ```
 
-Mẫu này dễ làm rò rỉ thread và tạo các task ngoài cơ chế điều phối của Spring Batch. Với xử lý chunk, hãy để Step submit và theo dõi công việc qua `.taskExecutor(...)`. Với một task riêng do ứng dụng tự submit, cần cơ chế quản lý completion, lỗi và restart riêng.
+This pattern leaks threads and spawns tasks outside Spring Batch's orchestration. For chunk processing, let the Step submit and track work via `.taskExecutor(...)`. For any custom application-submitted task, build explicit completion, error, and restart handling.
 
-## 5. Gắn executor vào chunk-oriented Step
+## 5. Attaching the Executor to a Chunk-Oriented Step
 
-Ví dụ cấu hình Step theo API Spring Batch 5.x:
+Step configuration example using Spring Batch 5.x APIs:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -189,24 +189,24 @@ public Step importOrdersStep(
 }
 ```
 
-`RawOrder`, `NormalizedOrder`, reader, processor và writer là các kiểu/bean nghiệp vụ ứng dụng cung cấp; ví dụ không giả định bất kỳ reader nào cũng dùng đồng thời an toàn. Tên `safeReader` và `safeWriter` là **yêu cầu thiết kế**, cần chứng minh bằng code review và kiểm thử. Khi dùng nhiều thread trong cùng StepExecution, nhiều reader có cursor/offset không hỗ trợ gọi `read()` đồng thời hoặc checkpoint theo thứ tự commit không được bảo đảm.
+`RawOrder`, `NormalizedOrder`, reader, processor, and writer are application-supplied domain types and beans; the example does not assume arbitrary readers are concurrency-safe. The names `safeReader` and `safeWriter` represent **design requirements** to prove via code review and testing. When multiple threads share one `StepExecution`, many cursor/offset readers do not support concurrent `read()` calls or guarantee checkpoints matching commit order.
 
-**Cấu hình Step không tự tạo transaction riêng cho toàn bộ Job.** `chunk(200, transactionManager)` điều khiển transaction **theo chunk**; mỗi chunk có thể chạy trên worker thread khác và commit/rollback độc lập. Với Step cụ thể, phải biết transaction manager có quản lý đúng datasource writer hay không.
+**Step configuration does not create a single transaction across the entire Job.** `chunk(200, transactionManager)` manages transactions **per chunk**; each chunk can execute on a different worker thread and commit/roll back independently. Verify that the transaction manager manages the datasource used by the writer.
 
-Một số cấu hình giới hạn đồng thời của Step (như `throttleLimit` trong API cũ) đã bị deprecated ở các phiên bản Spring Batch hiện đại. Khi tuning, kiểm tra API của phiên bản đang dùng và đo mức đồng thời thực tế; không suy rằng `maxPoolSize`, `queueCapacity` hoặc thuộc tính `gridSize` của partitioning là một mức giới hạn áp dụng tự động cho mọi cách điều phối.
+Some legacy concurrency controls on Steps (such as `throttleLimit`) are deprecated in modern Spring Batch releases. When tuning, check your version's APIs and measure actual concurrency; never assume `maxPoolSize`, `queueCapacity`, or partitioning's `gridSize` automatically caps every orchestration mechanism.
 
-## 6. Diễn biến từ lúc Job khởi chạy đến lúc chunk commit
+## 6. Timeline from Job Launch to Chunk Commit
 
-Hình dung một lần chạy:
+Trace a single execution:
 
-1. Ứng dụng đã tạo và khởi tạo bean `chunkTaskExecutor` khi container sẵn sàng.
-2. Job được launch; Spring Batch tạo hoặc lấy metadata `JobExecution` và `StepExecution` phù hợp.
-3. Step bắt đầu, framework chuẩn bị reader/writer/listener và phân phối các chunk task qua executor.
-4. Pool quyết định task chạy ngay, chờ trong queue hoặc bị từ chối.
-5. Worker được chọn thực thi chunk: transaction được tạo trên thread thực thi theo transaction manager của Step.
-6. Trong transaction chunk thông thường, framework gọi `read()`, `process()`, `write()` rồi thực hiện các bước commit/checkpoint cần thiết.
-7. Nếu chunk thành công, transaction commit; nếu lỗi theo chính sách, chunk có thể rollback/retry/skip.
-8. Step tổng hợp kết quả. Sau khi hoàn tất hợp lệ, Job cập nhật trạng thái; pool có thể tiếp tục phục vụ Job khác.
+1. The application creates and initializes the `chunkTaskExecutor` bean at startup.
+2. The Job launches; Spring Batch creates or retrieves `JobExecution` and `StepExecution` metadata.
+3. The Step starts, prepares readers/writers/listeners, and dispatches chunk tasks through the executor.
+4. The pool decides whether each task runs immediately, waits in the queue, or gets rejected.
+5. An assigned worker executes the chunk: a transaction starts on that executing thread using the Step's transaction manager.
+6. In a normal chunk transaction, the framework calls `read()`, `process()`, and `write()`, then performs commit and checkpoint steps.
+7. If the chunk succeeds, the transaction commits; on error, the chunk rolls back, retries, or skips per policy.
+8. The Step aggregates results. Once properly completed, the Job updates its status; the pool remains available for other Jobs.
 
 ```mermaid
 sequenceDiagram
@@ -216,36 +216,36 @@ sequenceDiagram
     participant TX as TransactionManager
     participant DB as Database
     J->>E: execute(chunkTask)
-    alt Có năng lực nhận
-        E->>W: Chạy Runnable
+    alt Capacity available
+        E->>W: Run Runnable
         W->>TX: Begin chunk transaction
         W->>DB: read / process / write
-        alt Chunk thành công
+        alt Chunk succeeds
             W->>TX: Commit
-        else Chunk lỗi
-            W->>TX: Rollback / retry theo policy
+        else Chunk fails
+            W->>TX: Rollback / retry per policy
         end
-        W-->>J: Completion / lỗi
-        J->>J: Cập nhật trạng thái Step
-    else Queue đầy hoặc pool đóng
+        W-->>J: Completion / error
+        J->>J: Update Step status
+    else Queue full or pool closed
         E-->>J: Submission rejected
-        J->>J: Xử lý lỗi; không được báo success giả
+        J->>J: Handle error; never report false success
     end
 ```
 
-**TaskExecutor không giữ nguyên transaction từ thread gọi.** Transaction imperative của Spring gắn với thread thực thi. Nếu một caller đã mở transaction rồi submit chunk/task lên thread khác, transaction đó không tự chuyển sang worker. Spring Batch tạo transaction chunk ở **worker thread**; một service `@Transactional(REQUIRED)` được gọi qua Spring proxy trong chunk có thể tham gia transaction đó nếu manager/resource tương thích.
+**`TaskExecutor` does not carry transactions from the calling thread.** Spring's imperative transactions are thread-bound. If a caller opens a transaction and submits a task to another thread, that transaction does not move to the worker. Spring Batch starts the chunk transaction on the **worker thread**; a `@Transactional(REQUIRED)` service invoked via Spring proxy inside the chunk can join that transaction if the manager and resource match.
 
-## 7. Thread reuse, ThreadLocal, scope và listener
+## 7. Thread Reuse, `ThreadLocal`, Scope, and Listeners
 
-Worker thread thuộc pool thường **được tái sử dụng** để xử lý nhiều task và nhiều JobExecution. Vì thế, dữ liệu gắn tạm vào thread không được xem là trạng thái của item hay của Step:
+Pool worker threads are **reused** across many tasks and `JobExecution`s. Therefore, thread-bound data must never be treated as item or Step state:
 
-- `ThreadLocal` tự tạo trong processor cần được cleanup bằng `try/finally`; nếu quên `remove()`, task sau có thể nhìn thấy thông tin tenant hoặc request trước.
-- Spring quản lý transaction context và step context theo lifecycle của framework; không tự chuyển `TransactionSynchronizationManager` hoặc `ConnectionHolder` sang thread khác.
-- `MDC`/tracing context có thể cần một `TaskDecorator` phù hợp nếu muốn giữ correlation ID khi chuyển thread; propagation của tracing **khác với** propagation transaction.
-- `@StepScope` tạo bean theo **`StepExecution`**, không phải theo worker thread. Multi-threaded Step có **một StepExecution**, vì thế nhiều thread vẫn có thể cùng dùng một reader/processor step-scoped.
-- Với local partitioning, mỗi partition có StepExecution riêng nên `@StepScope` thường phù hợp để tạo reader và cấu hình riêng cho từng partition.
+- Custom `ThreadLocal`s in processors must be cleaned up with `try/finally`; forgetting `remove()` lets subsequent tasks see prior tenant or request data.
+- Spring manages transaction context and step context via framework lifecycle hooks; never copy `TransactionSynchronizationManager` or `ConnectionHolder` across threads manually.
+- `MDC`/tracing contexts may need a `TaskDecorator` to preserve correlation IDs across threads; tracing propagation is **distinct from** transaction propagation.
+- `@StepScope` scopes beans to **`StepExecution`**, not worker threads. A multi-threaded Step has **one `StepExecution`**, so multiple threads can still share the same step-scoped reader or processor.
+- With local partitioning, each partition has its own `StepExecution`, making `@StepScope` a clean fit for per-partition readers and settings.
 
-### Ví dụ minh họa cleanup ThreadLocal
+### Illustrative `ThreadLocal` Cleanup Example
 
 ```java
 private static final ThreadLocal<String> TENANT_CONTEXT =
@@ -256,123 +256,123 @@ public void runForTenant(String tenantId, Runnable task) {
     try {
         task.run();
     } finally {
-        TENANT_CONTEXT.remove(); // Tránh sót context trên thread được tái sử dụng.
+        TENANT_CONTEXT.remove(); // Prevent context leaks on reused threads.
     }
 }
 ```
 
-Đoạn này chỉ minh họa dọn dẹp một `ThreadLocal` ứng dụng tự quản. Với Spring Batch, nên truyền metadata partition qua `ExecutionContext` và bean scope đúng thiết kế thay vì đặt tùy ý vào `ThreadLocal`. Không dùng code trên để tái tạo thủ công transaction context.
+This only illustrates cleaning up an application-managed `ThreadLocal`. In Spring Batch, pass partition metadata via `ExecutionContext` and proper bean scoping instead of ad-hoc `ThreadLocal`s. Never use the pattern above to recreate transaction contexts manually.
 
-### Listener có thể chạy đồng thời
+### Listeners Can Run Concurrently
 
-Khi Step xử lý chunk trên nhiều thread, callback của `ItemReadListener`, `ItemProcessListener`, `ItemWriteListener` hoặc `ChunkListener` cần được xem xét về khả năng gọi chồng lấn. Một singleton listener có field `long count` cập nhật bằng `count++` có thể mất số lần tăng. Có thể dùng metric/counter thread-safe để **quan sát**, nhưng số callback quan sát không phải số item commit vì retry/rollback có thể làm callback chạy lại.
+When a Step executes chunks on multiple threads, `ItemReadListener`, `ItemProcessListener`, `ItemWriteListener`, and `ChunkListener` callbacks must be safe for overlapping invocations. A singleton listener incrementing a `long count` field via `count++` can lose updates. Use thread-safe counters/metrics for **observation**, keeping in mind that observed callback counts do not equal committed items because retries and rollbacks re-run callbacks.
 
-## 8. Khi queue đầy hoặc submit task thất bại
+## 8. When the Queue Is Full or Task Submission Fails
 
-Bounded queue cần một chính sách phản ứng. Nếu không còn thread có thể nhận thêm và queue đã đầy, executor có thể từ chối task.
+A bounded queue needs an overload policy. When no threads are available and the queue is full, the executor can reject tasks.
 
-| Chính sách | Tác dụng | Hệ quả với batch |
+| Policy | Effect | Batch implications |
 | --- | --- | --- |
-| `AbortPolicy` | Ném lỗi rõ ràng khi từ chối | Cho phép tầng Step/điều phối biết task chưa được chấp nhận; cần xác minh xử lý fail/restart |
-| `CallerRunsPolicy` | Khi chưa shutdown, chạy task trên thread gọi | Có thể làm producer chậm lại, nhưng đổi thread thực thi, kéo dài manager/caller và ảnh hưởng giả định context |
-| `DiscardPolicy` | Bỏ task mà không báo lỗi | Không phù hợp với chunk/partition phải xử lý đầy đủ |
-| `DiscardOldestPolicy` | Loại task cũ trong queue để thử nhận task mới | Rủi ro mất dữ liệu và sai trạng thái; không thích hợp |
-| Admission control riêng | Producer đợi hoặc giảm phát khi hết slot | Cần timeout/cancel và tránh block các worker đang chờ nhau |
+| `AbortPolicy` | Throws an explicit exception on rejection | Notifies the Step/coordinator that the task was not accepted; verify fail/restart handling |
+| `CallerRunsPolicy` | Runs the task on the caller thread while not shut down | Can slow the producer, but switches execution thread, stalls the caller, and alters context assumptions |
+| `DiscardPolicy` | Drops the task silently | Unacceptable for mandatory chunks/partitions |
+| `DiscardOldestPolicy` | Evicts the oldest queued task to admit the new one | Risks silent data loss and corrupted state; unsuitable |
+| Custom admission control | Producer waits or throttles when slots are full | Needs timeouts/cancellation and must avoid deadlocking waiting workers |
 
-**Không sử dụng discard im lặng cho công việc Batch bắt buộc.** Không được coi một `TaskRejectedException` là “đã xử lý xong” hoặc bỏ qua rồi đánh dấu Step thành công. Khi Step nhận nhiều task trong thời gian ngắn, cần kiểm thử đúng đường rejection của phiên bản/config đang dùng; tác vụ nào được nhận, tác vụ nào chưa nhận và trạng thái JobRepository phải được nhất quán.
+**Never use silent discard for mandatory Batch work.** Never treat `TaskRejectedException` as "completed" or ignore it and mark the Step successful. When a Step bursts submissions, test the exact rejection path of your version and configuration; accepted work, unaccepted work, and `JobRepository` status must stay consistent.
 
-`CallerRunsPolicy` có thể tạo backpressure nhưng không nên bật theo cảm tính. Ví dụ caller đang giữ một resource/transaction hoặc đang chạy callback điều phối mà một task cần để hoàn thành; việc chạy task trực tiếp trên caller có thể thay đổi thứ tự, độ trễ và context được quan sát. Trong local chunking, ưu tiên làm rõ giới hạn executor, hợp đồng của Step và phép thử quá tải trước.
+`CallerRunsPolicy` can provide backpressure, but do not enable it blindly. For example, if the caller holds a resource/transaction or runs a coordination callback needed by tasks to finish, executing the task on the caller alters ordering, latency, and observed context. In local chunking, first clarify executor limits, Step contracts, and overload tests.
 
-### Bài toán queue nhỏ
+### Small Queue Math
 
-Giả sử pool 4 thread, mỗi chunk mất trung bình 0,2 giây (bao gồm read/process/write và commit), nên năng lực xử lý lý tưởng gần:
+Suppose a 4-thread pool where each chunk takes 0.2 seconds on average (including read/process/write and commit), giving an ideal processing capacity near:
 
 \[
-\mu \approx \frac{4}{0.2}=20\ \text{chunk/giây}
+\mu \approx \frac{4}{0.2}=20\ \text{chunks/second}
 \]
 
-Nếu nơi submit tạo 30 chunk/giây liên tục, backlog tăng xấp xỉ 10 chunk/giây. Queue 8 vị trí có thể đầy sau khoảng **0,8 giây** từ trạng thái rỗng nếu không có điều tiết khác.
+If the submitter produces 30 chunks/second continuously, backlog grows by roughly 10 chunks/second. An 8-slot queue can fill up in roughly **0.8 seconds** from empty if no other throttling slows submission.
 
-Đây chỉ là mô hình tải cố định, **không phải dự đoán chính xác** của cơ chế scheduling trong Spring Batch: tốc độ submit chunk thực tế phụ thuộc reader, concurrency control, framework và tài nguyên. Kết luận thực hành là: nếu input liên tục vượt throughput xử lý, **queue chỉ trì hoãn quá tải**, không chữa nút thắt.
+This is only a fixed-rate load model, **not an exact prediction** of Spring Batch's scheduling: actual chunk submission rate depends on the reader, concurrency throttling, framework behavior, and resources. The practical takeaway is clear: when input continuously outpaces processing throughput, **a queue only delays overload**, it does not fix the bottleneck.
 
-## 9. Shutdown: các lựa chọn và giới hạn
+## 9. Shutdown: Options and Limitations
 
-Shutdown executor không chỉ là gọi một method. Với Batch job đang chạy, cần giữ nhất quán giữa các trạng thái: nhận Job mới, submit chunk mới, các chunk đang chạy, commit/checkpoint và đóng datasource.
+Shutting down an executor is more than calling one method. For running Batch jobs, keep state consistent across accepting new Jobs, submitting new chunks, running chunks, commits/checkpoints, and closing datasources.
 
-### 9.1. Hai ý nghĩa shutdown thường gặp
+### 9.1. Two Common Shutdown Behaviors
 
-**Ưu tiên hoàn tất task đã nhận (`waitForTasksToCompleteOnShutdown=true`)**: executor cố gắng xử lý các task đang chạy và còn chờ trong queue. Điều này hữu ích khi muốn tránh cắt ngang tác vụ. Nhưng nếu shutdown khởi phát trong lúc Step vẫn đang cố submit thêm chunk, task mới có thể bị từ chối; các task đã nhận có thể cần datasource, broker hoặc service đang bị container đóng. Vì vậy phải điều phối **ngừng nhận việc → dừng/chờ Job → shutdown pool và dependency** theo runbook.
+**Prefer finishing accepted tasks (`waitForTasksToCompleteOnShutdown=true`):** the executor attempts to finish running and queued tasks. This helps avoid interrupting active work mid-flight. However, if shutdown begins while the Step is still trying to submit more chunks, new tasks may be rejected; accepted tasks may also depend on datasources, brokers, or services that the container is already tearing down. Coordinate **stop intake → stop/wait for Job → shut down pools and dependencies** via a runbook.
 
-**Cho phép ngắt/hủy công việc còn dở (`waitForTasksToCompleteOnShutdown=false` hoặc phương án đóng sớm của từng phiên bản)**: executor có thể hủy task chờ và yêu cầu interrupt task đang chạy theo chính sách. Chỉ một số API blocking thực sự phản ứng với interrupt; DB query, HTTP hoặc filesystem có thể cần timeout riêng. Lúc này phải dựa vào transaction rollback và restart logic để xử lý lại phần chưa commit.
+**Allow canceling/interrupting unfinished work (`waitForTasksToCompleteOnShutdown=false` or early-stop options per version):** the executor can drop waiting tasks and interrupt active tasks per policy. Only interruptible blocking APIs respond promptly to interrupts; DB queries, HTTP calls, or filesystem operations may need separate timeouts. Recovery then relies on transaction rollbacks and restart logic to reprocess uncommitted work.
 
-Không có lựa chọn nào bảo đảm “đóng JVM an toàn tuyệt đối”. Khi hệ điều hành kill process hoặc pod bị buộc dừng, không có guarantee các hook Java kịp chạy. **Recovery cần thiết kế độc lập với shutdown êm.**
+No option guarantees a "100% clean JVM exit." When the OS kills a process or a pod is force-terminated, Java shutdown hooks are not guaranteed to run. **Recovery must work independently of graceful shutdown.**
 
-### 9.2. Khác biệt giữa `awaitTermination` và hoàn thành Job
+### 9.2. Difference Between `awaitTermination` and Job Completion
 
-`awaitTerminationSeconds` là khoảng thời gian hạ tầng executor được cấu hình **chờ worker pool kết thúc** trong shutdown. Nó **không** đồng nghĩa:
+`awaitTerminationSeconds` configures how long the executor infrastructure **waits for the worker pool to terminate** during shutdown. It does **not** mean:
 
-- toàn bộ `JobExecution` đã chuyển sang `COMPLETED`;
-- mọi side effect ngoài transaction đã được xác nhận;
-- mọi trạng thái remote worker đã được tổng hợp;
-- queue và checkpoint là dữ liệu bền vững;
-- hết timeout thì Spring Batch tự khôi phục mọi thứ ngay tại chỗ.
+- the whole `JobExecution` has transitioned to `COMPLETED`;
+- every out-of-transaction side effect was confirmed;
+- all remote worker statuses were aggregated;
+- the queue and checkpoints are durably synchronized;
+- once the timeout expires, Spring Batch automatically recovers everything in place.
 
-Nếu thời gian chờ kết thúc mà worker chưa xong, quá trình đóng container vẫn có thể tiếp tục theo lifecycle của phiên bản framework đang dùng. Cần xác định timeout của database/network, giới hạn dừng ứng dụng và cơ chế restart sau crash.
+If the wait expires while workers are still running, container shutdown can still proceed per your framework version's lifecycle. Define database/network timeouts, application termination grace periods, and post-crash restart procedures.
 
-### 9.3. Quy trình shutdown đề xuất
+### 9.3. Recommended Shutdown Flow
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu maintenance / shutdown"] --> B["Ngừng nhận Job hoặc task mới"]
-    B --> C["Yêu cầu stop qua cơ chế Batch nếu cần"]
-    C --> D["Quan sát Job/Step và các chunk đang chạy"]
-    D --> E{"Đã dừng hoặc hoàn thành trong ngân sách?"}
-    E -- "Có" --> F["Đóng executor và dependency theo lifecycle"]
-    E -- "Chưa" --> G["Ghi nhận trạng thái, chấp nhận khả năng bị kill"]
+    A["Receive maintenance / shutdown signal"] --> B["Stop accepting new Jobs or tasks"]
+    B --> C["Request stop via Batch API if needed"]
+    C --> D["Monitor running Jobs/Steps and active chunks"]
+    D --> E{"Stopped or completed within budget?"}
+    E -- "Yes" --> F["Shut down executor and dependencies per lifecycle"]
+    E -- "No" --> G["Record state, accept forced termination risk"]
     G --> F
-    F --> H["Lần khởi động sau: kiểm tra JobRepository\nvà chạy lại có đối soát"]
+    F --> H["On next startup: inspect JobRepository\nand restart with reconciliation"]
 ```
 
-Trong ứng dụng có `JobOperator`, có thể yêu cầu stop một JobExecution đang chạy theo API được hỗ trợ. Yêu cầu stop thường mang tính **cooperative**: Step có thể cần hoàn thành điểm kiểm tra/chunk trước khi phản hồi, và một task đang block DB/API có thể không dừng tức thì.
+In applications with `JobOperator`, you can request a running `JobExecution` to stop via supported APIs. Stop requests are typically **cooperative**: a Step may wait until a chunk/checkpoint boundary to respond, and a task blocked on DB/API I/O may not stop instantaneously.
 
-**Không gọi `shutdown()` trực tiếp trên pool dùng chung giữa lúc Job vẫn tạo chunk** mà không quản lý đường lỗi rejection và trạng thái Job. Tốt nhất thực hiện qua quy trình vận hành có trạng thái và quan sát kết quả.
+**Never call `shutdown()` directly on a shared pool while Jobs are actively generating chunks** without handling rejection paths and Job states. Always follow an operational procedure with state tracking and verification.
 
-## 10. Retry, rollback, restart: lifecycle của TaskExecutor không thay thế JobRepository
+## 10. Retry, Rollback, Restart: `TaskExecutor` Lifecycle Does Not Replace `JobRepository`
 
-Sự khác biệt cốt lõi:
+The core distinction:
 
-| Thành phần | Giữ gì? | Có tồn tại sau JVM crash? |
+| Component | What it holds | Survives JVM crash? |
 | --- | --- | --- |
-| Executor queue | `Runnable` chờ trong RAM | **Không** |
-| Worker thread | Stack, ThreadLocal, transaction đang hoạt động | **Không** |
-| `JobRepository` | Metadata JobExecution/StepExecution, trạng thái và ExecutionContext đã persist | **Có**, nếu lưu bền vững và cấu hình đúng |
-| Database đích | Dữ liệu đã commit | **Có**, theo durability của DB |
-| API/broker ngoài transaction | Side effect/ack theo contract hệ ngoài | Có thể có; không bị rollback bởi local transaction |
-| Reader checkpoint | Vị trí/khóa tiến độ đã được ghi bền vững theo framework | Có thể khôi phục nếu reader và input giữ tính ổn định |
+| Executor queue | Waiting `Runnable`s in RAM | **No** |
+| Worker thread | Stack, `ThreadLocal`, active transaction | **No** |
+| `JobRepository` | `JobExecution`/`StepExecution` metadata, status, and persisted `ExecutionContext` | **Yes**, when backed by durable storage and properly configured |
+| Target database | Committed data | **Yes**, per DB durability |
+| External API/broker | Side effects/acks per external contract | Possibly; not rolled back by local transactions |
+| Reader checkpoint | Progress position/key durably persisted via framework | Recoverable if reader and input remain stable |
 
-### Trường hợp 1 — Job bị kill khi task đang chờ
+### Case 1 — Job Killed While Tasks Are Queued
 
-Một task còn trong executor queue nhưng chưa chạy. Khi process bị kill, queue mất. Nếu trạng thái Batch cho phép restart và reader/partitioner tái tạo được tập công việc cần làm, lần chạy tiếp theo có thể tiếp tục theo dữ liệu/checkpoint. Không dùng queue làm nguồn sự thật của tiến độ.
+A task sits in the executor queue without running yet. When the process is killed, the queue vanishes. If Batch state allows restart and the reader/partitioner can reconstruct remaining work, the next run resumes from persisted data/checkpoints. Never use the queue as the source of truth for progress.
 
-### Trường hợp 2 — Worker đã ghi DB nhưng chưa chắc checkpoint
+### Case 2 — Worker Wrote to DB but Checkpoint Is Uncertain
 
-Nếu dữ liệu đích commit và metadata checkpoint không được cập nhật nhất quán do dùng resource/transaction manager khác nhau hoặc crash ở biên commit, có thể xảy ra trạng thái “đã ghi nhưng sẽ xử lý lại”. Writer nên **idempotent** bằng unique constraint/khóa nghiệp vụ/upsert phù hợp; cũng cần đối soát giá trị.
+If target data commits while checkpoint metadata is not updated atomically due to separate resources/transaction managers or a crash on the commit boundary, a record can enter an "already written, will be reprocessed" state. Writers should be **idempotent** via unique constraints, business keys, or proper upserts; value reconciliation is also required.
 
-### Trường hợp 3 — Retry trong cùng JobExecution
+### Case 3 — Retry Within the Same `JobExecution`
 
-Một lỗi processor/writer có thể khiến chunk rollback, retry và gọi lại callback. Transaction của chunk bao quanh những resource đã tham gia; HTTP, file write hoặc event gửi trực tiếp từ processor không tự rollback. Không tạo side effect không idempotent trong processor.
+A processor/writer error can cause a chunk to roll back, retry, and re-invoke callbacks. The chunk transaction wraps participating resources; HTTP calls, file writes, or events sent directly by the processor do not roll back automatically. Avoid non-idempotent side effects in the processor.
 
-### Trường hợp 4 — Restart multi-threaded Step
+### Case 4 — Restarting a Multi-Threaded Step
 
-Khi nhiều chunk cùng StepExecution chạy đồng thời, thứ tự đọc và thứ tự commit có thể khác nhau. Reader có trạng thái, dù được đồng bộ ở `read()`, **không tự bảo đảm restartability**. Cần kiểm thử crash thật hoặc chọn partitioning với phạm vi dữ liệu xác định, reader StepScope riêng nếu workload đòi hỏi restart mạnh.
+When multiple chunks in the same `StepExecution` execute concurrently, read order and commit order can diverge. Stateful readers, even with `read()` synchronized, **do not automatically guarantee restartability**. Test real crashes or switch to partitioning over deterministic data ranges with dedicated `@StepScope` readers if strong restart guarantees are needed.
 
-**Quan trọng:** Mức an toàn khi restart phụ thuộc implementation của ItemReader/ItemWriter, cách lưu ExecutionContext, transaction và đặc tính dữ liệu nguồn. TaskExecutor chỉ sắp lịch, không giải quyết thay các điều kiện này.
+**Important:** Restart safety depends on `ItemReader`/`ItemWriter` implementations, `ExecutionContext` persistence, transactions, and source data stability. `TaskExecutor` only schedules work; it does not satisfy these requirements for you.
 
-## 11. Phân biệt executor của multi-threaded Step và partitioning
+## 11. Distinguishing Executors for Multi-Threaded Steps vs. Partitioning
 
-Hai cấu hình có bề ngoài giống nhau nhưng mô hình lifecycle của task khác nhau.
+Two configurations look similar on the surface but have distinct task lifecycles.
 
-### Multi-threaded Step
+### Multi-Threaded Step
 
 ```java
 new StepBuilder("multiThreadedStep", jobRepository)
@@ -384,9 +384,9 @@ new StepBuilder("multiThreadedStep", jobRepository)
         .build();
 ```
 
-Một StepExecution có thể có nhiều chunk task đồng thời. Reader/processor/writer và listener thuộc Step cần chịu được gọi song song. Transaction riêng theo chunk tại thread thực thi.
+One `StepExecution` can run multiple chunk tasks concurrently. Reader, processor, writer, and listeners on the Step must tolerate parallel calls. Each chunk runs its own transaction on its executing thread.
 
-### Local partitioning
+### Local Partitioning
 
 ```java
 new StepBuilder("partitionManagerStep", jobRepository)
@@ -397,33 +397,33 @@ new StepBuilder("partitionManagerStep", jobRepository)
         .build();
 ```
 
-Đoạn code giả định `workerStep` và `partitioner` đã được khai báo. Manager tạo các worker StepExecution/partition; executor lập lịch những worker Step. Các bean `@StepScope` như reader có thể có instance riêng từng partition, và mỗi worker tự quản lý chunk transaction. `gridSize` là gợi ý cho partitioner/handler, **không phải giới hạn tuyệt đối** của số task nếu custom Partitioner trả nhiều phần.
+The snippet assumes `workerStep` and `partitioner` are already declared. The manager creates worker `StepExecution`s/partitions; the executor schedules those worker Steps. `@StepScope` beans such as readers can have separate instances per partition, and each worker manages its own chunk transactions. `gridSize` is a hint to the partitioner/handler, **not a hard cap** on task count if a custom `Partitioner` emits more slices.
 
-Nếu một worker Step bên trong partition cũng bật multi-threaded chunk, hệ thống có thể có **hai lớp concurrency**. Ví dụ 8 partition chạy đồng thời, mỗi partition xử lý tối đa 4 chunk, có thể tạo tới khoảng 32 chunk đang xử lý nếu không bị giới hạn ở nơi khác. Phải tính tổng concurrency vào DB pool, lock contention, memory và broker/API quota.
+If a worker Step inside a partition also enables multi-threaded chunking, the system gets **two layers of concurrency**. For example, 8 concurrent partitions each processing up to 4 chunks can produce up to ~32 concurrent chunks unless bounded elsewhere. Factor total combined concurrency into DB pools, lock contention, memory, and broker/API quotas.
 
-### Remote worker
+### Remote Workers
 
-Trong remote partitioning hoặc remote chunking, worker process có executor riêng và queue riêng; queue của manager JVM không giới hạn backlog tại broker. Shutdown của một manager không đảm bảo các remote worker đã dừng. Cần protocol ack/status, idempotency, redelivery và quy trình phục hồi phân tán.
+In remote partitioning or remote chunking, worker processes have their own executors and queues; the manager JVM's queue does not bound broker backlog. Shutting down a manager does not guarantee remote workers have stopped. You need ack/status protocols, idempotency, redelivery handling, and distributed recovery procedures.
 
-## 12. Metrics và log cần có trong từng giai đoạn
+## 12. Metrics and Logs Needed at Each Phase
 
-Không thể điều hành pool chỉ bằng `BatchStatus`. Các metric quan trọng:
+You cannot operate a thread pool using `BatchStatus` alone. Essential metrics:
 
-| Metric | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| `activeCount` | Số thread đang thực thi; có bão hòa không |
-| `poolSize` / `maxPoolSize` | Quy mô pool hiện tại và giới hạn cấu hình |
-| `queueSize` / `queueCapacity` | Số task chờ và tỷ lệ queue đầy |
-| `completedTaskCount` | Số Runnable đã hoàn tất trong executor, **không phải số item commit** |
-| `taskQueueWaitMs` p95/p99 | Từ lúc nhận task đến khi bắt đầu; phát hiện backlog |
-| `taskDurationMs` p95/p99 | Thời gian chạy Runnable, bao gồm hoạt động chunk/transaction |
-| `rejectedTasks` | Số lần từ chối submission; cần alert |
-| `readCount`, `writeCount`, `filterCount` | Tiến độ Step theo nghĩa của Spring Batch |
-| `commitCount`, `rollbackCount`, `skipCount` | Dấu hiệu lỗi và giao dịch |
-| `dbPoolPending`, DB lock wait, CPU, GC | Nút thắt tài nguyên bên ngoài executor |
-| `stepWallTime`, item/s, data reconciliation | Hiệu quả và tính đúng đắn đầu cuối |
+| `activeCount` | Currently executing threads; checks for saturation |
+| `poolSize` / `maxPoolSize` | Current pool size and configured ceiling |
+| `queueSize` / `queueCapacity` | Waiting tasks and queue utilization |
+| `completedTaskCount` | `Runnable`s completed by executor, **not committed items** |
+| `taskQueueWaitMs` p95/p99 | Time from submission to execution start; detects backlog |
+| `taskDurationMs` p95/p99 | `Runnable` runtime including chunk/transaction work |
+| `rejectedTasks` | Rejected submissions count; requires alerting |
+| `readCount`, `writeCount`, `filterCount` | Step progress as tracked by Spring Batch |
+| `commitCount`, `rollbackCount`, `skipCount` | Error and transaction signals |
+| `dbPoolPending`, DB lock wait, CPU, GC | Resource bottlenecks outside the executor |
+| `stepWallTime`, items/s, data reconciliation | End-to-end efficiency and correctness |
 
-Ví dụ đọc các số liệu từ bean `ThreadPoolTaskExecutor` đã khởi tạo:
+Example reading metrics from an initialized `ThreadPoolTaskExecutor` bean:
 
 ```java
 int active = executor.getActiveCount();
@@ -437,85 +437,85 @@ long completed = executor.getThreadPoolExecutor()
         .getCompletedTaskCount();
 ```
 
-`executor` ở đây là bean đã được container khởi tạo, không phải object mới được tạo nhưng chưa initialize. Một số metric có thể thu thập qua Micrometer/Actuator tùy binder và cấu hình phiên bản; tên meter thực tế phải được xác minh trong ứng dụng.
+Here `executor` is an already container-initialized bean, not a newly instantiated uninitialized object. Some metrics can be exported via Micrometer/Actuator depending on binders and version setup; verify exact meter names in your application.
 
-**Không lấy queueSize = 0 làm bằng chứng Job khỏe:** nếu producer bị throttled mạnh hoặc database đang chậm, queue có thể rỗng trong khi Step vẫn xử lý chậm. Ngược lại, một burst ngắn làm queue chạm trần không nhất thiết là sự cố nếu latency và SLO còn đạt.
+**Never treat `queueSize = 0` as proof the Job is healthy:** if the producer is heavily throttled or the DB is slow, the queue can stay empty while the Step crawls. Conversely, a brief burst hitting queue capacity is not automatically an incident if latency and SLOs remain met.
 
-Log tối thiểu nên có `jobExecutionId`, `stepExecutionId`, tên worker pool, thread name, kết quả chunk/retry/rollback và mốc shutdown; dùng metric tag có cardinality thấp, tránh gắn từng item ID vào tất cả timer.
+Logs should include at least `jobExecutionId`, `stepExecutionId`, worker pool name, thread name, chunk/retry/rollback outcomes, and shutdown milestones; keep metric tags low-cardinality and avoid tagging timers with individual item IDs.
 
-## 13. Benchmark lifecycle và concurrency có kiểm soát
+## 13. Benchmarking Lifecycle and Controlled Concurrency
 
-Một phép thử có ý nghĩa gồm:
+A meaningful benchmark covers:
 
-1. **Baseline tuần tự:** cùng dataset, cùng chunk size, đo wall-clock, throughput, DB wait và tổng output.
-2. **Bật pool 2 hoặc 4 worker:** giữ dataset và logic xử lý; đo CPU, queue wait, active count, p95 write/commit.
-3. **Tăng concurrency từng bước:** tìm điểm throughput ngừng tăng, không tự động tăng đến số core/connection tối đa.
-4. **Tăng tải submission:** cố ý làm queue đầy, xác minh rejection hoặc admission policy tạo trạng thái Batch đúng.
-5. **Thử lỗi DB và timeout:** kéo dài chunk để thấy shutdown/queue behavior; đo JobRepository và lock.
-6. **Thử shutdown khi đang chạy:** ngừng nhận Job mới, yêu cầu stop, quan sát active/queued task và thời gian dừng.
-7. **Thử crash không báo trước:** kill process/worker tại các mốc khác nhau; restart rồi đối soát dữ liệu.
-8. **Đối soát toàn workload:** kiểm tra item thiếu/trùng, checksum, tổng nghiệp vụ và trạng thái các partition/Step.
+1. **Sequential baseline:** same dataset and chunk size; measure wall-clock time, throughput, DB waits, and total outputs.
+2. **Enable 2 or 4 workers:** keep dataset and logic fixed; measure CPU, queue wait, active count, and p95 write/commit latency.
+3. **Step up concurrency incrementally:** locate where throughput plateaus rather than jumping straight to max CPU cores or connections.
+4. **Stress submission load:** deliberately fill the queue and verify rejection or admission policies produce valid Batch states.
+5. **Inject DB errors and timeouts:** slow chunks down to observe shutdown/queue behavior; measure `JobRepository` and lock pressure.
+6. **Test mid-run shutdown:** stop accepting new Jobs, request stop, and monitor active/queued tasks and termination duration.
+7. **Test ungraceful crashes:** kill processes/workers at various points, restart, and reconcile data.
+8. **Full workload reconciliation:** verify missing/duplicate items, checksums, business totals, and partition/Step statuses.
 
-Tốc độ phải được đánh giá theo **wall-clock của Job/Step** và số item hoàn tất thực. Tổng callback time của nhiều thread có thể lớn hơn wall-clock vì công việc chồng lấn. Throughput cao hơn mà output sai, hoặc restart làm ghi trùng, không phải kết quả tối ưu có thể chấp nhận.
+Evaluate speed using **Job/Step wall-clock duration** and actual completed items. Summed callback time across threads can exceed wall-clock time due to overlap. Higher throughput with corrupted outputs or duplicate writes on restart is not an acceptable optimization.
 
-### Ví dụ quyết định từ số đo
+### Example Decision Driven by Metrics
 
-Giả sử Step tuần tự mất 18 phút cho 1,8 triệu item. Với pool 4 thread, thời gian giảm còn 7 phút; với 8 thread, thời gian chỉ giảm còn 6,8 phút nhưng DB pool pending tăng cao và p99 commit latency tăng gấp nhiều lần. Kết quả gợi ý có thể đã chạm giới hạn database/lock; cần tối ưu SQL, transaction, partition key hoặc pool trong giới hạn an toàn trước khi tăng thêm thread.
+Suppose a sequential Step takes 18 minutes for 1.8 million items. With a 4-thread pool, time drops to 7 minutes; with 8 threads, time drops only to 6.8 minutes while `dbPoolPending` spikes and p99 commit latency jumps severalfold. This suggests hitting a database/lock limit; optimize SQL, transactions, partition keys, or pool sizing within safe limits before adding more threads.
 
-Cũng cần kiểm tra queue wait: nếu pool 4 thread đã thường xuyên 100% active và queue cao nhưng DB/CPU còn dư, tăng concurrency có thể hữu ích; nếu DB đã bão hòa, tăng queue chủ yếu làm dài latency.
+Also inspect queue wait: if 4 threads stay 100% active and the queue builds up while DB and CPU still have headroom, raising concurrency may help; if the DB is already saturated, a deeper queue mainly inflates latency.
 
-## 14. Sự cố production và phản ứng phù hợp
+## 14. Production Incidents and Appropriate Responses
 
-| Dấu hiệu | Khả năng nguyên nhân | Hành động |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| Lần chạy đầu OK, lần chạy sau bị `TaskRejectedException` | Pool bị shutdown sau Step trước hoặc toàn ứng dụng đang đóng | Kiểm tra chủ sở hữu pool, lifecycle bean và đường shutdown |
-| Task bị từ chối khi Job bận | Queue/pool đầy, số task submit vượt khả năng | Giảm mức tạo việc, áp dụng admission control, đo tài nguyên |
-| JVM không thoát khi shutdown | Worker đang block I/O hoặc đợi queue drain | Kiểm tra thread dump, timeout DB/API, cấu hình wait/termination |
-| Job báo thành công nhưng async task còn chạy | Có fire-and-forget ngoài Step hoặc không đợi completion | Đưa tác vụ vào cơ chế Batch quản lý, theo dõi Future/StepCompletion |
-| Thiếu hoặc trùng item khi restart | Reader state/checkpoint không tương thích với concurrency | Audit reader/partitioning, test lỗi giữa chunk và idempotency |
-| Sai tenant giữa các chunk | ThreadLocal không được dọn hoặc singleton mutable | Dùng context thích hợp, cleanup ThreadLocal, audit scope/bean |
-| Đổi queue size mà job vẫn chậm | DB/API/CPU bottleneck, không phải queue | Tìm tài nguyên bão hòa, tối ưu nguyên nhân |
-| Nhiều Job chạy chậm đồng thời | Chia sẻ cùng pool/DB pool không được tính tổng | Xác định quota/concurrency theo toàn ứng dụng |
-| Task hoàn thành nhưng ghi DB chưa bền vững | Ghi ngoài transaction hoặc commit/checkpoint khác ranh giới | Xác minh manager/resource, test rollback và đối soát |
+| First run succeeds, later run throws `TaskRejectedException` | Pool was shut down after prior Step or app is shutting down | Check pool ownership, bean lifecycle, and shutdown path |
+| Tasks rejected while Job is busy | Queue/pool full; submission rate exceeds capacity | Throttle submission, add admission control, check downstream resources |
+| JVM hangs on shutdown | Workers blocked on I/O or draining a huge queue | Capture thread dumps, set DB/API timeouts, tune wait/termination settings |
+| Job reports success while async tasks still run | Fire-and-forget work outside Step or missing completion wait | Move tasks under Batch management; track `Future`/StepCompletion |
+| Missing or duplicated items on restart | Reader state/checkpoint incompatible with concurrency | Audit reader/partitioning; test mid-chunk errors and idempotency |
+| Cross-tenant leakage between chunks | Uncleaned `ThreadLocal` or mutable singleton | Use proper context propagation, clean `ThreadLocal`, audit bean scopes |
+| Changing queue size leaves job just as slow | Bottleneck is DB/API/CPU, not the queue | Find the saturated resource and fix the root bottleneck |
+| Multiple concurrent Jobs crawl | Shared executor/DB pool not budgeted across jobs | Set application-wide concurrency quotas |
+| Task completes yet DB write is not durable | Out-of-transaction write or mismatched commit/checkpoint boundary | Align managers/resources; test rollbacks and reconcile |
 
-### Runbook ngắn khi bị kẹt trong shutdown
+### Short Runbook When Stuck During Shutdown
 
-1. Ghi lại tên Job/Step, JobExecutionId, số active/queued task, thread dump và thời điểm nhận tín hiệu shutdown.
-2. Kiểm tra worker đang chờ DB pool, query/lock, HTTP, file I/O hay chính task khác.
-3. Ngừng nhận submission mới; xác định Job đã yêu cầu stop hoặc đã fail, không retry bừa khi chưa biết trạng thái DB.
-4. Cho worker hoàn thành trong ngân sách shutdown nếu hợp lệ; nếu phải kill, ghi nhận metadata và dừng việc phát sinh side effect mới.
-5. Sau khởi động lại, kiểm tra `JobRepository` và dữ liệu đã commit, chạy lại theo cơ chế Spring Batch phù hợp rồi đối soát.
+1. Record Job/Step name, `JobExecutionId`, active/queued task counts, thread dump, and shutdown signal timestamp.
+2. Check whether workers are blocked on DB pool acquisition, queries/locks, HTTP calls, file I/O, or each other.
+3. Stop new submissions; confirm whether the Job was asked to stop or failed, and avoid blind retries while DB state is unknown.
+4. Allow workers to finish within the shutdown budget if valid; if force-killing is unavoidable, preserve metadata and prevent new side effects.
+5. After restart, inspect `JobRepository` and committed data, resume via the appropriate Spring Batch restart mechanism, and reconcile.
 
-## 15. Checklist production: lifecycle của TaskExecutor
+## 15. Production Checklist: `TaskExecutor` Lifecycle
 
-- [ ] Executor là bean có ownership và lifecycle rõ ràng; không tạo pool mới trong từng chunk.
-- [ ] Đã phân biệt executor của JobLauncher, chunk Step và partition manager.
-- [ ] Biết chính xác số thread, kích thước queue, rejection policy và tổng concurrency trên toàn ứng dụng.
-- [ ] Không dùng discard im lặng với chunk/partition bắt buộc phải xử lý.
-- [ ] Chấp nhận task ≠ xử lý xong task ≠ commit transaction; có metric cho từng trạng thái.
-- [ ] Có cơ chế xử lý và báo lỗi khi queue đầy/pool shutdown.
-- [ ] Reader/processor/writer/listener hỗ trợ mô hình song song thực tế.
-- [ ] Không nhầm `@StepScope` với thread scope, không để ThreadLocal dùng lại dữ liệu cũ.
-- [ ] Transaction của chunk được mở trên worker thread, dùng đúng transaction manager/resource.
-- [ ] Processor không phát side effect không idempotent ngoài transaction; writer chịu được retry/restart.
-- [ ] Có runbook ngừng nhận Job, stop theo cơ chế Batch, chờ/đóng pool và xử lý force kill.
-- [ ] Shutdown timeout được phối hợp với DB/API timeout và thời gian dừng của container/pod.
-- [ ] Đã thử shutdown khi queue còn task, khi task đang block và khi Step đang commit.
-- [ ] JobRepository/checkpoint có thể khôi phục công việc chưa commit sau crash.
-- [ ] Đã đo active/queued, rejection, queue wait, throughput, CPU, GC, DB pool/lock và đối soát kết quả.
-- [ ] Cấu hình được kiểm nghiệm trên đúng phiên bản Spring Batch/Spring Framework đang triển khai.
+- [ ] Executor is a bean with clear ownership and lifecycle; never create a pool per chunk.
+- [ ] Distinguished executors for `JobLauncher`, chunk Steps, and partition managers.
+- [ ] Exact thread counts, queue capacity, rejection policy, and total app-wide concurrency are documented.
+- [ ] Silent discard policies are never used for mandatory chunks/partitions.
+- [ ] Task accepted ≠ task finished ≠ transaction committed; metrics cover each stage.
+- [ ] Full-queue and pool-shutdown rejections are handled and reported explicitly.
+- [ ] Reader/processor/writer/listeners safely support the real concurrency model.
+- [ ] `@StepScope` is not confused with thread scope; `ThreadLocal` never leaks stale data.
+- [ ] Chunk transactions open on the worker thread using the matching transaction manager/resource.
+- [ ] Processors avoid non-idempotent out-of-transaction side effects; writers tolerate retries/restarts.
+- [ ] Runbook covers draining intake, cooperative Batch stop, pool shutdown, and forced-kill recovery.
+- [ ] Shutdown timeouts align with DB/API timeouts and container/pod termination grace periods.
+- [ ] Tested shutdown with queued tasks, blocked tasks, and mid-commit Steps.
+- [ ] `JobRepository`/checkpoints can recover uncommitted work after crashes.
+- [ ] Measured active/queued counts, rejections, queue wait, throughput, CPU, GC, DB pool/locks, and output reconciliation.
+- [ ] Configuration verified on the exact Spring Batch / Spring Framework versions deployed.
 
-## 16. Câu hỏi và bài tập vận dụng
+## 16. Questions and Applied Exercises
 
-1. Tại sao kết thúc một Step không có nghĩa nên gọi `shutdown()` trên `ThreadPoolTaskExecutor` dùng chung?
-2. Với `core=4, max=16, queueCapacity=10_000`, tại sao queue có thể rất dài nhưng chỉ có khoảng 4 worker đang chạy?
-3. Pool 4 worker, queue 8 task đang đầy. Nếu chọn `AbortPolicy`, điều gì phải xảy ra ở phía Step khi task mới bị từ chối?
-4. Sự khác nhau giữa một `Runnable` đang đợi trong executor queue và checkpoint đã ghi vào `JobRepository` là gì?
-5. Vì sao `setAwaitTerminationSeconds(60)` không đồng nghĩa “toàn bộ Job chắc chắn hoàn thành trong 60 giây”?
-6. Multi-threaded Step với `@StepScope` trên reader: các worker thread có reader riêng không? Tại sao?
-7. Nếu processor lưu tenant trong `ThreadLocal` mà không dọn, thread pool tái sử dụng thread có thể tạo lỗi gì?
-8. Khi dùng local partitioning, `gridSize(8)`, số worker 8 và custom Partitioner tạo 100 partition, cần kiểm soát những giới hạn nào?
-9. Một job bị kill sau khi DB đã commit nhưng trước khi checkpoint hoàn tất. Cần thiết kế writer và quy trình restart ra sao?
-10. Hãy đề xuất phép thử chứng minh rằng shutdown ở giữa job không làm mất/trùng dữ liệu dù queue còn tác vụ chưa chạy.
+1. Why does finishing a Step not mean you should call `shutdown()` on a shared `ThreadPoolTaskExecutor`?
+2. With `core=4, max=16, queueCapacity=10_000`, why can the queue grow very long while only around 4 workers run?
+3. With 4 workers and an 8-task queue that is full, if `AbortPolicy` is used, what must happen on the Step side when a new task is rejected?
+4. What is the difference between a `Runnable` waiting in an executor queue and a checkpoint persisted in `JobRepository`?
+5. Why does `setAwaitTerminationSeconds(60)` not mean "the entire Job is guaranteed to finish within 60 seconds"?
+6. In a multi-threaded Step with `@StepScope` on the reader, do worker threads get separate readers? Why or why not?
+7. If a processor stores a tenant in `ThreadLocal` without clearing it, what bug can thread-pool thread reuse cause?
+8. When using local partitioning with `gridSize(8)`, 8 workers, and a custom `Partitioner` creating 100 partitions, which limits must you control?
+9. A job is killed after the DB commits but before the checkpoint finishes. How should the writer and restart procedure be designed?
+10. Propose a test proving that shutting down mid-job neither loses nor duplicates data even when tasks remain queued.
 
-**Ghi nhớ:** `TaskExecutor` quyết định **cách task được nhận, xếp hàng, chạy và dừng**. Spring Batch quyết định **tiến độ Step, transaction chunk và checkpoint**; hai vòng đời phải được phối hợp. Muốn tăng throughput an toàn, hãy quản lý executor như tài nguyên của ứng dụng, đo giới hạn thật, xử lý rejection rõ ràng và kiểm chứng stop/restart bằng dữ liệu cuối cùng.
+**Takeaway:** `TaskExecutor` governs **how tasks are accepted, queued, executed, and stopped**. Spring Batch governs **Step progress, chunk transactions, and checkpoints**; both lifecycles must be coordinated. To scale throughput safely, treat the executor as a managed application resource, measure real limits, handle rejections explicitly, and validate stop/restart behavior against final output data.

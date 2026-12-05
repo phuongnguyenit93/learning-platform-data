@@ -1,41 +1,41 @@
-# OPTIONAL MATCH và collection rỗng trong kết quả đồ thị
+# OPTIONAL MATCH and Empty Collections in Graph Results
 
-Khi truy vấn một node cùng các relationship tùy chọn, có thể có node gốc nhưng không có node liên quan nào. Trong Cypher, `OPTIONAL MATCH` giữ lại dòng kết quả của node gốc và đặt các biến không khớp thành `null`. Khi kết hợp với `collect()`, các giá trị `null` bị bỏ qua, vì vậy collection thu được là danh sách rỗng `[]`.
+When querying a node along with optional relationships, the root node may exist while having no related nodes. In Cypher, `OPTIONAL MATCH` preserves the result row of the root node and sets unmatched variables to `null`. When combined with `collect()`, `null` values are skipped, so the resulting collection is an empty list `[]`.
 
-Đây là kỹ thuật quan trọng khi dùng Spring Data Neo4j để ánh xạ kết quả Cypher thành entity có collection relationship. Framework xử lý kết quả truy vấn theo record; để dựng đúng một entity graph, truy vấn tùy chỉnh cần trả về node gốc cùng các relationship và node liên quan trong cùng một record. Bài học dùng ví dụ `Person` có danh sách bạn bè để giải thích cách giữ node gốc, tạo collection rỗng và tránh nhân bản dữ liệu.
+This is an important technique when using Spring Data Neo4j to map Cypher results into entities with relationship collections. The framework processes query results record by record; to construct an entity graph properly, a custom query should return the root node together with its relationships and related nodes in the same record. This lesson uses a `Person` example with a list of friends to explain how to preserve the root node, produce empty collections, and avoid duplicating data.
 
-## 1. Phân biệt node gốc không tồn tại và node không có relationship
+## 1. Distinguishing a Missing Root Node from a Node Without Relationships
 
-Giả sử một người có thể biết nhiều người khác qua relationship `KNOWS`:
+Suppose a person can know other people via a `KNOWS` relationship:
 
 ```mermaid
 flowchart LR
     A[Person: An] -->|KNOWS| B[Person: Bình]
     A -->|KNOWS| C[Person: Chi]
-    D[Person: Dũng<br/>không có KNOWS] 
+    D[Person: Dũng<br/>no KNOWS] 
 ```
 
-Có hai tình huống khác nhau:
+There are two different situations:
 
-1. **Node gốc tồn tại nhưng không có relationship:** `Person` vẫn phải xuất hiện trong kết quả; collection `friends` của nó phải rỗng.
-2. **Node gốc không tồn tại:** không có entity nào để ánh xạ; repository trả về không có kết quả, ví dụ `Optional.empty()`.
+1. **The root node exists but has no relationships:** `Person` must still appear in the result; its `friends` collection must be empty.
+2. **The root node does not exist:** there is no entity to map; the repository returns no result, such as `Optional.empty()`.
 
-`OPTIONAL MATCH` giải quyết tình huống thứ nhất. Nó không tạo ra node gốc khi phần `MATCH` đầu tiên không tìm thấy node.
+`OPTIONAL MATCH` handles the first situation. It does not fabricate a root node when the initial `MATCH` fails to find one.
 
-Ví dụ truy vấn node gốc:
+Example root node query:
 
 ```cypher
 MATCH (p:Person {id: $personId})
 RETURN p;
 ```
 
-Nếu không có `Person` mang ID đó, truy vấn trả về 0 record. Nếu có người nhưng không có `KNOWS`, truy vấn trên vẫn trả về node `p`; tuy nhiên, nó chưa truy vấn collection relationship. Ta cần `OPTIONAL MATCH` để lấy nhánh tùy chọn.
+If no `Person` has that ID, the query returns 0 records. If the person exists without `KNOWS` relationships, the query above still returns node `p`; however, it does not query the relationship collection yet. We need `OPTIONAL MATCH` to fetch the optional branch.
 
-## 2. OPTIONAL MATCH giữ lại dòng kết quả
+## 2. OPTIONAL MATCH Preserves the Result Row
 
-`MATCH` yêu cầu pattern phải khớp. Nếu một pattern không khớp, dòng tương ứng bị loại khỏi kết quả. `OPTIONAL MATCH` hoạt động tương tự phép left outer join: khi pattern không khớp, các biến của pattern được đặt thành `null`, còn những biến đã có từ trước vẫn được giữ lại.
+`MATCH` requires the pattern to match. If a pattern fails to match, the corresponding row is excluded from the result. `OPTIONAL MATCH` works similarly to a left outer join: when the pattern does not match, the variables in that pattern are set to `null`, while variables bound earlier are kept.
 
-Truy vấn sau tìm một người và các bạn bè đi ra từ người đó:
+The following query finds a person and their outgoing friends:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -43,19 +43,19 @@ OPTIONAL MATCH (p)-[r:KNOWS]->(friend:Person)
 RETURN p, r, friend;
 ```
 
-Nếu người đó có hai bạn bè, truy vấn tạo hai record. Nếu không có bạn bè, truy vấn vẫn tạo một record với `p` được giữ lại và hai cột `r`, `friend` có giá trị `null`:
+If that person has two friends, the query produces two records. If they have no friends, the query still produces one record with `p` preserved and both `r` and `friend` set to `null`:
 
-| Trường hợp | `p` | `r` | `friend` | Số record |
+| Case | `p` | `r` | `friend` | Record Count |
 |---|---|---|---|---:|
-| Có hai bạn bè | Node `Person` | Relationship `KNOWS` | Node bạn bè | 2 |
-| Không có bạn bè | Node `Person` | `null` | `null` | 1 |
-| Không có node gốc | Không có giá trị | Không có giá trị | Không có giá trị | 0 |
+| Has two friends | `Person` node | `KNOWS` relationship | Friend node | 2 |
+| Has no friends | `Person` node | `null` | `null` | 1 |
+| Missing root node | No value | No value | No value | 0 |
 
-Kết quả một dòng có `null` chưa phải là collection rỗng. Nó chỉ cho biết không có phần tử nào khớp trong nhánh tùy chọn. Bước tiếp theo là gom các relationship và node liên quan bằng `collect()`.
+A single-row result containing `null` is not yet an empty collection. It simply indicates that no elements matched in the optional branch. The next step is collecting the relationships and related nodes with `collect()`.
 
-## 3. collect() biến nhánh không khớp thành collection rỗng
+## 3. collect() Turns Unmatched Branches into Empty Collections
 
-Trong Cypher, `collect(expression)` bỏ qua các giá trị `null`. Nếu không có giá trị khác `null` để gom, kết quả là list rỗng `[]`.
+In Cypher, `collect(expression)` ignores `null` values. If there are no non-`null` values to collect, the result is an empty list `[]`.
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -65,26 +65,26 @@ RETURN p,
        collect(friend) AS friends;
 ```
 
-Kết quả có ý nghĩa:
+Meaningful results:
 
-| Trường hợp | `p` | `relationships` | `friends` |
+| Case | `p` | `relationships` | `friends` |
 |---|---|---|---|
-| Có hai bạn bè | Node `Person` | `[r1, r2]` | `[friend1, friend2]` |
-| Không có bạn bè | Node `Person` | `[]` | `[]` |
-| Không có node gốc | Không có record | Không có record | Không có record |
+| Has two friends | `Person` node | `[r1, r2]` | `[friend1, friend2]` |
+| Has no friends | `Person` node | `[]` | `[]` |
+| Missing root node | No record | No record | No record |
 
-Hai biểu thức `collect(r)` và `collect(friend)` có vai trò khác nhau:
+The two expressions `collect(r)` and `collect(friend)` play different roles:
 
-- `collect(r)` cung cấp các relationship để Spring Data Neo4j biết cạnh nào nối node gốc với node đích.
-- `collect(friend)` cung cấp các node ở đầu còn lại để converter có thể dựng các entity liên quan.
+- `collect(r)` provides the relationships so Spring Data Neo4j knows which edges connect the root node to the target nodes.
+- `collect(friend)` provides the nodes at the other end so the converter can construct the related entities.
 
-Nếu chỉ trả `p` và danh sách tên bạn bè, truy vấn có thể đủ cho một DTO hiển thị, nhưng không cung cấp đầy đủ cấu trúc graph để hydrate collection entity relationship. Khi mục tiêu là ánh xạ `Person` với `Set<Person> friends`, hãy trả về cả node và relationship.
+Returning only `p` and a list of friend names might suffice for a display DTO, but it does not provide enough graph structure to hydrate an entity relationship collection. When the goal is mapping `Person` with `Set<Person> friends`, return both nodes and relationships.
 
-Không cần thêm `coalesce(collect(r), [])` chỉ để biến kết quả không có phần tử thành list rỗng: `collect()` vốn đã trả `[]` khi chỉ gặp `null`. `coalesce` có thể hữu ích cho những biểu thức khác, nhưng không thay thế `OPTIONAL MATCH` và cũng không tạo lại một node gốc đã không được `MATCH`.
+There is no need to wrap it in `coalesce(collect(r), [])` just to turn an empty match into an empty list: `collect()` already returns `[]` when it encounters only `null`. `coalesce` can be useful for other expressions, but it does not replace `OPTIONAL MATCH`, nor does it recreate a root node that failed to `MATCH`.
 
-## 4. Ánh xạ kết quả vào entity Spring Data Neo4j
+## 4. Mapping Results into a Spring Data Neo4j Entity
 
-Entity có thể khai báo collection relationship như sau:
+The entity can declare the relationship collection as follows:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -122,7 +122,7 @@ public class Person {
 }
 ```
 
-Vì repository tìm node theo `id`, ứng dụng nên bảo đảm property này duy nhất trong label `Person`:
+Because the repository looks up nodes by `id`, the application should ensure this property is unique under the `Person` label:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -130,9 +130,9 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ```
 
-Trường `friends` mô tả các relationship `KNOWS` đi từ node hiện tại đến các node `Person` ở đầu kia. Khởi tạo collection giúp entity mới có trạng thái Java dễ dự đoán ngay cả trước khi được lưu.
+The `friends` field describes `KNOWS` relationships going from the current node to `Person` nodes at the other end. Initializing the collection gives new entities predictable Java state even before being saved.
 
-Repository dùng truy vấn tùy chỉnh:
+Repository using a custom query:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -154,34 +154,34 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Truy vấn tạo một record cho node gốc, gom các relationship và node đích thành collection rồi trả về. Với người có bạn bè, collection chứa các phần tử tương ứng. Với người không có bạn bè, hai collection được trả về rỗng, trong khi `p` vẫn có mặt để Spring Data Neo4j ánh xạ thành `Person`.
+The query produces one record for the root node, collects the relationships and target nodes into collections, and returns them. For a person with friends, the collections contain the corresponding items. For a person with no friends, both collections are returned empty while `p` remains present so Spring Data Neo4j maps it to `Person`.
 
-Kết quả của `findWithFriends` có hai khả năng ở cấp repository:
+The result of `findWithFriends` has two possibilities at the repository level:
 
-- `Optional.of(person)`: node gốc tồn tại; `friends` có các node liên quan hoặc là collection rỗng.
-- `Optional.empty()`: không có node `Person` khớp `personId` trong phần `MATCH` gốc.
+- `Optional.of(person)`: the root node exists; `friends` contains the related nodes or is an empty collection.
+- `Optional.empty()`: no `Person` node matched `personId` in the root `MATCH`.
 
-Đây là lý do cần phân biệt collection rỗng với entity không tồn tại. Một người không có bạn bè vẫn là một `Person` hợp lệ.
+This is why an empty collection must be distinguished from a nonexistent entity. A person with no friends is still a valid `Person`.
 
-## 5. Vì sao Spring Data Neo4j cần một record cho mỗi node gốc?
+## 5. Why Does Spring Data Neo4j Need One Record per Root Node?
 
-Spring Data Neo4j ánh xạ kết quả truy vấn theo record. Nếu truy vấn trả nhiều record lặp lại cùng một node gốc, mỗi record có thể chỉ chứa một phần relationship. Điều này dễ dẫn đến kết quả không đầy đủ hoặc collection bị lặp khi ánh xạ.
+Spring Data Neo4j maps query results record by record. If a query returns multiple records repeating the same root node, each record may contain only a subset of its relationships. This easily leads to incomplete results or duplicate collections during mapping.
 
-Ví dụ không nên dùng làm kết quả cuối cho một entity graph có nhiều bạn bè:
+An example you should not use as the final result for an entity graph with multiple friends:
 
 ```cypher
 MATCH (p:Person {id: $personId})-[r:KNOWS]->(friend:Person)
 RETURN p, r, friend;
 ```
 
-Với ba bạn bè, truy vấn trả ba record có cùng `p`. Cách phù hợp là gom relationship và node đích để có một record cho `p`:
+With three friends, the query returns three records with the same `p`. The proper approach is to collect relationships and target nodes so there is one record for `p`:
 
 ```cypher
 MATCH (p:Person {id: $personId})-[r:KNOWS]->(friend:Person)
 RETURN p, collect(r), collect(friend);
 ```
 
-Khi cần giữ cả người không có bạn bè, thay `MATCH` của nhánh relationship bằng `OPTIONAL MATCH`:
+When you also need to keep people without friends, replace the relationship branch `MATCH` with `OPTIONAL MATCH`:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -189,15 +189,15 @@ OPTIONAL MATCH (p)-[r:KNOWS]->(friend:Person)
 RETURN p, collect(r), collect(friend);
 ```
 
-Quy tắc ghi nhớ: một record cho mỗi root entity; trong record đó, trả về node gốc và collection relationship/node đã gom. Đây là hình dạng kết quả phù hợp với cơ chế ánh xạ graph của Spring Data Neo4j.
+Rule of thumb: one record per root entity; within that record, return the root node along with the collected relationships and nodes. This is the result shape suited to Spring Data Neo4j's graph mapping mechanism.
 
-## 6. Đặt điều kiện WHERE đúng vị trí
+## 6. Placing the WHERE Clause in the Right Position
 
-Với `OPTIONAL MATCH`, vị trí của `WHERE` ảnh hưởng trực tiếp đến việc giữ hay loại node gốc.
+With `OPTIONAL MATCH`, the placement of `WHERE` directly affects whether the root node is kept or filtered out.
 
-### WHERE gắn với OPTIONAL MATCH
+### WHERE Attached to OPTIONAL MATCH
 
-Nếu `WHERE` xuất hiện ngay sau `OPTIONAL MATCH`, điều kiện được xem là một phần của pattern tùy chọn:
+If `WHERE` appears immediately after `OPTIONAL MATCH`, the condition is treated as part of the optional pattern:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -206,11 +206,11 @@ WHERE friend.active = true
 RETURN p, collect(r), collect(friend);
 ```
 
-Nếu không có bạn bè active, `p` vẫn được giữ lại và hai collection là rỗng. Điều kiện lọc chỉ quyết định nhánh relationship nào được coi là khớp.
+If there are no active friends, `p` is still preserved and both collections are empty. The filter condition only decides which relationship branch qualifies as a match.
 
-### WHERE lọc sau WITH
+### WHERE Filtering After WITH
 
-Nếu chuyển điều kiện sang một bước `WITH` riêng, nó lọc các dòng đã tạo:
+If you move the condition into a separate `WITH` step, it filters the rows already produced:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -220,13 +220,13 @@ WHERE friend.active = true
 RETURN p, collect(r), collect(friend);
 ```
 
-Khi không có bạn bè hoặc không có bạn bè active, `friend` là `null`; điều kiện `friend.active = true` không đúng, nên dòng bị loại. Kết quả lúc này có thể không còn node gốc, trái với ý định giữ người có collection rỗng.
+When there are no friends or no active friends, `friend` is `null`; the condition `friend.active = true` does not evaluate to true, so the row is dropped. The result may now exclude the root node, contrary to the intent of keeping a person with an empty collection.
 
-Nếu muốn lọc nhánh tùy chọn mà vẫn giữ root, đặt điều kiện ngay sau `OPTIONAL MATCH`. Nếu muốn chủ động loại root không có phần tử phù hợp, lọc sau `WITH` hoặc sau aggregation là một lựa chọn có chủ đích.
+If you want to filter the optional branch while keeping the root, place the condition right after `OPTIONAL MATCH`. If you intentionally want to exclude roots without matching elements, filtering after `WITH` or after aggregation is a deliberate choice.
 
-## 7. Tránh phần tử giả khi gom map hoặc scalar
+## 7. Avoiding Dummy Elements When Collecting Maps or Scalars
 
-`collect()` bỏ qua giá trị `null`, nhưng không tự loại một map có các trường bên trong là `null`. Ví dụ:
+`collect()` ignores `null` values, but it does not automatically discard a map whose inner fields are `null`. For example:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -235,7 +235,7 @@ RETURN p,
        collect({id: friend.id, name: friend.name}) AS friendSummaries;
 ```
 
-Khi không có `friend`, biểu thức map vẫn tạo ra một map với các giá trị `null`; kết quả có thể chứa một phần tử map rỗng về nội dung thay vì `[]`. Nếu thật sự cần gom map, hãy chuyển toàn bộ biểu thức thành `null` khi node đích không tồn tại:
+When there is no `friend`, the map expression still constructs a map containing `null` values; the result may hold an essentially empty map element instead of `[]`. If you truly need to collect maps, turn the entire expression into `null` when the target node does not exist:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -248,13 +248,13 @@ RETURN p,
        ) AS friendSummaries;
 ```
 
-Tương tự, `collect(friend.name)` bỏ qua các giá trị tên `null`. Nếu node `friend` tồn tại nhưng property `name` không có, phần tử đó cũng không xuất hiện trong collection scalar. Khi cần bảo toàn sự tương ứng giữa node và property, hãy gom node hoặc map có điều kiện thay vì chỉ gom một property có thể null.
+Similarly, `collect(friend.name)` skips `null` name values. If a `friend` node exists without a `name` property, that element will also be omitted from the scalar collection. When you need to preserve correspondence between nodes and properties, collect nodes or conditional maps instead of collecting a single nullable property.
 
-Với mục tiêu hydrate entity graph, ưu tiên `collect(r)` và `collect(friend)` để trả các phần tử Neo4j mà Spring Data Neo4j có thể ánh xạ. Chỉ gom map hoặc scalar khi kiểu kết quả là DTO/projection phù hợp.
+When the goal is hydrating an entity graph, prefer `collect(r)` and `collect(friend)` to return Neo4j elements that Spring Data Neo4j can map. Only collect maps or scalars when the return type is an appropriate DTO/projection.
 
-## 8. Nhiều nhánh OPTIONAL MATCH và Cartesian product
+## 8. Multiple OPTIONAL MATCH Branches and Cartesian Products
 
-Một node có thể có nhiều collection relationship, chẳng hạn bạn bè và nhóm tham gia:
+A node can have multiple relationship collections, such as friends and joined groups:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -265,9 +265,9 @@ RETURN p,
        collect(membership), collect(group);
 ```
 
-Nếu một người có 3 bạn bè và 2 nhóm, hai nhánh có thể tạo 3 × 2 = 6 dòng trước khi aggregation. Khi đó mỗi relationship `KNOWS` có thể xuất hiện lặp trong `collect(knows)`, và mỗi `MEMBER_OF` cũng có thể bị lặp.
+If a person has 3 friends and 2 groups, the two branches can produce 3 × 2 = 6 rows before aggregation. In that case, each `KNOWS` relationship can appear multiple times in `collect(knows)`, and each `MEMBER_OF` can also be duplicated.
 
-`collect(DISTINCT ...)` có thể loại các phần tử trùng trong kết quả:
+`collect(DISTINCT ...)` can remove duplicate elements in the result:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -280,7 +280,7 @@ RETURN p,
        collect(DISTINCT group);
 ```
 
-Tuy nhiên, `DISTINCT` chỉ loại phần tử trùng ở bước aggregation; nó không loại bỏ chi phí tạo các dòng kết hợp ở database. Với nhiều nhánh độc lập, correlated subquery giúp gom từng nhánh riêng trước khi kết hợp:
+However, `DISTINCT` only deduplicates at the aggregation step; it does not eliminate the cost of generating combined rows in the database. With multiple independent branches, correlated subqueries let you collect each branch separately before combining them:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -303,13 +303,13 @@ RETURN p,
        groups;
 ```
 
-Mỗi subquery nhận cùng node gốc `p`, xử lý một nhánh độc lập và trả về các collection đã gom. Khi nhánh không có kết quả, `collect()` trả collection rỗng. Cách này tránh phép nhân số dòng giữa các nhánh độc lập và giúp kiểm soát kết quả tốt hơn.
+Each subquery receives the same root node `p`, processes an independent branch, and returns the collected lists. When a branch has no matches, `collect()` returns an empty collection. This avoids multiplying row counts across independent branches and provides better control over results.
 
-Hãy chọn giữa `collect(DISTINCT ...)` và subquery theo số lượng nhánh, kích thước graph và kế hoạch thực thi. Với một nhánh đơn giản, một lần `OPTIONAL MATCH` cùng `collect()` thường là đủ.
+Choose between `collect(DISTINCT ...)` and subqueries based on the number of branches, graph size, and execution plan. For a single simple branch, one `OPTIONAL MATCH` with `collect()` is usually enough.
 
-## 9. Khi chỉ cần DTO thay vì entity graph
+## 9. When You Only Need a DTO Instead of an Entity Graph
 
-Không phải mọi use case đều cần hydrate entity và relationship. Nếu màn hình chỉ hiển thị tên người cùng danh sách tên bạn bè, có thể trả projection:
+Not every use case needs to hydrate entities and relationships. If a screen only displays a person's name along with a list of friend names, you can return a projection:
 
 ```java
 import java.util.List;
@@ -333,43 +333,43 @@ import org.springframework.data.repository.query.Param;
 Optional<PersonFriendsView> findFriendsView(@Param("personId") String personId);
 ```
 
-Vì `collect()` bỏ qua `null`, `friendNames` là list rỗng khi người đó không có bạn bè có tên. Tuy nhiên, projection này không chứa relationship hoặc node entity; nó phù hợp cho dữ liệu trình bày. Nếu `name` có thể null nhưng vẫn cần biểu diễn từng node, hãy trả thêm ID hoặc dùng map có điều kiện để giữ đủ thông tin.
+Because `collect()` ignores `null`, `friendNames` is an empty list when that person has no named friends. However, this projection does not contain relationships or entity nodes; it is meant for presentation data. If `name` can be null and you still need to represent each node, return IDs as well or use a conditional map to retain sufficient information.
 
-Quy tắc lựa chọn:
+Selection guidelines:
 
-- **Cần entity graph:** trả node gốc, `collect(relationship)` và `collect(relatedNode)`.
-- **Chỉ cần dữ liệu trình bày:** trả scalar hoặc map projection với alias khớp property của DTO.
-- **Cần nhiều nhánh graph:** gom riêng từng nhánh hoặc dùng `collect(DISTINCT ...)` sau khi cân nhắc Cartesian product.
+- **Need an entity graph:** return the root node, `collect(relationship)`, and `collect(relatedNode)`.
+- **Only need presentation data:** return scalars or a map projection with aliases matching DTO properties.
+- **Need multiple graph branches:** collect each branch separately or use `collect(DISTINCT ...)` after weighing Cartesian product effects.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 |---|---|---|
-| Người không có bạn bè biến mất khỏi kết quả | Dùng `MATCH` bắt buộc cho relationship | Dùng `OPTIONAL MATCH` cho nhánh có thể không tồn tại |
-| Entity tồn tại nhưng collection không được ánh xạ đầy đủ | Chỉ trả node gốc hoặc chỉ trả node đích mà thiếu relationship | Trả node gốc cùng `collect(r)` và `collect(relatedNode)` |
-| Kết quả chứa nhiều entity gốc lặp | Một root tạo nhiều record theo từng relationship | Gom relationship và node đích để có một record cho mỗi root |
-| Collection có map chỉ chứa giá trị null | `collect({ ... })` tạo map khác null dù node tùy chọn không tồn tại | Dùng `CASE WHEN node IS NULL THEN null ELSE map END` trước `collect()` |
-| Người không có phần tử phù hợp bị loại sau khi thêm điều kiện | `WHERE` lọc dòng null sau `WITH` | Đặt `WHERE` ngay sau `OPTIONAL MATCH` nếu muốn giữ root |
-| Collection bị trùng phần tử | Nhiều nhánh OPTIONAL MATCH tạo Cartesian product | Dùng subquery để gom từng nhánh; hoặc `collect(DISTINCT ...)` khi phù hợp |
-| `Optional.empty()` bị nhầm với collection rỗng | Node gốc không tồn tại nhưng code mong có entity với list rỗng | Phân biệt 0 record của root với một record có collection `[]` |
-| DTO mất một số phần tử | `collect(property)` bỏ qua cả giá trị property null | Gom node hoặc map có điều kiện nếu cần giữ từng phần tử |
+| A person with no friends disappears from results | Using mandatory `MATCH` for the relationship | Use `OPTIONAL MATCH` for branches that may not exist |
+| Entity exists but collection is not fully mapped | Returning only the root node or only target nodes without relationships | Return the root node along with `collect(r)` and `collect(relatedNode)` |
+| Result contains multiple duplicate root entities | One root produces multiple records per relationship | Collect relationships and target nodes to have one record per root |
+| Collection contains a map with only null values | `collect({ ... })` creates a non-null map even when optional node does not exist | Use `CASE WHEN node IS NULL THEN null ELSE map END` before `collect()` |
+| Person with no matching items is excluded after adding a filter | `WHERE` filters out null rows after `WITH` | Place `WHERE` immediately after `OPTIONAL MATCH` if you want to keep the root |
+| Collection contains duplicate elements | Multiple OPTIONAL MATCH branches create a Cartesian product | Use subqueries to collect each branch; or `collect(DISTINCT ...)` when appropriate |
+| Confusing `Optional.empty()` with an empty collection | Root node does not exist, yet code expects an entity with an empty list | Distinguish 0 records for the root from one record with an empty `[]` collection |
+| DTO drops some elements | `collect(property)` also skips null property values | Collect nodes or conditional maps if every element must be kept |
 
-Khi debug, hãy kiểm tra kết quả Cypher thô trước: node gốc có tồn tại không, `OPTIONAL MATCH` tạo dòng null hay không, `collect()` trả list gì và mỗi root có bao nhiêu record. Sau đó mới kiểm tra kiểu trả về Java và cách Spring Data Neo4j ánh xạ collection.
+When debugging, inspect the raw Cypher output first: whether the root node exists, whether `OPTIONAL MATCH` produces null rows, what list `collect()` returns, and how many records appear per root. Only then check the Java return type and how Spring Data Neo4j maps the collections.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Nếu node `Person` tồn tại nhưng không có relationship `KNOWS`, `OPTIONAL MATCH` trả về những giá trị nào?
-2. Vì sao `collect(r)` trả `[]` khi `r` là `null`?
-3. Khác biệt giữa node gốc không tồn tại và node gốc có collection relationship rỗng là gì?
-4. Vì sao truy vấn custom của Spring Data Neo4j nên trả một record cho mỗi root entity?
-5. Để hydrate `Set<Person> friends`, vì sao cần trả cả `collect(r)` và `collect(friend)`?
-6. Điều gì thay đổi nếu đặt `WHERE friend.active = true` sau `WITH` thay vì ngay sau `OPTIONAL MATCH`?
-7. Vì sao `collect({id: friend.id})` có thể tạo phần tử map chứa null khi không có friend?
-8. Nhiều nhánh OPTIONAL MATCH độc lập có thể tạo Cartesian product như thế nào và subquery giúp gì?
+1. If a `Person` node exists but has no `KNOWS` relationships, what values does `OPTIONAL MATCH` return?
+2. Why does `collect(r)` return `[]` when `r` is `null`?
+3. What is the difference between a nonexistent root node and a root node with an empty relationship collection?
+4. Why should a Spring Data Neo4j custom query return one record per root entity?
+5. To hydrate `Set<Person> friends`, why must you return both `collect(r)` and `collect(friend)`?
+6. What changes if you place `WHERE friend.active = true` after `WITH` instead of right after `OPTIONAL MATCH`?
+7. Why can `collect({id: friend.id})` produce a map element containing null when there is no friend?
+8. How can multiple independent OPTIONAL MATCH branches cause a Cartesian product, and how do subqueries help?
 
-`OPTIONAL MATCH` giữ node gốc khi một nhánh relationship không khớp; `collect()` bỏ qua các giá trị null và tạo collection rỗng. Khi ánh xạ entity graph với Spring Data Neo4j, hãy gom relationship cùng node đích để mỗi root có một record đầy đủ. Phân biệt rõ root không tồn tại, collection rỗng và collection có phần tử; đồng thời đặt điều kiện đúng vị trí và kiểm soát các nhánh truy vấn để kết quả không bị mất hoặc nhân bản.
+`OPTIONAL MATCH` preserves the root node when a relationship branch does not match; `collect()` skips null values and produces an empty collection. When mapping an entity graph with Spring Data Neo4j, collect relationships together with target nodes so each root has one complete record. Clearly distinguish between a missing root, an empty collection, and a populated collection; place filter conditions in the right position and control query branches so results are neither lost nor duplicated.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Custom queries: queries with relationships and one record per root node](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Neo4j Cypher Manual — OPTIONAL MATCH](https://neo4j.com/docs/cypher-manual/current/clauses/optional-match/)

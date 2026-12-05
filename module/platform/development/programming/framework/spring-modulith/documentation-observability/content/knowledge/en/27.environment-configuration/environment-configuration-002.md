@@ -1,55 +1,55 @@
-# Profile test với registry và exporter giả
+# Test Profile with In-Memory Registry and Exporter
 
-## 1. Mục tiêu của profile kiểm thử observability
+## 1. Goal of the Observability Test Profile
 
-**Spring Modulith Documentation & Observability** giúp nhận diện ranh giới **application module** từ mã nguồn và theo dõi các tương tác giữa module khi ứng dụng Spring Boot vận hành. Khi kiểm thử, ta cần biết một luồng nghiệp vụ có tạo đúng **metric**, **observation**, **trace/span** và có truyền ngữ cảnh qua các ranh giới mong đợi hay không. Chỉ kiểm tra nghiệp vụ trả kết quả đúng sẽ bỏ sót các lỗi như không ghi metric, mất trace context khi đổi thread hoặc vô tình gửi telemetry từ máy chạy test đến hệ thống thật.
+**Spring Modulith Documentation & Observability** helps identify **application module** boundaries from source code and track inter-module interactions while a Spring Boot application runs. During testing, you need to know whether a business flow produces the right **metrics**, **observations**, and **traces/spans**, and whether it propagates context across the expected boundaries. Checking only that business logic returns the right result misses issues such as unrecorded metrics, lost trace context across thread switches, or accidentally sending telemetry from a test machine to a live system.
 
-Bài **Profile test với registry và exporter giả**, thuộc chương **Cấu hình môi trường**, hướng dẫn tạo môi trường kiểm thử mà:
+The lesson **Test Profile with In-Memory Registry and Exporter**, in the **Environment Configuration** chapter, guides you through building a test environment where:
 
-- **Spring profile** tên **test** chọn cấu hình observability dành riêng cho bài test.
-- **SimpleMeterRegistry** giữ metric trong bộ nhớ để kiểm tra counter/timer và nhãn (tag) bằng assertion.
-- **InMemorySpanExporter** tiếp nhận span ngay trong tiến trình test, thay cho việc xuất trace ra collector bên ngoài.
-- **ObservationRegistry** tiếp tục hoạt động với handler của Micrometer và tracing bridge để test phát hiện được span thật.
-- Kiểm thử module, sự kiện và context propagation có dữ liệu quan sát được, không phụ thuộc Prometheus, Grafana, Jaeger hay OpenTelemetry Collector đang chạy.
+- A **Spring profile** named **test** selects observability settings dedicated to tests.
+- **SimpleMeterRegistry** keeps metrics in memory so counters/timers and tags can be asserted directly.
+- **InMemorySpanExporter** receives spans inside the test process instead of exporting traces to an external collector.
+- **ObservationRegistry** continues working with Micrometer handlers and the tracing bridge so tests capture real spans.
+- Module, event, and context propagation tests produce observable telemetry without relying on a running Prometheus, Grafana, Jaeger, or OpenTelemetry Collector instance.
 
-**Đầu ra cần đạt:** chạy một bài integration test với **@ActiveProfiles("test")**, gọi nghiệp vụ liên module, đọc được metric từ registry và span từ exporter giả; chứng minh có thể chạy test lặp lại, không gửi telemetry ra mạng và phân biệt lỗi của instrumentation với lỗi nghiệp vụ.
+**Target outcome:** run an integration test with **@ActiveProfiles("test")**, invoke cross-module business logic, read metrics from the in-memory registry and spans from the in-memory exporter; demonstrate that tests are repeatable, emit no network telemetry, and distinguish instrumentation failures from business logic failures.
 
-Các ví dụ dưới đây minh họa **Java 17+, Spring Boot 3.x, Spring Modulith và Micrometer Tracing dùng OpenTelemetry bridge**. Tên cấu hình export/auto-configuration có thể khác giữa các nhánh Spring Boot; luôn dùng phiên bản Spring Modulith, Micrometer và OpenTelemetry tương thích với BOM của dự án.
+The examples below illustrate **Java 17+, Spring Boot 3.x, Spring Modulith, and Micrometer Tracing with the OpenTelemetry bridge**. Export configuration properties and auto-configuration details can vary across Spring Boot releases; always align Spring Modulith, Micrometer, and OpenTelemetry versions with your project's BOM.
 
-## 2. Phân biệt registry, observation, exporter và event publication
+## 2. Distinguishing Registry, Observation, Exporter, and Event Publication
 
-Khi nói đến “registry” trong hệ quan sát, cần xác định đang kiểm thử đúng thành phần.
+When referring to a "registry" in an observability setup, be clear about which component is being tested.
 
-| Thành phần | Trách nhiệm | Cách kiểm thử trong bài |
+| Component | Responsibility | How It Is Tested Here |
 | --- | --- | --- |
-| **MeterRegistry** (Micrometer Metrics) | Lưu hoặc chuyển tiếp counter, timer, gauge và các measurement. | Dùng **SimpleMeterRegistry**, đọc meter trực tiếp, không cần metrics backend. |
-| **ObservationRegistry** (Micrometer Observation) | Điều phối lifecycle và handler cho observation, có thể chuyển thành metric và trace. | Giữ registry do Boot cấu hình và bảo đảm có tracing/metrics handler phù hợp. |
-| **Tracer** (Micrometer Tracing) | Tạo span, quản lý span hiện hành và liên hệ ngữ cảnh truy vết. | Dùng bridge OpenTelemetry của Micrometer và SDK chạy trong test. |
-| **SpanExporter** (OpenTelemetry SDK) | Nhận span đã kết thúc để xuất đến một đích. | Dùng **InMemorySpanExporter** lưu span vào bộ nhớ. |
-| **Event Publication Registry** (Spring Modulith) | Ghi nhận tình trạng phát/xử lý sự kiện của application module để hỗ trợ reliability. | Kiểm thử riêng theo cấu hình lưu trữ sự kiện; **không đồng nghĩa** với MeterRegistry. |
+| **MeterRegistry** (Micrometer Metrics) | Stores or forwards counters, timers, gauges, and measurements. | Use **SimpleMeterRegistry**, read meters directly, with no metrics backend required. |
+| **ObservationRegistry** (Micrometer Observation) | Coordinates observation lifecycles and handlers, which can turn into metrics and traces. | Keep the Boot-configured registry and ensure appropriate tracing/metrics handlers are registered. |
+| **Tracer** (Micrometer Tracing) | Creates spans, manages the current span, and links trace context. | Use Micrometer's OpenTelemetry bridge and an SDK running inside the test. |
+| **SpanExporter** (OpenTelemetry SDK) | Receives finished spans to export to a destination. | Use **InMemorySpanExporter** to retain spans in memory. |
+| **Event Publication Registry** (Spring Modulith) | Records publish/processing state of application module events for reliability. | Test separately according to the event storage configuration; **not synonymous** with MeterRegistry. |
 
-Registry và exporter giả **không phải stub toàn bộ ứng dụng**. Logic nghiệp vụ, Spring application context, module boundaries và Micrometer API vẫn chạy; chỉ có nơi tiếp nhận dữ liệu observability được thay bằng bộ nhớ cục bộ.
+In-memory registries and exporters **do not stub the whole application**. Business logic, the Spring application context, module boundaries, and the Micrometer API all still execute; only the telemetry sink is replaced with local memory.
 
 ~~~mermaid
 flowchart LR
-    T["JUnit với profile test"] --> S["OrderService"]
+    T["JUnit with test profile"] --> S["OrderService"]
     S --> O["ObservationRegistry"]
     S --> M["MeterRegistry"]
     S --> E["ApplicationEventPublisher"]
-    E --> L["Listener của module khác"]
+    E --> L["Listener of another module"]
     O --> B["Observation handlers / tracing bridge"]
     B --> P["SDK TracerProvider"]
     P --> X["InMemorySpanExporter"]
     M --> R["SimpleMeterRegistry"]
-    X --> A["Assertion với spans"]
-    R --> C["Assertion với counters/timers"]
+    X --> A["Assertions on spans"]
+    R --> C["Assertions on counters/timers"]
 ~~~
 
-Sơ đồ trên thể hiện trường hợp có **handler tracing được đăng ký**. Chỉ tạo **InMemorySpanExporter** mà không nối exporter vào **SdkTracerProvider** và tracing bridge sẽ cho ra danh sách span rỗng dù nghiệp vụ chạy thành công.
+The diagram above depicts the case where a **tracing handler is registered**. Merely instantiating **InMemorySpanExporter** without wiring it into **SdkTracerProvider** and the tracing bridge yields an empty span list even when the business logic succeeds.
 
-## 3. Kịch bản mẫu: ứng dụng có hai application module
+## 3. Sample Scenario: An Application with Two Application Modules
 
-Giả sử ứng dụng Spring Boot có package gốc **com.example.shop**, hai module logic và một phép gọi nghiệp vụ:
+Suppose a Spring Boot application has root package **com.example.shop**, two logical modules, and one business call:
 
 ~~~text
 com.example.shop
@@ -61,7 +61,7 @@ com.example.shop
     └── FulfillmentListener.java
 ~~~
 
-**orders** tiếp nhận lệnh đặt hàng, tăng counter và phát sự kiện **OrderPlaced**. **fulfillment** lắng nghe sự kiện đó. Trong Spring Modulith, việc đặt lớp vào package/module và công bố kiểu sự kiện qua API của module giúp công cụ nhận diện quan hệ phụ thuộc. Trong ví dụ, record **OrderPlaced** được khai báo public ở package gốc của **orders**, tức là phần API có thể được module khác sử dụng theo quy ước mặc định.
+**orders** accepts an order command, increments a counter, and publishes the **OrderPlaced** event. **fulfillment** listens for that event. In Spring Modulith, placing classes into module packages and exposing event types through a module's API lets the tooling detect dependency relationships. Here, the **OrderPlaced** record is declared `public` in the root package of **orders**, making it part of the API usable by other modules under default conventions.
 
 ~~~java
 package com.example.shop.orders;
@@ -69,7 +69,7 @@ package com.example.shop.orders;
 public record OrderPlaced(String orderId) {}
 ~~~
 
-Code nghiệp vụ sẽ tự tạo một observation tên **orders.place** và một counter **orders.placed**. Hai tên này do bài thực hành đặt ra để assertion ổn định; **đây không phải tên metric/span mặc định do Spring Modulith cam kết cung cấp**.
+The business code creates an observation named **orders.place** and a counter **orders.placed**. Both names are defined by this exercise for stable assertions; **they are not default metric/span names guaranteed by Spring Modulith**.
 
 ~~~java
 package com.example.shop.orders;
@@ -100,7 +100,7 @@ public class OrderService {
         Observation.createNotStarted("orders.place", observations)
                 .lowCardinalityKeyValue("module", "orders")
                 .observe(() -> {
-                    // Trong ứng dụng thật: kiểm tra tồn kho, lưu đơn và quản lý giao dịch.
+                    // In a real app: check inventory, save the order, and manage transactions.
                     events.publishEvent(new OrderPlaced(orderId));
 
                     Counter.builder("orders.placed")
@@ -112,7 +112,7 @@ public class OrderService {
 }
 ~~~
 
-Một listener đồng bộ đơn giản để quan sát đường tương tác giữa hai module:
+A simple synchronous listener to observe the interaction path between the two modules:
 
 ~~~java
 package com.example.shop.fulfillment;
@@ -126,19 +126,19 @@ class FulfillmentListener {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Ví dụ: ghi nhận yêu cầu xử lý đơn event.orderId().
+        // Example: record fulfillment request for event.orderId().
     }
 }
 ~~~
 
-**Vì sao dùng @EventListener đồng bộ trong ví dụ nền?** Bài test metric/span này tập trung vào một đường chạy có thể lặp lại, hoàn thành trước khi lời gọi **place()** trả về. Khi chuyển sang **@ApplicationModuleListener** của Spring Modulith, cần bổ sung giao dịch và cấu hình event publication phù hợp; listener thường được xử lý bất đồng bộ sau commit. Khi đó phải chờ có giới hạn và kiểm tra trạng thái event riêng, không giả định span của listener đã hoàn thành tức thì.
+**Why use a synchronous @EventListener in the baseline example?** This metric/span test focuses on a repeatable execution path that finishes before **place()** returns. When switching to Spring Modulith's **@ApplicationModuleListener**, you must add transactions and appropriate event publication configuration; the listener typically runs asynchronously after commit. In that case, you must await completion with a bounded timeout and verify event state separately rather than assuming listener spans finish immediately.
 
-## 4. Chọn dependencies và phiên bản nhất quán
+## 4. Selecting Consistent Dependencies and Versions
 
-Ứng dụng mẫu cần Spring Boot, Spring Modulith observability, Actuator, Micrometer Tracing bridge và SDK. Trong Maven, bổ sung các dependency sau vào mục **dependencies** của dự án đã quản lý version bằng Spring Boot BOM và Spring Modulith BOM tương thích:
+The sample application needs Spring Boot, Spring Modulith observability, Actuator, the Micrometer Tracing bridge, and the SDK. In Maven, add the following dependencies under **dependencies** in a project whose versions are managed by a compatible Spring Boot BOM and Spring Modulith BOM:
 
 ~~~xml
-<!-- Runtime: thiết kế module, instrumentation và Actuator -->
+<!-- Runtime: module design, instrumentation, and Actuator -->
 <dependency>
     <groupId>org.springframework.modulith</groupId>
     <artifactId>spring-modulith-starter-core</artifactId>
@@ -156,7 +156,7 @@ class FulfillmentListener {
     <artifactId>micrometer-tracing-bridge-otel</artifactId>
 </dependency>
 
-<!-- Test: kiểm tra context, module và các span trong bộ nhớ -->
+<!-- Test: verify context, modules, and in-memory spans -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-test</artifactId>
@@ -174,13 +174,13 @@ class FulfillmentListener {
 </dependency>
 ~~~
 
-Nếu mã test cần tham chiếu trực tiếp **SdkTracerProvider**, hãy bảo đảm **opentelemetry-sdk** có trên test classpath (có thể được kéo vào gián tiếp; khai báo trực tiếp với scope **test** nếu chưa có). **SimpleMeterRegistry** có trong **micrometer-core**, thường được Actuator/Micrometer đưa vào. Không ghim tùy tiện phiên bản OpenTelemetry SDK khác BOM chỉ để biên dịch ví dụ.
+If test code needs to reference **SdkTracerProvider** directly, ensure **opentelemetry-sdk** is on the test classpath (it may be pulled in transitively; declare it explicitly with **test** scope if absent). **SimpleMeterRegistry** lives in **micrometer-core**, which is normally brought in by Actuator/Micrometer. Do not arbitrarily pin an OpenTelemetry SDK version outside the BOM just to make the example compile.
 
-Trong môi trường production, hệ thống có thể dùng thêm **micrometer-registry-prometheus**, **micrometer-registry-otlp**, OTLP trace exporter hoặc Zipkin exporter. Các exporter mạng không cần thiết cho bài test và phải được vô hiệu hóa hoặc thay thế trong profile test. **spring-modulith-starter-observability** bổ sung khả năng quan sát tương tác module nhưng không tự biến một đơn vị test thành hệ thống tracing hoàn chỉnh nếu thiếu registry, bridge và handler.
+In production, the system may additionally use **micrometer-registry-prometheus**, **micrometer-registry-otlp**, an OTLP trace exporter, or a Zipkin exporter. Network exporters are unnecessary for tests and must be disabled or replaced under the test profile. **spring-modulith-starter-observability** adds observability for module interactions, but it does not turn a unit test into a complete tracing pipeline without a registry, bridge, and handlers.
 
-## 5. Tách cấu hình test khỏi môi trường thật
+## 5. Separating Test Configuration from Real Environments
 
-Tạo file **src/test/resources/application-test.yml** (nằm trên test classpath):
+Create **src/test/resources/application-test.yml** (on the test classpath):
 
 ~~~yaml
 spring:
@@ -201,20 +201,20 @@ management:
         include: health,info
 ~~~
 
-Ý nghĩa của các thiết lập:
+Purpose of these settings:
 
-1. **@ActiveProfiles("test")** kích hoạt các thiết lập của **application-test.yml** trong bài test; profile không tự kích hoạt chỉ vì file tồn tại.
-2. Sampling 100% giúp test có thể kiểm tra các span đã tạo. Đây là thiết lập **cho test**, không phải khuyến nghị sampling production.
-3. Tắt xuất metrics qua OTLP theo cấu hình Spring Boot 3.x, nếu runtime có Micrometer OTLP registry. Nếu dự án có Prometheus, Zipkin hoặc trace exporter khác, cần tắt/thay đúng exporter tương ứng theo phiên bản Boot đang dùng.
-4. Giới hạn endpoint Actuator được công bố qua HTTP trong test. Bài test đọc **MeterRegistry** và **InMemorySpanExporter** trực tiếp nên không cần mở endpoint **/actuator/metrics** cho Internet.
+1. **@ActiveProfiles("test")** activates the settings in **application-test.yml** during the test; a profile does not activate automatically just because the file exists.
+2. 100% sampling ensures the test can inspect created spans. This is a **test-only setting**, not a production sampling recommendation.
+3. Disables OTLP metric export under Spring Boot 3.x configuration if the Micrometer OTLP registry is on the runtime classpath. If the project includes Prometheus, Zipkin, or another trace exporter, disable or replace the corresponding exporter according to your Boot version.
+4. Limits which Actuator endpoints are exposed over HTTP in tests. Tests read **MeterRegistry** and **InMemorySpanExporter** directly, so there is no need to expose **/actuator/metrics** externally.
 
-Đừng hiểu nhầm **management.tracing.enabled=false** là cách chuẩn bị bài test có span: cấu hình đó có thể loại bỏ tracing handler, khiến exporter giả luôn trống. Hãy giữ tracing được kích hoạt và thay đường xuất dữ liệu bằng giả lập.
+Do not mistake **management.tracing.enabled=false** as a way to prepare a span test: that setting can remove tracing handlers, leaving the in-memory exporter empty. Keep tracing enabled and replace the export path with an in-memory implementation.
 
-**Lưu ý về thuộc tính theo phiên bản:** Spring Boot có những thay đổi tên property cho exporter qua các phiên bản. Nếu cấu hình của dự án dùng tên khác **management.otlp.metrics.export.enabled**, tra metadata cấu hình đúng phiên bản và xác nhận thực tế không còn exporter mạng. Test profile không phải bằng chứng rằng không có request telemetry đi ra ngoài.
+**Version note on properties:** Spring Boot changes exporter property names across versions. If your project uses a property other than **management.otlp.metrics.export.enabled**, consult configuration metadata for your exact version and verify no network exporter remains active. A test profile alone is not proof that no outbound telemetry requests occur.
 
-## 6. Tạo test registry và in-memory span exporter
+## 6. Creating the Test Registry and In-Memory Span Exporter
 
-Trong **src/test/java/com/example/shop/TelemetryTestConfiguration.java**, định nghĩa các bean chỉ dành cho test. Mục đích là dùng **SimpleMeterRegistry** cho metric và nối **InMemorySpanExporter** vào **SdkTracerProvider**. Bean **OpenTelemetry** sau đó được tracing bridge sử dụng khi ứng dụng cấu hình tương thích.
+In **src/test/java/com/example/shop/TelemetryTestConfiguration.java**, define test-only beans. The goal is to use **SimpleMeterRegistry** for metrics and wire **InMemorySpanExporter** into **SdkTracerProvider**. The **OpenTelemetry** bean is then picked up by the tracing bridge when configured compatibly.
 
 ~~~java
 package com.example.shop;
@@ -262,15 +262,15 @@ public class TelemetryTestConfiguration {
 }
 ~~~
 
-**SimpleMeterRegistry** lưu measurement để truy vấn bằng **registry.get(...)**, không gửi chúng đi đâu. **InMemorySpanExporter** lưu dữ liệu span đã kết thúc, có API **getFinishedSpanItems()** và **reset()**. **SimpleSpanProcessor** xuất span đồng bộ ngay khi span kết thúc; phù hợp với test nhỏ, tránh độ trễ của batch exporter. **SdkTracerProvider** được đóng khi ApplicationContext đóng.
+**SimpleMeterRegistry** stores measurements for querying via **registry.get(...)** without sending them anywhere. **InMemorySpanExporter** records finished span data, exposing **getFinishedSpanItems()** and **reset()**. **SimpleSpanProcessor** exports spans synchronously as soon as they finish, which suits small tests and avoids batch exporter delays. **SdkTracerProvider** is closed when the ApplicationContext shuts down.
 
-**Điều kiện quan trọng:** cần xác minh tracing bridge thực sự sử dụng bean **OpenTelemetry** của test và **ObservationRegistry** có handler tạo span. Việc này phụ thuộc auto-configuration và classpath của phiên bản Boot đang dùng. Nếu dự án tự cấu hình **Tracer**, **OpenTelemetrySdk**, **SpanProcessor** hoặc một auto-configuration khác vẫn tạo exporter thật, phải điều chỉnh bean hoặc test configuration để chỉ giữ đường đi test mong muốn. **@Primary** chỉ quyết định ưu tiên chọn bean khi inject, không bảo đảm một exporter khác đã ngừng chạy.
+**Important prerequisite:** verify that the tracing bridge actually uses the test **OpenTelemetry** bean and that **ObservationRegistry** has a span-creating handler. This depends on auto-configuration and the classpath of your Boot version. If the project manually configures **Tracer**, **OpenTelemetrySdk**, **SpanProcessor**, or another auto-configuration still instantiates a real exporter, adjust the beans or test configuration so only the intended test path remains. **@Primary** only controls injection precedence; it does not guarantee another exporter has stopped running.
 
-Không đặt **TelemetryTestConfiguration** vào **src/main/java**: một bean giả vô tình được nạp trong production sẽ khiến trace không được chuyển đến collector thật.
+Never place **TelemetryTestConfiguration** in **src/main/java**: a mock/test bean accidentally loaded in production would prevent traces from reaching the real collector.
 
-## 7. Viết integration test kiểm tra metric và span thật
+## 7. Writing an Integration Test to Verify Real Metrics and Spans
 
-Tạo **src/test/java/com/example/shop/TelemetryProfileTest.java**:
+Create **src/test/java/com/example/shop/TelemetryProfileTest.java**:
 
 ~~~java
 package com.example.shop;
@@ -319,15 +319,15 @@ class TelemetryProfileTest {
 }
 ~~~
 
-**Vì sao test kiểm tra cả hai?** Metric assertion chứng minh **OrderService** đã ghi số lần đặt hàng. Span assertion chứng minh **Observation** đã chạy qua tracing handler/bridge tới SDK và exporter giả. Nếu bỏ tracing bridge khỏi classpath hoặc vô tình tắt tracing bằng property, nghiệp vụ và counter có thể vẫn thành công nhưng **span assertion sẽ thất bại**. Đó là tín hiệu hữu ích để phát hiện cấu hình sai.
+**Why does the test check both?** The metric assertion proves **OrderService** recorded the order count. The span assertion proves the **Observation** flowed through the tracing handler/bridge to the SDK and the in-memory exporter. If the tracing bridge is removed from the classpath or tracing is accidentally disabled by a property, business logic and counters may still succeed, yet **the span assertion will fail**. That is a valuable signal for catching misconfigurations.
 
-Test dùng **delta** thay vì bắt counter bằng 1 tuyệt đối vì cùng một ApplicationContext có thể được sử dụng cho nhiều bài test. Còn **spans.reset()** xóa dữ liệu trước lần gọi này. Nếu nhiều test chạy song song và chia sẻ context/exporter, cần tách context, dùng khóa đồng bộ hoặc gắn correlation riêng để tránh đọc chéo dữ liệu. Không chạy đồng thời các test có thao tác **reset()** trên cùng exporter.
+The test uses a **delta** instead of asserting the counter equals an absolute `1`, because the same ApplicationContext may be reused across multiple test methods. Meanwhile, **spans.reset()** clears prior spans before this invocation. If multiple tests run in parallel and share a context/exporter, isolate the context, synchronize access, or attach unique correlation attributes to avoid cross-test interference. Do not run tests in parallel if they call **reset()** on the same exporter.
 
-Nếu test chỉ tạo **orders.place** bằng instrumentation thủ công, điều đó xác minh **tracing pipeline**, chưa đủ chứng minh **module-to-module spans** do Spring Modulith sinh tự động. Muốn kiểm thử span module, kích hoạt Modulith observability và đưa thêm assertion cho span tương tác **orders → fulfillment** sau khi xác minh đúng ngữ nghĩa/naming từ phiên bản đang dùng.
+If a test only creates **orders.place** via manual instrumentation, it verifies the **tracing pipeline**, which is not yet enough to prove Spring Modulith's automatically generated **module-to-module spans**. To test module spans, enable Modulith observability and add assertions for the **orders → fulfillment** interaction span after verifying the exact semantics/naming in your framework version.
 
-## 8. Kiểm thử lỗi và các tín hiệu không được giả mạo
+## 8. Testing Failures and Signals That Must Not Be Faked
 
-Trong nghiệp vụ thật, nên phân biệt thành công và thất bại bằng tag hữu hạn:
+In real business logic, distinguish success and failure using bounded tags:
 
 ~~~java
 Counter.builder("orders.placed")
@@ -336,33 +336,33 @@ Counter.builder("orders.placed")
         .increment();
 ~~~
 
-Đoạn trên chỉ dùng ở nhánh lỗi thực sự; không ghi counter thất bại khi request thành công. Một bài test bổ sung có thể truyền **orderId** không hợp lệ và assert counter **result=failure** tăng đúng một lần, exception hoặc response giữ nguyên ngữ nghĩa nghiệp vụ và span phản ánh lỗi nếu handler hỗ trợ record exception.
+Use the snippet above only in genuine failure branches; never increment the failure counter on a successful request. An additional test can pass an invalid **orderId** and assert that the **result=failure** counter increments by one, the exception or response preserves business semantics, and the span records the error if the handler supports exception recording.
 
-Các điều kiện cần phân biệt:
+Conditions to distinguish:
 
-| Tình huống | Metric | Span | Diễn giải |
+| Condition | Metric | Span | Interpretation |
 | --- | --- | --- | --- |
-| Nghiệp vụ chạy đúng; registry và bridge hoạt động | Có | Có | Đường đo mẫu hoạt động. |
-| Bridge tracing chưa được nạp | Có thể có | Không có | Cần kiểm tra **Tracer**, **ObservationRegistry** handler và classpath. |
-| Sampling bằng 0 | Có thể có | Không được ghi/export | Test span không có giá trị; đổi sampling test về 1.0. |
-| Không tạo observation trong luồng kiểm thử | Counter thủ công vẫn có thể tăng | Có thể không | Test không đi qua đoạn code có instrumentation. |
-| Span chạy bất đồng bộ chưa kết thúc | Có thể có | Chưa xuất | Chờ completion có giới hạn; không kết luận mất span ngay. |
-| Exporter giả được tạo nhưng không nối vào provider thực | Có | Danh sách rỗng | Kiểm tra cách Spring Boot dựng **OpenTelemetry** và span processor. |
-| Có exporter thật cùng chạy | Có | Có thể có | Dù test pass, telemetry vẫn có thể bị gửi ra ngoài; kiểm tra cấu hình nguồn exporter. |
+| Business logic succeeds; registry and bridge work | Present | Present | Sample measurement pipeline works. |
+| Tracing bridge not loaded | May be present | Absent | Inspect **Tracer**, **ObservationRegistry** handlers, and classpath. |
+| Sampling set to 0 | May be present | Not recorded/exported | Span test has no signal; set test sampling to 1.0. |
+| No observation created in tested path | Manual counter may still increment | May be absent | Test did not traverse instrumented code. |
+| Async span not finished yet | May be present | Not exported yet | Await completion with a timeout; do not immediately assume span loss. |
+| In-memory exporter created but not wired into active provider | Present | Empty list | Check how Spring Boot builds **OpenTelemetry** and span processors. |
+| Real exporter also active | Present | May be present | Even if tests pass, telemetry may leak outbound; audit exporter bean sources. |
 
-**Không mock toàn bộ MeterRegistry hoặc Tracer bằng Mockito** nếu mục tiêu là xác nhận việc đăng ký meter, tăng counter, tạo span và liên kết trace thực. Mock đơn thuần chỉ chứng minh một hàm được gọi; test với registry/exporter bộ nhớ còn xác minh dữ liệu được hệ instrumentation tạo ra.
+**Do not mock the entire MeterRegistry or Tracer with Mockito** if the goal is to verify meter registration, counter increments, span creation, and real trace linking. Plain mocks only prove a method was called; testing with an in-memory registry and exporter verifies the actual telemetry emitted by the instrumentation layer.
 
-## 9. Context propagation qua ranh giới module và thread
+## 9. Context Propagation Across Module and Thread Boundaries
 
-Với một lời gọi đồng bộ trong cùng thread, context hiện hành thường được Micrometer truy cập qua scope/thread-local. Khi event được xử lý bất đồng bộ, context không tự động chuyển sang thread khác. Nếu bỏ qua bước này, ta có thể thấy:
+For a synchronous call on the same thread, the current context is typically accessed by Micrometer via scope/thread-local state. When an event is processed asynchronously, context does not transfer automatically to another thread. Without handling this, you may observe:
 
 ~~~text
 HTTP request -> orders.place [trace A]
                         |
-                        +-- async listener -> fulfillment [trace B độc lập]
+                        +-- async listener -> fulfillment [independent trace B]
 ~~~
 
-Nếu muốn kiểm chứng đường nhân quả, cần chủ động cấu hình và test **context propagation**, hoặc dùng **eventId/correlationId** khi không thể bảo đảm trace liên tục. Với Spring Framework 6.1+ và dependency **io.micrometer:context-propagation**, có thể tạo executor mang theo ngữ cảnh:
+To verify causal chains, explicitly configure and test **context propagation**, or rely on **eventId/correlationId** when continuous traces cannot be guaranteed. With Spring Framework 6.1+ and the **io.micrometer:context-propagation** dependency, you can create a context-propagating executor:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -386,31 +386,31 @@ class AsyncObservationConfig {
 }
 ~~~
 
-Bean executor chỉ có hiệu lực cho các tác vụ **thực sự chạy trên executor đó**. Với **@Async** hoặc **@ApplicationModuleListener**, phải kiểm tra executor được framework lựa chọn, transaction commit, lifecycle listener và cơ chế publication/retry. Chỉ thêm một bean mới không làm mọi listener tự động chuyển sang executor này.
+An executor bean only takes effect for tasks **actually executed on that executor**. With **@Async** or **@ApplicationModuleListener**, inspect which executor the framework selects, transaction commit timing, listener lifecycle, and publication/retry mechanics. Simply adding a new bean will not automatically switch every listener onto that executor.
 
-Một bài test propagation có thể thực hiện các bước:
+A propagation test can follow these steps:
 
-1. Mở một observation root trong **orders** và ghi lại trace ID/span ID hiện hành.
-2. Gửi một tác vụ qua executor đã cấu hình, trong đó tạo observation cho **fulfillment** rồi kết thúc.
-3. Chờ **Future** hoàn thành hoặc dùng **Awaitility** với timeout hữu hạn; kiểm tra exporter giả đã nhận đủ span.
-4. Kiểm tra quan hệ **traceId** và **parentSpanId** hoặc span link đúng với thiết kế. Không mặc định mọi async consumer phải là child span: event qua broker/replay có thể dùng span link hay correlation ID.
-5. Chạy lại với executor không propagation để xác nhận bài test thực sự có khả năng phát hiện mất context; hoàn nguyên cấu hình trước khi hoàn tất.
+1. Open a root observation in **orders** and capture the current trace ID / span ID.
+2. Submit a task to the configured executor that creates and finishes an observation for **fulfillment**.
+3. Wait for the **Future** to complete or use **Awaitility** with a bounded timeout; check that the in-memory exporter received all expected spans.
+4. Verify **traceId** and **parentSpanId** (or span link) relationships match the design. Do not assume every async consumer must be a child span: events delivered through brokers or replay mechanisms may use span links or correlation IDs.
+5. Re-run with a non-propagating executor to verify the test can actually catch context loss; restore the configuration before finishing.
 
-**Cảnh báo về kiểm thử:** thiết lập một test dùng **SimpleSpanProcessor** không bảo đảm toàn bộ pipeline production giữ context qua HTTP, messaging, transaction hoặc broker. Cần có test riêng ở ranh giới vận chuyển và kiểm tra propagation headers (chẳng hạn **traceparent**) khi đó là một phần yêu cầu hệ thống.
+**Testing caveat:** a test setup using **SimpleSpanProcessor** does not guarantee the full production pipeline preserves context across HTTP, messaging, transactions, or brokers. Dedicated transport-boundary tests are needed to check propagation headers (such as **traceparent**) when required by the system.
 
-## 10. Quan sát module qua Spring Modulith trong profile test
+## 10. Observing Modules via Spring Modulith Under the Test Profile
 
-**Spring Modulith** phân tích cấu trúc module từ source; quan sát runtime cho biết tương tác nào đã diễn ra trong các kịch bản kiểm thử. Hai loại dữ liệu bổ sung cho nhau:
+**Spring Modulith** analyzes module structure from source code; runtime observation shows which interactions actually occurred during test scenarios. Both forms of evidence complement each other:
 
-| Loại kiểm chứng | Dụng cụ | Điều được xác nhận |
+| Verification Type | Tool | What Is Confirmed |
 | --- | --- | --- |
-| Kiến trúc module tĩnh | **ApplicationModules.of(ShopApplication.class).verify()** | Kiểm tra ranh giới và dependency được framework hỗ trợ phát hiện. |
-| Sự kiện và nghiệp vụ | Test **OrderService** và listener | Event được phát và xử lý đúng cho tình huống cụ thể. |
-| Counter/timer | **SimpleMeterRegistry** | Measurement được ghi với tên và tag mong đợi. |
-| Trace/span | **InMemorySpanExporter** | Observation tạo span, có tên/context phù hợp và được SDK kết thúc. |
-| Tương tác module runtime | Modulith observability + span/log có ngữ cảnh | Tìm bằng chứng về đường tương tác **đã thực sự chạy**; tên span phụ thuộc bản framework. |
+| Static module architecture | **ApplicationModules.of(ShopApplication.class).verify()** | Validates boundaries and dependencies detectable by the framework. |
+| Events and business behavior | **OrderService** and listener tests | Confirms events are published and handled correctly for a given scenario. |
+| Counters/timers | **SimpleMeterRegistry** | Confirms measurements are recorded with expected names and tags. |
+| Traces/spans | **InMemorySpanExporter** | Confirms observations create spans with expected names/context and finish in the SDK. |
+| Runtime module interactions | Modulith observability + contextual spans/logs | Provides evidence of interaction paths **that actually executed**; span names depend on framework version. |
 
-Có thể viết một bài test kiểm tra cấu trúc source độc lập:
+You can write an independent test to verify source structure:
 
 ~~~java
 package com.example.shop;
@@ -426,90 +426,90 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-**Documenter** của Spring Modulith có thể sinh module graph để reviewer hiểu dependency, nhưng đồ thị này là **đồ thị source**, không phải danh sách span runtime. Một dependency xuất hiện trong source mà chưa có span trong bài test có thể chỉ vì nhánh code tương ứng chưa được chạy. Ngược lại, exporter trống không có nghĩa module không tồn tại.
+Spring Modulith's **Documenter** can generate a module graph to help reviewers understand dependencies, but that graph is a **source-code graph**, not a list of runtime spans. A dependency present in source code without a corresponding span in a test may simply mean that branch was not exercised. Conversely, an empty exporter does not mean a module does not exist.
 
-Với **@ApplicationModuleTest** có thể thu hẹp ApplicationContext vào một module cùng dependency được chọn, giúp test nhanh hơn. Tuy nhiên, nếu mục tiêu là kiểm tra **end-to-end** cả exporter, bridge và sự kiện liên module, một **@SpringBootTest** có cấu hình test rõ ràng thường dễ đối chiếu hơn. Có thể dùng cả hai cấp độ kiểm thử với mục tiêu khác nhau.
+With **@ApplicationModuleTest**, you can narrow the ApplicationContext to a single module plus selected dependencies for faster tests. However, if your goal is **end-to-end** verification of the exporter, bridge, and cross-module events together, a **@SpringBootTest** with explicit test configuration is often easier to reason about. Both test levels can be used for different goals.
 
-## 11. Tính ổn định và cô lập của test telemetry
+## 11. Stability and Isolation of Telemetry Tests
 
-### 11.1. Không phụ thuộc network và thời gian thực
+### 11.1. Avoid Network and Wall-Clock Dependencies
 
-Khi mục tiêu chỉ là kiểm tra telemetry, đừng khởi chạy collector giả bằng một cổng HTTP ngẫu nhiên nếu **InMemorySpanExporter** đã đáp ứng. Network test nên dành cho kiểm thử riêng của giao thức OTLP, retry, TLS hoặc hệ thống thu thập. In-memory exporter giúp giảm yếu tố ngẫu nhiên: timeout, cổng bị chiếm, DNS, proxy, batch flush.
+When the goal is strictly telemetry verification, do not spin up a mock collector on a random HTTP port if **InMemorySpanExporter** already suffices. Network tests should be reserved for dedicated tests of the OTLP protocol, retries, TLS, or collection infrastructure. An in-memory exporter minimizes flakiness from timeouts, port collisions, DNS, proxies, and batch flushing.
 
-Khi cần kiểm tra **khả năng gửi OTLP qua HTTP**, mock endpoint thực (ví dụ stub server) mới là công cụ thích hợp; **InMemorySpanExporter** không chứng minh payload HTTP/protobuf hay xác thực collector tương thích.
+When you need to test **OTLP delivery over HTTP**, an actual mock endpoint (such as a stub server) is the right tool; **InMemorySpanExporter** does not validate HTTP/protobuf payloads or collector compatibility/authentication.
 
-### 11.2. Giữ test cách ly
+### 11.2. Keep Tests Isolated
 
-- Dùng **@ActiveProfiles("test")** và **@Import(TelemetryTestConfiguration.class)** tại test. Không kích hoạt **test** bằng biến môi trường production.
-- Reset exporter trước phép đo, hoặc tạo context riêng nếu nhiều bài test dùng chung tracer.
-- Khi đo counter/timer, assert **delta** hoặc dùng registry mới, không giả định thứ tự chạy test.
-- Tránh sleep cố định cho listener bất đồng bộ; dùng điều kiện hoàn thành với timeout đủ rõ.
-- Tránh gắn **orderId**, email, userId, traceId hay giá trị tùy ý vào metric tag vì sẽ làm tăng cardinality. Những định danh này có thể xuất hiện trong log/trace được bảo vệ và che dữ liệu khi cần.
-- Đóng **SdkTracerProvider**, registry và executor khi kết thúc context để tránh thread sống nền hay tài nguyên bị giữ.
+- Use **@ActiveProfiles("test")** and **@Import(TelemetryTestConfiguration.class)** on tests. Never enable the **test** profile via production environment variables.
+- Reset the exporter before measuring, or use separate contexts if multiple tests share a tracer.
+- When measuring counters/timers, assert **deltas** or use a fresh registry instead of assuming test execution order.
+- Avoid fixed sleeps for async listeners; wait on a clear completion condition with a bounded timeout.
+- Avoid putting **orderId**, email, userId, traceId, or arbitrary values into metric tags, which causes high cardinality. Those identifiers belong in protected logs/traces with masking applied as needed.
+- Close **SdkTracerProvider**, registries, and executors on context shutdown to prevent lingering background threads or leaked resources.
 
-### 11.3. Kiểm tra cấu hình được chọn
+### 11.3. Auditing the Effective Configuration
 
-Khi test bất ngờ gửi telemetry ra một endpoint thật, kiểm tra theo thứ tự:
+If a test unexpectedly sends telemetry to a real endpoint, check in order:
 
-1. Log khởi động có active profile **test** đúng không?
-2. **TelemetryTestConfiguration** đã được import và các bean giả thực sự nằm trong context chưa?
-3. Classpath có OTLP/Zipkin exporter khác đang tự cấu hình hay không?
-4. **OpenTelemetry**, **Tracer**, **ObservationRegistry**, **MeterRegistry** đang được inject từ bean nào?
-5. Tracing sampler, auto-configuration conditions và các property exporter có khớp với **phiên bản Boot đang chạy** không?
+1. Do startup logs show **test** as the active profile?
+2. Was **TelemetryTestConfiguration** imported, and are the in-memory beans actually present in the context?
+3. Is another OTLP/Zipkin exporter on the classpath auto-configuring itself?
+4. Which beans are being injected for **OpenTelemetry**, **Tracer**, **ObservationRegistry**, and **MeterRegistry**?
+5. Do the tracing sampler, auto-configuration conditions, and exporter properties match the **running Boot version**?
 
-Không dựa vào mỗi việc test pass để khẳng định telemetry hoàn toàn không ra mạng. Có thể xác thực thêm bằng kiểm tra bean exporter thực được đăng ký hoặc chạy test trong môi trường chặn outbound network theo chính sách CI.
+Do not rely solely on a passing test to claim no telemetry leaves over the network. You can verify further by inspecting registered exporter beans or running tests in a CI environment that blocks outbound network traffic.
 
-## 12. Các lỗi thường gặp và cách khắc phục
+## 12. Common Errors and How to Fix Them
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| **NoSuchBeanDefinitionException: MeterRegistry** | Thiếu Micrometer/Actuator hoặc test config không được import. | Kiểm tra dependency, bean **SimpleMeterRegistry** và active profile. |
-| Counter luôn bằng 0 | Nghiệp vụ không chạy tới đoạn tăng counter; test truy vấn sai tên/tag hoặc registry khác. | Đối chiếu **orders.placed**, **result=success** và registry inject trong service. |
-| **getFinishedSpanItems()** rỗng | Thiếu tracing bridge, handler, sampling bằng 0, exporter chưa nối provider hoặc span chưa kết thúc. | Kiểm tra **Tracer**, **ObservationRegistry**, **SdkTracerProvider** và thứ tự hoàn thành. |
-| Có span nhưng sai trace ID | Đổi thread không truyền context; có nhiều root trace; retry/replay. | Kiểm tra executor, propagation, span link và correlation ID. |
-| Test chậm, có timeout kết nối | Exporter mạng vẫn được cấu hình; listener chưa hoàn thành; backend chưa sẵn sàng. | Kiểm tra auto-config của exporter, mạng outbound và trạng thái listener. |
-| Test qua lớp này ảnh hưởng lớp khác | Cùng context chứa registry/exporter đã lưu kết quả từ test trước. | Reset có kiểm soát, dùng delta, cô lập test chạy song song. |
-| **@ApplicationModuleListener** không được gọi như dự kiến | Thiếu commit transaction, thiếu event infrastructure, handler chưa đăng ký hoặc async chưa kết thúc. | Kiểm tra transaction boundary, event publication và log/event ID. |
-| Actuator có số liệu, assertion đọc sai | Có nhiều MeterRegistry/CompositeMeterRegistry hoặc tag khác nhau. | Xác định registry được service dùng và meter identity thực tế. |
-| Compile lỗi trên test exporter | Lệch phiên bản OpenTelemetry hoặc thiếu **opentelemetry-sdk-testing**. | Đối chiếu dependency tree và BOM, import **InMemorySpanExporter** đúng package. |
+| **NoSuchBeanDefinitionException: MeterRegistry** | Missing Micrometer/Actuator or test configuration not imported. | Check dependencies, the **SimpleMeterRegistry** bean, and the active profile. |
+| Counter always 0 | Execution did not reach the increment; test queries the wrong name/tag or a different registry. | Verify **orders.placed**, **result=success**, and the registry injected into the service. |
+| **getFinishedSpanItems()** is empty | Missing tracing bridge or handler, sampling set to 0, exporter not attached to provider, or span not ended. | Check **Tracer**, **ObservationRegistry**, **SdkTracerProvider**, and completion order. |
+| Spans present but wrong trace ID | Thread switch without context propagation; multiple root traces; retry/replay. | Inspect executor, propagation, span links, and correlation IDs. |
+| Slow test with connection timeouts | Network exporter still configured; listener unfinished; backend unreachable. | Check exporter auto-configuration, outbound network activity, and listener state. |
+| One test class affects another | Shared context holds a registry/exporter retaining results from previous tests. | Reset in a controlled way, use deltas, and isolate parallel test runs. |
+| **@ApplicationModuleListener** not invoked as expected | Missing transaction commit, missing event infrastructure, unregistered handler, or async work still pending. | Check transaction boundaries, event publication, and log/event IDs. |
+| Actuator shows values, assertions read wrong data | Multiple MeterRegistry/CompositeMeterRegistry instances or mismatched tags. | Identify the registry used by the service and the exact meter identity. |
+| Compilation error on test exporter | OpenTelemetry version mismatch or missing **opentelemetry-sdk-testing**. | Inspect dependency tree and BOM; import **InMemorySpanExporter** from the right package. |
 
-Không nên “sửa” bài test span rỗng bằng cách bỏ assertion. Nếu mục tiêu học tập là kiểm chứng tracing, sự thất bại đó cho biết một mắt xích trong pipeline chưa được cấu hình hoặc chưa được thực thi.
+Never "fix" an empty-span test by deleting the assertion. If the learning objective is verifying tracing, that failure signals a link in the pipeline is unconfigured or unexecuted.
 
-## 13. Quy trình thực hành và tiêu chí hoàn thành
+## 13. Practice Workflow and Completion Criteria
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Đặt baseline:** tạo hai module **orders** và **fulfillment**; cấu hình **OrderService** tạo observation **orders.place**, counter **orders.placed** và event **OrderPlaced**.
-2. **Lắp observability:** thêm Actuator, Spring Modulith observability, Micrometer Tracing bridge và các test dependencies tương thích phiên bản.
-3. **Tách môi trường:** đặt cấu hình trong **src/test/resources/application-test.yml**, kích hoạt bằng **@ActiveProfiles("test")**, bảo đảm exporter mạng không hoạt động trong test.
-4. **Đăng ký giả lập:** tạo **SimpleMeterRegistry** và **InMemorySpanExporter**, nối exporter vào SDK tracer provider và xác minh bridge lấy đúng SDK.
-5. **Chạy test:** gọi **orders.place("ORD-TEST-001")** rồi assert counter tăng đúng một đơn vị và exporter có span **orders.place**.
-6. **Thử thất bại có chủ ý:** tạm ngắt tracing bridge trong môi trường test riêng để thấy test span thất bại; khôi phục và kiểm tra PASS.
-7. **Mở rộng:** thay listener đồng bộ bằng async có transaction thích hợp; kiểm tra context propagation bằng trace/span IDs và theo dõi event publication tới completion.
-8. **Xác nhận module boundary:** dùng **ApplicationModules.verify()** và, nếu cần, Documenter để so quan hệ source với đường tương tác đã được đo trong test.
+1. **Set the baseline:** create two modules **orders** and **fulfillment**; configure **OrderService** to emit observation **orders.place**, counter **orders.placed**, and event **OrderPlaced**.
+2. **Wire observability:** add Actuator, Spring Modulith observability, the Micrometer Tracing bridge, and version-compatible test dependencies.
+3. **Isolate the environment:** place settings in **src/test/resources/application-test.yml**, activate via **@ActiveProfiles("test")**, and ensure network exporters are inactive during tests.
+4. **Register in-memory fakes:** create **SimpleMeterRegistry** and **InMemorySpanExporter**, attach the exporter to the SDK tracer provider, and confirm the bridge picks up that SDK.
+5. **Run the test:** invoke **orders.place("ORD-TEST-001")**, then assert the counter increments by one and the exporter contains span **orders.place**.
+6. **Test intentional failure:** temporarily disconnect the tracing bridge in an isolated test setup to verify the span test fails; restore it and verify PASS.
+7. **Extend:** replace the synchronous listener with an async one using proper transactions; verify context propagation via trace/span IDs and track event publication to completion.
+8. **Verify module boundaries:** run **ApplicationModules.verify()** and, if helpful, Documenter to compare source relationships against the interaction paths measured in tests.
 
-### Mẫu bảng bằng chứng
+### Sample Evidence Table
 
-| Nội dung | Bằng chứng minh họa | Kỳ vọng |
+| Item | Sample Evidence | Expected |
 | --- | --- | --- |
-| Active profile | **test** | Đúng |
-| Metric | **orders.placed{result="success"}** | Tăng 1 sau mỗi lần gọi thành công |
-| Observation | **orders.place** | Bắt đầu và kết thúc trong lời gọi mẫu |
-| Trace exporter | **InMemorySpanExporter** | Có span đã kết thúc, không đòi collector ngoài |
-| Module interaction | **orders → fulfillment** | Có bằng chứng sau khi listener thực sự chạy |
-| Source boundary | **ApplicationModules.verify()** | Không có vi phạm theo quy tắc đã khai báo |
-| Network telemetry | Không đăng ký exporter mạng trong test | Không có đường xuất ra collector thật |
+| Active profile | **test** | True |
+| Metric | **orders.placed{result="success"}** | Increments by 1 per successful call |
+| Observation | **orders.place** | Starts and ends within the sample call |
+| Trace exporter | **InMemorySpanExporter** | Contains finished spans without an external collector |
+| Module interaction | **orders → fulfillment** | Evidenced once the listener actually executes |
+| Source boundary | **ApplicationModules.verify()** | Zero violations against declared rules |
+| Network telemetry | No network exporter registered in tests | Zero outbound export to a real collector |
 
-Các dòng trên là **kỳ vọng của bài thực hành**, không phải kết quả từ một ứng dụng đã chạy. Khi nộp bài, điền số liệu assertion/test output thực tế và mô tả nếu một span không được ghi do thiếu instrumentation hoặc sampling.
+The rows above represent **lab expectations**, not outputs from a pre-run application. When submitting, fill in actual assertion/test outputs and note if any span was omitted due to missing instrumentation or sampling.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao **SimpleMeterRegistry** kiểm được số counter nhưng không tự ghi lại span?
-2. Tại sao tạo bean **InMemorySpanExporter** vẫn có thể không thu được span?
-3. Sự khác nhau giữa **ObservationRegistry**, **MeterRegistry** và **Event Publication Registry** của Spring Modulith là gì?
-4. Vì sao **management.tracing.enabled=false** có thể khiến test kiểm tra tracing thất bại?
-5. Vì sao **@ActiveProfiles("test")** và **@TestConfiguration** đều cần được cấu hình rõ?
-6. Khi dùng **@ApplicationModuleListener**, tại sao phải cân nhắc transaction commit, async completion và propagation?
-7. Test với exporter trong bộ nhớ chứng minh điều gì, và còn thiếu kiểm thử nào trước khi kết luận hệ thống OTLP production hoạt động?
+1. Why can **SimpleMeterRegistry** verify counter increments yet not capture spans on its own?
+2. Why might creating an **InMemorySpanExporter** bean still yield zero spans?
+3. What is the difference between **ObservationRegistry**, **MeterRegistry**, and Spring Modulith's **Event Publication Registry**?
+4. Why can **management.tracing.enabled=false** cause tracing tests to fail?
+5. Why must both **@ActiveProfiles("test")** and **@TestConfiguration** be explicitly configured?
+6. When using **@ApplicationModuleListener**, why must you consider transaction commits, async completion, and propagation?
+7. What does testing with an in-memory exporter prove, and what testing is still missing before concluding that production OTLP works?
 
-**Kết quả cần nộp:** profile **test** độc lập, cấu hình registry và exporter giả, test assertion có metric/span thực được lưu trong bộ nhớ, minh chứng kiểm tra ranh giới module, và ghi chú xử lý async/context propagation. Qua đó, Spring Modulith Documentation & Observability có thể được kiểm chứng lặp lại từ môi trường test mà vẫn giữ được ý nghĩa của module graph, Actuator, event metrics và tracing trong ứng dụng Spring Boot.
+**Deliverables to submit:** an isolated **test** profile, in-memory registry and exporter configuration, test assertions showing real metrics/spans captured in memory, evidence of module boundary verification, and notes on async handling/context propagation. This way, Spring Modulith Documentation & Observability can be verified repeatably in test environments while preserving the meaning of the module graph, Actuator, event metrics, and tracing in a Spring Boot application.

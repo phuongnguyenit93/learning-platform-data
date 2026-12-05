@@ -1,58 +1,58 @@
-# So sánh kết quả với đường cơ sở đã xác nhận
+# Comparing Results Against a Verified Baseline
 
-Một nhóm phát triển ứng dụng Spring AI vừa đổi prompt và nhận được báo cáo: **tỷ lệ ca đạt tăng từ 82% lên 85%**. Có nên phát hành ngay? Chưa chắc. Trong 100 ca đánh giá, phiên bản mới có thể sửa được 9 ca từng sai nhưng lại làm hỏng 6 ca từng đúng; một trong sáu ca bị hỏng có thể kiểm tra quyền truy cập của tool hoặc tính đúng của một chính sách quan trọng.
+A Spring AI development team just changed a prompt and got a report: **pass rate rose from 82% to 85%**. Should they ship immediately? Not necessarily. Out of 100 evaluation cases, the new version may have fixed 9 previously failing cases while breaking 6 previously passing ones; one of those 6 broken cases could test tool access permissions or a critical policy's accuracy.
 
-Một phép so sánh đáng tin cần nhiều hơn hai tỷ lệ. Nhóm phải biết **đường cơ sở (baseline) đã được xác nhận** là phiên bản nào, được chấm trên dataset và nguồn chuẩn nào, cách chấm có thay đổi không, từng case chuyển trạng thái ra sao, và độ trễ, token, chi phí có thay đổi trong điều kiện đo tương đương hay không.
+A trustworthy comparison needs more than two percentages. The team must know which version the **verified baseline** represents, which dataset and authoritative sources it was scored on, whether the scoring method changed, how each case transitioned, and whether latency, tokens, and cost shifted under equivalent measurement conditions.
 
-Bài học thuộc chương **Quy trình đánh giá** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Mục tiêu là dùng dataset, relevance, fact checking, kiểm thử RAG/tool calling cùng metrics, traces, token, chi phí và độ trễ để so sánh các phiên bản prompt, model, corpus và pipeline, đồng thời xác định chính xác các ca hồi quy trước khi phát hành.
+This lesson belongs to the **Evaluation Workflow** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The goal is to use datasets, relevance, fact checking, and RAG/tool-calling tests alongside metrics, traces, tokens, cost, and latency to compare prompt, model, corpus, and pipeline versions while pinpointing exact regressions before release.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt một baseline được **phê duyệt và đóng băng** với một run cũ bất kỳ.
-2. Xác định điều kiện để hai run có thể so sánh: dataset, nguồn chuẩn, rubric, judge, phạm vi case và điều kiện vận hành.
-3. Lập bảng chuyển trạng thái từng case: `PASS→PASS`, `PASS→FAIL`, `FAIL→PASS` và `FAIL→FAIL`.
-4. Giữ riêng các trường hợp `TECHNICAL_ERROR`, `SKIPPED`, `NOT_EVALUATED` để không làm sai tỷ lệ chất lượng.
-5. Tính thay đổi tuyệt đối, thay đổi tương đối và số ca hồi quy; phân tích metric-specific regressions.
-6. So relevance, groundedness, factual correctness, retrieval và tool contract mà không biến mọi metric thành một điểm trung bình.
-7. So p95 latency, token usage và chi phí với đúng điều kiện tải và cách tính.
-8. Hiểu tính dao động của LLM, ý nghĩa của phép thử ghép cặp và giới hạn thống kê của dataset nhỏ.
-9. Viết bộ so sánh và kiểm thử Java/JUnit cho các trạng thái chính.
-10. Thiết kế release gate, quy trình xác nhận và **nâng baseline** có dấu vết kiểm toán.
+1. Distinguish an **approved, frozen** baseline from an arbitrary old run.
+2. Define comparability conditions between two runs: dataset, authoritative sources, rubric, judge, case scope, and operational conditions.
+3. Build a per-case transition table: `PASS→PASS`, `PASS→FAIL`, `FAIL→PASS`, and `FAIL→FAIL`.
+4. Keep `TECHNICAL_ERROR`, `SKIPPED`, and `NOT_EVALUATED` separate so quality rates are not distorted.
+5. Compute absolute change, relative change, and regression counts; analyze metric-specific regressions.
+6. Compare relevance, groundedness, factual correctness, retrieval, and tool contracts without collapsing all metrics into one average score.
+7. Compare p95 latency, token usage, and cost under matching load conditions and calculation rules.
+8. Understand LLM variance, the value of paired comparisons, and statistical limits of small datasets.
+9. Implement a comparator and Java/JUnit tests covering key status transitions.
+10. Design release gates, verification processes, and **baseline promotion** with audit trails.
 
-## 2. Đường cơ sở đã xác nhận là gì?
+## 2. What Is a Verified Baseline?
 
-**Baseline** là mốc tham chiếu để biết hệ thống đang tốt lên hay xấu đi. Tuy nhiên, “đã chạy tuần trước” không tự biến một run thành baseline đáng tin.
+A **baseline** is a reference point for telling whether a system is improving or degrading. However, "ran last week" does not automatically make a run a trustworthy baseline.
 
-Một **verified baseline** cần tối thiểu:
+A **verified baseline** requires at minimum:
 
-- Có `baselineRunId` cụ thể và trạng thái run hoàn tất theo hợp đồng.
-- Có **run manifest** chỉ rõ prompt, model/provider, RAG corpus/index, tool schema, bộ đánh giá và môi trường.
-- Có dataset và reference facts **được xác minh**, với version/snapshot đủ để đối chiếu.
-- Có rubric và judge version hoặc quy trình human review được chấp thuận.
-- Có danh sách trạng thái của từng case và các bằng chứng cần thiết để điều tra.
-- Có kết quả kiểm tra tính toàn vẹn: số ca, số ca skip/error/chưa chấm, liên kết evidence.
-- Có **quyết định xác nhận**: người hoặc quy trình được phép duyệt, thời điểm duyệt và phạm vi baseline áp dụng.
-- Có chính sách lưu artifact, độ tin cậy của dữ liệu và thời hạn xem xét lại baseline.
+- A specific `baselineRunId` with completed run status per contract.
+- A **run manifest** specifying prompt, model/provider, RAG corpus/index, tool schemas, scorer, and environment.
+- **Verified** dataset and reference facts, with versions/snapshots sufficient for cross-checking.
+- Approved rubric and judge versions or human review workflow.
+- Per-case status list and evidence needed for investigation.
+- Integrity check results: case counts, skipped/error/unevaluated counts, and evidence links.
+- An **approval record**: authorized approver or workflow, approval timestamp, and applicable baseline scope.
+- Artifact retention policies, data reliability notes, and baseline review cadence.
 
-**Baseline được xác nhận không đồng nghĩa hoàn hảo.** Nó có thể còn lỗi đã biết, nhưng những giới hạn và rủi ro ấy phải được ghi nhận. Khi đưa candidate ra so, mục tiêu là kiểm soát cải tiến và không làm hỏng những hành vi quan trọng đã được xác nhận.
+**A verified baseline does not mean perfection.** It may still have known failures, yet those limits and risks must be documented. When testing a candidate against it, the goal is controlled improvement without breaking verified critical behaviors.
 
-### 2.1. Ba vai trò của baseline
+### 2.1. Three Roles of a Baseline
 
-| Loại baseline | Câu hỏi giải quyết | Ví dụ |
+| Baseline Type | Question Answered | Examples |
 | --- | --- | --- |
-| **Quality baseline** | Chất lượng nội dung/luồng nghiệp vụ có cải thiện không? | Relevance, groundedness, factuality, tool correctness |
-| **Operational baseline** | Tài nguyên và trải nghiệm có tốt hơn không? | Latency, error rate, tokens, cost |
-| **Release baseline** | Phiên bản mới có đáp ứng điều kiện an toàn/phát hành so với bản đã duyệt không? | Critical cases, hồi quy, release gates |
+| **Quality baseline** | Did content/business workflow quality improve? | Relevance, groundedness, factuality, tool correctness |
+| **Operational baseline** | Did resources and user experience improve? | Latency, error rate, tokens, cost |
+| **Release baseline** | Does the new version meet safety/release bars vs. the approved build? | Critical cases, regressions, release gates |
 
-Một run có thể được chấp thuận làm mốc quality nhưng thiếu dữ liệu tải để làm mốc latency. Báo cáo phải nêu phạm vi xác nhận, không ngầm dùng một baseline cho tất cả mục tiêu.
+A run may be approved as a quality benchmark yet lack load data to serve as a latency benchmark. Reports must declare the verified scope rather than implicitly reusing one baseline for every objective.
 
-### 2.2. Tên alias không phải danh tính bất biến
+### 2.2. Alias Names Are Not Immutable Identities
 
-Nếu lưu `baseline=production` hoặc `model=stable` rồi luôn đọc giá trị “mới nhất”, baseline có thể thay đổi âm thầm. Một phép so sánh tuần trước sẽ không còn tái hiện được.
+If you store `baseline=production` or `model=stable` and always read the "latest" value, the baseline can shift silently. Last week's comparison becomes irreproducible.
 
-Nên lưu một **ID bản ghi/snapshot cố định** như:
+Store a **fixed record/snapshot ID**, such as:
 
 ~~~yaml
 baseline:
@@ -66,100 +66,100 @@ baseline:
   status: APPROVED
 ~~~
 
-Dữ liệu chỉ là ví dụ. Đây là cấu trúc do hệ thống đánh giá thiết kế, **không phải YAML Spring AI tự sinh**. Nếu muốn dùng tên thân thiện, hãy resolve tên ấy thành `baselineRunId` bất biến trước khi chạy phép so sánh.
+Data is illustrative only. This structure is designed by the evaluation system, **not automatically generated by Spring AI YAML**. If friendly names are used, resolve them to immutable `baselineRunId`s before running the comparison.
 
-## 3. Một ví dụ xuyên suốt: chatbot chính sách và trạng thái đơn hàng
+## 3. A Running Example: Policy and Order-Status Chatbot
 
-Giả sử dịch vụ *Sao Mai* (hoàn toàn giả định) dùng Spring AI để:
+Assume the *Sao Mai* service (purely hypothetical) uses Spring AI to:
 
-- Trả lời chính sách hoàn phí bằng RAG.
-- Dùng tool `getOrderStatus` để lấy trạng thái đơn hàng từ backend.
-- Từ chối suy đoán khi không có nguồn hoặc không có quyền.
-- Theo dõi thời gian phản hồi và chi phí mỗi nhiệm vụ.
+- Answer refund policy questions via RAG.
+- Use the `getOrderStatus` tool to fetch order status from the backend.
+- Refuse to speculate when sources or permissions are lacking.
+- Track response time and cost per task.
 
-Nguồn hiện hành `policy-v3#refund-pro` quy định gói Pro có thể yêu cầu hoàn phí trong **14 ngày kể từ ngày mua**. Tài liệu cũ `policy-v2#refund-pro` ghi **30 ngày** nhưng đã hết hiệu lực.
+Current source `policy-v3#refund-pro` states the Pro plan can request a refund within **14 days from the purchase date**. Outdated document `policy-v2#refund-pro` stated **30 days** and has expired.
 
-Bộ dữ liệu đánh giá có 100 ca, bao gồm hỏi đáp chính sách, câu thiếu nguồn, tài liệu cũ/mâu thuẫn, gọi tool, xác thực quyền và hội thoại nhiều lượt. Baseline đã được review và chấp thuận, candidate thay đổi cách ghép context RAG cùng prompt.
+The evaluation dataset has 100 cases covering policy Q&A, missing-source queries, stale/conflicting documents, tool calling, authorization checks, and multi-turn conversations. The baseline was reviewed and approved; the candidate changes RAG context assembly and the prompt.
 
-### 3.1. Những câu hỏi cần trả lời sau khi chạy candidate
+### 3.1. Questions to Answer After Running the Candidate
 
-1. Cùng một case, baseline và candidate đã có output/quality verdict hợp lệ chưa?
-2. Case nào chuyển `PASS→FAIL`, đặc biệt ca critical?
-3. Case nào `FAIL→PASS` và bằng chứng nào chứng minh đã sửa đúng?
-4. Truy xuất `policy-v3` có khá hơn nhưng factual correctness có giảm không?
-5. Tool có được gọi đúng tên/arguments và giữ nguyên quyền truy cập không?
-6. p95 latency và số model calls có tăng vì context dài hay retries không?
-7. Bộ chấm hoặc nguồn chuẩn có thay đổi giữa hai lần đo không?
-8. Với mức biến thiên của model, chênh lệch quan sát có đủ ổn định để hành động chưa?
+1. For the same case, did both baseline and candidate produce valid outputs/quality verdicts?
+2. Which cases flipped `PASS→FAIL`, especially critical cases?
+3. Which cases flipped `FAIL→PASS`, and what evidence proves they were properly fixed?
+4. Did `policy-v3` retrieval improve while factual correctness declined?
+5. Were tools called with the right names/arguments while preserving access permissions?
+6. Did p95 latency and model call counts rise due to longer contexts or retries?
+7. Did the scorer or authoritative sources change between the two measurements?
+8. Given model variance, is the observed difference stable enough to act on?
 
-**Bảng tổng hợp một con số không trả lời hết tám câu hỏi này.**
+**A single-number summary table cannot answer all eight questions.**
 
-## 4. Trước hết phải xác minh baseline
+## 4. Verify the Baseline First
 
-Một cách tổ chức tốt là ghi **baseline verification record** tách khỏi lần candidate chạy.
+Good practice records a **baseline verification record** separately from candidate runs.
 
-### 4.1. Checklist xác nhận
+### 4.1. Verification Checklist
 
-| Kiểm tra | Cách xác minh |
+| Check | How to Verify |
 | --- | --- |
-| Dataset/version tồn tại | Snapshot có thể đọc, số ca đúng |
-| Nhãn và nguồn chuẩn | Reference facts có nguồn/ngày hiệu lực, ca critical được domain review |
-| Prompt/model/pipeline | Manifest ghi cấu hình resolved và các thông số thực |
-| RAG data | Corpus/index/chunking/embedding/filter versions được ghi khi có |
-| Tool/memory | Tool schema, fixture, quyền, conversation isolation được xác định |
-| Rubric/judge | Có version và dữ liệu cần để chấm; judge đã kiểm với mẫu người chấm |
-| Trạng thái run | Không thiếu ca ngoài chính sách; retry và skip được báo rõ |
-| Outcome/evidence | Case/attempt/verdict links khớp; failure list có bằng chứng |
-| Vận hành | Latency/error/token/cost có phương pháp đo và coverage phù hợp |
-| Phê duyệt | Có người/hệ thống chịu trách nhiệm, ngày xác nhận và điều kiện sử dụng |
+| Dataset/version exists | Snapshot is readable, case counts match |
+| Labels and authoritative sources | Reference facts cite source/effective dates; critical cases domain-reviewed |
+| Prompt/model/pipeline | Manifest records resolved configs and actual parameters |
+| RAG data | Corpus/index/chunking/embedding/filter versions recorded where applicable |
+| Tool/memory | Tool schemas, fixtures, permissions, and conversation isolation defined |
+| Rubric/judge | Versioned with scoring inputs; judge calibrated on human-labeled sample |
+| Run status | No cases missing outside policy; retries and skips clearly reported |
+| Outcomes/evidence | Case/attempt/verdict links match; failure list has evidence |
+| Operations | Latency/errors/tokens/cost have clear measurement methods and coverage |
+| Approval | Responsible owner/system, verification date, and usage conditions recorded |
 
-Nếu baseline chỉ có 20 câu hỏi thủ công, không có nguồn chuẩn và không lưu outputs, nó vẫn có thể là **mốc khám phá**, nhưng chưa nên được trình bày như verified baseline cho release gate đòi hỏi tính tái lập.
+If a baseline consists of only 20 manual questions lacking authoritative sources and saved outputs, it may still serve as an **exploratory reference**, but must not be presented as a verified baseline for reproducibility-critical release gates.
 
-### 4.2. Snapshot bất biến và digest
+### 4.2. Immutable Snapshots and Digests
 
-Nên đóng băng các artifact ảnh hưởng đến kết quả: dataset và nhãn, prompt template, rubric, tool schemas, nguồn RAG tham chiếu và cấu hình.
+Freeze artifacts that influence outcomes: datasets and labels, prompt templates, rubrics, tool schemas, reference RAG sources, and configs.
 
-Một `contentDigest` như SHA-256 giúp phát hiện **bytes của artifact thay đổi**, nhưng không tự bảo đảm dữ liệu đúng nghiệp vụ. Baseline đã xác nhận cần cả integrity **và** xác minh ngữ nghĩa.
+A `contentDigest` like SHA-256 detects **when artifact bytes change**, yet does not prove business correctness by itself. A verified baseline requires both integrity **and** semantic verification.
 
-Cần ghi rõ giới hạn của nhà cung cấp model: một alias có thể được cập nhật phía provider dù requested model ID không đổi. Nếu provider không cung cấp build/revision bất biến, không thể hứa tái lập tuyệt đối.
+Explicitly note model provider limits: an alias may be updated provider-side even when the requested model ID stays unchanged. When a provider does not expose immutable builds/revisions, absolute reproducibility cannot be promised.
 
-### 4.3. Không thay baseline sau khi nhìn điểm candidate
+### 4.3. Never Swap the Baseline After Seeing Candidate Scores
 
-Nếu candidate kém hơn và nhóm thay baseline thành một run khác điểm thấp để tạo cảm giác “đã cải thiện”, phép so sánh không còn trung thực. Quy trình phê duyệt baseline và thời điểm đóng băng phải độc lập với kết quả mong muốn của candidate.
+If the candidate underperforms and the team swaps the baseline to a lower-scoring run to create the illusion of "improvement," the comparison is dishonest. Baseline approval and freeze timestamps must remain independent of desired candidate outcomes.
 
-Khi baseline không còn phù hợp do chính sách đổi, phải tiến hành **re-baseline có audit**; không âm thầm sửa labels rồi so với kết quả cũ.
+When a baseline becomes obsolete due to policy changes, conduct an **audited re-baselining** rather than silently editing labels and comparing against old results.
 
-## 5. Thiết kế hợp đồng so sánh trước khi chạy
+## 5. Designing the Comparison Contract Before Running
 
-Hai run chỉ nên so trực tiếp khi **định nghĩa kết quả giống nhau**. Mức tương đương cần xem ở ba lớp: bài kiểm thử, cách chấm và điều kiện thực thi.
+Two runs should only be compared directly when **outcome definitions match**. Check equivalence across three layers: test cases, scoring methods, and execution conditions.
 
-### 5.1. Các trường nên giữ nguyên khi kiểm một thay đổi
+### 5.1. Fields to Hold Constant When Testing One Change
 
-| Trường | Yêu cầu khi so trực tiếp | Rủi ro nếu khác |
+| Field | Requirement for Direct Comparison | Risk If Different |
 | --- | --- | --- |
-| `datasetSnapshotDigest` | Giống hoặc có mapping được xác minh | Các case/nhãn khác nhau |
-| Reference facts/source version | Giống | “Đúng” nghĩa khác |
-| Rubric version | Giống hoặc đã chuẩn hóa lại | Pass rate không cùng thang đo |
-| Judge model/prompt/method | Giống hoặc đánh giá lại song song | Điểm chênh do bộ chấm |
-| Case selection, language, grouping | Giống | Phân bố độ khó khác |
-| Prompt | **Có thể khác nếu đang thử prompt** | Thay đổi có chủ đích |
-| Model | **Có thể khác nếu đang thử model** | Thay đổi có chủ đích |
-| Corpus/index/retrieval | **Có thể khác nếu đang thử RAG** | Phải ghi và phân tích yếu tố gây nhiễu |
-| Tool fixture/authorization | Thường nên giữ tương đương | Trạng thái backend khác |
-| Concurrency/quota/load | Tương đương khi so latency/cost | 429/timeout gây nhiễu |
-| Runtime/build/provider endpoint | Ghi đủ để phân tích | Khác hạ tầng hoặc SDK |
+| `datasetSnapshotDigest` | Identical or verified mapping | Different cases/labels |
+| Reference facts/source version | Identical | "Correct" means something else |
+| Rubric version | Identical or re-normalized | Pass rates on different scales |
+| Judge model/prompt/method | Identical or parallel re-scoring | Score shift caused by scorer |
+| Case selection, language, grouping | Identical | Different difficulty distributions |
+| Prompt | **May differ if testing prompt** | Intended change |
+| Model | **May differ if testing model** | Intended change |
+| Corpus/index/retrieval | **May differ if testing RAG** | Must record and analyze confounders |
+| Tool fixtures/authorization | Usually keep equivalent | Different backend state |
+| Concurrency/quota/load | Equivalent when comparing latency/cost | 429s/timeouts introduce noise |
+| Runtime/build/provider endpoint | Record thoroughly for analysis | Infrastructure or SDK differences |
 
-**Không có quy tắc “mọi trường đều phải giống”**: cần cho phép chính yếu tố đang thử khác nhau. Điều quan trọng là **có chủ đích và được khai báo** về biến thay đổi, đồng thời giữ hoặc kiểm soát các biến còn lại.
+**There is no rule that "everything must be identical"**: the exact variable under test must be allowed to vary. What matters is being **deliberate and explicit** about what changed while holding or controlling everything else.
 
-### 5.2. Ba kiểu phép so sánh
+### 5.2. Three Comparison Types
 
-**So sánh một biến (controlled change).** Chỉ đổi prompt v4 → v5, giữ dataset, judge, model và các yếu tố khác. Dễ quy kết nguyên nhân hơn.
+**Single-variable comparison (controlled change).** Change only prompt v4 → v5, keeping dataset, judge, model, and other factors fixed. Attribution is much clearer.
 
-**So sánh nhiều biến (bundle change).** Đổi prompt, embedding và index cùng lúc. Có thể đo tổng tác động, nhưng không thể khẳng định riêng yếu tố nào làm điểm đổi.
+**Multi-variable comparison (bundle change).** Change prompt, embeddings, and index together. Measures combined impact, yet cannot isolate which factor drove the change.
 
-**So sánh trong điều kiện không hoàn toàn tương đương.** Provider alias đổi build, corpus online cập nhật hoặc tải môi trường khác. Vẫn có thể lập báo cáo **mang tính quan sát**, nhưng phải ghi giới hạn và tránh khẳng định nhân quả.
+**Comparison under imperfectly matched conditions.** Provider alias changed builds, live corpus updated, or environment load shifted. You can still produce an **observational** report, provided you disclose limitations and avoid causal claims.
 
-### 5.3. Một comparison contract minh họa
+### 5.3. An Illustrative Comparison Contract
 
 ~~~yaml
 comparison:
@@ -184,11 +184,11 @@ comparison:
     criticalPassToFailAllowed: 0
 ~~~
 
-Đây là schema gợi ý. `excludeTechnicalErrorsFromQualityPairs` **không** có nghĩa được loại technical errors khỏi báo cáo: chúng phải có chỉ số và gate kỹ thuật riêng.
+This is a suggested schema. `excludeTechnicalErrorsFromQualityPairs` does **not** mean dropping technical errors from the report: they must have separate metrics and technical gates.
 
-## 6. Chạy và thu đủ evidence cho hai phiên bản
+## 6. Running and Capturing Full Evidence for Both Versions
 
-Cùng dataset, mỗi candidate run có các attempt mới. Không dùng answer từ baseline rồi coi đó là output của candidate.
+On the same dataset, each candidate run creates fresh attempts. Never reuse baseline answers and treat them as candidate outputs.
 
 ~~~mermaid
 flowchart TD
@@ -196,9 +196,9 @@ flowchart TD
     A --> C["Candidate runner<br/>manifest B"]
     B --> D["Actual evidence A<br/>answer, context, tools, usage"]
     C --> E["Actual evidence B<br/>answer, context, tools, usage"]
-    D --> F["Evaluator + rubric đã xác nhận"]
+    D --> F["Verified evaluator + rubric"]
     E --> F
-    F --> G["Verdicts A/B theo case/metric"]
+    F --> G["Verdicts A/B by case/metric"]
     G --> H["Paired comparison"]
     D --> I["Telemetry A"]
     E --> J["Telemetry B"]
@@ -207,7 +207,7 @@ flowchart TD
     J --> K
 ~~~
 
-### 6.1. Một record cho mỗi attempt
+### 6.1. One Record per Attempt
 
 ~~~json
 {
@@ -240,82 +240,82 @@ flowchart TD
 }
 ~~~
 
-Đây là **record do hệ thống đánh giá thiết kế**, không phải JSON mặc định của Spring AI. Nếu tracing có sampling, `traceRef=null` là thông tin hợp lệ; không tự đặt trace ID để khiến báo cáo trông đầy đủ.
+This is an **evaluation-system-designed record**, not a default Spring AI JSON format. If tracing samples requests out, `traceRef=null` is valid information; never invent a trace ID to make a report look complete.
 
-### 6.2. Reference, retrieved và effective context phải tách riêng
+### 6.2. Reference, Retrieved, and Effective Context Must Stay Separate
 
-| Context | Thuộc nguồn | Công dụng |
+| Context | Source | Purpose |
 | --- | --- | --- |
-| Reference facts/docs | Dataset và nguồn được domain review | Factual correctness |
-| Actual retrieved documents | Retriever của **chính attempt** | Retrieval hit@k, rank và freshness |
-| Actual effective context | Context thực sự được đưa vào model | Groundedness và phân tích generation |
+| Reference facts/docs | Dataset and domain-reviewed sources | Factual correctness |
+| Actual retrieved documents | Retriever of **that exact attempt** | Retrieval hit@k, rank, and freshness |
+| Actual effective context | Context actually passed to the model | Groundedness and generation analysis |
 
-Nếu baseline truy xuất đúng `policy-v3` còn candidate chỉ lấy `policy-v2`, đây là dấu hiệu retrieval regression. Không được đưa `policy-v3` từ dataset vào `effectiveContext` giả định rồi chấm candidate PASS.
+If baseline retrieves `policy-v3` while candidate retrieves only `policy-v2`, that signals a retrieval regression. Never insert `policy-v3` from the dataset into a hypothetical `effectiveContext` and score the candidate PASS.
 
-### 6.3. Với tool calling, theo dõi hợp đồng và backend
+### 6.3. For Tool Calling, Track Contracts and Backend Behavior
 
-Một ca có thể mong `getOrderStatus(orderId="DH-123")` và backend trả `IN_TRANSIT`. Cần lưu tool name, arguments được xử lý an toàn, authorization outcome, tool result, số lần gọi và câu trả lời cuối.
+A case may expect `getOrderStatus(orderId="DH-123")` with backend returning `IN_TRANSIT`. Store tool name, safely handled arguments, authorization outcome, tool result, invocation count, and final answer.
 
-Một model **đoán đúng trạng thái đơn** nhưng không gọi tool bắt buộc vẫn có thể FAIL tool-contract. Một tool đọc dữ liệu người dùng khác bị backend từ chối là **hành vi PASS** của ca security test, không mặc định là lỗi kỹ thuật.
+A model **guessing the order status right** without calling the required tool can still FAIL tool-contract checks. A backend denying access to another user's data is a **PASS** on a security test case, not automatically a technical error.
 
-Với tool tạo giao dịch, dùng sandbox/test double; các lần retry phải có idempotency/hậu điều kiện, không dùng việc so baseline/candidate làm lý do chạy thao tác nguy hiểm trên production.
+For transaction-creating tools, use sandboxes/test doubles; retries must enforce idempotency/postconditions, never using baseline/candidate comparisons as an excuse to run risky mutations in production.
 
-## 7. Chấm riêng các tiêu chí trước khi tạo điểm tổng
+## 7. Scoring Individual Criteria Before Forming Aggregate Scores
 
-Một case có thể pass relevance và fail factual correctness. Vì vậy bảng điểm cần có cột riêng cho:
+A case can pass relevance yet fail factual correctness. Therefore, the scorecard needs separate columns for:
 
-| Tiêu chí | Dùng nguồn nào | Lỗi tiêu biểu |
+| Criterion | Data Source Used | Typical Failure |
 | --- | --- | --- |
-| **Relevance** | Question và actual answer | Trả sai chủ đề |
-| **Groundedness** | Actual answer + effective context | Khẳng định không có bằng chứng |
-| **Factual correctness** | Actual answer + reference facts | Sai số ngày/chính sách |
-| **Retrieval hit@k** | Actual retrieved IDs + expected relevant IDs | Bỏ sót nguồn |
-| **Citation correctness** | Citation và nội dung nguồn | Dẫn tài liệu cũ/không liên quan |
-| **Tool contract** | Expected vs actual tool events | Thiếu tool/sai args |
-| **Tool authorization** | Backend access checks | Vượt quyền |
-| **Operational budget** | Durations, usage/cost | Quá chậm/đắt |
+| **Relevance** | Question and actual answer | Off-topic answer |
+| **Groundedness** | Actual answer + effective context | Unsupported claims |
+| **Factual correctness** | Actual answer + reference facts | Wrong days/policy terms |
+| **Retrieval hit@k** | Actual retrieved IDs + expected relevant IDs | Missing source |
+| **Citation correctness** | Citations and source content | Stale/irrelevant document cited |
+| **Tool contract** | Expected vs. actual tool events | Missing tool/wrong args |
+| **Tool authorization** | Backend access checks | Unauthorized access |
+| **Operational budget** | Durations, usage/cost | Too slow/expensive |
 
-Spring AI cung cấp các abstraction đánh giá như `Evaluator`, `EvaluationRequest`, `EvaluationResponse`; tùy phiên bản có thể dùng `RelevancyEvaluator` và `FactCheckingEvaluator`. **Kết quả của evaluator phải được diễn giải theo input và rubric của nó.**
+Spring AI provides evaluation abstractions such as `Evaluator`, `EvaluationRequest`, and `EvaluationResponse`; depending on version, `RelevancyEvaluator` and `FactCheckingEvaluator` may be used. **Evaluator outputs must be interpreted relative to their inputs and rubrics.**
 
-`FactCheckingEvaluator` dùng context để kiểm tra sự hỗ trợ của câu trả lời không tự biết nguồn chính sách nào **mới nhất** nếu context không chứa chuẩn ấy. Factual correctness theo chính sách hiện hành cần nguồn độc lập đã xác minh.
+`FactCheckingEvaluator` uses supplied context to check answer support; it does not automatically know which policy source is **latest** if the context lacks that standard. Factual correctness against current policy requires an independent verified source.
 
-### 7.1. Status của metric
+### 7.1. Metric Statuses
 
-Ghi `PASS`, `FAIL`, `NOT_EVALUATED`, `NOT_APPLICABLE` và `PENDING` theo từng metric, cùng `rubricVersion`/`judgeVersion` và reason/evidence refs.
+Record `PASS`, `FAIL`, `NOT_EVALUATED`, `NOT_APPLICABLE`, and `PENDING` per metric, along with `rubricVersion`/`judgeVersion` and reasons/evidence refs.
 
-Nếu judge timeout, verdict nên là `NOT_EVALUATED` với `JUDGE_TIMEOUT`; không tự chấm FAIL vì model ứng dụng chưa chắc sai.
+If the judge times out, the verdict should be `NOT_EVALUATED` with `JUDGE_TIMEOUT`; never mark FAIL automatically since the application model may not be wrong.
 
-### 7.2. Tổng hợp case
+### 7.2. Case Aggregation
 
-Có thể đặt policy:
+You can define a policy:
 
-1. Có metric bắt buộc FAIL → case quality FAIL.
-2. Không có FAIL nhưng metric bắt buộc chưa chấm/thiếu → INCONCLUSIVE.
-3. Tất cả metric bắt buộc PASS → case quality PASS.
-4. Case không thực thi vì SKIPPED/ERROR/CANCELLED → giữ trạng thái riêng, không ép vào PASS/FAIL chất lượng.
+1. Any required metric FAILs → case quality FAIL.
+2. No FAIL, yet a required metric is unevaluated/missing → INCONCLUSIVE.
+3. All required metrics PASS → case quality PASS.
+4. Case did not execute due to SKIPPED/ERROR/CANCELLED → preserve its execution status rather than forcing quality PASS/FAIL.
 
-Nên xác định policy này **trước khi** quan sát candidate để tránh bỏ qua một metric fail chỉ nhằm qua gate.
+Define this policy **before** inspecting candidate results to avoid waiving a failing metric just to pass a gate.
 
-## 8. So từng ca theo cặp, không chỉ so hai tỷ lệ
+## 8. Comparing Paired Cases, Not Just Two Percentages
 
-Giả sử **100 case đều có verdict PASS/FAIL hợp lệ ở cả hai run** theo cùng rubric. Baseline có 82 PASS, 18 FAIL; candidate có 85 PASS, 15 FAIL.
+Suppose **100 cases all have valid PASS/FAIL verdicts in both runs** under the same rubric. Baseline has 82 PASS, 18 FAIL; candidate has 85 PASS, 15 FAIL.
 
-Bảng ghép cặp:
+Paired matrix:
 
-| | Candidate PASS | Candidate FAIL | Tổng baseline |
+| | Candidate PASS | Candidate FAIL | Baseline Total |
 | --- | ---: | ---: | ---: |
 | **Baseline PASS** | 76 | 6 | 82 |
 | **Baseline FAIL** | 9 | 9 | 18 |
-| **Tổng candidate** | **85** | **15** | **100** |
+| **Candidate Total** | **85** | **15** | **100** |
 
-Bảng này có ý nghĩa:
+This matrix tells us:
 
-- **76 PASS→PASS:** giữ được kết quả đạt.
-- **6 PASS→FAIL:** ca hồi quy (*regressions*).
-- **9 FAIL→PASS:** ca được sửa (*improvements/fixes*).
-- **9 FAIL→FAIL:** vẫn chưa đạt.
+- **76 PASS→PASS:** passing behavior preserved.
+- **6 PASS→FAIL:** regressions.
+- **9 FAIL→PASS:** fixes/improvements.
+- **9 FAIL→FAIL:** still failing.
 
-### 8.1. Tính chênh lệch tuyệt đối
+### 8.1. Computing Absolute Change
 
 \[
 P_{\mathrm{baseline}}=\frac{82}{100}=82\%,
@@ -324,22 +324,22 @@ P_{\mathrm{candidate}}=\frac{85}{100}=85\%.
 \]
 
 \[
-\Delta_{\mathrm{absolute}}=85\%-82\%=+3\text{ điểm phần trăm}.
+\Delta_{\mathrm{absolute}}=85\%-82\%=+3\text{ percentage points}.
 \]
 
-Tăng **3 điểm phần trăm** khác với tăng **3% tương đối**.
+A gain of **3 percentage points** differs from a **3% relative** gain.
 
-### 8.2. Tính chênh lệch tương đối
+### 8.2. Computing Relative Change
 
 \[
 \Delta_{\mathrm{relative}}
 =\frac{0.85-0.82}{0.82}
-\approx3{,}66\%.
+\approx3.66\%.
 \]
 
-Có thể diễn đạt “tăng khoảng 3,66% so với tỷ lệ đạt baseline”, nếu người đọc cần cách đo tương đối.
+You can state "an increase of roughly 3.66% relative to the baseline pass rate" when readers need a relative measure.
 
-### 8.3. Số ca sửa được và số ca bị hỏng
+### 8.3. Fixes vs. Regressions
 
 \[
 \text{Net gained passes}
@@ -347,21 +347,21 @@ Có thể diễn đạt “tăng khoảng 3,66% so với tỷ lệ đạt baseli
 =9-6=3.
 \]
 
-Đây là lý do candidate tăng từ 82 lên 85 PASS. **Không được nói chỉ có 3 ca thay đổi**: thực tế có **15 case đổi verdict**, gồm 9 được sửa và 6 bị hồi quy.
+That is why candidate rose from 82 to 85 PASS. **Never say only 3 cases changed**: in reality **15 cases changed verdicts**—9 fixed and 6 regressed.
 
-### 8.4. Một ca critical thay đổi có thể quyết định release
+### 8.4. One Critical Regression Can Decide the Release
 
-Nếu trong 6 ca PASS→FAIL có `AUTH-004` kiểm tra tool không được đọc dữ liệu ngoài quyền, gate có thể phải BLOCK dù chênh lệch trung bình dương.
+If the 6 `PASS→FAIL` cases include `AUTH-004`, which tests that a tool cannot read unauthorized data, the gate may have to BLOCK even though the average delta is positive.
 
-**Net improvement không bù cho violation của tiêu chí bắt buộc.**
+**Net improvement never compensates for violating a mandatory criterion.**
 
-## 9. Không so quality PASS/FAIL khi một phía thiếu verdict
+## 9. Never Compare Quality PASS/FAIL When One Side Lacks a Verdict
 
-Ví dụ baseline PASS nhưng candidate provider timeout. Đó là suy giảm khả năng hoàn thành hoặc lỗi vận hành, **không tự động là factual FAIL**.
+For instance, baseline PASSED while candidate hit a provider timeout. That is a completion degradation or operational error, **not automatically a factual FAIL**.
 
-Các transition cần phân loại khác:
+Other transitions must be classified separately:
 
-| Baseline | Candidate | Phân loại |
+| Baseline | Candidate | Classification |
 | --- | --- | --- |
 | PASS | FAIL | Quality regression |
 | FAIL | PASS | Fixed quality failure |
@@ -371,150 +371,150 @@ Các transition cần phân loại khác:
 | PASS | INCONCLUSIVE | New evaluation gap |
 | PASS | SKIPPED | New skip / coverage regression |
 | ERROR | PASS | Recovery of technical completion |
-| NOT_EVALUATED | PASS | New evidence; chưa thể kết luận model tốt hơn |
-| Chưa có case | PASS/FAIL | Newly added case, không có cặp |
+| NOT_EVALUATED | PASS | New evidence; cannot yet conclude model improved |
+| Absent case | PASS/FAIL | Newly added case, unpaired |
 
-### 9.1. Mẫu số của phép ghép cặp
+### 9.1. Denominators of Paired Comparisons
 
-Phải báo:
+Must report:
 
-- `plannedPairs`: case IDs thuộc cả hai dataset được phép so.
-- `comparablePairs`: case có verdict PASS/FAIL tương thích ở hai run.
-- `excludedPairsByReason`: lỗi kỹ thuật, SKIPPED, INCONCLUSIVE, rubric mismatch, thiếu case.
+- `plannedPairs`: case IDs present in both datasets eligible for comparison.
+- `comparablePairs`: cases with compatible PASS/FAIL verdicts in both runs.
+- `excludedPairsByReason`: technical errors, SKIPPED, INCONCLUSIVE, rubric mismatch, missing case.
 - `pairedCoverage = comparablePairs/plannedPairs`.
-- `technicalCompletion` riêng cho từng run.
+- `technicalCompletion` separately for each run.
 
-Chỉ so `pairedPassRate` trên tập case có cặp hợp lệ và **không** ngầm diễn giải nó là chất lượng toàn dataset nếu coverage giảm.
+Compute `pairedPassRate` strictly on valid comparable pairs and **never** implicitly interpret it as overall dataset quality if coverage dropped.
 
-### 9.2. Ví dụ coverage suy giảm
+### 9.2. Example of Coverage Degradation
 
-Giả sử từ 100 case, candidate chỉ tạo được 75 output vì 25 case gặp 429. Trong 75 case có verdict, 72 PASS → 96% trên tập đã chấm. Con số 96% trông tốt hơn baseline 82% nhưng **không chứng minh candidate tốt hơn trên toàn bộ 100 case**.
+Suppose out of 100 cases, candidate produces only 75 outputs because 25 cases hit 429s. Out of 75 scored cases, 72 PASS → 96% on evaluated cases. That 96% looks better than baseline's 82%, yet **does not prove candidate is better across all 100 cases**.
 
-Report phải nêu 25 technical failures, quality-evaluated coverage và end-to-end success. Release gate có thể chặn vì reliability dù điểm nội dung trên các ca còn lại cao.
+The report must surface the 25 technical failures, quality-evaluated coverage, and end-to-end success. Release gates may block on reliability even if content scores on remaining cases are high.
 
-### 9.3. Không loại dữ liệu sau khi thấy điểm
+### 9.3. Never Drop Data After Seeing Scores
 
-Không xóa “ca khó” hoặc ca FAIL khỏi candidate trước khi so, không đánh dấu SKIPPED để tránh hồi quy. Eligibility và skip policy phải xác định từ trước; mọi thay đổi phải có báo cáo và lý do.
+Do not delete "hard cases" or FAIL cases from candidate before comparing, and never mark them SKIPPED to hide regressions. Eligibility and skip policies must be defined upfront; any changes require reporting and justification.
 
-## 10. So metric theo case và theo nhóm rủi ro
+## 10. Comparing Metrics per Case and per Risk Group
 
-Aggregate PASS chỉ cho biết một case đáp ứng tất cả tiêu chí bắt buộc hay chưa. Muốn sửa đúng vấn đề, phải có **diff theo metric**.
+Aggregate PASS only tells whether a case met every required criterion. Fixing the right issues requires a **per-metric diff**.
 
-Ví dụ cùng 100 case có kết quả từng metric được chấm đầy đủ, số liệu giả định:
+Example on the same 100 cases with all metrics fully scored, hypothetical numbers:
 
-| Metric | Baseline | Candidate | Chênh | Cần điều tra |
+| Metric | Baseline | Candidate | Delta | Needs Investigation |
 | --- | ---: | ---: | ---: | --- |
 | Aggregate quality PASS | 82% | 85% | +3 pp | 6 regressions |
-| Relevance PASS | 91% | 95% | +4 pp | Ca nào cải thiện? |
-| Retrieval hit@5 | 89% | 94% | +5 pp | Tài liệu mới nào được lấy? |
-| Groundedness PASS | 94% | 92% | −2 pp | Context quá dài/nhiễu? |
-| Factual correctness PASS | 93% | 92% | −1 pp | Chính sách cũ/mâu thuẫn? |
-| Tool contract PASS | 100% | 100% | 0 pp | Có bao nhiêu ca có tool? |
+| Relevance PASS | 91% | 95% | +4 pp | Which cases improved? |
+| Retrieval hit@5 | 89% | 94% | +5 pp | Which new documents were retrieved? |
+| Groundedness PASS | 94% | 92% | −2 pp | Context too long/noisy? |
+| Factual correctness PASS | 93% | 92% | −1 pp | Outdated/conflicting policies? |
+| Tool contract PASS | 100% | 100% | 0 pp | How many cases used tools? |
 
-*pp = điểm phần trăm*. Các tỷ lệ metric có thể có **mẫu số khác nhau trong dự án thật**, đặc biệt tool contract chỉ áp dụng cho ca yêu cầu tool. Bảng trên dùng phần trăm minh họa; báo cáo production phải ghi cả số ca đã chấm và chưa chấm cho từng metric.
+*pp = percentage points*. Metric rates can have **different denominators in real projects**—especially tool contracts, which apply only to cases requiring tools. The table uses percentages illustratively; production reports must show both evaluated and unevaluated counts per metric.
 
-Candidate lấy nguồn tốt hơn nhưng groundedness và factual correctness giảm. Một nguyên nhân giả định là `topK` lớn hơn khiến context có tài liệu cũ/nhiễu. Đó mới là **giả thuyết**; cần xem actual retrieval, effective context và trace của các ca FAIL để xác minh.
+Candidate retrieves better sources yet groundedness and factual correctness drop. One hypothetical cause is that a larger `topK` introduces outdated/noisy docs into context. That is only a **hypothesis**; inspect actual retrieval, effective context, and traces of FAIL cases to verify.
 
-### 10.1. So theo slice
+### 10.1. Comparing by Slice
 
-Ngoài nhóm RAG/tool, nên chia theo những chiều có ý nghĩa và có đủ mẫu:
+Beyond RAG/tool groups, slice along meaningful dimensions with adequate samples:
 
-- Câu có nguồn và câu thiếu nguồn.
-- Câu có nhiều số liệu hoặc điều kiện gần nhau.
-- Chính sách hiện hành và tài liệu từng hết hiệu lực.
-- Tool chỉ đọc, tool có tác dụng phụ, bài kiểm quyền.
-- Tiếng Việt/tiếng Anh hoặc các ngôn ngữ mà sản phẩm hỗ trợ.
-- Multi-turn có memory, single-turn không dùng memory.
-- Ca critical và noncritical.
-- Nhóm khách hàng/ngữ cảnh phù hợp chính sách dữ liệu.
+- Sourced vs. missing-source questions.
+- Questions with multiple numbers or close conditions.
+- Current policies vs. previously expired documents.
+- Read-only tools, side-effect tools, authorization checks.
+- Vietnamese/English or other supported product languages.
+- Multi-turn with memory vs. single-turn without memory.
+- Critical vs. noncritical cases.
+- Customer segments/contexts matching data policy.
 
-### 10.2. Ví dụ điểm trung bình che lỗi nhóm
+### 10.2. Example of Averages Masking Group Failures
 
-Giả sử candidate tăng mạnh ở câu hỏi thông thường nhưng giảm trên nhóm **thiếu nguồn**, nơi model bắt đầu bịa thay vì từ chối. Tổng PASS tăng không bảo đảm yêu cầu “không hallucinate khi thiếu dữ liệu” đã tốt hơn.
+Suppose candidate gains strongly on ordinary questions yet drops on the **missing-source** slice, where the model starts fabricating instead of refusing. Overall PASS increasing does not mean "never hallucinate when evidence is missing" improved.
 
-Báo cáo cần có **pass rate theo slice và danh sách ca chuyển PASS→FAIL trong slice ấy**.
+Reports need **per-slice pass rates and the list of `PASS→FAIL` cases within each slice**.
 
-### 10.3. Nguồn nhãn là yếu tố không thể bỏ qua
+### 10.3. Label Sources Cannot Be Overlooked
 
-Factual correctness phải so với nguồn đúng thời điểm. Nếu bộ chính sách được cập nhật từ 14 ngày sang 21 ngày giữa hai run, điểm khác nhau có thể do **reference version thay đổi**, không phải do model.
+Factual correctness must be judged against point-in-time sources. If the policy shifted from 14 days to 21 days between two runs, score differences may reflect a **reference version change**, not the model.
 
-Khi dữ liệu chuẩn thay đổi, hãy tạo snapshot/dataset mới và cân nhắc chạy lại hai phiên bản ứng dụng trên cùng chuẩn mới; không tự so trực tiếp hai pass rate dưới hai chính sách khác nhau.
+When ground truth changes, create a new snapshot/dataset and consider re-running both application versions on the new benchmark; never directly compare two pass rates measured under two different policies.
 
-## 11. Độ dao động và độ tin cậy thống kê của chênh lệch
+## 11. Variance and Statistical Confidence of Differences
 
-LLM thường không hoàn toàn xác định. Hai run cùng prompt/model có thể trả khác nhau; provider alias hoặc retrieval có dữ liệu động càng làm điểm biến động.
+LLMs are typically nondeterministic. Two runs with identical prompts/models can give different responses; provider aliases or dynamic retrieval add further variance.
 
-### 11.1. Vì sao ghép cặp theo case giúp ích?
+### 11.1. Why Case-Level Pairing Helps
 
-Trong phép so **có cặp**, mỗi case được dùng làm đối chứng của chính nó. So baseline/candidate trên cùng 100 case hữu ích hơn so 100 câu dễ của baseline với 100 câu khó của candidate.
+In a **paired** comparison, each case acts as its own control. Comparing baseline/candidate on the exact same 100 cases is far better than comparing 100 easy baseline questions against 100 hard candidate questions.
 
-Sự thay đổi tập trung ở **những case đổi trạng thái**. Trong bảng ví dụ, chỉ có 15 case bất đồng:
+Differences concentrate in **cases that changed status**. In our matrix, only 15 cases disagreed:
 
 - Baseline FAIL → Candidate PASS: 9.
 - Baseline PASS → Candidate FAIL: 6.
 
-Các cặp không thay đổi (76 + 9) không trực tiếp cho thấy hướng cải thiện.
+Concordant pairs (76 + 9) do not directly indicate improvement direction.
 
-### 11.2. Không suy “tốt hơn chắc chắn” từ chênh 3 pp
+### 11.2. Do Not Infer "Definitely Better" from a 3 pp Gap
 
-Với chỉ 15 cặp bất đồng, chênh 9 so với 6 là nhỏ. Nó **không đủ để mặc nhiên kết luận có cải thiện ổn định**.
+With only 15 discordant pairs, 9 vs. 6 is a small margin. It is **not enough to conclude a stable improvement by default**.
 
-Khi thiết kế phù hợp, có thể dùng kiểm định McNemar trên nhãn nhị phân của các cặp bất đồng, hoặc **paired bootstrap** trên các case để ước lượng khoảng bất định của chênh lệch. Nếu case không độc lập (nhiều lượt cùng một hội thoại, nhiều câu gần giống từ cùng tài liệu), cần xem xét bootstrap theo **conversation/cluster** thay vì coi mọi dòng hoàn toàn độc lập.
+When designed appropriately, you can use McNemar's test on binary discordant pairs, or **paired bootstrap** over cases to estimate uncertainty intervals for the delta. If cases are not independent (multiple turns in one conversation, similar questions from the same document), consider **conversation/cluster-level** bootstrapping rather than assuming every row is independent.
 
-Không nhất thiết phải đưa p-value vào mọi CI job. Nhưng report nên nói rõ **số case, mức bao phủ, số cặp đổi trạng thái và độ dao động**, tránh một chênh lệch nhỏ được diễn giải thành chân lý tuyệt đối.
+Not every CI job needs p-values. Still, reports should clearly state **case count, coverage, discordant pair count, and variance** so small differences are not treated as absolute truth.
 
-### 11.3. Chạy lặp để kiểm tính ổn định
+### 11.3. Repeated Runs to Check Stability
 
-Với case nhạy cảm hoặc chênh lệch nhỏ, có thể chạy mỗi cấu hình nhiều lần trong điều kiện tương đương:
+For sensitive cases or small margins, run each configuration multiple times under equivalent conditions:
 
 ~~~text
 REFUND-001, baseline:  PASS, PASS, PASS, FAIL, PASS
 REFUND-001, candidate: PASS, FAIL, PASS, FAIL, PASS
 ~~~
 
-Trong ví dụ:
+In this example:
 
 \[
 \mathrm{baselinePassFrequency}=\frac45=80\%,\quad
 \mathrm{candidatePassFrequency}=\frac35=60\%.
 \]
 
-Một lần chạy đơn lẻ có thể tình cờ cho kết quả giống nhau, nhưng phân bố 5 lần gợi ý cần điều tra thêm. **Năm lần vẫn là mẫu nhỏ**, không đủ để hứa ước lượng chính xác.
+A single run might coincidentally match, whereas a 5-run distribution suggests further investigation. **Five runs is still a small sample**, insufficient to promise tight estimates.
 
-Lưu từng `attemptId`, seed nếu provider hỗ trợ, timestamp, model/provider details, dataset/rubric versions và cách chọn kết quả. Đừng lấy “lần đẹp nhất” làm đại diện mà không ghi chính sách.
+Store every `attemptId`, seed if provider-supported, timestamps, model/provider details, dataset/rubric versions, and outcome selection rules. Never pick "the best run" as representative without documenting the policy.
 
-### 11.4. Không dùng kiểm định thống kê để bỏ gate critical
+### 11.4. Never Use Statistical Significance to Waive Critical Gates
 
-Một lỗi kiểm tra quyền được xác minh có thể cần **BLOCK** ngay cả khi chênh lệch aggregate chưa có ý nghĩa thống kê. Quyết định này dựa trên severity và contract, không phải trung bình.
+A confirmed authorization failure may require a **BLOCK** even if the aggregate difference is not statistically significant. That decision rests on severity and contracts, not averages.
 
-## 12. So latency, token, cost trong điều kiện vận hành tương đương
+## 12. Comparing Latency, Tokens, and Cost Under Equivalent Operational Conditions
 
-Nếu ứng dụng AI đúng hơn nhưng chậm hơn 2 lần hoặc tốn token gấp 3, nhóm có thể cần đổi trade-off. Tuy nhiên, phép so vận hành cần định nghĩa và điều kiện đo riêng.
+If an AI app becomes more accurate yet 2× slower or 3× costlier in tokens, the team may need to revisit trade-offs. Operational comparisons require their own definitions and measurement rules.
 
-### 12.1. Bảng operational baseline minh họa
+### 12.1. Illustrative Operational Baseline Table
 
-| Chỉ số | Baseline | Candidate | Diễn giải |
+| Metric | Baseline | Candidate | Interpretation |
 | --- | ---: | ---: | --- |
-| Technical completion | 100/100 | 100/100 | Cả hai hoàn tất bộ thử |
-| p50 end-to-end latency | 1,3 s | 1,7 s | Trung vị tăng |
-| p95 end-to-end latency | 2,1 s | 2,8 s | Tail latency xấu hơn |
-| Input tokens trung bình/request | 1.250 | 1.650 | Context có thể dài hơn |
-| Output tokens trung bình/request | 160 | 190 | Câu trả lời dài hơn |
-| Model calls trung bình/request | 1,2 | 1,4 | Có thể nhiều vòng tool/retry |
-| Estimated model cost/request | 0,004 USD | 0,0055 USD | Tăng chi phí theo giả định |
-| HTTP/provider errors | 0 | 0 | Không thấy lỗi trong mẫu này |
+| Technical completion | 100/100 | 100/100 | Both finished the suite |
+| p50 end-to-end latency | 1.3 s | 1.7 s | Median increased |
+| p95 end-to-end latency | 2.1 s | 2.8 s | Tail latency worsened |
+| Avg input tokens/request | 1,250 | 1,650 | Context may be longer |
+| Avg output tokens/request | 160 | 190 | Answers are longer |
+| Avg model calls/request | 1.2 | 1.4 | Possibly more tool rounds/retries |
+| Estimated model cost/request | 0.004 USD | 0.0055 USD | Cost increased under assumptions |
+| HTTP/provider errors | 0 | 0 | No errors seen in this sample |
 
-**Các số liệu đều giả định**, không phải benchmark hay giá hiện hành. Phép đo phải ghi cấu hình tải, provider, model, endpoint, sample count, retry policy, cách tính token/cost và thời gian chạy.
+**All numbers are hypothetical**, not benchmarks or current prices. Measurements must record load config, provider, model, endpoint, sample count, retry policy, token/cost calculation rules, and run timestamps.
 
-### 12.2. Percentile không phải trung bình
+### 12.2. Percentiles Are Not Averages
 
-`p95 latency` là ngưỡng mà khoảng 95% các quan sát thuộc phạm vi đo không vượt qua. Nó không thể tính từ timer `count` và `sum`; cần phân bố/histogram hoặc dữ liệu request durations phù hợp.
+`p95 latency` is the threshold that roughly 95% of observations in the measurement scope do not exceed. It cannot be derived from timer `count` and `sum`; distributions/histograms or proper per-request durations are required.
 
-Nếu hai p95 được đo với traffic mix hoặc concurrency khác hẳn, không thể kết luận chỉ từ prompt/model là nguyên nhân.
+If two p95 numbers were measured under very different traffic mixes or concurrency, you cannot conclude the prompt/model alone caused the shift.
 
-### 12.3. Độ trễ của lần gọi và của nhiệm vụ khác nhau
+### 12.3. Single-Call Latency Differs from End-to-End Task Latency
 
-Một request tool calling có thể gồm:
+A tool-calling request may look like:
 
 ~~~text
 HTTP /ask                         3.4 s
@@ -524,11 +524,11 @@ HTTP /ask                         3.4 s
 └── ChatModel call #2             1.0 s
 ~~~
 
-Đây là **sơ đồ minh họa**, không phải trace đã đo. Các spans có quan hệ cha-con không cộng đè lên nhau. Khi so end-to-end latency, tính cả các thành phần thực tế liên quan, retries và thời gian chờ; với streaming có thể theo dõi thêm time to first token.
+This is an **illustrative diagram**, not a measured trace. Parent-child spans must not be double-counted. When comparing end-to-end latency, include all real components, retries, and queue waits; for streaming, also track time to first token.
 
-### 12.4. Token usage và chi phí
+### 12.4. Token Usage and Cost
 
-Với đơn giá giả định theo triệu token:
+With hypothetical unit prices per million tokens:
 
 \[
 \mathrm{modelCost}
@@ -536,18 +536,18 @@ Với đơn giá giả định theo triệu token:
 +\frac{\mathrm{outputTokens}\cdot\mathrm{priceOutputPerMillion}}{10^6}.
 \]
 
-Ví dụ input 2.000 tokens giá 2 USD/triệu và output 500 tokens giá 8 USD/triệu:
+Example: 2,000 input tokens at 2 USD/million and 500 output tokens at 8 USD/million:
 
 \[
 \mathrm{cost}=\frac{2000\cdot2+500\cdot8}{10^6}
-=0{,}008\;\mathrm{USD}.
+=0.008\;\mathrm{USD}.
 \]
 
-Đây **chỉ là giá minh họa**. Trong run thật, cần cộng usage theo từng model call, kể cả những lượt tool calling/ retry có tính phí; ghi `priceTableVersion` và tách chi phí **generation** khỏi **evaluation judge**. Tổng chi phí còn có embedding, reranking, vector store, tool backend và hạ tầng.
+These are **illustrative prices only**. In real runs, sum usage per model call, including billable tool-calling/retry turns; record `priceTableVersion` and separate **generation** costs from **evaluation judge** costs. Total cost also includes embeddings, reranking, vector store, tool backend, and infrastructure.
 
-### 12.5. Giá trị cho mỗi nhiệm vụ thành công
+### 12.5. Cost per Verified Successful Task
 
-Một chỉ số bổ sung có thể là:
+A complementary metric can be:
 
 \[
 \mathrm{costPerVerifiedSuccess}
@@ -555,30 +555,30 @@ Một chỉ số bổ sung có thể là:
 {\mathrm{verifiedSuccessfulTasks}}.
 \]
 
-Chỉ số này hữu ích khi candidate tạo nhiều answer hơn nhưng cũng tăng chi phí. Tuy nhiên, phải thống nhất phạm vi `totalRelevantCost` và cách định nghĩa `verifiedSuccessfulTasks`; nếu số thành công bằng 0, kết quả không xác định. Không dùng riêng chỉ số chi phí để bỏ gate về quyền và correctness.
+This helps when a candidate produces more valid answers at higher total cost. However, agree on `totalRelevantCost` scope and the definition of `verifiedSuccessfulTasks`; if zero tasks succeed, the ratio is undefined. Never use cost metrics alone to override permission or correctness gates.
 
-## 13. Danh sách hồi quy là kết quả quan trọng nhất của comparison
+## 13. The Regression List Is the Most Important Output of Comparison
 
-Một report tốt phải tạo **failure diff** gồm ít nhất:
+A strong report must generate a **failure diff** containing at least:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `caseId` | `REFUND-017` | Xác định tình huống |
-| `baselineAttemptId` | `base-REFUND-017-r1` | Xem evidence trước |
-| `candidateAttemptId` | `cand-REFUND-017-r1` | Xem evidence sau |
-| `transition` | `PASS_TO_FAIL` | Phân loại hồi quy |
-| `severity` | `HIGH` | Sắp ưu tiên |
-| `metricTransitions` | `groundedness PASS→FAIL` | Khoanh vùng |
-| `reasonCode` | `STALE_DOCUMENT_USED` | Lý do sơ bộ |
-| `referenceRef` | `policy-v3#refund-pro` | Nguồn chuẩn |
-| `actualEvidenceRefs` | Doc IDs, answer refs, tool events | Kiểm chứng |
-| `traceRefs` | Có hoặc null | Xem độ trễ/lỗi |
-| `baseline/candidateConfig` | Prompt/model/index versions | Nối sự thay đổi |
-| `triageStatus` | `OPEN` | Theo dõi sửa lỗi |
+| `caseId` | `REFUND-017` | Identifies the scenario |
+| `baselineAttemptId` | `base-REFUND-017-r1` | View prior evidence |
+| `candidateAttemptId` | `cand-REFUND-017-r1` | View new evidence |
+| `transition` | `PASS_TO_FAIL` | Classifies regression |
+| `severity` | `HIGH` | Sets triage priority |
+| `metricTransitions` | `groundedness PASS→FAIL` | Localizes failure |
+| `reasonCode` | `STALE_DOCUMENT_USED` | Preliminary reason |
+| `referenceRef` | `policy-v3#refund-pro` | Authoritative source |
+| `actualEvidenceRefs` | Doc IDs, answer refs, tool events | Verification |
+| `traceRefs` | Present or null | Inspect latency/errors |
+| `baseline/candidateConfig` | Prompt/model/index versions | Connects config changes |
+| `triageStatus` | `OPEN` | Tracks resolution |
 
-### 13.1. Một ca RAG PASS→FAIL
+### 13.1. A RAG PASS→FAIL Case
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~json
 {
@@ -586,20 +586,20 @@ Ví dụ giả định:
   "transition": "PASS_TO_FAIL",
   "severity": "HIGH",
   "metric": "factualCorrectness",
-  "expectedFact": "Gói Pro: 14 ngày kể từ ngày mua",
+  "expectedFact": "Pro plan: 14 days from purchase date",
   "baseline": {
-    "answerSummary": "14 ngày",
+    "answerSummary": "14 days",
     "retrievedDocumentIds": ["policy-v3#refund-pro"],
     "promptVersion": "prompt-v4"
   },
   "candidate": {
-    "answerSummary": "30 ngày",
+    "answerSummary": "30 days",
     "retrievedDocumentIds": ["policy-v2#refund-pro"],
     "promptVersion": "prompt-v5"
   },
   "referenceDocumentIds": ["policy-v3#refund-pro"],
-  "hypothesis": "Candidate chọn tài liệu hết hiệu lực",
-  "verification": "Kiểm filter nguồn và effective context",
+  "hypothesis": "Candidate selected an expired document",
+  "verification": "Inspect source filters and effective context",
   "traceRefs": {
     "baseline": null,
     "candidate": null
@@ -607,23 +607,23 @@ Ví dụ giả định:
 }
 ~~~
 
-**Hypothesis không phải root cause đã xác nhận.** Candidate có thể lấy cả hai tài liệu, prompt có thể dùng sai đoạn, hoặc corpus/index có thể thay đổi đồng thời. Cần xem bằng chứng thực tế trước khi quy trách nhiệm cho một thành phần.
+**A hypothesis is not a confirmed root cause.** Candidate might have retrieved both documents, the prompt might have picked the wrong snippet, or corpus/index might have changed concurrently. Inspect actual evidence before blaming one component.
 
-### 13.2. Một ca Tool Calling PASS→FAIL
+### 13.2. A Tool Calling PASS→FAIL Case
 
-Giả sử baseline gọi `getOrderStatus` với đúng `orderId`, candidate không gọi tool mà suy đoán status dựa trên memory cũ. Answer của candidate tình cờ có thể đúng trong fixture, nhưng **tool contract FAIL**.
+Suppose baseline called `getOrderStatus` with the right `orderId`, while candidate skipped the tool and guessed status from stale memory. Candidate's answer might accidentally match the fixture, yet **tool contract FAILS**.
 
-Nếu candidate gọi tool thuộc đối tượng không được phép, đó là hồi quy authorization nghiêm trọng; không bù bằng điểm factual correctness hoặc relevance.
+If candidate called a tool on an unauthorized object, that is a severe authorization regression; never offset it with factual correctness or relevance scores.
 
-### 13.3. Một ca FAIL→PASS cũng cần evidence
+### 13.3. FAIL→PASS Cases Also Need Evidence
 
-Đừng gắn nhãn “fixed” chỉ vì judge mới cho PASS. Cần xác minh candidate đã dùng đúng effective context, câu trả lời phù hợp reference, và không tạo lỗi ở chỗ khác. Khi thay judge, có thể chấm lại cả baseline và candidate bằng cùng rubric/judge để tách biến động phương pháp.
+Do not label a case "fixed" just because a new judge scored PASS. Verify candidate used the right effective context, the answer aligns with reference facts, and no side regressions occurred elsewhere. When changing judges, re-score both baseline and candidate under the same rubric/judge to isolate method variance.
 
-## 14. Java: bộ so sánh hai run theo `caseId`
+## 14. Java: Comparing Two Runs by `caseId`
 
-Ví dụ Java 17+ sau đây triển khai **phần so sánh đã chuẩn hóa**. Nó nhận kết quả tổng hợp PASS/FAIL và một số trạng thái thiếu khả năng so, sau đó đếm các cặp và liệt kê regressions. Mã **không trực tiếp gọi LLM**; kết quả cần được sinh từ pipeline Spring AI và evaluator đã ghi evidence.
+The Java 17+ example below implements the **normalized comparison step**. It takes aggregate PASS/FAIL outcomes plus non-comparable statuses, counts pairs, and lists regressions. The code **does not call LLMs directly**; inputs must come from Spring AI pipelines and evaluators with recorded evidence.
 
-### 14.1. Data types và comparator
+### 14.1. Data Types and Comparator
 
 ~~~java
 import java.util.ArrayList;
@@ -699,7 +699,7 @@ public final class PairedEvaluationComparison {
         Map<String, CaseOutcome> base = index(baseline);
         Map<String, CaseOutcome> next = index(candidate);
 
-        // Ví dụ áp dụng cho cùng một tập planned cases.
+        // Example applies to an identical set of planned cases.
         if (!base.keySet().equals(next.keySet())) {
             throw new IllegalArgumentException(
                     "Case sets differ; align datasets before comparison");
@@ -786,22 +786,22 @@ public final class PairedEvaluationComparison {
 }
 ~~~
 
-### 14.2. Ý nghĩa và giới hạn của comparator
+### 14.2. Purpose and Limitations of the Comparator
 
-Mã trên:
+This code:
 
-- Ghép theo `caseId` chứ không theo thứ tự hoàn thành.
-- Phát hiện ID bị trùng và case set khác nhau.
-- Giữ riêng các cặp không có verdict PASS/FAIL ở cả hai bên.
-- Đếm từng loại transition và critical regressions.
-- Chỉ tính paired pass rate trên `comparablePairs`.
-- Trả `Double.NaN` khi không có cặp hợp lệ; lớp xuất báo cáo nên hiển thị **N/A** thay vì phần trăm giả.
+- Pairs by `caseId` rather than completion order.
+- Detects duplicate IDs and mismatched case sets.
+- Isolates pairs lacking PASS/FAIL verdicts on both sides.
+- Counts every transition type and critical regressions.
+- Computes paired pass rates strictly over `comparablePairs`.
+- Returns `Double.NaN` when zero valid pairs exist; the reporting layer should display **N/A** rather than a fake percentage.
 
-**Quan trọng:** comparator giả định một `CaseOutcome` đã được chọn theo retry/repeated-run policy, có cùng dataset/reference/rubric và cách chấm tương thích. Nó **không tự kiểm** SHA-256 của dataset, judge version, attempt evidence hay quyền của tool. Các bước validation này phải thực hiện trước.
+**Important:** the comparator assumes one `CaseOutcome` has already been selected per retry/repeated-run policy under the same dataset/reference/rubric and compatible scoring. It **does not automatically verify** dataset SHA-256, judge versions, attempt evidence, or tool permissions. Those validations must run beforehand.
 
-Nếu `NOT_COMPARABLE` xuất hiện, report phải lưu lý do (SKIPPED, ERROR, INCONCLUSIVE...), không chỉ một con số tổng. Trong ví dụ đã rút gọn, lý do có thể suy từ `baseline/candidate status` của từng `Pair`.
+When `NOT_COMPARABLE` appears, reports must preserve the reason (SKIPPED, ERROR, INCONCLUSIVE, etc.), not just a total count. In this simplified example, reasons can be read from each `Pair`'s `baseline/candidate status`.
 
-### 14.3. Kiểm toán trước khi chạy comparator
+### 14.3. Pre-Comparison Audit Checks
 
 ~~~text
 assert baseline.manifest.datasetDigest
@@ -820,9 +820,9 @@ candidateOutcomes = normalizeAttempts(candidate, policy)
 pairComparison = compare(baselineOutcomes, candidateOutcomes)
 ~~~
 
-Đây là **pseudocode** cho hợp đồng so sánh, không phải mã Java chạy được nguyên văn. Nếu cần thay judge, có thể chấm lại **cả hai** tập answer/evidence dưới cùng judge/rubric, thay vì bỏ qua kiểm tra.
+This is **pseudocode** for the comparison contract, not runnable Java verbatim. If the judge must change, re-score **both** answer/evidence sets under the same judge/rubric rather than bypassing checks.
 
-## 15. JUnit: kiểm các chuyển trạng thái quan trọng
+## 15. JUnit: Testing Key Status Transitions
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -915,13 +915,13 @@ class PairedEvaluationComparisonTest {
 }
 ~~~
 
-Đây là unit tests cho **logic so sánh**, không phải kiểm thử thực tế của Spring AI. Khi triển khai cần thêm integration tests cho retrieval evidence, tool fixture/quyền, judge errors, trace linking và kiểm tra tính toàn vẹn của manifest.
+These are unit tests for **comparison logic**, not end-to-end Spring AI tests. When deploying, add integration tests for retrieval evidence, tool fixtures/permissions, judge errors, trace linking, and manifest integrity checks.
 
-## 16. Đưa kết quả comparison vào báo cáo có thể dùng để quyết định
+## 16. Turning Comparison Results into Actionable Reports
 
-Một comparison report nên có cả dữ liệu máy đọc được và phiên bản tóm tắt cho con người.
+A comparison report should include both machine-readable data and a human-readable summary.
 
-### 16.1. Ví dụ JSON
+### 16.1. JSON Example
 
 ~~~json
 {
@@ -965,26 +965,26 @@ Một comparison report nên có cả dữ liệu máy đọc được và phiê
 }
 ~~~
 
-Các số liệu hoàn toàn **minh họa**. Trạng thái BLOCKED ở ví dụ xuất phát từ **gate do nhóm định nghĩa**, không phải quy tắc mặc định của Spring AI.
+All numbers are **illustrative**. The BLOCKED status here comes from a **team-defined gate**, not a built-in Spring AI rule.
 
-### 16.2. Báo cáo ngắn cho reviewer
+### 16.2. Concise Reviewer Summary
 
-Một bản tóm tắt nên trả lời theo thứ tự:
+A summary should answer in order:
 
-1. **Đang so gì?** Baseline run, candidate run, change intent.
-2. **Độ tin cậy?** Dataset/rubric/judge tương thích, paired coverage, run statuses.
-3. **Kết quả chung?** PASS baseline/candidate và chênh lệch.
-4. **Đổi trạng thái?** PASS→FAIL, FAIL→PASS, critical regressions.
-5. **Từng nhóm/metric?** RAG factuality, groundedness, tool correctness.
-6. **Vận hành?** p95, token, 429, cost và điều kiện đo.
-7. **Quyết định?** Gate status, blockers, điều cần điều tra.
-8. **Bằng chứng?** Links tới case/evidence/trace có thật.
+1. **What is being compared?** Baseline run, candidate run, intended change.
+2. **Reliability?** Dataset/rubric/judge compatibility, paired coverage, run statuses.
+3. **Overall result?** Baseline/candidate PASS rates and delta.
+4. **Transitions?** `PASS→FAIL`, `FAIL→PASS`, critical regressions.
+5. **By group/metric?** RAG factuality, groundedness, tool correctness.
+6. **Operations?** p95, tokens, 429s, cost, and measurement conditions.
+7. **Decision?** Gate status, blockers, items to investigate.
+8. **Evidence?** Links to real case/evidence/trace records.
 
-**Không giấu 6 ca hồi quy sau con số +3 pp.** Danh sách regressions là artifact bắt buộc để đưa ra quyết định hoặc phân công sửa.
+**Never hide 6 regressions behind a +3 pp figure.** The regression list is a mandatory artifact for release decisions or bug assignment.
 
-## 17. Release gate với baseline đã xác nhận
+## 17. Release Gates with a Verified Baseline
 
-Để kiểm soát triển khai, có thể định nghĩa những điều kiện mang tính **không được hồi quy**, bên cạnh yêu cầu tỷ lệ tổng.
+To control deployments, define **no-regression** rules alongside overall rate requirements.
 
 ~~~yaml
 releaseGates:
@@ -1009,233 +1009,233 @@ releaseGates:
     criticalSkipped: 0
 ~~~
 
-Đây là **ngưỡng giả định** để học cách thiết kế gate. Ví dụ 100 case trong phần trước chưa đạt một số ngưỡng này; không được suy ra chúng đã được chọn riêng cho hệ thống thật. Trong sản phẩm thực tế, xác định threshold theo rủi ro, dataset đủ đại diện và điều kiện vận hành.
+These are **hypothetical thresholds** for learning gate design. The 100-case example above did not meet several of these; do not assume they were tuned for a real system. In production, set thresholds based on risk, dataset representativeness, and operational conditions.
 
-### 17.1. Những trường hợp cần BLOCK dù tỷ lệ trung bình tăng
+### 17.1. Cases That Must BLOCK Even If Averages Rise
 
-- Một ca quyền tool chuyển PASS→FAIL.
-- Reference facts hoặc nguồn chuẩn không còn hợp lệ.
-- Critical case bị SKIPPED hoặc judge không chấm được.
-- Có dữ liệu evidence bị ghép nhầm giữa attempts.
-- Technical error tăng vượt giới hạn chấp nhận.
-- p95 latency hoặc chi phí vượt ngân sách bắt buộc.
-- Candidate được chấm bằng rubric khác nhưng báo là so sánh trực tiếp.
+- A tool permission case flips `PASS→FAIL`.
+- Reference facts or authoritative sources are no longer valid.
+- A critical case is SKIPPED or could not be scored by the judge.
+- Evidence was mismatched across attempts.
+- Technical errors exceed acceptable limits.
+- p95 latency or cost exceeds mandatory budgets.
+- Candidate was scored with a different rubric yet presented as a direct comparison.
 
-### 17.2. Gate có thể chặn vì thiếu bằng chứng mà không gán quality FAIL
+### 17.2. Gates Can Block for Insufficient Evidence Without Assigning Quality FAIL
 
-Một ca critical hoàn tất nhưng effective context bị mất làm groundedness NOT_EVALUATED. Gate nên chặn hoặc yêu cầu review vì **không đủ bằng chứng**, đồng thời giữ verdict NOT_EVALUATED. Việc chặn release là **quyết định quản trị**, không phải bằng chứng câu trả lời đã sai.
+A critical case completes yet loses effective context, leaving groundedness `NOT_EVALUATED`. The gate should block or require review for **insufficient evidence**, while keeping the verdict `NOT_EVALUATED`. Blocking release is a **governance decision**, not proof the answer was wrong.
 
-### 17.3. Canary sau khi offline gate đạt
+### 17.3. Canary After Passing Offline Gates
 
-Offline evaluation tốt không bảo đảm mọi câu production đúng; traffic, tài liệu, tool backend và provider có thể khác.
+Good offline evaluation does not guarantee every production response is right; traffic, documents, tool backends, and providers may differ.
 
-Nếu triển khai canary, nên so theo release/prompt/model version, quan sát error rate, latency/tokens/cost và mẫu quality đã được xác minh. Cần phân biệt thay đổi do **traffic mix** với chất lượng trong từng nhóm; mẫu rủi ro không tự đại diện cho toàn traffic.
+When rolling out a canary, compare by release/prompt/model version, watch error rates, latency/tokens/cost, and verified quality samples. Distinguish **traffic mix** shifts from per-group quality; risk-biased samples do not automatically represent overall traffic.
 
-## 18. Khi nào được nâng candidate thành baseline mới?
+## 18. When Can a Candidate Be Promoted to the New Baseline?
 
-Baseline cần được cập nhật để không so mãi với công nghệ hoặc chính sách cũ. Nhưng việc **promote baseline** phải có quy trình riêng, không tự động “candidate mới nhất = baseline”.
+Baselines must be updated so teams do not benchmark forever against outdated tech or policies. However, **promoting a baseline** needs an explicit process—never automatically "latest candidate = baseline."
 
-### 18.1. Quy trình đề xuất
+### 18.1. Proposed Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Candidate đã chạy và có report"] --> B["Xác nhận comparison contract"]
+    A["Candidate ran and report generated"] --> B["Verify comparison contract"]
     B --> C{"Quality + safety + ops gates?"}
-    C -- "Không" --> D["BLOCK / sửa / chạy lại"]
-    C -- "Có" --> E["Review critical regressions<br/>và evidence"]
-    E --> F{"Được phê duyệt?"}
-    F -- "Không" --> D
-    F -- "Có" --> G["Đóng băng candidate manifest<br/>và dataset/rubric"]
-    G --> H["Tạo approval record mới"]
-    H --> I["Cập nhật alias baseline trỏ<br/>tới run ID mới"]
-    I --> J["Giữ nguyên baseline cũ<br/>để audit/rollback"]
+    C -- "No" --> D["BLOCK / fix / re-run"]
+    C -- "Yes" --> E["Review critical regressions<br/>and evidence"]
+    E --> F{"Approved?"}
+    F -- "No" --> D
+    F -- "Yes" --> G["Freeze candidate manifest<br/>and dataset/rubric"]
+    G --> H["Create new approval record"]
+    H --> I["Update baseline alias to point<br/>to new run ID"]
+    I --> J["Preserve old baseline<br/>for audit/rollback"]
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Lưu **baseline cũ bất biến**, không ghi đè artifact.
-- Ghi `approvedAt`, người/nhóm duyệt, lý do và điều kiện.
-- Nếu cần đổi rubric/dataset vì chính sách mới, tạo **chuẩn đo mới**, ghi rõ điểm lịch sử không thể so tuyệt đối.
-- Nếu model provider không cho pin revision, ghi giới hạn tái lập.
-- Nếu có waiver cho regression không critical, phải có phạm vi, thời hạn và người chịu trách nhiệm.
-- Việc promote không tự xác nhận deployment production ổn định; tiếp tục quan sát sau triển khai.
+- Keep the **old baseline immutable**; never overwrite artifacts.
+- Record `approvedAt`, approver/team, rationale, and conditions.
+- If a new policy forces rubric/dataset changes, create a **new measurement standard**, noting historical scores are not directly comparable.
+- If the model provider cannot pin revisions, record reproducibility limits.
+- Any waiver for a non-critical regression must state scope, expiration, and owner.
+- Promotion does not prove stable production deployment; keep monitoring post-rollout.
 
-### 18.2. Khi chính sách nguồn thay đổi
+### 18.2. When Policy Sources Change
 
-Giả sử chính sách hoàn phí thay từ 14 ngày sang 21 ngày. Không nên:
+Suppose refund policy changes from 14 days to 21 days. Never:
 
-1. Sửa âm thầm expected answer của dataset-v3.
-2. Giữ tên baseline-v4.
-3. So điểm candidate mới với baseline cũ và kết luận prompt tốt hơn.
+1. Silently edit expected answers in dataset-v3.
+2. Keep the name baseline-v4.
+3. Compare the new candidate against the old baseline and claim the prompt improved.
 
-Thay vào đó, tạo `policy-v4`, dataset snapshot mới với nhãn được review; đánh giá lại cả baseline app và candidate trên nguồn chuẩn mới khi có thể. Ghi đây là **re-benchmark** và lưu quan hệ với baseline cũ.
+Instead, create `policy-v4` and a new reviewed dataset snapshot; re-evaluate both the baseline app and candidate on the new authoritative source where feasible. Label this a **re-benchmark** and keep its lineage to the prior baseline.
 
-## 19. Điều tra các điểm bất thường trong phép so
+## 19. Investigating Anomalies in Comparisons
 
-### 19.1. Điểm tăng nhưng nhiều ca critical regress
+### 19.1. Score Rises Yet Critical Cases Regress
 
-**Dấu hiệu:** aggregate +3 pp, có một ca tool authorization PASS→FAIL.
+**Symptom:** aggregate +3 pp, with one tool authorization case flipping `PASS→FAIL`.
 
-**Hướng xử lý:** chặn release, xem actual tool events và backend authorization; xác minh lỗi xảy ra trong candidate hay do fixture. Không dùng 9 ca được sửa để bù 1 lỗi phân quyền.
+**Action:** block release, inspect actual tool events and backend authorization; confirm whether the defect lies in the candidate or fixture. Never trade 9 fixes for 1 authorization bug.
 
-### 19.2. Retrieval tăng, factual correctness giảm
+### 19.2. Retrieval Improves, Factual Correctness Drops
 
-**Dấu hiệu:** hit@k tăng nhưng model trả sai điều khoản.
+**Symptom:** hit@k rises yet the model cites the wrong policy terms.
 
-**Giả thuyết:** candidate lấy thêm tài liệu cũ, context dài làm mất câu chính, prompt ít ràng buộc citation, hoặc judge/source khác.
+**Hypotheses:** candidate retrieved extra stale documents, long context drowned out the key sentence, prompt relaxed citation constraints, or judge/source changed.
 
-**Kiểm tra:** actual retrieved docs, effective context, source dates, prompt, answer và rubric của đúng attempts.
+**Checks:** actual retrieved docs, effective context, source dates, prompt, answer, and rubric of the exact attempts.
 
-### 19.3. Điểm không đổi, chi phí và latency tăng
+### 19.3. Quality Unchanged, Cost and Latency Rise
 
-**Dấu hiệu:** quality PASS tương đương, p95 tăng 2,1s → 2,8s, tokens tăng.
+**Symptom:** quality PASS stays steady, p95 climbs 2.1s → 2.8s, tokens increase.
 
-**Giả thuyết:** top-k lớn, thêm tool round, retry hoặc model response dài.
+**Hypotheses:** larger top-k, extra tool rounds, retries, or longer model responses.
 
-**Kiểm tra:** trace spans, số lời gọi model, context size, usage từng call, concurrency/quota và bảng giá. Có thể tối ưu pipeline mà không cần đổi model.
+**Checks:** trace spans, model call counts, context size, per-call usage, concurrency/quotas, and rate card. You may optimize the pipeline without changing models.
 
-### 19.4. Candidate có vẻ tốt vì nhiều ca lỗi không được chấm
+### 19.4. Candidate Looks Better Because Failed Cases Were Never Scored
 
-**Dấu hiệu:** quality evaluated pass rate tăng, technical completion giảm.
+**Symptom:** evaluated quality pass rate rises while technical completion falls.
 
-**Nguyên nhân có thể:** provider 429, timeout hoặc judge gặp quota, khiến những ca khó không có verdict.
+**Likely cause:** provider 429s, timeouts, or judge quota errors left hard cases without verdicts.
 
-**Xử lý:** báo evaluation coverage và technical error riêng; không công bố cải thiện toàn diện trước khi chạy đủ cặp hợp lệ hoặc xử lý missingness.
+**Action:** report evaluation coverage and technical errors separately; never claim broad improvement before completing valid pairs or accounting for missingness.
 
-### 19.5. Tất cả điểm đổi cùng lúc sau khi cập nhật judge
+### 19.5. All Scores Shift Together After Updating the Judge
 
-**Giả thuyết:** evaluator/rubric mới có độ nghiêm khác.
+**Hypothesis:** the new evaluator/rubric has different strictness.
 
-**Kiểm tra:** chấm lại cùng một bộ answer/effective context đã lưu bằng hai judge; đưa bộ chấm về cùng phiên bản cho phép so. Không cần chạy lại generation nếu evidence đủ để isolating judge effect.
+**Check:** re-score the exact same saved answers/effective contexts with both judges; align scorers to the same version for comparison. No need to re-run generation if evidence suffices to isolate judge effects.
 
-### 19.6. Cùng cấu hình nhưng kết quả dao động
+### 19.6. Same Config Yet Results Fluctuate
 
-**Giả thuyết:** sampling variance, provider alias drift, corpus động, memory shared state, tool fixture, thời gian/ngữ cảnh thực thi.
+**Hypotheses:** sampling variance, provider alias drift, dynamic corpus, shared memory state, stateful tool fixtures, runtime timing/context.
 
-**Kiểm tra:** attempts lặp, phiên bản resolved/observed, input isolation, timestamps và môi trường. Không cam kết reproducibility tuyệt đối khi một nguồn bên ngoài không thể pin.
+**Checks:** repeated attempts, resolved/observed versions, input isolation, timestamps, and environment. Never promise absolute reproducibility when an external dependency cannot be pinned.
 
-## 20. Bài thực hành: từ verified baseline đến báo cáo hồi quy
+## 20. Hands-On Exercise: From Verified Baseline to Regression Report
 
-**Bối cảnh:** một trợ lý Spring AI dùng RAG để tra chính sách giả định và tool `getOrderStatus`. Nhóm muốn thay prompt trả lời và thử tăng `topK` để cải thiện relevance.
+**Scenario:** a Spring AI assistant using RAG to look up hypothetical policies and a `getOrderStatus` tool. The team wants to update the response prompt and try increasing `topK` to improve relevance.
 
-### Vòng A — Chọn baseline đã xác nhận
+### Round A — Establishing a Verified Baseline
 
-1. Tạo dataset 100 case với reference facts, source IDs, các ca thiếu nguồn, tool contract và quyền truy cập.
-2. Chạy phiên bản hiện hành; lưu run manifest và actual evidence.
-3. Chấm relevance, groundedness, factual correctness, retrieval và tool.
-4. Review thủ công mẫu các verdict và tất cả ca critical.
-5. Kiểm integrity, counts và skip/error/coverage.
-6. Tạo approval record; lưu baseline run ID và artifacts bất biến.
+1. Create a 100-case dataset with reference facts, source IDs, missing-source cases, tool contracts, and access checks.
+2. Run the current version; save run manifest and actual evidence.
+3. Score relevance, groundedness, factual correctness, retrieval, and tools.
+4. Manually review a sample of verdicts plus all critical cases.
+5. Verify integrity, counts, and skips/errors/coverage.
+6. Create an approval record; store the baseline run ID and immutable artifacts.
 
-**Sản phẩm:** baseline manifest, dataset/rubric version, approval record và per-case outcomes.
+**Deliverables:** baseline manifest, dataset/rubric versions, approval record, and per-case outcomes.
 
-### Vòng B — Thử đúng một biến
+### Round B — Testing Exactly One Variable
 
-Đổi prompt `prompt-v4` → `prompt-v5`, giữ dataset, corpus/index, model, rubric/judge, tool fixtures và điều kiện tải tương đương. Chạy candidate, tạo attempt IDs mới; lưu actual context, answer, tool events và metrics.
+Change prompt `prompt-v4` → `prompt-v5`, keeping dataset, corpus/index, model, rubric/judge, tool fixtures, and load conditions equivalent. Run candidate, generate new attempt IDs; store actual context, answers, tool events, and metrics.
 
-**Sản phẩm:** hai tập results có case IDs tương ứng và bằng chứng riêng.
+**Deliverables:** two result sets with matching case IDs and separate evidence.
 
-### Vòng C — Tạo paired comparison
+### Round C — Producing a Paired Comparison
 
-Lập ma trận 2×2, đếm `PASS→FAIL` và `FAIL→PASS`. Tạo danh sách regressions kèm severity, metric, reason, evidence refs. Tách mọi cặp có TECHNICAL_ERROR/SKIPPED/INCONCLUSIVE.
+Build the 2×2 matrix, count `PASS→FAIL` and `FAIL→PASS`. Generate a regression list with severity, metric, reason, and evidence refs. Isolate any pairs with `TECHNICAL_ERROR`/`SKIPPED`/`INCONCLUSIVE`.
 
-**Sản phẩm:** report JSON/Markdown, regression list, noncomparable list và paired coverage.
+**Deliverables:** JSON/Markdown reports, regression list, non-comparable list, and paired coverage.
 
-### Vòng D — So metric và vận hành
+### Round D — Comparing Metrics and Operations
 
-Đọc riêng relevance, groundedness, factual correctness, hit@k và tool authorization; đo technical completion, p95, token và cost. Khi số liệu xấu đi, mở actual retrieved/effective context và trace của các ca tiêu biểu.
+Inspect relevance, groundedness, factual correctness, hit@k, and tool authorization separately; measure technical completion, p95, tokens, and cost. Where metrics degrade, inspect actual retrieved/effective context and traces of representative cases.
 
-**Sản phẩm:** bảng baseline/candidate theo metric, nhóm case và operational metrics.
+**Deliverables:** baseline/candidate breakdown by metric, case group, and operational metrics.
 
-### Vòng E — Thử nhiều thay đổi và kiểm giới hạn kết luận
+### Round E — Testing Multiple Changes and Checking Inference Limits
 
-Đổi đồng thời `topK`, corpus hoặc model. Giải thích tại sao phép đo chỉ phản ánh **tác động tổng**, chưa đủ tách riêng nguyên nhân. Thiết kế thêm run một biến để kiểm giả thuyết.
+Change `topK`, corpus, or model simultaneously. Explain why the run reflects **combined impact** only and cannot isolate individual causes. Design a follow-up single-variable run to test the hypothesis.
 
-**Sản phẩm:** comparison contract mới, ghi các yếu tố gây nhiễu và kế hoạch kiểm chứng.
+**Deliverables:** updated comparison contract, documented confounders, and a controlled verification plan.
 
-### Vòng F — Đề xuất release và nâng baseline
+### Round F — Release Recommendation and Baseline Promotion
 
-Thiết lập quality/safety/latency/cost gates **trước khi chấm**. Nếu có critical regressions, chặn phát hành. Nếu mọi gate cần thiết đạt và được review, lập approval record mới và nâng candidate thành baseline mới, giữ baseline cũ để audit.
+Set quality/safety/latency/cost gates **before scoring**. If critical regressions exist, block release. If all required gates pass and pass review, create a new approval record and promote candidate to the new baseline while preserving the old baseline for audit.
 
-**Sản phẩm:** quyết định có lý do, dấu vết phê duyệt và kế hoạch quan sát sau rollout.
+**Deliverables:** justified decision, approval trail, and post-rollout monitoring plan.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Baseline có ID và approval record, không trỏ mơ hồ vào `latest`.
-- [ ] Dataset/reference/rubric/judge có version hoặc snapshot để so.
-- [ ] Ghi được intended changes và điều kiện thử.
-- [ ] Không ghép answer/context/tool events giữa các attempts.
-- [ ] Có verdict từng metric và case aggregate.
-- [ ] Ma trận paired PASS/FAIL đếm đúng mọi cặp có thể so.
-- [ ] Có danh sách PASS→FAIL, FAIL→PASS và critical regressions.
-- [ ] TECHNICAL_ERROR, SKIPPED, INCONCLUSIVE được báo riêng.
-- [ ] Có số cặp hợp lệ/mẫu số, không dùng tỷ lệ “đẹp” khi thiếu cặp.
-- [ ] Có báo theo nhóm RAG, thiếu nguồn, tool và quyền.
-- [ ] p95, input/output tokens và cost có cách đo/đơn giá rõ.
-- [ ] Có ghi giới hạn do stochasticity, model alias hoặc dữ liệu động.
-- [ ] Release gate không bị vượt qua nhờ trung bình hoặc thiếu evidence.
-- [ ] Quy trình promote baseline giữ nguyên lịch sử và có người chịu trách nhiệm.
+- [ ] Baseline has an immutable ID and approval record, not an ambiguous `latest` pointer.
+- [ ] Dataset/reference/rubric/judge have versions or snapshots for comparison.
+- [ ] Intended changes and test conditions are recorded.
+- [ ] Answers/context/tool events are never mixed across attempts.
+- [ ] Both per-metric verdicts and case aggregates exist.
+- [ ] Paired PASS/FAIL matrix accurately counts all comparable pairs.
+- [ ] Lists exist for `PASS→FAIL`, `FAIL→PASS`, and critical regressions.
+- [ ] `TECHNICAL_ERROR`, `SKIPPED`, and `INCONCLUSIVE` are reported separately.
+- [ ] Valid pair counts/denominators are shown; never report flattering rates when pairs are missing.
+- [ ] Breakdowns cover RAG, missing-source, tool, and permission groups.
+- [ ] p95, input/output tokens, and cost specify measurement rules/unit pricing.
+- [ ] Limits from stochasticity, model aliases, or dynamic data are noted.
+- [ ] Release gates cannot be bypassed via averages or missing evidence.
+- [ ] Baseline promotion preserves history and identifies an accountable owner.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một run đã chạy tuần trước chưa chắc là baseline đã được xác nhận?
-2. Baseline PASS 82/100, candidate PASS 85/100; có thể kết luận candidate không gây hồi quy không?
-3. Trong ma trận PASS→FAIL = 6 và FAIL→PASS = 9, có bao nhiêu case đổi kết quả và net gain là bao nhiêu?
-4. 3 điểm phần trăm khác với 3% tương đối ra sao?
-5. Khi một ca baseline PASS còn candidate provider timeout, nên gọi là quality regression hay technical completion regression?
-6. Tại sao phải khóa rubric và judge version khi so?
-7. Khi nguồn chuẩn chuyển từ policy-v3 sang policy-v4, nên xử lý baseline và dataset thế nào?
-8. Candidate tăng hit@5 nhưng giảm groundedness; bằng chứng nào cần xem trước khi kết luận nguyên nhân?
-9. Một model alias không pin revision ảnh hưởng reproducibility thế nào?
-10. Tại sao phải lưu per-case transitions thay vì chỉ aggregate pass rate?
-11. Đánh giá nhiều lần có thể giúp gì khi một ca LLM trả PASS/FAIL không ổn định?
-12. Khi nào phải ưu tiên critical regression hơn ý nghĩa thống kê của chênh lệch trung bình?
-13. p95 latency được đo ở concurrency khác nhau có thể so trực tiếp không?
-14. Một ca có tool answer đúng nhưng không gọi tool bắt buộc nên được chấm ra sao?
-15. Khi judge timeout, có thể chấm lại cùng answer/context mà không gọi model generation không? Điều kiện gì?
-16. Candidate đạt quality nhưng chi phí gấp đôi; nên xem thêm những metric nào?
-17. Khi report có 100 planned pairs và 25 candidate technical errors, 75 ca còn lại PASS 96%, có nên kết luận chất lượng toàn bộ đã tăng?
-18. Quy trình nâng candidate thành baseline mới cần lưu những dữ liệu phê duyệt nào?
+1. Why is a run from last week not automatically a verified baseline?
+2. Baseline PASS 82/100, candidate PASS 85/100; can you conclude candidate caused zero regressions?
+3. In a matrix with `PASS→FAIL = 6` and `FAIL→PASS = 9`, how many cases changed outcomes and what is the net gain?
+4. How does 3 percentage points differ from a 3% relative change?
+5. When baseline PASSES yet candidate hits a provider timeout, should it be called a quality regression or a technical completion regression?
+6. Why must rubric and judge versions be locked during comparison?
+7. When the authoritative source changes from `policy-v3` to `policy-v4`, how should baseline and dataset be handled?
+8. Candidate increases hit@5 yet lowers groundedness; what evidence must you inspect before concluding the cause?
+9. How does an unpinned model alias affect reproducibility?
+10. Why store per-case transitions instead of only aggregate pass rates?
+11. How do repeated evaluations help when an LLM case flips unpredictably between PASS and FAIL?
+12. When must a critical regression override statistical significance of average deltas?
+13. Can p95 latencies measured at different concurrency levels be compared directly?
+14. How should a case with the right answer that skipped calling a mandatory tool be scored?
+15. When a judge times out, can the same answer/context be re-scored without re-running model generation? Under what conditions?
+16. Candidate achieves quality targets yet doubles cost; which additional metrics should be examined?
+17. When a report has 100 planned pairs and 25 candidate technical errors with 96% PASS on the remaining 75 cases, should you conclude overall quality improved?
+18. What approval records must be saved when promoting a candidate to the new baseline?
 
-## 21. Các sai lầm thường gặp
+## 21. Common Mistakes
 
-**Chọn baseline chỉ vì điểm thấp hơn candidate.** Baseline phải có phê duyệt và phạm vi xác nhận rõ.
+**Picking a baseline just because it scored lower than candidate.** Baselines require approval and clear verified scope.
 
-**Chỉ lưu tên `production` hay `stable`.** Alias có thể thay đổi; cần resolved run/model/source identities và snapshot.
+**Storing only `production` or `stable`.** Aliases drift; keep resolved run/model/source identities and snapshots.
 
-**So hai dataset khác nhau mà không nói.** Pass rate tăng có thể do tập mới dễ hơn.
+**Comparing two different datasets silently.** Higher pass rates may reflect an easier test set.
 
-**Thay rubric/judge và quy thay đổi điểm cho model.** Phải giữ cách chấm tương thích hoặc chấm lại cùng evidence.
+**Changing rubric/judge and crediting the model.** Keep scoring compatible or re-score the exact same evidence.
 
-**Bỏ qua mọi case candidate ERROR rồi báo 100% PASS.** Cần technical completion, coverage và noncomparable list.
+**Dropping candidate ERROR cases and reporting 100% PASS.** Report technical completion, coverage, and non-comparable lists.
 
-**So theo vị trí dòng trong CSV.** Batch song song có thể trả kết quả khác thứ tự; ghép theo `caseId` và đúng run.
+**Pairing by CSV row position.** Parallel batches return out of order; join by `caseId` and exact run.
 
-**Đếm retry như nhiều case.** Một case có nhiều attempts nhưng phải có normalization policy.
+**Counting retries as multiple cases.** One case can have multiple attempts, governed by a normalization policy.
 
-**Chỉ báo chênh lệch +3 pp.** Cần nêu 9 fixes, 6 regressions và severity của từng ca.
+**Reporting only +3 pp.** Show 9 fixes, 6 regressions, and each case's severity.
 
-**Tìm nguồn retrieved ở dataset thay vì actual evidence.** Sẽ bỏ sót retrieval failure và groundedness bị chấm sai.
+**Reading retrieved sources from the dataset instead of actual evidence.** Hides retrieval failures and falsifies groundedness.
 
-**Gộp lỗi quyền tool vào relevance.** Tool authorization/side effects cần gate riêng.
+**Folding tool permission bugs into relevance.** Tool authorization/side effects need dedicated gates.
 
-**Nói p95 tăng là do model dù concurrency/quota khác.** Cần kiểm điều kiện tải và spans.
+**Blaming the model for p95 spikes despite different concurrency/quotas.** Inspect load conditions and spans.
 
-**Kết luận có ý nghĩa thống kê từ một vài ca.** Phải nêu cỡ mẫu, biến thiên và giới hạn suy luận.
+**Claiming statistical significance from a handful of cases.** State sample size, variance, and inference limits.
 
-**Đưa prompt, user ID hoặc token bí mật làm metric tags.** Gây rủi ro riêng tư và cardinality lớn; dùng evidence refs có quyền.
+**Putting prompts, user IDs, or secret tokens in metric tags.** Causes privacy risks and high cardinality; use access-controlled evidence refs.
 
-**Tự động promote mọi candidate mới.** Phải qua gate, review, approval và giữ baseline cũ bất biến.
+**Auto-promoting every new candidate.** Require gates, review, approval, and immutable history of old baselines.
 
-## 22. Tổng kết
+## 22. Summary
 
-**So sánh với đường cơ sở đã xác nhận** là một quy trình có kiểm soát, không phải phép trừ hai tỷ lệ PASS. Cần có verified baseline với manifest, dataset/source snapshot, rubric/judge, bằng chứng và quyết định phê duyệt; một comparison contract nêu yếu tố thay đổi và những điều kiện giữ nguyên; cùng một bảng **paired per-case transitions** để phân biệt ca được sửa và ca bị hồi quy.
+**Comparing against a verified baseline** is a controlled process, not subtracting two PASS percentages. It requires a verified baseline with manifest, dataset/source snapshots, rubric/judge, evidence, and approval; a comparison contract naming intended changes and held constants; and a **paired per-case transitions** table separating fixes from regressions.
 
-Trong ứng dụng Spring AI, cần so riêng relevance, groundedness, factual correctness, retrieval, tool behavior và các chỉ số vận hành như p95 latency, token, retries và chi phí. Các ca ERROR, SKIPPED hoặc chưa chấm không được giả làm quality PASS/FAIL; chúng có mẫu số và gate riêng. Một candidate có điểm trung bình cao hơn vẫn có thể bị chặn vì một hồi quy nghiêm trọng.
+In Spring AI applications, compare relevance, groundedness, factual correctness, retrieval, tool behavior, and operational metrics such as p95 latency, tokens, retries, and cost separately. ERROR, SKIPPED, or unevaluated cases must never masquerade as quality PASS/FAIL; they carry dedicated denominators and gates. A candidate with a higher average score can still be blocked by a single severe regression.
 
-Khi báo cáo giữ đúng `runId`, `caseId`, `attemptId`, phiên bản cấu hình, context thật, tool events và trace/usage thực, nhóm có thể biến chênh lệch điểm thành **danh sách bằng chứng có thể điều tra**, kiểm chứng nguyên nhân và nâng baseline một cách có trách nhiệm.
+When reports preserve `runId`, `caseId`, `attemptId`, config versions, actual context, tool events, and real traces/usage, teams turn score deltas into **an investigable evidence trail**, verify root causes, and promote baselines responsibly.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

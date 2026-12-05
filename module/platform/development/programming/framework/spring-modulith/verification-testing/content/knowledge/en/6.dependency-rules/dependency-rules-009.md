@@ -1,12 +1,12 @@
-# Cycle trực tiếp và cycle thông qua nhiều module
+# Direct Cycles and Multi-Module Cycles
 
-Một hệ thống có thể tuân thủ quy tắc phụ thuộc ở **từng cặp module** mà vẫn hình thành một **vòng phụ thuộc (dependency cycle)** khi ghép toàn bộ các cạnh lại. Vòng trực tiếp dễ nhìn thấy vì hai module phụ thuộc qua lại: `A → B → A`. Vòng nhiều module tinh vi hơn: `A → B → C → A`, trong đó không nhất thiết có cặp module nào tham chiếu trực tiếp hai chiều.
+A system can obey dependency rules for **each pair of modules** in isolation and still form a **dependency cycle** when all edges are combined. Direct cycles are easy to spot because two modules depend back and forth on each other: `A → B → A`. Multi-module cycles are subtler: `A → B → C → A`, where no pair of modules necessarily references each other bidirectionally.
 
-Đây là bài học thuộc chương **Dependency rules** của `SPRING_MODULITH_VERIFICATION_TESTING`. Trong học phần, chúng ta luyện dùng `ApplicationModules` để kiểm chứng ranh giới, phối hợp các quy tắc phụ thuộc giữa application module với `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, sau đó đặt quality gate trong CI nhằm ngăn phụ thuộc sai và hồi quy. Bài này tập trung phân biệt **vòng trực tiếp** với **vòng thông qua nhiều module**, cách xác định chúng trên đồ thị có hướng, và cách phá vòng mà không làm sai ngữ nghĩa nghiệp vụ.
+This lesson belongs to the **Dependency rules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. In this course, we practice using `ApplicationModules` to verify boundaries, combining inter-application-module dependency rules with `@ApplicationModuleTest`, event testing, database testing, and integration testing, then setting up CI quality gates to prevent invalid dependencies and regressions. This lesson focuses on distinguishing **direct cycles** from **multi-module cycles**, identifying them on a directed graph, and breaking cycles without distorting business semantics.
 
-## 1. Nắm chắc hướng cạnh trước khi tìm cycle
+## 1. Lock In Edge Direction Before Searching for Cycles
 
-Giả sử application module `orders` khai báo trường kiểu `inventory.StockAvailability`:
+Suppose the `orders` application module declares a field of type `inventory.StockAvailability`:
 
 ```java
 package com.example.shop.orders;
@@ -22,41 +22,41 @@ class OrderPlacementService {
 }
 ```
 
-Mã của `orders` **biết một kiểu do `inventory` sở hữu**, vì vậy ta vẽ **`orders → inventory`**. Hướng mũi tên là **consumer → provider**, không phải hướng dữ liệu trả về hay hướng điều khiển khi Spring gọi một bean.
+Code in `orders` **knows a type owned by `inventory`**, so we draw **`orders → inventory`**. The arrow direction is **consumer → provider**, not the direction of returned data or control flow when Spring invokes a bean.
 
 ```mermaid
 flowchart LR
-    O["orders: bên dùng"] -->|"kiểu StockAvailability"| I["inventory: bên sở hữu kiểu"]
+    O["orders: consumer"] -->|"StockAvailability type"| I["inventory: type owner"]
 ```
 
-Khi đọc một đồ thị, hãy phân biệt:
+When reading a graph, distinguish:
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **Cạnh trực tiếp** | `A → B` | Mã A có tham chiếu đến kiểu/thành viên thuộc B |
-| **Đường đi** | `A → B → C` | Đi theo các cạnh có hướng từ A đến C |
-| **Vòng (cycle)** | `A → B → C → A` | Đường đi khép kín, quay về điểm bắt đầu |
-| **Đồ thị không chu trình (DAG)** | `A → B`, `A → C`, `B → C` | Không có đường đi có hướng quay lại module xuất phát |
+| **Direct edge** | `A → B` | Code in A references a type/member belonging to B |
+| **Path** | `A → B → C` | Following directed edges from A to C |
+| **Cycle** | `A → B → C → A` | A closed path returning to the starting point |
+| **Directed Acyclic Graph (DAG)** | `A → B`, `A → C`, `B → C` | No directed path returns to any starting module |
 
-Không được nhầm đường đi bắc cầu với cạnh trực tiếp: từ `A → B → C` **chưa thể kết luận** A import một kiểu do C định nghĩa. Nhưng A có thể chịu ảnh hưởng gián tiếp nếu hợp đồng của C làm B thay đổi.
+Do not confuse a transitive path with a direct edge: from `A → B → C` you **cannot conclude** A imports a type defined by C. Yet A can still suffer indirect impact if C's contract forces B to change.
 
-Trong ví dụ chuẩn của Spring Modulith, các package con trực tiếp dưới package ứng dụng thường được nhận diện thành các application module. Kiểu Java trong một module tạo quan hệ đến module khác qua field, constructor, kiểu tham số/trả về, kế thừa, lời gọi, annotation chứa kiểu, v.v. Một chuỗi cấu hình `"BService"` hoặc đường dẫn resource không nhất thiết được phân tích thành một cạnh kiểu Java; giới hạn đó cần được kiểm chứng riêng.
+In a standard Spring Modulith setup, direct sub-packages under the application package are typically recognized as application modules. Java types in one module create relationships to another via fields, constructors, parameter/return types, inheritance, calls, type-bearing annotations, etc. A configuration string `"BService"` or resource path is not necessarily analyzed as a Java type edge; that boundary must be verified separately.
 
-## 2. Cycle trực tiếp: hai module phụ thuộc lẫn nhau
+## 2. Direct Cycles: Two Modules Depending on Each Other
 
-Xét hai module `orders` và `inventory`:
+Consider two modules `orders` and `inventory`:
 
 ```mermaid
 flowchart LR
-    O[orders] -->|"dùng StockAvailability"| I[inventory]
-    I -->|"dùng OrderReference"| O
+    O[orders] -->|"uses StockAvailability"| I[inventory]
+    I -->|"uses OrderReference"| O
 ```
 
-Cạnh thứ nhất là `orders → inventory`. Cạnh thứ hai là `inventory → orders`. Vì đã có đường **`orders → inventory → orders`**, đây là **vòng trực tiếp giữa hai module**.
+The first edge is `orders → inventory`. The second edge is `inventory → orders`. Since the path **`orders → inventory → orders`** exists, this is a **direct cycle between two modules**.
 
-### 2.1. Ví dụ Java tạo cạnh thứ nhất
+### 2.1. Java Example Creating the First Edge
 
-Module `inventory` công bố hợp đồng kiểm tra tồn kho:
+The `inventory` module exposes a stock availability contract:
 
 ```java
 // inventory/StockAvailability.java
@@ -67,7 +67,7 @@ public interface StockAvailability {
 }
 ```
 
-Module `orders` dùng hợp đồng này:
+The `orders` module uses this contract:
 
 ```java
 // orders/OrderPlacementService.java
@@ -89,11 +89,11 @@ public class OrderPlacementService {
 }
 ```
 
-`orders` tham chiếu `StockAvailability` trong field và constructor, nên **`orders → inventory`**. Việc class này có được Spring đăng ký thành bean hay chưa không làm thay đổi quan hệ kiểu.
+`orders` references `StockAvailability` in a field and constructor, hence **`orders → inventory`**. Whether Spring registers this class as a bean or not does not alter the type relationship.
 
-### 2.2. Ví dụ Java tạo cạnh ngược
+### 2.2. Java Example Creating the Reverse Edge
 
-Module `orders` cũng định nghĩa một kiểu định danh:
+The `orders` module also defines an identifier type:
 
 ```java
 // orders/OrderReference.java
@@ -102,7 +102,7 @@ package com.example.shop.orders;
 public record OrderReference(String value) {}
 ```
 
-Giả sử `inventory` nhận kiểu đó khi giữ hàng:
+Suppose `inventory` accepts that type when reserving stock:
 
 ```java
 // inventory/InventoryReservation.java
@@ -113,22 +113,22 @@ import com.example.shop.orders.OrderReference;
 public class InventoryReservation {
 
     public void reserve(String sku, int quantity, OrderReference order) {
-        // Ví dụ minh họa: triển khai lưu trữ được lược bỏ.
+        // Illustrative example: persistence implementation omitted.
     }
 }
 ```
 
-`InventoryReservation.reserve(...)` có tham số kiểu `OrderReference` thuộc `orders`. Như vậy **`inventory → orders`** tồn tại. Hai cạnh tạo vòng **dù phương thức `reserve(...)` chưa được gọi** và dù không có bean nào inject nhau.
+`InventoryReservation.reserve(...)` takes a parameter of type `OrderReference` belonging to `orders`. Thus **`inventory → orders`** exists. The two edges form a cycle **even if `reserve(...)` has never been called** and even if no beans inject each other.
 
-### 2.3. Vì sao vòng trực tiếp dễ lọt qua code review?
+### 2.3. Why Direct Cycles Easily Slip Past Code Review
 
-Mỗi thay đổi đơn lẻ có thể trông hợp lý: `orders` hỏi tồn kho, còn `inventory` muốn lưu tham chiếu đến đơn hàng. Tuy nhiên, khi cả hai module cùng sở hữu một phần hợp đồng của nhau, mỗi lần sửa API đều có nguy cơ làm phía kia phải đổi. Việc kiểm tra từng PR theo từng file chưa chắc bộc lộ cạnh còn lại đã tồn tại từ trước.
+Each individual change can look reasonable: `orders` checks stock, while `inventory` wants to store a reference to the order. However, when both modules own part of each other's contracts, every API change risks forcing edits on the other side. Reviewing a single PR file by file may not reveal the pre-existing reverse edge.
 
-**Cách phát hiện nhanh:** nếu thấy `A → B`, hãy tìm trong B xem có **bất kỳ** tham chiếu Java nào về A không. Chỉ cần một cạnh `B → A` là đủ tạo vòng hai module, bất kể tham chiếu đó nằm trong constructor, annotation, listener hay `implements`.
+**Quick detection rule:** whenever you see `A → B`, check B for **any** Java reference back to A. A single `B → A` edge is enough to create a two-module cycle, regardless of whether that reference sits in a constructor, annotation, listener, or `implements`.
 
-## 3. Phá cycle trực tiếp: chuyển đổi dữ liệu ở ranh giới
+## 3. Breaking a Direct Cycle: Translating Data at the Boundary
 
-Với ví dụ trên, `inventory` không nhất thiết phải biết **kiểu `orders.OrderReference`**. Nó chỉ cần một mã tham chiếu để liên kết nghiệp vụ giữ hàng. Module `inventory` có thể sở hữu input contract của chính mình:
+In the example above, `inventory` does not necessarily need to know **the `orders.OrderReference` type**. It only needs a reference identifier to link the reservation business flow. The `inventory` module can own its own input contract:
 
 ```java
 // inventory/ReservationRequest.java
@@ -145,38 +145,38 @@ package com.example.shop.inventory;
 public class InventoryReservation {
 
     public void reserve(ReservationRequest request) {
-        // Kiểm tra và ghi nhận giữ hàng trong inventory.
+        // Check and record reservation in inventory.
     }
 }
 ```
 
-Tại phía `orders`, chuyển `OrderReference` thành giá trị dành cho API của `inventory`:
+On the `orders` side, convert `OrderReference` into a value for `inventory`'s API:
 
 ```java
-// Ví dụ bên trong orders
+// Example inside orders
 var request = new com.example.shop.inventory.ReservationRequest(
         sku, quantity, orderReference.value());
 inventoryReservation.reserve(request);
 ```
 
-Giờ đây `orders` vẫn phụ thuộc `inventory`, nhưng `inventory` **không phải import kiểu từ `orders`** trong ví dụ. Đồ thị còn:
+Now `orders` still depends on `inventory`, yet `inventory` **no longer needs to import any type from `orders`** in the example. The graph becomes:
 
 ```mermaid
 flowchart LR
     O[orders] -->|"ReservationRequest, InventoryReservation"| I[inventory]
 ```
 
-Điều kiện quan trọng là **không còn tham chiếu ngược nào khác** trong `inventory`. Chỉ xóa một import sẽ không phá vòng nếu module đó vẫn nhận kiểu `orders` qua một method khác, annotation hoặc event listener.
+The crucial condition is that **no other reverse reference remains** inside `inventory`. Removing a single import will not break the cycle if the module still accepts an `orders` type through another method, annotation, or event listener.
 
-Cách sửa này giữ ranh giới rõ: `inventory` sở hữu hợp đồng yêu cầu giữ hàng, `orders` chuyển đổi giá trị tại nơi gọi. Không nhất thiết tạo một module `common` cho mọi kiểu dữ liệu; chỉ đưa hợp đồng vào module phù hợp với trách nhiệm nghiệp vụ.
+This fix keeps boundaries clear: `inventory` owns the reservation request contract, and `orders` translates values at the call site. There is no need to create a `common` module for every data type; assign contracts to the module matching domain responsibility.
 
-## 4. Cycle qua nhiều module: từng cặp một chiều nhưng cả chuỗi khép kín
+## 4. Multi-Module Cycles: One-Way Pairs Forming a Closed Loop
 
-Một vòng **ba module** có thể hình thành khi:
+A **three-module** cycle can arise when:
 
-- `checkout → shipping`: checkout cần báo giá giao hàng.
-- `shipping → notifications`: shipping dùng dịch vụ thông báo.
-- `notifications → checkout`: notifications nhận sự kiện có kiểu do checkout sở hữu.
+- `checkout → shipping`: checkout needs a shipping quote.
+- `shipping → notifications`: shipping uses the notification service.
+- `notifications → checkout`: notifications handles an event type owned by checkout.
 
 ```mermaid
 flowchart LR
@@ -185,9 +185,9 @@ flowchart LR
     N -->|"CheckoutCompleted"| C
 ```
 
-Không có cặp nào trong ba cặp trên bắt buộc phải có **hai cạnh ngược chiều trực tiếp**. Nhưng đi từ `checkout` theo mũi tên sẽ quay lại `checkout`, nên **toàn đồ thị có cycle**.
+None of the three pairs above has to contain **two directly opposing edges**. Yet following the arrows from `checkout` loops back to `checkout`, so **the overall graph contains a cycle**.
 
-### 4.1. Cạnh checkout → shipping
+### 4.1. Edge `checkout → shipping`
 
 ```java
 // shipping/ShippingQuote.java
@@ -221,9 +221,9 @@ public class CheckoutPlanner {
 }
 ```
 
-Constructor của `CheckoutPlanner` tạo **`checkout → shipping`**.
+`CheckoutPlanner`'s constructor creates **`checkout → shipping`**.
 
-### 4.2. Cạnh shipping → notifications
+### 4.2. Edge `shipping → notifications`
 
 ```java
 // notifications/DeliveryNoticeSender.java
@@ -254,9 +254,9 @@ public class ShippingDispatch {
 }
 ```
 
-Đây là **`shipping → notifications`**. Không có tham chiếu trực tiếp từ `notifications` ngược về `shipping` trong hai đoạn mã này.
+This is **`shipping → notifications`**. There is no direct reference from `notifications` back to `shipping` in these two snippets.
 
-### 4.3. Cạnh notifications → checkout
+### 4.3. Edge `notifications → checkout`
 
 ```java
 // checkout/CheckoutCompleted.java
@@ -278,18 +278,18 @@ public class CheckoutCompletedListener {
 
     @EventListener
     void on(CheckoutCompleted event) {
-        // Gửi thông báo xác nhận theo hợp đồng sự kiện.
+        // Send confirmation notification per event contract.
     }
 }
 ```
 
-Tham số `CheckoutCompleted` là kiểu thuộc `checkout`, vì vậy listener tạo **`notifications → checkout`**. Việc sự kiện thực tế được phát *từ* checkout *đến* notifications không đảo chiều cạnh **phụ thuộc mã nguồn**.
+The `CheckoutCompleted` parameter is a type belonging to `checkout`, so the listener creates **`notifications → checkout`**. The fact that the runtime event flows *from* checkout *to* notifications does not invert the **source-code dependency** edge.
 
-Ba lớp ở trên đóng thành vòng mà không cần một dependency injection cycle. Nếu chạy kiểm chứng kiến trúc, cần xét **toàn bộ module graph**, không chỉ các cặp `checkout/shipping`, `shipping/notifications` và `notifications/checkout` riêng rẽ.
+The three classes above close into a cycle without needing a dependency injection cycle. When running architectural verification, evaluate **the entire module graph**, not just the `checkout/shipping`, `shipping/notifications`, and `notifications/checkout` pairs separately.
 
-## 5. Vòng bốn module và nhiều vòng lồng nhau
+## 5. Four-Module Cycles and Multiple Overlapping Cycles
 
-Các vòng lớn có thể đi qua bốn module hoặc nhiều hơn:
+Larger cycles can pass through four or more modules:
 
 ```mermaid
 flowchart LR
@@ -299,9 +299,9 @@ flowchart LR
     D --> A
 ```
 
-Đường khép kín là `orders → inventory → pricing → customer-profile → orders`. Nếu chỉ tìm `A ↔ B` sẽ không phát hiện được.
+The closed path is `orders → inventory → pricing → customer-profile → orders`. Checking only `A ↔ B` will miss it.
 
-Một đồ thị khác còn có thể chứa **nhiều vòng**:
+Another graph can contain **multiple cycles**:
 
 ```mermaid
 flowchart LR
@@ -313,26 +313,26 @@ flowchart LR
     E[E] --> A
 ```
 
-Ở đây có `A → B → C → A` và `B → D → B`. Module `E` phụ thuộc vào A nhưng **không tự thuộc vòng**, vì chưa có đường đi quay lại E.
+Here both `A → B → C → A` and `B → D → B` exist. Module `E` depends on A yet **does not belong to a cycle itself**, because there is no path returning to E.
 
-Điểm cần phân biệt: **liên thông theo đường đi** không đủ để gọi là vòng; phải có đường đi **theo đúng chiều mũi tên** để trở về điểm xuất phát. Nếu sơ đồ chỉ có `E → A → B → C` và không có cạnh nào quay về E, E không thuộc cycle.
+Key distinction: **undirected connectivity** is not enough to form a cycle; there must be a path **following the arrow directions** back to the starting point. If the diagram only has `E → A → B → C` with no edge returning to E, E is not in a cycle.
 
-## 6. So sánh trực tiếp với cycle qua nhiều module
+## 6. Comparing Direct Cycles vs. Multi-Module Cycles
 
-| Tiêu chí | Cycle trực tiếp | Cycle qua nhiều module |
+| Criterion | Direct cycle | Multi-module cycle |
 | --- | --- | --- |
-| Vòng nhỏ nhất thường gặp | `A → B → A` | `A → B → C → A`, có thể dài hơn |
-| Cần có cặp phụ thuộc hai chiều không? | Có, giữa A và B | **Không** |
-| Cách nhận diện bằng mắt | Kiểm tra cạnh A → B và B → A | Lần theo cả đường đi có hướng |
-| Rủi ro review chỉ một class | Bỏ sót tham chiếu ngược trong module còn lại | Bỏ sót cạnh ở module thứ ba/thứ tư |
-| Cách phá | Loại ít nhất một hướng A → B hoặc B → A | Loại hoặc đổi hướng ít nhất một cạnh trên mọi đường vòng liên quan |
-| Kiểm chứng phù hợp | Kiểm tra toàn bộ application-module graph | Kiểm tra toàn bộ application-module graph |
+| Smallest common loop | `A → B → A` | `A → B → C → A`, can be longer |
+| Requires a bidirectional pair? | Yes, between A and B | **No** |
+| Visual identification | Check both `A → B` and `B → A` | Trace entire directed paths |
+| Single-class review risk | Missing the reverse reference in the other module | Missing edges in the third/fourth module |
+| How to break | Remove at least one direction `A → B` or `B → A` | Remove or reverse at least one edge on every involved cycle path |
+| Appropriate verification | Inspect full application-module graph | Inspect full application-module graph |
 
-Nói “loại một cạnh” ở đây là điều kiện trên đồ thị: phải bảo đảm **không còn đường vòng thay thế**. Với đồ thị có nhiều cycle, sửa một cạnh của cycle thứ nhất chưa chắc loại được cycle thứ hai.
+"Removing an edge" here is a graph-level condition: ensure **no alternative cycle path remains**. In a graph with multiple cycles, fixing one edge of the first cycle will not necessarily eliminate the second cycle.
 
-## 7. Khi nào một sơ đồ trông giống vòng nhưng thực ra không có?
+## 7. When Does a Diagram Look Like a Cycle When None Exists?
 
-### 7.1. Hai đường cùng đi đến một provider
+### 7.1. Two Paths Converging on One Provider
 
 ```mermaid
 flowchart LR
@@ -341,47 +341,47 @@ flowchart LR
     B --> C
 ```
 
-Có hai đường từ `checkout` tới `pricing`: trực tiếp và qua `shipping`. Nhưng **không có đường từ pricing quay về checkout hoặc shipping**, nên đây là một **DAG** (đồ thị có hướng không chu trình).
+There are two paths from `checkout` to `pricing`: directly and through `shipping`. Yet **there is no path from pricing back to checkout or shipping**, so this is a **DAG** (Directed Acyclic Graph).
 
-### 7.2. Thứ tự gọi runtime không phải cạnh tĩnh
+### 7.2. Runtime Call Return Order Is Not a Static Edge
 
-`checkout` gọi API của `shipping`; `shipping` trả kết quả. Dòng kết quả trả về **không phải** một cạnh `shipping → checkout`. Để có cạnh ngược, trong mã `shipping` phải xuất hiện tham chiếu tới một kiểu/thành viên của `checkout` (hoặc cơ chế dependency được bộ phân tích ghi nhận).
+`checkout` calls `shipping`'s API; `shipping` returns a result. The returned data flow **is not** an edge `shipping → checkout`. For a reverse edge to exist, `shipping`'s code must reference a type/member of `checkout` (or another dependency mechanism recognized by the analyzer).
 
-### 7.3. Một listener nhận event không chứng minh bên phát phụ thuộc bên nhận
+### 7.3. A Listener Receiving an Event Does Not Prove the Publisher Depends on the Receiver
 
-Nếu `notifications` có listener tham số `checkout.CheckoutCompleted`, đó là **`notifications → checkout`**. Không nên vẽ thêm `checkout → notifications` chỉ bởi sự kiện chạy theo hướng ấy. Hãy kiểm tra mã của `checkout` có thực sự dùng kiểu do `notifications` sở hữu hay không.
+If `notifications` has a listener taking `checkout.CheckoutCompleted`, that is **`notifications → checkout`**. Do not draw `checkout → notifications` simply because events travel in that direction. Check whether `checkout`'s code actually uses any type owned by `notifications`.
 
-### 7.4. Vòng bean khác vòng application module
+### 7.4. Bean Cycles Differ from Application-Module Cycles
 
-Hai bean `AService` và `BService` nằm **cùng module** và inject lẫn nhau có thể gây lỗi Spring wiring, nhưng không tự tạo **vòng giữa hai application module**. Ngược lại, vòng Java `checkout → shipping → notifications → checkout` có thể xuất hiện chỉ từ interface và tham số event mà Spring context vẫn khởi tạo được trong một tình huống cụ thể.
+Two beans `AService` and `BService` in **the same module** injecting each other can break Spring wiring, yet do not create **a cycle between two application modules**. Conversely, a Java cycle `checkout → shipping → notifications → checkout` can arise solely from interfaces and event parameters while a Spring context still initializes in a specific setup.
 
-Phải dùng **`ApplicationModules.verify()`** cho kiến trúc module; dùng **Spring context test** để kiểm tra wiring bean, và test hành vi để kiểm tra đệ quy, sự kiện hoặc giao dịch runtime.
+Use **`ApplicationModules.verify()`** for module architecture; use **Spring context tests** to verify bean wiring, and behavioral tests to verify recursion, events, or runtime transactions.
 
-## 8. Cách phát hiện cycle từ đồ thị có hướng
+## 8. How to Detect Cycles from a Directed Graph
 
-Có hai cách tư duy hữu ích bên cạnh công cụ có sẵn:
+Two mental models are useful alongside built-in tools:
 
-### 8.1. Duyệt đường đi và phát hiện điểm quay lại
+### 8.1. Path Traversal and Back-Edge Detection
 
-Từ module A, đi theo những cạnh `A → B`, `B → C`, ... Nếu gặp lại module đang nằm trên **đường duyệt hiện tại** thì có một cycle.
+Starting from module A, follow edges `A → B`, `B → C`, ... If you revisit a module already on **the current traversal path**, a cycle exists.
 
-Mô hình thuật toán DFS thường dùng ba trạng thái:
+The DFS algorithm model typically uses three states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **Chưa thăm** | Module chưa được duyệt |
-| **Đang duyệt** | Module nằm trên ngăn xếp DFS hiện tại |
-| **Đã hoàn tất** | Đã duyệt xong các cạnh đi ra từ module |
+| **Unvisited** | Module has not been explored yet |
+| **Visiting** | Module is currently on the active DFS stack |
+| **Completed** | All outgoing edges from the module have been explored |
 
-Nếu DFS đi tới một module **đang duyệt**, đó là một *back edge* và xác nhận vòng. Ví dụ, khi đường đang duyệt là `checkout → shipping → notifications` và thấy `notifications → checkout`, `checkout` vẫn đang trên ngăn xếp: cycle được tìm thấy.
+If DFS reaches a module in the **Visiting** state, that is a *back edge* confirming a cycle. For example, when the active path is `checkout → shipping → notifications` and we see `notifications → checkout`, `checkout` is still on the stack: a cycle is found.
 
-**Lưu ý:** chỉ gặp lại một module đã từng thăm *ở nhánh khác* chưa đủ để kết luận có cycle. Cần phân biệt trạng thái “đang duyệt” với “đã hoàn tất”.
+**Note:** encountering an already-visited module *from another branch* is not enough to conclude a cycle. You must distinguish the "Visiting" state from "Completed".
 
-### 8.2. Thành phần liên thông mạnh (SCC)
+### 8.2. Strongly Connected Components (SCC)
 
-Một **strongly connected component** là nhóm module trong đó mỗi module đều có đường đi tới mọi module khác trong cùng nhóm. Nếu một SCC có từ **hai module** trở lên, chắc chắn có ít nhất một cycle giữa chúng.
+A **strongly connected component** is a group of modules in which every module can reach every other module in the same group. If an SCC contains **two or more** modules, at least one cycle definitely exists among them.
 
-Trong ví dụ:
+In the example:
 
 ```text
 A -> B -> C -> A
@@ -389,19 +389,19 @@ B -> D -> B
 E -> A
 ```
 
-Nhóm `{A, B, C, D}` thuộc cùng một SCC vì chúng đều có thể tới nhau theo các đường có hướng; `E` không thuộc nhóm đó vì chưa có đường từ A/B/C/D quay lại E. Nhìn theo SCC giúp nhận diện **cụm module bị ghép vòng**, không chỉ một đường vòng đơn lẻ.
+The set `{A, B, C, D}` forms one SCC because they can all reach one another along directed paths; `E` does not belong to that group because no path leads from A/B/C/D back to E. Viewing SCCs identifies **clusters of mutually coupled modules**, not just a single loop.
 
-Với công việc Spring Modulith, **không cần tự cài DFS/Tarjan chỉ để kiểm chứng mặc định**. `ApplicationModules.verify()` đã có nhiệm vụ kiểm tra chu trình của module graph; kiến thức DFS/SCC chủ yếu giúp đọc thông báo và hoạch định refactor chính xác.
+In Spring Modulith work, **there is no need to implement DFS/Tarjan manually just for standard verification**. `ApplicationModules.verify()` already checks the module graph for cycles; understanding DFS/SCC mainly helps read failure reports and plan refactorings accurately.
 
-## 9. Phá vòng nhiều module mà không tạo vòng khác
+## 9. Breaking Multi-Module Cycles Without Creating Another Cycle
 
-Quay lại ba module:
+Returning to the three modules:
 
 ```text
 checkout -> shipping -> notifications -> checkout
 ```
 
-Một lựa chọn là để `shipping` **không gọi trực tiếp API của notifications**. Thay vào đó, `shipping` phát sự kiện do chính nó sở hữu; `notifications` lắng nghe sự kiện đó:
+One option is for `shipping` **not to call `notifications`'s API directly**. Instead, `shipping` publishes an event it owns itself, and `notifications` listens for that event:
 
 ```java
 // shipping/ShipmentDispatched.java
@@ -443,14 +443,14 @@ public class ShipmentDispatchedListener {
 
     @EventListener
     void on(ShipmentDispatched event) {
-        // Thông báo về lô hàng đã gửi.
+        // Notify about dispatched shipment.
     }
 }
 ```
 
-Sau thay đổi này, **shipping không cần phụ thuộc notifications** để thông báo lô hàng. `notifications` tham chiếu kiểu sự kiện của `shipping`; hướng Java mới là **`notifications → shipping`**.
+After this change, **shipping no longer depends on notifications** to send shipment notices. `notifications` references `shipping`'s event type; the new Java direction is **`notifications → shipping`**.
 
-Giả sử `notifications` vẫn nhận `checkout.CheckoutCompleted`, đồ thị còn:
+Assuming `notifications` still consumes `checkout.CheckoutCompleted`, the graph becomes:
 
 ```mermaid
 flowchart LR
@@ -459,29 +459,29 @@ flowchart LR
     N -->|"CheckoutCompleted"| C
 ```
 
-Không có đường đi có hướng quay lại `notifications`, nên **không còn cycle trong đồ thị minh họa**. Quan trọng là đã loại bỏ thực sự việc `shipping` dùng `notifications.DeliveryNoticeSender`; nếu code cũ còn tồn tại, cạnh `shipping → notifications` vẫn tồn tại và vòng chưa biến mất.
+No directed path leads back to `notifications`, so **no cycle remains in the illustrated graph**. Crucially, `shipping`'s usage of `notifications.DeliveryNoticeSender` was truly removed; if old code remains, the `shipping → notifications` edge stays and the cycle has not vanished.
 
-**Đánh đổi:** sử dụng sự kiện thay đổi cách phối hợp ở runtime; nơi phát có thể không còn nhận kết quả gửi thông báo ngay tại lệnh gọi. Cần thiết kế thời điểm xử lý, lỗi listener, idempotency, retry, transaction và đảm bảo delivery theo yêu cầu nghiệp vụ. Không nên biến mọi lời gọi đồng bộ thành sự kiện chỉ để test kiến trúc màu xanh.
+**Trade-off:** using events alters runtime coordination; the publisher may no longer receive notification outcomes synchronously at the call site. Design timing, listener error handling, idempotency, retries, transactions, and delivery guarantees according to business requirements. Do not convert every synchronous call into an event just to get a green architecture test.
 
-## 10. Các hướng sửa khác ngoài sự kiện
+## 10. Non-Event Resolution Strategies
 
-| Cách sửa | Ví dụ | Khi phù hợp |
+| Strategy | Example | When appropriate |
 | --- | --- | --- |
-| **Đưa hợp đồng về đúng chủ sở hữu** | `inventory` tự định nghĩa `ReservationRequest` thay vì nhận `orders.OrderReference` | B chỉ cần dữ liệu đầu vào, không cần biết model A |
-| **Chuyển đổi DTO tại ranh giới** | A chuyển `OrderReference` thành `String externalReference` hoặc DTO của B | Muốn tránh đưa internal domain type qua ranh giới |
-| **Đảo hướng qua interface công khai** | B công bố extension point, A implement B's interface | B cần cơ chế mở rộng nhưng không cần import class cụ thể của A |
-| **Sự kiện do nơi phát sở hữu** | `shipping.ShipmentDispatched`, `notifications` lắng nghe | Hợp đồng bất đồng bộ thích hợp với nghiệp vụ |
-| **Tách module có trách nhiệm đúng** | Đưa chính sách xác thực khách hàng về module `identity` | Hai module bị vòng vì phân quyền sở hữu khái niệm không đúng |
+| **Return contract to proper owner** | `inventory` defines `ReservationRequest` instead of taking `orders.OrderReference` | B only needs input data, not A's domain model |
+| **Translate DTOs at boundary** | A converts `OrderReference` into `String externalReference` or B's DTO | Want to avoid sending internal domain types across boundaries |
+| **Invert via public interface** | B exposes an extension point, A implements B's interface | B needs extensibility without importing A's concrete classes |
+| **Publisher-owned events** | `shipping.ShipmentDispatched`, listened to by `notifications` | Asynchronous contracts fit business semantics |
+| **Split module with proper ownership** | Move customer verification policy to an `identity` module | Two modules cycle due to misplaced concept ownership |
 
-Các kỹ thuật đều nhằm **thay đổi cạnh phụ thuộc thực tế**, không phải giấu cạnh:
+All techniques aim to **change actual dependency edges**, not hide edges:
 
-- Đổi một `import` thành `Class.forName("...")` có thể che phụ thuộc kiểu khỏi phân tích tĩnh nhưng vẫn giữ ghép nối runtime.
-- Đưa tất cả DTO vào `common` mà không có ranh giới sở hữu chỉ khiến `common` trở thành điểm ghép nối tập trung.
-- Chuyển sang DI qua interface **không tự làm mất cạnh** nếu interface vẫn thuộc module mà bên dùng đã phụ thuộc. Cần xem **module sở hữu interface**.
+- Replacing an `import` with `Class.forName("...")` hides type dependencies from static analysis while keeping runtime coupling.
+- Dumping all DTOs into `common` without ownership boundaries turns `common` into a centralized coupling magnet.
+- Switching to DI via an interface **does not eliminate the edge** if the interface still belongs to the module the caller already depended on. Check **which module owns the interface**.
 
-## 11. Kiểm chứng cycle bằng `ApplicationModules.verify()`
+## 11. Verifying Cycles with `ApplicationModules.verify()`
 
-Một bài JUnit test có thể thực thi kiểm chứng kiến trúc Spring Modulith:
+A JUnit test can execute Spring Modulith architectural verification:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -499,19 +499,19 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` xây dựng mô hình những application module dựa trên cấu trúc ứng dụng và cấu hình nhận diện module. `verify()` kiểm tra các quy tắc kiến trúc được áp dụng, bao gồm:
+`ApplicationModules.of(ShopApplication.class)` builds the application module model from the application structure and module detection configuration. `verify()` checks applicable architectural rules, including:
 
-1. **Không có cycle** giữa các application module.
-2. **Không truy cập phần nội bộ** của module khác ngoài API được công bố.
-3. **Tuân thủ `allowedDependencies`** nếu module có khai báo giới hạn phụ thuộc.
+1. **No cycles** between application modules.
+2. **No accessing internals** of other modules outside published APIs.
+3. **Adherence to `allowedDependencies`** if modules declare dependency restrictions.
 
-Với vòng `orders → inventory → orders` hoặc `checkout → shipping → notifications → checkout`, kỳ vọng bài test **thất bại** khi các quan hệ đó được bộ phân tích nhận diện. Đây là kiểm chứng **cấu trúc**, nên không cần thực hiện một đường đi nghiệp vụ đủ dài để vòng chạy thật.
+With an `orders → inventory → orders` or `checkout → shipping → notifications → checkout` cycle, expect the test to **fail** when those relationships are recognized by the analyzer. Because this is a **structural** check, there is no need to execute a long business flow for the cycle to manifest at runtime.
 
-Khi `verify()` thất bại, hãy **đọc thông báo vi phạm và chuỗi cạnh cụ thể**. Một lần chạy có thể báo cả chu trình lẫn truy cập package nội bộ hoặc vi phạm `allowedDependencies`. Không dựa vào thông báo giả định về tên exception hay định dạng lỗi: cách trình bày có thể thay đổi giữa các phiên bản.
+When `verify()` fails, **read the violation message and exact edge chain**. A single run can report cycles alongside internal package accesses or `allowedDependencies` violations. Do not rely on assumed exception names or formatting details: presentation can vary across versions.
 
-### 11.1. Ví dụ ràng buộc phụ thuộc được phép
+### 11.1. Example of Allowed-Dependencies Constraints
 
-Nếu `checkout` chỉ được dùng API `shipping`, có thể khai báo trong package gốc của nó:
+If `checkout` may only use `shipping`'s API, declare it in its root package:
 
 ```java
 // checkout/package-info.java
@@ -521,19 +521,19 @@ Nếu `checkout` chỉ được dùng API `shipping`, có thể khai báo trong 
 package com.example.shop.checkout;
 ```
 
-`allowedDependencies = "shipping"` là **chính sách cho phép**, không tự tạo cạnh checkout → shipping. Cạnh thực tế xuất hiện khi mã `checkout` dùng `ShippingQuote` hoặc kiểu khác của shipping. Quan trọng hơn, **dù từng cạnh trong một vòng đều được liệt kê là được phép, vòng vẫn vi phạm quy tắc không chu trình**.
+`allowedDependencies = "shipping"` is an **allow policy**, not a generator of a `checkout → shipping` edge. The actual edge appears when `checkout` code uses `ShippingQuote` or another type from shipping. More importantly, **even if every edge in a cycle is listed as allowed, the cycle still violates the acyclicity rule**.
 
-Nếu cần giới hạn phần API B, hãy sử dụng `@NamedInterface` trên package B muốn công bố và khai báo theo cú pháp `shipping::tenInterface`. Việc công bố named interface giúp kiểm soát bề mặt API, nhưng không tự xóa một vòng đang tồn tại.
+If you need to restrict B's API surface, use `@NamedInterface` on the package B wishes to expose and declare `shipping::interfaceName`. Exposing a named interface controls API surface area, yet does not automatically break an existing cycle.
 
-### 11.2. Những trường hợp nên kiểm tra thêm
+### 11.2. Additional Cases to Check
 
-Các phụ thuộc được nhận diện dựa trên kiểu/bytecode Java, nhưng **reflection**, cấu hình theo chuỗi, tên bean, SQL hoặc tên topic có thể tạo ghép nối runtime mà bộ phân tích không suy ra đầy đủ. Nếu một test `verify()` PASS, điều đó có nghĩa **các quy tắc đã chạy không phát hiện vi phạm trong phạm vi phân tích**, không phải mọi luồng tích hợp đều không có vòng vận hành.
+Recognized dependencies are based on Java types/bytecode, whereas **reflection**, string-based configuration, bean names, SQL, or topic names can create runtime coupling not fully deduced by the analyzer. If a `verify()` test passes, it means **the executed rules found no violations within their analysis scope**, not that every integration flow is free of operational loops.
 
-Đồng thời, không nên coi lời gọi event bất đồng bộ là một kiểu phụ thuộc “vô hình”. Listener có tham số kiểu sự kiện của module khác vẫn tạo tham chiếu Java rõ ràng và có thể đóng một cycle.
+At the same time, never treat asynchronous event publication as an "invisible" dependency. A listener with a parameter of another module's event type still creates an explicit Java reference and can close a cycle.
 
-## 12. `@ApplicationModuleTest` kiểm tra điều gì khác?
+## 12. What Else Does `@ApplicationModuleTest` Check?
 
-`@ApplicationModuleTest` giúp bootstrap Spring context với phạm vi module để xác minh bean wiring và hành vi. Ví dụ với `checkout` sau khi đã phá vòng:
+`@ApplicationModuleTest` bootstraps a module-scoped Spring context to verify bean wiring and behavior. Example for `checkout` after breaking the cycle:
 
 ```java
 // src/test/java/com/example/shop/checkout/CheckoutModuleTests.java
@@ -549,24 +549,24 @@ class CheckoutModuleTests {
 
     @Test
     void startsWithDirectModuleDependencies() {
-        // Bổ sung assertions cho nghiệp vụ checkout và Spring wiring.
+        // Add assertions for checkout business logic and Spring wiring.
     }
 }
 ```
 
-Thông thường, `STANDALONE` tập trung vào module test, `DIRECT_DEPENDENCIES` thêm các phụ thuộc trực tiếp, còn `ALL_DEPENDENCIES` bao gồm phụ thuộc bắc cầu theo mô hình module. Chúng phục vụ **kiểm thử tích hợp có phạm vi**, không thay thế `ApplicationModules.verify()` trong việc chứng minh không có cycle.
+Typically, `STANDALONE` focuses on the tested module, `DIRECT_DEPENDENCIES` adds direct dependencies, and `ALL_DEPENDENCIES` includes transitive dependencies per the module model. They serve **scoped integration testing**, and do not replace `ApplicationModules.verify()` for proving acyclicity.
 
-Ba điểm cần phân biệt:
+Three things to distinguish:
 
-- **Test context khởi tạo được** chưa chứng minh mọi cạnh kiến trúc hợp lệ. Một số vòng kiểu Java không tạo bean cycle.
-- **Architecture test PASS** chưa chứng minh listener thực sự nhận sự kiện, bean cấu hình đúng hoặc repository lưu dữ liệu như kỳ vọng.
-- **Test với `ALL_DEPENDENCIES`** không phải “cách khắc phục” module cycle; nếu cần quá nhiều module để test một chức năng nhỏ, đó có thể là tín hiệu cần xem lại ranh giới.
+- **A test context booting cleanly** does not prove all architectural edges are valid. Some Java type cycles do not create bean cycles.
+- **Architecture tests passing** does not prove listeners actually receive events, beans are wired properly, or repositories persist data as expected.
+- **Testing with `ALL_DEPENDENCIES`** is not a "fix" for a module cycle; needing too many modules to test a small feature may signal boundaries need review.
 
-Khi chuyển từ lời gọi đồng bộ sang sự kiện để phá vòng, nên thêm integration test cho việc phát/nhận sự kiện, thời điểm transaction, lỗi listener và xử lý trùng lặp. Nếu các module tương tác qua database, cần test repository, migration và quyền sở hữu dữ liệu; vòng ghép nối qua SQL/chia sẻ schema không nhất thiết hiển thị trong đồ thị kiểu Java.
+When shifting from synchronous calls to events to break a cycle, add integration tests covering event publication/consumption, transaction timing, listener errors, and duplicate handling. If modules interact via a database, test repositories, migrations, and data ownership; coupling cycles through SQL/shared schemas do not necessarily appear in the Java type graph.
 
-## 13. Quality gate CI: chặn vòng trực tiếp lẫn vòng nhiều module
+## 13. CI Quality Gates: Blocking Both Direct and Multi-Module Cycles
 
-Một pipeline đơn giản có thể dùng JUnit architecture test như quality gate:
+A simple pipeline can use JUnit architecture tests as a quality gate:
 
 ```text
 Pull request
@@ -576,59 +576,59 @@ Compile source/test classes
     |
     v
 ModularityTests -> ApplicationModules.verify()
-    |-- cycle 2 module?
-    |-- cycle 3+ module?
-    |-- truy cập internal API?
-    '-- sai allowedDependencies?
+    |-- 2-module cycle?
+    |-- 3+-module cycle?
+    |-- internal API access?
+    '-- wrong allowedDependencies?
     |
     v
-Unit test -> @ApplicationModuleTest -> integration test liên quan
+Unit tests -> @ApplicationModuleTest -> relevant integration tests
     |
     v
-Merge khi tất cả bước bắt buộc đều PASS
+Merge when all required steps PASS
 ```
 
-Điều kiện để gate có giá trị: job phải chạy test thật, không bị bỏ qua qua cấu hình như `skipTests` hoặc filter chỉ chạy một phần suite. Khi một developer thêm một import nhỏ tạo cạnh cuối cùng `C → A` và khép vòng `A → B → C → A`, test kiến trúc phải chạy trong PR đó để phát hiện sớm.
+For the gate to be meaningful, jobs must actually run the tests rather than skipping them via `skipTests` or partial suite filters. When a developer adds one small import forming the final `C → A` edge and closing `A → B → C → A`, the architecture test must run on that PR to catch it early.
 
-Với ví dụ ba module ở phần 4, một ca kiểm thử có mục đích rõ:
+For the three-module example in Section 4, a clear set of test expectations:
 
-| Trạng thái code | Các cạnh chính | Kỳ vọng kiểm chứng cycle |
+| Code state | Key edges | Cycle verification expectation |
 | --- | --- | --- |
-| Ban đầu | `checkout → shipping → notifications → checkout` | **FAIL** |
-| Chỉ xóa `@EventListener`, vẫn giữ tham số `CheckoutCompleted` ở class notifications | `notifications → checkout` còn | **Vẫn có thể FAIL** |
-| Loại hết tham chiếu `shipping → notifications`, chuyển sang sự kiện `shipping.ShipmentDispatched` | `checkout → shipping`; `notifications → shipping` và `notifications → checkout` | **Không có vòng trong phần đồ thị minh họa** |
-| Thêm lại `shipping → notifications` ở một cấu hình khác | Đường vòng được tái lập | **FAIL** |
+| Initial | `checkout → shipping → notifications → checkout` | **FAIL** |
+| Removing `@EventListener` only while keeping `CheckoutCompleted` parameter in notifications | `notifications → checkout` remains | **May still FAIL** |
+| Removing all `shipping → notifications` references, switching to `shipping.ShipmentDispatched` event | `checkout → shipping`; `notifications → shipping` and `notifications → checkout` | **No cycle in the illustrated subgraph** |
+| Re-adding `shipping → notifications` in another configuration | Cycle loop is re-established | **FAIL** |
 
-Lưu ý: kỳ vọng PASS/FAIL này xét **riêng vòng được minh họa**. Dự án thật có thể có vi phạm kiến trúc khác; không thể bảo đảm toàn bộ `verify()` PASS chỉ bằng việc loại một cycle.
+Note: these PASS/FAIL expectations apply **specifically to the illustrated cycle**. A real project may have other architectural violations; removing one cycle alone cannot guarantee the entire `verify()` run passes.
 
-## 14. Quy trình điều tra khi báo lỗi cycle
+## 14. Investigation Workflow When a Cycle Is Reported
 
-Khi một thay đổi làm test architecture thất bại:
+When a change causes the architecture test to fail:
 
-1. **Ghi lại đường cycle đầy đủ**, ví dụ `checkout → shipping → notifications → checkout`. Đừng dừng ở hai module đầu tiên.
-2. **Tìm nguồn tạo từng cạnh**: class, field, tham số, kiểu trả về, annotation có `SomeType.class`, `implements`, static call hoặc event listener.
-3. **Phân loại vòng**: hai module trực tiếp, ba module, hay nhiều vòng giao nhau. Nếu có nhiều vòng, phải kiểm tra cả nhóm module liên quan.
-4. **Hỏi về quyền sở hữu hợp đồng**: ai sở hữu dữ liệu, sự kiện và interface? Có module nào đang tham chiếu chi tiết của module khác mà không cần thiết?
-5. **Chọn điểm cắt phù hợp với nghiệp vụ**: chuyển DTO tại ranh giới, đổi bên sở hữu kiểu, bỏ phụ thuộc ngược hoặc đổi mô hình cộng tác qua API/sự kiện.
-6. **Tìm mọi tham chiếu còn sót** trên cạnh muốn bỏ. Xóa một dòng import chưa đủ nếu class vẫn có tham chiếu khác.
-7. **Chạy lại `verify()`**, sau đó chạy unit/module/integration test ở các module chịu ảnh hưởng. Giữ architecture test trong CI để ngăn vòng trở lại.
+1. **Record the complete cycle path**, e.g., `checkout → shipping → notifications → checkout`. Do not stop at the first two modules.
+2. **Locate the source of each edge**: class, field, parameter, return type, annotation carrying `SomeType.class`, `implements`, static call, or event listener.
+3. **Classify the cycle**: direct two-module, three-module, or overlapping cycles. With multiple cycles, examine the entire cluster of involved modules.
+4. **Question contract ownership**: who owns the data, events, and interfaces? Is one module needlessly referencing another's details?
+5. **Choose a cut point aligned with business semantics**: translate DTOs at boundaries, move type ownership, remove backward dependencies, or adjust collaboration via APIs/events.
+6. **Find every remaining reference** along the edge being removed. Deleting one import line is insufficient if the class keeps other references.
+7. **Re-run `verify()`**, then run unit/module/integration tests in affected modules. Keep the architecture test in CI so the cycle cannot return.
 
-Không nhất thiết chọn cạnh dễ xóa nhất. Nên chọn cạnh **làm sai ranh giới trách nhiệm** nhất; như vậy kiến trúc sau khi phá vòng mới ổn định khi yêu cầu nghiệp vụ thay đổi.
+You do not necessarily pick the easiest edge to delete. Pick the edge that **most violates responsibility boundaries**; that way the post-fix architecture stays resilient as business requirements evolve.
 
-## 15. Bài tập phân biệt cycle trực tiếp và gián tiếp
+## 15. Exercises: Distinguishing Direct and Indirect Cycles
 
-### Bài 1 — Hai module
+### Exercise 1 — Two Modules
 
 ```text
 orders -> inventory
 inventory -> orders
 ```
 
-**Hỏi:** Có vòng không? Thuộc loại nào?
+**Question:** Is there a cycle? Which kind?
 
-**Đáp án:** Có, **cycle trực tiếp** `orders → inventory → orders`. Chỉ cần hai cạnh là đủ.
+**Answer:** Yes, a **direct cycle** `orders → inventory → orders`. Two edges suffice.
 
-### Bài 2 — Ba module không có cạnh hai chiều nào
+### Exercise 2 — Three Modules Without Any Bidirectional Pair
 
 ```text
 checkout -> shipping
@@ -636,11 +636,11 @@ shipping -> notifications
 notifications -> checkout
 ```
 
-**Hỏi:** Có vòng không, dù không cặp nào phụ thuộc trực tiếp hai chiều?
+**Question:** Is there a cycle even though no pair depends directly on each other back-and-forth?
 
-**Đáp án:** Có, **cycle qua ba module** `checkout → shipping → notifications → checkout`. Phải xét toàn đồ thị có hướng.
+**Answer:** Yes, a **three-module cycle** `checkout → shipping → notifications → checkout`. You must inspect the full directed graph.
 
-### Bài 3 — Có đường bắc cầu nhưng không có vòng
+### Exercise 3 — Transitive Path Without a Cycle
 
 ```text
 checkout -> shipping
@@ -648,11 +648,11 @@ checkout -> pricing
 shipping -> pricing
 ```
 
-**Hỏi:** Có cycle không?
+**Question:** Is there a cycle?
 
-**Đáp án:** Không. `pricing` không có đường phụ thuộc quay lại `checkout` hoặc `shipping`. Đó là một DAG.
+**Answer:** No. `pricing` has no dependency path leading back to `checkout` or `shipping`. It is a DAG.
 
-### Bài 4 — Nhiều vòng chung một module
+### Exercise 4 — Multiple Cycles Sharing One Module
 
 ```text
 A -> B
@@ -663,35 +663,35 @@ D -> B
 E -> A
 ```
 
-**Hỏi:** Có bao nhiêu đường vòng dễ nhận diện? E có thuộc vòng không?
+**Question:** How many obvious cycles exist? Is E part of a cycle?
 
-**Đáp án:** Có ít nhất hai cycle: `A → B → C → A` và `B → D → B`. E **không thuộc cycle** theo các cạnh đã cho vì không có đường quay từ A/B/C/D về E. Các module `A, B, C, D` tạo một cụm liên thông mạnh.
+**Answer:** There are at least two cycles: `A → B → C → A` and `B → D → B`. E **is not in a cycle** under the given edges because no path returns from A/B/C/D to E. Modules `A, B, C, D` form a strongly connected cluster.
 
-### Bài 5 — Đổi kiểu event có tác dụng gì?
+### Exercise 5 — What Effect Does Changing the Event Type Have?
 
-`checkout` gọi API `shipping`; `shipping` gọi `notifications.DeliveryNoticeSender`; `notifications` nhận `checkout.CheckoutCompleted`. Một developer thay lời gọi `shipping → notifications` bằng việc `shipping` phát sự kiện `shipping.ShipmentDispatched`, còn `notifications` lắng nghe kiểu sự kiện mới.
+`checkout` calls `shipping`'s API; `shipping` calls `notifications.DeliveryNoticeSender`; `notifications` handles `checkout.CheckoutCompleted`. A developer replaces the `shipping → notifications` call with `shipping` publishing `shipping.ShipmentDispatched` and `notifications` listening to the new event type.
 
-**Hỏi:** Sau khi xóa hết các tham chiếu cũ, cycle ban đầu còn không?
+**Question:** After removing all old references, does the original cycle remain?
 
-**Đáp án:** Không, với các cạnh được nêu. `checkout → shipping` và `notifications → checkout` cùng `notifications → shipping` không tạo đường khép kín. Nhưng cần kiểm thử việc phát/nhận sự kiện và các trường hợp lỗi runtime.
+**Answer:** No, given the stated edges. `checkout → shipping`, `notifications → checkout`, and `notifications → shipping` do not form a closed loop. Still, test event publishing/consumption and runtime failure modes.
 
-### Bài 6 — Giới hạn của test
+### Exercise 6 — Test Boundaries
 
-Hai Spring bean trong **cùng** module `orders` inject nhau. Không có cạnh mã Java giữa `orders` và application module khác.
+Two Spring beans inside the **same** `orders` module inject each other. There are no Java code edges between `orders` and any other application module.
 
-**Hỏi:** Đó có phải cycle giữa application module?
+**Question:** Is that a cycle between application modules?
 
-**Đáp án:** Không. Đây là vấn đề vòng bean nội bộ (có thể ảnh hưởng startup) chứ không phải dependency cycle giữa application module. Cần kiểm thử Spring context và sửa thiết kế bean riêng.
+**Answer:** No. That is an internal bean cycle issue (which may affect startup), not an inter-application-module dependency cycle. Test the Spring context and fix the bean design separately.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Cycle trực tiếp** là đường khép kín qua hai module, ví dụ `A → B → A`. **Cycle qua nhiều module** có ba hoặc nhiều module trên đường vòng, ví dụ `A → B → C → A`; nó có thể tồn tại dù không có cặp phụ thuộc trực tiếp hai chiều nào. Cả hai đều là vi phạm đối với quy tắc **không có chu trình** của mô hình application module Spring Modulith.
+A **direct cycle** is a closed loop through two modules, such as `A → B → A`. A **multi-module cycle** involves three or more modules along the loop, such as `A → B → C → A`; it can exist even with no bidirectional pair. Both violate the **acyclic** rule of the Spring Modulith application module model.
 
-Muốn phát hiện chính xác, hãy dùng **đồ thị có hướng của toàn ứng dụng**, không chỉ tìm cặp import lẫn nhau. Muốn sửa bền vững, hãy xác định module sở hữu hợp đồng, bỏ hoặc đổi hướng các tham chiếu sai, và chứng minh đường khép kín đã biến mất. Cuối cùng, giữ `ApplicationModules.verify()` trong CI và bổ sung `@ApplicationModuleTest` cùng kiểm thử sự kiện, cơ sở dữ liệu, tích hợp khi thay đổi cách các module cộng tác.
+To detect accurately, use **the directed graph of the entire application**, not merely pairwise import checks. To fix sustainably, identify which module owns the contract, remove or reverse misplaced references, and prove the closed loop is gone. Finally, keep `ApplicationModules.verify()` in CI and complement it with `@ApplicationModuleTest` alongside event, database, and integration tests whenever inter-module collaboration changes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [ArchUnit User Guide — Dependencies and Architecture Rules](https://www.archunit.org/userguide/html/000_Index.html)

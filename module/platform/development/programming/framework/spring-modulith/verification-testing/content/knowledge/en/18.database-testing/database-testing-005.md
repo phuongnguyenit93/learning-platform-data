@@ -1,72 +1,72 @@
-# Kiểm tra event sau khi lưu aggregate
+# Checking Events After Saving an Aggregate
 
-Một đơn hàng được lưu thành công, nhưng module thanh toán không nhận được sự kiện `OrderPlaced`. Ở một tình huống khác, test ghi nhận sự kiện `StockReserved` đã được publish, nhưng transaction lưu phiếu giữ hàng sau đó rollback. Nếu chỉ assert “có event” ngay sau `repository.save(...)`, nhóm phát triển có thể kết luận sai rằng **dữ liệu đã commit và tất cả consumer đã xử lý xong**.
+An order is saved successfully, yet the billing module never receives the `OrderPlaced` event. In another scenario, a test records that `StockReserved` was published, yet the reservation transaction subsequently rolls back. If a team only asserts “an event exists” right after `repository.save(...)`, it may falsely conclude that **the data committed and all consumers finished processing**.
 
-Trong ứng dụng Spring Modulith, có ít nhất ba thời điểm cần phân biệt:
+In a Spring Modulith application, at least three distinct moments must be separated:
 
-1. **Aggregate ghi nhận một domain event** khi hành vi nghiệp vụ xảy ra.
-2. **Spring Data công bố event** khi repository thực hiện một thao tác hỗ trợ phát domain events, điển hình là `save(...)`.
-3. **Transactional listener xử lý event** theo pha transaction, ví dụ sau khi transaction của producer commit thành công.
+1. **The aggregate records a domain event** when a domain behavior occurs.
+2. **Spring Data publishes the event** when the repository executes a domain-event-publishing operation, typically `save(...)`.
+3. **A transactional listener processes the event** at a specific transaction phase, such as after the producer's transaction commits successfully.
 
-Ba thời điểm này liên quan nhưng **không đồng nhất**. Phát sự kiện trong transaction không tự làm sự kiện “được commit”; lưu aggregate không tự bảo đảm event đã được xử lý; listener thất bại sau commit không thể khiến mọi thay đổi ở producer tự rollback.
+These three moments are related but **not identical**. Publishing an event inside a transaction does not make the event “committed”; saving an aggregate does not guarantee the event was handled; a listener failing after commit cannot automatically roll back changes already committed by the producer.
 
-Bài **“Kiểm tra event sau khi lưu aggregate”** thuộc chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Ta sẽ thiết kế một module Inventory lưu aggregate và phát `StockReserved`, kiểm thử publication bằng `@ApplicationModuleTest` và `PublishedEvents`, kiểm tra rollback/commit với PostgreSQL, rồi mở rộng sang event listener, event publication registry, idempotency, kiểm chứng dependency qua `ApplicationModules.verify()` và quality gate trong CI.
+The lesson **“Checking Events After Saving an Aggregate”** belongs to the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will design an Inventory module that persists an aggregate and emits `StockReserved`, verify publication with `@ApplicationModuleTest` and `PublishedEvents`, test rollback/commit against PostgreSQL, and extend to event listeners, the event publication registry, idempotency, dependency verification via `ApplicationModules.verify()`, and CI quality gates.
 
-> **Nguyên tắc:** Phải hỏi rõ bài test đang chứng minh **aggregate đã thay đổi**, **event đã được publish**, **transaction đã commit**, hay **consumer đã hoàn thành tác dụng phụ**. Mỗi kết luận cần bằng chứng riêng.
+> **Principle:** Ask clearly whether the test is proving **the aggregate changed**, **the event was published**, **the transaction committed**, or **the consumer completed its side effect**. Each claim requires its own evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích domain event là gì và vì sao aggregate ghi nhận event thay vì gọi trực tiếp module consumer.
-2. Dùng `AbstractAggregateRoot`, hoặc `@DomainEvents`/`@AfterDomainEventPublication`, để công bố sự kiện khi Spring Data repository lưu aggregate.
-3. Phân biệt `repository.save()`, `EntityManager.flush()`, **commit** và listener `AFTER_COMMIT`.
-4. Viết `@ApplicationModuleTest` kiểm tra kiểu, số lượng và payload sự kiện bằng `PublishedEvents`.
-5. Thiết kế bài test rollback chứng minh **không có side effect sau commit** khi transaction thất bại.
-6. Kiểm tra trạng thái database sau lưu aggregate, cả khi thành công lẫn khi lỗi hoặc request trùng.
-7. Giới hạn tham chiếu sự kiện xuyên module bằng `@NamedInterface`, `allowedDependencies` và `ApplicationModules.verify()`.
-8. Kiểm tra consumer bất đồng bộ, phát lại, xử lý lặp và quality gate CI.
+1. Explain what a domain event is and why aggregates record events rather than calling consumer modules directly.
+2. Use `AbstractAggregateRoot`, or `@DomainEvents`/`@AfterDomainEventPublication`, to publish events when a Spring Data repository saves an aggregate.
+3. Distinguish `repository.save()`, `EntityManager.flush()`, **commit**, and `AFTER_COMMIT` listeners.
+4. Write `@ApplicationModuleTest` tests asserting event types, counts, and payloads via `PublishedEvents`.
+5. Design rollback tests proving **no post-commit side effects** occur when a transaction fails.
+6. Verify database state after saving an aggregate, both on success and on errors or duplicate requests.
+7. Restrict cross-module event references via `@NamedInterface`, `allowedDependencies`, and `ApplicationModules.verify()`.
+8. Test asynchronous consumers, replay, duplicate delivery handling, and CI quality gates.
 
-## 2. Domain event thuộc về quyết định nghiệp vụ
+## 2. Domain Events Belong to Business Decisions
 
-Một **domain event** diễn tả một sự thật nghiệp vụ đã xảy ra trong mô hình: `StockReserved`, `OrderPlaced`, `PaymentCaptured`, `SeatHoldExpired`. Nó không nên là bản ghi toàn bộ entity JPA, cũng không nên là mệnh lệnh kỹ thuật kiểu `CallPaymentServiceNow`.
+A **domain event** expresses a domain fact that happened in the model: `StockReserved`, `OrderPlaced`, `PaymentCaptured`, `SeatHoldExpired`. It should neither serialize an entire JPA entity nor act as a technical imperative like `CallPaymentServiceNow`.
 
-Ví dụ Inventory có hai hành vi:
+For instance, Inventory has two actions:
 
-- `reserve(sku, quantity)`: cố giữ một lượng hàng theo chính sách tồn kho.
-- `release(reservationId)`: nhả một phiếu giữ khi được phép.
+- `reserve(sku, quantity)`: attempts to hold stock per inventory policy.
+- `release(reservationId)`: releases a hold when permitted.
 
-Nếu `reserve` thành công, aggregate `StockReservation` có thể ghi nhận `StockReserved`. Event này giúp module `fulfillment` lên kế hoạch chuẩn bị hàng **mà Inventory không cần import listener hoặc repository của Fulfillment**.
+If `reserve` succeeds, the `StockReservation` aggregate can record `StockReserved`. This event lets the `fulfillment` module schedule picking **without Inventory importing Fulfillment's listeners or repositories**.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `StockReservation` aggregate | Ghi nhận trạng thái nghiệp vụ và domain event của quyết định vừa xảy ra |
-| `InventoryReservations` API | Cấp cho caller quyền yêu cầu giữ hàng qua hợp đồng công khai |
-| `StockReservationRepository` | Lưu aggregate thuộc Inventory |
-| Spring Data event publication | Lấy event đã đăng ký từ aggregate và publish khi gọi repository method phù hợp |
-| Transaction manager | Commit hoặc rollback những thay đổi database thuộc transaction |
-| `StockReserved` consumer | Phản ứng theo hợp đồng sau thời điểm/pha transaction đã chọn |
+| `StockReservation` aggregate | Records domain state and domain events of the decision just made |
+| `InventoryReservations` API | Allows callers to request stock holds through a public contract |
+| `StockReservationRepository` | Persists Inventory's aggregates |
+| Spring Data event publication | Collects registered events from the aggregate and publishes them on supported repository calls |
+| Transaction manager | Commits or rolls back database changes belonging to the transaction |
+| `StockReserved` consumer | Reacts per contract at the chosen transaction phase/timing |
 
-### 2.1. Event khác command và query
+### 2.1. Events Differ from Commands and Queries
 
-| Loại thông điệp | Ví dụ | Ý nghĩa |
+| Message kind | Example | Meaning |
 | --- | --- | --- |
-| **Command** | `ReserveStock("SKU-1", 2)` | Yêu cầu Inventory ra quyết định giữ hàng, có thể từ chối |
-| **Query** | `GetStockAvailability("SKU-1")` | Yêu cầu thông tin mà Inventory công bố |
-| **Domain event** | `StockReserved(reservationId, ...)` | Thông báo sự thật giữ hàng đã được chấp nhận theo ngữ nghĩa công bố |
+| **Command** | `ReserveStock("SKU-1", 2)` | Requests Inventory to decide on a hold; may be rejected |
+| **Query** | `GetStockAvailability("SKU-1")` | Requests information published by Inventory |
+| **Domain event** | `StockReserved(reservationId, ...)` | Announces the accepted reservation fact under published semantics |
 
-Một event tốt dùng **thì quá khứ** và có chủ sở hữu rõ. Không nên phát `StockReserved` nếu mới chỉ kiểm tra tồn khả dụng nhưng chưa quyết định giữ hàng. Ngược lại, cần xác định rõ “đã giữ” có nghĩa **aggregate đang ở trạng thái được chấp nhận trong transaction** hay **giao dịch đã commit bền vững**. Các consumer cần một hợp đồng nhất quán.
+A good event uses **past tense** and has a clear owner. Never emit `StockReserved` when you have only checked availability without deciding to reserve. Conversely, clarify whether “reserved” means **the aggregate reached an accepted in-transaction state** or **the transaction durably committed**. Consumers need consistent semantics.
 
-### 2.2. Không coi event là một entity được chia sẻ
+### 2.2. Do Not Treat an Event as a Shared Entity
 
-Tránh:
+Avoid:
 
 ```java
-// Phản mẫu: làm lộ domain/persistence model nội bộ.
+// Anti-pattern: exposes internal domain/persistence model.
 public record StockReserved(StockReservationJpaEntity entity) {}
 ```
 
-Thay bằng payload nhỏ có ý nghĩa:
+Replace with a small, meaningful payload:
 
 ```java
 package com.example.shop.inventory.events;
@@ -81,11 +81,11 @@ public record StockReserved(
 ) {}
 ```
 
-Như vậy consumer không cần hiểu ORM, lazy loading, transaction state hoặc internal entity của Inventory. Khi phát triển thêm schema event, cần xác định trường nào là một phần hợp đồng công khai và cách giữ tương thích với consumer cũ.
+That way consumers need not know about ORM, lazy loading, transaction state, or Inventory's internal entities. As event schemas evolve, define which fields form part of the public contract and how backward compatibility with older consumers is maintained.
 
-## 3. Đồ thị ứng dụng và luồng sự kiện
+## 3. Application Graph and Event Flow
 
-Ví dụ ứng dụng:
+Example application:
 
 ```text
 com.example.shop/
@@ -116,23 +116,23 @@ com.example.shop/
         └── PickingTaskRepository.java
 ```
 
-Ở mô hình này, `ordering` gọi lệnh của Inventory, còn `fulfillment` nghe event được Inventory công bố.
+In this model, `ordering` invokes Inventory's command, while `fulfillment` listens to events published by Inventory.
 
 ```mermaid
 flowchart LR
-    O["ordering"] -->|"gọi reserve"| A["inventory::reservations"]
+    O["ordering"] -->|"calls reserve"| A["inventory::reservations"]
     A --> I["Inventory internal<br/>aggregate + repository"]
-    I -->|"ghi nhận và publish"| E["inventory::events<br/>StockReserved"]
-    F["fulfillment listener"] -->|"import StockReserved"| E
+    I -->|"registers and publishes"| E["inventory::events<br/>StockReserved"]
+    F["fulfillment listener"] -->|"imports StockReserved"| E
 ```
 
-**Chú ý hướng mũi tên:** Lúc chạy, event được phát từ Inventory và đến Fulfillment. Nhưng về **dependency mã nguồn**, Fulfillment import kiểu `StockReserved` nên nó phụ thuộc `inventory::events`, không phải Inventory phụ thuộc `fulfillment.internal.StockReservedListener`.
+**Notice the arrow directions:** At runtime, events flow from Inventory to Fulfillment. Yet for **source-code dependencies**, Fulfillment imports `StockReserved`, so Fulfillment depends on `inventory::events`—not Inventory depending on `fulfillment.internal.StockReservedListener`.
 
-Đặt `StockReserved` tại package được công bố là hợp đồng, còn `StockReservation`, entity, repository và quy tắc locking ở bên trong Inventory. Một modular monolith có thể dùng chung một datasource vật lý nhưng vẫn cần giữ **quyền sở hữu logic của bảng và invariant**.
+Keep `StockReserved` in an exposed package as the contract, while `StockReservation`, entities, repositories, and locking rules stay inside Inventory. A modular monolith may share one physical datasource while still preserving **logical ownership of tables and invariants**.
 
-## 4. Vòng đời sự kiện khi lưu aggregate
+## 4. Event Lifecycle When Saving an Aggregate
 
-Xét một aggregate vừa đăng ký `StockReserved` và được lưu:
+Consider an aggregate that registers `StockReserved` and is saved:
 
 ```mermaid
 sequenceDiagram
@@ -142,41 +142,41 @@ sequenceDiagram
     participant R as Spring Data Repository
     participant DB as Database
     participant P as Event Publisher
-    participant L as Listener AFTER_COMMIT
+    participant L as AFTER_COMMIT Listener
     C->>I: reserve(command)
-    I->>DB: Giảm tồn có điều kiện
+    I->>DB: Conditional stock decrement
     I->>A: create(...), registerEvent(StockReserved)
     I->>R: save(aggregate)
-    R->>DB: Persist aggregate (theo JPA/flush)
-    R->>P: Publish domain event đã đăng ký
-    Note over P,L: Publish có thể xảy ra trước commit
-    I-->>C: Kết quả khi transaction hoàn tất
-    alt Transaction commit thành công
-        DB-->>L: Kích hoạt listener sau commit
-        L->>L: Xử lý theo hợp đồng
-    else Transaction rollback
-        Note over L: Listener AFTER_COMMIT không được kích hoạt bởi transaction này
+    R->>DB: Persist aggregate (per JPA/flush)
+    R->>P: Publish registered domain events
+    Note over P,L: Publication may happen before commit
+    I-->>C: Result once transaction finishes
+    alt Transaction commits successfully
+        DB-->>L: Trigger post-commit listener
+        L->>L: Handle per contract
+    else Transaction rolls back
+        Note over L: AFTER_COMMIT listener is not triggered by this transaction
     end
 ```
 
-Sơ đồ là **mô hình khái niệm**. Thời điểm JPA thực hiện SQL `INSERT` phụ thuộc flush strategy; trình tự callback của Spring Data và Spring transaction phụ thuộc cơ chế repository/listener thực tế. Điểm cần nhớ là **publish domain event tại `save` không phải bằng chứng database đã commit**, và `AFTER_COMMIT` được dùng để gắn phản ứng với kết quả commit thành công.
+This diagram is a **conceptual model**. When JPA issues SQL `INSERT` depends on flush strategy; exact Spring Data and Spring transaction callback ordering depends on the concrete repository/listener setup. The key lesson is that **publishing a domain event during `save` is not proof the database committed**, and `AFTER_COMMIT` ties reactions to a successful commit outcome.
 
-### 4.1. Bốn mốc kiểm tra
+### 4.1. Four Verification Checkpoints
 
-| Mốc | Có thể quan sát bằng | Chưa được phép kết luận |
+| Checkpoint | Observable via | Not yet proven |
 | --- | --- | --- |
-| Aggregate đã đăng ký event | Unit test aggregate hoặc kiểm tra event registration | Repository đã lưu hoặc event đã publish |
-| Repository đã publish event | `PublishedEvents` hoặc publisher spy | Transaction đã commit hoặc consumer đã xong |
-| Transaction đã commit | Truy vấn từ transaction/connection mới sau use case | Consumer bất đồng bộ chắc chắn thành công |
-| Consumer hoàn tất side effect | Bản ghi/trạng thái consumer, event integration test | Mọi consumer khác cũng đã hoàn tất |
+| Aggregate registered the event | Aggregate unit test or checking registration | Repository saved or event published |
+| Repository published the event | `PublishedEvents` or publisher spy | Transaction committed or consumer finished |
+| Transaction committed | Query from a fresh transaction/connection after use case | Async consumer succeeded |
+| Consumer completed side effect | Consumer DB rows/state, event integration test | Other consumers also succeeded |
 
-Thiết kế bộ test phải nhắm đúng mốc. Một assertion `PublishedEvents` có event ngay sau `save` chỉ là bằng chứng **publication**, không tự xác minh **transactional durability** hoặc **delivery tới hệ thống ngoài**.
+Design tests to target the exact checkpoint. An assertion on `PublishedEvents` right after `save` proves **publication** only—it does not verify **transactional durability** or **delivery to external systems**.
 
-## 5. Hai cách Spring Data hỗ trợ domain events
+## 5. Two Ways Spring Data Supports Domain Events
 
-Spring Data có cơ chế lấy các domain event từ aggregate qua `@DomainEvents` và đánh dấu sau khi publication bằng `@AfterDomainEventPublication`. Cách thường dùng trong Spring Data Commons là kế thừa `AbstractAggregateRoot<T>`, đã hỗ trợ đăng ký và cung cấp event.
+Spring Data extracts domain events from aggregates via `@DomainEvents` and notifies after publication via `@AfterDomainEventPublication`. The standard convenience class in Spring Data Commons is extending `AbstractAggregateRoot<T>`, which already handles registration and event exposure.
 
-### 5.1. Cách A — `AbstractAggregateRoot`
+### 5.1. Approach A — `AbstractAggregateRoot`
 
 ```java
 // inventory/internal/persistence/StockReservation.java
@@ -237,16 +237,16 @@ public class StockReservation
 }
 ```
 
-`registerEvent(...)` **ghi nhận** sự kiện trên aggregate, chưa publish ngay. Khi repository Spring Data thực hiện một phương thức được hỗ trợ như `save(aggregate)`, cơ chế domain events của Spring Data có thể lấy các event đã đăng ký và publish qua application event infrastructure. `AbstractAggregateRoot` cũng hỗ trợ xóa danh sách event sau publication.
+`registerEvent(...)` **records** the event on the aggregate without publishing immediately. When a Spring Data repository executes a supported method such as `save(aggregate)`, Spring Data's domain-event mechanism collects registered events and publishes them through the application event infrastructure. `AbstractAggregateRoot` also clears the event list after publication.
 
-**Đừng trộn** `registerEvent(...)` với `ApplicationEventPublisher.publishEvent(...)` cho cùng một sự thật nếu không có chủ đích: rất dễ publish trùng hai lần.
+**Do not mix** `registerEvent(...)` with `ApplicationEventPublisher.publishEvent(...)` for the same fact unintentionally: that easily publishes duplicates.
 
-### 5.2. Cách B — Tự định nghĩa `@DomainEvents`
+### 5.2. Approach B — Custom `@DomainEvents`
 
-Khi không muốn kế thừa `AbstractAggregateRoot`, một aggregate có thể tự giữ danh sách event:
+When avoiding inheritance from `AbstractAggregateRoot`, an aggregate can manage its own event list:
 
 ```java
-// Trích đoạn minh họa trong một aggregate class.
+// Illustrative excerpt inside an aggregate class.
 private final transient List<Object> pendingEvents = new ArrayList<>();
 
 void record(Object event) {
@@ -264,35 +264,35 @@ void clearPublishedEvents() {
 }
 ```
 
-Các import tương ứng: `java.util.ArrayList`, `java.util.Collection`, `java.util.List`, `org.springframework.data.domain.DomainEvents` và `org.springframework.data.domain.AfterDomainEventPublication`. Đây là **trích đoạn**, cần đặt trong aggregate class phù hợp và nối với repository Spring Data. Không dùng cả hai cách cùng lúc chỉ vì “an toàn hơn”.
+Corresponding imports: `java.util.ArrayList`, `java.util.Collection`, `java.util.List`, `org.springframework.data.domain.DomainEvents`, and `org.springframework.data.domain.AfterDomainEventPublication`. This is an **excerpt** to place inside an aggregate wired to a Spring Data repository. Do not combine both approaches “just to be safe.”
 
-### 5.3. Cơ chế phát event gắn với lời gọi repository
+### 5.3. Event Publication Is Tied to Repository Calls
 
-Với Spring Data repository hỗ trợ domain events, những method tiêu biểu như `save(…)`, `saveAll(…)`, `delete(…)`, `deleteAll(…)` có thể kích hoạt cơ chế lấy event từ aggregate. **Không nên giả định** mọi cách thay đổi database đều kích hoạt domain event:
+In Spring Data repositories supporting domain events, methods like `save(…)`, `saveAll(…)`, `delete(…)`, and `deleteAll(…)` trigger domain-event extraction. **Never assume** every database mutation publishes domain events:
 
-- Sửa managed JPA entity rồi để dirty checking flush mà **không gọi repository method**: không tự tương đương một lời gọi `save(...)` về cơ chế Spring Data domain-event publication.
-- Native SQL `UPDATE` hoặc `@Modifying @Query` ghi thẳng bảng: không đi qua aggregate event registration và repository save cho aggregate đó.
-- `JdbcTemplate.update(...)`: không tự đọc danh sách `@DomainEvents`.
-- Thay đổi do database trigger: cũng không tự publish Java domain event.
+- Modifying a managed JPA entity and letting dirty checking flush **without calling a repository method**: does not automatically trigger Spring Data's domain-event publication like `save(...)`.
+- Native SQL `UPDATE` or `@Modifying @Query` writing straight to a table: bypasses aggregate event registration and repository `save` for that aggregate.
+- `JdbcTemplate.update(...)`: does not inspect `@DomainEvents`.
+- Database trigger changes: also never publish Java domain events automatically.
 
-Nếu một use case cần công bố domain event, hãy thiết kế **đường cập nhật và publication rõ ràng**. Đừng nghĩ “JPA đã lưu row” thì Spring Data chắc chắn sẽ publish event của aggregate.
+Whenever a use case must emit domain events, design an **explicit mutation and publication path**. Never assume “JPA saved the row” guarantees Spring Data published the aggregate's events.
 
-### 5.4. `@AfterDomainEventPublication` không phải `AFTER_COMMIT`
+### 5.4. `@AfterDomainEventPublication` Is Not `AFTER_COMMIT`
 
-`@AfterDomainEventPublication` cho phép xóa/đánh dấu danh sách event đã được lấy và publish qua repository event infrastructure. Nó **không** tự chứng minh database transaction đã commit thành công, cũng không đảm bảo consumer đã xử lý.
+`@AfterDomainEventPublication` lets the aggregate clear/mark events once collected and published via the repository event infrastructure. It **does not** prove the database transaction committed, nor does it guarantee consumers handled the event.
 
-Đây là khác biệt cốt lõi:
+Here is the core distinction:
 
 ```text
-@AfterDomainEventPublication → sau publication từ aggregate qua Spring Data
-@TransactionalEventListener(AFTER_COMMIT) → listener được gọi sau commit
+@AfterDomainEventPublication             → after publication from aggregate via Spring Data
+@TransactionalEventListener(AFTER_COMMIT) → listener invoked after transaction commit
 ```
 
-Nếu transaction rollback sau khi event đã được lấy khỏi aggregate, một lần retry bằng **chính object aggregate cũ** có thể không còn pending event. Cần thiết kế retry/use case có chủ đích thay vì dựa vào object đã đi qua transaction thất bại; với quy trình cần phát chắc chắn có thể cân nhắc cơ chế publication bền vững phù hợp.
+If the transaction rolls back after events were pulled from the aggregate, retrying with **the exact same aggregate instance** may find its pending events already cleared. Design retries/use cases intentionally rather than relying on an object from a failed transaction; for guaranteed delivery workflows, consider a durable publication mechanism.
 
-## 6. Thiết kế schema và repository cho ví dụ
+## 6. Schema and Repository Design for the Example
 
-Inventory có một bảng tồn và một bảng reservation. Migration PostgreSQL tối giản:
+Inventory has a stock table and a reservation table. Minimal PostgreSQL migration:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -312,9 +312,9 @@ CREATE TABLE inventory_reservation (
 );
 ```
 
-Schema này phục vụ **bài toán minh họa một lần giảm tồn và ghi reservation**. Ứng dụng giữ hàng thực có thể cần trạng thái, thời hạn, nhả hàng, ledger, kho/tenant, quy tắc idempotency và những ràng buộc tương ứng. Chỉ khai báo `request_id UNIQUE` không tự định nghĩa chuyện phải trả gì nếu client gửi lại cùng request.
+This schema supports **an illustrative single step of decrementing stock and recording a reservation**. A real reservation system may need status, expiration, release flows, a ledger, warehouses/tenants, idempotency rules, and matching constraints. Declaring `request_id UNIQUE` alone does not define what to return when a client retries the same request.
 
-### 6.1. Repository nội bộ
+### 6.1. Internal Repositories
 
 ```java
 // inventory/internal/persistence/StockReservationRepository.java
@@ -351,9 +351,9 @@ public interface StockJpaRepository extends JpaRepository<StockRow, String> {
 }
 ```
 
-`StockRow` là JPA entity nội bộ ứng với bảng `inventory_stock` với khóa `sku` và thuộc tính `available` được map đúng; lớp này cần được triển khai khi áp dụng ví dụ. `@Modifying` và câu SQL `UPDATE ... WHERE available >= :qty` minh họa một thao tác thay đổi tồn có điều kiện. Để đánh giá concurrency thật, vẫn phải chạy bài test với engine/isolation production.
+`StockRow` is an internal JPA entity mapped to `inventory_stock` with key `sku` and property `available`; implement this class when applying the example. `@Modifying` and `UPDATE ... WHERE available >= :qty` illustrate a conditional stock update. To evaluate real concurrency, you still must run tests on the production engine/isolation level.
 
-### 6.2. API của module Inventory
+### 6.2. Inventory Module APIs
 
 ```java
 // inventory/reservations/package-info.java
@@ -379,7 +379,7 @@ public record ReserveStock(
     public ReserveStock {
         if (sku == null || sku.isBlank() ||
             quantity <= 0 || requestId == null) {
-            throw new IllegalArgumentException("Yêu cầu giữ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation request");
         }
     }
 }
@@ -403,11 +403,11 @@ public interface InventoryReservations {
 }
 ```
 
-Các kiểu API không công bố `StockRow`, `StockReservation` JPA entity hay repository. Với consumer, điều quan trọng là **kết quả giữ hàng có ý nghĩa và lỗi được mô tả**, không phải cách lưu bảng.
+The API types do not expose `StockRow`, the `StockReservation` JPA entity, or repositories. For consumers, what matters is **a meaningful reservation result and documented errors**, not table storage details.
 
-## 7. Service lưu aggregate, phát event qua repository
+## 7. Service Persisting the Aggregate and Publishing Events via Repository
 
-Triển khai một use case đơn giản:
+Implementing a simple use case:
 
 ```java
 // inventory/internal/StockReservationService.java
@@ -444,7 +444,7 @@ class StockReservationService implements InventoryReservations {
             command.sku(), command.quantity()
         );
         if (affected != 1) {
-            throw new IllegalStateException("Không đủ hàng hoặc SKU không tồn tại");
+            throw new IllegalStateException("Insufficient stock or SKU does not exist");
         }
 
         UUID reservationId = UUID.randomUUID();
@@ -459,24 +459,24 @@ class StockReservationService implements InventoryReservations {
 }
 ```
 
-Các bước có ý nghĩa:
+Key steps:
 
-1. Kiểm tra/cập nhật tồn trong transaction bằng thao tác có điều kiện.
-2. Tạo aggregate `StockReservation` và **đăng ký** event `StockReserved` trong factory.
-3. Gọi `reservations.save(aggregate)` để Spring Data thực hiện lưu và cơ chế publication.
-4. Transaction của service **commit khi lời gọi được hoàn tất thành công**, hoặc rollback khi gặp lỗi theo chính sách transaction.
+1. Check and decrement stock inside the transaction via a conditional update.
+2. Create the `StockReservation` aggregate and **register** the `StockReserved` event in the factory.
+3. Call `reservations.save(aggregate)` so Spring Data persists it and runs publication.
+4. The service's transaction **commits when the method completes normally**, or rolls back on error per transaction policy.
 
-Đây là mô hình học tập, **chưa phải implementation production hoàn chỉnh**. Chẳng hạn, chưa xử lý request ID lặp bằng cách trả kết quả cũ, chưa có release/expiry và chưa xác định mã lỗi nghiệp vụ đầy đủ. Nếu `request_id` trùng, `UNIQUE` có thể làm transaction rollback; production cần quyết định cách trả lỗi hoặc cách thực hiện idempotency.
+This is a learning model, **not a complete production implementation**. For example, it does not yet handle duplicate request IDs by returning the prior receipt, lacks release/expiration, and does not define full business error codes. If `request_id` collides, `UNIQUE` may roll back the transaction; production code must decide how to map errors or implement idempotency.
 
-### 7.1. Vì sao đặt `@Transactional` ở service?
+### 7.1. Why Put `@Transactional` on the Service?
 
-Nếu chỉ `decrementIfEnough(...)` thành công rồi `reservations.save(...)` lỗi, **không được để tồn bị giảm nhưng không có reservation**. Transaction chung giúp database rollback cả hai thao tác khi chúng dùng cùng transaction manager/resource và exception kích hoạt rollback.
+If `decrementIfEnough(...)` succeeds and `reservations.save(...)` subsequently fails, **stock must never remain decremented without a reservation**. A shared transaction lets the database roll back both operations when using the same transaction manager/resource and a rollback-triggering exception.
 
-Nếu database đã commit rồi consumer bất đồng bộ lỗi, rollback của producer **không còn áp dụng** cho kết quả consumer. Đó là bài toán xử lý sự kiện sau commit, cần các cách retry/đối soát tương ứng.
+If the database already committed and an asynchronous consumer later fails, producer rollback **no longer applies** to the consumer's state. That becomes a post-commit event-handling problem requiring retries and reconciliation.
 
-### 7.2. Một thay đổi SQL trực tiếp có thể bỏ qua event
+### 7.2. Direct SQL Updates Can Bypass Events
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 @Modifying
@@ -487,36 +487,36 @@ Phản mẫu:
 int updateQuantity(UUID id, int newQuantity);
 ```
 
-Đoạn update này thao tác thẳng vào bảng và **không phải** gọi Spring Data `save(aggregate)` để lấy pending domain events. Nếu use case điều chỉnh reservation có nghĩa vụ phát `StockReservationChanged`, phải thiết kế riêng đường domain event thay vì cho rằng SQL update tự làm điều đó.
+This update writes straight to the table and **is not** a Spring Data `save(aggregate)` call that extracts pending domain events. If adjusting a reservation must emit `StockReservationChanged`, design an explicit domain-event path rather than expecting a SQL update to publish it automatically.
 
-### 7.3. Repository save không nhất thiết là database commit
+### 7.3. Repository Save Is Not Necessarily Database Commit
 
-Với Spring Data JPA, `save(...)` có thể gọi `persist` hoặc `merge`; SQL thực tế có thể được gửi lúc flush hoặc sớm hơn tùy chiến lược ID và flush mode. Tuy nhiên, **giao dịch vẫn có thể rollback sau khi event đã publish**.
+In Spring Data JPA, `save(...)` may call `persist` or `merge`; actual SQL may be sent at flush time or earlier depending on ID generation and flush mode. Either way, **the transaction can still roll back after the event has been published**.
 
-Phân biệt:
+Keep these distinct:
 
 ```text
-registerEvent      → ghi pending event trong aggregate
-repository.save    → thao tác repository và domain-event publication
-EntityManager.flush→ đẩy các thay đổi SQL chưa nhất thiết commit
-transaction commit → xác nhận tính bền vững của transaction
-listener AFTER_COMMIT → phản ứng sau commit thành công
+registerEvent                         → records pending event on the aggregate
+repository.save                       → repository operation and domain-event publication
+EntityManager.flush                   → sends SQL changes, not necessarily committed
+transaction commit                    → durably commits transaction
+listener AFTER_COMMIT                 → reacts after a successful commit
 ```
 
-Không dùng `saveAndFlush()` như một cách thay thế `commit`; `flush` không đồng nghĩa commit.
+Do not use `saveAndFlush()` as a substitute for `commit`; `flush` does not mean commit.
 
-## 8. Kiểm thử aggregate thuần túy: sự kiện được đăng ký
+## 8. Pure Aggregate Testing: Events Are Registered
 
-Trước khi khởi động Spring hoặc database, có thể unit test hành vi factory/aggregate. Do danh sách event trong `AbstractAggregateRoot` được thiết kế như chi tiết domain-event infrastructure, **không cần truy cập nội bộ của Spring Data chỉ để test**. Một lựa chọn là kiểm tra trạng thái aggregate và dùng bài module test ở mục sau để xác minh event thực sự được publish khi save.
+Before starting Spring or a database, you can unit-test factory/aggregate behavior. Because the event list in `AbstractAggregateRoot` is designed as domain-event infrastructure internals, **there is no need to reach into Spring Data internals just to test it**. One clean option is asserting aggregate state in unit tests and using module tests (next section) to verify events actually publish on save.
 
-Nếu aggregate có các điều kiện domain như số lượng phải dương hoặc trạng thái không được chuyển ngược, test thuần Java nên kiểm tra:
+If the aggregate enforces domain rules such as positive quantities or valid state transitions, pure Java tests should verify:
 
-- Factory chỉ tạo aggregate hợp lệ.
-- Các lệnh domain có điều kiện tiền/hậu rõ ràng.
-- Không tạo event “thành công” khi quyết định nghiệp vụ bị từ chối.
-- Event mang ID, SKU, số lượng đã được chấp nhận, không mang JPA proxy.
+- Factories only construct valid aggregates.
+- Domain commands enforce clear pre/postconditions.
+- No “success” event is created when a domain decision is rejected.
+- Events carry accepted IDs, SKUs, and quantities—never JPA proxies.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 @Test
@@ -526,17 +526,17 @@ void reservationFactoryKeepsBusinessValues() {
     var reservation = StockReservation.create(id, requestId, "SKU-1", 2);
 
     assertThat(reservation.getId()).isEqualTo(id);
-    // Kiểm thử event-publication thực tế bằng repository + PublishedEvents.
+    // Test actual event publication using repository + PublishedEvents.
 }
 ```
 
-Bài unit này **không chứng minh event đã publish**; nó chỉ kiểm tra giá trị mô hình. Đừng gọi nó là “event integration test” khi không có event publisher hoặc repository tham gia.
+This unit test **does not prove the event was published**; it only verifies model values. Do not call it an “event integration test” when neither an event publisher nor a repository participates.
 
-## 9. `@ApplicationModuleTest` và `PublishedEvents`
+## 9. `@ApplicationModuleTest` and `PublishedEvents`
 
-Spring Modulith cung cấp hỗ trợ test event trong phạm vi application module. Với test được đặt dưới package `com.example.shop.inventory`, `@ApplicationModuleTest` khởi động module Inventory theo bootstrap mode, còn `PublishedEvents` cho phép quan sát các application events đã được publish trong lúc test.
+Spring Modulith supports event testing within application-module scope. When placed under package `com.example.shop.inventory`, `@ApplicationModuleTest` boots the Inventory module per the bootstrap mode, while `PublishedEvents` lets tests inspect application events published during execution.
 
-### 9.1. Một test publication có assertion rõ
+### 9.1. A Publication Test with Explicit Assertions
 
 ```java
 package com.example.shop.inventory;
@@ -594,27 +594,27 @@ class InventoryEventModuleTests {
 }
 ```
 
-Giả sử `src/test/resources/fixtures/inventory/stock-five.sql` chứa:
+Assume `src/test/resources/fixtures/inventory/stock-five.sql` contains:
 
 ```sql
--- Fixture dành cho DB/schema test riêng.
+-- Fixture for a dedicated test DB/schema.
 DELETE FROM inventory_reservation;
 DELETE FROM inventory_stock;
 INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-EVENT', 5);
 ```
 
-Điều kiện áp dụng:
+Preconditions for this test:
 
-- Spring Modulith test dependency và kiểu `PublishedEvents` có mặt trong phiên bản framework đang dùng.
-- Migration tạo schema; Inventory có implementation thực và datasource được cấu hình.
-- Lớp test **không dùng `@Transactional` ở cấp test**; service có transaction riêng và hoàn tất khi trả kết quả.
-- Fixture và cleanup được cô lập, không xóa bản ghi của test đang chạy song song.
-- `PublishedEvents` quan sát application event được publish, **không** đồng nghĩa listener downstream đã hoàn thành.
+- Spring Modulith test dependencies and `PublishedEvents` are present in the project's framework version.
+- Migrations created the schema; Inventory has real implementations and a configured datasource.
+- The test class **does not place `@Transactional` at the test level**; the service owns its transaction and finishes before returning.
+- Fixtures and cleanup are isolated so they do not wipe rows of parallel tests.
+- `PublishedEvents` observes published application events; it **does not** mean downstream listeners have finished.
 
-Trong những phiên bản API khác nhau, tên hoặc kiểu method lọc event có thể thay đổi; hãy thống nhất dependency theo BOM và kiểm tra chữ ký API khi đưa mã ví dụ vào dự án. Ý nghĩa test không đổi: **một event thuộc đúng reservation, đúng request, đúng SKU và số lượng**.
+Across API versions, event-filtering method names or return types may vary slightly; align dependencies with your BOM and verify method signatures when adapting examples. The test intent stays constant: **exactly one event matching the right reservation, request, SKU, and quantity**.
 
-### 9.2. Kiểm tra “không có event” khi lệnh bị từ chối sớm
+### 9.2. Verifying “No Event” When Rejected Early
 
 ```java
 @Test
@@ -628,44 +628,44 @@ void rejectedReservationDoesNotPublishSuccessEvent() {
 }
 ```
 
-Ví dụ cần import `assertThatThrownBy` từ AssertJ và cùng fixture `available = 5`. Ở implementation hiện tại, lệnh từ chối **trước khi tạo aggregate và trước `save(...)`**, do đó không có event thành công nào được đăng ký/publish. Đây là trường hợp có thể dùng `PublishedEvents.isEmpty()` một cách có nghĩa.
+This requires importing `assertThatThrownBy` from AssertJ and uses the same `available = 5` fixture. In the current implementation, the command rejects **before constructing the aggregate or calling `save(...)`**, so no success event is registered or published. This is a valid place for `PublishedEvents.isEmpty()`.
 
-### 9.3. Một event đã publish vẫn có thể thuộc transaction rollback
+### 9.3. A Published Event Can Still Belong to a Rolled-Back Transaction
 
-Đừng áp assertion trên một cách máy móc cho tình huống **lưu aggregate xong rồi mới lỗi**. Nếu `repository.save(...)` đã publish domain event trong transaction, `PublishedEvents` có thể ghi nhận nó dù transaction sau đó rollback. Điều đúng cần kiểm tra là:
+Do not mechanically apply that assertion to a scenario where **the failure occurs after saving the aggregate**. If `repository.save(...)` already published the domain event inside the transaction, `PublishedEvents` may record it even though the transaction subsequently rolls back. What you must verify instead:
 
-- Dữ liệu producer không còn kết quả sai sau rollback.
-- Listener **chỉ chạy AFTER_COMMIT** không tạo side effect cho transaction bị rollback.
-- Cơ chế publication/retry được cấu hình phù hợp với trạng thái transaction.
+- Producer tables retain no invalid changes after rollback.
+- Listeners **running only `AFTER_COMMIT`** produce no side effects for rolled-back transactions.
+- Publication/retry mechanisms are configured properly for transaction states.
 
-Vì thế **test publication** và **test kết quả commit/rollback** nên là hai ca riêng để tránh kết luận sai.
+Therefore, **publication tests** and **commit/rollback outcome tests** should be distinct test cases to avoid false conclusions.
 
-## 10. Kiểm chứng trạng thái DB sau lưu aggregate
+## 10. Verifying DB State After Saving the Aggregate
 
-Một event test chỉ nhìn payload có thể xanh dù repository lưu dữ liệu sai. Với module Inventory, kiểm chứng thêm:
+An event test checking only payloads can pass even when the repository persisted bad data. For Inventory, also verify:
 
-| Điều kiện | Hành động | Hậu điều kiện DB |
+| Condition | Action | DB postcondition |
 | --- | --- | --- |
-| Có `5` đơn vị | Giữ `2` | Tồn `3`, có reservation mới `quantity = 2` |
-| Có `5` đơn vị | Giữ `6` | Tồn `5`, không có reservation mới |
-| `request_id` trùng | Gửi lại yêu cầu | Theo chính sách idempotency, không giữ trùng |
-| Lỗi khi insert reservation sau giảm tồn | Gọi reserve và gây lỗi có chủ đích | Giảm tồn được rollback, không có record nửa vời |
-| Hai request tranh tồn cuối | Hai transaction độc lập | Không thể cùng xác nhận khi tổng yêu cầu vượt tồn |
+| `5` units available | Reserve `2` | Stock is `3`, new reservation has `quantity = 2` |
+| `5` units available | Reserve `6` | Stock is `5`, no new reservation |
+| Duplicate `request_id` | Retry request | Per idempotency policy, no duplicate reservation |
+| Insert fails after stock decrement | Call reserve and inject failure | Stock decrement rolls back, no partial row left |
+| Two requests compete for last stock | Two independent transactions | Cannot both confirm when combined demand exceeds stock |
 
-### 10.1. Đọc dữ liệu sau khi transaction kết thúc
+### 10.1. Reading Data After the Transaction Completes
 
-Nếu dùng JPA, một entity đang nằm trong persistence context có thể biểu diễn giá trị đã thay đổi **trước commit**. Để kiểm tra trạng thái bền vững, nên:
+With JPA, an entity inside the persistence context can display updated values **before commit**. To verify durable persistence:
 
-1. Gọi API Spring bean từ test **không bọc test-managed transaction** khi muốn service tự commit.
-2. Để lời gọi transactional hoàn tất hoặc ném lỗi.
-3. Dùng `JdbcTemplate` hoặc một transaction/persistence context mới để đọc kết quả.
-4. Assert số bản ghi, giá trị cột và invariant, không chỉ `verify(mockRepository).save(...)`.
+1. Invoke the Spring bean API from a test **without an enclosing test-managed transaction** when testing real service commits.
+2. Let the transactional call complete or throw.
+3. Read results via `JdbcTemplate` or a new transaction/persistence context.
+4. Assert row counts, column values, and invariants—not just `verify(mockRepository).save(...)`.
 
-`flush()` giúp buộc SQL được gửi và phát hiện một số constraint ở thời điểm flush nhưng **không thay thế commit**. Lỗi xuất hiện lúc commit cần bài test cho transaction kết thúc thật.
+`flush()` forces SQL out and catches flush-time constraints, yet **does not replace commit**. Commit-time failures need tests where transactions genuinely complete.
 
-### 10.2. Kiểm tra reservation không bị tạo trùng
+### 10.2. Verifying No Duplicate Reservations Were Created
 
-Ví dụ sau phù hợp khi fixture là một DB test đã seed và chưa có reservation của request:
+The following check fits when the fixture starts from a seeded test DB with no prior reservation for that request:
 
 ```java
 Integer count = jdbc.queryForObject(
@@ -679,29 +679,29 @@ Integer count = jdbc.queryForObject(
 assertThat(count).isEqualTo(1);
 ```
 
-Không chỉ assert `eventCount = 1` nếu mục tiêu còn gồm idempotency của lệnh giữ hàng. Event có thể được publish lặp bởi retry hoặc thiết kế lại consumer; bảo đảm **không giữ hai lần** là invariant ở module Inventory và DB.
+Do not assert only `eventCount = 1` if idempotency of the reservation command is also under test. Events may be re-published by retries or consumer redesigns; guaranteeing **no double reservation** is an invariant of the Inventory module and database.
 
-## 11. Rollback sau publication: kiểm tra đúng mốc
+## 11. Rollback After Publication: Checking the Right Checkpoint
 
-Tình huống cần bắt:
+Scenario to catch:
 
 ```text
-Transaction T bắt đầu
+Transaction T starts
     Inventory.reserve(...)
-       ├── UPDATE tồn kho
-       ├── INSERT aggregate reservation qua repository.save(...)
-       └── publish StockReserved trong transaction
-    Tiếp theo: một bước nghiệp vụ phát sinh lỗi
-Transaction T rollback
-    → Không còn tồn đã giảm, reservation đã lưu
-    → Không có listener AFTER_COMMIT hợp lệ xử lý sự kiện của T
+       ├── UPDATE inventory stock
+       ├── INSERT reservation aggregate via repository.save(...)
+       └── publish StockReserved inside transaction
+    Next: a downstream business step throws an error
+Transaction T rolls back
+    → No decremented stock, no saved reservation remains
+    → No valid AFTER_COMMIT listener processes T's event
 ```
 
-Ở bài này, test không nên khẳng định `PublishedEvents` luôn rỗng, vì event **có thể đã được publish trước rollback**. Để kiểm tra có/không có **tác dụng sau commit**, hãy dùng một listener quan sát pha `AFTER_COMMIT`.
+In this case, the test should not assert `PublishedEvents` is always empty, because the event **may have been published prior to rollback**. To verify presence or absence of **post-commit effects**, use a listener observing the `AFTER_COMMIT` phase.
 
-### 11.1. Dùng `TransactionTemplate` để buộc rollback
+### 11.1. Using `TransactionTemplate` to Force Rollback
 
-Một khung test kết hợp được với `InventoryEventModuleTests`:
+A test block compatible with `InventoryEventModuleTests`:
 
 ```java
 @Autowired PlatformTransactionManager transactionManager;
@@ -713,7 +713,7 @@ void outerRollbackRestoresInventoryState() {
 
     assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
         inventory.reserve(new ReserveStock("SKU-EVENT", 2, requestId));
-        throw new IllegalStateException("Giả lập lỗi sau khi lưu aggregate");
+        throw new IllegalStateException("Simulated failure after saving aggregate");
     })).isInstanceOf(IllegalStateException.class);
 
     assertThat(available("SKU-EVENT")).isEqualTo(5);
@@ -726,13 +726,13 @@ void outerRollbackRestoresInventoryState() {
 }
 ```
 
-Các kiểu cần import: `org.springframework.transaction.PlatformTransactionManager`, `org.springframework.transaction.support.TransactionTemplate` và `assertThatThrownBy`. Khi service dùng `@Transactional` với propagation mặc định `REQUIRED`, lời gọi service **tham gia transaction do `TransactionTemplate` mở** nếu cùng transaction manager. Lỗi ở cuối callback khiến cả transaction rollback.
+Imports required: `org.springframework.transaction.PlatformTransactionManager`, `org.springframework.transaction.support.TransactionTemplate`, and `assertThatThrownBy`. When the service uses `@Transactional` with default propagation `REQUIRED`, the service call **joins the transaction opened by `TransactionTemplate`** if sharing the same transaction manager. Throwing at the end of the callback rolls back the entire transaction.
 
-Ví dụ này **chứng minh state database rollback**, không tự chứng minh rằng listener `AFTER_COMMIT` không chạy; test đó sẽ được bổ sung ở mục tiếp theo.
+This example **proves database state rolls back**, without directly proving that `AFTER_COMMIT` listeners stayed silent; we add that test next.
 
-### 11.2. Tạo một listener kiểm tra `AFTER_COMMIT`
+### 11.2. Creating an `AFTER_COMMIT` Probe Listener
 
-Có thể khai báo một probe bean chỉ phục vụ test. Ví dụ:
+You can register a test-only probe bean. For example:
 
 ```java
 @TestConfiguration
@@ -763,27 +763,27 @@ static class AfterCommitProbe {
 }
 ```
 
-Các import cần bổ sung: `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `java.util.List`, `java.util.UUID`, `java.util.concurrent.CopyOnWriteArrayList`, `org.springframework.transaction.event.TransactionalEventListener`, `org.springframework.transaction.event.TransactionPhase`. Đăng ký cấu hình bằng `@Import(EventProbeConfig.class)` trên lớp test và inject `AfterCommitProbe`.
+Additional imports needed: `org.springframework.boot.test.context.TestConfiguration`, `org.springframework.context.annotation.Bean`, `java.util.List`, `java.util.UUID`, `java.util.concurrent.CopyOnWriteArrayList`, `org.springframework.transaction.event.TransactionalEventListener`, `org.springframework.transaction.event.TransactionPhase`. Register the config via `@Import(EventProbeConfig.class)` on the test class and inject `AfterCommitProbe`.
 
-Một bài test có thể:
+A test can then:
 
-1. Reset probe trong `@BeforeEach`.
-2. Tạo transaction bằng `TransactionTemplate`.
-3. Lưu aggregate, đăng ký `StockReserved`, rồi cố ý ném lỗi trước commit.
-4. Assert DB không đổi và `probe.saw(reservationId)` bằng `false`.
-5. Ở một test khác, cho transaction commit thành công; assert probe **có** reservation ID đó.
+1. Reset the probe in `@BeforeEach`.
+2. Start a transaction via `TransactionTemplate`.
+3. Save the aggregate, register `StockReserved`, and intentionally throw before commit.
+4. Assert DB state is unchanged and `probe.saw(reservationId)` is `false`.
+5. In another test, let the transaction commit; assert the probe **did** observe that reservation ID.
 
-Probe dùng listener đồng bộ để giảm nhiễu thời gian; ở integration test với listener bất đồng bộ thực, phải đợi kết quả theo điều kiện và timeout. Khi test có nhiều phương thức, cần tránh state của probe/test context gây rò kết quả qua test khác.
+The probe uses a synchronous listener to minimize timing noise; in integration tests with real asynchronous listeners, await results using conditions and timeouts. Across multiple test methods, reset probe state cleanly so tests do not leak across runs.
 
-### 11.3. Vì sao test transaction mặc định rollback thường gây nhầm?
+### 11.3. Why Default-Rollback Test Transactions Often Mislead
 
-Nếu đánh dấu cả lớp `@ApplicationModuleTest` bằng `@Transactional`, Spring Test thường rollback transaction sau test. Một listener `AFTER_COMMIT` có thể **không chạy**, dù `PublishedEvents` đã ghi nhận event. Đây có thể là hành vi **đúng**.
+If you annotate the entire `@ApplicationModuleTest` class with `@Transactional`, Spring Test rolls back the transaction after each test. An `AFTER_COMMIT` listener **will not run**, even though `PublishedEvents` recorded the event. That behavior can be **completely correct**.
 
-Muốn kiểm tra listener sau commit, hãy dùng test không bọc transaction ngoài, hoặc sử dụng `TestTransaction.flagForCommit()` và `TestTransaction.end()` có chủ đích. Khi commit thật, dữ liệu đã commit phải được cleanup bằng một chiến lược riêng.
+To verify post-commit listeners, run tests without an enclosing test transaction, or deliberately use `TestTransaction.flagForCommit()` and `TestTransaction.end()`. Whenever real commits occur, clean up committed data via a dedicated strategy.
 
-## 12. Consumer xuyên module và `@ApplicationModuleListener`
+## 12. Cross-Module Consumers and `@ApplicationModuleListener`
 
-Module Fulfillment có thể phản ứng sau khi Inventory giữ hàng:
+The Fulfillment module can react once Inventory reserves stock:
 
 ```java
 // fulfillment/internal/StockReservedListener.java
@@ -811,53 +811,53 @@ class StockReservedListener {
 }
 ```
 
-`PickingTaskRepository` cùng method `createIfAbsent(...)` là port/implementation nội bộ **giả định** của Fulfillment. Đoạn code cần thêm schema và bean cụ thể để chạy. Điểm quan trọng là listener **không chỉnh `inventory_reservation`**; nó tạo dữ liệu do Fulfillment sở hữu dựa trên một sự kiện công khai.
+`PickingTaskRepository` and `createIfAbsent(...)` represent an **assumed** internal port/implementation in Fulfillment. Running this code requires concrete schemas and beans. The key point is that the listener **never edits `inventory_reservation`**; it creates Fulfillment-owned data in response to a public event.
 
-`@ApplicationModuleListener` là tiện ích Spring Modulith cho xử lý event liên module theo cơ chế transactional/asynchronous tương ứng phiên bản và cấu hình. Khi sử dụng cần xác minh dependency, transaction manager, executor, event publication registry và chính sách retry. Đừng đồng nhất nó với callback đồng bộ `@TransactionalEventListener` của probe ở mục trước.
+`@ApplicationModuleListener` is Spring Modulith's convenience annotation for inter-module event handling with transactional/asynchronous semantics depending on framework version and configuration. When using it, verify dependencies, transaction managers, executors, the event publication registry, and retry policies. Do not equate it with the synchronous `@TransactionalEventListener` probe from the previous section.
 
-### 12.1. Điều gì xảy ra nếu consumer lỗi sau commit?
+### 12.1. What Happens If the Consumer Fails After Commit?
 
-Khi producer transaction đã commit:
+Once the producer transaction has committed:
 
-- Reservation của Inventory đã tồn tại bền vững.
-- Listener Fulfillment có thể bị lỗi database, mất kết nối hoặc crash sau khi bắt đầu.
-- Việc listener ném exception **không tự rollback** transaction Inventory đã commit.
-- Hệ thống cần quy trình ghi nhận, retry và idempotency để consumer có thể khôi phục.
+- Inventory's reservation already exists durably.
+- Fulfillment's listener may hit a database error, lost connection, or crash mid-execution.
+- Throwing an exception in the listener **does not roll back** Inventory's committed transaction.
+- The system needs recording, retries, and idempotency so the consumer can recover.
 
-Không nên thay event listener bằng `@Transactional` trên toàn luồng rồi giả định mọi tài nguyên tự trở thành một distributed transaction.
+Do not replace event listeners with an overarching `@Transactional` across the entire flow assuming every resource magically becomes a distributed transaction.
 
-### 12.2. Kiểm thử consumer theo hai cấp
+### 12.2. Two-Level Consumer Testing
 
-**Module test Fulfillment:** inject/công bố một `StockReserved` theo điều kiện transaction thích hợp và kiểm tra `PickingTaskRepository`/bảng `picking_task`. Với listener transactional sau commit, việc phát event bên ngoài transaction có thể không kích hoạt nó theo mặc định; cần một transaction **thực sự commit**.
+**Fulfillment module test:** publish a `StockReserved` event under appropriate transaction conditions and inspect `PickingTaskRepository`/the `picking_task` table. For post-commit transactional listeners, publishing outside a transaction may not trigger the listener by default; a transaction that **actually commits** is required.
 
-**Integration test Inventory → Fulfillment:** gọi `InventoryReservations.reserve(...)` qua API, cho service commit, chờ listener hoàn tất nếu bất đồng bộ và kiểm tra đúng một picking task tương ứng. Test này cần khởi động các module/hạ tầng liên quan, không chỉ `STANDALONE` Inventory.
+**Inventory → Fulfillment integration test:** invoke `InventoryReservations.reserve(...)` via its API, let the service commit, await listener completion if asynchronous, and assert exactly one matching picking task exists. This test must boot the participating modules/infrastructure, not just `STANDALONE` Inventory.
 
-## 13. Event publication registry, retry và bảo đảm giao nhận
+## 13. Event Publication Registry, Retries, and Delivery Guarantees
 
-Trong ứng dụng cần độ tin cậy cao, một listener có thể thất bại **sau khi producer đã commit**. Spring Modulith có cơ chế **Event Publication Registry** theo cấu hình và persistence module tương ứng, dùng để ghi nhận publications dành cho transactional listeners, theo dõi việc hoàn tất và hỗ trợ xử lý lại các publication chưa hoàn thành.
+In high-reliability applications, a listener can fail **after the producer has committed**. Spring Modulith provides an **Event Publication Registry** (configured with an appropriate persistence module) to record publications targeting transactional listeners, track completion, and support re-submitting incomplete publications.
 
-Không nên tự suy rằng chỉ cần thêm `@ApplicationModuleTest` hoặc `@ApplicationModuleListener` là **mọi event đã được lưu bền vững** và sẽ đến consumer đúng một lần. Phải kiểm tra:
+Never assume that merely adding `@ApplicationModuleTest` or `@ApplicationModuleListener` means **every event is durably persisted** and delivered to consumers exactly once. Verify:
 
-- Dependency của event publication persistence (JDBC/JPA/khác) đã được thêm và cấu hình chưa.
-- Schema phục vụ publication registry có được migrate/tạo đúng không.
-- Registry lưu bản ghi ở thời điểm/giao dịch nào và đồng nhất với transaction producer ra sao.
-- Listener nào được theo dõi; kết quả hoàn tất được ghi khi nào.
-- Cơ chế retry/resubmission nào được bật, điều kiện khởi động lại ra sao.
-- Consumer có xử lý **idempotent** khi event được giao lại không.
+- Whether event-publication persistence dependencies (JDBC/JPA/etc.) are added and configured.
+- Whether the publication registry schema is properly migrated/created.
+- When and in which transaction the registry persists records relative to the producer transaction.
+- Which listeners are tracked and when completion is recorded.
+- Which retry/resubmission policies are enabled and how restart recovery triggers.
+- Whether consumers behave **idempotently** when events are redelivered.
 
-### 13.1. Ba khái niệm bảo đảm khác nhau
+### 13.1. Three Distinct Guarantee Claims
 
-| Tuyên bố | Ý nghĩa | Điều phải test |
+| Claim | Meaning | What must be tested |
 | --- | --- | --- |
-| **Event được publish** | Event đã đi qua event publisher trong JVM | `PublishedEvents`, listener spy |
-| **Publication được ghi bền vững** | Có cơ chế lưu theo transaction/config phù hợp | Test registry/persistence và rollback/commit |
-| **Consumer xử lý thành công** | Tác dụng phụ đã được commit đúng, có thể chống lặp | Integration test database consumer, retry/idempotency |
+| **Event was published** | Event passed through the JVM event publisher | `PublishedEvents`, listener spies |
+| **Publication was persisted** | Stored durably per transaction/config | Registry/persistence tests across commit and rollback |
+| **Consumer succeeded** | Side effect committed cleanly with duplicate protection | Consumer DB integration tests, retries/idempotency |
 
-Đây là các bằng chứng **tăng dần**, không thay thế được nhau.
+These are **progressive** forms of evidence; one never substitutes for another.
 
-### 13.2. Exactly-once là lời hứa dễ hiểu sai
+### 13.2. “Exactly-Once” Is an Easily Misunderstood Promise
 
-Khi sự kiện có thể bị retry, một consumer có thể nhận lại cùng `reservationId`. Hãy thiết kế **idempotent business effect**:
+When events can be retried, a consumer can receive the same `reservationId` again. Design **idempotent business effects**:
 
 ```sql
 CREATE TABLE picking_task (
@@ -868,60 +868,60 @@ CREATE TABLE picking_task (
 );
 ```
 
-Một unique constraint trên `reservation_id` có thể hỗ trợ không tạo hai picking task cho cùng reservation. Consumer vẫn phải xử lý xung đột unique theo semantics, và cần bảo đảm rằng các side effect khác (email, HTTP, message) cũng không vô tình lặp.
+A unique constraint on `reservation_id` helps prevent creating two picking tasks for the same reservation. The consumer must still handle unique conflicts gracefully per semantics, and ensure other side effects (emails, HTTP calls, messages) do not duplicate accidentally either.
 
-**At-least-once delivery + idempotent consumer** thường là mục tiêu thực dụng hơn việc khẳng định mọi consumer chạy exactly once. Không thể chứng minh exactly-once cho cả nhiều resource chỉ bằng một assertion `PublishedEvents` có một phần tử.
+**At-least-once delivery + idempotent consumers** is usually a more practical goal than claiming every consumer executes exactly once. You cannot prove end-to-end exactly-once semantics across multiple resources from a `PublishedEvents` assertion of size 1.
 
-### 13.3. Những kịch bản test độ bền
+### 13.3. Durability Test Scenarios
 
-1. Producer rollback trước commit → không có reservation được commit và không có publication bền vững sai.
-2. Producer commit → publication cần được ghi/quan sát theo cấu hình.
-3. Consumer lỗi giữa xử lý → ghi nhận chưa hoàn tất theo registry (nếu dùng), có đường retry.
-4. Consumer thành công → publication được đánh dấu hoàn tất theo semantics cấu hình.
-5. Cùng event được deliver lại → side effect business chỉ được áp dụng một lần.
-6. Ứng dụng restart sau failure → khả năng khôi phục phụ thuộc thiết kế registry, không chỉ in-memory queue.
+1. Producer rolls back before commit → no reservation committed and no stray durable publication.
+2. Producer commits → publication recorded/observable per configuration.
+3. Consumer fails mid-processing → publication remains incomplete in registry (if enabled) with a retry path.
+4. Consumer succeeds → publication marked completed per configured semantics.
+5. Same event delivered again → business side effect applied only once.
+6. Application restarts after failure → recovery depends on persistent registry design, not in-memory queues alone.
 
-## 14. Event sau `save()` khi aggregate bị cập nhật nhiều lần
+## 14. Events After `save()` When an Aggregate Updates Multiple Times
 
-Một aggregate có thể đi qua nhiều thay đổi trước một lần lưu. Nếu mỗi method domain đăng ký event:
+An aggregate may undergo multiple domain transitions before a single save. If each domain method registers an event:
 
 ```text
-aggregate.adjustQuantity(2)   → đăng ký QuantityAdjusted
-aggregate.confirm()           → đăng ký ReservationConfirmed
-repository.save(aggregate)    → Spring Data publish các event đã đăng ký
+aggregate.adjustQuantity(2)   → registers QuantityAdjusted
+aggregate.confirm()           → registers ReservationConfirmed
+repository.save(aggregate)    → Spring Data publishes registered events
 ```
 
-Khi đó test cần xác định **hai event có thật sự là hai sự thật nghiệp vụ được công bố hay không**. Không mặc định chỉ có một event vì chỉ gọi repository `save` một lần.
+Tests must verify **whether both events truly represent published business facts**. Never assume only one event fires just because `repository.save` was called once.
 
-### 14.1. Ngược lại, nhiều lần save có thể publish gì?
+### 14.1. Conversely, What Can Multiple Saves Publish?
 
-Sau một lần repository publication, `AbstractAggregateRoot` có cơ chế clear pending events. Nếu không đăng ký event mới, gọi `save` lần nữa trên cùng aggregate không mặc nhiên publish lại event cũ. Tuy vậy:
+After repository publication, `AbstractAggregateRoot` clears pending events. Unless new events are registered, calling `save` again on the same aggregate does not automatically re-publish old events. Still:
 
-- Một listener/flow khác có thể tạo event mới hoặc gọi save theo đường khác.
-- Một transaction rollback sau publication không “đưa pending events quay lại”.
-- Ứng dụng retry toàn bộ use case có thể tạo aggregate/event mới.
+- Another listener or flow may register new events or call `save` along another path.
+- A transaction rollback after publication does not “put pending events back.”
+- Retrying the entire use case can create a new aggregate/event.
 
-Vì thế kiểm thử nên dựa trên **ID request, ID aggregate và payload**, đồng thời thiết kế idempotency, thay vì chỉ đếm tổng event trên một Spring context dùng chung qua nhiều bài test.
+Therefore, anchor assertions on **request IDs, aggregate IDs, and payloads**, and design idempotency, rather than merely counting total events on a Spring context shared across multiple tests.
 
-### 14.2. Gọi `deleteById(...)` không đồng nghĩa gọi `delete(entity)`
+### 14.2. Calling `deleteById(...)` Is Not Equivalent to `delete(entity)`
 
-Spring Data domain-event publication dựa trên những aggregate instance được repository nhận trong các thao tác hỗ trợ lấy event. Một số thao tác như `deleteById(...)` không có aggregate instance sẵn để lấy pending events, nên **không được suy rằng mọi cách xóa đều publish domain event**.
+Spring Data domain-event publication relies on aggregate instances passed to supported repository operations. Methods such as `deleteById(...)` lack an aggregate instance from which to collect pending events, so **never assume every deletion method publishes domain events**.
 
-Khi nghiệp vụ cần event `ReservationCancelled`, hãy đặt quyết định hủy trong aggregate/service, đăng ký sự kiện và dùng đường repository hỗ trợ publication, hoặc phát event tường minh theo thiết kế.
+When a domain flow requires `ReservationCancelled`, execute the cancellation decision in the aggregate/service, register the event, and use a repository path that supports publication—or publish explicitly by design.
 
-### 14.3. Direct SQL update và dirty checking
+### 14.3. Direct SQL Updates and Dirty Checking
 
-Với JPA dirty checking, transaction có thể cập nhật entity dù không có lệnh gọi `repository.save(...)` rõ ràng. Nếu ứng dụng kỳ vọng cơ chế `@DomainEvents` của Spring Data, **chỉ dirty checking không đủ làm lời gọi publication xuất hiện**. Hãy kiểm tra đường đi cụ thể của use case.
+With JPA dirty checking, a transaction can update an entity without an explicit `repository.save(...)` call. If the application relies on Spring Data's `@DomainEvents` hook, **dirty checking alone does not trigger repository publication**. Verify the exact execution path of the use case.
 
-Một lựa chọn là dùng `ApplicationEventPublisher` trực tiếp trong application service để phát event sau quyết định nghiệp vụ; khi đó cần thống nhất thời điểm phát và tránh publish trùng với event registration của aggregate. Lựa chọn khác là dùng outbox/publication registry có transaction coupling phù hợp. Không có một kiểu đúng cho mọi ứng dụng; phải rõ **ai phát**, **lúc nào**, **trong transaction nào**.
+One alternative is invoking `ApplicationEventPublisher` directly in the application service after making the domain decision; if so, agree on timing and avoid double-publishing alongside aggregate registration. Another alternative is an outbox/publication registry coupled to the transaction. No single style fits every app; be explicit about **who publishes**, **when**, and **in which transaction**.
 
-## 15. Cấu hình database thật cho module event test
+## 15. Real Database Setup for Module Event Tests
 
-Để kiểm tra cả event và trạng thái aggregate khi persistence phức tạp, dùng engine cùng loại production sẽ đáng tin hơn H2, nhất là với native SQL, unique/check constraint và isolation.
+To verify both events and aggregate state under realistic persistence, an engine matching production is more trustworthy than H2—especially with native SQL, unique/check constraints, and isolation.
 
-### 15.1. PostgreSQL qua Testcontainers
+### 15.1. PostgreSQL via Testcontainers
 
-Ví dụ skeleton khi dự án dùng Spring Boot hỗ trợ `@ServiceConnection` (3.1+):
+Skeleton example when the project uses Spring Boot with `@ServiceConnection` (3.1+):
 
 ```java
 package com.example.shop.inventory;
@@ -944,41 +944,41 @@ class InventoryPostgresEventTests {
     // @Autowired InventoryReservations inventory;
     // @Autowired PublishedEvents events;
     // @Autowired JdbcTemplate jdbc;
-    // Thêm fixture và @Test kiểm tra commit/rollback + event.
+    // Add fixtures and @Test methods verifying commit/rollback + events.
 }
 ```
 
-`postgres:16-alpine` chỉ là **ví dụ**, cần chọn version/extension và migration phù hợp với production. Cần có dependency Spring Modulith test, Spring Boot test, driver PostgreSQL, Testcontainers, module JUnit Jupiter/PostgreSQL và container runtime. **Testcontainers khởi động database engine; nó không tự tạo đúng schema**: Flyway/Liquibase hoặc cơ chế migration đã quản lý phải chạy trước test.
+`postgres:16-alpine` is an **example**; match versions/extensions and migrations to production. You need Spring Modulith test, Spring Boot test, PostgreSQL driver, Testcontainers JUnit Jupiter/PostgreSQL modules, and a container runtime. **Testcontainers boots the database engine; it does not create the schema automatically**: Flyway/Liquibase or managed migrations must run before tests.
 
-Nếu không dùng `@ServiceConnection`, có thể cấp datasource qua `@DynamicPropertySource`; chọn một cách cấu hình nhất quán.
+Without `@ServiceConnection`, provide datasource settings via `@DynamicPropertySource`; pick one consistent wiring style.
 
-### 15.2. Fixture và cleanup
+### 15.2. Fixtures and Cleanup
 
-Một fixture đủ cho event test:
+A sufficient fixture for event tests:
 
 ```sql
--- File ví dụ trong test resources, dành cho DB test riêng.
+-- Example file in test resources, for an isolated test DB.
 DELETE FROM inventory_reservation;
 DELETE FROM inventory_stock;
 INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-EVENT', 5);
 ```
 
-Để test đáng tin:
+To keep tests reliable:
 
-- Mỗi test bắt đầu với tồn/record xác định.
-- Nếu dùng chung database và test song song, tránh `DELETE` toàn bảng; phân vùng theo SKU/request hoặc tạo schema/database riêng.
-- Test listener `AFTER_COMMIT` cần service **commit thật**; đừng bọc mọi test trong test-managed transaction mặc định rollback.
-- Seed cho worker thread/concurrency phải được commit trước lúc các worker đọc.
-- Cleanup các side effect **đã commit** từ listener transaction riêng, không trông chờ rollback của thread test.
+- Every test starts with deterministic stock/records.
+- When sharing a database across parallel tests, avoid whole-table `DELETE`s; partition by SKU/request or use separate schemas/databases.
+- `AFTER_COMMIT` listener tests require the service to **genuinely commit**; do not wrap every test in a default-rollback test-managed transaction.
+- Seeds for worker threads/concurrency must commit before workers read.
+- Clean up **committed** side effects from independent listener transactions explicitly rather than relying on test-thread rollback.
 
-### 15.3. Khi dùng H2
+### 15.3. When Using H2
 
-H2 có thể chạy test JPA/transaction cơ bản nhưng không chứng minh cùng semantics với PostgreSQL, nhất là native SQL, JSONB, partial index, isolation hoặc lock. Không nên đổi migration production chỉ để test H2 xanh. Kết hợp test nhanh H2/mock với một nhóm PostgreSQL Testcontainers cho các sự kiện phụ thuộc transaction và persistence thật.
+H2 can run basic JPA/transaction tests, yet does not prove identical semantics to PostgreSQL—especially for native SQL, JSONB, partial indexes, isolation, or locking. Never alter production migrations just to make H2 tests pass. Pair fast H2/mock tests with a PostgreSQL Testcontainers suite for transaction- and persistence-sensitive events.
 
-## 16. Kiểm chứng kiến trúc: event không được làm lộ internal
+## 16. Architectural Verification: Events Must Not Leak Internals
 
-Giả sử module `ordering` được phép gọi reservation API và `fulfillment` được phép nghe event:
+Suppose `ordering` is permitted to call the reservation API and `fulfillment` is permitted to listen to events:
 
 ```java
 // ordering/package-info.java
@@ -996,18 +996,18 @@ package com.example.shop.ordering;
 package com.example.shop.fulfillment;
 ```
 
-Event type nằm trong `inventory.events` được công bố bằng `@NamedInterface("events")`; aggregate/repository nằm trong `inventory.internal.persistence`. Vì vậy:
+Event types live in `inventory.events` exposed via `@NamedInterface("events")`; aggregates/repositories live in `inventory.internal.persistence`. Hence:
 
-| Phụ thuộc mã nguồn | Đánh giá | Lý do |
+| Source-code dependency | Assessment | Reason |
 | --- | --- | --- |
-| `ordering → inventory.reservations.InventoryReservations` | Hợp lệ | API và `allowedDependencies` tương ứng |
-| `fulfillment → inventory.events.StockReserved` | Hợp lệ | Event được công bố |
-| `fulfillment → inventory.internal.persistence.StockReservation` | Sai | Consumer import aggregate JPA nội bộ |
-| `ordering → inventory.internal.persistence.StockReservationRepository` | Sai | Caller vượt quyền sở hữu dữ liệu |
-| `ordering → inventory.events.StockReserved` | Không được phép theo cấu hình mẫu | Ordering chỉ được `inventory::reservations` |
-| `inventory → fulfillment.internal.PickingTaskRepository` | Sai | Producer phụ thuộc consumer implementation, dễ tạo vòng |
+| `ordering → inventory.reservations.InventoryReservations` | Valid | Matches API and `allowedDependencies` |
+| `fulfillment → inventory.events.StockReserved` | Valid | Event is published |
+| `fulfillment → inventory.internal.persistence.StockReservation` | Invalid | Consumer imports internal JPA aggregate |
+| `ordering → inventory.internal.persistence.StockReservationRepository` | Invalid | Caller violates data ownership |
+| `ordering → inventory.events.StockReserved` | Disallowed by sample config | Ordering is only allowed `inventory::reservations` |
+| `inventory → fulfillment.internal.PickingTaskRepository` | Invalid | Producer depends on consumer implementation, invites cycles |
 
-### 16.1. Dùng `ApplicationModules.verify()`
+### 16.1. Using `ApplicationModules.verify()`
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1025,37 +1025,37 @@ class ModularityTests {
 }
 ```
 
-Trong cấu hình Spring Modulith phù hợp, `verify()` kiểm tra các quy tắc điển hình: không có dependency cycle, không truy cập phần nội bộ của closed module và không vượt `allowedDependencies`.
+With proper Spring Modulith setup, `verify()` enforces typical structural rules: no dependency cycles, no access to closed-module internals, and respecting `allowedDependencies`.
 
-Nó **không chứng minh** `StockReserved` được publish sau `repository.save`, không kiểm tra dữ liệu đã commit, không bảo đảm listener xử lý thành công, và không tự phát hiện mọi truy cập SQL string qua bảng module khác. Vì vậy phải giữ song song **architecture test** và **module/database/event tests**.
+It **does not prove** `StockReserved` published after `repository.save`, does not verify committed data, does not guarantee listeners succeeded, and does not catch raw SQL strings querying another module's tables. Therefore, run **architecture tests** alongside **module/database/event tests**.
 
-### 16.2. Vì sao dùng `StockReservation` làm event payload dễ sai?
+### 16.2. Why Using `StockReservation` as an Event Payload Is Error-Prone
 
-Nếu `StockReserved` mang `StockReservation` JPA entity:
+If `StockReserved` carries the `StockReservation` JPA entity:
 
-- Fulfillment sẽ biết tên/mapping entity thuộc nội bộ Inventory.
-- Listener có thể chạm lazy relationship khi persistence context đã đóng.
-- Thay schema/ORM ở Inventory sẽ ảnh hưởng Fulfillment.
-- Event không còn là một Published Language ổn định.
+- Fulfillment becomes coupled to Inventory's internal entity names and mappings.
+- Listeners can hit lazy-loading errors after the persistence context closes.
+- Schema/ORM refactors inside Inventory break Fulfillment.
+- The event ceases to be a stable Published Language.
 
-Chính các event DTO nhỏ như `StockReserved(UUID, UUID, String, int)` giúp hai module giao tiếp mà không dùng chung aggregate. Kiểm thử payload và kiểm chứng dependency phải bổ sung cho nhau.
+Small event DTOs like `StockReserved(UUID, UUID, String, int)` enable modules to communicate without sharing aggregates. Payload tests and dependency verification reinforce each other.
 
-## 17. Thiết kế test cho consumer bất đồng bộ
+## 17. Designing Tests for Asynchronous Consumers
 
-Khi Fulfillment listener chạy bất đồng bộ, một assertion ngay sau lệnh `reserve()` có thể xảy ra **trước khi** consumer hoàn thành. Bài test không nên kết luận “không nhận được event” chỉ vì truy vấn bảng `picking_task` tức thì chưa thấy hàng.
+When Fulfillment's listener runs asynchronously, an assertion right after `reserve()` can execute **before** the consumer finishes. Tests must not conclude “event not received” just because an immediate query of `picking_task` returns zero rows.
 
-### 17.1. Một integration test theo điều kiện
+### 17.1. Condition-Based Integration Test
 
-Kịch bản:
+Scenario:
 
-1. Khởi tạo PostgreSQL và migration cho Inventory/Fulfillment cùng event infrastructure thích hợp.
-2. Seed `inventory_stock` có `available = 5`; `picking_task` không có reservation mới.
-3. Gọi `InventoryReservations.reserve(...)` và nhận `reservationId`.
-4. Sau service commit, **chờ đến khi** `picking_task` có đúng một bản ghi tương ứng.
-5. Assert SKU và quantity của picking task khớp event.
-6. Phát lại cùng event theo đường test được hỗ trợ; assert không có picking task thứ hai.
+1. Start PostgreSQL and run migrations for Inventory/Fulfillment plus the required event infrastructure.
+2. Seed `inventory_stock` with `available = 5`; `picking_task` has no new reservations.
+3. Call `InventoryReservations.reserve(...)` and capture `reservationId`.
+4. After the service commits, **await until** `picking_task` contains one matching record.
+5. Assert the picking task's SKU and quantity match the event.
+6. Replay the same event via a supported test hook; assert no second picking task is created.
 
-Nếu dùng Awaitility trong dự án, skeleton:
+If using Awaitility in the project, skeleton:
 
 ```java
 await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
@@ -1067,78 +1067,78 @@ await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
 });
 ```
 
-Đoạn này cần dependency/import `org.awaitility.Awaitility.await`, `java.time.Duration` và các biến fixture/jdbc trong test; **không tự động có sẵn** chỉ vì dùng Spring Modulith. Trong trường hợp không có Awaitility, có thể dùng cơ chế chờ assertion có timeout tương đương được dự án chấp nhận. Tránh `Thread.sleep(2000)` cố định vì vừa chậm vừa flakey.
+This snippet requires `org.awaitility.Awaitility.await`, `java.time.Duration`, and the test's fixture/`jdbc` fields; **Awaitility is not automatically included** just by using Spring Modulith. Without Awaitility, use an equivalent project-approved timeout polling helper. Avoid fixed `Thread.sleep(2000)` calls, which are both slow and flaky.
 
-### 17.2. Chọn bootstrap mode theo mục tiêu
+### 17.2. Choosing Bootstrap Modes by Goal
 
-| Mục tiêu | Cách test | Ghi chú |
+| Goal | Test approach | Notes |
 | --- | --- | --- |
-| Inventory tạo event sau save | `@ApplicationModuleTest` đặt trong Inventory | `PublishedEvents`, DB state; không cần toàn bộ Fulfillment |
-| Fulfillment xử lý event | `@ApplicationModuleTest` đặt trong Fulfillment | Cần listener, event fixture và transaction đúng pha |
-| Inventory → Fulfillment hoàn chỉnh | Integration test khởi động các module liên quan | Test commit, async, DB consumer, retry |
-| Kiến trúc của hai module | `ApplicationModules.verify()` | Không cần database |
+| Inventory emits event after save | `@ApplicationModuleTest` in Inventory | `PublishedEvents`, DB state; no need for all of Fulfillment |
+| Fulfillment handles event | `@ApplicationModuleTest` in Fulfillment | Needs listener, event fixture, and proper transaction phase |
+| Full Inventory → Fulfillment flow | Integration test booting involved modules | Verifies commit, async execution, consumer DB, retries |
+| Architecture of both modules | `ApplicationModules.verify()` | No database required |
 
-`BootstrapMode.STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` điều chỉnh phạm vi module được khởi tạo, **không tự thay thế database**, **không tự làm listener synchronous**, và không tự mở transaction bên ngoài cần thiết cho event test.
+`BootstrapMode.STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` adjust which modules boot—they **do not replace databases**, **do not make listeners synchronous**, and do not manage external transactions needed for event tests.
 
-## 18. Những bẫy thường gặp
+## 18. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/sửa |
+| Symptom | Likely cause | How to check / fix |
 | --- | --- | --- |
-| `PublishedEvents` không thấy event | Aggregate chỉ thay đổi nhờ dirty checking, không gọi repository method publish | Kiểm tra đường `registerEvent` và `repository.save` hoặc explicit publisher |
-| Test thấy event nhưng DB không có reservation | Transaction rollback sau publication | Phân biệt publish với commit, đọc DB sau transaction |
-| Test `@Transactional` không kích hoạt listener `AFTER_COMMIT` | Test-managed transaction rollback mặc định | Test commit thật hoặc dùng `TestTransaction` có chủ đích |
-| Listener chạy nhưng không ghi DB | Callback sau commit không mở transaction ghi phù hợp | Kiểm tra transaction mới/cơ chế `@ApplicationModuleListener` |
-| Hai event cho một reservation | Vừa `registerEvent` vừa `publishEvent` hoặc retry lặp | Thống nhất một đường publication, thêm idempotency |
-| Không có event sau native SQL update | SQL bỏ qua Spring Data aggregate event mechanism | Thiết kế publication rõ tại nơi sở hữu use case |
-| Consumer bị lỗi lazy loading | Event mang JPA entity nội bộ | Đổi sang DTO bất biến đã công bố |
-| `saveAndFlush` dùng để “đảm bảo event sau commit” | Nhầm flush với commit | Test ranh giới transaction và listener phase |
-| Event test chạy đơn lẻ xanh, suite đỏ | Fixture/race/consumer async chạy chồng lên nhau | Reset dữ liệu, dùng ID riêng, chờ có điều kiện |
-| Test mock xanh, production mất event | Chỉ mock repository nên không chạy Spring Data event publication | Có test module với repository thật |
-| Listener lỗi rồi reservation không rollback | Consumer xử lý sau producer commit | Thiết kế retry, recovery và idempotent side effect |
-| `verify()` xanh nhưng SQL chéo bảng | Dependency nằm trong JDBC string | Review SQL/quyền DB và integration tests |
-| Publication registry không ghi được | Thiếu persistence dependency/schema hoặc cấu hình | Test registry trên database đã migrate |
-| H2 xanh, PostgreSQL đỏ | Dialect, constraint, isolation hoặc migration khác | Test engine production-type bằng Testcontainers |
+| `PublishedEvents` sees no event | Aggregate modified via dirty checking without calling publishing repo method | Check `registerEvent` + `repository.save` path or explicit publisher |
+| Test sees event yet DB lacks reservation | Transaction rolled back after publication | Separate publication from commit; read DB after transaction |
+| `@Transactional` test never fires `AFTER_COMMIT` listener | Test-managed transaction rolls back by default | Test real commits or intentionally use `TestTransaction` |
+| Listener runs yet writes nothing to DB | Post-commit callback lacks a valid write transaction | Check new transaction config or `@ApplicationModuleListener` behavior |
+| Two events emitted for one reservation | Using both `registerEvent` and `publishEvent`, or retry duplication | Standardize on one publication path and add idempotency |
+| No event after native SQL update | SQL bypasses Spring Data's aggregate event mechanism | Publish explicitly in the owning use case |
+| Consumer fails with lazy loading error | Event carries an internal JPA entity | Switch to immutable published DTOs |
+| `saveAndFlush` used to “guarantee post-commit events” | Confusing flush with commit | Test transaction boundaries and listener phases |
+| Event test passes alone, fails in suite | Shared fixtures, races, overlapping async consumers | Reset data, use unique IDs, await conditions |
+| Mock tests pass, production loses events | Mocked repository skips Spring Data event publication | Add module tests using real repositories |
+| Listener fails yet reservation stays | Consumer runs after producer commit | Design retries, recovery, and idempotent side effects |
+| `verify()` passes yet cross-table SQL exists | Dependency hidden in JDBC string | Review SQL/DB privileges and integration tests |
+| Publication registry writes nothing | Missing persistence dependency/schema or config | Test registry against a migrated database |
+| H2 passes, PostgreSQL fails | Dialect, constraint, isolation, or migration differences | Test production-type engine via Testcontainers |
 
-### 18.1. Quy trình debug theo thứ tự
+### 18.1. Ordered Debugging Checklist
 
-Khi event “biến mất” sau khi lưu aggregate:
+When an event “disappears” after saving an aggregate:
 
-1. Aggregate có **đăng ký** event tại đúng hành vi domain không?
-2. Use case có gọi một repository method được Spring Data hỗ trợ **phát domain event** không?
-3. Repository là Spring Data proxy thật hay mock/fake bỏ qua interceptor publication?
-4. Transaction có bắt đầu bằng Spring proxy, dùng transaction manager nào?
-5. Event đã **publish** nhưng transaction có rollback không?
-6. Listener dùng `@EventListener`, `@TransactionalEventListener` hay `@ApplicationModuleListener`?
-7. Listener yêu cầu `AFTER_COMMIT` và test có cho transaction commit thật không?
-8. Listener chạy đồng bộ hay bất đồng bộ? Test có chờ đúng điều kiện không?
-9. Nếu listener lỗi, có publication registry/retry hay bị mất trong JVM?
-10. Consumer có idempotent và DB constraint để tránh side effect trùng không?
+1. Did the aggregate **register** the event in the right domain method?
+2. Did the use case call a Spring Data repository method that **publishes domain events**?
+3. Is the repository a real Spring Data proxy rather than a mock/fake bypassing publication interceptors?
+4. Did the transaction start through a Spring proxy, and using which transaction manager?
+5. Was the event **published**, followed by a transaction rollback?
+6. Does the listener use `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener`?
+7. Does the listener require `AFTER_COMMIT`, and did the test let the transaction genuinely commit?
+8. Does the listener run synchronously or asynchronously? Does the test await the right condition?
+9. If the listener failed, is a publication registry/retry active, or was the event lost in memory?
+10. Is the consumer idempotent with DB constraints preventing duplicate side effects?
 
-Đừng sửa bằng cách gọi thêm `publishEvent(...)` tại nhiều lớp khi chưa xác định điểm thiếu; như vậy dễ chữa lỗi “không có event” thành lỗi “event trùng”.
+Never blindly add extra `publishEvent(...)` calls across layers before finding the missing link; doing so easily turns a “missing event” bug into a “duplicate event” bug.
 
-## 19. Bài thực hành: event sau khi lưu đơn hàng
+## 19. Hands-On Exercise: Events After Saving a Booking
 
-Giả sử hệ thống bán vé có `booking`, `payment` và `notification`:
+Suppose a ticketing system has `booking`, `payment`, and `notification`:
 
-- Booking tạo aggregate `Booking`, lưu bằng `BookingRepository` và công bố `BookingPlaced`.
-- Payment lắng nghe để tạo yêu cầu thu tiền do Payment sở hữu.
-- Notification lắng nghe để gửi xác nhận yêu cầu đặt vé.
-- Nếu Booking không được commit, **không** được xử lý một sự kiện “đã đặt vé” như sự thật đã commit.
+- Booking creates a `Booking` aggregate, persists it via `BookingRepository`, and publishes `BookingPlaced`.
+- Payment listens to create a payment request owned by Payment.
+- Notification listens to send a booking confirmation.
+- If Booking does not commit, a “booking placed” event must **never** be acted upon as a committed fact.
 
-### 19.1. Yêu cầu
+### 19.1. Requirements
 
-1. Tạo `Booking` aggregate kế thừa `AbstractAggregateRoot<Booking>` hoặc tự dùng `@DomainEvents`, nhưng **chỉ chọn một cơ chế**.
-2. Khi `Booking.place(...)` hợp lệ, ghi nhận `BookingPlaced(bookingId, customerId, occurredAt)`; event không mang JPA entity.
-3. Đặt `BookingPlaced` trong package `booking.events`, công bố `@NamedInterface("events")`.
-4. Module Payment dùng `allowedDependencies = "booking::events"`, không import `booking.internal.BookingRepository`.
-5. Viết `@ApplicationModuleTest` của Booking với `PublishedEvents`: một event đúng `bookingId` khi lưu thành công.
-6. Tạo fixture làm use case từ chối trước save; assert không có `BookingPlaced` và không có booking mới.
-7. Tạo test rollback sau save nhưng trước commit: assert DB không lưu booking và listener `AFTER_COMMIT` không tạo side effect.
-8. Cho commit thật: test consumer tạo một payment request, chờ hoàn thành nếu listener bất đồng bộ.
-9. Gửi lại cùng `BookingPlaced`: payment request phải không tăng thành hai cho cùng `bookingId`.
-10. Tạo `ApplicationModules.verify()` và một CI gate gồm kiến trúc, database và event integration.
+1. Create a `Booking` aggregate extending `AbstractAggregateRoot<Booking>` or using `@DomainEvents` manually—**pick one mechanism only**.
+2. When `Booking.place(...)` succeeds, register `BookingPlaced(bookingId, customerId, occurredAt)` without any JPA entity fields.
+3. Place `BookingPlaced` in `booking.events` and expose `@NamedInterface("events")`.
+4. Configure Payment with `allowedDependencies = "booking::events"` and never import `booking.internal.BookingRepository`.
+5. Write an `@ApplicationModuleTest` for Booking using `PublishedEvents`: assert one event with the matching `bookingId` on successful save.
+6. Create a fixture causing the use case to reject before save; assert zero `BookingPlaced` events and zero new bookings.
+7. Write a rollback test failing after save but before commit: assert no booking persisted and no `AFTER_COMMIT` listener side effect.
+8. With a real commit: test the consumer creating one payment request, awaiting completion if asynchronous.
+9. Replay the same `BookingPlaced` event: payment requests for that `bookingId` must stay at one.
+10. Add `ApplicationModules.verify()` and a CI gate covering architecture, database, and event integration.
 
-### 19.2. Gợi ý thiết kế
+### 19.2. Design Hints
 
 ```mermaid
 flowchart LR
@@ -1146,109 +1146,109 @@ flowchart LR
     B --> A["Booking aggregate"]
     A --> R["BookingRepository.save"]
     R --> E["BookingPlaced"]
-    P["Payment listener"] -->|"nhận sau commit"| E
-    N["Notification listener"] -->|"nhận sau commit"| E
+    P["Payment listener"] -->|"receives after commit"| E
+    N["Notification listener"] -->|"receives after commit"| E
     P --> D[("payment_request")]
 ```
 
-Đây là sơ đồ phối hợp, cần phân biệt **mũi tên event runtime** từ publisher tới consumer với **dependency Java** của listener vào kiểu event công khai.
+This is a collaboration diagram: distinguish **runtime event arrows** from publisher to consumer from **Java dependencies** of listeners onto public event types.
 
-Ma trận kỳ vọng:
+Expected outcome matrix:
 
-| Ca test | Publication | Commit | Side effect Payment |
+| Test case | Publication | Commit | Payment side effect |
 | --- | --- | --- | --- |
-| Booking hợp lệ, save và commit | Có `BookingPlaced` | Có | Một payment request đúng hợp đồng |
-| Input không hợp lệ, dừng trước save | Không có success event | Không có booking mới | Không có |
-| Booking save rồi transaction rollback | Có thể đã publish trong transaction | Không | Không có tác dụng `AFTER_COMMIT` |
-| Consumer lần đầu lỗi sau producer commit | Đã publish | Booking vẫn đã commit | Có thể chưa có; cần retry/phục hồi |
-| Event được xử lý lại | Có thể nhận hơn một lần | Booking đã commit | Vẫn chỉ một tác dụng nghiệp vụ |
+| Valid booking, save and commit | `BookingPlaced` emitted | Yes | One contract-compliant payment request |
+| Invalid input, rejected before save | No success event | No new booking | None |
+| Booking saved then transaction rolls back | May have published in-transaction | No | No `AFTER_COMMIT` side effect |
+| Consumer fails on first try after producer commit | Published | Booking still committed | Absent initially; requires retry/recovery |
+| Event processed repeatedly | May arrive more than once | Booking committed | Still only one business effect |
 
-**Câu hỏi phản biện:** Nếu test xanh với `PublishedEvents` nhưng không có bản ghi payment request, cần điều tra **listener đã được bootstrap, transaction đã commit, consumer async đã xong và cơ chế retry có hoạt động không** — không chỉ kiểm tra repository của Booking.
+**Self-check question:** If `PublishedEvents` passes yet no payment request row exists, investigate **whether the listener was bootstrapped, whether the transaction committed, whether the async consumer finished, and whether retry is active**—not just Booking's repository.
 
-### 19.3. Một bài tự kiểm tra dependency
+### 19.3. A Dependency Self-Check
 
-Thử tạo:
+Try adding:
 
 ```java
-// payment/internal/WrongListener.java -- phản mẫu.
+// payment/internal/WrongListener.java -- anti-pattern.
 import com.example.shop.booking.internal.BookingRepository;
 ```
 
-Với `booking` là closed module và package `internal` không công bố, test kiến trúc cần bắt tham chiếu sai. Sửa bằng cách listener chỉ dựa trên `BookingPlaced` và các hợp đồng truy vấn công khai thực sự cần thiết, không truy cập entity/repository của Booking.
+With `booking` as a closed module and `internal` unexposed, the architecture test must catch this invalid reference. Fix it so the listener relies solely on `BookingPlaced` and genuinely required public query contracts, never Booking's internal entities or repositories.
 
-## 20. Quality gate CI bảo vệ luồng aggregate → event → consumer
+## 20. CI Quality Gate Protecting Aggregate → Event → Consumer
 
-Một pipeline nên phản ánh từng loại lời hứa khác nhau:
+A pipeline should reflect each distinct promise:
 
 ```text
 Pull request
    |
    +-- Compile + unit tests
-   |      -> Aggregate quyết định đúng, payload đúng ngữ nghĩa
+   |      -> Aggregate decides properly, payload semantically valid
    |
    +-- ModularityTests
    |      -> ApplicationModules.verify()
-   |      -> Không cycle, không import internal, đúng allowedDependencies
+   |      -> No cycles, no internal imports, valid allowedDependencies
    |
    +-- @ApplicationModuleTest + real repository
-   |      -> save aggregate thực sự publish event đúng
-   |      -> fixture, DB state, trường hợp không publish
+   |      -> Saving aggregate truly publishes expected events
+   |      -> Fixtures, DB state, non-publication cases
    |
    +-- PostgreSQL / Testcontainers + transaction tests
-   |      -> migration, commit, rollback, constraint, concurrency
+   |      -> Migrations, commits, rollbacks, constraints, concurrency
    |
    +-- Event integration / publication registry tests
-   |      -> AFTER_COMMIT, consumer side effect, retry, idempotency
+   |      -> AFTER_COMMIT, consumer side effects, retries, idempotency
    |
-   +-- Các gate bắt buộc đều đạt → đủ điều kiện xem xét merge
+   +-- All required gates pass → eligible for merge review
 ```
 
-### 20.1. Những thay đổi phải kích hoạt kiểm thử gì?
+### 20.1. Which Changes Should Trigger Which Tests?
 
-| Thay đổi | Test cần ưu tiên |
+| Change | Priority tests |
 | --- | --- |
-| Đổi method tạo/sửa aggregate | Aggregate unit test và module event test |
-| Chuyển từ `repository.save` sang native SQL | Kiểm tra lại cơ chế event publication, module/integration tests |
-| Đổi tên/schema `StockReserved` | Consumer contract và serialization test |
-| Đổi `@Transactional` hoặc propagation | Rollback/commit và AFTER_COMMIT tests |
-| Đổi listener sync → async | Integration test có chờ, cleanup và retry |
-| Đổi DB schema reservation | Migration và DB module tests trên engine thật |
-| Thêm consumer event | Dependency `allowedDependencies` và consumer idempotency test |
-| Bật/chuyển publication registry | Test persistence của publication và kịch bản retry/restart |
+| Changing aggregate creation/mutation methods | Aggregate unit tests and module event tests |
+| Switching `repository.save` to native SQL | Re-verify event publication mechanism, module/integration tests |
+| Renaming/changing `StockReserved` schema | Consumer contract and serialization tests |
+| Changing `@Transactional` or propagation | Rollback/commit and `AFTER_COMMIT` tests |
+| Switching listener sync → async | Integration tests with condition waiting, cleanup, and retries |
+| Changing reservation DB schema | Migration and DB module tests on a real engine |
+| Adding a new event consumer | `allowedDependencies` check and consumer idempotency tests |
+| Enabling/changing publication registry | Publication persistence tests and retry/restart scenarios |
 
-### 20.2. Điều kiện vận hành
+### 20.2. Operational Conditions
 
-- CI có container runtime được hỗ trợ nếu test PostgreSQL/Testcontainers là bắt buộc.
-- Migration và test fixture được áp dụng trên database sạch hoặc trạng thái ban đầu có kiểm soát.
-- Không dùng database production hay credentials production để chạy test/cleanup.
-- Test asynchronous listener có timeout, báo lỗi rõ khi không hoàn thành và không lệ thuộc `Thread.sleep`.
-- Test runner thực sự phát hiện các bài `@Test`, không skip vì cấu hình.
-- Lỗi architecture, persistence hoặc event integration **làm job thất bại**, không chỉ ghi log.
-- Không tự hạ bài test từ PostgreSQL xuống H2 khi container thất bại rồi coi chất lượng xác minh tương đương.
+- CI has a supported container runtime if PostgreSQL/Testcontainers tests are mandatory.
+- Migrations and test fixtures apply to a clean database or controlled baseline state.
+- Never use production databases or production credentials for tests/cleanup.
+- Async listener tests have explicit timeouts, report clear failures on non-completion, and do not depend on `Thread.sleep`.
+- The test runner actually discovers `@Test` methods without skipping them via misconfiguration.
+- Architecture, persistence, or event integration failures **fail the job** rather than merely logging warnings.
+- Never silently downgrade tests from PostgreSQL to H2 when containers fail while treating verification quality as equivalent.
 
-Với dự án Maven, có thể cấu hình `./mvnw -B test` cho JUnit/module tests và stage integration riêng theo Surefire/Failsafe; Gradle sử dụng task tương ứng. Lệnh chính xác tùy cấu hình build, không nên mặc định mọi bài test container/event đều được chạy nếu chưa kiểm tra test discovery và pipeline.
+With Maven, `./mvnw -B test` can run JUnit/module tests alongside a separate integration stage per Surefire/Failsafe configuration; Gradle uses its corresponding tasks. Exact commands depend on build configuration—never assume all container/event tests execute until you verify test discovery and pipeline definitions.
 
-## 21. Checklist trước khi xác nhận “event đã được lưu đúng”
+## 21. Checklist Before Claiming “Event Was Persisted Properly”
 
-- [ ] Domain event phản ánh một quyết định nghiệp vụ và có producer sở hữu rõ ràng.
-- [ ] Aggregate ghi nhận event tại hành vi hợp lệ, không publish success event khi bị từ chối.
-- [ ] Hiểu sự khác nhau giữa `registerEvent(...)`, `repository.save(...)`, `flush` và commit.
-- [ ] Nếu dùng `AbstractAggregateRoot`, không publish trùng bằng `ApplicationEventPublisher` cho cùng sự thật.
-- [ ] Nếu dùng `@DomainEvents` thủ công, có cơ chế clear sau publication phù hợp.
-- [ ] Đường cập nhật dữ liệu có thực sự kích hoạt Spring Data domain-event mechanism không?
-- [ ] Event payload là hợp đồng nhỏ, không rò rỉ entity/repository nội bộ.
-- [ ] Có `@NamedInterface("events")` và giới hạn `allowedDependencies` cho consumer.
-- [ ] `ApplicationModules.verify()` có trong CI để phát hiện import/cycle sai.
-- [ ] `@ApplicationModuleTest`/`PublishedEvents` assert **kiểu, số lượng và nội dung** event đúng request/aggregate.
-- [ ] Test trạng thái DB sau khi service transaction hoàn tất, không chỉ sau `save`/`flush`.
-- [ ] Test từ chối trước save không tạo event thành công hoặc reservation ngoài ý muốn.
-- [ ] Test rollback sau publication kiểm tra DB và listener AFTER_COMMIT, không ép `PublishedEvents` phải rỗng vô điều kiện.
-- [ ] Có bài commit thật cho transactional listener, không chỉ test transaction mặc định rollback.
-- [ ] Consumer có khả năng xử lý event lặp và kiểm thử tác dụng phụ idempotent.
-- [ ] Nếu dùng publication registry, schema/persistence/retry và kịch bản consumer failure được kiểm thử.
-- [ ] Listener bất đồng bộ được chờ theo điều kiện với timeout rõ, không ngủ cố định.
-- [ ] PostgreSQL/Testcontainers hoặc engine production-type bảo vệ các khác biệt migration/transaction quan trọng.
-- [ ] Fixture, ID và cleanup độc lập với thứ tự test và test song song.
-- [ ] Quality gate CI bắt buộc chạy kiến trúc, module/database và event integration tests.
+- [ ] Domain events express business decisions and have clear owning producers.
+- [ ] Aggregates record events on valid transitions and never emit success events when rejected.
+- [ ] Understand the difference between `registerEvent(...)`, `repository.save(...)`, `flush`, and commit.
+- [ ] If using `AbstractAggregateRoot`, do not double-publish the same fact via `ApplicationEventPublisher`.
+- [ ] If using manual `@DomainEvents`, implement proper clearing after publication.
+- [ ] Verify the persistence path actually triggers Spring Data's domain-event mechanism.
+- [ ] Event payloads are small contracts, never leaking internal entities or repositories.
+- [ ] `@NamedInterface("events")` and `allowedDependencies` constrain consumers.
+- [ ] `ApplicationModules.verify()` runs in CI to catch invalid imports and cycles.
+- [ ] `@ApplicationModuleTest`/`PublishedEvents` assert event **type, count, and payload** matching the request/aggregate.
+- [ ] DB state is asserted after the service transaction completes, not solely after `save`/`flush`.
+- [ ] Rejection-before-save tests emit zero success events and leave zero stray reservations.
+- [ ] Post-publication rollback tests inspect the DB and `AFTER_COMMIT` listeners without blindly forcing `PublishedEvents` to be empty.
+- [ ] Real-commit tests verify transactional listeners rather than relying solely on default-rollback tests.
+- [ ] Consumers handle duplicate event deliveries safely with tested idempotent side effects.
+- [ ] If using a publication registry, its schema/persistence/retries and consumer-failure scenarios are tested.
+- [ ] Async listeners are awaited via explicit conditions and timeouts rather than fixed sleeps.
+- [ ] PostgreSQL/Testcontainers or a production-type engine guards critical migration/transaction differences.
+- [ ] Fixtures, IDs, and cleanup are independent of test ordering and parallel runs.
+- [ ] CI quality gates enforce architecture, module/database, and event integration tests.
 
-**Ghi nhớ:** **“Đã đăng ký event”, “đã publish event”, “aggregate đã commit” và “consumer đã xử lý” là bốn phát biểu khác nhau.** Khi Spring Data lưu aggregate có pending domain events, event có thể được publish trong transaction trước lúc commit. Vì thế, hãy kiểm tra `PublishedEvents` cho publication, kiểm tra database sau transaction cho tính bền vững, và kiểm tra listener `AFTER_COMMIT` cùng retry/idempotency cho hành vi xuyên module. Kết hợp các bằng chứng đó với `ApplicationModules.verify()` trong CI để ranh giới Spring Modulith và dữ liệu luôn được bảo vệ khi ứng dụng thay đổi.
+**Takeaway:** **“Event registered,” “event published,” “aggregate committed,” and “consumer processed” are four different statements.** When Spring Data saves an aggregate with pending domain events, events may publish inside the transaction prior to commit. Therefore, verify publication with `PublishedEvents`, verify durability in the database after the transaction, and verify cross-module behavior with `AFTER_COMMIT` listeners plus retry/idempotency tests. Pair those checks with `ApplicationModules.verify()` in CI so both Spring Modulith boundaries and data stay protected as the application evolves.

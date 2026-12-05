@@ -1,32 +1,32 @@
-# Timestamp và timezone trong thiết kế Spring Modulith application events
+# Timestamps and Timezones in Spring Modulith Application Events Design
 
-## 1. Vì sao thời gian là một phần của hợp đồng sự kiện?
+## 1. Why is time part of an event contract?
 
-Một **application event** diễn tả một sự thật nghiệp vụ, chẳng hạn `OrderPlaced`, `PaymentCaptured` hoặc `ShipmentDispatched`. Bên cạnh mã định danh và dữ liệu nghiệp vụ, nhiều event cần ghi lại **sự thật đó xảy ra vào thời điểm nào**. Trường thời gian giúp listener xử lý đúng hạn, tính SLA, đối chiếu log, tái xử lý dữ liệu và giải thích thứ tự nghiệp vụ.
+An **application event** expresses a business fact, such as `OrderPlaced`, `PaymentCaptured`, or `ShipmentDispatched`. Alongside identifiers and business data, many events need to record **when that fact occurred**. A timestamp field helps listeners act within deadlines, calculate SLAs, correlate logs, reprocess data, and explain business ordering.
 
-Trong **SPRING_MODULITH_APPLICATION_EVENTS**, các module Spring Modulith giao tiếp bằng application events để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Một module có thể phát sự kiện trong transaction của mình; module khác xử lý bằng `@ApplicationModuleListener` **sau commit**, và việc xử lý có thể bị chậm hoặc phải retry. Bởi vậy, timestamp trong event phải có ý nghĩa ổn định, không phụ thuộc múi giờ của máy chủ hay thời điểm một listener tình cờ chạy.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, Spring Modulith modules communicate via application events to reduce coupling and protect business boundaries. One module may publish an event inside its transaction; another module handles it via `@ApplicationModuleListener` **after commit**, and processing may be delayed or retried. Therefore, an event's timestamp must carry stable meaning, independent of the host server's timezone or the moment a listener happens to execute.
 
-Trong chương **Thiết kế event**, bài *Timestamp và timezone* tập trung vào năm câu hỏi:
+In the **Event Design** chapter, the *Timestamps and Timezones* lesson focuses on five questions:
 
-1. Timestamp trong event biểu diễn **thời điểm nghiệp vụ** nào?
-2. Nên dùng `Instant`, `OffsetDateTime`, `ZonedDateTime` hay `LocalDateTime`?
-3. Múi giờ của người dùng hoặc của quy tắc nghiệp vụ được lưu ở đâu?
-4. Event đi qua publisher, transaction, listener, registry và retry thì timestamp có đổi không?
-5. Làm sao kiểm thử chính xác mà không lệ thuộc đồng hồ và timezone môi trường?
+1. Which **business moment** does an event's timestamp represent?
+2. Should you use `Instant`, `OffsetDateTime`, `ZonedDateTime`, or `LocalDateTime`?
+3. Where is the user's or business rule's timezone stored?
+4. When an event passes through publisher, transaction, listener, registry, and retries, does the timestamp change?
+5. How can you test time accurately without depending on the environment's clock or timezone?
 
-## 2. Phân biệt ba khái niệm thời gian
+## 2. Distinguishing three time concepts
 
-Trước khi chọn kiểu Java, cần phân biệt **thời điểm tuyệt đối**, **ngày giờ địa phương** và **quy tắc múi giờ**.
+Before picking a Java type, distinguish **absolute instant**, **local date/time**, and **timezone rules**.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Instant** | `2026-11-25T08:00:00Z` | Một điểm xác định trên trục thời gian toàn cầu; không mang timezone hiển thị |
-| **UTC offset** | `+07:00`, `-05:00` | Độ lệch tại một thời điểm; không chứa quy tắc đổi giờ mùa hè |
-| **Zone ID** | `Asia/Ho_Chi_Minh`, `America/New_York` | Vùng thời gian IANA với quy tắc lịch sử/tương lai, có thể thay đổi offset theo ngày |
-| **Local date/time** | `2026-11-25 15:00` | Thời gian trên đồng hồ tại một địa điểm, chưa tự xác định một instant |
-| **Timestamp xử lý** | `2026-11-25T08:00:03Z` | Thời điểm một listener/consumer bắt đầu hoặc hoàn tất xử lý, khác thời điểm nghiệp vụ xảy ra |
+| **Instant** | `2026-11-25T08:00:00Z` | A specific point on the global timeline; carries no display timezone |
+| **UTC offset** | `+07:00`, `-05:00` | Offset at a single moment; contains no daylight saving rules |
+| **Zone ID** | `Asia/Ho_Chi_Minh`, `America/New_York` | IANA timezone region with historical/future rules whose offset may vary by date |
+| **Local date/time** | `2026-11-25 15:00` | Wall-clock time at a place; does not by itself identify an instant |
+| **Processing timestamp** | `2026-11-25T08:00:03Z` | When a listener/consumer starts or finishes processing, distinct from when the business fact occurred |
 
-Ví dụ **cùng một thời điểm tuyệt đối**:
+Example of **the exact same absolute instant**:
 
 ```text
 Instant (UTC)         2026-11-25T08:00:00Z
@@ -34,36 +34,36 @@ Asia/Ho_Chi_Minh      2026-11-25 15:00:00 +07:00
 America/New_York      2026-11-25 03:00:00 -05:00
 ```
 
-Ba dòng là ba cách biểu diễn **một instant**, không phải ba sự kiện khác nhau. Vì vậy, đừng lưu `2026-11-25 15:00:00` rồi hy vọng mọi listener tự hiểu đây là giờ Việt Nam. Một server ở timezone khác có thể diễn giải thành thời điểm sai.
+These three lines are three representations of **one instant**, not three different events. Therefore, do not store `2026-11-25 15:00:00` and hope every listener automatically assumes Vietnam time. A server in another timezone may interpret it as the wrong moment.
 
-### Quy tắc mặc định
+### Default rules
 
-- **Mốc sự kiện đã xảy ra:** dùng `java.time.Instant` (hoặc chuỗi ISO 8601 biểu diễn UTC rõ ràng khi trao đổi dữ liệu).
-- **Mốc lịch theo quy tắc địa phương:** giữ thêm `ZoneId` và ngày/giờ địa phương khi nghiệp vụ cần giải thích lịch, giờ mở cửa hoặc lựa chọn của người dùng.
-- **Hiển thị:** chuyển từ `Instant` sang `ZonedDateTime` ở ranh giới giao diện hoặc lúc tạo báo cáo.
-- **Thời gian không có timezone:** chỉ dùng `LocalDate`/`LocalTime`/`LocalDateTime` khi chính **ngày/giờ địa phương** là dữ liệu nghiệp vụ; không coi chúng là timestamp tuyệt đối.
+- **Milestone of an event that has occurred:** use `java.time.Instant` (or an explicit UTC ISO 8601 string when exchanging data).
+- **Scheduled time under local rules:** also keep `ZoneId` and local date/time when business logic must explain schedules, opening hours, or user selections.
+- **Display:** convert from `Instant` to `ZonedDateTime` at the UI boundary or when generating reports.
+- **Times without a timezone:** use `LocalDate`/`LocalTime`/`LocalDateTime` only when the **local date/time itself** is the business datum; never treat them as absolute timestamps.
 
-## 3. Các kiểu `java.time` và tình huống sử dụng
+## 3. `java.time` types and when to use each
 
-| Kiểu Java | Mang instant duy nhất? | Mang Zone ID? | Dùng trong event khi |
+| Java type | Uniquely identifies an instant? | Carries a Zone ID? | Use in an event when |
 | --- | --- | --- | --- |
-| `Instant` | Có | Không | Ghi lại lúc nghiệp vụ xảy ra hoặc thời hạn tuyệt đối |
-| `OffsetDateTime` | Có | Không, chỉ offset | Hợp đồng cần giữ độ lệch được gửi cùng timestamp |
-| `ZonedDateTime` | Có | Có | Quy tắc nghiệp vụ cần biết vùng thời gian gốc, không chỉ instant |
-| `LocalDateTime` | Không | Không | Giữ giờ tường minh người dùng chọn, phải đi kèm thông tin zone nếu chuyển sang instant |
-| `LocalDate` | Không | Không | Ngày nghiệp vụ như ngày trả hàng, ngày kế toán hoặc ngày giao |
-| `Duration` | Không | Không | Khoảng thời gian trôi qua như timeout 15 phút |
-| `Period` | Không | Không | Khoảng thời gian lịch như thêm 1 tháng vào ngày địa phương |
+| `Instant` | Yes | No | Recording when a business fact occurred or an absolute deadline |
+| `OffsetDateTime` | Yes | No, offset only | Contract must preserve the offset sent alongside the timestamp |
+| `ZonedDateTime` | Yes | Yes | Business rules need the original timezone region, not just the instant |
+| `LocalDateTime` | No | No | Storing explicit wall-clock time chosen by a user; must pair with zone info to convert to an instant |
+| `LocalDate` | No | No | Business dates like return date, accounting date, or delivery date |
+| `Duration` | No | No | Elapsed time span such as a 15-minute timeout |
+| `Period` | No | No | Calendar span such as adding 1 month to a local date |
 
-Đối với event mô tả một hành động **đã xảy ra**, nên chọn `Instant occurredAt` để có ngữ nghĩa rõ ràng và ổn định qua các hệ thống.
+For an event describing an action **that has occurred**, prefer `Instant occurredAt` for clear, stable semantics across systems.
 
-`OffsetDateTime` chứa được thông tin offset đầu vào, ví dụ `2026-11-25T15:00:00+07:00`; hai giá trị có offset khác nhau có thể biểu diễn cùng một instant. `ZonedDateTime` chứa thêm Zone ID để áp dụng quy tắc lịch, ví dụ `Asia/Ho_Chi_Minh`; Zone ID hữu ích nếu muốn tính lịch địa phương về sau. `LocalDateTime` không đủ xác định một instant vì thiếu cả offset lẫn timezone.
+`OffsetDateTime` captures input offset information, such as `2026-11-25T15:00:00+07:00`; two values with different offsets can represent the same instant. `ZonedDateTime` also includes a Zone ID to apply calendar rules, such as `Asia/Ho_Chi_Minh`; the Zone ID is useful if local calendar math is needed later. `LocalDateTime` cannot identify an instant because it lacks both an offset and a timezone.
 
-**Lưu ý về UTC:** `Instant` là kiểu biểu diễn một thời điểm, không mang timezone riêng. Ký tự `Z` là cách định dạng với offset UTC. Gọi “lưu `Instant` theo UTC” là cách nói thực hành để thống nhất biểu diễn, không có nghĩa phải chuyển các instant giữa các timezone.
+**Note on UTC:** `Instant` represents a point in time and carries no inherent timezone. The `Z` suffix is simply formatting with a UTC offset. Saying “store `Instant` in UTC” is a practical shorthand for standardizing representation, not a claim that instants are converted between timezones.
 
-## 4. Timestamp nào là `occurredAt`, `publishedAt`, `committedAt` và `processedAt`?
+## 4. Which timestamps are `occurredAt`, `publishedAt`, `committedAt`, and `processedAt`?
 
-Các bước trong vòng đời một sự kiện có thể diễn ra tại những thời điểm khác nhau:
+Steps in an event's lifecycle can occur at different times:
 
 ```mermaid
 sequenceDiagram
@@ -71,32 +71,32 @@ sequenceDiagram
     participant Order as Order module
     participant Tx as Database transaction
     participant Listener as Inventory listener
-    API->>Order: Đặt hàng
-    Order->>Order: Nghiệp vụ xảy ra, captured occurredAt
-    Order->>Tx: Lưu đơn, publishEvent(...)
-    Tx-->>Order: Commit thành công
-    Note over Order,Listener: Listener transactional chạy sau commit
-    Order-->>Listener: OrderPlaced (giữ nguyên occurredAt)
-    Listener->>Listener: Nhận và xử lý, ghi nhận processedAt
+    API->>Order: Place order
+    Order->>Order: Business fact occurs, captured occurredAt
+    Order->>Tx: Save order, publishEvent(...)
+    Tx-->>Order: Commit succeeds
+    Note over Order,Listener: Transactional listener runs after commit
+    Order-->>Listener: OrderPlaced (keeps occurredAt intact)
+    Listener->>Listener: Receive and process, record processedAt
 ```
 
-| Tên trường/khái niệm | Khi nào được xác định? | Cần hiểu đúng |
+| Field / concept name | When is it determined? | Accurate interpretation |
 | --- | --- | --- |
-| `occurredAt` | Khi hành vi nghiệp vụ tạo ra sự thật được ghi nhận | Thuộc **hợp đồng event** và phải giữ nguyên trong mọi lần xử lý lại |
-| `publishedAt` | Khi ứng dụng gọi `publishEvent` hoặc khi một lớp hạ tầng ghi nhận publication, nếu có | Phải ghi rõ định nghĩa; không mặc nhiên bằng `occurredAt` |
-| `committedAt` | Khi transaction gốc commit | Spring không tự điền timestamp commit chuẩn xác vào payload event; đừng suy ra từ thời điểm listener chạy |
-| `receivedAt` | Khi listener nhận callback | Thời gian quan sát tại consumer, có thể trễ do queue/thread/retry |
-| `processedAt` | Khi một lần xử lý hoàn tất | Thường là metadata vận hành của listener, không được thay `occurredAt` |
+| `occurredAt` | When the business action producing the fact is recorded | Belongs to the **event contract** and must stay unchanged across every replay |
+| `publishedAt` | When the app calls `publishEvent` or when an infrastructure layer records publication, if any | Define explicitly; do not assume it equals `occurredAt` |
+| `committedAt` | When the originating transaction commits | Spring does not automatically populate an exact commit timestamp into the event payload; never infer it from when the listener runs |
+| `receivedAt` | When the listener receives the callback | Consumer observation time; may lag due to queues/threads/retries |
+| `processedAt` | When a processing attempt completes | Usually operational metadata of the listener; must not replace `occurredAt` |
 
-Ví dụ một đơn phát sinh lúc `08:00:00Z`, commit lúc `08:00:00.150Z`, listener bắt đầu lúc `08:00:03Z` và hoàn tất lúc `08:00:04Z`. Nếu listener thất bại và được xử lý lại sau 10 phút, **event vẫn có cùng `occurredAt = 08:00:00Z`**. Một timestamp mới ở lần retry chỉ là thời gian của lần xử lý đó.
+For example, an order occurs at `08:00:00Z`, commits at `08:00:00.150Z`, the listener starts at `08:00:03Z`, and finishes at `08:00:04Z`. If the listener fails and is reprocessed 10 minutes later, **the event still has the same `occurredAt = 08:00:00Z`**. Any new timestamp on retry belongs strictly to that execution attempt.
 
-Điều này đặc biệt quan trọng với quy tắc như “thời hạn thanh toán là 15 phút sau khi đặt hàng”. Nếu tính từ `clock.instant()` trong listener, chỉ cần listener bị chậm là thời hạn bị kéo dài ngoài ý muốn. Nên tính từ `event.occurredAt()` hoặc từ mốc đã được quy trình nghiệp vụ lưu ổn định.
+This is especially critical for rules like “payment deadline is 15 minutes after placing the order.” If computed from `clock.instant()` inside the listener, a slow listener unintentionally extends the deadline. Compute it from `event.occurredAt()` or from a milestone stably persisted by the business workflow.
 
-> **Ngữ nghĩa giao dịch:** Gọi `publishEvent(...)` bên trong transaction không chứng minh transaction đã commit. Với listener sau commit, một transaction rollback sẽ không được coi là sự kiện nghiệp vụ đã hoàn tất. Nếu cần timestamp commit chính xác, phải thiết kế cơ chế riêng; đừng gọi `occurredAt` là commit time.
+> **Transactional semantics:** Calling `publishEvent(...)` inside a transaction does not prove the transaction committed. For post-commit listeners, a rolled-back transaction will not be treated as a completed business event. If an exact commit timestamp is required, design a dedicated mechanism; never label `occurredAt` as commit time.
 
-## 5. Thiết kế payload event có timestamp rõ ràng
+## 5. Designing an event payload with clear timestamps
 
-Ví dụ module `order` công bố event công khai:
+Example where the `order` module publishes a public event:
 
 ```java
 // com/example/shop/order/OrderPlaced.java
@@ -119,17 +119,17 @@ public record OrderPlaced(
 }
 ```
 
-Ở đây:
+Here:
 
-- `eventId` định danh **một sự kiện** để correlating log và chống xử lý lặp.
-- `orderId` định danh **đối tượng nghiệp vụ** liên quan; một đơn có thể phát nhiều event.
-- `occurredAt` là timestamp tuyệt đối, thể hiện lúc `OrderPlaced` được tạo bởi nghiệp vụ.
+- `eventId` identifies **a single event** for log correlation and deduplication.
+- `orderId` identifies the related **business object**; one order can emit multiple events.
+- `occurredAt` is an absolute timestamp representing when `OrderPlaced` was created by business logic.
 
-Một event được phát lại do retry nên giữ **cùng `eventId`, `orderId` và `occurredAt`**. Không tạo UUID hay thời điểm mới trong listener, vì như vậy có thể biến một lần xử lý lại thành một sự kiện kinh doanh mới.
+An event replayed due to a retry should keep **the same `eventId`, `orderId`, and `occurredAt`**. Do not generate a new UUID or timestamp inside the listener, as that can turn a replay into a new business event.
 
-### 5.1. Publisher lấy thời gian từ `Clock`
+### 5.1. Publisher gets time from `Clock`
 
-Thay vì gọi `Instant.now()` trực tiếp ở khắp nơi, inject `Clock` để kiểm thử có thể cố định thời gian:
+Instead of calling `Instant.now()` directly everywhere, inject `Clock` so tests can fix time:
 
 ```java
 // com/example/shop/config/TimeConfiguration.java
@@ -149,7 +149,7 @@ class TimeConfiguration {
 ```
 
 ```java
-// Minh họa mã trong com.example.shop.order.internal
+// Illustrative code in com.example.shop.order.internal
 @Service
 class PlaceOrderService {
     private final OrderRepository orders;
@@ -183,14 +183,14 @@ class PlaceOrderService {
 }
 ```
 
-Đoạn publisher minh họa việc đặt timestamp **tại ranh giới nghiệp vụ**; `Order`, `OrderRepository`, `PlaceOrderCommand` là các kiểu domain giả định, còn annotation/import Spring được lược bớt để tập trung vào thời gian. Nếu event chỉ được tạo sau khi một bước phức tạp thành công, hãy lấy `occurredAt` tại thời điểm nghiệp vụ xác nhận sự thật ấy, không nhất thiết lấy ngay lúc method bắt đầu.
+The publisher snippet illustrates capturing the timestamp **at the business boundary**; `Order`, `OrderRepository`, and `PlaceOrderCommand` are illustrative domain types, and Spring annotations/imports are trimmed to focus on time. If the event is only created after a complex step succeeds, capture `occurredAt` when business logic confirms that fact rather than necessarily at method entry.
 
-Lời gọi `Clock.systemUTC()` không phải cách “ép” `Instant` thành UTC; nó biểu thị rằng đồng hồ sản xuất dùng UTC làm mốc chuẩn và tránh phụ thuộc timezone mặc định ở các đoạn code khác.
+Calling `Clock.systemUTC()` is not a way to “force” `Instant` into UTC; it expresses that the production clock uses UTC as its standard reference and avoids depending on default host timezones elsewhere in code.
 
-### 5.2. Listener giữ timestamp nguồn và đo thời gian xử lý riêng
+### 5.2. Listener preserves source timestamp and measures processing time separately
 
 ```java
-// Minh họa mã trong com.example.shop.notification.internal
+// Illustrative code in com.example.shop.notification.internal
 @Component
 class OrderPlacedListener {
     private final Clock clock;
@@ -211,28 +211,28 @@ class OrderPlacedListener {
         );
         Instant completedAt = clock.instant();
 
-        // Ghi log/metric với startedAt, completedAt và event.occurredAt().
+        // Record logs/metrics with startedAt, completedAt, and event.occurredAt().
     }
 }
 ```
 
-`NotificationService.sendOrderConfirmationOnce` là API nội bộ minh họa; implementation cần bảo đảm xử lý trùng một cách bền vững theo `eventId` hoặc khóa nghiệp vụ phù hợp. Việc gửi ra hệ thống email bên ngoài còn cần xem khả năng lỗi ở ranh giới gửi/ghi nhận, ví dụ dùng outbox và cơ chế deduplication phù hợp.
+`NotificationService.sendOrderConfirmationOnce` is an illustrative internal API; the implementation must ensure durable deduplication by `eventId` or an appropriate business key. Sending to an external email system must also account for failures at the send/record boundary, such as using an outbox and proper deduplication.
 
-`startedAt` và `completedAt` mô tả **lần chạy listener**; chúng không thay đổi nội dung `event.occurredAt()`. Nếu đo độ trễ xử lý bằng hiệu hai timestamp, cần nhớ rằng đồng hồ các máy khác nhau có thể lệch và việc đo độ dài xử lý nội bộ nên dùng đồng hồ đo thời gian đã trôi qua (monotonic) khi cần độ chính xác cao.
+`startedAt` and `completedAt` describe **the listener execution**; they do not alter `event.occurredAt()`. When measuring processing lag by subtracting two timestamps, remember that clocks across different machines can drift, and measuring internal execution duration should use a monotonic clock when high precision is needed.
 
-## 6. Khi nào phải lưu timezone nghiệp vụ?
+## 6. When must you store a business timezone?
 
-Một `Instant` xác định thời điểm tuyệt đối nhưng **không chứa ý định địa phương**. Với các nghiệp vụ chỉ cần biết “đã xảy ra lúc nào” như `OrderPlaced`, đó thường là điều mong muốn. Nhưng có nghiệp vụ cần hiểu “người dùng muốn 9 giờ sáng tại đâu”, ví dụ:
+An `Instant` pinpoints an absolute moment but **carries no local intent**. For business facts that only ask “when did it happen?” like `OrderPlaced`, that is usually desirable. However, some domains must know “where the user meant 9 AM,” such as:
 
-- Cửa hàng mở cửa lúc **09:00 theo giờ địa phương** của từng chi nhánh.
-- Khách đặt lịch nhận hàng vào **08:30 ngày 03/12 tại Hà Nội**.
-- Tính báo cáo theo **ngày kế toán của chi nhánh**, không theo ngày UTC.
-- Nhắc thanh toán vào **đầu ngày địa phương** của khách.
+- Stores open at **09:00 local time** for each branch.
+- A customer schedules pickup for **08:30 on Dec 3 in Hanoi**.
+- Reports grouped by **the branch's accounting day**, not UTC day.
+- Payment reminders sent at **the start of the customer's local day**.
 
-Trong các trường hợp này, **giữ riêng ý định lịch và vùng thời gian**:
+In these cases, **store schedule intent and timezone explicitly**:
 
 ```java
-// Hợp đồng minh họa cho một cuộc hẹn đã được xác nhận
+// Illustrative contract for a confirmed appointment
 public record PickupScheduled(
         UUID pickupId,
         Instant scheduledFor,
@@ -241,11 +241,11 @@ public record PickupScheduled(
 ) {}
 ```
 
-Ví dụ `scheduledFor = 2026-12-03T01:30:00Z`, `requestedLocalTime = 2026-12-03T08:30`, `zoneId = "Asia/Ho_Chi_Minh"`. `scheduledFor` phục vụ scheduler; `requestedLocalTime` và `zoneId` lưu đúng ý định khách chọn để diễn giải hoặc kiểm tra khi quy tắc vùng thay đổi.
+For example, `scheduledFor = 2026-12-03T01:30:00Z`, `requestedLocalTime = 2026-12-03T08:30`, `zoneId = "Asia/Ho_Chi_Minh"`. `scheduledFor` drives schedulers; `requestedLocalTime` and `zoneId` retain the customer's exact intent for interpretation or revalidation if zone rules change.
 
-**Phân biệt**: `occurredAt` của sự kiện “đã lên lịch nhận hàng” là lúc lịch được tạo, còn `scheduledFor` là **thời điểm dự kiến trong tương lai**. Không gán cả hai nghĩa vào một field `timestamp`.
+**Distinction:** `occurredAt` of a “pickup scheduled” event is when the schedule was created, whereas `scheduledFor` is the **intended future moment**. Never conflate both meanings into a single `timestamp` field.
 
-### 6.1. Chuyển từ `Instant` sang giờ địa phương
+### 6.1. Converting from `Instant` to local time
 
 ```java
 Instant occurredAt = Instant.parse("2026-11-25T08:00:00Z");
@@ -255,11 +255,11 @@ ZonedDateTime localDisplay = occurredAt.atZone(zone);
 // 2026-11-25T15:00+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Một `Instant` đổi sang timezone để hiển thị không tạo ra một sự kiện mới và không làm thay đổi thời điểm tuyệt đối. Tránh gọi `LocalDateTime.now()` để hiển thị thay cho `occurredAt`: đó là **thời gian hiện tại của nơi xử lý**, không liên quan đến sự kiện gốc.
+Converting an `Instant` to a timezone for display does not create a new event and does not alter the absolute moment. Avoid calling `LocalDateTime.now()` for display instead of `occurredAt`: that is the **current time on the processing host**, unrelated to the original event.
 
-### 6.2. Chuyển lịch địa phương sang `Instant`
+### 6.2. Converting a local schedule to `Instant`
 
-Với lịch do người dùng chọn, phải biết timezone:
+For user-chosen schedules, you must know the timezone:
 
 ```java
 LocalDateTime requested = LocalDateTime.of(2026, 12, 3, 8, 30);
@@ -269,16 +269,16 @@ Instant scheduledFor = requested.atZone(zone).toInstant();
 // 2026-12-03T01:30:00Z
 ```
 
-Với vùng có **daylight saving time (DST)**, thao tác này cần thêm chính sách giải quyết giờ địa phương không tồn tại hoặc bị lặp; phần tiếp theo giải thích chi tiết. Không lấy offset của **thời điểm hiện tại** rồi gán cho một lịch **trong tương lai**.
+For regions with **daylight saving time (DST)**, this operation needs an explicit policy for nonexistent or repeated local times; the next section explains details. Never take the offset of **the current moment** and apply it to a schedule **in the future**.
 
-## 7. DST: Hai lỗi nguy hiểm khi dùng `LocalDateTime`
+## 7. DST: Two dangerous pitfalls when using `LocalDateTime`
 
-Một số vùng như `America/New_York` thay đổi offset theo mùa. Điều này tạo ra hai trường hợp:
+Some zones like `America/New_York` change offsets seasonally. This creates two edge cases:
 
-1. **Gap:** Một đoạn giờ địa phương bị bỏ qua khi đồng hồ nhảy tới. Ví dụ ngày đổi giờ mùa xuân có thể không tồn tại `02:30`.
-2. **Overlap:** Một đoạn giờ địa phương lặp lại khi đồng hồ quay lui. Ví dụ `01:30` có thể ứng với **hai instant** khác nhau.
+1. **Gap:** A range of local clock times is skipped when clocks spring forward. For example, on the spring transition day `02:30` may not exist.
+2. **Overlap:** A range of local clock times repeats when clocks fall back. For example, `01:30` can map to **two distinct instants**.
 
-Vì vậy, `LocalDateTime` và `ZoneId` không phải lúc nào cũng xác định duy nhất một instant. Java có quy tắc mặc định khi gọi `atZone()`, nhưng hệ thống đặt lịch nên có **chính sách nghiệp vụ tường minh**: từ chối, yêu cầu khách chọn offset, hay chuyển sang giờ hợp lệ gần nhất.
+Consequently, `LocalDateTime` and `ZoneId` do not always identify a unique instant. Java applies default rules in `atZone()`, but scheduling systems should enforce an **explicit business policy**: reject, ask the user to choose the offset, or shift to the nearest valid time.
 
 ```java
 import java.time.LocalDateTime;
@@ -292,22 +292,22 @@ LocalDateTime local = LocalDateTime.of(2026, 11, 1, 1, 30);
 
 List<ZoneOffset> offsets = zone.getRules().getValidOffsets(local);
 if (offsets.isEmpty()) {
-    throw new IllegalArgumentException("Giờ địa phương không tồn tại (DST gap)");
+    throw new IllegalArgumentException("Local time does not exist (DST gap)");
 }
 if (offsets.size() > 1) {
-    throw new IllegalArgumentException("Giờ địa phương nhập nhằng (DST overlap)");
+    throw new IllegalArgumentException("Local time is ambiguous (DST overlap)");
 }
 
 Instant scheduledFor = local.atOffset(offsets.get(0)).toInstant();
 ```
 
-Ví dụ `2026-11-01 01:30` tại New York rơi vào vùng lặp khi kết thúc DST; mỗi offset hợp lệ tương ứng một thời điểm khác nhau. Đoạn code chủ động từ chối giờ nhập nhằng để người dùng hoặc quy tắc sản phẩm quyết định. Một ứng dụng vận tải có thể cần chọn chuyến đầu/chuyến sau; ứng dụng đặt lịch có thể yêu cầu xác nhận offset.
+In this example, `2026-11-01 01:30` in New York falls in the overlap window when DST ends; each valid offset maps to a different instant. The code intentionally rejects the ambiguous time so the user or product rules decide. A transit app might pick the first/second occurrence; a booking app might request offset confirmation.
 
-**Không dùng offset cố định như `-05:00` thay thế hoàn toàn `America/New_York`** khi nghiệp vụ tính ngày giờ tại New York trong tương lai: offset cụ thể thay đổi theo lịch DST. `ZoneId` lưu được quy tắc vùng thời gian, còn `ZoneOffset` chỉ là độ lệch tại một mốc.
+**Do not use a fixed offset like `-05:00` as a complete substitute for `America/New_York`** when calculating future dates/times in New York: the actual offset changes with the DST calendar. `ZoneId` captures regional rules, whereas `ZoneOffset` is only an offset at a single point.
 
-## 8. JSON, cơ sở dữ liệu và khả năng tương thích
+## 8. JSON, databases, and compatibility
 
-Khi event được serialize cho event publication registry, log hoặc kênh tích hợp bên ngoài, cần thống nhất **hình thức biểu diễn**. Đối với thời điểm tuyệt đối, hợp đồng JSON nên dùng chuỗi ISO 8601 / RFC 3339 có offset rõ:
+When events are serialized for the event publication registry, logs, or external integration channels, agree on a **representation format**. For absolute points in time, JSON contracts should use ISO 8601 / RFC 3339 strings with an explicit offset:
 
 ```json
 {
@@ -317,16 +317,16 @@ Khi event được serialize cho event publication registry, log hoặc kênh t�
 }
 ```
 
-Chuỗi `"2026-11-25T08:00:00Z"` chứa mốc UTC không nhập nhằng. Nếu client gửi `"2026-11-25T15:00:00+07:00"`, đó là **cùng instant**. Nên chuẩn hóa cách xuất và kiểm thử round-trip; đừng trộn chuỗi có timezone với chuỗi thiếu timezone trong cùng một field.
+`"2026-11-25T08:00:00Z"` expresses an unambiguous UTC instant. If a client sends `"2026-11-25T15:00:00+07:00"`, that is **the exact same instant**. Standardize output formatting and test round-trips; never mix timezone-aware strings with timezone-less strings in the same field.
 
-Các điểm cần kiểm tra khi triển khai:
+Implementation checks to perform:
 
-- **Jackson/Java time:** Cấu hình serializer cho `Instant` để xuất chuỗi ISO rõ ràng. Nếu tạo `ObjectMapper` thủ công, cần bảo đảm hỗ trợ `java.time` (ví dụ Java Time module) và tránh vô tình xuất numeric timestamp khác format hợp đồng.
-- **Độ chính xác:** Java `Instant` hỗ trợ đến nanosecond, nhưng database/driver có thể chỉ lưu microsecond hoặc millisecond. Chọn precision theo contract, kiểm thử lưu-đọc và tránh so sánh bằng tuyệt đối nếu persistence làm tròn/cắt phần lẻ.
-- **Epoch numeric:** Nếu buộc dùng epoch, ghi rõ đơn vị (`epochMillis`, `epochSeconds`) và precision. Số `1764057600` và `1764057600000` không thể dùng lẫn nếu consumer không biết đơn vị.
-- **Database timezone:** Kiểu cột và hành vi driver phụ thuộc hệ quản trị. Chẳng hạn PostgreSQL `TIMESTAMP WITH TIME ZONE` lưu thời điểm được chuẩn hóa nhưng không lưu Zone ID gốc; `TIMESTAMP WITHOUT TIME ZONE` không tự mô tả offset. Muốn giữ zone của nghiệp vụ, cần cột riêng.
-- **Không dùng mặc định của host:** Tránh dựa vào `ZoneId.systemDefault()` khi tính logic nghiệp vụ, bởi cùng một event có thể được listener chạy trên máy có cấu hình khác.
-- **Schema evolution:** Đổi ý nghĩa của `occurredAt` từ “lúc nghiệp vụ xảy ra” sang “lúc được xử lý” là thay đổi hợp đồng nguy hiểm dù tên field không đổi. Nếu cần thời gian xử lý, thêm metadata riêng.
+- **Jackson/Java time:** Configure `Instant` serialization to emit explicit ISO strings. If instantiating `ObjectMapper` manually, ensure `java.time` support (e.g., the Java Time module) and avoid accidentally writing numeric timestamps inconsistent with the contract.
+- **Precision:** Java `Instant` supports nanosecond precision, whereas databases/drivers may only store microseconds or milliseconds. Choose precision per contract, test write-read round-trips, and avoid strict equality assertions if persistence rounds or truncates sub-millisecond fractions.
+- **Numeric epochs:** If numeric epochs are required, explicitly name the unit (`epochMillis`, `epochSeconds`) and precision. `1764057600` and `1764057600000` cannot be mixed unless consumers know the unit.
+- **Database timezones:** Column types and driver behavior vary by DBMS. For example, PostgreSQL `TIMESTAMP WITH TIME ZONE` stores normalized instants without storing the original Zone ID; `TIMESTAMP WITHOUT TIME ZONE` carries no offset information. To retain business zones, add a dedicated column.
+- **Avoid host defaults:** Avoid relying on `ZoneId.systemDefault()` in business calculations, as the same event may be processed by a listener on a differently configured machine.
+- **Schema evolution:** Changing the meaning of `occurredAt` from “when the business fact occurred” to “when it was processed” is a dangerous contract break even though the field name stays identical. If processing time is needed, add separate metadata.
 
 ```mermaid
 flowchart LR
@@ -336,40 +336,40 @@ flowchart LR
     D --> E["Display: atZone(user ZoneId)"]
 ```
 
-Trong cùng tiến trình Spring Boot, event không nhất thiết đi qua JSON. Tuy nhiên, nếu dùng persistence publication hoặc mở rộng sang tích hợp liên dịch vụ, một định dạng thời gian ổn định giúp giảm lỗi khi migrate.
+Within a single Spring Boot process, events do not necessarily pass through JSON. However, if publication persistence is enabled or integration expands across services, a stable time format prevents migration headaches.
 
-## 9. Timestamp, retry và thứ tự sự kiện
+## 9. Timestamps, retries, and event ordering
 
-Một timestamp là **thông tin về thời gian**, không phải bảo đảm về thứ tự xử lý. Hai event có thể được tạo rất gần nhau; đồng hồ giữa các máy có thể lệch; listener xử lý bất đồng bộ có thể chạy theo thứ tự khác với thứ tự được phát.
+A timestamp is **information about time**, not a guarantee of processing order. Two events can be created very close together; clocks across machines can drift; asynchronous listeners can run in an order different from publication order.
 
-Ví dụ:
+Example:
 
 ```text
 08:00:00.100Z  OrderPlaced    (order-42, version 1)
 08:00:00.200Z  OrderCancelled (order-42, version 2)
 
-Listener nhận:
+Listener receives:
 08:00:01.000Z  OrderCancelled
 08:00:02.000Z  OrderPlaced (retry)
 ```
 
-Nếu listener dùng `occurredAt` như một cơ chế khóa chống cũ/mới duy nhất, nó có thể vẫn cập nhật sai do event đến trễ, trùng hoặc đồng hồ khác nhau. Với một aggregate cần xử lý theo thứ tự, nên cân nhắc **phiên bản trạng thái** (`aggregateVersion`), sequence do nguồn sở hữu sinh ra hoặc một state machine kiểm tra chuyển trạng thái. `eventId` giúp deduplication; `occurredAt` giúp phân tích thời gian; hai thứ không thay thế quy tắc thứ tự nghiệp vụ.
+If a listener uses `occurredAt` as its sole stale/fresh guard, it can still apply wrong updates due to late arrivals, duplicates, or clock skew. For an aggregate requiring ordered handling, consider a **state version** (`aggregateVersion`), a source-generated sequence, or a state machine validating transitions. `eventId` aids deduplication; `occurredAt` aids temporal analysis; neither replaces business ordering rules.
 
-### `@ApplicationModuleListener` và registry
+### `@ApplicationModuleListener` and the registry
 
-Spring Modulith hỗ trợ listener xử lý sau commit và **Event Publication Registry** để ghi nhận các publication tới transactional listeners khi cấu hình thành phần lưu trữ phù hợp. Registry giúp nhận biết publication chưa hoàn tất và hỗ trợ xử lý lại theo khả năng/cấu hình được sử dụng. Tuy vậy:
+Spring Modulith supports post-commit listeners and the **Event Publication Registry** to record publications to transactional listeners when an appropriate storage component is configured. The registry helps identify incomplete publications and supports reprocessing according to active capabilities and configuration. Even so:
 
-1. Timestamp trong payload được **giữ nguyên** qua các lần giao lại.
-2. Mỗi lần xử lý có thể có `attemptStartedAt`/`attemptFinishedAt` riêng trong log hoặc telemetry.
-3. Không suy diễn “exactly-once” chỉ vì có registry; listener phải hỗ trợ idempotency.
-4. Không suy ra thứ tự giao theo `occurredAt`, `eventId` hoặc thời gian registry nếu hạ tầng không có bảo đảm tương ứng.
-5. Không dùng “event đã cũ hơn N phút” làm điều kiện tự động bỏ qua trừ khi chính nghiệp vụ định nghĩa hành vi hết hạn và xử lý bù.
+1. Timestamps in the payload are **preserved** across redeliveries.
+2. Each execution attempt can have its own `attemptStartedAt`/`attemptFinishedAt` in logs or telemetry.
+3. Never infer “exactly-once” solely from having a registry; listeners must support idempotency.
+4. Never infer delivery order from `occurredAt`, `eventId`, or registry timestamps unless the infrastructure provides explicit ordering guarantees.
+5. Do not use “event older than N minutes” as an automatic skip rule unless the business domain itself defines expiration and compensation behavior.
 
-Độ trễ quan sát có thể tính gần đúng từ `receivedAt - occurredAt` nếu hai timestamp lấy từ đồng hồ đồng bộ tương đối, nhưng đây là **độ trễ đầu-cuối ước tính** bao gồm thời gian transaction, dispatch và queue. Đừng nhầm với thời lượng thực thi của listener; để đo một đoạn xử lý trong cùng tiến trình, monotonic duration như `System.nanoTime()` phù hợp hơn.
+Observed lag can be approximated via `receivedAt - occurredAt` when both timestamps come from reasonably synchronized clocks, though this is an **estimated end-to-end delay** encompassing transaction, dispatch, and queue times. Do not confuse it with listener execution duration; to time in-process work, a monotonic source like `System.nanoTime()` is better.
 
-## 10. Kiểm thử thời gian không phụ thuộc máy chạy
+## 10. Testing time independently of the host machine
 
-### 10.1. Cố định `Clock` để kiểm tra timestamp nguồn
+### 10.1. Fixing `Clock` to test source timestamps
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -397,9 +397,9 @@ class OrderEventTimeTest {
 }
 ```
 
-Đây là kiểm thử đơn vị cho cách lấy mốc thời gian. Với publisher thực tế, nên inject `Clock.fixed(...)` vào service và kiểm tra event được phát bằng test double hoặc cơ chế test events của Spring Modulith. Mục tiêu là phát hiện code vô tình dùng `Instant.now()` hoặc `LocalDateTime.now()` bên ngoài `Clock` đã inject.
+This is a unit test for how timestamps are obtained. For real publishers, inject `Clock.fixed(...)` into the service and inspect published events via test doubles or Spring Modulith's event testing utilities. The goal is to catch code accidentally calling `Instant.now()` or `LocalDateTime.now()` outside the injected `Clock`.
 
-### 10.2. Kiểm thử chuyển đổi vùng thời gian
+### 10.2. Testing timezone conversions
 
 ```java
 Instant fixed = Instant.parse("2026-11-25T08:00:00Z");
@@ -410,49 +410,49 @@ assertThat(displayed.getHour()).isEqualTo(15);
 assertThat(displayed.toInstant()).isEqualTo(fixed);
 ```
 
-### 10.3. Kiểm thử DST và serialization
+### 10.3. Testing DST and serialization
 
-Với ứng dụng có lịch tại vùng dùng DST, hãy kiểm thử cả **gap**, **overlap**, lịch mùa hè/mùa đông và việc giữ Zone ID sau khi serialize/deserialize. Với JSON, kiểm thử parse `2026-11-25T08:00:00Z` thành đúng `Instant`, round-trip không đổi instant và payload không bị xuất thành timestamp số sai đơn vị.
+For applications scheduling in DST regions, test **gaps**, **overlaps**, summer/winter transitions, and Zone ID preservation across serialization/deserialization. For JSON, test parsing `2026-11-25T08:00:00Z` into the exact `Instant`, round-tripping without altering the instant, and ensuring payloads are not emitted as numeric timestamps with mismatched units.
 
-### 10.4. Kiểm thử giao sự kiện sau commit
+### 10.4. Testing post-commit event delivery
 
-Một bài kiểm thử tích hợp nên chứng minh:
+An integration test should prove:
 
-- Transaction phát event **commit** thì listener transactional nhận event.
-- Transaction **rollback** thì listener sau commit không thực hiện hành vi hoàn tất.
-- Listener bị lỗi rồi chạy lại thì cùng `eventId` và `occurredAt` được bảo toàn.
-- Sự kiện được xử lý lại không gây tác dụng phụ trùng; timestamp xử lý có thể đổi nhưng `occurredAt` vẫn giữ nguyên.
+- When the publishing transaction **commits**, transactional listeners receive the event.
+- When the transaction **rolls back**, post-commit listeners do not execute completion actions.
+- When a listener fails and runs again, the same `eventId` and `occurredAt` are preserved.
+- Reprocessing the event does not duplicate side effects; processing timestamps may change, yet `occurredAt` stays intact.
 
-Kết quả phụ thuộc cách cấu hình event publication và transaction thực tế; đừng dùng sleep cố định như một bằng chứng đáng tin cậy cho hành vi bất đồng bộ.
+Outcomes depend on how event publication and transactions are actually configured; never rely on fixed sleeps as reliable proof of asynchronous behavior.
 
-## 11. Các lỗi thường gặp và cách sửa
+## 11. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Event dùng `LocalDateTime.now()` | Listener ở timezone khác hiểu sai thời điểm | Dùng `Instant` cho mốc tuyệt đối |
-| Lưu `"2026-11-25 15:00:00"` không có zone | Không biết giờ địa phương thuộc vùng nào | Lưu ISO 8601 UTC hoặc thêm Zone ID theo nghiệp vụ |
-| Ghi đè `occurredAt` khi retry | Mất sự thật thời gian gốc, sai deadline/SLA | Giữ timestamp nguồn, lưu thời gian lần thử riêng |
-| Dùng `ZoneOffset.ofHours(7)` cho mọi vùng | Sai khi vùng có DST, thiếu lịch sử vùng | Dùng `ZoneId` IANA khi tính lịch địa phương |
-| Coi `receivedAt` là lúc transaction commit | Báo cáo commit sai và đánh giá độ trễ sai | Định nghĩa thời gian rõ ràng, có cơ chế commit time riêng nếu cần |
-| Sắp xếp event chỉ theo timestamp | Sai khi đồng hồ lệch, event trùng hoặc đến không đúng thứ tự | Dùng version/sequence và quy tắc chuyển trạng thái |
-| Chỉ test trên timezone của laptop | Lỗi khó tái hiện ở CI/production | Inject `Clock`, test UTC và timezone khác |
-| Mã hóa epoch nhưng không nói đơn vị | Chênh lệch thời gian x1000 | Đặt field rõ `epochMillis` hoặc `epochSeconds` |
+| Event uses `LocalDateTime.now()` | Listeners in other timezones misinterpret the moment | Use `Instant` for absolute points in time |
+| Storing `"2026-11-25 15:00:00"` without a zone | Unknown which region the local clock belongs to | Store ISO 8601 UTC or add a business Zone ID |
+| Overwriting `occurredAt` on retry | Loses original truth, breaks deadlines/SLAs | Preserve source timestamp; store attempt times separately |
+| Using `ZoneOffset.ofHours(7)` for every region | Fails in DST zones and lacks regional rules | Use IANA `ZoneId` when computing local schedules |
+| Treating `receivedAt` as transaction commit time | Wrong commit reporting and skewed latency metrics | Define timestamps clearly; use a dedicated commit-time mechanism if needed |
+| Sorting events solely by timestamp | Breaks on clock skew, duplicates, or out-of-order delivery | Use versions/sequences and state transition rules |
+| Testing only in laptop's timezone | Bugs hard to reproduce in CI/production | Inject `Clock`, test UTC and other timezones |
+| Encoding epochs without stating units | 1000x time discrepancies | Name fields explicitly like `epochMillis` or `epochSeconds` |
 
-## 12. Bài thực hành: Đặt hàng và thời hạn thanh toán
+## 12. Practice exercise: orders and payment deadlines
 
-**Bối cảnh:** Module `order` nhận đơn, phát `OrderPlaced` và cho phép khách thanh toán trong **15 phút kể từ lúc đơn được ghi nhận**. Module `payment` nghe event để tạo hướng dẫn thanh toán. Một listener có thể nhận event muộn hoặc được gọi lại khi gặp lỗi.
+**Context:** The `order` module accepts an order, publishes `OrderPlaced`, and allows the customer to pay within **15 minutes of when the order was recorded**. The `payment` module listens to the event to create payment instructions. A listener may receive the event late or be invoked again after a failure.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo event công khai `OrderPlaced(eventId, orderId, occurredAt)` dùng `Instant`.
-2. Inject `Clock` vào publisher để ghi `occurredAt` ở nơi quyết định đơn được ghi nhận.
-3. Tính `paymentDeadline = occurredAt.plus(Duration.ofMinutes(15))`, thay vì cộng 15 phút vào thời điểm listener chạy.
-4. Ở `payment`, bảo đảm nhận lại cùng `eventId` không tạo hướng dẫn thanh toán thứ hai.
-5. Cho khách chọn `Asia/Ho_Chi_Minh` hoặc `America/New_York` để **hiển thị** deadline; hai giao diện phải biểu diễn cùng một `Instant`.
-6. Thêm test `Clock.fixed(...)`, test event đến trễ và test trường hợp transaction gốc rollback.
-7. Mô tả cách log `receivedAt`, `processedAt`, `eventId`, `orderId` để quan sát độ trễ mà không ghi đè timestamp nguồn.
+1. Create a public event `OrderPlaced(eventId, orderId, occurredAt)` using `Instant`.
+2. Inject `Clock` into the publisher to record `occurredAt` right where the order is accepted.
+3. Compute `paymentDeadline = occurredAt.plus(Duration.ofMinutes(15))` rather than adding 15 minutes to when the listener runs.
+4. In `payment`, ensure receiving the same `eventId` again does not create a second payment instruction.
+5. Let the customer choose `Asia/Ho_Chi_Minh` or `America/New_York` to **display** the deadline; both views must represent the exact same `Instant`.
+6. Add `Clock.fixed(...)` tests, a late-arrival event test, and a test where the originating transaction rolls back.
+7. Describe how to log `receivedAt`, `processedAt`, `eventId`, and `orderId` to observe lag without overwriting the source timestamp.
 
-**Gợi ý mã tính hạn:**
+**Hint for deadline calculation code:**
 
 ```java
 Instant deadline = event.occurredAt().plus(Duration.ofMinutes(15));
@@ -460,17 +460,17 @@ boolean expired = !clock.instant().isBefore(deadline);
 ZonedDateTime customerView = deadline.atZone(customerZoneId);
 ```
 
-Biến `customerZoneId` là `ZoneId` do lựa chọn người dùng hoặc cấu hình nghiệp vụ cung cấp. `deadline` là một mốc tuyệt đối, còn `customerView` chỉ là biểu diễn để hiển thị. Nếu chính sách là “hết hạn lúc 23:59 ngày địa phương”, hãy mô hình hóa ngày/giờ địa phương và Zone ID theo quy tắc lịch thay vì mặc định cộng một `Duration`.
+`customerZoneId` is a `ZoneId` supplied by user preference or business configuration. `deadline` is an absolute instant, whereas `customerView` is purely a display representation. If the policy is “expires at 23:59 local day,” model local date/time and Zone ID with calendar rules rather than blindly adding a `Duration`.
 
-**Tiêu chí tự đánh giá:** Dù listener chạy sau 2 giây hay 10 phút, `occurredAt` và deadline của cùng một event không đổi. Chuyển timezone không đổi instant. Hai lần xử lý cùng event không tạo tác dụng phụ lặp. Kiểm thử không phụ thuộc timezone mặc định của laptop hay CI.
+**Self-assessment criteria:** Whether the listener runs after 2 seconds or 10 minutes, `occurredAt` and the deadline for the same event do not change. Changing timezone does not alter the instant. Processing the same event twice creates no duplicate side effects. Tests do not depend on the default timezone of a laptop or CI runner.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- Timestamp mô tả **một mốc có ngữ nghĩa**. Với event đã xảy ra, thường nên dùng `Instant occurredAt`; với thời gian xử lý, dùng metadata khác.
-- `Instant` định danh thời điểm tuyệt đối; `ZoneId` lưu quy tắc vùng thời gian; `LocalDateTime` chỉ là giờ địa phương, có thể nhập nhằng trong DST.
-- Khi tính lịch trong tương lai, giữ đủ **giờ địa phương + Zone ID** nếu nghiệp vụ cần lưu ý định gốc. Khi hiển thị, chuyển từ `Instant` sang timezone của người dùng.
-- Publisher lấy thời điểm từ `Clock` để có thể kiểm thử; listener sau commit không được tự gán lại `occurredAt` khi xử lý hoặc retry.
-- Event Publication Registry và retry hỗ trợ giao sự kiện đáng tin cậy, nhưng không thay thế idempotency, version/sequence và quy tắc trạng thái của từng module.
-- JSON, database và telemetry phải có quy ước rõ về offset, precision và tên trường; tránh phụ thuộc timezone mặc định của máy chủ.
+- Timestamps describe **a semantic milestone**. For events that have occurred, usually prefer `Instant occurredAt`; for processing times, use separate metadata.
+- `Instant` identifies an absolute point in time; `ZoneId` stores timezone region rules; `LocalDateTime` is only local wall-clock time and can be ambiguous during DST.
+- When scheduling in the future, retain both **local time + Zone ID** if business logic needs original intent. For display, convert from `Instant` to the user's timezone.
+- Publishers obtain time from `Clock` for testability; post-commit listeners must never reassign `occurredAt` during normal processing or retries.
+- The Event Publication Registry and retries support reliable event delivery, yet do not replace idempotency, versions/sequences, and each module's state rules.
+- JSON, databases, and telemetry must have explicit conventions for offsets, precision, and field names; avoid depending on the server's default timezone.
 
-Thiết kế timestamp và timezone đúng giúp các module diễn giải cùng một sự thật nghiệp vụ theo cùng một thời điểm, kể cả khi chúng có timezone khác nhau, chạy bất đồng bộ hoặc xử lý lại sau lỗi.
+Designing timestamps and timezones properly ensures all modules interpret the same business fact at the exact same moment—even when they span timezones, run asynchronously, or reprocess after errors.

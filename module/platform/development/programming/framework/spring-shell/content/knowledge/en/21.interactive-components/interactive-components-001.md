@@ -1,90 +1,90 @@
-# Phạm vi phiên bản của Flow Components trong nhánh 3.x
+# Version Scope of Flow Components in the 3.x Branch
 
-Flow Components không phải tính năng mới được đưa vào riêng Spring Shell 3.x. Tài liệu chính thức ghi nhận mô hình component này từ Spring Shell 2.1.x; vì vậy, các bản 3.x kế thừa khả năng tạo tương tác ngay trong command. Trong nhánh 3.x, ứng dụng có thể hỏi văn bản, yêu cầu đường dẫn, xác nhận thao tác hoặc cho người dùng chọn một hay nhiều mục. **ComponentFlow** ghép nhiều bước thành một luồng tương tác có thứ tự và có thể rẽ nhánh.
+Flow Components are not a new feature introduced exclusively in Spring Shell 3.x. The official documentation records this component model starting from Spring Shell 2.1.x; therefore, 3.x releases inherit the ability to build interactive prompts directly inside commands. In the 3.x branch, an application can ask for text, request a path, confirm an operation, or let the user select one or multiple items. **ComponentFlow** combines multiple steps into an ordered interactive flow that supports branching.
 
-Điểm cần nắm khi đọc tài liệu 3.x là phạm vi của từng API. Các component độc lập có thể được chạy riêng trong command; **ComponentFlow.Builder** chỉ cung cấp một tập loại đầu vào cụ thể. Không nên suy ra rằng mọi component độc lập đều có phương thức tương ứng trong flow builder.
+The key point to grasp when reading the 3.x documentation is the scope of each API. Standalone components can be run individually inside a command; **ComponentFlow.Builder** only provides a specific set of input types. You should not infer that every standalone component has a corresponding method in the flow builder.
 
-## 1. Flow Components xuất hiện từ phiên bản nào?
+## 1. Which version introduced Flow Components?
 
-Spring Shell giới thiệu mô hình component tương tác từ dòng 2.1.x. Tài liệu Spring Shell 3.1.5 có riêng hai phần Flow và Flow Components; tài liệu 3.4.3 tiếp tục duy trì hai phần này. API Javadoc của các dòng 3.0, 3.2, 3.3 và 3.4 cũng liệt kê ComponentFlow, các builder và các component liên quan.
+Spring Shell introduced the interactive component model starting from the 2.1.x line. The Spring Shell 3.1.5 documentation has two dedicated sections for Flow and Flow Components; the 3.4.3 documentation continues to maintain both sections. The API Javadocs for the 3.0, 3.2, 3.3, and 3.4 lines also list ComponentFlow, its builders, and related components.
 
-| Phiên bản | Tình trạng Flow Components | Điều cần lưu ý |
+| Version | Flow Components Status | Things to Note |
 | --- | --- | --- |
-| 2.1.x | Mô hình component được giới thiệu | Là mốc xuất hiện được tài liệu Spring Shell nêu rõ |
-| 3.0.x | Có Flow Components và ComponentFlow | Dùng package org.springframework.shell.component và org.springframework.shell.component.flow |
-| 3.1.x | Tiếp tục hỗ trợ | Tài liệu 3.1.5 có ví dụ flow và component; dòng 3.1 cũng bổ sung mô hình annotation command mới |
-| 3.2.x | Tiếp tục hỗ trợ | Javadoc vẫn có ComponentFlow.Builder, ComponentFlowResult và các spec |
-| 3.3.x | Tiếp tục hỗ trợ | API component vẫn thuộc package 3.x; thay đổi runner mặc định không làm mất Flow Components |
-| 3.4.x | Tiếp tục hỗ trợ | Tài liệu 3.4.3 và Javadoc mô tả đầy đủ flow builder, selector và các component |
+| 2.1.x | Component model introduced | The milestone explicitly noted in the Spring Shell documentation |
+| 3.0.x | Includes Flow Components and ComponentFlow | Uses packages org.springframework.shell.component and org.springframework.shell.component.flow |
+| 3.1.x | Continued support | The 3.1.5 documentation includes flow and component examples; the 3.1 line also added the new annotation command model |
+| 3.2.x | Continued support | Javadoc still includes ComponentFlow.Builder, ComponentFlowResult, and the specs |
+| 3.3.x | Continued support | Component APIs remain in the 3.x packages; changing the default runner does not remove Flow Components |
+| 3.4.x | Continued support | The 3.4.3 documentation and Javadoc fully describe the flow builder, selectors, and components |
 
-Vì vậy, khi một dự án dùng Spring Shell 3.x, có thể dựa vào mô hình Flow Components. Tuy nhiên, hãy kiểm tra API của đúng minor version đang dùng trước khi sao chép ví dụ hoặc nâng cấp dependency. Không dùng tài liệu 4.x để suy ra rằng mọi phương thức của builder đều tồn tại trong 3.x.
+Therefore, when a project uses Spring Shell 3.x, you can rely on the Flow Components model. However, verify the API of the exact minor version in use before copying examples or upgrading dependencies. Do not use the 4.x documentation to infer that every builder method exists in 3.x.
 
-## 2. Phân biệt component độc lập và ComponentFlow
+## 2. Distinguishing standalone components and ComponentFlow
 
-Flow Components là các thành phần giao diện tương tác có thể chạy bên trong một command. ComponentFlow là lớp điều phối nhiều thành phần đó thành một wizard:
+Flow Components are interactive UI elements that can run inside a command. ComponentFlow is the class that orchestrates multiple such components into a wizard:
 
-| Thành phần | Vai trò | Cách sử dụng |
+| Component | Role | Usage |
 | --- | --- | --- |
-| **StringInput** | Nhận một chuỗi, có thể che ký tự nhập | Tạo và chạy trực tiếp trong command |
-| **PathInput** | Yêu cầu người dùng nhập một đường dẫn | Tạo và chạy trực tiếp trong command |
-| **PathSearch** | Tìm đường dẫn từ thư mục gốc và cho chọn kết quả | Tạo và chạy trực tiếp trong command |
-| **ConfirmationInput** | Hỏi xác nhận có/không | Tạo và chạy trực tiếp trong command |
-| **SingleItemSelector** | Chọn một mục trong danh sách | Tạo và chạy trực tiếp trong command |
-| **MultiItemSelector** | Chọn nhiều mục trong danh sách | Tạo và chạy trực tiếp trong command |
-| **ComponentFlow** | Kết nối nhiều bước đầu vào thành một luồng | Dùng ComponentFlow.Builder để khai báo các bước |
+| **StringInput** | Receives a string, optionally masking typed characters | Created and run directly inside a command |
+| **PathInput** | Prompts the user to enter a path | Created and run directly inside a command |
+| **PathSearch** | Searches for paths from a root directory and lets the user choose a result | Created and run directly inside a command |
+| **ConfirmationInput** | Asks for yes/no confirmation | Created and run directly inside a command |
+| **SingleItemSelector** | Selects a single item from a list | Created and run directly inside a command |
+| **MultiItemSelector** | Selects multiple items from a list | Created and run directly inside a command |
+| **ComponentFlow** | Connects multiple input steps into one flow | Uses ComponentFlow.Builder to declare the steps |
 
-Các component thường chạy một vòng lặp nhận phím và dữ liệu người dùng, tạo context cho lần chạy, hiển thị trạng thái trong lúc nhập, kết thúc rồi hiển thị kết quả cuối. Mỗi loại có context riêng, đồng thời kế thừa các trường chung như tên component, nội dung nhập, thông báo và mức thông báo.
+Components typically run a loop receiving keystrokes and user input, create a context for the run, display status while typing, finish, and then display the final result. Each type has its own context while inheriting common fields such as component name, input content, message, and message level.
 
-Một component độc lập phù hợp khi command chỉ cần một câu hỏi. Khi cần hỏi tên workspace, chọn môi trường rồi xác nhận triển khai, ComponentFlow giúp gom các bước vào cùng một luồng và giữ kết quả trong context chung.
+A standalone component is suitable when a command only needs a single question. When you need to ask for a workspace name, choose an environment, and then confirm deployment, ComponentFlow helps group the steps into one flow and retain the results in a shared context.
 
-## 3. Các loại đầu vào mà Flow Builder 3.x hỗ trợ
+## 3. Input types supported by the 3.x Flow Builder
 
-Trong Javadoc Spring Shell 3.4.3, ComponentFlow.BaseBuilder cung cấp các phương thức tạo bước sau:
+In the Spring Shell 3.4.3 Javadoc, ComponentFlow.BaseBuilder provides the following step creation methods:
 
-| Phương thức | Spec trả về | Mục đích |
+| Method | Returned Spec | Purpose |
 | --- | --- | --- |
-| **withStringInput(id)** | StringInputSpec | Nhập chuỗi |
-| **withPathInput(id)** | PathInputSpec | Nhập đường dẫn |
-| **withConfirmationInput(id)** | ConfirmationInputSpec | Xác nhận có/không |
-| **withSingleItemSelector(id)** | SingleItemSelectorSpec | Chọn một mục |
-| **withMultiItemSelector(id)** | MultiItemSelectorSpec | Chọn nhiều mục |
+| **withStringInput(id)** | StringInputSpec | String input |
+| **withPathInput(id)** | PathInputSpec | Path input |
+| **withConfirmationInput(id)** | ConfirmationInputSpec | Yes/no confirmation |
+| **withSingleItemSelector(id)** | SingleItemSelectorSpec | Single-item selection |
+| **withMultiItemSelector(id)** | MultiItemSelectorSpec | Multi-item selection |
 
-Mỗi bước có một ID duy nhất trong flow. Có thể cấu hình tên hiển thị, giá trị mặc định, danh sách mục, xử lý trước/sau khi chạy, cách lưu kết quả, template hoặc hàm điều hướng tiếp theo. Gọi **and()** để quay lại builder cha và khai báo bước tiếp.
+Each step has a unique ID within the flow. You can configure the display name, default value, item list, pre/post-run handling, result storage behavior, template, or next-step navigation function. Call **and()** to return to the parent builder and declare the next step.
 
-**Giới hạn quan trọng của nhánh 3.x:** ComponentFlow.Builder trong API 3.4.3 không có **withNumberInput**. API Flow Components 4.x đã bổ sung NumberInput và withNumberInput, nhưng không được dùng các phương thức đó trong mã 3.x. Nếu cần nhận số trong 3.x, có thể dùng StringInput rồi parse và kiểm tra giá trị, hoặc dùng option kiểu số của command nếu không cần giao diện hỏi từng bước.
+**Important limitation of the 3.x branch:** ComponentFlow.Builder in the 3.4.3 API does not have **withNumberInput**. The Flow Components 4.x API added NumberInput and withNumberInput, but those methods must not be used in 3.x code. If you need to receive a number in 3.x, you can use StringInput and then parse and validate the value, or use a numeric command option if a step-by-step interactive prompt is not required.
 
-PathSearch cũng là component độc lập trong package component 3.x, nhưng không có phương thức **withPathSearch** trong danh sách phương thức của ComponentFlow.Builder 3.4.3. Nếu cần tìm tệp trong một flow, hãy dùng PathInput trong flow rồi tự kiểm tra đường dẫn, hoặc gọi component PathSearch độc lập ở bước phù hợp.
+PathSearch is also a standalone component in the 3.x component package, but there is no **withPathSearch** method in the ComponentFlow.Builder 3.4.3 method list. If you need to search for files in a flow, use PathInput inside the flow and validate the path yourself, or invoke the standalone PathSearch component at the appropriate step.
 
-## 4. Package API trong nhánh 3.x
+## 4. API packages in the 3.x branch
 
-Các package chính được dùng trong Spring Shell 3.x:
+The main packages used in Spring Shell 3.x:
 
-| Nhóm | Package |
+| Group | Package |
 | --- | --- |
-| Component độc lập | org.springframework.shell.component |
-| Context dùng chung | org.springframework.shell.component.context |
-| Flow và các spec của builder | org.springframework.shell.component.flow |
-| Lớp hỗ trợ và context cơ sở | org.springframework.shell.component.support |
+| Standalone components | org.springframework.shell.component |
+| Shared context | org.springframework.shell.component.context |
+| Flow and builder specs | org.springframework.shell.component.flow |
+| Support classes and base context | org.springframework.shell.component.support |
 
-Ví dụ import trong 3.x:
+Example imports in 3.x:
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
 import org.springframework.shell.component.context.ComponentContext;
 ```
 
-Package là một dấu hiệu quan trọng khi nâng cấp. Trong Spring Shell 4.x, component API được chuyển vào các package có tiền tố org.springframework.shell.jline.tui.component. Không trộn import 4.x vào dự án 3.x, dù tên interface hoặc class có thể giống nhau.
+Packages are an important indicator when upgrading. In Spring Shell 4.x, the component API is moved to packages prefixed with org.springframework.shell.jline.tui.component. Do not mix 4.x imports into a 3.x project, even if interface or class names may look the same.
 
-## 5. Cách Spring cung cấp ComponentFlow.Builder
+## 5. How Spring provides ComponentFlow.Builder
 
-Khi dùng cấu hình Spring Shell với Spring Boot, ComponentFlowAutoConfiguration đăng ký builder để inject vào component hoặc command bean. Cách dùng thường gặp trong tài liệu 3.x là:
+When using Spring Shell configuration with Spring Boot, ComponentFlowAutoConfiguration registers the builder for injection into component or command beans. The common usage in the 3.x documentation is:
 
 ```java
 @Autowired
 private ComponentFlow.Builder componentFlowBuilder;
 ```
 
-Builder được dùng để tạo cấu hình flow. Nên gọi clone().reset() trước khi thêm các bước của một flow mới:
+The builder is used to create the flow configuration. You should call clone().reset() before adding the steps of a new flow:
 
 ```java
 ComponentFlow flow = componentFlowBuilder.clone()
@@ -100,9 +100,9 @@ ComponentFlow flow = componentFlowBuilder.clone()
         .build();
 ```
 
-clone() tạo builder riêng cho flow đang xây dựng; reset() xóa cấu hình bước trước đó trên builder vừa clone. Cách này tránh để cấu hình của một flow ảnh hưởng flow khác khi builder được inject từ Spring.
+clone() creates a separate builder for the flow being constructed; reset() clears previous step configurations on the newly cloned builder. This prevents one flow's configuration from affecting another flow when the builder is injected by Spring.
 
-build() tạo ComponentFlow; run() bắt đầu tương tác và trả về ComponentFlowResult. Có thể đọc context kết quả:
+build() creates the ComponentFlow; run() starts the interaction and returns a ComponentFlowResult. You can read the result context:
 
 ```java
 ComponentFlow.ComponentFlowResult result = flow.run();
@@ -112,11 +112,11 @@ String workspace = context.get("workspace", String.class);
 Boolean deploy = context.get("deploy", Boolean.class);
 ```
 
-Các spec của flow mặc định lưu kết quả theo ID của bước vào ComponentContext; có thể điều chỉnh bằng storeResult(false) nếu không muốn tự động lưu. Hãy dùng ID ổn định và duy nhất để đọc kết quả sau khi flow hoàn tất.
+Flow specs store results by step ID into ComponentContext by default; you can adjust this with storeResult(false) if you do not want automatic storage. Use stable and unique IDs to read results after the flow completes.
 
-## 6. Ví dụ command dùng Flow Components trong Spring Shell 3.x
+## 6. Example command using Flow Components in Spring Shell 3.x
 
-Ví dụ dưới đây dùng mô hình annotation legacy có mặt trong Spring Shell 3.x. Command hỏi tên workspace và xác nhận có triển khai hay không:
+The example below uses the legacy annotation model present in Spring Shell 3.x. The command asks for a workspace name and confirms whether to deploy:
 
 ```java
 import org.springframework.shell.component.context.ComponentContext;
@@ -133,7 +133,7 @@ public class WorkspaceCommands {
         this.componentFlowBuilder = componentFlowBuilder;
     }
 
-    @ShellMethod(key = "workspace setup", value = "Thiết lập workspace qua các bước hỏi đáp.")
+    @ShellMethod(key = "workspace setup", value = "Set up a workspace through interactive prompts.")
     public String setup() {
         ComponentFlow flow = componentFlowBuilder.clone()
                 .reset()
@@ -154,20 +154,20 @@ public class WorkspaceCommands {
         Boolean deploy = context.get("deploy", Boolean.class);
 
         if (Boolean.TRUE.equals(deploy)) {
-            return "Đã thiết lập workspace " + workspace
-                    + " và yêu cầu triển khai.";
+            return "Set up workspace " + workspace
+                    + " and requested deployment.";
         }
-        return "Đã thiết lập workspace " + workspace
-                + "; chưa yêu cầu triển khai.";
+        return "Set up workspace " + workspace
+                + "; deployment not requested.";
     }
 }
 ```
 
-Đây là ví dụ cho Spring Shell 3.x: dùng package org.springframework.shell.component.flow và các bước withStringInput/withConfirmationInput. Từ Spring Shell 3.1.x, ứng dụng cũng có mô hình annotation command mới; việc đổi cách khai báo command không làm thay đổi nguyên tắc tạo ComponentFlow trong method.
+This is an example for Spring Shell 3.x: using the org.springframework.shell.component.flow package and the withStringInput/withConfirmationInput steps. Starting from Spring Shell 3.1.x, applications also have a new annotation command model; changing how commands are declared does not change the principles for creating ComponentFlow inside a method.
 
-## 7. Thứ tự thực thi và điều hướng có điều kiện
+## 7. Execution order and conditional navigation
 
-Nếu không cấu hình điều hướng, flow chạy các bước theo đúng thứ tự khai báo trong builder. Ví dụ:
+If navigation is not configured, the flow runs steps in the exact order declared in the builder. For example:
 
 ```java
 ComponentFlow flow = componentFlowBuilder.clone()
@@ -184,7 +184,7 @@ ComponentFlow flow = componentFlowBuilder.clone()
         .build();
 ```
 
-Muốn rẽ nhánh, cấu hình next(...) cho bước hiện tại. Hàm nhận context của component vừa chạy và trả về ID của bước tiếp theo. Nếu trả về null hoặc ID không tồn tại, flow dừng tại đó.
+To branch, configure next(...) on the current step. The function receives the context of the component that just ran and returns the ID of the next step. If it returns null or a nonexistent ID, the flow stops there.
 
 ```java
 import java.util.Map;
@@ -212,96 +212,96 @@ ComponentFlow flow = componentFlowBuilder.clone()
         .build();
 ```
 
-Trong ví dụ, giá trị được chọn ở bước action chính là ID bước tiếp theo. Nếu người dùng chọn create, flow chuyển đến workspaceName; nếu chọn inspect, flow chuyển đến workspacePath. Hai bước cuối trả null để kết thúc sau khi thu thập dữ liệu.
+In the example, the value selected in the action step is the ID of the next step. If the user chooses create, the flow moves to workspaceName; if they choose inspect, the flow moves to workspacePath. Both final steps return null to terminate after collecting data.
 
-Khi viết hàm next, phải bảo đảm ID trả về trùng với ID đã khai báo trong builder. Nên dùng hằng số hoặc enum để tránh lỗi chính tả trong các flow dài.
+When writing the next function, ensure the returned ID matches an ID declared in the builder. Use constants or enums to avoid typos in long flows.
 
-## 8. Tùy chỉnh renderer và template
+## 8. Customizing renderers and templates
 
-Các component 3.x có context riêng và dùng template để hiển thị trạng thái trong lúc người dùng nhập cũng như kết quả cuối. Template mặc định của built-in components nằm trong classpath dưới org/springframework/shell/component.
+The 3.x components have their own contexts and use templates to display the status while the user is typing as well as the final result. Default templates for built-in components are located on the classpath under org/springframework/shell/component.
 
-Có hai hướng tùy chỉnh:
+There are two customization approaches:
 
-- **Template:** thay đổi cách trình bày mà không phải viết toàn bộ logic render. Phù hợp khi chỉ cần đổi nhãn, bố cục hoặc cách hiển thị kết quả.
-- **Renderer bằng Java:** cung cấp một hàm nhận component context và trả về danh sách AttributedString. Cách này phù hợp khi cần định dạng hoặc logic hiển thị phức tạp.
+- **Template:** changes the presentation without having to write the entire rendering logic. Suitable when you only need to change labels, layout, or how results are displayed.
+- **Java Renderer:** provides a function that takes a component context and returns a list of AttributedString. This approach is suitable when complex formatting or display logic is needed.
 
-Các spec trong ComponentFlow có thể cung cấp template(...) hoặc renderer(...) tùy loại component. Với component độc lập, có thể thiết lập ResourceLoader và TemplateExecutor trước khi gọi run().
+Specs in ComponentFlow can supply template(...) or renderer(...) depending on the component type. For standalone components, you can set ResourceLoader and TemplateExecutor before calling run().
 
-Không nên tùy chỉnh giao diện trước khi xác định đúng loại component và context của nó. StringInputContext có trường nhập và giá trị mặc định; selector context có danh sách mục, vị trí con trỏ và trạng thái lựa chọn. Dùng nhầm context sẽ khiến template không hiển thị dữ liệu mong muốn.
+Do not customize the UI before identifying the exact component type and its context. StringInputContext has input and default value fields; selector context has the item list, cursor position, and selection state. Using the wrong context will prevent the template from displaying the expected data.
 
-## 9. Điều kiện môi trường và giới hạn sử dụng
+## 9. Environment conditions and usage limitations
 
-Flow Components là giao diện tương tác cần người dùng nhập hoặc chọn dữ liệu. Vì vậy, chúng phù hợp với command chạy trong terminal có khả năng đọc input. Với quy trình CI, script hoặc chế độ không tương tác, không nên phụ thuộc vào câu hỏi yêu cầu người dùng bấm phím.
+Flow Components are interactive interfaces that require user input or selection. Therefore, they are suitable for commands running in a terminal capable of reading input. For CI pipelines, scripts, or non-interactive modes, you should not depend on prompts that require the user to press keys.
 
-Đối với tác vụ tự động:
+For automated tasks:
 
-- Ưu tiên nhận dữ liệu qua option hoặc argument của command.
-- Dùng giá trị mặc định có ý nghĩa khi nghiệp vụ cho phép.
-- Yêu cầu xác nhận tường minh bằng option như --confirm nếu thao tác có tác động lớn.
-- Tách logic nghiệp vụ khỏi phần hỏi đáp để cùng một service có thể được gọi từ command tương tác hoặc command tự động.
+- Prefer receiving data via command options or arguments.
+- Use meaningful default values when business logic permits.
+- Require explicit confirmation via an option such as --confirm if the operation has a major impact.
+- Separate business logic from interactive prompting so the same service can be invoked from either an interactive command or an automated command.
 
-Flow Components không thay thế validation nghiệp vụ. Dữ liệu người dùng chọn vẫn phải được kiểm tra trước khi ghi hoặc thực hiện tác vụ; ví dụ đường dẫn phải tồn tại và người dùng phải có quyền truy cập.
+Flow Components do not replace business validation. Data selected by the user must still be validated before writing or executing tasks; for example, the path must exist and the user must have access permissions.
 
-## 10. Những điều không nên suy diễn khi làm việc với 3.x
+## 10. Things not to infer when working with 3.x
 
-| Nhận định sai | Thực tế trong nhánh 3.x |
+| Misconception | Reality in the 3.x branch |
 | --- | --- |
-| Flow Components được giới thiệu ở 3.x | Tài liệu ghi nhận mô hình component từ 2.1.x |
-| Mọi component độc lập đều có builder method tương ứng | ComponentFlow.Builder chỉ công bố một tập method cụ thể |
-| Có thể gọi withNumberInput trong 3.4 | API 3.4.3 không có method này; NumberInput/withNumberInput xuất hiện trong API 4.x |
-| Có withPathSearch trong flow builder | PathSearch là component độc lập; 3.4 builder không liệt kê withPathSearch |
-| ComponentFlow tự thực hiện nghiệp vụ | Flow chỉ thu thập và điều phối tương tác; command/service vẫn xử lý nghiệp vụ |
-| Flow tự động phù hợp với CI hoặc script | Flow cần input tương tác; automation nên dùng option/argument tường minh |
-| Builder được inject có thể tùy ý tái sử dụng mà không reset | Dùng clone().reset() để tạo cấu hình riêng cho từng flow |
+| Flow Components were introduced in 3.x | Documentation records the component model from 2.1.x |
+| Every standalone component has a corresponding builder method | ComponentFlow.Builder only exposes a specific set of methods |
+| You can call withNumberInput in 3.4 | The 3.4.3 API does not have this method; NumberInput/withNumberInput appear in the 4.x API |
+| There is withPathSearch in the flow builder | PathSearch is a standalone component; the 3.4 builder does not list withPathSearch |
+| ComponentFlow executes business logic itself | Flow only collects and coordinates interaction; commands/services still handle business logic |
+| Flows automatically fit CI or scripts | Flows require interactive input; automation should use explicit options/arguments |
+| An injected builder can be freely reused without resetting | Use clone().reset() to create a separate configuration for each flow |
 
-## 11. Lưu ý khi chuyển từ Spring Shell 3.x lên 4.x
+## 11. Notes when migrating from Spring Shell 3.x to 4.x
 
-Spring Shell 4.x thay đổi package của component API sang org.springframework.shell.jline.tui.component và org.springframework.shell.jline.tui.component.flow. Bản 4.x cũng có NumberInput và withNumberInput, nên code 3.x cần được rà soát trước khi sao chép ví dụ mới.
+Spring Shell 4.x changes the package of the component API to org.springframework.shell.jline.tui.component and org.springframework.shell.jline.tui.component.flow. Version 4.x also includes NumberInput and withNumberInput, so 3.x code needs to be reviewed before copying new examples.
 
-Khi nâng cấp:
+When upgrading:
 
-1. Cập nhật dependency theo bộ phiên bản Spring Shell 4.x và Spring Boot tương ứng.
-2. Cập nhật import component, context và flow sang package 4.x.
-3. Kiểm tra các bước nhập số; nếu cần, chuyển sang NumberInput/withNumberInput của 4.x.
-4. Kiểm tra lại template và renderer vì các context/package đã chuyển.
-5. Chạy lại các command trong terminal thật và các bài kiểm thử shell.
+1. Update dependencies according to the corresponding Spring Shell 4.x and Spring Boot version set.
+2. Update component, context, and flow imports to the 4.x packages.
+3. Review numeric input steps; if needed, switch to NumberInput/withNumberInput from 4.x.
+4. Review templates and renderers since contexts/packages have moved.
+5. Re-run commands in a real terminal and run shell tests.
 
-Không đổi import một cách máy móc rồi cho rằng flow có hành vi giống hệt. Hãy so sánh builder methods, kiểu kết quả và template context trong Javadoc đúng phiên bản đích.
+Do not swap imports mechanically and assume the flow behaves identically. Compare builder methods, result types, and template contexts in the Javadoc of the exact target version.
 
-## 12. Kiểm thử Flow Components
+## 12. Testing Flow Components
 
-Nên kiểm thử cả việc thu thập dữ liệu lẫn luồng điều hướng:
+You should test both data collection and navigation flow:
 
-- Nhập chuỗi và chấp nhận giá trị mặc định.
-- Xác nhận cả hai nhánh true và false.
-- Chọn một mục và nhiều mục.
-- Kiểm tra flow chạy đúng thứ tự khi không có next.
-- Kiểm tra next chuyển đến đúng ID và dừng khi trả null.
-- Kiểm tra kết quả có trong ComponentFlowResult.getContext() theo ID của bước.
-- Kiểm tra hành vi khi người dùng hủy hoặc đóng terminal.
-- Kiểm tra command không gọi service nếu dữ liệu đầu vào không hợp lệ.
-- Xác nhận command automation không bị treo chờ input tương tác.
+- Entering a string and accepting the default value.
+- Confirming both true and false branches.
+- Selecting a single item and multiple items.
+- Verifying the flow runs in order when next is not configured.
+- Verifying next transitions to the right ID and stops when returning null.
+- Verifying results are present in ComponentFlowResult.getContext() under the step ID.
+- Verifying behavior when the user cancels or closes the terminal.
+- Verifying the command does not invoke the service if input data is invalid.
+- Confirming automation commands do not hang waiting for interactive input.
 
-Spring Shell có @ShellTest và ShellTestClient để kiểm thử command qua shell infrastructure. Với component tương tác, cần chuẩn bị input terminal phù hợp hoặc tách phần xử lý nghiệp vụ thành service để unit test độc lập. Một bài test chỉ kiểm tra command trả về chuỗi không đủ chứng minh điều hướng của flow đúng.
+Spring Shell provides @ShellTest and ShellTestClient to test commands through the shell infrastructure. For interactive components, prepare appropriate terminal input or extract business logic into a service for independent unit testing. A test that only checks whether the command returns a string is insufficient to prove flow navigation is correct.
 
-## 13. Checklist xác định phạm vi Flow Components 3.x
+## 13. Checklist for scoping 3.x Flow Components
 
-- Nhớ rằng mô hình component đã có từ Spring Shell 2.1.x.
-- Xác nhận minor version 3.x đang dùng trước khi tham chiếu Javadoc.
-- Dùng package org.springframework.shell.component và org.springframework.shell.component.flow.
-- Phân biệt component độc lập với ComponentFlow.Builder.
-- Với builder 3.x, chỉ dùng string, path, confirmation, single selector và multi selector.
-- Không gọi withNumberInput hoặc withPathSearch trong flow builder 3.x.
-- Tạo builder riêng bằng clone().reset().
-- Đặt ID duy nhất cho từng bước và trả đúng ID trong next.
-- Đọc kết quả qua ComponentFlowResult.getContext().
-- Dùng template hoặc renderer phù hợp với context của component.
-- Không phụ thuộc Flow Components trong môi trường không có input tương tác.
-- Kiểm thử thứ tự, rẽ nhánh, kết quả và hành vi khi hủy.
+- Remember that the component model has existed since Spring Shell 2.1.x.
+- Confirm the exact 3.x minor version in use before referencing the Javadoc.
+- Use packages org.springframework.shell.component and org.springframework.shell.component.flow.
+- Distinguish standalone components from ComponentFlow.Builder.
+- For the 3.x builder, use only string, path, confirmation, single selector, and multi selector.
+- Do not call withNumberInput or withPathSearch in the 3.x flow builder.
+- Create a separate builder using clone().reset().
+- Assign a unique ID to each step and return the exact ID in next.
+- Read results via ComponentFlowResult.getContext().
+- Use a template or renderer matching the component's context.
+- Do not depend on Flow Components in environments without interactive input.
+- Test ordering, branching, results, and cancellation behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.5 — Components, Flow và Flow Components](https://docs.spring.io/spring-shell/docs/3.1.5/docs/index.html)
+- [Spring Shell 3.1.5 — Components, Flow, and Flow Components](https://docs.spring.io/spring-shell/docs/3.1.5/docs/index.html)
 - [Spring Shell 3.4.3 — Flow Components](https://docs.spring.io/spring-shell/reference/3.4/components/ui/)
 - [Spring Shell 3.4.3 — Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [Spring Shell 3.4.3 — ComponentFlow.BaseBuilder API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.BaseBuilder.html)

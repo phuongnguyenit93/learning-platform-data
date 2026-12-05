@@ -1,25 +1,25 @@
-# Hợp đồng externalized event với consumer
+# Externalized Event Contracts with Consumers
 
-## 1. Khi domain event đúng nhưng consumer ngoài JVM vẫn lỗi
+## 1. When a Domain Event Is Valid Yet Out-of-JVM Consumers Still Fail
 
-Giả sử ứng dụng **Spring Modulith** có module `orders` phát `OrderConfirmed` sau khi xác nhận đơn. Trong cùng JVM, module `notifications` có thể lắng nghe event bằng một Java method nhận `OrderConfirmed`. Nhưng một hệ thống kho hàng deploy độc lập nhận sự kiện qua Kafka lại không đọc Java object trực tiếp: nó nhận **bytes/message** với tên, schema, payload, key, header và quy tắc delivery.
+Suppose a **Spring Modulith** application has an `orders` module that publishes `OrderConfirmed` after an order is confirmed. Inside the same JVM, the `notifications` module can listen to the event via a Java method accepting `OrderConfirmed`. However, an independently deployed warehouse system receiving events over Kafka does not read Java objects directly: it receives **bytes/messages** with a name, schema, payload, key, headers, and delivery rules.
 
-Một thay đổi tưởng như vô hại có thể làm consumer lỗi:
+A seemingly harmless change can break consumers:
 
-- Developer đổi tên Java record rồi dùng tên class làm event type trên wire.
-- Field `totalMinor` bị đổi sang `totalAmount`; test `PublishedEvents` vẫn xanh.
-- Spring callback gọi `KafkaTemplate.send(...)` nhưng producer chưa nhận broker acknowledgement.
-- Consumer nhận lại cùng event sau restart và tạo hai phiếu xuất kho.
-- Producer phát V2 trước khi consumer có reader V2.
-- Module test `orders` xanh, nhưng Kafka route/topic hoặc serializer trong profile production sai.
+- A developer renames the Java record and uses the class name as the event type on the wire.
+- The `totalMinor` field is changed to `totalAmount`; `PublishedEvents` tests stay green.
+- A Spring callback calls `KafkaTemplate.send(...)`, yet the producer never receives a broker acknowledgement.
+- A consumer receives the same event again after a restart and creates two fulfillment orders.
+- The producer emits V2 before consumers have a V2 reader.
+- `orders` module tests pass, yet Kafka routes/topics or serializers in the production profile are wrong.
 
-Những vấn đề này chỉ có thể xử lý đúng khi xem **externalized event là một API contract giữa producer và consumer**, có owner, version, nghĩa nghiệp vụ và phép kiểm chứng độc lập.
+These issues can only be handled properly by treating an **externalized event as an API contract between producer and consumer**, with an owner, version, business semantics, and independent verification.
 
-Bài học thuộc chương **Architectural contracts** trong `SPRING_MODULITH_VERIFICATION_TESTING`. Đích học phần là kiểm chứng ranh giới module bằng `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, dữ liệu, tích hợp và áp dụng quality gate CI. Riêng bài này tập trung vào **ranh giới từ application module trong JVM đến consumer bên ngoài JVM**.
+This lesson belongs to the **Architectural contracts** chapter in `SPRING_MODULITH_VERIFICATION_TESTING`. The module's goal is verifying module boundaries with `ApplicationModules`, practicing `@ApplicationModuleTest`, testing events, data, and integration, and applying CI quality gates. Specifically, this lesson focuses on **the boundary from an in-JVM application module to out-of-JVM consumers**.
 
-**Điểm cần nhớ:** gọi `ApplicationEventPublisher.publishEvent(...)` không đồng nghĩa message đã được serialize đúng, broker nhận thành công hoặc consumer xử lý đúng một lần.
+**Key point:** calling `ApplicationEventPublisher.publishEvent(...)` does not mean the message was serialized properly, acknowledged by the broker, or processed once by the consumer.
 
-## 2. Ba lớp hợp đồng của một externalized event
+## 2. Three Contract Layers of an Externalized Event
 
 ```mermaid
 flowchart LR
@@ -33,82 +33,82 @@ flowchart LR
     C --> D["Warehouse database"]
 ```
 
-| Lớp | Đối tượng | Kiểm chứng thích hợp |
+| Layer | Subject | Suitable Verification |
 | --- | --- | --- |
-| **Module architecture** | Ai sở hữu event, module nào được import public type, có internal dependency/cycle không? | `ApplicationModules.verify()` |
-| **Domain publication** | Use case phát event khi nào, phát payload nào, không phát khi lỗi nào? | `@ApplicationModuleTest` + `PublishedEvents` |
+| **Module architecture** | Who owns the event, which modules may import the public type, are there internal dependencies/cycles? | `ApplicationModules.verify()` |
+| **Domain publication** | When does the use case publish, what payload, and when does it suppress on error? | `@ApplicationModuleTest` + `PublishedEvents` |
 | **External producer/consumer contract** | Name, schema/version, JSON/Avro bytes, topic/key, compatibility, retries, idempotency | Mapper/schema tests, consumer tests, broker/database integration |
 
-Không được đánh đồng các lớp. `ApplicationModules.verify()` phân tích dependency code trong ứng dụng, **không biết consumer Python/Go/Java ở repository khác đọc JSON schema nào**. `PublishedEvents` quan sát event ở Spring context, **không thay producer acknowledgement hoặc consumer processing assertion**.
+Never conflate these layers. `ApplicationModules.verify()` analyzes code dependencies inside the application—it **has no idea what JSON schema a Python/Go/Java consumer in another repository reads**. `PublishedEvents` observes events inside the Spring context—it **does not replace producer acknowledgement or consumer processing assertions**.
 
-## 3. Phân biệt các tên: Java type, logical type, schema và destination
+## 3. Distinguishing Names: Java Type, Logical Type, Schema, and Destination
 
-Một domain event có thể có nhiều tên cùng lúc.
+One domain event can carry multiple names simultaneously.
 
-| Giá trị | Ví dụ | Phạm vi ổn định |
+| Value | Example | Stability Scope |
 | --- | --- | --- |
-| Java class | `com.example.shop.orders.OrderConfirmed` | Caller/listener Java trong cùng codebase |
-| Logical event type | `shop.orders.order-confirmed` | Consumer phân loại business event |
-| Schema identity | `OrderConfirmedPayloadV1` | Serialization và compatibility registry |
-| Schema version | `1` | Reader/writer contract trên wire |
-| Kafka topic | `shop.order-events.v1` | Subscription, retention, ACL, routing |
-| Kafka key | `ORD-1001` | Partitioning và thứ tự theo aggregate, nếu cấu hình nhất quán |
-| Event ID | UUID của **một lần xác nhận logic** | Replay/deduplication/trace |
-| Aggregate ID | `ORD-1001` | Order identity; không thay event ID |
-| Correlation ID | ID của luồng yêu cầu nghiệp vụ | Quan sát liên kết nhiều bước |
+| Java class | `com.example.shop.orders.OrderConfirmed` | Java callers/listeners in the same codebase |
+| Logical event type | `shop.orders.order-confirmed` | Consumer classification of business facts |
+| Schema identity | `OrderConfirmedPayloadV1` | Serialization and compatibility registry |
+| Schema version | `1` | Wire reader/writer contract |
+| Kafka topic | `shop.order-events.v1` | Subscriptions, retention, ACLs, routing |
+| Kafka key | `ORD-1001` | Partitioning and per-aggregate ordering if configured consistently |
+| Event ID | UUID of **one logical confirmation** | Replay/deduplication/tracing |
+| Aggregate ID | `ORD-1001` | Order identity; does not replace event ID |
+| Correlation ID | ID of the business request flow | Cross-step observability |
 
-**Không bắt các tên phải giống nhau.** Refactor package Java có thể hợp lệ khi external logical type và schema vẫn giữ nguyên; đổi topic hoặc logical type có thể breaking dù Java class không đổi.
+**Do not force these names to be identical.** Refactoring Java packages can remain valid while external logical types and schemas stay untouched; changing topics or logical types can be breaking even when Java classes do not change.
 
-Đừng tự động dùng `event.getClass().getName()` làm external event type nếu consumer deploy độc lập. Đó là cách biến một refactor package Java thành breaking change ngoài JVM.
+Never automatically use `event.getClass().getName()` as the external event type when consumers deploy independently. That turns a Java package refactor into an out-of-JVM breaking change.
 
-## 4. Event contract card: thiết kế trước khi gửi message
+## 4. Event Contract Card: Designing Before Sending Messages
 
-Ví dụ **hợp đồng externalized `OrderConfirmed` V1**:
+Example **externalized `OrderConfirmed` V1 contract**:
 
-| Mục | Cam kết |
+| Item | Commitment |
 | --- | --- |
-| Producer owner | Application module `orders` |
-| Consumer | Warehouse fulfillment service và các consumer đã đăng ký |
-| Business fact | Một order được xác nhận theo quy tắc nghiệp vụ, không chỉ nhận HTTP request |
+| Producer owner | `orders` application module |
+| Consumers | Warehouse fulfillment service and registered consumers |
+| Business fact | An order has been confirmed per business rules, not merely HTTP request receipt |
 | Java domain type | `orders.OrderConfirmed` |
 | Wire logical type | `shop.orders.order-confirmed` |
 | Current wire version | `1` |
-| Destination | Kafka `shop.order-events.v1` (cấu hình sản phẩm ví dụ) |
+| Destination | Kafka `shop.order-events.v1` (example product config) |
 | Message key | `orderId` |
-| Event identity | `eventId` dạng UUID; **giữ nguyên khi retry cùng event** |
+| Event identity | UUID `eventId`; **preserved when retrying the same event** |
 | Event time | `occurredAt` UTC, ISO-8601 |
-| Payload V1 | `orderId`, `currency`, `totalMinor` |
-| Đơn vị tiền | `totalMinor` là số nguyên theo đơn vị tiền được quy định; ví dụ `VND` |
-| Precondition publish | Order đã đi qua validation và thao tác xác nhận trong transaction nguồn |
-| Delivery | Consumer phải **chịu được duplicate**; không giả định exactly-once end-to-end |
-| Ordering | Xác định có yêu cầu thứ tự theo order không; không hứa global ordering |
-| Version policy | Đổi không tương thích cần V2/migration; giữ fixture V1 |
-| Invalid message | Validate; unsupported version đưa tới policy reject/DLQ thay vì retry vô hạn |
-| Sensitive data | Không phát PII/payment secret hoặc entity JPA khi không cần |
-| Bằng chứng | Architecture, publication, mapper/schema, producer/consumer, persistence/replay tests |
+| V1 Payload | `orderId`, `currency`, `totalMinor` |
+| Currency units | `totalMinor` is an integer in the specified currency unit; e.g., `VND` |
+| Publish precondition | Order passed validation and confirmation action inside source transaction |
+| Delivery | Consumers must **tolerate duplicates**; do not assume end-to-end exactly-once |
+| Ordering | Specify whether per-order ordering is required; never promise global ordering |
+| Version policy | Incompatible changes require V2/migration; keep V1 fixtures |
+| Invalid messages | Validate; unsupported versions go to reject/DLQ policy instead of infinite retries |
+| Sensitive data | Never emit PII/payment secrets or JPA entities unnecessarily |
+| Evidence | Architecture, publication, mapper/schema, producer/consumer, persistence/replay tests |
 
-Các lựa chọn trên là **đặc tả của hệ thống ví dụ**, không phải default do Spring Modulith tự tạo. Trong dự án thực, phải ghi rõ owner của schema, thời gian hỗ trợ consumer V1, retention và kênh cảnh báo.
+The choices above are **specifications of the example system**, not defaults generated by Spring Modulith. In a real project, explicitly document schema owners, V1 consumer support windows, retention, and alerting channels.
 
-### Những điều ngoài phạm vi contract V1
+### Out-of-Scope for the V1 Contract
 
-Thông điệp này **không tự hứa** đã gửi email, đã xuất kho, đã thu tiền hay đã giao hàng. Một consumer không được suy từ `OrderConfirmed` rằng có thể bỏ qua quyền kiểm tra, tồn kho hoặc state machine riêng của nó.
+This message **does not promise** that emails were sent, inventory was shipped, payment was captured, or delivery occurred. A consumer must never infer from `OrderConfirmed` that it can skip its own authorization checks, inventory checks, or state machine.
 
-## 5. Hợp đồng domain event khác hợp đồng message trên wire
+## 5. Domain Event Contracts Differ from Wire Message Contracts
 
-| Domain event trong JVM | External message |
+| In-JVM Domain Event | External Message |
 | --- | --- |
-| Thường biểu diễn bằng Java record/class | Có thể là JSON, Avro, Protobuf |
-| Listener Java có type được compiler kiểm tra | Consumer có thể deploy bằng ngôn ngữ khác |
-| Package/method refactor gây ảnh hưởng Java callers | Field/name/version/route thay đổi gây ảnh hưởng consumer |
-| `ApplicationEventPublisher` phát trong Spring context | Producer adapter serialize và gửi transport |
-| `PublishedEvents` quan sát việc publish | Broker/consumer integration quan sát delivery và handling |
-| Spring transaction phase ảnh hưởng listener | Còn cần ack, retention, replay, DLQ, idempotency |
+| Typically represented by a Java record/class | Can be JSON, Avro, or Protobuf |
+| Java listeners have compiler-checked types | Consumers may deploy in other languages |
+| Package/method refactors affect Java callers | Field/name/version/route changes affect consumers |
+| `ApplicationEventPublisher` publishes inside Spring context | Producer adapter serializes and sends over transport |
+| `PublishedEvents` observes publication | Broker/consumer integration observes delivery and handling |
+| Spring transaction phases affect listeners | Also needs acks, retention, replay, DLQ, idempotency |
 
-Sự tách lớp này cho phép sửa domain model mà không bắt consumer Kafka cập nhật theo mọi lần refactor.
+This separation lets you refactor domain models without forcing Kafka consumers to update on every change.
 
-Nếu chỉ có in-process listener, việc thiết kế một bộ external schema/registry có thể không cần thiết. Nhưng một khi có consumer deploy độc lập, **wire contract phải được xem như API công khai dài hạn**.
+If you only have in-process listeners, designing an external schema/registry suite may be unnecessary. Once independently deployed consumers exist, however, **wire contracts must be treated as long-lived public APIs**.
 
-## 6. Kiến trúc ví dụ: orders xuất event, warehouse ở bên ngoài
+## 6. Example Architecture: Orders Emits Events, Warehouse Is External
 
 ```text
 com.example.shop/
@@ -130,16 +130,16 @@ com.example.shop/
     └── internal/
         └── OrderConfirmedListener.java
 
-Warehouse service (ứng dụng độc lập, minh họa)
+Warehouse service (independent application, illustrative)
 └── consumer/
     ├── OrderConfirmedKafkaConsumer.java
     ├── FulfillmentUseCase.java
     └── ProcessedEventRepository.java
 ```
 
-Trong mô hình Spring Modulith mặc định phổ biến, `orders`, `catalog` và `notifications` là các application module, còn `orders.internal.integration` vẫn **thuộc module `orders`**. Không tạo application module mới chỉ vì tên package là `integration`.
+Under common Spring Modulith defaults, `orders`, `catalog`, and `notifications` are application modules, while `orders.internal.integration` still **belongs to the `orders` module**. Naming a package `integration` does not create a new application module.
 
-### Hướng phụ thuộc
+### Dependency Direction
 
 ```mermaid
 flowchart TD
@@ -152,11 +152,11 @@ flowchart TD
     W -.->|"no Java import"| R
 ```
 
-Module nhận trong cùng JVM có thể import event type công khai của `orders`; application ngoài JVM dùng **schema và payload**, không import implementation `orders.internal`. Một consumer ngoài JVM không được tự đọc bảng nội bộ của `orders` thay vì tuân thủ event contract.
+In-JVM receiving modules may import `orders`'s public event type; out-of-JVM applications use **schemas and payloads**, never importing `orders.internal` implementations. An out-of-JVM consumer must never read `orders`'s internal tables directly instead of honoring the event contract.
 
-## 7. Khai báo quyền phụ thuộc giữa application modules
+## 7. Declaring Dependency Permissions Between Application Modules
 
-Nếu `notifications` chỉ cần public event của `orders`, có thể khai báo:
+If `notifications` only needs `orders`'s public event, you can declare:
 
 ```java
 // src/main/java/com/example/shop/notifications/package-info.java
@@ -166,17 +166,17 @@ Nếu `notifications` chỉ cần public event của `orders`, có thể khai b�
 package com.example.shop.notifications;
 ```
 
-Ở đây event `OrderConfirmed` đặt tại base package `orders`, thuộc API mặc định. Nếu chuyển event sang `orders.events`, cần công bố named interface một cách có chủ đích, chẳng hạn:
+Here `OrderConfirmed` resides in `orders`'s base package, part of the default API. If you move the event into `orders.events`, intentionally expose a named interface, such as:
 
 ```java
-// Phương án thay thế: orders.events/package-info.java
+// Alternative option: orders.events/package-info.java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ```
 
-Sau đó consumer Java có thể được giới hạn quyền truy cập tới `orders::events`. **Không đồng thời coi hai vị trí event là cùng một ví dụ source code**; chuyển package sẽ đòi sửa import và có thể phá compile-time API của consumer JVM.
+Then Java consumers can restrict access to `orders::events`. **Do not treat both event locations as the same source example simultaneously**; moving packages requires updating imports and can break compile-time APIs of JVM consumers.
 
-### Architecture test
+### Architecture Test
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTest.java
@@ -194,9 +194,9 @@ class ModuleArchitectureTest {
 }
 ```
 
-`ShopApplication` là class `@SpringBootApplication` ở `com.example.shop`. Bài test phát hiện những quan hệ dependency trái mô hình, nhưng **không kiểm tra external topic, JSON schema hoặc consumer version**. Cần thêm các gate khác.
+`ShopApplication` is the `@SpringBootApplication` class in `com.example.shop`. The test detects modeled dependency violations, yet **does not inspect external topics, JSON schemas, or consumer versions**. Additional gates are needed.
 
-## 8. Public domain event do orders sở hữu
+## 8. Public Domain Event Owned by `orders`
 
 ```java
 // src/main/java/com/example/shop/orders/OrderConfirmed.java
@@ -215,16 +215,16 @@ public record OrderConfirmed(
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `eventId` định danh **một sự kiện logic**; khi publish lại/replay cùng event, giữ ID cũ.
-- `orderId` định danh aggregate. Một order có thể có nhiều event ở nhiều mốc, nên không thay `eventId` bằng `orderId` trong mọi tình huống dedup.
-- `totalMinor` không phải `double` để tránh sai lệch tiền tệ do floating point.
-- `occurredAt` là **thời điểm sự kiện xảy ra**, không nhất thiết là thời điểm broker nhận.
+- `eventId` identifies **one logical event**; keep the original ID when republishing/replaying the same event.
+- `orderId` identifies the aggregate. One order may have multiple events across milestones, so do not substitute `orderId` for `eventId` in every deduplication case.
+- `totalMinor` is not `double` to avoid floating-point currency rounding errors.
+- `occurredAt` is **when the event occurred**, not necessarily when the broker ingested it.
 
-**Lưu ý production:** nếu service tạo `UUID.randomUUID()` mỗi lần caller gửi lại lệnh xác nhận, cùng một business operation có thể tạo nhiều event ID. Production cần lưu event identity/unique state transition hoặc dùng outbox/idempotency của lệnh, không chỉ dựa vào một UUID mới trong method.
+**Production note:** if the service generates `UUID.randomUUID()` each time a caller retries a confirmation command, the same business operation can emit multiple event IDs. Production needs persistent event identities/unique state transitions or command outboxes/idempotency rather than relying solely on a fresh UUID inside the method.
 
-## 9. Port lưu order: interface nội bộ không phải API xuyên module
+## 9. Port Saving Orders: Internal Interface, Not a Cross-Module API
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderLedger.java
@@ -237,11 +237,11 @@ public interface OrderLedger {
 }
 ```
 
-`OrderLedger` được khai báo Java `public` để các class trong package `orders` hoặc test cần tham chiếu. Nhưng vì nằm ở `orders.internal`, **nó không phải API được các module khác phép dùng** theo quy tắc mặc định.
+`OrderLedger` is declared Java `public` so classes in `orders` or tests can reference it. However, because it lives in `orders.internal`, **other modules are not allowed to use it** under default rules.
 
-Một implementation production có thể dùng JPA/JDBC trong `orders.internal.persistence`. Hợp đồng ở đây giả định `confirm(...)` ghi trạng thái của một order; unique key, transaction và concurrency protection sẽ cần integration tests riêng.
+A production implementation can use JPA/JDBC inside `orders.internal.persistence`. The contract here assumes `confirm(...)` writes an order's state; unique keys, transactions, and concurrency protection will need dedicated integration tests.
 
-## 10. Service nguồn: publish trong transaction, không gửi Kafka trực tiếp
+## 10. Source Service: Publish Inside Transaction, Do Not Send to Kafka Directly
 
 ```java
 // src/main/java/com/example/shop/orders/ConfirmOrderService.java
@@ -290,30 +290,30 @@ public class ConfirmOrderService {
 }
 ```
 
-Giải thích **ranh giới trách nhiệm**:
+Explaining **responsibility boundaries**:
 
-1. `ConfirmOrderService` biết nghiệp vụ xác nhận order, không phải Kafka topic.
-2. `ledger.confirm(...)` là thao tác thuộc module `orders`.
-3. `ApplicationEventPublisher` công bố domain event trong Spring context.
-4. `@Transactional` chỉ có hiệu lực khi method được gọi **qua Spring-managed proxy**, có transaction manager đúng resource.
-5. Khi method đang trong transaction, gọi `publishEvent(...)` **không đồng nghĩa commit thành công**.
-6. Class chưa có logic chống gọi `confirm(...)` hai lần hoặc chống tạo hai event cho cùng trạng thái. Đây là bài học về external contract, không phải implementation production hoàn chỉnh.
+1. `ConfirmOrderService` knows order confirmation business logic, not Kafka topics.
+2. `ledger.confirm(...)` is an operation owned by `orders`.
+3. `ApplicationEventPublisher` publishes the domain event inside the Spring context.
+4. `@Transactional` takes effect only when called **through a Spring-managed proxy** with the right transaction manager.
+5. While inside a transaction, calling `publishEvent(...)` **does not mean commit succeeded**.
+6. This class lacks logic preventing calling `confirm(...)` twice or emitting two events for the same state. This is a lesson on external contracts, not a complete production implementation.
 
-Trong production, event thường cần đại diện cho **state transition đã được chấp nhận**. Hãy kiểm tra constraint transaction, concurrency và idempotency của lệnh xác nhận, tránh phát `OrderConfirmed` khi trạng thái không thực sự thay đổi.
+In production, events usually represent an **accepted state transition**. Verify transaction constraints, concurrency, and command idempotency to avoid publishing `OrderConfirmed` when state did not actually change.
 
-### Vì sao không gọi Kafka trực tiếp tại đây?
+### Why Not Call Kafka Directly Here?
 
 ```java
-// Anti-pattern nếu yêu cầu "chỉ phát khi order đã commit".
+// Anti-pattern if the requirement is "publish only once order commits".
 ledger.confirm(orderId, currency, totalMinor);
 kafkaTemplate.send(topic, orderId, payload);
 ```
 
-Nếu database transaction rollback sau lời gọi Kafka, consumer ngoài có thể nhận event về order **chưa hề commit**. Đồng thời một Kafka send không tự tham gia atomic transaction của JPA. Nên tách publication policy/adapter khỏi use case.
+If the database transaction rolls back after the Kafka call, external consumers can receive events for orders that **never committed**. Furthermore, a Kafka send does not automatically join a JPA atomic transaction. Separate publication policies/adapters from the use case.
 
-## 11. Module test: chứng minh điều kiện publish và payload domain
+## 11. Module Test: Proving Publish Conditions and Domain Payloads
 
-`@ApplicationModuleTest` của `orders` xác nhận logic nguồn ở mức module. Để cô lập persistence khi chỉ test domain publication, có thể override `OrderLedger` bằng Mockito bean:
+`@ApplicationModuleTest` of `orders` verifies source logic at the module level. To isolate persistence when testing only domain publication, override `OrderLedger` with a Mockito bean:
 
 ```java
 // src/test/java/com/example/shop/orders/OrderPublicationContractTest.java
@@ -377,24 +377,24 @@ class OrderPublicationContractTest {
 }
 ```
 
-**Điều kiện chạy:** `ConfirmOrderService` được gắn `@Transactional`, vì vậy test context cần `PlatformTransactionManager` tương thích (chẳng hạn DataSource/JPA test infrastructure). Bài code trên chỉ mô phỏng `OrderLedger`, **không** chứng minh database commit. Đối với module test chỉ kiểm logic, có thể cung cấp transaction manager test phù hợp; đối với transaction/DB contract phải dùng adapter thật. Nếu ứng dụng có JPA auto-configuration yêu cầu schema, cần chuẩn bị test datasource hoặc điều chỉnh cấu hình test có chủ đích.
+**Running requirements:** `ConfirmOrderService` is annotated `@Transactional`, so the test context needs a compatible `PlatformTransactionManager` (e.g., DataSource/JPA test infrastructure). The test code above mocks `OrderLedger` and does **not** prove database commits. For logic-only module tests, supply a suitable test transaction manager; for transaction/DB contracts, use the real adapter. If JPA auto-configuration requires schemas, prepare a test datasource or adjust test configuration intentionally.
 
-**Lưu ý phiên bản:** `@MockitoBean` có trong Spring Framework 6.2+; trên Spring Boot cũ có thể cần `@MockBean` tương thích. API `PublishedEvents` thuộc Spring Modulith Test, chọn version tương thích với stack.
+**Version note:** `@MockitoBean` is available in Spring Framework 6.2+; on older Spring Boot, compatible `@MockBean` may be required. `PublishedEvents` comes from Spring Modulith Test; pick a version compatible with your stack.
 
-### Test này chưa chứng minh những gì?
+### What Has This Test Not Proven Yet?
 
-- Java event đã được externalize.
-- Producer đã tạo đúng `type`/`schemaVersion`.
-- Kafka broker đã nhận hoặc lưu message.
-- Transaction nguồn đã commit thành công nếu test dùng mock ledger/rollback.
-- Consumer warehouse đã đọc message.
-- Replay không tạo side effect trùng.
+- That the Java event was externalized.
+- That the producer emitted the right `type`/`schemaVersion`.
+- That the Kafka broker received or stored the message.
+- That the source transaction committed if using a mocked ledger or rollback.
+- That the warehouse consumer read the message.
+- That replays do not cause duplicate side effects.
 
-Những điều đó cần **external contract tests và integration tests**.
+Those require **external contract tests and integration tests**.
 
-## 12. Thiết kế một envelope external rõ ràng
+## 12. Designing a Clear External Envelope
 
-Một message JSON V1 minh họa:
+An illustrative V1 JSON message:
 
 ```json
 {
@@ -412,26 +412,26 @@ Một message JSON V1 minh họa:
 }
 ```
 
-Đây là **custom envelope của ứng dụng ví dụ**, không phải JSON mặc định do Spring Modulith tự tạo. Nếu chọn **CloudEvents**, các thuộc tính bắt buộc, tên trường như `id`, `source`, `specversion`, `type`, `time`, `data` và mapping version phải tuân thủ đặc tả CloudEvents; không gọi envelope trên là CloudEvents chỉ vì có vài trường trùng.
+This is a **custom envelope of the example application**, not JSON auto-generated by Spring Modulith. If choosing **CloudEvents**, required attributes, field names like `id`, `source`, `specversion`, `type`, `time`, `data`, and version mapping must strictly follow the CloudEvents spec; never call the envelope above CloudEvents just because a few field names overlap.
 
-### Tách metadata và business payload
+### Separating Metadata and Business Payload
 
-| Nhóm | Field | Consumer dùng để làm gì? |
+| Group | Field | What Consumers Use It For |
 | --- | --- | --- |
-| Identity | `eventId` | Dedup và correlation |
-| Classification | `type` | Chọn handler đúng business fact |
-| Schema | `schemaVersion` | Chọn reader/migration đúng version |
-| Producer owner | `source` | Phân biệt nguồn khi nhiều hệ thống dùng chung event type |
-| Ordering key | `aggregateId` | Group/partition theo đơn nếu contract yêu cầu |
-| Time | `occurredAt` | Event time, replay và audit |
-| Business data | `data.orderId` | Xác định order |
-| Business data | `data.currency`, `data.totalMinor` | Đơn vị và giá trị nghiệp vụ |
+| Identity | `eventId` | Deduplication and correlation |
+| Classification | `type` | Selecting the handler for the business fact |
+| Schema | `schemaVersion` | Choosing the versioned reader/migration |
+| Producer owner | `source` | Distinguishing origins when systems share event types |
+| Ordering key | `aggregateId` | Grouping/partitioning per order if required by contract |
+| Time | `occurredAt` | Event time, replay, and auditing |
+| Business data | `data.orderId` | Identifying the order |
+| Business data | `data.currency`, `data.totalMinor` | Business units and monetary amount |
 
-Không để consumer suy `schemaVersion` từ tên Java package hoặc từ `occurredAt`. Version phải được công bố rõ theo chính sách tổ chức.
+Never make consumers infer `schemaVersion` from Java package names or `occurredAt`. Versions must be declared explicitly per organizational policy.
 
-## 13. Mapping từ domain event sang wire contract V1
+## 13. Mapping from Domain Event to V1 Wire Contract
 
-DTO external đặt trong adapter nội bộ của module `orders`; consumer ngoài JVM không import những class này.
+External DTOs sit in `orders`'s internal adapter; out-of-JVM consumers never import these classes.
 
 ```java
 // src/main/java/com/example/shop/orders/internal/integration/OrderConfirmedPayloadV1.java
@@ -463,7 +463,7 @@ public record ExternalEvent<T>(
 }
 ```
 
-Mapper có tên và version **tường minh**, không phụ thuộc Java class name:
+Mapper with **explicit** name and version, decoupled from Java class names:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/integration/OrderConfirmedWireMapper.java
@@ -500,19 +500,19 @@ public class OrderConfirmedWireMapper {
 }
 ```
 
-**Bất biến trọng yếu:** mapper **không tạo event ID mới**, không tự lấy `Instant.now()` trong mỗi lần retry và không thay giá trị `totalMinor`. Cùng một domain event được map lại nhiều lần phải mang cùng metadata/event identity. Đây là nền tảng để dedup/replay.
+**Critical invariant:** the mapper **never generates a new event ID**, never calls `Instant.now()` on retries, and never alters `totalMinor`. Remapping the same domain event multiple times must preserve identical metadata and event identity. This is the foundation for deduplication and replay.
 
-### Vì sao mapper là một boundary tốt?
+### Why Is a Mapper a Good Boundary?
 
-- Đổi Java record/implementation nội bộ vẫn có thể giữ external schema V1.
-- Producer có chỗ rõ ràng để kiểm tra type/version/field/unit.
-- Có thể tạo mapper V2 song song V1 khi breaking change.
-- Không lộ JPA entity, lazy proxy, token hoặc DTO internal ra consumer.
-- Có thể unit test serialization mà không khởi động Kafka.
+- Changing internal Java records/implementations can still preserve the external V1 schema.
+- Producers have a clear spot to verify type/version/fields/units.
+- You can add a V2 mapper alongside V1 on breaking changes.
+- No JPA entities, lazy proxies, tokens, or internal DTOs leak to consumers.
+- Serialization can be unit-tested without booting Kafka.
 
-## 14. JSON Schema V1 và chính sách field
+## 14. JSON Schema V1 and Field Policy
 
-Một JSON Schema tối giản cho phần `data`:
+A minimal JSON Schema for `data`:
 
 ```json
 {
@@ -538,17 +538,17 @@ Một JSON Schema tối giản cho phần `data`:
 }
 ```
 
-`additionalProperties: true` tạo khả năng một validator V1 **không từ chối field mới**, nhưng nó không bảo đảm mọi consumer JSON đều bỏ qua unknown properties. Một consumer dùng strict deserializer hoặc exhaustive enum có thể vẫn bị lỗi.
+`additionalProperties: true` allows a V1 validator **not to reject new fields**, yet it does not guarantee every JSON consumer ignores unknown properties. Consumers using strict deserializers or exhaustive enums can still fail.
 
-Schema còn cần một đặc tả cho envelope: `eventId` hợp lệ, `type` cố định, `schemaVersion` phù hợp, timestamp UTC. Ví dụ trên giới hạn `VND` **chỉ vì domain mẫu**; hệ thống đa tiền tệ cần định nghĩa quy tắc minor unit/decimal precision cho từng currency.
+The schema also needs envelope specifications: valid `eventId`, fixed `type`, valid `schemaVersion`, UTC timestamps. The `VND` restriction above is **solely due to the sample domain**; multi-currency systems must define minor-unit/decimal-precision rules per currency.
 
-### Contract không thể được thay bằng validation schema
+### Contracts That Schema Validation Alone Cannot Replace
 
-Schema có thể xác nhận `totalMinor` là integer dương, nhưng không thể tự biết **125000** được hiểu là đồng hay nghìn đồng sau refactor. **Semantic compatibility** cần ví dụ giá trị, bài test nghiệp vụ và review contract.
+A schema can verify `totalMinor` is a positive integer, yet cannot know whether **125000** means dong or thousands of dong after a refactor. **Semantic compatibility** requires concrete value examples, business tests, and contract reviews.
 
-## 15. Producer contract test: kiểm tra cả mapper lẫn JSON bytes
+## 15. Producer Contract Test: Checking Both Mapper and JSON Bytes
 
-Tạo một fixture cố định thay vì UUID/clock ngẫu nhiên:
+Create a deterministic fixture instead of random UUIDs/clocks:
 
 ```java
 // src/test/java/com/example/shop/orders/OrderConfirmedWireContractTest.java
@@ -623,19 +623,19 @@ class OrderConfirmedWireContractTest {
 }
 ```
 
-Ví dụ dùng **Jackson 2 API** phổ biến trong Spring Boot 3.x (`com.fasterxml.jackson...`). Các stack Spring Boot/Jackson khác có thể có namespace/configuration khác; phải chọn API theo dependency của dự án.
+The example uses the **Jackson 2 API** common in Spring Boot 3.x (`com.fasterxml.jackson...`). Other Spring Boot/Jackson stacks may use different namespaces/configuration; pick APIs matching your project dependencies.
 
-Unit test tự tạo `ObjectMapper` có Java Time module để serialize `Instant`. Khi ứng dụng dùng Jackson qua Spring Boot, nên bổ sung test dùng **ObjectMapper cấu hình như production**; nếu custom serializer, naming strategy hay header làm khác wire format, test ở trên chưa bao phủ.
+The unit test builds its own `ObjectMapper` with the Java Time module to serialize `Instant`. When an application uses Jackson via Spring Boot, supplement with tests using a **production-configured `ObjectMapper`**; if custom serializers, naming strategies, or headers alter the wire format, the test above will not catch them.
 
-### Điều test nên khóa và không nên khóa
+### What Tests Should Lock Down vs. Not Lock Down
 
-Nên khóa: field names, types, value, type/version, units, timestamp policy, source/aggregate identity, required fields.
+Lock down: field names, types, values, `type`/version, units, timestamp policy, source/aggregate identity, and required fields.
 
-Không nên khóa thứ tự key trong JSON object nếu consumer parse theo tên field và contract không cam kết thứ tự đó. So sánh **JSON tree/JSON Schema** thường bền vững hơn so sánh byte string có thứ tự thuộc tính ngẫu nhiên.
+Do not lock down key ordering inside JSON objects if consumers parse by field name and the contract makes no ordering promise. Comparing **JSON trees/JSON Schemas** is usually more resilient than raw byte-string comparisons with arbitrary property order.
 
-## 16. Externalization adapter: send sau commit nhưng chưa chắc delivery bền
+## 16. Externalization Adapter: Send After Commit, Still Not Guaranteed Durable Delivery
 
-Một cách **tự viết adapter** dùng Spring Kafka và `@TransactionalEventListener`:
+One way to **write a custom adapter** using Spring Kafka and `@TransactionalEventListener`:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/integration/KafkaOrderConfirmedBridge.java
@@ -687,40 +687,40 @@ public class KafkaOrderConfirmedBridge {
 }
 ```
 
-**Đây là adapter minh họa, không phải giải pháp durable production hoàn chỉnh.** Nó cố ý cho thấy các ranh giới:
+**This is an illustrative adapter, not a complete durable production solution.** It intentionally highlights key boundaries:
 
-1. `@Profile("external-messaging")` yêu cầu profile và Kafka configuration phù hợp trong môi trường tích hợp/production.
-2. `@TransactionalEventListener(AFTER_COMMIT)` chỉ được gọi sau transaction nguồn commit thành công; **mặc định không chạy nếu không có transaction**, trừ khi bật `fallbackExecution`. Không bật fallback chỉ để test xanh nếu hợp đồng yêu cầu sau commit.
-3. `kafka.send(...)` trả kết quả bất đồng bộ ở những Spring Kafka version phổ biến. Việc method trên kết thúc **không có nghĩa broker đã acknowledge message**.
-4. Nếu JVM crash **sau DB commit, trước broker ack**, publication có thể mất hoặc outcome không rõ; phải thêm registry/outbox/recovery phù hợp.
-5. Catch ở đây chỉ xử lý lỗi serialize đồng bộ. Lỗi producer/broker bất đồng bộ cần được quan sát qua kết quả send, monitor/retry và recovery policy.
-6. Gửi Kafka từ callback hậu commit **không làm DB và Kafka thành distributed transaction nguyên tử**.
-7. Adapter production phải có giới hạn retry, logging an toàn, duplicate handling và observability.
+1. `@Profile("external-messaging")` requires the matching profile and Kafka configuration in integration/production environments.
+2. `@TransactionalEventListener(AFTER_COMMIT)` runs only after the source transaction commits successfully; **by default it does not run without a transaction** unless `fallbackExecution` is enabled. Never enable fallback just to make tests pass when the contract requires after-commit.
+3. `kafka.send(...)` returns asynchronously in common Spring Kafka versions. Returning from the method above **does not mean the broker acknowledged the message**.
+4. If the JVM crashes **after DB commit and before broker ack**, the publication can be lost or have an unknown outcome; add an appropriate registry/outbox/recovery mechanism.
+5. The `catch` block here handles only synchronous serialization errors. Asynchronous producer/broker errors must be observed via send results, monitoring/retries, and recovery policies.
+6. Sending to Kafka from a post-commit callback **does not turn DB and Kafka into an atomic distributed transaction**.
+7. Production adapters require retry limits, safe logging, duplicate handling, and observability.
 
-Nếu chỉ thay đổi `@TransactionalEventListener` sang `@EventListener` đồng bộ, message có thể được gửi **trước khi transaction nguồn commit**; đó là thay đổi ngữ nghĩa hợp đồng, cần integration test bắt lỗi.
+Merely changing `@TransactionalEventListener` to synchronous `@EventListener` can send messages **before the source transaction commits**; that alters contract semantics and must be caught by integration tests.
 
-## 17. Dùng cơ chế externalization của Spring Modulith khi phù hợp
+## 17. Using Spring Modulith's Externalization Mechanism When Appropriate
 
-Spring Modulith cung cấp khả năng **event externalization** thông qua các module hỗ trợ broker và cấu hình tương ứng trong các phiên bản thư viện thích hợp. Nó giúp ứng dụng chọn sự kiện cần externalize, xác định route/key, có thể áp dụng mapping/serialization và kết hợp với event publication infrastructure.
+Spring Modulith provides **event externalization** capabilities via broker-supporting modules and matching configuration in appropriate library versions. It helps applications select events to externalize, resolve routes/keys, optionally apply mapping/serialization, and integrate with event publication infrastructure.
 
-Tuy nhiên, không nên tuyên bố rằng chỉ cần có `@ApplicationModuleTest` hoặc `ApplicationEventPublisher` thì **mọi domain event tự xuất ra Kafka**. Cần lựa chọn dependency, starter/module broker, cấu hình, event selection và adapter phù hợp. API extension, annotation và DSL externalization có thể khác theo Spring Modulith version; hãy đối chiếu tài liệu cho **version mà dự án đang dùng** trước khi sao chép cấu hình.
+However, never claim that merely having `@ApplicationModuleTest` or `ApplicationEventPublisher` makes **every domain event automatically go out to Kafka**. You must select appropriate dependencies, broker starters/modules, configurations, event selection, and adapters. Extension APIs, annotations, and externalization DSLs can vary across Spring Modulith versions; consult documentation for **the exact version your project uses** before copying configuration.
 
-Để tránh lẫn lộn, bài này dùng adapter tường minh `KafkaOrderConfirmedBridge` nhằm giải thích **contract trên wire**. Trong dự án production dùng cơ chế externalization tích hợp của Spring Modulith, vẫn cần giữ đủ các test về:
+To avoid confusion, this lesson uses the explicit `KafkaOrderConfirmedBridge` adapter to explain **wire contracts**. In production projects using Spring Modulith's built-in externalization, still keep full tests for:
 
-- Event selection: chỉ đúng event được externalize.
-- Logical type và schema version không lấy ngẫu nhiên từ Java class.
-- Route/key đúng hợp đồng.
-- Mapper tạo đúng payload; không lộ internal/JPA entity.
-- Transaction phase và eventual delivery/recovery.
-- Ack, outstanding publication và idempotency.
+- Event selection: only intended events are externalized.
+- Logical type and schema version not accidentally derived from Java classes.
+- Route/key matching the contract.
+- Mappers producing accurate payloads without leaking internals/JPA entities.
+- Transaction phases and eventual delivery/recovery.
+- Acks, outstanding publications, and idempotency.
 - Consumer V1/V2 compatibility.
-- Lỗi serialize, lỗi broker và replay.
+- Serialization failures, broker failures, and replays.
 
-**Một externalization framework là công cụ thực hiện contract, không phải bản thân contract.**
+**An externalization framework is a tool implementing the contract, not the contract itself.**
 
-## 18. Event Publication Registry và cửa sổ lỗi
+## 18. Event Publication Registry and Failure Windows
 
-Sau commit có ba cửa sổ lỗi điển hình:
+Post-commit has three typical failure windows:
 
 ```mermaid
 sequenceDiagram
@@ -729,58 +729,58 @@ sequenceDiagram
     participant PUB as Kafka producer
     participant K as Broker
     DB->>DB: Commit order
-    Note over DB,PUB: Nếu không có registry/outbox bền, crash có thể làm mất việc gửi
+    Note over DB,PUB: Without a durable registry/outbox, a crash can lose the send
     REG->>PUB: Recover pending publication
     PUB->>K: Send event V1
-    K-->>PUB: Ack hoặc timeout
-    Note over PUB,K: Timeout không luôn chứng minh broker chưa lưu message
-    PUB->>REG: Mark completed theo chính sách
+    K-->>PUB: Ack or timeout
+    Note over PUB,K: Timeout does not always prove the broker never stored the message
+    PUB->>REG: Mark completed per policy
 ```
 
-Spring Modulith Event Publication Registry có thể theo dõi publication tới transactional listeners khi các mô-đun persistence/backend tương ứng được cấu hình. Các cơ chế resubmission/recovery, trạng thái outstanding/completed và cách ghi nhận thành công phụ thuộc phiên bản/cấu hình và loại adapter.
+The Spring Modulith Event Publication Registry can track publications to transactional listeners when corresponding persistence/backend modules are configured. Resubmission/recovery mechanisms, outstanding/completed states, and completion tracking depend on library versions, configuration, and adapter design.
 
-**Không được suy tự động** rằng một listener gọi `kafka.send(...)` bất đồng bộ rồi return thì registry đã chờ broker ack. Nếu completion của listener xảy ra **trước** khi future producer hoàn tất, registry có thể không biểu diễn được lỗi gửi theo đúng điều operator mong đợi. Muốn độ bền cao, phải xác định rõ **điểm nào được coi là publication completed** và kiểm chứng bằng integration test.
+**Never automatically assume** that if a listener calls `kafka.send(...)` asynchronously and returns, the registry waited for broker acknowledgement. If listener completion happens **before** the producer future settles, the registry may fail to reflect delivery failures as operators expect. For high durability, explicitly define **what counts as publication completed** and verify it with integration tests.
 
-### So sánh các mức bảo đảm
+### Comparing Guarantee Levels
 
-| Cơ chế | Giúp gì? | Không tự bảo đảm |
+| Mechanism | What It Helps With | Does Not Automatically Guarantee |
 | --- | --- | --- |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Không xử lý hậu commit trước transaction commit | Không mất event sau crash |
-| Event Publication Registry có backend bền | Theo dõi publication/recovery theo cấu hình | Exactly-once side effect bên consumer |
-| Transactional outbox | Ghi intent cùng DB transaction | Producer không gửi duplicate khi retry |
-| Kafka producer acknowledgement | Broker nhận theo chính sách producer | Consumer hoàn tất tác động nghiệp vụ |
-| Consumer idempotency | Tránh xử lý lặp cùng event theo scope đã thiết kế | Không có lỗi business khác |
-| Broker exactly-once features | Một số bảo đảm trong phạm vi Kafka transaction/processing | Atomicity với email/DB ngoài Kafka |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Prevents post-commit handler from running before commit | No lost events after crashes |
+| Event Publication Registry with durable backend | Tracks publications/recovery per config | Exactly-once consumer side effects |
+| Transactional outbox | Records intent in same DB transaction | Producer never sends duplicates on retry |
+| Kafka producer acknowledgement | Broker receives per producer settings | Consumer completes business side effects |
+| Consumer idempotency | Avoids reprocessing same event within designed scope | Absence of other business bugs |
+| Broker exactly-once features | Certain guarantees within Kafka transaction/processing scope | Atomicity with external email/DB outside Kafka |
 
-Với những luồng tài chính hoặc fulfilment trọng yếu, cần chọn độ bền theo requirement và **chứng minh qua failure scenarios**, không chỉ qua annotation.
+For critical financial or fulfillment flows, pick durability matching requirements and **prove it through failure scenarios**, not just annotations.
 
-## 19. Consumer không nên import domain Java implementation
+## 19. Consumers Should Not Import Domain Java Implementations
 
-Consumer warehouse deploy độc lập có thể viết bằng Java, Kotlin, Go hoặc Python. Contract của nó là **external message**; không nên bắt nó phụ thuộc vào:
+An independently deployed warehouse consumer might be written in Java, Kotlin, Go, or Python. Its contract is the **external message**; it should never depend on:
 
 - `orders.internal.persistence.OrderEntity`;
 - `orders.internal.integration.KafkaOrderConfirmedBridge`;
 - `com.example.shop.orders.ConfirmOrderService`;
-- Một JAR implementation cùng version với producer chỉ để deserialize JSON.
+- An implementation JAR pinned to the producer's version just to deserialize JSON.
 
-Chia sẻ Java DTO artifact có thể hợp lý trong một số hệ thống cùng JVM, nhưng khi deploy độc lập, cách này dễ làm producer/internal refactor trở thành nghĩa vụ nâng cấp consumer. Schema registry/golden messages/IDL và compatibility tests thường tạo ranh giới rõ hơn.
+Sharing a Java DTO artifact can work in some co-located JVM setups, yet with independent deployments it easily turns internal producer refactors into mandatory consumer upgrades. Schema registries/golden messages/IDLs and compatibility tests usually establish cleaner boundaries.
 
-### Vì sao không trả JPA entity làm payload?
+### Why Not Send JPA Entities as Payloads?
 
-- Lazy proxy/quan hệ dữ liệu có thể bị serialize ngoài ý định.
-- Schema database của module nguồn biến thành public API.
-- Dữ liệu riêng tư có thể bị lộ.
-- Consumer lệ thuộc vào ORM implementation và lifecycle.
-- Migration database khiến consumer lỗi dù business event semantics vẫn ổn định.
+- Lazy proxies/relationships can be serialized unintentionally.
+- The source module's database schema becomes a public API.
+- Private data can leak.
+- Consumers become coupled to ORM implementations and lifecycles.
+- Database migrations break consumers even when business event semantics stayed stable.
 
-Sử dụng DTO external cụ thể như `OrderConfirmedPayloadV1` và mapper có test bảo vệ.
+Use dedicated external DTOs like `OrderConfirmedPayloadV1` and test-protected mappers.
 
-## 20. Consumer phải chọn handler theo type và version
+## 20. Consumers Must Dispatch Handlers by Type and Version
 
-Ví dụ consumer Java dùng Spring Kafka (đây là **ứng dụng độc lập**, không thuộc module `orders`):
+Example Java consumer using Spring Kafka (this is an **independent application**, not part of the `orders` module):
 
 ```java
-// Ví dụ package của warehouse service độc lập.
+// Example package of the standalone warehouse service.
 package com.example.warehouse.consumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -843,22 +843,22 @@ public class OrderConfirmedKafkaConsumer {
 }
 ```
 
-`FulfillmentUseCase`, `UnsupportedEventContractException` và `InvalidEventPayloadException` là các kiểu **giả định do consumer sở hữu**, phải định nghĩa và cấu hình error handler/DLQ tương ứng. Ví dụ dùng `JsonNode` để lộ rõ các bước kiểm tra; production nên có schema validation và type-safe reader, tránh `path(...).asText()` ngầm chấp nhận giá trị thiếu/không đúng kiểu.
+`FulfillmentUseCase`, `UnsupportedEventContractException`, and `InvalidEventPayloadException` are **assumed consumer-owned types** that must be defined alongside matching error handler/DLQ configuration. The example uses `JsonNode` to make validation steps explicit; production should use schema validation and type-safe readers, avoiding `path(...).asText()` silently coercing missing/wrongly typed values.
 
-Để làm production-safe, cũng cần kiểm tra:
+To make it production-safe, also validate:
 
-- `root` không null (empty/invalid JSON).
-- `eventId` là UUID hợp lệ và `aggregateId` khớp `orderId` theo contract.
-- Timestamp/UTC, độ dài field, giá trị enum và schema constraints.
-- Các trường bắt buộc có đúng JSON type chứ không chỉ convert mặc định.
-- Consumer group, offset, error handler và DLQ policy.
-- Message đến nhầm topic/type là skip, reject hay DLQ theo **topic contract**.
+- `root` is non-null (empty/invalid JSON).
+- `eventId` is a valid UUID and `aggregateId` matches `orderId` per contract.
+- Timestamps/UTC, field lengths, enum values, and schema constraints.
+- Required fields have exact JSON types rather than silent default conversions.
+- Consumer groups, offsets, error handlers, and DLQ policies.
+- Whether messages arriving on the wrong topic/type are skipped, rejected, or DLQ'd per the **topic contract**.
 
-**Không bắt mọi exception rồi return thành công.** Nếu Kafka container coi method xử lý thành công, message có thể được ack/commit offset và mất cơ hội xử lý đúng.
+**Never catch every exception and return normally.** If the Kafka container treats the method as succeeding, the message can be acked/committed and lose its chance to be handled properly.
 
-## 21. Consumer contract test: phải chạy reader thật trên fixture của producer
+## 21. Consumer Contract Tests: Run the Real Reader Against Producer Fixtures
 
-Một consumer contract có thể test bằng **message V1 cố định** mà producer đã công bố:
+A consumer contract can be tested using a **fixed V1 message** published by the producer:
 
 ```json
 {
@@ -876,80 +876,80 @@ Một consumer contract có thể test bằng **message V1 cố định** mà pr
 }
 ```
 
-Các test phía consumer cần chứng minh:
+Consumer-side tests should prove:
 
-| Case | Input | Kết quả mong muốn |
+| Case | Input | Expected Outcome |
 | --- | --- | --- |
-| `CON-001` | V1 hợp lệ | Gọi fulfilment đúng một business operation |
-| `CON-002` | Thiếu `orderId` | Reject/DLQ, không tạo fulfilment |
-| `CON-003` | `totalMinor` âm hoặc sai type | Validation error, không ghi dữ liệu |
-| `CON-004` | `schemaVersion=2` khi chỉ hỗ trợ V1 | Unsupported version được phân loại, không retry vô hạn |
-| `CON-005` | Unknown `type` | Tuân theo contract topic: filter hay DLQ |
-| `CON-006` | V1 thêm field optional | Reader cũ vẫn chấp nhận nếu compatibility policy yêu cầu |
-| `CON-007` | Event đã xử lý cùng `eventId` | Không nhân đôi business side effect |
-| `CON-008` | Event cũ từ archive | Reader mới vẫn đọc được |
-| `CON-009` | Timestamp không đúng định dạng | Reject/alert theo schema |
-| `CON-010` | Hai event khác nhau cho cùng order | Xử lý theo state machine/ordering, không chỉ event ID |
+| `CON-001` | Valid V1 | Invokes fulfillment for exactly one business operation |
+| `CON-002` | Missing `orderId` | Rejects/DLQs, creates no fulfillment |
+| `CON-003` | Negative or wrong-typed `totalMinor` | Validation error, writes no data |
+| `CON-004` | `schemaVersion=2` when only V1 supported | Unsupported version classified cleanly, no infinite retry |
+| `CON-005` | Unknown `type` | Follows topic contract: filter or DLQ |
+| `CON-006` | V1 with added optional field | Old reader still accepts if compatibility policy demands |
+| `CON-007` | Already-processed event with same `eventId` | No duplicate business side effects |
+| `CON-008` | Historical event from archive | New reader still decodes it |
+| `CON-009` | Malformed timestamp | Rejects/alerts per schema |
+| `CON-010` | Two distinct events for the same order | Handled via state machine/ordering, not just event ID |
 
-**Không viết consumer contract test bằng chính mock của consumer.** Hãy dùng parser, validator và handler thực của consumer, với fake port nếu cần cô lập database/remote adapter. Bổ sung integration test thật khi xác minh idempotency và persistence.
+**Never write consumer contract tests using a mock of the consumer itself.** Use the consumer's real parser, validator, and handler, with fake ports if isolating databases/remote adapters. Add real integration tests when verifying idempotency and persistence.
 
-## 22. Version compatibility là một ma trận, không phải số tự tăng
+## 22. Version Compatibility Is a Matrix, Not an Auto-Incrementing Number
 
-Giả sử nhà sản xuất thêm `salesChannel` cho V2. Cần phân biệt:
+Suppose the producer adds `salesChannel` in V2. Distinguish:
 
-- **Consumer mới đọc event V1 cũ** khi replay lịch sử.
-- **Consumer cũ đọc event mới** trong rollout không đồng thời.
-- **Schema syntactic compatibility**: field, type, null/default/unknown.
-- **Semantic compatibility**: currency/unit/meaning/condition publish.
-- **Routing compatibility**: topic, header, logical type, key.
-- **Operational compatibility**: retention, replay, retry, ACL và deploy order.
+- **New consumers reading old V1 events** during historical replays.
+- **Old consumers reading new events** during staggered rollouts.
+- **Syntactic schema compatibility:** fields, types, nullability/defaults/unknowns.
+- **Semantic compatibility:** currency/units/meaning/publish conditions.
+- **Routing compatibility:** topics, headers, logical types, keys.
+- **Operational compatibility:** retention, replay, retries, ACLs, and deploy order.
 
-### Ma trận thay đổi V1
+### V1 Change Matrix
 
-| Thay đổi | Có thể an toàn không? | Điều kiện |
+| Change | Potentially Safe? | Conditions |
 | --- | --- | --- |
-| Thêm field optional `salesChannel` | Có thể | Reader cũ bỏ unknown, reader mới xử lý vắng/default |
-| Thêm required `customerTier` | Thường breaking | Consumer mới đọc V1 lịch sử sẽ thiếu field |
-| Đổi `totalMinor` thành `totalAmount` | Breaking | Consumer đang tìm field cũ |
-| Đổi integer thành string | Breaking | Parser/validator khác type |
-| Đổi đơn vị tiền mà giữ integer | **Breaking về ngữ nghĩa** | Parse thành công nhưng tính sai |
-| Thêm enum value | Có thể breaking | Exhaustive switch/strict validator |
-| Thay JSON object property order | Thường không breaking | Reader parse theo field name |
-| Đổi `occurredAt` từ UTC ISO sang epoch | Breaking format | Reader không còn parse như cũ |
-| Đổi Kafka topic | Breaking về routing | Subscription/ACL/retention thay đổi |
-| Đổi `type` nhưng giữ payload | Breaking phân loại | Handler không match logical type |
-| Đổi key từ `orderId` sang random UUID | Có thể breaking ordering | Partition theo order không còn ổn định |
+| Add optional `salesChannel` field | Potentially | Old readers ignore unknowns; new readers handle absence/defaults |
+| Add required `customerTier` | Usually breaking | New consumers reading historical V1 lack the field |
+| Rename `totalMinor` to `totalAmount` | Breaking | Consumers look for old field |
+| Change integer to string | Breaking | Parser/validator type mismatch |
+| Change currency unit while keeping integer | **Semantically breaking** | Parses cleanly yet computes wrong money |
+| Add enum value | Potentially breaking | Exhaustive switches/strict validators |
+| Reorder JSON object properties | Usually non-breaking | Readers parse by field name |
+| Change `occurredAt` from UTC ISO to epoch | Format breaking | Readers no longer parse as before |
+| Change Kafka topic | Routing breaking | Subscriptions/ACLs/retention change |
+| Change `type` while keeping payload | Classification breaking | Handlers fail to match logical type |
+| Change key from `orderId` to random UUID | Potentially ordering breaking | Per-order partitioning no longer preserved |
 
-Không tuyên bố “thêm optional field luôn an toàn”; nó phụ thuộc deserializer và schema compatibility policy cụ thể. Với Avro/Protobuf, quy tắc reader/writer/default khác JSON; phải dùng tooling theo định dạng đã chọn.
+Never claim "adding an optional field is always safe"; it depends on deserializers and schema compatibility policies. With Avro/Protobuf, reader/writer/default rules differ from JSON; use tooling matching the chosen format.
 
-## 23. Migration V1 → V2 khi có breaking change
+## 23. Migrating V1 → V2 on Breaking Changes
 
-Một rollout tương thích thường cần:
+A compatible rollout typically requires:
 
 ```mermaid
 flowchart TD
-    A["V1 đang chạy"] --> B["Định nghĩa V2 + consumer impact"]
-    B --> C["Golden fixtures và schema tests V1/V2"]
-    C --> D["Deploy consumer đọc V1 và V2"]
-    D --> E["Producer xuất V2 hoặc dual-publish có kiểm soát"]
-    E --> F["Giám sát DLQ/unknown version/lag"]
-    F --> G["Ngừng V1 sau khi hết consumer/replay obligation"]
+    A["V1 running"] --> B["Define V2 + consumer impact"]
+    B --> C["V1/V2 golden fixtures and schema tests"]
+    C --> D["Deploy consumers reading V1 and V2"]
+    D --> E["Producer emits V2 or controlled dual-publish"]
+    E --> F["Monitor DLQ/unknown versions/lag"]
+    F --> G["Retire V1 after consumer/replay obligations finish"]
 ```
 
-Khi **dual-publish** cùng một business fact ở V1 và V2:
+When **dual-publishing** the same business fact in V1 and V2:
 
-- Hai message có thể đến theo thứ tự khác nhau.
-- Consumer đăng ký cả hai có thể xử lý trùng.
-- Giữ stable event identity và xác định rõ `eventId` có dùng chung qua representations không.
-- Consumer có thể dedup theo event ID **cho business fact**, nhưng producer/transport có thể cần phân biệt `eventId + version/type` để theo dõi từng representation.
-- Nếu V2 đổi semantics đến mức không còn là cùng fact, không dùng cùng identity một cách máy móc.
-- Chỉ ngừng V1 sau khi xác nhận consumer và replay/backfill không còn cần nó.
+- The two messages may arrive out of order.
+- A consumer subscribed to both can process duplicates.
+- Preserve stable event identity and explicitly define whether `eventId` is shared across representations.
+- Consumers can deduplicate by event ID **for the business fact**, while producers/transports may distinguish `eventId + version/type` to track individual representations.
+- If V2 alters semantics so much that it is no longer the same fact, do not mechanically reuse the same identity.
+- Retire V1 only after confirming no consumer or replay/backfill job still needs it.
 
-Một schema version không phải version của mỗi Git commit. Cần tăng version khi contract thay đổi theo policy, không tăng chỉ để tránh review thay đổi phá tương thích.
+A schema version is not a Git commit counter. Bump versions when contracts change per policy, not to bypass reviews for compatibility-breaking edits.
 
-## 24. Kafka key, partition và thứ tự xử lý
+## 24. Kafka Keys, Partitions, and Processing Order
 
-Trong Kafka, producer gửi:
+In Kafka, the producer sends:
 
 ```java
 kafka.send(
@@ -958,35 +958,35 @@ kafka.send(
     encodedJson);
 ```
 
-Dùng `orderId` làm key có thể giúp các event của **cùng một order** vào cùng partition với partitioner/config phù hợp. Nhưng cần phân biệt:
+Using `orderId` as the key can route events for **the same order** to the same partition with appropriate partitioner/config. However, distinguish:
 
-- Kafka bảo đảm thứ tự bản ghi **trong một partition**, không có global ordering giữa mọi partition/topic.
-- Consumer group có thể xử lý nhiều partition song song.
-- Thay partition count, custom partitioner hoặc strategy key có thể làm thứ tự cùng aggregate khó giữ qua thời gian nếu không có thiết kế.
-- Retry/DLQ có thể làm một event cũ được xử lý sau event mới.
-- Duplicate/replay cần kiểm tra sequence/state transition, không chỉ thứ tự arrival.
+- Kafka guarantees record ordering **within a single partition**, not global ordering across all partitions/topics.
+- Consumer groups can process multiple partitions in parallel.
+- Changing partition counts, custom partitioners, or key strategies can break per-aggregate ordering over time without careful design.
+- Retries/DLQs can cause an older event to be processed after a newer event.
+- Duplicates/replays require checking sequence/state transitions, not just arrival order.
 
-Nếu warehouse cần sự kiện `OrderConfirmed` trước `OrderCancelled`, contract có thể bổ sung `aggregateVersion` hoặc sequence number do owner kiểm soát. **Timestamp không phải total ordering guarantee**.
+If the warehouse requires `OrderConfirmed` before `OrderCancelled`, the contract can include an owner-controlled `aggregateVersion` or sequence number. **Timestamps are not a total ordering guarantee.**
 
-### Ví dụ thứ tự đến sai
+### Example of Out-of-Order Arrival
 
 ```text
 Producer:
   1. OrderConfirmed(ORD-1001, version=5)
   2. OrderCancelled(ORD-1001, version=6)
 
-Consumer thực tế:
-  OrderCancelled đến trước (do replay/retry khác luồng)
-  OrderConfirmed đến sau
+Actual consumer:
+  OrderCancelled arrives first (due to separate replay/retry stream)
+  OrderConfirmed arrives later
 ```
 
-Nếu consumer chỉ áp dụng “message mới nhất nhận được”, nó có thể mở lại order đã hủy. Cần state machine và version check hợp lệ với business contract, không chỉ thêm sleep/delay.
+If a consumer blindly applies "the latest message received", it can reopen a cancelled order. You need state machines and version checks matching the business contract, not sleep/delay hacks.
 
-## 25. Event identity và consumer idempotency
+## 25. Event Identity and Consumer Idempotency
 
-Delivery qua broker thường nên được xem là **có thể trùng**. Một consumer nhận event, ghi fulfilment thành công, sau đó crash trước khi commit offset. Sau restart, broker có thể phát lại cùng event.
+Broker delivery should generally be assumed **capable of duplicates**. A consumer receives an event, writes fulfillment successfully, and crashes before committing its offset. Upon restart, the broker redelivers the same event.
 
-Consumer cần lưu trạng thái theo identity:
+Consumers need state keyed by identity:
 
 ```text
 processed_events
@@ -996,9 +996,9 @@ processed_events
   PRIMARY KEY (consumer_name, event_id)
 ```
 
-Dùng cặp `consumer_name + event_id` nếu nhiều consumer logic cùng dùng storage; một event có thể hợp lệ cho mỗi consumer khác nhau.
+Use `(consumer_name, event_id)` if multiple logical consumers share storage; one event can validly apply to each distinct consumer.
 
-### Flow idempotent cho side effect ở cùng database
+### Idempotent Flow for Side Effects in the Same Database
 
 ```mermaid
 sequenceDiagram
@@ -1008,17 +1008,17 @@ sequenceDiagram
     K->>C: OrderConfirmed(eventId=E)
     C->>D: BEGIN
     C->>D: INSERT processed_events(E) if absent
-    alt E mới
-        C->>D: INSERT/UPDATE fulfilment
+    alt E is new
+        C->>D: INSERT/UPDATE fulfillment
         C->>D: COMMIT
         C-->>K: acknowledge per container policy
-    else E đã xử lý
+    else E already processed
         C->>D: No-op / finish transaction
         C-->>K: acknowledge
     end
 ```
 
-Với PostgreSQL có thể sử dụng unique constraint và một thao tác insert atomic như:
+With PostgreSQL, you can use a unique constraint and an atomic insert such as:
 
 ```sql
 INSERT INTO processed_events (consumer_name, event_id, processed_at)
@@ -1026,100 +1026,100 @@ VALUES ('warehouse-fulfillment', :eventId, CURRENT_TIMESTAMP)
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 ```
 
-**Yêu cầu của thiết kế:** việc claim event và cập nhật fulfilment phải được quản lý trong **cùng transaction DB** phù hợp. Nếu insert trả 0 hàng, đó là duplicate đã xử lý; nếu business action thất bại, transaction cần rollback cả claim. Không chỉ dùng `existsById(...)` rồi `save(...)` trong hai bước không đồng bộ: race giữa hai consumer có thể làm trùng side effect.
+**Design requirement:** claiming the event and updating fulfillment must happen within the **same appropriate DB transaction**. If the insert affects 0 rows, it is an already-processed duplicate; if the business action fails, the transaction must roll back the claim too. Never do `existsById(...)` followed by `save(...)` in two unsynchronized steps: races between consumers can duplicate side effects.
 
-### Khi side effect là email/HTTP bên ngoài
+### When Side Effects Are External Emails/HTTP
 
-Transaction DB không thể tự rollback email đã gửi. Nếu consumer gửi email rồi crash trước khi lưu `processed_events`, retry có thể gửi lần hai. Cần remote idempotency key, outbox cho intent, state machine hoặc một cơ chế đối soát phù hợp. **Đừng khẳng định exactly-once end-to-end chỉ vì có unique index**.
+A DB transaction cannot automatically roll back an already-sent email. If a consumer sends an email and crashes before persisting `processed_events`, a retry can send a second time. You need remote idempotency keys, intent outboxes, state machines, or appropriate reconciliation. **Never claim end-to-end exactly-once merely because a unique index exists.**
 
-## 26. Consumer error contract: retryable, permanent và outcome unknown
+## 26. Consumer Error Contracts: Retryable, Permanent, and Outcome Unknown
 
-| Lỗi phía consumer | Nhóm | Policy ví dụ |
+| Consumer Error | Category | Example Policy |
 | --- | --- | --- |
-| JSON không parse được | Permanent format error | DLQ/quarantine, không retry vô hạn |
+| Unparseable JSON | Permanent format error | DLQ/quarantine, no infinite retries |
 | Unsupported schema version | Permanent contract mismatch | Alert/schema migration/DLQ |
-| Thiếu required field | Permanent payload error | Reject/DLQ; không fulfil |
-| Currency/amount trái invariant | Semantic contract error | Reject, owner điều tra |
-| DB connection tạm mất | Có thể transient | Bounded retry + backoff |
-| Deadlock/serialization conflict đã rollback | Có thể retry transaction | Không tạo external side effect trước rollback |
-| Remote warehouse API timeout sau-send | Outcome unknown | Status lookup/idempotency, không retry mù |
-| Duplicate `eventId` đã xử lý | Expected redelivery | Idempotent no-op |
-| Event out-of-order | State/ordering conflict | Buffer/reconcile hoặc reject theo policy |
-| Permission/ACL sai | Operational/configuration | Alert, không hot retry vô hạn |
+| Missing required field | Permanent payload error | Reject/DLQ; do not fulfill |
+| Currency/amount violates invariant | Semantic contract error | Reject, owner investigates |
+| Transient DB connection drop | Potentially transient | Bounded retry + backoff |
+| Rolled-back deadlock/serialization failure | Transaction retryable | Ensure no external side effect before rollback |
+| Remote warehouse API post-send timeout | Outcome unknown | Status lookup/idempotency, no blind retries |
+| Already-processed duplicate `eventId` | Expected redelivery | Idempotent no-op |
+| Out-of-order event | State/ordering conflict | Buffer/reconcile or reject per policy |
+| Wrong permissions/ACLs | Operational/configuration | Alert, no infinite hot retries |
 
-Spring Kafka có error handler/recoverer và hỗ trợ dead-letter routing tùy phiên bản/cấu hình. **Chỉ ném exception không tự bảo đảm message đi DLQ**; phải cấu hình số lần retry, backoff, exception classification, DLT topic/producer và quy tắc commit offset.
+Spring Kafka provides error handlers/recoverers and supports dead-letter routing depending on version/configuration. **Merely throwing an exception does not automatically route messages to a DLQ**; you must configure retry counts, backoff, exception classification, DLT topics/producers, and offset commit rules.
 
-Consumer không nên:
+Consumers must never do:
 
 ```java
 try {
     handle(message);
 } catch (Exception ignored) {
-    // Trả về thành công -> broker có thể coi đã xử lý.
+    // Returns normally -> broker may treat as handled.
 }
 ```
 
-Mẫu này có thể biến mất message một cách im lặng. Ngược lại, retry vô hạn unsupported version sẽ làm backlog tăng mà không sửa dữ liệu.
+This pattern can silently drop messages. Conversely, endlessly retrying unsupported versions builds up backlog without fixing data.
 
-## 27. Contract tiêu thụ không kết thúc ở việc deserialize
+## 27. Consumption Contracts Do Not End at Deserialization
 
-Một consumer hợp lệ cần trả lời:
+A valid consumer contract must answer:
 
-1. `OrderConfirmed` mang business fact nào?
-2. Consumer có quyền tạo fulfilment khi order đã confirmed nhưng chưa paid không?
-3. Consumer được xử lý lại một event không? Hành vi idempotent là gì?
-4. Khi nhận cancellation trước confirmation, điều gì xảy ra?
-5. Consumer có cho phép replay lịch sử mà không phát lại tác động ngoài mong muốn?
-6. Một `orderId` có thể có nhiều version event hợp lệ không?
-7. Khi thiếu data do producer mới đổi contract, phải alert ai?
-8. Thời gian giữ event và hỗ trợ V1 là bao lâu?
-9. Có thông tin nhạy cảm trong payload hay log không?
-10. Điều gì là “xử lý xong”: DB commit, gửi HTTP thành công hay broker ack?
+1. Which business fact does `OrderConfirmed` carry?
+2. Is the consumer permitted to create fulfillment when an order is confirmed yet unpaid?
+3. Can the consumer reprocess an event? What is the idempotent behavior?
+4. When cancellation arrives before confirmation, what happens?
+5. Can the consumer replay history without re-triggering unwanted external actions?
+6. Can a single `orderId` have multiple valid event versions?
+7. When data is missing after a producer contract change, who gets alerted?
+8. How long are events retained and how long is V1 supported?
+9. Is sensitive data present in payloads or logs?
+10. What defines "done": DB commit, HTTP success, or broker ack?
 
-**Deserialize thành công mới là điều kiện cần.** Semantic correctness và side effect correctness phải được kiểm tra bằng contract tests phía consumer.
+**Successful deserialization is only a necessary condition.** Semantic correctness and side-effect correctness must be verified by consumer-side contract tests.
 
-## 28. Producer-driven và consumer-driven contract testing
+## 28. Producer-Driven and Consumer-Driven Contract Testing
 
-Có hai cách bổ trợ nhau:
+Two complementary approaches:
 
-### Producer-driven
+### Producer-Driven
 
-Owner `orders` công bố schema, golden fixtures và version policy. Producer test chứng minh output **đúng schema đã công bố**. Mỗi lần đổi mapper/DTO, CI bắt buộc so với schema/golden fixtures.
+The `orders` owner publishes schemas, golden fixtures, and version policies. Producer tests prove output **matches the published schema**. Whenever mappers/DTOs change, CI forces checks against schemas/golden fixtures.
 
-### Consumer-driven
+### Consumer-Driven
 
-Consumer warehouse công bố kỳ vọng thực sự của mình: trường cần đọc, version hỗ trợ, ngữ nghĩa tiền tệ, cách xử lý missing/duplicate/out-of-order. Producer chạy provider verification hoặc contract suite tương ứng trước khi phát V2.
+The warehouse consumer publishes its real expectations: required fields, supported versions, currency semantics, and missing/duplicate/out-of-order handling. The producer runs provider verification or matching contract suites before shipping V2.
 
-| Câu hỏi | Producer test | Consumer test |
+| Question | Producer Test | Consumer Test |
 | --- | --- | --- |
-| `type` có đúng không? | Mapper xuất literal chính xác | Dispatcher nhận/điều phối đúng |
-| `schemaVersion` có được giữ? | V1 mapper luôn là 1 | V1 reader đọc được, V2 lạ được phân loại |
-| `totalMinor` đúng unit? | Assertion ví dụ có giá trị cụ thể | Consumer tính/ghi theo đúng unit |
-| Timestamp đúng format? | Serialize ổn định | Parse/replay ổn định |
-| Field optional mới? | Schema policy cho phép | Consumer cũ không lỗi khi có extra |
-| Event trùng? | Event ID ổn định khi resend | Không nhân đôi fulfilment |
-| Broker route đúng? | Producer integration | Consumer subscribe đúng topic |
-| Transaction/recovery? | Registry/outbox test | Retry/idempotency test |
+| Is `type` right? | Mapper emits exact literal | Dispatcher matches/routes accurately |
+| Is `schemaVersion` preserved? | V1 mapper always emits 1 | V1 reader parses; unknown V2 classified |
+| Is `totalMinor` in the right unit? | Assertions use concrete values | Consumer computes/persists in right unit |
+| Is timestamp format right? | Deterministic serialization | Deterministic parse/replay |
+| New optional field? | Permitted by schema policy | Old consumer survives extra fields |
+| Duplicate event? | Stable event ID on resend | Does not duplicate fulfillment |
+| Right broker route? | Producer integration | Consumer subscribes to right topic |
+| Transactions/recovery? | Registry/outbox tests | Retry/idempotency tests |
 
-Trong **một modulith cùng repository**, Java event type có compile-time safety cho các module **cùng JVM**; consumer ngoài JVM vẫn cần wire compatibility dù producer và consumer dùng cùng ngôn ngữ.
+In a **single-repository modulith**, Java event types provide compile-time safety for **in-JVM** modules; out-of-JVM consumers still require wire compatibility even when producer and consumer use the same language.
 
-## 29. Kiểm thử transaction: published khác committed và delivered
+## 29. Testing Transactions: Published Differs from Committed and Delivered
 
-Một câu hỏi thực tế: nếu `ConfirmOrderService` gọi `publishEvent(...)` rồi transaction lỗi, event external có ra Kafka không?
+A practical question: if `ConfirmOrderService` calls `publishEvent(...)` and the transaction later fails, does the external event reach Kafka?
 
-Bài test cần phân biệt:
+Tests must distinguish:
 
-- `PublishedEvents` ghi nhận event trong Spring context.
-- `@TransactionalEventListener(AFTER_COMMIT)` chỉ đủ điều kiện khi transaction commit.
-- Registry/outbox nếu được cấu hình bền vững có publication state theo transaction.
-- Kafka send có acknowledgment riêng.
-- Consumer có processing outcome riêng.
+- `PublishedEvents` records events inside the Spring context.
+- `@TransactionalEventListener(AFTER_COMMIT)` qualifies only when the transaction commits.
+- A durably configured registry/outbox tracks publication state alongside transactions.
+- Kafka sends have their own acknowledgements.
+- Consumers have their own processing outcomes.
 
-### Test transaction phase với một probe đồng bộ
+### Testing Transaction Phases with a Synchronous Probe
 
 ```java
-// Ý tưởng trong test có PlatformTransactionManager manager,
-// ApplicationEventPublisher publisher và synchronous probe.
+// Idea inside a test with PlatformTransactionManager manager,
+// ApplicationEventPublisher publisher, and synchronous probe.
 var transactions = new TransactionTemplate(manager);
 
 transactions.executeWithoutResult(status -> {
@@ -1131,19 +1131,19 @@ assertThat(probe.observed())
     .containsExactly("ORD-1001");
 ```
 
-Probe cần là bean có `@TransactionalEventListener(AFTER_COMMIT)` **đồng bộ**, còn `sampleOrderConfirmed()` là test factory. Đoạn này minh họa phương pháp, không phải test độc lập. Test rollback tương tự có thể ném exception/`setRollbackOnly()` rồi assert probe vẫn rỗng.
+The probe must be a bean with a **synchronous** `@TransactionalEventListener(AFTER_COMMIT)`, and `sampleOrderConfirmed()` is a test factory. This snippet illustrates the technique rather than being a standalone test. Similar rollback tests can throw an exception/`setRollbackOnly()` and assert the probe remains empty.
 
-**Bẫy quan trọng:** nếu class test có Spring Test-managed `@Transactional`, nó thường rollback sau method; `TransactionTemplate` với `REQUIRED` có thể chỉ tham gia transaction ngoài. Khi cần commit thật, không đặt transaction test bao ngoài, hoặc dùng `TestTransaction.flagForCommit()` cùng `TestTransaction.end()` và cleanup dữ liệu.
+**Crucial trap:** if a test class carries Spring Test-managed `@Transactional`, it usually rolls back after each method; `TransactionTemplate` with `REQUIRED` may merely join the outer transaction. When testing real commits, omit the outer test transaction, or use `TestTransaction.flagForCommit()` with `TestTransaction.end()` and clean up data.
 
-### Tại sao adapter sau commit vẫn chưa đủ?
+### Why Is a Post-Commit Adapter Alone Still Not Enough?
 
-Một listener sau commit đồng bộ có thể gọi `kafka.send(...)`, nhưng send bất đồng bộ. Nếu method return trước ack, test probe xanh chỉ chứng minh **đã khởi tạo thao tác gửi**, không chứng minh broker đã ghi message. Cần test producer result/ack hoặc đọc message từ broker test.
+A synchronous post-commit listener can call `kafka.send(...)`, yet the send is asynchronous. If the method returns before acknowledgement, a green probe test proves only **the send was initiated**, not that the broker stored the message. Test producer results/acks or consume the message from a test broker.
 
-## 30. Persistence integration: order state, outbox và identity
+## 30. Persistence Integration: Order State, Outbox, and Identity
 
-Để chứng minh **order đã commit trước khi externalized**, module `orders` cần một database integration test với implementation `OrderLedger` thật, schema/migration đúng và transaction manager production tương thích.
+To prove **orders commit before externalization**, the `orders` module needs a database integration test with the real `OrderLedger` implementation, proper schemas/migrations, and production-compatible transaction manager.
 
-Một khung dùng PostgreSQL Testcontainers:
+Skeleton using PostgreSQL Testcontainers:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersPersistenceContractTest.java
@@ -1178,60 +1178,60 @@ class OrdersPersistenceContractTest {
 
     @Test
     void confirmsOrderAndCommitsPublicationState() {
-        // TODO: dùng OrderLedger JPA/JDBC thật;
-        // tạo fixture/schema, gọi service qua proxy;
-        // xác minh order đọc lại sau commit;
-        // kiểm tra registry/outbox nếu được cấu hình.
+        // TODO: use real JPA/JDBC OrderLedger;
+        // set up fixtures/schema, invoke service via proxy;
+        // verify order readable after commit;
+        // verify registry/outbox if configured.
     }
 }
 ```
 
-**Đây là khung hạ tầng, chưa phải test hoàn chỉnh**. Cần Postgres driver, Testcontainers, Docker, entity/repository/schema, migration, fixture, transaction assertions và cleanup. `@ApplicationModuleTest` không tự tạo bảng hoặc chứng minh commit chỉ vì context có DataSource.
+**This is an infrastructure skeleton, not a complete test.** It requires Postgres driver, Testcontainers, Docker, entities/repositories/schemas, migrations, fixtures, transaction assertions, and cleanup. `@ApplicationModuleTest` does not auto-create tables or prove commits simply because a DataSource exists in context.
 
-Các scenario cốt lõi:
+Core scenarios:
 
-| Scenario | Assertion phải có |
+| Scenario | Required Assertion |
 | --- | --- |
-| Confirm thành công | Order state đã commit, event identity bền nếu contract yêu cầu |
-| Validation fail | Không ghi order, không publish domain event |
-| DB constraint fail lúc flush/commit | Không có external event cho rollback transaction |
-| Gọi lại confirm cùng order | Không tạo hai state transitions/events trái contract |
-| Crash sau commit, trước send | Outstanding publication/outbox có recovery |
-| Send ack bị mất nhưng broker đã ghi | Retry dùng cùng event ID, consumer chống duplicate |
-| Outbox/registry retry | Không làm đổi type/schemaVersion/payload của cùng event |
-| Schema migration | V1 fixture/history vẫn được đọc đúng |
+| Confirmation succeeds | Order state committed; event identity durable if contracted |
+| Validation fails | No order written, no domain event published |
+| DB constraint fails at flush/commit | No external event emitted for rolled-back transaction |
+| Confirmation called twice for same order | Does not create two state transitions/events off-contract |
+| Crash after commit, before send | Outstanding publication/outbox recovers |
+| Send ack lost yet broker wrote message | Retry reuses same event ID; consumer deduplicates |
+| Outbox/registry retries | Does not alter `type`/`schemaVersion`/payload of same event |
+| Schema migration | Historical V1 fixtures still read properly |
 
-Một `@MockitoBean OrderLedger` có thể hữu ích cho module behavior test, nhưng **không** được dùng làm bằng chứng SQL, unique constraint, isolation hoặc commit.
+An `@MockitoBean OrderLedger` can be useful for module behavior tests, yet **must never** serve as proof of SQL, unique constraints, isolation, or commits.
 
-## 31. Broker integration: kiểm tra bytes thực sự rời producer và tới consumer
+## 31. Broker Integration: Verifying Bytes Actually Leave Producer and Reach Consumer
 
-Với Kafka Testcontainers hoặc một broker test phù hợp, một test integration nên:
+With Kafka Testcontainers or a suitable test broker, an integration test should:
 
-1. Khởi động broker bằng cấu hình tương thích ứng dụng.
-2. Bật profile `external-messaging` và cung cấp `shop.order-events.topic`.
-3. Cấu hình producer JSON serializer như code production.
-4. Có transaction nguồn commit thật để listener `AFTER_COMMIT` chạy.
-5. Subscribe topic từ consumer test độc lập hoặc Kafka client test.
-6. Đọc key, payload, headers, type và schemaVersion.
-7. Validate JSON Schema V1 và các giá trị business.
-8. Test rollback: không có message mới liên quan đến transaction đó.
-9. Test broker unavailable/future failure: quan sát exception/ack và registry/outbox nếu cần.
-10. Test duplicate/replay cùng eventId, idempotency phía consumer.
-11. Cleanup consumer group/topic/test fixture để tránh flaky cross-test.
+1. Start the broker with application-compatible configuration.
+2. Enable profile `external-messaging` and supply `shop.order-events.topic`.
+3. Configure producer JSON serializers identically to production.
+4. Execute a real committed source transaction so the `AFTER_COMMIT` listener runs.
+5. Subscribe to the topic from an independent consumer test or test Kafka client.
+6. Read key, payload, headers, `type`, and `schemaVersion`.
+7. Validate JSON Schema V1 and business values.
+8. Test rollback: no new message emitted for that transaction.
+9. Test broker unavailable/future failure: observe exceptions/acks and registry/outbox as needed.
+10. Test duplicates/replays with identical `eventId` and consumer idempotency.
+11. Clean up consumer groups/topics/fixtures to avoid cross-test flakiness.
 
-### Đoạn test phác thảo có chủ đích
+### Intentional Test Sketch
 
 ```java
-// Sau khi broker và producer test được setup:
-// 1. Confirm qua service có transaction và DB thật.
+// Once broker and producer test are set up:
+// 1. Confirm through service with real transaction and DB.
 orders.confirm("ORD-1001", "VND", 125000L);
 
-// 2. Poll một ConsumerRecord<String, String>
-//    từ topic shop.order-events.v1 trong timeout hữu hạn.
+// 2. Poll one ConsumerRecord<String, String>
+//    from topic shop.order-events.v1 within a bounded timeout.
 ConsumerRecord<String, String> record =
     pollOneRecordWithTimeout();
 
-// 3. Assert cả key và wire payload.
+// 3. Assert both key and wire payload.
 assertThat(record.key()).isEqualTo("ORD-1001");
 
 JsonNode root = objectMapper.readTree(record.value());
@@ -1243,32 +1243,32 @@ assertThat(root.path("data").path("totalMinor").asLong())
     .isEqualTo(125000L);
 ```
 
-`pollOneRecordWithTimeout()`, `orders`, `objectMapper` và broker setup là test fixtures giả định. **Không gọi đây là test standalone có thể chạy ngay**. Tùy phiên bản, Testcontainers Kafka container class/package có khác biệt; phải chọn dependency tương thích thay vì copy nguyên snippet không cấu hình.
+`pollOneRecordWithTimeout()`, `orders`, `objectMapper`, and broker setup are assumed test fixtures. **Do not treat this as a runnable standalone test.** Across versions, Testcontainers Kafka container classes/packages differ; pick compatible dependencies rather than copying unconfigured snippets.
 
-Quan trọng nhất: **một test chỉ `verify(kafkaTemplate).send(...)` không phải broker integration test**. Nó chỉ chứng minh adapter đã gọi method.
+Most importantly: **a test that only runs `verify(kafkaTemplate).send(...)` is not a broker integration test.** It only proves the adapter invoked a method.
 
-## 32. Consumer DB integration: xử lý trùng và concurrent delivery
+## 32. Consumer DB Integration: Handling Duplicates and Concurrent Delivery
 
-Một bài consumer idempotency integration test dùng PostgreSQL hoặc database phù hợp nên giữ repository thật:
+A consumer idempotency integration test using PostgreSQL or a suitable database should keep the real repository:
 
-| Case | Dữ liệu/điều kiện | Assertion |
+| Case | Data/Conditions | Assertion |
 | --- | --- | --- |
-| Một event hợp lệ | eventId mới | Tạo đúng một fulfilment |
-| Giao lại cùng event | cùng eventId | Không tạo fulfilment thứ hai |
-| Hai thread nhận cùng event | đồng thời | Unique constraint/transaction chống race |
-| Event mới cho cùng order | eventId khác | Tuân state machine, không bị sai vì chỉ dedup theo orderId |
-| Database rollback | lỗi giữa claim và business write | Không còn processed marker giả |
-| Consumer crash sau commit nhưng trước offset commit | broker redelivery | Idempotent no-op |
-| External HTTP side effect thành công rồi crash | remote result không rõ | Không gọi lại mù, phải có remote idempotency/reconcile |
-| Version không hỗ trợ | V2 khi reader V1 | DLQ/alert; không ghi state thành công |
+| Valid single event | Fresh `eventId` | Creates exactly one fulfillment |
+| Redelivery of same event | Identical `eventId` | Creates no second fulfillment |
+| Two threads receive same event | Concurrent | Unique constraint/transaction blocks race |
+| New event for same order | Different `eventId` | Follows state machine; not broken by deduplicating only on `orderId` |
+| Database rollback | Error between claim and business write | No stale processed marker remains |
+| Consumer crashes after commit before offset commit | Broker redelivery | Idempotent no-op |
+| External HTTP side effect succeeds then crash | Remote result unknown | Never blindly re-invoke; use remote idempotency/reconcile |
+| Unsupported version | V2 on V1 reader | DLQ/alert; never records success state |
 
-**Không chỉ test `processedRepository.existsById(eventId)`.** Hãy kiểm tra đường xử lý production (atomically claim + business update), bao gồm unique constraint và race.
+**Do not test only `processedRepository.existsById(eventId)`.** Exercise the production execution path (atomic claim + business update), including unique constraints and races.
 
-Với email hoặc API ngoài database, transaction local chưa đủ để chống tác động trùng. Consumer phải có contract riêng với outbound adapter.
+For emails or external HTTP APIs, a local transaction alone cannot prevent duplicate effects. Consumers need explicit contracts with outbound adapters.
 
-## 33. Observability: biết event mắc ở đoạn nào
+## 33. Observability: Knowing Where an Event Got Stuck
 
-Một trace lý tưởng liên kết:
+An ideal trace links:
 
 ```text
 HTTP command / correlationId
@@ -1278,133 +1278,133 @@ HTTP command / correlationId
   -> Kafka topic/partition/offset
   -> consumer group / delivery attempt
   -> warehouse processed_event record
-  -> fulfilmentId
+  -> fulfillmentId
 ```
 
-Các chỉ số giúp phân biệt lỗi:
+Metrics helping isolate failures:
 
-- Số event được domain publish theo type.
-- Số event externalized theo type/version.
-- Producer send failure/ack latency.
-- Publication outstanding count và age.
-- Consumer lag theo group/partition.
+- Domain-published events count by type.
+- Externalized events count by type/version.
+- Producer send failures/ack latency.
+- Outstanding publication count and age.
+- Consumer lag by group/partition.
 - Unknown event type/version count.
-- Validation failures theo schema version.
-- Duplicate events suppressed count.
-- Retry budget exhausted và DLQ age.
+- Validation failures by schema version.
+- Suppressed duplicate events count.
+- Retry budget exhausted count and DLQ age.
 - Reconciliation/manual repair backlog.
 
-Không log full payload có PII/token/card information. Dùng correlation ID/event ID và error code ổn định để điều tra.
+Never log full payloads containing PII/tokens/card information. Use correlation IDs/event IDs and stable error codes for investigation.
 
-### Một lỗi dễ nhầm khi monitor
+### A Common Monitoring Trap
 
-**Producer đã ack Kafka** không có nghĩa **consumer đã fulfil**. Nếu dashboard chỉ có metric producer, sự cố ở consumer DB có thể bị bỏ qua. Monitoring phải đo tới **business outcome** theo yêu cầu.
+**Producer acked by Kafka** does not mean **consumer fulfilled**. If dashboards monitor only producer metrics, failures in the consumer database go unnoticed. Monitoring must measure through to **business outcomes** as required.
 
-## 34. Các anti-pattern cần chặn bằng review
+## 34. Anti-Patterns to Block in Code Review
 
-### 34.1. Serialize domain entity trực tiếp
+### 34.1. Serializing Domain Entities Directly
 
 ```java
-// Anti-pattern: lộ implementation/schema.
+// Anti-pattern: leaks implementation/schema.
 kafka.send(topic, objectMapper.writeValueAsString(orderEntity));
 ```
 
-Thay bằng mapper tạo payload contract, không đưa JPA entity hoặc lazy proxy lên wire.
+Replace with mappers producing contract payloads; never put JPA entities or lazy proxies on the wire.
 
-### 34.2. Dùng tên Java class làm logical type
+### 34.2. Using Java Class Names as Logical Types
 
 ```java
-// Anti-pattern khi consumer độc lập:
+// Anti-pattern with independent consumers:
 String type = event.getClass().getName();
 ```
 
-Đổi package Java sẽ phá dispatcher ngoài JVM. Giữ logical type literal hoặc schema identity có contract.
+Renaming Java packages breaks out-of-JVM dispatchers. Keep contracted logical type literals or schema identities.
 
-### 34.3. Tạo UUID mới khi replay cùng event
+### 34.3. Generating a New UUID When Replaying the Same Event
 
 ```java
-// Anti-pattern: mỗi retry tạo identity mới.
+// Anti-pattern: every retry creates a new identity.
 String eventId = UUID.randomUUID().toString();
 producer.send(originalBusinessEvent, eventId);
 ```
 
-Nếu đây là replay của **cùng event**, phải giữ ID gốc. Với một business command mới, có thể hợp lệ tạo event ID mới; phải phân biệt hai trường hợp.
+When replaying **the same event**, preserve the original ID. For a new business command, generating a new event ID can be valid; distinguish the two cases.
 
-### 34.4. Tin callback sau commit là outbox
+### 34.4. Treating Post-Commit Callbacks as Outboxes
 
-`@TransactionalEventListener(AFTER_COMMIT)` chỉ thay thời điểm xử lý. Nó không tự tạo publication record bền vững hoặc xử lý producer async failure.
+`@TransactionalEventListener(AFTER_COMMIT)` only shifts execution timing. It does not create durable publication records or handle async producer failures.
 
-### 34.5. Bỏ qua unsupported version rồi ack
+### 34.5. Ignoring Unsupported Versions and Acking
 
-Nếu handler catch schema error và return như thành công, message có thể biến mất mà chưa xử lý. Dùng error taxonomy và DLQ/reconciliation có quan sát.
+If a handler catches schema errors and returns normally, messages vanish unprocessed. Use error taxonomies and observable DLQs/reconciliation.
 
-### 34.6. Retry vô hạn mọi exception
+### 34.6. Infinitely Retrying Every Exception
 
-Poison message hoặc lỗi kiểu dữ liệu sẽ lặp mãi. Retry chỉ dành cho transient failure, có budget/backoff, và consumer phải idempotent.
+Poison messages or type mismatches will loop forever. Retries apply only to transient failures with budgets/backoff, and consumers must be idempotent.
 
-### 34.7. Dùng `ApplicationModules.verify()` thay schema test
+### 34.7. Using `ApplicationModules.verify()` Instead of Schema Tests
 
-Architecture test không có quyền truy cập hợp đồng của consumer deploy ngoài JVM. Bắt buộc kiểm tra tên/type/schema/route bằng fixture/schema/integration.
+Architecture tests cannot see contracts of independently deployed out-of-JVM consumers. You must verify names/types/schemas/routes with fixtures/schemas/integration tests.
 
-### 34.8. Dùng một giant `@SpringBootTest` nhưng không assert payload
+### 34.8. Running One Giant `@SpringBootTest` Without Payload Assertions
 
-Full context chạy được không có nghĩa contract đúng. Test cần assertion **trên bytes và consumer outcome**.
+A booting full context does not mean the contract is right. Tests need assertions **on wire bytes and consumer outcomes**.
 
-## 35. Ma trận failure scenarios theo điểm đứt
+## 35. Failure Scenario Matrix by Breakpoint
 
-| Điểm lỗi | Tác động | Gate cần bắt |
+| Breakpoint | Impact | Gate That Must Catch It |
 | --- | --- | --- |
-| Service không phát event | Consumer không có thông tin | `@ApplicationModuleTest`, `PublishedEvents` |
-| Service phát trước validation | Consumer nhận event sai | Negative module test |
-| Transaction rollback sau publication call | Event không được externalized theo policy | Transaction/after-commit test |
-| Mapper đổi `type` | Consumer không chọn handler | Producer wire contract |
-| Mapper đổi đơn vị tiền | Consumer xử lý sai dù parse được | Semantic fixture/assertion |
-| Producer topic/key sai | Consumer không nhận hoặc mất ordering | Kafka broker integration |
-| JVM crash sau DB commit, trước send | Mất event nếu không durable | Registry/outbox recovery integration |
-| Kafka ack bị mất | Producer có thể gửi lại | Duplicate producer/consumer scenario |
-| Consumer unsupported version | Retry vô hạn hoặc mất message | Consumer error/DLQ test |
-| Consumer DB fail sau parse | Redelivery | Transaction + retry integration |
-| Consumer commit DB trước offset commit | Redelivery cùng event | Idempotency test |
-| Consumer xử lý cùng event song song | Duplicate side effect | Unique constraint/concurrency test |
-| Consumer gặp out-of-order event | State transition sai | Aggregate version/state machine test |
-| V1 bị ngừng quá sớm | Consumer cũ/replay fail | Compatibility matrix và rollout gate |
+| Service fails to publish event | Consumers lack information | `@ApplicationModuleTest`, `PublishedEvents` |
+| Service publishes before validation | Consumers receive bad events | Negative module tests |
+| Transaction rolls back after publish call | Event must not externalize per policy | Transaction/after-commit tests |
+| Mapper renames `type` | Consumer picks no handler | Producer wire contract |
+| Mapper changes currency unit | Consumer miscalculates despite parsing | Semantic fixtures/assertions |
+| Producer topic/key wrong | Consumer misses messages or loses ordering | Kafka broker integration |
+| JVM crashes after DB commit, before send | Lost events if non-durable | Registry/outbox recovery integration |
+| Kafka ack lost | Producer may resend | Duplicate producer/consumer scenarios |
+| Consumer unsupported version | Infinite retries or lost messages | Consumer error/DLQ tests |
+| Consumer DB fails after parse | Redelivery | Transaction + retry integration |
+| Consumer commits DB before offset commit | Redelivery of same event | Idempotency tests |
+| Consumer processes same event concurrently | Duplicate side effects | Unique constraint/concurrency tests |
+| Consumer sees out-of-order events | Invalid state transitions | Aggregate version/state machine tests |
+| V1 retired too early | Old consumers/replays break | Compatibility matrix and rollout gates |
 
-Khi CI fail, phân loại rõ **domain publication**, **wire mapping**, **transport**, **consumer behavior**, **persistence/idempotency** hay **architecture dependency**. Không chữa lỗi schema bằng cách mở rộng `BootstrapMode`.
+When CI fails, classify clearly as **domain publication**, **wire mapping**, **transport**, **consumer behavior**, **persistence/idempotency**, or **architecture dependency**. Never fix schema errors by widening `BootstrapMode`.
 
-## 36. Quality gate CI: bảo vệ producer và consumer độc lập
+## 36. CI Quality Gates: Protecting Producer and Consumer Independently
 
-| Gate | Test | Contract bảo vệ |
+| Gate | Tests | Protected Contract |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(ShopApplication.class).verify()` | Owner/API boundary/cycles/dependencies |
-| **Module behavior** | `OrderPublicationContractTest` | Điều kiện publish, payload domain |
-| **Producer mapping** | `OrderConfirmedWireContractTest` | type, version, field, time, event ID |
-| **Schema compatibility** | JSON Schema/Avro/Protobuf verification + historical fixtures | Reader/writer V1/V2 |
-| **Transaction** | Commit/rollback/JPA test | Không externalize order rollback |
-| **Reliability** | Registry/outbox/recovery tests | Outstanding, resend, ack handling |
-| **Kafka producer** | Broker/Testcontainers | Topic/key/bytes/ack |
-| **Consumer contract** | Reader/validator/handler trên golden fixtures | Parse, business invariants, unsupported version |
-| **Consumer DB** | PostgreSQL/unique key/concurrency | Duplicate suppression |
-| **Consumer messaging** | Container error handler/DLQ tests | Retry/backoff/permanent error |
-| **Selected end-to-end** | Confirm → broker → warehouse | Business outcome trên đường quan trọng |
+| **Architecture** | `ApplicationModules.of(ShopApplication.class).verify()` | Ownership/API boundaries/cycles/dependencies |
+| **Module behavior** | `OrderPublicationContractTest` | Publish conditions, domain payloads |
+| **Producer mapping** | `OrderConfirmedWireContractTest` | `type`, version, fields, timestamps, event ID |
+| **Schema compatibility** | JSON Schema/Avro/Protobuf checks + historical fixtures | V1/V2 readers/writers |
+| **Transactions** | Commit/rollback/JPA tests | No externalization on rolled-back orders |
+| **Reliability** | Registry/outbox/recovery tests | Outstanding handling, resends, acks |
+| **Kafka producer** | Broker/Testcontainers | Topics/keys/bytes/acks |
+| **Consumer contract** | Reader/validator/handler on golden fixtures | Parsing, business invariants, unsupported versions |
+| **Consumer DB** | PostgreSQL/unique keys/concurrency | Duplicate suppression |
+| **Consumer messaging** | Container error handler/DLQ tests | Retries/backoff/permanent errors |
+| **Selected end-to-end** | Confirm → broker → warehouse | Business outcomes along critical paths |
 
-Một pipeline có thể chạy architecture, publication và schema tests trên mọi pull request, rồi chạy broker/database/recovery tests tại integration gate. Nhưng nếu một contract trọng yếu chỉ có integration test bị bỏ qua trước deploy, quality gate chưa bảo vệ được nó.
+A pipeline can run architecture, publication, and schema tests on every pull request, and broker/database/recovery tests at integration gates. However, if a critical contract's only integration test is skipped prior to deploy, the quality gate fails to protect it.
 
-### Những kiểm tra nên chặn merge
+### Checks That Should Block Merges
 
-- [ ] Thay đổi `type`/`schemaVersion`/field mà chưa cập nhật contract và consumer verification.
-- [ ] Bỏ test golden message lịch sử.
-- [ ] Externalize trực tiếp entity hoặc dữ liệu nhạy cảm.
-- [ ] Dời public event vào `internal` khiến module Java khác phải import kiểu nội bộ.
-- [ ] Bật adapter trước commit trong khi contract đòi sau commit.
-- [ ] Dừng V1 khi consumer/replay chưa sẵn sàng.
-- [ ] Bỏ idempotency ở consumer nhưng giữ at-least-once delivery.
-- [ ] Cho unknown schema/poison event retry mãi.
-- [ ] Bỏ broker ack/recovery assertions mà vẫn tuyên bố durable delivery.
-- [ ] Không chứng minh key/ordering requirements.
+- [ ] Changing `type`/`schemaVersion`/fields without updating contracts and consumer verification.
+- [ ] Removing historical golden message tests.
+- [ ] Externalizing entities or sensitive data directly.
+- [ ] Moving public events into `internal` forcing other Java modules to import internal types.
+- [ ] Firing adapters pre-commit when contracts require post-commit.
+- [ ] Retiring V1 while consumers/replays are not ready.
+- [ ] Dropping consumer idempotency while retaining at-least-once delivery.
+- [ ] Allowing unknown schemas/poison events to retry endlessly.
+- [ ] Omitting broker ack/recovery assertions while claiming durable delivery.
+- [ ] Leaving key/ordering requirements unproven.
 
-## 37. Case study: thêm V2 nhưng consumer warehouse chưa nâng cấp
+## 37. Case Study: Adding V2 While Warehouse Consumer Has Not Upgraded
 
-**Bối cảnh:** `orders` V1 có payload:
+**Context:** `orders` V1 has payload:
 
 ```json
 {
@@ -1414,7 +1414,7 @@ Một pipeline có thể chạy architecture, publication và schema tests trên
 }
 ```
 
-Nhóm producer đổi thành:
+The producer team changes it to:
 
 ```json
 {
@@ -1425,129 +1425,129 @@ Nhóm producer đổi thành:
 }
 ```
 
-Producer vẫn gửi `type=shop.orders.order-confirmed` và `schemaVersion=1`.
+The producer still sends `type=shop.orders.order-confirmed` and `schemaVersion=1`.
 
-### Vì sao sai?
+### Why Is This Wrong?
 
-1. Field `totalMinor` biến mất; reader V1 sẽ không còn giá trị nó kỳ vọng.
-2. `total` đổi từ integer minor unit sang decimal có thể phá cả **cú pháp lẫn ngữ nghĩa**.
-3. `schemaVersion` giữ nguyên che giấu một breaking change.
-4. Consumer deploy độc lập có thể đang chạy V1 trong nhiều ngày.
-5. Replay event lịch sử cần consumer hiểu **cả** schema cũ và mới khi migration.
+1. `totalMinor` disappeared; V1 readers lose the field they expect.
+2. Changing `total` from integer minor units to decimal breaks both **syntax and semantics**.
+3. Keeping `schemaVersion` unchanged disguises a breaking change.
+4. Independently deployed consumers may remain on V1 for days.
+5. Historical replays require consumers to understand **both** old and new schemas during migration.
 
-### Kế hoạch thay thế
+### Alternative Plan
 
-- Định nghĩa `OrderConfirmedPayloadV2` và schema version mới.
-- Ghi rõ `total` là đơn vị gì, có nên dùng decimal/string hay tiếp tục minor units.
-- Giữ test V1 và bổ sung producer test V2.
-- Viết consumer test đọc V1 lịch sử và V2.
-- Triển khai consumer hỗ trợ hai version trước khi producer phát V2, nếu policy cho phép.
-- Nếu dual-publish, kiểm tra consumer không tạo hai fulfilment cho cùng business event.
-- Theo dõi unknown version, DLQ, lag và error rate trước khi ngừng V1.
+- Define `OrderConfirmedPayloadV2` and a new schema version.
+- Explicitly define `total`'s unit and whether to use decimal/string or keep minor units.
+- Keep V1 tests and add V2 producer tests.
+- Write consumer tests reading historical V1 and V2.
+- Deploy consumers supporting both versions before producers emit V2, if policy allows.
+- If dual-publishing, verify consumers do not create two fulfillments for the same business event.
+- Monitor unknown versions, DLQs, lag, and error rates before retiring V1.
 
-**Không đổi field chỉ để đẹp tên.** External payload là API có consumer thật, không phải một object nội bộ được phép sửa tùy ý.
+**Never rename fields just for aesthetics.** External payloads are APIs with real consumers, not internal objects free to mutate casually.
 
-## 38. Bài tập thực hành: xây dựng contract test 3 tầng
+## 38. Practice Exercise: Building a 3-Layer Contract Test
 
-### Yêu cầu
+### Requirements
 
-Hệ thống có module `orders` và warehouse consumer deploy độc lập. Hãy viết test cho ba mục tiêu.
+The system has an `orders` module and an independently deployed warehouse consumer. Write tests for three objectives.
 
-**Tầng A — Domain publication**
+**Layer A — Domain publication**
 
-- Xác nhận đơn hợp lệ → đúng một `OrderConfirmed` với `eventId`, `orderId`, `currency`, `totalMinor`.
-- Input không hợp lệ → không gọi ledger, không publish.
-- Nếu service có transaction thật, rollback không tạo external side effect theo policy.
+- Valid order confirmation → exact single `OrderConfirmed` with `eventId`, `orderId`, `currency`, `totalMinor`.
+- Invalid input → ledger never called, nothing published.
+- If the service runs a real transaction, rollback produces no external side effects per policy.
 
-**Tầng B — Wire contract**
+**Layer B — Wire contract**
 
-- Mapper tạo `type=shop.orders.order-confirmed`, `schemaVersion=1`.
-- `occurredAt` là UTC ISO-8601.
-- Event ID không đổi khi map cùng domain event nhiều lần.
-- JSON V1 có đủ required fields, đúng type và semantic values.
-- Không serialize ORM entity, token hoặc thông tin cá nhân không cần.
+- Mapper outputs `type=shop.orders.order-confirmed`, `schemaVersion=1`.
+- `occurredAt` is UTC ISO-8601.
+- Event ID stays unchanged when mapping the same domain event multiple times.
+- V1 JSON has all required fields, exact types, and semantic values.
+- No ORM entities, tokens, or unnecessary personal data serialized.
 
-**Tầng C — Consumer behavior**
+**Layer C — Consumer behavior**
 
-- Fixture V1 được reader thật chấp nhận.
-- Missing `orderId` và unknown version → reject/DLQ đúng policy.
-- Duplicate `eventId` không tạo hai fulfilment.
-- Two concurrent messages cùng ID được unique constraint chặn.
-- Replay V1 trên consumer mới vẫn hoạt động.
-- Test producer/consumer qua Kafka Testcontainers khi cần chứng minh transport.
+- V1 fixture accepted by real reader.
+- Missing `orderId` and unknown version → rejected/DLQ'd per policy.
+- Duplicate `eventId` does not create two fulfillments.
+- Two concurrent messages with identical ID blocked by unique constraint.
+- Replaying V1 on the new consumer still succeeds.
+- Producer/consumer tested across Kafka Testcontainers when transport proof is needed.
 
-### Gợi ý áp dụng
+### Implementation Hints
 
-Không mock hết mọi thứ trong một giant test. Chọn boundaries có chủ đích: A mock ledger nếu chỉ test publication nhưng cần transaction infrastructure phù hợp; B dùng mapper/serializer thật; C dùng consumer reader và database thật cho idempotency; broker test riêng giữ Kafka thật.
+Do not mock everything in one giant test. Pick intentional boundaries: A mocks the ledger when testing pure publication while providing suitable transaction infrastructure; B uses the real mapper/serializer; C uses the real consumer reader and real database for idempotency; separate broker tests run real Kafka.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-1. Domain event và externalized message khác nhau ở ranh giới nào?
-2. Java class name có bắt buộc là wire logical `type` không?
-3. Vì sao `ApplicationModules.verify()` không chứng minh consumer ngoài JVM đọc được V1?
-4. `PublishedEvents` có chứng minh Kafka broker đã nhận message không?
-5. `eventId` và `orderId` có thể thay nhau cho mọi deduplication không?
-6. Vì sao mapper không nên tạo event ID mới khi retry cùng event?
-7. `schemaVersion` cần gắn với version ứng dụng hay wire contract?
-8. Đổi tên Kafka topic có thể breaking dù JSON không đổi không?
-9. Thêm optional field luôn tương thích với mọi JSON consumer không?
-10. Thay `totalMinor` bằng `total` decimal nhưng giữ version V1 sai ở đâu?
-11. Vì sao `@TransactionalEventListener(AFTER_COMMIT)` không tự bảo đảm durable delivery?
-12. Nếu không có transaction hoạt động, transactional listener mặc định có chạy không?
-13. `KafkaTemplate.send(...)` trả về có đồng nghĩa broker ack không?
-14. Registry/outbox có tự tạo exactly-once end-to-end không?
-15. Khi producer không nhận được ack, consumer phải đề phòng điều gì?
-16. Vì sao consumer dedup dùng unique constraint thay vì chỉ `existsById(...)`?
-17. Consumer gửi email ngoài DB rồi crash có thể gây lỗi gì khi replay?
-18. Kafka bảo đảm thứ tự toàn bộ events của mọi order không?
-19. Khi nào phải dùng aggregateVersion/state machine ở consumer?
-20. Unknown event version có nên retry vô hạn không?
-21. Vì sao callback nhận message mà nuốt mọi exception có nguy cơ mất message?
-22. Tại sao schema validator V1 cho phép additionalProperties vẫn chưa bảo đảm consumer cũ đọc được V2?
-23. Với consumer deploy độc lập, nên triển khai consumer V2 trước hay producer V2 trước trong kế hoạch thông dụng?
-24. Nếu dual-publish V1 và V2, nguy cơ business side effect nào xuất hiện?
-25. Những test nào cần Kafka Testcontainers, những test nào không?
-26. Vì sao test `@Transactional` có rollback mặc định có thể không kích hoạt callback AFTER_COMMIT?
-27. Test nào kiểm tra DB order đã commit và message không mất sau crash?
-28. Khi đổi Java package event nhưng giữ wire schema, những consumer nào có thể bị ảnh hưởng?
-29. Vì sao không nên externalize JPA entity trực tiếp?
-30. Một quality gate CI đầy đủ tối thiểu cần những nhóm bằng chứng nào?
+1. At what boundary do domain events and externalized messages differ?
+2. Must a Java class name always be the wire logical `type`?
+3. Why does `ApplicationModules.verify()` not prove out-of-JVM consumers can read V1?
+4. Does `PublishedEvents` prove the Kafka broker received a message?
+5. Can `eventId` and `orderId` replace each other for every deduplication case?
+6. Why must mappers not generate a new event ID when retrying the same event?
+7. Should `schemaVersion` track application releases or wire contracts?
+8. Can renaming a Kafka topic be breaking even when JSON stays identical?
+9. Is adding an optional field always compatible for every JSON consumer?
+10. What is wrong with replacing `totalMinor` with decimal `total` while keeping V1?
+11. Why does `@TransactionalEventListener(AFTER_COMMIT)` not automatically guarantee durable delivery?
+12. If no transaction is active, does a transactional listener run by default?
+13. Does `KafkaTemplate.send(...)` returning mean broker acknowledgement arrived?
+14. Do registries/outboxes automatically produce end-to-end exactly-once delivery?
+15. When a producer misses an ack, what must consumers guard against?
+16. Why do consumers use unique constraints for deduplication instead of `existsById(...)` alone?
+17. If a consumer sends an external email outside the DB and crashes, what bug can replay trigger?
+18. Does Kafka guarantee global ordering across all events of all orders?
+19. When must consumers use `aggregateVersion`/state machines?
+20. Should unknown event versions be retried indefinitely?
+21. Why does a message callback swallowing all exceptions risk losing messages?
+22. Why does a V1 schema validator allowing `additionalProperties` still not guarantee old consumers can read V2?
+23. With independently deployed consumers, should V2 consumers or V2 producers generally deploy first?
+24. When dual-publishing V1 and V2, what business side-effect risk arises?
+25. Which tests need Kafka Testcontainers and which do not?
+26. Why might an `@Transactional` test with default rollback fail to trigger `AFTER_COMMIT` callbacks?
+27. Which test checks that DB orders committed and messages survived a crash?
+28. When changing an event's Java package while keeping the wire schema, which consumers can break?
+29. Why should JPA entities not be externalized directly?
+30. Which minimum evidence groups does a complete CI quality gate require?
 
-**Đáp án gợi ý:** (1) biên Spring event trong JVM và transport/serialization ngoài JVM; (2) không; (3) không kiểm tra external reader/schema; (4) không; (5) không; (6) consumer cần dedup cùng event logic; (7) wire schema/contract; (8) có; (9) không, phụ thuộc reader policy; (10) breaking syntax/semantics không có migration; (11) không lưu bền hay chờ broker ack mặc định; (12) không, trừ fallback có chủ đích; (13) không; (14) không; (15) duplicate hoặc outcome unknown; (16) chống race/concurrent delivery; (17) side effect trùng; (18) không, thứ tự theo partition; (19) khi các sự kiện một aggregate có thể tới sai thứ tự; (20) không; (21) broker có thể coi xử lý thành công; (22) validator và deserializer khác cơ chế; (23) thường consumer hỗ trợ V1+V2 trước; (24) xử lý cùng fact hai lần; (25) broker integration cần Kafka, mapper/schema tests không; (26) không có commit; (27) persistence + registry/outbox/broker recovery integration; (28) listener Java trong JVM, nhưng consumer wire có thể không nếu logical type giữ; (29) rò schema/PII/lazy proxy; (30) architecture, publication, mapper/schema, compatibility, transaction/reliability, broker và consumer idempotency tests.
+**Suggested answers:** (1) in-JVM Spring event boundary vs. out-of-JVM transport/serialization; (2) no; (3) does not inspect external readers/schemas; (4) no; (5) no; (6) consumers need to deduplicate the same logical event; (7) wire schema/contract; (8) yes; (9) no, depends on reader policy; (10) syntax/semantic breaking change without migration; (11) does not persist durably or await broker acks by default; (12) no, unless intentional fallback is set; (13) no; (14) no; (15) duplicates or unknown outcomes; (16) prevents races/concurrent deliveries; (17) duplicate side effects; (18) no, ordering is per partition; (19) when events for one aggregate can arrive out of order; (20) no; (21) broker may treat processing as succeeded; (22) validators and deserializers are separate mechanisms; (23) usually consumers supporting V1+V2 first; (24) processing the same fact twice; (25) broker integration needs Kafka; mapper/schema tests do not; (26) no commit occurred; (27) persistence + registry/outbox/broker recovery integration; (28) in-JVM Java listeners, whereas wire consumers survive if logical type stays unchanged; (29) schema/PII/lazy-proxy leaks; (30) architecture, publication, mapper/schema, compatibility, transaction/reliability, broker, and consumer idempotency tests.
 
-## 40. Checklist trước khi chấp nhận externalized event
+## 40. Checklist Before Accepting an Externalized Event
 
-- [ ] Event có **owner module** và business fact rõ.
-- [ ] Java domain event là API công khai/named interface có chủ đích nếu module JVM khác dùng.
-- [ ] Logical event type không phụ thuộc ngẫu nhiên vào Java class/package.
-- [ ] Schema version, name, route/topic, key và source được ghi vào contract.
-- [ ] Payload DTO không lộ ORM entity, secret hoặc PII không cần.
-- [ ] Field có required/type/unit/default/nullability rõ.
-- [ ] Event ID giữ ổn định khi resend/replay cùng event.
-- [ ] Đã phân biệt event ID, aggregate ID và correlation ID.
-- [ ] Condition phát và transaction commit phase được kiểm chứng.
-- [ ] Có mapper/serialization test với golden JSON/schema.
-- [ ] Consumer đọc được fixture V1 lịch sử và xử lý version mới theo policy.
-- [ ] Có kế hoạch breaking change, V2 rollout và ngừng V1 có điều kiện.
-- [ ] Broker key/ordering/partition semantics đã được xác định.
-- [ ] Producer acknowledgement và publication completion có nghĩa rõ.
-- [ ] Registry/outbox được cấu hình và test nếu yêu cầu durable recovery.
-- [ ] Consumer có idempotency, retry budget, DLQ và error classification.
-- [ ] Duplicate/concurrent redelivery không nhân đôi database side effect.
-- [ ] External HTTP/email side effect được bảo vệ riêng.
-- [ ] Không nhầm `PublishedEvents` với broker delivery hoặc consumer success.
-- [ ] `ApplicationModules.verify()` là CI architecture gate bắt buộc.
-- [ ] Có broker/database integration tests cho những cam kết runtime quan trọng.
-- [ ] Có metrics/trace về outstanding publication, lag, unknown version, DLQ và duplicate.
-- [ ] Không nới dependency, expose `internal` hoặc disable test chỉ để pipeline xanh.
+- [ ] Event has a clear **owner module** and business fact.
+- [ ] Java domain event sits in an intentional public API/named interface if other JVM modules consume it.
+- [ ] Logical event type does not accidentally depend on Java class/package names.
+- [ ] Schema version, name, route/topic, key, and source are documented in the contract.
+- [ ] Payload DTOs leak no ORM entities, secrets, or unnecessary PII.
+- [ ] Fields specify required/type/unit/default/nullability clearly.
+- [ ] Event ID stays stable across resends/replays of the same event.
+- [ ] Event ID, aggregate ID, and correlation ID are distinguished.
+- [ ] Publish conditions and transaction commit phases are verified.
+- [ ] Mapper/serialization tests exist with golden JSON/schemas.
+- [ ] Consumers read historical V1 fixtures and handle newer versions per policy.
+- [ ] Breaking changes, V2 rollouts, and conditional V1 retirement plans exist.
+- [ ] Broker key/ordering/partition semantics are defined.
+- [ ] Producer acknowledgement and publication completion have clear definitions.
+- [ ] Registry/outbox is configured and tested when durable recovery is required.
+- [ ] Consumers implement idempotency, retry budgets, DLQs, and error classification.
+- [ ] Duplicate/concurrent redeliveries do not duplicate database side effects.
+- [ ] External HTTP/email side effects are guarded independently.
+- [ ] `PublishedEvents` is never mistaken for broker delivery or consumer success.
+- [ ] `ApplicationModules.verify()` is a mandatory CI architecture gate.
+- [ ] Broker/database integration tests cover key runtime promises.
+- [ ] Metrics/tracing exist for outstanding publications, lag, unknown versions, DLQs, and duplicates.
+- [ ] Dependencies are not loosened, `internal` is not exposed, and tests are not disabled just to make pipelines green.
 
-## 41. Tổng kết: giữ lời hứa khi message rời JVM
+## 41. Summary: Keeping Promises Once Messages Leave the JVM
 
-Có bốn câu hỏi phải luôn được trả lời:
+Four questions must always be answered:
 
-1. **Ai sở hữu event?** — module nguồn, public API và architectural dependency được `ApplicationModules.verify()` bảo vệ.
-2. **Event mang gì trên wire?** — logical type, schema version, envelope, payload, unit và route được mapper/schema tests khóa chặt.
-3. **Consumer xử lý thế nào?** — reader/validator, state machine, idempotency, retry/DLQ và compatibility được kiểm thử phía consumer.
-4. **Message có đến được không?** — transaction commit, registry/outbox, producer ack, broker và recovery được integration tests chứng minh theo mức độ tin cậy yêu cầu.
+1. **Who owns the event?** — source module, public API, and architectural dependencies guarded by `ApplicationModules.verify()`.
+2. **What travels on the wire?** — logical type, schema version, envelope, payload, units, and routes locked down by mapper/schema tests.
+3. **How do consumers handle it?** — readers/validators, state machines, idempotency, retries/DLQs, and compatibility tested on the consumer side.
+4. **Will messages arrive?** — transaction commits, registries/outboxes, producer acks, brokers, and recovery proven by integration tests at the required reliability level.
 
-**Ghi nhớ:** trong Spring Modulith, `@ApplicationModuleTest` và `PublishedEvents` bảo vệ **domain publication**, còn externalized event với consumer là **hợp đồng qua ranh giới serialization, transport và deploy độc lập**. Chỉ khi kết hợp `ApplicationModules.verify()`, mapper/schema tests, consumer contract tests và broker/database/reliability integration thành quality gate CI, chúng ta mới kiểm chứng được rằng một thay đổi nội bộ của module không âm thầm phá những hệ thống đang tiêu thụ event.
+**Remember:** in Spring Modulith, `@ApplicationModuleTest` and `PublishedEvents` protect **domain publication**, whereas externalized events with consumers are **contracts across serialization, transport, and independent deployment boundaries**. Only by combining `ApplicationModules.verify()`, mapper/schema tests, consumer contract tests, and broker/database/reliability integration in the CI quality gate can we verify that an internal module change does not silently break systems consuming its events.

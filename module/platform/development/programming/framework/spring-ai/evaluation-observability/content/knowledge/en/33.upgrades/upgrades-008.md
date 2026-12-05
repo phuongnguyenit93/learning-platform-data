@@ -1,118 +1,118 @@
-# Bảo toàn khả năng so sánh với kết quả thí nghiệm trước
+# Preserving Comparability with Previous Experiment Results
 
-## 1. Vì sao kết quả thí nghiệm dễ mất khả năng so sánh?
+## 1. Why Do Experiment Results Easily Lose Comparability?
 
-Một ứng dụng Spring AI thường thay đổi theo nhiều trục: generation model, prompt, embedding model, chunking, retrieval top-k, reranker, tool schema, evaluator, judge model, rubric và cách tính điểm. Nếu mỗi lần chạy chỉ lưu một điểm tổng hợp hoặc một con số latency, nhóm phát triển rất khó xác định chất lượng thực sự tăng hay giảm sau nâng cấp.
+A Spring AI application typically evolves across many axes: generation model, prompt, embedding model, chunking, retrieval top-k, reranker, tool schema, evaluator, judge model, rubric, and scoring logic. If each run records only a composite score or a single latency number, the development team will struggle to tell whether quality genuinely improved or regressed after an upgrade.
 
-Ví dụ, prompt mới làm answer relevance tăng từ 0,78 lên 0,84. Nhưng lần chạy mới đồng thời dùng dataset dễ hơn, judge model mới và rubric đã hạ threshold. Hai con số không còn đo cùng một thứ. Kết luận rằng prompt mới tốt hơn sẽ không có cơ sở.
+For example, a new prompt raises answer relevancy from 0.78 to 0.84. Yet the new run also used an easier dataset, a new judge model, and a rubric with a lowered threshold. The two numbers no longer measure the same thing. Concluding that the new prompt is better would have no basis.
 
-Bài **“Bảo toàn khả năng so sánh với kết quả thí nghiệm trước”** thuộc chương **Nâng cấp** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua từng phiên bản prompt, model và pipeline.
+The lesson **"Preserving Comparability with Previous Experiment Results"** belongs to the **Upgrades** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches how to evaluate Spring AI application quality using datasets, relevancy criteria, fact checking, and testing RAG or tool-calling flows; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Mục tiêu của bài là thiết lập một hợp đồng so sánh giữa các lần thí nghiệm, giữ lại dữ liệu và metadata đủ để tái phân tích, nhận diện yếu tố gây nhiễu và đưa ra quyết định nâng cấp có bằng chứng.
+The goal of this lesson is to establish a comparison contract across experiment runs, retain sufficient data and metadata for re-analysis, identify confounders, and make evidence-backed upgrade decisions.
 
-## 2. Phân biệt reproducibility và comparability
+## 2. Distinguishing Reproducibility and Comparability
 
-Hai khái niệm liên quan nhưng không giống nhau:
+These two concepts are related but not identical:
 
-| Khái niệm | Câu hỏi | Điều kiện chính |
+| Concept | Question | Key Condition |
 | --- | --- | --- |
-| **Reproducibility** | Có thể chạy lại và tái tạo kết quả trước không? | Artifact, dữ liệu, cấu hình và môi trường được lưu đủ |
-| **Comparability** | Có thể so kết quả hai lần chạy một cách công bằng không? | Định nghĩa metric, population, phương pháp đo và điều kiện đủ tương đồng |
-| **Traceability** | Có thể giải thích một kết quả được tạo ra từ đâu không? | Provenance và version manifest đầy đủ |
+| **Reproducibility** | Can we re-run and recreate the prior result? | Artifacts, data, configuration, and environment are fully captured |
+| **Comparability** | Can we compare two runs fairly? | Metric definitions, populations, measurement methods, and conditions are sufficiently aligned |
+| **Traceability** | Can we explain where a result came from? | Complete provenance and version manifests |
 
-Có thể không tái tạo chính xác output của một model hosted vì provider thay đổi implementation hoặc model alias. Tuy vậy, vẫn có thể giữ comparability bằng cách lưu model identity, request metadata, dataset cố định, judge/rubric cố định và thiết kế paired experiment.
+You might be unable to reproduce the exact output of a hosted model because the provider changed an implementation or model alias. Even so, you can preserve comparability by recording model identity, request metadata, a fixed dataset, a fixed judge/rubric, and a paired experiment design.
 
-Ngược lại, có thể tái chạy đúng một script nhưng không so sánh được với kết quả cũ nếu dataset, rubric hoặc metric semantics đã thay đổi.
+Conversely, you might re-run the exact same script deterministically yet lose comparability with historical results if the dataset, rubric, or metric semantics changed.
 
-## 3. Xác định câu hỏi thí nghiệm trước khi chạy
+## 3. Defining the Experiment Question Before Running
 
-Mỗi experiment cần nêu rõ một giả thuyết và biến cần kiểm tra:
+Every experiment must state a clear hypothesis and the variable under test:
 
-- Prompt mới có tăng groundedness mà không làm latency tăng quá budget không?
-- Model mới có giảm false pass trên các câu hỏi cần trích dẫn không?
-- Retrieval top-k mới có tăng recall nhưng làm token cost vượt ngân sách không?
-- Instrumentation mới có tăng trace coverage mà không làm API p95 suy giảm đáng kể không?
-- Evaluator/rubric mới có đồng thuận tốt hơn với human review không?
+- Does the new prompt raise groundedness without pushing latency over budget?
+- Does the new model reduce false passes on questions requiring citations?
+- Does the new retrieval top-k raise recall without pushing token cost over budget?
+- Does the new instrumentation increase trace coverage without noticeably degrading API p95?
+- Does the new evaluator/rubric achieve stronger agreement with human reviews?
 
-Ghi rõ:
+Explicitly record:
 
-1. **Treatment:** yếu tố được thay đổi, ví dụ prompt v12 sang v13.
-2. **Control:** cấu hình tham chiếu, ví dụ prompt v12.
-3. **Primary metric:** metric chính dùng để quyết định.
-4. **Guardrail metrics:** latency, cost, error rate, false pass hoặc resource usage.
-5. **Population:** dataset, cohort, language, tenant class hoặc operation.
-6. **Decision rule:** mức cải thiện tối thiểu và regression tối đa có thể chấp nhận.
+1. **Treatment:** the factor being changed, e.g., prompt v12 to v13.
+2. **Control:** the reference configuration, e.g., prompt v12.
+3. **Primary metric:** the main metric used for the decision.
+4. **Guardrail metrics:** latency, cost, error rate, false passes, or resource usage.
+5. **Population:** dataset, cohort, language, tenant class, or operation.
+6. **Decision rule:** minimum improvement required and maximum acceptable regression.
 
-Không chọn metric sau khi đã nhìn thấy kết quả chỉ vì metric đó ủng hộ phiên bản mới. Chốt primary metric và guardrails trước khi chạy để hạn chế cherry-picking.
+Never pick a metric after seeing the results simply because it favors the new version. Lock the primary metric and guardrails before running to curb cherry-picking.
 
-## 4. Các trục phải cố định hoặc ghi lại
+## 4. Axes That Must Be Held Fixed or Recorded
 
-Muốn so sánh hai lần chạy, cần kiểm soát các yếu tố sau:
+To compare two runs, control the following factors:
 
-| Trục | Cách giữ comparability |
+| Axis | How to Preserve Comparability |
 | --- | --- |
-| Dataset | Cùng dataset version và case IDs |
-| Expected labels | Giữ nguyên nhãn/human adjudication hoặc ghi version mới |
-| Input | Cùng câu hỏi, metadata và conversation history |
-| Context | Dùng snapshot context giống nhau khi chỉ thử judge/rubric |
-| Generation model | Ghi provider, model ID/snapshot, parameters |
-| Prompt | Ghi version và checksum |
-| Retrieval | Ghi embedding, index, chunking, filter, top-k, reranker |
-| Tool | Ghi tool schema, implementation và dependency version |
-| Evaluator | Ghi evaluator implementation và configuration |
-| Rubric/judge | Ghi rubric, judge prompt, model và scoring version |
-| Sampling | Ghi sample policy, seed và lý do chọn case |
-| Runtime | Ghi JDK, app build, region, concurrency và resource limits |
-| Metrics | Giữ unit, aggregation, histogram buckets và semantics |
+| Dataset | Same dataset version and case IDs |
+| Expected labels | Keep labels/human adjudications unchanged or record a new version |
+| Input | Same questions, metadata, and conversation history |
+| Context | Use identical context snapshots when testing only judge/rubric |
+| Generation model | Record provider, model ID/snapshot, and parameters |
+| Prompt | Record version and checksum |
+| Retrieval | Record embedding, index, chunking, filters, top-k, and reranker |
+| Tool | Record tool schema, implementation, and dependency version |
+| Evaluator | Record evaluator implementation and configuration |
+| Rubric/judge | Record rubric, judge prompt, model, and scoring version |
+| Sampling | Record sampling policy, seed, and case selection rationale |
+| Runtime | Record JDK, app build, region, concurrency, and resource limits |
+| Metrics | Keep units, aggregations, histogram buckets, and semantics aligned |
 
-Không phải mọi thí nghiệm cần cố định tất cả các trục. Nếu mục tiêu là kiểm tra retrieval pipeline, retrieval chính là treatment. Nhưng các trục không thuộc treatment cần được giữ ổn định hoặc đo lường để có thể giải thích khác biệt.
+Not every experiment needs to freeze every axis. If the goal is testing the retrieval pipeline, retrieval is the treatment. However, axes outside the treatment must be held steady or measured so differences can be explained.
 
-## 5. Dùng immutable dataset và golden set có version
+## 5. Using Immutable Datasets and Versioned Golden Sets
 
-Golden dataset là điểm neo quan trọng cho các lần nâng cấp. Mỗi version nên có:
+The golden dataset is a critical anchor across upgrades. Each version should carry:
 
-- dataset ID và version;
-- case ID ổn định;
-- input/question;
-- context/document snapshot hoặc reference;
-- expected behavior/label;
-- category, language và difficulty;
+- dataset ID and version;
+- stable case IDs;
+- inputs/questions;
+- context/document snapshots or references;
+- expected behavior/labels;
+- category, language, and difficulty;
 - human review status;
-- created/updated timestamp;
-- checksum hoặc artifact digest.
+- created/updated timestamps;
+- checksum or artifact digest.
 
-Không sửa dataset version đã dùng trong báo cáo lịch sử. Khi sửa expected answer, loại case lỗi hoặc thêm case mới, tạo version mới và ghi changelog.
+Never modify a dataset version already referenced in historical reports. When fixing an expected answer, removing a bad case, or adding new cases, publish a new version and keep a changelog.
 
-### Chia dataset theo mục đích
+### Splitting Datasets by Purpose
 
-| Subset | Mục tiêu | Cách sử dụng |
+| Subset | Purpose | Usage |
 | --- | --- | --- |
-| Golden regression | So sánh qua release | Giữ cố định lâu dài |
-| Calibration | Hiệu chỉnh judge/rubric | Có human labels đáng tin cậy |
-| Challenge set | Case khó, edge case, adversarial | Kiểm tra failure mode |
-| Fresh traffic sample | Phản ánh traffic gần đây | Đo drift, không thay golden set |
-| Holdout | Kiểm tra độc lập | Không dùng để tune prompt/rubric |
+| Golden regression | Cross-release comparison | Kept fixed long-term |
+| Calibration | Calibrating judge/rubric | Has reliable human labels |
+| Challenge set | Hard cases, edge cases, adversarial inputs | Tests failure modes |
+| Fresh traffic sample | Reflects recent traffic | Measures drift; does not replace the golden set |
+| Holdout | Independent verification | Never used to tune prompts/rubrics |
 
-Nếu liên tục tune prompt trên golden set, kết quả có thể overfit. Giữ một holdout riêng và quản lý quyền truy cập phù hợp.
+Continuously tuning prompts on the golden set risks overfitting. Maintain a separate holdout set with appropriate access controls.
 
-## 6. Giữ context cố định khi so sánh evaluator hoặc rubric
+## 6. Holding Context Fixed When Comparing Evaluators or Rubrics
 
-Khi thay judge prompt hoặc rubric, muốn cô lập tác động của evaluator thì phải đưa cùng answer và cùng context cho cả hai phiên bản.
+When changing a judge prompt or rubric, isolating the evaluator's effect requires feeding the exact same answers and exact same contexts to both versions.
 
-Ví dụ:
+For example:
 
-- Answer A được sinh từ prompt v12.
-- Context snapshot C17 chứa ba tài liệu đã truy xuất.
-- Rubric v4 và rubric v5 cùng chấm answer A với context C17.
-- Judge profile được giữ nguyên nếu chỉ muốn đo rubric.
+- Answer A was generated from prompt v12.
+- Context snapshot C17 holds three retrieved documents.
+- Rubric v4 and rubric v5 both score Answer A against context C17.
+- The judge profile stays unchanged if you only want to measure the rubric.
 
-Nếu chạy retrieval lại trên index mới trước khi chấm, cả context lẫn rubric đã thay đổi. Khi đó kết quả phản ánh nhiều treatment cùng lúc.
+If you re-run retrieval on a new index before scoring, both context and rubric changed. Results then reflect multiple simultaneous treatments.
 
-Nên lưu context reference bất biến hoặc snapshot đã được quản lý an toàn. Nếu không thể lưu raw content, lưu document IDs/version, chunk IDs, retrieval score và content checksum để xác minh snapshot. Cần lưu ý rằng checksum chỉ chứng minh nội dung giống nhau khi có thể lấy lại artifact gốc.
+Store an immutable context reference or securely managed snapshot. If raw content cannot be persisted, store document IDs/versions, chunk IDs, retrieval scores, and content checksums to verify the snapshot. Note that checksums prove content identity only when the original artifact can be retrieved.
 
-## 7. Version manifest cho mỗi experiment run
+## 7. Version Manifest for Each Experiment Run
 
-Mỗi run cần có manifest ghi rõ cấu hình thực tế đã dùng. Ví dụ:
+Each run needs a manifest documenting the actual configuration executed. Example:
 
 ```yaml
 experiment:
@@ -147,39 +147,39 @@ experiment:
     concurrency: 20
 ```
 
-Đây là schema ứng dụng minh họa. Các giá trị phải được ghi từ cấu hình runtime thực tế, không điền theo giá trị mong muốn. Nếu provider không trả immutable model ID, ghi alias, provider, deployment revision và timestamp; đánh dấu model identity là chưa xác định hoàn toàn.
+This is an illustrative application schema. Values must be captured from the actual runtime configuration, never filled in with intended values. If the provider does not return an immutable model ID, record the alias, provider, deployment revision, and timestamp; flag model identity as incompletely determined.
 
-## 8. Lưu raw result, không chỉ lưu điểm tổng hợp
+## 8. Storing Raw Results, Not Only Aggregate Scores
 
-Một experiment result nên giữ:
+An experiment result should retain:
 
 - run ID, experiment ID, case ID;
 - request/trace correlation reference;
 - input/context artifact reference;
-- generated answer reference hoặc secured payload;
+- generated answer reference or secured payload;
 - generation model/prompt/retrieval versions;
 - evaluator/rubric/judge versions;
 - raw criterion scores;
-- aggregate score và scoring version;
-- verdict/status riêng biệt;
-- latency, token usage và cost;
-- retry count, provider status và error code;
-- timestamp và runtime metadata.
+- aggregate score and scoring version;
+- distinct verdict/status;
+- latency, token usage, and cost;
+- retry count, provider status, and error code;
+- timestamp and runtime metadata.
 
-Điểm tổng hợp là dữ liệu dẫn xuất. Nếu chỉ lưu score cuối, khi đổi weight hoặc scoring algorithm sẽ không thể tính lại.
+Aggregate scores are derived data. If only the final score is stored, changing weights or scoring algorithms later makes recomputation impossible.
 
-Không lưu prompt, answer hay context nhạy cảm ở dạng raw nếu không có nhu cầu, quyền truy cập và retention rõ ràng. Có thể lưu reference đến artifact đã được quản lý, kèm checksum và metadata đủ để truy nguyên.
+Do not store sensitive prompts, answers, or contexts in raw form without clear justification, access controls, and retention limits. You can store references to a managed artifact store alongside checksums and metadata sufficient for traceability.
 
-## 9. Thiết kế paired experiment để giảm nhiễu
+## 9. Designing Paired Experiments to Reduce Variance
 
-Khi có thể chạy hai cấu hình trên cùng input, paired comparison thường mạnh hơn việc chia traffic thành hai nhóm khác nhau.
+Whenever two configurations can run on the exact same inputs, paired comparison is usually stronger than splitting traffic into two separate groups.
 
-Ví dụ, cùng 500 case được chạy qua:
+For example, the same 500 cases run through:
 
 - Control: prompt v12.
 - Treatment: prompt v13.
 
-Mỗi case có hai result được liên kết bằng experiment ID và case ID. So sánh hiệu số trên từng case:
+Each case has two results linked by experiment ID and case ID. Compare the per-case differences:
 
 ```text
 paired_difference_i = score_treatment_i - score_control_i
@@ -188,15 +188,15 @@ mean_paired_difference =
     sum(paired_difference_i) / number_of_pairs
 ```
 
-Paired design giảm ảnh hưởng của độ khó khác nhau giữa các câu hỏi vì mỗi case đóng vai trò control cho chính nó.
+Paired designs remove variation in difficulty across questions because each case acts as its own control.
 
-Paired experiment phù hợp khi thay prompt, judge, rubric hoặc pipeline trên một bộ input cố định. Với generation có tính ngẫu nhiên, cần cố định seed nếu model hỗ trợ; nếu không, có thể chạy nhiều lần mỗi case và ghi run replicate.
+Paired experiments fit changes to prompts, judges, rubrics, or pipelines on a fixed input set. For stochastic generation, pin the seed if the model supports it; otherwise, run multiple repeats per case and record replicate runs.
 
-## 10. Khi nào nên dùng cohort/A-B experiment?
+## 10. When Should You Use a Cohort/A-B Experiment?
 
-Không phải lúc nào cũng có thể chạy hai cấu hình trên cùng một request. Với traffic production, có thể chia cohort theo hash ổn định hoặc feature flag.
+It is not always possible to run two configurations on the exact same request. For live production traffic, split cohorts using stable hashing or feature flags.
 
-Cần kiểm tra hai nhóm tương đương về:
+Verify the two groups are balanced across:
 
 - language;
 - use case/operation;
@@ -205,56 +205,56 @@ Cần kiểm tra hai nhóm tương đương về:
 - difficulty;
 - traffic time window;
 - model/provider;
-- user/device/client mix nếu liên quan.
+- user/device/client mix if relevant.
 
-Nếu treatment nhận nhiều câu hỏi ngắn hơn control, pass rate có thể tăng dù chất lượng không đổi. Dùng stratification hoặc weighting để điều chỉnh population mix; công bố cả số liệu thô và adjusted metrics.
+If treatment receives shorter questions than control, pass rates may rise even when quality is unchanged. Use stratification or weighting to adjust for population mix; report both raw figures and adjusted metrics.
 
-Không phân nhóm bằng cách chọn case theo kết quả sau khi chạy. Cohort assignment cần xác định trước và có thể tái tạo.
+Never group cases by outcome after running. Cohort assignment must be predetermined and reproducible.
 
-## 11. Judge drift và rubric drift
+## 11. Judge Drift and Rubric Drift
 
-Khi judge model hoặc rubric thay đổi, điểm số có thể đổi ngay cả khi answer không đổi.
+When a judge model or rubric changes, scores can shift even when answers stay identical.
 
-Phân biệt:
+Distinguish:
 
-- **Rubric drift:** tiêu chí, weight, threshold hoặc cách diễn giải thay đổi.
-- **Judge drift:** model/provider snapshot hoặc judge prompt thay đổi.
-- **Scoring drift:** code chuẩn hóa hoặc aggregate score thay đổi.
-- **Dataset drift:** population hoặc expected labels thay đổi.
-- **Input drift:** answer/context thay đổi do generation/retrieval.
+- **Rubric drift:** criteria, weights, thresholds, or interpretations changed.
+- **Judge drift:** model/provider snapshot or judge prompt changed.
+- **Scoring drift:** normalization or score-aggregation code changed.
+- **Dataset drift:** population or expected labels changed.
+- **Input drift:** answers/context changed due to generation/retrieval.
 
-### Bridge set để nối hai thang đo
+### Bridge Set to Link Two Scales
 
-Khi bắt buộc đổi judge/rubric, tạo một bridge set gồm các answer/context cố định được chấm bởi cả hệ thống cũ và mới. So sánh:
+When a judge/rubric change is unavoidable, build a bridge set of fixed answers/contexts scored by both the old and new systems. Compare:
 
-- criterion-level score;
-- pass/fail disagreement;
-- false pass/false fail so với human labels;
-- phân bố score và calibration;
-- kết quả theo language/use case/difficulty.
+- criterion-level scores;
+- pass/fail disagreements;
+- false passes/false fails against human labels;
+- score distributions and calibration;
+- results by language/use case/difficulty.
 
-Bridge set giúp ước lượng mức lệch giữa hai hệ thống chấm. Nó không biến hai rubric khác semantics thành cùng một thước đo. Nếu rubric mới đánh giá thêm citation hoặc safety, cần báo cáo tiêu chí mới riêng thay vì ép aggregate score vào cùng scale.
+A bridge set estimates the offset between two scoring systems. It does not turn two semantically different rubrics into the exact same scale. If the new rubric adds citation or safety criteria, report the new criterion separately rather than forcing composite scores onto one scale.
 
-## 12. Không chuẩn hóa score để che giấu thay đổi semantics
+## 12. Do Not Normalize Scores to Hide Semantic Changes
 
-Có thể cần chuẩn hóa score khi judge model có xu hướng chấm cao/thấp khác nhau, nhưng phải công bố phương pháp và giữ raw score.
+Normalization may be needed when judge models differ in leniency/strictness, yet you must disclose the method and preserve raw scores.
 
-Các cách có thể dùng:
+Possible approaches:
 
-- calibration mapping trên human-labeled bridge set;
-- z-score trong một population đã định nghĩa;
-- phân vị (percentile) trong cùng cohort;
-- tách báo cáo theo rubric/criterion version.
+- calibration mapping on a human-labeled bridge set;
+- z-score within a well-defined population;
+- percentiles within the same cohort;
+- separate reporting by rubric/criterion version.
 
-Không so z-score từ hai population khác nhau như thể cùng một thước đo. Không dùng min-max scaling trên từng run nếu mỗi run có phân bố khác nhau; cách đó có thể làm mất thay đổi thật.
+Never compare z-scores from two different populations as if they shared one scale. Never apply per-run min-max scaling when runs have different distributions; doing so can erase real changes.
 
-Khi semantics rubric thay đổi, báo cáo raw criterion scores và version-specific pass rate. Nếu không có calibration bridge đủ tin cậy, đánh dấu score series là không so sánh trực tiếp.
+When rubric semantics change, report raw criterion scores and version-specific pass rates. Without a reliable calibration bridge, mark the score series as not directly comparable.
 
-## 13. So sánh metric telemetry qua các phiên bản
+## 13. Comparing Telemetry Metrics Across Versions
 
-Metrics cũng cần comparability contract:
+Metrics also require a comparability contract:
 
-- tên và type (counter, gauge, histogram);
+- name and type (counter, gauge, histogram);
 - unit;
 - aggregation;
 - histogram bucket boundaries;
@@ -263,114 +263,114 @@ Metrics cũng cần comparability contract:
 - sampling semantics;
 - scope (per request, per operation, per token).
 
-Ví dụ, p95 latency từ histogram có bucket khác nhau hoặc từ client-side timer khác nhau có thể không so sánh trực tiếp. Metric cũ tính thời gian toàn request, metric mới chỉ tính model call; cùng tên không có nghĩa cùng semantics.
+For example, p95 latency from histograms with different buckets or different client-side timers may not be directly comparable. If an old metric timed the full request and a new metric times only the model call, identical names do not mean identical semantics.
 
-Khi đổi metric contract:
+When changing a metric contract:
 
-1. Tạo metric mới hoặc schema version mới nếu meaning thay đổi.
-2. Dual-publish/dual-read trong giai đoạn chuyển tiếp nếu cần.
-3. Ghi rõ unit và aggregation.
-4. Cập nhật dashboard/alert.
-5. So sánh hai series trong một cửa sổ overlap.
-6. Ngừng series cũ sau khi xác nhận consumer đã chuyển.
+1. Create a new metric or new schema version if meaning changed.
+2. Dual-publish/dual-read during a transition period if needed.
+3. Explicitly document units and aggregations.
+4. Update dashboards/alerts.
+5. Compare both series across an overlap window.
+6. Retire the old series after confirming consumers have migrated.
 
-Không thay đổi unit tại chỗ hoặc cộng các counter đã reset mà không xử lý reset semantics.
+Never change units in place or sum counters across resets without handling reset semantics.
 
-## 14. Latency phải so trong điều kiện tải tương đương
+## 14. Latency Must Be Compared Under Equivalent Load
 
-Latency phụ thuộc concurrency, queueing, cache, network, provider region và token count. Khi so hai model/prompt:
+Latency depends on concurrency, queueing, caching, network, provider region, and token counts. When comparing two models/prompts:
 
-- giữ concurrency và request mix tương đương;
-- tách cold start khỏi steady state;
-- ghi cache hit/miss;
-- ghi input/output token counts;
-- ghi time-to-first-token và full response duration riêng;
-- đo p50/p95/p99;
-- chạy cùng region/network path nếu có thể;
-- ghi provider throttling và retry;
-- tách queue wait khỏi service time.
+- hold concurrency and request mix comparable;
+- separate cold starts from steady state;
+- record cache hits/misses;
+- record input/output token counts;
+- record time-to-first-token and full response duration separately;
+- measure p50/p95/p99;
+- run in the same region/network path where possible;
+- log provider throttling and retries;
+- separate queue wait from service time.
 
-Không so p95 của một run tải 10 request đồng thời với run khác tải 200 request đồng thời rồi quy chênh lệch cho model.
+Never compare p95 from a 10-concurrent-request run against a 200-concurrent-request run and blame the model for the difference.
 
-Với streaming, so time-to-first-token và inter-token latency riêng. Full completion duration có thể tăng chỉ vì treatment sinh câu trả lời dài hơn; chuẩn hóa theo token count có thể hữu ích nhưng phải báo cả latency thực tế người dùng cảm nhận.
+For streaming, compare time-to-first-token and inter-token latency separately. Full completion duration can increase simply because treatment produces longer answers; normalizing by token count helps, provided you also report user-perceived end-to-end latency.
 
-## 15. Cost và token usage cũng cần cùng định nghĩa
+## 15. Cost and Token Usage Also Require Consistent Definitions
 
-Khi so chi phí, ghi:
+When comparing cost, record:
 
-- provider/model ID và price schedule version;
+- provider/model ID and price schedule version;
 - input/output token usage;
 - cached input token semantics;
 - embedding token/request usage;
-- judge calls và retries;
-- tool/API charges nếu có;
-- currency và thời điểm quy đổi;
-- cost per request, cost per evaluated case và cost per successful outcome.
+- judge calls and retries;
+- tool/API charges if any;
+- currency and conversion timestamp;
+- cost per request, cost per evaluated case, and cost per successful outcome.
 
-Giá provider có thể thay đổi theo thời gian. Báo cáo nên phân biệt:
-- **Observed spend:** chi phí thực tế theo invoice/usage provider.
-- **Estimated cost:** usage nhân với price schedule đã version.
-- **Normalized cost:** chi phí quy về cùng bảng giá tham chiếu để so hiệu quả model.
+Provider pricing can change over time. Reports should distinguish:
+- **Observed spend:** actual spend per provider invoice/usage.
+- **Estimated cost:** usage multiplied by a versioned price schedule.
+- **Normalized cost:** cost mapped onto one reference price table to compare model efficiency.
 
-Không ghi đè giá lịch sử khi provider thay đổi bảng giá. Lưu price schedule version để có thể tái tính normalized cost.
+Never overwrite historical prices when a provider updates pricing. Store the price schedule version so normalized cost can be recomputed.
 
-## 16. Đo độ không chắc chắn, không chỉ so trung bình
+## 16. Measuring Uncertainty, Not Just Averages
 
-Một khác biệt điểm số nhỏ có thể chỉ là nhiễu lấy mẫu. Báo cáo nên có:
+A small score difference may simply be sampling noise. Reports should include:
 
-- số case và số cặp hợp lệ;
+- case count and valid pair count;
 - mean/median;
-- standard deviation hoặc IQR;
+- standard deviation or IQR;
 - confidence interval;
-- pass/fail count;
-- missing/error/skipped count;
-- phân tích theo nhóm quan trọng.
+- pass/fail counts;
+- missing/error/skipped counts;
+- breakdowns across critical subgroups.
 
-Với paired score, bootstrap trên các cặp case có thể ước lượng confidence interval cho mean/median paired difference. Với pass/fail paired, McNemar test có thể phù hợp khi thiết kế và điều kiện của kiểm định được đáp ứng. Với hai cohort độc lập, dùng phương pháp phù hợp với dữ liệu độc lập và phân bố thực tế.
+For paired scores, bootstrapping over case pairs estimates confidence intervals for mean/median paired differences. For paired pass/fail outcomes, McNemar's test can fit when study design and test assumptions hold. For two independent cohorts, choose methods matching independent data and actual distributions.
 
-Không diễn giải p-value như xác suất treatment tốt hơn. Báo cáo cả effect size, confidence interval và mức cải thiện tối thiểu có ý nghĩa nghiệp vụ. Nếu sample nhỏ, kết luận nên là chưa đủ bằng chứng thay vì khẳng định không có khác biệt.
+Never interpret a p-value as the probability that treatment is better. Report effect size, confidence intervals, and minimum practically meaningful improvement. When sample size is small, conclude insufficient evidence rather than claiming no difference exists.
 
-## 17. Kiểm soát missing data và lỗi evaluator
+## 17. Controlling Missing Data and Evaluator Errors
 
-Khi evaluator timeout, provider trả 429 hoặc parser lỗi, result không phải score 0.
+When an evaluator times out, a provider returns 429, or a parser fails, the result is not a score of 0.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Status | Ý nghĩa | Xử lý khi tổng hợp |
+| Status | Meaning | Handling in Aggregation |
 | --- | --- | --- |
-| PASS | Đạt tiêu chí | Tính vào mẫu hợp lệ |
-| FAIL | Đã chấm và không đạt | Tính vào mẫu hợp lệ |
-| ERROR | Không chấm được do lỗi kỹ thuật | Báo riêng, không tính như FAIL |
-| UNKNOWN | Không đủ bằng chứng hoặc trạng thái không rõ | Báo riêng |
-| SKIPPED | Không được chọn/chạy theo policy | Báo coverage |
-| EXPIRED | Quá deadline | Báo riêng |
+| PASS | Met criterion | Counted in valid sample |
+| FAIL | Scored and failed | Counted in valid sample |
+| ERROR | Could not score due to technical failure | Reported separately; never counted as FAIL |
+| UNKNOWN | Insufficient evidence or unclear state | Reported separately |
+| SKIPPED | Not selected/executed per policy | Reported in coverage |
+| EXPIRED | Exceeded deadline | Reported separately |
 
-Báo cáo pass rate cần nêu mẫu số. Ví dụ 90 PASS trong 100 job tạo ra không có nghĩa pass rate 90% nếu 10 job còn lại chưa hoàn tất. Có thể báo:
+Pass-rate reporting must state its denominator. For example, 90 PASS out of 100 scheduled jobs does not mean a 90% pass rate if 10 jobs never finished. You can report:
 - completed verdict rate = (PASS + FAIL) / eligible jobs;
 - pass rate = PASS / (PASS + FAIL);
 - evaluation coverage = evaluated jobs / eligible jobs.
 
-Giữ các tỷ lệ riêng để không che lấp lỗi evaluator hoặc backlog.
+Keep these ratios separate so evaluator errors or backlogs are never hidden.
 
-## 18. So sánh theo nhiều tiêu chí thay vì một score tổng
+## 18. Comparing Multiple Criteria Instead of One Composite Score
 
-Một phiên bản có thể tăng relevance nhưng giảm groundedness hoặc tăng cost. Bảng so sánh nên có các tiêu chí:
+One version might raise relevancy while lowering groundedness or raising cost. Comparison tables should show individual criteria:
 
 | Dimension | Control | Treatment | Delta | Guardrail |
 | --- | ---: | ---: | ---: | --- |
-| Relevance | 0.82 | 0.86 | +0.04 | Không giảm |
-| Groundedness | 0.88 | 0.87 | -0.01 | Giảm tối đa 0.02 |
-| Citation correctness | 0.91 | 0.93 | +0.02 | Không giảm |
-| p95 latency | 1.2 s | 1.3 s | +0.1 s | Tăng tối đa 10% |
-| Cost/case | $0.014 | $0.016 | +14.3% | Tăng tối đa 15% |
+| Relevancy | 0.82 | 0.86 | +0.04 | No decrease |
+| Groundedness | 0.88 | 0.87 | -0.01 | Max drop 0.02 |
+| Citation correctness | 0.91 | 0.93 | +0.02 | No decrease |
+| p95 latency | 1.2 s | 1.3 s | +0.1 s | Max increase 10% |
+| Cost/case | $0.014 | $0.016 | +14.3% | Max increase 15% |
 
-Các số liệu giả định. Cần ghi định nghĩa score, số mẫu và confidence interval. Một score tổng có thể che giấu regression ở nhóm case quan trọng; luôn xem criterion-level và segment-level results.
+These numbers are illustrative. Record score definitions, sample counts, and confidence intervals. A single composite score can mask regressions in critical subsets; always inspect criterion-level and segment-level results.
 
-## 19. Experiment registry và lịch sử bất biến
+## 19. Experiment Registry and Immutable History
 
-Nên lưu experiment/run metadata trong một registry hoặc result store. Mỗi lần chạy tạo record mới, không ghi đè kết quả cũ.
+Store experiment/run metadata in a registry or result store. Every run creates a new record; never overwrite prior results.
 
-Ví dụ schema SQL tham khảo:
+Reference SQL schema example:
 
 ```sql
 CREATE TABLE experiment_run (
@@ -411,84 +411,84 @@ CREATE TABLE experiment_case_result (
 );
 ```
 
-Schema là ví dụ. Có thể tách model/config manifest, artifacts và metric observations thành bảng riêng. Không đưa prompt/context nhạy cảm vào JSONB mặc định; lưu secured artifact reference nếu cần.
+This schema is an example. You may split model/config manifests, artifacts, and metric observations into separate tables. Never place sensitive prompts/contexts into JSONB by default; store secured artifact references where needed.
 
-## 20. Quy trình nâng cấp mà vẫn giữ comparability
+## 20. Upgrade Workflow That Preserves Comparability
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Freeze baseline:** chốt dataset, artifact, rubric, judge, metric semantics và manifest của control.
-2. **Define treatment:** chỉ rõ biến cần thay đổi.
-3. **Validate artifacts:** checksum, schema, dataset completeness và config snapshot.
-4. **Run control:** chạy baseline trong cùng cửa sổ hoặc lưu output cố định.
-5. **Run treatment:** dùng cùng input/pair keys, giữ các yếu tố khác ổn định.
-6. **Re-evaluate bridge set:** nếu judge/rubric thay đổi, chấm lại cùng output bằng hệ thống cũ và mới.
-7. **Analyze:** paired/cohort, confidence interval, subgroup và guardrails.
-8. **Review missingness:** kiểm tra ERROR/UNKNOWN/SKIPPED và coverage.
-9. **Decide:** accept, reject hoặc inconclusive theo decision rule đã định.
-10. **Archive:** lưu manifest, raw results, report, query và artifact checksum.
+1. **Freeze baseline:** lock dataset, artifacts, rubric, judge, metric semantics, and control manifest.
+2. **Define treatment:** state explicitly the variable being changed.
+3. **Validate artifacts:** check checksums, schemas, dataset completeness, and config snapshots.
+4. **Run control:** run the baseline in the same window or capture fixed outputs.
+5. **Run treatment:** use the exact same input/pair keys while holding other factors steady.
+6. **Re-evaluate bridge set:** if judge/rubric changed, re-score identical outputs with both old and new systems.
+7. **Analyze:** paired/cohort analysis, confidence intervals, subgroups, and guardrails.
+8. **Review missingness:** inspect ERROR/UNKNOWN/SKIPPED counts and coverage.
+9. **Decide:** accept, reject, or inconclusive per the predefined decision rule.
+10. **Archive:** persist manifests, raw results, reports, queries, and artifact checksums.
 
-Nếu model provider thay đổi âm thầm, đánh dấu run có model identity uncertainty. Không loại bỏ dữ liệu này; vẫn lưu và ghi rõ giới hạn comparability.
+If a model provider changes behavior silently, mark the run with model-identity uncertainty. Do not discard that data; keep it with explicit comparability caveats documented.
 
-## 21. Quyết định nâng cấp theo bằng chứng
+## 21. Evidence-Based Upgrade Decisions
 
-Có thể phân loại quyết định:
+Decisions can be categorized as:
 
-| Kết luận | Khi nào dùng |
+| Conclusion | When to Use |
 | --- | --- |
-| ACCEPT | Primary metric đạt mức cải thiện có ý nghĩa và guardrails không vi phạm |
-| REJECT | Có regression đáng kể hoặc vi phạm guardrail |
-| INCONCLUSIVE | Sample chưa đủ, confidence interval rộng hoặc comparability không đạt |
-| NEEDS_CALIBRATION | Judge/rubric mới chưa được nối thang đo với baseline |
-| NEEDS_MORE_DATA | Một subgroup quan trọng chưa đủ coverage |
+| ACCEPT | Primary metric shows meaningful improvement and zero guardrails are violated |
+| REJECT | Significant regression or guardrail violation |
+| INCONCLUSIVE | Insufficient samples, wide confidence intervals, or comparability not met |
+| NEEDS_CALIBRATION | New judge/rubric has not yet been bridged to baseline scale |
+| NEEDS_MORE_DATA | A critical subgroup lacks sufficient coverage |
 
-Không ép mọi experiment thành accept/reject. Inconclusive là kết quả hợp lệ nếu dữ liệu chưa đủ.
+Do not force every experiment into accept/reject. Inconclusive is a valid outcome when evidence is insufficient.
 
-Khi treatment thay đổi nhiều thành phần cùng lúc, kết luận chỉ nên nói toàn bộ bundle tốt/xấu hơn. Muốn biết thành phần nào tạo tác động, cần thí nghiệm tách biến hoặc factorial design phù hợp.
+When a treatment alters multiple components simultaneously, conclusions may speak only to the bundle as a whole. Determining which component drove the effect requires single-factor experiments or an appropriate factorial design.
 
-## 22. Checklist trước khi công bố so sánh
+## 22. Pre-Publication Comparison Checklist
 
-- [ ] Có experiment ID và giả thuyết rõ ràng.
-- [ ] Primary metric và guardrails được chốt trước.
-- [ ] Dataset version/checksum được ghi.
-- [ ] Control và treatment dùng cùng input/pair keys khi phù hợp.
-- [ ] Prompt/model/retrieval/tool/evaluator/rubric versions được ghi.
-- [ ] Judge drift đã được kiểm soát hoặc calibration bridge được chạy.
-- [ ] Metric names, units, histogram và aggregation tương thích.
-- [ ] Latency được đo dưới tải và môi trường tương đương.
-- [ ] Cost dùng cùng price schedule hoặc báo observed/normalized riêng.
-- [ ] ERROR/UNKNOWN/SKIPPED được tách khỏi PASS/FAIL.
-- [ ] Có sample size, confidence interval và effect size.
-- [ ] Có phân tích subgroup quan trọng.
-- [ ] Raw result và manifest được lưu bất biến.
-- [ ] Giới hạn comparability được công bố rõ.
+- [ ] Experiment ID and clear hypothesis exist.
+- [ ] Primary metric and guardrails were locked upfront.
+- [ ] Dataset version/checksum is recorded.
+- [ ] Control and treatment use identical input/pair keys where applicable.
+- [ ] Prompt/model/retrieval/tool/evaluator/rubric versions are recorded.
+- [ ] Judge drift is controlled or a calibration bridge ran.
+- [ ] Metric names, units, histograms, and aggregations are compatible.
+- [ ] Latency was measured under equivalent load and environment.
+- [ ] Cost uses the same price schedule or reports observed/normalized separately.
+- [ ] ERROR/UNKNOWN/SKIPPED are separated from PASS/FAIL.
+- [ ] Sample size, confidence intervals, and effect sizes are reported.
+- [ ] Critical subgroup breakdowns are included.
+- [ ] Raw results and manifests are stored immutably.
+- [ ] Comparability limitations are explicitly disclosed.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-1. **Confounders:** prompt v13 có score cao hơn v12 nhưng dataset, judge và rubric đều đổi. Liệt kê các yếu tố gây nhiễu.
-2. **Paired design:** thiết kế paired experiment cho 300 câu hỏi RAG với cùng context snapshot.
-3. **Cohort design:** chia traffic A/B nhưng hai nhóm khác ngôn ngữ. Cách stratify?
-4. **Judge bridge:** thiết kế bridge set để chuyển từ judge model A sang B.
-5. **Rubric change:** rubric mới thêm citation criterion. Vì sao aggregate score không còn trực tiếp comparable?
-6. **Metric schema:** histogram bucket boundaries thay đổi. Điều gì xảy ra với p95 lịch sử?
-7. **Cost:** so observed spend và normalized cost khi provider đổi giá.
-8. **Missing data:** 100 jobs gồm 70 PASS, 10 FAIL, 10 ERROR và 10 PENDING. Tính pass rate và coverage đúng mẫu số.
-9. **Confidence interval:** chọn phương pháp ước lượng uncertainty cho paired score difference.
-10. **Dataset drift:** fresh traffic sample có phân bố khác golden set. Báo cáo hai loại kết quả ra sao?
-11. **Latency:** hai model có output token count khác nhau. So time-to-first-token và full duration thế nào?
-12. **Experiment registry:** xác định fields tối thiểu để tái truy nguyên một run sau sáu tháng.
-13. **Decision rule:** đặt điều kiện ACCEPT/REJECT/INCONCLUSIVE cho prompt mới.
-14. **Multi-factor change:** thiết kế thí nghiệm tách prompt effect và retrieval effect.
-15. **Audit:** kiểm tra một báo cáo cũ có đủ provenance để so với release hiện tại không.
+1. **Confounders:** prompt v13 scores higher than v12, yet dataset, judge, and rubric all changed. List the confounders.
+2. **Paired design:** design a paired experiment for 300 RAG questions using identical context snapshots.
+3. **Cohort design:** A/B traffic splits show different language mixes between groups. How do you stratify?
+4. **Judge bridge:** design a bridge set for migrating from judge model A to B.
+5. **Rubric change:** a new rubric adds a citation criterion. Why is the composite score no longer directly comparable?
+6. **Metric schema:** histogram bucket boundaries changed. What happens to historical p95?
+7. **Cost:** compare observed spend vs. normalized cost when a provider changes pricing.
+8. **Missing data:** 100 jobs yield 70 PASS, 10 FAIL, 10 ERROR, and 10 PENDING. Compute pass rate and coverage with exact denominators.
+9. **Confidence interval:** choose an uncertainty estimation method for paired score differences.
+10. **Dataset drift:** a fresh traffic sample differs in distribution from the golden set. How should you report both sets of results?
+11. **Latency:** two models differ in output token counts. How do you compare time-to-first-token and full duration?
+12. **Experiment registry:** identify the minimum fields needed to trace a run six months later.
+13. **Decision rule:** define ACCEPT/REJECT/INCONCLUSIVE rules for a new prompt.
+14. **Multi-factor change:** design an experiment separating prompt effects from retrieval effects.
+15. **Audit:** audit whether a legacy report has enough provenance to compare against the current release.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, EvaluationResponse, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, metrics và traces.
-- [OpenTelemetry – Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): semantics và schema của telemetry.
-- [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): metric type, unit, naming và label.
-- [Google SRE Workbook – Experimentation](https://sre.google/workbook/): phương pháp đánh giá thay đổi và đo lường hệ thống.
-- [NIST – Statistical Methods](https://www.itl.nist.gov/div898/handbook/): phân tích biến thiên, thiết kế thí nghiệm và khoảng tin cậy.
-- [PostgreSQL – JSON Types](https://www.postgresql.org/docs/current/datatype-json.html): lưu metadata/result payload có cấu trúc.
+- [Spring AI – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, metrics, and traces.
+- [OpenTelemetry – Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): telemetry semantics and schemas.
+- [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): metric types, units, naming, and labels.
+- [Google SRE Workbook – Experimentation](https://sre.google/workbook/): methods for evaluating changes and measuring systems.
+- [NIST – Statistical Methods](https://www.itl.nist.gov/div898/handbook/): variance analysis, experiment design, and confidence intervals.
+- [PostgreSQL – JSON Types](https://www.postgresql.org/docs/current/datatype-json.html): storing structured metadata/result payloads.
 
-> **Ghi chú triển khai:** Experiment manifest, SQL schema, metric names và decision categories trong bài là thiết kế tham khảo của ứng dụng, không phải schema mặc định của Spring AI. Hãy ghi metadata từ runtime thực tế, giữ artifact bất biến, kiểm tra semantics của metric và công bố giới hạn khi model provider không cung cấp identity cố định. Bài viết là hướng dẫn thiết kế comparability, chưa phải kết quả benchmark hoặc phân tích thống kê trên hệ thống thực tế.
+> **Implementation note:** The experiment manifest, SQL schema, metric names, and decision categories in this lesson are reference application designs, not default Spring AI schemas. Capture metadata from actual runtime execution, keep artifacts immutable, verify metric semantics, and disclose limitations when a model provider does not guarantee fixed identity. This article is a comparability design guide, not benchmark results or statistical analysis of a live system.

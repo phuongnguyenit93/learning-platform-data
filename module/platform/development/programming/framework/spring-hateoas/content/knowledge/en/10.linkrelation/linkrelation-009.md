@@ -1,25 +1,25 @@
-# Relation của item
+# Item Relations
 
-Khi Spring HATEOAS biểu diễn một collection, client cần biết tên relation dùng cho cả tập hợp và cho một tài nguyên đơn lẻ. Hai khái niệm này có liên quan nhưng khác nhau. `itemRelation` đặt tên quan hệ của một item; `collectionRelation` đặt tên quan hệ của collection chứa các item đó. Spring HATEOAS cho phép khai báo hai tên này bằng annotation `@Relation` trên kiểu resource.
+When Spring HATEOAS represents a collection, clients need to know the relation name used both for the collection and for an individual resource. These two concepts are related yet distinct. `itemRelation` names the relation of a single item; `collectionRelation` names the relation of the collection containing those items. Spring HATEOAS lets you declare both names using the `@Relation` annotation on the resource type.
 
-Ví dụ, một đơn hàng là item `order`, còn tập hợp các đơn hàng là `orders`. Khi API trả một collection HAL, khóa dưới `_embedded` thường là `orders`; các phần tử trong mảng là từng representation đơn hàng. Nếu một representation đơn hàng được nhúng như tài nguyên đơn lẻ ở nơi khác, relation của item là `order`. Việc đặt tên rõ ràng giúp client hiểu loại tài nguyên mà nó đang nhận.
+For example, a single order is the `order` item, while a set of orders is `orders`. When the API returns a HAL collection, the key under `_embedded` is typically `orders`; the elements inside the array are individual order representations. If an order representation is embedded as a single resource elsewhere, the item's relation is `order`. Explicit naming helps clients understand what kind of resource they are receiving.
 
-## Item relation và collection relation
+## Item Relation and Collection Relation
 
-Relation mô tả ý nghĩa của tài nguyên hoặc liên kết trong ngữ cảnh hypermedia. Đối với một kiểu resource có thể xuất hiện riêng lẻ hoặc trong collection, nên xác định cả tên item và tên collection:
+Relations describe the meaning of a resource or link in a hypermedia context. For a resource type that can appear individually or inside a collection, you should define both an item name and a collection name:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| `itemRelation` | Relation dùng để nhận diện một resource đơn lẻ thuộc kiểu đó. | `order` |
-| `collectionRelation` | Relation dùng để nhận diện collection của các resource cùng kiểu. | `orders` |
+| `itemRelation` | Relation used to identify a single resource of that type. | `order` |
+| `collectionRelation` | Relation used to identify a collection of resources of the same type. | `orders` |
 
-Với ví dụ đơn hàng, `order` mô tả một đơn hàng cụ thể; `orders` mô tả tập hợp đơn hàng. Tên relation thường là token ngắn, ổn định và có ý nghĩa nghiệp vụ. Không nên để client phải suy ra tên từ tên class Java hoặc cách pluralize một từ tiếng Anh.
+With the order example, `order` describes one specific order; `orders` describes the collection of orders. Relation names are typically short, stable, domain-meaningful tokens. Do not leave clients guessing names inferred from Java class names or English pluralization rules.
 
-Hai relation này cũng khác với relation của một `Link`. `withRel("self")` hoặc `withRel("orders")` tạo một link trong `_links`. `@Relation` cung cấp tên cho representation được nhúng trong hypermedia. Annotation không tự thêm link vào model và cũng không thay thế `withRel(...)`.
+These two relations also differ from the relation of a `Link`. `withRel("self")` or `withRel("orders")` creates a link inside `_links`. `@Relation` supplies names for representations embedded in hypermedia. The annotation neither adds links to the model automatically nor replaces `withRel(...)`.
 
-## Khai báo `@Relation`
+## Declaring `@Relation`
 
-Spring HATEOAS cung cấp annotation `org.springframework.hateoas.server.core.Relation`. Có thể khai báo cả item relation và collection relation trên resource model:
+Spring HATEOAS provides the `org.springframework.hateoas.server.core.Relation` annotation. You can declare both the item relation and the collection relation on a resource model:
 
 ```java
 import java.math.BigDecimal;
@@ -55,13 +55,13 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-`OrderModel` là representation dành cho API. Nó kế thừa `RepresentationModel` để có thể mang link; các trường dữ liệu được công bố qua getter. `@Relation` khai báo hai tên relation cho kiểu model này. Nó không ảnh hưởng đến tên class, tên endpoint hoặc cấu trúc bảng trong database.
+`OrderModel` is the API-facing representation. It extends `RepresentationModel` so it can carry links; data fields are exposed via getters. `@Relation` declares the two relation names for this model type. It does not affect the class name, endpoint paths, or database table structure.
 
-Nếu ứng dụng dùng DTO được bọc bằng `EntityModel`, có thể khai báo `@Relation` trên kiểu nội dung mà relation provider dùng để xác định resource. Dù chọn custom `RepresentationModel` hay `EntityModel<DTO>`, hãy bảo đảm annotation được đặt trên kiểu resource được dùng khi tạo embedded representation.
+If the application uses a DTO wrapped in `EntityModel`, you can declare `@Relation` on the content type that the relation provider inspects to identify the resource. Whether you choose a custom `RepresentationModel` or `EntityModel<DTO>`, ensure the annotation is placed on the resource type used when constructing embedded representations.
 
-## Relation được dùng trong HAL
+## How Relations Are Used in HAL
 
-HAL biểu diễn tài nguyên nhúng trong `_embedded`. Khi một collection đơn hàng được trả về, relation của collection xác định khóa chứa mảng item:
+HAL represents embedded resources inside `_embedded`. When an order collection is returned, the collection relation determines the key holding the array of items:
 
 ```json
 {
@@ -87,19 +87,19 @@ HAL biểu diễn tài nguyên nhúng trong `_embedded`. Khi một collection đ
 }
 ```
 
-Ở đây, `orders` là relation của collection và là khóa trong `_embedded`. Mỗi phần tử là một representation `OrderModel`; bản thân phần tử có thể có self link để client truy cập riêng. HAL không thêm một khóa `order` quanh từng phần tử của mảng. `itemRelation` vẫn quan trọng khi relation provider cần tên của một resource đơn lẻ, còn `collectionRelation` đặt tên cho collection.
+Here, `orders` is the collection relation and the key inside `_embedded`. Each element is an `OrderModel` representation; each element itself can carry a `self` link so clients can access it individually. HAL does not wrap each array element with an `order` key. `itemRelation` still matters when the relation provider needs the name of a single resource, while `collectionRelation` names the collection.
 
-Phân biệt `_embedded` và `_links`:
+Distinguishing `_embedded` and `_links`:
 
-- `_embedded.orders` chứa representation của các đơn hàng được nhúng.
-- `_links.self` trỏ đến chính collection đơn hàng.
-- `_links` bên trong mỗi item có thể chứa `self`, `customer`, `invoice` hoặc các relation khác của đơn hàng.
+- `_embedded.orders` holds representations of the embedded orders.
+- `_links.self` points to the orders collection itself.
+- `_links` inside each item can contain `self`, `customer`, `invoice`, or other order relations.
 
-Nếu API chỉ muốn cung cấp đường dẫn đến collection mà không nhúng nội dung, hãy thêm link bằng `withRel("orders")`. Khi client theo link đó, endpoint collection mới trả `_embedded.orders`.
+If the API only wants to provide a link to the collection without embedding its contents, add a link using `withRel("orders")`. When the client follows that link, the collection endpoint returns `_embedded.orders`.
 
-## Tạo collection với CollectionModel
+## Building Collections with CollectionModel
 
-Assembler chuyển domain entity thành `OrderModel` và tạo self link cho từng item:
+The assembler converts the domain entity into an `OrderModel` and creates a `self` link for each item:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -127,7 +127,7 @@ class OrderModelAssembler
 }
 ```
 
-Controller tạo collection bằng `CollectionModel` và thêm self link cho tập hợp:
+The controller builds the collection with `CollectionModel` and adds a `self` link for the collection:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -172,15 +172,15 @@ class OrderController {
 }
 ```
 
-Khi Spring HATEOAS serialize `CollectionModel<OrderModel>` thành HAL, relation provider xác định tên collection dựa trên kiểu item. `@Relation(collectionRelation = "orders")` bảo đảm collection có tên rõ ràng; item model vẫn mang các link riêng được assembler thêm vào.
+When Spring HATEOAS serializes `CollectionModel<OrderModel>` to HAL, the relation provider determines the collection name from the item type. `@Relation(collectionRelation = "orders")` ensures the collection has an explicit name; item models still carry their own links added by the assembler.
 
-## Relation provider và tên mặc định
+## Relation Providers and Default Names
 
-Spring HATEOAS dùng `LinkRelationProvider` để xác định relation của item và collection. Provider có thể đọc metadata `@Relation` hoặc áp dụng quy tắc mặc định cho kiểu Java. Nếu không khai báo annotation, tên được suy ra từ kiểu resource và quy tắc của provider; điều này tiện cho ví dụ đơn giản nhưng có thể tạo tên không phù hợp với hợp đồng API.
+Spring HATEOAS uses `LinkRelationProvider` to resolve item and collection relations. The provider can read `@Relation` metadata or apply default rules to Java types. Without the annotation, names are inferred from the resource type and the provider's rules; this is convenient for simple examples, but may produce names that do not fit the API contract.
 
-Với API được client sử dụng lâu dài, nên khai báo relation rõ ràng bằng `@Relation`. Nhờ vậy, đổi tên class `OrderModel` thành `PurchaseResource` không nhất thiết làm thay đổi relation công khai `order` và `orders`.
+For APIs consumed long-term by clients, declare relations explicitly with `@Relation`. That way, renaming the `OrderModel` class to `PurchaseResource` does not accidentally change the published `order` and `orders` relations.
 
-Có thể kiểm tra relation mà provider trả về trong unit test:
+You can verify the relations returned by the provider in a unit test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -207,35 +207,35 @@ class OrderRelationTest {
 }
 ```
 
-Kiểm thử này xác nhận metadata relation được resolve theo annotation. Nếu ứng dụng tự cấu hình provider, hãy kiểm tra provider thực tế được Spring inject, vì quy tắc mặc định hoặc provider tùy chỉnh có thể làm thay đổi tên được trả về.
+This test confirms that relation metadata is resolved according to the annotation. If the application configures its own provider, verify the actual provider injected by Spring, because default rules or custom providers can change the returned names.
 
-## Phân biệt item relation với link relation
+## Distinguishing Item Relations from Link Relations
 
-Một item trong collection cũng có thể mang các link. Relation của embedded item và relation của link là hai lớp thông tin khác nhau:
+An item inside a collection can also carry links. Embedded item relations and link relations are two distinct layers of information:
 
-| Thành phần | Vị trí thường gặp trong HAL | Mục đích |
+| Component | Typical Location in HAL | Purpose |
 | --- | --- | --- |
-| Item relation | Tên relation do relation provider xác định cho một resource đơn lẻ. | Nhận diện loại embedded resource. |
-| Collection relation | Khóa của collection trong `_embedded`. | Nhận diện tập hợp các item cùng kiểu. |
-| Link relation | Khóa trong `_links`, chẳng hạn `self`, `next`, `customer`. | Mô tả quan hệ điều hướng đến URI đích. |
+| Item relation | Relation name resolved by the relation provider for a single resource. | Identifies the type of an embedded resource. |
+| Collection relation | Key of the collection inside `_embedded`. | Identifies a collection of items of the same type. |
+| Link relation | Key inside `_links`, such as `self`, `next`, `customer`. | Describes the navigation relationship to a target URI. |
 
-Ví dụ, `orders` trong `_embedded.orders` xác định collection đơn hàng; `self` trong `_links.self` xác định URI của collection hoặc item hiện tại; `customer` trong `_links.customer` dẫn đến khách hàng liên quan. Không nên dùng `itemRelation` để tạo link `self` hoặc thay cho một relation điều hướng.
+For example, `orders` in `_embedded.orders` identifies the orders collection; `self` in `_links.self` identifies the URI of the current collection or item; `customer` in `_links.customer` leads to the related customer. Never use `itemRelation` to construct a `self` link or as a substitute for a navigation relation.
 
-## Đặt tên relation ổn định
+## Naming Relations Stably
 
-Relation là một phần hợp đồng mà client có thể dựa vào để tìm resource. Vì vậy, hãy chọn tên theo ý nghĩa nghiệp vụ và giữ nhất quán giữa các endpoint:
+Relations are part of the contract clients rely on to locate resources. Therefore, choose names by business semantics and keep them consistent across endpoints:
 
-- Dùng danh từ số ít cho item, ví dụ `order`, `product`, `customer`.
-- Dùng tên collection rõ ràng, ví dụ `orders`, `products`, `customers`.
-- Dùng relation chuẩn IANA khi ngữ nghĩa phù hợp, chẳng hạn `self`, `next`, `prev` hoặc `collection` cho link.
-- Với quan hệ riêng của domain, chọn token hoặc URI relation có ý nghĩa và ghi nhận trong hợp đồng API.
-- Không đổi relation chỉ vì đổi tên class, package hoặc cấu trúc lưu trữ.
+- Use singular nouns for items, such as `order`, `product`, `customer`.
+- Use clear collection names, such as `orders`, `products`, `customers`.
+- Use standard IANA relations when semantics match, such as `self`, `next`, `prev`, or `collection` for links.
+- For domain-specific relationships, choose meaningful tokens or URI relations and document them in the API contract.
+- Never change a relation solely because a class, package, or storage structure was renamed.
 
-Không nên suy đoán relation từ tên bảng database. Resource API có thể tổng hợp nhiều entity, và một entity có thể được biểu diễn theo nhiều góc nhìn. Tên relation nên mô tả resource mà client nhìn thấy.
+Do not derive relations from database table names. An API resource may aggregate multiple entities, and one entity can be represented from multiple perspectives. Relation names should describe the resource as seen by the client.
 
-## Kiểm thử relation trong response HAL
+## Testing Relations in HAL Responses
 
-Kiểm thử HTTP xác nhận collection được serialize dưới đúng relation và từng item có self link:
+HTTP tests confirm that the collection is serialized under the expected relation and each item has a `self` link:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -269,25 +269,25 @@ class OrderControllerTest {
 }
 ```
 
-Fixture cần có ít nhất một đơn hàng nếu test truy cập phần tử `[0]`. Với collection rỗng, hãy kiểm tra response theo quy tắc HAL của ứng dụng mà không giả định phần tử đầu tiên tồn tại. Kết hợp unit test cho `LinkRelationProvider` với MockMvc test giúp bảo vệ cả tên relation đã cấu hình lẫn JSON mà client thực sự nhận.
+The test fixture must contain at least one order if the test accesses element `[0]`. For empty collections, check the response according to your application's HAL rules without assuming the first element exists. Combining unit tests for `LinkRelationProvider` with MockMvc tests protects both the configured relation names and the actual JSON received by clients.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| Chỉ khai báo `collectionRelation` | Tên collection rõ nhưng relation item có thể vẫn theo mặc định. | Khai báo cả `itemRelation` và `collectionRelation` khi cần hợp đồng rõ ràng. |
-| Nhầm `itemRelation` với `withRel` | Mong đợi annotation tự thêm link nhưng response không có link đó. | Dùng assembler và `withRel` để tạo link điều hướng. |
-| Đổi tên class làm đổi relation mặc định | Client phụ thuộc vào tên suy ra từ implementation. | Khai báo relation tường minh bằng `@Relation`. |
-| Dùng tên item cho khóa collection | Client khó phân biệt một item và tập hợp item. | Dùng số ít cho item, số nhiều hoặc tên tập hợp cho collection. |
-| Kiểm thử chỉ dựa vào Java annotation | JSON HAL có thể dùng provider hoặc cấu hình khác. | Kiểm thử cả provider và response HTTP thực tế. |
+| Declaring only `collectionRelation` | The collection name is explicit, but the item relation may fall back to defaults. | Declare both `itemRelation` and `collectionRelation` when a clear contract is needed. |
+| Confusing `itemRelation` with `withRel` | Expecting the annotation to add a link automatically when the response lacks it. | Use an assembler and `withRel` to create navigation links. |
+| Renaming a class changes default relations | Clients depend on names inferred from implementation. | Declare relations explicitly using `@Relation`. |
+| Using an item name for the collection key | Clients struggle to distinguish a single item from a collection of items. | Use singular for items, plural or collective names for collections. |
+| Testing solely against Java annotations | HAL JSON may use a different provider or configuration. | Test both the provider and actual HTTP responses. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Xác định riêng relation của item và relation của collection.
-- Dùng `@Relation(itemRelation = "...", collectionRelation = "...")` trên kiểu resource phù hợp.
-- Dùng `CollectionModel` để biểu diễn tập hợp; thêm link điều hướng riêng bằng `Link` API.
-- Xem `itemRelation` và `collectionRelation` là metadata tên resource; không nhầm với `rel` của link trong `_links`.
-- Giữ relation ổn định khi đổi tên class hoặc cấu trúc nội bộ.
-- Kiểm thử relation provider và JSON HAL mà client nhận được.
+- Define the item relation and the collection relation separately.
+- Use `@Relation(itemRelation = "...", collectionRelation = "...")` on the appropriate resource type.
+- Use `CollectionModel` to represent collections; add navigation links separately via the `Link` API.
+- Treat `itemRelation` and `collectionRelation` as resource-naming metadata; do not confuse them with `rel` of links inside `_links`.
+- Keep relations stable when renaming classes or internal structures.
+- Test the relation provider and the HAL JSON received by clients.
 
-Khi item relation và collection relation được định nghĩa rõ, representation của một resource và tập hợp resource có thể được nhận diện nhất quán. Client dựa vào tên relation để diễn giải nội dung hypermedia, còn ứng dụng vẫn có thể thay đổi class và cấu trúc nội bộ mà không làm đổi hợp đồng công khai.
+When item relations and collection relations are clearly defined, representations of individual resources and collections can be recognized consistently. Clients rely on relation names to interpret hypermedia content, while the application remains free to change internal classes and structures without breaking the public contract.

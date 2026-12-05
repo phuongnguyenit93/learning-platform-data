@@ -1,58 +1,58 @@
-# Chỉ mục principal, tác vụ cleanup và chi phí dữ liệu phụ trợ
+# Principal Index, Cleanup Jobs, and Auxiliary Data Overhead
 
-Spring Session có thể lưu nhiều phiên của cùng một người dùng trong Redis hoặc JDBC. Khi cần tìm tất cả session theo người dùng, chẳng hạn để giới hạn số lần đăng nhập đồng thời, hiển thị thiết bị đang đăng nhập hoặc thu hồi mọi phiên sau khi đổi mật khẩu, ứng dụng cần một cách tra cứu từ principal tới các session ID. Chỉ mục principal giải quyết truy vấn này bằng cách lưu một ánh xạ phụ trợ bên cạnh dữ liệu session.
+Spring Session can store multiple sessions for the same user in Redis or JDBC. When you need to find all sessions belonging to a user—such as for limiting concurrent logins, displaying signed-in devices, or revoking all sessions after a password change—the application needs a lookup from principal to session IDs. The principal index solves this query by storing an auxiliary mapping alongside session data.
 
-Chỉ mục giúp tra cứu nhanh hơn nhưng cũng tạo thêm chi phí: mỗi lần session được tạo, xác thực, đổi principal, gia hạn, xóa hoặc hết hạn có thể kéo theo cập nhật index; cleanup phải dọn cả session lẫn dữ liệu phụ trợ; index lớn làm tăng RAM, dung lượng database, I/O, replication traffic và thời gian khôi phục. Nếu index bị stale, truy vấn có thể trả session ID không còn tồn tại hoặc bỏ sót session hợp lệ.
+Indexes speed up lookups but also add overhead: every time a session is created, authenticated, changes principal, is extended, deleted, or expires, it can entail an index update; cleanup must clean both sessions and auxiliary data; large indexes increase RAM, database storage, I/O, replication traffic, and recovery time. If an index becomes stale, queries may return session IDs that no longer exist or miss valid sessions.
 
-Bài học này tập trung vào:
+This lesson focuses on:
 
-- Vai trò của `FindByIndexNameSessionRepository` và principal index.
-- Cách Spring Session lấy principal từ session, thường thông qua Spring Security.
-- Khác biệt giữa Redis indexed repository và JDBC indexed repository.
-- Đồng bộ index khi tạo, cập nhật, xóa và hết hạn session.
-- Thiết kế cleanup an toàn khi chạy nhiều instance.
-- Đo chi phí dữ liệu phụ trợ và kiểm soát tăng trưởng index.
-- Kiểm thử tính đúng đắn, race condition và hiệu năng của truy vấn theo principal.
+- The role of `FindByIndexNameSessionRepository` and the principal index.
+- How Spring Session extracts the principal from a session, typically via Spring Security.
+- Differences between the Redis indexed repository and the JDBC indexed repository.
+- Keeping the index synchronized on session creation, update, deletion, and expiration.
+- Designing safe cleanup when running across multiple instances.
+- Measuring auxiliary data overhead and controlling index growth.
+- Testing correctness, race conditions, and performance of principal-based queries.
 
-## 1. Vì sao cần chỉ mục principal?
+## 1. Why is a principal index needed?
 
-Session thường được tra cứu bằng session ID lấy từ cookie. Đây là đường đọc phổ biến của request HTTP. Nhưng một số nghiệp vụ bắt đầu từ principal name và cần tìm các session liên quan:
+Sessions are normally looked up by the session ID from a cookie. That is the common read path for HTTP requests. However, some business workflows start from a principal name and need to locate related sessions:
 
-- Quản trị viên xem các phiên đang hoạt động của một tài khoản.
-- Giới hạn một tài khoản chỉ có tối đa N phiên đồng thời.
-- Đăng xuất mọi thiết bị sau khi đổi mật khẩu.
-- Thu hồi phiên khi tài khoản bị khóa hoặc nghi ngờ bị xâm nhập.
-- Phát hiện một principal có quá nhiều session.
-- Hiển thị thiết bị và thời điểm truy cập gần nhất.
+- An administrator viewing active sessions for an account.
+- Limiting an account to at most N concurrent sessions.
+- Signing out all devices after a password change.
+- Revoking sessions when an account is locked or suspected compromised.
+- Detecting a principal with an abnormally high session count.
+- Displaying signed-in devices and last access timestamps.
 
-Nếu chỉ có tra cứu theo session ID, ứng dụng không có đường truy vấn hiệu quả từ principal tới danh sách session. Một cách ngây thơ là quét toàn bộ session store, đọc từng session rồi so sánh principal. Chi phí tăng theo tổng số session của hệ thống và có thể gây tải lớn.
+With only session-ID lookup, the application has no efficient query path from a principal to its session list. A naive approach scans the entire session store, reads each session, and compares principals. That cost grows with the total number of sessions in the system and can generate heavy load.
 
-Chỉ mục principal lưu mối quan hệ phụ:
+The principal index stores a secondary mapping:
 
 ~~~text
 principal name -> session IDs
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 alice@example.test -> [S101, S208, S309]
 bob@example.test   -> [S410]
 ~~~
 
-Khi cần thu hồi mọi session của Alice, ứng dụng đọc danh sách ID của Alice rồi xóa từng session tương ứng. Chỉ mục giúp tìm candidate nhanh, nhưng trạng thái session chính vẫn nằm trong repository.
+When all of Alice's sessions must be revoked, the application reads Alice's ID list and deletes each corresponding session. The index locates candidates quickly, while primary session state remains in the repository.
 
 ## 2. FindByIndexNameSessionRepository
 
-Spring Session định nghĩa interface `FindByIndexNameSessionRepository<S extends Session>` để repository hỗ trợ tìm session theo một index name và index value. Hằng số phổ biến:
+Spring Session defines the `FindByIndexNameSessionRepository<S extends Session>` interface so repositories can support finding sessions by an index name and index value. A common constant:
 
 ~~~java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ~~~
 
-Index name này biểu thị principal name. Interface cũng cung cấp phương thức tiện ích `findByPrincipalName(String principalName)` trên các implementation hỗ trợ.
+This index name represents the principal name. The interface also provides a convenience method `findByPrincipalName(String principalName)` on supporting implementations.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -63,9 +63,9 @@ sessions.forEach((sessionId, session) -> {
 });
 ~~~
 
-Đây là ví dụ minh họa. Trong ứng dụng thực tế, inject đúng kiểu repository mà cấu hình đang tạo; không phải mọi `SessionRepository` đều triển khai `FindByIndexNameSessionRepository`. Nếu repository không hỗ trợ principal lookup, phương thức này không thể tự tạo index bằng cách quét toàn bộ storage.
+This is an illustrative example. In a real application, inject the exact repository type produced by your configuration; not every `SessionRepository` implements `FindByIndexNameSessionRepository`. If the repository does not support principal lookup, this method cannot synthesize an index by scanning all of storage.
 
-Có thể dùng API tổng quát:
+You can use the general API:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -74,46 +74,46 @@ Map<String, ? extends Session> sessions =
                 "alice@example.test");
 ~~~
 
-Giá trị trả về thường là map từ session ID tới session. Hãy xem nó như tập candidate tại thời điểm truy vấn; session có thể hết hạn hoặc bị xóa ngay sau khi kết quả được trả về. Khi thực hiện thao tác nhạy cảm, cần xử lý session không còn tồn tại và race giữa query với delete.
+The return value is typically a map from session ID to session. Treat it as a candidate set at query time; a session may expire or be deleted immediately after results return. When performing sensitive operations, handle missing sessions and races between query and delete.
 
-## 3. Principal index là dữ liệu phụ trợ
+## 3. The principal index is auxiliary data
 
-Chỉ mục principal không phải nguồn xác thực độc lập. Nó là dữ liệu dẫn đường để tìm session. Authentication vẫn phải được khôi phục và kiểm tra theo session state cùng chính sách Spring Security.
+The principal index is not an independent source of authentication. It is navigational data for finding sessions. Authentication must still be restored and verified from session state and Spring Security policies.
 
-Phân biệt:
+Distinguish:
 
-| Dữ liệu | Vai trò | Có thể dùng làm bằng chứng xác thực? |
+| Data | Role | Can serve as proof of authentication? |
 | --- | --- | --- |
-| Session record | Lưu attributes, thời gian và trạng thái session | Có thể chứa SecurityContext cần được xác minh theo security chain |
-| Session ID trong cookie | Định danh session để repository tra cứu | Là credential nhạy cảm; phải được bảo vệ |
-| Principal index | Tìm các session có liên quan tới principal | Không; chỉ là index phụ trợ |
-| Account record | Trạng thái tài khoản, khóa/mở, security version | Là nguồn nghiệp vụ theo chính sách của ứng dụng |
-| Audit record | Ghi lại hành động và actor | Không thay thế quyết định authorization hiện tại |
+| Session record | Stores attributes, timestamps, and session state | May hold `SecurityContext` that must be verified by the security chain |
+| Session ID in cookie | Identifies the session for repository lookup | Sensitive credential; must be protected |
+| Principal index | Finds sessions related to a principal | No; auxiliary index only |
+| Account record | Account status, lock/unlock, security version | Business source of truth per application policy |
+| Audit record | Records actions and actors | Does not replace current authorization decisions |
 
-Index có thể stale hoặc thiếu do lỗi cập nhật, cleanup, failover hay phiên bản code không tương thích. Vì vậy, kết quả index không nên tự cấp quyền truy cập dữ liệu hoặc chứng minh người dùng đang đăng nhập. Trước khi thao tác với từng session, repository phải xác minh session còn tồn tại và còn hiệu lực.
+An index can become stale or incomplete due to update failures, cleanup, failover, or incompatible code versions. Therefore, index results must never by themselves grant data access or prove a user is currently logged in. Before acting on each session, the repository must verify the session still exists and is still valid.
 
-## 4. Spring Session lấy principal name từ đâu?
+## 4. Where does Spring Session get the principal name?
 
-Trong ứng dụng Spring Security, principal thường nằm trong `Authentication` được lưu trong `SecurityContext`. Spring Session có thể dùng `PrincipalNameIndexResolver` để trích principal name từ SecurityContext được lưu trong session.
+In Spring Security applications, the principal usually resides in the `Authentication` stored inside `SecurityContext`. Spring Session can use `PrincipalNameIndexResolver` to extract the principal name from the `SecurityContext` stored in the session.
 
-Luồng khái quát:
+High-level flow:
 
-1. Người dùng đăng nhập.
-2. Spring Security tạo Authentication và lưu SecurityContext.
-3. SecurityContext được lưu vào session theo cấu hình security context repository.
-4. Khi repository lưu session, index resolver đọc principal name.
-5. Repository cập nhật chỉ mục principal để ánh xạ principal tới session ID.
-6. Truy vấn theo principal sử dụng index thay vì quét mọi session.
+1. The user logs in.
+2. Spring Security creates `Authentication` and saves `SecurityContext`.
+3. `SecurityContext` is saved into the session per the security context repository configuration.
+4. When the repository saves the session, the index resolver reads the principal name.
+5. The repository updates the principal index to map the principal to the session ID.
+6. Queries by principal use the index instead of scanning every session.
 
-Trong các ứng dụng dùng Spring Security, attribute session thường chứa SecurityContext. Tên attribute và cách trích xuất phụ thuộc integration/version; không tự giả định mọi ứng dụng lưu Authentication theo cùng một cách.
+In applications using Spring Security, a session attribute typically holds `SecurityContext`. Attribute names and extraction depend on integration/version; do not blindly assume every application stores `Authentication` the exact same way.
 
-Nếu custom authentication không đặt principal trong SecurityContext theo cấu trúc mà resolver mặc định hiểu, index có thể không được tạo. Khi đó, cần cấu hình resolver phù hợp hoặc lưu một attribute index riêng có kiểm soát.
+If custom authentication does not place the principal inside `SecurityContext` in the structure the default resolver expects, the index may not be populated. In that case, configure an appropriate resolver or store a controlled dedicated index attribute.
 
-## 5. PrincipalNameIndexResolver và custom index resolver
+## 5. PrincipalNameIndexResolver and custom index resolvers
 
-Resolver quyết định index name/value nào được trích từ session. Với principal lookup, Spring Session có resolver tiêu chuẩn để lấy tên principal từ SecurityContext. Nếu cần index theo tenant, account ID hoặc loại principal khác, có thể xây dựng resolver riêng theo API của phiên bản đang dùng.
+A resolver determines which index name/value pairs are extracted from a session. For principal lookup, Spring Session provides a standard resolver that extracts the principal name from `SecurityContext`. If you need to index by tenant, account ID, or another principal type, you can build a custom resolver using your version's API.
 
-Một resolver tùy chỉnh cần trả về các cặp index name/value ổn định:
+A custom resolver should return stable index name/value pairs:
 
 ~~~text
 principalName -> alice@example.test
@@ -121,66 +121,66 @@ tenantId      -> tenant-42
 accountId     -> 78123
 ~~~
 
-Không đưa dữ liệu nhạy cảm hoặc không ổn định vào index value. Tránh dùng display name vì người dùng có thể đổi tên; ưu tiên ID bất biến. Nếu principal name có thể đổi, cần cập nhật index cũ và mới nhất quán.
+Do not put sensitive or unstable data into index values. Avoid display names because users can rename themselves; prefer immutable IDs. If a principal name can change, update old and new indexes consistently.
 
-Các quyết định cần chốt:
+Decisions to lock down:
 
-- Principal name có phân biệt chữ hoa/chữ thường không?
-- Có chuẩn hóa Unicode hoặc khoảng trắng không?
-- Tenant có phải một phần của khóa index không?
-- Principal có thể đổi tên hay được tái sử dụng sau khi tài khoản bị xóa không?
-- Nhiều loại Authentication có cùng cách trích principal không?
-- Session anonymous có bị index hay không?
+- Is the principal name case-sensitive?
+- Is Unicode or whitespace normalized?
+- Is tenant part of the index key?
+- Can a principal be renamed or reused after account deletion?
+- Do multiple `Authentication` types extract the principal the same way?
+- Are anonymous sessions indexed or not?
 
-Nếu nhiều tenant có thể dùng cùng username, chỉ index theo username sẽ trộn session giữa tenant. Nên dùng một giá trị định danh duy nhất, ví dụ tenant ID kết hợp account ID, hoặc index riêng cho từng chiều truy vấn.
+If multiple tenants can share the same username, indexing by username alone mixes sessions across tenants. Use a globally unique identifier, such as tenant ID combined with account ID, or separate indexes per query dimension.
 
 ## 6. Redis indexed repository
 
-Spring Session Redis có implementation indexed để hỗ trợ truy vấn theo principal và các index session khác. Cấu hình và annotation bật repository phụ thuộc phiên bản Spring Session; thường cần chọn cấu hình Redis indexed session repository thay vì repository Redis không có indexing.
+Spring Session Redis provides an indexed implementation to support queries by principal and other session indexes. Configuration and annotations enabling the repository depend on Spring Session version; you typically select the Redis indexed session repository configuration rather than a non-indexed Redis repository.
 
-Về mặt logic, Redis indexed repository quản lý:
+Logically, a Redis indexed repository manages:
 
-- Dữ liệu session chính.
-- Metadata expiration và key phụ trợ cần cho lifecycle.
-- Index từ principal name tới session ID.
-- Các cấu trúc phụ trợ để tìm session theo index value.
+- Primary session data.
+- Expiration metadata and auxiliary keys needed for lifecycle management.
+- Indexes from principal name to session IDs.
+- Auxiliary structures for finding sessions by index value.
 
-Tên key và cấu trúc dữ liệu cụ thể là chi tiết implementation; không nên hard-code vào code ứng dụng nếu API repository đã cung cấp truy vấn. Khi nâng cấp phiên bản, cấu trúc nội bộ có thể thay đổi.
+Exact key names and data structures are implementation details; avoid hard-coding them in application code when repository APIs already expose queries. Across version upgrades, internal structures can change.
 
-### 6.1. Chi phí Redis index
+### 6.1. Redis index overhead
 
-Mỗi principal có thể có một tập session ID. Chi phí phụ thuộc:
+Each principal can have a set of session IDs. Cost depends on:
 
-- Số principal có session.
-- Số session trung bình và tối đa trên mỗi principal.
-- Độ dài principal/index value và session ID.
-- Kiểu dữ liệu Redis dùng để lưu index.
-- Số lượng index khác ngoài principal.
-- Replication, persistence và memory fragmentation.
+- Number of principals with sessions.
+- Average and maximum sessions per principal.
+- Length of principal/index values and session IDs.
+- Redis data types used to store the index.
+- Number of additional indexes beyond principal.
+- Replication, persistence, and memory fragmentation.
 
-Một tài khoản có hàng nghìn session có thể tạo index lớn và thao tác xóa hàng loạt tốn thời gian. Một hệ thống có hàng triệu principal dù mỗi principal chỉ có một session vẫn tạo số lượng key/member đáng kể.
+An account with thousands of sessions can create a large index and expensive bulk deletions. A system with millions of principals—even with one session each—still creates a substantial number of keys/members.
 
-Không chỉ đo số session chính. Đo cả số key index, số member, memory usage và thời gian query/delete theo principal.
+Do not measure only primary session count. Measure index key counts, member counts, memory usage, and principal query/delete latency as well.
 
-### 6.2. Redis keyspace notification và expiration
+### 6.2. Redis keyspace notifications and expiration
 
-Một số khả năng cleanup/index/event của Redis repository phụ thuộc keyspace notifications. Khi session hết hạn, notification có thể giúp repository hoặc listener dọn index và phát event. Tuy nhiên:
+Some cleanup/index/event capabilities of the Redis repository rely on keyspace notifications. When a session expires, notifications can help the repository or listener clean up indexes and emit events. However:
 
-- Notification phải được bật theo cấu hình Redis mà implementation yêu cầu.
-- Redis managed service có thể giới hạn CONFIG hoặc notification settings.
-- Expiration event có thể đến trễ so với deadline.
-- Notification có thể không được xem là durable event stream.
-- Listener disconnect hoặc process restart có thể bỏ lỡ event.
+- Notifications must be enabled with the Redis configuration flags required by the implementation.
+- Managed Redis services may restrict `CONFIG` or notification settings.
+- Expiration events may arrive late relative to the deadline.
+- Notifications should not be treated as a durable event stream.
+- Listener disconnects or process restarts can miss events.
 
-Vì vậy, đừng coi keyspace notification là cơ chế duy nhất bảo đảm index không bao giờ stale. Cần hiểu cleanup fallback và khả năng đối soát theo phiên bản repository.
+Therefore, do not treat keyspace notifications as the sole guarantee that indexes never become stale. Understand cleanup fallbacks and reconciliation capabilities for your repository version.
 
 ## 7. JDBC indexed repository
 
-Với JDBC, session thường được lưu trong bảng session và bảng attributes. Indexed repository có thể lưu principal name trong cột riêng của bảng session để truy vấn theo principal.
+With JDBC, sessions are typically stored in a session table and an attributes table. The indexed repository can store the principal name in a dedicated column of the session table for principal queries.
 
-Schema chuẩn Spring Session JDBC thường có các cột thời gian như creation time, last access time, max inactive interval và expiry time, cùng principal name khi dùng indexed repository. Bảng attributes lưu session attributes. Tên cột, kiểu dữ liệu và index phải theo schema script đúng phiên bản.
+The standard Spring Session JDBC schema normally has timestamp columns such as creation time, last access time, max inactive interval, and expiry time, plus principal name when using the indexed repository. The attributes table stores session attributes. Column names, data types, and indexes must match the schema script for the exact version.
 
-Truy vấn theo principal có thể dùng index database trên cột principal name. Ví dụ SQL khái quát:
+Principal queries can leverage a database index on the principal name column. High-level SQL example:
 
 ~~~sql
 SELECT PRIMARY_ID, SESSION_ID, EXPIRY_TIME
@@ -189,114 +189,114 @@ WHERE PRINCIPAL_NAME = :principalName
   AND EXPIRY_TIME > :now;
 ~~~
 
-Đây là truy vấn minh họa, không thay thế SQL do repository phát hành. Repository có thể join hoặc đọc thêm bảng attributes và áp dụng logic expiration khác. Không truy cập trực tiếp schema nội bộ từ nghiệp vụ nếu API repository đã đáp ứng.
+This is an illustrative query, not a replacement for the SQL issued by the repository. The repository may join or also read the attributes table and apply additional expiration logic. Do not query internal tables directly from business code when repository APIs suffice.
 
-### 7.1. Chi phí JDBC index
+### 7.1. JDBC index overhead
 
-Index database giúp query principal nhanh hơn nhưng làm tăng:
+Database indexes speed up principal queries while increasing:
 
-- Dung lượng index trên disk.
-- Chi phí insert/update/delete.
-- WAL/redo log và replication traffic.
-- I/O khi cleanup xóa nhiều row.
-- Lock contention khi nhiều request cùng cập nhật session.
-- Thời gian backup, restore và migration.
+- On-disk index size.
+- Insert/update/delete overhead.
+- WAL/redo logs and replication traffic.
+- I/O when cleanup deletes many rows.
+- Lock contention when concurrent requests update sessions.
+- Backup, restore, and migration duration.
 
-Nếu principal name dài hoặc index nhiều cột, kích thước index tăng. Nếu truy vấn luôn theo tenant và principal, một composite index phù hợp có thể hiệu quả hơn nhiều index đơn, nhưng phải dựa trên query plan thực tế.
+Long principal names or indexing many columns grows index size. If queries always filter by tenant and principal, an appropriate composite index may outperform several single-column indexes, though always verify with actual query plans.
 
-## 8. Đồng bộ index trong vòng đời session
+## 8. Index synchronization across the session lifecycle
 
-Index cần nhất quán với session chính trong các chuyển đổi:
+The index must stay consistent with the primary session across transitions:
 
-| Thao tác | Cập nhật index mong đợi |
+| Operation | Expected index update |
 | --- | --- |
-| Tạo session chưa xác thực | Có thể chưa có principal index |
-| Đăng nhập và lưu SecurityContext | Thêm session ID vào index principal |
-| Cập nhật thuộc tính không đổi principal | Giữ nguyên quan hệ index |
-| Principal thay đổi | Xóa quan hệ cũ và thêm quan hệ mới |
-| Logout/delete | Xóa session ID khỏi index |
-| Session hết hạn | Xóa hoặc làm cho index stale không còn trả session hợp lệ |
-| Revoke tất cả phiên | Xóa từng session và cập nhật index tương ứng |
+| Create unauthenticated session | May not have a principal index yet |
+| Log in and save `SecurityContext` | Add session ID to the principal index |
+| Update attributes without changing principal | Keep index mapping intact |
+| Principal changes | Remove old mapping and add new mapping |
+| Logout/delete | Remove session ID from index |
+| Session expires | Remove or make stale index entries no longer return valid sessions |
+| Revoke all sessions | Delete each session and update the index accordingly |
 
-Không phải mọi repository cập nhật index ở cùng thời điểm hoặc bằng cùng transaction. Redis có thể dùng nhiều lệnh/structures; JDBC có thể dùng transaction trên cùng database. Hãy xác định consistency guarantee của implementation và kiểm thử các khoảng thời gian chuyển tiếp.
+Not every repository updates the index at the exact same moment or within the same transaction. Redis may use multiple commands/structures; JDBC may use a transaction on the same database. Identify your implementation's consistency guarantees and test transitional windows.
 
-## 9. Session anonymous chuyển thành authenticated
+## 9. Anonymous session becoming authenticated
 
-Một session có thể được tạo trước khi đăng nhập. Sau khi xác thực, SecurityContext được thêm vào session và principal index có thể được tạo ở lần save phù hợp.
+A session may be created before login. After authentication, `SecurityContext` is added to the session and the principal index can be created on the corresponding save.
 
-Test cần kiểm tra:
+Tests should verify:
 
-1. Tạo session anonymous.
-2. Xác nhận session chưa xuất hiện trong principal index nếu policy không index anonymous.
-3. Thực hiện login và lưu SecurityContext.
-4. Đọc theo principal name.
-5. Xác nhận session ID được đưa vào kết quả.
-6. Đổi hoặc xóa SecurityContext theo luồng logout.
-7. Xác nhận index được cập nhật theo contract.
+1. Create an anonymous session.
+2. Confirm the session does not yet appear in the principal index if policy excludes anonymous sessions.
+3. Perform login and save `SecurityContext`.
+4. Look up by principal name.
+5. Confirm the session ID is included in the results.
+6. Change or clear `SecurityContext` per the logout flow.
+7. Confirm the index updates according to contract.
 
-Nếu index được trích khi repository lưu session, thay đổi SecurityContext phải được persist. Chỉ sửa object trong memory mà không save không đủ để cập nhật index.
+If the index is extracted when the repository saves the session, `SecurityContext` changes must be persisted. Mutating the object in memory without saving is not enough to update the index.
 
-## 10. Principal thay đổi và index cũ
+## 10. Principal changes and stale indexes
 
-Principal có thể thay đổi do account rename, liên kết identity provider, chuyển tenant hoặc custom authentication. Khi principal value đổi, repository cần loại bỏ mapping cũ và thêm mapping mới.
+A principal can change due to account rename, identity provider linking, tenant switch, or custom authentication. When the principal value changes, the repository must remove the old mapping and add the new mapping.
 
-Nếu chỉ thêm index mới mà không xóa index cũ:
+If you add the new index without removing the old index:
 
-- Truy vấn principal cũ trả session đã chuyển.
-- Một thao tác revoke theo principal cũ có thể xóa nhầm session hiện tại.
-- Index cũ giữ member mồ côi và tăng chi phí cleanup.
+- Queries for the old principal return the migrated session.
+- A revocation targeting the old principal can mistakenly delete the current session.
+- The old index retains orphaned members and increases cleanup cost.
 
-Nếu xóa index cũ trước khi lưu session mới rồi thao tác ghi thất bại, session có thể không được tìm thấy theo cả hai principal. Với JDBC cùng transaction có thể cập nhật nhất quán hơn; với Redis nhiều key, cần hiểu atomicity và cách repository xử lý partial failure.
+If you delete the old index before saving the new session and the write fails, the session may become unreachable under both principals. With JDBC, a single transaction can update more consistently; with multi-key Redis, understand atomicity and how the repository handles partial failures.
 
-Không cho phép principal rename đồng thời mà không có quy tắc thứ tự hoặc version. Nếu cần, lưu principal immutable ID trong index chính và dùng username như một index phụ có thể tái tạo.
+Do not allow concurrent principal renames without ordering rules or versioning. When needed, store an immutable principal ID in the primary index and treat username as a rebuildable secondary index.
 
-## 11. Cleanup session hết hạn và index phụ
+## 11. Cleaning up expired sessions and secondary indexes
 
-Cleanup phải xử lý cả session chính lẫn dữ liệu phụ trợ. Nếu chỉ xóa session record mà không xóa principal index, truy vấn theo principal có thể tiếp tục trả session ID mồ côi.
+Cleanup must handle both primary sessions and auxiliary data. Deleting only the session record without removing the principal index leaves principal queries returning orphaned session IDs.
 
-Ngược lại, nếu xóa index trước nhưng session delete thất bại, session còn tồn tại mà không thể tìm qua index. Đây là một dạng partial update cần được xử lý bằng transaction, atomic script, retry hoặc reconciliation tùy storage.
+Conversely, deleting the index first while session deletion fails leaves an existing session unreachable via the index. This is a partial update that must be handled via transactions, atomic scripts, retries, or reconciliation depending on storage.
 
 ### 11.1. JDBC cleanup
 
-JDBC repository có thể cung cấp tác vụ cleanup định kỳ xóa session hết hạn. Cần xác minh:
+The JDBC repository can provide a periodic cleanup task deleting expired sessions. Verify:
 
-- Cleanup query dùng đúng expiry column và index database.
-- Row attributes được xóa qua foreign key cascade hoặc thao tác cleanup tương ứng của schema.
-- Principal index được cập nhật do row xóa.
-- Batch size không tạo transaction quá lớn.
-- Nhiều node không tranh chấp quá mức khi cùng chạy cleanup.
-- Cleanup có metric và log số lượng row bị xóa.
+- The cleanup query uses the right expiry column and database index.
+- Attribute rows are deleted via foreign-key cascade or the schema's corresponding cleanup step.
+- The principal index updates as rows are deleted.
+- Batch size does not create oversized transactions.
+- Multiple nodes do not contend excessively when running cleanup simultaneously.
+- Cleanup emits metrics and logs deleted row counts.
 
-Không tự viết lệnh DELETE trực tiếp vào bảng session khi repository đang quản lý lifecycle, trừ khi thiết kế đã tính đến attributes, index, events và transaction. Xóa một bảng chính mà bỏ sót bảng phụ sẽ tạo dữ liệu mồ côi.
+Do not issue direct `DELETE` statements against the session table while the repository manages its lifecycle unless your design accounts for attributes, indexes, events, and transactions. Deleting the parent table while skipping child tables creates orphan data.
 
 ### 11.2. Redis cleanup
 
-Redis có thể tự hết hạn key session theo TTL. Nhưng index phụ có thể có lifecycle khác key session chính. Kiểm tra:
+Redis can expire primary session keys automatically via TTL. However, secondary indexes may have lifecycles distinct from the primary session key. Check:
 
-- Index member có được loại bỏ khi session expired/deleted không?
-- Cleanup phụ thuộc keyspace notifications hay tác vụ khác?
-- Có shadow/phantom key để giữ metadata phục vụ event không?
-- Notification bị mất có để lại index member không?
-- Có cơ chế dọn stale member khi truy vấn hoặc đối soát không?
+- Are index members removed when a session expires or is deleted?
+- Does cleanup depend on keyspace notifications or another task?
+- Are there shadow/phantom keys preserving metadata for events?
+- Do dropped notifications leave stale index members behind?
+- Is there a mechanism to purge stale members during queries or reconciliation?
 
-Đừng giả định Redis tự xóa member trong mọi set/zset chỉ vì key session chính hết hạn. Cần kiểm tra cách repository cụ thể quản lý index và expiration.
+Do not assume Redis automatically removes members from every set/zset just because the primary session key expired. Check how your specific repository manages indexes and expiration.
 
-## 12. Cleanup chạy trên nhiều instance
+## 12. Multi-instance cleanup execution
 
-Nếu mọi instance đều chạy cleanup task, cùng một session có thể được nhiều worker phát hiện. Tác vụ cleanup nên idempotent và có chiến lược phân phối công việc:
+If every instance runs the cleanup task, the same session can be discovered by multiple workers. Cleanup tasks should be idempotent and use a work-distribution strategy:
 
-- Một worker leader dùng distributed lease.
-- Chia partition theo shard hoặc key range.
-- Nhiều worker dùng delete có điều kiện/atomic và chỉ worker thực sự xóa mới cập nhật số liệu tương ứng.
-- JDBC dùng batch locking/skip locked nếu database hỗ trợ.
+- A single leader worker using a distributed lease.
+- Partitioning by shard or key range.
+- Multiple workers using conditional/atomic deletes where only the worker that actually deleted the record updates the corresponding metrics.
+- JDBC using batch locking/skip locked if supported by the database.
 
-Lock `synchronized` hoặc biến static chỉ có tác dụng trong một JVM, không ngăn worker trên node khác chạy cùng lúc.
+`synchronized` locks or static variables only operate within a single JVM and do not prevent workers on other nodes from running concurrently.
 
-Cleanup cần tránh race với request đang gia hạn session. Nếu worker đọc expiry cũ rồi xóa sau khi request đã cập nhật expiry mới, session hợp lệ có thể bị xóa. Dùng conditional delete dựa trên expiry/version quan sát được hoặc transaction/atomic script để tránh xóa nhầm.
+Cleanup must avoid racing with requests extending a session. If a worker reads an old expiry and deletes after a request already updated a newer expiry, a valid session can be deleted. Use conditional deletes keyed on observed expiry/version, or transactions/atomic scripts, to prevent accidental deletion.
 
-## 13. Chi phí dữ liệu phụ trợ
+## 13. Auxiliary data overhead
 
-Tổng dung lượng session không chỉ gồm attributes. Có thể ước lượng:
+Total session storage is not just attributes. You can estimate:
 
 ~~~text
 Total storage
@@ -309,258 +309,258 @@ Total storage
   + storage overhead
 ~~~
 
-Chi phí phụ trợ tăng theo số session, số index trên mỗi session, số principal và thời gian dữ liệu stale tồn tại. Một index nhỏ về logic vẫn có thể tốn RAM hoặc disk đáng kể do overhead của key, object, allocator, page và replication.
+Auxiliary overhead grows with session count, indexes per session, principal count, and how long stale data lingers. An index that looks logically small can still consume substantial RAM or disk due to key, object, allocator, page, and replication overhead.
 
-Các thành phần chi phí:
+Cost components:
 
-| Thành phần | Redis | JDBC |
+| Component | Redis | JDBC |
 | --- | --- | --- |
-| Principal index | Key và collection member | B-tree/index entry |
-| Expiration metadata | TTL key, shadow key hoặc cấu trúc phụ | Expiry column và index |
-| Session attributes | Serialized value/hash | Row attributes hoặc payload |
-| Cleanup | Expire notification, delete key/member, scan/repair | Batch DELETE, cascade, vacuum/maintenance |
-| Replication | Replication stream và memory trên replica | WAL/redo và replica apply |
-| Backup/restore | RDB/AOF và dung lượng dataset | Backup database và index |
+| Principal index | Keys and collection members | B-tree/index entries |
+| Expiration metadata | TTL keys, shadow keys, or auxiliary structures | Expiry column and index |
+| Session attributes | Serialized values/hashes | Attribute rows or payloads |
+| Cleanup | Expire notifications, delete keys/members, scan/repair | Batch DELETE, cascade, vacuum/maintenance |
+| Replication | Replication stream and replica memory | WAL/redo and replica apply |
+| Backup/restore | RDB/AOF and dataset size | Database and index backups |
 
-Không so sánh chi phí chỉ bằng số session. Hai hệ thống có cùng số session nhưng principal index cardinality, attribute size và số phiên trên mỗi principal khác nhau có thể có chi phí rất khác.
+Do not compare cost by session count alone. Two systems with identical session counts but differing principal index cardinality, attribute sizes, and sessions per principal can have very different costs.
 
-## 14. Index cardinality và phân bố principal
+## 14. Index cardinality and principal distribution
 
-Cardinality là số giá trị principal khác nhau có index. Cần đo cùng lúc:
+Cardinality is the number of distinct indexed principal values. Measure together:
 
-- Tổng số session.
-- Số principal có ít nhất một session.
-- Số session trung bình trên mỗi principal.
-- P95/P99 session count trên một principal.
-- Principal có nhiều session nhất.
-- Số member stale trong index.
+- Total sessions.
+- Principals with at least one session.
+- Average sessions per principal.
+- P95/P99 session count per principal.
+- Principal with the highest session count.
+- Number of stale members in the index.
 
-Phân bố lệch có thể tạo hot key hoặc hot row. Một tài khoản dùng chung bởi nhiều thiết bị/kiosk có thể có số session lớn hơn hẳn người dùng bình thường. Truy vấn và revoke principal đó sẽ tốn nhiều thao tác.
+Skewed distributions can create hot keys or hot rows. A shared account used across many devices/kiosks can accumulate far more sessions than a typical user. Querying and revoking that principal will require many operations.
 
-Nếu có tenant, nên kiểm tra phân bố theo tenant để tránh một tenant lớn chi phối index hoặc cleanup. Có thể giới hạn số session đồng thời theo account/tenant để bảo vệ storage, nhưng giới hạn phải được thực thi an toàn khi nhiều login đồng thời.
+In multi-tenant systems, inspect distributions by tenant so one large tenant does not dominate indexes or cleanup. You can cap concurrent sessions per account/tenant to protect storage, provided the limit is enforced safely under concurrent logins.
 
-## 15. Chi phí truy vấn theo principal
+## 15. Principal query cost
 
-Tra cứu theo principal thường gồm hai phần:
+Lookups by principal typically involve two steps:
 
-1. Tìm danh sách session ID từ index.
-2. Đọc session records tương ứng và loại bỏ session đã hết hạn/không còn tồn tại.
+1. Retrieving the list of session IDs from the index.
+2. Reading corresponding session records and filtering out expired/nonexistent sessions.
 
-Nếu principal có hàng nghìn session, phần lấy danh sách ID có thể nhanh nhưng tải toàn bộ session attributes về memory vẫn đắt. Chỉ lấy dữ liệu cần thiết nếu API hỗ trợ hoặc dùng truy vấn index để xác định ID rồi xử lý theo batch.
+If a principal has thousands of sessions, fetching the ID list may be quick while loading all session attributes into memory remains expensive. Fetch only needed data if the API supports it, or query the index for IDs and process in batches.
 
-Khi revoke nhiều session:
+When revoking many sessions:
 
-- Giới hạn batch size.
-- Không tải toàn bộ session attributes nếu chỉ cần xóa.
-- Xử lý ID đã biến mất như trường hợp idempotent.
-- Đặt timeout và giới hạn concurrency.
-- Đo thời gian query index, load session và delete riêng.
-- Tránh giữ transaction dài trong lúc gọi dịch vụ ngoài.
+- Bound batch size.
+- Do not load full session attributes if you only need to delete.
+- Treat already-gone IDs idempotently.
+- Set timeouts and concurrency caps.
+- Measure index query, session load, and delete durations separately.
+- Avoid holding long transactions while calling external services.
 
-Không gọi `findByPrincipalName` rồi giữ toàn bộ session object trong memory khi principal có thể có số lượng session rất lớn. Có thể xử lý theo page/batch nếu repository cung cấp API phù hợp; nếu không, đặt giới hạn nghiệp vụ hoặc thiết kế tác vụ revoke theo lô.
+Do not call `findByPrincipalName` and hold every session object in memory when a principal may own huge numbers of sessions. Process by page/batch if the repository provides a suitable API; otherwise, enforce business limits or design batched revocation jobs.
 
-## 16. Chi phí ghi và write amplification
+## 16. Write cost and write amplification
 
-Một lần save session có thể kéo theo nhiều ghi:
+A single session save can trigger multiple writes:
 
-- Ghi hoặc cập nhật session record.
-- Ghi attributes đã thay đổi.
-- Cập nhật expiration TTL.
-- Thêm hoặc loại bỏ index member.
-- Cập nhật metadata phụ.
-- Ghi outbox/event nếu có.
+- Writing or updating the session record.
+- Writing modified attributes.
+- Updating expiration TTL.
+- Adding or removing index members.
+- Updating auxiliary metadata.
+- Writing outbox/event records if used.
 
-Đó là write amplification: một thao tác nghiệp vụ tạo nhiều thao tác storage. Khi số request tăng, chi phí index có thể trở thành nút thắt dù payload session nhỏ.
+That is write amplification: one business operation creates multiple storage operations. As request volume grows, index overhead can become a bottleneck even when session payloads are small.
 
-Đo:
+Measure:
 
-- Số lệnh Redis/SQL trung bình trên mỗi request có session.
-- Tỷ lệ save thực tế so với read.
-- Số lần index add/remove.
-- Thời gian ghi session và index.
-- Transaction duration và lock wait.
-- Redis command latency, CPU và memory.
-- Database write IOPS, WAL/redo, deadlocks và index bloat.
+- Average Redis/SQL operations per session-backed request.
+- Actual save-to-read ratio.
+- Index add/remove counts.
+- Session and index write durations.
+- Transaction duration and lock waits.
+- Redis command latency, CPU, and memory.
+- Database write IOPS, WAL/redo, deadlocks, and index bloat.
 
-Save mode/flush mode của Spring Session có thể ảnh hưởng số lần ghi. Đừng thay đổi chỉ để giảm write mà chưa kiểm tra semantics cập nhật session và index. Một cấu hình giảm ghi nhưng bỏ sót thay đổi principal có thể tạo lỗi bảo mật hoặc session lookup sai.
+Spring Session's save mode and flush mode can affect write counts. Do not alter them solely to reduce writes without checking session and index update semantics. A setting that cuts writes yet misses principal changes can cause security bugs or broken session lookups.
 
-## 17. Giới hạn số session và xử lý concurrent login
+## 17. Session limits and handling concurrent logins
 
-Một use case phổ biến của principal index là giới hạn số session đồng thời. Luồng đơn giản:
+A common principal index use case is capping concurrent sessions. Naive flow:
 
-1. Tìm session theo principal.
-2. Nếu vượt giới hạn, xóa session cũ.
-3. Cho phép tạo session mới.
+1. Find sessions by principal.
+2. If over the limit, delete the oldest session.
+3. Allow creating the new session.
 
-Nhưng hai login đồng thời có thể cùng đọc một danh sách cũ rồi cùng tạo session mới, khiến giới hạn bị vượt. Index giúp tìm phiên nhưng không tự cung cấp transaction khóa toàn bộ login flow.
+However, two concurrent logins can both read the same old list and both create new sessions, exceeding the limit. The index helps locate sessions but does not automatically lock the entire login flow.
 
-Nếu giới hạn là yêu cầu cứng, cần cơ chế đồng bộ:
+If the cap is a hard requirement, add synchronization:
 
-- Atomic counter/lock theo principal.
-- Database transaction với khóa hàng account.
-- Compare-and-set/version.
-- SessionRegistry/concurrent-session control của Spring Security được cấu hình đúng repository.
+- Atomic counter/lock per principal.
+- Database transaction with a row lock on the account.
+- Compare-and-set/versioning.
+- Spring Security's `SessionRegistry`/concurrent-session control properly wired to the repository.
 
-Ngay cả khi dùng lock, cần xử lý crash và lease timeout. Không giữ lock trong lúc gửi email hoặc gọi dịch vụ ngoài.
+Even with locks, handle crashes and lease timeouts. Never hold locks while sending emails or calling external services.
 
-Principal index cũng không tự đảm bảo thứ tự “session cũ nhất” nếu repository chỉ trả map không có ordering guarantee. Nếu cần chọn session cũ nhất, so sánh creation/last access timestamps theo dữ liệu thực tế, và xử lý tie/race.
+The principal index also does not guarantee "oldest session" ordering if the repository returns an unordered map. To pick the oldest session, compare creation/last-access timestamps from actual session data and handle ties/races.
 
-## 18. Bảo mật và quyền riêng tư của index
+## 18. Security and privacy of the index
 
-Principal index có thể để lộ username/email hoặc liên kết account với session ID nếu storage bị truy cập trái phép. Cần:
+The principal index can expose usernames/emails or link accounts to session IDs if storage is accessed without authorization. Ensure:
 
-- Giới hạn Redis ACL hoặc quyền database chỉ cho ứng dụng cần thiết.
-- Mã hóa kết nối và bảo vệ credentials.
-- Không log raw session ID, cookie hoặc principal index key.
-- Không cho API quản trị truy vấn principal index mà thiếu authorization.
-- Phân vùng tenant rõ ràng.
-- Cân nhắc dùng account ID hoặc HMAC/pseudonymous value cho index custom nếu phù hợp.
-- Đặt retention và cleanup cho index stale.
+- Restrict Redis ACLs or database permissions strictly to required applications.
+- Encrypt connections and protect credentials.
+- Never log raw session IDs, cookies, or principal index keys.
+- Never expose admin APIs querying the principal index without authorization.
+- Isolate tenants cleanly.
+- Consider using account IDs or HMAC/pseudonymous values for custom indexes where appropriate.
+- Set retention and cleanup for stale indexes.
 
-Hash principal không tự động làm index an toàn: hash không có secret có thể bị dò từ danh sách username phổ biến. Nếu dùng HMAC, phải quản lý key rotation và khả năng tìm index cũ trong thời gian chuyển đổi.
+Hashing a principal does not automatically secure an index: unsalted hashes can be brute-forced against common username lists. If using HMAC, manage key rotation and lookup of old indexes during transition windows.
 
-Không coi việc một session ID xuất hiện trong principal index là bằng chứng người dùng hiện còn đăng nhập. Luôn kiểm tra session record và trạng thái tài khoản theo policy.
+Never treat a session ID appearing in the principal index as proof the user is currently signed in. Always verify the session record and account status per policy.
 
-## 19. Đổi principal, xóa tài khoản và tenant migration
+## 19. Principal changes, account deletion, and tenant migration
 
-Khi account bị xóa hoặc chuyển tenant, cần xử lý:
+When an account is deleted or migrated across tenants, handle:
 
-- Session hiện tại của principal cũ.
-- Index theo principal cũ.
-- Index theo principal mới nếu rename.
-- Session registry hoặc concurrent-session state.
-- Audit record và outbox event.
+- Existing sessions for the old principal.
+- Indexes under the old principal.
+- Indexes under the new principal on rename.
+- Session registries or concurrent-session state.
+- Audit records and outbox events.
 
-Không chỉ đổi username trong account database rồi mong session index tự thay đổi. Session attributes và index có thể vẫn chứa principal cũ cho tới khi session được save hoặc hết hạn.
+Do not merely rename a username in the account database and expect the session index to update automatically. Session attributes and indexes may still retain the old principal until the session is saved or expires.
 
-Một chiến lược an toàn:
+A safe strategy:
 
-1. Khóa hoặc tăng security version của account để chặn session cũ.
-2. Tìm session bằng index cũ.
-3. Xóa/revoke theo batch.
-4. Dọn index phụ và metadata.
-5. Cập nhật principal/tenant mapping.
-6. Xác minh không còn session hợp lệ theo principal cũ.
-7. Ghi audit và metric số session đã thu hồi.
+1. Lock or bump the account's security version to block old sessions.
+2. Locate sessions using the old index.
+3. Delete/revoke in batches.
+4. Clean auxiliary indexes and metadata.
+5. Update principal/tenant mappings.
+6. Verify no valid sessions remain under the old principal.
+7. Record audit logs and metrics on revoked session counts.
 
-Nếu việc xóa nhiều session kéo dài, giữ account ở trạng thái không thể đăng nhập trong thời gian revoke đang xử lý, theo chính sách nghiệp vụ.
+If deleting many sessions takes noticeable time, keep the account blocked from logging in while revocation completes, per business policy.
 
-## 20. Đo lường và cảnh báo
+## 20. Measurement and alerting
 
-Theo dõi cả correctness lẫn cost:
+Track both correctness and cost:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| sessions.active | Số session được repository coi là còn hiệu lực |
-| sessions.principals.indexed | Số principal có index |
-| sessions.index.members | Tổng số session ID trong principal index |
-| sessions.index.stale_members | Member trỏ tới session không còn tồn tại |
-| sessions.lookup.by_principal.latency | Độ trễ truy vấn principal |
-| sessions.lookup.by_principal.result_size | Số session trả về mỗi principal |
-| sessions.cleanup.deleted | Số session được cleanup |
-| sessions.cleanup.index_members_removed | Số index member được dọn |
-| sessions.cleanup.lag | Độ trễ từ expiration tới physical cleanup |
-| sessions.index.update.errors | Lỗi cập nhật principal index |
-| sessions.storage.bytes | Dung lượng session và dữ liệu phụ trợ |
-| sessions.write.operations | Số thao tác storage trên mỗi lần save |
+| sessions.active | Number of sessions considered valid by the repository |
+| sessions.principals.indexed | Number of indexed principals |
+| sessions.index.members | Total session IDs in the principal index |
+| sessions.index.stale_members | Members pointing to sessions that no longer exist |
+| sessions.lookup.by_principal.latency | Principal query latency |
+| sessions.lookup.by_principal.result_size | Sessions returned per principal |
+| sessions.cleanup.deleted | Number of sessions cleaned up |
+| sessions.cleanup.index_members_removed | Number of index members cleaned up |
+| sessions.cleanup.lag | Delay from expiration to physical cleanup |
+| sessions.index.update.errors | Principal index update errors |
+| sessions.storage.bytes | Size of sessions and auxiliary data |
+| sessions.write.operations | Storage operations per save |
 
-Không dùng principal name hoặc session ID làm metric label vì cardinality rất cao và có thể lộ dữ liệu. Dùng repository type, operation, node, tenant tier hoặc bucket đã giới hạn.
+Never use principal name or session ID as metric labels because cardinality is extremely high and data may be sensitive. Use repository type, operation, node, tenant tier, or bounded buckets.
 
-Cảnh báo nên bao gồm:
+Alerts should include:
 
-- Index members tăng nhanh hơn active sessions.
-- Stale member ratio vượt ngưỡng.
-- Principal lookup p95/p99 tăng.
-- Cleanup lag kéo dài.
-- Số session trên một principal vượt giới hạn.
-- Redis memory hoặc database index size tiến gần capacity.
-- Index update error tăng sau deploy.
+- Index members growing faster than active sessions.
+- Stale member ratio exceeding threshold.
+- Principal lookup p95/p99 climbing.
+- Prolonged cleanup lag.
+- Sessions per principal exceeding limits.
+- Redis memory or database index size approaching capacity.
+- Index update errors rising after a deployment.
 
-## 21. Kiểm thử principal index
+## 21. Testing the principal index
 
-Bộ test nên xác nhận index theo lifecycle:
+Test suites should verify the index across the lifecycle:
 
-1. Tạo session anonymous và xác nhận chưa có principal index nếu policy không index anonymous.
-2. Thêm SecurityContext/authentication và save session.
-3. Tìm theo principal và xác nhận đúng session ID.
-4. Tạo nhiều session cho cùng principal và xác nhận tất cả được trả.
-5. Tạo session cho principal khác và xác nhận không lẫn.
-6. Đổi principal hoặc tenant theo custom resolver và xác nhận index cũ được loại bỏ.
-7. Xóa session và xác nhận index không còn trả ID đó.
-8. Để session hết hạn và xác nhận truy vấn không trả session hợp lệ đã hết hạn.
-9. Chạy cleanup và xác nhận stale metadata được dọn theo guarantee.
-10. Mô phỏng lỗi giữa cập nhật session và index; xác nhận retry/reconciliation.
+1. Create an anonymous session and confirm no principal index exists yet if policy skips indexing anonymous sessions.
+2. Add `SecurityContext`/authentication and save the session.
+3. Look up by principal and confirm the exact session ID.
+4. Create multiple sessions for the same principal and confirm all are returned.
+5. Create a session for a different principal and confirm no cross-talk.
+6. Change principal or tenant under a custom resolver and confirm the old index entry is removed.
+7. Delete the session and confirm the index no longer returns that ID.
+8. Let the session expire and confirm queries do not return expired sessions as valid.
+9. Run cleanup and confirm stale metadata is removed per guarantees.
+10. Simulate failures between session and index updates; verify retry/reconciliation.
 
-Test phải dùng repository implementation thật khi xác minh Redis/JDBC indexing. Mock có thể dùng cho logic service nhưng không chứng minh cấu trúc index, cleanup hay transaction.
+Tests must use real repository implementations when verifying Redis/JDBC indexing. Mocks can test service logic but cannot prove index structures, cleanup, or transactions.
 
-## 22. Kiểm thử race condition và tải
+## 22. Testing race conditions and load
 
-Các tình huống quan trọng:
+Key scenarios:
 
-- Hai request cùng save session và cập nhật principal index.
-- Request gia hạn session chạy đồng thời cleanup.
-- Logout/delete chạy đồng thời principal lookup.
-- Hai login cùng principal chạy đồng thời khi có giới hạn session.
-- Principal rename trong khi request cũ đang save.
-- Node A xóa session nhưng node B vẫn có cache/index cũ.
-- Notification expiration bị trễ hoặc listener tạm ngắt.
+- Two requests concurrently saving a session and updating the principal index.
+- A session-extending request running concurrently with cleanup.
+- Logout/delete running concurrently with principal lookup.
+- Two concurrent logins for the same principal under a session limit.
+- Principal rename while an older request is saving.
+- Node A deleting a session while Node B still holds stale cache/index state.
+- Delayed expiration notifications or temporarily disconnected listeners.
 
-Dùng barrier/latch để điều khiển thứ tự test, không phụ thuộc sleep ngẫu nhiên. Sau mỗi race, xác minh invariant:
+Use barriers/latches to control test ordering rather than relying on arbitrary sleeps. After each race, verify invariants:
 
-- Không có index trỏ tới session không hợp lệ sau khi cleanup hoàn tất.
-- Không xóa nhầm session mới được gia hạn.
-- Một session chỉ thuộc principal index đúng theo snapshot được lưu.
-- Session đã revoke không được coi là xác thực chỉ vì index còn member.
-- Consumer cleanup chịu được event trùng.
+- No index points to invalid sessions once cleanup completes.
+- Newly extended sessions are never mistakenly deleted.
+- A session belongs only to the principal index matching its saved snapshot.
+- Revoked sessions are never treated as authenticated merely because an index member lingers.
+- Cleanup consumers tolerate duplicate events.
 
-Benchmark nên đo theo các phân bố khác nhau: nhiều principal với ít session, ít principal với nhiều session, principal nóng, attributes nhỏ/lớn, index đơn/nhiều index. Đo p50/p95/p99, throughput, CPU, memory, disk, Redis command count và database query plan.
+Benchmarks should test varied distributions: many principals with few sessions, few principals with many sessions, hot principals, small/large attributes, single/multiple indexes. Measure p50/p95/p99, throughput, CPU, memory, disk, Redis command counts, and database query plans.
 
-## 23. Các lỗi thiết kế thường gặp
+## 23. Common design mistakes
 
-- **Cho rằng mọi repository đều hỗ trợ principal lookup:** cần implementation có FindByIndexNameSessionRepository.
-- **Dùng principal index làm nguồn authorization:** index là dữ liệu phụ trợ, có thể stale.
-- **Chỉ index username không kèm tenant:** có thể trộn session giữa tenant.
-- **Không cập nhật index khi SecurityContext được lưu:** login thành công nhưng truy vấn principal không thấy session.
-- **Đổi principal mà không xóa mapping cũ:** index cũ giữ session ID sai.
-- **Chỉ xóa session record:** index member hoặc attributes có thể còn tồn tại.
-- **Giả định Redis tự dọn mọi member phụ:** TTL của key chính không bảo đảm cấu trúc index khác tự sạch.
-- **Cleanup nhiều node không có atomicity:** có thể phát event lặp hoặc xóa session vừa được gia hạn.
-- **Tải toàn bộ session của principal lớn vào memory:** tăng heap và latency.
-- **Không giới hạn số session:** một principal nóng có thể tạo index và revoke workload rất lớn.
-- **Không đo write amplification:** index update làm tăng chi phí mỗi request mà dashboard chỉ nhìn session payload.
-- **Log principal/session ID:** làm lộ dữ liệu và tạo cardinality cao.
+- **Assuming every repository supports principal lookup:** requires an implementation of `FindByIndexNameSessionRepository`.
+- **Using the principal index as an authorization source:** the index is auxiliary data and can be stale.
+- **Indexing username without tenant:** can mix sessions across tenants.
+- **Failing to update the index when `SecurityContext` is saved:** login succeeds, yet principal queries cannot find the session.
+- **Renaming a principal without removing old mappings:** old index retains wrong session IDs.
+- **Deleting only the session record:** index members or attributes may remain behind.
+- **Assuming Redis automatically cleans all auxiliary members:** primary key TTL does not guarantee other index structures clean themselves.
+- **Multi-node cleanup without atomicity:** can emit duplicate events or delete a just-extended session.
+- **Loading all sessions of a large principal into memory:** spikes heap and latency.
+- **Not bounding session counts:** a hot principal can create massive indexes and revocation workloads.
+- **Not measuring write amplification:** index updates raise per-request cost while dashboards only watch session payloads.
+- **Logging principals/session IDs:** leaks data and creates high cardinality.
 
-## 24. Checklist vận hành
+## 24. Operational checklist
 
-- [ ] Repository thực tế hỗ trợ principal lookup và đã được cấu hình đúng.
-- [ ] Index resolver trích principal từ đúng Authentication/SecurityContext.
-- [ ] Principal key ổn định, chuẩn hóa và có tenant scope khi cần.
-- [ ] Session anonymous/authenticated được index theo policy rõ ràng.
-- [ ] Session create/save/delete/expire cập nhật index nhất quán theo guarantee.
-- [ ] Cleanup xử lý session chính, attributes, principal index và metadata phụ.
-- [ ] Cleanup an toàn khi nhiều node cùng chạy.
-- [ ] Request gia hạn không bị cleanup xóa theo expiry cũ.
-- [ ] Có cơ chế retry/reconciliation khi cập nhật index thất bại.
-- [ ] Truy vấn principal có giới hạn/batch cho account có nhiều session.
-- [ ] Có chính sách giới hạn session đồng thời nếu cần.
-- [ ] Đã đo cardinality, stale member, cleanup lag và write amplification.
-- [ ] Có cảnh báo cho lookup latency, index growth và cleanup failure.
-- [ ] Redis ACL/database permissions giới hạn truy cập index.
-- [ ] Không log session ID, cookie hoặc principal index key.
+- [ ] Actual repository supports principal lookup and is configured properly.
+- [ ] Index resolver extracts the principal from the right `Authentication`/`SecurityContext`.
+- [ ] Principal key is stable, normalized, and tenant-scoped when required.
+- [ ] Anonymous/authenticated sessions are indexed under an explicit policy.
+- [ ] Session create/save/delete/expire update the index consistently per guarantees.
+- [ ] Cleanup covers primary sessions, attributes, principal indexes, and auxiliary metadata.
+- [ ] Cleanup is safe when multiple nodes run concurrently.
+- [ ] Refreshing requests cannot be deleted by cleanup based on an old expiry.
+- [ ] Retry/reconciliation exists when index updates fail.
+- [ ] Principal queries are bounded/batched for accounts with many sessions.
+- [ ] Concurrent session limit policy is enforced safely if required.
+- [ ] Cardinality, stale members, cleanup lag, and write amplification are measured.
+- [ ] Alerts exist for lookup latency, index growth, and cleanup failures.
+- [ ] Redis ACLs/database permissions restrict access to indexes.
+- [ ] Session IDs, cookies, or principal index keys are never logged.
 
-## 25. Tự kiểm tra kiến thức
+## 25. Knowledge self-check
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- `FindByIndexNameSessionRepository` bổ sung khả năng gì so với `SessionRepository`?
-- `PRINCIPAL_NAME_INDEX_NAME` được dùng trong truy vấn nào?
-- `PrincipalNameIndexResolver` lấy principal từ đâu trong ứng dụng Spring Security?
-- Vì sao principal index là dữ liệu phụ trợ chứ không phải nguồn xác thực?
-- Redis indexed repository và JDBC indexed repository có chi phí index khác nhau thế nào?
-- Vì sao cleanup phải xử lý cả session, attributes và index?
-- Race nào có thể xảy ra giữa request gia hạn và cleanup?
-- Vì sao username cần tenant scope hoặc ID bất biến trong hệ thống multi-tenant?
-- Write amplification ảnh hưởng latency và dung lượng ra sao?
-- Những metric nào giúp phát hiện stale index và tăng trưởng dữ liệu phụ trợ?
+- What capability does `FindByIndexNameSessionRepository` add over `SessionRepository`?
+- In which query is `PRINCIPAL_NAME_INDEX_NAME` used?
+- Where does `PrincipalNameIndexResolver` extract the principal from in Spring Security applications?
+- Why is the principal index auxiliary data rather than an authentication source?
+- How do Redis indexed repository and JDBC indexed repository differ in index overhead?
+- Why must cleanup handle sessions, attributes, and indexes together?
+- What race can happen between a refreshing request and cleanup?
+- Why do usernames need tenant scoping or immutable IDs in multi-tenant systems?
+- How does write amplification affect latency and capacity?
+- Which metrics help detect stale indexes and auxiliary data growth?
 
-Principal index giúp tìm session theo người dùng mà không quét toàn bộ kho, nhưng mỗi index tạo thêm chi phí lưu trữ, ghi và cleanup. Hãy xem index là dữ liệu phụ trợ có thể stale, giữ principal key ổn định và có tenant scope, đồng bộ index với lifecycle session, và thiết kế cleanup an toàn trước race giữa refresh/delete. Đo cả số session lẫn cardinality, stale members, lookup latency, cleanup lag và write amplification để biết chi phí thật của dữ liệu phụ trợ khi hệ thống tăng trưởng.
+The principal index enables user-based session lookups without scanning the entire store, though every index adds storage, write, and cleanup overhead. Treat the index as auxiliary data that can become stale, keep principal keys stable and tenant-scoped, synchronize the index with the session lifecycle, and design cleanup to be safe against refresh/delete races. Measure not just session counts, but also cardinality, stale members, lookup latency, cleanup lag, and write amplification to understand the true cost of auxiliary data as the system grows.

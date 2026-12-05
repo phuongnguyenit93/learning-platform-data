@@ -1,163 +1,163 @@
-# Chọn database
+# Choosing a Database
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện và giảm phụ thuộc trực tiếp. Khi cần giao sự kiện đáng tin cậy, ứng dụng còn phải lưu trạng thái publication để có thể nhận biết listener nào đã xử lý, listener nào còn dang dở và sự kiện nào cần được gửi lại. Vì vậy, lựa chọn database ảnh hưởng trực tiếp đến tính nhất quán, khả năng phục hồi và chi phí vận hành của cơ chế lưu trữ sự kiện.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate via events and reduce direct coupling. When reliable event delivery is required, the application must also persist publication state so it knows which listeners have processed an event, which remain unfinished, and which events need to be redelivered. Therefore, the database choice directly affects consistency, recoverability, and operational cost of event storage.
 
-Quyết định quan trọng nhất là chọn nơi lưu publication sao cho phù hợp với transaction đang ghi dữ liệu nghiệp vụ. Sau đó mới tối ưu theo thông lượng, kiểu dữ liệu, khả năng truy vấn và năng lực vận hành.
+The most important decision is choosing where to store publications so it aligns with the transaction writing business data. Only afterward should you optimize for throughput, data types, queryability, and operational capabilities.
 
-## 1. Xác định đúng dữ liệu cần lưu
+## 1. Identifying the Exact Data to Store
 
-Hai khái niệm thường được nhắc cùng nhau nhưng có mục tiêu khác nhau:
+Two concepts are frequently mentioned together but serve different goals:
 
-- **Event Publication Registry của Spring Modulith** theo dõi việc giao một application event đến từng listener. Registry lưu publication đang chờ xử lý và trạng thái hoàn tất để ứng dụng có thể phát hiện, quan sát và phục hồi các publication chưa hoàn tất.
-- **Transactional Outbox** là một mẫu kiến trúc lưu ý định gửi message vào database cùng transaction với thay đổi dữ liệu nghiệp vụ. Một tiến trình relay hoặc cơ chế Change Data Capture (CDC) đọc outbox rồi chuyển message đến broker hay hệ thống bên ngoài.
+- **Spring Modulith's Event Publication Registry** tracks delivery of an application event to each listener. The registry stores pending publications and completion status so the application can detect, observe, and recover incomplete publications.
+- **Transactional Outbox** is an architectural pattern that persists the intent to send a message into the database in the same transaction as business data changes. A relay process or Change Data Capture (CDC) mechanism reads the outbox and forwards messages to a broker or external system.
 
-Event Publication Registry hỗ trợ giao sự kiện giữa các listener trong ứng dụng Spring Modulith. Nó có thể đóng vai trò lưu trữ bền vững cho quá trình xử lý application event. Tuy nhiên, registry không phải event store phục vụ event sourcing và cũng không tự biến việc gửi message đến broker bên ngoài thành một transaction phân tán nguyên tử.
+The Event Publication Registry supports event delivery among listeners within a Spring Modulith application. It can act as durable storage for application event processing. However, the registry is not an event store for event sourcing, nor does it automatically turn sending messages to an external broker into an atomic distributed transaction.
 
-Trước khi chọn database, hãy xác định chính xác luồng cần bảo vệ:
+Before choosing a database, clarify the exact flow requiring protection:
 
-| Nhu cầu | Dữ liệu cần lưu | Câu hỏi quyết định |
+| Need | Data to store | Key decision question |
 |---|---|---|
-| Giao application event đến listener trong ứng dụng | Publication, listener nhận sự kiện, thời điểm và trạng thái xử lý | Registry nào được phiên bản Spring Modulith đang dùng hỗ trợ? |
-| Chuyển message ra broker hoặc dịch vụ bên ngoài | Bản ghi outbox, payload, trạng thái relay và thông tin thử lại | Có thể ghi outbox cùng transaction với dữ liệu nghiệp vụ không? |
-| Lưu lịch sử nghiệp vụ để dựng lại trạng thái | Event log có mô hình và chính sách lưu trữ riêng | Ứng dụng có thực sự cần event sourcing không? |
+| Deliver application events to in-app listeners | Publications, receiving listeners, timestamps, and processing status | Which registry implementation is supported by the Spring Modulith version in use? |
+| Forward messages to a broker or external service | Outbox records, payloads, relay status, and retry info | Can outbox records be written in the same transaction as business data? |
+| Store business history to rebuild state | Event log with its own model and retention policy | Does the application genuinely need event sourcing? |
 
-Không nên dùng một bảng outbox tự thiết kế để thay thế Event Publication Registry nếu yêu cầu thực tế chỉ là theo dõi publication của listener. Ngược lại, nếu cần bảo đảm ý định gửi message ra hệ thống bên ngoài, hãy thiết kế outbox và relay cho luồng đó một cách tường minh.
+Do not replace the Event Publication Registry with a custom outbox table if the real requirement is simply tracking listener publications. Conversely, if you need to guarantee outbound messaging intent to an external system, explicitly design an outbox and relay for that flow.
 
-## 2. Ưu tiên database nằm trong cùng transaction boundary
+## 2. Prefer a Database Inside the Same Transaction Boundary
 
-Nếu một thao tác nghiệp vụ vừa cập nhật dữ liệu vừa phát application event, cơ chế lưu publication nên tham gia cùng transaction cục bộ với thay đổi nghiệp vụ khi kiến trúc và implementation được chọn hỗ trợ điều đó.
+If a business operation both updates data and publishes an application event, the publication storage mechanism should join the same local transaction as the business change whenever the chosen architecture and implementation support it.
 
-Ví dụ, khi xác nhận đơn hàng, ứng dụng cập nhật trạng thái đơn và phát **OrderConfirmed**. Nếu thay đổi đơn hàng được commit nhưng publication không được lưu vì hai thao tác dùng hai database độc lập, hệ thống có thể rơi vào trạng thái đơn hàng đã xác nhận nhưng không có bản ghi để phục hồi việc giao sự kiện.
+For example, when confirming an order, the application updates order status and emits **OrderConfirmed**. If the order change commits while the publication is not saved because the two operations use two independent databases, the system can end up with a confirmed order that has no record to recover event delivery.
 
-Khi dữ liệu nghiệp vụ và publication cùng được commit trong một transaction, kết quả có tính nguyên tử ở ranh giới database đó:
+When business data and publications commit together in one transaction, the result is atomic at that database boundary:
 
-- Transaction commit: thay đổi nghiệp vụ và publication cùng tồn tại.
-- Transaction rollback: cả thay đổi nghiệp vụ và publication thuộc transaction đó đều bị rollback.
-- Sau commit, listener có thể xử lý publication theo cơ chế đồng bộ hoặc bất đồng bộ đã cấu hình.
-- Khi listener hoàn tất thành công, registry cập nhật trạng thái hoàn tất. Nếu xử lý thất bại, publication chưa hoàn tất có thể được quan sát và gửi lại theo chính sách phục hồi.
+- Transaction commits: both business changes and publications exist together.
+- Transaction rolls back: both business changes and publications belonging to that transaction roll back.
+- After commit, listeners can process publications synchronously or asynchronously as configured.
+- When a listener completes successfully, the registry updates completion status. If processing fails, the incomplete publication can be observed and resent per recovery policy.
 
-Điều này phụ thuộc vào việc hai thao tác thực sự dùng chung transaction manager và cùng tài nguyên giao dịch. Chỉ dùng chung tên database hoặc cùng máy chủ chưa đủ để bảo đảm tính nguyên tử.
+This depends on both operations genuinely sharing the same transaction manager and the same transactional resource. Simply sharing a database name or host server is not enough to guarantee atomicity.
 
-Nếu dữ liệu nghiệp vụ nằm ở một database nhưng registry hoặc outbox nằm ở database khác, hai transaction thông thường không thể tự động commit hoặc rollback như một đơn vị. Khi đó cần chọn rõ một giải pháp:
+If business data lives in one database while the registry or outbox lives in another, two regular transactions cannot automatically commit or roll back as a single unit. In that case, choose an explicit solution:
 
-1. Đặt outbox trong database sở hữu dữ liệu nghiệp vụ và dùng relay hoặc CDC để chuyển message.
-2. Chấp nhận nhất quán cuối cùng, thiết kế cơ chế đối soát và xử lý bù phù hợp.
-3. Dùng giao dịch phân tán chỉ khi hạ tầng, driver và yêu cầu nghiệp vụ thực sự cần, đồng thời chấp nhận độ phức tạp vận hành.
+1. Place the outbox in the database owning the business data and use a relay or CDC to forward messages.
+2. Accept eventual consistency and design appropriate reconciliation and compensation mechanisms.
+3. Use distributed transactions only when infrastructure, drivers, and business requirements truly demand it, while accepting the operational complexity.
 
-Với phần lớn hệ thống module, lựa chọn đầu tiên thường dễ kiểm soát và dễ phục hồi hơn.
+For most modular systems, the first option is easier to control and recover.
 
-## 3. Các tiêu chí cần đánh giá
+## 3. Evaluation Criteria
 
-### 3.1. Hỗ trợ transaction và khả năng đồng thời
+### 3.1. Transaction Support and Concurrency
 
-Kiểm tra database có đáp ứng được các đặc tính sau hay không:
+Check whether the database satisfies these characteristics:
 
-- Ghi dữ liệu nghiệp vụ và publication trong cùng transaction.
-- Bảo đảm transaction isolation phù hợp với cách listener và tiến trình phục hồi đọc, cập nhật publication.
-- Hỗ trợ nhiều instance ứng dụng cùng xử lý mà không làm mất trạng thái hoặc xử lý xung đột ngoài dự kiến.
-- Có cơ chế khóa, cập nhật có điều kiện hoặc điều phối phù hợp cho các bản ghi đang chờ.
-- Phục hồi được sau khi tiến trình ứng dụng dừng đột ngột giữa lúc nhận sự kiện và lúc ghi nhận hoàn tất.
+- Writing business data and publications in the same transaction.
+- Providing transaction isolation compatible with how listeners and recovery processes read and update publications.
+- Supporting multiple application instances processing concurrently without losing state or mishandling conflicts.
+- Providing appropriate locking, conditional updates, or coordination for pending records.
+- Recovering after an application process stops abruptly between receiving an event and recording completion.
 
-Không chọn database chỉ vì tốc độ ghi đơn lẻ cao. Với publication registry, tính đúng đắn của commit, cập nhật trạng thái và khả năng xử lý đồng thời thường quan trọng hơn một phép đo benchmark riêng lẻ.
+Do not pick a database solely for raw single-thread write speed. For a publication registry, commit correctness, state updates, and concurrency handling usually matter more than an isolated insert benchmark.
 
-### 3.2. Khối lượng ghi, đọc và backlog
+### 3.2. Write, Read, and Backlog Volume
 
-Publication registry thường có một số kiểu truy cập chính: thêm publication khi phát sự kiện, đánh dấu hoàn tất sau khi listener xử lý, tìm publication chưa hoàn tất để phục hồi và xóa dữ liệu đã hết thời hạn lưu.
+A publication registry typically exhibits several core access patterns: inserting publications when events are emitted, marking completion after listener processing, querying incomplete publications for recovery, and deleting expired records.
 
-Hãy ước lượng:
+Estimate:
 
-- Số application event được phát mỗi giây và số listener trung bình nhận mỗi event.
-- Tỷ lệ listener xử lý thành công, số lần thử lại và kích thước backlog khi một downstream bị lỗi.
-- Thời gian giữ publication đã hoàn tất.
-- Số instance ứng dụng cùng đọc hoặc cập nhật trạng thái.
-- Kích thước payload và tốc độ tăng trưởng của bảng lưu trữ.
+- Application events published per second and average listeners per event.
+- Listener success rate, retry counts, and backlog size when a downstream system fails.
+- Retention period for completed publications.
+- Number of application instances reading or updating state concurrently.
+- Payload size and table growth rate.
 
-Một event có nhiều listener có thể tạo ra nhiều publication record. Vì vậy, dung lượng cần dự tính theo số lần giao đến listener, không chỉ theo số event được phát.
+An event with multiple listeners can create multiple publication records. Capacity must therefore be sized by listener deliveries, not merely by emitted events.
 
-### 3.3. Kiểu dữ liệu và khả năng truy vấn
+### 3.3. Data Types and Queryability
 
-Payload thường được tuần tự hóa để lưu trữ rồi tái tạo thành event khi phục hồi. Database cần lưu được payload một cách ổn định, giữ nguyên nội dung cần thiết và hỗ trợ truy vấn các publication theo trạng thái, listener hoặc thời điểm.
+Payloads are usually serialized for storage and reconstructed into events during recovery. The database must store payloads reliably, preserve necessary content, and support querying publications by status, listener, or timestamp.
 
-Nếu dùng JSON, hãy kiểm tra khả năng lưu JSON, giới hạn kích thước, cách mã hóa ký tự và khả năng truy vấn khi cần. Không nên chọn một database chỉ vì nó có kiểu JSON phong phú nếu ứng dụng hầu như không truy vấn bên trong payload.
+If using JSON, check JSON storage support, size limits, character encoding, and query capabilities if needed. Avoid choosing a database solely for rich JSON features if the application rarely queries inside payloads.
 
-Ưu tiên event payload nhỏ, có cấu trúc ổn định và chứa dữ liệu cần cho listener. Thường nên truyền định danh cùng các thuộc tính nghiệp vụ bất biến thay vì tuần tự hóa toàn bộ entity ORM, object có lazy-loading hoặc graph đối tượng lớn.
+Prefer small, structurally stable event payloads containing only what listeners need. Usually, pass identifiers along with immutable business attributes rather than serializing entire ORM entities, lazy-loading objects, or large object graphs.
 
-### 3.4. Vận hành và vòng đời dữ liệu
+### 3.4. Operations and Data Lifecycle
 
-Database được chọn cần phù hợp với năng lực vận hành hiện có:
+The chosen database must align with existing operational capabilities:
 
-- Có backup, restore và phục hồi theo thời điểm.
-- Có migration schema được quản lý cùng vòng đời ứng dụng.
-- Có metric, log và cảnh báo cho kết nối, transaction, lock, dung lượng và truy vấn chậm.
-- Có thể phân quyền để ứng dụng chỉ đọc hoặc cập nhật những bảng cần thiết.
-- Có chính sách retention và cleanup rõ ràng cho publication đã hoàn tất.
-- Có khả năng mở rộng dung lượng khi backlog tăng hoặc downstream ngừng hoạt động lâu.
+- Backup, restore, and point-in-time recovery.
+- Schema migrations managed alongside the application lifecycle.
+- Metrics, logs, and alerts for connections, transactions, locks, storage capacity, and slow queries.
+- Access controls allowing the application to read or update only the required tables.
+- Clear retention and cleanup policies for completed publications.
+- Capacity scaling when backlogs grow or downstream services stay unavailable for extended periods.
 
-Khi khôi phục backup, cần xem xét dữ liệu nghiệp vụ và trạng thái publication như một tập hợp liên quan. Nếu khôi phục chúng về hai thời điểm khác nhau, hệ thống có thể bỏ sót hoặc gửi lặp sự kiện.
+When restoring from backups, treat business data and publication state as a coupled set. Restoring them to two different points in time can cause missed or duplicated events.
 
-## 4. So sánh các lựa chọn phổ biến
+## 4. Comparing Common Options
 
-| Database | Phù hợp khi | Điểm cần kiểm tra |
+| Database | Suitable when | What to check |
 |---|---|---|
-| PostgreSQL | Dữ liệu nghiệp vụ chính đã ở PostgreSQL; cần transaction quan hệ, index linh hoạt và khả năng lưu payload JSON | Chọn kiểu cột và index theo truy vấn thực tế; theo dõi lock, vacuum, dung lượng và thời gian cleanup |
-| MySQL hoặc MariaDB với InnoDB | Hệ thống đang vận hành trên MySQL/MariaDB và muốn giữ publication trong transaction hiện có | Bảo đảm bảng dùng engine hỗ trợ transaction; xem xét isolation, row lock, index và tải ghi đồng thời |
-| SQL Server hoặc Oracle | Tổ chức đã chuẩn hóa nền tảng quan hệ này và có năng lực vận hành tương ứng | Kiểm tra driver, transaction manager, kiểu dữ liệu payload, migration và giới hạn của cấu hình triển khai |
-| MongoDB | Dữ liệu nghiệp vụ chính đã lưu trong MongoDB và implementation registry tương thích với phiên bản Spring Modulith đang dùng | Cần transaction support phù hợp, cấu hình triển khai đáp ứng transaction và cùng session/transaction boundary cho các thao tác liên quan |
-| SQLite | Phát triển cục bộ, thử nghiệm hoặc ứng dụng đơn tiến trình có tải ghi thấp | Không mặc định dùng cho nhiều instance ứng dụng hoặc tải ghi đồng thời cao trong production |
+| PostgreSQL | Primary business data is already in PostgreSQL; relational transactions, flexible indexes, and JSON payload storage are needed | Choose column types and indexes for actual queries; monitor locks, vacuum, storage, and cleanup duration |
+| MySQL or MariaDB with InnoDB | System already runs on MySQL/MariaDB and wants publications inside existing transactions | Ensure tables use a transactional engine; inspect isolation, row locks, indexes, and concurrent write load |
+| SQL Server or Oracle | Organization has standardized on this relational platform with matching operational capability | Check drivers, transaction manager, payload column types, migrations, and deployment limits |
+| MongoDB | Primary business data is stored in MongoDB and the registry implementation is compatible with your Spring Modulith version | Requires proper transaction support, deployment topology supporting transactions, and shared session/transaction boundaries |
+| SQLite | Local development, experimentation, or single-process low-write applications | Do not use by default for multi-instance deployments or high concurrent write loads in production |
 
 ### PostgreSQL
 
-PostgreSQL là lựa chọn phù hợp khi hệ thống đã dùng PostgreSQL cho dữ liệu nghiệp vụ. Transaction quan hệ giúp lưu thay đổi nghiệp vụ và publication trong cùng ranh giới giao dịch. Kiểu JSON có thể hữu ích nếu payload cần được lưu dưới dạng tài liệu, nhưng không nên biến payload thành nơi chứa toàn bộ dữ liệu có thể truy vấn của domain.
+PostgreSQL is a strong fit when the system already uses PostgreSQL for business data. Relational transactions keep business changes and publications within the same transaction boundary. JSON types can help if payloads are stored as documents, but avoid turning payloads into a dumping ground for all queryable domain data.
 
-Hãy tạo và giữ index dựa trên các truy vấn mà registry thực hiện. Với bảng tăng nhanh, cần theo dõi kích thước bảng, index, hoạt động dọn dữ liệu và thời gian truy vấn publication chưa hoàn tất.
+Create and maintain indexes based on the queries executed by the registry. For fast-growing tables, monitor table size, index bloat, cleanup runs, and query time for incomplete publications.
 
-### MySQL và MariaDB
+### MySQL and MariaDB
 
-Nếu ứng dụng đang dùng MySQL hoặc MariaDB với InnoDB, tiếp tục dùng database hiện tại thường là phương án hợp lý. Điều cần xác nhận là mọi bảng liên quan đều dùng engine hỗ trợ transaction và cấu hình transaction phù hợp.
+If the application already uses MySQL or MariaDB with InnoDB, staying on the existing database is usually sensible. Confirm that all involved tables use a transactional storage engine and appropriate transaction settings.
 
-Khi số publication tăng, theo dõi row lock, transaction kéo dài, deadlock và truy vấn cleanup. Không nên chạy một transaction lớn để xóa lượng lớn publication đã hoàn tất vì việc đó có thể ảnh hưởng đến luồng ghi đang hoạt động.
+As publication volume grows, monitor row locks, long-running transactions, deadlocks, and cleanup queries. Avoid running one massive transaction to delete large volumes of completed publications, as that can interfere with active write traffic.
 
-### SQL Server và Oracle
+### SQL Server and Oracle
 
-Đây là những lựa chọn phù hợp khi chúng đã là nền tảng dữ liệu được tổ chức vận hành. Hãy ưu tiên khả năng tương thích của implementation Spring Modulith, JDBC driver, transaction manager và kiểu dữ liệu lưu payload. Các tính năng đặc thù của nhà cung cấp có thể giúp tối ưu, nhưng nên giới hạn chúng trong phần cấu hình và migration có kiểm soát để việc nâng cấp dễ dự đoán.
+These are suitable choices when they are already the organization's operated data platform. Prioritize compatibility across the Spring Modulith implementation, JDBC driver, transaction manager, and payload storage types. Vendor-specific features can help optimize performance, but keep them bounded inside controlled configuration and migrations so upgrades stay predictable.
 
 ### MongoDB
 
-MongoDB có thể phù hợp khi domain đã sử dụng MongoDB và ứng dụng có thể đặt thao tác ghi dữ liệu cùng publication trong transaction được hỗ trợ. Cần xác minh topology triển khai, cấu hình transaction, driver và implementation registry theo đúng phiên bản đang sử dụng.
+MongoDB can fit when the domain already uses MongoDB and the application can place data writes and publications inside supported transactions. Verify deployment topology, transaction configuration, drivers, and the registry implementation for your exact version.
 
-Nếu dữ liệu nghiệp vụ ở MongoDB còn publication ở một database quan hệ độc lập, việc ghi thành công ở database thứ nhất không bảo đảm database thứ hai cũng commit. Khi đó vẫn tồn tại bài toán dual-write và cần một thiết kế relay, CDC hoặc đối soát.
+If business data lives in MongoDB while publications live in an independent relational database, succeeding in the first database does not guarantee the second commits too. The dual-write problem still exists and requires a relay, CDC, or reconciliation design.
 
-### Những công nghệ không nên xem là database thay thế trực tiếp
+### Technologies Not to Treat as Direct Database Replacements
 
-Redis và message broker như Kafka hoặc RabbitMQ có thể đảm nhiệm cache, truyền message hoặc lưu message theo cơ chế riêng. Tuy nhiên, chúng không tự tạo ra transaction nguyên tử với một database nghiệp vụ độc lập. Gửi message thành công rồi transaction nghiệp vụ rollback, hoặc transaction nghiệp vụ commit nhưng gửi message thất bại, đều là các tình huống cần xử lý.
+Redis and message brokers like Kafka or RabbitMQ excel at caching, message transport, or storing messages under their own semantics. However, they do not automatically form an atomic transaction with an independent business database. Sending a message successfully followed by a business transaction rollback, or committing the business transaction while message sending fails, are both failure modes that must be handled.
 
-Nếu dùng broker làm đích phát message, hãy lưu ý định gửi trong outbox cùng transaction với dữ liệu nghiệp vụ, sau đó relay hoặc CDC chuyển dữ liệu sang broker. Consumer vẫn cần xử lý message trùng lặp an toàn.
+When using a broker as the message destination, record outbound intent in an outbox within the same transaction as business data, then have a relay or CDC forward data to the broker. Consumers still need to handle duplicate messages safely.
 
-## 5. Chọn theo bối cảnh kiến trúc
+## 5. Choosing by Architectural Context
 
-Có thể áp dụng thứ tự quyết định sau:
+You can follow this decision order:
 
-1. **Domain dùng database quan hệ:** ưu tiên implementation JDBC được phiên bản Spring Modulith hỗ trợ và lưu publication trong cùng database, transaction boundary với dữ liệu nghiệp vụ.
-2. **Domain dùng MongoDB:** cân nhắc implementation registry tương thích với MongoDB nếu phiên bản và cấu hình triển khai hỗ trợ transaction cần thiết.
-3. **Cần gửi sự kiện ra broker:** đặt outbox trong database sở hữu thay đổi nghiệp vụ; dùng relay hoặc CDC để chuyển message. Registry của Spring Modulith và outbox tích hợp broker có thể phục vụ hai chặng khác nhau.
-4. **Các module dùng nhiều database:** xác định module nào sở hữu dữ liệu nguồn và nơi nào có thể ghi ý định phát sự kiện nguyên tử. Tránh tạo thêm database chỉ để tách bảng publication nếu việc đó làm mất transaction boundary mà không đem lại lợi ích vận hành rõ ràng.
-5. **Thông lượng tăng cao:** đo tải và tối ưu index, batch cleanup, retention, connection pool và truy vấn trước khi chuyển sang một kho lưu trữ khác.
+1. **Domain uses a relational database:** prefer the JDBC implementation supported by your Spring Modulith version and store publications in the same database and transaction boundary as business data.
+2. **Domain uses MongoDB:** consider the MongoDB-compatible registry implementation if your version and deployment topology support the required transactions.
+3. **Need to send events to a broker:** place an outbox in the database owning the business changes, then use a relay or CDC to forward messages. Spring Modulith's registry and a broker-facing outbox can serve two distinct legs.
+4. **Modules use multiple databases:** identify which module owns the source data and where event-emitting intent can be recorded atomically. Avoid creating an extra database just to separate publication tables if doing so breaks transaction boundaries without clear operational gain.
+5. **High throughput:** measure workload and tune indexes, batched cleanup, retention, connection pools, and queries before migrating to another store.
 
-Khi so sánh hai database, hãy dùng cùng workload: cùng số event, số listener, payload, số instance và tỷ lệ retry. Đo thời gian commit, độ trễ cập nhật trạng thái, thời gian tìm publication chưa hoàn tất, lock contention và tốc độ tăng dung lượng. Một benchmark chỉ đo tốc độ insert không phản ánh đầy đủ hành vi production.
+When comparing two databases, use the exact same workload: identical event rate, listener count, payloads, instance count, and retry rate. Measure commit latency, state-update latency, time to query incomplete publications, lock contention, and storage growth rate. A benchmark measuring only raw inserts does not reflect production behavior.
 
-## 6. Thiết kế payload để lưu trữ lâu dài
+## 6. Designing Payloads for Long-Term Storage
 
-Database tốt không thể bù cho payload khó tương thích. Event đã được ghi có thể tồn tại lâu hơn một phiên bản ứng dụng. Vì vậy:
+A good database cannot compensate for brittle payloads. Stored events can outlive a single application release. Therefore:
 
-- Dùng event DTO hoặc record bất biến, không lưu trực tiếp entity ORM hay đối tượng phụ thuộc vào session.
-- Mang theo định danh event ổn định nếu cần chống xử lý trùng lặp ở listener hoặc consumer.
-- Chỉ đưa vào payload dữ liệu listener thực sự cần; nếu cần dữ liệu mới nhất, listener có thể tải theo định danh từ module sở hữu.
-- Có chiến lược tương thích khi đổi tên class, package, field hoặc kiểu dữ liệu.
-- Cân nhắc thêm version cho schema event nếu payload có thể tồn tại qua nhiều lần triển khai.
-- Không đưa bí mật, thông tin xác thực hoặc dữ liệu nhạy cảm không cần thiết vào payload.
-- Giữ khả năng đọc các publication cũ trong thời gian chúng còn được phép phục hồi.
+- Use immutable event DTOs or records; never store ORM entities or session-bound objects directly.
+- Include a stable event identifier if deduplication is needed at listeners or consumers.
+- Put only the data listeners truly need in the payload; if fresh state is required, listeners can fetch it by ID from the owning module.
+- Have a compatibility strategy when renaming classes, packages, fields, or data types.
+- Consider adding an event schema version if payloads may persist across deployments.
+- Never place secrets, credentials, or unnecessary sensitive data inside payloads.
+- Maintain readability of old publications for as long as they remain eligible for recovery.
 
-Ví dụ event nhỏ, mang dữ liệu đủ để listener định danh công việc:
+Example of a compact event carrying enough data for a listener to identify its work:
 
 ```java
 public record OrderConfirmed(
@@ -168,7 +168,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Ví dụ publisher cập nhật domain và phát event trong cùng luồng nghiệp vụ:
+Example of a publisher updating domain state and emitting an event in the same business flow:
 
 ```java
 @Service
@@ -197,65 +197,65 @@ class ConfirmOrder {
 }
 ```
 
-Đoạn mã minh họa ranh giới nghiệp vụ và cách phát event. Để có khả năng phục hồi bền vững, ứng dụng vẫn phải cấu hình Event Publication Registry tương thích và bảo đảm registry tham gia đúng transaction boundary. Chỉ gọi **publishEvent** không tự bảo đảm event đã được lưu bền vững.
+The snippet illustrates business boundaries and event publishing. For durable recovery, the application must still configure a compatible Event Publication Registry and ensure the registry participates in the right transaction boundary. Simply calling **publishEvent** does not automatically guarantee durable event storage.
 
-## 7. Lập chỉ mục, retention và phục hồi
+## 7. Indexing, Retention, and Recovery
 
-Với registry hoặc outbox tự xây dựng, các truy vấn vận hành thường tập trung vào publication chưa hoàn tất, publication theo listener và bản ghi cũ cần cleanup. Index phải phản ánh đúng các truy vấn đó.
+For either the registry or a custom outbox, operational queries usually target incomplete publications, publications by listener, and old records awaiting cleanup. Indexes must reflect those queries.
 
-Một outbox tự thiết kế có thể có các thuộc tính như định danh event, loại event, payload, thời điểm tạo, thời điểm gửi, số lần thử và lỗi gần nhất. Đây chỉ là mô hình minh họa cho custom outbox; không tự ý thêm cột hoặc sửa schema nội bộ do Spring Modulith quản lý.
+A custom outbox might include attributes such as event identifier, event type, payload, creation timestamp, sent timestamp, attempt count, and last error. This is only an illustrative model for a custom outbox; do not arbitrarily add columns or alter internal schemas managed by Spring Modulith.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Đặt retention riêng cho publication đã hoàn tất và publication chưa hoàn tất.
-- Không xóa publication đang lỗi chỉ để giảm dung lượng; cần phân biệt lỗi tạm thời, lỗi dữ liệu và lỗi cấu hình.
-- Giới hạn kích thước batch cleanup để tránh transaction dài và lock kéo dài.
-- Theo dõi tuổi của publication chưa hoàn tất, không chỉ đếm số lượng.
-- Có quy trình resubmit hoặc xử lý thủ công được kiểm soát cho publication lỗi kéo dài.
-- Kiểm tra tính tương thích của payload trước khi triển khai phiên bản ứng dụng mới.
-- Kiểm thử phục hồi sau khi ứng dụng dừng ở các thời điểm khác nhau trong vòng đời xử lý.
+- Set separate retention policies for completed versus incomplete publications.
+- Never delete failing publications just to save space; distinguish transient errors, data errors, and configuration errors.
+- Limit cleanup batch sizes to avoid long transactions and extended locks.
+- Monitor the age of incomplete publications, not just their count.
+- Maintain controlled resubmission or manual remediation workflows for persistently failing publications.
+- Verify payload compatibility before deploying new application versions.
+- Test recovery after stopping the application at different points in the processing lifecycle.
 
-Số lần listener chạy có thể lớn hơn một. Ví dụ listener đã thực hiện một tác dụng phụ nhưng tiến trình dừng trước khi registry ghi nhận hoàn tất; khi phục hồi, cùng publication có thể được gửi lại. Vì vậy, listener cần idempotent: xử lý lặp cùng một event không được tạo ra tác dụng phụ nghiệp vụ ngoài ý muốn. Với tác dụng phụ trong database, có thể ghi nhận event đã xử lý bằng khóa duy nhất trong cùng transaction với thay đổi nghiệp vụ. Với API bên ngoài, nên truyền idempotency key nếu dịch vụ đích hỗ trợ.
+A listener may execute more than once. For example, a listener may perform a side effect, then crash before the registry records completion; during recovery, the same publication may be redelivered. Thus, listeners must be idempotent: repeated processing of the same event must not produce unintended business side effects. For database side effects, record processed events using a unique key inside the same transaction as business updates. For external APIs, pass an idempotency key if supported by the target service.
 
-## 8. Sơ đồ luồng lưu trữ và phục hồi
+## 8. Storage and Recovery Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[Thao tác nghiệp vụ] --> B[Transaction cập nhật dữ liệu]
-    B --> C[Phát application event]
-    C --> D[Event Publication Registry ghi publication]
-    D --> E{Transaction commit?}
-    E -- Không --> F[Rollback dữ liệu và publication]
-    E -- Có --> G[Listener xử lý event]
-    G --> H{Xử lý thành công?}
-    H -- Có --> I[Đánh dấu publication hoàn tất]
-    H -- Không --> J[Giữ publication chưa hoàn tất]
-    J --> K[Quan sát và resubmit theo chính sách]
+    A[Business operation] --> B[Transaction updates data]
+    B --> C[Publish application event]
+    C --> D[Event Publication Registry records publication]
+    D --> E{Transaction commits?}
+    E -- No --> F[Roll back data and publication]
+    E -- Yes --> G[Listener processes event]
+    G --> H{Processing succeeds?}
+    H -- Yes --> I[Mark publication completed]
+    H -- No --> J[Keep publication incomplete]
+    J --> K[Observe and resubmit per policy]
     K --> G
 ```
 
-Sơ đồ mô tả luồng khái niệm khi registry tham gia transaction phù hợp. Thời điểm thực thi listener và cách listener chạy đồng bộ hay bất đồng bộ phụ thuộc cấu hình ứng dụng. Với custom outbox gửi ra broker, thay listener trong sơ đồ bằng relay/CDC và trạng thái gửi đến broker; consumer ở phía nhận vẫn cần hỗ trợ xử lý lặp.
+The diagram illustrates the conceptual flow when the registry participates in the appropriate transaction. Listener execution timing and whether listeners run synchronously or asynchronously depend on application configuration. For a custom outbox sending to a broker, replace the listener in the diagram with a relay/CDC and broker delivery state; downstream consumers still need to support duplicate handling.
 
-## 9. Quan sát và kiểm tra trước production
+## 9. Observability and Pre-Production Testing
 
-Database được chọn chỉ thực sự phù hợp khi nhóm vận hành nhận biết được publication bị tắc và có thể phục hồi an toàn. Nên theo dõi tối thiểu:
+The chosen database is only truly suitable when the operations team can spot stuck publications and recover safely. Monitor at a minimum:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số publication chưa hoàn tất | Phát hiện backlog đang tăng |
-| Tuổi của publication cũ nhất | Phát hiện listener bị treo hoặc lỗi kéo dài |
-| Tỷ lệ và số lần resubmit | Phân biệt lỗi tạm thời với lỗi lặp lại |
-| Thời gian xử lý theo listener | Xác định listener hoặc downstream gây chậm |
-| Tỷ lệ lỗi theo event type/listener | Khoanh vùng lỗi dữ liệu hoặc logic |
-| Kích thước bảng và index | Dự báo nhu cầu dung lượng và cleanup |
-| Lock wait, deadlock và thời gian commit | Phát hiện database trở thành nút thắt |
+| Incomplete publication count | Detects growing backlogs |
+| Age of oldest publication | Detects stalled listeners or prolonged failures |
+| Resubmission rate and count | Distinguishes transient failures from recurring failures |
+| Processing time per listener | Identifies slow listeners or downstream bottlenecks |
+| Failure rate by event type/listener | Isolates data or logic errors |
+| Table and index size | Forecasts storage and cleanup capacity needs |
+| Lock waits, deadlocks, and commit latency | Detects when the database becomes a bottleneck |
 
-Trước khi đưa vào production, hãy kiểm tra các tình huống: transaction nghiệp vụ rollback; ứng dụng dừng sau commit; listener ném exception; nhiều instance cùng hoạt động; payload cũ được đọc bởi phiên bản mới; publication được gửi lại; database tạm thời mất kết nối; và cleanup chạy khi hệ thống đang có tải.
+Before going to production, test these scenarios: business transaction rollback; application stop after commit; listener throwing exceptions; multiple active instances; old payloads read by a new version; publication redelivery; temporary database disconnect; and cleanup running under system load.
 
-Không ghi toàn bộ payload vào log chỉ để hỗ trợ quan sát. Hãy dùng event ID, listener ID, correlation ID, loại event và thời điểm xử lý để liên kết log, trace và metric mà không làm lộ dữ liệu nghiệp vụ.
+Do not log entire payloads just for observability. Use event ID, listener ID, correlation ID, event type, and processing timestamps to link logs, traces, and metrics without exposing business data.
 
-## 10. Kết luận lựa chọn
+## 10. Conclusion on Database Selection
 
-Với Spring Modulith Application Events, hãy bắt đầu từ database đang sở hữu dữ liệu nghiệp vụ và xác minh implementation registry tương thích với phiên bản Spring Modulith của ứng dụng. Nếu có thể ghi publication cùng transaction với thay đổi nghiệp vụ, đó thường là lựa chọn đơn giản và đáng tin cậy nhất.
+With Spring Modulith Application Events, start with the database that owns your business data and verify the registry implementation compatible with your application's Spring Modulith version. If publications can be written in the same transaction as business changes, that is usually the simplest and most reliable option.
 
-Chỉ cân nhắc một database riêng khi có lý do vận hành hoặc tải cụ thể, đồng thời phải thiết kế rõ cách xử lý dual-write và phục hồi. Nếu mục tiêu là chuyển message ra broker, hãy đặt transactional outbox tại database sở hữu dữ liệu nguồn rồi dùng relay hoặc CDC. Dù chọn PostgreSQL, MySQL, SQL Server, Oracle hay MongoDB, hệ thống vẫn cần payload tương thích qua phiên bản, listener idempotent, retention có kiểm soát và metric cho publication chưa hoàn tất.
+Consider a separate database only for concrete operational or load reasons, and explicitly design dual-write handling and recovery when doing so. If the goal is forwarding messages to a broker, place a transactional outbox in the database owning the source data and use a relay or CDC. Whether choosing PostgreSQL, MySQL, SQL Server, Oracle, or MongoDB, the system still needs version-compatible payloads, idempotent listeners, controlled retention, and metrics for incomplete publications.

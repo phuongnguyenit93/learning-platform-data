@@ -1,91 +1,91 @@
-# Idempotency theo nghiệp vụ trong Spring Modulith
+# Business-level idempotency in Spring Modulith
 
-Trong hệ thống xử lý bằng application event, một listener có thể nhận cùng một event nhiều lần. Việc giao lại có thể xảy ra khi listener thất bại, ứng dụng khởi động lại hoặc broker không nhận được acknowledgement dù message đã tới nơi. Nếu listener thực hiện một hành động cộng dồn như trừ tồn kho, ghi nhận thanh toán hoặc tạo vận đơn, lần xử lý lặp có thể tạo ra kết quả nghiệp vụ sai.
+In an application-event-driven system, a listener may receive the same event multiple times. Redelivery can occur when a listener fails, the application restarts, or a broker does not receive an acknowledgement even though the message arrived. If a listener performs a cumulative action such as deducting inventory, recording a payment, or creating a shipment, repeated processing can corrupt business outcomes.
 
-**Idempotency theo nghiệp vụ** bảo đảm một hành động logic chỉ tạo ra một kết quả nghiệp vụ tương ứng, dù hệ thống nhận cùng yêu cầu hoặc event nhiều lần. Cần xác định hành động nào được xem là cùng một hành động, phạm vi của định danh chống lặp và nơi lưu dấu vết đã xử lý. Trong Spring Modulith, cách làm này bổ sung cho Event Publication Registry và cơ chế retry: registry theo dõi việc giao event, còn idempotency bảo vệ dữ liệu và side effect mà listener thực hiện.
+**Business-level idempotency** guarantees that one logical action produces only one corresponding business result, even if the system receives the same request or event multiple times. You must define what counts as the same action, the scope of the deduplication identifier, and where processed markers are stored. In Spring Modulith, this complements the Event Publication Registry and retry mechanisms: the registry tracks event delivery, while idempotency protects the data and side effects executed by listeners.
 
-## 1. Idempotency có nghĩa gì trong nghiệp vụ?
+## 1. What does idempotency mean in business terms?
 
-Một thao tác là idempotent nếu thực hiện một lần hay lặp lại nhiều lần đều dẫn tới cùng trạng thái nghiệp vụ cuối cùng. Có thể diễn đạt bằng hàm chuyển trạng thái (f):
+An operation is idempotent if executing it once or repeating it multiple times leads to the same final business state. This can be expressed via a state transition function (f):
 
 \[
 f(f(s, x), x) = f(s, x)
 \]
 
-Trong đó `s` là trạng thái hiện tại và `x` là cùng một yêu cầu nghiệp vụ. Khi áp dụng cùng `x` lần thứ hai, trạng thái không thay đổi thêm.
+Where `s` is the current state and `x` is the same business request. Applying the same `x` a second time produces no further state change.
 
-Ví dụ:
+Examples:
 
-- Đặt trạng thái đơn hàng thành `CANCELLED` có thể idempotent nếu lần gọi sau không tạo thêm tác động.
-- Ghi nhận “đã nhận thanh toán với mã giao dịch T” có thể idempotent nếu mã giao dịch T chỉ được áp dụng một lần.
-- Trừ thêm 2 sản phẩm khỏi tồn kho mỗi lần nhận `OrderPlaced` là không idempotent nếu event bị giao lặp.
-- Gửi email xác nhận mỗi lần listener chạy là không idempotent nếu người nhận chỉ nên nhận một email cho một hành động.
+- Setting an order's status to `CANCELLED` can be idempotent if subsequent calls produce no additional effect.
+- Recording "payment received with transaction reference T" can be idempotent if transaction reference T is applied only once.
+- Deducting 2 more items from inventory each time `OrderPlaced` arrives is not idempotent if the event is redelivered.
+- Sending a confirmation email each time the listener runs is not idempotent if the recipient should receive only one email per action.
 
-Idempotency là thuộc tính của hành động và quy tắc nghiệp vụ, không chỉ là một kỹ thuật lưu `eventId`. Cần trả lời chính xác câu hỏi: hai lần nhận này có đại diện cho cùng một hành động mà khách hàng hoặc nghiệp vụ chỉ muốn thực hiện một lần hay không?
+Idempotency is a property of the action and business rules, not merely a technique for storing `eventId`. You must answer accurately: do these two deliveries represent the same action that the customer or business intends to happen only once?
 
-## 2. Vì sao event có thể được xử lý nhiều lần?
+## 2. Why can an event be processed multiple times?
 
-Trong hệ thống phân tán, producer, registry, broker và consumer không chia sẻ một transaction duy nhất. Có thể xảy ra tình huống:
+In a distributed system, producers, registries, brokers, and consumers do not share a single transaction. Scenarios like this can occur:
 
-1. Listener nhận `PaymentRequested`.
-2. Listener gọi dịch vụ thanh toán và dịch vụ đã ghi nhận giao dịch.
-3. Ứng dụng dừng trước khi Event Publication Registry ghi nhận listener hoàn tất.
-4. Sau khi ứng dụng khởi động lại, publication còn dang dở được giao lại.
-5. Listener gọi dịch vụ thanh toán lần nữa.
+1. The listener receives `PaymentRequested`.
+2. The listener calls the payment service and the service records the transaction.
+3. The application stops before the Event Publication Registry records the listener as completed.
+4. After the application restarts, the incomplete publication is redelivered.
+5. The listener calls the payment service again.
 
-Một trường hợp tương tự xảy ra khi broker đã nhận message nhưng acknowledgement bị mất. Producer có thể gửi lại vì không biết chắc lần gửi đầu đã thành công hay chưa. Với AMQP, consumer có thể nhận lại message chưa được acknowledge; với Kafka, record có thể được đọc lại khi offset chưa commit hoặc consumer rebalance.
+A similar scenario happens when a broker receives a message but the acknowledgement is lost. The producer may resend because it is uncertain whether the initial send succeeded. With AMQP, a consumer may re-receive unacknowledged messages; with Kafka, records may be re-read when offsets have not committed or during consumer rebalances.
 
-Spring Modulith Event Publication Registry theo dõi publication theo listener và hỗ trợ phát hiện, phục hồi những publication chưa hoàn tất. Cơ chế này giúp tăng độ tin cậy của giao event, nhưng không thể tạo một transaction nguyên tử bao trùm database của ứng dụng, broker và mọi hệ thống ngoài. Vì vậy, không nên suy ra rằng listener chỉ chạy đúng một lần.
+Spring Modulith's Event Publication Registry tracks publications per listener and supports detecting and recovering incomplete publications. This improves delivery reliability, yet cannot create an atomic transaction spanning the application database, broker, and all external systems. Therefore, never infer that a listener executes strictly once.
 
-## 3. Phân biệt các định danh
+## 3. Distinguishing identifiers
 
-Một thiết kế idempotency tốt không dùng một mã cho mọi mục đích. Ít nhất cần phân biệt:
+A sound idempotency design does not use one identifier for every purpose. At minimum, distinguish:
 
-| Định danh | Trả lời câu hỏi | Ví dụ |
+| Identifier | Answers the question | Example |
 | --- | --- | --- |
-| `eventId` | Đây là lần phát hành event nào? | UUID của `PaymentRequested` |
-| `publicationId` | Đây là lần giao event tới listener nào? | Publication của listener `payment-handler` |
-| `businessOperationId` | Đây là hành động nghiệp vụ logic nào? | Lần thanh toán thứ hai của đơn hàng `ORD-42` |
-| `correlationId` | Những message nào thuộc cùng một luồng xử lý? | ID của workflow thanh toán |
-| `aggregateId` | Đối tượng nghiệp vụ nào đang được thay đổi? | `orderId` hoặc `paymentId` |
+| `eventId` | Which event emission is this? | UUID of `PaymentRequested` |
+| `publicationId` | Which listener delivery is this? | Publication for listener `payment-handler` |
+| `businessOperationId` | Which logical business action is this? | Second payment attempt for order `ORD-42` |
+| `correlationId` | Which messages belong to the same processing flow? | Checkout workflow ID |
+| `aggregateId` | Which business entity is being modified? | `orderId` or `paymentId` |
 
-`eventId` hữu ích để nhận diện việc giao lặp cùng một event. Tuy nhiên, nếu producer tạo một event mới với `eventId` mới cho cùng một hành động nghiệp vụ, kiểm tra `eventId` sẽ không phát hiện được hai event đó là cùng một thao tác. Khi cần bảo vệ một hành động logic qua nhiều lần phát event, hãy dùng `businessOperationId` hoặc một khóa nghiệp vụ ổn định.
+`eventId` is useful for recognizing duplicate deliveries of the same event. However, if the producer creates a new event with a new `eventId` for the same business action, checking `eventId` will not detect that those two events represent the same operation. When you need to protect a logical action across multiple event emissions, use `businessOperationId` or a stable business key.
 
-Ví dụ, khách hàng nhấn nút thanh toán hai lần do giao diện phản hồi chậm. Hai request có thể tạo hai event khác `eventId`, nhưng cùng đại diện cho một lần thanh toán đã được xác định bởi `paymentAttemptId`. Hệ thống thanh toán cần nhận diện khóa của lần thanh toán đó thay vì chỉ dựa trên UUID của message.
+For example, a customer clicks the pay button twice because the UI responds slowly. Two requests may produce two events with different `eventId` values, yet both represent one payment attempt identified by `paymentAttemptId`. The payment system must recognize the key of that payment attempt rather than relying solely on the message UUID.
 
-## 4. Xác định khóa idempotency theo nghiệp vụ
+## 4. Defining business-scoped idempotency keys
 
-Khóa idempotency phải xác định đúng một hành động logic trong phạm vi nghiệp vụ. Khóa quá rộng có thể chặn một hành động hợp lệ; khóa quá hẹp không ngăn được thao tác trùng.
+An idempotency key must precisely identify one logical action within the business scope. A key that is too broad can block valid actions; a key that is too narrow fails to prevent duplicate operations.
 
-Một số ví dụ:
+Examples:
 
-| Hành động | Khóa có thể dùng | Điều cần tránh |
+| Action | Candidate key | What to avoid |
 | --- | --- | --- |
-| Thu tiền cho một lần thanh toán | `paymentAttemptId` | Chỉ dùng `orderId` nếu đơn hàng có thể thanh toán nhiều lần hoặc chia đợt |
-| Giữ hàng cho một lần checkout | `reservationId` hoặc `checkoutId` | Dùng mã sản phẩm vì nhiều đơn hàng có thể cùng giữ một sản phẩm |
-| Tạo vận đơn cho một lần giao | `fulfillmentId` | Dùng `orderId` nếu một đơn có nhiều kiện hoặc nhiều lần giao |
-| Áp dụng một event vào projection | `consumerName + eventId` hoặc stream position | Chỉ dùng timestamp |
-| Ghi nhận một hóa đơn | `invoiceRequestId` hoặc khóa duy nhất theo quy tắc phát hành | Dùng mã khách hàng nếu khách có nhiều hóa đơn |
+| Charge for one payment attempt | `paymentAttemptId` | Using `orderId` alone if an order allows multiple payments or installments |
+| Reserve stock for one checkout | `reservationId` or `checkoutId` | Using product SKU since many orders can reserve the same product |
+| Create a shipment for one delivery | `fulfillmentId` | Using `orderId` if an order has multiple parcels or shipments |
+| Apply an event to a projection | `consumerName + eventId` or stream position | Using timestamp alone |
+| Record an invoice | `invoiceRequestId` or unique issuance-rule key | Using customer ID if a customer has multiple invoices |
 
-Khóa thường cần kết hợp loại hành động và phạm vi sở hữu. Ví dụ `payment:{paymentAttemptId}` hoặc cặp cột `(consumer_name, event_id)`. Có thể lưu các thành phần trong các cột riêng để tạo unique constraint và truy vấn thuận tiện hơn thay vì ghép chuỗi tùy ý.
+Keys often combine action type and ownership scope—for example, `payment:{paymentAttemptId}` or column pair `(consumer_name, event_id)`. Storing components in separate columns makes unique constraints and queries easier than arbitrary string concatenation.
 
-### Khóa phải ổn định qua retry
+### Keys must remain stable across retries
 
-Khóa được tạo khi hệ thống xác định hành động nghiệp vụ lần đầu và phải được giữ lại khi retry. Không tạo UUID mới ở mỗi lần gọi lại nếu các lần gọi đó cùng đại diện cho một hành động logic.
+The key is generated when the system first defines the business action and must be preserved across retries. Never generate a new UUID on each retry if those calls represent the same logical action.
 
-Ngược lại, một hành động mới có chủ đích cần có khóa mới. Ví dụ, khách hàng thử thanh toán lại sau khi lần trước bị từ chối và đã chọn phương thức thanh toán khác có thể là một payment attempt mới. Quy tắc nghiệp vụ cần phân biệt retry kỹ thuật của cùng attempt với việc tạo attempt mới.
+Conversely, an intentional new action requires a new key. For example, a customer retrying payment after a decline and choosing another payment method may constitute a new payment attempt. Business rules must distinguish a technical retry of the same attempt from creating a new attempt.
 
-### Không dùng payload làm khóa duy nhất một cách tùy tiện
+### Do not arbitrarily use payload hashes as unique keys
 
-Hash payload có thể giúp nhận diện hai request có nội dung giống nhau, nhưng hai hành động hợp lệ đôi khi có payload giống hệt. Ví dụ, khách hàng mua hai lần cùng một sản phẩm với cùng số lượng. Nếu hash nội dung được dùng làm khóa duy nhất, lần mua thứ hai có thể bị chặn nhầm.
+A payload hash can help identify two requests with identical content, yet two valid actions sometimes have identical payloads. For example, a customer buys the same product in the same quantity twice. If a content hash is used as the unique key, the second purchase may be blocked erroneously.
 
-Payload fingerprint hữu ích để kiểm tra một idempotency key có bị tái sử dụng với nội dung khác hay không. Nó thường nên là dữ liệu kiểm tra đi kèm khóa, không tự động thay thế định danh hành động.
+A payload fingerprint is useful for checking whether an idempotency key is being reused with differing content. It should generally serve as verification data paired with the key, not automatically replace the action identifier.
 
-## 5. Idempotent consumer với Inbox pattern
+## 5. Idempotent consumers with the Inbox pattern
 
-Với consumer nhận event, một cách phổ biến là lưu dấu vết event đã xử lý trong bảng inbox hoặc `processed_event`. Khóa duy nhất thường gồm tên consumer và `eventId`, vì cùng một event có thể được nhiều consumer độc lập xử lý.
+For consumers receiving events, a common approach is storing processed event markers in an inbox or `processed_event` table. The unique key typically includes consumer name and `eventId`, because the same event can be processed by multiple independent consumers.
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE processed_event (
@@ -96,17 +96,17 @@ CREATE TABLE processed_event (
 );
 ```
 
-Đây là schema minh họa; kiểu UUID và kiểu thời gian cần điều chỉnh theo database. Unique constraint là phần quan trọng: nó bảo vệ trước hai instance cùng nhận một event gần như đồng thời.
+This is an illustrative schema; UUID and timestamp column types should match your database. The unique constraint is the critical part: it protects against two instances receiving the same event almost simultaneously.
 
-Luồng xử lý nên thực hiện việc ghi nhận event và thay đổi dữ liệu nghiệp vụ trong cùng transaction:
+The processing flow should record the event marker and update business data in the same transaction:
 
-1. Consumer nhận event.
-2. Thử tạo bản ghi inbox với khóa `(consumer_name, event_id)`.
-3. Nếu bản ghi đã tồn tại, coi đây là lần giao lặp và kết thúc mà không áp dụng lại nghiệp vụ.
-4. Nếu tạo bản ghi mới thành công, thực hiện thay đổi read model hoặc dữ liệu nghiệp vụ.
-5. Commit cả bản ghi inbox và thay đổi nghiệp vụ cùng nhau.
+1. Consumer receives the event.
+2. Attempt to insert an inbox row with key `(consumer_name, event_id)`.
+3. If the row already exists, treat this as a duplicate delivery and return without reapplying business logic.
+4. If inserting the new row succeeds, update the read model or business data.
+5. Commit both the inbox row and business changes together.
 
-Ví dụ abstraction Java:
+Java abstraction example:
 
 ```java
 @Service
@@ -138,15 +138,15 @@ class InventoryEventHandler {
 }
 ```
 
-`tryRegister` là abstraction do ứng dụng triển khai. Nó cần dựa vào thao tác insert nguyên tử được bảo vệ bằng unique constraint, không chỉ thực hiện `SELECT` rồi `INSERT` trong hai bước không khóa. Tùy database, có thể dùng câu lệnh kiểu `INSERT ... ON CONFLICT DO NOTHING` hoặc cơ chế tương đương để trả về việc bản ghi có được tạo hay không.
+`tryRegister` is an application-implemented abstraction. It must rely on an atomic insert protected by a unique constraint rather than running `SELECT` followed by `INSERT` in two unlocked steps. Depending on the database, use `INSERT ... ON CONFLICT DO NOTHING` or an equivalent mechanism returning whether the row was created.
 
-Nếu cập nhật tồn kho thất bại, transaction phải rollback cả bản ghi inbox. Khi event được giao lại, consumer có thể thử lại. Nếu ghi inbox đã commit trước rồi mới cập nhật tồn kho ở transaction khác, một lỗi giữa hai bước có thể khiến event bị coi là đã xử lý trong khi nghiệp vụ chưa hoàn tất.
+If updating inventory fails, the transaction must roll back the inbox row too. When the event is redelivered, the consumer can retry. If the inbox write commits first and inventory updates run in another transaction, an error between the two steps can leave the event marked processed while business work remains incomplete.
 
-## 6. Idempotency theo hành động nghiệp vụ
+## 6. Idempotency by business action
 
-Inbox theo `eventId` giải quyết việc cùng một event được giao lại. Nhưng có trường hợp hai event khác nhau cùng yêu cầu một hành động nghiệp vụ. Khi đó cần ràng buộc trên khóa nghiệp vụ.
+An inbox keyed by `eventId` solves redeliveries of the same event. However, two distinct events can sometimes request the same business action. In that case, enforce a constraint on the business key.
 
-Ví dụ, một đơn hàng có thể phát hai event `PaymentRequested` khác `eventId` do hai request được gửi gần như đồng thời. Nếu cả hai cùng mang `paymentAttemptId` giống nhau, chỉ một lần thu tiền được phép được tạo.
+For example, an order might emit two `PaymentRequested` events with different `eventId` values because two requests were submitted almost simultaneously. If both carry the same `paymentAttemptId`, only one charge may be created.
 
 ```sql
 CREATE TABLE payment_operation (
@@ -161,13 +161,13 @@ CREATE TABLE payment_operation (
 );
 ```
 
-Khóa chính `payment_attempt_id` đảm bảo một attempt không được tạo thành nhiều operation record. Trước khi xử lý, ứng dụng cần xác minh các thuộc tính của request trùng với operation đã có. Nếu cùng khóa nhưng số tiền hoặc currency khác, đây là xung đột nghiệp vụ cần báo lỗi, không được âm thầm trả kết quả cũ.
+The `payment_attempt_id` primary key ensures one attempt cannot create multiple operation records. Before processing, verify that the request attributes match the existing operation. If the same key arrives with a different amount or currency, that is a business conflict requiring an error rather than silently returning the old outcome.
 
-Các trạng thái như `PENDING`, `SUCCEEDED`, `DECLINED` và `UNKNOWN` giúp phân biệt kết quả. `UNKNOWN` có thể cần khi lời gọi provider timeout và chưa xác định provider đã thu tiền hay chưa. Không được tự động coi timeout là thất bại chắc chắn rồi tạo một attempt mới mà chưa đối soát.
+Statuses such as `PENDING`, `SUCCEEDED`, `DECLINED`, and `UNKNOWN` distinguish outcomes. `UNKNOWN` can be necessary when a provider call times out and it is unclear whether the provider charged the card. Never treat a timeout automatically as a confirmed failure and spawn a new attempt without reconciliation.
 
-## 7. Kết hợp với Spring Modulith listener
+## 7. Integrating with Spring Modulith listeners
 
-Spring Modulith giúp publisher và listener giao tiếp qua application event. Ví dụ publisher phát event trong transaction nghiệp vụ:
+Spring Modulith lets publishers and listeners communicate via application events. Example publisher emitting an event inside a business transaction:
 
 ```java
 public record PaymentRequested(
@@ -207,7 +207,7 @@ class CheckoutService {
 }
 ```
 
-Listener có thể dùng `@ApplicationModuleListener` để xử lý event theo cơ chế listener của Spring Modulith:
+A listener can use `@ApplicationModuleListener` to handle events using Spring Modulith's listener mechanism:
 
 ```java
 @Component
@@ -226,207 +226,207 @@ class PaymentRequestedListener {
 }
 ```
 
-Trong `PaymentApplicationService`, hãy dùng `paymentAttemptId` để bảo vệ hành động thu tiền. `eventId` vẫn được dùng để ghi nhận lần giao event trong inbox. Hai khóa giải quyết hai trường hợp khác nhau: một event bị giao lại và nhiều event cùng đại diện cho một payment attempt.
+Inside `PaymentApplicationService`, use `paymentAttemptId` to protect the charge action. `eventId` is still used to record event deliveries in the inbox. The two keys solve two different problems: one event redelivered multiple times, and multiple events representing the same payment attempt.
 
-Event Publication Registry theo dõi publication tới listener. Nếu listener ném exception, publication có thể còn dang dở và được phục hồi theo cấu hình. Nếu listener đã hoàn thành tác động nghiệp vụ nhưng tiến trình dừng trước khi registry ghi nhận hoàn tất, listener có thể được gọi lại. Inbox và khóa nghiệp vụ giúp lần gọi lại không tạo thêm khoản thu hoặc thay đổi dữ liệu ngoài ý muốn.
+The Event Publication Registry tracks publications to listeners. If a listener throws an exception, the publication can remain incomplete and be recovered according to configuration. If the listener completed the business effect yet the process stopped before the registry recorded completion, the listener may be called again. The inbox and business key ensure that the repeat call does not create another charge or unintended data mutation.
 
-## 8. Side effect bên ngoài và giới hạn của transaction database
+## 8. External side effects and database transaction limits
 
-Transaction database không thể tự bảo đảm tính nguyên tử cho một lời gọi HTTP tới cổng thanh toán, gửi email hoặc API vận chuyển. Có thể xảy ra:
+A database transaction cannot by itself guarantee atomicity for an HTTP call to a payment gateway, email sender, or shipping API. The following can happen:
 
-- Provider đã thực hiện thao tác nhưng ứng dụng timeout trước khi nhận response.
-- Ứng dụng nhận response thành công nhưng dừng trước khi lưu trạng thái vào database.
-- Database commit nhưng request tới provider chưa được gửi.
+- The provider executed the operation, yet the application timed out before receiving the response.
+- The application received a success response, yet stopped before saving state to the database.
+- The database committed, yet the request to the provider was never sent.
 
-Không nên giữ một transaction database mở trong thời gian dài để chờ hệ thống ngoài rồi giả định hai hệ thống sẽ cùng commit hoặc rollback. Cần dùng cơ chế idempotency của provider, lưu trạng thái operation và có quy trình đối soát.
+Do not hold a database transaction open for a long time waiting on an external system under the assumption that both systems will commit or roll back together. Rely on provider idempotency mechanisms, operation state persistence, and reconciliation workflows.
 
-### Gửi idempotency key tới provider
+### Sending idempotency keys to the provider
 
-Nếu provider hỗ trợ idempotency key, hãy gửi khóa ổn định của business operation, ví dụ `paymentAttemptId`. Khi request được gửi lại với cùng khóa và cùng nội dung, provider có thể trả về kết quả của thao tác trước thay vì thực hiện thu tiền lần nữa. Cần đọc rõ thời gian lưu khóa, phạm vi áp dụng và cách provider xử lý cùng key nhưng payload khác nhau.
+If the provider supports an idempotency key, send the stable business operation key, such as `paymentAttemptId`. When a request is retried with the same key and content, the provider can return the result of the prior operation instead of charging again. Review how long the provider retains keys, their scope, and how the provider handles the same key with a different payload.
 
-Không phải mọi API đều hỗ trợ idempotency key. Nếu provider không hỗ trợ, ứng dụng cần cơ chế kiểm tra trạng thái giao dịch theo merchant reference, đối soát giao dịch hoặc một quy trình nghiệp vụ bù trừ phù hợp. Không thể tự tạo exactly-once cho một hệ thống ngoài chỉ bằng cách lưu event ID trong database nội bộ.
+Not every API supports idempotency keys. If the provider does not, the application needs a mechanism to check transaction status by merchant reference, reconcile transactions, or run an appropriate compensating business workflow. You cannot fabricate exactly-once execution on an external system solely by storing an event ID in an internal database.
 
-### Outbox và workflow
+### Outboxes and workflows
 
-Nếu cần phát một yêu cầu tích hợp sau khi transaction nghiệp vụ commit, Transactional Outbox có thể lưu yêu cầu gửi trong cùng transaction với thay đổi dữ liệu. Một worker gửi outbox record tới provider hoặc broker và đánh dấu kết quả. Việc gửi có thể lặp khi acknowledgement không rõ, vì vậy vẫn cần idempotency ở đích nhận.
+If an integration request must be dispatched after the business transaction commits, a Transactional Outbox can persist the outgoing request in the same transaction as data changes. A worker sends outbox records to the provider or broker and marks the outcome. Sending can repeat when acknowledgements are uncertain, so target-side idempotency is still required.
 
-Với quy trình nhiều bước như thanh toán, giữ hàng và giao vận, có thể dùng saga/process manager để theo dõi trạng thái, timeout, retry và hành động bù trừ. Idempotency bảo vệ từng bước; saga điều phối vòng đời của toàn quy trình. Hai cơ chế bổ trợ nhau.
+For multi-step flows such as payment, inventory reservation, and shipping, use a saga/process manager to track state, timeouts, retries, and compensating actions. Idempotency protects each step; the saga coordinates the lifecycle of the entire workflow. Both mechanisms complement each other.
 
-## 9. Xử lý cùng khóa nhưng payload khác nhau
+## 9. Handling the same key with a different payload
 
-Một idempotency key chỉ có ý nghĩa nếu được gắn với nội dung và ngữ cảnh xác định. Nếu request thứ hai dùng lại khóa đã có nhưng số tiền, currency, order hoặc loại thao tác khác, hệ thống cần phát hiện xung đột.
+An idempotency key is meaningful only when bound to specific content and context. If a second request reuses an existing key with a different amount, currency, order, or operation type, the system must detect a conflict.
 
-Một record idempotency có thể lưu:
+An idempotency record may store:
 
-- Khóa nghiệp vụ và loại operation.
-- Chủ thể hoặc tenant sở hữu operation.
-- Fingerprint của các trường request có ý nghĩa.
-- Trạng thái xử lý và kết quả đã xác định.
-- Thời điểm tạo, hoàn tất và thời hạn lưu.
+- Business key and operation type.
+- Principal or tenant owning the operation.
+- Fingerprint of meaningful request fields.
+- Processing status and determined outcome.
+- Creation, completion, and expiration timestamps.
 
-Khi nhận lại cùng khóa:
+When receiving the same key again:
 
-1. Nếu fingerprint khớp và operation đã hoàn tất, trả lại kết quả đã lưu hoặc bỏ qua event trùng.
-2. Nếu fingerprint khớp nhưng operation đang xử lý, chờ, trả trạng thái đang xử lý hoặc để cơ chế retry thử lại theo chính sách.
-3. Nếu fingerprint khác, trả lỗi xung đột và ghi log có kiểm soát.
-4. Nếu operation trước thất bại, quyết định theo state machine liệu có thể retry cùng operation hay phải tạo attempt mới.
+1. If the fingerprint matches and the operation is completed, return the stored outcome or skip the duplicate event.
+2. If the fingerprint matches and the operation is in progress, wait, return an in-progress status, or let the retry policy retry later.
+3. If the fingerprint differs, return a conflict error and log in a controlled manner.
+4. If the prior operation failed, decide according to the state machine whether the same operation can retry or a new attempt must be created.
 
-Không lưu toàn bộ payload nhạy cảm chỉ để so sánh. Có thể tạo fingerprint từ các trường nghiệp vụ đã chuẩn hóa và bảo vệ dữ liệu theo chính sách bảo mật của hệ thống.
+Do not store full sensitive payloads merely for comparison. Compute a fingerprint from canonicalized business fields and protect data according to system security policies.
 
-## 10. Trạng thái idempotency và xử lý đồng thời
+## 10. Idempotency states and concurrent processing
 
-Trong hệ thống có nhiều instance, hai request cùng khóa có thể đến đồng thời. Việc kiểm tra “đã tồn tại chưa?” rồi mới insert không đủ an toàn nếu hai transaction cùng đọc thấy chưa tồn tại.
+In multi-instance deployments, two requests with the same key can arrive concurrently. Checking "does it already exist?" before inserting is unsafe if two transactions both read that it does not exist.
 
-Hãy dùng unique constraint hoặc thao tác insert nguyên tử để chỉ một transaction giành quyền tạo operation. Transaction còn lại cần đọc trạng thái hiện tại và quyết định trả kết quả đã có, chờ operation hoặc báo xung đột.
+Use a unique constraint or atomic insert so only one transaction wins the right to create the operation. The competing transaction must read current state and decide whether to return the existing result, wait for the operation, or report a conflict.
 
-Một state machine đơn giản có thể gồm:
+A simple state machine may include:
 
 ```text
 ABSENT
   |
-  | tạo operation với idempotency key
+  | create operation with idempotency key
   v
 IN_PROGRESS
   |                 \
-  | thành công       \ lỗi có thể retry
+  | success          \ retryable failure
   v                   v
 COMPLETED          RETRYABLE_FAILURE
   |                   |
-  | request lặp       | retry cùng operation
+  | repeated request  | retry same operation
   v                   v
-trả kết quả cũ       IN_PROGRESS
+return cached result IN_PROGRESS
 
-Lỗi không thể tự phục hồi có thể chuyển sang FAILED hoặc NEEDS_REVIEW.
+Non-recoverable errors can transition to FAILED or NEEDS_REVIEW.
 ```
 
-Không nên để record `IN_PROGRESS` tồn tại vô hạn. Cần lưu thời điểm bắt đầu, lease/timeout hoặc cơ chế phát hiện operation bị bỏ dở. Tuy nhiên, timeout không phải bằng chứng side effect bên ngoài chưa xảy ra; trước khi chạy lại thao tác, phải kiểm tra trạng thái provider hoặc dùng cùng idempotency key ở provider.
+Never leave an `IN_PROGRESS` record dangling indefinitely. Store start timestamps, leases/timeouts, or mechanisms to detect abandoned operations. However, a timeout is not proof that an external side effect did not occur; before re-running the operation, check provider status or use the same idempotency key with the provider.
 
-## 11. Idempotency cho projection và phép cập nhật read model
+## 11. Idempotency for projections and read-model updates
 
-Projection thường nhận event theo thời gian và cập nhật read model. Một số phép cập nhật có tính idempotent tự nhiên, số khác thì không.
+Projections receive events over time and update read models. Some updates are naturally idempotent; others are not.
 
-| Kiểu cập nhật | Ví dụ | Rủi ro khi lặp | Cách bảo vệ |
+| Update type | Example | Risk on repetition | Protection |
 | --- | --- | --- | --- |
-| Gán trạng thái tuyệt đối | `status = PAID` | Thường không đổi kết quả nếu cùng event | Kiểm tra version hoặc event ID để tránh ghi đè event mới hơn |
-| Cộng dồn | `total += amount` | Giá trị tăng nhiều lần | Inbox hoặc sequence checkpoint |
-| Tạo bản ghi | Insert hóa đơn | Có thể tạo bản ghi trùng | Unique business key và xử lý conflict |
-| Chuyển trạng thái | `PENDING -> PAID` | Có thể lặp side effect khi transition chạy lại | State transition có điều kiện và ghi nhận operation |
-| Gửi thông báo | Gửi email/SMS | Người dùng nhận nhiều lần | Notification key, outbox và provider key nếu có |
+| Absolute state assignment | `status = PAID` | Usually unchanged result for same event | Check version or event ID to avoid overwriting newer events |
+| Cumulative update | `total += amount` | Value grows multiple times | Inbox or sequence checkpoint |
+| Record creation | Insert invoice | Can create duplicate records | Unique business key and conflict handling |
+| State transition | `PENDING -> PAID` | Can repeat side effects if transition reruns | Conditional state transition and operation tracking |
+| Sending notifications | Send email/SMS | User receives duplicates | Notification key, outbox, and provider key if available |
 
-Với event mang trạng thái tuyệt đối, cần chú ý event cũ đến sau có thể ghi đè trạng thái mới. Ví dụ `OrderShipped` tới trước `OrderPaid` do xử lý bất đồng bộ; việc gán trạng thái `PAID` sau đó có thể làm lùi trạng thái. Hãy dùng aggregate version, sequence hoặc state transition có điều kiện để từ chối event cũ.
+For events carrying absolute state, watch out for older events arriving late and overwriting newer state. For example, `OrderShipped` arrives before `OrderPaid` due to asynchronous processing; assigning `PAID` afterward could regress status. Use aggregate versions, sequences, or conditional state transitions to reject stale events.
 
-Với event mang delta như `QuantityIncreased(+2)`, không thể chỉ kiểm tra giá trị hiện tại để biết delta đã được áp dụng chưa. Cần event ID, business operation ID hoặc sequence để nhận diện lần áp dụng.
+For delta events such as `QuantityIncreased(+2)`, inspecting current value alone cannot tell whether the delta was already applied. Event IDs, business operation IDs, or sequences are required to identify application.
 
-## 12. Thời hạn lưu idempotency record
+## 12. Retention of idempotency records
 
-Idempotency chỉ có tác dụng khi dấu vết chống lặp còn tồn tại. Nếu xóa record quá sớm, một message cũ được phát lại hoặc một request retry muộn có thể thực hiện hành động lần nữa.
+Idempotency works only while deduplication markers remain present. If records are deleted too early, a replayed old message or late retry request can execute the action again.
 
-Thời hạn lưu cần dựa trên:
+Retention duration should reflect:
 
-- Thời gian retry tối đa của client và broker.
-- Retention của topic/queue hoặc event store.
-- Khoảng thời gian có thể replay publication hoặc rebuild projection.
-- Thời gian đối soát của provider ngoài.
-- Quy định nghiệp vụ và pháp lý về lịch sử giao dịch.
+- Maximum retry window of clients and brokers.
+- Topic/queue or event store retention.
+- Window during which publications can be replayed or projections rebuilt.
+- Reconciliation window of external providers.
+- Business and regulatory rules on transaction history.
 
-Với thao tác tài chính, lịch sử giao dịch và khóa business operation có thể cần được giữ lâu hơn thời gian cache idempotency của API. Có thể tách dữ liệu kết quả nghiệp vụ lâu dài khỏi bảng inbox ngắn hạn. Không xóa lịch sử giao dịch chỉ vì đã hết thời hạn retry message.
+For financial operations, transaction history and business operation keys may need to be kept longer than API idempotency cache durations. Separate long-lived business outcome data from short-term inbox tables. Do not delete transaction history merely because the message retry window has expired.
 
-Khi dọn inbox, cần xác định chắc chắn không còn nguồn nào có thể giao lại event cũ trong phạm vi đó. Nếu nguồn có thể replay toàn bộ lịch sử, phải có chiến lược rebuild sử dụng generation riêng hoặc một kho dedup đủ dài để không làm sai dữ liệu hiện tại.
+When pruning an inbox, verify that no source can redeliver older events within that scope. If a source can replay full history, use a rebuild strategy with a dedicated generation or a sufficiently long-lived deduplication store so current data is not corrupted.
 
-## 13. Idempotency key cho API và command
+## 13. Idempotency keys for APIs and commands
 
-Idempotency theo nghiệp vụ thường bắt đầu ngay tại ranh giới nhận command. Ví dụ API tạo thanh toán có thể nhận header `Idempotency-Key`. Server lưu key cùng chủ thể, fingerprint request và kết quả.
+Business-level idempotency often begins right at the command boundary. For example, a payment creation API may accept an `Idempotency-Key` header. The server stores the key along with principal, request fingerprint, and outcome.
 
-Quy tắc API thường gồm:
+Typical API rules include:
 
-- Cùng key, cùng nội dung và đã hoàn tất: trả lại kết quả đã lưu.
-- Cùng key, cùng nội dung nhưng đang xử lý: trả trạng thái phù hợp hoặc cho client retry sau.
-- Cùng key nhưng nội dung khác: trả lỗi conflict theo hợp đồng API.
-- Key mới: tạo operation mới theo quy tắc nghiệp vụ.
+- Same key, same content, completed: return the stored outcome.
+- Same key, same content, currently processing: return an appropriate status or instruct the client to retry later.
+- Same key, different content: return a conflict error per API contract.
+- New key: create a new operation per business rules.
 
-Key cần được scope theo tenant hoặc user khi nghiệp vụ yêu cầu. Nếu chỉ dùng chuỗi key toàn cục mà không kiểm tra chủ thể, hai khách hàng có thể vô tình hoặc cố ý đụng cùng key. Không dùng idempotency key như một bí mật xác thực; vẫn phải kiểm tra quyền truy cập operation.
+Scope keys by tenant or user when required by business rules. If you use a global key string without verifying the principal, two customers could accidentally or intentionally collide on the same key. Never treat an idempotency key as an authentication secret; always enforce operation authorization.
 
-Server nên lưu kết quả đã xác định, chẳng hạn operation ID, trạng thái và response cần thiết. Không nhất thiết lưu toàn bộ HTTP response chứa token hoặc dữ liệu nhạy cảm. Cần quy định rõ client được retry trong bao lâu và server giữ key trong bao lâu.
+The server should store deterministic outcomes such as operation ID, status, and required response fields. Storing full HTTP responses containing tokens or sensitive data is not necessary. Clearly document how long clients may retry and how long the server retains keys.
 
-## 14. Bảo mật và quyền sở hữu dữ liệu
+## 14. Security and data ownership
 
-Idempotency record có thể chứa định danh đơn hàng, khách hàng, giao dịch hoặc fingerprint request. Cần bảo vệ dữ liệu này như dữ liệu nghiệp vụ:
+Idempotency records may contain order identifiers, customer IDs, transactions, or request fingerprints. Protect this data as business data:
 
-- Chỉ cho phép module sở hữu operation tạo và cập nhật record tương ứng.
-- Đặt unique constraint ở database để bảo vệ invariant ngay cả khi có nhiều instance.
-- Scope khóa theo tenant hoặc chủ thể khi cần.
-- Không ghi token, thông tin thanh toán nhạy cảm hoặc payload đầy đủ vào log.
-- Giới hạn quyền truy cập bảng inbox và operation record.
-- Có retention và audit phù hợp cho thao tác quan trọng.
-- Tránh để consumer tự ý sửa trạng thái operation thuộc module khác; trao đổi qua event hoặc API được công bố.
+- Allow only the module owning the operation to create and update corresponding records.
+- Enforce database unique constraints to protect invariants even across multiple instances.
+- Scope keys by tenant or principal when needed.
+- Never log tokens, sensitive payment details, or full payloads.
+- Restrict access to inbox tables and operation records.
+- Apply appropriate retention and auditing for critical operations.
+- Prevent consumers from directly modifying operation states belonging to other modules; communicate via published events or APIs.
 
-Idempotency là một invariant nghiệp vụ. Nên đặt ràng buộc tại nơi sở hữu dữ liệu hoặc side effect, thay vì dựa hoàn toàn vào một lớp cache chung mà mọi module đều có thể ghi.
+Idempotency is a business invariant. Place constraints where the data or side effect is owned rather than relying entirely on a shared cache layer writable by any module.
 
-## 15. Kiểm thử idempotency
+## 15. Testing idempotency
 
-Kiểm thử cần xác nhận kết quả nghiệp vụ cuối cùng khi cùng hành động được gửi hoặc giao nhiều lần, bao gồm cả trường hợp đồng thời và lỗi giữa chừng.
+Tests must verify the final business outcome when the same action is submitted or delivered multiple times, including concurrency and mid-flight failures.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Cùng event ID được giao hai lần | Listener chỉ áp dụng thay đổi nghiệp vụ một lần |
-| Event ID khác nhưng business operation ID giống nhau | Hành động nghiệp vụ chỉ được thực hiện một lần |
-| Cùng key, cùng payload đồng thời | Unique constraint chỉ cho một operation thắng; request còn lại đọc trạng thái phù hợp |
-| Cùng key, payload khác | Hệ thống báo xung đột, không trả nhầm kết quả |
-| Lỗi trước khi commit database | Inbox và thay đổi nghiệp vụ cùng rollback |
-| Lỗi sau side effect ngoài nhưng trước khi lưu kết quả | Retry dùng cùng provider key hoặc quy trình đối soát, không tạo side effect mới |
-| Listener hoàn tất nhưng registry chưa đánh dấu publication | Redelivery không lặp tác động nghiệp vụ |
-| Event cũ đến sau event mới | Version/state transition ngăn read model lùi trạng thái |
-| Hết thời hạn lưu record | Chính sách retention không cho phép replay ngoài dự kiến gây lặp |
-| Hai instance xử lý đồng thời | Lock/unique constraint bảo vệ invariant |
+| Same event ID delivered twice | Listener applies the business change only once |
+| Different event IDs, same business operation ID | Business action executes only once |
+| Same key, same payload concurrently | Unique constraint lets only one operation win; competing request reads appropriate state |
+| Same key, different payload | System reports a conflict and does not erroneously return cached outcome |
+| Failure before database commit | Inbox and business changes roll back together |
+| Failure after external side effect before saving outcome | Retry uses same provider key or reconciliation without creating a new side effect |
+| Listener finishes but registry has not marked publication | Redelivery does not duplicate business impact |
+| Older event arrives after newer event | Version/state transition prevents read-model regression |
+| Record retention expires | Retention policy prevents unexpected replays from causing duplicates |
+| Two instances process concurrently | Locks/unique constraints protect invariants |
 
-Với database, nên có integration test để xác nhận unique constraint và transaction rollback thật. Với provider ngoài, có thể dùng sandbox hoặc test double có hỗ trợ idempotency key để mô phỏng timeout sau khi provider đã ghi nhận request. Test chỉ mock một phương thức `exists()` không chứng minh được khả năng chống race condition.
+For databases, run integration tests verifying real unique constraints and transaction rollbacks. For external providers, use a sandbox or test double supporting idempotency keys to simulate timeouts after the provider recorded the request. Tests that only mock an `exists()` method do not prove race-condition safety.
 
-## 16. Quan sát và vận hành
+## 16. Observability and operations
 
-Idempotency giúp hệ thống an toàn hơn khi retry, nhưng cần quan sát để phát hiện key bất thường hoặc operation bị treo.
+Idempotency makes retries safer, yet observability is still needed to spot anomalous keys or stuck operations.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Số lần event/request trùng được bỏ qua theo consumer và operation type.
-- Số lần cùng key nhưng fingerprint khác nhau.
-- Số operation ở trạng thái `IN_PROGRESS` quá thời hạn.
-- Số operation `UNKNOWN` cần đối soát với provider.
-- Tỷ lệ retry, duplicate delivery và lỗi unique constraint.
-- Tuổi của inbox record chưa hoàn tất hoặc operation lâu nhất.
-- Số side effect được provider xác nhận theo idempotency key.
+- Duplicate events/requests skipped per consumer and operation type.
+- Count of same-key differing-fingerprint occurrences.
+- Count of operations stuck in `IN_PROGRESS` past threshold.
+- Count of `UNKNOWN` operations requiring provider reconciliation.
+- Retry rates, duplicate delivery rates, and unique constraint errors.
+- Age of incomplete inbox records or oldest open operation.
+- External side effects confirmed by providers per idempotency key.
 
-Log nên có `eventId`, `businessOperationId`, consumer name, aggregate ID, correlation ID và trạng thái operation. Không dùng ID riêng lẻ làm nhãn metric có cardinality cao; hãy nhóm theo loại operation, consumer hoặc nguyên nhân. Với thao tác tài chính, cần audit được ai hoặc luồng nào tạo operation và trạng thái thay đổi ra sao.
+Logs should include `eventId`, `businessOperationId`, consumer name, aggregate ID, correlation ID, and operation status. Never use individual IDs as high-cardinality metric labels; group by operation type, consumer, or cause. For financial operations, maintain an audit trail of who or which flow created the operation and how state changed.
 
-Khi operation ở trạng thái `UNKNOWN`, người vận hành cần đối chiếu provider reference, giao dịch bên ngoài và trạng thái nội bộ trước khi cho phép retry. Không chuyển tất cả operation timeout thành `FAILED` nếu chưa biết side effect đã xảy ra hay chưa.
+When an operation enters `UNKNOWN`, operators must cross-check provider references, external transactions, and internal state before permitting a retry. Never mark all timed-out operations `FAILED` without knowing whether the side effect actually occurred.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng `eventId` cho mọi nghiệp vụ | Hai event khác ID nhưng cùng hành động vẫn tạo side effect trùng | Bổ sung business operation key |
-| Tạo idempotency key mới ở mỗi retry | Hệ thống coi retry là hành động mới | Giữ key ổn định trong toàn bộ vòng đời attempt |
-| Dùng `orderId` cho mọi lần thanh toán | Chặn nhầm thanh toán hợp lệ tiếp theo | Dùng `paymentAttemptId` hoặc khóa đúng phạm vi |
-| Chỉ `SELECT` trước khi `INSERT` | Hai instance có thể cùng vượt qua kiểm tra | Unique constraint và insert nguyên tử |
-| Commit inbox trước thay đổi nghiệp vụ | Event có thể bị coi là đã xử lý dù nghiệp vụ chưa hoàn tất | Cùng transaction |
-| Gọi provider không có idempotency key | Timeout có thể dẫn tới thu tiền hoặc tạo đơn trùng | Dùng key của provider hoặc đối soát |
-| Coi timeout là thất bại chắc chắn | Tạo attempt mới khi thao tác cũ đã thành công | Dùng trạng thái `UNKNOWN` và kiểm tra kết quả |
-| Xóa inbox quá sớm | Event cũ được replay có thể tạo tác động lại | Retention theo thời gian replay thực tế |
-| Cho rằng registry bảo đảm exactly-once | Side effect vẫn có thể lặp ở ranh giới ngoài | Idempotency tại nơi thực hiện nghiệp vụ |
-| Chỉ kiểm thử một lần xử lý thành công | Không phát hiện duplicate, concurrency hoặc crash window | Kiểm thử lặp, đồng thời và lỗi giữa chừng |
+| Using only `eventId` for all business logic | Two events with different IDs for the same action still duplicate side effects | Add a business operation key |
+| Generating a new idempotency key on every retry | System treats retries as new actions | Keep key stable across the attempt lifecycle |
+| Using `orderId` for all payments | Erroneously blocks valid subsequent payments | Use `paymentAttemptId` or properly scoped key |
+| Only `SELECT` before `INSERT` | Two instances can both pass the check | Unique constraint and atomic insert |
+| Committing inbox before business changes | Event may be treated as processed while business work failed | Same transaction |
+| Calling provider without idempotency key | Timeouts can cause duplicate charges or orders | Use provider keys or reconciliation |
+| Treating timeouts as guaranteed failures | Spawns new attempts when the prior one succeeded | Use `UNKNOWN` status and query outcome |
+| Deleting inbox too soon | Replayed old events can reapply effects | Align retention with actual replay windows |
+| Assuming registry guarantees exactly-once | Side effects can still repeat at external boundaries | Enforce idempotency where business actions execute |
+| Testing only single happy-path execution | Misses duplicates, concurrency, and crash windows | Test repeats, concurrency, and mid-flight failures |
 
-## 18. Quy trình áp dụng trong một module
+## 18. Workflow for adopting idempotency in a module
 
-Khi triển khai idempotency cho một luồng application event, hãy thực hiện theo thứ tự:
+When implementing idempotency for an application-event flow, proceed in order:
 
-1. Xác định hành động nghiệp vụ nào chỉ được tạo hiệu lực một lần.
-2. Phân biệt `eventId`, publication ID, aggregate ID và business operation ID.
-3. Chọn khóa idempotency đúng phạm vi, ổn định qua retry và có thể phân biệt một hành động mới.
-4. Đặt unique constraint hoặc cơ chế lưu operation tại module sở hữu invariant.
-5. Với consumer, ghi inbox và thay đổi dữ liệu nội bộ trong cùng transaction.
-6. Với side effect ngoài, dùng idempotency key của provider, outbox hoặc workflow đối soát.
-7. Xử lý trạng thái đang chạy, thành công, thất bại có thể retry và kết quả chưa xác định.
-8. Xác định retention đủ dài so với retry, replay và quy trình đối soát.
-9. Kiểm thử duplicate event, duplicate business command, payload conflict, concurrency và crash window.
-10. Theo dõi duplicate suppression, operation bị treo và kết quả chưa xác định trong vận hành.
+1. Identify which business actions must take effect only once.
+2. Distinguish `eventId`, publication ID, aggregate ID, and business operation ID.
+3. Choose an idempotency key with the right scope, stability across retries, and ability to distinguish new actions.
+4. Place unique constraints or operation storage inside the module owning the invariant.
+5. On consumers, write the inbox and internal data changes in the same transaction.
+6. For external side effects, use provider idempotency keys, outboxes, or reconciliation workflows.
+7. Handle in-progress, succeeded, retryable-failure, and unknown states.
+8. Set retention long enough to cover retries, replays, and reconciliation workflows.
+9. Test duplicate events, duplicate business commands, payload conflicts, concurrency, and crash windows.
+10. Monitor duplicate suppression, stuck operations, and unknown outcomes in operations.
 
-Idempotency theo nghiệp vụ giúp một hành động giữ đúng ý nghĩa dù event hoặc request được giao lại nhiều lần. Khi khóa phản ánh đúng hành động logic, dữ liệu chống lặp được lưu bền vững, thay đổi nội bộ cùng commit nguyên tử và side effect ngoài có cơ chế xác nhận phù hợp, Spring Modulith có thể phục hồi publication mà không làm nhân đôi kết quả nghiệp vụ.
+Business-level idempotency ensures an action preserves its intended meaning even when events or requests are redelivered multiple times. When keys accurately represent logical actions, deduplication data is durably persisted, internal changes commit atomically, and external side effects have proper confirmation mechanisms, Spring Modulith can recover publications without duplicating business outcomes.

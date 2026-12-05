@@ -1,43 +1,43 @@
-# Các dạng `--key=value` và `--key value` theo parser đang dùng
+# `--key=value` and `--key value` Forms Depending on the Active Parser
 
-Khi gọi một command Spring Shell, option có tên thường được viết theo dạng `--key=value` hoặc `--key value`. Hai cách viết này có thể truyền cùng một giá trị, nhưng chúng tạo ra chuỗi token khác nhau và phụ thuộc vào quy tắc phân tích của parser đang nhận dòng lệnh.
+When invoking a Spring Shell command, named options are commonly written as `--key=value` or `--key value`. Both forms can pass the same value, yet they produce different token sequences and depend on the parsing rules of the parser receiving the command line.
 
-Để chọn cú pháp chính xác, cần hiểu parser tách tên option và giá trị như thế nào, cách dấu nháy bảo vệ khoảng trắng, trường hợp giá trị bắt đầu bằng dấu gạch ngang và cách framework chuyển token thành tham số Java. Đừng xem hai cách viết là luôn thay thế được cho nhau trong mọi CLI hoặc mọi phiên bản.
+To choose the right syntax, you need to understand how the parser separates option names and values, how quotes protect whitespace, what happens when values start with a hyphen, and how the framework converts tokens into Java parameters. Do not treat the two forms as universally interchangeable across every CLI or every version.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cấu trúc token của `--key=value` và `--key value`.
-- Chọn cách viết phù hợp với kiểu option và parser của ứng dụng.
-- Truyền giá trị có khoảng trắng, dấu `=`, dấu gạch ngang hoặc giá trị rỗng một cách rõ ràng.
-- Phân biệt option bị bỏ qua, option thiếu giá trị và option có giá trị rỗng.
-- Nhận biết lỗi cú pháp, lỗi chuyển đổi kiểu và lỗi validation.
-- Kiểm thử cú pháp với parser thực tế của phiên bản Spring Shell đang dùng.
+- Distinguish the token structure of `--key=value` and `--key value`.
+- Choose the appropriate syntax for your option types and application parser.
+- Pass values containing spaces, `=` signs, hyphens, or empty strings unambiguously.
+- Distinguish an omitted option, a missing value, and an empty value.
+- Identify syntax errors, conversion errors, and validation errors.
+- Test syntax against the actual parser of the Spring Shell version in use.
 
-## 1. Option có tên gồm key và value
+## 1. Named options consist of a key and a value
 
-Một command có thể nhận dữ liệu qua argument vị trí và option có tên. Argument vị trí được xác định dựa trên vị trí xuất hiện; option có tên được nhận diện bằng key, thường có tiền tố `--`.
+A command can accept data through positional arguments and named options. Positional arguments are identified by their order of appearance; named options are identified by a key, usually prefixed with `--`.
 
-Ví dụ command xuất báo cáo:
+Example of a report export command:
 
 ```text
 report export --format csv --output report.csv
 ```
 
-Trong ví dụ, `report export` là tên command, `--format` và `--output` là các key, còn `csv` và `report.csv` là value tương ứng.
+In this example, `report export` is the command name, `--format` and `--output` are the keys, and `csv` and `report.csv` are the corresponding values.
 
-Một số parser cũng chấp nhận dạng gắn value ngay sau key:
+Some parsers also accept attaching the value directly after the key:
 
 ```text
 report export --format=csv --output=report.csv
 ```
 
-Ở dạng này, dấu `=` phân cách key và value trong cùng một token. Dạng tách bằng khoảng trắng đặt key và value ở hai token liền nhau. Cả hai đều nhằm truyền giá trị cho option đã khai báo, nhưng cách parser nhận diện chúng phải được xác nhận trong phiên bản và cấu hình cụ thể.
+In this form, `=` separates the key and value within the same token. The space-separated form places the key and value in two adjacent tokens. Both aim to pass a value to a declared option, but how the parser recognizes them must be confirmed for the specific version and configuration.
 
-## 2. Dạng `--key=value`
+## 2. The `--key=value` form
 
-Với cú pháp gắn liền, tên option và giá trị nằm trong cùng một phần tử văn bản:
+With the attached syntax, the option name and value reside in the same text token:
 
 ```text
 --format=csv
@@ -45,32 +45,32 @@ Với cú pháp gắn liền, tên option và giá trị nằm trong cùng một
 --output=build/reports/monthly.csv
 ```
 
-Ở mức khái niệm, parser nhận token `--format=csv`, nhận diện key `format` và lấy `csv` làm value. Cách viết này giúp ranh giới giữa key và value hiện rõ, đặc biệt khi value có thể bị nhầm là một option khác.
+Conceptually, the parser receives the token `--format=csv`, recognizes the key `format`, and takes `csv` as the value. This form makes the boundary between key and value explicit, especially when a value might be mistaken for another option.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```text
 report export --format=csv --limit=100 --output=build/reports/monthly.csv
 ```
 
-Các ưu điểm thường gặp:
+Common advantages:
 
-- Mỗi option và value được gắn trong cùng một token.
-- Dễ đọc khi có nhiều option liên tiếp.
-- Ít mơ hồ hơn khi value bắt đầu bằng `-`.
-- Thuận tiện khi tạo command line từ cấu hình hoặc template, nếu parser hỗ trợ dạng này.
+- Each option and value are bound together in one token.
+- Easy to read when multiple options appear consecutively.
+- Less ambiguous when a value begins with `-`.
+- Convenient when generating command lines from configurations or templates, if the parser supports this form.
 
-Điểm cần lưu ý là dấu `=` đầu tiên sau key thường là dấu phân cách; những dấu `=` tiếp theo có thể thuộc value. Ví dụ URL có query string:
+Note that the first `=` after the key is typically the separator; subsequent `=` characters can belong to the value. For example, a URL with a query string:
 
 ```text
 --url=https://example.test/search?q=spring&sort=name
 ```
 
-Parser cần tách ở dấu phân cách giữa key và value, giữ phần còn lại của URL làm giá trị. Hãy kiểm tra parser thực tế nếu ứng dụng nhận chuỗi có nhiều dấu `=`.
+The parser must split at the separator between key and value and preserve the rest of the URL as the value. Test your actual parser if the application receives strings containing multiple `=` characters.
 
-## 3. Dạng `--key value`
+## 3. The `--key value` form
 
-Với cú pháp tách rời, key và value là hai token liền nhau:
+With the separated syntax, the key and value are two adjacent tokens:
 
 ```text
 --format csv
@@ -78,95 +78,95 @@ Với cú pháp tách rời, key và value là hai token liền nhau:
 --output build/reports/monthly.csv
 ```
 
-Parser nhận `--format`, sau đó lấy token kế tiếp `csv` làm value nếu option đó được khai báo là option cần một giá trị.
+The parser reads `--format`, then takes the next token `csv` as the value if that option is declared to require a value.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```text
 report export --format csv --limit 100 --output build/reports/monthly.csv
 ```
 
-Ưu điểm thường gặp:
+Common advantages:
 
-- Cách viết dễ đọc với người đã quen CLI trên hệ điều hành.
-- Key và value tách biệt rõ về mặt hình thức.
-- Dễ kết hợp với một số công cụ sinh command line vốn tạo từng argument riêng.
+- Readable for users already familiar with OS CLIs.
+- Visually separates the key and value.
+- Integrates easily with some command-line generation tools that emit individual arguments.
 
-Rủi ro chính là parser phải xác định token tiếp theo thuộc value hay là option mới. Với option cần value, nếu người dùng quên value và viết tiếp một key khác, parser có thể báo thiếu giá trị hoặc diễn giải sai tùy quy tắc.
+The main risk is that the parser must determine whether the next token is a value or a new option. For an option requiring a value, if a user forgets the value and writes another key next, the parser may report a missing value or misinterpret it depending on its rules.
 
-Ví dụ dễ gây nhầm:
+Potentially confusing example:
 
 ```text
 report export --format --output report.csv
 ```
 
-Nếu `--format` cần một giá trị, token `--output` không phải một value định dạng hợp lệ. Parser có thể báo `--format` thiếu value, hoặc báo lỗi chuyển đổi tùy cách triển khai. Không nên dựa vào hành vi suy đoán; hãy viết đủ value hoặc dùng dạng `--format=csv`.
+If `--format` requires a value, the token `--output` is not a valid format value. The parser may report that `--format` is missing a value, or report a conversion error depending on the implementation. Do not rely on guesswork; write the full value or use `--format=csv`.
 
-## 4. So sánh hai dạng cú pháp
+## 4. Comparing the two syntax forms
 
-| Tiêu chí | `--key=value` | `--key value` |
+| Criterion | `--key=value` | `--key value` |
 |---|---|---|
-| Cấu trúc token | Key và value gắn trong một token | Key và value là hai token |
-| Ranh giới | Dấu `=` | Khoảng trắng/token kế tiếp |
-| Value bắt đầu bằng `-` | Ít mơ hồ hơn | Có thể bị nhận diện nhầm là option mới |
-| Value có khoảng trắng | Cần quy tắc quote phù hợp | Cần quote value thành một token |
-| Thiếu value | Thường nhận ra key có dấu `=` nhưng phần value rỗng | Parser phải quyết định token tiếp theo có phải value không |
-| Tính tương thích | Phụ thuộc parser có hỗ trợ dạng gắn không | Phụ thuộc parser có hỗ trợ dạng tách không |
+| Token structure | Key and value attached in one token | Key and value as two tokens |
+| Boundary | `=` character | Whitespace / next token |
+| Value starting with `-` | Less ambiguous | May be mistaken for a new option |
+| Value containing spaces | Requires appropriate quoting rules | Requires quoting the value into one token |
+| Missing value | Usually sees the key with `=` and an empty value part | Parser must decide whether the next token is a value |
+| Compatibility | Depends on whether the parser supports attached form | Depends on whether the parser supports separated form |
 
-Nếu parser của ứng dụng hỗ trợ cả hai dạng cho một option đơn trị, chúng thường có ý nghĩa tương đương:
+If your application's parser supports both forms for a single-valued option, they are usually equivalent in meaning:
 
 ```text
 customer find --status=active
 customer find --status active
 ```
 
-Trong cả hai trường hợp, mục tiêu là truyền `active` cho option `status`. Tuy nhiên, hãy kiểm tra parser và metadata command thay vì giả định mọi option hoặc mọi kiểu dữ liệu đều xử lý giống nhau.
+In both cases, the goal is to pass `active` to the `status` option. However, verify the parser and command metadata rather than assuming every option or every data type behaves identically.
 
-## 5. Dấu nháy và value có khoảng trắng
+## 5. Quotes and values containing spaces
 
-Khoảng trắng thường đánh dấu ranh giới giữa các token. Nếu value chứa khoảng trắng, cần đặt nó trong dấu nháy theo quy tắc tokenizer của môi trường.
+Whitespace typically marks token boundaries. If a value contains spaces, enclose it in quotes according to the environment's tokenizer rules.
 
-Hai cách viết thường gặp:
+Two common forms:
 
 ```text
 report export --file-name="monthly sales report.csv"
 report export --file-name "monthly sales report.csv"
 ```
 
-Trong cả hai ví dụ, mục tiêu là truyền một value duy nhất:
+In both examples, the goal is to pass a single value:
 
 ```text
 monthly sales report.csv
 ```
 
-Nếu bỏ dấu nháy:
+If quotes are omitted:
 
 ```text
 report export --file-name monthly sales report.csv
 ```
 
-parser có thể chỉ lấy `monthly` làm value và coi `sales`, `report.csv` là token dư hoặc argument khác. Kết quả phụ thuộc grammar của command.
+the parser may take only `monthly` as the value and treat `sales` and `report.csv` as extra tokens or other arguments. The outcome depends on the command's grammar.
 
-### 5.1. Dấu nháy đơn và dấu nháy kép
+### 5.1. Single quotes and double quotes
 
-Một số tokenizer hỗ trợ cả dấu nháy đơn và kép:
+Some tokenizers support both single and double quotes:
 
 ```text
 --message="hello from Spring Shell"
 --message='hello from Spring Shell'
 ```
 
-Nhưng cách xử lý escape, dấu nháy lồng nhau và ký tự đặc biệt có thể khác nhau. Hãy dùng quy tắc được parser hiện tại hỗ trợ và kiểm thử các chuỗi có dấu nháy bên trong.
+However, handling of escapes, nested quotes, and special characters can differ. Follow the rules supported by your current parser and test strings with inner quotes.
 
-### 5.2. Dấu nháy được xử lý ở lớp nào?
+### 5.2. At which layer are quotes processed?
 
-Khi nhập command tại prompt Spring Shell, dòng văn bản đi qua bộ đọc dòng và tokenizer/parser của ứng dụng. Khi chạy ứng dụng từ PowerShell hoặc Bash, shell hệ điều hành lại có quy tắc quote riêng cho câu lệnh khởi chạy và đối số truyền cho tiến trình Java.
+When entering a command at the Spring Shell prompt, the text line goes through the application's line reader and tokenizer/parser. When running the application from PowerShell or Bash, the OS shell has its own quoting rules for the launch command and arguments passed to the Java process.
 
-Hai lớp này có thể cùng xuất hiện trong một quy trình nhưng không phải một parser. Ví dụ, dấu nháy dùng để bao đường dẫn JAR trong lệnh PowerShell chỉ phục vụ PowerShell; dấu nháy quanh value trong một dòng nhập tại prompt Spring Shell được xử lý bởi parser của ứng dụng.
+These two layers can both appear in one workflow, yet they are not the same parser. For example, quotes around a JAR path in a PowerShell command only serve PowerShell; quotes around a value entered at the Spring Shell prompt are processed by the application's parser.
 
-## 6. Value bắt đầu bằng dấu gạch ngang
+## 6. Values starting with a hyphen
 
-Một value có thể bắt đầu bằng dấu `-`, ví dụ tên nhánh Git, chuỗi âm hoặc một mẫu tìm kiếm:
+A value may start with `-`, such as a Git branch name, a negative number string, or a search pattern:
 
 ```text
 --pattern -draft
@@ -174,7 +174,7 @@ Một value có thể bắt đầu bằng dấu `-`, ví dụ tên nhánh Git, c
 --name --legacy
 ```
 
-Với cú pháp tách rời, parser có thể nhầm token bắt đầu bằng `-` là option tiếp theo. Nếu parser hỗ trợ dạng gắn, có thể viết rõ ràng:
+With the separated syntax, the parser might mistake a token starting with `-` for the next option. If the parser supports the attached form, you can write it unambiguously:
 
 ```text
 --pattern=-draft
@@ -182,235 +182,235 @@ Với cú pháp tách rời, parser có thể nhầm token bắt đầu bằng `
 --name=--legacy
 ```
 
-Đây là một lý do thực tế để ưu tiên `--key=value` khi value có tiền tố giống option. Nếu parser không hỗ trợ dạng gắn, hãy xem tài liệu cú pháp của parser để biết cách escape hoặc truyền token đặc biệt.
+This is a practical reason to prefer `--key=value` when a value has an option-like prefix. If the parser does not support the attached form, consult the parser's syntax documentation for escaping or passing special tokens.
 
-Không nên tự thêm dấu nháy với kỳ vọng chúng luôn giải quyết được vấn đề. Một số tokenizer bỏ dấu nháy trước khi parser xử lý option; khi đó token vẫn có thể bắt đầu bằng `-`. Cần kiểm tra kết quả token hóa thực tế.
+Do not blindly add quotes expecting them to always solve the issue. Some tokenizers strip quotes before the parser evaluates options; in that case the token may still start with `-`. Check the actual tokenization result.
 
-## 7. Value chứa dấu `=` hoặc ký tự đặc biệt
+## 7. Values containing `=` or special characters
 
-Value có thể chứa dấu `=` mà không phải dấu phân cách option:
+A value can contain `=` characters that are not option separators:
 
 ```text
 --expression=a=b=c
 --url=https://example.test/path?mode=fast&sort=name
 ```
 
-Với dạng `--key=value`, parser phù hợp thường tách tại dấu `=` phân cách đầu tiên và giữ phần còn lại cho value. Nếu parser hoặc lớp tiền xử lý xử lý khác, cần kiểm tra bằng test với giá trị mẫu.
+With `--key=value`, a compliant parser usually splits on the first separator `=` and keeps the remainder as the value. If a parser or preprocessing layer behaves differently, verify with sample-value tests.
 
-Các ký tự như `&`, `;`, `$`, `*`, `|` còn có ý nghĩa đặc biệt trong một số shell hệ điều hành. Khi gõ tại prompt Spring Shell, ý nghĩa của chúng do tokenizer/parser của ứng dụng quyết định. Khi truyền cả dòng qua một shell bên ngoài hoặc file script của hệ điều hành, shell bên ngoài có thể diễn giải chúng trước. Vì vậy, phải quote hoặc escape theo đúng lớp đang nhận dòng lệnh.
+Characters such as `&`, `;`, `$`, `*`, and `|` also have special meaning in some OS shells. When typed at the Spring Shell prompt, their meaning is decided by the application's tokenizer/parser. When passing the whole line through an external shell or an OS script file, the external shell may interpret them first. Therefore, quote or escape according to the layer receiving the command line.
 
-Ví dụ URL trong Bash được quote để shell bên ngoài không diễn giải `&` thành toán tử chạy nền:
+Example in Bash where a URL is quoted so the external shell does not interpret `&` as a background operator:
 
 ```bash
 java -jar support-cli.jar "report fetch --url=https://example.test/path?mode=fast&sort=name"
 ```
 
-Đây chỉ là ví dụ minh họa việc quote đối số ở Bash. Cách ứng dụng nhận một command line hoàn chỉnh qua tham số khởi chạy phải được thiết kế riêng; không nên mặc định mọi ứng dụng Spring Shell đều hỗ trợ cách gọi một lần này.
+This example only illustrates argument quoting in Bash. How an application accepts a complete command line via startup arguments must be designed explicitly; do not assume every Spring Shell application supports this one-shot invocation pattern.
 
-## 8. Option boolean và option dạng cờ
+## 8. Boolean options and flag-style options
 
-Option boolean cần được phân biệt với option nhận chuỗi hoặc số. Một command có thể định nghĩa option dạng cờ, trong đó sự hiện diện của key biểu thị `true`:
+Boolean options need to be distinguished from string or numeric options. A command may define a flag-style option where the presence of the key means `true`:
 
 ```text
 report export --verbose
 ```
 
-Một parser hoặc metadata command khác có thể cho phép truyền giá trị tường minh:
+Another parser or command metadata setup may allow passing an explicit value:
 
 ```text
 report export --verbose=true
 report export --verbose false
 ```
 
-Không phải mọi cách khai báo boolean đều hỗ trợ cả ba dạng. Nếu `--verbose` được định nghĩa là flag không nhận value, token `false` ở dạng tách rời có thể bị coi là argument dư. Nếu option được định nghĩa là boolean có value, parser có thể yêu cầu giá trị hoặc áp dụng default khi key vắng mặt.
+Not every boolean declaration supports all three forms. If `--verbose` is defined as a valueless flag, the `false` token in the separated form may be treated as an extra argument. If the option is defined as a boolean taking a value, the parser may require a value or apply a default when the key is absent.
 
-Khi thiết kế CLI, cần quy định rõ:
+When designing a CLI, specify clearly:
 
-- Key vắng mặt có nghĩa `false`, `true` hay dùng default khác?
-- Có chấp nhận `--verbose=true` không?
-- Có chấp nhận `--verbose false` không?
-- Có dạng phủ định như `--no-verbose` không?
+- Does an absent key mean `false`, `true`, or another default?
+- Is `--verbose=true` accepted?
+- Is `--verbose false` accepted?
+- Is there a negated form such as `--no-verbose`?
 
-Không nên tự suy ra quy tắc `--no-key` hoặc giá trị mặc định chỉ từ tên option. Hãy kiểm tra metadata command và test parser với từng dạng được tài liệu hóa.
+Do not infer `--no-key` rules or default values from the option name alone. Inspect command metadata and test the parser against every documented form.
 
-## 9. Phân biệt option vắng mặt, thiếu value và value rỗng
+## 9. Distinguishing absent option, missing value, and empty value
 
-Ba trường hợp này có ý nghĩa khác nhau:
+These three cases carry different meanings:
 
-| Cách nhập | Ý nghĩa dự kiến |
+| Input | Intended meaning |
 |---|---|
-| Không có `--label` | Option không được truyền; framework có thể dùng default hoặc báo thiếu option bắt buộc |
-| `--label` | Key xuất hiện nhưng không có token value; hợp lệ hay không phụ thuộc loại option |
-| `--label=` | Key có dấu phân cách nhưng value rỗng; parser có thể nhận chuỗi rỗng hoặc từ chối |
-| `--label ""` | Token value là chuỗi rỗng nếu tokenizer giữ được giá trị quote rỗng |
-| `--label value` | Key có value `value` |
+| No `--label` | Option is not passed; the framework may use a default or report a missing required option |
+| `--label` | Key appears without a value token; validity depends on the option type |
+| `--label=` | Key has a separator with an empty value; parser may accept an empty string or reject it |
+| `--label ""` | Value token is an empty string if the tokenizer preserves empty quoted values |
+| `--label value` | Key has value `value` |
 
-Không nên coi `--label` và `--label=` là tương đương. Một option cờ có thể hợp lệ khi chỉ có key, trong khi option chuỗi bắt buộc có value. Một chuỗi rỗng có thể được chấp nhận ở bước parse nhưng bị validation từ chối sau đó.
+Do not treat `--label` and `--label=` as equivalent. A flag option may be valid with just the key, whereas a string option requires a value. An empty string might be accepted during parsing and rejected later by validation.
 
-Nếu nghiệp vụ phân biệt “không cung cấp” với “cố ý để trống”, hãy giữ sự khác biệt đó trong kiểu dữ liệu hoặc logic binding. Đừng tự thay chuỗi rỗng thành `null` nếu hợp đồng command không quy định như vậy.
+If business logic distinguishes "not provided" from "intentionally blank", preserve that distinction in your data types or binding logic. Do not silently replace an empty string with `null` unless the command contract specifies it.
 
-## 10. Thứ tự option và option lặp
+## 10. Option ordering and repeated options
 
-Một số parser cho phép option xuất hiện trước hoặc sau argument vị trí:
+Some parsers allow options to appear before or after positional arguments:
 
 ```text
 customer find --status active 42
 customer find 42 --status active
 ```
 
-Khả năng này phụ thuộc parser và grammar command. Nếu parser dừng phân tích option sau một argument vị trí, hai dòng trên có thể không tương đương. Hãy theo cú pháp được công bố cho ứng dụng và giữ cách gọi nhất quán trong script.
+This capability depends on the parser and command grammar. If the parser stops parsing options after a positional argument, the two lines above may not be equivalent. Follow the documented syntax for your application and keep invocations consistent in scripts.
 
-Option lặp cũng phụ thuộc kiểu tham số:
+Repeated options also depend on the parameter type:
 
 ```text
 report export --column name --column email
 report export --column=name --column=email
 ```
 
-Nếu option được khai báo nhận một giá trị đơn, lặp key có thể gây lỗi hoặc áp dụng quy tắc ưu tiên. Nếu tham số là danh sách, parser có thể thu thập nhiều giá trị theo cách được hỗ trợ. Không mặc định option lặp sẽ tự động tạo `List`; hãy kiểm tra kiểu tham số, conversion và parser.
+If the option is declared to accept a single value, repeating the key may cause an error or apply a precedence rule. If the parameter is a list, the parser may collect multiple values in a supported way. Do not assume repeated options automatically form a `List`; check parameter types, conversion, and the parser.
 
-## 11. Parser, binding, conversion và validation là các bước khác nhau
+## 11. Parsing, binding, conversion, and validation are distinct steps
 
-Khi một option không hoạt động như mong đợi, cần xác định lỗi nằm ở bước nào.
+When an option does not behave as expected, identify which step produced the failure.
 
 ```mermaid
 flowchart TD
-    A[Dòng command người dùng nhập] --> B[Tokenizer tách token và xử lý quote]
-    B --> C[Parser nhận diện command, key và value]
-    C --> D[Binder ghép value với tham số]
-    D --> E[Converter chuyển sang kiểu Java]
-    E --> F[Validation kiểm tra quy tắc]
-    F --> G[Command method được gọi]
+    A[User enters command line] --> B[Tokenizer splits tokens and handles quotes]
+    B --> C[Parser identifies command, key, and value]
+    C --> D[Binder matches value to parameter]
+    D --> E[Converter converts to Java type]
+    E --> F[Validation checks rules]
+    F --> G[Command method is invoked]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 customer find --id=abc
 ```
 
-Nếu `id` được khai báo là số nguyên, parser có thể nhận diện key `id` và value `abc` thành công, nhưng converter không chuyển được chuỗi `abc` sang kiểu số. Đây là lỗi conversion, không nhất thiết là lỗi cú pháp `--key=value`.
+If `id` is declared as an integer, the parser may successfully recognize key `id` and value `abc`, but the converter cannot convert `"abc"` to a numeric type. That is a conversion error, not necessarily a `--key=value` syntax error.
 
-Trong ví dụ:
+In the example:
 
 ```text
 customer find --id
 ```
 
-Nếu `id` cần value, lỗi có thể xuất hiện ngay ở bước parser hoặc binding vì thiếu value.
+If `id` requires a value, an error may occur right at the parser or binding step due to the missing value.
 
-Và với:
+And with:
 
 ```text
 customer find --id=-1
 ```
 
-Parser có thể đọc thành công số `-1`, nhưng validation nghiệp vụ có thể từ chối vì ID phải lớn hơn `0`. Đó là lỗi validation.
+The parser can read `-1` successfully, but business validation may reject it because IDs must be greater than `0`. That is a validation error.
 
-Phân loại đúng giúp sửa đúng nơi: cú pháp ở cách nhập, conversion ở kiểu dữ liệu, validation ở quy tắc nghiệp vụ.
+Categorizing the failure correctly helps fix the right place: syntax in how it's entered, conversion in the data type, and validation in business rules.
 
-## 12. Chọn cú pháp nào trong dự án?
+## 12. Which syntax should you choose in a project?
 
-Nếu parser hỗ trợ cả hai dạng, hãy chọn một quy ước nhất quán cho tài liệu, ví dụ và script. Có thể dùng dạng tách rời cho các giá trị đơn giản và dạng gắn khi value có thể bắt đầu bằng dấu gạch ngang hoặc khi cần ranh giới token rõ ràng.
+If the parser supports both forms, choose one consistent convention for documentation, examples, and scripts. You can use the separated form for simple values and the attached form when values might begin with a hyphen or when explicit token boundaries are needed.
 
-Một quy ước thực tế:
+A practical convention:
 
-| Tình huống | Cách viết nên cân nhắc |
+| Scenario | Form to consider |
 |---|---|
-| Value đơn giản, không có khoảng trắng | `--format csv` hoặc `--format=csv` theo style của dự án |
-| Value bắt đầu bằng `-` | `--pattern=-draft` nếu parser hỗ trợ |
-| Value có khoảng trắng | Quote thành một token, kiểm tra quy tắc tokenizer |
-| Value có nhiều dấu `=` | Dùng dạng gắn và xác nhận parser tách đúng dấu đầu tiên |
-| Boolean flag | Dùng đúng dạng được khai báo trong command metadata |
-| Option bắt buộc nhưng không có value | Bổ sung value; không dựa vào cách parser đoán |
-| Option list hoặc lặp | Kiểm tra quy tắc lặp và kiểu tham số |
+| Simple value without spaces | `--format csv` or `--format=csv` per project style |
+| Value starting with `-` | `--pattern=-draft` if supported by the parser |
+| Value containing spaces | Quote into a single token; verify tokenizer rules |
+| Value containing multiple `=` signs | Use attached form and verify the parser splits at the first one |
+| Boolean flag | Use the exact form declared in command metadata |
+| Required option with no value | Provide a value; do not rely on parser guessing |
+| List or repeated option | Verify repetition rules and parameter type |
 
-Đối với tài liệu người dùng, luôn hiển thị cú pháp chính thức mà ứng dụng hỗ trợ. Nếu cả hai dạng được hỗ trợ, có thể nêu dạng tương đương và chỉ rõ các trường hợp đặc biệt.
+For user documentation, always show the official syntax supported by the application. If both forms are supported, you can note the equivalence and call out special cases.
 
-## 13. Kiểm thử parser đang dùng
+## 13. Testing the active parser
 
-Vì cú pháp phụ thuộc parser và phiên bản, kiểm thử trên runtime thực tế là cách xác nhận đáng tin cậy. Tạo một command kiểm thử có option chuỗi, số và boolean; sau đó gửi từng biến thể và kiểm tra giá trị nhận được.
+Because syntax depends on the parser and version, testing against the actual runtime is the reliable way to verify behavior. Create a test command with string, numeric, and boolean options; then submit each variant and inspect the received values.
 
-| Test input | Điều cần xác nhận |
+| Test input | What to verify |
 |---|---|
-| `--name=Lan` | Key và value được tách đúng |
-| `--name Lan` | Dạng tách rời được hỗ trợ nếu tài liệu cho phép |
-| `--name="Lan Nguyen"` | Quote bảo vệ khoảng trắng trong dạng gắn |
-| `--name "Lan Nguyen"` | Quote bảo vệ khoảng trắng trong dạng tách |
-| `--pattern=-draft` | Value bắt đầu bằng dấu gạch ngang được giữ nguyên |
-| `--url=https://host/path?a=b` | Value giữ các dấu `=` bên trong |
-| `--limit=abc` | Lỗi conversion được báo rõ |
-| `--limit` | Thiếu value được phát hiện |
-| `--label=` | Quy tắc value rỗng được xác định |
-| `--verbose` và `--verbose=false` | Quy tắc boolean được xác nhận |
+| `--name=Lan` | Key and value are split properly |
+| `--name Lan` | Separated form is supported if documented |
+| `--name="Lan Nguyen"` | Quotes protect spaces in attached form |
+| `--name "Lan Nguyen"` | Quotes protect spaces in separated form |
+| `--pattern=-draft` | Value starting with a hyphen is preserved |
+| `--url=https://host/path?a=b` | Value retains inner `=` signs |
+| `--limit=abc` | Conversion error is clearly reported |
+| `--limit` | Missing value is detected |
+| `--label=` | Empty value behavior is determined |
+| `--verbose` and `--verbose=false` | Boolean rules are confirmed |
 
-Trong unit test, có thể kiểm tra trực tiếp command method và converter. Để xác minh cú pháp dòng lệnh, cần kiểm thử qua parser hoặc command execution layer của Spring Shell thay vì chỉ gọi phương thức Java. Nên có cả test chấp nhận và test từ chối để tránh vô tình thay đổi grammar khi nâng cấp dependency.
+In unit tests, you can test command methods and converters directly. To verify command-line syntax, test through Spring Shell's parser or command execution layer rather than merely calling Java methods. Include both acceptance and rejection tests to avoid accidentally changing grammar during dependency upgrades.
 
-Khi nâng cấp Spring Shell, chạy lại bộ test cú pháp. Một thay đổi parser hoặc tokenizer có thể ảnh hưởng đến quote, option lặp, giá trị bắt đầu bằng dấu gạch ngang hoặc cách xử lý token rỗng dù command method không thay đổi.
+When upgrading Spring Shell, re-run the syntax test suite. A parser or tokenizer change can affect quotes, repeated options, hyphen-prefixed values, or empty token handling even when command methods have not changed.
 
-## 14. Các lỗi thường gặp
+## 14. Common errors
 
-### Dùng `--key value` nhưng parser coi value là argument khác
+### Using `--key value` causes the parser to treat the value as another argument
 
-Kiểm tra option có thực sự nhận value không, token kế tiếp có được quote đúng không và parser hiện tại có hỗ trợ dạng tách rời không.
+Check whether the option actually accepts a value, whether the next token is properly quoted, and whether the current parser supports the separated form.
 
-### Dùng `--key=value` nhưng value bị rỗng
+### Using `--key=value` yields an empty value
 
-Kiểm tra chuỗi sau dấu `=` và quy tắc xử lý empty value. Nếu value có khoảng trắng hoặc ký tự đặc biệt, kiểm tra quote và escaping.
+Check the string after `=` and the rules for handling empty values. If the value contains spaces or special characters, verify quoting and escaping.
 
-### Value bắt đầu bằng dấu `-` bị coi là option mới
+### A value starting with `-` is treated as a new option
 
-Thử dạng gắn `--key=-value` nếu parser hỗ trợ. Nếu không, dùng cách escape hoặc cú pháp đặc biệt được parser tài liệu hóa.
+Try the attached form `--key=-value` if the parser supports it. Otherwise, use the escaping or special syntax documented by the parser.
 
-### Value có khoảng trắng bị tách thành nhiều phần
+### A value containing spaces is split into multiple parts
 
-Bao value trong dấu nháy theo tokenizer. Xác minh dấu nháy được xử lý ở prompt Spring Shell hay bởi shell hệ điều hành bên ngoài.
+Enclose the value in quotes per the tokenizer. Verify whether quotes are being processed at the Spring Shell prompt or by an external OS shell.
 
-### `--key=` và `--key` cho kết quả khác nhau
+### `--key=` and `--key` produce different results
 
-Đây có thể là khác biệt đúng theo grammar: một dạng có value rỗng, dạng kia không có value. Kiểm tra kiểu option, default, required flag và validation.
+This may be an intentional grammar distinction: one passes an empty value while the other provides no value. Inspect the option type, default value, required flag, and validation.
 
-### Chuỗi hợp lệ nhưng command vẫn báo lỗi
+### Valid syntax still causes the command to report an error
 
-Parser có thể đã tách key/value đúng nhưng conversion hoặc validation thất bại. Đọc thông báo lỗi và kiểm tra kiểu Java cùng ràng buộc nghiệp vụ.
+The parser may have split key/value properly, while conversion or validation failed. Read the error message and inspect the Java types and business constraints.
 
-## 15. Checklist trước khi công bố cú pháp command
+## 15. Checklist before publishing command syntax
 
-- [ ] Đã xác định parser và phiên bản Spring Shell thực tế.
-- [ ] Đã xác nhận parser hỗ trợ `--key=value`, `--key value` hay cả hai.
-- [ ] Đã kiểm thử option đơn trị và option lặp.
-- [ ] Đã xác định cách quote value có khoảng trắng.
-- [ ] Đã kiểm tra value bắt đầu bằng dấu `-` và chứa dấu `=`.
-- [ ] Đã phân biệt option vắng mặt, thiếu value và value rỗng.
-- [ ] Đã ghi rõ quy tắc cho boolean flag.
-- [ ] Đã phân biệt lỗi parser, conversion và validation.
-- [ ] Ví dụ trong help và tài liệu khớp với cú pháp runtime.
-- [ ] Đã chạy lại test cú pháp sau khi nâng cấp parser hoặc dependency.
+- [ ] Identified the actual parser and Spring Shell version.
+- [ ] Confirmed whether the parser supports `--key=value`, `--key value`, or both.
+- [ ] Tested single-valued options and repeated options.
+- [ ] Determined how to quote values containing spaces.
+- [ ] Checked values starting with `-` and containing `=`.
+- [ ] Distinguished omitted option, missing value, and empty value.
+- [ ] Documented rules for boolean flags.
+- [ ] Distinguished parser, conversion, and validation errors.
+- [ ] Examples in help and documentation match runtime syntax.
+- [ ] Re-ran syntax tests after upgrading the parser or dependencies.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Câu 1.** Khác biệt cơ bản giữa `--format=csv` và `--format csv` là gì?
+**Question 1.** What is the fundamental difference between `--format=csv` and `--format csv`?
 
-**Gợi ý trả lời:** Dạng đầu gắn key và value trong cùng token qua dấu `=`; dạng sau đặt key và value ở hai token liền nhau. Hai dạng chỉ tương đương nếu parser hỗ trợ và option có cùng cách binding.
+**Answer hint:** The first attaches key and value in the same token via `=`; the second places key and value in two adjacent tokens. They are only equivalent if the parser supports both and the option binds the same way.
 
-**Câu 2.** Vì sao `--pattern=-draft` có thể rõ ràng hơn `--pattern -draft`?
+**Question 2.** Why can `--pattern=-draft` be clearer than `--pattern -draft`?
 
-**Gợi ý trả lời:** Token value `-draft` có thể bị parser xem là một option mới ở dạng tách rời. Dạng gắn làm rõ `-draft` là value của `pattern`, nếu parser hỗ trợ cú pháp đó.
+**Answer hint:** The value token `-draft` could be seen by the parser as a new option in the separated form. The attached form clarifies that `-draft` is the value of `pattern`, if the parser supports that syntax.
 
-**Câu 3.** Làm thế nào truyền value có khoảng trắng?
+**Question 3.** How do you pass a value containing spaces?
 
-**Gợi ý trả lời:** Bao value trong dấu nháy theo quy tắc tokenizer, ví dụ `--name "Lan Nguyen"` hoặc `--name="Lan Nguyen"`, rồi xác minh parser giữ toàn bộ chuỗi thành một value.
+**Answer hint:** Enclose the value in quotes according to tokenizer rules, e.g., `--name "Lan Nguyen"` or `--name="Lan Nguyen"`, and verify that the parser keeps the entire string as a single value.
 
-**Câu 4.** `--label=` có giống với việc bỏ hẳn `--label` không?
+**Question 4.** Is `--label=` the same as omitting `--label` altogether?
 
-**Gợi ý trả lời:** Không nhất thiết. Một dạng truyền value rỗng; dạng còn lại không truyền option. Default, required option và validation có thể xử lý chúng khác nhau.
+**Answer hint:** Not necessarily. One form passes an empty value; the other passes no option. Defaults, required options, and validation may handle them differently.
 
-**Câu 5.** Nếu `--id=abc` được parser chấp nhận nhưng command báo không chuyển được sang số, lỗi thuộc bước nào?
+**Question 5.** If `--id=abc` is accepted by the parser but the command reports it cannot convert to a number, which step failed?
 
-**Gợi ý trả lời:** Parser đã nhận key và value; lỗi nằm ở conversion sang kiểu Java được khai báo cho tham số.
+**Answer hint:** The parser already extracted the key and value; the error occurred during conversion to the Java type declared for the parameter.
 
-## Kết luận
+## Conclusion
 
-`--key=value` gắn key và value trong cùng token, còn `--key value` đặt chúng thành hai token liền nhau. Hai dạng có thể truyền cùng dữ liệu nếu parser đang dùng hỗ trợ cả hai và option được khai báo phù hợp. Sự khác biệt trở nên quan trọng với value có khoảng trắng, bắt đầu bằng dấu gạch ngang, chứa dấu `=` hoặc bị bỏ trống.
+`--key=value` attaches the key and value in the same token, while `--key value` places them in two adjacent tokens. Both forms can pass the same data if the active parser supports both and the option is declared appropriately. The difference becomes critical for values containing spaces, starting with a hyphen, containing `=`, or left empty.
 
-Hãy xác định rõ tokenizer và parser của phiên bản Spring Shell đang chạy, phân biệt cú pháp với binding, conversion và validation, rồi kiểm thử các trường hợp biên. Tài liệu command nên phản ánh đúng grammar thực tế để người dùng có thể nhập lệnh ổn định trong cả phiên tương tác lẫn quy trình tự động hóa.
+Identify the tokenizer and parser of your running Spring Shell version, separate syntax from binding, conversion, and validation, and test edge cases. Command documentation should accurately reflect the real grammar so users can enter commands reliably in both interactive sessions and automation pipelines.

@@ -1,32 +1,32 @@
-# CORS cần được kiểm tra cùng thứ tự filter thực tế
+# CORS Must Be Verified Together with the Actual Filter Order
 
-> **Chương:** CORS và header bảo vệ  
-> **Module:** SPRING_SECURITY_TESTING — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+> **Chapter:** CORS and Security Headers  
+> **Module:** SPRING_SECURITY_TESTING — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Vì sao thứ tự filter quyết định kết quả CORS?
+## 1. Why Filter Order Determines CORS Results
 
-Một frontend tại `https://app.example.vn` gọi API tại `https://api.example.vn`. Trình duyệt gửi yêu cầu preflight `OPTIONS` để hỏi API có cho phép origin, phương thức và các header dự kiến hay không. Preflight thông thường không mang session cookie hoặc bearer token của request thật.
+A frontend at `https://app.example.vn` calls an API at `https://api.example.vn`. The browser sends an `OPTIONS` preflight request to ask whether the API permits the origin, method, and intended headers. Preflight requests normally do not carry the actual request's session cookie or bearer token.
 
-Nếu một filter xác thực chạy trước xử lý CORS và từ chối yêu cầu vì chưa đăng nhập, trình duyệt nhận `401 Unauthorized` trước khi API trả lời câu hỏi CORS. Developer thường nhìn thấy thông báo CORS ở Console và thử nới allowlist, trong khi nguyên nhân thật là **thứ tự xử lý trong filter chain**.
+If an authentication filter runs before CORS handling and rejects the request because the caller is not logged in, the browser receives `401 Unauthorized` before the API answers the CORS question. Developers often see a CORS message in the Console and try loosening the allowlist, when the real root cause is **the processing order in the filter chain**.
 
-Với Spring Security, CORS phải được xử lý trước những filter yêu cầu thông tin xác thực. Khi cấu hình đúng:
+With Spring Security, CORS must be handled before filters that require authentication credentials. When configured properly:
 
-- Preflight hợp lệ được xử lý ở tầng CORS và thường kết thúc tại đó; nó không cần đăng nhập và không đi vào controller nghiệp vụ.
-- Actual request từ origin được phép nhận header CORS rồi tiếp tục qua authentication, authorization, CSRF và các bước còn lại.
-- Actual request có thể trả `401` hoặc `403` vì bảo mật endpoint, nhưng vẫn có `Access-Control-Allow-Origin` hợp lệ để trình duyệt đọc phản hồi lỗi.
+- A valid preflight is handled at the CORS layer and typically terminates there; it does not require authentication and does not reach the business controller.
+- An actual request from an allowed origin receives CORS headers and then continues through authentication, authorization, CSRF, and the remaining steps.
+- An actual request may return `401` or `403` due to endpoint security, yet still include a valid `Access-Control-Allow-Origin` so the browser can read the error response.
 
-Trong module **SPRING_SECURITY_TESTING**, mục tiêu không chỉ là kiểm tra giá trị header. Bạn cần xác nhận request đã đi qua **đúng SecurityFilterChain hoặc SecurityWebFilterChain**, CORS được xử lý đúng vị trí, và các filter tùy chỉnh không chặn preflight ngoài ý muốn.
+In the **SPRING_SECURITY_TESTING** module, the goal is not merely asserting header values. You must verify that the request traversed **the right `SecurityFilterChain` or `SecurityWebFilterChain`**, that CORS is handled in the proper position, and that custom filters do not inadvertently block preflights.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả thứ tự giữa CORS, xác thực, phân quyền và CSRF trong Servlet/Reactive.
-2. Phát hiện lỗi do custom filter, nhiều security chain hoặc cấu hình CORS trùng lặp.
-3. Viết kiểm thử MockMvc và WebTestClient chạy qua filter chain của ứng dụng.
-4. Phân loại `401`/`403` theo nơi phát sinh thay vì kết luận mọi lỗi đều do CORS.
+1. Describe the order among CORS, authentication, authorization, and CSRF in Servlet/Reactive.
+2. Detect bugs caused by custom filters, multiple security chains, or duplicate CORS configurations.
+3. Write MockMvc and WebTestClient tests that execute through the application's filter chain.
+4. Classify `401`/`403` responses by where they originated instead of concluding every error is caused by CORS.
 
-## 2. Phân biệt các tầng xử lý HTTP
+## 2. Distinguishing the HTTP Processing Layers
 
-Trong ứng dụng Servlet, request đi qua servlet container trước, sau đó mới tới Spring Security:
+In a Servlet application, requests pass through the servlet container first before reaching Spring Security:
 
 ~~~text
 Client / Browser
@@ -40,7 +40,7 @@ DelegatingFilterProxy
       v
 FilterChainProxy
       |
-      +--> Chọn SecurityFilterChain đầu tiên khớp request
+      +--> Select first SecurityFilterChain matching the request
               |
               +--> Security filters (CORS, CSRF, authentication, ...)
               |
@@ -51,21 +51,21 @@ FilterChainProxy
           Controller
 ~~~
 
-`DelegatingFilterProxy` chuyển request tới bean Spring Security; `FilterChainProxy` chọn chuỗi bảo mật phù hợp. Nếu có nhiều `SecurityFilterChain`, chỉ chuỗi đầu tiên có matcher khớp được áp dụng cho request đó.
+`DelegatingFilterProxy` forwards the request to Spring Security's bean; `FilterChainProxy` selects the matching security chain. If multiple `SecurityFilterChain` beans exist, only the first chain whose matcher matches is applied to that request.
 
-Trong một SecurityFilterChain đã tích hợp CORS, luồng khái quát:
+Inside a `SecurityFilterChain` with CORS integrated, the high-level flow is:
 
 ~~~text
 CorsFilter
     |
-    +-- Preflight hợp lệ --> ghi Access-Control-Allow-* --> kết thúc
+    +-- Valid preflight --> write Access-Control-Allow-* --> terminate
     |
-    +-- Origin/method/header không hợp lệ --> từ chối
+    +-- Invalid origin/method/header --> reject
     |
-    +-- Actual request hợp lệ --> tiếp tục
+    +-- Valid actual request --> continue
                                   |
                                   v
-                            CSRF filter (nếu áp dụng)
+                            CSRF filter (if applicable)
                                   |
                                   v
                             Authentication
@@ -77,15 +77,15 @@ CorsFilter
                             Controller
 ~~~
 
-Thứ tự chính xác của các filter khác phụ thuộc cấu hình và phiên bản Spring Security; sơ đồ chỉ nhấn mạnh yêu cầu cốt lõi: **CORS phải đứng trước filter xác thực có thể từ chối preflight**. Không nên coi sơ đồ là danh sách đầy đủ mọi filter hoặc vị trí tuyệt đối của từng filter trong mọi ứng dụng.
+The exact order of other filters depends on configuration and Spring Security version; the diagram only highlights the core requirement: **CORS must precede authentication filters that could reject preflight**. Do not treat the diagram as an exhaustive list of every filter or the absolute position of each filter in every application.
 
-Với Reactive, request đi qua chuỗi `WebFilter` của WebFlux và chuỗi bảo mật reactive. `ServerHttpSecurity.cors(...)` tích hợp CORS vào `SecurityWebFilterChain` ở vị trí dành cho CORS trước các bước xác thực/phân quyền liên quan.
+In Reactive applications, requests traverse WebFlux's `WebFilter` chain and the reactive security chain. `ServerHttpSecurity.cors(...)` integrates CORS into `SecurityWebFilterChain` at the CORS position before the relevant authentication/authorization steps.
 
-## 3. Preflight và actual request tác động tới filter chain ra sao?
+## 3. How Preflight and Actual Requests Affect the Filter Chain
 
 ### 3.1. Preflight
 
-Ví dụ frontend muốn gửi POST JSON kèm token CSRF:
+For example, the frontend wants to send a JSON POST with a CSRF token:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -94,17 +94,17 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-xsrf-token
 ~~~
 
-CORS filter kiểm tra:
+The CORS filter checks:
 
-- Origin có trong allowlist không?
-- Phương thức request thật `POST` có được cho phép không?
-- Các tên header `content-type` và `x-xsrf-token` có được cho phép không?
+- Is the origin in the allowlist?
+- Is the actual request method `POST` permitted?
+- Are the header names `content-type` and `x-xsrf-token` permitted?
 
-Nếu hợp lệ, server trả các header `Access-Control-Allow-*`. Preflight được xử lý mà không yêu cầu session cookie, bearer token hay CSRF token của request thật. Với `CorsFilter`/`CorsWebFilter`, preflight được xử lý ở filter và không tiếp tục qua controller.
+If valid, the server returns `Access-Control-Allow-*` headers. Preflight is processed without requiring the actual request's session cookie, bearer token, or CSRF token. With `CorsFilter`/`CorsWebFilter`, preflight is handled in the filter and does not proceed to the controller.
 
 ### 3.2. Actual request
 
-Sau khi preflight thành công, trình duyệt mới gửi request thật:
+Only after preflight succeeds does the browser send the actual request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -114,18 +114,18 @@ X-XSRF-TOKEN: <csrf-token>
 Cookie: SESSION=<session-id>
 ~~~
 
-Nếu origin hợp lệ, CORS xử lý header phản hồi rồi cho request tiếp tục qua các filter bảo mật. Lúc này:
+If the origin is valid, CORS processes the response headers and lets the request continue through the security filters. At this point:
 
-- Authentication xác định người dùng từ session/JWT hoặc cơ chế cấu hình.
-- Authorization kiểm tra người dùng có quyền thực hiện hành động không.
-- CSRF xác minh token nếu ứng dụng dùng cookie/session và yêu cầu bảo vệ CSRF.
-- Controller chỉ chạy sau khi các bước cần thiết chấp thuận.
+- Authentication identifies the user from session/JWT or the configured mechanism.
+- Authorization checks whether the user has permission to perform the action.
+- CSRF verifies the token if the application uses cookies/sessions and requires CSRF protection.
+- The controller runs only after all required steps approve.
 
-**Preflight thành công không cấp quyền truy cập endpoint.** Nó chỉ cho phép trình duyệt gửi request thật theo chính sách CORS.
+**A successful preflight does not grant endpoint access.** It only permits the browser to send the actual request under CORS policy.
 
-### 3.3. Vì sao 401 có thể vẫn kèm CORS header?
+### 3.3. Why can a 401 still carry CORS headers?
 
-Một actual request có origin hợp lệ nhưng chưa đăng nhập có thể trả:
+An unauthenticated actual request with a valid origin may return:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -133,15 +133,15 @@ Access-Control-Allow-Origin: https://app.example.vn
 Vary: Origin
 ~~~
 
-Đây là kết quả tốt về mặt thứ tự: CORS đã nhận diện origin hợp lệ và cho request đi tiếp; authentication sau đó từ chối vì thiếu danh tính. JavaScript có thể đọc response 401 nếu các header khác cũng phù hợp.
+This is a good outcome in terms of ordering: CORS recognized the valid origin and let the request proceed; authentication subsequently rejected it for lacking an identity. JavaScript can read the 401 response if the other headers also permit it.
 
-Ngược lại, nếu preflight nhận 401 và thiếu `Access-Control-Allow-Origin`, hãy kiểm tra xem authentication filter hoặc filter tùy chỉnh có chạy trước CORS hay không, hoặc request có đi vào security chain không được cấu hình CORS hay không.
+Conversely, if a preflight receives 401 and lacks `Access-Control-Allow-Origin`, check whether an authentication filter or custom filter ran before CORS, or whether the request entered a security chain without CORS configured.
 
-## 4. Tích hợp CORS vào Spring Security Servlet
+## 4. Integrating CORS into Spring Security Servlet
 
-### 4.1. Cấu hình chuẩn qua CorsConfigurationSource
+### 4.1. Standard configuration via CorsConfigurationSource
 
-Với ứng dụng Spring MVC và Spring Security, khai báo `CorsConfigurationSource` và bật `.cors(...)` trong chuỗi bảo mật:
+For a Spring MVC and Spring Security application, declare a `CorsConfigurationSource` and enable `.cors(...)` in the security chain:
 
 ~~~java
 import java.util.List;
@@ -188,49 +188,49 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Khi có một bean `CorsConfigurationSource` phù hợp, `.cors(Customizer.withDefaults())` cho phép Spring Security dùng cấu hình CORS đó. Nếu ứng dụng có nhiều nguồn cấu hình hoặc nhiều security chain, hãy chỉ rõ source tương ứng cho từng chain để tránh phụ thuộc vào lựa chọn không chủ định.
+When a matching `CorsConfigurationSource` bean exists, `.cors(Customizer.withDefaults())` lets Spring Security use that CORS configuration. If the application has multiple configuration sources or multiple security chains, specify the corresponding source for each chain to avoid relying on unintended selection.
 
-**Không dùng `permitAll()` cho OPTIONS như cách duy nhất để sửa CORS.** Quy tắc authorization có thể cho phép OPTIONS ở tầng quyền, nhưng nó không tự tạo `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` hoặc `Access-Control-Allow-Headers`. CORS vẫn cần được cấu hình và đặt đúng vị trí.
+**Do not use `permitAll()` for OPTIONS as the sole fix for CORS.** An authorization rule can permit OPTIONS at the authorization layer, yet it does not generate `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, or `Access-Control-Allow-Headers`. CORS still needs to be configured and placed in the proper position.
 
-### 4.2. Container CorsFilter và CORS trong security chain
+### 4.2. Container CorsFilter vs. CORS in the security chain
 
-Có hai cách triển khai thường gặp:
+Two deployment approaches are common:
 
-1. Tích hợp CORS trong Spring Security bằng `.cors(...)` và `CorsConfigurationSource`.
-2. Đăng ký một `CorsFilter` ở cấp servlet container để chạy trước `DelegatingFilterProxy`.
+1. Integrate CORS within Spring Security using `.cors(...)` and `CorsConfigurationSource`.
+2. Register a `CorsFilter` at the servlet container level to run before `DelegatingFilterProxy`.
 
-Cả hai có thể hoạt động nếu được tổ chức có chủ đích. Tuy nhiên, **không đăng ký cùng một chính sách ở nhiều tầng một cách vô tình**. Ví dụ, khai báo `CorsFilter` thành bean có thể khiến Spring Boot tự đăng ký nó như servlet filter, đồng thời cấu hình `.cors(...)` lại tạo filter CORS trong SecurityFilterChain. Khi đó request có thể bị xử lý hai lần, header trùng lặp hoặc kết quả khác nhau theo thứ tự đăng ký.
+Both can work if organized deliberately. However, **do not accidentally register the same policy at multiple layers**. For example, declaring `CorsFilter` as a bean can cause Spring Boot to register it automatically as a servlet filter, while `.cors(...)` simultaneously creates a CORS filter inside `SecurityFilterChain`. Requests may then be processed twice, producing duplicate headers or order-dependent results.
 
-Nếu chọn CORS trong security chain, thường không cần thêm một container `CorsFilter` thứ hai. Nếu phải đăng ký filter ở container, kiểm tra thứ tự để nó chạy trước security proxy và không lặp lại trong chain.
+If you choose CORS inside the security chain, you normally do not need a second container `CorsFilter`. If you must register a filter at the container level, verify its ordering so it runs before the security proxy and is not duplicated inside the chain.
 
-### 4.3. Filter tùy chỉnh có thể chặn preflight
+### 4.3. Custom filters can block preflight
 
-Giả sử ứng dụng có filter kiểm tra API key hoặc token trước khi request vào controller. Nếu filter đó được đặt trước CORS và yêu cầu header xác thực trên mọi request, preflight có thể bị từ chối vì trình duyệt chưa gửi thông tin xác thực của request thật.
+Suppose the application has a filter checking an API key or token before requests reach the controller. If that filter is placed before CORS and demands an authentication header on every request, preflight may be rejected because the browser has not sent the actual request's credentials.
 
-Với filter thuộc SecurityFilterChain, có thể đặt nó sau CORS khi nghiệp vụ cho phép:
+For a filter inside `SecurityFilterChain`, you can place it after CORS when business logic allows:
 
 ~~~java
 import org.springframework.web.filter.CorsFilter;
 
-// Sau khi cấu hình http.cors(...)
+// After configuring http.cors(...)
 http.addFilterAfter(apiAuditFilter, CorsFilter.class);
 ~~~
 
-`addFilterAfter` chỉ là ví dụ về vị trí tương đối. Hãy chọn vị trí dựa trên nhiệm vụ thực tế của filter; một filter kiểm tra dữ liệu đầu vào, rate limit hoặc chặn IP có thể có yêu cầu khác. Nếu filter cần chạy trước CORS vì lý do kiến trúc, nó phải nhận diện preflight và không đòi credential của request thật một cách sai lệch.
+`addFilterAfter` is merely an example of relative positioning. Choose the position based on the filter's actual responsibility; an input-validation, rate-limiting, or IP-blocking filter may have different requirements. If a filter must run before CORS for architectural reasons, it must recognize preflights and not mistakenly require the actual request's credentials.
 
-Đối với servlet filter đăng ký ở container, thứ tự được điều khiển bởi cơ chế đăng ký filter của container/Spring Boot, không phải `addFilterAfter` trong `HttpSecurity`.
+For servlet filters registered in the container, ordering is controlled by the container/Spring Boot filter registration mechanism, not `addFilterAfter` in `HttpSecurity`.
 
-## 5. Nhiều SecurityFilterChain: kiểm tra đúng chain được chọn
+## 5. Multiple SecurityFilterChains: Verify the Right Chain Is Selected
 
-Một ứng dụng có thể có nhiều `SecurityFilterChain`, ví dụ:
+An application may have multiple `SecurityFilterChain`s, for example:
 
-- `/api/**` là API xác thực bằng JWT.
-- `/admin/**` là trang quản trị dùng session.
-- Các đường dẫn còn lại dùng chính sách khác.
+- `/api/**` is an API authenticated with JWT.
+- `/admin/**` is an administration portal using sessions.
+- Remaining paths use another policy.
 
-`FilterChainProxy` chọn **chuỗi đầu tiên khớp request**. Nếu chỉ cấu hình CORS trong chain `/api/**` nhưng request preflight lại đi vào chain quản trị hoặc chain fallback, kết quả có thể là 401/403 và không có CORS header như mong đợi.
+`FilterChainProxy` selects **the first chain matching the request**. If CORS is configured only on the `/api/**` chain, yet a preflight hits the admin chain or fallback chain, the result can be 401/403 without the expected CORS headers.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~java
 @Bean
@@ -257,21 +257,21 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ví dụ giả định các bean JWT và form login đã được cấu hình cho ứng dụng. Chain API có CORS source riêng; chain web không tự kế thừa CORS source của API. Nếu frontend khác origin cũng cần gọi `/admin/**`, hãy cấu hình CORS cho chain đó theo chính sách riêng.
+The example assumes JWT and form-login beans are already configured for the application. The API chain has its own CORS source; the web chain does not automatically inherit the API's CORS source. If a cross-origin frontend also needs to call `/admin/**`, configure CORS on that chain per its own policy.
 
-Khi debug, xác minh:
+When debugging, verify:
 
-1. Request path và method thực tế có khớp `securityMatcher` nào?
-2. Có chain nào đứng trước khớp rộng hơn và chiếm request không?
-3. Chain được chọn có tích hợp CORS không?
-4. CORS source đăng ký pattern cho đúng path chưa?
-5. Một request thật và preflight cùng path có thực sự đi vào cùng chain dự kiến không?
+1. Which `securityMatcher` do the actual request path and method match?
+2. Is an earlier chain matching more broadly and capturing the request?
+3. Does the selected chain integrate CORS?
+4. Has the CORS source registered a pattern for the right path?
+5. Do an actual request and a preflight to the same path actually enter the same intended chain?
 
-**Lỗi matcher** thường khó phát hiện nếu chỉ test controller. Một test integration qua security chain là bằng chứng tốt hơn.
+**Matcher bugs** are often hard to catch if you only test controllers. An integration test through the security chain provides stronger evidence.
 
-## 6. Tích hợp CORS trong Spring Security Reactive
+## 6. Integrating CORS in Spring Security Reactive
 
-Với WebFlux, cấu hình CORS thông qua `ServerHttpSecurity` và reactive `CorsConfigurationSource`:
+With WebFlux, configure CORS via `ServerHttpSecurity` and the reactive `CorsConfigurationSource`:
 
 ~~~java
 import java.util.List;
@@ -320,17 +320,17 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-`ServerHttpSecurity.cors(...)` tích hợp CORS vào security web filter chain. Một preflight hợp lệ được CORS xử lý trước các bước xác thực. Actual request hợp lệ tiếp tục qua authentication và authorization.
+`ServerHttpSecurity.cors(...)` integrates CORS into the security web filter chain. A valid preflight is handled by CORS before authentication steps. A valid actual request continues through authentication and authorization.
 
-Có thể dùng `CorsWebFilter` độc lập, nhưng khi đó cần quản lý vị trí trong WebFlux filter chain và tránh cùng lúc cấu hình một policy khác trong `ServerHttpSecurity`. Không nên đăng ký hai `CorsWebFilter` cùng xử lý một request nếu chưa có lý do và kiểm soát rõ ràng.
+A standalone `CorsWebFilter` can be used, but you must then manage its position in the WebFlux filter chain and avoid configuring another policy in `ServerHttpSecurity` at the same time. Do not register two `CorsWebFilter` instances handling the same request without clear justification and explicit control.
 
-Nếu có nhiều `SecurityWebFilterChain`, cần xem xét thứ tự và matcher của từng chain tương tự Servlet. Cấu hình CORS ở một chain không tự động áp dụng cho chain khác.
+If there are multiple `SecurityWebFilterChain`s, inspect the order and matchers of each chain just as with Servlet. Configuring CORS on one chain does not automatically apply it to others.
 
-## 7. MockMvc: chứng minh thứ tự CORS trước authentication
+## 7. MockMvc: Proving CORS Runs Before Authentication
 
-### 7.1. Tạo preflight không có danh tính
+### 7.1. Creating an unauthenticated preflight
 
-Test quan trọng nhất: preflight hợp lệ **không đăng nhập** vẫn phải được xử lý và trả header CORS. Dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để request đi qua filter của ứng dụng:
+The most important test: a valid preflight **without authentication** must still be processed and return CORS headers. Use `@SpringBootTest` and `@AutoConfigureMockMvc` so requests traverse the application's filters:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -375,9 +375,9 @@ class ServletCorsOrderTests {
 }
 ~~~
 
-Test không dùng `@WithMockUser`, không gửi cookie và không gửi bearer token. Nếu preflight chỉ thành công khi thêm `@WithMockUser`, hãy kiểm tra CORS filter có chạy trước authentication không và request có bị filter tùy chỉnh chặn trước CORS không.
+The test does not use `@WithMockUser`, sends no cookie, and sends no bearer token. If preflight only succeeds when `@WithMockUser` is added, check whether the CORS filter runs before authentication and whether a custom filter is blocking requests before CORS.
 
-### 7.2. Actual request chưa xác thực vẫn có CORS header
+### 7.2. Unauthenticated actual request still carries CORS headers
 
 ~~~java
 @Test
@@ -391,9 +391,9 @@ void actualRequestChuaDangNhapBi401NhungCorsDaXuLy() throws Exception {
 }
 ~~~
 
-Phép thử này cần đặt trong cùng lớp test hoặc một lớp có đủ import và bean. Kỳ vọng `401` giả định ứng dụng dùng HTTP Basic hoặc entry point trả 401; form login có thể redirect. Điều cần xác nhận là response của request từ origin được phép vẫn có CORS header dù authentication từ chối.
+This test belongs in the same test class or a class with the required imports and beans. The `401` expectation assumes the application uses HTTP Basic or an entry point returning 401; form login may redirect. What must be verified is that the response for a request from an allowed origin still carries CORS headers even when authentication rejects it.
 
-### 7.3. Actual request đã xác thực đi qua toàn bộ chuỗi
+### 7.3. Authenticated actual request traverses the entire chain
 
 ~~~java
 @Test
@@ -408,17 +408,17 @@ void actualRequestDaXacThucDuocXuLy() throws Exception {
 }
 ~~~
 
-`@WithMockUser` tạo `SecurityContext` cho test. Nó không kiểm tra token mạng hoặc session cookie thật, nhưng giúp xác nhận request sau bước CORS có thể đi tiếp khi security context hợp lệ.
+`@WithMockUser` creates a `SecurityContext` for the test. It does not verify network tokens or real session cookies, yet confirms that after the CORS step the request can proceed when the security context is valid.
 
-### 7.4. Không bỏ qua filter khi tạo MockMvc
+### 7.4. Do not bypass filters when creating MockMvc
 
-Các phép thử trên giả định MockMvc được tạo từ application context và có filter của ứng dụng. Nếu dùng `MockMvcBuilders.standaloneSetup(...)`, bạn phải chủ động thêm filter hoặc security config cần thiết; nếu không, test có thể gọi controller mà không chạy Spring Security.
+The tests above assume MockMvc is built from the application context and includes the application's filters. If using `MockMvcBuilders.standaloneSetup(...)`, you must explicitly add the required filters or security configuration; otherwise, tests may invoke the controller without running Spring Security.
 
-`@AutoConfigureMockMvc` mặc định thêm các servlet filter được đăng ký trong application context. Không đặt `addFilters = false` cho test nhằm chứng minh thứ tự filter. Khi cần test cấu hình tối giản, xác nhận filter chain được gắn vào MockMvc trước khi kết luận.
+`@AutoConfigureMockMvc` by default registers servlet filters present in the application context. Do not set `addFilters = false` on tests meant to prove filter ordering. When testing minimal setups, verify the filter chain is attached to MockMvc before drawing conclusions.
 
-## 8. WebTestClient: chứng minh thứ tự CORS trong WebFlux
+## 8. WebTestClient: Proving CORS Order in WebFlux
 
-Với WebFlux, test bằng `@SpringBootTest` và `@AutoConfigureWebTestClient` để gọi ứng dụng qua WebTestClient đã cấu hình:
+With WebFlux, test using `@SpringBootTest` and `@AutoConfigureWebTestClient` to call the application through the configured WebTestClient:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -464,104 +464,104 @@ class ReactiveCorsOrderTests {
 }
 ~~~
 
-Kỳ vọng `401` giả định cấu hình HTTP Basic/entry point trả 401. Nếu dùng form login hoặc entry point tùy chỉnh, hãy đổi status theo hợp đồng xác thực nhưng vẫn xác nhận CORS header của origin hợp lệ.
+The `401` expectation assumes HTTP Basic or an entry point returning 401. If using form login or a custom entry point, adjust the status to match the authentication contract while still asserting CORS headers for the allowed origin.
 
-Nếu tạo WebTestClient thủ công bằng `bindToApplicationContext`, cần áp dụng cấu hình Spring Security Test tương ứng, ví dụ `SecurityMockServerConfigurers.springSecurity()`. Không dùng client chỉ bind vào controller rồi suy luận rằng security web filter chain đã chạy.
+If constructing WebTestClient manually with `bindToApplicationContext`, apply the corresponding Spring Security Test configurer, such as `SecurityMockServerConfigurers.springSecurity()`. Do not use a client bound only to a controller and infer that the security web filter chain ran.
 
-## 9. Kiểm tra filter tùy chỉnh và thứ tự thực tế
+## 9. Checking Custom Filters and Actual Ordering
 
-### 9.1. Nhận diện filter nào đã từ chối request
+### 9.1. Identifying which filter rejected a request
 
-Khi preflight trả 401/403, đừng sửa allowlist ngay. Hãy xác định request dừng ở đâu:
+When a preflight returns 401/403, do not rush to edit the allowlist. Pinpoint where the request stopped:
 
-- CORS filter có nhận được request không?
-- Request có match đúng `SecurityFilterChain`/`SecurityWebFilterChain` không?
-- Có filter API key/JWT tùy chỉnh nào chạy trước CORS không?
-- Có servlet container filter hoặc gateway từ chối trước `DelegatingFilterProxy` không?
-- Có filter CORS thứ hai ghi đè hoặc từ chối response không?
+- Did the CORS filter receive the request?
+- Did the request match the intended `SecurityFilterChain`/`SecurityWebFilterChain`?
+- Is a custom API key/JWT filter running before CORS?
+- Is a servlet container filter or gateway rejecting before `DelegatingFilterProxy`?
+- Is a second CORS filter overwriting or rejecting the response?
 
-Trong môi trường phát triển/test, có thể bật log chi tiết của Spring Security:
+In development/test environments, you can enable detailed Spring Security logging:
 
 ~~~properties
 logging.level.org.springframework.security=TRACE
 ~~~
 
-Log TRACE có thể chứa nhiều chi tiết về filter chain và quyết định bảo mật. Chỉ bật trong môi trường kiểm soát, tránh lưu thông tin nhạy cảm vào log chia sẻ. Debugger đặt breakpoint ở filter tùy chỉnh và CORS processor cũng giúp xác định thứ tự thực tế.
+TRACE logs can contain extensive details about the filter chain and security decisions. Enable them only in controlled environments and avoid saving sensitive information into shared logs. Setting debugger breakpoints in custom filters and the CORS processor also helps determine the actual order.
 
-### 9.2. Phân biệt các triệu chứng
+### 9.2. Distinguishing symptoms
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 | --- | --- |
-| Preflight trả 401, không có ACAO | Authentication/custom filter chạy trước CORS; request chọn sai chain; CORS chưa được tích hợp |
-| Preflight trả 403, không có ACAO | CORS từ chối origin/method/header; hoặc filter/gateway khác từ chối trước CORS |
-| Preflight trả 200, request thật không gửi | Header Allow-Origin/Methods/Headers/Credentials thiếu hoặc sai; browser policy |
-| Preflight 200, actual trả 401 nhưng có ACAO | CORS đã chạy; authentication từ chối actual request |
-| Preflight 200, actual trả 403 có ACAO | Kiểm tra authorization, CSRF hoặc logic ứng dụng |
-| OPTIONS được permitAll nhưng thiếu ACAO | Đã mở authorization nhưng chưa cấu hình CORS |
-| Một đường dẫn có CORS header, đường khác không | Các path chọn chain khác nhau hoặc CORS mapping không khớp |
-| Response có hai ACAO hoặc giá trị ghép | Có nhiều tầng cùng ghi CORS header |
-| MockMvc test qua nhưng browser lỗi | Test chưa đi qua đúng filter, cookie/browser policy, proxy hoặc cache |
+| Preflight returns 401, no ACAO | Authentication/custom filter ran before CORS; request picked the wrong chain; CORS not integrated |
+| Preflight returns 403, no ACAO | CORS rejected origin/method/header; or another filter/gateway rejected before CORS |
+| Preflight returns 200, actual request not sent | Allow-Origin/Methods/Headers/Credentials missing or wrong; browser policy |
+| Preflight 200, actual returns 401 with ACAO | CORS ran; authentication rejected the actual request |
+| Preflight 200, actual returns 403 with ACAO | Check authorization, CSRF, or application logic |
+| OPTIONS has permitAll yet lacks ACAO | Authorization opened up without configuring CORS |
+| One path has CORS headers, another does not | Paths select different chains or CORS mapping does not match |
+| Response has two ACAO headers or combined values | Multiple layers are emitting CORS headers |
+| MockMvc test passes yet browser fails | Test bypassed proper filters, cookie/browser policy, proxy, or cache |
 
-Status một mình không xác định filter nào từ chối. Đọc cả response header, log filter chain và request matcher.
+Status alone does not identify which filter rejected a request. Inspect response headers, filter chain logs, and request matchers together.
 
-### 9.3. CORS ở gateway và CORS ở ứng dụng
+### 9.3. CORS at the gateway vs. CORS in the application
 
-Một số kiến trúc có API gateway/reverse proxy đứng trước Spring. Gateway có thể tự trả preflight, thêm CORS header hoặc từ chối request trước khi tới ứng dụng. Trong trường hợp này:
+Some architectures place an API gateway/reverse proxy in front of Spring. The gateway may answer preflights itself, inject CORS headers, or reject requests before they reach the application. In this case:
 
-- Test MockMvc/WebTestClient tại ứng dụng xác minh chính sách trong Spring.
-- Test qua URL gateway xác minh hành vi của toàn tuyến.
-- Tránh để gateway và ứng dụng phát hai bộ `Access-Control-Allow-Origin` không thống nhất.
-- Nếu gateway kết thúc preflight, có thể request OPTIONS không bao giờ tới Spring; đừng kỳ vọng breakpoint trong ứng dụng được gọi.
+- MockMvc/WebTestClient tests in the application verify Spring's policy.
+- Tests through the gateway URL verify end-to-end route behavior.
+- Avoid letting both the gateway and the application emit two conflicting sets of `Access-Control-Allow-Origin`.
+- If the gateway terminates preflight, `OPTIONS` requests may never reach Spring; do not expect breakpoints in the application to be hit.
 
-Phải xác định **thành phần sở hữu chính sách CORS** trong mỗi môi trường và kiểm tra response cuối cùng mà trình duyệt nhận được.
+Determine **which component owns the CORS policy** in each environment and verify the final response received by the browser.
 
-## 10. Bảng kiểm thử tích hợp theo thứ tự filter
+## 10. Integration Test Table by Filter Order
 
-| Mã ca | Request | Trạng thái danh tính | Kỳ vọng | Ý nghĩa |
+| Case ID | Request | Identity state | Expectation | Meaning |
 | --- | --- | --- | --- | --- |
-| ORDER-01 | Preflight origin/method/header hợp lệ | Không đăng nhập | 200/204 + Allow-* phù hợp | CORS xử lý trước authentication |
-| ORDER-02 | Preflight origin bị cấm | Không đăng nhập | Bị từ chối, không ACAO | CORS policy từ chối |
-| ORDER-03 | Actual GET origin hợp lệ | Không đăng nhập | 401 (tùy entry point) + ACAO | CORS trước authentication |
-| ORDER-04 | Actual GET origin hợp lệ | Đã xác thực | 200 + ACAO | Request đi qua security chain |
-| ORDER-05 | Actual GET origin hợp lệ | Đã xác thực, thiếu authority | 403 + ACAO | Authorization từ chối sau CORS |
-| ORDER-06 | Actual POST origin hợp lệ | Đã xác thực, thiếu CSRF | 403 + ACAO (nếu CSRF là nguyên nhân) | CSRF vẫn được áp dụng |
-| ORDER-07 | Preflight tới path thuộc chain khác | Không đăng nhập | Theo policy chain tương ứng | Xác minh matcher/chain |
-| ORDER-08 | Preflight với custom filter bật | Không đăng nhập | Vẫn được CORS xử lý | Phát hiện filter tùy chỉnh chặn sớm |
-| ORDER-09 | Response qua gateway | Theo request | Header CORS duy nhất, nhất quán | Xác minh toàn tuyến |
+| ORDER-01 | Preflight valid origin/method/headers | Unauthenticated | 200/204 + matching Allow-* | CORS runs before authentication |
+| ORDER-02 | Preflight forbidden origin | Unauthenticated | Rejected, no ACAO | CORS policy denies |
+| ORDER-03 | Actual GET valid origin | Unauthenticated | 401 (per entry point) + ACAO | CORS before authentication |
+| ORDER-04 | Actual GET valid origin | Authenticated | 200 + ACAO | Request traverses security chain |
+| ORDER-05 | Actual GET valid origin | Authenticated, lacks authority | 403 + ACAO | Authorization denies after CORS |
+| ORDER-06 | Actual POST valid origin | Authenticated, lacks CSRF | 403 + ACAO (if CSRF caused it) | CSRF still enforced |
+| ORDER-07 | Preflight to path on another chain | Unauthenticated | Per corresponding chain's policy | Verifies matcher/chain |
+| ORDER-08 | Preflight with custom filter enabled | Unauthenticated | Still handled by CORS | Detects custom filters blocking early |
+| ORDER-09 | Response via gateway | Per request | Single, consistent CORS headers | End-to-end verification |
 
-Các status trong bảng là kỳ vọng cho cấu hình minh họa; ứng dụng có thể có entry point, exception handler hoặc gateway trả status khác. Cần ghi rõ hợp đồng response của hệ thống.
+The statuses in the table reflect expectations for the sample configuration; an application may have entry points, exception handlers, or a gateway returning different statuses. Document the system's response contract explicitly.
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-**Chỉ cho phép OPTIONS bằng authorization rule.** `permitAll()` không tạo header CORS. Phải cấu hình CORS source và thứ tự filter.
+**Allowing OPTIONS solely via an authorization rule.** `permitAll()` does not generate CORS headers. You must configure the CORS source and filter ordering.
 
-**Đặt custom authentication filter trước CORS.** Filter có thể đòi token trên preflight. Xem xét đưa filter xuống sau CORS hoặc điều chỉnh logic để không yêu cầu credential trên preflight.
+**Placing a custom authentication filter before CORS.** The filter may demand a token on preflight. Consider moving the filter after CORS or adjusting its logic not to require credentials on preflight.
 
-**Cấu hình CORS ở chain không được chọn.** `securityMatcher` và `@Order` quyết định chain. Kiểm tra path thực tế và thứ tự chain.
+**Configuring CORS on a chain that is not selected.** `securityMatcher` and `@Order` determine the active chain. Check actual paths and chain ordering.
 
-**Đăng ký CorsFilter hai lần.** Một filter ở container và một filter trong security chain có thể tạo header trùng hoặc kết quả khó dự đoán. Chọn một cách tích hợp có chủ đích.
+**Registering CorsFilter twice.** One filter at the container level and another in the security chain can produce duplicate headers or unpredictable behavior. Pick one deliberate integration approach.
 
-**Chỉ test controller.** `standaloneSetup` hoặc test gọi trực tiếp controller không chứng minh CORS/security filter đã chạy. Dùng test tích hợp qua application context hoặc gắn filter rõ ràng.
+**Testing only the controller.** `standaloneSetup` or direct controller invocation tests do not prove CORS/security filters ran. Use integration tests through the application context or attach filters explicitly.
 
-**Cho rằng 401 là lỗi CORS.** Nếu actual response 401 vẫn có ACAO đúng, CORS đã cho phép origin; authentication mới là bước từ chối.
+**Assuming 401 is a CORS error.** If a 401 actual response still carries the right ACAO, CORS already permitted the origin; authentication is what rejected it.
 
-**Cho rằng preflight thành công nghĩa là endpoint an toàn.** Request thật vẫn phải qua xác thực, phân quyền, CSRF và kiểm tra nghiệp vụ.
+**Assuming a successful preflight means the endpoint is secure.** Actual requests must still pass authentication, authorization, CSRF, and business validation.
 
-## 12. Thực hành và tiêu chí hoàn thành
+## 12. Practice and Completion Criteria
 
-Một API Spring Security có frontend `https://app.example.vn`, endpoint `/api/orders` và filter tùy chỉnh kiểm tra API key. Hãy thực hiện:
+A Spring Security API has frontend `https://app.example.vn`, endpoint `/api/orders`, and a custom filter checking an API key. Perform the following:
 
-1. Cấu hình CORS bằng `CorsConfigurationSource` và tích hợp `.cors(...)` vào đúng security chain.
-2. Viết test preflight hợp lệ không có `@WithMockUser`, cookie hoặc bearer token. Xác nhận status và `Access-Control-Allow-*`.
-3. Viết test preflight origin sai và method/header sai. Xác nhận bị từ chối, không cấp `Access-Control-Allow-Origin`.
-4. Viết test actual GET origin hợp lệ nhưng chưa đăng nhập. Xác nhận authentication từ chối nhưng response vẫn có CORS header.
-5. Viết test actual request có danh tính giả lập để chứng minh request tiếp tục qua authorization.
-6. Đặt filter API key ở vị trí phù hợp; chạy lại preflight để bảo đảm nó không yêu cầu credential của request thật.
-7. Nếu có nhiều security chain, kiểm tra request matcher và policy CORS của từng chain liên quan.
-8. Chạy tương đương trên WebFlux bằng `WebTestClient` nếu ứng dụng dùng Reactive.
-9. Đối chiếu log/debugger để xác nhận filter chain được chọn và thứ tự thực tế.
-10. Nếu có gateway, kiểm tra cả response ở ứng dụng và response cuối tuyến.
+1. Configure CORS with `CorsConfigurationSource` and integrate `.cors(...)` into the right security chain.
+2. Write a valid preflight test without `@WithMockUser`, cookies, or bearer tokens. Assert status and `Access-Control-Allow-*`.
+3. Write preflight tests for a wrong origin and a wrong method/header. Assert rejection and no `Access-Control-Allow-Origin` granted.
+4. Write a test for an unauthenticated actual GET with a valid origin. Assert authentication rejects it while the response still contains CORS headers.
+5. Write a test for an actual request with a mocked identity to prove the request continues through authorization.
+6. Place the API key filter in the right position; re-run preflight to ensure it does not demand the actual request's credentials.
+7. If there are multiple security chains, verify the request matchers and CORS policies of each relevant chain.
+8. Run the equivalent on WebFlux using `WebTestClient` if the application is Reactive.
+9. Check logs/debugger to confirm the selected filter chain and actual execution order.
+10. If there is a gateway, check both the application's response and the end-of-route response.
 
-Bạn hoàn thành khi chứng minh được **preflight được CORS xử lý trước authentication**, actual request tiếp tục qua các filter bảo mật theo đúng thứ tự, và các filter tùy chỉnh/multiple chains/gateway không làm sai kết quả.
+You are done when you have proven that **preflight is handled by CORS before authentication**, actual requests proceed through the security filters in the proper order, and custom filters, multiple chains, or gateways do not distort the outcome.
 
-**Điểm cần nhớ:** CORS là một phần của chuỗi xử lý HTTP. Một allowlist chính xác vẫn không đủ nếu filter xác thực chặn preflight trước khi CORS được thực thi. Kiểm thử Spring Security cần đi qua filter chain thực tế để chứng minh cả vị trí xử lý CORS lẫn kết quả xác thực, phân quyền và CSRF của request thật.
+**Key point to remember:** CORS is part of the HTTP processing chain. An accurate allowlist is still insufficient if an authentication filter blocks preflight before CORS executes. Spring Security testing must pass through the real filter chain to prove both CORS placement and the authentication, authorization, and CSRF outcomes of actual requests.

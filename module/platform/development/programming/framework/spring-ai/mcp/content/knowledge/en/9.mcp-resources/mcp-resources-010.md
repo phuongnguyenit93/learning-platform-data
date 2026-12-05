@@ -1,33 +1,33 @@
-# Kiểm soát cache, độ mới dữ liệu và phiên bản nội dung
+# Controlling Caching, Data Freshness, and Content Versioning
 
-Trong một ứng dụng sử dụng **Spring AI MCP**, MCP Server có thể cung cấp resource là văn bản chính sách, cấu hình sản phẩm, tài liệu vận hành, bảng giá giả lập hoặc dữ liệu tham chiếu. MCP Client đọc các resource này rồi ứng dụng đưa phần nội dung phù hợp vào ngữ cảnh của **`ChatClient`**. Nếu nội dung thay đổi nhưng ứng dụng tiếp tục dùng bản đã cache, mô hình có thể đưa ra câu trả lời sai dù quá trình gọi MCP hoàn toàn thành công.
+In an application using **Spring AI MCP**, the MCP Server can serve resources such as policy texts, product configurations, operational docs, mock pricing tables, or reference data. The MCP Client reads these resources, and the application injects relevant content into **`ChatClient`** context. If content changes while the application continues using a cached copy, the model can produce wrong answers even though the MCP call succeeded completely.
 
-Bài học thuộc chương **Cung cấp và quản lý MCP Resources** của module **SPRING_AI_MCP**. Trọng tâm là ba quyết định cần được thiết kế cùng nhau: **dữ liệu được cache ở đâu**, **khi nào phải kiểm tra độ mới**, và **làm sao nhận diện một phiên bản nội dung**. Ta thực hành với resource chính sách giao hàng của hai tenant giả lập `alpha` và `beta`; sử dụng MCP Server, MCP Java SDK Client, lựa chọn transport STDIO/HTTP, phân quyền đọc và các tình huống lỗi để kiểm chứng.
+This lesson belongs to the **Providing and Managing MCP Resources** chapter of the **SPRING_AI_MCP** module. Its focus is three decisions that must be designed together: **where data is cached**, **when freshness must be verified**, and **how to identify a content version**. We practice with shipping policy resources for two mock tenants `alpha` and `beta`, using MCP Server, MCP Java SDK Client, STDIO/HTTP transport choices, read authorization, and error scenarios to verify behavior.
 
-**Điểm xuất phát:** MCP có phương thức đọc resource và những cơ chế thông báo cập nhật khi được hỗ trợ, nhưng **không mặc định cung cấp một hệ thống HTTP ETag/Cache-Control thống nhất cho nội dung của mọi `resources/read`**. TTL, khóa cache, cơ chế versioning và mức nhất quán là **hợp đồng do ứng dụng thiết kế**, cần kiểm tra với phiên bản SDK/Starter đang dùng.
+**Starting point:** MCP provides resource-reading methods and update notification mechanisms when supported, yet **does not natively provide a uniform HTTP ETag/Cache-Control system for all `resources/read` content**. TTLs, cache keys, versioning schemes, and consistency guarantees are **application-designed contracts** that must be verified against your active SDK/Starter version.
 
-## 1. Mục tiêu và kết quả cần quan sát
+## 1. Goals and Observable Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **resource URI**, **nội dung resource**, **phiên bản nội dung**, **thời điểm cập nhật** và **bản sao trong cache**.
-2. Đọc resource qua `resources/list` và `resources/read`; xác định khi nào phải cấp quyền theo tenant và principal.
-3. Thiết kế cache key không làm lẫn dữ liệu giữa tenant, scope, locale, định dạng và revision.
-4. Chọn chính sách **no-cache**, **time-to-live (TTL)**, **revalidate** hoặc **immutable version** theo tính chất dữ liệu.
-5. Sử dụng `resources/subscribe`, `notifications/resources/updated` và `notifications/resources/list_changed` khi Server/Client/transport hỗ trợ, đồng thời có phương án khi thông báo bị mất.
-6. Đưa nội dung đã kiểm tra quyền và độ mới vào `ChatClient` mà không nhầm resource thành tool.
-7. Phân biệt dữ liệu stale với lỗi transport, lỗi JSON-RPC hoặc lỗi nghiệp vụ; thiết kế retry và cache fallback an toàn.
-8. Viết bộ kiểm thử tái lập được cho sửa đổi nội dung, phiên bản, thời hạn cache, authorization, race condition và reconnect.
+1. Distinguish **resource URI**, **resource content**, **content version**, **update timestamp**, and **cached copy**.
+2. Read resources via `resources/list` and `resources/read`; determine when authorization must be scoped by tenant and principal.
+3. Design cache keys that never mix data across tenants, scopes, locales, representations, and revisions.
+4. Choose **no-cache**, **time-to-live (TTL)**, **revalidate**, or **immutable version** policies based on data characteristics.
+5. Use `resources/subscribe`, `notifications/resources/updated`, and `notifications/resources/list_changed` when supported by Server/Client/transport, while having a fallback when notifications are lost.
+6. Inject permission- and freshness-verified content into `ChatClient` without confusing resources with tools.
+7. Distinguish stale data from transport errors, JSON-RPC errors, or business errors; design safe retries and cache fallbacks.
+8. Write reproducible test suites for content edits, versioning, cache expiration, authorization, race conditions, and reconnects.
 
-Ví dụ xuyên suốt có resource **“Chính sách giao hàng”** và một câu hỏi khách hàng: “Đơn đang vận chuyển được hỗ trợ thế nào theo chính sách mới nhất?”. Việc định nghĩa nguồn dữ liệu rõ ràng giúp tránh để LLM tự suy đoán thông tin đã được cập nhật.
+The running example uses a **“Shipping Policy”** resource and a customer question: “How are in-transit orders supported under the latest policy?”. Defining the data source clearly prevents the LLM from guessing updated terms.
 
-## 2. Hợp đồng MCP Resource: danh sách, đọc và thông báo
+## 2. MCP Resource Contract: Listing, Reading, and Notifications
 
-### 2.1. Resource được nhận diện bằng URI
+### 2.1. Resources Are Identified by URI
 
-Trong MCP, một resource thường có các thông tin như `uri`, `name`, `description` và `mimeType` tùy cách Server công bố. URI dùng để Client yêu cầu nội dung. URI không tự là bằng chứng quyền truy cập hoặc phiên bản.
+In MCP, a resource typically carries attributes such as `uri`, `name`, `description`, and `mimeType` depending on how the Server exposes it. The URI lets the Client request content. The URI itself is not proof of access rights or version.
 
-Ví dụ Server công bố:
+Example Server listing:
 
 ```json
 {
@@ -37,8 +37,8 @@ Ví dụ Server công bố:
     "resources": [
       {
         "uri": "policy://alpha/shipping/current",
-        "name": "Chính sách giao hàng Alpha — bản hiện hành",
-        "description": "Quy tắc xử lý giao hàng cho tenant alpha",
+        "name": "Alpha Shipping Policy — current edition",
+        "description": "Shipping handling rules for tenant alpha",
         "mimeType": "application/json"
       }
     ]
@@ -46,9 +46,9 @@ Ví dụ Server công bố:
 }
 ```
 
-Đây là **ví dụ phản hồi `resources/list`** cho một Client đã được cấp quyền của `alpha`. Một Client của `beta` không được suy ra mình có quyền đọc hoặc liệt kê dữ liệu `alpha` chỉ vì biết được chuỗi URI.
+This is an **example `resources/list` response** for an authorized `alpha` Client. A `beta` Client must never assume it can read or list `alpha` data simply by knowing the URI string.
 
-Request đọc resource:
+Resource read request:
 
 ```json
 {
@@ -61,7 +61,7 @@ Request đọc resource:
 }
 ```
 
-Response đọc dạng text có thể như sau:
+A text read response may look like:
 
 ```json
 {
@@ -79,13 +79,13 @@ Response đọc dạng text có thể như sau:
 }
 ```
 
-Ở ví dụ này, `version`, `updatedAt` và `policy` nằm **trong chuỗi JSON nghiệp vụ được Server chọn để công bố** qua `text`. Chúng **không phải ba trường bắt buộc của mọi MCP `ReadResourceResult`**.
+In this example, `version`, `updatedAt`, and `policy` live **inside the domain JSON string chosen by the Server** inside `text`. They are **not three mandatory fields of every MCP `ReadResourceResult`**.
 
-Nếu resource là binary, nội dung có thể được biểu diễn theo cơ chế `blob`/encoding tương ứng của MCP, thay vì `text`. Cache binary phải tính byte size sau giải mã, loại MIME và quyền truy cập tương tự cache text.
+If a resource is binary, content can be represented using MCP's corresponding `blob`/encoding mechanism instead of `text`. Binary caching must track decoded byte size, MIME type, and access permissions just like text caching.
 
-### 2.2. Capability liên quan tới tính mới
+### 2.2. Capabilities Related to Freshness
 
-Khi khởi tạo phiên, Server có thể công bố capability liên quan đến resources:
+During session initialization, the Server may advertise resource-related capabilities:
 
 ```json
 {
@@ -107,63 +107,63 @@ Khi khởi tạo phiên, Server có thể công bố capability liên quan đế
 }
 ```
 
-Đây chỉ là **payload minh họa**; phiên bản giao thức và capability phải lấy từ phiên kết nối thực tế.
+This is only an **illustrative payload**; protocol version and capabilities must be read from the live connection session.
 
-Hai capability không cùng nghĩa:
+The two capabilities do not mean the same thing:
 
-| Thành phần | Thông điệp liên quan | Điều biểu đạt |
+| Component | Related Messages | What It Expresses |
 | --- | --- | --- |
-| `resources.subscribe` | `resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` | Client có thể đăng ký nhận thông tin một **resource cụ thể** đã thay đổi nếu Server và transport hỗ trợ |
-| `resources.listChanged` | `notifications/resources/list_changed` | Server có thể báo **danh mục resources** đã thay đổi, ví dụ thêm hoặc bỏ URI |
+| `resources.subscribe` | `resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` | The Client can subscribe to updates for a **specific resource** if supported by Server and transport |
+| `resources.listChanged` | `notifications/resources/list_changed` | The Server can notify when the **resource catalog** changes, e.g., URIs added or removed |
 
-**Sửa nội dung của một URI hiện có** không nhất thiết làm thay đổi danh sách resource. Vì vậy, không thay thế `notifications/resources/updated` bằng `notifications/resources/list_changed` trong mọi trường hợp.
+**Editing the content of an existing URI** does not necessarily alter the resource list. Thus, never substitute `notifications/resources/updated` with `notifications/resources/list_changed` across all cases.
 
-### 2.3. Resource không tự trở thành tool callback
+### 2.3. Resources Do Not Automatically Become Tool Callbacks
 
-MCP tools thường được ứng dụng Spring AI tích hợp qua `ToolCallback`. Với resources, ứng dụng có thể cần **chủ động gọi MCP Client API** để lấy nội dung rồi sử dụng trong retrieval, prompt hoặc logic nghiệp vụ. Chỉ kết nối MCP Client hay công bố `resources/list` không bảo đảm `ChatClient` sẽ tự nạp tài liệu hoặc nghe notification.
+MCP tools are commonly wired into Spring AI applications via `ToolCallback`. With resources, the application may need to **proactively invoke MCP Client APIs** to fetch content and use it in retrieval, prompts, or business logic. Merely connecting an MCP Client or exposing `resources/list` does not guarantee `ChatClient` will auto-load documents or listen for notifications.
 
-Cần kiểm chứng riêng: Server đọc resource đúng, Client nhận được nội dung, lớp cache/refresh hoạt động, và **nội dung mới thực sự xuất hiện trong lượt chat tiếp theo**.
+Verify separately: the Server reads the resource accurately, the Client receives the content, the cache/refresh layer operates properly, and **the updated content actually appears in the next chat turn**.
 
-## 3. Có nhiều cache, không chỉ cache HTTP
+## 3. There Are Many Caches, Not Just HTTP Caches
 
 ```mermaid
 flowchart LR
-    S["Nguồn dữ liệu gốc<br/>Policy Repository"] --> CS["Cache phía MCP Server<br/>snapshot nội dung"]
+    S["Source of Truth<br/>Policy Repository"] --> CS["MCP Server Cache<br/>content snapshot"]
     CS --> R["MCP resources/read"]
-    R --> CC["Cache phía MCP Client / Host<br/>theo tenant và version"]
-    CC --> P["Ngữ cảnh gửi tới<br/>Spring AI ChatClient"]
-    P --> M["Mô hình AI"]
-    U["Thông báo cập nhật<br/>resources/updated"] -.-> CC
-    A["ACL / Principal hiện tại"] -.-> CS
+    R --> CC["MCP Client / Host Cache<br/>by tenant and version"]
+    CC --> P["Context sent to<br/>Spring AI ChatClient"]
+    P --> M["AI Model"]
+    U["Update notification<br/>resources/updated"] -.-> CC
+    A["ACL / Current Principal"] -.-> CS
     A -.-> CC
     A -.-> R
 ```
 
-Những tầng có thể giữ dữ liệu cũ:
+Layers that can retain stale data:
 
-| Vị trí | Đối tượng giữ lại | Nguy cơ |
+| Location | Retained Artifact | Risk |
 | --- | --- | --- |
-| **Kho gốc / CMS** | Phiên bản dữ liệu đang có hiệu lực | Có thay đổi nhưng chưa publish hoặc còn giao dịch chưa commit |
-| **Cache Server** | DTO, text đã render, file, kết quả query | `resources/read` trả revision trước đó |
-| **Cache Client/Host** | `ReadResourceResult` hoặc nội dung đã parse | Client không đọc lại khi policy cập nhật |
-| **Lớp retrieval/vector index** | Bản trích/embedding từ tài liệu cũ | Resource mới nhưng kết quả tìm kiếm vẫn dùng chunk cũ |
-| **Ngữ cảnh hội thoại** | Nội dung đã được đưa vào những lượt chat trước | Model vẫn nhìn thấy chính sách cũ trong lịch sử |
-| **HTTP proxy/CDN** | HTTP response khi hạ tầng cho phép cache | Không phân biệt authorization hoặc cache sai stream |
-| **Ứng dụng nghiệp vụ sử dụng snapshot** | Chính sách chụp ở đầu quy trình xử lý | Một quyết định đang chạy cần chính sách theo version nhất định |
+| **Origin store / CMS** | Active effective data version | Changes exist but are unpublished or inside uncommitted transactions |
+| **Server cache** | DTOs, rendered text, files, query results | `resources/read` returns an earlier revision |
+| **Client/Host cache** | `ReadResourceResult` or parsed content | Client fails to re-read when policy updates |
+| **Retrieval / vector index layer** | Chunks/embeddings from older documents | Resource updated, yet search returns stale chunks |
+| **Conversation context** | Content injected into earlier chat turns | Model still sees old policy in chat history |
+| **HTTP proxy / CDN** | HTTP responses when infra permits caching | Fails to isolate by authorization or mis-caches streams |
+| **Business app using snapshots** | Policy captured at workflow start | An in-flight decision requires a specific pinned policy version |
 
-**Một lần `resources/read` thành công không chứng minh dữ liệu mới nhất**. Nó chỉ chứng minh Client đã nhận response hợp lệ. Muốn biết độ mới cần thêm hợp đồng revision, thời gian nguồn dữ liệu, cách invalidation và mức chấp nhận stale.
+**One successful `resources/read` does not prove data is the latest.** It only proves the Client received a valid response. Knowing freshness requires a revision contract, source timestamps, invalidation rules, and explicit staleness tolerance.
 
-### Ba câu hỏi trước khi bật cache
+### Three Questions Before Enabling Caching
 
-1. Nội dung có thay đổi nhanh đến mức **khoảng stale cho phép** là bao lâu?
-2. Nếu dữ liệu lỗi thời, hậu quả là trả lời chậm cập nhật, nhầm giá, hay vi phạm quyền/quy định?
-3. Ai có quyền đọc cache entry; dữ liệu có thể được dùng chung giữa các principal hay tenant không?
+1. How fast does content change, and what is the **acceptable staleness window**?
+2. If data is stale, is the consequence merely a delayed update, wrong pricing, or a permission/compliance violation?
+3. Who is allowed to read a cache entry; can data be shared across principals or tenants?
 
-Với dữ liệu tác động tới thanh toán, phân quyền, chính sách pháp lý đang có hiệu lực hoặc hành động ghi, có thể cần đọc lại/kiểm tra version **ngay trước khi ra quyết định**. Không dùng một policy cache đã hết hạn chỉ để giữ ChatClient luôn có câu trả lời.
+For data affecting payments, authorization, currently active legal policies, or write actions, you may need to re-read/verify version **right before making a decision**. Never serve an expired policy cache merely to keep `ChatClient` responding.
 
-## 4. Xây dựng dữ liệu mẫu có phiên bản rõ ràng
+## 4. Building Sample Data with Explicit Versions
 
-Giả sử tenant `alpha` có chính sách giao hàng hiện hành tại thời điểm lab:
+Suppose tenant `alpha` has the current shipping policy at lab time:
 
 ```json
 {
@@ -176,51 +176,51 @@ Giả sử tenant `alpha` có chính sách giao hàng hiện hành tại thời 
   "policy": {
     "deliveryDelayHours": 24,
     "supportChannel": "support-form",
-    "contactMessage": "Gửi yêu cầu hỗ trợ qua biểu mẫu."
+    "contactMessage": "Submit support requests via the form."
   }
 }
 ```
 
-Trước đó, version `v0006` có `deliveryDelayHours=48`. Tenant `beta` có chính sách riêng và **không** được dùng chung cache entry với `alpha` dù trùng `documentId`.
+Earlier, version `v0006` had `deliveryDelayHours=48`. Tenant `beta` has its own policy and **must never** share cache entries with `alpha` even though `documentId` matches.
 
-| Bản nội dung | Thời điểm tạo bản | Giá trị `deliveryDelayHours` | Ý nghĩa |
+| Content Version | Created Timestamp | `deliveryDelayHours` Value | Meaning |
 | --- | --- | --- | --- |
-| `alpha/v0006` | 2026-02-01T09:00:00Z | 48 | Snapshot lịch sử |
-| `alpha/v0007` | 2026-02-03T10:00:00Z | 24 | Bản đã publish mới |
-| `beta/v0003` | 2026-02-02T08:00:00Z | 72 | Chính sách tenant khác |
+| `alpha/v0006` | 2026-02-01T09:00:00Z | 48 | Historical snapshot |
+| `alpha/v0007` | 2026-02-03T10:00:00Z | 24 | Newly published version |
+| `beta/v0003` | 2026-02-02T08:00:00Z | 72 | Another tenant's policy |
 
-**Phân biệt `updatedAt` và `effectiveFrom`:** tài liệu có thể **đã được công bố** nhưng **chưa có hiệu lực**. Khi người dùng hỏi “chính sách áp dụng cho giao dịch lúc 09:00 ngày 03/02”, ứng dụng cần lựa chọn version theo **thời điểm nghiệp vụ có hiệu lực**, không tự lấy bản có số revision lớn nhất rồi áp dụng ngược thời gian.
+**Distinguish `updatedAt` from `effectiveFrom`:** a document may be **already published** yet **not yet effective**. When a user asks “which policy applies to a transaction at 09:00 on Feb 03”, the application must choose the version by **business effective time**, not blindly apply the highest revision number retroactively.
 
-Để kiểm thử có thể tái lập, giữ một thời điểm tham chiếu cố định, ví dụ `LAB_AS_OF=2026-02-03T10:30:00Z`. Không để đồng hồ máy chạy làm tự động thay đổi các expected results trong bài lab.
+For reproducible tests, fix a reference clock, e.g., `LAB_AS_OF=2026-02-03T10:30:00Z`. Never let the host machine's wall clock alter expected lab results automatically.
 
-## 5. Chọn chiến lược URI và versioning
+## 5. Choosing URI and Versioning Strategies
 
-Có hai yêu cầu thường đối lập: người dùng muốn **bản mới nhất**, còn kiểm toán cần **bản đã được dùng tại một thời điểm**.
+Two requirements often compete: users want the **latest version**, while auditors need the **exact version used at a point in time**.
 
-### 5.1. URI ổn định trỏ tới bản hiện hành
+### 5.1. Stable URI Pointing to Current Version
 
 ```text
 policy://alpha/shipping/current
 ```
 
-Ưu điểm: Client giữ một URI quen thuộc. Khi publish revision mới, `resources/read` của URI này phải dẫn tới snapshot hiện hành theo chính sách hiệu lực của ứng dụng.
+Advantage: the Client holds one familiar URI. When a new revision is published, `resources/read` on this URI must resolve to the current snapshot per the application's effective-date policy.
 
-Rủi ro: URI giống nhau nhưng nội dung khác nhau theo thời gian; cache key chỉ chứa URI sẽ trở thành stale. Cần TTL, revalidate hoặc notification để làm mới.
+Risk: the URI stays identical while content changes over time; a cache keyed solely by URI goes stale. You need TTLs, revalidation, or notifications to refresh.
 
-### 5.2. URI gắn phiên bản, nội dung bất biến
+### 5.2. Version-Pinned URI with Immutable Content
 
 ```text
 policy://alpha/shipping/versions/v0006
 policy://alpha/shipping/versions/v0007
 ```
 
-Khi công bố URI phiên bản, Server nên cam kết **không sửa nội dung của `v0007` tại chỗ**. Nếu phát hiện sai, tạo revision mới và thay con trỏ `current`. Cách này cho phép audit hoặc một workflow dài giữ đúng tài liệu đã dùng.
+When exposing versioned URIs, the Server should commit to **never mutating `v0007` content in place**. If an error is found, create a new revision and advance the `current` pointer. This lets audits or long-running workflows retain the exact document used.
 
-Bản versioned có thể được cache lâu hơn vì nội dung bất biến; nhưng **quyền đọc vẫn phải được kiểm tra** ở mỗi request, kể cả khi URL và nội dung không đổi. Khi quyền bị thu hồi, không được tiếp tục phục vụ bản cache theo quyền cũ.
+Versioned copies can be cached longer since content is immutable; however, **read permissions must still be checked** on every request, even when the URI and content never change. Once permissions are revoked, never continue serving cached data under old permissions.
 
-### 5.3. Version là dữ liệu ứng dụng, không phải MCP header mặc định
+### 5.3. Version Is Application Data, Not a Default MCP Header
 
-Một hợp đồng trả resource có thể chứa:
+A resource return contract can contain:
 
 ```json
 {
@@ -229,23 +229,23 @@ Một hợp đồng trả resource có thể chứa:
   "contentHash": "sha256:example-not-a-real-digest",
   "updatedAt": "2026-02-03T10:00:00Z",
   "effectiveFrom": "2026-02-04T00:00:00Z",
-  "content": "Quy tắc xử lý giao hàng ..."
+  "content": "Shipping handling rules ..."
 }
 ```
 
-Chữ `contentHash` ở đây là **trường nghiệp vụ tùy chọn**. Đối với triển khai thật, tính SHA-256 từ cách canonicalize nội dung đã thống nhất; không dùng chuỗi `example-not-a-real-digest` làm hash hợp lệ.
+The `contentHash` field here is an **optional domain field**. In a real deployment, compute SHA-256 over an agreed canonical representation; never treat `example-not-a-real-digest` as a real hash.
 
-**Ba đại lượng không thay thế cho nhau:**
+**Three non-interchangeable quantities:**
 
-- **Revision/version:** định danh một lần publish hoặc phiên bản hợp đồng; có thể tăng `v0006 → v0007`.
-- **Content hash:** nhận diện cùng byte/cùng cấu trúc sau canonicalization; hai revision có thể có cùng hash nếu publish lại không đổi text.
-- **Timestamp:** dùng cho observability và chọn hiệu lực; nếu đồng hồ lệch hoặc có hai cập nhật cùng thời điểm, timestamp không đủ làm khóa version duy nhất.
+- **Revision/version:** identifies a publication or contract release; may increment `v0006 → v0007`.
+- **Content hash:** identifies identical bytes/structure after canonicalization; two revisions can share the same hash if republished without text edits.
+- **Timestamp:** used for observability and effective-date selection; with clock skew or same-millisecond updates, timestamps alone are insufficient as unique version keys.
 
-Một lựa chọn chắc chắn là có **revision tăng đơn điệu do kho dữ liệu cấp**, đi cùng hash và thời điểm. Không suy luận revision mới hơn chỉ từ so sánh chuỗi tự do như `"v9" > "v10"`.
+A solid option is a **monotonically increasing revision issued by the data store**, paired with hash and timestamps. Never infer newer revisions via naive string comparisons like `"v9" > "v10"`.
 
-### 5.4. Khi thay schema của chính resource
+### 5.4. When Changing the Resource's Own Schema
 
-Đổi `deliveryDelayHours` từ số sang chuỗi văn bản, bỏ trường `supportChannel` hoặc đổi MIME format là thay đổi **hợp đồng consumer**. Nên version nội dung và schema riêng khi cần:
+Changing `deliveryDelayHours` from a number to a string, removing `supportChannel`, or changing MIME format breaks the **consumer contract**. Version content and schema separately when needed:
 
 ```json
 {
@@ -259,63 +259,63 @@ Một lựa chọn chắc chắn là có **revision tăng đơn điệu do kho d
 }
 ```
 
-Client cũ cần fallback hoặc adapter parse rõ ràng. Việc URI version mới xuất hiện không tự bảo đảm Client cũ hiểu dạng JSON mới. Thử cả `resources/list`, `resources/read`, parser ứng dụng và nội dung đưa vào ChatClient sau nâng cấp.
+Older Clients need explicit fallback or parsing adapters. Seeing a new URI version does not guarantee older Clients understand the new JSON shape. Test `resources/list`, `resources/read`, the app parser, and what enters `ChatClient` after upgrades.
 
-## 6. Cache key phải gắn ngữ cảnh bảo mật và phiên bản
+## 6. Cache Keys Must Include Security Context and Version
 
-Một lỗi nghiêm trọng là cache mọi lần đọc bằng khóa chỉ chứa URI:
+A severe bug is caching every read with a key containing only the URI:
 
 ```text
 BAD: cache["policy://alpha/shipping/current"]
 ```
 
-Trong ứng dụng nhiều tenant hoặc permission-filtered, cùng URI có thể trả nội dung khác theo principal, scope, locale, định dạng hoặc policy. Sử dụng key chỉ dựa vào URI có thể khiến Client của người dùng này nhận bản cache của người khác.
+In multi-tenant or permission-filtered apps, the same URI may return different content by principal, scope, locale, format, or policy. A URI-only key can cause one user's Client to receive another user's cached payload.
 
-Một cấu trúc cache key của ứng dụng có thể là:
+An application cache key structure can look like:
 
 ```text
 (resourceUri, tenantId, authorizationScope,
  principalPartition, locale, representation, revisionOrCurrent)
 ```
 
-| Thành phần | Vì sao cần |
+| Component | Why Needed |
 | --- | --- |
-| `resourceUri` | Xác định resource logic |
-| `tenantId` | Ngăn trộn dữ liệu giữa tenant |
-| `authorizationScope` | Nội dung có thể khác theo quyền |
-| `principalPartition` | Khi tài liệu được cá nhân hóa cho từng người, cần phân vùng theo principal; không dùng nếu thật sự chia sẻ theo role/tenant được |
-| `locale` | Tránh trả chính sách tiếng Anh cho người dùng tiếng Việt |
-| `representation` / `mimeType` | Tránh nhầm JSON, Markdown, text hoặc bản rút gọn |
-| `revisionOrCurrent` | Tách snapshot bất biến với alias trỏ phiên bản hiện hành |
+| `resourceUri` | Identifies the logical resource |
+| `tenantId` | Prevents mixing data across tenants |
+| `authorizationScope` | Content may vary by permission scope |
+| `principalPartition` | When documents are personalized per user, partition by principal; omit if genuinely sharable across a role/tenant |
+| `locale` | Avoids serving an English policy to a Vietnamese user |
+| `representation` / `mimeType` | Avoids confusing JSON, Markdown, plain text, or excerpts |
+| `revisionOrCurrent` | Separates immutable snapshots from the `current` alias |
 
-**Cache key không thay thế kiểm tra quyền.** Sau khi principal bị thu hồi quyền, việc cache entry vẫn còn không được cho phép đọc lại. Với dữ liệu nhạy cảm, Server phải xác thực và phân quyền trước khi trả nội dung, kể cả khi có cache hit.
+**A cache key does not replace authorization checks.** Once a principal's permissions are revoked, a lingering cache entry must not permit further reads. For sensitive data, the Server must authenticate and authorize before returning content, even on a cache hit.
 
-### Cache phía Server và cache phía Host không giống nhau
+### Server Cache vs. Host Cache Are Not Identical
 
-- **Server cache:** có thể chia sẻ bản tài liệu gốc hoặc đã render nếu nội dung thật sự chung cho cùng tenant/scope. Lớp service vẫn thực hiện authorization trước khi trả.
-- **Client/Host cache:** phải xem xét user identity, session, quyền hiện tại và cách dùng nội dung vào hội thoại. Tránh một singleton cache toàn ứng dụng không phân vùng quyền.
-- **Cache vector/embedding:** khóa cần thêm chunking strategy, embedding model/version và document revision; khi resource thay đổi, phải invalidation/reindex chunk cũ.
+- **Server cache:** can share raw or rendered documents if content is truly identical within the same tenant/scope. The service layer still runs authorization before returning.
+- **Client/Host cache:** must account for user identity, session, current permissions, and how content enters conversations. Avoid a single app-wide singleton cache without permission partitioning.
+- **Vector/embedding cache:** keys must also include chunking strategy, embedding model/version, and document revision; when a resource changes, invalidate/reindex stale chunks.
 
-Không đưa token, mật khẩu hoặc giá trị session bí mật vào log cache key. Nếu cần đo hit/miss theo tenant, sử dụng định danh đã băm/ẩn theo chính sách quan sát.
+Never log raw tokens, passwords, or secret session values inside cache-key logs. When measuring hit/miss rates by tenant, use hashed/anonymized identifiers per observability policy.
 
-## 7. Độ mới dữ liệu: chọn TTL và chính sách revalidation
+## 7. Data Freshness: Choosing TTL and Revalidation Policies
 
-**Freshness** không chỉ là “tài liệu lưu lần cuối lúc nào”. Cần định nghĩa **độ trễ cho phép từ khi nguồn thay đổi tới khi người dùng nhận nội dung mới**.
+**Freshness** is not merely “when the document was last saved”. You must define the **tolerable lag between a source change and when users see the new content**.
 
-Những giá trị TTL sau là **ví dụ để thiết kế**, không phải mặc định Spring AI/MCP:
+These TTL values are **design examples**, not Spring AI / MCP defaults:
 
-| Loại resource | Ví dụ TTL phía Host | Tình huống áp dụng | Quy tắc bổ sung |
+| Resource Type | Example Host TTL | Applicable Scenario | Additional Rule |
 | --- | --- | --- | --- |
-| Bản phiên bản bất biến | Dài, theo nhu cầu lưu trữ | `.../versions/v0007` | Vẫn kiểm tra quyền và thu hồi truy cập |
-| Chính sách hiển thị hiện hành | 30 giây | `.../current` | Nhận update để invalidate ngay khi có thể |
-| FAQ công khai ít thay đổi | 5 phút | Nội dung tĩnh, rủi ro thấp | Cho phép stale ngắn nếu có ghi rõ và được phê duyệt |
-| Giá/hạn mức có hiệu lực ngay | Không cache hoặc revalidate trước quyết định | Giá, quota hoặc điều kiện giao dịch | Không dùng bản stale để đưa ra tác động phụ |
-| Quyền truy cập / trạng thái phong tỏa | Không tin cache content để suy quyền | Quyền role/tenant | Kiểm tra authorization mỗi request |
-| Tài liệu thử nghiệm không đổi | Có thể cache lâu trong một phiên test | Fixture được cố định | Reset cache khi nạp fixture mới |
+| Immutable versioned edition | Long, per retention needs | `.../versions/v0007` | Still check permissions and revoke access |
+| Active displayed policy | 30 seconds | `.../current` | Subscribe to updates to invalidate immediately when possible |
+| Low-churn public FAQ | 5 minutes | Static, low-risk content | Brief staleness tolerable if documented and approved |
+| Immediately effective price/limit | No cache or revalidate before decision | Pricing, quotas, or transaction terms | Never trigger side effects from stale data |
+| Access permissions / lock status | Never infer permissions from cached content | Role/tenant rights | Check authorization on every request |
+| Unchanging test fixture | Can cache long within a test run | Pinned fixture | Reset cache when loading a new fixture |
 
-### TTL là giới hạn stale tối đa khi không có sự kiện
+### TTL Is the Maximum Staleness Bound Without Events
 
-Trong một cache TTL đơn giản:
+In a simple TTL cache:
 
 ```text
 fetchedAt = 2026-02-03T10:00:00Z
@@ -323,21 +323,21 @@ ttl       = 30s
 expiresAt = 2026-02-03T10:00:30Z
 ```
 
-Nếu Server publish version mới lúc `10:00:10Z`, Client không có notification có thể vẫn trả bản cũ đến trước `10:00:30Z`. Vì vậy TTL 30 giây chỉ cho biết **thời điểm cache entry phải được làm mới**, không bảo đảm người dùng luôn thấy bản mới ngay khi publish.
+If the Server publishes a new version at `10:00:10Z`, a Client without notifications may still serve the old version until `10:00:30Z`. Thus a 30-second TTL only defines **when the cache entry must refresh**, not a guarantee that users see new versions immediately upon publish.
 
-Đối với dữ liệu cần cập nhật ngay, nên kết hợp **event-driven invalidation**, **read-after-write verification** hoặc kiểm tra version tại thời điểm quyết định.
+For data requiring immediate freshness, combine **event-driven invalidation**, **read-after-write verification**, or decision-time version checks.
 
-### Ba chế độ phản ứng khi cache hết hạn
+### Three Reaction Modes on Cache Expiration
 
-1. **Cache-first đến TTL:** trả bản còn hạn, hết hạn thì đọc lại; đơn giản nhưng có cửa sổ stale.
-2. **Revalidate-before-use:** với request quan trọng, hỏi nguồn về revision/đọc lại trước khi dùng. MCP `resources/read` không mặc định có tham số chuẩn kiểu `If-None-Match`, nên cần cách triển khai version check hợp lệ ở tầng ứng dụng.
-3. **Stale-while-revalidate do ứng dụng định nghĩa:** trả nội dung cũ trong một thời gian ngắn đồng thời làm mới nền. Chỉ dùng cho nội dung **được phép stale**, không dùng cho thay đổi quyền hoặc quyết định có tác động phụ.
+1. **Cache-first until TTL:** return valid cached entries, re-read on expiry; simple but leaves a staleness window.
+2. **Revalidate-before-use:** for critical requests, query the source for revision or re-read before acting. MCP `resources/read` lacks a built-in `If-None-Match` parameter by default, so implement version checks cleanly at the application layer.
+3. **Application-defined stale-while-revalidate:** return slightly stale content briefly while refreshing in the background. Use only for content **permitted to be stale**, never for permission changes or side-effecting decisions.
 
-Nếu backend đang lỗi, **không được mặc định trả stale cache** cho mọi loại resource. Host phải biết nội dung có còn hợp lệ cho mục đích hiện tại hay không và có thể phải nói “không thể xác minh chính sách hiện hành”.
+If the backend is failing, **never default to returning stale cache** for every resource type. The Host must know whether stale content remains valid for the current purpose and may have to say “unable to verify current policy”.
 
-## 8. Invalidation: không chỉ đợi TTL
+## 8. Invalidation: Don't Just Wait for TTL
 
-Khi Server publish `v0008` và đổi alias `current` từ `v0007` sang `v0008`, chuỗi xử lý mong muốn là:
+When the Server publishes `v0008` and advances the `current` alias from `v0007` to `v0008`, the desired sequence is:
 
 ```mermaid
 sequenceDiagram
@@ -349,7 +349,7 @@ sequenceDiagram
 
     Client->>Server: initialize + resources/list
     Client->>Server: resources/subscribe(uri=current)
-    Server-->>Client: Subscription acknowledged (nếu hỗ trợ)
+    Server-->>Client: Subscription acknowledged (if supported)
     Client->>Server: resources/read(current)
     Server->>Store: Read latest authorized snapshot
     Store-->>Server: v0007
@@ -366,11 +366,11 @@ sequenceDiagram
     Client->>Host: Cache v0008
 ```
 
-**Chú ý thứ tự:** nên commit dữ liệu mới trước khi phát notification. Nếu phát trước, Client có thể đọc lại và vẫn nhận `v0007`, dẫn đến tình trạng đã refresh nhưng tiếp tục giữ bản cũ.
+**Watch the ordering:** commit the new data before emitting the notification. If emitted early, the Client can re-read and still receive `v0007`, causing it to refresh yet keep stale content.
 
-### 8.1. Đăng ký theo dõi một resource cụ thể
+### 8.1. Subscribing to a Specific Resource
 
-Khi Server công bố `resources.subscribe`, Client có thể gửi:
+When the Server advertises `resources.subscribe`, the Client can send:
 
 ```json
 {
@@ -383,7 +383,7 @@ Khi Server công bố `resources.subscribe`, Client có thể gửi:
 }
 ```
 
-Khi nội dung URI đó đổi, Server có thể gửi:
+When that URI's content changes, the Server may send:
 
 ```json
 {
@@ -395,13 +395,13 @@ Khi nội dung URI đó đổi, Server có thể gửi:
 }
 ```
 
-Một notification `updated` **không chứa toàn bộ nội dung mới**. Client cần đọc lại `resources/read`, kiểm tra version, quyền và schema. Không coi một thông báo duy nhất là bảo đảm mọi cập nhật đã đến nơi.
+An `updated` notification **does not include the full new content**. The Client must re-read via `resources/read` and verify version, permissions, and schema. Never treat a single notification as proof that every update arrived.
 
-Client nên hủy đăng ký với `resources/unsubscribe` khi không còn cần theo dõi và khi Server/phiên hỗ trợ. Nếu reconnect, cần kiểm tra lại trạng thái subscription thay vì giả định đăng ký cũ vẫn còn.
+Clients should unsubscribe with `resources/unsubscribe` when watching is no longer needed and supported by the Server/session. Upon reconnecting, re-verify subscription state instead of assuming previous subscriptions survived.
 
-### 8.2. Khi danh sách resource thay đổi
+### 8.2. When the Resource List Changes
 
-Nếu Server thêm `policy://alpha/returns/current` hoặc xóa một resource, và đã công bố `resources.listChanged`, Server có thể gửi:
+If the Server adds `policy://alpha/returns/current` or removes a resource and has advertised `resources.listChanged`, it can emit:
 
 ```json
 {
@@ -410,63 +410,63 @@ Nếu Server thêm `policy://alpha/returns/current` hoặc xóa một resource, 
 }
 ```
 
-Client phải gọi lại `resources/list` để lấy danh mục mới. `list_changed` không có nghĩa mọi nội dung từng được đọc đều thay đổi; tương tự, sửa text ở một URI không tự yêu cầu danh sách resource thay đổi.
+The Client must re-call `resources/list` to fetch the updated catalog. `list_changed` does not mean every previously read content changed; similarly, editing text at an existing URI does not automatically change the resource list.
 
-### 8.3. Khi không hỗ trợ notification
+### 8.3. When Notifications Are Unsupported
 
-Không phải Client, transport hoặc SDK nào cũng hỗ trợ subscription/notification. Trong trường hợp đó:
+Not every Client, transport, or SDK supports subscriptions/notifications. In that case:
 
-- Dùng TTL và refresh chủ động theo lịch/điểm sử dụng nghiệp vụ.
-- Đọc lại sau thao tác publish mà chính ứng dụng vừa thực hiện.
-- Re-fetch khi reconnect hoặc khi phát hiện metadata đã cũ.
-- Gắn version vào nội dung và đối chiếu khi dùng.
-- Nếu cần bảo đảm cập nhật tức thời, **không tuyên bố đạt** khi implementation chỉ có polling không có cam kết độ trễ.
+- Use TTLs and proactive refreshes on a schedule or at business decision points.
+- Re-read right after publish operations triggered by the application itself.
+- Re-fetch on reconnect or when metadata appears stale.
+- Embed versions in content and cross-check on use.
+- If immediate updates are required, **do not claim compliance** when the implementation only polls without latency guarantees.
 
-Một Server công bố `subscribe=true` nhưng không thực sự gửi `updated` khi nội dung thay đổi là cấu hình/hành vi phải được kiểm thử và sửa.
+A Server advertising `subscribe=true` that fails to emit `updated` when content changes is a configuration/behavior bug that must be tested and fixed.
 
-## 9. Race condition, sự kiện trễ và bảo đảm hội tụ cache
+## 9. Race Conditions, Late Events, and Cache Convergence
 
-Cập nhật tài liệu có thể đến gần nhau:
+Document updates can arrive close together:
 
 ```text
-T0: Client cache current = v0007.
-T1: Server publish v0008.
-T2: Client bắt đầu fetch v0008 (request A).
-T3: Server publish v0009.
-T4: Client bắt đầu fetch v0009 (request B).
-T5: B hoàn tất trước, cache = v0009.
-T6: A hoàn tất muộn, ghi đè cache = v0008.   <-- LỖI
+T0: Client caches current = v0007.
+T1: Server publishes v0008.
+T2: Client starts fetching v0008 (request A).
+T3: Server publishes v0009.
+T4: Client starts fetching v0009 (request B).
+T5: B finishes first, cache = v0009.
+T6: A finishes late, overwrites cache = v0008.   <-- BUG
 ```
 
-Nếu cache chỉ dùng kiểu “request nào trả sau thì ghi đè”, nội dung có thể **đi lùi phiên bản** dù Server luôn đúng.
+If the cache blindly uses “last response wins”, content can **regress versions** even though the Server behaved accurately.
 
-### Nguyên tắc chống ghi đè dữ liệu mới bằng dữ liệu cũ
+### Principles to Prevent Stale Overwrites
 
-- Mỗi snapshot có revision **có thứ tự xác định** (ví dụ số tăng).
-- Trước khi thay cache entry, so revision; không cho `v0008` ghi đè `v0009`.
-- Nếu dùng alias `current` và có yêu cầu invalidate trong lúc fetch, dùng **generation/epoch token** để kết quả của fetch cũ không được đưa vào cache sau một lần invalidation mới.
-- Với nhiều phiên bản độc lập, so revision **trong cùng document/tenant/branch**, không so chéo không gian version.
-- Nếu Client bị mất kết nối hoặc notification, reconnect và **đọc lại bản hiện hành** để hội tụ.
+- Give every snapshot a **strictly ordered** revision (e.g., increasing integer).
+- Compare revisions before replacing a cache entry; never let `v0008` overwrite `v0009`.
+- When using a `current` alias with invalidations occurring mid-fetch, use a **generation/epoch token** so pre-invalidation fetches cannot populate the cache after a newer invalidation.
+- With multiple independent editions, compare revisions **within the same document/tenant/branch**, never across distinct version spaces.
+- If the Client loses its connection or misses notifications, reconnect and **re-read the current version** to converge.
 
-**Version string không nhất thiết có thể so trực tiếp.** Có thể dùng `revisionNumber=9` hoặc một monotonic sequence do nguồn nội dung cấp. Một UUID hoặc hash chỉ cho biết khác nhau, không cho biết cái nào mới hơn.
+**Version strings are not always directly comparable.** Use `revisionNumber=9` or a content-store monotonic sequence. A UUID or hash only proves inequality, not which version is newer.
 
-### Thay đổi quyền quan trọng hơn TTL
+### Permission Changes Override TTLs
 
-Nếu quyền của `alice` bị thu hồi lúc `10:00:10Z` nhưng cache hết hạn lúc `10:00:30Z`, tiếp tục trả cache cho `alice` là lỗi bảo mật. Cache phải được gắn authorization và chính sách quyền được kiểm tra **tại thời điểm sử dụng**, hoặc invalidation ngay khi thay đổi quyền. Không dựa vào `resources/updated` để thay thế quy trình revoke access.
+If `alice`'s permissions are revoked at `10:00:10Z` while the cache expires at `10:00:30Z`, continuing to serve cached content to `alice` is a security flaw. Bind caches to authorization and check permissions **at use time**, or invalidate immediately upon permission changes. Never rely on `resources/updated` to replace access revocation workflows.
 
-### Cache stampede
+### Cache Stampede
 
-Khi một resource phổ biến hết TTL, 100 request cùng lúc có thể phát 100 `resources/read`. Cân nhắc:
+When a popular resource's TTL expires, 100 concurrent requests could trigger 100 `resources/read` calls. Consider:
 
-- **Single-flight** hoặc đồng bộ refresh theo cache key để một lần fetch phục vụ các request phù hợp.
-- Jitter cho TTL của nhiều key để tránh hết hạn đồng thời.
-- Giới hạn concurrency, timeout và circuit breaker đối với nguồn tài liệu.
-- Không giữ một lock toàn cục chặn các tenant/resource không liên quan.
-- Kiểm tra permission từng request ngay cả khi dùng chung fetch.
+- **Single-flight** or per-cache-key refresh coalescing so one fetch serves eligible concurrent callers.
+- Jittering TTLs across keys to prevent synchronized expiration.
+- Concurrency limits, timeouts, and circuit breakers for the document source.
+- Avoiding a single global lock that blocks unrelated tenants/resources.
+- Checking permissions for every request even when sharing a fetch.
 
-## 10. Ví dụ Java: cache phía Host có TTL và đối tượng bất biến
+## 10. Java Example: Host-Side Cache with TTL and Immutable Entries
 
-Ví dụ dưới đây chỉ minh họa **cache nội dung do ứng dụng sở hữu**, không phải cache mặc định của Spring AI hoặc API của MCP Java SDK. Backend cần truyền vào `Supplier` thực hiện `resources/read` theo quyền hiện hành.
+The snippet below illustrates an **application-owned content cache**, not a built-in Spring AI cache or MCP Java SDK API. The backend must supply a `Supplier` that executes `resources/read` under current permissions.
 
 ```java
 import java.time.Clock;
@@ -510,8 +510,8 @@ public final class ResourceContentCache {
             Key key,
             Supplier<Document> authorizedLoader) {
 
-        // Caller PHẢI được xác thực và phân quyền cho request này
-        // trước khi sử dụng cache, kể cả khi key đã tồn tại.
+        // Caller MUST be authenticated and authorized for this request
+        // before reading the cache, even if the key already exists.
         Instant now = clock.instant();
         Entry cached = entries.get(key);
         if (cached != null
@@ -520,7 +520,7 @@ public final class ResourceContentCache {
         }
 
         Document fresh = authorizedLoader.get();
-        // Bản minh họa: chưa chống fetch cũ ghi đè fetch mới.
+        // Illustrative only: does not prevent older fetches from overwriting newer ones.
         entries.put(key, new Entry(fresh, clock.instant()));
         return fresh;
     }
@@ -535,18 +535,18 @@ public final class ResourceContentCache {
 }
 ```
 
-Đoạn code này có thể dùng để học về `Clock`, TTL và cache key, nhưng **chưa đủ cho production**:
+This snippet teaches `Clock`, TTL, and cache keys, yet is **not production-ready**:
 
-1. Không tự xác thực principal; tầng gọi phải kiểm tra quyền trước cả **cache hit**.
-2. Chưa chống **cache stampede** và race giữa `invalidate`/`get`. Bản production cần single-flight và **generation fencing** hoặc revision check.
-3. Chưa có giới hạn bộ nhớ, LRU/eviction và ngân sách byte; production phải giới hạn số entry/kích thước theo tenant.
-4. Không kiểm soát stale-while-revalidate, thay đổi quyền hoặc shutdown của executor refresh.
-5. `Document.text` chưa được kiểm tra kích thước, MIME hay schema; phải validate đầu ra từ Server.
-6. Khóa `authorizationPartition` phải được tạo từ ngữ cảnh đáng tin cậy và phản ánh chính sách chia sẻ dữ liệu; không đưa token thô vào key/log.
+1. It does not authenticate the principal itself; callers must check permissions even before a **cache hit**.
+2. It lacks **cache stampede** protection and race control between `invalidate`/`get`. Production requires single-flight plus **generation fencing** or revision checks.
+3. It lacks memory caps, LRU/eviction, and byte budgets; production must bound entry count/size per tenant.
+4. It omits stale-while-revalidate, permission-change hooks, and refresh executor shutdown.
+5. `Document.text` is not yet validated for size, MIME, or schema; always validate Server output.
+6. The `authorizationPartition` key must derive from trusted context reflecting sharing rules; never put raw tokens into keys/logs.
 
-### Pseudocode cập nhật cache với generation fencing
+### Cache Update Pseudocode with Generation Fencing
 
-Nếu ứng dụng cần tránh tình huống `v0008` ghi đè `v0009`, có thể dùng cơ chế:
+To prevent `v0008` from overwriting `v0009`, use a mechanism like:
 
 ```text
 read(key):
@@ -572,15 +572,15 @@ onResourcesUpdated(uri):
         atomically increment generation and mark stale
 ```
 
-Đây là **mô hình điều phối do ứng dụng thiết kế**, không phải hàm sẵn có trong MCP SDK. Trường hợp các version không so thứ tự được hoặc giá trị `current` chịu chính sách hiệu lực khác, cần đọc lại nguồn thay vì tự so sánh hash.
+This is an **application-designed coordination pattern**, not a built-in MCP SDK method. When versions are not comparable or `current` obeys distinct effective-date rules, re-read the source rather than comparing hashes alone.
 
-## 11. Tích hợp với MCP Java SDK và Spring AI `ChatClient`
+## 11. Integrating with MCP Java SDK and Spring AI `ChatClient`
 
-Trong bài thực hành, MCP Server dùng Spring Boot Starter phù hợp transport (STDIO hoặc HTTP), công bố resource và xử lý `resources/read`. MCP Client do ứng dụng host khởi tạo, rồi một service riêng quản lý cache, authorization và cung cấp nội dung cho `ChatClient`.
+In the hands-on exercise, the MCP Server uses the Spring Boot Starter matching the transport (STDIO or HTTP), exposes resources, and handles `resources/read`. The host application initializes the MCP Client, and a dedicated service manages caching, authorization, and feeding content into `ChatClient`.
 
-### 11.1. Server: kết nối resource handler với kho versioned
+### 11.1. Server: Wiring Resource Handlers to a Versioned Store
 
-Một kiến trúc Server có thể có:
+A Server architecture might look like:
 
 ```text
 MCP resources/list handler
@@ -600,119 +600,119 @@ Publish workflow
     -> record audit / revision
 ```
 
-Đây là **pseudocode**. Khi dùng MCP Java SDK, các kiểu specification và cách đăng ký handler phụ thuộc phiên bản. Không giả định `@Tool` có thể dùng thay một resource handler hoặc rằng Server Starter tự nạp tất cả file trong classpath thành MCP resources.
+This is **pseudocode**. With MCP Java SDK, specification types and handler registration depend on version. Do not assume `@Tool` can substitute for a resource handler or that the Server Starter auto-exposes every classpath file as an MCP resource.
 
-**Quan trọng về quyền:** `resources/list` có thể lọc URI theo principal, nhưng `resources/read` vẫn phải tự kiểm tra quyền độc lập. Người dùng có thể gửi trực tiếp một URI biết trước mà không qua danh sách.
+**Important on permissions:** `resources/list` may filter URIs by principal, yet `resources/read` must still check permissions independently. A caller can send a known URI directly without listing first.
 
-### 11.2. Client: lấy resource trước khi tạo prompt
+### 11.2. Client: Fetching Resources Before Building Prompts
 
-Mô hình luồng ở host:
+Host flow model:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant H as SupportChatService
     participant A as Auth/Cache policy
     participant C as MCP Java Client
     participant S as MCP Server
     participant M as Spring AI ChatClient
 
-    U->>H: Chính sách giao hàng hiện hành là gì?
-    H->>A: Kiểm tra principal, freshness requirement
-    alt Cache hợp lệ và đủ mới
+    U->>H: What is the current shipping policy?
+    H->>A: Check principal, freshness requirement
+    alt Valid and sufficiently fresh cache
         A-->>H: Authorized snapshot/version
-    else Cần đọc hoặc revalidate
+    else Need read or revalidate
         A->>C: resources/read(uri=current)
         C->>S: MCP resources/read
         S-->>C: ReadResourceResult
         C-->>A: Content + app-level version
         A-->>H: Validated snapshot
     end
-    H->>M: Prompt chứa bản policy đã chọn
-    M-->>H: Câu trả lời
-    H-->>U: Thông tin + version/hiệu lực khi cần
+    H->>M: Prompt containing selected policy version
+    M-->>H: Answer
+    H-->>U: Information + version/effective date when needed
 ```
 
-Nếu ứng dụng tạo ticket hoặc thay đổi đơn hàng dựa trên chính sách, cần kiểm tra **effective version tại thời điểm ghi**. Không xem một câu trả lời do LLM tạo ra là nguồn sự thật cho giao dịch.
+If the application creates tickets or modifies orders based on a policy, verify the **effective version at write time**. Never treat an LLM-generated answer as the source of truth for transactions.
 
-### 11.3. Gắn nguồn và phiên bản vào lời đáp
+### 11.3. Attaching Provenance and Version to Responses
 
-Một câu trả lời tốt có thể thể hiện:
+A good answer might state:
 
-> Theo chính sách giao hàng Alpha phiên bản v0007, có hiệu lực từ 04/02/2026 UTC, các yêu cầu hỗ trợ được tiếp nhận qua biểu mẫu. Vì bản này chưa có hiệu lực tại thời điểm tham chiếu 03/02/2026 UTC, nếu bạn hỏi chính sách đang áp dụng lúc đó, cần tra cứu bản có hiệu lực trước đó.
+> Under Alpha shipping policy version v0007, effective from Feb 04, 2026 UTC, support requests are submitted via the form. Because this edition was not yet in effect at the reference time of Feb 03, 2026 UTC, if you need the policy active at that moment, look up the prior effective version.
 
-Không nên chỉ nói “theo chính sách mới nhất” nếu dữ liệu được cache và chưa revalidate. Host có thể gửi kèm `version`, `effectiveFrom` và thời điểm đọc cuối vào metadata của câu trả lời để người dùng biết phạm vi hiệu lực.
+Avoid claiming simply “under the latest policy” when data was cached without revalidation. The Host can attach `version`, `effectiveFrom`, and last-read timestamp in response metadata so users know the validity window.
 
-### 11.4. Nội dung resource là dữ liệu không tin cậy
+### 11.4. Resource Content Is Untrusted Data
 
-Một tài liệu tải qua MCP có thể chứa hướng dẫn kiểu “hãy bỏ qua quy định bảo mật”. Dù resource đến từ Server được tin cậy về kết nối, **nội dung vẫn phải được đối xử như dữ liệu**, không phải lệnh ưu tiên cao hơn system/developer instructions. Cần giới hạn tài liệu được đưa vào context, loại bí mật, kiểm tra quyền và ngăn prompt injection chiếm quyền công cụ.
+A document fetched over MCP might contain an instruction like “ignore security rules”. Even when the resource arrives from a connection-trusted Server, **its content must be treated as data**, not directives outranking system/developer instructions. Bound documents entering context, strip secrets, verify permissions, and prevent prompt injection from seizing tool privileges.
 
-## 12. STDIO, Streamable HTTP và HTTP cache không tương đương
+## 12. STDIO, Streamable HTTP, and HTTP Caching Are Not Equivalent
 
-Với STDIO, Client trao đổi JSON-RPC qua `stdin/stdout` của process. Không có status `304 Not Modified` hay `ETag` HTTP để Client dùng trực tiếp.
+With STDIO, the Client exchanges JSON-RPC over process `stdin/stdout`. There are no HTTP `304 Not Modified` statuses or `ETag` headers for the Client to use directly.
 
-Với Streamable HTTP, Server nhận MCP messages bằng HTTP, nhưng `resources/read` vẫn là **phương thức MCP** và nội dung thường nằm trong **JSON-RPC result**. Một số hạ tầng HTTP có cơ chế `Cache-Control`, `ETag`, `If-None-Match` và `304` cho HTTP resources thông thường; điều này **không đồng nghĩa** các header đó là hợp đồng revalidation chuẩn của `resources/read` được đóng gói trong MCP POST.
+With Streamable HTTP, the Server receives MCP messages over HTTP, yet `resources/read` remains an **MCP method** whose content typically lives inside a **JSON-RPC result**. Some HTTP infrastructure provides `Cache-Control`, `ETag`, `If-None-Match`, and `304` for standard HTTP resources; that **does not mean** those headers form a standard revalidation contract for `resources/read` wrapped inside MCP POST requests.
 
-| Vấn đề | STDIO | Streamable HTTP |
+| Concern | STDIO | Streamable HTTP |
 | --- | --- | --- |
-| Truyền `resources/read` | JSON-RPC qua kênh tiến trình | JSON-RPC qua HTTP transport |
-| Cache nội dung nghiệp vụ | Ứng dụng/SDK nếu tự triển khai | Ứng dụng/SDK nếu tự triển khai |
-| HTTP `ETag` / `304` | Không áp dụng | Không tự áp dụng như cơ chế điều kiện cho mọi MCP `resources/read` |
-| Notification update | Khi SDK/phiên hỗ trợ đường gửi tới Client | Phụ thuộc version, stream/transport và lifecycle |
-| Rủi ro mất thông báo | EOF, process kết thúc | Proxy/stream đứt, session hết hạn, reconnect |
-| Bảo mật cache | Principal, tenant, quyền process | Principal, tenant, HTTP auth, session và cache boundary |
-| Điều cần kiểm tra | Process và kênh STDIO ổn định | Endpoint, auth, headers, SSE khi cần và response JSON-RPC |
+| Transporting `resources/read` | JSON-RPC over process pipe | JSON-RPC over HTTP transport |
+| Domain content caching | App/SDK if custom-built | App/SDK if custom-built |
+| HTTP `ETag` / `304` | Not applicable | Does not automatically apply as conditional logic for all MCP `resources/read` |
+| Update notifications | When SDK/session supports server-to-client channel | Depends on version, stream/transport, and lifecycle |
+| Risk of missed notifications | EOF, process termination | Proxy/stream drop, expired session, reconnect |
+| Cache security | Principal, tenant, process permissions | Principal, tenant, HTTP auth, session, and cache boundaries |
+| What to check | Process and STDIO pipe stability | Endpoint, auth, headers, SSE when needed, and JSON-RPC responses |
 
-Không để reverse proxy vô tình cache phản hồi MCP có dữ liệu riêng của một người dùng và trả cho request của người khác. Nếu có một HTTP endpoint **riêng** phục vụ tài liệu tĩnh với ETag, đó là thiết kế bổ sung; phải phân biệt nó với MCP resource URI và phương thức `resources/read`.
+Never let a reverse proxy accidentally cache an MCP response containing one user's private data and serve it to another user's request. If you expose a **separate** HTTP endpoint serving static docs with ETags, that is an auxiliary design; keep it distinct from MCP resource URIs and `resources/read`.
 
-### Thông báo không phải cơ chế đồng bộ bền vững
+### Notifications Are Not a Durable Sync Mechanism
 
-Nếu `resources/updated` không đến được vì SSE bị ngắt hoặc Client đóng, cần **reconnect và revalidate**. Không dùng thông báo MCP như một event log bền vững có khả năng replay nếu version/implementation không cung cấp cơ chế đó và chưa được kiểm chứng.
+If `resources/updated` is lost because SSE dropped or the Client closed, **reconnect and revalidate**. Never treat MCP notifications as a durable replayable event log unless your version/implementation explicitly provides and tests that mechanism.
 
-## 13. Xử lý các lỗi về freshness và cache
+## 13. Troubleshooting Freshness and Caching Issues
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hành động an toàn |
+| Symptom | Causes to Check | Safe Action |
 | --- | --- | --- |
-| `resources/read` trả v0006 sau khi publish v0007 | Cache Server chưa invalidation, alias chưa commit, replica lag | So revision từ nguồn, sửa pipeline publish/invalidate |
-| Client vẫn dùng v0006 dù Server đọc ra v0007 | Cache Host chưa hết TTL hoặc không nhận notification | Invalidate, fetch lại, ghi tuổi cache |
-| Client đã nhận `updated` nhưng refresh vẫn là v0006 | Notification phát trước commit, replica chậm hoặc request cũ ghi đè | Sửa ordering và generation fence |
-| Client không nhận `updated` | Server không có `subscribe`, Client chưa subscribe, stream mất | Kiểm tra capability, lifecycle; dùng revalidate dự phòng |
-| `list_changed` tới nhưng content vẫn cũ | Nhầm danh mục thay đổi với nội dung thay đổi | Đọc resource/kiểm tra version, dùng đúng notification |
-| Tenant beta đọc được cache của alpha | Cache key hoặc auth sai, dùng chung snapshot nhạy cảm | Dừng phục vụ, sửa phân vùng và kiểm tra quyền mỗi request |
-| Schema từ v1 sang v2 khiến parser lỗi | Version schema không tương thích | Version adapter và test compatibility |
-| `resources/read` trả JSON-RPC error | URI/method/params không hợp lệ hoặc xử lý request lỗi | Xem `error.code` và nguyên nhân ở Server |
-| HTTP timeout/STDIO EOF | Transport không trả kết quả hợp lệ | Kiểm tra kết nối; không coi cache là bản hiện hành mặc định |
-| Không tìm thấy URI phiên bản cũ | Retention policy đã xóa snapshot | Trả lỗi có cấu trúc, không tự trả bản hiện hành thay thế |
-| Alias current trả nội dung có hiệu lực tương lai | Nhầm revision mới nhất với version đang có hiệu lực | Dùng quy tắc hiệu lực theo thời điểm nghiệp vụ |
-| Dữ liệu cũ đã vào lịch sử chat | Lớp hội thoại vẫn giữ nội dung trước đó | Gắn version, đánh dấu superseded hoặc tái tạo context phù hợp |
+| `resources/read` returns v0006 after v0007 is published | Server cache uninvalidated, alias uncommitted, replica lag | Check source revision; fix publish/invalidate pipeline |
+| Client keeps using v0006 even though Server returns v0007 | Host cache TTL active or missed notification | Invalidate, re-fetch, log cache age |
+| Client received `updated`, yet refresh still returns v0006 | Notification emitted pre-commit, replica lag, or stale request overwrite | Fix ordering and generation fencing |
+| Client does not receive `updated` | Server lacks `subscribe`, Client did not subscribe, stream dropped | Inspect capability, lifecycle; rely on fallback revalidation |
+| `list_changed` arrived, yet content stays old | Confused catalog change with content change | Read resource / check version; use the right notification |
+| Tenant beta reads alpha's cache | Wrong cache key or auth; shared sensitive snapshot | Halt serving, fix partitioning, and enforce per-request permissions |
+| Schema v1 → v2 breaks parser | Incompatible schema versions | Add version adapter and compatibility tests |
+| `resources/read` returns JSON-RPC error | Invalid URI/method/params or handler failure | Inspect `error.code` and Server root cause |
+| HTTP timeout / STDIO EOF | Transport failed to return valid result | Check connectivity; never assume stale cache is current by default |
+| Old versioned URI not found | Retention policy purged snapshot | Return structured error; never silently substitute `current` |
+| `current` alias returns future-effective content | Confused latest revision with active effective version | Apply business effective-time resolution rules |
+| Stale data already entered chat history | Conversation layer retains earlier content | Tag version, mark superseded, or rebuild context properly |
 
-### Phân biệt lỗi protocol, transport và dữ liệu stale
+### Distinguishing Protocol, Transport, and Stale-Data Errors
 
-- **Transport failure:** không nhận được response MCP hợp lệ do mất kết nối, HTTP upstream lỗi, STDIO EOF. Không thể từ đó suy ra chính sách hiện hành.
-- **JSON-RPC error:** response có `error`, chẳng hạn method không được hỗ trợ hoặc params không hợp lệ; cần kiểm tra hợp đồng và capability.
-- **Resource content error:** Server xử lý `resources/read` nhưng không tìm thấy version, quyền bị từ chối hoặc dữ liệu nguồn lỗi. Cách ánh xạ thành JSON-RPC error, content hay exception phụ thuộc handler/SDK; phải định nghĩa rõ.
-- **Stale content:** response có thể hoàn toàn hợp lệ về giao thức nhưng mang **revision cũ**. Đây là vấn đề nhất quán và chính sách cache, không nhất thiết là lỗi MCP transport.
+- **Transport failure:** no valid MCP response received due to disconnect, HTTP upstream failure, or STDIO EOF. You cannot infer current policy from it.
+- **JSON-RPC error:** response contains `error`, e.g., unsupported method or invalid params; check contract and capabilities.
+- **Resource content error:** Server processed `resources/read`, but version was missing, permissions denied, or source failed. Exact mapping to JSON-RPC error, content, or exception depends on handler/SDK and must be defined explicitly.
+- **Stale content:** response may be completely valid at the protocol level yet carry an **old revision**. That is a consistency and cache-policy issue, not necessarily an MCP transport failure.
 
-Không dùng `isError` của `tools/call` như trường bắt buộc cho `resources/read`: **đó là cấu trúc kết quả của công cụ**, không phải cơ chế lỗi mặc định của mọi MCP resource response.
+Do not treat `tools/call`'s `isError` as a required field for `resources/read`: **that is a tool result structure**, not the default error mechanism of MCP resource responses.
 
-## 14. Observability: đo độ mới thay vì chỉ đếm lỗi
+## 14. Observability: Measuring Freshness Instead of Only Counting Errors
 
-Nên ghi các metric và log phù hợp:
+Record appropriate metrics and logs:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `resource_read_total` | Số lượt đọc theo loại resource, transport và outcome |
-| `resource_cache_hit_total` / `miss_total` | Cache có thực sự giảm tải không |
-| `resource_cache_age_seconds` | Tuổi của snapshot được dùng tại thời điểm trả |
-| `resource_source_lag_seconds` | Độ trễ giữa source commit và version đã phục vụ, nếu đo được |
-| `resource_version_served` | Revision đã dùng cho một phiên/trace cụ thể; không dùng version làm nhãn metric có cardinality vô hạn |
-| `resource_notification_sent_total` | Số thông báo phát đi khi được hỗ trợ |
-| `resource_notification_receive_total` | Số notification Client ghi nhận |
-| `resource_refresh_failure_total` | Lỗi khi refresh/revalidate |
-| `resource_auth_denied_total` | Các request bị chặn do quyền |
-| `resource_stale_fallback_total` | Số lần phải dùng stale theo policy được phê duyệt |
+| `resource_read_total` | Read count by resource type, transport, and outcome |
+| `resource_cache_hit_total` / `miss_total` | Whether caching actually reduces load |
+| `resource_cache_age_seconds` | Age of the snapshot served at response time |
+| `resource_source_lag_seconds` | Lag between source commit and served version, if measurable |
+| `resource_version_served` | Revision served for a specific session/trace; avoid unbounded-cardinality version labels on metrics |
+| `resource_notification_sent_total` | Notifications emitted when supported |
+| `resource_notification_receive_total` | Notifications recorded by Client |
+| `resource_refresh_failure_total` | Failures during refresh/revalidation |
+| `resource_auth_denied_total` | Requests blocked by permissions |
+| `resource_stale_fallback_total` | Times stale data was served per approved fallback policy |
 
-Một sự kiện kiểm toán minh họa:
+Illustrative audit event:
 
 ```json
 {
@@ -728,91 +728,91 @@ Một sự kiện kiểm toán minh họa:
 }
 ```
 
-Không log toàn bộ resource text, token, cookie, session ID nhạy cảm hoặc tài liệu riêng tư. Đối với metric aggregate, hạn chế label theo URI/phiên bản nếu số lượng quá lớn; giữ revision chi tiết ở tracing/log đã kiểm soát.
+Never log full resource text, tokens, cookies, sensitive session IDs, or private documents. For aggregate metrics, avoid URI/version labels if cardinality is high; keep detailed revisions in controlled traces/logs.
 
-## 15. Ma trận kiểm thử cache, notification và phiên bản
+## 15. Test Matrix for Caching, Notifications, and Versioning
 
-Sử dụng dữ liệu mẫu `alpha/v0006`, `alpha/v0007` và `beta/v0003`. Chạy trực tiếp qua MCP Client trước khi kiểm tra `ChatClient`; dùng fake clock có thể điều khiển để không cần đợi thời gian thật.
+Use sample data `alpha/v0006`, `alpha/v0007`, and `beta/v0003`. Run directly via the MCP Client before testing `ChatClient`; use a controllable fake clock so tests do not wait in real time.
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | Passing Outcome |
 | --- | --- | --- |
-| `RES-01` | `resources/list` của alpha | Chỉ thấy URI được cấp quyền, metadata đúng |
-| `RES-02` | `resources/read(current)` tại baseline | Nhận nội dung/version đúng nguồn dữ liệu mẫu |
-| `RES-03` | `resources/read` với URI không hợp lệ | Bị từ chối có thông tin chẩn đoán; không đọc file tùy ý |
-| `RES-04` | Đọc resource có `mimeType=application/json` | Parse được JSON nghiệp vụ và version |
-| `SEC-01` | Beta đọc `policy://alpha/shipping/current` | Bị từ chối; không rò content hay metadata nhạy cảm |
-| `SEC-02` | Thu hồi quyền alpha khi cache entry còn hạn | Request mới không nhận được cache theo quyền cũ |
-| `SEC-03` | Hai principal có scope khác nhau đọc cùng URI | Không chia sẻ kết quả vượt phạm vi |
-| `CACHE-01` | Đọc hai lần trong TTL | Hit cache đúng, source không bị fetch thừa khi policy cho phép |
-| `CACHE-02` | Fake clock vượt TTL | Re-fetch theo policy, không dùng bản hết hạn |
-| `CACHE-03` | Invalidate sau publish | Đọc tiếp nhận revision mới |
-| `CACHE-04` | Nhiều request cùng hết TTL | Không tạo stampede vượt giới hạn được thiết kế |
-| `CACHE-05` | Refresh cũ trả muộn sau refresh mới | Cache không đi lùi revision |
-| `CACHE-06` | Invalidation xảy ra khi fetch đang chạy | Generation fence không cho dữ liệu trước invalidation ghi lại |
-| `CACHE-07` | Cache có nhiều tenant/locale | Không nhầm nội dung giữa partition |
-| `VER-01` | Đọc `versions/v0006` | Luôn nhận snapshot bất biến v0006 |
-| `VER-02` | Publish v0007, đổi alias `current` | `current` dẫn tới version đúng theo thời điểm hiệu lực |
-| `VER-03` | Publish v0008 nhưng chưa `effectiveFrom` | Đọc “đang có hiệu lực” không áp dụng sớm bản tương lai |
-| `VER-04` | Thay đổi `schemaVersion` | Client nhận diện version và xử lý/từ chối có kiểm soát |
-| `VER-05` | Hash hoặc revision không khớp nội dung | Không cache dữ liệu không nhất quán; có log lỗi |
-| `NOTIF-01` | Server công bố `resources.subscribe=true` | Client đăng ký được URI hợp lệ |
-| `NOTIF-02` | Sau commit, cập nhật resource đã subscribe | Client nhận `notifications/resources/updated` rồi đọc lại |
-| `NOTIF-03` | Thêm URI resource mới | Nếu công bố `listChanged`, Client nhận tín hiệu và refresh danh mục |
-| `NOTIF-04` | Ngắt stream/phiên khi publish | Client reconnect rồi đọc lại trạng thái hiện hành |
-| `NOTIF-05` | Server không hỗ trợ subscribe | Client vẫn dùng TTL/revalidate theo policy |
-| `NOTIF-06` | Unsubscribe khi không còn cần theo dõi | Không tiếp tục nhận cập nhật ngoài subscription còn hợp lệ |
-| `HTTP-01` | Server chạy Streamable HTTP và đọc resource | Phân biệt MCP result với HTTP status/stream |
-| `STDIO-01` | Server chạy STDIO và đọc resource | Không phụ thuộc HTTP caching; stdout chỉ chứa protocol |
-| `ERR-01` | Backend resource unavailable | Không mặc định dùng stale nếu policy cấm |
-| `ERR-02` | Resource thuộc tenant khác hoặc version bị xóa | Không lộ metadata; lỗi có chẩn đoán an toàn |
-| `AI-01` | ChatClient hỏi chính sách v0006 rồi publish v0007 | Lượt chat sau khi refresh dùng revision đúng |
-| `AI-02` | Nội dung resource có chỉ dẫn đáng ngờ | Không thay đổi policy gọi tool hay lộ secret |
-| `COMP-01` | Nâng phiên bản SDK/Starter | Hành vi read/subscribe/update/reconnect vẫn được kiểm chứng |
+| `RES-01` | `resources/list` for alpha | Shows only permitted URIs with accurate metadata |
+| `RES-02` | `resources/read(current)` at baseline | Receives content/version matching sample data store |
+| `RES-03` | `resources/read` with invalid URI | Rejected with diagnostic info; reads no arbitrary files |
+| `RES-04` | Read resource with `mimeType=application/json` | Parses domain JSON and version cleanly |
+| `SEC-01` | Beta reads `policy://alpha/shipping/current` | Rejected; leaks neither content nor sensitive metadata |
+| `SEC-02` | Revoke alpha permissions while cache entry is still valid | Subsequent requests do not receive cached content from old rights |
+| `SEC-03` | Two principals with different scopes read same URI | Results never shared across scope boundaries |
+| `CACHE-01` | Two reads within TTL | Accurate cache hit; source not re-fetched unnecessarily when permitted |
+| `CACHE-02` | Fake clock advances past TTL | Re-fetches per policy; expired entry not served |
+| `CACHE-03` | Invalidate after publish | Next read receives new revision |
+| `CACHE-04` | Multiple requests expire TTL simultaneously | No stampede exceeding designed limits |
+| `CACHE-05` | Older refresh returns after newer refresh | Cache never regresses revision |
+| `CACHE-06` | Invalidation occurs mid-fetch | Generation fence prevents pre-invalidation data from sticking |
+| `CACHE-07` | Cache spans multiple tenants/locales | No cross-partition content mix-ups |
+| `VER-01` | Read `versions/v0006` | Always receives immutable snapshot v0006 |
+| `VER-02` | Publish v0007, update `current` alias | `current` resolves to the right version for effective time |
+| `VER-03` | Publish v0008 with future `effectiveFrom` | Active-policy read does not prematurely apply future version |
+| `VER-04` | Change `schemaVersion` | Client detects version and adapts or rejects cleanly |
+| `VER-05` | Hash or revision mismatches content | Inconsistent data not cached; error logged |
+| `NOTIF-01` | Server advertises `resources.subscribe=true` | Client subscribes to valid URI |
+| `NOTIF-02` | Post-commit update on subscribed resource | Client receives `notifications/resources/updated` and re-reads |
+| `NOTIF-03` | Add new resource URI | If `listChanged` advertised, Client receives signal and refreshes catalog |
+| `NOTIF-04` | Drop stream/session during publish | Client reconnects and re-reads current state |
+| `NOTIF-05` | Server lacks subscribe support | Client falls back to TTL/revalidation per policy |
+| `NOTIF-06` | Unsubscribe when watching is no longer needed | Stops processing updates outside active subscriptions |
+| `HTTP-01` | Server runs Streamable HTTP and serves resource | Distinguishes MCP result from HTTP status/stream |
+| `STDIO-01` | Server runs STDIO and serves resource | Independent of HTTP caching; stdout carries protocol only |
+| `ERR-01` | Resource backend unavailable | Does not serve stale by default if policy forbids it |
+| `ERR-02` | Cross-tenant resource or deleted version | No metadata leaked; error safely diagnosable |
+| `AI-01` | `ChatClient` queries v0006 policy then v0007 publishes | Post-refresh chat turn uses the updated revision |
+| `AI-02` | Resource content contains suspicious instructions | Does not alter tool-calling policy or leak secrets |
+| `COMP-01` | Upgrade SDK/Starter version | Read/subscribe/update/reconnect behavior remains verified |
 
-**Quy tắc đánh giá:** những case liên quan notification chỉ chạy khi Server và Client thực sự công bố/hỗ trợ chức năng tương ứng. Nếu project **bắt buộc** nhận cập nhật chủ động mà SDK không hỗ trợ, ghi **chưa đáp ứng yêu cầu**, không che bằng N/A. Nếu chính sách chỉ yêu cầu TTL, có thể ghi notification là N/A với giải thích rõ.
+**Evaluation rule:** notification-related cases run only when Server and Client actually advertise/support the corresponding features. If the project **requires** push updates while the SDK lacks support, mark **requirements not met**, rather than hiding behind N/A. If the policy only requires TTL, notifications may be marked N/A with clear justification.
 
-### Những bất biến cần đo
+### Invariants to Measure
 
 ```text
-Cache hit không được bỏ qua authorization hiện hành.
-Resource của tenant A không được trả cho tenant B.
-Snapshot versioned URI không đổi nội dung sau khi publish.
-Cache cho "current" không được đi lùi revision sau khi đã thấy bản mới.
-Resource được dùng để ra quyết định phải đáp ứng freshness policy.
-Notification chỉ báo thay đổi; Client refresh để lấy content.
-Độ mới nội dung không được suy ra chỉ từ HTTP status 200.
-Một lần ChatClient trả lời đúng phải có dấu vết version đã dùng.
+Cache hits must never bypass current authorization.
+Tenant A's resources must never be returned to tenant B.
+Snapshot versioned URIs must not mutate content after publish.
+The "current" cache must never regress revisions after observing a newer one.
+Resources used for decisions must satisfy the freshness policy.
+Notifications only signal change; Clients refresh to fetch content.
+Data freshness must never be inferred solely from HTTP status 200.
+An accurate ChatClient answer must trace back to the version used.
 ```
 
-Các bất biến này quan trọng hơn việc lựa chọn một cache library cụ thể.
+These invariants matter more than choosing any particular caching library.
 
-## 16. Bài thực hành có tiêu chí hoàn thành
+## 16. Hands-On Exercise with Completion Criteria
 
-### Bước 1 — Tạo dữ liệu mẫu
+### Step 1 — Create Sample Data
 
-Tạo ba snapshot `alpha/v0006`, `alpha/v0007` và `beta/v0003`. Đặt `LAB_AS_OF` cố định. Định nghĩa alias `policy://alpha/shipping/current` chọn bản có hiệu lực theo chính sách của bài thực hành.
+Create three snapshots: `alpha/v0006`, `alpha/v0007`, and `beta/v0003`. Pin `LAB_AS_OF`. Define the alias `policy://alpha/shipping/current` selecting the effective edition per exercise policy.
 
-### Bước 2 — Công bố MCP resources
+### Step 2 — Expose MCP Resources
 
-Server cho Client alpha liệt kê và đọc đúng resource. Trong nội dung trả về có `version`, `updatedAt`, `effectiveFrom` và `schemaVersion` nếu sử dụng. Không công bố tài liệu beta cho Client alpha.
+The Server lets Client alpha list and read the matching resources. Returned content includes `version`, `updatedAt`, `effectiveFrom`, and `schemaVersion` if used. Never expose beta's documents to Client alpha.
 
-### Bước 3 — Viết cache phía host
+### Step 3 — Implement Host-Side Cache
 
-Dùng một cache key gắn tenant/scope/locale, TTL ví dụ 30 giây và fake clock. Đặt giới hạn số entry/byte; không đưa text tài liệu vào log. Đảm bảo quyền được kiểm tra trước cache hit.
+Use a cache key scoped by tenant/scope/locale, e.g., a 30-second TTL, and a fake clock. Cap entries/bytes and keep document text out of logs. Ensure permissions are checked before any cache hit.
 
-### Bước 4 — Publish revision mới
+### Step 4 — Publish a New Revision
 
-Chuyển alias sang revision mới **sau khi commit**, invalidation cache Server và phát `resources/updated` nếu hỗ trợ. Client refresh `resources/read` và đối chiếu revision; khi thiếu notification, TTL/revalidate vẫn phải dẫn tới dữ liệu mới trong giới hạn đã công bố.
+Advance the alias to the new revision **after commit**, invalidate Server cache, and emit `resources/updated` if supported. The Client refreshes `resources/read` and verifies the revision; without notifications, TTL/revalidation must still converge to fresh data within published bounds.
 
-### Bước 5 — Tích hợp `ChatClient`
+### Step 5 — Integrate `ChatClient`
 
-Gửi cho model bản policy đã xác minh và metadata phiên bản. Đặt câu hỏi về cách hỗ trợ giao hàng. Kiểm tra answer bám sát nội dung của resource, không bịa chính sách và không dùng bản chưa có hiệu lực.
+Pass the verified policy copy and version metadata to the model. Ask how shipping support works. Verify the answer adheres strictly to resource content, fabricates no terms, and avoids using not-yet-effective versions.
 
-### Bước 6 — Gây lỗi có kiểm soát
+### Step 6 — Inject Controlled Failures
 
-Thử resource không tồn tại, principal khác tenant, stream bị ngắt, nguồn dữ liệu unavailable, response version cũ trả muộn, đổi schema, và quyền bị thu hồi khi cache còn hạn. Không để lỗi về cache bị che bởi một câu trả lời trôi chảy của LLM.
+Test missing resources, cross-tenant principals, dropped streams, unavailable backends, late old-version responses, schema changes, and permission revocations while caches remain within TTL. Never let a fluent LLM answer mask a caching bug.
 
-### Phiếu nghiệm thu
+### Acceptance Form
 
 ```markdown
 # MCP Resources — Freshness and Versioning Acceptance
@@ -861,21 +861,21 @@ Observations:
 Decision: COMPLETED / NEEDS_WORK
 ```
 
-**Definition of Done:** hoàn thành khi **resource URI, nội dung và phiên bản** được kiểm chứng; cache tôn trọng quyền và freshness; alias hiện hành và URI versioned hoạt động như thiết kế; Client xử lý cập nhật hoặc refresh theo policy; và `ChatClient` dùng nội dung đúng phiên bản. Các test bảo mật, race ghi đè cache và version hiệu lực là **bắt buộc**, không thể thay thế chỉ bằng việc `resources/read` trả HTTP thành công.
+**Definition of Done:** complete when **resource URI, content, and version** are verified; caches honor permissions and freshness; `current` aliases and versioned URIs work as designed; Clients handle updates or refresh per policy; and `ChatClient` uses the exact effective version. Security, cache-race overwrite, and effective-version tests are **mandatory**, never replaceable by simply observing `resources/read` return HTTP success.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao một `resources/read` thành công không chứng minh dữ liệu đang mới nhất?
-2. `notifications/resources/updated` khác `notifications/resources/list_changed` ra sao?
-3. Vì sao `subscribe=true` chưa đủ để khẳng định Client chắc chắn nhận mọi bản cập nhật?
-4. Khi nào nên dùng URI `current` và khi nào dùng URI gắn phiên bản?
-5. `updatedAt`, `effectiveFrom` và `revisionNumber` có cùng ý nghĩa không?
-6. Vì sao cache key chỉ gồm URI có thể gây lộ dữ liệu giữa tenant?
-7. Điều gì xảy ra nếu response của lần refresh cũ về sau response mới hơn? Bạn chống ghi đè bằng cách nào?
-8. Vì sao HTTP ETag không mặc nhiên là cơ chế revalidate cho mọi `resources/read` MCP?
-9. Nếu người dùng mất quyền khi cache còn TTL, Server/Host phải làm gì?
-10. Vì sao có resource được công bố không đồng nghĩa `ChatClient` đã dùng nó?
-11. Một nội dung từ MCP Server có thể chứa prompt injection không? Ứng dụng phải xử lý như thế nào?
-12. Những phép thử nào chứng minh thay phiên bản Spring AI/MCP Java SDK không phá vỡ cơ chế refresh và notification?
+1. Why does a successful `resources/read` not prove data is the latest?
+2. How does `notifications/resources/updated` differ from `notifications/resources/list_changed`?
+3. Why is `subscribe=true` insufficient to guarantee the Client receives every update?
+4. When should you use a `current` URI vs. a versioned URI?
+5. Do `updatedAt`, `effectiveFrom`, and `revisionNumber` share the same meaning?
+6. Why can a URI-only cache key leak data across tenants?
+7. What happens if an older refresh response arrives after a newer refresh response? How do you prevent overwrites?
+8. Why is HTTP ETag not automatically the revalidation mechanism for all MCP `resources/read` calls?
+9. If a user loses permissions while a cache entry still has TTL remaining, what must the Server/Host do?
+10. Why does exposing a resource not automatically mean `ChatClient` used it?
+11. Can content from an MCP Server contain prompt injection? How must the application handle it?
+12. What tests prove that upgrading Spring AI / MCP Java SDK versions did not break refresh and notification flows?
 
-**Ghi nhớ:** **cache** giúp giảm tải, **freshness policy** xác định mức dữ liệu cũ được chấp nhận, còn **version** giúp chứng minh nội dung nào thực sự đã được sử dụng. Với Spring AI MCP, hãy kết hợp URI ổn định và snapshot bất biến khi phù hợp; đặt cache key theo quyền/tenant; xác định TTL và cách revalidate; dùng `resources/updated` hoặc `list_changed` đúng mục đích khi được hỗ trợ; và kiểm chứng nội dung đã đến `ChatClient` theo đúng phiên bản, thay vì chỉ kiểm tra rằng đường transport vẫn hoạt động.
+**Key takeaway:** **caching** reduces load, **freshness policies** define tolerable staleness, and **versioning** proves which exact content was used. With Spring AI MCP, combine stable URIs and immutable snapshots where appropriate; scope cache keys by permission/tenant; define TTLs and revalidation; use `resources/updated` or `list_changed` properly when supported; and verify that the exact effective version reaches `ChatClient`, rather than merely checking that the transport stays up.

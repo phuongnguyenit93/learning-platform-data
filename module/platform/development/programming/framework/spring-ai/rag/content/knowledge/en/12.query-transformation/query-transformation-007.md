@@ -1,25 +1,25 @@
-# Dùng ChatClient riêng cho biến đổi để tránh gọi RAG đệ quy
+# Using a Dedicated ChatClient for Transformation to Avoid Recursive RAG Calls
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), `RetrievalAugmentationAdvisor` có thể gọi `QueryTransformer` để làm rõ hoặc viết lại câu hỏi trước khi tìm tài liệu. Một số transformer dựng sẵn của Spring AI sử dụng `ChatClient` nội bộ để gọi chat model. Nếu `ChatClient` nội bộ đó lại được cấu hình cùng advisor RAG đang gọi transformer, luồng xử lý có thể quay về chính bước biến đổi query và lặp vô hạn.
+In a Retrieval-Augmented Generation (RAG) application, `RetrievalAugmentationAdvisor` can invoke a `QueryTransformer` to clarify or rewrite a question before searching for documents. Some built-in Spring AI transformers use an internal `ChatClient` to call a chat model. If that internal `ChatClient` is also configured with the same RAG advisor invoking the transformer, execution flow can loop back into the query transformation step and recurse infinitely.
 
-Để tránh vòng lặp, hãy tạo một `ChatClient` hoặc `ChatClient.Builder` riêng cho tác vụ biến đổi truy vấn. Client này có thể dùng cùng `ChatModel` với ứng dụng, nhưng không được gắn `RetrievalAugmentationAdvisor` hoặc advisor khác có thể gọi ngược về cùng pipeline RAG. `ChatClient` phục vụ câu trả lời RAG vẫn giữ advisor retrieval; client phục vụ transformer chỉ gọi mô hình để biến đổi query.
+To prevent loops, create a dedicated `ChatClient` or `ChatClient.Builder` for the query transformation task. This client can share the same `ChatModel` as the application, but it must not have `RetrievalAugmentationAdvisor` or any other advisor attached that could call back into the same RAG pipeline. The `ChatClient` serving RAG answers keeps the retrieval advisor; the client serving the transformer only calls the model to transform queries.
 
-Bài học thuộc chương **Biến đổi truy vấn** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Query Transformation** chapter of the **SPRING_AI_RAG** module. The module guides building Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes answer quality evaluation, citations, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao transformer dùng `ChatClient` có thể gây gọi RAG đệ quy.
-- Phân biệt client dùng để biến đổi query với client dùng để trả lời có retrieval.
-- Tạo `ChatClient.Builder` độc lập từ `ChatModel` và cấu hình transformer an toàn.
-- Tổ chức bean Spring để tránh phụ thuộc vòng và cấu hình advisor ngoài ý muốn.
-- Kiểm tra chuỗi gọi, giới hạn độ sâu và xử lý lỗi khi biến đổi query.
-- Đánh giá chi phí, độ trễ và chất lượng truy xuất sau khi tách client.
+- Explain why a transformer using `ChatClient` can trigger recursive RAG calls.
+- Distinguish the client used for query transformation from the client used to answer with retrieval.
+- Create an independent `ChatClient.Builder` from `ChatModel` and configure transformers safely.
+- Organize Spring beans to avoid circular dependencies and unintended advisor wiring.
+- Inspect call chains, bound depth, and handle errors during query transformation.
+- Evaluate cost, latency, and retrieval quality after separating clients.
 
-## 1. Vấn đề: transformer gọi lại chính pipeline RAG
+## 1. The Problem: The Transformer Re-Enters the Same RAG Pipeline
 
-`QueryTransformer` nhận một `Query` và trả về một `Query` đã được biến đổi. Các transformer như compression hoặc rewrite thường cần một chat model để diễn giải câu hỏi. Spring AI cho phép cấu hình chúng bằng `ChatClient.Builder`.
+`QueryTransformer` takes a `Query` and returns a transformed `Query`. Transformers such as compression or rewrite typically require a chat model to rephrase the question. Spring AI allows configuring them with `ChatClient.Builder`.
 
-Một ứng dụng có thể tạo `ChatClient` trả lời như sau:
+An application might build its answering `ChatClient` like this:
 
 ```java
 ChatClient ragChatClient = chatClientBuilder
@@ -27,45 +27,45 @@ ChatClient ragChatClient = chatClientBuilder
     .build();
 ```
 
-Nếu builder này cũng được dùng cho `CompressionQueryTransformer`, luồng có nguy cơ trở thành:
+If this same builder is also passed to `CompressionQueryTransformer`, the flow risks becoming:
 
 ```mermaid
 flowchart TD
-    U[Người dùng gửi câu hỏi] --> R[ChatClient trả lời RAG]
+    U[User sends question] --> R[RAG answering ChatClient]
     R --> A[RetrievalAugmentationAdvisor]
     A --> T[CompressionQueryTransformer]
-    T --> C[ChatClient nội bộ của transformer]
+    T --> C[Transformer's internal ChatClient]
     C --> A
     A --> T
     T --> C
 ```
 
-Chuỗi gọi có thể diễn ra như sau:
+The call chain can unfold as follows:
 
-1. Người dùng gửi câu hỏi qua `ragChatClient`.
-2. `RetrievalAugmentationAdvisor` bắt đầu pipeline và gọi `QueryTransformer`.
-3. Transformer gọi chat model thông qua `ChatClient` nội bộ.
-4. `ChatClient` nội bộ chạy `RetrievalAugmentationAdvisor` một lần nữa.
-5. Advisor lại gọi transformer, transformer lại gọi client nội bộ và vòng lặp tiếp tục.
+1. The user sends a question via `ragChatClient`.
+2. `RetrievalAugmentationAdvisor` starts the pipeline and calls `QueryTransformer`.
+3. The transformer calls the chat model via its internal `ChatClient`.
+4. The internal `ChatClient` executes `RetrievalAugmentationAdvisor` again.
+5. The advisor invokes the transformer again, the transformer invokes its internal client, and the loop continues.
 
-Hệ quả có thể là stack overflow, request treo, timeout, nhiều lần gọi model phát sinh ngoài dự kiến hoặc hệ thống tiêu tốn quota nhanh chóng. Nếu vòng lặp có điều kiện dừng do timeout, đó vẫn là lỗi kiến trúc vì số lần gọi và độ sâu xử lý không được kiểm soát.
+The consequences can be stack overflow, hung requests, timeouts, unexpected bursts of model calls, or rapid quota exhaustion. Even if the loop terminates via a timeout, it remains an architectural bug because call count and execution depth are uncontrolled.
 
-Điểm cần kiểm tra là **cấu hình advisor của client mà transformer sử dụng**, không chỉ tên biến hoặc tên bean. Đặt tên bean là `queryTransformChatClient` không tự làm client trở nên độc lập nếu nó vẫn được tạo từ builder có RAG advisor.
+What must be checked is the **advisor configuration of the client used by the transformer**, not merely variable names or bean names. Naming a bean `queryTransformChatClient` does not make the client independent if it is still constructed from a builder carrying a RAG advisor.
 
-## 2. Tách hai trách nhiệm ChatClient
+## 2. Separating the Two ChatClient Responsibilities
 
-Trong ứng dụng RAG, nên phân biệt hai vai trò:
+In a RAG application, distinguish between two roles:
 
-| Client | Nhiệm vụ | Advisor phù hợp |
+| Client | Responsibility | Appropriate Advisors |
 |---|---|---|
-| `queryTransformChatClient` | Làm rõ, rewrite hoặc dịch câu hỏi trước retrieval | Thường không cần RAG advisor; giữ cấu hình tối thiểu cho tác vụ biến đổi |
-| `ragChatClient` | Nhận câu hỏi, truy xuất tài liệu và tạo câu trả lời cuối | Có `RetrievalAugmentationAdvisor` hoặc advisor RAG phù hợp |
+| `queryTransformChatClient` | Clarify, rewrite, or translate questions before retrieval | Typically no RAG advisors; keep minimal configuration for transformation |
+| `ragChatClient` | Receive questions, retrieve documents, and generate final answers | Has `RetrievalAugmentationAdvisor` or appropriate RAG advisors |
 
-Hai client có thể dùng cùng một `ChatModel`, cùng endpoint và cùng credential. Chúng khác nhau ở cách điều phối. Client biến đổi query không được gọi lại retriever; client RAG được phép chạy retriever đúng một lần trong luồng trả lời.
+Both clients can use the same `ChatModel`, endpoint, and credentials. They differ in orchestration. The query-transformation client must never invoke the retriever; the RAG client is permitted to run the retriever once per answering flow.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> RC[ragChatClient]
+    U[User] --> RC[ragChatClient]
     RC --> RA[RetrievalAugmentationAdvisor]
     RA --> QT[QueryTransformer]
     QT --> TC[queryTransformChatClient]
@@ -74,17 +74,17 @@ flowchart TD
     QT --> DR[DocumentRetriever]
     DR --> VS[(VectorStore)]
     VS --> RA
-    RA --> CM2[ChatModel tạo câu trả lời]
-    CM2 --> O[Câu trả lời]
+    RA --> CM2[ChatModel generates answer]
+    CM2 --> O[Answer]
 ```
 
-Trong sơ đồ, `queryTransformChatClient` chỉ gọi chat model để biến đổi query. Sau khi transformer hoàn tất, `DocumentRetriever` mới tìm tài liệu; chat model được gọi ở bước tạo câu trả lời cuối cùng. Không có mũi tên từ client biến đổi quay lại advisor RAG.
+In the diagram, `queryTransformChatClient` only calls the chat model to transform the query. Only after the transformer completes does `DocumentRetriever` search for documents; the chat model is then called for final answer generation. There is no arrow from the transformation client back to the RAG advisor.
 
-## 3. Tạo ChatClient riêng từ ChatModel
+## 3. Creating a Dedicated ChatClient from ChatModel
 
-Một cách rõ ràng để tách cấu hình là tạo builder mới trực tiếp từ `ChatModel` bằng factory của `ChatClient`, thay vì tái sử dụng builder đã được gắn advisor RAG.
+A clean way to separate configurations is creating a new builder directly from `ChatModel` using the `ChatClient` factory, rather than reusing a builder already configured with a RAG advisor.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -109,11 +109,11 @@ class QueryTransformationConfiguration {
 }
 ```
 
-`ChatClient.builder(chatModel)` tạo một builder mới gắn với chat model được truyền vào. Trong ví dụ này, builder không được gọi `defaultAdvisors(retrievalAugmentationAdvisor)`, vì vậy lời gọi nội bộ của transformer không quay lại retrieval advisor.
+`ChatClient.builder(chatModel)` creates a fresh builder bound to the passed chat model. In this example, `defaultAdvisors(retrievalAugmentationAdvisor)` is not called on the builder, so the transformer's internal call will not re-enter the retrieval advisor.
 
-API factory và package có thể thay đổi theo release Spring AI. Nếu phiên bản dự án cung cấp `ChatClient.create(chatModel)` để tạo client trực tiếp nhưng transformer yêu cầu builder, hãy dùng factory builder tương ứng của phiên bản đó. Nguyên tắc kiến trúc vẫn giữ nguyên: tạo cấu hình client mới từ chat model và không gắn advisor RAG vào client dùng cho transformer.
+Factory APIs and packages may vary across Spring AI releases. If your project version provides `ChatClient.create(chatModel)` for direct client creation while the transformer requires a builder, use the corresponding builder factory of that version. The architectural principle remains the same: create a fresh client configuration from the chat model and do not attach RAG advisors to the client used by the transformer.
 
-Nếu ứng dụng có nhiều `ChatModel`, hãy chỉ rõ model cần dùng bằng `@Qualifier`:
+If the application has multiple `ChatModel` beans, specify the target model explicitly with `@Qualifier`:
 
 ```java
 @Bean
@@ -126,11 +126,11 @@ QueryTransformer compressionQueryTransformer(
 }
 ```
 
-Không nên để Spring chọn nhầm model qua injection mơ hồ. Model cho query transformation có thể dùng chung với model trả lời, hoặc là một model nhỏ hơn để giảm chi phí; quyết định này cần dựa trên chất lượng rewrite, độ trễ và ngân sách.
+Do not let Spring pick the wrong model through ambiguous injection. The model for query transformation can be shared with the answering model, or be a smaller model to cut costs; this decision should be based on rewrite quality, latency, and budget.
 
-## 4. Cấu hình đầy đủ: query client riêng và RAG client riêng
+## 4. Full Configuration: Separate Query Client and RAG Client
 
-Ví dụ sau thể hiện rõ hai đường cấu hình. `QueryTransformer` được tạo từ builder độc lập; `RetrievalAugmentationAdvisor` dùng transformer đó cùng `VectorStoreDocumentRetriever`; cuối cùng `ragChatClient` mới được gắn advisor.
+The following example explicitly shows both configuration paths. `QueryTransformer` is built from an independent builder; `RetrievalAugmentationAdvisor` uses that transformer alongside `VectorStoreDocumentRetriever`; finally, `ragChatClient` gets the advisor attached.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -183,28 +183,28 @@ class RagConfiguration {
 }
 ```
 
-Ở cấu hình này, quan hệ phụ thuộc đi theo một chiều:
+In this configuration, dependencies flow in a single direction:
 
 ```text
 ChatModel
   ├── queryTransformer
-  │     └── ChatClient.Builder riêng, không có RAG advisor
+  │     └── Dedicated ChatClient.Builder, no RAG advisor
   └── ragChatClient
         └── RetrievalAugmentationAdvisor
               ├── queryTransformer
               └── VectorStoreDocumentRetriever
 ```
 
-`queryTransformer` phụ thuộc vào chat model nhưng không phụ thuộc `ragChatClient` hoặc `RetrievalAugmentationAdvisor`. Advisor phụ thuộc transformer và retriever. `ragChatClient` phụ thuộc advisor để tạo luồng trả lời. Cấu trúc này tránh cả vòng lặp lời gọi lúc chạy lẫn phụ thuộc bean vòng trong cấu hình Spring.
+`queryTransformer` depends on the chat model but does not depend on `ragChatClient` or `RetrievalAugmentationAdvisor`. The advisor depends on the transformer and retriever. `ragChatClient` depends on the advisor to assemble the answering flow. This structure avoids both runtime call loops and circular bean dependencies in Spring configuration.
 
-Ví dụ là cấu hình khái quát. Tên package, builder method và cách tạo `RetrievalAugmentationAdvisor` cần được đối chiếu với phiên bản Spring AI mà BOM của dự án quản lý. Nếu đã có bean `ChatClient.Builder` do Spring Boot auto-configuration cung cấp, không mặc định rằng builder đó là builder độc lập: hãy xem các default option và advisor đã được áp dụng hay chưa.
+This example is a conceptual configuration. Package names, builder methods, and how `RetrievalAugmentationAdvisor` is constructed must be checked against the Spring AI version managed by your project's BOM. If a `ChatClient.Builder` bean is already provided by Spring Boot auto-configuration, do not assume it is an isolated builder: verify what default options and advisors have already been applied.
 
-## 5. Cấu hình sai thường gặp
+## 5. Common Misconfigurations
 
-Một cấu hình dễ gây lỗi là dùng cùng builder đã được gắn advisor RAG cho cả client trả lời và transformer:
+An error-prone setup is sharing the same builder configured with a RAG advisor between both the answering client and the transformer:
 
 ```java
-// Minh họa cấu hình có nguy cơ đệ quy
+// Illustrates a configuration with recursion risk
 ChatClient.Builder sharedBuilder = ChatClient.builder(chatModel)
     .defaultAdvisors(retrievalAugmentationAdvisor);
 
@@ -215,15 +215,15 @@ QueryTransformer transformer = CompressionQueryTransformer.builder()
     .build();
 ```
 
-Khi transformer dùng builder này để gọi mô hình, client nội bộ có thể mang cùng `RetrievalAugmentationAdvisor`. Nếu advisor đó lại dùng chính transformer, vòng lặp được tạo ra.
+When the transformer uses this builder to invoke the model, its internal client may carry the same `RetrievalAugmentationAdvisor`. If that advisor invokes the same transformer, a loop is created.
 
-Một dạng cấu hình khác là inject `ragChatClient` vào một service biến đổi query rồi gọi `ragChatClient.prompt()` từ trong `QueryTransformer`. Đây cũng là vòng lặp trực tiếp nếu client đã gắn advisor retrieval.
+Another misconfiguration is injecting `ragChatClient` into a query-transformation service and calling `ragChatClient.prompt()` from inside a `QueryTransformer`. This also forms a direct loop if the client has the retrieval advisor attached.
 
-Không phải mọi lần dùng chung `ChatModel` đều gây đệ quy. `ChatModel` chỉ là abstraction gọi mô hình; vòng lặp xuất hiện khi đường gọi nội bộ của transformer đi qua client/advisor có thể gọi lại transformer hoặc pipeline RAG đang thực thi.
+Not every shared use of `ChatModel` causes recursion. `ChatModel` is merely the model-calling abstraction; loops occur when the transformer's internal call path passes through a client/advisor that can re-invoke the transformer or active RAG pipeline.
 
-## 6. Dùng ChatClient riêng cho nhiều transformer
+## 6. Using Dedicated ChatClients for Multiple Transformers
 
-Nếu ứng dụng có compression, rewrite và translation, mỗi transformer có thể được cấu hình bằng builder độc lập tạo từ cùng `ChatModel`:
+If the application uses compression, rewrite, and translation, each transformer can be configured with an independent builder created from the same `ChatModel`:
 
 ```java
 @Bean
@@ -246,13 +246,13 @@ QueryTransformer sequentialQueryTransformer(ChatModel chatModel) {
 }
 ```
 
-Ở đây `SequentialQueryTransformer` là lớp điều phối tuần tự của ứng dụng. Mỗi transformer nhận một builder được tạo từ `ChatModel`, không sử dụng builder của `ragChatClient`. Nếu các builder có chung các cấu hình không liên quan đến RAG như default system instruction hoặc observation, hãy áp dụng có chủ đích; không thêm advisor retrieval vào chúng.
+Here `SequentialQueryTransformer` is an application-level sequential orchestrator. Each transformer receives a builder created from `ChatModel`, not the builder of `ragChatClient`. If those builders share non-RAG settings such as default system instructions or observation hooks, apply them intentionally; never add retrieval advisors to them.
 
-Không nhất thiết phải tạo một client vật lý hoặc một connection pool riêng cho mỗi transformer. Các builder có thể cùng tham chiếu một `ChatModel` và dùng hạ tầng kết nối do provider quản lý. Mục tiêu là tách cấu hình điều phối advisor, không phải nhân đôi toàn bộ hạ tầng model.
+You do not need to create a separate physical client or connection pool per transformer. Multiple builders can reference the same `ChatModel` and share provider-managed connection infrastructure. The goal is separating advisor orchestration configuration, not duplicating the entire model infrastructure.
 
-## 7. Nếu cần dùng bean ChatClient.Builder được Spring quản lý
+## 7. When Using a Spring-Managed ChatClient.Builder Bean
 
-Một số ứng dụng muốn quản lý builder riêng bằng Spring bean để tái sử dụng cấu hình. Có thể tạo bean có tên và qualifier rõ ràng từ `ChatModel`:
+Some applications want to manage the dedicated builder as a Spring bean to reuse configuration. You can create a clearly named and qualified bean from `ChatModel`:
 
 ```java
 @Bean("queryTransformChatClientBuilder")
@@ -271,20 +271,20 @@ QueryTransformer compressionQueryTransformer(
 }
 ```
 
-Nếu có nhiều transformer, cần hiểu builder có bị thay đổi trong lúc cấu hình hay không và cách từng transformer sử dụng builder. Để giảm nguy cơ cấu hình bị chia sẻ ngoài ý muốn, có thể tạo builder riêng cho mỗi transformer hoặc tạo một factory trả về builder mới. Quan trọng là bean này không được cấu hình `defaultAdvisors(retrievalAugmentationAdvisor)`.
+If there are multiple transformers, verify whether builders are mutated during configuration and how each transformer uses the builder. To reduce the risk of accidental shared mutation, create a separate builder per transformer or create a factory returning fresh builders. Crucially, this bean must never be configured with `defaultAdvisors(retrievalAugmentationAdvisor)`.
 
-Qualifier giúp Spring inject đúng bean, nhưng không tự loại bỏ advisor. Hãy kiểm tra nơi builder được khởi tạo và mọi cấu hình được áp dụng trước khi truyền nó cho transformer.
+Qualifiers help Spring inject the right bean, but do not strip advisors on their own. Inspect where the builder is instantiated and all customizations applied to it before passing it to a transformer.
 
-## 8. Phân biệt recursion với dependency cycle của Spring
+## 8. Distinguishing Recursion from Spring Dependency Cycles
 
-Hai lỗi này có liên quan nhưng khác nhau:
+These two errors are related but distinct:
 
-| Loại lỗi | Thời điểm xảy ra | Nguyên nhân | Dấu hiệu thường gặp |
+| Error Type | When It Occurs | Cause | Common Symptoms |
 |---|---|---|---|
-| Dependency cycle | Khi Spring khởi tạo ApplicationContext | Bean A cần B, B lại cần A trực tiếp hoặc gián tiếp | Lỗi tạo bean, thông báo circular dependency |
-| Runtime recursion | Khi xử lý request | Client nội bộ gọi advisor, advisor gọi transformer và transformer lại gọi client | Stack tăng liên tục, request lặp, timeout hoặc quá nhiều model call |
+| Dependency cycle | When Spring initializes the `ApplicationContext` | Bean A needs B, and B directly or indirectly needs A | Bean creation failure, circular dependency error message |
+| Runtime recursion | While handling a request | Internal client calls advisor, advisor calls transformer, and transformer calls client again | Unbounded stack growth, repeated requests, timeouts, or excessive model calls |
 
-Ví dụ dependency cycle:
+Example of a dependency cycle:
 
 ```text
 ragChatClient
@@ -293,7 +293,7 @@ ragChatClient
           -> ragChatClient
 ```
 
-Ví dụ runtime recursion có thể xảy ra ngay cả khi Spring tạo bean thành công:
+Example of runtime recursion that can happen even when Spring builds beans successfully:
 
 ```text
 ragChatClient.call()
@@ -305,125 +305,125 @@ ragChatClient.call()
                       -> ...
 ```
 
-Không nên xử lý bằng cách bật cơ chế cho phép circular references hoặc tăng stack size. Cần sửa đồ thị phụ thuộc và loại advisor RAG khỏi client nội bộ của transformer.
+Do not work around this by enabling circular references or increasing stack size. Fix the dependency graph and remove RAG advisors from the transformer's internal client.
 
-## 9. Giới hạn trách nhiệm của query transformation client
+## 9. Limiting the Responsibilities of the Query Transformation Client
 
-Client dành cho biến đổi truy vấn chỉ cần thực hiện tác vụ ngôn ngữ đã xác định. Nó không cần truy xuất vector store, đọc tài liệu hoặc tạo câu trả lời RAG.
+The query-transformation client only needs to perform its defined language task. It does not need to query the vector store, read documents, or generate RAG answers.
 
-Nên giữ các nguyên tắc:
+Follow these principles:
 
-- Không gắn `RetrievalAugmentationAdvisor`, `QuestionAnswerAdvisor` hoặc advisor nào gọi lại retrieval pipeline.
-- Không inject `ragChatClient` vào transformer.
-- Không gắn memory advisor có thể gọi lại cùng luồng hỏi đáp nếu không có nhu cầu rõ ràng.
-- Cung cấp đúng lịch sử cần thiết cho compression thông qua `Query` theo API của Spring AI.
-- Giới hạn độ dài query và lịch sử đưa vào prompt biến đổi.
-- Dùng system instruction chuyên biệt, yêu cầu giữ thực thể, mã định danh, mốc thời gian và ý định gốc.
-- Không đưa credential, ACL hoặc dữ liệu nhạy cảm không cần thiết vào prompt.
+- Do not attach `RetrievalAugmentationAdvisor`, `QuestionAnswerAdvisor`, or any advisor that re-invokes the retrieval pipeline.
+- Do not inject `ragChatClient` into a transformer.
+- Do not attach memory advisors that could re-enter the same Q&A flow without a clear need.
+- Supply only the necessary history for compression via `Query` per Spring AI's API.
+- Limit query and history lengths passed into transformation prompts.
+- Use dedicated system instructions requiring preservation of entities, identifiers, timestamps, and original intent.
+- Do not put credentials, ACLs, or unnecessary sensitive data into prompts.
 
-Nếu cần log hoặc quan sát lời gọi transformer, dùng callback/observation phù hợp với ứng dụng. Logging không được gọi ngược vào `ragChatClient` hoặc thực hiện retrieval.
+If you need to log or observe transformer calls, use appropriate application callbacks/observations. Logging must never call back into `ragChatClient` or execute retrieval.
 
-## 10. Kiểm tra không có gọi RAG đệ quy
+## 10. Verifying There Are No Recursive RAG Calls
 
-Nên xác minh cấu trúc bằng kiểm thử và quan sát runtime, thay vì chỉ dựa vào việc ứng dụng khởi động thành công.
+Verify the structure with tests and runtime observability rather than relying solely on the application starting cleanly.
 
-Một số kiểm tra hữu ích:
+Useful checks:
 
-1. Tạo một câu hỏi có lịch sử cần compression và gọi `ragChatClient` một lần.
-2. Ghi nhận số lần `QueryTransformer.transform(...)` được gọi trong request.
-3. Ghi nhận số lần vector store search được gọi; với một pipeline cơ bản, retrieval cần diễn ra theo số lần được thiết kế, không tăng theo số vòng transformer.
-4. Ghi nhận số lần chat model được gọi cho bước biến đổi và bước trả lời riêng biệt.
-5. Kiểm tra builder của transformer không chứa advisor RAG.
-6. Kiểm tra request có timeout và giới hạn số lần gọi model hợp lý.
-7. Thử lỗi ở transformer và xác minh fallback không gọi lại client RAG.
+1. Construct a question with history requiring compression and call `ragChatClient` once.
+2. Record how many times `QueryTransformer.transform(...)` is called within the request.
+3. Record how many times vector store search is called; in a standard pipeline, retrieval should run the designed number of times rather than multiplying with transformer nesting.
+4. Track model call counts separately for transformation and answer generation.
+5. Verify that the transformer's builder contains no RAG advisors.
+6. Verify that requests have timeouts and reasonable bounds on model call counts.
+7. Simulate a transformer failure and verify that fallback does not re-invoke the RAG client.
 
-Ví dụ kiểm thử bằng mock ở mức service có thể xác nhận transformer được gọi một lần và retriever được gọi một lần:
+A service-level mock test sketch can assert that the transformer runs once and the retriever runs once:
 
 ```java
 @Test
 void queryTransformationDoesNotReenterRagAdvisor() {
-    // Arrange: mock QueryTransformer và DocumentRetriever.
-    // Act: gọi ChatClient/service với một câu hỏi.
-    // Assert: transformer và retriever chỉ được gọi theo số lần đã thiết kế.
+    // Arrange: mock QueryTransformer and DocumentRetriever.
+    // Act: call ChatClient/service with a single question.
+    // Assert: transformer and retriever are called only the designed number of times.
 }
 ```
 
-Đây là phác thảo tiêu chí kiểm thử; cách mock `ChatClient`, advisor và retriever phụ thuộc API và cấu trúc test của dự án. Có thể dùng spy hoặc mock ở ranh giới `QueryTransformer` và `DocumentRetriever`, tránh kiểm thử chi tiết nội bộ không ổn định của provider.
+This is an outline of test criteria; how you mock `ChatClient`, advisors, and retrievers depends on your project's API and test structure. You can use spies or mocks at the `QueryTransformer` and `DocumentRetriever` boundaries while avoiding brittle tests on internal provider details.
 
-## 11. Quan sát và phân biệt hai nhóm lời gọi model
+## 11. Observing and Separating the Two Groups of Model Calls
 
-Để điều tra chi phí, nên phân loại lời gọi theo mục đích:
+To investigate costs, categorize calls by purpose:
 
-| Nhóm | Ví dụ span hoặc operation | Số liệu nên theo dõi |
+| Group | Example Span or Operation | Metrics to Track |
 |---|---|---|
-| Query transformation | `query.compress`, `query.rewrite`, `query.translate` | Số lần gọi, token, độ trễ, lỗi và fallback |
-| Retrieval | `vector.search` | Số query, topK, result count, độ trễ và lỗi |
-| Answer generation | `rag.answer` | Token context, token output, độ trễ và chi phí |
+| Query transformation | `query.compress`, `query.rewrite`, `query.translate` | Call count, tokens, latency, errors, and fallbacks |
+| Retrieval | `vector.search` | Query count, topK, result count, latency, and errors |
+| Answer generation | `rag.answer` | Context tokens, output tokens, latency, and cost |
 
-Gắn cùng `requestId` hoặc trace ID để thấy thứ tự các bước. Nếu một request tạo nhiều span transformation lặp lại theo cấu trúc lồng nhau, cần kiểm tra recursion hoặc retry ngoài dự kiến.
+Attach the same `requestId` or trace ID to see step ordering. If one request produces nested, repeated transformation spans, investigate unexpected recursion or retries immediately.
 
-Không ghi toàn bộ lịch sử hội thoại hay nội dung tài liệu nhạy cảm vào trace mặc định. Có thể dùng query hash, độ dài, model ID, số kết quả và thời gian để điều tra. Khi cần lưu nội dung trong môi trường phát triển, chỉ dùng dữ liệu thử nghiệm không nhạy cảm.
+Do not write full conversation history or sensitive document content into default traces. Use query hashes, lengths, model IDs, result counts, and durations for debugging. When storing content in development environments, use non-sensitive test data only.
 
-## 12. Tối ưu chi phí và lựa chọn model
+## 12. Cost Optimization and Model Selection
 
-Tách client không bắt buộc phải dùng hai model khác nhau. Có ba cách tổ chức thường gặp:
+Separating clients does not require using two different models. Three common setups exist:
 
-| Cách dùng | Ưu điểm | Đánh đổi |
+| Setup | Advantages | Trade-offs |
 |---|---|---|
-| Cùng một `ChatModel`, hai client cấu hình riêng | Đơn giản, nhất quán, ít cấu hình provider | Model trả lời có thể lớn và tốn chi phí cho tác vụ rewrite nhỏ |
-| Model nhỏ cho transformer, model lớn cho câu trả lời | Giảm chi phí và độ trễ ở bước biến đổi | Cần kiểm tra chất lượng compression/rewrite và độ ổn định thuật ngữ |
-| Model chuyên dụng cho dịch hoặc chuẩn hóa | Có thể tốt hơn cho tác vụ hẹp | Tăng số integration, credential và điểm vận hành |
+| Same `ChatModel`, two separately configured clients | Simple, consistent, fewer provider configs | Answering model may be large and costly for small rewrite tasks |
+| Smaller model for transformer, larger model for answers | Lower cost and latency at transformation stage | Must verify compression/rewrite quality and terminology stability |
+| Specialized model for translation or normalization | May perform better for narrow tasks | More integrations, credentials, and operational points |
 
-Nên đo:
+Measure:
 
-- Tỷ lệ query sau biến đổi giúp tăng Recall@k hoặc Precision@k.
-- Tỷ lệ query bị biến đổi sai thực thể, mã định danh hoặc phạm vi.
-- Token và chi phí riêng của từng transformer.
-- Độ trễ p50/p95 của transformation và retrieval.
-- Tỷ lệ fallback, timeout, 429 và lỗi output không hợp lệ.
+- Proportion of transformed queries that improve Recall@k or Precision@k.
+- Rate of queries whose entities, identifiers, or scope are mistransformed.
+- Token usage and cost per transformer individually.
+- p50/p95 latency of transformation and retrieval.
+- Fallback rate, timeouts, 429s, and invalid-output errors.
 
-Không chạy compression hoặc rewrite cho mọi request nếu câu hỏi đã rõ và độc lập. Một router đơn giản dựa trên loại câu hỏi hoặc metadata request có thể bỏ qua các bước không cần thiết, miễn là quyết định đó có thể kiểm thử và không ảnh hưởng đến ACL.
+Do not run compression or rewriting for every request if the question is already clear and standalone. A lightweight router based on question type or request metadata can skip unnecessary steps, provided the routing decision is testable and does not affect ACLs.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Request lặp nhiều lần trước khi timeout | Client nội bộ của transformer có RAG advisor | Tạo builder mới từ `ChatModel`, không gắn advisor retrieval |
-| Stack overflow | Runtime recursion giữa advisor và transformer | Vẽ lại call graph, tách client và kiểm tra dependency |
-| Spring báo circular dependency | Bean transformer phụ thuộc RAG client trong khi RAG client phụ thuộc advisor chứa transformer | Cho transformer phụ thuộc trực tiếp `ChatModel` hoặc client chuyên dụng độc lập |
-| Transformer không gọi được model | Builder không có model hoặc cấu hình provider chưa đầy đủ | Kiểm tra `ChatModel`, qualifier, credential và timeout |
-| Transformer gọi nhầm model | Có nhiều `ChatModel` nhưng injection không chỉ rõ | Dùng `@Qualifier` và tên bean rõ ràng |
-| Client riêng vẫn chạy retrieval | Builder được tạo từ cấu hình đã gắn advisor hoặc được cấu hình advisor ở nơi khác | Kiểm tra nơi khởi tạo builder và toàn bộ default advisors |
-| Chi phí tăng bất thường | Transformer chạy nhiều lần, retry vô hạn hoặc chạy cho mọi request | Đếm lời gọi, đặt timeout/retry limit và chỉ biến đổi khi cần |
-| Query sau biến đổi mất thực thể | Prompt rewrite/compression không bảo toàn thông tin quan trọng | Thêm chỉ dẫn, kiểm tra output và fallback về query trước đó |
+| Request loops multiple times before timing out | Transformer's internal client has a RAG advisor attached | Create a fresh builder from `ChatModel` without retrieval advisors |
+| Stack overflow | Runtime recursion between advisor and transformer | Trace the call graph, isolate clients, and inspect dependencies |
+| Spring reports circular dependency | Transformer bean depends on RAG client while RAG client depends on advisor containing transformer | Make transformer depend directly on `ChatModel` or an isolated dedicated client |
+| Transformer fails to call model | Builder lacks a model or provider configuration is incomplete | Check `ChatModel`, qualifiers, credentials, and timeouts |
+| Transformer calls the wrong model | Multiple `ChatModel` beans exist with ambiguous injection | Use `@Qualifier` and explicit bean names |
+| Dedicated client still executes retrieval | Builder was derived from an advisor-configured builder or advisors were added elsewhere | Check builder instantiation and all default advisors |
+| Abnormal cost spike | Transformer runs repeatedly, retries infinitely, or triggers on every request | Count calls, set timeouts/retry limits, and transform only when needed |
+| Transformed query loses entities | Rewrite/compression prompt does not preserve critical info | Add preservation rules, validate outputs, and fall back to prior query |
 
-## 14. Ví dụ xuyên suốt: trợ lý hỏi đáp chính sách
+## 14. End-to-End Example: Policy Q&A Assistant
 
-Giả sử nhân viên đang hỏi về chính sách nghỉ phép. Họ hỏi “Điều kiện đăng ký nghỉ phép là gì?” rồi tiếp tục “Còn trường hợp đặc biệt thì sao?”. Câu hỏi thứ hai cần compression để xác định rằng “trường hợp đặc biệt” vẫn thuộc chính sách nghỉ phép.
+Suppose an employee asks about leave policy. They ask “What are the eligibility requirements to apply for leave?” and follow up with “What about special cases?”. The second question needs compression to establish that “special cases” still belongs to the leave policy.
 
-Khi request thứ hai đến:
+When the second request arrives:
 
-1. `ragChatClient` nhận câu hỏi và chạy `RetrievalAugmentationAdvisor`.
-2. Advisor gọi `CompressionQueryTransformer`.
-3. Transformer dùng `queryTransformChatClient` riêng để làm rõ câu hỏi dựa trên lịch sử đã được truyền vào `Query`.
-4. Client riêng gọi `ChatModel` và trả về query độc lập; nó không có advisor RAG nên không truy xuất lại.
-5. Advisor dùng query đã làm rõ để gọi `DocumentRetriever` và tìm chunk chính sách nghỉ phép.
-6. Chat model tạo câu trả lời cuối từ câu hỏi gốc cùng context được truy xuất.
+1. `ragChatClient` receives the question and runs `RetrievalAugmentationAdvisor`.
+2. The advisor calls `CompressionQueryTransformer`.
+3. The transformer uses the dedicated `queryTransformChatClient` to clarify the question using history passed in `Query`.
+4. The dedicated client calls `ChatModel` and returns a standalone query; having no RAG advisor, it does not trigger retrieval again.
+5. The advisor uses the clarified query to invoke `DocumentRetriever` and retrieve leave-policy chunks.
+6. The chat model generates the final answer from the original question and the retrieved context.
 
-Kết quả mong đợi là một lần biến đổi query, một lượt retrieval theo thiết kế và một lượt tạo câu trả lời. Nếu trace cho thấy transformer gọi lại advisor hoặc số lần retrieval tăng theo độ sâu lồng nhau, cấu hình client vẫn chưa được tách đúng.
+The expected outcome is one query transformation, one planned retrieval pass, and one answer generation pass. If traces show the transformer re-invoking the advisor or retrieval counts scaling with nesting depth, the client configurations are still not properly isolated.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Đã phân biệt client phục vụ query transformation và client trả lời RAG.
-- [ ] Builder của transformer được tạo độc lập từ `ChatModel`.
-- [ ] Client nội bộ không có `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor` hoặc advisor gọi lại retrieval.
-- [ ] `QueryTransformer` không inject hoặc gọi `ragChatClient`.
-- [ ] `RetrievalAugmentationAdvisor` dùng transformer và retriever theo một chiều phụ thuộc.
-- [ ] Đã dùng `@Qualifier` nếu ứng dụng có nhiều `ChatModel` hoặc builder.
-- [ ] Đã kiểm tra bean graph không có dependency cycle.
-- [ ] Đã kiểm thử runtime để xác nhận không có recursion.
-- [ ] Có timeout, retry limit và fallback cho transformer.
-- [ ] Đã theo dõi số lần gọi model, retrieval, token, độ trễ và chi phí riêng biệt.
-- [ ] Query transformation giữ nguyên thực thể và ý định; ACL vẫn do backend thực thi.
+- [ ] Query-transformation client and RAG answering client are clearly separated.
+- [ ] The transformer's builder is created independently from `ChatModel`.
+- [ ] The internal client has no `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor`, or retrieval-reentering advisor attached.
+- [ ] `QueryTransformer` neither injects nor calls `ragChatClient`.
+- [ ] `RetrievalAugmentationAdvisor` composes the transformer and retriever with one-way dependencies.
+- [ ] `@Qualifier` is used if the application defines multiple `ChatModel` or builder beans.
+- [ ] The bean graph has been verified free of dependency cycles.
+- [ ] Runtime tests confirm no recursion occurs.
+- [ ] Timeouts, retry limits, and fallbacks are configured for the transformer.
+- [ ] Model call counts, retrieval calls, tokens, latency, and costs are tracked separately.
+- [ ] Query transformation preserves entities and intent; ACLs remain enforced by the backend.
 
-Khi transformer sử dụng `ChatClient` để biến đổi query, hãy tạo một client hoặc builder độc lập từ `ChatModel` và giữ cấu hình của nó không có advisor RAG. `ragChatClient` mới là client điều phối retrieval và sinh câu trả lời cuối. Tách hai đường gọi giúp tránh runtime recursion, dependency cycle, model call lặp và chi phí ngoài dự kiến, đồng thời làm cho pipeline RAG dễ quan sát và kiểm thử hơn.
+When a transformer uses `ChatClient` to transform queries, build an independent client or builder from `ChatModel` and keep its configuration free of RAG advisors. `ragChatClient` is the client responsible for orchestrating retrieval and generating final answers. Separating these two call paths prevents runtime recursion, dependency cycles, duplicate model calls, and unexpected costs, while making the RAG pipeline easier to observe and test.

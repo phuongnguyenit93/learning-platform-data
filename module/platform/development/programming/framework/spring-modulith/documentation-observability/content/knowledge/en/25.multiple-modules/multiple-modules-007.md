@@ -1,51 +1,51 @@
-# Module dùng chung và tác động tới telemetry
+# Shared Modules and Their Impact on Telemetry
 
-Trong một ứng dụng Spring Boot có nhiều **application module**, một số kiểu dữ liệu và năng lực kỹ thuật cần được nhiều module sử dụng. Đưa mọi thứ vào một package `shared` có thể giúp tái sử dụng nhanh, nhưng cũng dễ tạo một điểm phụ thuộc quá lớn, làm mờ ranh giới nghiệp vụ và khiến **telemetry** (log, metrics, traces) khó giải thích. Bài này dùng **Spring Modulith** để thiết kế và kiểm chứng module dùng chung, sau đó quan sát tương tác giữa các module khi hệ thống vận hành.
+In a Spring Boot application with multiple **application modules**, certain data types and technical capabilities must be used by several modules. Dumping everything into a `shared` package enables quick reuse, yet it easily creates an oversized dependency hub, blurs business boundaries, and makes **telemetry** (logs, metrics, traces) hard to interpret. This lesson uses **Spring Modulith** to design and verify a shared module, then observe inter-module interactions while the system runs.
 
-Đây là nội dung thuộc phần **Nhiều module** của `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Bạn sẽ thực hành đọc **module graph**, công bố mô hình qua **Actuator**, thiết kế **event metrics**, dùng **tracing** để theo dõi lời gọi đồng bộ/bất đồng bộ và duy trì **context propagation** qua các ranh giới thực thi. Mục tiêu không chỉ là sinh một sơ đồ đẹp: sơ đồ phải phản ánh phụ thuộc thực tế, còn số liệu vận hành phải cho biết điểm giao tiếp nào đang chậm, lỗi hoặc khó duy trì.
+This belongs to the **Multiple Modules** section of `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. You will practice reading the **module graph**, exposing the model via **Actuator**, designing **event metrics**, using **tracing** to follow synchronous/asynchronous calls, and preserving **context propagation** across execution boundaries. The goal is not merely producing a tidy diagram: the diagram must reflect real dependencies, while operational metrics reveal which communication points are slow, failing, or hard to maintain.
 
-## 1. Kết quả cần đạt và tình huống mẫu
+## 1. Desired Outcomes and Sample Scenario
 
-Giả sử ứng dụng quản lý đơn hàng có ba module:
+Suppose an order management application has three modules:
 
-- `orders`: nhận và xác nhận đơn hàng; phát sự kiện `OrderPlaced`.
-- `inventory`: tiếp nhận `OrderPlaced` để giữ hàng; không gọi ngược API nội bộ của `orders`.
-- `shared`: chứa một số kiểu dữ liệu ổn định và quy ước dùng chung như `Money` hoặc `CorrelationId`; không sở hữu vòng đời đơn hàng hay tồn kho.
+- `orders`: accepts and confirms orders; publishes the `OrderPlaced` event.
+- `inventory`: receives `OrderPlaced` to reserve stock; does not call back into `orders`'s internal APIs.
+- `shared`: holds a few stable data types and common conventions such as `Money` or `CorrelationId`; does not own order or inventory lifecycles.
 
-Yêu cầu triển khai:
+Implementation requirements:
 
-1. Khai báo `shared` là **shared application module** có chủ đích; nêu rõ vì sao một kiểu thuộc `shared` thay vì `orders` hoặc `inventory`.
-2. Dùng Spring Modulith tạo/kiểm tra sơ đồ module, ngăn truy cập package `internal` của module khác và giới hạn phụ thuộc theo API công khai.
-3. Bật Spring Boot Actuator và khả năng quan sát module; kiểm chứng metadata đã công bố và phạm vi bảo vệ endpoint.
-4. Quan sát lời gọi đồng bộ và sự kiện bất đồng bộ, phân biệt **metrics theo module** với **business metrics**.
-5. Giữ trace/correlation context khi chuyển thread hoặc qua hàng đợi; nhận biết giới hạn của propagation.
-6. Xây dựng bộ kiểm thử kiến trúc và kịch bản vận hành có thể phát hiện module dùng chung đang trở thành “nút thắt”.
+1. Declare `shared` as an intentional **shared application module**; explain why a type belongs in `shared` rather than `orders` or `inventory`.
+2. Use Spring Modulith to generate/verify the module diagram, block access to other modules' `internal` packages, and restrict dependencies to public APIs.
+3. Enable Spring Boot Actuator and module observability; verify published metadata and endpoint security scope.
+4. Observe synchronous calls and asynchronous events, distinguishing **module-level metrics** from **business metrics**.
+5. Preserve trace/correlation context when switching threads or crossing queues; recognize the limits of propagation.
+6. Build an architecture test suite and operational scenarios capable of detecting when a shared module becomes a "bottleneck."
 
-### Hai loại bằng chứng cần tách biệt
+### Two Kinds of Evidence to Keep Separate
 
-| Bằng chứng | Trả lời câu hỏi nào? | Ví dụ |
+| Evidence | Which question does it answer? | Examples |
 |---|---|---|
-| **Cấu trúc tại thời điểm build** | Module nào được phép phụ thuộc module nào? | `ApplicationModules.verify()`; diagram/Canvas. |
-| **Telemetry tại runtime** | Tương tác có thực sự diễn ra, bao nhiêu lần, mất bao lâu, có lỗi không? | Actuator, metrics, spans, event publication status. |
+| **Build-time structure** | Which module is permitted to depend on which module? | `ApplicationModules.verify()`; diagram/Canvas. |
+| **Runtime telemetry** | Did the interaction actually happen, how many times, how long, and did errors occur? | Actuator, metrics, spans, event publication status. |
 
-Một module graph hợp lệ **không** chứng minh hệ thống chạy ổn. Ngược lại, trace đẹp **không** đảm bảo phụ thuộc mã nguồn đã được kiểm soát.
+A valid module graph **does not** prove the system runs healthily. Conversely, clean traces **do not** ensure source-code dependencies are under control.
 
-## 2. “Module dùng chung” nghĩa là gì?
+## 2. What Does "Shared Module" Mean?
 
-**Application module** trong Spring Modulith thường được xác định từ package trực tiếp bên dưới package ứng dụng gốc. Mỗi module có API công khai tại package gốc và các phần triển khai ở package con. Package con không tự động trở thành API công khai; chỉ nên được truy cập từ module khác khi đã công bố bằng **named interface** hoặc quy ước kiến trúc phù hợp.
+**Application modules** in Spring Modulith are typically derived from direct packages beneath the root application package. Each module has its public API in its root package and implementations in subpackages. Subpackages do not automatically become public APIs; they should only be accessed by other modules when exposed via a **named interface** or matching architectural convention.
 
-Một **shared module** là application module có API được nhiều module khác phép dùng. Khái niệm này khác với một thư mục `util` tùy tiện và khác với việc cho phép tất cả module gọi lẫn nhau.
+A **shared module** is an application module whose API many other modules are permitted to use. This concept differs from an arbitrary `util` folder and differs from letting every module call every other module.
 
-| Nên cân nhắc đặt trong `shared` | Nên để module sở hữu nghiệp vụ giữ |
+| Consider placing in `shared` | Keep inside the owning business module |
 |---|---|
-| Value object chung, ít biến động như `Money` nếu thực sự có cùng ngữ nghĩa. | `Order`, `OrderPolicy`, `Reservation` và trạng thái nghiệp vụ riêng. |
-| Hợp đồng kỹ thuật nhỏ, ổn định và được dùng rộng. | Repository, service điều phối, transaction phục vụ riêng `orders`/`inventory`. |
-| Chuẩn định dạng/correlation ID mà nhiều thành phần phải đọc. | Logic “đặt hàng cần giữ tồn kho”, quy tắc giảm giá của một domain. |
-| API đã có chủ sở hữu, tài liệu và kiểm thử tính tương thích. | Các lớp chỉ được hai nơi dùng do chưa thống nhất ngữ nghĩa. |
+| Common, low-volatility value objects like `Money` if semantics truly align. | `Order`, `OrderPolicy`, `Reservation`, and domain-specific state. |
+| Small, stable, widely used technical contracts. | Repositories, orchestration services, and transactions specific to `orders`/`inventory`. |
+| Identifier/correlation formats that many components must read. | Logic like "placing an order requires reserving stock" or domain discount rules. |
+| APIs with clear ownership, documentation, and compatibility tests. | Classes used in only two places whose semantics are not yet aligned. |
 
-**Dấu hiệu sai kiến trúc:** `shared` bắt đầu import `orders`, `inventory`; có bean `SharedBusinessService` gọi nhiều repository; hoặc mọi module phải phụ thuộc `shared` chỉ để sử dụng một phương thức log đơn giản.
+**Signs of architectural smell:** `shared` begins importing `orders` or `inventory`; a `SharedBusinessService` bean calls multiple repositories; or every module has to depend on `shared` just to use a trivial logging helper.
 
-### 2.1. Sơ đồ phụ thuộc mong muốn
+### 2.1. Desired Dependency Diagram
 
 ```mermaid
 flowchart LR
@@ -53,17 +53,17 @@ flowchart LR
     I["inventory"]
     S["shared"]
     E["orders :: events"]
-    O -->|"types chung"| S
-    I -->|"types chung"| S
-    I -->|"hợp đồng OrderPlaced"| E
-    E -. "API sự kiện do orders xuất bản" .-> O
+    O -->|"shared types"| S
+    I -->|"shared types"| S
+    I -->|"OrderPlaced contract"| E
+    E -. "Event API published by orders" .-> O
 ```
 
-Trong mã, `inventory` biết **hợp đồng sự kiện công khai** `orders :: events` nhưng không biết `orders.internal`. `orders` không cần biết sự kiện được tiêu thụ bởi module nào. Việc thay đổi cơ chế giữ hàng trong `inventory` không buộc sửa `orders`.
+In code, `inventory` knows the **public event contract** `orders :: events` but knows nothing about `orders.internal`. `orders` does not need to know which modules consume the event. Changing reservation mechanics inside `inventory` never forces changes to `orders`.
 
-## 3. Tạo ranh giới và kiểm tra module graph
+## 3. Creating Boundaries and Verifying the Module Graph
 
-Ví dụ cấu trúc package:
+Example package layout:
 
 ```text
 com.acme.shop
@@ -85,7 +85,7 @@ com.acme.shop
         └── ReservationRepository.java
 ```
 
-### 3.1. Khai báo shared module ở ứng dụng
+### 3.1. Declaring the Shared Module on the Application
 
 ```java
 package com.acme.shop;
@@ -103,9 +103,9 @@ public class ShopApplication {
 }
 ```
 
-Trong cách bố trí này, `shared` là **tên module**, tương ứng package `com.acme.shop.shared`. Khi cấu trúc module được tùy biến hoặc đổi cách xác định tên module, cần kiểm tra tên thực tế qua mô hình `ApplicationModules` trước khi gán vào `sharedModules`.
+In this layout, `shared` is the **module name**, corresponding to the package `com.acme.shop.shared`. When module structure is customized or module naming rules change, check the actual names via the `ApplicationModules` model before assigning them to `sharedModules`.
 
-Ví dụ value object tối giản trong API chung:
+Example minimal value object in the shared API:
 
 ```java
 package com.acme.shop.shared;
@@ -125,9 +125,9 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Kiểu này chỉ mang cấu trúc và bất biến của giá trị tiền; chưa tự động có quy tắc làm tròn, quy đổi tỷ giá hoặc logic tính giá của một nghiệp vụ. Nếu các domain có quy tắc về tiền khác nhau, hãy tách kiểu theo ngữ cảnh thay vì mở rộng `Money` thành một “siêu API”.
+This type carries only monetary structure and invariants; it does not automatically include rounding policies, exchange-rate conversion, or a specific domain's pricing rules. If different domains follow different monetary rules, split types by context rather than bloating `Money` into a "super API."
 
-### 3.2. Giới hạn dependency bằng package-info.java
+### 3.2. Restricting Dependencies with `package-info.java`
 
 `orders/package-info.java`:
 
@@ -154,9 +154,9 @@ package com.acme.shop.orders.events;
 package com.acme.shop.inventory;
 ```
 
-Điều này diễn đạt rõ: `inventory` chỉ có thể sử dụng API thuộc named interface `orders :: events` của `orders` và module dùng chung `shared`. Nó **không** được import `orders.internal.OrderRepository`. Việc khai báo allowed dependencies là rào chắn được kiểm tra ở mức kiến trúc; phạm vi truy cập của Java vẫn tuân theo `public`/package-private.
+This expresses clearly: `inventory` can only use APIs in `orders`'s `orders :: events` named interface and the `shared` module. It **cannot** import `orders.internal.OrderRepository`. Declaring allowed dependencies acts as an architectural guardrail; Java language visibility still follows `public`/package-private rules.
 
-Ví dụ sự kiện công khai:
+Example public event:
 
 ```java
 package com.acme.shop.orders.events;
@@ -167,11 +167,11 @@ public record OrderPlaced(
 }
 ```
 
-Chỉ đưa vào sự kiện những dữ liệu mà consumer cần; không chuyển nguyên entity JPA qua ranh giới module. `correlationId` là mã phục vụ điều tra vận hành, không thay thế `orderId` hoặc khóa idempotency.
+Include only the data consumers need in the event; never pass managed JPA entities across module boundaries. `correlationId` serves operational investigation and does not replace `orderId` or an idempotency key.
 
-### 3.3. Kiểm chứng kiến trúc và sinh tài liệu
+### 3.3. Verifying Architecture and Generating Documentation
 
-Một kiểm thử JUnit 5 sử dụng `ApplicationModules`:
+A JUnit 5 test using `ApplicationModules`:
 
 ```java
 package com.acme.shop;
@@ -188,7 +188,7 @@ class ModuleArchitectureTest {
 }
 ```
 
-Để viết tài liệu module, bổ sung thư viện tài liệu Spring Modulith trong phạm vi test và dùng `Documenter`:
+To generate module documentation, add the Spring Modulith documentation library in test scope and use `Documenter`:
 
 ```java
 package com.acme.shop;
@@ -208,13 +208,13 @@ class ModuleDocumentationTest {
 }
 ```
 
-Đọc diagram/Canvas để xác nhận tên module, phần tử công khai và các mũi tên phụ thuộc. Đường dẫn kết quả, định dạng và cách cấu hình `Documenter` tùy phiên bản; đặt báo cáo ở thư mục artifact build và lưu bản được kiểm duyệt trong tài liệu kiến trúc.
+Inspect the diagram/Canvas to confirm module names, exposed elements, and dependency arrows. Output paths, formats, and `Documenter` options vary by version; store reports in the build artifact directory and archive reviewed snapshots in architecture docs.
 
-**Bài tập phá ranh giới:** thêm tạm một import `orders.internal.OrderRepository` vào `inventory`. `verify()` phải phát hiện vi phạm. Sau đó xóa import; thiết kế liên lạc qua `OrderPlaced` hoặc API công khai phù hợp. Nếu kiểm tra không phát hiện, hãy xem lại các annotation `@ApplicationModule`, vị trí package và cách scan module.
+**Boundary-breaking exercise:** temporarily add an import of `orders.internal.OrderRepository` in `inventory`. `verify()` must report a violation. Then remove the import and communicate via `OrderPlaced` or a proper public API. If verification catches nothing, review `@ApplicationModule` annotations, package locations, and module scanning rules.
 
-## 4. Từ module graph đến tín hiệu vận hành
+## 4. From the Module Graph to Operational Signals
 
-Khi một request HTTP vào `orders`, ứng dụng có thể đi qua controller, application service, `shared` và database. Sau khi transaction của `orders` commit, sự kiện được gửi sang `inventory`. Hai dạng tương tác này cần quan sát khác nhau.
+When an HTTP request enters `orders`, execution can pass through the controller, application service, `shared`, and the database. After `orders`'s transaction commits, an event is dispatched to `inventory`. These two interaction forms must be observed differently.
 
 ```mermaid
 sequenceDiagram
@@ -226,30 +226,30 @@ sequenceDiagram
     participant I as inventory
     U->>O: POST /orders (trace T, correlation C)
     O->>S: Money / shared API
-    S-->>O: Giá trị chuẩn hóa
-    O->>O: Ghi đơn, commit
+    S-->>O: Normalized value
+    O->>O: Save order, commit
     O->>E: Publish OrderPlaced(orderId, C)
-    E-->>I: Delivery bất đồng bộ
-    I->>I: Giữ tồn kho
-    I-->>E: Xử lý hoàn tất
+    E-->>I: Asynchronous delivery
+    I->>I: Reserve stock
+    I-->>E: Processing completed
 ```
 
-**Diễn giải từ dữ liệu:**
+**Interpreting the data:**
 
-- Module graph cho biết `orders → shared` và `inventory → orders :: events` là quan hệ mã nguồn được phép.
-- Trace cho biết request nào đi qua các thành phần, khoảng thời gian xử lý và quan hệ parent/child **khi context còn liên tục**.
-- Metrics cho biết số lượt xử lý, tỷ lệ lỗi và phân phối độ trễ theo chiều ổn định (module, loại sự kiện, kết quả).
-- Event publication registry (nếu được cấu hình lưu bền vững) cho biết các lần phát hành/lắng nghe chưa hoàn tất và hỗ trợ khôi phục theo chính sách.
+- The module graph states that `orders → shared` and `inventory → orders :: events` are permitted source-code relationships.
+- Traces show which components a request traversed, processing intervals, and parent/child linkage **while context remains continuous**.
+- Metrics show processing counts, error rates, and latency distributions along stable dimensions (module, event type, outcome).
+- The Event Publication Registry (when configured with durable persistence) shows incomplete publications/listeners and supports policy-driven recovery.
 
-Đừng đồng nhất mũi tên trên graph với một span. Không phải lần gọi method nào cũng cần span và không phải span nào cũng tương ứng một cạnh module; đặc biệt các method nhỏ trong `shared` nếu đều được instrument sẽ gây nhiễu lớn.
+Do not equate an arrow on the graph with a span. Not every method call needs a span, and not every span corresponds to a module edge; instrumenting every tiny helper method in `shared` creates massive noise.
 
-## 5. Kích hoạt Actuator và khả năng quan sát Spring Modulith
+## 5. Enabling Actuator and Spring Modulith Observability
 
-Các dependency điển hình cho ứng dụng dùng Spring Boot, Spring Modulith và Micrometer:
+Typical dependencies for an application using Spring Boot, Spring Modulith, and Micrometer:
 
 ```xml
-<!-- Đặt trong <dependencies>; quản lý version qua Spring Boot và
-     Spring Modulith BOM phù hợp với phiên bản dự án. -->
+<!-- Place inside <dependencies>; manage versions via Spring Boot and
+     Spring Modulith BOMs matching the project version. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-actuator</artifactId>
@@ -264,9 +264,9 @@ Các dependency điển hình cho ứng dụng dùng Spring Boot, Spring Modulit
 </dependency>
 ```
 
-Để gửi traces tới backend quan sát, ứng dụng còn cần bridge Micrometer Tracing (ví dụ OTel hoặc Brave) và exporter phù hợp với stack; chỉ thêm starter observability **không** đồng nghĩa mọi span đã được xuất sang hệ thống tập trung. Các starter và cấu hình chi tiết phụ thuộc dòng phiên bản Spring Boot/Modulith: kiểm tra dependency tree, log khởi động và tài liệu tương ứng với BOM đang dùng.
+To ship traces to an observability backend, the application also needs a Micrometer Tracing bridge (e.g., OTel or Brave) and an exporter matching your stack; adding the observability starter alone **does not** mean spans are already being exported to a central system. Exact starters and properties vary across Spring Boot/Modulith release lines: inspect the dependency tree, startup logs, and docs matching your BOM.
 
-Ví dụ cấu hình môi trường phát triển:
+Example development environment configuration:
 
 ```yaml
 management:
@@ -282,9 +282,9 @@ management:
       probability: 1.0
 ```
 
-`prometheus` chỉ có nếu ứng dụng thêm registry Prometheus tương ứng. `management.tracing.sampling.probability: 1.0` phù hợp quan sát một bài lab nhưng thường quá tốn chi phí/ dữ liệu ở production. Giữ tỷ lệ thấp hơn theo lưu lượng và yêu cầu vận hành thực tế.
+`prometheus` is only available if the application includes the corresponding Prometheus registry. `management.tracing.sampling.probability: 1.0` works well for observing a lab exercise, yet is usually too expensive/noisy in production. Keep a lower rate aligned with traffic and real operational needs.
 
-Kiểm tra sau khi khởi động:
+Check after startup:
 
 ```bash
 curl -i http://localhost:8080/actuator/health
@@ -292,30 +292,30 @@ curl -i http://localhost:8080/actuator/applicationmodules
 curl -i http://localhost:8080/actuator/metrics
 ```
 
-Endpoint `applicationmodules` (khi phiên bản/điều kiện cấu hình hỗ trợ) cung cấp metadata application module theo Spring Modulith. Hãy đối chiếu danh sách module và quan hệ phụ thuộc với `Documenter`. Nếu trả 404, kiểm tra starter Actuator của Modulith, dependency version, tên endpoint và cấu hình exposure trước khi kết luận ứng dụng không có module.
+The `applicationmodules` endpoint (when supported by your version/configuration) provides Spring Modulith module metadata. Cross-check the module list and dependencies against `Documenter`. If it returns 404, check the Modulith Actuator starter, dependency versions, endpoint name, and exposure config before concluding the app has no modules.
 
-**An toàn vận hành:** chỉ để lộ các endpoint quản trị trên cổng/mạng nội bộ được xác thực; metadata module cũng tiết lộ cấu trúc ứng dụng. Không công khai `/actuator/**` ra internet chỉ vì lab dùng `curl`. Trong production, tách management port, áp dụng xác thực/ủy quyền và chỉ expose endpoint cần thiết.
+**Operational safety:** expose management endpoints only on authenticated internal ports/networks; module metadata also discloses application structure. Never expose `/actuator/**` to the public Internet merely because a lab uses `curl`. In production, separate the management port, enforce authentication/authorization, and expose only required endpoints.
 
-## 6. Shared module ảnh hưởng metrics và traces như thế nào?
+## 6. How Does a Shared Module Affect Metrics and Traces?
 
-Giả sử sau khi đưa `CurrencyNormalizer` vào `shared`, cả `orders` và `inventory` đều gọi nó 20.000 lần/phút. Hai kiểu thiết kế quan sát cho ra tín hiệu rất khác:
+Suppose after placing `CurrencyNormalizer` into `shared`, both `orders` and `inventory` invoke it 20,000 times per minute. Two instrumentation designs produce very different signals:
 
-| Kiểu instrument | Điều nhìn thấy | Hạn chế |
+| Instrumentation style | What you see | Limitations |
 |---|---|---|
-| Tạo span cho từng lần gọi helper `shared` | Chi tiết thời gian từng method | Trace phình to, chi phí cao, che mất đường đi nghiệp vụ. |
-| Ghi timer ở thao tác module có ý nghĩa | `orders.placeOrder` hoặc `inventory.reserve` chậm bao nhiêu | Khó biết helper nào chậm nếu không thêm profiling hoặc phép đo có chủ đích. |
-| Tạo span ở ranh giới/khâu xử lý event | Quan hệ nghiệp vụ giữa các module | Phải phân biệt span được framework tạo sẵn với span tự tạo. |
-| Metrics số lượt event thành công/thất bại | Tổng quan về sức khỏe tích hợp | Cần định nghĩa “thành công” rõ: handler trả về, transaction commit hay publication hoàn tất. |
+| Create a span for every `shared` helper call | Per-method timing detail | Bloated traces, high overhead, obscures the business path. |
+| Record timers on meaningful module operations | How slow `orders.placeOrder` or `inventory.reserve` is | Harder to pinpoint which helper is slow without profiling or targeted measurement. |
+| Create spans at boundaries/event handling steps | Business relationships across modules | Must distinguish framework-created spans from custom spans. |
+| Metrics for event success/failure counts | Integration health overview | Must define "success" clearly: handler returned, transaction committed, or publication completed. |
 
-### 6.1. Quy tắc đặt tên và cardinality
+### 6.1. Naming Rules and Cardinality
 
-Các tag cho metrics nên có tập giá trị giới hạn và tương đối ổn định: `source.module`, `target.module`, `event.type`, `result`. Không đặt `orderId`, `customerId`, `correlationId`, URL có path parameter hoặc stack trace vào tag. Nếu 100.000 order tạo 100.000 giá trị tag, hệ thống time-series có thể tạo rất nhiều series và tiêu thụ tài nguyên lớn.
+Metric tags should have bounded, relatively stable value sets: `source.module`, `target.module`, `event.type`, `result`. Never put `orderId`, `customerId`, `correlationId`, URLs with path parameters, or stack traces into metric tags. If 100,000 orders generate 100,000 distinct tag values, time-series systems can explode in series count and consume huge resources.
 
-**Chọn nơi gắn nhãn:** ghi `source.module=orders` ở lúc phát event và `consumer.module=inventory` ở lúc tiêu thụ. Không cố đo mọi lời gọi sang `shared` vì sẽ trộn độ trễ helper với độ trễ nghiệp vụ. Log/trace có thể chứa correlation ID dạng thuộc tính có cardinality cao theo chính sách logging, nhưng vẫn phải kiểm soát PII và chi phí.
+**Choose where to attach labels:** record `source.module=orders` when publishing an event and `consumer.module=inventory` when consuming it. Avoid trying to instrument every call into `shared`, which mixes helper latency with business latency. Logs and traces can carry high-cardinality correlation IDs as attributes per logging policy, while still controlling PII and cost.
 
-### 6.2. Một phép đo nghiệp vụ bằng Micrometer Observation
+### 6.2. A Business Measurement with Micrometer Observation
 
-`ObservationRegistry` là API chung để tạo observation và có thể kết nối tới metrics/tracing theo cấu hình:
+`ObservationRegistry` is the common API for creating observations that can feed both metrics and tracing depending on configuration:
 
 ```java
 package com.acme.shop.inventory;
@@ -342,16 +342,16 @@ public class InventoryReservationService {
     }
 
     private void reserveAtomically(String orderId) {
-        // TODO: transaction + repository + idempotency theo orderId
+        // TODO: transaction + repository + idempotency by orderId
     }
 }
 ```
 
-Đoạn này chỉ minh họa điểm quan sát; `reserveAtomically` phải được hiện thực bằng nghiệp vụ và transaction thật. Tên `inventory.reserve` là tên do ứng dụng đặt, không phải tên metric mà Spring Modulith cam kết tự tạo. Nếu Spring Modulith đã instrument boundary này, cân nhắc chỉ thêm key-value vào observation hiện có để tránh double instrumentation. Cách gắn tag/thu thập chính xác cần được kiểm tra bằng trace và metric exporter thực tế.
+This snippet only illustrates an observation point; `reserveAtomically` must be implemented with real business logic and transactions. The name `inventory.reserve` is application-chosen, not a metric name guaranteed to be auto-created by Spring Modulith. If Spring Modulith already instruments this boundary, consider enriching the existing observation with key-values to avoid double instrumentation. Exact tagging and collection should be verified with a live trace and metric exporter.
 
-### 6.3. Đếm event có kiểm soát
+### 6.3. Counting Events with Discipline
 
-Ví dụ counter cho **nỗ lực xử lý** một event:
+Example counter for event **processing attempts**:
 
 ```java
 package com.acme.shop.inventory;
@@ -372,25 +372,25 @@ public class InventoryEventMetrics {
         Counter.builder("shop.module.event.attempts")
             .tag("consumer.module", "inventory")
             .tag("event.type", "OrderPlaced")
-            .tag("result", result) // Chỉ truyền "success" hoặc "failure"
+            .tag("result", result) // Pass only "success" or "failure"
             .register(registry)
             .increment();
     }
 }
 ```
 
-Tách hai loại số đo:
+Separate two kinds of measurements:
 
-- **Attempt metrics:** bao gồm lần retry; dùng để đo áp lực, sự cố xử lý.
-- **Business completion metrics:** đếm kết quả đã commit duy nhất theo `orderId`, lấy từ trạng thái bền vững hoặc phát metric ở điểm xác nhận commit; không đếm một lần mỗi attempt.
+- **Attempt metrics:** include retries; used to measure load pressure and processing incidents.
+- **Business completion metrics:** count unique committed outcomes per `orderId`, derived from durable state or emitted upon commit confirmation rather than once per attempt.
 
-Một listener có thể chạy lại sau lỗi hoặc restart, nên `attempts{result="success"}` không đương nhiên bằng số đơn hàng đã giữ hàng thành công. Tên meter và tag phải được định nghĩa trong tài liệu telemetry của ứng dụng và giữ ổn định khi triển khai dashboard.
+A listener can re-run after an error or restart, so `attempts{result="success"}` does not automatically equal the number of orders with successfully reserved stock. Meter names and tags should be documented in the application's telemetry spec and kept stable across dashboards.
 
-## 7. Quan sát sự kiện giữa các module
+## 7. Observing Events Between Modules
 
-Spring Modulith cung cấp cơ chế ứng dụng dựa trên Spring events; `@ApplicationModuleListener` giúp định nghĩa listener cho sự kiện module theo ngữ nghĩa transaction và bất đồng bộ của Spring Modulith.
+Spring Modulith builds on Spring events; `@ApplicationModuleListener` defines a module event listener using Spring Modulith's transactional and asynchronous semantics.
 
-Ví dụ listener ở `inventory`:
+Example listener in `inventory`:
 
 ```java
 package com.acme.shop.inventory;
@@ -415,7 +415,7 @@ public class InventoryEventHandler {
 }
 ```
 
-Ở phía `orders`, nghiệp vụ có thể phát sự kiện sau khi lưu đơn:
+On the `orders` side, business code can publish the event after persisting the order:
 
 ```java
 package com.acme.shop.orders;
@@ -435,34 +435,34 @@ public class OrderService {
 
     @Transactional
     public void placeOrder(String orderId, String correlationId) {
-        // TODO: kiểm tra và persist đơn hàng trước khi phát event
+        // TODO: validate and persist the order before publishing event
         events.publishEvent(new OrderPlaced(orderId, correlationId));
     }
 }
 ```
 
-**Điểm cần phân biệt:**
+**Points to distinguish:**
 
-1. `@ApplicationModuleListener` làm cho listener xử lý sự kiện theo mô hình module, thường sau commit của giao dịch phát và qua xử lý bất đồng bộ. Sự kiện không phải một HTTP request mới; vòng đời trace có thể bị tách.
-2. Nếu bật **event publication registry** với backend lưu bền vững tương ứng, Spring Modulith có thể ghi nhận các publication đến listener và đánh dấu hoàn tất. Chỉ có `ApplicationEventPublisher` mà không cấu hình persistence thì không có bảo đảm chống mất event qua quá trình crash tương đương message broker.
-3. Lỗi listener phải có chính sách retry/resubmission phù hợp. Handler phải idempotent theo `orderId` hoặc ID publication, đặc biệt khi publication được phát lại.
-4. Nếu lệnh `placeOrder` không thực sự lưu dữ liệu trong một transaction, hành vi của listener ràng buộc transaction có thể khác kỳ vọng. Luôn có test tích hợp với transaction manager của dự án.
+1. `@ApplicationModuleListener` makes the listener handle events under the module model, typically after the publishing transaction commits and via asynchronous execution. An event is not a new HTTP request; the trace lifecycle may split.
+2. When the **Event Publication Registry** is enabled with a matching durable backend, Spring Modulith records publications per listener and marks completions. Using `ApplicationEventPublisher` without configured persistence provides no crash-safe durability comparable to a message broker.
+3. Listener failures require an appropriate retry/resubmission policy. Handlers must be idempotent on `orderId` or publication ID, especially when publications are replayed.
+4. If `placeOrder` does not actually execute inside a transaction, transaction-bound listener behavior may differ from expectations. Always write integration tests using your project's transaction manager.
 
-Trong môi trường có nhiều instance, publication registry phục vụ độ bền và khả năng khôi phục cho cơ chế event của Modulith; nó không biến `ApplicationEventPublisher` thành hệ thống message broker liên tiến trình đầy đủ. Với yêu cầu fan-out bên ngoài ứng dụng, nghiên cứu các cơ chế event externalization/ broker phù hợp và thiết kế định danh, correlation theo hợp đồng event.
+In multi-instance environments, the publication registry provides durability and recovery for Modulith's event mechanism; it does not turn `ApplicationEventPublisher` into a full cross-process message broker. For external fan-out beyond the application, evaluate suitable event externalization/broker mechanisms and design identifiers and correlation into the event contract.
 
-## 8. Tracing và context propagation
+## 8. Tracing and Context Propagation
 
-**Trace context** thường bao gồm `traceId`, `spanId` và thông tin propagation theo chuẩn đang dùng (ví dụ W3C Trace Context). **Correlation ID** có thể do ứng dụng định nghĩa để tra cứu log/tình trạng nghiệp vụ và tồn tại dài hơn vòng đời một trace.
+**Trace context** typically comprises `traceId`, `spanId`, and propagation metadata per the active standard (e.g., W3C Trace Context). A **Correlation ID** can be application-defined for searching logs/business state and outlives any single trace.
 
-### 8.1. Gọi đồng bộ trong cùng thread
+### 8.1. Synchronous Calls on the Same Thread
 
-Với instrumentation phù hợp, lời gọi từ controller vào `orders` rồi tới thành phần khác chạy đồng bộ có thể cùng trace context hiện hành. Có thể gắn các thuộc tính có cardinality cao vào **span/tracing metadata** khi cần tìm một tác vụ cụ thể, nhưng không chuyển chúng thành tag metric.
+With appropriate instrumentation, calls from a controller into `orders` and then into other synchronous components share the active trace context. High-cardinality attributes can be attached to **span/tracing metadata** when locating a specific operation, without turning them into metric tags.
 
-Khi logs được cấu hình chèn `traceId/spanId` vào MDC, việc tìm log theo trace đơn giản hơn. Tuy nhiên, mức độ log và masking vẫn cần thực thi; không đưa token, địa chỉ, dữ liệu khách hàng vào span attribute mặc định.
+When logs inject `traceId/spanId` into MDC, searching logs by trace becomes straightforward. Still, log levels and masking must be enforced; never put tokens, addresses, or customer details into default span attributes.
 
-### 8.2. Bất đồng bộ đổi thread
+### 8.2. Asynchronous Thread Switching
 
-`ThreadLocal` và MDC không tự truyền sang thread pool mới. Với Spring Framework 6.1+ và Micrometer Context Propagation tương thích, có thể dùng `ContextPropagatingTaskDecorator` cho executor chịu trách nhiệm xử lý `@Async`:
+`ThreadLocal` and MDC do not automatically transfer to a new thread pool. With Spring Framework 6.1+ and compatible Micrometer Context Propagation, you can attach `ContextPropagatingTaskDecorator` to the executor handling `@Async`:
 
 ```java
 package com.acme.shop;
@@ -491,119 +491,119 @@ class AsyncObservabilityConfig {
 }
 ```
 
-Decorator này chỉ áp dụng cho tác vụ chạy qua executor đã cấu hình và những context có accessor được đăng ký. Nếu listener dùng executor khác, Reactor, virtual thread, scheduler hoặc message broker, cần kiểm tra propagation riêng cho đường đi đó. Tránh tự sao chép toàn bộ MDC vào một map toàn cục vì dễ rò rỉ context giữa các tác vụ tái sử dụng thread.
+This decorator only applies to tasks running through the configured executor and contexts with registered accessors. If listeners use another executor, Reactor, virtual threads, schedulers, or a message broker, check propagation separately for that path. Avoid manually copying all of MDC into a global map, which easily leaks context across tasks reusing threads.
 
-### 8.3. Event bền vững và hàng đợi tách tiến trình
+### 8.3. Durable Events and Cross-Process Queues
 
-Khi event được lưu trong database rồi **phát lại sau restart**, trace hiện tại có thể đã kết thúc. Không giả định `spanId` của thread ban đầu còn hợp lệ. Thay vào đó:
+When an event is stored in the database and **replayed after a restart**, the original trace may already be finished. Never assume the original thread's `spanId` is still valid. Instead:
 
-- Gửi `correlationId` trong payload/metadata sự kiện đã được kiểm soát, giúp nối các log của cùng nghiệp vụ.
-- Nếu sử dụng broker/HTTP, truyền trace context bằng header propagation do thư viện tracing hỗ trợ; phía consumer trích xuất context và bắt đầu span theo chính sách.
-- Với replay hoặc xử lý lâu sau khi producer kết thúc, cân nhắc tạo trace mới kèm liên kết (span link) hoặc correlation ID, không cố kéo dài vô hạn span gốc.
-- Khi publish sang đối tác, không để lộ các baggage key chứa thông tin nhạy cảm. Giữ kích thước header nhỏ, quy tắc lọc baggage rõ ràng.
+- Carry a controlled `correlationId` in the event payload/metadata to link logs belonging to the same business workflow.
+- If using a broker/HTTP, propagate trace context via headers supported by your tracing library; the consumer extracts context and starts spans per policy.
+- For replays or processing long after the producer finished, consider starting a new trace with a link (span link) or correlation ID rather than trying to keep the root span open indefinitely.
+- When publishing externally to partners, never expose baggage keys containing sensitive data. Keep header sizes small and baggage filtering rules explicit.
 
-### 8.4. Dấu hiệu context propagation bị lỗi
+### 8.4. Signs of Broken Context Propagation
 
-| Triệu chứng | Kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Log `orders` có traceId nhưng log `inventory` không có | Listener có chạy qua executor được decorate? Có tracing bridge và accessor cần thiết? |
-| Hai module có hai traceId nhưng cùng correlationId | Có ranh giới async/restart/broker hoặc propagation header không được truyền. |
-| Một thread xử lý sau mang correlationId của đơn trước | Có leak ThreadLocal/MDC khi tái sử dụng thread? |
-| Span `shared` chiếm phần lớn trace và che mất nghiệp vụ | Có instrument helper quá chi tiết hay duplicate observation? |
-| Có event publication pending dù metrics báo “success” | Counter đang đo attempt, không đo trạng thái đã commit/đã hoàn tất. |
+| `orders` logs have a traceId, `inventory` logs do not | Does the listener run on the decorated executor? Are the tracing bridge and needed accessors present? |
+| Two modules show two different traceIds yet the same correlationId | Async/restart/broker boundary crossed, or propagation headers were not carried. |
+| A later worker thread carries the previous order's correlationId | ThreadLocal/MDC leak during thread reuse? |
+| `shared` spans dominate the trace and hide business flow | Overly granular helper instrumentation or duplicate observations? |
+| Event publications stay pending even though metrics report "success" | Counter measures attempts, not committed/completed status. |
 
-## 9. Tối ưu telemetry để không biến shared module thành nút cổ chai
+## 9. Optimizing Telemetry So the Shared Module Never Becomes a Bottleneck
 
-### 9.1. Đặt ownership cho telemetry
+### 9.1. Assign Ownership for Telemetry
 
-Dù `shared` cung cấp `CorrelationId` hoặc tiện ích đo lường, **mỗi module nghiệp vụ phải sở hữu ý nghĩa event, phép đo và kết quả của mình**. Đừng để một service `shared` tự đo tất cả thao tác bằng cách đọc các entity của `orders` và `inventory`; cách đó tạo phụ thuộc ngược, vi phạm ranh giới và khiến sửa một module ảnh hưởng toàn hệ thống.
+Even if `shared` supplies `CorrelationId` or measurement utilities, **each business module must own the semantics of its own events, measurements, and outcomes**. Never let a `shared` service measure every operation by inspecting `orders` and `inventory` entities; that introduces reverse dependencies, breaks boundaries, and causes changes in one module to ripple across the system.
 
-Một quy ước hữu ích:
+A helpful convention:
 
-| Thành phần | Quyền và trách nhiệm |
+| Component | Rights and responsibilities |
 |---|---|
-| `shared` | Kiểu chung ổn định, hợp đồng correlation/context tối thiểu; không biết repository của domain. |
-| `orders` | Metric cho xác nhận đơn; phát `OrderPlaced` với payload đã thống nhất. |
-| `inventory` | Metric cho giữ hàng, retry, thất bại; quản lý idempotency của event consumer. |
-| Platform/observability configuration | Exporter, sampling, security Actuator, chuẩn tên metric, dashboard và giới hạn cardinality. |
+| `shared` | Stable shared types and minimal correlation/context contracts; unaware of domain repositories. |
+| `orders` | Metrics for order confirmation; publishes `OrderPlaced` with the agreed payload. |
+| `inventory` | Metrics for stock reservation, retries, failures; manages event consumer idempotency. |
+| Platform/observability configuration | Exporters, sampling, Actuator security, metric naming standards, dashboards, and cardinality limits. |
 
-### 9.2. Tránh các lỗi thường gặp
+### 9.2. Common Mistakes to Avoid
 
-- **Đưa mọi hợp đồng vào `shared`:** các event riêng của `orders` nên đặt ở `orders.events`; consumer phụ thuộc vào named interface được công bố.
-- **Instrument từng lời gọi nhỏ:** sampling và span ở ranh giới có ý nghĩa sẽ cho tín hiệu tốt hơn hàng ngàn span helper.
-- **Suy số giao dịch thành công từ số event delivery:** phải có idempotency và phân biệt attempt, commit, completion.
-- **Chỉ chạy kiểm thử `verify()`:** kiểm thử này phát hiện dependency sai nhưng không chứng minh propagation đúng hoặc endpoint Actuator được bảo vệ.
-- **Ghi ID động làm metric tag:** dùng correlation ID trong log/span theo chính sách, tránh nổ cardinality của time-series.
-- **Nhầm “shared module” với “global state”:** singleton mutable state dùng chung giữa module vẫn có thể tạo data race và tăng coupling.
+- **Putting every contract into `shared`:** `orders`-specific events belong in `orders.events`; consumers depend on the exposed named interface.
+- **Instrumenting every tiny call:** sampling and spans at meaningful boundaries yield far cleaner signals than thousands of helper spans.
+- **Inferring successful business transactions from event delivery counts:** idempotency and distinguishing attempt, commit, and completion are essential.
+- **Running only `verify()` tests:** this check catches bad dependencies but does not prove context propagation works or Actuator endpoints are secured.
+- **Using dynamic IDs as metric tags:** put correlation IDs in logs/spans per policy to avoid time-series cardinality explosions.
+- **Confusing "shared module" with "global state":** mutable singleton state shared across modules still causes data races and tight coupling.
 
-## 10. Bài thực hành tổng hợp
+## 10. Comprehensive Hands-On Exercise
 
-Thực hiện các bước dưới đây trên ứng dụng `com.acme.shop`; mỗi bước có đầu ra quan sát được.
+Perform the steps below on the `com.acme.shop` application; each step produces observable output.
 
-### Bước 1 — Khai báo module và kiểm tra graph
+### Step 1 — Declare Modules and Verify the Graph
 
-Tạo ba module `orders`, `inventory`, `shared`, dùng `@Modulith(sharedModules = "shared")` và `@NamedInterface("events")`. Chạy `ApplicationModules.verify()`. Viết thêm một test cố ý vi phạm ranh giới khi học, quan sát lỗi rồi loại bỏ code vi phạm.
+Create the three modules `orders`, `inventory`, and `shared`, using `@Modulith(sharedModules = "shared")` and `@NamedInterface("events")`. Run `ApplicationModules.verify()`. Write a temporary test intentionally violating boundaries during learning, observe the failure, then remove the violating code.
 
-**Kết quả:** module graph chỉ chứa các phụ thuộc đã thiết kế; `inventory` không truy cập `orders.internal`.
+**Outcome:** the module graph contains only designed dependencies; `inventory` does not access `orders.internal`.
 
-### Bước 2 — Sinh tài liệu kiến trúc
+### Step 2 — Generate Architecture Documentation
 
-Chạy `Documenter(modules).writeDocumentation()` và đối chiếu sơ đồ với mã nguồn. Mô tả tại sao `Money` thuộc `shared`, còn `OrderPlaced` nằm tại `orders.events`; ghi rõ ai chịu trách nhiệm duy trì từng public API.
+Run `Documenter(modules).writeDocumentation()` and compare the generated diagrams against source code. Document why `Money` belongs in `shared` while `OrderPlaced` lives in `orders.events`; state clearly who owns maintaining each public API.
 
-**Kết quả:** một sơ đồ có thể dùng để review dependency trong PR.
+**Outcome:** a diagram suitable for reviewing dependencies in pull requests.
 
-### Bước 3 — Bật Actuator và observability
+### Step 3 — Enable Actuator and Observability
 
-Thêm Actuator, Spring Modulith Actuator/Observability cùng Micrometer tracing/exporter cần thiết. Gọi `/actuator/applicationmodules` từ môi trường có quyền, đối chiếu với `Documenter`. Gửi một request đặt hàng và kiểm tra có thể tìm trace/log tương ứng.
+Add Actuator, Spring Modulith Actuator/Observability, and the required Micrometer tracing/exporter dependencies. Query `/actuator/applicationmodules` from an authorized environment and compare with `Documenter`. Send an order placement request and verify matching traces/logs can be located.
 
-**Kết quả:** có metadata module tại runtime (nếu tính năng có mặt trong stack được chọn) và có trace được gửi tới backend quan sát.
+**Outcome:** runtime module metadata is available (when supported by your chosen stack) and traces arrive at the observability backend.
 
-### Bước 4 — Phát và tiêu thụ event
+### Step 4 — Publish and Consume Events
 
-`orders` publish `OrderPlaced(orderId, correlationId)` trong transaction. `inventory` xử lý bằng `@ApplicationModuleListener`, cập nhật trạng thái giữ hàng có idempotency. Thử gửi cùng event hai lần và kích hoạt lỗi có chủ đích trong listener.
+`orders` publishes `OrderPlaced(orderId, correlationId)` inside a transaction. `inventory` handles it via `@ApplicationModuleListener`, updating reservation state idempotently. Try delivering the same event twice and trigger a deliberate error inside the listener.
 
-**Kết quả:** business state nhất quán, không giữ hàng trùng; có ghi nhận attempt, kết quả và publication chưa hoàn tất nếu registry đã cấu hình.
+**Outcome:** business state remains consistent with no duplicate reservations; attempts, outcomes, and incomplete publications are recorded if the registry is configured.
 
-### Bước 5 — Đo và theo dõi propagation
+### Step 5 — Measure and Track Propagation
 
-Bật `ContextPropagatingTaskDecorator` trên đúng executor, đối chiếu traceId, correlationId ở hai module. Thử tắt decorator trong bài lab để thấy sự thay đổi, sau đó khôi phục. Nếu có broker hoặc replay sau restart, ghi nhận trường hợp một correlation ID nối nhiều trace.
+Enable `ContextPropagatingTaskDecorator` on the active executor and compare `traceId` and `correlationId` across both modules. Temporarily disable the decorator in the lab to observe the difference, then restore it. If using a broker or post-restart replay, observe how one correlation ID links multiple traces.
 
-**Kết quả:** giải thích được vì sao một thao tác có thể có nhiều span/trace; tìm được cả dòng xử lý qua log và event ID.
+**Outcome:** able to explain why one operation can span multiple spans/traces and follow the full processing chain through logs and event IDs.
 
-### Bước 6 — Kiểm soát quy mô telemetry
+### Step 6 — Control Telemetry Scale
 
-Sinh nhiều orderId duy nhất nhưng giữ cố định tập tag `event.type`, `source.module`, `consumer.module` và `result`. Kiểm tra số series metrics không tăng theo số đơn. So sánh trace có và không có span của helper `shared`.
+Generate many unique orderIds while keeping the tag set fixed to `event.type`, `source.module`, `consumer.module`, and `result`. Verify metric series count does not grow with order count. Compare traces with and without `shared` helper spans.
 
-**Kết quả:** dashboard phản ánh ranh giới nghiệp vụ với chi phí đo lường kiểm soát được.
+**Outcome:** dashboards reflect business boundaries with controlled instrumentation cost.
 
-## 11. Ma trận kiểm chứng và câu hỏi tự đánh giá
+## 11. Verification Matrix and Self-Assessment Questions
 
-| Test | Điều kiện / hành động | Kỳ vọng |
+| Test | Condition / action | Expected |
 |---|---|---|
-| MOD-01 | `ApplicationModules.verify()` trên cấu trúc đúng | Pass. |
-| MOD-02 | `inventory` import `orders.internal` | Fail với dependency violation. |
-| MOD-03 | Xem sơ đồ sinh ra và Actuator | Có `orders`, `inventory`, `shared` cùng quan hệ phù hợp. |
-| TEL-01 | Đặt hàng thành công | Có dấu vết request và xử lý sự kiện (theo khả năng instrumentation/config). |
-| TEL-02 | Tắt context propagation tại executor | Có thể mất trace context trên luồng async; correlation ID vẫn có trong event payload. |
-| TEL-03 | Bật lại propagation trên đúng executor | Context liên tục hơn tại đường đi được hỗ trợ; kiểm tra trace thực tế. |
-| EVT-01 | Hai lần nhận `OrderPlaced` cùng `orderId` | Không tạo hai lần giữ hàng; attempt có thể tăng 2. |
-| EVT-02 | Listener lỗi rồi phát lại publication | Có trạng thái để khôi phục nếu registry lưu bền vững đã được bật. |
-| MET-01 | Tạo 1.000 `orderId` khác nhau | Số chiều metrics không tăng theo orderId. |
-| SEC-01 | Người dùng ngoài mạng quản trị truy cập Actuator | Bị từ chối theo chính sách an toàn. |
+| MOD-01 | `ApplicationModules.verify()` on valid structure | Pass. |
+| MOD-02 | `inventory` imports `orders.internal` | Fail with dependency violation. |
+| MOD-03 | Inspect generated diagrams and Actuator | Shows `orders`, `inventory`, `shared`, and valid relationships. |
+| TEL-01 | Place order successfully | Request trace and event handling appear (per instrumentation/config). |
+| TEL-02 | Disable context propagation on executor | Trace context may drop on async path; correlation ID remains in event payload. |
+| TEL-03 | Re-enable propagation on the active executor | Context stays continuous on supported paths; verify live trace. |
+| EVT-01 | Receive `OrderPlaced` twice with the same `orderId` | No duplicate reservation; attempts may reach 2. |
+| EVT-02 | Listener fails then publication is replayed | Recoverable state exists if durable registry persistence is enabled. |
+| MET-01 | Generate 1,000 distinct `orderId`s | Metric cardinality does not scale with orderId. |
+| SEC-01 | User outside management network accesses Actuator | Rejected per security policy. |
 
-Câu hỏi ôn tập:
+Review questions:
 
-1. Vì sao việc khai báo `sharedModules` không cho phép tùy tiện import `orders.internal`?
-2. Khi nào `OrderPlaced` nên thuộc `orders.events` thay vì chuyển vào `shared`?
-3. Một mũi tên dependency trên module graph có nhất thiết phải tạo một tracing span không?
-4. Vì sao counter số lần xử lý event có thể lớn hơn số lần nghiệp vụ đã commit?
-5. `ContextPropagatingTaskDecorator` giải quyết vấn đề gì; khi nào vẫn cần propagation qua broker hoặc correlation ID riêng?
-6. Khi một trace bị đứt giữa `orders` và `inventory`, bạn kiểm tra thứ tự nào: executor, thread context, tracing bridge, headers hay replay?
-7. Nếu số series tăng theo số đơn hàng, cần sửa metric tag như thế nào?
-8. Tại sao endpoint Actuator cung cấp thông tin module vẫn cần xác thực và giới hạn truy cập?
+1. Why does declaring `sharedModules` not permit arbitrarily importing `orders.internal`?
+2. When should `OrderPlaced` live in `orders.events` rather than moving into `shared`?
+3. Must every dependency arrow on the module graph produce a tracing span?
+4. Why can the event-processing counter exceed the number of committed business operations?
+5. What problem does `ContextPropagatingTaskDecorator` solve; when do you still need broker propagation or a dedicated correlation ID?
+6. When a trace breaks between `orders` and `inventory`, in what order do you inspect executors, thread context, tracing bridges, headers, and replays?
+7. If time-series counts grow linearly with orders, how must metric tags be fixed?
+8. Why does an Actuator endpoint exposing module information still need authentication and restricted access?
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-Bài thực hành đạt yêu cầu khi người đọc có thể **chứng minh ranh giới module bằng kiểm thử và tài liệu**, **xem metadata qua Actuator**, **giải thích metrics/traces của lời gọi và event** và **chứng minh idempotency, correlation/context propagation** trong các trường hợp đồng bộ, bất đồng bộ và phát lại. Module `shared` chỉ giữ những hợp đồng ổn định dùng chung; các module nghiệp vụ tiếp tục sở hữu trạng thái và ý nghĩa telemetry của chúng.
+This hands-on exercise is complete when the learner can **prove module boundaries via tests and documentation**, **inspect metadata via Actuator**, **explain metrics/traces for calls and events**, and **demonstrate idempotency and correlation/context propagation** across synchronous, asynchronous, and replay scenarios. The `shared` module holds only stable shared contracts; business modules continue owning their state and telemetry semantics.
 
-**Ghi chú phiên bản:** Các annotation và API minh họa dùng khái niệm Spring Modulith, Spring Boot, Micrometer và Spring Framework phổ biến; tên starter, mức hỗ trợ Actuator, đường dẫn sinh tài liệu, phiên bản `ContextPropagatingTaskDecorator` và tính năng event publication có thể khác giữa các dòng phát hành. Khi triển khai một dự án cụ thể, khóa BOM tương thích, kiểm tra dependency resolution, chạy test/module graph và xác minh tín hiệu runtime thay vì suy ra từ cấu hình mẫu.
+**Version note:** illustrative annotations and APIs reflect common Spring Modulith, Spring Boot, Micrometer, and Spring Framework concepts; starter names, Actuator support, documentation output paths, `ContextPropagatingTaskDecorator` versions, and event publication features can vary across release lines. When implementing a concrete project, lock compatible BOMs, check dependency resolution, run tests/module graphs, and verify live runtime signals rather than inferring from sample configurations.

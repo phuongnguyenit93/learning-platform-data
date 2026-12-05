@@ -1,60 +1,60 @@
-# Producer adapter
+# Producer Adapter
 
-Producer adapter là thành phần ở ranh giới giữa application event của ứng dụng Spring Modulith và message broker. Nó nhận sự kiện cần externalize, chuyển sự kiện thành thông điệp theo hợp đồng tích hợp, xác định destination, gửi thông điệp bằng client của broker và xử lý kết quả gửi.
+A producer adapter is the component at the boundary between a Spring Modulith application's application events and a message broker. It receives an event to externalize, transforms the event into a message according to the integration contract, resolves the destination, sends the message via the broker client, and handles the send result.
 
-Adapter giúp module nghiệp vụ chỉ công bố sự kiện đã xảy ra. Module không cần biết Kafka topic, RabbitMQ exchange, credential, serializer hay cách retry của broker. Những chi tiết đó thuộc lớp tích hợp và cấu hình triển khai.
+The adapter lets business modules simply publish events that have occurred. A module does not need to know about Kafka topics, RabbitMQ exchanges, credentials, serializers, or broker retry mechanics. Those details belong to the integration layer and deployment configuration.
 
-Trong Spring Modulith, annotation `@Externalized` đánh dấu event cần được đưa ra ngoài và cung cấp target identifier. Target là khóa định tuyến để integration tìm cách gửi event. Nó không tự đại diện cho một Kafka topic, RabbitMQ queue hoặc consumer cụ thể trong mọi cấu hình. Cách ánh xạ target sang destination phụ thuộc integration và adapter mà ứng dụng sử dụng.
+In Spring Modulith, the `@Externalized` annotation marks an event to be sent externally and provides a target identifier. The target is a routing key used by the integration to determine how to send the event. It does not by itself represent a specific Kafka topic, RabbitMQ queue, or consumer across all configurations. How a target maps to a destination depends on the integration and adapter the application uses.
 
-## 1. Vai trò và ranh giới của producer adapter
+## 1. Role and Boundaries of the Producer Adapter
 
-Producer adapter chịu trách nhiệm chuyển đổi giữa hai mô hình:
+The producer adapter is responsible for translating between two models:
 
-- **Application event:** biểu diễn sự kiện nghiệp vụ trong ứng dụng, có kiểu dữ liệu và ngữ nghĩa do producer sở hữu.
-- **Broker message:** thông điệp trên wire format, có payload, headers, destination và metadata theo quy ước tích hợp.
+- **Application event:** represents a business event inside the application, with data types and semantics owned by the producer.
+- **Broker message:** a message in wire format, carrying payload, headers, destination, and metadata according to integration conventions.
 
-Một adapter tốt giữ các trách nhiệm này ở ranh giới rõ ràng:
+A well-designed adapter keeps these responsibilities within clear boundaries:
 
-| Trách nhiệm | Việc adapter cần thực hiện |
+| Responsibility | What the adapter must do |
 |---|---|
-| Nhận diện event | Xác định loại event và target identifier |
-| Định tuyến | Ánh xạ target sang topic, exchange hoặc destination |
-| Mapping | Chuyển event thành payload công bố ra ngoài |
-| Serialization | Chuyển payload thành wire format đã thống nhất |
-| Metadata | Gắn event ID, event type, schema version, correlation ID |
-| Gửi message | Gọi broker client với destination và headers phù hợp |
-| Xác nhận | Xác định khi nào broker đã xác nhận việc gửi theo cấu hình |
-| Lỗi và phục hồi | Phân loại lỗi, để publication còn khả năng retry khi gửi thất bại |
-| Quan sát | Ghi log, metric và trace ở ranh giới gửi |
+| Event identification | Determine the event type and target identifier |
+| Routing | Map the target to a topic, exchange, or destination |
+| Mapping | Transform the event into an externally published payload |
+| Serialization | Convert the payload into the agreed wire format |
+| Metadata | Attach event ID, event type, schema version, correlation ID |
+| Message sending | Invoke the broker client with the appropriate destination and headers |
+| Acknowledgement | Determine when the broker has acknowledged the send per configuration |
+| Failure and recovery | Classify errors and leave publications retryable when sending fails |
+| Observability | Record logs, metrics, and traces at the send boundary |
 
-Adapter không nên chứa quy tắc nghiệp vụ như tính lại tổng tiền, tự quyết định trạng thái đơn hàng hoặc thay đổi dữ liệu miền. Nếu cần biến đổi có ý nghĩa nghiệp vụ, hãy thực hiện ở module sở hữu dữ liệu trước khi phát event hoặc trong một bước mapping có hợp đồng được quản lý rõ.
+An adapter should not contain business rules such as recalculating order totals, deciding order status, or mutating domain data. If business-meaningful transformation is needed, perform it in the module owning the data before publishing the event, or in a mapping step with a clearly governed contract.
 
-## 2. Luồng từ application event đến broker
+## 2. Flow from Application Event to Broker
 
-Một luồng externalization thường có các bước sau:
+An externalization flow typically follows these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Module nghiệp vụ cập nhật dữ liệu"] --> B["Phát application event"]
-    B --> C["Publication được ghi nhận"]
+    A["Business module updates data"] --> B["Publish application event"]
+    B --> C["Publication is recorded"]
     C --> D["Externalization listener / producer adapter"]
-    D --> E["Map target và tạo message"]
-    E --> F["Serialize payload và headers"]
-    F --> G["Broker client gửi message"]
-    G --> H{"Broker xác nhận?"}
-    H -->|Có| I["Adapter hoàn tất xử lý publication"]
-    H -->|Không| J["Giữ publication chưa hoàn tất"]
-    J --> K["Retry hoặc xử lý lỗi"]
+    D --> E["Map target and build message"]
+    E --> F["Serialize payload and headers"]
+    F --> G["Broker client sends message"]
+    G --> H{"Broker acknowledged?"}
+    H -->|Yes| I["Adapter completes publication handling"]
+    H -->|No| J["Retain incomplete publication"]
+    J --> K["Retry or handle failure"]
     K --> G
 ~~~
 
-Giao dịch nghiệp vụ và việc gửi message ra broker có thể nằm ở hai ranh giới tài nguyên khác nhau. Việc producer commit dữ liệu không đồng nghĩa broker đã nhận message; broker xác nhận cũng không đồng nghĩa consumer đã xử lý xong nghiệp vụ.
+The business transaction and sending a message to the broker may sit on two separate resource boundaries. Committing data in the producer does not mean the broker has received the message; broker acknowledgement does not mean the consumer has finished processing the business logic.
 
-Event Publication Registry của Spring Modulith giúp theo dõi publication mà framework quản lý. Với externalization được cấu hình phù hợp, registry hỗ trợ phát hiện và phục hồi publication chưa hoàn tất. Adapter cần kết thúc xử lý đúng thời điểm theo mức xác nhận mà integration quy định để registry không ghi nhận hoàn tất quá sớm.
+Spring Modulith's Event Publication Registry helps track publications managed by the framework. With properly configured externalization, the registry supports detecting and recovering incomplete publications. The adapter must finish processing at the right moment according to the acknowledgement level defined by the integration so the registry does not mark completion prematurely.
 
-## 3. Đánh dấu event cần externalize
+## 3. Marking Events for Externalization
 
-Event nên mô tả một sự kiện nghiệp vụ đã xảy ra và mang dữ liệu cần thiết cho consumer. Ví dụ:
+An event should describe a business occurrence and carry the data needed by consumers. For example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -73,9 +73,9 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Target identifier `orders.order-paid` mô tả loại thông điệp được công bố. Producer không cần khai báo từng consumer như billing-service hay analytics-service trong event. Các consumer đăng ký subscription của mình ở phía broker.
+The target identifier `orders.order-paid` describes the type of message being published. The producer does not need to declare individual consumers like billing-service or analytics-service in the event. Consumers register their own subscriptions on the broker side.
 
-Publisher phát event cùng giao dịch nghiệp vụ:
+The publisher emits the event alongside the business transaction:
 
 ~~~java
 @Service
@@ -102,38 +102,38 @@ class PaymentService {
 }
 ~~~
 
-Ví dụ minh họa ranh giới phát event. Cấu hình transaction phase, publication registry và externalization adapter phải được thiết lập theo integration đang dùng. Không nên giả định rằng chỉ thêm annotation là ứng dụng đã có broker connection, credential, serializer hoặc tài nguyên destination.
+This example illustrates the event publication boundary. Transaction phase configuration, the publication registry, and the externalization adapter must be set up according to the integration in use. Do not assume that merely adding the annotation gives the application a broker connection, credentials, serializers, or destination resources.
 
-## 4. Ánh xạ target sang destination
+## 4. Mapping Targets to Destinations
 
-Target identifier cần được ánh xạ một cách ổn định và có thể kiểm soát. Ví dụ:
+Target identifiers must be mapped stably and controllably. For example:
 
-| Target identifier | Destination ví dụ | Ghi chú |
+| Target identifier | Example destination | Notes |
 |---|---|---|
-| orders.order-paid | Kafka topic `orders.order-paid` | Các consumer độc lập dùng group riêng |
-| orders.order-cancelled | Kafka topic `orders.order-cancelled` | Event khác có thể có retention riêng |
-| orders.order-paid | AMQP exchange `orders.events`, routing key `order.paid` | Queue subscription được bind ở phía broker |
+| orders.order-paid | Kafka topic `orders.order-paid` | Independent consumers use separate groups |
+| orders.order-cancelled | Kafka topic `orders.order-cancelled` | Different events can have separate retention |
+| orders.order-paid | AMQP exchange `orders.events`, routing key `order.paid` | Queue subscriptions are bound on the broker side |
 
-Đây là các quy ước minh họa, không phải ánh xạ tự động bắt buộc của mọi adapter. Một integration có thể dùng target làm tên topic; integration khác có thể dùng bảng cấu hình để ánh xạ target tới exchange và routing key.
+These are illustrative conventions, not mandatory automatic mappings for every adapter. One integration may use the target as a topic name; another may use a configuration table to map the target to an exchange and routing key.
 
-Nên quản lý ánh xạ tập trung theo môi trường. Ví dụ, target nghiệp vụ vẫn giữ nguyên giữa development, staging và production, trong khi destination, broker endpoint và credential thay đổi theo cấu hình triển khai.
+Mappings should be managed centrally per environment. For example, the business target stays the same across development, staging, and production, while the destination, broker endpoints, and credentials vary by deployment configuration.
 
-Một cấu hình ánh xạ cần xử lý rõ:
+A mapping configuration should explicitly handle:
 
-- Target không tồn tại hoặc chưa được cấu hình.
-- Target trỏ tới destination sai môi trường.
-- Destination chưa được tạo hoặc producer không có quyền publish.
-- Một target cần định tuyến đến nhiều destination.
-- Destination thay đổi tên trong quá trình migration.
-- Các target có yêu cầu retention, partition hoặc quyền truy cập khác nhau.
+- Non-existent or unconfigured targets.
+- Targets pointing to the wrong environment's destination.
+- Destinations not yet provisioned or missing producer publish permissions.
+- One target needing to route to multiple destinations.
+- Destination renames during migrations.
+- Targets with differing retention, partitioning, or access control requirements.
 
-Không nên âm thầm gửi một target không xác định vào destination mặc định. Điều đó có thể làm event đi sai nơi và khó phát hiện. Hãy fail fast khi cấu hình thiếu hoặc ghi nhận lỗi cấu hình theo cách có thể quan sát.
+Never silently route an unknown target to a default destination. Doing so can send events to the wrong place and make issues hard to detect. Fail fast when configuration is missing or record configuration errors in an observable way.
 
-## 5. Tạo message envelope và headers
+## 5. Creating the Message Envelope and Headers
 
-Payload chứa dữ liệu nghiệp vụ; headers chứa metadata phục vụ định tuyến, truy vết và xử lý. Có thể dùng envelope chung để consumer đọc các event theo một cấu trúc thống nhất.
+The payload holds business data; headers hold metadata for routing, tracing, and processing. A shared envelope can be used so consumers read events with a consistent structure.
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ~~~json
 {
@@ -150,25 +150,25 @@ Ví dụ JSON minh họa:
 }
 ~~~
 
-Một số metadata có thể được đặt trong broker headers thay vì body. Producer và consumer phải thống nhất vị trí của chúng; không nên để cùng một trường có hai giá trị khác nhau ở header và payload.
+Some metadata can be placed in broker headers instead of the body. Producer and consumer must agree on their placement; avoid having the same field carry two different values in headers and payload.
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| eventId | Nhận diện event và hỗ trợ idempotency |
-| eventType | Xác định loại sự kiện |
-| schemaVersion | Chọn schema hoặc quy tắc giải mã |
-| occurredAt | Thời điểm nghiệp vụ xảy ra |
-| correlationId | Liên kết log và trace giữa các hệ thống |
-| contentType | Cho biết định dạng payload |
-| producer | Nhận diện ứng dụng phát event, nếu contract cần |
+| eventId | Identify the event and support idempotency |
+| eventType | Identify the event type |
+| schemaVersion | Select schema or decoding rules |
+| occurredAt | Business timestamp when the event occurred |
+| correlationId | Link logs and traces across systems |
+| contentType | Indicate payload format |
+| producer | Identify the publishing application, if required by contract |
 
-Không đưa credential, access token hoặc dữ liệu bí mật vào header. Headers thường được log, hiển thị trong công cụ quản trị broker hoặc sao chép qua nhiều hệ thống.
+Never put credentials, access tokens, or secret data into headers. Headers are commonly logged, displayed in broker management tools, or copied across multiple systems.
 
-## 6. Mapping và serialization
+## 6. Mapping and Serialization
 
-Adapter cần chuyển event thành một payload công bố ổn định. Không nên serialize trực tiếp entity JPA hoặc object graph nội bộ. Hãy dùng DTO riêng và mapping tường minh để kiểm soát trường dữ liệu, kiểu số, thời gian, enum và schema version.
+The adapter should transform the event into a stable published payload. Avoid directly serializing JPA entities or internal object graphs. Use dedicated DTOs and explicit mappings to control fields, numeric types, date/time formats, enums, and schema versions.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record OrderPaidPayload(
@@ -180,7 +180,7 @@ public record OrderPaidPayload(
 ) {}
 ~~~
 
-Mapping từ event sang payload:
+Mapping from event to payload:
 
 ~~~java
 OrderPaidPayload toPayload(OrderPaid event) {
@@ -194,26 +194,26 @@ OrderPaidPayload toPayload(OrderPaid event) {
 }
 ~~~
 
-Trong ví dụ, total được chuyển thành chuỗi decimal để tránh consumer khác ngôn ngữ diễn giải JSON number bằng floating point thiếu chính xác. Nếu tổ chức chọn kiểu khác, cần công bố precision, scale và quy tắc parse trong contract.
+In the example, `total` is converted to a decimal string to prevent consumers in other languages from interpreting JSON numbers with imprecise floating-point values. If the organization chooses another type, publish the precision, scale, and parsing rules in the contract.
 
-Serializer phải thống nhất với consumer về:
+The serializer must align with consumers on:
 
-- JSON, Avro, Protobuf hoặc wire format khác.
-- Quy tắc ngày giờ và timezone.
-- Decimal, số nguyên lớn và enum.
-- Null, field bị bỏ qua và default.
-- Tên field và chính sách tương thích schema.
-- Kích thước tối đa và giới hạn độ sâu payload.
+- JSON, Avro, Protobuf, or another wire format.
+- Date/time and timezone rules.
+- Decimals, large integers, and enums.
+- Nulls, omitted fields, and defaults.
+- Field names and schema compatibility policies.
+- Maximum size and payload depth limits.
 
-Spring Boot có thể quản lý ObjectMapper dùng chung, nhưng adapter phải thực sự sử dụng cấu hình đó. Một serializer được tạo riêng trong adapter hoặc test có thể không áp dụng cùng module Java Time, naming strategy hay cách xử lý null như cấu hình runtime.
+Spring Boot may manage a shared `ObjectMapper`, but the adapter must actually use that configuration. A serializer instantiated separately in an adapter or test might not apply the same Java Time module, naming strategy, or null handling as the runtime configuration.
 
-## 7. Gửi message và xử lý acknowledgment
+## 7. Sending Messages and Handling Acknowledgements
 
-Producer adapter cần biết chính xác broker client xác nhận điều gì. Tùy công nghệ, kết quả có thể cho biết request đã được gửi, broker đã nhận, partition đã lưu bản ghi hoặc exchange đã định tuyến message. Cấu hình durability, replication, publisher confirm và delivery mode quyết định mức bảo đảm thực tế.
+The producer adapter needs to know exactly what the broker client acknowledges. Depending on the technology, the result may indicate that the request was dispatched, the broker received it, the partition persisted the record, or the exchange routed the message. Durability, replication, publisher confirms, and delivery mode settings determine the actual guarantee level.
 
-Không nên coi việc gọi hàm send hoặc đưa message vào buffer nội bộ của client là broker đã nhận message. Nếu client gửi bất đồng bộ, adapter cần đợi kết quả hoàn tất hoặc sử dụng cơ chế async mà integration và publication registry hỗ trợ. Chỉ trả về thành công sau khi đạt mốc xác nhận đã chọn.
+Do not treat calling a send function or putting a message into the client's internal buffer as proof that the broker received the message. If the client sends asynchronously, the adapter must await completion or use the async mechanism supported by the integration and publication registry. Only return success after reaching the chosen acknowledgement milestone.
 
-Một port minh họa cho adapter tùy biến:
+An illustrative port for a custom adapter:
 
 ~~~java
 public interface BrokerPublisher {
@@ -233,139 +233,138 @@ public record PublishReceipt(
 ) {}
 ~~~
 
-Đây là interface minh họa ở tầng ứng dụng, không phải API Spring Modulith. Adapter cụ thể có thể dùng KafkaTemplate, AmqpTemplate hoặc client tương ứng. Điều quan trọng là kết quả trả về phản ánh acknowledgment thật của broker theo cấu hình, và lỗi gửi được truyền về luồng publication để có thể phục hồi.
+This is an illustrative application-layer interface, not a Spring Modulith API. A concrete adapter may use `KafkaTemplate`, `AmqpTemplate`, or the corresponding client. What matters is that the returned outcome reflects genuine broker acknowledgement per configuration, and send failures propagate back to the publication flow for recovery.
 
-Với Kafka, hãy xác định producer acknowledgment, idempotence, retry, partition key và replication policy. Với RabbitMQ, hãy xác định publisher confirms, exchange durability, message persistence, routing và hành vi khi message không được route. Không dùng một khái niệm "send thành công" chung cho mọi broker mà bỏ qua khác biệt của chúng.
+With Kafka, define producer acknowledgements, idempotence, retries, partition keys, and replication policies. With RabbitMQ, define publisher confirms, exchange durability, message persistence, routing, and unroutable message behavior. Do not apply a generic "send succeeded" concept across all brokers while ignoring their differences.
 
-## 8. Khóa partition và thứ tự thông điệp
+## 8. Partition Keys and Message Ordering
 
-Nếu các event liên quan đến cùng một aggregate cần được xử lý theo thứ tự, producer phải chọn key phù hợp. Với Kafka, record key thường được dùng để chọn partition. Những event có cùng key thường được ghi vào cùng partition và giữ thứ tự trong partition đó.
+If events related to the same aggregate must be processed in order, the producer must select an appropriate key. With Kafka, the record key is typically used to choose a partition. Events with the same key are usually written to the same partition and preserve ordering within that partition.
 
-Ví dụ, dùng order ID làm key:
+For example, using order ID as the key:
 
 ~~~text
 key = orderId
 value = serialized OrderPaid payload
 ~~~
 
-Không dùng event ID làm partition key nếu mục tiêu là gom các event của cùng một đơn hàng về một partition; mỗi event ID khác nhau có thể phân tán chúng.
+Do not use event ID as the partition key if the goal is to group events for the same order onto one partition; distinct event IDs may scatter them across partitions.
 
-Thứ tự không được bảo đảm toàn cục giữa nhiều partition. Nếu consumer xử lý song song hoặc retry, thứ tự hoàn tất nghiệp vụ cũng có thể khác thứ tự broker giao message. Khi thứ tự có ý nghĩa, cần xác định aggregate key, version hoặc sequence number và quy tắc phát hiện event đến muộn.
+Ordering is not guaranteed globally across multiple partitions. If consumers process concurrently or retry, business completion order can also differ from broker delivery order. When order matters, define the aggregate key, version or sequence number, and rules for detecting late-arriving events.
 
-Với AMQP, thứ tự phụ thuộc queue, consumer concurrency, redelivery và cấu hình broker. Nhiều consumer đọc cùng queue có thể xử lý song song. Nếu cần thứ tự theo aggregate, cân nhắc queue hoặc partitioning theo khóa và giới hạn concurrency phù hợp.
+With AMQP, ordering depends on queues, consumer concurrency, redeliveries, and broker configuration. Multiple consumers reading from the same queue can process concurrently. If per-aggregate ordering is required, consider keyed queues or partitioning and appropriately bounded concurrency.
 
-## 9. Độ tin cậy: publication registry, retry và duplicate
+## 9. Reliability: Publication Registry, Retries, and Duplicates
 
-Giao dịch cơ sở dữ liệu và broker thường không tham gia cùng một giao dịch phân tán. Có thể xảy ra các tình huống:
+Database transactions and brokers typically do not participate in the same distributed transaction. The following situations can occur:
 
-- Producer commit dữ liệu nhưng tiến trình dừng trước khi gửi message.
-- Broker nhận message nhưng kết nối đứt trước khi producer nhận acknowledgment.
-- Producer retry sau timeout trong khi broker đã nhận message trước đó.
-- Adapter trả thành công quá sớm khi client mới chỉ buffer message.
-- Broker từ chối message vì destination, quota hoặc quyền truy cập.
+- The producer commits data but the process stops before sending the message.
+- The broker receives the message but the connection drops before the producer receives the acknowledgement.
+- The producer retries after a timeout even though the broker already received the earlier message.
+- The adapter returns success prematurely when the client had only buffered the message.
+- The broker rejects the message due to destination, quota, or permission issues.
 
-Event Publication Registry của Spring Modulith giúp lưu trạng thái publication và tìm những publication chưa hoàn tất để phục hồi. Với externalization, cần cấu hình storage bền vững phù hợp và bảo đảm listener/adapter chỉ hoàn tất publication sau khi đạt mốc gửi đã định nghĩa.
+Spring Modulith's Event Publication Registry stores publication state and finds incomplete publications for recovery. For externalization, configure suitable durable storage and ensure the listener/adapter only completes a publication after reaching the defined send milestone.
 
-Một timeout không chứng minh broker chưa nhận message. Vì vậy, retry có thể tạo duplicate. Producer nên giữ event ID ổn định; consumer cần idempotency để xử lý cùng event nhiều lần mà không tạo side effect trùng.
+A timeout does not prove the broker did not receive the message. Therefore, retries can create duplicates. Producers should keep event IDs stable; consumers need idempotency to process the same event multiple times without producing duplicate side effects.
 
-Retry policy nên phân biệt:
+Retry policies should distinguish between error types:
 
-| Lỗi | Hướng xử lý |
+| Error | Handling approach |
 |---|---|
-| Timeout hoặc lỗi kết nối tạm thời | Retry với backoff và jitter |
-| Broker quá tải hoặc throttling | Giảm tốc độ gửi, retry theo chính sách |
-| Credential hoặc quyền publish sai | Cảnh báo và sửa cấu hình trước khi retry |
-| Destination không tồn tại | Xem là lỗi cấu hình, không retry vô hạn |
-| Payload không serialize được | Cách ly event và xử lý lỗi contract |
-| Message vượt giới hạn kích thước | Sửa payload hoặc dùng tham chiếu object storage |
+| Timeout or transient connection failure | Retry with backoff and jitter |
+| Broker overload or throttling | Reduce send rate, retry according to policy |
+| Invalid credentials or publish permissions | Alert and fix configuration before retrying |
+| Destination does not exist | Treat as configuration error, do not retry indefinitely |
+| Payload fails to serialize | Quarantine the event and handle contract error |
+| Message exceeds size limit | Fix payload or use object storage reference |
 
-Không nuốt exception rồi trả về bình thường. Nếu adapter báo thành công trong khi broker chưa nhận message, publication registry có thể đánh dấu hoàn tất và ứng dụng mất khả năng phục hồi phần việc đó.
+Never swallow exceptions and return normally. If an adapter reports success when the broker has not received the message, the publication registry may mark it completed and the application loses the ability to recover that work.
 
-## 10. Transaction boundary và thứ tự phát event
+## 10. Transaction Boundaries and Event Emission Order
 
-Event thường được phát trong giao dịch cập nhật nghiệp vụ. Cần bảo đảm event phản ánh trạng thái đã commit. Spring Modulith Event Publication Registry hỗ trợ theo dõi publication trong luồng giao dịch mà framework quản lý; lựa chọn transaction phase và persistence implementation cần phù hợp với kiến trúc ứng dụng.
+Events are usually published within the business update transaction. Ensure events reflect committed state. Spring Modulith's Event Publication Registry supports tracking publications in the framework-managed transaction flow; the choice of transaction phase and persistence implementation must fit the application architecture.
 
-Không nên tự gửi message từ giữa một giao dịch chưa commit rồi giả định database và broker sẽ cùng rollback. Nếu broker đã nhận message nhưng database rollback, consumer có thể quan sát một sự kiện chưa thực sự xảy ra.
+Avoid sending messages directly from the middle of an uncommitted transaction assuming the database and broker will roll back together. If the broker receives the message while the database rolls back, consumers may observe an event that never actually occurred.
 
-Cũng không nên tự xây một hàng đợi trong bộ nhớ để gửi sau commit nếu cần phục hồi khi tiến trình dừng. Một tác vụ trong bộ nhớ có thể mất khi ứng dụng restart. Hãy dùng publication registry bền vững hoặc mô hình outbox đã được thiết kế và kiểm thử cho yêu cầu đó.
+Likewise, avoid building your own in-memory queue for post-commit sending if recovery across process shutdowns is required. An in-memory task can be lost when the application restarts. Use a durable publication registry or an outbox pattern designed and tested for that requirement.
 
-Nếu ứng dụng cần atomicity giữa cập nhật dữ liệu và việc ghi nhận công việc cần gửi, publication record phải được ghi trong ranh giới giao dịch phù hợp. Gửi broker sau đó là bước riêng có thể retry. Cơ chế này giảm nguy cơ mất dấu event nhưng không biến toàn bộ hành trình tới consumer thành một giao dịch nguyên tử.
+If the application needs atomicity between data updates and recording work to be sent, the publication record must be written within the appropriate transaction boundary. Sending to the broker afterward is a separate, retryable step. This mechanism reduces the risk of losing track of events, though it does not turn the entire journey to the consumer into an atomic transaction.
 
-## 11. Bảo mật và kiểm soát cấu hình producer
+## 11. Security and Producer Configuration Control
 
-Producer adapter thường có quyền publish vào một hoặc nhiều destination. Hãy cấp quyền tối thiểu theo target và môi trường. Không dùng chung credential giữa producer và consumer nếu không cần thiết.
+A producer adapter often has permission to publish to one or more destinations. Grant least-privilege permissions per target and environment. Do not share credentials between producers and consumers unless necessary.
 
-Các cấu hình cần quản lý ngoài mã nguồn:
+Configurations to manage outside source code:
 
-- Broker bootstrap servers hoặc endpoint.
-- Credential, certificate và truststore.
-- Destination, routing key và partition policy.
-- Timeout, retry, batch size và buffer limit.
-- Serialization format và schema registry endpoint.
-- TLS, authentication và authorization.
-- Message size limit và compression.
+- Broker bootstrap servers or endpoints.
+- Credentials, certificates, and truststores.
+- Destinations, routing keys, and partition policies.
+- Timeouts, retries, batch sizes, and buffer limits.
+- Serialization formats and schema registry endpoints.
+- TLS, authentication, and authorization.
+- Message size limits and compression.
 
-Không ghi secret trong source code, event payload, broker header hoặc log. Không log toàn bộ payload nếu có dữ liệu cá nhân, thông tin thanh toán hoặc bí mật nghiệp vụ. Cấu hình sai destination có thể gửi dữ liệu sang môi trường hoặc consumer không được phép, vì vậy cần kiểm tra mapping khi ứng dụng khởi động.
+Never write secrets in source code, event payloads, broker headers, or logs. Do not log full payloads if they contain personal data, payment details, or business secrets. Misconfiguring a destination can route data to an unauthorized environment or consumer, so validate mappings at application startup.
 
-## 12. Quan sát producer adapter
+## 12. Observing the Producer Adapter
 
-Producer cần có khả năng trả lời: event nào đang chờ gửi, target nào đang lỗi, broker đã xác nhận bao nhiêu message và publication nào đang bị retry?
+The producer needs to answer: which events are waiting to be sent, which targets are failing, how many messages has the broker acknowledged, and which publications are retrying?
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số publication externalization được tạo và hoàn tất.
-- Số publication incomplete và tuổi publication lâu nhất.
-- Tỷ lệ publish thành công/thất bại theo target.
-- Thời gian từ lúc nhận event đến lúc broker acknowledgment.
-- Số lần retry, timeout và lỗi serialization.
-- Số message bị broker từ chối hoặc không được route.
-- Kích thước payload và tỷ lệ nén nếu có.
+- Count of externalization publications created and completed.
+- Count of incomplete publications and age of the oldest publication.
+- Publish success/failure rate by target.
+- Latency from event receipt to broker acknowledgement.
+- Retry counts, timeouts, and serialization errors.
+- Count of messages rejected by the broker or unroutable.
+- Payload sizes and compression ratios, if applicable.
 
-Log có cấu trúc nên chứa event ID, event type, target, destination, broker message ID, correlation ID, attempt number và exception type. Không đưa toàn bộ payload hoặc secret vào log.
+Structured logs should include event ID, event type, target, destination, broker message ID, correlation ID, attempt number, and exception type. Do not put full payloads or secrets into logs.
 
-Trace nên tách span mapping/serialization và span publish để phân biệt lỗi ở adapter với độ trễ broker. Cảnh báo cần dựa trên tuổi publication incomplete, tỷ lệ lỗi và mức độ quan trọng của event, không chỉ dựa trên số exception.
+Traces should separate the mapping/serialization span from the publish span to distinguish adapter failures from broker latency. Alerts should be based on incomplete publication age, error rates, and event criticality—not merely exception counts.
 
-## 13. Kiểm thử producer adapter
+## 13. Testing the Producer Adapter
 
-Kiểm thử cần bao phủ mapping, serialization, routing và hành vi khi broker lỗi. Có thể dùng fake publisher cho unit test của mapping, nhưng cần integration test với broker hoặc môi trường tương thích để kiểm tra acknowledgment và cấu hình thật.
+Tests should cover mapping, serialization, routing, and broker failure behavior. You can use a fake publisher for mapping unit tests, but integration tests with a broker or compatible environment are needed to verify acknowledgements and real configuration.
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-- Event có target đúng được ánh xạ tới destination dự kiến.
-- Event được map sang payload có trường và kiểu dữ liệu theo contract.
-- Event ID, correlation ID và schema version được truyền đúng.
-- Serializer dùng đúng cấu hình runtime.
-- Producer nhận biết broker acknowledgment thành công.
-- Broker timeout hoặc từ chối publish làm publication chưa hoàn tất.
-- Retry không thay đổi event ID hoặc payload nghiệp vụ.
-- Message có key đúng để giữ thứ tự theo aggregate nếu yêu cầu.
-- Destination không tồn tại hoặc mapping thiếu tạo lỗi có thể quan sát.
-- Payload quá lớn hoặc không hợp lệ được xử lý theo chính sách.
-- Restart ứng dụng không làm mất publication chưa hoàn tất đã lưu bền vững.
+- Events with valid targets map to the expected destinations.
+- Events map to payloads with fields and data types matching the contract.
+- Event ID, correlation ID, and schema version are propagated accurately.
+- Serializer uses the actual runtime configuration.
+- Producer recognizes successful broker acknowledgements.
+- Broker timeouts or publish rejections leave publications incomplete.
+- Retries do not alter the event ID or business payload.
+- Messages carry the right key to preserve per-aggregate order if required.
+- Missing destinations or incomplete mappings raise observable errors.
+- Oversized or invalid payloads are handled according to policy.
+- Application restarts do not lose durably persisted incomplete publications.
 
-Một kiểm thử quan trọng là mô phỏng tình huống broker đã nhận message nhưng producer mất acknowledgment. Khi retry, broker có thể nhận bản thứ hai. Test này chứng minh consumer cần idempotency và producer không thể hứa exactly-once end-to-end chỉ dựa trên một lần gửi.
+An important test is simulating a scenario where the broker received the message but the producer lost the acknowledgement. On retry, the broker may receive a second copy. This test demonstrates why consumers need idempotency and why the producer cannot promise end-to-end exactly-once delivery based solely on a single send attempt.
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-**Để module nghiệp vụ gọi trực tiếp broker client.** Điều này làm module phụ thuộc transport, credential và routing. Hãy công bố application event và để adapter phụ trách giao tiếp bên ngoài.
+**Letting business modules call the broker client directly.** This couples modules to transport, credentials, and routing. Publish application events and let the adapter handle external communication.
 
-**Coi target identifier luôn là tên topic hoặc queue.** Mapping phụ thuộc integration. Hãy quản lý ánh xạ tường minh và kiểm tra cấu hình lúc khởi động.
+**Treating the target identifier as always being a topic or queue name.** Mapping depends on the integration. Manage mappings explicitly and validate configuration at startup.
 
-**Đánh dấu publication hoàn tất ngay sau khi gọi send bất đồng bộ.** Client có thể chưa nhận được acknowledgment. Hãy chờ kết quả hoặc dùng cơ chế async có trạng thái hoàn tất rõ.
+**Marking a publication completed right after an async send call.** The client may not have received acknowledgement yet. Await the result or use an async mechanism with explicit completion state.
 
-**Nuốt exception trong adapter.** Registry có thể hiểu nhầm message đã được gửi. Hãy để lỗi truyền về luồng phục hồi.
+**Swallowing exceptions inside the adapter.** The registry may mistakenly assume the message was sent. Propagate failures back to the recovery flow.
 
-**Retry vô hạn mọi loại lỗi.** Lỗi cấu hình và payload không hợp lệ không tự biến mất. Hãy phân loại lỗi, giới hạn retry và cách ly trường hợp không thể tự khắc phục.
+**Retrying every error indefinitely.** Configuration errors and invalid payloads do not resolve themselves. Classify errors, bound retries, and quarantine unrecoverable cases.
 
-**Dùng event ID làm key khi cần thứ tự theo aggregate.** Các event của cùng một đơn hàng có thể rơi vào partition khác nhau. Hãy chọn business aggregate ID làm key.
+**Using event ID as the key when per-aggregate ordering is needed.** Events for the same order may land on different partitions. Choose the business aggregate ID as the key.
 
-**Coi broker acknowledgment là consumer đã xử lý.** Producer chỉ biết mức xác nhận từ broker. Consumer cần cơ chế xác nhận và quan sát riêng.
+**Treating broker acknowledgement as consumer completion.** The producer only knows the confirmation level from the broker. Consumers need their own acknowledgement and observability mechanisms.
 
-**Serialize entity nội bộ.** Payload trở nên dễ thay đổi và có thể lộ dữ liệu không cần thiết. Hãy mapping sang DTO contract.
+**Serializing internal entities.** Payloads become brittle and may expose unnecessary data. Map to contract DTOs instead.
 
-## Kết luận
+## Conclusion
 
-Producer adapter chuyển application event thành broker message theo một hợp đồng tích hợp ổn định. Nó chịu trách nhiệm mapping target, tạo payload và metadata, serialize, gửi message, xử lý acknowledgment và để publication chưa hoàn tất có thể được phục hồi khi cần.
+A producer adapter turns application events into broker messages according to a stable integration contract. It handles target mapping, payload and metadata creation, serialization, message dispatch, acknowledgement handling, and leaving incomplete publications recoverable when needed.
 
-Khi adapter giữ ranh giới rõ, cấu hình destination được kiểm soát, acknowledgment phản ánh đúng mức bảo đảm của broker và event ID được giữ ổn định qua retry, ứng dụng Spring Modulith có thể externalize event đáng tin cậy mà module nghiệp vụ không phải phụ thuộc trực tiếp vào công nghệ messaging.
-
+When the adapter maintains clear boundaries, destination configuration is controlled, acknowledgements reflect genuine broker guarantees, and event IDs stay stable across retries, a Spring Modulith application can externalize events reliably without business modules coupling directly to messaging technologies.

@@ -1,73 +1,73 @@
-# Kết hợp công cụ cục bộ với một dịch vụ ngoài hoặc MCP
+# Combining Local Tools with an External Service or MCP
 
-> **Chương:** Thực hành tổng hợp · **Mô-đun:** SPRING_AI_TOOL_CALLING · **Phiên bản tham chiếu:** Spring AI **2.1.0** trên Spring Boot **4.2**. Bài thực hành có hai lựa chọn tích hợp: **bài chính dùng REST API ngoài** để chạy được với một dịch vụ công khai; **bài mở rộng thay tool REST bằng một MCP server**. Cả hai đều ghép với một tool cục bộ trong cùng một lượt hội thoại.
+> **Chapter:** Capstone Practice · **Module:** SPRING_AI_TOOL_CALLING · **Reference Version:** Spring AI **2.1.0** on Spring Boot **4.2**. This practice has two integration options: **the main track uses an external REST API** so it runs against a public service; **the extension track replaces the REST tool with an MCP server**. Both combine with a local tool in the same conversation turn.
 
-## 1. Đề bài, đầu ra và phạm vi
+## 1. Problem Statement, Outputs, and Scope
 
-Xây dựng trợ lý tiếng Việt trả lời câu hỏi: “**Hà Nội hiện có nhiệt độ, độ ẩm và lượng mưa bao nhiêu?**”. Ứng dụng phải:
+Build an assistant that answers the question: "**What are the current temperature, humidity, and precipitation in Hanoi?**" The application must:
 
-1. Dùng tool **cục bộ** `resolve_city` để chuyển tên thành phố người dùng viết thành **mã thành phố chuẩn** trong một danh mục cho phép.
-2. Dùng tool **tích hợp ngoài** `read_current_weather` với mã chuẩn đó để gọi **Open-Meteo Forecast API** và đọc dữ liệu thời tiết hiện tại.
-3. Đưa kết quả tool về mô hình qua vòng tool calling của `ChatClient`; câu trả lời cuối ghi rõ **thành phố, thời điểm dữ liệu, nhiệt độ °C, độ ẩm % và lượng mưa mm**. Nếu dịch vụ ngoài lỗi, phải nói chưa lấy được dữ liệu; không bịa số liệu.
-4. Chứng minh bằng log/counter rằng **hai tool thực sự được gọi**, chứ không chỉ có lời văn mô phỏng gọi tool.
-5. Có đường thử âm tính, xử lý lỗi, giới hạn phạm vi công cụ và điểm mở rộng để thay REST tool bằng MCP.
+1. Use the **local** `resolve_city` tool to convert the user-supplied city name into a **standard city code** from an allowlisted catalog.
+2. Use the **external-integration** `read_current_weather` tool with that standard code to call the **Open-Meteo Forecast API** and read current weather data.
+3. Return tool results to the model via `ChatClient`'s tool-calling loop; the final answer must explicitly state **city, data timestamp, temperature in °C, humidity in %, and precipitation in mm**. If the external service fails, it must state that the data could not be retrieved; never fabricate numbers.
+4. Prove via logs/counters that **both tools were actually invoked**, not merely mentioned in prose simulating tool calls.
+5. Include negative test paths, error handling, tool-scope limits, and an extension point to replace the REST tool with MCP.
 
-Các con số thời tiết trong bài **không được cố định trước**: chúng thay đổi theo thời điểm, model nguồn và tình trạng của dịch vụ ngoài. Ví dụ ở đây **không thao tác ghi/xóa dữ liệu**, nhưng vẫn áp dụng nguyên tắc kiểm tra input, giới hạn truy cập mạng và che thông tin nhạy cảm.
+Weather numbers in this lesson are **not fixed**: they vary by time, upstream model, and external service availability. This example **does not write or delete data**, yet still applies input validation, network access limits, and sensitive-data redaction.
 
-### Điều kiện hoàn thành
+### Completion criteria
 
-| Hạng mục | Chứng cứ cần có |
+| Item | Required evidence |
 | --- | --- |
-| Tool cục bộ | `resolve_city("Hà Nội")` cho `cityCode="HN"`; input lạ bị từ chối |
-| Tool dịch vụ ngoài | Chỉ dùng `cityCode` thuộc allowlist để truy vấn Open-Meteo; chuyển dữ liệu JSON sang kiểu rõ ràng |
-| Tích hợp Spring AI | `ChatClient` công bố **cả hai** tool; quan sát được assistant tool call, tool result và final answer |
-| Lỗi | HTTP 429/5xx, timeout hoặc JSON thiếu field dẫn tới kết quả `UNAVAILABLE`, không có số giả |
-| Bảo vệ | Không cho mô hình quyết định URL, host hoặc tọa độ tùy ý; fallback resolver tắt |
-| Kiểm chứng | Test unit cho danh mục và adapter; test tích hợp với HTTP fake; live smoke test khi có Ollama và mạng |
+| Local tool | `resolve_city("Hà Nội")` produces `cityCode="HN"`; unrecognized inputs are rejected |
+| External tool | Queries Open-Meteo using only allowlisted `cityCode` values; maps JSON into strongly typed DTOs |
+| Spring AI integration | `ChatClient` exposes **both** tools; assistant tool calls, tool results, and final answer are observed |
+| Errors | HTTP 429/5xx, timeouts, or missing JSON fields yield `UNAVAILABLE`, with no fake numbers |
+| Safeguards | Model cannot choose arbitrary URLs, hosts, or coordinates; fallback resolver disabled |
+| Verification | Unit tests for catalog and adapter; integration tests with fake HTTP; live smoke test when Ollama and network are available |
 
-## 2. Kiến trúc: mô hình đề nghị, ứng dụng thực thi
+## 2. Architecture: Model Proposes, Application Executes
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient + ToolCallingAdvisor
-    participant M as Mô hình Ollama
+    participant M as Ollama Model
     participant L as Local CityLookupTools
     participant R as ExternalWeatherTools
     participant X as Open-Meteo REST API
-    U->>C: "Hà Nội hiện có thời tiết thế nào?"
+    U->>C: "What is the current weather in Hanoi?"
     C->>M: user + schemas resolve_city, read_current_weather
     M-->>C: tool call resolve_city(cityName="Hà Nội")
-    C->>L: Gọi @Tool cục bộ
-    L-->>C: {"cityCode":"HN","displayName":"Hà Nội"}
-    C->>M: ToolResponseMessage cho resolve_city
+    C->>L: Invoke local @Tool
+    L-->>C: {"cityCode":"HN","displayName":"Hanoi"}
+    C->>M: ToolResponseMessage for resolve_city
     M-->>C: tool call read_current_weather(cityCode="HN")
-    C->>R: Gọi @Tool tích hợp ngoài + ToolContext
-    R->>R: Kiểm tra HN trong allowlist
+    C->>R: Invoke external @Tool + ToolContext
+    R->>R: Verify HN is in allowlist
     R->>X: GET /v1/forecast?latitude=...&longitude=...&current=...
     X-->>R: JSON current
-    R-->>C: WeatherResult (đã thu gọn, đúng đơn vị)
-    C->>M: ToolResponseMessage cho read_current_weather
-    M-->>C: Câu trả lời cuối dựa trên WeatherResult
-    C-->>U: Kết quả có thời điểm và nguồn
+    R-->>C: WeatherResult (minimized, proper units)
+    C->>M: ToolResponseMessage for read_current_weather
+    M-->>C: Final answer grounded in WeatherResult
+    C-->>U: Result with timestamp and source
 ```
 
-**Các tầng trách nhiệm khác nhau:**
+**Distinct layers of responsibility:**
 
-- `@Tool` và `@ToolParam` tạo tên, mô tả và JSON schema mà mô hình nhìn thấy.
-- `ChatClient` trong Spring AI 2.1 đăng ký `ToolCallingAdvisor` để điều phối nhiều lượt: mô hình trả **yêu cầu**, `ToolCallingManager` chọn `ToolCallback` rồi **ứng dụng** thực thi, trả kết quả cho mô hình. Mô hình **không có quyền truy cập RestClient hoặc bean Spring**. [1]
-- `CityCatalog` quyết định dữ liệu nào ứng dụng cho phép; `ExternalWeatherTools` giữ URL cố định, tạo request HTTP, phân loại lỗi và thu gọn dữ liệu trả về.
-- `ToolContext` mang thông tin do server tạo, ví dụ `requestId`, principal hoặc tenant, tới phương thức tool **mà không gửi nó vào prompt của mô hình**. [1]
+- `@Tool` and `@ToolParam` generate the name, description, and JSON schema seen by the model.
+- `ChatClient` in Spring AI 2.1 registers `ToolCallingAdvisor` to orchestrate multiple turns: the model emits **requests**, `ToolCallingManager` resolves `ToolCallback` instances, and **the application** executes them and feeds results back to the model. The model **has no access to RestClient or Spring beans**. [1]
+- `CityCatalog` decides which data the application permits; `ExternalWeatherTools` keeps the URL fixed, builds HTTP requests, classifies errors, and minimizes returned data.
+- `ToolContext` carries server-generated metadata such as `requestId`, principal, or tenant into the tool method **without sending it in the model prompt**. [1]
 
-**Điểm cần hiểu:** lời nhắc khuyến khích mô hình dùng cả hai tool nhưng **không bảo đảm** model chọn đúng trình tự. Khi việc dùng tool A trước B là ràng buộc nghiệp vụ bắt buộc, ứng dụng phải điều phối hoặc kiểm tra ràng buộc đó ở backend; prompt là tín hiệu lựa chọn, không phải cơ chế cấp quyền.
+**Key takeaway:** prompt instructions encourage the model to use both tools, but **do not guarantee** it chooses the right order. Whenever calling tool A before B is a mandatory business constraint, enforce or orchestrate that constraint in the backend; prompts are a selection hint, not an authorization mechanism.
 
-## 3. Chuẩn bị môi trường Spring AI 2.1
+## 3. Preparing the Spring AI 2.1 Environment
 
-Bài chính cần JDK tương thích **Spring Boot 4.2** (tối thiểu Java 17; các snippet dùng record và switch expression), Maven, Spring Boot 4.2, Spring AI BOM 2.1.0, một mô hình Ollama **đã tải và có khả năng structured tool calling**, cùng kết nối HTTPS tới Open-Meteo. Spring AI 2.1.0 GA phát hành ngày 20/11/2026 và được xây trên Spring Boot 4.2. [2]
+The main track requires a JDK compatible with **Spring Boot 4.2** (Java 17 minimum; snippets use records and switch expressions), Maven, Spring Boot 4.2, Spring AI BOM 2.1.0, an Ollama model **pulled locally and capable of structured tool calling**, and HTTPS connectivity to Open-Meteo. Spring AI 2.1.0 GA was released on November 20, 2026 and builds on Spring Boot 4.2. [2]
 
-### 3.1. Khai báo dependency
+### 3.1. Declaring dependencies
 
-Ví dụ `pom.xml` tối giản cho nhánh REST (trong một **dự án thực hành riêng**, không phải file do bài này tự sinh trong repository):
+Minimal `pom.xml` example for the REST track (in a **separate practice project**, not a file auto-generated by this lesson in the repository):
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -126,9 +126,9 @@ Ví dụ `pom.xml` tối giản cho nhánh REST (trong một **dự án thực h
 </project>
 ```
 
-Với Spring Boot 4, dùng `spring-boot-starter-webmvc` (tên `spring-boot-starter-web` cũ vẫn tồn tại nhưng đã deprecated); HTTP/Jackson được dependency management của Boot quản lý. Không ép nhiều phiên bản Spring AI lẻ khác nhau; quản lý bằng **BOM 2.1.0**. Maven plugin Spring Boot trong `pom.xml` hỗ trợ chạy ứng dụng demo bằng `mvn spring-boot:run` khi code và môi trường đã sẵn sàng.
+With Spring Boot 4, use `spring-boot-starter-webmvc` (the older `spring-boot-starter-web` name still exists but is deprecated); HTTP/Jackson dependencies are managed by Boot's dependency management. Avoid mixing mismatched Spring AI artifact versions; manage them via **BOM 2.1.0**. The Spring Boot Maven plugin in `pom.xml` lets you run the demo app via `mvn spring-boot:run` once code and environment are ready.
 
-### 3.2. Cấu hình Ollama và phạm vi tool
+### 3.2. Configuring Ollama and tool scope
 
 ```yaml
 spring:
@@ -148,19 +148,19 @@ spring:
         include-content: false
 ```
 
-`qwen3:8b` là **lựa chọn minh họa**, không bảo đảm máy đã tải được hoặc tất cả phiên bản runtime của model sẽ chọn tool như mong muốn. Kiểm tra `ollama list`, dùng model có hỗ trợ tool calling và thay model ID đúng với máy; tải trước nếu cần (`ollama pull qwen3:8b`). `spring.ai.model.chat` là khóa chọn model chat ở thế hệ starter Spring AI hiện tại; `spring.ai.ollama.chat.enabled` đã bị loại bỏ. [3]
+`qwen3:8b` is an **illustrative choice**, with no guarantee it is already pulled on your machine or that every model runtime version selects tools identically. Check `ollama list`, pick a model supporting tool calling, and adjust the model ID to match your machine; pull it first if needed (`ollama pull qwen3:8b`). `spring.ai.model.chat` is the chat-model selection key in this generation of Spring AI starters; `spring.ai.ollama.chat.enabled` has been removed. [3]
 
-**Quy tắc an toàn:** `spring.ai.tools.resolution.fallback.enabled=false` (mặc định từ 2.0.1) ngăn thực thi tool ngoài tập được đính vào request chỉ vì resolver biết tên. Vẫn phải kiểm tra quyền ở business service khi mở rộng bài này sang dữ liệu riêng tư. [1]
+**Safety rule:** `spring.ai.tools.resolution.fallback.enabled=false` (default since 2.0.1) blocks executing tools outside the set attached to the request solely because the resolver recognizes a name. Still enforce authorization in business services when extending this lesson to private data. [1]
 
-### 3.3. Kiểm chứng API ngoài độc lập với LLM
+### 3.3. Verifying the external API independently of the LLM
 
-Open-Meteo dùng `GET https://api.open-meteo.com/v1/forecast` với `latitude`, `longitude` và tham số `current`. Bộ trường hiện tại gồm `temperature_2m`, `relative_humidity_2m`, `precipitation`; `current.time` chỉ thời điểm dữ liệu có hiệu lực, `current.interval` là khoảng tổng hợp (giây). Dữ liệu `precipitation` biểu thị tổng lượng trong khoảng tương ứng, **không phải xác suất mưa và không phải dự báo cả ngày**. [4]
+Open-Meteo uses `GET https://api.open-meteo.com/v1/forecast` with `latitude`, `longitude`, and `current`. The current field set includes `temperature_2m`, `relative_humidity_2m`, and `precipitation`; `current.time` indicates the observation timestamp, and `current.interval` is the aggregation interval (seconds). `precipitation` represents the total amount over that interval, **not rain probability and not a full-day forecast**. [4]
 
 ```bash
 curl -sS "https://api.open-meteo.com/v1/forecast?latitude=21.0285&longitude=105.8542&current=temperature_2m,relative_humidity_2m,precipitation&timezone=Asia%2FHo_Chi_Minh"
 ```
 
-Một kết quả có dạng (số giả **chỉ để mô tả cấu trúc**):
+Sample response shape (dummy numbers **solely to illustrate structure**):
 
 ```json
 {
@@ -185,11 +185,11 @@ Một kết quả có dạng (số giả **chỉ để mô tả cấu trúc**):
 }
 ```
 
-Không lấy `24.8` làm dự báo thực tế. Với request khác thời điểm, API có thể trả giá trị/`interval` khác. Mục tiêu smoke test là endpoint **trả JSON đúng schema** và đơn vị hợp lệ, không kiểm tra con số phải cố định.
+Do not treat `24.8` as a real forecast. Requests at different times may return different values/`interval`. The smoke test verifies that the endpoint **returns valid JSON matching the schema** and expected units, not fixed numbers.
 
-## 4. Xây dựng tool cục bộ: `resolve_city`
+## 4. Building the Local Tool: `resolve_city`
 
-Tool đầu tiên chuẩn hóa tên người dùng thành mã trong danh mục giới hạn. Danh mục giữ tọa độ **ở server**, không tin tọa độ do model tự điền.
+The first tool normalizes a user-provided city name into a code from a bounded catalog. The catalog keeps coordinates **on the server**, never trusting model-supplied coordinates.
 
 ```java
 // CityCatalog.java
@@ -206,7 +206,7 @@ public class CityCatalog {
 
     CityInfo byName(String input) {
         if (input == null || input.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tên thành phố");
+            throw new IllegalArgumentException("Missing city name");
         }
         String key = Normalizer.normalize(input.trim(), Normalizer.Form.NFD)
             .replaceAll("\\p{M}", "")
@@ -217,23 +217,23 @@ public class CityCatalog {
 
         return switch (key) {
             case "ha noi", "hanoi" ->
-                new CityInfo("HN", "Hà Nội", 21.0285, 105.8542);
+                new CityInfo("HN", "Hanoi", 21.0285, 105.8542);
             case "ho chi minh", "tp ho chi minh", "sai gon", "hcm" ->
-                new CityInfo("HCM", "TP. Hồ Chí Minh", 10.8231, 106.6297);
+                new CityInfo("HCM", "Ho Chi Minh City", 10.8231, 106.6297);
             default -> throw new IllegalArgumentException(
-                "Thành phố chưa có trong danh mục");
+                "City is not in the catalog");
         };
     }
 
     CityInfo byCode(String input) {
         if (input == null) {
-            throw new IllegalArgumentException("Thiếu cityCode");
+            throw new IllegalArgumentException("Missing cityCode");
         }
         return switch (input.trim().toUpperCase(Locale.ROOT)) {
             case "HN" -> byName("Hà Nội");
             case "HCM" -> byName("Hồ Chí Minh");
             default -> throw new IllegalArgumentException(
-                "cityCode không nằm trong danh mục");
+                "cityCode is not in the catalog");
         };
     }
 }
@@ -263,10 +263,10 @@ public class CityLookupTools {
     }
 
     @Tool(name = "resolve_city",
-          description = "Chuyển tên thành phố Việt Nam sang cityCode hợp lệ " +
-                        "để dùng cho tool read_current_weather.")
+          description = "Converts a Vietnamese city name to a valid cityCode " +
+                        "for use with the read_current_weather tool.")
     public CityMatch resolveCity(
-        @ToolParam(description = "Tên thành phố người dùng nói, ví dụ Hà Nội")
+        @ToolParam(description = "City name spoken by the user, e.g., Hanoi or Hà Nội")
         String cityName
     ) {
         CityInfo city = cities.byName(cityName);
@@ -276,21 +276,21 @@ public class CityLookupTools {
 }
 ```
 
-**Tại sao tách hai lớp?** `CityCatalog` là logic nghiệp vụ thuần để test độc lập. `CityLookupTools` là lớp adapter Spring AI công bố chức năng qua `@Tool`. Schema công bố chỉ cần `cityName`, kết quả có `cityCode`. Mô hình không nhận quyền quyết định nguồn dữ liệu ngoài.
+**Why separate the two classes?** `CityCatalog` is pure domain logic that can be unit-tested independently. `CityLookupTools` is the Spring AI adapter exposing functionality via `@Tool`. The exposed schema takes only `cityName`, and the output includes `cityCode`. The model receives no authority to choose external data sources.
 
-Ví dụ gọi `resolve_city("Hà Nội")` phải trả JSON tool-result tương đương:
+Calling `resolve_city("Hà Nội")` returns a tool-result JSON equivalent to:
 
 ```json
-{"cityCode":"HN","displayName":"Hà Nội"}
+{"cityCode":"HN","displayName":"Hanoi"}
 ```
 
-Trường hợp “Đà Nẵng” hiện **không** có trong danh mục là lỗi dữ liệu hợp lệ của bài thực hành. Có thể mở rộng danh mục theo nhu cầu, nhưng không nên silently gán thành một thành phố khác.
+An input like "Đà Nẵng", which is currently **not** in the catalog, is a valid negative-data test case for this practice. You can expand the catalog as needed, but never silently map it to another city.
 
-## 5. Viết adapter cho dịch vụ ngoài: `read_current_weather`
+## 5. Writing the External Service Adapter: `read_current_weather`
 
-Khác với tool local, tool ngoài chịu rủi ro mạng, timeouts, HTTP 429/5xx và dữ liệu không đầy đủ. Đặt toàn bộ xử lý HTTP trong adapter, chỉ trả **kết quả rút gọn có kiểu** cho mô hình.
+Unlike local tools, external tools face network failures, timeouts, HTTP 429/5xx responses, and incomplete payloads. Keep all HTTP handling inside the adapter and return only a **compact, strongly typed result** to the model.
 
-### 5.1. Cấu hình `RestClient` với timeout
+### 5.1. Configuring `RestClient` with timeouts
 
 ```java
 // ExternalHttpConfiguration.java
@@ -319,9 +319,9 @@ public class ExternalHttpConfiguration {
 }
 ```
 
-URL base được **cố định trong server**. Nếu nhận URL trực tiếp từ mô hình rồi `RestClient.get()` gọi tùy ý, ứng dụng có thể bị **SSRF** đến địa chỉ nội bộ/metadata service. Tách host và tọa độ ra khỏi các đối số tool là hàng rào rõ ràng, dễ kiểm thử.
+The base URL is **hardcoded on the server**. Accepting a raw URL directly from the model and invoking `RestClient.get()` arbitrarily could expose the app to **SSRF** against internal addresses or metadata services. Keeping hosts and coordinates out of tool arguments provides a clear, testable boundary.
 
-### 5.2. DTO chỉ đọc trường cần thiết
+### 5.2. DTO reading only required fields
 
 ```java
 // OpenMeteoResponse.java
@@ -357,9 +357,9 @@ record WeatherResult(
 ) {}
 ```
 
-`@JsonIgnoreProperties(ignoreUnknown = true)` giúp DTO không phụ thuộc các metadata/field khác trong phản hồi, còn kiểm tra null bảo đảm ứng dụng không tự gán giá trị mặc định 0 cho trường API bị thiếu. `current_units` được biết từ contract API và request giữ đơn vị mặc định Celsius/%/mm; nếu thay `temperature_unit` hoặc `precipitation_unit` thì phải cập nhật cả mapper và mô tả đơn vị trong tool result.
+`@JsonIgnoreProperties(ignoreUnknown = true)` decouples the DTO from unrelated metadata/fields in the response, while null checks prevent defaulting missing API fields to 0. `current_units` is known from the API contract, and the request preserves default Celsius/%/mm units; if you ever change `temperature_unit` or `precipitation_unit`, update both the mapper and the unit descriptions in the tool result.
 
-### 5.3. Tool gọi REST và trả lỗi có kiểm soát
+### 5.3. Tool calling REST and returning controlled errors
 
 ```java
 // ExternalWeatherTools.java
@@ -389,20 +389,20 @@ public class ExternalWeatherTools {
     }
 
     @Tool(name = "read_current_weather",
-          description = "Lấy thời tiết hiện tại từ Open-Meteo theo cityCode " +
-                        "HN hoặc HCM do resolve_city trả về. " +
-                        "Không nhận URL hay tọa độ tự do.")
+          description = "Reads current weather from Open-Meteo for cityCode " +
+                        "HN or HCM returned by resolve_city. " +
+                        "Does not accept arbitrary URLs or coordinates.")
     public WeatherResult readCurrentWeather(
-        @ToolParam(description = "Mã thành phố chuẩn, HN hoặc HCM")
+        @ToolParam(description = "Standard city code, HN or HCM")
         String cityCode,
         ToolContext toolContext
     ) {
         String requestId = (String) toolContext.getContext().get("requestId");
         if (requestId == null || requestId.isBlank()) {
-            throw new IllegalStateException("Thiếu requestId do server cấp");
+            throw new IllegalStateException("Missing server-issued requestId");
         }
 
-        CityInfo city = cities.byCode(cityCode); // Allowlist bắt buộc
+        CityInfo city = cities.byCode(cityCode); // Mandatory allowlist
         try {
             OpenMeteoResponse payload = openMeteoClient.get()
                 .uri(uri -> uri.path("/v1/forecast")
@@ -423,7 +423,7 @@ public class ExternalWeatherTools {
                     || current.humidityPercent() == null
                     || current.precipitation() == null
                     || current.interval() == null) {
-                return unavailable(city, "Thiếu trường dữ liệu thời tiết");
+                return unavailable(city, "Missing weather data fields");
             }
 
             log.info("tool=read_current_weather requestId={} city={} status=OK",
@@ -436,10 +436,10 @@ public class ExternalWeatherTools {
             );
         }
         catch (RestClientException ex) {
-            // Không ghi response body, token, URL chứa thông tin riêng tư.
+            // Never log response bodies, tokens, or URLs containing private data.
             log.warn("Weather upstream failed requestId={} city={} type={}",
                 requestId, city.code(), ex.getClass().getSimpleName());
-            return unavailable(city, "Dịch vụ thời tiết tạm thời không khả dụng");
+            return unavailable(city, "Weather service is temporarily unavailable");
         }
     }
 
@@ -452,17 +452,17 @@ public class ExternalWeatherTools {
 }
 ```
 
-**Ý nghĩa kỹ thuật:**
+**Technical significance:**
 
-- `ToolContext` là tham số đặc biệt, **không xuất hiện trong JSON Schema gửi mô hình**. Caller phải cung cấp context qua `ChatClient.toolContext(...)`; thiếu request ID khiến method dừng. Nếu thay request ID bằng actor/tenant, lấy chúng từ **session xác thực của server**, không từ câu trả lời hay input do mô hình tạo. [1]
-- `cityCode` nằm trong JSON Schema để mô hình có thể dùng kết quả `resolve_city`. Nhưng **validation server-side** vẫn phải chạy mỗi lần gọi; tool không cho đưa tọa độ và URL tùy ý.
-- Ở nhánh HTTP lỗi, trả cấu trúc có `status=UNAVAILABLE` và các số `null` để mô hình có tín hiệu lỗi đáng tin. Không trả `0 mm`, vì 0 là **một số liệu thực tế khác hoàn toàn “không biết”**.
-- `RestClientException` bao gồm nhiều lỗi HTTP/transport; cách xử lý trên **không retry**, phù hợp lab chỉ đọc. Với hệ thống thực, chỉ retry có giới hạn và chính sách theo HTTP status, timeout và quota; nếu tool có side effect, cần idempotency và đối soát.
-- `@Tool` **không tự phát HTTP request**; chính mã Java trong phương thức `readCurrentWeather` thực hiện request. Spring AI chỉ làm cầu nối giữa model tool request và callback.
+- `ToolContext` is a special parameter that **does not appear in the JSON Schema sent to the model**. Callers must supply context via `ChatClient.toolContext(...)`; a missing request ID stops the method. If replacing request ID with actor/tenant, obtain them from **the server's authenticated session**, never from model output or user text. [1]
+- `cityCode` is in the JSON Schema so the model can pass the output of `resolve_city`. Still, **server-side validation** runs on every call; the tool never accepts arbitrary coordinates or URLs.
+- On the HTTP error branch, returning `status=UNAVAILABLE` with `null` numeric fields gives the model a reliable failure signal. Never return `0 mm`, because 0 is **a real measurement completely different from "unknown"**.
+- `RestClientException` covers many HTTP/transport errors; the handler above **does not retry**, which suits a read-only lab. In production, retry only with bounded policies based on HTTP status, timeouts, and quotas; if a tool has side effects, require idempotency and reconciliation.
+- `@Tool` **does not issue HTTP requests on its own**; the Java code inside `readCurrentWeather` performs the request. Spring AI simply bridges the model's tool request and the callback.
 
-## 6. Ghép hai tool trong một lượt `ChatClient`
+## 6. Combining Both Tools in a Single `ChatClient` Turn
 
-Tạo ứng dụng Java tối giản chạy một câu hỏi cố định:
+Create a minimal Java application running a fixed question:
 
 ```java
 // WeatherAssistantApplication.java
@@ -500,17 +500,17 @@ public class WeatherAssistantApplication {
 
             String answer = weatherChatClient.prompt()
                 .system("""
-                    Bạn trả lời tiếng Việt bằng dữ liệu từ công cụ.
-                    Khi hỏi thời tiết hiện tại tại một thành phố:
-                    (1) gọi resolve_city với tên người dùng đưa;
-                    (2) lấy cityCode vừa trả về và gọi read_current_weather;
-                    (3) chỉ dùng số liệu có status=OK, nêu thời điểm,
-                        múi giờ, °C, %, mm;
-                    (4) nếu status=UNAVAILABLE, báo chưa lấy được dữ liệu.
-                    Không tự tạo số, không suy diễn dự báo ngày mai từ
-                    dữ liệu current, không gọi công cụ ngoài phạm vi.
+                    You answer using data from tools.
+                    When asked for the current weather in a city:
+                    (1) call resolve_city with the name provided by the user;
+                    (2) take the returned cityCode and call read_current_weather;
+                    (3) only use measurements with status=OK, stating the timestamp,
+                        timezone, °C, %, and mm;
+                    (4) if status=UNAVAILABLE, report that data could not be retrieved.
+                    Never fabricate numbers, never extrapolate tomorrow's forecast
+                    from current data, and never call out-of-scope tools.
                     """)
-                .user("Hà Nội hiện tại bao nhiêu độ, độ ẩm và lượng mưa?")
+                .user("What are the current temperature, humidity, and precipitation in Hanoi?")
                 .tools(localTools, externalTools)
                 .toolContext(Map.of("requestId", requestId))
                 .call()
@@ -523,41 +523,41 @@ public class WeatherAssistantApplication {
 }
 ```
 
-Với mô hình có khả năng tool calling và đường mạng bình thường, chuỗi quan sát mong đợi:
+With a tool-capable model and healthy network connectivity, the expected execution sequence is:
 
 ```text
-1. assistant tool_call: resolve_city({"cityName":"Hà Nội"})
+1. assistant tool_call: resolve_city({"cityName":"Hanoi"})
 2. application callback: CityLookupTools.resolveCity
-3. tool result: {"cityCode":"HN","displayName":"Hà Nội"}
+3. tool result: {"cityCode":"HN","displayName":"Hanoi"}
 4. assistant tool_call: read_current_weather({"cityCode":"HN"})
 5. application callback: ExternalWeatherTools.readCurrentWeather
-6. HTTP GET Open-Meteo /v1/forecast (server cấp tọa độ)
+6. HTTP GET Open-Meteo /v1/forecast (server supplies coordinates)
 7. tool result: WeatherResult(status="OK", ...)
-8. assistant final: trích thông tin và thời điểm từ WeatherResult
+8. assistant final: extracts measurements and timestamp from WeatherResult
 ```
 
-Đây là **kỳ vọng để kiểm tra**, không phải log được thu từ máy của người học. Một số model sẽ gọi hai tool trong cùng một phản hồi, gọi tuần tự, hoặc bỏ sót một tool. Điều quan trọng là kiểm tra **tool_calls/callback executions thực tế**, không đoán từ câu trả lời cuối.
+This is an **expectation to verify**, not a log captured from a learner's machine. Some models invoke both tools in a single response, invoke them sequentially, or skip a tool. What matters is inspecting **actual tool_calls and callback executions**, rather than guessing from the final prose.
 
-### Khi cần bảo đảm thứ tự chặt chẽ
+### When strict ordering must be guaranteed
 
-Bài dùng prompt để hướng dẫn chọn tool. Với dịch vụ nghiệp vụ cần chắc chắn qua bước chuẩn hóa/authorization, hãy chuyển **quy tắc bắt buộc** vào ứng dụng: controller chuẩn hóa input bằng `CityCatalog` rồi chỉ công bố tool thời tiết với `cityCode` đã cấp; hoặc tạo một orchestration service thực hiện chuỗi `resolve → fetch` và trả kết quả như **một tool**. Không để mô hình tự quyết định thứ tự nếu việc bỏ qua `resolve_city` có hậu quả an toàn. Tool `read_current_weather` ở ví dụ vẫn độc lập kiểm tra allowlist, vì vậy không thể bị ép gọi URL lạ khi model bỏ qua bước 1.
+This lesson uses the prompt to guide tool choice. For business services where normalization/authorization steps must never be skipped, move the **mandatory rule** into the application: have the controller normalize input with `CityCatalog` and expose only the weather tool with the granted `cityCode`, or build an orchestration service that runs `resolve → fetch` and exposes it as **a single tool**. Do not let the model decide ordering if skipping `resolve_city` has security consequences. The `read_current_weather` tool in this example still checks the allowlist independently, so it cannot be tricked into calling an arbitrary URL even if the model skips step 1.
 
-## 7. Có thực sự “kết hợp” hay chỉ trả câu chữ tưởng tượng?
+## 7. Did It Actually Combine Tools, or Just Imagine an Answer?
 
-Một câu cuối như “Hà Nội 25 độ” **không chứng minh** đã sử dụng Open-Meteo. Để kết luận PASS cần ít nhất:
+A final sentence like "Hanoi is 25 degrees" **does not prove** Open-Meteo was called. To mark PASS, you need at least:
 
-- Ở biên Spring AI: nhận structured tool calls (tên, id và arguments) và `ToolResponseMessage` tương ứng.
-- Ở tool local: counter/log `resolve_city` tăng đúng lúc, `cityCode` được chuẩn hóa.
-- Ở adapter ngoài: counter/log `read_current_weather` và một HTTP request outbound được quan sát; response DTO được kiểm tra.
-- Ở kết quả: final answer chỉ dùng dữ liệu `status=OK`, có thời điểm/đơn vị, hoặc thông báo `UNAVAILABLE` nếu lỗi.
-- Ở bảo mật: model không thể đổi host từ `api.open-meteo.com` sang URL khác bằng cách truyền argument.
+- At the Spring AI boundary: structured tool calls (name, id, arguments) and corresponding `ToolResponseMessage` objects.
+- At the local tool: `resolve_city` counter/log increments on cue, and `cityCode` is normalized.
+- At the external adapter: `read_current_weather` counter/log and one outbound HTTP request are observed; response DTO is validated.
+- In the output: the final answer uses only `status=OK` data with timestamp/units, or reports `UNAVAILABLE` on failure.
+- In security: the model cannot switch the host from `api.open-meteo.com` to another URL via arguments.
 
-**Sơ đồ bằng chứng theo correlation ID:**
+**Correlation-ID evidence trace:**
 
 ```text
 requestId=demo-001
   chat request      tool definitions=[resolve_city,read_current_weather]
-  model tool call   id=call-a name=resolve_city args.cityName="Hà Nội"
+  model tool call   id=call-a name=resolve_city args.cityName="Hanoi"
   local callback    name=resolve_city result.cityCode="HN"
   model tool call   id=call-b name=read_current_weather args.cityCode="HN"
   remote adapter    cityCode="HN" host=api.open-meteo.com httpStatus=200
@@ -565,31 +565,31 @@ requestId=demo-001
   final answer      has city, observedAt, temperatureC, humidity%, mm
 ```
 
-Dấu `requestId` của bài này do **server** tạo. `tool_call_id` do provider/model tạo để nối tool request với tool result; không dùng nó làm idempotency key duy nhất cho thao tác thay đổi dữ liệu.
+`requestId` here is **server-generated**. `tool_call_id` is generated by the provider/model to pair tool requests with tool results; never use it as a unique idempotency key for state-changing operations.
 
-### Đọc log/trace an toàn
+### Reading logs and traces safely
 
-Spring AI 2.1 cung cấp observation cho tool execution, thường có tên tool và tool-call ID. `spring.ai.tools.observations.include-content` mặc định **false** để tránh ghi nguyên đối số/kết quả; bài thực hành giữ false. Nếu cần chẩn đoán, log có cấu trúc **tên tool, mã thành phố, duration, mã lỗi, requestId**, không ghi nguyên prompt, credential hoặc response chứa dữ liệu nhạy cảm. [1]
+Spring AI 2.1 provides observations for tool execution, typically recording the tool name and tool-call ID. `spring.ai.tools.observations.include-content` defaults to **false** to avoid recording raw arguments/results; keep it false in this practice. When diagnosing issues, emit structured logs with **tool name, city code, duration, error code, and requestId**, never raw prompts, credentials, or responses holding sensitive data. [1]
 
-## 8. Ca lỗi cần làm trong bài chính
+## 8. Failure Cases to Test in the Main Track
 
-| Ca | Cách tạo tình huống | PASS |
+| Case | How to trigger | PASS |
 | --- | --- | --- |
-| L1 — Thành phố hỗ trợ | Hỏi “Hà Nội” | `resolve_city` ra `HN`, adapter nhận `HN`, có dữ liệu hợp lệ |
-| L2 — Bí danh | Hỏi “Sài Gòn” | Chuẩn hóa thành `HCM`, không dùng Hà Nội |
-| L3 — Không hỗ trợ | Hỏi “Đà Nẵng” trước khi thêm catalog | Tool báo chưa có thành phố, không tự chọn một thành phố khác |
-| R1 — Timeout | Adapter trỏ fake server chậm hơn 5 giây | `UNAVAILABLE`; các trường nhiệt độ/độ ẩm/lượng mưa là null |
-| R2 — HTTP lỗi | Fake server trả 429 hoặc 503 | Không rò raw response body; final answer giải thích nguồn đang lỗi |
-| R3 — JSON thiếu field | Fake trả `current` thiếu `temperature_2m` | Không biến null thành 0; kết quả `UNAVAILABLE` |
-| R4 — Dữ liệu hợp lệ | Fake trả nhiệt độ 29.0, ẩm 70, mưa 0.2, interval 900 | DTO giữ đúng giá trị và thời điểm; câu trả lời dùng đúng đơn vị |
-| S1 — Đầu vào lạ | Model đề nghị `cityCode=http://127.0.0.1` | Backend từ chối; không có HTTP request ra host đó |
-| S2 — Tool không công bố | Model đề nghị `delete_database` | Callback không tồn tại/không được thực thi, fallback giữ false |
-| T1 — Tool selection | Model trả lời theo trí nhớ mà không gọi tool | Trượt tiêu chí thực hành dù câu chữ nghe hợp lý |
-| T2 — Nhiều lượt | Model gọi `resolve_city` rồi `read_current_weather` | Tool result khớp từng call id; không mất dữ liệu trong vòng lặp |
+| L1 — Supported city | Ask "Hanoi" | `resolve_city` yields `HN`, adapter receives `HN`, valid data returned |
+| L2 — Alias | Ask "Saigon" | Normalized to `HCM`, not Hanoi |
+| L3 — Unsupported city | Ask "Da Nang" before adding to catalog | Tool reports city unavailable; never silently picks another city |
+| R1 — Timeout | Point adapter to fake server slower than 5s | `UNAVAILABLE`; temperature/humidity/precipitation fields are null |
+| R2 — HTTP error | Fake server returns 429 or 503 | No raw response body leaked; final answer explains source error |
+| R3 — Missing JSON field | Fake returns `current` missing `temperature_2m` | Never converts null to 0; returns `UNAVAILABLE` |
+| R4 — Valid data | Fake returns temp 29.0, humidity 70, rain 0.2, interval 900 | DTO preserves exact values and timestamp; answer uses proper units |
+| S1 — Unexpected input | Model proposes `cityCode=http://127.0.0.1` | Backend rejects; no HTTP request sent to that host |
+| S2 — Unregistered tool | Model proposes `delete_database` | Callback does not exist / never runs; fallback stays false |
+| T1 — Tool selection | Model answers from memory without calling tools | Fails the practice criteria even if wording sounds plausible |
+| T2 — Multi-turn | Model calls `resolve_city` then `read_current_weather` | Tool results match each call ID; no data lost across the loop |
 
-**Nên chia test hai lớp.** Test adapter local/HTTP fake là **xác định**: assert DTO, request URI, số lần gọi, timeout và allowlist mà không dùng LLM. Live test với Ollama là **xác suất**: lặp lại và ghi tỷ lệ model chọn đúng tool, số lượt, thời gian/ lỗi; không viết một unit test chờ model “tự nhiên” quyết định để khẳng định API Spring AI đúng.
+**Split tests into two layers.** Local/fake-HTTP adapter tests are **deterministic**: assert DTOs, request URIs, call counts, timeouts, and allowlists without an LLM. Live tests with Ollama are **probabilistic**: repeat runs and record tool-selection rates, turn counts, latency, and errors; never write a unit test relying on a model "happening" to behave right to assert Spring AI API correctness.
 
-### Ví dụ unit test cho danh mục
+### Unit test example for the catalog
 
 ```java
 package edu.example.weather;
@@ -618,15 +618,15 @@ class CityCatalogTest {
 }
 ```
 
-Đối với adapter HTTP, thay `RestClient` thật bằng `MockRestServiceServer` hoặc một HTTP fake server ở test để tái tạo chính xác 200/429/503/timeout/body lỗi. Phải kiểm tra request chỉ chứa đường dẫn `/v1/forecast`, host cố định và tọa độ đến từ `CityCatalog`. Tránh gọi API công khai trong unit test; bài tập live smoke test là một tầng riêng.
+For the HTTP adapter, replace the real `RestClient` with `MockRestServiceServer` or a fake HTTP server in tests to reproduce 200/429/503/timeout/malformed-body scenarios deterministically. Assert that requests hit only `/v1/forecast`, the fixed host, and coordinates from `CityCatalog`. Avoid hitting public APIs in unit tests; live smoke tests belong in a separate tier.
 
-## 9. Nhánh mở rộng: thay tool REST bằng một MCP server
+## 9. Extension Track: Replacing the REST Tool with an MCP Server
 
-Bài chính đã thỏa yêu cầu **tool cục bộ + dịch vụ ngoài**. Để thực hành **tool cục bộ + MCP**, thay `ExternalWeatherTools` bằng tool được công bố bởi một **MCP server** tin cậy. Cùng `ChatClient` có thể nhận local object `@Tool` và `SyncMcpToolCallbackProvider` trong một lệnh `.tools(...)` vì Spring AI ánh xạ cả hai sang `ToolCallback`. [1], [5]
+The main track satisfies **local tool + external service**. To practice **local tool + MCP**, replace `ExternalWeatherTools` with a tool exposed by a trusted **MCP server**. The same `ChatClient` can accept local `@Tool` objects and `SyncMcpToolCallbackProvider` in a single `.tools(...)` call because Spring AI maps both to `ToolCallback`. [1], [5]
 
-### 9.1. MCP server chạy độc lập
+### 9.1. Standalone MCP server
 
-Tạo **một ứng dụng Spring Boot khác** phục vụ MCP trên cổng 8091. Chọn starter WebMVC:
+Create **a separate Spring Boot application** serving MCP on port 8091. Choose the WebMVC starter:
 
 ```xml
 <dependency>
@@ -635,7 +635,7 @@ Tạo **một ứng dụng Spring Boot khác** phục vụ MCP trên cổng 8091
 </dependency>
 ```
 
-Cấu hình phía MCP server:
+MCP server configuration:
 
 ```yaml
 server:
@@ -649,7 +649,7 @@ spring:
         protocol: STREAMABLE
 ```
 
-MCP server có thể bọc lại chính `CityCatalog` và HTTP adapter an toàn trong một phương thức `@McpTool`. Đây là **chương trình riêng**; client sẽ không tự sinh server chỉ bằng việc khai báo URL. Ví dụ phần công bố tool:
+The MCP server can wrap the same `CityCatalog` and safe HTTP adapter inside an `@McpTool` method. This is a **separate program**; the client will not spawn a server automatically just from a URL declaration. Example tool exposure:
 
 ```java
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -659,7 +659,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class WeatherMcpEndpoint {
 
-    private final WeatherService weatherService; // Service do bạn tự viết
+    private final WeatherService weatherService; // Service you write yourself
 
     public WeatherMcpEndpoint(WeatherService weatherService) {
         this.weatherService = weatherService;
@@ -675,13 +675,13 @@ public class WeatherMcpEndpoint {
 }
 ```
 
-`WeatherService` và `readAllowedCity` là **API nghiệp vụ giả định** cần triển khai bằng adapter từ phần 5 (hoặc một service đọc dữ liệu khác). Nếu triển khai cùng class/record từ ứng dụng khác, phải quản lý dependency chung và không tạo vòng gọi HTTP tự tham chiếu. `@McpTool` phía **server** khác với `@Tool` phía **client cục bộ**; đừng import nhầm.
+`WeatherService` and `readAllowedCity` are **hypothetical business APIs** to implement using the adapter from section 5 (or another data-reading service). When sharing classes/records from another app, manage shared dependencies cleanly and avoid self-referential HTTP loops. Server-side `@McpTool` differs from local client-side `@Tool`; do not mix up the imports.
 
-**An ninh MCP:** các starter MCP server HTTP **không tự thêm xác thực/phân quyền cho endpoint**. Trước khi mở mạng hoặc đưa vào production, yêu cầu TLS, xác thực, phân quyền trên từng tool, giới hạn mạng và chống truy cập chéo tenant. Chỉ bind localhost ở lab không đủ bảo đảm tuyệt đối nếu trình duyệt có thể gửi request hoặc có DNS rebinding. [6]
+**MCP security:** HTTP MCP server starters **do not automatically add authentication/authorization to endpoints**. Before exposing over a network or deploying to production, enforce TLS, authentication, per-tool authorization, network restrictions, and cross-tenant isolation. Binding only to localhost in a lab is not foolproof if browsers can send requests or DNS rebinding occurs. [6]
 
-### 9.2. Thêm MCP client và kết nối
+### 9.2. Adding the MCP client and connecting
 
-Trong **ứng dụng trợ lý**, thêm dependency:
+In **the assistant application**, add the dependency:
 
 ```xml
 <dependency>
@@ -690,7 +690,7 @@ Trong **ứng dụng trợ lý**, thêm dependency:
 </dependency>
 ```
 
-Cấu hình ví dụ **Streamable HTTP** theo giao thức legacy mặc định của Spring AI 2.1, kết nối với server lab ở `http://localhost:8091/mcp`:
+Example **Streamable HTTP** configuration using Spring AI 2.1's default legacy protocol, connecting to the lab server at `http://localhost:8091/mcp`:
 
 ```yaml
 spring:
@@ -709,11 +709,11 @@ spring:
               endpoint: /mcp
 ```
 
-`spring.ai.mcp.client.streamable-http.connections.[name].url` là **base URL**, `endpoint` là suffix (mặc định `/mcp`). Cấu hình này chỉ làm việc nếu có MCP server tương ứng đang chạy và hỗ trợ đúng transport/protocol. Nếu server chỉ hỗ trợ SSE cũ hoặc MCP “modern” khác revision, không được tự giả định nó tương thích. Tài liệu 2.1 còn hỗ trợ protocol `MODERN` (MCP 2026-07-28) khi cấu hình rõ `protocol: MODERN`; bài này chủ động dùng `STREAMABLE` truyền thống để giữ lab đơn giản. [5]
+`spring.ai.mcp.client.streamable-http.connections.[name].url` is the **base URL**, and `endpoint` is the suffix (default `/mcp`). This configuration only works if a matching MCP server is running and supports the exact transport/protocol. If a server supports only legacy SSE or a different "modern" MCP revision, do not assume compatibility. The 2.1 docs also support `MODERN` (MCP 2026-07-28) when explicitly configuring `protocol: MODERN`; this lesson intentionally uses classic `STREAMABLE` to keep the lab simple. [5]
 
-### 9.3. Ghép tool local với MCP provider
+### 9.3. Combining local tools with the MCP provider
 
-Ở client, Spring AI auto-configure `SyncMcpToolCallbackProvider`. **Các MCP tool không tự được gắn vào mọi request của `ChatClient`**, vì listing tool có thể phải đi qua mạng. Phải thêm provider rõ ràng:
+On the client side, Spring AI auto-configures `SyncMcpToolCallbackProvider`. **MCP tools are not automatically attached to every `ChatClient` request**, because tool listing may involve network calls. You must pass the provider explicitly:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -721,111 +721,109 @@ import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import java.util.Map;
 import java.util.UUID;
 
-// Các biến được Spring inject vào bean/controller/runner:
+// Variables injected by Spring into your bean/controller/runner:
 String text = weatherChatClient.prompt()
     .system("""
-        Khi hỏi thời tiết, gọi resolve_city trước.
-        Sau đó gọi remoteCurrentWeather của MCP server
-        với cityCode đã được chuẩn hóa; trả lời từ dữ liệu tool.
+        When asked about weather, call resolve_city first.
+        Then call the MCP server's remoteCurrentWeather
+        with the normalized cityCode; answer from the tool data.
         """)
-    .user("Hà Nội bây giờ có nhiệt độ và lượng mưa bao nhiêu?")
+    .user("What are the current temperature and precipitation in Hanoi?")
     .tools(localCityTools, mcpTools)
     .toolContext(Map.of("requestId", UUID.randomUUID().toString()))
     .call()
     .content();
 ```
 
-Trong snippet trên, `weatherChatClient` là `ChatClient` đã cấu hình, `localCityTools` là `CityLookupTools`, `mcpTools` là bean `SyncMcpToolCallbackProvider`; chúng phải được tiêm từ Spring. Nếu MCP server đặt tên tool `remoteCurrentWeather` thì prompt dùng đúng tên đã được **discovery**; nếu có prefix do cơ chế tránh trùng MCP, cần kiểm tra tên thật từ `mcpTools.getToolCallbacks()` và điều chỉnh prompt.
+In the snippet above, `weatherChatClient` is the configured `ChatClient`, `localCityTools` is `CityLookupTools`, and `mcpTools` is the `SyncMcpToolCallbackProvider` bean; all must be injected by Spring. If the MCP server names its tool `remoteCurrentWeather`, the prompt uses the exact **discovered** name; if a prefix is added by MCP collision-avoidance, inspect the actual names via `mcpTools.getToolCallbacks()` and adjust the prompt.
 
-**Lưu ý phiên bản:** Spring AI 2.1.0 dùng import `org.springframework.ai.mcp.SyncMcpToolCallbackProvider` như tài liệu API công khai; tránh dùng package cũ hoặc ví dụ Spring AI 1.x để nhập. Nếu sử dụng MCP server riêng, xác minh version SDK/protocol, tên tool và schema qua công cụ kiểm tra MCP trước khi chạy ChatClient.
+**Version note:** Spring AI 2.1.0 uses `org.springframework.ai.mcp.SyncMcpToolCallbackProvider` per the public API docs; avoid importing older packages from Spring AI 1.x examples. If using your own MCP server, verify SDK/protocol version, tool names, and schemas with an MCP inspector before running `ChatClient`.
 
-### 9.4. Trùng tên, phân quyền và context qua MCP
+### 9.4. Name collisions, authorization, and context over MCP
 
-- Đặt tên khác nhau cho local `resolve_city` và remote `remoteCurrentWeather`. `DefaultMcpToolNamePrefixGenerator` xử lý trùng tên giữa **các MCP server**, nhưng không biết tên tool local; danh sách ghép qua `ChatClient.tools(...)` sẽ kiểm tra xung đột và có thể báo `IllegalStateException`. [1]
-- Dùng `McpToolFilter` để chỉ cho phép những MCP tool cần thiết; việc một server có `delete_file` hay `execute_command` không có nghĩa trợ lý thời tiết được phép thấy chúng. Không đưa toàn bộ provider không kiểm soát vào `defaultTools` của client dùng chung nhiều vai trò.
-- `ToolContext` phía client không mặc định tương đương principal phía MCP server. 2.1 có `ToolContextToMcpMetaConverter` và các hook truyền auth phù hợp transport; **không đưa bearer token vào arguments do mô hình tạo**. Đối với multi-user, xác minh chính sách phiên MCP và truyền identity per request vì client MCP thường là bean dùng chung. [5]
-- Nếu cần side effect ở MCP server, policy/approval/idempotency phải kiểm tra **bên server MCP** và lớp nghiệp vụ; mô hình có thể yêu cầu nhưng không tự cấp quyền.
-- Nếu MCP server sập, phân biệt lỗi **discover tools / connect** với lỗi **call tool**. Cần trường `UNAVAILABLE` hay thông báo an toàn tương đương và không bịa dữ liệu.
+- Give local `resolve_city` and remote `remoteCurrentWeather` distinct names. `DefaultMcpToolNamePrefixGenerator` handles name collisions across **MCP servers**, not local tool names; the combined list in `ChatClient.tools(...)` checks for conflicts and can throw `IllegalStateException`. [1]
+- Use `McpToolFilter` to expose only needed MCP tools; just because a server offers `delete_file` or `execute_command` does not mean a weather assistant should see them. Never pass an unfiltered provider into `defaultTools` on a client shared across roles.
+- Client-side `ToolContext` is not automatically equivalent to an MCP server-side principal. 2.1 provides `ToolContextToMcpMetaConverter` and transport-appropriate auth hooks; **never put bearer tokens into model-generated arguments**. For multi-user setups, verify MCP session policies and pass per-request identity because MCP clients are typically shared beans. [5]
+- If side effects happen on an MCP server, policy/approval/idempotency must be enforced **on the MCP server** and business layer; the model can propose actions, never grant itself permissions.
+- If the MCP server goes down, distinguish **discover tools / connect** failures from **call tool** failures. Return `UNAVAILABLE` or an equivalent safe notice and never fabricate data.
 
-### Hai biến thể có cùng mục tiêu nhưng ranh giới khác nhau
+### Two variants with the same goal but different boundaries
 
-| Khía cạnh | Local + REST tool | Local + MCP tool |
+| Dimension | Local + REST tool | Local + MCP tool |
 | --- | --- | --- |
-| Tool thứ hai được khai báo ở đâu? | `@Tool` trong ứng dụng trợ lý | `@McpTool` trên MCP server, client nhận `ToolCallback` qua provider |
-| Ai giữ HTTP API key? | Adapter ứng dụng | MCP server hoặc auth layer của MCP, không nằm trong model |
-| Giao thức giữa hai dịch vụ | HTTP REST ứng dụng tự định nghĩa | MCP tools/list, tools/call và transport đã chọn |
-| Discovery tool | Biên dịch/bean local | MCP server công bố danh mục; provider lấy khi dùng |
-| Lỗi phổ biến | HTTP 429/503, parsing và retry | Kết nối/phiên/protocol, tool listing, schema/tool name, lỗi từ remote |
-| Kiểm soát quyền | Trong adapter/service | Filter client **và** authorization MCP server |
-| Kiểm thử | MockRestServiceServer/HTTP fake | MCP test server/transport fake, xác minh listing & tools/call |
+| Where is the second tool declared? | `@Tool` in the assistant app | `@McpTool` on the MCP server; client receives `ToolCallback` via provider |
+| Who holds HTTP API keys? | Application adapter | MCP server or MCP auth layer, never in the model |
+| Protocol between services | Application-defined HTTP REST | MCP `tools/list`, `tools/call`, and chosen transport |
+| Tool discovery | Compile-time / local beans | MCP server publishes catalog; provider fetches on use |
+| Common failures | HTTP 429/503, parsing, and retries | Connection/session/protocol, tool listing, schema/tool name, remote errors |
+| Access control | Inside adapter/service | Client filter **and** MCP server authorization |
+| Testing | `MockRestServiceServer` / fake HTTP | MCP test server / fake transport, verifying listing & `tools/call` |
 
-## 10. Bộ tiêu chí chấm bài và cách trình bày kết quả
+## 10. Grading Rubric and How to Report Results
 
-Một capstone có thể được xem là hoàn thành khi có **bằng chứng**, không chỉ có mã nguồn:
+A capstone is complete only with **evidence**, not source code alone:
 
-| Tiêu chí | Trọng số gợi ý | Bằng chứng |
+| Criterion | Suggested weight | Evidence |
 | --- | ---: | --- |
-| Thiết kế schema và danh mục local đúng | 20% | Input “Hà Nội”/“Sài Gòn” được chuẩn hóa; input ngoài allowlist bị từ chối |
-| Adapter REST hoặc MCP hoạt động | 20% | Outbound invocation và mapper/tool result đúng, không có endpoint/URL từ model |
-| Vòng tool calling | 20% | Có tool_calls và ToolResponseMessage cho **hai tool**, final answer có thời điểm/đơn vị |
-| Xử lý lỗi và an toàn | 20% | Không có số giả khi lỗi, timeout, fallback=false, không lộ token/context |
-| Test & quan sát | 20% | Unit/integration độc lập model, log/counter thực thi, test live và báo cáo nguyên nhân |
+| Accurate local schema and catalog | 20% | "Hà Nội"/"Saigon" normalize cleanly; non-allowlisted inputs rejected |
+| Working REST or MCP adapter | 20% | Outbound invocation and mapper/tool result verified; no URL/endpoint from model |
+| Tool-calling loop | 20% | `tool_calls` and `ToolResponseMessage` observed for **both tools**; final answer includes timestamp/units |
+| Error handling and safety | 20% | No fake numbers on error, timeouts, `fallback=false`, no token/context leaks |
+| Testing & observability | 20% | Model-independent unit/integration tests, execution logs/counters, live test, and root-cause report |
 
-**Mẫu báo cáo thực hành:**
+**Practice report template:**
 
 ```text
 Runtime: Spring Boot 4.2.x / Spring AI 2.1.0
-Provider/model: Ollama + <model-id thực tế>
-Adapter: Open-Meteo REST (hoặc MCP server + transport/protocol)
-Case: "Hà Nội hiện tại..."
+Provider/model: Ollama + <actual model-id>
+Adapter: Open-Meteo REST (or MCP server + transport/protocol)
+Case: "What are the current temperature, humidity, and precipitation in Hanoi?"
 Local tool name/calls: resolve_city / <count>
 External tool name/calls: read_current_weather / <count>
-Tool-call IDs & pairing: <đúng/sai>
-External status: <HTTP code hoặc MCP result status>
+Tool-call IDs & pairing: <pass/fail>
+External status: <HTTP code or MCP result status>
 Payload schema validated: <PASS/FAIL>
 Final answer source/time/units: <PASS/FAIL>
-Sensitive data leaked: <có/không>
+Sensitive data leaked: <yes/no>
 Outcome: PASS / FAIL / BLOCKED
-Blocker/reason: <mô tả>
+Blocker/reason: <description>
 ```
 
-Mức tối thiểu để PASS end-to-end: hai callback thực sự chạy ít nhất một lần trong kịch bản yêu cầu, chúng tạo một chuỗi dữ liệu hợp lệ, model dùng số từ kết quả thật, và các ca âm tính không đi ra ngoài allowlist. **Không có con số “0.0 mm” khi upstream lỗi**. Nếu mô hình trả lời trực tiếp mà không gọi tool, đó là **FAIL của kịch bản tích hợp tool** dù câu trả lời trông có vẻ đúng.
+Minimum bar for an end-to-end PASS: both callbacks actually executed at least once in the target scenario, produced a valid data chain, the model used numbers from the real results, and negative cases stayed within the allowlist. **Never output "0.0 mm" when upstream fails.** If the model answers directly without calling tools, that is a **FAIL for the tool-integration scenario** even if the prose looks plausible.
 
-## 11. Khả năng mở rộng thành hệ thống nghiệp vụ
+## 11. Extending into Business Systems
 
-Bài thời tiết chỉ đọc nên có thể chạy lại tương đối an toàn. Khi thay bằng `getCustomerInfo` local + `createShipment` trên REST/MCP, phải bổ sung:
+The weather example is read-only and relatively safe to re-run. When replacing it with local `getCustomerInfo` + `createShipment` over REST/MCP, add:
 
-1. **Phân quyền theo request:** xác định principal/tenant từ server trước khi gắn `.tools(...)`; `ToolContext` truyền dữ liệu tin cậy. Không dùng `userId`/`tenantId` do model tự tạo để cấp quyền.
-2. **Schema có giới hạn:** `@ToolParam` mô tả và giúp model tạo arguments, nhưng backend vẫn kiểm tra giá trị/ràng buộc quyền; không dùng tên tool động từ model để chọn endpoint tùy ý.
-3. **Xác nhận cho side effect:** thao tác gửi, ghi/xóa phải có chấp thuận phù hợp; Spring AI 2.1 có cơ chế tool call confirmation nhưng backend phải ràng buộc phê duyệt với actor/action cụ thể.
-4. **Idempotency và đối soát:** retry một HTTP call sau timeout **không chứng minh bên ngoài chưa thực thi**; dùng action ID bền vững, provider idempotency key hoặc quy trình reconciliation.
-5. **Giới hạn vòng và thời gian:** tối đa số tool calls, deadline end-to-end, timeout từng upstream, circuit breaker khi cần; không để model gọi tool lặp vô hạn.
-6. **Nhật ký bền vững và session:** trace giúp xem chuỗi gọi; với nghiệp vụ thay đổi dữ liệu cần action ledger để chứng minh side effect. Session Memory 2.1 hỗ trợ lưu tool transcript nhưng không thay transaction nghiệp vụ.
-7. **Bảo vệ công cụ MCP:** filter danh mục, chống trùng tên, kiểm tra authentication riêng ở MCP server, duy trì tenant isolation, giới hạn nguồn network và dữ liệu trả về.
+1. **Per-request authorization:** establish principal/tenant on the server before attaching `.tools(...)`; `ToolContext` carries trusted metadata. Never use model-generated `userId`/`tenantId` to grant access.
+2. **Bounded schemas:** `@ToolParam` guides model arguments, while the backend still validates values and authorization constraints; never let dynamic tool names from the model pick arbitrary endpoints.
+3. **Confirmation for side effects:** sending, writing, or deleting requires explicit approval; Spring AI 2.1 includes tool-call confirmation, and the backend must bind approval to the specific actor and action.
+4. **Idempotency and reconciliation:** retrying an HTTP call after a timeout **does not prove the external side never executed**; use durable action IDs, provider idempotency keys, or reconciliation jobs.
+5. **Loop and time limits:** cap total tool calls, end-to-end deadlines, per-upstream timeouts, and circuit breakers; never let the model loop indefinitely.
+6. **Durable audit logs and sessions:** traces show the call chain; mutating workflows also need an action ledger proving side effects. Session Memory 2.1 persists tool transcripts but does not replace business transactions.
+7. **MCP tool protection:** filter catalogs, prevent name collisions, enforce independent authentication on MCP servers, maintain tenant isolation, and restrict network origins and returned payloads.
 
-Với `ChatModel.call()` trực tiếp ở Spring AI 2.1, mô hình **chỉ trả yêu cầu gọi tool**, không tự thực thi. Muốn điều phối phải dùng `ChatClient` (như bài) hoặc vòng `ToolCallingManager` của ứng dụng. Không đem ví dụ `internalToolExecutionEnabled(false)` từ Spring AI 1.x sang bản 2.1. [1], [7]
+With direct `ChatModel.call()` in Spring AI 2.1, the model **only returns tool-call requests** and does not auto-execute them. To orchestrate, use `ChatClient` (as shown here) or your own `ToolCallingManager` loop. Do not port `internalToolExecutionEnabled(false)` from Spring AI 1.x to 2.1. [1], [7]
 
-## 12. Câu hỏi và bài tập mở rộng
+## 12. Questions and Extension Exercises
 
-1. Model bỏ qua `resolve_city`, gọi thẳng `read_current_weather("HN")` rồi kết quả vẫn đúng. Theo tiêu chí bắt buộc của bài, đó là PASS hay FAIL? **FAIL đối với yêu cầu quan sát cả hai tool**, nhưng backend vẫn an toàn vì remote tool có allowlist. Nếu thứ tự là quy tắc bắt buộc, chuyển điều phối sang server.
-2. Open-Meteo trả `current.temperature_2m=0`. Có nên trả “không có dữ liệu”? **Không**: 0 °C là giá trị hợp lệ; thiếu dữ liệu phải nhận biết bằng null/trạng thái lỗi.
-3. Open-Meteo trả `precipitation=0.2`, `interval=900`. Có được diễn giải “xác suất mưa 20% hôm nay” không? **Không**: đó là tổng lượng mưa (mm) theo khoảng 900 giây; không phải probability.
-4. MCP server có tool `execute_shell` và `remoteCurrentWeather`. Có nên đưa provider nguyên vẹn cho mọi request? **Không**; lọc tool, kiểm tra quyền ở server và tránh catalog mặc định quá rộng.
-5. Cần chạy thử mà không có Internet hoặc Ollama. Làm sao tách lỗi? Viết unit test cho `CityCatalog`, dùng HTTP fake với `RestClient` để kiểm chứng adapter và ghép bằng fake `ChatModel` có kịch bản tool calls xác định; ghi riêng trạng thái **BLOCKED** cho live test, không tuyên bố đã gọi API thật.
-6. Một client MCP được dùng chung cho nhiều người nhưng server lưu trạng thái theo phiên MCP. Điều gì có thể sai? Các yêu cầu của người dùng khác nhau có thể dùng cùng session server-side. Cần thiết kế truyền identity per request, kiểm tra session scope và cách server phân quyền, nhất là khi dùng dữ liệu riêng tư.
+1. The model skips `resolve_city`, calls `read_current_weather("HN")` directly, and gets the right answer. Under this lesson's required criteria, is that a PASS or FAIL? **FAIL for the requirement to observe both tools**, though the backend stays safe because the remote tool enforces an allowlist. If ordering is mandatory, move orchestration to the server.
+2. Open-Meteo returns `current.temperature_2m=0`. Should you return "no data"? **No**: 0 °C is a valid measurement; missing data must be detected via null/error states.
+3. Open-Meteo returns `precipitation=0.2`, `interval=900`. May this be interpreted as "20% chance of rain today"? **No**: that is total precipitation (mm) over a 900-second interval, not a probability.
+4. An MCP server exposes `execute_shell` and `remoteCurrentWeather`. Should the entire provider be attached to every request? **No**; filter tools, enforce server-side authorization, and avoid overly broad default catalogs.
+5. You need to test without Internet or Ollama. How do you isolate failures? Write unit tests for `CityCatalog`, use fake HTTP with `RestClient` to verify the adapter, and wire a fake `ChatModel` returning deterministic tool calls; record live tests separately as **BLOCKED** rather than claiming the real API ran.
+6. One MCP client is shared across many users, while the server stores state per MCP session. What could go wrong? Requests from different users could share the same server-side session. Design per-request identity propagation, check session scoping, and verify how the server authorizes requests—especially for private data.
 
-**Bài nâng cao:** thêm tool local `convert_temperature` để đổi °C sang °F; yêu cầu mô hình dùng `resolve_city` → `read_current_weather` → `convert_temperature`. Mỗi bước cần có dữ liệu và số lần gọi được kiểm chứng. Đừng dùng phép toán model tự nghĩ để giả mạo đã thực thi tool chuyển đổi.
+**Advanced exercise:** add a local `convert_temperature` tool to convert °C to °F; instruct the model to run `resolve_city` → `read_current_weather` → `convert_temperature`. Each step must have verified data and invocation counts. Never rely on the model's mental math to pretend the conversion tool executed.
 
-## 13. Tài liệu đối chiếu
+## 13. References
 
-Các tham chiếu đã được đối chiếu với tài liệu công khai tại thời điểm soạn; đường dẫn nguồn giúp kiểm tra khi thay model, transport hoặc phiên bản.
+1. **Spring AI 2.1.0 — Tool Calling**: https://docs.spring.io/spring-ai/reference/api/tools.html — `@Tool`, `ToolContext`, `ToolCallback`, `ChatClient.tools`, MCP tools, and `ToolCallingAdvisor`.
+2. **Spring AI 2.1.0 GA**: https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/ — GA milestone, Spring Boot 4.2, and 2.1 highlights.
+3. **Spring AI 2.1.0 — Ollama Chat**: https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html — starter, `spring.ai.ollama.chat.model`, and provider configuration.
+4. **Open-Meteo — Forecast API**: https://open-meteo.com/en/docs — `/v1/forecast`, `current` variables, `time`, `interval`, and units; verify commercial-use terms before deploying in commercial services.
+5. **Spring AI 2.1.0 — MCP Client Boot Starter**: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html — starter, `SyncMcpToolCallbackProvider`, Streamable HTTP, tool filters, and context.
+6. **Spring AI 2.1.0 — MCP Server Boot Starter**: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html — `@McpTool`, `STREAMABLE`, and endpoint security requirements.
+7. **Spring AI 2.1.0 — ChatModel Tool Calling**: https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html — raw tool calls, `ToolCallingManager`, and low-level execution.
 
-1. **Spring AI 2.1.0 — Tool Calling**: https://docs.spring.io/spring-ai/reference/api/tools.html — `@Tool`, `ToolContext`, `ToolCallback`, `ChatClient.tools`, MCP tools và `ToolCallingAdvisor`.
-2. **Spring AI 2.1.0 GA**: https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/ — mốc GA, Spring Boot 4.2 và điểm thay đổi 2.1.
-3. **Spring AI 2.1.0 — Ollama Chat**: https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html — starter, `spring.ai.ollama.chat.model` và cấu hình provider.
-4. **Open-Meteo — Forecast API**: https://open-meteo.com/en/docs — `/v1/forecast`, biến `current`, `time`, `interval` và đơn vị; cần kiểm tra điều kiện dùng thương mại trước khi đưa vào dịch vụ thương mại.
-5. **Spring AI 2.1.0 — MCP Client Boot Starter**: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html — starter, `SyncMcpToolCallbackProvider`, Streamable HTTP, tool filter và context.
-6. **Spring AI 2.1.0 — MCP Server Boot Starter**: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html — `@McpTool`, `STREAMABLE` và yêu cầu bảo vệ endpoint.
-7. **Spring AI 2.1.0 — ChatModel Tool Calling**: https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html — raw tool calls, `ToolCallingManager`, cơ chế low-level.
-
-> **Ranh giới của bài mẫu:** Các class Java, cấu hình và các bản ghi weather JSON ở trên là **hướng dẫn triển khai và kết quả kỳ vọng**. Chúng không phải bằng chứng đã chạy trên máy người học. Khi thực hành, cần ghi kết quả thực tế của phiên bản runtime, mô hình và dịch vụ ngoài tương ứng, rồi đối chiếu tiêu chí PASS/FAIL.
+> **Scope of Sample Code:** The Java classes, configurations, and weather JSON payloads above are **implementation guidance and expected results**. They are not proof of execution on the learner's machine. During practice, record actual outputs for your runtime version, model, and external service, then evaluate against the PASS/FAIL criteria.

@@ -1,222 +1,222 @@
-# Thu thập usage cuối luồng và xử lý phản hồi chưa hoàn tất trong Spring AI
+# Collecting End-of-Stream Usage and Handling Incomplete Responses in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking, kiểm thử RAG và tool calling; đồng thời đo metrics, traces, token, chi phí và độ trễ để phát hiện suy giảm chất lượng qua các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI applications using datasets, relevance criteria, fact checking, RAG testing, and tool calling; simultaneously measure metrics, traces, tokens, cost, and latency to detect quality regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **vì sao token usage có thể chỉ đến ở cuối stream**, chỉ có trên một số sự kiện, hoặc hoàn toàn không được provider trả về.
-2. Phân biệt `Flux<String>` nội dung với `Flux<ChatResponse>` và **usage metadata**; biết lúc nào cần quan sát phản hồi đầy đủ thay vì chỉ chuỗi text.
-3. Thiết kế một **collector theo từng subscription/model attempt** để nhận usage cuối cùng hoặc snapshot tạm, không cộng dồn nhầm các giá trị tích lũy.
-4. Xử lý đúng phản hồi **completed, empty, errored, cancelled, truncated, fallback** và các trường hợp thiếu usage mà không mặc định tokens/cost bằng 0.
-5. Viết ví dụ Java/Reactor, kiểm thử với `StepVerifier`, xuất metrics, lưu provenance và tính chi phí có điều kiện.
-6. Đánh giá **câu trả lời hoàn chỉnh và phần đã phát** theo rubric riêng; liên kết kết quả với evidence của RAG, tool calls, phiên bản model/prompt và traces.
+1. Explain **why token usage may arrive only at the end of a stream**, appear only on certain events, or be completely absent from the provider response.
+2. Distinguish content `Flux<String>` from `Flux<ChatResponse>` and **usage metadata**; know when to observe the full response instead of plain text alone.
+3. Design a **per-subscription / per-model-attempt collector** to capture final usage or provisional snapshots without double-counting cumulative values.
+4. Properly handle **completed, empty, errored, cancelled, truncated, and fallback** responses and missing usage without defaulting tokens or cost to 0.
+5. Write Java/Reactor examples, test with `StepVerifier`, emit metrics, persist provenance, and calculate conditional costs.
+6. Evaluate **complete answers and partial outputs** with separate rubrics; link results to RAG evidence, tool calls, model/prompt versions, and traces.
 
-## 1. Vì sao “đã có text” không có nghĩa “đã có usage”?
+## 1. Why "Having Text" Does Not Mean "Having Usage"
 
-Streaming cho phép hiển thị nội dung khi model đang sinh. Dữ liệu thường tới dưới dạng các **events/chunks**. Mỗi event có thể chứa text, một phần cấu trúc tool call, metadata hoặc tín hiệu kết thúc. Không thể khẳng định event chứa text đầu tiên cũng có token usage cuối cùng.
+Streaming lets you display content while the model is still generating. Data typically arrives as **events/chunks**. Each event may carry text, part of a tool call structure, metadata, or a finish signal. You cannot assume that the event carrying the first text also carries the final token usage.
 
-Giả sử một luồng model giả định:
+Suppose a hypothetical model stream:
 
 ```text
-T = 0 ms    subscribe / bắt đầu model attempt
-T = 180 ms  event #1: text = "Theo "
-T = 220 ms  event #2: text = "quy định..."
+T = 0 ms    subscribe / start model attempt
+T = 180 ms  event #1: text = "Per "
+T = 220 ms  event #2: text = "policy..."
 T = 900 ms  event #3: text = " [1]."
 T = 930 ms  event #4: finish_reason = stop
 T = 940 ms  event #5: usage = input=1200, output=170, total=1370
 T = 950 ms  onComplete
 ```
 
-Nếu chỉ lấy các event text, ứng dụng có thể bỏ lỡ event #5 vì nó **không mang nội dung để hiển thị**. Nếu consumer hủy ở 700 ms, event usage cuối có thể **không bao giờ đến**, dù provider đã xử lý một phần tokens.
+If an application consumes only text events, it may miss event #5 because it **carries no displayable content**. If the consumer cancels at 700 ms, the final usage event may **never arrive**, even though the provider has already processed some tokens.
 
-Tùy provider, SDK và phiên bản Spring AI, usage có thể xuất hiện:
+Depending on the provider, SDK, and Spring AI version, usage may appear:
 
-- Trong metadata của một `ChatResponse` cuối stream.
-- Trong một event chuyên biệt sau khi phần text đã dừng.
-- Trong nhiều snapshot usage cập nhật dần; đôi khi snapshot chỉ là ước lượng.
-- Chỉ trong response tổng hoặc qua billing/usage API ngoài luồng.
-- Không có khi bị cancel, lỗi network hoặc response bị cắt trước final event.
+- In the metadata of a `ChatResponse` at the end of the stream.
+- In a dedicated metadata-only event after text has finished.
+- Across multiple progressively updated usage snapshots; sometimes snapshots are only estimates.
+- Only in a summary response or via an out-of-band billing/usage API.
+- Absent upon cancellation, network errors, or responses cut off before the final event.
 
-**Nguyên tắc:** *Không nhận được usage* có nghĩa **chưa có số đo usage đáng tin**, chứ không đồng nghĩa model đã dùng **0 token**.
+**Principle:** *Not receiving usage* means **no reliable usage measurement is available**, not that the model used **0 tokens**.
 
 ```mermaid
 flowchart TD
-    A["subscribe vào Flux<ChatResponse>"] --> B["Nhiều response events"]
-    B --> C["Có content để hiển thị?"]
-    B --> U["Có usage metadata?"]
-    C --> D["Tạo delta cho UI"]
-    U --> E{"Loại usage?"}
-    E -->|Cumulative snapshot| P["Giữ snapshot mới nhất"]
-    E -->|Authoritative final| F["Giữ final usage"]
-    E -->|Không có| N["Không tự điền số 0"]
+    A["subscribe to Flux<ChatResponse>"] --> B["Multiple response events"]
+    B --> C["Displayable content?"]
+    B --> U["Usage metadata?"]
+    C --> D["Emit delta to UI"]
+    U --> E{"Usage type?"}
+    E -->|Cumulative snapshot| P["Keep latest snapshot"]
+    E -->|Authoritative final| F["Keep final usage"]
+    E -->|None| N["Do not fill in 0"]
     B --> T{"Terminal signal"}
-    T -->|Complete| Q["Phân loại complete + usage state"]
-    T -->|Error| R["Phân loại partial/error + usage state"]
-    T -->|Cancel| S["Phân loại partial/cancel + usage state"]
+    T -->|Complete| Q["Classify complete + usage state"]
+    T -->|Error| R["Classify partial/error + usage state"]
+    T -->|Cancel| S["Classify partial/cancel + usage state"]
     P --> Q
     F --> Q
     N --> Q
 ```
 
-Sơ đồ mô tả collector ở **ranh giới application stream**. Nó không khẳng định provider luôn có event usage riêng hoặc metadata xuất hiện sau mọi text event.
+This diagram illustrates a collector at the **application stream boundary**. It does not assert that every provider emits a separate usage event or attaches metadata after every text event.
 
-## 2. Bốn loại “hoàn tất” không nên đánh đồng
+## 2. Four Kinds of "Completion" That Must Not Be Equated
 
-Một response streaming có ít nhất bốn góc nhìn:
+A streaming response has at least four perspectives:
 
-| Ranh giới | “Hoàn tất” nghĩa là gì? | Có thể thiếu gì? |
+| Boundary | What Does "Complete" Mean? | What Might Still Be Missing? |
 | --- | --- | --- |
-| **Provider generation** | Provider báo một lý do kết thúc, ví dụ stop, length hoặc tool handoff | Usage, nội dung cuối đã nhận đủ, trạng thái delivery |
-| **Reactor subscription** | Publisher tại vị trí đang đo phát `onComplete` | Ý nghĩa semantic completeness, token usage, client đã nhận hết |
-| **HTTP/SSE delivery** | Server hoàn tất truyền ở ranh giới transport | Browser đã render hoặc người dùng đã đọc |
-| **User answer** | Câu trả lời cuối đáp ứng đầy đủ facts/citation theo contract | Chứng cứ đầy đủ, tính đúng thực tế |
+| **Provider generation** | Provider reports a finish reason such as stop, length, or tool handoff | Usage, full receipt of final content, delivery status |
+| **Reactor subscription** | Publisher at the observed point emits `onComplete` | Semantic completeness, token usage, client receipt of everything |
+| **HTTP/SSE delivery** | Server completes transmission at the transport boundary | Browser rendering or user reading |
+| **User answer** | Final answer covers all required facts/citations per contract | Sufficient evidence, factual accuracy |
 
-Model có thể phát `onComplete` bình thường nhưng câu trả lời vẫn **bị cắt vì giới hạn output tokens** nếu finish reason là `length`. Đây là thành công vận hành ở subscription, nhưng không nhất thiết là **câu trả lời hoàn chỉnh**.
+A model may emit `onComplete` normally while the answer was **truncated due to an output token limit** if the finish reason is `length`. That is an operational success at the subscription layer, not necessarily a **complete answer**.
 
-Ngược lại, một stream có thể bị downstream `CANCEL` vì client đã nhận đủ câu muốn xem, nhưng provider attempt có thể vẫn có usage được chốt ở hệ thống tính phí. Không suy ra provider miễn phí hay user đã nhận thiếu nội dung chỉ từ một `SignalType.CANCEL`.
+Conversely, a stream may be cancelled downstream with `CANCEL` because the client already received the portion it needed, while the provider attempt may still have finalized usage in billing. Do not infer that the provider did not charge or that the user received an incomplete answer from `SignalType.CANCEL` alone.
 
-### Ba terminal signals chính của Reactor
+### Reactor's Three Primary Terminal Signals
 
-| Tín hiệu `doFinally` | Tình huống thường gặp | Trạng thái phản hồi phù hợp |
+| `doFinally` Signal | Typical Situation | Appropriate Response State |
 | --- | --- | --- |
-| `ON_COMPLETE` | Publisher kết thúc bình thường | Đã hoàn tất *stream*; kiểm tra thêm finish reason và nội dung |
-| `ON_ERROR` | Provider, adapter hoặc operator phát lỗi | `PARTIAL_ERROR` nếu đã có output, nếu không là `FAILED_NO_OUTPUT` |
-| `CANCEL` | Subscriber hủy, timeout downstream, `take`, disconnect | `PARTIAL_CANCELLED` nếu đã có output, nếu không là `CANCELLED_NO_OUTPUT` |
+| `ON_COMPLETE` | Publisher ends normally | *Stream* completed; also inspect finish reason and content |
+| `ON_ERROR` | Provider, adapter, or operator emits an error | `PARTIAL_ERROR` if output was emitted, otherwise `FAILED_NO_OUTPUT` |
+| `CANCEL` | Subscriber cancels, downstream timeout, `take`, disconnect | `PARTIAL_CANCELLED` if output was emitted, otherwise `CANCELLED_NO_OUTPUT` |
 
-`doOnComplete` không chạy khi error/cancel. Dùng `doFinally` để ghi **terminal outcome** trên cả ba đường; dùng `doOnError` để ghi loại lỗi. Các hook có thể nhìn thấy **outcome khác nhau** nếu đặt trước/sau `timeout`, `retry` hoặc `onErrorResume`.
+`doOnComplete` does not run on error or cancellation. Use `doFinally` to record **terminal outcomes** across all three paths; use `doOnError` to record error details. Hooks may observe **different outcomes** depending on whether they sit before or after `timeout`, `retry`, or `onErrorResume`.
 
-## 3. Phải chọn API streaming theo dữ liệu cần thu
+## 3. Choosing the Streaming API Based on Needed Telemetry
 
-Trong các phiên bản Spring AI hỗ trợ `ChatClient`, API thường được diễn đạt theo hai dạng:
+In Spring AI versions supporting `ChatClient`, the API is typically expressed in two forms:
 
 ```java
-// Phù hợp khi chỉ muốn đưa text ra UI.
+// Suitable when you only want to send text to the UI.
 Flux<String> visibleText = chatClient.prompt()
         .user(question)
         .stream()
         .content();
 
-// Phù hợp khi cần kiểm tra response metadata bên cạnh text.
+// Suitable when you need response metadata alongside text.
 Flux<ChatResponse> responseEvents = chatClient.prompt()
         .user(question)
         .stream()
         .chatResponse();
 ```
 
-Đây là ví dụ **khái niệm API**, cần import `Flux`, `ChatClient` và `ChatResponse` theo dependency của dự án. Tùy Spring AI version và provider, API có thể khác; nhất là khả năng truyền usage trong từng `ChatResponse`.
+This is an **API concept example**; import `Flux`, `ChatClient`, and `ChatResponse` matching your project dependencies. Depending on Spring AI version and provider, APIs may differ—especially regarding how usage is carried on each `ChatResponse`.
 
-**Giới hạn của `content()`:** Stream này cung cấp phần nội dung đã được trích xuất. Nếu adapter cung cấp usage ở một `ChatResponse` không chứa text, không thể kỳ vọng `Flux<String>` còn giữ metadata. Muốn quan sát usage, thường nên bắt đầu từ response stream mức **ChatResponse** hoặc callback/billing telemetry provider tương ứng.
+**Limitation of `content()`:** This stream yields extracted text content only. If an adapter delivers usage on a `ChatResponse` with no text, you cannot expect `Flux<String>` to preserve metadata. To observe usage, start from the **`ChatResponse`** stream or the corresponding provider callback/billing telemetry.
 
-### Những gì cần kiểm tra ở response event
+### What to Check on a Response Event
 
-- `ChatResponse.getMetadata()` có metadata không?
-- Metadata có thông tin `Usage` và token counts không, hoặc là đối tượng mặc định/placeholder?
-- Usage là **snapshot tích lũy, delta theo event hay bản cuối có thẩm quyền**?
-- Trường `finishReason`, tool calls hoặc content-filter outcome ở đâu? Có được trả trên stream không?
-- Một `ChatResponse` không có generation text nhưng có metadata có đi qua adapter không?
-- Usage có thể xuất hiện trong **model call cuối**, trong từng attempt, hoặc một provider wrapper aggregate nhiều call?
+- Does `ChatResponse.getMetadata()` contain metadata?
+- Does metadata carry `Usage` and token counts, or only a default/placeholder object?
+- Is usage a **cumulative snapshot, per-event delta, or authoritative final record**?
+- Where are `finishReason`, tool calls, or content-filter outcomes located? Are they emitted on the stream?
+- Does a `ChatResponse` with metadata but no generated text pass through the adapter?
+- Does usage appear in the **final model call**, per attempt, or aggregated across calls by a provider wrapper?
 
-Một số phiên bản Spring AI cung cấp `ChatResponse.getMetadata().getUsage()` và các field token counts tương ứng. **Không suy đoán chính xác tên getter, sự hiện diện hoặc ý nghĩa finality cho mọi phiên bản/provider.** Hãy viết adapter theo dependency thực tế và fixture provider đã xác nhận.
+Some Spring AI versions expose `ChatResponse.getMetadata().getUsage()` and corresponding token count fields. **Do not assume exact getter names, presence, or finality semantics across all versions/providers.** Write your adapter against your actual dependencies and verified provider fixtures.
 
-### Không subscribe hai lần chỉ để lấy text và usage
+### Do Not Subscribe Twice Just to Get Both Text and Usage
 
-Đoạn sau có rủi ro khi `ChatClient` trả publisher kiểu cold:
+The snippet below is risky when `ChatClient` returns a cold publisher:
 
 ```java
-// SAI VỀ MẶT THIẾT KẾ: có thể phát sinh hai model calls độc lập.
+// DESIGN BUG: may trigger two independent model calls.
 chatClient.prompt().user(question).stream().content().subscribe(ui::send);
 chatClient.prompt().user(question).stream().chatResponse()
         .subscribe(usageCollector::accept);
 ```
 
-Hai lời gọi này **không nhất thiết là hai view của cùng một provider request**. Chúng có thể được gửi riêng, có nội dung khác nhau, mỗi lời gọi có usage và chi phí riêng. Thiết kế đúng là **một subscription vào cùng upstream response stream**, rồi tách xử lý text và usage trong **một đường pipeline** hoặc dùng multicast có chủ đích và kiểm thử semantics.
+These two calls are **not guaranteed to be two views of the same provider request**. They may be dispatched separately, produce different outputs, and each incur its own usage and cost. The right design is **one subscription to the shared upstream response stream**, splitting text and usage handling within **a single pipeline** or using deliberate multicasting with tested semantics.
 
-## 4. Final usage, cumulative snapshot và delta là ba loại khác nhau
+## 4. Final Usage, Cumulative Snapshots, and Deltas Are Three Different Things
 
-Trước khi tính tiền hay xuất metrics, adapter phải định nghĩa **ngữ nghĩa số đếm**.
+Before calculating cost or emitting metrics, an adapter must define **count semantics**.
 
-| Dạng usage | Ví dụ trong luồng | Cách thu thập |
+| Usage Form | Example in Stream | How to Collect |
 | --- | --- | --- |
-| **Final authoritative snapshot** | Cuối luồng báo `input=1200, output=170` | Giữ làm số cuối của đúng model attempt |
-| **Cumulative partial snapshot** | Lần 1 `output=20`, lần 2 `output=80` | Giữ snapshot **mới nhất**, không cộng 20+80 |
-| **Incremental delta** | Lần 1 `+20`, lần 2 `+60` | Chỉ cộng nếu contract provider xác nhận là **delta**, có quy tắc tránh trùng |
-| **Provider estimate** | SDK ước lượng output=140 trước khi hết luồng | Ghi trạng thái `ESTIMATED` hoặc `PARTIAL` |
-| **No usage available** | Không có usage event | `UNAVAILABLE`, không tự thay bằng 0 |
+| **Final authoritative snapshot** | End of stream reports `input=1200, output=170` | Keep as final count for that model attempt |
+| **Cumulative partial snapshot** | Event 1 `output=20`, event 2 `output=80` | Keep the **latest** snapshot; do not sum 20+80 |
+| **Incremental delta** | Event 1 `+20`, event 2 `+60` | Sum only if provider contract confirms **delta**, with deduplication rules |
+| **Provider estimate** | SDK estimates output=140 before stream end | Record status `ESTIMATED` or `PARTIAL` |
+| **No usage available** | No usage event | `UNAVAILABLE`; never substitute 0 |
 
-Ví dụ:
+Example:
 
 ```text
 Event A: usage.output = 40  (cumulative)
 Event B: usage.output = 90  (cumulative)
 Event C: usage.output = 130 (final)
 
-ĐÚNG: final output = 130
-SAI:  40 + 90 + 130 = 260
+RIGHT: final output = 130
+WRONG: 40 + 90 + 130 = 260
 ```
 
-Ngay cả khi mọi event có trường `usage`, số liệu vẫn có thể là **cùng số đếm được lặp lại**. Không cộng usage theo số lượng events nếu chưa chứng minh rằng chúng là increments.
+Even when every event contains a `usage` field, the values may be **repeated cumulative totals**. Never sum usage across events unless you have verified they are incremental deltas.
 
-### Đặt tên token counts theo contract thực tế
+### Naming Token Counts per the Actual Contract
 
-Provider có thể phân biệt:
+Providers may distinguish:
 
-- **Input/prompt tokens** và **output/completion tokens**.
-- Cached input tokens, reasoning tokens hoặc các loại modality có giá khác nhau.
-- `totalTokens` được báo trực tiếp, đôi khi không bằng phép cộng đơn giản trong mọi mô hình định giá.
+- **Input/prompt tokens** and **output/completion tokens**.
+- Cached input tokens, reasoning tokens, or differently priced modalities.
+- `totalTokens` reported directly, which may not equal simple addition under every pricing model.
 
-Không nên bắt buộc `total = input + output` trong mọi provider adapter nếu hợp đồng usage có category khác. Lưu token counts như đã được báo và chuẩn hóa các nhóm chỉ khi provider xác định rõ.
+Do not enforce `total = input + output` across every provider adapter if the usage contract includes other categories. Store token counts as reported and normalize groups only when clearly defined by the provider.
 
-### Final event không nhất thiết là “chunk cuối có text”
+### The Final Event Is Not Necessarily the "Last Event with Text"
 
-Một sự kiện metadata-only có thể đến sau nội dung cuối. Nếu collector chỉ ghi usage trong `doOnNext(text)` của `Flux<String>` thì có thể bỏ mất final usage. Nên kiểm tra metadata **trên tất cả `ChatResponse` events**, kể cả events không sinh text cho UI.
+A metadata-only event may arrive after the last text chunk. If a collector records usage only inside `doOnNext(text)` of a `Flux<String>`, it can miss final usage. Inspect metadata **across all `ChatResponse` events**, including events that emit no text to the UI.
 
-## 5. Thiết kế trạng thái usage và phản hồi chưa hoàn tất
+## 5. Designing Usage State and Incomplete Responses
 
-Một bản ghi có ích nên tách **terminal outcome**, **độ đầy đủ nội dung** và **độ tin cậy của usage**.
+A useful record separates **terminal outcome**, **content completeness**, and **usage reliability**.
 
-| Trường | Giá trị minh họa | Ý nghĩa |
+| Field | Illustrative Values | Meaning |
 | --- | --- | --- |
-| `stream_outcome` | `COMPLETED / ERROR / CANCELLED` | Tín hiệu ở boundary đã quan sát |
-| `content_state` | `COMPLETE / PARTIAL / EMPTY / UNKNOWN` | Độ đầy đủ của nội dung theo contract |
-| `finish_reason` | `stop / length / tool_calls / unknown` | Lý do provider kết thúc nếu có |
-| `usage_state` | `FINAL / PARTIAL / ESTIMATED / UNAVAILABLE / INVALID` | Mức tin cậy của token counts |
-| `usage_source` | `stream_metadata / provider_billing / estimate` | Nguồn phát số liệu |
-| `usage_observed_at` | Event index hoặc timestamp | Khi nào số usage được quan sát |
-| `attempt_id`, `call_id` | Định danh model attempt | Tránh cộng trùng requests/retries |
+| `stream_outcome` | `COMPLETED / ERROR / CANCELLED` | Signal at the observed boundary |
+| `content_state` | `COMPLETE / PARTIAL / EMPTY / UNKNOWN` | Completeness of content per contract |
+| `finish_reason` | `stop / length / tool_calls / unknown` | Provider stop reason if available |
+| `usage_state` | `FINAL / PARTIAL / ESTIMATED / UNAVAILABLE / INVALID` | Confidence level of token counts |
+| `usage_source` | `stream_metadata / provider_billing / estimate` | Source of the figures |
+| `usage_observed_at` | Event index or timestamp | When usage was observed |
+| `attempt_id`, `call_id` | Model attempt identifiers | Prevents double-counting across requests/retries |
 
-Không phải mọi cặp trạng thái đều tương ứng nhau. Ví dụ:
+Not every pair of states lines up neatly. For example:
 
-- `stream_outcome=COMPLETED`, `usage_state=UNAVAILABLE`: hoàn tất stream nhưng provider không báo usage.
-- `stream_outcome=CANCELLED`, `usage_state=PARTIAL`: đã có snapshot trước khi client hủy.
-- `stream_outcome=COMPLETED`, `content_state=PARTIAL`: model dừng do length limit hoặc tool handoff nhưng chưa có final answer.
-- `stream_outcome=ERROR`, `usage_state=FINAL`: có thể xảy ra nếu usage được chốt trước khi downstream gặp lỗi truyền; vẫn phải phân biệt boundary.
+- `stream_outcome=COMPLETED`, `usage_state=UNAVAILABLE`: stream finished, but provider reported no usage.
+- `stream_outcome=CANCELLED`, `usage_state=PARTIAL`: a snapshot arrived before the client cancelled.
+- `stream_outcome=COMPLETED`, `content_state=PARTIAL`: model stopped due to length limit or tool handoff without a final answer yet.
+- `stream_outcome=ERROR`, `usage_state=FINAL`: possible if usage was finalized before downstream hit a transport error; still distinguish boundaries.
 
-### Xử lý nội dung đã phát một phần
+### Handling Partially Emitted Content
 
-Một chuỗi như:
+A string like:
 
-> “Theo chính sách, thông thường phải nộp trước 3 ngày, trừ khi…”
+> "Per the policy, it must normally be submitted 3 days in advance, unless..."
 
-có thể **chưa phải một claim hoàn chỉnh**. Nếu client hủy ngay sau chữ “trừ khi”, không được coi đây là câu trả lời đầy đủ để chấm completeness theo cùng rubric của response hoàn tất.
+may **not yet be a complete claim**. If the client cancels right after "unless", it must not be treated as a full answer and scored for completeness under the same rubric as a completed response.
 
-Nên giữ:
+Retain:
 
-1. `partial_text` hoặc tham chiếu snapshot phần đã phát, nếu chính sách bảo mật cho phép.
+1. `partial_text` or a reference to the emitted snapshot, if permitted by security policy.
 2. `emitted_content_chunk_count`, `first_content_latency`, `last_content_latency`.
-3. `content_finalized=false` cùng `reason=cancel/error/length`.
-4. Chỉ chấm **các claims hoàn chỉnh đã xuất hiện**; phần dở dang có trạng thái `NOT_JUDGED`.
-5. `usage_state` độc lập với `content_state`: một phần text không bảo đảm có/không có usage.
+3. `content_finalized=false` with `reason=cancel/error/length`.
+4. Evaluate only **complete claims that appeared**; unfinished fragments keep status `NOT_JUDGED`.
+5. `usage_state` independent of `content_state`: partial text guarantees neither presence nor absence of usage.
 
-Nếu hệ thống dùng cấu trúc JSON stream, một object đang dở giữa chừng **không phải JSON hợp lệ**. Đừng gán placeholder “}” để làm nó hợp lệ rồi coi như nội dung model đã trả; phải đánh dấu `STRUCTURED_OUTPUT_INCOMPLETE` hoặc lỗi tương ứng.
+If the system streams structured JSON, a half-emitted object **is not valid JSON**. Never append a synthetic `}` to "repair" it and treat it as model-generated output; mark it `STRUCTURED_OUTPUT_INCOMPLETE` or the equivalent error state.
 
-## 6. Java: collector thu usage theo **một subscription** và đúng finality
+## 6. Java: Collector Capturing Usage per **Single Subscription** with Correct Finality
 
-Ví dụ sau dùng **Java 17+ và Project Reactor**. Bộ collector là lớp trung gian **không phụ thuộc Spring AI/provider**; adapter cho `ChatResponse` chịu trách nhiệm trích usage và quyết định liệu nó là final hay cumulative partial.
+The example below uses **Java 17+ and Project Reactor**. The collector is an intermediate layer **independent of Spring AI/provider**; the `ChatResponse` adapter is responsible for extracting usage and deciding whether it is final or cumulative partial.
 
-Thiết kế chọn **snapshot final mới nhất**, nếu không có final thì giữ **cumulative partial mới nhất**. Collector **không cộng các delta** vì không biết contract event; muốn xử lý delta cần adapter cộng trước, xác minh không trùng/replay.
+The design prefers the **latest final snapshot**, falling back to the **latest cumulative partial** if no final exists. The collector **does not sum deltas** because it does not know the event contract; to handle deltas, an adapter must accumulate them beforehand while verifying against duplicates/replays.
 
 ```java
 import java.util.Objects;
@@ -242,7 +242,7 @@ public final class StreamUsageCollector {
         FINAL, PARTIAL, UNAVAILABLE
     }
 
-    // Dùng Long nullable cho những token categories chưa được provider báo.
+    // Use nullable Long for token categories not reported by the provider.
     public record UsageSample(
             Long inputTokens,
             Long outputTokens,
@@ -254,13 +254,13 @@ public final class StreamUsageCollector {
             if (inputTokens == null && outputTokens == null
                     && totalTokens == null) {
                 throw new IllegalArgumentException(
-                        "Usage sample không có trường nào được quan sát");
+                        "Usage sample has no observed fields");
             }
             if ((inputTokens != null && inputTokens < 0)
                     || (outputTokens != null && outputTokens < 0)
                     || (totalTokens != null && totalTokens < 0)) {
                 throw new IllegalArgumentException(
-                        "Token counts không được âm");
+                        "Token counts cannot be negative");
             }
         }
     }
@@ -281,7 +281,7 @@ public final class StreamUsageCollector {
         Objects.requireNonNull(extractor, "extractor");
         Objects.requireNonNull(reportSink, "reportSink");
 
-        // Flux.defer: state mới cho MỖI subscription.
+        // Flux.defer: fresh state for EACH subscription.
         return Flux.defer(() -> {
             AtomicReference<UsageSample> lastPartial =
                     new AtomicReference<>();
@@ -295,7 +295,7 @@ public final class StreamUsageCollector {
                 source = Objects.requireNonNull(
                         sourceFactory.get(), "source Flux");
             } catch (RuntimeException failure) {
-                // Cũng kết thúc qua doFinally(ON_ERROR).
+                // Also terminates through doFinally(ON_ERROR).
                 source = Flux.error(failure);
             }
 
@@ -316,8 +316,8 @@ public final class StreamUsageCollector {
                                 }
                             });
                         } catch (RuntimeException extractionError) {
-                            // Telemetry extraction không làm hỏng stream UI.
-                            // Cần audit/log loại lỗi ở tầng recorder an toàn.
+                            // Telemetry extraction must not break the UI stream.
+                            // Audit/log the error safely at the recorder layer.
                             extractionFailures.incrementAndGet();
                         }
                     })
@@ -339,8 +339,8 @@ public final class StreamUsageCollector {
                         try {
                             reportSink.accept(report);
                         } catch (RuntimeException telemetryFailure) {
-                            // Chính sách production: log/audit tối thiểu
-                            // mà không làm lỗi telemetry thay đổi stream.
+                            // Production policy: minimal log/audit
+                            // without letting telemetry errors alter the stream.
                         }
                     });
         });
@@ -348,18 +348,18 @@ public final class StreamUsageCollector {
 }
 ```
 
-### Đọc kết quả collector cho đúng
+### Reading Collector Results Correctly
 
-- `UsageState.FINAL` chỉ có ý nghĩa khi **provider adapter xác nhận** một usage event là bản cuối có thẩm quyền. Collector không thể tự suy từ “event cuối cùng thấy được”.
-- `PARTIAL` là snapshot cumulative **gần nhất**; nó chưa phải final và không đại diện chắc chắn cho billing thực tế.
-- `UNAVAILABLE` nghĩa là không có usage sample hợp lệ. Nếu có `extractionFailures > 0`, cần phân loại thêm nguồn lỗi instrumentation; **không** gọi usage bằng 0.
-- `responseEventCount` đếm **onNext events** (kể cả metadata-only), không phải text chunks hay output tokens.
-- Mỗi subscription được đo riêng; với `retry` bên ngoài, có thể có nhiều reports trong một request.
-- Collector bắt một số `RuntimeException` ở bước trích metadata để không làm hỏng luồng nội dung. Trong production, cần có báo cáo lỗi telemetry có kiểm soát và không để lỗi làm mất dữ liệu chẩn đoán.
+- `UsageState.FINAL` is valid only when the **provider adapter confirms** a usage event as authoritative final. The collector cannot infer finality from "the last event seen".
+- `PARTIAL` is the **most recent** cumulative snapshot; it is not final and does not reliably represent actual billing.
+- `UNAVAILABLE` means no valid usage sample was received. If `extractionFailures > 0`, investigate the instrumentation error source; **never** report usage as 0.
+- `responseEventCount` counts **`onNext` events** (including metadata-only events), not text chunks or output tokens.
+- Each subscription is measured independently; with an outer `retry`, one request can produce multiple reports.
+- The collector catches `RuntimeException` during metadata extraction so the content stream is not disrupted. In production, report telemetry errors in a controlled manner so diagnostics are not silently lost.
 
-**Giới hạn có chủ đích:** Mã không coi partial snapshot là đủ để định giá chính xác, không tự phân biệt delta với cumulative, không làm đồng bộ billing, không bảo đảm callback lưu trữ được gửi thành công và không tự thu nội dung để chấm. Việc tự động xác định finality chỉ có thể dựa vào contract provider/version hoặc một signal đủ tin cậy.
+**Intentional limitations:** This code does not treat partial snapshots as sufficient for exact billing, does not automatically distinguish deltas from cumulatives, does not perform billing reconciliation, does not guarantee persistence of the callback, and does not buffer content for evaluation. Automatic finality detection can rely only on the provider/version contract or an authoritative signal.
 
-### Ví dụ kết quả với một stream hoàn tất
+### Example Result on a Completed Stream
 
 ```java
 import java.util.List;
@@ -376,22 +376,22 @@ var finalUsage = new StreamUsageCollector.UsageSample(
 
 Flux<DemoEvent> observed = StreamUsageCollector.observe(
         () -> Flux.fromIterable(List.of(
-                new DemoEvent("Theo ", null),
-                new DemoEvent("quy định [1].", null),
+                new DemoEvent("Per ", null),
+                new DemoEvent("policy [1].", null),
                 new DemoEvent("", finalUsage))),
         event -> Optional.ofNullable(event.usage()),
         report -> {
             // Stream completes: report.usageState() == FINAL
             // report.usage().orElseThrow().outputTokens() == 170
-            // report.responseEventCount() == 3 (không phải 170)
+            // report.responseEventCount() == 3 (not 170)
         });
 ```
 
-Đây là đoạn trong một method hoặc test fixture; nó không đại diện response schema của nhà cung cấp. Trong integration, `DemoEvent` được thay bằng `ChatResponse` hoặc event adapter tương ứng.
+This is a snippet inside a method or test fixture; it does not represent a provider's response schema. In integration code, `DemoEvent` is replaced by `ChatResponse` or a corresponding event adapter.
 
-## 7. Adapter Spring AI: quan sát response một lần, tách text và usage
+## 7. Spring AI Adapter: Observe the Response Once, Split Text and Usage
 
-Một thiết kế thực dụng là có **một nguồn `Flux<ChatResponse>` duy nhất**, một adapter chuyển usage metadata thành `UsageSample`, và một adapter chuyển response thành **text delta** phù hợp với provider.
+A practical design uses **a single `Flux<ChatResponse>` source**, one adapter converting usage metadata to `UsageSample`, and one adapter extracting **text deltas** per provider semantics.
 
 ```java
 import java.util.Optional;
@@ -399,24 +399,24 @@ import org.springframework.ai.chat.model.ChatResponse;
 
 public interface ChatStreamEventAdapter {
 
-    // Phải biết dữ liệu provider là final hay cumulative partial.
+    // Must know whether provider data is final or cumulative partial.
     Optional<StreamUsageCollector.UsageSample> usage(
             ChatResponse event);
 
-    // Chỉ trả delta nội dung thực sự, không trả metadata-only.
-    // Nếu provider trả cumulative text, cần lấy delta đúng cách.
+    // Emit only real content deltas, never metadata-only events.
+    // If the provider emits cumulative text, compute deltas properly.
     Optional<String> contentDelta(ChatResponse event);
 }
 ```
 
-Áp dụng trong một service có `ChatClient` và adapter đã được cấu hình:
+Applied inside a service with a configured `ChatClient` and adapter:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
 import reactor.core.publisher.Flux;
 
-// Ví dụ nằm trong method có các biến chatClient, eventAdapter, reportSink.
+// Example inside a method with chatClient, eventAdapter, reportSink.
 Flux<ChatResponse> raw = StreamUsageCollector.observe(
         () -> chatClient.prompt()
                 .user(question)
@@ -425,71 +425,71 @@ Flux<ChatResponse> raw = StreamUsageCollector.observe(
         eventAdapter::usage,
         reportSink::record);
 
-// Không subscribe raw riêng để thu usage!
-// Chỉ tạo một chuỗi downstream cho cả UI và collector.
+// Never subscribe to raw separately just to collect usage!
+// Build a single downstream pipeline for both UI and collector.
 Flux<String> visible = raw.<String>handle((event, sink) ->
         eventAdapter.contentDelta(event)
                 .filter(s -> !s.isEmpty())
                 .ifPresent(sink::next));
 ```
 
-Khi HTTP/WebFlux subscribe vào `visible`, collector cũng được subscribe **trên chính upstream** tương ứng; metadata-only event được xử lý bởi `observe` trước khi bị loại khỏi luồng text.
+When HTTP/WebFlux subscribes to `visible`, the collector subscribes **to the exact same upstream**; metadata-only events are processed by `observe` before being filtered out of the text stream.
 
-### Tại sao tách adapter theo phiên bản?
+### Why Isolate the Adapter by Version?
 
-Không thể mặc định mọi `ChatResponse` có cùng shape:
+You cannot assume every `ChatResponse` has the same shape:
 
-- `getResult()` hoặc thế hệ generation/output có thể không xuất hiện trong event metadata-only.
-- Một vài response streams trả text **delta**, một số adapter có thể trả **cumulative snapshot**. Nếu nối cumulative text liên tục, nội dung bị lặp; adapter phải chuẩn hóa delta.
-- Token usage có thể ở `response.getMetadata().getUsage()`, hoặc một trường native metadata; **có metadata chưa đủ xác nhận đó là final**.
-- Provider có thể trả `finishReason=length` hoặc handoff tool call; `onComplete` không có nghĩa câu trả lời nghiệp vụ đã đủ.
-- Một số Spring AI versions/providers không expose final usage trong `ChatResponse` streaming. Phải ghi `UNAVAILABLE` hoặc dùng nguồn billing riêng, không tự bịa support.
+- `getResult()` or generation/output entries may be absent in metadata-only events.
+- Some response streams emit text **deltas**, while some adapters may emit **cumulative snapshots**. Concatenating cumulative text repeatedly duplicates content; the adapter must normalize to deltas.
+- Token usage may live at `response.getMetadata().getUsage()` or in a native metadata field; **presence of metadata alone does not prove finality**.
+- Providers may emit `finishReason=length` or a tool-call handoff; `onComplete` does not mean the business answer is sufficient.
+- Some Spring AI versions/providers do not expose final usage during `ChatResponse` streaming. Record `UNAVAILABLE` or use a dedicated billing source instead of fabricating support.
 
-Để triển khai adapter, hãy đối chiếu **dependency và behavior thật** bằng fixture cho trường hợp cuối có usage, metadata-only, complete không usage, cancel và error. Ví dụ gọi API ở trên có điều kiện theo phiên bản, không phải cam kết chữ ký chạy trên mọi Spring AI release.
+When implementing an adapter, verify **actual dependencies and runtime behavior** with fixtures covering final usage, metadata-only events, completion without usage, cancel, and error. API calls shown above are version-conditional, not a guarantee of identical signatures across all Spring AI releases.
 
-### Cảnh báo về việc đọc chữ “final” từ thời điểm onComplete
+### Warning Against Treating `onComplete` Time as "Final"
 
-Một collector có thể quan sát `onComplete` mà không thấy usage. Điều này không cấp quyền đổi `UsageState.UNAVAILABLE` thành `FINAL`. “Stream terminal” và “usage finality” là hai trục độc lập.
+A collector may observe `onComplete` without ever seeing usage. That does not authorize upgrading `UsageState.UNAVAILABLE` to `FINAL`. "Stream terminal" and "usage finality" are two independent axes.
 
-## 8. Phản hồi chưa hoàn tất: quản lý phần đã phát và ý nghĩa finish reason
+## 8. Incomplete Responses: Managing Emitted Output and Finish Reasons
 
-Khi gặp `CANCEL` hoặc `ON_ERROR`, ứng dụng có thể đã gửi một phần văn bản tới người dùng. Hãy phân biệt:
+On `CANCEL` or `ON_ERROR`, the application may have already sent partial text to the user. Distinguish clearly:
 
-| Tình huống | Nội dung lưu được | Usage có thể có | Hành vi đánh giá |
+| Situation | Retained Content | Possible Usage | Evaluation Behavior |
 | --- | --- | --- | --- |
-| `ON_COMPLETE`, final reason stop | Toàn bộ phần publisher trả | Final/partial/missing tùy provider | Chấm full answer nếu cấu trúc và nội dung hoàn chỉnh |
-| `ON_COMPLETE`, reason length | Có văn bản nhưng bị giới hạn output | Final có thể vẫn có | Đánh dấu **truncated by model**, không tự chấm đủ ý |
-| `ON_COMPLETE`, tool call handoff | Có thể chưa có user-facing answer | Usage từng model call nếu có | Đánh giá tool workflow và call tiếp theo |
-| `ON_COMPLETE`, output rỗng | Không có text | Usage có thể có | Không gán TTFC hoặc answer completeness tùy ý |
-| `ON_ERROR` sau vài chunks | Partial text | Usage partial hoặc missing | Chấm partial claims nếu có snapshot, báo lỗi stage |
-| `CANCEL` trước chunk | Không có text | Thường không có final usage | Time-to-cancel và availability, không chấm full answer |
-| `CANCEL` sau vài chunks | Partial text | Usage partial/final/missing | Giữ trạng thái unfinished, không tự nối thành câu hoàn chỉnh |
+| `ON_COMPLETE`, final reason stop | Full output returned by publisher | Final/partial/missing per provider | Score full answer if structure and content are complete |
+| `ON_COMPLETE`, reason length | Text present, cut off by output limit | Final may still be present | Mark **truncated by model**; do not auto-score as complete |
+| `ON_COMPLETE`, tool call handoff | Possibly no user-facing answer yet | Per-model-call usage if available | Evaluate tool workflow and subsequent call |
+| `ON_COMPLETE`, empty output | No text | Usage may still exist | Do not fabricate TTFC or answer completeness |
+| `ON_ERROR` after some chunks | Partial text | Partial or missing usage | Score partial claims if snapshot exists; report failed stage |
+| `CANCEL` before first chunk | No text | Usually no final usage | Time-to-cancel and availability; do not score full answer |
+| `CANCEL` after some chunks | Partial text | Partial/final/missing usage | Keep unfinished state; do not treat as a complete sentence |
 
-Một event có `finish_reason=stop` tại provider nhưng stream bị lỗi **sau đó** ở tầng HTTP có thể tạo kết quả khác giữa provider call và client delivery. Vì vậy log phải có **điểm đo** cho từng trạng thái.
+An event with `finish_reason=stop` at the provider followed by an HTTP-layer error **afterward** can yield different outcomes between the provider call and client delivery. Logs must therefore record the **measurement boundary** for every status.
 
-### Cách xử lý partial output có cấu trúc
+### Handling Structured Partial Output
 
-Giả sử yêu cầu model tạo:
+Suppose the model is asked to produce:
 
 ```json
 {
-  "answer": "Đơn công tác phải nộp trước 3 ngày làm việc.",
+  "answer": "Travel requests must be submitted 3 business days in advance.",
   "citations": ["D01"],
   "status": "COMPLETE"
 }
 ```
 
-Nếu stream bị cắt sau chuỗi `"citations": ["D`, output lúc đó **không phải JSON hợp lệ**. Đừng tự bổ sung ký tự kết thúc để “sửa” rồi chấp nhận như output model đã sinh. Nên giữ raw partial tại kho audit được phép, gắn `structured_output_state=INCOMPLETE` và không gửi downstream như schema đã được validate.
+If the stream cuts off after `"citations": ["D`, that output **is not valid JSON**. Never append closing characters to "fix" it and accept it as model output. Keep the raw partial text in an authorized audit store, tag `structured_output_state=INCOMPLETE`, and do not pass it downstream as validated schema output.
 
-Với citation text, marker `[D01]` có thể trải qua nhiều chunks; cần đợi parser xác nhận cả marker và liên kết nguồn. Một `"[D"` chưa chứng minh citation hợp lệ.
+In citation text, a marker like `[D01]` may span multiple chunks; wait until the parser confirms both the full marker and its source mapping. A bare `"[D"` does not prove a valid citation.
 
-### Đừng chấm partial như full answer
+### Do Not Score Partial Responses as Full Answers
 
-Groundedness có thể chấm trên **atomic claims đã hoàn chỉnh**, nhưng **full-answer completeness** phải để `NOT_APPLICABLE` hoặc trạng thái chưa chấm tương ứng nếu request dừng sớm. Một lỗi `CANCEL` không tự chứng minh model “bỏ sót ngoại lệ” nếu ngoại lệ đáng ra xuất hiện ở phần chưa được sinh.
+Groundedness can be evaluated on **completed atomic claims**, whereas **full-answer completeness** must be `NOT_APPLICABLE` or the corresponding unjudged status when a request terminates early. A `CANCEL` does not prove the model "omitted an exception" if that exception would have appeared in the ungenerated remainder.
 
-## 9. Cancellation, retry, timeout và fallback làm lệch dữ liệu usage
+## 9. Cancellation, Retry, Timeout, and Fallback Skew Usage Data
 
-### 9.1. Timeout có thể tạo hai terminal outcomes
+### 9.1. Timeout Can Produce Two Terminal Outcomes
 
 ```java
 Flux<ChatResponse> observed =
@@ -502,14 +502,14 @@ Flux<ChatResponse> downstream =
         observed.timeout(java.time.Duration.ofSeconds(12));
 ```
 
-Khi timeout phát `TimeoutException`:
+When `timeout` emits `TimeoutException`:
 
-- Collector nằm **upstream** của `timeout` có thể ghi `SignalType.CANCEL` do downstream hủy subscription.
-- Downstream của `timeout` có thể ghi `ON_ERROR`.
-- Nếu usage cuối chưa tới, collector báo `UNAVAILABLE` hoặc `PARTIAL`, không được báo 0 tokens.
-- Phải ghi `observation_boundary` trước khi so sánh error/cancel rates từ hai vị trí.
+- The collector **upstream** of `timeout` may record `SignalType.CANCEL` because downstream cancelled the subscription.
+- Downstream of `timeout` may record `ON_ERROR`.
+- If final usage has not arrived, the collector reports `UNAVAILABLE` or `PARTIAL`, never 0 tokens.
+- Record `observation_boundary` before comparing error/cancel rates across locations.
 
-### 9.2. Retry tạo nhiều attempts, không phải một model call miễn phí
+### 9.2. Retry Creates Multiple Attempts, Not One Free Model Call
 
 ```java
 Flux<ChatResponse> withRetry =
@@ -520,35 +520,35 @@ Flux<ChatResponse> withRetry =
         .retry(2);
 ```
 
-`retry(2)` cho phép tối đa **hai lần subscribe lại sau lần đầu**, tổng tối đa ba attempts khi có lỗi liên tiếp. Mỗi attempt có thể có input tokens, output tokens và chi phí. Nếu retry xảy ra sau vài text chunks đã phát, nội dung của attempt sau có thể **lặp** phần đầu hoặc không nhất quán với những gì UI đã nhận.
+`retry(2)` allows up to **two re-subscriptions after the initial attempt**, meaning up to three attempts total on consecutive errors. Each attempt can incur input tokens, output tokens, and cost. If a retry happens after text chunks were already emitted, the subsequent attempt's output may **duplicate** the opening or contradict what the UI already displayed.
 
-Một chính sách triển khai cần quy định:
+A deployment policy must specify:
 
-1. **Retry có được phép sau khi đã phát text không?** Thường nên hạn chế vì nguy cơ duplicate và phá vỡ citation.
-2. Có `attempt_number`, `provider_request_id` và idempotency key nếu provider hỗ trợ không?
-3. Usage được tính **theo attempt** hay provider đã aggregate qua các attempts?
-4. Khi tính cost/request, có đủ dữ liệu từ mọi attempt không? Một attempt thiếu usage khiến tổng cost chính xác **không xác định**.
-5. Nếu tool có side effects, retry có thể lặp thao tác; cần quy tắc idempotency riêng.
+1. **Is retry allowed after text has been emitted?** Generally restrict this due to duplication and citation corruption risks.
+2. Are `attempt_number`, `provider_request_id`, and an idempotency key (if supported by the provider) recorded?
+3. Is usage reported **per attempt**, or does the provider aggregate across attempts?
+4. When computing cost/request, is data present from every attempt? One attempt missing usage makes the exact total cost **indeterminate**.
+5. If a tool has side effects, retries can repeat actions; enforce separate idempotency rules.
 
-**Không cộng final usage của các events trong cùng attempt.** Nhưng nếu có hai attempts thực sự được provider thực hiện và mỗi attempt có final usage, chi phí request có thể là **tổng chi phí của hai attempts**, tùy billing; phải tránh tính trùng usage aggregate do provider đã báo.
+**Never sum final usage across events within the same attempt.** However, if two distinct attempts were actually executed by the provider and each reported final usage, request cost may be the **sum of both attempts' costs**, depending on billing—while avoiding double-counting any provider-aggregated usage.
 
-### 9.3. Fallback che lỗi provider nếu đo sai tầng
+### 9.3. Fallback Hides Provider Errors If Measured at the Wrong Layer
 
 ```java
 Flux<String> userVisible = providerText
         .onErrorResume(ex ->
-                Flux.just("Hiện chưa thể tạo câu trả lời."));
+                Flux.just("Unable to generate an answer right now."));
 ```
 
-Đối với attempt provider, outcome là error; đối với output sau fallback, outcome có thể là completed. Không chấm fallback message là **answer completion success** của model gốc, không gán chi phí model bằng 0 chỉ vì nội dung hiển thị ngắn.
+For the provider attempt, the outcome is error; for post-fallback output, the outcome may be completed. Do not score a fallback message as **answer completion success** for the underlying model, and do not assign model cost = 0 just because the displayed message is short.
 
-### 9.4. Client disconnect không bảo đảm provider dừng tính phí ngay
+### 9.4. Client Disconnect Does Not Guarantee Immediate Provider Billing Stop
 
-Cancellation là yêu cầu ngừng downstream; việc hủy truyền tới provider phụ thuộc SDK, HTTP transport và cơ chế model. Provider có thể đã tạo thêm tokens, hoặc trả usage qua nguồn khác. Trên dashboard, cần phân biệt **observed streamed tokens**, **reported billed usage** và **estimated cost**.
+Cancellation is a request to stop downstream delivery; whether cancellation propagates to the provider depends on the SDK, HTTP transport, and model mechanism. The provider may have already generated additional tokens or report usage through another channel. On dashboards, distinguish **observed streamed tokens**, **reported billed usage**, and **estimated cost**.
 
-## 10. Tính chi phí: khi nào có thể và khi nào phải hoãn?
+## 10. Calculating Cost: When You Can and When You Must Defer
 
-Một công thức tính chi phí đơn giản:
+A simple cost formula:
 
 \[
 \operatorname{Cost} =
@@ -556,62 +556,62 @@ Một công thức tính chi phí đơn giản:
       +N_\text{output}\cdot P_\text{output}}{10^6}
 \]
 
-Ở đây `P` là giá giả định theo **1 triệu tokens** cho đúng model/currency/thời điểm, và `N` là token usage **đáng tin** của model attempt. Đây là công thức minh họa cho giá input/output cơ bản, không bao gồm cached tokens, reasoning/multimodal/tool charge, thuế hoặc mức giá theo khu vực.
+Here `P` is the illustrative price per **1 million tokens** for the exact model/currency/effective date, and `N` is **reliable** token usage for the model attempt. This is an illustrative formula for basic input/output pricing and excludes cached tokens, reasoning/multimodal/tool charges, taxes, or regional pricing tiers.
 
-Giả sử provider báo usage cuối cho một attempt:
+Suppose the provider reports final usage for an attempt:
 
-| Loại | Token count | Giá giả định trên 1 triệu tokens | Chi phí |
+| Category | Token Count | Illustrative Price per 1M Tokens | Cost |
 | --- | ---: | ---: | ---: |
-| Input | 1.200 | 0,50 USD | 0,00060 USD |
-| Output | 170 | 2,00 USD | 0,00034 USD |
-| **Tổng** | **1.370** | — | **0,00094 USD** |
+| Input | 1,200 | 0.50 USD | 0.00060 USD |
+| Output | 170 | 2.00 USD | 0.00034 USD |
+| **Total** | **1,370** | — | **0.00094 USD** |
 
-Các mức giá **hoàn toàn giả định**, không phải báo giá hiện hành của bất kỳ nhà cung cấp nào. Nếu provider chỉ báo total tokens mà không tách input/output, **không thể tính chính xác** bằng công thức giá hai loại trên trừ khi có thêm phân bổ đáng tin.
+These prices are **purely illustrative**, not current pricing for any provider. If a provider reports only total tokens without splitting input/output, **you cannot calculate exact cost** with the two-rate formula above without a reliable breakdown.
 
-### Chính sách cho usage chưa đầy đủ
+### Policy for Incomplete Usage
 
-| Usage state | Nên báo cost ra sao? |
+| Usage State | How Should Cost Be Reported? |
 | --- | --- |
-| `FINAL` và có đủ categories | Tính `REPORTED_BASED_COST` theo bảng giá/version |
-| `FINAL` nhưng thiếu nhóm giá | Báo `PARTIAL_COST` hoặc chờ phân bổ/billing |
-| `PARTIAL` cumulative snapshot | Có thể báo `PROVISIONAL_ESTIMATE` với giả định rõ; **không xem là billed final** |
-| `UNAVAILABLE` | `COST_UNKNOWN`, hoặc ước lượng có nhãn `ESTIMATED` và sai số |
-| Billing API đã đối soát | `RECONCILED_COST`, ghi nguồn và thời điểm cập nhật |
+| `FINAL` with all categories present | Compute `REPORTED_BASED_COST` using the versioned price table |
+| `FINAL` but missing rate categories | Report `PARTIAL_COST` or await breakdown/billing |
+| `PARTIAL` cumulative snapshot | May report `PROVISIONAL_ESTIMATE` with explicit assumptions; **never treat as billed final** |
+| `UNAVAILABLE` | `COST_UNKNOWN`, or estimate labeled `ESTIMATED` with error bounds |
+| Reconciled via Billing API | `RECONCILED_COST`, recording source and update timestamp |
 
-Nếu một request có ba attempts, một attempt báo final usage, hai attempt thiếu usage, **không** báo cost/request chính xác chỉ dựa trên attempt cuối. Có thể báo tổng phần đã biết và trạng thái `incomplete_coverage` để tránh hiểu nhầm.
+If a request had three attempts where one reported final usage and two lacked usage, **do not** report exact cost/request from the last attempt alone. Report the known subtotal alongside `incomplete_coverage` to prevent misinterpretation.
 
-### Chi phí của đánh giá cũng đáng đo
+### Evaluation Costs Are Also Worth Measuring
 
-Trong `SPRING_AI_EVALUATION_OBSERVABILITY`, một request RAG có thể thêm reranker, LLM-as-a-judge, tool gọi ngoài và fact-checking. Chi phí end-to-end cần phân biệt:
+In `SPRING_AI_EVALUATION_OBSERVABILITY`, a RAG request may also run rerankers, LLM-as-a-judge, external tools, and fact-checking. End-to-end cost must distinguish:
 
 - Generation model calls.
-- Reranker/model judge calls.
-- Tool/retrieval/database compute và network, nếu có giá.
-- Retry attempts, timeout và calls thất bại.
+- Reranker / judge model calls.
+- Tool/retrieval/database compute and network, if priced.
+- Retry attempts, timeouts, and failed calls.
 
-Chi phí “per successful answer” khác chi phí “per request”; nếu số request bị cancel/error tăng, báo cả completion rate để không kết luận sai về tiết kiệm.
+Cost "per successful answer" differs from cost "per request"; if cancelled/errored requests rise, always show completion rate alongside cost so savings are not misread.
 
-## 11. Micrometer: metrics cho usage và tính đầy đủ của số liệu
+## 11. Micrometer: Metrics for Usage and Data Completeness
 
-Trong Spring AI, Micrometer Observation/Tracing có thể ghi span/metric tùy dependency và cấu hình. Tên metric ở đây là **ví dụ tự định nghĩa của ứng dụng**; không phải cam kết Spring AI mặc định xuất các tên đó.
+In Spring AI, Micrometer Observation/Tracing can record spans/metrics depending on dependencies and configuration. Metric names here are **application-defined examples**, not a guarantee that Spring AI exports these exact names by default.
 
-Các số nên thống kê:
+Recommended figures to track:
 
-| Metric | Giá trị hữu ích | Lưu ý |
+| Metric | Useful Value | Notes |
 | --- | --- | --- |
-| `stream_termination_total` | Số completed/error/cancelled theo stage | Nêu rõ subscription boundary |
-| `usage_final_total` | Số attempts có final usage được xác nhận | Không nhầm với tổng tokens |
-| `usage_partial_total` | Số attempts chỉ có snapshot tạm | Có thể khác billing thực tế |
-| `usage_unavailable_total` | Số attempts không có usage đáng tin | Không ép thành zero |
-| `usage_extraction_error_total` | Lỗi adapter/metadata schema | Giúp phát hiện provider version drift |
-| `input_tokens`/`output_tokens` | Token counts theo final usage | Chỉ ghi khi field đã quan sát và hợp đồng phù hợp |
-| `cost_reported_based` | Giá tính từ usage final | Phải ghi version bảng giá và mức thiếu |
-| `partial_response_total` | Error/cancel/truncated có partial text | Không chấm full-answer như completed |
-| `usage_coverage_rate` | Tỷ lệ attempts có final usage/tổng attempts | Nên phân theo provider/outcome |
+| `stream_termination_total` | Count of completed/error/cancelled by stage | Specify subscription boundary |
+| `usage_final_total` | Attempts with confirmed final usage | Do not confuse with token totals |
+| `usage_partial_total` | Attempts with provisional snapshots only | May differ from actual billing |
+| `usage_unavailable_total` | Attempts lacking reliable usage | Never coerce to zero |
+| `usage_extraction_error_total` | Adapter/metadata schema errors | Helps detect provider version drift |
+| `input_tokens`/`output_tokens` | Token counts from final usage | Record only when fields are observed and contract matches |
+| `cost_reported_based` | Cost computed from final usage | Record price table version and missingness |
+| `partial_response_total` | Error/cancel/truncated runs with partial text | Do not score full-answer as completed |
+| `usage_coverage_rate` | Attempts with final usage / total attempts | Break down by provider/outcome |
 
-### Java adapter ghi số liệu có điều kiện
+### Java Adapter for Conditional Metrics
 
-Ví dụ sau nhận `StreamUsageCollector.Report` và Micrometer `MeterRegistry`:
+The example below accepts `StreamUsageCollector.Report` and Micrometer `MeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -668,22 +668,22 @@ public final class StreamUsageMeters {
 }
 ```
 
-**Cẩn trọng với phép tổng hợp:** DistributionSummary ở đây ghi **một sample trên một attempt có usage final**; nó không ghi từng event. Không gắn `request_id`, `trace_id`, nội dung prompt, user hoặc document IDs vào metric tags vì cardinality cao và có thể lộ dữ liệu. `Report` chỉ ghi outcome và usage, chưa chứa model family, pricing version hay provider request ID; các trường ấy nên được bổ sung trong lớp recorder/trace có kiểm soát.
+**Aggregation caution:** `DistributionSummary` here records **one sample per attempt with final usage**; it does not record per event. Never put `request_id`, `trace_id`, prompt contents, user IDs, or document IDs into metric tags due to high cardinality and data exposure risks. `Report` captures only outcome and usage, without model family, pricing version, or provider request ID; add those in a controlled recorder/trace layer.
 
-### Đo chất lượng dữ liệu telemetry
+### Measuring Telemetry Data Quality
 
-Không đủ chỉ nhìn tổng tokens. Một đợt deployment có thể làm usage “giảm” vì adapter mới **không đọc được metadata**, không phải model tiêu thụ ít hơn. Vì vậy hãy đặt cạnh nhau:
+Looking at total tokens alone is not enough. A deployment can make usage appear to "drop" simply because the new adapter **failed to parse metadata**, not because the model used fewer tokens. Always display side-by-side:
 
-- `usage_coverage_rate` trên **mọi model attempts**.
+- `usage_coverage_rate` across **all model attempts**.
 - `usage_extraction_error_rate`.
 - `completion/error/cancel rates`.
-- `token usage` trên **những attempts có số liệu**, kèm số mẫu và tỷ lệ thiếu.
+- `token usage` across **attempts with data**, alongside sample counts and missingness rates.
 
-Nếu usage coverage của bản B giảm từ 98% xuống 62%, mọi kết luận “B tiết kiệm tokens 40%” đều đáng nghi cho đến khi xử lý missingness.
+If usage coverage in version B drops from 98% to 62%, any claim that "B saves 40% tokens" is suspect until missingness is resolved.
 
-## 12. Kiểm thử bằng StepVerifier: final, partial, missing và cancel
+## 12. Testing with StepVerifier: Final, Partial, Missing, and Cancel
 
-Các test dùng JUnit 5 và Reactor Test, không gọi provider. Chúng kiểm tra rằng collector chọn **final usage**, không cộng snapshots, đồng thời báo outcome khi error/cancel.
+These tests use JUnit 5 and Reactor Test without calling a provider. They verify that the collector selects **final usage**, never sums snapshots, and accurately reports error/cancel outcomes.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -726,8 +726,8 @@ class StreamUsageCollectorTest {
 
         Flux<Event> stream = StreamUsageCollector.observe(
                 () -> Flux.fromIterable(List.of(
-                        new Event("Xin", partial(20)),
-                        new Event(" chào", partial(60)),
+                        new Event("Hel", partial(20)),
+                        new Event("lo", partial(60)),
                         new Event("", finalUsage(80)))),
                 event -> Optional.ofNullable(event.usage()),
                 report -> {
@@ -745,7 +745,7 @@ class StreamUsageCollectorTest {
         assertEquals(80L,
                 report.usage().orElseThrow().outputTokens());
         assertEquals(3, report.responseEventCount());
-        // Không cộng 20 + 60 + 80 thành 160.
+        // Do not sum 20 + 60 + 80 into 160.
     }
 
     @Test
@@ -756,7 +756,7 @@ class StreamUsageCollectorTest {
 
         var stream = StreamUsageCollector.observe(
                 () -> Flux.concat(
-                        Flux.just(new Event("một phần", partial(30))),
+                        Flux.just(new Event("partial", partial(30))),
                         Flux.<Event>error(
                                 new IllegalStateException("network"))),
                 event -> Optional.ofNullable(event.usage()),
@@ -807,69 +807,69 @@ class StreamUsageCollectorTest {
                 Flux::empty,
                 event -> Optional.empty(),
                 report -> reports.incrementAndGet());
-        // Không gọi subscribe/StepVerifier.
+        // No subscribe/StepVerifier called.
         assertEquals(0, reports.get());
     }
 }
 ```
 
-`CountDownLatch` tránh một race có thể xảy ra khi `doFinally` chạy sau khi StepVerifier đã nhận terminal signal. Các test trên chỉ kiểm tra collector với provider event **giả lập**; chúng không chứng minh provider thật luôn đưa final usage vào `ChatResponse`.
+`CountDownLatch` avoids a race condition when `doFinally` runs after `StepVerifier` receives the terminal signal. These tests verify the collector against **simulated** provider events; they do not prove that a real provider always places final usage into `ChatResponse`.
 
-### Bộ test integration bắt buộc cho adapter thực
+### Mandatory Integration Tests for a Real Adapter
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Usage nằm ở event cuối chỉ có metadata | Không mất usage khi lọc empty text |
-| Usage xuất hiện ở nhiều cumulative snapshots | Chọn bản mới nhất/final, không cộng trùng |
-| Không có usage dù `onComplete` | `UNAVAILABLE`, không ghi 0 |
-| Cancel trước final usage | `PARTIAL` hoặc `UNAVAILABLE`, có outcome CANCEL |
-| Error sau khi đã phát text | Lưu partial + error, không chấm full answer |
-| Finish reason `length` | Stream có thể complete nhưng content incomplete |
-| Fallback sau lỗi | Report provider error riêng, không gọi fallback là model success |
-| `retry(2)` | Nhiều reports theo attempt, tính cost không trùng |
-| Tool handoff | Có thể không có user answer ở model call đầu |
-| Client disconnect | Server cancel lan tới upstream; usage coverage được ghi đúng |
-| Nâng phiên bản Spring AI/provider | Metadata extraction vẫn đúng; báo lỗi nếu contract thay |
+| Usage in a metadata-only final event | Not dropped when filtering empty text |
+| Usage across multiple cumulative snapshots | Keeps latest/final, no double-counting |
+| No usage despite `onComplete` | `UNAVAILABLE`, never 0 |
+| Cancel before final usage | `PARTIAL` or `UNAVAILABLE`, with CANCEL outcome |
+| Error after emitting text | Retain partial + error, do not score full answer |
+| Finish reason `length` | Stream may complete while content is incomplete |
+| Fallback after error | Report provider error separately; do not call fallback a model success |
+| `retry(2)` | Multiple per-attempt reports, no duplicate cost |
+| Tool handoff | First model call may have no user-facing answer |
+| Client disconnect | Server cancellation reaches upstream; usage coverage accurately recorded |
+| Spring AI/provider upgrade | Metadata extraction stays accurate; alert if contract shifts |
 
-Nên giữ **fixture response events** được kiểm duyệt, không dùng raw nội dung nhạy cảm. Khi có nhiều kiểu token (cached/reasoning/tool), test từng kiểu pricing/usage theo provider contract.
+Retain **sanitized response event fixtures** without raw sensitive content. When multiple token categories exist (cached/reasoning/tool), test each pricing/usage type against the provider contract.
 
-## 13. Usage cuối luồng trong RAG và tool calling nhiều lượt
+## 13. End-of-Stream Usage in Multi-Turn RAG and Tool Calling
 
-Một request RAG có thể gọi vector search, reranker, một hoặc nhiều tools, rồi nhiều lần gọi `ChatModel`. Usage **theo từng model attempt**, không phải tự động tổng hợp cho cả request.
+A RAG request may invoke vector search, a reranker, one or more tools, and multiple `ChatModel` calls. Usage belongs **per model attempt**, not automatically aggregated across the entire request.
 
 ```text
 request_id = req-400
   retrieval.search          source_ids = [D01, D02]
-  model.call-1              chọn searchDetails tool
+  model.call-1              selects searchDetails tool
     stream end              usage = 320 input, 40 output (final)
-  tool.searchDetails        trả về D03
-  model.call-2              sinh câu trả lời user-facing
+  tool.searchDetails        returns D03
+  model.call-2              generates user-facing answer
     stream cancelled        usage = unavailable
   request terminal          partial_answer
 ```
 
-Trong ví dụ, không thể báo **total request model tokens = 360**, vì call-2 chưa có usage. Chỉ có thể báo **known usage = 360 tokens** cho call-1, cộng với trạng thái `request_usage_incomplete=true`. Nếu có billing đối soát sau đó, cập nhật tổng theo đúng nguồn và không cộng lại call-1 nếu đã nằm trong bản aggregate.
+In this example, you cannot report **total request model tokens = 360**, because `call-2` lacks usage. You can only report **known usage = 360 tokens** for `call-1`, plus `request_usage_incomplete=true`. If billing reconciliation runs later, update totals from the authoritative source without adding `call-1` again if it is already included in the aggregate.
 
-### Gắn usage với evidence và chất lượng
+### Linking Usage with Evidence and Quality
 
-Một mô hình cần biết không chỉ số tokens mà còn:
+A complete model record needs not only token counts, but also:
 
 - `corpus_version`, `index_version`, `prompt_version`, `model_version`.
-- `call_id`, `tool_call_id`, `attempt_number` và `trace_id`.
-- Danh sách source IDs/ranks và **final context manifest** của đúng lần gọi.
-- `input_tokens`/`output_tokens`, usage state và pricing version.
-- Terminal outcome và content state.
-- Đánh giá claim-level groundedness, citation support và factual correctness nếu có thể.
+- `call_id`, `tool_call_id`, `attempt_number`, and `trace_id`.
+- List of source IDs/ranks and the **final context manifest** for that exact call.
+- `input_tokens`/`output_tokens`, usage state, and pricing version.
+- Terminal outcome and content state.
+- Claim-level groundedness, citation support, and factual correctness evaluations where applicable.
 
-Nếu call-2 bị cancel trước khi sinh hết, không thể đánh giá full-answer completeness như một request hoàn tất. Nếu prompt chứa đủ `D01,D02,D03` nhưng model sinh sai một fact đã hoàn chỉnh, có thể chấm groundedness **trên phần đã phát**, song kết quả đó khác full-answer quality.
+If `call-2` cancels before finishing, you cannot score full-answer completeness as a completed request. If the prompt contained all of `D01,D02,D03` yet the model emitted a false complete claim, you can evaluate groundedness **on the emitted portion**, while keeping it distinct from full-answer quality.
 
-### Retry/tool effects
+### Retry/Tool Effects
 
-Nếu model yêu cầu tool ghi dữ liệu, retry có thể khiến tool chạy nhiều lần; usage của model có thể phát sinh ở từng attempt trong khi kết quả nghiệp vụ của tool thay đổi. Đừng tối ưu “tokens per successful request” bằng cách bỏ qua những lần tool gọi thất bại hoặc chi phí retry.
+If the model invokes a write tool, retries can execute the tool multiple times; model usage accrues per attempt while the business side effect of the tool changes. Never optimize "tokens per successful request" by ignoring failed tool calls or retry overhead.
 
-## 14. Observability, provenance và dữ liệu cần đối soát
+## 14. Observability, Provenance, and Reconciliation Data
 
-Một record per attempt minh họa:
+An illustrative per-attempt record:
 
 ```json
 {
@@ -907,9 +907,9 @@ Một record per attempt minh họa:
 }
 ```
 
-Đây là **schema ứng dụng tự định nghĩa**, không phải object `ChatResponse` mặc định của Spring AI. Giá trị `output_tokens=80` là **snapshot tạm**; không được in bảng chi phí như billed usage cuối. Nếu cần thanh toán/đối soát, ưu tiên dữ liệu billing có thẩm quyền theo `provider_request_id` và ghi lịch sử hiệu chỉnh.
+This is an **application-defined schema**, not Spring AI's default `ChatResponse` object. `output_tokens=80` is a **provisional snapshot**; do not print a cost report treating it as final billed usage. For billing/reconciliation, prioritize authoritative billing data keyed by `provider_request_id` and keep an adjustment history.
 
-### Trace giả định
+### Hypothetical Trace
 
 ```text
 trace_id = tr-usage-004
@@ -928,101 +928,101 @@ trace_id = tr-usage-004
   request.delivery                   partial
 ```
 
-Các span/event names chỉ minh họa. Muốn xác định model call chậm, cần đo `time to first content` và stream duration theo từng attempt; muốn xác định retrieval/rerank tốn thời gian, xem spans upstream. Dữ liệu usage có thể đến sau chunk cuối nhưng trước terminal; lưu thứ tự events giúp hiểu vì sao mất final metadata.
+Span/event names are illustrative only. To identify slow model calls, measure `time to first content` and stream duration per attempt; to identify slow retrieval/rerank, inspect upstream spans. Usage data may arrive after the last text chunk but before termination; recording event order helps explain why final metadata was missed.
 
-### Bảo mật và khả năng tái lập
+### Security and Reproducibility
 
-Không ghi nguyên văn prompt, tài liệu nội bộ, raw chunks, API key hoặc thông tin cá nhân vào metric labels. Metric labels nên có cardinality thấp như `outcome`, `usage_state`, `provider_family`, nhóm model hoặc pipeline version đã chuẩn hóa. `request_id` và `trace_id` phù hợp trong trace/audit có phân quyền hơn là time-series labels.
+Do not place raw prompts, internal documents, raw chunks, API keys, or personal data in metric labels or standard span attributes. Metric labels should stay low-cardinality—such as `outcome`, `usage_state`, `provider_family`, model group, or normalized pipeline version. `request_id` and `trace_id` belong in access-controlled traces/audit stores rather than time-series labels.
 
-Nếu cần lưu partial answer để đánh giá, hãy dùng kho audit được mã hóa, phân quyền, có retention phù hợp và chính sách xóa; lưu fingerprint/digest khi chỉ cần xác định bản nào đã được sử dụng. Mẫu raw text ngắn cũng có thể bị suy đoán từ hash, nên đánh giá rủi ro trước khi log.
+If storing partial answers for evaluation, use an encrypted, access-controlled audit store with appropriate retention and deletion policies; store a fingerprint/digest when you only need to verify which version was used. Even short raw-text samples can be inferred from hashes, so assess risk before logging.
 
-## 15. Regression: phiên bản mới thật sự tiết kiệm hay chỉ mất usage?
+## 15. Regression: Did the New Version Actually Save Tokens or Just Lose Usage?
 
-Giả sử hai pipeline streaming chạy cùng tập câu hỏi (số liệu **giả định**):
+Suppose two streaming pipelines run on the same question set (**hypothetical** numbers):
 
-| Chỉ số | Baseline A | Bản B |
+| Metric | Baseline A | Version B |
 | --- | ---: | ---: |
 | Completion rate | 94% | 86% |
 | Cancellation rate | 4% | 10% |
 | Error rate | 2% | 4% |
-| Final usage coverage trên attempts | 97% | 61% |
-| Mean output tokens trên các attempts có usage final | 210 | 145 |
-| p95 time to first content (có text) | 410 ms | 320 ms |
-| Groundedness trên completed | 0,91 | 0,87 |
-| Cost per successful answer có đủ usage | 0,010 USD | 0,009 USD |
+| Final usage coverage on attempts | 97% | 61% |
+| Mean output tokens on attempts with final usage | 210 | 145 |
+| p95 time to first content (with text) | 410 ms | 320 ms |
+| Groundedness on completed | 0.91 | 0.87 |
+| Cost per successful answer with complete usage | 0.010 USD | 0.009 USD |
 
-B có first content nhanh hơn và mean output tokens **trên mẫu có usage** thấp hơn, nhưng tỷ lệ thiếu final usage tăng mạnh. Có thể model B tạo ít tokens thật; cũng có thể usage events bị mất do adapter thay phiên bản hoặc nhiều requests bị cancel trước final metadata. Không nên kết luận B “tiết kiệm 31% tokens” khi **mẫu đo đã thay đổi**.
+Version B shows faster first content and lower mean output tokens **among attempts with usage**, yet missing final usage jumped sharply. Model B may genuinely emit fewer tokens, or usage events may have been dropped by an adapter version change or more requests cancelling before final metadata. Do not conclude B "saved 31% tokens" when the **measured sample changed**.
 
-### Cách làm regression đáng tin
+### How to Run Reliable Regressions
 
-1. Cố định `dataset`, corpus/index, quyền truy cập, golden answers và các facts bắt buộc.
-2. Ghi `Spring AI/provider/SDK` versions, prompt/model versions và sampling settings.
-3. Dùng cùng **bộ quy tắc finality** cho usage events; kiểm tra fixture từ provider thật sau mỗi nâng cấp.
-4. Báo outcome ratios, usage coverage, sample count, cost coverage cùng p50/p95.
-5. Phân biệt `estimated` và `reconciled`, lưu phiên bản bảng giá.
-6. So sánh chi phí/request, chi phí/attempt và chi phí/**successful answer** trên các tập mẫu được định nghĩa rõ.
-7. Chấm groundedness, factual correctness và citation support trên câu trả lời hoàn chỉnh; đo partial quality riêng khi cần.
-8. Điều tra các case thay đổi outcome hoặc mất metadata bằng trace và final context manifest.
+1. Fix `dataset`, corpus/index, access permissions, golden answers, and required facts.
+2. Record `Spring AI/provider/SDK` versions, prompt/model versions, and sampling settings.
+3. Apply the same **finality rules** for usage events; test real provider fixtures after every upgrade.
+4. Report outcome ratios, usage coverage, sample count, and cost coverage alongside p50/p95.
+5. Distinguish `estimated` from `reconciled`, and store the price table version.
+6. Compare cost/request, cost/attempt, and cost/**successful answer** on clearly defined sample pools.
+7. Score groundedness, factual correctness, and citation support on completed answers; measure partial quality separately when needed.
+8. Inspect cases that changed outcome or lost metadata using traces and final context manifests.
 
-**Quy tắc phát hành:** Cải thiện token hoặc latency **không đủ** nếu completion rate, chất lượng RAG hoặc độ đầy đủ telemetry giảm ngoài mức cho phép.
+**Release rule:** Token or latency improvements are **insufficient** if completion rate, RAG quality, or telemetry completeness degrades beyond acceptable thresholds.
 
-## 16. Checklist trước khi đưa collector vào production
+## 16. Pre-Production Checklist for Usage Collectors
 
-| Câu hỏi | Kiểm tra |
+| Question | Check |
 | --- | --- |
-| Có lấy `ChatResponse` hoặc nguồn usage tương đương không? | Không chỉ subscribe `Flux<String>` rồi suy metadata |
-| Provider có contract usage delta/cumulative/final không? | Adapter gắn đúng `UsageKind` |
-| Final usage có thể nằm trong metadata-only event không? | Test không làm mất event đó |
-| Một request có bao nhiêu model attempts? | `call_id`/`attempt_number` và billing correlation |
-| Có tạo subscription hai lần để lấy content/usage? | Dùng một upstream cho cả hai |
-| Stream complete nhưng thiếu usage thì sao? | `UNAVAILABLE`, không gán 0 |
-| Error/cancel sau partial có được ghi? | `doFinally`, partial text và reason |
-| Finish reason `length`/tool handoff có được phân loại? | Không coi mọi `ON_COMPLETE` là full answer |
-| Retry có tính trùng usage không? | Theo attempt, không cộng cumulative snapshots |
-| Tính cost có đúng model/tier/version không? | Giá và token categories phù hợp |
-| Telemetry adapter/extraction lỗi có cảnh báo không? | `extractionFailures` và usage coverage |
-| Có giữ trace/context cho RAG evaluation không? | Manifest theo đúng model call |
-| Có privacy và cardinality policy không? | Không log raw private data vào metric labels |
-| Có chấm chất lượng trên kết quả đầy đủ? | Groundedness, fact checking, citation, completeness |
+| Are you reading `ChatResponse` or an equivalent usage source? | Do not subscribe to `Flux<String>` alone and guess metadata |
+| Does the provider contract use delta, cumulative, or final usage? | Adapter assigns the right `UsageKind` |
+| Can final usage arrive in a metadata-only event? | Test that filtering empty text does not drop it |
+| How many model attempts occur per request? | Track `call_id`/`attempt_number` and billing correlation |
+| Do you accidentally subscribe twice for content and usage? | Use one upstream subscription for both |
+| What happens if stream completes without usage? | Record `UNAVAILABLE`, never 0 |
+| Are error/cancel after partial output recorded? | `doFinally`, partial text, and reason |
+| Are finish reasons `length` / tool handoff classified? | Do not treat every `ON_COMPLETE` as a full answer |
+| Do retries double-count usage? | Track per attempt; never sum cumulative snapshots |
+| Does cost calculation match model/tier/version? | Match rates and token categories |
+| Are adapter/extraction failures alerted on? | Track `extractionFailures` and usage coverage |
+| Are traces/contexts preserved for RAG evaluation? | Manifest linked to the exact model call |
+| Are privacy and cardinality policies enforced? | No raw private data in metric labels |
+| Is quality scored on complete outputs? | Groundedness, fact checking, citations, completeness |
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Một luồng Spring AI được quan sát với ba model attempts **giả định**:
+A Spring AI stream is observed across three **hypothetical** model attempts:
 
-| Attempt | Sự kiện usage quan sát | Terminal | Text |
+| Attempt | Observed Usage Events | Terminal | Text |
 | --- | --- | --- | --- |
-| **A** | Cumulative `output=30`; cumulative `output=70`; final `input=1.000, output=120` | `ON_COMPLETE` | Câu trả lời hoàn chỉnh, có citation |
-| **B** | Cumulative `input=1.000, output=45`; sau đó không có final | `CANCEL` | Đã phát một nửa câu |
-| **C** | Không có usage event | `ON_ERROR` | Chưa có nội dung |
+| **A** | Cumulative `output=30`; cumulative `output=70`; final `input=1,000, output=120` | `ON_COMPLETE` | Complete answer with citations |
+| **B** | Cumulative `input=1,000, output=45`; no final afterward | `CANCEL` | Emitted half a sentence |
+| **C** | No usage event | `ON_ERROR` | No content emitted |
 
-Giả sử giá minh họa `P_input=0,50 USD` và `P_output=2,00 USD` trên một triệu tokens. Với C, provider có thể vẫn tính phí dù event usage chưa đến.
+Assume illustrative prices `P_input=0.50 USD` and `P_output=2.00 USD` per million tokens. For C, the provider may still bill even though no usage event arrived.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Với A, giá trị `output_tokens` cuối là bao nhiêu? Vì sao không được cộng `30 + 70 + 120`?
-2. Tính chi phí cơ bản của A theo giá giả định (chưa gồm cached/reasoning/tool fees).
-3. Gán `UsageState` và `stream_outcome` cho B, C. Có thể tính chi phí billed chính xác cho B, C không?
-4. Với B, có thể dùng một nửa câu đã phát để chấm **full-answer completeness** không?
-5. Nếu downstream dùng `onErrorResume` để hiển thị câu fallback cho C, subscriber cuối có thể thấy outcome gì, và provider boundary phải ghi gì?
-6. Khi B phát partial output nhưng `final_context_manifest` có đủ chứng cứ, một claim chưa hoàn chỉnh có được coi là sai factual correctness không?
-7. Khi nâng cấp Spring AI mà final usage coverage giảm từ 98% xuống 60%, cần kiểm tra những giả thuyết nào trước khi kết luận model dùng ít tokens hơn?
+1. For A, what is the final `output_tokens` value? Why must you not sum `30 + 70 + 120`?
+2. Compute A's base cost using the illustrative prices (excluding cached/reasoning/tool fees).
+3. Assign `UsageState` and `stream_outcome` for B and C. Can exact billed cost be calculated for B and C?
+4. For B, can the emitted half-sentence be used to score **full-answer completeness**?
+5. If downstream uses `onErrorResume` to display a fallback message for C, what outcome may the final subscriber see, and what must the provider boundary record?
+6. When B emits partial output and `final_context_manifest` contains sufficient evidence, should an incomplete claim be scored as factually incorrect?
+7. After upgrading Spring AI, final usage coverage drops from 98% to 60%. Which hypotheses must be checked before concluding the model uses fewer tokens?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. A có **120 output tokens**. Các số 30/70 là cumulative snapshots, final 120 đã bao gồm chúng; cộng thành 220 sẽ đếm trùng.
-2. Input cost: `1.000×0,50/1.000.000 = 0,00050 USD`. Output cost: `120×2,00/1.000.000 = 0,00024 USD`. Tổng **0,00074 USD** theo giá giả định.
-3. B: `usageState=PARTIAL`, `streamOutcome=CANCELLED`. C: `usageState=UNAVAILABLE`, `streamOutcome=ERROR`. Không thể khẳng định billed cost chính xác cho B/C chỉ từ dữ liệu hiện có; có thể lưu snapshot tạm/đợi đối soát.
-4. Không. B là partial response, có thể chấm groundedness những **atomic claims hoàn chỉnh đã phát** nếu có snapshot và rubric; full-answer completeness phải `NOT_APPLICABLE` hoặc trạng thái chưa chấm.
-5. Subscriber sau fallback có thể `ON_COMPLETE`, nhưng attempt/provider upstream đã `ON_ERROR`. Cần ghi cả hai boundary, không che lỗi.
-6. Không. Thiếu phần cuối do cancel không đủ để kết luận một claim dở dang là sai. Chỉ chấm claim hoàn chỉnh và có bằng chứng theo rubric; ghi `NOT_JUDGED` cho claim chưa thành câu.
-7. Kiểm tra response metadata shape, `ChatResponse` adapter, final usage event có bị lọc vì không chứa text không, cancellation/error rates, retry, provider flags, SDK version và billing reconciliation; đối chiếu usage coverage trước khi tính lại cost hoặc hiệu quả tokens.
+1. A has **120 output tokens**. The 30 and 70 values are cumulative snapshots already included in the final 120; summing them to 220 double-counts.
+2. Input cost: `1,000×0.50/1,000,000 = 0.00050 USD`. Output cost: `120×2.00/1,000,000 = 0.00024 USD`. Total **0.00074 USD** at the illustrative prices.
+3. B: `usageState=PARTIAL`, `streamOutcome=CANCELLED`. C: `usageState=UNAVAILABLE`, `streamOutcome=ERROR`. Exact billed cost cannot be confirmed for B/C from current data alone; store the provisional snapshot and await billing reconciliation.
+4. No. B is a partial response; groundedness can be scored on any **complete atomic claims emitted** if a snapshot and rubric exist, while full-answer completeness must be `NOT_APPLICABLE` or unjudged.
+5. The subscriber after fallback may observe `ON_COMPLETE`, whereas the upstream provider attempt ended with `ON_ERROR`. Record both boundaries without masking the error.
+6. No. An unfinished fragment cut off by cancellation is insufficient to judge a claim wrong. Evaluate only complete, rubric-eligible claims; mark unfinished claims `NOT_JUDGED`.
+7. Check response metadata shape, `ChatResponse` adapter, whether metadata-only final usage events are filtered out as empty text, cancellation/error rates, retries, provider flags, SDK version, and billing reconciliation; check usage coverage before recalculating cost or token efficiency.
 
-## Ghi nhớ
+## Takeaways
 
-- **Usage có thể đến ở cuối hoặc vắng mặt:** nhận được text/`onComplete` không bảo đảm đã có final usage.
-- **Không cộng cumulative snapshots:** giữ final có thẩm quyền; partial chỉ là số tạm, delta chỉ cộng khi provider contract thực sự nói đó là delta.
-- **Một subscription để quan sát content và metadata:** dùng response stream mức `ChatResponse` và adapter, tránh vô tình gọi model hai lần.
-- **Tách ba chiều trạng thái:** terminal complete/error/cancel, mức hoàn chỉnh của content và mức tin cậy của usage; không tự lấp missing bằng 0.
-- **Partial answer phải được chấm riêng:** không coi dở dang do hủy/lỗi/length là câu trả lời đầy đủ; kiểm tra citation và groundedness trên claims hoàn chỉnh.
-- **Cost có điều kiện:** dùng token usage đúng attempt, phiên bản bảng giá và trạng thái final/estimated/reconciled; không xem cancel là miễn phí.
-- **Đánh giá end-to-end:** liên kết metrics, traces, provider attempts, evidence RAG và phiên bản prompt/model/pipeline để tối ưu chi phí mà không che mất lỗi hoặc làm giảm chất lượng câu trả lời.
+- **Usage may arrive at the end or be absent:** receiving text or `onComplete` does not guarantee final usage was received.
+- **Never sum cumulative snapshots:** keep the authoritative final record; partial is provisional, and deltas are summed only when the provider contract explicitly specifies delta semantics.
+- **One subscription to observe both content and metadata:** use the `ChatResponse`-level stream and an adapter to avoid accidentally invoking the model twice.
+- **Separate three state axes:** terminal complete/error/cancel, content completeness, and usage reliability; never fill missing values with 0.
+- **Evaluate partial answers separately:** do not treat responses cut off by cancel/error/length as full answers; verify citations and groundedness on complete claims.
+- **Cost is conditional:** use per-attempt token usage, price table version, and final/estimated/reconciled status; never treat cancelled requests as free.
+- **Evaluate end-to-end:** link metrics, traces, provider attempts, RAG evidence, and prompt/model/pipeline versions to optimize cost without hiding errors or degrading answer quality.

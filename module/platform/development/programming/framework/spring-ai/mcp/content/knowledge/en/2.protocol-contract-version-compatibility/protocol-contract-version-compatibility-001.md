@@ -1,39 +1,39 @@
-# Thông điệp JSON-RPC: request, response, notification và request ID
+# JSON-RPC Messages: Request, Response, Notification, and Request ID
 
-> **Chương:** Hợp đồng giao thức và tương thích phiên bản  
-> **Phạm vi:** Spring AI MCP — hiểu hợp đồng trao đổi thông điệp giữa MCP Client và MCP Server, trước khi triển khai công cụ trong ứng dụng AI.
+> **Chapter:** Protocol Contract and Version Compatibility  
+> **Scope:** Spring AI MCP — understanding the message exchange contract between MCP Client and MCP Server before implementing tools in an AI application.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc một thông điệp MCP và phân biệt **request**, **response** và **notification** dựa trên các trường JSON-RPC.
-2. Ghép request với response bằng `id`, kể cả khi nhiều lệnh chạy đồng thời hoặc trả kết quả không theo thứ tự gửi.
-3. Phân biệt **lỗi giao thức JSON-RPC** với **lỗi khi công cụ MCP thực thi**.
-4. Giải thích cách chuỗi `initialize` → `notifications/initialized` → `tools/list` → `tools/call` xuất hiện khi Spring AI kết nối MCP.
-5. Xác định các lỗi thường gặp khi đổi phiên bản giao thức, chọn transport hoặc xây dựng cơ chế theo dõi lời gọi công cụ.
+1. Read an MCP message and distinguish between a **request**, **response**, and **notification** based on JSON-RPC fields.
+2. Match a request with its response using `id`, even when multiple commands execute concurrently or return results out of send order.
+3. Distinguish between **JSON-RPC protocol errors** and **MCP tool execution errors**.
+4. Explain how the sequence `initialize` → `notifications/initialized` → `tools/list` → `tools/call` appears when Spring AI connects to MCP.
+5. Identify common pitfalls when changing protocol versions, choosing a transport, or building a tool-call tracking mechanism.
 
-## 1. JSON-RPC nằm ở đâu trong MCP?
+## 1. Where Does JSON-RPC Sit in MCP?
 
-**Model Context Protocol (MCP)** quy định cách một ứng dụng AI trao đổi với những hệ thống cung cấp **tools** (công cụ), **resources** (tài nguyên) và **prompts** (mẫu prompt). **JSON-RPC 2.0** là lớp bao thông điệp: nó mô tả bên nào yêu cầu thao tác, bên nào trả lời, thông điệp nào chỉ mang tính thông báo và cách liên kết hai đầu trao đổi.
+The **Model Context Protocol (MCP)** specifies how an AI application communicates with systems that provide **tools**, **resources**, and **prompts**. **JSON-RPC 2.0** is the message envelope layer: it describes which side is requesting an operation, which side is replying, which messages are purely informational, and how to correlate both ends of the exchange.
 
-Trong một ứng dụng Spring AI, `ChatClient` có thể sử dụng các công cụ do một MCP Server công bố thông qua MCP Client. Dưới lớp tích hợp Java là các thông điệp JSON-RPC có cấu trúc thống nhất. Việc nắm cấu trúc này giúp phân tích log, kiểm tra tương thích và xác định lỗi trước khi truy vào mã nguồn ứng dụng.
+In a Spring AI application, `ChatClient` can use tools exposed by an MCP Server via an MCP Client. Beneath the Java integration layer are JSON-RPC messages with a uniform structure. Understanding this structure helps you analyze logs, verify compatibility, and pinpoint errors before diving into application source code.
 
-JSON-RPC trả lời câu hỏi **“gửi yêu cầu và nhận kết quả như thế nào?”**. MCP bổ sung ý nghĩa cho các method như `initialize`, `tools/list`, `tools/call` và các khả năng cần được thương lượng. Không thể coi mọi method JSON-RPC tùy ý là một thao tác MCP hợp lệ.
+JSON-RPC answers the question **“how are requests sent and results received?”**. MCP adds semantics for methods such as `initialize`, `tools/list`, `tools/call`, and capabilities that must be negotiated. Not every arbitrary JSON-RPC method can be treated as a valid MCP operation.
 
-### Ba loại thông điệp
+### Three Message Types
 
-| Loại | Trường nhận diện | Có cần trả lời? | Ví dụ MCP |
+| Type | Identifying Fields | Requires Reply? | MCP Example |
 | --- | --- | --- | --- |
-| **Request** | Có `jsonrpc`, `method` và `id` | Có: response mang cùng `id` | `tools/list`, `tools/call` |
-| **Response** | Có `jsonrpc`, `id` và **một trong hai** `result` / `error` | Chính là câu trả lời; không gửi response cho response | Kết quả của `tools/call` |
-| **Notification** | Có `jsonrpc` và `method`, **không có `id`** | Không | `notifications/initialized`, `notifications/tools/list_changed` |
+| **Request** | Has `jsonrpc`, `method`, and `id` | Yes: a response with the same `id` | `tools/list`, `tools/call` |
+| **Response** | Has `jsonrpc`, `id`, and **either** `result` or `error` | It is the reply itself; never send a response to a response | Result of `tools/call` |
+| **Notification** | Has `jsonrpc` and `method`, **no `id`** | No | `notifications/initialized`, `notifications/tools/list_changed` |
 
-Điểm phân biệt cốt lõi là **sự có mặt của `id`**, không phải tên method hoặc việc thông điệp đi từ client sang server. MCP có thể trao đổi theo hai hướng tùy khả năng đã thương lượng và quy tắc của từng method.
+The core distinguishing feature is **the presence of `id`**, not the method name or whether the message travels from client to server. MCP can exchange messages bidirectionally depending on negotiated capabilities and the rules of each method.
 
-## 2. Request: yêu cầu bên kia thực hiện một thao tác
+## 2. Request: Asking the Peer to Perform an Operation
 
-Một request có hình dạng cơ bản:
+A request has the basic shape:
 
 ~~~json
 {
@@ -44,16 +44,16 @@ Một request có hình dạng cơ bản:
 }
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `jsonrpc` | Xác định phiên bản chuẩn bao thông điệp | Giá trị là chuỗi `"2.0"`; **không phải** phiên bản MCP |
-| `id` | Khóa tương quan để ghép với response | Dùng chuỗi hoặc số nguyên; request MCP thông thường không được dùng `null` và cần ID không trùng trong cùng phiên |
-| `method` | Tên thao tác MCP | Là chuỗi, ví dụ `tools/list`; phải được hỗ trợ trong trạng thái/khả năng hiện tại |
-| `params` | Đối số của thao tác | Thường là đối tượng JSON và có thể được lược bỏ khi không cần |
+| `jsonrpc` | Identifies the message envelope specification version | Value is the string `"2.0"`; **not** the MCP version |
+| `id` | Correlation key to match with the response | Uses a string or integer; normal MCP requests must not use `null` and require unique IDs within the same session |
+| `method` | Name of the MCP operation | A string, e.g., `tools/list`; must be supported in the current state/capabilities |
+| `params` | Operation arguments | Usually a JSON object and may be omitted when not needed |
 
-Ví dụ request gọi một công cụ:
+Example of a request calling a tool:
 
 ~~~json
 {
@@ -69,11 +69,11 @@ Ví dụ request gọi một công cụ:
 }
 ~~~
 
-`method` là thao tác của **giao thức MCP**, còn `params.name` là tên **công cụ do MCP Server công bố**. Nhầm hai trường này có thể khiến ứng dụng gửi method không tồn tại hoặc bỏ qua bước tra cứu công cụ.
+`method` is the **MCP protocol** operation, whereas `params.name` is the name of the **tool exposed by the MCP Server**. Confusing these two fields can cause the application to send a nonexistent method or skip the tool lookup step.
 
-## 3. Response: thành công hoặc lỗi giao thức
+## 3. Response: Success or Protocol Error
 
-Mỗi request hợp lệ có một response tương ứng, với **đúng `id` của request**. Response thành công mang trường `result`:
+Every valid request has a corresponding response with the **exact same `id` as the request**. A successful response carries the `result` field:
 
 ~~~json
 {
@@ -83,7 +83,7 @@ Mỗi request hợp lệ có một response tương ứng, với **đúng `id` c
     "content": [
       {
         "type": "text",
-        "text": "Đơn DH-108 đang được giao."
+        "text": "Order DH-108 is being delivered."
       }
     ],
     "isError": false
@@ -91,7 +91,7 @@ Mỗi request hợp lệ có một response tương ứng, với **đúng `id` c
 }
 ~~~
 
-Nếu xử lý request thất bại ở tầng JSON-RPC/MCP, response mang trường `error`:
+If processing the request fails at the JSON-RPC/MCP layer, the response carries the `error` field:
 
 ~~~json
 {
@@ -101,30 +101,30 @@ Nếu xử lý request thất bại ở tầng JSON-RPC/MCP, response mang trư�
     "code": -32602,
     "message": "Invalid params",
     "data": {
-      "reason": "Thiếu đối số orderId"
+      "reason": "Missing argument orderId"
     }
   }
 }
 ~~~
 
-**Quy tắc cần nhớ:**
+**Rules to remember:**
 
-- Response phải có **`result` hoặc `error`**, không có cả hai cùng lúc.
-- Response không có `method` vì method đã được xác định ở request.
-- `error.code` là mã lỗi số, `error.message` là thông điệp; `error.data` là chi tiết tùy chọn, không nên mặc định mọi server đều gửi.
-- `id` trong response dùng để đối chiếu request. Trường hợp không thể xác định ID do bản tin JSON bị lỗi có thể dẫn đến phản hồi lỗi với `id: null`; đó không phải ID hợp lệ để tự tạo request MCP.
+- A response must have **either `result` or `error`**, never both at the same time.
+- A response does not have `method` because the method was already specified in the request.
+- `error.code` is a numeric error code, `error.message` is a message string; `error.data` is optional detail and should not be assumed to be sent by every server.
+- `id` in a response is used to match the request. When an ID cannot be determined due to malformed JSON, an error response with `id: null` may be returned; that is not a valid ID to use when creating MCP requests yourself.
 
-Các mã lỗi JSON-RPC 2.0 thường gặp:
+Common JSON-RPC 2.0 error codes:
 
-| Mã | Tên | Tình huống tiêu biểu |
+| Code | Name | Typical Situation |
 | ---: | --- | --- |
-| `-32700` | Parse error | Dữ liệu nhận vào không phải JSON hợp lệ |
-| `-32600` | Invalid Request | Hình dạng đối tượng request không hợp lệ |
-| `-32601` | Method not found | Method không được hỗ trợ |
-| `-32602` | Invalid params | Đối số không phù hợp với method/schema |
-| `-32603` | Internal error | Lỗi nội bộ khi xử lý request |
+| `-32700` | Parse error | Received data is not valid JSON |
+| `-32600` | Invalid Request | Request object shape is invalid |
+| `-32601` | Method not found | Method is not supported |
+| `-32602` | Invalid params | Arguments do not match method/schema |
+| `-32603` | Internal error | Internal error while processing request |
 
-Đây là các mã ở **lớp giao thức**. Một công cụ đã được gọi hợp lệ nhưng thất bại trong nghiệp vụ (ví dụ không tìm thấy đơn hàng, dịch vụ phụ trợ trả lỗi) có thể trả một **`result` với `isError: true`**:
+These are codes at the **protocol layer**. A tool that was invoked validly but fails in business logic (for example, order not found, downstream service returns an error) can return a **`result` with `isError: true`**:
 
 ~~~json
 {
@@ -134,7 +134,7 @@ Các mã lỗi JSON-RPC 2.0 thường gặp:
     "content": [
       {
         "type": "text",
-        "text": "Không tìm thấy đơn hàng DH-999."
+        "text": "Order DH-999 not found."
       }
     ],
     "isError": true
@@ -142,11 +142,11 @@ Các mã lỗi JSON-RPC 2.0 thường gặp:
 }
 ~~~
 
-Trong trường hợp này, JSON-RPC đã hoàn tất request; **công cụ** mới là phần báo lỗi. Sự phân biệt này rất quan trọng khi quyết định ghi log, thử lại lời gọi hay trả thông báo cho mô hình AI. Không tự động coi mọi `isError: true` là lỗi kết nối hoặc lỗi JSON-RPC.
+In this case, JSON-RPC completed the request; the **tool** itself is reporting an error. This distinction is critical when deciding whether to log an error, retry the call, or return the message to the AI model. Do not automatically treat every `isError: true` as a connection error or a JSON-RPC error.
 
-## 4. Notification: thông báo một chiều
+## 4. Notification: One-Way Notice
 
-Notification sử dụng `method` giống request nhưng **không có trường `id`**:
+A notification uses `method` just like a request, but **has no `id` field**:
 
 ~~~json
 {
@@ -155,7 +155,7 @@ Notification sử dụng `method` giống request nhưng **không có trường 
 }
 ~~~
 
-Trong vòng đời MCP, client gửi `notifications/initialized` sau khi xử lý phản hồi `initialize` để cho biết quá trình khởi tạo đã hoàn tất. Một ví dụ khác là server thông báo danh sách công cụ đã thay đổi:
+In the MCP lifecycle, the client sends `notifications/initialized` after processing the `initialize` response to indicate that initialization is complete. Another example is the server notifying that the tool list has changed:
 
 ~~~json
 {
@@ -164,27 +164,27 @@ Trong vòng đời MCP, client gửi `notifications/initialized` sau khi xử l�
 }
 ~~~
 
-Thông báo thay đổi danh sách công cụ chỉ có ý nghĩa khi server đã công bố khả năng hỗ trợ thông báo đó và client xử lý phù hợp. Khi nhận thông báo, client thường gọi lại `tools/list` nếu cần làm mới dữ liệu công cụ.
+A tool-list-changed notification is only meaningful when the server has declared support for that notification capability and the client handles it appropriately. Upon receiving the notification, the client typically calls `tools/list` again if it needs to refresh tool metadata.
 
-**Không gửi response cho notification.** Bên phát thông báo cũng không được đứng chờ response dựa trên một ID không tồn tại. Nếu nghiệp vụ cần kết quả xác nhận, hãy dùng method request/response được giao thức quy định thay vì thêm `id` tùy tiện vào notification.
+**Never send a response to a notification.** The sender of a notification must also not wait for a response based on a nonexistent ID. If business logic requires an acknowledgment result, use a protocol-defined request/response method instead of arbitrarily adding `id` to a notification.
 
-## 5. Request ID: ghép đúng câu trả lời khi xử lý đồng thời
+## 5. Request ID: Matching Replies Correctly Under Concurrency
 
-Giả sử MCP Client gửi hai yêu cầu liên tiếp:
+Suppose the MCP Client sends two consecutive requests:
 
 ~~~json
 {"jsonrpc":"2.0","id":31,"method":"tools/list"}
 {"jsonrpc":"2.0","id":32,"method":"resources/list"}
 ~~~
 
-Server có thể hoàn tất `resources/list` trước `tools/list`:
+The server may complete `resources/list` before `tools/list`:
 
 ~~~json
 {"jsonrpc":"2.0","id":32,"result":{"resources":[]}}
 {"jsonrpc":"2.0","id":31,"result":{"tools":[]}}
 ~~~
 
-Client phải dựa vào **`id` để khớp kết quả**, không dựa vào vị trí của response trong luồng dữ liệu.
+The client must rely on **`id` to match results**, not on the position of the response in the data stream.
 
 ~~~mermaid
 sequenceDiagram
@@ -194,23 +194,23 @@ sequenceDiagram
     C->>S: request id=32, resources/list
     S-->>C: response id=32, result
     S-->>C: response id=31, result
-    Note over C: Ghép response theo id, không theo thứ tự
+    Note over C: Match response by id, not by order
 ~~~
 
-Một cơ chế quản lý ID tốt cần:
+A solid ID management mechanism should:
 
-- Sinh ID duy nhất trong phạm vi phiên làm việc theo yêu cầu phiên bản MCP áp dụng, kể cả khi có nhiều request đang chờ.
-- Lưu tương quan `id → lời gọi đang chờ` cùng thời điểm bắt đầu, method và timeout.
-- Gỡ trạng thái chờ khi nhận response hoặc khi request bị hủy/hết hạn; không nhầm response đến muộn với yêu cầu mới.
-- Theo dõi từng hướng gửi request khi cả client và server đều có quyền khởi tạo request; không áp đặt thứ tự response.
+- Generate unique IDs within the session scope as required by the applicable MCP version, even when multiple requests are in flight.
+- Store the correlation `id → pending call` along with start time, method, and timeout.
+- Remove pending state upon receiving a response or when a request is canceled/timed out; do not confuse a late-arriving response with a new request.
+- Track each request direction separately when both client and server are allowed to initiate requests; do not enforce response ordering.
 
-Một số hệ thống chọn ID số tăng dần, số khác dùng chuỗi không trùng; **kiểu ID trả về phải đúng kiểu và giá trị đã gửi**. Không ép chuỗi `"31"` và số `31` thành cùng một khóa.
+Some systems choose incrementing numeric IDs while others use unique strings; **the returned ID type must match the exact type and value sent**. Do not coerce string `"31"` and number `31` into the same key.
 
-## 6. Ví dụ trọn luồng: từ bắt tay đến gọi công cụ
+## 6. Full End-to-End Example: From Handshake to Tool Call
 
-Các bản tin sau là ví dụ minh họa; tên công cụ và phiên bản trong ví dụ không phải yêu cầu cố định cho mọi hệ thống. Hai bên phải hỗ trợ phiên bản MCP tương thích.
+The following messages are illustrative examples; the tool names and versions shown are not fixed requirements for every system. Both sides must support a compatible MCP version.
 
-**Bước 1 — Client gửi request khởi tạo:**
+**Step 1 — Client sends initialization request:**
 
 ~~~json
 {
@@ -228,9 +228,9 @@ Các bản tin sau là ví dụ minh họa; tên công cụ và phiên bản tro
 }
 ~~~
 
-Lưu ý **`params.protocolVersion` là phiên bản MCP**, độc lập với `jsonrpc: "2.0"`. Client và server phải xử lý thương lượng phiên bản theo đặc tả MCP mà chúng hỗ trợ, thay vì giả định hai bên luôn dùng cùng một bản.
+Note that **`params.protocolVersion` is the MCP version**, independent of `jsonrpc: "2.0"`. Client and server must handle version negotiation according to the MCP specification they support, rather than assuming both sides always use the same version.
 
-**Bước 2 — Server trả response có cùng ID:**
+**Step 2 — Server returns response with the same ID:**
 
 ~~~json
 {
@@ -251,9 +251,9 @@ Lưu ý **`params.protocolVersion` là phiên bản MCP**, độc lập với `j
 }
 ~~~
 
-Server công bố khả năng cung cấp tools và có thể phát thông báo khi danh sách thay đổi.
+The server advertises its tools capability and that it can emit notifications when the list changes.
 
-**Bước 3 — Client thông báo đã khởi tạo:**
+**Step 3 — Client notifies that initialization is complete:**
 
 ~~~json
 {
@@ -262,9 +262,9 @@ Server công bố khả năng cung cấp tools và có thể phát thông báo k
 }
 ~~~
 
-Đây là **notification**, nên không có response cho riêng bản tin này.
+This is a **notification**, so there is no response for this message itself.
 
-**Bước 4 — Client yêu cầu danh sách công cụ:**
+**Step 4 — Client requests the list of tools:**
 
 ~~~json
 {
@@ -282,13 +282,13 @@ Server công bố khả năng cung cấp tools và có thể phát thông báo k
     "tools": [
       {
         "name": "get_order_status",
-        "description": "Tra cứu trạng thái đơn hàng theo mã.",
+        "description": "Look up order status by order ID.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "orderId": {
               "type": "string",
-              "description": "Mã đơn hàng"
+              "description": "Order ID"
             }
           },
           "required": ["orderId"]
@@ -299,9 +299,9 @@ Server công bố khả năng cung cấp tools và có thể phát thông báo k
 }
 ~~~
 
-`inputSchema` là hợp đồng đối số của công cụ. Khi dùng Spring AI, metadata tương ứng giúp ứng dụng biết tên công cụ, ý nghĩa và cách truyền tham số.
+`inputSchema` is the argument contract of the tool. When using Spring AI, the corresponding metadata tells the application the tool's name, meaning, and how to pass parameters.
 
-**Bước 5 — Client gọi công cụ và nhận kết quả:**
+**Step 5 — Client calls the tool and receives the result:**
 
 ~~~json
 {
@@ -325,7 +325,7 @@ Server công bố khả năng cung cấp tools và có thể phát thông báo k
     "content": [
       {
         "type": "text",
-        "text": "Đơn DH-108 đang được giao."
+        "text": "Order DH-108 is being delivered."
       }
     ],
     "isError": false
@@ -333,7 +333,7 @@ Server công bố khả năng cung cấp tools và có thể phát thông báo k
 }
 ~~~
 
-**Bước 6 — Server báo thay đổi công cụ (nếu có):**
+**Step 6 — Server notifies of tool changes (if any):**
 
 ~~~json
 {
@@ -342,62 +342,62 @@ Server công bố khả năng cung cấp tools và có thể phát thông báo k
 }
 ~~~
 
-Client có thể gửi request `tools/list` mới với **ID mới** để lấy danh sách đã cập nhật. Không được coi notification này là bản sao của response `id: 2`.
+The client can send a new `tools/list` request with a **new ID** to fetch the updated list. Do not treat this notification as a duplicate of the response for `id: 2`.
 
-## 7. Liên hệ với Spring AI và các transport MCP
+## 7. Connection to Spring AI and MCP Transports
 
-Trong Spring AI, một phương thức Java được công bố làm công cụ bằng cơ chế phù hợp (chẳng hạn annotation `@Tool` kết hợp cấu hình MCP Server) sẽ được biểu diễn trong metadata trả về từ `tools/list`. Khi một lời gọi công cụ đi qua MCP Client, giao thức gửi `tools/call` cùng `arguments`; kết quả được đưa trở lại luồng xử lý của `ChatClient` qua lớp tích hợp tool callback.
+In Spring AI, a Java method exposed as a tool through the appropriate mechanism (such as the `@Tool` annotation combined with MCP Server configuration) is represented in the metadata returned by `tools/list`. When a tool call passes through the MCP Client, the protocol sends `tools/call` with `arguments`; the result is fed back into the `ChatClient` execution flow via the tool callback integration layer.
 
 ~~~text
-Người dùng → ChatClient → MCP Client → JSON-RPC tools/call → MCP Server
+User → ChatClient → MCP Client → JSON-RPC tools/call → MCP Server
                                             ↓                     ↓
-                                       id, arguments         Công cụ Java
+                                       id, arguments         Java Tool
                                             ↑                     ↓
-Mô hình ← ChatClient ← MCP Client ← JSON-RPC response ← Kết quả công cụ
+Model ← ChatClient ← MCP Client ← JSON-RPC response ← Tool result
 ~~~
 
-Cần phân biệt hai lớp phiên bản:
+Two version layers must be distinguished:
 
-- **JSON-RPC 2.0** xác định hình dạng request, response, notification và ID.
-- **Phiên bản MCP** xác định những method, capability, schema và quy tắc vận hành mà hai bên hỗ trợ. Việc trao đổi `initialize` cho biết phiên bản MCP dùng trong phiên.
+- **JSON-RPC 2.0** defines the shape of requests, responses, notifications, and IDs.
+- **MCP version** defines the methods, capabilities, schemas, and operational rules supported by both sides. The `initialize` exchange indicates the MCP version used in the session.
 
-Cùng một hợp đồng thông điệp được chuyên chở qua các **transport** khác nhau. Với **stdio**, mỗi thông điệp JSON-RPC được gửi theo dạng dữ liệu dòng; ghi log tùy tiện vào `stdout` của server có thể làm hỏng luồng giao thức, vì vậy log ứng dụng nên đi ra `stderr`. Với **Streamable HTTP**, request được trao đổi qua HTTP và thông điệp có thể được phân phối qua cơ chế streaming như SSE theo đặc tả transport áp dụng. Không suy ra “không có response” chỉ vì chưa thấy một dòng JSON ngay sau request: cần xem loại thông điệp, ID, vòng đời và cơ chế truyền tải.
+The same message contract is carried over different **transports**. With **stdio**, each JSON-RPC message is sent as line-delimited data; writing arbitrary logs to the server's `stdout` can corrupt the protocol stream, so application logs should go to `stderr`. With **Streamable HTTP**, requests are exchanged over HTTP and messages can be delivered via a streaming mechanism such as SSE per the applicable transport specification. Do not conclude “no response” just because you don't immediately see a JSON line after the request: inspect the message type, ID, lifecycle, and transport mechanism.
 
-Khi cấu hình Spring AI MCP Client/Server, cần chọn các phiên bản thư viện tương thích, transport thích hợp và khả năng hỗ trợ thực tế của hai đầu. Tên starter, thuộc tính cấu hình và API Java có thể thay đổi theo bản Spring AI; hợp đồng JSON-RPC trong ví dụ là căn cứ để quan sát hành vi ở mức giao thức.
+When configuring Spring AI MCP Client/Server, choose compatible library versions, the appropriate transport, and the actual capabilities supported by both endpoints. Starter names, configuration properties, and Java APIs may change across Spring AI releases; the JSON-RPC contract in these examples serves as the baseline for observing behavior at the protocol level.
 
-## 8. Những lỗi thường gặp và cách chẩn đoán
+## 8. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Check | Resolution |
 | --- | --- | --- |
-| Gửi `tools/call` nhưng không nhận kết quả | Request có `id` không? Kết nối và timeout còn hoạt động không? | Gửi request hợp lệ có ID; kiểm tra transport và log tương quan |
-| Nhận response nhưng hiển thị kết quả cho sai thao tác | Response `id` có được ghép với đúng request không? | Ghép theo ID, không theo thứ tự nhận |
-| Server trả `-32601` | `method` có đúng và được hỗ trợ không? | Kiểm tra tên method, trạng thái khởi tạo và capability |
-| Server trả `-32602` | `params`/`arguments` có khớp schema không? | Đối chiếu `inputSchema` từ `tools/list` |
-| Response có `result.isError: true` | Công cụ báo lỗi nghiệp vụ gì? | Xử lý như lỗi thực thi công cụ; xem `content` để chẩn đoán |
-| Client không thấy công cụ mới | Server có hỗ trợ `listChanged` và đã gửi notification? | Xử lý notification rồi yêu cầu `tools/list` lại |
-| Hai bên hiểu method khác nhau | Phiên bản MCP đã thương lượng là gì? | Kiểm tra `initialize`, capability và tương thích thư viện |
-| Server stdio không phân tích được thông điệp | Có log hoặc banner lẫn vào `stdout` không? | Để `stdout` dành riêng cho giao thức; đưa log ra `stderr` |
+| Sent `tools/call` but received no result | Does the request have an `id`? Are the connection and timeout still active? | Send a valid request with an ID; check transport and correlation logs |
+| Received response but displayed result for the wrong operation | Is response `id` matched to the right request? | Match by ID, not by order of receipt |
+| Server returned `-32601` | Is `method` correct and supported? | Verify method name, initialization state, and capabilities |
+| Server returned `-32602` | Do `params`/`arguments` match the schema? | Compare against `inputSchema` from `tools/list` |
+| Response has `result.isError: true` | What business error did the tool report? | Handle as a tool execution error; inspect `content` to diagnose |
+| Client doesn't see new tools | Does the server support `listChanged` and did it send the notification? | Handle the notification and re-request `tools/list` |
+| Both sides interpret methods differently | What MCP version was negotiated? | Check `initialize`, capabilities, and library compatibility |
+| Stdio server cannot parse messages | Are logs or banners mixed into `stdout`? | Reserve `stdout` exclusively for the protocol; send logs to `stderr` |
 
-Khi ghi log để chẩn đoán, nên giữ `method`, `id`, thời gian gửi/nhận, loại lỗi và tên công cụ, đồng thời che token, thông tin đăng nhập và dữ liệu nhạy cảm trong `params` hoặc `content`.
+When logging for diagnostics, keep `method`, `id`, send/receive timestamps, error type, and tool name, while masking tokens, credentials, and sensitive data inside `params` or `content`.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Tình huống A.** Bạn nhận bản tin `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`. Có nên đợi response mang ID không?
+**Scenario A.** You receive the message `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`. Should you wait for a response with an ID?
 
-**Đáp án:** Không. Đây là notification vì không có `id`; client có thể chủ động gọi `tools/list` bằng một request mới nếu cần cập nhật.
+**Answer:** No. This is a notification because it has no `id`; the client can proactively call `tools/list` with a new request if it needs to update.
 
-**Tình huống B.** Client gửi request `id: 7` và `id: 8`, server trả response `id: 8` trước. Có phải giao thức bị lỗi?
+**Scenario B.** Client sends requests `id: 7` and `id: 8`, and the server returns response `id: 8` first. Is the protocol broken?
 
-**Đáp án:** Không. Xử lý song song có thể đảo thứ tự hoàn tất; dùng `id` để ghép response chính xác.
+**Answer:** No. Concurrent processing can reorder completion; use `id` to match responses accurately.
 
-**Tình huống C.** `tools/call` trả response có `result.isError: true`. Có nên ghi nhận đây là `-32603 Internal error`?
+**Scenario C.** `tools/call` returns a response with `result.isError: true`. Should this be recorded as `-32603 Internal error`?
 
-**Đáp án:** Không được suy ra như vậy. `isError` báo lỗi tại tầng thực thi công cụ; `-32603` chỉ có ý nghĩa nếu response chứa đối tượng `error` với `code` tương ứng.
+**Answer:** Do not infer that. `isError` reports an error at the tool execution layer; `-32603` only applies if the response contains an `error` object with the corresponding `code`.
 
-**Tình huống D.** Hai bên đều dùng `"jsonrpc":"2.0"` nhưng vẫn không gọi được tool. Vì sao?
+**Scenario D.** Both sides use `"jsonrpc":"2.0"` yet tools still cannot be called. Why?
 
-**Đáp án:** Cùng dùng JSON-RPC 2.0 chưa bảo đảm tương thích MCP. Cần kiểm tra phiên bản MCP được thương lượng khi `initialize`, khả năng server công bố, schema đối số, vòng đời khởi tạo và transport.
+**Answer:** Using JSON-RPC 2.0 alone does not guarantee MCP compatibility. You must check the MCP version negotiated during `initialize`, server-declared capabilities, argument schemas, initialization lifecycle, and transport.
 
-## Ghi nhớ
+## Key Takeaways
 
-Request có `id` và mong đợi response; response dùng chính `id` để tương quan và mang `result` **hoặc** `error`; notification không có `id` và không có response. Trong Spring AI MCP, ba loại thông điệp này là nền tảng để tìm công cụ, gọi công cụ, xử lý lỗi và duy trì hợp đồng giữa MCP Client với MCP Server qua các phiên bản và transport.
+A request has an `id` and expects a response; a response uses that same `id` for correlation and carries either `result` **or** `error`; a notification has no `id` and receives no response. In Spring AI MCP, these three message types form the foundation for discovering tools, calling tools, handling errors, and maintaining the contract between MCP Client and MCP Server across versions and transports.

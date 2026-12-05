@@ -1,24 +1,24 @@
-# Giữ tên observation ổn định khi nâng cấp
+# Keeping Observation Names Stable Across Upgrades
 
-## 1. Vì sao tên observation là một hợp đồng vận hành?
+## 1. Why Is an Observation Name an Operational Contract?
 
-Trong một ứng dụng Spring Boot sử dụng **Spring Modulith**, kiến trúc được chia thành các application module như **order**, **payment** và **notification**. Tài liệu module graph và Actuator cho biết các module được xác định ra sao; Micrometer Observation, metrics và tracing cho thấy chúng đã tương tác như thế nào khi chương trình chạy. Muốn đối chiếu dữ liệu giữa các bản phát hành, trước hết phải biết **đang đo cùng một hoạt động với cùng một tên và cùng một bộ nhãn hay không**.
+In a Spring Boot application using **Spring Modulith**, the architecture is split into application modules such as **order**, **payment**, and **notification**. Module graph documentation and Actuator show how modules are identified; Micrometer Observations, metrics, and tracing show how they interacted at runtime. To compare data across releases, you must first know **whether you are measuring the same operation with the same name and the same set of labels**.
 
-Bài thuộc chương **Observation convention** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Phạm vi module học là tài liệu hóa ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot, bao gồm module graph, Actuator, event metrics, tracing và context propagation. Chủ đề riêng ở đây là **giữ tên observation ổn định qua nâng cấp framework, refactor code và thay đổi kiến trúc triển khai**.
+This lesson belongs to the **Observation convention** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The scope of the learning module is documenting application module boundaries and observing interactions across parts of Spring Boot, including the module graph, Actuator, event metrics, tracing, and context propagation. The specific focus here is **keeping observation names stable across framework upgrades, code refactors, and deployment changes**.
 
-Giả sử bản v1 phát metric `shop.order.confirm`, còn sau nâng cấp một thư viện đổi tên thành `shop.orders.confirmation`. Nếu không chuẩn bị, dashboard có thể vẽ hai chuỗi thời gian tách rời; cảnh báo truy vấn tên cũ trở nên im lặng; các truy vấn trace theo operation cũng có thể không tìm thấy dữ liệu mới. **Nghiệp vụ không nhất thiết đã hỏng, nhưng hệ thống giám sát có thể không còn nhìn thấy nó.**
+Suppose v1 emits the metric `shop.order.confirm`, and after an upgrade a library renames it to `shop.orders.confirmation`. Without preparation, dashboards may plot two disconnected time series; alerts querying the old name go silent; and trace queries by operation name may stop finding new data. **The business logic has not necessarily broken, yet the monitoring system can no longer see it.**
 
-Học xong, bạn cần có thể:
+After finishing, you should be able to:
 
-1. Phân biệt **technical observation name**, **contextual name**, tên meter xuất ra backend và attributes/tags.
-2. Dùng **ObservationConvention** để định nghĩa tên ổn định cho instrumentation do ứng dụng sở hữu.
-3. Biết lựa chọn **ModulithObservationConvention** khi cần giữ naming contract của module observations.
-4. Kiểm tra sự thay đổi tên/tags trước và sau nâng cấp bằng contract tests và smoke tests.
-5. Lập kế hoạch di chuyển dashboard, alert, trace search, service name và các nhãn khi bắt buộc đổi hợp đồng telemetry.
+1. Distinguish **technical observation name**, **contextual name**, backend-exported meter names, and attributes/tags.
+2. Use **ObservationConvention** to define stable names for application-owned instrumentation.
+3. Know when to choose **ModulithObservationConvention** to preserve the naming contract of module observations.
+4. Verify name/tag changes before and after upgrades using contract tests and smoke tests.
+5. Plan migrations for dashboards, alerts, trace searches, service names, and labels when changing the telemetry contract is unavoidable.
 
-## 2. Một thay đổi tên tác động tới những gì?
+## 2. What Does a Name Change Affect?
 
-Một Observation có thể được đưa đến nhiều hệ thống:
+An Observation can feed into multiple systems:
 
 ~~~mermaid
 flowchart LR
@@ -28,113 +28,113 @@ flowchart LR
     Obs --> Tracing["Tracing ObservationHandler"]
     Meter --> Registry["MeterRegistry"]
     Registry --> Metrics["Actuator / Prometheus / Metrics backend"]
-    Tracing --> Export["Zipkin hoặc OTLP exporter"]
+    Tracing --> Export["Zipkin or OTLP exporter"]
     Export --> Trace["Trace backend"]
     Metrics --> Dashboard["Dashboard + alert"]
     Trace --> Query["Trace search + investigation"]
 ~~~
 
-Convention là nơi đặt **quy tắc tên và KeyValues**, còn ObservationHandler/MeterRegistry/exporter quyết định cách dữ liệu được ghi nhận. Một thay đổi có thể ảnh hưởng tới:
+The convention defines **naming rules and KeyValues**, while ObservationHandler/MeterRegistry/exporters decide how data is recorded. A change can impact:
 
-| Bề mặt | Ví dụ trước → sau | Tác động có thể gặp |
+| Surface | Example before → after | Potential impact |
 | --- | --- | --- |
-| **Technical name** | `shop.order.confirm` → `shop.orders.confirmation` | Metric series mới; truy vấn tên cũ ngừng có điểm dữ liệu mới. |
-| **Contextual name** | `confirm order` → `order confirmation` | Tên span hiển thị và điều kiện tìm trace có thể khác; technical metric name có thể giữ nguyên. |
-| **Low-cardinality keys** | `module=order` → `module=orders` | Dashboard group-by và alerts theo tag tách thành hai nhóm. |
-| **High-cardinality keys** | `order.ref` → `order.id` | Truy vấn trace theo attribute cũ có thể không còn kết quả. |
-| **Service/resource name** | `shop-modulith` → `shop-core` | Trace/metric backend có thể xem đây là một service mới. |
-| **Export format** | Micrometer logical name → tên series trong Prometheus | Có thể được chuẩn hóa ký tự, thêm hậu tố đơn vị hoặc thay đổi cách ánh xạ. |
+| **Technical name** | `shop.order.confirm` → `shop.orders.confirmation` | New metric series; queries on the old name stop receiving new data points. |
+| **Contextual name** | `confirm order` → `order confirmation` | Displayed span name and trace search conditions may differ; technical metric name may stay unchanged. |
+| **Low-cardinality keys** | `module=order` → `module=orders` | Dashboard group-by views and tag-based alerts split into two groups. |
+| **High-cardinality keys** | `order.ref` → `order.id` | Trace queries filtering by the old attribute stop returning matches. |
+| **Service/resource name** | `shop-modulith` → `shop-core` | Trace/metric backends may treat it as a brand-new service. |
+| **Export format** | Micrometer logical name → Prometheus series name | Characters may be normalized, unit suffixes appended, or mapping changed. |
 
-**Giữ technical name ổn định chưa đủ nếu toàn bộ dashboard cũng phụ thuộc vào key/tag names.** Nên coi mỗi observation quan trọng là một **hợp đồng có tên, semantic meaning, tags, cardinality và hướng dẫn sử dụng**.
+**Keeping the technical name stable is not enough if dashboards also depend on key/tag names.** Treat every important observation as a **contract with a name, semantic meaning, tags, cardinality, and usage guide**.
 
-## 3. Phân biệt technical name và contextual name
+## 3. Distinguishing Technical Name and Contextual Name
 
-Micrometer `ObservationConvention<T extends Observation.Context>` cho phép tùy chỉnh hai khái niệm dễ bị nhầm:
+Micrometer's `ObservationConvention<T extends Observation.Context>` lets you customize two easily confused concepts:
 
-- **getName()** cung cấp **technical name** của Observation. Đây thường là cơ sở đặt tên cho meter do metrics handler tạo ra và là định danh logic để enable/disable observation theo tên.
-- **getContextualName(context)** cung cấp tên dễ đọc trong ngữ cảnh thực thi, được tracing dùng để đặt tên span trong nhiều instrumentation.
-- **getLowCardinalityKeyValues(context)** cung cấp nhãn có số giá trị hữu hạn, dùng cho metrics và traces qua handler phù hợp.
-- **getHighCardinalityKeyValues(context)** cung cấp thuộc tính có nhiều giá trị, thường dành cho tracing; không nên đưa vào metric label.
-- **supportsContext(context)** xác định loại Observation.Context mà convention hỗ trợ.
+- **getName()** provides the Observation's **technical name**. This usually forms the basis for naming meters created by metrics handlers and serves as the logical identifier for enabling/disabling observations by name.
+- **getContextualName(context)** provides a human-readable name in the execution context, used by tracing to name spans in many instrumentations.
+- **getLowCardinalityKeyValues(context)** provides bounded-value labels, used for metrics and traces by compatible handlers.
+- **getHighCardinalityKeyValues(context)** provides higher-cardinality attributes, usually meant for tracing; avoid putting them into metric labels.
+- **supportsContext(context)** determines which Observation.Context types the convention supports.
 
-**Tên technical** nên có tính ổn định cao, ví dụ `shop.order.confirm`, không chứa ID đơn hàng, timestamp, tên instance hoặc version build. **Contextual name** có thể giàu ngữ nghĩa hơn, nhưng nếu hệ thống truy vấn theo span name thì nó cũng là một phần hợp đồng vận hành.
+The **technical name** should be highly stable, e.g., `shop.order.confirm`, free of order IDs, timestamps, instance names, or build versions. The **contextual name** can be semantically richer, yet if systems query by span name, it also becomes part of the operational contract.
 
-| Đặc điểm | Technical name | Contextual name |
+| Characteristic | Technical name | Contextual name |
 | --- | --- | --- |
-| Đối tượng sử dụng phổ biến | Meter name, observation enable/predicate, bảng metric. | Span name dễ đọc trong trace viewer. |
-| Mức độ biến thiên | Nên rất thấp, ổn định qua các release. | Cũng nên ổn định nếu được dùng trong search/alert. |
-| Ví dụ nên dùng | `shop.order.confirm` | `confirm order` |
-| Ví dụ nên tránh | `shop.order.3f72...` | `confirm order 3f72...` |
-| Khi thay đổi | Cần cập nhật metric queries/alerts và migration. | Cần kiểm tra trace queries/span filters và tài liệu điều tra. |
+| Common consumer | Meter name, observation enable/predicate, metric tables. | Readable span name in trace viewers. |
+| Variance | Should be very low and stable across releases. | Should also remain stable if used in searches/alerts. |
+| Recommended example | `shop.order.confirm` | `confirm order` |
+| Example to avoid | `shop.order.3f72...` | `confirm order 3f72...` |
+| When changed | Requires updating metric queries/alerts and migration. | Requires checking trace queries/span filters and runbooks. |
 
-**Lưu ý:** Cách tên được trình bày ở backend tùy instrumentation, handler và exporter. Prometheus có thể biến đổi cách biểu diễn meter name, ví dụ tạo các time series hậu tố đơn vị. Đừng giả định chuỗi hiển thị trong PromQL luôn giống nguyên văn `getName()`.
+**Note:** How names appear in a backend depends on instrumentation, handlers, and exporters. Prometheus may transform meter representations, such as creating unit-suffixed time series. Do not assume the string shown in PromQL always matches `getName()` verbatim.
 
-## 4. Thiết kế naming contract ổn định
+## 4. Designing a Stable Naming Contract
 
-Một hợp đồng cho hoạt động xác nhận đơn hàng có thể ghi như sau:
+A contract for confirming an order can be written as follows:
 
-| Trường | Giá trị kỳ vọng | Quy tắc |
+| Field | Expected value | Rule |
 | --- | --- | --- |
-| Technical name | `shop.order.confirm` | Giữ nguyên khi thay implementation/repository hoặc tách method nội bộ. |
-| Contextual name | `confirm order` | Không gắn ID của từng đơn. |
-| Low-cardinality key | `business.module=order` | Danh sách module hữu hạn, do kiến trúc quy định. |
-| Low-cardinality key | `operation=confirm` | Từ vựng nhất quán giữa các release. |
-| High-cardinality key | `correlation.id` nếu cần | Không dùng cho metric; không lưu giá trị nhạy cảm. |
-| Đơn vị đo | Duration | Ghi rõ đơn vị và cách backend chuẩn hóa. |
-| Ngữ nghĩa hoàn tất | Method xử lý xác nhận trả về/throw | Phân biệt với thời gian chờ trong queue hoặc gửi mail ở downstream. |
-| Chủ sở hữu | Module order | Có người chịu trách nhiệm đánh giá mọi đổi tên. |
+| Technical name | `shop.order.confirm` | Keep unchanged when changing implementations/repositories or splitting internal methods. |
+| Contextual name | `confirm order` | Do not include individual order IDs. |
+| Low-cardinality key | `business.module=order` | Bounded module list defined by architecture. |
+| Low-cardinality key | `operation=confirm` | Consistent vocabulary across releases. |
+| High-cardinality key | `correlation.id` if needed | Do not use for metrics; do not store sensitive values. |
+| Unit | Duration | Explicitly state units and backend normalization. |
+| Completion semantics | Confirmation handler returns/throws | Distinguish from queue wait time or downstream email delivery. |
+| Owner | Order module | Designated owner to review any rename. |
 
-Chọn tên theo **khả năng kinh doanh được đo** thay vì tên lớp/method có thể đổi khi refactor:
+Name operations after the **business capability being measured** rather than class/method names that change during refactoring:
 
 ~~~text
-Nên:
+Do:
   shop.order.confirm
   shop.payment.authorize
   shop.notification.request
 
-Tránh:
+Avoid:
   ShopOrderServiceV2.confirmInternal
   shop.order.2026-11-27.confirm
   shop.order.<orderId>.confirm
   shop.order.confirm.<deploymentId>
 ~~~
 
-Đặt nghĩa rõ ràng: `shop.notification.request` có thể chỉ đo thời gian **ghi yêu cầu thông báo**, không chứng minh email đã đến người nhận. Nếu ngữ nghĩa thay đổi lớn (từ “ghi tác vụ” thành “gửi email và chờ kết quả”), cân nhắc tên mới **có chủ đích** và migration thay vì giữ tên cũ nhưng làm dữ liệu không còn so sánh được.
+Define semantics clearly: `shop.notification.request` might measure only the time to **record a notification request**, not prove the email reached the recipient. If semantics shift substantially (from "enqueue task" to "send email and await delivery"), consider an **intentional** new name and migration rather than keeping the old name while breaking historical comparability.
 
-## 5. ObservationConvention hoạt động thế nào?
+## 5. How Does ObservationConvention Work?
 
-Micrometer hỗ trợ convention gắn trực tiếp tại instrumentation, convention đăng ký toàn cục và convention mặc định do instrumentation cung cấp. Với lời gọi hỗ trợ cả **custom**, **global** và **default** convention, thứ tự ưu tiên được tài liệu hóa là:
+Micrometer supports conventions attached directly at instrumentation, globally registered conventions, and default conventions supplied by instrumentation. For calls supporting **custom**, **global**, and **default** conventions, the documented precedence order is:
 
-1. **Custom convention được truyền trực tiếp** cho instrumentation, nếu có.
-2. **GlobalObservationConvention** đã đăng ký trên ObservationRegistry và **supportsContext** cho context đó.
-3. **Default convention** được instrumentation cung cấp làm fallback.
+1. **Custom convention passed directly** to the instrumentation, if present.
+2. **GlobalObservationConvention** registered on ObservationRegistry where **supportsContext** matches the context.
+3. **Default convention** provided by the instrumentation as a fallback.
 
 ~~~mermaid
 flowchart TD
-    I["Instrumentation tạo Observation"] --> C{"Có custom convention?"}
-    C -->|Có| SelectCustom["Dùng custom"]
-    C -->|Không| G{"Có global convention hỗ trợ Context?"}
-    G -->|Có| SelectGlobal["Dùng global phù hợp"]
-    G -->|Không| SelectDefault["Dùng default convention"]
-    SelectCustom --> Name["Tên + KeyValues cho Observation"]
+    I["Instrumentation creates Observation"] --> C{"Has custom convention?"}
+    C -->|Yes| SelectCustom["Use custom"]
+    C -->|No| G{"Has global convention supporting Context?"}
+    G -->|Yes| SelectGlobal["Use matching global"]
+    G -->|No| SelectDefault["Use default convention"]
+    SelectCustom --> Name["Name + KeyValues for Observation"]
     SelectGlobal --> Name
     SelectDefault --> Name
 ~~~
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Một **global convention** không chắc thắng được convention đã được truyền trực tiếp tại nơi tạo Observation.
-- Một convention chỉ hỗ trợ **OrderObservationContext** sẽ không tự đổi tên HTTP observation hoặc Spring Modulith module observations có Context khác.
-- Khi viết custom convention cho instrumentation do thư viện bên ngoài sở hữu, nên dùng **extension point chính thức** của thư viện thay vì can thiệp vào registry bằng kiểm tra tên chuỗi thiếu an toàn.
-- Nếu có nhiều global conventions cùng hỗ trợ một Context, phải xem thứ tự đăng ký và quy tắc chọn của phiên bản Micrometer; nên tránh hai convention cạnh tranh cho cùng một loại Observation.
+- A **global convention** will not override a custom convention passed directly at the Observation creation site.
+- A convention supporting only **OrderObservationContext** will not rename HTTP observations or Spring Modulith module observations that use different Context types.
+- When writing a custom convention for library-owned instrumentation, use the library's **official extension point** instead of hacking into the registry via fragile string-name checks.
+- If multiple global conventions match the same Context, check registration order and Micrometer version selection rules; avoid competing conventions for the same Observation kind.
 
-**ObservationFilter** là công cụ bổ sung/chỉnh Context ở vòng đời Observation; nó không phải lựa chọn ưu tiên để “đóng băng” tên một instrumentation có convention riêng. **ObservationPredicate** có thể chặn ghi nhận; nó cũng không phải công cụ đổi tên.
+**ObservationFilter** is a tool for adding/adjusting Context data during the Observation lifecycle; it is not the preferred mechanism to "freeze" the name of instrumentation that has its own convention. **ObservationPredicate** can suppress recording; it is also not a renaming tool.
 
-## 6. Ví dụ Java: convention ổn định cho một hoạt động nghiệp vụ
+## 6. Java Example: Stable Convention for a Business Operation
 
-Ta định nghĩa một Context riêng và một Convention riêng cho hoạt động **xác nhận đơn**. Đoạn mã sau dùng các API Micrometer Observation, không phụ thuộc một tên phương thức nội bộ có thể bị đổi trong tương lai.
+We define a dedicated Context and a dedicated Convention for **order confirmation**. The snippet below uses Micrometer Observation APIs without coupling to internal method names that might change in the future.
 
-### 6.1. Context riêng
+### 6.1. Dedicated Context
 
 ~~~java
 package com.example.shop.observability;
@@ -142,12 +142,12 @@ package com.example.shop.observability;
 import io.micrometer.observation.Observation;
 
 public final class OrderConfirmationContext extends Observation.Context {
-    // Bổ sung dữ liệu nghiệp vụ an toàn nếu convention cần phân nhóm.
-    // Không giữ token hoặc nội dung nhạy cảm chỉ để xuất telemetry.
+    // Add safe business metadata if the convention needs grouping.
+    // Do not store tokens or sensitive contents just for telemetry.
 }
 ~~~
 
-### 6.2. Convention trả tên cố định
+### 6.2. Convention Returning a Fixed Name
 
 ~~~java
 package com.example.shop.observability;
@@ -187,9 +187,9 @@ public class StableOrderConfirmationConvention
 }
 ~~~
 
-**Vì sao thiết kế này ổn định?** Khi đổi tên Java class `OrderConfirmationService` thành `OrderWorkflow`, khi chuyển xử lý sang repository khác hoặc nâng cấp Spring Boot, `getName()` vẫn trả `shop.order.confirm`. KeyValues được khai báo bởi hợp đồng nghiệp vụ thay vì được suy từ tên class hay instance.
+**Why is this design stable?** When renaming the Java class `OrderConfirmationService` to `OrderWorkflow`, moving persistence to another repository, or upgrading Spring Boot, `getName()` still returns `shop.order.confirm`. KeyValues are declared by the business contract rather than derived from class or instance names.
 
-### 6.3. Dùng convention trong service
+### 6.3. Using the Convention in a Service
 
 ~~~java
 package com.example.shop.order;
@@ -220,18 +220,18 @@ class OrderConfirmationService {
     }
 
     private void performConfirmation() {
-        // Business logic thực tế nằm ở đây.
+        // Actual business logic goes here.
     }
 }
 ~~~
 
-Ở đây `Observation.createNotStarted(convention, contextSupplier, registry)` dùng chính convention được truyền vào để cung cấp tên và KeyValues. `observe(...)` quản lý start/scope, ghi lỗi nếu có exception phù hợp và stop khi khối xử lý kết thúc. Tùy handler được gắn trên registry, một Observation có thể sinh metric, trace span hoặc cả hai.
+Here `Observation.createNotStarted(convention, contextSupplier, registry)` uses the supplied convention to obtain names and KeyValues. `observe(...)` manages start/scope, records errors on matching exceptions, and stops when the block completes. Depending on handlers attached to the registry, an Observation can emit metrics, trace spans, or both.
 
-**Điều kiện cần:** ứng dụng phải dùng `ObservationRegistry` có các handlers phù hợp. Trong Spring Boot, ưu tiên inject registry do auto-configuration quản lý. Nếu tự tạo một registry khác mà không có handlers, Observation vẫn chạy về mặt mã nhưng có thể không xuất telemetry.
+**Prerequisite:** the application must use an `ObservationRegistry` with appropriate handlers. In Spring Boot, inject the registry managed by auto-configuration. Creating a separate standalone registry without handlers will still run the code, yet emit no telemetry.
 
-### 6.4. Khi nào nên dùng GlobalObservationConvention?
+### 6.4. When Should You Use GlobalObservationConvention?
 
-Nếu nhiều chỗ của ứng dụng dùng chung **OrderConfirmationContext** và bạn kiểm soát chúng, có thể đăng ký `GlobalObservationConvention<OrderConfirmationContext>` trên registry, để instrumentation không phải truyền custom convention ở từng lời gọi. Nhưng nếu code luôn truyền custom convention trực tiếp, custom có ưu tiên cao hơn global.
+If many places in the application share **OrderConfirmationContext** and you control them, you can register a `GlobalObservationConvention<OrderConfirmationContext>` on the registry so instrumentation does not have to pass the custom convention at every call site. However, if code always passes a custom convention directly, custom takes precedence over global.
 
 ~~~java
 package com.example.shop.observability;
@@ -244,13 +244,13 @@ public final class GlobalOrderConfirmationConvention
 }
 ~~~
 
-**Ghi chú về ví dụ:** để minh họa khả năng kế thừa, `StableOrderConfirmationConvention` được khai báo không có `final`. Khi dùng cách này, đăng ký `GlobalOrderConfirmationConvention` thành bean GlobalObservationConvention; hoặc có thể cho class gốc implement trực tiếp `GlobalObservationConvention<OrderConfirmationContext>`. Chỉ cần chọn **một** cách đăng ký phù hợp và biết instrumentation đang chọn convention nào.
+**Note on the example:** to illustrate inheritance, `StableOrderConfirmationConvention` is declared without `final`. With this approach, register `GlobalOrderConfirmationConvention` as a GlobalObservationConvention bean; or have the base class implement `GlobalObservationConvention<OrderConfirmationContext>` directly. Choose **one** clear registration strategy and know which convention instrumentation selects.
 
-## 7. Spring Modulith có convention riêng
+## 7. Spring Modulith Has Its Own Convention
 
-Đối với module spans, Spring Modulith cung cấp interface **ModulithObservationConvention** (trong package `org.springframework.modulith.observability` ở các dòng hiện hành), kế thừa `ObservationConvention<ModulithContext>`. Tài liệu Spring Modulith cho phép **cung cấp bean ModulithObservationConvention** để tùy chỉnh các observation do Modulith tạo.
+For module spans, Spring Modulith provides the **ModulithObservationConvention** interface (in package `org.springframework.modulith.observability` in current lines), extending `ObservationConvention<ModulithContext>`. Spring Modulith documentation supports **providing a ModulithObservationConvention bean** to customize Modulith-created observations.
 
-Đây là điểm mở rộng phù hợp nếu mục tiêu là **ổn định tên Observation của tương tác module**, thay vì cố thay đổi tên qua filter toàn cục:
+This is the right extension point if the goal is **stabilizing Observation names for module interactions**, rather than trying to rewrite names through a global filter:
 
 ~~~java
 package com.example.shop.observability;
@@ -274,102 +274,102 @@ class StableModulithNamesConfiguration {
 }
 ~~~
 
-Theo API Spring Modulith hiện hành, **ModulithContext.DEFAULT_CONVENTION_NAME** có giá trị **module.invocations**. Trong ví dụ, chuỗi được viết rõ theo hợp đồng muốn duy trì. Không dùng code này để khẳng định mọi phiên bản Spring Modulith đều luôn trả cùng tên; phải kiểm tra bản đang chạy và thực sự có tạo Observation tương ứng.
+According to the current Spring Modulith API, **ModulithContext.DEFAULT_CONVENTION_NAME** has the value **module.invocations**. In the example, the string is written explicitly per the contract you want to preserve. Do not use this snippet to claim all Spring Modulith versions always return the same name; verify your running version and ensure matching Observations are actually produced.
 
-**Cảnh báo cần thiết:** convention trên chỉ cố định **technical name**. `getContextualName(ModulithContext)`, các tags và cách instrumentation xác định module vẫn có thể khác sau nâng cấp. Nếu trace search phụ thuộc span name, cần kiểm tra thêm contextual name; nếu alert phụ thuộc `module.identifier`, cần kiểm tra các attribute đó. Không xóa metadata module mặc định chỉ để đổi tên.
+**Essential warning:** the convention above pins only the **technical name**. `getContextualName(ModulithContext)`, tags, and how instrumentation identifies modules may still change after an upgrade. If trace searches rely on span names, verify contextual names as well; if alerts rely on `module.identifier`, verify those attributes. Never erase default module metadata just to change a name.
 
-### Module Entry Span và metric công bố sự kiện là hai loại dữ liệu
+### Module Entry Spans and Event Publication Metrics Are Two Separate Data Types
 
-Spring Modulith mô tả các thuộc tính module span:
+Spring Modulith documents these module span attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| **module.identifier** | Mã ứng dụng module, ví dụ `order`. |
-| **module.name** | Tên hiển thị module. |
-| **module.method** | Phương thức ở điểm vào module. |
-| **module.invocation-type** | Kiểu lời gọi, chẳng hạn **bean** hoặc **event listener**. |
+| **module.identifier** | Application module identifier, such as `order`. |
+| **module.name** | Module display name. |
+| **module.method** | Method at the module entry point. |
+| **module.invocation-type** | Invocation kind, such as **bean** or **event listener**. |
 
-Ngoài module spans, Spring Modulith còn ghi nhận các counter công bố sự kiện, ví dụ **module.events.published** và các counter theo module/event type. Những counter đó có thể được tạo trực tiếp qua `MeterRegistry` và có extension point riêng, không mặc nhiên chịu tác động khi thay đổi tên module Observation.
+Besides module spans, Spring Modulith records event publication counters, such as **module.events.published** and per-module/event-type counters. Those counters may be registered directly via `MeterRegistry` and have their own extension point; they are not automatically affected when renaming module Observations.
 
-**Không nhầm**:
+**Do not confuse**:
 
-- **module.invocations** — technical name của module entry observation theo convention ở phiên bản tham chiếu.
-- **module.events.published** — metric về số lần phát domain event.
-- **/actuator/modulith** — endpoint metadata kiến trúc các application module.
+- **module.invocations** — technical name of module entry observations per convention in the referenced version.
+- **module.events.published** — metric counting domain event publications.
+- **/actuator/modulith** — endpoint returning architectural metadata of application modules.
 
-Ba tên phục vụ ba mục đích khác nhau. Giữ ổn định một tên không tự giữ ổn định hai tên còn lại.
+These three names serve three distinct purposes. Keeping one stable does not automatically keep the other two stable.
 
-## 8. Convention, filter, registry customizer và exporter: dùng đúng tầng
+## 8. Convention, Filter, Registry Customizer, and Exporter: Use the Right Layer
 
-| Nhu cầu | Điểm mở rộng nên ưu tiên | Giới hạn |
+| Need | Preferred extension point | Limitation |
 | --- | --- | --- |
-| Giữ tên Observation do ứng dụng tự tạo | **ObservationConvention** được gắn ngay instrumentation. | Phải bảo đảm instrumentation thực sự dùng convention. |
-| Giữ tên module entry observation | Bean **ModulithObservationConvention** của Spring Modulith. | Cần dependency/version có extension point này. |
-| Chuẩn hóa metadata một loại instrumentation | Convention chuyên biệt của loại Context. | Không áp dụng nếu Context không phù hợp hoặc custom convention khác thắng. |
-| Bổ sung nhãn chung vào Context | **ObservationFilter** hoặc cấu hình Boot observations. | Không nên coi là công cụ duy nhất bảo đảm technical name. |
-| Đăng ký nhiều thành phần lên registry | **ObservationRegistryCustomizer** của Spring Boot. | Không tự tạo spans hoặc meters; package import khác theo Boot 3.x/4.x. |
-| Đổi nhãn của meter được tạo trực tiếp | **MeterRegistryCustomizer/MeterFilter** hoặc extension của nhà phát metrics. | Không đổi cùng lúc trace naming. |
-| Đổi tên metric chỉ ở backend | Recording rule/alias tùy hệ thống. | Là lớp tương thích truy vấn, không làm tên upstream ổn định. |
-| Giữ sự liên tục trace khi async | Tracing/context propagation + correlation ID. | Không liên quan trực tiếp tới naming convention. |
+| Keep names of app-created Observations | **ObservationConvention** attached directly to instrumentation. | Must ensure instrumentation actually uses the convention. |
+| Keep module entry observation names | Spring Modulith **ModulithObservationConvention** bean. | Requires dependency/version providing this extension point. |
+| Standardize metadata for an instrumentation kind | Convention specialized for that Context type. | Does not apply if Context differs or another custom convention wins. |
+| Add common labels to Context | **ObservationFilter** or Boot observation config. | Should not be relied on as the sole way to guarantee technical names. |
+| Register multiple components on registry | Spring Boot **ObservationRegistryCustomizer**. | Does not create spans or meters on its own; import package differs across Boot 3.x/4.x. |
+| Rename tags on directly created meters | **MeterRegistryCustomizer/MeterFilter** or metrics producer extension. | Does not update trace naming at the same time. |
+| Rename metrics only at backend | Recording rule/alias depending on backend. | Query-compatibility layer only; does not stabilize upstream names. |
+| Preserve trace continuity across async | Tracing/context propagation + correlation IDs. | Not directly related to naming conventions. |
 
-Một chiến lược an toàn là **đặt tên ở nguồn instrumentation** nếu bạn sở hữu mã tạo Observation. Với instrumentation của framework, ưu tiên extension point được tài liệu hóa; nếu framework không cung cấp, dùng giải pháp tương thích ở backend như lớp chuyển tiếp tạm thời và lên kế hoạch nâng cấp truy vấn, thay vì dùng reflection hoặc can thiệp nội bộ dễ vỡ.
+A safe strategy is **setting names at the instrumentation source** if you own the Observation-creating code. For framework instrumentation, prefer documented extension points; if the framework provides none, use a backend compatibility layer like a temporary transition rule and plan query upgrades, rather than fragile reflection or internal hacks.
 
-## 9. Các rủi ro khi nâng Spring Boot, Micrometer và Spring Modulith
+## 9. Risks When Upgrading Spring Boot, Micrometer, and Spring Modulith
 
-Nâng cấp có thể thay đổi hành vi observability mà không thay đổi API nghiệp vụ:
+Upgrades can alter observability behavior without changing business APIs:
 
-1. **Thay đổi default convention**: technical name, contextual name, KeyValues hoặc tag cardinality có thể khác.
-2. **Thay đổi lớp Context**: global convention cũ không còn match qua `supportsContext`.
-3. **Thay đổi điểm instrumentation**: một method trước đây được quan sát, sau refactor không còn đi qua proxy/aspect.
-4. **Thay đổi exporter hoặc registry**: metric name được chuẩn hóa khác, span có thể nằm ở backend khác.
-5. **Thay đổi service name/resource attributes**: trace backend chia dữ liệu sang service khác.
-6. **Thay đổi sampling**: span mới không xuất hiện, dễ bị nhầm với đổi tên hoặc hỏng instrumentation.
-7. **Thay đổi asynchronous execution**: trace context có thể đứt tại executor dù naming convention vẫn ổn định.
+1. **Default convention changes**: technical name, contextual name, KeyValues, or tag cardinality may differ.
+2. **Context class changes**: an old global convention no longer matches via `supportsContext`.
+3. **Instrumentation point changes**: a method previously observed no longer passes through a proxy/aspect after refactoring.
+4. **Exporter or registry changes**: metric names normalize differently, or spans land in another backend.
+5. **Service name/resource attribute changes**: trace backend splits data into a new service.
+6. **Sampling changes**: new spans stop appearing, easily mistaken for renaming or broken instrumentation.
+7. **Asynchronous execution changes**: trace context breaks at an executor even though the naming convention stayed stable.
 
-Ví dụ nâng **Spring Boot 3.x → 4.x**, bên cạnh thay đổi starter/exporter, package `ObservationRegistryCustomizer` cũng khác. Các project cần rà soát cả API, version và output runtime; **biên dịch thành công không chứng minh dashboard vẫn đúng**.
+For instance, when upgrading **Spring Boot 3.x → 4.x**, in addition to starter/exporter changes, the package of `ObservationRegistryCustomizer` also changed. Projects must audit APIs, versions, and runtime output together; **clean compilation does not prove dashboards are still accurate**.
 
-### Ma trận tương thích nên lập trước khi nâng cấp
+### Compatibility Matrix to Prepare Before Upgrading
 
-| Hạng mục | Baseline bản cũ | Kỳ vọng bản mới | Bằng chứng |
+| Item | Old-version baseline | New-version expectation | Evidence |
 | --- | --- | --- | --- |
-| Technical name đơn hàng | `shop.order.confirm` | Giữ nguyên | Contract test + Actuator metrics. |
-| Contextual span name | `confirm order` | Giữ nguyên hoặc thay đổi có kế hoạch | Trace backend. |
-| Module observation | `module.invocations` | Giữ tên theo convention đã chọn | Tracing/module span query. |
-| Module tags | `module.identifier`, `module.invocation-type` | Giữ giá trị có ý nghĩa | Span attributes. |
-| Event counter | `module.events.published` | Kiểm tra độc lập | Actuator metrics hoặc registry output. |
-| Service name | `shop-modulith` | Giữ nguyên nếu là cùng service | Trace resource/service filter. |
-| Alert query | Tên, labels, thresholds của bản cũ | Hoạt động khi bản mới phát dữ liệu | Staging dashboard/alert test. |
+| Order technical name | `shop.order.confirm` | Unchanged | Contract test + Actuator metrics. |
+| Contextual span name | `confirm order` | Unchanged or planned change | Trace backend. |
+| Module observation | `module.invocations` | Keep chosen convention name | Tracing/module span query. |
+| Module tags | `module.identifier`, `module.invocation-type` | Retain meaningful values | Span attributes. |
+| Event counter | `module.events.published` | Verified independently | Actuator metrics or registry output. |
+| Service name | `shop-modulith` | Unchanged if same service | Trace resource/service filter. |
+| Alert queries | Old version's names, labels, thresholds | Fires when new version emits data | Staging dashboard/alert test. |
 
-Trong bản báo cáo so sánh, nên giữ **thời gian, version framework, version ứng dụng, profile, registry/exporter và sampling**. Nếu hai môi trường khác nhau về sampling hoặc backend, việc so sánh số lượng span không còn tương đương.
+In comparison reports, record **timestamp, framework version, app version, active profile, registry/exporter, and sampling**. If two environments differ in sampling or backend, comparing raw span counts is no longer equivalent.
 
-## 10. Ghi baseline trước khi thay đổi
+## 10. Recording a Baseline Before Making Changes
 
-Thực hiện trên bản hiện tại trong môi trường kiểm thử hoặc staging:
+Run against the current version in a test or staging environment:
 
-1. Gửi một tập request nghiệp vụ có thể lặp lại: tạo đơn, xác nhận thanh toán, công bố sự kiện.
-2. Ghi lại logical names tại endpoint `/actuator/metrics` và metrics được xuất ra registry/backend.
-3. Mở trace mẫu, ghi tên span và những attributes ổn định.
-4. Xác định các dashboard, cảnh báo, trace searches và báo cáo đang phụ thuộc vào tên hoặc label.
-5. Ghi rõ những thành phần phát metric trực tiếp qua MeterRegistry (ví dụ event counters) để không gộp chúng vào nhóm Observation conventions.
+1. Send a repeatable set of business requests: create order, confirm payment, publish event.
+2. Record logical names at `/actuator/metrics` and metrics exported to registry/backend.
+3. Open sample traces and record span names and stable attributes.
+4. Identify dashboards, alerts, trace searches, and reports that depend on those names or labels.
+5. Note components emitting metrics directly via MeterRegistry (such as event counters) so you do not lump them under Observation conventions.
 
-Ví dụ lệnh kiểm tra **sau khi endpoint đã được expose và có quyền truy cập**:
+Example verification commands **once the endpoint is exposed and authorized**:
 
 ~~~bash
-# Danh sách logical names nhìn từ Spring Boot Actuator.
+# List logical names visible from Spring Boot Actuator.
 curl -fsS http://localhost:8080/actuator/metrics
 
-# Chỉ xuất hiện sau khi instrumentation đã ghi dữ liệu.
+# Appears only after instrumentation has recorded data.
 curl -fsS http://localhost:8080/actuator/metrics/shop.order.confirm
 
-# Kiểm tra riêng event counter của Spring Modulith.
+# Inspect Spring Modulith's event counter separately.
 curl -fsS http://localhost:8080/actuator/metrics/module.events.published
 ~~~
 
-Lưu ý những lệnh này chỉ minh họa trên local. Với môi trường thật, cần đúng management port/base path và authentication. Endpoint `/actuator/metrics` không phải nơi truy vấn tracing spans; muốn kiểm tra tên span cần backend tracing như Zipkin/Tempo/Jaeger hoặc pipeline tương đương.
+Note that these commands illustrate local usage only. In real environments, use the proper management port/base path and authentication. `/actuator/metrics` is not where you query tracing spans; verifying span names requires a tracing backend such as Zipkin/Tempo/Jaeger or an equivalent pipeline.
 
-## 11. Kiểm thử hợp đồng tên bằng JUnit
+## 11. Testing the Naming Contract with JUnit
 
-Với convention do ứng dụng sở hữu, có thể viết một unit test nhỏ nhằm bảo vệ hợp đồng mà dashboard và alert phụ thuộc:
+For application-owned conventions, you can write a small unit test to guard the contract that dashboards and alerts rely on:
 
 ~~~java
 package com.example.shop.observability;
@@ -405,133 +405,133 @@ class OrderConfirmationConventionTest {
 }
 ~~~
 
-Test này bảo vệ **quy tắc đặt tên và phân loại Context**, không phải một integration test xác nhận metric đã được xuất. Nếu đổi implementation nhưng test vẫn pass, convention vẫn giữ contract tên. Tuy nhiên, nếu instrumentation không gọi convention ấy, test đơn thuần vẫn pass dù hệ thống thực tế không phát metric.
+This test protects **naming rules and Context classification**, not an integration test proving metrics were exported. If an implementation change passes the test, the convention still preserves the naming contract. However, if instrumentation never invokes that convention, the unit test still passes even though the live system emits no metrics.
 
-### Cần thêm integration test nào?
+### What Integration Tests Should Be Added?
 
-Tạo một Spring Boot application context với registry do Boot quản lý, kích hoạt instrumentation thực tế, rồi kiểm tra:
+Spin up an appropriate Spring Boot application context with Boot's managed registry, trigger real instrumentation, and verify:
 
-- `shop.order.confirm` xuất hiện sau khi chạy nghiệp vụ, cùng low-cardinality keys dự kiến.
-- Không xuất hiện một tên mới ngoài ý muốn chỉ do thay class/method nội bộ.
-- Module span có `module.identifier` và những thuộc tính truy vấn cần thiết.
-- Một listener bất đồng bộ vẫn tạo telemetry khi có đúng tracing handler và sampling.
-- Kết quả từ exporter/backend khớp với contract đang được dashboard sử dụng.
+- `shop.order.confirm` appears after running the business operation, with expected low-cardinality keys.
+- No unintended new name appears merely from renaming an internal class/method.
+- Module spans carry `module.identifier` and required query attributes.
+- An asynchronous listener still emits telemetry when configured with proper tracing handlers and sampling.
+- Output from the exporter/backend matches the contract used by dashboards.
 
-Nếu dùng SimpleMeterRegistry hoặc test handlers, hãy gắn handlers phù hợp; `ObservationRegistry.create()` đơn thuần không tự sản xuất metrics nếu chưa có handler. Khi test integration, phải dùng **cùng convention/registry/executor** như production, không chỉ tạo một mô hình kiểm thử khác bản chạy thật.
+If using SimpleMeterRegistry or test handlers, attach appropriate handlers; plain `ObservationRegistry.create()` produces no metrics without handlers. In integration tests, use **the same convention/registry/executor** as production rather than a test model divergent from the live app.
 
-## 12. Quy trình nâng cấp có thể kiểm chứng
+## 12. Verifiable Upgrade Process
 
 ~~~mermaid
 flowchart TD
-    B["Baseline: tên, tags, queries"] --> C["Khóa contract bằng convention"]
-    C --> T["Unit test + integration test"]
-    T --> Stage["Chạy bản mới ở staging"]
-    Stage --> Compare{"Tên và ngữ nghĩa tương thích?"}
-    Compare -->|Có| Deploy["Triển khai theo từng đợt"]
-    Compare -->|Không| Plan["Chọn giữ tên cũ hoặc migration có kế hoạch"]
-    Plan --> Query["Dashboard/alert truy vấn cả tên cũ và mới"]
+    B["Baseline: names, tags, queries"] --> C["Lock contract with convention"]
+    C --> T["Unit tests + integration tests"]
+    T --> Stage["Run new version in staging"]
+    Stage --> Compare{"Names and semantics compatible?"}
+    Compare -->|Yes| Deploy["Roll out in waves"]
+    Compare -->|No| Plan["Choose keeping old name or planned migration"]
+    Plan --> Query["Dashboards/alerts query both old and new names"]
     Query --> Deploy
-    Deploy --> Watch["Theo dõi coverage, error, metric/trace pipeline"]
-    Watch --> Cleanup["Gỡ alias cũ sau thời gian lưu trữ phù hợp"]
+    Deploy --> Watch["Monitor coverage, errors, metric/trace pipeline"]
+    Watch --> Cleanup["Remove old aliases after suitable retention period"]
 ~~~
 
-### Pha 1 — Chuẩn bị
+### Phase 1 — Preparation
 
-Ghi baseline và xác định chủ sở hữu của từng Observation quan trọng. Nếu tên hiện tại mang ý nghĩa chính xác, **ưu tiên giữ nguyên tên** bằng convention chuyên biệt. Kiểm tra các tag và service name sẽ tiếp tục có cùng ngữ nghĩa.
+Record the baseline and identify owners of each critical Observation. If the current name is semantically accurate, **prefer keeping the name unchanged** via a dedicated convention. Verify that tags and service names retain the same semantics.
 
-### Pha 2 — Cài đặt và kiểm thử
+### Phase 2 — Implementation and Testing
 
-Viết hoặc sửa custom convention, thêm contract test. Nâng framework/dependency trong một nhánh thay đổi có thể review. Kiểm thử luồng đồng bộ lẫn listener bất đồng bộ: **không có span** có thể do sampling, context propagation hoặc exporter chứ không phải convention.
+Write or update custom conventions and add contract tests. Upgrade framework/dependencies in a reviewable branch. Test both synchronous flows and asynchronous listeners: **missing spans** may stem from sampling, context propagation, or exporters rather than the convention.
 
-### Pha 3 — Triển khai đồng tồn tại
+### Phase 3 — Coexistence Rollout
 
-Khi bắt buộc đổi tên, cập nhật dashboard/alert để đọc cả hai series trong thời gian rollout và trong khoảng cần đối chiếu dữ liệu lịch sử. Tùy backend, có thể dùng **recording rule**, biểu thức truy vấn kết hợp, hoặc lớp tương thích trên hệ thống quan sát. Không giả định mọi backend có tính năng đổi tên identical.
+When a rename is unavoidable, update dashboards/alerts to read both series during rollout and across the historical comparison window. Depending on your backend, use **recording rules**, combined query expressions, or an observability compatibility layer. Do not assume every backend offers identical renaming features.
 
-### Pha 4 — Xác nhận và dọn dẹp
+### Phase 4 — Verification and Cleanup
 
-Kiểm tra traffic, error rate, latency distributions, trace search theo service và module, và độ đầy đủ của dữ liệu. Khi bản mới đã ổn định, hết giai đoạn dual query/retention và người dùng dashboard đã chuyển, mới gỡ alias/truy vấn cũ.
+Monitor traffic, error rates, latency distributions, trace searches by service and module, and data completeness. Only after the new version stabilizes, the dual-query/retention window passes, and dashboard users have migrated should old aliases/queries be removed.
 
-### Tại sao không nên phát hai metrics trùng nhau lâu dài?
+### Why Avoid Emitting Duplicate Metrics Long-Term?
 
-Việc cố ghi cùng một phép đo dưới hai tên có thể làm tăng cardinality, lưu trữ, chi phí ingest và gây đếm đôi khi ai đó sum cả hai series. **Dual-write** chỉ nên là biện pháp chuyển tiếp được đo lường và có thời điểm kết thúc, nếu backend không hỗ trợ lớp truy vấn tương thích phù hợp.
+Writing the same measurement under two names increases cardinality, storage, and ingestion cost, and causes double-counting if someone sums both series. **Dual-write** should only be a time-boxed, measured transition tactic when the backend lacks a suitable query-compatibility layer.
 
-## 13. Phân biệt lỗi naming với lỗi telemetry
+## 13. Distinguishing Naming Bugs from Telemetry Bugs
 
-| Triệu chứng | Giả thuyết | Cách kiểm tra |
+| Symptom | Hypothesis | How to check |
 | --- | --- | --- |
-| Metric cũ không tăng sau nâng cấp | Technical name đổi hoặc instrumentation không chạy. | Xem `/actuator/metrics`, log nghiệp vụ, loại Context/convention. |
-| Trace không tìm thấy theo span name cũ | Contextual name đổi hoặc span không được export/sampled. | Tra service/time range; kiểm tra tracer/exporter và các attributes khác. |
-| Metric cùng tên nhưng dashboard tách hai dòng | Low-cardinality tag đổi tên/giá trị. | So bộ nhãn cũ và mới, template dashboard. |
-| Các spans chuyển sang service khác | `spring.application.name` hay resource/service.name đổi. | Kiểm tra cấu hình tài nguyên và exporter. |
-| Global convention không có hiệu lực | Context không match hoặc instrumentation truyền custom convention ưu tiên hơn. | Kiểm tra `supportsContext`, thứ tự chọn convention và registry thật. |
-| Đã đổi convention nhưng metric event không thay đổi | Event counter được ghi trực tiếp vào MeterRegistry. | Kiểm tra nguồn metric và customizer chuyên biệt Spring Modulith. |
-| Module span không xuất hiện | Module observability thiếu, proxy không intercept, sampling thấp hoặc context bị tách. | Kiểm tra starter, module API, trace backend và logs. |
-| Có metrics nhưng trace trống | Metrics handler có mặt, tracing bridge/exporter hoặc sampling có vấn đề. | Kiểm tra pipeline trace độc lập. |
-| Đổi tên làm số lượng series tăng mạnh | Nhãn kỹ thuật chứa ID/version/timestamp. | Chuẩn hóa nhãn ít giá trị và loại bỏ dữ liệu cá nhân. |
-| Alert không báo khi bản mới lỗi | Alert vẫn lọc metric/tag cũ. | Chạy query và kiểm thử cảnh báo trên staging có dữ liệu thật. |
+| Old metric stops growing after upgrade | Technical name changed or instrumentation did not run. | Check `/actuator/metrics`, business logs, Context/convention types. |
+| Traces not found by old span name | Contextual name changed or spans were not exported/sampled. | Search by service/time range; check tracer/exporter and other attributes. |
+| Same metric name, but dashboard splits into two lines | Low-cardinality tag name/value changed. | Compare old and new label sets and dashboard templates. |
+| Spans moved to another service | `spring.application.name` or resource/service.name changed. | Check resource and exporter config. |
+| Global convention has no effect | Context mismatch or instrumentation passes a higher-priority custom convention. | Check `supportsContext`, convention precedence, and active registry. |
+| Changed convention, yet event metric stayed unchanged | Event counter writes directly to MeterRegistry. | Check metric source and Spring Modulith's dedicated customizer. |
+| Module spans do not appear | Module observability missing, proxy did not intercept, low sampling, or detached context. | Check starter, module API, trace backend, and logs. |
+| Metrics present, but traces empty | Metrics handler active while tracing bridge/exporter or sampling has issues. | Check trace pipeline independently. |
+| Renaming caused series count to spike | Technical label contains ID/version/timestamp. | Standardize bounded labels and remove personal data. |
+| Alert stays silent when new version errors | Alert still filters old metric/tag. | Run query and test alerting in staging with live data. |
 
-Một quy trình chẩn đoán hợp lý: **nghiệp vụ có chạy không → Observation có được tạo không → convention nào được chọn → handler có xuất dữ liệu không → exporter/backend có nhận không → dashboard/query có nhìn đúng tên và tags không**. Phân loại theo từng tầng để tránh sửa nhầm mã nghiệp vụ khi chỉ lỗi tên truy vấn.
+A sound diagnostic sequence: **did business code run → was an Observation created → which convention was selected → did handlers emit data → did exporter/backend ingest it → do dashboards/queries match the exact names and tags**. Isolate by layer to avoid editing business code when only a query name broke.
 
-## 14. Các giới hạn cần hiểu với module event và async
+## 14. Important Boundaries with Module Events and Async
 
-Trong ứng dụng Spring Modulith, **module graph** mô tả phụ thuộc; **/actuator/modulith** trình bày metadata kiến trúc; **module entry spans** quan sát tương tác của một số điểm API module; **event metrics** đếm công bố event; **Event Publication Registry** theo dõi publication đến transactional listeners khi cấu hình backend phù hợp. Chúng có mục đích và chính sách tên riêng.
+In a Spring Modulith application, the **module graph** describes dependencies; **/actuator/modulith** presents architectural metadata; **module entry spans** observe interactions at certain module API entry points; **event metrics** count event publications; and the **Event Publication Registry** tracks publications to transactional listeners when a suitable backend is configured. Each has its own purpose and naming policy.
 
-Nếu listener dùng **@ApplicationModuleListener** để chạy sau commit và bất đồng bộ, trace context có thể không truyền qua thread hoặc không còn khi retry sau restart. **Giữ span name ổn định không tự nối lại parent/child trace.** Cần context propagation trên executor và **eventId** trong payload/log để đối chiếu nghiệp vụ.
+If a listener uses **@ApplicationModuleListener** to run after commit and asynchronously, trace context may not cross threads or survive retries after a restart. **Keeping span names stable does not automatically reconnect parent/child traces.** You need context propagation on executors and an **eventId** in payloads/logs for business correlation.
 
-Đặc biệt, một listener được gọi lại có thể tạo nhiều spans cho cùng **eventId**; đây không nhất thiết là sự kiện nghiệp vụ mới. Nhãn metric không nên dùng eventId vì tạo cardinality cao. Tên operation nên mô tả **lần xử lý listener**, còn kết quả cuối cùng phải xác minh từ transaction, publication status hoặc downstream system.
+In particular, a retried listener can produce multiple spans for the same **eventId**; that does not necessarily mean a new business event occurred. Metric labels should not include eventId because it causes high cardinality. Operation names should describe **listener execution**, while final outcomes must be verified from transactions, publication status, or downstream systems.
 
-## 15. Thực hành: phát hiện hồi quy trong một đợt nâng cấp
+## 15. Practice: Catching Regressions During an Upgrade
 
-**Kịch bản:** ứng dụng có module order, payment và notification. Bản hiện tại dùng `shop.order.confirm` và `module.invocations`; nhóm nâng Spring Boot và Spring Modulith để sửa lỗi bảo mật và bổ sung instrumentation.
+**Scenario:** the app has `order`, `payment`, and `notification` modules. The current version uses `shop.order.confirm` and `module.invocations`; the team upgrades Spring Boot and Spring Modulith for security fixes and additional instrumentation.
 
-Thực hiện:
+Steps:
 
-1. Từ bản cũ, phát ba giao dịch mẫu: xác nhận đơn thành công, xác nhận lỗi, và phát sự kiện cho notification xử lý.
-2. Lưu danh sách tên metric, labels và trace attributes; ghi các truy vấn đang dùng.
-3. Thêm `StableOrderConfirmationConvention` và test giữ tên/tags.
-4. Khởi động bản mới trên staging với cùng dữ liệu kiểm thử, cùng sampling và exporter nếu có thể.
-5. So sánh tên technical, contextual, service và metadata module; không chỉ so tổng số trace.
-6. Cố tình đổi `getName()` thành `shop.orders.confirmed` trong nhánh lab và chứng minh contract test thất bại.
-7. Hoàn nguyên tên, kiểm tra dashboard truy vấn lại series như kỳ vọng.
-8. Gây lỗi listener notification có kiểm soát; phân biệt trace listener với metric số event công bố.
+1. On the old version, trigger three sample transactions: successful order confirmation, failed confirmation, and publishing an event for `notification` to handle.
+2. Save the list of metric names, labels, and trace attributes; record existing queries.
+3. Add `StableOrderConfirmationConvention` and tests locking names/tags.
+4. Start the new version in staging with identical test data, sampling, and exporter if possible.
+5. Compare technical names, contextual names, service names, and module metadata—not merely total trace counts.
+6. Intentionally change `getName()` to `shop.orders.confirmed` on a lab branch and confirm the contract test fails.
+7. Revert the name and verify dashboards query the series as expected.
+8. Inject a controlled failure in the `notification` listener; distinguish listener traces from event publication count metrics.
 
-### Tiêu chí đạt
+### Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Technical name nghiệp vụ không đổi | Contract test + logical meter name ở runtime. |
-| Contextual span name có chủ đích | Trace search trong backend. |
-| Low-cardinality tags tương thích | So các nhãn và giá trị hữu hạn trước/sau. |
-| Module spans có thể nhận diện | Thuộc tính `module.identifier`, `module.invocation-type` khi instrumentation có mặt. |
-| Không phát sinh series theo orderId | Kiểm tra labels trên metric backend. |
-| Dashboard/alert tìm thấy dữ liệu mới | Query trong staging sau deploy. |
-| Lỗi async có thể điều tra | eventId trong logs, trace/exporter và trạng thái publication khi được cấu hình. |
+| Business technical name unchanged | Contract test + runtime logical meter name. |
+| Intentional contextual span name | Trace search in backend. |
+| Low-cardinality tags compatible | Compare bounded labels and values before/after. |
+| Module spans identifiable | `module.identifier`, `module.invocation-type` attributes when instrumentation is active. |
+| No series generated per orderId | Inspect labels in metrics backend. |
+| Dashboards/alerts find new data | Staging queries after deployment. |
+| Async failures investigable | eventId in logs, trace/exporter, and publication status when configured. |
 
-## 16. Nguyên tắc bảo trì lâu dài
+## 16. Principles for Long-Term Maintenance
 
-**Đặt hợp đồng gần nơi sở hữu instrumentation.** Module order nên có test cho observation của order. Framework instrumentation nên dùng convention extension chính thức thay vì bản vá tên ở nhiều dashboard riêng lẻ.
+**Place contracts close to instrumentation ownership.** The `order` module should own tests for order observations. Framework instrumentation should use official convention extension points instead of patching names across scattered dashboards.
 
-**Đánh version cho ngữ nghĩa, không gắn version vào mọi tên.** Nếu một hoạt động vẫn có ý nghĩa cũ, giữ nguyên tên. Nếu thay đổi phạm vi đo hoặc đơn vị đến mức so sánh lịch sử sai, tạo tên mới có review và kế hoạch migration.
+**Version semantics, not every name.** If an operation retains the same meaning, keep the name. If measurement scope or units change enough to invalidate historical comparisons, introduce a new name with review and a migration plan.
 
-**Giữ tập low-cardinality tags có giới hạn.** Module, operation, outcome và environment phù hợp nếu số giá trị có giới hạn; orderId, userId, email, build ID ngẫu nhiên và requestId không nên dùng làm metric labels.
+**Keep low-cardinality tag sets bounded.** Module, operation, outcome, and environment fit when their value sets are bounded; orderId, userId, email, random build IDs, and requestId do not belong in metric labels.
 
-**Đừng xem naming contract là bảo đảm trace hoàn chỉnh.** Sampling, exporter, backend, context propagation và bảo mật telemetry là những lớp riêng. Kiểm chứng từng lớp khi nâng cấp.
+**Do not treat a naming contract as a complete trace guarantee.** Sampling, exporters, backends, context propagation, and telemetry security are separate layers. Verify each layer during upgrades.
 
-**Cập nhật tài liệu observability cùng thay đổi code.** Một dashboard có ý nghĩa vận hành nên được liên kết với tên Observation, nhãn, owner, span attributes và cách đo thời lượng. Khi đổi convention, thay đổi này cần được review như một thay đổi hợp đồng API.
+**Update observability docs alongside code changes.** An operationally meaningful dashboard should link to its Observation name, labels, owner, span attributes, and duration semantics. When changing a convention, review the change like an API contract change.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-Nguồn chính thức để kiểm tra behavior và API theo phiên bản:
+Official sources for checking version-specific behavior and APIs:
 
-- **Micrometer — Observation Components:** https://docs.micrometer.io/micrometer/reference/observation/components.html — convention/default/global, handler, filter, predicate và lifecycle.
-- **Micrometer — Observation Introduction:** https://docs.micrometer.io/micrometer/reference/observation/introduction.html — technical name, KeyValues và các cách tạo Observation.
+- **Micrometer — Observation Components:** https://docs.micrometer.io/micrometer/reference/observation/components.html — custom/default/global conventions, handlers, filters, predicates, and lifecycle.
+- **Micrometer — Observation Introduction:** https://docs.micrometer.io/micrometer/reference/observation/introduction.html — technical names, KeyValues, and ways to create Observations.
 - **Micrometer — ObservationConvention API:** https://javadoc.io/doc/io.micrometer/micrometer-observation/latest/io/micrometer/observation/ObservationConvention.html — `getName`, `getContextualName`, `supportsContext`.
-- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — ModulithObservationConvention, Module Entry Span, metric event publication.
-- **Spring Modulith — ModulithObservationConvention API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html — extension point cho module observations.
-- **Spring Boot — Observability:** https://docs.spring.io/spring-boot/reference/actuator/observability.html — ObservationRegistry, bean registration, common KeyValues và context propagation.
+- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — ModulithObservationConvention, Module Entry Spans, event publication metrics.
+- **Spring Modulith — ModulithObservationConvention API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html — extension point for module observations.
+- **Spring Boot — Observability:** https://docs.spring.io/spring-boot/reference/actuator/observability.html — ObservationRegistry, bean registration, common KeyValues, and context propagation.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Giữ tên observation ổn định khi nâng cấp** là duy trì một hợp đồng giữa instrumentation và các hệ thống quan sát đang đọc dữ liệu đó. **ObservationConvention** cho phép kiểm soát technical name, contextual name và KeyValues; khi theo dõi tương tác module của Spring Modulith, hãy sử dụng **ModulithObservationConvention** nếu cần điều chỉnh naming contract tại đúng điểm mở rộng.
+**Keeping observation names stable across upgrades** means preserving a contract between instrumentation and the monitoring systems reading that data. **ObservationConvention** lets you control technical names, contextual names, and KeyValues; when tracking Spring Modulith module interactions, use **ModulithObservationConvention** to adjust the naming contract at the proper extension point.
 
-Muốn nâng cấp an toàn, hãy **ghi baseline**, **cố định hợp đồng bằng test**, **xác minh ở runtime**, **chuyển tiếp dashboard/alert có kế hoạch** và **phân biệt đổi tên với lỗi telemetry**. Kết hợp module graph, Actuator, event metrics, tracing, logs và context propagation sẽ giúp dữ liệu theo dõi có thể so sánh giữa các bản phát hành, ngay cả khi code và phiên bản framework tiếp tục thay đổi.
+To upgrade safely, **record a baseline**, **lock contracts with tests**, **verify at runtime**, **migrate dashboards/alerts deliberately**, and **distinguish renaming from telemetry failures**. Combining the module graph, Actuator, event metrics, tracing, logs, and context propagation keeps tracking data comparable across releases even as code and framework versions continue evolving.

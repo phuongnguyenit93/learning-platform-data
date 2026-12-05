@@ -1,12 +1,12 @@
-# Theo link đến collection
+# Following Links to Collections
 
-Một client REST có hypermedia không cần tự ghép URL để truy cập collection. Client bắt đầu từ một URI đã biết, đọc link relation trong representation rồi theo link có ý nghĩa phù hợp. Khi API root công bố relation đến collection đơn hàng, client có thể tìm collection bằng relation đó, đọc các item được nhúng và tiếp tục điều hướng theo self link hoặc link phân trang.
+A hypermedia-driven REST client does not need to build URLs manually to access a collection. The client starts from a known URI, reads link relations in the representation, and follows the link with the appropriate meaning. When the API root publishes a relation to the orders collection, the client can locate the collection via that relation, read the embedded items, and continue navigating via self links or pagination links.
 
-Spring HATEOAS hỗ trợ cả phía server lẫn client cho quy trình này. Server dùng **RepresentationModel**, **CollectionModel** và **EntityModel** để công bố link cùng dữ liệu; client có thể dùng **Traverson** để theo relation trong HAL response. Cách tiếp cận này giảm phụ thuộc vào cấu trúc URL và giúp server thay đổi route mà không buộc mọi client phải sửa mã.
+Spring HATEOAS supports both the server and client sides for this workflow. The server uses **RepresentationModel**, **CollectionModel**, and **EntityModel** to publish links alongside data; the client can use **Traverson** to follow relations in HAL responses. This approach reduces coupling to URL structures and lets the server change routes without forcing every client to change its code.
 
-## Collection được khám phá qua API root
+## Discovering Collections Through the API Root
 
-API thường cung cấp một entry point, chẳng hạn /api. Representation root không cần chứa toàn bộ dữ liệu; nó chỉ cần công bố các link dẫn đến khả năng hoặc resource chính:
+An API usually provides an entry point, such as /api. The root representation does not need to contain all the data; it only needs to publish links leading to primary capabilities or resources:
 
 ~~~json
 {
@@ -21,13 +21,13 @@ API thường cung cấp một entry point, chẳng hạn /api. Representation r
 }
 ~~~
 
-Trong ví dụ, **orders** là relation mà API định nghĩa cho link đến collection đơn hàng. Client chỉ cần biết relation này và URI entry point. Nếu server đổi đường dẫn collection sang /commerce/order-list, client vẫn có thể hoạt động nếu root tiếp tục công bố relation **orders** với target mới.
+In this example, **orders** is the relation defined by the API for the link to the orders collection. The client only needs to know this relation and the entry point URI. If the server moves the collection path to /commerce/order-list, the client can keep working as long as the root continues publishing the **orders** relation with the new target.
 
-Relation **orders** trong API root không phải một URL và cũng không nhất thiết là relation chuẩn IANA. Đây là relation mở rộng của API, có ý nghĩa “đi đến collection đơn hàng”. Nếu một item cần liên kết ngược đến collection chứa nó, relation IANA **collection** có semantics riêng và có thể dùng trong representation của item.
+The **orders** relation in the API root is not a URL and is not necessarily a standard IANA relation. It is an API extension relation meaning “go to the orders collection”. If an item needs to link back to the collection containing it, the IANA **collection** relation has its own semantics and can be used in the item's representation.
 
-## Công bố link collection trong Spring HATEOAS
+## Publishing Collection Links in Spring HATEOAS
 
-Có thể tạo root representation bằng một kiểu kế thừa **RepresentationModel**:
+You can create a root representation using a type extending **RepresentationModel**:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -36,7 +36,7 @@ class ApiRoot extends RepresentationModel<ApiRoot> {
 }
 ~~~
 
-Controller root thêm link đến collection:
+The root controller adds the link to the collection:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -61,13 +61,13 @@ class ApiRootController {
 }
 ~~~
 
-**linkTo(methodOn(...))** tạo URI dựa trên mapping của controller. **withRel("orders")** gắn relation để client nhận diện collection. **methodOn(...)** chỉ mô tả lời gọi để xây dựng link, không gọi endpoint collection ngay tại thời điểm tạo representation.
+**linkTo(methodOn(...))** builds the URI based on the controller's mapping. **withRel("orders")** attaches the relation so clients can identify the collection. **methodOn(...)** only records the call to construct the link; it does not invoke the collection endpoint when creating the representation.
 
-Đối với API công khai, relation mở rộng nên có semantics được tài liệu hóa và cần giữ ổn định. Có thể dùng URI relation tuyệt đối nếu cần định danh toàn cục, sau đó cấu hình CURIE để trình bày ngắn trong HAL.
+For public APIs, extension relations should have documented semantics and remain stable. You can use absolute relation URIs when global identification is required, then configure CURIEs for compact representation in HAL.
 
-## CollectionModel và embedded items
+## CollectionModel and Embedded Items
 
-**CollectionModel<T>** biểu diễn một collection resource. Mỗi phần tử có thể là **EntityModel<T>** để mang dữ liệu cùng các link riêng. Ví dụ DTO và relation:
+**CollectionModel<T>** represents a collection resource. Each element can be an **EntityModel<T>** to carry data along with its own links. Example DTO and relation annotation:
 
 ~~~java
 import java.math.BigDecimal;
@@ -83,9 +83,9 @@ public record OrderDto(
 }
 ~~~
 
-**@Relation** giúp đặt tên relation của item và collection khi serialize embedded resources. Với cấu hình trên, HAL có thể dùng khóa **_embedded.orders**. Tên này là embedded relation, khác với link relation **orders** ở **_links** của API root dù hai tên có thể giống nhau.
+**@Relation** sets the item and collection relation names when serializing embedded resources. With this configuration, HAL can use the **_embedded.orders** key. This name is an embedded relation, distinct from the **orders** link relation in **_links** of the API root even though the two names can be the same.
 
-Controller trả collection với self link và self link cho từng item:
+The controller returns a collection with a self link and a self link for each item:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -146,13 +146,13 @@ class OrderController {
 }
 ~~~
 
-Các kiểu **Order**, **OrderService** và phương thức truy vấn thuộc ứng dụng. Ví dụ tập trung vào cách tạo representation: collection có self link; mỗi embedded item có self link; item riêng lẻ có thêm relation IANA **collection** trỏ về collection liên quan.
+The **Order**, **OrderService** types and query methods belong to the application. The example focuses on how representations are constructed: the collection has a self link; each embedded item has a self link; the individual item additionally has the IANA **collection** relation pointing back to the related collection.
 
-Khi collection lớn, nên dùng phân trang thay vì tải toàn bộ item. Khi đó, có thể trả **PagedModel** với metadata và các link **first**, **prev**, **next**, **last**. Client vẫn bắt đầu từ relation collection và theo các link phân trang được công bố.
+When collections are large, pagination should be used instead of loading all items at once. In that case, you can return a **PagedModel** with metadata and **first**, **prev**, **next**, and **last** links. The client still starts from the collection relation and follows the published pagination links.
 
-## HAL biểu diễn collection như thế nào?
+## How Does HAL Represent a Collection?
 
-Response collection có thể có hình dạng:
+A collection response can have the following shape:
 
 ~~~json
 {
@@ -188,18 +188,18 @@ Response collection có thể có hình dạng:
 }
 ~~~
 
-Hai vùng có vai trò khác nhau:
+The two sections have distinct roles:
 
-- **_embedded.orders** chứa representation của các item thuộc collection.
-- **_links.self** trỏ đến collection hiện tại.
-- Embedded relation **orders** đặt tên nhóm item.
-- Mỗi item có **_links.self** để client truy cập representation riêng.
+- **_embedded.orders** contains representations of the items belonging to the collection.
+- **_links.self** points to the current collection.
+- The **orders** embedded relation names the group of items.
+- Each item has **_links.self** so the client can access its individual representation.
 
-Không nên nhầm **_embedded.orders** với **_links.orders**. Một link trong **_links** là URI để điều hướng; một phần tử trong **_embedded** là representation đã được nhúng ngay trong response.
+Do not confuse **_embedded.orders** with **_links.orders**. A link in **_links** is a URI for navigation; an element in **_embedded** is a representation already embedded directly inside the response.
 
-## Theo link đến collection bằng Traverson
+## Following Links to Collections with Traverson
 
-**Traverson** là client đồng bộ của Spring HATEOAS, cho phép theo một chuỗi link relation từ URI gốc. Client khai báo URI entry point và media type hypermedia mà nó hiểu:
+**Traverson** is Spring HATEOAS's synchronous client, allowing traversal across a chain of link relations starting from a root URI. The client declares the entry point URI and the hypermedia media type it understands:
 
 ~~~java
 import java.net.URI;
@@ -222,21 +222,21 @@ CollectionModel<EntityModel<OrderDto>> orders = traverson
         .toObject(orderType);
 ~~~
 
-Quá trình diễn ra như sau:
+The flow works as follows:
 
-1. **Traverson** gửi GET đến URI root đã biết.
-2. Client yêu cầu representation HAL bằng media type tương ứng.
-3. **follow("orders")** tìm link có relation **orders** trong root representation.
-4. **Traverson** gửi request đến **href** của link đó.
-5. **toObject(...)** chuyển response collection thành **CollectionModel<EntityModel<OrderDto>>**.
+1. **Traverson** sends a GET request to the known root URI.
+2. The client requests a HAL representation using the corresponding media type.
+3. **follow("orders")** finds the link with the **orders** relation in the root representation.
+4. **Traverson** sends a request to the **href** of that link.
+5. **toObject(...)** converts the collection response into **CollectionModel<EntityModel<OrderDto>>**.
 
-Client không cần biết /api/orders được tạo từ controller nào hoặc route cụ thể ra sao. Nếu server thay đổi target của relation, client vẫn theo link mới từ root response.
+The client does not need to know which controller produced /api/orders or what the exact route looks like. If the server changes the target of the relation, the client still follows the new link from the root response.
 
-**ParameterizedTypeReference** giữ thông tin generic khi deserialize collection chứa **EntityModel<OrderDto>**. Nếu chỉ dùng **CollectionModel.class**, client có thể mất kiểu cụ thể của item và phải xử lý các map không thuận tiện.
+**ParameterizedTypeReference** preserves generic type information when deserializing a collection containing **EntityModel<OrderDto>**. If you only use **CollectionModel.class**, the client may lose the specific item type and end up handling untyped maps awkwardly.
 
-## Đọc item và theo self link
+## Reading Items and Following Self Links
 
-Sau khi lấy collection, client có thể duyệt các item được nhúng:
+After fetching the collection, the client can iterate through the embedded items:
 
 ~~~java
 import java.net.URI;
@@ -253,15 +253,15 @@ for (EntityModel<OrderDto> item : orders) {
 }
 ~~~
 
-**getContent()** lấy dữ liệu item; **getRequiredLink(IanaLinkRelations.SELF)** lấy self link. Nếu relation là bắt buộc theo hợp đồng, **getRequiredLink** giúp phát hiện response không đúng hợp đồng ngay khi client xử lý. Nếu link có thể không xuất hiện, dùng **getLink(...)** hoặc kiểm tra **hasLink(...)** trước khi sử dụng.
+**getContent()** retrieves the item's data; **getRequiredLink(IanaLinkRelations.SELF)** retrieves its self link. If the relation is required by contract, **getRequiredLink** detects non-conforming responses as soon as the client processes them. If a link might be absent, use **getLink(...)** or check **hasLink(...)** before using it.
 
-Client có thể gửi request GET đến URI lấy từ self link bằng HTTP client của ứng dụng khi cần tải representation chi tiết. Không nên tạo URI từ ID theo quy ước như /api/orders/{id} nếu server đã cung cấp link.
+The client can send a GET request to the URI obtained from the self link using the application's HTTP client when it needs to load the detailed representation. Do not build URIs from IDs by convention such as /api/orders/{id} when the server already provides the link.
 
-Nếu client cần đi ngược từ một item đến collection, response item có thể công bố relation IANA **collection**. Nếu cần đi từ collection đến các item dưới dạng link riêng, API có thể công bố các link relation **item**; tuy nhiên, với HAL collection đã có **_embedded** và self link trên mỗi item, không nhất thiết phải lặp lại tất cả URI trong **_links.item**.
+If the client needs to navigate back from an item to the collection, the item response can publish the IANA **collection** relation. If it needs to navigate from the collection to items as standalone links, the API can publish **item** link relations; however, for a HAL collection that already has **_embedded** and a self link on each item, it is not necessary to duplicate all URIs inside **_links.item**.
 
-## Theo link phân trang
+## Following Pagination Links
 
-Với collection lớn, server có thể trả **PagedModel<EntityModel<OrderDto>>**. HAL response có thêm page metadata và link điều hướng:
+For large collections, the server can return **PagedModel<EntityModel<OrderDto>>**. The HAL response includes additional page metadata and navigation links:
 
 ~~~json
 {
@@ -289,7 +289,7 @@ Với collection lớn, server có thể trả **PagedModel<EntityModel<OrderDto
 }
 ~~~
 
-Client có thể yêu cầu page model từ cùng relation:
+The client can request a page model from the same relation:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -309,27 +309,27 @@ if (firstPage.hasLink(IanaLinkRelations.NEXT)) {
 }
 ~~~
 
-**follow("orders", "next")** có nghĩa là bắt đầu tại root, theo relation **orders**, sau đó theo relation **next** trên representation collection vừa nhận. Client không tự tăng **page** hoặc nối query string. Nếu không có **next**, client đã ở trang cuối hoặc collection chỉ có một trang.
+**follow("orders", "next")** means starting at the root, following the **orders** relation, and then following the **next** relation on the newly received collection representation. The client does not increment **page** manually or append query strings. If there is no **next**, the client is already on the last page or the collection has only one page.
 
-**PagedModel** cung cấp metadata cho giao diện, còn link mới là hướng dẫn điều hướng. Hãy ưu tiên theo **next**/**prev** thay vì tính URL từ **page.number + 1**, vì server có thể thay đổi cách phân trang hoặc thêm token vào URI.
+**PagedModel** provides metadata for the UI, while links serve as navigation instructions. Prefer following **next**/**prev** rather than computing URLs from **page.number + 1**, because the server may change how pagination works or add tokens to the URI.
 
-## Relation của link và relation của embedded resource
+## Link Relations vs. Embedded Resource Relations
 
-Khi theo link đến collection, cần phân biệt ba khái niệm:
+When following links to collections, distinguish three concepts:
 
-| Thành phần | Vị trí | Mục đích |
+| Component | Location | Purpose |
 | --- | --- | --- |
-| Relation **orders** | **_links** của API root | Chỉ ra collection đơn hàng mà client có thể mở. |
-| Relation **self** | **_links** của collection hoặc item | Trỏ đến chính resource đang biểu diễn. |
-| Embedded relation **orders** | **_embedded** của collection | Đặt tên nhóm item được nhúng. |
+| Relation **orders** | **_links** of the API root | Indicates the orders collection the client can open. |
+| Relation **self** | **_links** of the collection or item | Points to the resource currently being represented. |
+| Embedded relation **orders** | **_embedded** of the collection | Names the group of embedded items. |
 
-Tên relation ở root có thể là một extension relation như **orders**. Relation **collection** theo IANA thường được dùng từ một resource đến collection liên quan; relation **item** đi từ collection đến một member. Không dùng **next** để thay **item**: **next** trỏ đến trang kế tiếp, còn **item** trỏ đến một thành viên.
+A relation name at the root can be an extension relation like **orders**. The IANA **collection** relation is typically used from a resource to a related collection; the **item** relation goes from a collection to a member. Do not use **next** in place of **item**: **next** points to the next page, whereas **item** points to a member.
 
-Trong Spring HATEOAS, **@Relation(itemRelation = "order", collectionRelation = "orders")** hoặc một **LinkRelationProvider** phù hợp giúp ổn định tên embedded relation. **IanaLinkRelations.SELF**, **COLLECTION**, **ITEM** và **NEXT** biểu diễn các relation IANA chuẩn trong **_links**.
+In Spring HATEOAS, **@Relation(itemRelation = "order", collectionRelation = "orders")** or an appropriate **LinkRelationProvider** helps keep embedded relation names stable. **IanaLinkRelations.SELF**, **COLLECTION**, **ITEM**, and **NEXT** represent standard IANA relations in **_links**.
 
-## Khi collection không có item
+## When a Collection Has No Items
 
-Một collection rỗng vẫn là resource hợp lệ. Response có thể chỉ có self link:
+An empty collection is still a valid resource. The response may contain only a self link:
 
 ~~~json
 {
@@ -341,13 +341,13 @@ Một collection rỗng vẫn là resource hợp lệ. Response có thể chỉ 
 }
 ~~~
 
-Tùy serializer và cấu hình, **_embedded.orders** có thể vắng mặt hoặc là mảng rỗng. Client không nên truy cập phần tử đầu tiên mà không kiểm tra collection có item. Hãy xem **CollectionModel** như một tập có thể rỗng và xử lý **getContent()** an toàn.
+Depending on the serializer and configuration, **_embedded.orders** may be absent or an empty array. The client should not access the first element without checking whether the collection has items. Treat **CollectionModel** as a potentially empty set and handle **getContent()** safely.
 
-Nếu client cần biết vì sao collection rỗng hoặc có thể tạo item mới hay không, server có thể công bố thêm metadata hoặc affordance thích hợp. Không suy ra rằng collection rỗng đồng nghĩa client có quyền tạo resource.
+If the client needs to know why the collection is empty or whether new items can be created, the server can publish appropriate metadata or affordances. Do not infer that an empty collection means the client has permission to create a resource.
 
-## Content negotiation và HTTP request
+## Content Negotiation and HTTP Requests
 
-Client cần yêu cầu đúng media type hypermedia:
+The client must request the right hypermedia media type:
 
 ~~~http
 GET /api HTTP/1.1
@@ -355,7 +355,7 @@ Host: shop.example
 Accept: application/hal+json
 ~~~
 
-Response thành công phải công bố media type tương thích:
+A successful response must advertise a compatible media type:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -370,11 +370,11 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Nếu client yêu cầu **application/json** nhưng server chỉ hỗ trợ HAL, content negotiation có thể thất bại với **406 Not Acceptable**. Client cũng cần xử lý **401**, **403**, **404** hoặc lỗi mạng khi theo link. Link là hướng dẫn điều hướng tại thời điểm response được tạo; nó không bảo đảm resource vẫn tồn tại hoặc caller vẫn có quyền ở request tiếp theo.
+If the client requests **application/json** while the server only supports HAL, content negotiation may fail with **406 Not Acceptable**. The client also needs to handle **401**, **403**, **404**, or network errors when following links. A link is a navigation guide at the time the response is created; it does not guarantee the resource still exists or the caller still has permission on the next request.
 
-## Kiểm thử collection traversal bằng MockMvc
+## Testing Collection Traversal with MockMvc
 
-Kiểm thử server nên xác nhận API root công bố relation collection và collection trả embedded item cùng self link:
+Server tests should verify that the API root publishes the collection relation and the collection returns embedded items with self links:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -416,33 +416,33 @@ class OrderCollectionTraversalTest {
 }
 ~~~
 
-Fixture cần có ít nhất một order cho test embedded item. Nếu collection relation trong ứng dụng không phải **orders**, cập nhật JSONPath theo relation thực tế. Nên có thêm test collection rỗng và test pagination để xác nhận **next** chỉ xuất hiện khi còn trang tiếp theo.
+Fixtures need at least one order for the embedded item test. If the collection relation in your application is not **orders**, update the JSONPath to match the actual relation. Add empty-collection tests and pagination tests to confirm **next** appears only when another page exists.
 
-Kiểm thử client traversal nên xác nhận client bắt đầu từ root URI, theo relation **orders** và deserialize được **CollectionModel**. Với **Traverson**, có thể thay URI root trong test bằng server test đang chạy hoặc cấu hình **RestOperations** giả lập để xác minh chuỗi request mà không khóa client vào một URL collection cố định.
+Client traversal tests should confirm that the client starts from the root URI, follows the **orders** relation, and deserializes **CollectionModel**. With **Traverson**, you can replace the root URI in tests with a running test server or configure a mock **RestOperations** to verify the request chain without locking the client to a fixed collection URL.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Solution |
 | --- | --- | --- |
-| Client tự ghép /api/orders | Client phụ thuộc route nội bộ và dễ hỏng khi đổi URL. | Bắt đầu từ root và theo relation **orders**. |
-| Nhầm **_embedded.orders** với **_links.orders** | Client tìm link trong vùng chứa embedded data hoặc ngược lại. | Phân biệt link điều hướng với resource được nhúng. |
-| Không gửi **Accept: application/hal+json** | Server có thể trả representation khác hoặc từ chối request. | Dùng media type hypermedia đã thỏa thuận. |
-| Dùng **CollectionModel.class** khi deserialize generic | Mất kiểu item và phải xử lý map không an toàn kiểu. | Dùng **ParameterizedTypeReference**. |
-| Giả định collection luôn có item | Client lỗi khi response rỗng. | Kiểm tra content trước khi duyệt hoặc truy cập phần tử. |
-| Tự tính URL trang kế tiếp | Mất filter, sort hoặc token điều hướng. | Theo relation **next** do server công bố. |
-| Coi link là bảo đảm quyền truy cập | Request tiếp theo vẫn có thể bị từ chối. | Xử lý status và authorization ở mỗi request. |
+| Client builds /api/orders manually | Client depends on internal routes and breaks easily when URLs change. | Start from the root and follow the **orders** relation. |
+| Confusing **_embedded.orders** with **_links.orders** | Client looks for links inside embedded data or vice versa. | Distinguish navigation links from embedded resources. |
+| Not sending **Accept: application/hal+json** | Server may return another representation or reject the request. | Use the agreed hypermedia media type. |
+| Using **CollectionModel.class** for generic deserialization | Loses item types and requires type-unsafe map handling. | Use **ParameterizedTypeReference**. |
+| Assuming the collection always has items | Client fails on an empty response. | Check content before iterating or accessing elements. |
+| Computing the next page URL manually | Loses filters, sorting, or navigation tokens. | Follow the **next** relation published by the server. |
+| Treating a link as a guarantee of access permission | The next request can still be rejected. | Handle status codes and authorization on every request. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Cung cấp một API root URI ổn định để client bắt đầu traversal.
-- Công bố relation đến collection trong **_links**.
-- Dùng **CollectionModel** cho collection và **EntityModel** cho item có link.
-- Đặt tên embedded relation ổn định bằng **@Relation** hoặc **LinkRelationProvider**.
-- Dùng **Traverson** để theo relation thay vì hard-code URL collection.
-- Dùng self link của item để truy cập representation chi tiết.
-- Theo **next**/**prev** để phân trang; không tự ghép query string.
-- Yêu cầu và trả đúng media type hypermedia.
-- Xử lý collection rỗng, lỗi HTTP, quyền truy cập và link có thể thay đổi.
-- Kiểm thử cả API root, collection representation và hành vi traversal của client.
+- Provide a stable API root URI for clients to begin traversal.
+- Publish relations to collections in **_links**.
+- Use **CollectionModel** for collections and **EntityModel** for items with links.
+- Keep embedded relation names stable via **@Relation** or **LinkRelationProvider**.
+- Use **Traverson** to follow relations instead of hardcoding collection URLs.
+- Use item self links to access detailed representations.
+- Follow **next**/**prev** for pagination; do not manually assemble query strings.
+- Request and return the proper hypermedia media type.
+- Handle empty collections, HTTP errors, access permissions, and links that can change.
+- Test the API root, collection representations, and client traversal behavior.
 
-Theo link đến collection là bước cơ bản trong client traversal: client biết entry point, đọc relation, theo **href** và xử lý collection representation. Spring HATEOAS cung cấp **CollectionModel** và các link ở phía server, còn **Traverson** giúp client thực hiện chuỗi điều hướng theo relation. Khi client dựa vào link và semantics được công bố thay vì tự dựng URL, API có thể thay đổi route và cách phân trang mà ít ảnh hưởng đến consumer.
+Following links to collections is a foundational step in client traversal: the client knows the entry point, reads relations, follows **href**, and processes the collection representation. Spring HATEOAS provides **CollectionModel** and links on the server side, while **Traverson** helps clients execute relation-based navigation chains. When clients rely on published links and semantics rather than assembling URLs manually, the API can evolve routes and pagination with minimal impact on consumers.

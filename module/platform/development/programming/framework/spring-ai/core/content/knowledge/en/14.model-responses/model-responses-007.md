@@ -1,69 +1,69 @@
-# Xử lý nội dung rỗng, từ chối trả lời và kết quả phi văn bản
+# Handling Empty Content, Refusals, and Non-Text Results
 
-Khi gọi mô hình qua Spring AI, ứng dụng thường bắt đầu bằng cách lấy chuỗi từ `ChatResponse` hoặc `ChatClient`. Tuy nhiên, không phải mọi phản hồi hợp lệ đều chứa văn bản có thể hiển thị cho người dùng. Model có thể trả về nội dung rỗng, từ chối yêu cầu, yêu cầu gọi tool, reasoning, media hoặc một khối dữ liệu mà Spring AI chưa chuẩn hóa.
+When calling a model via Spring AI, an application often starts by extracting a string from `ChatResponse` or `ChatClient`. However, not every valid response contains text suitable for display to the user. The model may return empty content, refuse the request, request a tool call, return reasoning, return media, or emit a data block that Spring AI has not yet standardized.
 
-Với Spring AI 2.1, nội dung message được biểu diễn bằng danh sách có thứ tự các `MessagePart`. `AssistantMessage.getText()` chỉ là cách xem phần văn bản trong danh sách đó. Vì vậy, kiểm tra chuỗi rỗng không đủ để kết luận lần gọi thất bại. Ứng dụng cần xem cả `Generation`, finish reason, message parts và metadata trước khi quyết định hiển thị, thực thi tool, chuyển đổi dữ liệu hay báo lỗi.
+With Spring AI 2.1, message content is represented as an ordered list of `MessagePart` objects. `AssistantMessage.getText()` is merely a view over the text parts in that list. Therefore, checking for an empty string is insufficient to conclude a call failed. The application must examine `Generation`, finish reason, message parts, and metadata before deciding whether to display content, execute tools, convert data, or report an error.
 
-## 1. Vì sao response có thể không chứa văn bản?
+## 1. Why Might a Response Contain No Text?
 
-Một response không có văn bản có thể đến từ nhiều tình huống khác nhau:
+A response without text can arise from several different situations:
 
-| Tình huống | Dấu hiệu có thể gặp | Cách hiểu |
+| Situation | Possible Signals | Interpretation |
 | --- | --- | --- |
-| Model yêu cầu gọi tool | Không có text nhưng có `ToolCallPart` | Đây là bước trung gian của luồng tool calling |
-| Model trả media | Có `MediaPart`, không có text | Kết quả là ảnh, audio, video hoặc tài liệu |
-| Model trả reasoning riêng | Có `ReasoningPart`, text answer chưa xuất hiện | Đây có thể là một phần của quá trình sinh hoặc response theo chế độ reasoning |
-| Safety filter chặn | Nội dung rỗng hoặc bị cắt, finish category là `FILTERED` | Provider hoặc model từ chối hay chặn nội dung |
-| Output bị giới hạn | Nội dung có thể bị cắt, category là `TRUNCATED` | Model chạm giới hạn token hoặc độ dài |
-| Provider không trả nội dung | Không có text hoặc part hữu ích | Cần kiểm tra metadata, trạng thái response và cấu hình |
-| Integration có phần chưa chuẩn hóa | Có `UnknownPart` | Provider trả một loại block đặc thù |
+| Model requests a tool call | No text, but `ToolCallPart` is present | This is an intermediate step in a tool-calling flow |
+| Model returns media | `MediaPart` is present, no text | The result is an image, audio, video, or document |
+| Model returns separate reasoning | `ReasoningPart` is present, text answer has not appeared yet | May be part of the generation process or a reasoning-mode response |
+| Safety filter blocks output | Content is empty or cut off, finish category is `FILTERED` | Provider or model refused or blocked the content |
+| Output hit a limit | Content may be truncated, category is `TRUNCATED` | Model reached token or length limits |
+| Provider returned no content | No text or useful parts | Check metadata, response status, and configuration |
+| Integration returned an unstandardized block | `UnknownPart` is present | Provider returned a proprietary block type |
 
-Các trường hợp này cần cách xử lý khác nhau. Nếu mọi response rỗng đều bị xem là lỗi chung, ứng dụng có thể bỏ qua tool call hợp lệ, mất file media hoặc không phân biệt được một lần từ chối với một lần gọi provider thất bại.
+These cases require different handling. If every empty response is treated as a generic failure, the application could miss valid tool calls, lose media files, or fail to distinguish a refusal from a failed provider call.
 
-## 2. Hiểu đúng getText() trong Spring AI 2.1
+## 2. Understanding getText() Properly in Spring AI 2.1
 
-Từ Spring AI 2.1, `AssistantMessage`, `UserMessage` và `ToolResponseMessage` lưu nội dung dưới dạng danh sách có thứ tự các `MessagePart`. Những part thường gặp gồm:
+Starting in Spring AI 2.1, `AssistantMessage`, `UserMessage`, and `ToolResponseMessage` store content as an ordered list of `MessagePart` objects. Common parts include:
 
-| Kiểu part | Nội dung |
+| Part Type | Content |
 | --- | --- |
-| `TextPart` | Một đoạn văn bản |
-| `ReasoningPart` | Reasoning hoặc summary do provider trả về; có thể kèm cờ redacted và payload riêng |
-| `ToolCallPart` | Yêu cầu gọi tool của assistant |
-| `ToolResultPart` | Kết quả tool, có thể gồm nhiều loại content part |
-| `MediaPart` | Media như ảnh, audio, video hoặc tài liệu |
-| `UnknownPart` | Block riêng của provider được giữ dưới dạng dữ liệu thô |
+| `TextPart` | A text segment |
+| `ReasoningPart` | Reasoning or summary returned by the provider; may carry a redacted flag and proprietary payload |
+| `ToolCallPart` | Assistant's request to invoke a tool |
+| `ToolResultPart` | Tool result, which may contain multiple content part types |
+| `MediaPart` | Media such as images, audio, video, or documents |
+| `UnknownPart` | Provider-specific block preserved as raw data |
 
-Các accessor quen thuộc là những cách xem các part tương ứng:
+Familiar accessors are views over the corresponding parts:
 
-- `getText()` ghép các `TextPart` theo thứ tự.
-- `getMedia()` lấy các `MediaPart`.
-- `getToolCalls()` lấy các tool call hoàn chỉnh.
-- `getReasoning()` lấy các `ReasoningPart`.
-- `getParts()` trả danh sách part theo thứ tự gốc.
+- `getText()` joins `TextPart` instances in order.
+- `getMedia()` retrieves `MediaPart` instances.
+- `getToolCalls()` retrieves complete tool calls.
+- `getReasoning()` retrieves `ReasoningPart` instances.
+- `getParts()` returns the part list in its original order.
 
-Một message có part nhưng không có `TextPart` sẽ có `getText()` là chuỗi rỗng. `getText()` chỉ là `null` khi message không có part nào. Do đó, các trường hợp sau đều có thể cho kết quả text rỗng nhưng ý nghĩa rất khác nhau:
+A message with parts but no `TextPart` returns an empty string from `getText()`. `getText()` is `null` only when the message has no parts at all. Consequently, the following cases can all produce empty text while carrying very different meanings:
 
-1. Assistant message chỉ chứa tool call.
-2. Assistant message chỉ chứa media.
-3. Assistant message chỉ chứa reasoning hoặc unknown part.
-4. Message không có part.
+1. An assistant message containing only tool calls.
+2. An assistant message containing only media.
+3. An assistant message containing only reasoning or unknown parts.
+4. A message with no parts.
 
-Đừng dùng riêng `text == null` hoặc `text.isBlank()` để kết luận model không trả kết quả.
+Do not rely solely on `text == null` or `text.isBlank()` to conclude the model returned no result.
 
-## 3. Kiểm tra toàn bộ ChatResponse trước khi sử dụng
+## 3. Inspecting the Entire ChatResponse Before Using It
 
-`ChatResponse` chứa danh sách `Generation`. Mỗi generation đại diện cho một phương án đầu ra và có metadata riêng. Ứng dụng nên kiểm tra response, từng generation và output message trước khi lấy text.
+`ChatResponse` contains a list of `Generation` objects. Each generation represents an output candidate and carries its own metadata. The application should inspect the response, each generation, and the output message before extracting text.
 
-Ví dụ đọc response theo hướng phòng thủ:
+Defensive response-reading example:
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-    .user("Hãy kiểm tra đơn hàng ORD-2048.")
+    .user("Please check order ORD-2048.")
     .call()
     .chatResponse();
 
 if (response == null || response.getResults().isEmpty()) {
-    throw new IllegalStateException("Model không trả về generation.");
+    throw new IllegalStateException("Model returned no generations.");
 }
 
 for (Generation generation : response.getResults()) {
@@ -73,11 +73,11 @@ for (Generation generation : response.getResults()) {
     if (metadata != null) {
         FinishReasonCategory category = metadata.getFinishReasonCategory();
         String rawReason = metadata.getFinishReason();
-        // Ghi nhận category và rawReason vào telemetry đã loại bỏ dữ liệu nhạy cảm.
+        // Record category and rawReason in sanitized telemetry.
     }
 
     if (output == null) {
-        // Ghi nhận generation không có assistant output.
+        // Record generation with no assistant output.
         continue;
     }
 
@@ -86,26 +86,26 @@ for (Generation generation : response.getResults()) {
     List<Media> media = output.getMedia();
     List<ReasoningPart> reasoning = output.getReasoning();
 
-    // Phân loại output trước khi quyết định xử lý.
+    // Classify the output before deciding how to handle it.
 }
 ~~~
 
-Đây là khung minh họa; phần xử lý thực tế nên được tách thành các nhánh rõ ràng cho refusal, tool call, media và văn bản. Nếu ứng dụng chỉ cần một generation, có thể dùng `getResult()` sau khi đã xác minh danh sách kết quả không rỗng. Nếu provider trả nhiều candidate, hãy xác định chính sách chọn candidate thay vì mặc định bỏ qua các generation còn lại.
+This is an illustrative skeleton; production logic should split into explicit branches for refusal, tool call, media, and text. If the application only needs one generation, you can call `getResult()` after verifying the result list is non-empty. If the provider returns multiple candidates, define a candidate-selection policy rather than silently ignoring remaining generations.
 
-## 4. Dùng FinishReasonCategory để hiểu vì sao model dừng
+## 4. Using FinishReasonCategory to Understand Why the Model Stopped
 
-Spring AI 2.1 chuẩn hóa finish reason thành `FinishReasonCategory`, đồng thời giữ raw finish reason theo tên provider:
+Spring AI 2.1 normalizes finish reasons into `FinishReasonCategory` while preserving the provider-specific raw finish reason:
 
-| Category | Ý nghĩa | Hướng xử lý |
+| Category | Meaning | Handling Direction |
 | --- | --- | --- |
-| `COMPLETED` | Model đã hoàn tất câu trả lời | Kiểm tra các part và sử dụng kết quả |
-| `TRUNCATED` | Kết quả bị cắt bởi giới hạn độ dài hoặc token | Xem xét tăng giới hạn hoặc yêu cầu tiếp tục có kiểm soát |
-| `TOOL_CALL` | Model yêu cầu gọi tool | Xác thực và xử lý tool call |
-| `FILTERED` | Safety filter chặn hoặc model từ chối | Xử lý như một refusal/filter event |
-| `OTHER` | Lý do provider riêng hoặc Spring AI chưa phân loại | Kiểm tra raw finish reason và metadata |
-| `UNSPECIFIED` | Provider không cung cấp lý do | Dựa thêm vào part và trạng thái response |
+| `COMPLETED` | Model finished its answer | Inspect parts and use the result |
+| `TRUNCATED` | Output cut off by length or token limit | Consider raising the limit or requesting controlled continuation |
+| `TOOL_CALL` | Model requests a tool call | Validate and process tool calls |
+| `FILTERED` | Safety filter blocked or model refused | Handle as a refusal/filter event |
+| `OTHER` | Provider-specific reason or unclassified by Spring AI | Check raw finish reason and metadata |
+| `UNSPECIFIED` | Provider did not supply a reason | Rely further on parts and response state |
 
-Đọc category và raw reason từ metadata của generation:
+Read category and raw reason from generation metadata:
 
 ~~~java
 ChatGenerationMetadata metadata = generation.getMetadata();
@@ -115,35 +115,35 @@ if (metadata != null) {
     String providerReason = metadata.getFinishReason();
 
     if (category == FinishReasonCategory.FILTERED) {
-        // Xử lý refusal hoặc safety filter.
+        // Handle refusal or safety filter.
     }
     else if (category == FinishReasonCategory.TRUNCATED) {
-        // Đánh dấu kết quả chưa hoàn chỉnh.
+        // Mark result as incomplete.
     }
     else if (category == FinishReasonCategory.TOOL_CALL) {
-        // Chuyển sang luồng xử lý công cụ.
+        // Route to tool processing flow.
     }
 }
 ~~~
 
-Tên raw finish reason có thể là `stop`, `end_turn`, `content_filter`, `refusal`, `SAFETY`, `length` hoặc một giá trị riêng của provider. Không nên viết logic chỉ dựa trên một chuỗi raw reason nếu ứng dụng hỗ trợ nhiều integration. Dùng category để phân loại chung, sau đó giữ raw reason để chẩn đoán.
+Raw finish reason names may be `stop`, `end_turn`, `content_filter`, `refusal`, `SAFETY`, `length`, or a provider-specific value. Avoid writing logic tied to a single raw reason string if the application supports multiple integrations. Use the category for general classification, and retain the raw reason for diagnostics.
 
-`ChatResponse.hasFinishReasonCategory(...)` cho phép kiểm tra xem response có generation nào kết thúc trong category được chỉ định. Khi response có nhiều generation, cần đọc metadata của từng generation nếu muốn quyết định candidate nào được sử dụng.
+`ChatResponse.hasFinishReasonCategory(...)` lets you check whether any generation in the response ended in the specified category. When a response has multiple generations, inspect each generation's metadata when deciding which candidate to use.
 
-## 5. Xử lý model từ chối trả lời
+## 5. Handling Model Refusals
 
-Refusal có thể được biểu diễn theo nhiều cách:
+A refusal can be represented in several ways:
 
-- Model trả một câu từ chối bằng văn bản.
-- Provider đánh dấu refusal bằng metadata riêng.
-- Safety filter chặn nội dung và trả response rỗng hoặc bị cắt.
-- Guardrail advisor của ứng dụng tạo một refusal trước hoặc sau lời gọi model.
+- The model returns a refusal statement as text.
+- The provider flags a refusal via separate metadata.
+- A safety filter blocks the content and returns an empty or truncated response.
+- An application guardrail advisor generates a refusal before or after the model call.
 
-Không nên chỉ tìm các cụm từ như “Tôi không thể hỗ trợ” trong text. Một refusal có thể không có text hoặc có một marker riêng. Ngược lại, câu trả lời có chứa từ “không thể” chưa chắc là refusal.
+Do not merely search for phrases such as "I cannot assist" in text. A refusal may contain no text or carry a dedicated marker. Conversely, an answer containing the word "cannot" is not necessarily a refusal.
 
-### 5.1. Nhận biết refusal qua finish category
+### 5.1. Detecting Refusals via Finish Category
 
-Với response có `FinishReasonCategory.FILTERED`, ứng dụng nên chuyển sang nhánh refusal/filter. Có thể ghi lại raw finish reason, provider/model, request id và mã tương quan để phục vụ quan sát.
+For responses with `FinishReasonCategory.FILTERED`, the application should route to a refusal/filter branch. You can log the raw finish reason, provider/model, request ID, and correlation ID for observability.
 
 ~~~java
 if (metadata != null
@@ -151,23 +151,23 @@ if (metadata != null
     String reason = metadata.getFinishReason();
     String refusalText = output.getText();
 
-    // Trả thông báo phù hợp với chính sách sản phẩm.
-    // Không parse refusal như dữ liệu nghiệp vụ được yêu cầu.
+    // Return a message aligned with product policy.
+    // Do not parse a refusal as requested business data.
 }
 ~~~
 
-OpenAI Chat Completions có thể đánh dấu refusal bằng trường riêng dù finish reason thô là `stop`; Spring AI phân loại generation đó thành `FILTERED`. Vị trí metadata phụ thuộc integration: `OpenAiChatModel` và `OpenAiResponsesChatModel` không nhất thiết lưu refusal ở cùng đối tượng. Hãy dùng accessor/category và tài liệu của đúng model API, không giả định mọi provider dùng cùng metadata key.
+OpenAI Chat Completions can indicate a refusal in a separate field even when the raw finish reason is `stop`; Spring AI classifies that generation as `FILTERED`. Metadata location depends on the integration: `OpenAiChatModel` and `OpenAiResponsesChatModel` do not necessarily store refusals in the exact same object. Use the accessors/categories and documentation for your exact model API, and do not assume all providers use the same metadata keys.
 
-### 5.2. Refusal từ Guardrail Advisor
+### 5.2. Refusals from Guardrail Advisors
 
-Guardrail có thể từ chối request trước khi kết quả được dùng như câu trả lời của model. Trong Spring AI 2.1, refusal do guardrail có thể được đánh dấu bằng `GuardrailRefusal`; `GuardrailRefusal.isRefusal(chatResponse)` giúp phân biệt response refusal với câu trả lời thông thường.
+A guardrail can reject a request before the result is used as the model's answer. In Spring AI 2.1, guardrail-triggered refusals can be marked with `GuardrailRefusal`; `GuardrailRefusal.isRefusal(chatResponse)` helps distinguish a refusal response from a normal answer.
 
-Khi dùng `ChatClient.entity(...)`, một refusal hoặc response bị filter không chuyển đổi được thành DTO sẽ tạo `ContentFilteredException`. Refusal của guardrail có thể xuất hiện dưới dạng `GuardrailRefusalException`, là lớp con của `ContentFilteredException`.
+When using `ChatClient.entity(...)`, a refusal or filtered response that cannot be converted into the DTO raises `ContentFilteredException`. A guardrail refusal may appear as `GuardrailRefusalException`, a subclass of `ContentFilteredException`.
 
 ~~~java
 try {
     SupportDecision decision = chatClient.prompt()
-        .user("Đánh giá yêu cầu hỗ trợ này.")
+        .user("Evaluate this support request.")
         .call()
         .entity(SupportDecision.class);
 }
@@ -175,24 +175,24 @@ catch (ContentFilteredException ex) {
     String finishReason = ex.getFinishReason();
     String returnedText = ex.getText();
 
-    // Chuyển sang trạng thái bị từ chối hoặc bị lọc.
-    // Không coi đây là lỗi deserialize thông thường.
+    // Transition to rejected or filtered state.
+    // Do not treat this as a normal deserialization error.
 }
 ~~~
 
-`entity(...)` ném `ContentFilteredException` khi generation thuộc category `FILTERED` và text rỗng hoặc không chuyển đổi được. Nếu response filtered vẫn chuyển đổi thành công, entity có thể được trả về như bình thường.
+`entity(...)` throws `ContentFilteredException` when the generation falls in category `FILTERED` and text is empty or unconvertible. If a filtered response still converts successfully, the entity may be returned normally.
 
-Nếu cần lấy cả response và entity mà không ném exception trong trường hợp filtered, có thể dùng `responseEntity(...)`; khi đó entity là `null` và ứng dụng kiểm tra finish reason từ response. Các phương thức `content()`, `chatResponse()` và streaming trả response theo dữ liệu provider đã gửi.
+If you need both the response and the entity without throwing an exception on filtered results, use `responseEntity(...)`; in that case the entity is `null` and the application inspects the finish reason from the response. `content()`, `chatResponse()`, and streaming return the response according to the data sent by the provider.
 
-### 5.3. Không retry refusal như lỗi mạng
+### 5.3. Do Not Retry Refusals Like Network Errors
 
-Refusal thường là quyết định nội dung hoặc chính sách, không phải lỗi tạm thời. Retry cùng prompt nhiều lần có thể tạo thêm chi phí và không giải quyết được nguyên nhân. Chỉ thử lại khi ứng dụng đã sửa đầu vào hợp lệ, chọn luồng xử lý khác hoặc có chính sách cho phép. Không tự động biến đổi prompt để né safety filter.
+Refusals are usually content or policy decisions, not transient failures. Retrying the exact same prompt repeatedly incurs extra cost without resolving the root cause. Retry only when the application has corrected valid inputs, selected an alternate flow, or policy allows it. Never automatically mutate prompts to evade safety filters.
 
-## 6. Nhận diện tool call khi text rỗng
+## 6. Recognizing Tool Calls When Text Is Empty
 
-Một response chỉ có `ToolCallPart` là bước hợp lệ trong quy trình tool calling. Model đang yêu cầu ứng dụng thực hiện một thao tác, chẳng hạn tra cứu đơn hàng hoặc lấy dữ liệu tồn kho.
+A response containing only `ToolCallPart` is a valid step in a tool-calling workflow. The model is asking the application to perform an action, such as looking up an order or fetching inventory data.
 
-Ví dụ kiểm tra tool call:
+Example of inspecting tool calls:
 
 ~~~java
 AssistantMessage output = generation.getOutput();
@@ -202,24 +202,24 @@ if (!output.getToolCalls().isEmpty()) {
         String toolName = toolCall.name();
         String arguments = toolCall.arguments();
 
-        // Kiểm tra tool có nằm trong allowlist.
-        // Parse và validate arguments.
-        // Kiểm tra quyền của người dùng trước khi thực thi.
+        // Verify the tool is on the allowlist.
+        // Parse and validate arguments.
+        // Check user permissions before execution.
     }
 }
 ~~~
 
-Tool call là yêu cầu do assistant tạo ra, chưa phải kết quả tool và chưa phải câu trả lời cuối cùng. Sau khi thực thi tool, ứng dụng cần gửi kết quả theo đúng vai trò tool result để model có thể tạo phản hồi tiếp theo.
+A tool call is a request created by the assistant—not a tool result and not the final answer. After executing the tool, the application must send the result back with the proper tool-result role so the model can generate the next response.
 
-Trong Spring AI 2.1, gọi trực tiếp `ChatModel` không tự thực thi tool loop; caller chịu trách nhiệm xử lý tool call và gửi lượt tiếp theo. `ChatClient` có thể sử dụng `ToolCallingAdvisor` để điều phối vòng gọi công cụ. Dù dùng cách nào, server phải kiểm tra danh tính, quyền, tên tool, arguments và side effect. Không thực thi một phần tool call đang được stream.
+In Spring AI 2.1, calling `ChatModel` directly does not automatically run the tool loop; the caller is responsible for handling tool calls and sending the next turn. `ChatClient` can use `ToolCallingAdvisor` to orchestrate the tool-calling loop. Either way, the server must validate identity, permissions, tool names, arguments, and side effects. Never execute a partial tool call while it is still streaming.
 
-## 7. Xử lý kết quả phi văn bản
+## 7. Handling Non-Text Results
 
-### 7.1. MediaPart: ảnh, audio, video và tài liệu
+### 7.1. MediaPart: Images, Audio, Video, and Documents
 
-Một số model có thể trả media thay vì văn bản, hoặc trả media xen kẽ với text. Spring AI biểu diễn nội dung này bằng `MediaPart`, bên trong chứa đối tượng `Media`. Ứng dụng có thể đọc các media qua `AssistantMessage.getMedia()` hoặc duyệt `getParts()` để giữ đúng thứ tự giữa text và media.
+Some models can return media instead of text, or interleave media with text. Spring AI represents this content with `MediaPart`, wrapping a `Media` object. Applications can read media via `AssistantMessage.getMedia()` or iterate through `getParts()` to preserve the exact ordering between text and media.
 
-Ví dụ phân loại part:
+Example of classifying parts:
 
 ~~~java
 AssistantMessage output = generation.getOutput();
@@ -227,89 +227,89 @@ AssistantMessage output = generation.getOutput();
 for (MessagePart part : output.getParts()) {
     if (part instanceof TextPart textPart) {
         String text = textPart.text();
-        // Chuyển text qua luồng hiển thị văn bản.
+        // Pass text to the text display pipeline.
     }
     else if (part instanceof MediaPart mediaPart) {
         Media media = mediaPart.media();
-        // Xử lý theo MIME type và loại media.
+        // Handle according to MIME type and media kind.
     }
     else if (part instanceof ToolCallPart toolCallPart) {
-        // Đưa tool call vào bộ điều phối đã xác thực.
+        // Pass tool call to the validated orchestrator.
     }
     else if (part instanceof ReasoningPart reasoningPart) {
-        // Chỉ xử lý summary/metadata được phép sử dụng.
+        // Only process permitted summary/metadata.
     }
     else if (part instanceof UnknownPart unknownPart) {
-        // Giữ dữ liệu theo chính sách provider; không hiển thị trực tiếp.
+        // Retain data per provider policy; do not display directly.
     }
 }
 ~~~
 
-Media cần được xử lý theo MIME type và chính sách sản phẩm:
+Media must be handled according to MIME type and product policy:
 
-- Ảnh có thể được lưu hoặc chuyển đến thành phần hiển thị ảnh.
-- Audio có thể cần phát qua player hoặc chuyển đến pipeline xử lý âm thanh.
-- Video hoặc tài liệu có thể cần lưu trữ, trích xuất hoặc chuyển đến viewer phù hợp.
-- File lớn cần giới hạn dung lượng, xác thực MIME thực tế và kiểm soát thời gian lưu.
+- Images can be saved or routed to an image rendering component.
+- Audio may need to be played back or sent to an audio processing pipeline.
+- Video or documents may need storage, extraction, or routing to an appropriate viewer.
+- Large files require size limits, actual MIME verification, and retention controls.
 
-Không giả định mọi provider trả cùng định dạng media hoặc cùng cách truy cập dữ liệu. Hãy kiểm tra model có hỗ trợ modality đó không, giới hạn payload và cách integration biểu diễn nội dung. Khi ghi media ra file hoặc đưa lên storage, dùng tên file do ứng dụng tạo và không tin tên file hoặc URL do model trả về.
+Do not assume every provider returns the same media format or data-access pattern. Check whether the model supports that modality, payload limits, and how the integration represents content. When writing media to files or uploading to storage, generate filenames server-side and never trust filenames or URLs returned by the model.
 
 ### 7.2. ReasoningPart
 
-Một số model trả phần reasoning hoặc summary reasoning riêng với câu trả lời. Spring AI 2.1 biểu diễn nội dung này bằng `ReasoningPart`, có thể chứa text, summary, cờ redacted và payload riêng của provider.
+Some models return reasoning or reasoning summaries separately from the answer. Spring AI 2.1 represents this with `ReasoningPart`, which may contain text, summary, a redacted flag, and provider-specific payload.
 
-Reasoning không phải mặc định là câu trả lời dành cho người dùng. Không đưa nội dung reasoning nội bộ vào giao diện, log hoặc hệ thống phân tích tùy tiện. Nếu provider cung cấp summary được phép sử dụng, hãy áp dụng chính sách hiển thị và lưu trữ riêng. Một `ReasoningPart` bị redacted có thể không có text nhưng vẫn mang payload cần thiết để replay hội thoại với đúng provider.
+Reasoning is not by default a user-facing answer. Do not push internal reasoning content to the UI, logs, or analytics systems indiscriminately. If the provider supplies a permitted summary, apply dedicated display and retention policies. A redacted `ReasoningPart` may have no text yet still carry a payload required to replay conversation turns with that same provider.
 
 ### 7.3. UnknownPart
 
-`UnknownPart` giữ một block dữ liệu mà Spring AI chưa có kiểu chuẩn tương ứng. Ví dụ provider có thể trả server-side tool result, executable code, citation block hoặc một loại nội dung mới.
+`UnknownPart` holds a data block for which Spring AI does not yet have a standard part type. For example, a provider might return server-side tool results, executable code, citation blocks, or a new content type.
 
-Ứng dụng nên:
+Applications should:
 
-1. Nhận diện rằng response có dữ liệu chưa chuẩn hóa.
-2. Không ép block đó thành văn bản người dùng.
-3. Không thực thi nội dung raw JSON hoặc code.
-4. Chỉ lưu hoặc replay nếu integration và nghiệp vụ yêu cầu.
-5. Giữ payload riêng của provider đúng ranh giới, tránh chuyển nó sang provider khác như thể dữ liệu portable.
+1. Recognize that the response contains unstandardized data.
+2. Not force the block into user-facing text.
+3. Not execute raw JSON or code content.
+4. Store or replay it only when required by the integration and business logic.
+5. Keep provider-specific payloads within boundaries rather than forwarding them to another provider as if they were portable data.
 
-`UnknownPart` giúp không làm mất dữ liệu provider trả về, nhưng không có nghĩa ứng dụng hiểu hoặc có thể sử dụng an toàn dữ liệu đó.
+`UnknownPart` prevents losing provider-returned data, but does not mean the application understands or can safely use that data.
 
-## 8. Xử lý streaming khi chunk không có text
+## 8. Handling Streaming When Chunks Have No Text
 
-Trong streaming, các chunk có thể lần lượt chứa text, reasoning, media hoặc tool call. Một chunk không có text không nhất thiết là lỗi. Đặc biệt trong Spring AI 2.1, chunk có thể chứa `ReasoningPart` hoặc `ToolCallPart` partial; `getText()` trên chunk có thể là chuỗi rỗng dù luồng vẫn đang diễn ra bình thường.
+During streaming, chunks can sequentially carry text, reasoning, media, or tool calls. A chunk without text is not necessarily an error. Specifically in Spring AI 2.1, chunks may contain partial `ReasoningPart` or `ToolCallPart` items; `getText()` on a chunk may be an empty string even while the stream is progressing normally.
 
-Khi xử lý stream:
+When processing streams:
 
-- Phân loại part thay vì giả định mọi chunk là text.
-- Không hiển thị reasoning hoặc raw provider payload cho người dùng.
-- Không thực thi tool call khi mới nhận delta tên hoặc arguments.
-- Theo dõi lỗi giữa luồng, hủy subscription và trạng thái hoàn tất.
-- Tổng hợp các part cần thiết trước khi lưu một message hoàn chỉnh.
+- Classify parts instead of assuming every chunk is text.
+- Do not display reasoning or raw provider payloads to users.
+- Do not execute a tool call upon receiving only partial name or argument deltas.
+- Monitor mid-stream errors, subscription cancellations, and completion signals.
+- Aggregate necessary parts before persisting a complete message.
 
-Spring AI cung cấp `MessageAggregator` để ghép các part partial thành message hoàn chỉnh. Với `ChatClient`, `.stream().content()` chỉ đưa các phần văn bản ra; các chunk chỉ có reasoning hoặc tool call không tạo text chunk. Nếu ứng dụng cần xử lý media, tool call hoặc metadata, hãy dùng luồng `ChatResponse` và kiểm tra các part.
+Spring AI provides `MessageAggregator` to assemble partial parts into a complete message. With `ChatClient`, `.stream().content()` emits only text fragments; chunks containing only reasoning or tool calls produce no text chunks. If the application needs to handle media, tool calls, or metadata, use the `ChatResponse` stream and inspect parts.
 
-Không dùng số chunk hoặc độ dài text chunk để kết luận model đã hoàn tất. Kết quả cuối cùng cần dựa trên tín hiệu hoàn tất của stream và metadata tương ứng. Một refusal có thể được provider phân tán qua nhiều chunk, nên category trên một chunk đơn lẻ không luôn đại diện cho toàn bộ lượt gọi.
+Do not use chunk count or text chunk length to conclude the model finished. Final status must rely on the stream's completion signal and corresponding metadata. A refusal may be spread across multiple chunks by a provider, so the category on a single chunk does not always represent the entire turn.
 
-## 9. Xây dựng trạng thái kết quả ở tầng ứng dụng
+## 9. Building Application-Layer Result Statuses
 
-Một ứng dụng thường cần trạng thái ổn định hơn các chuỗi finish reason riêng provider. Có thể ánh xạ response thành các trạng thái nghiệp vụ:
+An application typically needs statuses more stable than provider-specific finish reason strings. You can map responses to business statuses:
 
-| Trạng thái ứng dụng | Điều kiện gợi ý | Hành động |
+| Application Status | Suggested Condition | Action |
 | --- | --- | --- |
-| `ANSWERED` | Có text hợp lệ và generation hoàn tất | Kiểm tra rồi hiển thị/lưu |
-| `TOOL_REQUESTED` | Có tool call hoàn chỉnh hoặc category `TOOL_CALL` | Chuyển cho tool dispatcher |
-| `MEDIA_RETURNED` | Có media part được hỗ trợ | Chuyển đến media handler |
-| `REFUSED` | Category `FILTERED` hoặc refusal guardrail đã xác định | Trả thông báo chính sách |
-| `TRUNCATED` | Category `TRUNCATED` | Đánh dấu chưa hoàn chỉnh hoặc tiếp tục theo chính sách |
-| `NON_TEXT_RESULT` | Có reasoning/unknown/part khác nhưng không có text hiển thị | Chuyển đến handler tương ứng hoặc lưu có kiểm soát |
-| `EMPTY_UNCLASSIFIED` | Không có text, part hữu ích hoặc category giải thích | Ghi nhận bất thường và kiểm tra provider |
-| `FAILED` | Lời gọi ném exception do mạng, timeout, cấu hình hoặc provider | Xử lý lỗi kỹ thuật |
+| `ANSWERED` | Valid text present and generation completed | Validate and display/store |
+| `TOOL_REQUESTED` | Complete tool call present or category `TOOL_CALL` | Forward to tool dispatcher |
+| `MEDIA_RETURNED` | Supported media part present | Route to media handler |
+| `REFUSED` | Category `FILTERED` or identified guardrail refusal | Return policy message |
+| `TRUNCATED` | Category `TRUNCATED` | Mark incomplete or continue per policy |
+| `NON_TEXT_RESULT` | Reasoning/unknown/other parts present without displayable text | Route to corresponding handler or store under controls |
+| `EMPTY_UNCLASSIFIED` | No text, useful parts, or explanatory category | Log anomaly and inspect provider |
+| `FAILED` | Call threw an exception due to network, timeout, config, or provider | Handle technical error |
 
-Không nhất thiết phải dùng đúng tên enum này; đây là ví dụ về cách tách trạng thái nghiệp vụ khỏi chi tiết provider. Một response có thể chứa nhiều loại part, ví dụ text cùng tool call hoặc text cùng media. Khi đó, trạng thái cần hỗ trợ tổ hợp thay vì ép mọi response vào một nhánh duy nhất.
+You do not have to use these exact enum names; this illustrates decoupling business status from provider details. One response may contain multiple part types—such as text alongside tool calls, or text alongside media. In that case, status handling should support combinations rather than forcing every response into a single branch.
 
-## 10. Ví dụ một bộ phân loại response đơn giản
+## 10. Example of a Simple Response Classifier
 
-Có thể bắt đầu bằng một hàm phân loại để tránh rải logic kiểm tra text rỗng trong nhiều service. Vì một message có thể chứa text cùng media hoặc tool call, ví dụ dưới đây trả về nhiều nhãn thay vì ép response vào một loại duy nhất:
+You can start with a classifier function to avoid scattering empty-text checks across multiple services. Because a message can contain text alongside media or tool calls, the example below returns multiple flags instead of forcing the response into a single category:
 
 ~~~java
 enum ModelOutputKind {
@@ -368,73 +368,73 @@ EnumSet<ModelOutputKind> classify(Generation generation) {
 }
 ~~~
 
-Đây chỉ là bộ phân loại khởi đầu. Ví dụ cần import `EnumSet`; ứng dụng production có thể mở rộng thêm các nhãn riêng và quy tắc ưu tiên của domain. Cũng cần phân biệt response không có generation với generation có output rỗng. Không dùng enum ví dụ này thay cho finish reason và metadata gốc.
+This is only a starter classifier. The example requires importing `EnumSet`; production applications can extend it with domain-specific labels and precedence rules. Also distinguish a response with no generations from a generation with an empty output. Do not use this example enum as a replacement for the original finish reason and metadata.
 
-## 11. Kiểm thử các trường hợp đặc biệt
+## 11. Testing Edge Cases
 
-Unit test không cần gọi model thật để kiểm tra logic phân loại. Có thể dựng các `Generation` và `ChatResponse` giả lập với những tình huống đại diện:
+Unit tests do not need to call a real model to test classification logic. You can construct mock `Generation` and `ChatResponse` objects for representative scenarios:
 
-- Generation có text thông thường và finish category `COMPLETED`.
-- Generation không có text nhưng có tool call.
-- Generation không có text nhưng có media part.
-- Generation có reasoning hoặc unknown part nhưng không có text.
-- Generation có text rỗng và category `FILTERED`.
-- Generation có text bị cắt và category `TRUNCATED`.
-- Response không có generation.
-- Response có nhiều generation với category khác nhau.
-- Streaming có chunk chỉ chứa reasoning, tool-call delta hoặc media.
+- Generation with normal text and finish category `COMPLETED`.
+- Generation with no text but containing tool calls.
+- Generation with no text but containing media parts.
+- Generation with reasoning or unknown parts and no text.
+- Generation with empty text and category `FILTERED`.
+- Generation with truncated text and category `TRUNCATED`.
+- Response with no generations.
+- Response with multiple generations having different categories.
+- Streaming with chunks containing only reasoning, tool-call deltas, or media.
 
-Với `ChatClient.entity(...)`, kiểm tra cả trường hợp response bị filter và converter không thể chuyển text thành DTO. Xác minh ứng dụng bắt `ContentFilteredException` và không coi nó là lỗi JSON thông thường. Nếu dùng `responseEntity(...)`, kiểm tra entity null và vẫn đọc được response metadata.
+For `ChatClient.entity(...)`, also test when a response is filtered and the converter cannot map text to the DTO. Verify that the application catches `ContentFilteredException` rather than treating it as a normal JSON error. If using `responseEntity(...)`, verify the entity is null while response metadata remains readable.
 
-Evaluation test với provider thật nên dùng prompt đại diện, kiểm tra refusal, output rỗng và media theo khả năng model. Không khẳng định một prompt luôn trả cùng text; thay vào đó kiểm tra category, loại part, schema, trạng thái và hành vi của ứng dụng.
+Evaluation tests with real providers should use representative prompts to check refusals, empty outputs, and media according to model capabilities. Do not assert that a prompt always returns identical text; instead verify category, part types, schema, status, and application behavior.
 
-## 12. Quan sát và log an toàn
+## 12. Observability and Safe Logging
 
-Khi điều tra response rỗng hoặc phi văn bản, nên ghi nhận những dữ liệu vận hành cần thiết:
+When investigating empty or non-text responses, record essential operational data:
 
-- Provider, model id và phiên bản cấu hình.
-- Request/correlation id nếu provider cung cấp.
-- Finish reason raw và finish category.
-- Số generation và loại message part.
-- Token usage, latency và trạng thái hoàn tất.
-- Nhóm exception nếu lời gọi thất bại.
+- Provider, model ID, and configuration version.
+- Request/correlation ID if provided by the provider.
+- Raw finish reason and finish category.
+- Generation count and message part types.
+- Token usage, latency, and completion status.
+- Exception category if the call failed.
 
-Tránh ghi toàn bộ prompt, response refusal, media payload, reasoning hoặc `UnknownPart` vào log mặc định. Các nội dung này có thể chứa dữ liệu cá nhân, bí mật hoặc payload cần được replay nguyên vẹn. Nếu cần lưu để điều tra, hãy giới hạn quyền truy cập, che dữ liệu nhạy cảm và đặt thời hạn lưu.
+Avoid writing full prompts, refusal responses, media payloads, reasoning, or `UnknownPart` blocks to default logs. Such content can include personal data, secrets, or payloads that must be replayed intact. If storage is required for investigation, restrict access, redact sensitive data, and enforce retention limits.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Cách xử lý sai | Vì sao sai | Cách làm phù hợp |
+| Incorrect Handling | Why It Is Wrong | Recommended Approach |
 | --- | --- | --- |
-| Text rỗng nghĩa là model thất bại | Có thể là tool call, media hoặc reasoning | Đọc message parts và finish category |
-| Mọi finish reason `stop` đều là hoàn tất | Một số provider dùng `stop` cho refusal hoặc tool call | Dùng category do integration phân loại |
-| Parse refusal thành DTO | Refusal không phải entity được yêu cầu | Kiểm tra `FILTERED` trước khi chuyển đổi |
-| Retry mọi response rỗng | Refusal và tool call không phải lỗi tạm thời | Phân loại response trước khi retry |
-| Chỉ đọc `getText()` | Bỏ qua media, tool call, reasoning và unknown block | Duyệt `getParts()` khi cần xử lý đầy đủ |
-| Hiển thị mọi part cho người dùng | Reasoning và raw provider block không phải nội dung UI | Chọn loại part được phép hiển thị |
-| Thực thi tool call ngay khi nhận chunk | Chunk có thể chỉ là delta chưa hoàn chỉnh | Chờ tool call hoàn chỉnh, validate và kiểm tra quyền |
-| Coi UnknownPart là JSON nghiệp vụ | Đây là payload provider-specific chưa được hiểu | Giữ nguyên hoặc bỏ qua theo chính sách |
+| Empty text means the model failed | Could be a tool call, media, or reasoning | Inspect message parts and finish category |
+| Every `stop` finish reason means complete | Some providers use `stop` for refusals or tool calls | Use the category classified by the integration |
+| Parsing a refusal into a DTO | A refusal is not the requested entity | Check `FILTERED` before conversion |
+| Retrying every empty response | Refusals and tool calls are not transient errors | Classify the response before retrying |
+| Reading only `getText()` | Ignores media, tool calls, reasoning, and unknown blocks | Iterate over `getParts()` when full handling is needed |
+| Displaying every part to users | Reasoning and raw provider blocks are not UI content | Select which part types are permitted for display |
+| Executing a tool call as soon as a chunk arrives | Chunks may be incomplete deltas | Wait for a complete tool call, validate, and check permissions |
+| Treating UnknownPart as business JSON | It is an unrecognized provider-specific payload | Preserve or ignore according to policy |
 
-## 14. Quy trình xử lý response đề xuất
+## 14. Recommended Response-Processing Workflow
 
-Khi nhận kết quả từ `ChatModel` hoặc `ChatClient`, có thể đi theo thứ tự:
+When receiving a result from `ChatModel` or `ChatClient`, proceed in order:
 
-1. Phân biệt exception kỹ thuật với response được provider trả về.
-2. Kiểm tra `ChatResponse` có generation hay không.
-3. Với từng generation, đọc `FinishReasonCategory` và raw finish reason.
-4. Kiểm tra `AssistantMessage` và duyệt các `MessagePart`.
-5. Xử lý `FILTERED`, tool call, media và truncated trước khi coi text là câu trả lời hoàn chỉnh.
-6. Validate text hoặc DTO theo quy tắc nghiệp vụ.
-7. Lưu metadata cần thiết và log đã loại bỏ dữ liệu nhạy cảm.
-8. Trả trạng thái rõ ràng cho tầng giao diện hoặc workflow.
+1. Distinguish technical exceptions from responses returned by the provider.
+2. Check whether `ChatResponse` contains any generations.
+3. For each generation, read `FinishReasonCategory` and the raw finish reason.
+4. Inspect `AssistantMessage` and iterate over its `MessagePart` elements.
+5. Handle `FILTERED`, tool calls, media, and truncated outputs before treating text as a complete answer.
+6. Validate text or DTOs against business rules.
+7. Record required metadata and logs with sensitive data removed.
+8. Return a clear status to the UI layer or workflow.
 
-Với cách tiếp cận này, nội dung rỗng không còn là một lỗi mơ hồ. Ứng dụng có thể phân biệt refusal, yêu cầu tool, media output, kết quả chưa hoàn chỉnh và response bất thường; từ đó xử lý từng tình huống theo đúng ngữ nghĩa của Spring AI và provider.
+With this approach, empty content is no longer an ambiguous failure. The application can distinguish refusals, tool requests, media outputs, incomplete results, and abnormal responses, handling each case according to Spring AI and provider semantics.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatResponse`, `Generation`, message parts và các accessor của `AssistantMessage`.
-- [Spring AI Reference — ChatClient Responses and Streaming](https://docs.spring.io/spring-ai/reference/api/chatclient.html): finish reason categories, xử lý response bị filter, `ContentFilteredException`, `entity()` và `responseEntity()`.
-- [Spring AI Reference — Guardrails](https://docs.spring.io/spring-ai/reference/resilience/guardrails.html): guardrail refusal, `GuardrailRefusal` và `GuardrailRefusalException`.
-- [Spring AI Reference — OpenAI Responses API](https://docs.spring.io/spring-ai/reference/api/chat/openai-responses-chat.html): refusal, reasoning, media và unknown output items.
-- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi message parts và streaming trong Spring AI 2.1.
+- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatResponse`, `Generation`, message parts, and `AssistantMessage` accessors.
+- [Spring AI Reference — ChatClient Responses and Streaming](https://docs.spring.io/spring-ai/reference/api/chatclient.html): finish reason categories, handling filtered responses, `ContentFilteredException`, `entity()`, and `responseEntity()`.
+- [Spring AI Reference — Guardrails](https://docs.spring.io/spring-ai/reference/resilience/guardrails.html): guardrail refusals, `GuardrailRefusal`, and `GuardrailRefusalException`.
+- [Spring AI Reference — OpenAI Responses API](https://docs.spring.io/spring-ai/reference/api/chat/openai-responses-chat.html): refusals, reasoning, media, and unknown output items.
+- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): message parts and streaming changes in Spring AI 2.1.
 
-Các chi tiết về `MessagePart`, finish category và xử lý `ContentFilteredException` trong bài dựa trên Spring AI 2.1.0. Với dòng 1.x hoặc phiên bản khác, hãy kiểm tra Javadoc và upgrade notes vì cấu trúc message, metadata và cách phân loại response có thể khác.
+Details regarding `MessagePart`, finish categories, and `ContentFilteredException` handling in this lesson are based on Spring AI 2.1.0. For the 1.x line or other versions, check the Javadoc and upgrade notes because message structure, metadata, and response classification may differ.

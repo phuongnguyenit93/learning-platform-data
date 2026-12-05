@@ -1,239 +1,239 @@
-# Chẩn đoán mất phiên: cookie, định danh, filter, namespace hay dữ liệu kho
+# Diagnosing Session Loss: Cookie, Identifier, Filter, Namespace, or Store Data
 
-Khi người dùng đăng nhập thành công nhưng request tiếp theo lại bị xem như chưa đăng nhập, nguyên nhân thường nằm ở một mắt xích trong đường đi của session: trình duyệt không gửi cookie, server không phân giải đúng session ID, filter Spring Session không chạy, ứng dụng đọc nhầm namespace hoặc bản ghi trong kho đã hết hạn/bị xóa. Chẩn đoán hiệu quả cần lần theo cùng một request từ trình duyệt qua reverse proxy và filter tới repository, sau đó xác minh dữ liệu trong Redis hoặc JDBC.
+When a user logs in successfully but the next request is treated as unauthenticated, the cause usually lies in a broken link along the session path: the browser does not send the cookie, the server does not resolve the session ID correctly, the Spring Session filter does not run, the application reads the wrong namespace, or the record in the store has expired or been deleted. Effective diagnosis requires tracing the same request from the browser through the reverse proxy and filter to the repository, then verifying the data in Redis or JDBC.
 
-Spring Session tách session khỏi bộ nhớ của một instance. Với ứng dụng Servlet, `SessionRepositoryFilter` bọc request/response và kết nối `HttpSession` với repository. Với WebFlux, `WebSessionManager` cùng `WebSessionIdResolver` phân giải phiên theo luồng reactive. Redis/JDBC là nơi lưu trạng thái theo cấu hình; chỉ việc bật một dependency hoặc thấy cookie trong browser chưa chứng minh cả chuỗi đang hoạt động.
+Spring Session decouples the session from a single instance's memory. For Servlet applications, `SessionRepositoryFilter` wraps the request/response and connects `HttpSession` to the repository. For WebFlux, `WebSessionManager` together with `WebSessionIdResolver` resolves sessions in the reactive stream. Redis/JDBC is where state is stored according to configuration; merely enabling a dependency or seeing a cookie in the browser does not prove the entire chain is working.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân loại triệu chứng mất phiên theo cookie, session ID, filter, namespace và dữ liệu store.
-- Lần theo một session qua request tạo phiên và request kế tiếp.
-- Kiểm tra thuộc tính cookie, domain/path, HTTPS, SameSite và reverse proxy.
-- Xác minh filter hoặc WebFlux session manager thực sự được đăng ký.
-- Đối chiếu namespace Redis, bảng JDBC, session ID và TTL.
-- Phân biệt session không tồn tại với session tồn tại nhưng thiếu thuộc tính.
-- Thu thập log/metric hữu ích mà không làm lộ session ID hoặc credential.
-- Xây dựng quy trình chẩn đoán có thể lặp lại giữa các instance.
+- Classify session loss symptoms by cookie, session ID, filter, namespace, and store data.
+- Trace a session across the session-creation request and the subsequent request.
+- Inspect cookie attributes, domain/path, HTTPS, SameSite, and reverse proxy behavior.
+- Verify that the filter or WebFlux session manager is actually registered.
+- Cross-check the Redis namespace, JDBC tables, session ID, and TTL.
+- Distinguish a non-existent session from an existing session missing attributes.
+- Collect useful logs/metrics without exposing session IDs or credentials.
+- Build a repeatable diagnostic procedure across instances.
 
-## 1. Hiểu đúng triệu chứng “mất session”
+## 1. Understanding the "Session Loss" Symptom Correctly
 
-Trước khi thay đổi cấu hình, cần xác định chính xác điều gì đã mất. Các triệu chứng khác nhau thường chỉ tới những lớp khác nhau:
+Before changing configuration, determine exactly what was lost. Different symptoms usually point to different layers:
 
-| Triệu chứng quan sát được | Khả năng cần kiểm tra đầu tiên |
+| Observed symptom | First possibility to check |
 |---|---|
-| Response đăng nhập không có session cookie | Handler không tạo session, resolver/serializer không phát cookie, response bị ghi đè |
-| Browser có cookie nhưng request tiếp theo không gửi | Domain, Path, Secure, SameSite, scheme, browser policy hoặc cookie bị xóa |
-| Request gửi cookie nhưng server tạo session mới | Sai tên cookie, resolver không đọc cookie, filter không chạy hoặc repository không tìm thấy ID |
-| Session ID được resolve nhưng repository không tìm thấy bản ghi | Namespace/prefix, backend, TTL, ID đã rotate/invalidate hoặc dữ liệu bị xóa |
-| Bản ghi có tồn tại nhưng ứng dụng không đọc thuộc tính | Serialization, tên thuộc tính, session object mới, sai ứng dụng/schema hoặc thuộc tính chưa được flush |
-| Chỉ một instance mất phiên | Cấu hình node không đồng nhất, khác namespace/secret/serializer, store endpoint hoặc clock |
-| Mất phiên sau deploy/restart | Dùng repository cục bộ, schema/namespace thay đổi, TTL, migration hoặc rolling version không tương thích |
-| Mất phiên sau login hoặc nâng quyền | Session ID rotation, cookie response không được client cập nhật, security context không được lưu |
-| Mất phiên sau logout | Có thể là hành vi đúng do invalidate; kiểm tra xem client còn gửi cookie cũ hay không |
+| Login response has no session cookie | Handler does not create a session, resolver/serializer does not issue the cookie, response is overwritten |
+| Browser has the cookie but the next request does not send it | Domain, Path, Secure, SameSite, scheme, browser policy, or cookie was deleted |
+| Request sends the cookie but the server creates a new session | Wrong cookie name, resolver fails to read the cookie, filter does not run, or repository does not find the ID |
+| Session ID is resolved but repository finds no record | Namespace/prefix, backend, TTL, rotated/invalidated ID, or deleted data |
+| Record exists but application does not read attributes | Serialization, attribute name, new session object, wrong app/schema, or attributes not flushed |
+| Only one instance loses sessions | Inconsistent node configuration, different namespace/secret/serializer, store endpoint, or clock |
+| Session lost after deploy/restart | Using a local repository, changed schema/namespace, TTL, migration, or incompatible rolling version |
+| Session lost after login or privilege elevation | Session ID rotation, response cookie not updated by client, security context not saved |
+| Session lost after logout | May be expected behavior due to invalidation; check whether the client still sends the old cookie |
 
-Không nên bắt đầu bằng cách tăng TTL hoặc xóa toàn bộ Redis keys. Những thao tác đó có thể che mất nguyên nhân và làm ảnh hưởng phiên của người dùng khác.
+Do not start by increasing the TTL or deleting all Redis keys. Those actions can mask the root cause and affect other users' sessions.
 
-## 2. Đường đi của session cần kiểm tra
+## 2. The Session Path to Inspect
 
-Đối với ứng dụng Servlet, luồng khái quát là:
+For Servlet applications, the high-level flow is:
 
 ~~~mermaid
 flowchart TD
-    A[Browser lưu session cookie] --> B[Browser gửi request]
+    A[Browser stores session cookie] --> B[Browser sends request]
     B --> C[Reverse proxy / load balancer]
     C --> D[Servlet filter chain]
     D --> E[SessionRepositoryFilter]
-    E --> F[CookieSerializer đọc session ID]
-    F --> G[SessionRepository tìm session]
-    G --> H{Có bản ghi hợp lệ?}
-    H -->|Có| I[Khôi phục HttpSession và attributes]
-    H -->|Không| J[Tạo session mới khi ứng dụng yêu cầu]
+    E --> F[CookieSerializer reads session ID]
+    F --> G[SessionRepository looks up session]
+    G --> H{Valid record exists?}
+    H -->|Yes| I[Restore HttpSession and attributes]
+    H -->|No| J[Create new session when app requests it]
     I --> K[Controller / Spring Security]
     J --> K
-    K --> L[Filter lưu thay đổi cuối request]
-    L --> M[Redis hoặc JDBC]
-    L --> N[Response và Set-Cookie nếu cần]
+    K --> L[Filter saves changes at end of request]
+    L --> M[Redis or JDBC]
+    L --> N[Response and Set-Cookie if needed]
 ~~~
 
-Đối với WebFlux, không có Servlet filter chain như trên. WebFlux dùng `WebSessionManager`, `WebSessionIdResolver`, `WebSessionStore` và repository reactive. Vì vậy, khi ứng dụng dùng WebFlux, không chẩn đoán bằng cách tìm `SessionRepositoryFilter`; hãy xác minh bean manager, resolver và store reactive.
+For WebFlux, there is no Servlet filter chain as above. WebFlux uses `WebSessionManager`, `WebSessionIdResolver`, `WebSessionStore`, and a reactive repository. Therefore, when an application uses WebFlux, do not diagnose by looking for `SessionRepositoryFilter`; verify the reactive manager, resolver, and store beans.
 
-Trong cả hai mô hình, cookie thường chỉ mang session ID. Dữ liệu thuộc tính nằm phía server. Cookie hợp lệ nhưng bản ghi không còn tồn tại vẫn dẫn tới một session mới hoặc trạng thái rỗng.
+In both models, the cookie typically carries only the session ID. Attribute data lives on the server side. A valid cookie whose record no longer exists still leads to a new session or an empty state.
 
-## 3. Thu thập bằng chứng theo một request cụ thể
+## 3. Collecting Evidence Along a Specific Request
 
-Chọn một luồng tái hiện đơn giản:
+Choose a simple reproduction flow:
 
-1. Mở một cửa sổ trình duyệt mới hoặc profile test sạch.
-2. Gọi endpoint tạo session hoặc đăng nhập bằng tài khoản test.
-3. Ghi lại thời điểm, host, scheme, path và response status.
-4. Kiểm tra response có header `Set-Cookie` không; chỉ ghi tên cookie và các thuộc tính, không chép giá trị ID vào ticket/log.
-5. Gửi request tiếp theo tới cùng ứng dụng và xác nhận cookie có nằm trong request header.
-6. Ghi nhận instance xử lý request nếu có nhiều node.
-7. Tìm log cùng correlation/request ID ở filter, repository và backend.
-8. Kiểm tra session record bằng công cụ quản trị phù hợp, không thay đổi hoặc xóa dữ liệu.
+1. Open a new browser window or a clean test profile.
+2. Call the session-creating endpoint or log in with a test account.
+3. Record the timestamp, host, scheme, path, and response status.
+4. Check whether the response contains a `Set-Cookie` header; record only the cookie name and attributes, without copying the ID value into tickets/logs.
+5. Send the next request to the same application and confirm whether the cookie is present in the request headers.
+6. Note which instance handled the request if there are multiple nodes.
+7. Search logs using the same correlation/request ID across the filter, repository, and backend.
+8. Inspect the session record using an appropriate administrative tool without modifying or deleting data.
 
-Tốt nhất dùng một tài khoản test và một session mới. Không lấy cookie phiên của người dùng thật để chia sẻ trong chat, log hoặc ảnh chụp màn hình.
+It is best to use a test account and a fresh session. Never take a real user's session cookie to share in chat, logs, or screenshots.
 
-Một bảng ghi nhận ngắn giúp so sánh:
+A short tracking table helps comparison:
 
-| Mốc | Cần ghi nhận |
+| Checkpoint | What to record |
 |---|---|
-| Sau login | Có Set-Cookie? Tên cookie, Domain, Path, Secure, HttpOnly, SameSite |
-| Request tiếp theo | Cookie có được gửi? Host/scheme/path có khớp? |
-| Ở ứng dụng | Node nào nhận request? Filter/manager có chạy? |
-| Ở resolver | Có ID sau khi parse? Không ghi giá trị ID thô |
-| Ở repository | Backend/namespace nào được truy cập? Tìm thấy session không? |
-| Ở store | Key/row có tồn tại? TTL/expiry còn hiệu lực? |
-| Sau xử lý | Thuộc tính có được tải và response có thay đổi cookie không? |
+| After login | Is `Set-Cookie` present? Cookie name, Domain, Path, Secure, HttpOnly, SameSite |
+| Next request | Is the cookie sent? Do host/scheme/path match? |
+| At the app | Which node received the request? Did the filter/manager run? |
+| At the resolver | Is there an ID after parsing? Do not log raw ID values |
+| At the repository | Which backend/namespace was accessed? Was the session found? |
+| At the store | Does the key/row exist? Is TTL/expiry still valid? |
+| After processing | Were attributes loaded and did the response modify the cookie? |
 
-## 4. Nhánh 1: cookie không được phát trong response
+## 4. Branch 1: Cookie Is Not Issued in the Response
 
-Nếu login hoặc endpoint tạo session trả về response mà không có session cookie, hãy kiểm tra:
+If login or a session-creating endpoint returns a response without a session cookie, check:
 
-- Handler có thực sự gọi thao tác tạo/lấy session không? Trong Servlet, `request.getSession()` tạo phiên khi chưa có; `getSession(false)` thì không. Trong WebFlux, `exchange.getSession()` trả publisher và phải được nối vào reactive chain.
-- Response có bị redirect, commit sớm hoặc ghi đè header bởi filter/proxy không?
-- Có cấu hình cookie resolver/serializer tùy chỉnh không?
-- Ứng dụng có dùng cơ chế stateless, bearer token hoặc session policy không tạo session không?
-- Session có được tạo rồi invalidate ngay trong cùng request không?
+- Did the handler actually call an operation that creates/retrieves the session? In Servlet, `request.getSession()` creates a session when none exists; `getSession(false)` does not. In WebFlux, `exchange.getSession()` returns a publisher and must be chained into the reactive pipeline.
+- Was the response redirected, committed early, or had headers overwritten by a filter/proxy?
+- Is a custom cookie resolver/serializer configured?
+- Does the application use a stateless mechanism, bearer token, or a session policy that does not create sessions?
+- Was the session created and then invalidated immediately within the same request?
 
-Với Servlet, kiểm tra bean `CookieSerializer` nếu ứng dụng tự cấu hình Spring Session. Với WebFlux, kiểm tra `WebSessionIdResolver` và cách response cookie được ghi. Không cấu hình đồng thời nhiều resolver/serializer không tương thích.
+With Servlet, check the `CookieSerializer` bean if the application configures Spring Session manually. With WebFlux, check `WebSessionIdResolver` and how response cookies are written. Do not configure multiple incompatible resolvers/serializers at the same time.
 
-Nếu endpoint chỉ đọc dữ liệu và không cần session, không có cookie mới có thể là hành vi đúng. Hãy xác định endpoint nào được kỳ vọng tạo session trước khi coi thiếu cookie là lỗi.
+If an endpoint only reads data and does not require a session, having no new cookie may be expected behavior. Identify which endpoints are expected to create a session before treating a missing cookie as a bug.
 
-## 5. Nhánh 2: cookie có trong browser nhưng không được gửi
+## 5. Branch 2: Cookie Exists in Browser but Is Not Sent
 
-Mở DevTools của trình duyệt, chọn request tiếp theo và xem phần Request Headers/Cookies. Kiểm tra lý do browser loại cookie nếu DevTools cung cấp cảnh báo.
+Open the browser's DevTools, select the subsequent request, and inspect Request Headers/Cookies. Check the reason the browser excluded the cookie if DevTools shows warnings.
 
-### 5.1. Domain và host
+### 5.1. Domain and Host
 
-Cookie host-only chỉ được gửi tới host đã phát cookie. Nếu server phát cookie từ `app.example.com` nhưng request sau đi tới `api.example.com`, cookie host-only không được gửi sang host khác.
+A host-only cookie is only sent to the host that issued it. If the server issues a cookie from `app.example.com` but the subsequent request goes to `api.example.com`, a host-only cookie will not be sent to the other host.
 
-Thuộc tính `Domain` có thể mở rộng phạm vi tới subdomain, nhưng mở rộng không cần thiết làm tăng bề mặt tấn công. Chọn domain hẹp nhất đáp ứng kiến trúc.
+The `Domain` attribute can broaden the scope to subdomains, but broadening it unnecessarily increases the attack surface. Choose the narrowest domain that fits the architecture.
 
 ### 5.2. Path
 
-Cookie có `Path=/portal` chỉ được gửi tới path phù hợp bên dưới `/portal`. Nếu reverse proxy đổi context path hoặc ứng dụng được truy cập ở path khác, cookie có thể không được gửi.
+A cookie with `Path=/portal` is only sent to matching paths under `/portal`. If a reverse proxy rewrites the context path or the application is accessed at a different path, the cookie may not be sent.
 
-Kiểm tra URL công khai mà browser gọi, không chỉ context path nội bộ mà ứng dụng nhìn thấy.
+Check the public URL that the browser calls, not just the internal context path seen by the application.
 
-### 5.3. Secure và HTTPS termination
+### 5.3. Secure and HTTPS Termination
 
-Cookie `Secure` chỉ được browser gửi qua HTTPS. Nếu người dùng truy cập HTTPS ở ngoài nhưng reverse proxy chuyển tiếp HTTP tới ứng dụng, ứng dụng có thể nhận diện sai scheme nếu forwarded headers không được xử lý đúng. Điều này có thể làm response phát cookie thiếu hoặc sai thuộc tính.
+A `Secure` cookie is only sent by the browser over HTTPS. If users connect via HTTPS externally but the reverse proxy forwards HTTP to the application, the application may detect the wrong scheme if forwarded headers are not handled properly. This can cause the response to omit the cookie or emit wrong attributes.
 
-Kiểm tra:
+Check:
 
-- Browser dùng HTTPS và URL chuẩn hóa có đúng không.
-- Proxy có chuyển tiếp scheme gốc bằng header được tin cậy không.
-- Spring Boot có cấu hình forwarded headers phù hợp với proxy không.
-- Cookie serializer có cấu hình `Secure` đúng theo môi trường public không.
+- Whether the browser uses HTTPS and the canonical URL is correct.
+- Whether the proxy forwards the original scheme via trusted headers.
+- Whether Spring Boot has forwarded headers configured to match the proxy.
+- Whether the cookie serializer sets `Secure` appropriately for the public environment.
 
-Không tắt `Secure` trong production để né lỗi proxy. Sửa nhận diện scheme và cấu hình TLS termination.
+Do not disable `Secure` in production to work around proxy issues. Fix scheme detection and TLS termination configuration.
 
 ### 5.4. SameSite
 
-`SameSite=Strict` có thể khiến cookie không được gửi khi người dùng đi từ một site khác tới ứng dụng. `Lax` cho phép một số điều hướng top-level an toàn nhưng thường chặn cross-site POST và nhiều request nền. `None` cho phép cross-site cookie trong trình duyệt hỗ trợ, đồng thời yêu cầu `Secure`.
+`SameSite=Strict` can prevent the cookie from being sent when a user navigates to the application from another site. `Lax` allows certain safe top-level navigations but typically blocks cross-site POSTs and many background requests. `None` allows cross-site cookies in supporting browsers and also requires `Secure`.
 
-Nếu lỗi chỉ xảy ra trong iframe, SSO, redirect từ nhà cung cấp hoặc frontend khác site, kiểm tra SameSite và chính sách third-party cookie của browser. Đừng mặc định mọi trình duyệt đều cho phép cookie bên thứ ba.
+If the issue only occurs inside an iframe, SSO flow, redirect from an identity provider, or cross-site frontend, check SameSite and browser third-party cookie policies. Do not assume all browsers allow third-party cookies.
 
-### 5.5. Cookie trùng tên
+### 5.5. Duplicate Cookie Names
 
-Browser có thể lưu nhiều cookie cùng tên nhưng khác Domain hoặc Path. Server có thể nhận nhiều giá trị hoặc một giá trị không như mong đợi. Kiểm tra toàn bộ cookie có cùng tên và dọn cookie cũ trong profile test sau khi ghi nhận bằng chứng.
+A browser may store multiple cookies with the same name but different Domain or Path values. The server may receive multiple values or an unexpected value. Inspect all cookies sharing that name and clear stale cookies in the test profile after recording evidence.
 
-Không khuyên người dùng xóa mọi cookie như bước đầu tiên. Trước hết hãy xác định cookie nào được phát, phạm vi của nó và request nào không gửi cookie.
+Do not advise users to clear all cookies as a first step. First determine which cookie was issued, its scope, and which request failed to send it.
 
-## 6. Nhánh 3: cookie được gửi nhưng session ID không được resolve
+## 6. Branch 3: Cookie Is Sent but Session ID Is Not Resolved
 
-Nếu request có cookie, kiểm tra tên cookie mà server mong đợi:
+If the request includes the cookie, check the cookie name expected by the server:
 
-- Spring Session Servlet thường dùng cookie tên `SESSION` theo cấu hình mặc định, nhưng có thể được đổi bằng `DefaultCookieSerializer`.
-- WebFlux thường dùng cookie resolver mặc định nhưng cũng có thể đổi tên qua `CookieWebSessionIdResolver`.
-- Một ứng dụng có thể dùng header hoặc resolver tùy chỉnh thay vì cookie.
+- Spring Session Servlet uses the cookie name `SESSION` by default, though it can be changed via `DefaultCookieSerializer`.
+- WebFlux uses a default cookie resolver as well, which can also be renamed via `CookieWebSessionIdResolver`.
+- An application may use a header or a custom resolver instead of a cookie.
 
-Tên cookie phân biệt chữ hoa/chữ thường trong thực tế header/cookie. Cookie `JSESSIONID` của Servlet container không tự động là session ID của Spring Session. Nếu ứng dụng chuyển từ container session sang Spring Session, cần xác minh resolver và cookie name đang hoạt động.
+Cookie names are case-sensitive in HTTP header/cookie handling. A Servlet container's `JSESSIONID` cookie is not automatically Spring Session's session ID. If an application migrated from container sessions to Spring Session, verify the active resolver and cookie name.
 
-Kiểm tra định dạng ID và resolver:
+Check ID format and resolver behavior:
 
-- Có khoảng trắng, dấu phân tách hoặc encoding sai do proxy/gateway?
-- Có nhiều cookie cùng tên?
-- Resolver có đang đọc đúng cookie/header không?
-- Cookie ID có bị rotate sau login hoặc nâng quyền không?
-- Client có tiếp tục gửi ID cũ sau khi server đã phát ID mới?
+- Are there spaces, delimiters, or broken encoding introduced by a proxy/gateway?
+- Are there multiple cookies with the same name?
+- Is the resolver reading the right cookie/header?
+- Was the cookie ID rotated after login or privilege elevation?
+- Did the client keep sending the old ID after the server issued a new one?
 
-Không ghi ID đầy đủ vào log. Có thể dùng fingerprint một chiều hoặc hash rút gọn chỉ trong môi trường kiểm soát để đối chiếu request, nhưng phải bảo đảm không thể dùng fingerprint đó làm credential.
+Do not log the full ID. You may use a one-way fingerprint or truncated hash only in a controlled environment to correlate requests, ensuring that the fingerprint cannot be used as a credential.
 
-## 7. Nhánh 4: filter hoặc WebFlux integration không chạy
+## 7. Branch 4: Filter or WebFlux Integration Does Not Run
 
-### 7.1. Ứng dụng Servlet
+### 7.1. Servlet Applications
 
-Với Servlet, kiểm tra:
+For Servlet, check:
 
-- Dependency Spring Session phù hợp với backend đã có trong runtime.
-- Auto-configuration hoặc cấu hình enable repository đã được nạp.
-- Bean filter `springSessionRepositoryFilter` tồn tại và được đăng ký vào Servlet container.
-- Filter chạy cho URL cần session, không bị bỏ qua bởi filter registration mapping.
-- `SessionRepositoryFilter` đứng trước các filter cần sử dụng `HttpSession`, đặc biệt là Spring Security.
-- Không có filter đăng ký thủ công trùng với filter auto-configured.
+- The Spring Session dependency matching the backend is present at runtime.
+- Auto-configuration or repository-enabling configuration is loaded.
+- The `springSessionRepositoryFilter` filter bean exists and is registered with the Servlet container.
+- The filter runs for URLs requiring sessions and is not skipped by filter registration mappings.
+- `SessionRepositoryFilter` is ordered before filters that use `HttpSession`, especially Spring Security.
+- No manually registered filter duplicates the auto-configured filter.
 
-Spring Boot thường tự đăng ký filter khi Spring Session được cấu hình đúng. Nếu tự đăng ký bằng Servlet initializer hoặc cấu hình container, cần xác minh mapping và thứ tự. Filter có bean trong application context nhưng không được container gọi vẫn khiến session hoạt động như session cục bộ hoặc không hoạt động như mong đợi.
+Spring Boot typically registers the filter automatically when Spring Session is properly configured. If registered manually via a Servlet initializer or container configuration, verify both mapping and ordering. A filter bean present in the application context but never invoked by the container still leaves sessions behaving like local sessions or failing to work as expected.
 
-Nếu một endpoint dùng session container trong khi endpoint khác dùng Spring Session, kiểm tra thứ tự filter và có nhiều cơ chế session cùng tồn tại không.
+If one endpoint uses container sessions while another uses Spring Session, check filter ordering and whether multiple session mechanisms coexist.
 
 ### 7.2. WebFlux
 
-WebFlux không dùng Servlet filter. Kiểm tra:
+WebFlux does not use Servlet filters. Check:
 
-- `WebSessionManager` được cấu hình đúng.
-- `WebSessionIdResolver` đọc đúng cookie/header.
-- `WebSessionStore` được kết nối với repository Spring Session reactive.
-- Handler trả publisher và nối các thao tác session vào reactive chain.
-- Không gọi `subscribe()` tách rời rồi trả response trước khi lưu xong.
-- Không dùng JDBC blocking repository như thể nó là reactive repository.
+- `WebSessionManager` is configured properly.
+- `WebSessionIdResolver` reads the right cookie/header.
+- `WebSessionStore` is wired to a reactive Spring Session repository.
+- Handlers return the publisher and chain session operations into the reactive pipeline.
+- Code does not call a detached `subscribe()` and return the response before saving completes.
+- A blocking JDBC repository is not used as if it were a reactive repository.
 
-Với WebFlux, repository reactive Redis là lựa chọn phổ biến. Spring Session JDBC tiêu chuẩn hướng tới Servlet và JDBC blocking; không mặc định nó tương thích trực tiếp với WebFlux. Nếu cần database quan hệ trong WebFlux, cần giải pháp reactive như R2DBC hoặc adapter được thiết kế riêng.
+For WebFlux, a reactive Redis repository is the common choice. Standard Spring Session JDBC targets Servlet and blocking JDBC; do not assume it is directly compatible with WebFlux. If a relational database is required in WebFlux, a reactive solution such as R2DBC or a purpose-built adapter is needed.
 
-## 8. Nhánh 5: namespace hoặc backend không khớp
+## 8. Branch 5: Namespace or Backend Mismatch
 
-Một session có thể được lưu thành công nhưng request tiếp theo tìm ở namespace khác. Điều này thường xuất hiện khi các node có cấu hình không đồng nhất hoặc một phiên bản triển khai đổi prefix/schema.
+A session can be saved successfully while the next request looks in a different namespace. This commonly appears when nodes have inconsistent configurations or a deployment changes the prefix/schema.
 
-### 8.1. Redis namespace
+### 8.1. Redis Namespace
 
-Spring Session Redis dùng namespace để nhóm key của session. Namespace mặc định thường là `spring:session`, nhưng ứng dụng có thể thay đổi. Property hoặc cách cấu hình cụ thể phụ thuộc phiên bản Spring Boot/Spring Session.
+Spring Session Redis uses a namespace to group session keys. The default namespace is typically `spring:session`, though applications can customize it. The exact property or configuration style depends on the Spring Boot/Spring Session version.
 
-Kiểm tra:
+Check:
 
-- Tất cả node có cùng Redis host/cluster, database index và namespace không?
-- Một node có dùng môi trường dev/test hoặc database index khác không?
-- Có cấu hình namespace riêng trong annotation/configuration không?
-- Redis key của session có còn tồn tại và TTL có lớn hơn 0 không?
-- Có eviction policy, cleanup job hoặc thao tác xóa key ngoài dự kiến không?
+- Do all nodes share the same Redis host/cluster, database index, and namespace?
+- Is one node pointing to a dev/test environment or a different database index?
+- Is a custom namespace configured in annotations/configuration?
+- Does the session's Redis key still exist and is its TTL greater than 0?
+- Is there an eviction policy, cleanup job, or unexpected key deletion?
 
-Lệnh kiểm tra chỉ đọc trong Redis CLI có thể dùng để tìm key theo prefix đã biết:
+Read-only Redis CLI commands can be used to look up keys under a known prefix:
 
 ~~~text
 SCAN 0 MATCH spring:session:* COUNT 100
 TTL spring:session:sessions:<session-id>
 ~~~
 
-Đây là ví dụ minh họa. Không dùng `KEYS *` trên Redis production lớn vì có thể chặn server. Không chạy lệnh `DEL`, `FLUSHDB` hoặc sửa hash nội bộ để “thử”. Thay `<session-id>` bằng ID test chỉ trong phiên terminal an toàn; không đưa ID người dùng thật vào log hoặc ticket.
+This is an illustrative example. Do not use `KEYS *` on a large production Redis instance because it can block the server. Do not run `DEL`, `FLUSHDB`, or modify internal hashes "to test". Replace `<session-id>` with a test ID only inside a secure terminal session; do not put real user IDs into logs or tickets.
 
-Redis có thể lưu session record và các index/metadata liên quan. Đừng giả định một key đơn lẻ phản ánh toàn bộ trạng thái; cấu trúc phụ thuộc implementation và phiên bản. Dùng Spring Session repository/API hoặc quan sát có kiểm soát để xác nhận.
+Redis may store the session record alongside related indexes/metadata. Do not assume a single key reflects the entire state; the exact structure depends on implementation and version. Use the Spring Session repository/API or controlled observation to confirm.
 
-### 8.2. JDBC schema và bảng
+### 8.2. JDBC Schema and Tables
 
-Spring Session JDBC tiêu chuẩn dùng các bảng session và session attributes, thường có tên `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Tên bảng có thể được tùy chỉnh.
+Standard Spring Session JDBC uses session and session attribute tables, commonly named `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. Table names can be customized.
 
-Kiểm tra:
+Check:
 
-- Schema Spring Session đã được tạo trong database mà ứng dụng thực sự kết nối chưa?
-- Các node có cùng datasource, schema, catalog và table name không?
-- User database có quyền SELECT/INSERT/UPDATE/DELETE cần thiết không?
-- Có migration hoặc cleanup job xóa session ngoài ý muốn không?
-- Session row còn hiệu lực theo cột expiry không?
-- Bảng attributes có dữ liệu tương ứng với session row không?
+- Has the Spring Session schema been created in the database the application actually connects to?
+- Do all nodes share the same datasource, schema, catalog, and table names?
+- Does the database user have the required SELECT/INSERT/UPDATE/DELETE privileges?
+- Is a migration or cleanup job deleting sessions unexpectedly?
+- Is the session row still valid according to the expiry column?
+- Does the attributes table hold rows corresponding to the session row?
 
-Truy vấn chỉ đọc có thể bắt đầu bằng:
+Read-only queries can begin with:
 
 ~~~sql
 SELECT PRIMARY_ID, SESSION_ID, CREATION_TIME, LAST_ACCESS_TIME,
@@ -242,7 +242,7 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = :sessionId;
 ~~~
 
-Và kiểm tra thuộc tính:
+And inspect attributes:
 
 ~~~sql
 SELECT SESSION_PRIMARY_ID, ATTRIBUTE_NAME
@@ -250,185 +250,185 @@ FROM SPRING_SESSION_ATTRIBUTES
 WHERE SESSION_PRIMARY_ID = :primaryId;
 ~~~
 
-Tên cột và schema cần đối chiếu với script schema của đúng phiên bản và database. Truy vấn chỉ đọc; không chọn hoặc in giá trị attribute nhạy cảm. Dùng session ID test và bind parameter, không nối chuỗi trực tiếp.
+Column names and schema must be checked against the schema script for your exact version and database. Query read-only; do not select or print sensitive attribute values. Use a test session ID and bind parameters rather than concatenating strings directly.
 
-## 9. Nhánh 6: dữ liệu không tồn tại, hết TTL hoặc đã bị invalidate
+## 9. Branch 6: Data Missing, TTL Expired, or Invalidated
 
-Nếu filter/resolver chạy đúng nhưng repository trả về không có session, xác minh:
+If the filter/resolver runs properly but the repository returns no session, verify:
 
-1. Session đã từng được lưu chưa? Có request tạo session thành công không?
-2. Request tạo session có kết thúc bình thường để repository flush không?
-3. Session ID có bị đổi sau login hoặc nâng quyền không?
-4. Có thao tác logout/invalidate hoặc session destruction event không?
-5. TTL hoặc inactivity timeout đã hết chưa?
-6. Redis eviction, cleanup job, database purge hoặc operator có xóa dữ liệu không?
+1. Was the session ever saved? Did a session-creating request complete successfully?
+2. Did the session-creating request finish normally so the repository could flush?
+3. Was the session ID changed after login or privilege elevation?
+4. Was there a logout/invalidate operation or session destruction event?
+5. Has the TTL or inactivity timeout elapsed?
+6. Did Redis eviction, a cleanup job, a database purge, or an operator delete the data?
 
-Phân biệt timeout cookie và timeout session:
+Distinguish cookie timeout from session timeout:
 
-- Cookie `Max-Age`/`Expires` điều khiển thời gian browser giữ cookie.
-- Session inactivity timeout điều khiển thời gian server/repository coi phiên là hết hạn.
-- TTL ở Redis hoặc expiry record trong JDBC phản ánh chính sách lưu trữ thực tế, có thể được làm tròn hoặc dọn bất đồng bộ tùy implementation.
+- Cookie `Max-Age`/`Expires` controls how long the browser keeps the cookie.
+- Session inactivity timeout controls how long the server/repository considers the session valid.
+- Redis TTL or the JDBC expiry record reflects the actual storage policy, which may be rounded or cleaned asynchronously depending on the implementation.
 
-Cookie còn tồn tại không có nghĩa session phía server còn tồn tại. Ngược lại, session record có thể còn một thời gian trong store nhưng cookie đã bị browser xóa; server không thể liên kết request với session nếu client không gửi ID.
+A cookie still existing does not mean the server-side session still exists. Conversely, a session record may remain in the store for a while after the browser deletes the cookie; the server cannot associate a request with a session if the client does not send the ID.
 
-Nếu session đã invalidate, gửi lại cookie cũ phải không khôi phục được phiên. Đó là hành vi bảo mật đúng, không phải lỗi lưu trữ.
+If a session has been invalidated, re-sending the old cookie must not restore the session. That is correct security behavior, not a storage bug.
 
-## 10. Session tồn tại nhưng thuộc tính bị mất
+## 10. Session Exists but Attributes Are Missing
 
-Khi repository tìm thấy session nhưng controller không đọc được thuộc tính mong đợi, hãy kiểm tra:
+When the repository finds the session but the controller cannot read the expected attribute, check:
 
-- Request có đang dùng đúng session ID không?
-- Code có đang ghi thuộc tính vào một session mới do vô tình gọi `getSession()` không?
-- Có gọi `invalidate()` hoặc đổi ID trong luồng trước không?
-- Thuộc tính có được ghi trước khi response commit/flush không?
-- Có exception khiến request kết thúc trước khi lưu?
-- Các node có cùng serializer và class version cho object được lưu không?
-- Attribute name có thay đổi về chữ hoa/thường hoặc namespace nghiệp vụ không?
-- Một request đồng thời có ghi đè/xóa thuộc tính không?
+- Is the request using the right session ID?
+- Is the code writing attributes into a new session because of an accidental `getSession()` call?
+- Was `invalidate()` called or the ID changed in an earlier step?
+- Were attributes written before the response committed/flushed?
+- Did an exception cause the request to terminate before saving?
+- Do all nodes share the same serializer and class versions for stored objects?
+- Did the attribute name change in casing or business namespace?
+- Did a concurrent request overwrite or remove the attribute?
 
-Ưu tiên lưu kiểu dữ liệu đơn giản, ổn định và có thể serialize. Nếu lưu object Java, thay đổi class, package hoặc serialVersionUID có thể khiến phiên cũ không deserialize được sau deploy. Cần có chiến lược tương thích dữ liệu hoặc để session cũ hết hạn trước khi loại bỏ class cũ.
+Prefer storing simple, stable, serializable data types. When storing Java objects, changes to classes, packages, or `serialVersionUID` can prevent old sessions from deserializing after a deploy. Have a data compatibility strategy or let old sessions expire before removing legacy classes.
 
-Đừng dùng session để lưu object lớn hoặc toàn bộ entity persistence. Lưu ID tham chiếu và tải dữ liệu nghiệp vụ từ nguồn có thẩm quyền khi cần.
+Do not use the session to store large objects or full persistence entities. Store reference IDs and load business data from the authoritative source when needed.
 
-## 11. Chẩn đoán khi chỉ một node bị lỗi
+## 11. Diagnosing Single-Node Failures
 
-Nếu cùng một cookie lúc hoạt động, lúc mất phiên tùy request được gửi tới node nào, nghi ngờ cấu hình node không đồng nhất.
+If the same cookie sometimes works and sometimes loses the session depending on which node handles the request, suspect inconsistent node configuration.
 
-So sánh an toàn giữa các instance:
+Safely compare across instances:
 
-| Hạng mục | Cần đồng nhất hoặc tương thích |
+| Item | Must be identical or compatible |
 |---|---|
-| Session cookie | Name, Domain, Path, SameSite, Secure và resolver |
-| Backend | Redis cluster/database hoặc datasource/schema |
-| Namespace | Prefix Redis hoặc bảng/schema JDBC |
-| Serialization | Serializer, class version và cấu hình object mapper |
-| Session policy | Timeout, flush mode, save mode và security configuration |
-| Filter/integration | Filter registration/order hoặc WebFlux manager/store |
-| Proxy | Forwarded headers, public host, scheme và path |
-| Phiên bản | Spring Boot/Spring Session và cấu trúc dữ liệu tương thích trong rolling deploy |
+| Session cookie | Name, Domain, Path, SameSite, Secure, and resolver |
+| Backend | Redis cluster/database or datasource/schema |
+| Namespace | Redis prefix or JDBC tables/schema |
+| Serialization | Serializer, class versions, and object mapper configuration |
+| Session policy | Timeout, flush mode, save mode, and security configuration |
+| Filter/integration | Filter registration/order or WebFlux manager/store |
+| Proxy | Forwarded headers, public host, scheme, and path |
+| Version | Spring Boot/Spring Session and compatible data structures during rolling deploys |
 
-Sticky session có thể làm triệu chứng biến mất tạm thời vì request quay về node cũ, nhưng không sửa lỗi shared store hoặc cấu hình node. Với kiến trúc session dùng chung, mọi node cần có khả năng đọc cùng phiên.
+Sticky sessions can make the symptom temporarily disappear by routing requests back to the old node, but they do not fix a broken shared store or mismatched node config. In a shared-session architecture, every node must be able to read the same session.
 
-## 12. Cây quyết định chẩn đoán nhanh
+## 12. Quick Diagnostic Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng báo mất phiên] --> B{Response tạo session có Set-Cookie?}
-    B -->|Không| C[Kiểm tra handler, session policy, resolver và response]
-    B -->|Có| D{Request kế tiếp gửi cookie?}
-    D -->|Không| E[Kiểm tra Domain, Path, Secure, SameSite, HTTPS]
-    D -->|Có| F{Filter hoặc WebFlux manager chạy?}
-    F -->|Không| G[Kiểm tra registration, mapping, order và context]
-    F -->|Có| H{Repository tìm thấy session?}
-    H -->|Không| I[Kiểm tra ID, namespace, backend, TTL, invalidate]
-    H -->|Có| J{Thuộc tính cần có hiện diện?}
-    J -->|Không| K[Kiểm tra flush, serialization, attribute name, ghi đè]
-    J -->|Có| L[Kiểm tra authorization, security context và logic ứng dụng]
-    I --> M[So sánh cấu hình giữa các node]
+    A[User reports lost session] --> B{Session-creating response has Set-Cookie?}
+    B -->|No| C[Check handler, session policy, resolver, and response]
+    B -->|Yes| D{Next request sends cookie?}
+    D -->|No| E[Check Domain, Path, Secure, SameSite, HTTPS]
+    D -->|Yes| F{Filter or WebFlux manager runs?}
+    F -->|No| G[Check registration, mapping, order, and context]
+    F -->|Yes| H{Repository finds session?}
+    H -->|No| I[Check ID, namespace, backend, TTL, invalidation]
+    H -->|Yes| J{Expected attributes present?}
+    J -->|No| K[Check flush, serialization, attribute name, overwrites]
+    J -->|Yes| L[Check authorization, security context, and app logic]
+    I --> M[Compare config across nodes]
     K --> M
 ~~~
 
-Cây này giúp chọn lớp kiểm tra tiếp theo. Nó không thay thế việc thu thập request/response và log ở từng lớp; một triệu chứng có thể có nhiều nguyên nhân cùng lúc.
+This tree helps select the next layer to inspect. It does not replace collecting request/response evidence and logs at each layer; a single symptom can have multiple concurrent causes.
 
-## 13. Log và metric để chẩn đoán mà không lộ session
+## 13. Logs and Metrics for Diagnosis Without Exposing Sessions
 
-Log hữu ích nên mô tả trạng thái xử lý, không ghi credential:
+Useful logs should describe processing state without recording credentials:
 
 - Correlation ID/request ID.
-- Instance ID, deployment version và route.
-- Session repository type và namespace đã cấu hình (không gồm secret).
-- Có cookie session hay không.
-- Cookie name và resolver type.
-- Session lookup result: found, missing, expired hoặc error.
-- Thời gian đọc/ghi repository và lỗi backend.
-- Có rotate/invalidate hay không.
-- Response status và việc phát/xóa cookie.
+- Instance ID, deployment version, and route.
+- Configured session repository type and namespace (excluding secrets).
+- Whether a session cookie is present.
+- Cookie name and resolver type.
+- Session lookup result: found, missing, expired, or error.
+- Repository read/write latency and backend errors.
+- Whether rotation/invalidation occurred.
+- Response status and whether a cookie was issued/cleared.
 
-Không ghi:
+Do not log:
 
-- Session ID đầy đủ.
-- Giá trị cookie hoặc header Authorization.
-- CSRF token, access token, refresh token.
-- Nội dung attribute có thông tin cá nhân hoặc bí mật.
-- Connection string chứa password.
+- Full session IDs.
+- Cookie values or `Authorization` headers.
+- CSRF tokens, access tokens, or refresh tokens.
+- Attribute contents containing personal data or secrets.
+- Connection strings containing passwords.
 
-Nếu cần tương quan một session qua nhiều log, dùng fingerprint một chiều được tạo bằng secret log riêng và rotate theo chính sách. Không dùng session ID rút gọn dễ đoán hoặc một giá trị có thể tái sử dụng như credential.
+If you need to correlate a session across logs, use a one-way fingerprint generated with a dedicated log secret rotated per policy. Do not use a guessable truncated session ID or any value reusable as a credential.
 
-Metric có thể theo dõi:
+Metrics to track:
 
-| Metric | Điều có thể phát hiện |
+| Metric | What it can detect |
 |---|---|
-| Session create/save/find/delete count | Tăng đột biến session mới hoặc mất session |
-| Repository lookup miss rate | ID không tìm thấy hoặc namespace/backend sai |
-| Redis/JDBC operation latency | Store chậm làm request timeout |
-| Repository error count | Kết nối, serialization hoặc schema lỗi |
-| Session expiry/cleanup count | TTL hoặc cleanup thay đổi bất thường |
-| Cookie missing/invalid count | Client không gửi cookie hoặc resolver không parse được |
-| Per-instance comparison | Một node có hành vi khác phần còn lại |
+| Session create/save/find/delete count | Sudden spike in new sessions or session loss |
+| Repository lookup miss rate | ID not found or wrong namespace/backend |
+| Redis/JDBC operation latency | Slow store causing request timeouts |
+| Repository error count | Connection, serialization, or schema errors |
+| Session expiry/cleanup count | Abnormal TTL or cleanup changes |
+| Cookie missing/invalid count | Client not sending cookies or resolver failing to parse |
+| Per-instance comparison | One node behaving differently from the rest |
 
-Đặt dashboard theo instance và phiên bản để nhận ra lỗi chỉ xảy ra sau một rollout hoặc trên một nhóm node.
+Build dashboards grouped by instance and version to spot errors occurring only after a rollout or on a subset of nodes.
 
-## 14. Các lỗi thường gặp và cách khắc phục
+## 14. Common Issues and Fixes
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không có `Set-Cookie` sau login | Session không được tạo, ứng dụng stateless hoặc resolver không phát cookie | Kiểm tra session policy và endpoint có thực sự tạo session |
-| Cookie có nhưng không gửi lại | Domain/path/scheme/SameSite không khớp | Kiểm tra DevTools và public URL sau proxy |
-| Cookie gửi nhưng server tạo session mới | Cookie name sai, filter không chạy hoặc repository miss | Xác minh resolver, filter order và lookup |
-| Redis có key nhưng ứng dụng không tìm thấy | Namespace, database index hoặc cluster endpoint khác | So sánh cấu hình các node và prefix |
-| JDBC có row nhưng session không được tải | Datasource/schema/table không giống hoặc row hết hạn | Xác minh kết nối và expiry theo schema đúng phiên bản |
-| Session tồn tại nhưng attribute thiếu | Flush chưa hoàn tất, serialization lỗi hoặc code ghi nhầm session | Kiểm tra exception, serializer và thời điểm response commit |
-| Chỉ node mới mất session cũ | Thay đổi namespace, serializer hoặc phiên bản không tương thích | Triển khai rolling-compatible migration |
-| Mất phiên sau một khoảng thời gian cố định | Inactivity timeout hoặc store TTL | So sánh cookie lifetime, session timeout và expiry store |
-| Mất phiên sau logout | Session đã bị invalidate đúng cách | Kiểm tra contract logout và client nhận cookie hết hạn |
-| Mất phiên không ổn định giữa các node | Config drift hoặc backend khác nhau | So sánh fingerprint cấu hình và truy cập store từ từng node |
+| No `Set-Cookie` after login | Session not created, stateless app, or resolver not issuing cookie | Check session policy and whether the endpoint actually creates a session |
+| Cookie exists but is not sent back | Domain/path/scheme/SameSite mismatch | Inspect DevTools and public URL behind proxy |
+| Cookie sent but server creates a new session | Wrong cookie name, filter not running, or repository miss | Verify resolver, filter order, and lookup |
+| Redis has key but app cannot find it | Different namespace, database index, or cluster endpoint | Compare node configurations and prefixes |
+| JDBC has row but session is not loaded | Different datasource/schema/table or expired row | Verify connection and expiry against the version-matching schema |
+| Session exists but attributes are missing | Flush incomplete, serialization error, or code wrote to wrong session | Check exceptions, serializer, and response commit timing |
+| Only new nodes lose old sessions | Incompatible namespace, serializer, or version change | Roll out a rolling-compatible migration |
+| Session lost after a fixed period | Inactivity timeout or store TTL | Compare cookie lifetime, session timeout, and store expiry |
+| Session lost after logout | Session was properly invalidated | Verify logout contract and client receiving expired cookie |
+| Unstable session loss across nodes | Config drift or different backends | Compare config fingerprints and store access from each node |
 
-## 15. Quy trình xử lý sự cố theo thứ tự
+## 15. Ordered Incident Troubleshooting Procedure
 
-Khi nhận báo cáo mất phiên, thực hiện theo thứ tự sau:
+When receiving a session-loss report, proceed in this order:
 
-1. **Xác nhận phạm vi:** một người dùng, một browser, một endpoint, một node hay toàn cụm.
-2. **Tái hiện an toàn:** dùng tài khoản test và session mới; ghi thời gian và correlation ID.
-3. **Kiểm tra response:** xác nhận session cookie có được phát và thuộc tính đúng.
-4. **Kiểm tra request kế tiếp:** xác nhận browser gửi đúng cookie tới đúng host/path/scheme.
-5. **Kiểm tra integration:** xác nhận Servlet filter hoặc WebFlux manager/resolver chạy.
-6. **Kiểm tra repository:** xác nhận lookup có đi tới đúng backend và namespace.
-7. **Kiểm tra store:** xác minh key/row, TTL/expiry và attribute metadata bằng thao tác chỉ đọc.
-8. **So sánh node:** kiểm tra config, version, serializer, schema và proxy headers.
-9. **Kiểm tra vòng đời:** tìm rotate, invalidate, logout, timeout và cleanup event.
-10. **Khắc phục có kiểm soát:** thay một yếu tố, tái hiện lại, xác minh request tiếp theo và theo dõi metric.
+1. **Confirm scope:** one user, one browser, one endpoint, one node, or the whole cluster.
+2. **Reproduce safely:** use a test account and fresh session; record timestamps and correlation ID.
+3. **Check response:** confirm whether the session cookie is issued with the right attributes.
+4. **Check next request:** confirm the browser sends the right cookie to the right host/path/scheme.
+5. **Check integration:** confirm the Servlet filter or WebFlux manager/resolver runs.
+6. **Check repository:** confirm lookups hit the right backend and namespace.
+7. **Check store:** verify the key/row, TTL/expiry, and attribute metadata using read-only operations.
+8. **Compare nodes:** inspect config, versions, serializers, schema, and proxy headers.
+9. **Check lifecycle:** look for rotation, invalidation, logout, timeout, and cleanup events.
+10. **Remediate in a controlled way:** change one factor, reproduce again, verify the next request, and watch metrics.
 
-Không xóa Redis namespace, truncate bảng, tăng TTL toàn cục hoặc restart toàn bộ cụm trước khi biết dữ liệu nằm ở đâu và nguyên nhân là gì. Nếu cần thao tác phá hủy hoặc migration dữ liệu, phải có kế hoạch vận hành riêng và phê duyệt phù hợp.
+Do not flush Redis namespaces, truncate tables, raise global TTLs, or restart the entire cluster before knowing where the data lives and what the root cause is. If destructive actions or data migrations are needed, have a separate operational plan and proper approval.
 
-## 16. Kiểm thử hồi quy sau khi sửa
+## 16. Regression Testing After Fixing
 
-Sau khi khắc phục, cần chứng minh toàn bộ chuỗi hoạt động:
+After remediation, prove the full chain works:
 
-- Tạo session mới và nhận cookie đúng thuộc tính.
-- Gửi request tiếp theo với cookie và khôi phục thuộc tính.
-- Gửi request tới instance khác và đọc cùng session từ shared store.
-- Thay đổi thuộc tính, hoàn tất response và đọc lại ở request kế tiếp.
-- Rotate ID nếu luồng xác thực yêu cầu; cookie mới phải được sử dụng.
-- Invalidate/logout; ID cũ không khôi phục session.
-- Đợi qua một khoảng thời gian kiểm soát để xác minh timeout theo cấu hình.
-- Restart một application node và xác minh session đã lưu vẫn dùng được ở node còn lại.
-- Chạy browser test cho SameSite, Secure, Domain và Path nếu thay đổi cookie policy.
+- Create a new session and receive a cookie with the expected attributes.
+- Send the next request with the cookie and restore attributes.
+- Send a request to another instance and read the same session from the shared store.
+- Modify attributes, complete the response, and read them back on the subsequent request.
+- Rotate the ID if the authentication flow requires it; the new cookie must be used.
+- Invalidate/logout; the old ID must not restore the session.
+- Wait through a controlled interval to verify timeout matches configuration.
+- Restart one application node and verify saved sessions still work on remaining nodes.
+- Run browser tests for SameSite, Secure, Domain, and Path if cookie policy changed.
 
-Test nên kiểm tra cả trường hợp hợp lệ và lỗi: cookie thiếu, ID không tồn tại, repository timeout, store unavailable, session expired và serializer không tương thích. Không coi một lần login thành công là đủ để xác nhận lỗi đã được sửa.
+Tests should cover both valid and failure cases: missing cookie, non-existent ID, repository timeout, store unavailable, expired session, and incompatible serializer. Do not treat a single successful login as enough to confirm the bug is fixed.
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- [ ] Có thể truy vết một request từ browser tới instance và repository bằng correlation ID.
-- [ ] Cookie name, Domain, Path, Secure, HttpOnly và SameSite được cấu hình tường minh.
-- [ ] Reverse proxy chuyển tiếp scheme/host/path đúng và ứng dụng chỉ tin proxy đã cấu hình.
-- [ ] Servlet filter hoặc WebFlux manager/store được đăng ký đúng.
-- [ ] Mọi node dùng cùng backend, namespace/schema và cấu hình tương thích.
-- [ ] Redis namespace hoặc JDBC schema được kiểm tra theo đúng phiên bản.
-- [ ] TTL, inactivity timeout và cleanup policy được hiểu rõ.
-- [ ] Serialization tương thích trong rolling deployment.
-- [ ] Log không chứa session ID, cookie, token hoặc thuộc tính nhạy cảm.
-- [ ] Có metric cho create, lookup miss, save, delete, expiry và store errors.
-- [ ] Có test round-trip qua request tiếp theo và qua node khác.
-- [ ] Có quy trình chỉ đọc để kiểm tra store trước khi thực hiện thao tác sửa dữ liệu.
+- [ ] A request can be traced from browser to instance and repository via correlation ID.
+- [ ] Cookie name, Domain, Path, Secure, HttpOnly, and SameSite are explicitly configured.
+- [ ] Reverse proxy forwards scheme/host/path accurately and the app only trusts configured proxies.
+- [ ] Servlet filter or WebFlux manager/store is properly registered.
+- [ ] All nodes use the same backend, namespace/schema, and compatible configurations.
+- [ ] Redis namespace or JDBC schema is verified against the exact version.
+- [ ] TTL, inactivity timeout, and cleanup policy are clearly understood.
+- [ ] Serialization is compatible across rolling deployments.
+- [ ] Logs contain no session IDs, cookies, tokens, or sensitive attributes.
+- [ ] Metrics exist for create, lookup miss, save, delete, expiry, and store errors.
+- [ ] Round-trip tests exist across subsequent requests and across different nodes.
+- [ ] A read-only procedure exists to inspect the store before performing data-modifying operations.
 
-Khi mất phiên, hãy lần theo chuỗi cookie → session ID → filter/resolver → repository → namespace/backend → bản ghi và TTL. Cookie không được gửi, filter không chạy, namespace không khớp và dữ liệu đã hết hạn là các lỗi khác nhau, cần bằng chứng ở đúng lớp. Chỉ sau khi xác định được mắt xích hỏng mới thay đổi cấu hình hoặc dữ liệu. Với Spring Session chạy nhiều instance, kiểm chứng cuối cùng là request tiếp theo, kể cả khi được định tuyến tới node khác, có thể khôi phục đúng phiên đã lưu.
+When a session is lost, trace the chain cookie → session ID → filter/resolver → repository → namespace/backend → record and TTL. An unsent cookie, an unexecuted filter, a mismatched namespace, and expired data are distinct failures requiring evidence at the right layer. Only after identifying the broken link should you change configuration or data. For multi-instance Spring Session deployments, the final proof is that the next request, even when routed to another node, accurately restores the saved session.

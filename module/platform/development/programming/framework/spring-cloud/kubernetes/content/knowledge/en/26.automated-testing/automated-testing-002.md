@@ -1,68 +1,68 @@
-# Kiểm thử binding và validation của cấu hình
+# Testing Configuration Binding and Validation
 
-Một ConfigMap có YAML hợp lệ vẫn có thể chứa timeout sai đơn vị, tên thuộc tính gõ nhầm hoặc giá trị không đáp ứng yêu cầu của ứng dụng. Một Secret đã được tạo cũng chưa chứng minh ứng dụng nạp đúng khóa và sử dụng giá trị đó đúng cách. Kiểm thử binding và validation giúp phát hiện những lỗi thuộc hợp đồng cấu hình trước khi phải điều tra một Pod khởi động thất bại.
+A ConfigMap with valid YAML can still contain a timeout in the wrong unit, a typo in a property name, or a value that violates the application's requirements. An already-created Secret also does not prove the application loads the right key and uses that value properly. Testing binding and validation catches configuration-contract errors before you have to debug a failing Pod startup.
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, bài học này tập trung vào đoạn từ thuộc tính trong Spring `Environment` đến đối tượng cấu hình đã kiểm tra ràng buộc. Đoạn đó liên quan trực tiếp đến ConfigMap, Secret và tham số của các client; còn DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher và RBAC cần thêm những phép thử tích hợp phù hợp.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson focuses on the segment from properties in the Spring `Environment` to the constraint-validated configuration object. That segment directly relates to ConfigMaps, Secrets, and client parameters; meanwhile, DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher, and RBAC require additional targeted integration tests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa hợp đồng cấu hình bằng `@ConfigurationProperties` và Jakarta Bean Validation.
-- Kiểm tra giá trị mặc định, chuyển kiểu, cấu hình lồng nhau và quy tắc liên trường.
-- Phân biệt thất bại binding với thất bại validation.
-- Viết test context nhỏ, không phụ thuộc Kubernetes API hoặc kubeconfig của máy chạy.
-- Kiểm tra payload YAML và ánh xạ biến môi trường mà không nhầm chúng với kiểm thử tải cấu hình từ cluster.
+- Define a configuration contract with `@ConfigurationProperties` and Jakarta Bean Validation.
+- Test default values, type conversion, nested configuration, and cross-field rules.
+- Distinguish binding failures from validation failures.
+- Write small context tests without depending on the Kubernetes API or the runner's kubeconfig.
+- Test YAML payloads and environment variable mappings without confusing them with loading configuration from a cluster.
 
-## 1. Xác định đoạn cần kiểm thử
+## 1. Identifying the Segment Under Test
 
-Luồng xử lý có thể nhìn theo các bước:
+The processing flow can be viewed in steps:
 
 ~~~mermaid
 flowchart LR
-    K["ConfigMap, Secret, file hoặc biến môi trường"] --> L["Cơ chế nạp và chọn nguồn"]
+    K["ConfigMap, Secret, file, or environment variable"] --> L["Loading mechanism and source selection"]
     L --> E["Spring Environment"]
-    E --> B["Binding và chuyển kiểu"]
+    E --> B["Binding and type conversion"]
     B --> V["Validation"]
-    V --> P["Bean cấu hình hợp lệ"]
-    P --> U["Thành phần sử dụng cấu hình"]
+    V --> P["Valid configuration bean"]
+    P --> U["Component consuming configuration"]
 ~~~
 
-Mỗi đoạn có thể sai theo cách khác nhau:
+Each segment can fail differently:
 
-| Lớp | Ví dụ lỗi | Phép thử phù hợp |
+| Layer | Failure Example | Appropriate Test |
 | --- | --- | --- |
-| Nạp nguồn | Sai namespace, thiếu quyền, sai tên ConfigMap | Test tích hợp cơ chế nạp hoặc cluster |
-| Chọn nguồn | Biến môi trường ghi đè giá trị dự định lấy từ ConfigMap | Test thứ tự ưu tiên theo đường nạp thực tế |
-| Binding | Chuỗi `abc` không chuyển được thành `Duration` | Test binder/context |
-| Validation | Timeout chuyển kiểu được nhưng vượt ngân sách cho phép | Test ràng buộc và test context |
-| Sử dụng | Bean cấu hình đúng nhưng HTTP client vẫn dùng timeout cũ | Test thành phần sử dụng cấu hình |
-| Cập nhật | Watcher phát hiện thay đổi nhưng một replica chưa áp dụng | Test tích hợp refresh theo instance |
+| Source loading | Wrong namespace, missing permissions, wrong ConfigMap name | Loading mechanism integration or cluster test |
+| Source selection | Environment variable overrides a value intended from ConfigMap | Precedence test along the actual loading path |
+| Binding | String `abc` cannot be converted to `Duration` | Binder/context test |
+| Validation | Timeout converts cleanly but exceeds allowed budget | Constraint test and context test |
+| Usage | Configuration bean is right, yet HTTP client still uses old timeout | Consumer component test |
+| Refresh | Watcher detects change, yet one replica has not applied it | Per-instance refresh integration test |
 
-Không cần cluster thật để kiểm tra mọi dòng trong bảng. Chọn context nhỏ cho hợp đồng cấu hình giúp test chạy ổn định và chỉ rõ nguyên nhân khi thất bại.
+You do not need a real cluster to test every row in the table. Choosing a small context for the configuration contract keeps tests stable and pinpoints the root cause on failure.
 
-Ngược lại, đưa một `MapPropertySource` có tên `configMapFixture` vào test chỉ mô phỏng thuộc tính đã nạp. Tên đó không làm test gọi Kubernetes API.
+Conversely, passing a `MapPropertySource` named `configMapFixture` into a test only simulates already-loaded properties. That name does not make the test call the Kubernetes API.
 
-## 2. Thiết lập ví dụ và hợp đồng cấu hình
+## 2. Setting Up the Example and Configuration Contract
 
-Bộ ví dụ sử dụng **Java 17 trở lên, Spring Boot 3.5.x, JUnit Jupiter và AssertJ**. Các import được viết cho nhánh Spring Boot này; khi dùng nhánh khác, đối chiếu API tương ứng. Spring Cloud Kubernetes của ứng dụng cần được chọn theo bộ phiên bản tương thích của dự án, không thêm một version tùy ý chỉ để chạy test binding.
+The examples use **Java 17 or higher, Spring Boot 3.5.x, JUnit Jupiter, and AssertJ**. Imports are written for this Spring Boot line; when using another line, cross-check the corresponding APIs. The application's Spring Cloud Kubernetes version should match the project's compatible version set—do not add an arbitrary version just to run binding tests.
 
-Giả sử ứng dụng `catalog` có một client với hợp đồng:
+Suppose the `catalog` application has a client with this contract:
 
-| Thuộc tính | Kiểu | Quy tắc |
+| Property | Type | Rules |
 | --- | --- | --- |
-| `catalog.client.service-id` | `String` | Bắt buộc, không trắng |
-| `catalog.client.connect-timeout` | `Duration` | Mặc định `2s`, từ `100ms` đến `30s`, kể cả hai biên |
-| `catalog.client.max-in-flight` | `int` | Mặc định `20`, từ `1` đến `100` |
-| `catalog.client.retry.enabled` | `boolean` | Mặc định `false` |
-| `catalog.client.retry.max-attempts` | `int` | Mặc định `1`, từ `1` đến `5` |
-| Quan hệ retry | Quy tắc liên trường | Nếu bật retry, `max-attempts` phải từ `2` trở lên |
+| `catalog.client.service-id` | `String` | Required, non-blank |
+| `catalog.client.connect-timeout` | `Duration` | Default `2s`, from `100ms` to `30s`, inclusive |
+| `catalog.client.max-in-flight` | `int` | Default `20`, from `1` to `100` |
+| `catalog.client.retry.enabled` | `boolean` | Default `false` |
+| `catalog.client.retry.max-attempts` | `int` | Default `1`, from `1` to `5` |
+| Retry relationship | Cross-field rule | If retry is enabled, `max-attempts` must be `2` or higher |
 
-Trong ví dụ, `max-attempts` tính cả lần gọi đầu tiên. Các giới hạn trên là quyết định thiết kế của bài học, không phải giá trị mặc định của Spring Cloud Kubernetes.
+In the example, `max-attempts` includes the initial attempt. The limits above are design decisions for this lesson, not Spring Cloud Kubernetes defaults.
 
-Prefix `catalog.client` cũng do ứng dụng định nghĩa. Các thuộc tính này chưa tự cấu hình DiscoveryClient hoặc Spring Cloud LoadBalancer; mã tạo client phải sử dụng chúng một cách rõ ràng.
+The `catalog.client` prefix is also application-defined. These properties do not automatically configure DiscoveryClient or Spring Cloud LoadBalancer; client construction code must consume them explicitly.
 
-### 2.1. Dependency cần thiết
+### 2.1. Required Dependencies
 
-Trong dự án đã dùng dependency management của Spring Boot, các dependency Maven liên quan là:
+In a project using Spring Boot dependency management, the relevant Maven dependencies are:
 
 ~~~xml
 <dependency>
@@ -77,11 +77,11 @@ Trong dự án đã dùng dependency management của Spring Boot, các dependen
 </dependency>
 ~~~
 
-Starter validation cung cấp implementation cho Jakarta Bean Validation. Chỉ có các annotation trong mã nguồn chưa đủ để bảo đảm quá trình validation sẽ thực hiện khi chạy.
+The validation starter provides an implementation for Jakarta Bean Validation. Having annotations in source code alone does not ensure validation runs at runtime.
 
-Các test dưới đây không cần Kubernetes client, Web server, DiscoveryClient hay Configuration Watcher. Những thành phần đó được giữ ngoài context của test.
+The tests below do not need a Kubernetes client, web server, DiscoveryClient, or Configuration Watcher. Those components are kept out of the test context.
 
-### 2.2. Lớp cấu hình có kiểu và ràng buộc
+### 2.2. Typed and Constrained Configuration Class
 
 ~~~java
 package com.example.catalog.config;
@@ -150,24 +150,24 @@ public record CatalogClientProperties(
 }
 ~~~
 
-Các lựa chọn cần hiểu:
+Choices to understand:
 
-- `@ConfigurationProperties` khai báo prefix và mô hình nhận dữ liệu.
-- `@Validated` yêu cầu Spring Boot kiểm tra bean cấu hình khi binding.
-- `@NotBlank` bắt trường hợp thiếu, rỗng hoặc chỉ có khoảng trắng của `serviceId`.
-- `@DefaultValue` khai báo giá trị mặc định cho constructor binding; annotation không có chuỗi trên `retry` yêu cầu tạo đối tượng lồng với các mặc định của nó.
-- `@Valid` cho phép validation đi vào cấu hình lồng nhau.
-- Hai getter `is...` có `@AssertTrue` biểu diễn quy tắc mà annotation số đơn lẻ không thể diễn đạt.
+- `@ConfigurationProperties` declares the prefix and data-binding model.
+- `@Validated` instructs Spring Boot to validate the configuration bean upon binding.
+- `@NotBlank` catches missing, empty, or whitespace-only `serviceId`.
+- `@DefaultValue` declares default values for constructor binding; the valueless annotation on `retry` tells the binder to instantiate the nested object with its own defaults.
+- `@Valid` cascades validation into nested configuration.
+- Two `@AssertTrue` `is...` getters express rules that single numeric annotations cannot capture.
 
-Các getter kiểm tra quan hệ trả `true` khi giá trị cần kiểm tra là `null`, để `@NotNull` chịu trách nhiệm báo lỗi thiếu dữ liệu. Cách này tránh một `NullPointerException` làm che mất lỗi cấu hình.
+The relational validation getters return `true` when the checked value is `null`, leaving `@NotNull` responsible for reporting missing data. This avoids a `NullPointerException` masking the configuration error.
 
-`ignoreUnknownFields = false` là lựa chọn có chủ đích để bắt khóa dư trong prefix của ứng dụng. Nó không kiểm tra mọi khóa của toàn bộ `Environment`; cũng cần cân nhắc nếu nhiều bean dùng chung một prefix hoặc cần giữ tương thích với khóa mở rộng.
+`ignoreUnknownFields = false` is an intentional choice to catch leftover keys within the application's prefix. It does not inspect every key in the entire `Environment`; also weigh this carefully if multiple beans share a prefix or backward compatibility with extension keys is required.
 
-Cơ chế constructor binding, mặc định và đăng ký bean được mô tả trong [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties). Ý nghĩa các constraint và validation lồng nhau có trong [Jakarta Bean Validation](https://jakarta.ee/specifications/bean-validation/3.0/jakarta-bean-validation-spec-3.0.html).
+Constructor binding, defaults, and bean registration are described in [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties). Constraint semantics and nested validation are covered in [Jakarta Bean Validation](https://jakarta.ee/specifications/bean-validation/3.0/jakarta-bean-validation-spec-3.0.html).
 
-### 2.3. Đăng ký bean trong ứng dụng
+### 2.3. Registering the Bean in the Application
 
-Trong ứng dụng thật, có thể đăng ký tường minh:
+In the real application, it can be registered explicitly:
 
 ~~~java
 package com.example.catalog.config;
@@ -181,15 +181,15 @@ public class CatalogClientConfiguration {
 }
 ~~~
 
-Đặt configuration này trong vùng được ứng dụng nạp. Nếu dự án dùng `@ConfigurationPropertiesScan`, chọn cách đăng ký phù hợp và tránh đăng ký trùng không cần thiết.
+Place this configuration in a package scanned by the application. If the project uses `@ConfigurationPropertiesScan`, pick the appropriate registration style and avoid redundant duplicate registration.
 
-Gọi trực tiếp `new CatalogClientProperties(...)` chỉ gọi constructor Java. Nó không tự thực hiện pipeline binding của Spring và cũng không tự gọi Bean Validation. Vì vậy, một test tạo record bằng `new` rồi đọc accessor chưa chứng minh cấu hình từ ConfigMap sẽ được kiểm tra khi khởi động.
+Calling `new CatalogClientProperties(...)` directly only invokes the Java constructor. It does not execute Spring's binding pipeline or trigger Bean Validation. Therefore, a test that constructs the record with `new` and calls accessors does not prove that configuration from a ConfigMap will be validated at startup.
 
-## 3. Dựng test context nhỏ và cô lập nguồn ngoài
+## 3. Building a Small Test Context and Isolating External Sources
 
-`ApplicationContextRunner` tạo một context cho từng lần `run`, cho phép cấp thuộc tính và kiểm tra cả khởi động thành công lẫn thất bại. Cách dùng được trình bày trong [Spring Boot — Testing your Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html#features.developing-auto-configuration.testing).
+`ApplicationContextRunner` creates a fresh context for each `run`, letting you supply properties and assert both successful startup and startup failures. Usage is presented in [Spring Boot — Testing your Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html#features.developing-auto-configuration.testing).
 
-Lớp test sau dùng lại `CatalogClientConfiguration`. Nó chỉ nạp cấu hình cần kiểm tra và auto-configuration validation. Initializer loại nguồn system properties và biến môi trường **khỏi Environment của context test**, không sửa `System.getProperties()` hoặc môi trường thật của tiến trình.
+The test class below reuses `CatalogClientConfiguration`. It loads only the configuration under test and validation auto-configuration. The initializer removes system properties and environment variables **from the test context's Environment**, without mutating `System.getProperties()` or the process's real environment.
 
 ~~~java
 package com.example.catalog.config;
@@ -412,52 +412,52 @@ class CatalogClientPropertiesTest {
 }
 ~~~
 
-Trong test biên, hai giá trị mong đợi được viết độc lập dưới dạng ISO-8601 để đối chiếu kết quả chuyển từ `100ms` và `30s`. Đây là kiểm tra hợp đồng về đơn vị và biên cho phép.
+In the boundary test, the two expected values are written independently in ISO-8601 form to verify the conversion results from `100ms` and `30s`. This tests the unit and allowed-boundary contract.
 
-## 4. Đọc đúng ý nghĩa của các assertion
+## 4. Reading the Meaning of Assertions Correctly
 
-### 4.1. Trường hợp thành công phải kiểm tra đối tượng kết quả
+### 4.1. Success Cases Must Inspect the Resulting Object
 
-`hasNotFailed()` chỉ chứng minh context không thất bại. Nếu bean cấu hình không được đăng ký, một context trống vẫn có thể khởi động thành công.
+`hasNotFailed()` only proves the context did not fail. If the configuration bean is not registered, an empty context can still start up without failing.
 
-Vì vậy, test đầu tiên còn kiểm tra:
+Therefore, the first test also verifies:
 
-- Có đúng một bean cấu hình.
-- Chuỗi service ID được giữ đúng.
-- `750ms` trở thành `Duration` đúng giá trị.
-- Các số và boolean được binding.
-- Đối tượng retry lồng nhau chứa dữ liệu mong đợi.
+- There is a single configuration bean.
+- The service ID string is preserved accurately.
+- `750ms` becomes a `Duration` with the exact expected value.
+- Numbers and booleans are bound.
+- The nested retry object holds the expected data.
 
-Test mặc định cố ý chỉ cấp thuộc tính bắt buộc. Nếu fixture luôn cấp đầy đủ mọi khóa, test sẽ không phát hiện việc mất hoặc thay đổi giá trị mặc định.
+The defaults test intentionally supplies only the required property. If a fixture always supplies every key, the test will not catch removed or altered default values.
 
-### 4.2. Test thất bại phải chỉ ra nguyên nhân cần bắt
+### 4.2. Failure Tests Must Pinpoint the Target Cause
 
-Một test chỉ có `hasFailed()` có thể vượt qua vì thiếu class, thiếu bean hoặc lỗi khởi tạo ngoài ý muốn. Mỗi test âm ở trên bắt đầu từ một đầu vào hợp lệ, thay đổi một phần và tìm đúng loại lỗi.
+A test with only `hasFailed()` can pass due to a missing class, missing bean, or unintended initialization error. Each negative test above starts from a valid input, mutates one part, and looks for the exact failure type.
 
-| Đầu vào | Loại lỗi cần nhận diện |
+| Input | Failure Type to Identify |
 | --- | --- |
-| `connect-timeout=abc` | Binding/chuyển kiểu |
-| `connect-timeout=31s` | Chuyển kiểu được, nhưng vi phạm validation |
-| Thiếu `service-id` | Validation của trường bắt buộc |
-| `retry.max-attempts=0` | Validation của đối tượng lồng |
-| Bật retry nhưng giữ mặc định một lần gọi | Validation quan hệ liên trường |
-| Khóa `connect-timeot` | Thuộc tính không được bind khi bật chế độ nghiêm ngặt |
+| `connect-timeout=abc` | Binding/type conversion |
+| `connect-timeout=31s` | Converts cleanly, but violates validation |
+| Missing `service-id` | Required-field validation |
+| `retry.max-attempts=0` | Nested-object validation |
+| Retry enabled while keeping default 1 attempt | Cross-field relationship validation |
+| Key `connect-timeot` | Unbound property when strict mode is enabled |
 
-`BindException` của Spring Boot nằm trong package `org.springframework.boot.context.properties.bind`; không nhầm với exception cùng tên ở package khác. Nó có thể xuất hiện trong chuỗi cause của lỗi tạo bean. [API BindException](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/bind/BindException.html) cung cấp tên thuộc tính và thông tin đích binding để hỗ trợ chẩn đoán.
+Spring Boot's `BindException` lives in `org.springframework.boot.context.properties.bind`; do not confuse it with similarly named exceptions in other packages. It may appear in the cause chain of a bean creation failure. [BindException API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/bind/BindException.html) provides the property name and binding target details to aid diagnosis.
 
-Validation có kiểu lỗi riêng là [BindValidationException](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/bind/validation/BindValidationException.html). Ví dụ dùng error code thay vì so khớp toàn bộ thông báo tiếng Anh, vì thông báo có thể đổi theo locale hoặc phiên bản.
+Validation has its own exception type, [BindValidationException](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/bind/validation/BindValidationException.html). The example checks the error code rather than matching the entire English message, since messages can change across locales or versions.
 
-Helper chấp nhận tên trường lá hoặc đường dẫn kết thúc bằng tên đó. Trong fixture hiện tại, tên lá không bị trùng giữa nhiều nhánh; nếu mô hình lớn hơn có nhiều `maxAttempts`, bổ sung kiểm tra prefix và đường dẫn đầy đủ để tránh assertion trúng nhầm trường.
+The helper accepts either the leaf field name or a path ending in that name. In the current fixture, leaf names do not collide across branches; in a larger model with multiple `maxAttempts` fields, add prefix and full-path checks so assertions do not match the wrong field.
 
-### 4.3. Không biến validation thành hoạt động gọi mạng
+### 4.3. Do Not Turn Validation into Network Calls
 
-Quy tắc như “số lần thử phải hợp lệ” là kiểm tra cục bộ, xác định được từ dữ liệu cấu hình. “Service có endpoint đang Ready không?” hoặc “Secret có được hệ thống đích chấp nhận không?” là quan sát bên ngoài.
+A rule like “retry count must be valid” is a local check determinable from configuration data. “Does the Service have Ready endpoints?” or “Does the target system accept the Secret?” are external observations.
 
-Không gọi Kubernetes API, database hoặc downstream service từ getter `@AssertTrue`. Nếu làm vậy, test binding sẽ phụ thuộc mạng và lỗi cấu hình sẽ khó phân biệt với lỗi hạ tầng.
+Do not call the Kubernetes API, a database, or a downstream service from an `@AssertTrue` getter. Doing so couples binding tests to the network and makes configuration errors hard to distinguish from infrastructure failures.
 
-## 5. Kiểm thử đúng payload YAML của ConfigMap
+## 5. Testing the Exact ConfigMap YAML Payload
 
-Giả sử manifest dùng cấu hình nhúng:
+Suppose the manifest uses embedded configuration:
 
 ~~~yaml
 apiVersion: v1
@@ -477,14 +477,14 @@ data:
           max-attempts: 3
 ~~~
 
-Có hai lớp YAML:
+There are two YAML layers:
 
-1. YAML của tài nguyên Kubernetes, có `apiVersion`, `kind`, `metadata`, `data`.
-2. Chuỗi YAML ứng dụng nằm trong `data["application.yaml"]`.
+1. The Kubernetes resource YAML, containing `apiVersion`, `kind`, `metadata`, `data`.
+2. The application YAML string inside `data["application.yaml"]`.
 
-Binder của Spring không tự lấy cấu hình ứng dụng từ `data.application.yaml` nếu bạn đưa nguyên manifest vào một YAML loader thông thường. Test binding cần nhận đúng payload hoặc đúng tập thuộc tính đã được cơ chế nạp tạo ra.
+Spring's binder does not automatically extract application configuration from `data.application.yaml` if you feed the whole manifest into a standard YAML loader. The binding test must receive the actual payload or the exact property set produced by the loading mechanism.
 
-Để bổ sung phép thử payload vào lớp `CatalogClientPropertiesTest`, thêm các import:
+To add a payload test to `CatalogClientPropertiesTest`, add these imports:
 
 ~~~java
 import java.io.IOException;
@@ -494,7 +494,7 @@ import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ByteArrayResource;
 ~~~
 
-Sau đó thêm phương thức:
+Then add the method:
 
 ~~~java
 @Test
@@ -541,38 +541,38 @@ void bindsRepresentativeConfigMapPayload() throws IOException {
 }
 ~~~
 
-Dùng `runner` thay vì `validRunner()` ở đây để `service-id` phải đến từ payload. Nếu luôn cấp lại cùng khóa bằng thuộc tính test, YAML bị thiếu khóa vẫn có thể bị fixture che lỗi.
+Use `runner` instead of `validRunner()` here so `service-id` must come from the payload. If the test always re-supplies the same key via test properties, a YAML payload missing that key can be masked by the fixture.
 
-[YamlPropertySourceLoader](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/env/YamlPropertySourceLoader.html) tải YAML thành một hoặc nhiều property source. Ví dụ cố ý chỉ dùng một document. Việc tự thêm các source không thực hiện toàn bộ quy tắc Config Data về profile, import hoặc activation.
+[YamlPropertySourceLoader](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/env/YamlPropertySourceLoader.html) loads YAML into one or more property sources. The example intentionally uses a single document. Manually adding sources does not execute all Config Data rules for profiles, imports, or activation.
 
-Phép thử này chứng minh payload đại diện được parse, binding và validation đúng trong context đã dựng. Nó chưa chứng minh:
+This test proves the representative payload parses, binds, and validates properly inside the constructed context. It does not yet prove:
 
-- ConfigMap thực sự tồn tại trong namespace.
-- Ứng dụng chọn đúng tên ConfigMap và key nội dung.
-- ServiceAccount được cấp quyền cần thiết.
-- Spring Cloud Kubernetes đã nạp nguồn đó lúc khởi động.
-- File mount hoặc một thay đổi cấu hình đã được quan sát ở runtime.
+- The ConfigMap actually exists in the namespace.
+- The application selects the right ConfigMap name and content key.
+- The ServiceAccount has been granted required permissions.
+- Spring Cloud Kubernetes loaded that source at startup.
+- Mounted files or a configuration change have been observed at runtime.
 
-Khi chuyển từ ví dụ sang dự án, nên lấy payload từ đầu ra render hoặc fixture đại diện được quản lý cùng nguồn triển khai. Nếu sao chép một bản cấu hình “đẹp” vào test nhưng manifest phát hành dùng bản khác, test vẫn xanh trong khi release có thể hỏng.
+When moving from examples to a real project, obtain the payload from rendered output or a representative fixture managed alongside the deployment source. If you copy a “clean” config into tests while release manifests use another version, tests stay green while the release can break.
 
-## 6. Kiểm thử tên biến môi trường và thứ tự ưu tiên
+## 6. Testing Environment Variable Names and Precedence
 
-### 6.1. Mô phỏng đúng loại property source
+### 6.1. Simulating the Right Property Source Type
 
-Với prefix trong ví dụ, tên biến môi trường dạng canonical tương ứng là:
+For the prefix in the example, the corresponding canonical environment variable names are:
 
-| Thuộc tính | Tên biến môi trường |
+| Property | Environment Variable Name |
 | --- | --- |
 | `catalog.client.service-id` | `CATALOG_CLIENT_SERVICEID` |
 | `catalog.client.connect-timeout` | `CATALOG_CLIENT_CONNECTTIMEOUT` |
 | `catalog.client.max-in-flight` | `CATALOG_CLIENT_MAXINFLIGHT` |
 | `catalog.client.retry.max-attempts` | `CATALOG_CLIENT_RETRY_MAXATTEMPTS` |
 
-Quy tắc canonical là đổi dấu chấm thành gạch dưới, bỏ dấu gạch ngang và chuyển thành chữ hoa. Không suy đơn giản rằng mỗi dấu gạch ngang trong khóa đều trở thành một gạch dưới.
+The canonical rule turns dots into underscores, drops hyphens, and converts to uppercase. Do not simply assume every hyphen in a key becomes an underscore.
 
-Để kiểm tra đường ánh xạ biến môi trường, dùng `SystemEnvironmentPropertySource` với tên được nhận diện phù hợp. Một `MapPropertySource` bất kỳ chứa khóa chữ hoa không tự đại diện đầy đủ cho môi trường hệ điều hành.
+To test the environment variable mapping path, use `SystemEnvironmentPropertySource` with an appropriately recognized name. An arbitrary `MapPropertySource` with uppercase keys does not faithfully represent the OS environment.
 
-Thêm import vào lớp test:
+Add imports to the test class:
 
 ~~~java
 import java.util.Map;
@@ -581,7 +581,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 ~~~
 
-Thêm phép thử:
+Add the test:
 
 ~~~java
 @Test
@@ -623,189 +623,189 @@ void environmentFixtureOverridesLowerPriorityFixture() {
 }
 ~~~
 
-Tên nguồn kết thúc bằng `-systemEnvironment` phù hợp với cơ chế nhận diện của Spring Boot. Ví dụ vừa kiểm tra tên biến môi trường, vừa kiểm tra kết quả binding khi source đó được đặt trước source thấp hơn.
+A source name ending in `-systemEnvironment` matches Spring Boot's detection mechanism. The example tests both environment variable naming and binding results when that source is placed ahead of a lower-priority source.
 
-### 6.2. Hiểu giới hạn của thứ tự do test tự dựng
+### 6.2. Understanding the Limits of Test-Constructed Ordering
 
-Trong phương thức trên, chính test gọi `addFirst` và `addLast`. Kết quả chứng minh binder tôn trọng thứ tự đã dựng; nó không tự chứng minh Spring Cloud Kubernetes chèn property source vào đúng vị trí trong ứng dụng thật.
+In the method above, the test itself calls `addFirst` and `addLast`. The result proves the binder respects the constructed order; it does not prove Spring Cloud Kubernetes inserts its property source in the exact same position in the real application.
 
-Nếu cần kiểm tra đường Config Data, profile hoặc `spring.config.import`, dùng một test riêng nạp cấu hình theo cơ chế đó. [ConfigDataApplicationContextInitializer](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/context/ConfigDataApplicationContextInitializer.html) là một công cụ hỗ trợ nạp Config Data trong context test.
+When you need to test the Config Data path, profiles, or `spring.config.import`, use a separate test that loads configuration via that mechanism. [ConfigDataApplicationContextInitializer](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/context/ConfigDataApplicationContextInitializer.html) is a utility for loading Config Data in a test context.
 
-Khi mở rộng test theo hướng này:
+When extending tests in this direction:
 
-1. Chỉ định nguồn fixture và profile một cách tường minh.
-2. Không vô tình nạp cấu hình production từ classpath hoặc thư mục làm việc.
-3. Chọn rõ có thực sự nạp `kubernetes:` hay đang thay nguồn đó bằng dữ liệu test.
-4. Nếu nạp qua Kubernetes API, chuẩn bị API thử nghiệm và danh tính tương ứng thay vì dựa vào kubeconfig cá nhân.
-5. Kiểm tra giá trị kết quả của bean, không chỉ kiểm tra một giá trị có trong `Environment`.
+1. Specify fixture sources and profiles explicitly.
+2. Avoid accidentally loading production configuration from the classpath or working directory.
+3. Clearly decide whether you are actually loading `kubernetes:` or replacing that source with test data.
+4. If loading via the Kubernetes API, prepare a test API and matching identity rather than relying on a personal kubeconfig.
+5. Assert values on the resulting bean, not merely whether a value exists in `Environment`.
 
-Thứ tự nguồn của Spring Cloud Kubernetes phụ thuộc đường tích hợp và phiên bản. Không mặc định “Secret luôn thắng ConfigMap”, hoặc mọi nguồn remote đều thắng biến môi trường. Xem [Spring Cloud Kubernetes — Property source precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence) cho cơ chế đang dùng.
+Spring Cloud Kubernetes source precedence depends on the integration path and version. Do not assume “Secret always beats ConfigMap”, or that every remote source beats environment variables. Check [Spring Cloud Kubernetes — Property source precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence) for the mechanism in use.
 
-Một lỗi thường gặp là đặt giá trị hợp lệ bằng `withPropertyValues` cho mọi khóa rồi mong test phát hiện ConfigMap thật có khóa sai. Thuộc tính test có thể làm thay đổi giá trị hiệu lực. Chỉ cấp bằng test những đầu vào mà kịch bản thực sự muốn mô phỏng.
+A common mistake is setting valid values with `withPropertyValues` for every key and expecting the test to catch a real ConfigMap with a bad key. Test properties can alter effective values. Only supply through test properties the inputs that the scenario genuinely intends to simulate.
 
-## 7. Thiết kế validation theo dữ liệu nghiệp vụ
+## 7. Designing Validation Around Business Data
 
-### 7.1. Phân biệt thiếu, rỗng và sai định dạng
+### 7.1. Distinguishing Missing, Empty, and Malformed
 
-Ba tình huống sau cần kỳ vọng rõ:
+The three situations below need clear expectations:
 
 ~~~text
-Không có catalog.client.service-id
+Missing catalog.client.service-id
 catalog.client.service-id=
 catalog.client.service-id=   
 ~~~
 
-Với `@NotBlank` trong ví dụ, cả ba đều không được chấp nhận. Với một thuộc tính khác, kết quả còn phụ thuộc kiểu Java, converter, mặc định và constraint.
+With `@NotBlank` in the example, all three are rejected. For another property, the outcome also depends on the Java type, converter, defaults, and constraints.
 
-Một `int` có thể mang giá trị `0` nếu không có thiết kế mặc định phù hợp; một `Integer` có thể mang `null`. Vì vậy, chọn kiểu dữ liệu và constraint theo hợp đồng, không suy rằng “không có khóa” luôn tương đương “giá trị không hợp lệ”.
+A primitive `int` can hold `0` if defaults are not designed carefully; an `Integer` can hold `null`. Therefore, choose data types and constraints according to the contract instead of assuming “missing key” is always equivalent to “invalid value”.
 
-Với `Duration`, kiểm tra ít nhất:
+For `Duration`, test at least:
 
-- Đơn vị dự định sử dụng, chẳng hạn `750ms` hoặc `2s`.
-- Giá trị ở hai biên.
-- Giá trị bên ngoài biên.
-- Chuỗi không chuyển kiểu được.
-- Hành vi khi khóa vắng hoặc rỗng nếu người vận hành có thể tạo tình huống đó.
+- Intended units, such as `750ms` or `2s`.
+- Values at both boundaries.
+- Values outside the boundaries.
+- Unconvertible strings.
+- Behavior when the key is absent or empty if operators could create that situation.
 
-Nếu hệ thống chấp nhận số không kèm đơn vị, cần ghi và test rõ đơn vị mặc định hoặc dùng `@DurationUnit` theo thiết kế. Tránh để người vận hành và mã nguồn hiểu cùng một con số theo hai đơn vị khác nhau.
+If the system accepts unitless numbers, explicitly document and test the default unit or use `@DurationUnit` as designed. Avoid letting operators and code interpret the same number in two different units.
 
-### 7.2. Kiểm tra quan hệ nhiều trường
+### 7.2. Testing Multi-Field Relationships
 
-Constraint đơn lẻ `@Min(1)` không thể diễn đạt đầy đủ “nếu bật retry thì cần ít nhất hai lần gọi”. Test có thể có các trường hợp:
+A single `@Min(1)` constraint cannot fully express “if retry is enabled, at least two attempts are required”. Tests can cover these cases:
 
-| `enabled` | `max-attempts` | Kết quả theo hợp đồng |
+| `enabled` | `max-attempts` | Contract Outcome |
 | --- | --- | --- |
-| `false` | `1` | Hợp lệ |
-| `true` | `1` | Không hợp lệ |
-| `true` | `2` | Hợp lệ |
-| `true` | `6` | Không hợp lệ |
+| `false` | `1` | Valid |
+| `true` | `1` | Invalid |
+| `true` | `2` | Valid |
+| `true` | `6` | Invalid |
 
-Trong mô hình lớn hơn, có thể viết constraint ở cấp class và `ConstraintValidator` riêng để đưa lỗi về vị trí phù hợp. Khi đó nên có test cục bộ cho quy tắc phức tạp và một số test context để xác nhận quy tắc thực sự tham gia pipeline cấu hình.
+In a larger model, you can write a class-level constraint and a dedicated `ConstraintValidator` to attach errors to the right location. In that case, include local tests for complex rules and some context tests to confirm the rule actually participates in the configuration pipeline.
 
-Không chỉ test hàm kiểm tra quy tắc rồi bỏ qua đường khởi tạo bean. Một hàm đúng nhưng chưa được framework gọi vẫn không bảo vệ ứng dụng lúc khởi động.
+Do not only unit-test the validation function and skip the bean startup path. A working function that the framework never invokes still leaves the application unprotected at startup.
 
-### 7.3. Dùng chế độ khóa nghiêm ngặt có chủ đích
+### 7.3. Using Strict Key Mode Intentionally
 
-Khóa gõ nhầm có thể để ứng dụng chạy với giá trị mặc định không mong muốn:
+A mistyped key can leave the application running with an unintended default value:
 
 ~~~properties
 catalog.client.connect-timeot=750ms
 ~~~
 
-Test khóa dư trong ví dụ bắt trường hợp này vì prefix được cấu hình nghiêm ngặt. Nếu dự án cho phép bỏ qua khóa chưa biết để giữ tương thích, thay đổi kỳ vọng test và ghi rõ lựa chọn đó; đừng để test và hợp đồng vận hành mâu thuẫn nhau.
+The unknown-key test in the example catches this because the prefix is configured in strict mode. If the project allows ignoring unknown keys for compatibility, update the test expectation and document that choice; do not let tests and operational contracts contradict one another.
 
-Với list hoặc map cấu hình phức tạp, bổ sung phép thử cho định dạng index, khóa có dấu chấm và hành vi ghi đè giữa các nguồn. Chỉ cần thêm những trường hợp mà mô hình ứng dụng thực sự hỗ trợ, thay vì kiểm thử lại toàn bộ khả năng của framework.
+For complex configuration lists or maps, add tests for index formatting, dotted keys, and override behavior across sources. Only add cases that the application's model genuinely supports, rather than re-testing every capability of the framework.
 
-## 8. Áp dụng với Secret mà không đưa bí mật vào kết quả test
+## 8. Applying This to Secrets Without Leaking Secrets in Test Output
 
-Binding của dữ liệu lấy từ Secret vẫn cần kiểm tra kiểu, tên khóa và ràng buộc. Tuy nhiên, nơi lưu dữ liệu là Secret không làm giá trị tự được che trong mọi assertion, exception hoặc log.
+Binding data loaded from a Secret still needs checks for types, key names, and constraints. However, storing data in a Secret does not automatically mask values across every assertion, exception, or log.
 
-Nguyên tắc cho fixture:
+Guidelines for fixtures:
 
-- Chỉ dùng giá trị giả dành cho test, không sao chép token hoặc mật khẩu thật.
-- Kiểm tra lỗi bằng loại exception, mã constraint và đường dẫn thuộc tính khi có thể.
-- Không in toàn bộ property source hoặc bean chứa credential để chẩn đoán.
-- Xem cả cách assertion framework hiển thị giá trị thất bại.
+- Only use dummy values meant for tests; never copy real tokens or passwords.
+- Assert failures by exception type, constraint code, and property path whenever possible.
+- Do not print entire property sources or credential-holding beans for diagnostics.
+- Check how the assertion framework displays failing values too.
 
-Record tự sinh `toString()` theo các component. Mẫu record trong bài chỉ chứa dữ liệu không nhạy cảm. Nếu bổ sung credential vào record hoặc JavaBean, thiết kế cách che dữ liệu phù hợp; chỉ sửa `toString()` cũng chưa loại bỏ mọi khả năng lộ rejected value trong báo lỗi binding.
+Java records auto-generate `toString()` from their components. The record in this lesson only holds non-sensitive data. If you add credentials to a record or JavaBean, design appropriate masking; overriding `toString()` alone still does not eliminate every way a rejected value can appear in binding error reports.
 
-Khi Secret dùng `data`, Kubernetes manifest biểu diễn dữ liệu bằng base64. Đó là lớp biểu diễn của tài nguyên Kubernetes. Test binder sau khi nguồn đã nạp phải nhận giá trị ứng dụng cần dùng, không tùy tiện cấp chuỗi base64 rồi mong binder tự giải mã mọi trường `String`.
+When a Secret uses `data`, the Kubernetes manifest encodes values in base64. That is the Kubernetes resource representation layer. Binder tests after source loading must receive the application-ready value, rather than arbitrarily passing base64 strings and expecting the binder to decode every `String` field.
 
-Các tình huống nên tách riêng:
+Situations to test separately:
 
-| Tình huống | Cần kiểm chứng |
+| Situation | What to Verify |
 | --- | --- |
-| Secret thiếu khóa bắt buộc | Hợp đồng cấu hình từ chối dữ liệu thiếu |
-| Sai tên thuộc tính sau bước ánh xạ | Bean nhận đúng khóa hoặc báo thiếu rõ ràng |
-| Người dùng/ServiceAccount không có quyền | Đường nạp API báo lỗi đúng chính sách |
-| Credential đúng định dạng nhưng bị hệ thống đích từ chối | Test tích hợp với hệ thống đích hoặc bản thay thế phù hợp |
+| Secret missing a required key | Configuration contract rejects missing data |
+| Wrong property name after mapping step | Bean receives the right key or clearly reports it missing |
+| User/ServiceAccount lacks permission | API loading path reports error per policy |
+| Well-formed credential rejected by target system | Integration test with target system or suitable substitute |
 
-Validation cục bộ không nên thử xác thực với hệ thống đích. Điều đó sẽ làm lẫn lỗi dữ liệu cấu hình với lỗi mạng hoặc chính sách của bên ngoài.
+Local validation should not attempt to authenticate against the target system. That mixes configuration data errors with external network or policy failures.
 
-## 9. Khởi động hợp lệ chưa bảo đảm refresh an toàn
+## 9. Valid Startup Does Not Guarantee Safe Refresh
 
-Các test với `ApplicationContextRunner` ở trên tạo context mới cho mỗi kịch bản. Chúng kiểm tra binding và validation khi tạo bean. Chúng chưa mô phỏng một context đang phục vụ yêu cầu rồi nhận cấu hình mới.
+The `ApplicationContextRunner` tests above create a fresh context for each scenario. They test binding and validation during bean creation. They do not simulate an already-serving context receiving new configuration.
 
-Với Configuration Watcher, cần bổ sung test tích hợp cho đường cập nhật:
+With Configuration Watcher, add integration tests for the update path:
 
 ~~~text
-Phiên bản cấu hình A hợp lệ
-    -> ứng dụng đang dùng A
-    -> nguồn thay đổi sang B
-    -> watcher phát hiện và thông báo
-    -> cơ chế refresh/rebind của ứng dụng xử lý
-    -> quan sát cấu hình và hành vi thực tế của từng instance
+Valid configuration version A
+    -> application is actively using A
+    -> source changes to B
+    -> watcher detects and notifies
+    -> application refresh/rebind mechanism processes it
+    -> observe actual configuration and behavior of each instance
 ~~~
 
-Các câu hỏi phải trả lời cho cả B hợp lệ và B không hợp lệ:
+Questions that must be answered for both valid B and invalid B:
 
-1. Sự kiện thay đổi có đến đúng ứng dụng không?
-2. Bean hoặc thành phần nào có thể được cập nhật theo cơ chế đang dùng?
-3. Validation có được thực hiện trên đường cập nhật đó không?
-4. Nếu cập nhật thất bại, ứng dụng tiếp tục dùng A, báo lỗi hay cần khởi động lại?
-5. Có instance nào đã cập nhật trong khi instance khác còn giữ phiên bản cũ?
-6. HTTP client, pool hoặc cache sử dụng cấu hình có thay đổi theo hay không?
+1. Does the change event reach the right application?
+2. Which beans or components can be updated under the active strategy?
+3. Does validation run along that update path?
+4. If updating fails, does the application keep using A, report an error, or require a restart?
+5. Has one instance updated while another replica still holds the old version?
+6. Do HTTP clients, pools, or caches consuming the configuration update accordingly?
 
-Không mặc định record constructor-bound trong bài có thể được sửa tại chỗ khi refresh. Cơ chế cập nhật phải phù hợp với tính bất biến, scope và cách tạo thành phần sử dụng cấu hình.
+Do not assume a constructor-bound record in this lesson can be mutated in place during a refresh. The update strategy must match immutability, bean scope, and how consuming components are constructed.
 
-Cũng không coi việc Bean Validation báo lỗi là bằng chứng hệ thống tự rollback cấu hình theo một giao dịch. Nếu cần cam kết giữ bản hợp lệ gần nhất, phải thiết kế cơ chế đó và kiểm thử trạng thái sau khi từ chối cập nhật.
+Also do not treat Bean Validation throwing an error as proof that the system transactionally rolls back configuration. If you must guarantee keeping the last valid version, design that mechanism explicitly and test post-rejection state.
 
-Cơ chế thông báo và làm mới của watcher được mô tả trong [Spring Cloud Kubernetes — Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html). Chỉ đưa watcher vào bài thử khi ứng dụng có yêu cầu cập nhật động; ứng dụng nạp cấu hình lúc khởi động có thể dùng rollout với cấu hình được quản lý phiên bản.
+Watcher notification and refresh mechanisms are described in [Spring Cloud Kubernetes — Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html). Only include the watcher in tests when the application requires dynamic updates; applications loading configuration at startup can rely on rollouts with versioned configuration.
 
-## 10. Nối test cấu hình với DiscoveryClient, LoadBalancer và sức khỏe Pod
+## 10. Connecting Config Tests to DiscoveryClient, LoadBalancer, and Pod Health
 
-Một thuộc tính `service-id=catalog` vượt qua `@NotBlank` chỉ chứng minh nó có dữ liệu. Muốn chứng minh DiscoveryClient tìm được dịch vụ cần test đúng namespace, nguồn discovery và quyền truy cập.
+A `service-id=catalog` property passing `@NotBlank` only proves it contains text. Proving DiscoveryClient finds the service requires testing the right namespace, discovery source, and access permissions.
 
-Tương tự:
+Similarly:
 
-| Kết quả test binding | Việc cần kiểm tra tiếp nếu ứng dụng sử dụng |
+| Binding Test Result | Next Thing to Verify If Used by the Application |
 | --- | --- |
-| Service ID hợp lệ | DiscoveryClient tìm đúng tập instance |
-| Timeout là `Duration` đúng | HTTP client thực sự nhận và dùng timeout đó |
-| Số lần thử nằm trong khoảng | Cơ chế retry của đường gọi thực thi đúng chính sách |
-| Chọn chế độ load balancing đúng kiểu | Client sử dụng đúng đường gọi và backend mong đợi |
-| Bean khởi tạo thành công | Readiness và phép thử nghiệp vụ phản ánh đúng khả năng phục vụ |
-| Cấu hình mới bind thành công | Từng thành phần sử dụng và từng replica đã áp dụng phiên bản nào |
+| Valid service ID | DiscoveryClient finds the right instance set |
+| Timeout is a valid `Duration` | HTTP client actually receives and applies that timeout |
+| Retry count is within range | Call-path retry mechanism enforces the policy |
+| Load-balancing mode is valid type | Client uses the expected call path and backends |
+| Bean initializes cleanly | Readiness and business probes reflect actual serving capability |
+| New config binds cleanly | Which consumers and replicas applied which version |
 
-Không dùng health `UP` làm thay thế assertion của bean cấu hình. Ngược lại, cũng không suy rằng binding thành công là đủ để Pod Ready hoặc mọi downstream truy cập được.
+Do not use `UP` health status as a substitute for configuration bean assertions. Conversely, do not conclude that successful binding alone is enough for a Pod to be Ready or for every downstream service to be reachable.
 
-Các lớp kiểm thử có thể được tổ chức:
+Test layers can be organized as:
 
-- **Test hợp đồng cấu hình:** context nhỏ như bài học, chạy cho mỗi thay đổi liên quan.
-- **Test thành phần:** xác nhận mã tạo client truyền đúng giá trị từ bean cấu hình.
-- **Test tích hợp nguồn:** kiểm tra Config Data, Spring Cloud Kubernetes, tên nguồn và RBAC.
-- **Test triển khai:** kiểm tra startup, readiness, cập nhật và lỗi trên Pod trong môi trường phù hợp.
+- **Configuration contract tests:** small context like in this lesson, run on every relevant change.
+- **Component tests:** verify client-building code passes values from the configuration bean accurately.
+- **Source integration tests:** verify Config Data, Spring Cloud Kubernetes, source names, and RBAC.
+- **Deployment tests:** verify startup, readiness, updates, and failures on Pods in an appropriate environment.
 
-Mỗi lớp bổ sung một loại bằng chứng. Không cần biến test hợp đồng thành một bản triển khai Kubernetes hoàn chỉnh.
+Each layer adds a distinct kind of evidence. There is no need to turn contract tests into a full Kubernetes deployment.
 
-## 11. Chẩn đoán khi test không cho kết quả mong đợi
+## 11. Diagnosing Unexpected Test Results
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Inspect |
 | --- | --- |
-| Giá trị sai vẫn không làm context thất bại | Bean chưa đăng ký, thiếu `@Validated`, thiếu provider hoặc constraint chưa áp dụng đúng |
-| Test mặc định thất bại vì retry là `null` | Cách tạo đối tượng lồng và `@DefaultValue` |
-| Test âm vượt qua vì một lỗi không liên quan | Assertion chỉ kiểm tra `hasFailed()`, chưa kiểm tra loại lỗi |
-| YAML test xanh dù payload thiếu khóa | Fixture khác đang cấp lại cùng khóa |
-| Biến chữ hoa không bind đúng | Loại/tên property source và quy tắc biến môi trường |
-| Test xanh trên máy cá nhân nhưng lỗi ở CI | Nguồn ngoài, profile, dependency hoặc version chưa được chốt rõ |
-| Test context nhỏ vô tình gọi API server | Đã nạp thêm Config Data/import hoặc configuration ngoài phạm vi |
-| Exception chứa giá trị nhạy cảm | Fixture dùng bí mật thật hoặc log/assertion in quá nhiều dữ liệu |
-| Test startup xanh nhưng refresh lỗi | Hai phép thử đi qua hai vòng đời khác nhau |
-| Binding đúng nhưng client không đổi hành vi | Thành phần sử dụng vẫn giữ giá trị hoặc đối tượng đã tạo từ trước |
+| Invalid values still do not fail the context | Bean not registered, missing `@Validated`, missing validation provider, or constraint not applied properly |
+| Default test fails because retry is `null` | Nested object instantiation and `@DefaultValue` |
+| Negative test passes due to an unrelated error | Assertion only checks `hasFailed()`, without checking the failure type |
+| YAML test passes even when payload misses a key | Another fixture re-supplied the same key |
+| Uppercase variables do not bind properly | Property source type/name and environment variable naming rules |
+| Test passes locally but fails in CI | External source, profile, dependency, or version not pinned clearly |
+| Small context test unexpectedly calls API server | Extra Config Data/import or out-of-scope configuration loaded |
+| Exception exposes sensitive values | Fixture used real secrets or logs/assertions printed too much data |
+| Startup test passes while refresh fails | The two tests exercise two different lifecycles |
+| Binding succeeds yet client behavior stays unchanged | Consumer still holds previously created values or objects |
 
-Khi thay đổi mô hình cấu hình, sửa fixture và assertion theo hợp đồng mới. Nếu đổi `@ConfigurationProperties` record thành JavaBean hoặc thay đường refresh, kiểm tra lại những giả định về mặc định và vòng đời bean.
+When changing the configuration model, update fixtures and assertions to match the new contract. If converting a `@ConfigurationProperties` record into a JavaBean or changing the refresh path, re-check assumptions around defaults and bean lifecycles.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Exercise and Completion Criteria
 
-Thực hiện trong một dự án thử nghiệm phù hợp với bộ phiên bản đã chọn:
+Implement this in a sample project matching your chosen version set:
 
-1. Thêm mô hình cấu hình và đăng ký bean theo ví dụ.
-2. Tạo test context nhỏ; xác nhận test dữ liệu hợp lệ và mặc định kiểm tra đúng giá trị bean.
-3. Bổ sung trường hợp thiếu, trắng, sai kiểu và ngoài khoảng.
-4. Kiểm tra lỗi lồng nhau, quy tắc retry và khóa gõ nhầm.
-5. Parse payload YAML đại diện rồi binding bằng chính lớp cấu hình của ứng dụng.
-6. Mô phỏng biến môi trường bằng property source phù hợp và kiểm tra kết quả ghi đè.
-7. Ghi rõ những phần chưa được phép thử chứng minh: tải nguồn Kubernetes, RBAC, gọi downstream và refresh.
-8. Nếu ứng dụng dùng cập nhật động, thiết kế thêm phép thử riêng cho cấu hình mới không hợp lệ và trạng thái còn hiệu lực sau lỗi.
+1. Add the configuration model and register the bean per the example.
+2. Create a small context test; confirm valid-data and defaults tests assert exact bean values.
+3. Add cases for missing, blank, wrong type, and out-of-range values.
+4. Test nested errors, retry consistency rules, and mistyped keys.
+5. Parse a representative YAML payload and bind it using the application's actual configuration class.
+6. Simulate environment variables with the proper property source type and verify override behavior.
+7. Document what these tests do not prove yet: Kubernetes source loading, RBAC, downstream calls, and refresh.
+8. If the application uses dynamic updates, design a separate test for invalid updated configuration and the effective state after rejection.
 
-Một bộ test đạt mục tiêu khi lỗi cấu hình liên quan có thể bị phát hiện từ đầu vào xác định, test chỉ rõ nhóm nguyên nhân và các assertion chứng minh được đối tượng cấu hình nhận đúng dữ liệu. Bằng chứng về nguồn Kubernetes và hành vi runtime được bổ sung ở lớp tích hợp tương ứng.
+A test suite meets its goal when configuration bugs can be caught from deterministic inputs, tests pinpoint the cause category, and assertions prove the configuration object receives the right data. Evidence for Kubernetes sources and runtime behavior belongs in the corresponding integration layer.

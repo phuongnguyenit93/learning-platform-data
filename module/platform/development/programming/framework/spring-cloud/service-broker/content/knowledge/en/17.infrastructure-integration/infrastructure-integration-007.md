@@ -1,70 +1,70 @@
-# Đối chiếu tác vụ OSB với mã công việc bất đồng bộ của nhà cung cấp
+# Reconciling OSB Operations with Asynchronous Provider Job IDs
 
-Khi nền tảng yêu cầu tạo, cập nhật hoặc thu hồi service instance, service broker có thể phải gọi API của nhà cung cấp hạ tầng. Nhiều provider không hoàn tất ngay trong HTTP request đầu tiên. Họ tiếp nhận yêu cầu, tạo một công việc nền và trả về mã job để client theo dõi. Trong khi đó, Open Service Broker API (OSB API) cũng có cơ chế bất đồng bộ riêng: broker trả response chấp nhận operation và cung cấp operation ID để nền tảng truy vấn `last_operation`.
+When a platform requests creating, updating, or reclaiming a service instance, the service broker may need to call an infrastructure provider's API. Many providers do not complete immediately within the initial HTTP request. They accept the request, launch a background job, and return a job ID for the client to track. Meanwhile, the Open Service Broker API (OSB API) also has its own asynchronous mechanism: the broker returns an acceptance response for the operation and provides an operation ID for the platform to query `last_operation`.
 
-Hai mã này phục vụ hai hợp đồng khác nhau. **Broker operation ID** là định danh mà broker công bố cho nền tảng theo OSB API. **Provider job ID** là định danh nội bộ mà nhà cung cấp trả cho broker để theo dõi công việc ở hạ tầng. Broker phải lưu mapping giữa chúng, theo dõi provider job, chuyển trạng thái sang mô hình OSB và chỉ báo thành công khi kết quả thực tế đã được xác nhận.
+These two identifiers serve two distinct contracts. The **broker operation ID** is the identifier published by the broker to the platform under the OSB API. The **provider job ID** is the internal identifier returned by the provider to the broker to track work in the infrastructure. The broker must persist the mapping between them, monitor the provider job, translate states into the OSB model, and only report success once actual results are verified.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, mapping này là một phần của trạng thái bền vững. Nó giúp broker tiếp tục theo dõi sau restart, xử lý callback hoặc polling, chống retry trùng, đối soát khi response provider bị mất và trả kết quả nhất quán cho nền tảng.
+With `SPRING_CLOUD_SERVICE_BROKER`, this mapping is part of durable state. It lets the broker resume tracking after restarts, handle callbacks or polling, prevent duplicate retries, reconcile when provider responses are lost, and return consistent results to the platform.
 
-## 1. Hai lớp operation trong một luồng bất đồng bộ
+## 1. Two Operation Layers in an Asynchronous Flow
 
-Một luồng bất đồng bộ có hai bên theo dõi công việc:
+An asynchronous flow has two parties tracking work:
 
-- Nền tảng OSB theo dõi operation mà broker đã chấp nhận.
-- Broker theo dõi job mà provider đã tạo hoặc tiếp nhận.
+- The OSB platform tracks the operation accepted by the broker.
+- The broker tracks the job created or accepted by the provider.
 
-Ví dụ nền tảng gửi yêu cầu provision PostgreSQL. Broker xác thực request, ghi operation `op-301` và gọi provider. Provider trả job `job-8842`. Broker lưu mapping `op-301` → `job-8842`, worker theo dõi job provider và cập nhật operation. Nền tảng chỉ biết `op-301`; nó không cần gọi API provider hoặc hiểu định dạng job của provider.
+For example, the platform sends a PostgreSQL provision request. The broker validates the request, records operation `op-301`, and calls the provider. The provider returns job `job-8842`. The broker saves the mapping `op-301` → `job-8842`, a worker monitors the provider job, and updates the operation. The platform only knows `op-301`; it does not need to call the provider API or understand the provider's job format.
 
 ```mermaid
 sequenceDiagram
-    participant P as Nền tảng OSB
+    participant P as OSB Platform
     participant B as Service Broker
     participant DB as Operation Store
     participant X as Provider API
     participant W as Broker Worker
     P->>B: Provision (accepts_incomplete=true)
-    B->>DB: Lưu broker operation op-301
+    B->>DB: Save broker operation op-301
     B->>X: Create database (idempotency key)
     X-->>B: Provider job ID job-8842
-    B->>DB: Lưu op-301 -> job-8842
+    B->>DB: Save op-301 -> job-8842
     B-->>P: 202 Accepted, operation=op-301
     W->>X: GET job-8842
     X-->>W: RUNNING
-    W->>DB: Cập nhật trạng thái operation
+    W->>DB: Update operation state
     P->>B: GET last_operation?operation=op-301
     B-->>P: state=in progress
     W->>X: GET job-8842
     X-->>W: SUCCEEDED
-    W->>DB: Xác minh resource và đánh dấu hoàn tất
+    W->>DB: Verify resource and mark completed
     P->>B: GET last_operation?operation=op-301
     B-->>P: state=succeeded
 ```
 
-Broker là lớp trung gian chuyển đổi trạng thái và bảo vệ ranh giới giữa nền tảng với provider. Không nên đưa provider job ID ra ngoài như thể đó là operation ID OSB.
+The broker is the intermediary layer that translates states and guards the boundary between the platform and the provider. Never expose the provider job ID externally as if it were the OSB operation ID.
 
-## 2. Phân biệt các loại định danh
+## 2. Distinguishing Identifier Types
 
-Một request có thể đi qua nhiều hệ thống và nhận nhiều mã khác nhau. Cần đặt tên và lưu riêng từng loại:
+A request can cross multiple systems and receive multiple distinct codes. Name and persist each type separately:
 
-| Định danh | Ai tạo? | Ai sử dụng? | Phạm vi |
+| Identifier | Created By | Used By | Scope |
 |---|---|---|---|
-| `service_instance_id` | Nền tảng | Nền tảng và broker | Service instance theo OSB |
-| `operation_id` | Broker | Nền tảng và broker | Một operation OSB trên instance |
-| `provider_job_id` | Provider | Broker và provider | Một job bất đồng bộ ở provider |
-| `provider_resource_id` | Provider | Broker và provider | Tài nguyên thật được tạo/quản lý |
-| `provider_request_id` | Provider hoặc gateway | Hỗ trợ trace request | Một lần gọi HTTP/API; có thể không đại diện job bền vững |
-| `correlation_id` | Broker hoặc hệ thống quan sát | Log, trace và các thành phần nội bộ | Liên kết dấu vết qua nhiều dịch vụ |
-| `idempotency_key` | Broker | Broker và provider nếu hỗ trợ | Nhận diện cùng yêu cầu nghiệp vụ khi retry |
+| `service_instance_id` | Platform | Platform and broker | OSB service instance |
+| `operation_id` | Broker | Platform and broker | One OSB operation on an instance |
+| `provider_job_id` | Provider | Broker and provider | One asynchronous job at the provider |
+| `provider_resource_id` | Provider | Broker and provider | Actual resource created/managed |
+| `provider_request_id` | Provider or gateway | Request tracing support | Single HTTP/API call; may not represent a durable job |
+| `correlation_id` | Broker or observability system | Logs, traces, and internal components | Correlates traces across multiple services |
+| `idempotency_key` | Broker | Broker and provider if supported | Identifies the same business request on retries |
 
-Không phải mọi provider đều trả cả `job_id`, `resource_id` và `request_id`. Có API trả resource ID ngay nhưng trạng thái resource vẫn là `CREATING`; API khác trả một URL operation; API khác nữa chỉ trả request token dùng để truy vấn trạng thái. Adapter cần hiểu semantics của từng provider và chuẩn hóa vào model nội bộ.
+Not every provider returns all of `job_id`, `resource_id`, and `request_id`. Some APIs return a resource ID immediately while the resource state is still `CREATING`; other APIs return an operation URL; still others return only a request token used to query status. Adapters must understand each provider's semantics and normalize them into an internal model.
 
-Provider job ID có thể chỉ duy nhất trong một account, region hoặc loại resource. Vì vậy, mapping nên lưu cả provider name, account/project, region, resource type và API version cần thiết để gọi đúng endpoint truy vấn.
+A provider job ID may only be unique within an account, region, or resource type. Therefore, the mapping should also store the provider name, account/project, region, resource type, and API version needed to call the right query endpoint.
 
-## 3. Broker operation ID là hợp đồng với nền tảng
+## 3. Broker Operation ID as the Contract with the Platform
 
-Khi nền tảng gửi thao tác có `accepts_incomplete=true` và broker chấp nhận xử lý nền, broker trả HTTP `202 Accepted`. Response có thể chứa trường `operation` để nền tảng gửi lại khi gọi endpoint `last_operation`.
+When the platform sends an operation with `accepts_incomplete=true` and the broker accepts background processing, the broker returns HTTP `202 Accepted`. The response may include an `operation` field for the platform to send back when calling the `last_operation` endpoint.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -77,80 +77,80 @@ Content-Type: application/json
 }
 ```
 
-`op-301` thuộc namespace của broker. Broker phải giữ nó ổn định trong suốt vòng đời operation và có thể dùng nó để tìm trạng thái sau khi process restart. Nền tảng không cần biết `job-8842`, URL truy vấn provider hoặc account nội bộ.
+`op-301` belongs to the broker's namespace. The broker must keep it stable throughout the operation lifecycle and be able to use it to look up status after a process restart. The platform does not need to know `job-8842`, provider query URLs, or internal accounts.
 
-Với OSB API, `last_operation` trả các trạng thái giao thức như `in progress`, `succeeded` hoặc `failed`. Broker có thể có nhiều trạng thái nội bộ hơn, nhưng phải ánh xạ chúng về các giá trị OSB được hỗ trợ. Không trả trực tiếp chuỗi `RUNNING`, `DONE` hay `ERROR` của provider nếu nó không thuộc vocabulary OSB.
+Under the OSB API, `last_operation` returns protocol states such as `in progress`, `succeeded`, or `failed`. The broker can maintain more granular internal states, but must map them to supported OSB values. Never return raw provider strings like `RUNNING`, `DONE`, or `ERROR` if they are not part of the OSB vocabulary.
 
-## 4. Provider job ID là chi tiết tích hợp nội bộ
+## 4. Provider Job ID as an Internal Integration Detail
 
-Provider job ID được dùng để gọi API theo dõi job hoặc hủy job nếu provider hỗ trợ. Mã này không thay thế broker operation ID vì:
+The provider job ID is used to call job-tracking APIs or cancel a job if the provider supports it. This identifier does not replace the broker operation ID because:
 
-- Nền tảng không có quyền hoặc credential để gọi provider.
-- Provider có thể thay đổi API, format ID hoặc quy tắc truy vấn.
-- Một broker operation có thể tạo nhiều provider job.
-- Provider job có thể hết retention trong khi broker vẫn cần lưu kết quả OSB.
-- Provider có thể trả request ID chỉ phục vụ tracing, không phải job ID có thể polling.
+- The platform lacks permissions or credentials to call the provider.
+- The provider may change its API, ID format, or query rules.
+- One broker operation may spawn multiple provider jobs.
+- A provider job may expire past retention while the broker still needs to retain the OSB outcome.
+- A provider may return a request ID meant only for tracing, not a pollable job ID.
 
-Broker nên giữ provider job ID trong adapter/persistence layer. Nếu cần hỗ trợ nhiều provider, domain model dùng `ProviderOperationReference` chung, còn adapter chịu trách nhiệm chuyển thành URL, header và trạng thái riêng của provider.
+The broker should keep the provider job ID inside the adapter/persistence layer. When supporting multiple providers, the domain model uses a shared `ProviderOperationReference`, while the adapter translates it into provider-specific URLs, headers, and states.
 
-## 5. Mapping bền vững giữa hai operation
+## 5. Durable Mapping Between the Two Operations
 
-Mapping phải được lưu trước khi worker bắt đầu polling. Một record tối thiểu có thể gồm:
+The mapping must be persisted before a worker starts polling. A minimal record can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `broker_operation_id` | ID trả về nền tảng |
-| `service_instance_id` | Instance mà operation đang thay đổi |
-| `operation_type` | `PROVISION`, `UPDATE` hoặc `DEPROVISION` |
-| `provider_name` | Adapter/provider cần dùng |
-| `provider_account_id` | Account/project/subscription đích |
-| `provider_region` | Region/zone/cluster nếu có |
-| `provider_job_id` | Mã job do provider trả về |
-| `provider_request_id` | Request trace ID nếu có |
-| `provider_resource_id` | Resource ID nếu đã được cấp |
-| `provider_state` | Trạng thái nguyên bản đã chuẩn hóa của provider |
-| `broker_state` | Trạng thái nội bộ của broker |
-| `osb_state` | Trạng thái trả cho `last_operation` |
-| `idempotency_key` | Khóa retry cho lệnh gửi provider |
-| `created_at`, `updated_at` | Thời điểm tạo/cập nhật |
-| `next_poll_at`, `attempt_count` | Lịch và số lần truy vấn provider |
-| `last_error_code`, `last_error_summary` | Lỗi đã lọc để chẩn đoán |
+| `broker_operation_id` | ID returned to the platform |
+| `service_instance_id` | Instance being modified by the operation |
+| `operation_type` | `PROVISION`, `UPDATE`, or `DEPROVISION` |
+| `provider_name` | Adapter/provider to use |
+| `provider_account_id` | Target account/project/subscription |
+| `provider_region` | Region/zone/cluster if applicable |
+| `provider_job_id` | Job ID returned by the provider |
+| `provider_request_id` | Request trace ID if available |
+| `provider_resource_id` | Resource ID if already assigned |
+| `provider_state` | Normalized raw provider state |
+| `broker_state` | Broker's internal state |
+| `osb_state` | State returned for `last_operation` |
+| `idempotency_key` | Retry key for commands sent to the provider |
+| `created_at`, `updated_at` | Creation/update timestamps |
+| `next_poll_at`, `attempt_count` | Schedule and provider query attempt count |
+| `last_error_code`, `last_error_summary` | Filtered error for diagnostics |
 
-Không cần mọi cột cho mọi provider. Các trường không áp dụng có thể null, nhưng semantics phải rõ. Nếu một broker operation tạo nhiều provider job, nên có bảng `provider_operation` con với khóa ngoại đến `broker_operation`, thay vì ghi đè provider job ID trước đó.
+Not every column is required for every provider. Non-applicable fields can be null, provided semantics remain clear. If one broker operation spawns multiple provider jobs, use a child `provider_operation` table with a foreign key to `broker_operation` rather than overwriting the previous provider job ID.
 
-### Ràng buộc dữ liệu
+### Data Constraints
 
-- `broker_operation_id` duy nhất trong phạm vi broker.
-- Một provider job reference phải được xác định cùng provider/account/region nếu ID không globally unique.
-- Operation đang hoạt động cần được khóa hoặc claim để không có nhiều worker polling và cập nhật cạnh tranh.
-- Mapping provider resource phải liên kết với đúng instance và tenant.
-- Trạng thái cuối nên có `completed_at` và không bị worker khác ghi đè thành trạng thái đang chạy.
+- `broker_operation_id` is unique within the broker scope.
+- A provider job reference must be qualified with provider/account/region if IDs are not globally unique.
+- Active operations must be locked or claimed so multiple workers do not poll and update concurrently.
+- Provider resource mappings must bind to the exact instance and tenant.
+- Terminal states should record `completed_at` and never be overwritten back to an in-progress state by another worker.
 
-## 6. Chuẩn hóa trạng thái provider sang OSB
+## 6. Normalizing Provider States to OSB
 
-Provider có thể dùng các trạng thái `PENDING`, `ACCEPTED`, `QUEUED`, `RUNNING`, `IN_PROGRESS`, `SUCCEEDED`, `DONE`, `FAILED`, `CANCELLED`, `DELETING` hoặc nhiều trạng thái riêng. Broker cần có bảng mapping theo từng adapter.
+Providers may use states such as `PENDING`, `ACCEPTED`, `QUEUED`, `RUNNING`, `IN_PROGRESS`, `SUCCEEDED`, `DONE`, `FAILED`, `CANCELLED`, `DELETING`, or many proprietary states. The broker needs a mapping table per adapter.
 
-Ví dụ mapping:
+Mapping example:
 
-| Provider state (minh họa) | Broker state | OSB `last_operation` |
+| Provider state (illustrative) | Broker state | OSB `last_operation` |
 |---|---|---|
 | `PENDING`, `ACCEPTED`, `QUEUED` | `QUEUED` | `in progress` |
 | `RUNNING`, `RESIZING`, `CREATING` | `IN_PROGRESS` | `in progress` |
-| `SUCCEEDED`, `DONE`, `COMPLETED` | `VERIFYING` trước khi xác nhận resource | Chưa vội trả `succeeded` |
-| Provider job hoàn tất và resource đã đạt desired state | `SUCCEEDED` | `succeeded` |
-| `FAILED`, lỗi cuối không thể retry | `FAILED` | `failed` |
-| `CANCELLED`, `ABORTED` | Theo policy: `FAILED` hoặc trạng thái hủy nội bộ | Thường ánh xạ `failed` nếu operation không đạt mục tiêu |
-| Trạng thái không biết | `UNKNOWN`/`RECONCILING` | Thường giữ `in progress` trong thời gian đối soát, sau đó kết luận |
+| `SUCCEEDED`, `DONE`, `COMPLETED` | `VERIFYING` before confirming resource | Do not rush to return `succeeded` |
+| Provider job completed and resource reached desired state | `SUCCEEDED` | `succeeded` |
+| `FAILED`, non-retryable terminal error | `FAILED` | `failed` |
+| `CANCELLED`, `ABORTED` | Per policy: `FAILED` or internal canceled state | Usually maps to `failed` if the operation did not achieve its goal |
+| Unknown state | `UNKNOWN`/`RECONCILING` | Usually keeps `in progress` during reconciliation, then concludes |
 
-Không ánh xạ trạng thái provider một cách máy móc. `COMPLETED` có thể chỉ có nghĩa provider đã chạy xong workflow, trong khi tài nguyên vẫn cần health check hoặc chưa đạt cấu hình đích. Broker chỉ chuyển OSB state sang `succeeded` khi điều kiện hoàn tất của nghiệp vụ đã được xác minh.
+Never map provider states mechanically. `COMPLETED` may simply mean the provider finished its workflow while the resource still needs health checks or has not reached the target configuration. The broker only transitions the OSB state to `succeeded` once business completion criteria are verified.
 
-Nếu provider trả trạng thái mới mà adapter chưa nhận diện, không nên tự coi là thành công. Giữ operation ở trạng thái cần đối soát, ghi metric/log và áp dụng timeout vận hành để không để nền tảng polling `in progress` vô hạn.
+If a provider returns a new state unrecognized by the adapter, do not assume success. Keep the operation in a reconciliation state, emit metrics/logs, and enforce an operational timeout so the platform does not poll `in progress` forever.
 
-## 7. Một broker operation có thể gồm nhiều provider job
+## 7. One Broker Operation May Span Multiple Provider Jobs
 
-Provision một dịch vụ phức hợp có thể cần tạo network, firewall rule, database, backup policy và DNS record. Provider có thể trả một job cho mỗi bước hoặc một job tổng hợp. Broker operation là đơn vị nghiệp vụ tổng thể; provider jobs là các bước triển khai bên dưới.
+Provisioning a composite service may require creating a network, firewall rules, database, backup policy, and DNS record. The provider might return one job per step or a composite job. The broker operation is the overarching business unit; provider jobs are the underlying execution steps.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -167,39 +167,39 @@ flowchart TD
     A --> R[OSB last_operation]
 ```
 
-Broker cần định nghĩa dependency và điều kiện hoàn tất. Ví dụ database chỉ được tạo sau khi network sẵn sàng; DNS chỉ được cập nhật sau khi database endpoint tồn tại. Nếu một bước thất bại, workflow có thể retry bước đó, chạy compensation cho các bước đã thành công hoặc giữ tài nguyên ở trạng thái cần can thiệp.
+The broker must define dependencies and completion conditions. For instance, the database is only created after the network is ready; DNS is only updated once the database endpoint exists. If a step fails, the workflow can retry that step, run compensation for completed steps, or leave resources in an intervention-required state.
 
-Không đánh dấu operation thành `succeeded` khi chỉ một provider job trong số nhiều job đã hoàn tất. Cần kiểm tra tất cả bước bắt buộc và trạng thái resource cuối.
+Never mark the operation `succeeded` when only one of several provider jobs has completed. Verify all mandatory steps and the final resource state.
 
-## 8. Provider API trả job ID như thế nào?
+## 8. How Do Provider APIs Return Job IDs?
 
-Mỗi provider có giao thức riêng. Một số mẫu phổ biến:
+Each provider has its own protocol. Common patterns include:
 
-| Kiểu provider response | Cách broker tiếp tục |
+| Provider Response Pattern | How the Broker Proceeds |
 |---|---|
-| HTTP `202` cùng JSON `jobId` | Lưu job ID, polling endpoint theo tài liệu provider |
-| HTTP `202` cùng `Location` header | Lưu operation URL đã xác thực/chuẩn hóa và polling theo provider contract |
-| HTTP `201` cùng resource ID, resource đang `CREATING` | Lưu resource ID rồi truy vấn trạng thái resource |
-| HTTP `200` với kết quả cuối | Xác minh resource và hoàn tất nếu nghiệp vụ đã đạt |
-| Response có `requestId` nhưng không có job endpoint | Dùng cho trace; cần cơ chế provider khác để xác định kết quả |
-| Webhook/callback | Xác thực callback, deduplicate event và cập nhật operation |
+| HTTP `202` with JSON `jobId` | Save job ID; poll endpoint per provider documentation |
+| HTTP `202` with `Location` header | Save validated/normalized operation URL and poll per provider contract |
+| HTTP `201` with resource ID, resource in `CREATING` | Save resource ID and query resource status |
+| HTTP `200` with final result | Verify resource and complete if business criteria are met |
+| Response has `requestId` but no job endpoint | Use for tracing; use another provider mechanism to determine outcome |
+| Webhook/callback | Authenticate callback, deduplicate events, and update operation |
 
-Không giả định mọi HTTP `202` đều trả một trường tên `jobId`, hoặc mọi `Location` đều an toàn để gọi trực tiếp. Adapter phải kiểm tra response schema, host/path được phép, authentication và semantics của endpoint. Không gọi một URL tùy ý từ response provider nếu điều đó có thể tạo SSRF hoặc vượt trust boundary.
+Do not assume every HTTP `202` returns a field named `jobId`, or that every `Location` header is safe to call directly. The adapter must validate response schemas, allowed hosts/paths, authentication, and endpoint semantics. Never call an arbitrary URL from a provider response if doing so could introduce SSRF or cross trust boundaries.
 
-## 9. Polling provider job
+## 9. Polling Provider Jobs
 
-Nếu provider hỗ trợ polling, worker truy vấn job theo `provider_job_id` hoặc operation URL. Nên dùng lịch polling có backoff thay vì hỏi liên tục.
+When a provider supports polling, workers query the job using `provider_job_id` or the operation URL. Use a polling schedule with backoff instead of polling tightly.
 
-Ví dụ chiến lược:
+Example strategy:
 
-- Poll nhanh hơn ở những giây đầu nếu provider thường hoàn tất nhanh.
-- Tăng dần khoảng cách giữa các lần poll khi job kéo dài.
-- Thêm jitter để nhiều worker không đồng loạt gọi provider vào cùng thời điểm.
-- Tôn trọng `Retry-After` hoặc rate limit nếu provider trả về.
-- Dừng polling khi đã đạt trạng thái cuối hoặc operation bị chuyển sang reconciliation thủ công.
-- Có deadline tối đa để phát hiện job bị kẹt hoặc provider không còn trả lời.
+- Poll faster in the first few seconds if the provider usually finishes quickly.
+- Gradually widen the interval between polls for long-running jobs.
+- Add jitter so multiple workers do not hit the provider in lockstep.
+- Honor `Retry-After` or rate limits if returned by the provider.
+- Stop polling upon reaching a terminal state or when the operation moves to manual reconciliation.
+- Enforce a maximum deadline to detect stuck jobs or unresponsive providers.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 Duration nextDelay(int attempt, Duration retryAfter) {
@@ -213,94 +213,94 @@ Duration nextDelay(int attempt, Duration retryAfter) {
 }
 ```
 
-Đây là thuật toán minh họa; cần giới hạn exponent, tổng thời gian và số lần poll theo policy thực tế. Không để worker ngủ trong khi giữ database transaction hoặc giữ lock dài hạn. Lưu `next_poll_at`, nhả lease và để scheduler/queue kích hoạt lần kiểm tra kế tiếp.
+This is an illustrative algorithm; cap the exponent, total duration, and poll count per real policy. Never sleep a worker while holding a database transaction or long-lived lock. Persist `next_poll_at`, release the lease, and let the scheduler/queue trigger the next check.
 
-## 10. Callback từ provider
+## 10. Callbacks from Providers
 
-Một số provider gửi webhook khi job thay đổi trạng thái. Callback có thể giảm polling nhưng không thay thế hoàn toàn việc đối soát: webhook có thể đến trễ, lặp, sai thứ tự hoặc bị mất.
+Some providers send webhooks when a job changes state. Callbacks can reduce polling, but do not completely replace reconciliation: webhooks can arrive late, duplicate, arrive out of order, or be dropped.
 
-Khi nhận callback, broker cần:
+Upon receiving a callback, the broker must:
 
-1. Xác thực chữ ký, mTLS hoặc cơ chế xác thực webhook của provider.
-2. Kiểm tra timestamp/nonce để giảm nguy cơ replay.
-3. Tra cứu mapping provider job trong phạm vi account/tenant phù hợp.
-4. Deduplicate event ID hoặc version để callback lặp không gây side effect.
-5. Xử lý sự kiện theo thứ tự hợp lệ; không cho callback cũ ghi đè trạng thái mới.
-6. Đọc lại trạng thái job/resource từ provider nếu payload không đủ tin cậy hoặc không chứa version đáng tin.
-7. Cập nhật broker operation và ghi audit.
+1. Verify the provider's webhook signature, mTLS, or authentication mechanism.
+2. Check timestamps/nonces to mitigate replay risks.
+3. Look up the provider job mapping within the appropriate account/tenant scope.
+4. Deduplicate by event ID or version so duplicate callbacks cause no side effects.
+5. Process events in valid order; never let a stale callback overwrite a newer state.
+6. Re-read job/resource state from the provider if the payload is untrusted or lacks a reliable version.
+7. Update the broker operation and write an audit log.
 
-Callback chỉ là tín hiệu rằng có thể đã có thay đổi. Nếu provider webhook không có chữ ký hoặc cơ chế xác thực mạnh, không dùng payload callback làm bằng chứng duy nhất để đánh dấu `succeeded`.
+A callback is merely a signal that a change may have occurred. If a provider webhook lacks signatures or strong authentication, never treat the callback payload as sole proof to mark `succeeded`.
 
-## 11. Khoảng trống khi provider nhận job nhưng broker chưa lưu job ID
+## 11. The Gap When the Provider Accepts a Job Before the Broker Persists the Job ID
 
-Đây là một failure window quan trọng:
+This is a critical failure window:
 
-1. Broker gửi `CreateDatabase` đến provider.
-2. Provider tiếp nhận và tạo job `job-8842`.
-3. Kết nối bị đứt trước khi broker nhận response hoặc process crash trước khi ghi job ID.
-4. Broker operation vẫn tồn tại nhưng chưa có `provider_job_id`.
+1. The broker sends `CreateDatabase` to the provider.
+2. The provider accepts it and creates `job-8842`.
+3. The connection drops before the broker receives the response, or the process crashes before writing the job ID.
+4. The broker operation still exists without a `provider_job_id`.
 
-Nếu broker gửi lại lệnh tạo tài nguyên một cách mù quáng, provider có thể tạo database thứ hai. Để phục hồi, cần thiết kế ngay từ lúc gửi request:
+If the broker blindly resends the resource creation command, the provider may create a second database. To recover, design for this when sending the request:
 
-- Tạo idempotency key ổn định từ broker operation ID hoặc request fingerprint.
-- Truyền key cho provider nếu API hỗ trợ và dùng cùng key khi retry.
-- Gắn broker operation ID hoặc instance ID vào metadata/tag của resource nếu provider hỗ trợ.
-- Nếu timeout, truy vấn provider theo idempotency key/tag trước khi gửi lệnh tạo lại.
-- Lưu request payload đã chuẩn hóa và provider account/region để đối soát.
-- Nếu không thể xác định provider đã nhận lệnh hay chưa, chuyển operation sang `RECONCILING` thay vì tạo lại ngay.
+- Generate a stable idempotency key from the broker operation ID or request fingerprint.
+- Pass the key to the provider if supported by the API and reuse the exact key on retries.
+- Attach the broker operation ID or instance ID to resource metadata/tags if supported by the provider.
+- On timeout, query the provider by idempotency key/tag before resending the create command.
+- Persist the normalized request payload and provider account/region for reconciliation.
+- If it cannot be determined whether the provider accepted the command, move the operation to `RECONCILING` instead of immediately recreating.
 
-Một provider request ID chỉ giúp truy vết nếu provider cho phép tìm kiếm theo ID đó. Không được giả định request ID tương đương idempotency key.
+A provider request ID only aids lookup if the provider supports searching by that ID. Never assume a request ID is equivalent to an idempotency key.
 
-## 12. Retry, idempotency và lỗi không xác định
+## 12. Retries, Idempotency, and Indeterminate Errors
 
-Broker cần phân biệt retry truy vấn trạng thái với retry lệnh tạo/cập nhật tài nguyên.
+The broker must distinguish retrying status queries from retrying resource-creating/mutating commands.
 
-| Tình huống | Hành vi khuyến nghị |
+| Scenario | Recommended Behavior |
 |---|---|
-| GET provider job timeout | Retry polling với backoff; GET thường không tạo side effect |
-| Provider trả `429` | Tôn trọng rate limit/`Retry-After` và giảm tần suất |
-| Provider trả `5xx` khi poll | Retry có giới hạn, giữ trạng thái chưa xác định |
-| Lệnh create timeout trước khi nhận job ID | Tra cứu bằng idempotency key/tag trước khi gửi lại |
-| Provider báo job failed do quota | Đánh dấu lỗi cuối hoặc chờ điều kiện thay đổi theo policy; không retry vô hạn |
-| Provider báo job không tồn tại | Kiểm tra retention, account/region và resource state trước khi kết luận |
-| Callback trùng | Deduplicate theo event ID/version |
-| Hai worker cùng poll/update operation | Dùng lease, optimistic locking hoặc atomic claim |
+| `GET` provider job times out | Retry polling with backoff; `GET` typically causes no side effects |
+| Provider returns `429` | Respect rate limits/`Retry-After` and slow down |
+| Provider returns `5xx` during poll | Bounded retry; keep state indeterminate |
+| Create command times out before receiving job ID | Look up by idempotency key/tag before resending |
+| Provider reports job failed due to quota | Mark terminal failure or wait for condition change per policy; do not retry infinitely |
+| Provider reports job does not exist | Check retention, account/region, and resource state before concluding |
+| Duplicate callback | Deduplicate by event ID/version |
+| Two workers poll/update same operation | Use leases, optimistic locking, or atomic claims |
 
-Idempotency phải được áp dụng cả ở broker lẫn provider adapter. Một broker operation có thể được xử lý nhiều lần do message redelivery, nhưng kết quả nghiệp vụ chỉ nên được tạo một lần. Nếu provider không hỗ trợ idempotency, adapter cần read-before-retry và reconciliation.
+Idempotency must be enforced in both the broker and the provider adapter. A broker operation may be processed multiple times due to message redelivery, yet the business outcome should occur only once. If the provider does not support idempotency, the adapter must perform read-before-retry and reconciliation.
 
-## 13. Timeout và reconciliation
+## 13. Timeouts and Reconciliation
 
-Provider job có thể tồn tại lâu hơn thời hạn mà broker dự kiến. Khi quá deadline, không nên tự động đánh dấu failed nếu provider vẫn đang chạy hoặc trạng thái không rõ. Cần phân biệt:
+A provider job may run longer than the broker expected. When the deadline expires, do not automatically mark it failed if the provider is still running or the state is unclear. Distinguish:
 
-- **Job còn chạy:** tiếp tục theo dõi với khoảng poll và deadline được điều chỉnh.
-- **Job đã thất bại:** ánh xạ lỗi và xác định có thể retry hay không.
-- **Job không tìm thấy:** kiểm tra provider retention, account, region và resource tags.
-- **Provider API không truy cập được:** giữ trạng thái chưa xác định, cảnh báo và retry có giới hạn.
-- **Job hoàn tất nhưng resource không đạt desired state:** chạy bước verify/repair hoặc đánh dấu failed theo policy.
-- **Resource tồn tại nhưng job ID mất:** tìm theo broker tag hoặc provider resource reference để nối lại mapping.
+- **Job still running:** keep tracking with adjusted polling intervals and deadline.
+- **Job failed:** map the error and determine whether retry is possible.
+- **Job not found:** check provider retention, account, region, and resource tags.
+- **Provider API unreachable:** keep state indeterminate, alert, and perform bounded retries.
+- **Job completed but resource is not in desired state:** run a verify/repair step or mark failed per policy.
+- **Resource exists but job ID is missing:** search by broker tag or provider resource reference to reconnect the mapping.
 
-Reconciliation có thể truy vấn cả job lẫn resource. Job state trả lời provider workflow đã kết thúc chưa; resource state trả lời tài nguyên thật hiện ở trạng thái nào. Hai trạng thái có thể không đồng nhất trong thời gian eventual consistency.
+Reconciliation can query both the job and the resource. Job state answers whether the provider workflow finished; resource state answers what state the actual resource is currently in. Both states may diverge briefly under eventual consistency.
 
-Không tự động xóa tài nguyên khi chỉ thấy job `NOT_FOUND`. Job record có thể hết retention trong khi resource vẫn tồn tại. Trước cleanup cần kiểm tra resource ID, tag, account và ownership.
+Never automatically delete a resource just because a job returns `NOT_FOUND`. The job record may have aged past retention while the resource still exists. Verify resource ID, tags, account, and ownership before cleanup.
 
-## 14. Ánh xạ lỗi provider thành lỗi OSB
+## 14. Mapping Provider Errors to OSB Errors
 
-Khi provider job thất bại, broker phải chuyển lỗi kỹ thuật thành mô tả phù hợp với nền tảng mà không tiết lộ dữ liệu nội bộ.
+When a provider job fails, the broker must convert technical errors into platform-appropriate descriptions without leaking internal data.
 
-| Lỗi provider | Xử lý nội bộ | `last_operation` |
+| Provider Error | Internal Handling | `last_operation` |
 |---|---|---|
-| Quota hết | Lưu mã lỗi provider đã chuẩn hóa và gợi ý điều kiện khắc phục | `failed`, description ngắn gọn |
-| Region không khả dụng | Không retry vô hạn; có thể cho phép người dùng chọn region khác | `failed` |
-| Permission denied | Kiểm tra provider account/role, cảnh báo vận hành | `failed` |
-| Rate limit | Retry polling/command an toàn theo backoff | `in progress` khi còn retry |
-| Provider outage | Giữ operation đang xử lý trong thời gian retry policy | `in progress`, sau deadline có quyết định rõ |
-| Resource tạo một phần | Chạy compensation hoặc đưa vào trạng thái cần can thiệp | `in progress` trong recovery, sau đó `failed` nếu không đạt |
+| Quota exhausted | Persist normalized provider error code and suggest remediation conditions | `failed`, concise description |
+| Region unavailable | Do not retry infinitely; allow user to choose another region if applicable | `failed` |
+| Permission denied | Check provider account/role; alert operations | `failed` |
+| Rate limit | Retry polling/commands safely with backoff | `in progress` while retries remain |
+| Provider outage | Keep operation in progress within retry policy window | `in progress`, clear decision after deadline |
+| Partially created resource | Run compensation or move to intervention-required state | `in progress` during recovery, then `failed` if unresolved |
 
-`description` không nên chứa provider stack trace, credential, URL quản trị hoặc account ID nhạy cảm. Log nội bộ có thể giữ mã lỗi và correlation ID đã được bảo vệ để người vận hành truy vết.
+`description` must not expose provider stack traces, credentials, administrative URLs, or sensitive account IDs. Internal logs can retain protected error codes and correlation IDs for operator tracing.
 
-## 15. Ví dụ model Java cho mapping operation
+## 15. Java Model Example for Operation Mapping
 
-Một model nội bộ có thể tách broker operation và provider operation:
+An internal model can separate broker operations and provider operations:
 
 ```java
 public record BrokerOperation(
@@ -327,9 +327,9 @@ public enum OsbOperationState {
 }
 ```
 
-Các record trên chỉ là mô hình minh họa. Persistence model thực tế cần thêm timestamp, lease, attempt count, error summary, API version và quan hệ một-nhiều nếu broker operation điều phối nhiều provider jobs.
+The records above are illustrative models. A real persistence model needs timestamps, leases, attempt counts, error summaries, API versions, and a one-to-many relationship if a broker operation orchestrates multiple provider jobs.
 
-### Provider adapter
+### Provider Adapter
 
 ```java
 public interface ProviderJobClient {
@@ -350,13 +350,13 @@ public record ProviderJobSnapshot(
 }
 ```
 
-Adapter chịu trách nhiệm gọi đúng endpoint provider, xác thực, parse response và chuyển thành snapshot nội bộ. Application service không nên tự ghép URL provider từ chuỗi `jobId` hoặc phụ thuộc JSON response riêng của một hãng.
+The adapter is responsible for calling the right provider endpoint, authenticating, parsing the response, and converting it into an internal snapshot. The application service should not assemble provider URLs from raw `jobId` strings or depend on vendor-specific JSON responses.
 
-## 16. Worker cập nhật broker operation
+## 16. Worker Updating the Broker Operation
 
-Worker có thể lấy operation đến hạn polling, claim bằng lease ngắn, gọi provider ngoài transaction rồi lưu kết quả bằng optimistic locking.
+Workers can pick up operations due for polling, claim them with a short lease, call the provider outside a transaction, and persist results using optimistic locking.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```java
 public void process(BrokerOperationRecord operation) {
@@ -387,20 +387,20 @@ public void process(BrokerOperationRecord operation) {
 }
 ```
 
-Đây là pseudocode, cần điều chỉnh transaction và lease semantics theo persistence technology. Không giữ transaction database trong lúc gọi provider. Khi cập nhật, kiểm tra version/lease để callback hoặc worker khác không ghi đè trạng thái mới hơn. Nếu worker chết trước `finally`, lease phải tự hết hạn.
+This is pseudocode; adjust transaction and lease semantics to match your persistence technology. Never hold a database transaction open while calling a provider. When updating, check the version/lease so callbacks or other workers cannot overwrite a newer state. If a worker crashes before `finally`, the lease must expire automatically.
 
-## 17. Tích hợp với `last_operation` của Spring Cloud Open Service Broker
+## 17. Integrating with Spring Cloud Open Service Broker `last_operation`
 
-Trong Spring Cloud Open Service Broker, handler của `getLastOperation()` hoặc API tương ứng theo phiên bản thư viện nên đọc broker operation store. Nó không nên gọi provider trực tiếp trong mỗi request polling của nền tảng.
+In Spring Cloud Open Service Broker, the `getLastOperation()` handler (or equivalent API for your library version) should read from the broker operation store. It should not call the provider directly on every platform polling request.
 
-Luồng phân chia trách nhiệm:
+Responsibility split:
 
-- Provider poller/callback cập nhật `provider_state` và `broker_state`.
-- State mapper quyết định operation đã hoàn tất hay chưa.
-- Operation store lưu `osb_state`, description an toàn và thời điểm cập nhật.
-- `last_operation` adapter đọc record và ánh xạ thành response model của framework.
+- Provider poller/callback updates `provider_state` and `broker_state`.
+- State mapper decides whether the operation has finished.
+- Operation store persists `osb_state`, safe description, and update timestamp.
+- `last_operation` adapter reads the record and maps it into the framework's response model.
 
-Ví dụ pseudo-code:
+Pseudocode example:
 
 ```java
 public Mono<GetLastServiceOperationResponse> getLastOperation(
@@ -417,103 +417,103 @@ public Mono<GetLastServiceOperationResponse> getLastOperation(
 }
 ```
 
-Tên model, accessor và kiểu trả về cần theo đúng phiên bản Spring Cloud Open Service Broker đang dùng. Ví dụ nhấn mạnh nguyên tắc endpoint polling chỉ đọc trạng thái đã lưu, không thực thi provider job hoặc tạo operation mới.
+Model names, accessors, and return types must match the Spring Cloud Open Service Broker version in use. The example underscores the rule that polling endpoints only read persisted state, without executing provider jobs or creating new operations.
 
-## 18. Bảo mật provider job reference
+## 18. Securing Provider Job References
 
-Provider job ID có thể không phải secret, nhưng endpoint truy vấn job thường yêu cầu credential provider và có thể tiết lộ thông tin tài nguyên. Broker cần:
+A provider job ID itself might not be secret, yet the job-query endpoint usually requires provider credentials and can reveal resource details. The broker must:
 
-- Lưu provider account/project, region và resource scope cùng job ID.
-- Không đưa provider job ID, URL quản trị hoặc provider token vào response OSB nếu không cần thiết.
-- Mã hóa hoặc giới hạn truy cập các provider references nhạy cảm theo policy.
-- Xác thực callback bằng chữ ký/mTLS và kiểm tra replay.
-- Chỉ worker có quyền phù hợp mới được poll hoặc cancel job.
-- Không cho phép client gửi tùy ý `provider_job_id` để broker truy vấn provider; chỉ dùng reference đã được mapping và ownership xác minh.
-- Che token và payload nhạy cảm trong log/trace.
-- Kiểm tra host/path của operation URL provider trước khi gọi để tránh SSRF.
+- Store provider account/project, region, and resource scope alongside the job ID.
+- Avoid putting provider job IDs, admin URLs, or provider tokens into OSB responses unless necessary.
+- Encrypt or restrict access to sensitive provider references per policy.
+- Authenticate callbacks via signatures/mTLS and validate against replay.
+- Allow only authorized workers to poll or cancel jobs.
+- Never allow clients to supply an arbitrary `provider_job_id` for the broker to query; only use mapped and ownership-verified references.
+- Mask tokens and sensitive payloads in logs/traces.
+- Validate host/path of provider operation URLs before calling them to prevent SSRF.
 
-Broker operation ID cũng không phải credential. Khi nền tảng gọi `last_operation`, broker vẫn phải xác thực nền tảng và kiểm tra operation thuộc đúng instance/tenant.
+The broker operation ID is not a credential either. When the platform calls `last_operation`, the broker must still authenticate the platform and verify that the operation belongs to the right instance/tenant.
 
-## 19. Quan sát và cảnh báo
+## 19. Observability and Alerting
 
-Để vận hành workflow nhiều tầng, log và metric cần nối được broker operation với provider job nhưng không lộ thông tin nhạy cảm.
+To operate multi-layer workflows, logs and metrics must correlate broker operations with provider jobs without leaking sensitive information.
 
-Các trường log hữu ích:
+Useful log fields:
 
 - `brokerOperationId`, `serviceInstanceId`, `operationType`.
-- `providerName`, `providerAccountAlias`, `providerJobId` đã được kiểm soát.
+- `providerName`, `providerAccountAlias`, controlled `providerJobId`.
 - `correlationId`, `attempt`, `providerState`, `brokerState`.
-- Thời điểm nhận request, provider accept, poll và hoàn tất.
-- Mã lỗi đã chuẩn hóa, không ghi raw secret hoặc response body không lọc.
+- Timestamps for request intake, provider acceptance, polls, and completion.
+- Normalized error codes, without raw secrets or unfiltered response bodies.
 
-Metric nên theo dõi:
+Metrics to monitor:
 
-- Số broker operation đang `in progress` theo provider và loại thao tác.
-- Thời gian từ broker accept đến provider job complete và đến resource ready.
-- Số job quá deadline hoặc không tìm thấy.
-- Tỷ lệ provider polling lỗi, HTTP 429 và 5xx.
-- Queue lag, lease hết hạn, số lần retry và reconciliation backlog.
-- Số operation ở trạng thái `UNKNOWN`/`RECONCILING`.
-- Tỷ lệ provider job thành công nhưng resource verification thất bại.
+- Count of broker operations currently `in progress` by provider and operation type.
+- Time from broker acceptance to provider job completion and to resource readiness.
+- Count of jobs exceeding deadlines or not found.
+- Provider polling error rates, HTTP 429s, and 5xxs.
+- Queue lag, expired leases, retry counts, and reconciliation backlog.
+- Count of operations in `UNKNOWN`/`RECONCILING` state.
+- Rate of provider jobs succeeding while resource verification fails.
 
-Cảnh báo khi operation kéo dài quá ngưỡng theo loại dịch vụ, khi provider job ID bị thiếu bất thường hoặc khi nhiều operation không thể đối chiếu. Một job dài không luôn là lỗi; ngưỡng cảnh báo nên dựa trên phân phối thời gian thực tế và SLA của provider.
+Alert when operations exceed duration thresholds per service type, when provider job IDs are unusually missing, or when many operations fail reconciliation. A long job is not always an error; alert thresholds should be grounded in real latency distributions and provider SLAs.
 
-## 20. Kiểm thử mapping và phục hồi
+## 20. Testing Mapping and Recovery
 
-Kiểm thử cần bao phủ sự khác nhau giữa hai lớp operation:
+Testing must cover the divergence between the two operation layers:
 
-| Trường hợp | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Provider trả job ID | Mapping broker operation/provider job được lưu bền vững |
-| Provider trả resource ID nhưng không có job | Adapter theo dõi resource state đúng cách |
-| Provider trả request ID không phải job | Không dùng nhầm request ID làm polling key |
-| Broker restart | Worker tiếp tục polling bằng mapping đã lưu |
-| Timeout sau provider accept | Idempotency key/tag giúp tìm job/resource, không tạo trùng |
-| Provider job `RUNNING` | OSB `last_operation` trả `in progress` |
-| Provider job `COMPLETED` nhưng resource chưa ready | Broker chưa trả `succeeded` |
-| Provider job `FAILED` | Operation OSB chuyển `failed` với description an toàn |
-| Provider state không biết | Chuyển sang reconciliation, không coi là success |
-| Callback lặp hoặc sai thứ tự | Deduplicate và không ghi đè trạng thái mới |
-| Một operation nhiều provider jobs | Chỉ hoàn tất khi mọi bước bắt buộc đạt trạng thái cuối |
-| Hai worker cùng xử lý | Lease/version ngăn cập nhật cạnh tranh |
-| Job hết retention | Broker vẫn trả kết quả đã lưu hoặc đối soát resource theo policy |
+| Provider returns job ID | Broker operation / provider job mapping is persisted durably |
+| Provider returns resource ID without job | Adapter tracks resource state properly |
+| Provider returns request ID instead of job | Does not mistakenly use request ID as polling key |
+| Broker restart | Worker resumes polling from persisted mapping |
+| Timeout after provider acceptance | Idempotency key/tag finds job/resource without duplicates |
+| Provider job `RUNNING` | OSB `last_operation` returns `in progress` |
+| Provider job `COMPLETED` but resource not ready | Broker does not return `succeeded` yet |
+| Provider job `FAILED` | OSB operation transitions to `failed` with safe description |
+| Unknown provider state | Moves to reconciliation, never treated as success |
+| Duplicate or out-of-order callback | Deduplicated and never overwrites newer state |
+| One operation with multiple provider jobs | Completes only when all mandatory steps reach terminal state |
+| Two workers process concurrently | Lease/version prevents conflicting updates |
+| Job exceeds retention | Broker still returns persisted outcome or reconciles resource per policy |
 
-Nên có contract test cho từng provider adapter bằng response fixture, integration test với provider sandbox nếu có và fault injection cho timeout/crash. Test `last_operation` độc lập để xác minh endpoint trả trạng thái từ broker store kể cả khi provider tạm thời không truy cập được.
+Maintain contract tests for each provider adapter using response fixtures, integration tests against provider sandboxes where available, and fault injection for timeouts/crashes. Test `last_operation` independently to verify the endpoint serves persisted state even when the provider is temporarily unreachable.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-**Dùng provider job ID làm OSB operation ID:** làm lộ chi tiết provider và khiến hợp đồng nền tảng phụ thuộc provider. Tạo broker operation ID riêng.
+**Using the provider job ID as the OSB operation ID:** leaks provider details and couples the platform contract to the provider. Generate a separate broker operation ID.
 
-**Chỉ lưu broker operation ID:** worker không thể tiếp tục polling provider sau restart. Lưu provider job reference và scope của nó.
+**Saving only the broker operation ID:** workers cannot resume polling the provider after a restart. Persist the provider job reference and its scope.
 
-**Coi request ID là job ID:** request trace ID có thể không truy vấn được trạng thái. Adapter cần hiểu semantics response.
+**Treating a request ID as a job ID:** a request trace ID may not support status queries. Adapters must understand response semantics.
 
-**Đánh dấu `succeeded` khi provider job báo completed:** resource có thể chưa sẵn sàng hoặc chưa đạt desired state. Xác minh resource trước khi kết thúc operation.
+**Marking `succeeded` as soon as the provider job reports completed:** the resource may not be ready or in its desired state yet. Verify the resource before finishing the operation.
 
-**Retry lệnh create sau timeout ngay lập tức:** provider có thể đã nhận lệnh. Tra cứu theo idempotency key/tag trước khi gửi lại.
+**Immediately retrying create commands after a timeout:** the provider may already have accepted the command. Look up by idempotency key/tag before resending.
 
-**Polling quá dày:** gây rate limit và tăng chi phí provider. Dùng backoff, jitter và `Retry-After`.
+**Polling too aggressively:** triggers rate limits and increases provider costs. Use backoff, jitter, and `Retry-After`.
 
-**Để callback ghi đè trạng thái mới:** event cũ đến trễ có thể làm operation quay từ success về running. Dùng event version, timestamp tin cậy hoặc đọc lại provider.
+**Letting callbacks overwrite newer states:** late stale events can regress an operation from succeeded back to running. Use event versions, trusted timestamps, or re-read from the provider.
 
-**Một operation chỉ có một provider job ID:** workflow nhiều tài nguyên sẽ ghi đè job trước. Dùng quan hệ một-nhiều và aggregate state.
+**Storing only one provider job ID per operation:** multi-resource workflows will overwrite earlier jobs. Use a one-to-many relationship and aggregate state.
 
-**Xóa mapping ngay khi provider job hết retention:** broker mất dữ liệu để audit hoặc đối soát. Lưu kết quả cuối và provider resource mapping theo retention policy riêng.
+**Deleting mappings as soon as the provider job expires past retention:** the broker loses data for auditing or reconciliation. Retain final outcomes and provider resource mappings under a separate retention policy.
 
-## 22. Trình tự triển khai cho service broker
+## 22. Implementation Sequence for a Service Broker
 
-Khi tích hợp provider có tác vụ bất đồng bộ, có thể đi theo trình tự:
+When integrating providers with asynchronous tasks, follow this sequence:
 
-1. Xác định thao tác OSB nào có thể chạy async và điều kiện nền tảng chấp nhận `accepts_incomplete`.
-2. Tạo broker operation ID độc lập với mọi provider identifier.
-3. Thiết kế operation store và provider operation mapping có account/region/resource scope.
-4. Xây dựng adapter phân biệt job ID, resource ID, request ID và operation URL.
-5. Gửi idempotency key hoặc broker resource tag khi gọi provider.
-6. Lưu provider job reference ngay khi nhận response; xử lý timeout/crash window bằng lookup và reconciliation.
-7. Xây dựng poller hoặc callback handler có authentication, deduplication, backoff và lease.
-8. Chuẩn hóa provider state sang broker state rồi OSB `last_operation` state.
-9. Xác minh resource thực tế trước khi đánh dấu operation thành công.
-10. Kiểm thử restart, duplicate, out-of-order callback, provider outage, job retention và workflow nhiều job.
-11. Thiết lập metric/log/alert và retention cho operation cùng provider references.
+1. Identify which OSB operations may run asynchronously and when the platform accepts `accepts_incomplete`.
+2. Generate broker operation IDs independent of all provider identifiers.
+3. Design the operation store and provider operation mapping with account/region/resource scopes.
+4. Build adapters distinguishing job IDs, resource IDs, request IDs, and operation URLs.
+5. Pass idempotency keys or broker resource tags when calling providers.
+6. Persist provider job references immediately upon response; cover timeout/crash windows with lookups and reconciliation.
+7. Build pollers or callback handlers with authentication, deduplication, backoff, and leases.
+8. Normalize provider states to broker states and then to OSB `last_operation` states.
+9. Verify the actual resource before marking an operation succeeded.
+10. Test restarts, duplicates, out-of-order callbacks, provider outages, job retention, and multi-job workflows.
+11. Configure metrics/logs/alerts and retention for operations and provider references.
 
-Khi broker giữ riêng broker operation ID và provider job ID, lưu mapping bền vững và xác minh trạng thái tài nguyên trước khi kết thúc operation, nền tảng có thể theo dõi một hợp đồng OSB ổn định trong khi broker tự xử lý khác biệt của từng nhà cung cấp. Đây là nền tảng để tích hợp an toàn với các API bất đồng bộ của cloud, Kubernetes control plane và những hệ thống hạ tầng có workflow kéo dài.
+When the broker keeps broker operation IDs separate from provider job IDs, stores durable mappings, and verifies resource state before concluding operations, the platform can rely on a stable OSB contract while the broker absorbs individual provider differences. This forms the foundation for safely integrating asynchronous cloud APIs, Kubernetes control planes, and long-running infrastructure workflows.

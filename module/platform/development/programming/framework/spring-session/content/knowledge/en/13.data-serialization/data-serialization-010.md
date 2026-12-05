@@ -1,114 +1,114 @@
-# Giới hạn dữ liệu không đáng tin khi giải tuần tự hóa
+# Restricting Untrusted Data During Deserialization
 
-Spring Session lưu session attributes dưới dạng dữ liệu đã tuần tự hóa để có thể khôi phục ở request tiếp theo hoặc trên một instance Spring khác. Với Redis, dữ liệu này đi qua serializer trước khi được ghi và deserializer khi được đọc. Nếu dữ liệu đầu vào không đáng tin, việc giải tuần tự hóa có thể trở thành ranh giới tấn công: một payload được chế tạo có thể kích hoạt hành vi ngoài dự kiến trong quá trình tạo object, tiêu tốn tài nguyên hoặc khai thác thư viện nằm trên classpath.
+Spring Session stores session attributes as serialized data so they can be restored on the next request or on another Spring instance. With Redis, this data passes through a serializer before being written and a deserializer when read. If the input data is untrusted, deserialization can become an attack boundary: a crafted payload can trigger unintended behavior during object instantiation, exhaust resources, or exploit libraries present on the classpath.
 
-Vì vậy, bảo vệ session store không chỉ là bảo vệ kết nối Redis. Ứng dụng cần giới hạn kiểu dữ liệu được chấp nhận, kích thước và độ phức tạp của payload, kiểm soát nguồn ghi, quản lý tương thích phiên bản và xử lý lỗi giải tuần tự hóa một cách an toàn.
+Consequently, protecting the session store is more than securing the Redis connection. The application must restrict accepted data types, limit payload size and complexity, control write sources, manage version compatibility, and handle deserialization errors safely.
 
-## 1. Tuần tự hóa và giải tuần tự hóa trong Spring Session
+## 1. Serialization and Deserialization in Spring Session
 
-Tuần tự hóa (serialization) chuyển object trong bộ nhớ thành dạng có thể lưu hoặc truyền đi, chẳng hạn byte array hay JSON. Giải tuần tự hóa (deserialization) đọc dữ liệu đó và dựng lại object.
+Serialization converts an in-memory object into a form suitable for storage or transmission, such as a byte array or JSON. Deserialization reads that data and reconstructs the object.
 
-Trong một luồng Spring Session Redis thông thường:
+In a typical Spring Session Redis flow:
 
-1. Controller hoặc Spring Security đặt attributes vào `HttpSession`.
-2. Spring Session chuyển session và attributes cho repository.
-3. Redis serializer chuyển object thành dữ liệu lưu trữ.
-4. Ở request sau, repository đọc dữ liệu từ Redis.
-5. Deserializer chuyển dữ liệu trở lại thành các object mà ứng dụng sử dụng.
+1. A controller or Spring Security places attributes into `HttpSession`.
+2. Spring Session hands the session and attributes to the repository.
+3. The Redis serializer converts objects into storable data.
+4. On a later request, the repository reads data from Redis.
+5. The deserializer turns the data back into objects used by the application.
 
 ```mermaid
 flowchart LR
     A[HttpSession attributes] --> B[Serializer]
-    B --> C[Bytes hoặc JSON]
+    B --> C[Bytes or JSON]
     C --> D[(Redis)]
-    D --> E[Bytes hoặc JSON]
+    D --> E[Bytes or JSON]
     E --> F[Deserializer]
     F --> G[Session attributes]
 ```
 
-Serializer là một phần của hợp đồng dữ liệu giữa các instance. Nếu một instance ghi theo định dạng mà instance khác không thể đọc, session có thể lỗi sau khi request được chuyển sang instance khác hoặc sau khi triển khai phiên bản mới.
+The serializer forms part of the data contract between instances. If one instance writes in a format that another instance cannot read, the session can fail after requests route to another instance or after deploying a new version.
 
-## 2. Dữ liệu session có thể trở thành dữ liệu không đáng tin khi nào?
+## 2. When Can Session Data Become Untrusted?
 
-Trong thiết kế bình thường, client không gửi trực tiếp byte array của session vào Redis. Server mới là thành phần ghi session attributes. Tuy nhiên, không nên mặc định mọi dữ liệu trong Redis luôn đáng tin:
+In a normal architecture, clients do not submit raw session byte arrays directly into Redis. The server is the component writing session attributes. However, never assume every piece of data in Redis is always trustworthy:
 
-- Tài khoản hoặc thông tin xác thực Redis bị lộ, cho phép kẻ tấn công sửa key session.
-- Một ứng dụng khác dùng chung Redis có quyền ghi vào cùng database hoặc namespace.
-- Môi trường phát triển, staging hoặc công cụ vận hành nhập dữ liệu session từ nguồn không được kiểm chứng.
-- Backup, snapshot hoặc dữ liệu di trú bị thay đổi trước khi được khôi phục.
-- Lỗi phân quyền khiến một service không đáng tin có thể ghi dữ liệu vào key mà Spring Session đọc.
-- Một lỗ hổng ở thành phần khác cho phép ghi tùy ý vào Redis hoặc vào dữ liệu session.
+- Redis accounts or credentials are compromised, allowing an attacker to modify session keys.
+- Another application sharing Redis has write access to the same database or namespace.
+- Development, staging, or operational tooling imports session data from unverified sources.
+- Backups, snapshots, or migration data are tampered with before restoration.
+- Misconfigured permissions allow an untrusted service to write to keys read by Spring Session.
+- A vulnerability in another component enables arbitrary writes into Redis or session payloads.
 
-Kẻ tấn công cũng có thể cố chiếm quyền sử dụng một session ID hợp lệ. Điều đó khác với việc ghi payload tùy ý vào Redis, nhưng cả hai đều cho thấy session store phải được bảo vệ như dữ liệu nhạy cảm.
+An attacker may also attempt to hijack a valid session ID. That differs from writing arbitrary payloads into Redis, yet both demonstrate that the session store must be protected as sensitive data.
 
-Ranh giới quan trọng là: **deserializer không nên được yêu cầu dựng mọi kiểu object chỉ vì dữ liệu có thể đọc được từ kho lưu trữ**. Quyền đọc Redis và quyền cung cấp một kiểu object cho ứng dụng phải được kiểm soát riêng.
+The critical boundary is: **the deserializer should never be instructed to construct arbitrary object types merely because data can be read from the store**. Read access to Redis and permission to supply an object type to the application must be controlled separately.
 
-## 3. Rủi ro khi giải tuần tự hóa Java native
+## 3. Risks of Java Native Deserialization
 
-Java native serialization có thể khôi phục object theo metadata kiểu được ghi trong stream. Khi `ObjectInputStream` đọc dữ liệu, nó có thể tạo các object và gọi logic giải tuần tự hóa tùy chỉnh như `readObject`, `readResolve` hoặc các hook liên quan.
+Java native serialization can reconstruct objects according to type metadata embedded in the stream. When `ObjectInputStream` reads data, it can instantiate objects and invoke custom deserialization logic such as `readObject`, `readResolve`, or related hooks.
 
-Nếu classpath có các thư viện chứa gadget chain phù hợp, một payload được chế tạo có thể kết hợp các class đó để kích hoạt hành vi ngoài dự kiến trong lúc deserialize. Tác động có thể gồm thực thi lệnh, truy cập tài nguyên, thay đổi trạng thái hoặc các hiệu ứng nguy hiểm khác. Không phải mọi ứng dụng đều có cùng gadget chain; rủi ro phụ thuộc classpath, phiên bản thư viện và payload.
+If the classpath contains libraries with suitable gadget chains, a crafted payload can chain those classes together to trigger unintended behavior during deserialization. Effects can include command execution, resource access, state manipulation, or other dangerous side effects. Not every application shares the same gadget chains; risk depends on classpath, library versions, and payload.
 
-Các rủi ro không chỉ giới hạn ở thực thi mã:
+Risks are not limited to code execution:
 
-- **Denial of Service:** payload có cấu trúc sâu, nhiều tham chiếu, mảng lớn hoặc object graph khổng lồ làm tiêu tốn CPU, heap và thời gian xử lý.
-- **Memory exhaustion:** một payload nhỏ có thể yêu cầu tạo cấu trúc dữ liệu lớn hoặc lồng nhau.
-- **Type confusion:** ứng dụng giả định attribute là một kiểu cụ thể nhưng dữ liệu được khôi phục có kiểu khác.
-- **Unexpected side effects:** logic khởi tạo hoặc hook deserialization trong class có thể chạy khi object được dựng lại.
+- **Denial of Service:** deeply nested payloads, dense references, large arrays, or massive object graphs consume CPU, heap, and processing time.
+- **Memory exhaustion:** a compact payload can instruct the deserializer to allocate huge or deeply nested data structures.
+- **Type confusion:** the application expects an attribute to be one type, yet restored data has another type.
+- **Unexpected side effects:** initialization logic or deserialization hooks inside a class can execute while reconstructing the object.
 
-Nếu serializer dùng `JdkSerializationRedisSerializer`, dữ liệu được xử lý bằng cơ chế Java serialization. Hãy xác định serializer thực tế mà ứng dụng đang dùng; không suy luận chỉ từ việc ứng dụng có Spring Session Redis. Cấu hình có thể được thay đổi bởi Spring Boot, bean serializer tùy chỉnh hoặc phiên bản thư viện.
+If the serializer uses `JdkSerializationRedisSerializer`, data is processed by Java's native serialization mechanism. Verify the actual serializer your application runs; do not infer it solely from the presence of Spring Session Redis. Configuration can be overridden by Spring Boot, custom serializer beans, or library versions.
 
-## 4. Không phải chỉ Java serialization mới có rủi ro
+## 4. Java Serialization Is Not the Only Format with Risks
 
-Chuyển sang JSON có thể giảm một số rủi ro gắn với Java native serialization, nhưng JSON không tự động an toàn. JSON deserializer vẫn có thể tạo object theo type metadata, chạy custom deserializer hoặc xử lý payload quá lớn và quá sâu.
+Switching to JSON mitigates some risks specific to Java native serialization, yet JSON is not automatically safe. A JSON deserializer can still instantiate objects via type metadata, invoke custom deserializers, or parse overly large and deeply nested payloads.
 
-Đặc biệt cần thận trọng với polymorphic typing:
+Pay special attention to polymorphic typing:
 
-- Bật default typing rộng khiến payload có thể chỉ định tên class cần dựng.
-- Dùng type metadata dựa trên tên class đầy đủ từ dữ liệu không đáng tin có thể mở rộng phạm vi kiểu được deserialize.
-- Custom deserializer có thể thực hiện thao tác ngoài dự kiến nếu được gọi với dữ liệu không hợp lệ.
-- JSON lồng sâu, chuỗi cực dài hoặc mảng lớn có thể gây tiêu tốn tài nguyên ngay cả khi không có thực thi mã.
+- Enabling broad default typing lets a payload specify which class name to instantiate.
+- Relying on FQCN-based type metadata from untrusted data expands the surface of deserializable types.
+- Custom deserializers can perform unintended actions if invoked with invalid inputs.
+- Deeply nested JSON, extremely long strings, or massive arrays can exhaust resources even without code execution.
 
-Không bật default typing không giới hạn chỉ để mọi attribute tùy ý được khôi phục về đúng class. Nếu cần polymorphism, dùng tập subtype cho phép rõ ràng, type discriminator ổn định do ứng dụng định nghĩa và kiểm tra payload trước khi tạo object.
+Never enable unrestricted default typing just so arbitrary attributes restore to their exact classes. If polymorphism is required, use an explicit allowlist of subtypes, application-defined stable type discriminators, and payload validation prior to object instantiation.
 
-## 5. Chỉ lưu kiểu dữ liệu nhỏ, rõ ràng và có kiểm soát
+## 5. Store Only Small, Explicit, Controlled Data Types
 
-Session thường chỉ cần lưu một lượng nhỏ trạng thái ngắn hạn. Ưu tiên các kiểu đơn giản và DTO do ứng dụng kiểm soát, ví dụ:
+Sessions usually need only a small amount of short-lived state. Prefer simple types and application-controlled DTOs, such as:
 
-- String, boolean, số nguyên hoặc giá trị enum ổn định.
-- ID tham chiếu như `cartId`, `tenantId` hoặc mã giao dịch.
-- DTO nhỏ chứa các trường cần thiết cho request tiếp theo.
-- Danh sách hoặc map có giới hạn kích thước và kiểu phần tử được xác định.
+- Strings, booleans, integers, or stable enum values.
+- Reference IDs such as `cartId`, `tenantId`, or transaction IDs.
+- Small DTOs holding fields needed for the next request.
+- Lists or maps with bounded sizes and well-defined element types.
 
-Tránh lưu object graph lớn hoặc object gắn chặt với runtime:
+Avoid storing large object graphs or runtime-coupled objects:
 
-- Entity ORM có lazy proxy, quan hệ vòng hoặc tham chiếu tới persistence context.
-- `HttpServletRequest`, response, stream, socket hoặc file handle.
-- Spring bean, service, thread, executor hoặc object quản lý tài nguyên.
-- Object chứa dữ liệu bí mật không cần thiết cho request tiếp theo.
-- Class nội bộ thay đổi thường xuyên theo từng lần triển khai.
+- ORM entities with lazy proxies, circular relationships, or references to a persistence context.
+- `HttpServletRequest`, responses, streams, sockets, or file handles.
+- Spring beans, services, threads, executors, or resource-managing objects.
+- Objects containing secrets unnecessary for the next request.
+- Internal classes that change frequently with each deployment.
 
-Ví dụ, thay vì lưu toàn bộ entity `Order` với quan hệ khách hàng, sản phẩm và lazy collection, chỉ lưu mã đơn hàng:
+For example, instead of storing a full `Order` entity with customer, item, and lazy collection relations, store only the order ID:
 
 ```java
 session.setAttribute("activeOrderId", order.getId());
 ```
 
-Khi cần thông tin đơn hàng, ứng dụng tải lại từ service hoặc repository nghiệp vụ với kiểm tra quyền phù hợp. Cách này giảm kích thước session và giảm phụ thuộc serializer vào cấu trúc entity.
+When order details are needed, the application loads them from the business service or repository with proper authorization checks. This shrinks session size and decouples the serializer from entity structures.
 
-## 6. Dùng allowlist kiểu dữ liệu
+## 6. Use a Data Type Allowlist
 
-Một nguyên tắc quan trọng là chỉ giải tuần tự hóa những kiểu mà ứng dụng chủ động cho phép. Allowlist giới hạn class có thể được tạo; denylist chỉ chặn một số class đã biết và thường không đủ vì gadget chain mới có thể xuất hiện trong thư viện khác.
+A key principle is deserializing only the types the application explicitly permits. An allowlist restricts which classes can be instantiated; a denylist blocks only known bad classes and is usually insufficient because new gadget chains can emerge in other libraries.
 
-Với Java native serialization, Java cung cấp `ObjectInputFilter` (từ Java 9) để giới hạn class và tài nguyên trong stream. Filter có thể từ chối:
+For Java native serialization, Java provides `ObjectInputFilter` (since Java 9) to restrict classes and stream resource consumption. A filter can reject:
 
-- Class không nằm trong tập cho phép.
-- Độ sâu object graph vượt ngưỡng.
-- Số lượng tham chiếu vượt ngưỡng.
-- Tổng byte stream quá lớn.
-- Mảng có kích thước vượt ngưỡng.
+- Classes outside the allowed set.
+- Object graph depth exceeding a threshold.
+- Reference counts exceeding a threshold.
+- Total stream bytes exceeding a limit.
+- Arrays exceeding a length threshold.
 
-Ví dụ minh họa cách xây dựng filter giới hạn class và độ phức tạp:
+Illustrative example showing how to construct a filter limiting classes and complexity:
 
 ```java
 private static final Set<Class<?>> ALLOWED_TYPES = Set.of(
@@ -147,13 +147,13 @@ static ObjectInputFilter sessionInputFilter() {
 }
 ```
 
-Đây là ví dụ chính sách minh họa, không phải filter có thể sao chép nguyên trạng cho mọi ứng dụng. Một số collection có thể cần thêm kiểu hỗ trợ hoặc kiểu phần tử; hãy kiểm thử trên đúng object graph và JDK. Filter phải được gắn vào luồng `ObjectInputStream` thực sự dùng để deserialize. Việc khai báo một filter trong ứng dụng không tự động có nghĩa serializer Spring Session hiện tại đã sử dụng filter đó.
+This is an illustrative policy example, not a filter to copy verbatim across all applications. Certain collections may require additional backing or element types; test against your actual object graph and JDK. The filter must be attached to the `ObjectInputStream` actually used for deserialization. Declaring a filter in the application does not automatically mean the active Spring Session serializer applies it.
 
-Nếu dùng serializer của Spring Data Redis hoặc Spring Session, cần tích hợp filter ở đúng serializer/deserializer hoặc thay serializer bằng implementation có chính sách rõ ràng. Không coi việc đặt một thuộc tính toàn cục hoặc một bean không được serializer sử dụng là biện pháp bảo vệ đã hoàn tất.
+When using a Spring Data Redis or Spring Session serializer, integrate the filter inside the actual serializer/deserializer or replace the serializer with an implementation enforcing an explicit policy. Never treat setting a global property or an unused bean as complete protection.
 
-## 7. JSON với subtype được cho phép rõ ràng
+## 7. JSON with Explicitly Permitted Subtypes
 
-Với JSON, ưu tiên mô hình dữ liệu có schema rõ ràng và ánh xạ discriminator sang các DTO được phép. Ví dụ payload có thể chứa loại logic ổn định:
+With JSON, prefer data models with explicit schemas that map a discriminator to permitted DTOs. For example, a payload can carry a stable logical type:
 
 ```json
 {
@@ -165,7 +165,7 @@ Với JSON, ưu tiên mô hình dữ liệu có schema rõ ràng và ánh xạ d
 }
 ```
 
-Deserializer chỉ chấp nhận các loại được khai báo:
+The deserializer accepts only declared types:
 
 ```java
 return switch (envelope.type()) {
@@ -178,100 +178,100 @@ return switch (envelope.type()) {
 };
 ```
 
-Ví dụ này mô tả mẫu thiết kế cho serializer tùy chỉnh; nó không phải cấu hình đầy đủ cho `RedisSerializer<Object>` của mọi phiên bản Spring Session. Điểm cốt lõi là dữ liệu chỉ chọn được một type discriminator trong danh sách đã định nghĩa, không được tự chọn tên class Java bất kỳ.
+This snippet illustrates a design pattern for a custom serializer; it is not a complete `RedisSerializer<Object>` configuration for every Spring Session version. The core point is that incoming data can only select a type discriminator from a defined list—never an arbitrary Java class name.
 
-Sau khi chuyển JSON thành DTO, vẫn cần validate các điều kiện nghiệp vụ: trường bắt buộc, độ dài chuỗi, số lượng phần tử, giá trị enum, ID thuộc tenant nào và quyền truy cập tài nguyên. Validation nghiệp vụ không thay thế giới hạn parser; parser phải giới hạn payload trước khi ứng dụng xử lý sâu.
+After binding JSON to a DTO, still validate business constraints: required fields, string lengths, element counts, enum values, tenant ownership, and resource permissions. Business validation does not replace parser limits; the parser must bound payloads before deep application processing begins.
 
-## 8. Giới hạn kích thước và độ phức tạp
+## 8. Restricting Size and Complexity
 
-Một payload có kiểu hợp lệ vẫn có thể gây quá tải. Đặt giới hạn ở nhiều lớp:
+Even a payload with valid types can cause overload. Enforce limits across multiple layers:
 
-| Lớp | Giới hạn nên cân nhắc | Mục tiêu |
+| Layer | Limits to Consider | Goal |
 |---|---|---|
-| API đầu vào | Kích thước request và trường dữ liệu | Không cho client tạo dữ liệu quá lớn ngay từ đầu |
-| Session attributes | Số lượng attribute, kích thước mỗi giá trị, tổng dung lượng session | Giữ session nhỏ và có thể dự đoán |
-| Deserializer | Byte tối đa, độ sâu, số phần tử/tham chiếu, độ dài chuỗi/mảng | Chặn payload gây cạn tài nguyên |
-| JSON parser | Nesting depth, string length, number length và các constraint tương ứng | Ngăn cấu trúc JSON quá sâu hoặc quá lớn |
-| Redis | Memory limit, eviction policy, quota và giám sát | Bảo vệ kho dữ liệu dùng chung |
-| Ứng dụng | Timeout xử lý, giới hạn concurrency và rate limit | Hạn chế chi phí xử lý khi tải tăng |
+| Input API | Request and field sizes | Prevent clients from creating oversized data upfront |
+| Session attributes | Attribute count, per-value size, total session size | Keep sessions compact and predictable |
+| Deserializer | Max bytes, depth, element/reference counts, string/array lengths | Block resource-exhausting payloads |
+| JSON parser | Nesting depth, string length, number length, and related constraints | Prevent excessively deep or huge JSON structures |
+| Redis | Memory limit, eviction policy, quotas, and monitoring | Protect the shared data store |
+| Application | Processing timeouts, concurrency limits, and rate limits | Bound processing cost under load spikes |
 
-Không chọn một ngưỡng chung cho mọi hệ thống. Đo kích thước session bình thường, xác định giới hạn trên theo use case và để khoảng dự phòng hợp lý. Với Spring Session, một session lớn sẽ làm tăng chi phí serialization, network, memory và có thể làm chậm mọi request cần tải session.
+Do not pick one universal threshold for every system. Measure normal session sizes, define upper bounds per use case, and leave reasonable headroom. With Spring Session, an oversized session raises serialization, network, and memory costs and can slow down every request that loads the session.
 
-## 9. Tính toàn vẹn và nguồn gốc dữ liệu
+## 9. Data Integrity and Provenance
 
-Allowlist và giới hạn payload kiểm soát dữ liệu có thể được dựng thành object. Chúng không chứng minh dữ liệu đến từ một writer hợp lệ. Nếu kẻ tấn công có thể ghi Redis, họ có thể thay đổi giá trị của một DTO hợp lệ để làm sai trạng thái nghiệp vụ.
+Allowlists and payload bounds govern which data can become objects. They do not prove the data came from a legitimate writer. If an attacker can write to Redis, they can alter fields inside an otherwise valid DTO to corrupt business state.
 
-Bảo vệ nguồn dữ liệu bằng nhiều lớp:
+Protect data provenance across multiple layers:
 
-- Đặt Redis trong network riêng, không mở cổng trực tiếp ra Internet.
-- Dùng ACL và tài khoản riêng cho từng service; chỉ cấp quyền trên key pattern cần thiết.
-- Bật TLS khi dữ liệu đi qua mạng không hoàn toàn tin cậy.
-- Dùng secret manager, xoay credential và giám sát truy cập bất thường.
-- Tách namespace/database giữa ứng dụng và môi trường; không để service không liên quan ghi session key.
-- Hạn chế quyền đọc backup, snapshot và công cụ debug chứa session data.
+- Place Redis in a private network without exposing its port directly to the Internet.
+- Use ACLs and dedicated accounts per service; grant access only to necessary key patterns.
+- Enable TLS when traffic crosses networks that are not fully trusted.
+- Use a secret manager, rotate credentials, and monitor anomalous access.
+- Separate namespaces/databases across applications and environments; never let unrelated services write session keys.
+- Restrict read access to backups, snapshots, and debug tools holding session data.
 
-Nếu threat model yêu cầu phát hiện dữ liệu bị sửa, có thể cân nhắc MAC hoặc chữ ký trên payload với khóa được quản lý riêng, hoặc authenticated encryption. Mã hóa thông thường chỉ bảo vệ tính bí mật; nó không tự đảm bảo tính toàn vẹn nếu không có xác thực mật mã. Việc thêm MAC/encryption phải được tích hợp nhất quán vào serializer và có chiến lược quản lý, xoay vòng khóa.
+If your threat model requires tamper detection, consider a MAC or signature over the payload with separately managed keys, or authenticated encryption. Plain encryption protects confidentiality alone; it does not guarantee integrity without cryptographic authentication. Any MAC/encryption must integrate consistently into the serializer with a key management and rotation strategy.
 
-Không dùng session ID làm chữ ký của session data. ID là khóa tra cứu, không chứng minh nội dung Redis chưa bị sửa.
+Never treat the session ID as a signature of session data. The ID is a lookup key, not proof that Redis contents are untampered.
 
-## 10. Tương thích schema giữa nhiều instance
+## 10. Cross-Instance Schema Compatibility
 
-Trong rolling deployment, nhiều phiên bản ứng dụng có thể chạy cùng lúc và cùng đọc/ghi Redis. Nếu phiên bản mới đổi class, tên trường, package hoặc serializer, instance cũ có thể không giải mã được session mới và ngược lại.
+During rolling deployments, multiple application versions run concurrently and read/write Redis together. If the new version changes classes, field names, packages, or serializers, old instances may fail to decode new sessions and vice versa.
 
-Một số nguyên tắc giúp giảm rủi ro:
+Principles to lower risk:
 
-- Dùng DTO ổn định thay vì lưu class nội bộ gắn với implementation.
-- Thêm trường theo hướng tương thích; có giá trị mặc định hoặc xử lý khi trường không tồn tại.
-- Gắn version vào envelope/schema khi cần thay đổi định dạng lớn.
-- Duy trì khả năng đọc dữ liệu cũ trong giai đoạn chuyển đổi nếu các instance cũ còn hoạt động.
-- Chỉ bỏ hỗ trợ định dạng cũ sau khi session cũ đã hết TTL hoặc đã được di trú có kiểm soát.
-- Kiểm thử đọc chéo giữa các phiên bản trước khi triển khai rolling update.
+- Use stable DTOs instead of storing implementation-coupled internal classes.
+- Make field additions backward-compatible; provide defaults or handle missing fields.
+- Embed versions in envelopes/schemas when major format changes are required.
+- Retain old-format reading capability during the transition window while old instances remain active.
+- Drop support for old formats only after legacy sessions hit TTL or undergo controlled migration.
+- Test cross-version reads before rolling out updates.
 
-Với Java native serialization, `serialVersionUID` giúp kiểm soát tương thích của class ở một số trường hợp, nhưng không làm mọi thay đổi cấu trúc trở nên an toàn và cũng không giải quyết gadget chain. Không dùng nó thay thế allowlist và kiểm thử phiên bản.
+With Java native serialization, `serialVersionUID` helps govern class compatibility in some cases, yet it does not make every structural change safe nor address gadget chains. Never use it as a substitute for allowlists and cross-version testing.
 
-## 11. Xử lý lỗi deserialization an toàn
+## 11. Handling Deserialization Errors Safely
 
-Khi deserialize thất bại do class không được phép, dữ liệu sai định dạng hoặc phiên bản không tương thích, ứng dụng cần có hành vi xác định:
+When deserialization fails due to disallowed classes, malformed data, or incompatible versions, the application needs deterministic behavior:
 
-1. Từ chối payload lỗi và không tiếp tục sử dụng object chưa được xác minh.
-2. Ghi log loại lỗi, serializer version, session key đã được che hoặc định danh tương quan; không ghi toàn bộ payload hay session ID dạng rõ.
-3. Tăng metric cho lỗi deserialize, lỗi schema và payload bị từ chối.
-4. Với session bị hỏng, có thể vô hiệu hóa session và yêu cầu người dùng xác thực lại theo chính sách ứng dụng.
-5. Tránh xóa hàng loạt session chỉ vì một lỗi tạm thời của Redis hoặc một instance chưa tương thích.
-6. Giữ lỗi kết nối kho dữ liệu riêng với lỗi payload; retry lỗi mạng không giải quyết payload độc hại hoặc sai schema.
+1. Reject the failing payload and never continue using unverified objects.
+2. Log error type, serializer version, masked session key, or correlation identifier; never log full payloads or plaintext session IDs.
+3. Increment metrics for deserialization errors, schema errors, and rejected payloads.
+4. For corrupted sessions, invalidate the session and require re-authentication per application policy.
+5. Avoid wiping sessions en masse over a transient Redis glitch or an incompatible instance rollout.
+6. Keep store connectivity errors separate from payload errors; retrying network errors will not fix malicious or schema-mismatched payloads.
 
-Đặc biệt với `SecurityContext` hoặc thông tin xác thực lưu trong session, không chuyển lỗi deserialize thành trạng thái có quyền mặc định. Nếu không khôi phục được thông tin bảo mật, request phải đi theo luồng không xác thực hoặc bị từ chối theo chính sách bảo mật.
+Especially for `SecurityContext` or authentication details stored in sessions, never turn a deserialization error into a default-privileged state. If security context cannot be restored, the request must proceed unauthenticated or be denied per security policy.
 
-## 12. Kiểm thử bảo mật cho serializer
+## 12. Security Testing for Serializers
 
-Kiểm thử serializer không chỉ xác nhận object hợp lệ được round-trip. Cần xác nhận payload ngoài chính sách bị từ chối trước khi được dùng:
+Serializer tests must do more than verify round-trips of valid objects. Confirm non-compliant payloads are rejected before use:
 
-- Class không nằm trong allowlist bị từ chối.
-- JSON có type discriminator không được hỗ trợ bị từ chối.
-- Object graph quá sâu hoặc có quá nhiều tham chiếu bị từ chối.
-- Byte stream, chuỗi, mảng hoặc collection vượt giới hạn bị từ chối.
-- Dữ liệu bị cắt cụt, sai encoding hoặc sai schema không làm ứng dụng rơi vào trạng thái bảo mật không an toàn.
-- Session được ghi bởi phiên bản N có thể được phiên bản N+1 đọc trong giai đoạn rolling deployment.
-- Instance khác có cùng cấu hình serializer có thể khôi phục DTO hợp lệ.
-- Payload sai không làm lộ dữ liệu session, stack trace nhạy cảm hoặc bí mật trong log.
+- Classes outside the allowlist are rejected.
+- JSON with unsupported type discriminators is rejected.
+- Overly deep object graphs or excessive references are rejected.
+- Oversized byte streams, strings, arrays, or collections are rejected.
+- Truncated payloads, invalid encodings, or broken schemas do not drop the app into an insecure state.
+- Sessions written by version N are readable by version N+1 during rolling deployment.
+- Another instance with the same serializer setup can restore valid DTOs.
+- Malformed payloads do not leak session data, sensitive stack traces, or secrets into logs.
 
-Với kiểm thử fuzz hoặc payload nguy hiểm, dùng môi trường cô lập và dữ liệu thử nghiệm. Không thử payload khai thác trên Redis hoặc ứng dụng production.
+For fuzzing or dangerous payload tests, use isolated environments and synthetic test data. Never test exploit payloads against production Redis or production applications.
 
-## 13. Checklist thiết kế serializer cho Spring Session
+## 13. Serializer Design Checklist for Spring Session
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Verify |
 |---|---|
-| Serializer thực tế là gì? | Xác định bean/cấu hình và phiên bản thư viện đang dùng |
-| Dữ liệu nào được lưu? | Chỉ attributes cần thiết, kiểu dữ liệu nhỏ và rõ ràng |
-| Có thể deserialize class tùy ý không? | Dùng allowlist hoặc subtype được khai báo rõ; tránh polymorphic typing rộng |
-| Có giới hạn tài nguyên không? | Giới hạn bytes, depth, references, arrays, strings và số phần tử |
-| Ai có quyền ghi Redis? | ACL, network isolation, TLS, secret rotation và key namespace |
-| Dữ liệu có được bảo vệ tính toàn vẹn không? | Đánh giá MAC/chữ ký/authenticated encryption nếu threat model yêu cầu |
-| Rolling deployment có tương thích không? | Kiểm thử schema/version và đọc chéo giữa các instance |
-| Khi deserialize lỗi thì sao? | Từ chối payload, log an toàn, metric và chính sách invalidate/re-authenticate |
+| What is the actual serializer? | Verify active bean/configuration and library versions |
+| What data is stored? | Only necessary attributes, small and explicit types |
+| Can arbitrary classes be deserialized? | Use allowlists or explicitly declared subtypes; avoid broad polymorphic typing |
+| Are resource limits enforced? | Cap bytes, depth, references, arrays, strings, and element counts |
+| Who can write to Redis? | ACLs, network isolation, TLS, secret rotation, and key namespaces |
+| Is data integrity protected? | Evaluate MACs/signatures/authenticated encryption if required by threat model |
+| Are rolling deployments compatible? | Test schemas/versions and cross-instance reads |
+| What happens on deserialization failure? | Reject payload, log safely, emit metrics, and enforce invalidate/re-authenticate policy |
 
-## 14. Kết luận kỹ thuật
+## 14. Technical Summary
 
-Giải tuần tự hóa là một ranh giới tin cậy vì nó biến dữ liệu lưu trữ thành object có thể thực thi hành vi trong ứng dụng. Java native serialization có rủi ro gadget chain và tiêu tốn tài nguyên; JSON cũng cần kiểm soát type metadata, parser và kích thước payload. Bảo vệ tốt bắt đầu từ việc chỉ lưu dữ liệu session tối thiểu, dùng kiểu DTO ổn định, allowlist các kiểu được phép, giới hạn độ sâu/kích thước và kiểm soát quyền ghi vào Redis.
+Deserialization is a trust boundary because it turns stored data into objects capable of executing behavior in the application. Java native serialization carries gadget-chain and resource-exhaustion risks; JSON likewise requires control over type metadata, parser limits, and payload sizes. Solid defense starts with storing minimal session data, using stable DTOs, allowlisting permitted types, bounding depth/size, and restricting write access to Redis.
 
-Trong môi trường nhiều instance, serializer và schema phải tương thích qua các phiên bản triển khai. Khi dữ liệu không hợp lệ, hãy từ chối và xử lý session theo chính sách an toàn; không dùng fallback khiến trạng thái xác thực được chấp nhận ngoài dự kiến. Redis ACL/TLS bảo vệ đường vào kho dữ liệu, còn allowlist, giới hạn parser và kiểm tra tính toàn vẹn bảo vệ quá trình biến dữ liệu lưu trữ thành object trong ứng dụng. Cần phối hợp các lớp này để session không trở thành đường đưa dữ liệu không đáng tin vào runtime Spring.
+In multi-instance environments, serializers and schemas must stay compatible across deployed versions. When data is invalid, reject it and handle the session under a secure policy; never fall back to an unexpectedly accepted authentication state. Redis ACLs/TLS protect access to the data store, while allowlists, parser limits, and integrity checks protect turning stored data into application objects. Combine these layers so sessions never become a conduit for untrusted data into the Spring runtime.

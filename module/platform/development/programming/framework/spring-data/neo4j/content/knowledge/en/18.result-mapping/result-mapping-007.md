@@ -1,21 +1,21 @@
-# Gom dữ liệu nhiều tầng tại cơ sở dữ liệu hoặc phía ứng dụng
+# Multi-Level Data Aggregation on the Database or Application Side
 
-Khi đọc một nhánh đồ thị nhiều tầng, ứng dụng thường cần trả về một cấu trúc lồng nhau thay vì một danh sách các node và relationship rời rạc. Ví dụ, màn hình chi tiết khách hàng cần hiển thị khách hàng, các đơn hàng của họ và từng sản phẩm trong mỗi đơn. Spring Data Neo4j (SDN) có thể ánh xạ object graph từ kết quả Cypher, nhưng cách tổ chức các record trả về quyết định việc ánh xạ có chính xác và hiệu quả hay không.
+When reading a multi-level graph branch, an application often needs to return a nested structure rather than a flat list of disconnected nodes and relationships. For example, a customer detail screen needs to display the customer, their orders, and each product inside every order. Spring Data Neo4j (SDN) can map an object graph from Cypher results, but how the returned records are structured determines whether that mapping is accurate and efficient.
 
-Có hai hướng gom dữ liệu chính. **Gom ở cơ sở dữ liệu** dùng Cypher như **collect()**, **COLLECT {}** và **reduce()** để tạo cấu trúc kết quả đã được nhóm trước khi truyền qua mạng. **Gom ở phía ứng dụng** trả về các nhóm node, relationship hoặc các dòng dữ liệu phẳng rồi kết hợp chúng trong tầng mapping/service. SDN cũng hỗ trợ một kiểu gom ở phía client: trả về danh sách lồng nhau của node và relationship để bộ ánh xạ của SDN làm phẳng chúng khi dựng entity graph.
+There are two main aggregation strategies. **Database-side aggregation** uses Cypher constructs such as **collect()**, **COLLECT {}**, and **reduce()** to build a grouped result structure before sending it over the network. **Application-side aggregation** returns grouped nodes, relationships, or flat data rows and combines them in the mapping/service layer. SDN also supports a client-side aggregation style: returning nested lists of nodes and relationships so SDN's mapper flattens them while building the entity graph.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao truy vấn custom của SDN cần một record cho mỗi root entity khi ánh xạ object graph.
-- Gom relationship và node bằng **collect()** để ánh xạ một tầng liên kết.
-- Gom nhiều tầng bằng **reduce()** ở Cypher hoặc bằng danh sách lồng nhau ở phía client.
-- Dùng map projection và **COLLECT {}** để tạo DTO lồng nhau cho API.
-- Chọn **Neo4jClient**, DTO projection hoặc entity mapping theo hình dạng kết quả cần trả về.
-- Tránh tích Descartes, dữ liệu trùng, truy vấn N+1 và sử dụng bộ nhớ quá mức khi gom dữ liệu.
+- Explain why SDN custom queries need one record per root entity when mapping an object graph.
+- Collect relationships and nodes using **collect()** to map a single relationship level.
+- Aggregate multiple levels using **reduce()** in Cypher or nested lists on the client side.
+- Use map projections and **COLLECT {}** to create nested DTOs for APIs.
+- Choose between **Neo4jClient**, DTO projections, or entity mapping based on the required result shape.
+- Avoid Cartesian products, duplicate data, N+1 queries, and excessive memory usage during aggregation.
 
-## 1. Bài toán: từ đồ thị nhiều tầng đến kết quả lồng nhau
+## 1. The Problem: From Multi-Level Graphs to Nested Results
 
-Giả sử ứng dụng bán hàng có mô hình:
+Suppose an e-commerce application has this model:
 
 ~~~mermaid
 flowchart TD
@@ -32,7 +32,7 @@ flowchart TD
     O2 -->|CONTAINS, quantity=1| P3
 ~~~
 
-Màn hình chi tiết khách hàng có thể cần cấu trúc như sau:
+The customer detail screen might need a structure like this:
 
 ~~~json
 {
@@ -56,13 +56,13 @@ Màn hình chi tiết khách hàng có thể cần cấu trúc như sau:
 }
 ~~~
 
-Đây là dữ liệu có ba tầng: khách hàng, đơn hàng và dòng sản phẩm. Một truy vấn Cypher nối cả ba loại node sẽ tạo nhiều record, mỗi record đại diện cho một đường đi từ khách hàng đến một sản phẩm. Nếu trả về root node lặp lại trong nhiều record, SDN có thể gặp khó khăn khi hợp nhất object graph. Vì vậy, cần xác định rõ nơi gom dữ liệu trước khi viết truy vấn.
+This data has three levels: customer, orders, and product line items. A Cypher query joining all three node types generates multiple records, each representing a path from a customer to a product. If the root node is returned repeatedly across multiple records, SDN may struggle to merge the object graph. Therefore, decide where aggregation should happen before writing the query.
 
-## 2. Quy tắc record khi ánh xạ entity bằng SDN
+## 2. The Record Rule When Mapping Entities with SDN
 
-SDN xử lý kết quả custom query theo record. Khi một phương thức repository trả về entity gốc, kết quả nên có **một record cho mỗi root entity**. Những node và relationship liên quan của root cần được gom vào các cột collection trong cùng record để SDN có đủ dữ liệu dựng object graph.
+SDN processes custom query results record by record. When a repository method returns a root entity, the result should contain **one record per root entity**. Related nodes and relationships of that root must be gathered into collection columns within the same record so SDN has enough data to build the object graph.
 
-Ví dụ, tìm một bộ phim cùng dàn diễn viên:
+For example, finding a movie along with its cast:
 
 ~~~cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
@@ -71,17 +71,17 @@ RETURN m,
        collect(p) AS actors
 ~~~
 
-Truy vấn trả về một record cho bộ phim, trong đó:
+The query returns one record for the movie, where:
 
-- **m** là root node.
-- **actingRelationships** chứa các relationship **ACTED_IN**.
-- **actors** chứa các node **Person** liên quan.
+- **m** is the root node.
+- **actingRelationships** holds the **ACTED_IN** relationships.
+- **actors** holds the related **Person** nodes.
 
-Nếu trả về trực tiếp **m, r, p**, mỗi diễn viên tạo một record. Khi SDN ánh xạ danh sách kết quả, cùng một bộ phim xuất hiện lặp lại trong nhiều record và các relationship có thể không được hợp nhất theo cách ứng dụng mong muốn. Gom các relationship và node trước khi trả về giúp SDN dựng một root entity cùng các liên kết của nó.
+If you return **m, r, p** directly, each actor creates a separate record. When SDN maps the result list, the same movie appears repeatedly across multiple records and the relationships may not merge the way the application expects. Collecting relationships and nodes before returning lets SDN construct a single root entity along with its links.
 
-### Cẩn thận với tích Descartes
+### Watch Out for Cartesian Products
 
-Một lỗi phổ biến là nối nhiều nhánh độc lập trong cùng một truy vấn:
+A common mistake is joining multiple independent branches in the same query:
 
 ~~~cypher
 MATCH (m:Movie {title: $title})<-[acted:ACTED_IN]-(actor:Person)
@@ -93,9 +93,9 @@ RETURN m,
        collect(viewer) AS viewers
 ~~~
 
-Nếu một bộ phim có 5 diễn viên và 100 lượt đánh giá, phép nối có thể tạo ra khoảng 500 dòng trung gian trước khi gom. Vì vậy, cùng một diễn viên và relationship có thể lặp lại nhiều lần trong các collection. **collect(DISTINCT ...)** có thể loại bỏ phần tử trùng trong kết quả, nhưng không nhất thiết loại bỏ chi phí tạo ra tích Descartes.
+If a movie has 5 actors and 100 ratings, the join can generate around 500 intermediate rows before aggregation. Consequently, the same actor and relationship can repeat many times inside the collections. **collect(DISTINCT ...)** can eliminate duplicates in the result, but it does not necessarily eliminate the cost of building the Cartesian product.
 
-Khi các nhánh không phụ thuộc lẫn nhau, hãy gom từng nhánh bằng subquery hoặc pattern riêng rồi kết hợp kết quả. Ví dụ với Neo4j hỗ trợ **COLLECT {}**:
+When branches are independent of one another, aggregate each branch using subqueries or separate patterns and then combine the results. For example, on Neo4j versions supporting **COLLECT {}**:
 
 ~~~cypher
 MATCH (m:Movie {title: $title})
@@ -118,13 +118,13 @@ RETURN m,
        } AS viewers
 ~~~
 
-Mỗi subquery chỉ xử lý một nhánh, tránh nhân số dòng giữa dàn diễn viên và lượt đánh giá. **COLLECT {}** được giới thiệu từ Neo4j 5.6; nếu hệ thống chạy phiên bản cũ hơn, hãy dùng các subquery hoặc mẫu **OPTIONAL MATCH** và **WITH** tương thích với phiên bản đó.
+Each subquery handles only one branch, avoiding multiplying rows between the cast and ratings. **COLLECT {}** was introduced in Neo4j 5.6; if your system runs an older version, use subqueries or **OPTIONAL MATCH** and **WITH** patterns compatible with that version.
 
-## 3. Gom nhiều tầng tại cơ sở dữ liệu bằng reduce()
+## 3. Multi-Level Aggregation in the Database Using reduce()
 
-Khi cần ánh xạ một đồ thị sâu hơn, có thể tìm tất cả các path bắt đầu từ root, sau đó trích xuất node và relationship từ các path. Tuy nhiên, chỉ trả về path chưa đủ vì SDN không ánh xạ trực tiếp kiểu Path thành entity graph. Kết quả cần chứa node và relationship thực tế.
+When you need to map a deeper graph, you can find all paths starting from the root, then extract nodes and relationships from those paths. However, returning only paths is not enough because SDN does not directly map the Path type into an entity graph. The result must contain the actual nodes and relationships.
 
-Ví dụ, lấy một bộ phim, các diễn viên của phim và những bộ phim khác mà họ tham gia:
+For example, retrieving a movie, its actors, and the other movies they acted in:
 
 ~~~cypher
 MATCH path =
@@ -164,25 +164,25 @@ WITH root,
 RETURN root, uniqueNodes, uniqueRelationships
 ~~~
 
-Truy vấn thực hiện các bước:
+The query performs these steps:
 
-1. Tìm tất cả path đi từ bộ phim gốc qua diễn viên đến phim khác.
-2. Gom các path theo root bằng **collect(path)**.
-3. Dùng **nodes(path)** và **relationships(path)** để lấy thành phần của từng path.
-4. Làm phẳng các danh sách lồng nhau bằng **reduce()**.
-5. Loại bỏ node và relationship trùng, sau đó trả về một record cho root.
+1. Finds all paths going from the root movie through actors to other movies.
+2. Collects the paths per root using **collect(path)**.
+3. Uses **nodes(path)** and **relationships(path)** to extract the components of each path.
+4. Flattens the nested lists using **reduce()**.
+5. Removes duplicate nodes and relationships, then returns one record per root.
 
-Kết quả gồm root node, danh sách node và danh sách relationship. SDN có thể dùng các thành phần này để dựng object graph nhiều tầng, miễn là entity mapping mô tả đúng các label và relationship type liên quan.
+The result contains the root node, the node list, and the relationship list. SDN can use these components to construct a multi-level object graph, provided the entity mapping accurately describes the relevant labels and relationship types.
 
-**reduce()** chạy ở phía Neo4j. Cơ sở dữ liệu cần giữ các path và danh sách trung gian trong bộ nhớ để gom chúng. Với nhánh đồ thị lớn hoặc có nhiều path trùng lặp, chi phí này có thể tăng đáng kể. Hãy giới hạn độ sâu, lọc root trước khi mở rộng graph và kiểm tra kế hoạch truy vấn bằng **PROFILE**.
+**reduce()** executes on the Neo4j side. The database must hold the paths and intermediate lists in memory while aggregating them. For large graph branches or many overlapping paths, this cost can grow significantly. Limit traversal depth, filter roots before expanding the graph, and inspect the query plan using **PROFILE**.
 
-Ví dụ trên dùng **MATCH path**, vì vậy root không có nhánh phù hợp sẽ không xuất hiện trong kết quả. Nếu vẫn cần trả về root không có quan hệ con, hãy bắt đầu bằng **MATCH** root rồi dùng **OPTIONAL MATCH path = ...**. Khi đó **collect(path)** tạo danh sách rỗng nếu không có path; các bước **reduce()** tiếp theo cần giữ được trường hợp danh sách rỗng.
+The example above uses **MATCH path**, so roots without matching sub-branches will not appear in the result. If you still need to return roots without child relationships, start with **MATCH** on the root and then use **OPTIONAL MATCH path = ...**. In that case, **collect(path)** produces an empty list when no paths match; the subsequent **reduce()** steps will preserve the empty-list case.
 
-## 4. Gom danh sách lồng nhau ở phía client để SDN làm phẳng
+## 4. Collecting Nested Lists on the Client Side for SDN to Flatten
 
-Nếu không muốn làm phẳng và loại trùng bằng **reduce()** trong Cypher, SDN cho phép trả về các danh sách lồng nhau của node và relationship. Bộ ánh xạ của SDN sẽ chuyển các danh sách này thành danh sách phẳng khi dựng entity graph.
+If you do not want to flatten and deduplicate using **reduce()** in Cypher, SDN lets you return nested lists of nodes and relationships. SDN's mapper converts those nested lists into flat lists when constructing the entity graph.
 
-Dùng lại ví dụ bộ phim và các path:
+Reusing the movie and paths example:
 
 ~~~cypher
 MATCH path =
@@ -194,7 +194,7 @@ RETURN root,
        collect(relationships(path)) AS relationshipPaths
 ~~~
 
-Hai collection có thể có cấu trúc như:
+The two collections can have a structure like:
 
 ~~~text
 nodePaths:
@@ -212,27 +212,27 @@ relationshipPaths:
 ]
 ~~~
 
-SDN nhận các danh sách lồng nhau này và làm phẳng chúng trong quá trình mapping. Ứng dụng không cần viết vòng lặp để nối lại các node và relationship nếu mục tiêu là dựng entity graph theo mapping đã khai báo.
+SDN accepts these nested lists and flattens them during mapping. The application does not need to write loops to stitch nodes and relationships back together if the goal is building an entity graph matching the declared mapping.
 
-Hướng này chuyển một phần công việc gom dữ liệu sang phía client. Nó tránh phải viết biểu thức **reduce()** dài trong Cypher, nhưng các danh sách lồng nhau vẫn được truyền qua Bolt và chiếm bộ nhớ ở phía ứng dụng. Record trả về vẫn phải chứa đầy đủ node và relationship cần thiết để hydrate entity.
+This approach shifts part of the aggregation work to the client side. It avoids writing long **reduce()** expressions in Cypher, though the nested lists are still transmitted over Bolt and consume memory on the application side. The returned record must still contain all required nodes and relationships to hydrate the entities.
 
-### So sánh hai cách gom graph cho SDN
+### Comparing Both Graph Aggregation Approaches for SDN
 
-| Tiêu chí | Gom ở database bằng reduce | Gom ở client bằng danh sách lồng nhau |
+| Criterion | Database-Side Aggregation with reduce | Client-Side Aggregation with Nested Lists |
 |---|---|---|
-| Cách làm phẳng | Cypher dùng **reduce()** và loại phần tử trùng | SDN làm phẳng danh sách node/relationship trong mapping |
-| Độ phức tạp Cypher | Cao hơn | Đơn giản hơn |
-| Bộ nhớ database | Cần giữ path và danh sách trung gian | Ít công việc reduce hơn |
-| Bộ nhớ client | Nhận danh sách phẳng | Nhận các danh sách lồng nhau rồi làm phẳng |
-| Phù hợp khi | Cần kiểm soát chính xác tập node/relationship trả về | Muốn để SDN xử lý việc làm phẳng object graph |
+| Flattening method | Cypher uses **reduce()** and deduplicates elements | SDN flattens node/relationship lists during mapping |
+| Cypher complexity | Higher | Simpler |
+| Database memory | Must hold paths and intermediate lists | Less reduce work |
+| Client memory | Receives flat lists | Receives nested lists and then flattens them |
+| Best suited when | You need exact control over the returned set of nodes/relationships | You want SDN to handle object graph flattening |
 
-Không có một lựa chọn luôn nhanh hơn. Quyết định phụ thuộc vào số lượng path, số node/relationship trùng lặp và giới hạn bộ nhớ của Neo4j server cũng như ứng dụng.
+Neither option is always faster. The decision depends on path count, how many nodes/relationships overlap, and the memory limits of both the Neo4j server and the application.
 
-## 5. Tạo cấu trúc DTO lồng nhau ngay trong Cypher
+## 5. Building Nested DTO Structures Directly in Cypher
 
-Không phải kết quả nào cũng cần được ánh xạ thành entity graph. Với màn hình đọc hoặc API, đôi khi chỉ cần một cấu trúc DTO lồng nhau. Cypher hỗ trợ **map projection** để tạo map từ node, đồng thời bổ sung các trường tính toán hoặc collection.
+Not every result needs to be mapped into an entity graph. For read screens or APIs, sometimes all you need is a nested DTO structure. Cypher supports **map projection** to build maps from nodes while adding computed fields or collections.
 
-Ví dụ gom khách hàng, đơn hàng và các dòng sản phẩm:
+Example aggregating a customer, orders, and product line items:
 
 ~~~cypher
 MATCH (c:Customer {customerCode: $customerCode})
@@ -259,20 +259,20 @@ RETURN c {
 } AS customer
 ~~~
 
-Mỗi cấp được gom riêng:
+Each level is aggregated separately:
 
-- Truy vấn ngoài trả về một map khách hàng.
-- **COLLECT {}** thứ nhất trả về danh sách đơn hàng của khách hàng.
-- **COLLECT {}** bên trong trả về danh sách sản phẩm của từng đơn.
-- Map projection chọn đúng các property cần gửi cho client.
+- The outer query returns a customer map.
+- The first **COLLECT {}** returns the customer's list of orders.
+- The inner **COLLECT {}** returns each order's list of products.
+- Map projection picks only the exact properties needed by the client.
 
-Nếu khách hàng chưa có đơn hàng, collection **orders** là danh sách rỗng. Nếu một đơn chưa có dòng sản phẩm, **items** cũng là danh sách rỗng. Điều này giúp API có cấu trúc ổn định và không phải xử lý một chuỗi giá trị null do **OPTIONAL MATCH**.
+If the customer has no orders yet, the **orders** collection is an empty list. If an order has no product items yet, **items** is also an empty list. This gives the API a stable structure and avoids dealing with a series of null values caused by **OPTIONAL MATCH**.
 
-**COLLECT {}** phải có **RETURN** cuối cùng và chỉ trả về đúng một cột. Khác với hàm tổng hợp **collect()**, subquery **COLLECT {}** không tự loại bỏ giá trị null; nếu có thể sinh null, hãy lọc rõ bằng **WHERE**.
+**COLLECT {}** must end with a **RETURN** clause and return exactly one column. Unlike the **collect()** aggregate function, a **COLLECT {}** subquery does not automatically discard null values; if nulls can arise, filter them explicitly using **WHERE**.
 
-### Dùng multi-level projection khi kết quả vẫn là entity graph
+### Using Multi-Level Projections When the Result Is Still an Entity Graph
 
-Nếu cấu trúc lồng nhau phản ánh trực tiếp các property và relationship đã khai báo trên entity, có thể dùng interface projection nhiều tầng:
+If the nested structure directly mirrors properties and relationships already declared on entities, you can use a multi-level interface projection:
 
 ~~~java
 import java.util.List;
@@ -302,13 +302,13 @@ public interface CustomerSummary {
 }
 ~~~
 
-Các accessor phải tương ứng với property của entity và relationship trong domain model. SDN tạo projection proxy nhiều tầng và chỉ truy vấn các thuộc tính cần thiết cho projection. Projection có thể tránh đi theo chu trình của graph, nên kết quả được dựng thành cấu trúc không chu trình. Các lớp **@RelationshipProperties** cũng được tính là một tầng trong projection.
+The accessors must correspond to entity and relationship properties in the domain model. SDN creates multi-level projection proxies and queries only the attributes needed for the projection. Projections can avoid following cycles in the graph, so the result is constructed as an acyclic structure. **@RelationshipProperties** classes also count as a level in the projection.
 
-Interface projection phù hợp khi muốn đọc một phần của mô hình miền. Nếu kết quả cần thêm phép tính hoặc map tùy chỉnh không tồn tại trong entity, hãy cân nhắc custom query cùng DTO hoặc **Neo4jClient**.
+Interface projections are ideal when you want to read a subset of the domain model. If the result requires extra calculations or custom maps that do not exist on entities, consider a custom query with a DTO or **Neo4jClient**.
 
-### Đọc map lồng nhau bằng Neo4jClient
+### Reading Nested Maps with Neo4jClient
 
-Với kết quả map tùy chỉnh, có thể dùng **Neo4jClient** để nhận record dưới dạng map rồi chuyển thành DTO:
+For custom map results, you can use **Neo4jClient** to receive a record as a map and convert it into a DTO:
 
 ~~~java
 import java.util.Map;
@@ -356,17 +356,17 @@ public class CustomerReadRepository {
 }
 ~~~
 
-**fetch().one()** trả về một record dưới dạng **Map<String, Object>**. Trường **customer** là map lồng nhau; các trường **orders** và **items** là collection. Tầng service có thể chuyển cấu trúc này thành record/DTO cụ thể hoặc trả về một view model đã được kiểm soát.
+**fetch().one()** returns a record as a **Map<String, Object>**. The **customer** entry is a nested map; **orders** and **items** are collections. The service layer can convert this structure into concrete records/DTOs or return a controlled view model.
 
-Nếu muốn tự chuyển từng record thành kiểu Java, **Neo4jClient** cung cấp **fetchAs(Target.class).mappedBy(...)**. Hàm mapping nhận **TypeSystem** và **Record**, nhờ đó có thể đọc các map/list lồng nhau hoặc dùng mapping function có sẵn trong **Neo4jMappingContext** cho các node entity đã được khai báo.
+If you want to convert each record to a Java type yourself, **Neo4jClient** provides **fetchAs(Target.class).mappedBy(...)**. The mapping function receives **TypeSystem** and **Record**, allowing it to read nested maps/lists or use an existing mapping function from **Neo4jMappingContext** for declared node entities.
 
-Lưu ý: DTO projection của SDN hỗ trợ các property đơn giản, entity đã biết và collection của chúng; map không phải kiểu property được hỗ trợ trong cơ chế DTO projection đó. Khi kết quả Cypher chứa map tùy ý như ví dụ trên, dùng **Neo4jClient** với map hoặc mapping function riêng sẽ rõ ràng hơn.
+Note: SDN's DTO projections support simple properties, known entities, and collections of them; maps are not among the property types supported by that DTO projection mechanism. When a Cypher result contains arbitrary maps like the example above, using **Neo4jClient** with a map or custom mapping function is clearer.
 
-## 6. Gom dữ liệu ở Java từ các record phẳng
+## 6. Aggregating Data in Java from Flat Records
 
-Một lựa chọn khác là để Cypher trả về từng dòng dữ liệu phẳng, sau đó nhóm chúng trong Java. Cách này hữu ích khi phép biến đổi có nhiều quy tắc nghiệp vụ, cần kiểm tra dữ liệu hoặc tạo view model không trùng với entity graph.
+Another option is to let Cypher return flat data rows and then group them in Java. This approach is useful when the transformation involves complex business rules, requires data validation, or builds a view model that does not mirror the entity graph.
 
-Truy vấn trả về một dòng cho mỗi sản phẩm trong đơn hàng:
+Query returning one row per product in an order:
 
 ~~~cypher
 MATCH (c:Customer {customerCode: $customerCode})
@@ -380,7 +380,7 @@ RETURN o.orderCode AS orderCode,
 ORDER BY o.placedAt DESC, p.sku
 ~~~
 
-DTO đại diện cho một dòng:
+DTO representing a single row:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -395,7 +395,7 @@ public record OrderLineRow(
 }
 ~~~
 
-Dùng **Neo4jClient** để ánh xạ record:
+Using **Neo4jClient** to map records:
 
 ~~~java
 import java.util.List;
@@ -444,7 +444,7 @@ public class OrderLineReader {
 }
 ~~~
 
-Sau đó gom các dòng theo mã đơn hàng:
+Then group rows by order code:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -489,7 +489,7 @@ public class OrderGrouper {
                 code -> new OrderAccumulator(code, row.placedAt())
             );
 
-            // OPTIONAL MATCH tạo một dòng có sku = null nếu đơn chưa có sản phẩm.
+            // OPTIONAL MATCH produces a row with sku = null if the order has no products yet.
             if (row.sku() != null) {
                 order.items.add(new OrderItemView(
                     row.sku(),
@@ -510,68 +510,68 @@ public class OrderGrouper {
 }
 ~~~
 
-**LinkedHashMap** giữ thứ tự đơn hàng theo lần đầu xuất hiện trong kết quả đã được sắp xếp. **computeIfAbsent** bảo đảm mỗi mã đơn chỉ tạo một accumulator. Dòng có **sku = null** vẫn giúp giữ đơn hàng không có sản phẩm, nhưng không tạo một item giả trong danh sách.
+**LinkedHashMap** preserves order sequence by first appearance in the sorted result. **computeIfAbsent** ensures each order code creates only one accumulator. A row with **sku = null** still keeps an order that has no products, without adding a dummy item to the list.
 
-Khi gom dữ liệu phẳng, hãy chọn khóa nhóm ổn định và duy nhất. Nếu dùng tên hoặc thuộc tính có thể thay đổi, các đơn hàng khác nhau có thể bị gộp nhầm. Trong ví dụ, **orderCode** cần được bảo đảm duy nhất bằng quy tắc dữ liệu của ứng dụng và constraint tương ứng.
+When aggregating flat data, choose a stable, unique grouping key. If you use a name or mutable attribute, distinct orders could be merged by mistake. In this example, **orderCode** must be guaranteed unique by application data rules and a corresponding constraint.
 
-## 7. Chọn nơi gom dữ liệu
+## 7. Choosing Where to Aggregate Data
 
-| Tiêu chí | Gom trong Cypher | Gom bằng mapping SDN | Gom trong Java service |
+| Criterion | Aggregating in Cypher | Aggregating via SDN Mapping | Aggregating in Java Service |
 |---|---|---|---|
-| Hình dạng kết quả | Một record chứa map/list lồng nhau hoặc root cùng collection | Root và collection node/relationship, kể cả list lồng nhau | Các dòng DTO hoặc map được nhóm thành view model |
-| Công việc chính | **collect()**, **COLLECT {}**, map projection, **reduce()** | SDN ánh xạ node/relationship và làm phẳng collection | Dùng map/DTO và cấu trúc nhóm trong Java |
-| Mục tiêu phù hợp | API đọc có cấu trúc cố định, cần giảm dữ liệu truyền | Cần hydrate entity graph nhiều tầng | Logic nghiệp vụ hoặc định dạng trả về phức tạp |
-| Rủi ro chính | Tốn bộ nhớ database, Cypher khó bảo trì | Trả sai record hoặc thiếu node/relationship | Tốn bộ nhớ ứng dụng, dễ tạo N+1 nếu truy vấn từng nhóm |
+| Result shape | One record containing nested maps/lists or root with collections | Root and node/relationship collections, including nested lists | DTO or map rows grouped into a view model |
+| Primary mechanism | **collect()**, **COLLECT {}**, map projection, **reduce()** | SDN maps nodes/relationships and flattens collections | Using maps/DTOs and grouping structures in Java |
+| Ideal use case | Read APIs with fixed structure, needing reduced network payload | Need to hydrate a multi-level entity graph | Complex business logic or specialized output formatting |
+| Main risk | Database memory usage, harder-to-maintain Cypher | Returning wrong record shape or missing nodes/relationships | Application memory usage, easy to cause N+1 if querying per group |
 
-Hãy ưu tiên gom ở database khi cấu trúc đầu ra rõ ràng, có thể diễn đạt tốt bằng Cypher và giảm được lượng dữ liệu truyền. Dùng SDN mapping khi mục tiêu là dựng entity graph theo các annotation miền. Gom ở service khi logic chuyển đổi phức tạp hoặc kết quả là view model chuyên biệt.
+Prefer database-side aggregation when the output structure is clear, expresses cleanly in Cypher, and reduces network transfer size. Use SDN mapping when the goal is building an entity graph driven by domain annotations. Aggregate in the service layer when transformation logic is complex or the result is a specialized view model.
 
-Không nên tải từng root rồi gọi thêm một truy vấn cho từng nhánh hoặc từng node con. Mẫu đó tạo ra lỗi **N+1 queries**: một truy vấn lấy danh sách root, sau đó thêm một truy vấn cho mỗi root hoặc mỗi relationship. Hãy gom dữ liệu trong một truy vấn hoặc tải theo lô có giới hạn.
+Do not load each root and then issue extra queries for each branch or child node. That pattern causes the **N+1 queries** problem: one query fetches the list of roots, followed by an additional query per root or per relationship. Aggregate data in a single query or load in bounded batches.
 
-## 8. Phân trang, giới hạn và hiệu năng
+## 8. Pagination, Limits, and Performance
 
-Gom dữ liệu nhiều tầng có thể tạo ra kết quả lớn ngay cả khi số root entity ít. Một khách hàng có vài nghìn đơn hàng, mỗi đơn có hàng trăm dòng sản phẩm, có thể tạo object graph rất lớn. Hãy kiểm soát lượng dữ liệu trước khi mở rộng các nhánh:
+Multi-level aggregation can produce large results even when the root entity count is small. A customer with thousands of orders, each with hundreds of product lines, can create a huge object graph. Control data volume before expanding branches:
 
-- Lọc root bằng label và property có index trước khi đi theo relationship.
-- Giới hạn số root trước khi mở rộng các nhánh sâu; không đặt **LIMIT** ở cuối truy vấn sau khi đã nhân bản root thành nhiều dòng nếu mục tiêu là phân trang root.
-- Giới hạn độ sâu và tránh variable-length path không có giới hạn trên trong graph lớn.
-- Chỉ trả về các property và relationship mà màn hình hoặc use case thực sự cần.
-- Dùng **DISTINCT** khi có thể phát sinh phần tử trùng, nhưng hãy giải quyết nguyên nhân tích Descartes thay vì chỉ dựa vào **DISTINCT**.
-- Với kết quả rất lớn, chia thành các trang root hoặc batch và xử lý từng phần thay vì giữ toàn bộ graph trong bộ nhớ.
-- Dùng **EXPLAIN** để xem kế hoạch và **PROFILE** để đo số dòng trung gian, DB hits và operator thực thi.
+- Filter roots using indexed labels and properties before traversing relationships.
+- Limit the number of roots before expanding deep branches; do not place **LIMIT** at the end of a query after multiplying a root across many rows if the goal is paginating roots.
+- Bound traversal depth and avoid unbounded variable-length paths on large graphs.
+- Return only the properties and relationships that the screen or use case actually needs.
+- Use **DISTINCT** when duplicates can arise, but fix the root cause of Cartesian products rather than relying solely on **DISTINCT**.
+- For very large results, split into root pages or batches and process incrementally instead of holding the whole graph in memory.
+- Use **EXPLAIN** to inspect the plan and **PROFILE** to measure intermediate rows, DB hits, and execution operators.
 
-Khi phân trang, hãy xác định root trước rồi mới gom các nhánh của từng root. Ví dụ có thể lấy trang đơn hàng theo **orderCode** hoặc thời điểm, sau đó dùng **COLLECT {}** để lấy item cho từng đơn. Nếu áp dụng **LIMIT** sau một phép nối tạo nhiều dòng cho mỗi root, một đơn hàng có nhiều item có thể chiếm hết trang và làm mất các root khác.
+When paginating, identify the roots first before collecting each root's branches. For example, fetch a page of orders by **orderCode** or timestamp, then use **COLLECT {}** to fetch items for each order. If you apply **LIMIT** after a join that generates multiple rows per root, an order with many items could consume the entire page and drop other roots.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-**Trả về nhiều record cho cùng root entity.** SDN ánh xạ theo record. Hãy gom các node và relationship liên quan để mỗi root có một record khi trả về entity graph.
+**Returning multiple records for the same root entity.** SDN maps record by record. Collect related nodes and relationships so each root has one record when returning an entity graph.
 
-**Trả về Path với kỳ vọng SDN tự hydrate một root entity.** Khi cần gom nhiều nhánh vào một root, hãy trích xuất **nodes(path)** và **relationships(path)** rồi gom chúng. Trường hợp muốn trả về tất cả node trên các path như những kết quả riêng là một mục tiêu khác; hãy chọn hình dạng kết quả theo root mà repository cần ánh xạ.
+**Returning Path expecting SDN to auto-hydrate a root entity.** When you need to aggregate multiple branches onto one root, extract **nodes(path)** and **relationships(path)** and collect them. Returning all nodes across paths as separate results is a different goal; choose the result shape based on the root the repository needs to map.
 
-**Gom các nhánh độc lập trong cùng một MATCH.** Số dòng trung gian có thể tăng theo tích số phần tử của từng nhánh. Hãy gom riêng bằng subquery hoặc pattern phù hợp.
+**Collecting independent branches in the same MATCH.** Intermediate rows can grow by the product of element counts in each branch. Aggregate separately using subqueries or appropriate patterns.
 
-**Không loại node và relationship trùng khi làm phẳng nhiều path.** Một node có thể xuất hiện trong nhiều path. Dùng **DISTINCT** hoặc **reduce()** với phép kiểm tra phần tử đã có trước khi trả về collection phẳng.
+**Failing to deduplicate nodes and relationships when flattening multiple paths.** A node can appear in multiple paths. Use **DISTINCT** or **reduce()** with membership checks before returning flat collections.
 
-**Dùng DTO projection để nhận map tùy ý.** DTO projection của SDN hỗ trợ property đơn giản, entity đã biết và collection của chúng; map không nằm trong nhóm kiểu được hỗ trợ. Dùng **Neo4jClient.fetch()** hoặc mapping function riêng khi kết quả có map lồng nhau.
+**Using a DTO projection to receive arbitrary maps.** SDN DTO projections support simple properties, known entities, and collections of them; maps are not among the supported types. Use **Neo4jClient.fetch()** or a custom mapping function when results contain nested maps.
 
-**Nhầm collection rỗng với null.** Hàm **collect()** bỏ qua giá trị null; **COLLECT {}** không tự loại null. Hãy lọc dữ liệu khi cần bảo đảm danh sách không chứa null.
+**Confusing an empty collection with null.** The **collect()** function skips null values; **COLLECT {}** does not automatically remove nulls. Filter data when you must ensure lists contain no nulls.
 
-**Gom bằng Java nhưng không có khóa nhóm ổn định.** Chọn ID hoặc business key duy nhất cho mỗi root, tránh gộp nhầm các thực thể.
+**Aggregating in Java without a stable grouping key.** Choose a unique ID or business key for each root to avoid accidentally merging distinct entities.
 
-**Truy vấn con theo từng root.** Tránh vòng lặp gọi repository cho từng node. Hãy dùng một truy vấn có collection hoặc lấy dữ liệu theo batch.
+**Issuing sub-queries per root.** Avoid looping over nodes and calling a repository method for each one. Use a single query with collections or fetch data in batches.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao truy vấn custom trả về entity graph nên có một record cho mỗi root entity?
-2. **collect(r)** và **collect(p)** giúp SDN dựng relationship và node liên quan như thế nào?
-3. Vì sao trả về nhiều Path không đồng nghĩa SDN có thể tự ánh xạ toàn bộ graph?
-4. Khi nào nên dùng **reduce()** để gom các node và relationship từ nhiều path?
-5. Vì sao gom các nhánh độc lập bằng nhiều **COLLECT {}** có thể tránh tích Descartes?
-6. Khi nào nên dùng **Neo4jClient** thay cho DTO projection của repository?
-7. Vì sao cần phân trang root trước khi mở rộng các relationship nhiều tầng?
+1. Why should a custom query returning an entity graph have one record per root entity?
+2. How do **collect(r)** and **collect(p)** help SDN construct related relationships and nodes?
+3. Why does returning multiple Paths not mean SDN can automatically map the entire graph?
+4. When should you use **reduce()** to aggregate nodes and relationships from multiple paths?
+5. Why can aggregating independent branches with multiple **COLLECT {}** blocks prevent Cartesian products?
+6. When should you use **Neo4jClient** instead of a repository DTO projection?
+7. Why should you paginate roots before expanding multi-level relationships?
 
-**Bài tập thực hành:** Xây dựng truy vấn lấy khách hàng, các đơn hàng và sản phẩm trong từng đơn. Viết một phiên bản Cypher dùng map projection và **COLLECT {}** để trả về map lồng nhau, sau đó đọc bằng **Neo4jClient**. Viết phiên bản thứ hai trả về các dòng đơn hàng/sản phẩm phẳng và gom chúng bằng **LinkedHashMap** trong Java. So sánh số record, dữ liệu truyền qua mạng, độ phức tạp mapping và lượng bộ nhớ cần dùng. Cuối cùng, tạo một truy vấn nhiều nhánh có nguy cơ tích Descartes, dùng **PROFILE** để quan sát số dòng trung gian và sửa truy vấn bằng cách gom từng nhánh riêng.
+**Practice Exercise:** Build a query to fetch a customer, their orders, and the products in each order. Write one Cypher version using map projections and **COLLECT {}** to return nested maps, then read it with **Neo4jClient**. Write a second version returning flat order/product rows and group them using **LinkedHashMap** in Java. Compare record counts, network payload size, mapping complexity, and memory usage. Finally, create a multi-branch query prone to Cartesian products, use **PROFILE** to observe intermediate row counts, and fix it by aggregating each branch separately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Custom queries and multi-level graph mapping](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j — Neo4jClient and custom result mapping](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)

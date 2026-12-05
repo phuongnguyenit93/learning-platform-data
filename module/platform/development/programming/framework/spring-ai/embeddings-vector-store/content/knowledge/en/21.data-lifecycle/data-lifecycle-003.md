@@ -1,77 +1,77 @@
-# Cập nhật nội dung hoặc metadata và xác định lúc cần tạo lại embeddings
+# Updating Content or Metadata and Determining When to Regenerate Embeddings
 
-Tài liệu trong một hệ thống tìm kiếm ngữ nghĩa luôn thay đổi: nội dung được sửa, trạng thái xuất bản được cập nhật, quyền truy cập thay đổi, tài liệu được chuyển sang nhóm khác hoặc embedding model được nâng cấp. Nếu mỗi thay đổi đều tạo embedding lại cho toàn bộ tài liệu, chi phí và thời gian ingest sẽ tăng không cần thiết. Ngược lại, nếu bỏ qua thay đổi ảnh hưởng tới nội dung vector hoặc quên xóa chunk cũ, kết quả tìm kiếm có thể lỗi thời và sai phạm vi.
+Documents in a semantic search system constantly change: content is edited, publication status is updated, access permissions change, documents are moved to different groups, or the embedding model is upgraded. If every change regenerates embeddings for the entire document, ingestion cost and duration increase unnecessarily. Conversely, skipping changes that affect vector content or forgetting to delete old chunks can leave search results stale and out of scope.
 
-Trong ứng dụng Spring AI, `Document` mang nội dung text và metadata; `EmbeddingModel` biến text thành vector; `VectorStore` lưu và truy xuất document cùng vector. Muốn quản lý vòng đời dữ liệu đúng cách, cần phân biệt thay đổi nội dung, thay đổi metadata và thay đổi cấu hình embedding. Mỗi loại thay đổi có cách xử lý khác nhau.
+In a Spring AI application, `Document` carries text content and metadata; `EmbeddingModel` turns text into vectors; `VectorStore` stores and retrieves documents along with their vectors. To manage the data lifecycle properly, you must distinguish between content changes, metadata changes, and embedding configuration changes. Each type of change is handled differently.
 
-Bài này trình bày cách phát hiện thay đổi, dùng fingerprint để tránh xử lý lặp, cập nhật metadata mà không tạo embedding lại khi có thể, tái tạo embedding khi cần, đồng bộ chunk cũ/mới và quản lý việc chuyển đổi model an toàn.
+This article presents how to detect changes, use fingerprints to avoid redundant processing, update metadata without re-embedding when possible, regenerate embeddings when needed, synchronize old and new chunks, and safely manage model transitions.
 
-## 1. Phân biệt nội dung, metadata và cấu hình embedding
+## 1. Distinguishing Content, Metadata, and Embedding Configuration
 
-Một document được đưa vào vector store thường có ba nhóm thông tin cần theo dõi:
+A document placed into a vector store usually has three categories of information to track:
 
-| Nhóm | Ví dụ | Có ảnh hưởng trực tiếp tới vector? |
+| Category | Examples | Directly Affects Vector? |
 |---|---|---|
-| Nội dung được embedding | Text đã trích xuất, chuẩn hóa, chunk, prefix hoặc nội dung ghép vào prompt embedding | Có |
-| Metadata | `sourceId`, `tenantId`, `status`, `visibility`, `publishedAt`, `category`, `sourceUri` | Thông thường không, nếu không được ghép vào text embedding |
-| Cấu hình embedding | Provider, model ID/revision, dimension, preprocessing, normalization và task prefix | Có |
+| Embedded content | Extracted text, normalized text, chunk text, prefix, or content prepended to the embedding prompt | Yes |
+| Metadata | `sourceId`, `tenantId`, `status`, `visibility`, `publishedAt`, `category`, `sourceUri` | Typically no, unless concatenated into the embedding text |
+| Embedding configuration | Provider, model ID/revision, dimensions, preprocessing, normalization, and task prefix | Yes |
 
-Ví dụ một document:
+Example document:
 
 ```java
 import java.util.Map;
 
 Document document = new Document(
-        "Cập nhật secret database sau khi xoay vòng mật khẩu và khởi tạo lại connection pool.",
+        "Update the database secret after rotating the password and reinitialize the connection pool.",
         Map.of(
                 "sourceId", "runbook-db-credential",
                 "tenantId", "tenant-a",
                 "status", "PUBLISHED",
                 "visibility", "INTERNAL",
                 "documentVersion", 4,
-                "language", "vi"));
+                "language", "en"));
 ```
 
-Text mô tả ý nghĩa cần tìm. Metadata mô tả nguồn, trạng thái và phạm vi áp dụng để lọc hoặc quản lý document. Nếu chỉ đổi `status` từ `DRAFT` sang `PUBLISHED`, nội dung text không thay đổi thì thông thường không cần gọi embedding model lần nữa. Nếu sửa câu hướng dẫn hoặc thay đổi cách chunk, vector cần được tạo lại cho các phần nội dung bị ảnh hưởng.
+The text describes the meaning to search for. Metadata describes the source, status, and applicability scope for filtering or managing the document. If only `status` changes from `DRAFT` to `PUBLISHED` and the text content is unchanged, calling the embedding model again is normally unnecessary. If instructions are edited or chunking changes, vectors must be regenerated for the affected passages.
 
-Có một ngoại lệ quan trọng: một số pipeline chủ động ghép metadata vào text trước khi embedding, ví dụ thêm heading, tên sản phẩm hoặc loại tài liệu vào đầu chunk. Khi đó, thay đổi field được ghép vào text cũng là thay đổi embedding input và cần tính lại vector của chunk tương ứng.
+There is an important exception: some pipelines intentionally prepend metadata to text before embedding, such as adding a heading, product name, or document type at the top of a chunk. In that case, changing a field that gets prepended to text also changes the embedding input and requires recomputing the vector for the affected chunks.
 
-## 2. Quy tắc quyết định có cần re-embed hay không
+## 2. Rules for Deciding Whether Re-embedding Is Required
 
-Hãy xác định thay đổi tác động tới phần nào của pipeline trước khi thực hiện cập nhật.
+Identify which part of the pipeline a change impacts before executing an update.
 
-| Thay đổi | Cần tạo embedding lại? | Hành động phù hợp |
+| Change | Re-embedding Needed? | Appropriate Action |
 |---|---|---|
-| Sửa câu, đoạn hoặc nội dung tài liệu | Có, với chunk bị ảnh hưởng | Parse/chunk lại và tạo vector mới |
-| Thay đổi file nguồn nhưng text trích xuất không đổi | Thường không | Cập nhật nguồn/thời gian kiểm tra; xác minh content hash |
-| Đổi `status`, `visibility` hoặc `tenantId` | Thông thường không | Cập nhật metadata và bảo đảm filter/ACL có hiệu lực |
-| Đổi `sourceUri` hoặc nhãn hiển thị | Không, nếu không ghép vào text | Cập nhật metadata hoặc mapping nguồn |
-| Đổi heading được ghép vào chunk text | Có, với chunk chứa heading | Tạo lại embedding các chunk bị ảnh hưởng |
-| Đổi chunk size, overlap hoặc ranh giới chunk | Có, với chunk được tạo lại | Re-chunk và lập chỉ mục generation mới hoặc cập nhật theo ID |
-| Đổi parser/OCR/normalization làm text thay đổi | Có, với nội dung thay đổi | Chạy lại bước trích xuất/transform và re-embed |
-| Đổi embedding model/revision | Có, toàn bộ tập cần dùng model mới | Tạo vector mới và chuyển index có kiểm soát |
-| Đổi dimension hoặc task prefix ảnh hưởng vector | Có | Tạo schema/index tương thích và re-embed |
-| Đổi metric hoặc loại ANN index | Không nhất thiết | Rebuild index; vector cũ có thể giữ nguyên nếu model không đổi |
-| Đổi `topK` hoặc threshold tìm kiếm | Không | Cập nhật tham số truy vấn |
+| Editing a sentence, paragraph, or document content | Yes, for affected chunks | Re-parse/re-chunk and generate new vectors |
+| Source file changed but extracted text is unchanged | Usually no | Update source/check timestamp; verify content hash |
+| Changing `status`, `visibility`, or `tenantId` | Typically no | Update metadata and ensure filters/ACLs take effect |
+| Changing `sourceUri` or display label | No, if not concatenated into text | Update metadata or source mapping |
+| Changing a heading that is prepended to chunk text | Yes, for chunks containing that heading | Regenerate embeddings for affected chunks |
+| Changing chunk size, overlap, or chunk boundaries | Yes, for regenerated chunks | Re-chunk and index a new generation or update by ID |
+| Changing parser/OCR/normalization in a way that alters text | Yes, for changed content | Re-run extraction/transformation and re-embed |
+| Changing embedding model/revision | Yes, entire set needs the new model | Generate new vectors and transition the index in a controlled manner |
+| Changing dimensions or task prefix affecting vectors | Yes | Create compatible schema/index and re-embed |
+| Changing distance metric or ANN index type | Not necessarily | Rebuild index; old vectors can be kept if the model did not change |
+| Changing `topK` or search threshold | No | Update query parameters |
 
-Quy tắc cốt lõi: chỉ tạo embedding lại khi embedding input hoặc không gian vector thay đổi. Nếu chỉ thay thuộc tính dùng để lọc, phân quyền hoặc hiển thị, cập nhật metadata ở nơi lưu trữ phù hợp.
+Core rule: re-embed only when the embedding input or vector space changes. If only attributes used for filtering, authorization, or display change, update metadata in the appropriate store.
 
-## 3. Lưu fingerprint để phát hiện thay đổi
+## 3. Storing Fingerprints to Detect Changes
 
-So sánh timestamp của file không đủ để biết nội dung đã thay đổi. File có thể được tải lại nhưng text không đổi; ngược lại, nội dung có thể đổi mà timestamp không đáng tin cậy. Fingerprint dựa trên hash giúp xác định thay đổi thực tế.
+Comparing file timestamps is not enough to know whether content has changed. A file can be re-uploaded without changing text; conversely, content can change while timestamps are unreliable. Hash-based fingerprints help identify actual changes.
 
-Nên lưu nhiều fingerprint với mục đích khác nhau:
+Store multiple fingerprints for distinct purposes:
 
-- `sourceHash`: hash của bytes hoặc nội dung nguồn đã chuẩn hóa theo quy tắc xác định.
-- `extractedTextHash`: hash của text sau parse/OCR và chuẩn hóa.
-- `chunkContentHash`: hash của text thực tế được gửi tới embedding model cho từng chunk.
-- `metadataHash`: hash của metadata nghiệp vụ có thể thay đổi.
-- `embeddingConfigHash`: hash của model ID/revision, dimension, preprocessing và các tùy chọn ảnh hưởng vector.
-- `chunkingConfigHash`: hash của splitter, kích thước, overlap và quy tắc ranh giới.
+- `sourceHash`: hash of source bytes or content normalized according to deterministic rules.
+- `extractedTextHash`: hash of text after parsing/OCR and normalization.
+- `chunkContentHash`: hash of the actual text sent to the embedding model for each chunk.
+- `metadataHash`: hash of business metadata that can change.
+- `embeddingConfigHash`: hash of model ID/revision, dimensions, preprocessing, and options that affect vectors.
+- `chunkingConfigHash`: hash of splitter, chunk size, overlap, and boundary rules.
 
-Tách fingerprint giúp nhận ra trường hợp file nguồn đổi nhưng text đầu ra không đổi, hoặc metadata thay đổi trong khi embedding input vẫn giữ nguyên.
+Separating fingerprints detects cases where the source file changed but extracted text did not, or metadata changed while the embedding input remained identical.
 
-### Ví dụ tạo SHA-256 trong Java
+### Example SHA-256 Helper in Java
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -96,34 +96,34 @@ final class Fingerprints {
 }
 ```
 
-Đây là hàm hash chuỗi đơn giản. Khi hash metadata hoặc cấu hình dạng object, cần serialize theo cách canonical: thứ tự key ổn định, kiểu dữ liệu nhất quán, cách biểu diễn null rõ ràng và không đưa timestamp thay đổi mỗi lần chạy vào fingerprint. Nếu serialization không ổn định, cùng một object có thể tạo hash khác nhau.
+This is a simple string hashing helper. When hashing object-shaped metadata or configuration, serialize canonically: stable key ordering, consistent data types, explicit null representation, and never include timestamps that change on every run in the fingerprint. If serialization is unstable, the same object can produce different hashes.
 
-Không dùng hash của metadata chứa bí mật hoặc dữ liệu nhạy cảm như một cơ chế bảo vệ dữ liệu. Hash chỉ hỗ trợ phát hiện thay đổi; quyền truy cập và bảo vệ dữ liệu phải được thực hiện ở tầng bảo mật.
+Do not use hashes of metadata containing secrets or sensitive data as a data protection mechanism. Hashes only assist change detection; access control and data protection must be enforced at the security layer.
 
-## 4. Lưu trạng thái ingest theo từng document và chunk
+## 4. Tracking Ingestion State Per Document and Chunk
 
-Để biết phần nào cần cập nhật, hệ thống cần lưu trạng thái đã xử lý. Một bản ghi trạng thái document có thể chứa:
+To know which parts require updates, the system must store processed state. A document state record can include:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `sourceId` | Định danh nguồn ổn định |
-| `sourceVersion` | Phiên bản hoặc revision của nguồn |
-| `sourceHash` | Phát hiện thay đổi ở nguồn |
-| `extractedTextHash` | Phát hiện thay đổi sau parse/OCR |
-| `metadataHash` | Phát hiện thay đổi thuộc tính metadata |
-| `embeddingConfigHash` | Xác định vector được tạo bởi cấu hình nào |
-| `chunkingConfigHash` | Xác định quy tắc tạo chunk |
-| `ingestionStatus` | Trạng thái xử lý gần nhất |
-| `lastSuccessfulRunId` | Truy vết lần ingest thành công |
-| `updatedAt` | Thời điểm đồng bộ gần nhất |
+| `sourceId` | Stable source identifier |
+| `sourceVersion` | Version or revision of the source |
+| `sourceHash` | Detect changes at the source |
+| `extractedTextHash` | Detect changes after parsing/OCR |
+| `metadataHash` | Detect changes in metadata attributes |
+| `embeddingConfigHash` | Identify which configuration produced the vectors |
+| `chunkingConfigHash` | Identify chunking rules |
+| `ingestionStatus` | Most recent processing status |
+| `lastSuccessfulRunId` | Trace the last successful ingestion run |
+| `updatedAt` | Timestamp of the latest synchronization |
 
-Ở cấp chunk, lưu `chunkId`, `chunkContentHash`, `chunkIndex`, `documentVersion`, `embeddingConfigHash` và trạng thái active/deleted. Các bản ghi trạng thái này có thể nằm trong database quản lý ingestion, bảng quản trị riêng hoặc metadata vận hành. Không nhất thiết phải đưa tất cả field vào metadata được trả về cho người dùng.
+At the chunk level, store `chunkId`, `chunkContentHash`, `chunkIndex`, `documentVersion`, `embeddingConfigHash`, and active/deleted status. These state records can live in an ingestion management database, a dedicated administrative table, or operational metadata. Not every field needs to be exposed in metadata returned to users.
 
-Một nguồn tài liệu có thể tạo ra nhiều chunk. Nếu chỉ lưu hash ở cấp document, hệ thống biết tài liệu đã đổi nhưng không biết chunk nào giữ nguyên. Hash theo chunk giúp giảm số embedding cần tạo khi ranh giới và nội dung của phần lớn chunk không thay đổi.
+A single source document can produce many chunks. If you only store a hash at the document level, the system knows the document changed, but not which chunks stayed the same. Chunk-level hashes reduce the number of embeddings needed when the boundaries and contents of most chunks remain unchanged.
 
-## 5. Phân biệt thay đổi metadata với thay đổi nội dung
+## 5. Distinguishing Metadata Changes from Content Changes
 
-Ví dụ một tài liệu đã được index có các thuộc tính:
+Suppose an indexed document has these attributes:
 
 ```json
 {
@@ -136,31 +136,31 @@ Ví dụ một tài liệu đã được index có các thuộc tính:
 }
 ```
 
-Sau đó, người biên tập xuất bản tài liệu và đổi `status` thành `PUBLISHED`. Nếu text và embedding configuration không đổi, pipeline chỉ cần cập nhật metadata tương ứng. Vector của chunk vẫn biểu diễn cùng nội dung.
+Later, an editor publishes the document and changes `status` to `PUBLISHED`. If text and embedding configuration did not change, the pipeline only needs to update the corresponding metadata. The chunk vectors still represent the same content.
 
-Ngược lại, nếu người biên tập thêm một bước xử lý lỗi vào tài liệu, `contentHash` hoặc hash của một số chunk sẽ thay đổi. Những chunk đó cần được embedding lại và thay thế trong vector store. Nếu chunking làm thay đổi ranh giới, cần so sánh tập chunk cũ/mới để thêm chunk mới, cập nhật chunk giữ nguyên ID và xóa chunk không còn tồn tại.
+Conversely, if the editor adds a troubleshooting step to the document, `contentHash` or the hashes of certain chunks will change. Those chunks must be re-embedded and replaced in the vector store. If chunking shifts boundaries, compare the old and new chunk sets to add new chunks, update chunks keeping their IDs, and delete chunks that no longer exist.
 
-Không nên dùng một hash duy nhất cho cả text và metadata. Nếu hash thay đổi chỉ vì `status`, hệ thống có thể tạo embedding lại dù text không đổi. Tách hash giúp pipeline quyết định đúng công việc cần thực hiện.
+Do not use a single hash for both text and metadata. If the hash changes solely because of `status`, the system may unnecessarily re-embed unchanged text. Separating hashes lets the pipeline decide the exact work required.
 
-## 6. Metadata-only update: cập nhật mà không tạo embedding lại
+## 6. Metadata-Only Update: Updating Without Re-embedding
 
-Khi metadata thay đổi nhưng text không đổi, mục tiêu là cập nhật các thuộc tính lưu cùng document mà không gọi embedding provider. Các trường thường thay đổi độc lập với nội dung gồm:
+When metadata changes while text remains unchanged, the goal is to update attributes stored alongside the document without calling the embedding provider. Fields that frequently change independently of content include:
 
-- Trạng thái `DRAFT`, `PUBLISHED`, `ARCHIVED`.
-- `tenantId`, `visibility`, `accessScope` hoặc nhóm quyền.
-- Nhãn phân loại, owner, source URI và thông tin hiển thị.
-- `publishedAt`, `expiresAt` hoặc ngày hiệu lực.
-- Trạng thái kiểm duyệt và cờ đánh dấu nội bộ.
+- Status values such as `DRAFT`, `PUBLISHED`, `ARCHIVED`.
+- `tenantId`, `visibility`, `accessScope`, or permission groups.
+- Category tags, owner, source URI, and display information.
+- `publishedAt`, `expiresAt`, or effective dates.
+- Moderation status and internal flags.
 
-Không phải mọi `VectorStore` implementation đều cung cấp một API metadata-only update thống nhất. `VectorStore.add(...)` thường nhận document và có thể tạo embedding cho text khi ghi; gửi lại document qua `add` chỉ để sửa metadata có thể làm phát sinh embedding request mới, tùy implementation.
+Not every `VectorStore` implementation provides a unified metadata-only update API. `VectorStore.add(...)` typically accepts documents and may generate embeddings for text on write; re-submitting a document via `add` just to edit metadata may trigger new embedding requests depending on the implementation.
 
-Các lựa chọn cần cân nhắc:
+Options to consider:
 
-1. Dùng API cập nhật metadata riêng nếu vector store/provider đang dùng hỗ trợ và API đó không tạo embedding lại.
-2. Dùng repository hoặc câu lệnh database chuyên biệt để cập nhật metadata theo ID, đồng thời giữ nguyên cột vector và nội dung.
-3. Nếu backend không hỗ trợ cập nhật metadata riêng, có thể phải ghi lại document; cần xác minh implementation có upsert mà tái sử dụng vector hay vẫn gọi embedding model.
+1. Use a dedicated metadata update API if your vector store/provider supports it and does not re-embed.
+2. Use a repository or specialized database statement to update metadata by ID while keeping the vector and content columns untouched.
+3. If the backend does not support separate metadata updates, you may have to rewrite the document; verify whether the implementation upserts while reusing vectors or still calls the embedding model.
 
-Ví dụ một abstraction do ứng dụng định nghĩa:
+Example of an application-defined abstraction:
 
 ```java
 import java.util.Map;
@@ -170,9 +170,9 @@ interface DocumentMetadataUpdater {
 }
 ```
 
-`DocumentMetadataUpdater` không phải API chuẩn của Spring AI. Đây là ranh giới ứng dụng để triển khai bằng SQL, repository hoặc API riêng của vector database. Với PGvector, một câu `UPDATE` có thể thay metadata JSON theo ID mà không thay cột `embedding`; cần giữ đúng kiểu JSON/JSONB và quy tắc metadata của schema do `PgVectorStore` đang dùng.
+`DocumentMetadataUpdater` is not a standard Spring AI API. It is an application boundary implemented via SQL, a repository, or a vector-database-specific API. With PGvector, an `UPDATE` statement can replace JSON metadata by ID without altering the `embedding` column; preserve the exact JSON/JSONB type and metadata schema rules used by `PgVectorStore`.
 
-Ví dụ SQL minh họa khi schema dùng cột `metadata` kiểu JSONB và khóa document là `id`:
+Illustrative SQL when the schema uses a JSONB `metadata` column and document key `id`:
 
 ```sql
 UPDATE knowledge_vectors
@@ -185,45 +185,45 @@ SET metadata = jsonb_set(
 WHERE id = '00000000-0000-0000-0000-000000000001';
 ```
 
-Kiểu cột, tên bảng, khóa ID và kiểu metadata thực tế phải khớp schema đã triển khai. Một số cấu hình PGvector dùng `json` thay vì `jsonb`; khi đó cần điều chỉnh câu lệnh và kiểm tra khả năng cast. Không chạy SQL minh họa này nếu schema khác.
+Actual column types, table name, ID key, and metadata type must match the deployed schema. Some PGvector setups use `json` instead of `jsonb`; in that case adjust the statement and verify casting behavior. Do not run this illustrative SQL if your schema differs.
 
-Sau metadata-only update, kiểm tra truy vấn filter để xác nhận document xuất hiện hoặc biến mất đúng theo trạng thái mới. Với thay đổi quyền truy cập, cần đồng bộ nhanh và xử lý theo nguyên tắc fail closed: nếu chưa xác nhận được quyền mới, không mở rộng phạm vi truy cập.
+After a metadata-only update, test filter queries to confirm the document appears or disappears as expected under the new state. For access-permission changes, synchronize promptly and fail closed: until new permissions are confirmed, do not widen access scope.
 
-## 7. Khi nào phải tạo embedding lại?
+## 7. When Must Embeddings Be Regenerated?
 
-Embedding cần được tạo lại khi text đầu vào hoặc không gian biểu diễn thay đổi. Các trường hợp phổ biến:
+Embeddings must be regenerated when input text or the representation space changes. Common cases include:
 
-### Nội dung tài liệu thay đổi
+### Document Content Changed
 
-Nếu câu, đoạn, bảng hoặc code được sửa, vector của chunk có chứa nội dung đó không còn phản ánh chính xác phiên bản mới. Pipeline cần parse và so sánh hash, sau đó tạo embedding cho chunk mới hoặc chunk đã thay đổi.
+If sentences, paragraphs, tables, or code are modified, vectors of chunks containing that content no longer accurately reflect the new version. The pipeline must parse and compare hashes, then generate embeddings for new or modified chunks.
 
-### Parser hoặc OCR thay đổi
+### Parser or OCR Changed
 
-Một phiên bản parser mới có thể trích xuất bảng, tiêu đề, thứ tự cột hoặc dấu tiếng Việt khác trước. Dù file nguồn không đổi, `extractedTextHash` có thể thay đổi. Nếu text được gửi vào model khác trước, cần re-embed phần bị ảnh hưởng.
+A new parser version might extract tables, headings, column order, or Vietnamese diacritics differently than before. Even if the source file did not change, `extractedTextHash` can change. If the text sent to the model differs from before, affected parts must be re-embedded.
 
-### Chunking thay đổi
+### Chunking Changed
 
-Thay đổi chunk size, overlap, heading parser hoặc quy tắc gom bảng có thể tạo ra các đơn vị văn bản khác. Ngay cả khi toàn bộ tài liệu không đổi, tập chunk mới có thể khác hoàn toàn; cần tạo embedding cho các chunk mới và xóa chunk cũ không còn hiệu lực.
+Changing chunk size, overlap, heading parser, or table-grouping rules can yield different text units. Even when the whole document is unchanged, the new chunk set may differ completely; generate embeddings for new chunks and delete obsolete old chunks.
 
-### Embedding model hoặc cấu hình thay đổi
+### Embedding Model or Configuration Changed
 
-Đổi provider, model ID/revision, dimension, task prefix, normalization hoặc preprocessing ảnh hưởng vector đòi hỏi tạo vector mới. Vector query và vector tài liệu phải cùng không gian biểu diễn. Không thể chỉ cập nhật cấu hình model cho query trong khi giữ vector tài liệu từ model cũ rồi kỳ vọng similarity search vẫn đúng.
+Changing provider, model ID/revision, dimensions, task prefix, normalization, or vector-affecting preprocessing requires generating new vectors. Query vectors and document vectors must belong to the same representation space. You cannot update model configuration only on the query side while keeping document vectors from the old model and expect similarity search to stay accurate.
 
-### Metadata được ghép vào embedding input thay đổi
+### Metadata Concatenated into Embedding Input Changed
 
-Nếu pipeline ghép heading, tên sản phẩm, category hoặc mô tả nguồn vào text trước khi gọi `EmbeddingModel`, thay đổi các field này cũng làm thay đổi embedding input. Cần re-embed các chunk chịu ảnh hưởng.
+If the pipeline prepends headings, product names, categories, or source descriptions into text before calling `EmbeddingModel`, changing those fields also changes the embedding input. Re-embed affected chunks.
 
-## 8. Chỉ re-embed phần thay đổi
+## 8. Re-embedding Only Changed Parts
 
-Không phải lúc nào một thay đổi nhỏ cũng yêu cầu xử lý lại toàn bộ corpus. Nếu pipeline có ID và fingerprint ở cấp chunk, có thể xác định:
+A small edit does not always require reprocessing the entire corpus. If the pipeline maintains chunk-level IDs and fingerprints, it can determine:
 
-- Chunk mới: cần tạo embedding và insert.
-- Chunk có cùng ID nhưng `chunkContentHash` thay đổi: cần tạo embedding mới và cập nhật vector.
-- Chunk giữ nguyên text và `embeddingConfigHash`: giữ vector cũ.
-- Chunk cũ không còn trong tập chunk mới: xóa hoặc đánh dấu inactive.
-- Chunk chỉ đổi metadata: cập nhật metadata theo đường metadata-only.
+- New chunk: generate embedding and insert.
+- Chunk with the same ID whose `chunkContentHash` changed: generate new embedding and update vector.
+- Chunk with unchanged text and `embeddingConfigHash`: keep the old vector.
+- Old chunk no longer in the new chunk set: delete or mark inactive.
+- Chunk with only metadata changes: update metadata via the metadata-only path.
 
-Một thuật toán đồng bộ đơn giản:
+A simple synchronization algorithm:
 
 ```text
 oldChunks = loadActiveChunks(sourceId)
@@ -243,125 +243,125 @@ for each oldChunk not present in newChunks:
     schedule DELETE_OR_TOMBSTONE
 ```
 
-Đây là pseudocode cho logic orchestration, không phải API Spring AI. Cách xác định stable identity ảnh hưởng khả năng nhận ra chunk giữ nguyên; cần chọn quy tắc ID phù hợp với loại tài liệu.
+This is pseudocode for orchestration logic, not a Spring AI API. How stable identity is determined affects the ability to recognize unchanged chunks; choose ID rules suited to the document type.
 
-## 9. Thiết kế ID ổn định cho document và chunk
+## 9. Designing Stable IDs for Documents and Chunks
 
-ID ổn định giúp pipeline cập nhật đúng bản ghi và tránh tạo duplicate khi retry. Một số chiến lược:
+Stable IDs let the pipeline update the exact right record and avoid creating duplicates on retries. Several strategies:
 
-| Chiến lược | Cách tạo | Ưu điểm | Hạn chế |
+| Strategy | Construction | Advantages | Limitations |
 |---|---|---|---|
-| ID nguồn + chunk index | `sourceId + chunkIndex` | Đơn giản, dễ truy ngược | Nếu ranh giới thay đổi, nội dung có thể dịch chuyển sang index khác |
-| ID nguồn + heading/path | `sourceId + sectionPath + localIndex` | Gắn với cấu trúc tài liệu | Heading có thể đổi hoặc trùng |
-| Hash nội dung chunk | Hash của normalized chunk text | Nhận diện nội dung giống nhau | Chunk giống nhau trong hai vị trí có thể bị trùng ID nếu không thêm source/path |
-| ID nguồn + content hash + vị trí | Kết hợp nguồn, hash và vị trí | Giảm xung đột và nhận diện được nội dung | Thay đổi nội dung sẽ tạo ID mới, cần xóa ID cũ |
+| Source ID + chunk index | `sourceId + chunkIndex` | Simple, easy to trace back | If boundaries shift, content can shift to different indices |
+| Source ID + heading/path | `sourceId + sectionPath + localIndex` | Tied to document structure | Headings can be renamed or duplicated |
+| Chunk content hash | Hash of normalized chunk text | Recognizes identical content | Identical chunks in two locations can collide if source/path is omitted |
+| Source ID + content hash + position | Combines source, hash, and position | Reduces collisions and identifies content | Content edits create new IDs, requiring deletion of old IDs |
 
-Không có một chiến lược ID tốt cho mọi tài liệu. Với Markdown, section path và vị trí có thể hữu ích. Với bản ghi database, primary key nguồn là điểm bắt đầu phù hợp. Với nội dung thường xuyên thay đổi, cần tách `logicalChunkId` ổn định khỏi `contentHash` để biết cùng một đơn vị logic đã đổi nội dung.
+No single ID strategy fits all documents. For Markdown, section path and position can be helpful. For database records, the source primary key is a good starting point. For frequently edited content, separate a stable `logicalChunkId` from `contentHash` so you know the same logical unit changed content.
 
-Nếu ID thay đổi mỗi lần ingest, upsert không thể thay bản ghi cũ; hệ thống dễ tích lũy chunk trùng. Nếu ID quá ổn định nhưng không theo dõi version, có thể ghi đè dữ liệu mới trước khi quá trình index mới hoàn tất. Cần xác định ID cho từng generation và cơ chế chuyển đổi.
+If IDs change on every ingestion, upserts cannot replace old records and the system easily accumulates duplicate chunks. If IDs are too stable without tracking versions, you may overwrite live data before a new indexing pass completes. Define IDs per generation along with a switching mechanism.
 
-## 10. Xóa chunk cũ khi tài liệu bị sửa hoặc rút lại
+## 10. Deleting Old Chunks When Documents Are Edited or Retracted
 
-Chỉ thêm chunk mới không đủ để cập nhật một tài liệu. Khi nội dung bị xóa, chunk tương ứng phải biến mất khỏi kết quả tìm kiếm. Nếu không, người dùng có thể nhận hướng dẫn đã bị gỡ hoặc nội dung trái với phiên bản hiện hành.
+Adding new chunks alone is insufficient to update a document. When content is removed, corresponding chunks must disappear from search results. Otherwise, users may receive deprecated instructions or content contradicting the current version.
 
-Với `VectorStore`, thao tác xóa thường dùng ID document theo hợp đồng implementation. Ví dụ minh họa:
+With `VectorStore`, deletion typically uses document IDs per the implementation contract. Illustrative example:
 
 ```java
 vectorStore.delete(List.of("chunk-id-obsolete-01", "chunk-id-obsolete-02"));
 ```
 
-Hãy kiểm tra ID thực tế và semantics của adapter. Một số backend hỗ trợ xóa theo ID, filter hoặc namespace; cách xử lý có thể khác nhau. Không xóa theo filter rộng nếu điều kiện có thể khớp dữ liệu của tenant hoặc nguồn khác.
+Verify actual IDs and adapter semantics. Some backends support deleting by ID, filter, or namespace; behavior can differ. Never delete using a broad filter if the condition could match another tenant's or source's data.
 
-Với tài liệu bị rút khỏi xuất bản, có thể:
+For retracted/unpublished documents, you can:
 
-- Xóa vector nếu dữ liệu không còn được phép truy xuất.
-- Đổi metadata `status` sang `ARCHIVED` hoặc `INACTIVE` nếu cần giữ dữ liệu cho audit nhưng loại khỏi truy vấn thông thường.
-- Dùng tombstone trong trạng thái ingestion để bảo đảm lần đồng bộ sau không đưa nội dung cũ trở lại.
+- Delete vectors if the data is no longer allowed to be retrieved.
+- Change metadata `status` to `ARCHIVED` or `INACTIVE` if data must be retained for audit while excluded from regular queries.
+- Use a tombstone in ingestion state to ensure subsequent syncs do not reintroduce old content.
 
-Nếu yêu cầu xóa dữ liệu theo chính sách lưu giữ hoặc quyền riêng tư, chỉ đánh dấu metadata có thể chưa đủ; cần xóa dữ liệu khỏi vector store, bản sao, cache, snapshot hoặc hệ thống nguồn theo chính sách áp dụng.
+If data deletion is required by retention or privacy policy, metadata flagging alone may not suffice; delete data from the vector store, replicas, caches, snapshots, or source systems per applicable policy.
 
-## 11. Xử lý cập nhật theo version và generation
+## 11. Handling Updates by Version and Generation
 
-Với tài liệu lớn hoặc thay đổi chunking/model, cập nhật trực tiếp từng chunk có thể khiến người dùng nhìn thấy trạng thái pha trộn: một số chunk mới, một số chunk cũ. Một cách an toàn hơn là dùng document version hoặc index generation.
+For large documents or chunking/model changes, updating chunks in place can expose users to a mixed state: some new chunks alongside some old chunks. A safer approach uses document versions or index generations.
 
-Quy trình có thể gồm:
+The workflow can include:
 
-1. Đọc phiên bản nguồn mới và tạo `documentVersion` mới.
-2. Parse, chuẩn hóa và chunk vào generation mới.
-3. Tạo embedding cho chunk mới và ghi vào vùng index mới.
-4. Kiểm tra số chunk, hash, metadata, dimension và khả năng tìm kiếm.
-5. Chuyển trạng thái generation mới thành active.
-6. Chỉ sau khi cutover thành công mới xóa hoặc archive generation cũ.
+1. Read the new source version and create a new `documentVersion`.
+2. Parse, normalize, and chunk into the new generation.
+3. Generate embeddings for new chunks and write to the new index area.
+4. Verify chunk count, hashes, metadata, dimensions, and searchability.
+5. Switch the new generation to active.
+6. Only after cutover succeeds, delete or archive the old generation.
 
 ```mermaid
 flowchart TD
-    A["Generation A đang ACTIVE"] --> B["Nguồn có thay đổi"]
-    B --> C["Tạo Generation B"]
-    C --> D["Parse, chunk và so sánh fingerprint"]
-    D --> E["Metadata update hoặc re-embed"]
-    E --> F["Kiểm tra B: dữ liệu, quyền, retrieval"]
-    F --> G{"Đạt yêu cầu?"}
-    G -- "Không" --> H["Giữ A, sửa hoặc hủy B"]
-    G -- "Có" --> I["Chuyển active sang B"]
-    I --> J["Giữ A trong thời gian rollback"]
-    J --> K["Dọn A theo chính sách"]
+    A["Generation A is ACTIVE"] --> B["Source has changes"]
+    B --> C["Create Generation B"]
+    C --> D["Parse, chunk, and compare fingerprints"]
+    D --> E["Metadata update or re-embed"]
+    E --> F["Verify B: data, permissions, retrieval"]
+    F --> G{"Meets requirements?"}
+    G -- "No" --> H["Keep A, fix or discard B"]
+    G -- "Yes" --> I["Switch active to B"]
+    I --> J["Keep A during rollback window"]
+    J --> K["Clean up A per policy"]
 ```
 
-Generation có thể được biểu diễn bằng bảng riêng, collection riêng hoặc metadata `generationId` kết hợp filter. Nếu dùng chung bảng, phải bảo đảm mọi truy vấn luôn lọc đúng generation active và không bỏ qua điều kiện tenant/authorization.
+A generation can be represented by a separate table, separate collection, or `generationId` metadata combined with filtering. If sharing a table, ensure every query always filters for the active generation and never bypasses tenant/authorization conditions.
 
-## 12. Idempotency và xử lý retry
+## 12. Idempotency and Retry Handling
 
-Ingestion có thể bị chạy lại do timeout, worker restart hoặc nhận cùng một event nhiều lần. Một pipeline idempotent cho cùng một source version và cấu hình phải tạo ra cùng kết quả logic, không tích lũy duplicate.
+Ingestion can be re-run due to timeouts, worker restarts, or receiving the same event multiple times. An idempotent pipeline given the same source version and configuration must produce the same logical outcome without accumulating duplicates.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng ID ổn định cho document/chunk hoặc generation.
-- Lưu `sourceVersion`, `contentHash` và `embeddingConfigHash`.
-- Chỉ đánh dấu `INDEXED` sau khi ghi vector và trạng thái quản lý đã xác nhận.
-- Nếu thao tác ghi thất bại giữa chừng, retry phải nhận diện được chunk đã thành công và chunk chưa hoàn tất.
-- Xóa chunk cũ theo danh sách ID thuộc đúng source/generation.
-- Ghi nhận `ingestionRunId` để truy vết lần xử lý.
+- Use stable IDs for documents/chunks or generations.
+- Store `sourceVersion`, `contentHash`, and `embeddingConfigHash`.
+- Mark `INDEXED` only after vector writes and management state are confirmed.
+- If a write fails mid-way, retries must recognize which chunks succeeded and which remain incomplete.
+- Delete old chunks using an ID list scoped to the right source/generation.
+- Record `ingestionRunId` for run traceability.
 
-Embedding provider và database thường không nằm trong cùng một transaction. Có thể xảy ra trường hợp provider tạo embedding thành công nhưng insert database thất bại. Retry có thể gọi model lại; vì vậy cần batch hợp lý, checkpoint và cơ chế upsert/idempotency. Không giả định toàn bộ pipeline là một transaction nguyên tử.
+The embedding provider and database are typically not in the same transaction. The provider may generate embeddings successfully while the database insert fails. Retries may invoke the model again; therefore use reasonable batch sizes, checkpoints, and upsert/idempotency mechanisms. Do not assume the whole pipeline is one atomic transaction.
 
-## 13. Bảo đảm metadata và quyền truy cập luôn mới
+## 13. Keeping Metadata and Access Permissions Fresh
 
-Metadata như `tenantId`, `visibility`, `accessScope` và `status` có thể quyết định người dùng có được nhìn thấy document hay không. Thay đổi quyền cần được đồng bộ kịp thời.
+Metadata such as `tenantId`, `visibility`, `accessScope`, and `status` can determine whether a user is allowed to see a document. Permission changes must be synchronized promptly.
 
-Ví dụ, tài liệu chuyển từ `INTERNAL` sang `RESTRICTED`. Nếu text và vector không đổi, không cần re-embed, nhưng metadata filter phải được cập nhật trước khi tài liệu được tìm thấy theo chính sách mới. Nếu metadata cũ còn tồn tại, người dùng có thể tiếp tục thấy kết quả đã bị thu hồi quyền.
+For example, a document moves from `INTERNAL` to `RESTRICTED`. If text and vectors did not change, re-embedding is unnecessary, but the metadata filter must be updated before the document can be retrieved under the new policy. If stale metadata persists, users may continue seeing results whose access was revoked.
 
-Các quy tắc cần tuân thủ:
+Rules to follow:
 
-- Lấy tenant và quyền từ nguồn đáng tin cậy, không tin metadata do client tự gửi.
-- Đồng bộ metadata phân quyền với nguồn có thẩm quyền.
-- Với thay đổi thu hẹp quyền, áp dụng ngay hoặc fail closed trong thời gian đồng bộ.
-- Kiểm tra filter trên mọi query path, kể cả fallback, reranking và cache.
-- Không coi metadata filter là lớp authorization duy nhất; tầng nghiệp vụ vẫn phải kiểm tra quyền.
-- Khi quyền thay đổi, vô hiệu hóa cache kết quả hoặc cache query có thể chứa document đã mất quyền.
+- Obtain tenant and permissions from a trusted source; never trust client-supplied metadata.
+- Synchronize authorization metadata with the authoritative source.
+- For permission-narrowing changes, apply immediately or fail closed during synchronization.
+- Enforce filters on every query path, including fallbacks, reranking, and caches.
+- Do not treat metadata filters as the sole authorization layer; the business layer must still enforce permissions.
+- When permissions change, invalidate result caches or query caches that could contain documents whose access was revoked.
 
-Metadata-only update có thể không cần embedding nhưng vẫn là thay đổi quan trọng về bảo mật và phải có SLA đồng bộ riêng.
+Metadata-only updates may not need embeddings, yet they remain security-critical changes and must have their own synchronization SLA.
 
-## 14. Khi đổi embedding model: tái lập chỉ mục có kiểm soát
+## 14. When Changing Embedding Models: Controlled Re-indexing
 
-Đổi model hoặc revision có thể làm vector của cùng một đoạn text thay đổi đáng kể. Không nên cập nhật model cấu hình cho query ngay lập tức nếu document vector vẫn được tạo bởi model cũ.
+Changing models or revisions can substantially alter the vector for the same passage of text. Do not immediately update query-side model configuration if document vectors were generated by the old model.
 
-Một quy trình migration model:
+A model migration workflow:
 
-1. Chọn model mới và xác nhận dimension, giới hạn input, ngôn ngữ và chi phí.
-2. Tạo index generation mới với schema phù hợp.
-3. Chạy lại pipeline trên corpus snapshot đã cố định.
-4. Ghi model ID/revision và config fingerprint vào trạng thái ingest.
-5. Chạy evaluation set so sánh model mới với baseline.
-6. Kiểm tra metadata filter, quyền truy cập, latency và chi phí.
-7. Chuyển cả document embedding và query embedding sang model mới cùng thời điểm cutover.
-8. Giữ index cũ để rollback trong thời gian quy định.
-9. Xóa index cũ sau khi xác nhận ổn định và hết thời gian rollback.
+1. Select the new model and confirm dimensions, input limits, languages, and cost.
+2. Create a new index generation with a compatible schema.
+3. Re-run the pipeline over a pinned corpus snapshot.
+4. Record model ID/revision and config fingerprint in ingestion state.
+5. Run an evaluation set comparing the new model against the baseline.
+6. Verify metadata filters, access permissions, latency, and cost.
+7. Switch both document embeddings and query embeddings to the new model at the cutover point.
+8. Keep the old index for rollback during the defined window.
+9. Delete the old index after stability is confirmed and the rollback window expires.
 
-Không trộn vector của model cũ và model mới trong cùng một tập tìm kiếm nếu chưa có cơ chế tương thích được chứng minh. Dimension giống nhau không bảo đảm hai embedding space tương thích.
+Never mix vectors from old and new models in the same search set without a proven compatibility mechanism. Identical dimensions do not guarantee two embedding spaces are compatible.
 
-## 15. Ví dụ orchestration quyết định hành động cập nhật
+## 15. Example Orchestration Deciding Update Actions
 
-Có thể mô hình hóa quyết định bằng một service ứng dụng. Các interface trạng thái và metadata updater dưới đây là thành phần do dự án định nghĩa; `VectorStore` là abstraction Spring AI.
+You can model the decision with an application service. The state interfaces and metadata updater below are project-defined components; `VectorStore` is the Spring AI abstraction.
 
 ```java
 enum UpdateAction {
@@ -408,9 +408,9 @@ class ChunkChangePlanner {
 }
 ```
 
-Ví dụ chưa thể xử lý `DELETE` vì trường hợp đó được xác định khi một chunk cũ không còn trong tập chunk mới. Service orchestration cần so sánh cả hai tập và lập danh sách xóa riêng. Trong production, cũng cần xử lý null fingerprint, phiên bản schema cũ, lỗi đọc trạng thái và thay đổi ID khi chunking.
+This example does not yet handle `DELETE`, because deletions are detected when an old chunk is no longer present in the new chunk set. The orchestration service must diff both sets and construct a separate deletion list. In production, also handle null fingerprints, legacy schema versions, state read failures, and ID changes during chunking.
 
-Luồng điều phối tổng quát:
+Overall orchestration flow:
 
 ```java
 import java.util.List;
@@ -429,9 +429,9 @@ for (IncomingChunk chunk : incomingChunks) {
 }
 ```
 
-`stateRepository`, `metadataUpdater` và `embeddingWriter` là abstraction do ứng dụng định nghĩa để tách cập nhật trạng thái, metadata và embedding. `embeddingWriter` có thể chuyển chunk thành `Document` rồi gọi `VectorStore.add(...)`; khi đó vector store sẽ tạo embedding theo model đã cấu hình. Hãy xác minh ID/upsert semantics của implementation để tránh duplicate hoặc tạo embedding lại ngoài dự kiến.
+`stateRepository`, `metadataUpdater`, and `embeddingWriter` are application-defined abstractions separating state, metadata, and embedding updates. `embeddingWriter` can convert a chunk into a `Document` and call `VectorStore.add(...)`; the vector store will then generate embeddings using the configured model. Verify your implementation's ID/upsert semantics to avoid duplicates or unintended re-embeddings.
 
-Việc xóa được xác định bằng cách so sánh tập ID cũ và mới, sau đó xóa các chunk cũ không còn xuất hiện:
+Deletion is determined by comparing old and new ID sets, then deleting old chunks that no longer appear:
 
 ```java
 Set<String> currentIds = incomingChunks.stream()
@@ -446,69 +446,69 @@ for (StoredChunkState old : oldChunks) {
 }
 ```
 
-Đoạn mã xóa là minh họa orchestration; `oldChunks`, `stateRepository` và kiểu trả về repository thuộc ứng dụng. Với số lượng lớn, nên gom ID thành batch thay vì xóa từng chunk một. Các fingerprint trong ví dụ được giả định đã được chuẩn hóa và không null; code production cần xử lý dữ liệu trạng thái cũ hoặc thiếu hash rõ ràng.
+The deletion snippet illustrates orchestration; `oldChunks`, `stateRepository`, and repository return types belong to the application. For large volumes, batch IDs instead of deleting one chunk at a time. Fingerprints in the example are assumed normalized and non-null; production code must explicitly handle legacy state records or missing hashes.
 
-## 16. Theo dõi vòng đời dữ liệu
+## 16. Monitoring the Data Lifecycle
 
-Để vận hành hiệu quả, cần đo không chỉ số document được ingest mà còn số document được bỏ qua, cập nhật metadata và re-embed.
+To operate effectively, measure not only documents ingested, but also documents skipped, metadata-updated, and re-embedded.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số nguồn được kiểm tra và số nguồn có thay đổi.
-- Số document/chunk mới, không đổi, thay metadata, re-embed và bị xóa.
-- Tỷ lệ chunk có `contentHash` thay đổi so với tổng chunk.
-- Số embedding request, token và chi phí theo model.
-- Thời gian parse, chunk, embedding và database write.
-- Số lần retry, lỗi provider, lỗi database và số batch chưa hoàn tất.
-- Số chunk stale hoặc generation chưa được dọn.
-- Độ trễ đồng bộ metadata quyền truy cập.
+- Sources checked and sources with changes.
+- New, unchanged, metadata-updated, re-embedded, and deleted documents/chunks.
+- Ratio of chunks with changed `contentHash` to total chunks.
+- Embedding requests, tokens, and cost by model.
+- Parse, chunk, embedding, and database write durations.
+- Retry counts, provider errors, database errors, and incomplete batches.
+- Count of stale chunks or uncleaned generations.
+- Access-permission metadata synchronization latency.
 
-Log nên chứa `sourceId`, `documentVersion`, `chunkId`, `ingestionRunId` và action đã chọn. Tránh ghi toàn bộ nội dung hoặc dữ liệu nhạy cảm vào log.
+Logs should include `sourceId`, `documentVersion`, `chunkId`, `ingestionRunId`, and the chosen action. Avoid logging full document contents or sensitive data.
 
-## 17. Kiểm thử quy tắc cập nhật
+## 17. Testing Update Rules
 
-Nên kiểm thử các trường hợp phân biệt metadata-only với content change:
+Test scenarios distinguishing metadata-only changes from content changes:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Nội dung và metadata không đổi | Skip, không gọi embedding |
-| Chỉ đổi `status` | Metadata update, không gọi embedding |
-| Chỉ đổi `visibility` | Cập nhật quyền/filter metadata ngay, không re-embed nếu field không nằm trong embedding text |
-| Text của một chunk đổi | Re-embed chunk đó |
-| Chunk mới xuất hiện | Tạo embedding và insert |
-| Chunk cũ biến mất | Delete hoặc tombstone đúng ID |
-| Đổi chunking config | So sánh tập chunk mới/cũ, tạo và xóa phần chênh lệch |
-| Đổi model revision | Re-embed toàn bộ phạm vi index generation mới |
-| Provider lỗi giữa batch | Retry có checkpoint, không tạo duplicate |
-| Metadata update thất bại | Không đánh dấu version mới hoàn tất; quyền phải fail closed nếu liên quan |
+| Content and metadata unchanged | Skip, do not call embedding |
+| Only `status` changed | Metadata update, do not call embedding |
+| Only `visibility` changed | Update permission/filter metadata immediately; do not re-embed if field is not in embedding text |
+| Text of one chunk changed | Re-embed that chunk |
+| New chunk appeared | Generate embedding and insert |
+| Old chunk disappeared | Delete or tombstone the exact ID |
+| Chunking config changed | Diff new/old chunk sets, create and delete differences |
+| Model revision changed | Re-embed full scope of new index generation |
+| Provider fails mid-batch | Checkpointed retry, no duplicates created |
+| Metadata update fails | Do not mark new version complete; permissions must fail closed if affected |
 
-Có thể mock `EmbeddingModel` hoặc writer trong unit test để xác nhận số lần gọi. Integration test nên dùng vector store test/PGvector riêng để xác minh vector, metadata và kết quả filter thực tế. Khi đánh giá thay đổi model hoặc chunking, chạy lại evaluation set đã version hóa.
+You can mock `EmbeddingModel` or the writer in unit tests to assert call counts. Integration tests should use a dedicated test vector store/PGvector instance to verify actual vectors, metadata, and filter results. When evaluating model or chunking changes, re-run a versioned evaluation set.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-- **Dùng một hash cho cả nội dung và metadata:** metadata đổi làm hệ thống re-embed không cần thiết.
-- **Chỉ dựa vào timestamp:** bỏ sót thay đổi hoặc xử lý lại file không đổi.
-- **Gọi `VectorStore.add` cho metadata-only update:** có thể tạo embedding mới dù text không đổi.
-- **Không cập nhật metadata phân quyền kịp thời:** document đã bị thu hồi quyền vẫn xuất hiện trong kết quả.
-- **Chỉ insert chunk mới:** chunk cũ bị xóa khỏi nguồn vẫn tồn tại trong vector store.
-- **Dùng ID ngẫu nhiên mỗi lần ingest:** tạo duplicate thay vì cập nhật bản ghi cũ.
-- **Giữ chunk index làm ID duy nhất khi ranh giới thay đổi:** nội dung có thể bị gán nhầm ID và trạng thái cũ.
-- **Đổi model chỉ ở query path:** query vector không tương thích với document vector hiện tại.
-- **Đổi dimension nhưng giữ schema cũ:** thao tác ghi hoặc tìm kiếm thất bại.
-- **Không có generation/rollback:** một lần reindex lỗi có thể làm gián đoạn toàn bộ truy xuất.
-- **Không lưu config fingerprint:** khó xác định vector được tạo từ model và pipeline nào.
+- **Using one hash for both content and metadata:** metadata edits cause unnecessary re-embedding.
+- **Relying solely on timestamps:** misses changes or reprocesses unchanged files.
+- **Calling `VectorStore.add` for metadata-only updates:** may generate new embeddings even though text is unchanged.
+- **Failing to synchronize authorization metadata promptly:** documents with revoked access still appear in results.
+- **Only inserting new chunks:** chunks removed from the source remain in the vector store.
+- **Using random IDs on every ingestion:** creates duplicates instead of updating existing records.
+- **Keeping chunk index as the sole ID when boundaries shift:** content can be assigned wrong IDs and stale state.
+- **Switching models on the query path only:** query vectors become incompatible with current document vectors.
+- **Changing dimensions while keeping old schema:** writes or searches fail.
+- **Lacking generations/rollback:** a failed reindex can disrupt all retrieval.
+- **Not storing config fingerprints:** difficult to determine which model and pipeline produced a vector.
 
-## 19. Quy trình triển khai đề xuất
+## 19. Recommended Implementation Workflow
 
-1. Lưu trạng thái nguồn, nội dung trích xuất, metadata và cấu hình embedding riêng biệt.
-2. Tạo fingerprint ổn định cho nguồn, text, metadata, chunking và embedding configuration.
-3. Parse/chunk nguồn mới và so sánh với trạng thái đã index.
-4. Bỏ qua chunk không thay đổi.
-5. Cập nhật metadata qua API riêng hoặc repository phù hợp khi text không đổi.
-6. Re-embed chunk có nội dung hoặc embedding configuration thay đổi.
-7. Xóa/tombstone chunk cũ không còn thuộc tài liệu hiện hành.
-8. Lưu trạng thái sau khi thao tác ghi đã được xác nhận.
-9. Với thay đổi model hoặc cấu trúc lớn, tạo generation mới và cutover sau khi đánh giá.
-10. Theo dõi số embedding tiết kiệm được, stale chunk, lỗi đồng bộ và chất lượng retrieval.
+1. Store source state, extracted content, metadata, and embedding configuration separately.
+2. Compute stable fingerprints for source, text, metadata, chunking, and embedding configuration.
+3. Parse/chunk the new source and compare against indexed state.
+4. Skip unchanged chunks.
+5. Update metadata via a dedicated API or appropriate repository when text is unchanged.
+6. Re-embed chunks whose content or embedding configuration changed.
+7. Delete/tombstone old chunks that no longer belong to the active document.
+8. Persist state only after write operations are confirmed.
+9. For model or major structural changes, create a new generation and cut over after evaluation.
+10. Monitor embeddings saved, stale chunks, synchronization errors, and retrieval quality.
 
-Quản lý vòng đời dữ liệu tốt giúp vector store phản ánh đúng phiên bản tài liệu và metadata hiện hành. Trong Spring AI, hãy dùng `Document` để mang text cùng metadata, `EmbeddingModel` để tạo vector khi embedding input thay đổi và `VectorStore` để lưu/truy xuất. Tách fingerprint nội dung khỏi metadata, dùng ID ổn định, cập nhật metadata theo đường riêng khi có thể và chỉ re-embed đúng phần cần thiết. Khi đổi model hoặc chunking trên quy mô lớn, hãy tạo generation mới, đánh giá rồi chuyển đổi có kiểm soát để giữ chất lượng retrieval và khả năng rollback.
+Good data lifecycle management ensures the vector store accurately reflects current document versions and metadata. In Spring AI, use `Document` to carry text with metadata, `EmbeddingModel` to generate vectors when embedding input changes, and `VectorStore` to store and retrieve. Separate content fingerprints from metadata, use stable IDs, update metadata through a dedicated path when possible, and re-embed only what is necessary. When changing models or chunking at scale, build a new generation, evaluate, and cut over in a controlled manner to preserve retrieval quality and rollback capability.

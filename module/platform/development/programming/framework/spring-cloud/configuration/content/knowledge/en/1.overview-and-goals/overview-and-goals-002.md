@@ -1,64 +1,64 @@
-# Vì sao cấu hình cần tách khỏi mã nguồn và gói triển khai
+# Why Configuration Should Be Separated from Source Code and Deployment Artifacts
 
-Hãy hình dung dịch vụ `order-service` được triển khai ở ba môi trường: phát triển, kiểm thử và sản xuất. Cả ba môi trường chạy cùng một phiên bản mã nguồn, nhưng mỗi môi trường cần địa chỉ cơ sở dữ liệu, cổng thanh toán, mức log, giới hạn kết nối và thời gian chờ khác nhau. Nếu những giá trị này được ghi cứng trong mã nguồn hoặc đóng vào từng gói triển khai, nhóm phát triển phải tạo và quản lý nhiều biến thể của cùng một ứng dụng. Mỗi lần thay đổi một địa chỉ hay tham số vận hành, nhóm có thể phải sửa mã, build lại, kiểm thử lại và phát hành lại.
+Imagine the `order-service` being deployed across three environments: development, testing, and production. All three environments run the same version of the source code, yet each environment needs different database addresses, payment gateways, log levels, connection limits, and timeouts. If these values are hard-coded in source code or packaged into each deployment artifact, the development team has to create and manage multiple variants of the same application. Every time an address or operational parameter changes, the team may have to modify code, rebuild, retest, and re-release.
 
-Tách cấu hình khỏi mã nguồn giúp một phiên bản ứng dụng có thể chạy trong nhiều bối cảnh bằng cách nhận các giá trị phù hợp lúc khởi động hoặc trong quá trình vận hành. Đây là nền tảng của cấu hình ngoài trong Spring Boot và là lý do Spring Cloud Config cung cấp một nơi quản lý cấu hình tập trung cho nhiều dịch vụ.
+Separating configuration from source code allows a single application build to run across multiple contexts by receiving appropriate values at startup or during runtime. This is the foundation of externalized configuration in Spring Boot and the reason Spring Cloud Config provides a centralized place to manage configuration across multiple services.
 
-## 1. Phân biệt mã nguồn, gói triển khai và cấu hình chạy
+## 1. Distinguishing Source Code, Deployment Artifacts, and Runtime Configuration
 
-Ba khái niệm này liên quan với nhau nhưng có vòng đời thay đổi khác nhau:
+These three concepts are related, but they have different change lifecycles:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the question | Example |
 |---|---|---|
-| Mã nguồn | Ứng dụng thực hiện hành vi nào? | Quy tắc tính phí, kiểm tra đơn hàng, xử lý lỗi, cấu trúc API |
-| Gói triển khai | Phiên bản nào của ứng dụng được đưa lên môi trường? | JAR, container image, phiên bản `order-service:2.4.1` |
-| Cấu hình chạy | Phiên bản đó hoạt động với những giá trị nào ở môi trường hiện tại? | URL dịch vụ phụ thuộc, timeout, số kết nối, mức log, feature flag |
+| Source code | What behavior does the application perform? | Fee calculation rules, order validation, error handling, API structure |
+| Deployment artifact | Which version of the application is deployed to the environment? | JAR, container image, version `order-service:2.4.1` |
+| Runtime configuration | What values does that version operate with in the current environment? | Dependent service URLs, timeouts, connection count, log levels, feature flags |
 
-Mã nguồn định nghĩa hành vi và thường thay đổi khi có yêu cầu sản phẩm, sửa lỗi hoặc thay đổi thiết kế. Gói triển khai là kết quả đã build và kiểm thử từ một phiên bản mã nguồn. Cấu hình cung cấp các giá trị có thể thay đổi theo môi trường hoặc nhu cầu vận hành mà không nhất thiết phải biên dịch lại ứng dụng.
+Source code defines behavior and typically changes when there are product requirements, bug fixes, or design changes. A deployment artifact is the built and tested output from a version of source code. Configuration provides values that can vary by environment or operational need without necessarily recompiling the application.
 
-Ví dụ, logic tạo đơn hàng không đổi giữa staging và production. Tuy nhiên, staging phải gọi cổng thanh toán thử nghiệm, còn production phải gọi cổng thanh toán thật. Hai địa chỉ này là cấu hình. Nếu nhóm đưa chúng vào mã nguồn bằng các nhánh `if (environment == ...)`, mã nguồn sẽ phải biết quá nhiều về môi trường triển khai và khó kiểm soát khi số môi trường tăng lên.
+For example, order creation logic does not change between staging and production. However, staging must call a test payment gateway, while production must call the live payment gateway. Those two addresses are configuration. If the team puts them into source code using `if (environment == ...)` branches, the source code ends up knowing too much about deployment environments and becomes hard to manage as the number of environments grows.
 
-Tách cấu hình không có nghĩa là xóa mọi giá trị mặc định khỏi ứng dụng. Những mặc định an toàn, dùng được ở môi trường phát triển hoặc trong kiểm thử có thể nằm trong `application.yml` đi kèm ứng dụng. Các giá trị phụ thuộc môi trường, thay đổi thường xuyên hoặc cần quản trị tập trung nên được cung cấp từ bên ngoài. Bí mật như mật khẩu và khóa API cần một cơ chế quản lý bí mật riêng.
+Separating configuration does not mean removing all default values from the application. Safe defaults suitable for development or testing can live in the `application.yml` packaged with the application. Environment-dependent values, frequently changing values, or values requiring centralized governance should be provided externally. Secrets such as passwords and API keys require a dedicated secret management mechanism.
 
-## 2. Vì sao không nên gắn cấu hình môi trường vào mã nguồn hoặc gói triển khai?
+## 2. Why Shouldn't Environment Configuration Be Tied to Source Code or Deployment Artifacts?
 
-### Một gói có thể được đưa qua nhiều môi trường
+### One Artifact Can Be Promoted Across Multiple Environments
 
-Nếu mỗi môi trường cần một bản build riêng, nhóm phải bảo đảm các bản build thực sự tương đương về mã nguồn và phụ thuộc. Một khác biệt nhỏ trong quá trình build có thể khiến staging chạy tốt nhưng production gặp lỗi. Cách làm ổn định hơn là build một artifact đã xác định phiên bản, sau đó promote cùng artifact qua các môi trường và cung cấp cấu hình tương ứng khi triển khai.
+If each environment requires its own separate build, the team must ensure the builds are truly equivalent in source code and dependencies. A small difference during the build process can cause staging to run fine while production fails. A more reliable approach is to build a versioned artifact once, then promote that same artifact across environments while supplying the corresponding configuration at deployment time.
 
-Ví dụ, pipeline có thể build một container image `order-service:2.4.1`. Môi trường dev, staging và production đều dùng đúng image đó, nhưng nhận các giá trị cấu hình khác nhau. Khi có sự cố, nhóm có thể xác định rõ image nào đang chạy và cấu hình nào đã được áp dụng.
+For example, a pipeline can build a container image `order-service:2.4.1`. Dev, staging, and production all use that exact image, while receiving different configuration values. When an incident occurs, the team can clearly identify which image is running and which configuration was applied.
 
-### Thay đổi vận hành không phải lúc nào cũng cần phát hành mã mới
+### Operational Changes Do Not Always Require a New Code Release
 
-Giả sử hệ thống thanh toán bên ngoài yêu cầu giảm timeout từ hai giây xuống một giây, hoặc nhóm vận hành cần nâng mức log của một dịch vụ để điều tra sự cố. Nếu các giá trị này được externalize, người có quyền có thể thay đổi cấu hình theo quy trình đã thống nhất. Ứng dụng có thể nhận giá trị mới ở lần khởi động tiếp theo hoặc qua cơ chế refresh được hỗ trợ.
+Suppose an external payment system asks to lower a timeout from two seconds to one second, or the operations team needs to raise a service's log level to investigate an incident. If these values are externalized, authorized personnel can update the configuration following an agreed process. The application can pick up the new values on the next startup or through a supported refresh mechanism.
 
-Điều này rút ngắn vòng phản hồi vận hành và giảm số lần build, đóng gói, phát hành chỉ vì thay đổi tham số. Tuy nhiên, không phải mọi thuộc tính đều có thể thay đổi an toàn khi ứng dụng đang chạy. Một số giá trị chỉ được đọc lúc khởi động; một số bean cần được làm mới; một số thay đổi vẫn đòi hỏi restart hoặc triển khai lại. Khả năng refresh phải được kiểm tra theo từng thuộc tính và thành phần sử dụng nó.
+This shortens the operational feedback loop and reduces unnecessary builds, packaging, and releases caused solely by parameter changes. However, not every property can be changed safely while the application is running. Some values are only read at startup; some beans need to be refreshed; some changes still require a restart or redeployment. Refresh capability must be verified per property and per component that uses it.
 
-### Tránh cấu hình lệch nhau giữa các dịch vụ
+### Avoiding Configuration Drift Between Services
 
-Trong một hệ thống nhiều dịch vụ, các giá trị dùng chung như endpoint của một nền tảng nội bộ, chính sách timeout mặc định hoặc mức log cơ sở có thể xuất hiện ở nhiều nơi. Nếu mỗi nhóm sao chép và sửa các file riêng, cấu hình dễ bị lệch: dịch vụ A gọi endpoint mới trong khi dịch vụ B vẫn gọi endpoint cũ.
+In a multi-service system, shared values such as an internal platform endpoint, default timeout policies, or baseline log levels may appear in many places. If each team copies and edits separate files, configuration easily drifts out of sync: service A calls the new endpoint while service B still calls the old one.
 
-Quản lý cấu hình tập trung giúp áp dụng quy ước chung, tái sử dụng giá trị mặc định và theo dõi thay đổi ở một nguồn có kiểm soát. Mỗi dịch vụ vẫn có thể có cấu hình riêng; tập trung không đồng nghĩa với việc mọi dịch vụ phải dùng chung mọi giá trị.
+Centralized configuration management helps enforce shared conventions, reuse default values, and track changes from one controlled source. Each service can still have its own configuration; centralization does not mean every service must share every value.
 
-### Có lịch sử, khả năng xem xét và khôi phục
+### Providing History, Reviewability, and Rollback
 
-Cấu hình ảnh hưởng trực tiếp đến hành vi của ứng dụng. Một giá trị sai có thể làm cạn connection pool, gửi yêu cầu đến nhầm hệ thống hoặc vô hiệu hóa một tính năng. Khi cấu hình được lưu trong Git, mỗi thay đổi có thể đi cùng commit, người thực hiện, nội dung review và lịch sử phiên bản.
+Configuration directly affects application behavior. An incorrect value can exhaust a connection pool, send requests to the wrong system, or disable a feature. When configuration is stored in Git, each change can be accompanied by a commit, author, review comments, and version history.
 
-Nhờ đó, nhóm có thể trả lời các câu hỏi: cấu hình production thay đổi khi nào, ai đã thay đổi, thay đổi nào đi cùng sự cố và có thể quay lại phiên bản trước hay không. Git cung cấp lịch sử và cơ chế review; quyền truy cập repository, quy trình phê duyệt và quyền triển khai vẫn cần được thiết kế phù hợp.
+As a result, teams can answer questions such as: when did production configuration change, who changed it, which change coincided with the incident, and can we revert to the previous version? Git provides history and review mechanisms; repository access control, approval workflows, and deployment permissions still need to be designed appropriately.
 
-## 3. Spring Cloud Config đưa cấu hình ra ngoài như thế nào?
+## 3. How Does Spring Cloud Config Externalize Configuration?
 
-Spring Boot đã hỗ trợ cấu hình ngoài thông qua nhiều nguồn thuộc tính, chẳng hạn file cấu hình, biến môi trường, tham số JVM và tham số dòng lệnh. Spring Cloud Config bổ sung mô hình quản lý tập trung: một **Config Server** đọc cấu hình từ nguồn được quản lý, thường là Git, và các **Config Client** lấy cấu hình dành cho ứng dụng của mình.
+Spring Boot already supports externalized configuration through many property sources, such as configuration files, environment variables, JVM arguments, and command-line arguments. Spring Cloud Config adds a centralized management model: a **Config Server** reads configuration from a managed source, typically Git, and **Config Clients** retrieve the configuration intended for their application.
 
-Luồng cơ bản gồm các bước:
+The basic flow consists of the following steps:
 
-1. Nhóm lưu các file cấu hình trong một Git repository riêng hoặc một vùng được quản trị như repository cấu hình.
-2. Config Server được cấu hình để đọc repository đó và cung cấp cấu hình qua HTTP.
-3. Mỗi Spring Boot service khai báo tên ứng dụng, profile và địa chỉ Config Server.
-4. Khi khởi động, Config Client yêu cầu cấu hình tương ứng. Spring Boot kết hợp các nguồn thuộc tính để tạo môi trường cấu hình cuối cùng cho ứng dụng.
-5. Khi cấu hình trong Git thay đổi, nhóm quyết định thời điểm và cách để các instance nhận giá trị mới: khởi động lại, refresh từng ứng dụng hoặc phát sự kiện refresh qua Spring Cloud Bus.
+1. The team stores configuration files in a dedicated Git repository or an area managed as a configuration repository.
+2. Config Server is configured to read that repository and serve configuration over HTTP.
+3. Each Spring Boot service declares its application name, profile, and Config Server address.
+4. At startup, the Config Client requests the corresponding configuration. Spring Boot merges property sources to build the final configuration environment for the application.
+5. When configuration in Git changes, the team decides when and how instances receive the new values: restarting, refreshing individual applications, or broadcasting refresh events via Spring Cloud Bus.
 
-Ví dụ cấu hình tối thiểu ở phía Config Client, dùng cơ chế `spring.config.import` của Spring Boot hiện đại:
+Example of a minimal Config Client configuration using modern Spring Boot's `spring.config.import` mechanism:
 
 ```yaml
 spring:
@@ -70,9 +70,9 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-`spring.application.name` xác định tên ứng dụng mà Config Server dùng để tìm cấu hình. Profile được chọn từ biến môi trường `APP_PROFILE`, mặc định là `dev` trong ví dụ này. `spring.config.import` khai báo nguồn cấu hình từ Config Server. Trong môi trường production, địa chỉ thực tế cần dùng kết nối được bảo vệ và cơ chế xác thực phù hợp. Có thể thêm tiền tố `optional:` trước `configserver:` nếu ứng dụng được phép khởi động khi Config Server không sẵn sàng; chỉ nên chọn cách này khi ứng dụng có mặc định an toàn và nhóm hiểu rõ rủi ro thiếu cấu hình từ xa.
+`spring.application.name` identifies the application name that Config Server uses to look up configuration. The profile is selected from the `APP_PROFILE` environment variable, defaulting to `dev` in this example. `spring.config.import` declares the configuration source from Config Server. In production environments, the actual address should use a secured connection and an appropriate authentication mechanism. You can add the `optional:` prefix before `configserver:` if the application is allowed to start when Config Server is unavailable; choose this option only when the application has safe defaults and the team understands the risk of missing remote configuration.
 
-Ví dụ cấu hình phía Config Server để đọc Git:
+Example of Config Server configuration for reading Git:
 
 ```yaml
 server:
@@ -87,13 +87,13 @@ spring:
           default-label: main
 ```
 
-Config Server cần được triển khai với dependency và bật vai trò Config Server theo cấu hình của ứng dụng Spring Cloud. Đoạn YAML trên chỉ minh họa nguồn Git và nhánh mặc định; thông tin xác thực repository phải được cấp qua cơ chế bảo mật của môi trường, không ghi trực tiếp vào file cấu hình được commit.
+Config Server must be deployed with the required dependency and enabled with the Config Server role according to Spring Cloud application setup. The YAML snippet above only illustrates the Git source and default branch; repository credentials must be provided via the environment's security mechanism, not written directly into a committed configuration file.
 
-## 4. Profile và label giúp chọn đúng cấu hình
+## 4. Profiles and Labels Help Select the Right Configuration
 
-Một cấu hình thường được ghép từ nhiều lớp. Tên ứng dụng cho biết dịch vụ nào đang yêu cầu cấu hình; profile cho biết dịch vụ đang chạy trong bối cảnh nào; label xác định phiên bản của repository cấu hình.
+A configuration is typically composed of multiple layers. The application name indicates which service is requesting configuration; the profile indicates which context the service is running in; the label identifies the version of the configuration repository.
 
-Ví dụ repository có thể được tổ chức như sau:
+For example, the repository can be structured as follows:
 
 ```text
 config-repository/
@@ -104,48 +104,48 @@ config-repository/
 └── inventory-service.yml
 ```
 
-- `application.yml` chứa các giá trị mặc định có thể dùng chung.
-- `order-service.yml` chứa cấu hình riêng của `order-service`.
-- `order-service-dev.yml` và `order-service-prod.yml` chứa phần khác biệt theo profile.
-- `inventory-service.yml` chứa cấu hình riêng của một dịch vụ khác.
+- `application.yml` contains default values that can be shared.
+- `order-service.yml` contains configuration specific to `order-service`.
+- `order-service-dev.yml` and `order-service-prod.yml` contain profile-specific differences.
+- `inventory-service.yml` contains configuration specific to another service.
 
-Config Server định tuyến yêu cầu theo bộ ba application, profile và label; API thường được biểu diễn dưới dạng `/{application}/{profile}/{label}`. Với ví dụ trên, yêu cầu cấu hình cho `order-service`, profile `prod`, label `main` tương ứng với `/order-service/prod/main`.
+Config Server routes requests using the triplet of application, profile, and label; the API is commonly represented as `/{application}/{profile}/{label}`. With the example above, a configuration request for `order-service`, profile `prod`, label `main` corresponds to `/order-service/prod/main`.
 
-Profile giúp tránh đóng cứng điều kiện môi trường trong mã nguồn. Label thường là tên branch, tag hoặc commit của Git, cho phép xác định phiên bản cấu hình cần đọc. Branch như `main` thuận tiện khi phát triển nhưng nội dung có thể thay đổi theo thời gian. Với môi trường cần khả năng tái lập cao, nhóm nên cân nhắc dùng tag hoặc commit đã được phê duyệt và ghi nhận label đang triển khai.
+Profiles help avoid hard-coding environment conditions in source code. A label is usually a Git branch name, tag, or commit, allowing you to specify the configuration version to read. A branch such as `main` is convenient during development, but its contents can change over time. For environments requiring high reproducibility, teams should consider using approved tags or commits and recording the deployed label.
 
-Các file cấu hình được ghép thành những property source. Giá trị cuối cùng còn phụ thuộc quy tắc ưu tiên của Spring Boot, vị trí import và các tùy chọn override của Spring Cloud Config. Vì vậy, không nên giả định rằng “cấu hình ở Git luôn thắng” hoặc “biến môi trường luôn thắng” trong mọi cách thiết lập. Nhóm cần xác định nguồn nào được phép ghi đè nguồn nào, ghi lại quy tắc đó và tránh khai báo cùng một thuộc tính ở nhiều nơi nếu không có lý do rõ ràng.
+Configuration files are combined into property sources. The final value also depends on Spring Boot's precedence rules, import placement, and Spring Cloud Config's override options. Therefore, you should not assume that "configuration in Git always wins" or "environment variables always win" under every setup. Teams need to define which source is allowed to override which, document that rule, and avoid declaring the same property in multiple places without a clear reason.
 
-## 5. Cấu hình nào nên đưa ra ngoài?
+## 5. Which Configuration Should Be Externalized?
 
-Quyết định externalize nên dựa vào vòng đời và mức độ nhạy cảm của giá trị, không chỉ dựa vào việc giá trị đó có nằm trong file YAML hay không.
+The decision to externalize should be based on the lifecycle and sensitivity of a value, not merely on whether it resides in a YAML file.
 
-| Loại giá trị | Ví dụ | Cách quản lý phù hợp |
+| Value type | Example | Appropriate management approach |
 |---|---|---|
-| Địa chỉ phụ thuộc môi trường | URL payment gateway, endpoint inventory | Cấu hình ngoài, chọn theo profile hoặc môi trường |
-| Tham số vận hành | Timeout, số kết nối tối đa, mức log | Cấu hình có kiểm soát; xác định giới hạn hợp lệ |
-| Bật/tắt tính năng | `orders.new-checkout-enabled` | Cấu hình hoặc hệ thống feature flag, kèm quy trình rollout |
-| Hành vi nghiệp vụ cốt lõi | Cách tính thuế, quy tắc chuyển trạng thái đơn hàng | Mã nguồn hoặc mô hình quy tắc có phiên bản và kiểm thử rõ ràng |
-| Bí mật | Mật khẩu database, token, private key | Secret manager, Vault, KMS hoặc cơ chế cấp bí mật của nền tảng |
+| Environment-dependent addresses | Payment gateway URL, inventory endpoint | External configuration, selected by profile or environment |
+| Operational parameters | Timeout, max connections, log level | Controlled configuration; define valid bounds |
+| Feature toggles | `orders.new-checkout-enabled` | Configuration or a feature flag system, accompanied by a rollout process |
+| Core business behavior | Tax calculation logic, order state transition rules | Source code or clearly versioned and tested rule models |
+| Secrets | Database passwords, tokens, private keys | Secret manager, Vault, KMS, or platform secret injection mechanism |
 
-Một số giá trị nằm ở ranh giới. Ví dụ, giới hạn số lần thử lại có thể là tham số vận hành, nhưng chính sách retry cũng có thể ảnh hưởng đến tính đúng đắn và tải của hệ thống. Nếu thay đổi giá trị có thể làm thay đổi cam kết nghiệp vụ hoặc gây tác động lớn, cần review và kiểm thử như một thay đổi có ảnh hưởng đến hành vi, kể cả khi nó được lưu trong repository cấu hình.
+Some values sit on the boundary. For example, a retry limit may be an operational parameter, yet retry policy can also affect system correctness and load. If changing a value can alter business guarantees or cause major impact, it needs to be reviewed and tested as a behavior-affecting change, even if it is stored in the configuration repository.
 
-Đặc biệt, repository Git không nên trở thành nơi lưu mật khẩu hoặc token dạng rõ. Lịch sử Git có thể giữ lại giá trị nhạy cảm ngay cả sau khi file hiện tại đã được sửa. Spring Cloud Config có hỗ trợ một số cơ chế mã hóa và giải mã thuộc tính, nhưng nhóm vẫn phải quản lý khóa, quyền đọc và đường truyền an toàn. Với bí mật cần xoay vòng và phân quyền chặt chẽ, nên dùng secret manager hoặc dịch vụ quản lý khóa chuyên dụng; cấu hình ứng dụng chỉ giữ tham chiếu hoặc nhận bí mật lúc chạy.
+In particular, a Git repository should not become a place to store plain-text passwords or tokens. Git history can retain sensitive values even after the current file has been edited. Spring Cloud Config supports certain property encryption and decryption mechanisms, but teams still must manage keys, read permissions, and secure transport. For secrets requiring rotation and strict access control, use a dedicated secret manager or key management service; application configuration should only hold references or receive secrets at runtime.
 
-## 6. Tách cấu hình tạo ra trách nhiệm vận hành mới
+## 6. Separating Configuration Introduces New Operational Responsibilities
 
-Đưa cấu hình ra ngoài giúp triển khai linh hoạt hơn, đồng thời tạo thêm một thành phần mà hệ thống phải quản lý. Config Server, Git repository, mạng kết nối và cơ chế xác thực đều có thể ảnh hưởng đến khả năng khởi động hoặc cập nhật ứng dụng.
+Externalizing configuration makes deployment more flexible, while also adding another component the system must manage. Config Server, the Git repository, network connectivity, and authentication mechanisms can all affect the ability to start or update applications.
 
-**Quyết định khi Config Server không truy cập được.** Nếu import là bắt buộc, ứng dụng có thể không khởi động khi không lấy được cấu hình. Nếu import là tùy chọn, ứng dụng có thể tiếp tục với các nguồn cấu hình còn lại, nhưng điều đó chỉ an toàn khi các mặc định đủ để ứng dụng hoạt động đúng. Cần xác định rõ hành vi mong muốn cho từng dịch vụ.
+**Deciding what happens when Config Server is unreachable.** If the import is required, the application may fail to start when configuration cannot be fetched. If the import is optional, the application can continue with the remaining configuration sources, but that is only safe when defaults are sufficient for the application to work properly. The desired behavior must be clearly defined for each service.
 
-**Quyết định cách nhận cấu hình mới.** Một commit mới trong Git không tự động làm mọi instance đang chạy thay đổi giá trị. Client có thể nhận cấu hình mới ở lần khởi động sau. Khi cần cập nhật lúc chạy, Spring Boot Actuator có thể cung cấp endpoint refresh cho các ứng dụng được cấu hình phù hợp; Spring Cloud Bus có thể phát thông báo refresh đến nhiều instance qua broker được hỗ trợ. Các endpoint quản trị phải được giới hạn quyền truy cập và bảo vệ trên mạng. Chỉ những bean và thuộc tính hỗ trợ refresh mới cập nhật đúng cách; cần xác minh tác động trước khi dùng cho thay đổi production.
+**Deciding how new configuration is received.** A new commit in Git does not automatically change values on every running instance. Clients can pick up new configuration on the next restart. When runtime updates are needed, Spring Boot Actuator can expose a refresh endpoint for properly configured applications; Spring Cloud Bus can broadcast refresh notifications to multiple instances over a supported broker. Management endpoints must have restricted access and network protection. Only beans and properties that support refresh will update properly; verify the impact before using it for production changes.
 
-**Kiểm soát thứ tự ưu tiên.** Cùng một thuộc tính có thể xuất hiện trong cấu hình đóng gói, cấu hình từ xa, biến môi trường hoặc tham số khởi chạy. Nếu không có quy ước, người vận hành khó biết giá trị nào đang có hiệu lực. Hãy quy định rõ nguồn chuẩn cho từng loại thuộc tính, cách override trong tình huống khẩn cấp và cách quan sát giá trị hiệu lực mà không làm lộ bí mật.
+**Controlling precedence order.** The same property can appear in packaged configuration, remote configuration, environment variables, or startup arguments. Without conventions, operators have a hard time knowing which value is in effect. Clearly define the canonical source for each property category, how overrides work in emergencies, and how to inspect effective values without exposing secrets.
 
-**Quản lý thay đổi như một lần phát hành.** Một commit cấu hình có thể thay đổi hành vi production dù không có commit mã nguồn mới. Vì vậy, cấu hình cần review, kiểm tra cú pháp, kiểm thử ở môi trường phù hợp, phê duyệt, theo dõi sau triển khai và kế hoạch rollback. Nên ghim label cho lần triển khai quan trọng để có thể tái tạo đúng tổ hợp mã nguồn và cấu hình đã chạy.
+**Managing changes like a release.** A configuration commit can change production behavior even without a new code commit. Therefore, configuration requires review, syntax validation, testing in an appropriate environment, approval, post-deployment monitoring, and a rollback plan. Pin labels for critical deployments so the exact combination of source code and running configuration can be reproduced.
 
-## 7. Ví dụ: cùng một dịch vụ, hai môi trường
+## 7. Example: One Service, Two Environments
 
-Giả sử `order-service` có cấu hình chung trong `order-service.yml`:
+Suppose `order-service` has common configuration in `order-service.yml`:
 
 ```yaml
 orders:
@@ -161,7 +161,7 @@ logging:
     com.example.orders: INFO
 ```
 
-Trong `order-service-dev.yml`, dịch vụ có thể gọi sandbox và bật log chi tiết hơn:
+In `order-service-dev.yml`, the service can call a sandbox and enable more verbose logging:
 
 ```yaml
 payment:
@@ -173,7 +173,7 @@ logging:
     com.example.orders: DEBUG
 ```
 
-Trong `order-service-prod.yml`, dịch vụ dùng endpoint production và mức log phù hợp với vận hành:
+In `order-service-prod.yml`, the service uses the production endpoint and an operations-appropriate log level:
 
 ```yaml
 payment:
@@ -185,18 +185,18 @@ logging:
     com.example.orders: INFO
 ```
 
-Các file trên không chứa mật khẩu hoặc token. Cùng một image của `order-service` có thể nhận profile `dev` hoặc `prod` tùy môi trường triển khai. Khi chuyển từ môi trường này sang môi trường khác, nhóm thay đổi nguồn cấu hình được chọn và thông tin bí mật được cấp từ hệ thống quản lý bí mật; không cần tạo một nhánh mã nguồn chỉ để thay URL.
+The files above contain no passwords or tokens. The exact same `order-service` image can receive the `dev` or `prod` profile depending on the deployment environment. When moving from one environment to another, the team selects the corresponding configuration source and credentials are supplied from the secret management system; there is no need to create a separate code branch just to change a URL.
 
-Nếu muốn giảm timeout ở production, nhóm tạo thay đổi cấu hình, review và triển khai theo quy trình. Nếu thay đổi chỉ có hiệu lực sau restart, nhóm lên lịch restart phù hợp. Nếu thuộc tính và bean hỗ trợ refresh, nhóm có thể dùng cơ chế refresh đã được bảo vệ. Trong cả hai trường hợp, cần quan sát lỗi, độ trễ và tải hệ thống sau thay đổi, đồng thời giữ lại label hoặc commit trước đó để rollback.
+If the team wants to reduce a timeout in production, they create a configuration change, review it, and roll it out according to process. If the change only takes effect after a restart, the team schedules an appropriate restart. If the property and beans support refresh, the team can use the secured refresh mechanism. In both cases, monitor errors, latency, and system load after the change, while keeping the previous label or commit ready for rollback.
 
-## 8. Nguyên tắc cần ghi nhớ
+## 8. Principles to Remember
 
-- Giữ mã nguồn tập trung vào hành vi của ứng dụng; đưa khác biệt theo môi trường vào cấu hình chạy.
-- Build một artifact có phiên bản rõ ràng và promote artifact đó qua các môi trường khi có thể.
-- Dùng tên ứng dụng, profile và label để xác định đúng cấu hình; chọn label có chủ đích cho production.
-- Quản lý cấu hình trong Git để có lịch sử và review, nhưng không commit bí mật dạng rõ.
-- Xác định quy tắc ưu tiên giữa cấu hình đóng gói, cấu hình từ xa, biến môi trường và tham số khởi chạy.
-- Thiết kế trước hành vi khi Config Server mất kết nối và cách các instance nhận cấu hình mới.
-- Xem thay đổi cấu hình là thay đổi có thể ảnh hưởng production: cần kiểm thử, phê duyệt, quan sát và rollback.
+- Keep source code focused on application behavior; move environment differences into runtime configuration.
+- Build an explicitly versioned artifact and promote that artifact across environments whenever possible.
+- Use application name, profile, and label to select the right configuration; choose labels intentionally for production.
+- Manage configuration in Git for history and review, but do not commit plain-text secrets.
+- Define precedence rules among packaged configuration, remote configuration, environment variables, and startup arguments.
+- Design upfront for Config Server unavailability and how instances receive new configuration.
+- Treat configuration changes as changes that can impact production: require testing, approval, observability, and rollback.
 
-Tách cấu hình khỏi mã nguồn và gói triển khai giúp cùng một phiên bản ứng dụng thích nghi với nhiều môi trường, giảm sai lệch giữa các lần phát hành và làm rõ lịch sử thay đổi vận hành. Spring Cloud Config cung cấp cách phân phối cấu hình tập trung qua Config Server và Config Client, còn Git, profile, label, quy tắc ưu tiên, bảo vệ bí mật và quy trình refresh quyết định việc cấu hình đó có thể được quản trị an toàn và nhất quán hay không.
+Separating configuration from source code and deployment artifacts enables the same application build to adapt to multiple environments, reduces drift across releases, and clarifies operational change history. Spring Cloud Config provides centralized configuration distribution via Config Server and Config Client, while Git, profiles, labels, precedence rules, secret protection, and refresh workflows determine whether that configuration can be governed safely and consistently.

@@ -1,42 +1,42 @@
-# Xử lý logging, progress và thông báo đổi danh mục bằng annotation
+# Handling Logging, Progress, and Catalog Change Notifications with Annotations
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Trong **Spring AI MCP** (`SPRING_AI_MCP`), một MCP Server không chỉ cung cấp **tools**, **resources** và **prompts** theo các hợp đồng khám phá/gọi/đọc thống nhất. Server và client còn trao đổi **notifications** để ứng dụng có thể quan sát tiến độ công việc, nhận thông điệp logging có cấu trúc và biết khi danh mục tools/resources/prompts thay đổi.
+In **Spring AI MCP** (`SPRING_AI_MCP`), an MCP Server does more than expose **tools**, **resources**, and **prompts** under unified discovery/call/read contracts. The server and client also exchange **notifications** so the application can observe job progress, receive structured logging messages, and know when the tools/resources/prompts catalog changes.
 
-Chương **Request context và tính năng MCP tùy chọn** tập trung vào phần khó hơn một lời gọi `tools/call` thông thường: **thông tin nào thuộc request hiện tại, tính năng nào phải thương lượng, một method được khai báo bằng annotation có thể phát thông báo bằng cách nào, và phía client phải xử lý ra sao**.
+The **Request Context and Optional MCP Features** chapter focuses on what goes beyond an ordinary `tools/call` invocation: **which information belongs to the current request, which features must be negotiated, how an annotation-declared method can emit notifications, and how the client side must handle them**.
 
-Ví dụ: MCP Server cung cấp tool `build_inventory_report`. Khi MCP Client gọi tool này, server cần:
+Example: An MCP Server provides the `build_inventory_report` tool. When an MCP Client invokes this tool, the server needs to:
 
-1. Xác định đúng request/client session và actor đang được cấp quyền.
-2. Ghi log kỹ thuật bằng SLF4J **mà không làm hỏng transport**.
-3. Nếu client có yêu cầu nhận tiến độ, gửi `notifications/progress` với **progress token** tương ứng.
-4. Trả kết quả cuối cùng của `tools/call`, kể cả khi đã gửi nhiều progress notifications.
-5. Khi **thực sự thêm/xóa/sửa danh mục tools**, thông báo `notifications/tools/list_changed` nếu đã quảng bá hỗ trợ, để client chủ động gọi lại `tools/list`.
+1. Identify the exact request/client session and the authorized actor.
+2. Write technical logs using SLF4J **without corrupting the transport**.
+3. If the client requests progress updates, send `notifications/progress` with the corresponding **progress token**.
+4. Return the final `tools/call` result, even after sending multiple progress notifications.
+5. When **actually adding/removing/modifying the tools catalog**, emit `notifications/tools/list_changed` if support was advertised, so the client proactively calls `tools/list` again.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **Spring logging** với **MCP protocol logging**.
-- Hiểu `logging/setLevel`, `notifications/message`, các mức severity và capability liên quan.
-- Truyền/giữ **request context**, `_meta.progressToken` và phát `notifications/progress` đúng request.
-- Phân biệt **progress event**, **response kết thúc** và **cancellation**.
-- Phân biệt các thông báo **tools/resources/prompts list changed** và resource content updated.
-- Tổ chức annotation-driven MCP handlers với Spring AI mà **không giả định annotation tự kích hoạt tất cả notifications**.
-- Kiểm thử tình huống thiếu capability, nhiều clients đồng thời, timeout, reconnect, schema thay đổi và lộ dữ liệu.
+- Distinguish **Spring logging** from **MCP protocol logging**.
+- Understand `logging/setLevel`, `notifications/message`, severity levels, and related capabilities.
+- Pass/preserve **request context** and `_meta.progressToken`, and emit `notifications/progress` for the exact request.
+- Distinguish **progress events**, **final responses**, and **cancellation**.
+- Distinguish **tools/resources/prompts list changed** notifications from resource content updated notifications.
+- Organize annotation-driven MCP handlers with Spring AI **without assuming annotations automatically trigger all notifications**.
+- Test scenarios involving missing capabilities, concurrent clients, timeouts, reconnects, schema changes, and data leaks.
 
-> **Lưu ý về version/API:** `@McpTool` và `@McpToolParam` thuộc mô hình annotation của **MCP Java SDK** ở các bản có hỗ trợ; khác với `@Tool`/`@ToolParam` của Spring AI Tool Calling. API lấy request context, các loại annotation dành cho event listeners, tên phương thức phát notification và registrar có thể khác giữa các phiên bản MCP Java SDK/Spring AI. Các ví dụ JSON dưới đây tập trung vào **hợp đồng giao thức**; những phần được ghi **pseudocode** là thiết kế cần ánh xạ sang SDK đã khóa phiên bản, **không phải Java có thể biên dịch nguyên xi**. Đừng tự đoán có sẵn `@McpProgress`, `@McpLogging` hoặc các annotation list-changed nếu chưa xác minh artifact/API của phiên bản đang dùng.
+> **Version/API Note:** `@McpTool` and `@McpToolParam` belong to the **MCP Java SDK** annotation model in versions that support it; they differ from Spring AI Tool Calling's `@Tool`/`@ToolParam`. APIs for obtaining request context, annotation types for event listeners, notification emission method names, and registrars can vary across MCP Java SDK/Spring AI versions. The JSON examples below focus on the **protocol contract**; sections marked **pseudocode** are designs to be mapped to your pinned SDK version, **not directly compilable Java**. Do not assume `@McpProgress`, `@McpLogging`, or list-changed annotations exist without verifying the artifact/API of the version in use.
 
-## 1. Bức tranh tổng thể: request, response và notification
+## 1. The Big Picture: Request, Response, and Notification
 
-MCP sử dụng JSON-RPC để trao đổi thông điệp. Ba dạng thường gặp:
+MCP uses JSON-RPC to exchange messages. Three common forms:
 
-| Dạng thông điệp | Có `id`? | Ví dụ | Ý nghĩa |
+| Message Type | Has `id`? | Examples | Meaning |
 | --- | --- | --- | --- |
-| **Request** | Có | `tools/call`, `logging/setLevel` | Yêu cầu xử lý và chờ response tương ứng |
-| **Response** | Có cùng `id` với request | `result` hoặc `error` | Hoàn thành một request, hoặc trả lỗi của nó |
-| **Notification** | **Không** có request ID | `notifications/message`, `notifications/progress` | Sự kiện một chiều; không chờ JSON-RPC response |
+| **Request** | Yes | `tools/call`, `logging/setLevel` | Requests processing and awaits a matching response |
+| **Response** | Same `id` as the request | `result` or `error` | Completes a request, or returns its error |
+| **Notification** | **No** request ID | `notifications/message`, `notifications/progress` | One-way event; does not await a JSON-RPC response |
 
-**Một notification không hoàn thành tool call.** Nếu server gửi `notifications/progress` ở mức 90%, client vẫn phải chờ **response cuối cùng** của `tools/call`. Tương tự, `notifications/tools/list_changed` không kèm toàn bộ danh mục; client phải đọc lại bằng `tools/list`.
+**A notification does not complete a tool call.** If the server sends `notifications/progress` at 90%, the client must still wait for the **final response** of `tools/call`. Likewise, `notifications/tools/list_changed` does not include the full catalog; the client must re-fetch it with `tools/list`.
 
 ~~~mermaid
 sequenceDiagram
@@ -47,55 +47,55 @@ sequenceDiagram
     Server-->>Client: capabilities (tools, logging...)
     Client->>Server: tools/call + _meta.progressToken
     Server->>Tool: Bind arguments + request context
-    Tool-->>Server: Đã hoàn thành bước 1
+    Tool-->>Server: Step 1 completed
     Server-->>Client: notifications/progress
-    Tool-->>Server: Đã hoàn thành bước 2
-    Server-->>Client: notifications/message (khi phù hợp)
+    Tool-->>Server: Step 2 completed
+    Server-->>Client: notifications/message (when appropriate)
     Server-->>Client: notifications/progress
-    Tool-->>Server: Kết quả cuối cùng
+    Tool-->>Server: Final result
     Server-->>Client: tools/call result
 ~~~
 
-Trong sơ đồ, sự kiện được gửi từ server tới **đúng client/session** qua kênh MCP. Không nên phát một progress token thuộc request của tenant A vào kết nối tenant B.
+In the diagram, events are sent from the server to the **matching client/session** over the MCP channel. Never emit a progress token belonging to tenant A's request onto tenant B's connection.
 
-### 1.1. Tại sao nói “tính năng tùy chọn”?
+### 1.1. Why Are They Called "Optional Features"?
 
-Không phải mọi MCP Server hay Client đều hỗ trợ cùng tập tính năng. Server có thể cung cấp tools nhưng không hỗ trợ protocol logging hoặc subscriptions; client có thể không yêu cầu progress; phiên bản SDK có thể có API emit nhưng không có annotation registrar cho use case đó. **Kiểm capabilities và contract thật** thay vì tự suy rằng phiên MCP có mọi chức năng.
+Not every MCP Server or Client supports the same feature set. A server may expose tools without supporting protocol logging or subscriptions; a client may not request progress; an SDK version might have emit APIs without an annotation registrar for that use case. **Check actual capabilities and contracts** rather than assuming an MCP session has every feature.
 
-## 2. Request context gồm những gì?
+## 2. What Does Request Context Contain?
 
-Khi tool method được đánh dấu `@McpTool` và gọi qua `tools/call`, method không chỉ nhận business arguments. Bên trong handler/adapter còn có **ngữ cảnh của lời gọi hiện tại**.
+When a tool method is annotated with `@McpTool` and invoked via `tools/call`, the method receives more than just business arguments. Inside the handler/adapter, there is also the **context of the current invocation**.
 
-| Thành phần context | Nguồn tin cậy | Mục đích |
+| Context Component | Trusted Source | Purpose |
 | --- | --- | --- |
-| **MCP request ID** | Tầng JSON-RPC/session của SDK | Ghép request với response cuối cùng |
-| **Progress token** | `params._meta.progressToken` do caller đề nghị | Ghép progress notifications với một operation |
-| **Connection/session identity** | Transport/client manager | Chọn đúng kênh để gửi thông báo |
-| **Authenticated principal/actor** | Tầng security đáng tin cậy | Authorization, tenant scoping, audit |
-| **Correlation/trace ID** | Ứng dụng/gateway sinh hoặc xác minh | Theo dõi xuyên MCP Client/Server/downstream |
-| **Deadline/cancellation state** | Tầng request/SDK | Ngắt công việc khi phù hợp |
-| **Business arguments** | `tools/call.params.arguments` | Dữ liệu đầu vào cần validate |
+| **MCP request ID** | SDK JSON-RPC/session layer | Correlates the request with its final response |
+| **Progress token** | `params._meta.progressToken` proposed by caller | Correlates progress notifications with an operation |
+| **Connection/session identity** | Transport/client manager | Selects the right channel to send notifications |
+| **Authenticated principal/actor** | Trusted security layer | Authorization, tenant scoping, audit |
+| **Correlation/trace ID** | Application/gateway generated or verified | Tracing across MCP Client/Server/downstream |
+| **Deadline/cancellation state** | Request/SDK layer | Interrupts work when appropriate |
+| **Business arguments** | `tools/call.params.arguments` | Input data requiring validation |
 
-**Business arguments không phải auth context.** Không gửi `isAdmin=true` hoặc `tenantId="vip"` do model tự tạo rồi dùng để xác định quyền. Request context đúng phải lấy principal từ tầng kết nối/HTTP authorization/host đáng tin cậy hoặc ngữ cảnh do SDK cung cấp theo phiên bản.
+**Business arguments are not auth context.** Never pass model-generated `isAdmin=true` or `tenantId="vip"` and use them to determine permissions. Proper request context must obtain the principal from a trusted connection/HTTP authorization/host layer or context provided by the SDK per version.
 
-### 2.1. Context qua nhiều luồng thực thi
+### 2.1. Context Across Multiple Execution Threads
 
-Với server **WebMVC**, bạn có thể thấy request được xử lý trên servlet thread. Với **WebFlux/Reactor**, handler có thể chạy qua event loop hoặc scheduler. Với **STDIO**, server là tiến trình con và thường mang quyền OS của tiến trình. Không mặc định `ThreadLocal` hay `SecurityContextHolder` được truyền chính xác qua mọi callback async.
+With a **WebMVC** server, requests may be processed on servlet threads. With **WebFlux/Reactor**, handlers may run on an event loop or scheduler. With **STDIO**, the server is a child process and typically carries the process's OS permissions. Never assume `ThreadLocal` or `SecurityContextHolder` propagates accurately across every async callback.
 
-Nếu handler annotated chạy bất đồng bộ, hãy dùng **request context propagation** được SDK/framework hỗ trợ và integration test qua transport thật. **Không lưu “current actor” hoặc “current progressToken” trong field mutable của một singleton Spring bean**: các request đồng thời sẽ giẫm dữ liệu nhau.
+If an annotated handler runs asynchronously, use **request context propagation** supported by the SDK/framework and run integration tests over a real transport. **Do not store "current actor" or "current progressToken" in a mutable field of a singleton Spring bean**: concurrent requests will overwrite each other's data.
 
-### 2.2. Token tiến độ khác request ID
+### 2.2. Progress Token Differs from Request ID
 
-`progressToken` là khóa do **bên gửi request** cung cấp để ghép tiến độ. Nó không phải bearer token, phiên đăng nhập hay ID của dữ liệu nghiệp vụ. JSON-RPC `id` dùng để ghép response. Không thay thế một loại bằng loại còn lại và không dùng progressToken làm chứng cứ ủy quyền.
+`progressToken` is a key supplied by the **request sender** to correlate progress. It is not a bearer token, login session, or business record ID. JSON-RPC `id` correlates responses. Do not substitute one for the other, and do not use `progressToken` as authorization proof.
 
-## 3. Khai báo tool bằng annotation và ranh giới trách nhiệm
+## 3. Declaring Tools with Annotations and Boundaries of Responsibility
 
-Một handler có thể khai báo bằng annotation trong lớp Spring bean:
+A handler can be declared with annotations inside a Spring bean class:
 
 ~~~java
 import org.springframework.stereotype.Component;
 
-// Import McpTool và McpToolParam từ MCP Java SDK phù hợp.
+// Import McpTool and McpToolParam from the appropriate MCP Java SDK.
 @Component
 public class ReportMcpTools {
 
@@ -107,63 +107,63 @@ public class ReportMcpTools {
 
     @McpTool(
         name = "build_inventory_report",
-        description = "Tạo báo cáo tồn kho cho kỳ được phép; có thể mất thời gian")
+        description = "Generate an inventory report for a permitted period; may take time")
     public ReportSummary buildInventoryReport(
-            @McpToolParam(description = "Kỳ báo cáo dạng YYYY-MM")
+            @McpToolParam(description = "Reporting period in YYYY-MM format")
             String period) {
 
         if (period == null ||
                 !period.matches("[0-9]{4}-(0[1-9]|1[0-2])")) {
-            throw new IllegalArgumentException("Kỳ báo cáo không hợp lệ");
+            throw new IllegalArgumentException("Invalid reporting period");
         }
 
-        // reports là service nghiệp vụ của dự án, không phải SDK class.
+        // reports is a project business service, not an SDK class.
         return reports.buildForAuthorizedActor(period);
     }
 }
 ~~~
 
-`ReportSummary` và `InventoryReportService` là **các kiểu do dự án tự định nghĩa**. Đoạn code thể hiện **khai báo một MCP tool**, không khẳng định sẽ tự phát progress/logging/list-changed. Để tool thực sự có mặt trong `tools/list`, cần annotation scanner/registrar được SDK/starter hỗ trợ và gắn với MCP Server.
+`ReportSummary` and `InventoryReportService` are **project-defined types**. This snippet demonstrates **declaring an MCP tool**; it does not claim that progress, logging, or list-changed events will be emitted automatically. For the tool to actually appear in `tools/list`, an annotation scanner/registrar supported by the SDK/starter must be attached to the MCP Server.
 
-### 3.1. Annotation làm gì, không làm gì?
+### 3.1. What Annotations Do and Do Not Do
 
-| Thành phần | Làm được | Không tự bảo đảm |
+| Component | What It Can Do | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| `@McpTool` | Cung cấp metadata để registrar tạo tool definition và handler | Tự tạo client session, gửi progress hay list-changed |
-| `@McpToolParam` | Mô tả business arguments cho input schema | Kiểm mọi business constraint, phân quyền |
-| `@Component` | Đưa class vào Spring context | Đăng ký tool với MCP Server |
-| SDK annotation scanner/registrar | Đọc metadata và tạo tool handlers | Tự cập nhật catalog runtime khi một bean thay đổi |
-| Request context của SDK | Cấp thông tin lời gọi/đường gửi notification theo contract | Tự truyền auth qua mọi thread/transport |
-| SLF4J `Logger` | Ghi log cho vận hành ứng dụng | Tự phát MCP `notifications/message` |
+| `@McpTool` | Supplies metadata for the registrar to build the tool definition and handler | Creating client sessions, sending progress, or emitting list-changed |
+| `@McpToolParam` | Describes business arguments for the input schema | Enforcing all business constraints or authorization |
+| `@Component` | Registers the class in the Spring context | Registering the tool with the MCP Server |
+| SDK annotation scanner/registrar | Reads metadata and creates tool handlers | Automatically updating the runtime catalog when a bean changes |
+| SDK request context | Provides invocation info / notification path per contract | Automatically propagating auth across every thread/transport |
+| SLF4J `Logger` | Writes logs for application operations | Automatically emitting MCP `notifications/message` |
 
-Nếu SDK của một phiên bản cung cấp annotation để **nhận** notifications hoặc **đánh dấu** callback, hãy phân biệt nó với annotation để **phát** thông báo. “Gắn annotation” không được hiểu là có thể gọi một event bất kỳ mà không có context, capability và client/session đích.
+If an SDK version provides annotations to **receive** notifications or **mark** callbacks, distinguish them from APIs used to **emit** notifications. "Adding an annotation" must not be interpreted as being able to fire an arbitrary event without context, capabilities, and a target client/session.
 
-## 4. Hai kênh logging: log ứng dụng và log MCP
+## 4. Two Logging Channels: Application Logs and MCP Logs
 
-Trong Spring AI MCP Server thường có hai loại logging:
+In a Spring AI MCP Server, there are typically two kinds of logging:
 
-**Logging vận hành:** SLF4J/Logback, stdout/stderr hoặc hệ quan sát như OpenTelemetry. Nó hỗ trợ operator xem lỗi, trace và performance.
+**Operational logging:** SLF4J/Logback, stdout/stderr, or observability systems such as OpenTelemetry. It helps operators inspect errors, traces, and performance.
 
-**MCP protocol logging:** server gửi một notification `notifications/message` tới MCP Client. Client có thể dùng `logging/setLevel` để yêu cầu mức logging mong muốn nếu server hỗ trợ.
+**MCP protocol logging:** the server sends a `notifications/message` notification to the MCP Client. The client can use `logging/setLevel` to request a desired logging level if the server supports it.
 
-| Đặc tính | SLF4J/Logback | MCP logging |
+| Characteristic | SLF4J/Logback | MCP Logging |
 | --- | --- | --- |
-| Đối tượng nhận | Operator/log collector | MCP Client đang kết nối |
-| Kênh | App logging framework | JSON-RPC notification qua transport |
-| Cấu hình mức | Spring logging config | `logging/setLevel` theo contract |
-| Nội dung | Lỗi hệ thống, trace, metrics | Sự kiện liên quan đến phiên MCP/operation |
-| Quan hệ với annotation | Có thể log trong annotated method | Cần API/bridge phát notification phù hợp |
-| Bảo mật | Phân quyền log collector | Phân quyền/giới hạn thông tin gửi client |
+| Recipient | Operator/log collector | Connected MCP Client |
+| Channel | App logging framework | JSON-RPC notification over transport |
+| Level configuration | Spring logging config | `logging/setLevel` per contract |
+| Content | System errors, traces, metrics | Events related to the MCP session/operation |
+| Relation to annotations | Can log inside annotated methods | Requires an appropriate notification-emitting API/bridge |
+| Security | Log collector access controls | Authorization/scoping of info sent to client |
 
-**Không tự chuyển tất cả SLF4J logs thành MCP notifications.** Những log như SQL, token, exception message nội bộ hoặc stack trace có thể bị lộ cho client. Chỉ phát nội dung đã được kiểm duyệt và hữu ích cho client.
+**Never automatically forward all SLF4J logs as MCP notifications.** Logs such as SQL queries, tokens, internal exception messages, or stack traces could be leaked to the client. Only emit sanitized content that is safe and useful for the client.
 
-### 4.1. Trường hợp STDIO
+### 4.1. The STDIO Case
 
-Với transport **STDIO**, stdout của tiến trình server dành cho các thông điệp MCP. Ghi log console, Spring Boot banner hoặc `System.out.println` ra stdout có thể làm hỏng JSON-RPC. Nên chuyển log vận hành sang **stderr** hoặc nơi thu log khác. Ngược lại, **MCP `notifications/message` được gửi bằng SDK qua transport hợp lệ**, không bằng cách in thủ công JSON lên stdout.
+With the **STDIO** transport, the server process's `stdout` is reserved for MCP messages. Writing console logs, the Spring Boot banner, or `System.out.println` to `stdout` can corrupt JSON-RPC. Route operational logs to **stderr** or another log sink. Conversely, **MCP `notifications/message` is sent via the SDK over the valid transport**, never by manually printing JSON to `stdout`.
 
-## 5. Hợp đồng protocol logging: capabilities và setLevel
+## 5. Protocol Logging Contract: Capabilities and `setLevel`
 
-Nếu server hỗ trợ MCP logging, phản hồi `initialize` có thể công bố capability:
+If the server supports MCP logging, the `initialize` response can advertise the capability:
 
 ~~~json
 {
@@ -173,7 +173,7 @@ Nếu server hỗ trợ MCP logging, phản hồi `initialize` có thể công b
 }
 ~~~
 
-Đây là **trích đoạn capabilities**, không phải toàn bộ response initialize. Khi đã xác nhận server hỗ trợ, client có thể gửi:
+This is a **capabilities snippet**, not the full `initialize` response. Once server support is confirmed, the client can send:
 
 ~~~json
 {
@@ -186,7 +186,7 @@ Nếu server hỗ trợ MCP logging, phản hồi `initialize` có thể công b
 }
 ~~~
 
-`logging/setLevel` là **request**, nên có `id` và server trả response theo giao thức. Một response thành công có thể có result rỗng:
+`logging/setLevel` is a **request**, so it has an `id` and the server returns a response per the protocol. A successful response may have an empty result:
 
 ~~~json
 {
@@ -196,28 +196,28 @@ Nếu server hỗ trợ MCP logging, phản hồi `initialize` có thể công b
 }
 ~~~
 
-Không gọi `logging/setLevel` mù khi capability logging không được công bố. Thông thường mức được đặt là **ngưỡng severity** cho các thông báo protocol logging, không được suy thành hành vi chỉnh `logging.level.root` của Spring Boot.
+Do not blindly call `logging/setLevel` when the `logging` capability is not advertised. Typically, the configured level acts as a **severity threshold** for protocol logging notifications and must not be assumed to alter Spring Boot's `logging.level.root`.
 
-### 5.1. Các mức severity
+### 5.1. Severity Levels
 
-Các mức log chuẩn trong MCP logging được thiết kế theo các severity kiểu syslog:
+Standard log levels in MCP logging follow syslog-style severities:
 
-| Level | Diễn giải điển hình |
+| Level | Typical Interpretation |
 | --- | --- |
-| `debug` | Chi tiết chẩn đoán ít quan trọng |
-| `info` | Thông tin hoạt động thông thường |
-| `notice` | Sự kiện đáng chú ý nhưng không nhất thiết là lỗi |
-| `warning` | Dấu hiệu rủi ro hoặc tình huống bất thường |
-| `error` | Lỗi trong thao tác/luồng xử lý |
-| `critical` | Lỗi nghiêm trọng ảnh hưởng tính năng |
-| `alert` | Vấn đề cần chú ý xử lý khẩn |
-| `emergency` | Tình trạng đặc biệt nghiêm trọng |
+| `debug` | Low-priority diagnostic details |
+| `info` | Normal operational information |
+| `notice` | Notable event that is not necessarily an error |
+| `warning` | Signs of risk or unusual situations |
+| `error` | Error in an operation or processing flow |
+| `critical` | Severe error affecting functionality |
+| `alert` | Issue requiring urgent attention |
+| `emergency` | Exceptionally severe condition |
 
-Hãy đối chiếu enum mức logging với protocolVersion/SDK thực tế. **Đừng thêm `trace` chỉ vì SLF4J hỗ trợ TRACE** nếu schema MCP logging của phiên bản đang dùng không có giá trị đó.
+Verify the logging level enum against your actual `protocolVersion`/SDK. **Do not add `trace` just because SLF4J supports TRACE** if your MCP logging schema version does not include that value.
 
-### 5.2. Notification log phía server
+### 5.2. Server-Side Log Notification
 
-Server có thể gửi thông điệp:
+The server can send a message:
 
 ~~~json
 {
@@ -235,15 +235,15 @@ Server có thể gửi thông điệp:
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Notification **không có `id`**; client không gửi JSON-RPC response riêng cho event.
-- `level` là mức severity, `logger` có thể định danh nguồn phát.
-- `data` có thể là object chứa thông tin đủ dùng; không phải toàn bộ application context.
-- Không đưa token, tên khách, email, dữ liệu đơn hàng nhạy cảm hoặc stack trace nội bộ vào log gửi client.
-- Một client có thể từ chối/không xử lý notification; server không nên phụ thuộc vào việc nhận log để hoàn thành tool call.
+- A notification **has no `id`**; the client does not send a separate JSON-RPC response for the event.
+- `level` is the severity level; `logger` can identify the emitting source.
+- `data` can be an object containing just enough info—not the entire application context.
+- Never include tokens, customer names, emails, sensitive order data, or internal stack traces in logs sent to the client.
+- A client may ignore or not handle notifications; the server must not depend on log delivery to complete a tool call.
 
-### 5.3. Ví dụ log ứng dụng đúng ranh giới
+### 5.3. Application Logging Example Respecting Boundaries
 
 ~~~java
 import org.slf4j.Logger;
@@ -266,15 +266,15 @@ public class ReportAuditLogger {
 }
 ~~~
 
-Code trên là **SLF4J logging** và không tạo `notifications/message`. Để gửi MCP protocol logs, sử dụng **API phát notification** của MCP Java SDK với request/session context và capability đúng phiên bản. Không trộn logger của SLF4J với API notification bằng cách nối chuỗi ra stdout.
+The code above is **SLF4J logging** and does not produce `notifications/message`. To send MCP protocol logs, use the MCP Java SDK's **notification-emitting API** with the proper request/session context and capability for your version. Do not mix the SLF4J logger with the notification API by writing serialized strings to `stdout`.
 
-## 6. Progress: ai tạo token và notification gắn vào request nào?
+## 6. Progress: Who Creates the Token and Which Request Does the Notification Belong To?
 
-Progress hữu ích với công cụ chạy lâu như xây báo cáo, indexing dữ liệu hoặc xử lý một tập bản ghi lớn. MCP thiết kế notification `notifications/progress` gắn với **progress token** mà bên gọi request đã cung cấp.
+Progress is useful for long-running tools such as generating reports, indexing data, or processing large record sets. MCP defines `notifications/progress` tied to the **progress token** supplied by the caller.
 
-### 6.1. Client gửi request kèm progressToken
+### 6.1. Client Sends a Request with `progressToken`
 
-Một lời gọi tool minh họa:
+An illustrative tool call:
 
 ~~~json
 {
@@ -293,13 +293,13 @@ Một lời gọi tool minh họa:
 }
 ~~~
 
-`_meta.progressToken` thuộc metadata của **request**. Nó có thể là string hoặc number theo schema/phiên bản MCP tương ứng. Token phải được phân biệt giữa các lời gọi đang hoạt động; sử dụng **connection/session + token** để tránh ghép nhầm giữa clients.
+`_meta.progressToken` belongs to the **request** metadata. It can be a string or number per the corresponding MCP schema/version. Tokens must be kept distinct across active invocations; use **connection/session + token** to avoid cross-client mix-ups.
 
-**Không nhầm `progressToken` với authorization token**, không chuyển nó thành parameter nghiệp vụ của annotated tool và không dùng nó để tìm dữ liệu khách.
+**Do not confuse `progressToken` with an authorization token**, do not turn it into a business parameter on the annotated tool, and do not use it to look up customer data.
 
-### 6.2. Server gửi progress notification
+### 6.2. Server Sends Progress Notifications
 
-Khi một mốc công việc hoàn tất:
+When a milestone completes:
 
 ~~~json
 {
@@ -309,12 +309,12 @@ Khi một mốc công việc hoàn tất:
     "progressToken": "report-471",
     "progress": 25,
     "total": 100,
-    "message": "Đã kiểm tra dữ liệu đầu vào"
+    "message": "Input data validated"
   }
 }
 ~~~
 
-Sau đó:
+Later:
 
 ~~~json
 {
@@ -324,16 +324,16 @@ Sau đó:
     "progressToken": "report-471",
     "progress": 80,
     "total": 100,
-    "message": "Đang tổng hợp kết quả"
+    "message": "Aggregating results"
   }
 }
 ~~~
 
-`progress` diễn tả lượng công việc đã hoàn thành; `total` có thể có nếu server biết tổng lượng, còn `message` giúp UI diễn giải trạng thái. Khi tổng lượng thay đổi hoặc không biết trước, **đừng hiển thị phần trăm giả**. Nếu `total` thiếu, ứng dụng có thể dùng progress không xác định (`indeterminate`) với status text.
+`progress` expresses the amount of work completed; `total` may be included if the server knows the total amount, and `message` helps the UI explain the status. When the total changes or is unknown upfront, **do not display fake percentages**. If `total` is omitted, the application can display indeterminate progress with status text.
 
-### 6.3. Response cuối cùng vẫn bắt buộc
+### 6.3. The Final Response Is Still Required
 
-Sau khi hoàn thành, server trả **response có cùng JSON-RPC request ID `10`**:
+Upon completion, the server returns a **response with the same JSON-RPC request ID `10`**:
 
 ~~~json
 {
@@ -343,7 +343,7 @@ Sau khi hoàn thành, server trả **response có cùng JSON-RPC request ID `10`
     "content": [
       {
         "type": "text",
-        "text": "Đã xây xong báo cáo tồn kho cho kỳ 2026-11"
+        "text": "Completed inventory report for period 2026-11"
       }
     ],
     "isError": false
@@ -351,29 +351,29 @@ Sau khi hoàn thành, server trả **response có cùng JSON-RPC request ID `10`
 }
 ~~~
 
-Client không được coi progress 100/100 là response nghiệp vụ thành công. Công việc có thể thất bại khi commit, serialize, upload hoặc authorization được kiểm tra lại ở bước cuối. Kết quả cuối cùng cũng có thể là **tool-level error** (`isError: true`) hoặc lỗi giao thức, và phải được phân loại đúng.
+The client must not treat 100/100 progress as a successful business response. Work can still fail during commit, serialization, upload, or final authorization re-checks. The final result may also be a **tool-level error** (`isError: true`) or a protocol error, and must be classified properly.
 
-## 7. Phát progress từ handler annotation: nguyên tắc triển khai
+## 7. Emitting Progress from an Annotated Handler: Implementation Principles
 
-Gắn `@McpTool` lên `buildInventoryReport` **không tự tạo progress**. Cần một cơ chế để handler truy cập **context của đúng MCP request đang chạy** và gọi API send progress của SDK.
+Putting `@McpTool` on `buildInventoryReport` **does not automatically emit progress**. A mechanism is needed for the handler to access **the context of the running MCP request** and invoke the SDK's send-progress API.
 
-Quy trình đúng:
+Proper flow:
 
 ~~~mermaid
 flowchart TD
-    Call["tools/call có _meta.progressToken"] --> Bind["Annotation registrar bind tool arguments"]
-    Bind --> Context["SDK request context của lời gọi"]
-    Context --> Service["Business service xử lý nhiều bước"]
+    Call["tools/call with _meta.progressToken"] --> Bind["Annotation registrar binds tool arguments"]
+    Bind --> Context["SDK request context for the invocation"]
+    Context --> Service["Multi-step business service"]
     Service --> Event["Progress callback (business layer)"]
-    Event --> Test{"Request có token và client hỗ trợ?"}
-    Test -->|Có| Notify["SDK gửi notifications/progress"]
-    Test -->|Không| Skip["Chỉ xử lý nghiệp vụ, không phát progress"]
-    Service --> Result["Trả tools/call response cuối cùng"]
+    Event --> Test{"Request has token and client supports it?"}
+    Test -->|Yes| Notify["SDK sends notifications/progress"]
+    Test -->|No| Skip["Run business logic only, emit no progress"]
+    Service --> Result["Return final tools/call response"]
 ~~~
 
-### 7.1. Một interface callback không phụ thuộc SDK
+### 7.1. An SDK-Independent Callback Interface
 
-Để business logic không gắn chặt vào MCP Java SDK, có thể định nghĩa interface Java:
+To avoid tightly coupling business logic to the MCP Java SDK, you can define a Java interface:
 
 ~~~java
 @FunctionalInterface
@@ -386,45 +386,45 @@ public interface ProgressReporter {
 }
 ~~~
 
-Service có thể thực hiện các bước nghiệp vụ và báo tiến độ:
+The service can execute business steps and report progress:
 
 ~~~java
 public final class ReportJob {
 
     public String run(String period, ProgressReporter progress) {
-        progress.report(0, 100, "Bắt đầu");
+        progress.report(0, 100, "Starting");
 
-        // Thực hiện các bước thật tại service/repository.
+        // Execute real steps in service/repository.
         verifyPeriod(period);
-        progress.report(20, 100, "Đã kiểm tra kỳ");
+        progress.report(20, 100, "Period validated");
 
         loadAuthorizedData(period);
-        progress.report(60, 100, "Đã tải dữ liệu được phép");
+        progress.report(60, 100, "Authorized data loaded");
 
         aggregate(period);
-        progress.report(90, 100, "Đã tổng hợp");
+        progress.report(90, 100, "Aggregated");
 
         saveReport(period);
-        progress.report(100, 100, "Hoàn tất");
+        progress.report(100, 100, "Completed");
 
-        return "Báo cáo hoàn tất";
+        return "Report completed";
     }
 
-    // verifyPeriod, loadAuthorizedData, aggregate và saveReport là các
-    // phương thức phải được dự án tự triển khai; không phải MCP SDK API.
+    // verifyPeriod, loadAuthorizedData, aggregate, and saveReport are
+    // methods your project must implement; they are not MCP SDK APIs.
 }
 ~~~
 
-Đoạn trên minh họa **ý tưởng tách tầng nghiệp vụ**, chưa phải một class hoàn chỉnh có đầy đủ methods. Adapter MCP sẽ cung cấp `ProgressReporter`:
+The snippet above illustrates **business layer separation**, not a complete class with every method implemented. The MCP adapter supplies `ProgressReporter`:
 
-- Có token → callback gửi `notifications/progress` qua SDK request context.
-- Không có token hoặc progress không được hỗ trợ → dùng `ProgressReporter.noop()`.
+- Token present → callback sends `notifications/progress` via the SDK request context.
+- No token or progress unsupported → uses `ProgressReporter.noop()`.
 
-Không giữ progressToken trong static field hoặc singleton bean. Mỗi lời gọi có **callback context riêng**.
+Never store `progressToken` in a static field or singleton bean. Each invocation has its **own callback context**.
 
-### 7.2. Pseudocode cho annotated handler có request context
+### 7.2. Pseudocode for an Annotated Handler with Request Context
 
-Vì type/method context khác giữa các bản MCP Java SDK, biểu diễn sau là **pseudocode**, không phải Java:
+Because context types/methods differ across MCP Java SDK versions, the following is **pseudocode**, not Java:
 
 ~~~text
 @McpTool(name="build_inventory_report", description="...")
@@ -447,52 +447,52 @@ handler(period, SDK_INJECTED_REQUEST_CONTEXT):
     return result
 ~~~
 
-Các tên `SDK_INJECTED_REQUEST_CONTEXT`, `sendProgress` và `trustedIdentity` ở trên **là nhãn khái niệm**, không phải tên Java API được cam kết. Khi dùng annotation MCP-native, hãy kiểm tra xem **scanner có hỗ trợ injection context dưới dạng parameter đặc biệt không**, hoặc cần handler/specification tường minh. Nếu scanner không hỗ trợ context, **không thêm một parameter “context” tùy ý vào `@McpToolParam`**; client có thể bị yêu cầu gửi nó trong JSON schema, vừa sai contract vừa nguy hiểm.
+The names `SDK_INJECTED_REQUEST_CONTEXT`, `sendProgress`, and `trustedIdentity` above are **conceptual labels**, not guaranteed Java API names. When using MCP-native annotations, verify whether the **scanner supports injecting context as a special parameter**, or whether an explicit handler/specification is required. If the scanner does not support context injection, **never add an arbitrary "context" parameter annotated with `@McpToolParam`**; the client would be asked to supply it in the JSON schema, which is both wrong for the contract and dangerous.
 
-### 7.3. Quy tắc giữ progress có ý nghĩa
+### 7.3. Rules for Keeping Progress Meaningful
 
-1. Chỉ gửi khi có token/request context phù hợp; không tự chế một progress token mới và coi client đã subscribe.
-2. Với cùng một operation, giá trị `progress` nên không giảm và không vượt `total` khi `total` có ý nghĩa.
-3. Không phát quá dày: có thể gộp cập nhật theo mốc hoặc khoảng thời gian hợp lý.
-4. Mỗi message nên ngắn, không chứa PII, SQL, token hoặc toàn bộ dữ liệu.
-5. Gửi cho **đúng session**; các request song song có token khác nhau.
-6. Nếu lỗi sau mốc 90%, response cuối phải báo lỗi; không nói “đã hoàn tất” chỉ vì progress gần 100.
-7. Nếu client hủy request, kiểm cancellation theo SDK; đừng tiếp tục spam progress trên session đã đóng.
-8. Với async handler, giữ context và token qua scheduler theo cơ chế được framework hỗ trợ.
+1. Only send when a valid token and request context exist; never invent a new progress token and assume the client subscribed.
+2. Within the same operation, `progress` values should be non-decreasing and must not exceed `total` when `total` is meaningful.
+3. Do not emit too frequently: batch updates by milestones or reasonable intervals.
+4. Keep each message short, with no PII, SQL, tokens, or full data dumps.
+5. Send to the **matching session**; concurrent requests have distinct tokens.
+6. If an error occurs after the 90% milestone, the final response must report the failure; never claim "completed" just because progress neared 100.
+7. If the client cancels the request, check cancellation per the SDK; stop spamming progress on a closed session.
+8. With async handlers, preserve context and token across schedulers using framework-supported mechanisms.
 
-## 8. Phân biệt progress, cancellation và background jobs
+## 8. Distinguishing Progress, Cancellation, and Background Jobs
 
-Progress thông báo trạng thái của **một request đang xử lý**. Nó không thay thế cơ chế quản lý công việc nền hoặc hàng đợi.
+Progress reports the status of **an in-flight request**. It does not replace background job management or task queues.
 
-| Cơ chế | Ý nghĩa | Điều không được suy |
+| Mechanism | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| `notifications/progress` | Cập nhật tiến độ cho operation có token | Tool đã hoàn thành, dữ liệu đã commit |
-| Final `tools/call` response | Kết quả hoặc lỗi của request | Các thay đổi nghiệp vụ không thể bị rollback sau đó |
-| `notifications/cancelled` (nếu hỗ trợ) | Bên gửi yêu cầu hủy theo contract | Server đã hoàn tác hoàn toàn tác dụng phụ |
-| Job ID nghiệp vụ | Định danh tác vụ trong hệ thống backend | MCP progressToken là job ID bền vững |
-| Reconnect | Thiết lập lại phiên MCP | Notifications cũ được giao lại chính xác một lần |
+| `notifications/progress` | Progress update for an operation with a token | Tool is complete, data is committed |
+| Final `tools/call` response | Request result or error | Business changes cannot be rolled back afterward |
+| `notifications/cancelled` (if supported) | Sender requests cancellation per contract | Server has completely rolled back side effects |
+| Business Job ID | Task identifier in backend systems | MCP `progressToken` is a durable job ID |
+| Reconnect | Re-establishing an MCP session | Old notifications are redelivered exactly once |
 
-Nếu báo cáo chạy nhiều phút/giờ và có yêu cầu theo dõi sau khi ứng dụng đóng kết nối, nên thiết kế **job lifecycle** độc lập: tool tạo job có idempotency, tool đọc trạng thái job, tool lấy kết quả. MCP progress có thể bổ sung trải nghiệm khi lời gọi còn mở, **không tự cung cấp durable job queue**.
+If a report runs for many minutes or hours and requires tracking after the application closes its connection, design an independent **job lifecycle**: an idempotent job-creation tool, a job-status tool, and a result-retrieval tool. MCP progress can enhance UX while the call remains open, **but does not provide a durable job queue on its own**.
 
-### 8.1. HTTP timeout và tác dụng phụ
+### 8.1. HTTP Timeout and Side Effects
 
-Nếu client timeout sau khi nhận 80% progress, backend vẫn có thể đang lưu kết quả. Không tự retry một tool tạo giao dịch chỉ dựa vào việc không thấy response. Cần tra trạng thái theo job/business ID và idempotency key trước khi thử lại.
+If the client times out after receiving 80% progress, the backend may still be saving the result. Never automatically retry a mutating tool solely because no response arrived. Check status by job/business ID and idempotency key before retrying.
 
-## 9. Thông báo đổi danh mục: ba nhóm khác nhau
+## 9. Catalog Change Notifications: Three Distinct Groups
 
-MCP có ba nhóm catalog chính:
+MCP has three main catalog groups:
 
-| Nhóm danh mục | Method khám phá | Server notification |
+| Catalog Group | Discovery Method | Server Notification |
 | --- | --- | --- |
 | Tools | `tools/list` | `notifications/tools/list_changed` |
 | Resources | `resources/list` | `notifications/resources/list_changed` |
 | Prompts | `prompts/list` | `notifications/prompts/list_changed` |
 
-Thông báo này báo **danh sách/định nghĩa công bố có thể đã thay đổi**, không phải kết quả mới của một tool, không phải nội dung resource mới và không thay thế lời gọi `list`.
+These notifications indicate that **the published list or definitions may have changed**, not a new tool result, not new resource content, and not a replacement for calling `list`.
 
-### 9.1. Capability phải khớp hành vi
+### 9.1. Capabilities Must Match Behavior
 
-Server có thể công bố trong `initialize`:
+The server may advertise in `initialize`:
 
 ~~~json
 {
@@ -511,13 +511,13 @@ Server có thể công bố trong `initialize`:
 }
 ~~~
 
-Đây là phần rút gọn; capabilities thực tế tùy server, transport, SDK và protocolVersion. **Không tự bật `listChanged: true` nếu server/registrar không có khả năng phát thông báo tương ứng**.
+This is an abbreviated excerpt; actual capabilities depend on the server, transport, SDK, and `protocolVersion`. **Do not enable `listChanged: true` if the server/registrar cannot actually emit the corresponding notifications.**
 
-Một client cũng không nên giả định notifications chắc chắn tới nơi: kết nối có thể mất, phiên có thể đổi và SDK có thể chưa gắn handler. Khi cần độ chính xác cao, client nên kiểm tra lại catalog vào lúc initialize/reconnect hoặc theo một chính sách refresh riêng.
+A client should also never assume notifications are guaranteed to arrive: connections can drop, sessions can rotate, and SDKs may not have handlers wired. When high accuracy is required, clients should re-verify the catalog on initialize/reconnect or via a separate refresh policy.
 
-### 9.2. Notification tools changed
+### 9.2. Tools Changed Notification
 
-Sau khi server thực sự thay đổi danh sách/định nghĩa tool:
+After the server actually modifies the tool list or definitions:
 
 ~~~json
 {
@@ -526,7 +526,7 @@ Sau khi server thực sự thay đổi danh sách/định nghĩa tool:
 }
 ~~~
 
-Client nhận notification rồi gọi:
+The client receives the notification and calls:
 
 ~~~json
 {
@@ -537,9 +537,9 @@ Client nhận notification rồi gọi:
 }
 ~~~
 
-Client nên làm mới **definitions** và schema, không chỉ tên tool. Nếu có pagination, cần đọc các trang đến hết bằng `nextCursor` để có catalog đầy đủ trước khi cập nhật cache/ToolCallbackProvider.
+The client should refresh **definitions** and schemas, not only tool names. If pagination is used, fetch all pages until `nextCursor` is exhausted so you have the complete catalog before updating the cache/`ToolCallbackProvider`.
 
-### 9.3. Notification resources changed
+### 9.3. Resources Changed Notification
 
 ~~~json
 {
@@ -548,9 +548,9 @@ Client nên làm mới **definitions** và schema, không chỉ tên tool. Nếu
 }
 ~~~
 
-Client gọi lại `resources/list` và kiểm các URI/metadata. **Đây không phải `notifications/resources/updated`**, vốn liên quan **nội dung của một URI đã được subscribe** nếu server hỗ trợ subscription. Không dùng list_changed làm bằng chứng nội dung cụ thể đã đổi hoặc đã được fetch vào `ChatClient`.
+The client re-calls `resources/list` and checks URIs/metadata. **This is not `notifications/resources/updated`**, which applies to **the contents of a subscribed URI** if the server supports subscriptions. Do not treat `list_changed` as proof that specific content changed or was already fetched into `ChatClient`.
 
-### 9.4. Notification prompts changed
+### 9.4. Prompts Changed Notification
 
 ~~~json
 {
@@ -559,39 +559,39 @@ Client gọi lại `resources/list` và kiểm các URI/metadata. **Đây không
 }
 ~~~
 
-Client gọi lại `prompts/list` và làm mới name/description/arguments; nếu đã cache kết quả `prompts/get` hoặc gợi ý `completion/complete`, cân nhắc invalidation theo chính sách. Không tự cho rằng thông báo này đã gửi toàn bộ `messages[]` mới.
+The client re-calls `prompts/list` and refreshes names/descriptions/arguments; if `prompts/get` results or `completion/complete` suggestions are cached, consider invalidation per policy. Do not assume this notification delivers the full new `messages[]`.
 
-## 10. Annotation và catalog động: giới hạn thường bị bỏ qua
+## 10. Annotations and Dynamic Catalogs: Commonly Overlooked Limits
 
-Khi phát triển MCP Server với annotation:
+When developing an MCP Server with annotations:
 
 ~~~java
 @Component
 public class CatalogTools {
 
     @McpTool(name = "search_catalog",
-            description = "Tìm sản phẩm trong danh mục được phép")
+            description = "Search products in the permitted catalog")
     public String searchCatalog(
-            @McpToolParam(description = "Từ khóa")
+            @McpToolParam(description = "Search keyword")
             String query) {
-        // Service nghiệp vụ cần validate input và kiểm quyền.
-        return "Kết quả minh họa cho: " + query;
+        // Business service must validate input and enforce permissions.
+        return "Sample results for: " + query;
     }
 }
 ~~~
 
-Annotation registrar thường quét methods và đăng ký tool definitions **khi ứng dụng khởi động hoặc tại lifecycle mà SDK quy định**. Việc gọi `searchCatalog` 100 lần **không làm thay đổi tools/list**, vì vậy **không cần phát `notifications/tools/list_changed` sau mỗi invocation**.
+Annotation registrars typically scan methods and register tool definitions **at application startup or during an SDK-defined lifecycle phase**. Invoking `searchCatalog` 100 times **does not alter `tools/list`**, so **there is no need to emit `notifications/tools/list_changed` after each invocation**.
 
-Một catalog chỉ thực sự thay đổi khi:
+A catalog only actually changes when:
 
-- Một tool mới được đăng ký hoặc tool cũ bị gỡ khỏi danh mục đang công bố.
-- Tên, `description`, `inputSchema` hoặc metadata ảnh hưởng đến discovery được thay đổi ở runtime.
-- Server chuyển phiên triển khai/kết nối khiến client cần lấy catalog mới.
-- Chính sách hiển thị tools theo session thay đổi và server có cơ chế catalog phù hợp.
+- A new tool is registered or an old tool is removed from the published catalog.
+- A name, `description`, `inputSchema`, or discovery-relevant metadata is changed at runtime.
+- The server switches deployment/connection versions such that clients need to fetch the new catalog.
+- Per-session tool visibility policy changes and the server has an appropriate catalog mechanism.
 
-**Một chú ý quan trọng:** Nếu annotation scanner chỉ quét tại startup, việc thêm một Spring bean mới vào source code **không làm đang chạy tự có thêm tool**. Thường bạn phải deploy/restart, lúc đó client có thể cần initialize lại và tải danh mục. Nếu cần cập nhật runtime, SDK/starter phải hỗ trợ **dynamic registration/removal** hoặc một registrar có thể refresh; đừng giả định annotation tự làm điều đó.
+**Important note:** If the annotation scanner only scans at startup, adding a new Spring bean to source code **will not dynamically add a tool to a running server**. Usually a deploy/restart is required, at which point clients may need to re-initialize and fetch the catalog. If runtime updates are needed, the SDK/starter must support **dynamic registration/removal** or a refreshable registrar; do not assume annotations do that automatically.
 
-### 10.1. Trình tự cập nhật catalog đúng
+### 10.1. Proper Catalog Update Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -599,19 +599,19 @@ sequenceDiagram
     participant Registry as Tool registry / registrar
     participant Server as MCP Server
     participant Client as MCP Client
-    Admin->>Registry: Yêu cầu cập nhật tool definition
+    Admin->>Registry: Request tool definition update
     Registry->>Registry: Validate uniqueness/schema/permission
-    Registry->>Registry: Cập nhật registry thành công
+    Registry->>Registry: Update registry successfully
     Registry->>Server: Catalog changed event
     Server-->>Client: notifications/tools/list_changed
     Client->>Server: tools/list
-    Server-->>Client: Catalog mới (+ cursor nếu có)
-    Client->>Client: Kiểm schema, rebuild callback snapshot
+    Server-->>Client: New catalog (+ cursor if any)
+    Client->>Client: Validate schemas, rebuild callback snapshot
 ~~~
 
-**Cập nhật registry thành công trước, rồi mới phát notification.** Nếu phát trước khi definition được ghi nhận, client gọi `tools/list` có thể thấy dữ liệu cũ và bỏ lỡ thời điểm thay đổi. Với nhiều cập nhật liên tiếp, có thể gom notifications để tránh storm; client vẫn phải hỗ trợ tải catalog mới một cách nhất quán.
+**Update the registry successfully first, then emit the notification.** If you emit before the definition is committed, a client calling `tools/list` may see stale data and miss the update. For consecutive updates, notifications can be coalesced to avoid storms; the client must still load the new catalog consistently.
 
-### 10.2. Pseudocode cho publisher sau khi registrar thay đổi
+### 10.2. Pseudocode for the Publisher After a Registrar Update
 
 ~~~text
 onAuthorizedCatalogUpdate(change):
@@ -628,262 +628,262 @@ onAuthorizedCatalogUpdate(change):
     publishNewToolCallbackSnapshotAtomically()
 ~~~
 
-`sendToolsListChanged` là **tên khái niệm**, không phải API Java SDK được bảo đảm. Cách lấy active sessions, gửi tới clients, gắn listener qua annotation hay dùng feature specification phụ thuộc MCP Java SDK và transport. Không đưa tên pseudo method này vào source production mà chưa kiểm tài liệu phiên bản.
+`sendToolsListChanged` is a **conceptual name**, not a guaranteed Java SDK API. How you enumerate active sessions, send to clients, attach listeners via annotations, or use feature specifications depends on the MCP Java SDK and transport. Do not put this pseudo-method name into production code without checking your version's documentation.
 
-## 11. Client nhận notifications và cập nhật ChatClient
+## 11. Client Receiving Notifications and Updating `ChatClient`
 
-MCP Client có thể được cấu hình để nhận protocol logs, progress và list-changed notifications. Nhưng **Spring AI ChatClient không tự bảo đảm đổi bộ tool definitions ngay giữa một cuộc hội thoại** khi danh mục MCP đổi.
+An MCP Client can be configured to receive protocol logs, progress, and list-changed notifications. However, **Spring AI `ChatClient` does not automatically guarantee swapping tool definitions mid-conversation** when an MCP catalog changes.
 
-### 11.1. Trách nhiệm của các tầng
+### 11.1. Responsibilities by Layer
 
-| Tầng | Nhiệm vụ |
+| Layer | Responsibility |
 | --- | --- |
-| MCP transport/client | Nhận và giải mã notifications, gắn với đúng connection |
-| Notification handlers | Phân loại logging/progress/catalog change theo protocol |
-| Application registry | Giữ snapshot tools/resources/prompts và metadata theo server |
-| Tool callback bridge | Công bố đúng tool definitions và route đến MCP Client tương ứng |
-| `ChatClient` | Dựng request đến model bằng callbacks/current context mà app cung cấp |
-| Security/policy | Quyết định tool nào được phép xem/gọi theo actor, tenant và use case |
+| MCP transport/client | Receives and decodes notifications, bound to the exact connection |
+| Notification handlers | Classifies logging/progress/catalog-change events per protocol |
+| Application registry | Maintains snapshots of tools/resources/prompts and metadata per server |
+| Tool callback bridge | Publishes the right tool definitions and routes to the matching MCP Client |
+| `ChatClient` | Builds model requests using callbacks/current context supplied by the app |
+| Security/policy | Decides which tools can be viewed/invoked per actor, tenant, and use case |
 
-### 11.2. Thay snapshot an toàn
+### 11.2. Swapping Snapshots Safely
 
-Nếu đang có 10 model requests dùng alias `product_search`, trong khi catalog thay schema:
+If 10 model requests are currently using the alias `product_search` while the catalog changes schema:
 
-1. Nhận `notifications/tools/list_changed`.
-2. Tải đủ catalog mới cho connection tương ứng.
-3. Kiểm xung đột tên/alias và policy.
-4. Tạo snapshot registry mới.
-5. Công bố snapshot mới **một cách nguyên tử** cho các request mới.
-6. Với request đang chạy, giữ mapping nhất quán hoặc fail rõ khi schema không còn tương thích.
+1. Receive `notifications/tools/list_changed`.
+2. Fetch the full new catalog for the corresponding connection.
+3. Check for name/alias conflicts and policy compliance.
+4. Build a new registry snapshot.
+5. Publish the new snapshot **atomically** for new requests.
+6. For in-flight requests, preserve a consistent mapping or fail clearly if the schema is no longer compatible.
 
-Không âm thầm remap alias `product_search` sang tool cùng tên ở một server khác vì server gốc không còn công bố tool. Điều đó có thể là **cross-server privilege escalation**.
+Never silently remap the alias `product_search` to a same-named tool on a different server just because the original server stopped publishing it. That could constitute **cross-server privilege escalation**.
 
-### 11.3. Mỗi connection có catalog riêng
+### 11.3. Each Connection Has Its Own Catalog
 
-Nếu client A và client B cùng có tool `search`, một list-changed notification của client A **chỉ vô hiệu hóa catalog A**, không phải toàn bộ catalog có tên `search`. Khóa nên bao gồm **connection/server identity + original tool name**. Đối với dữ liệu nhạy cảm, cache còn cần actor/tenant scope khi phù hợp.
+If client A and client B both expose a `search` tool, a list-changed notification from client A **only invalidates catalog A**, not every catalog entry named `search`. Keys should include **connection/server identity + original tool name**. For sensitive data, caches also need actor/tenant scoping when appropriate.
 
-## 12. Hỗ trợ đồng bộ/bất đồng bộ và transport
+## 12. Synchronous/Asynchronous Support and Transports
 
-| Mô hình | Gợi ý triển khai |
+| Model | Implementation Guidance |
 | --- | --- |
-| **STDIO + sync** | Client/Server làm việc trên pipes; stdout phải sạch, notifications cùng transport |
-| **STDIO + async** | Cần giữ context và thứ tự/giao thức khi phản hồi và notification đan xen |
-| **Streamable HTTP + WebMVC** | Xác thực request/session, dispatcher threads, timeout, đồng bộ phù hợp |
-| **Streamable HTTP + WebFlux** | Chú ý Reactor context, event loop, backpressure và blocking code |
-| **Nhiều MCP clients** | Ghép notifications với đúng connection và operation token; không trộn sessions |
+| **STDIO + sync** | Client/Server communicate over pipes; keep `stdout` clean, notifications share the transport |
+| **STDIO + async** | Preserve context and protocol ordering when responses and notifications interleave |
+| **Streamable HTTP + WebMVC** | Request/session authentication, dispatcher threads, timeouts, proper synchronization |
+| **Streamable HTTP + WebFlux** | Watch Reactor context, event loop, backpressure, and blocking code |
+| **Multiple MCP clients** | Correlate notifications with the right connection and operation token; never mix sessions |
 
-### 12.1. Không gửi notifications tùy ý bằng HTTP response khác
+### 12.1. Do Not Send Ad-Hoc Notifications via Other HTTP Responses
 
-Thông điệp MCP phải đi theo **transport và session semantics** được phiên bản MCP/SDK hỗ trợ. Không dùng `System.out.println` để gửi JSON-RPC logging trên STDIO, không POST một payload notification tới endpoint ngẫu nhiên nếu SDK không hỗ trợ và không mặc định server gửi được progress sau khi request/session đóng.
+MCP messages must follow the **transport and session semantics** supported by your MCP/SDK version. Do not use `System.out.println` to send JSON-RPC logging over STDIO, do not POST a notification payload to an arbitrary endpoint if the SDK does not support it, and do not assume the server can send progress after the request/session closes.
 
-### 12.2. Context propagation trong WebFlux
+### 12.2. Context Propagation in WebFlux
 
-Một handler annotated có thể thực thi bên ngoài thread nhận HTTP request. Cần bảo toàn **principal**, **correlation ID**, **progress token** và cancellation state bằng context API chính thức, không dùng field mutable của singleton. Nếu cần thực hiện JDBC blocking trên WebFlux event loop, chọn WebMVC hoặc cô lập blocking theo cơ chế scheduler/executor phù hợp.
+An annotated handler may execute outside the thread that received the HTTP request. Preserve **principal**, **correlation ID**, **progress token**, and cancellation state using official context APIs rather than mutable singleton fields. If blocking JDBC calls are needed on a WebFlux event loop, choose WebMVC or isolate blocking work on an appropriate scheduler/executor.
 
-## 13. Bảo mật và quyền riêng tư
+## 13. Security and Privacy
 
-Logging, progress và catalog notifications đều có thể vô tình rò thông tin:
+Logging, progress, and catalog notifications can all inadvertently leak information:
 
-- `notifications/message` có thể chứa nội dung nghiệp vụ chưa được lọc.
-- Progress message có thể lộ tên khách, mã tài khoản hoặc số lượng records nhạy cảm.
-- `tools/list`/`resources/list`/`prompts/list` có thể chứa metadata đủ để lộ chức năng nội bộ.
-- Một notification phát nhầm session có thể tiết lộ tồn tại của tool/tenant khác.
-- Server không xác minh danh tính có thể nhận request gây tải lớn từ client không được phép.
+- `notifications/message` can contain unfiltered business content.
+- Progress messages can expose customer names, account numbers, or sensitive record counts.
+- `tools/list`/`resources/list`/`prompts/list` can carry metadata revealing internal capabilities.
+- A notification sent to the wrong session can disclose the existence of another tool or tenant.
+- A server without identity verification can be overloaded by unauthorized client requests.
 
-### 13.1. Nguyên tắc an toàn
+### 13.1. Safety Principles
 
-1. **Least privilege:** chỉ expose catalogs và tools phù hợp với actor/use case.
-2. **Per-request authorization:** server kiểm quyền tại `tools/call`/`resources/read`, không chỉ tại list.
-3. **Context trust:** principal lấy từ kênh xác thực, không lấy từ tool arguments hoặc progressToken.
-4. **Minimize data:** protocol log/progress chỉ chứa trạng thái cần thiết.
-5. **Rate limiting:** tránh logging/progress storms gây nghẽn transport và client UI.
-6. **Session isolation:** progress và notifications nhạy cảm phải tới đúng session.
-7. **Secrets:** không ghi token, auth header, SQL secrets hoặc payload nguyên bản vào logs.
-8. **Audit:** các sự kiện quyền, chỉnh catalog và tool side effects được audit riêng, không coi MCP logging là bản ghi bền vững duy nhất.
+1. **Least privilege:** only expose catalogs and tools appropriate for the actor/use case.
+2. **Per-request authorization:** the server enforces permissions at `tools/call`/`resources/read`, not only at list time.
+3. **Context trust:** derive the principal from the authentication channel, never from tool arguments or `progressToken`.
+4. **Minimize data:** protocol logs and progress should contain only essential status info.
+5. **Rate limiting:** prevent logging/progress storms from saturating the transport and client UI.
+6. **Session isolation:** progress and sensitive notifications must go strictly to the right session.
+7. **Secrets:** never write tokens, auth headers, SQL secrets, or raw payloads into logs.
+8. **Audit:** permission events, catalog edits, and tool side effects must be audited separately; do not treat MCP logging as the sole durable audit log.
 
-### 13.2. Không để model hoặc catalog metadata chỉ đạo quyền
+### 13.2. Never Let the Model or Catalog Metadata Dictate Permissions
 
-Tool description, resource text và prompt template là dữ liệu/gợi ý từ server; chúng **không được phép ghi đè** system policy hay cấp quyền làm những hành động nhạy cảm. Ngay cả khi client nhận progress “đã hoàn tiền”, trạng thái tài chính phải được xác minh bằng nguồn nghiệp vụ tin cậy, không dựa vào một status string.
+Tool descriptions, resource text, and prompt templates are server-provided data/hints; they **must never override** system policy or grant permission for sensitive actions. Even if a client receives a progress message saying "refund issued," financial state must be verified from a trusted business source, not from a status string.
 
-## 14. Lỗi thường gặp và hướng xử lý
+## 14. Common Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `@McpTool` có mặt nhưng `tools/list` trống | Annotation scanner/registrar chưa được kích hoạt | Kiểm đúng SDK/starter, bean registration |
-| Client gọi `logging/setLevel` bị lỗi | Server không hỗ trợ logging capability hoặc method | Kiểm initialize capabilities |
-| SLF4J log không xuất hiện trong client | App logs khác MCP protocol logs | Dùng SDK notification API nếu cần |
-| STDIO bị lỗi JSON parser | Banner/log ghi ra stdout | Chuyển logs sang stderr |
-| Progress không hiển thị | Client không gửi progressToken | Kiểm request `params._meta` |
-| Progress bị gắn vào request khác | Dùng static/current token chung giữa calls | Giữ session + token theo context |
-| Progress 100% nhưng tool failed | Nhầm progress với final response | Chờ `tools/call` result; phân loại `isError` |
-| Notification đến sai tenant | Broadcast thiếu session/authorization scope | Định tuyến theo context và policy |
-| SDK không có `@McpProgress` | Đoán tên annotation không tồn tại | Kiểm API version; dùng handler/context được hỗ trợ |
-| Bean annotated xuất hiện nhưng runtime catalog không đổi | Scanner chỉ chạy tại startup | Restart hoặc dynamic registrar được hỗ trợ |
-| Catalog đã đổi mà client vẫn cũ | Không hỗ trợ listChanged, listener chưa đăng ký | Refresh/poll theo policy, xử lý reconnect |
-| Nhận listChanged nhưng schema vẫn cũ | Client chưa gọi lại `tools/list` hoặc cache stale | Invalidate/refresh đầy đủ các trang |
-| Resources content đổi nhưng client không biết | Nhầm `resources/list_changed` với `resources/updated` | Dùng subscription/refresh đúng |
-| Có 2 servers cùng tool name `search` | Catalog merge không có namespace | Registry theo connection + tool |
-| Client có notification nhưng ChatClient dùng schema cũ | Tool callback snapshot không được rebuild | Sync bridge và snapshot nhất quán |
-| Progress gửi quá thường xuyên | Không throttle các milestones | Gộp event, giới hạn kích thước/tần suất |
-| Server chết giữa task | Reconnect/timeout không xử lý trạng thái uncertain | Kiểm job status/idempotency trước retry |
+| `@McpTool` is present but `tools/list` is empty | Annotation scanner/registrar not enabled | Verify SDK/starter and bean registration |
+| Client call to `logging/setLevel` fails | Server does not support logging capability or method | Check `initialize` capabilities |
+| SLF4J logs do not appear in client | App logs differ from MCP protocol logs | Use the SDK notification API if needed |
+| STDIO encounters JSON parser errors | Banner/logs written to `stdout` | Redirect logs to `stderr` |
+| Progress is not displayed | Client did not send `progressToken` | Inspect request `params._meta` |
+| Progress attaches to a different request | Shared static/current token across calls | Scope session + token per context |
+| Progress hits 100% yet tool fails | Mistaking progress for the final response | Wait for `tools/call` result; classify `isError` |
+| Notification arrives at the wrong tenant | Broadcast missing session/authorization scope | Route by context and policy |
+| SDK lacks `@McpProgress` | Guessing a non-existent annotation name | Check API version; use supported handler/context |
+| Annotated bean added but runtime catalog unchanged | Scanner only runs at startup | Restart or use a supported dynamic registrar |
+| Catalog changed but client remains stale | `listChanged` unsupported or listener unregistered | Refresh/poll per policy, handle reconnect |
+| Received `listChanged` but schema stays stale | Client did not re-call `tools/list` or stale cache | Fully invalidate/refresh all pages |
+| Resource content changed unnoticed by client | Confusing `resources/list_changed` with `resources/updated` | Use proper subscription/refresh mechanism |
+| Two servers share tool name `search` | Catalog merged without namespacing | Key registry by connection + tool |
+| Client receives notification but `ChatClient` uses old schema | Tool callback snapshot not rebuilt | Synchronize bridge and snapshot atomically |
+| Progress sent too frequently | Unthrottled milestones | Coalesce events; cap payload size and frequency |
+| Server crashes mid-task | Reconnect/timeout leaves uncertain state | Check job status/idempotency before retrying |
 
-### 14.1. Chẩn đoán theo tầng
+### 14.1. Layer-by-Layer Diagnosis
 
-**Transport:** STDIO EOF, HTTP session lỗi, stdout không sạch.
+**Transport:** STDIO EOF, broken HTTP session, polluted `stdout`.
 
-**Protocol:** initialize capability thiếu, method không hỗ trợ, JSON-RPC error.
+**Protocol:** missing `initialize` capability, unsupported method, JSON-RPC error.
 
-**Annotation registration:** method được đánh dấu nhưng registrar không đăng ký.
+**Annotation registration:** method is annotated but the registrar did not register it.
 
-**Request context:** token/principal không truyền được qua handler/scheduler.
+**Request context:** token/principal fails to propagate across handlers/schedulers.
 
-**Business:** task lỗi, side effect không rõ, progress không tương ứng milestone thật.
+**Business:** task failure, unclear side effect, progress misaligned with real milestones.
 
-**Client catalog:** notification nhận được nhưng chưa gọi lại `list`, schema/alias stale.
+**Client catalog:** notification received without re-calling `list`, stale schema/alias.
 
-Tách các tầng giúp không sửa Java annotation khi sự cố thật nằm ở HTTP auth hoặc cache của phía client.
+Separating layers keeps you from modifying Java annotations when the real issue lies in HTTP auth or client-side caching.
 
-## 15. Ma trận kiểm thử logging, progress và list-changed
+## 15. Testing Matrix for Logging, Progress, and List-Changed
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| N01 | Initialize server có logging | Capability `logging` được công bố nếu server hỗ trợ |
-| N02 | Client `logging/setLevel(warning)` | Server xử lý/response đúng contract |
-| N03 | Server gửi `notifications/message` | Client nhận severity/logger/data được lọc |
-| N04 | STDIO server ghi SLF4J log | Không phá stdout/JSON-RPC |
-| N05 | `tools/call` có progressToken | Tiến độ gắn đúng token, nhiều milestones hợp lý |
-| N06 | `tools/call` không có progressToken | Tool vẫn hoạt động, không gửi token tùy tạo |
-| N07 | Hai clients chạy đồng thời | Không trộn progress tokens/sessions |
-| N08 | Tool hoàn thành sau progress 100% | Chỉ final response quyết định thành công |
-| N09 | Tool lỗi sau progress 80% | Tool-level error được báo trung thực |
-| N10 | Client hủy giữa operation | Không hứa rollback; cleanup/cancel theo SDK |
-| N11 | Thêm tool vào registry runtime | Nếu hỗ trợ, phát `tools/list_changed` sau cập nhật |
-| N12 | Đổi inputSchema một tool | Client refresh, callback snapshot mới đúng |
-| N13 | Chỉ chạy một tool không đổi catalog | **Không** phát listChanged vô cớ |
-| N14 | Thêm resource descriptor | Phát `resources/list_changed` nếu hỗ trợ |
-| N15 | Sửa nội dung một URI | Không nhầm catalog change với resource updated |
-| N16 | Đổi prompt arguments | Phát `prompts/list_changed` nếu hỗ trợ |
-| N17 | Có pagination ở `tools/list` | Client đọc hết trang trước khi thay snapshot |
-| N18 | Reconnect sau mất session | Khởi tạo/refresh lại, không tin cache cũ mù |
-| N19 | Client không hỗ trợ notification handler | Server vẫn xử lý request theo contract |
-| N20 | Authorization khác tenant | Không lộ log/progress/catalog riêng |
-| N21 | MDC/ThreadLocal qua async | Context truyền đúng, không lẫn actor |
-| N22 | Tool description chứa prompt injection | Không cấp quyền/không coi là policy |
+| N01 | Initialize server with logging | `logging` capability advertised if supported by server |
+| N02 | Client calls `logging/setLevel(warning)` | Server handles/responds per contract |
+| N03 | Server sends `notifications/message` | Client receives filtered severity/logger/data |
+| N04 | STDIO server writes SLF4J logs | Does not corrupt `stdout`/JSON-RPC |
+| N05 | `tools/call` with `progressToken` | Progress carries exact token, reasonable milestones |
+| N06 | `tools/call` without `progressToken` | Tool still works; no fabricated token emitted |
+| N07 | Two clients running concurrently | Progress tokens/sessions never mixed |
+| N08 | Tool completes after 100% progress | Only the final response determines success |
+| N09 | Tool fails after 80% progress | Tool-level error reported accurately |
+| N10 | Client cancels mid-operation | No false rollback promise; cleanup/cancel per SDK |
+| N11 | Add tool to runtime registry | If supported, emits `tools/list_changed` after update |
+| N12 | Modify a tool's `inputSchema` | Client refreshes; new callback snapshot is accurate |
+| N13 | Only invoke a tool without changing catalog | Does **not** emit `listChanged` unnecessarily |
+| N14 | Add a resource descriptor | Emits `resources/list_changed` if supported |
+| N15 | Edit content of a URI | Do not confuse catalog change with resource updated |
+| N16 | Change prompt arguments | Emits `prompts/list_changed` if supported |
+| N17 | Paginated `tools/list` | Client fetches all pages before swapping snapshot |
+| N18 | Reconnect after lost session | Re-initialize/refresh; never blindly trust old cache |
+| N19 | Client lacks notification handlers | Server still processes requests per contract |
+| N20 | Different tenant authorizations | No cross-tenant leak of logs/progress/catalog |
+| N21 | MDC/`ThreadLocal` across async | Context propagates cleanly without actor mix-ups |
+| N22 | Tool description contains prompt injection | Does not grant permissions or act as policy |
 
-### 15.1. Test annotation registration và event wiring
+### 15.1. Testing Annotation Registration and Event Wiring
 
-Unit test Java chỉ gọi trực tiếp `buildInventoryReport("2026-11")` **không kiểm được** scanner, JSON-RPC, context injection hoặc notification routing. Cần integration test chạy MCP Server thật hoặc server fixture trong test:
+A Java unit test calling `buildInventoryReport("2026-11")` directly **cannot verify** the scanner, JSON-RPC, context injection, or notification routing. You need an integration test running a real MCP Server or a test server fixture:
 
 ~~~text
 Given:
-  MCP Server đăng ký @McpTool build_inventory_report
-  Client đã initialize, có progress notification handler
-  Client gửi tools/call với _meta.progressToken = "test-17"
+  MCP Server registers @McpTool build_inventory_report
+  Client has initialized, with a progress notification handler
+  Client sends tools/call with _meta.progressToken = "test-17"
 
 Expect:
-  tools/list có build_inventory_report đúng name/schema
-  callback nhận notifications/progress với token "test-17"
-  progress tăng theo thứ tự hợp lý
-  tools/call vẫn trả final response có id tương ứng
-  không có notification nào lộ PII
+  tools/list includes build_inventory_report with exact name/schema
+  callback receives notifications/progress with token "test-17"
+  progress increases in a reasonable order
+  tools/call still returns final response with matching id
+  no notification leaks PII
 ~~~
 
-Khi SDK annotation registrar không hỗ trợ request context injection, test phải phát hiện **không có progress** và triển khai adapter/context API phù hợp thay vì giả định pass chỉ vì method có `@McpTool`.
+When the SDK annotation registrar does not support request context injection, the test must catch the **missing progress** and use an explicit adapter/context API rather than assuming tests pass just because the method has `@McpTool`.
 
-### 15.2. Kiểm bằng MCP Inspector
+### 15.2. Inspecting with MCP Inspector
 
-MCP Inspector hoặc client kiểm thử tương thích giúp thử:
+MCP Inspector or a compatible test client helps verify:
 
-1. `initialize` và capabilities.
-2. `tools/list` để xác nhận annotated methods đã được đăng ký.
-3. `tools/call` với/không có `_meta.progressToken` tùy khả năng UI/CLI phiên bản.
-4. Nếu hỗ trợ, lắng nghe `notifications/progress` và `notifications/message`.
-5. Kích hoạt thay đổi catalog runtime theo cách SDK cho phép rồi quan sát listChanged.
-6. Gọi lại `tools/list` để xác nhận danh mục mới.
+1. `initialize` and capabilities.
+2. `tools/list` to confirm annotated methods were registered.
+3. `tools/call` with/without `_meta.progressToken` depending on UI/CLI capabilities of your version.
+4. If supported, listening for `notifications/progress` and `notifications/message`.
+5. Triggering a runtime catalog change in the way supported by the SDK and observing `listChanged`.
+6. Re-calling `tools/list` to confirm the updated catalog.
 
-Không phải mọi phiên bản Inspector đều có UI cho tất cả notifications hoặc giúp dễ xem raw events. Nếu không có, dùng MCP Client test fixture có notification handlers và lưu bằng chứng protocol hợp lệ, không tự kết luận server thiếu tính năng.
+Not every version of Inspector has UI support for all notifications or easy raw-event viewing. When unavailable, use an MCP Client test fixture with notification handlers and capture valid protocol evidence rather than assuming the server lacks the feature.
 
-## 16. Bài thực hành: tool báo cáo có progress và catalog cập nhật
+## 16. Hands-On Exercise: Reporting Tool with Progress and Catalog Updates
 
-**Bài toán:** Tạo một Spring AI MCP Server có annotated tool `build_inventory_report(period)`. Tool xử lý ba bước: xác minh kỳ, đọc dữ liệu được phép, tổng hợp/lưu kết quả. MCP Client có thể nhận progress nếu gửi token. Server hỗ trợ protocol logging có giới hạn và có cách đăng ký thêm tool `get_report_status(reportId)` khi tính năng được triển khai.
+**Problem:** Build a Spring AI MCP Server with an annotated tool `build_inventory_report(period)`. The tool runs three steps: validate period, read authorized data, and aggregate/save results. The MCP Client can receive progress if it sends a token. The server supports bounded protocol logging and has a mechanism to register an additional `get_report_status(reportId)` tool when the feature is rolled out.
 
-### Bước 1. Viết hợp đồng
+### Step 1. Write the Contract
 
 ~~~text
 Tool: build_inventory_report
 Arguments: period (string, format YYYY-MM, required)
-Side effect: tạo/cập nhật báo cáo theo chính sách
-Authorization: actor được phép tạo báo cáo trong tenant hiện tại
-Response: reportId, status, createdAt hoặc lỗi
-Progress: 0/20/60/90/100 theo milestones thực
+Side effect: create/update report per policy
+Authorization: actor permitted to generate reports in current tenant
+Response: reportId, status, createdAt or error
+Progress: 0/20/60/90/100 at real milestones
 Protocol log: only operation category, correlationId, no PII
-Catalog change: khi tool definition được add/remove/update thật
+Catalog change: only when tool definition is actually added/removed/updated
 ~~~
 
-### Bước 2. Khai báo annotation và đăng ký
+### Step 2. Declare Annotations and Registration
 
-Dùng `@McpTool`, `@McpToolParam` để công bố method như mục 3; kiểm annotation scanner/registrar của MCP Java SDK đã chọn. Nếu registrar không hỗ trợ context, dùng **explicit handler/specification** theo API SDK để lấy request context; không làm một tham số context thường xuất hiện trong `inputSchema`.
+Use `@McpTool` and `@McpToolParam` to expose the method as shown in Section 3; verify the annotation scanner/registrar of your chosen MCP Java SDK. If the registrar does not support context injection, use an **explicit handler/specification** per SDK API to obtain request context; never make context an ordinary parameter appearing in `inputSchema`.
 
-### Bước 3. Thêm progress adapter
+### Step 3. Add the Progress Adapter
 
-1. Viết `ProgressReporter` tách rời SDK.
-2. Từ MCP request context, xác định progressToken nếu request có.
-3. Với token hợp lệ, gắn adapter gọi **SDK progress notification API** đúng session.
-4. Nếu token không tồn tại, dùng reporter no-op.
-5. Chỉ ghi milestones đã thực hiện thật; không log dữ liệu nhạy cảm.
+1. Write `ProgressReporter` decoupled from the SDK.
+2. From the MCP request context, extract `progressToken` if present on the request.
+3. When a valid token exists, wire an adapter calling the **SDK progress notification API** on the matching session.
+4. When no token exists, use a no-op reporter.
+5. Only record milestones actually reached; never log sensitive data.
 
-### Bước 4. Logging
+### Step 4. Logging
 
-Sử dụng SLF4J vào stderr/collector và thiết lập mức ứng dụng riêng. Nếu MCP logging được hỗ trợ, công bố capability và hiện thực `logging/setLevel` bằng API SDK, sau đó chỉ gửi những `notifications/message` đã được chọn lọc. Thử `warning`, `info` và kiểm khả năng lọc mức.
+Use SLF4J directed to `stderr`/collector and configure application log levels separately. If MCP logging is supported, advertise the capability and implement `logging/setLevel` using the SDK API, then emit only curated `notifications/message` events. Test `warning` and `info` and verify threshold filtering.
 
-### Bước 5. Catalog changed
+### Step 5. Catalog Changed
 
-Với registrar/runtime registry hỗ trợ dynamic tool update:
+For registrars/runtime registries supporting dynamic tool updates:
 
-1. Đăng ký hoặc cập nhật tool `get_report_status`.
-2. Chỉ sau khi registry thay đổi thành công, phát `notifications/tools/list_changed`.
-3. MCP Client gọi lại `tools/list` và dựng lại catalog callbacks an toàn.
-4. Nếu SDK không hỗ trợ dynamic registration, mô phỏng nâng version/restart/reconnect và kiểm client tải catalog mới. **Không nói đã gửi notification runtime nếu không có API thực.**
+1. Register or update the `get_report_status` tool.
+2. Only after the registry update succeeds, emit `notifications/tools/list_changed`.
+3. Have the MCP Client re-call `tools/list` and safely rebuild its callback catalog.
+4. If the SDK does not support dynamic registration, simulate a version upgrade/restart/reconnect and verify the client loads the new catalog. **Never claim runtime notifications were sent without an actual API.**
 
-### Bước 6. Thử lỗi
+### Step 6. Fault Testing
 
-- Gọi tool không có token: tool vẫn trả final result.
-- Hai requests có token khác: không lẫn progress hoặc quyền.
-- Client hủy giữa thao tác: kiểm trạng thái job, tránh side effect lặp.
-- Đổi schema tool: client phát hiện stale callback.
-- Phát listChanged trước khi registry update: test phải phát hiện race và sửa thứ tự.
-- Server gửi log chứa token giả lập: kiểm lớp lọc không để lộ.
-- HTTP/STDIO bị ngắt: có timeout, cleanup và reconnect policy.
+- Call the tool without a token: tool still returns the final result.
+- Two requests with different tokens: neither progress nor permissions mix.
+- Client cancels mid-operation: inspect job state, prevent duplicate side effects.
+- Change tool schema: client detects stale callbacks.
+- Emit `listChanged` before registry update: tests must catch the race and fix ordering.
+- Server sends logs containing mock tokens: verify the filtering layer prevents leakage.
+- HTTP/STDIO disconnection: enforce timeout, cleanup, and reconnect policies.
 
-### Bước 7. Ghi nhận kết quả
+### Step 7. Record Results
 
-| Tiêu chí | Bằng chứng cần thu |
+| Criterion | Evidence to Collect |
 | --- | --- |
-| Annotation registration | `tools/list` có tên/schema chính xác |
-| Handshake/capabilities | Ghi protocolVersion, logging/listChanged có hay không |
-| Protocol log | `notifications/message` đúng level, không lộ bí mật |
-| Progress | Token đúng, milestones đúng, response cuối độc lập |
-| Catalog refresh | Nhận listChanged nếu hỗ trợ, client gọi lại `tools/list` |
-| Context isolation | Không trộn actor/tenant giữa requests đồng thời |
-| Exception/timeout | Lỗi tách theo transport/protocol/business |
-| ChatClient | Tool callback catalog được cập nhật/route đúng |
-| Shutdown | Không rò sessions, child processes hoặc background tasks |
+| Annotation registration | `tools/list` shows accurate name/schema |
+| Handshake/capabilities | Record `protocolVersion` and whether logging/`listChanged` are present |
+| Protocol log | `notifications/message` at right level, no secrets leaked |
+| Progress | Matching token, accurate milestones, independent final response |
+| Catalog refresh | Receives `listChanged` if supported; client re-calls `tools/list` |
+| Context isolation | No actor/tenant mixing across concurrent requests |
+| Exception/timeout | Errors separated by transport/protocol/business |
+| `ChatClient` | Tool callback catalog updated/routed accurately |
+| Shutdown | No leaked sessions, child processes, or background tasks |
 
-**Tiêu chí hoàn thành:** Tool annotated thực sự đăng ký trên MCP Server; server/client trao đổi logging/progress theo protocol và context chính xác, **không giả lập notification bằng application logs**; chỉ phát listChanged khi catalog đổi; client làm mới định nghĩa an toàn; security và tool side effects được kiểm soát độc lập.
+**Completion criteria:** Annotated tool is genuinely registered on the MCP Server; server/client exchange logging and progress via protocol and accurate context **without faking notifications via application logs**; `listChanged` is emitted only when the catalog changes; client refreshes definitions safely; security and tool side effects remain independently enforced.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Annotation tạo ra tool handler/catalog entry, không tự tạo mọi notification.** `@McpTool`/`@McpToolParam` khác với các callbacks dùng để phát/nhận sự kiện trong SDK.
-- **SLF4J/Logback khác MCP logging.** `logging/setLevel` và `notifications/message` là hợp đồng giao thức; stdout STDIO phải sạch.
-- **Progress token gắn với request** thông qua `params._meta.progressToken`; `notifications/progress` không thay response cuối của `tools/call`.
-- **Không có token → không tự tạo progress token để gửi tùy ý.** Giữ context theo request/session và cô lập các requests đồng thời.
-- **Progress 100% không chứng minh nghiệp vụ đã commit.** Đọc final response và xử lý timeout/retry/side effects theo chính sách.
-- **`notifications/tools/list_changed`, `notifications/resources/list_changed` và `notifications/prompts/list_changed` là ba sự kiện khác nhau**; chúng yêu cầu client tự tải lại danh mục tương ứng.
-- **Resource list changed khác resource content updated.** Thay đổi nội dung một URI không đồng nghĩa thêm/xóa URI khỏi catalog.
-- Annotation scanner thường chạy ở startup; **dynamic catalog update cần API registrar/registry thực sự hỗ trợ** và chỉ thông báo sau khi cập nhật thành công.
-- **Capabilities quyết định lời gọi nào nên dùng**; không giả định logging, subscription, progress event API hoặc annotation event listener có sẵn ở mọi version.
-- MCP client và `ChatClient` phải quản lý snapshot tool definitions/alias nhất quán sau catalog refresh, không đổi route giữa chừng.
-- **Authentication, authorization, privacy và tenant isolation** luôn được xử lý ở các lớp tin cậy; logging/progress/tool descriptions không cấp quyền.
-- Kiểm thử toàn đường **initialize → annotated registration → tools/call → notifications → final response → catalog refresh**, đặc biệt thiếu token, sai context, reconnect và server lỗi.
+- **Annotations create tool handlers/catalog entries, not every notification automatically.** `@McpTool`/`@McpToolParam` are distinct from SDK callbacks used to emit/receive events.
+- **SLF4J/Logback differs from MCP logging.** `logging/setLevel` and `notifications/message` are protocol contracts; keep STDIO `stdout` clean.
+- **Progress tokens are bound to requests** via `params._meta.progressToken`; `notifications/progress` does not replace the final `tools/call` response.
+- **No token → never fabricate a progress token to emit arbitrarily.** Scope context per request/session and isolate concurrent requests.
+- **100% progress does not prove business changes committed.** Read the final response and handle timeouts/retries/side effects per policy.
+- **`notifications/tools/list_changed`, `notifications/resources/list_changed`, and `notifications/prompts/list_changed` are three distinct events**; they instruct clients to re-fetch their respective catalogs.
+- **Resource list changed differs from resource content updated.** Modifying a URI's content does not mean adding/removing a URI in the catalog.
+- Annotation scanners typically run at startup; **dynamic catalog updates require a genuinely supported registrar/registry API** and must notify only after updates succeed.
+- **Capabilities dictate which calls are valid**; do not assume logging, subscriptions, progress event APIs, or annotation event listeners exist in every version.
+- MCP clients and `ChatClient` must manage tool definition/alias snapshots consistently across catalog refreshes without switching routes mid-flight.
+- **Authentication, authorization, privacy, and tenant isolation** are always handled in trusted layers; logging, progress, and tool descriptions never grant permissions.
+- Test the entire path **initialize → annotated registration → tools/call → notifications → final response → catalog refresh**, especially missing tokens, mismatched contexts, reconnects, and server errors.
 
-**Tài liệu tham khảo để đối chiếu phiên bản:** MCP Specification (Logging, Utilities/Progress, Tools, Resources, Prompts, Lifecycle) — https://modelcontextprotocol.io/specification; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; Spring AI MCP Server — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html. Trước khi sao chép code dùng request context hoặc notification publishers, hãy xác minh annotation/module, API và transport của bộ phiên bản Spring AI/MCP Java SDK đang sử dụng.
+**Reference documentation for version verification:** MCP Specification (Logging, Utilities/Progress, Tools, Resources, Prompts, Lifecycle) — https://modelcontextprotocol.io/specification; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; Spring AI MCP Server — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html. Before copying code that uses request context or notification publishers, verify the annotations/modules, APIs, and transport of your specific Spring AI/MCP Java SDK version set.

@@ -1,34 +1,34 @@
-# Kiểm tra quyền trước khi xóa theo định danh hoặc biểu thức metadata
+# Checking Permissions Before Deleting by ID or Metadata Expression
 
-Trong hệ thống tìm kiếm ngữ nghĩa, `VectorStore` lưu các vector embedding cùng định danh và metadata của từng `Document`. Khi tài liệu được chia thành nhiều chunk, mỗi chunk thường có một định danh riêng. Vì vậy, thao tác xóa một vector có thể làm mất một phần nội dung đã lập chỉ mục; thao tác xóa theo metadata có thể ảnh hưởng đến hàng trăm hoặc hàng nghìn vector cùng lúc.
+In a semantic search system, `VectorStore` stores embedding vectors together with identifiers and metadata for each `Document`. When a document is split into multiple chunks, each chunk typically receives its own identifier. Consequently, deleting a single vector can remove part of the indexed content, while deleting by metadata can affect hundreds or thousands of vectors at once.
 
-Spring AI cung cấp các cách xóa theo danh sách ID và theo biểu thức lọc metadata. Hai cách này đều là thao tác thay đổi dữ liệu có tác động lớn. Ứng dụng phải xác thực người gọi, kiểm tra quyền trên phạm vi tài nguyên và tự tạo điều kiện giới hạn trước khi gọi `VectorStore.delete(...)`. Nếu bỏ qua bước này, một người dùng có thể đoán ID của tài liệu thuộc tenant khác, hoặc gửi điều kiện lọc quá rộng để xóa dữ liệu ngoài phạm vi được cấp quyền.
+Spring AI provides ways to delete by an ID list and by a metadata filter expression. Both are high-impact data modification operations. The application must authenticate the caller, check permissions over the resource scope, and construct the limiting conditions itself before calling `VectorStore.delete(...)`. If this step is skipped, a user could guess IDs of documents belonging to another tenant or submit an overly broad filter expression to wipe data outside their authorized scope.
 
-## 1. Phân biệt hai phạm vi xóa
+## 1. Distinguishing the Two Deletion Scopes
 
-Spring AI `VectorStore` hỗ trợ hai dạng thao tác thường dùng:
+Spring AI `VectorStore` supports two commonly used forms of deletion:
 
 ```java
 vectorStore.delete(List<String> ids);
 vectorStore.delete(Filter.Expression filterExpression);
 ```
 
-Xóa theo ID phù hợp khi ứng dụng đã xác định chính xác những vector cần xóa. ID có thể đến từ yêu cầu của client, từ một bản ghi tài liệu trong cơ sở dữ liệu hoặc từ kết quả của một quy trình quản trị. Dù nguồn nào, ID vẫn phải được xem là dữ liệu đầu vào chưa đáng tin cậy. Biết một ID không đồng nghĩa với việc có quyền xóa tài nguyên mang ID đó.
+Deletion by ID is appropriate when the application has identified the exact vectors to remove. IDs may come from a client request, a document record in a database, or an administrative workflow. Regardless of origin, IDs must always be treated as untrusted input. Knowing an ID does not equate to having permission to delete the resource bearing that ID.
 
-Xóa theo biểu thức metadata phù hợp khi phạm vi cần xóa được xác định bằng thuộc tính như tenant, trạng thái vòng đời, loại tài liệu hoặc thời điểm hết hạn. Một biểu thức như `lifecycle = expired` có thể khớp với dữ liệu của nhiều người dùng. Do đó, biểu thức dùng để xóa phải luôn chứa điều kiện phạm vi truy cập do máy chủ xác định, chẳng hạn `tenant_id` của người đang đăng nhập.
+Deletion by metadata expression is appropriate when the deletion scope is defined by attributes such as tenant, lifecycle status, document type, or expiration timestamp. An expression such as `lifecycle = expired` can match data across many users. Therefore, the expression used for deletion must always include an access-scope predicate determined by the server, such as the `tenant_id` of the authenticated user.
 
-| Tiêu chí | Xóa theo ID | Xóa theo metadata |
+| Criterion | Delete by ID | Delete by metadata |
 |---|---|---|
-| Phạm vi | Danh sách vector cụ thể | Mọi vector khớp biểu thức |
-| Nguồn điều kiện | ID đã được kiểm tra quyền | Metadata và chính sách do máy chủ ghép lại |
-| Rủi ro thường gặp | IDOR, đoán ID, xóa thiếu hoặc nhầm chunk | Thiếu điều kiện tenant, biểu thức quá rộng |
-| Kiểm tra quan trọng | Kiểm tra quyền trên tất cả ID trước khi xóa | Kiểm tra quyền thực hiện thao tác hàng loạt và luôn áp dụng phạm vi truy cập |
+| Scope | Specific list of vectors | All vectors matching the expression |
+| Condition source | Permission-checked IDs | Metadata and policy combined by the server |
+| Common risks | IDOR, ID guessing, partial or wrong chunk deletion | Missing tenant condition, overly broad expression |
+| Key check | Verify permissions on all IDs before deleting | Check bulk-operation authorization and always apply access scope |
 
-## 2. Xóa theo ID: kiểm tra quyền trên toàn bộ danh sách
+## 2. Deleting by ID: Checking Permissions Across the Entire List
 
-### 2.1. Không coi ID là bằng chứng quyền sở hữu
+### 2.1. Never Treat an ID as Proof of Ownership
 
-Một API có thể nhận danh sách ID từ client:
+An API might accept a list of IDs from a client:
 
 ```http
 DELETE /api/vectors
@@ -39,11 +39,11 @@ Content-Type: application/json
 }
 ```
 
-Nếu controller chuyển thẳng danh sách này cho `vectorStore.delete(ids)`, người gọi có thể thay `chunk-101` bằng ID của tenant khác. Đây là lỗi kiểm soát truy cập ở cấp đối tượng (Insecure Direct Object Reference – IDOR).
+If the controller passes this list straight to `vectorStore.delete(ids)`, the caller can replace `chunk-101` with an ID from another tenant. This is an object-level access control flaw (Insecure Direct Object Reference – IDOR).
 
-Ứng dụng nên duy trì một kho dữ liệu nghiệp vụ có thẩm quyền để ánh xạ `vectorId` về tài liệu nguồn, tenant, chủ sở hữu và các thuộc tính phân quyền. Kho này có thể là cơ sở dữ liệu quan hệ của ứng dụng. Metadata trong vector store hữu ích cho tìm kiếm và lọc, nhưng không nên tự động trở thành nguồn duy nhất quyết định quyền sở hữu nếu ứng dụng có một kho dữ liệu nghiệp vụ đáng tin cậy hơn.
+The application should maintain an authoritative business data store mapping `vectorId` back to the source document, tenant, owner, and authorization attributes. This store can be the application's relational database. Metadata in the vector store is useful for searching and filtering, but should not automatically become the sole source of truth for ownership if the application has a more trustworthy business store.
 
-Ví dụ mô hình tham chiếu:
+Example reference model:
 
 ```java
 public record VectorRecord(
@@ -62,11 +62,11 @@ public interface VectorDeletionPolicy {
 }
 ```
 
-`ActorContext` phải được tạo từ danh tính đã xác thực trong security context. Không lấy `tenantId`, `ownerId` hoặc vai trò phân quyền từ phần body mà client có thể tự sửa.
+`ActorContext` must be constructed from the authenticated identity in the security context. Never take `tenantId`, `ownerId`, or authorization roles from a request body that the client can modify.
 
-### 2.2. Xác thực tất cả ID trước khi gọi VectorStore
+### 2.2. Validating All IDs Before Calling VectorStore
 
-Ví dụ service sau kiểm tra danh sách đầu vào, tra cứu toàn bộ bản ghi tương ứng và xác nhận quyền trên từng vector. Chỉ khi mọi ID đều tồn tại trong kho tham chiếu và đều được phép xóa, service mới gọi `VectorStore`:
+The following example service validates the input list, looks up every corresponding record, and checks permissions on each vector. Only when every ID exists in the reference store and is authorized for deletion does the service call `VectorStore`:
 
 ```java
 import java.util.Collection;
@@ -104,15 +104,15 @@ public class SecureVectorDeletionService {
                 .map(VectorRecord::vectorId)
                 .collect(Collectors.toSet());
 
-        // Thiếu bản ghi hoặc kết quả tra cứu không khớp: từ chối theo nguyên tắc fail closed.
+        // Missing records or lookup mismatch: deny using fail-closed principle.
         if (!found.equals(requested)) {
-            throw new AccessDeniedException("Không thể xóa một hoặc nhiều vector được yêu cầu");
+            throw new AccessDeniedException("Cannot delete one or more requested vectors");
         }
 
-        // Kiểm tra toàn bộ danh sách trước khi thực hiện bất kỳ thao tác xóa nào.
+        // Check the entire list before performing any delete operation.
         for (VectorRecord record : records) {
             if (!deletionPolicy.canDelete(actor, record)) {
-                throw new AccessDeniedException("Không có quyền xóa một hoặc nhiều vector được yêu cầu");
+                throw new AccessDeniedException("Not authorized to delete one or more requested vectors");
             }
         }
 
@@ -121,11 +121,11 @@ public class SecureVectorDeletionService {
 
     private List<String> validateAndNormalize(List<String> requestedIds) {
         if (requestedIds == null || requestedIds.isEmpty()) {
-            throw new IllegalArgumentException("Danh sách vector ID không được để trống");
+            throw new IllegalArgumentException("Vector ID list must not be empty");
         }
 
         if (requestedIds.stream().anyMatch(id -> id == null || id.isBlank())) {
-            throw new IllegalArgumentException("Vector ID không được để trống");
+            throw new IllegalArgumentException("Vector ID must not be blank");
         }
 
         List<String> ids = requestedIds.stream()
@@ -133,9 +133,9 @@ public class SecureVectorDeletionService {
                 .distinct()
                 .toList();
 
-        // Giới hạn này nên được cấu hình theo khả năng của ứng dụng và vector store.
+        // This limit should be configured based on application and vector store capacity.
         if (ids.size() > 100) {
-            throw new IllegalArgumentException("Vượt quá số lượng vector tối đa trong một lần xóa");
+            throw new IllegalArgumentException("Exceeded maximum number of vectors in a single deletion");
         }
 
         return ids;
@@ -143,29 +143,29 @@ public class SecureVectorDeletionService {
 }
 ```
 
-Trong ví dụ, repository trả về một `VectorRecord` cho mỗi vector ID. Việc so sánh hai tập ID giúp phát hiện cả trường hợp thiếu bản ghi lẫn kết quả tra cứu bất thường. Khi một ID không tồn tại hoặc người gọi không có quyền, service từ chối toàn bộ yêu cầu. Cách xử lý này tránh tình trạng một phần danh sách đã bị xóa trước khi phát hiện phần còn lại không được phép.
+In this example, the repository returns one `VectorRecord` per vector ID. Comparing the two ID sets detects both missing records and unexpected lookup results. When any ID does not exist or the caller lacks permission, the service rejects the entire request. This avoids deleting part of the list before discovering the remainder is unauthorized.
 
-Thông báo lỗi được giữ chung để hạn chế việc tiết lộ ID nào tồn tại trong hệ thống. Ứng dụng có thể ghi nguyên nhân chi tiết vào log kiểm toán nội bộ, nhưng không nên trả thông tin về tenant hoặc chủ sở hữu của tài nguyên khác cho client.
+Error messages are kept generic to avoid revealing which IDs exist in the system. The application can log detailed reasons in internal audit logs, but should not return information about another resource's tenant or owner to the client.
 
-### 2.3. Xóa tài liệu gồm nhiều chunk
+### 2.3. Deleting Multi-Chunk Documents
 
-ID trong `VectorStore` thường là ID của từng vector hoặc chunk, còn người dùng thường thao tác với ID tài liệu nghiệp vụ. Hai loại ID này cần được phân biệt rõ:
+IDs in `VectorStore` are typically individual vector or chunk IDs, whereas users usually operate on business document IDs. These two ID types must be clearly distinguished:
 
-1. Nhận `documentId` từ yêu cầu.
-2. Tìm tài liệu trong kho dữ liệu nghiệp vụ và kiểm tra quyền xóa tài liệu đó.
-3. Lấy toàn bộ `vectorId` thuộc tài liệu, bao gồm mọi chunk và phiên bản cần loại bỏ theo chính sách dữ liệu.
-4. Xác nhận phạm vi đầy đủ rồi mới xóa các vector tương ứng.
-5. Cập nhật trạng thái tài liệu nguồn và ghi nhận kết quả xử lý.
+1. Receive `documentId` from the request.
+2. Look up the document in the business data store and check permission to delete that document.
+3. Retrieve all `vectorId` values belonging to the document, including all chunks and versions required for removal under data policy.
+4. Confirm the full scope before deleting the corresponding vectors.
+5. Update the source document status and record the outcome.
 
-Không nên chỉ xóa một chunk đầu tiên hoặc một ID đại diện nếu tài liệu đã được chia thành nhiều đoạn. Ngược lại, cũng không nên suy ra các ID liên quan bằng cách ghép chuỗi nếu quy tắc tạo ID không bảo đảm quan hệ đó. Hãy lưu quan hệ `documentId` – `vectorId` trong kho dữ liệu có thẩm quyền.
+Do not delete only the first chunk or a single representative ID if the document was split into multiple segments. Conversely, do not infer related IDs via string concatenation unless the ID generation rule strictly guarantees that relationship. Store the `documentId` – `vectorId` relationship in an authoritative data store.
 
-## 3. Xóa theo biểu thức metadata: luôn ghép phạm vi truy cập
+## 3. Deleting by Metadata Expression: Always Combine Access Scope
 
-### 3.1. Điều kiện nghiệp vụ phải đi cùng điều kiện phân quyền
+### 3.1. Business Conditions Must Accompany Authorization Conditions
 
-Giả sử một tác vụ quản trị cần xóa các vector đã hết hạn của một tenant. Điều kiện nghiệp vụ là `lifecycle = expired`; điều kiện bảo mật là `tenant_id` phải bằng tenant lấy từ danh tính đã xác thực.
+Suppose an administrative task needs to delete expired vectors for a tenant. The business condition is `lifecycle = expired`; the security condition is that `tenant_id` must equal the tenant derived from the authenticated identity.
 
-Với `FilterExpressionBuilder`, có thể ghép hai điều kiện thành một biểu thức:
+With `FilterExpressionBuilder`, both conditions can be combined into one expression:
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -175,7 +175,7 @@ import org.springframework.security.access.AccessDeniedException;
 
 public void deleteExpiredVectors(ActorContext actor) {
     if (!deletionPolicy.canDeleteExpiredInTenant(actor)) {
-        throw new AccessDeniedException("Không có quyền xóa vector đã hết hạn");
+        throw new AccessDeniedException("Not authorized to delete expired vectors");
     }
 
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
@@ -188,13 +188,13 @@ public void deleteExpiredVectors(ActorContext actor) {
 }
 ```
 
-Trong ví dụ, `actor.tenantId()` được lấy từ context phía máy chủ. API không nhận tenant tùy ý từ client. Chính sách `canDeleteExpiredInTenant` kiểm tra người gọi có quyền thực hiện thao tác hàng loạt trong tenant đó hay không; điều kiện metadata sau đó giới hạn chính xác những vector được phép tác động.
+In this example, `actor.tenantId()` is retrieved from the server-side context. The API does not accept an arbitrary tenant from the client. The `canDeleteExpiredInTenant` policy checks whether the caller is permitted to perform bulk operations within that tenant; the metadata condition then narrows the exact vectors affected.
 
-Với người dùng chỉ được xóa tài liệu của chính mình, phạm vi có thể cần thêm điều kiện `owner_id`. Với vai trò quản trị tenant, chính sách có thể cho phép phạm vi toàn tenant. Quy tắc chọn phạm vi phải đến từ chính sách phân quyền của ứng dụng, không phụ thuộc vào biểu thức do client tự gửi.
+For users permitted to delete only their own documents, the scope may also require an `owner_id` condition. For tenant administrator roles, policy may permit tenant-wide scope. Scope selection rules must come from the application's authorization policy, never from an expression sent by the client.
 
-### 3.2. Không nhận biểu thức xóa tùy ý từ client
+### 3.2. Never Accept Arbitrary Deletion Expressions from Clients
 
-Một API kiểu sau rất nguy hiểm:
+An API like the following is dangerous:
 
 ```json
 {
@@ -202,11 +202,11 @@ Một API kiểu sau rất nguy hiểm:
 }
 ```
 
-Nếu ứng dụng chuyển nguyên biểu thức này đến vector store, client có thể thay điều kiện, bỏ điều kiện tenant hoặc tạo biểu thức khớp với gần như toàn bộ dữ liệu. Ngay cả khi cú pháp lọc không cho phép chèn mã, vấn đề phân quyền vẫn tồn tại: người gọi đang được quyền tự quyết định phạm vi dữ liệu bị xóa.
+If the application passes this expression straight to the vector store, the client can alter conditions, omit the tenant predicate, or craft an expression matching nearly all data. Even if the filter syntax prevents code injection, the authorization flaw remains: the caller is allowed to dictate the scope of data to delete.
 
-Thay vào đó, API nên nhận các tiêu chí nghiệp vụ có kiểu rõ ràng, ví dụ trạng thái được phép hoặc mốc hết hạn. Máy chủ xác thực từng tiêu chí, kiểm tra quyền thao tác hàng loạt, sau đó tự ghép chúng với phạm vi truy cập bắt buộc. Không cho phép tiêu chí nghiệp vụ ghi đè hoặc loại bỏ điều kiện tenant, owner hay project.
+Instead, the API should accept strongly typed business criteria, such as allowed statuses or expiration cutoffs. The server validates each criterion, checks bulk-operation authorization, and then combines them with the mandatory access scope. Never allow business criteria to override or drop tenant, owner, or project predicates.
 
-Ví dụ nguyên tắc xây dựng biểu thức:
+Conceptual expression construction pattern:
 
 ```java
 Filter.Expression deleteExpression = builder.and(
@@ -215,51 +215,51 @@ Filter.Expression deleteExpression = builder.and(
 ).build();
 ```
 
-Hai hàm `authorizationScopeFor` và `validatedBusinessCriteria` là logic của ứng dụng: hàm đầu chỉ tạo phạm vi mà actor được phép quản lý; hàm sau chỉ chấp nhận các tiêu chí nằm trong danh sách cho phép. Biểu thức cuối cùng phải luôn kết hợp cả hai bằng phép AND. Nếu không thể xác định phạm vi truy cập hoặc tiêu chí không hợp lệ, hãy từ chối thao tác.
+`authorizationScopeFor` and `validatedBusinessCriteria` represent application logic: the first constructs only the scope the actor is permitted to manage; the second accepts only criteria from an allowlist. The final expression must always combine both using AND. If the access scope cannot be determined or criteria are invalid, reject the operation.
 
-### 3.3. Bảo vệ tính toàn vẹn của metadata
+### 3.3. Protecting Metadata Integrity
 
-Điều kiện lọc chỉ đáng tin cậy khi metadata được ghi và quản lý đúng cách. Các trường dùng cho phân quyền như `tenant_id`, `owner_id` hoặc `project_id` cần được thiết lập từ context đã xác thực trong quá trình ingest. Client không được tự do sửa các trường này thông qua API cập nhật metadata.
+Filter conditions are only reliable when metadata is written and managed properly. Fields used for authorization such as `tenant_id`, `owner_id`, or `project_id` must be populated from the authenticated context during ingestion. Clients must never be allowed to freely modify these fields through metadata update APIs.
 
-Khi cập nhật hoặc di chuyển tài liệu giữa tenant, ứng dụng phải cập nhật nhất quán kho dữ liệu nghiệp vụ và metadata vector. Nếu hai nơi không đồng bộ, một biểu thức xóa có thể bỏ sót dữ liệu hoặc khớp nhầm phạm vi. Với các quyết định quyền quan trọng, hãy đối chiếu metadata với nguồn dữ liệu có thẩm quyền hoặc dùng cơ chế đồng bộ có thể kiểm tra và phục hồi.
+When updating or migrating documents across tenants, the application must consistently update both the business data store and vector metadata. If the two fall out of sync, a delete expression could miss data or match the wrong scope. For critical authorization decisions, reconcile metadata against the authoritative store or use an auditable, recoverable synchronization mechanism.
 
-## 4. Những giới hạn cần tính đến khi thực thi
+## 4. Operational Constraints to Account For
 
-**Hỗ trợ của từng vector store.** Spring AI cung cấp API thống nhất, nhưng khả năng lọc và xóa theo biểu thức có thể khác nhau giữa các triển khai. Cần xác minh vector store đang dùng hỗ trợ những toán tử, kiểu metadata và thao tác delete filter nào. Nếu backend không hỗ trợ điều kiện bắt buộc, hãy dừng thao tác hoặc dùng quy trình lấy ID, kiểm tra quyền và xóa theo ID đã được xác nhận.
+**Capabilities of each vector store.** Spring AI provides a unified API, yet filtering and expression-based deletion capabilities vary across implementations. Verify which operators, metadata types, and delete filters your vector store supports. If the backend does not support a required condition, halt the operation or use a workflow that resolves IDs, verifies permissions, and deletes by verified IDs.
 
-**Không giả định giao dịch phân tán.** Một `@Transactional` trên service không tự làm cho cơ sở dữ liệu nghiệp vụ và vector store trở thành một giao dịch nguyên tử. Nếu xóa vector thành công nhưng cập nhật nguồn thất bại, hoặc ngược lại, hệ thống có thể ở trạng thái không đồng nhất. Với quy trình quan trọng, có thể đánh dấu tài liệu là `DELETION_PENDING`, ghi một sự kiện vào transactional outbox, thực hiện xóa vector theo sự kiện và chỉ chuyển sang trạng thái hoàn tất sau khi xác nhận. Một tác vụ đối soát cần phát hiện và xử lý các lần xóa lỗi hoặc bị gián đoạn.
+**Do not assume distributed transactions.** A `@Transactional` annotation on a service does not automatically turn the business database and the vector store into a single atomic transaction. If vector deletion succeeds while source updates fail, or vice versa, the system can enter an inconsistent state. For critical workflows, mark the document as `DELETION_PENDING`, write an event to a transactional outbox, execute vector deletion from the event, and transition to completed only after confirmation. A reconciliation job should detect and resolve failed or interrupted deletions.
 
-**Tranh chấp giữa kiểm tra và xóa.** Quyền hoặc quan hệ sở hữu có thể thay đổi sau khi service kiểm tra nhưng trước khi vector store thực thi. Với dữ liệu nhạy cảm, cần phối hợp khóa hoặc phiên bản bản ghi, trạng thái xóa trung gian, hay một cơ chế thực thi có điều kiện nguyên tử ở tầng lưu trữ. Mức bảo vệ cần phù hợp với yêu cầu nhất quán của hệ thống.
+**Race conditions between check and delete.** Permissions or ownership may change after the service checks them but before the vector store executes the deletion. For sensitive data, coordinate locks or record versions, intermediate deletion states, or an atomic conditional execution mechanism at the storage layer. The level of protection should match the system's consistency requirements.
 
-**Xóa dữ liệu liên quan.** Xóa vector không nhất thiết xóa tài liệu gốc, tệp lưu trữ, bản sao, cache, log hoặc embedding ở hệ thống khác. Quy trình xóa dữ liệu phải liệt kê các nơi lưu giữ và áp dụng chính sách lưu trữ, khôi phục, kiểm toán tương ứng. Không ghi nội dung tài liệu hoặc thông tin bí mật vào log xóa.
+**Deleting related data.** Deleting vectors does not necessarily delete source documents, archived files, replicas, caches, logs, or embeddings in other systems. Data deletion workflows must inventory all retention locations and apply corresponding retention, recovery, and audit policies. Never record document content or sensitive information in deletion logs.
 
-**Phạm vi thao tác hàng loạt.** Cần giới hạn số lượng ID, tần suất gọi và số lượng bản ghi có thể bị tác động. Với thao tác xóa diện rộng, yêu cầu vai trò phù hợp, xác nhận bổ sung hoặc quy trình phê duyệt theo chính sách vận hành. Trước khi chạy trên môi trường thật, nên có chế độ xem trước số lượng và phạm vi bản ghi sẽ bị ảnh hưởng.
+**Scope of bulk operations.** Limit the number of IDs, request rate, and number of records that can be affected. For wide-scope deletions, require appropriate roles, additional confirmation, or an approval workflow per operational policy. Before running in production, provide a preview mode showing the count and scope of records that will be affected.
 
-## 5. Ghi nhận và kiểm thử quyết định phân quyền
+## 5. Logging and Testing Authorization Decisions
 
-Mỗi lần xóa nên có bản ghi kiểm toán gồm actor, tenant, loại thao tác, số lượng ID hoặc điều kiện nghiệp vụ đã chuẩn hóa, thời điểm, mã tương quan, quyết định cho phép/từ chối và kết quả thực thi. Tránh ghi embedding, nội dung tài liệu hoặc toàn bộ metadata nhạy cảm. Với xóa theo biểu thức, log nên ghi các trường điều kiện và phạm vi đã áp dụng để có thể giải thích vì sao một nhóm vector bị tác động.
+Every deletion should produce an audit record containing the actor, tenant, operation type, ID count or normalized business criteria, timestamp, correlation ID, allow/deny decision, and execution outcome. Avoid logging embeddings, document content, or full sensitive metadata. For expression-based deletions, logs should capture the predicate fields and applied scope so it is clear why a group of vectors was affected.
 
-Các tình huống cần kiểm thử gồm:
+Scenarios to test include:
 
-- Người dùng xóa ID thuộc tenant của mình và có quyền: thao tác được thực hiện.
-- Người dùng gửi ID thuộc tenant khác: yêu cầu bị từ chối và `VectorStore.delete` không được gọi.
-- Một danh sách có nhiều ID hợp lệ nhưng chứa một ID không được phép: toàn bộ yêu cầu bị từ chối trước khi xóa.
-- Danh sách rỗng, ID trống, danh sách quá lớn hoặc ID trùng: xử lý theo quy tắc xác thực đầu vào đã định nghĩa.
-- Tác vụ xóa theo metadata luôn có điều kiện tenant hoặc owner do máy chủ tạo.
-- Client cố gửi tenant khác hoặc biểu thức lọc tùy ý: dữ liệu đó bị bỏ qua hoặc yêu cầu bị từ chối theo hợp đồng API.
-- Backend không hỗ trợ toán tử hoặc delete filter cần thiết: thao tác thất bại an toàn, không chuyển thành xóa không giới hạn.
-- Vector store lỗi giữa quy trình: trạng thái nghiệp vụ và cơ chế retry/đối soát phản ánh đúng kết quả thực tế.
+- A user deletes an ID belonging to their tenant with valid permissions: operation succeeds.
+- A user submits an ID belonging to another tenant: request is rejected and `VectorStore.delete` is never called.
+- A list containing many valid IDs plus one unauthorized ID: the entire request is rejected before any deletion occurs.
+- Empty lists, blank IDs, oversized lists, or duplicate IDs: handled according to defined input validation rules.
+- Metadata-based deletions always include server-generated tenant or owner predicates.
+- A client attempts to send another tenant or an arbitrary filter expression: that input is ignored or the request is rejected per the API contract.
+- The backend does not support a required operator or delete filter: operation fails safely without degrading into an unbounded deletion.
+- Vector store fails mid-process: business state and retry/reconciliation mechanisms accurately reflect the actual outcome.
 
-## 6. Quy trình triển khai đề xuất
+## 6. Recommended Implementation Workflow
 
-Khi xây dựng chức năng xóa trong ứng dụng Spring AI, hãy thực hiện theo trình tự sau:
+When building deletion functionality in a Spring AI application, follow this sequence:
 
-1. Xác thực người gọi và tạo `ActorContext` từ security context.
-2. Xác định đối tượng nghiệp vụ mà người gọi muốn xóa; phân biệt ID tài liệu với ID từng vector.
-3. Kiểm tra quyền trên toàn bộ đối tượng hoặc quyền thực hiện thao tác hàng loạt.
-4. Tạo danh sách ID đã xác minh hoặc biểu thức metadata có phạm vi truy cập bắt buộc.
-5. Kiểm tra giới hạn số lượng, tiêu chí lọc và khả năng hỗ trợ của backend.
-6. Thực hiện `VectorStore.delete(...)`, ghi nhận kết quả và xử lý trạng thái đồng bộ với dữ liệu nguồn.
-7. Ghi audit log và đưa các trường hợp lỗi vào cơ chế retry hoặc đối soát.
+1. Authenticate the caller and construct `ActorContext` from the security context.
+2. Identify the business object the caller wants to delete; distinguish document IDs from individual vector IDs.
+3. Verify permissions across all target objects or permissions for bulk operations.
+4. Construct the verified ID list or metadata expression with mandatory access scope.
+5. Check count limits, filter criteria, and backend capabilities.
+6. Execute `VectorStore.delete(...)`, record the outcome, and synchronize state with source data.
+7. Write audit logs and route failures to retry or reconciliation mechanisms.
 
-Điểm cốt lõi là quyết định quyền phải được đưa ra trước thao tác xóa và phạm vi dữ liệu phải được giới hạn ở phía máy chủ. Với xóa theo ID, điều đó có nghĩa là xác minh mọi vector trong danh sách. Với xóa theo metadata, điều đó có nghĩa là kiểm tra quyền thao tác hàng loạt và ghép điều kiện nghiệp vụ với phạm vi truy cập đáng tin cậy. Đây là nền tảng để sử dụng `VectorStore.delete` an toàn trong hệ thống Spring AI đa người dùng hoặc đa tenant.
+The core principle is that authorization decisions must happen before deletion and data scope must be enforced on the server side. For ID-based deletion, that means verifying every vector in the list. For metadata-based deletion, that means verifying bulk-operation permissions and combining business criteria with a trusted access scope. This forms the foundation for using `VectorStore.delete` safely in multi-user or multi-tenant Spring AI systems.
